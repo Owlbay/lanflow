@@ -374,5 +374,6 @@ var aggFormats = map[string]string{
 	"unknownContent": "无法识别内容：既不是 Clash/Mihomo 配置或节点，也不是节点分享链接",
 	"noLinkUsable":   "%d 条链接都无法识别或缺少必填项",
 	"geoSkipped":     "自带数据库没有这些 IP 规则集，已跳过：%s（改用远程规则集即可使用）",
+	"groupEmptied":   "代理组「%s」的成员全部被移出，已按未移出处理",
 	"relayEmpty":     "中转组「%s」没有匹配到中转节点，已跳过",
 }

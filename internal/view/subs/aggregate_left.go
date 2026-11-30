@@ -10,6 +10,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
+	"lanflow/internal/view/env"
 )
 
 // The left column of the aggregate editor: the 配置生成器.
@@ -184,7 +185,7 @@ func (p *Page) aggSourceCards(c *ui.Context, subs []model.Subscription) {
 					remove = i
 				}
 			})
-			p.aggSourceBody(c, f, subLabels, 3, 6)
+			p.aggSourceBody(c, f, subLabels, false)
 		})
 	}
 	if remove >= 0 {
@@ -204,20 +205,82 @@ func (p *Page) aggSourceCards(c *ui.Context, subs []model.Subscription) {
 	}
 }
 
-// aggSourceBody draws the input of a source for its kind; minL / maxL are
-// the text areas' line counts.
-func (p *Page) aggSourceBody(c *ui.Context, f *aggSrcForm, subLabels []string, minL, maxL int) {
+// The heights a source card's text area can be dragged to.
+const (
+	aggAreaMin = 80 // the theme's own least
+	aggAreaMax = 1200
+)
+
+// aggSourceArea draws the text area of a source: in a card, lines high
+// with a handle below that changes its height; in the large editor, as
+// high as the window allows.
+func (p *Page) aggSourceArea(c *ui.Context, key string, value *string, f *aggSrcForm, large bool, lines int, label, placeholder string) {
+	t := c.Theme()
+	area := ui.TextArea(c.Key(key), value).Font("monospace").FontSize(12).Placeholder(placeholder).Label(label)
+	if large {
+		// What the dialog's other rows take, the hint of 节点链接 included.
+		reserve := float32(190)
+		if w, _ := c.Size(); w > 0 && w < 640 {
+			reserve = 290
+		}
+		area.AutoFocus().MinHeight(0).Shrink(1)
+		if p.agg.dlg.srcBig {
+			area.Grow(1)
+		} else {
+			area.Height(env.DialogMaxHeight(c, reserve))
+		}
+		return
+	}
+	if f.height > 0 {
+		area.Height(f.height)
+	} else {
+		area.Lines(lines, lines)
+	}
+	resize := func(dy float32) {
+		h := f.height
+		if h <= 0 {
+			h = area.Bounds().H
+		}
+		f.height = min(max(h+dy, aggAreaMin), aggAreaMax)
+	}
+	tip := i18n.T("拖动调整高度，双击恢复")
+	h := ui.Row(c.Key(key+"-grip")).Height(10).Margin(-4, 0, -2, 0).AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorResizeNS).
+		Focusable().Role(ui.RoleSplitter).Label(i18n.T("调整输入框高度")).Tooltip(tip)
+	bar := t.Border
+	if h.Hovered() || h.Focused() {
+		bar = t.Accent
+	}
+	h.Children(func() {
+		ui.Box(c).Size(36, 3).Radius(2).Background(bar)
+	})
+	if _, dy, held := h.Dragged(); held && dy != 0 {
+		resize(dy)
+	}
+	if h.DoubleClicked() {
+		f.height = 0
+	}
+	if h.Shortcut(0, ui.KeyUp) {
+		resize(-20)
+	}
+	if h.Shortcut(0, ui.KeyDown) {
+		resize(20)
+	}
+}
+
+// aggSourceBody draws the input of a source for its kind, in its card or
+// in the large editor (展开编辑).
+func (p *Page) aggSourceBody(c *ui.Context, f *aggSrcForm, subLabels []string, large bool) {
 	t := c.Theme()
 	switch aggKinds[f.kind] {
 	case model.AggSourceURL:
 		ui.TextInput(c.Key("url"), &f.url).Placeholder("https://example.com/sub?token=xxx").Label(i18n.T("订阅链接")).FillWidth()
 	case model.AggSourceYAML:
-		ui.TextArea(c.Key("yaml"), &f.yaml).Font("monospace").FontSize(12).Lines(max(minL, 6), max(maxL, 6)).
-			Placeholder("proxies:\n  - name: " + i18n.T("节点名称") + "\n    type: vmess\n    ...").Label(i18n.T("YAML 配置"))
+		p.aggSourceArea(c, "yaml", &f.yaml, f, large, 6, i18n.T("YAML 配置"),
+			"proxies:\n  - name: "+i18n.T("节点名称")+"\n    type: vmess\n    ...")
 	case model.AggSourceLinks:
 		// Tall enough for the example of every scheme.
-		ui.TextArea(c.Key("links"), &f.links).Font("monospace").FontSize(12).Lines(max(minL, 10), max(maxL, 10)).
-			Placeholder("ss://...\nssr://...\nvmess://...\nvless://...\ntrojan://...\nanytls://...\nhysteria2://... / hy2://...\ntuic://...\n(socks5://... / http://...)").Label(i18n.T("节点链接"))
+		p.aggSourceArea(c, "links", &f.links, f, large, 10, i18n.T("节点链接"),
+			"ss://...\nssr://...\nvmess://...\nvless://...\ntrojan://...\nanytls://...\nhysteria2://... / hy2://...\ntuic://...\n(socks5://... / http://...)")
 		ui.Text(c, i18n.T("每行一条分享链接，也可以粘贴 Clash YAML 格式的节点（单个、列表或带 proxies 的配置），两种可以混在一起。")).FontSize(11).TextColor(t.TextMuted)
 	case model.AggSourceSub:
 		if len(subLabels) == 0 {

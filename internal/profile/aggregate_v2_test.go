@@ -335,3 +335,80 @@ func TestUpgradeAggregateSpecOldModules(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBuildAggregateMembers(t *testing.T) {
+	t.Parallel()
+	groups := append(AggTemplate("lite").Groups(),
+		model.AggregateGroup{ID: "c-hk", Custom: true, Name: "香港", Type: model.AggTypeSelect, Filter: "香港"})
+	spec := model.AggregateSpec{Groups: groups}
+	pv, _, _ := buildAgg(t, spec)
+	view := func(pv model.AggregatePreview, id string) model.AggregateGroupView {
+		for _, v := range pv.GroupViews {
+			if v.ID == id {
+				return v
+			}
+		}
+		t.Fatalf("no group %q", id)
+		return model.AggregateGroupView{}
+	}
+	sel := view(pv, AggModSelect)
+	if len(sel.List) != sel.Members || sel.List[0].Ref != "group:"+AggModAuto || sel.List[0].Kind != model.AggMemberGroup || sel.List[0].Type != model.AggTypeURLTest ||
+		sel.List[1].Ref != "DIRECT" || sel.List[3].Kind != model.AggMemberNode || sel.List[3].Ref != "node:"+sel.List[3].Name {
+		t.Fatalf("members = %+v", sel.List)
+	}
+
+	// A default and an excluded member; a renamed group is still found;
+	// references to nothing are ignored.
+	node := sel.List[3]
+	spec.Groups = append([]model.AggregateGroup(nil), groups...)
+	for i := range spec.Groups {
+		switch g := &spec.Groups[i]; g.ID {
+		case AggModSelect:
+			g.Default, g.Excluded = node.Ref, []string{"group:" + AggModAuto, "node:没有这个"}
+		case AggModAuto:
+			g.Name = "测速"
+		case AggModFinal:
+			g.Default = "group:" + AggModAuto
+		case "ads":
+			g.Default = "node:没有这个"
+		case "c-hk":
+			for _, m := range view(pv, "c-hk").List {
+				g.Excluded = append(g.Excluded, m.Ref)
+			}
+		}
+	}
+	pv, doc, data := buildAgg(t, spec)
+	members := func(id string) []string {
+		name := view(pv, id).Name
+		for _, g := range doc.Groups {
+			if g.Name == name {
+				return g.Proxies
+			}
+		}
+		return nil
+	}
+	if got := members(AggModSelect); got[0] != node.Name || contains(got, "测速") || len(got) != sel.Members-1 {
+		t.Fatalf("节点选择 = %q", got)
+	}
+	v := view(pv, AggModSelect)
+	if v.Default != node.Name || v.Members != len(v.List)-1 || !v.List[0].Off || v.List[0].Ref != "group:"+AggModAuto || v.List[3].Ref != node.Ref {
+		t.Fatalf("view = %+v", v)
+	}
+	if got := members(AggModFinal); got[0] != "测速" {
+		t.Fatalf("漏网之鱼 = %q", got)
+	}
+	if got := members("ads"); got[0] != "REJECT" {
+		t.Fatalf("广告拦截 = %q", got)
+	}
+	// Every member excluded: none is, with a warning.
+	if got := view(pv, "c-hk"); got.Members != len(got.List) || got.Members == 0 || got.List[0].Off || len(pv.Warnings) != 1 || !strings.Contains(pv.Warnings[0], "香港") {
+		t.Fatalf("香港 = %+v, warnings %q", got, pv.Warnings)
+	}
+	checkAggregateWithCore(t, data)
+	// Upgrading and cloning keep the choices, without sharing them.
+	up := UpgradeAggregateSpec(spec)
+	up.Groups[0].Excluded[0] = "x"
+	if spec.Groups[0].Excluded[0] == "x" || up.Groups[0].Default != node.Ref {
+		t.Fatalf("clone: %+v / %+v", up.Groups[0], spec.Groups[0])
+	}
+}
