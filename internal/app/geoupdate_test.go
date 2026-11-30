@@ -170,6 +170,12 @@ func TestGeoAutoUpdateLoopCatchUpOnStartAndSettingsChange(t *testing.T) {
 		t.Fatalf("startup catch-up count = %d, want 1", got)
 	}
 
+	// done fires inside the download; the time is recorded after it returns.
+	// Advancing the clock before that would record the later time.
+	if !waitFor(func() bool { return h.s.Settings().Geo.UpdatedAt.Equal(base) }) {
+		t.Fatalf("Settings.Geo.UpdatedAt = %v, want %v", h.s.Settings().Geo.UpdatedAt, base)
+	}
+
 	// Advance clock by 2h (still < 24h), then lower IntervalHours to 1h ->
 	// SaveSettings wakes the loop and triggers catch-up immediately.
 	now.Store(base.Add(2 * time.Hour))
