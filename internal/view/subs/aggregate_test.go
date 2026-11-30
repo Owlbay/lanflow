@@ -1,7 +1,11 @@
 package subs
 
 import (
+	"fmt"
+	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -266,5 +270,293 @@ func TestSubChoicesSkipSelfAndAggregates(t *testing.T) {
 	got := subChoices(subs, "d")
 	if len(got) != 2 || got[0].label != "机场 (a)" || got[1].label != "机场 (b)" {
 		t.Fatalf("choices = %+v", got)
+	}
+}
+
+// nodesYAML is a pasted configuration of n nodes.
+func nodesYAML(n int) string {
+	var b strings.Builder
+	b.WriteString("proxies:\n")
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "  - {name: 节点 %02d, type: ss, server: 192.0.2.1, port: 443, cipher: aes-128-gcm, password: test}\n", i)
+	}
+	return b.String()
+}
+
+// access finds the nth element named name with role r.
+func access(t *testing.T, tt *ui.Tester, r ui.Role, name string, nth int) ui.AccessInfo {
+	t.Helper()
+	for _, a := range tt.AccessAll() {
+		if a.Role == r && a.Name == name {
+			if nth == 0 {
+				return a
+			}
+			nth--
+		}
+	}
+	t.Fatalf("no %q", name)
+	return ui.AccessInfo{}
+}
+
+func clickAccess(t *testing.T, tt *ui.Tester, r ui.Role, name string, nth int) {
+	t.Helper()
+	b := access(t, tt, r, name, nth).Bounds
+	tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+	tt.Frame()
+}
+
+func TestAggregateSourceResize(t *testing.T) {
+	api := fake.NewInstant()
+	e, _ := testEnv(api)
+	p := NewAggregates(e)
+	tt := ui.NewTester(p.View, 1200, 1600)
+	p.openAggregate(nil)
+	d := &p.agg
+	d.sources[1].yaml = nodesYAML(40)
+	tt.Frame()
+	tt.Frame()
+	height := func() float32 { return access(t, tt, ui.RoleTextField, "YAML 配置", 0).Bounds.H }
+	start := height()
+	links := access(t, tt, ui.RoleTextField, "节点链接", 0).Bounds.H
+	grip := func() (x, y float32) {
+		b := access(t, tt, ui.RoleSplitter, "调整输入框高度", 0).Bounds
+		return b.X + b.W/2, b.Y + b.H/2
+	}
+	drag := func(dy float32) {
+		x, y := grip()
+		tt.Move(x, y)
+		tt.Press(x, y)
+		tt.Move(x, y+dy/2)
+		tt.Move(x, y+dy)
+		tt.Release(x, y+dy)
+		tt.Frame()
+	}
+	drag(200)
+	if got := height(); got < start+195 || got > start+205 {
+		t.Fatalf("height %v after dragging %v by 200", got, start)
+	}
+	if got := access(t, tt, ui.RoleTextField, "节点链接", 0).Bounds.H; got != links {
+		t.Fatalf("the other source's height changed: %v -> %v", links, got)
+	}
+	drag(-2000)
+	if got := height(); got != aggAreaMin {
+		t.Fatalf("smallest height = %v", got)
+	}
+	// The arrows move it too, and a double click restores it.
+	x, y := grip()
+	tt.ClickAt(x, y)
+	tt.Frame()
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if got := height(); got != aggAreaMin+20 {
+		t.Fatalf("height after ↓ = %v", got)
+	}
+	tt.Advance(2 * time.Second)
+	x, y = grip()
+	tt.ClickAt(x, y)
+	tt.ClickAt(x, y)
+	tt.Frame()
+	if got := height(); got != start {
+		t.Fatalf("height after a double click = %v, want %v", got, start)
+	}
+}
+
+func TestAggregateSourceLargeEditor(t *testing.T) {
+	api := fake.NewInstant()
+	e, _ := testEnv(api)
+	p := NewAggregates(e)
+	tt := ui.NewTester(p.View, 1200, 900)
+	p.openAggregate(nil)
+	d := &p.agg
+	tt.Frame()
+	card := access(t, tt, ui.RoleTextField, "YAML 配置", 0).Bounds
+	clickAccess(t, tt, ui.RoleButton, "展开编辑", 1) // the YAML card
+	tt.Frame()
+	if !d.dlg.srcOpen || d.dlg.src != 1 {
+		t.Fatalf("large editor not open: %+v", d.dlg)
+	}
+	// Large with nothing in it, inside the window, and larger still.
+	big := access(t, tt, ui.RoleTextField, "YAML 配置", 0).Bounds
+	if big.H < 500 || big.W < card.W*1.3 {
+		t.Fatalf("large editor is %v x %v, the card %v x %v", big.W, big.H, card.W, card.H)
+	}
+	done := access(t, tt, ui.RoleButton, "完成", 0).Bounds
+	if done.Y+done.H > 900 || big.Y+big.H > done.Y {
+		t.Fatalf("editor %+v, button %+v", big, done)
+	}
+	// The keyboard is in the editor; what is typed goes to this source.
+	tt.Type("proxies: []")
+	tt.Frame()
+	clickAccess(t, tt, ui.RoleButton, "放大窗口", 0)
+	tt.Frame()
+	full := access(t, tt, ui.RoleTextField, "YAML 配置", 0).Bounds
+	if full.W <= big.W || full.H < big.H {
+		t.Fatalf("enlarged to %v x %v from %v x %v", full.W, full.H, big.W, big.H)
+	}
+	clickAccess(t, tt, ui.RoleButton, "完成", 0)
+	if d.dlg.srcOpen || d.sources[1].yaml != "proxies: []" || d.sources[0].url != "" || d.sources[2].links != "" {
+		t.Fatalf("after editing: %+v", d.sources)
+	}
+	// 节点链接 has a hint below its editor: it fits as well, in a small window too.
+	for _, size := range [][2]int{{1000, 640}, {390, 844}} {
+		d.dlg.src, d.dlg.srcOpen, d.dlg.srcBig = 2, true, false
+		tt.SetSize(size[0], size[1])
+		tt.Frame()
+		tt.Frame()
+		area, done := access(t, tt, ui.RoleTextField, "节点链接", 0).Bounds, access(t, tt, ui.RoleButton, "完成", 0).Bounds
+		if area.H < 120 || done.Y+done.H > float32(size[1]) || area.Y+area.H > done.Y {
+			t.Fatalf("%v: editor %+v, button %+v", size, area, done)
+		}
+	}
+}
+
+func TestAggregateGraphMembers(t *testing.T) {
+	api := fake.NewInstant()
+	e, _ := testEnv(api)
+	p := NewAggregates(e)
+	tt := ui.NewTester(p.View, 1200, 3000)
+	p.openAggregate(nil)
+	d := &p.agg
+	d.sources[1].yaml = nodesYAML(2)
+	d.applyTemplate("lite")
+	p.previewAggregate(nil)
+	tt.Frame()
+	tt.Frame()
+	if d.preview == nil {
+		t.Fatalf("no preview: %q %q", d.err, d.previewErr)
+	}
+	open := func(name string) {
+		t.Helper()
+		a, ok := tt.Access(name)
+		if !ok {
+			t.Fatalf("no %q", name)
+		}
+		tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+		tt.Advance(time.Second)
+		tt.Frame()
+	}
+	// A group without rules lists its members: groups, policies, nodes.
+	open("🚀 节点选择")
+	for _, m := range []string{"⚡ 自动选择", "直连", "拒绝", "节点 00", "节点 01"} {
+		access(t, tt, ui.RoleRadio, "设为默认："+m, 0)
+	}
+	if r := access(t, tt, ui.RoleRadio, "设为默认：⚡ 自动选择", 0); !r.Checked {
+		t.Fatalf("default = %+v", r)
+	}
+	clickAccess(t, tt, ui.RoleRadio, "设为默认：节点 01", 0)
+	tt.Frame()
+	if g := d.spec.Groups[d.groupIndex(profile.AggModSelect)]; g.Default != "node:节点 01" || d.spec.Template != "" {
+		t.Fatalf("group = %+v", g)
+	}
+	if !tt.HasText("默认：节点 01") || !access(t, tt, ui.RoleRadio, "设为默认：节点 01", 0).Checked || !tt.HasText("设置改过了，预览可能已过时。") {
+		t.Fatalf("after choosing: %q", tt.Texts())
+	}
+	clickAccess(t, tt, ui.RoleButton, "移出 拒绝", 0)
+	tt.Frame()
+	if g := d.spec.Groups[d.groupIndex(profile.AggModSelect)]; len(g.Excluded) != 1 || g.Excluded[0] != "REJECT" {
+		t.Fatalf("group = %+v", g)
+	}
+	access(t, tt, ui.RoleButton, "加回 拒绝", 0)
+
+	// The generated profile has it.
+	clickAccess(t, tt, ui.RoleButton, "生成配置", 0)
+	tt.Frame()
+	var gv model.AggregateGroupView
+	for _, v := range d.preview.GroupViews {
+		if v.ID == profile.AggModSelect {
+			gv = v
+		}
+	}
+	if gv.Default != "节点 01" || gv.Members != 4 || d.previewStale(nil) {
+		t.Fatalf("rebuilt: %+v", gv)
+	}
+	clickAccess(t, tt, ui.RoleButton, "恢复成员", 0)
+	tt.Frame()
+	if g := d.spec.Groups[d.groupIndex(profile.AggModSelect)]; g.Default != "" || g.Excluded != nil || !tt.HasText("默认：⚡ 自动选择") {
+		t.Fatalf("reset: %+v", g)
+	}
+
+	// A group that tests by itself has no default to choose, and keeps a member.
+	open("🚀 节点选择")
+	open("⚡ 自动选择")
+	clickAccess(t, tt, ui.RoleButton, "移出 节点 00", 0)
+	tt.Frame()
+	if g := d.spec.Groups[d.groupIndex(profile.AggModAuto)]; len(g.Excluded) != 1 {
+		t.Fatalf("auto: %+v", g)
+	}
+	if a := access(t, tt, ui.RoleButton, "移出 节点 01", 0); !a.Disabled {
+		t.Fatal("the last member can be removed")
+	}
+	// 编辑分组 from the card.
+	clickAccess(t, tt, ui.RoleButton, "编辑分组", 0)
+	if !d.dlg.group || d.dlg.gIdx != d.groupIndex(profile.AggModAuto) {
+		t.Fatalf("group dialog: %+v", d.dlg)
+	}
+	d.dlg.group = false
+
+	// Saved and opened again, the choice is still there.
+	d.name = "带成员设置"
+	d.setDefaultMember(&d.preview.GroupViews[0], "DIRECT")
+	p.saveAggregate(nil)
+	tt.Frame()
+	for _, s := range api.Subscriptions() {
+		if s.Source == model.SourceAggregate {
+			p.openAggregate(&s)
+		}
+	}
+	tt.Frame()
+	if g := d.spec.Groups[d.groupIndex(profile.AggModSelect)]; g.Default != "DIRECT" {
+		t.Fatalf("stored group = %+v", g)
+	}
+}
+
+// A group removed from the settings since the preview, and a relay group,
+// list their members but cannot be changed.
+func TestAggregateGraphMembersReadOnly(t *testing.T) {
+	api := fake.NewInstant()
+	e, _ := testEnv(api)
+	p := NewAggregates(e)
+	tt := ui.NewTester(p.View, 1200, 3000)
+	p.openAggregate(nil)
+	d := &p.agg
+	d.sources[1].yaml = nodesYAML(20)
+	d.spec.Relays = []model.AggregateRelay{{Name: "🔗 中转", Relay: "节点 0", Landing: "节点 1"}}
+	p.previewAggregate(nil)
+	tt.Frame()
+	tt.Frame()
+	d.groupOpen["🔗 中转"] = true
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !tt.HasText("中转组的成员由「中转代理组」里的正则决定，请在高级模式中修改。") {
+		t.Fatalf("relay: %q", tt.Texts())
+	}
+	last := &d.preview.GroupViews[len(d.preview.GroupViews)-1]
+	if len(last.List) != 10 || last.List[0].Ref != "node:节点 00" {
+		t.Fatalf("relay members = %+v", last.List)
+	}
+	before := d.spec.Clone()
+	d.toggleMember(last, "node:节点 00")
+	gone := &d.preview.GroupViews[2]
+	d.setModule(gone.ID, false)
+	before.Groups = d.spec.Clone().Groups
+	d.toggleMember(gone, gone.List[0].Ref)
+	if before.Template = ""; !reflect.DeepEqual(before, d.spec.Clone()) {
+		t.Fatalf("changed: %+v", d.spec)
+	}
+	// Many members: a search narrows them.
+	d.groupOpen["🔗 中转"], d.groupOpen["🚀 节点选择"] = false, true
+	d.memberQ["🚀 节点选择"] = "节点 1"
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	n := 0
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleRadio && strings.HasPrefix(a.Name, "设为默认：") {
+			n++
+		}
+	}
+	if n != 10 {
+		t.Fatalf("%d members after searching", n)
 	}
 }

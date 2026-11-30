@@ -70,6 +70,32 @@ type AggregateGroup struct {
 	// Filter limits a custom group to the nodes whose name matches
 	// (regexp, "" = every node).
 	Filter string `json:"filter,omitempty"`
+	// Default is the member (AggregateMember.Ref) placed first, which a
+	// select group uses until the user chooses another; "" keeps the
+	// generated order. Excluded are the members left out of the group.
+	// References to members the group does not have are ignored.
+	Default  string   `json:"default,omitempty"`
+	Excluded []string `json:"excluded,omitempty"`
+}
+
+// Kinds of an AggregateMember.
+const (
+	AggMemberNode   = "node"   // a node
+	AggMemberGroup  = "group"  // another group of the spec
+	AggMemberRelay  = "relay"  // a relay group
+	AggMemberPolicy = "policy" // DIRECT or REJECT
+)
+
+// AggregateMember is one proxy or group a proxy group offers, or would
+// if it were not excluded.
+type AggregateMember struct {
+	// Ref names it in AggregateGroup.Default and Excluded:
+	// "node:<final name>", "group:<ID>", "relay:<name>", "DIRECT", "REJECT".
+	Ref  string
+	Kind string // AggMember…
+	Name string // as written in the profile
+	Type string // a node's Mihomo type, a group's AggType…, "" for a policy
+	Off  bool   // in AggregateGroup.Excluded: not in the profile's group
 }
 
 // AggregateRelay is a relay group (中转代理组): the nodes matching Landing
@@ -166,6 +192,7 @@ func (s AggregateSpec) Clone() AggregateSpec {
 	groups := make([]AggregateGroup, len(s.Groups))
 	for i, g := range s.Groups {
 		g.Rules = append([]string(nil), g.Rules...)
+		g.Excluded = append([]string(nil), g.Excluded...)
 		groups[i] = g
 	}
 	if s.Groups != nil {
@@ -211,10 +238,14 @@ type AggregateRuleView struct {
 type AggregateGroupView struct {
 	ID      string // AggregateGroup.ID ("" for a relay group)
 	Name    string
-	Type    string   // the group type as configured (AggType…)
-	Default string   // its first member: what it selects until changed
-	Members int      // proxies and groups it offers
-	Rules   []string // labels of the rules targeting it
+	Type    string // the group type as configured (AggType…)
+	Default string // its first member: what it selects until changed
+	Members int    // proxies and groups it offers
+	// List are the members in their generated order (Default moves one to
+	// the front of the profile's group, not of this list), with the
+	// excluded ones.
+	List  []AggregateMember
+	Rules []string // labels of the rules targeting it
 }
 
 // AggregateSourceReport says what one source contributed.

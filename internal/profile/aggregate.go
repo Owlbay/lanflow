@@ -802,7 +802,8 @@ type aggGroupPlan struct {
 	name    string
 	typ     string
 	members []string
-	skip    bool // a filtered group with no node
+	list    []model.AggregateMember // every member, with the excluded ones
+	skip    bool                    // a filtered group with no node
 }
 
 func (g *aggGen) profile() *yaml.Node {
@@ -938,6 +939,34 @@ func (g *aggGen) profile() *yaml.Node {
 			p.members = cat([]string{selectName}, h, []string{"DIRECT", "REJECT"}, nodes)
 		}
 		p.members = without(p.members, p.name)
+	}
+
+	// What the user chose for each group: the members left out, and the
+	// one placed first.
+	memberOf := map[string]model.AggregateMember{
+		"DIRECT": {Ref: "DIRECT", Kind: model.AggMemberPolicy, Name: "DIRECT"},
+		"REJECT": {Ref: "REJECT", Kind: model.AggMemberPolicy, Name: "REJECT"},
+	}
+	for _, n := range g.nodes {
+		memberOf[n.name] = model.AggregateMember{Ref: model.AggMemberNode + ":" + n.name, Kind: model.AggMemberNode, Name: n.name, Type: n.typ}
+	}
+	for _, p := range plans {
+		memberOf[p.name] = model.AggregateMember{Ref: model.AggMemberGroup + ":" + p.g.ID, Kind: model.AggMemberGroup, Name: p.name, Type: p.typ}
+	}
+	for _, r := range relays {
+		memberOf[r.name] = model.AggregateMember{Ref: model.AggMemberRelay + ":" + r.name, Kind: model.AggMemberRelay, Name: r.name, Type: model.AggTypeSelect}
+	}
+	for i := range plans {
+		p := &plans[i]
+		if p.skip {
+			continue
+		}
+		for _, m := range p.members {
+			p.list = append(p.list, memberOf[m])
+		}
+		if !chooseMembers(p) {
+			g.warnings = append(g.warnings, g.tr.text("groupEmptied", p.name))
+		}
 	}
 
 	// Rules: the custom ones first, then each group's rule sets in group
@@ -1098,7 +1127,7 @@ func (g *aggGen) profile() *yaml.Node {
 		}
 		pg.Content = append(pg.Content, aggGroupNode(p.name, p.typ, p.members))
 		g.groupNames = append(g.groupNames, p.name)
-		view := model.AggregateGroupView{ID: p.g.ID, Name: p.name, Type: p.typ, Members: len(p.members)}
+		view := model.AggregateGroupView{ID: p.g.ID, Name: p.name, Type: p.typ, Members: len(p.members), List: p.list}
 		if len(p.members) > 0 {
 			view.Default = p.members[0]
 		}
@@ -1112,7 +1141,11 @@ func (g *aggGen) profile() *yaml.Node {
 	for _, r := range relays {
 		pg.Content = append(pg.Content, aggGroupNode(r.name, model.AggTypeSelect, r.members))
 		g.groupNames = append(g.groupNames, r.name)
-		g.groupViews = append(g.groupViews, model.AggregateGroupView{Name: r.name, Type: model.AggTypeSelect, Default: r.members[0], Members: len(r.members)})
+		view := model.AggregateGroupView{Name: r.name, Type: model.AggTypeSelect, Default: r.members[0], Members: len(r.members)}
+		for _, m := range r.members {
+			view.List = append(view.List, memberOf[m])
+		}
+		g.groupViews = append(g.groupViews, view)
 	}
 
 	root := mapNode()
@@ -1143,6 +1176,32 @@ func (g *aggGen) profile() *yaml.Node {
 		mapSet(root, "listeners", ls)
 	}
 	return root
+}
+
+// chooseMembers applies the Default and Excluded of p's group to its
+// members and marks the excluded ones in its list. Excluding every member
+// would leave a group the core refuses: nothing is excluded then, and it
+// reports false.
+func chooseMembers(p *aggGroupPlan) bool {
+	var kept []string
+	for _, m := range p.list {
+		if contains(p.g.Excluded, m.Ref) {
+			continue
+		}
+		if m.Ref == p.g.Default {
+			kept = append([]string{m.Name}, kept...)
+		} else {
+			kept = append(kept, m.Name)
+		}
+	}
+	if len(kept) == 0 {
+		return len(p.list) == 0
+	}
+	p.members = kept
+	for i := range p.list {
+		p.list[i].Off = contains(p.g.Excluded, p.list[i].Ref)
+	}
+	return true
 }
 
 // aggGroupNode writes a proxy group of type typ (model.AggType…).

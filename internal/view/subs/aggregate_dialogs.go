@@ -22,6 +22,7 @@ const aggLibRows = 60
 type aggDialogs struct {
 	// A source opened large (展开编辑).
 	srcOpen bool
+	srcBig  bool // filling the window
 	src     int
 
 	// 自动处理: keep / drop patterns, one per line.
@@ -133,19 +134,45 @@ func (p *Page) aggSourceDialog(c *ui.Context, subs []model.Subscription) {
 	for _, l := range subChoices(subs, d.id) {
 		subLabels = append(subLabels, l.label)
 	}
-	ui.Modal(c, &g.srcOpen, func() {
-		ui.Column(c.Key(fmt.Sprintf("srcdlg-%d", f.uid))).Width(env.DialogWidth(c, 560)).Gap(10).Children(func() {
-			dialogTitle(c, aggKindLabel(f.kind)+" #"+fmt.Sprint(g.src+1), "")
-			field(c, i18n.T("显示名称（可选）"), func() {
-				ui.TextInput(c.Key("name"), &f.name).Placeholder(aggKindLabel(f.kind)).Label(i18n.T("显示名称"))
-			})
-			p.aggSourceBody(c, f, subLabels, 10, 24)
-			field(c, i18n.T("名称前缀"), func() {
-				ui.TextInput(c.Key("prefix"), &f.prefix).Placeholder(i18n.T("可选，例如「机场A · 」")).Label(i18n.T("名称前缀"))
-			})
-			ui.Checkbox(c.Key("enabled"), &f.enabled, i18n.T("启用这个来源"))
-			dialogButtons(c, "", i18n.T("完成"), nil, func() { g.srcOpen = false })
+	// The editor takes the height the window leaves the rest of the dialog.
+	text := aggKinds[f.kind] == model.AggSourceYAML || aggKinds[f.kind] == model.AggSourceLinks
+	opt := env.DialogOptions{Title: aggKindLabel(f.kind) + " #" + fmt.Sprint(g.src+1), Width: 760}
+	if text {
+		opt.Expanded = &g.srcBig
+	}
+	name := func() {
+		field(c, i18n.T("显示名称（可选）"), func() {
+			ui.TextInput(c.Key("name"), &f.name).Placeholder(aggKindLabel(f.kind)).Label(i18n.T("显示名称")).FillWidth()
 		})
+	}
+	prefix := func() {
+		field(c, i18n.T("名称前缀"), func() {
+			ui.TextInput(c.Key("prefix"), &f.prefix).Placeholder(i18n.T("可选，例如「机场A · 」")).Label(i18n.T("名称前缀")).FillWidth()
+		})
+	}
+	env.Dialog(c, &g.srcOpen, opt, func() {
+		col := ui.Column(c.Key(fmt.Sprintf("srcdlg-%d", f.uid))).Gap(10).MinHeight(0).Shrink(1)
+		if g.srcBig && text {
+			col.Grow(1)
+		}
+		col.Children(func() {
+			if w, _ := c.Size(); w > 0 && w < 640 {
+				name()
+				prefix()
+			} else {
+				ui.Row(c).Gap(10).Shrink(0).Children(func() {
+					ui.Column(c).Grow(1).Basis(0).Children(name)
+					ui.Column(c).Grow(1).Basis(0).Children(prefix)
+				})
+			}
+			p.aggSourceBody(c, f, subLabels, true)
+		})
+	}, func() {
+		ui.Checkbox(c.Key("enabled"), &f.enabled, i18n.T("启用这个来源"))
+		ui.Spacer(c)
+		if ui.PrimaryButton(c, i18n.T("完成")).Clicked() {
+			g.srcOpen = false
+		}
 	})
 }
 
@@ -339,6 +366,9 @@ func (p *Page) saveGroup() string {
 		d.nextUID++
 	} else {
 		gr = groups[g.gIdx]
+		if profile.AggGroupType(gr) != g.gType {
+			gr.Default = "" // the new type has its own
+		}
 	}
 	if gr.Custom {
 		gr.Name, gr.Type, gr.Filter, gr.Rules = name, g.gType, strings.TrimSpace(g.gFilter), append([]string(nil), g.gRules...)

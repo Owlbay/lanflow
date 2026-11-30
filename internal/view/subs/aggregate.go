@@ -52,6 +52,7 @@ type aggSrcForm struct {
 	sub     string // the chosen subscription's label (subChoices)
 	prefix  string
 	enabled bool
+	height  float32 // of the card's text area, as dragged; 0 = by its lines
 }
 
 // aggEditor is the editor's state; open replaces the table with it.
@@ -101,6 +102,7 @@ type aggEditor struct {
 	previewErr string
 	view       int // aggViewYAML / aggViewGraph
 	groupOpen  map[string]bool
+	memberQ    map[string]string // the search in an opened group's members, by group
 }
 
 // openAggregate opens the editor: a new aggregate subscription when sub
@@ -109,7 +111,7 @@ func (p *Page) openAggregate(sub *model.Subscription) {
 	d := &p.agg
 	*d = aggEditor{open: true, session: d.session + 1, use: !p.e.API.Status().HasSubscriptions, view: aggViewGraph,
 		sections: map[string]bool{"sources": true, "nodes": true, "groups": true}, cats: map[string]bool{profile.AggCatCore: true},
-		groupOpen: map[string]bool{}, ruleType: model.AggRuleDomainSuffix}
+		groupOpen: map[string]bool{}, memberQ: map[string]string{}, ruleType: model.AggRuleDomainSuffix}
 	p.loadTemplates()
 	if sub == nil {
 		d.name = i18n.T("聚合订阅")
@@ -362,6 +364,80 @@ func (d *aggEditor) setModule(id string, on bool) {
 	gs = append(gs, model.AggregateGroup{ID: id})
 	d.spec.Groups = append(gs, d.spec.Groups[at:]...)
 	d.spec.Template = ""
+}
+
+// canEditGroup reports whether the members of a previewed group can be
+// changed: it is still a group of the spec, or one every profile has.
+func (d *aggEditor) canEditGroup(id string) bool {
+	if id == "" {
+		return false // a relay group
+	}
+	return d.groupIndex(id) >= 0 || id == profile.AggModSelect || id == profile.AggModFinal
+}
+
+// editMembers changes the spec's group of the preview's group gv, and
+// shows the change in the preview without building it again.
+func (d *aggEditor) editMembers(gv *model.AggregateGroupView, edit func(g *model.AggregateGroup)) {
+	if !d.canEditGroup(gv.ID) {
+		return
+	}
+	d.setModule(gv.ID, true) // a required group the spec leaves out
+	d.spec.Groups = append([]model.AggregateGroup(nil), d.spec.Groups...)
+	g := &d.spec.Groups[d.groupIndex(gv.ID)]
+	edit(g)
+	d.spec.Template = ""
+	gv.Default, gv.Members = "", 0
+	for i := range gv.List {
+		m := &gv.List[i]
+		m.Off = indexOf(g.Excluded, m.Ref) >= 0
+		if m.Off {
+			continue
+		}
+		gv.Members++
+		if gv.Default == "" || m.Ref == g.Default {
+			gv.Default = m.Name
+		}
+	}
+}
+
+// setDefaultMember makes a member the one the group starts with.
+func (d *aggEditor) setDefaultMember(gv *model.AggregateGroupView, ref string) {
+	d.editMembers(gv, func(g *model.AggregateGroup) {
+		g.Default = ref
+		if ref == gv.List[0].Ref {
+			g.Default = ""
+		}
+		g.Excluded = withoutItem(g.Excluded, ref)
+	})
+}
+
+// toggleMember leaves a member out of the group, or puts it back. The
+// last one stays.
+func (d *aggEditor) toggleMember(gv *model.AggregateGroupView, ref string) {
+	d.editMembers(gv, func(g *model.AggregateGroup) {
+		if indexOf(g.Excluded, ref) >= 0 {
+			g.Excluded = withoutItem(g.Excluded, ref)
+			return
+		}
+		if gv.Members <= 1 {
+			return
+		}
+		g.Excluded = append(append([]string(nil), g.Excluded...), ref)
+		if g.Default == ref {
+			g.Default = ""
+		}
+	})
+}
+
+// withoutItem is list without s, nil when nothing is left.
+func withoutItem(list []string, s string) []string {
+	var out []string
+	for _, x := range list {
+		if x != s {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // dropTargets moves the custom rules that targeted a removed group to

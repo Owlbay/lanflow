@@ -113,7 +113,7 @@ func (p *Page) aggSourceSummary(c *ui.Context, subs []model.Subscription) {
 }
 
 // aggGraph draws the visualisation: totals, a card per proxy group (its
-// type, default choice and, opened, its rules), and the node list.
+// type, default choice and, opened, its members and rules), and the node list.
 func (p *Page) aggGraph(c *ui.Context) {
 	t := c.Theme()
 	k := p.e.Kit
@@ -136,27 +136,25 @@ func (p *Page) aggGraph(c *ui.Context) {
 		stat(len(pv.Groups), i18n.T("代理组"), t.Success)
 		stat(pv.RuleSets, i18n.T("规则集"), t.Warning)
 	})
-	for _, g := range pv.GroupViews {
+	for i := range pv.GroupViews {
+		g := &pv.GroupViews[i]
 		open := d.groupOpen[g.Name]
 		cb := ui.CollapsibleBase(c.Key("gv-"+g.Name), &open)
 		cb.Trigger.Gap(8).AlignItems(ui.Center).Padding(8, 10).Radius(10).Background(t.Background).Border(1, t.Accent.Alpha(0.25)).Label(g.Name).Children(func() {
-			ui.Box(c).TextColor(t.TextMuted).Rotate(90 * cb.Progress()).Opacity(map[bool]float32{true: 1, false: 0}[len(g.Rules) > 0]).Children(func() { k.Icon(c, "chevron", 11) })
+			ui.Box(c).TextColor(t.TextMuted).Rotate(90 * cb.Progress()).Children(func() { k.Icon(c, "chevron", 11) })
 			ui.Text(c, g.Name).FontSize(13).FontWeight(500).SingleLine().Shrink(1)
 			ui.Spacer(c)
 			ui.Column(c).Gap(1).AlignItems(ui.End).Shrink(0).Children(func() {
 				ui.Text(c, typeLabel(g.Type)).FontSize(11.5).SingleLine()
-				def := g.Default
-				switch def {
-				case "DIRECT":
-					def = i18n.T("直连")
-				case "REJECT":
-					def = i18n.T("拒绝")
-				}
-				ui.Text(c, i18n.Tf("默认：%s", def)).FontSize(11).TextColor(t.TextMuted).SingleLine().MaxWidth(160)
+				ui.Text(c, i18n.Tf("默认：%s", memberLabel(g.Default))).FontSize(11).TextColor(t.TextMuted).SingleLine().MaxWidth(160)
 			})
 		})
 		cb.Panel(func() {
-			ui.Column(c).Gap(3).Padding(4, 12, 6, 30).Children(func() {
+			ui.Column(c).Gap(3).Padding(4, 4, 6, 20).Children(func() {
+				p.aggGroupMembers(c, g)
+				if len(g.Rules) > 0 {
+					ui.Text(c, i18n.T("规则")).FontSize(11.5).FontWeight(600).Margin(6, 0, 0, 0)
+				}
 				for _, r := range g.Rules {
 					ui.Text(c, r).FontSize(11.5).Font("monospace").TextColor(t.TextMuted).SingleLine()
 				}
@@ -189,4 +187,136 @@ func (p *Page) aggGraph(c *ui.Context) {
 			})
 		}
 	})
+}
+
+// memberLabel is how the editor shows a group member's name.
+func memberLabel(name string) string {
+	switch name {
+	case "DIRECT":
+		return i18n.T("直连")
+	case "REJECT":
+		return i18n.T("拒绝")
+	}
+	return name
+}
+
+// aggMemberRows is how many members an opened group lists at once, and
+// aggMemberSearch from how many on it has a search field.
+const (
+	aggMemberRows   = 100
+	aggMemberSearch = 12
+)
+
+// aggGroupMembers lists the members of a group of the preview. A select
+// group's members can be made its default; any can be left out.
+func (p *Page) aggGroupMembers(c *ui.Context, g *model.AggregateGroupView) {
+	t := c.Theme()
+	k := p.e.Kit
+	d := &p.agg
+	editable := d.canEditGroup(g.ID)
+	// The types that choose by themselves have no default to set.
+	choose := editable && (g.Type == model.AggTypeSelect || g.Type == model.AggTypeRejectFirst || g.Type == model.AggTypeDirectFirst)
+	i := d.groupIndex(g.ID)
+	ui.Row(c.Key("mhead")).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, i18n.T("成员")).FontSize(11.5).FontWeight(600).SingleLine()
+		ui.Text(c, strconv.Itoa(g.Members)).FontSize(11.5).TextColor(t.TextMuted).FontFeatures("tnum")
+		ui.Spacer(c)
+		if editable && i >= 0 {
+			if gr := d.spec.Groups[i]; gr.Default != "" || len(gr.Excluded) > 0 {
+				if ui.Button(c, i18n.T("恢复成员")).FontSize(11.5).Padding(2, 8).MinHeight(22).Clicked() {
+					d.editMembers(g, func(gr *model.AggregateGroup) { gr.Default, gr.Excluded = "", nil })
+				}
+			}
+			if p.aggIconButton(c, "edit", i18n.T("编辑分组"), false) {
+				d.dlg.openGroup(d.spec, i)
+			}
+		}
+	})
+	note := i18n.T("点成员设为默认，点眼睛移出或加回。代理页里已经手动选过的组沿用那次的选择。")
+	switch {
+	case g.ID == "":
+		note = i18n.T("中转组的成员由「中转代理组」里的正则决定，请在高级模式中修改。")
+	case !editable:
+		note = i18n.T("这个组已经不在当前设置里，请重新生成预览。")
+	case !choose:
+		note = i18n.T("这类组自动挑选节点；点眼睛移出或加回成员。")
+	}
+	ui.Text(c, note).FontSize(11).TextColor(t.TextMuted)
+	q := ""
+	if len(g.List) > aggMemberSearch {
+		text := d.memberQ[g.Name]
+		ui.TextInput(c.Key("mq"), &text).Placeholder(i18n.T("搜索成员")).Label(i18n.T("搜索成员")).FontSize(12).FillWidth()
+		d.memberQ[g.Name] = text
+		q = strings.ToLower(strings.TrimSpace(text))
+	}
+	shown := 0
+	var def, toggle string
+	for _, m := range g.List {
+		name := memberLabel(m.Name)
+		if q != "" && !strings.Contains(strings.ToLower(m.Name+" "+name+" "+m.Type), q) {
+			continue
+		}
+		if shown == aggMemberRows {
+			ui.Text(c, i18n.T("还有更多成员未列出，请用搜索查找")).FontSize(11.5).TextColor(t.TextMuted)
+			break
+		}
+		shown++
+		isDef := !m.Off && m.Name == g.Default
+		typ := strings.ToUpper(m.Type)
+		if m.Kind == model.AggMemberGroup || m.Kind == model.AggMemberRelay {
+			typ = typeLabel(m.Type)
+		}
+		ui.Row(c.Key("m-" + m.Ref)).Gap(4).AlignItems(ui.Center).Radius(8).Background(t.Background).Children(func() {
+			inner := func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Opacity(map[bool]float32{true: 0.45, false: 1}[m.Off]).Children(func() {
+					if choose {
+						ring := t.Border
+						if isDef {
+							ring = t.Accent
+						}
+						ui.Box(c).Size(12, 12).Radius(6).Border(1.5, ring).Center().Shrink(0).Children(func() {
+							if isDef {
+								ui.Box(c).Size(6, 6).Radius(3).Background(t.Accent)
+							}
+						})
+					}
+					ui.Text(c, name).FontSize(12).SingleLine().Shrink(1).Grow(1).MinWidth(0)
+					if typ != "" {
+						kind := "gray"
+						if m.Kind != model.AggMemberNode {
+							kind = "accent"
+						}
+						k.Tag(c, typ, kind)
+					}
+				})
+			}
+			if choose {
+				b := ui.Button(c.Key("def"), "").Label(i18n.Tf("设为默认：%s", name)).Role(ui.RoleRadio).Checked(isDef).Padding(3, 8).MinHeight(26).
+					Background(ui.Color{}).Border(0, ui.Color{}).TextColor(t.Text).Justify(ui.Start).Grow(1).Shrink(1).MinWidth(0)
+				if b.Children(inner).Clicked() {
+					def = m.Ref
+				}
+			} else {
+				ui.Row(c).Padding(3, 8).MinHeight(26).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(inner)
+			}
+			if editable {
+				icon, label := "eye", i18n.Tf("移出 %s", name)
+				if m.Off {
+					icon, label = "eye-off", i18n.Tf("加回 %s", name)
+				}
+				if p.aggIconButton(c, icon, label, !m.Off && g.Members <= 1) {
+					toggle = m.Ref
+				}
+			}
+		})
+	}
+	if shown == 0 {
+		ui.Text(c, i18n.T("没有匹配的成员")).FontSize(11.5).TextColor(t.TextMuted)
+	}
+	if def != "" {
+		d.setDefaultMember(g, def)
+	}
+	if toggle != "" {
+		d.toggleMember(g, toggle)
+	}
 }
