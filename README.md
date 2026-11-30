@@ -12,7 +12,7 @@ macOS · Windows · Linux · Android
 [![CI](https://github.com/Owlbay/lanflow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Owlbay/lanflow/actions/workflows/ci.yml)
 [![许可证](https://img.shields.io/github/license/Owlbay/lanflow?label=%E8%AE%B8%E5%8F%AF%E8%AF%81&color=38BDF8)](LICENSE)
 
-[下载安装](#下载安装) · [快速上手](#快速上手) · [功能一览](docs/features.md) · [文档](#文档) · [反馈问题](https://github.com/Owlbay/lanflow/issues)
+[安装](#安装) · [快速上手](#快速上手) · [功能一览](docs/features.md) · [文档](#文档) · [反馈问题](https://github.com/Owlbay/lanflow/issues)
 
 </div>
 
@@ -43,7 +43,7 @@ macOS · Windows · Linux · Android
 
 Linux 版为第一期，尚未在真实桌面上验证，详见 [docs/linux.md](docs/linux.md)；安卓版详见 [docs/phone-android.md](docs/phone-android.md)。
 
-## 下载安装
+## 安装
 
 从 **[最新 Release](https://github.com/Owlbay/lanflow/releases/latest)** 选择对应的文件：
 
@@ -72,8 +72,10 @@ curl -fsSL https://github.com/Owlbay/lanflow/releases/latest/download/install.sh
 
 **Android**：需允许浏览器或文件管理器「安装未知应用」。应用内不检查更新，新版本下载后直接覆盖安装。
 
+### 验证下载
+
 <details>
-<summary><b>验证下载</b></summary>
+<summary>校验安装包的哈希与构建来源</summary>
 
 每个 Release 附带 `SHA256SUMS.txt`。把它和安装包放在同一目录后：
 
