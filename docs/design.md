@@ -575,7 +575,7 @@ api.github.com:443       git           GEOSITE         节点选择›东京03  
 | TUN 模式（增强模式） | 开关；首次打开时引导安装权限组件。已安装的权限组件来自另一个版本时，下方显示黄色提示条「TUN 模式暂不可用，需要重新安装权限组件」+「重新安装…」 | P2 |
 | TUN 协议栈 | 下拉：mixed / system / gvisor / mips，说明「一般保持 mixed；兼容性问题时可改为 system 或 gvisor；mips 是内核新的用户态协议栈」；TUN 可用时才显示。默认仍为 mixed（Mihomo v1.19.32 起自身默认是 mips，澜流不跟随，待虚拟机比较后再定） | P2 |
 | 自动设置系统 DNS | 开关（仅 macOS，TUN 可用时才显示），默认开启；说明「开启 TUN 时把系统 DNS 指向 223.5.5.5，让 DNS 查询经过澜流；关闭 TUN 或退出时恢复原设置」 | P2 |
-| aTrust 兼容 | 开关 +「配置…」，规则见 README「与其他代理软件共存」 | P2 |
+| aTrust 兼容 | 开关 +「配置…」，规则见 [coexist.md](coexist.md) | P2 |
 | Tailscale 兼容 | 开关（默认开启）+「配置…」（域名、DNS、子网路由）；说明随检测结果变化（网卡、tailnet 后缀、出口节点冲突），规则见 [tailscale.md](tailscale.md) | P2 |
 | 内置 Tailscale | 开关（默认关闭，只在本机）+ 设备名、控制服务器、子网路由与出口节点、「登录…」；与 Tailscale 兼容互斥，见 [tailscale.md](tailscale.md) | P2 |
 | 进阶 TUN 参数 | 一行「MTU、严格路由与排除网段」+「前往高级设置」，跳到高级栏的 TUN 分组 | P2 |

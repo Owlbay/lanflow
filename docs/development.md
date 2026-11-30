@@ -43,6 +43,36 @@ CI 使用的 staticcheck 与 govulncheck 版本固定在 `.github/workflows/ci.y
 
 `go run ./tools/landgrid` 重新生成出口地图用的陆地点阵 `internal/geo/land_data.go`（Natural Earth 数据）。
 
+## 目录
+
+| 目录 | 职责 |
+| --- | --- |
+| `main*.go` | 入口：后台服务进程（`--service`）与窗口进程、单进程排障模式、`ctl` / `mcp` / `capture-agent` 子命令 |
+| `internal/split`、`internal/autostart` | 两个进程的启动、连接与交接；登录时启动后台服务 |
+| `internal/model` | 共享数据类型 |
+| `internal/app` | 服务层（`app.API` 的实现）；`app/remote` 为窗口进程使用的远程客户端；`app/fake` 为界面开发用的模拟数据 |
+| `internal/core` | Mihomo 进程管理（unix socket / 命名管道控制，无 TCP 端口） |
+| `internal/controller` | Mihomo REST / WebSocket 客户端 |
+| `internal/profile` | 订阅存储与下载、覆写合并、运行时配置合成 |
+| `internal/syncfile` | 配置同步文件 `lanflow.yaml` 的格式、校验与 JSON Schema |
+| `internal/capture` | HTTPS 解密：解密子进程（`agent`）、根证书（`ca`）、系统信任（`trust`）、打码（`redact`）、HAR 导出（`har`） |
+| `internal/platform/sysproxy`、`sysdns`、`netinfo` | 系统代理、系统 DNS、本机网络信息 |
+| `internal/platform/atrust` | 深信服 aTrust 等分隧道 VPN 的检测 |
+| `internal/platform/procicon` | 应用图标 |
+| `internal/platform/helper`、`cmd/lanflow-helper` | TUN 权限组件（macOS LaunchDaemon / Windows 服务） |
+| `internal/geo`、`internal/locate` | 节点名识别、Cloudflare trace 实测、中转分析、陆地点阵 |
+| `internal/applog` | 澜流运行日志与本地错误收集 |
+| `internal/i18n` | 界面文案（简体中文为源语言，另有英文） |
+| `internal/netx`、`internal/fsx`、`internal/seqring` | 不走系统代理的 HTTP 客户端、原子写文件、跨进程增量读取用的环形缓冲 |
+| `internal/view/...` | 界面：外壳、托盘与各页面 |
+| `internal/rpc` | 本机接口（JSON-RPC 服务端、权限分级、审计与撤销）与方法清单 |
+| `internal/ctl`、`internal/mcp`、`skills/lanflow` | `lanflow ctl`、`lanflow mcp` 与配套的 Claude skill |
+| `scripts/` | 下载内核、准备打包资源与许可证材料、构建应用、虚拟机测试 |
+| `tools/landgrid` | 生成陆地点阵数据 |
+| `examples/feedback-worker` | 反馈上报服务的 Cloudflare Worker 示例 |
+
+技术方案见 [architecture.md](architecture.md)、[service-split.md](service-split.md)（后台服务与本机接口）、[capture.md](capture.md)（HTTPS 解密）、[config-sync.md](config-sync.md)、[advanced.md](advanced.md)、[exit-map.md](exit-map.md)、[feedback-api.md](feedback-api.md)。
+
 ## CI
 
 `.github/workflows/ci.yml` 在 PR 和推送到 main 时运行，也可以手动触发。每个作业都设了超时。
