@@ -118,3 +118,13 @@ func TestPalettePageTitleKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestPaletteGroupUsesLocalizedTypeName(t *testing.T) {
+	_, s, tt := newTest(t)
+	s.OpenSearch()
+	tt.Frame()
+	tt.Type("节点选择")
+	if !tt.HasText("选择 ·") || tt.HasText("Selector") {
+		t.Fatalf("expected localized group type in palette, got %q", tt.Texts())
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 )
 
 // FmtSpeed formats bytes per second: "0 B/s", "12.4 KB/s", "1.23 MB/s".
@@ -155,6 +156,24 @@ func TargetName(t string) string {
 		return i18n.T("拒绝")
 	}
 	return t
+}
+
+// GroupTypeName returns the localized display name of a proxy group type.
+func GroupTypeName(t model.GroupType) string {
+	switch t {
+	case model.GroupSelect:
+		return i18n.T("选择")
+	case model.GroupURLTest:
+		return i18n.T("自动测速")
+	case model.GroupFallback:
+		return i18n.T("故障转移")
+	case model.GroupLoadBalance:
+		return i18n.T("负载均衡")
+	case model.GroupRelay:
+		return i18n.T("链式代理")
+	default:
+		return string(t)
+	}
 }
 
 // sameDay reports whether a and b fall on the same calendar day, so that

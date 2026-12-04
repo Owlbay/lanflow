@@ -425,22 +425,7 @@ func (p *Page) filterNodes(g model.ProxyGroup, px model.ProxySnapshot) []string 
 	return nodes
 }
 
-func groupTypeName(t model.GroupType) string {
-	switch t {
-	case model.GroupSelect:
-		return i18n.T("选择")
-	case model.GroupURLTest:
-		return i18n.T("自动测速")
-	case model.GroupFallback:
-		return i18n.T("故障转移")
-	case model.GroupLoadBalance:
-		return i18n.T("负载均衡")
-	case model.GroupRelay:
-		return i18n.T("链式代理")
-	default:
-		return string(t)
-	}
-}
+func groupTypeName(t model.GroupType) string { return env.GroupTypeName(t) }
 
 // isOpen returns whether a group is expanded: by default all groups start
 // collapsed (matching Clash Party) except GLOBAL in global mode.
@@ -506,7 +491,7 @@ func (p *Page) group(c *ui.Context, g model.ProxyGroup, nodes []string, matched 
 			parts.Trigger.Grow(1).MinHeight(40).Padding(6, 12).Gap(8).AlignItems(ui.Center).Label(g.Name).Children(func() {
 				ui.Box(c).TextColor(t.TextMuted).Children(func() { k.Icon(c, "chevron", 12) }).Rotate(90 * parts.Progress())
 				p.groupIcon(c, g.Icon)
-				ui.Text(c, g.Name).FontSize(13).FontWeight(600).SingleLine().Shrink(1).Tooltip(g.Name)
+				ui.Text(c, g.Name).FontSize(13).FontWeight(600).SingleLine().Shrink(1).MinWidth(0).Tooltip(g.Name)
 				if g.Name == px.MainGroup {
 					k.Tag(c, i18n.T("主代理组"), "gray")
 				}
@@ -523,9 +508,9 @@ func (p *Page) group(c *ui.Context, g model.ProxyGroup, nodes []string, matched 
 				case p.query != "":
 					meta = i18n.Tn(matched, "%s · %d 个匹配", meta, matched)
 				}
-				ui.Text(c, meta).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).Tooltip(meta)
+				ui.Text(c, meta).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(2).MinWidth(0).Tooltip(meta)
 				if inForce { // the hops of a chain in force
-					ui.Text(c, now).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).Tooltip(now)
+					ui.Text(c, now).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).Tooltip(now)
 				}
 			})
 			if now != "" {
