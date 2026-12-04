@@ -665,7 +665,7 @@ jobs:
           subject-checksums: artifacts/SHA256SUMS.txt
 
       - name: Publish release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           name: 澜流 Lanflow ${{ github.ref_name }}
           files: artifacts/*
@@ -677,7 +677,7 @@ jobs:
       # Installed apps read update-<platform>.json of the latest release
       # (mygo.json "updates"); publishing them makes the update live.
       - name: Publish update manifests
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: update-*.json
           fail_on_unmatched_files: true
