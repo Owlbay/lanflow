@@ -130,3 +130,19 @@ func KV(c *ui.Context, k, v string, labelW float32, oneLine bool, extra func()) 
 		}
 	})
 }
+
+// HorizontalWheel maps vertical mouse-wheel scrolling over a horizontal scroll
+// strip to horizontal offset changes when the strip overflows, while letting
+// vertical scroll pass through when there is no horizontal overflow.
+func HorizontalWheel(el ui.Element, st *ui.ScrollState) ui.Element {
+	if st == nil {
+		return el
+	}
+	return el.TrackScroll(st).HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind != ui.InputScroll || ev.DX != 0 || ev.DY == 0 || st.MaxX <= 0 {
+			return false
+		}
+		st.X = max(0, min(st.X+ev.DY, st.MaxX))
+		return true
+	})
+}

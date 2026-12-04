@@ -40,6 +40,8 @@ type tray struct {
 	mu          sync.Mutex
 	menu        *mygo.Menu
 	pinnedMenu  *mygo.Menu
+	panel       *mygo.Window
+	panelUI     *trayPanel
 	retained    []retainedMenu
 	sig         string
 	look        trayart.Look                       // what the icon shows
@@ -120,30 +122,48 @@ func startTray(h host) (*tray, error) {
 		tr.mu.Unlock()
 		tr.drawIcon(true)
 		tr.refresh(true)
+		tr.invalidatePanel()
 	})
-	if runtime.GOOS == "linux" {
-		// AppIndicator activation (a double click under GNOME's
-		// AppIndicator extension) opens the window; a click shows the menu.
+	switch runtime.GOOS {
+	case "linux":
+		// AppIndicator only shows menus; a menu item opens the panel.
 		t.OnClick(func() { h.showWindow("") })
-	}
-	if runtime.GOOS == "windows" {
-		// Left click opens the window; right click pops up the installed menu.
+	case "windows":
+		// Left click opens the main window; right click toggles the tray panel.
 		t.OnClick(func() { h.showWindow("") })
-		// Pin the menu about to pop up so its items stay strongly reachable
-		// while TrackPopupMenuEx runs.
-		t.OnRightClick(func() {
-			tr.mu.Lock()
-			tr.pinnedMenu = tr.menu
-			tr.mu.Unlock()
-		})
+		t.OnRightClick(func() { tr.togglePanel() })
+	default:
+		// macOS: click toggles the tray popover panel; right click pops up the native menu.
+		t.OnClick(func() { tr.togglePanel() })
+		t.OnRightClick(func() { tr.popUpContextMenu() })
 	}
 	tr.refresh(true)
 	return tr, nil
 }
 
+func (tr *tray) popUpContextMenu() {
+	if tr.t == nil {
+		return
+	}
+	tr.closePanel()
+	tr.mu.Lock()
+	menu := tr.menu
+	tr.pinnedMenu = menu
+	tr.mu.Unlock()
+	if menu == nil {
+		return
+	}
+	tr.t.SetMenu(menu)
+	defer tr.t.SetMenu(nil)
+	tr.t.PopUpMenu()
+}
+
 func (tr *tray) destroy() {
 	tr.mu.Lock()
 	tr.closed = true
+	p := tr.panel
+	tr.panel = nil
+	tr.panelUI = nil
 	tr.pinnedMenu = nil
 	tr.retained = nil
 	if tr.delayTimer != nil {
@@ -151,6 +171,9 @@ func (tr *tray) destroy() {
 		tr.delayTimer = nil
 	}
 	tr.mu.Unlock()
+	if p != nil {
+		p.Close()
+	}
 	if tr.t != nil {
 		tr.t.Destroy()
 	}
@@ -177,6 +200,7 @@ func (tr *tray) changed(t app.Topic) {
 		if runtime.GOOS == "windows" {
 			tr.setToolTip(st, capOn, false)
 		}
+		tr.invalidatePanel()
 	case app.TopicCapture:
 		capOn := tr.h.hostAPI().CaptureStatus().Enabled
 		tr.mu.Lock()
@@ -185,8 +209,10 @@ func (tr *tray) changed(t app.Topic) {
 		if changed {
 			tr.refresh(false)
 		}
+		tr.invalidatePanel()
 	case app.TopicStatus, app.TopicProxies, app.TopicSubs, app.TopicSettings:
 		tr.refresh(false)
+		tr.invalidatePanel()
 	}
 }
 
@@ -219,10 +245,11 @@ func (tr *tray) refresh(force bool) {
 	}
 	// The delays beside the node names are kept out of the signature:
 	// they change one node at a time while a group is tested.
+	groups := visibleTrayGroups(px, st)
 	var delays strings.Builder
-	if ok {
-		fmt.Fprintf(&sig, "%s=%s;%v;%s;", g.Name, g.Now, tr.menuIcon(g.Icon) != nil, g.Type)
-		for _, n := range g.All {
+	for _, gr := range groups {
+		fmt.Fprintf(&sig, "%s=%s;%v;%s;", gr.Name, gr.Now, tr.menuIcon(gr.Icon) != nil, gr.Type)
+		for _, n := range gr.All {
 			sig.WriteString(n + ",")
 			fmt.Fprintf(&delays, "%d,", px.Proxies[n].Delay)
 		}
@@ -261,7 +288,7 @@ func (tr *tray) refresh(force bool) {
 		tr.retainMenuLocked(tr.menu, now)
 		tr.menu = menu
 		tr.mu.Unlock()
-		if tr.t != nil {
+		if tr.t != nil && runtime.GOOS == "linux" {
 			tr.t.SetMenu(menu)
 		}
 		tr.setToolTip(st, capOn, true)
@@ -408,8 +435,11 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 	busy := st.Core == model.CoreStarting || st.Core == model.CoreMissing
 	items := []*mygo.MenuItem{
 		{ID: "status", Label: statusMenuLabel(st), Icon: tr.statusIcon(st.Core), Click: func(*mygo.MenuItem, *mygo.Window) { h.showWindow("") }},
-		mygo.Separator(),
 	}
+	if runtime.GOOS == "linux" {
+		items = append(items, &mygo.MenuItem{ID: "panel", Label: i18n.T("打开快捷面板…"), Click: func(*mygo.MenuItem, *mygo.Window) { tr.togglePanel() }})
+	}
+	items = append(items, mygo.Separator())
 	if len(extra) > 0 {
 		items = append(items, extra...)
 		items = append(items, mygo.Separator())
@@ -450,6 +480,13 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 				h.runJob(func() error { return api.TestGroupDelay(name) }, i18n.Tf("「%s」测速完成", name))
 			}},
 		)
+	}
+	if groups := visibleTrayGroups(px, st); len(groups) > 1 {
+		items = append(items, &mygo.MenuItem{
+			Label:    i18n.T("全部代理组"),
+			Disabled: !run,
+			Submenu:  tr.groupItems(groups, px),
+		})
 	}
 	curSub := i18n.T("无")
 	for _, sub := range subs {
@@ -571,6 +608,23 @@ func (tr *tray) nodeItems(g model.ProxyGroup, px model.ProxySnapshot) []*mygo.Me
 			item.BadgeTextColor = fg
 		}
 		out = append(out, item)
+	}
+	return out
+}
+
+func (tr *tray) groupItems(groups []model.ProxyGroup, px model.ProxySnapshot) []*mygo.MenuItem {
+	out := make([]*mygo.MenuItem, 0, len(groups))
+	for _, gr := range groups {
+		label := gr.Name
+		if gr.Now != "" {
+			label = i18n.Tf("%s：%s", gr.Name, gr.Now)
+		}
+		out = append(out, &mygo.MenuItem{
+			Label:   label,
+			Icon:    tr.menuIcon(gr.Icon),
+			Badge:   env.GroupTypeName(gr.Type),
+			Submenu: tr.nodeItems(gr, px),
+		})
 	}
 	return out
 }
