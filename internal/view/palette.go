@@ -159,11 +159,11 @@ func (s *Shell) palItems() []palItem {
 				continue
 			}
 			name := g.Name
-			sub := string(g.Type)
+			sub := i18n.Tn(len(g.All), "%s · %d 个节点", env.GroupTypeName(g.Type), len(g.All))
 			if g.Now != "" {
-				sub += " · " + g.Now
+				sub = env.GroupTypeName(g.Type) + " · " + g.Now
 			}
-			add(palGroups, "proxies", g.Name, sub, "group", func() { s.navigate(env.Proxies, name) })
+			add(palGroups, "proxies", g.Name, sub, "group "+string(g.Type), func() { s.navigate(env.Proxies, name) })
 		}
 		names := make([]string, 0, len(px.Proxies))
 		for n := range px.Proxies {
@@ -388,9 +388,9 @@ func (s *Shell) palRow(c *ui.Context, t *ui.Theme, i int, it palItem) {
 		if it.icon != "" {
 			ui.Box(c).Shrink(0).TextColor(t.TextMuted).Children(func() { k.Icon(c, it.icon, 15) })
 		}
-		ui.Text(c, it.title).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
+		ui.Text(c, it.title).FontSize(13).SingleLine().Shrink(1).MinWidth(0).Tooltip(it.title)
 		if it.sub != "" {
-			ui.Text(c, it.sub).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(c, it.sub).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).Tooltip(it.sub)
 		}
 	})
 	if row.Clicked() {

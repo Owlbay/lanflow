@@ -312,12 +312,12 @@ func (p *Page) phoneHead(c *ui.Context, st model.Status, px model.ProxySnapshot,
 // a tap chooses one.
 func (p *Page) phonePills(c *ui.Context, groups []model.ProxyGroup, chosen string) {
 	t := c.Theme()
-	ui.ScrollHorizontal(c.Key("pills")).TrackScroll(&p.phone.pills).Scrollbars(false).FillWidth().Children(func() {
+	env.HorizontalWheel(ui.ScrollHorizontal(c.Key("pills")).Scrollbars(false).FillWidth(), &p.phone.pills).Children(func() {
 		ui.Row(c).Padding(0, env.PhoneGap).Gap(8).AlignItems(ui.Center).Children(func() {
 			for _, g := range groups {
 				cur := g.Name == chosen
 				b := ui.ButtonBase(c.Key("pill:" + g.Name)).Height(env.TouchSize).Shrink(0).AlignItems(ui.Center).
-					Label(g.Name).Cursor(ui.CursorPointer)
+					Label(g.Name).Tooltip(g.Name).Cursor(ui.CursorPointer)
 				pressed := b.Pressed()
 				b.Children(func() {
 					pill := ui.Row(c).Height(34).PaddingX(14).Radius(17).Gap(6).AlignItems(ui.Center)
@@ -331,7 +331,7 @@ func (p *Page) phonePills(c *ui.Context, groups []model.ProxyGroup, chosen strin
 					}
 					pill.Children(func() {
 						p.groupIcon(c, g.Icon)
-						txt := ui.Text(c, g.Name).FontSize(14).SingleLine()
+						txt := ui.Text(c, g.Name).FontSize(14).SingleLine().MaxWidth(160)
 						if cur {
 							txt.FontWeight(600).TextColor(ui.RGB(255, 255, 255))
 						}

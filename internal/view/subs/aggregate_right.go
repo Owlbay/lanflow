@@ -142,11 +142,12 @@ func (p *Page) aggGraph(c *ui.Context) {
 		cb := ui.CollapsibleBase(c.Key("gv-"+g.Name), &open)
 		cb.Trigger.Gap(8).AlignItems(ui.Center).Padding(8, 10).Radius(10).Background(t.Background).Border(1, t.Accent.Alpha(0.25)).Label(g.Name).Children(func() {
 			ui.Box(c).TextColor(t.TextMuted).Rotate(90 * cb.Progress()).Children(func() { k.Icon(c, "chevron", 11) })
-			ui.Text(c, g.Name).FontSize(13).FontWeight(500).SingleLine().Shrink(1)
+			ui.Text(c, g.Name).FontSize(13).FontWeight(500).SingleLine().Shrink(1).MinWidth(0).Tooltip(g.Name)
 			ui.Spacer(c)
 			ui.Column(c).Gap(1).AlignItems(ui.End).Shrink(0).Children(func() {
-				ui.Text(c, typeLabel(g.Type)).FontSize(11.5).SingleLine()
-				ui.Text(c, i18n.Tf("默认：%s", memberLabel(g.Default))).FontSize(11).TextColor(t.TextMuted).SingleLine().MaxWidth(160)
+				ui.Text(c, i18n.Tn(g.Members, "%s · %d 成员", typeLabel(g.Type), g.Members)).FontSize(11.5).SingleLine()
+				defText := i18n.Tf("默认：%s", memberLabel(g.Default))
+				ui.Text(c, defText).FontSize(11).TextColor(t.TextMuted).SingleLine().MaxWidth(160).MinWidth(0).Tooltip(defText)
 			})
 		})
 		cb.Panel(func() {
@@ -156,7 +157,7 @@ func (p *Page) aggGraph(c *ui.Context) {
 					ui.Text(c, i18n.T("规则")).FontSize(11.5).FontWeight(600).Margin(6, 0, 0, 0)
 				}
 				for _, r := range g.Rules {
-					ui.Text(c, r).FontSize(11.5).Font("monospace").TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, r).FontSize(11.5).Font("monospace").TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).Tooltip(r)
 				}
 			})
 		})
@@ -280,7 +281,7 @@ func (p *Page) aggGroupMembers(c *ui.Context, g *model.AggregateGroupView) {
 							}
 						})
 					}
-					ui.Text(c, name).FontSize(12).SingleLine().Shrink(1).Grow(1).MinWidth(0)
+					ui.Text(c, name).FontSize(12).SingleLine().Shrink(1).Grow(1).MinWidth(0).Tooltip(name)
 					if typ != "" {
 						kind := "gray"
 						if m.Kind != model.AggMemberNode {

@@ -31,10 +31,11 @@ type Page struct {
 
 	query    string
 	search   ui.Handle
-	sort     ui.SortOrder
-	list     ui.ListState
-	selected int
-	icons    *procicon.Cache // application icons of the 进程 dimension
+	sort       ui.SortOrder
+	list       ui.ListState
+	selected   int
+	icons      *procicon.Cache // application icons of the 进程 dimension
+	dimsScroll ui.ScrollState
 
 	// chartH is the height of the chart's pane, which the user drags
 	// (the divider between the chart and the table), remembered in the

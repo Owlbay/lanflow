@@ -56,6 +56,8 @@ func init() {
 		"订阅已更新":                       "Subscription updated",
 		"打开官网":                        "Open Website",
 		"更新所有链接订阅（Ctrl+R）":            "Update every link subscription (Ctrl+R)",
+		"%s · %d 成员":                  "%s · %d members",
+		"%s · %d 成员|one":              "%s · %d member",
 	} {
 		en[k] = v
 	}

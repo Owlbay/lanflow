@@ -43,7 +43,7 @@ func (p *Page) phoneList(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	e := p.e
 	// The cut-off last dimension shows that the strip scrolls; a bar
 	// would cover the segments.
-	ui.ScrollHorizontal(c.Key("dims")).Shrink(0).Scrollbars(false).Children(func() {
+	env.HorizontalWheel(ui.ScrollHorizontal(c.Key("dims")).Shrink(0).Scrollbars(false), &p.dimsScroll).Children(func() {
 		ui.Segmented(c.Key("dim"), &p.dim, i18n.Options(dimLabels...)...).Label(i18n.T("统计维度")).Shrink(0)
 	})
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {

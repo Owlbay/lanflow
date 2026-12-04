@@ -412,7 +412,7 @@ func (p *Page) aggNodes(c *ui.Context) {
 				Opacity(map[bool]float32{true: 0.45, false: 1}[n.Hidden]).Children(func() {
 				ui.Text(c, strings.ToUpper(n.Type)).FontSize(10).FontWeight(600).Padding(1, 5).Radius(4).
 					Background(t.Danger.Alpha(0.14)).TextColor(t.Danger).SingleLine().Shrink(0)
-				ui.Text(c, n.Name).FontSize(12.5).SingleLine().Shrink(1).Grow(1).Selectable()
+				ui.Text(c, n.Name).FontSize(12.5).SingleLine().Shrink(1).Grow(1).MinWidth(0).Selectable().Tooltip(n.Name)
 				if n.Relay != "" {
 					k.Tag(c, "⇢ "+n.Relay, "accent")
 				}
