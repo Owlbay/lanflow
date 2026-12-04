@@ -194,7 +194,10 @@ func (p *trayPanel) View(c *ui.Context) {
 	p.mu.Unlock()
 
 	c.Root().Background(ui.Transparent)
-	box := ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(7)
+	// Never taller than the window: when the fonts run taller than the row
+	// budget of trayMaxVisibleRows assumes (Noto CJK on Linux), the node list
+	// gives up the difference so the footer stays on screen.
+	box := ui.Column(c).FillWidth().MaxHeightPercent(100).Padding(10, 12, 10, 12).Gap(7)
 	switch {
 	case c.Vibrancy():
 	case runtime.GOOS == "windows":
@@ -491,7 +494,7 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 	run := st.Core == model.CoreRunning
 	k := kit{}
 
-	ui.Column(c).Radius(10).Background(bg).Border(1, border).Clip().Shrink(0).Children(func() {
+	ui.Column(c).Radius(10).Background(bg).Border(1, border).Clip().Shrink(1).MinHeight(0).Children(func() {
 		if !st.HasSubscriptions {
 			ui.Column(c).Padding(16, 14).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
 				ui.Box(c).TextColor(t.TextMuted).Children(func() { k.Icon(c, "subs", 22) })
@@ -642,7 +645,7 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 
 		ui.List(c.Key("tray-nodes"), &p.nodeList, len(nodes), func(i int) {
 			p.nodeRow(c, t, g, nodes[i], now, selectable, px, groupNames)
-		}).Height(listH).FillWidth().Label(g.Name)
+		}).Height(listH).Shrink(1).MinHeight(min(listH, 2*trayNodeRowH)).FillWidth().Label(g.Name)
 	})
 }
 
@@ -758,7 +761,7 @@ func (p *trayPanel) allGroupsBrowser(c *ui.Context, t *ui.Theme, border ui.Color
 	p.groupList.Key = func(i int) any { return filtered[i].Name }
 	ui.List(c.Key("tray-groups-list"), &p.groupList, len(filtered), func(i int) {
 		p.groupBrowserRow(c, t, filtered[i], filtered[i].Name == active, px, pendingGroup, pendingNode)
-	}).Height(listH).FillWidth().Label(i18n.T("全部代理组"))
+	}).Height(listH).Shrink(1).MinHeight(min(listH, 2*trayGroupRowH)).FillWidth().Label(i18n.T("全部代理组"))
 }
 
 func (p *trayPanel) groupBrowserRow(c *ui.Context, t *ui.Theme, gr model.ProxyGroup, cur bool, px model.ProxySnapshot, pendingGroup, pendingNode string) {
