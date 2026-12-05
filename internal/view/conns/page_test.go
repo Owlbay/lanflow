@@ -485,3 +485,62 @@ func TestCaptureReturnFoldingView(t *testing.T) {
 		t.Fatalf("topologyCaptureChains = %+v", topo)
 	}
 }
+
+// TestChosenRowWithoutFocusKeepsMutedText: since mygo 0.11 a table without
+// the keyboard focus shows its chosen row in a light gray, not the accent.
+// The muted columns then keep their own color: the accent's white text
+// would be unreadable on that gray.
+func TestChosenRowWithoutFocusKeepsMutedText(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 700)
+	if err := tt.Click("slack.com:443"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("搜索连接"); err != nil { // the focus leaves the table
+		t.Fatal(err)
+	}
+	host, ok := tt.Find("slack.com:443")
+	if !ok {
+		t.Fatalf("chosen row gone: %q", tt.Texts())
+	}
+	head, ok := tt.Find("规则")
+	if !ok {
+		t.Fatalf("rule column header missing: %q", tt.Texts())
+	}
+	img := tt.Image()
+	scale := float32(img.Bounds().Dx()) / 1000
+	lum := func(x, y int) float64 {
+		c := img.RGBAAt(x, y)
+		return (0.2126*float64(c.R) + 0.7152*float64(c.G) + 0.0722*float64(c.B)) / 255
+	}
+	x0, x1 := int(head.X*scale), int((head.X+90)*scale)
+	y0, y1 := int(host.Y*scale), int((host.Y+host.H)*scale)
+	// The row's background: the most common luminance in the rule cell.
+	counts := map[int]int{}
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			counts[int(lum(x, y)*100)]++
+		}
+	}
+	bg, most := 0, 0
+	for l, n := range counts {
+		if n > most {
+			bg, most = l, n
+		}
+	}
+	// The muted gray is darker than the row; the accent's white is only
+	// some 14 points brighter than SurfacePressed, so the margin is small.
+	bright := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			if int(lum(x, y)*100) > bg+6 {
+				bright++
+			}
+		}
+	}
+	if bright > 0 {
+		t.Fatalf("%d pixels of the chosen, unfocused row's rule cell are brighter than its background (%d%%): text in the accent's white", bright, bg)
+	}
+}

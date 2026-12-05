@@ -45,6 +45,16 @@ func backend(lang string) app.API {
 	return api
 }
 
+// armCrashOutput is the first thing of each WhenReady: mygo.App.Run points
+// the runtime's crash output at mygo's crash.log, and the service's
+// crash.txt has to have it back for the crash-report notice of the next
+// start (applog.ErrorLog.CaptureCrashOutput).
+func armCrashOutput(api app.API) {
+	if s, ok := api.(interface{ ArmCrashOutput() }); ok {
+		s.ArmCrashOutput()
+	}
+}
+
 // backendFailed reports why Lanflow cannot start (log, stderr and a
 // dialog) and exits with status 1. tellUser and exit are variables for
 // tests.
@@ -221,6 +231,7 @@ func runSingle(locked bool) {
 	})
 
 	mygo.App.WhenReady(func() {
+		armCrashOutput(api)
 		settings := api.Settings()
 		exe := executable()
 		queueAutostart(exe, settings.OpenAtLogin, settings.RunAsAdmin)

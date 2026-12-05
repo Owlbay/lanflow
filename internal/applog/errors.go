@@ -257,7 +257,9 @@ func (e *ErrorLog) CatchPanic(where string) {
 // CaptureCrashOutput makes the Go runtime write fatal errors (unrecovered
 // panics, concurrent map writes, out of memory) to dir/crash.txt, after
 // turning what the previous run left there into a panic record. It is
-// process-wide: main calls it once.
+// process-wide: main calls it once. mygo.App.Run points the crash output
+// at its own crash.log, so main calls ArmCrashOutput again once the app is
+// ready.
 func (e *ErrorLog) CaptureCrashOutput() {
 	if e == nil {
 		return
@@ -274,6 +276,18 @@ func (e *ErrorLog) CaptureCrashOutput() {
 			}
 		}
 	}
+	e.ArmCrashOutput()
+}
+
+// ArmCrashOutput points the Go runtime's crash output at dir/crash.txt,
+// emptying it, without reading what is there: CaptureCrashOutput read it
+// already. Called again after something else took the crash output
+// (mygo.App.Run does, for its crash.log).
+func (e *ErrorLog) ArmCrashOutput() {
+	if e == nil {
+		return
+	}
+	p := filepath.Join(e.dir, CrashOutputName)
 	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return

@@ -348,8 +348,9 @@ func (p *Page) body(c *ui.Context, t *ui.Theme, active, closed []model.Connectio
 func (p *Page) cell(c *ui.Context, t *ui.Theme, cn model.Connection, row int, col ui.TableColumn) {
 	q := strings.TrimSpace(p.query)
 	muted := t.TextMuted
-	if row == p.selected {
-		// Muted grey is unreadable on the chosen row's accent.
+	if row == p.selected && p.list.Emphasized(c) {
+		// Muted grey is unreadable on the chosen row's accent. Without the
+		// focus the row is gray and the text keeps its own color.
 		muted = t.AccentText
 	}
 	box := ui.Row(c).FillWidth()

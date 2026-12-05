@@ -50,6 +50,7 @@ func runPhone() {
 		mygo.Network.OnChanged(func(mygo.NetworkStatus) { w.NetworkChanged() })
 	}
 	mygo.App.WhenReady(func() {
+		armCrashOutput(api)
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:   i18n.T("澜流 Lanflow"),
 			Content: ui.View(shell.View),
