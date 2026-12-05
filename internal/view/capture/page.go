@@ -935,8 +935,9 @@ func flowURL(f model.CaptureFlow, masked bool) string {
 
 func (p *Page) cell(c *ui.Context, t *ui.Theme, f model.CaptureFlow, col string) {
 	muted := t.TextMuted
-	if f.ID == p.sel {
-		// Muted grey is unreadable on the chosen row's accent.
+	if f.ID == p.sel && p.list.Emphasized(c) {
+		// Muted grey is unreadable on the chosen row's accent. Without the
+		// focus the row is gray and the text keeps its own color.
 		muted = t.AccentText
 	}
 	switch col {

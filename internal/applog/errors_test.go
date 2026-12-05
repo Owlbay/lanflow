@@ -140,6 +140,22 @@ func TestCrashOutputBecomesRecord(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(dir, CrashOutputName)); len(data) != 0 {
 		t.Fatalf("crash.txt not emptied: %q", data)
 	}
+
+	// Armed again once the app is ready (mygo.App.Run took the crash
+	// output for its crash.log): crash.txt is the runtime's again, and
+	// nothing is read or recorded a second time.
+	if err := os.WriteFile(filepath.Join(dir, CrashOutputName), []byte(out), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.ArmCrashOutput()
+	if rs := e.Recent(0); len(rs) != 1 {
+		t.Fatalf("ArmCrashOutput recorded again: %+v", rs)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, CrashOutputName)); len(data) != 0 {
+		t.Fatalf("crash.txt not emptied by ArmCrashOutput: %q", data)
+	}
+	var nilLog *ErrorLog
+	nilLog.ArmCrashOutput() // no log directory: nothing to do
 }
 
 // TestErrorsRotateBlocked: errors.jsonl stays bounded when it cannot be

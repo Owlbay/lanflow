@@ -200,6 +200,7 @@ func runService(args split.Args) {
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { finish() })
 	mygo.App.WhenReady(func() {
+		armCrashOutput(api)
 		// LaunchServices can promote the service of this regular app
 		// bundle while AppKit finishes launching. Reapply after launch,
 		// when the native application is ready, so only the UI owns a

@@ -48,6 +48,16 @@ func (s *Service) openErrorLog() {
 	}
 }
 
+// ArmCrashOutput points fatal errors at crash.txt again, when
+// Options.CaptureCrashes is set. main calls it once the app is ready:
+// mygo.App.Run points the runtime's crash output at mygo's own crash.log,
+// which nothing reads at the next start.
+func (s *Service) ArmCrashOutput() {
+	if s.opt.CaptureCrashes {
+		s.elog.ArmCrashOutput()
+	}
+}
+
 // CatchPanic is deferred by main at the top of the main goroutine: a
 // panic is recorded in errors.jsonl (and offered for a report at the next
 // start), then raised again so the app exits as it would have.
