@@ -516,7 +516,10 @@ func TestChosenRowWithoutFocusKeepsMutedText(t *testing.T) {
 		return (0.2126*float64(c.R) + 0.7152*float64(c.G) + 0.0722*float64(c.B)) / 255
 	}
 	x0, x1 := int(head.X*scale), int((head.X+90)*scale)
-	y0, y1 := int(host.Y*scale), int((host.Y+host.H)*scale)
+	// The middle half of the row, where its text is: the row's box can be
+	// a pixel taller than the gray it paints (Windows), and the white of
+	// the next row would count as bright.
+	y0, y1 := int((host.Y+host.H/4)*scale), int((host.Y+host.H*3/4)*scale)
 	// The row's background: the most common luminance in the rule cell.
 	counts := map[int]int{}
 	for y := y0; y < y1; y++ {
