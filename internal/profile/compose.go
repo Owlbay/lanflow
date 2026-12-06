@@ -57,10 +57,11 @@ const (
 
 // composer carries the document being built and the layer attribution.
 type composer struct {
-	root    *yaml.Node
-	layer   string
-	keySrc  map[string]string     // top-level key -> layer that last set it
-	nodeSrc map[*yaml.Node]string // rule item nodes -> layer
+	root      *yaml.Node
+	layer     string
+	skipLines bool
+	keySrc    map[string]string     // top-level key -> layer that last set it
+	nodeSrc   map[*yaml.Node]string // rule item nodes -> layer
 }
 
 func (c *composer) touched(key string, replaced bool) {
@@ -104,7 +105,9 @@ func (c *composer) seq(key string) *yaml.Node {
 
 // mark attributes n and its descendants to the current layer.
 func (c *composer) mark(n *yaml.Node) *yaml.Node {
-	walk(n, func(x *yaml.Node) { c.nodeSrc[x] = c.layer })
+	if !c.skipLines {
+		walk(n, func(x *yaml.Node) { c.nodeSrc[x] = c.layer })
+	}
 	return n
 }
 
@@ -117,7 +120,9 @@ func (c *composer) applyOverrideLayer(text, layer string) error {
 		return nil
 	}
 	c.layer = layer
-	walk(over, func(n *yaml.Node) { c.nodeSrc[n] = layer })
+	if !c.skipLines {
+		walk(over, func(n *yaml.Node) { c.nodeSrc[n] = layer })
+	}
 	if err := mergeOverride(c.root, over, c); err != nil {
 		return fmt.Errorf("%s%s", layer, err.Error())
 	}
@@ -135,7 +140,10 @@ func compose(in Input) (Output, error) {
 			return Output{}, fmt.Errorf("订阅内容%s", err.Error())
 		}
 	}
-	c := &composer{root: root, layer: layerSub, keySrc: map[string]string{}, nodeSrc: map[*yaml.Node]string{}}
+	c := &composer{root: root, layer: layerSub, skipLines: in.SkipLines, keySrc: map[string]string{}}
+	if !in.SkipLines {
+		c.nodeSrc = map[*yaml.Node]string{}
+	}
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		c.keySrc[root.Content[i].Value] = layerSub
 	}
@@ -306,9 +314,21 @@ func compose(in Input) (Output, error) {
 		// (chains.go): not a group of the configuration's own
 		out.Groups = slices.DeleteFunc(out.Groups, func(n string) bool { return n == "GLOBAL" })
 	}
-	out.YAML, out.Lines, err = c.render()
-	if err != nil {
-		return Output{}, err
+	if in.SkipLines {
+		if len(c.root.Content) == 0 {
+			out.YAML = []byte("{}\n")
+		} else {
+			c.root.Style = 0
+			out.YAML, err = encodeDoc(c.root)
+			if err != nil {
+				return Output{}, err
+			}
+		}
+	} else {
+		out.YAML, out.Lines, err = c.render()
+		if err != nil {
+			return Output{}, err
+		}
 	}
 	return out, nil
 }

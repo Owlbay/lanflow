@@ -82,7 +82,7 @@ func (s *Shell) phoneSub() (env.PhoneStack, bool) {
 	if s.phoneHub {
 		return nil, false
 	}
-	p := s.pages[s.page]
+	p := s.getPage(s.page)
 	if s.phoneTab() == tabActivity && s.actSeg == segMap {
 		return nil, false
 	}
@@ -121,7 +121,7 @@ func (s *Shell) phoneTitle() string {
 				return title
 			}
 		}
-		if sp, ok := s.pages[env.Settings].(*settings.Page); ok {
+		if sp, ok := s.getPage(env.Settings).(*settings.Page); ok {
 			return sp.TabTitle()
 		}
 	}
@@ -159,7 +159,7 @@ func (s *Shell) phoneLarge() (env.Page, bool) {
 		// it, each on its own (phoneActivityPage is never scrolled).
 		return phoneActivityPage, true
 	}
-	if lt, ok := s.pages[s.page].(env.PhoneLargeTitle); ok && lt.PhoneLargeTitle() {
+	if lt, ok := s.getPage(s.page).(env.PhoneLargeTitle); ok && lt.PhoneLargeTitle() {
 		return s.page, true
 	}
 	return "", false
@@ -189,7 +189,7 @@ func (s *Shell) phoneBack() bool {
 // phoneShowHub shows 设置's list. The page under it stays the shell's page
 // when it is one of 设置's, but frees what it keeps for drawing.
 func (s *Shell) phoneShowHub() {
-	if h, ok := s.pages[s.page].(interface{ Hidden() }); ok {
+	if h, ok := s.pageIfCreated(s.page).(interface{ Hidden() }); ok {
 		h.Hidden()
 	}
 	if phoneTabOf(s.page) != tabSettings {
@@ -232,11 +232,11 @@ func (s *Shell) phoneView(c *ui.Context) {
 		switch {
 		case s.phoneHub || sub:
 		case tab == tabActivity && s.actSeg == segMap:
-			if ov, ok := s.pages[env.Overview].(*overview.Page); ok {
+			if ov, ok := s.getPage(env.Overview).(*overview.Page); ok {
 				top.Trailing = func() { ov.PhoneMapActions(c) }
 			}
 		default:
-			if b, ok := s.pages[s.page].(env.PhoneBar); ok {
+			if b, ok := s.getPage(s.page).(env.PhoneBar); ok {
 				top.Trailing = func() { b.PhoneActions(c) }
 			}
 		}
@@ -256,7 +256,7 @@ func (s *Shell) phoneView(c *ui.Context) {
 			case "phone-activity":
 				s.phoneActivity(c)
 			default:
-				if p := s.pages[s.page]; p != nil {
+				if p := s.getPage(s.page); p != nil {
 					p.View(c)
 				}
 			}
@@ -298,7 +298,7 @@ func (s *Shell) phoneBackButton(c *ui.Context) {
 	btn := ui.ButtonBase(c.Key("phone:back")).Row().Height(env.TouchSize).MinWidth(env.TouchSize).PaddingX(8).Gap(2).AlignItems(ui.Center).
 		Label(i18n.T("返回")).TextColor(t.Accent)
 	btn.Children(func() {
-		ui.Icon(c, icons["chevron"]).Size(18, 18).Rotate(180)
+		ui.Icon(c, Icon("chevron")).Size(18, 18).Rotate(180)
 		if !env.Material() { // iOS names where it goes; Android's arrow alone
 			parent := i18n.T("设置")
 			if sub, ok := s.phoneSub(); ok {
@@ -315,7 +315,7 @@ func (s *Shell) phoneBackButton(c *ui.Context) {
 // phoneButtons are the bottom bar's tabs.
 func (s *Shell) phoneButtons(st model.Status) []mobile.BarButton {
 	btn := func(label, icon string) mobile.BarButton {
-		svg := icons[icon]
+		svg := Icon(icon)
 		return mobile.BarButton{Label: label, Icon: func(p *ui.Painter, r ui.Rect, color ui.Color) { p.Icon(svg, r, color) }}
 	}
 	act := btn(i18n.T("活动|标签页"), "conns")
@@ -365,15 +365,15 @@ func (s *Shell) phoneActivity(c *ui.Context) {
 		case segMap:
 			// The map reads the exits: the overview's topics rebuild it.
 			s.shown.Store(env.Overview)
-			if ov, ok := s.pages[env.Overview].(*overview.Page); ok {
+			if ov, ok := s.getPage(env.Overview).(*overview.Page); ok {
 				ov.PhoneMap(c)
 			}
 		case segLogs:
 			s.shown.Store(env.Logs)
-			s.pages[env.Logs].View(c)
+			s.getPage(env.Logs).View(c)
 		default:
 			s.shown.Store(env.Conns)
-			s.pages[env.Conns].View(c)
+			s.getPage(env.Conns).View(c)
 		}
 	})
 }
@@ -384,7 +384,7 @@ func (s *Shell) phoneSettings(c *ui.Context) {
 	icon := func(name string, col ui.Color) func() {
 		return func() {
 			ui.Box(c).Size(30, 30).Radius(8).Background(col).TextColor(ui.RGB(255, 255, 255)).Center().Shrink(0).Children(func() {
-				ui.Icon(c, icons[name]).Size(18, 18)
+				ui.Icon(c, Icon(name)).Size(18, 18)
 			})
 		}
 	}

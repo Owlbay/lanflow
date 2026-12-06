@@ -76,7 +76,7 @@ func (p *Page) applySniffer() {
 
 func (p *Page) snifferTab(c *ui.Context, t *ui.Theme, s model.Settings) {
 	e := p.e
-	if e.Phone {
+	if env.PhoneUI && e.Phone {
 		p.snifferPhone(c, t, s)
 		return
 	}

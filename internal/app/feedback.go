@@ -214,7 +214,10 @@ func (s *Service) buildReport(kind string, o model.FeedbackOptions, errs []model
 	s.fb.mu.Lock()
 	s.fb.reports = append(s.fb.reports, b)
 	if len(s.fb.reports) > feedbackKeep {
-		s.fb.reports = s.fb.reports[len(s.fb.reports)-feedbackKeep:]
+		drop := len(s.fb.reports) - feedbackKeep
+		copy(s.fb.reports, s.fb.reports[drop:])
+		clear(s.fb.reports[feedbackKeep:])
+		s.fb.reports = s.fb.reports[:feedbackKeep]
 	}
 	s.fb.mu.Unlock()
 	return b, nil

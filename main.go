@@ -19,7 +19,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
-	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/split"
 	"lanflow/internal/view"
@@ -35,8 +34,8 @@ import (
 // nodes and traffic, switches that seem to work while nothing is proxied,
 // and serve the same made-up data to ctl and MCP clients.
 func backend(lang string) app.API {
-	if os.Getenv("LANFLOW_FAKE") == "1" {
-		return fake.New()
+	if api := fakeBackend(); api != nil {
+		return api
 	}
 	api, err := newService(lang)
 	if err != nil {

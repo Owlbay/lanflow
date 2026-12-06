@@ -62,6 +62,31 @@ func buildArgs(spec Spec) []string {
 	return append(args, controllerArgs(spec)...)
 }
 
+// withDefaultCoreMemEnv injects conservative Go GC defaults for the Mihomo
+// subprocess when the user/environment did not explicitly configure GOGC or
+// GOMEMLIMIT, cutting steady-state core RSS without limiting burst throughput.
+func withDefaultCoreMemEnv(env []string) []string {
+	var hasGOGC, hasMemLimit bool
+	for _, kv := range env {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(k, "GOGC") {
+			hasGOGC = true
+		} else if strings.EqualFold(k, "GOMEMLIMIT") {
+			hasMemLimit = true
+		}
+	}
+	if !hasGOGC {
+		env = append(env, "GOGC=40")
+	}
+	if !hasMemLimit {
+		env = append(env, "GOMEMLIMIT=96MiB")
+	}
+	return env
+}
+
 func (r *execRunner) Start(ctx context.Context, spec Spec) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -88,7 +113,7 @@ func (r *execRunner) Start(ctx context.Context, spec Spec) error {
 
 	cmd := exec.Command(spec.Bin, buildArgs(spec)...)
 	cmd.Dir = spec.WorkDir
-	cmd.Env = append(append(os.Environ(), extraEnv()...), spec.Env...)
+	cmd.Env = withDefaultCoreMemEnv(append(append(os.Environ(), extraEnv()...), spec.Env...))
 	cmd.Stdout = logf
 	cmd.Stderr = logf
 	cmd.SysProcAttr = sysProcAttr()

@@ -44,6 +44,13 @@ func (s *Service) procIconsLocked() *procIconCache {
 	return s.state.procIcons
 }
 
+// clearMem drops in-memory process icon bytes (disk cache retains them).
+func (c *procIconCache) clearMem() {
+	c.mu.Lock()
+	c.data = map[string][]byte{}
+	c.mu.Unlock()
+}
+
 func procIconCacheKey(subject string) string {
 	if runtime.GOOS == "windows" {
 		return strings.ToLower(filepath.Clean(subject))

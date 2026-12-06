@@ -245,9 +245,16 @@ func verifyControllerServer(conn net.Conn, address string) error {
 	if err != nil {
 		return err
 	}
-	buf := make([]uint16, windows.MAX_LONG_PATH)
+	var stackBuf [512]uint16
+	buf := stackBuf[:]
 	n := uint32(len(buf))
-	if err := windows.QueryFullProcessImageName(proc, 0, &buf[0], &n); err != nil {
+	err = windows.QueryFullProcessImageName(proc, 0, &buf[0], &n)
+	if errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
+		buf = make([]uint16, windows.MAX_LONG_PATH)
+		n = uint32(len(buf))
+		err = windows.QueryFullProcessImageName(proc, 0, &buf[0], &n)
+	}
+	if err != nil {
 		return err
 	}
 	image := windows.UTF16ToString(buf[:n])

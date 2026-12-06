@@ -52,7 +52,7 @@ func newPhoneTest(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) {
 	phoneStatus[s] = sa
 	t.Cleanup(func() { delete(phoneStatus, s) })
 	t.Cleanup(s.Close)
-	s.pages[env.Subs].(*subs.Page).SetAsync(func(fn func()) { fn() }, func() (string, bool) { return "/tmp/test-config.yaml", true })
+	s.getPage(env.Subs).(*subs.Page).SetAsync(func(fn func()) { fn() }, func() (string, bool) { return "/tmp/test-config.yaml", true })
 	tt := ui.NewTester(s.View, 390, 844)
 	tt.SetInsets(47, 0, 34, 0)
 	return api, s, tt

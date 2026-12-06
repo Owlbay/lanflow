@@ -34,6 +34,7 @@ type groundKey struct {
 	step        float64
 	dotR        float32
 	land, grat  ui.Color
+	accent      ui.Color
 }
 
 // ground holds the canvas of the globe's ground.
@@ -43,12 +44,10 @@ type ground struct {
 	valid bool
 }
 
-// draw shows the ground of the globe g in the box r, redrawing the canvas
-// when the view, the size, the scale or the colours changed since it was
-// drawn. land are the land dots (unit vectors) for step, drawn dotR DIPs
-// in radius in landCol, fainter toward the limb; grat is the graticule's
-// colour as it shows (gratAlpha of landCol over the disc), opaque.
-func (gr *ground) draw(pt *ui.Painter, b *globeBuffers, r ui.Rect, g globeProj, land []vec3, step float64, dotR float32, landCol, grat ui.Color) {
+// draw shows the ground of the globe g in the box r (including the disc,
+// radial limb shading, atmosphere glow, limb outline, graticule and land dots),
+// redrawing the canvas only when the view, size, scale or theme colours changed.
+func (gr *ground) draw(pt *ui.Painter, b *globeBuffers, r ui.Rect, g globeProj, land []vec3, step float64, dotR float32, landCol, grat, accent ui.Color) {
 	s := pt.Scale()
 	if s <= 0 {
 		s = 1
@@ -57,7 +56,7 @@ func (gr *ground) draw(pt *ui.Painter, b *globeBuffers, r ui.Rect, g globeProj, 
 	if w <= 0 || h <= 0 {
 		return
 	}
-	key := groundKey{lat: g.lat0, lon: g.lon0, R: float64(g.R), cx: g.cx - r.X, cy: g.cy - r.Y, w: w, h: h, scale: s, step: step, dotR: dotR, land: landCol, grat: grat}
+	key := groundKey{lat: g.lat0, lon: g.lon0, R: float64(g.R), cx: g.cx - r.X, cy: g.cy - r.Y, w: w, h: h, scale: s, step: step, dotR: dotR, land: landCol, grat: grat, accent: accent}
 	if gr.cv == nil || gr.key.w != w || gr.key.h != h {
 		gr.cv = ui.NewCanvas(w, h)
 		gr.valid = false
@@ -66,7 +65,15 @@ func (gr *ground) draw(pt *ui.Painter, b *globeBuffers, r ui.Rect, g globeProj, 
 		gr.key, gr.valid = key, true
 		// The same projection in the canvas's pixels.
 		gp := newGlobeProj(g.lat0, g.lon0, key.cx*s, key.cy*s, g.R*s)
+		cr := ui.Rect{X: 0, Y: 0, W: float32(w), H: float32(h)}
 		gr.cv.Draw(pt, func(cp *ui.Painter) {
+			disc := circle(gp.cx, gp.cy, gp.R)
+			cp.Fill(disc, landCol.Alpha(0.07), gp.R)
+			cp.FillRadialGradient(disc, ui.RadialGradient{Radius: gp.R, Stops: []ui.GradientStop{
+				{Color: landCol.Alpha(0), At: 0.72}, {Color: landCol.Alpha(0.16), At: 1},
+			}}, gp.R)
+			cp.StrokePath(visibleCircle(&b.path, gp.cx, gp.cy, gp.R+3*s, cr, clipMargin*s), 6*s, accent.Alpha(0.08))
+			cp.StrokePath(visibleCircle(&b.path, gp.cx, gp.cy, gp.R+0.5*s, cr, clipMargin*s), 1*s, landCol.Alpha(0.3))
 			graticule(cp, b, gp, grat, 0.75*s)
 			landDots(cp, gp, land, dotR*s, landCol, float32(w), float32(h))
 		})

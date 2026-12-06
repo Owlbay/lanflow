@@ -48,6 +48,8 @@ func baseEnv(_ string, spec protocol.Spec) []string {
 		"PATH=/usr/bin:/bin:/usr/sbin:/sbin",
 		"HOME=" + spec.WorkDir,
 		"TMPDIR=/tmp",
+		"GOGC=40",
+		"GOMEMLIMIT=96MiB",
 	}
 }
 

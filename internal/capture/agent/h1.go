@@ -380,7 +380,9 @@ func (p *h1Parser) body(br *bufio.Reader, rec *record, resp bool, hdr []model.KV
 	default:
 		return nil
 	}
-	buf := make([]byte, 32<<10)
+	bufPtr := h1BodyBufPool.Get().(*[]byte)
+	defer h1BodyBufPool.Put(bufPtr)
+	buf := *bufPtr
 	for {
 		n, err := r.Read(buf)
 		if n > 0 {
@@ -402,6 +404,13 @@ func (p *h1Parser) body(br *bufio.Reader, rec *record, resp bool, hdr []model.KV
 }
 
 // skipTrailers consumes the trailer section after the last chunk.
+var h1BodyBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 32<<10)
+		return &b
+	},
+}
+
 func skipTrailers(br *bufio.Reader) {
 	for {
 		line, err := br.ReadSlice('\n')

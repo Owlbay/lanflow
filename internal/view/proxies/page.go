@@ -72,14 +72,17 @@ type Page struct {
 	scrollTo     string           // group to reveal after Navigate
 	locate       locateState      // 定位当前节点 (locate.go)
 	manual       manualNodeDialog // 添加 / 编辑手动节点 (manual_dialog.go)
+	manualNodes  []model.ManualNode
 	manualByName map[string]model.ManualNode
 	chains       chainsDialog                // 链式代理 (chains.go)
 	chainList    []model.ProxyChain          // API.ProxyChains of this build
 	chainByName  map[string]model.ProxyChain // chains in force, by their group's name
-	icons        map[string]ui.ImageSource   // decoded group icons by reference (locate.go)
-	iconFail     map[string]bool             // references that do not decode
-	lists        map[string]*ui.ListState    // the virtual lists of large groups, by group
-	phone        phoneState                  // the layout on a phone (phone.go)
+	listsStale   *env.Stale                  // refreshes chainList / manualNodes on TopicProxies/TopicSubs
+	listsLoaded  bool
+	icons        map[string]ui.ImageSource // decoded group icons by reference (locate.go)
+	iconFail     map[string]bool           // references that do not decode
+	lists        map[string]*ui.ListState  // the virtual lists of large groups, by group
+	phone        phoneState                // the layout on a phone (phone.go)
 
 	// idle is set by View when no node of the snapshot it draws is being
 	// tested: no group then walks its members to look for one (group).
@@ -103,7 +106,8 @@ type Page struct {
 func New(e *env.Env) *Page {
 	return &Page{e: e, open: map[string]bool{}, openInit: map[string]bool{}, pending: map[string]string{},
 		icons: map[string]ui.ImageSource{}, iconFail: map[string]bool{}, lists: map[string]*ui.ListState{},
-		iconBusy: map[string]bool{}, iconDone: map[string]image.Image{}, decode: func(fn func()) { go fn() }}
+		iconBusy: map[string]bool{}, iconDone: map[string]image.Image{}, decode: func(fn func()) { go fn() },
+		listsStale: env.Watch(e.API, app.TopicProxies, app.TopicSubs)}
 }
 
 // restore loads the remembered expanded states and view once.
@@ -159,7 +163,7 @@ func (p *Page) View(c *ui.Context) {
 	px := p.e.API.Proxies()
 	run := st.Core == model.CoreRunning
 	p.restore()
-	if p.e.Phone { // phone.go: group pills over a grid of node cards
+	if env.PhoneUI && p.e.Phone { // phone.go: group pills over a grid of node cards
 		p.phoneView(c, st, px)
 		return
 	}
@@ -284,20 +288,23 @@ func (p *Page) View(c *ui.Context) {
 	p.chainsDialogView(c, px)
 }
 
-// loadLists reads the chains and the manual nodes of this build, and
-// returns the manual nodes.
+// loadLists reads the chains and the manual nodes when stale, and returns the
+// manual nodes.
 func (p *Page) loadLists() []model.ManualNode {
-	p.chainList = p.e.API.ProxyChains()
-	p.chainByName = map[string]model.ProxyChain{}
-	for _, ch := range p.chainList {
-		p.chainByName[ch.Name] = ch
+	if !p.listsLoaded || p.listsStale == nil || p.listsStale.Take() {
+		p.chainList = p.e.API.ProxyChains()
+		p.chainByName = make(map[string]model.ProxyChain, len(p.chainList))
+		for _, ch := range p.chainList {
+			p.chainByName[ch.Name] = ch
+		}
+		p.manualNodes = p.e.API.ManualNodes()
+		p.manualByName = make(map[string]model.ManualNode, len(p.manualNodes))
+		for _, mn := range p.manualNodes {
+			p.manualByName[mn.Name] = mn
+		}
+		p.listsLoaded = true
 	}
-	manualNodes := p.e.API.ManualNodes()
-	p.manualByName = make(map[string]model.ManualNode, len(manualNodes))
-	for _, mn := range manualNodes {
-		p.manualByName[mn.Name] = mn
-	}
-	return manualNodes
+	return p.manualNodes
 }
 
 // noSubscriptions is the page without a subscription.

@@ -10,7 +10,6 @@ import (
 	"time"
 	"unicode"
 
-	"lanflow/internal/app"
 	"lanflow/internal/app/remote"
 	"lanflow/internal/rpc"
 )
@@ -101,8 +100,6 @@ func destructive(m rpc.Method) bool {
 	return false
 }
 
-var apiType = reflect.TypeOf((*app.API)(nil)).Elem()
-
 // agentParamTypes are the Go types of the agent methods' parameters.
 var agentParamTypes = map[string]reflect.Type{
 	"map[string]any": reflect.TypeOf(map[string]any{}),
@@ -113,10 +110,8 @@ var agentParamTypes = map[string]reflect.Type{
 func generatedTool(m rpc.Method) tool {
 	props := map[string]any{}
 	var types []reflect.Type
-	if am, ok := apiType.MethodByName(m.Name); ok {
-		for i := 0; i < am.Type.NumIn(); i++ {
-			types = append(types, am.Type.In(i))
-		}
+	if pt, ok := rpc.ParamTypes(m.Name); ok {
+		types = pt
 	} else {
 		for _, p := range m.Params {
 			types = append(types, agentParamTypes[p.Type])

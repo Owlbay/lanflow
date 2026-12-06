@@ -16,6 +16,7 @@ package i18n
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -28,24 +29,38 @@ const (
 // Languages lists the codes the app ships, source language first.
 var Languages = []string{ZH, EN}
 
-var current atomic.Pointer[string]
+var isEN atomic.Bool
 
-// en maps each Chinese key to its English text. The en_*.go files fill it,
-// one file per part of the app (en_view_conns.go for the 连接 page, en_app.go
-// for the service, en_common.go for the words several parts share); a key
-// is given in one place only (TestNoDuplicateKeys). Terminology follows
-// docs/design.md §10: 内核 → Core, 系统代理 → System Proxy, 订阅 →
-// Subscription, 节点 → Node, 代理组 → Proxy Group, 规则 / 全局 / 直连 →
-// Rule / Global / Direct, 测速 → Latency Test, 连接 → Connections, TUN
-// 模式（增强模式） → TUN Mode (Enhanced). Titles, buttons and menu items
-// are in Title Case ("Install Another Version…"); labels, descriptions and
-// messages in sentence case ("Wi-Fi name", "Core started").
-var en = map[string]string{}
+// en maps each Chinese key to its English text. The en_*.go files register
+// lazy loaders via registerEN so Chinese-only, CLI, and background service
+// processes never allocate or populate the map at startup.
+var (
+	enLoaders []func() map[string]string
+	enOnce    sync.Once
+	en        map[string]string
+)
+
+func registerEN(fn func() map[string]string) {
+	enLoaders = append(enLoaders, fn)
+}
+
+func enCatalog() map[string]string {
+	enOnce.Do(func() {
+		en = make(map[string]string, 2600)
+		for _, fn := range enLoaders {
+			for k, v := range fn() {
+				en[k] = v
+			}
+		}
+		enLoaders = nil
+	})
+	return en
+}
 
 // Lang returns the language the process shows: ZH or EN.
 func Lang() string {
-	if p := current.Load(); p != nil {
-		return *p
+	if isEN.Load() {
+		return EN
 	}
 	return ZH
 }
@@ -54,8 +69,7 @@ func Lang() string {
 // anything else means ZH). It is safe from any goroutine; a view built
 // afterwards shows the new language.
 func SetLang(lang string) {
-	l := Normalize(lang)
-	current.Store(&l)
+	isEN.Store(Normalize(lang) == EN)
 }
 
 // Normalize maps a language tag or code to ZH or EN: "en", "en-US" and
@@ -110,8 +124,8 @@ func Autonym(lang string) string {
 // is the part before the "|", the English entry is looked up by the whole
 // key, so one Chinese word can have two English translations.
 func T(key string) string {
-	if Lang() == EN {
-		if s, ok := en[key]; ok {
+	if isEN.Load() {
+		if s, ok := enCatalog()[key]; ok {
 			return s
 		}
 	}
@@ -138,8 +152,8 @@ const PluralOne = "|one"
 //
 //	i18n.Tn(n, "%d 个活动连接", n)
 func Tn(n int, key string, args ...any) string {
-	if n == 1 && Lang() == EN {
-		if s, ok := en[key+PluralOne]; ok {
+	if n == 1 && isEN.Load() {
+		if s, ok := enCatalog()[key+PluralOne]; ok {
 			return fmt.Sprintf(s, args...)
 		}
 	}
@@ -179,12 +193,13 @@ func (e lazyError) Error() string { return T(string(e)) }
 func Error(key string) error { return lazyError(key) }
 
 // Has reports whether key has an English entry (tests).
-func Has(key string) bool { _, ok := en[key]; return ok }
+func Has(key string) bool { _, ok := enCatalog()[key]; return ok }
 
 // Keys returns every key of the English table (tests).
 func Keys() []string {
-	out := make([]string, 0, len(en))
-	for k := range en {
+	cat := enCatalog()
+	out := make([]string, 0, len(cat))
+	for k := range cat {
 		out = append(out, k)
 	}
 	return out
@@ -198,7 +213,7 @@ func Both(key string) string {
 	if i := strings.IndexByte(key, '|'); i >= 0 {
 		zh = key[:i]
 	}
-	if s, ok := en[key]; ok && s != zh {
+	if s, ok := enCatalog()[key]; ok && s != zh {
 		return zh + " " + s
 	}
 	return zh

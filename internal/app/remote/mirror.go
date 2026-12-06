@@ -194,6 +194,7 @@ func ApplyClosedPage(list []model.Connection, p model.ConnPage, max int) []model
 	slices.Reverse(add) // newest first
 	list = append(add, list...)
 	if len(list) > max {
+		clear(list[max:])
 		list = list[:max]
 	}
 	return list

@@ -219,7 +219,7 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 	// banner is a banner and its actions: buttons in it on the desktop,
 	// rows under it on a phone (phone nil: none there).
 	banner := func(key, kind, msg string, desk, phone func()) {
-		if e.Phone {
+		if env.PhoneUI && e.Phone {
 			p.phoneBanner(c, key, kind, msg, phone)
 			return
 		}

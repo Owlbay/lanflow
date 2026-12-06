@@ -540,7 +540,8 @@ func TestLiveProxyMatrix(t *testing.T) {
 	}
 	e2eWait(t, 15*time.Second, "dns reload", func() bool {
 		s.mu.Lock()
-		rt := string(s.state.runtimeYAML)
+		rtBytes, _ := os.ReadFile(s.runtime)
+		rt := string(rtBytes)
 		s.mu.Unlock()
 		return strings.Contains(rt, "e2e-reload.test") && s.Status().Core == model.CoreRunning
 	})
@@ -888,7 +889,7 @@ func (tl tally) peers(class string, n int) string {
 // (anything else, e.g. DoH hosts, is returned separately).
 func runtimeUpstreams(s *Service) (ips, others []string) {
 	s.mu.Lock()
-	rt := s.state.runtimeYAML
+	rt, _ := os.ReadFile(s.runtime)
 	s.mu.Unlock()
 	var doc struct {
 		DNS struct {
@@ -1324,7 +1325,8 @@ func (e *e2eEnv) setIPv6(t *testing.T, s *Service, on bool) {
 	}
 	e2eWait(t, 20*time.Second, fmt.Sprintf("runtime config for IPv6=%v", on), func() bool {
 		s.mu.Lock()
-		rt := string(s.state.runtimeYAML)
+		rtBytes, _ := os.ReadFile(s.runtime)
+		rt := string(rtBytes)
 		s.mu.Unlock()
 		return strings.Contains(rt, "IP-CIDR6,::/0,REJECT") != on && s.Status().Core == model.CoreRunning
 	})

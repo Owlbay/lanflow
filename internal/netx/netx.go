@@ -29,10 +29,14 @@ func transport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
 	}
 }
 
+// directTransport is shared by all Direct clients so repeated requests reuse
+// keep-alive/HTTP2 connections instead of leaking per-call Transport pools.
+var directTransport = transport(nil)
+
 // Direct returns a client that connects directly, ignoring HTTP_PROXY and
 // the system proxy.
 func Direct(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout, Transport: transport(nil)}
+	return &http.Client{Timeout: timeout, Transport: directTransport}
 }
 
 // ViaPort returns a client whose requests go through the HTTP proxy at

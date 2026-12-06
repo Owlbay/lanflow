@@ -367,6 +367,9 @@ func (s *Service) agentStart(st agent.Start) (*captureRun, agent.Ready, error) {
 func (r *captureRun) stop() {
 	r.stopping.Store(true)
 	r.stdin.Close()
+	if r.http != nil {
+		r.http.CloseIdleConnections()
+	}
 	select {
 	case <-r.done:
 	case <-time.After(5 * time.Second):
@@ -1213,8 +1216,43 @@ func (s *Service) captureLoop() {
 	s.capLoad()
 	s.captureAutoRemove()
 	s.capRefreshLeftovers()
-	poll := time.NewTicker(capturePoll)
-	defer poll.Stop()
+
+	wake := make(chan struct{}, 1)
+	off := s.em.add(func(t Topic) {
+		if t == TopicCapture {
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+		}
+	})
+	defer off()
+
+	var poll *time.Ticker
+	var pollCh <-chan time.Time
+	stopPoll := func() {
+		if poll != nil {
+			poll.Stop()
+			poll = nil
+			pollCh = nil
+		}
+	}
+	defer stopPoll()
+	updatePoll := func() {
+		s.capst.mu.Lock()
+		active := s.capst.enabled || s.capst.run != nil
+		s.capst.mu.Unlock()
+		if active {
+			if poll == nil {
+				poll = time.NewTicker(capturePoll)
+				pollCh = poll.C
+			}
+		} else {
+			stopPoll()
+		}
+	}
+	updatePoll()
+
 	hourly := time.NewTicker(time.Hour)
 	defer hourly.Stop()
 	for {
@@ -1222,12 +1260,15 @@ func (s *Service) captureLoop() {
 		case <-s.rootCtx.Done():
 			s.captureShutdown()
 			return
+		case <-wake:
+			updatePoll()
 		case <-hourly.C:
 			s.captureAutoRemove()
 			s.capRecheckTrust()
 			s.capRefreshLeftovers()
-		case <-poll.C:
+		case <-pollCh:
 			s.captureTick()
+			updatePoll()
 		}
 	}
 }
@@ -1269,9 +1310,9 @@ func (s *Service) captureTick() {
 func (s *Service) capRecheckTrust() {
 	c := &s.capst
 	c.mu.Lock()
-	leaf, had := c.trustLeaf, c.trusted
+	leaf, had, hasCA := c.trustLeaf, c.trusted, c.caCert != nil
 	c.mu.Unlock()
-	now := c.caCert != nil && TrustHooks.Trusted(leaf)
+	now := hasCA && TrustHooks.Trusted(leaf)
 	if now != had {
 		c.mu.Lock()
 		c.trusted = now

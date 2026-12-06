@@ -116,7 +116,30 @@ func (s *Service) SetBackground(background bool) {
 		return
 	}
 	s.startConnStream()
-	if !background {
+	if background {
+		// Release rebuildable caches, idle off-heap MMDBs, and unused OS pages
+		// when no window is visible so the 24/7 tray service stays tiny.
+		s.goBackground(func() {
+			s.mu.Lock()
+			s.state.runtimeLines = nil
+			icons := s.state.icons
+			procIcons := s.state.procIcons
+			s.mu.Unlock()
+			if icons != nil {
+				icons.clearMem()
+			}
+			if procIcons != nil {
+				procIcons.clearMem()
+			}
+			if s.stats != nil {
+				s.stats.trimCaches()
+			}
+			if r, ok := s.d.loc.(interface{ ReleaseIdle(time.Duration) }); ok {
+				r.ReleaseIdle(0)
+			}
+			trimProcessMemory()
+		})
+	} else {
 		// The routes were not rebuilt per frame while out of sight
 		// (onConnections): bring them up to date for the window.
 		s.goBackground(s.rebuildRoutes)
@@ -331,12 +354,14 @@ type connSample struct {
 	up, down int64
 	at       time.Time
 	conn     model.Connection
+	seenSeq  uint64
 }
 
 // connTracker turns successive connection snapshots into speeds and a list
 // of connections that disappeared since the previous snapshot.
 type connTracker struct {
 	prev          map[string]connSample
+	seq           uint64
 	captureChains map[string][]string // downstream conn ID → paired return chains
 }
 
@@ -344,7 +369,11 @@ type connTracker struct {
 // speeds from the byte deltas) and returns the connections that were in
 // the previous snapshot but not in this one, newest closed first.
 func (t *connTracker) update(c controller.Connections, now time.Time) (active, closed []model.Connection) {
-	next := make(map[string]connSample, len(c.Connections))
+	if t.prev == nil {
+		t.prev = make(map[string]connSample, len(c.Connections))
+	}
+	t.seq++
+	seq := t.seq
 	active = make([]model.Connection, 0, len(c.Connections))
 	for _, rc := range c.Connections {
 		m := toConnection(rc)
@@ -361,19 +390,19 @@ func (t *connTracker) update(c controller.Connections, now time.Time) (active, c
 				}
 			}
 		}
-		next[rc.ID] = connSample{up: rc.Upload, down: rc.Download, at: now, conn: m}
+		t.prev[rc.ID] = connSample{up: rc.Upload, down: rc.Download, at: now, conn: m, seenSeq: seq}
 		active = append(active, m)
 	}
 	for id, p := range t.prev {
-		if _, ok := next[id]; ok {
+		if p.seenSeq == seq {
 			continue
 		}
+		delete(t.prev, id)
 		cc := p.conn
 		cc.UpSpeed, cc.DownSpeed = 0, 0
 		cc.ClosedAt = now
 		closed = append(closed, cc)
 	}
-	t.prev = next
 	t.pairCaptureReturn(active, closed)
 	return active, closed
 }
@@ -382,9 +411,6 @@ func (t *connTracker) update(c controller.Connections, now time.Time) (active, c
 // FIFO with their client-to-agent legs and attaches the real outbound
 // chains to the client legs (docs/capture.md §9).
 func (t *connTracker) pairCaptureReturn(active, closed []model.Connection) {
-	if t.captureChains == nil {
-		t.captureChains = map[string][]string{}
-	}
 	var downs, rets []int
 	for i, cn := range active {
 		if !cn.CaptureLeg {
@@ -395,6 +421,12 @@ func (t *connTracker) pairCaptureReturn(active, closed []model.Connection) {
 		} else {
 			downs = append(downs, i)
 		}
+	}
+	if len(downs) == 0 && len(rets) == 0 && len(t.captureChains) == 0 {
+		return
+	}
+	if t.captureChains == nil {
+		t.captureChains = map[string][]string{}
 	}
 	byStart := func(a, b int) int {
 		if d := active[a].Start.Compare(active[b].Start); d != 0 {
@@ -511,7 +543,7 @@ func toConnection(rc controller.Connection) model.Connection {
 		ID:                rc.ID,
 		Host:              host,
 		DstIP:             md.DestinationIP,
-		Network:           strings.ToLower(md.Network),
+		Network:           netLower(md.Network),
 		Type:              md.Type,
 		Process:           md.Process,
 		ProcessPath:       md.ProcessPath,
@@ -527,6 +559,18 @@ func toConnection(rc controller.Connection) model.Connection {
 		CaptureLeg:        leg,
 		CaptureReturn:     ret,
 	}
+}
+
+func netLower(s string) string {
+	switch s {
+	case "tcp", "TCP", "Tcp":
+		return "tcp"
+	case "udp", "UDP", "Udp":
+		return "udp"
+	case "":
+		return ""
+	}
+	return strings.ToLower(s)
 }
 
 func joinHostPort(host, port string) string {

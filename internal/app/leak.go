@@ -662,19 +662,27 @@ func ipv6LeakItem(p ipv6Probe) model.LeakItem {
 	return item
 }
 
+var directIPv6Transport = func() *http.Transport {
+	c := netx.Direct(0)
+	t, ok := c.Transport.(*http.Transport)
+	if !ok {
+		return nil
+	}
+	t = t.Clone()
+	d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	t.DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) {
+		return d.DialContext(ctx, "tcp6", addr)
+	}
+	return t
+}()
+
 // directIPv6Client is netx.Direct restricted to IPv6: it fails fast when
 // the machine has no IPv6 route instead of falling back to IPv4.
 func directIPv6Client(timeout time.Duration) *http.Client {
-	c := netx.Direct(timeout)
-	if t, ok := c.Transport.(*http.Transport); ok {
-		t = t.Clone()
-		d := &net.Dialer{Timeout: 10 * time.Second}
-		t.DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) {
-			return d.DialContext(ctx, "tcp6", addr)
-		}
-		c.Transport = t
+	if directIPv6Transport != nil {
+		return &http.Client{Timeout: timeout, Transport: directIPv6Transport}
 	}
-	return c
+	return netx.Direct(timeout)
 }
 
 // fetchTraceIP GETs the Cloudflare trace with client and returns its ip= line.

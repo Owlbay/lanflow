@@ -142,9 +142,21 @@ func FmtDateTime(t time.Time) string {
 	return FmtDate(t) + " " + t.Format("15:04")
 }
 
-// RuleTypeName returns the Chinese name of a custom rule type.
+// RuleTypeName returns the localized name of a custom rule type.
 func RuleTypeName(t string) string {
-	return map[string]string{"DOMAIN-SUFFIX": i18n.T("域名后缀"), "DOMAIN": i18n.T("完整域名"), "DOMAIN-KEYWORD": i18n.T("域名关键字"), "IP-CIDR": i18n.T("IP 段"), "PROCESS-NAME": i18n.T("进程名")}[t]
+	switch t {
+	case "DOMAIN-SUFFIX":
+		return i18n.T("域名后缀")
+	case "DOMAIN":
+		return i18n.T("完整域名")
+	case "DOMAIN-KEYWORD":
+		return i18n.T("域名关键字")
+	case "IP-CIDR":
+		return i18n.T("IP 段")
+	case "PROCESS-NAME":
+		return i18n.T("进程名")
+	}
+	return ""
 }
 
 // TargetName shows DIRECT/REJECT in Chinese.

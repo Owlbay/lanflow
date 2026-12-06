@@ -102,7 +102,7 @@ func (c *client) streamOnce(ctx context.Context, u string, onFrame func([]byte))
 }
 
 // maxKeptFrameBuf is the largest frame buffer kept between frames.
-const maxKeptFrameBuf = 4 << 20
+const maxKeptFrameBuf = 256 << 10
 
 func (c *client) streamTraffic(ctx context.Context, fn func(Traffic)) error {
 	return stream(ctx, c, "/traffic", nil, fn)

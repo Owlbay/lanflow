@@ -2,8 +2,10 @@ package app
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"regexp"
 	"strings"
@@ -428,6 +430,7 @@ func (s *Service) PreviewOverride(key, text string) ([]model.DiffLine, error) {
 	if err != nil {
 		return nil, err
 	}
+	in.SkipLines = true
 	out, err := s.d.prof.Compose(in)
 	if err != nil {
 		return nil, err
@@ -443,16 +446,19 @@ func (s *Service) PreviewOverride(key, text string) ([]model.DiffLine, error) {
 // subscription matches, else a fresh composition with the stored overrides).
 func (s *Service) currentYAML(subID string) ([]byte, error) {
 	s.mu.Lock()
-	y := s.state.runtimeYAML
+	has := s.state.hasRuntime
 	curID := s.state.st.CurrentSubscription
 	s.mu.Unlock()
-	if y != nil && (subID == "" || subID == curID) {
-		return y, nil
+	if has && (subID == "" || subID == curID) {
+		if y, err := os.ReadFile(s.runtime); err == nil && len(y) > 0 {
+			return y, nil
+		}
 	}
 	in, _, err := s.buildInput(composeArgs{subID: subID})
 	if err != nil {
 		return nil, err
 	}
+	in.SkipLines = true
 	out, err := s.d.prof.Compose(in)
 	if err != nil {
 		return nil, err
@@ -478,8 +484,9 @@ func (s *Service) RuntimeConfig() ([]model.RuntimeLine, error) {
 	if err != nil {
 		return nil, err
 	}
+	sum := sha256.Sum256(out.YAML)
 	s.mu.Lock()
-	if s.state.runtimeYAML != nil && bytes.Equal(out.YAML, s.state.runtimeYAML) {
+	if s.state.hasRuntime && sum == s.state.runtimeHash {
 		s.state.runtimeLines = out.Lines // the running config: keep it
 	}
 	s.mu.Unlock()

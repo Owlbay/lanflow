@@ -317,3 +317,39 @@ func applyOverride(base []byte, override string) ([]byte, error) {
 	}
 	return encodeDoc(root)
 }
+
+func applyOverridesBestEffort(base []byte, overrides []string) []byte {
+	var nonEmpty []string
+	for _, ov := range overrides {
+		if strings.TrimSpace(ov) != "" {
+			nonEmpty = append(nonEmpty, ov)
+		}
+	}
+	if len(nonEmpty) == 0 {
+		return base
+	}
+	root, err := parseDoc(base)
+	if err != nil {
+		return base
+	}
+	applied := false
+	for _, ov := range nonEmpty {
+		over, err := parseOverride(ov)
+		if err != nil || over == nil {
+			continue
+		}
+		cand := cloneNode(root)
+		if err := mergeOverride(cand, over, nil); err == nil {
+			root = cand
+			applied = true
+		}
+	}
+	if !applied {
+		return base
+	}
+	out, err := encodeDoc(root)
+	if err != nil {
+		return base
+	}
+	return out
+}

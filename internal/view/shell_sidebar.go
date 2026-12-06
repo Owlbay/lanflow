@@ -67,7 +67,7 @@ func (s *Shell) sidebar(c *ui.Context, st model.Status, vib bool) {
 	s.sidebarState()
 	page := string(s.page)
 	item := func(p env.Page) ui.Element {
-		e := ui.SidebarItem(c, string(p), icons[pageIcons[string(p)]], env.Title(p))
+		e := ui.SidebarItem(c, string(p), Icon(pageIcons[string(p)]), env.Title(p))
 		if p == env.Conns && st.Connections > 0 && st.Core == model.CoreRunning {
 			e.Children(func() {
 				ui.Badge(c, fmt.Sprint(st.Connections)).FontFeatures("tnum")

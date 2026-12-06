@@ -122,7 +122,7 @@ func (d *statsDay) toFile(now time.Time) statsDayFile {
 	}
 	for dim, m := range d.dims {
 		foldBuckets(m, statsBucketCap)
-		bs := make([]*model.StatsBucket, 0, len(m))
+		bs := make([]model.StatsBucket, 0, len(m))
 		for _, b := range m {
 			bs = append(bs, b)
 		}
@@ -143,9 +143,9 @@ func (f *statsDayFile) day() *statsDay {
 		d.hours[i] = model.StatsPoint{Upload: h.Up, Download: h.Down, Requests: h.Req}
 	}
 	for dim, bs := range f.Dims {
-		m := make(map[string]*model.StatsBucket, len(bs))
+		m := make(map[string]model.StatsBucket, len(bs))
 		for _, b := range bs {
-			m[b.Key] = &model.StatsBucket{Key: b.Key, Detail: b.Detail, Requests: b.Req, Upload: b.Up, Download: b.Down, LastSeen: time.Time(b.Last)}
+			m[b.Key] = model.StatsBucket{Key: b.Key, Detail: b.Detail, Requests: b.Req, Upload: b.Up, Download: b.Down, LastSeen: time.Time(b.Last)}
 		}
 		d.dims[model.StatsDimension(dim)] = m
 	}
@@ -190,7 +190,9 @@ func decodeStatsFile(data []byte) ([]*statsDay, error) {
 		if err != nil {
 			return nil, err
 		}
-		if data, err = io.ReadAll(zr); err != nil {
+		data, err = io.ReadAll(zr)
+		_ = zr.Close()
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -357,12 +359,12 @@ func mergeStatsDay(into, from *statsDay) {
 		into.hours[i].Requests += from.hours[i].Requests
 	}
 	for dim, m := range from.dims {
+		cur := into.dims[dim]
+		if cur == nil {
+			cur = make(map[string]model.StatsBucket, len(m))
+			into.dims[dim] = cur
+		}
 		for key, b := range m {
-			cur := into.dims[dim]
-			if cur == nil {
-				cur = map[string]*model.StatsBucket{}
-				into.dims[dim] = cur
-			}
 			if o, ok := cur[key]; ok {
 				o.Requests += b.Requests
 				o.Upload += b.Upload
@@ -373,10 +375,10 @@ func mergeStatsDay(into, from *statsDay) {
 				if o.Detail == "" {
 					o.Detail = b.Detail
 				}
+				cur[key] = o
 				continue
 			}
-			cp := *b
-			cur[key] = &cp
+			cur[key] = b
 		}
 	}
 }

@@ -326,7 +326,7 @@ func TestChineseGoesThroughT(t *testing.T) {
 
 // TestEnglishHasNoCJK keeps the English table English.
 func TestEnglishHasNoCJK(t *testing.T) {
-	for k, v := range en {
+	for k, v := range enCatalog() {
 		if hasCJK(v) {
 			t.Errorf("English of %q contains CJK text: %q", k, v)
 		}
@@ -341,7 +341,7 @@ func TestEnglishHasNoCJK(t *testing.T) {
 // expect. The order may differ where English needs it ("%[2]s of %[1]d"),
 // and flags, widths and precisions are the translation's own ("%02d").
 func TestFormatVerbsMatch(t *testing.T) {
-	for k, v := range en {
+	for k, v := range enCatalog() {
 		if kv, vv := verbs(k), verbs(v); kv != vv {
 			t.Errorf("format verbs differ for %q: key reads %q, English reads %q", k, kv, vv)
 		}
@@ -477,8 +477,9 @@ func TestPlural(t *testing.T) {
 	}
 	// Every entry for one differs from the entry for the other counts,
 	// and no English text settles for "(s)".
-	for k, v := range en {
-		if base, one := strings.CutSuffix(k, PluralOne); one && v == en[base] {
+	cat := enCatalog()
+	for k, v := range cat {
+		if base, one := strings.CutSuffix(k, PluralOne); one && v == cat[base] {
 			t.Errorf("%q says the same as %q: %q", k, base, v)
 		}
 	}

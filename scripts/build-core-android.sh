@@ -108,7 +108,7 @@ log "building Mihomo $MIHOMO_VERSION for android/arm64 with $cc"
 (
 	cd "$TMP/src"
 	CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$cc" GOFLAGS=-mod=readonly \
-		go build -tags with_gvisor -trimpath \
+		go build -tags "with_gvisor,with_low_memory" -trimpath \
 		-ldflags "-X github.com/metacubex/mihomo/constant.Version=$MIHOMO_VERSION -X github.com/metacubex/mihomo/constant.BuildTime=lanflow -w -s -buildid=" \
 		-o "$TMP/mihomo" .
 ) || die "go build failed"

@@ -7,11 +7,16 @@ type Versions[T any] struct {
 	id    func(T) string
 	equal func(a, b T) bool
 
-	seq   uint64
-	floor uint64 // removals at or before floor are forgotten: older cursors get the whole list
-	ver   map[string]uint64
-	prev  map[string]T
-	gone  []removal
+	seq     uint64
+	floor   uint64 // removals at or before floor are forgotten: older cursors get the whole list
+	entries map[string]verEntry[T]
+	gone    []removal
+}
+
+type verEntry[T any] struct {
+	val     T
+	ver     uint64
+	seenSeq uint64
 }
 
 type removal struct {
@@ -25,34 +30,50 @@ const keepRemovals = 600
 
 // NewVersions follows items by id, comparing them with equal.
 func NewVersions[T any](id func(T) string, equal func(a, b T) bool) *Versions[T] {
-	return &Versions[T]{id: id, equal: equal, ver: map[string]uint64{}, prev: map[string]T{}}
+	return &Versions[T]{id: id, equal: equal, entries: map[string]verEntry[T]{}}
 }
 
 // Update records the current list. Not safe for concurrent use.
 func (v *Versions[T]) Update(items []T) {
 	v.seq++
-	seen := make(map[string]bool, len(items))
+	cur := v.seq
 	for _, it := range items {
 		id := v.id(it)
-		seen[id] = true
-		if old, ok := v.prev[id]; !ok || !v.equal(old, it) {
-			v.ver[id] = v.seq
-			v.prev[id] = it
+		if old, ok := v.entries[id]; ok {
+			if !v.equal(old.val, it) {
+				old.val = it
+				old.ver = cur
+			}
+			old.seenSeq = cur
+			v.entries[id] = old
+		} else {
+			v.entries[id] = verEntry[T]{val: it, ver: cur, seenSeq: cur}
 		}
 	}
-	for id := range v.prev {
-		if !seen[id] {
-			delete(v.prev, id)
-			delete(v.ver, id)
-			v.gone = append(v.gone, removal{id, v.seq})
+	for id, e := range v.entries {
+		if e.seenSeq != cur {
+			delete(v.entries, id)
+			v.gone = append(v.gone, removal{id, cur})
 		}
 	}
-	for len(v.gone) > 0 && v.seq-v.gone[0].seq > keepRemovals {
-		v.floor = v.gone[0].seq
-		v.gone = v.gone[1:]
+	drop := 0
+	for drop < len(v.gone) && cur-v.gone[drop].seq > keepRemovals {
+		v.floor = v.gone[drop].seq
+		v.gone[drop] = removal{}
+		drop++
 	}
-	if len(v.gone) == 0 && cap(v.gone) > 1024 {
-		v.gone = nil
+	if drop > 0 {
+		if drop == len(v.gone) {
+			if cap(v.gone) > 256 {
+				v.gone = nil
+			} else {
+				v.gone = v.gone[:0]
+			}
+		} else {
+			n := copy(v.gone, v.gone[drop:])
+			clear(v.gone[n:])
+			v.gone = v.gone[:n]
+		}
 	}
 }
 
@@ -77,7 +98,7 @@ func (v *Versions[T]) Since(items []T, since uint64) Delta[T] {
 		return d
 	}
 	for _, it := range items {
-		if v.ver[v.id(it)] > since {
+		if v.entries[v.id(it)].ver > since {
 			d.Changed = append(d.Changed, it)
 		}
 	}

@@ -105,6 +105,16 @@ func (p *Page) loadIcon(ref string) ui.ImageSource {
 	return nil
 }
 
+// Hidden drops cached group icon bitmaps when the page or window is hidden.
+func (p *Page) Hidden() {
+	if len(p.icons) > 0 {
+		clear(p.icons)
+	}
+	if len(p.iconFail) > 64 {
+		clear(p.iconFail)
+	}
+}
+
 // isSVG reports whether image bytes are an SVG document.
 func isSVG(data []byte) bool {
 	trimmed := bytes.TrimSpace(data)

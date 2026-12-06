@@ -14,7 +14,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
@@ -184,7 +183,7 @@ func (p *Page) View(c *ui.Context) {
 				}
 			})
 		}
-		if e.Phone && p.sub != nil {
+		if env.PhoneUI && e.Phone && p.sub != nil {
 			p.phoneSubView(c)
 			return
 		}
@@ -425,7 +424,7 @@ func (p *Page) loadForms(s model.Settings) {
 
 func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 	e := p.e
-	if e.Phone {
+	if env.PhoneUI && e.Phone {
 		p.phoneGeneral(c, t, s) // list rows (phone_general.go)
 		return
 	}
@@ -598,7 +597,7 @@ func (p *Page) proxy(c *ui.Context, t *ui.Theme, s model.Settings, st model.Stat
 	// Two columns at ≥1100 pt: 代理 on the left, the rest on the right.
 	env.Columns(c, 20, func() {
 		e.Kit.Section(c, i18n.T("代理"), "", func() {
-			if e.Phone {
+			if env.PhoneUI && e.Phone {
 				p.phonePortRow(c, s)
 			} else {
 				p.portRow(c, t, s)
@@ -635,7 +634,7 @@ func (p *Page) proxy(c *ui.Context, t *ui.Theme, s model.Settings, st model.Stat
 		})
 	}, func() {
 		p.delaySection(c, t, s)
-		if e.Phone {
+		if env.PhoneUI && e.Phone {
 			p.phoneWiFi(c, s)
 		} else {
 			p.wifiSection(c, t, s) // 按 Wi-Fi 切换订阅 (wifi.go)
@@ -739,7 +738,7 @@ var defaultBypass = sysproxy.DefaultBypass
 func (p *Page) kernel(c *ui.Context, t *ui.Theme, s model.Settings, st model.Status) {
 	e := p.e
 	running := st.Core == model.CoreRunning
-	if e.Phone { // a phone's core comes with the app, in its VPN (phone_general.go)
+	if env.PhoneUI && e.Phone { // a phone's core comes with the app, in its VPN (phone_general.go)
 		p.phoneKernel(c, t, s, st)
 		return
 	}
@@ -980,7 +979,7 @@ func (p *Page) switchRow(c *ui.Context, label, desc string, on bool, set func(bo
 }
 
 func (p *Page) selectRow(c *ui.Context, label, desc, value string, options []string, set func(string)) {
-	if p.e.Phone { // the value and ›, a list of choices behind it
+	if env.PhoneUI && p.e.Phone { // the value and ›, a list of choices behind it
 		if p.navRow(c, label, desc, value) {
 			p.pushChoice(label, value, options, set)
 		}
@@ -995,7 +994,7 @@ func (p *Page) selectRow(c *ui.Context, label, desc, value string, options []str
 }
 
 func (p *Page) applyBar(c *ui.Context, t *ui.Theme, discard, apply func()) {
-	if p.e.Phone { // a phone's bar: the note, then 应用 and 放弃 as rows
+	if env.PhoneUI && p.e.Phone { // a phone's bar: the note, then 应用 and 放弃 as rows
 		ui.Column(c).Gap(6).Padding(10, env.PhoneGap).Background(t.Background).BorderWidth(0.5, 0, 0, 0).BorderColor(t.Border).Shrink(0).Children(func() {
 			ui.Text(c, i18n.T("有未应用的更改。应用时会重新生成配置、校验，并让内核重新加载。")).FontSize(12).TextColor(t.TextMuted)
 			phoneGroup(c, func() {
@@ -1090,7 +1089,7 @@ func lines(text string) []string {
 func joinLines(xs []string) string { return strings.Join(xs, "\n") }
 
 // yaml is the editor language for override texts.
-var yaml = editor.LanguageFor("override.yaml")
+var yaml = env.YAMLLanguage()
 
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own).

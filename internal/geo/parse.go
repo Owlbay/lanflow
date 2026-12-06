@@ -54,12 +54,13 @@ type token struct {
 }
 
 var (
-	indexOnce    sync.Once
-	cjkAliases   []cjkAlias
-	tokenAliases map[string][]tokenAlias // key: lower-case first token
-	countryByISO map[string]int
-	cityByName   map[string]int
-	cityByColo   map[string]int
+	indexOnce      sync.Once
+	cjkAliases     []cjkAlias
+	cjkByFirstRune map[rune][]cjkAlias
+	tokenAliases   map[string][]tokenAlias // key: lower-case first token
+	countryByISO   map[string]int
+	cityByName     map[string]int
+	cityByColo     map[string]int
 )
 
 func buildIndex() {
@@ -117,6 +118,24 @@ func buildIndex() {
 			}
 		}
 	}
+	// Index non-Latin aliases by their first rune so collect() only checks
+	// aliases whose first rune actually appears in name.
+	cjkByFirstRune = make(map[rune][]cjkAlias, len(cjkAliases))
+	for _, a := range cjkAliases {
+		for _, r := range a.text {
+			cjkByFirstRune[r] = append(cjkByFirstRune[r], a)
+			break
+		}
+	}
+}
+
+func hasNonASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return true
+		}
+	}
+	return false
 }
 
 func ensureIndex() { indexOnce.Do(buildIndex) }
@@ -175,35 +194,38 @@ const (
 func collect(name string) []hit {
 	var hits []hit
 
-	// Flag emoji: pairs of regional indicator symbols.
-	runes := []rune(name)
-	offs := make([]int, 0, len(runes)+1)
-	for i := range name {
-		offs = append(offs, i)
-	}
-	offs = append(offs, len(name))
-	for i := 0; i+1 < len(runes); i++ {
-		a, b := runes[i], runes[i+1]
-		if a < regionalA || a > regionalZ || b < regionalA || b > regionalZ {
-			continue
+	if hasNonASCII(name) {
+		// Flag emoji: pairs of regional indicator symbols.
+		runes := []rune(name)
+		offs := make([]int, 0, len(runes)+1)
+		for i := range name {
+			offs = append(offs, i)
 		}
-		if idx, ok := countryByISO[string([]byte{byte('A' + a - regionalA), byte('A' + b - regionalA)})]; ok {
-			hits = append(hits, hit{offs[i], offs[i+2], kindCountry, idx, nil})
-		}
-		i++
-	}
-
-	// Chinese (and other non-Latin) aliases: substrings.
-	for _, a := range cjkAliases {
-		from := 0
-		for {
-			p := strings.Index(name[from:], a.text)
-			if p < 0 {
-				break
+		offs = append(offs, len(name))
+		for i := 0; i+1 < len(runes); i++ {
+			a, b := runes[i], runes[i+1]
+			if a < regionalA || a > regionalZ || b < regionalA || b > regionalZ {
+				continue
 			}
-			s := from + p
-			hits = append(hits, hit{s, s + len(a.text), a.kind, a.idx, nil})
-			from = s + len(a.text)
+			if idx, ok := countryByISO[string([]byte{byte('A' + a - regionalA), byte('A' + b - regionalA)})]; ok {
+				hits = append(hits, hit{offs[i], offs[i+2], kindCountry, idx, nil})
+			}
+			i++
+		}
+
+		// Chinese (and other non-Latin) aliases: first-rune indexed substrings.
+		for i, r := range runes {
+			cands := cjkByFirstRune[r]
+			if len(cands) == 0 {
+				continue
+			}
+			pos := offs[i]
+			tail := name[pos:]
+			for _, a := range cands {
+				if strings.HasPrefix(tail, a.text) {
+					hits = append(hits, hit{pos, pos + len(a.text), a.kind, a.idx, nil})
+				}
+			}
 		}
 	}
 
