@@ -6,4 +6,4 @@ import "lanflow/internal/seqring"
 // sequence number per item for incremental reads (internal/seqring).
 type ring[T any] = seqring.Ring[T]
 
-func newRing[T any](capacity int) ring[T] { return seqring.New[T](capacity) }
+func newRing[T any](capacity int) ring[T] { return seqring.NewLazy[T](capacity) }

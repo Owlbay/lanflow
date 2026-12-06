@@ -135,12 +135,16 @@ func (s *store) add(f model.CaptureFlow) *record {
 	r := &record{d: model.CaptureFlowDetail{Flow: f}, upd: s.seq}
 	s.recs = append(s.recs, r)
 	s.byID[f.ID] = r
-	for len(s.recs) > s.maxFlows {
-		old := s.recs[0]
-		s.recs[0] = nil
-		s.recs = s.recs[1:]
-		delete(s.byID, old.d.Flow.ID)
-		s.evictLocked(old)
+	if len(s.recs) > s.maxFlows {
+		drop := len(s.recs) - s.maxFlows
+		for i := 0; i < drop; i++ {
+			old := s.recs[i]
+			delete(s.byID, old.d.Flow.ID)
+			s.evictLocked(old)
+		}
+		n := copy(s.recs, s.recs[drop:])
+		clear(s.recs[n:])
+		s.recs = s.recs[:n]
 	}
 	s.changed()
 	return r
@@ -152,11 +156,19 @@ func (s *store) changed() {
 	}
 }
 
+func detailMemBytes(d *model.CaptureFlowDetail) int64 {
+	n := int64(len(d.ReqBody) + len(d.RespBody))
+	for i := range d.WSFrames {
+		n += int64(len(d.WSFrames[i].Text)) + 32
+	}
+	return n
+}
+
 // evictLocked takes a record that left the ring out of the accounts: its
 // bodies are released and the spill space it held is given back.
 func (s *store) evictLocked(r *record) {
 	r.evicted = true
-	s.memUsed -= int64(len(r.d.ReqBody) + len(r.d.RespBody))
+	s.memUsed -= detailMemBytes(&r.d)
 	r.d.ReqBody, r.d.RespBody, r.d.WSFrames = nil, nil, nil
 	s.unspillLocked(r)
 }
@@ -169,9 +181,9 @@ func (s *store) update(r *record, fn func(d *model.CaptureFlowDetail)) {
 	if r.evicted {
 		return
 	}
-	before, wasDone := int64(len(r.d.ReqBody)+len(r.d.RespBody)), r.d.Flow.Done
+	before, wasDone := detailMemBytes(&r.d), r.d.Flow.Done
 	fn(&r.d)
-	after := int64(len(r.d.ReqBody) + len(r.d.RespBody))
+	after := detailMemBytes(&r.d)
 	s.memUsed += after - before
 	s.seq++
 	r.upd = s.seq
@@ -596,6 +608,13 @@ func (s *store) since(seq, epoch int64) (flows []model.CaptureFlow, cur, minID, 
 	defer s.mu.Unlock()
 	if epoch != s.epoch {
 		seq = 0
+	} else if seq >= s.seq {
+		if len(s.recs) > 0 {
+			minID = s.recs[0].d.Flow.ID
+		} else {
+			minID = s.nextID + 1
+		}
+		return nil, s.seq, minID, s.epoch
 	}
 	for _, r := range s.recs {
 		if r.upd > seq {
@@ -636,6 +655,7 @@ func (s *store) searchBodies(ctx context.Context, query string) []int64 {
 	s.mu.Unlock()
 
 	qBytes := []byte(q)
+	asciiQ := isAllASCII(qBytes)
 	var hits []int64
 	for _, id := range ids {
 		if ctx != nil && ctx.Err() != nil {
@@ -645,14 +665,14 @@ func (s *store) searchBodies(ctx context.Context, query string) []int64 {
 		if !ok {
 			continue
 		}
-		if detailMatchesQuery(d, q, qBytes) {
+		if detailMatchesQuery(d, q, qBytes, asciiQ) {
 			hits = append(hits, id)
 		}
 	}
 	return hits
 }
 
-func detailMatchesQuery(d model.CaptureFlowDetail, q string, qBytes []byte) bool {
+func detailMatchesQuery(d model.CaptureFlowDetail, q string, qBytes []byte, asciiQ bool) bool {
 	for _, kv := range d.ReqHeader {
 		if strings.Contains(strings.ToLower(kv.Key), q) || strings.Contains(strings.ToLower(kv.Value), q) {
 			return true
@@ -663,10 +683,10 @@ func detailMatchesQuery(d model.CaptureFlowDetail, q string, qBytes []byte) bool
 			return true
 		}
 	}
-	if bodyContains(d.ReqBody, d.ReqHeader, "", qBytes) {
+	if bodyContains(d.ReqBody, d.ReqHeader, "", qBytes, asciiQ) {
 		return true
 	}
-	if bodyContains(d.RespBody, d.RespHeader, d.Flow.ContentType, qBytes) {
+	if bodyContains(d.RespBody, d.RespHeader, d.Flow.ContentType, qBytes, asciiQ) {
 		return true
 	}
 	for _, f := range d.WSFrames {
@@ -677,17 +697,20 @@ func detailMatchesQuery(d model.CaptureFlowDetail, q string, qBytes []byte) bool
 	return false
 }
 
-func bodyContains(raw []byte, hs []model.KV, fallbackCT string, qBytes []byte) bool {
+func bodyContains(raw []byte, hs []model.KV, fallbackCT string, qBytes []byte, asciiQuery bool) bool {
 	if len(raw) == 0 {
-		return false
-	}
-	b, ok := redact.Decode(raw, headerValJoin(hs, "Content-Encoding"))
-	if !ok || len(b) == 0 {
 		return false
 	}
 	ct := headerVal(hs, "Content-Type")
 	if ct == "" {
 		ct = fallbackCT
+	}
+	if isMediaOrBinaryCT(ct) {
+		return false
+	}
+	b, ok := redact.Decode(raw, headerValJoin(hs, "Content-Encoding"))
+	if !ok || len(b) == 0 {
+		return false
 	}
 	if kind := redact.Kind(ct, b); kind == "image" || kind == "binary" {
 		return false
@@ -695,7 +718,71 @@ func bodyContains(raw []byte, hs []model.KV, fallbackCT string, qBytes []byte) b
 	if len(b) > bodySearchScanCap {
 		b = b[:bodySearchScanCap]
 	}
+	if asciiQuery {
+		return containsFoldASCII(b, qBytes)
+	}
 	return bytes.Contains(bytes.ToLower(b), qBytes)
+}
+
+func isMediaOrBinaryCT(ct string) bool {
+	if ct == "" {
+		return false
+	}
+	if i := strings.IndexByte(ct, ';'); i >= 0 {
+		ct = ct[:i]
+	}
+	ct = strings.ToLower(strings.TrimSpace(ct))
+	return strings.HasPrefix(ct, "image/") || strings.HasPrefix(ct, "video/") ||
+		strings.HasPrefix(ct, "audio/") || strings.HasPrefix(ct, "font/") ||
+		ct == "application/pdf" || ct == "application/zip" || ct == "application/wasm"
+}
+
+func isAllASCII(b []byte) bool {
+	for _, c := range b {
+		if c >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// containsFoldASCII reports whether haystack contains lowercased ASCII needle
+// without allocating a lowercased copy of haystack.
+func containsFoldASCII(haystack, needle []byte) bool {
+	n := len(needle)
+	if n == 0 {
+		return true
+	}
+	if n > len(haystack) {
+		return false
+	}
+	first := needle[0]
+	firstUpper := first
+	if first >= 'a' && first <= 'z' {
+		firstUpper = first - ('a' - 'A')
+	}
+	limit := len(haystack) - n
+	for i := 0; i <= limit; i++ {
+		c := haystack[i]
+		if c != first && c != firstUpper {
+			continue
+		}
+		match := true
+		for j := 1; j < n; j++ {
+			hc := haystack[i+j]
+			if hc >= 'A' && hc <= 'Z' {
+				hc += 'a' - 'A'
+			}
+			if hc != needle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
 }
 
 func headerVal(hs []model.KV, name string) string {

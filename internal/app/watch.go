@@ -258,13 +258,31 @@ func (s *Service) watchSystem() {
 	s.takeNetBaseline()
 	t := time.NewTicker(watchInterval)
 	defer t.Stop()
+	var ticks int
 	for {
 		select {
 		case <-s.rootCtx.Done():
 			return
 		case <-t.C:
-			w.tick()
+			ticks++
+			// When hidden in the tray, OS Power.OnResume / Network.OnChanged
+			// deliver wake and network transitions immediately; reduce interface
+			// polling frequency to 6× watchInterval (30s) and adjust w.interval
+			// accordingly so normal background ticks never false-trigger onWake.
+			bg := s.background.Load()
+			if !bg {
+				w.interval = watchInterval
+				w.tick()
+			} else if ticks%6 == 0 {
+				w.interval = 6 * watchInterval
+				w.tick()
+			}
 			s.feat2Tick() // Wi-Fi subscription rules, automatic WebDAV backup (feat2state.go)
+			if ticks%12 == 0 {
+				if r, ok := s.d.loc.(interface{ ReleaseIdle(time.Duration) }); ok {
+					r.ReleaseIdle(2 * time.Minute)
+				}
+			}
 		}
 	}
 }

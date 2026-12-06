@@ -86,7 +86,7 @@ type Service struct {
 	recheckTimer *time.Timer
 	nw           *watchState // what the recheck compares and Lanflow's own changes (watch.go)
 
-	probeExitMu sync.Mutex // one 检测 probe uses the probe group at a time (probe.go)
+	probeExitMu probeGate // one 检测 probe uses the probe group at a time (probe.go)
 
 	f2 feat2State      // Wi-Fi rules and WebDAV backup (feat2state.go); its own lock
 	cs configSyncState // configuration sync (configsync.go); its own locks
@@ -166,7 +166,8 @@ type state struct {
 	geoInfoAt time.Time
 
 	overrides    model.Overrides
-	runtimeYAML  []byte
+	runtimeHash  [32]byte
+	hasRuntime   bool
 	runtimeDNS   runtimeDNS // the dns keys of runtimeYAML, parsed once per commit (network.go)
 	runtimeLines []model.RuntimeLine
 	groupIcons   map[string]string // proxy-group name → icon reference of the runtime config (icons.go)
@@ -291,16 +292,17 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	nw := &watchState{}
 	noteSelfChanges(&d, nw)
 	s := &Service{
-		nw:         nw,
-		opt:        o,
-		d:          d,
-		workDir:    filepath.Join(o.DataDir, "core"),
-		runtime:    filepath.Join(o.DataDir, "core", "runtime.yaml"),
-		logFile:    filepath.Join(o.LogDir, "mihomo.log"),
-		rootCtx:    ctx,
-		rootCancel: cancel,
-		em:         newEmitter(),
-		geoUpd:     geoUpdateState{checkCh: make(chan struct{}, 1)},
+		nw:          nw,
+		opt:         o,
+		d:           d,
+		workDir:     filepath.Join(o.DataDir, "core"),
+		runtime:     filepath.Join(o.DataDir, "core", "runtime.yaml"),
+		logFile:     filepath.Join(o.LogDir, "mihomo.log"),
+		rootCtx:     ctx,
+		rootCancel:  cancel,
+		probeExitMu: newProbeGate(),
+		em:          newEmitter(),
+		geoUpd:      geoUpdateState{checkCh: make(chan struct{}, 1)},
 	}
 	nw.clock = func() time.Time { return s.d.now() }
 	s.alog, _ = applog.Open(o.LogDir) // a failure keeps the log in memory only
@@ -416,30 +418,42 @@ func (s *Service) bootstrap() {
 	set := s.state.settings
 	s.mu.Unlock()
 
+	// Run independent startup probes concurrently to minimize cold-start latency.
+	var probeWG sync.WaitGroup
 	if bin != "" {
-		ctx, cancel := s.svcCtx(10 * time.Second)
-		v, err := s.d.core.Version(ctx, bin)
-		cancel()
-		if err == nil {
-			s.mu.Lock()
-			if s.state.st.CoreVersion == "" {
-				s.state.st.CoreVersion = v
+		probeWG.Add(1)
+		go func() {
+			defer probeWG.Done()
+			ctx, cancel := s.svcCtx(10 * time.Second)
+			v, err := s.d.core.Version(ctx, bin)
+			cancel()
+			if err == nil {
+				s.mu.Lock()
+				if s.state.st.CoreVersion == "" {
+					s.state.st.CoreVersion = v
+				}
+				s.mu.Unlock()
+				s.em.emit(TopicStatus)
 			}
-			s.mu.Unlock()
-			s.em.emit(TopicStatus)
-		}
+		}()
 	}
-	s.learnBundledHelper()
-	s.refreshHelperAtStart()
-	s.learnBundledVersion()
+	probeWG.Add(1)
+	go func() {
+		defer probeWG.Done()
+		s.learnBundledHelper()
+		s.refreshHelperAtStart()
+	}()
+	s.goBackground(s.learnBundledVersion)
+	probeWG.Wait()
+
 	if s.takeOver() {
-		_ = s.RefreshNetwork()
+		s.goBackground(func() { _ = s.RefreshNetwork() })
 		return // the previous run's core carries on, or was restarted as it ran
 	}
 	s.mu.Lock()
 	pending := s.state.st.PendingRecovery
 	s.mu.Unlock()
-	_ = s.RefreshNetwork()
+	s.goBackground(func() { _ = s.RefreshNetwork() })
 
 	if s.rootCtx.Err() != nil || pending {
 		return // the recovery answer decides whether to start

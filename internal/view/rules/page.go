@@ -39,8 +39,12 @@ type Page struct {
 
 	// sub caches which subscription rules match the query, in the order
 	// shown; see subRows. stale is set when the rules may have changed.
-	sub   subCache
-	stale *env.Stale
+	sub      subCache
+	stale    *env.Stale
+	rules    []model.Rule
+	rulesOK  bool
+	rulesGen uint64
+	subGen   uint64
 	// customList is the virtual list of a long custom rule list.
 	customList ui.ListState
 	// phoneList is the one list of the page on a phone (phone.go).
@@ -64,6 +68,21 @@ func New(e *env.Env) *Page {
 	return p
 }
 
+// Hidden releases cached runtime rules and filtered index slices when hidden.
+func (p *Page) Hidden() {
+	p.rules, p.rulesOK = nil, false
+	p.sub = subCache{}
+}
+
+func (p *Page) loadRules() []model.Rule {
+	if !p.rulesOK || p.stale == nil || p.stale.Take() {
+		p.rules = p.e.API.Rules()
+		p.rulesOK = true
+		p.rulesGen++
+	}
+	return p.rules
+}
+
 var columns = []ui.TableColumn{
 	{Title: "#", ID: "#", Width: 44, Align: ui.End, Sortable: true},
 	{Title: "类型", ID: "type", Width: 130},
@@ -82,7 +101,7 @@ func (p *Page) View(c *ui.Context) {
 	}
 	st := e.API.Status()
 	running := st.Core == model.CoreRunning
-	if e.Phone {
+	if env.PhoneUI && e.Phone {
 		p.phoneView(c, t, running)
 		p.form.View(c, e)
 		p.testDialog(c, t)
@@ -102,7 +121,7 @@ func (p *Page) View(c *ui.Context) {
 		// No page scrolling (docs/design.md §4): the subscription rules
 		// table takes the height left and scrolls inside; a long list
 		// of custom rules scrolls in its own box.
-		rules := e.API.Rules()
+		rules := p.loadRules()
 		ui.Column(c).Grow(1).Padding(4, 24, 20, 24).Gap(20).Clip().Children(func() {
 			if p.filter != 2 {
 				p.customSection(c, t, rules)
@@ -157,10 +176,13 @@ const bigCustom = 50
 func (p *Page) customSection(c *ui.Context, t *ui.Theme, runtime []model.Rule) {
 	e := p.e
 	all := e.API.CustomRules()
-	hits := map[string]model.Rule{}
-	for _, r := range runtime {
-		if r.Custom {
-			hits[r.Type+","+r.Payload] = r
+	var hits map[string]model.Rule
+	if len(all) > 0 {
+		hits = make(map[string]model.Rule, len(all))
+		for _, r := range runtime {
+			if r.Custom {
+				hits[r.Type+","+r.Payload] = r
+			}
 		}
 	}
 	var list []model.CustomRule
@@ -330,8 +352,9 @@ func (p *Page) subRows(rules []model.Rule) (pos []int, total int) {
 	// Which rules there are changes with TopicRules only (p.stale), so
 	// the fingerprint over every rule's strings is not taken per build.
 	sig := sc.sig
-	if sc.match == nil || sc.n != len(rules) || p.stale == nil || p.stale.Take() {
+	if sc.match == nil || sc.n != len(rules) || p.subGen != p.rulesGen {
 		sig = rulesSig(rules)
+		p.subGen = p.rulesGen
 	}
 	fresh := false
 	if sc.match == nil || sc.n != len(rules) || sc.sig != sig || sc.query != lq || sc.lang != i18n.Lang() {

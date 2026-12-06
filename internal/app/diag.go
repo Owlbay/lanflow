@@ -86,7 +86,6 @@ func (s *Service) diagFiles(feedback, withLog bool) []diagFile {
 
 	s.mu.Lock()
 	set := copySettings(s.state.settings)
-	runtimeYAML := append([]byte(nil), s.state.runtimeYAML...)
 	ov := s.state.overrides
 	s.mu.Unlock()
 	if data, err := json.MarshalIndent(set, "", "  "); err == nil {
@@ -99,9 +98,7 @@ func (s *Service) diagFiles(feedback, withLog bool) []diagFile {
 	if feedback {
 		conf = func(b []byte) []byte { return dropPrivateYAML(redactConfig(b)) }
 	}
-	if len(runtimeYAML) == 0 {
-		runtimeYAML, _ = os.ReadFile(s.runtime)
-	}
+	runtimeYAML, _ := os.ReadFile(s.runtime)
 	if len(runtimeYAML) > 0 {
 		add("config/runtime.yaml", conf(runtimeYAML))
 	}

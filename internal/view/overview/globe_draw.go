@@ -38,11 +38,11 @@ type globeBuffers struct {
 	// clip is the card the map draws in, grown by a few DIPs: strokes
 	// keep to it (visibleCircle, arc.stroke), so that the mask of a path
 	// on a globe zoomed in past the card is no larger than the card.
-	clip   ui.Rect
-	line   [][2]float32
-	labels []ui.Rect
-	cands  []ui.Rect // labelBeside's candidate boxes
-	dest   arc
+	clip     ui.Rect
+	line     [][2]float32
+	labels   []ui.Rect
+	cands    []ui.Rect // labelBeside's candidate boxes
+	destArcs []arc     // one cached arc per destination country drawn this frame
 
 	// What drawMap gathers each frame, emptied and refilled.
 	fit, fitDests []model.Place
@@ -93,28 +93,66 @@ type speedLabel struct {
 // surface and sampled to the screen: pts holds the samples (hidden ones
 // are NaN, which breaks a polyline), vis how visible each is, cum the
 // length along the arc so that a request travels at a steady pace.
+type arcKey struct {
+	lat0, lon0 float64
+	cx, cy, R  float32
+	from, to   vec3
+	lift       float64
+	n          int
+}
+
 type arc struct {
 	pts    [][2]float32
 	vis    []float32
 	cum    []float32
 	length float32
+	key    arcKey
+	valid  bool
 }
 
 // build samples the arc from a to b (unit vectors) with n segments,
 // lifted lift radii at its middle, reusing the arc's memory.
+// Returns immediately when the projection and endpoints are unchanged,
+// avoiding all slerp trig on still-globe 60 fps request-dot frames.
 func (a *arc) build(g globeProj, from, to vec3, lift float64, n int) {
+	k := arcKey{lat0: g.lat0, lon0: g.lon0, cx: g.cx, cy: g.cy, R: g.R, from: from, to: to, lift: lift, n: n}
+	if a.valid && a.key == k {
+		return
+	}
+	a.key, a.valid = k, true
 	a.pts = grow(a.pts, n+1)
 	a.vis = grow(a.vis, n+1)
 	a.cum = grow(a.cum, n+1)
 	a.cum[0] = 0
+	ang := angleBetween(from, to)
+	sinAng := math.Sin(ang)
+	small := ang < 1e-4
+	antipodal := !small && sinAng < 1e-6
+	var invSin float64
+	if !small && !antipodal {
+		invSin = 1 / sinAng
+	}
+	invN := 1 / float64(n)
 	for i := 0; i <= n; i++ {
-		t := float64(i) / float64(n)
-		v := slerp(from, to, t).scale(1 + lift*math.Sin(math.Pi*t))
+		t := float64(i) * invN
+		var u vec3
+		switch {
+		case small:
+			u = vec3{from.x + (to.x-from.x)*t, from.y + (to.y-from.y)*t, from.z + (to.z-from.z)*t}.unit()
+		case antipodal:
+			u = slerp(from, to, t)
+		default:
+			k0 := math.Sin((1-t)*ang) * invSin
+			k1 := math.Sin(t*ang) * invSin
+			u = vec3{from.x*k0 + to.x*k1, from.y*k0 + to.y*k1, from.z*k0 + to.z*k1}
+		}
+		v := u.scale(1 + lift*math.Sin(math.Pi*t))
 		x, y, vis := g.project(v)
 		a.pts[i], a.vis[i] = [2]float32{x, y}, vis
 		if i > 0 {
 			p := a.pts[i-1]
-			a.cum[i] = a.cum[i-1] + float32(math.Hypot(float64(x-p[0]), float64(y-p[1])))
+			dx, dy := float64(x-p[0]), float64(y-p[1])
+			a.cum[i] = a.cum[i-1] + float32(math.Sqrt(dx*dx+dy*dy))
 		}
 	}
 	a.length = a.cum[n]
@@ -271,38 +309,46 @@ func (a *arc) dashed(pt *ui.Painter, b *globeBuffers, width float32, col ui.Colo
 	}
 }
 
+// Precomputed static unit vectors for the graticule (12 meridians + 5 parallels)
+// so rotating the globe never recomputes 809 sin/cos pairs.
+var graticuleLines = func() [][]vec3 {
+	const step = 5.0
+	lines := make([][]vec3, 0, 17)
+	for lon := -180.0; lon < 180; lon += 30 {
+		pts := make([]vec3, 0, 37)
+		for lat := -90.0; lat <= 90; lat += step {
+			pts = append(pts, unitVec(lat, lon))
+		}
+		lines = append(lines, pts)
+	}
+	for lat := -60.0; lat <= 60; lat += 30 {
+		pts := make([]vec3, 0, 73)
+		for lon := -180.0; lon <= 180; lon += step {
+			pts = append(pts, unitVec(lat, lon))
+		}
+		lines = append(lines, pts)
+	}
+	return lines
+}()
+
 // graticule draws meridians and parallels every 30° over the front of the
 // globe, width wide in the painter's units. Each circle is stroked on its
 // own: on the GPU an opaque polyline draws as segments, and a mask, where
 // one is needed, then covers a circle rather than the whole disc.
 func graticule(pt *ui.Painter, b *globeBuffers, g globeProj, col ui.Color, width float32) {
-	b.line = b.line[:0]
-	const step = 5.0
-	add := func(lat, lon float64) {
-		x, y, vis := g.project(unitVec(lat, lon))
-		if vis <= 0 {
-			b.line = append(b.line, hidden)
-			return
+	for _, pts := range graticuleLines {
+		b.line = b.line[:0]
+		for _, v := range pts {
+			x, y, vis := g.project(v)
+			if vis <= 0 {
+				b.line = append(b.line, hidden)
+				continue
+			}
+			b.line = append(b.line, [2]float32{x, y})
 		}
-		b.line = append(b.line, [2]float32{x, y})
-	}
-	flush := func() {
 		if len(b.line) > 1 {
 			pt.StrokePolyline(b.line, width, col)
 		}
-		b.line = b.line[:0]
-	}
-	for lon := -180.0; lon < 180; lon += 30 {
-		for lat := -90.0; lat <= 90; lat += step {
-			add(lat, lon)
-		}
-		flush()
-	}
-	for lat := -60.0; lat <= 60; lat += 30 {
-		for lon := -180.0; lon <= 180; lon += step {
-			add(lat, lon)
-		}
-		flush()
 	}
 }
 

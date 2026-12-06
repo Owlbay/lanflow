@@ -136,7 +136,11 @@ type Page struct {
 
 // New returns the page.
 func New(e *env.Env) *Page {
-	p := &Page{e: e, selected: -1, sort: ui.SortOrder{Column: "time", Descending: true}, icons: procicon.New(e.API),
+	icons := e.ProcIcons
+	if icons == nil {
+		icons = procicon.New(e.API)
+	}
+	p := &Page{e: e, selected: -1, sort: ui.SortOrder{Column: "time", Descending: true}, icons: icons,
 		data: env.Watch(e.API, app.TopicCapture, app.TopicConns, app.TopicStatus)}
 	p.list.Sort = &p.sort
 	p.list.Selected = &p.selected
@@ -153,6 +157,30 @@ func (p *Page) Topics() []app.Topic {
 // page does not redraw for it (the shell's topic gate).
 func (p *Page) Wants(t app.Topic) bool {
 	return t != app.TopicConns || !p.paused.Load()
+}
+
+// Hidden releases cached flow snapshots, decoded body previews/bitmaps and
+// process icons when leaving the page or hiding the window.
+func (p *Page) Hidden() {
+	p.shown.ok, p.shown.all, p.shown.rows = false, nil, nil
+	p.conns, p.connIDs = nil, nil
+	p.bodies.reset(nil)
+	p.det.Lock()
+	p.det.id = 0
+	p.det.d = model.CaptureFlowDetail{}
+	p.det.err = ""
+	p.det.Unlock()
+	p.bodySearch.Lock()
+	if !p.bodySearch.running {
+		p.bodySearch.ids = nil
+	}
+	p.bodySearch.Unlock()
+	if !p.rp.open {
+		p.rp = replayState{}
+	}
+	if p.icons != p.e.ProcIcons {
+		p.icons.Clear()
+	}
 }
 
 var columns = []ui.TableColumn{

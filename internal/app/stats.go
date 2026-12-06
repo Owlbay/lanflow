@@ -34,19 +34,22 @@ const (
 )
 
 // statsSample is the last byte totals seen for one connection ID.
-type statsSample struct{ up, down int64 }
+type statsSample struct {
+	up, down int64
+	seenSeq  uint64
+}
 
 // statsDay is one day of aggregates.
 type statsDay struct {
 	date  string // statsDayLayout, local time
 	hours [24]model.StatsPoint
-	dims  map[model.StatsDimension]map[string]*model.StatsBucket
+	dims  map[model.StatsDimension]map[string]model.StatsBucket
 	dirty bool
 	file  string // the day's own file on disk, "" when it lives in its month's file or nowhere yet
 }
 
 func newStatsDay(date string) *statsDay {
-	return &statsDay{date: date, dims: map[model.StatsDimension]map[string]*model.StatsBucket{}}
+	return &statsDay{date: date, dims: map[model.StatsDimension]map[string]model.StatsBucket{}}
 }
 
 // statsStore accumulates and serves the statistics. Its mutex is its own:
@@ -57,12 +60,16 @@ type statsStore struct {
 	now     func() time.Time
 	country func(ip string) string // ISO code of a destination IP, "" when unknown
 
-	days    map[string]*statsDay
-	prev    map[string]statsSample // by connection ID
-	ips     map[string]string      // destination IP → country code
-	gen     uint64                 // bumps on every change; the snapshot cache keys on it
-	cache   map[string]cachedStats
-	rewrite map[string]bool // past months whose file must be written again (days expired)
+	days     map[string]*statsDay
+	prev     map[string]statsSample // by connection ID
+	prevSeq  uint64                 // monotonic tick for in-place prev pruning
+	ips      map[string]string      // destination IP → country code
+	gen      uint64                 // bumps on every change; the snapshot cache keys on it
+	cache    map[string]cachedStats
+	rewrite  map[string]bool // past months whose file must be written again (days expired)
+	dayStart time.Time       // cached local midnight start for dayKey
+	dayEnd   time.Time       // cached local next-midnight bound for dayKey
+	dayKey   string          // cached statsDayLayout for [dayStart, dayEnd)
 
 	// histGen bumps when a day other than today changes (load, expiry,
 	// reset, a late sample for yesterday); hist caches the aggregate of a
@@ -105,9 +112,42 @@ func newStatsStore(dir string, now func() time.Time, country func(ip string) str
 // record accounts one snapshot of the active connections taken at now and
 // reports whether anything changed.
 func (s *statsStore) record(conns []model.Connection, now time.Time) bool {
+	// Resolve any uncached destination IPs outside s.mu so MMDB lookups never
+	// stall TrafficStats() UI reads.
+	var needIPs []string
+	s.mu.Lock()
+	for _, c := range conns {
+		if c.DstIP == "" || c.IsInner() || c.CaptureReturn {
+			continue
+		}
+		if _, ok := s.ips[c.DstIP]; !ok {
+			needIPs = append(needIPs, c.DstIP)
+		}
+	}
+	s.mu.Unlock()
+	var resolved map[string]string
+	if len(needIPs) > 0 {
+		resolved = make(map[string]string, len(needIPs))
+		for _, ip := range needIPs {
+			if _, dup := resolved[ip]; dup {
+				continue
+			}
+			resolved[ip] = s.lookupCountry(ip)
+		}
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := make(map[string]statsSample, len(conns))
+	if len(resolved) > 0 {
+		if len(s.ips)+len(resolved) >= statsIPCacheMax {
+			s.ips = map[string]string{}
+		}
+		for ip, code := range resolved {
+			s.ips[ip] = code
+		}
+	}
+	s.prevSeq++
+	seq := s.prevSeq
 	changed := false
 	var day *statsDay
 	hour := now.Hour()
@@ -116,7 +156,7 @@ func (s *statsStore) record(conns []model.Connection, now time.Time) bool {
 			continue // chain front hop or capture return leg: counted once on the outer/client connection
 		}
 		p, seen := s.prev[c.ID]
-		next[c.ID] = statsSample{up: c.Upload, down: c.Download}
+		s.prev[c.ID] = statsSample{up: c.Upload, down: c.Download, seenSeq: seq}
 		du, dd := c.Upload-p.up, c.Download-p.down
 		if du < 0 {
 			du = 0
@@ -143,11 +183,15 @@ func (s *statsStore) record(conns []model.Connection, now time.Time) bool {
 			s.addLocked(day, k.dim, k.key, k.detail, n, du, dd, now)
 		}
 	}
-	s.prev = next
+	for id, p := range s.prev {
+		if p.seenSeq != seq {
+			delete(s.prev, id)
+		}
+	}
 	if changed {
 		day.dirty = true
 		s.gen++
-		if day.date != s.now().Format(statsDayLayout) {
+		if day.date != s.dateKeyLocked(s.now()) {
 			s.histGen++ // a late sample for a day already in the history
 		}
 	}
@@ -190,6 +234,19 @@ func (s *statsStore) keysOf(c model.Connection) []statsKey {
 	return s.keyBuf[:]
 }
 
+func (s *statsStore) lookupCountry(ip string) string {
+	p := net.ParseIP(ip)
+	if p == nil {
+		return ""
+	}
+	switch {
+	case p.IsLoopback(), p.IsPrivate(), p.IsLinkLocalUnicast(), p.IsUnspecified(), isFakeIP(p):
+		return ""
+	default:
+		return strings.ToUpper(s.country(ip))
+	}
+}
+
 // countryLocked resolves a destination IP's country through a bounded cache.
 func (s *statsStore) countryLocked(ip string) string {
 	if ip == "" {
@@ -198,15 +255,7 @@ func (s *statsStore) countryLocked(ip string) string {
 	if code, ok := s.ips[ip]; ok {
 		return code
 	}
-	code := ""
-	if p := net.ParseIP(ip); p != nil {
-		switch {
-		case p.IsLoopback(), p.IsPrivate(), p.IsLinkLocalUnicast(), p.IsUnspecified(), isFakeIP(p):
-			code = ""
-		default:
-			code = strings.ToUpper(s.country(ip))
-		}
-	}
+	code := s.lookupCountry(ip)
 	if len(s.ips) >= statsIPCacheMax {
 		s.ips = map[string]string{}
 	}
@@ -221,9 +270,22 @@ func isFakeIP(p net.IP) bool {
 	return v4 != nil && v4[0] == 198 && (v4[1] == 18 || v4[1] == 19)
 }
 
+// dateKeyLocked formats t as statsDayLayout, reusing the cached local day string
+// within the same calendar day.
+func (s *statsStore) dateKeyLocked(t time.Time) string {
+	if s.dayKey != "" && !t.Before(s.dayStart) && t.Before(s.dayEnd) && t.Location() == s.dayStart.Location() {
+		return s.dayKey
+	}
+	start := startOfDay(t)
+	s.dayStart = start
+	s.dayEnd = start.AddDate(0, 0, 1)
+	s.dayKey = start.Format(statsDayLayout)
+	return s.dayKey
+}
+
 // dayLocked returns (creating it) the day holding now.
 func (s *statsStore) dayLocked(now time.Time) *statsDay {
-	k := now.Format(statsDayLayout)
+	k := s.dateKeyLocked(now)
 	d, ok := s.days[k]
 	if !ok {
 		d = newStatsDay(k)
@@ -237,7 +299,7 @@ func (s *statsStore) dayLocked(now time.Time) *statsDay {
 func (s *statsStore) addLocked(day *statsDay, dim model.StatsDimension, key, detail string, n, up, down int64, now time.Time) {
 	m := day.dims[dim]
 	if m == nil {
-		m = map[string]*model.StatsBucket{}
+		m = map[string]model.StatsBucket{}
 		day.dims[dim] = m
 	}
 	b, ok := m[key]
@@ -245,8 +307,7 @@ func (s *statsStore) addLocked(day *statsDay, dim model.StatsDimension, key, det
 		if len(m) >= 2*statsBucketCap {
 			foldBuckets(m, statsBucketCap)
 		}
-		b = &model.StatsBucket{Key: key}
-		m[key] = b
+		b = model.StatsBucket{Key: key}
 	}
 	if detail != "" {
 		b.Detail = detail
@@ -257,13 +318,13 @@ func (s *statsStore) addLocked(day *statsDay, dim model.StatsDimension, key, det
 	if now.After(b.LastSeen) {
 		b.LastSeen = now
 	}
+	m[key] = b
 }
 
 // foldBuckets keeps the keep biggest buckets of m (by total bytes, then
 // requests) and adds the rest to the StatsOtherKey bucket.
-func foldBuckets(m map[string]*model.StatsBucket, keep int) {
-	other := m[model.StatsOtherKey]
-	rest := make([]*model.StatsBucket, 0, len(m))
+func foldBuckets(m map[string]model.StatsBucket, keep int) {
+	rest := make([]model.StatsBucket, 0, len(m))
 	for k, b := range m {
 		if k != model.StatsOtherKey {
 			rest = append(rest, b)
@@ -273,9 +334,9 @@ func foldBuckets(m map[string]*model.StatsBucket, keep int) {
 		return
 	}
 	sortBuckets(rest)
-	if other == nil {
-		other = &model.StatsBucket{Key: model.StatsOtherKey}
-		m[model.StatsOtherKey] = other
+	other, ok := m[model.StatsOtherKey]
+	if !ok {
+		other = model.StatsBucket{Key: model.StatsOtherKey}
 	}
 	for _, b := range rest[keep:] {
 		other.Requests += b.Requests
@@ -286,12 +347,13 @@ func foldBuckets(m map[string]*model.StatsBucket, keep int) {
 		}
 		delete(m, b.Key)
 	}
+	m[model.StatsOtherKey] = other
 }
 
 // sortBuckets orders biggest total first, then most requests, then key.
-func sortBuckets(bs []*model.StatsBucket) {
+func sortBuckets(bs []model.StatsBucket) {
 	sort.Slice(bs, func(i, j int) bool {
-		a, b := bs[i], bs[j]
+		a, b := &bs[i], &bs[j]
 		if a.Total() != b.Total() {
 			return a.Total() > b.Total()
 		}
@@ -351,11 +413,11 @@ type statsAgg struct {
 	gen    uint64 // histGen it was built at
 	totals model.StatsTotals
 	first  string
-	merged map[model.StatsDimension]map[string]*model.StatsBucket
+	merged map[model.StatsDimension]map[string]model.StatsBucket
 }
 
 func newStatsAgg() *statsAgg {
-	return &statsAgg{merged: map[model.StatsDimension]map[string]*model.StatsBucket{}}
+	return &statsAgg{merged: map[model.StatsDimension]map[string]model.StatsBucket{}}
 }
 
 // add sums one day in.
@@ -373,17 +435,16 @@ func (a *statsAgg) add(d *statsDay) {
 	}
 }
 
-func (a *statsAgg) addBuckets(dim model.StatsDimension, m map[string]*model.StatsBucket) {
+func (a *statsAgg) addBuckets(dim model.StatsDimension, m map[string]model.StatsBucket) {
 	out := a.merged[dim]
 	if out == nil {
-		out = make(map[string]*model.StatsBucket, len(m))
+		out = make(map[string]model.StatsBucket, len(m))
 		a.merged[dim] = out
 	}
 	for key, b := range m {
 		o, ok := out[key]
 		if !ok {
-			cp := *b
-			out[key] = &cp
+			out[key] = b
 			continue
 		}
 		o.Requests += b.Requests
@@ -395,12 +456,13 @@ func (a *statsAgg) addBuckets(dim model.StatsDimension, m map[string]*model.Stat
 				o.Detail = b.Detail
 			}
 		}
+		out[key] = o
 	}
 }
 
 // clone returns a copy that can take more days without touching a.
 func (a *statsAgg) clone() *statsAgg {
-	out := &statsAgg{totals: a.totals, first: a.first, merged: make(map[model.StatsDimension]map[string]*model.StatsBucket, len(a.merged))}
+	out := &statsAgg{totals: a.totals, first: a.first, merged: make(map[model.StatsDimension]map[string]model.StatsBucket, len(a.merged))}
 	for dim, m := range a.merged {
 		out.addBuckets(dim, m)
 	}
@@ -455,18 +517,14 @@ func (s *statsStore) buildLocked(rangeKey string, now time.Time) model.TrafficSt
 		}
 	}
 	for dim, m := range agg.merged {
-		bs := make([]*model.StatsBucket, 0, len(m))
+		out := make([]model.StatsBucket, 0, len(m))
 		for _, b := range m {
-			bs = append(bs, b)
-		}
-		sortBuckets(bs)
-		out := make([]model.StatsBucket, len(bs))
-		for i, b := range bs {
-			out[i] = *b
+			out = append(out, b)
 			if dim == model.StatsDevice && b.Key != model.StatsOtherKey {
 				st.Totals.Devices++
 			}
 		}
+		sortBuckets(out)
 		st.Buckets[dim] = out
 	}
 	// Series: the day's hours, or the last 30 days.
@@ -570,13 +628,29 @@ func (s *Service) ResetTrafficStats() error {
 }
 
 // statsCountry resolves a destination IP's country offline for the 地区
-// dimension; "" without the locator or a match.
+// dimension; "" without the locator or a match. Uses LookupCountry when
+// available so GeoLite2-ASN.mmdb is never loaded for routine traffic accounting.
 func (s *Service) statsCountry(ip string) string {
 	if s.d.loc == nil {
 		return ""
+	}
+	if lc, ok := s.d.loc.(interface{ LookupCountry(string) string }); ok {
+		return lc.LookupCountry(ip)
 	}
 	if ep := s.d.loc.Lookup(ip); ep.Place != nil {
 		return ep.Place.Country
 	}
 	return ""
+}
+
+// trimCaches drops rebuildable aggregate/snapshot caches when the window hides.
+func (s *statsStore) trimCaches() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.cache) > 0 {
+		clear(s.cache)
+	}
+	if len(s.hist) > 0 {
+		clear(s.hist)
+	}
 }

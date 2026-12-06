@@ -1,7 +1,6 @@
 package conns
 
 import (
-	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -44,21 +43,53 @@ const (
 // does (overview.routeColors: 系统紫、粉、青、橙).
 var topoRouteColors = []ui.Color{ui.Hex("#AF52DE"), ui.Hex("#FF2D55"), ui.Hex("#30B0C7"), ui.Hex("#FF9500")}
 
+type topoWeightKey struct {
+	isLink bool
+	c1     Column
+	k1     string
+	c2     Column
+	k2     string
+}
+
+type topoWeight struct {
+	val float64
+	seq uint64
+}
+
+type topoGraphKey struct {
+	gen        uint64
+	lang       string
+	query      string
+	mainGroup  string
+	mainNode   string
+	byTotal    int
+	withClosed bool
+	byPort     bool
+	limit      int
+	activeLen  int
+	closedLen  int
+}
+
 // topology is the state of the 拓扑 view.
 type topology struct {
 	byTotal    int  // 0 速度, 1 流量
 	withClosed bool // include the recently closed connections
 	byPort     bool // sources as IP:port
 
-	graph  *Graph
-	layout Layout // of the last paint, in window coordinates
-	area   ui.Rect
-	hover  struct{ node, link int }
+	graph    *Graph
+	graphKey topoGraphKey
+	graphOK  bool
+	layout   Layout // of the last paint, in window coordinates
+	area     ui.Rect
+	hover    struct{ node, link int }
 
-	// shown are the eased weights, by node and link key.
-	shown map[string]float64
-	last  time.Time
-	elide map[elideKey]string
+	// shown are the eased weights, by typed node/link key (zero fmt.Sprintf).
+	shown    map[topoWeightKey]topoWeight
+	shownSeq uint64
+	nodeBuf  []float64
+	linkBuf  []float64
+	last     time.Time
+	elide    map[elideKey]string
 
 	// lay is the layout of the last paint, kept while the graph, the
 	// area and the weights stay the same (a settled animation).
@@ -101,14 +132,49 @@ func topologyCaptureChains(conns []model.Connection) []model.Connection {
 // topology draws the 拓扑 view under the header.
 func (p *Page) topology(c *ui.Context, t *ui.Theme, active, closed []model.Connection) {
 	tp := &p.topo
-	src := active
-	if tp.withClosed {
-		src = append(append(make([]model.Connection, 0, len(active)+len(closed)), active...), closed...)
+	lim := tp.limit()
+	px := p.e.API.Proxies()
+	mainNode := ResolveNode(px, px.MainGroup)
+	gk := topoGraphKey{
+		gen:        p.gen,
+		lang:       i18n.Lang(),
+		query:      p.query,
+		mainGroup:  px.MainGroup,
+		mainNode:   mainNode,
+		byTotal:    tp.byTotal,
+		withClosed: tp.withClosed,
+		byPort:     tp.byPort,
+		limit:      lim,
+		activeLen:  len(active),
+		closedLen:  len(closed),
 	}
-	conns := p.filter(src)
-	conns = topologyCaptureChains(conns)
-	if len(conns) == 0 {
-		tp.graph = nil
+	var g *Graph
+	if tp.graphOK && tp.graphKey == gk {
+		g = tp.graph
+	} else {
+		src := active
+		if tp.withClosed {
+			src = append(append(make([]model.Connection, 0, len(active)+len(closed)), active...), closed...)
+		}
+		conns := p.filter(src)
+		conns = topologyCaptureChains(conns)
+		if len(conns) == 0 {
+			tp.graph, tp.graphKey, tp.graphOK = nil, gk, true
+		} else {
+			o := Options{
+				MaxPerColumn: lim,
+				ByTotal:      tp.byTotal == 1,
+				ExpandSource: tp.byPort,
+				Groups:       GroupSet(px),
+				MainGroup:    px.MainGroup,
+				MainNode:     mainNode,
+				Prev:         tp.graph,
+			}
+			g = BuildGraph(conns, o)
+			tp.graph, tp.graphKey, tp.graphOK = g, gk, true
+		}
+	}
+	if g == nil {
 		if strings.TrimSpace(p.query) != "" {
 			p.e.Kit.Empty(c, "search", i18n.Tf("没有匹配“%s”的连接", strings.TrimSpace(p.query)), "", nil)
 		} else {
@@ -116,18 +182,6 @@ func (p *Page) topology(c *ui.Context, t *ui.Theme, active, closed []model.Conne
 		}
 		return
 	}
-	px := p.e.API.Proxies()
-	o := Options{
-		MaxPerColumn: tp.limit(),
-		ByTotal:      tp.byTotal == 1,
-		ExpandSource: tp.byPort,
-		Groups:       GroupSet(px),
-		MainGroup:    px.MainGroup,
-		MainNode:     ResolveNode(px, px.MainGroup),
-		Prev:         tp.graph,
-	}
-	g := BuildGraph(conns, o)
-	tp.graph = g
 	reduce := c.Preferences().ReduceMotion
 
 	m := ui.Box(c.Key("topology")).Grow(1).FillWidth().Clip().Label(i18n.T("网络拓扑")).Description(topoDescription(g))
@@ -187,11 +241,20 @@ func (tp *topology) limit() int {
 // smooth eases the shown weights towards the graph's and returns them,
 // and whether they are still moving.
 func (tp *topology) smooth(g *Graph, now time.Time, reduce bool) (nodes, links []float64, moving bool) {
-	nodes = make([]float64, len(g.Nodes))
-	links = make([]float64, len(g.Links))
+	if cap(tp.nodeBuf) < len(g.Nodes) {
+		tp.nodeBuf = make([]float64, len(g.Nodes))
+	} else {
+		tp.nodeBuf = tp.nodeBuf[:len(g.Nodes)]
+	}
+	if cap(tp.linkBuf) < len(g.Links) {
+		tp.linkBuf = make([]float64, len(g.Links))
+	} else {
+		tp.linkBuf = tp.linkBuf[:len(g.Links)]
+	}
+	nodes, links = tp.nodeBuf, tp.linkBuf
 	snap := reduce || tp.shown == nil
 	if tp.shown == nil {
-		tp.shown = map[string]float64{}
+		tp.shown = make(map[topoWeightKey]topoWeight, len(g.Nodes)+len(g.Links))
 	}
 	k := 1.0
 	if !snap {
@@ -202,12 +265,15 @@ func (tp *topology) smooth(g *Graph, now time.Time, reduce bool) (nodes, links [
 		k = 1 - math.Exp(-float64(dt)/float64(topoEase))
 	}
 	tp.last = now
+	tp.shownSeq++
+	seq := tp.shownSeq
 	settle := g.Total * topoSettle
 	if settle <= 0 {
 		settle = 1e-6
 	}
-	step := func(key string, target float64) float64 {
-		cur, ok := tp.shown[key]
+	step := func(key topoWeightKey, target float64) float64 {
+		w, ok := tp.shown[key]
+		cur := w.val
 		if !ok || snap {
 			cur = target
 		} else {
@@ -218,29 +284,25 @@ func (tp *topology) smooth(g *Graph, now time.Time, reduce bool) (nodes, links [
 				cur = target
 			}
 		}
-		tp.shown[key] = cur
+		tp.shown[key] = topoWeight{val: cur, seq: seq}
 		return cur
 	}
-	live := make(map[string]bool, len(g.Nodes)+len(g.Links))
 	for i, n := range g.Nodes {
-		key := nodeKey(n)
-		live[key] = true
+		key := topoWeightKey{c1: n.Column, k1: n.Key}
 		nodes[i] = step(key, n.Weight)
 	}
 	for i, l := range g.Links {
-		key := nodeKey(g.Nodes[l.From]) + "\x01" + nodeKey(g.Nodes[l.To])
-		live[key] = true
+		from, to := g.Nodes[l.From], g.Nodes[l.To]
+		key := topoWeightKey{isLink: true, c1: from.Column, k1: from.Key, c2: to.Column, k2: to.Key}
 		links[i] = step(key, l.Weight)
 	}
-	for key := range tp.shown {
-		if !live[key] {
+	for key, w := range tp.shown {
+		if w.seq != seq {
 			delete(tp.shown, key)
 		}
 	}
 	return nodes, links, moving
 }
-
-func nodeKey(n Node) string { return fmt.Sprintf("%d\x00%s", n.Column, n.Key) }
 
 // routeColor is the colour of the traffic leaving through route, as the
 // exit map colours its routes: the main one in the accent, the rest in
@@ -342,28 +404,25 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, g *Graph, nodeW
 			maxW -= topoIconSize + topoLabelGap
 		}
 		label := ui.Span{Text: tp.elided(pt, n.Label, maxW, 11, 500), Size: 11, Weight: 500, Color: textCol}
-		// The second line carries live figures that change every tick:
-		// it is fitted anew rather than cached.
-		_, lh := pt.MeasureText(0, label)
+		// Measure label once (both width and height) instead of twice per node.
+		lw, lh := pt.MeasureText(0, label)
 		sub := ""
 		if b.H >= lh*2+2 {
 			sub = topoSub(n, tp.byTotal == 1)
 		}
 		y := b.Y + (b.H-lh)/2
-		var sh float32
-		subSpan := ui.Span{Text: elide(pt, sub, maxW, 10, 400), Size: 10, Color: t.TextMuted}
+		var sw, sh float32
+		var subSpan ui.Span
 		if sub != "" {
-			_, sh = pt.MeasureText(0, subSpan)
+			subSpan = ui.Span{Text: tp.elided(pt, sub, maxW, 10, 400), Size: 10, Color: t.TextMuted}
+			sw, sh = pt.MeasureText(0, subSpan)
 			y = b.Y + (b.H-lh-sh)/2
 		}
 		// A translucent halo keeps the text legible where bands run
 		// under it.
-		lw, _ := pt.MeasureText(0, label)
 		hw := lw
-		if sub != "" {
-			if sw, _ := pt.MeasureText(0, subSpan); sw > hw {
-				hw = sw
-			}
+		if sw > hw {
+			hw = sw
 		}
 		if icon {
 			hw += topoIconSize + topoLabelGap

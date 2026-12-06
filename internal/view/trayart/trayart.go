@@ -11,16 +11,10 @@ import (
 	"image/draw"
 	"image/png"
 	"math"
-	"os"
 	"strings"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
-	"golang.org/x/image/font"
-	"golang.org/x/image/font/gofont/gobold"
-	"golang.org/x/image/font/opentype"
-	"golang.org/x/image/font/sfnt"
-	"golang.org/x/image/math/fixed"
 
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
@@ -160,72 +154,18 @@ func SVG(l Look) string {
 	return b.String()
 }
 
+type baseIconKey struct {
+	state   State
+	tun     bool
+	capture bool
+	col     color.NRGBA
+}
+
 var (
-	speedFaceOnce sync.Once
-	speedFaceMu   sync.Mutex
-	speedFace     font.Face
+	baseIconMu    sync.Mutex
+	baseIconCache = map[baseIconKey]*image.RGBA{}
+	fastPNGEnc    = png.Encoder{CompressionLevel: png.BestSpeed}
 )
-
-func loadTTCFont(path, fullName string) *sfnt.Font {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	col, err := opentype.ParseCollection(raw)
-	if err != nil {
-		return nil
-	}
-	var buf sfnt.Buffer
-	for i := 0; i < col.NumFonts(); i++ {
-		f, err := col.Font(i)
-		if err != nil {
-			continue
-		}
-		if name, err := f.Name(&buf, sfnt.NameIDFull); err == nil && name == fullName {
-			return f
-		}
-	}
-	return nil
-}
-
-func getSpeedFace() font.Face {
-	speedFaceOnce.Do(func() {
-		// Prefer macOS Helvetica Neue Medium (crisp medium weight matching
-		// Clash Party's 2-line menu bar indicator), falling back to Arial Bold
-		// and embedded Go Bold on non-macOS systems.
-		ft := loadTTCFont("/System/Library/Fonts/HelveticaNeue.ttc", "Helvetica Neue Medium")
-		if ft == nil {
-			for _, p := range []string{
-				"/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-				"/System/Library/Fonts/SFNS.ttf",
-			} {
-				if b, err := os.ReadFile(p); err == nil {
-					if parsed, err := opentype.Parse(b); err == nil {
-						ft = parsed
-						break
-					}
-				}
-			}
-		}
-		if ft == nil {
-			ft, _ = opentype.Parse(gobold.TTF)
-		}
-		if ft != nil {
-			// Render at 2× supersampling (Size 36 on a 72px buffer, then 2×2
-			// box-downsampled to 36px) with HintingNone for smooth macOS-grade
-			// anti-aliasing matching Clash Party's Canvas rendering.
-			face, err := opentype.NewFace(ft, &opentype.FaceOptions{
-				Size:    36,
-				DPI:     72,
-				Hinting: font.HintingNone,
-			})
-			if err == nil {
-				speedFace = face
-			}
-		}
-	})
-	return speedFace
-}
 
 // CompactRate formats a rate for the 2-line stacked menu bar icon, matching
 // Clash Party's calcTraffic format: "0.00 B/s", "512.0 B/s", "9.75 KB/s",
@@ -267,9 +207,8 @@ func tunColor(dark bool) color.NRGBA {
 	return color.NRGBA{16, 158, 86, 255} // emerald green on light bar
 }
 
-// PNG renders the icon at 2× (36 pixels tall), optionally followed by two
-// stacked lines of native-font speed text (matching Clash Party on macOS).
-func PNG(l Look, ink Ink) []byte {
+// Render draws the icon at 2× (36 pixels tall) as an image.Image without PNG encoding.
+func Render(l Look, ink Ink) image.Image {
 	var col color.NRGBA
 	if l.TUN && l.State == On {
 		col = tunColor(ink.Dark)
@@ -292,68 +231,50 @@ func PNG(l Look, ink Ink) []byte {
 			col = color.NRGBA{255, 255, 255, 255}
 		}
 	}
-	s := ui.MustParseSVG([]byte(SVG(l)))
-	iconPx := int(math.Round(iconWidth(l) * 2))
-	img := s.Image(iconPx, 36, col)
 
-	var out image.Image = img
-	if l.hasSpeed() {
-		// Trim 2pt (4px) of internal left inset from the 18pt wave frame so
-		// the combined status item aligns cleanly with neighboring macOS menu
-		// bar icons without double left padding.
-		const trimLeft = 4
-		effIconPx := iconPx - trimLeft
-		speedPx := int(math.Round(speedW * 2))
-		totalW := effIconPx + speedPx
-		dst := image.NewNRGBA(image.Rect(0, 0, totalW, 36))
-		draw.Draw(dst, image.Rect(0, 0, effIconPx, 36), img, image.Point{X: trimLeft, Y: 0}, draw.Src)
-		if face := getSpeedFace(); face != nil {
-			// Draw text into a 2× supersampled buffer (speedPx*2 × 72) and
-			// box-downsample 2×2 into dst for crisp, even anti-aliased stems.
-			hiW, hiH := speedPx*2, 72
-			hi := image.NewAlpha(image.Rect(0, 0, hiW, hiH))
-			speedFaceMu.Lock()
-			d := &font.Drawer{
-				Dst:  hi,
-				Src:  image.Opaque,
-				Face: face,
+	iconPx := int(math.Round(iconWidth(l) * 2))
+	var img *image.RGBA
+	if l.Graph == nil {
+		bk := baseIconKey{state: l.State, tun: l.TUN, capture: l.Capture, col: col}
+		baseIconMu.Lock()
+		img = baseIconCache[bk]
+		baseIconMu.Unlock()
+		if img == nil {
+			s := ui.MustParseSVG([]byte(SVG(l)))
+			img = s.Image(iconPx, 36, col)
+			baseIconMu.Lock()
+			if len(baseIconCache) > 32 {
+				clear(baseIconCache)
 			}
-			for i, line := range l.SpeedLines {
-				if line == "" {
-					continue
-				}
-				y := 30
-				if i == 1 {
-					y = 68
-				}
-				adv := d.MeasureString(line)
-				x := fixed.I(hiW-1) - adv
-				if x < fixed.I(2) {
-					x = fixed.I(2)
-				}
-				d.Dot = fixed.Point26_6{X: x, Y: fixed.I(y)}
-				d.DrawString(line)
-			}
-			speedFaceMu.Unlock()
-			for y := 0; y < 36; y++ {
-				for x := 0; x < speedPx; x++ {
-					a := (int(hi.AlphaAt(x*2, y*2).A) +
-						int(hi.AlphaAt(x*2+1, y*2).A) +
-						int(hi.AlphaAt(x*2, y*2+1).A) +
-						int(hi.AlphaAt(x*2+1, y*2+1).A) + 2) / 4
-					if a > 0 {
-						c := col
-						c.A = uint8((int(col.A) * a) / 255)
-						dst.SetNRGBA(effIconPx+x, y, c)
-					}
-				}
-			}
+			baseIconCache[bk] = img
+			baseIconMu.Unlock()
 		}
-		out = dst
+	} else {
+		s := ui.MustParseSVG([]byte(SVG(l)))
+		img = s.Image(iconPx, 36, col)
 	}
 
+	if !l.hasSpeed() {
+		return img
+	}
+	// Trim 2pt (4px) of internal left inset from the 18pt wave frame so
+	// the combined status item aligns cleanly with neighboring macOS menu
+	// bar icons without double left padding.
+	const trimLeft = 4
+	effIconPx := iconPx - trimLeft
+	speedPx := int(math.Round(speedW * 2))
+	totalW := effIconPx + speedPx
+	dst := image.NewNRGBA(image.Rect(0, 0, totalW, 36))
+	draw.Draw(dst, image.Rect(0, 0, effIconPx, 36), img, image.Point{X: trimLeft, Y: 0}, draw.Src)
+	drawSpeedLines(dst, effIconPx, speedPx, l.SpeedLines, col)
+	return dst
+}
+
+// PNG renders the icon at 2× (36 pixels tall), optionally followed by two
+// stacked lines of native-font speed text (matching Clash Party on macOS).
+func PNG(l Look, ink Ink) []byte {
 	var buf bytes.Buffer
-	_ = png.Encode(&buf, out)
+	_ = fastPNGEnc.Encode(&buf, Render(l, ink))
 	return buf.Bytes()
 }
 

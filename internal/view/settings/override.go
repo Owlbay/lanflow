@@ -113,7 +113,7 @@ func (p *Page) overrideTab(c *ui.Context, t *ui.Theme) {
 	} else {
 		p.mu.Unlock()
 	}
-	if e.Phone {
+	if env.PhoneUI && e.Phone {
 		p.overridePhone(c, t, list, subIDs)
 		return
 	}
@@ -617,9 +617,13 @@ func (p *Page) overrideEditor(c *ui.Context, t *ui.Theme) {
 func (p *Page) closeOverride(modified bool) {
 	if !modified {
 		p.ov.open = false
+		p.ov.state, p.ov.diff, p.ov.saved = nil, nil, ""
 		return
 	}
-	p.e.Confirm(i18n.T("放弃修改？"), i18n.T("覆写内容已修改但尚未保存。"), i18n.T("放弃"), true, func() { p.ov.open = false })
+	p.e.Confirm(i18n.T("放弃修改？"), i18n.T("覆写内容已修改但尚未保存。"), i18n.T("放弃"), true, func() {
+		p.ov.open = false
+		p.ov.state, p.ov.diff, p.ov.saved = nil, nil, ""
+	})
 }
 
 func (p *Page) previewOverride() {
@@ -691,7 +695,7 @@ func (p *Page) saveOverride() {
 		switch {
 		case err == nil:
 			if same {
-				d.saved, d.open = text, false
+				d.saved, d.open, d.state = "", false, nil
 			}
 			e.Toast(i18n.T("覆写已保存，配置已重新加载"), false)
 		case same:
@@ -729,6 +733,9 @@ func (p *Page) runtimeDialog(c *ui.Context, t *ui.Theme) {
 	e := p.e
 	d := &p.rt
 	if !d.open {
+		if len(d.lines) > 0 {
+			d.lines = nil
+		}
 		return
 	}
 	ui.Modal(c, &d.open, func() {

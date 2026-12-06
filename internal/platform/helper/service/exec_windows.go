@@ -106,6 +106,8 @@ func baseEnv(sid string, spec protocol.Spec) []string {
 		"TEMP=" + spec.WorkDir,
 		"TMP=" + spec.WorkDir,
 		"LISTEN_NAMEDPIPE_SDDL=" + PipeSDDL(sid),
+		"GOGC=40",
+		"GOMEMLIMIT=96MiB",
 	}
 	return env
 }

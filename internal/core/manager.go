@@ -93,25 +93,15 @@ func (m *manager) waitReady(ctx context.Context, spec Spec, exited <-chan error)
 	}
 	deadline := time.NewTimer(m.readyTimeout)
 	defer deadline.Stop()
-	tick := time.NewTicker(readyPollInterval)
-	defer tick.Stop()
-
-	// Probe right away so a fast core does not pay a full poll interval;
-	// afterwards every readyPollInterval.
-	first := make(chan struct{}, 1)
-	first <- struct{}{}
+	// Progressive backoff (25ms → 50ms → 100ms → 200ms) detects a fast core
+	// startup (~20ms) promptly without busy-polling slow starts.
+	delay := 25 * time.Millisecond
+	retry := time.NewTimer(0)
+	defer retry.Stop()
 
 	var lastErr error
 	for {
 		select {
-		case <-first:
-			pctx, cancel := context.WithTimeout(ctx, readyProbeTimeout)
-			err := probe(pctx)
-			cancel()
-			if err == nil {
-				return nil
-			}
-			lastErr = err
 		case <-ctx.Done():
 			return fmt.Errorf("启动内核被取消：%w", ctx.Err())
 		case err := <-exited:
@@ -128,7 +118,7 @@ func (m *manager) waitReady(ctx context.Context, spec Spec, exited <-chan error)
 				msg += "，最近日志：\n" + tail
 			}
 			return errors.New(msg)
-		case <-tick.C:
+		case <-retry.C:
 			pctx, cancel := context.WithTimeout(ctx, readyProbeTimeout)
 			err := probe(pctx)
 			cancel()
@@ -136,6 +126,13 @@ func (m *manager) waitReady(ctx context.Context, spec Spec, exited <-chan error)
 				return nil
 			}
 			lastErr = err
+			retry.Reset(delay)
+			if delay < readyPollInterval {
+				delay *= 2
+				if delay > readyPollInterval {
+					delay = readyPollInterval
+				}
+			}
 		}
 	}
 }

@@ -104,7 +104,8 @@ func TestLiveTUNModes(t *testing.T) {
 			t.Logf("TUN on after %v", time.Since(t0).Round(time.Millisecond))
 
 			s.mu.Lock()
-			rt := string(s.state.runtimeYAML)
+			rtBytes, _ := os.ReadFile(s.runtime)
+			rt := string(rtBytes)
 			s.mu.Unlock()
 			if !strings.Contains(rt, "stack: "+c.stack) {
 				t.Errorf("runtime config lacks stack: %s", c.stack)

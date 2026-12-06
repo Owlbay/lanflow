@@ -86,7 +86,11 @@ type Page struct {
 
 // New returns the page.
 func New(e *env.Env) *Page {
-	p := &Page{e: e, selected: -1, hoverRow: -1, sort: ui.SortOrder{Column: "down", Descending: true}, icons: procicon.New(e.API),
+	icons := e.ProcIcons
+	if icons == nil {
+		icons = procicon.New(e.API)
+	}
+	p := &Page{e: e, selected: -1, hoverRow: -1, sort: ui.SortOrder{Column: "down", Descending: true}, icons: icons,
 		colsStale: env.Watch(e.API, app.TopicSettings), data: env.Watch(e.API, app.TopicConns, app.TopicStatus)}
 	p.topo.icons = p.icons
 	p.list.Sort = &p.sort
@@ -94,6 +98,25 @@ func New(e *env.Env) *Page {
 	p.list.KeepOffset = true
 	p.list.HeaderMenu = p.headerMenu
 	return p
+}
+
+// Hidden drops transient snapshots, topology state and decoded icons when the
+// page or window is hidden so idle memory stays low.
+func (p *Page) Hidden() {
+	if !p.paused {
+		p.frozen.active, p.frozen.closed = nil, nil
+		p.frozen.hasActive, p.frozen.hasClosed = false, false
+	}
+	p.sorted.ok, p.sorted.rows = false, nil
+	p.hay = nil
+	p.topo.graph, p.topo.graphOK = nil, false
+	p.topo.shown = nil
+	p.topo.elide = nil
+	p.topo.nodeBuf, p.topo.linkBuf = nil, nil
+	p.topo.lay.g, p.topo.lay.nodeW, p.topo.lay.linkW = nil, nil, nil
+	if p.icons != p.e.ProcIcons {
+		p.icons.Clear()
+	}
 }
 
 // allColumns are the table's columns (docs/design.md §5.4); the user
@@ -196,7 +219,7 @@ func (p *Page) View(c *ui.Context) {
 	if running {
 		subtitle = i18n.Tn(nActive, "%d 个活动连接", nActive)
 	}
-	if e.Phone {
+	if env.PhoneUI && e.Phone {
 		ui.Column(c).Fill().Children(func() {
 			p.phoneView(c, t, running, active, closed, nActive, subtitle)
 		})
@@ -375,7 +398,8 @@ func (p *Page) cell(c *ui.Context, t *ui.Theme, cn model.Connection, row int, co
 		case "rule":
 			env.Highlight(c, ruleName(cn), q, muted).SingleLine().Tooltip(ruleTip(cn))
 		case "chain":
-			env.Highlight(c, chain(cn), q, t.Text).SingleLine().Tooltip(chain(cn))
+			ch := chain(cn)
+			env.Highlight(c, ch, q, t.Text).SingleLine().Tooltip(ch)
 		case "down":
 			speed(c, muted, cn.DownSpeed)
 		case "up":
@@ -740,6 +764,34 @@ func ruleName(cn model.Connection) string {
 		return "—"
 	case "Match":
 		return "MATCH"
+	case "Domain":
+		return "DOMAIN"
+	case "DomainSuffix":
+		return "DOMAIN-SUFFIX"
+	case "DomainKeyword":
+		return "DOMAIN-KEYWORD"
+	case "DomainRegex":
+		return "DOMAIN-REGEX"
+	case "GeoSite":
+		return "GEO-SITE"
+	case "GeoIP":
+		return "GEO-IP"
+	case "IPCIDR":
+		return "IPCIDR"
+	case "IPCIDR6":
+		return "IPCIDR6"
+	case "RuleSet":
+		return "RULE-SET"
+	case "ProcessName":
+		return "PROCESS-NAME"
+	case "ProcessPath":
+		return "PROCESS-PATH"
+	case "DstPort":
+		return "DST-PORT"
+	case "SrcPort":
+		return "SRC-PORT"
+	case "SrcIPCIDR":
+		return "SRC-IPCIDR"
 	}
 	var b strings.Builder
 	for i, r := range cn.Rule {

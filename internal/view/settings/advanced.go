@@ -293,7 +293,7 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 				})
 				p.textRow(c, t, i18n.T("引导服务器"), i18n.T("用来解析其他 DNS 服务器域名的纯 IP 服务器，每行一个（default-nameserver）"), "adv-dns-default", &f.dnsDefaultNS, 1, false)
 				p.textRow(c, t, i18n.T("备用服务器"), i18n.T("与上游并发查询，命中下面的过滤条件时采用备用结果，每行一个（fallback）"), "adv-dns-fallback", &f.dnsFallback, 1, false)
-				if e.Phone { // the switch, and the country's row pushing its editor
+				if env.PhoneUI && e.Phone { // the switch, and the country's row pushing its editor
 					p.phoneSwitchRow(c, "adv-ff-geoip", i18n.T("备用服务器 · 按 GeoIP 过滤"), i18n.T("上游返回的 IP 不属于下方国家时改用备用结果（fallback-filter.geoip）"), &f.ffGeoIP, false)
 					if f.ffGeoIP {
 						p.advInput(c, i18n.T("GeoIP 国家代码"), i18n.T("两个字母的国家代码，例如 CN"), "adv-ff-code", &f.ffCode, 160, "CN")
@@ -320,7 +320,7 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 
 // advInput is a settings row with a single-line text field bound to the form.
 func (p *Page) advInput(c *ui.Context, label, desc, key string, text *string, width float32, placeholder string) {
-	if p.e.Phone { // the value and ›, an editor behind it
+	if env.PhoneUI && p.e.Phone { // the value and ›, an editor behind it
 		if p.navRow(c, label, desc, valueOr(*text, valueOr(placeholder, i18n.T("默认")))) {
 			opts := []func(*phoneSub){mono, placeholderOpt(placeholder)}
 			if width <= 100 {

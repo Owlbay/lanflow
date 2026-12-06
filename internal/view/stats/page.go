@@ -29,8 +29,8 @@ type Page struct {
 	dim   int  // index in dims
 	hosts bool // the 域名 dimension lists full hosts instead of registrable domains
 
-	query    string
-	search   ui.Handle
+	query      string
+	search     ui.Handle
 	sort       ui.SortOrder
 	list       ui.ListState
 	selected   int
@@ -41,6 +41,28 @@ type Page struct {
 	// (the divider between the chart and the table), remembered in the
 	// UI state.
 	chartH float32
+
+	// data caches TrafficStats and filtered/sorted table rows across 60 fps
+	// hover/scroll frames until TopicStats/TopicStatus fires or controls change.
+	data    *env.Stale
+	stCache struct {
+		ok  bool
+		rng int
+		gen uint64
+		st  model.TrafficStats
+	}
+	rowCache struct {
+		ok    bool
+		gen   uint64
+		rng   int
+		dim   int
+		hosts bool
+		query string
+		sort  ui.SortOrder
+		lang  string
+		lan   string
+		rows  []row
+	}
 }
 
 // defaultChartH is the chart pane's height before the user drags it: the
@@ -70,18 +92,44 @@ var columns = []ui.TableColumn{
 
 // New returns the page.
 func New(e *env.Env) *Page {
-	p := &Page{e: e, selected: -1, chartH: defaultChartH, sort: ui.SortOrder{Column: "total", Descending: true}, icons: procicon.New(e.API)}
+	icons := e.ProcIcons
+	if icons == nil {
+		icons = procicon.New(e.API)
+	}
+	p := &Page{e: e, selected: -1, chartH: defaultChartH, sort: ui.SortOrder{Column: "total", Descending: true}, icons: icons,
+		data: env.Watch(e.API, app.TopicStats, app.TopicStatus)}
 	p.list.Sort = &p.sort
 	p.list.Selected = &p.selected
 	p.list.KeepOffset = true
 	return p
 }
 
+// Hidden releases cached traffic snapshots, rows, and page-local process icons.
+func (p *Page) Hidden() {
+	p.stCache.ok = false
+	p.stCache.st = model.TrafficStats{}
+	p.rowCache.ok = false
+	p.rowCache.rows = nil
+	if p.icons != p.e.ProcIcons {
+		p.icons.Clear()
+	}
+}
+
+func (p *Page) loadStats() model.TrafficStats {
+	if !p.stCache.ok || p.stCache.rng != p.rng || p.data == nil || p.data.Take() {
+		p.stCache.st = p.e.API.TrafficStats(rangeKeys[p.rng])
+		p.stCache.rng = p.rng
+		p.stCache.ok = true
+		p.stCache.gen++
+	}
+	return p.stCache.st
+}
+
 // row is one table line: a bucket with its display texts.
 type row struct {
 	model.StatsBucket
-	name, detail string
-	share        float64 // of the range's total bytes, 0…1
+	name, nameLower, detail string
+	share                   float64 // of the range's total bytes, 0…1
 }
 
 // View draws the page.
@@ -90,12 +138,12 @@ func (p *Page) View(c *ui.Context) {
 	if q, ok := env.TakeQuery(e.Arg(env.Stats)); ok { // the global search
 		p.query = q
 	}
-	st := e.API.TrafficStats(rangeKeys[p.rng])
+	st := p.loadStats()
 	subtitle := ""
 	if p.rng == len(rangeKeys)-1 && !st.Since.IsZero() {
 		subtitle = i18n.Tf("自 %s 起", env.FmtDate(st.Since))
 	}
-	if e.Phone {
+	if env.PhoneUI && e.Phone {
 		p.phoneView(c, t, st, subtitle)
 		return
 	}
@@ -364,26 +412,45 @@ func (p *Page) cell(c *ui.Context, t *ui.Theme, r row, col, q string) {
 // rows maps the chosen dimension's buckets to table rows, filtered by the
 // search and sorted.
 func (p *Page) rows(st model.TrafficStats) []row {
+	lan := p.e.API.Status().LANAddress
+	q := strings.ToLower(strings.TrimSpace(p.query))
+	lang := i18n.Lang()
+	rc := &p.rowCache
+	if rc.ok && rc.gen == p.stCache.gen && rc.rng == p.rng && rc.dim == p.dim && rc.hosts == p.hosts &&
+		rc.query == q && rc.sort == p.sort && rc.lang == lang && rc.lan == lan {
+		return rc.rows
+	}
 	dim := dims[p.dim]
 	if dim == model.StatsDomain && p.hosts {
 		dim = model.StatsHost
 	}
 	total := st.Totals.Upload + st.Totals.Download
-	lan := p.e.API.Status().LANAddress
-	q := strings.ToLower(strings.TrimSpace(p.query))
 	rows := make([]row, 0, len(st.Buckets[dim]))
 	for _, b := range st.Buckets[dim] {
 		r := row{StatsBucket: b}
 		r.name, r.detail = p.label(dim, b, lan)
+		r.nameLower = strings.ToLower(r.name)
 		if total > 0 {
 			r.share = float64(b.Total()) / float64(total)
 		}
-		if q != "" && !strings.Contains(strings.ToLower(r.name+" "+r.detail+" "+b.Key), q) {
+		if q != "" && !strings.Contains(r.nameLower, q) && !strings.Contains(strings.ToLower(r.detail), q) && !strings.Contains(strings.ToLower(b.Key), q) {
 			continue
 		}
 		rows = append(rows, r)
 	}
 	sortRows(rows, p.sort)
+	*rc = struct {
+		ok    bool
+		gen   uint64
+		rng   int
+		dim   int
+		hosts bool
+		query string
+		sort  ui.SortOrder
+		lang  string
+		lan   string
+		rows  []row
+	}{ok: true, gen: p.stCache.gen, rng: p.rng, dim: p.dim, hosts: p.hosts, query: q, sort: p.sort, lang: lang, lan: lan, rows: rows}
 	return rows
 }
 
@@ -450,7 +517,7 @@ func sortRows(rows []row, s ui.SortOrder) {
 	less := func(a, b row) bool {
 		switch s.Column {
 		case "name":
-			return strings.ToLower(a.name) < strings.ToLower(b.name)
+			return a.nameLower < b.nameLower
 		case "req":
 			return a.Requests < b.Requests
 		case "up":

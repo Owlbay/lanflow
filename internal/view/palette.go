@@ -50,12 +50,15 @@ type palItem struct {
 }
 
 type palette struct {
-	open  bool
-	query string
-	sel   int
-	moved bool      // sel changed by the keys: bring it into view
-	shown []palItem // the results of the last frame, for Enter
-	enter bool
+	open       bool
+	query      string
+	sel        int
+	moved      bool      // sel changed by the keys: bring it into view
+	items      []palItem // cached while the palette is open; cleared on close
+	shown      []palItem // the results of the last frame, for Enter
+	shownQuery string
+	shownOK    bool
+	enter      bool
 }
 
 // OpenSearch opens the global search (the ⌘K shortcut, the sidebar's
@@ -311,18 +314,30 @@ func palFilter(items []palItem, query string) []palItem {
 // paletteDialog draws the global search while it is open.
 func (s *Shell) paletteDialog(c *ui.Context) {
 	if !s.pal.open {
+		if s.pal.items != nil || s.pal.shown != nil || s.pal.shownOK {
+			s.pal.items, s.pal.shown, s.pal.shownOK, s.pal.shownQuery = nil, nil, false, ""
+		}
 		return
 	}
 	t := c.Theme()
 	k := s.env.Kit
-	shown := palFilter(s.palItems(), s.pal.query)
-	if q := strings.TrimSpace(s.pal.query); q != "" {
-		shown = append(shown, s.searchInItems(q)...)
+	if s.pal.items == nil {
+		s.pal.items = s.palItems()
+		s.pal.shownOK = false
 	}
+	if !s.pal.shownOK || s.pal.shownQuery != s.pal.query {
+		shown := palFilter(s.pal.items, s.pal.query)
+		if q := strings.TrimSpace(s.pal.query); q != "" {
+			shown = append(shown, s.searchInItems(q)...)
+		}
+		s.pal.shown = shown
+		s.pal.shownQuery = s.pal.query
+		s.pal.shownOK = true
+	}
+	shown := s.pal.shown
 	if s.pal.sel >= len(shown) {
 		s.pal.sel = max(len(shown)-1, 0)
 	}
-	s.pal.shown = shown
 
 	ui.Modal(c, &s.pal.open, func() {
 		ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(8).MinHeight(0).Shrink(1).Children(func() {

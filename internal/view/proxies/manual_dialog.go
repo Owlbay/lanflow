@@ -938,16 +938,16 @@ func (p *Page) saveManualNode() {
 	}
 	d.err = ""
 	d.saving = true
-	p.e.Run(func() error {
+	p.e.Then(func() error {
 		_, err := p.e.API.SaveManualNode(n)
-		if err != nil {
-			d.saving = false
-			d.err = err.Error()
-			return nil
-		}
+		return err
+	}, func(err error) {
 		d.saving = false
+		if err != nil {
+			d.err = err.Error()
+			return
+		}
 		d.open = false
 		d.saved = true
-		return nil
-	}, "")
+	})
 }

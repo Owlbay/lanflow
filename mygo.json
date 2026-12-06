@@ -4,6 +4,7 @@
   "version": "0.1.26",
   "urlSchemes": ["lanflow", "clash"],
   "out": "build",
+  "resourcesExclude": ["icon.png"],
   "updates": {
     "publicKey": "UKej6Hn9Mhc/rYMULlUmhe1cfJH06cqewjsbRK0739Y=",
     "github": "Owlbay/lanflow"

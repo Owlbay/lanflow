@@ -45,8 +45,8 @@ func DecodeImageMax(data []byte, edge, maxPixels int) (image.Image, error) {
 }
 
 // shrink returns img scaled down so that its longer edge is edge pixels,
-// averaging the pixels each new one covers; img itself when it is small
-// enough already.
+// box-averaging premultiplied RGBA pixels without per-pixel interface boxing
+// on common NRGBA/RGBA images; img itself when it is small enough already.
 func shrink(img image.Image, edge int) image.Image {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
@@ -60,15 +60,27 @@ func shrink(img image.Image, edge int) image.Image {
 		nw = max(1, w*edge/h)
 	}
 	out := image.NewNRGBA(image.Rect(0, 0, nw, nh))
+	switch src := img.(type) {
+	case *image.NRGBA:
+		shrinkNRGBA(out, src, b, w, h, nw, nh)
+		return out
+	case *image.RGBA:
+		shrinkRGBA(out, src, b, w, h, nw, nh)
+		return out
+	}
 	for y := 0; y < nh; y++ {
 		y0, y1 := b.Min.Y+y*h/nh, b.Min.Y+(y+1)*h/nh
+		if y1 <= y0 {
+			y1 = y0 + 1
+		}
 		for x := 0; x < nw; x++ {
 			x0, x1 := b.Min.X+x*w/nw, b.Min.X+(x+1)*w/nw
-			// Average with the alpha premultiplied, as RGBA() gives it,
-			// so that transparent pixels do not darken the edges.
+			if x1 <= x0 {
+				x1 = x0 + 1
+			}
 			var r, g, bl, a, n uint64
-			for sy := y0; sy < max(y1, y0+1); sy++ {
-				for sx := x0; sx < max(x1, x0+1); sx++ {
+			for sy := y0; sy < y1; sy++ {
+				for sx := x0; sx < x1; sx++ {
 					cr, cg, cb, ca := img.At(sx, sy).RGBA()
 					r, g, bl, a, n = r+uint64(cr), g+uint64(cg), bl+uint64(cb), a+uint64(ca), n+1
 				}
@@ -77,4 +89,83 @@ func shrink(img image.Image, edge int) image.Image {
 		}
 	}
 	return out
+}
+
+func shrinkNRGBA(out *image.NRGBA, src *image.NRGBA, b image.Rectangle, w, h, nw, nh int) {
+	sPix, sStride := src.Pix, src.Stride
+	dPix, dStride := out.Pix, out.Stride
+	for y := 0; y < nh; y++ {
+		y0, y1 := y*h/nh, (y+1)*h/nh
+		if y1 <= y0 {
+			y1 = y0 + 1
+		}
+		dRow := y * dStride
+		for x := 0; x < nw; x++ {
+			x0, x1 := x*w/nw, (x+1)*w/nw
+			if x1 <= x0 {
+				x1 = x0 + 1
+			}
+			var r, g, bl, a, n uint64
+			for sy := y0; sy < y1; sy++ {
+				off := sy*sStride + x0*4
+				for sx := x0; sx < x1; sx++ {
+					sa := uint64(sPix[off+3])
+					r += uint64(sPix[off+0]) * sa
+					g += uint64(sPix[off+1]) * sa
+					bl += uint64(sPix[off+2]) * sa
+					a += sa
+					n++
+					off += 4
+				}
+			}
+			di := dRow + x*4
+			if a == 0 {
+				continue
+			}
+			// Unpremultiply averaged channels: (sum(c*a)/n) / (sum(a)/n) = sum(c*a)/sum(a).
+			dPix[di+0] = uint8(r / a)
+			dPix[di+1] = uint8(g / a)
+			dPix[di+2] = uint8(bl / a)
+			dPix[di+3] = uint8(a / n)
+		}
+	}
+}
+
+func shrinkRGBA(out *image.NRGBA, src *image.RGBA, b image.Rectangle, w, h, nw, nh int) {
+	sPix, sStride := src.Pix, src.Stride
+	dPix, dStride := out.Pix, out.Stride
+	for y := 0; y < nh; y++ {
+		y0, y1 := y*h/nh, (y+1)*h/nh
+		if y1 <= y0 {
+			y1 = y0 + 1
+		}
+		dRow := y * dStride
+		for x := 0; x < nw; x++ {
+			x0, x1 := x*w/nw, (x+1)*w/nw
+			if x1 <= x0 {
+				x1 = x0 + 1
+			}
+			var r, g, bl, a, n uint64
+			for sy := y0; sy < y1; sy++ {
+				off := sy*sStride + x0*4
+				for sx := x0; sx < x1; sx++ {
+					r += uint64(sPix[off+0])
+					g += uint64(sPix[off+1])
+					bl += uint64(sPix[off+2])
+					a += uint64(sPix[off+3])
+					n++
+					off += 4
+				}
+			}
+			di := dRow + x*4
+			if a == 0 {
+				continue
+			}
+			// Premultiplied channels: unpremultiply by (sum(c)*255)/sum(a).
+			dPix[di+0] = uint8(min(255, (r*255)/a))
+			dPix[di+1] = uint8(min(255, (g*255)/a))
+			dPix[di+2] = uint8(min(255, (bl*255)/a))
+			dPix[di+3] = uint8(a / n)
+		}
+	}
 }

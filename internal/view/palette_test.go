@@ -33,7 +33,7 @@ func TestPaletteSettingsRowRevealed(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	sp := s.pages[env.Settings].(*settings.Page)
+	sp := s.getPage(env.Settings).(*settings.Page)
 	if s.Page() != env.Settings || sp.Tab() != "dns" {
 		t.Fatalf("page %s tab %s", s.Page(), sp.Tab())
 	}

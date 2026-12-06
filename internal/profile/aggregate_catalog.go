@@ -269,7 +269,7 @@ func SearchRuleSets(q string, limit int) []AggregateRuleSet {
 			out = append(out, AggregateRuleSet{Ref: kind + name, Name: name, IP: ip})
 		}
 	}
-	for _, n := range geositeCategories {
+	for n := range strings.SplitSeq(geositeCategoriesData[1:len(geositeCategoriesData)-1], "\n") {
 		add(n, false)
 	}
 	for _, n := range geoIPCountries {
@@ -300,7 +300,7 @@ func SearchRuleSets(q string, limit int) []AggregateRuleSet {
 }
 
 // RuleSetCount is the number of rule sets the rule library offers.
-func RuleSetCount() int { return len(geositeCategories) + len(geoIPCountries) + len(geoIPExtra) }
+func RuleSetCount() int { return geositeCategoriesCount + len(geoIPCountries) + len(geoIPExtra) }
 
 // validRuleSetRef reports whether ref names a rule set of the library.
 func validRuleSetRef(ref string) bool {
@@ -310,8 +310,7 @@ func validRuleSetRef(ref string) bool {
 	}
 	switch kind {
 	case "geosite":
-		i := sort.SearchStrings(geositeCategories, name)
-		return i < len(geositeCategories) && geositeCategories[i] == name
+		return !strings.ContainsRune(name, '\n') && strings.Contains(geositeCategoriesData, "\n"+name+"\n")
 	case "geoip":
 		return contains(geoIPCountries, name) || contains(geoIPExtra, name) || len(name) == 2
 	}

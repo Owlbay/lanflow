@@ -85,27 +85,36 @@ func myers(a, b []string) []model.DiffLine {
 		maxD = maxDiffD
 	}
 	offset := maxD
-	v := make([]int, 2*maxD+2)
-	var trace [][]int
+	v := make([]int32, 2*maxD+2)
+	// Triangle trace: step d > 0 only needs the d entries of v from step d-1
+	// at k = -(d-1), -(d-1)+2, ..., +(d-1), cutting memory from O(D*maxD) to O(D²/2).
+	var trace [][]int32
 	found := false
 	for d := 0; d <= maxD && !found; d++ {
-		snapshot := make([]int, len(v))
-		copy(snapshot, v)
-		trace = append(trace, snapshot)
+		if d > 0 {
+			snapshot := make([]int32, d)
+			for i, k := 0, -(d - 1); i < d; i, k = i+1, k+2 {
+				snapshot[i] = v[offset+k]
+			}
+			trace = append(trace, snapshot)
+		} else {
+			trace = append(trace, nil)
+		}
 		for k := -d; k <= d; k += 2 {
-			var x int
+			var x int32
 			if k == -d || (k != d && v[offset+k-1] < v[offset+k+1]) {
 				x = v[offset+k+1]
 			} else {
 				x = v[offset+k-1] + 1
 			}
-			y := x - k
-			for x < n && y < m && ia[x] == ib[y] {
-				x++
+			y := int(x) - k
+			xi := int(x)
+			for xi < n && y < m && ia[xi] == ib[y] {
+				xi++
 				y++
 			}
-			v[offset+k] = x
-			if x >= n && y >= m {
+			v[offset+k] = int32(xi)
+			if xi >= n && y >= m {
 				found = true
 				break
 			}
@@ -124,29 +133,35 @@ func myers(a, b []string) []model.DiffLine {
 	var ops []op
 	x, y := n, m
 	for d := len(trace) - 1; d >= 0; d-- {
+		if d == 0 {
+			for x > 0 && y > 0 {
+				x--
+				y--
+				ops = append(ops, op{' ', x, y})
+			}
+			break
+		}
 		vv := trace[d]
 		k := x - y
 		var prevK int
-		if k == -d || (k != d && vv[offset+k-1] < vv[offset+k+1]) {
+		if k == -d || (k != d && vv[(k-1+d-1)>>1] < vv[(k+1+d-1)>>1]) {
 			prevK = k + 1
 		} else {
 			prevK = k - 1
 		}
-		prevX := vv[offset+prevK]
+		prevX := int(vv[(prevK+d-1)>>1])
 		prevY := prevX - prevK
 		for x > prevX && y > prevY {
 			x--
 			y--
 			ops = append(ops, op{' ', x, y})
 		}
-		if d > 0 {
-			if x == prevX {
-				y--
-				ops = append(ops, op{'+', 0, y})
-			} else {
-				x--
-				ops = append(ops, op{'-', x, 0})
-			}
+		if x == prevX {
+			y--
+			ops = append(ops, op{'+', 0, y})
+		} else {
+			x--
+			ops = append(ops, op{'-', x, 0})
 		}
 	}
 	out := make([]model.DiffLine, 0, len(ops))

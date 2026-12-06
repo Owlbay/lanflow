@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
@@ -35,23 +36,25 @@ const (
 // through its host: the window's shell in the single process, the
 // service process's Background otherwise (host.go).
 type tray struct {
-	h           host
-	t           *mygo.Tray
-	mu          sync.Mutex
-	menu        *mygo.Menu
-	pinnedMenu  *mygo.Menu
-	panel       *mygo.Window
-	panelUI     *trayPanel
-	retained    []retainedMenu
-	sig         string
-	look        trayart.Look                       // what the icon shows
-	drawn       string                             // look.key() + ink of the icon set last
-	node        string                             // the main group's current node, for the title
-	title       string                             // text beside the icon (macOS)
-	tip         string                             // notification area tooltip (Windows)
-	tipAt       time.Time                          // last live speed tooltip update
-	icons       map[string]*mygo.MenuIcon          // group icons by reference (traycmd.go)
-	statusIcons map[model.CoreState]*mygo.MenuIcon // colored status indicator dots
+	h             host
+	t             *mygo.Tray
+	mu            sync.Mutex
+	menu          *mygo.Menu
+	pinnedMenu    *mygo.Menu
+	panel         *mygo.Window
+	panelUI       *trayPanel
+	retained      []retainedMenu
+	sig           string
+	look          trayart.Look                       // what the icon shows
+	drawn         string                             // look.key() + ink of the icon set last
+	node          string                             // the main group's current node, for the title
+	title         string                             // text beside the icon (macOS)
+	tip           string                             // notification area tooltip (Windows)
+	tipAt         time.Time                          // last live speed tooltip update
+	icons         map[string]*mygo.MenuIcon          // group icons by reference (traycmd.go)
+	statusIcons   map[model.CoreState]*mygo.MenuIcon // colored status indicator dots
+	panelIcons    map[string]ui.ImageSource          // cached flyout group icons across toggles
+	panelIconFail map[string]bool                    // flyout group icons that failed to decode
 
 	// The node delays the menu shows: a change of them alone rebuilds the
 	// menu at most every trayDelayGap (refresh).
@@ -146,6 +149,9 @@ func (tr *tray) popUpContextMenu() {
 		return
 	}
 	tr.closePanel()
+	if runtime.GOOS == "darwin" {
+		tr.refreshMenu(false)
+	}
 	tr.mu.Lock()
 	menu := tr.menu
 	tr.pinnedMenu = menu
@@ -187,7 +193,9 @@ func (tr *tray) changed(t app.Topic) {
 		// tooltip and the graph can have changed.
 		st := tr.h.hostAPI().Status()
 		tr.setTitle(st)
-		tr.updateGraph()
+		if tr.h.mac() {
+			tr.updateGraph()
+		}
 		tr.mu.Lock()
 		menu := tr.menu
 		capOn := tr.look.Capture
@@ -204,7 +212,7 @@ func (tr *tray) changed(t app.Topic) {
 	case app.TopicCapture:
 		capOn := tr.h.hostAPI().CaptureStatus().Enabled
 		tr.mu.Lock()
-		changed := capOn != tr.look.Capture || tr.menu == nil
+		changed := capOn != tr.look.Capture || (tr.menu == nil && runtime.GOOS != "windows" && runtime.GOOS != "darwin")
 		tr.mu.Unlock()
 		if changed {
 			tr.refresh(false)
@@ -236,7 +244,27 @@ func (tr *tray) refresh(force bool) {
 	tr.mu.Unlock()
 	tr.updateGraph() // draws the icon
 	tr.setTitle(st)
+	if runtime.GOOS == "windows" && tr.t != nil {
+		// On Windows, left-click opens the main window and right-click shows
+		// trayPanel; the native mygo.Menu is never attached or displayed.
+		tr.setToolTip(st, capOn, force)
+		return
+	}
+	if runtime.GOOS == "darwin" && tr.t != nil {
+		// On macOS, the native menu is only shown on right-click (popUpContextMenu);
+		// build it lazily there instead of rebuilding 500+ NSMenuItems in background.
+		return
+	}
+	tr.refreshMenuWith(force, st, px, subs, acc, capOn)
+}
 
+func (tr *tray) refreshMenu(force bool) {
+	api := tr.h.hostAPI()
+	tr.refreshMenuWith(force, api.Status(), api.Proxies(), api.Subscriptions(), api.Settings().GlobalShortcut, api.CaptureStatus().Enabled)
+}
+
+func (tr *tray) refreshMenuWith(force bool, st model.Status, px model.ProxySnapshot, subs []model.Subscription, acc string, capOn bool) {
+	g, ok := mainGroup(px, st)
 	extra := tr.h.extraItems()
 	var sig strings.Builder
 	fmt.Fprintf(&sig, "%s|%v|%v|%s|%s|%s|%s|%v|%d|", st.Core, st.SystemProxy, st.TUN, st.Mode, st.CurrentSubscription, acc, i18n.Lang(), capOn, len(extra))

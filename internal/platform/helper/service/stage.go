@@ -1,12 +1,13 @@
 package service
 
 import (
-	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -331,9 +332,7 @@ func readUserFile(path, uid string, limit int64) ([]byte, error) {
 // tempName returns a new name next to rel.
 func tempName(rel string) (string, error) {
 	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
+	binary.LittleEndian.PutUint64(b[:], rand.Uint64())
 	return filepath.Join(filepath.Dir(rel), tempPrefix+hex.EncodeToString(b[:])), nil
 }
 

@@ -2,6 +2,15 @@
 
 package rpc
 
+import (
+	"reflect"
+
+	"lanflow/internal/app"
+	"lanflow/internal/model"
+)
+
+var _ model.Status
+
 // apiMethods is the manifest of app.API, in declaration order.
 var apiMethods = []Method{
 	{Name: "Status", Results: []string{"model.Status"}, Level: LevelRead},
@@ -175,4 +184,479 @@ var apiMethods = []Method{
 	{Name: "ExportCACert", Params: []Param{{Name: "path", Type: "string"}}, Error: true, Level: LevelUI, Doc: "ExportCACert writes the root certificate (never the key) as PEM."},
 	{Name: "ExportHAR", Params: []Param{{Name: "path", Type: "string"}, {Name: "withBodies", Type: "bool"}}, Error: true, Level: LevelUI, Doc: "ExportHAR writes the records as HAR 1.2; bodies only with withBodies, credentials masked either way (docs/capture.md §7.4)."},
 	{Name: "Shutdown", Level: LevelDanger, Doc: "Shutdown restores the system proxy if Lanflow set it and stops the core. Called once when the app quits."},
+}
+
+var apiParamType = map[string]reflect.Type{
+	"[]model.ProxyChain":      reflect.TypeFor[[]model.ProxyChain](),
+	"bool":                    reflect.TypeFor[bool](),
+	"int":                     reflect.TypeFor[int](),
+	"int64":                   reflect.TypeFor[int64](),
+	"model.AggregateSpec":     reflect.TypeFor[model.AggregateSpec](),
+	"model.AggregateTemplate": reflect.TypeFor[model.AggregateTemplate](),
+	"model.CaptureSettings":   reflect.TypeFor[model.CaptureSettings](),
+	"model.CustomRule":        reflect.TypeFor[model.CustomRule](),
+	"model.DNSSettings":       reflect.TypeFor[model.DNSSettings](),
+	"model.FeedbackOptions":   reflect.TypeFor[model.FeedbackOptions](),
+	"model.ManualNode":        reflect.TypeFor[model.ManualNode](),
+	"model.Mode":              reflect.TypeFor[model.Mode](),
+	"model.Override":          reflect.TypeFor[model.Override](),
+	"model.ReplayRequest":     reflect.TypeFor[model.ReplayRequest](),
+	"model.Settings":          reflect.TypeFor[model.Settings](),
+	"model.SnifferSettings":   reflect.TypeFor[model.SnifferSettings](),
+	"model.Subscription":      reflect.TypeFor[model.Subscription](),
+	"model.UIState":           reflect.TypeFor[model.UIState](),
+	"string":                  reflect.TypeFor[string](),
+	"uint64":                  reflect.TypeFor[uint64](),
+}
+
+// ParamTypes returns the parameter types of app.API method name.
+func ParamTypes(name string) ([]reflect.Type, bool) {
+	if name == "OnChange" || name == "UpdateUIState" {
+		return nil, false
+	}
+	m, ok := apiMethod(name)
+	if !ok {
+		return nil, false
+	}
+	if len(m.Params) == 0 {
+		return nil, true
+	}
+	out := make([]reflect.Type, len(m.Params))
+	for i, p := range m.Params {
+		t, ok := apiParamType[p.Type]
+		if !ok {
+			return nil, false
+		}
+		out[i] = t
+	}
+	return out, true
+}
+
+func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
+	switch name {
+	case "Status":
+		r0 := api.Status()
+		return []any{r0}, nil
+	case "TrafficHistory":
+		r0, r1 := api.TrafficHistory()
+		return []any{r0, r1}, nil
+	case "Proxies":
+		r0 := api.Proxies()
+		return []any{r0}, nil
+	case "Subscriptions":
+		r0 := api.Subscriptions()
+		return []any{r0}, nil
+	case "Connections":
+		r0 := api.Connections()
+		return []any{r0}, nil
+	case "ClosedConnections":
+		r0 := api.ClosedConnections()
+		return []any{r0}, nil
+	case "Logs":
+		r0 := api.Logs()
+		return []any{r0}, nil
+	case "ConnectionsSince":
+		r0 := api.ConnectionsSince(args[0].Interface().(uint64))
+		return []any{r0}, nil
+	case "ClosedConnectionsSince":
+		r0 := api.ClosedConnectionsSince(args[0].Interface().(uint64), args[1].Interface().(int))
+		return []any{r0}, nil
+	case "LogsSince":
+		r0 := api.LogsSince(args[0].Interface().(uint64), args[1].Interface().(int))
+		return []any{r0}, nil
+	case "AppLogsSince":
+		r0 := api.AppLogsSince(args[0].Interface().(uint64), args[1].Interface().(int))
+		return []any{r0}, nil
+	case "Rules":
+		r0 := api.Rules()
+		return []any{r0}, nil
+	case "CustomRules":
+		r0 := api.CustomRules()
+		return []any{r0}, nil
+	case "RuleProviders":
+		r0 := api.RuleProviders()
+		return []any{r0}, nil
+	case "ExitRoutes":
+		r0 := api.ExitRoutes()
+		return []any{r0}, nil
+	case "You":
+		r0 := api.You()
+		return []any{r0}, nil
+	case "NetInfo":
+		r0 := api.NetInfo()
+		return []any{r0}, nil
+	case "Sites":
+		r0 := api.Sites()
+		return []any{r0}, nil
+	case "Settings":
+		r0 := api.Settings()
+		return []any{r0}, nil
+	case "Overrides":
+		r0 := api.Overrides()
+		return []any{r0}, nil
+	case "TakeNotices":
+		r0 := api.TakeNotices()
+		return []any{r0}, nil
+	case "ConfigDir":
+		r0 := api.ConfigDir()
+		return []any{r0}, nil
+	case "LogDir":
+		r0 := api.LogDir()
+		return []any{r0}, nil
+	case "StartCore":
+		return []any{}, api.StartCore()
+	case "StopCore":
+		return []any{}, api.StopCore()
+	case "RestartCore":
+		return []any{}, api.RestartCore()
+	case "SetSystemProxy":
+		return []any{}, api.SetSystemProxy(args[0].Interface().(bool))
+	case "SetTUN":
+		return []any{}, api.SetTUN(args[0].Interface().(bool))
+	case "TUNHelperInstalled":
+		r0 := api.TUNHelperInstalled()
+		return []any{r0}, nil
+	case "InstallTUNHelper":
+		return []any{}, api.InstallTUNHelper()
+	case "UninstallTUNHelper":
+		return []any{}, api.UninstallTUNHelper()
+	case "SetMode":
+		return []any{}, api.SetMode(args[0].Interface().(model.Mode))
+	case "ResolveRecovery":
+		return []any{}, api.ResolveRecovery(args[0].Interface().(bool))
+	case "SelectProxy":
+		return []any{}, api.SelectProxy(args[0].Interface().(string), args[1].Interface().(string))
+	case "TestGroupDelay":
+		return []any{}, api.TestGroupDelay(args[0].Interface().(string))
+	case "TestProxyDelay":
+		return []any{}, api.TestProxyDelay(args[0].Interface().(string))
+	case "TestAllDelays":
+		return []any{}, api.TestAllDelays()
+	case "SetMainGroup":
+		return []any{}, api.SetMainGroup(args[0].Interface().(string))
+	case "ProxyProviders":
+		r0 := api.ProxyProviders()
+		return []any{r0}, nil
+	case "UpdateProxyProvider":
+		return []any{}, api.UpdateProxyProvider(args[0].Interface().(string))
+	case "HealthCheckProvider":
+		return []any{}, api.HealthCheckProvider(args[0].Interface().(string))
+	case "IconData":
+		r0, r1 := api.IconData(args[0].Interface().(string))
+		return []any{r0, r1}, nil
+	case "UIState":
+		r0 := api.UIState()
+		return []any{r0}, nil
+	case "SaveUIState":
+		return []any{}, api.SaveUIState(args[0].Interface().(model.UIState))
+	case "ImportSubscriptionURL":
+		r0, err := api.ImportSubscriptionURL(args[0].Interface().(string), args[1].Interface().(string), args[2].Interface().(string), args[3].Interface().(bool), args[4].Interface().(bool))
+		return []any{r0}, err
+	case "ImportSubscriptionFile":
+		r0, err := api.ImportSubscriptionFile(args[0].Interface().(string), args[1].Interface().(bool))
+		return []any{r0}, err
+	case "UpdateSubscription":
+		return []any{}, api.UpdateSubscription(args[0].Interface().(string))
+	case "UpdateAllSubscriptions":
+		return []any{}, api.UpdateAllSubscriptions()
+	case "UseSubscription":
+		return []any{}, api.UseSubscription(args[0].Interface().(string))
+	case "EditSubscription":
+		return []any{}, api.EditSubscription(args[0].Interface().(model.Subscription))
+	case "DeleteSubscription":
+		return []any{}, api.DeleteSubscription(args[0].Interface().(string))
+	case "SubscriptionRaw":
+		r0, err := api.SubscriptionRaw(args[0].Interface().(string))
+		return []any{r0}, err
+	case "AggregateSpec":
+		r0, err := api.AggregateSpec(args[0].Interface().(string))
+		return []any{r0}, err
+	case "PreviewAggregate":
+		r0, err := api.PreviewAggregate(args[0].Interface().(model.Subscription), args[1].Interface().(model.AggregateSpec))
+		return []any{r0}, err
+	case "SaveAggregate":
+		r0, err := api.SaveAggregate(args[0].Interface().(model.Subscription), args[1].Interface().(model.AggregateSpec), args[2].Interface().(bool))
+		return []any{r0}, err
+	case "AggregateTemplates":
+		r0, err := api.AggregateTemplates()
+		return []any{r0}, err
+	case "SaveAggregateTemplate":
+		r0, err := api.SaveAggregateTemplate(args[0].Interface().(model.AggregateTemplate))
+		return []any{r0}, err
+	case "DeleteAggregateTemplate":
+		return []any{}, api.DeleteAggregateTemplate(args[0].Interface().(string))
+	case "ManualNodes":
+		r0 := api.ManualNodes()
+		return []any{r0}, nil
+	case "SaveManualNode":
+		r0, err := api.SaveManualNode(args[0].Interface().(model.ManualNode))
+		return []any{r0}, err
+	case "DeleteManualNode":
+		return []any{}, api.DeleteManualNode(args[0].Interface().(string))
+	case "ProxyChains":
+		r0 := api.ProxyChains()
+		return []any{r0}, nil
+	case "SetProxyChains":
+		r0, err := api.SetProxyChains(args[0].Interface().([]model.ProxyChain))
+		return []any{r0}, err
+	case "CloseConnection":
+		return []any{}, api.CloseConnection(args[0].Interface().(string))
+	case "CloseAllConnections":
+		return []any{}, api.CloseAllConnections()
+	case "ClearLogs":
+		api.ClearLogs()
+		return []any{}, nil
+	case "ProcessIcon":
+		r0 := api.ProcessIcon(args[0].Interface().(string))
+		return []any{r0}, nil
+	case "TrafficStats":
+		r0 := api.TrafficStats(args[0].Interface().(string))
+		return []any{r0}, nil
+	case "ResetTrafficStats":
+		return []any{}, api.ResetTrafficStats()
+	case "SaveCustomRule":
+		r0, err := api.SaveCustomRule(args[0].Interface().(model.CustomRule))
+		return []any{r0}, err
+	case "DeleteCustomRule":
+		return []any{}, api.DeleteCustomRule(args[0].Interface().(string))
+	case "MoveCustomRule":
+		return []any{}, api.MoveCustomRule(args[0].Interface().(string), args[1].Interface().(int))
+	case "SetRuleDisabled":
+		return []any{}, api.SetRuleDisabled(args[0].Interface().(int), args[1].Interface().(bool))
+	case "TestRule":
+		r0, err := api.TestRule(args[0].Interface().(string))
+		return []any{r0}, err
+	case "UpdateRuleProvider":
+		return []any{}, api.UpdateRuleProvider(args[0].Interface().(string))
+	case "ProbeExits":
+		return []any{}, api.ProbeExits()
+	case "RefreshNetwork":
+		return []any{}, api.RefreshNetwork()
+	case "TestSites":
+		return []any{}, api.TestSites()
+	case "DNSQuery":
+		r0, err := api.DNSQuery(args[0].Interface().(string), args[1].Interface().(string))
+		return []any{r0}, err
+	case "FlushDNSCache":
+		return []any{}, api.FlushDNSCache()
+	case "FlushFakeIPCache":
+		return []any{}, api.FlushFakeIPCache()
+	case "LookupIP":
+		r0 := api.LookupIP(args[0].Interface().(string))
+		return []any{r0}, nil
+	case "DismissProxyHint":
+		return []any{}, api.DismissProxyHint()
+	case "LeakCheck":
+		r0 := api.LeakCheck()
+		return []any{r0}, nil
+	case "RunLeakCheck":
+		return []any{}, api.RunLeakCheck()
+	case "RunLeakCheckWith":
+		return []any{}, api.RunLeakCheckWith(args[0].Interface().(string))
+	case "Probe":
+		r0 := api.Probe()
+		return []any{r0}, nil
+	case "ProbeRegions":
+		r0 := api.ProbeRegions()
+		return []any{r0}, nil
+	case "ProbeIP":
+		return []any{}, api.ProbeIP(args[0].Interface().(string), args[1].Interface().(bool))
+	case "ProbeUnlock":
+		return []any{}, api.ProbeUnlock(args[0].Interface().(string))
+	case "ProbeRegion":
+		return []any{}, api.ProbeRegion(args[0].Interface().(string), args[1].Interface().(bool))
+	case "EffectiveDNS":
+		r0 := api.EffectiveDNS()
+		return []any{r0}, nil
+	case "EffectiveSniffer":
+		r0 := api.EffectiveSniffer()
+		return []any{r0}, nil
+	case "GeoDataInfo":
+		r0 := api.GeoDataInfo()
+		return []any{r0}, nil
+	case "SaveSettings":
+		return []any{}, api.SaveSettings(args[0].Interface().(model.Settings))
+	case "UpdateSettings":
+		return []any{}, api.UpdateSettings(args[0].Interface().(model.Settings), args[1].Interface().(model.Settings))
+	case "ApplyDNS":
+		return []any{}, api.ApplyDNS(args[0].Interface().(model.DNSSettings))
+	case "ApplySniffer":
+		return []any{}, api.ApplySniffer(args[0].Interface().(model.SnifferSettings))
+	case "SaveOverride":
+		return []any{}, api.SaveOverride(args[0].Interface().(string), args[1].Interface().(string))
+	case "PreviewOverride":
+		r0, err := api.PreviewOverride(args[0].Interface().(string), args[1].Interface().(string))
+		return []any{r0}, err
+	case "OverrideList":
+		r0 := api.OverrideList()
+		return []any{r0}, nil
+	case "SaveOverrideEntry":
+		r0, err := api.SaveOverrideEntry(args[0].Interface().(model.Override))
+		return []any{r0}, err
+	case "DeleteOverrideEntry":
+		return []any{}, api.DeleteOverrideEntry(args[0].Interface().(string))
+	case "MoveOverrideEntry":
+		return []any{}, api.MoveOverrideEntry(args[0].Interface().(string), args[1].Interface().(int))
+	case "UpdateOverrideEntry":
+		return []any{}, api.UpdateOverrideEntry(args[0].Interface().(string))
+	case "RuntimeConfig":
+		r0, err := api.RuntimeConfig()
+		return []any{r0}, err
+	case "UpdateGeoData":
+		return []any{}, api.UpdateGeoData()
+	case "CoreReleases":
+		r0, err := api.CoreReleases(args[0].Interface().(string), args[1].Interface().(bool))
+		return []any{r0}, err
+	case "InstalledCores":
+		r0 := api.InstalledCores()
+		return []any{r0}, nil
+	case "InstallCore":
+		return []any{}, api.InstallCore(args[0].Interface().(string), args[1].Interface().(string))
+	case "UseCore":
+		return []any{}, api.UseCore(args[0].Interface().(string))
+	case "RemoveCore":
+		return []any{}, api.RemoveCore(args[0].Interface().(string))
+	case "CheckCoreUpdate":
+		r0, err := api.CheckCoreUpdate()
+		return []any{r0}, err
+	case "CoreDownload":
+		r0 := api.CoreDownload()
+		return []any{r0}, nil
+	case "DownloadCore":
+		return []any{}, api.DownloadCore(args[0].Interface().(string))
+	case "ExportSettings":
+		return []any{}, api.ExportSettings(args[0].Interface().(string), args[1].Interface().(bool))
+	case "ImportSettings":
+		r0, err := api.ImportSettings(args[0].Interface().(string))
+		return []any{r0}, err
+	case "ConfigSyncStatus":
+		r0 := api.ConfigSyncStatus()
+		return []any{r0}, nil
+	case "SetConfigSync":
+		return []any{}, api.SetConfigSync(args[0].Interface().(string), args[1].Interface().(string), args[2].Interface().(string))
+	case "ResolveConfigConflict":
+		return []any{}, api.ResolveConfigConflict(args[0].Interface().(string), args[1].Interface().(bool))
+	case "ApplyConfigFile":
+		r0, err := api.ApplyConfigFile(args[0].Interface().(string), args[1].Interface().(bool))
+		return []any{r0}, err
+	case "SetSyncPassphrase":
+		return []any{}, api.SetSyncPassphrase(args[0].Interface().(string))
+	case "UnlockSync":
+		return []any{}, api.UnlockSync(args[0].Interface().(string))
+	case "ForgetSyncPassphrase":
+		return []any{}, api.ForgetSyncPassphrase()
+	case "ATrustReference":
+		r0 := api.ATrustReference()
+		return []any{r0}, nil
+	case "ImportATrustConfig":
+		r0, r1, err := api.ImportATrustConfig(args[0].Interface().(string))
+		return []any{r0, r1}, err
+	case "ExportATrustConfig":
+		return []any{}, api.ExportATrustConfig(args[0].Interface().(string))
+	case "TailscaleReport":
+		r0 := api.TailscaleReport()
+		return []any{r0}, nil
+	case "SetTailscaleAuthKey":
+		return []any{}, api.SetTailscaleAuthKey(args[0].Interface().(string))
+	case "TailscaleAuthKeySet":
+		r0 := api.TailscaleAuthKeySet()
+		return []any{r0}, nil
+	case "LogoutTailscale":
+		return []any{}, api.LogoutTailscale()
+	case "TestMirrors":
+		r0 := api.TestMirrors()
+		return []any{r0}, nil
+	case "WebDAVInfo":
+		r0 := api.WebDAVInfo()
+		return []any{r0}, nil
+	case "SetWebDAVPassword":
+		return []any{}, api.SetWebDAVPassword(args[0].Interface().(string))
+	case "TestWebDAV":
+		return []any{}, api.TestWebDAV()
+	case "BackupNow":
+		return []any{}, api.BackupNow()
+	case "ListBackups":
+		r0, err := api.ListBackups()
+		return []any{r0}, err
+	case "RestoreBackup":
+		r0, err := api.RestoreBackup(args[0].Interface().(string))
+		return []any{r0}, err
+	case "DeleteBackup":
+		return []any{}, api.DeleteBackup(args[0].Interface().(string))
+	case "AppLogs":
+		r0 := api.AppLogs()
+		return []any{r0}, nil
+	case "ClearAppLogs":
+		api.ClearAppLogs()
+		return []any{}, nil
+	case "ExportDiagnostics":
+		return []any{}, api.ExportDiagnostics(args[0].Interface().(string))
+	case "FeedbackInfo":
+		r0 := api.FeedbackInfo()
+		return []any{r0}, nil
+	case "SetFeedbackToken":
+		return []any{}, api.SetFeedbackToken(args[0].Interface().(string))
+	case "DismissLastCrash":
+		api.DismissLastCrash()
+		return []any{}, nil
+	case "BuildFeedback":
+		r0, err := api.BuildFeedback(args[0].Interface().(model.FeedbackOptions))
+		return []any{r0}, err
+	case "SendFeedback":
+		r0, err := api.SendFeedback(args[0].Interface().(string))
+		return []any{r0}, err
+	case "SaveFeedback":
+		return []any{}, api.SaveFeedback(args[0].Interface().(string), args[1].Interface().(string))
+	case "CaptureStatus":
+		r0 := api.CaptureStatus()
+		return []any{r0}, nil
+	case "CaptureFlows":
+		r0 := api.CaptureFlows()
+		return []any{r0}, nil
+	case "CaptureFlow":
+		r0, err := api.CaptureFlow(args[0].Interface().(int64))
+		return []any{r0}, err
+	case "SetCapture":
+		return []any{}, api.SetCapture(args[0].Interface().(bool))
+	case "ExtendCapture":
+		return []any{}, api.ExtendCapture()
+	case "SaveCaptureSettings":
+		return []any{}, api.SaveCaptureSettings(args[0].Interface().(model.CaptureSettings))
+	case "AddCaptureDomain":
+		return []any{}, api.AddCaptureDomain(args[0].Interface().(string), args[1].Interface().(bool))
+	case "AddCaptureApp":
+		return []any{}, api.AddCaptureApp(args[0].Interface().(string), args[1].Interface().(string), args[2].Interface().(bool))
+	case "ClearCaptureFlows":
+		return []any{}, api.ClearCaptureFlows()
+	case "SearchCaptureBodies":
+		r0, err := api.SearchCaptureBodies(args[0].Interface().(string))
+		return []any{r0}, err
+	case "SetCaptureRecording":
+		return []any{}, api.SetCaptureRecording(args[0].Interface().(bool))
+	case "ReplayRequest":
+		r0, err := api.ReplayRequest(args[0].Interface().(model.ReplayRequest))
+		return []any{r0}, err
+	case "CheckCaptureTarget":
+		r0 := api.CheckCaptureTarget(args[0].Interface().(string))
+		return []any{r0}, nil
+	case "InstallCACert":
+		return []any{}, api.InstallCACert()
+	case "RegenerateCA":
+		return []any{}, api.RegenerateCA()
+	case "RemoveCACert":
+		return []any{}, api.RemoveCACert()
+	case "CaptureLeftoverRoots":
+		r0 := api.CaptureLeftoverRoots()
+		return []any{r0}, nil
+	case "RemoveCaptureLeftoverRoots":
+		return []any{}, api.RemoveCaptureLeftoverRoots()
+	case "ExportCACert":
+		return []any{}, api.ExportCACert(args[0].Interface().(string))
+	case "ExportHAR":
+		return []any{}, api.ExportHAR(args[0].Interface().(string), args[1].Interface().(bool))
+	case "Shutdown":
+		api.Shutdown()
+		return []any{}, nil
+	}
+	return nil, errNoMethod(name)
 }

@@ -42,6 +42,15 @@ func New(api app.API) *Cache {
 	return &Cache{api: api, src: map[string]ui.ImageSource{}, fail: map[string]bool{}}
 }
 
+// Clear drops all decoded bitmaps so hidden pages release texture/heap memory.
+func (c *Cache) Clear() {
+	if c == nil {
+		return
+	}
+	clear(c.src)
+	c.order = nil
+}
+
 // Source returns the drawable icon of the process at path, nil while none
 // is known (TopicProcIcons redraws when one lands) or for good.
 func (c *Cache) Source(path string) ui.ImageSource {

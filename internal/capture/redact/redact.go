@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/andybalholm/brotli"
@@ -146,16 +147,32 @@ func Decode(body []byte, encoding string) ([]byte, bool) {
 	return cur, true
 }
 
+var (
+	gzipPool = sync.Pool{}
+	brPool   = sync.Pool{New: func() any { return brotli.NewReader(nil) }}
+	zstdPool = sync.Pool{}
+)
+
 func decodeOne(body []byte, enc string) ([]byte, bool) {
 	switch enc {
 	case "gzip", "x-gzip":
-		r, err := gzip.NewReader(bytes.NewReader(body))
+		var r *gzip.Reader
+		var err error
+		if p := gzipPool.Get(); p != nil {
+			r = p.(*gzip.Reader)
+			err = r.Reset(bytes.NewReader(body))
+		} else {
+			r, err = gzip.NewReader(bytes.NewReader(body))
+		}
 		if err != nil {
 			return nil, false
 		}
-		defer r.Close()
-		b, err := io.ReadAll(io.LimitReader(r, decodeMaxBytes))
-		return b, err == nil || len(b) > 0
+		b, rerr := io.ReadAll(io.LimitReader(r, decodeMaxBytes))
+		_ = r.Close()
+		if len(body) <= 64<<10 {
+			gzipPool.Put(r)
+		}
+		return b, rerr == nil || len(b) > 0
 	case "deflate":
 		if r, err := zlib.NewReader(bytes.NewReader(body)); err == nil {
 			b, rerr := io.ReadAll(io.LimitReader(r, decodeMaxBytes))
@@ -169,17 +186,32 @@ func decodeOne(body []byte, enc string) ([]byte, bool) {
 		b, err := io.ReadAll(io.LimitReader(fr, decodeMaxBytes))
 		return b, err == nil || len(b) > 0
 	case "br":
-		r := brotli.NewReader(bytes.NewReader(body))
+		r := brPool.Get().(*brotli.Reader)
+		_ = r.Reset(bytes.NewReader(body))
 		b, err := io.ReadAll(io.LimitReader(r, decodeMaxBytes))
+		_ = r.Reset(nil)
+		brPool.Put(r)
 		return b, err == nil || len(b) > 0
 	case "zstd":
-		r, err := zstd.NewReader(bytes.NewReader(body), zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(decodeMaxBytes))
+		var r *zstd.Decoder
+		var err error
+		if p := zstdPool.Get(); p != nil {
+			r = p.(*zstd.Decoder)
+			err = r.Reset(bytes.NewReader(body))
+		} else {
+			r, err = zstd.NewReader(bytes.NewReader(body), zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(decodeMaxBytes))
+		}
 		if err != nil {
+			if r != nil {
+				_ = r.Reset(nil)
+				zstdPool.Put(r)
+			}
 			return nil, false
 		}
-		defer r.Close()
-		b, err := io.ReadAll(io.LimitReader(r, decodeMaxBytes))
-		return b, err == nil || len(b) > 0
+		b, rerr := io.ReadAll(io.LimitReader(r, decodeMaxBytes))
+		_ = r.Reset(nil)
+		zstdPool.Put(r)
+		return b, rerr == nil || len(b) > 0
 	}
 	return nil, false
 }

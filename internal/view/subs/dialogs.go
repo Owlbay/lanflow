@@ -76,7 +76,7 @@ type rawDialog struct {
 var (
 	autoLabels = []string{"关闭|开关", "每 6 小时", "每 12 小时", "每 24 小时"}
 	autoHours  = []int{0, 6, 12, 24}
-	yamlLang   = editor.LanguageFor("config.yaml")
+	yamlLang   = env.YAMLLanguage()
 )
 
 // openRaw opens 查看配置 and loads the subscription's YAML.
@@ -154,6 +154,8 @@ func (p *Page) rawView(c *ui.Context) {
 	if !d.open {
 		p.mu.Lock()
 		p.raw.open = false
+		p.raw.text = ""
+		p.raw.state = nil
 		p.mu.Unlock()
 	}
 }

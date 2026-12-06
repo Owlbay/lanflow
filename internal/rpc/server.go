@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,7 +41,6 @@ type Options struct {
 // Server serves app.API on the local interface.
 type Server struct {
 	o     Options
-	api   reflect.Value
 	guard *guard
 	audit *auditLog
 	undo  *undoStack
@@ -58,7 +58,7 @@ type Server struct {
 
 // NewServer returns a server for o.API; call Serve with a listener.
 func NewServer(o Options) *Server {
-	s := &Server{o: o, api: reflect.ValueOf(o.API), conns: map[*session]struct{}{}, handshakeTimeout: handshakeTimeout, maxConns: maxConns}
+	s := &Server{o: o, conns: map[*session]struct{}{}, handshakeTimeout: handshakeTimeout, maxConns: maxConns}
 	s.audit = openAudit(o.AuditDir)
 	s.undo = &undoStack{}
 	s.guard = &guard{api: o.API, prompt: o.Prompt}
@@ -267,11 +267,14 @@ func (s *Server) serveConn(ss *session) {
 	_ = c.SetReadDeadline(time.Time{})
 
 	sem := make(chan struct{}, maxInFlight)
-	sc := bufio.NewScanner(br)
-	sc.Buffer(make([]byte, 64<<10), maxLine)
-	for sc.Scan() {
+	var lineBuf bytes.Buffer
+	for {
+		rawLine, err := readLine(br, &lineBuf, maxLine)
+		if err != nil {
+			break
+		}
 		var m message
-		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
+		if err := json.Unmarshal(rawLine, &m); err != nil {
 			ss.send(message{ID: json.RawMessage("null"), Error: &Error{Code: CodeParse, Message: "无法解析请求"}})
 			continue
 		}
@@ -309,18 +312,29 @@ func (s *Server) reply(ss *session, m message, res any, err error) {
 	if len(m.ID) == 0 {
 		return // a notification
 	}
-	out := message{ID: m.ID}
 	if err != nil {
-		out.Error = toError(err)
-	} else {
-		b, merr := json.Marshal(res)
-		if merr != nil {
-			out.Error = &Error{Code: CodeApp, Message: "无法编码结果: " + merr.Error()}
-		} else {
-			out.Result = b
-		}
+		ss.send(message{ID: m.ID, Error: toError(err)})
+		return
 	}
-	ss.send(out)
+	b, merr := json.Marshal(res)
+	if merr != nil {
+		ss.send(message{ID: m.ID, Error: &Error{Code: CodeApp, Message: "无法编码结果: " + merr.Error()}})
+		return
+	}
+	// Marshal ID once (sanitizing UTF-8/whitespace) and assemble the JSON-RPC
+	// response envelope directly around b to avoid re-scanning large payloads.
+	idBytes, idErr := json.Marshal(m.ID)
+	if idErr != nil {
+		ss.send(message{ID: m.ID, Error: &Error{Code: CodeApp, Message: "无法编码结果: " + idErr.Error()}})
+		return
+	}
+	wire := make([]byte, 0, len(idBytes)+len(b)+32)
+	wire = append(wire, `{"jsonrpc":"2.0","id":`...)
+	wire = append(wire, idBytes...)
+	wire = append(wire, `,"result":`...)
+	wire = append(wire, b...)
+	wire = append(wire, "}\n"...)
+	ss.enqueueBytes(wire, "", false)
 }
 
 func (ss *session) send(m message) { ss.enqueue(m, "", false) }
@@ -335,7 +349,11 @@ func (ss *session) enqueue(m message, topic string, wait bool) *outMsg {
 	if err != nil {
 		return nil
 	}
-	om := &outMsg{b: append(b, '\n'), topic: topic}
+	return ss.enqueueBytes(append(b, '\n'), topic, wait)
+}
+
+func (ss *session) enqueueBytes(wire []byte, topic string, wait bool) *outMsg {
+	om := &outMsg{b: wire, topic: topic}
 	if wait {
 		om.done = make(chan struct{})
 	}
@@ -416,6 +434,13 @@ func (ss *session) writeLoop() {
 		om := ss.queue[0]
 		ss.queue[0] = nil
 		ss.queue = ss.queue[1:]
+		if len(ss.queue) == 0 {
+			if cap(ss.queue) > 64 {
+				ss.queue = nil
+			} else {
+				ss.queue = ss.queue[:0]
+			}
+		}
 		ss.qbytes -= len(om.b)
 		if om.topic != "" && ss.topics[om.topic] == om {
 			delete(ss.topics, om.topic)
@@ -505,20 +530,20 @@ func (s *Server) dispatch(ss *session, method string, params json.RawMessage) (a
 	return s.callAPI(ss, m, params)
 }
 
-// decodeArgs decodes a JSON array into the parameters of fn.
-func decodeArgs(fn reflect.Type, params json.RawMessage) ([]reflect.Value, error) {
+// decodeArgs decodes a JSON array into the parameters described by types.
+func decodeArgs(types []reflect.Type, params json.RawMessage) ([]reflect.Value, error) {
 	var raw []json.RawMessage
 	if len(params) > 0 && string(params) != "null" {
 		if err := json.Unmarshal(params, &raw); err != nil {
 			return nil, &Error{Code: CodeInvalidParams, Message: "参数应为数组"}
 		}
 	}
-	if len(raw) != fn.NumIn() {
-		return nil, &Error{Code: CodeInvalidParams, Message: fmt.Sprintf("需要 %d 个参数，收到 %d 个", fn.NumIn(), len(raw))}
+	if len(raw) != len(types) {
+		return nil, &Error{Code: CodeInvalidParams, Message: fmt.Sprintf("需要 %d 个参数，收到 %d 个", len(types), len(raw))}
 	}
 	args := make([]reflect.Value, len(raw))
 	for i, r := range raw {
-		v := reflect.New(fn.In(i))
+		v := reflect.New(types[i])
 		if err := json.Unmarshal(r, v.Interface()); err != nil {
 			return nil, &Error{Code: CodeInvalidParams, Message: fmt.Sprintf("参数 %d 无效: %v", i+1, err)}
 		}
@@ -527,27 +552,13 @@ func decodeArgs(fn reflect.Type, params json.RawMessage) ([]reflect.Value, error
 	return args, nil
 }
 
-var errorType = reflect.TypeOf((*error)(nil)).Elem()
+func errNoMethod(name string) error {
+	return &Error{Code: CodeNoMethod, Message: "没有这个方法: " + name}
+}
 
 // invoke calls the API method name with args and splits the results.
 func (s *Server) invoke(name string, args []reflect.Value) ([]any, error) {
-	fn := s.api.MethodByName(name)
-	if !fn.IsValid() {
-		return nil, &Error{Code: CodeNoMethod, Message: "没有这个方法: " + name}
-	}
-	out := fn.Call(args)
-	var err error
-	if n := len(out); n > 0 && out[n-1].Type() == errorType {
-		if e := out[n-1].Interface(); e != nil {
-			err = e.(error)
-		}
-		out = out[:n-1]
-	}
-	res := make([]any, len(out))
-	for i, v := range out {
-		res[i] = v.Interface()
-	}
-	return res, err
+	return invokeAPI(s.o.API, name, args)
 }
 
 // agentRefused lists the API methods agents reach another way: the full
@@ -563,11 +574,11 @@ var agentRefused = map[string]string{
 }
 
 func (s *Server) callAPI(ss *session, m Method, params json.RawMessage) (any, error) {
-	fn := s.api.MethodByName(m.Name)
-	if !fn.IsValid() {
+	types, ok := ParamTypes(m.Name)
+	if !ok {
 		return nil, &Error{Code: CodeNoMethod, Message: "没有这个方法: " + m.Name}
 	}
-	args, err := decodeArgs(fn.Type(), params)
+	args, err := decodeArgs(types, params)
 	if err != nil {
 		return nil, err
 	}
@@ -723,10 +734,9 @@ func (s *Server) subscribe(ss *session, params json.RawMessage) error {
 		if !want {
 			return
 		}
-		b, _ := json.Marshal(Changed{Topic: string(t)})
 		// Queued, one per topic: a slow client must not stall the
 		// service's other listeners, nor pile up notifications.
-		ss.enqueue(message{Method: "changed", Params: b}, string(t), false)
+		ss.enqueueBytes(changedWire(string(t)), string(t), false)
 	})
 	ss.mu.Lock()
 	if ss.ctx.Err() != nil {
@@ -740,3 +750,18 @@ func (s *Server) subscribe(ss *session, params json.RawMessage) error {
 }
 
 func pid() int { return os.Getpid() }
+
+var changedWireCache sync.Map // topic string → []byte
+
+// changedWire returns the pre-marshaled JSON-RPC notification frame for topic.
+// Callers must treat the returned slice as read-only.
+func changedWire(topic string) []byte {
+	if v, ok := changedWireCache.Load(topic); ok {
+		return v.([]byte)
+	}
+	b, _ := json.Marshal(Changed{Topic: topic})
+	wire, _ := json.Marshal(message{JSONRPC: "2.0", Method: "changed", Params: b})
+	wire = append(wire, '\n')
+	v, _ := changedWireCache.LoadOrStore(topic, wire)
+	return v.([]byte)
+}

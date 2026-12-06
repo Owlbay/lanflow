@@ -783,18 +783,29 @@ func (a *Agent) relayQuiet(c net.Conn, br *bufio.Reader, cfg *compiled, req conn
 	splice(c, br, up, up)
 }
 
+var spliceBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 32<<10)
+		return &b
+	},
+}
+
 // splice copies both ways until both directions end (or one fails) and
 // returns the bytes sent upstream and downstream.
 func splice(client net.Conn, clientR io.Reader, up net.Conn, upR io.Reader) (int64, int64) {
 	var upN, downN int64
 	done := make(chan struct{}, 2)
 	go func() {
-		upN, _ = io.Copy(up, clientR)
+		bp := spliceBufPool.Get().(*[]byte)
+		upN, _ = io.CopyBuffer(up, clientR, *bp)
+		spliceBufPool.Put(bp)
 		closeWrite(up)
 		done <- struct{}{}
 	}()
 	go func() {
-		downN, _ = io.Copy(client, upR)
+		bp := spliceBufPool.Get().(*[]byte)
+		downN, _ = io.CopyBuffer(client, upR, *bp)
+		spliceBufPool.Put(bp)
 		closeWrite(client)
 		done <- struct{}{}
 	}()

@@ -168,6 +168,9 @@ type Input struct {
 	Advanced model.AdvancedSettings
 	// Capture is the HTTPS 选择性解密 layer (capture.go); zero = none.
 	Capture Capture
+	// SkipLines omits per-line layer attribution (Output.Lines) and encodes
+	// the YAML in one pass, used by core start/reload where Lines are unused.
+	SkipLines bool
 }
 
 // Output is a composed runtime config.
@@ -198,6 +201,12 @@ func Compose(in Input) (Output, error) { return compose(in) }
 // `key!: v` replaces a map without merging. Comments in override are ignored.
 func ApplyOverride(base []byte, override string) ([]byte, error) {
 	return applyOverride(base, override)
+}
+
+// ApplyOverrides merges multiple override YAML texts into base in one parse
+// and one encode pass, skipping empty or invalid overrides when bestEffort.
+func ApplyOverrides(base []byte, overrides []string) []byte {
+	return applyOverridesBestEffort(base, overrides)
 }
 
 // Diff returns a line diff between two texts (for override preview).

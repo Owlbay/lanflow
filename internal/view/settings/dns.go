@@ -120,7 +120,7 @@ func dnsFollowMsg(eff model.EffectiveDNS, subName string) string {
 
 func (p *Page) dnsTab(c *ui.Context, t *ui.Theme, s model.Settings) {
 	e := p.e
-	if e.Phone {
+	if env.PhoneUI && e.Phone {
 		p.dnsPhone(c, t)
 		return
 	}
@@ -282,7 +282,7 @@ func (p *Page) dnsPhone(c *ui.Context, t *ui.Theme) {
 
 // textRow is a multi-line list field.
 func (p *Page) textRow(c *ui.Context, t *ui.Theme, label, desc, key string, text *string, minLines int, ro bool) {
-	if p.e.Phone { // how many lines and ›, an editor of them behind it
+	if env.PhoneUI && p.e.Phone { // how many lines and ›, an editor of them behind it
 		if p.navRow(c, label, desc, linesValue(*text)) {
 			opts := []func(*phoneSub){multiline}
 			if ro {

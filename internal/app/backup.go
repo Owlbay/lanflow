@@ -579,6 +579,9 @@ func (s *Service) webdavTick() {
 	s.mu.Lock()
 	set := s.state.settings.WebDAV
 	s.mu.Unlock()
+	if autoBackupInterval(set.AutoBackup) == 0 || strings.TrimSpace(set.URL) == "" {
+		return
+	}
 	confirmed := s.webdavOriginConfirmed(set)
 	st := feat2(s)
 	st.mu.Lock()

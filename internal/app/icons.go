@@ -95,6 +95,15 @@ func (c *iconCache) putLocked(ref string, d []byte) {
 	}
 }
 
+// clearMem drops in-memory icon bytes (disk cache keeps them for fast reload).
+func (c *iconCache) clearMem() {
+	c.mu.Lock()
+	c.data = map[string][]byte{}
+	c.order = nil
+	c.size = 0
+	c.mu.Unlock()
+}
+
 // failLocked remembers a failed reference, forgetting the oldest beyond
 // maxIconsFailed.
 func (c *iconCache) failLocked(ref string, now time.Time) {

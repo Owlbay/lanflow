@@ -177,6 +177,9 @@ func (cl *Client) QuitService() error { return cl.windowCall(nil, "QuitService",
 // It is called on the main thread by window events, so the call goes out
 // on a goroutine; the latest value wins.
 func (cl *Client) SetBackground(hidden bool) {
+	if hidden && cl.cache != nil {
+		cl.cache.clear()
+	}
 	cl.bgMu.Lock()
 	cl.bgWant = &hidden
 	if cl.bgBusy {

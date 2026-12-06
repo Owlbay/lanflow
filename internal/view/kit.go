@@ -196,7 +196,7 @@ func (kit) Dot(c *ui.Context, kind string) {
 
 // Icon draws a monochrome line icon by name, in the text color.
 func (kit) Icon(c *ui.Context, name string, size float32) {
-	s := icons[name]
+	s := Icon(name)
 	if s == nil {
 		return
 	}
