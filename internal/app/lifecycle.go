@@ -797,6 +797,51 @@ func (s *Service) afterConfigChange() {
 	s.rebuildRoutes()
 	s.captureAfterReload()   // capture.go
 	s.tailscaleAfterConfig() // tailscale_builtin.go
+	// Mihomo opens its REST controller socket before finishing provider
+	// initialization, so an immediate GET /proxies after a fast startup can
+	// temporarily return zero groups. Retry briefly in the background so
+	// groups populate as soon as Mihomo finishes applying its config.
+	if s.running() && !s.hasProxyGroups() {
+		s.goBackground(s.retryInitialProxies)
+	}
+}
+
+func (s *Service) hasProxyGroups() bool {
+	s.mu.Lock()
+	n := len(s.state.proxies.Groups)
+	s.mu.Unlock()
+	return n > 0
+}
+
+func (s *Service) retryInitialProxies() {
+	delays := [...]time.Duration{
+		50 * time.Millisecond,
+		100 * time.Millisecond,
+		200 * time.Millisecond,
+		400 * time.Millisecond,
+		500 * time.Millisecond,
+	}
+	for _, d := range delays {
+		t := time.NewTimer(d)
+		select {
+		case <-s.rootCtx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		if !s.running() || s.hasProxyGroups() {
+			return
+		}
+		s.refreshProxies()
+		if s.hasProxyGroups() {
+			s.restoreSelections()
+			s.pruneExits()
+			s.refreshRules()
+			s.refreshProviders()
+			s.rebuildRoutes()
+			return
+		}
+	}
 }
 
 func (s *Service) running() bool {
