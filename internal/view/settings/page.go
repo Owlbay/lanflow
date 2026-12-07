@@ -412,7 +412,10 @@ func (p *Page) pumpSaves() {
 // loadForms fills the DNS and sniffer forms from the saved settings when
 // they have no unapplied edits.
 func (p *Page) loadForms(s model.Settings) {
-	if p.dnsInit && p.snfInit && p.advInit && p.formsStale != nil && !p.formsStale.Take() {
+	// While a form has edits the change stays pending (Take is not
+	// called), so the form reloads once the edits are applied or dropped.
+	dirty := p.dnsInit && p.dnsDirty() || p.snfInit && p.snfDirty() || p.advInit && p.advDirty()
+	if p.dnsInit && p.snfInit && p.advInit && p.formsStale != nil && (dirty || !p.formsStale.Take()) {
 		return
 	}
 	if !p.dnsInit || (!p.dnsDirty() && !dnsEqual(s.DNS, p.dnsLoaded)) {
