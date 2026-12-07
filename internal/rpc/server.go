@@ -611,6 +611,9 @@ func (s *Server) callAPI(ss *session, m Method, params json.RawMessage) (any, er
 	}
 	if m.Level == LevelRead || m.Level == LevelSensitive {
 		res, err := s.invoke(m.Name, args)
+		if m.Level == LevelSensitive {
+			s.audit.add(ss, m.Name, args, err)
+		}
 		if err != nil {
 			return nil, err
 		}

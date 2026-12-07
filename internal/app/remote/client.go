@@ -164,7 +164,7 @@ func (cl *Client) call(method string, args []any, outs ...any) error {
 			cl.cache.putAt(gen, method, args, outs)
 		}
 	case !uncachedRead(method):
-		cl.cache.clear() // an action: what it changed shows at once
+		cl.cache.invalidateAction(method) // an action: invalidate only affected topics
 	}
 	return err
 }

@@ -137,7 +137,7 @@ func check(ctx context.Context) error {
 		return fmt.Errorf("%w（权限组件协议 %d，应用协议 %d）", ErrProtocolMismatch, resp.Protocol, protocol.Version)
 	}
 	want := expectedVersion()
-	if c, ok := protocol.CompareVersions(resp.Version, want); ok && c != 0 {
+	if c, ok := protocol.CompareVersions(resp.Version, want); ok && c < 0 {
 		return &VersionError{Kind: ErrVersionMismatch, Installed: resp.Version, Bundled: want}
 	}
 	return nil

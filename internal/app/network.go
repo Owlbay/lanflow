@@ -261,13 +261,42 @@ func (s *Service) DNSQuery(name, qtype string) (model.DNSResult, error) {
 	if !s.running() {
 		return model.DNSResult{}, errCoreNotRunning
 	}
+	started := time.Now()
+	s.mu.RLock()
+	rd := s.state.runtimeDNS
+	tun := s.state.st.TUN
+	s.mu.RUnlock()
+
+	// Fake-IP reverse lookup: when the user enters an IP inside the Fake-IP
+	// range, resolve it back to the hostnames seen in active/closed connections.
+	if ip := net.ParseIP(name); ip != nil && allFakeIP([]string{name}, rd.FakeRange) {
+		hosts := s.reverseFakeIP(name)
+		status := "NOERROR"
+		if len(hosts) == 0 {
+			status = "NOTFOUND"
+		}
+		return model.DNSResult{
+			Name:         name,
+			Type:         "FAKE-IP",
+			Status:       status,
+			FakeIP:       true,
+			ReverseHosts: hosts,
+			Millis:       max(int64(1), time.Since(started).Milliseconds()),
+		}, nil
+	}
+
 	ctx, cancel := s.svcCtx(ctrlTimeout)
 	defer cancel()
 	r, err := s.d.ctrl.DNSQuery(ctx, name, qtype)
 	if err != nil {
 		return model.DNSResult{}, fmt.Errorf(i18n.T("DNS 查询失败：%v"), err)
 	}
-	out := model.DNSResult{Name: name, Type: qtype, Status: rcodeNames[r.Status]}
+	out := model.DNSResult{
+		Name:   name,
+		Type:   qtype,
+		Status: rcodeNames[r.Status],
+		Millis: max(int64(1), time.Since(started).Milliseconds()),
+	}
 	if out.Status == "" {
 		out.Status = fmt.Sprintf("RCODE %d", r.Status)
 	}
@@ -275,10 +304,6 @@ func (s *Service) DNSQuery(name, qtype string) (model.DNSResult, error) {
 		out.Answers = append(out.Answers, a.Data)
 	}
 
-	s.mu.Lock()
-	rd := s.state.runtimeDNS
-	tun := s.state.st.TUN
-	s.mu.Unlock()
 	server, source := "", ""
 	switch {
 	case rd.Listen != "":
@@ -300,6 +325,33 @@ func (s *Service) DNSQuery(name, qtype string) (model.DNSResult, error) {
 		out.FakeIP = allFakeIP(out.Answers, rd.FakeRange)
 	}
 	return out, nil
+}
+
+// reverseFakeIP returns the unique domain names observed for a Fake-IP across
+// active and recently closed connections.
+func (s *Service) reverseFakeIP(ip string) []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	seen := make(map[string]struct{})
+	var hosts []string
+	collect := func(cs []model.Connection) {
+		for _, c := range cs {
+			if c.DstIP != ip {
+				continue
+			}
+			h := strings.TrimSpace(c.Host)
+			if h == "" || net.ParseIP(h) != nil {
+				continue
+			}
+			if _, ok := seen[h]; !ok {
+				seen[h] = struct{}{}
+				hosts = append(hosts, h)
+			}
+		}
+	}
+	collect(s.state.conns)
+	collect(s.state.closed.NewestFirst())
+	return hosts
 }
 
 // FlushDNSCache clears the core's DNS cache.

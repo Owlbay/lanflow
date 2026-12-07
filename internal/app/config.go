@@ -410,13 +410,17 @@ func (s *Service) SaveOverride(key, text string) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := s.validateOverrideLocked(*args.ov, args); err != nil {
+	prep, err := s.validateOverrideLocked(*args.ov, args)
+	if err != nil {
 		return err
 	}
 	if err := s.d.store.SetOverride(key, text); err != nil {
+		if prep != nil {
+			prep.discard()
+		}
 		return fmt.Errorf(i18n.T("保存覆写失败：%v"), err)
 	}
-	return s.applyOverrideChangeLocked(*args.ov)
+	return s.applyOverrideChangeLocked(*args.ov, prep)
 }
 
 // PreviewOverride diffs the current runtime config against the config

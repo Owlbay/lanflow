@@ -148,7 +148,9 @@ func (p *Page) installAppUpdate() {
 	p.update.installing, p.update.done, p.update.total, p.update.err = true, 0, 0, ""
 	p.mu.Unlock()
 	e.Run(func() error {
-		err := up.Install(context.Background(), func(done, total int64) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer cancel()
+		err := up.Install(ctx, func(done, total int64) {
 			p.mu.Lock()
 			p.update.done, p.update.total = done, total
 			p.mu.Unlock()

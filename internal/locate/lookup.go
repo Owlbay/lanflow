@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ type database struct {
 	mu      sync.Mutex
 	checked time.Time // when the file was last looked at
 	lastUse time.Time // when a lookup last used this database
+	active  string    // resolved path (supports ASN.mmdb vs GeoLite2-ASN.mmdb)
 	mtime   time.Time // of the file the reader was made from
 	size    int64
 }
@@ -89,17 +91,17 @@ func (d *database) refresh(now time.Time) {
 		return
 	}
 	d.checked = now
-	st, err := os.Stat(d.path)
-	if err != nil {
+	path, st := d.resolvePath()
+	if st == nil {
 		return // gone for the moment (being replaced): keep what we have
 	}
 	d.rw.RLock()
 	have := d.r != nil
 	d.rw.RUnlock()
-	if have && st.ModTime().Equal(d.mtime) && st.Size() == d.size {
+	if have && path == d.active && st.ModTime().Equal(d.mtime) && st.Size() == d.size {
 		return
 	}
-	data, free, err := readOffHeap(d.path)
+	data, free, err := readOffHeap(path)
 	if err != nil {
 		return
 	}
@@ -115,7 +117,23 @@ func (d *database) refresh(now time.Time) {
 	if old != nil {
 		old()
 	}
-	d.mtime, d.size = st.ModTime(), st.Size()
+	d.active, d.mtime, d.size = path, st.ModTime(), st.Size()
+}
+
+// resolvePath chooses d.path, or a newer sibling ASN.mmdb when d.path names
+// GeoLite2-ASN.mmdb (Mihomo saves updated ASN databases as ASN.mmdb).
+func (d *database) resolvePath() (string, os.FileInfo) {
+	st, err := os.Stat(d.path)
+	if strings.EqualFold(filepath.Base(d.path), "GeoLite2-ASN.mmdb") {
+		alt := filepath.Join(filepath.Dir(d.path), "ASN.mmdb")
+		if ast, aerr := os.Stat(alt); aerr == nil && (err != nil || ast.ModTime().After(st.ModTime())) {
+			return alt, ast
+		}
+	}
+	if err != nil {
+		return "", nil
+	}
+	return d.path, st
 }
 
 // lookupCountryCode resolves only an IP's ISO country code offline, avoiding

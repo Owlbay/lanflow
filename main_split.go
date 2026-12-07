@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"lanflow/internal/app"
+	"lanflow/internal/applog"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/rpc"
@@ -271,6 +273,19 @@ func runWindow(args split.Args) {
 	exe := executable()
 	o := app.DefaultOptions("Lanflow")
 	version := mygo.App.Version()
+	if err := os.MkdirAll(o.LogDir, 0o700); err == nil {
+		if el := applog.OpenErrors(o.LogDir, version); el != nil {
+			defer el.CatchPanic("window")
+		}
+		uiLogPath := filepath.Join(o.LogDir, "lanflow-ui.log")
+		if st, err := os.Stat(uiLogPath); err == nil && st.Size() >= 1<<20 {
+			_ = applog.Rotate(uiLogPath)
+		}
+		if f, err := os.OpenFile(uiLogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+			defer f.Close()
+			log.SetOutput(f)
+		}
+	}
 
 	var (
 		shell           *view.Shell

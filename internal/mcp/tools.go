@@ -41,6 +41,9 @@ func offered(m rpc.Method) bool {
 	default:
 		return false
 	}
+	if m.Name == "CaptureFlowsSince" {
+		return false // the split window's incremental mirror, not a tool
+	}
 	switch m.Name {
 	case "OnChange", "SaveSettings", "UpdateSettings", "ApplyDNS", "ApplySniffer", "IconData", "ProcessIcon", "Methods",
 		"ConfigDir", "LogDir", "ExportATrustConfig", "ImportATrustConfig", "ExportDiagnostics", "SaveFeedback",

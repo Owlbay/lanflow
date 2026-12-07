@@ -232,8 +232,10 @@ func New(api app.API, opts Options) *Shell {
 	}
 	if !opts.Sync {
 		// Tests (Sync) save at once; the app saves half a second after
-		// the last change, through one writer.
+		// the last change, through one writer, and decodes process icons
+		// off the UI thread so IPC + PNG decode never stall 60 fps frames.
 		s.env.UIState = env.NewUIStateSaver(api, uiStateDelay)
+		s.env.ProcIcons.SetAsync(func(fn func()) { go fn() }, s.redrawData)
 	}
 	if dir := api.ConfigDir(); filepath.IsAbs(dir) {
 		s.hiddenFlag = filepath.Join(dir, "tray-notice-shown")
@@ -501,7 +503,11 @@ func (s *Shell) onChange(t app.Topic) {
 			if s.api.CaptureStatus().Enabled {
 				title += " · " + i18n.T("解密中")
 			}
-			s.win.SetTitle(title)
+			s.post(func() {
+				if s.win != nil {
+					s.win.SetTitle(title)
+				}
+			})
 		}
 	case app.TopicSettings:
 		s.sbSetDirty.Store(true)
@@ -514,19 +520,28 @@ func (s *Shell) onChange(t app.Topic) {
 			i18n.SetLang(lang)
 		}
 		if s.win != nil { // mygo's theme needs the running app; tests have none
-			ApplyAppearance(set.Appearance)
-			ApplyLanguage(set.Language)
-			s.win.SetTitle(i18n.T("澜流 Lanflow"))
+			appearance, language := set.Appearance, set.Language
+			title := i18n.T("澜流 Lanflow")
+			s.onUI(func() {
+				ApplyAppearance(appearance)
+				ApplyLanguage(language)
+				if s.win != nil {
+					s.win.SetTitle(title)
+				}
+			})
 		}
 		if s.win != nil && !s.opts.Remote {
-			ApplyOpenAtLogin(set.OpenAtLogin)
-			// Settings changed behind the settings page (an import, another
-			// window): follow the stored shortcut.
-			if set.GlobalShortcut != s.keys.get(model.ShortcutSystemProxy) {
-				if err := s.SetGlobalShortcut(set.GlobalShortcut); err != nil {
-					log.Printf("lanflow: global shortcut: %v", err)
+			openAtLogin, shortcut := set.OpenAtLogin, set.GlobalShortcut
+			s.onUI(func() {
+				ApplyOpenAtLogin(openAtLogin)
+				// Settings changed behind the settings page (an import, another
+				// window): follow the stored shortcut.
+				if shortcut != s.keys.get(model.ShortcutSystemProxy) {
+					if err := s.SetGlobalShortcut(shortcut); err != nil {
+						log.Printf("lanflow: global shortcut: %v", err)
+					}
 				}
-			}
+			})
 		}
 	}
 	if s.tray != nil {

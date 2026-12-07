@@ -1,7 +1,7 @@
 package settings
 
 import (
-	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -48,10 +48,25 @@ func canonSnf(s model.SnifferSettings) model.SnifferSettings {
 	return snfFormFrom(s).toSettings(s.Enable)
 }
 
-func snfEqual(a, b model.SnifferSettings) bool { return reflect.DeepEqual(canonSnf(a), canonSnf(b)) }
+func snfEqual(a, b model.SnifferSettings) bool {
+	ca, cb := canonSnf(a), canonSnf(b)
+	return ca.Enable == cb.Enable &&
+		ca.TakeOver == cb.TakeOver &&
+		ca.HTTP == cb.HTTP &&
+		ca.TLS == cb.TLS &&
+		ca.QUIC == cb.QUIC &&
+		ca.HTTPPorts == cb.HTTPPorts &&
+		ca.TLSPorts == cb.TLSPorts &&
+		ca.QUICPorts == cb.QUICPorts &&
+		ca.OverrideDestination == cb.OverrideDestination &&
+		ca.ParsePureIP == cb.ParsePureIP &&
+		slices.Equal(ca.ForceDomain, cb.ForceDomain) &&
+		slices.Equal(ca.SkipDomain, cb.SkipDomain) &&
+		slices.Equal(ca.SkipDstAddress, cb.SkipDstAddress)
+}
 
 func (p *Page) snfDirty() bool {
-	return p.snfInit && !reflect.DeepEqual(p.snf.toSettings(p.snfLoaded.Enable), canonSnf(p.snfLoaded))
+	return p.snfInit && !snfEqual(p.snf.toSettings(p.snfLoaded.Enable), p.snfLoaded)
 }
 
 func (p *Page) discardSniffer() { p.snf = snfFormFrom(p.snfLoaded) }

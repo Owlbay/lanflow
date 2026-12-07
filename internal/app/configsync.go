@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -258,10 +259,8 @@ func (s *Service) configSyncLoop() {
 	}
 	off := s.em.add(func(t Topic) {
 		switch t {
-		case TopicSettings, TopicSubs, TopicRules, TopicProxies:
-			s.cs.mu.Lock()
-			s.cs.dirty = true
-			s.cs.mu.Unlock()
+		case TopicSettings, TopicSubs, TopicRules:
+			s.markSyncDirty()
 			if t == TopicSettings {
 				signalWake()
 			}
@@ -1022,17 +1021,44 @@ func refsOnly(d syncfile.Doc) syncfile.Doc {
 	return d
 }
 
+const syncBackupKeep = 20
+
 // backupSyncFile keeps a copy of a file about to be replaced by the
-// user's explicit choice in <DataDir>/sync-backups.
+// user's explicit choice in <DataDir>/sync-backups, pruning older copies beyond
+// syncBackupKeep so the directory never grows without bound.
 func (s *Service) backupSyncFile(name string, data []byte) error {
-	dst := filepath.Join(s.opt.DataDir, syncBackupDir, s.d.now().Format("20060102-150405.000")+"-"+filepath.Base(name))
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+	dir := filepath.Join(s.opt.DataDir, syncBackupDir)
+	dst := filepath.Join(dir, s.d.now().Format("20060102-150405.000")+"-"+filepath.Base(name))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf(i18n.T("备份原有同步文件失败：%v"), err)
 	}
 	if err := writeFileAtomic(dst, data, 0o600); err != nil {
 		return fmt.Errorf(i18n.T("备份原有同步文件失败：%v"), err)
 	}
+	pruneSyncBackups(dir, syncBackupKeep)
 	return nil
+}
+
+func pruneSyncBackups(dir string, keep int) {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) <= keep {
+		return
+	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			files = append(files, e.Name())
+		}
+	}
+	if len(files) <= keep {
+		return
+	}
+	// Backup filenames start with YYYYMMDD-HHMMSS.mmm so lexicographical order
+	// is chronological; drop the oldest excess entries.
+	sort.Strings(files)
+	for _, f := range files[:len(files)-keep] {
+		_ = os.Remove(filepath.Join(dir, f))
+	}
 }
 
 // ResolveConfigConflict implements API.ResolveConfigConflict: the user

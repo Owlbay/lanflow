@@ -94,9 +94,11 @@ type captureState struct {
 	trusted          bool
 	leftovers        []string
 	flows            []model.CaptureFlow // by ID
+	flowSeq          []int64             // per-flow update seq, parallel to flows
 	index            map[int64]int
 	seq              int64
 	epoch            int64
+	clearEpoch       int64 // incremented on ClearCaptureFlows so mirrors reset immediately
 	lastCountdownSec int64
 	err              string
 	restarts         []time.Time
@@ -469,6 +471,49 @@ func (s *Service) CaptureFlows() []model.CaptureFlow {
 	out := make([]model.CaptureFlow, len(c.flows))
 	copy(out, c.flows)
 	return out
+}
+
+// CaptureFlowsSince returns only the capture flows added or updated after
+// (seq, epoch), or a full snapshot when epoch differs or seq <= 0.
+func (s *Service) CaptureFlowsSince(seq, epoch int64) model.CaptureFlowDelta {
+	c := &s.capst
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	curEpoch := c.epoch ^ (c.clearEpoch << 32)
+	var minID int64
+	if len(c.flows) > 0 {
+		minID = c.flows[0].ID
+	}
+	if seq <= 0 || epoch != curEpoch {
+		out := make([]model.CaptureFlow, len(c.flows))
+		copy(out, c.flows)
+		return model.CaptureFlowDelta{
+			Full:    true,
+			Changed: out,
+			Seq:     c.seq,
+			MinID:   minID,
+			Epoch:   curEpoch,
+		}
+	}
+	if seq >= c.seq {
+		return model.CaptureFlowDelta{
+			Seq:   c.seq,
+			MinID: minID,
+			Epoch: curEpoch,
+		}
+	}
+	var changed []model.CaptureFlow
+	for i, f := range c.flows {
+		if i >= len(c.flowSeq) || c.flowSeq[i] > seq {
+			changed = append(changed, f)
+		}
+	}
+	return model.CaptureFlowDelta{
+		Changed: changed,
+		Seq:     c.seq,
+		MinID:   minID,
+		Epoch:   curEpoch,
+	}
 }
 
 // CaptureFlow returns one record with headers and bodies (from the agent).
@@ -936,7 +981,8 @@ func (s *Service) ClearCaptureFlows() error {
 	c := &s.capst
 	c.mu.Lock()
 	r := c.run
-	c.flows, c.index = nil, map[int64]int{}
+	c.flows, c.flowSeq, c.index = nil, nil, map[int64]int{}
+	c.clearEpoch++
 	c.mu.Unlock()
 	if r != nil {
 		r.call("POST", "/clear", nil, nil)
@@ -1380,7 +1426,7 @@ func (s *Service) capturePoll(r *captureRun) {
 		return
 	}
 	if resp.Epoch != c.epoch {
-		c.flows, c.index = nil, map[int64]int{}
+		c.flows, c.flowSeq, c.index = nil, nil, map[int64]int{}
 	}
 	if c.index == nil {
 		c.index = map[int64]int{}
@@ -1388,14 +1434,23 @@ func (s *Service) capturePoll(r *captureRun) {
 	for _, f := range resp.Flows {
 		if i, ok := c.index[f.ID]; ok {
 			c.flows[i] = f
+			if i < len(c.flowSeq) {
+				c.flowSeq[i] = resp.Seq
+			}
 			continue
 		}
 		c.flows = append(c.flows, f)
+		c.flowSeq = append(c.flowSeq, resp.Seq)
 		c.index[f.ID] = len(c.flows) - 1
 	}
 	if len(c.flows) > 0 && c.flows[0].ID < resp.MinID {
 		k := sort.Search(len(c.flows), func(i int) bool { return c.flows[i].ID >= resp.MinID })
 		c.flows = append([]model.CaptureFlow(nil), c.flows[k:]...)
+		if k <= len(c.flowSeq) {
+			c.flowSeq = append([]int64(nil), c.flowSeq[k:]...)
+		} else {
+			c.flowSeq = make([]int64, len(c.flows))
+		}
 		c.index = make(map[int64]int, len(c.flows))
 		for i, f := range c.flows {
 			c.index[f.ID] = i

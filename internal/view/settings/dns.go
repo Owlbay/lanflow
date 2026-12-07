@@ -1,7 +1,7 @@
 package settings
 
 import (
-	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -76,10 +76,22 @@ func canonDNS(d model.DNSSettings) model.DNSSettings {
 	return dnsFormFrom(d).toSettings()
 }
 
-func dnsEqual(a, b model.DNSSettings) bool { return reflect.DeepEqual(canonDNS(a), canonDNS(b)) }
+func dnsEqual(a, b model.DNSSettings) bool {
+	ca, cb := canonDNS(a), canonDNS(b)
+	return ca.TakeOver == cb.TakeOver &&
+		ca.EnhancedMode == cb.EnhancedMode &&
+		ca.RespectRules == cb.RespectRules &&
+		ca.UseSystemHosts == cb.UseSystemHosts &&
+		slices.Equal(ca.Nameserver, cb.Nameserver) &&
+		slices.Equal(ca.ProxyServerNameserver, cb.ProxyServerNameserver) &&
+		slices.Equal(ca.DirectNameserver, cb.DirectNameserver) &&
+		slices.Equal(ca.Policy, cb.Policy) &&
+		slices.Equal(ca.FakeIPFilter, cb.FakeIPFilter) &&
+		slices.Equal(ca.Hosts, cb.Hosts)
+}
 
 func (p *Page) dnsDirty() bool {
-	return p.dnsInit && !reflect.DeepEqual(p.dns.toSettings(), canonDNS(p.dnsLoaded))
+	return p.dnsInit && !dnsEqual(p.dns.toSettings(), p.dnsLoaded)
 }
 
 func (p *Page) discardDNS() {

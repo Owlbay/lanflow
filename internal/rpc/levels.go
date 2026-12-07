@@ -215,6 +215,7 @@ var methodLevels = map[string]Level{
 	// ctl confirmed every time) or window only.
 	"CaptureStatus":              LevelRead,
 	"CaptureFlows":               LevelSensitive,
+	"CaptureFlowsSince":          LevelSensitive,
 	"CaptureFlow":                LevelSensitive,
 	"SetCapture":                 LevelDanger,
 	"ExtendCapture":              LevelDanger,

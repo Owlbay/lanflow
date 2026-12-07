@@ -736,6 +736,18 @@
             "tunEndpointIndependentNat": {
               "type": "boolean"
             },
+            "tunExcludeProcess": {
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "tunMtu": {
               "type": "integer"
             },

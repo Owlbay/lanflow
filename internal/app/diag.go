@@ -102,8 +102,10 @@ func (s *Service) diagFiles(feedback, withLog bool) []diagFile {
 	if len(runtimeYAML) > 0 {
 		add("config/runtime.yaml", conf(runtimeYAML))
 	}
+	exportedOv := map[string]bool{}
 	if strings.TrimSpace(ov.Global) != "" {
 		add("config/override-global.yaml", conf([]byte(ov.Global)))
+		exportedOv["global"] = true
 	}
 	ids := make([]string, 0, len(ov.PerSub))
 	for id := range ov.PerSub {
@@ -113,7 +115,15 @@ func (s *Service) diagFiles(feedback, withLog bool) []diagFile {
 	for _, id := range ids {
 		if text := ov.PerSub[id]; strings.TrimSpace(text) != "" {
 			add("config/override-"+safeName(id)+".yaml", conf([]byte(text)))
+			exportedOv[id] = true
 		}
+	}
+	for _, o := range s.d.store.Overrides() {
+		if exportedOv[o.ID] || strings.TrimSpace(o.Text) == "" {
+			continue
+		}
+		add("config/override-"+safeName(o.ID)+".yaml", conf([]byte(o.Text)))
+		exportedOv[o.ID] = true
 	}
 
 	logs := []struct {
@@ -122,6 +132,8 @@ func (s *Service) diagFiles(feedback, withLog bool) []diagFile {
 	}{
 		{"logs/lanflow.log", s.alog.Path(), false},
 		{"logs/lanflow.log.1", s.alog.Path() + ".1", false},
+		{"logs/lanflow-ui.log", filepath.Join(s.opt.LogDir, "lanflow-ui.log"), false},
+		{"logs/errors.jsonl", filepath.Join(s.opt.LogDir, "errors.jsonl"), false},
 		{"logs/mihomo.log", s.logFile, true},
 		{"logs/mihomo.log.1", s.logFile + ".1", true},
 		{"logs/mihomo-tun.log", filepath.Join(s.workDir, "mihomo-tun.log"), true},
@@ -133,8 +145,11 @@ func (s *Service) diagFiles(feedback, withLog bool) []diagFile {
 		if l.path == "" || l.path == ".1" {
 			continue
 		}
-		if feedback && !withLog && strings.HasPrefix(l.name, "logs/lanflow.log") {
-			continue
+		if feedback && !withLog && strings.HasPrefix(l.name, "logs/lanflow") {
+			continue // lanflow.log and lanflow-ui.log
+		}
+		if feedback && l.name == "logs/errors.jsonl" {
+			continue // the report carries the errors the user picked
 		}
 		data, err := readTail(l.path, tail)
 		if err != nil || len(data) == 0 {
