@@ -39,6 +39,34 @@ type auditLog struct {
 	f       *os.File
 	size    int64
 	entries []AuditEntry
+	reads   map[string]time.Time // last audit of a repeated read (addRead)
+}
+
+// readAuditEvery is how often the same successful sensitive read by the
+// same client is audited: an agent polling the connections once a second
+// leaves one line a minute, not sixty.
+const readAuditEvery = time.Minute
+
+// addRead audits a sensitive read: every failure, and a success unless the
+// same client made the same read with the same parameters less than
+// readAuditEvery ago.
+func (a *auditLog) addRead(ss *session, method string, args []reflect.Value, err error) {
+	params := summarize(method, args)
+	if err == nil {
+		key := ss.identity().String() + "\x00" + method + "\x00" + params
+		now := time.Now()
+		a.mu.Lock()
+		if last, ok := a.reads[key]; ok && now.Sub(last) < readAuditEvery {
+			a.mu.Unlock()
+			return
+		}
+		if a.reads == nil || len(a.reads) >= 1024 {
+			a.reads = map[string]time.Time{}
+		}
+		a.reads[key] = now
+		a.mu.Unlock()
+	}
+	a.addSummary(ss, method, params, err)
 }
 
 func openAudit(dir string) *auditLog {

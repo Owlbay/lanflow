@@ -205,3 +205,28 @@ func TestCacheBounded(t *testing.T) {
 		t.Fatal("a dropped icon must decode again")
 	}
 }
+
+// With async fetching a path the service has no icon for is asked once,
+// not every frame, until Changed (TopicProcIcons) says icons landed.
+func TestAsyncMissAskedAgainOnChanged(t *testing.T) {
+	api := &stub{Fake: fake.NewInstant(), data: map[string][]byte{}, calls: map[string]int{}}
+	c := New(api)
+	c.SetAsync(func(fn func()) { fn() }, nil)
+	const p = "/Applications/A.app"
+	for range 3 {
+		if c.Source(p) != nil {
+			t.Fatal("icon out of nothing")
+		}
+	}
+	if api.calls[p] != 1 {
+		t.Fatalf("asked %d times while unknown, want 1", api.calls[p])
+	}
+	api.data[p] = samplePNG(t)
+	c.Changed()
+	if c.Source(p) != nil { // fetched now, drawn from the next frame
+		t.Fatal("async icon returned at once")
+	}
+	if c.Source(p) == nil || api.calls[p] != 2 {
+		t.Fatalf("icon after Changed: asked %d times", api.calls[p])
+	}
+}
