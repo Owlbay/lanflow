@@ -55,6 +55,11 @@ func RedactValue(v any) any {
 		v = captureDeltaSummaries(x)
 	case model.CaptureFlowDetail:
 		v = captureStructure(x)
+	case model.DNSResult:
+		// DNSQuery is a read-level method, but the hosts a Fake-IP maps
+		// back to come from the connections, which are sensitive.
+		x.ReverseHosts = nil
+		v = x
 	}
 	b, err := json.Marshal(v)
 	if err != nil {

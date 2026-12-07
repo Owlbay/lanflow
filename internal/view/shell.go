@@ -522,7 +522,7 @@ func (s *Shell) onChange(t app.Topic) {
 		if s.win != nil { // mygo's theme needs the running app; tests have none
 			appearance, language := set.Appearance, set.Language
 			title := i18n.T("澜流 Lanflow")
-			s.post(func() {
+			s.onUI(func() {
 				ApplyAppearance(appearance)
 				ApplyLanguage(language)
 				if s.win != nil {
@@ -532,7 +532,7 @@ func (s *Shell) onChange(t app.Topic) {
 		}
 		if s.win != nil && !s.opts.Remote {
 			openAtLogin, shortcut := set.OpenAtLogin, set.GlobalShortcut
-			s.post(func() {
+			s.onUI(func() {
 				ApplyOpenAtLogin(openAtLogin)
 				// Settings changed behind the settings page (an import, another
 				// window): follow the stored shortcut.

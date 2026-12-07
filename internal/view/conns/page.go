@@ -723,14 +723,14 @@ func (p *Page) exportCSV(rows []model.Connection) {
 		for _, cn := range rows {
 			_ = w.Write([]string{
 				cn.ID,
-				cn.Host,
+				csvCell(cn.Host),
 				cn.DstIP,
 				cn.Network,
 				cn.Type,
-				cn.Process,
-				cn.Rule,
-				cn.RulePayload,
-				chain(cn),
+				csvCell(cn.Process),
+				csvCell(cn.Rule),
+				csvCell(cn.RulePayload),
+				csvCell(chain(cn)),
 				strconv.FormatInt(cn.Upload, 10),
 				strconv.FormatInt(cn.Download, 10),
 				cn.Start.Format(time.RFC3339),
@@ -743,6 +743,15 @@ func (p *Page) exportCSV(rows []model.Connection) {
 		}
 		e.Toast(i18n.Tn(len(rows), "已导出 %d 条连接", len(rows)), false)
 	}()
+}
+
+// csvCell keeps a spreadsheet from reading a value as a formula: a cell
+// that starts with = + - @ or a control character gets a leading quote.
+func csvCell(v string) string {
+	if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
+		return "'" + v
+	}
+	return v
 }
 
 // hayText is a connection's cached search text, with the fields that may

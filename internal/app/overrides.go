@@ -282,6 +282,7 @@ func (s *Service) UpdateOverrideEntry(id string) (err error) {
 		return fmt.Errorf(i18n.T("覆写未更新：%v"), err)
 	}
 	if _, err := s.d.store.PutOverride(o); err != nil {
+		prep.discard()
 		return fmt.Errorf(i18n.T("保存覆写失败：%v"), err)
 	}
 	return s.applyOverrideChangeLocked(o, prep)

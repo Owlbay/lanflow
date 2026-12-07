@@ -145,8 +145,11 @@ func (s *Service) diagFiles(feedback, withLog bool) []diagFile {
 		if l.path == "" || l.path == ".1" {
 			continue
 		}
-		if feedback && !withLog && strings.HasPrefix(l.name, "logs/lanflow.log") {
-			continue
+		if feedback && !withLog && strings.HasPrefix(l.name, "logs/lanflow") {
+			continue // lanflow.log and lanflow-ui.log
+		}
+		if feedback && l.name == "logs/errors.jsonl" {
+			continue // the report carries the errors the user picked
 		}
 		data, err := readTail(l.path, tail)
 		if err != nil || len(data) == 0 {
