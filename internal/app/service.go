@@ -72,6 +72,7 @@ type Service struct {
 	connsDone    chan struct{} // closed when the current connections stream returned
 	streamWG     sync.WaitGroup
 	background   atomic.Bool // the window is out of sight (SetBackground, streams.go)
+	trimming     atomic.Bool // a background memory trim is running (SetBackground)
 
 	probeMu    sync.Mutex // debounces the automatic main-exit probe
 	selMu      sync.Mutex // guards selections (selections.go)

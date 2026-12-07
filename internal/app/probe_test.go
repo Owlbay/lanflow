@@ -61,8 +61,10 @@ func TestProbeIPNodeOnline(t *testing.T) {
 	if err := h.s.ProbeIP("东京 03", true); err != nil {
 		t.Fatal(err)
 	}
-	if p := h.s.Probe(); !p.IP["东京 03"].Running {
-		t.Fatalf("not running: %+v", p.IP)
+	// The probe runs in the background and may already have finished on a
+	// fast machine; it must at least have been registered.
+	if p, ok := h.s.Probe().IP["东京 03"]; !ok || (!p.Running && p.CheckedAt.IsZero()) {
+		t.Fatalf("probe not started: %+v", h.s.Probe().IP)
 	}
 	p := waitProbe(t, h.s, func(p model.ProbeState) bool { return !p.IP["东京 03"].Running })
 	rep := p.IP["东京 03"]
