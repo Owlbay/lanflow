@@ -64,6 +64,10 @@ func init() {
 			"每行一个网卡名（include-interface）":   "One interface name per line (include-interface)",
 			"不在这些网卡上接管":                    "Not on these interfaces",
 			"每行一个网卡名（exclude-interface）":   "One interface name per line (exclude-interface)",
+			"不接管的进程":                       "Bypassed processes",
+			"每行一个进程名或完整路径（例如 WeChat.exe），这些应用的流量将直接连接，绕过代理（PROCESS-NAME / PROCESS-PATH）": "One process name or full path per line (e.g. WeChat.exe); traffic from these apps connects directly, bypassing the proxy (PROCESS-NAME / PROCESS-PATH)",
+			"不接管的进程：「%s」不能包含逗号":               "Bypassed processes: \"%s\" cannot contain a comma",
+			"进程匹配当前已关闭，「不接管的进程」需要开启进程匹配才能生效。": "Process matching is currently off; bypassed processes need process matching enabled to take effect.",
 			"内核行为": "Core Behaviour",
 			"解析 AAAA 记录并允许经 IPv6 连接（ipv6）": "Resolves AAAA records and allows IPv6 connections (ipv6)",
 			"统一延迟": "Unified delay",
@@ -545,6 +549,10 @@ func init() {
 			"代理模式":           "Proxy mode",
 			"处于全局或直连模式时显示":   "Shown in global or direct mode",
 			"香港 01":          "Hong Kong 01",
+			// internal/view/settings/configsync.go (diff preview)
+			"配置差异 · %s": "Configuration Diff · %s",
+			"文件内容与本机配置一致，没有差异。": "The file matches this machine's configuration with no differences.",
+			"… 其余 %d 行已省略":      "… %d more lines omitted",
 		}
 	})
 }

@@ -449,6 +449,9 @@ type API interface {
 	// CaptureFlows is a cheap read of the records (no headers or bodies),
 	// oldest first; at most 5000.
 	CaptureFlows() []model.CaptureFlow
+	// CaptureFlowsSince returns the flows changed after (seq, epoch), or a
+	// full snapshot when epoch changed or seq == 0.
+	CaptureFlowsSince(seq, epoch int64) model.CaptureFlowDelta
 	// CaptureFlow fetches one record with headers and bodies from the
 	// capture agent.
 	CaptureFlow(id int64) (model.CaptureFlowDetail, error)

@@ -216,6 +216,17 @@ func (f CaptureFlow) Has(flag string) bool {
 	return false
 }
 
+// CaptureFlowDelta is the incremental change to CaptureFlows since (Seq, Epoch),
+// returned by API.CaptureFlowsSince so remote windows avoid re-transferring up
+// to 5,000 flows over JSON every poll.
+type CaptureFlowDelta struct {
+	Full    bool
+	Changed []CaptureFlow
+	Seq     int64
+	MinID   int64
+	Epoch   int64
+}
+
 // CaptureTLS describes the two handshakes of a decrypted connection.
 type CaptureTLS struct {
 	SNI          string   `json:",omitempty"`

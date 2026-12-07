@@ -73,5 +73,6 @@ func systemDiagnostics(ctx context.Context) map[string]string {
 		"interfaces.txt": run("ipconfig.exe", "/all"),
 		"proxy.txt":      run("reg.exe", "query", `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`) + "\n" + run("reg.exe", "query", `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Connections`),
 		"winhttp.txt":    run("netsh.exe", "winhttp", "show", "proxy"),
+		"helper.txt":     run("sc.exe", "query", "LanflowHelper"),
 	}
 }

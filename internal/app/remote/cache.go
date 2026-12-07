@@ -226,12 +226,79 @@ func (c *readCache) touchLookupLocked(key string) {
 	}
 }
 
+// actionTopics maps frequent mutating API calls to the topics they affect so
+// calling an action invalidates only the relevant reads instead of nuking the
+// entire client cache (which would stall the next UI frame on 17+ cold RPCs).
+// Actions not listed here fall back to clear().
+var actionTopics = map[string][]app.Topic{
+	"SelectProxy":          {app.TopicProxies, app.TopicExits, app.TopicStatus},
+	"TestDelay":            {app.TopicProxies},
+	"TestGroupDelays":      {app.TopicProxies},
+	"TestAllDelays":        {app.TopicProxies},
+	"UpdateProxyProvider":  {app.TopicProxies},
+	"HealthCheckProvider":  {app.TopicProxies},
+	"SetMode":              {app.TopicStatus, app.TopicSettings, app.TopicExits},
+	"SetSystemProxy":       {app.TopicStatus, app.TopicSettings},
+	"SetTUN":               {app.TopicStatus, app.TopicSettings},
+	"CloseConnection":      {app.TopicConns, app.TopicStatus},
+	"CloseAllConnections":  {app.TopicConns, app.TopicStatus},
+	"ClearLogs":            {app.TopicLogs},
+	"ClearCaptureFlows":    {app.TopicCapture},
+	"SetCaptureRecording":  {app.TopicCapture},
+	"ExtendCapture":        {app.TopicCapture},
+	"DismissProxyHint":     {app.TopicStatus},
+	"FlushDNSCache":        {app.TopicNet},
+	"FlushFakeIPCache":     {app.TopicNet},
+	"TestSites":            {app.TopicNet},
+	"RefreshNet":           {app.TopicNet},
+	"RunLeakCheck":         {app.TopicNet},
+	"ProbeExit":            {app.TopicExits, app.TopicProbe},
+	"ProbeIP":              {app.TopicProbe},
+	"ProbeUnlock":          {app.TopicProbe},
+	"ProbeRegion":          {app.TopicProbe, app.TopicProxies},
+	"UpdateGeoData":        {app.TopicSettings},
+	"ResetTrafficStats":    {app.TopicStats},
+	"SaveCustomRule":       {app.TopicRules, app.TopicStatus},
+	"DeleteCustomRule":     {app.TopicRules, app.TopicStatus},
+	"SetCustomRuleEnabled": {app.TopicRules, app.TopicStatus},
+	"SetRuleEnabled":       {app.TopicRules, app.TopicStatus},
+	"MoveCustomRule":       {app.TopicRules},
+	"UpdateRuleProvider":   {app.TopicRules},
+	"SaveManualNode":       {app.TopicProxies, app.TopicSubs, app.TopicStatus},
+	"DeleteManualNode":     {app.TopicProxies, app.TopicSubs, app.TopicStatus},
+	"SaveProxyChain":       {app.TopicProxies, app.TopicSubs, app.TopicStatus},
+	"DeleteProxyChain":     {app.TopicProxies, app.TopicSubs, app.TopicStatus},
+	"SaveOverride":         {app.TopicSettings, app.TopicSubs, app.TopicRules, app.TopicProxies},
+	"SaveOverrideEntry":    {app.TopicSettings, app.TopicSubs, app.TopicRules, app.TopicProxies},
+	"DeleteOverride":       {app.TopicSettings, app.TopicSubs, app.TopicRules, app.TopicProxies},
+	"SetOverrideEnabled":   {app.TopicSettings, app.TopicSubs, app.TopicRules, app.TopicProxies},
+	"SetSubOverrides":      {app.TopicSettings, app.TopicSubs, app.TopicRules, app.TopicProxies},
+	"PatchUIState":         {app.TopicSettings},
+}
+
 // invalidate drops the reads that depend on t and those depending on no
 // topic in particular.
 func (c *readCache) invalidate(t app.Topic) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.invalidateLocked(t)
+}
+
+func (c *readCache) invalidateLocked(t app.Topic) {
 	for _, m := range topicReads[t] {
+		if m == "ProcessIcon" && t == app.TopicProcIcons {
+			// Only evict negative (nil/empty) ProcessIcon misses so already-loaded
+			// icons stay cached when a single new icon arrives.
+			if mm := c.byMethod["ProcessIcon"]; len(mm) > 0 {
+				for k, e := range mm {
+					if len(e.vals) == 0 || !e.vals[0].IsValid() || (e.vals[0].Kind() == reflect.Slice && e.vals[0].Len() == 0) {
+						delete(mm, k)
+					}
+				}
+				c.methGen["ProcessIcon"]++
+			}
+			continue
+		}
 		c.methGen[m]++
 		delete(c.byMethod, m)
 	}
@@ -254,6 +321,21 @@ func (c *readCache) invalidate(t app.Topic) {
 			delete(c.byMethod, method)
 		}
 	}
+}
+
+// invalidateAction drops only the reads affected by action method, falling
+// back to clear() for actions without an explicit topic mapping.
+func (c *readCache) invalidateAction(method string) {
+	topics, ok := actionTopics[method]
+	if !ok {
+		c.clear()
+		return
+	}
+	c.mu.Lock()
+	for _, t := range topics {
+		c.invalidateLocked(t)
+	}
+	c.mu.Unlock()
 }
 
 // drop forgets every result of method.

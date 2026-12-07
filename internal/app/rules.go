@@ -215,13 +215,12 @@ func (s *Service) applyCustomRules(old, rules []model.CustomRule) ([]model.Custo
 	if err != nil {
 		return nil, fmt.Errorf(i18n.T("保存自定义规则失败：%v"), err)
 	}
+	s.refreshStore(TopicRules)
 	if err := s.reloadLocked(); err != nil {
 		_, _ = s.d.store.SetCustomRules(old)
 		s.refreshStore(TopicRules)
 		return nil, fmt.Errorf(i18n.T("规则已撤销：%v"), err)
 	}
-	s.refreshStore(TopicRules)
-	s.refreshRules()
 	return saved, nil
 }
 

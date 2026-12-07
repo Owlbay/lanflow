@@ -758,6 +758,11 @@ func (cl *Client) CaptureFlows() (res0 []model.CaptureFlow) {
 	return
 }
 
+func (cl *Client) CaptureFlowsSince(seq int64, epoch int64) (res0 model.CaptureFlowDelta) {
+	_ = cl.call("CaptureFlowsSince", []any{seq, epoch}, &res0)
+	return
+}
+
 func (cl *Client) CaptureFlow(id int64) (res0 model.CaptureFlowDetail, err error) {
 	err = cl.call("CaptureFlow", []any{id}, &res0)
 	return

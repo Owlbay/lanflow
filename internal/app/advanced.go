@@ -44,6 +44,7 @@ func normalizeAdvanced(a model.AdvancedSettings, mixedPort int) model.AdvancedSe
 	a.TUNDNSHijack = cleanList(a.TUNDNSHijack, nil)
 	a.TUNIncludeInterface = cleanList(a.TUNIncludeInterface, nil)
 	a.TUNExcludeInterface = cleanList(a.TUNExcludeInterface, nil)
+	a.TUNExcludeProcess = cleanList(a.TUNExcludeProcess, func(s string) bool { return !strings.Contains(s, ",") })
 	a.TUNDevice = strings.TrimSpace(a.TUNDevice)
 	if a.TUNMTU != 0 && (a.TUNMTU < 576 || a.TUNMTU > 65535) {
 		a.TUNMTU = 0

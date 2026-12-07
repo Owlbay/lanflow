@@ -32,6 +32,7 @@ type advForm struct {
 	tunStrict, tunEIN                         bool
 	tunMTU, tunRoute, tunExclude, tunHijack   string
 	tunDevice, tunInclude, tunExclIf          string
+	tunExclProc                               string
 	tunDNSMode                                string
 	ipv6, unifiedDelay, tcpConcurrent         bool
 	findProcess                               string
@@ -64,7 +65,8 @@ func advFormFrom(a model.AdvancedSettings) advForm {
 		tunStrict: a.TUNStrictRoute, tunEIN: a.TUNEndpointIndependentNAT, tunMTU: optInt(a.TUNMTU),
 		tunRoute: joinLines(a.TUNRouteAddress), tunExclude: joinLines(a.TUNRouteExcludeAddress), tunHijack: joinLines(a.TUNDNSHijack), tunDNSMode: a.TUNDNSMode,
 		tunDevice: a.TUNDevice, tunInclude: joinLines(a.TUNIncludeInterface), tunExclIf: joinLines(a.TUNExcludeInterface),
-		ipv6: a.IPv6, unifiedDelay: a.UnifiedDelay, tcpConcurrent: a.TCPConcurrent, findProcess: a.FindProcessMode,
+		tunExclProc: joinLines(a.TUNExcludeProcess),
+		ipv6:        a.IPv6, unifiedDelay: a.UnifiedDelay, tcpConcurrent: a.TCPConcurrent, findProcess: a.FindProcessMode,
 		keepAliveInterval: optInt(a.KeepAliveInterval), keepAliveIdle: optInt(a.KeepAliveIdle), disableKeepAlive: a.DisableKeepAlive,
 		ifaceName: a.InterfaceName, geodataLoader: a.GeodataLoader, disableETag: a.DisableETag, storeFakeIP: a.StoreFakeIP, globalUA: a.GlobalUA,
 		dnsListen: a.DNSListen, dnsPreferH3: a.DNSPreferH3, dnsCache: a.DNSCacheAlgorithm,
@@ -155,6 +157,12 @@ func (f advForm) toSettings(mixedPort int) (model.AdvancedSettings, error) {
 	a.TUNDNSMode = f.tunDNSMode
 	a.TUNDevice = strings.TrimSpace(f.tunDevice)
 	a.TUNIncludeInterface, a.TUNExcludeInterface = lines(f.tunInclude), lines(f.tunExclIf)
+	a.TUNExcludeProcess = lines(f.tunExclProc)
+	for _, proc := range a.TUNExcludeProcess {
+		if err == nil && strings.Contains(proc, ",") {
+			err = fmt.Errorf(i18n.T("不接管的进程：「%s」不能包含逗号"), proc)
+		}
+	}
 	a.IPv6, a.UnifiedDelay, a.TCPConcurrent = f.ipv6, f.unifiedDelay, f.tcpConcurrent
 	a.FindProcessMode = f.findProcess
 	a.KeepAliveInterval = num(i18n.T("TCP 保活间隔"), f.keepAliveInterval, 1, 86400)
@@ -396,5 +404,9 @@ func (p *Page) advTUN(c *ui.Context, t *ui.Theme, s model.Settings) {
 		p.advInput(c, i18n.T("网卡名称"), i18n.T("TUN 网卡的名称；留空用澜流固定的名称（device）"), "adv-tun-device", &f.tunDevice, 160, tunDevicePH)
 		p.textRow(c, t, i18n.T("只在这些网卡上接管"), i18n.T("每行一个网卡名（include-interface）"), "adv-tun-include", &f.tunInclude, 1, false)
 		p.textRow(c, t, i18n.T("不在这些网卡上接管"), i18n.T("每行一个网卡名（exclude-interface）"), "adv-tun-exclif", &f.tunExclIf, 1, false)
+		p.textRow(c, t, i18n.T("不接管的进程"), i18n.T("每行一个进程名或完整路径（例如 WeChat.exe），这些应用的流量将直接连接，绕过代理（PROCESS-NAME / PROCESS-PATH）"), "adv-tun-exclproc", &f.tunExclProc, 1, false)
+		if len(lines(f.tunExclProc)) > 0 && f.findProcess == "off" {
+			e.Kit.Banner(c, "warn", i18n.T("进程匹配当前已关闭，「不接管的进程」需要开启进程匹配才能生效。"), nil)
+		}
 	})
 }

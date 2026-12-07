@@ -158,6 +158,12 @@ func (s *store) changed() {
 
 func detailMemBytes(d *model.CaptureFlowDetail) int64 {
 	n := int64(len(d.ReqBody) + len(d.RespBody))
+	for i := range d.ReqHeader {
+		n += int64(len(d.ReqHeader[i].Key)+len(d.ReqHeader[i].Value)) + 32
+	}
+	for i := range d.RespHeader {
+		n += int64(len(d.RespHeader[i].Key)+len(d.RespHeader[i].Value)) + 32
+	}
 	for i := range d.WSFrames {
 		n += int64(len(d.WSFrames[i].Text)) + 32
 	}
@@ -169,7 +175,7 @@ func detailMemBytes(d *model.CaptureFlowDetail) int64 {
 func (s *store) evictLocked(r *record) {
 	r.evicted = true
 	s.memUsed -= detailMemBytes(&r.d)
-	r.d.ReqBody, r.d.RespBody, r.d.WSFrames = nil, nil, nil
+	r.d.ReqBody, r.d.RespBody, r.d.ReqHeader, r.d.RespHeader, r.d.WSFrames = nil, nil, nil, nil, nil
 	s.unspillLocked(r)
 }
 

@@ -208,6 +208,7 @@ var searchSections = []searchSection{
 		{label: "DNS 劫持", keywords: "dns-hijack"},
 		{label: "只在这些网卡上接管", keywords: "include-interface"},
 		{label: "不在这些网卡上接管", keywords: "exclude-interface"},
+		{label: "不接管的进程", keywords: "process bypass exclude app"},
 	}},
 	{tabAdvanced, "内核行为", []searchRow{
 		{label: "统一延迟", keywords: "unified-delay"},

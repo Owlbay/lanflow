@@ -4,13 +4,18 @@
 package conns
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/csv"
 	"net/netip"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
@@ -49,11 +54,13 @@ type Page struct {
 		ok    bool
 		gen   uint64
 		tab   int
+		proto int
 		query string
 		sort  ui.SortOrder
 		rows  []model.Connection
 	}
 	tab      int // 0 活动, 1 已关闭
+	proto    int // 0 全部, 1 TCP, 2 UDP
 	view     int // 0 列表, 1 拓扑 (topology.go)
 	topo     topology
 	sort     ui.SortOrder
@@ -311,6 +318,50 @@ func (p *Page) tools(c *ui.Context, running bool, n int) {
 		})
 	} else {
 		ui.Segmented(c.Key("tab"), &p.tab, i18n.T("活动"), i18n.T("已关闭")).Label(i18n.T("连接列表"))
+		moreLabel := i18n.T("筛选与导出")
+		ui.Button(c, "").Label(moreLabel).Tooltip(moreLabel).Children(func() {
+			e.Kit.Icon(c, "more", 14)
+			switch p.proto {
+			case 1:
+				ui.Text(c, "TCP").FontSize(11)
+			case 2:
+				ui.Text(c, "UDP").FontSize(11)
+			}
+		}).Menu(func(m *ui.Menu) {
+			if m.Item(i18n.T("全部协议")).Checked(p.proto == 0).Chosen() {
+				p.proto = 0
+			}
+			if m.Item(i18n.T("仅 TCP")).Checked(p.proto == 1).Chosen() {
+				p.proto = 1
+			}
+			if m.Item(i18n.T("仅 UDP")).Checked(p.proto == 2).Chosen() {
+				p.proto = 2
+			}
+			m.Separator()
+			filtered := strings.TrimSpace(p.query) != "" || p.proto != 0
+			canCloseFiltered := running && p.tab == 0 && filtered && len(p.sorted.rows) > 0
+			if m.Item(i18n.T("断开筛选结果")).Disabled(!canCloseFiltered).Chosen() {
+				ids := make([]string, len(p.sorted.rows))
+				for i, r := range p.sorted.rows {
+					ids[i] = r.ID
+				}
+				e.Confirm(i18n.Tn(len(ids), "断开筛选出的 %d 个连接？", len(ids)), i18n.T("应用会自动重新建立需要的连接。"), i18n.T("断开"), false, func() {
+					p.sel = ""
+					e.Run(func() error {
+						for _, id := range ids {
+							if err := e.API.CloseConnection(id); err != nil {
+								return err
+							}
+						}
+						return nil
+					}, i18n.Tn(len(ids), "已断开 %d 个连接", len(ids)))
+				})
+			}
+			if m.Item(i18n.T("导出 CSV…")).Disabled(len(p.sorted.rows) == 0).Chosen() {
+				snapshot := append([]model.Connection(nil), p.sorted.rows...)
+				p.exportCSV(snapshot)
+			}
+		})
 	}
 	ui.Segmented(c.Key("view"), &p.view, i18n.T("列表"), i18n.T("拓扑")).Label(i18n.T("连接视图"))
 	ui.Button(c, i18n.T("全部断开")).Disabled(!running || n == 0).OnClick(func() {
@@ -331,6 +382,8 @@ func (p *Page) body(c *ui.Context, t *ui.Theme, active, closed []model.Connectio
 		switch {
 		case strings.TrimSpace(p.query) != "":
 			p.e.Kit.Empty(c, "search", i18n.Tf("没有匹配“%s”的连接", strings.TrimSpace(p.query)), "", nil)
+		case p.proto != 0:
+			p.e.Kit.Empty(c, "search", i18n.T("没有符合协议筛选的连接"), "", nil)
 		case p.tab == 1:
 			p.e.Kit.Empty(c, "conns", i18n.T("暂无已关闭连接"), i18n.T("断开的连接会在这里保留最近 500 条，仅保存在内存中。"), nil)
 		default:
@@ -596,26 +649,47 @@ func (p *Page) defaultTarget(cn model.Connection) string {
 func (p *Page) rows(src []model.Connection) []model.Connection {
 	sc := &p.sorted
 	q := strings.ToLower(strings.TrimSpace(p.query))
-	if sc.ok && sc.gen == p.gen && sc.tab == p.tab && sc.query == q && sc.sort == p.sort {
+	if sc.ok && sc.gen == p.gen && sc.tab == p.tab && sc.proto == p.proto && sc.query == q && sc.sort == p.sort {
 		return sc.rows
 	}
 	rows := sortRows(p.filter(src), p.sort)
-	sc.ok, sc.gen, sc.tab, sc.query, sc.sort, sc.rows = true, p.gen, p.tab, q, p.sort, rows
+	sc.ok, sc.gen, sc.tab, sc.proto, sc.query, sc.sort, sc.rows = true, p.gen, p.tab, p.proto, q, p.sort, rows
 	return rows
 }
 
 func (p *Page) filter(src []model.Connection) []model.Connection {
 	q := strings.ToLower(strings.TrimSpace(p.query))
+	matchProto := func(cn model.Connection) bool {
+		switch p.proto {
+		case 1:
+			return strings.EqualFold(cn.Network, "tcp")
+		case 2:
+			return strings.EqualFold(cn.Network, "udp")
+		default:
+			return true
+		}
+	}
 	out := make([]model.Connection, 0, len(src))
 	if q == "" {
 		p.hay = nil
-		return append(out, src...)
+		if p.proto == 0 {
+			return append(out, src...)
+		}
+		for _, cn := range src {
+			if matchProto(cn) {
+				out = append(out, cn)
+			}
+		}
+		return out
 	}
 	// The search texts of the connections still listed carry over; those
 	// of closed-and-gone connections are dropped.
 	old := p.hay
 	p.hay = make(map[string]hayText, len(src))
 	for _, cn := range src {
+		if !matchProto(cn) {
+			continue
+		}
 		h, ok := p.hay[cn.ID]
 		if !ok || !h.of(cn) {
 			if h, ok = old[cn.ID]; !ok || !h.of(cn) {
@@ -628,6 +702,47 @@ func (p *Page) filter(src []model.Connection) []model.Connection {
 		}
 	}
 	return out
+}
+
+// exportCSV asks for a destination path and writes the given connections as a
+// UTF-8 CSV file off the UI thread.
+func (p *Page) exportCSV(rows []model.Connection) {
+	e := p.e
+	go func() {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Title:       i18n.T("导出连接列表"),
+			DefaultPath: "lanflow-connections.csv",
+		})
+		if err != nil || path == "" {
+			return
+		}
+		var buf bytes.Buffer
+		buf.WriteString("\xef\xbb\xbf") // UTF-8 BOM for Excel compatibility
+		w := csv.NewWriter(&buf)
+		_ = w.Write([]string{"ID", "Host", "DstIP", "Network", "Inbound", "Process", "Rule", "RulePayload", "Chain", "Upload", "Download", "Start"})
+		for _, cn := range rows {
+			_ = w.Write([]string{
+				cn.ID,
+				cn.Host,
+				cn.DstIP,
+				cn.Network,
+				cn.Type,
+				cn.Process,
+				cn.Rule,
+				cn.RulePayload,
+				chain(cn),
+				strconv.FormatInt(cn.Upload, 10),
+				strconv.FormatInt(cn.Download, 10),
+				cn.Start.Format(time.RFC3339),
+			})
+		}
+		w.Flush()
+		if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+			e.Toast(err.Error(), true)
+			return
+		}
+		e.Toast(i18n.Tn(len(rows), "已导出 %d 条连接", len(rows)), false)
+	}()
 }
 
 // hayText is a connection's cached search text, with the fields that may

@@ -613,6 +613,44 @@ func (p *Page) group(c *ui.Context, g model.ProxyGroup, nodes []string, matched 
 	})
 }
 
+// delayTooltip builds the hover tooltip for a node's latency badge, appending
+// recent samples, mean, jitter, and timeout ratio when multiple tests exist.
+func delayTooltip(pr model.Proxy) string {
+	base := i18n.T("单击重新测速")
+	if len(pr.DelayHistory) < 2 {
+		return base
+	}
+	parts := make([]string, 0, len(pr.DelayHistory))
+	var sum, okCount, minD, maxD, timeouts int
+	for _, d := range pr.DelayHistory {
+		if d <= 0 {
+			timeouts++
+			parts = append(parts, i18n.T("超时"))
+			continue
+		}
+		if okCount == 0 || d < minD {
+			minD = d
+		}
+		if d > maxD {
+			maxD = d
+		}
+		sum += d
+		okCount++
+		parts = append(parts, strconv.Itoa(d))
+	}
+	line := i18n.Tf("最近 %d 次：%s", len(pr.DelayHistory), strings.Join(parts, " → "))
+	if okCount > 0 {
+		avg := sum / okCount
+		jitter := maxD - minD
+		if timeouts > 0 {
+			line += i18n.Tf("（均值 %d ms，抖动 %d ms，超时 %d/%d）", avg, jitter, timeouts, len(pr.DelayHistory))
+		} else {
+			line += i18n.Tf("（均值 %d ms，抖动 %d ms）", avg, jitter)
+		}
+	}
+	return base + "\n" + line
+}
+
 // anyTesting reports whether a latency test runs on any node of px.
 func anyTesting(px model.ProxySnapshot) bool {
 	for _, pr := range px.Proxies {
@@ -755,7 +793,7 @@ func (p *Page) cell(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 				ui.Text(c, "—").FontSize(12).TextColor(t.TextMuted).Margin(0, 4, 2, 0)
 				return
 			}
-			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).Tooltip(i18n.T("单击重新测速")).
+			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).Tooltip(delayTooltip(pr)).
 				Padding(1, 4).Radius(4).Cursor(ui.CursorPointer)
 			if d.Hovered() {
 				d.Background(t.SurfaceHover)
@@ -955,7 +993,7 @@ func (p *Page) node(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 			return
 		}
 		ui.Box(c).Padding(0, 8, 0, 2).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).Tooltip(i18n.T("单击重新测速")).
+			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).Tooltip(delayTooltip(pr)).
 				Padding(2, 6).Radius(4).MinWidth(56).AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer)
 			if d.Hovered() {
 				d.Background(t.SurfaceHover)

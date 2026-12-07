@@ -5,7 +5,9 @@
 package procicon
 
 import (
+	"image"
 	_ "image/png" // process icons are PNG
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 
@@ -29,17 +31,39 @@ const iconEdge = 3 * Size
 // long session with many short-lived processes does not grow it forever.
 const maxIcons = 256
 
+type decodedIcon struct {
+	img  image.Image
+	fail bool
+}
+
 // Cache keeps the decoded icons of a view, by process path.
 type Cache struct {
 	api   app.API
 	src   map[string]ui.ImageSource
 	order []string        // the paths of src, oldest first
 	fail  map[string]bool // bytes that did not decode: never asked again
+
+	// Optional async worker (wired by Shell in GUI mode) so RPC ProcessIcon
+	// reads and PNG decoding never block the 60 fps UI thread.
+	async  func(func())
+	redraw func()
+	mu     sync.Mutex
+	busy   map[string]bool
+	done   map[string]decodedIcon
 }
 
 // New returns an empty cache reading icons from api.
 func New(api app.API) *Cache {
 	return &Cache{api: api, src: map[string]ui.ImageSource{}, fail: map[string]bool{}}
+}
+
+// SetAsync enables off-UI-thread fetching and PNG decoding; redraw is called
+// whenever a newly decoded icon is ready. Pass nil to stay synchronous (tests).
+func (c *Cache) SetAsync(spawn func(func()), redraw func()) {
+	if c == nil {
+		return
+	}
+	c.async, c.redraw = spawn, redraw
 }
 
 // Clear drops all decoded bitmaps so hidden pages release texture/heap memory.
@@ -49,29 +73,12 @@ func (c *Cache) Clear() {
 	}
 	clear(c.src)
 	c.order = nil
+	c.mu.Lock()
+	clear(c.done)
+	c.mu.Unlock()
 }
 
-// Source returns the drawable icon of the process at path, nil while none
-// is known (TopicProcIcons redraws when one lands) or for good.
-func (c *Cache) Source(path string) ui.ImageSource {
-	if c == nil || path == "" || c.fail[path] {
-		return nil
-	}
-	if s, ok := c.src[path]; ok {
-		return s
-	}
-	data := c.api.ProcessIcon(path)
-	if data == nil {
-		return nil
-	}
-	img, err := DecodeImage(data, iconEdge)
-	if err != nil {
-		if len(c.fail) >= 4*maxIcons {
-			clear(c.fail)
-		}
-		c.fail[path] = true
-		return nil
-	}
+func (c *Cache) storeBitmap(path string, img image.Image) ui.ImageSource {
 	s := ui.NewBitmap(img)
 	if len(c.order) >= maxIcons {
 		// Drop the oldest quarter at once rather than one each time.
@@ -84,6 +91,97 @@ func (c *Cache) Source(path string) ui.ImageSource {
 	c.src[path] = s
 	c.order = append(c.order, path)
 	return s
+}
+
+func (c *Cache) markFail(path string) {
+	if len(c.fail) >= 4*maxIcons {
+		clear(c.fail)
+	}
+	c.fail[path] = true
+}
+
+func (c *Cache) drainDone() {
+	c.mu.Lock()
+	if len(c.done) == 0 {
+		c.mu.Unlock()
+		return
+	}
+	ready := c.done
+	c.done = nil
+	c.mu.Unlock()
+	for path, res := range ready {
+		if res.fail || res.img == nil {
+			c.markFail(path)
+		} else {
+			c.storeBitmap(path, res.img)
+		}
+	}
+}
+
+// Source returns the drawable icon of the process at path, nil while none
+// is known (TopicProcIcons redraws when one lands) or for good.
+func (c *Cache) Source(path string) ui.ImageSource {
+	if c == nil || path == "" {
+		return nil
+	}
+	if c.async != nil {
+		c.drainDone()
+	}
+	if c.fail[path] {
+		return nil
+	}
+	if s, ok := c.src[path]; ok {
+		return s
+	}
+	if c.async != nil {
+		c.mu.Lock()
+		if c.busy == nil {
+			c.busy = map[string]bool{}
+		}
+		if c.busy[path] {
+			c.mu.Unlock()
+			return nil
+		}
+		c.busy[path] = true
+		c.mu.Unlock()
+		c.async(func() {
+			data := c.api.ProcessIcon(path)
+			var res decodedIcon
+			notify := false
+			if data != nil {
+				img, err := DecodeImage(data, iconEdge)
+				if err != nil {
+					res.fail = true
+				} else {
+					res.img = img
+					notify = true
+				}
+			}
+			c.mu.Lock()
+			delete(c.busy, path)
+			if data != nil {
+				if c.done == nil {
+					c.done = map[string]decodedIcon{}
+				}
+				c.done[path] = res
+			}
+			c.mu.Unlock()
+			if notify && c.redraw != nil {
+				c.redraw()
+			}
+		})
+		return nil
+	}
+	data := c.api.ProcessIcon(path)
+	if data == nil {
+		return nil
+	}
+	img, err := DecodeImage(data, iconEdge)
+	if err != nil {
+		c.markFail(path)
+		return nil
+	}
+	return c.storeBitmap(path, img)
 }
 
 // Draw adds the icon of the process at path as an element of size DIPs:

@@ -41,6 +41,9 @@ func offered(m rpc.Method) bool {
 	default:
 		return false
 	}
+	if strings.HasSuffix(m.Name, "Since") {
+		return false // internal incremental mirror primitives for the split UI
+	}
 	switch m.Name {
 	case "OnChange", "SaveSettings", "UpdateSettings", "ApplyDNS", "ApplySniffer", "IconData", "ProcessIcon", "Methods",
 		"ConfigDir", "LogDir", "ExportATrustConfig", "ImportATrustConfig", "ExportDiagnostics", "SaveFeedback",

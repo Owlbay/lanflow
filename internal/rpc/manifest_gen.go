@@ -165,6 +165,7 @@ var apiMethods = []Method{
 	{Name: "SaveFeedback", Params: []Param{{Name: "id", Type: "string"}, {Name: "path", Type: "string"}}, Error: true, Level: LevelWrite, Doc: "SaveFeedback writes the report built as id to path as a zip, for sending by hand."},
 	{Name: "CaptureStatus", Results: []string{"model.CaptureStatus"}, Level: LevelRead, Doc: "CaptureStatus is a cheap read: switch, auto-off time, root certificate state, selection (TopicCapture)."},
 	{Name: "CaptureFlows", Results: []string{"[]model.CaptureFlow"}, Level: LevelSensitive, Doc: "CaptureFlows is a cheap read of the records (no headers or bodies), oldest first; at most 5000."},
+	{Name: "CaptureFlowsSince", Params: []Param{{Name: "seq", Type: "int64"}, {Name: "epoch", Type: "int64"}}, Results: []string{"model.CaptureFlowDelta"}, Level: LevelSensitive, Doc: "CaptureFlowsSince returns the flows changed after (seq, epoch), or a full snapshot when epoch changed or seq == 0."},
 	{Name: "CaptureFlow", Params: []Param{{Name: "id", Type: "int64"}}, Results: []string{"model.CaptureFlowDetail"}, Error: true, Level: LevelSensitive, Doc: "CaptureFlow fetches one record with headers and bodies from the capture agent."},
 	{Name: "SetCapture", Params: []Param{{Name: "on", Type: "bool"}}, Error: true, Level: LevelDanger, Doc: "SetCapture turns decryption on (needs a trusted root, a selection and the first-run acknowledgement) or off; off reloads the core and closes the decrypted connections."},
 	{Name: "ExtendCapture", Error: true, Level: LevelDanger, Doc: "ExtendCapture pushes the automatic turn-off 30 minutes further."},
@@ -612,6 +613,9 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{r0}, nil
 	case "CaptureFlows":
 		r0 := api.CaptureFlows()
+		return []any{r0}, nil
+	case "CaptureFlowsSince":
+		r0 := api.CaptureFlowsSince(args[0].Interface().(int64), args[1].Interface().(int64))
 		return []any{r0}, nil
 	case "CaptureFlow":
 		r0, err := api.CaptureFlow(args[0].Interface().(int64))

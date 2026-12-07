@@ -59,7 +59,7 @@ type Service struct {
 	// write (persistSettings); taken before mu, never while mu is held.
 	settingsMu sync.Mutex
 
-	mu    sync.Mutex
+	mu    sync.RWMutex
 	state state
 	em    *emitter
 
@@ -748,6 +748,19 @@ func visibleGroupCount(groups []model.ProxyGroup) int {
 }
 
 func (s *Service) Status() model.Status {
+	s.mu.RLock()
+	needHintSave := s.state.st.SystemProxy && !s.state.hintDone
+	if !needHintSave {
+		st := s.state.st
+		st.ShowProxyHint = st.Core == model.CoreRunning && !st.SystemProxy && !s.state.hintDone
+		st.GroupCount = visibleGroupCount(s.state.proxies.Groups)
+		st.RuleCount = len(s.state.rules)
+		st.OverrideCount = len(s.state.overrides.List)
+		s.mu.RUnlock()
+		return st
+	}
+	s.mu.RUnlock()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.state.st
@@ -794,14 +807,14 @@ func (s *Service) DismissProxyHint() error {
 }
 
 func (s *Service) TrafficHistory() (up, down []int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return append([]int64(nil), s.state.up...), append([]int64(nil), s.state.down...)
 }
 
 func (s *Service) Proxies() model.ProxySnapshot {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	out := copySnapshot(s.state.proxies)
 	for i := range out.Groups {
 		out.Groups[i].Icon = s.state.groupIcons[out.Groups[i].Name] // icons.go
@@ -818,14 +831,17 @@ func copySnapshot(p model.ProxySnapshot) model.ProxySnapshot {
 		out.Groups[i] = g
 	}
 	for k, v := range p.Proxies {
+		if len(v.DelayHistory) > 0 {
+			v.DelayHistory = append([]int(nil), v.DelayHistory...)
+		}
 		out.Proxies[k] = v
 	}
 	return out
 }
 
 func (s *Service) Subscriptions() []model.Subscription {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	out := append([]model.Subscription(nil), s.state.subs...)
 	for i := range out {
 		out[i].Updating = s.state.subsUpdating[out[i].ID]
@@ -834,14 +850,14 @@ func (s *Service) Subscriptions() []model.Subscription {
 }
 
 func (s *Service) Connections() []model.Connection {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return copyConns(s.state.conns)
 }
 
 func (s *Service) ClosedConnections() []model.Connection {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return copyConns(s.state.closed.NewestFirst())
 }
 
@@ -856,23 +872,23 @@ func copyConns(in []model.Connection) []model.Connection {
 
 // ConnectionsSince implements API.ConnectionsSince.
 func (s *Service) ConnectionsSince(since uint64) model.ConnDelta {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return connDelta(s.state.connVer, s.state.conns, since)
 }
 
 // ClosedConnectionsSince implements API.ClosedConnectionsSince.
 func (s *Service) ClosedConnectionsSince(since uint64, limit int) model.ConnPage {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	p := s.state.closed.Since(since, limit)
 	return model.ConnPage{Items: copyConns(p.Items), Cursor: p.Cursor, Reset: p.Reset, More: p.More}
 }
 
 // LogsSince implements API.LogsSince.
 func (s *Service) LogsSince(since uint64, limit int) model.LogPage {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	p := s.state.logs.Since(since, limit)
 	return model.LogPage{Entries: p.Items, Cursor: p.Cursor, Reset: p.Reset, More: p.More}
 }
@@ -891,8 +907,8 @@ func (s *Service) setConnsLocked(c []model.Connection) {
 }
 
 func (s *Service) Logs() []model.LogEntry {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.state.logs.OldestFirst()
 }
 
@@ -904,14 +920,14 @@ func (s *Service) Rules() []model.Rule {
 }
 
 func (s *Service) CustomRules() []model.CustomRule {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return append([]model.CustomRule(nil), s.state.custom...)
 }
 
 func (s *Service) RuleProviders() []model.RuleProvider {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	out := append([]model.RuleProvider(nil), s.state.provs...)
 	for i := range out {
 		out[i].Updating = s.state.provUpdating[out[i].Name]
@@ -920,14 +936,14 @@ func (s *Service) RuleProviders() []model.RuleProvider {
 }
 
 func (s *Service) ExitRoutes() []model.ExitRoute {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return append([]model.ExitRoute(nil), s.state.routes...)
 }
 
 func (s *Service) You() *model.EndpointInfo {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	if s.state.you == nil {
 		return nil
 	}
@@ -936,22 +952,22 @@ func (s *Service) You() *model.EndpointInfo {
 }
 
 func (s *Service) NetInfo() model.NetInfo {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	n := s.state.net
 	n.DNS = append([]string(nil), n.DNS...)
 	return n
 }
 
 func (s *Service) Sites() []model.SiteCheck {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return append([]model.SiteCheck(nil), s.state.sites...)
 }
 
 func (s *Service) Settings() model.Settings {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return copySettings(s.state.settings)
 }
 
@@ -980,8 +996,8 @@ func copySettings(in model.Settings) model.Settings {
 }
 
 func (s *Service) Overrides() model.Overrides {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	out := model.Overrides{Global: s.state.overrides.Global, PerSub: make(map[string]string, len(s.state.overrides.PerSub)),
 		List: append([]model.Override(nil), s.state.overrides.List...)}
 	for k, v := range s.state.overrides.PerSub {

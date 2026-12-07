@@ -80,6 +80,7 @@ func (s *Service) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 		return n, fmt.Errorf(i18n.T("保存手动节点失败：%v"), err)
 	}
 	s.refreshStore(TopicProxies, TopicStatus)
+	s.markSyncDirty()
 
 	var outNode model.ManualNode
 	for _, x := range saved {
@@ -137,6 +138,7 @@ func (s *Service) DeleteManualNode(id string) error {
 			return fmt.Errorf(i18n.T("保存手动节点失败：%v"), err)
 		}
 		s.refreshStore(TopicProxies, TopicStatus)
+		s.markSyncDirty()
 		s.onManualNodeDeleted(id)
 		if s.running() {
 			return s.stopLocked()
@@ -161,6 +163,7 @@ func (s *Service) DeleteManualNode(id string) error {
 		return fmt.Errorf(i18n.T("保存手动节点失败：%v"), err)
 	}
 	s.refreshStore(TopicProxies, TopicStatus)
+	s.markSyncDirty()
 	s.onManualNodeDeleted(id)
 
 	if s.running() {

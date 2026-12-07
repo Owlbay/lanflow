@@ -26,12 +26,22 @@ type syncUI struct {
 	busy   bool
 	choice *syncChoice // the 合并 dialog, nil when closed
 	pass   *passDialog // the 同步口令 dialog, nil when closed
+	diff   *syncDiff   // the 差异预览 dialog, nil when closed
 }
 
 // syncChoice is a pending SetConfigSync that needs the user's choice.
 type syncChoice struct {
 	mode, dir string
 	open      bool
+}
+
+// syncDiff holds the dry-run diff preview for a conflict copy or sync file.
+type syncDiff struct {
+	open    bool
+	title   string
+	loading bool
+	err     string
+	res     model.ConfigApplyResult
 }
 
 func (p *Page) configSyncSection(c *ui.Context, t *ui.Theme) {
@@ -96,8 +106,9 @@ func (p *Page) configSyncSection(c *ui.Context, t *ui.Theme) {
 		p.syncPassphraseRows(c, st, busy)
 		p.syncBanners(c, st, busy)
 	})
-	p.syncChoiceDialog(c, t)
+	p.syncChoiceDialog(c, t, st)
 	p.passphraseDialog(c, t)
+	p.syncDiffDialog(c, t)
 }
 
 // phoneConfigSync is 配置同步 on a phone: where the file lives as a
@@ -259,6 +270,8 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 			})
 		}
 		banner("conflict:"+name, "warn", i18n.Tf("发现冲突副本「%s」：两台设备同时修改了配置。请选择保留哪一个，另一个会移到备份文件夹。", name), func() {
+			conflictPath := filepath.Join(filepath.Dir(st.Path), name)
+			ui.Button(c, i18n.T("预览差异")).Disabled(busy).OnClick(func() { p.openSyncDiff(name, conflictPath) })
 			ui.Button(c, i18n.T("保留当前文件")).Disabled(busy).OnClick(keep)
 			ui.Button(c, i18n.T("保留此副本")).Disabled(busy).OnClick(use)
 		}, func() {
@@ -376,7 +389,7 @@ func (p *Page) pickSyncFolder() {
 
 // syncChoiceDialog asks which configuration wins when sync is turned on
 // beside a different lanflow.yaml.
-func (p *Page) syncChoiceDialog(c *ui.Context, t *ui.Theme) {
+func (p *Page) syncChoiceDialog(c *ui.Context, t *ui.Theme, st model.ConfigSyncStatus) {
 	p.mu.Lock()
 	ch := p.sync.choice
 	p.mu.Unlock()
@@ -389,6 +402,10 @@ func (p *Page) syncChoiceDialog(c *ui.Context, t *ui.Theme) {
 		p.mu.Unlock()
 		return
 	}
+	choiceDir := ch.dir
+	if ch.mode == model.SyncICloud {
+		choiceDir = st.ICloudDir
+	}
 	ui.Modal(c, &ch.open, func() {
 		ui.Column(c.Key("sync-choice")).Width(env.DialogWidth(c, 460)).Gap(12).Children(func() {
 			ui.Text(c, i18n.T("同步文件夹中已有配置")).FontSize(15).Bold()
@@ -396,6 +413,11 @@ func (p *Page) syncChoiceDialog(c *ui.Context, t *ui.Theme) {
 			ui.Text(c, i18n.T("· 使用文件中的配置：校验通过后加载到本机，替换本机的设置、覆写、自定义规则和订阅（TUN、内核路径等本机项不变）。")).FontSize(12)
 			ui.Text(c, i18n.T("· 用本机配置覆盖文件：原文件先备份到数据目录的 sync-backups 文件夹，再写入本机配置。")).FontSize(12)
 			ui.Row(c).Gap(8).Children(func() {
+				if choiceDir != "" {
+					if ui.Button(c, i18n.T("预览差异")).Clicked() {
+						p.openSyncDiff("lanflow.yaml", filepath.Join(choiceDir, "lanflow.yaml"))
+					}
+				}
 				ui.Spacer(c)
 				if ui.Button(c, i18n.T("取消")).Clicked() {
 					ch.open = false
@@ -407,6 +429,97 @@ func (p *Page) syncChoiceDialog(c *ui.Context, t *ui.Theme) {
 				if ui.PrimaryButton(c, i18n.T("使用文件中的配置")).Clicked() {
 					ch.open = false
 					p.setSync(ch.mode, ch.dir, model.SyncUseFile)
+				}
+			})
+		})
+	})
+}
+
+// openSyncDiff computes the dry-run diff between this machine's configuration
+// and path off the UI thread and displays it in syncDiffDialog.
+func (p *Page) openSyncDiff(title, path string) {
+	d := &syncDiff{open: true, title: title, loading: true}
+	p.mu.Lock()
+	p.sync.diff = d
+	p.mu.Unlock()
+	go func() {
+		res, err := p.e.API.ApplyConfigFile(path, true)
+		p.mu.Lock()
+		d.loading = false
+		if err != nil {
+			d.err = err.Error()
+		} else {
+			d.res = res
+		}
+		p.mu.Unlock()
+		p.e.Redraw()
+	}()
+}
+
+func (p *Page) syncDiffDialog(c *ui.Context, t *ui.Theme) {
+	p.mu.Lock()
+	d := p.sync.diff
+	if d != nil && !d.open {
+		p.sync.diff = nil
+		d = nil
+	}
+	var title, errText string
+	var loading bool
+	var res model.ConfigApplyResult
+	if d != nil {
+		title, loading, errText, res = d.title, d.loading, d.err, d.res
+	}
+	p.mu.Unlock()
+	if d == nil {
+		return
+	}
+	ui.Modal(c, &d.open, func() {
+		ui.Column(c.Key("sync-diff")).Width(env.DialogWidth(c, 640)).Gap(12).Children(func() {
+			ui.Text(c, i18n.Tf("配置差异 · %s", title)).FontSize(15).Bold()
+			switch {
+			case loading:
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(16, 0).Children(func() {
+					ui.Spinner(c).Size(14, 14)
+					ui.Text(c, i18n.T("生成差异…")).FontSize(12).TextColor(t.TextMuted)
+				})
+			case errText != "":
+				ui.Text(c, errText).FontSize(12).TextColor(t.Danger)
+			case len(res.Diff) == 0:
+				ui.Text(c, i18n.T("文件内容与本机配置一致，没有差异。")).FontSize(12).TextColor(t.TextMuted)
+			default:
+				if res.Summary != "" {
+					ui.Text(c, res.Summary).FontSize(12).TextColor(t.TextMuted)
+				}
+				ui.Scroll(c.Key("sync-diff-scroll")).MaxHeight(380).Radius(8).Border(1, t.Border).Background(t.Surface).Padding(8, 10).Children(func() {
+					ui.Column(c).Gap(1).Selectable().Children(func() {
+						const maxLines = 400
+						limit := len(res.Diff)
+						if limit > maxLines {
+							limit = maxLines
+						}
+						for _, ln := range res.Diff[:limit] {
+							prefix := "  "
+							col := t.TextMuted
+							switch ln.Op {
+							case '+':
+								prefix = "+ "
+								col = t.Success
+							case '-':
+								prefix = "- "
+								col = t.Danger
+							}
+							ui.Text(c, prefix+ln.Text).Font("monospace").FontSize(11).TextColor(col)
+						}
+						if len(res.Diff) > maxLines {
+							ui.Text(c, i18n.Tf("… 其余 %d 行已省略", len(res.Diff)-maxLines)).FontSize(11).TextColor(t.TextMuted).Padding(4, 0, 0, 0)
+						}
+					})
+				})
+			}
+			ui.Row(c).Children(func() {
+				ui.Spacer(c)
+				if ui.PrimaryButton(c, i18n.T("关闭")).Clicked() {
+					d.open = false
 				}
 			})
 		})

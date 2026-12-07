@@ -63,6 +63,10 @@ type Page struct {
 	caches    cacheState     // 缓存 row of 数据 (caches.go)
 	menuBar   menuBarPreview // 菜单栏 preview (menubar.go)
 
+	// formsStale gates loadForms so 1 Hz / 60 fps frames do not run form
+	// dirty/equality checks unless TopicSettings actually fired.
+	formsStale *env.Stale
+
 	// DNS (dns.go)
 	dns        dnsForm
 	dnsLoaded  model.DNSSettings
@@ -150,7 +154,8 @@ type dialogText struct {
 
 // New returns the page.
 func New(e *env.Env) *Page {
-	return &Page{e: e, upd: mygoUpdater{}, relaunch: func() { mygo.App.Relaunch() }}
+	return &Page{e: e, upd: mygoUpdater{}, relaunch: func() { mygo.App.Relaunch() },
+		formsStale: env.Watch(e.API, app.TopicSettings)}
 }
 
 // SetRelaunchElevated sets the callback that restarts Lanflow with
@@ -407,6 +412,9 @@ func (p *Page) pumpSaves() {
 // loadForms fills the DNS and sniffer forms from the saved settings when
 // they have no unapplied edits.
 func (p *Page) loadForms(s model.Settings) {
+	if p.dnsInit && p.snfInit && p.advInit && p.formsStale != nil && !p.formsStale.Take() {
+		return
+	}
 	if !p.dnsInit || (!p.dnsDirty() && !dnsEqual(s.DNS, p.dnsLoaded)) {
 		p.dns, p.dnsLoaded, p.dnsInit = dnsFormFrom(s.DNS), s.DNS, true
 		p.dnsSession++
