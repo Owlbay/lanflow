@@ -496,6 +496,8 @@ func (s *Shell) onChange(t app.Topic) {
 				s.systemNotice(n)
 			}
 		}
+	case app.TopicProcIcons:
+		s.env.ProcIcons.Changed()
 	case app.TopicCapture:
 		s.sbCapDirty.Store(true)
 		if s.win != nil { // docs/capture.md §7.2: 窗口标题加「· 解密中」

@@ -50,6 +50,24 @@ type Cache struct {
 	mu     sync.Mutex
 	busy   map[string]bool
 	done   map[string]decodedIcon
+	// miss holds the paths the service had no icon for yet: they are not
+	// asked again every frame, only after Changed (TopicProcIcons). gen
+	// counts the Changed calls, so an answer that raced one is not kept.
+	miss map[string]bool
+	gen  uint64
+}
+
+// Changed tells the cache that the service has icons it did not have
+// (TopicProcIcons): the paths it had none for are asked again. Safe from
+// any goroutine.
+func (c *Cache) Changed() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.gen++
+	clear(c.miss)
+	c.mu.Unlock()
 }
 
 // New returns an empty cache reading icons from api.
@@ -75,6 +93,7 @@ func (c *Cache) Clear() {
 	c.order = nil
 	c.mu.Lock()
 	clear(c.done)
+	clear(c.miss)
 	c.mu.Unlock()
 }
 
@@ -138,11 +157,12 @@ func (c *Cache) Source(path string) ui.ImageSource {
 		if c.busy == nil {
 			c.busy = map[string]bool{}
 		}
-		if c.busy[path] {
+		if c.busy[path] || c.miss[path] {
 			c.mu.Unlock()
 			return nil
 		}
 		c.busy[path] = true
+		gen := c.gen
 		c.mu.Unlock()
 		c.async(func() {
 			data := c.api.ProcessIcon(path)
@@ -159,6 +179,12 @@ func (c *Cache) Source(path string) ui.ImageSource {
 			}
 			c.mu.Lock()
 			delete(c.busy, path)
+			if data == nil && gen == c.gen {
+				if c.miss == nil || len(c.miss) >= 4*maxIcons {
+					c.miss = map[string]bool{}
+				}
+				c.miss[path] = true
+			}
 			if data != nil {
 				if c.done == nil {
 					c.done = map[string]decodedIcon{}
