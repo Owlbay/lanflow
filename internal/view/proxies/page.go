@@ -793,10 +793,10 @@ func (p *Page) cell(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 				ui.Text(c, "—").FontSize(12).TextColor(t.TextMuted).Margin(0, 4, 2, 0)
 				return
 			}
-			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).Tooltip(delayTooltip(pr)).
+			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).
 				Padding(1, 4).Radius(4).Cursor(ui.CursorPointer)
 			if d.Hovered() {
-				d.Background(t.SurfaceHover)
+				d.Background(t.SurfaceHover).Tooltip(delayTooltip(pr))
 			}
 			d.Children(func() { k.Delay(c, pr.Delay, pr.Testing) })
 			if d.Clicked() {
@@ -993,10 +993,10 @@ func (p *Page) node(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 			return
 		}
 		ui.Box(c).Padding(0, 8, 0, 2).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).Tooltip(delayTooltip(pr)).
+			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).
 				Padding(2, 6).Radius(4).MinWidth(56).AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer)
 			if d.Hovered() {
-				d.Background(t.SurfaceHover)
+				d.Background(t.SurfaceHover).Tooltip(delayTooltip(pr))
 			}
 			d.Children(func() { k.Delay(c, pr.Delay, pr.Testing) })
 			if d.Clicked() {
