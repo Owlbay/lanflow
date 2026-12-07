@@ -609,9 +609,17 @@ func TestPACServerStopsWithItsUsers(t *testing.T) {
 				t.Fatalf("the PAC server still listens at %s", got)
 			}
 			addr := strings.TrimSuffix(strings.TrimPrefix(url, "http://"), pacPath)
-			if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+			// Windows may take a moment to release the listening socket.
+			for deadline := time.Now().Add(3 * time.Second); ; {
+				c, err := net.DialTimeout("tcp", addr, time.Second)
+				if err != nil {
+					break
+				}
 				c.Close()
-				t.Fatalf("%s still accepts connections", addr)
+				if time.Now().After(deadline) {
+					t.Fatalf("%s still accepts connections", addr)
+				}
+				time.Sleep(50 * time.Millisecond)
 			}
 		})
 	}

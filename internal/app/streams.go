@@ -116,10 +116,17 @@ func (s *Service) SetBackground(background bool) {
 		return
 	}
 	s.startConnStream()
-	if background {
+	// At most one trim runs at a time: FreeOSMemory is a full GC, and a
+	// window shown and hidden quickly must not pile them up (each holds an
+	// OS thread on Windows).
+	if background && s.trimming.CompareAndSwap(false, true) {
 		// Release rebuildable caches, idle off-heap MMDBs, and unused OS pages
 		// when no window is visible so the 24/7 tray service stays tiny.
 		s.goBackground(func() {
+			defer s.trimming.Store(false)
+			if !s.background.Load() {
+				return // shown again before the trim started
+			}
 			s.mu.Lock()
 			s.state.runtimeLines = nil
 			icons := s.state.icons
@@ -139,7 +146,7 @@ func (s *Service) SetBackground(background bool) {
 			}
 			trimProcessMemory()
 		})
-	} else {
+	} else if !background {
 		// The routes were not rebuilt per frame while out of sight
 		// (onConnections): bring them up to date for the window.
 		s.goBackground(s.rebuildRoutes)
