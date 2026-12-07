@@ -100,7 +100,16 @@ func applyAdvanced(c *composer, a model.AdvancedSettings) {
 			mapSet(tun, "exclude-interface", strSeq(a.TUNExcludeInterface))
 		}
 	}
-	if len(a.TUNExcludeProcess) > 0 {
+	// The processes TUN does not take over: only while TUN is on (the
+	// option sits under 高级 › TUN); with the system proxy alone an app
+	// that uses the proxy keeps going through the rules as before.
+	tunOn := false
+	if tun := deref(mapGet(c.root, "tun")); tun != nil && tun.Kind == yaml.MappingNode {
+		if en := deref(mapGet(tun, "enable")); en != nil && en.Value == "true" {
+			tunOn = true
+		}
+	}
+	if tunOn && len(a.TUNExcludeProcess) > 0 {
 		var items []*yaml.Node
 		seen := make(map[string]bool, len(a.TUNExcludeProcess))
 		for _, proc := range a.TUNExcludeProcess {

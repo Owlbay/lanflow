@@ -41,8 +41,8 @@ func offered(m rpc.Method) bool {
 	default:
 		return false
 	}
-	if strings.HasSuffix(m.Name, "Since") {
-		return false // internal incremental mirror primitives for the split UI
+	if m.Name == "CaptureFlowsSince" {
+		return false // the split window's incremental mirror, not a tool
 	}
 	switch m.Name {
 	case "OnChange", "SaveSettings", "UpdateSettings", "ApplyDNS", "ApplySniffer", "IconData", "ProcessIcon", "Methods",
