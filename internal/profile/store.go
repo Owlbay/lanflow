@@ -87,6 +87,7 @@ func (e indexEntry) toModel(current string) model.Subscription {
 type store struct {
 	dir         string
 	mu          sync.RWMutex
+	vault       *Vault
 	index       fileIndex
 	rules       []model.CustomRule
 	manualNodes []model.ManualNode
@@ -95,6 +96,10 @@ type store struct {
 }
 
 func openStore(dir string) (*store, error) {
+	return openStoreWithVault(dir, nil)
+}
+
+func openStoreWithVault(dir string, v *Vault) (*store, error) {
 	if dir == "" {
 		return nil, errors.New("配置目录为空")
 	}
@@ -103,11 +108,139 @@ func openStore(dir string) (*store, error) {
 			return nil, fmt.Errorf("无法创建配置目录 %s：%w", d, err)
 		}
 	}
-	s := &store{dir: dir}
+	s := &store{dir: dir, vault: v}
 	if err := s.load(); err != nil {
 		return nil, err
 	}
 	return s, nil
+}
+
+func (s *store) setVault(v *Vault) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v == nil {
+		s.vault = nil
+		return nil
+	}
+	if s.vault == v {
+		return nil
+	}
+	subs := append([]indexEntry(nil), s.index.Subscriptions...)
+	if err := openIndexEntries(v, subs); err != nil {
+		return fmt.Errorf("订阅索引 %s 解密失败：%w", indexFile, err)
+	}
+	nodes := model.CloneManualNodes(s.manualNodes)
+	if err := openManualNodes(v, nodes); err != nil {
+		return fmt.Errorf("手动节点 %s 解密失败：%w", manualNodesFile, err)
+	}
+	s.vault = v
+	s.index.Subscriptions = subs
+	s.manualNodes = nodes
+	return nil
+}
+
+func openIndexEntries(v *Vault, entries []indexEntry) error {
+	if v == nil {
+		return nil
+	}
+	for i := range entries {
+		plain, err := v.OpenString(profileURLAAD(entries[i].ID), entries[i].URL)
+		if err != nil {
+			return err
+		}
+		entries[i].URL = plain
+	}
+	return nil
+}
+
+func sealIndexEntries(v *Vault, entries []indexEntry) error {
+	if v == nil {
+		return nil
+	}
+	for i := range entries {
+		sealed, err := v.SealString(profileURLAAD(entries[i].ID), entries[i].URL)
+		if err != nil {
+			return err
+		}
+		entries[i].URL = sealed
+	}
+	return nil
+}
+
+func openManualNodes(v *Vault, nodes []model.ManualNode) error {
+	if v == nil {
+		return nil
+	}
+	for i := range nodes {
+		n := &nodes[i]
+		for _, f := range manualNodeSecretFields(n) {
+			plain, err := v.OpenString(manualNodeFieldAAD(n.ID, f.name), *f.ptr)
+			if err != nil {
+				return err
+			}
+			*f.ptr = plain
+		}
+	}
+	return nil
+}
+
+func sealManualNodes(v *Vault, nodes []model.ManualNode) error {
+	if v == nil {
+		return nil
+	}
+	for i := range nodes {
+		n := &nodes[i]
+		for _, f := range manualNodeSecretFields(n) {
+			sealed, err := v.SealString(manualNodeFieldAAD(n.ID, f.name), *f.ptr)
+			if err != nil {
+				return err
+			}
+			*f.ptr = sealed
+		}
+	}
+	return nil
+}
+
+func openAggregateSpec(v *Vault, id string, spec *model.AggregateSpec) error {
+	if v == nil {
+		return nil
+	}
+	aad := aggregateSourceAAD(id)
+	for i := range spec.Sources {
+		src := &spec.Sources[i]
+		var err error
+		if src.URL, err = v.OpenString(aad, src.URL); err != nil {
+			return err
+		}
+		if src.Links, err = v.OpenString(aad, src.Links); err != nil {
+			return err
+		}
+		if src.YAML, err = v.OpenString(aad, src.YAML); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func sealAggregateSpec(v *Vault, id string, spec *model.AggregateSpec) error {
+	if v == nil {
+		return nil
+	}
+	aad := aggregateSourceAAD(id)
+	for i := range spec.Sources {
+		src := &spec.Sources[i]
+		var err error
+		if src.URL, err = v.SealString(aad, src.URL); err != nil {
+			return err
+		}
+		if src.Links, err = v.SealString(aad, src.Links); err != nil {
+			return err
+		}
+		if src.YAML, err = v.SealString(aad, src.YAML); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *store) load() error {
@@ -125,6 +258,9 @@ func (s *store) load() error {
 	}
 	if s.index.Subscriptions == nil {
 		s.index.Subscriptions = []indexEntry{}
+	}
+	if err := openIndexEntries(s.vault, s.index.Subscriptions); err != nil {
+		return fmt.Errorf("订阅索引 %s 解密失败：%w", indexFile, err)
 	}
 	// A dangling current pointer is cleared rather than reported.
 	if s.index.Current != "" && s.find(s.index.Current) < 0 {
@@ -147,20 +283,8 @@ func (s *store) load() error {
 		s.rules = []model.CustomRule{}
 	}
 
-	data, err = os.ReadFile(filepath.Join(s.dir, manualNodesFile))
-	switch {
-	case err == nil:
-		if len(strings.TrimSpace(string(data))) > 0 {
-			if err := json.Unmarshal(data, &s.manualNodes); err != nil {
-				return fmt.Errorf("手动节点 %s 已损坏：%w", manualNodesFile, err)
-			}
-		}
-	case errors.Is(err, os.ErrNotExist):
-	default:
-		return fmt.Errorf("无法读取手动节点：%w", err)
-	}
-	if s.manualNodes == nil {
-		s.manualNodes = []model.ManualNode{}
+	if err := s.loadManualNodes(); err != nil {
+		return err
 	}
 
 	data, err = os.ReadFile(filepath.Join(s.dir, proxyChainsFile))
@@ -179,6 +303,28 @@ func (s *store) load() error {
 		s.chains = []model.ProxyChain{}
 	}
 	return s.loadOverrides()
+}
+
+func (s *store) loadManualNodes() error {
+	data, err := os.ReadFile(filepath.Join(s.dir, manualNodesFile))
+	switch {
+	case err == nil:
+		if len(strings.TrimSpace(string(data))) > 0 {
+			if err := json.Unmarshal(data, &s.manualNodes); err != nil {
+				return fmt.Errorf("手动节点 %s 已损坏：%w", manualNodesFile, err)
+			}
+		}
+	case errors.Is(err, os.ErrNotExist):
+	default:
+		return fmt.Errorf("无法读取手动节点：%w", err)
+	}
+	if s.manualNodes == nil {
+		s.manualNodes = []model.ManualNode{}
+	}
+	if err := openManualNodes(s.vault, s.manualNodes); err != nil {
+		return fmt.Errorf("手动节点 %s 解密失败：%w", manualNodesFile, err)
+	}
+	return nil
 }
 
 // find returns the index position of id, -1 if absent. Caller holds mu.
@@ -229,7 +375,14 @@ func atomicWrite(path string, data []byte) error {
 }
 
 func (s *store) saveIndex() error {
-	data, err := json.MarshalIndent(s.index, "", "  ")
+	disk := fileIndex{
+		Current:       s.index.Current,
+		Subscriptions: append([]indexEntry(nil), s.index.Subscriptions...),
+	}
+	if err := sealIndexEntries(s.vault, disk.Subscriptions); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(disk, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -245,7 +398,14 @@ func (s *store) saveRules() error {
 }
 
 func (s *store) saveManualNodes() error {
-	data, err := json.MarshalIndent(s.manualNodes, "", "  ")
+	disk := model.CloneManualNodes(s.manualNodes)
+	if disk == nil {
+		disk = []model.ManualNode{}
+	}
+	if err := sealManualNodes(s.vault, disk); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(disk, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -274,6 +434,9 @@ func (s *store) aggregateSpec(id string) (model.AggregateSpec, bool) {
 	}
 	var spec model.AggregateSpec
 	if json.Unmarshal(data, &spec) != nil {
+		return model.AggregateSpec{}, false
+	}
+	if err := openAggregateSpec(s.vault, id, &spec); err != nil {
 		return model.AggregateSpec{}, false
 	}
 	return UpgradeAggregateSpec(spec), true
@@ -317,14 +480,18 @@ func (s *store) setAggregateSpec(id string, spec model.AggregateSpec) error {
 	if !validID(id) {
 		return fmt.Errorf("订阅 ID 无效：%q", id)
 	}
-	data, err := json.MarshalIndent(spec, "", "  ")
-	if err != nil {
-		return err
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.find(id) < 0 {
 		return fmt.Errorf("订阅不存在（%s），可能已被删除", id)
+	}
+	disk := spec.Clone()
+	if err := sealAggregateSpec(s.vault, id, &disk); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(disk, "", "  ")
+	if err != nil {
+		return err
 	}
 	return atomicWrite(s.aggregatePath(id), append(data, '\n'))
 }

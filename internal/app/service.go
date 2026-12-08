@@ -89,8 +89,9 @@ type Service struct {
 
 	probeExitMu probeGate // one 检测 probe uses the probe group at a time (probe.go)
 
-	f2 feat2State      // Wi-Fi rules and WebDAV backup (feat2state.go); its own lock
-	cs configSyncState // configuration sync (configsync.go); its own locks
+	f2    feat2State                    // Wi-Fi rules and WebDAV backup (feat2state.go); its own lock
+	cs    configSyncState               // configuration sync (configsync.go); its own locks
+	vault atomic.Pointer[profile.Vault] // optional local at-rest field cipher backed by OS keychain (configsecrets.go)
 
 	// bgMu guards closing against wg.Add: once Shutdown sets closing, no
 	// new background goroutine or timer callback joins wg (Add racing Wait).
@@ -293,8 +294,15 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	if err := os.MkdirAll(o.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf(i18n.T("无法创建数据目录：%v"), err)
 	}
+	vault, vaultErr := loadOrCreateLocalVault(Secrets)
+	var storeVaultErr error
+	if vault != nil {
+		if vs, ok := d.store.(interface{ SetVault(*profile.Vault) error }); ok {
+			storeVaultErr = vs.SetVault(vault)
+		}
+	}
 	_, statErr := os.Stat(filepath.Join(o.DataDir, settingsFile))
-	set, loadErr := loadSettings(o.DataDir)
+	set, loadErr := loadSettingsWithVault(o.DataDir, vault)
 	if os.IsNotExist(statErr) && o.Language != "" {
 		set.Language = i18n.Normalize(o.Language)
 	}
@@ -305,7 +313,7 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 		for p := set.MixedPort + 1; p < set.MixedPort+100; p++ {
 			if !d.portInUse(p, set.AllowLAN) {
 				set.MixedPort = p
-				_ = saveSettings(o.DataDir, set)
+				_ = saveSettingsWithVault(o.DataDir, set, vault)
 				break
 			}
 		}
@@ -326,10 +334,17 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 		em:          newEmitter(),
 		geoUpd:      geoUpdateState{checkCh: make(chan struct{}, 1)},
 	}
+	s.vault.Store(vault)
 	nw.clock = func() time.Time { return s.d.now() }
 	s.alog, _ = applog.Open(o.LogDir) // a failure keeps the log in memory only
 	s.alog.OnWrite(func() { s.em.emit(TopicLogs) })
 	s.alog.Infof("Lanflow starting (%s/%s), data %s", runtime.GOOS, runtime.GOARCH, o.DataDir)
+	if vaultErr != nil {
+		s.alog.Warnf("local vault: unavailable (%v); continuing without local encryption", vaultErr)
+	}
+	if storeVaultErr != nil {
+		s.alog.Errorf("local vault: unlock profile store: %v", storeVaultErr)
+	}
 	s.state = state{
 		settings:     set,
 		testing:      map[string]bool{},

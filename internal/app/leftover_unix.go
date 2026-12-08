@@ -75,12 +75,19 @@ func parseEtime(s string) (time.Duration, bool) {
 }
 
 // portOwner names the program listening on TCP port ("" = unknown).
+// Uses lsof first (macOS and Linux systems with lsof), falling back to
+// `ss -tlpn` when lsof is unavailable or produces no owner (common on
+// minimal Linux distributions).
 func portOwner(port int) string {
-	out, err := exec.Command("lsof", "-nP", fmt.Sprintf("-iTCP:%d", port), "-sTCP:LISTEN", "-Fpc").Output()
-	if err != nil && len(out) == 0 {
-		return ""
+	if out, err := exec.Command("lsof", "-nP", fmt.Sprintf("-iTCP:%d", port), "-sTCP:LISTEN", "-Fpc").Output(); err == nil || len(out) > 0 {
+		if owner := parseLsof(out); owner != "" {
+			return owner
+		}
 	}
-	return parseLsof(out)
+	if out, err := exec.Command("ss", "-tlpn", fmt.Sprintf("sport = :%d", port)).Output(); err == nil || len(out) > 0 {
+		return parseSS(out, port)
+	}
+	return ""
 }
 
 // parseLsof reads the first process of `lsof -Fpc`.
@@ -103,6 +110,59 @@ func parseLsof(out []byte) string {
 		return "PID " + pid
 	}
 	return name + " (PID " + pid + ")"
+}
+
+// parseSS reads the first listening process for port from `ss -tlpn` output
+// (entries like `users:(("mihomo",pid=1234,fd=5))`). When port > 0 only
+// lines whose local address listens on port match.
+func parseSS(out []byte, port int) string {
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	for sc.Scan() {
+		line := sc.Text()
+		fields := strings.Fields(line)
+		if len(fields) < 5 || fields[0] != "LISTEN" {
+			continue
+		}
+		if port > 0 {
+			local := fields[3]
+			idx := strings.LastIndexByte(local, ':')
+			if idx < 0 {
+				continue
+			}
+			p, err := strconv.Atoi(local[idx+1:])
+			if err != nil || p != port {
+				continue
+			}
+		}
+		_, rest, ok := strings.Cut(line, "users:((")
+		if !ok {
+			continue
+		}
+		var name string
+		if strings.HasPrefix(rest, `"`) {
+			if end := strings.IndexByte(rest[1:], '"'); end >= 0 {
+				name = rest[1 : 1+end]
+				rest = rest[2+end:]
+			}
+		}
+		_, afterPID, ok := strings.Cut(rest, "pid=")
+		if !ok {
+			continue
+		}
+		end := 0
+		for end < len(afterPID) && afterPID[end] >= '0' && afterPID[end] <= '9' {
+			end++
+		}
+		if end == 0 {
+			continue
+		}
+		pid := afterPID[:end]
+		if name == "" {
+			return "PID " + pid
+		}
+		return name + " (PID " + pid + ")"
+	}
+	return ""
 }
 
 func hideWindow(*exec.Cmd) {}

@@ -3,17 +3,23 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -181,22 +187,158 @@ func (s *Service) SetWebDAVPassword(pw string) (err error) {
 	return nil
 }
 
-// obfuscate hides pw from a casual look at the file: a random nonce and
-// a SHA-256 keystream over it. It is not encryption (the key is in the
-// file), which the settings UI says.
+const (
+	fallbackSecretV2Prefix = "lfsec:v2:"
+	fallbackSecretV2Info   = "lanflow-fallback-secret/v2"
+	fallbackSecretV2Salt   = 16
+	fallbackSecretV2Nonce  = 12
+)
+
+// obfuscate encrypts pw for the file fallback using AES-256-GCM keyed via
+// HKDF-SHA256 over machine/user-scoped entropy and a per-file random salt.
 func obfuscate(pw string) string {
-	nonce := make([]byte, 16)
-	_, _ = rand.Read(nonce)
-	return base64.StdEncoding.EncodeToString(append(nonce, xorStream(nonce, []byte(pw))...))
+	return obfuscateWithDir("", pw)
 }
 
-// deobfuscate reverses obfuscate; "" for anything unreadable.
+// deobfuscate reverses obfuscate (v2 AES-256-GCM or legacy v1 XOR); "" for
+// anything unreadable or failing authentication.
 func deobfuscate(s string) string {
+	return deobfuscateWithDir("", s)
+}
+
+// obfuscateWithDir encrypts pw with AES-256-GCM under a 32-byte key derived
+// via HKDF-SHA256 over machine/user/dataDir-scoped entropy and a random 16B salt.
+func obfuscateWithDir(dataDir, pw string) string {
+	salt := make([]byte, fallbackSecretV2Salt)
+	if _, err := rand.Read(salt); err != nil {
+		return ""
+	}
+	nonce := make([]byte, fallbackSecretV2Nonce)
+	if _, err := rand.Read(nonce); err != nil {
+		return ""
+	}
+	key, err := deriveFallbackSecretKey(dataDir, salt)
+	if err != nil {
+		return ""
+	}
+	defer clear(key)
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return ""
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return ""
+	}
+	ct := aead.Seal(nil, nonce, []byte(pw), fallbackSecretAAD(dataDir))
+	raw := make([]byte, 0, len(salt)+len(nonce)+len(ct))
+	raw = append(raw, salt...)
+	raw = append(raw, nonce...)
+	raw = append(raw, ct...)
+	return fallbackSecretV2Prefix + base64.StdEncoding.EncodeToString(raw)
+}
+
+// deobfuscateWithDir decrypts a v2 fallback secret file bound to dataDir,
+// transparently falling back to legacy v1 XOR files. Returns "" if unreadable
+// or if GCM authentication fails.
+func deobfuscateWithDir(dataDir, s string) string {
+	if b64, ok := strings.CutPrefix(s, fallbackSecretV2Prefix); ok {
+		raw, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil || len(raw) < fallbackSecretV2Salt+fallbackSecretV2Nonce+16 {
+			return ""
+		}
+		salt := raw[:fallbackSecretV2Salt]
+		nonce := raw[fallbackSecretV2Salt : fallbackSecretV2Salt+fallbackSecretV2Nonce]
+		ct := raw[fallbackSecretV2Salt+fallbackSecretV2Nonce:]
+		key, err := deriveFallbackSecretKey(dataDir, salt)
+		if err != nil {
+			return ""
+		}
+		defer clear(key)
+		block, err := aes.NewCipher(key)
+		if err != nil {
+			return ""
+		}
+		aead, err := cipher.NewGCM(block)
+		if err != nil {
+			return ""
+		}
+		plain, err := aead.Open(nil, nonce, ct, fallbackSecretAAD(dataDir))
+		if err != nil {
+			return ""
+		}
+		return string(plain)
+	}
+	// Legacy v1 format: base64(nonce[16] || xorStream(nonce, pw)).
 	raw, err := base64.StdEncoding.DecodeString(s)
 	if err != nil || len(raw) < 16 {
 		return ""
 	}
 	return string(xorStream(raw[:16], raw[16:]))
+}
+
+// obfuscateV1 produces the legacy v1 XOR format (retained for backward-compat tests).
+func obfuscateV1(pw string) string {
+	nonce := make([]byte, 16)
+	_, _ = rand.Read(nonce)
+	return base64.StdEncoding.EncodeToString(append(nonce, xorStream(nonce, []byte(pw))...))
+}
+
+func fallbackSecretAAD(dataDir string) []byte {
+	if dataDir == "" {
+		return []byte(fallbackSecretV2Info)
+	}
+	return []byte(fallbackSecretV2Info + ":" + filepath.Clean(dataDir))
+}
+
+func deriveFallbackSecretKey(dataDir string, salt []byte) ([]byte, error) {
+	ikm := fallbackMachineEntropy(dataDir)
+	defer clear(ikm)
+	return hkdf.Key(sha256.New, ikm, salt, fallbackSecretV2Info, 32)
+}
+
+func fallbackMachineEntropy(dataDir string) []byte {
+	var buf bytes.Buffer
+	appendPart := func(k, v string) {
+		var lenBuf [4]byte
+		binary.BigEndian.PutUint32(lenBuf[:], uint32(len(k)))
+		buf.Write(lenBuf[:])
+		buf.WriteString(k)
+		binary.BigEndian.PutUint32(lenBuf[:], uint32(len(v)))
+		buf.Write(lenBuf[:])
+		buf.WriteString(v)
+	}
+	if dataDir != "" {
+		appendPart("dataDir", filepath.Clean(dataDir))
+	}
+	if host, err := os.Hostname(); err == nil {
+		appendPart("host", host)
+	}
+	if u, err := user.Current(); err == nil {
+		appendPart("uid", u.Uid)
+		appendPart("user", u.Username)
+		appendPart("home", u.HomeDir)
+	} else {
+		appendPart("uid", strconv.Itoa(os.Getuid()))
+		appendPart("user", os.Getenv("USER"))
+	}
+	appendPart("os", runtime.GOOS)
+	appendPart("arch", runtime.GOARCH)
+	if mid := readMachineID(); mid != "" {
+		appendPart("machineId", mid)
+	}
+	return buf.Bytes()
+}
+
+func readMachineID() string {
+	for _, p := range []string{"/etc/machine-id", "/var/lib/dbus/machine-id"} {
+		if data, err := os.ReadFile(p); err == nil {
+			if s := strings.TrimSpace(string(data)); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
 }
 
 func xorStream(nonce, data []byte) []byte {

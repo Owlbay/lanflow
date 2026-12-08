@@ -1,6 +1,8 @@
 package app
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +13,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/profile"
 	"lanflow/internal/syncfile"
 )
 
@@ -91,7 +94,7 @@ func (s *Service) fetchSecret(sl *secretSlot) (value, kind string, err error) {
 		}
 		return "", "", fmt.Errorf(i18n.T("读取密码文件失败：%v"), err)
 	}
-	return deobfuscate(strings.TrimSpace(string(data))), model.PasswordStoreFile, nil
+	return deobfuscateWithDir(s.opt.DataDir, strings.TrimSpace(string(data))), model.PasswordStoreFile, nil
 }
 
 // readSecret returns the slot's secret, reading it when this run has not
@@ -195,7 +198,7 @@ func (s *Service) writeSecret(sl *secretSlot, value string) error {
 			return fmt.Errorf(i18n.T("删除密码文件失败：%v"), err)
 		}
 	default:
-		if err := writeFileAtomic(path, []byte(obfuscate(value)+"\n"), 0o600); err != nil {
+		if err := writeFileAtomic(path, []byte(obfuscateWithDir(s.opt.DataDir, value)+"\n"), 0o600); err != nil {
 			return fmt.Errorf(i18n.T("保存密码文件失败：%v"), err)
 		}
 	}
@@ -448,4 +451,91 @@ func (s *Service) resolveManualSecret(ref, local string) (val string, missing bo
 		return local, false
 	}
 	return "", true
+}
+
+// ---- local vault master key ----
+
+// localVaultKey is the single OS keychain entry holding the 32-byte AES-256-GCM
+// master key used to encrypt sensitive local config fields (profiles.json,
+// manual-nodes.json, profiles/<id>.aggregate.json, settings.json authentication).
+const localVaultKey = "local-vault-key"
+
+// loadOrCreateLocalVault obtains the 32-byte local vault key from st (an OS
+// keychain), generating and storing a fresh key on first use. When st is nil
+// (no keychain configured, e.g. unit tests or builds without one) it returns
+// (nil, nil) so callers stay in graceful plaintext fallback. Any keychain
+// failure (such as errors.ErrUnsupported on headless Linux or user refusal)
+// returns (nil, err) so startup can log and continue gracefully.
+func loadOrCreateLocalVault(st SecretStore) (*profile.Vault, error) {
+	if st == nil {
+		return nil, nil
+	}
+	raw, err := st.Get(localVaultKey)
+	switch {
+	case err == nil:
+		key, decErr := decodeLocalVaultKey(raw)
+		if decErr != nil {
+			return nil, decErr
+		}
+		defer clear(key)
+		return profile.NewVault(key)
+	case errors.Is(err, ErrSecretNotFound):
+		key := make([]byte, 32)
+		if _, rerr := rand.Read(key); rerr != nil {
+			return nil, rerr
+		}
+		defer clear(key)
+		encoded := base64.StdEncoding.EncodeToString(key)
+		if serr := st.Set(localVaultKey, []byte(encoded)); serr != nil {
+			return nil, serr
+		}
+		return profile.NewVault(key)
+	default:
+		return nil, err
+	}
+}
+
+func decodeLocalVaultKey(raw []byte) ([]byte, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if decoded, err := base64.StdEncoding.DecodeString(trimmed); err == nil && len(decoded) == 32 {
+		return decoded, nil
+	}
+	if len(raw) == 32 {
+		cp := make([]byte, 32)
+		copy(cp, raw)
+		return cp, nil
+	}
+	return nil, errors.New("local vault key has invalid length")
+}
+
+// localVault returns the active local config vault, or nil when running
+// without an OS keychain.
+func (s *Service) localVault() *profile.Vault {
+	return s.vault.Load()
+}
+
+// initLocalVault initializes (or refreshes) the service's local vault from
+// s.secretStore() and wires it into the underlying profile store when
+// supported.
+func (s *Service) initLocalVault() error {
+	v, err := loadOrCreateLocalVault(s.secretStore())
+	if err != nil {
+		if s.alog != nil {
+			s.alog.Warnf("local vault: unavailable (%v); continuing without local encryption", err)
+		}
+		return err
+	}
+	s.vault.Store(v)
+	if v == nil {
+		return nil
+	}
+	if vs, ok := s.d.store.(interface{ SetVault(*profile.Vault) error }); ok {
+		if serr := vs.SetVault(v); serr != nil {
+			if s.alog != nil {
+				s.alog.Errorf("local vault: unlock profile store: %v", serr)
+			}
+			return serr
+		}
+	}
+	return nil
 }
