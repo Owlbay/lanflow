@@ -68,10 +68,37 @@ func (s *Service) startStreams() {
 
 // connInterval is how often the core reports the connections now.
 func (s *Service) connInterval() time.Duration {
-	if s.background.Load() {
+	bg := s.background.Load()
+	if onAndroid() {
+		switch s.androidBatteryMode() {
+		case model.AndroidBatteryPerformance:
+			if bg {
+				return 2 * time.Second
+			}
+			return connInterval
+		case model.AndroidBatteryPowerSaver:
+			if bg {
+				return 8 * time.Second
+			}
+			return 2 * time.Second
+		}
+	}
+	if bg {
 		return connIntervalHidden
 	}
 	return connInterval
+}
+
+func (s *Service) refreshTicksHidden() int {
+	if onAndroid() {
+		switch s.androidBatteryMode() {
+		case model.AndroidBatteryPerformance:
+			return 3
+		case model.AndroidBatteryPowerSaver:
+			return 12
+		}
+	}
+	return refreshTicksHidden
 }
 
 // startConnStream opens the connections stream at the current interval,
@@ -226,7 +253,7 @@ func (s *Service) refreshLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			ticks++
-			if s.background.Load() && ticks%refreshTicksHidden != 0 {
+			if s.background.Load() && ticks%s.refreshTicksHidden() != 0 {
 				continue
 			}
 			s.refreshProxiesCtx(ctx)
@@ -304,11 +331,25 @@ func (s *Service) onConnections(c controller.Connections) {
 	// its own whose bytes the core counts once more in its totals and in
 	// /traffic: they are taken out, so each flow counts once.
 	var inUp, inDown, inTotUp, inTotDown int64
+	var proxyUp, proxyDown, directUp, directDown int64
 	activeCount := 0
 	for _, cn := range active {
 		if cn.IsInner() || cn.CaptureReturn {
 			inUp, inDown = inUp+cn.UpSpeed, inDown+cn.DownSpeed
 			inTotUp, inTotDown = inTotUp+cn.Upload, inTotDown+cn.Download
+		} else {
+			chains := cn.Chains
+			if cn.CaptureLeg && len(cn.CaptureReturnChains) > 0 {
+				chains = cn.CaptureReturnChains
+			}
+			switch {
+			case isDirectChain(chains):
+				directUp += cn.UpSpeed
+				directDown += cn.DownSpeed
+			case !isRejectChain(chains):
+				proxyUp += cn.UpSpeed
+				proxyDown += cn.DownSpeed
+			}
 		}
 		if !cn.CaptureReturn {
 			activeCount++
@@ -322,19 +363,27 @@ func (s *Service) onConnections(c controller.Connections) {
 	}
 	s.state.innerUp, s.state.innerDown = inUp, inDown
 	prevConns, prevUp, prevDown, prevMem := s.state.st.Connections, s.state.st.TotalUp, s.state.st.TotalDown, s.state.st.Memory
+	prevPUp, prevPDown, prevDUp, prevDDown := s.state.st.ProxyUp, s.state.st.ProxyDown, s.state.st.DirectUp, s.state.st.DirectDown
 	s.state.st.Connections = activeCount
+	s.state.st.ProxyUp, s.state.st.ProxyDown = proxyUp, proxyDown
+	s.state.st.DirectUp, s.state.st.DirectDown = directUp, directDown
 	s.state.st.TotalUp = max(0, c.UploadTotal-inTotUp-s.state.innerClosedUp)
 	s.state.st.TotalDown = max(0, c.DownloadTotal-inTotDown-s.state.innerClosedDown)
 	if c.Memory > 0 {
 		s.state.st.Memory = c.Memory
 	}
-	metricsChanged := s.state.st.Connections != prevConns || s.state.st.TotalUp != prevUp || s.state.st.TotalDown != prevDown || s.state.st.Memory != prevMem
+	metricsChanged := s.state.st.Connections != prevConns ||
+		s.state.st.TotalUp != prevUp || s.state.st.TotalDown != prevDown ||
+		s.state.st.ProxyUp != prevPUp || s.state.st.ProxyDown != prevPDown ||
+		s.state.st.DirectUp != prevDUp || s.state.st.DirectDown != prevDDown ||
+		s.state.st.Memory != prevMem
 	s.mu.Unlock()
 	if metricsChanged {
 		s.em.emit(TopicConns, TopicMetrics)
 	} else {
 		s.em.emit(TopicConns)
 	}
+	s.pushAndroidNotification(false)
 	if changed := s.stats.record(active, now); s.stats.shouldEmit(changed, now) {
 		s.em.emit(TopicStats)
 	}
@@ -585,6 +634,21 @@ func joinHostPort(host, port string) string {
 		return "[" + host + "]:" + port
 	}
 	return host + ":" + port
+}
+
+func isDirectChain(chains []string) bool {
+	if len(chains) == 0 {
+		return false
+	}
+	return chains[0] == "DIRECT" || chains[len(chains)-1] == "DIRECT"
+}
+
+func isRejectChain(chains []string) bool {
+	if len(chains) == 0 {
+		return false
+	}
+	first, last := chains[0], chains[len(chains)-1]
+	return first == "REJECT" || first == "REJECT-DROP" || last == "REJECT" || last == "REJECT-DROP"
 }
 
 // CloseConnection closes one connection in the core.

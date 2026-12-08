@@ -140,9 +140,17 @@ func (p *Page) phoneRow(c *ui.Context, t *ui.Theme, cn model.Connection) {
 		} else {
 			ui.Box(c).Width(procicon.Size).Shrink(0)
 		}
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-			env.Highlight(c, cn.Host, q, t.Text).FontSize(14).SingleLine()
-			env.Highlight(c, phoneSubtitle(cn), q, t.TextMuted).FontSize(12).SingleLine().FontFeatures("tnum")
+		col := ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2)
+		if env.Material() {
+			col.Basis(0)
+		}
+		col.Children(func() {
+			h1 := env.Highlight(c, cn.Host, q, t.Text).FontSize(14).SingleLine()
+			h2 := env.Highlight(c, phoneSubtitle(cn), q, t.TextMuted).FontSize(12).SingleLine().FontFeatures("tnum")
+			if env.Material() {
+				h1.MinWidth(0)
+				h2.MinWidth(0)
+			}
 		})
 		p.e.Kit.Icon(c, "chevron", 12)
 	})

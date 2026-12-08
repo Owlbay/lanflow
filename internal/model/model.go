@@ -47,6 +47,8 @@ type Status struct {
 	LANAddress      string // e.g. "192.168.1.23", empty if unknown
 
 	Up, Down           int64 // current speed, bytes per second
+	ProxyUp, ProxyDown int64 // current proxied traffic speed, bytes per second
+	DirectUp, DirectDown int64 // current DIRECT traffic speed, bytes per second
 	TotalUp, TotalDown int64 // since core start, bytes
 	Memory             int64 // core memory, bytes
 	Connections        int   // active connections
@@ -636,6 +638,8 @@ type Settings struct {
 	Sync ConfigSyncSettings `json:",omitempty"`
 	// Feedback is where 反馈问题 sends reports (model/feedback.go).
 	Feedback FeedbackSettings `json:",omitempty"`
+	// Android holds device-local Android VPN, notification and battery settings.
+	Android AndroidSettings `json:",omitempty"`
 }
 
 // AgentGrant is the standing answer for one agent: Allow lets its writes

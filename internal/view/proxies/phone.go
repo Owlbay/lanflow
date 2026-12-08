@@ -260,11 +260,19 @@ func (p *Page) phoneHead(c *ui.Context, st model.Status, px model.ProxySnapshot,
 			ui.Box(c).Height(4)
 		}
 		if p.phone.searching {
-			ui.Row(c).PaddingX(env.PhoneGap).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索节点")).Label(i18n.T("搜索节点")).
+			sRow := ui.Row(c).PaddingX(env.PhoneGap).Gap(8).AlignItems(ui.Center)
+			if env.Material() {
+				sRow.FillWidth()
+			}
+			sRow.Children(func() {
+				sf := ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索节点")).Label(i18n.T("搜索节点")).
 					Grow(1).Height(36).Bind(&p.search)
 				cancel := ui.ButtonBase(c.Key("search-cancel")).Height(env.TouchSize).PaddingX(4).Center().
 					Label(i18n.T("取消")).TextColor(t.Accent).Cursor(ui.CursorPointer)
+				if env.Material() {
+					sf.Shrink(1).MinWidth(0)
+					cancel.Shrink(0)
+				}
 				cancel.Children(func() { ui.Text(c, i18n.T("取消")).FontSize(15).TextColor(t.Accent).SingleLine() })
 				if cancel.Clicked() {
 					p.phone.searching, p.query = false, ""
@@ -302,7 +310,10 @@ func (p *Page) phoneHead(c *ui.Context, st model.Status, px model.ProxySnapshot,
 			if g.Type != model.GroupSelect && !isChain && p.query == "" {
 				info = groupTypeName(g.Type) + " · " + info
 			}
-			ui.Text(c, info).FontSize(13).TextColor(t.TextMuted).MaxLines(2)
+			infoTxt := ui.Text(c, info).FontSize(13).TextColor(t.TextMuted).MaxLines(2)
+			if env.Material() {
+				infoTxt.MinWidth(0)
+			}
 			if inForce {
 				ui.Column(c).Radius(env.PhoneRadius).Background(t.Surface).Padding(4, 0).Children(func() {
 					p.chainGroupPanel(c, g, chain, px)
@@ -325,19 +336,37 @@ func (p *Page) phonePills(c *ui.Context, groups []model.ProxyGroup, chosen strin
 				pressed := b.Pressed()
 				b.Children(func() {
 					pill := ui.Row(c).Height(34).PaddingX(14).Radius(17).Gap(6).AlignItems(ui.Center)
+					if env.Material() {
+						pill.Radius(14)
+					}
 					switch {
 					case cur:
-						pill.Background(t.Accent).TextColor(ui.RGB(255, 255, 255))
+						textCol := ui.RGB(255, 255, 255)
+						if env.Material() {
+							textCol = t.AccentText
+						}
+						pill.Background(t.Accent).TextColor(textCol)
 					case pressed:
 						pill.Background(t.SurfaceHover)
 					default:
 						pill.Background(t.Surface)
+						if env.Material() {
+							alpha := float32(0.55)
+							if t.Dark {
+								alpha = 0.8
+							}
+							pill.Border(1, t.Border.Alpha(alpha))
+						}
 					}
 					pill.Children(func() {
 						p.groupIcon(c, g.Icon)
 						txt := ui.Text(c, g.Name).FontSize(14).SingleLine().MaxWidth(160)
 						if cur {
-							txt.FontWeight(600).TextColor(ui.RGB(255, 255, 255))
+							textCol := ui.RGB(255, 255, 255)
+							if env.Material() {
+								textCol = t.AccentText
+							}
+							txt.FontWeight(600).TextColor(textCol)
 						}
 					})
 				})
@@ -384,19 +413,35 @@ func (p *Page) phoneCard(c *ui.Context, g model.ProxyGroup, n, now string, selec
 	card.Column().Grow(1).Basis(0).Shrink(1).MinWidth(0).MinHeight(phoneCardH).Padding(10, 12).Gap(6).
 		Radius(env.PhoneRadius).Background(t.Surface).AlignItems(ui.Stretch).
 		ContextMenu(func(m *ui.Menu) { p.phoneCardMenu(c, m, g, n, builtin, isGroup, px, names) })
+	if env.Material() {
+		card.Clip().Radius(14)
+	}
 	pressed := selectable && card.Pressed()
 	card.Children(func() {
 		if p.isPinned(n) {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				p.pinBadge(c)
-				ui.Text(c, n).FontSize(14).FontWeight(500).MaxLines(2).Shrink(1)
+				nTxt := ui.Text(c, n).FontSize(14).FontWeight(500).MaxLines(2).Shrink(1)
+				if env.Material() {
+					nTxt.MinWidth(0)
+				}
 			})
 		} else {
-			ui.Text(c, n).FontSize(14).FontWeight(500).MaxLines(2)
+			nTxt := ui.Text(c, n).FontSize(14).FontWeight(500).MaxLines(2)
+			if env.Material() {
+				nTxt.MinWidth(0)
+			}
 		}
 		ui.Spacer(c)
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, proto).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1)
+		subRow := ui.Row(c).Gap(6).AlignItems(ui.Center)
+		if env.Material() {
+			subRow.FillWidth().MinWidth(0)
+		}
+		subRow.Children(func() {
+			pTxt := ui.Text(c, proto).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1)
+			if env.Material() {
+				pTxt.MinWidth(0)
+			}
 			ui.Spacer(c)
 			if builtin {
 				ui.Text(c, "—").FontSize(12).TextColor(t.TextMuted)
@@ -407,9 +452,21 @@ func (p *Page) phoneCard(c *ui.Context, g model.ProxyGroup, n, now string, selec
 	})
 	switch {
 	case cur:
-		card.Background(t.Accent.Alpha(0.12)).Border(1.5, t.Accent)
+		alpha := float32(0.12)
+		if env.Material() && t.Dark {
+			alpha = 0.2
+		}
+		card.Background(t.Accent.Alpha(alpha)).Border(1.5, t.Accent)
 	case pressed:
 		card.Background(t.SurfaceHover)
+	default:
+		if env.Material() {
+			alpha := float32(0.45)
+			if t.Dark {
+				alpha = 0.75
+			}
+			card.Border(1, t.Border.Alpha(alpha))
+		}
 	}
 	if reveal, tint := p.locating(c, g.Name, cur); tint {
 		card.Background(t.Accent.Alpha(0.28))

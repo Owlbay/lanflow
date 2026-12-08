@@ -432,6 +432,8 @@ func (s *Service) SetMode(m model.Mode) (err error) {
 	s.mu.Unlock()
 	s.em.emit(TopicStatus, TopicSettings)
 	s.rebuildRoutes()
+	s.pushAndroidNotification(true)
+	s.pushAndroidExternalState()
 	return saveErr
 }
 

@@ -1,0 +1,690 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"iter"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"lanflow/internal/controller"
+	"lanflow/internal/core"
+	"lanflow/internal/model"
+	"lanflow/internal/platform/tunnel"
+)
+
+type fakeAndroidHost struct {
+	mu          sync.Mutex
+	appProxy    []tunnel.AppProxyOption
+	notifs      []tunnel.NotificationStats
+	extStates   []tunnel.ExternalState
+	cmdCh       chan string
+	apps        []model.InstalledApp
+	icons       map[string][]byte
+	iconCalls   int
+	battery     model.AndroidBatteryStatus
+	reqBatteryN int
+	onRequest   func(*fakeAndroidHost)
+}
+
+func (f *fakeAndroidHost) SetAppProxy(opt tunnel.AppProxyOption) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.appProxy = append(f.appProxy, opt)
+}
+
+func (f *fakeAndroidHost) UpdateNotification(st tunnel.NotificationStats) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.notifs = append(f.notifs, st)
+}
+
+func (f *fakeAndroidHost) InstalledApps(context.Context) ([]model.InstalledApp, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]model.InstalledApp(nil), f.apps...), nil
+}
+
+func (f *fakeAndroidHost) AppIcon(_ context.Context, pkg string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.iconCalls++
+	if f.icons == nil {
+		return nil, nil
+	}
+	return append([]byte(nil), f.icons[pkg]...), nil
+}
+
+func (f *fakeAndroidHost) BatteryStatus(context.Context) (model.AndroidBatteryStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.battery, nil
+}
+
+func (f *fakeAndroidHost) RequestIgnoreBatteryOptimizations(context.Context) error {
+	f.mu.Lock()
+	f.reqBatteryN++
+	fn := f.onRequest
+	f.mu.Unlock()
+	if fn != nil {
+		fn(f)
+	}
+	return nil
+}
+
+func (f *fakeAndroidHost) Commands(ctx context.Context) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) {
+		f.mu.Lock()
+		ch := f.cmdCh
+		f.mu.Unlock()
+		if ch == nil {
+			<-ctx.Done()
+			return
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case cmd, ok := <-ch:
+				if !ok || !yield(cmd, nil) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func (f *fakeAndroidHost) UpdateExternalState(st tunnel.ExternalState) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.extStates = append(f.extStates, st)
+}
+
+func TestAndroidSettingsNormalization(t *testing.T) {
+	s := defaultSettings()
+	s.Android.AppProxyMode = "invalid-mode"
+	s.Android.BatteryMode = "invalid-battery"
+	s.Android.AppProxyPackages = []string{" com.example.b ", "", "com.example.a", "com.example.b", "   "}
+
+	norm := normalizeSettings(s)
+	if norm.Android.AppProxyMode != model.AndroidAppProxyAll {
+		t.Fatalf("AppProxyMode = %q, want %q", norm.Android.AppProxyMode, model.AndroidAppProxyAll)
+	}
+	if norm.Android.BatteryMode != model.AndroidBatteryBalanced {
+		t.Fatalf("BatteryMode = %q, want %q", norm.Android.BatteryMode, model.AndroidBatteryBalanced)
+	}
+	wantPkgs := []string{"com.example.b", "com.example.a"}
+	if !slices.Equal(norm.Android.AppProxyPackages, wantPkgs) {
+		t.Fatalf("AppProxyPackages = %v, want %v", norm.Android.AppProxyPackages, wantPkgs)
+	}
+}
+
+func TestAndroidSplitSpeedAccounting(t *testing.T) {
+	h := newHarness(t, nil)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	h.s.d.now = func() time.Time { return now }
+
+	// Seed baseline snapshot at t=0.
+	h.s.onConnections(controller.Connections{
+		UploadTotal:   100,
+		DownloadTotal: 200,
+		Connections: []controller.Connection{
+			{ID: "p1", Upload: 100, Download: 100, Chains: []string{"JP-01", "Proxy"}},
+			{ID: "d1", Upload: 50, Download: 100, Chains: []string{"DIRECT"}},
+		},
+	})
+
+	// Advance clock by 2 seconds with +2000 up / +4000 down on proxy, +600 up / +1000 down on direct.
+	now = now.Add(2 * time.Second)
+	h.s.onConnections(controller.Connections{
+		UploadTotal:   2700,
+		DownloadTotal: 5200,
+		Connections: []controller.Connection{
+			{ID: "p1", Upload: 2100, Download: 4100, Chains: []string{"JP-01", "Proxy"}},
+			{ID: "d1", Upload: 650, Download: 1100, Chains: []string{"DIRECT"}},
+		},
+	})
+
+	st := h.s.Status()
+	if st.ProxyUp != 1000 || st.ProxyDown != 2000 {
+		t.Fatalf("proxy speeds = up:%d down:%d, want up:1000 down:2000", st.ProxyUp, st.ProxyDown)
+	}
+	if st.DirectUp != 300 || st.DirectDown != 500 {
+		t.Fatalf("direct speeds = up:%d down:%d, want up:300 down:500", st.DirectUp, st.DirectDown)
+	}
+}
+
+func TestAndroidHostAndVPNRestart(t *testing.T) {
+	saved, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = saved, savedAndroid })
+
+	h := newHarness(t, nil)
+	ah := &fakeAndroidHost{
+		apps: []model.InstalledApp{
+			{Package: "com.android.chrome", Label: "Chrome"},
+			{Package: "com.android.settings", Label: "Settings", System: true},
+		},
+		battery: model.AndroidBatteryStatus{Supported: true, IgnoringOptimizations: false},
+		onRequest: func(f *fakeAndroidHost) {
+			f.mu.Lock()
+			f.battery.IgnoringOptimizations = true
+			f.mu.Unlock()
+		},
+	}
+	h.s.d.android = ah
+
+	apps, err := h.s.InstalledApps()
+	if err != nil || len(apps) != 2 {
+		t.Fatalf("InstalledApps = %v, %v", apps, err)
+	}
+
+	var mu sync.Mutex
+	sawStatus := false
+	off := h.s.OnChange(func(tp Topic) {
+		if tp == TopicStatus {
+			mu.Lock()
+			sawStatus = true
+			mu.Unlock()
+		}
+	})
+	defer off()
+
+	if err := h.s.RequestBatteryUnrestricted(); err != nil {
+		t.Fatal(err)
+	}
+	if !h.s.AndroidBatteryStatus().IgnoringOptimizations {
+		t.Fatal("expected IgnoringOptimizations true after request")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		ok := sawStatus
+		mu.Unlock()
+		if ok {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	if !sawStatus {
+		mu.Unlock()
+		t.Fatal("expected TopicStatus after battery status refresh")
+	}
+	mu.Unlock()
+
+	// Start running core on simulated phone.
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(h.s.Shutdown)
+	mgrStarts := func() int {
+		h.mgr.mu.Lock()
+		defer h.mgr.mu.Unlock()
+		return h.mgr.starts
+	}
+	startsBefore := mgrStarts()
+
+	// Updating notification/battery preferences only must NOT restart the VPN.
+	cur := h.s.Settings()
+	cur.Android.NotifySpeed = false
+	cur.Android.BatteryMode = model.AndroidBatteryPowerSaver
+	if err := h.s.UpdateSettings(h.s.Settings(), cur); err != nil {
+		t.Fatal(err)
+	}
+	if got := mgrStarts(); got != startsBefore {
+		t.Fatalf("core restarted on NotifySpeed/BatteryMode change: %d -> %d", startsBefore, got)
+	}
+
+	// Changing per-app proxy mode/packages/bypass/wakelock MUST update AndroidHost and restart the running VPN.
+	next := h.s.Settings()
+	next.Android.AppProxyMode = model.AndroidAppProxyAllowlist
+	next.Android.AppProxyPackages = []string{"com.android.chrome"}
+	next.Android.BypassSystemApps = true
+	next.Android.WakeLock = true
+	if err := h.s.UpdateSettings(h.s.Settings(), next); err != nil {
+		t.Fatal(err)
+	}
+	if got := mgrStarts(); got <= startsBefore {
+		t.Fatalf("expected VPN restart on per-app proxy change; starts stayed at %d", got)
+	}
+	ah.mu.Lock()
+	lastOpt := ah.appProxy[len(ah.appProxy)-1]
+	ah.mu.Unlock()
+	if lastOpt.Mode != model.AndroidAppProxyAllowlist || !slices.Equal(lastOpt.Packages, []string{"com.android.chrome"}) ||
+		!lastOpt.BypassSystemApps || !lastOpt.WakeLock {
+		t.Fatalf("unexpected AppProxyOption: %+v", lastOpt)
+	}
+
+	// The WakeLock alone is applied to the running VPN, without a rebuild.
+	startsBefore = mgrStarts()
+	wl := h.s.Settings()
+	wl.Android.WakeLock = false
+	if err := h.s.UpdateSettings(h.s.Settings(), wl); err != nil {
+		t.Fatal(err)
+	}
+	if got := mgrStarts(); got != startsBefore {
+		t.Fatalf("core restarted on a WakeLock change: %d -> %d", startsBefore, got)
+	}
+	ah.mu.Lock()
+	lastOpt = ah.appProxy[len(ah.appProxy)-1]
+	ah.mu.Unlock()
+	if lastOpt.WakeLock {
+		t.Fatalf("WakeLock off not handed to the host: %+v", lastOpt)
+	}
+}
+
+// The package list only matters to the VPN outside "all".
+func TestAndroidVPNSettingsChanged(t *testing.T) {
+	all := model.AndroidSettings{AppProxyMode: model.AndroidAppProxyAll}
+	allPkgs := all
+	allPkgs.AppProxyPackages = []string{"a"}
+	block := model.AndroidSettings{AppProxyMode: model.AndroidAppProxyBlocklist}
+	blockPkgs := block
+	blockPkgs.AppProxyPackages = []string{"a"}
+	wake := all
+	wake.WakeLock = true
+	for _, tc := range []struct {
+		name      string
+		old, next model.AndroidSettings
+		want      bool
+	}{
+		{"packages under all", all, allPkgs, false},
+		{"wake lock", all, wake, false},
+		{"packages under blocklist", block, blockPkgs, true},
+		{"mode", all, block, true},
+		{"mode with packages", allPkgs, blockPkgs, true},
+	} {
+		if got := androidVPNSettingsChanged(tc.old, tc.next); got != tc.want {
+			t.Errorf("%s: changed = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// NotifySpeed defaults to on, so off must survive a save and a load.
+func TestAndroidNotifySpeedOffPersists(t *testing.T) {
+	dir := t.TempDir()
+	set := defaultSettings()
+	if !set.Android.NotifySpeed {
+		t.Fatal("NotifySpeed must default to on")
+	}
+	set.Android.NotifySpeed = false
+	if err := saveSettings(dir, set); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadSettings(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Android.NotifySpeed {
+		t.Fatal("NotifySpeed off came back on after a reload")
+	}
+}
+
+func TestAndroidNotificationThrottleAndBatteryIntervals(t *testing.T) {
+	saved, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = saved, savedAndroid })
+
+	h := newHarness(t, nil)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	h.s.d.now = func() time.Time { return now }
+
+	ah := &fakeAndroidHost{}
+	h.s.d.android = ah
+
+	h.s.mu.Lock()
+	h.s.state.st.Core = model.CoreRunning
+	h.s.state.st.Mode = model.ModeRule
+	h.s.state.st.ProxyUp = 1024
+	h.s.state.st.ProxyDown = 4096
+	h.s.state.st.DirectUp = 512
+	h.s.state.st.DirectDown = 2048
+	h.s.state.st.Connections = 3
+	h.s.state.settings.Android.BatteryMode = model.AndroidBatteryPerformance
+	h.s.mu.Unlock()
+
+	if got := h.s.connInterval(); got != time.Second {
+		t.Fatalf("performance fg interval = %v, want 1s", got)
+	}
+	h.s.SetBackground(true)
+	if got := h.s.connInterval(); got != 2*time.Second {
+		t.Fatalf("performance bg interval = %v, want 2s", got)
+	}
+	h.s.mu.Lock()
+	h.s.state.settings.Android.BatteryMode = model.AndroidBatteryPowerSaver
+	h.s.mu.Unlock()
+	if got := h.s.connInterval(); got != 8*time.Second {
+		t.Fatalf("powersaver bg interval = %v, want 8s", got)
+	}
+	h.s.SetBackground(false)
+	if got := h.s.connInterval(); got != 2*time.Second {
+		t.Fatalf("powersaver fg interval = %v, want 2s", got)
+	}
+
+	waitNotifCount := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			ah.mu.Lock()
+			n := len(ah.notifs)
+			ah.mu.Unlock()
+			if n >= want {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		ah.mu.Lock()
+		n := len(ah.notifs)
+		ah.mu.Unlock()
+		t.Fatalf("got %d notifications, want >= %d", n, want)
+	}
+
+	// Forced push always sends immediately.
+	h.s.pushAndroidNotification(true)
+	waitNotifCount(1)
+
+	// Unforced push within interval is throttled.
+	now = now.Add(500 * time.Millisecond)
+	h.s.pushAndroidNotification(false)
+	time.Sleep(30 * time.Millisecond)
+	ah.mu.Lock()
+	if len(ah.notifs) != 1 {
+		t.Fatalf("throttled notification count = %d, want 1", len(ah.notifs))
+	}
+	ah.mu.Unlock()
+
+	// Advance past balanced/powersaver interval (4s). In foreground, sends #2.
+	now = now.Add(5 * time.Second)
+	h.s.pushAndroidNotification(false)
+	waitNotifCount(2)
+
+	// Unforced updates are suppressed in background when BatteryMode == powersaver.
+	h.s.SetBackground(true)
+	now = now.Add(10 * time.Second)
+	h.s.pushAndroidNotification(false)
+	time.Sleep(30 * time.Millisecond)
+	ah.mu.Lock()
+	if len(ah.notifs) != 2 {
+		t.Fatalf("powersaver background unforced update sent (%d), want 2", len(ah.notifs))
+	}
+	last := ah.notifs[len(ah.notifs)-1]
+	ah.mu.Unlock()
+	if last.ProxyUp != 1024 || last.ProxyDown != 4096 || last.DirectUp != 512 || last.DirectDown != 2048 || last.Connections != 3 {
+		t.Fatalf("unexpected notification payload: %+v", last)
+	}
+}
+
+func TestAndroidAppPackagesRedactedInFeedback(t *testing.T) {
+	s := defaultSettings()
+	s.Android.AppProxyMode = model.AndroidAppProxyAllowlist
+	s.Android.AppProxyPackages = []string{"com.secret.messenger", "org.example.bank"}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redacted := string(dropPrivateJSON(raw))
+	if strings.Contains(redacted, "com.secret.messenger") || strings.Contains(redacted, "org.example.bank") {
+		t.Fatalf("appProxyPackages leaked into redacted settings: %s", redacted)
+	}
+}
+
+func TestAndroidAppIconCaching(t *testing.T) {
+	h := newHarness(t, nil)
+	pngHeader := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 1, 2, 3}
+	ah := &fakeAndroidHost{
+		icons: map[string][]byte{"com.android.chrome": pngHeader},
+	}
+	h.s.d.android = ah
+
+	got1 := h.s.AppIcon("com.android.chrome")
+	got2 := h.s.AppIcon("com.android.chrome")
+	if !bytes.Equal(got1, pngHeader) || !bytes.Equal(got2, pngHeader) {
+		t.Fatalf("AppIcon returned unexpected bytes: %v / %v", got1, got2)
+	}
+	ah.mu.Lock()
+	calls := ah.iconCalls
+	ah.mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("expected 1 native AppIcon fetch after cache hit, got %d", calls)
+	}
+}
+
+func TestPhoneDoesNotAutoStartCoreOnBootstrapOrFirstSub(t *testing.T) {
+	saved, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = saved, savedAndroid })
+
+	h := newHarness(t, nil)
+	t.Cleanup(h.s.Shutdown)
+	h.s.bootstrap()
+	h.mgr.mu.Lock()
+	starts := h.mgr.starts
+	h.mgr.mu.Unlock()
+	if starts != 0 || h.s.Status().Core != model.CoreStopped {
+		t.Fatalf("bootstrap auto-started core on phone: starts=%d status=%v", starts, h.s.Status().Core)
+	}
+
+	cur, _ := h.store.Current()
+	_ = h.store.SetCurrent("")
+	if err := h.s.UseSubscription(cur.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.mgr.mu.Lock()
+	startsAfterSub := h.mgr.starts
+	h.mgr.mu.Unlock()
+	if startsAfterSub != 0 || h.s.Status().Core != model.CoreStopped {
+		t.Fatalf("UseSubscription auto-started core on phone: starts=%d status=%v", startsAfterSub, h.s.Status().Core)
+	}
+}
+
+// iOS keeps starting the core on its own: at bootstrap and with the first
+// subscription, as before Android's VPN-first behaviour.
+func TestIOSStillAutoStartsCore(t *testing.T) {
+	saved, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return false }
+	t.Cleanup(func() { onPhone, onAndroid = saved, savedAndroid })
+
+	h := newHarness(t, nil)
+	t.Cleanup(h.s.Shutdown)
+	cur, _ := h.store.Current()
+	_ = h.store.SetCurrent("")
+	if err := h.s.UseSubscription(cur.ID); err != nil {
+		t.Fatal(err)
+	}
+	if st := h.s.Status().Core; st != model.CoreRunning {
+		t.Fatalf("first subscription on iOS left the core %v", st)
+	}
+}
+
+func TestAndroidNotificationStopDoesNotCrashOrRestart(t *testing.T) {
+	savedPhone, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = savedPhone, savedAndroid })
+
+	for _, tc := range []struct {
+		name  string
+		cause error
+	}{
+		{name: "user-stop", cause: core.ErrUserStop},
+		{name: "vpn-revoked", cause: errors.Join(core.ErrVPNRevoked, errors.New("revoked by system"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			t.Cleanup(h.s.Shutdown)
+			ah := &fakeAndroidHost{}
+			h.s.d.android = ah
+
+			if err := h.s.StartCore(); err != nil {
+				t.Fatal(err)
+			}
+			h.s.mu.Lock()
+			h.s.state.st.ProxyUp = 128
+			h.s.state.st.ProxyDown = 256
+			h.s.state.st.DirectUp = 64
+			h.s.state.st.DirectDown = 512
+			h.s.mu.Unlock()
+
+			h.mgr.mu.Lock()
+			startsBefore := h.mgr.starts
+			h.mgr.mu.Unlock()
+
+			// Simulate the VPN runner exiting with tc.cause.
+			h.mgr.crash(tc.cause)
+			h.s.handleCrash(tc.cause)
+
+			st := h.s.Status()
+			if st.Core != model.CoreStopped {
+				t.Fatalf("Core = %v, want %v (CoreError=%q)", st.Core, model.CoreStopped, st.CoreError)
+			}
+			if st.CoreError != "" {
+				t.Fatalf("CoreError = %q, want empty", st.CoreError)
+			}
+			if st.ProxyUp != 0 || st.ProxyDown != 0 || st.DirectUp != 0 || st.DirectDown != 0 {
+				t.Fatalf("split speeds not cleared: %+v", st)
+			}
+			h.mgr.mu.Lock()
+			startsAfter := h.mgr.starts
+			h.mgr.mu.Unlock()
+			if startsAfter != startsBefore {
+				t.Fatalf("external stop triggered auto-restart: startsBefore=%d startsAfter=%d", startsBefore, startsAfter)
+			}
+			for _, n := range h.s.TakeNotices() {
+				if n.Kind == "core-crash" || strings.Contains(n.Title, "意外退出") {
+					t.Fatalf("unexpected crash notice after %s: %+v", tc.name, n)
+				}
+			}
+			ah.mu.Lock()
+			nExt := len(ah.extStates)
+			var lastExt tunnel.ExternalState
+			if nExt > 0 {
+				lastExt = ah.extStates[nExt-1]
+			}
+			ah.mu.Unlock()
+			if nExt == 0 || lastExt.Core != model.CoreStopped {
+				t.Fatalf("expected external state CoreStopped, got n=%d last=%+v", nExt, lastExt)
+			}
+		})
+	}
+
+	// iOS does not enter Android's external-stop path.
+	t.Run("ios-unaffected", func(t *testing.T) {
+		savedPhone, savedAndroid := onPhone, onAndroid
+		onPhone = func() bool { return true }
+		onAndroid = func() bool { return false }
+		t.Cleanup(func() { onPhone, onAndroid = savedPhone, savedAndroid })
+
+		h := newHarness(t, nil)
+		t.Cleanup(h.s.Shutdown)
+		h.s.d.android = nil
+		if err := h.s.StartCore(); err != nil {
+			t.Fatal(err)
+		}
+		h.mgr.crash(core.ErrUserStop)
+		h.s.handleCrash(core.ErrUserStop)
+		h.mgr.mu.Lock()
+		starts := h.mgr.starts
+		h.mgr.mu.Unlock()
+		if starts < 2 {
+			t.Fatalf("expected standard crash handling on iOS, starts=%d", starts)
+		}
+	})
+
+	// Genuine core crash still triggers crash handling (auto-restart or CoreError).
+	t.Run("real-crash-still-handled", func(t *testing.T) {
+		h := newHarness(t, nil)
+		t.Cleanup(h.s.Shutdown)
+		if err := h.s.StartCore(); err != nil {
+			t.Fatal(err)
+		}
+		h.mgr.crash(errors.New("Mihomo 内核意外退出（exit status 2）"))
+		h.s.handleCrash(errors.New("Mihomo 内核意外退出（exit status 2）"))
+		h.mgr.mu.Lock()
+		starts := h.mgr.starts
+		h.mgr.mu.Unlock()
+		if starts < 2 {
+			t.Fatalf("expected auto-restart on real crash, starts=%d", starts)
+		}
+	})
+}
+
+func TestAndroidExternalCommandsAndWidgetState(t *testing.T) {
+	savedPhone, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = savedPhone, savedAndroid })
+
+	h := newHarness(t, nil)
+	t.Cleanup(h.s.Shutdown)
+	ah := &fakeAndroidHost{}
+	h.s.d.android = ah
+
+	h.s.handleAndroidCommand("start")
+	if st := h.s.Status(); st.Core != model.CoreRunning {
+		t.Fatalf("after start command Core = %v, want Running", st.Core)
+	}
+	if got := h.s.Status().Mode; got != model.ModeRule {
+		t.Fatalf("initial Mode = %v, want rule", got)
+	}
+
+	h.s.handleAndroidCommand("cycle_mode")
+	if got := h.s.Status().Mode; got != model.ModeGlobal {
+		t.Fatalf("after 1st cycle_mode Mode = %v, want global", got)
+	}
+	h.s.handleAndroidCommand("cycle_mode")
+	if got := h.s.Status().Mode; got != model.ModeDirect {
+		t.Fatalf("after 2nd cycle_mode Mode = %v, want direct", got)
+	}
+	h.s.handleAndroidCommand("cycle_mode")
+	if got := h.s.Status().Mode; got != model.ModeRule {
+		t.Fatalf("after 3rd cycle_mode Mode = %v, want rule", got)
+	}
+
+	set := h.s.Settings()
+	set.Appearance = "dark"
+	if err := h.s.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+
+	h.s.handleAndroidCommand("stop")
+	if st := h.s.Status(); st.Core != model.CoreStopped {
+		t.Fatalf("after stop command Core = %v, want Stopped", st.Core)
+	}
+
+	h.s.handleAndroidCommand("toggle")
+	if st := h.s.Status(); st.Core != model.CoreRunning {
+		t.Fatalf("after toggle from stopped Core = %v, want Running", st.Core)
+	}
+	h.s.handleAndroidCommand("toggle")
+	if st := h.s.Status(); st.Core != model.CoreStopped {
+		t.Fatalf("after toggle from running Core = %v, want Stopped", st.Core)
+	}
+
+	set = h.s.Settings()
+	set.Appearance = "light"
+	if err := h.s.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	h.s.handleAndroidCommand("refresh_status")
+
+	ah.mu.Lock()
+	n := len(ah.extStates)
+	var last tunnel.ExternalState
+	if n > 0 {
+		last = ah.extStates[n-1]
+	}
+	ah.mu.Unlock()
+	if n == 0 || last.Core != model.CoreStopped || last.Appearance != "light" {
+		t.Fatalf("last ExternalState = %+v (count=%d), want Stopped + light", last, n)
+	}
+}

@@ -31,10 +31,12 @@ package tunnel
 
 import (
 	"context"
+	"iter"
 	"sync"
 
 	"lanflow/internal/core"
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 )
 
 // BuiltinBinary is what Binary returns for a core built into the tunnel.
@@ -50,6 +52,53 @@ type Tunnel interface {
 	Version(ctx context.Context) (string, error)
 	Validate(ctx context.Context, workDir, config string) error
 	ControllerAddress() string
+}
+
+// AppProxyOption configures Android per-app VPN routing and WakeLock behavior.
+type AppProxyOption struct {
+	Mode             string
+	Packages         []string
+	BypassSystemApps bool
+	WakeLock         bool
+}
+
+// NotificationStats carries live routing and split-speed data for the VPN
+// foreground notification.
+type NotificationStats struct {
+	Mode        model.Mode
+	Node        string
+	ShowSpeed   bool
+	ProxyUp     int64
+	ProxyDown   int64
+	DirectUp    int64
+	DirectDown  int64
+	Connections int
+}
+
+// ExternalState carries the proxy state, live speeds, and appearance
+// preference synced to Android home screen widgets and Quick Settings tiles.
+type ExternalState struct {
+	Core       model.CoreState
+	Mode       model.Mode
+	Node       string
+	Up         int64
+	Down       int64
+	Appearance string
+}
+
+// AndroidHost is implemented by Android's tunnel to expose per-app proxy
+// routing, live notification updates, installed app listing, battery
+// management, and widget/tile controls without leaking Android-only imports
+// into internal/app.
+type AndroidHost interface {
+	SetAppProxy(opt AppProxyOption)
+	UpdateNotification(st NotificationStats)
+	InstalledApps(ctx context.Context) ([]model.InstalledApp, error)
+	AppIcon(ctx context.Context, pkg string) ([]byte, error)
+	BatteryStatus(ctx context.Context) (model.AndroidBatteryStatus, error)
+	RequestIgnoreBatteryOptimizations(ctx context.Context) error
+	Commands(ctx context.Context) iter.Seq2[string, error]
+	UpdateExternalState(st ExternalState)
 }
 
 var (

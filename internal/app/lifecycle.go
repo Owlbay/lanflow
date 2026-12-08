@@ -374,6 +374,7 @@ func (s *Service) startLocked() (err error) {
 	}
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
+	s.pushAndroidExternalState()
 	if bin == "" {
 		return errors.New(coreMissingText(set.CorePath, core.ErrNotFound))
 	}
@@ -451,6 +452,7 @@ func (s *Service) failStart(err error, st model.CoreState) error {
 	s.state.st.CoreError = err.Error()
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
+	s.pushAndroidExternalState()
 	return err
 }
 
@@ -473,6 +475,7 @@ func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, pr
 		}
 	}
 	s.d.mgr.SetRunner(s.runnerFor(useTUN))
+	s.applyAndroidAppProxy(set.Android)
 	logFile := s.logFile
 	if useTUN {
 		logFile = s.tunLogFile()
@@ -482,6 +485,10 @@ func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, pr
 	err := s.d.mgr.Start(ctx, spec)
 	cancel()
 	if err != nil {
+		if onAndroid() && (errors.Is(err, core.ErrUserStop) || errors.Is(err, core.ErrVPNRevoked)) {
+			s.handleExternalStopLocked(err)
+			return nil
+		}
 		return fail(fmt.Errorf(i18n.T("内核启动失败：%v。可在「日志」中查看详情，或重新启动。"), err), model.CoreError)
 	}
 	vctx, vcancel := s.svcCtx(ctrlTimeout)
@@ -499,7 +506,8 @@ func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, pr
 	st.Mode, st.MixedPort, st.AllowLAN = set.Mode, set.MixedPort, set.AllowLAN
 	st.TUN = useTUN
 	s.state.runningTUN = useTUN
-	st.Up, st.Down, st.TotalUp, st.TotalDown, st.Memory, st.Connections = 0, 0, 0, 0, 0, 0
+	st.Up, st.Down, st.ProxyUp, st.ProxyDown, st.DirectUp, st.DirectDown = 0, 0, 0, 0, 0, 0
+	st.TotalUp, st.TotalDown, st.Memory, st.Connections = 0, 0, 0, 0
 	s.state.up, s.state.down = nil, nil
 	s.setConnsLocked(nil)
 	s.state.tracker = connTracker{}
@@ -513,6 +521,9 @@ func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, pr
 	s.scheduleMainProbe()
 	s.goBackground(s.fetchYou)
 	s.signalGeoAutoUpdate()
+	s.pushAndroidNotification(true)
+	s.pushAndroidExternalState()
+	s.refreshAndroidBattery()
 	return nil
 }
 
@@ -669,6 +680,7 @@ func (s *Service) stopLocked() (err error) {
 	st.TUN = false
 	s.state.runningTUN = false
 	st.Up, st.Down, st.Memory, st.Connections = 0, 0, 0, 0
+	st.ProxyUp, st.ProxyDown, st.DirectUp, st.DirectDown = 0, 0, 0, 0
 	s.setConnsLocked(nil)
 	s.state.routes = nil
 	s.state.tracker = connTracker{}
@@ -679,6 +691,7 @@ func (s *Service) stopLocked() (err error) {
 	s.mu.Unlock()
 	s.em.emit(TopicStatus, TopicConns, TopicExits, TopicProxies)
 	s.releaseDNS()
+	s.pushAndroidExternalState()
 	if err != nil {
 		return fmt.Errorf(i18n.T("停止内核失败：%v"), err)
 	}
@@ -1088,6 +1101,10 @@ func (s *Service) handleCrash(cause error) {
 		return // a stop we requested raced with the exit report
 	}
 	s.mu.Unlock()
+	if onAndroid() && (errors.Is(cause, core.ErrUserStop) || errors.Is(cause, core.ErrVPNRevoked)) {
+		s.handleExternalStopLocked(cause)
+		return
+	}
 	s.stopStreams()
 	s.mu.Lock()
 	startedAt := s.state.st.StartedAt
@@ -1236,6 +1253,37 @@ func (s *Service) crashedCircuitOpenLocked(msg string, g coreGone) {
 	s.notify(Notice{Kind: "core-crash", Title: i18n.T("Mihomo 内核意外退出"), Detail: detail, System: true})
 }
 
+// handleExternalStopLocked transitions the service cleanly to CoreStopped
+// after the user stopped the VPN from an external control (notification,
+// Quick Settings tile, or widget) or the system revoked VPN permission.
+// opMu must be held.
+func (s *Service) handleExternalStopLocked(cause error) {
+	s.stopStreams()
+	s.mu.Lock()
+	st := &s.state.st
+	st.Core = model.CoreStopped
+	st.CoreError = ""
+	st.TUN = false
+	s.state.runningTUN = false
+	st.Up, st.Down, st.Memory, st.Connections = 0, 0, 0, 0
+	st.ProxyUp, st.ProxyDown, st.DirectUp, st.DirectDown = 0, 0, 0, 0
+	s.setConnsLocked(nil)
+	s.state.routes = nil
+	s.state.tracker = connTracker{}
+	if s.state.coreBin == "" {
+		st.Core = model.CoreMissing
+		st.CoreError = coreMissingText(s.state.settings.CorePath, core.ErrNotFound)
+	}
+	s.mu.Unlock()
+	g := s.coreGoneCleanupLocked()
+	if g.helper {
+		s.noteRootStopped()
+	}
+	s.em.emit(TopicStatus, TopicConns, TopicExits, TopicProxies)
+	s.alog.Infof("core stopped externally: %v", cause)
+	s.pushAndroidExternalState()
+}
+
 // proxyOffText is what to tell the user about the system proxy when it is
 // not restored after the core went away.
 func proxyOffText(g coreGone) string {
@@ -1268,6 +1316,7 @@ func (s *Service) crashedLocked(msg string, g coreGone) {
 	s.state.st.CoreError = msg
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
+	s.pushAndroidExternalState()
 	detail := i18n.Tf("%s。系统代理已关闭。可在「日志」中查看原因，或重新启动内核。", msg)
 	if g.proxyErr != nil {
 		detail = i18n.Tf("%s。%s可在「日志」中查看原因，或重新启动内核。", msg, proxyOffText(g))

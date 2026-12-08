@@ -54,6 +54,11 @@ var iconShapes = map[string]string{
 	"upload":   `<path d="M8 10.5V2.5M5 5.5l3-3 3 3M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/>`,
 	"graph":    `<rect x="6" y="1.5" width="4" height="3.5" rx=".8"/><rect x="1.5" y="11" width="4" height="3.5" rx=".8"/><rect x="10.5" y="11" width="4" height="3.5" rx=".8"/><path d="M8 5v3M3.5 11V8h9v3"/>`,
 	"grip":     `<circle cx="6" cy="4" r=".7" fill="currentColor"/><circle cx="10" cy="4" r=".7" fill="currentColor"/><circle cx="6" cy="8" r=".7" fill="currentColor"/><circle cx="10" cy="8" r=".7" fill="currentColor"/><circle cx="6" cy="12" r=".7" fill="currentColor"/><circle cx="10" cy="12" r=".7" fill="currentColor"/>`,
+	"apps":     `<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.2"/>`,
+	"battery":  `<rect x="1.8" y="4.2" width="11" height="7.6" rx="1.5"/><path d="M14.2 6.5v3"/><path d="M7.8 5.8L6 8.2h2.2l-.9 2.2 2.1-2.4H7.2z"/>`,
+	"bell":     `<path d="M4.2 6.5a3.8 3.8 0 0 1 7.6 0c0 3.2 1.2 4.5 1.7 5H2.5c.5-.5 1.7-1.8 1.7-5z"/><path d="M6.6 13.2a1.6 1.6 0 0 0 2.8 0"/>`,
+	"sun":      `<circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/>`,
+	"moon":     `<path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.6 5.6 0 1 0 7 7z"/>`,
 }
 
 var (

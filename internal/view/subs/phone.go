@@ -133,8 +133,15 @@ func (p *Page) phoneCard(c *ui.Context, s model.Subscription, switching string) 
 			actions[i].Color = &bg
 		}
 	}
+	swipeRadius := float32(env.PhoneRadius)
+	if env.Material() {
+		swipeRadius = 16
+	}
 	mobile.SwipeRow(c.Key("sub-swipe-"+s.ID), st, mobile.SwipeOptions{Trailing: actions}, func() {
 		card := env.PhoneCard(c.Key("sub-card-" + s.ID)).Role(ui.RoleButton).Label(s.Name)
+		if s.Current && env.Material() {
+			card.Border(1.5, t.Accent.Alpha(0.7))
+		}
 		if card.Pressed() {
 			card.Background(t.SurfacePressed)
 		}
@@ -148,7 +155,7 @@ func (p *Page) phoneCard(c *ui.Context, s model.Subscription, switching string) 
 				p.use(sub)
 			}
 		}
-	}).Radius(env.PhoneRadius)
+	}).Radius(swipeRadius)
 }
 
 // phoneCardBody is what a card shows: the name with a check on the
@@ -156,8 +163,15 @@ func (p *Page) phoneCard(c *ui.Context, s model.Subscription, switching string) 
 func (p *Page) phoneCardBody(c *ui.Context, s model.Subscription, switching string) {
 	t := c.Theme()
 	k := p.e.Kit
-	ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(24).Children(func() {
-		ui.Text(c, s.Name).FontSize(16).FontWeight(600).SingleLine().Shrink(1)
+	hdr := ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(24)
+	if env.Material() {
+		hdr.FillWidth().MinWidth(0)
+	}
+	hdr.Children(func() {
+		nameTxt := ui.Text(c, s.Name).FontSize(16).FontWeight(600).SingleLine().Shrink(1)
+		if env.Material() {
+			nameTxt.MinWidth(0)
+		}
 		ui.Spacer(c)
 		switch {
 		case s.Updating:
@@ -166,7 +180,11 @@ func (p *Page) phoneCardBody(c *ui.Context, s model.Subscription, switching stri
 			ui.Spinner(c).Size(16, 16).Label(i18n.T("切换中"))
 		}
 		if s.Current {
-			ui.Box(c).TextColor(t.Accent).Label(i18n.T("当前")).Shrink(0).Children(func() { k.Icon(c, "check", 20) })
+			if env.Material() {
+				env.MaterialChip(c, i18n.T("使用中"), t.Accent)
+			} else {
+				ui.Box(c).TextColor(t.Accent).Label(i18n.T("当前")).Shrink(0).Children(func() { k.Icon(c, "check", 20) })
+			}
 		}
 	})
 	// 更新于 … · 到期 …, the troubles in the warning colors.
@@ -215,11 +233,21 @@ func (p *Page) phoneCardBody(c *ui.Context, s model.Subscription, switching stri
 			if frac > 0.85 {
 				bar.TextColor(t.Warning)
 			}
-			ui.Row(c).Children(func() {
-				ui.Text(c, i18n.Tf("已用 %s / %s GB", env.FmtGB(used), env.FmtGB(s.Total))).FontSize(12).
+			trRow := ui.Row(c)
+			if env.Material() {
+				trRow.FillWidth().MinWidth(0)
+			}
+			trRow.Children(func() {
+				usedTxt := ui.Text(c, i18n.Tf("已用 %s / %s GB", env.FmtGB(used), env.FmtGB(s.Total))).FontSize(12).
 					TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Shrink(1)
+				if env.Material() {
+					usedTxt.MinWidth(0)
+				}
 				ui.Spacer(c)
-				ui.Text(c, fmt.Sprintf("%.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+				pctTxt := ui.Text(c, fmt.Sprintf("%.0f%%", frac*100)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+				if env.Material() {
+					pctTxt.Shrink(0)
+				}
 			})
 		})
 	}
@@ -280,7 +308,10 @@ func (p *Page) phoneAggCard(c *ui.Context, s model.Subscription, switching strin
 			ui.Box(c).Size(36, 36).Radius(9).Background(t.Accent.Alpha(0.12)).TextColor(t.Accent).
 				AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() { k.Icon(c, "layers", 18) })
 			ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				ui.Text(c, s.Name).FontSize(16).FontWeight(600).SingleLine()
+				aggName := ui.Text(c, s.Name).FontSize(16).FontWeight(600).SingleLine()
+				if env.Material() {
+					aggName.MinWidth(0)
+				}
 				var parts []string
 				if sm, ok := p.aggSum[s.ID]; ok {
 					parts = append(parts, i18n.Tf("%d 个来源", sm.sources), sm.mode)

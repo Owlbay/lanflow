@@ -241,5 +241,11 @@ var methodLevels = map[string]Level{
 	"ExportCACert":               LevelUI,
 	"ExportHAR":                  LevelUI,
 
+	// ---- Android ----
+	"InstalledApps":              LevelSensitive, // which apps the user has
+	"AppIcon":                    LevelRead,
+	"AndroidBatteryStatus":       LevelRead,
+	"RequestBatteryUnrestricted": LevelUI,
+
 	"Shutdown": LevelDanger,
 }

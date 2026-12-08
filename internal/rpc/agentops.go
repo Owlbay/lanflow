@@ -192,7 +192,7 @@ type PatchResult struct {
 var patchLocked = []string{
 	"UI", "AgentGrants", "ConnHiddenColumns", "RunAsAdmin",
 	"CorePath", "CoreVersion", "DownloadMirror", "CoreChannel", "CoreAutoInstall",
-	"WebDAV", "Feedback", "Sync",
+	"WebDAV", "Feedback", "Sync", "Android",
 	"TailscaleBuiltin.StateGen",
 }
 

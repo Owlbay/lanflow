@@ -1,0 +1,100 @@
+package lanflow.internal.platform.tunnel.android
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.Context
+import android.content.Intent
+import android.widget.RemoteViews
+
+/**
+ * 2x1 compact home screen widget providing a one-tap proxy toggle and status
+ * readout with day/night adaptation.
+ */
+class LanflowCompactWidgetProvider : AppWidgetProvider() {
+    companion object {
+        const val ACTION_TOGGLE = "lanflow.widget.compact.TOGGLE"
+
+        fun updateWidgets(
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetIds: IntArray,
+            st: WidgetState,
+        ) {
+            val themed = LanflowControls.themedContext(context, st.appearance)
+            val isForcedTheme = st.appearance == "light" || st.appearance == "dark"
+            val darkForced = st.appearance == "dark"
+
+            for (id in appWidgetIds) {
+                val rv = RemoteViews(context.packageName, R.layout.widget_lanflow_compact)
+                val cardBg = when {
+                    !isForcedTheme -> R.drawable.widget_card_bg
+                    darkForced -> R.drawable.widget_card_bg_dark
+                    else -> R.drawable.widget_card_bg_light
+                }
+                rv.setInt(R.id.widget_compact_root, "setBackgroundResource", cardBg)
+                rv.setTextColor(R.id.widget_compact_title, themed.getColor(R.color.widget_text_primary))
+
+                val title = st.title.ifEmpty { context.getString(R.string.lanflow_widget_default_title) }
+                rv.setTextViewText(R.id.widget_compact_title, title)
+                rv.setContentDescription(R.id.widget_compact_toggle, st.toggleLabel)
+
+                val sub = if (st.state == "running") {
+                    listOfNotNull(
+                        st.modeLabel.takeIf { it.isNotEmpty() },
+                        st.node.takeIf { it.isNotEmpty() && st.mode != "direct" },
+                    ).joinToString(" · ").ifEmpty { st.statusLabel }
+                } else {
+                    st.statusLabel
+                }
+                rv.setTextViewText(R.id.widget_compact_sub, sub)
+
+                val (dotRes, subColorRes, btnBgRes, activeBtn) = when (st.state) {
+                    "running" -> Quad(R.drawable.widget_dot_running, R.color.widget_status_running, R.drawable.widget_btn_running, true)
+                    "starting" -> Quad(R.drawable.widget_dot_starting, R.color.widget_status_starting, R.drawable.widget_btn_starting, true)
+                    "error" -> Quad(R.drawable.widget_dot_error, R.color.widget_status_error, R.drawable.widget_btn_error, true)
+                    else -> {
+                        val idleBg = when {
+                            !isForcedTheme -> R.drawable.widget_btn_idle
+                            darkForced -> R.drawable.widget_btn_idle_dark
+                            else -> R.drawable.widget_btn_idle_light
+                        }
+                        Quad(R.drawable.widget_dot_stopped, R.color.widget_text_secondary, idleBg, false)
+                    }
+                }
+                rv.setInt(R.id.widget_compact_dot, "setBackgroundResource", dotRes)
+                rv.setTextColor(R.id.widget_compact_sub, themed.getColor(subColorRes))
+                rv.setInt(R.id.widget_compact_toggle, "setBackgroundResource", btnBgRes)
+                val iconColor = themed.getColor(if (activeBtn) R.color.widget_btn_active_icon else R.color.widget_btn_idle_icon)
+                rv.setInt(R.id.widget_compact_toggle, "setColorFilter", iconColor)
+
+                LanflowControls.launchAppPendingIntent(context, 300)?.let { pi ->
+                    rv.setOnClickPendingIntent(R.id.widget_compact_root, pi)
+                }
+                val toggleIntent = Intent(context, LanflowCompactWidgetProvider::class.java).setAction(ACTION_TOGGLE)
+                val togglePi = PendingIntent.getBroadcast(
+                    context,
+                    301,
+                    toggleIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                rv.setOnClickPendingIntent(R.id.widget_compact_toggle, togglePi)
+
+                appWidgetManager.updateAppWidget(id, rv)
+            }
+        }
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == ACTION_TOGGLE) {
+            LanflowControls.requestAction(context, "toggle")
+        }
+        super.onReceive(context, intent)
+    }
+
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        updateWidgets(context, appWidgetManager, appWidgetIds, LanflowControls.currentState(context))
+    }
+
+    private data class Quad(val dot: Int, val subColor: Int, val btnBg: Int, val active: Boolean)
+}

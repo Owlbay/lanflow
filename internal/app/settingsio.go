@@ -417,7 +417,7 @@ func (s *Service) mergeManualNodes(in []model.ManualNode) (int, error) {
 		return added, nil
 	}
 	p.discard()
-	if !hasSub && len(old) == 0 && bin != "" {
+	if !hasSub && len(old) == 0 && bin != "" && !onAndroid() {
 		_ = s.startLocked()
 	}
 	return added, nil

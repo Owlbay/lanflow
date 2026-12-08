@@ -271,16 +271,24 @@ func exportTrafficStats(e *env.Env, rangeKey, format string) {
 // cards are the five totals.
 func (p *Page) cards(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	phone := p.e.Phone
+	materialPhone := phone && env.Material()
 	card := func(label, value string) {
 		col := ui.Column(c).Grow(1).Gap(3).Padding(10, 12).Radius(10).Background(t.Surface).Border(1, t.Border)
 		if phone {
 			col.Padding(8, 10)
+			if materialPhone {
+				col.MinWidth(0).Clip()
+			}
 		}
 		col.Children(func() {
-			ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).SingleLine()
+			lbl := ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).SingleLine()
 			v := ui.Text(c, value).FontSize(20).FontWeight(600).FontFeatures("tnum").SingleLine()
 			if phone {
 				v.FontSize(16)
+				if materialPhone {
+					lbl.MinWidth(0)
+					v.Shrink(1).MinWidth(0)
+				}
 			}
 		})
 	}
@@ -318,19 +326,31 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 		title = i18n.T("今天（按小时）")
 	}
 	ui.Column(c).Gap(6).Padding(10, 12).Radius(10).Background(t.Surface).Border(1, t.Border).Grow(1).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Text(c, title).FontSize(12).FontWeight(600).SingleLine()
+		materialPhone := p.e.Phone && env.Material()
+		hdr := ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap()
+		if materialPhone {
+			hdr.GapY(4)
+		}
+		hdr.Children(func() {
+			tTxt := ui.Text(c, title).FontSize(12).FontWeight(600).SingleLine()
+			if materialPhone {
+				tTxt.Shrink(1).MinWidth(0)
+			}
 			if ui.Segmented(c.Key("metric"), &p.metric, i18n.T("按流量"), i18n.T("按请求数")).Label(i18n.T("统计指标")).Changed() {
 				p.syncMetricSort()
 			}
 			ui.Spacer(c)
+			var pTxt ui.Element
 			if byReq {
 				legend(c, t, i18n.T("请求数"), t.Accent)
-				ui.Text(c, i18n.Tf("峰值 %s", env.FmtInt(peak))).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+				pTxt = ui.Text(c, i18n.Tf("峰值 %s", env.FmtInt(peak))).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
 			} else {
 				legend(c, t, i18n.T("下载"), t.Accent)
 				legend(c, t, i18n.T("上传"), t.TextMuted.Alpha(0.55))
-				ui.Text(c, i18n.Tf("峰值 %s", env.FmtBytes(peak))).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+				pTxt = ui.Text(c, i18n.Tf("峰值 %s", env.FmtBytes(peak))).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+			}
+			if materialPhone {
+				pTxt.Shrink(0)
 			}
 		})
 		if p.selectedBar >= 0 && p.selectedBar < len(series) {

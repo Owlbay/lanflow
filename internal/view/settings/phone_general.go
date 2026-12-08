@@ -68,7 +68,10 @@ func infoRow(c *ui.Context, label, desc, value string) {
 			}
 		})
 		if value != "" {
-			ui.Text(c, value).FontSize(15).TextColor(t.TextMuted).SingleLine().Shrink(1).MaxWidth(170).FontFeatures("tnum")
+			val := ui.Text(c, value).FontSize(15).TextColor(t.TextMuted).SingleLine().Shrink(1).MaxWidth(170).FontFeatures("tnum")
+			if env.Material() {
+				val.MinWidth(0).MaxWidth(135)
+			}
 		}
 	})
 }
@@ -103,12 +106,16 @@ func httpURL(v string) bool {
 func (p *Page) phoneGeneral(c *ui.Context, t *ui.Theme, s model.Settings) {
 	e := p.e
 	e.Kit.Section(c, i18n.T("常规"), "", func() { p.lookRows(c, s) })
-	e.Kit.Section(c, i18n.T("功能"), "", func() {
-		p.switchRow(c, i18n.T("抓包（HTTPS 解密）"), i18n.T("显示「抓包」页，可按域名或程序解密 HTTPS 请求；关闭时同时停止解密"), s.CaptureEnabled, func(on bool) {
-			s.CaptureEnabled = on
-			p.save(s, "", nil)
+	if env.Material() {
+		p.phoneAndroidNotifyBattery(c, s)
+	} else {
+		e.Kit.Section(c, i18n.T("功能"), "", func() {
+			p.switchRow(c, i18n.T("抓包（HTTPS 解密）"), i18n.T("显示「抓包」页，可按域名或程序解密 HTTPS 请求；关闭时同时停止解密"), s.CaptureEnabled, func(on bool) {
+				s.CaptureEnabled = on
+				p.save(s, "", nil)
+			})
 		})
-	})
+	}
 	phoneBlock(c, i18n.T("数据"), i18n.T("设置、覆写与自定义规则保存为 lanflow.yaml；导入会按文件内容应用"), func() {
 		if env.ActionRow(c, i18n.T("导出设置…"), false, false).Clicked() {
 			p.export.subs = false
@@ -163,7 +170,8 @@ func (p *Page) phoneKernel(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 			s.LogLevel = mapValue(v, lvlOpts, lvlVals)
 			p.save(s, "", nil)
 		})
-		if env.ActionRow(c, i18n.T("重启内核"), false, st.Core == model.CoreMissing || st.Core == model.CoreStarting).Clicked() {
+		// Android starts and stops the core with the VPN switch only.
+		if !env.Material() && env.ActionRow(c, i18n.T("重启内核"), false, st.Core == model.CoreMissing || st.Core == model.CoreStarting).Clicked() {
 			e.Run(e.API.RestartCore, i18n.T("内核已重启"))
 		}
 	})

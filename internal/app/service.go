@@ -73,6 +73,9 @@ type Service struct {
 	streamWG     sync.WaitGroup
 	background   atomic.Bool // the window is out of sight (SetBackground, streams.go)
 	trimming     atomic.Bool // a background memory trim is running (SetBackground)
+	notifyBusy   atomic.Bool // an Android notification update is in flight (android.go)
+	notifyAgain  atomic.Bool // a forced update came while one was in flight
+	lastNotify   time.Time   // last Android notification update (guarded by mu)
 
 	probeMu    sync.Mutex // debounces the automatic main-exit probe
 	selMu      sync.Mutex // guards selections (selections.go)
@@ -197,31 +200,33 @@ type state struct {
 
 	notices []Notice
 
-	coreBin       string // resolved binary ("" when missing)
-	probePort     int
-	weSetProxy    bool           // Lanflow pointed the system proxy at itself
-	tunRunner     bool           // the manager currently uses the helper runner
-	rootStoppedAt time.Time      // when a helper-run (root) core last went away; see portwait.go
-	stray         *strayRun      // a core of the previous run found at start (takeover.go)
-	helperOK      bool           // helper.Check passed at last check
-	helperStale   bool           // last Check: installed helper of another version/protocol
-	helperSlow    bool           // last Check timed out: the helper may be there but slow to answer
-	runningTUN    bool           // the running config has TUN enabled
-	coexist       atrust.Info    // aTrust found beside Lanflow (coexist.go)
-	tailscale     tailscale.Info // Tailscale found beside Lanflow (tailscale.go)
-	tsMisses      int            // detections in a row that missed Tailscale while its layer is on
-	tsNotified    bool           // the 「检测到 Tailscale」 toast was shown in this run
+	coreBin          string // resolved binary ("" when missing)
+	probePort        int
+	weSetProxy       bool                         // Lanflow pointed the system proxy at itself
+	tunRunner        bool                         // the manager currently uses the helper runner
+	rootStoppedAt    time.Time                    // when a helper-run (root) core last went away; see portwait.go
+	stray            *strayRun                    // a core of the previous run found at start (takeover.go)
+	helperOK         bool                         // helper.Check passed at last check
+	helperStale      bool                         // last Check: installed helper of another version/protocol
+	helperSlow       bool                         // last Check timed out: the helper may be there but slow to answer
+	runningTUN       bool                         // the running config has TUN enabled
+	coexist          atrust.Info                  // aTrust found beside Lanflow (coexist.go)
+	tailscale        tailscale.Info               // Tailscale found beside Lanflow (tailscale.go)
+	tsMisses         int                          // detections in a row that missed Tailscale while its layer is on
+	tsNotified       bool                         // the 「检测到 Tailscale」 toast was shown in this run
 	lastAutoStart    time.Time                    // updated on auto-restart; clearing resets crashAttempts (e2e compat)
 	crashAttempts    int                          // consecutive crash recovery attempts in current window
 	crashWindowStart time.Time                    // start of the current crash counting window
 	crashGen         uint64                       // bumped on manual Start/Stop/Restart/Shutdown to cancel pending retries
 	crashTimer       *time.Timer                  // pending exponential-backoff restart timer
 	autoFail         map[string]autoUpdateFailure // subscription ID → failed auto updates (subs.go)
-	youDone       bool                         // You() fetched (or being fetched) for this start
-	youBusy       bool                         // a fetchYou loop is running
-	youGen        int                          // bumps to stop an older fetchYou loop
-	hintDone      bool                         // the system-proxy hint bubble was dismissed or the proxy was turned on once (hintFile)
-	hintSaving    bool                         // hintFile write in flight
+	youDone          bool                         // You() fetched (or being fetched) for this start
+	youBusy          bool                         // a fetchYou loop is running
+	youGen           int                          // bumps to stop an older fetchYou loop
+	hintDone         bool                         // the system-proxy hint bubble was dismissed or the proxy was turned on once (hintFile)
+	hintSaving       bool                         // hintFile write in flight
+	androidBattery   model.AndroidBatteryStatus   // Android battery optimization and WakeLock state (android.go)
+	appIcons         map[string][]byte            // cached Android app PNG icons (android.go)
 }
 
 var _ API = (*Service)(nil)
@@ -478,6 +483,11 @@ func (s *Service) run() {
 	s.goBackground(s.geoAutoUpdateLoop)
 	s.goBackground(func() { s.stats.loop(s.rootCtx) })
 	s.goBackground(s.captureLoop)
+	if s.d.android != nil {
+		s.goBackground(s.refreshAndroidBattery)
+		s.goBackground(s.watchAndroidCommands)
+		s.pushAndroidExternalState()
+	}
 }
 
 func (s *Service) goBackground(fn func()) {
@@ -582,6 +592,10 @@ func (s *Service) bootstrap() {
 
 	if s.rootCtx.Err() != nil || pending {
 		return // the recovery answer decides whether to start
+	}
+	if onAndroid() {
+		// On Android the core IS the system VPN; never auto-start it on app open.
+		return
 	}
 	_, hasSub := s.d.store.Current()
 	hasConfig := hasSub || len(s.d.store.ManualNodes()) > 0
@@ -1120,6 +1134,7 @@ func copySettings(in model.Settings) model.Settings {
 	out.Shortcuts = append([]model.Shortcut(nil), in.Shortcuts...)
 	out.SSIDRules = append([]model.SSIDRule(nil), in.SSIDRules...)
 	out.AgentGrants = append([]model.AgentGrant(nil), in.AgentGrants...)
+	out.Android = in.Android.Clone()
 	return out
 }
 
