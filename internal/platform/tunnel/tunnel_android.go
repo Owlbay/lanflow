@@ -480,9 +480,10 @@ func logTail(path string, n int) string {
 }
 
 // SetAppProxy records the per-app routing and WakeLock configuration for the
-// next VPN start.
+// next VPN start; a changed WakeLock also applies to the VPN running now.
 func (t *androidTunnel) SetAppProxy(opt AppProxyOption) {
 	t.runner.mu.Lock()
+	wakeChanged := t.runner.appProxy.WakeLock != opt.WakeLock
 	t.runner.appProxy = AppProxyOption{
 		Mode:             opt.Mode,
 		Packages:         append([]string(nil), opt.Packages...),
@@ -490,6 +491,11 @@ func (t *androidTunnel) SetAppProxy(opt AppProxyOption) {
 		WakeLock:         opt.WakeLock,
 	}
 	t.runner.mu.Unlock()
+	if wakeChanged {
+		if v, err := vpn(); err == nil {
+			_ = v.SetWakeLock(opt.WakeLock)
+		}
+	}
 }
 
 // UpdateNotification formats split proxy/direct speed stats and updates the
@@ -519,6 +525,7 @@ func (t *androidTunnel) UpdateNotification(st NotificationStats) {
 		Text:      text,
 		SubText:   sub,
 		ShowSpeed: st.ShowSpeed,
+		StopLabel: i18n.T("停止"),
 	})
 }
 

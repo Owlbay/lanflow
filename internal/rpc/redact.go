@@ -18,7 +18,7 @@ import (
 // subscription links never leave the app.
 
 // binaryResults are methods whose results are image bytes, not text.
-var binaryResults = map[string]bool{"IconData": true, "ProcessIcon": true}
+var binaryResults = map[string]bool{"IconData": true, "ProcessIcon": true, "AppIcon": true}
 
 // redactResults prepares the results of method for an agent.
 func redactResults(method string, res []any) []any {

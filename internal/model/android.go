@@ -21,7 +21,7 @@ type AndroidSettings struct {
 	AppProxyMode     string   `json:",omitempty"` // "all", "allowlist", "blocklist"
 	AppProxyPackages []string `json:",omitempty"` // package names
 	BypassSystemApps bool     `json:",omitempty"`
-	NotifySpeed      bool     `json:",omitempty"` // show live proxy/direct split speed in VPN notification
+	NotifySpeed      bool     // live proxy/direct split speed in the VPN notification; no omitempty: it defaults to true, so false must be written
 	BatteryMode      string   `json:",omitempty"` // "balanced", "performance", "powersaver"
 	WakeLock         bool     `json:",omitempty"` // hold partial WakeLock while VPN runs
 }

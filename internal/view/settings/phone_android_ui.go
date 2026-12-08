@@ -17,10 +17,14 @@ import (
 )
 
 const (
-	appIconDisplaySize  = 36
-	appIconDecodeEdge   = 72
-	maxConcurrentIcons  = 4
-	maxAppIconBitmapCap = 256
+	appIconDisplaySize = 36
+	appIconDecodeEdge  = 72
+	maxConcurrentIcons = 4
+	// maxAppIconBitmapCap bounds the decoded icons kept while the page is
+	// open (about 20 KB each). Every row asks each frame, so at the bound
+	// new icons are not loaded (the initial shows) rather than old ones
+	// dropped, which would load them all again, round and round.
+	maxAppIconBitmapCap = 512
 )
 
 type androidAppsUI struct {
@@ -35,6 +39,11 @@ type androidAppsUI struct {
 	iconLoading  map[string]bool
 	iconFail     map[string]bool
 	iconInFlight int
+	// draft is the package list being ticked, saved once (applyAppDraft:
+	// 应用更改 or leaving the page) instead of at each tick, each of which
+	// would rebuild the VPN; draftSet says whether there is one.
+	draft    []string
+	draftSet bool
 }
 
 // AppProxySummary returns a short summary of the per-app proxy configuration
@@ -93,7 +102,36 @@ func (p *Page) openAndroidAppProxy() {
 	if !p.androidApps.loaded && !p.androidApps.loading {
 		p.loadAndroidApps()
 	}
+	p.dropAppDraft()
 	p.pushPage(i18n.T("分应用代理"), p.phoneAppProxyPage)
+	p.sub.back = p.applyAppDraft
+}
+
+// appPackages is the package list shown: the draft, or the saved one.
+func (p *Page) appPackages(s model.Settings) []string {
+	if p.androidApps.draftSet {
+		return p.androidApps.draft
+	}
+	return s.Android.AppProxyPackages
+}
+
+// appDraftChanged reports whether the draft differs from what is saved.
+func (p *Page) appDraftChanged(s model.Settings) bool {
+	return p.androidApps.draftSet && !slices.Equal(p.androidApps.draft, s.Android.AppProxyPackages)
+}
+
+func (p *Page) dropAppDraft() {
+	p.androidApps.draft, p.androidApps.draftSet = nil, false
+}
+
+// applyAppDraft saves the ticked packages in one go, if they changed.
+func (p *Page) applyAppDraft() {
+	s := p.current()
+	if p.appDraftChanged(s) {
+		s.Android.AppProxyPackages = slices.Clone(p.androidApps.draft)
+		p.save(s, "", nil)
+	}
+	p.dropAppDraft()
 }
 
 func (p *Page) loadAndroidApps() {
@@ -132,6 +170,7 @@ func (p *Page) applyAutoSelectApps(targetMode string) {
 		return
 	}
 	pkgs := model.AutoSelectAndroidApps(p.androidApps.apps, targetMode)
+	p.dropAppDraft()
 	next := p.current()
 	next.Android.AppProxyMode = targetMode
 	next.Android.AppProxyPackages = pkgs
@@ -151,7 +190,8 @@ func (p *Page) applyAutoSelectApps(targetMode string) {
 }
 
 func (p *Page) requestAppIcon(pkg string) {
-	if pkg == "" || p.androidApps.iconLoading[pkg] || p.androidApps.iconFail[pkg] || p.androidApps.iconInFlight >= maxConcurrentIcons {
+	if pkg == "" || p.androidApps.iconLoading[pkg] || p.androidApps.iconFail[pkg] || p.androidApps.iconInFlight >= maxConcurrentIcons ||
+		len(p.androidApps.icons) >= maxAppIconBitmapCap {
 		return
 	}
 	if p.androidApps.icons != nil {
@@ -190,8 +230,6 @@ func (p *Page) requestAppIcon(pkg string) {
 		}
 		if p.androidApps.icons == nil {
 			p.androidApps.icons = make(map[string]ui.ImageSource)
-		} else if len(p.androidApps.icons) >= maxAppIconBitmapCap {
-			clear(p.androidApps.icons)
 		}
 		p.androidApps.icons[pkg] = ui.NewBitmap(decoded)
 	})
@@ -304,6 +342,8 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 				if mode != m.key {
 					next := p.current()
 					next.Android.AppProxyMode = m.key
+					next.Android.AppProxyPackages = slices.Clone(p.appPackages(next))
+					p.dropAppDraft()
 					p.save(next, "", nil)
 				}
 			}
@@ -333,9 +373,34 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 		})
 	})
 
-	selected := make(map[string]bool, len(s.Android.AppProxyPackages))
-	for _, pkg := range s.Android.AppProxyPackages {
+	pkgs := p.appPackages(s)
+	selected := make(map[string]bool, len(pkgs))
+	for _, pkg := range pkgs {
 		selected[pkg] = true
+	}
+	if mode == model.AndroidAppProxyAllowlist && p.androidApps.loaded && !anyInstalled(p.androidApps.apps, selected) {
+		// The VPN cannot allow no app: Android then routes them all.
+		phoneDangerNote(c, i18n.T("还没有选择已安装的应用：在选择之前，所有应用都会走代理。"))
+	}
+	if p.appDraftChanged(s) {
+		ui.Row(c).FillWidth().Gap(8).Children(func() {
+			apply := ui.ButtonBase(c.Key("app-proxy-apply")).MinHeight(env.TouchSize).Grow(1).Radius(12).
+				Background(t.Accent).Center().Label(i18n.T("应用更改")).Disabled(p.saving).Cursor(ui.CursorPointer)
+			apply.Children(func() {
+				ui.Text(c, i18n.Tf("应用更改（已选 %d）", len(pkgs))).FontSize(14).FontWeight(600).TextColor(t.AccentText)
+			})
+			if apply.Clicked() {
+				p.applyAppDraft()
+			}
+			undo := ui.ButtonBase(c.Key("app-proxy-undo")).MinHeight(env.TouchSize).PaddingX(14).Radius(12).
+				Background(t.Surface).Border(1, t.Border).Center().Label(i18n.T("放弃")).Cursor(ui.CursorPointer)
+			undo.Children(func() {
+				ui.Text(c, i18n.T("放弃")).FontSize(14)
+			})
+			if undo.Clicked() {
+				p.dropAppDraft()
+			}
+		})
 	}
 
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -349,13 +414,14 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 		if autoBtn.Clicked() {
 			p.applyAutoSelectApps(mode)
 		}
-		if len(s.Android.AppProxyPackages) > 0 {
+		if len(pkgs) > 0 {
 			clr := ui.ButtonBase(c.Key("app-proxy-clear")).MinHeight(env.TouchSize).PaddingX(12).Radius(12).
 				Background(t.Surface).Border(1, t.Border).Center().Label(i18n.T("清空已选")).Cursor(ui.CursorPointer)
 			clr.Children(func() {
 				ui.Text(c, i18n.T("清空")).FontSize(13).TextColor(t.Danger)
 			})
 			if clr.Clicked() {
+				p.dropAppDraft()
 				next := p.current()
 				next.Android.AppProxyPackages = nil
 				p.save(next, "", nil)
@@ -409,7 +475,7 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 		return
 	}
 
-	phoneBlock(c, i18n.Tf("已安装应用（已选 %d）", len(s.Android.AppProxyPackages)), "", func() {
+	phoneBlock(c, i18n.Tf("已安装应用（已选 %d）", len(pkgs)), "", func() {
 		for _, app := range shown {
 			pkg := app.Package
 			isSel := selected[pkg]
@@ -438,21 +504,26 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 				}
 			})
 			if row.Clicked() {
-				next := p.current()
+				// Only the draft: saving here would rebuild the VPN per tick.
+				draft := slices.Clone(pkgs)
 				if isSel {
-					next.Android.AppProxyPackages = slices.DeleteFunc(slices.Clone(next.Android.AppProxyPackages), func(v string) bool {
-						return v == pkg
-					})
-				} else {
-					pkgs := slices.Clone(next.Android.AppProxyPackages)
-					if !slices.Contains(pkgs, pkg) {
-						pkgs = append(pkgs, pkg)
-					}
-					slices.Sort(pkgs)
-					next.Android.AppProxyPackages = pkgs
+					draft = slices.DeleteFunc(draft, func(v string) bool { return v == pkg })
+				} else if !slices.Contains(draft, pkg) {
+					draft = append(draft, pkg)
+					slices.Sort(draft)
 				}
-				p.save(next, "", nil)
+				p.androidApps.draft, p.androidApps.draftSet = draft, true
 			}
 		}
 	})
+}
+
+// anyInstalled reports whether a selected package is installed.
+func anyInstalled(apps []model.InstalledApp, selected map[string]bool) bool {
+	for _, a := range apps {
+		if selected[a.Package] {
+			return true
+		}
+	}
+	return false
 }

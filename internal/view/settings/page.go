@@ -246,7 +246,7 @@ func (p *Page) View(c *ui.Context) {
 }
 
 func (p *Page) handleArg(a string) {
-	p.sub = nil         // a section asked for opens on its list
+	p.sub = nil // a section asked for opens on its list
 	switch a {
 	case "proxy:app-proxy":
 		p.requestTab(tabProxy)

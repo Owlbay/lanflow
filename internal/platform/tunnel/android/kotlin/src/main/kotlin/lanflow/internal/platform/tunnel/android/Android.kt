@@ -75,6 +75,10 @@ private class AndroidVPN : VPN {
         LanflowVpnService.updateNotification(st)
     }
 
+    override fun setWakeLock(on: Boolean) {
+        LanflowVpnService.setWakeLock(on)
+    }
+
     override suspend fun installedApps(): List<AppInfo> = withContext(Dispatchers.IO) {
         val ctx = Native.context
         val pm = ctx.packageManager
