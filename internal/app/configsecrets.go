@@ -513,29 +513,3 @@ func decodeLocalVaultKey(raw []byte) ([]byte, error) {
 func (s *Service) localVault() *profile.Vault {
 	return s.vault.Load()
 }
-
-// initLocalVault initializes (or refreshes) the service's local vault from
-// s.secretStore() and wires it into the underlying profile store when
-// supported.
-func (s *Service) initLocalVault() error {
-	v, err := loadOrCreateLocalVault(s.secretStore())
-	if err != nil {
-		if s.alog != nil {
-			s.alog.Warnf("local vault: unavailable (%v); continuing without local encryption", err)
-		}
-		return err
-	}
-	s.vault.Store(v)
-	if v == nil {
-		return nil
-	}
-	if vs, ok := s.d.store.(interface{ SetVault(*profile.Vault) error }); ok {
-		if serr := vs.SetVault(v); serr != nil {
-			if s.alog != nil {
-				s.alog.Errorf("local vault: unlock profile store: %v", serr)
-			}
-			return serr
-		}
-	}
-	return nil
-}

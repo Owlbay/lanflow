@@ -306,15 +306,21 @@ func TestUpdateAllSubscriptionsBoundedParallelAndBarrier(t *testing.T) {
 		maxInFlight   atomic.Int32
 		urlCompleted  atomic.Int32
 		phase1DoneAll atomic.Bool
+		sawStartTotal atomic.Bool
 		sawProgress   atomic.Bool
 	)
 
 	// Observe Status().SubsUpdatingDone / SubsUpdatingTotal via OnChange.
+	// Note: emitter coalesces TopicStatus/TopicSubs within coalesceWindow (100ms),
+	// so intermediate done increments are also sampled deterministically inside fetchFn.
 	off := h.s.OnChange(func(topic Topic) {
 		if topic == TopicStatus || topic == TopicSubs {
 			st := h.s.Status()
-			if st.SubsUpdatingTotal == numURL+2 && st.SubsUpdatingDone > 0 && st.SubsUpdatingDone <= numURL+2 {
-				sawProgress.Store(true)
+			if st.SubsUpdatingTotal == numURL+2 {
+				sawStartTotal.Store(true)
+				if st.SubsUpdatingDone > 0 && st.SubsUpdatingDone <= numURL+2 {
+					sawProgress.Store(true)
+				}
 			}
 		}
 	})
@@ -329,7 +335,14 @@ func TestUpdateAllSubscriptionsBoundedParallelAndBarrier(t *testing.T) {
 					break
 				}
 			}
+			// Once any earlier worker has finished, Status() must reflect SubsUpdatingDone > 0.
+			if st := h.s.Status(); st.SubsUpdatingTotal == numURL+2 && st.SubsUpdatingDone > 0 && st.SubsUpdatingDone <= numURL+2 {
+				sawProgress.Store(true)
+			}
 			time.Sleep(40 * time.Millisecond)
+			if st := h.s.Status(); st.SubsUpdatingTotal == numURL+2 && st.SubsUpdatingDone > 0 && st.SubsUpdatingDone <= numURL+2 {
+				sawProgress.Store(true)
+			}
 			inFlight.Add(-1)
 			if urlCompleted.Add(1) == numURL {
 				phase1DoneAll.Store(true)
@@ -382,6 +395,9 @@ func TestUpdateAllSubscriptionsBoundedParallelAndBarrier(t *testing.T) {
 	}
 
 	// Progress must have been observed during batch and cleared after return.
+	if !sawStartTotal.Load() {
+		t.Fatal("expected OnChange to observe SubsUpdatingTotal at start of UpdateAllSubscriptions")
+	}
 	if !sawProgress.Load() {
 		t.Fatal("expected SubsUpdatingDone/SubsUpdatingTotal progress during UpdateAllSubscriptions")
 	}

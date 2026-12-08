@@ -423,19 +423,6 @@ func containsFold(s, lowerQuery string) bool {
 	return strings.Contains(strings.ToLower(s), lowerQuery)
 }
 
-// matches reports whether any of parts contains q, a lowerQuery.
-func matches(q string, parts ...string) bool {
-	if q == "" {
-		return true
-	}
-	for _, s := range parts {
-		if containsFold(s, q) {
-			return true
-		}
-	}
-	return false
-}
-
 // ---- custom rules ----
 
 // bigCustom is the custom rule count from which they show in a virtual

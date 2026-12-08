@@ -832,7 +832,7 @@ func TestSubRowsHitAndDisabledFilters(t *testing.T) {
 		t.Fatalf("onlyDisabled: pos=%v total=%d", pos, total)
 	}
 	matchPtr = &p.sub.match[0]
-	pos, _ = p.subRows(rules)
+	_, _ = p.subRows(rules)
 	if &p.sub.match[0] != matchPtr {
 		t.Fatalf("onlyDisabled cache not reused when disabled mask unchanged")
 	}

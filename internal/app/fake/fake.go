@@ -48,6 +48,7 @@ type Fake struct {
 	rules              []model.Rule
 	custom             []model.CustomRule
 	manualNodes        []model.ManualNode
+	manualSeq          int
 	chains             []model.ProxyChain
 	aggs               map[string]model.AggregateSpec // aggregate subscriptions' specs (aggregate.go)
 	aggTpls            []model.AggregateTemplate      // aggregate templates of the user's own
@@ -1214,7 +1215,8 @@ func (f *Fake) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 		}
 		n = v
 		if n.ID == "" {
-			n.ID = fmt.Sprintf("m%d", time.Now().UnixNano())
+			f.manualSeq++
+			n.ID = fmt.Sprintf("m%d-%d", time.Now().UnixNano(), f.manualSeq)
 			f.manualNodes = append(f.manualNodes, n)
 		} else {
 			found := false
