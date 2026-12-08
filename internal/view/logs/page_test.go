@@ -9,7 +9,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/colwidth"
 	"lanflow/internal/view/env"
 )
 
@@ -224,5 +226,87 @@ func TestLineColors(t *testing.T) {
 	}
 	if text, tm := lineColors("info", th); text != th.Text || tm != th.TextMuted {
 		t.Errorf("info colours %v %v", text, tm)
+	}
+}
+
+// TestDynamicLogsDoNotPolluteMeasureCache verifies that rendering >512 unique
+// increasingly-long log lines neither inserts into nor evicts the global
+// colwidth.measureCache, while still measuring and caching msgW/timeW/levelW.
+func TestDynamicLogsDoNotPolluteMeasureCache(t *testing.T) {
+	origLang := i18n.Lang()
+	i18n.SetLang(i18n.ZH)
+	defer i18n.SetLang(origLang)
+
+	base := time.Date(2026, 11, 8, 10, 21, 0, 0, time.Local)
+	api := &logAPI{
+		Fake: fake.NewInstant(),
+		logs: []model.LogEntry{
+			{Time: base, Level: "info", Payload: "initial log line"},
+		},
+	}
+	e, _ := testEnv(api)
+	p := New(e)
+
+	seedDone := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		if !seedDone {
+			seedDone = true
+			for i := 0; i < 16; i++ {
+				colwidth.Text(c, "", 0, 0, fmt.Sprintf("sentinel-header-%02d", i))
+			}
+		}
+		p.View(c)
+	}, 400, 120)
+
+	if !p.colMetrics.ok || p.colMetrics.timeW <= 0 || p.colMetrics.levelW <= 0 {
+		t.Fatalf("colMetrics not populated: %+v", p.colMetrics)
+	}
+	if !p.vis.msgOK || p.vis.msgW <= 0 {
+		t.Fatalf("vis msgW not populated: ok=%v msgW=%v", p.vis.msgOK, p.vis.msgW)
+	}
+	initialMsgW := p.vis.msgW
+	cacheBaseline := colwidth.MeasureCacheLen()
+	if cacheBaseline < 16 {
+		t.Fatalf("expected sentinel entries in measureCache, got %d", cacheBaseline)
+	}
+
+	// Render 520 (> maxMeasureCache=512) unique, strictly longer log payloads.
+	for i := 0; i < 520; i++ {
+		payload := fmt.Sprintf("dynamic-payload-%04d %s", i, strings.Repeat("a", i+32))
+		api.logs[0] = model.LogEntry{
+			Time:    base.Add(time.Duration(i+1) * time.Second),
+			Level:   "info",
+			Payload: payload,
+		}
+		tt.Frame()
+		if got := colwidth.MeasureCacheLen(); got != cacheBaseline {
+			t.Fatalf("frame %d polluted/evicted measureCache: got %d, want %d", i, got, cacheBaseline)
+		}
+	}
+	if p.vis.msgW <= initialMsgW {
+		t.Fatalf("expected msgW to grow for longer payloads: %v <= %v", p.vis.msgW, initialMsgW)
+	}
+
+	// Appending a shorter line preserves the cached longest measurement.
+	prevLongest := p.vis.msgLongest
+	prevMsgW := p.vis.msgW
+	api.logs = append(api.logs, model.LogEntry{
+		Time:    base.Add(700 * time.Second),
+		Level:   "info",
+		Payload: "short",
+	})
+	tt.Frame()
+	if p.vis.msgLongest != prevLongest || p.vis.msgW != prevMsgW {
+		t.Fatalf("shorter log invalidated msg cache: longest %q->%q, msgW %v->%v", prevLongest, p.vis.msgLongest, prevMsgW, p.vis.msgW)
+	}
+	if got := colwidth.MeasureCacheLen(); got != cacheBaseline {
+		t.Fatalf("shorter log changed measureCache len: got %d, want %d", got, cacheBaseline)
+	}
+
+	// Language switch updates cached levelW/timeW metrics.
+	i18n.SetLang(i18n.EN)
+	tt.Frame()
+	if p.colMetrics.lang != i18n.EN || p.vis.msgLang != i18n.EN {
+		t.Fatalf("language change did not refresh caches: colMetrics.lang=%q vis.msgLang=%q", p.colMetrics.lang, p.vis.msgLang)
 	}
 }

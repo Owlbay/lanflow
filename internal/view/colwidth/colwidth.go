@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+
+	"lanflow/internal/i18n"
 )
 
 type measureKey struct {
@@ -90,4 +92,52 @@ func Text(c *ui.Context, family string, size, pad float32, texts ...string) floa
 		}
 	}
 	return float32(math.Ceil(float64(widest))) + pad
+}
+
+// MeasureCacheLen returns the number of entries currently held in the
+// process-wide text measurement cache. Intended for diagnostics and tests.
+func MeasureCacheLen() int {
+	measureMu.Lock()
+	defer measureMu.Unlock()
+	return len(measureCache)
+}
+
+// FittedCols caches the result of Fit across frames until the UI language,
+// locale, or relevant theme metrics (Font, FontSize, Spacing) change, or
+// Invalidate is called. It is owned by a single view on the UI thread and
+// requires no locking.
+type FittedCols struct {
+	valid   bool
+	cols    []ui.TableColumn
+	lang    string
+	locale  string
+	font    string
+	size    float32
+	spacing float32
+}
+
+// Get returns the cached fitted columns if the language, locale, and theme
+// metrics match; otherwise it calls build to construct the translated column
+// slice, fits it with Fit, caches the result, and returns it.
+func (f *FittedCols) Get(c *ui.Context, build func() []ui.TableColumn) []ui.TableColumn {
+	lang := i18n.Lang()
+	locale := c.Locale()
+	t := c.Theme()
+	if f.valid && f.lang == lang && f.locale == locale && f.font == t.Font && f.size == t.FontSize && f.spacing == t.Spacing {
+		return f.cols
+	}
+	f.cols = Fit(c, build())
+	f.lang = lang
+	f.locale = locale
+	f.font = t.Font
+	f.size = t.FontSize
+	f.spacing = t.Spacing
+	f.valid = true
+	return f.cols
+}
+
+// Invalidate clears the cached columns so the next Get rebuilds and re-fits them.
+func (f *FittedCols) Invalidate() {
+	f.valid = false
+	f.cols = nil
 }

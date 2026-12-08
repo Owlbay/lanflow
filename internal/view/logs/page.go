@@ -6,6 +6,7 @@ package logs
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -53,6 +54,17 @@ type Page struct {
 	// wrap breaks long lines over several rows instead of cutting them
 	// at the window's edge (⋯ 自动换行).
 	wrap bool
+	// colMetrics caches timeW and levelW keyed by (lang, locale, theme.Font, theme.FontSize)
+	// so steady-state frames avoid locking colwidth.measureMu or allocating slices.
+	colMetrics struct {
+		ok     bool
+		lang   string
+		locale string
+		font   string
+		size   float32
+		timeW  float32
+		levelW float32
+	}
 }
 
 // isApp reports whether Lanflow's own log is shown.
@@ -140,6 +152,15 @@ type visCache struct {
 	first, last model.LogEntry
 	idx         []int
 	longest     string
+	// Cached direct measurement of longest in the list's monospace 12pt font,
+	// avoiding the global colwidth.measureCache for dynamic log payloads.
+	msgOK      bool
+	msgW       float32
+	msgLongest string
+	msgFont    string
+	msgSize    float32
+	msgLang    string
+	msgLocale  string
 }
 
 // New returns the page.
@@ -248,7 +269,7 @@ func (p *Page) View(c *ui.Context) {
 			p.list.Label = func(i int) string { return all[vis[i]].Payload }
 			levelW := float32(0)
 			if !e.Phone {
-				levelW = levelWidth(c)
+				_, levelW = p.metrics(c)
 			}
 			if env.PhoneUI && e.Phone {
 				// Two lines an entry, wrapped: no sideways scrolling.
@@ -430,7 +451,25 @@ func (p *Page) visible(all []model.LogEntry, base uint64) []int {
 		}
 		out = append(out, i)
 	}
-	*vc = visCache{ok: true, source: p.source, base: base, n: len(all), level: min, query: q, idx: out, longest: longest}
+	prevMsgOK, prevMsgW, prevMsgLongest, prevMsgFont, prevMsgSize, prevMsgLang, prevMsgLocale :=
+		vc.msgOK, vc.msgW, vc.msgLongest, vc.msgFont, vc.msgSize, vc.msgLang, vc.msgLocale
+	*vc = visCache{
+		ok:         true,
+		source:     p.source,
+		base:       base,
+		n:          len(all),
+		level:      min,
+		query:      q,
+		idx:        out,
+		longest:    longest,
+		msgOK:      prevMsgOK,
+		msgW:       prevMsgW,
+		msgLongest: prevMsgLongest,
+		msgFont:    prevMsgFont,
+		msgSize:    prevMsgSize,
+		msgLang:    prevMsgLang,
+		msgLocale:  prevMsgLocale,
+	}
 	if len(all) > 0 {
 		vc.first, vc.last = all[0], all[len(all)-1]
 	}
@@ -498,10 +537,54 @@ func (p *Page) contentWidth(c *ui.Context, all []model.LogEntry, vis []int, leve
 			}
 		}
 	}
-	timeW := colwidth.Text(c, "monospace", 12, 0, "00:00:00")
-	msgW := colwidth.Text(c, "monospace", 12, 0, longest)
+	timeW, _ := p.metrics(c)
+	msgW := p.measureLongest(c, longest)
 	// paddingX(16*2) + 2*gap(10) + scrollbar room(16)
 	return timeW + levelW + msgW + 68
+}
+
+// measureLongest measures the widest visible log payload directly via
+// c.MeasureText without touching the global colwidth.measureCache, and
+// caches the result on p.vis until the payload, theme font/size, language,
+// or locale changes.
+func (p *Page) measureLongest(c *ui.Context, longest string) float32 {
+	t := c.Theme()
+	lang := i18n.Lang()
+	locale := c.Locale()
+	vc := &p.vis
+	if vc.msgOK && vc.msgLongest == longest && vc.msgFont == t.Font && vc.msgSize == t.FontSize && vc.msgLang == lang && vc.msgLocale == locale {
+		return vc.msgW
+	}
+	w, _ := c.MeasureText(0, ui.Span{Text: longest, Font: "monospace", Size: 12})
+	msgW := float32(math.Ceil(float64(w)))
+	vc.msgOK = true
+	vc.msgW = msgW
+	vc.msgLongest = longest
+	vc.msgFont = t.Font
+	vc.msgSize = t.FontSize
+	vc.msgLang = lang
+	vc.msgLocale = locale
+	return msgW
+}
+
+// metrics returns the cached time and level column widths for the current
+// language, locale, and theme font/size.
+func (p *Page) metrics(c *ui.Context) (timeW, levelW float32) {
+	t := c.Theme()
+	lang := i18n.Lang()
+	locale := c.Locale()
+	m := &p.colMetrics
+	if m.ok && m.lang == lang && m.locale == locale && m.font == t.Font && m.size == t.FontSize {
+		return m.timeW, m.levelW
+	}
+	m.timeW = colwidth.Text(c, "monospace", 12, 0, "00:00:00")
+	m.levelW = levelWidth(c)
+	m.lang = lang
+	m.locale = locale
+	m.font = t.Font
+	m.size = t.FontSize
+	m.ok = true
+	return m.timeW, m.levelW
 }
 
 // Topics are the service topics this page's view reads; the shell

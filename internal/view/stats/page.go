@@ -63,6 +63,7 @@ type Page struct {
 		lan   string
 		rows  []row
 	}
+	cols colwidth.FittedCols
 }
 
 // defaultChartH is the chart pane's height before the user drags it: the
@@ -353,7 +354,7 @@ func (p *Page) table(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 			e.Toast(i18n.T("已复制"), false)
 		}
 	}
-	cols := colwidth.Fit(c, env.I18nColumns(columns))
+	cols := p.cols.Get(c, func() []ui.TableColumn { return env.I18nColumns(columns) })
 	ui.Column(c).Grow(1).Radius(10).Border(1, t.Border).Clip().Children(func() {
 		ui.Table(c.Key("table"), &p.list, cols, len(rows), func(r, col int) {
 			p.cell(c, t, rows[r], cols[col].ID, q)

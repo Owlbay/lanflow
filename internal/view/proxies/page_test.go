@@ -2,7 +2,9 @@ package proxies
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -463,5 +465,227 @@ func TestDuplicateNodesAndSingleNodeDelay(t *testing.T) {
 	// Also verify it didn't fail to find the button and triggered pick().
 	if _, ok := tt.AccessByRole(ui.RoleButton, "BWH-VLESS"); !ok {
 		t.Fatalf("BWH-VLESS button missing")
+	}
+}
+
+// proxyCountAPI wraps fake.Fake to count API.Proxies() calls.
+type proxyCountAPI struct {
+	*fake.Fake
+	proxiesCalls atomic.Int32
+}
+
+func (a *proxyCountAPI) Proxies() model.ProxySnapshot {
+	a.proxiesCalls.Add(1)
+	return a.Fake.Proxies()
+}
+
+// TestLoadProxiesCaching verifies that loadProxies caches ProxySnapshot across
+// frames until TopicProxies fires, shares the cache between PhoneActions and
+// phoneView, and caches visibleGroups by (pxGen, st.Mode).
+func TestLoadProxiesCaching(t *testing.T) {
+	api := &proxyCountAPI{Fake: fake.NewInstant()}
+	e, _ := testEnv(api.Fake)
+	e.API = api
+	p := New(e)
+
+	tt := ui.NewTester(p.View, 900, 700)
+	for range 4 {
+		tt.Frame()
+	}
+	if got := api.proxiesCalls.Load(); got != 1 {
+		t.Fatalf("desktop 5 frames called Proxies() %d times, want 1", got)
+	}
+	if p.pxGen != 1 || !p.pxOK || len(p.groupNameSet) == 0 {
+		t.Fatalf("unexpected cache state: pxOK=%v pxGen=%d names=%d", p.pxOK, p.pxGen, len(p.groupNameSet))
+	}
+
+	// visibleGroups returns the same cached slice across frames when (pxGen, mode) is unchanged.
+	st := api.Status()
+	vis1 := p.visibleGroups(p.px, st)
+	vis2 := p.visibleGroups(p.px, st)
+	if len(vis1) == 0 || &vis1[0] != &vis2[0] {
+		t.Fatalf("expected visibleGroups cache hit for same (pxGen, mode)")
+	}
+	// Changing mode invalidates visibleGroups without reloading Proxies().
+	globalSt := st
+	globalSt.Mode = model.ModeGlobal
+	visGlobal := p.visibleGroups(p.px, globalSt)
+	if len(visGlobal) == 0 || visGlobal[0].Name != "GLOBAL" {
+		t.Fatalf("expected GLOBAL first in global mode, got %v", visGlobal)
+	}
+	if got := api.proxiesCalls.Load(); got != 1 {
+		t.Fatalf("mode-only visibleGroups change should not call Proxies(), got %d", got)
+	}
+
+	// Emitting TopicProxies (via SelectProxy) refreshes on the next frame and caches again.
+	if err := api.SelectProxy("节点选择", "新加坡 02"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	tt.Frame()
+	if got := api.proxiesCalls.Load(); got != 2 {
+		t.Fatalf("after TopicProxies + 3 frames, Proxies() called %d times, want 2", got)
+	}
+	if p.pxGen != 2 || p.px.Groups[0].Now != "新加坡 02" {
+		t.Fatalf("snapshot not refreshed: pxGen=%d now=%q", p.pxGen, p.px.Groups[0].Now)
+	}
+
+	// Phone mode: PhoneActions + View in the same frame share a single cached snapshot.
+	apiPhone := &proxyCountAPI{Fake: fake.NewInstant()}
+	ePhone, _ := testEnv(apiPhone.Fake)
+	ePhone.API = apiPhone
+	ePhone.Phone = true
+	pPhone := New(ePhone)
+	ttPhone := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			ui.Row(c).Children(func() { pPhone.PhoneActions(c) })
+			pPhone.View(c)
+		})
+	}, 400, 800)
+	for range 3 {
+		ttPhone.Frame()
+	}
+	if got := apiPhone.proxiesCalls.Load(); got != 1 {
+		t.Fatalf("phone PhoneActions+View over 4 frames called Proxies() %d times, want 1", got)
+	}
+}
+
+// TestFilterNodesCacheAndSortDelay verifies per-group filterCache hit and
+// invalidation across (pxGen, query, sort, hideTimeout, wantNodes), collapse
+// animation reuse, sortDelay stability/ordering, and zero-alloc containsFold.
+func TestFilterNodesCacheAndSortDelay(t *testing.T) {
+	api := fake.NewInstant()
+	e, _ := testEnv(api)
+	p := New(e)
+	px := p.loadProxies()
+	g := px.Groups[0]
+
+	// 1. Collapsed search caches only matched count (wantNodes == false, nodes == nil).
+	p.query = "香港"
+	matched := p.countMatches(g)
+	if matched != 2 {
+		t.Fatalf("countMatches(香港) = %d, want 2", matched)
+	}
+	entry, ok := p.filterCache[g.Name]
+	if !ok || entry.key.wantNodes || entry.nodes != nil || entry.matched != 2 {
+		t.Fatalf("unexpected collapsed cache entry: %+v (ok=%v)", entry, ok)
+	}
+
+	// 2. Expanding upgrades the cache entry to wantNodes == true and caches nodes.
+	n1 := p.filterNodes(g, px)
+	if len(n1) != 2 {
+		t.Fatalf("filterNodes(香港) = %v, want 2 nodes", n1)
+	}
+	entry, ok = p.filterCache[g.Name]
+	if !ok || !entry.key.wantNodes || len(entry.nodes) != 2 || entry.matched != 2 {
+		t.Fatalf("unexpected expanded cache entry: %+v (ok=%v)", entry, ok)
+	}
+	n2 := p.filterNodes(g, px)
+	if &n1[0] != &n2[0] {
+		t.Fatal("expected filterNodes cache hit returning the same slice")
+	}
+
+	// 3. During collapse animation while searching, countMatches reuses the
+	//    expanded entry without clobbering nodes.
+	if c := p.countMatches(g); c != 2 {
+		t.Fatalf("countMatches reuse = %d, want 2", c)
+	}
+	n3 := p.filterNodes(g, px)
+	if &n1[0] != &n3[0] {
+		t.Fatal("countMatches clobbered cached expanded nodes during collapse")
+	}
+
+	// 4. Invalidation on query, sort, hideTimeout, and pxGen.
+	p.query = ""
+	nAll := p.filterNodes(g, px)
+	if len(nAll) <= 2 || &nAll[0] == &n1[0] {
+		t.Fatalf("query change did not invalidate cache: %v", nAll)
+	}
+
+	p.sort = sortName
+	nName := p.filterNodes(g, px)
+	if &nName[0] == &nAll[0] || !slices.IsSorted(nName) {
+		t.Fatalf("sort change did not invalidate cache or sort by name: %v", nName)
+	}
+
+	p.hideTimeout = true
+	nNoTimeout := p.filterNodes(g, px)
+	if &nNoTimeout[0] == &nName[0] {
+		t.Fatal("hideTimeout change did not invalidate cache")
+	}
+	for _, x := range nNoTimeout {
+		if px.Proxies[x].Delay < 0 && x != g.Now {
+			t.Errorf("timeout node %s not filtered out", x)
+		}
+	}
+
+	// Trigger TopicProxies to bump pxGen and verify cache clears & refreshes.
+	prevGen := p.pxGen
+	if err := api.TestProxyDelay("香港 01"); err != nil {
+		t.Fatal(err)
+	}
+	px2 := p.loadProxies()
+	if p.pxGen != prevGen+1 {
+		t.Fatalf("expected pxGen=%d, got %d", prevGen+1, p.pxGen)
+	}
+	if len(p.filterCache) != 0 {
+		t.Fatalf("expected filterCache cleared on pxGen change, got %d entries", len(p.filterCache))
+	}
+	nAfter := p.filterNodes(px2.Groups[0], px2)
+	if len(nAfter) == 0 || p.filterCache[px2.Groups[0].Name].key.pxGen != p.pxGen {
+		t.Fatalf("cache not repopulated with new pxGen: %+v", p.filterCache[px2.Groups[0].Name])
+	}
+
+	// 5. sortDelay ordering accuracy & stability with 0 map lookups during sort.
+	p2 := New(e)
+	p2.pxOK = true
+	p2.pxGen = 1
+	p2.sort = sortDelay
+	customG := model.ProxyGroup{
+		Name: "延迟测试组",
+		Type: model.GroupSelect,
+		All:  []string{"testing", "untested", "timeout", "slow", "tieB", "fast", "tieA"},
+		Now:  "fast",
+	}
+	customPx := model.ProxySnapshot{
+		Groups: []model.ProxyGroup{customG},
+		Proxies: map[string]model.Proxy{
+			"testing":  {Name: "testing", Delay: 10, Testing: true}, // testing sorts last even with prior delay
+			"untested": {Name: "untested", Delay: 0},
+			"timeout":  {Name: "timeout", Delay: -1},
+			"slow":     {Name: "slow", Delay: 150},
+			"tieB":     {Name: "tieB", Delay: 80},
+			"fast":     {Name: "fast", Delay: 30},
+			"tieA":     {Name: "tieA", Delay: 80},
+		},
+	}
+	gotOrder := p2.filterNodes(customG, customPx)
+	wantOrder := []string{"fast", "tieB", "tieA", "slow", "timeout", "testing", "untested"}
+	if !slices.Equal(gotOrder, wantOrder) {
+		t.Fatalf("sortDelay order = %v, want %v", gotOrder, wantOrder)
+	}
+
+	// 6. containsFold accuracy & zero heap allocations.
+	cases := []struct {
+		s, q string
+		want bool
+	}{
+		{"香港 01 HK-IPLC", "hk-iplc", true},
+		{"香港 01 HK-IPLC", "香港", true},
+		{"ÜBER Node", "über", true},
+		{"新加坡 02", "tokyo", false},
+		{"abc", "", true},
+		{"", "a", false},
+	}
+	for _, tc := range cases {
+		if got := containsFold(tc.s, tc.q); got != tc.want {
+			t.Errorf("containsFold(%q, %q) = %v, want %v", tc.s, tc.q, got, tc.want)
+		}
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = containsFold("🇭🇰 香港 01 HK-IPLC-Trojan", "hk-iplc")
+	}); allocs != 0 {
+		t.Errorf("containsFold allocated %v times, want 0", allocs)
 	}
 }

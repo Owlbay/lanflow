@@ -63,6 +63,8 @@ type Page struct {
 	refresh ui.RefreshState
 	// swipes are the phone's cards' swipe states, by subscription ID.
 	swipes map[string]*mobile.SwipeState
+
+	cols colwidth.FittedCols
 }
 
 // New returns the page.
@@ -195,7 +197,8 @@ func (p *Page) View(c *ui.Context) {
 			}
 			return ""
 		}
-		tbl := ui.Table(c, &p.list, colwidth.Fit(c, env.I18nColumns(columns)), len(subs), func(row, col int) {
+		cols := p.cols.Get(c, func() []ui.TableColumn { return env.I18nColumns(columns) })
+		tbl := ui.Table(c, &p.list, cols, len(subs), func(row, col int) {
 			if row >= len(subs) {
 				return
 			}

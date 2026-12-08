@@ -81,10 +81,10 @@ type Page struct {
 	// context menu; it mirrors Settings.ConnHiddenColumns.
 	hidden map[string]bool
 	// cols are the columns shown, in the order of allColumns; rebuilt
-	// when the settings or the language change (colsStale, colsLang).
+	// when the settings, language, or theme change (colsStale, colsCache).
 	cols      []ui.TableColumn
 	colsStale *env.Stale
-	colsLang  string
+	colsCache colwidth.FittedCols
 
 	// hay caches each connection's search text, lowercased, by ID
 	// (haystack); kept only while a query is typed.
@@ -142,26 +142,26 @@ var allColumns = []ui.TableColumn{
 
 // visibleColumns returns allColumns without the hidden ones, each wide
 // enough for its title in the language shown (colwidth.Fit); read again
-// only after a change of the settings or of the language.
+// only after a change of the settings, language, or theme.
 func (p *Page) visibleColumns(c *ui.Context) []ui.TableColumn {
-	stale := p.colsStale.Take()
-	if !stale && p.cols != nil && p.colsLang == i18n.Lang() {
-		return p.cols
+	if p.colsStale.Take() {
+		p.colsCache.Invalidate()
 	}
-	p.colsLang = i18n.Lang()
-	hidden := p.e.API.Settings().ConnHiddenColumns
-	p.hidden = make(map[string]bool, len(hidden))
-	for _, id := range hidden {
-		p.hidden[id] = true
-	}
-	cols := make([]ui.TableColumn, 0, len(allColumns))
-	for _, col := range allColumns {
-		col.Title = i18n.T(col.Title)
-		if !p.hidden[col.ID] || col.ID == "host" || col.Fixed {
-			cols = append(cols, col)
+	return p.colsCache.Get(c, func() []ui.TableColumn {
+		hidden := p.e.API.Settings().ConnHiddenColumns
+		p.hidden = make(map[string]bool, len(hidden))
+		for _, id := range hidden {
+			p.hidden[id] = true
 		}
-	}
-	return colwidth.Fit(c, cols)
+		cols := make([]ui.TableColumn, 0, len(allColumns))
+		for _, col := range allColumns {
+			col.Title = i18n.T(col.Title)
+			if !p.hidden[col.ID] || col.ID == "host" || col.Fixed {
+				cols = append(cols, col)
+			}
+		}
+		return cols
+	})
 }
 
 // headerMenu is the header's context menu: a check item per column.

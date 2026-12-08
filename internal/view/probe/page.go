@@ -63,7 +63,9 @@ type Page struct {
 	withUnlock bool
 
 	unlockList ui.ListState
+	unlockCols colwidth.FittedCols
 	regionList ui.ListState
+	regionCols colwidth.FittedCols
 	regionSort ui.SortOrder
 
 	leakDomain string           // optional domain for the DNS comparison of 泄漏检查
@@ -455,7 +457,8 @@ func (p *Page) unlockTab(c *ui.Context, t *ui.Theme, target string) {
 			return
 		}
 		p.unlockList.Key = func(i int) any { return rows[i].Service }
-		ui.Table(c.Key("unlock"), &p.unlockList, colwidth.Fit(c, env.I18nColumns(unlockCols)), len(rows), func(row, col int) {
+		cols := p.unlockCols.Get(c, func() []ui.TableColumn { return env.I18nColumns(unlockCols) })
+		ui.Table(c.Key("unlock"), &p.unlockList, cols, len(rows), func(row, col int) {
 			r := rows[row]
 			switch unlockCols[col].ID {
 			case "service":
@@ -615,7 +618,8 @@ func (p *Page) regionTab(c *ui.Context, t *ui.Theme, st model.Status, snap model
 		p.regionList.Key = func(i int) any { return rows[i].Node }
 		// The rows move as delays arrive: the table stays where it is scrolled.
 		p.regionList.KeepOffset = true
-		ui.Table(c.Key("region"), &p.regionList, colwidth.Fit(c, env.I18nColumns(regionCols)), len(rows), func(row, col int) {
+		cols := p.regionCols.Get(c, func() []ui.TableColumn { return env.I18nColumns(regionCols) })
+		ui.Table(c.Key("region"), &p.regionList, cols, len(rows), func(row, col int) {
 			r := rows[row]
 			switch regionCols[col].ID {
 			case "node":

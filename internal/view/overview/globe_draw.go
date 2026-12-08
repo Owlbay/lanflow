@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
 
@@ -54,7 +55,29 @@ type globeBuffers struct {
 	arrivals      []arrival
 	speeds        []speedLabel
 	speedIn       map[string]string
+
+	// Cached label strings and measured sizes across 60 fps frames.
+	youLabelKey youLabelKey
+	youLabel    string
+	youLabelOK  bool
+	labelSizes  map[labelMeasureKey]labelExtent
 }
+
+type youLabelKey struct {
+	city    string
+	guessed bool
+	lang    string
+}
+
+type labelMeasureKey struct {
+	text string
+	font string
+	size float32
+	bold bool
+	lang string
+}
+
+type labelExtent struct{ w, h float32 }
 
 // reset empties the per-frame gatherings, keeping their memory.
 func (b *globeBuffers) reset() {
@@ -66,6 +89,67 @@ func (b *globeBuffers) reset() {
 	clear(b.seen)
 	clear(b.cities)
 	clear(b.speedIn)
+}
+
+// release drops transient per-frame scratch buffers and cached geometry
+// when the window is hidden; the next frame reallocates them on demand.
+func (b *globeBuffers) release() {
+	b.path = ui.Path{}
+	b.line = nil
+	b.labels = nil
+	b.cands = nil
+	b.destArcs = nil
+	b.fit = nil
+	b.fitDests = nil
+	b.exits = nil
+	b.seen = nil
+	b.cities = nil
+	b.destMarks = nil
+	b.arrivals = nil
+	b.speeds = nil
+	b.speedIn = nil
+	b.youLabelKey = youLabelKey{}
+	b.youLabel = ""
+	b.youLabelOK = false
+	b.labelSizes = nil
+}
+
+// formatYouLabel caches the formatted 「你 · <city>」 label keyed by
+// city, guessed state and language so 60 fps frames never allocate.
+func (b *globeBuffers) formatYouLabel(city string, guessed bool) string {
+	k := youLabelKey{city: city, guessed: guessed, lang: i18n.Lang()}
+	if b.youLabelOK && b.youLabelKey == k {
+		return b.youLabel
+	}
+	if guessed {
+		b.youLabel = i18n.Tf("你 · %s（推测）", city)
+	} else {
+		b.youLabel = i18n.Tf("你 · %s", city)
+	}
+	b.youLabelKey, b.youLabelOK = k, true
+	return b.youLabel
+}
+
+// measureLabel returns the measured DIP bounds of span, cached by
+// (text, font, size, bold, lang) so unchanged labels skip text layout
+// even when their fade opacity changes frame to frame.
+func (b *globeBuffers) measureLabel(pt *ui.Painter, span ui.Span, bold bool) (w, h float32) {
+	var font string
+	if th := pt.Theme(); th != nil {
+		font = th.Font
+	}
+	k := labelMeasureKey{text: span.Text, font: font, size: span.Size, bold: bold, lang: i18n.Lang()}
+	if sz, ok := b.labelSizes[k]; ok {
+		return sz.w, sz.h
+	}
+	w, h = pt.MeasureText(0, span)
+	if b.labelSizes == nil {
+		b.labelSizes = make(map[labelMeasureKey]labelExtent, 32)
+	} else if len(b.labelSizes) >= 256 {
+		clear(b.labelSizes)
+	}
+	b.labelSizes[k] = labelExtent{w, h}
+	return w, h
 }
 
 // destMark is a destination country's marker on the screen.
@@ -102,12 +186,15 @@ type arcKey struct {
 }
 
 type arc struct {
-	pts    [][2]float32
-	vis    []float32
-	cum    []float32
-	length float32
-	key    arcKey
-	valid  bool
+	pts      [][2]float32
+	vis      []float32
+	cum      []float32
+	length   float32
+	key      arcKey
+	valid    bool
+	dashes   [][2]float32 // cached dashed polyline with hidden (NaN) breaks
+	dashClip ui.Rect      // clip rect dashes was built for
+	dashOK   bool
 }
 
 // build samples the arc from a to b (unit vectors) with n segments,
@@ -119,7 +206,7 @@ func (a *arc) build(g globeProj, from, to vec3, lift float64, n int) {
 	if a.valid && a.key == k {
 		return
 	}
-	a.key, a.valid = k, true
+	a.key, a.valid, a.dashOK = k, true, false
 	a.pts = grow(a.pts, n+1)
 	a.vis = grow(a.vis, n+1)
 	a.cum = grow(a.cum, n+1)
@@ -267,28 +354,32 @@ func (a *arc) stroke(pt *ui.Painter, b *globeBuffers, upto, width float32, col u
 // Dashes of a destination line, in DIPs.
 const dashOn, dashOff = 3.0, 3.0
 
-// dashed draws the arc as a thin dashed line, hidden parts left out. Each
-// dash is a segment of its own: a translucent segment draws on the GPU
-// as a rounded rectangle, where a dashed path would be rasterized on the
-// CPU as one mask the size of the arc, in every frame that turns the
-// globe (see globe_ground.go).
-func (a *arc) dashed(pt *ui.Painter, b *globeBuffers, width float32, col ui.Color) {
+// sampleAt interpolates the point at distance s along segment i of the arc.
+func (a *arc) sampleAt(i int, s float32) [2]float32 {
+	p0, p1 := a.pts[i-1], a.pts[i]
+	l := a.cum[i] - a.cum[i-1]
+	t := float32(0)
+	if l > 0 {
+		t = (s - a.cum[i-1]) / l
+	}
+	return [2]float32{p0[0] + (p1[0]-p0[0])*t, p0[1] + (p1[1]-p0[1])*t}
+}
+
+// buildDashes builds (or returns the cached) dashed polyline for the arc:
+// visible dashes within clip, separated by hidden (NaN) breakpoints so
+// all dashes draw in one StrokePolyline call. Rebuilt only when the arc
+// geometry or clip rect changed.
+func (a *arc) buildDashes(clip ui.Rect) [][2]float32 {
+	if a.dashOK && a.dashClip == clip {
+		return a.dashes
+	}
+	a.dashClip, a.dashOK = clip, true
+	a.dashes = a.dashes[:0]
 	n := len(a.pts) - 1
-	if n < 1 {
-		return
+	if n < 1 || a.length <= 0 {
+		return a.dashes
 	}
-	seg := b.line[:0]
-	defer func() { b.line = seg[:0] }()
-	// at interpolates the point at s along the arc within segment i.
-	at := func(i int, s float32) [2]float32 {
-		p0, p1 := a.pts[i-1], a.pts[i]
-		l := a.cum[i] - a.cum[i-1]
-		t := float32(0)
-		if l > 0 {
-			t = (s - a.cum[i-1]) / l
-		}
-		return [2]float32{p0[0] + (p1[0]-p0[0])*t, p0[1] + (p1[1]-p0[1])*t}
-	}
+	hasClip := clip.W > 0 && clip.H > 0
 	i := 1
 	for s := float32(0); s < a.length; s += dashOn + dashOff {
 		e := min(s+dashOn, a.length)
@@ -304,9 +395,29 @@ func (a *arc) dashed(pt *ui.Painter, b *globeBuffers, width float32, col ui.Colo
 		if a.vis[i-1] <= 0 || a.vis[i] <= 0 || a.vis[j-1] <= 0 || a.vis[j] <= 0 {
 			continue
 		}
-		seg = append(seg[:0], at(i, s), at(j, e))
-		pt.StrokePolyline(seg, width, col)
+		p0, p1 := a.sampleAt(i, s), a.sampleAt(j, e)
+		if hasClip && !inRect(clip, p0) && !inRect(clip, p1) {
+			continue
+		}
+		if len(a.dashes) > 0 {
+			a.dashes = append(a.dashes, hidden)
+		}
+		a.dashes = append(a.dashes, p0, p1)
 	}
+	return a.dashes
+}
+
+// dashed draws the arc as a thin dashed line in one StrokePolyline call,
+// hidden parts and dashes outside b.clip left out. Callers pass an opaque
+// colour pre-blended over the globe's ground via over (see globe_ground.go)
+// so MyGo hits the GPU fast path for every segment instead of falling back
+// to CPU coverage-mask rasterization.
+func (a *arc) dashed(pt *ui.Painter, b *globeBuffers, width float32, col ui.Color) {
+	pts := a.buildDashes(b.clip)
+	if len(pts) < 2 {
+		return
+	}
+	pt.StrokePolyline(pts, width, col)
 }
 
 // Precomputed static unit vectors for the graticule (12 meridians + 5 parallels)
@@ -359,7 +470,7 @@ func graticule(pt *ui.Painter, b *globeBuffers, g globeProj, col ui.Color, width
 // It returns whether the label was drawn.
 func placeLabel(pt *ui.Painter, b *globeBuffers, r ui.Rect, x, y, gap float32, s string, col, back ui.Color, size float32, bold, must bool) bool {
 	span := labelSpan(s, col, back, size, bold)
-	w, h := pt.MeasureText(0, span)
+	w, h := b.measureLabel(pt, span, bold)
 	cands := [4]ui.Rect{
 		{X: x + gap, Y: y - h/2, W: w, H: h},
 		{X: x - gap - w, Y: y - h/2, W: w, H: h},
@@ -387,7 +498,7 @@ func placeLabel(pt *ui.Painter, b *globeBuffers, r ui.Rect, x, y, gap float32, s
 // was drawn.
 func labelBeside(pt *ui.Painter, b *globeBuffers, r ui.Rect, x, y, nx, ny, gap float32, s string, col, back ui.Color, size float32, bold bool) bool {
 	span := labelSpan(s, col, back, size, bold)
-	w, h := pt.MeasureText(0, span)
+	w, h := b.measureLabel(pt, span, bold)
 	// The candidates go in the frame's buffer: one slice per label per
 	// frame added up at 60 frames a second.
 	cands := b.cands[:0]

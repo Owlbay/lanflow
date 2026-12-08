@@ -34,8 +34,9 @@ type Page struct {
 	land      landCache
 	ground    ground     // the graticule and land dots, drawn once per view (globe_ground.go)
 	view      viewState  // projection glide
-	dests     destState  // destination countries by route
-	hits      []hitArc   // arcs of the last frame, for click testing
+	dests     destState    // destination countries by route
+	desc      mapDescCache // cached map accessibility description
+	hits      []hitArc     // arcs of the last frame, for click testing
 	hitOrigin [2]float32 // map box origin of the last frame
 	chartLine ui.Path    // reused paths for speedChart
 	chartArea ui.Path

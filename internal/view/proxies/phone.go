@@ -104,11 +104,12 @@ func (p *Page) PhoneActions(c *ui.Context) {
 		chain   model.ProxyChain
 	)
 	if ready {
-		px = p.e.API.Proxies()
+		px = p.loadProxies()
+		p.loadLists()
 		g, have = p.phoneGroup(p.visibleGroups(px, st), px)
 		if have {
 			chain, isChain = p.chainByName[g.Name]
-			busy := groupTesting(g, px)
+			busy := p.anyTestingVal && groupTesting(g, px)
 			b := env.IconButton(c, k, "bolt", i18n.T("测速当前组")).Disabled(busy)
 			if busy {
 				b.Opacity(0.5)
@@ -185,7 +186,10 @@ func (p *Page) phoneView(c *ui.Context, st model.Status, px model.ProxySnapshot)
 
 	groups := p.visibleGroups(px, st)
 	g, have := p.phoneGroup(groups, px)
-	names := groupNames(px)
+	names := p.groupNameSet
+	if names == nil {
+		names = groupNames(px)
+	}
 	now := ""
 	var nodes []string
 	chain, isChain := p.chainByName[g.Name]

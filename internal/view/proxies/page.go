@@ -4,12 +4,14 @@
 package proxies
 
 import (
+	"cmp"
 	"image"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -60,29 +62,40 @@ func gridColumnsFor(w float32) int {
 type Page struct {
 	e *env.Env
 
-	query        string
-	search       ui.Handle
-	sort         int
-	hideTimeout  bool
-	view         int              // viewList or viewGrid, remembered
-	open         map[string]bool  // group expanded state, remembered across restarts
-	openInit     map[string]bool  // groups whose default state was decided
-	loaded       bool             // open/view restored from API.UIState
-	provOpen     bool             // 代理集合 section expanded
-	scrollTo     string           // group to reveal after Navigate
-	locate       locateState      // 定位当前节点 (locate.go)
-	manual       manualNodeDialog // 添加 / 编辑手动节点 (manual_dialog.go)
-	manualNodes  []model.ManualNode
-	manualByName map[string]model.ManualNode
-	chains       chainsDialog                // 链式代理 (chains.go)
-	chainList    []model.ProxyChain          // API.ProxyChains of this build
-	chainByName  map[string]model.ProxyChain // chains in force, by their group's name
-	listsStale   *env.Stale                  // refreshes chainList / manualNodes on TopicProxies/TopicSubs
-	listsLoaded  bool
-	icons        map[string]ui.ImageSource // decoded group icons by reference (locate.go)
-	iconFail     map[string]bool           // references that do not decode
-	lists        map[string]*ui.ListState  // the virtual lists of large groups, by group
-	phone        phoneState                // the layout on a phone (phone.go)
+	query         string
+	search        ui.Handle
+	sort          int
+	hideTimeout   bool
+	view          int              // viewList or viewGrid, remembered
+	open          map[string]bool  // group expanded state, remembered across restarts
+	openInit      map[string]bool  // groups whose default state was decided
+	loaded        bool             // open/view restored from API.UIState
+	provOpen      bool             // 代理集合 section expanded
+	scrollTo      string           // group to reveal after Navigate
+	locate        locateState      // 定位当前节点 (locate.go)
+	manual        manualNodeDialog // 添加 / 编辑手动节点 (manual_dialog.go)
+	manualNodes   []model.ManualNode
+	manualByName  map[string]model.ManualNode
+	chains        chainsDialog                // 链式代理 (chains.go)
+	chainList     []model.ProxyChain          // API.ProxyChains of this build
+	chainByName   map[string]model.ProxyChain // chains in force, by their group's name
+	listsStale    *env.Stale                  // refreshes chainList / manualNodes on TopicProxies/TopicSubs
+	listsLoaded   bool
+	pxStale       *env.Stale                  // refreshes px and derived metadata on TopicProxies
+	px            model.ProxySnapshot         // cached snapshot
+	pxOK          bool                        // px has been loaded since New or Hidden
+	pxGen         uint64                      // incremented on each snapshot reload
+	groupNameSet  map[string]bool             // cached groupNames(px)
+	anyTestingVal bool                        // cached anyTesting(px)
+	visGroups     []model.ProxyGroup          // cached visibleGroups(px, st)
+	visGroupsGen  uint64                      // pxGen visGroups was built for
+	visGroupsMode model.Mode                  // st.Mode visGroups was built for
+	visGroupsOK   bool                        // visGroups is valid
+	filterCache   map[string]groupFilterEntry // cached filterNodes / countMatches by group name
+	icons         map[string]ui.ImageSource   // decoded group icons by reference (locate.go)
+	iconFail      map[string]bool             // references that do not decode
+	lists         map[string]*ui.ListState    // the virtual lists of large groups, by group
+	phone         phoneState                  // the layout on a phone (phone.go)
 
 	// idle is set by View when no node of the snapshot it draws is being
 	// tested: no group then walks its members to look for one (group).
@@ -95,6 +108,9 @@ type Page struct {
 	mu      sync.Mutex
 	pending map[string]string // optimistic selection by group
 	testing bool              // 全部测速 running
+	// iconGen is incremented by Hidden() so in-flight decode goroutines
+	// discard stale results instead of re-populating iconDone while hidden.
+	iconGen uint64
 	// iconBusy are the icon references being decoded; iconDone what the
 	// decoding left for the view to take: nil for bytes that are no
 	// picture or too large a one.
@@ -102,12 +118,39 @@ type Page struct {
 	iconDone map[string]image.Image
 }
 
+// groupFilterKey invalidates a group's cached filter/sort or match-count entry.
+type groupFilterKey struct {
+	pxGen       uint64
+	query       string
+	sort        int
+	hideTimeout bool
+	wantNodes   bool
+}
+
+// groupFilterEntry caches either a collapsed group's search match count
+// (wantNodes == false) or an expanded group's filtered/sorted nodes and count
+// (wantNodes == true).
+type groupFilterEntry struct {
+	key     groupFilterKey
+	nodes   []string
+	matched int
+}
+
+// nodeDelay pairs a node name with its precomputed sort key for sortDelay so
+// sorting performs zero map lookups during comparisons.
+type nodeDelay struct {
+	name  string
+	delay int
+}
+
 // New returns the page.
 func New(e *env.Env) *Page {
 	return &Page{e: e, open: map[string]bool{}, openInit: map[string]bool{}, pending: map[string]string{},
-		icons: map[string]ui.ImageSource{}, iconFail: map[string]bool{}, lists: map[string]*ui.ListState{},
+		filterCache: map[string]groupFilterEntry{},
+		icons:       map[string]ui.ImageSource{}, iconFail: map[string]bool{}, lists: map[string]*ui.ListState{},
 		iconBusy: map[string]bool{}, iconDone: map[string]image.Image{}, decode: func(fn func()) { go fn() },
-		listsStale: env.Watch(e.API, app.TopicProxies, app.TopicSubs)}
+		listsStale: env.Watch(e.API, app.TopicProxies, app.TopicSubs),
+		pxStale:    env.Watch(e.API, app.TopicProxies)}
 }
 
 // restore loads the remembered expanded states and view once.
@@ -160,7 +203,7 @@ func (p *Page) persist() {
 func (p *Page) View(c *ui.Context) {
 	k := p.e.Kit
 	st := p.e.API.Status()
-	px := p.e.API.Proxies()
+	px := p.loadProxies()
 	run := st.Core == model.CoreRunning
 	p.restore()
 	if env.PhoneUI && p.e.Phone { // phone.go: group pills over a grid of node cards
@@ -249,8 +292,8 @@ func (p *Page) View(c *ui.Context) {
 				})
 			}
 			groups := p.visibleGroups(px, st)
-			names := groupNames(px)
-			p.idle = !anyTesting(px)
+			names := p.groupNameSet
+			p.idle = !p.anyTestingVal
 			shown := 0
 			list := ui.Column(c).Gap(10)
 			if st.Mode == model.ModeDirect {
@@ -288,10 +331,31 @@ func (p *Page) View(c *ui.Context) {
 	p.chainsDialogView(c, px)
 }
 
+// loadProxies reads the proxy snapshot and derived metadata when stale,
+// caching them across frames until TopicProxies fires or Hidden clears them.
+func (p *Page) loadProxies() model.ProxySnapshot {
+	stale := p.pxStale == nil || p.pxStale.Take()
+	if !p.pxOK || stale {
+		p.px = p.e.API.Proxies()
+		p.pxOK = true
+		p.pxGen++
+		p.groupNameSet = groupNames(p.px)
+		p.anyTestingVal = anyTesting(p.px)
+		p.visGroupsOK = false
+		p.visGroups = nil
+		if len(p.filterCache) > 0 {
+			clear(p.filterCache)
+		}
+		p.pruneIcons(p.px)
+	}
+	return p.px
+}
+
 // loadLists reads the chains and the manual nodes when stale, and returns the
 // manual nodes.
 func (p *Page) loadLists() []model.ManualNode {
-	if !p.listsLoaded || p.listsStale == nil || p.listsStale.Take() {
+	stale := p.listsStale == nil || p.listsStale.Take()
+	if !p.listsLoaded || stale {
 		p.chainList = p.e.API.ProxyChains()
 		p.chainByName = make(map[string]model.ProxyChain, len(p.chainList))
 		for _, ch := range p.chainList {
@@ -348,13 +412,18 @@ func (p *Page) sortMenu(m *ui.Menu) {
 }
 
 // visibleGroups returns the groups in config order, GLOBAL first in
-// global mode and hidden otherwise.
+// global mode and hidden otherwise. Cached by (pxGen, st.Mode).
 func (p *Page) visibleGroups(px model.ProxySnapshot, st model.Status) []model.ProxyGroup {
-	var out []model.ProxyGroup
+	if p.pxOK && p.visGroupsOK && p.visGroupsGen == p.pxGen && p.visGroupsMode == st.Mode {
+		return p.visGroups
+	}
+	out := make([]model.ProxyGroup, 0, len(px.Groups))
 	for _, g := range px.Groups {
 		if g.Name == "GLOBAL" {
 			if st.Mode == model.ModeGlobal {
-				out = append([]model.ProxyGroup{g}, out...)
+				out = append(out, model.ProxyGroup{})
+				copy(out[1:], out)
+				out[0] = g
 			}
 			continue
 		}
@@ -362,6 +431,12 @@ func (p *Page) visibleGroups(px model.ProxySnapshot, st model.Status) []model.Pr
 			continue
 		}
 		out = append(out, g)
+	}
+	if p.pxOK {
+		p.visGroups = out
+		p.visGroupsGen = p.pxGen
+		p.visGroupsMode = st.Mode
+		p.visGroupsOK = true
 	}
 	return out
 }
@@ -375,13 +450,108 @@ func groupNames(px model.ProxySnapshot) map[string]bool {
 	return set
 }
 
+// containsFold reports whether s contains needle using case-insensitive
+// comparison without heap allocations. needle must already be lowercased.
+func containsFold(s, needle string) bool {
+	if needle == "" {
+		return true
+	}
+	if len(s) == 0 {
+		return false
+	}
+	first, firstSize := utf8.DecodeRuneInString(needle)
+	rest := needle[firstSize:]
+	for i := 0; i < len(s); {
+		var r rune
+		var sz int
+		if b := s[i]; b < utf8.RuneSelf {
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			r, sz = rune(b), 1
+		} else {
+			r, sz = utf8.DecodeRuneInString(s[i:])
+			r = unicode.ToLower(r)
+		}
+		if r == first {
+			if rest == "" || hasPrefixFold(s[i+sz:], rest) {
+				return true
+			}
+		}
+		i += sz
+	}
+	return false
+}
+
+// hasPrefixFold reports whether s starts with prefixLower using
+// case-insensitive rune matching without allocating.
+func hasPrefixFold(s, prefixLower string) bool {
+	for len(prefixLower) > 0 {
+		if len(s) == 0 {
+			return false
+		}
+		var pr rune
+		var psz int
+		if b := prefixLower[0]; b < utf8.RuneSelf {
+			pr, psz = rune(b), 1
+		} else {
+			pr, psz = utf8.DecodeRuneInString(prefixLower)
+		}
+		var sr rune
+		var ssz int
+		if b := s[0]; b < utf8.RuneSelf {
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			sr, ssz = rune(b), 1
+		} else {
+			sr, ssz = utf8.DecodeRuneInString(s)
+			sr = unicode.ToLower(sr)
+		}
+		if sr != pr {
+			return false
+		}
+		prefixLower = prefixLower[psz:]
+		s = s[ssz:]
+	}
+	return true
+}
+
 // countMatches counts the members of g whose name has the search in it.
+// Results are cached per group by (pxGen, query, sort, hideTimeout); if an
+// expanded entry (wantNodes == true) already exists for the same parameters
+// (e.g., during a collapse animation), its count is reused without clobbering
+// its cached nodes slice.
 func (p *Page) countMatches(g model.ProxyGroup) int {
+	if p.pxOK && p.filterCache != nil {
+		if entry, ok := p.filterCache[g.Name]; ok &&
+			entry.key.pxGen == p.pxGen &&
+			entry.key.query == p.query &&
+			entry.key.sort == p.sort &&
+			entry.key.hideTimeout == p.hideTimeout {
+			return entry.matched
+		}
+	}
 	q := strings.ToLower(strings.TrimSpace(p.query))
 	n := 0
 	for _, m := range g.All {
-		if strings.Contains(strings.ToLower(m), q) {
+		if containsFold(m, q) {
 			n++
+		}
+	}
+	if p.pxOK {
+		if p.filterCache == nil {
+			p.filterCache = map[string]groupFilterEntry{}
+		}
+		p.filterCache[g.Name] = groupFilterEntry{
+			key: groupFilterKey{
+				pxGen:       p.pxGen,
+				query:       p.query,
+				sort:        p.sort,
+				hideTimeout: p.hideTimeout,
+				wantNodes:   false,
+			},
+			matched: n,
 		}
 	}
 	return n
@@ -390,10 +560,23 @@ func (p *Page) countMatches(g model.ProxyGroup) int {
 // filterNodes applies deduplication, search, timeout filter, and sort.
 // Deduplication keeps the first occurrence so groups combining explicit
 // proxies: with include-all-proxies: true never render duplicate widget keys.
+// Results are cached per group by (pxGen, query, sort, hideTimeout, wantNodes).
 func (p *Page) filterNodes(g model.ProxyGroup, px model.ProxySnapshot) []string {
+	key := groupFilterKey{
+		pxGen:       p.pxGen,
+		query:       p.query,
+		sort:        p.sort,
+		hideTimeout: p.hideTimeout,
+		wantNodes:   true,
+	}
+	if p.pxOK && p.filterCache != nil {
+		if entry, ok := p.filterCache[g.Name]; ok && entry.key == key {
+			return entry.nodes
+		}
+	}
 	q := strings.ToLower(strings.TrimSpace(p.query))
 	seen := make(map[string]struct{}, len(g.All))
-	var nodes []string
+	nodes := make([]string, 0, len(g.All))
 	for _, n := range g.All {
 		if _, dup := seen[n]; dup {
 			continue
@@ -402,7 +585,7 @@ func (p *Page) filterNodes(g model.ProxyGroup, px model.ProxySnapshot) []string 
 		if profile.IsChainClone(n) {
 			continue // a chain's generated node: its group shows the chain (chains.go)
 		}
-		if q != "" && !strings.Contains(strings.ToLower(n), q) {
+		if q != "" && !containsFold(n, q) {
 			continue
 		}
 		// The member in use stays listed even when it timed out: it is
@@ -414,20 +597,39 @@ func (p *Page) filterNodes(g model.ProxyGroup, px model.ProxySnapshot) []string 
 	}
 	switch p.sort {
 	case sortDelay:
-		dv := func(n string) int {
+		nd := make([]nodeDelay, len(nodes))
+		for i, n := range nodes {
 			pr := px.Proxies[n]
+			var d int
 			switch {
 			case pr.Testing || pr.Delay == 0:
-				return 1e7
+				d = 1e7
 			case pr.Delay < 0:
-				return 1e6
+				d = 1e6
 			default:
-				return pr.Delay
+				d = pr.Delay
 			}
+			nd[i] = nodeDelay{name: n, delay: d}
 		}
-		sort.SliceStable(nodes, func(i, j int) bool { return dv(nodes[i]) < dv(nodes[j]) })
+		slices.SortStableFunc(nd, func(a, b nodeDelay) int { return cmp.Compare(a.delay, b.delay) })
+		for i, x := range nd {
+			nodes[i] = x.name
+		}
 	case sortName:
-		sort.SliceStable(nodes, func(i, j int) bool { return nodes[i] < nodes[j] })
+		slices.Sort(nodes)
+	}
+	if len(nodes) == 0 {
+		nodes = []string{}
+	}
+	if p.pxOK {
+		if p.filterCache == nil {
+			p.filterCache = map[string]groupFilterEntry{}
+		}
+		p.filterCache[g.Name] = groupFilterEntry{
+			key:     key,
+			nodes:   nodes,
+			matched: len(nodes),
+		}
 	}
 	return nodes
 }

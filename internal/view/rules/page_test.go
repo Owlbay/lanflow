@@ -1,8 +1,14 @@
 package rules
 
 import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
 
@@ -355,5 +361,434 @@ func TestRefreshKeepsTop(t *testing.T) {
 	}
 	if first, _ := p.table.Visible(); first != 0 {
 		t.Fatalf("the table followed the old first rule to row %d", first)
+	}
+}
+
+// TestPartitionedSortMatchesFullSort verifies that the fast-path "#" and
+// partitioned "hits" sorts produce the exact same order as full
+// sort.SliceStable(ruleLess) across ascending/descending orders, ties,
+// custom rules, sparse indices, and unsorted-index fallbacks.
+func TestPartitionedSortMatchesFullSort(t *testing.T) {
+	makeDataset := func(name string, rules []model.Rule) {
+		t.Helper()
+		orders := []ui.SortOrder{
+			{Column: "#", Descending: false},
+			{Column: "#", Descending: true},
+			{Column: "hits", Descending: false},
+			{Column: "hits", Descending: true},
+		}
+		for _, ord := range orders {
+			// Reference full sort over subscription rules.
+			var want []int
+			for i := range rules {
+				if !rules[i].Custom {
+					want = append(want, i)
+				}
+			}
+			sort.SliceStable(want, func(i, j int) bool {
+				return ruleLess(&rules[want[i]], &rules[want[j]], ord)
+			})
+
+			p := &Page{sort: ord}
+			got, total := p.subRows(rules)
+			if total != len(want) {
+				t.Fatalf("%s %+v: total=%d want=%d", name, ord, total, len(want))
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s %+v: mismatch\ngot:  %v\nwant: %v", name, ord, got[:min(len(got), 20)], want[:min(len(want), 20)])
+			}
+		}
+	}
+
+	makeDataset("empty", nil)
+	makeDataset("single-zero", []model.Rule{{Index: 0, Type: "MATCH", Proxy: "DIRECT"}})
+	makeDataset("single-hit", []model.Rule{{Index: 0, Type: "MATCH", Proxy: "DIRECT", HitCount: 42}})
+	makeDataset("all-zero", []model.Rule{
+		{Index: 0, Type: "DOMAIN", Payload: "a.com", Proxy: "DIRECT"},
+		{Index: 1, Type: "DOMAIN", Payload: "b.com", Proxy: "DIRECT"},
+		{Index: 2, Type: "DOMAIN", Payload: "c.com", Proxy: "DIRECT"},
+	})
+	makeDataset("all-nonzero-ties", []model.Rule{
+		{Index: 0, Type: "DOMAIN", Payload: "a.com", Proxy: "DIRECT", HitCount: 10},
+		{Index: 1, Type: "DOMAIN", Payload: "b.com", Proxy: "DIRECT", HitCount: 5},
+		{Index: 2, Type: "DOMAIN", Payload: "c.com", Proxy: "DIRECT", HitCount: 10},
+		{Index: 3, Type: "DOMAIN", Payload: "d.com", Proxy: "DIRECT", HitCount: 5},
+	})
+	makeDataset("mixed-custom-and-ties", []model.Rule{
+		{Index: 0, Type: "DOMAIN", Payload: "custom.com", Proxy: "DIRECT", HitCount: 99, Custom: true},
+		{Index: 1, Type: "DOMAIN", Payload: "a.com", Proxy: "DIRECT", HitCount: 0},
+		{Index: 2, Type: "DOMAIN", Payload: "b.com", Proxy: "DIRECT", HitCount: 10},
+		{Index: 3, Type: "DOMAIN", Payload: "c.com", Proxy: "DIRECT", HitCount: 0},
+		{Index: 4, Type: "DOMAIN", Payload: "d.com", Proxy: "DIRECT", HitCount: 10},
+		{Index: 5, Type: "DOMAIN", Payload: "e.com", Proxy: "DIRECT", HitCount: 5},
+		{Index: 6, Type: "DOMAIN", Payload: "f.com", Proxy: "DIRECT", HitCount: 0},
+	})
+	makeDataset("unsorted-index-fallback", []model.Rule{
+		{Index: 5, Type: "DOMAIN", Payload: "a.com", Proxy: "DIRECT", HitCount: 0},
+		{Index: 2, Type: "DOMAIN", Payload: "b.com", Proxy: "DIRECT", HitCount: 7},
+		{Index: 8, Type: "DOMAIN", Payload: "c.com", Proxy: "DIRECT", HitCount: 0},
+		{Index: 2, Type: "DOMAIN", Payload: "d.com", Proxy: "DIRECT", HitCount: 7},
+	})
+
+	// Randomized 2,000 rules (~5% non-zero hits with duplicate hit counts).
+	rng := rand.New(rand.NewPCG(42, 99))
+	large := make([]model.Rule, 2000)
+	for i := range large {
+		var hc int64
+		if rng.IntN(20) == 0 {
+			hc = int64(1 + rng.IntN(15))
+		}
+		large[i] = model.Rule{
+			Index:    i,
+			Type:     "DOMAIN-SUFFIX",
+			Payload:  fmt.Sprintf("host-%d.example.com", i),
+			Proxy:    "DIRECT",
+			HitCount: hc,
+			Custom:   i < 5,
+		}
+	}
+	makeDataset("large-2000", large)
+}
+
+// TestHitsSigAndCustomHitsGatedByRulesGen verifies that neither hitsSig nor
+// customHits rescans rules while p.rulesGen is unchanged, and both refresh
+// once TopicRules advances p.rulesGen.
+func TestHitsSigAndCustomHitsGatedByRulesGen(t *testing.T) {
+	f := fake.NewInstant()
+	api := &hitsAPI{Fake: f, hits: map[int]int64{}}
+	e, _ := testEnv(f)
+	e.API = api
+	p := New(e)
+	p.sort = ui.SortOrder{Column: "hits", Descending: true}
+
+	rules := p.loadRules()
+	if p.rulesGen != 1 {
+		t.Fatalf("rulesGen=%d want 1", p.rulesGen)
+	}
+	pos, _ := p.subRows(rules)
+	if p.sub.hitsGen != 1 {
+		t.Fatalf("hitsGen=%d want 1", p.sub.hitsGen)
+	}
+	origHitsSig := p.sub.hits
+	origFirst := pos[0]
+
+	customHits := p.loadCustomHits(rules)
+	if p.customHitsGen != 1 {
+		t.Fatalf("customHitsGen=%d want 1", p.customHitsGen)
+	}
+	var customIdx = -1
+	var subIdx = -1
+	for i := range rules {
+		if rules[i].Custom && customIdx < 0 {
+			customIdx = i
+		}
+		if !rules[i].Custom && i != origFirst && subIdx < 0 {
+			subIdx = i
+		}
+	}
+	if customIdx < 0 || subIdx < 0 {
+		t.Fatalf("expected both custom and sub rules in fake, got customIdx=%d subIdx=%d", customIdx, subIdx)
+	}
+	origCustomHit := customHits[ruleKey{typ: rules[customIdx].Type, payload: rules[customIdx].Payload}].HitCount
+
+	// Mutate p.rules in place without advancing rulesGen: neither hitsSig nor
+	// customHits should rescan.
+	p.rules[subIdx].HitCount = 999999
+	p.rules[customIdx].HitCount = origCustomHit + 777
+
+	pos2, _ := p.subRows(p.rules)
+	if p.sub.hits != origHitsSig || pos2[0] != origFirst {
+		t.Fatalf("subRows rescanned hits without rulesGen change: hits=%d (want %d), first=%d (want %d)",
+			p.sub.hits, origHitsSig, pos2[0], origFirst)
+	}
+	customHits2 := p.loadCustomHits(p.rules)
+	if got := customHits2[ruleKey{typ: rules[customIdx].Type, payload: rules[customIdx].Payload}].HitCount; got != origCustomHit {
+		t.Fatalf("loadCustomHits rescanned without rulesGen change: got %d want %d", got, origCustomHit)
+	}
+
+	// Steady-state calls must allocate 0 bytes.
+	if allocs := testing.AllocsPerRun(100, func() {
+		_, _ = p.subRows(p.rules)
+		_ = p.loadCustomHits(p.rules)
+	}); allocs != 0 {
+		t.Fatalf("steady-state subRows + loadCustomHits allocated %.1f times, want 0", allocs)
+	}
+
+	// Advancing TopicRules (p.stale.Mark()) refreshes rulesGen, hitsSig, and customHits.
+	api.hits[rules[subIdx].Index] = 888888
+	api.hits[rules[customIdx].Index] = origCustomHit + 555
+	p.stale.Mark()
+	rules3 := p.loadRules()
+	if p.rulesGen != 2 {
+		t.Fatalf("rulesGen=%d want 2", p.rulesGen)
+	}
+	pos3, _ := p.subRows(rules3)
+	if p.sub.hitsGen != 2 || rules3[pos3[0]].Index != rules[subIdx].Index {
+		t.Fatalf("after rulesGen bump: hitsGen=%d firstIdx=%d want %d",
+			p.sub.hitsGen, rules3[pos3[0]].Index, rules[subIdx].Index)
+	}
+	customHits3 := p.loadCustomHits(rules3)
+	if p.customHitsGen != 2 {
+		t.Fatalf("customHitsGen=%d want 2", p.customHitsGen)
+	}
+	if got := customHits3[ruleKey{typ: rules[customIdx].Type, payload: rules[customIdx].Payload}].HitCount; got != origCustomHit+555 {
+		t.Fatalf("customHits not refreshed: got %d want %d", got, origCustomHit+555)
+	}
+}
+
+type countingAPI struct {
+	*fake.Fake
+	rulesCalls     atomic.Int32
+	customCalls    atomic.Int32
+	providersCalls atomic.Int32
+	subsCalls      atomic.Int32
+}
+
+func (a *countingAPI) Rules() []model.Rule {
+	a.rulesCalls.Add(1)
+	return a.Fake.Rules()
+}
+
+func (a *countingAPI) CustomRules() []model.CustomRule {
+	a.customCalls.Add(1)
+	return a.Fake.CustomRules()
+}
+
+func (a *countingAPI) RuleProviders() []model.RuleProvider {
+	a.providersCalls.Add(1)
+	return a.Fake.RuleProviders()
+}
+
+func (a *countingAPI) Subscriptions() []model.Subscription {
+	a.subsCalls.Add(1)
+	return a.Fake.Subscriptions()
+}
+
+// TestPerFrameCachingDesktopAndPhone verifies that repeated frames do not
+// re-fetch Rules, CustomRules, RuleProviders, or Subscriptions on either
+// desktop or phone layouts.
+func TestPerFrameCachingDesktopAndPhone(t *testing.T) {
+	for _, phone := range []bool{false, true} {
+		name := "desktop"
+		if phone {
+			name = "phone"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := fake.NewInstant()
+			api := &countingAPI{Fake: f}
+			e, _ := testEnv(f)
+			e.API = api
+			e.Phone = phone
+			p := New(e)
+
+			viewFn := p.View
+			if phone {
+				viewFn = func(c *ui.Context) {
+					p.phoneView(c, c.Theme(), true)
+				}
+			}
+			tt := ui.NewTester(viewFn, 400, 700)
+			tt.Frame()
+			tt.Frame()
+			tt.Frame()
+
+			if got := api.rulesCalls.Load(); got != 1 {
+				t.Errorf("Rules() called %d times across 4 frames, want 1", got)
+			}
+			if got := api.customCalls.Load(); got != 1 {
+				t.Errorf("CustomRules() called %d times across 4 frames, want 1", got)
+			}
+			if got := api.providersCalls.Load(); got != 1 {
+				t.Errorf("RuleProviders() called %d times across 4 frames, want 1", got)
+			}
+			if got := api.subsCalls.Load(); got != 1 {
+				t.Errorf("Subscriptions() called %d times across 4 frames, want 1", got)
+			}
+			if p.rulesGen != 1 {
+				t.Errorf("rulesGen=%d, want 1", p.rulesGen)
+			}
+
+			// Emitting TopicRules refreshes rules/custom/providers, not subscriptions.
+			p.stale.Mark()
+			tt.Frame()
+			if got := api.rulesCalls.Load(); got != 2 {
+				t.Errorf("after TopicRules: Rules()=%d want 2", got)
+			}
+			if got := api.subsCalls.Load(); got != 1 {
+				t.Errorf("after TopicRules: Subscriptions()=%d want 1", got)
+			}
+
+			// Emitting TopicSubs refreshes subscriptions, not rules.
+			p.subsStale.Mark()
+			tt.Frame()
+			if got := api.subsCalls.Load(); got != 2 {
+				t.Errorf("after TopicSubs: Subscriptions()=%d want 2", got)
+			}
+			if got := api.rulesCalls.Load(); got != 2 {
+				t.Errorf("after TopicSubs: Rules()=%d want 2", got)
+			}
+
+			// Hidden() releases caches and next frame reloads cleanly.
+			p.Hidden()
+			if p.rules != nil || p.customHits != nil || p.customRules != nil || p.provs != nil {
+				t.Fatalf("Hidden() did not clear caches")
+			}
+			tt.Frame()
+			if got := api.rulesCalls.Load(); got != 3 {
+				t.Errorf("after Hidden+Frame: Rules()=%d want 3", got)
+			}
+		})
+	}
+}
+
+func TestContainsFold(t *testing.T) {
+	cases := []struct {
+		s, q string
+	}{
+		{"", ""},
+		{"abc", ""},
+		{"", "a"},
+		{"a", "ab"},
+		{"DOMAIN-SUFFIX", "suffix"},
+		{"DOMAIN-SUFFIX", "domain-suffix"},
+		{"DOMAIN-SUFFIX", "DOMAIN"},
+		{"www.Google.COM", "google"},
+		{"www.Google.COM", "goo.gl"},
+		{"192.168.1.0/24", "168.1"},
+		{"美国节点 US-01", "us-01"},
+		{"美国节点 US-01", "美国"},
+		{"美国节点 US-01", "香港"},
+		{"节点选择", "google"},
+		{"节点选择", "选择"},
+		{"DIRECT", "直连"},
+		{"Über", "über"},
+		{"ÜBER", "ber"},
+		{"Москва", "москва"},
+		{"Αθήνα", "αθήνα"},
+		{"Café", "café"},
+		{"İstanbul", "i"},
+		{"abİ", "abi"},
+		{"İbc", "ibc"},
+		{"aİc", "aic"},
+		{"Kelvin", "kelvin"},
+		{"aK", "ak"},
+		{"abK", "abk"},
+		{"xK", "ak"},
+		{"—", "a"},
+		{"→ DIRECT", "direct"},
+	}
+	for _, tc := range cases {
+		lq := strings.ToLower(tc.q)
+		want := strings.Contains(strings.ToLower(tc.s), lq)
+		got := containsFold(tc.s, lq)
+		if got != want {
+			t.Errorf("containsFold(%q, %q) = %v, want %v", tc.s, lq, got, want)
+		}
+	}
+
+	// Verify Unicode table invariants relied upon by containsFold.
+	for r := rune(0x80); r <= unicode.MaxRune; r++ {
+		if lo := unicode.ToLower(r); lo < 0x80 {
+			if r != '\u0130' && r != '\u212A' {
+				t.Errorf("unexpected non-ASCII rune %U lowering to ASCII %U", r, lo)
+			}
+		}
+	}
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if lo := unicode.ToLower(r); lo != r {
+			if unicode.SimpleFold(lo) == lo {
+				t.Errorf("rune %U lowers to %U whose SimpleFold is itself", r, lo)
+			}
+		}
+	}
+
+	// Verify zero allocations on ASCII queries (pure ASCII and mixed CJK haystacks)
+	// and uncased CJK queries.
+	allocCases := [][2]string{
+		{"DOMAIN-SUFFIX", "suffix"},
+		{"www.Google.COM", "google"},
+		{"www.Google.COM", "missing"},
+		{"美国节点 US-01", "us-01"},
+		{"节点选择", "google"},
+		{"美国节点 US-01", "美国"},
+		{"美国节点 US-01", "香港"},
+	}
+	for _, ac := range allocCases {
+		if allocs := testing.AllocsPerRun(100, func() {
+			_ = containsFold(ac[0], ac[1])
+		}); allocs != 0 {
+			t.Errorf("containsFold(%q, %q) allocated %.1f times, want 0", ac[0], ac[1], allocs)
+		}
+	}
+}
+
+func makeBenchRules(n int) []model.Rule {
+	types := []string{"DOMAIN-SUFFIX", "DOMAIN", "DOMAIN-KEYWORD", "IP-CIDR", "RULE-SET"}
+	proxies := []string{"节点选择", "香港节点 HK-01", "DIRECT", "REJECT", "美国节点 US-02"}
+	rules := make([]model.Rule, n)
+	for i := range rules {
+		var hc int64
+		if i%50 == 0 { // 200 non-zero hit rules out of 10,000
+			hc = int64((i*37)%1000 + 1)
+		}
+		rules[i] = model.Rule{
+			Index:    i,
+			Type:     types[i%len(types)],
+			Payload:  fmt.Sprintf("sub%d.Service-%d.Example.COM", i%100, i),
+			Proxy:    proxies[i%len(proxies)],
+			HitCount: hc,
+			Custom:   i < 10,
+		}
+	}
+	return rules
+}
+
+func BenchmarkSubRowsFilter10k(b *testing.B) {
+	rules := makeBenchRules(10_000)
+	p := &Page{sort: ui.SortOrder{Column: "#"}, rules: rules, rulesOK: true, rulesGen: 1}
+	queries := []string{"google", "service-99", "example.com", "direct", "hk-01"}
+	// Warm up slice capacity.
+	p.query = queries[0]
+	_, _ = p.subRows(rules)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		p.query = queries[i%len(queries)]
+		_, _ = p.subRows(rules)
+	}
+}
+
+func BenchmarkSubRowsHitSort10k(b *testing.B) {
+	rules := makeBenchRules(10_000)
+	p := &Page{sort: ui.SortOrder{Column: "hits", Descending: true}, rules: rules, rulesOK: true, rulesGen: 1}
+	_, _ = p.subRows(rules)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		p.sort.Descending = i%2 == 0
+		_, _ = p.subRows(rules)
+	}
+}
+
+func BenchmarkSubRowsCachedFrame10k(b *testing.B) {
+	rules := makeBenchRules(10_000)
+	p := &Page{sort: ui.SortOrder{Column: "hits", Descending: true}, rules: rules, rulesOK: true, rulesGen: 1}
+	_, _ = p.subRows(rules)
+	_ = p.loadCustomHits(rules)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, _ = p.subRows(rules)
+		_ = p.loadCustomHits(rules)
+	}
+}
+
+func BenchmarkContainsFoldASCII(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = containsFold("sub42.Service-9999.Example.COM", "service-9999")
 	}
 }

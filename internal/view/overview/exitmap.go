@@ -65,6 +65,46 @@ type flow struct {
 	moveStart    time.Time
 
 	arc arc // the route's arc of the last frame, its memory reused
+
+	// Cached formatted speed and exit label strings to avoid 60 fps allocations.
+	speedVal  int64
+	speedText string
+	hasSpeed  bool
+	labelKey  exitLabelKey
+	labelText string
+	hasLabel  bool
+}
+
+type exitLabelKey struct {
+	mac     bool
+	country string
+	city    string
+	speed   string
+}
+
+// formattedSpeed returns the cached "↓ <speed>" string for int64(f.speed).
+func (f *flow) formattedSpeed() string {
+	v := int64(f.speed)
+	if !f.hasSpeed || f.speedVal != v {
+		f.speedVal = v
+		f.speedText = "↓ " + env.FmtSpeed(v)
+		f.hasSpeed = true
+	}
+	return f.speedText
+}
+
+// exitLabel returns the cached "<flag><city>[ · <speed>]" string.
+func (f *flow) exitLabel(mac bool, country, city, speed string) string {
+	k := exitLabelKey{mac: mac, country: country, city: city, speed: speed}
+	if f.hasLabel && f.labelKey == k {
+		return f.labelText
+	}
+	name := env.FlagPrefixFor(mac, country) + city
+	if speed != "" {
+		name += " · " + speed
+	}
+	f.labelKey, f.labelText, f.hasLabel = k, name, true
+	return name
 }
 
 // place returns where to draw the exit now and whether it is still
@@ -218,7 +258,7 @@ func (p *Page) exitCard(c *ui.Context, st model.Status, rs []route, grow float32
 // or a pinch, and a click on a route opens its connections. The card
 // (exitCard) and the phone's 地图 (PhoneMap) draw it.
 func (p *Page) mapBox(c *ui.Context, rs []route, dests map[string][]dest, you *model.Place, guessed, run, direct bool) ui.Element {
-	m := ui.Box(c).Grow(1).Label(i18n.T("出口地图")).Description(mapDescription(you, rs, dests) + i18n.T("。拖动可旋转地球，滚轮缩放，双击复位"))
+	m := ui.Box(c).Grow(1).Label(i18n.T("出口地图")).Description(p.desc.get(you, rs, dests))
 	if !run {
 		m.Opacity(0.45)
 	}
@@ -412,22 +452,26 @@ func (p *Page) drawMap(c *ui.Context, box ui.Element, rs []route, dests map[stri
 		b.labels = b.labels[:0]
 
 		b.clip = ui.Rect{X: r.X - clipMargin, Y: r.Y - clipMargin, W: r.W + 2*clipMargin, H: r.H + 2*clipMargin}
+		ground := over(t.Surface, t.TextMuted.Alpha(0.07))
+		fr := mapFrame{
+			pt: pt, t: t, b: b, r: r, g: g, now: now,
+			reduce: reduce, focused: focused, ambient: ambient, live: live,
+			you: you, guessed: guessed, exits: exits, dests: dests,
+			ground: ground,
+		}
 		pt.Clip(r, 0, func() {
 			// The disc, atmosphere glow, limb outline, graticule and land dots
 			// are all cached in the ground canvas and redrawn only when the
 			// globe rotates, resizes, or changes theme (globe_ground.go).
 			step := landStep(g.R)
 			dotR := float32(clamp(step*float64(g.R)*math.Pi/180/4, 1.25, 3))
-			ground := over(t.Surface, t.TextMuted.Alpha(0.07))
 			p.ground.draw(pt, b, r, g, p.land.points(step), step, dotR, t.TextMuted, over(ground, t.TextMuted.Alpha(gratAlpha)), t.Accent)
 
-			fr := &mapFrame{pt: pt, t: t, b: b, r: r, g: g, now: now, reduce: reduce, focused: focused, ambient: ambient, live: live,
-				you: you, guessed: guessed, exits: exits, dests: dests}
-			p.drawRoutes(fr)
-			p.drawFlows(fr)
-			p.drawLabels(fr)
-			animating = animating || fr.animating
+			p.drawRoutes(&fr)
+			p.drawFlows(&fr)
+			p.drawLabels(&fr)
 		})
+		animating = animating || fr.animating
 		switch {
 		case animating && focused && !p.e.Phone:
 			// Requests travel and markers glide smoothly at 60 fps; the
@@ -461,9 +505,10 @@ type mapFrame struct {
 	guessed                        bool
 	exits                          []exitDraw
 	dests                          map[string][]dest
-	yv                             vec3    // 「你」 on the sphere
-	yx, yy, yvis                   float32 // and on the screen
-	animating                      bool    // set by drawFlows
+	ground                         ui.Color // opaque globe disc ground colour
+	yv                             vec3     // 「你」 on the sphere
+	yx, yy, yvis                   float32  // and on the screen
+	animating                      bool     // set by drawFlows
 }
 
 // drawRoutes projects 「你」 and the exits, builds the arcs between them
@@ -520,7 +565,7 @@ func (p *Page) drawRoutes(fr *mapFrame) {
 			da := &b.destArcs[destIdx]
 			destIdx++
 			da.build(g, ed.vec, dv, arcLift(ed.vec, dv, 0)*0.6, destSamples)
-			da.dashed(pt, b, 1, col.Alpha(alpha))
+			da.dashed(pt, b, 1, over(fr.ground, col.Alpha(alpha)))
 			if dx, dy, vis := g.project(dv); vis > 0 && !cities[d.place.City] {
 				cities[d.place.City] = true
 				destMarks = append(destMarks, destMark{dx, dy, vis, d.place.City, ed.r.Group, d.conns > 0})
@@ -580,7 +625,7 @@ func (p *Page) drawFlows(fr *mapFrame) {
 			// The speed beside the arc's middle, after the markers
 			// and their labels have taken their room; a short arc
 			// carries it in the exit's label instead.
-			txt := "↓ " + env.FmtSpeed(int64(f.speed))
+			txt := f.formattedSpeed()
 			if a.length < shortArc {
 				speedIn[ed.r.Group] = txt
 			} else if mx, my, mv := a.pointAt(0.5); mv > 0 {
@@ -608,13 +653,6 @@ func (p *Page) drawFlows(fr *mapFrame) {
 		dur := flowDur(a.length)
 		total := dur + fadeDur + flowGap(f.speed)
 		el := now.Sub(f.start)
-		dot := func(x, y, vis, o float32) {
-			glow := w*2 + 8
-			pt.Fill(circle(x, y, glow), col.Alpha(0.14*vis*o), glow)
-			pt.Fill(circle(x, y, w+4), col.Alpha(0.3*vis*o), w+4)
-			pt.Fill(circle(x, y, w/2+2.5), t.Surface.Alpha(vis*o), w/2+2.5)
-			pt.Fill(circle(x, y, w/2+1.2), col.Alpha(vis*o), w/2+1.2)
-		}
 		switch {
 		case el < 0:
 			// Waiting for the first request.
@@ -625,7 +663,7 @@ func (p *Page) drawFlows(fr *mapFrame) {
 			for k := flowDots(f.speed) - 1; k >= 0; k-- {
 				if at := e - float32(k)*dotTrail; at > 0 {
 					if hx, hy, hv := a.pointAt(at); hv > 0 {
-						dot(hx, hy, hv, 1)
+						drawFlowDot(pt, t, col, w, hx, hy, hv, 1)
 					}
 				}
 			}
@@ -635,7 +673,7 @@ func (p *Page) drawFlows(fr *mapFrame) {
 			o := 1 - fp
 			a.stroke(pt, b, 1, w, col.Alpha(o))
 			if ed.vis > 0 {
-				dot(ed.x, ed.y, ed.vis, o)
+				drawFlowDot(pt, t, col, w, ed.x, ed.y, ed.vis, o)
 				rr := float32(rippleFrom + (rippleTo-rippleFrom)*float64(easeInOut(fp)))
 				pt.StrokePath(b.path.Reset().Circle(ed.x, ed.y, rr), 2, col.Alpha(0.9*o))
 			}
@@ -655,22 +693,31 @@ func (p *Page) drawFlows(fr *mapFrame) {
 	}
 	// The ring at the destinations of an arriving request.
 	for _, ar := range arrivals {
+		var col ui.Color
+		for _, ed := range exits {
+			if ed.r.Group == ar.group {
+				col = routeColor(ed.r, t)
+				break
+			}
+		}
+		rr := float32(rippleFrom-1) + float32(rippleTo-rippleFrom)*0.7*easeInOut(ar.fp)
 		for _, m := range destMarks {
 			if m.group != ar.group || !m.live {
 				continue
 			}
-			var col ui.Color
-			for _, ed := range exits {
-				if ed.r.Group == ar.group {
-					col = routeColor(ed.r, t)
-				}
-			}
-			rr := float32(rippleFrom-1) + float32(rippleTo-rippleFrom)*0.7*easeInOut(ar.fp)
 			pt.StrokePath(b.path.Reset().Circle(m.x, m.y, rr), 1.5, col.Alpha(0.8*ar.o*m.vis))
 		}
 	}
 	fr.animating = animating
 	b.arrivals, b.speeds = arrivals, speeds
+}
+
+func drawFlowDot(pt *ui.Painter, t *ui.Theme, col ui.Color, w, x, y, vis, o float32) {
+	glow := w*2 + 8
+	pt.Fill(circle(x, y, glow), col.Alpha(0.14*vis*o), glow)
+	pt.Fill(circle(x, y, w+4), col.Alpha(0.3*vis*o), w+4)
+	pt.Fill(circle(x, y, w/2+2.5), t.Surface.Alpha(vis*o), w/2+2.5)
+	pt.Fill(circle(x, y, w/2+1.2), col.Alpha(vis*o), w/2+1.2)
 }
 
 // drawLabels draws the markers of 「你」 and the exits, then every label.
@@ -704,10 +751,7 @@ func (p *Page) drawLabels(fr *mapFrame) {
 		pt.Fill(circle(ed.x, ed.y, exitRadius), routeColor(ed.r, t).Alpha(a), exitRadius)
 	}
 	if you != nil && yvis > 0 {
-		txt := i18n.Tf("你 · %s", you.City)
-		if guessed {
-			txt = i18n.Tf("你 · %s（推测）", you.City)
-		}
+		txt := b.formatYouLabel(you.City, guessed)
 		placeLabel(pt, b, r, yx, yy, youRadius+2+youPulse, txt, t.Text.Alpha(0.5+0.5*yvis), back, labelSize, true, true)
 	}
 	// Exits in one city share one label, the first route's: three
@@ -719,10 +763,7 @@ func (p *Page) drawLabels(fr *mapFrame) {
 			continue
 		}
 		labelled[ed.place.City] = true
-		name := env.FlagPrefixFor(p.e.Mac, ed.place.Country) + ed.place.City
-		if s := speedIn[ed.r.Group]; s != "" {
-			name += " · " + s
-		}
+		name := ed.f.exitLabel(p.e.Mac, ed.place.Country, ed.place.City, speedIn[ed.r.Group])
 		placeLabel(pt, b, r, ed.x, ed.y, exitRadius+6, name, t.Text.Alpha(0.4+0.6*ed.vis), back, labelSize, false, true)
 	}
 	for _, s := range speeds {
@@ -760,11 +801,15 @@ func (p *Page) anyLive(rs []route) bool {
 }
 
 // Hidden is called by the shell when the window is hidden or minimized:
-// the globe's ground canvas, a texture the size of the map, is dropped
-// and drawn anew when the page shows again. The land dots stay: they are
-// small vectors, and finding them again walks the whole land mask.
+// the globe's ground canvas, previous GeoIP generation, click hit arcs
+// and transient scratch buffers are dropped and rebuilt when the page
+// shows again. The land dots stay: they are small vectors, and finding
+// them again walks the whole land mask.
 func (p *Page) Hidden() {
 	p.ground.release()
+	p.dests.prev = nil
+	p.hits = nil
+	p.view.buf.release()
 }
 
 func circle(cx, cy, r float32) ui.Rect { return ui.Rect{X: cx - r, Y: cy - r, W: 2 * r, H: 2 * r} }

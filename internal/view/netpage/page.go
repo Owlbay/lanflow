@@ -61,6 +61,7 @@ type Page struct {
 	addErr          string
 	addSession      int
 	sites           ui.ListState
+	sitesCols       colwidth.FittedCols
 
 	// The effective DNS and sniffer settings (the service parses the
 	// subscription's YAML for them) are read again only when the
@@ -538,7 +539,8 @@ func (p *Page) sitesSection(c *ui.Context, t *ui.Theme, sites []model.SiteCheck,
 				p.removeSite(s.URL)
 			}
 		}
-		ui.Table(c.Key("sites"), &p.sites, colwidth.Fit(c, env.I18nColumns(siteCols)), len(sites), func(row, col int) {
+		cols := p.sitesCols.Get(c, func() []ui.TableColumn { return env.I18nColumns(siteCols) })
+		ui.Table(c.Key("sites"), &p.sites, cols, len(sites), func(row, col int) {
 			s := sites[row]
 			switch siteCols[col].ID {
 			case "name":
