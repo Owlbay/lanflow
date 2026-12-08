@@ -77,6 +77,8 @@ var searchSections = []searchSection{
 	}},
 	{tabGeneral, "配置同步", []searchRow{
 		{label: "同步位置", keywords: "icloud sync"},
+		{label: "直接导入", keywords: "icloud import lanflow.yaml", cond: true},
+		{label: "自动同步", keywords: "auto manual sync", cond: true},
 		{label: "同步文件", keywords: "lanflow.yaml sync", cond: true},
 		{label: "用口令加密链接", keywords: "passphrase encrypt", cond: true},
 		{label: "同步口令", keywords: "passphrase", cond: true},

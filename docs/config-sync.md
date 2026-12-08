@@ -10,9 +10,20 @@
 
 | 选项 | 文件位置 |
 | --- | --- |
-| 关闭（默认） | 不写文件；配置只在本机 |
-| iCloud 云盘 | `~/Library/Mobile Documents/com~apple~CloudDocs/Lanflow/lanflow.yaml`；仅 macOS，且 iCloud 云盘文件夹存在时出现 |
-| 自定义文件夹… | 所选文件夹下的 `lanflow.yaml`；Windows 上选 OneDrive 等同步盘里的文件夹 |
+| 关闭（默认） | 不写文件；配置只在本机。下方仍可直接「从 iCloud 导入」或「从同步文件导入…」 |
+| iCloud 云盘 | macOS：`~/Library/Mobile Documents/com~apple~CloudDocs/Lanflow/lanflow.yaml`（若已签名的 iOS 端先创建了容器目录则兼容 `iCloud~com~lanflow~app/Documents`）；Windows（需安装 iCloud for Windows）：`%USERPROFILE%\iCloudDrive\Lanflow\lanflow.yaml`；iOS（需 iCloud 容器权限）：应用 iCloud 容器 `Documents/lanflow.yaml` |
+| 自定义文件夹… | 所选文件夹下的 `lanflow.yaml`；iOS 上通过系统文件选择器选中 `iCloud 云盘/Lanflow` 后会自动持久化安全作用域书签（`sync-bookmark.bin`），重启后仍可读写；Windows / Linux / Android 也可选择任意同步盘目录 |
+
+### 自动同步与手动同步
+
+开启同步后可通过「自动同步」开关控制同步方式（`Settings.Sync.Manual`）：
+
+- **自动同步（默认开启）**：每秒检查一次同步文件夹，本机改动自动写回、外部改动自动校验并加载；同时提供「立即同步」按钮可随时触发一次双向检查。
+- **手动同步（关闭自动同步开关）**：停止后台轮询与自动读写，本机有未上传改动时显示「有尚未上传的本机改动」，提供「立即上传」「立即拉取」和「预览差异」按钮按需同步。
+
+### 多平台直接从 iCloud 导入
+
+不开启持续同步时，可在「设置 › 常规 › 配置同步 › 直接导入」一键「从 iCloud 导入」（在已检测到 iCloud 云盘且存在 `lanflow.yaml` 的设备上出现），或通过「从同步文件导入… / 从 iCloud / 文件导入…」在任意平台（macOS、Windows、iOS、Android、Linux）选择 iCloud 云盘中的 `lanflow.yaml` 导入。若文件开启了「用口令加密链接」，导入时会自动弹出同步口令输入窗解密订阅链接与节点凭据。
 
 开启时文件夹里还没有 `lanflow.yaml`：写入本机配置。已有文件且与本机配置相同：直接开启。已有**不同**的文件（通常来自另一台设备）：弹窗二选一，不会悄悄覆盖——
 

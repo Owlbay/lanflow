@@ -339,6 +339,19 @@ type API interface {
 	// different lanflow.yaml, choice picks model.SyncUseFile or
 	// model.SyncUseLocal; "" returns ErrConfigSyncChoice and changes nothing.
 	SetConfigSync(mode, dir, choice string) error
+	// SetConfigSyncAuto turns automatic background sync on (true) or off
+	// (false, manual mode: changes are pushed or pulled only by SyncConfigNow).
+	SetConfigSyncAuto(auto bool) error
+	// SyncConfigNow runs one manual sync immediately: model.SyncDirPush writes
+	// this machine's configuration to the sync file, model.SyncDirPull loads
+	// the sync file onto this machine, and model.SyncDirBoth ("") syncs in the
+	// direction that changed (returning ErrConfigSyncChoice if both changed).
+	SyncConfigNow(direction string) (model.ConfigSyncResult, error)
+	// ImportConfigFile directly imports a lanflow.yaml file (path "" reads
+	// from iCloud Drive when available). When the file's secrets are sealed
+	// with a sync passphrase this device does not hold, passphrase unlocks
+	// them; "" returns ErrSyncPassphraseRequired so the UI can prompt.
+	ImportConfigFile(path, passphrase string) (model.ConfigApplyResult, error)
 	// ResolveConfigConflict keeps the conflict copy name (keepCopy: it is
 	// loaded and becomes lanflow.yaml) or the current file; the copy not
 	// kept moves to <DataDir>/sync-backups.

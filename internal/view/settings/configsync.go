@@ -29,9 +29,11 @@ type syncUI struct {
 	diff   *syncDiff   // the 差异预览 dialog, nil when closed
 }
 
-// syncChoice is a pending SetConfigSync that needs the user's choice.
+// syncChoice is a pending SetConfigSync or manual SyncConfigNow that needs
+// the user's choice.
 type syncChoice struct {
 	mode, dir string
+	manual    bool // true: triggered by SyncConfigNow(SyncDirBoth)
 	open      bool
 }
 
@@ -69,8 +71,11 @@ func (p *Page) configSyncSection(c *ui.Context, t *ui.Theme) {
 			cur = folder
 		}
 		desc := i18n.T("关闭时设置只保存在本机")
-		if !st.ICloudAvailable && e.Mac {
+		switch {
+		case !st.ICloudAvailable && e.Mac:
 			desc = i18n.T("没有找到 iCloud 云盘；可以选择 OneDrive、坚果云等同步盘里的文件夹")
+		case !st.ICloudAvailable && e.Windows:
+			desc = i18n.T("关闭时设置只保存在本机；安装 iCloud for Windows 后可直接同步 iCloud 云盘，也可选择 OneDrive 等文件夹")
 		}
 		e.Kit.Row(c, i18n.T("同步位置"), desc, func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -91,10 +96,54 @@ func (p *Page) configSyncSection(c *ui.Context, t *ui.Theme) {
 			})
 		})
 		if st.Path == "" {
+			importDesc := i18n.T("不开启持续同步，直接从 iCloud 云盘或其他设备导出的 lanflow.yaml 导入本机")
+			if st.ICloudAvailable && st.ICloudHasFile {
+				importDesc = i18n.T("检测到 iCloud 云盘中已有 lanflow.yaml，可直接导入本机，或选择其他同步文件导入")
+			}
+			e.Kit.Row(c, i18n.T("直接导入"), importDesc, func() {
+				ui.Row(c).Gap(8).Children(func() {
+					if st.ICloudAvailable && st.ICloudHasFile {
+						if ui.Button(c, i18n.T("预览差异")).Disabled(busy).Clicked() {
+							p.openSyncDiff("lanflow.yaml", filepath.Join(st.ICloudDir, "lanflow.yaml"))
+						}
+						if ui.PrimaryButton(c, i18n.T("从 iCloud 导入")).Disabled(busy).Clicked() {
+							p.importSyncFile("")
+						}
+					}
+					if ui.Button(c, i18n.T("从同步文件导入…")).Disabled(busy).Clicked() {
+						go p.pickSyncImportFile()
+					}
+				})
+			})
 			return
 		}
+		autoDesc := i18n.T("配置改动时自动写入同步文件，并实时加载其他设备的修改")
+		if !st.AutoSync {
+			autoDesc = i18n.T("已关闭自动同步，仅在手动点击上传或拉取时读写同步文件")
+		}
+		e.Kit.Row(c, i18n.T("自动同步"), autoDesc, func() {
+			auto := st.AutoSync
+			if ui.Switch(c.Key("sync-auto"), &auto).Label(i18n.T("自动同步")).Disabled(busy).Changed() {
+				p.setSyncAuto(auto)
+			}
+		})
 		e.Kit.Row(c, i18n.T("同步文件"), syncStateText(st, e.Mac), func() {
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(8).Wrap().Children(func() {
+				if !st.AutoSync {
+					if ui.PrimaryButton(c, i18n.T("立即上传")).Disabled(busy).Clicked() {
+						p.syncNow(model.SyncDirPush)
+					}
+					if ui.Button(c, i18n.T("立即拉取")).Disabled(busy).Clicked() {
+						p.syncNow(model.SyncDirPull)
+					}
+					if ui.Button(c, i18n.T("预览差异")).Disabled(busy).Clicked() {
+						p.openSyncDiff("lanflow.yaml", st.Path)
+					}
+				} else {
+					if ui.Button(c, i18n.T("立即同步")).Disabled(busy).Clicked() {
+						p.syncNow(model.SyncDirBoth)
+					}
+				}
 				if st.Mode == model.SyncFolder {
 					if ui.Button(c, i18n.T("更改…")).Disabled(busy).Clicked() {
 						go p.pickSyncFolder()
@@ -151,9 +200,38 @@ func (p *Page) phoneConfigSync(c *ui.Context) {
 			})
 		}
 		if st.Path == "" {
+			if st.ICloudAvailable && st.ICloudHasFile {
+				if env.ActionRow(c, i18n.T("从 iCloud 导入"), false, busy).Clicked() {
+					p.importSyncFile("")
+				}
+			}
+			if env.ActionRow(c, i18n.T("从 iCloud / 文件导入…"), false, busy).Clicked() {
+				go p.pickSyncImportFile()
+			}
 			return
 		}
+		autoDesc := i18n.T("配置改动时自动写入同步文件，并实时加载其他设备的修改")
+		if !st.AutoSync {
+			autoDesc = i18n.T("已关闭自动同步，仅在手动点击上传或拉取时读写同步文件")
+		}
+		p.switchRow(c, i18n.T("自动同步"), autoDesc, st.AutoSync, func(on bool) {
+			if !busy {
+				p.setSyncAuto(on)
+			}
+		})
 		infoRow(c, i18n.T("同步文件"), syncStateText(st, false), "")
+		if !st.AutoSync {
+			if env.ActionRow(c, i18n.T("立即上传"), false, busy).Clicked() {
+				p.syncNow(model.SyncDirPush)
+			}
+			if env.ActionRow(c, i18n.T("立即拉取"), false, busy).Clicked() {
+				p.syncNow(model.SyncDirPull)
+			}
+		} else {
+			if env.ActionRow(c, i18n.T("立即同步"), false, busy).Clicked() {
+				p.syncNow(model.SyncDirBoth)
+			}
+		}
 		if st.Mode == model.SyncFolder && env.ActionRow(c, i18n.T("更改文件夹…"), false, busy).Clicked() {
 			go p.pickSyncFolder()
 		}
@@ -182,11 +260,19 @@ func (p *Page) phoneSyncChoice() {
 		phoneGroup(c, func() {
 			if env.ActionRow(c, i18n.T("使用文件中的配置"), false, false).Clicked() {
 				ch.open, p.sub = false, nil
-				p.setSync(ch.mode, ch.dir, model.SyncUseFile)
+				if ch.manual {
+					p.syncNow(model.SyncDirPull)
+				} else {
+					p.setSync(ch.mode, ch.dir, model.SyncUseFile)
+				}
 			}
 			if env.ActionRow(c, i18n.T("用本机配置覆盖文件"), false, false).Clicked() {
 				ch.open, p.sub = false, nil
-				p.setSync(ch.mode, ch.dir, model.SyncUseLocal)
+				if ch.manual {
+					p.syncNow(model.SyncDirPush)
+				} else {
+					p.setSync(ch.mode, ch.dir, model.SyncUseLocal)
+				}
 			}
 		})
 	})
@@ -210,11 +296,13 @@ func syncStateText(st model.ConfigSyncStatus, mac bool) string {
 	parts := []string{st.Path}
 	switch {
 	case st.State == model.SyncStateWaiting:
-		if mac {
+		if mac || st.Mode == model.SyncICloud {
 			parts = append(parts, i18n.T("正在等待 iCloud 下载文件…"))
 		} else {
 			parts = append(parts, i18n.T("正在等待云盘下载文件…"))
 		}
+	case st.PendingLocal:
+		parts = append(parts, i18n.T("有尚未上传的本机改动"))
 	case !st.LastAppliedAt.IsZero() && st.LastAppliedAt.After(st.LastWrittenAt):
 		parts = append(parts, i18n.Tf("上次加载：%s", env.FmtDateTime(st.LastAppliedAt.Local())))
 	case !st.LastWrittenAt.IsZero():
@@ -372,12 +460,80 @@ func (p *Page) syncJob(job func() error, ok string) {
 	}, ok)
 }
 
+// setSyncAuto toggles background automatic sync off the UI thread.
+func (p *Page) setSyncAuto(auto bool) {
+	ok := i18n.T("已开启自动同步")
+	if !auto {
+		ok = i18n.T("已切换为手动同步")
+	}
+	p.syncJob(func() error { return p.e.API.SetConfigSyncAuto(auto) }, ok)
+}
+
+// syncNow runs one manual sync (push, pull, or auto-direction) off the UI thread.
+func (p *Page) syncNow(direction string) {
+	e := p.e
+	p.syncJob(func() error {
+		res, err := e.API.SyncConfigNow(direction)
+		if errors.Is(err, app.ErrConfigSyncChoice) {
+			st := e.API.ConfigSyncStatus()
+			p.mu.Lock()
+			p.sync.choice = &syncChoice{mode: st.Mode, dir: st.Dir, manual: true, open: true}
+			p.mu.Unlock()
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if res.Summary != "" {
+			e.Toast(res.Summary, false)
+		}
+		return nil
+	}, "")
+}
+
+// importSyncFile imports a lanflow.yaml directly ("" = iCloud Drive). If the
+// file's secrets are sealed and locked on this device, it opens the passphrase
+// prompt so the user can decrypt and import in one flow.
+func (p *Page) importSyncFile(path string) {
+	e := p.e
+	p.syncJob(func() error {
+		res, err := e.API.ImportConfigFile(path, "")
+		if errors.Is(err, app.ErrSyncPassphraseRequired) {
+			e.OnUI(func() { p.openImportPassDialog(path) })
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		msg := res.Summary
+		if msg == "" {
+			msg = i18n.T("配置已导入")
+		}
+		e.Toast(msg, false)
+		return nil
+	}, "")
+}
+
+// pickSyncImportFile asks the user to pick a lanflow.yaml (on iOS/macOS the
+// system picker opens iCloud Drive natively) and imports it directly.
+func (p *Page) pickSyncImportFile() {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Title:   i18n.T("选择同步配置文件"),
+		Message: i18n.T("选择 iCloud 云盘或其他同步盘中的 lanflow.yaml 文件。"),
+		Filters: []mygo.FileFilter{{Name: i18n.T("YAML 配置"), Extensions: []string{"yaml", "yml"}}},
+	})
+	if err != nil || len(paths) == 0 {
+		return
+	}
+	p.importSyncFile(filepath.Clean(paths[0]))
+}
+
 // pickSyncFolder asks for a folder (the system dialog blocks: own
 // goroutine) and turns folder sync on there.
 func (p *Page) pickSyncFolder() {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Title:             i18n.T("选择同步文件夹"),
-		Message:           i18n.T("选择 OneDrive、坚果云、Dropbox 等同步盘里的文件夹；澜流会在其中保存 lanflow.yaml。"),
+		Message:           i18n.T("选择 iCloud 云盘、OneDrive、坚果云、Dropbox 等同步盘里的文件夹；澜流会在其中保存 lanflow.yaml。"),
 		Directory:         true,
 		CreateDirectories: true,
 	})
@@ -388,7 +544,7 @@ func (p *Page) pickSyncFolder() {
 }
 
 // syncChoiceDialog asks which configuration wins when sync is turned on
-// beside a different lanflow.yaml.
+// beside a different lanflow.yaml, or when both sides changed in manual sync.
 func (p *Page) syncChoiceDialog(c *ui.Context, t *ui.Theme, st model.ConfigSyncStatus) {
 	p.mu.Lock()
 	ch := p.sync.choice
@@ -424,11 +580,19 @@ func (p *Page) syncChoiceDialog(c *ui.Context, t *ui.Theme, st model.ConfigSyncS
 				}
 				if ui.Button(c, i18n.T("用本机配置覆盖文件")).Clicked() {
 					ch.open = false
-					p.setSync(ch.mode, ch.dir, model.SyncUseLocal)
+					if ch.manual {
+						p.syncNow(model.SyncDirPush)
+					} else {
+						p.setSync(ch.mode, ch.dir, model.SyncUseLocal)
+					}
 				}
 				if ui.PrimaryButton(c, i18n.T("使用文件中的配置")).Clicked() {
 					ch.open = false
-					p.setSync(ch.mode, ch.dir, model.SyncUseFile)
+					if ch.manual {
+						p.syncNow(model.SyncDirPull)
+					} else {
+						p.setSync(ch.mode, ch.dir, model.SyncUseFile)
+					}
 				}
 			})
 		})

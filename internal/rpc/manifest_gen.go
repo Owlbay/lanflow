@@ -134,6 +134,9 @@ var apiMethods = []Method{
 	{Name: "ImportSettings", Params: []Param{{Name: "path", Type: "string"}}, Results: []string{"string"}, Error: true, Level: LevelDanger, Doc: "ImportSettings validates the file and applies it; the returned summary says what was imported (shown as a toast)."},
 	{Name: "ConfigSyncStatus", Results: []string{"model.ConfigSyncStatus"}, Level: LevelRead, Doc: "ConfigSyncStatus is a cheap read of the sync state: the folder, the last load or refusal (with the line), conflict copies and links this machine's keychain lacks (TopicSettings)."},
 	{Name: "SetConfigSync", Params: []Param{{Name: "mode", Type: "string"}, {Name: "dir", Type: "string"}, {Name: "choice", Type: "string"}}, Error: true, Level: LevelDanger, Doc: "SetConfigSync turns sync on (model.SyncICloud, or model.SyncFolder with dir) or off (model.SyncOff). When the folder already has a different lanflow.yaml, choice picks model.SyncUseFile or model.SyncUseLocal; \"\" returns ErrConfigSyncChoice and changes nothing."},
+	{Name: "SetConfigSyncAuto", Params: []Param{{Name: "auto", Type: "bool"}}, Error: true, Level: LevelDanger, Doc: "SetConfigSyncAuto turns automatic background sync on (true) or off (false, manual mode: changes are pushed or pulled only by SyncConfigNow)."},
+	{Name: "SyncConfigNow", Params: []Param{{Name: "direction", Type: "string"}}, Results: []string{"model.ConfigSyncResult"}, Error: true, Level: LevelDanger, Doc: "SyncConfigNow runs one manual sync immediately: model.SyncDirPush writes this machine's configuration to the sync file, model.SyncDirPull loads the sync file onto this machine, and model.SyncDirBoth (\"\") syncs in the direction that changed (returning ErrConfigSyncChoice if both changed)."},
+	{Name: "ImportConfigFile", Params: []Param{{Name: "path", Type: "string"}, {Name: "passphrase", Type: "string"}}, Results: []string{"model.ConfigApplyResult"}, Error: true, Level: LevelUI, Doc: "ImportConfigFile directly imports a lanflow.yaml file (path \"\" reads from iCloud Drive when available). When the file's secrets are sealed with a sync passphrase this device does not hold, passphrase unlocks them; \"\" returns ErrSyncPassphraseRequired so the UI can prompt."},
 	{Name: "ResolveConfigConflict", Params: []Param{{Name: "name", Type: "string"}, {Name: "keepCopy", Type: "bool"}}, Error: true, Level: LevelDanger, Doc: "ResolveConfigConflict keeps the conflict copy name (keepCopy: it is loaded and becomes lanflow.yaml) or the current file; the copy not kept moves to <DataDir>/sync-backups."},
 	{Name: "ApplyConfigFile", Params: []Param{{Name: "path", Type: "string"}, {Name: "dryRun", Type: "bool"}}, Results: []string{"model.ConfigApplyResult"}, Error: true, Level: LevelWrite, Doc: "ApplyConfigFile loads a lanflow.yaml (path absolute; \"\" = the sync file) the way an external change of the sync file loads: validated with the core, nothing stored on failure, errors with the line. dryRun only returns what would change. The diff shows links as keychain references."},
 	{Name: "SetSyncPassphrase", Params: []Param{{Name: "passphrase", Type: "string"}}, Error: true, Level: LevelUI, Doc: "SetSyncPassphrase seals the sync file's secrets with passphrase (configseal.go): turns it on, or changes the passphrase (everything sealed again, the file rewritten atomically; other devices are asked for the new one). \"\" turns it off: the file goes back to keychain references. The derived key, never the passphrase, is kept in this machine's keychain. Window only."},
@@ -539,6 +542,14 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{r0}, nil
 	case "SetConfigSync":
 		return []any{}, api.SetConfigSync(args[0].Interface().(string), args[1].Interface().(string), args[2].Interface().(string))
+	case "SetConfigSyncAuto":
+		return []any{}, api.SetConfigSyncAuto(args[0].Interface().(bool))
+	case "SyncConfigNow":
+		r0, err := api.SyncConfigNow(args[0].Interface().(string))
+		return []any{r0}, err
+	case "ImportConfigFile":
+		r0, err := api.ImportConfigFile(args[0].Interface().(string), args[1].Interface().(string))
+		return []any{r0}, err
 	case "ResolveConfigConflict":
 		return []any{}, api.ResolveConfigConflict(args[0].Interface().(string), args[1].Interface().(bool))
 	case "ApplyConfigFile":

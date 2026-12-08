@@ -2,12 +2,10 @@ package app
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -120,26 +118,28 @@ type configSyncState struct {
 
 	runMu sync.Mutex // one sync step, enable or apply at a time
 
-	mu        sync.Mutex
-	loaded    bool              // persisted hashes read
-	dirty     bool              // a local change waits to be written (set at start: compare once)
-	hashes    map[string]string // path → hash of the content last written or processed there
-	canon     []byte            // the canonical text last written or loaded
-	snap      syncfile.Snapshot // the folder as last seen
-	snapDir   string
-	changedAt time.Time // when snap last changed
-	held      heldFile  // a refused version still in the folder (path "" = none)
+	mu            sync.Mutex
+	loaded        bool              // persisted hashes read
+	dirty         bool              // a local change waits to be written (set at start: compare once)
+	localChanged  bool              // a local edit happened since last write/load (shown in manual mode)
+	hashes        map[string]string // path → hash of the content last written or processed there
+	canon         []byte            // the canonical text last written or loaded
+	snap          syncfile.Snapshot // the folder as last seen
+	snapDir       string
+	changedAt     time.Time // when snap last changed
+	held          heldFile  // a refused version still in the folder (path "" = none)
 	// read: the snapshot whose content was last read and dealt with, so an
 	// unchanged file is not read and hashed every second
-	read      syncfile.Snapshot
-	readDir   string
-	readAt    time.Time // wall clock; zero = read the file at the next step
-	askedAt   time.Time // last iCloud download request
-	notified  string    // the error last shown as a notice
-	conflicts string    // the conflict set last shown as a notice
-	st        model.ConfigSyncStatus
-	icloudDir string    // iCloudDir's cached answer
-	icloudAt  time.Time // when it was looked up
+	read          syncfile.Snapshot
+	readDir       string
+	readAt        time.Time // wall clock; zero = read the file at the next step
+	askedAt       time.Time // last iCloud download request
+	notified      string    // the error last shown as a notice
+	conflicts     string    // the conflict set last shown as a notice
+	st            model.ConfigSyncStatus
+	icloudDir     string    // iCloudDir's cached answer
+	icloudHasFile bool      // whether icloudDir already holds lanflow.yaml (or placeholder)
+	icloudAt      time.Time // when it was looked up
 }
 
 // ---- folders ----
@@ -152,29 +152,84 @@ func (s *Service) syncHome() string {
 	return h
 }
 
-// iCloudDir is the folder of the iCloud mode, "" when iCloud Drive is
-// not available here (not macOS, or no iCloud Drive folder). The answer
-// is cached for a few seconds: views read it on every frame.
-func (s *Service) iCloudDir() string {
-	if runtime.GOOS != "darwin" && s.cs.home == "" {
-		return ""
+// hasICloudSyncFile reports whether dir contains lanflow.yaml or its iCloud
+// placeholder.
+func hasICloudSyncFile(dir string) bool {
+	if dir == "" {
+		return false
 	}
+	snap := syncfile.Look(dir)
+	return snap.Exists || snap.Placeholder
+}
+
+// detectICloudDirFromHome is used when tests override s.cs.home so macOS
+// CloudDocs, ubiquity container, and Windows iCloud Drive layouts can all be
+// exercised on any host OS.
+func detectICloudDirFromHome(home string) string {
+	drive := syncfile.ICloudDrive(home)
+	cloudDocsDir := filepath.Join(drive, syncfile.ICloudSubdir)
+	containerDir := syncfile.ICloudContainerDir(home)
+	winDrive := syncfile.ICloudDriveWindows(home)
+	winDir := filepath.Join(winDrive, syncfile.ICloudSubdir)
+
+	if hasICloudSyncFile(cloudDocsDir) {
+		return cloudDocsDir
+	}
+	if hasICloudSyncFile(containerDir) {
+		return containerDir
+	}
+	if hasICloudSyncFile(winDir) {
+		return winDir
+	}
+	if fi, err := os.Stat(drive); err == nil && fi.IsDir() {
+		return cloudDocsDir
+	}
+	if fi, err := os.Stat(containerDir); err == nil && fi.IsDir() {
+		return containerDir
+	}
+	if fi, err := os.Stat(winDrive); err == nil && fi.IsDir() {
+		return winDir
+	}
+	return ""
+}
+
+func (s *Service) invalidateICloudCache() {
+	s.cs.mu.Lock()
+	s.cs.icloudAt = time.Time{}
+	s.cs.mu.Unlock()
+}
+
+// iCloudInfo returns the iCloud sync folder ("" when unavailable) and whether
+// lanflow.yaml (or its placeholder) already exists there. Cached for 5s.
+func (s *Service) iCloudInfo() (string, bool) {
 	now := time.Now()
 	s.cs.mu.Lock()
 	if !s.cs.icloudAt.IsZero() && now.Sub(s.cs.icloudAt) < 5*time.Second {
-		d := s.cs.icloudDir
+		d, has := s.cs.icloudDir, s.cs.icloudHasFile
 		s.cs.mu.Unlock()
-		return d
+		return d, has
 	}
 	s.cs.mu.Unlock()
-	dir := ""
-	drive := syncfile.ICloudDrive(s.syncHome())
-	if fi, err := os.Stat(drive); err == nil && fi.IsDir() {
-		dir = filepath.Join(drive, syncfile.ICloudSubdir)
+
+	var dir string
+	if s.cs.home != "" {
+		dir = detectICloudDirFromHome(s.cs.home)
+	} else {
+		dir = detectICloudDir(s.syncHome())
 	}
+	has := hasICloudSyncFile(dir)
+
 	s.cs.mu.Lock()
-	s.cs.icloudDir, s.cs.icloudAt = dir, now
+	s.cs.icloudDir, s.cs.icloudHasFile, s.cs.icloudAt = dir, has, now
 	s.cs.mu.Unlock()
+	return dir, has
+}
+
+// iCloudDir is the folder of the iCloud mode, "" when iCloud Drive is
+// not available here. The answer is cached for a few seconds: views read
+// it on every frame.
+func (s *Service) iCloudDir() string {
+	dir, _ := s.iCloudInfo()
 	return dir
 }
 
@@ -248,8 +303,12 @@ func (s *Service) knownHash(path string) string {
 // ---- loop ----
 
 // configSyncLoop runs the sync steps until shutdown. When sync is turned off
-// the 1s poll timer stays stopped until settings change, avoiding idle CPU wakeups.
+// or in manual mode, the 1s poll timer stays stopped until settings change,
+// avoiding idle CPU wakeups.
 func (s *Service) configSyncLoop() {
+	if set := s.syncSettings(); set.Mode == model.SyncFolder && set.Dir != "" {
+		_ = restoreSyncDirBookmark(s.opt.DataDir, set.Dir)
+	}
 	wake := make(chan struct{}, 1)
 	signalWake := func() {
 		select {
@@ -291,7 +350,7 @@ func (s *Service) configSyncLoop() {
 			stopTick()
 		}
 	}
-	ensureTick(s.syncActive())
+	ensureTick(s.syncAutoActive())
 
 	for {
 		select {
@@ -299,18 +358,20 @@ func (s *Service) configSyncLoop() {
 			return
 		case <-wake:
 			wasActive := ticker != nil
-			active := s.syncActive()
-			ensureTick(active)
-			if !active {
+			auto := s.syncAutoActive()
+			ensureTick(auto)
+			if !s.syncActive() {
 				s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{} })
-			} else if !wasActive && !s.cs.paused.Load() {
+			} else if auto && !wasActive && !s.cs.paused.Load() {
 				s.syncStep()
 			}
 		case <-tickCh:
 			if !s.cs.paused.Load() {
-				if !s.syncActive() {
+				if !s.syncAutoActive() {
 					ensureTick(false)
-					s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{} })
+					if !s.syncActive() {
+						s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{} })
+					}
 					continue
 				}
 				s.syncStep()
@@ -329,6 +390,11 @@ func (s *Service) syncSettings() model.ConfigSyncSettings {
 func (s *Service) syncActive() bool {
 	set := s.syncSettings()
 	return set.Mode == model.SyncICloud || (set.Mode == model.SyncFolder && strings.TrimSpace(set.Dir) != "")
+}
+
+func (s *Service) syncAutoActive() bool {
+	set := s.syncSettings()
+	return !set.Manual && (set.Mode == model.SyncICloud || (set.Mode == model.SyncFolder && strings.TrimSpace(set.Dir) != ""))
 }
 
 // syncStep looks at the folder once: loads an external change, asks
@@ -532,6 +598,7 @@ func (s *Service) loadExternal(path string, data []byte, hash string) {
 	// a canonical rewrite is due when the file is not (comments, plain
 	// links, settings out of range): the writer compares texts
 	s.cs.dirty = true
+	s.cs.localChanged = false
 	s.cs.notified = ""
 	s.cs.mu.Unlock()
 	s.setSyncStatus(func(st *model.ConfigSyncStatus) {
@@ -615,6 +682,9 @@ func (s *Service) missingSecrets(doc syncfile.Doc) missingInfo {
 func (s *Service) markSyncDirty() {
 	s.cs.mu.Lock()
 	s.cs.dirty = true
+	if len(s.cs.canon) > 0 {
+		s.cs.localChanged = true
+	}
 	s.cs.mu.Unlock()
 }
 
@@ -669,10 +739,10 @@ func (s *Service) applyUnresolvedNodeRefs(doc *syncfile.Doc) {
 	}
 }
 
-// writeSyncFile writes this machine's configuration when its canonical
-// text changed since the last write or load. runMu held.
-func (s *Service) writeSyncFile(dir string) {
-	path := filepath.Join(dir, syncfile.FileName)
+// encodeLocalSyncData builds the canonical lanflow.yaml bytes for this
+// machine's current configuration (storing any new link/node secrets in the
+// keychain and applying the active seal state). runMu held.
+func (s *Service) encodeLocalSyncData() []byte {
 	st := s.snapshotLocal()
 	if err := s.storeLinkSecrets(st.subs); err != nil {
 		s.alog.Warnf("config sync: keychain: %v (the file keeps keychain references; this machine keeps its links)", err)
@@ -692,9 +762,17 @@ func (s *Service) writeSyncFile(dir string) {
 		}
 		s.sealDoc(&doc, st.subs, st.manualNodes, pw)
 	}
-	data := syncfile.Encode(doc)
+	return syncfile.Encode(doc)
+}
+
+// writeSyncFile writes this machine's configuration when its canonical
+// text changed since the last write or load. runMu held.
+func (s *Service) writeSyncFile(dir string) {
+	path := filepath.Join(dir, syncfile.FileName)
+	data := s.encodeLocalSyncData()
 	s.cs.mu.Lock()
 	s.cs.dirty = false
+	s.cs.localChanged = false
 	same := bytes.Equal(data, s.cs.canon) && s.cs.snap.Exists
 	s.cs.mu.Unlock()
 	if same {
@@ -743,6 +821,7 @@ func (s *Service) writeSyncFile(dir string) {
 		return
 	}
 	s.rememberHash(path, h)
+	s.invalidateICloudCache()
 	now := s.d.now()
 	snap := syncfile.Look(dir)
 	s.cs.mu.Lock()
@@ -773,27 +852,12 @@ func (s *Service) askDownload(path string) {
 		return
 	}
 	if dl == nil {
-		dl = brctlDownload
+		dl = platformDownloadICloud
 	}
 	s.alog.Infof("config sync: %s is not downloaded yet; asking iCloud", path)
 	if err := dl(path); err != nil {
 		s.alog.Warnf("config sync: iCloud download %s: %v", path, err)
 	}
-}
-
-// brctlDownload asks iCloud Drive to download path (macOS's brctl; the
-// download continues after it returns).
-func brctlDownload(path string) error {
-	if runtime.GOOS != "darwin" {
-		return errors.ErrUnsupported
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "/usr/bin/brctl", "download", path).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%v: %s", err, bytes.TrimSpace(out))
-	}
-	return nil
 }
 
 // noteConflicts records the conflict copies and shows a notice when a
@@ -852,16 +916,25 @@ func (s *Service) ConfigSyncStatus() model.ConfigSyncStatus {
 	st.Conflicts = append([]string(nil), st.Conflicts...)
 	st.MissingSecrets = append([]string(nil), st.MissingSecrets...)
 	st.MissingNodeSecrets = append([]string(nil), st.MissingNodeSecrets...)
+	pendingLocal := s.cs.localChanged
 	s.cs.mu.Unlock()
 	st.Mode = set.Mode
-	st.ICloudDir = s.iCloudDir()
+	st.AutoSync = !set.Manual
+	st.ICloudDir, st.ICloudHasFile = s.iCloudInfo()
 	st.ICloudAvailable = st.ICloudDir != ""
 	st.Dir = s.syncDir(set)
 	if st.Dir == "" {
-		st.Mode, st.State = model.SyncOff, model.SyncStateOff
-		return model.ConfigSyncStatus{State: model.SyncStateOff, ICloudAvailable: st.ICloudAvailable, ICloudDir: st.ICloudDir, Mode: set.Mode}
+		return model.ConfigSyncStatus{
+			State:           model.SyncStateOff,
+			ICloudAvailable: st.ICloudAvailable,
+			ICloudDir:       st.ICloudDir,
+			ICloudHasFile:   st.ICloudHasFile,
+			Mode:            set.Mode,
+			AutoSync:        st.AutoSync,
+		}
 	}
 	st.Path = filepath.Join(st.Dir, syncfile.FileName)
+	st.PendingLocal = pendingLocal && !st.AutoSync
 	if st.State == "" {
 		st.State = model.SyncStateOK
 	}
@@ -876,13 +949,18 @@ func (s *Service) ConfigSyncStatus() model.ConfigSyncStatus {
 // it returns ErrConfigSyncChoice and changes nothing.
 func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 	defer func() { s.logOp("set config sync "+mode, err) }()
-	want := model.ConfigSyncSettings{Mode: mode}
+	prevSync := s.Settings().Sync
+	want := model.ConfigSyncSettings{Mode: mode, Manual: prevSync.Manual}
 	switch mode {
 	case model.SyncOff:
+		saveSyncDirBookmark(s.opt.DataDir, "")
 		err := s.updateSettings(func(set *model.Settings) { set.Sync = model.ConfigSyncSettings{} })
 		s.setUnresolvedNodeRefs(nil)
 		s.resetSeal()
 		s.releaseHeld()
+		s.cs.mu.Lock()
+		s.cs.localChanged = false
+		s.cs.mu.Unlock()
 		s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{} })
 		s.em.emit(TopicSettings)
 		return err
@@ -950,6 +1028,11 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 	if err := s.updateSettings(func(set *model.Settings) { set.Sync = want }); err != nil {
 		return err
 	}
+	if mode == model.SyncFolder {
+		saveSyncDirBookmark(s.opt.DataDir, want.Dir)
+	} else {
+		saveSyncDirBookmark(s.opt.DataDir, "")
+	}
 	s.releaseHeld() // the user decided which version wins
 	switch {
 	case snap.Exists && choice == model.SyncUseFile:
@@ -969,6 +1052,7 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 	s.cs.snap, s.cs.snapDir, s.cs.changedAt = snap, target, time.Time{}
 	s.cs.readAt = time.Time{} // look at the file's content again
 	s.cs.dirty = true
+	s.cs.localChanged = false
 	s.cs.notified = ""
 	if snap.Exists && choice == model.SyncUseFile {
 		s.cs.canon = syncfile.Encode(fileDoc)
@@ -993,8 +1077,269 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 		s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{State: model.SyncStateOK} })
 	}
 	s.writeSyncFile(target)
+	s.invalidateICloudCache()
 	s.em.emit(TopicSettings)
 	return nil
+}
+
+// SetConfigSyncAuto implements API.SetConfigSyncAuto: toggles background
+// automatic sync on (true) or off (false, manual push/pull only).
+func (s *Service) SetConfigSyncAuto(auto bool) (err error) {
+	defer func() { s.logOp(fmt.Sprintf("set config sync auto=%v", auto), err) }()
+	s.cs.mu.Lock()
+	hadLocal := s.cs.localChanged
+	s.cs.mu.Unlock()
+	err = s.updateSettings(func(set *model.Settings) {
+		set.Sync.Manual = !auto
+	})
+	if err != nil {
+		return err
+	}
+	s.cs.mu.Lock()
+	s.cs.localChanged = hadLocal
+	s.cs.mu.Unlock()
+	s.em.emit(TopicSettings)
+	return nil
+}
+
+// SyncConfigNow implements API.SyncConfigNow: executes one manual sync right
+// away (model.SyncDirPush, model.SyncDirPull, or model.SyncDirBoth).
+func (s *Service) SyncConfigNow(direction string) (res model.ConfigSyncResult, err error) {
+	defer func() { s.logOp("sync config now "+direction, err) }()
+	switch direction {
+	case model.SyncDirBoth, model.SyncDirPush, model.SyncDirPull:
+	default:
+		return res, fmt.Errorf("unknown sync direction %q", direction)
+	}
+	dir := s.syncDir(s.Settings().Sync)
+	if dir == "" {
+		return res, errors.New(i18n.T("配置同步未开启。"))
+	}
+	s.cs.runMu.Lock()
+	defer s.cs.runMu.Unlock()
+
+	path := filepath.Join(dir, syncfile.FileName)
+	snap := syncfile.Look(dir)
+	s.noteConflicts(snap.Conflicts)
+	if snap.Placeholder {
+		s.askDownload(path)
+		s.setSyncStatus(func(st *model.ConfigSyncStatus) { st.State = model.SyncStateWaiting })
+		return res, errors.New(i18n.T("iCloud 正在下载同步文件，请稍后再试。"))
+	}
+
+	switch direction {
+	case model.SyncDirPush:
+		return s.manualPushLocked(dir, path, snap)
+	case model.SyncDirPull:
+		return s.manualPullLocked(dir, path, snap)
+	}
+
+	// SyncDirBoth: decide automatically when only one side changed.
+	if !snap.Exists {
+		return s.manualPushLocked(dir, path, snap)
+	}
+	fileData, err := os.ReadFile(path)
+	if err != nil {
+		return res, fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
+	}
+	s.ensureSealPrimed(fileData)
+	localData := s.encodeLocalSyncData()
+	fileHash := syncfile.Hash(fileData)
+	localHash := syncfile.Hash(localData)
+	if fileHash == localHash {
+		s.rememberHash(path, fileHash)
+		s.releaseHeld()
+		s.cs.mu.Lock()
+		s.cs.canon = localData
+		s.cs.dirty, s.cs.localChanged = false, false
+		s.cs.snap, s.cs.snapDir = snap, dir
+		s.cs.mu.Unlock()
+		return model.ConfigSyncResult{Action: "unchanged", Summary: i18n.T("本地配置与同步文件已一致")}, nil
+	}
+	known := s.knownHash(path)
+	remoteChanged := known == "" || fileHash != known
+	s.cs.mu.Lock()
+	localChanged := s.cs.localChanged || (len(s.cs.canon) > 0 && !bytes.Equal(localData, s.cs.canon))
+	s.cs.mu.Unlock()
+
+	switch {
+	case remoteChanged && localChanged:
+		return res, ErrConfigSyncChoice
+	case remoteChanged:
+		return s.manualPullLocked(dir, path, snap)
+	default:
+		return s.manualPushLocked(dir, path, snap)
+	}
+}
+
+// manualPushLocked writes this device's config to dir/lanflow.yaml; runMu held.
+func (s *Service) manualPushLocked(dir, path string, snap syncfile.Snapshot) (model.ConfigSyncResult, error) {
+	if snap.Exists {
+		old, err := os.ReadFile(path)
+		if err != nil {
+			return model.ConfigSyncResult{}, fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
+		}
+		if syncfile.Foreign(old) {
+			return model.ConfigSyncResult{}, errSyncForeign
+		}
+		if doc, derr := syncfile.Decode(old, defaultSettings()); derr == nil && doc.Encryption != nil && !s.sealPrimed() {
+			s.primeSeal(doc)
+		} else if !s.sealPrimed() {
+			s.markSealedPrimed()
+		}
+		data := s.encodeLocalSyncData()
+		h := syncfile.Hash(data)
+		if syncfile.Hash(old) == h {
+			s.rememberHash(path, h)
+			s.releaseHeld()
+			s.cs.mu.Lock()
+			s.cs.canon = data
+			s.cs.dirty, s.cs.localChanged = false, false
+			s.cs.snap, s.cs.snapDir = snap, dir
+			s.cs.mu.Unlock()
+			s.em.emit(TopicSettings)
+			return model.ConfigSyncResult{Action: "unchanged", Summary: i18n.T("同步文件已是最新，无需上传")}, nil
+		}
+		if syncfile.Hash(old) != s.knownHash(path) {
+			if err := s.backupSyncFile(path, old); err != nil {
+				return model.ConfigSyncResult{}, err
+			}
+		}
+		s.releaseHeld()
+		s.cs.mu.Lock()
+		s.cs.canon = old // force writeSyncFile to replace old
+		s.cs.dirty = true
+		s.cs.mu.Unlock()
+		s.writeSyncFile(dir)
+		if st := s.ConfigSyncStatus(); st.State == model.SyncStateError && st.Error != "" {
+			return model.ConfigSyncResult{}, errors.New(st.Error)
+		}
+		return model.ConfigSyncResult{Action: "pushed", Summary: i18n.T("已将本机配置上传到同步文件")}, nil
+	}
+	if !s.sealPrimed() {
+		s.markSealedPrimed()
+	}
+	s.releaseHeld()
+	s.cs.mu.Lock()
+	s.cs.canon = nil
+	s.cs.dirty = true
+	s.cs.mu.Unlock()
+	s.writeSyncFile(dir)
+	if st := s.ConfigSyncStatus(); st.State == model.SyncStateError && st.Error != "" {
+		return model.ConfigSyncResult{}, errors.New(st.Error)
+	}
+	return model.ConfigSyncResult{Action: "pushed", Summary: i18n.T("已将本机配置上传到同步文件")}, nil
+}
+
+// manualPullLocked loads dir/lanflow.yaml onto this device; runMu held.
+func (s *Service) manualPullLocked(dir, path string, snap syncfile.Snapshot) (model.ConfigSyncResult, error) {
+	if !snap.Exists {
+		return model.ConfigSyncResult{}, errors.New(i18n.T("同步文件夹中还没有 lanflow.yaml，请先上传配置。"))
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return model.ConfigSyncResult{}, fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
+	}
+	doc, warns, err := syncfile.DecodeWarn(data, defaultSettings())
+	if err != nil {
+		return model.ConfigSyncResult{}, err
+	}
+	for _, w := range warns {
+		s.alog.Warnf("config sync: %s: %v", path, w)
+	}
+	plain, webdav := s.unsealDoc(doc)
+	res, err := s.applyDoc(plain, false)
+	if err != nil {
+		return model.ConfigSyncResult{}, err
+	}
+	hash := syncfile.Hash(data)
+	s.rememberHash(path, hash)
+	s.releaseHeld()
+	s.primeSeal(doc)
+	s.adoptWebDAVPassword(webdav)
+	now := s.d.now()
+	missing := s.missingSecrets(doc)
+	s.cs.mu.Lock()
+	s.cs.canon = syncfile.Encode(doc)
+	s.cs.dirty, s.cs.localChanged = false, false
+	s.cs.notified = ""
+	s.cs.snap, s.cs.snapDir = snap, dir
+	s.cs.mu.Unlock()
+	s.setSyncStatus(func(st *model.ConfigSyncStatus) {
+		st.State, st.Error, st.ErrorLine = model.SyncStateOK, "", 0
+		st.MissingSecrets, st.MissingNodeSecrets, st.WebDAVPasswordMissing = missing.subs, missing.nodes, missing.webdav
+		if res.Applied {
+			st.LastAppliedAt, st.Summary = now, res.Summary
+		}
+	})
+	if !res.Applied {
+		return model.ConfigSyncResult{Action: "unchanged", Summary: i18n.T("本机配置与同步文件已一致")}, nil
+	}
+	return model.ConfigSyncResult{Action: "pulled", Summary: res.Summary}, nil
+}
+
+// ImportConfigFile implements API.ImportConfigFile: directly imports a
+// lanflow.yaml file (path "" reads from iCloud Drive when available). If the
+// file seals its secrets with a sync passphrase this device does not hold,
+// passphrase unlocks them; an empty passphrase returns
+// ErrSyncPassphraseRequired.
+func (s *Service) ImportConfigFile(path, passphrase string) (res model.ConfigApplyResult, err error) {
+	label := filepath.Base(path)
+	if strings.TrimSpace(path) == "" {
+		label = "iCloud"
+	}
+	defer func() { s.logOp("import config file "+label, err) }()
+
+	path = strings.TrimSpace(path)
+	if path == "" {
+		dir := s.iCloudDir()
+		if dir == "" {
+			return res, errors.New(i18n.T("没有找到 iCloud 云盘文件夹。请在系统设置中登录 iCloud 并打开 iCloud 云盘。"))
+		}
+		path = filepath.Join(dir, syncfile.FileName)
+		snap := syncfile.Look(dir)
+		if snap.Placeholder {
+			s.askDownload(path)
+			return res, errors.New(i18n.T("iCloud 正在下载同步文件夹中已有的 lanflow.yaml，请稍后再试。"))
+		}
+		if !snap.Exists {
+			return res, errors.New(i18n.T("iCloud 云盘中还没有 lanflow.yaml 配置文件。"))
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return res, fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
+	}
+	doc, err := syncfile.Decode(data, defaultSettings())
+	if err != nil {
+		return res, err
+	}
+	var plain syncfile.Doc
+	var webdav string
+	if doc.Encryption != nil && len(syncfile.SealedValues(doc)) > 0 {
+		key, _ := s.keyFor(doc)
+		if key == nil {
+			if passphrase == "" {
+				return res, ErrSyncPassphraseRequired
+			}
+			key, err = doc.Encryption.Unlock(passphrase)
+			if err != nil {
+				return res, err
+			}
+			// Best-effort: cache derived key in keychain so later syncs or
+			// imports with the same salt don't need to re-enter it.
+			_ = s.saveStoredKey(doc.Encryption.Salt, key)
+		}
+		plain, webdav = unsealDocWithKey(doc, key)
+	} else {
+		plain, webdav = s.unsealDoc(doc)
+	}
+	res, err = s.applyDoc(plain, false)
+	if err != nil {
+		return res, err
+	}
+	s.adoptWebDAVPassword(webdav)
+	return res, nil
 }
 
 func stripPassword(d syncfile.Doc) syncfile.Doc { d.WebDAVPassword = ""; return d }

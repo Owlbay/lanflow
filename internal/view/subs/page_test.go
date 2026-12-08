@@ -349,3 +349,50 @@ func TestImportFileFirstStartsCore(t *testing.T) {
 		t.Error("ImportToast")
 	}
 }
+
+func TestRevealInFolderForURLAndFileSubscriptions(t *testing.T) {
+	api := fake.NewInstant()
+	e, _ := testEnv(api)
+	p := New(e)
+	var revealed []string
+	p.reveal = func(path string) { revealed = append(revealed, path) }
+	tt := ui.NewTester(p.View, 900, 600)
+
+	// URL subscription ("我的机场", ID "s1") reveals <ConfigDir>/profiles/s1.yaml.
+	if err := tt.Click("更多 我的机场"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("在访达中显示"); err != nil {
+		t.Fatalf("URL subscription reveal menu failed: %v (menu %q)", err, tt.Menu())
+	}
+	wantURL := api.ConfigDir() + "/profiles/s1.yaml"
+	if len(revealed) != 1 || revealed[0] != wantURL {
+		t.Fatalf("revealed = %v, want [%q]", revealed, wantURL)
+	}
+
+	// File subscription ("本地测试", ID "s3") still reveals its original FilePath.
+	if err := tt.Click("更多 本地测试"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("在访达中显示"); err != nil {
+		t.Fatalf("file subscription reveal menu failed: %v", err)
+	}
+	if len(revealed) != 2 || revealed[1] != "/Users/me/config.yaml" {
+		t.Fatalf("revealed = %v, want second /Users/me/config.yaml", revealed)
+	}
+
+	// Linux uses 在文件管理器中显示, Windows uses 在资源管理器中显示.
+	e.Mac, e.Linux = false, true
+	tt.Frame()
+	if err := tt.Click("更多 我的机场"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("在文件管理器中显示"); err != nil {
+		t.Fatalf("linux reveal label missing: %v (menu %q)", err, tt.Menu())
+	}
+
+	// NeedsURL subscriptions have no downloaded file yet.
+	if got := subRevealPath(model.Subscription{ID: "s9", Source: "url", NeedsURL: true}, "/cfg"); got != "" {
+		t.Fatalf("NeedsURL sub should not have reveal path, got %q", got)
+	}
+}
