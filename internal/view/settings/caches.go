@@ -65,6 +65,7 @@ func (p *Page) Hidden() {
 	p.menuBar.mu.Lock()
 	p.menuBar.key, p.menuBar.src, p.menuBar.w = "", nil, 0
 	p.menuBar.mu.Unlock()
+	p.clearAndroidAppIcons()
 }
 
 // cacheRow draws the row.

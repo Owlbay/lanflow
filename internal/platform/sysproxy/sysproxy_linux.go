@@ -2,14 +2,23 @@
 
 package sysproxy
 
-import "context"
+import (
+	"context"
+	"os/exec"
+)
 
 func set(host string, port int, bypass []string) error {
-	return gnomeSet(context.Background(), runCommand, host, port, bypass)
+	return linuxSet(context.Background(), currentLinuxDesktop(), runCommand, exec.LookPath, host, port, bypass)
 }
 
-func clear() error { return gnomeClear(context.Background(), runCommand) }
+func clear() error {
+	return linuxClear(context.Background(), currentLinuxDesktop(), runCommand, exec.LookPath)
+}
 
-func setPAC(url string) error { return gnomeSetPAC(context.Background(), runCommand, url) }
+func setPAC(url string) error {
+	return linuxSetPAC(context.Background(), currentLinuxDesktop(), runCommand, exec.LookPath, url)
+}
 
-func get() (State, error) { return gnomeGet(context.Background(), runCommand) }
+func get() (State, error) {
+	return linuxGet(context.Background(), currentLinuxDesktop(), runCommand, exec.LookPath)
+}

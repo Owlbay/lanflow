@@ -6,7 +6,9 @@
 package fake
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +48,7 @@ type Fake struct {
 	rules              []model.Rule
 	custom             []model.CustomRule
 	manualNodes        []model.ManualNode
+	manualSeq          int
 	chains             []model.ProxyChain
 	aggs               map[string]model.AggregateSpec // aggregate subscriptions' specs (aggregate.go)
 	aggTpls            []model.AggregateTemplate      // aggregate templates of the user's own
@@ -70,6 +74,7 @@ type Fake struct {
 	cores              []model.InstalledCore // installed Mihomo versions (CoreReleases / InstalledCores / UseCore…)
 	cachesCleaned      bool                  // CleanCaches was called: CacheUsage reports the core cache only
 	syncTest           *SyncTest             // configuration sync answers (configsync.go)
+	battery            model.AndroidBatteryStatus
 }
 
 var _ app.API = (*Fake)(nil)
@@ -88,6 +93,7 @@ func build() *Fake {
 	f.geoInfo = model.GeoDataInfo{UpdatedAt: now.Add(-3 * 24 * time.Hour), Files: 4}
 	f.st = model.Status{Core: model.CoreRunning, CoreVersion: "v1.19.33", StartedAt: now.Add(-2*time.Hour - 13*time.Minute),
 		SystemProxy: true, Mode: model.ModeRule, MixedPort: 7890, LANAddress: "192.168.1.23",
+		Up: 24 << 10, Down: 1020 << 10, ProxyUp: 19 << 10, ProxyDown: 860 << 10, DirectUp: 5 << 10, DirectDown: 160 << 10,
 		TotalUp: 21 << 20, TotalDown: 1 << 30, Memory: 48 << 20, CurrentSubscription: "s1", HasSubscriptions: true}
 	for i := 0; i < 60; i++ {
 		f.up = append(f.up, int64(10e3+rand.Intn(30e3)))
@@ -171,7 +177,8 @@ func build() *Fake {
 			Policy: []model.KV{{Key: "geosite:geolocation-!cn", Value: "https://1.1.1.1/dns-query"}}, FakeIPFilter: []string{"*.lan", "*.local", "+.msftconnecttest.com"}, UseSystemHosts: true},
 		Sniffer: model.SnifferSettings{Enable: true, HTTP: true, TLS: true, HTTPPorts: "80, 8080-8880", TLSPorts: "443, 8443", QUICPorts: "443, 8443", OverrideDestination: true},
 		Geo:     model.GeoSettings{GeoIP: geoURL + "geoip.dat", GeoSite: geoURL + "geosite.dat", MMDB: geoURL + "geoip.metadb", ASN: geoURL + "GeoLite2-ASN.mmdb", Mode: "db", IntervalHours: 24, UpdatedAt: now.Add(-7 * 24 * time.Hour)},
-		Sites:   []model.Site{{Name: "Google", URL: "https://www.google.com"}, {Name: "YouTube", URL: "https://www.youtube.com"}, {Name: "GitHub", URL: "https://github.com"}, {Name: "OpenAI", URL: "https://api.openai.com"}, {Name: "Cloudflare", URL: "https://www.cloudflare.com"}, {Name: "Apple", URL: "https://www.apple.com"}, {Name: "百度", URL: "https://www.baidu.com"}}}
+		Sites:   []model.Site{{Name: "Google", URL: "https://www.google.com"}, {Name: "YouTube", URL: "https://www.youtube.com"}, {Name: "GitHub", URL: "https://github.com"}, {Name: "OpenAI", URL: "https://api.openai.com"}, {Name: "Cloudflare", URL: "https://www.cloudflare.com"}, {Name: "Apple", URL: "https://www.apple.com"}, {Name: "百度", URL: "https://www.baidu.com"}},
+		Android: model.AndroidSettings{AppProxyMode: model.AndroidAppProxyAll, NotifySpeed: true, BatteryMode: model.AndroidBatteryBalanced}}
 	f.set.DelayURL, f.set.DelayTimeoutMs = "https://www.gstatic.com/generate_204", 5000
 	f.ovl = []model.Override{
 		{ID: "global", Name: "全局覆写", Enabled: true, Global: true, Source: model.OverrideLocal, Text: "# 在订阅规则前插入\n+rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT\n\nlog-level: warning\n", UpdatedAt: now.Add(-3 * 24 * time.Hour)},
@@ -269,6 +276,8 @@ func (f *Fake) Tick() {
 		u, d := int64(5e3+rand.Intn(60e3)), int64(100e3+rand.Intn(2500e3))
 		f.up, f.down = append(f.up[1:], u), append(f.down[1:], d)
 		f.st.Up, f.st.Down = u, d
+		f.st.ProxyUp, f.st.ProxyDown = u*4/5, d*4/5
+		f.st.DirectUp, f.st.DirectDown = u-f.st.ProxyUp, d-f.st.ProxyDown
 		f.st.TotalUp += u
 		f.st.TotalDown += d
 		for i := range f.conns {
@@ -422,11 +431,20 @@ func (f *Fake) UIState() model.UIState {
 	for k, v := range f.set.UI.Sizes {
 		u.Sizes[k] = v
 	}
+	if f.set.UI.PinnedProxies != nil {
+		u.PinnedProxies = make([]string, len(f.set.UI.PinnedProxies))
+		copy(u.PinnedProxies, f.set.UI.PinnedProxies)
+	}
 	return u
 }
 func (f *Fake) SaveUIState(u model.UIState) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if u.PinnedProxies != nil {
+		cp := make([]string, len(u.PinnedProxies))
+		copy(cp, u.PinnedProxies)
+		u.PinnedProxies = cp
+	}
 	f.set.UI = u
 	return nil
 }
@@ -442,7 +460,16 @@ func (f *Fake) UpdateUIState(fn func(*model.UIState)) error {
 	for k, v := range f.set.UI.Sizes {
 		u.Sizes[k] = v
 	}
+	if f.set.UI.PinnedProxies != nil {
+		u.PinnedProxies = make([]string, len(f.set.UI.PinnedProxies))
+		copy(u.PinnedProxies, f.set.UI.PinnedProxies)
+	}
 	fn(&u)
+	if u.PinnedProxies != nil {
+		cp := make([]string, len(u.PinnedProxies))
+		copy(cp, u.PinnedProxies)
+		u.PinnedProxies = cp
+	}
 	f.set.UI = u
 	return nil
 }
@@ -861,6 +888,25 @@ func (f *Fake) UpdateProxyProvider(name string) error {
 		return nil
 	}, app.TopicProxies)
 }
+func (f *Fake) UpdateAllProxyProviders() error {
+	f.mu.Lock()
+	for i := range f.pprovs {
+		if f.pprovs[i].VehicleType != "Inline" && f.pprovs[i].VehicleType != "Compatible" {
+			f.pprovs[i].Updating = true
+		}
+	}
+	f.mu.Unlock()
+	f.emit(app.TopicProxies)
+	return f.do(func() error {
+		now := time.Now()
+		for i := range f.pprovs {
+			if f.pprovs[i].Updating {
+				f.pprovs[i].Updating, f.pprovs[i].UpdatedAt = false, now
+			}
+		}
+		return nil
+	}, app.TopicProxies)
+}
 func (f *Fake) HealthCheckProvider(name string) error {
 	f.mu.Lock()
 	p := f.pprov(name)
@@ -1169,7 +1215,8 @@ func (f *Fake) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 		}
 		n = v
 		if n.ID == "" {
-			n.ID = fmt.Sprintf("m%d", time.Now().UnixNano())
+			f.manualSeq++
+			n.ID = fmt.Sprintf("m%d-%d", time.Now().UnixNano(), f.manualSeq)
 			f.manualNodes = append(f.manualNodes, n)
 		} else {
 			found := false
@@ -1355,6 +1402,25 @@ func (f *Fake) UpdateRuleProvider(name string) error {
 		for i := range f.provs {
 			if f.provs[i].Name == name {
 				f.provs[i].UpdatedAt = time.Now()
+			}
+		}
+		return nil
+	}, app.TopicRules)
+}
+func (f *Fake) UpdateAllRuleProviders() error {
+	f.mu.Lock()
+	for i := range f.provs {
+		if f.provs[i].VehicleType != "Inline" {
+			f.provs[i].Updating = true
+		}
+	}
+	f.mu.Unlock()
+	f.emit(app.TopicRules)
+	return f.do(func() error {
+		now := time.Now()
+		for i := range f.provs {
+			if f.provs[i].Updating {
+				f.provs[i].Updating, f.provs[i].UpdatedAt = false, now
 			}
 		}
 		return nil
@@ -2039,6 +2105,45 @@ func (f *Fake) TrafficStats(rangeKey string) model.TrafficStats {
 		}
 	}
 	return st
+}
+
+// ExportTrafficStats exports fabricated statistics for rangeKey as CSV or JSON.
+func (f *Fake) ExportTrafficStats(rangeKey, format string) ([]byte, error) {
+	st := f.TrafficStats(rangeKey)
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "json":
+		return json.MarshalIndent(st, "", "  ")
+	case "csv":
+		var buf bytes.Buffer
+		w := csv.NewWriter(&buf)
+		_ = w.Write([]string{"dimension", "key", "detail", "upload_bytes", "download_bytes", "total_bytes", "requests"})
+		_ = w.Write([]string{
+			"summary", st.Range, "",
+			strconv.FormatInt(st.Totals.Upload, 10),
+			strconv.FormatInt(st.Totals.Download, 10),
+			strconv.FormatInt(st.Totals.Upload+st.Totals.Download, 10),
+			strconv.FormatInt(st.Totals.Requests, 10),
+		})
+		for _, dim := range model.StatsDimensions {
+			for _, b := range st.Buckets[dim] {
+				key := b.Key
+				if key == model.StatsOtherKey {
+					key = "other"
+				}
+				_ = w.Write([]string{
+					string(dim), key, b.Detail,
+					strconv.FormatInt(b.Upload, 10),
+					strconv.FormatInt(b.Download, 10),
+					strconv.FormatInt(b.Upload+b.Download, 10),
+					strconv.FormatInt(b.Requests, 10),
+				})
+			}
+		}
+		w.Flush()
+		return buf.Bytes(), w.Error()
+	default:
+		return nil, fmt.Errorf(i18n.T("不支持的导出格式：%q"), format)
+	}
 }
 
 // ResetTrafficStats empties the statistics (until the fake is rebuilt).

@@ -45,6 +45,31 @@ type VPN interface {
 	// APKPath is the path of the app's APK, where libmihomo.so lies,
 	// uncompressed, at lib/arm64-v8a/.
 	APKPath() (string, error)
+	// UpdateNotification updates the foreground VPN notification with live
+	// split-speed and routing info while the VPN is active.
+	UpdateNotification(st NotifyStats) error
+	// SetWakeLock takes or drops the partial WakeLock of the running VPN
+	// service; without one it does nothing (the next Start says it).
+	SetWakeLock(on bool) error
+	// InstalledApps lists applications installed on the device (excluding
+	// Lanflow itself) for per-app proxy configuration.
+	InstalledApps(ctx context.Context) ([]AppInfo, error)
+	// AppIcon returns the PNG-encoded launcher icon of pkg (or empty if unavailable).
+	AppIcon(ctx context.Context, pkg string) ([]byte, error)
+	// BatteryInfo reports current battery optimization, power-save mode,
+	// screen state and WakeLock activity.
+	BatteryInfo(ctx context.Context) (BatteryInfo, error)
+	// RequestIgnoreBatteryOptimizations opens the system prompt or settings
+	// to exempt Lanflow from Android battery optimizations.
+	RequestIgnoreBatteryOptimizations(ctx context.Context) error
+	// Commands yields control commands initiated from Android widgets, Quick
+	// Settings tiles, or notification actions ("toggle", "start", "stop",
+	// "cycle_mode", "refresh_status").
+	Commands(ctx context.Context) iter.Seq2[string, error]
+	// UpdateWidgetState pushes the current proxy state, speed text, localized
+	// labels, and appearance preference to home screen widgets and Quick
+	// Settings tiles.
+	UpdateWidgetState(st WidgetState) error
 }
 
 // Config is the VPN's interface: the addresses Mihomo's TUN expects on it,
@@ -58,4 +83,53 @@ type Config struct {
 	// Exclude are prefixes routed outside the VPN, as 192.168.0.0/16
 	// (Android 13 and later; ignored before).
 	Exclude []string
+	// AppMode is "all", "allowlist", or "blocklist".
+	AppMode string
+	// AppPackages are package names allowed or disallowed depending on AppMode.
+	AppPackages []string
+	// BypassSystemApps excludes non-updated system apps in "all" / "blocklist" modes.
+	BypassSystemApps bool
+	// WakeLock holds a partial WakeLock while the VPN service runs.
+	WakeLock bool
+}
+
+// AppInfo describes an installed Android application.
+type AppInfo struct {
+	Package string
+	Label   string
+	System  bool
+}
+
+// NotifyStats carries live status and speed text for the VPN notification.
+type NotifyStats struct {
+	Title     string
+	Text      string
+	SubText   string
+	ShowSpeed bool
+	StopLabel string // the stop action's text, in the app's language
+	ModeLabel string // the cycle-mode action's text, in the app's language
+}
+
+// WidgetState carries the state rendered on Android home screen widgets and
+// Quick Settings tiles.
+type WidgetState struct {
+	State       string // "stopped", "starting", "running", "error"
+	StatusLabel string
+	Mode        string // "rule", "global", "direct"
+	ModeLabel   string
+	Node        string
+	UpSpeed     string
+	DownSpeed   string
+	Appearance  string // "system", "light", "dark"
+	Title       string
+	ToggleLabel string
+	IdleHint    string
+}
+
+// BatteryInfo describes Android power and optimization state.
+type BatteryInfo struct {
+	IgnoringOptimizations bool
+	PowerSaveMode         bool
+	ScreenOn              bool
+	WakeLockActive        bool
 }

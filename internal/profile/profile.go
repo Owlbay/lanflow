@@ -41,6 +41,12 @@ func (s *Store) SetCurrent(id string) error               { return s.s.setCurren
 // Put inserts or updates the index entry (by ID; empty ID assigns a new one) and returns it.
 func (s *Store) Put(sub model.Subscription) (model.Subscription, error) { return s.s.put(sub) }
 
+// Update atomically reads the subscription id, applies fn under the store write
+// lock, and persists it so concurrent updates never clobber each other.
+func (s *Store) Update(id string, fn func(*model.Subscription)) (model.Subscription, error) {
+	return s.s.update(id, fn)
+}
+
 // Delete removes the subscription, its content and its override.
 func (s *Store) Delete(id string) error { return s.s.delete(id) }
 
@@ -108,8 +114,19 @@ type Fetched struct {
 	Download       int64
 	Total          int64
 	Expire         time.Time
+	HasUserInfo    bool   // true when Subscription-Userinfo response header was present
 	UpdateInterval int    // profile-update-interval header, hours; 0 if absent
 	HomePage       string // profile-web-page-url header, "" if absent
+	ETag           string // ETag response header, "" if absent
+	LastModified   string // Last-Modified response header, "" if absent
+	NotModified    bool   // true on HTTP 304 Not Modified (Data is nil)
+}
+
+// FetchOptions customizes a conditional subscription download.
+type FetchOptions struct {
+	UserAgent    string
+	ETag         string // sent as If-None-Match when non-empty
+	LastModified string // sent as If-Modified-Since when non-empty
 }
 
 // Fetch downloads url with userAgent (netx.UserAgent if empty) using client
@@ -118,6 +135,14 @@ type Fetched struct {
 // Errors are user-facing Chinese: HTTP status, timeout, "不是 Clash/Mihomo 格式的订阅".
 func Fetch(ctx context.Context, client *http.Client, url, userAgent string) (Fetched, error) {
 	return fetch(ctx, client, url, userAgent)
+}
+
+// FetchConditional downloads url with conditional request headers (ETag /
+// Last-Modified). On HTTP 304 Not Modified it returns Fetched{NotModified: true}
+// (plus any updated response headers) without validating a body; on HTTP 200
+// it validates YAML like Fetch.
+func FetchConditional(ctx context.Context, client *http.Client, url string, opts FetchOptions) (Fetched, error) {
+	return fetchConditional(ctx, client, url, opts)
 }
 
 // FetchRaw downloads url like Fetch but accepts any body: the sources

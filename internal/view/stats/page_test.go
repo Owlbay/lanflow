@@ -15,12 +15,18 @@ import (
 
 type rec struct {
 	toasts, confirms []string
+	navs             []navCall
+}
+
+type navCall struct {
+	page env.Page
+	arg  string
 }
 
 func testEnv(f *fake.Fake) (*env.Env, *rec) {
 	r := &rec{}
 	e := &env.Env{API: f, Kit: env.Basic(), Mac: true,
-		Navigate: func(env.Page, string) {},
+		Navigate: func(p env.Page, arg string) { r.navs = append(r.navs, navCall{page: p, arg: arg}) },
 		Arg:      func(env.Page) string { return "" },
 		Toast:    func(m string, bad bool) { r.toasts = append(r.toasts, m) },
 		Run: func(job func() error, ok string) {
@@ -208,6 +214,224 @@ func TestAxisDayFollowsLanguage(t *testing.T) {
 		}
 		if got := axisLabel(25, 30, at, false); got != "" {
 			t.Errorf("%s: a label between the fifth days: %q", c.lang, got)
+		}
+	}
+}
+
+type fixedStatsAPI struct {
+	*fake.Fake
+	st model.TrafficStats
+}
+
+func (a *fixedStatsAPI) TrafficStats(string) model.TrafficStats { return a.st }
+
+func TestMetricToggleTrafficVsRequests(t *testing.T) {
+	now := time.Date(2026, 12, 8, 14, 0, 0, 0, time.Local)
+	api := &fixedStatsAPI{
+		Fake: fake.NewInstant(),
+		st: model.TrafficStats{
+			Range:  model.StatsToday,
+			Hourly: true,
+			Totals: model.StatsTotals{Upload: 12 << 20, Download: 100 << 20, Requests: 502, Devices: 1},
+			Series: []model.StatsPoint{
+				{Time: now.Add(-time.Hour), Upload: 10 << 20, Download: 90 << 20, Requests: 2},
+				{Time: now, Upload: 2 << 20, Download: 10 << 20, Requests: 500},
+			},
+			Buckets: map[model.StatsDimension][]model.StatsBucket{
+				model.StatsDomain: {
+					{Key: "heavy-bytes.com", Upload: 10 << 20, Download: 100 << 20, Requests: 2, LastSeen: now},
+					{Key: "chatty-api.com", Upload: 2 << 10, Download: 10 << 10, Requests: 500, LastSeen: now},
+				},
+			},
+		},
+	}
+	e, _ := testEnv(api.Fake)
+	e.API = api
+	p := New(e)
+	p.dim = indexOf(dimLabels, "域名")
+	tt := ui.NewTester(p.View, 1200, 760)
+	tt.Frame()
+
+	// Default metric is traffic bytes: heavy-bytes.com comes first.
+	texts := tt.Texts()
+	if a, b := indexOf(texts, "heavy-bytes.com"), indexOf(texts, "chatty-api.com"); a < 0 || b < 0 || a > b {
+		t.Fatalf("traffic metric ordering wrong: heavy=%d chatty=%d", a, b)
+	}
+	if !tt.HasText("按流量") || !tt.HasText("按请求数") {
+		t.Fatalf("metric toggle missing: %q", texts)
+	}
+
+	// Switch to requests metric: chatty-api.com comes first, share uses request ratio, chart peak uses requests.
+	if err := tt.Click("按请求数"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if p.metric != metricRequests || p.sort.Column != "req" || !p.sort.Descending {
+		t.Fatalf("metric switch state: metric=%d sort=%+v", p.metric, p.sort)
+	}
+	texts = tt.Texts()
+	if a, b := indexOf(texts, "chatty-api.com"), indexOf(texts, "heavy-bytes.com"); a < 0 || b < 0 || a > b {
+		t.Fatalf("requests metric ordering wrong: chatty=%d heavy=%d", a, b)
+	}
+	if !tt.HasText("峰值 500") {
+		t.Fatalf("chart peak should switch to requests: %q", texts)
+	}
+	rows := p.rows(api.st)
+	if len(rows) != 2 || rows[0].Key != "chatty-api.com" || rows[0].share < 0.99 {
+		t.Fatalf("requests share wrong: %+v", rows)
+	}
+
+	// Switch back to traffic bytes.
+	if err := tt.Click("按流量"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if p.metric != metricTraffic || p.sort.Column != "total" {
+		t.Fatalf("metric switch back: metric=%d sort=%+v", p.metric, p.sort)
+	}
+	rows = p.rows(api.st)
+	if len(rows) != 2 || rows[0].Key != "heavy-bytes.com" || rows[0].share < 0.9 {
+		t.Fatalf("traffic share wrong: %+v", rows)
+	}
+}
+
+func TestChartBarClickDrillDownAndExportMenu(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1200, 760)
+	tt.Frame()
+
+	// Verify barIndexAt bounds handling.
+	if got := barIndexAt(-1, 300, 30); got != -1 {
+		t.Fatalf("barIndexAt negative: %d", got)
+	}
+	if got := barIndexAt(300, 300, 30); got != -1 {
+		t.Fatalf("barIndexAt >= width: %d", got)
+	}
+	if got := barIndexAt(0, 300, 30); got != 0 {
+		t.Fatalf("barIndexAt 0: %d", got)
+	}
+	if got := barIndexAt(299, 300, 30); got != 29 {
+		t.Fatalf("barIndexAt last: %d", got)
+	}
+
+	// Clicking directly on the chart plot selects the clicked bar via PointerPosition + Clicked.
+	// Header is ~48px, cards ~56px, chart header ~34px -> y=200 lands inside the plot area.
+	tt.ClickAt(600, 200)
+	tt.Frame()
+	if p.selectedBar < 0 {
+		t.Fatalf("clicking chart plot did not select a bar: selectedBar=%d", p.selectedBar)
+	}
+	if err := tt.Click("清除选择"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if p.selectedBar != -1 {
+		t.Fatalf("清除选择 after plot click did not clear: %d", p.selectedBar)
+	}
+
+	// Switch to 本月 and select today's bar (last slot) -> shows summary pill & drill-down link.
+	if err := tt.Click("本月"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	monthStats := f.TrafficStats(model.StatsMonth)
+	p.selectBar(len(monthStats.Series) - 1)
+	tt.Frame()
+	if p.selectedBar != len(monthStats.Series)-1 {
+		t.Fatalf("selectedBar=%d", p.selectedBar)
+	}
+	if !tt.HasText("按小时查看今天") {
+		t.Fatalf("drill-down link missing for today's bar: %q", tt.Texts())
+	}
+
+	// Clicking 按小时查看今天 drills down to 今天 and clears selectedBar.
+	if err := tt.Click("按小时查看今天"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if p.rng != 0 || p.selectedBar != -1 || !tt.HasText("今天（按小时）") {
+		t.Fatalf("drill-down did not switch to today: rng=%d selectedBar=%d", p.rng, p.selectedBar)
+	}
+
+	// Selecting a bar in 今天 and clicking 清除选择 clears selection; re-clicking toggles off.
+	p.selectBar(2)
+	tt.Frame()
+	if p.selectedBar != 2 {
+		t.Fatalf("selectedBar=%d, want 2", p.selectedBar)
+	}
+	if err := tt.Click("清除选择"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if p.selectedBar != -1 {
+		t.Fatalf("清除选择 did not clear selectedBar: %d", p.selectedBar)
+	}
+	p.selectBar(3)
+	p.selectBar(3)
+	if p.selectedBar != -1 {
+		t.Fatalf("clicking same bar twice should toggle off: %d", p.selectedBar)
+	}
+
+	// Export popover menu shows CSV and JSON items.
+	if err := tt.Click("导出"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("导出 CSV…") || !tt.HasText("导出 JSON…") {
+		t.Fatalf("export menu items missing: %q", tt.Texts())
+	}
+}
+
+func TestRowNavTargetAcrossDimensionsAndOtherGuard(t *testing.T) {
+	cases := []struct {
+		name     string
+		dim      model.StatsDimension
+		key      string
+		wantConn string
+		wantRule string
+		wantType string
+		wantPay  string
+	}{
+		{"device", model.StatsDevice, "192.168.1.8", "192.168.1.8", "", "", ""},
+		{"domain", model.StatsDomain, "googlevideo.com", "googlevideo.com", "googlevideo.com", "DOMAIN-SUFFIX", "googlevideo.com"},
+		{"domain-ip", model.StatsDomain, "1.1.1.1", "1.1.1.1", "1.1.1.1", "IP-CIDR", "1.1.1.1/32"},
+		{"host", model.StatsHost, "i.ytimg.com", "i.ytimg.com", "i.ytimg.com", "DOMAIN", "i.ytimg.com"},
+		{"host-ip", model.StatsHost, "8.8.8.8", "8.8.8.8", "8.8.8.8", "IP-CIDR", "8.8.8.8/32"},
+		{"process", model.StatsProcess, "Chrome", "Chrome", "Chrome", "PROCESS-NAME", "Chrome"},
+		{"rule-payload", model.StatsRule, "DOMAIN-SUFFIX,github.com", "github.com", "github.com", "", ""},
+		{"rule-match", model.StatsRule, "MATCH,", "MATCH", "MATCH", "", ""},
+		{"proxy-group-node", model.StatsProxy, "节点选择/东京 03", "东京 03", "", "", ""},
+		{"proxy-direct", model.StatsProxy, "DIRECT", "DIRECT", "", "", ""},
+		{"country", model.StatsCountry, "US", "", "", "", ""},
+		{"inbound", model.StatsInbound, "Socks5", "", "", "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			connQ, ruleQ, cr := rowNavTarget(tc.dim, model.StatsBucket{Key: tc.key})
+			if connQ != tc.wantConn || ruleQ != tc.wantRule {
+				t.Fatalf("got conn=%q rule=%q, want conn=%q rule=%q", connQ, ruleQ, tc.wantConn, tc.wantRule)
+			}
+			if tc.wantType == "" {
+				if cr != nil {
+					t.Fatalf("expected nil customRule, got %+v", cr)
+				}
+			} else {
+				if cr == nil || cr.Type != tc.wantType || cr.Payload != tc.wantPay {
+					t.Fatalf("customRule=%+v, want Type=%q Payload=%q", cr, tc.wantType, tc.wantPay)
+				}
+			}
+		})
+	}
+
+	// StatsOtherKey and empty keys must yield no navigation or rule targets across all dimensions.
+	for _, dim := range model.StatsDimensions {
+		for _, badKey := range []string{"", model.StatsOtherKey} {
+			connQ, ruleQ, cr := rowNavTarget(dim, model.StatsBucket{Key: badKey})
+			if connQ != "" || ruleQ != "" || cr != nil {
+				t.Fatalf("dim=%s key=%q: expected empty targets, got conn=%q rule=%q cr=%+v", dim, badKey, connQ, ruleQ, cr)
+			}
 		}
 	}
 }

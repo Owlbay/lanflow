@@ -24,7 +24,18 @@ const (
 	startTimeout    = 40 * time.Second
 	validateTimeout = 20 * time.Second
 	ctrlTimeout     = 10 * time.Second
-	autoRestartGap  = 60 * time.Second // a second crash within this window is not restarted
+
+	// Crash recovery exponential backoff & circuit breaker defaults (P1-1A).
+	crashBackoffBase  = 1 * time.Second
+	crashBackoffMax   = 16 * time.Second
+	crashWindow       = 5 * time.Minute
+	crashMaxAttempts  = 5
+	crashHealthyReset = 60 * time.Second
+
+	// Graceful connection drain defaults on stop/restart (P2-2).
+	defaultDrainWait         = 1500 * time.Millisecond
+	defaultDrainPoll         = 150 * time.Millisecond
+	defaultDrainCloseTimeout = 500 * time.Millisecond
 )
 
 var errNoSubscription = i18n.Error("还没有订阅。请先在「订阅」页导入订阅，再启动内核。")
@@ -169,6 +180,9 @@ func (p prepared) discard() {
 // (an import's check, a reload) never share or delete each other's file.
 // The current runtime file is untouched; commit or discard the result.
 func (s *Service) prepare(a composeArgs) (prepared, error) {
+	if err := s.waitGeoReady(); err != nil {
+		return prepared{}, err
+	}
 	in, _, err := s.buildInput(a)
 	if err != nil {
 		return prepared{}, err
@@ -333,6 +347,9 @@ func (s *Service) rollback() error {
 func (s *Service) StartCore() error {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	s.mu.Lock()
+	s.resetCrashRecoveryLocked()
+	s.mu.Unlock()
 	return s.startLocked()
 }
 
@@ -341,6 +358,9 @@ func (s *Service) startLocked() (err error) {
 	defer func() { s.logOp("start core", err) }()
 	if s.rootCtx.Err() != nil {
 		return errors.New(i18n.T("澜流正在退出，内核不再启动。"))
+	}
+	if err := s.waitGeoReady(); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	s.resolveBinaryLocked()
@@ -354,6 +374,7 @@ func (s *Service) startLocked() (err error) {
 	}
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
+	s.pushAndroidExternalState()
 	if bin == "" {
 		return errors.New(coreMissingText(set.CorePath, core.ErrNotFound))
 	}
@@ -370,10 +391,58 @@ func (s *Service) startLocked() (err error) {
 		}
 		return fail(err, model.CoreError)
 	}
+	s.mu.Lock()
+	prevHash := s.state.runtimeHash
+	prevHas := s.state.hasRuntime
+	prevDNS := s.state.runtimeDNS
+	prevIcons := s.state.groupIcons
+	prevDialers := s.state.dialers
+	s.mu.Unlock()
 	if err := s.commit(p); err != nil {
 		return fail(err, model.CoreError)
 	}
-	return s.launchLocked(bin, set, helperOK, prev)
+	launchErr := s.launchLocked(bin, set, helperOK, prev)
+	if launchErr == nil {
+		return nil
+	}
+	// P1-1B: Automatic single-shot fallback to runtime.yaml.bak when launch fails.
+	if s.rootCtx.Err() != nil {
+		return launchErr
+	}
+	bak := s.runtime + ".bak"
+	if _, statErr := os.Stat(bak); statErr != nil {
+		return launchErr
+	}
+	if rerr := s.rollback(); rerr != nil {
+		s.alog.Errorf("start core: rollback runtime config: %v", rerr)
+		return launchErr
+	}
+	if prevHas {
+		s.mu.Lock()
+		s.state.runtimeHash, s.state.hasRuntime, s.state.runtimeLines = prevHash, prevHas, nil
+		s.state.runtimeDNS, s.state.groupIcons = prevDNS, prevIcons
+		s.state.dialers = prevDialers
+		s.mu.Unlock()
+	} else if raw, rerr := os.ReadFile(s.runtime); rerr == nil {
+		icons, rd, dialers := parseRuntimeMeta(raw)
+		sum := sha256.Sum256(raw)
+		s.mu.Lock()
+		s.state.runtimeHash, s.state.hasRuntime, s.state.runtimeLines = sum, true, nil
+		s.state.runtimeDNS, s.state.groupIcons = rd, icons
+		s.state.dialers = dialers
+		s.mu.Unlock()
+	}
+	s.alog.Warnf("start core failed (%v); rolled back runtime.yaml to backup and retrying once", launchErr)
+	if fbErr := s.launchLocked(bin, set, helperOK, prev); fbErr != nil {
+		s.alog.Errorf("start core: fallback launch after rollback failed: %v", fbErr)
+		return fail(launchErr, model.CoreError)
+	}
+	s.notify(Notice{
+		Kind:   "toast",
+		Title:  i18n.T("已回滚至上次可用配置"),
+		Detail: i18n.T("新配置启动内核失败，已自动回滚到上一次正常运行的配置并启动。"),
+	})
+	return nil
 }
 
 // failStart records a failed start in Status and returns err.
@@ -383,6 +452,7 @@ func (s *Service) failStart(err error, st model.CoreState) error {
 	s.state.st.CoreError = err.Error()
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
+	s.pushAndroidExternalState()
 	return err
 }
 
@@ -405,6 +475,7 @@ func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, pr
 		}
 	}
 	s.d.mgr.SetRunner(s.runnerFor(useTUN))
+	s.applyAndroidAppProxy(set.Android)
 	logFile := s.logFile
 	if useTUN {
 		logFile = s.tunLogFile()
@@ -414,6 +485,10 @@ func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, pr
 	err := s.d.mgr.Start(ctx, spec)
 	cancel()
 	if err != nil {
+		if onAndroid() && (errors.Is(err, core.ErrUserStop) || errors.Is(err, core.ErrVPNRevoked)) {
+			s.handleExternalStopLocked(err)
+			return nil
+		}
 		return fail(fmt.Errorf(i18n.T("内核启动失败：%v。可在「日志」中查看详情，或重新启动。"), err), model.CoreError)
 	}
 	vctx, vcancel := s.svcCtx(ctrlTimeout)
@@ -431,7 +506,8 @@ func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, pr
 	st.Mode, st.MixedPort, st.AllowLAN = set.Mode, set.MixedPort, set.AllowLAN
 	st.TUN = useTUN
 	s.state.runningTUN = useTUN
-	st.Up, st.Down, st.TotalUp, st.TotalDown, st.Memory, st.Connections = 0, 0, 0, 0, 0, 0
+	st.Up, st.Down, st.ProxyUp, st.ProxyDown, st.DirectUp, st.DirectDown = 0, 0, 0, 0, 0, 0
+	st.TotalUp, st.TotalDown, st.Memory, st.Connections = 0, 0, 0, 0
 	s.state.up, s.state.down = nil, nil
 	s.setConnsLocked(nil)
 	s.state.tracker = connTracker{}
@@ -445,6 +521,9 @@ func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, pr
 	s.scheduleMainProbe()
 	s.goBackground(s.fetchYou)
 	s.signalGeoAutoUpdate()
+	s.pushAndroidNotification(true)
+	s.pushAndroidExternalState()
+	s.refreshAndroidBattery()
 	return nil
 }
 
@@ -486,7 +565,76 @@ func (s *Service) runnerFor(tun bool) core.Runner {
 func (s *Service) StopCore() error {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	s.mu.Lock()
+	s.resetCrashRecoveryLocked()
+	s.mu.Unlock()
 	return s.stopLocked()
+}
+
+// drainParams returns the effective connection drain timings.
+func (s *Service) drainParams() (wait, poll, closeTimeout time.Duration) {
+	wait = s.drainWait
+	if wait <= 0 {
+		wait = defaultDrainWait
+	}
+	poll = s.drainPoll
+	if poll <= 0 {
+		poll = defaultDrainPoll
+	}
+	closeTimeout = s.drainCloseTimeout
+	if closeTimeout <= 0 {
+		closeTimeout = defaultDrainCloseTimeout
+	}
+	return wait, poll, closeTimeout
+}
+
+// drainTotalTimeout returns a bounded total timeout for drainConnectionsLocked.
+func (s *Service) drainTotalTimeout(waitForZero bool) time.Duration {
+	wait, _, closeTimeout := s.drainParams()
+	if waitForZero {
+		return wait + closeTimeout + 200*time.Millisecond
+	}
+	return closeTimeout + 200*time.Millisecond
+}
+
+// drainConnectionsLocked gracefully drains active connections before stopping
+// the core; opMu must be held. When waitForZero is true (stop/shutdown after
+// releasing system proxy), it briefly polls ctrl.Connections until active count
+// reaches 0 or drainWait elapses, then issues best-effort CloseAllConnections.
+func (s *Service) drainConnectionsLocked(ctx context.Context, waitForZero bool) {
+	if s.d.ctrl == nil || !s.d.mgr.Running() {
+		return
+	}
+	wait, poll, closeTimeout := s.drainParams()
+	if waitForZero {
+		deadline := time.Now().Add(wait)
+		for {
+			pctx, pcancel := context.WithTimeout(ctx, closeTimeout)
+			conns, err := s.d.ctrl.Connections(pctx)
+			pcancel()
+			if err != nil || len(conns.Connections) == 0 {
+				break
+			}
+			rem := time.Until(deadline)
+			if rem <= 0 {
+				break
+			}
+			sleep := poll
+			if sleep > rem {
+				sleep = rem
+			}
+			t := time.NewTimer(sleep)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return
+			case <-t.C:
+			}
+		}
+	}
+	cctx, ccancel := context.WithTimeout(ctx, closeTimeout)
+	_ = s.d.ctrl.CloseAllConnections(cctx)
+	ccancel()
 }
 
 // stopLocked stops the core; opMu must be held.
@@ -511,6 +659,9 @@ func (s *Service) stopLocked() (err error) {
 		// resort is DIRECT.
 		s.stopPAC()
 	}
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), s.drainTotalTimeout(true))
+	s.drainConnectionsLocked(drainCtx, true)
+	drainCancel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	err = s.d.mgr.Stop(ctx)
 	cancel()
@@ -529,6 +680,7 @@ func (s *Service) stopLocked() (err error) {
 	st.TUN = false
 	s.state.runningTUN = false
 	st.Up, st.Down, st.Memory, st.Connections = 0, 0, 0, 0
+	st.ProxyUp, st.ProxyDown, st.DirectUp, st.DirectDown = 0, 0, 0, 0
 	s.setConnsLocked(nil)
 	s.state.routes = nil
 	s.state.tracker = connTracker{}
@@ -539,6 +691,7 @@ func (s *Service) stopLocked() (err error) {
 	s.mu.Unlock()
 	s.em.emit(TopicStatus, TopicConns, TopicExits, TopicProxies)
 	s.releaseDNS()
+	s.pushAndroidExternalState()
 	if err != nil {
 		return fmt.Errorf(i18n.T("停止内核失败：%v"), err)
 	}
@@ -552,6 +705,9 @@ func (s *Service) stopLocked() (err error) {
 func (s *Service) RestartCore() error {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	s.mu.Lock()
+	s.resetCrashRecoveryLocked()
+	s.mu.Unlock()
 	return s.restartLocked()
 }
 
@@ -591,6 +747,9 @@ func (s *Service) ensureStarted() error {
 func (s *Service) restartLocked() (err error) {
 	defer func() { s.logOp("restart core", err) }()
 	s.stopStreams()
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), s.drainTotalTimeout(false))
+	s.drainConnectionsLocked(drainCtx, false)
+	drainCancel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	serr := s.d.mgr.Stop(ctx)
 	cancel()
@@ -873,6 +1032,52 @@ func (s *Service) watchCrashes() {
 	}
 }
 
+// resetCrashRecoveryLocked cancels any pending exponential-backoff crash retry
+// and resets the crash attempt counter; mu must be held.
+func (s *Service) resetCrashRecoveryLocked() {
+	s.state.crashGen++
+	s.state.crashAttempts = 0
+	s.state.crashWindowStart = time.Time{}
+	if s.state.crashTimer != nil {
+		s.state.crashTimer.Stop()
+		s.state.crashTimer = nil
+	}
+}
+
+// crashBackoffDelay computes min(base << attempt, max) for crash recovery retries.
+func (s *Service) crashBackoffDelay(attempt int) time.Duration {
+	base := s.crashBase
+	if base <= 0 {
+		base = crashBackoffBase
+	}
+	maxD := s.crashMax
+	if maxD <= 0 {
+		maxD = crashBackoffMax
+	}
+	if attempt <= 0 {
+		if base > maxD {
+			return maxD
+		}
+		return base
+	}
+	shift := attempt
+	if shift > 10 {
+		shift = 10
+	}
+	d := base << shift
+	if d > maxD || d <= 0 {
+		d = maxD
+	}
+	return d
+}
+
+func formatBackoffDelay(d time.Duration) string {
+	if d >= time.Second {
+		return fmt.Sprintf("%ds", int(d.Round(time.Second)/time.Second))
+	}
+	return d.String()
+}
+
 func (s *Service) handleCrash(cause error) {
 	msg := i18n.T("内核意外退出")
 	if cause != nil {
@@ -896,9 +1101,13 @@ func (s *Service) handleCrash(cause error) {
 		return // a stop we requested raced with the exit report
 	}
 	s.mu.Unlock()
+	if onAndroid() && (errors.Is(cause, core.ErrUserStop) || errors.Is(cause, core.ErrVPNRevoked)) {
+		s.handleExternalStopLocked(cause)
+		return
+	}
 	s.stopStreams()
 	s.mu.Lock()
-	last := s.state.lastAutoStart
+	startedAt := s.state.st.StartedAt
 	now := s.d.now()
 	s.state.st.Core = model.CoreError
 	s.state.st.CoreError = msg
@@ -931,15 +1140,148 @@ func (s *Service) handleCrash(cause error) {
 			s.noteRootStopped()
 		}
 	}
-	if s.rootCtx.Err() == nil && (last.IsZero() || now.Sub(last) > autoRestartGap) {
-		s.mu.Lock()
-		s.state.lastAutoStart = now
+	if s.rootCtx.Err() != nil {
+		s.crashedLocked(msg, g)
+		return
+	}
+
+	win := s.crashWin
+	if win <= 0 {
+		win = crashWindow
+	}
+	healthy := s.crashHealthyAfter
+	if healthy <= 0 {
+		healthy = crashHealthyReset
+	}
+	maxAttempts := s.crashMaxTries
+	if maxAttempts <= 0 {
+		maxAttempts = crashMaxAttempts
+	}
+
+	s.mu.Lock()
+	if s.state.crashWindowStart.IsZero() ||
+		now.Sub(s.state.crashWindowStart) >= win ||
+		(!startedAt.IsZero() && now.Sub(startedAt) >= healthy) ||
+		(s.state.crashAttempts > 0 && s.state.lastAutoStart.IsZero()) {
+		s.state.crashAttempts = 0
+		s.state.crashWindowStart = now
+	}
+	attempt := s.state.crashAttempts
+	if attempt >= maxAttempts {
+		if s.state.crashTimer != nil {
+			s.state.crashTimer.Stop()
+			s.state.crashTimer = nil
+		}
 		s.mu.Unlock()
+		s.alog.Errorf("core crashed %d times within %s; circuit breaker tripped, pausing auto-restart", attempt, win)
+		s.crashedCircuitOpenLocked(msg, g)
+		return
+	}
+	s.state.crashAttempts++
+	s.state.lastAutoStart = now
+	s.state.crashGen++
+	gen := s.state.crashGen
+	if s.state.crashTimer != nil {
+		s.state.crashTimer.Stop()
+		s.state.crashTimer = nil
+	}
+	s.mu.Unlock()
+
+	// Attempt 0 (first crash after a healthy run or fresh window) restarts
+	// immediately unless tests force delayed first attempt. Subsequent crashes
+	// within the window back off asynchronously without holding opMu.
+	if attempt == 0 && !s.crashDelayFirst {
+		if s.crashBackoffHook != nil {
+			s.crashBackoffHook(attempt, 0)
+		}
 		if s.restartAfterCrashLocked(g) {
 			return
 		}
+		s.crashedLocked(msg, g)
+		return
+	}
+
+	delay := s.crashBackoffDelay(attempt)
+	if s.crashBackoffHook != nil {
+		s.crashBackoffHook(attempt, delay)
+	}
+	s.alog.Warnf("core crashed (%d/%d in window); scheduling restart in %s", attempt+1, maxAttempts, delay)
+	s.mu.Lock()
+	s.state.st.Core = model.CoreError
+	s.state.st.CoreError = msg
+	timer := s.afterFunc(delay, func() {
+		s.runScheduledCrashRestart(gen, msg, g)
+	})
+	s.state.crashTimer = timer
+	s.mu.Unlock()
+	s.em.emit(TopicStatus)
+	detail := i18n.Tf("%s。%s将在 %s 后自动重试启动（第 %d/%d 次）。", msg, proxyOffText(g), formatBackoffDelay(delay), attempt+1, maxAttempts)
+	s.notify(Notice{Kind: "core-crash", Title: i18n.T("Mihomo 内核意外退出"), Detail: detail, System: true})
+}
+
+// runScheduledCrashRestart runs an asynchronous backoff restart scheduled by
+// handleCrash. It verifies crashGen and running state under opMu so manual
+// Start/Stop/Restart/Shutdown cleanly cancels pending retries.
+func (s *Service) runScheduledCrashRestart(gen uint64, msg string, g coreGone) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.rootCtx.Err() != nil || s.d.mgr.Running() {
+		return
+	}
+	s.mu.Lock()
+	if s.state.crashGen != gen {
+		s.mu.Unlock()
+		return
+	}
+	s.state.crashTimer = nil
+	s.mu.Unlock()
+	if s.restartAfterCrashLocked(g) {
+		return
 	}
 	s.crashedLocked(msg, g)
+}
+
+// crashedCircuitOpenLocked leaves the core in the error state after the crash
+// circuit breaker trips and tells the user automatic restarts are paused.
+func (s *Service) crashedCircuitOpenLocked(msg string, g coreGone) {
+	s.mu.Lock()
+	s.state.st.Core = model.CoreError
+	s.state.st.CoreError = msg
+	s.mu.Unlock()
+	s.em.emit(TopicStatus)
+	detail := i18n.Tf("%s。%s短时间内连续崩溃次数过多，已暂停自动重启，请在「日志」中查看原因后手动启动。", msg, proxyOffText(g))
+	s.notify(Notice{Kind: "core-crash", Title: i18n.T("Mihomo 内核意外退出"), Detail: detail, System: true})
+}
+
+// handleExternalStopLocked transitions the service cleanly to CoreStopped
+// after the user stopped the VPN from an external control (notification,
+// Quick Settings tile, or widget) or the system revoked VPN permission.
+// opMu must be held.
+func (s *Service) handleExternalStopLocked(cause error) {
+	s.stopStreams()
+	s.mu.Lock()
+	st := &s.state.st
+	st.Core = model.CoreStopped
+	st.CoreError = ""
+	st.TUN = false
+	s.state.runningTUN = false
+	st.Up, st.Down, st.Memory, st.Connections = 0, 0, 0, 0
+	st.ProxyUp, st.ProxyDown, st.DirectUp, st.DirectDown = 0, 0, 0, 0
+	s.setConnsLocked(nil)
+	s.state.routes = nil
+	s.state.tracker = connTracker{}
+	if s.state.coreBin == "" {
+		st.Core = model.CoreMissing
+		st.CoreError = coreMissingText(s.state.settings.CorePath, core.ErrNotFound)
+	}
+	s.mu.Unlock()
+	g := s.coreGoneCleanupLocked()
+	if g.helper {
+		s.noteRootStopped()
+	}
+	s.em.emit(TopicStatus, TopicConns, TopicExits, TopicProxies)
+	s.alog.Infof("core stopped externally: %v", cause)
+	s.pushAndroidExternalState()
 }
 
 // proxyOffText is what to tell the user about the system proxy when it is
@@ -974,6 +1316,7 @@ func (s *Service) crashedLocked(msg string, g coreGone) {
 	s.state.st.CoreError = msg
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
+	s.pushAndroidExternalState()
 	detail := i18n.Tf("%s。系统代理已关闭。可在「日志」中查看原因，或重新启动内核。", msg)
 	if g.proxyErr != nil {
 		detail = i18n.Tf("%s。%s可在「日志」中查看原因，或重新启动内核。", msg, proxyOffText(g))
@@ -1036,8 +1379,13 @@ func (s *Service) recoverFromSilentHelper(msg string, g coreGone) bool {
 	if g.helper {
 		s.noteRootStopped()
 	}
+	now := s.d.now()
 	s.mu.Lock()
-	s.state.lastAutoStart = s.d.now()
+	s.state.lastAutoStart = now
+	if s.state.crashWindowStart.IsZero() {
+		s.state.crashWindowStart = now
+	}
+	s.state.crashAttempts++
 	s.mu.Unlock()
 	if !s.restartAfterCrashLocked(g) {
 		s.crashedLocked(msg, g)

@@ -249,3 +249,35 @@ func TestCheckYAML(t *testing.T) {
 		}
 	}
 }
+
+func TestFetchAndOverrideBlockMetadataTargets(t *testing.T) {
+	t.Parallel()
+	blocked := []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://[::ffff:169.254.169.254]/latest/meta-data/",
+		"http://[fe80::1]/sub",
+		"http://[fd00:ec2::254]/latest/meta-data/",
+		"http://0.0.0.0/sub",
+		"http://metadata.google.internal/computeMetadata/v1/",
+	}
+	for _, u := range blocked {
+		if _, err := Fetch(context.Background(), nil, u, ""); err == nil || !strings.HasPrefix(err.Error(), "订阅链接无效") {
+			t.Errorf("Fetch(%q): got %v, want 订阅链接无效 error", u, err)
+		}
+		if _, err := FetchOverride(context.Background(), nil, u); err == nil || !strings.HasPrefix(err.Error(), "覆写链接无效") {
+			t.Errorf("FetchOverride(%q): got %v, want 覆写链接无效 error", u, err)
+		}
+	}
+
+	// Default nil client uses SafeDirect and rejects redirects to metadata IPs.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
+	}))
+	defer srv.Close()
+	if _, err := Fetch(context.Background(), nil, srv.URL, ""); err == nil || !strings.Contains(err.Error(), "安全策略拦截") {
+		t.Fatalf("Fetch redirect to metadata: got %v, want 安全策略拦截", err)
+	}
+	if _, err := FetchOverride(context.Background(), nil, srv.URL); err == nil || !strings.Contains(err.Error(), "安全策略拦截") {
+		t.Fatalf("FetchOverride redirect to metadata: got %v, want 安全策略拦截", err)
+	}
+}

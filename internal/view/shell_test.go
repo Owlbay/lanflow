@@ -37,7 +37,7 @@ func click(t *testing.T, tt *ui.Tester, text string) {
 }
 
 func TestSidebarNavigation(t *testing.T) {
-	_, s, tt := newTest(t)
+	api, s, tt := newTest(t)
 	if s.Page() != env.Overview || !tt.HasText("出口地图") {
 		t.Fatalf("starts on %s: %q", s.Page(), tt.Texts())
 	}
@@ -45,18 +45,42 @@ func TestSidebarNavigation(t *testing.T) {
 	if s.Page() != env.Proxies || !tt.HasText("节点选择") {
 		t.Fatalf("after clicking 代理: page %s, texts %q", s.Page(), tt.Texts())
 	}
+
+	// Capture on (fake.NewInstant starts with CaptureEnabled=true):
+	// ⌘1–⌘9 match the visible sidebar order including 抓包 at ⌘6.
+	wantOn := []env.Page{
+		env.Overview, env.Proxies, env.Subs, env.Aggregate,
+		env.Conns, env.Capture, env.Logs, env.Rules, env.Net,
+	}
+	for i, want := range wantOn {
+		tt.Key(ui.Cmd, ui.Key1+ui.Key(i))
+		if s.Page() != want {
+			t.Fatalf("capture on: after ⌘%d: page %s, want %s", i+1, s.Page(), want)
+		}
+	}
 	tt.Key(ui.Cmd, ui.Key3)
 	if s.Page() != env.Subs || !tt.HasText("我的机场") {
 		t.Fatalf("after ⌘3: page %s", s.Page())
 	}
-	tt.Key(ui.Cmd, ui.Key8)
-	if s.Page() != env.Stats {
-		t.Fatalf("after ⌘8: page %s", s.Page())
+
+	// Capture off: 抓包 disappears from the sidebar, shifting ⌘6–⌘9.
+	set := api.Settings()
+	set.CaptureEnabled = false
+	if err := api.SaveSettings(set); err != nil {
+		t.Fatal(err)
 	}
-	tt.Key(ui.Cmd, ui.Key9)
-	if s.Page() != env.Probe {
-		t.Fatalf("after ⌘9: page %s", s.Page())
+	tt.Frame()
+	wantOff := []env.Page{
+		env.Overview, env.Proxies, env.Subs, env.Aggregate,
+		env.Conns, env.Logs, env.Rules, env.Net, env.Stats,
 	}
+	for i, want := range wantOff {
+		tt.Key(ui.Cmd, ui.Key1+ui.Key(i))
+		if s.Page() != want {
+			t.Fatalf("capture off: after ⌘%d: page %s, want %s", i+1, s.Page(), want)
+		}
+	}
+
 	tt.Key(ui.Cmd, ui.KeyComma)
 	if s.Page() != env.Settings {
 		t.Fatalf("after ⌘,: page %s", s.Page())

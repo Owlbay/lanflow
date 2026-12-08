@@ -4,14 +4,18 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.net.IpPrefix
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -22,14 +26,17 @@ import java.net.InetAddress
  * TUN. Go asks for it through AndroidVPN, which starts the service and
  * waits for the descriptor that onStartCommand establishes.
  *
- * The app itself is left out of the VPN (addDisallowedApplication): Mihomo
- * runs as a program of the app, under its user id, and its connections to
- * the proxies must not loop back into the VPN. A program cannot call
- * protect() on its sockets, which only this process can.
+ * The app itself is left out of the VPN (addDisallowedApplication or
+ * omitted from addAllowedApplication): Mihomo runs as a program of the app,
+ * under its user id, and its connections to the proxies must not loop back
+ * into the VPN. A program cannot call protect() on its sockets, which only
+ * this process can.
  */
 class LanflowVpnService : VpnService() {
     companion object {
         const val ACTION_START = "lanflow.vpn.START"
+        const val ACTION_STOP = "lanflow.vpn.STOP"
+        const val ACTION_CYCLE_MODE = "lanflow.vpn.CYCLE_MODE"
         private const val CHANNEL = "lanflow.vpn"
         private const val NOTICE = 0x4c46
 
@@ -37,11 +44,35 @@ class LanflowVpnService : VpnService() {
         private var config: Config? = null
         private var pending: CompletableDeferred<ParcelFileDescriptor>? = null
         private var instance: LanflowVpnService? = null
+        private var lastStats: NotifyStats? = null
 
         private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
-        /** Why the VPN went down without stopAll: "revoked" or "destroyed". */
+        /** Why the VPN went down without stopAll: "stopped", "revoked", or "destroyed". */
         val events: SharedFlow<String> get() = _events
+
+        /** Reports whether the VPN foreground service is currently active. */
+        fun isRunning(): Boolean = synchronized(lock) {
+            val s = instance ?: return@synchronized false
+            !s.asked && !s.noticeGone
+        }
+
+        /** Stops the VPN cleanly on explicit user request (notification, widget, or tile). */
+        fun stopByUser(context: Context) {
+            val s = synchronized(lock) {
+                pending?.cancel()
+                pending = null
+                config = null
+                lastStats = null
+                instance
+            }
+            if (s != null) {
+                if (!s.asked) _events.tryEmit("stopped")
+                s.asked = true
+                Handler(Looper.getMainLooper()).post { s.finish() }
+            }
+            LanflowControls.onVpnStopped(context)
+        }
 
         /** Sets the VPN the next start establishes, and the descriptor it will answer with. */
         fun request(cfg: Config): CompletableDeferred<ParcelFileDescriptor> = synchronized(lock) {
@@ -69,9 +100,36 @@ class LanflowVpnService : VpnService() {
                 pending?.cancel()
                 pending = null
                 config = null
+                lastStats = null
                 instance
             } ?: return
             Handler(Looper.getMainLooper()).post { s.finish() }
+        }
+
+        /** Updates the ongoing foreground notification while the VPN is up. */
+        fun updateNotification(st: NotifyStats) = synchronized(lock) {
+            lastStats = st
+            // Under lock: finish and onDestroy cancel the notice under it,
+            // so no update can bring it back once the service stops.
+            val s = instance ?: return@synchronized
+            if (s.asked || s.noticeGone) return@synchronized
+            val pm = s.getSystemService(PowerManager::class.java)
+            if (pm != null && !pm.isInteractive) return@synchronized
+            val nm = s.getSystemService(NotificationManager::class.java) ?: return@synchronized
+            nm.notify(NOTICE, s.buildNotification(st))
+        }
+
+        /** Takes or drops the WakeLock of the running service, on the main thread. */
+        fun setWakeLock(on: Boolean) {
+            val s = synchronized(lock) { instance } ?: return
+            Handler(Looper.getMainLooper()).post {
+                if (!s.asked && !s.noticeGone) s.updateWakeLock(on)
+            }
+        }
+
+        /** Reports whether the current VPN service instance holds an active WakeLock. */
+        fun isWakeLockActive(): Boolean = synchronized(lock) {
+            instance?.wakeLock?.isHeld == true
         }
     }
 
@@ -82,12 +140,27 @@ class LanflowVpnService : VpnService() {
     @Volatile
     var asked = false
 
+    @Volatile
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    /** The foreground notice was taken down (finish, onDestroy); guarded by lock. */
+    @Volatile
+    var noticeGone = false
+
     override fun onCreate() {
         super.onCreate()
         synchronized(lock) { instance = this }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopByUser(this)
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_CYCLE_MODE) {
+            LanflowControls.dispatch(this, "cycle_mode")
+            return START_NOT_STICKY
+        }
         // A foreground service must say so within seconds of its start.
         foreground()
         asked = false
@@ -99,14 +172,35 @@ class LanflowVpnService : VpnService() {
         }
         val (cfg, d) = synchronized(lock) { config to pending }
         if (cfg == null || d == null || d.isCompleted) return START_NOT_STICKY
+        updateWakeLock(cfg.wakeLock)
         try {
             val pfd = establish(cfg) ?: throw IllegalStateException("VPN permission was not granted")
             if (!d.complete(pfd)) pfd.close()
         } catch (e: Throwable) {
+            updateWakeLock(false)
             d.completeExceptionally(e)
             finish()
         }
         return START_NOT_STICKY
+    }
+
+    fun updateWakeLock(enable: Boolean) {
+        if (enable) {
+            if (wakeLock?.isHeld == true) return
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Lanflow:VpnWakeLock")
+            wl.setReferenceCounted(false)
+            runCatching { wl.acquire() }
+            wakeLock = wl
+            return
+        }
+        releaseWakeLock()
+    }
+
+    private fun releaseWakeLock() {
+        val wl = wakeLock ?: return
+        wakeLock = null
+        if (wl.isHeld) runCatching { wl.release() }
     }
 
     private fun establish(cfg: Config): ParcelFileDescriptor? {
@@ -126,10 +220,47 @@ class LanflowVpnService : VpnService() {
                 runCatching { b.excludeRoute(IpPrefix(InetAddress.getByName(a), p)) }
             }
         }
-        b.addDisallowedApplication(packageName)
+        applyAppRouting(b, cfg)
         if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
         launchIntent()?.let { b.setConfigureIntent(it) }
         return b.establish()
+    }
+
+    /**
+     * Configures per-app routing while keeping Lanflow itself outside the VPN.
+     * Note: Builder.addAllowedApplication and addDisallowedApplication are
+     * mutually exclusive and throw IllegalStateException if combined.
+     */
+    private fun applyAppRouting(b: Builder, cfg: Config) {
+        val pkgs = cfg.appPackages.map { it.trim() }.filter { it.isNotEmpty() && it != packageName }.distinct()
+        if (cfg.appMode == "allowlist" && pkgs.isNotEmpty()) {
+            var added = 0
+            for (pkg in pkgs) {
+                if (runCatching { b.addAllowedApplication(pkg) }.isSuccess) added++
+            }
+            if (added > 0) return
+        }
+        b.addDisallowedApplication(packageName)
+        if (cfg.appMode == "blocklist") {
+            for (pkg in pkgs) {
+                runCatching { b.addDisallowedApplication(pkg) }
+            }
+        }
+        if (cfg.bypassSystemApps) {
+            disallowSystemApps(b)
+        }
+    }
+
+    private fun disallowSystemApps(b: Builder) {
+        val apps = runCatching { packageManager.getInstalledApplications(0) }.getOrNull() ?: return
+        for (ai in apps) {
+            if (ai.packageName == packageName) continue
+            val isSystem = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+            if (isSystem) {
+                runCatching { b.addDisallowedApplication(ai.packageName) }
+            }
+        }
     }
 
     private fun prefix(s: String): Pair<String, Int> {
@@ -143,21 +274,64 @@ class LanflowVpnService : VpnService() {
         return PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
-    private fun foreground() {
-        val nm = getSystemService(NotificationManager::class.java)
-        val title = applicationInfo.loadLabel(packageManager).toString()
-        val n = if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "VPN", NotificationManager.IMPORTANCE_LOW))
+    private fun stopIntent(): PendingIntent {
+        val i = Intent(this, LanflowVpnService::class.java).setAction(ACTION_STOP)
+        return PendingIntent.getService(this, 1, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    private fun cycleModeIntent(): PendingIntent {
+        val i = Intent(this, LanflowVpnService::class.java).setAction(ACTION_CYCLE_MODE)
+        return PendingIntent.getService(this, 2, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            val ch = NotificationChannel(CHANNEL, "VPN", NotificationManager.IMPORTANCE_LOW).apply {
+                setShowBadge(false)
+                setSound(null, null)
+                enableLights(false)
+                enableVibration(false)
+            }
+            nm.createNotificationChannel(ch)
+        }
+    }
+
+    private fun buildNotification(st: NotifyStats?): Notification {
+        ensureChannel()
+        val appTitle = applicationInfo.loadLabel(packageManager).toString()
+        val title = st?.title?.takeIf { it.isNotEmpty() } ?: appTitle
+        val text = st?.text?.takeIf { it.isNotEmpty() } ?: "VPN"
+        val nb = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, CHANNEL)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-        }.setSmallIcon(applicationInfo.icon)
+        }.setSmallIcon(R.drawable.ic_notif_vpn)
             .setContentTitle(title)
-            .setContentText("VPN")
+            .setContentText(text)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(launchIntent())
-            .build()
+            .addAction(Notification.Action.Builder(null as Icon?, st?.modeLabel?.takeIf { it.isNotEmpty() } ?: "Mode", cycleModeIntent()).build())
+            .addAction(Notification.Action.Builder(null as Icon?, st?.stopLabel?.takeIf { it.isNotEmpty() } ?: "Stop", stopIntent()).build())
+        if (!st?.subText.isNullOrEmpty()) {
+            nb.setSubText(st?.subText)
+        }
+        if (text.contains('\n')) {
+            nb.setStyle(Notification.BigTextStyle().bigText(text))
+        }
+        return nb.build()
+    }
+
+    private fun foreground() {
+        val st = synchronized(lock) {
+            noticeGone = false
+            lastStats
+        }
+        val n = buildNotification(st)
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTICE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
@@ -165,7 +339,15 @@ class LanflowVpnService : VpnService() {
         }
     }
 
+    /** Removes the notice for good; no later update shows it again. */
+    private fun dropNotice() = synchronized(lock) {
+        noticeGone = true
+        getSystemService(NotificationManager::class.java)?.cancel(NOTICE)
+    }
+
     fun finish() {
+        releaseWakeLock()
+        dropNotice()
         if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
         stopSelf()
     }
@@ -176,10 +358,18 @@ class LanflowVpnService : VpnService() {
         if (!asked) _events.tryEmit("revoked")
         asked = true
         finish()
+        LanflowControls.onVpnStopped(this)
     }
 
     override fun onDestroy() {
-        synchronized(lock) { if (instance === this) instance = null }
+        releaseWakeLock()
+        dropNotice()
+        synchronized(lock) {
+            if (instance === this) {
+                instance = null
+                lastStats = null
+            }
+        }
         if (!asked) _events.tryEmit("destroyed")
         super.onDestroy()
     }

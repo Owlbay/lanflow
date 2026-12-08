@@ -1,30 +1,44 @@
 package app
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/netx"
 	"lanflow/internal/profile"
 )
 
 const (
-	fetchTimeout      = 60 * time.Second
-	autoUpdateTick    = 10 * time.Minute
-	fileSubscriptionK = "file"
-	urlSubscriptionK  = "url"
+	fetchTimeout           = 60 * time.Second
+	autoUpdateTick         = 10 * time.Minute
+	batchUpdateConcurrency = 4
+	fileSubscriptionK      = "file"
+	urlSubscriptionK       = "url"
 	// defaultSubTimeout is a subscription's download timeout when it sets
 	// none (Subscription.TimeoutSec == 0).
 	defaultSubTimeout = 30 * time.Second
 	maxSubTimeout     = 600 * time.Second
 )
+
+// autoUpdateStartDelay is how long autoUpdateLoop waits after startup before
+// checking for overdue subscriptions, letting bootstrap start the core and
+// the network settle without blocking startup. Variable for tests.
+var autoUpdateStartDelay = 15 * time.Second
 
 // subTimeout is the download timeout of a subscription.
 func subTimeout(sub model.Subscription) time.Duration {
@@ -32,6 +46,94 @@ func subTimeout(sub model.Subscription) time.Duration {
 		return defaultSubTimeout
 	}
 	return time.Duration(sub.TimeoutSec) * time.Second
+}
+
+// blockedLoopbackPorts collects Lanflow's own localhost listener ports so SSRF
+// cannot target Lanflow's Mixed/HTTP/Socks/PAC/Probe/Capture/Controller ports.
+func (s *Service) blockedLoopbackPorts() []int {
+	seen := map[int]bool{}
+	var ports []int
+	add := func(p int) {
+		if p > 0 && p <= 65535 && !seen[p] {
+			seen[p] = true
+			ports = append(ports, p)
+		}
+	}
+
+	s.mu.RLock()
+	add(s.state.settings.MixedPort)
+	add(s.state.st.MixedPort)
+	add(s.state.settings.Advanced.HTTPPort)
+	add(s.state.settings.Advanced.SocksPort)
+	if s.state.settings.Advanced.PACPort > 0 {
+		add(s.state.settings.Advanced.PACPort)
+	} else if s.state.settings.Advanced.PACMode {
+		add(model.PACDefaultPort)
+	}
+	add(s.state.probePort)
+	s.mu.RUnlock()
+
+	s.pac.mu.Lock()
+	if s.pac.ln != nil {
+		if ta, ok := s.pac.ln.Addr().(*net.TCPAddr); ok {
+			add(ta.Port)
+		}
+	}
+	add(s.pac.port)
+	s.pac.mu.Unlock()
+
+	s.capst.mu.Lock()
+	if s.capst.run != nil {
+		add(s.capst.run.agentPort)
+		add(s.capst.run.upPort)
+	}
+	s.capst.mu.Unlock()
+
+	if s.ctrlAddr != "" {
+		if _, portStr, err := net.SplitHostPort(s.ctrlAddr); err == nil {
+			if p, err := strconv.Atoi(portStr); err == nil {
+				add(p)
+			}
+		}
+	}
+	return ports
+}
+
+func (s *Service) fetchSafeOptions() netx.SafeOptions {
+	return netx.SafeOptions{
+		AllowExplicitLocal:   true,
+		BlockedLoopbackPorts: s.blockedLoopbackPorts(),
+	}
+}
+
+func isDefaultDirectHook(fn func(time.Duration) *http.Client) bool {
+	return fn == nil || reflect.ValueOf(fn).Pointer() == reflect.ValueOf(netx.Direct).Pointer()
+}
+
+func isDefaultViaHook(fn func(int, time.Duration) *http.Client) bool {
+	return fn == nil || reflect.ValueOf(fn).Pointer() == reflect.ValueOf(netx.ViaPort).Pointer()
+}
+
+func (s *Service) safeDirectClient(timeout time.Duration, opts netx.SafeOptions) *http.Client {
+	if isDefaultDirectHook(s.d.httpDirect) {
+		return netx.SafeDirect(timeout, opts)
+	}
+	c := s.d.httpDirect(timeout)
+	if c == nil || (c.Transport == nil && c.CheckRedirect == nil) {
+		return netx.SafeDirect(timeout, opts)
+	}
+	return c
+}
+
+func (s *Service) safeViaClient(port int, timeout time.Duration, opts netx.SafeOptions) *http.Client {
+	if isDefaultViaHook(s.d.httpVia) {
+		return netx.SafeViaPort(port, timeout, opts)
+	}
+	c := s.d.httpVia(port, timeout)
+	if c == nil || (c.Transport == nil && c.CheckRedirect == nil) {
+		return netx.SafeDirect(timeout, opts)
+	}
+	return c
 }
 
 // fetchClient returns the HTTP client for a subscription download: through
@@ -45,22 +147,81 @@ func (s *Service) fetchClient(viaProxy bool, timeout time.Duration) *http.Client
 	if timeout <= 0 {
 		timeout = fetchTimeout
 	}
+	opts := s.fetchSafeOptions()
 	if viaProxy && running {
-		return s.d.httpVia(port, timeout)
+		return s.safeViaClient(port, timeout, opts)
 	}
-	return s.d.httpDirect(timeout)
+	return s.safeDirectClient(timeout, opts)
 }
 
-// setUpdating flags a subscription as updating for the UI.
-func (s *Service) setUpdating(id string, on bool) {
+// tryBeginUpdating atomically claims id as updating if no update for id is
+// currently in flight. Returns false when another update for id is running.
+func (s *Service) tryBeginUpdating(id string) bool {
 	s.mu.Lock()
-	if on {
-		s.state.subsUpdating[id] = true
-	} else {
-		delete(s.state.subsUpdating, id)
+	if s.state.subsUpdating == nil {
+		s.state.subsUpdating = map[string]bool{}
 	}
+	if s.state.subsUpdating[id] {
+		s.mu.Unlock()
+		return false
+	}
+	s.state.subsUpdating[id] = true
 	s.mu.Unlock()
 	s.em.emit(TopicSubs)
+	return true
+}
+
+// endUpdating clears the updating flag for id and emits TopicSubs.
+func (s *Service) endUpdating(id string) {
+	s.mu.Lock()
+	delete(s.state.subsUpdating, id)
+	s.mu.Unlock()
+	s.em.emit(TopicSubs)
+}
+
+func (s *Service) setSubsUpdateProgress(done, total int) {
+	s.mu.Lock()
+	s.state.st.SubsUpdatingDone = done
+	s.state.st.SubsUpdatingTotal = total
+	s.mu.Unlock()
+	s.em.emit(TopicStatus, TopicSubs)
+}
+
+func (s *Service) advanceSubsUpdateProgress() {
+	s.mu.Lock()
+	if s.state.st.SubsUpdatingTotal > 0 {
+		s.state.st.SubsUpdatingDone++
+	}
+	s.mu.Unlock()
+	s.em.emit(TopicStatus, TopicSubs)
+}
+
+func contentSHA256(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *Service) hasStoredContent(id string) bool {
+	data, err := s.d.store.Content(id)
+	return err == nil && len(data) > 0
+}
+
+type storeUpdater interface {
+	Update(id string, fn func(*model.Subscription)) (model.Subscription, error)
+}
+
+type conditionalFetcher interface {
+	FetchConditional(ctx context.Context, client *http.Client, rawURL string, opts profile.FetchOptions) (profile.Fetched, error)
+}
+
+func (s *Service) fetchSub(ctx context.Context, client *http.Client, rawURL string, opts profile.FetchOptions) (profile.Fetched, error) {
+	if cf, ok := s.d.prof.(conditionalFetcher); ok {
+		return cf.FetchConditional(ctx, client, rawURL, opts)
+	}
+	if _, ok := s.d.prof.(realProfile); ok {
+		return profile.FetchConditional(ctx, client, rawURL, opts)
+	}
+	return s.d.prof.Fetch(ctx, client, rawURL, opts.UserAgent)
 }
 
 // autoUpdateChoices are the auto-update intervals the UI offers besides
@@ -95,6 +256,30 @@ func applyFetched(sub *model.Subscription, f profile.Fetched, now time.Time) {
 	sub.Upload, sub.Download, sub.Total, sub.Expire = f.Upload, f.Download, f.Total, f.Expire
 	sub.UpdatedAt = now
 	sub.LastError = ""
+	sub.ETag = f.ETag
+	sub.LastModified = f.LastModified
+	if len(f.Data) > 0 {
+		sub.ContentHash = contentSHA256(f.Data)
+	}
+	if f.HomePage != "" {
+		sub.HomePage = f.HomePage
+	}
+}
+
+// applyNotModified updates subscription metadata on HTTP 304 Not Modified,
+// preserving ETag/LastModified/usage info unless the 304 response refreshed them.
+func applyNotModified(sub *model.Subscription, f profile.Fetched, now time.Time) {
+	sub.UpdatedAt = now
+	sub.LastError = ""
+	if f.ETag != "" {
+		sub.ETag = f.ETag
+	}
+	if f.LastModified != "" {
+		sub.LastModified = f.LastModified
+	}
+	if f.HasUserInfo || f.Upload != 0 || f.Download != 0 || f.Total != 0 || !f.Expire.IsZero() {
+		sub.Upload, sub.Download, sub.Total, sub.Expire = f.Upload, f.Download, f.Total, f.Expire
+	}
 	if f.HomePage != "" {
 		sub.HomePage = f.HomePage
 	}
@@ -121,6 +306,9 @@ func (s *Service) ImportSubscriptionURL(rawURL, name, userAgent string, viaProxy
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return model.Subscription{}, errors.New(i18n.T("订阅链接无效。请输入以 http:// 或 https:// 开头的完整链接。"))
+	}
+	if err := netx.ValidateURL(u, s.fetchSafeOptions()); err != nil {
+		return model.Subscription{}, fmt.Errorf(i18n.T("订阅链接被安全策略拦截：%v"), err)
 	}
 	s.setImportPhase(model.ImportDownloading)
 	defer s.setImportPhase("")
@@ -166,7 +354,7 @@ func (s *Service) ImportSubscriptionFile(path string, use bool) (sub model.Subsc
 		return model.Subscription{}, fmt.Errorf(i18n.T("「%s」不是 Clash/Mihomo 格式的配置：%v"), filepath.Base(path), err)
 	}
 	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	sub = model.Subscription{Name: name, Source: fileSubscriptionK, FilePath: path, UpdatedAt: s.d.now()}
+	sub = model.Subscription{Name: name, Source: fileSubscriptionK, FilePath: path, UpdatedAt: s.d.now(), ContentHash: contentSHA256(data)}
 	sub, err = s.d.store.Put(sub)
 	if err != nil {
 		return model.Subscription{}, fmt.Errorf(i18n.T("保存订阅失败：%v"), err)
@@ -259,7 +447,7 @@ func (s *Service) UseSubscription(id string) (err error) {
 	s.refreshStore(TopicSubs)
 	if !running {
 		p.discard() // a stopped core composes afresh when it starts
-		if !hadPrev {
+		if !hadPrev && !onAndroid() {
 			// first subscription: start the core; the system proxy stays off
 			return s.startLocked()
 		}
@@ -283,19 +471,29 @@ func (s *Service) UseSubscription(id string) (err error) {
 	return nil
 }
 
-// UpdateSubscription re-downloads one subscription.
+// UpdateSubscription re-downloads one subscription. If another update for id
+// is already in flight it returns nil without duplicating the work.
 func (s *Service) UpdateSubscription(id string) (err error) {
 	label := s.subLabel(id)
 	defer func() { s.logOp("update subscription "+label, err) }()
+	_, err = s.updateSubClaimed(id)
+	return err
+}
+
+// updateSubClaimed runs an update for id if no update for id is already in
+// flight. claimed is false (with err == nil) when another update owns id.
+func (s *Service) updateSubClaimed(id string) (claimed bool, err error) {
 	sub, ok := s.d.store.Get(id)
 	if !ok {
-		return errors.New(i18n.T("订阅不存在，可能已被删除。"))
+		return false, errors.New(i18n.T("订阅不存在，可能已被删除。"))
 	}
-	s.setUpdating(id, true)
-	defer s.setUpdating(id, false)
+	if !s.tryBeginUpdating(id) {
+		return false, nil
+	}
+	defer s.endUpdating(id)
 	err = s.updateOne(sub)
 	s.refreshStore(TopicSubs)
-	return err
+	return true, err
 }
 
 // errSubChanged is what an update says when the subscription's link was
@@ -303,11 +501,15 @@ func (s *Service) UpdateSubscription(id string) (err error) {
 var errSubChanged = i18n.Error("订阅在更新期间被修改了，本次下载的内容已放弃，请重新更新。")
 
 // mergeSub applies fn to the subscription's record as it is in the store
-// now and writes it back. A download may take minutes, and the record
-// read before it must not be written back whole: an edit, an override
-// selection or a change loaded from the sync file made meanwhile would be
-// undone. A subscription deleted meanwhile is not brought back.
+// now and writes it back atomically (via Store.Update when supported). A
+// download may take minutes, and the record read before it must not be written
+// back whole: an edit, an override selection or a change loaded from the sync
+// file made meanwhile would be undone. A subscription deleted meanwhile is not
+// brought back.
 func (s *Service) mergeSub(id string, fn func(*model.Subscription)) (model.Subscription, error) {
+	if u, ok := s.d.store.(storeUpdater); ok {
+		return u.Update(id, fn)
+	}
 	cur, ok := s.d.store.Get(id)
 	if !ok {
 		return cur, errors.New(i18n.T("订阅不存在，可能已被删除。"))
@@ -329,15 +531,26 @@ func (s *Service) updateOne(sub model.Subscription) error {
 		return err
 	}
 	var data []byte
+	var notModified bool
 	var merge func(cur *model.Subscription) // what the download changes in the record
 	switch sub.Source {
 	case urlSubscriptionK:
 		if sub.URL == "" {
 			return errNeedsURL // nothing to download until the user enters the link (configsync.go)
 		}
+		if u, err := url.Parse(strings.TrimSpace(sub.URL)); err != nil {
+			return fail(errors.New(i18n.T("订阅链接无效。")))
+		} else if err := netx.ValidateURL(u, s.fetchSafeOptions()); err != nil {
+			return fail(fmt.Errorf(i18n.T("订阅更新失败：目标地址被安全策略拦截（%v）。仍在使用上次的配置。"), err))
+		}
+		opts := profile.FetchOptions{UserAgent: sub.UserAgent}
+		if (sub.ETag != "" || sub.LastModified != "") && s.hasStoredContent(id) {
+			opts.ETag = sub.ETag
+			opts.LastModified = sub.LastModified
+		}
 		timeout := subTimeout(sub)
 		ctx, cancel := s.svcCtx(timeout)
-		f, err := s.d.prof.Fetch(ctx, s.fetchClient(sub.ViaProxy, timeout), sub.URL, sub.UserAgent)
+		f, err := s.fetchSub(ctx, s.fetchClient(sub.ViaProxy, timeout), sub.URL, opts)
 		cancel()
 		if err != nil {
 			hint := i18n.T("可稍后重试")
@@ -346,12 +559,22 @@ func (s *Service) updateOne(sub model.Subscription) error {
 			}
 			return fail(fmt.Errorf(i18n.T("订阅更新失败：%v。仍在使用上次的配置。%s。"), err, hint))
 		}
-		data = f.Data
 		now := s.d.now()
-		merge = func(cur *model.Subscription) {
-			applyFetched(cur, f, now)
-			if cur.AutoUpdateHours == 0 && f.UpdateInterval > 0 {
-				cur.AutoUpdateHours = snapAutoUpdate(f.UpdateInterval)
+		if f.NotModified {
+			notModified = true
+			merge = func(cur *model.Subscription) {
+				applyNotModified(cur, f, now)
+				if cur.AutoUpdateHours == 0 && f.UpdateInterval > 0 {
+					cur.AutoUpdateHours = snapAutoUpdate(f.UpdateInterval)
+				}
+			}
+		} else {
+			data = f.Data
+			merge = func(cur *model.Subscription) {
+				applyFetched(cur, f, now)
+				if cur.AutoUpdateHours == 0 && f.UpdateInterval > 0 {
+					cur.AutoUpdateHours = snapAutoUpdate(f.UpdateInterval)
+				}
 			}
 		}
 	case fileSubscriptionK:
@@ -363,18 +586,43 @@ func (s *Service) updateOne(sub model.Subscription) error {
 			return fail(fmt.Errorf(i18n.T("文件不是 Clash/Mihomo 格式的配置：%v。仍在使用上次的配置。"), err))
 		}
 		data = d
+		hash := contentSHA256(d)
 		now := s.d.now()
-		merge = func(cur *model.Subscription) { cur.UpdatedAt, cur.LastError = now, "" }
+		merge = func(cur *model.Subscription) {
+			cur.UpdatedAt, cur.LastError = now, ""
+			cur.ContentHash = hash
+		}
 	case model.SourceAggregate:
 		d, pv, err := s.buildAggregate(sub)
 		if err != nil {
 			return fail(fmt.Errorf(i18n.T("聚合订阅更新失败：%v。仍在使用上次的配置。"), err))
 		}
 		data = d
+		hash := contentSHA256(d)
 		now := s.d.now()
-		merge = func(cur *model.Subscription) { applyAggregateReport(cur, pv, now) }
+		merge = func(cur *model.Subscription) {
+			applyAggregateReport(cur, pv, now)
+			cur.ContentHash = hash
+		}
 	default:
 		return fail(errors.New(i18n.T("未知的订阅来源")))
+	}
+
+	if notModified {
+		var changed bool
+		if _, err := s.mergeSub(id, func(cur *model.Subscription) {
+			if cur.Source != sub.Source || cur.URL != sub.URL || cur.FilePath != sub.FilePath {
+				changed = true
+				return
+			}
+			merge(cur)
+		}); err != nil {
+			return fmt.Errorf(i18n.T("保存订阅失败：%v"), err)
+		}
+		if changed {
+			return errSubChanged
+		}
+		return nil
 	}
 
 	// opMu covers validate → store → reload, so the validated config is
@@ -390,6 +638,13 @@ func (s *Service) updateOne(sub model.Subscription) error {
 		// downloaded from where the subscription no longer points: its
 		// content must not be stored under the new link
 		return errSubChanged
+	}
+	hash := contentSHA256(data)
+	if cur.ContentHash != "" && cur.ContentHash == hash && s.hasStoredContent(id) {
+		if _, err := s.mergeSub(id, merge); err != nil {
+			return fmt.Errorf(i18n.T("保存订阅失败：%v"), err)
+		}
+		return nil
 	}
 	s.mu.Lock()
 	bin := s.state.coreBin
@@ -429,34 +684,81 @@ func (s *Service) updateOne(sub model.Subscription) error {
 	return nil
 }
 
-// UpdateAllSubscriptions updates every URL subscription in turn, then
-// the aggregate ones (which may read the others' new content).
+// UpdateAllSubscriptions updates every URL subscription in bounded parallel
+// (Phase 1), then waits for Phase 1 to finish before updating every aggregate
+// subscription in bounded parallel (Phase 2, because aggregates may read URL
+// subscriptions' stored content).
 func (s *Service) UpdateAllSubscriptions() error {
+	list := s.d.store.List()
+	var urlSubs, aggSubs []model.Subscription
+	for _, sub := range list {
+		switch sub.Source {
+		case urlSubscriptionK:
+			urlSubs = append(urlSubs, sub)
+		case model.SourceAggregate:
+			aggSubs = append(aggSubs, sub)
+		}
+	}
+	total := len(urlSubs) + len(aggSubs)
+	if total == 0 {
+		return nil
+	}
+	s.setSubsUpdateProgress(0, total)
+	defer s.setSubsUpdateProgress(0, 0)
+
+	runPhase := func(subs []model.Subscription) []string {
+		if len(subs) == 0 {
+			return nil
+		}
+		errs := make([]error, len(subs))
+		sem := make(chan struct{}, batchUpdateConcurrency)
+		var wg sync.WaitGroup
+		for i, sub := range subs {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(i int, sub model.Subscription) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				defer s.advanceSubsUpdateProgress()
+				errs[i] = s.UpdateSubscription(sub.ID)
+			}(i, sub)
+		}
+		wg.Wait()
+		var failed []string
+		for i, err := range errs {
+			if err != nil {
+				failed = append(failed, subs[i].Name)
+			}
+		}
+		return failed
+	}
+
 	var failed []string
-	var subs []model.Subscription
-	for _, sub := range s.d.store.List() {
-		if sub.Source == urlSubscriptionK {
-			subs = append(subs, sub)
-		}
-	}
-	for _, sub := range s.d.store.List() {
-		if sub.Source == model.SourceAggregate {
-			subs = append(subs, sub)
-		}
-	}
-	for _, sub := range subs {
-		if err := s.UpdateSubscription(sub.ID); err != nil {
-			failed = append(failed, sub.Name)
-		}
-	}
+	failed = append(failed, runPhase(urlSubs)...)
+	failed = append(failed, runPhase(aggSubs)...)
 	if len(failed) > 0 {
 		return fmt.Errorf(i18n.T("以下订阅更新失败：%s。详情见订阅列表。"), strings.Join(failed, i18n.T("、")))
 	}
 	return nil
 }
 
-// autoUpdateLoop checks every 10 minutes which subscriptions are due.
+// autoUpdateLoop runs an initial overdue catch-up check shortly after startup,
+// then checks every 10 minutes which subscriptions are due.
 func (s *Service) autoUpdateLoop() {
+	if autoUpdateStartDelay > 0 {
+		timer := time.NewTimer(autoUpdateStartDelay)
+		select {
+		case <-s.rootCtx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+	if s.rootCtx.Err() != nil {
+		return
+	}
+	s.runAutoUpdates()
+
 	t := time.NewTicker(autoUpdateTick)
 	defer t.Stop()
 	for {
@@ -500,9 +802,20 @@ func retryAfter(n int, interval time.Duration) time.Duration {
 // exponential backoff (at least an hour) rather than on every tick.
 func (s *Service) runAutoUpdates() {
 	now := s.d.now()
-	for _, sub := range s.d.store.List() {
-		auto := sub.Source == urlSubscriptionK && sub.URL != "" || sub.Source == model.SourceAggregate
-		if !auto || sub.AutoUpdateHours <= 0 {
+	list := s.d.store.List()
+	ordered := make([]model.Subscription, 0, len(list))
+	for _, sub := range list {
+		if sub.Source == urlSubscriptionK && sub.URL != "" {
+			ordered = append(ordered, sub)
+		}
+	}
+	for _, sub := range list {
+		if sub.Source == model.SourceAggregate {
+			ordered = append(ordered, sub)
+		}
+	}
+	for _, sub := range ordered {
+		if sub.AutoUpdateHours <= 0 {
 			continue
 		}
 		interval := time.Duration(sub.AutoUpdateHours) * time.Hour
@@ -519,7 +832,10 @@ func (s *Service) runAutoUpdates() {
 			return
 		}
 		s.alog.Infof("subscription %q due for its %dh auto update", sub.Name, sub.AutoUpdateHours)
-		err := s.UpdateSubscription(sub.ID)
+		claimed, err := s.updateSubClaimed(sub.ID)
+		if !claimed && err == nil {
+			continue // another update for this subscription is already in flight
+		}
 		s.mu.Lock()
 		if err == nil {
 			delete(s.state.autoFail, sub.ID)
@@ -555,28 +871,43 @@ func (s *Service) EditSubscription(in model.Subscription) error {
 	if in.TimeoutSec < 0 || time.Duration(in.TimeoutSec)*time.Second > maxSubTimeout {
 		return fmt.Errorf(i18n.T("下载超时须为 1–%d 秒之间的数字。"), int(maxSubTimeout/time.Second))
 	}
-	if name := strings.TrimSpace(in.Name); name != "" {
-		sub.Name = name
-	}
+	var newURL string
 	if sub.Source == urlSubscriptionK {
 		u := strings.TrimSpace(in.URL)
 		if u == "" {
 			return errors.New(i18n.T("订阅链接不能为空。"))
 		}
-		if p, err := url.Parse(u); err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" {
+		p, err := url.Parse(u)
+		if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" {
 			return errors.New(i18n.T("订阅链接无效。请输入以 http:// 或 https:// 开头的完整链接。"))
 		}
-		sub.URL = u
+		if err := netx.ValidateURL(p, s.fetchSafeOptions()); err != nil {
+			return fmt.Errorf(i18n.T("订阅链接被安全策略拦截：%v"), err)
+		}
+		newURL = u
 	}
-	sub.AutoUpdateHours = snapAutoUpdate(in.AutoUpdateHours)
-	sub.UserAgent = in.UserAgent
-	sub.ViaProxy = in.ViaProxy
-	sub.TimeoutSec = in.TimeoutSec
 	selection := cleanSelection(in.Overrides, s.d.store.Overrides())
 	selectionChanged := !equalStrings(selection, sub.Overrides)
-	sub.Overrides = selection
+	applyEdit := func(cur *model.Subscription) {
+		if name := strings.TrimSpace(in.Name); name != "" {
+			cur.Name = name
+		}
+		if cur.Source == urlSubscriptionK {
+			if newURL != cur.URL {
+				cur.ETag = ""
+				cur.LastModified = ""
+				cur.ContentHash = ""
+			}
+			cur.URL = newURL
+		}
+		cur.AutoUpdateHours = snapAutoUpdate(in.AutoUpdateHours)
+		cur.UserAgent = in.UserAgent
+		cur.ViaProxy = in.ViaProxy
+		cur.TimeoutSec = in.TimeoutSec
+		cur.Overrides = selection
+	}
 	if !selectionChanged {
-		if _, err := s.d.store.Put(sub); err != nil {
+		if _, err := s.mergeSub(sub.ID, applyEdit); err != nil {
 			return fmt.Errorf(i18n.T("保存订阅失败：%v"), err)
 		}
 		s.refreshStore(TopicSubs)
@@ -596,7 +927,7 @@ func (s *Service) EditSubscription(in model.Subscription) error {
 			return fmt.Errorf(i18n.T("覆写未保存，%v"), err)
 		}
 	}
-	if _, err := s.d.store.Put(sub); err != nil {
+	if _, err := s.mergeSub(sub.ID, applyEdit); err != nil {
 		p.discard()
 		return fmt.Errorf(i18n.T("保存订阅失败：%v"), err)
 	}

@@ -53,7 +53,8 @@ var methodLevels = map[string]Level{
 	"TestAllDelays":       LevelRead,
 	"SetMainGroup":        LevelWrite,
 	"ProxyProviders":      LevelRead,
-	"UpdateProxyProvider": LevelWrite,
+	"UpdateProxyProvider":     LevelWrite,
+	"UpdateAllProxyProviders": LevelWrite,
 	"HealthCheckProvider": LevelRead,
 	"IconData":            LevelRead,
 
@@ -94,8 +95,9 @@ var methodLevels = map[string]Level{
 	"ProcessIcon":         LevelRead,
 
 	// ---- traffic statistics ----
-	"TrafficStats":      LevelRead,
-	"ResetTrafficStats": LevelDanger,
+	"TrafficStats":       LevelRead,
+	"ExportTrafficStats": LevelRead,
+	"ResetTrafficStats":  LevelDanger,
 
 	// ---- rules ----
 	"SaveCustomRule":     LevelWrite,
@@ -103,7 +105,8 @@ var methodLevels = map[string]Level{
 	"MoveCustomRule":     LevelWrite,
 	"SetRuleDisabled":    LevelWrite,
 	"TestRule":           LevelRead,
-	"UpdateRuleProvider": LevelWrite,
+	"UpdateRuleProvider":     LevelWrite,
+	"UpdateAllRuleProviders": LevelWrite,
 
 	// ---- exits & network ----
 	"ProbeExits":       LevelRead,
@@ -184,13 +187,16 @@ var methodLevels = map[string]Level{
 	"TestMirrors": LevelRead,
 
 	// ---- WebDAV backup ----
-	"WebDAVInfo":        LevelRead,
-	"SetWebDAVPassword": LevelDanger,
-	"TestWebDAV":        LevelRead,
-	"BackupNow":         LevelDanger,
-	"ListBackups":       LevelRead,
-	"RestoreBackup":     LevelDanger,
-	"DeleteBackup":      LevelDanger,
+	"WebDAVInfo":                  LevelRead,
+	"SetWebDAVPassword":           LevelDanger,
+	"SetWebDAVBackupPassphrase":   LevelUI,
+	"HasWebDAVBackupPassphrase":   LevelRead,
+	"TestWebDAV":                  LevelRead,
+	"BackupNow":                   LevelDanger,
+	"ListBackups":                 LevelRead,
+	"RestoreBackup":               LevelDanger,
+	"RestoreBackupWithPassphrase": LevelUI,
+	"DeleteBackup":                LevelDanger,
 
 	// ---- Lanflow's own log & diagnostics ----
 	"AppLogs":           LevelRead, // redacted when written
@@ -234,6 +240,12 @@ var methodLevels = map[string]Level{
 	"RemoveCaptureLeftoverRoots": LevelDanger,
 	"ExportCACert":               LevelUI,
 	"ExportHAR":                  LevelUI,
+
+	// ---- Android ----
+	"InstalledApps":              LevelSensitive, // which apps the user has
+	"AppIcon":                    LevelRead,
+	"AndroidBatteryStatus":       LevelRead,
+	"RequestBatteryUnrestricted": LevelUI,
 
 	"Shutdown": LevelDanger,
 }

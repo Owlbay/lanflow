@@ -54,6 +54,7 @@ var apiMethods = []Method{
 	{Name: "SetMainGroup", Params: []Param{{Name: "group", Type: "string"}}, Error: true, Level: LevelWrite},
 	{Name: "ProxyProviders", Results: []string{"[]model.ProxyProvider"}, Level: LevelRead, Doc: "proxy-providers (代理集合), by name; changes emit TopicProxies"},
 	{Name: "UpdateProxyProvider", Params: []Param{{Name: "name", Type: "string"}}, Error: true, Level: LevelWrite, Doc: "re-downloads the provider; ProxyProviders() shows Updating meanwhile"},
+	{Name: "UpdateAllProxyProviders", Error: true, Level: LevelWrite, Doc: "re-downloads all updatable proxy providers in bounded parallel"},
 	{Name: "HealthCheckProvider", Params: []Param{{Name: "name", Type: "string"}}, Error: true, Level: LevelRead, Doc: "tests every member; ProxyProviders() shows Checking meanwhile"},
 	{Name: "IconData", Params: []Param{{Name: "ref", Type: "string"}}, Results: []string{"[]byte", "bool"}, Level: LevelRead, Doc: "IconData returns the image bytes (PNG/JPEG/SVG…) of a proxy group's icon reference (model.ProxyGroup.Icon: http(s) URL, data: URL or inline SVG). Cheap: a URL not cached yet is fetched in the background (into CacheDir) and TopicProxies fires when it lands; ok is false until then, or for good when it cannot be loaded."},
 	{Name: "UIState", Results: []string{"model.UIState"}, Level: LevelUI, Doc: "remembered presentation state (cheap read)"},
@@ -83,6 +84,7 @@ var apiMethods = []Method{
 	{Name: "ClearLogs", Level: LevelWrite},
 	{Name: "ProcessIcon", Params: []Param{{Name: "path", Type: "string"}}, Results: []string{"[]byte"}, Level: LevelRead, Doc: "ProcessIcon returns the icon of the application behind a connection's ProcessPath (model.Connection.ProcessPath) as PNG bytes, nil when none is known: cheap, the icon is drawn in the background (into CacheDir) the first time and TopicProcIcons fires when it lands."},
 	{Name: "TrafficStats", Params: []Param{{Name: "rangeKey", Type: "string"}}, Results: []string{"model.TrafficStats"}, Level: LevelRead, Doc: "TrafficStats is a cheap read of the statistics of one range (model.StatsToday, StatsWeek, StatsMonth or StatsAll): totals, a time series and the buckets of every dimension (TopicStats)."},
+	{Name: "ExportTrafficStats", Params: []Param{{Name: "rangeKey", Type: "string"}, {Name: "format", Type: "string"}}, Results: []string{"[]byte"}, Error: true, Level: LevelRead, Doc: "ExportTrafficStats exports traffic statistics for rangeKey as CSV or JSON."},
 	{Name: "ResetTrafficStats", Error: true, Level: LevelDanger, Doc: "ResetTrafficStats forgets every statistic, on disk too."},
 	{Name: "SaveCustomRule", Params: []Param{{Name: "r", Type: "model.CustomRule"}}, Results: []string{"model.CustomRule"}, Error: true, Level: LevelWrite, Doc: "empty ID = new, placed first"},
 	{Name: "DeleteCustomRule", Params: []Param{{Name: "id", Type: "string"}}, Error: true, Level: LevelWrite},
@@ -90,6 +92,7 @@ var apiMethods = []Method{
 	{Name: "SetRuleDisabled", Params: []Param{{Name: "index", Type: "int"}, {Name: "disabled", Type: "bool"}}, Error: true, Level: LevelWrite},
 	{Name: "TestRule", Params: []Param{{Name: "host", Type: "string"}}, Results: []string{"model.RuleMatch"}, Error: true, Level: LevelRead},
 	{Name: "UpdateRuleProvider", Params: []Param{{Name: "name", Type: "string"}}, Error: true, Level: LevelWrite},
+	{Name: "UpdateAllRuleProviders", Error: true, Level: LevelWrite},
 	{Name: "ProbeExits", Error: true, Level: LevelRead, Doc: "measure all current exits via Cloudflare trace"},
 	{Name: "RefreshNetwork", Error: true, Level: LevelRead},
 	{Name: "TestSites", Error: true, Level: LevelRead},
@@ -149,10 +152,13 @@ var apiMethods = []Method{
 	{Name: "TestMirrors", Results: []string{"[]model.MirrorTest"}, Level: LevelRead, Doc: "TestMirrors HEAD-requests a GitHub link through every MirrorPresets entry, directly, and returns the round trips (Ms = -1: failed). Blocks."},
 	{Name: "WebDAVInfo", Results: []string{"model.WebDAVInfo"}, Level: LevelRead, Doc: "cheap read: password store, busy, last backup (TopicSettings)"},
 	{Name: "SetWebDAVPassword", Params: []Param{{Name: "pw", Type: "string"}}, Error: true, Level: LevelDanger, Doc: "keychain, or the 0600 file fallback; \"\" removes it"},
+	{Name: "SetWebDAVBackupPassphrase", Params: []Param{{Name: "passphrase", Type: "string"}}, Error: true, Level: LevelUI, Doc: "E2E backup encryption passphrase; stores derived key only; \"\" clears it. Window only."},
+	{Name: "HasWebDAVBackupPassphrase", Results: []string{"bool"}, Level: LevelRead, Doc: "cheap read: whether an E2E WebDAV backup key is stored (TopicSettings)"},
 	{Name: "TestWebDAV", Error: true, Level: LevelRead, Doc: "connects, signs in, creates the remote directory"},
-	{Name: "BackupNow", Error: true, Level: LevelDanger, Doc: "uploads lanflow-backup-<time>.json and prunes beyond Keep"},
+	{Name: "BackupNow", Error: true, Level: LevelDanger, Doc: "uploads lanflow-backup-<time>.enc/.yaml and prunes beyond Keep"},
 	{Name: "ListBackups", Results: []string{"[]model.WebDAVBackup"}, Error: true, Level: LevelRead, Doc: "newest first"},
-	{Name: "RestoreBackup", Params: []Param{{Name: "name", Type: "string"}}, Results: []string{"string"}, Error: true, Level: LevelDanger, Doc: "download + ImportSettings"},
+	{Name: "RestoreBackup", Params: []Param{{Name: "name", Type: "string"}}, Results: []string{"string"}, Error: true, Level: LevelDanger, Doc: "download + decrypt (with stored key) + in-memory import"},
+	{Name: "RestoreBackupWithPassphrase", Params: []Param{{Name: "name", Type: "string"}, {Name: "passphrase", Type: "string"}}, Results: []string{"string"}, Error: true, Level: LevelUI, Doc: "download + decrypt (with passphrase) + in-memory import. Window only."},
 	{Name: "DeleteBackup", Params: []Param{{Name: "name", Type: "string"}}, Error: true, Level: LevelDanger},
 	{Name: "AppLogs", Results: []string{"[]model.LogEntry"}, Level: LevelRead, Doc: "AppLogs is Lanflow's own run log (actions, notices, errors), at most 1000 entries, oldest first; new entries emit TopicLogs. The file is lanflow.log in LogDir()."},
 	{Name: "ClearAppLogs", Level: LevelWrite, Doc: "the in-memory entries; the file is kept"},
@@ -184,6 +190,10 @@ var apiMethods = []Method{
 	{Name: "RemoveCaptureLeftoverRoots", Error: true, Level: LevelDanger, Doc: "RemoveCaptureLeftoverRoots deletes leftover Lanflow CA roots from the user's trust store."},
 	{Name: "ExportCACert", Params: []Param{{Name: "path", Type: "string"}}, Error: true, Level: LevelUI, Doc: "ExportCACert writes the root certificate (never the key) as PEM."},
 	{Name: "ExportHAR", Params: []Param{{Name: "path", Type: "string"}, {Name: "withBodies", Type: "bool"}}, Error: true, Level: LevelUI, Doc: "ExportHAR writes the records as HAR 1.2; bodies only with withBodies, credentials masked either way (docs/capture.md §7.4)."},
+	{Name: "InstalledApps", Results: []string{"[]model.InstalledApp"}, Error: true, Level: LevelSensitive, Doc: "InstalledApps lists applications installed on the device for per-app proxy selection; returns nil on non-Android platforms."},
+	{Name: "AppIcon", Params: []Param{{Name: "pkg", Type: "string"}}, Results: []string{"[]byte"}, Level: LevelRead, Doc: "AppIcon returns the launcher icon PNG bytes for an Android package name, or nil when unavailable."},
+	{Name: "AndroidBatteryStatus", Results: []string{"model.AndroidBatteryStatus"}, Level: LevelRead, Doc: "AndroidBatteryStatus returns the current Android battery optimization, power-save mode and WakeLock status (cheap read, TopicStatus)."},
+	{Name: "RequestBatteryUnrestricted", Error: true, Level: LevelUI, Doc: "RequestBatteryUnrestricted asks Android to exempt Lanflow from battery optimizations (system dialog or settings page)."},
 	{Name: "Shutdown", Level: LevelDanger, Doc: "Shutdown restores the system proxy if Lanflow set it and stops the core. Called once when the app quits."},
 }
 
@@ -340,6 +350,8 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{r0}, nil
 	case "UpdateProxyProvider":
 		return []any{}, api.UpdateProxyProvider(args[0].Interface().(string))
+	case "UpdateAllProxyProviders":
+		return []any{}, api.UpdateAllProxyProviders()
 	case "HealthCheckProvider":
 		return []any{}, api.HealthCheckProvider(args[0].Interface().(string))
 	case "IconData":
@@ -413,6 +425,9 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 	case "TrafficStats":
 		r0 := api.TrafficStats(args[0].Interface().(string))
 		return []any{r0}, nil
+	case "ExportTrafficStats":
+		r0, err := api.ExportTrafficStats(args[0].Interface().(string), args[1].Interface().(string))
+		return []any{r0}, err
 	case "ResetTrafficStats":
 		return []any{}, api.ResetTrafficStats()
 	case "SaveCustomRule":
@@ -429,6 +444,8 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{r0}, err
 	case "UpdateRuleProvider":
 		return []any{}, api.UpdateRuleProvider(args[0].Interface().(string))
+	case "UpdateAllRuleProviders":
+		return []any{}, api.UpdateAllRuleProviders()
 	case "ProbeExits":
 		return []any{}, api.ProbeExits()
 	case "RefreshNetwork":
@@ -572,6 +589,11 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{r0}, nil
 	case "SetWebDAVPassword":
 		return []any{}, api.SetWebDAVPassword(args[0].Interface().(string))
+	case "SetWebDAVBackupPassphrase":
+		return []any{}, api.SetWebDAVBackupPassphrase(args[0].Interface().(string))
+	case "HasWebDAVBackupPassphrase":
+		r0 := api.HasWebDAVBackupPassphrase()
+		return []any{r0}, nil
 	case "TestWebDAV":
 		return []any{}, api.TestWebDAV()
 	case "BackupNow":
@@ -581,6 +603,9 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{r0}, err
 	case "RestoreBackup":
 		r0, err := api.RestoreBackup(args[0].Interface().(string))
+		return []any{r0}, err
+	case "RestoreBackupWithPassphrase":
+		r0, err := api.RestoreBackupWithPassphrase(args[0].Interface().(string), args[1].Interface().(string))
 		return []any{r0}, err
 	case "DeleteBackup":
 		return []any{}, api.DeleteBackup(args[0].Interface().(string))
@@ -658,6 +683,17 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{}, api.ExportCACert(args[0].Interface().(string))
 	case "ExportHAR":
 		return []any{}, api.ExportHAR(args[0].Interface().(string), args[1].Interface().(bool))
+	case "InstalledApps":
+		r0, err := api.InstalledApps()
+		return []any{r0}, err
+	case "AppIcon":
+		r0 := api.AppIcon(args[0].Interface().(string))
+		return []any{r0}, nil
+	case "AndroidBatteryStatus":
+		r0 := api.AndroidBatteryStatus()
+		return []any{r0}, nil
+	case "RequestBatteryUnrestricted":
+		return []any{}, api.RequestBatteryUnrestricted()
 	case "Shutdown":
 		api.Shutdown()
 		return []any{}, nil

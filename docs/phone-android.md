@@ -113,6 +113,22 @@ keytool -list -v -keystore lanflow-release.jks -alias lanflow
 - 浏览器流量（模拟器 Chrome 首次启动要同意服务条款，未代为同意；改用 shell 的 `nc` 验证）
 - 真机、x86_64、Android 10–15
 
+## 分应用代理、通知栏统计与电池策略
+
+- **启动行为与统一开关**：手机端打开应用及首次添加/切换订阅或手动节点时**不会自动启动内核**；首页连接开关同时控制代理开关与内置 Mihomo 内核启停，内核设置页不保留独立的「重启内核」入口。
+- **分应用代理**（`Settings.Android`：`AppProxyMode` / `AppProxyPackages` / `BypassSystemApps`）：
+  - `all`：默认全部应用走 VPN 隧道，仅排除本应用 UID（`addDisallowedApplication(packageName)`）。
+  - `allowlist`：白名单模式，仅允许所选包名经 `VpnService.Builder.addAllowedApplication` 进入 VPN；开启 `BypassSystemApps` 时跳过未显式选中的系统应用。
+  - `blocklist`：黑名单模式，所选包名连同可选未更新系统应用一起通过 `addDisallowedApplication` 直连。
+  - **自动选取与图标展示**：设置页内置常见国内/海外应用规则（`model.AutoSelectAndroidApps`），支持一键「自动绕过国内应用（推荐）」、「自动仅代理海外应用」及模式内「自动选取」，减少手动逐个勾选；原生通过 `PackageManager.getApplicationIcon` 导出 96×96 PNG 图标（`VPN.AppIcon` -> `API.AppIcon`）并在分应用列表行内异步缓存渲染。
+  - 通过 `AndroidManifest.xml` 声明 `QUERY_ALL_PACKAGES`，由 `Android.kt` / `LanflowVpnService.kt` 查询已安装应用并同步给设置页选择器；在 VPN 运行中修改模式、包名或唤醒锁会自动重启隧道使其生效。
+- **通知栏分流速度统计**（`NotifySpeed` + `tunnel.AndroidHost.UpdateNotification`）：
+  - `Service.onConnections` 按出口链拆分代理与直连上下行速率（`ProxyUp` / `ProxyDown` / `DirectUp` / `DirectDown`），节流后推送至 `LanflowVpnService`。
+  - 通知栏常驻服务使用 `BigTextStyle` 展示当前模式/节点、代理/直连两行分流速率与活动连接数，并提供快捷「Stop」按钮与防响铃 `setOnlyAlertOnce(true)`；息屏状态下自动跳过通知刷新。
+- **电池管理策略**（`BatteryMode` / `WakeLock` / 电池优化豁免）：
+  - 支持 `balanced`（均衡）、`performance`（性能优先）、`powersaver`（省电）三种策略，自适应调整后台连接采样间隔（`connInterval` / `refreshTicksHidden`）与通知刷新节流；`powersaver` 在后台抑制非强制通知更新。
+  - 可选 `PARTIAL_WAKE_LOCK`（`WAKE_LOCK` 权限）防止息屏断流，并支持查询 `PowerManager.isIgnoringBatteryOptimizations` 与调用系统 `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 豁免入口。
+
 ## 已知限制
 
 - 只打 arm64-v8a。

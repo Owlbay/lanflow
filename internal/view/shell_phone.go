@@ -8,6 +8,7 @@ package view
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -44,8 +45,17 @@ const (
 )
 
 // phoneTools are the pages 设置 lists under 工具, in the desktop sidebar's
-// order; 抓包 shows once it is turned on, as in the sidebar.
+// order. HTTPS capture stays desktop-only.
 var phoneTools = []env.Page{env.Rules, env.Net, env.Stats, env.Probe, env.Capture, env.Aggregate}
+
+// phoneToolsShown is phoneTools for this phone: Android (Material) has no
+// HTTPS capture; iOS keeps it.
+func phoneToolsShown() []env.Page {
+	if !env.Material() {
+		return phoneTools
+	}
+	return slices.DeleteFunc(slices.Clone(phoneTools), func(p env.Page) bool { return p == env.Capture })
+}
 
 // phoneSettingsTabs are the settings sections 设置 lists: TUN (the VPN is
 // the phone's TUN) and Agent (no local API on a phone) are left out.
@@ -115,6 +125,9 @@ func (s *Shell) phoneTitle() string {
 		// A section asked for and not yet shown (the page takes its arg
 		// as it builds, after the bar).
 		if a := s.args[env.Settings]; a != "" {
+			if env.Material() && a == "proxy:app-proxy" {
+				return i18n.T("分应用代理")
+			}
 			key, _, _ := strings.Cut(a, ":")
 			key, _, _ = strings.Cut(key, "#")
 			if title := settings.TabTitleOf(key); title != "" {
@@ -214,8 +227,18 @@ func (s *Shell) phoneNavigate(p env.Page) {
 
 // phoneView draws the window on a phone.
 func (s *Shell) phoneView(c *ui.Context) {
-	t := c.Theme()
 	s.drain(c)
+	if env.Material() {
+		ui.Themed(c, env.MaterialPhoneTheme(c.Theme())).Fill().Children(func() {
+			s.phoneViewBody(c)
+		})
+		return
+	}
+	s.phoneViewBody(c)
+}
+
+func (s *Shell) phoneViewBody(c *ui.Context) {
+	t := c.Theme()
 	st := s.api.Status()
 	s.sidebarState()
 	tab := s.phoneTab()
@@ -383,24 +406,49 @@ func (s *Shell) phoneSettings(c *ui.Context) {
 	t := c.Theme()
 	icon := func(name string, col ui.Color) func() {
 		return func() {
+			if env.Material() {
+				alpha := float32(0.14)
+				if t.Dark {
+					alpha = 0.22
+				}
+				ui.Box(c).Size(34, 34).Radius(10).Background(col.Alpha(alpha)).TextColor(col).Center().Shrink(0).Children(func() {
+					ui.Icon(c, Icon(name)).Size(18, 18)
+				})
+				return
+			}
 			ui.Box(c).Size(30, 30).Radius(8).Background(col).TextColor(ui.RGB(255, 255, 255)).Center().Shrink(0).Children(func() {
 				ui.Icon(c, Icon(name)).Size(18, 18)
 			})
 		}
 	}
+	set := s.api.Settings().Android
 	s.env.Scroll(c, phoneSettingsPage).Fill().Children(func() {
 		ui.Column(c).FillWidth().Gap(24).Padding(0, 0, 24, 0).Children(func() {
 			ui.Box(c).PaddingX(env.PhoneGap).Children(func() { env.LargeTitle(c, i18n.T("设置")) })
 			mobile.Section(c, "", func() {
 				for _, key := range phoneSettingsTabs {
 					o := mobile.RowOptions{Title: settings.TabTitleOf(key), Leading: icon(settingsIcons[key], settingsColor(t, key)), Disclosure: true}
+					if env.Material() {
+						val := ""
+						switch key {
+						case "general":
+							val = settings.BatteryModeSummary(set.BatteryMode)
+						case "proxy":
+							val = settings.AppProxySummary(set)
+						}
+						if val != "" {
+							o.Trailing = func() {
+								ui.Text(c, val).FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).MaxWidth(120)
+							}
+						}
+					}
 					if mobile.ListRow(c.Key("set:"+key), o).Clicked() {
 						s.navigate(env.Settings, key)
 					}
 				}
 			})
 			mobile.Section(c, i18n.T("工具"), func() {
-				for _, p := range phoneTools {
+				for _, p := range phoneToolsShown() {
 					if p == env.Capture && !s.sbCapOn && !s.sbCap.Enabled {
 						continue
 					}
@@ -428,10 +476,16 @@ var settingsIcons = map[string]string{
 func settingsColor(t *ui.Theme, key string) ui.Color {
 	switch key {
 	case "general":
+		if env.Material() && t.Dark {
+			return ui.RGB(148, 163, 184)
+		}
 		return ui.RGB(142, 142, 147)
 	case "proxy", "dns":
 		return t.Accent
 	case "sniffer", "override":
+		if env.Material() && t.Dark {
+			return ui.RGB(129, 140, 248)
+		}
 		return ui.RGB(88, 86, 214)
 	case "kernel":
 		return t.Success
@@ -468,7 +522,10 @@ func phoneTopBar(c *ui.Context, o mobile.TopBarOptions) {
 		}
 		title.Children(func() {
 			if o.Title != "" {
-				ui.Text(c, o.Title).FontSize(size).FontWeight(600).SingleLine().Role(ui.RoleHeading).Level(1)
+				txt := ui.Text(c, o.Title).FontSize(size).FontWeight(600).SingleLine().Role(ui.RoleHeading).Level(1)
+				if material {
+					txt.FontWeight(700).Shrink(1).MinWidth(0)
+				}
 			}
 		})
 		trail := ui.Row(c).AlignItems(ui.Center).Justify(ui.End)

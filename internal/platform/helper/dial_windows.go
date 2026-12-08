@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"github.com/Microsoft/go-winio"
@@ -177,8 +178,9 @@ func serviceExeFromCommandLine(cmdLine string) string {
 }
 
 // installedHelperPath is where the service executable is installed
-// (service.HelperBin).
-func installedHelperPath() string {
+// (service.HelperBin). Cached via sync.OnceValue so FOLDERID_ProgramFiles is
+// queried at most once per process.
+var installedHelperPath = sync.OnceValue(func() string {
 	pf, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
 	if err != nil || pf == "" {
 		pf = os.Getenv("ProgramFiles")
@@ -187,4 +189,4 @@ func installedHelperPath() string {
 		pf = `C:\Program Files`
 	}
 	return filepath.Join(pf, "Lanflow Helper", "lanflow-helper.exe")
-}
+})

@@ -51,7 +51,58 @@ func newWebDAVClient(rawURL, user, pass string, c *http.Client) (*webdavClient, 
 	if u.Path == "" {
 		u.Path = "/"
 	}
-	return &webdavClient{base: u, user: user, pass: pass, http: c}, nil
+	var hc *http.Client
+	if c != nil {
+		cp := *c
+		prevCheck := cp.CheckRedirect
+		cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if err := checkWebDAVRedirect(u, req, via); err != nil {
+				return err
+			}
+			if prevCheck != nil {
+				return prevCheck(req, via)
+			}
+			return nil
+		}
+		hc = &cp
+	}
+	return &webdavClient{base: u, user: user, pass: pass, http: hc}, nil
+}
+
+// checkWebDAVRedirect rejects HTTPS→HTTP downgrades and cross-origin redirects
+// so Basic Auth credentials and backup payloads never leave the configured origin.
+func checkWebDAVRedirect(base *url.URL, req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New(i18n.T("WebDAV 服务器重定向次数过多"))
+	}
+	if strings.EqualFold(base.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+		return errors.New(i18n.T("WebDAV 服务器尝试从 HTTPS 降级到 HTTP，已拒绝。"))
+	}
+	if len(via) > 0 && strings.EqualFold(via[len(via)-1].URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+		return errors.New(i18n.T("WebDAV 服务器尝试从 HTTPS 降级到 HTTP，已拒绝。"))
+	}
+	if canonicalOrigin(req.URL) != canonicalOrigin(base) {
+		return errors.New(i18n.T("WebDAV 服务器重定向到了不同的来源，已拒绝。"))
+	}
+	return nil
+}
+
+func canonicalOrigin(u *url.URL) string {
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" {
+		switch scheme {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		}
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return scheme + "://" + host + ":" + port
 }
 
 // cgnat is 100.64.0.0/10: carrier-grade NAT, and what overlay networks
@@ -167,9 +218,12 @@ func (c *webdavClient) mkcol(ctx context.Context, dir string) error {
 	return nil
 }
 
-// put uploads data to p, replacing what was there.
-func (c *webdavClient) put(ctx context.Context, p string, data []byte) error {
-	resp, err := c.do(ctx, http.MethodPut, p, data, map[string]string{"Content-Type": "application/json"},
+// put uploads data to p with contentType, replacing what was there.
+func (c *webdavClient) put(ctx context.Context, p string, data []byte, contentType string) error {
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	resp, err := c.do(ctx, http.MethodPut, p, data, map[string]string{"Content-Type": contentType},
 		http.StatusCreated, http.StatusNoContent, http.StatusOK)
 	if err != nil {
 		return err

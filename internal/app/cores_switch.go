@@ -83,7 +83,12 @@ func (s *Service) switchCore(target, desiredPath, version string) error {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
+	// Ensure bootstrap's background helper probe (if running) has finished
+	// before checking whether the new binary must be registered with the helper.
+	s.waitHelperProbe()
+
 	s.mu.Lock()
+	s.resetCrashRecoveryLocked()
 	prevState := s.state.st.Core
 	prevPath := s.state.settings.CorePath
 	prevVersion := s.state.settings.CoreVersion
@@ -135,6 +140,9 @@ func (s *Service) switchCore(target, desiredPath, version string) error {
 	s.updateCoreDL(func(dl *model.CoreDownload) { dl.Phase = phaseInstall })
 	if wasRunning {
 		s.stopStreams()
+		drainCtx, drainCancel := context.WithTimeout(ctx, s.drainTotalTimeout(false))
+		s.drainConnectionsLocked(drainCtx, false)
+		drainCancel()
 		sctx, scancel := context.WithTimeout(ctx, 15*time.Second)
 		stopErr := s.d.mgr.Stop(sctx)
 		scancel()
@@ -252,6 +260,9 @@ func (s *Service) setActiveCore(path, version string) {
 func (s *Service) relaunchLocked() error {
 	if s.rootCtx.Err() != nil {
 		return errors.New(i18n.T("澜流正在退出，内核不再启动。"))
+	}
+	if err := s.waitGeoReady(); err != nil {
+		return err
 	}
 	if _, err := os.Stat(s.runtime); err != nil {
 		return s.startLocked()

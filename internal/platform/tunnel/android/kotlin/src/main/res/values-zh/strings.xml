@@ -1,0 +1,13 @@
+<resources>
+    <string name="lanflow_tile_label">澜流代理</string>
+    <string name="lanflow_widget_name">澜流代理控制台</string>
+    <string name="lanflow_widget_description">快速开关代理、切换分流模式并查看节点与实时网速</string>
+    <string name="lanflow_widget_compact_name">澜流快捷开关</string>
+    <string name="lanflow_widget_compact_description">一键开启或关闭代理</string>
+    <string name="lanflow_widget_default_title">澜流 Lanflow</string>
+    <string name="lanflow_widget_default_status">未连接</string>
+    <string name="lanflow_widget_default_mode">规则</string>
+    <string name="lanflow_widget_default_node">点击按钮开启代理</string>
+    <string name="lanflow_widget_toggle_cd">开关代理</string>
+    <string name="lanflow_widget_mode_cd">切换分流模式</string>
+</resources>

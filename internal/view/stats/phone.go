@@ -22,17 +22,21 @@ const phoneChartH = 150
 // scrolls, the totals three a line, the chart, the dimensions in a strip
 // that scrolls sideways, and the buckets as two-line rows in place of the
 // table.
-func (p *Page) phoneView(c *ui.Context, t *ui.Theme, st model.TrafficStats, subtitle string) {
+func (p *Page) phoneView(c *ui.Context, t *ui.Theme, st model.TrafficStats, subtitle string, hasData bool) {
 	e := p.e
 	ui.Column(c).Fill().Children(func() {
-		e.Kit.Header(c, i18n.T("统计"), subtitle, func() { p.tools(c) })
+		e.Kit.Header(c, i18n.T("统计"), subtitle, func() { p.tools(c, hasData) })
 		ui.Scroll(c.Key("phone")).Grow(1).Padding(0, 16, 16, 16).Gap(12).Children(func() {
 			p.cards(c, t, st)
-			if st.Totals.Requests == 0 && st.Totals.Upload+st.Totals.Download == 0 {
+			if !hasData {
 				e.Kit.Empty(c, "stats", i18n.T("暂无统计数据"), i18n.T("内核运行时，经过澜流的流量会按设备、域名、进程等在这里汇总。"), nil)
 				return
 			}
-			ui.Column(c).Height(phoneChartH).Shrink(0).Children(func() { p.chart(c, t, st) })
+			ch := float32(phoneChartH)
+			if p.selectedBar >= 0 {
+				ch += 34
+			}
+			ui.Column(c).Height(ch).Shrink(0).Children(func() { p.chart(c, t, st) })
 			p.phoneList(c, t, st)
 		})
 	})
@@ -79,15 +83,10 @@ func (p *Page) phoneList(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 // phoneRow is one bucket on a phone: the name and its total on the first
 // line, the detail and the upload and download under them.
 func (p *Page) phoneRow(c *ui.Context, t *ui.Theme, r row, q string) {
-	e := p.e
 	withIcon := dims[p.dim] == model.StatsProcess && r.Key != "" && r.Key != model.StatsOtherKey
-	name := r.name
 	row := ui.Row(c.Key(r.Key)).Gap(10).MinHeight(env.TouchSize).Padding(8, 14).AlignItems(ui.Center)
 	row.ContextMenu(func(m *ui.Menu) {
-		if m.Item(i18n.T("复制名称")).Chosen() {
-			c.WriteClipboard(name)
-			e.Toast(i18n.T("已复制"), false)
-		}
+		p.rowMenu(c, m, r)
 	})
 	row.Children(func() {
 		if withIcon {
@@ -97,14 +96,22 @@ func (p *Page) phoneRow(c *ui.Context, t *ui.Theme, r row, q string) {
 			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
 				env.Highlight(c, r.name, q, t.Text).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
 				ui.Spacer(c)
-				ui.Text(c, env.FmtBytes(r.Total())).FontSize(13).FontWeight(600).FontFeatures("tnum").SingleLine().Shrink(0)
+				primary := env.FmtBytes(r.Total())
+				if p.metric == metricRequests {
+					primary = i18n.Tn(int(r.Requests), "%d 次请求", r.Requests)
+				}
+				ui.Text(c, primary).FontSize(13).FontWeight(600).FontFeatures("tnum").SingleLine().Shrink(0)
 			})
 			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
 				if r.detail != "" && r.detail != r.name {
 					env.Highlight(c, r.detail, q, t.TextMuted).FontSize(11).SingleLine().Shrink(1).MinWidth(0)
 				}
 				ui.Spacer(c)
-				ui.Text(c, "↑ "+env.FmtBytes(r.Upload)+"  ↓ "+env.FmtBytes(r.Download)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Shrink(0)
+				secondary := "↑ " + env.FmtBytes(r.Upload) + "  ↓ " + env.FmtBytes(r.Download)
+				if p.metric == metricRequests {
+					secondary = env.FmtBytes(r.Total())
+				}
+				ui.Text(c, secondary).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 			})
 		})
 	})

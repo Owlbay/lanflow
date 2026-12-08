@@ -84,5 +84,9 @@ func copyUIState(u model.UIState) model.UIState {
 			out.Sizes[k] = v
 		}
 	}
+	if u.PinnedProxies != nil {
+		out.PinnedProxies = make([]string, len(u.PinnedProxies))
+		copy(out.PinnedProxies, u.PinnedProxies)
+	}
 	return out
 }

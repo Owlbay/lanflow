@@ -24,7 +24,7 @@ const (
 // topicReads lists the reads each topic invalidates. A read missing from
 // every list is dropped on every event; staticReads are never dropped.
 var topicReads = map[app.Topic][]string{
-	app.TopicStatus:       {"Status", "TUNHelperInstalled", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet"},
+	app.TopicStatus:       {"Status", "TUNHelperInstalled", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet", "AndroidBatteryStatus"},
 	app.TopicTraffic:      {"Status", "TrafficHistory"},
 	app.TopicMetrics:      {"Status"},
 	app.TopicProxies:      {"Proxies", "ProxyProviders", "ProbeRegions", "Status", "ManualNodes", "ProxyChains"},
@@ -34,7 +34,7 @@ var topicReads = map[app.Topic][]string{
 	app.TopicRules:        {"Rules", "CustomRules", "RuleProviders", "Status"},
 	app.TopicExits:        {"ExitRoutes", "You"},
 	app.TopicNet:          {"NetInfo", "Sites", "LeakCheck"},
-	app.TopicSettings:     {"Settings", "Overrides", "OverrideList", "EffectiveDNS", "EffectiveSniffer", "WebDAVInfo", "ConfigSyncStatus", "FeedbackInfo", "UIState", "GeoDataInfo", "Status", "Proxies", "IconData", "CacheUsage", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet"},
+	app.TopicSettings:     {"Settings", "Overrides", "OverrideList", "EffectiveDNS", "EffectiveSniffer", "WebDAVInfo", "HasWebDAVBackupPassphrase", "ConfigSyncStatus", "FeedbackInfo", "UIState", "GeoDataInfo", "Status", "Proxies", "IconData", "CacheUsage", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet", "AndroidBatteryStatus"},
 	app.TopicCoreDownload: {"CoreDownload"},
 	app.TopicCores:        {"InstalledCores", "Status"},
 	app.TopicProbe:        {"Probe", "ProbeRegions"},
@@ -43,7 +43,7 @@ var topicReads = map[app.Topic][]string{
 	app.TopicCapture:      {"CaptureStatus", "CaptureFlows"},
 }
 
-var staticReads = map[string]bool{"ConfigDir": true, "LogDir": true, "ATrustReference": true, "LookupIP": true}
+var staticReads = map[string]bool{"ConfigDir": true, "LogDir": true, "ATrustReference": true, "LookupIP": true, "AppIcon": true}
 
 // uncachedReads are reads with effects or that block (CaptureLeftoverRoots
 // rescans the trust store and may emit TopicCapture).
@@ -183,7 +183,7 @@ func (c *readCache) putAt(gen cacheGen, method string, args []any, outs []any) {
 	mm[key] = cacheEntry{method: method, vals: vals}
 	if method == "LookupIP" {
 		c.touchLookupLocked(key)
-	} else if method == "ProcessIcon" || method == "IconData" {
+	} else if method == "ProcessIcon" || method == "IconData" || method == "AppIcon" {
 		c.pruneMethodLocked(mm, iconCacheCap)
 	}
 }
@@ -235,7 +235,8 @@ var actionTopics = map[string][]app.Topic{
 	"TestDelay":            {app.TopicProxies},
 	"TestGroupDelays":      {app.TopicProxies},
 	"TestAllDelays":        {app.TopicProxies},
-	"UpdateProxyProvider":  {app.TopicProxies},
+	"UpdateProxyProvider":     {app.TopicProxies},
+	"UpdateAllProxyProviders": {app.TopicProxies},
 	"HealthCheckProvider":  {app.TopicProxies},
 	"SetMode":              {app.TopicStatus, app.TopicSettings, app.TopicExits},
 	"SetSystemProxy":       {app.TopicStatus, app.TopicSettings},
@@ -263,7 +264,8 @@ var actionTopics = map[string][]app.Topic{
 	"SetCustomRuleEnabled": {app.TopicRules, app.TopicStatus},
 	"SetRuleEnabled":       {app.TopicRules, app.TopicStatus},
 	"MoveCustomRule":       {app.TopicRules},
-	"UpdateRuleProvider":   {app.TopicRules},
+	"UpdateRuleProvider":     {app.TopicRules},
+	"UpdateAllRuleProviders": {app.TopicRules},
 	"SaveManualNode":       {app.TopicProxies, app.TopicSubs, app.TopicStatus},
 	"DeleteManualNode":     {app.TopicProxies, app.TopicSubs, app.TopicStatus},
 	"SaveProxyChain":       {app.TopicProxies, app.TopicSubs, app.TopicStatus},

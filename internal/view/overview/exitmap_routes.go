@@ -28,12 +28,39 @@ type dest struct {
 	seen  time.Time
 }
 
+// geoGenCap is the maximum size of each generation of the 2-generation
+// GeoIP cache (cur + prev). Hot entries promoted from prev survive
+// rotation in O(1) without a cliff-eviction stall.
+const geoGenCap = 2048
+
 // destState caches the destination countries by route and the IP lookups.
 type destState struct {
 	at    time.Time
 	by    map[string]map[string]*dest // group → country → dest
 	lists map[string][]dest           // group → top destinations
-	geo   map[string]*model.Place     // IP → country place (nil = unknown)
+	cur   map[string]*model.Place     // current generation: IP → country place (nil = unknown)
+	prev  map[string]*model.Place     // previous generation (fallback, promoted on hit)
+}
+
+func (d *destState) geoGet(ip string) (*model.Place, bool) {
+	if pl, ok := d.cur[ip]; ok {
+		return pl, true
+	}
+	if pl, ok := d.prev[ip]; ok {
+		d.geoPut(ip, pl)
+		return pl, true
+	}
+	return nil, false
+}
+
+func (d *destState) geoPut(ip string, pl *model.Place) {
+	if d.cur == nil {
+		d.cur = make(map[string]*model.Place, 64)
+	} else if _, exists := d.cur[ip]; !exists && len(d.cur) >= geoGenCap {
+		d.prev = d.cur
+		d.cur = make(map[string]*model.Place, 64)
+	}
+	d.cur[ip] = pl
 }
 
 // route is one line of the map and the list: the groups whose traffic
@@ -191,7 +218,6 @@ func (p *Page) destinations(rs []route, mode model.Mode, now time.Time) map[stri
 	d := &p.dests
 	if d.by == nil {
 		d.by = map[string]map[string]*dest{}
-		d.geo = map[string]*model.Place{}
 	}
 	if !d.at.IsZero() && now.Sub(d.at) < destEvery {
 		return d.lists
@@ -275,21 +301,85 @@ func (p *Page) destinations(rs []route, mode model.Mode, now time.Time) map[stri
 }
 
 // countryOf resolves a destination IP to its country's place, nil when
-// unknown; results are cached per IP.
+// unknown; results are cached in a 2-generation map (cur + prev).
 func (p *Page) countryOf(ip string) *model.Place {
-	if pl, ok := p.dests.geo[ip]; ok {
+	if pl, ok := p.dests.geoGet(ip); ok {
 		return pl
-	}
-	if len(p.dests.geo) > 4096 {
-		p.dests.geo = map[string]*model.Place{}
 	}
 	var pl *model.Place
 	if ep := p.e.API.LookupIP(ip); ep.Place != nil && ep.Place.Country != "" {
 		cp := *ep.Place
 		pl = &cp
 	}
-	p.dests.geo[ip] = pl
+	p.dests.geoPut(ip, pl)
 	return pl
+}
+
+// mapDescCache memoizes the map box's accessibility description so View()
+// does not rebuild it when you, routes, destinations and language are unchanged.
+type mapDescCache struct {
+	valid     bool
+	lang      string
+	hasYou    bool
+	youCity   string
+	cities    []string
+	destCodes []string
+	destNames []string
+	text      string
+}
+
+func (mc *mapDescCache) matches(lang string, you *model.Place, rs []route, dests map[string][]dest) bool {
+	if !mc.valid || mc.lang != lang {
+		return false
+	}
+	if (you != nil) != mc.hasYou || (you != nil && you.City != mc.youCity) {
+		return false
+	}
+	ci, di := 0, 0
+	for _, r := range rs {
+		if r.place != nil {
+			if ci >= len(mc.cities) || mc.cities[ci] != r.place.City {
+				return false
+			}
+			ci++
+		}
+		for _, d := range dests[r.Group] {
+			if di >= len(mc.destCodes) || mc.destCodes[di] != d.place.Country || mc.destNames[di] != d.place.City {
+				return false
+			}
+			di++
+		}
+	}
+	return ci == len(mc.cities) && di == len(mc.destCodes)
+}
+
+func (mc *mapDescCache) get(you *model.Place, rs []route, dests map[string][]dest) string {
+	lang := i18n.Lang()
+	if mc.matches(lang, you, rs, dests) {
+		return mc.text
+	}
+	mc.valid = true
+	mc.lang = lang
+	mc.hasYou = you != nil
+	if you != nil {
+		mc.youCity = you.City
+	} else {
+		mc.youCity = ""
+	}
+	mc.cities = mc.cities[:0]
+	mc.destCodes = mc.destCodes[:0]
+	mc.destNames = mc.destNames[:0]
+	for _, r := range rs {
+		if r.place != nil {
+			mc.cities = append(mc.cities, r.place.City)
+		}
+		for _, d := range dests[r.Group] {
+			mc.destCodes = append(mc.destCodes, d.place.Country)
+			mc.destNames = append(mc.destNames, d.place.City)
+		}
+	}
+	mc.text = mapDescription(you, rs, dests) + i18n.T("。拖动可旋转地球，滚轮缩放，双击复位")
+	return mc.text
 }
 
 func mapDescription(you *model.Place, rs []route, dests map[string][]dest) string {

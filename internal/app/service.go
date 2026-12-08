@@ -73,6 +73,9 @@ type Service struct {
 	streamWG     sync.WaitGroup
 	background   atomic.Bool // the window is out of sight (SetBackground, streams.go)
 	trimming     atomic.Bool // a background memory trim is running (SetBackground)
+	notifyBusy   atomic.Bool // an Android notification update is in flight (android.go)
+	notifyAgain  atomic.Bool // a forced update came while one was in flight
+	lastNotify   time.Time   // last Android notification update (guarded by mu)
 
 	probeMu    sync.Mutex // debounces the automatic main-exit probe
 	selMu      sync.Mutex // guards selections (selections.go)
@@ -89,8 +92,9 @@ type Service struct {
 
 	probeExitMu probeGate // one 检测 probe uses the probe group at a time (probe.go)
 
-	f2 feat2State      // Wi-Fi rules and WebDAV backup (feat2state.go); its own lock
-	cs configSyncState // configuration sync (configsync.go); its own locks
+	f2    feat2State                    // Wi-Fi rules and WebDAV backup (feat2state.go); its own lock
+	cs    configSyncState               // configuration sync (configsync.go); its own locks
+	vault atomic.Pointer[profile.Vault] // optional local at-rest field cipher backed by OS keychain (configsecrets.go)
 
 	// bgMu guards closing against wg.Add: once Shutdown sets closing, no
 	// new background goroutine or timer callback joins wg (Add racing Wait).
@@ -104,6 +108,24 @@ type Service struct {
 	capst   captureState   // HTTPS 选择性解密 (capture.go); its own locks
 	tsb     tsBuiltinState // 内置 Tailscale (tailscale_builtin.go); its own lock
 	geoUpd  geoUpdateState // overdue geo database auto-update (geoupdate.go)
+
+	// Cold-start async gates (P2-1).
+	geoReady             chan struct{} // closed once bundled geo files are copied
+	helperProbeDone      chan struct{} // closed once bootstrap's helper probe completes (nil if bootstrap not started)
+	helperProbeCloseOnce sync.Once
+	helperBundledOnce    sync.Once
+
+	// Injectable timing overrides for deterministic unit tests (0 = default constants).
+	crashBase         time.Duration
+	crashMax          time.Duration
+	crashWin          time.Duration
+	crashMaxTries     int
+	crashHealthyAfter time.Duration
+	crashDelayFirst   bool                                      // tests: also delay attempt 0 through afterFunc
+	crashBackoffHook  func(attempt int, delay time.Duration)    // tests: observe scheduled backoff
+	drainWait         time.Duration
+	drainPoll         time.Duration
+	drainCloseTimeout time.Duration
 }
 
 // state is everything the reads return. Every slice/map handed out is copied.
@@ -178,27 +200,33 @@ type state struct {
 
 	notices []Notice
 
-	coreBin       string // resolved binary ("" when missing)
-	probePort     int
-	weSetProxy    bool           // Lanflow pointed the system proxy at itself
-	tunRunner     bool           // the manager currently uses the helper runner
-	rootStoppedAt time.Time      // when a helper-run (root) core last went away; see portwait.go
-	stray         *strayRun      // a core of the previous run found at start (takeover.go)
-	helperOK      bool           // helper.Check passed at last check
-	helperStale   bool           // last Check: installed helper of another version/protocol
-	helperSlow    bool           // last Check timed out: the helper may be there but slow to answer
-	runningTUN    bool           // the running config has TUN enabled
-	coexist       atrust.Info    // aTrust found beside Lanflow (coexist.go)
-	tailscale     tailscale.Info // Tailscale found beside Lanflow (tailscale.go)
-	tsMisses      int            // detections in a row that missed Tailscale while its layer is on
-	tsNotified    bool           // the 「检测到 Tailscale」 toast was shown in this run
-	lastAutoStart time.Time
-	autoFail      map[string]autoUpdateFailure // subscription ID → failed auto updates (subs.go)
-	youDone       bool                         // You() fetched (or being fetched) for this start
-	youBusy       bool                         // a fetchYou loop is running
-	youGen        int                          // bumps to stop an older fetchYou loop
-	hintDone      bool                         // the system-proxy hint bubble was dismissed or the proxy was turned on once (hintFile)
-	hintSaving    bool                         // hintFile write in flight
+	coreBin          string // resolved binary ("" when missing)
+	probePort        int
+	weSetProxy       bool                         // Lanflow pointed the system proxy at itself
+	tunRunner        bool                         // the manager currently uses the helper runner
+	rootStoppedAt    time.Time                    // when a helper-run (root) core last went away; see portwait.go
+	stray            *strayRun                    // a core of the previous run found at start (takeover.go)
+	helperOK         bool                         // helper.Check passed at last check
+	helperStale      bool                         // last Check: installed helper of another version/protocol
+	helperSlow       bool                         // last Check timed out: the helper may be there but slow to answer
+	runningTUN       bool                         // the running config has TUN enabled
+	coexist          atrust.Info                  // aTrust found beside Lanflow (coexist.go)
+	tailscale        tailscale.Info               // Tailscale found beside Lanflow (tailscale.go)
+	tsMisses         int                          // detections in a row that missed Tailscale while its layer is on
+	tsNotified       bool                         // the 「检测到 Tailscale」 toast was shown in this run
+	lastAutoStart    time.Time                    // updated on auto-restart; clearing resets crashAttempts (e2e compat)
+	crashAttempts    int                          // consecutive crash recovery attempts in current window
+	crashWindowStart time.Time                    // start of the current crash counting window
+	crashGen         uint64                       // bumped on manual Start/Stop/Restart/Shutdown to cancel pending retries
+	crashTimer       *time.Timer                  // pending exponential-backoff restart timer
+	autoFail         map[string]autoUpdateFailure // subscription ID → failed auto updates (subs.go)
+	youDone          bool                         // You() fetched (or being fetched) for this start
+	youBusy          bool                         // a fetchYou loop is running
+	youGen           int                          // bumps to stop an older fetchYou loop
+	hintDone         bool                         // the system-proxy hint bubble was dismissed or the proxy was turned on once (hintFile)
+	hintSaving       bool                         // hintFile write in flight
+	androidBattery   model.AndroidBatteryStatus   // Android battery optimization and WakeLock state (android.go)
+	appIcons         map[string][]byte            // cached Android app PNG icons (android.go)
 }
 
 var _ API = (*Service)(nil)
@@ -233,7 +261,6 @@ func NewService(o Options) (*Service, error) {
 		},
 	})
 	workDir := filepath.Join(o.DataDir, "core")
-	copyBundledGeo(filepath.Join(o.ResourceDir, "geo"), workDir)
 	loc := locate.New(filepath.Join(o.CacheDir, "exits.json"),
 		filepath.Join(workDir, "geoip.metadb"), filepath.Join(workDir, "GeoLite2-ASN.mmdb"))
 
@@ -272,8 +299,15 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	if err := os.MkdirAll(o.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf(i18n.T("无法创建数据目录：%v"), err)
 	}
+	vault, vaultErr := loadOrCreateLocalVault(Secrets)
+	var storeVaultErr error
+	if vault != nil {
+		if vs, ok := d.store.(interface{ SetVault(*profile.Vault) error }); ok {
+			storeVaultErr = vs.SetVault(vault)
+		}
+	}
 	_, statErr := os.Stat(filepath.Join(o.DataDir, settingsFile))
-	set, loadErr := loadSettings(o.DataDir)
+	set, loadErr := loadSettingsWithVault(o.DataDir, vault)
 	if os.IsNotExist(statErr) && o.Language != "" {
 		set.Language = i18n.Normalize(o.Language)
 	}
@@ -284,7 +318,7 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 		for p := set.MixedPort + 1; p < set.MixedPort+100; p++ {
 			if !d.portInUse(p, set.AllowLAN) {
 				set.MixedPort = p
-				_ = saveSettings(o.DataDir, set)
+				_ = saveSettingsWithVault(o.DataDir, set, vault)
 				break
 			}
 		}
@@ -305,10 +339,17 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 		em:          newEmitter(),
 		geoUpd:      geoUpdateState{checkCh: make(chan struct{}, 1)},
 	}
+	s.vault.Store(vault)
 	nw.clock = func() time.Time { return s.d.now() }
 	s.alog, _ = applog.Open(o.LogDir) // a failure keeps the log in memory only
 	s.alog.OnWrite(func() { s.em.emit(TopicLogs) })
 	s.alog.Infof("Lanflow starting (%s/%s), data %s", runtime.GOOS, runtime.GOARCH, o.DataDir)
+	if vaultErr != nil {
+		s.alog.Warnf("local vault: unavailable (%v); continuing without local encryption", vaultErr)
+	}
+	if storeVaultErr != nil {
+		s.alog.Errorf("local vault: unlock profile store: %v", storeVaultErr)
+	}
 	s.state = state{
 		settings:     set,
 		testing:      map[string]bool{},
@@ -356,12 +397,81 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	if err := s.stats.load(); err != nil {
 		s.alog.Errorf("traffic statistics: %v", err)
 	}
+	s.startBundledGeoCopy()
 	return s, nil
+}
+
+// startBundledGeoCopy copies bundled geo databases asynchronously so cold
+// start is not blocked on disk I/O. prepare() and startLocked() wait on
+// s.geoReady before invoking the core.
+func (s *Service) startBundledGeoCopy() {
+	geoSrc := filepath.Join(s.opt.ResourceDir, "geo")
+	if _, err := os.Stat(geoSrc); err != nil {
+		ch := make(chan struct{})
+		close(ch)
+		s.geoReady = ch
+		return
+	}
+	ch := make(chan struct{})
+	s.geoReady = ch
+	if !s.enterBackground() {
+		close(ch)
+		return
+	}
+	go func() {
+		defer s.wg.Done()
+		defer s.elog.CatchPanic("background")
+		defer close(ch)
+		_ = os.MkdirAll(s.workDir, 0o700)
+		copyBundledGeo(geoSrc, s.workDir)
+		s.mu.Lock()
+		s.state.geoInfoAt = time.Time{}
+		s.mu.Unlock()
+	}()
+}
+
+// waitGeoReady waits for bundled geo copy to finish (or service shutdown).
+func (s *Service) waitGeoReady() error {
+	ch := s.geoReady
+	if ch == nil {
+		return nil
+	}
+	select {
+	case <-ch:
+		return nil
+	case <-s.rootCtx.Done():
+		return errors.New(i18n.T("澜流正在退出，内核不再启动。"))
+	}
+}
+
+// initHelperProbeDone ensures helperProbeDone exists and returns it.
+func (s *Service) initHelperProbeDone() chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.helperProbeDone == nil {
+		s.helperProbeDone = make(chan struct{})
+	}
+	return s.helperProbeDone
+}
+
+// waitHelperProbe waits for bootstrap's helper probe to finish when one was started.
+func (s *Service) waitHelperProbe() {
+	s.mu.Lock()
+	done := s.helperProbeDone
+	s.mu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-s.rootCtx.Done():
+	}
 }
 
 // run starts the background work: crash watcher, subscription scheduler,
 // sleep/network watcher, one-off startup tasks and the automatic core start.
 func (s *Service) run() {
+	s.initHelperProbeDone()
 	s.goBackground(s.watchCrashes)
 	s.goBackground(s.autoUpdateLoop)
 	s.goBackground(s.watchSystem)
@@ -373,6 +483,11 @@ func (s *Service) run() {
 	s.goBackground(s.geoAutoUpdateLoop)
 	s.goBackground(func() { s.stats.loop(s.rootCtx) })
 	s.goBackground(s.captureLoop)
+	if s.d.android != nil {
+		s.goBackground(s.refreshAndroidBattery)
+		s.goBackground(s.watchAndroidCommands)
+		s.pushAndroidExternalState()
+	}
 }
 
 func (s *Service) goBackground(fn func()) {
@@ -414,9 +529,11 @@ func (s *Service) afterFunc(d time.Duration, fn func()) *time.Timer {
 // bootstrap runs once after creation: core version, helper availability,
 // network info, then starts the core when appropriate.
 func (s *Service) bootstrap() {
+	helperDone := s.initHelperProbeDone()
 	s.mu.Lock()
 	bin := s.state.coreBin
 	set := s.state.settings
+	strayTUN := s.state.stray != nil && s.state.stray.tun
 	s.mu.Unlock()
 
 	// Run independent startup probes concurrently to minimize cold-start latency.
@@ -438,12 +555,29 @@ func (s *Service) bootstrap() {
 			}
 		}()
 	}
-	probeWG.Add(1)
-	go func() {
-		defer probeWG.Done()
-		s.learnBundledHelper()
-		s.refreshHelperAtStart()
-	}()
+	if set.TUN || strayTUN {
+		probeWG.Add(1)
+		go func() {
+			defer probeWG.Done()
+			defer s.helperProbeCloseOnce.Do(func() { close(helperDone) })
+			s.learnBundledHelper()
+			s.refreshHelperAtStart()
+		}()
+	} else {
+		// Non-TUN cold start: probe the privileged helper in the background so
+		// core startup is not delayed by a slow or absent helper.
+		if s.enterBackground() {
+			go func() {
+				defer s.wg.Done()
+				defer s.elog.CatchPanic("background")
+				defer s.helperProbeCloseOnce.Do(func() { close(helperDone) })
+				s.learnBundledHelper()
+				s.refreshHelperAtStart()
+			}()
+		} else {
+			s.helperProbeCloseOnce.Do(func() { close(helperDone) })
+		}
+	}
 	s.goBackground(s.learnBundledVersion)
 	probeWG.Wait()
 
@@ -458,6 +592,10 @@ func (s *Service) bootstrap() {
 
 	if s.rootCtx.Err() != nil || pending {
 		return // the recovery answer decides whether to start
+	}
+	if onAndroid() {
+		// On Android the core IS the system VPN; never auto-start it on app open.
+		return
 	}
 	_, hasSub := s.d.store.Current()
 	hasConfig := hasSub || len(s.d.store.ManualNodes()) > 0
@@ -506,6 +644,7 @@ func isTimeout(err error) bool {
 // as not installed (TUN needs a reinstall); the first time that is seen
 // the user is told so.
 func (s *Service) refreshHelper() bool {
+	s.learnBundledHelper()
 	ctx, cancel := s.svcCtx(5 * time.Second)
 	err := s.d.helper.Check(ctx)
 	cancel()
@@ -543,15 +682,17 @@ func helperStaleText(err error) string {
 // app ships, so Check can spot a helper left over from another release.
 // A build without a bundled helper (go run, tests) skips it.
 func (s *Service) learnBundledHelper() {
-	bin := s.opt.helperBinary()
-	if _, err := os.Stat(bin); err != nil {
-		return
-	}
-	ctx, cancel := s.svcCtx(10 * time.Second)
-	defer cancel()
-	if err := s.d.helper.SetBundled(ctx, bin); err != nil {
-		s.alog.Warnf("read bundled helper version: %v", err)
-	}
+	s.helperBundledOnce.Do(func() {
+		bin := s.opt.helperBinary()
+		if _, err := os.Stat(bin); err != nil {
+			return
+		}
+		ctx, cancel := s.svcCtx(10 * time.Second)
+		defer cancel()
+		if err := s.d.helper.SetBundled(ctx, bin); err != nil {
+			s.alog.Warnf("read bundled helper version: %v", err)
+		}
+	})
 }
 
 // resolveBinaryLocked finds the core binary and updates Status; call with mu held or before run.
@@ -993,6 +1134,7 @@ func copySettings(in model.Settings) model.Settings {
 	out.Shortcuts = append([]model.Shortcut(nil), in.Shortcuts...)
 	out.SSIDRules = append([]model.SSIDRule(nil), in.SSIDRules...)
 	out.AgentGrants = append([]model.AgentGrant(nil), in.AgentGrants...)
+	out.Android = in.Android.Clone()
 	return out
 }
 
@@ -1058,6 +1200,9 @@ func queueNotice(q []Notice, n Notice) []Notice {
 func (s *Service) Shutdown() {
 	s.shutdown.Do(func() {
 		s.rootCancel()
+		s.mu.Lock()
+		s.resetCrashRecoveryLocked()
+		s.mu.Unlock()
 		s.probeMu.Lock()
 		if s.probeTimer != nil {
 			s.probeTimer.Stop()
@@ -1087,6 +1232,11 @@ func (s *Service) Shutdown() {
 		s.stopPAC()
 		s.releaseDNS()
 		s.captureShutdown()
+		if hadCore {
+			drainCtx, drainCancel := context.WithTimeout(context.Background(), s.drainTotalTimeout(true))
+			s.drainConnectionsLocked(drainCtx, true)
+			drainCancel()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		if err := s.d.mgr.Stop(ctx); err != nil {
 			s.alog.Errorf("quit: stop the core: %v", err)

@@ -129,6 +129,8 @@ type Page struct {
 		running bool
 		res     *model.CaptureCheck
 	}
+
+	cols colwidth.FittedCols
 }
 
 // New returns the page.
@@ -581,7 +583,7 @@ func (p *Page) body(c *ui.Context, t *ui.Theme, st model.CaptureStatus) {
 	p.list.Key = func(i int) any { return rows[i].ID }
 	p.list.Label = func(i int) string { return rows[i].Host + redact.Path(rows[i].Path) }
 	p.list.CellMenu = func(m *ui.Menu, row, col int) { p.rowMenu(c, m, rows[row], st) }
-	cols := colwidth.Fit(c, env.I18nColumns(columns))
+	cols := p.cols.Get(c, func() []ui.TableColumn { return env.I18nColumns(columns) })
 	if p.wide && p.selected < 0 {
 		p.wide = false
 	}

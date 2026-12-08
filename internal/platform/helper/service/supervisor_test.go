@@ -529,3 +529,56 @@ func TestSupervisorStaysResponsiveWhileStaging(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSupervisorOpWaitTimeoutAndPromptExit(t *testing.T) {
+	s, f, fs := newTestSupervisor(t)
+	ctx := context.Background()
+	h := NewHandler(s, "test")
+
+	// When nothing is running, OpWait returns immediately with Running=false.
+	start := time.Now()
+	resp := h(ctx, protocol.Request{V: protocol.Version, Op: protocol.OpWait, WaitTimeout: 5 * time.Second})
+	if !resp.OK || resp.Running {
+		t.Fatalf("OpWait when idle: %+v", resp)
+	}
+	if time.Since(start) > 500*time.Millisecond {
+		t.Fatalf("OpWait when idle blocked for %v", time.Since(start))
+	}
+
+	if err := s.StartCore(ctx, f.spec); err != nil {
+		t.Fatal(err)
+	}
+	defer s.StopCore(ctx)
+
+	// While running, OpWait returns Running=true once WaitTimeout elapses.
+	start = time.Now()
+	resp = h(ctx, protocol.Request{V: protocol.Version, Op: protocol.OpWait, WaitTimeout: 80 * time.Millisecond})
+	elapsed := time.Since(start)
+	if !resp.OK || !resp.Running || resp.PID != 1000 {
+		t.Fatalf("OpWait on timeout: %+v", resp)
+	}
+	if elapsed < 60*time.Millisecond || elapsed > time.Second {
+		t.Fatalf("OpWait timeout elapsed = %v, want ~80ms", elapsed)
+	}
+
+	// When the core exits while OpWait is waiting, OpWait returns promptly
+	// with Running=false and ExitError populated.
+	done := make(chan protocol.Response, 1)
+	go func() {
+		done <- h(ctx, protocol.Request{V: protocol.Version, Op: protocol.OpWait, WaitTimeout: 5 * time.Second})
+	}()
+	time.Sleep(40 * time.Millisecond)
+	exitStart := time.Now()
+	fs.procs[0].finish(errors.New("boom exit"))
+	select {
+	case resp = <-done:
+		if !resp.OK || resp.Running || !strings.Contains(resp.ExitError, "boom exit") {
+			t.Fatalf("OpWait on crash: %+v", resp)
+		}
+		if d := time.Since(exitStart); d > time.Second {
+			t.Fatalf("OpWait did not wake promptly on exit: %v", d)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OpWait did not return after core exited")
+	}
+}

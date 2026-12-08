@@ -1,6 +1,7 @@
 package view
 
 import (
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/hotkey"
+	"lanflow/internal/view/logs"
 	"lanflow/internal/view/settings"
 )
 
@@ -68,8 +70,12 @@ func (s *Shell) OpenSearch() {
 	s.Redraw()
 }
 
+// exportDiagnostics runs the diagnostics zip save flow off the UI thread;
+// replaced in tests so they never open a native file dialog.
+var exportDiagnostics = func(e *env.Env) { go logs.ExportDiagnostics(e) }
+
 // palItems builds every item for the current state.
-func (s *Shell) palItems() []palItem {
+func (s *Shell) palItems(svc ui.Services) []palItem {
 	api := s.api
 	st := api.Status()
 	var out []palItem
@@ -78,15 +84,17 @@ func (s *Shell) palItems() []palItem {
 			match: strings.ToLower(title + " " + sub + " " + match), run: run})
 	}
 
-	// Pages: 抓包 only while it is enabled, as in the sidebar.
-	captureShown := captureOn(api)
-	for _, p := range env.Order {
-		if p == env.Capture && !captureShown {
-			continue
-		}
+	// Pages: sidebar visible order (⌘1–⌘9), then 设置 (⌘,).
+	for i, p := range s.sidebarVisibleOrder() {
 		page := p
-		add(palPages, pageIcons[string(p)], env.Title(p), "", string(p)+" "+i18n.Both(pageTitleKeys[p]), func() { s.navigate(page, "") })
+		sub := ""
+		if i < 9 {
+			sub = s.shortcutLabel(strconv.Itoa(i + 1))
+		}
+		add(palPages, pageIcons[string(p)], env.Title(p), sub, string(p)+" "+i18n.Both(pageTitleKeys[p]), func() { s.navigate(page, "") })
 	}
+	add(palPages, pageIcons[string(env.Settings)], env.Title(env.Settings), s.shortcutLabel(","),
+		string(env.Settings)+" "+i18n.Both(pageTitleKeys[env.Settings]), func() { s.navigate(env.Settings, "") })
 
 	// Actions: the shortcuts' (keys.go), then the rest.
 	for _, a := range model.ShortcutActions {
@@ -104,6 +112,12 @@ func (s *Shell) palItems() []palItem {
 		job("refresh", "重启内核", i18n.T("内核已重启"), "restart core mihomo", api.RestartCore)
 		job("power", "停止内核", i18n.T("内核已停止"), "stop core mihomo", api.StopCore)
 		job("bolt", "测试全部节点延迟", i18n.T("测速完成"), "delay latency test all", api.TestAllDelays)
+		if hasUpdatableProxyProviders(api.ProxyProviders()) {
+			job("refresh", "批量更新代理集合", i18n.T("代理集合已更新"), i18n.Both("代理集合")+" update all proxy providers", api.UpdateAllProxyProviders)
+		}
+		if hasUpdatableRuleProviders(api.RuleProviders()) {
+			job("refresh", "批量更新规则集", i18n.T("规则集已更新"), i18n.Both("规则集")+" update all rule providers", api.UpdateAllRuleProviders)
+		}
 	} else {
 		job("play", "启动内核", i18n.T("内核已启动"), "start core mihomo", api.StartCore)
 	}
@@ -120,8 +134,11 @@ func (s *Shell) palItems() []palItem {
 		})
 		job("refresh", "清空 DNS 缓存", i18n.T("DNS 缓存已清空"), "flush dns cache", api.FlushDNSCache)
 		job("refresh", "清空 Fake-IP 缓存", i18n.T("Fake-IP 缓存已清空"), "flush fake-ip cache", api.FlushFakeIPCache)
+		add(palActions, "rules", i18n.T("规则测试"), "", i18n.Both("规则测试")+" rule test match domain host", func() {
+			s.navigate(env.Rules, "test")
+		})
 		add(palActions, "probe", i18n.T("运行泄漏检查"), "", i18n.Both("运行泄漏检查")+" dns ipv6 webrtc leak", func() {
-			s.navigate(env.Probe, "")
+			s.navigate(env.Probe, "leak")
 			s.run(api.RunLeakCheck, "")
 		})
 		add(palActions, "net", i18n.T("检测网站连通性"), "", i18n.Both("检测网站连通性")+" sites connectivity", func() {
@@ -129,6 +146,40 @@ func (s *Shell) palItems() []palItem {
 			s.run(api.TestSites, "")
 		})
 	}
+	shellCmd := env.ShellCommandFor(st.MixedPort, s.goos())
+	add(palActions, "copy", i18n.T("复制终端代理命令"), shellCmd.Label,
+		i18n.Both("复制终端代理命令")+" terminal proxy export shell env", func() {
+			svc.WriteClipboard(shellCmd.Cmd)
+			s.toast(env.Note{Title: i18n.T("已复制")})
+		})
+	nextApp, curTheme, nextThemeName := nextTheme(api.Settings().Appearance)
+	add(palActions, "sliders", i18n.T("切换主题"), curTheme+" → "+nextThemeName,
+		i18n.Both("切换主题")+" "+i18n.Both("外观")+" theme appearance dark light system", func() {
+			s.run(func() error {
+				return app.EditSettings(api, func(set *model.Settings) { set.Appearance = nextApp })
+			}, i18n.Tf("已切换主题为%s", nextThemeName))
+		})
+	if api.CaptureStatus().Enabled {
+		add(palActions, "capture", i18n.T("关闭抓包"), "",
+			i18n.Both("关闭抓包")+" "+i18n.Both("关闭解密")+" capture mitm https decrypt stop off", func() {
+				s.run(func() error { return api.SetCapture(false) }, i18n.T("已关闭抓包"))
+			})
+	} else {
+		add(palActions, "capture", i18n.T("开启抓包"), "",
+			i18n.Both("开启抓包")+" "+i18n.Both("开启解密")+" capture mitm https decrypt start on", func() {
+				s.run(func() error { return api.SetCapture(true) }, i18n.T("已开启抓包"))
+			})
+	}
+	add(palActions, "down", i18n.T("导出诊断包"), "",
+		i18n.Both("导出诊断包")+" "+i18n.Both("导出诊断信息")+" export diagnostics zip bundle", func() {
+			exportDiagnostics(s.env)
+		})
+	add(palActions, "trash", i18n.T("重置流量统计"), "",
+		i18n.Both("重置流量统计")+" "+i18n.Both("重置统计")+" reset traffic stats statistics", func() {
+			s.ask(i18n.T("重置统计？"), i18n.T("将删除所有已记录的流量统计，且无法恢复。"), i18n.T("重置"), true, func() {
+				s.run(api.ResetTrafficStats, i18n.T("统计已重置"))
+			})
+		})
 	add(palActions, "doc", i18n.T("清空日志"), "", i18n.Both("清空日志")+" clear logs", func() {
 		s.run(func() error { api.ClearLogs(); return nil }, i18n.T("日志已清空"))
 	})
@@ -217,6 +268,50 @@ func (s *Shell) palItems() []palItem {
 		add(palRules, "rules", r.Type+","+r.Payload, "→ "+r.Target, "rule", func() { s.navigate(env.Rules, env.QueryArg(payload)) })
 	}
 	return out
+}
+
+// goos reports the OS flavor configured on the shell (defaulting to runtime.GOOS).
+func (s *Shell) goos() string {
+	switch {
+	case s.opts.Mac:
+		return "darwin"
+	case s.opts.Windows:
+		return "windows"
+	case s.opts.Linux:
+		return "linux"
+	default:
+		return runtime.GOOS
+	}
+}
+
+// nextTheme cycles appearance: system → light → dark → system.
+func nextTheme(cur string) (nextVal, curName, nextName string) {
+	switch cur {
+	case "light":
+		return "dark", i18n.T("浅色"), i18n.T("深色")
+	case "dark":
+		return "system", i18n.T("深色"), i18n.T("跟随系统")
+	default:
+		return "light", i18n.T("跟随系统"), i18n.T("浅色")
+	}
+}
+
+func hasUpdatableProxyProviders(ps []model.ProxyProvider) bool {
+	for _, p := range ps {
+		if !strings.EqualFold(p.VehicleType, "Inline") && !strings.EqualFold(p.VehicleType, "Compatible") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasUpdatableRuleProviders(ps []model.RuleProvider) bool {
+	for _, p := range ps {
+		if !strings.EqualFold(p.VehicleType, "Inline") {
+			return true
+		}
+	}
+	return false
 }
 
 // captureOn reports whether the 抓包 page is shown (the sidebar's rule).
@@ -324,7 +419,7 @@ func (s *Shell) paletteDialog(c *ui.Context) {
 	t := c.Theme()
 	k := s.env.Kit
 	if s.pal.items == nil {
-		s.pal.items = s.palItems()
+		s.pal.items = s.palItems(c.Services())
 		s.pal.shownOK = false
 	}
 	if !s.pal.shownOK || s.pal.shownQuery != s.pal.query {

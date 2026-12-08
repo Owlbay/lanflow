@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/model"
 	"lanflow/internal/view/procicon"
 )
 
@@ -90,29 +91,87 @@ func (p *Page) loadIcon(ref string) ui.ImageSource {
 	}
 	p.mu.Lock()
 	p.iconBusy[ref] = true
+	gen := p.iconGen
 	p.mu.Unlock()
 	redraw := p.e.Redraw
 	p.decode(func() {
 		img, _ := procicon.DecodeImage(data, iconEdge)
 		p.mu.Lock()
-		delete(p.iconBusy, ref)
-		p.iconDone[ref] = img // nil: no picture, or too large a one
+		stale := p.iconGen != gen
+		if !stale {
+			delete(p.iconBusy, ref)
+			p.iconDone[ref] = img // nil: no picture, or too large a one
+		}
 		p.mu.Unlock()
-		if redraw != nil {
+		if !stale && redraw != nil {
 			redraw()
 		}
 	})
 	return nil
 }
 
-// Hidden drops cached group icon bitmaps when the page or window is hidden.
+// pruneIcons drops cached icon bitmaps, failed refs, and pending decoded images
+// whose reference is no longer used by any group in px.
+func (p *Page) pruneIcons(px model.ProxySnapshot) {
+	p.mu.Lock()
+	hasDone := len(p.iconDone) > 0
+	p.mu.Unlock()
+	if len(p.icons) == 0 && len(p.iconFail) == 0 && !hasDone {
+		return
+	}
+	referenced := make(map[string]struct{}, len(px.Groups))
+	for _, g := range px.Groups {
+		if ref := strings.TrimSpace(g.Icon); ref != "" {
+			referenced[ref] = struct{}{}
+		}
+	}
+	for ref := range p.icons {
+		if _, ok := referenced[ref]; !ok {
+			delete(p.icons, ref)
+		}
+	}
+	for ref := range p.iconFail {
+		if _, ok := referenced[ref]; !ok {
+			delete(p.iconFail, ref)
+		}
+	}
+	if hasDone {
+		p.mu.Lock()
+		for ref := range p.iconDone {
+			if _, ok := referenced[ref]; !ok {
+				delete(p.iconDone, ref)
+			}
+		}
+		p.mu.Unlock()
+	}
+}
+
+// Hidden drops cached snapshots, filter/sort results, list maps, and group
+// icon bitmaps when the page or window is hidden, incrementing iconGen so any
+// in-flight decode goroutines discard their stale results.
 func (p *Page) Hidden() {
-	if len(p.icons) > 0 {
-		clear(p.icons)
-	}
-	if len(p.iconFail) > 64 {
-		clear(p.iconFail)
-	}
+	p.mu.Lock()
+	p.iconGen++
+	clear(p.iconDone)
+	clear(p.iconBusy)
+	p.mu.Unlock()
+
+	clear(p.icons)
+	clear(p.iconFail)
+
+	p.px = model.ProxySnapshot{}
+	p.pxOK = false
+	p.groupNameSet = nil
+	p.anyTestingVal = false
+	p.visGroups = nil
+	p.visGroupsOK = false
+	clear(p.filterCache)
+
+	p.listsLoaded = false
+	p.manualNodes = nil
+	p.chainList = nil
+	p.manualByName = nil
+	p.chainByName = nil
 }
 
 // isSVG reports whether image bytes are an SVG document.

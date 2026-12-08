@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,11 +14,13 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/platform/sysproxy"
+	"lanflow/internal/profile"
 )
 
 const (
-	settingsFile = "settings.json"
-	markerFile   = "sysproxy-set" // exists while Lanflow has the system proxy pointed at itself
+	settingsFile    = "settings.json"
+	markerFile      = "sysproxy-set" // exists while Lanflow has the system proxy pointed at itself
+	settingsAuthAAD = "local-store/v1/settings/advanced/authentication"
 )
 
 const geoBase = "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/"
@@ -82,6 +85,11 @@ func defaultSettings() model.Settings {
 			{Name: "Apple", URL: "https://www.apple.com"},
 			{Name: "百度", URL: "https://www.baidu.com"},
 		},
+		Android: model.AndroidSettings{
+			AppProxyMode: model.AndroidAppProxyAll,
+			NotifySpeed:  true,
+			BatteryMode:  model.AndroidBatteryBalanced,
+		},
 	}
 }
 
@@ -89,6 +97,12 @@ func defaultSettings() model.Settings {
 // fields missing from an older file keep their default values. A missing
 // file yields the defaults; a corrupt file yields the defaults and an error.
 func loadSettings(dir string) (model.Settings, error) {
+	return loadSettingsWithVault(dir, nil)
+}
+
+// loadSettingsWithVault reads settings.json from dir and transparently opens
+// any vault-sealed Advanced.Authentication entries when vault is non-nil.
+func loadSettingsWithVault(dir string, vault *profile.Vault) (model.Settings, error) {
 	s := defaultSettings()
 	data, err := os.ReadFile(filepath.Join(dir, settingsFile))
 	if err != nil {
@@ -103,10 +117,65 @@ func loadSettings(dir string) (model.Settings, error) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return defaultSettings(), fmt.Errorf(i18n.T("设置文件损坏，已使用默认设置：%v"), err)
 	}
+	authErr := openSettingsAuth(&s.Advanced, vault)
 	if u, ok := loadUIStateFile(dir); ok {
 		s.UI = u
 	}
-	return normalizeSettings(s), nil
+	s = normalizeSettings(s)
+	if authErr != nil {
+		return s, fmt.Errorf(strings.Replace(i18n.T("读取设置失败：%v"), "%v", "%w", 1), authErr)
+	}
+	return s, nil
+}
+
+func openSettingsAuth(a *model.AdvancedSettings, vault *profile.Vault) error {
+	if len(a.Authentication) == 0 {
+		return nil
+	}
+	opened := make([]string, 0, len(a.Authentication))
+	var firstErr error
+	for _, entry := range a.Authentication {
+		if profile.IsSealed(entry) {
+			if vault == nil {
+				if firstErr == nil {
+					firstErr = errors.New("settings authentication is sealed but local vault is unavailable")
+				}
+				continue
+			}
+			plain, err := vault.OpenString(settingsAuthAAD, entry)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			opened = append(opened, plain)
+			continue
+		}
+		opened = append(opened, entry)
+	}
+	if len(opened) == 0 {
+		a.Authentication = nil
+	} else {
+		a.Authentication = opened
+	}
+	return firstErr
+}
+
+func sealSettingsAuth(a *model.AdvancedSettings, vault *profile.Vault) error {
+	if vault == nil || len(a.Authentication) == 0 {
+		return nil
+	}
+	sealed := make([]string, len(a.Authentication))
+	for i, entry := range a.Authentication {
+		v, err := vault.SealString(settingsAuthAAD, entry)
+		if err != nil {
+			return err
+		}
+		sealed[i] = v
+	}
+	a.Authentication = sealed
+	return nil
 }
 
 // normalizeSettings fills invalid values with defaults.
@@ -180,11 +249,51 @@ func normalizeSettings(s model.Settings) model.Settings {
 	s.Advanced = normalizeAdvanced(s.Advanced, s.MixedPort)
 	s.Tailscale = cleanTailscaleConfig(s.Tailscale)
 	s.TailscaleBuiltin, _ = CheckTailscaleBuiltin(s.TailscaleBuiltin)
+	s.Android = normalizeAndroidSettings(s.Android)
 	return s
+}
+
+func normalizeAndroidSettings(a model.AndroidSettings) model.AndroidSettings {
+	switch a.AppProxyMode {
+	case model.AndroidAppProxyAll, model.AndroidAppProxyAllowlist, model.AndroidAppProxyBlocklist:
+	default:
+		a.AppProxyMode = model.AndroidAppProxyAll
+	}
+	switch a.BatteryMode {
+	case model.AndroidBatteryBalanced, model.AndroidBatteryPerformance, model.AndroidBatteryPowerSaver:
+	default:
+		a.BatteryMode = model.AndroidBatteryBalanced
+	}
+	if len(a.AppProxyPackages) > 0 {
+		seen := make(map[string]bool, len(a.AppProxyPackages))
+		cleaned := make([]string, 0, len(a.AppProxyPackages))
+		for _, pkg := range a.AppProxyPackages {
+			pkg = strings.TrimSpace(pkg)
+			if pkg == "" || seen[pkg] {
+				continue
+			}
+			seen[pkg] = true
+			cleaned = append(cleaned, pkg)
+		}
+		a.AppProxyPackages = cleaned
+	}
+	return a
 }
 
 // saveSettings writes settings.json atomically with mode 0600.
 func saveSettings(dir string, s model.Settings) error {
+	return saveSettingsWithVault(dir, s, nil)
+}
+
+// saveSettingsWithVault seals Advanced.Authentication with vault (when non-nil)
+// and writes settings.json atomically with mode 0600 without mutating s.
+func saveSettingsWithVault(dir string, s model.Settings, vault *profile.Vault) error {
+	if vault != nil && len(s.Advanced.Authentication) > 0 {
+		s.Advanced = s.Advanced.Clone()
+		if err := sealSettingsAuth(&s.Advanced, vault); err != nil {
+			return fmt.Errorf(i18n.T("保存设置失败：%v"), err)
+		}
+	}
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return fmt.Errorf(i18n.T("保存设置失败：%v"), err)
@@ -205,7 +314,7 @@ func (s *Service) persistSettings() error {
 	s.mu.Lock()
 	set := copySettings(s.state.settings)
 	s.mu.Unlock()
-	return saveSettings(s.opt.DataDir, set)
+	return saveSettingsWithVault(s.opt.DataDir, set, s.localVault())
 }
 
 // updateSettings applies fn to the in-memory settings under mu and persists
@@ -218,7 +327,7 @@ func (s *Service) updateSettings(fn func(*model.Settings)) error {
 	fn(&s.state.settings)
 	set := copySettings(s.state.settings)
 	s.mu.Unlock()
-	return saveSettings(s.opt.DataDir, set)
+	return saveSettingsWithVault(s.opt.DataDir, set, s.localVault())
 }
 
 // writeFileAtomic writes data atomically and durably (fsx.WriteFile).

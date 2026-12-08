@@ -121,17 +121,25 @@ func (s *Service) saveSettingsWith(edit func(cur model.Settings) model.Settings,
 	tsChanged := (tsToggled && s.detectTailscale()) || s.tailscaleSettingsChanged(old, in)
 	coexistChanged := (in.ATrustCompat != old.ATrustCompat && s.detectCoexist()) || s.coexistSettingsChanged(old, in) || tsChanged
 	geoSignal := in.Geo.AutoUpdate && (!old.Geo.AutoUpdate || in.Geo.IntervalHours != old.Geo.IntervalHours)
+	extSync := in.Appearance != old.Appearance || in.Language != old.Language || in.Mode != old.Mode || in.MainGroup != old.MainGroup
 	if !running {
+		if extSync {
+			s.pushAndroidExternalState()
+		}
 		if geoSignal {
 			s.signalGeoAutoUpdate()
 		}
 		return nil // a stopped core picks the new settings up at its next start
 	}
+	if in.Android.BatteryMode != old.Android.BatteryMode {
+		s.startConnStream()
+	}
 	if (in.TUNSetDNS != old.TUNSetDNS || coexistChanged) && in.TUN == old.TUN {
 		s.syncDNS()
 	}
 
-	needRestart := in.CorePath != old.CorePath && s.running()
+	androidVPNChanged := onAndroid() && androidVPNSettingsChanged(old.Android, in.Android)
+	needRestart := (in.CorePath != old.CorePath || androidVPNChanged) && s.running()
 	needReload := needsReload(old, in) || coexistChanged || advancedNeedsReload(old.Advanced, in.Advanced) ||
 		(in.AllowLAN != old.AllowLAN && s.subscriptionListens(in.DNS.TakeOver))
 	var err error
@@ -147,6 +155,15 @@ func (s *Service) saveSettingsWith(edit func(cur model.Settings) model.Settings,
 	}
 	if err != nil {
 		return s.revertSettings(old, in, err)
+	}
+	if !needRestart && in.Android.WakeLock != old.Android.WakeLock {
+		s.applyAndroidAppProxy(in.Android) // the running VPN takes or drops it
+	}
+	if in.Android.NotifySpeed != old.Android.NotifySpeed || in.Android.BatteryMode != old.Android.BatteryMode || in.Language != old.Language || in.Mode != old.Mode || in.MainGroup != old.MainGroup {
+		s.pushAndroidNotification(true)
+	}
+	if extSync {
+		s.pushAndroidExternalState()
 	}
 	if err := s.followSystemProxy(old, in, ours, coexistChanged); err != nil {
 		return err

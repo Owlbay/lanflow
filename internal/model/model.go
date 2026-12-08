@@ -47,6 +47,8 @@ type Status struct {
 	LANAddress      string // e.g. "192.168.1.23", empty if unknown
 
 	Up, Down           int64 // current speed, bytes per second
+	ProxyUp, ProxyDown int64 // current proxied traffic speed, bytes per second
+	DirectUp, DirectDown int64 // current DIRECT traffic speed, bytes per second
 	TotalUp, TotalDown int64 // since core start, bytes
 	Memory             int64 // core memory, bytes
 	Connections        int   // active connections
@@ -71,6 +73,11 @@ type Status struct {
 	// §6.1 下载 → 校验 → 完成): "" when none runs, ImportDownloading while
 	// the link is fetched, ImportValidating while the core checks the config.
 	ImportPhase string
+
+	// SubsUpdatingDone and SubsUpdatingTotal report batch subscription update
+	// progress (UpdateAllSubscriptions): both are 0 when no batch runs.
+	SubsUpdatingDone  int
+	SubsUpdatingTotal int
 }
 
 // Import phases reported in Status.ImportPhase.
@@ -154,6 +161,12 @@ type Subscription struct {
 	// lanflow.yaml as a keychain reference this machine's keychain does
 	// not have; the user enters the link again (EditSubscription).
 	NeedsURL bool
+	// ETag, LastModified and ContentHash (hex SHA-256) are local conditional-GET
+	// and skip-reload metadata persisted in profiles.json only (never written
+	// to portable lanflow.yaml).
+	ETag         string `json:"etag,omitempty"`
+	LastModified string `json:"lastModified,omitempty"`
+	ContentHash  string `json:"contentHash,omitempty"`
 }
 
 // Connection is one tracked connection.
@@ -259,8 +272,9 @@ type UIState struct {
 	// ProxySort is the 代理 page's node order: "" (subscription order),
 	// "delay" or "name".
 	ProxySort          string
-	ProxyHideTimeout   bool // the 代理 page hides timed-out nodes
-	ProxyProvidersOpen bool // the 代理 page's 代理集合 section is expanded
+	ProxyHideTimeout   bool     // the 代理 page hides timed-out nodes
+	ProxyProvidersOpen bool     // the 代理 page's 代理集合 section is expanded
+	PinnedProxies      []string `json:"pinnedProxies,omitempty"` // favorite/pinned proxy names
 	// NetTab is the 网络 page's tab: "overview", "connectivity" or "dns";
 	// ProbeTab the 检测 page's: "leak", "ip", "unlock" or "region".
 	// "" or an unknown key = the first tab.
@@ -624,6 +638,8 @@ type Settings struct {
 	Sync ConfigSyncSettings `json:",omitempty"`
 	// Feedback is where 反馈问题 sends reports (model/feedback.go).
 	Feedback FeedbackSettings `json:",omitempty"`
+	// Android holds device-local Android VPN, notification and battery settings.
+	Android AndroidSettings `json:",omitempty"`
 }
 
 // AgentGrant is the standing answer for one agent: Allow lets its writes

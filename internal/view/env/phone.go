@@ -48,10 +48,62 @@ func IconButton(c *ui.Context, k Kit, icon, label string) ui.Element {
 }
 
 // PhoneCard is a phone's card: the surface color on the background, no
-// border, PhoneRadius corners and PhoneGap inside.
+// border on Cupertino, and tonal rounded container with hairline border on
+// Material 3.
 func PhoneCard(c *ui.Context) ui.Element {
 	t := c.Theme()
-	return ui.Column(c).Radius(PhoneRadius).Background(t.Surface).Padding(PhoneGap).Gap(8)
+	col := ui.Column(c).Background(t.Surface).Padding(PhoneGap).Gap(8)
+	if Material() {
+		alpha := float32(0.55)
+		if t.Dark {
+			alpha = 0.8
+		}
+		return col.FillWidth().MinWidth(0).Clip().Radius(16).Border(1, t.Border.Alpha(alpha))
+	}
+	return col.Radius(PhoneRadius)
+}
+
+// MaterialPhoneTheme adapts the Material 3 theme palette for Android light
+// and dark appearances, keeping card surfaces and contrast distinct in both.
+func MaterialPhoneTheme(base *ui.Theme) *ui.Theme {
+	if base == nil {
+		base = ui.LightTheme()
+	}
+	u := *base
+	if u.Dark {
+		u.Background = ui.Hex("#111318")
+		u.Surface = ui.Hex("#1c1f26")
+		u.SurfaceHover = ui.Hex("#262a34")
+		u.SurfacePressed = ui.Hex("#303542")
+		u.Border = ui.Hex("#2e3340")
+		u.Text = ui.Hex("#f1f5f9")
+		u.TextMuted = ui.Hex("#94a3b8")
+		lum := (int(u.Accent.R)*299 + int(u.Accent.G)*587 + int(u.Accent.B)*114) / 1000
+		if lum < 135 {
+			u = *u.WithAccent(u.Accent.Mix(ui.RGB(255, 255, 255), 0.35))
+		}
+	} else {
+		u.Background = ui.Hex("#f4f6fa")
+		u.Surface = ui.Hex("#ffffff")
+		u.SurfaceHover = ui.Hex("#eef2f7")
+		u.SurfacePressed = ui.Hex("#e2e8f0")
+		u.Border = ui.Hex("#e2e6ef")
+		u.Text = ui.Hex("#111827")
+		u.TextMuted = ui.Hex("#64748b")
+	}
+	return &u
+}
+
+// MaterialChip draws a compact rounded tonal badge used on Android Material 3 views.
+func MaterialChip(c *ui.Context, text string, col ui.Color) ui.Element {
+	t := c.Theme()
+	alpha := float32(0.14)
+	if t.Dark {
+		alpha = 0.22
+	}
+	return ui.Row(c).Padding(3, 8).Radius(999).Background(col.Alpha(alpha)).AlignItems(ui.Center).Shrink(0).MinWidth(0).Clip().Children(func() {
+		ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(col).SingleLine().Shrink(1).MinWidth(0).FontFeatures("tnum")
+	})
 }
 
 // LargeTitle draws iOS's large title at the top of a page's scroll
@@ -84,16 +136,36 @@ func (e *Env) Scroll(c *ui.Context, p Page) ui.Element {
 func Segmented(c *ui.Context, key string, i *int, labels ...string) ui.Element {
 	t := c.Theme()
 	material := Material()
-	box := ui.Row(c.Key("seg:" + key)).FillWidth().Height(38).Padding(3).Gap(3).Radius(10).Background(t.TextMuted.Alpha(0.12)).Role(ui.RoleTabList)
+	h, outerR, innerR := float32(38), float32(10), float32(8)
+	trackBg := t.TextMuted.Alpha(0.12)
+	if material {
+		h, outerR, innerR = 40, 20, 17
+		trackBg = t.Surface
+	}
+	box := ui.Row(c.Key("seg:" + key)).FillWidth().Height(h).Padding(3).Gap(3).Radius(outerR).Background(trackBg).Role(ui.RoleTabList)
+	if material {
+		alpha := float32(0.55)
+		if t.Dark {
+			alpha = 0.8
+		}
+		box.MinWidth(0).Clip().Border(1, t.Border.Alpha(alpha))
+	}
 	box.Children(func() {
 		for n, l := range labels {
 			on := n == *i
-			seg := ui.ButtonBase(c.Key(n)).Grow(1).Basis(0).Radius(8).Center().Role(ui.RoleTab).Label(l).Selected(on).Cursor(ui.CursorPointer)
+			seg := ui.ButtonBase(c.Key(n)).Grow(1).Basis(0).Radius(innerR).Center().Role(ui.RoleTab).Label(l).Selected(on).Cursor(ui.CursorPointer)
+			if material {
+				seg.MinWidth(0).Clip()
+			}
 			col := t.TextMuted
 			if on {
 				col = t.Text
 				if material {
-					seg.Background(t.Accent.Alpha(0.18))
+					alpha := float32(0.16)
+					if t.Dark {
+						alpha = 0.24
+					}
+					seg.Background(t.Accent.Alpha(alpha))
 					col = t.Accent
 				} else {
 					seg.Background(t.Background).Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.12))
@@ -101,6 +173,9 @@ func Segmented(c *ui.Context, key string, i *int, labels ...string) ui.Element {
 			}
 			seg.Children(func() {
 				txt := ui.Text(c, l).FontSize(14).TextColor(col).SingleLine()
+				if material {
+					txt.Shrink(1).MinWidth(0)
+				}
 				if on {
 					txt.FontWeight(600)
 				}
@@ -146,7 +221,10 @@ func NavRow(c *ui.Context, k Kit, label, desc, value string) ui.Element {
 			}
 		})
 		if value != "" {
-			ui.Text(c, value).FontSize(15).TextColor(t.TextMuted).SingleLine().Shrink(1).MaxWidth(170).FontFeatures("tnum")
+			val := ui.Text(c, value).FontSize(15).TextColor(t.TextMuted).SingleLine().Shrink(1).MaxWidth(170).FontFeatures("tnum")
+			if Material() {
+				val.MinWidth(0).MaxWidth(135)
+			}
 		}
 		ui.Box(c).TextColor(t.TextMuted.Alpha(0.7)).Children(func() { k.Icon(c, "chevron", 13) })
 	})

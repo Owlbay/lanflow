@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,8 +24,9 @@ import (
 // never written and never overwritten by an import.
 
 const (
-	exportApp    = "lanflow"
-	exportFormat = 1
+	exportApp      = "lanflow"
+	exportFormat   = 1
+	maxImportBytes = 8 << 20 // refuse plaintext YAML/JSON settings larger than 8 MiB
 )
 
 // parseExport validates a JSON export of an earlier version.
@@ -80,12 +82,28 @@ func (s *Service) ExportSettings(path string, includeSubs bool) error {
 // manual edit; parts that fail are reported in the summary and the rest
 // still applies.
 func (s *Service) ImportSettings(path string) (summary string, err error) {
-	defer func() { s.logOp("import settings "+filepath.Base(path), err) }()
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
-		return "", fmt.Errorf(i18n.T("读取文件失败：%v"), err)
+		err = fmt.Errorf(i18n.T("读取文件失败：%v"), err)
+		s.logOp("import settings "+filepath.Base(path), err)
+		return "", err
 	}
-	if len(data) > 8<<20 {
+	data, err := io.ReadAll(io.LimitReader(f, maxImportBytes+1))
+	_ = f.Close()
+	if err != nil {
+		err = fmt.Errorf(i18n.T("读取文件失败：%v"), err)
+		s.logOp("import settings "+filepath.Base(path), err)
+		return "", err
+	}
+	return s.importSettingsBytes(filepath.Base(path), data)
+}
+
+// importSettingsBytes validates and imports plaintext YAML/JSON settings bytes
+// directly in memory (used by ImportSettings and WebDAV RestoreBackup without
+// writing decrypted secrets to disk).
+func (s *Service) importSettingsBytes(name string, data []byte) (summary string, err error) {
+	defer func() { s.logOp("import settings "+name, err) }()
+	if len(data) > maxImportBytes {
 		return "", errors.New(i18n.T("文件过大，不像是澜流的设置文件。"))
 	}
 	ex, notes, err := s.parseImport(data)
@@ -399,7 +417,7 @@ func (s *Service) mergeManualNodes(in []model.ManualNode) (int, error) {
 		return added, nil
 	}
 	p.discard()
-	if !hasSub && len(old) == 0 && bin != "" {
+	if !hasSub && len(old) == 0 && bin != "" && !onAndroid() {
 		_ = s.startLocked()
 	}
 	return added, nil

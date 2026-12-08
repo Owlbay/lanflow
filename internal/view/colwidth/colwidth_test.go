@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"lanflow/internal/i18n"
 )
 
 // TestFit: widths chosen for two Chinese characters stay; a longer title
@@ -64,5 +66,98 @@ func TestText(t *testing.T) {
 	}, 200, 100).Frame()
 	if short <= 2 || long <= short {
 		t.Fatalf("Info %v, with Warning %v", short, long)
+	}
+}
+
+// TestFittedCols: caches across repeated frames and invalidates on language,
+// theme font/size/spacing changes, and explicit Invalidate.
+func TestFittedCols(t *testing.T) {
+	origLang := i18n.Lang()
+	i18n.SetLang(i18n.ZH)
+	defer i18n.SetLang(origLang)
+
+	base := []ui.TableColumn{
+		{Title: "状态", ID: "status", Width: 48, Sortable: true},
+		{Title: "请求数", ID: "req", Width: 76, Sortable: true},
+	}
+
+	th := *ui.LightTheme()
+	var fc FittedCols
+	var got []ui.TableColumn
+	buildCalls := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		cur := th
+		c.SetTheme(&cur)
+		got = fc.Get(c, func() []ui.TableColumn {
+			buildCalls++
+			out := make([]ui.TableColumn, len(base))
+			for i, col := range base {
+				col.Title = i18n.T(col.Title)
+				out[i] = col
+			}
+			return out
+		})
+	}, 400, 200)
+
+	if buildCalls != 1 {
+		t.Fatalf("after initial frame: buildCalls = %d, want 1", buildCalls)
+	}
+	if len(got) != 2 || got[0].Title != "状态" {
+		t.Fatalf("unexpected initial cols: %+v", got)
+	}
+
+	// Steady-state repeated frames reuse cached columns.
+	tt.Frame()
+	tt.Frame()
+	if buildCalls != 1 {
+		t.Fatalf("after steady frames: buildCalls = %d, want 1", buildCalls)
+	}
+
+	// Language change invalidates and re-fits.
+	i18n.SetLang(i18n.EN)
+	tt.Frame()
+	if buildCalls != 2 {
+		t.Fatalf("after lang change: buildCalls = %d, want 2", buildCalls)
+	}
+	if got[0].Title != i18n.T("状态") {
+		t.Fatalf("lang title not updated: got %q, want %q", got[0].Title, i18n.T("状态"))
+	}
+	enWidth := got[0].Width
+
+	// Steady-state frame in new language hits cache.
+	tt.Frame()
+	if buildCalls != 2 {
+		t.Fatalf("after steady EN frame: buildCalls = %d, want 2", buildCalls)
+	}
+
+	// Theme font change invalidates.
+	th.Font = "monospace"
+	tt.Frame()
+	if buildCalls != 3 {
+		t.Fatalf("after font change: buildCalls = %d, want 3", buildCalls)
+	}
+
+	// Theme font size change invalidates and widens headers.
+	th.FontSize = 24
+	tt.Frame()
+	if buildCalls != 4 {
+		t.Fatalf("after font size change: buildCalls = %d, want 4", buildCalls)
+	}
+	if got[0].Width <= enWidth {
+		t.Fatalf("larger font size did not widen column: %v <= %v", got[0].Width, enWidth)
+	}
+
+	// Theme spacing change invalidates.
+	th.Spacing = 10
+	tt.Frame()
+	if buildCalls != 5 {
+		t.Fatalf("after spacing change: buildCalls = %d, want 5", buildCalls)
+	}
+
+	// Explicit Invalidate forces rebuild.
+	fc.Invalidate()
+	tt.Frame()
+	if buildCalls != 6 {
+		t.Fatalf("after Invalidate: buildCalls = %d, want 6", buildCalls)
 	}
 }

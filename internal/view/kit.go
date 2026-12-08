@@ -65,27 +65,48 @@ func (k kit) Header(c *ui.Context, title, subtitle string, tools func()) {
 // separated by hairlines.
 func (k kit) Section(c *ui.Context, title, note string, body func()) {
 	t := c.Theme()
+	materialPhone := k.phone && env.Material()
 	sec := ui.Column(c).Gap(6).Shrink(0)
+	if materialPhone {
+		sec.FillWidth().MinWidth(0)
+	}
 	lit := env.Reveal(sec, title) // a jump from the global search (env/reveal.go)
 	sec.Children(func() {
 		if title != "" || note != "" {
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 4).Children(func() {
-				if title != "" {
-					tx := ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine().Shrink(0)
-					if lit {
-						tx.TextColor(t.Accent)
+			if materialPhone {
+				ui.Column(c).Gap(2).Padding(0, 4).FillWidth().MinWidth(0).Children(func() {
+					if title != "" {
+						tx := ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine().MinWidth(0)
+						if lit {
+							tx.TextColor(t.Accent)
+						}
 					}
-				}
-				if note != "" {
-					ui.Text(c, note).FontSize(11).TextColor(t.TextMuted).Shrink(1)
-				}
-			})
+					if note != "" {
+						ui.Text(c, note).FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+					}
+				})
+			} else {
+				ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 4).Children(func() {
+					if title != "" {
+						tx := ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine().Shrink(0)
+						if lit {
+							tx.TextColor(t.Accent)
+						}
+					}
+					if note != "" {
+						ui.Text(c, note).FontSize(11).TextColor(t.TextMuted).Shrink(1)
+					}
+				})
+			}
 		}
 		box := GroupBox(c)
 		if k.phone {
 			// Inset grouped, as a phone's settings: no border, the
 			// surface on the background, 12 pt corners.
 			box.Border(0, ui.Transparent).Radius(env.PhoneRadius)
+			if materialPhone {
+				box.FillWidth().MinWidth(0)
+			}
 		}
 		box.Children(body)
 	})
@@ -102,12 +123,16 @@ func GroupBox(c *ui.Context) ui.Element {
 // left, control on the right.
 func (k kit) Row(c *ui.Context, label, desc string, control func()) {
 	t := c.Theme()
+	materialPhone := k.phone && env.Material()
 	row := ui.Row(c).MinHeight(40).Padding(6, 12).Gap(12).AlignItems(ui.Center)
 	if k.phone {
 		// A finger's height (44 pt). A control too wide to leave the
 		// label phoneLabelWidth goes under it, rather than squeezing the
 		// label into a column of a word a line.
 		row.MinHeight(env.TouchSize).Padding(8, 14).Wrap().GapY(8)
+		if materialPhone {
+			row.FillWidth().MinWidth(0)
+		}
 	}
 	if env.Reveal(row, label) {
 		row.Background(t.Accent.Alpha(0.12))
@@ -116,6 +141,9 @@ func (k kit) Row(c *ui.Context, label, desc string, control func()) {
 		lc := ui.Column(c).Gap(2).Shrink(1)
 		if k.phone {
 			lc.Grow(1).Basis(phoneLabelWidth)
+			if materialPhone {
+				lc.MinWidth(0)
+			}
 		}
 		size, small := float32(13), float32(11)
 		if k.phone {
@@ -148,7 +176,11 @@ func (k kit) Empty(c *ui.Context, icon, title, desc string, actions func()) {
 			ui.Text(c, desc).FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(440)
 		}
 		if actions != nil {
-			ui.Row(c).Gap(8).Margin(10, 0, 0, 0).AlignItems(ui.Center).Children(actions)
+			ar := ui.Row(c).Gap(8).Margin(10, 0, 0, 0).AlignItems(ui.Center)
+			if k.phone && env.Material() {
+				ar.Wrap().Justify(ui.Center)
+			}
+			ar.Children(actions)
 		}
 	})
 }
@@ -163,12 +195,24 @@ func (k kit) Banner(c *ui.Context, kind, msg string, actions func()) {
 	case "error":
 		col, icon = t.Danger, "warn"
 	}
-	ui.Row(c).Gap(10).Padding(8, 12).Radius(8).Background(col.Alpha(0.10)).Border(1, col.Alpha(0.35)).
-		AlignItems(ui.Center).Shrink(0).Role(ui.RoleStatus).Children(func() {
+	materialPhone := k.phone && env.Material()
+	b := ui.Row(c).Gap(10).Padding(8, 12).Radius(8).Background(col.Alpha(0.10)).Border(1, col.Alpha(0.35)).
+		AlignItems(ui.Center).Shrink(0).Role(ui.RoleStatus)
+	if materialPhone {
+		b.FillWidth().MinWidth(0).Wrap().GapY(8)
+	}
+	b.Children(func() {
 		ui.Box(c).TextColor(col).Shrink(0).Children(func() { k.Icon(c, icon, 16) })
-		ui.Text(c, msg).FontSize(13).Grow(1)
+		msgTxt := ui.Text(c, msg).FontSize(13).Grow(1)
+		if materialPhone {
+			msgTxt.Shrink(1).MinWidth(0)
+		}
 		if actions != nil {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(actions)
+			ar := ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0)
+			if materialPhone {
+				ar.Wrap()
+			}
+			ar.Children(actions)
 		}
 	})
 }
