@@ -104,6 +104,24 @@ type Service struct {
 	capst   captureState   // HTTPS 选择性解密 (capture.go); its own locks
 	tsb     tsBuiltinState // 内置 Tailscale (tailscale_builtin.go); its own lock
 	geoUpd  geoUpdateState // overdue geo database auto-update (geoupdate.go)
+
+	// Cold-start async gates (P2-1).
+	geoReady             chan struct{} // closed once bundled geo files are copied
+	helperProbeDone      chan struct{} // closed once bootstrap's helper probe completes (nil if bootstrap not started)
+	helperProbeCloseOnce sync.Once
+	helperBundledOnce    sync.Once
+
+	// Injectable timing overrides for deterministic unit tests (0 = default constants).
+	crashBase         time.Duration
+	crashMax          time.Duration
+	crashWin          time.Duration
+	crashMaxTries     int
+	crashHealthyAfter time.Duration
+	crashDelayFirst   bool                                      // tests: also delay attempt 0 through afterFunc
+	crashBackoffHook  func(attempt int, delay time.Duration)    // tests: observe scheduled backoff
+	drainWait         time.Duration
+	drainPoll         time.Duration
+	drainCloseTimeout time.Duration
 }
 
 // state is everything the reads return. Every slice/map handed out is copied.
@@ -192,8 +210,12 @@ type state struct {
 	tailscale     tailscale.Info // Tailscale found beside Lanflow (tailscale.go)
 	tsMisses      int            // detections in a row that missed Tailscale while its layer is on
 	tsNotified    bool           // the 「检测到 Tailscale」 toast was shown in this run
-	lastAutoStart time.Time
-	autoFail      map[string]autoUpdateFailure // subscription ID → failed auto updates (subs.go)
+	lastAutoStart    time.Time                    // updated on auto-restart; clearing resets crashAttempts (e2e compat)
+	crashAttempts    int                          // consecutive crash recovery attempts in current window
+	crashWindowStart time.Time                    // start of the current crash counting window
+	crashGen         uint64                       // bumped on manual Start/Stop/Restart/Shutdown to cancel pending retries
+	crashTimer       *time.Timer                  // pending exponential-backoff restart timer
+	autoFail         map[string]autoUpdateFailure // subscription ID → failed auto updates (subs.go)
 	youDone       bool                         // You() fetched (or being fetched) for this start
 	youBusy       bool                         // a fetchYou loop is running
 	youGen        int                          // bumps to stop an older fetchYou loop
@@ -233,7 +255,6 @@ func NewService(o Options) (*Service, error) {
 		},
 	})
 	workDir := filepath.Join(o.DataDir, "core")
-	copyBundledGeo(filepath.Join(o.ResourceDir, "geo"), workDir)
 	loc := locate.New(filepath.Join(o.CacheDir, "exits.json"),
 		filepath.Join(workDir, "geoip.metadb"), filepath.Join(workDir, "GeoLite2-ASN.mmdb"))
 
@@ -356,12 +377,81 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	if err := s.stats.load(); err != nil {
 		s.alog.Errorf("traffic statistics: %v", err)
 	}
+	s.startBundledGeoCopy()
 	return s, nil
+}
+
+// startBundledGeoCopy copies bundled geo databases asynchronously so cold
+// start is not blocked on disk I/O. prepare() and startLocked() wait on
+// s.geoReady before invoking the core.
+func (s *Service) startBundledGeoCopy() {
+	geoSrc := filepath.Join(s.opt.ResourceDir, "geo")
+	if _, err := os.Stat(geoSrc); err != nil {
+		ch := make(chan struct{})
+		close(ch)
+		s.geoReady = ch
+		return
+	}
+	ch := make(chan struct{})
+	s.geoReady = ch
+	if !s.enterBackground() {
+		close(ch)
+		return
+	}
+	go func() {
+		defer s.wg.Done()
+		defer s.elog.CatchPanic("background")
+		defer close(ch)
+		_ = os.MkdirAll(s.workDir, 0o700)
+		copyBundledGeo(geoSrc, s.workDir)
+		s.mu.Lock()
+		s.state.geoInfoAt = time.Time{}
+		s.mu.Unlock()
+	}()
+}
+
+// waitGeoReady waits for bundled geo copy to finish (or service shutdown).
+func (s *Service) waitGeoReady() error {
+	ch := s.geoReady
+	if ch == nil {
+		return nil
+	}
+	select {
+	case <-ch:
+		return nil
+	case <-s.rootCtx.Done():
+		return errors.New(i18n.T("澜流正在退出，内核不再启动。"))
+	}
+}
+
+// initHelperProbeDone ensures helperProbeDone exists and returns it.
+func (s *Service) initHelperProbeDone() chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.helperProbeDone == nil {
+		s.helperProbeDone = make(chan struct{})
+	}
+	return s.helperProbeDone
+}
+
+// waitHelperProbe waits for bootstrap's helper probe to finish when one was started.
+func (s *Service) waitHelperProbe() {
+	s.mu.Lock()
+	done := s.helperProbeDone
+	s.mu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-s.rootCtx.Done():
+	}
 }
 
 // run starts the background work: crash watcher, subscription scheduler,
 // sleep/network watcher, one-off startup tasks and the automatic core start.
 func (s *Service) run() {
+	s.initHelperProbeDone()
 	s.goBackground(s.watchCrashes)
 	s.goBackground(s.autoUpdateLoop)
 	s.goBackground(s.watchSystem)
@@ -414,9 +504,11 @@ func (s *Service) afterFunc(d time.Duration, fn func()) *time.Timer {
 // bootstrap runs once after creation: core version, helper availability,
 // network info, then starts the core when appropriate.
 func (s *Service) bootstrap() {
+	helperDone := s.initHelperProbeDone()
 	s.mu.Lock()
 	bin := s.state.coreBin
 	set := s.state.settings
+	strayTUN := s.state.stray != nil && s.state.stray.tun
 	s.mu.Unlock()
 
 	// Run independent startup probes concurrently to minimize cold-start latency.
@@ -438,12 +530,29 @@ func (s *Service) bootstrap() {
 			}
 		}()
 	}
-	probeWG.Add(1)
-	go func() {
-		defer probeWG.Done()
-		s.learnBundledHelper()
-		s.refreshHelperAtStart()
-	}()
+	if set.TUN || strayTUN {
+		probeWG.Add(1)
+		go func() {
+			defer probeWG.Done()
+			defer s.helperProbeCloseOnce.Do(func() { close(helperDone) })
+			s.learnBundledHelper()
+			s.refreshHelperAtStart()
+		}()
+	} else {
+		// Non-TUN cold start: probe the privileged helper in the background so
+		// core startup is not delayed by a slow or absent helper.
+		if s.enterBackground() {
+			go func() {
+				defer s.wg.Done()
+				defer s.elog.CatchPanic("background")
+				defer s.helperProbeCloseOnce.Do(func() { close(helperDone) })
+				s.learnBundledHelper()
+				s.refreshHelperAtStart()
+			}()
+		} else {
+			s.helperProbeCloseOnce.Do(func() { close(helperDone) })
+		}
+	}
 	s.goBackground(s.learnBundledVersion)
 	probeWG.Wait()
 
@@ -506,6 +615,7 @@ func isTimeout(err error) bool {
 // as not installed (TUN needs a reinstall); the first time that is seen
 // the user is told so.
 func (s *Service) refreshHelper() bool {
+	s.learnBundledHelper()
 	ctx, cancel := s.svcCtx(5 * time.Second)
 	err := s.d.helper.Check(ctx)
 	cancel()
@@ -543,15 +653,17 @@ func helperStaleText(err error) string {
 // app ships, so Check can spot a helper left over from another release.
 // A build without a bundled helper (go run, tests) skips it.
 func (s *Service) learnBundledHelper() {
-	bin := s.opt.helperBinary()
-	if _, err := os.Stat(bin); err != nil {
-		return
-	}
-	ctx, cancel := s.svcCtx(10 * time.Second)
-	defer cancel()
-	if err := s.d.helper.SetBundled(ctx, bin); err != nil {
-		s.alog.Warnf("read bundled helper version: %v", err)
-	}
+	s.helperBundledOnce.Do(func() {
+		bin := s.opt.helperBinary()
+		if _, err := os.Stat(bin); err != nil {
+			return
+		}
+		ctx, cancel := s.svcCtx(10 * time.Second)
+		defer cancel()
+		if err := s.d.helper.SetBundled(ctx, bin); err != nil {
+			s.alog.Warnf("read bundled helper version: %v", err)
+		}
+	})
 }
 
 // resolveBinaryLocked finds the core binary and updates Status; call with mu held or before run.
@@ -1058,6 +1170,9 @@ func queueNotice(q []Notice, n Notice) []Notice {
 func (s *Service) Shutdown() {
 	s.shutdown.Do(func() {
 		s.rootCancel()
+		s.mu.Lock()
+		s.resetCrashRecoveryLocked()
+		s.mu.Unlock()
 		s.probeMu.Lock()
 		if s.probeTimer != nil {
 			s.probeTimer.Stop()
@@ -1087,6 +1202,11 @@ func (s *Service) Shutdown() {
 		s.stopPAC()
 		s.releaseDNS()
 		s.captureShutdown()
+		if hadCore {
+			drainCtx, drainCancel := context.WithTimeout(context.Background(), s.drainTotalTimeout(true))
+			s.drainConnectionsLocked(drainCtx, true)
+			drainCancel()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		if err := s.d.mgr.Stop(ctx); err != nil {
 			s.alog.Errorf("quit: stop the core: %v", err)

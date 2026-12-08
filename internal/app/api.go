@@ -107,6 +107,7 @@ type API interface {
 	SetMainGroup(group string) error
 	ProxyProviders() []model.ProxyProvider // proxy-providers (代理集合), by name; changes emit TopicProxies
 	UpdateProxyProvider(name string) error // re-downloads the provider; ProxyProviders() shows Updating meanwhile
+	UpdateAllProxyProviders() error        // re-downloads all updatable proxy providers in bounded parallel
 	HealthCheckProvider(name string) error // tests every member; ProxyProviders() shows Checking meanwhile
 	// IconData returns the image bytes (PNG/JPEG/SVG…) of a proxy group's
 	// icon reference (model.ProxyGroup.Icon: http(s) URL, data: URL or
@@ -183,6 +184,8 @@ type API interface {
 	// (model.StatsToday, StatsWeek, StatsMonth or StatsAll): totals, a
 	// time series and the buckets of every dimension (TopicStats).
 	TrafficStats(rangeKey string) model.TrafficStats
+	// ExportTrafficStats exports traffic statistics for rangeKey as CSV or JSON.
+	ExportTrafficStats(rangeKey, format string) ([]byte, error)
 	// ResetTrafficStats forgets every statistic, on disk too.
 	ResetTrafficStats() error
 
@@ -193,6 +196,7 @@ type API interface {
 	SetRuleDisabled(index int, disabled bool) error
 	TestRule(host string) (model.RuleMatch, error)
 	UpdateRuleProvider(name string) error
+	UpdateAllRuleProviders() error
 
 	// ---- exits & network ----
 	ProbeExits() error // measure all current exits via Cloudflare trace

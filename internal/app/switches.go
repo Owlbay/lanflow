@@ -20,6 +20,11 @@ func (s *Service) SetSystemProxy(on bool) (err error) {
 	defer func() { s.logOp("system proxy "+onOff(on), err) }()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	if on && !s.running() {
+		s.mu.Lock()
+		s.resetCrashRecoveryLocked()
+		s.mu.Unlock()
+	}
 	return s.setSystemProxyLocked(on)
 }
 
@@ -187,6 +192,7 @@ func (s *Service) ResolveRecovery(restore bool) (err error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	s.mu.Lock()
+	s.resetCrashRecoveryLocked()
 	pending := s.state.st.PendingRecovery
 	s.state.st.PendingRecovery = false
 	s.mu.Unlock()

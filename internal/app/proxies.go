@@ -586,6 +586,56 @@ func (s *Service) UpdateProxyProvider(name string) error {
 	return nil
 }
 
+const providerUpdateConcurrency = 4
+
+// UpdateAllProxyProviders re-downloads every updatable proxy provider in
+// bounded parallel (4 workers) and refreshes the proxy snapshot once at end.
+func (s *Service) UpdateAllProxyProviders() error {
+	if !s.running() {
+		return errCoreNotRunning
+	}
+	s.mu.RLock()
+	var names []string
+	for _, p := range s.state.pprovs {
+		if strings.EqualFold(p.VehicleType, "Inline") || strings.EqualFold(p.VehicleType, "Compatible") {
+			continue
+		}
+		names = append(names, p.Name)
+	}
+	s.mu.RUnlock()
+	if len(names) == 0 {
+		return nil
+	}
+	errs := make([]error, len(names))
+	sem := make(chan struct{}, providerUpdateConcurrency)
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, name string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			s.setProviderBusy(name, "update")
+			defer s.setProviderBusy(name, "")
+			ctx, cancel := s.svcCtx(fetchTimeout)
+			errs[i] = s.d.ctrl.UpdateProxyProvider(ctx, name)
+			cancel()
+		}(i, name)
+	}
+	wg.Wait()
+	s.refreshProxies()
+	var failed []string
+	for i, err := range errs {
+		if err != nil {
+			failed = append(failed, names[i])
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf(i18n.T("以下代理集合更新失败：%s"), strings.Join(failed, i18n.T("、")))
+	}
+	return nil
+}
+
 // HealthCheckProvider tests every member of provider name; the members show
 // as testing until the kernel reports back, then their delays are reloaded.
 func (s *Service) HealthCheckProvider(name string) error {

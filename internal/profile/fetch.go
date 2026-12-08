@@ -25,9 +25,16 @@ import (
 const maxBody = 32 << 20
 
 func fetch(ctx context.Context, client *http.Client, rawURL, userAgent string) (Fetched, error) {
-	f, err := download(ctx, client, rawURL, userAgent)
+	return fetchConditional(ctx, client, rawURL, FetchOptions{UserAgent: userAgent})
+}
+
+func fetchConditional(ctx context.Context, client *http.Client, rawURL string, opts FetchOptions) (Fetched, error) {
+	f, err := downloadConditional(ctx, client, rawURL, opts)
 	if err != nil {
 		return Fetched{}, err
+	}
+	if f.NotModified {
+		return f, nil
 	}
 	if err := checkYAML(f.Data); err != nil {
 		if looksLikeShareLinks(f.Data) {
@@ -41,9 +48,36 @@ func fetch(ctx context.Context, client *http.Client, rawURL, userAgent string) (
 // download fetches rawURL and reads the subscription headers without
 // checking what the body is.
 func download(ctx context.Context, client *http.Client, rawURL, userAgent string) (Fetched, error) {
+	return downloadConditional(ctx, client, rawURL, FetchOptions{UserAgent: userAgent})
+}
+
+func parseFetchedHeaders(h http.Header) Fetched {
+	var f Fetched
+	f.Name = parseDispositionName(h.Get("Content-Disposition"))
+	if ui := strings.TrimSpace(h.Get("Subscription-Userinfo")); ui != "" {
+		f.HasUserInfo = true
+		f.Upload, f.Download, f.Total, f.Expire = parseUserInfo(ui)
+	}
+	if v := strings.TrimSpace(h.Get("Profile-Update-Interval")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			f.UpdateInterval = n
+		}
+	}
+	if v := strings.TrimSpace(h.Get("Profile-Web-Page-Url")); v != "" {
+		if hu, err := url.Parse(v); err == nil && (hu.Scheme == "http" || hu.Scheme == "https") && hu.Host != "" {
+			f.HomePage = hu.String()
+		}
+	}
+	f.ETag = strings.TrimSpace(h.Get("ETag"))
+	f.LastModified = strings.TrimSpace(h.Get("Last-Modified"))
+	return f
+}
+
+func downloadConditional(ctx context.Context, client *http.Client, rawURL string, opts FetchOptions) (Fetched, error) {
 	if client == nil {
 		client = netx.SafeDirect(30*time.Second, netx.SafeOptions{AllowExplicitLocal: true})
 	}
+	userAgent := opts.UserAgent
 	if userAgent == "" {
 		userAgent = netx.UserAgent
 	}
@@ -63,6 +97,14 @@ func download(ctx context.Context, client *http.Client, rawURL, userAgent string
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "*/*")
+	etag := strings.TrimSpace(opts.ETag)
+	lastMod := strings.TrimSpace(opts.LastModified)
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+	if lastMod != "" {
+		req.Header.Set("If-Modified-Since", lastMod)
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -70,6 +112,11 @@ func download(ctx context.Context, client *http.Client, rawURL, userAgent string
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusNotModified && (etag != "" || lastMod != "") {
+		f := parseFetchedHeaders(resp.Header)
+		f.NotModified = true
+		return f, nil
+	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return Fetched{}, statusError(resp.StatusCode)
 	}
@@ -82,19 +129,8 @@ func download(ctx context.Context, client *http.Client, rawURL, userAgent string
 		return Fetched{}, errors.New("下载失败：订阅内容超过 32 MB，不像是配置文件，请检查订阅链接")
 	}
 
-	f := Fetched{Data: body}
-	f.Name = parseDispositionName(resp.Header.Get("Content-Disposition"))
-	f.Upload, f.Download, f.Total, f.Expire = parseUserInfo(resp.Header.Get("Subscription-Userinfo"))
-	if v := strings.TrimSpace(resp.Header.Get("Profile-Update-Interval")); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			f.UpdateInterval = n
-		}
-	}
-	if v := strings.TrimSpace(resp.Header.Get("Profile-Web-Page-Url")); v != "" {
-		if hu, err := url.Parse(v); err == nil && (hu.Scheme == "http" || hu.Scheme == "https") && hu.Host != "" {
-			f.HomePage = hu.String()
-		}
-	}
+	f := parseFetchedHeaders(resp.Header)
+	f.Data = body
 	return f, nil
 }
 

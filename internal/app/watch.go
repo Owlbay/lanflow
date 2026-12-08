@@ -50,6 +50,7 @@ const (
 	recheckMaxDelay = 10 * time.Second // a storm of events still gets a recheck this soon
 	selfChangeQuiet = 30 * time.Second // how long a change Lanflow made explains a network event
 	pingTimeout     = 5 * time.Second
+	healTimeout     = 2 * time.Second // best-effort timeout for post-wake/net-change DNS flush and conn reset
 )
 
 // Trigger sources of a recheck.
@@ -163,6 +164,38 @@ type netSnap struct {
 type netChange struct {
 	kind string // "interface", "route" or "dns"
 	text string
+	ipv4 bool // for kind == "interface": whether IPv4 addresses changed
+}
+
+// ipv4Changed reports whether the IPv4 addresses in two comma-joined address
+// lists differ (ignoring IPv6-only changes such as link-local or temporary
+// address churn).
+func ipv4Changed(old, cur string) bool {
+	return !slices.Equal(extractIPv4(old), extractIPv4(cur))
+}
+
+func extractIPv4(csv string) []string {
+	if csv == "" {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(csv, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if ip, _, err := net.ParseCIDR(part); err == nil {
+			if ip.To4() != nil {
+				out = append(out, part)
+			}
+			continue
+		}
+		if ip := net.ParseIP(part); ip != nil && ip.To4() != nil {
+			out = append(out, part)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // diffNet lists what changed from a to b.
@@ -185,21 +218,21 @@ func diffNet(a, b netSnap) []netChange {
 		cur, has := b.ifaces[n]
 		switch {
 		case had && !has:
-			out = append(out, netChange{"interface", n + " down"})
+			out = append(out, netChange{kind: "interface", text: n + " down", ipv4: ipv4Changed(old, "")})
 		case !had && has:
-			out = append(out, netChange{"interface", fmt.Sprintf("%s up (%s)", n, cur)})
+			out = append(out, netChange{kind: "interface", text: fmt.Sprintf("%s up (%s)", n, cur), ipv4: ipv4Changed("", cur)})
 		case old != cur:
-			out = append(out, netChange{"interface", fmt.Sprintf("%s %s → %s", n, old, cur)})
+			out = append(out, netChange{kind: "interface", text: fmt.Sprintf("%s %s → %s", n, old, cur), ipv4: ipv4Changed(old, cur)})
 		}
 	}
 	if a.iface != b.iface {
-		out = append(out, netChange{"route", fmt.Sprintf("default interface %q → %q", a.iface, b.iface)})
+		out = append(out, netChange{kind: "route", text: fmt.Sprintf("default interface %q → %q", a.iface, b.iface)})
 	}
 	if a.gateway != b.gateway {
-		out = append(out, netChange{"route", fmt.Sprintf("gateway %q → %q", a.gateway, b.gateway)})
+		out = append(out, netChange{kind: "route", text: fmt.Sprintf("gateway %q → %q", a.gateway, b.gateway)})
 	}
 	if a.dns != b.dns {
-		out = append(out, netChange{"dns", fmt.Sprintf("DNS %q → %q", a.dns, b.dns)})
+		out = append(out, netChange{kind: "dns", text: fmt.Sprintf("DNS %q → %q", a.dns, b.dns)})
 	}
 	return out
 }
@@ -213,6 +246,7 @@ type watchState struct {
 	selfMu   sync.Mutex
 	selfAt   map[string]time.Time // when Lanflow last changed each kind itself
 	runMu    sync.Mutex           // one recheck at a time
+	dnsMu    sync.Mutex           // serializes TUN system DNS sync/reconcile/release
 	ifaceSrc func() map[string]string
 	clock    func() time.Time // the Service's d.now, read at each call
 }
@@ -375,6 +409,7 @@ func (s *Service) takeNetBaseline() {
 // recheckResult is what a recheck did, for its log line.
 type recheckResult struct {
 	actions []string // repairs made
+	healed  []string // proactive wake/net-change self-healing (DNS flush, stale conn reset)
 	failed  []string // what went wrong
 	warned  []string // problems reported to the user
 }
@@ -397,7 +432,8 @@ func (s *Service) recheckFor(triggers []string) {
 	}
 	s.nw.mu.Unlock()
 
-	var changes, own []string
+	var changes []netChange
+	var changeTexts, own []string
 	known := !base.at.IsZero()
 	if known && infoErr == nil {
 		self := s.nw.selfSince(base.at, snap.at)
@@ -406,7 +442,8 @@ func (s *Service) recheckFor(triggers []string) {
 			case c.kind == "dns" && self[selfDNS], c.kind == "route" && self[selfCore]:
 				own = append(own, c.text)
 			default:
-				changes = append(changes, c.text)
+				changes = append(changes, c)
+				changeTexts = append(changeTexts, c.text)
 			}
 		}
 	}
@@ -423,7 +460,7 @@ func (s *Service) recheckFor(triggers []string) {
 		return
 	}
 
-	res := s.recheckWith(info, infoErr, !known || len(changes) > 0 || infoErr != nil)
+	res := s.recheckWith(info, infoErr, !known || len(changes) > 0 || infoErr != nil, wake, changes)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "network recheck after %s", trig)
@@ -432,8 +469,8 @@ func (s *Service) recheckFor(triggers []string) {
 		b.WriteString("; changes: unknown (no earlier snapshot)")
 	case infoErr != nil:
 		fmt.Fprintf(&b, "; network information unavailable: %v", infoErr)
-	case len(changes) > 0:
-		b.WriteString("; changed: " + strings.Join(changes, "; "))
+	case len(changeTexts) > 0:
+		b.WriteString("; changed: " + strings.Join(changeTexts, "; "))
 	default:
 		b.WriteString("; nothing changed")
 	}
@@ -444,6 +481,9 @@ func (s *Service) recheckFor(triggers []string) {
 		b.WriteString("; repaired: " + strings.Join(res.actions, "; "))
 	} else {
 		b.WriteString("; no repair needed")
+	}
+	if len(res.healed) > 0 {
+		b.WriteString("; healed: " + strings.Join(res.healed, "; "))
 	}
 	if len(res.warned) > 0 {
 		b.WriteString("; reported: " + strings.Join(res.warned, "; "))
@@ -479,7 +519,7 @@ func (s *Service) recheck() {
 	ctx, cancel := s.svcCtx(5 * time.Second)
 	info, err := s.d.netinfo(ctx)
 	cancel()
-	s.recheckWith(info, err, true)
+	s.recheckWith(info, err, true, false, nil)
 }
 
 // recheckWith is the work after a wake or a network change: info is the
@@ -487,20 +527,20 @@ func (s *Service) recheck() {
 // thread and never holds mu across I/O. With netChanged the public IP and
 // the main exit are looked up again; the core is restarted only when it
 // has exited or does not answer.
-func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged bool) recheckResult {
+func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged, wake bool, changes []netChange) recheckResult {
 	var res recheckResult
 	s.mu.Lock()
 	running := s.state.st.Core == model.CoreRunning
-	ours := s.state.weSetProxy
-	port := s.state.settings.MixedPort
 	s.mu.Unlock()
 
 	// 1. The core: gone while asleep, or alive but not answering.
+	restarted := false
 	if running {
 		switch {
 		case !s.d.mgr.Running():
 			s.handleCrash(errors.New(i18n.T("系统唤醒后发现内核已退出")))
 			if s.Status().Core == model.CoreRunning {
+				restarted = true
 				res.actions = append(res.actions, "core had exited, restarted")
 			} else {
 				res.failed = append(res.failed, "core had exited and is not running")
@@ -511,10 +551,21 @@ func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged bool
 				s.notify(Notice{Kind: "error", Title: i18n.T("重新启动内核失败"), Detail: err.Error()})
 				res.failed = append(res.failed, "core did not answer; restart failed: "+err.Error())
 			} else {
+				restarted = true
 				res.actions = append(res.actions, "core did not answer, restarted")
 			}
 		}
 	}
+
+	// Re-read current state after step 1, since handleCrash or RestartCore
+	// may have changed Core status, weSetProxy, MixedPort, or runningTUN.
+	s.mu.Lock()
+	running = s.state.st.Core == model.CoreRunning
+	ours := s.state.weSetProxy
+	port := s.state.settings.MixedPort
+	runningTUN := s.state.runningTUN
+	tunSetDNS := s.state.settings.TUNSetDNS
+	s.mu.Unlock()
 
 	// 2. The system proxy we set: still ours?
 	// If another app pointed the system proxy elsewhere (Enabled or PAC set),
@@ -543,7 +594,61 @@ func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged bool
 		}
 	}
 
-	// 3. Network information; after a change also the public IP and the
+	// 3. Reconcile TUN system DNS for newly active or reset network services
+	// (e.g. plugging in Ethernet or switching Wi-Fi while TUN is active).
+	if (netChanged || wake) && running && runningTUN && tunSetDNS {
+		repaired, err := s.reconcileDNS()
+		if err != nil {
+			res.failed = append(res.failed, "system DNS reconcile failed: "+err.Error())
+		} else if repaired {
+			res.actions = append(res.actions, "system DNS reconciled for active interfaces")
+		}
+	}
+
+	// 4. Proactive self-healing when the core stayed running (skip if step 1
+	// restarted it, since a fresh core already has empty DNS cache and no
+	// stale connections). Never call FlushFakeIPCache automatically, as
+	// flushing Fake-IP breaks apps holding OS-cached Fake-IP addresses.
+	if running && !restarted && s.d.ctrl != nil {
+		wantFlushDNS := wake
+		wantCloseConns := wake
+		for _, c := range changes {
+			switch c.kind {
+			case "dns":
+				wantFlushDNS = true
+			case "route":
+				wantFlushDNS = true
+				wantCloseConns = true
+			case "interface":
+				wantFlushDNS = true
+				if c.ipv4 {
+					wantCloseConns = true
+				}
+			}
+		}
+		if wantFlushDNS {
+			ctx, cancel := s.svcCtx(healTimeout)
+			err := s.d.ctrl.FlushDNSCache(ctx)
+			cancel()
+			if err != nil {
+				s.alog.Debugf("network recheck: flush DNS cache failed: %v", err)
+			} else {
+				res.healed = append(res.healed, "flushed DNS cache")
+			}
+		}
+		if wantCloseConns {
+			ctx, cancel := s.svcCtx(healTimeout)
+			err := s.d.ctrl.CloseAllConnections(ctx)
+			cancel()
+			if err != nil {
+				s.alog.Debugf("network recheck: close stale connections failed: %v", err)
+			} else {
+				res.healed = append(res.healed, "closed stale connections")
+			}
+		}
+	}
+
+	// 5. Network information; after a change also the public IP and the
 	// main exit.
 	s.storeNetInfo(info, infoErr)
 	s.wifiCheck() // a new Wi-Fi network may name another subscription (wifi.go)
@@ -616,11 +721,32 @@ type notingSysDNS struct {
 
 func (d notingSysDNS) Set(saved sysdns.Saved, servers []string) error {
 	d.note(selfDNS)
+	defer d.note(selfDNS)
 	return d.sysDNS.Set(saved, servers)
 }
 func (d notingSysDNS) Restore(saved sysdns.Saved, ours []string) error {
 	d.note(selfDNS)
+	defer d.note(selfDNS)
 	return d.sysDNS.Restore(saved, ours)
+}
+
+// notingSysDNS runs fn while marking selfDNS before and after so any OS
+// network-change notification triggered by Lanflow's own DNS repair is
+// attributed to Lanflow instead of looping rechecks.
+func (s *Service) notingSysDNS(fn func() error) error {
+	note := func() {
+		if s.nw == nil {
+			return
+		}
+		now := time.Now()
+		if s.d.now != nil {
+			now = s.d.now()
+		}
+		s.nw.noteSelf(selfDNS, now)
+	}
+	note()
+	defer note()
+	return fn()
 }
 
 type notingManager struct {

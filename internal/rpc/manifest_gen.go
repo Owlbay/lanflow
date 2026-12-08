@@ -54,6 +54,7 @@ var apiMethods = []Method{
 	{Name: "SetMainGroup", Params: []Param{{Name: "group", Type: "string"}}, Error: true, Level: LevelWrite},
 	{Name: "ProxyProviders", Results: []string{"[]model.ProxyProvider"}, Level: LevelRead, Doc: "proxy-providers (代理集合), by name; changes emit TopicProxies"},
 	{Name: "UpdateProxyProvider", Params: []Param{{Name: "name", Type: "string"}}, Error: true, Level: LevelWrite, Doc: "re-downloads the provider; ProxyProviders() shows Updating meanwhile"},
+	{Name: "UpdateAllProxyProviders", Error: true, Level: LevelWrite, Doc: "re-downloads all updatable proxy providers in bounded parallel"},
 	{Name: "HealthCheckProvider", Params: []Param{{Name: "name", Type: "string"}}, Error: true, Level: LevelRead, Doc: "tests every member; ProxyProviders() shows Checking meanwhile"},
 	{Name: "IconData", Params: []Param{{Name: "ref", Type: "string"}}, Results: []string{"[]byte", "bool"}, Level: LevelRead, Doc: "IconData returns the image bytes (PNG/JPEG/SVG…) of a proxy group's icon reference (model.ProxyGroup.Icon: http(s) URL, data: URL or inline SVG). Cheap: a URL not cached yet is fetched in the background (into CacheDir) and TopicProxies fires when it lands; ok is false until then, or for good when it cannot be loaded."},
 	{Name: "UIState", Results: []string{"model.UIState"}, Level: LevelUI, Doc: "remembered presentation state (cheap read)"},
@@ -83,6 +84,7 @@ var apiMethods = []Method{
 	{Name: "ClearLogs", Level: LevelWrite},
 	{Name: "ProcessIcon", Params: []Param{{Name: "path", Type: "string"}}, Results: []string{"[]byte"}, Level: LevelRead, Doc: "ProcessIcon returns the icon of the application behind a connection's ProcessPath (model.Connection.ProcessPath) as PNG bytes, nil when none is known: cheap, the icon is drawn in the background (into CacheDir) the first time and TopicProcIcons fires when it lands."},
 	{Name: "TrafficStats", Params: []Param{{Name: "rangeKey", Type: "string"}}, Results: []string{"model.TrafficStats"}, Level: LevelRead, Doc: "TrafficStats is a cheap read of the statistics of one range (model.StatsToday, StatsWeek, StatsMonth or StatsAll): totals, a time series and the buckets of every dimension (TopicStats)."},
+	{Name: "ExportTrafficStats", Params: []Param{{Name: "rangeKey", Type: "string"}, {Name: "format", Type: "string"}}, Results: []string{"[]byte"}, Error: true, Level: LevelRead, Doc: "ExportTrafficStats exports traffic statistics for rangeKey as CSV or JSON."},
 	{Name: "ResetTrafficStats", Error: true, Level: LevelDanger, Doc: "ResetTrafficStats forgets every statistic, on disk too."},
 	{Name: "SaveCustomRule", Params: []Param{{Name: "r", Type: "model.CustomRule"}}, Results: []string{"model.CustomRule"}, Error: true, Level: LevelWrite, Doc: "empty ID = new, placed first"},
 	{Name: "DeleteCustomRule", Params: []Param{{Name: "id", Type: "string"}}, Error: true, Level: LevelWrite},
@@ -90,6 +92,7 @@ var apiMethods = []Method{
 	{Name: "SetRuleDisabled", Params: []Param{{Name: "index", Type: "int"}, {Name: "disabled", Type: "bool"}}, Error: true, Level: LevelWrite},
 	{Name: "TestRule", Params: []Param{{Name: "host", Type: "string"}}, Results: []string{"model.RuleMatch"}, Error: true, Level: LevelRead},
 	{Name: "UpdateRuleProvider", Params: []Param{{Name: "name", Type: "string"}}, Error: true, Level: LevelWrite},
+	{Name: "UpdateAllRuleProviders", Error: true, Level: LevelWrite},
 	{Name: "ProbeExits", Error: true, Level: LevelRead, Doc: "measure all current exits via Cloudflare trace"},
 	{Name: "RefreshNetwork", Error: true, Level: LevelRead},
 	{Name: "TestSites", Error: true, Level: LevelRead},
@@ -343,6 +346,8 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{r0}, nil
 	case "UpdateProxyProvider":
 		return []any{}, api.UpdateProxyProvider(args[0].Interface().(string))
+	case "UpdateAllProxyProviders":
+		return []any{}, api.UpdateAllProxyProviders()
 	case "HealthCheckProvider":
 		return []any{}, api.HealthCheckProvider(args[0].Interface().(string))
 	case "IconData":
@@ -416,6 +421,9 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 	case "TrafficStats":
 		r0 := api.TrafficStats(args[0].Interface().(string))
 		return []any{r0}, nil
+	case "ExportTrafficStats":
+		r0, err := api.ExportTrafficStats(args[0].Interface().(string), args[1].Interface().(string))
+		return []any{r0}, err
 	case "ResetTrafficStats":
 		return []any{}, api.ResetTrafficStats()
 	case "SaveCustomRule":
@@ -432,6 +440,8 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{r0}, err
 	case "UpdateRuleProvider":
 		return []any{}, api.UpdateRuleProvider(args[0].Interface().(string))
+	case "UpdateAllRuleProviders":
+		return []any{}, api.UpdateAllRuleProviders()
 	case "ProbeExits":
 		return []any{}, api.ProbeExits()
 	case "RefreshNetwork":

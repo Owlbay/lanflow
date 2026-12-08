@@ -48,6 +48,9 @@ type indexEntry struct {
 	HomePage        string    `json:"homePage,omitempty"`
 	TimeoutSec      int       `json:"timeoutSec,omitempty"`
 	Overrides       []string  `json:"overrides,omitempty"`
+	ETag            string    `json:"etag,omitempty"`
+	LastModified    string    `json:"lastModified,omitempty"`
+	ContentHash     string    `json:"contentHash,omitempty"`
 }
 
 // fileIndex is the on-disk form of profiles.json.
@@ -63,6 +66,7 @@ func toEntry(s model.Subscription) indexEntry {
 		UpdatedAt: s.UpdatedAt, LastError: s.LastError, AutoUpdateHours: s.AutoUpdateHours,
 		UserAgent: s.UserAgent, ViaProxy: s.ViaProxy, HomePage: s.HomePage, TimeoutSec: s.TimeoutSec,
 		Overrides: append([]string(nil), s.Overrides...),
+		ETag: s.ETag, LastModified: s.LastModified, ContentHash: s.ContentHash,
 	}
 }
 
@@ -73,6 +77,7 @@ func (e indexEntry) toModel(current string) model.Subscription {
 		Expire: e.Expire, UpdatedAt: e.UpdatedAt, LastError: e.LastError,
 		AutoUpdateHours: e.AutoUpdateHours, UserAgent: e.UserAgent, ViaProxy: e.ViaProxy,
 		HomePage: e.HomePage, TimeoutSec: e.TimeoutSec, Overrides: append([]string(nil), e.Overrides...),
+		ETag: e.ETag, LastModified: e.LastModified, ContentHash: e.ContentHash,
 	}
 }
 
@@ -397,6 +402,33 @@ func (s *store) put(sub model.Subscription) (model.Subscription, error) {
 	}
 	out := entry.toModel(s.index.Current)
 	out.Updating = sub.Updating
+	return out, nil
+}
+
+func (s *store) update(id string, fn func(*model.Subscription)) (model.Subscription, error) {
+	if !validID(id) {
+		return model.Subscription{}, fmt.Errorf("订阅 ID 无效：%q", id)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.find(id)
+	if i < 0 {
+		return model.Subscription{}, fmt.Errorf("订阅不存在（%s），可能已被删除", id)
+	}
+	cur := s.index.Subscriptions[i].toModel(s.index.Current)
+	if fn != nil {
+		fn(&cur)
+	}
+	cur.ID = id
+	entry := toEntry(cur)
+	backup := s.index.Subscriptions[i]
+	s.index.Subscriptions[i] = entry
+	if err := s.saveIndex(); err != nil {
+		s.index.Subscriptions[i] = backup
+		return model.Subscription{}, err
+	}
+	out := entry.toModel(s.index.Current)
+	out.Updating = cur.Updating
 	return out, nil
 }
 

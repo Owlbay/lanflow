@@ -21,6 +21,15 @@ func init() {
 			"订阅链接无效":                               "Invalid subscription URL",
 			"订阅链接无效。":                              "Invalid subscription URL.",
 			"订阅链接被安全策略拦截：%v":                       "Subscription URL blocked by security policy: %v",
+
+			// Lifecycle, Subscriptions, Providers & Stats (Wave 3C)
+			"已回滚至上次可用配置":                                           "Rolled back to last working configuration",
+			"新配置启动内核失败，已自动回滚到上一次正常运行的配置并启动。":                     "New configuration failed to start the core; rolled back to the last working configuration and started.",
+			"%s。%s将在 %s 后自动重试启动（第 %d/%d 次）。":                       "%s. %sWill retry starting automatically in %s (attempt %d/%d).",
+			"%s。%s短时间内连续崩溃次数过多，已暂停自动重启，请在「日志」中查看原因后手动启动。": "%s. %sToo many crashes in a short time; automatic restart paused. Check Logs and start manually.",
+			"以下代理集合更新失败：%s":                                        "These proxy providers failed to update: %s",
+			"以下规则集更新失败：%s":                                         "These rule providers failed to update: %s",
+			"不支持的导出格式：%q":                                          "Unsupported export format: %q",
 		}
 	})
 }

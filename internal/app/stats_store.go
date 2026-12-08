@@ -163,11 +163,11 @@ func monthToFile(month string, days []*statsDay, now time.Time) statsMonthFile {
 	return f
 }
 
-// gzipJSON marshals v as JSON and compresses it. DefaultCompression: the
-// best level costs several times the CPU for a few percent.
-func gzipJSON(v any) ([]byte, error) {
+// gzipJSON marshals v as JSON and compresses it at the given gzip level
+// (gzip.BestSpeed for hot day files, gzip.DefaultCompression for folded months).
+func gzipJSON(v any, level int) ([]byte, error) {
 	var buf bytes.Buffer
-	zw, err := gzip.NewWriterLevel(&buf, gzip.DefaultCompression)
+	zw, err := gzip.NewWriterLevel(&buf, level)
 	if err != nil {
 		return nil, err
 	}
@@ -226,9 +226,226 @@ func monthOf(date string) string {
 	return date
 }
 
+// retainedSinceLocked is the oldest day key kept as of now (mu held).
+func (s *statsStore) retainedSinceLocked(now time.Time) string {
+	days := s.retentionDays
+	if days <= 0 {
+		days = statsRetentionDays
+	}
+	return startOfDay(now).AddDate(0, 0, 1-days).Format(statsDayLayout)
+}
+
 // retainedSince is the oldest day key kept as of now.
-func retainedSince(now time.Time) string {
-	return startOfDay(now).AddDate(0, 0, 1-statsRetentionDays).Format(statsDayLayout)
+func (s *statsStore) retainedSince(now time.Time) string {
+	s.mu.Lock()
+	oldest := s.retainedSinceLocked(now)
+	s.mu.Unlock()
+	return oldest
+}
+
+// diskStatsFile tracks an indexed stats file on disk for lazy historical
+// loading and background cache eviction.
+type diskStatsFile struct {
+	entry        statsEntry
+	loaded       bool
+	prunedOldest string // boundary month file already inspected at this oldest cutoff
+}
+
+// entryMatchesSince reports whether fe can hold any day >= needSince ("" = all).
+func entryMatchesSince(fe statsEntry, needSince string) bool {
+	if needSince == "" {
+		return true
+	}
+	if fe.month {
+		return fe.key >= monthOf(needSince)
+	}
+	return fe.key >= needSince
+}
+
+// hasUnloadedLocked reports whether any indexed file matching needSince has
+// not yet been loaded into s.days (mu held).
+func (s *statsStore) hasUnloadedLocked(needSince string) bool {
+	for _, df := range s.diskFiles {
+		if !df.loaded && entryMatchesSince(df.entry, needSince) {
+			return true
+		}
+	}
+	return false
+}
+
+// sortStatsEntries orders day files before month files, and compressed files
+// before legacy plain files, so newer writes take precedence when decoding.
+func sortStatsEntries(entries []statsEntry) {
+	sort.Slice(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		if a.month != b.month {
+			return !a.month
+		}
+		if a.old != b.old {
+			return !a.old
+		}
+		return a.path < b.path
+	})
+}
+
+// loadFilesWithFlushLock reads and decodes entries outside s.mu (with flushMu
+// held by the caller) and merges the valid retained days into s.days under s.mu.
+func (s *statsStore) loadFilesWithFlushLock(entries []statsEntry, now time.Time, oldest, curMonth string) {
+	if len(entries) == 0 {
+		return
+	}
+	sortStatsEntries(entries)
+
+	s.mu.Lock()
+	resetGen := s.resetGen
+	s.mu.Unlock()
+
+	type decodedEntry struct {
+		fe      statsEntry
+		days    []*statsDay
+		dropped bool
+		ok      bool
+	}
+	decoded := make([]decodedEntry, 0, len(entries))
+	for _, fe := range entries {
+		data, rerr := os.ReadFile(fe.path)
+		if rerr != nil {
+			decoded = append(decoded, decodedEntry{fe: fe})
+			continue
+		}
+		read, derr := decodeStatsFile(data)
+		if derr != nil {
+			decoded = append(decoded, decodedEntry{fe: fe})
+			continue
+		}
+		var valid []*statsDay
+		dropped := false
+		for _, d := range read {
+			if _, perr := time.Parse(statsDayLayout, d.date); perr != nil {
+				continue
+			}
+			if fe.month && monthOf(d.date) != fe.key || !fe.month && d.date != fe.key {
+				continue // a file holding another day's data is not trusted
+			}
+			if d.date < oldest {
+				dropped = true
+				continue
+			}
+			d.fromDisk = true
+			if !fe.month {
+				d.file = fe.path
+				// Migrate the first version's files; fold the days of a
+				// month that ended into its month file.
+				d.dirty = fe.old || monthOf(d.date) != curMonth
+			}
+			valid = append(valid, d)
+		}
+		decoded = append(decoded, decodedEntry{fe: fe, days: valid, dropped: dropped, ok: true})
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.resetGen != resetGen {
+		return
+	}
+	batch := map[string]*statsDay{}
+	rewrote := false
+	for _, de := range decoded {
+		df := s.diskFiles[de.fe.path]
+		df.entry = de.fe
+		df.loaded = true
+		if de.fe.month && de.ok && !de.dropped {
+			df.prunedOldest = oldest
+		}
+		s.diskFiles[de.fe.path] = df
+		if !de.ok {
+			continue
+		}
+		for _, d := range de.days {
+			if _, exists := batch[d.date]; exists {
+				// Sorted order ensures compressed day > legacy day > month file.
+				continue
+			}
+			batch[d.date] = d
+		}
+		if de.fe.month && de.dropped {
+			s.rewrite[de.fe.key] = true
+			rewrote = true
+			for _, d := range batch {
+				if monthOf(d.date) == de.fe.key {
+					d.dirty = true
+				}
+			}
+			for _, d := range s.days {
+				if monthOf(d.date) == de.fe.key {
+					d.dirty = true
+				}
+			}
+		}
+	}
+	changed := rewrote
+	for k, d := range batch {
+		if cur, ok := s.days[k]; ok {
+			if !cur.fromDisk {
+				// Data recorded before this file loaded stays on top of the file's.
+				mergeStatsDay(cur, d)
+				cur.fromDisk = true
+				cur.dirty = true
+				if cur.file == "" && d.file != "" {
+					cur.file = d.file
+				}
+				changed = true
+			} else if !cur.dirty && cur.file == "" && d.file != "" {
+				// A newer stray day file takes precedence over an unmodified month entry.
+				s.days[k] = d
+				changed = true
+			} else if d.dirty {
+				cur.dirty = true
+			}
+			continue
+		}
+		s.days[k] = d
+		changed = true
+	}
+	if changed {
+		s.histGen++
+		s.gen++
+	}
+}
+
+// ensureLoaded lazily decodes any indexed historical files covering needSince.
+func (s *statsStore) ensureLoaded(needSince string, now time.Time) {
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
+
+	curMonth := now.Format(statsMonthLayout)
+	var toLoad []statsEntry
+	var remove []string
+
+	s.mu.Lock()
+	oldest := s.retainedSinceLocked(now)
+	for path, df := range s.diskFiles {
+		if df.loaded {
+			continue
+		}
+		fe := df.entry
+		if !fe.month && fe.key < oldest || fe.month && fe.key < monthOf(oldest) {
+			delete(s.diskFiles, path)
+			remove = append(remove, fe.path)
+			continue
+		}
+		if entryMatchesSince(fe, needSince) {
+			toLoad = append(toLoad, fe)
+		}
+	}
+	s.mu.Unlock()
+
+	for _, p := range remove {
+		_ = os.Remove(p)
+	}
+	if len(toLoad) > 0 {
+		s.loadFilesWithFlushLock(toLoad, now, oldest, curMonth)
+	}
 }
 
 // statsEntry classifies a file of the stats directory.
@@ -260,11 +477,14 @@ func classifyStatsFile(name string) (e statsEntry, ok bool) {
 	return e, false
 }
 
-// load reads every retained day and deletes the expired ones. A file that
-// does not parse is skipped (and left in place). Days read from the first
-// version's plain files, and days of a past month still in files of their
-// own, are marked dirty so that the next flush rewrites them compactly.
+// load indexes retained stats files, deletes expired files by filename, and
+// eagerly decodes ONLY today's file(s) so startup stays sub-millisecond while
+// guaranteeing flush() never overwrites earlier-today traffic. Historical files
+// are loaded lazily on demand when a wider range is queried or folded.
 func (s *statsStore) load() error {
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
+
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -273,9 +493,12 @@ func (s *statsStore) load() error {
 		return err
 	}
 	now := s.now()
-	oldest := retainedSince(now)
+	oldest := s.retainedSince(now)
+	todayKey := startOfDay(now).Format(statsDayLayout)
 	curMonth := now.Format(statsMonthLayout)
-	days := map[string]*statsDay{}
+
+	var eager []statsEntry
+	lazy := map[string]diskStatsFile{}
 	for _, e := range entries {
 		fe, ok := classifyStatsFile(e.Name())
 		if e.IsDir() || !ok {
@@ -286,68 +509,24 @@ func (s *statsStore) load() error {
 			_ = os.Remove(fe.path)
 			continue
 		}
-		data, rerr := os.ReadFile(fe.path)
-		if rerr != nil {
+		if (!fe.month && fe.key == todayKey) || (fe.month && fe.key == curMonth) {
+			eager = append(eager, fe)
 			continue
 		}
-		read, derr := decodeStatsFile(data)
-		if derr != nil {
-			continue
-		}
-		dropped := false
-		for _, d := range read {
-			if _, perr := time.Parse(statsDayLayout, d.date); perr != nil {
-				continue
-			}
-			if fe.month && monthOf(d.date) != fe.key || !fe.month && d.date != fe.key {
-				continue // a file holding another day's data is not trusted
-			}
-			if d.date < oldest {
-				dropped = true
-				continue
-			}
-			if !fe.month {
-				d.file = fe.path
-				// Migrate the first version's files; fold the days of a
-				// month that ended into its month file.
-				d.dirty = fe.old || monthOf(d.date) != curMonth
-			}
-			if prev, ok := days[d.date]; ok {
-				// The same day in two files (a month file and a stray day
-				// file): the day file is the newer write.
-				if prev.file == "" {
-					days[d.date] = d
-				}
-				continue
-			}
-			days[d.date] = d
-		}
-		if fe.month && dropped {
-			// Rewrite the month without the expired days (or remove it).
-			for _, d := range days {
-				if monthOf(d.date) == fe.key {
-					d.dirty = true
-				}
-			}
-			s.mu.Lock()
-			s.rewrite[fe.key] = true
-			s.mu.Unlock()
-		}
+		lazy[fe.path] = diskStatsFile{entry: fe, loaded: false}
 	}
+
 	s.mu.Lock()
-	s.histGen++
-	for k, d := range days {
-		if cur, ok := s.days[k]; ok {
-			// Data recorded before load finished stays on top of the file's.
-			mergeStatsDay(cur, d)
-			cur.dirty = true
-			cur.file = d.file
-			continue
+	for path, df := range lazy {
+		if prev, ok := s.diskFiles[path]; !ok || !prev.loaded {
+			s.diskFiles[path] = df
 		}
-		s.days[k] = d
 	}
-	s.gen++
 	s.mu.Unlock()
+
+	if len(eager) > 0 {
+		s.loadFilesWithFlushLock(eager, now, oldest, curMonth)
+	}
 	return nil
 }
 
@@ -384,30 +563,118 @@ func mergeStatsDay(into, from *statsDay) {
 }
 
 // flush writes what changed and drops the expired days: a dirty day of
-// the current month to its own file, the days of any other month with a
-// dirty day to that month's file (removing their day files). Only the
-// conversion to the file form (a copy) runs under the lock; marshalling,
-// compression and the disk writes run outside it. A write that fails
-// marks its days dirty again (and keeps the files it would replace), so
-// the next flush retries instead of losing them. flushMu keeps reset out
-// for the whole flush.
+// the current month to its own file (compressed with gzip.BestSpeed), the days
+// of any other month with a dirty day to that month's file (compressed with
+// gzip.DefaultCompression, removing their day files). Only the conversion to
+// the file form (a copy) runs under the lock; marshalling, compression and the
+// disk writes run outside it. A write that fails marks its days dirty again
+// (and keeps the files it would replace), so the next flush retries instead of
+// losing them. flushMu keeps reset out for the whole flush.
 func (s *statsStore) flush() error {
 	s.flushMu.Lock()
 	defer s.flushMu.Unlock()
 	now := s.now()
-	oldest := retainedSince(now)
 	curMonth := now.Format(statsMonthLayout)
+	var remove []string // expired or replaced files
+
+	// First pass: prune completely expired unloaded files by filename and
+	// identify any unloaded files that must be decoded before flushing (legacy
+	// migration, past-month folding, boundary-month expiry, or dirty days with
+	// unloaded disk backing).
+	var toLoad []statsEntry
+	s.mu.Lock()
+	oldest := s.retainedSinceLocked(now)
+	monthsToLoad := map[string]bool{}
+	dirtyCurrentDays := map[string]bool{}
+	for m := range s.rewrite {
+		monthsToLoad[m] = true
+	}
+	for k, d := range s.days {
+		if k < oldest {
+			if d.file == "" {
+				monthsToLoad[monthOf(k)] = true
+			}
+			continue
+		}
+		m := monthOf(k)
+		if m != curMonth {
+			if d.dirty || d.file != "" {
+				monthsToLoad[m] = true
+			}
+		} else if d.dirty && !d.fromDisk {
+			dirtyCurrentDays[k] = true
+		}
+	}
+	seenLoad := map[string]bool{}
+	addLoad := func(fe statsEntry) {
+		if !seenLoad[fe.path] {
+			seenLoad[fe.path] = true
+			toLoad = append(toLoad, fe)
+		}
+	}
+	for path, df := range s.diskFiles {
+		if df.loaded {
+			continue
+		}
+		fe := df.entry
+		if !fe.month && fe.key < oldest || fe.month && fe.key < monthOf(oldest) {
+			delete(s.diskFiles, path)
+			remove = append(remove, fe.path)
+			continue
+		}
+		if !fe.month && (fe.old || monthOf(fe.key) != curMonth) {
+			addLoad(fe)
+			if monthOf(fe.key) != curMonth {
+				monthsToLoad[monthOf(fe.key)] = true
+			}
+			continue
+		}
+		if fe.month && fe.key == monthOf(oldest) && oldest > fe.key+"-01" && df.prunedOldest < oldest {
+			addLoad(fe)
+			continue
+		}
+		if !fe.month && dirtyCurrentDays[fe.key] {
+			addLoad(fe)
+			continue
+		}
+		if fe.month && fe.key == curMonth && len(dirtyCurrentDays) > 0 {
+			addLoad(fe)
+		}
+	}
+	if len(monthsToLoad) > 0 {
+		for _, df := range s.diskFiles {
+			if df.loaded {
+				continue
+			}
+			fe := df.entry
+			m := fe.key
+			if !fe.month {
+				m = monthOf(fe.key)
+			}
+			if monthsToLoad[m] {
+				addLoad(fe)
+			}
+		}
+	}
+	s.mu.Unlock()
+
+	if len(toLoad) > 0 {
+		s.loadFilesWithFlushLock(toLoad, now, oldest, curMonth)
+	}
+
 	type pending struct {
 		path   string
-		file   any // statsDayFile or statsMonthFile
+		key    string // day or month key for diskFiles indexing
+		file   any    // statsDayFile or statsMonthFile
+		level  int    // gzip compression level
 		days   []*statsDay
 		files  []string // each day's file before this flush (restored on failure)
 		month  string   // a past month's file ("" for a day file)
 		remove []string // files this write replaces, removed once it succeeded
 	}
 	var writes []pending
-	var remove []string // expired files
 	s.mu.Lock()
+	s.dirtyBytes = 0
 	months := map[string]bool{} // past months to rewrite
 	for m := range s.rewrite {
 		months[m] = true
@@ -418,6 +685,7 @@ func (s *statsStore) flush() error {
 		if k < oldest {
 			delete(s.days, k)
 			if d.file != "" {
+				delete(s.diskFiles, d.file)
 				remove = append(remove, d.file)
 			} else {
 				months[monthOf(k)] = true
@@ -438,7 +706,7 @@ func (s *statsStore) flush() error {
 			continue
 		}
 		path := s.dayFile(k)
-		w := pending{path: path, file: d.toFile(now), days: []*statsDay{d}, files: []string{d.file}}
+		w := pending{path: path, key: k, file: d.toFile(now), level: gzip.BestSpeed, days: []*statsDay{d}, files: []string{d.file}}
 		if d.file != "" && d.file != path {
 			w.remove = append(w.remove, d.file) // the first version's plain file
 		}
@@ -449,10 +717,12 @@ func (s *statsStore) flush() error {
 	for m := range months {
 		days := byMonth[m]
 		if len(days) == 0 {
-			remove = append(remove, s.monthFile(m))
+			mPath := s.monthFile(m)
+			delete(s.diskFiles, mPath)
+			remove = append(remove, mPath)
 			continue
 		}
-		w := pending{path: s.monthFile(m), file: monthToFile(m, days, now), days: days, month: m}
+		w := pending{path: s.monthFile(m), key: m, file: monthToFile(m, days, now), level: gzip.DefaultCompression, days: days, month: m}
 		for _, d := range days {
 			w.files = append(w.files, d.file)
 			d.dirty = false
@@ -469,9 +739,10 @@ func (s *statsStore) flush() error {
 	s.mu.Unlock()
 
 	var first error
+	var succeeded []pending
 	var failed []pending
 	for _, w := range writes {
-		data, err := gzipJSON(w.file)
+		data, err := gzipJSON(w.file, w.level)
 		if err == nil {
 			err = writeFileAtomic(w.path, data, 0o600)
 		}
@@ -482,10 +753,27 @@ func (s *statsStore) flush() error {
 			failed = append(failed, w)
 			continue
 		}
+		succeeded = append(succeeded, w)
 		remove = append(remove, w.remove...)
 	}
-	if len(failed) > 0 {
+	if len(succeeded) > 0 || len(failed) > 0 {
 		s.mu.Lock()
+		for _, w := range succeeded {
+			fe := statsEntry{path: w.path, key: w.key, month: w.month != ""}
+			df := diskStatsFile{entry: fe, loaded: true}
+			if fe.month {
+				df.prunedOldest = oldest
+			}
+			s.diskFiles[w.path] = df
+			for _, p := range w.remove {
+				delete(s.diskFiles, p)
+			}
+			for _, d := range w.days {
+				if s.days[d.date] == d {
+					d.fromDisk = true
+				}
+			}
+		}
 		for _, w := range failed {
 			for i, d := range w.days {
 				if s.days[d.date] != d {
@@ -510,16 +798,21 @@ func (s *statsStore) flush() error {
 
 // reset forgets everything in memory and on disk. The last byte totals of
 // the open connections are kept, so only their future bytes count. It
-// waits for a running flush, which would otherwise write the erased days
-// back.
+// waits for a running flush or lazy load, which would otherwise bring the
+// erased days back.
 func (s *statsStore) reset() error {
 	s.flushMu.Lock()
 	defer s.flushMu.Unlock()
 	s.mu.Lock()
+	s.resetGen++
 	s.days = map[string]*statsDay{}
+	s.diskFiles = map[string]diskStatsFile{}
 	s.cache = map[string]cachedStats{}
 	s.hist = map[string]*statsAgg{}
 	s.rewrite = map[string]bool{}
+	s.dirtyBytes = 0
+	s.lastEmit = time.Time{}
+	s.emitPending = false
 	s.gen++
 	s.histGen++
 	s.mu.Unlock()

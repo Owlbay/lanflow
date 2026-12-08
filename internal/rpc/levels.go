@@ -53,7 +53,8 @@ var methodLevels = map[string]Level{
 	"TestAllDelays":       LevelRead,
 	"SetMainGroup":        LevelWrite,
 	"ProxyProviders":      LevelRead,
-	"UpdateProxyProvider": LevelWrite,
+	"UpdateProxyProvider":     LevelWrite,
+	"UpdateAllProxyProviders": LevelWrite,
 	"HealthCheckProvider": LevelRead,
 	"IconData":            LevelRead,
 
@@ -94,8 +95,9 @@ var methodLevels = map[string]Level{
 	"ProcessIcon":         LevelRead,
 
 	// ---- traffic statistics ----
-	"TrafficStats":      LevelRead,
-	"ResetTrafficStats": LevelDanger,
+	"TrafficStats":       LevelRead,
+	"ExportTrafficStats": LevelRead,
+	"ResetTrafficStats":  LevelDanger,
 
 	// ---- rules ----
 	"SaveCustomRule":     LevelWrite,
@@ -103,7 +105,8 @@ var methodLevels = map[string]Level{
 	"MoveCustomRule":     LevelWrite,
 	"SetRuleDisabled":    LevelWrite,
 	"TestRule":           LevelRead,
-	"UpdateRuleProvider": LevelWrite,
+	"UpdateRuleProvider":     LevelWrite,
+	"UpdateAllRuleProviders": LevelWrite,
 
 	// ---- exits & network ----
 	"ProbeExits":       LevelRead,

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"lanflow/internal/controller"
@@ -310,6 +311,65 @@ func (s *Service) UpdateRuleProvider(name string) error {
 	s.refreshProviders()
 	if err != nil {
 		return fmt.Errorf(i18n.T("更新规则集「%s」失败：%v"), name, err)
+	}
+	return nil
+}
+
+// UpdateAllRuleProviders re-downloads every updatable rule provider in bounded
+// parallel (4 workers) and refreshes the rule providers snapshot once at end.
+func (s *Service) UpdateAllRuleProviders() error {
+	if !s.running() {
+		return errCoreNotRunning
+	}
+	s.mu.RLock()
+	var names []string
+	for _, p := range s.state.provs {
+		if strings.EqualFold(p.VehicleType, "Inline") {
+			continue
+		}
+		names = append(names, p.Name)
+	}
+	s.mu.RUnlock()
+	if len(names) == 0 {
+		return nil
+	}
+	errs := make([]error, len(names))
+	sem := make(chan struct{}, providerUpdateConcurrency)
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, name string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			s.mu.Lock()
+			if s.state.provUpdating == nil {
+				s.state.provUpdating = map[string]bool{}
+			}
+			s.state.provUpdating[name] = true
+			s.mu.Unlock()
+			s.em.emit(TopicRules)
+			defer func() {
+				s.mu.Lock()
+				delete(s.state.provUpdating, name)
+				s.mu.Unlock()
+				s.em.emit(TopicRules)
+			}()
+			ctx, cancel := s.svcCtx(fetchTimeout)
+			errs[i] = s.d.ctrl.UpdateRuleProvider(ctx, name)
+			cancel()
+		}(i, name)
+	}
+	wg.Wait()
+	s.refreshProviders()
+	var failed []string
+	for i, err := range errs {
+		if err != nil {
+			failed = append(failed, names[i])
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf(i18n.T("以下规则集更新失败：%s"), strings.Join(failed, i18n.T("、")))
 	}
 	return nil
 }

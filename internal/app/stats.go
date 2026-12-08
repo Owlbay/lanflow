@@ -1,10 +1,14 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"net"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,12 +29,16 @@ import (
 // its bytes counted up to the last sample it appeared in.
 
 const (
-	statsBucketCap     = 500 // buckets kept per dimension per day; the rest folds into StatsOtherKey
-	statsRetentionDays = 90
-	statsSeriesDays    = 30
-	statsFlushInterval = time.Minute
-	statsIPCacheMax    = 4096
-	statsDayLayout     = "2006-01-02"
+	statsBucketCap        = 500 // buckets kept per dimension per day; the rest folds into StatsOtherKey
+	statsRetentionDays    = 90
+	statsRetentionMinDays = 1
+	statsRetentionMaxDays = 3650
+	statsSeriesDays       = 30
+	statsFlushInterval    = 5 * time.Minute
+	statsDirtyFlushBytes  = 50 << 20 // 50 MiB dirty byte delta triggers an early flush
+	statsEmitInterval     = 2 * time.Second
+	statsIPCacheMax       = 4096
+	statsDayLayout        = "2006-01-02"
 )
 
 // statsSample is the last byte totals seen for one connection ID.
@@ -41,11 +49,12 @@ type statsSample struct {
 
 // statsDay is one day of aggregates.
 type statsDay struct {
-	date  string // statsDayLayout, local time
-	hours [24]model.StatsPoint
-	dims  map[model.StatsDimension]map[string]model.StatsBucket
-	dirty bool
-	file  string // the day's own file on disk, "" when it lives in its month's file or nowhere yet
+	date     string // statsDayLayout, local time
+	hours    [24]model.StatsPoint
+	dims     map[model.StatsDimension]map[string]model.StatsBucket
+	dirty    bool
+	fromDisk bool   // true once disk contents for this day are represented in memory
+	file     string // the day's own file on disk, "" when it lives in its month's file or nowhere yet
 }
 
 func newStatsDay(date string) *statsDay {
@@ -60,8 +69,15 @@ type statsStore struct {
 	now     func() time.Time
 	country func(ip string) string // ISO code of a destination IP, "" when unknown
 
-	days     map[string]*statsDay
-	prev     map[string]statsSample // by connection ID
+	days          map[string]*statsDay
+	diskFiles     map[string]diskStatsFile // indexed on-disk stats files by full path
+	retentionDays int                      // configured retention window (default statsRetentionDays)
+	resetGen      uint64                   // bumps on reset() to guard lazy loads against stale reads
+	dirtyBytes    int64                    // byte delta accumulated since last flush trigger
+	flushWake     chan struct{}            // non-blocking wakeup for loop() on large dirty byte delta
+	lastEmit      time.Time                // last TopicStats emit from connection stream
+	emitPending   bool                     // throttled record() change waiting for next TopicStats emit
+	prev          map[string]statsSample   // by connection ID
 	prevSeq  uint64                 // monotonic tick for in-place prev pruning
 	ips      map[string]string      // destination IP → country code
 	gen      uint64                 // bumps on every change; the snapshot cache keys on it
@@ -84,9 +100,9 @@ type statsStore struct {
 	logf     func(format string, args ...any)
 	flushErr string
 
-	// flushMu serializes flush and reset, so a reset cannot slip in
-	// between a flush's snapshot and its writes (which would bring the
-	// erased data back).
+	// flushMu serializes load, lazy historical loading, flush, reset and
+	// eviction, so a reset cannot slip in between a flush's snapshot and
+	// its writes (or a lazy load's read and its merge).
 	flushMu sync.Mutex
 }
 
@@ -105,8 +121,53 @@ func newStatsStore(dir string, now func() time.Time, country func(ip string) str
 	if country == nil {
 		country = func(string) string { return "" }
 	}
-	return &statsStore{dir: dir, now: now, country: country, days: map[string]*statsDay{}, prev: map[string]statsSample{},
-		ips: map[string]string{}, cache: map[string]cachedStats{}, rewrite: map[string]bool{}, hist: map[string]*statsAgg{}}
+	return &statsStore{
+		dir:           dir,
+		now:           now,
+		country:       country,
+		days:          map[string]*statsDay{},
+		diskFiles:     map[string]diskStatsFile{},
+		retentionDays: statsRetentionDays,
+		flushWake:     make(chan struct{}, 1),
+		prev:          map[string]statsSample{},
+		ips:           map[string]string{},
+		cache:         map[string]cachedStats{},
+		rewrite:       map[string]bool{},
+		hist:          map[string]*statsAgg{},
+	}
+}
+
+// setRetentionDays updates the stats retention window, clamped to
+// [statsRetentionMinDays, statsRetentionMaxDays].
+func (s *statsStore) setRetentionDays(days int) {
+	if days < statsRetentionMinDays {
+		days = statsRetentionMinDays
+	} else if days > statsRetentionMaxDays {
+		days = statsRetentionMaxDays
+	}
+	s.mu.Lock()
+	s.retentionDays = days
+	s.mu.Unlock()
+}
+
+// shouldEmit reports whether the connection stream should emit TopicStats now,
+// throttling steady-state updates to statsEmitInterval while emitting the
+// leading edge immediately and flushing any trailing throttled change.
+func (s *statsStore) shouldEmit(changed bool, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if changed {
+		s.emitPending = true
+	}
+	if !s.emitPending {
+		return false
+	}
+	if !s.lastEmit.IsZero() && !now.Before(s.lastEmit) && now.Sub(s.lastEmit) < statsEmitInterval {
+		return false
+	}
+	s.emitPending = false
+	s.lastEmit = now
+	return true
 }
 
 // record accounts one snapshot of the active connections taken at now and
@@ -149,6 +210,7 @@ func (s *statsStore) record(conns []model.Connection, now time.Time) bool {
 	s.prevSeq++
 	seq := s.prevSeq
 	changed := false
+	var addedBytes int64
 	var day *statsDay
 	hour := now.Hour()
 	for _, c := range conns {
@@ -175,6 +237,7 @@ func (s *statsStore) record(conns []model.Connection, now time.Time) bool {
 			day = s.dayLocked(now)
 		}
 		changed = true
+		addedBytes += du + dd
 		pt := &day.hours[hour]
 		pt.Upload += du
 		pt.Download += dd
@@ -190,6 +253,14 @@ func (s *statsStore) record(conns []model.Connection, now time.Time) bool {
 	}
 	if changed {
 		day.dirty = true
+		s.dirtyBytes += addedBytes
+		if s.dirtyBytes >= statsDirtyFlushBytes {
+			s.dirtyBytes = 0
+			select {
+			case s.flushWake <- struct{}{}:
+			default:
+			}
+		}
 		s.gen++
 		if day.date != s.dateKeyLocked(s.now()) {
 			s.histGen++ // a late sample for a day already in the history
@@ -387,7 +458,28 @@ func rangeStart(rangeKey string, now time.Time) time.Time {
 	}
 }
 
-// snapshot builds (or serves from the cache) the statistics of rangeKey.
+// statsNeedSince returns the earliest day key required to serve rangeKey
+// (including the 30-day chart series for non-Today ranges), or "" for StatsAll.
+func statsNeedSince(rangeKey string, now time.Time) string {
+	switch rangeKey {
+	case model.StatsAll:
+		return ""
+	case model.StatsWeek, model.StatsMonth:
+		since := rangeStart(rangeKey, now)
+		seriesStart := startOfDay(now).AddDate(0, 0, 1-statsSeriesDays)
+		if seriesStart.Before(since) {
+			since = seriesStart
+		}
+		return since.Format(statsDayLayout)
+	default:
+		return startOfDay(now).Format(statsDayLayout)
+	}
+}
+
+// snapshot builds (or serves from the cache) the statistics of rangeKey,
+// lazily loading any historical files covering the requested range.
+// Returned TrafficStats slices and maps are immutable snapshots and must not
+// be mutated by callers.
 func (s *statsStore) snapshot(rangeKey string) model.TrafficStats {
 	switch rangeKey {
 	case model.StatsWeek, model.StatsMonth, model.StatsAll:
@@ -395,15 +487,33 @@ func (s *statsStore) snapshot(rangeKey string) model.TrafficStats {
 		rangeKey = model.StatsToday
 	}
 	now := s.now()
+	needSince := statsNeedSince(rangeKey, now)
 	hour := now.Format("2006-01-02T15")
+
+	s.mu.Lock()
+	if !s.hasUnloadedLocked(needSince) {
+		if c, ok := s.cache[rangeKey]; ok && c.gen == s.gen && c.hour == hour {
+			st := c.st
+			s.mu.Unlock()
+			return st
+		}
+		st := s.buildLocked(rangeKey, now)
+		s.cache[rangeKey] = cachedStats{gen: s.gen, hour: hour, st: st}
+		s.mu.Unlock()
+		return st
+	}
+	s.mu.Unlock()
+
+	s.ensureLoaded(needSince, now)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c, ok := s.cache[rangeKey]; ok && c.gen == s.gen && c.hour == hour {
-		return copyStats(c.st)
+		return c.st
 	}
 	st := s.buildLocked(rangeKey, now)
 	s.cache[rangeKey] = cachedStats{gen: s.gen, hour: hour, st: st}
-	return copyStats(st)
+	return st
 }
 
 // statsAgg is the running sum of some days: totals, the earliest day and
@@ -460,15 +570,6 @@ func (a *statsAgg) addBuckets(dim model.StatsDimension, m map[string]model.Stats
 	}
 }
 
-// clone returns a copy that can take more days without touching a.
-func (a *statsAgg) clone() *statsAgg {
-	out := &statsAgg{totals: a.totals, first: a.first, merged: make(map[model.StatsDimension]map[string]model.StatsBucket, len(a.merged))}
-	for dim, m := range a.merged {
-		out.addBuckets(dim, m)
-	}
-	return out
-}
-
 // histLocked returns the aggregate of the days in [sinceKey, todayKey),
 // built once per range and day and kept until a past day changes.
 func (s *statsStore) histLocked(rangeKey, sinceKey, todayKey string) *statsAgg {
@@ -487,8 +588,22 @@ func (s *statsStore) histLocked(rangeKey, sinceKey, todayKey string) *statsAgg {
 	return h
 }
 
+// mergeStatsBucket folds add into base without allocating.
+func mergeStatsBucket(base, add model.StatsBucket) model.StatsBucket {
+	base.Requests += add.Requests
+	base.Upload += add.Upload
+	base.Download += add.Download
+	if add.LastSeen.After(base.LastSeen) {
+		base.LastSeen = add.LastSeen
+		if add.Detail != "" {
+			base.Detail = add.Detail
+		}
+	}
+	return base
+}
+
 // buildLocked computes the statistics of rangeKey as of now: the cached
-// history of the range plus today.
+// history of the range merged directly with today without cloning historical maps.
 func (s *statsStore) buildLocked(rangeKey string, now time.Time) model.TrafficStats {
 	since := rangeStart(rangeKey, now)
 	st := model.TrafficStats{Range: rangeKey, Since: since, Buckets: map[model.StatsDimension][]model.StatsBucket{}, Days: len(s.days)}
@@ -498,30 +613,107 @@ func (s *statsStore) buildLocked(rangeKey string, now time.Time) model.TrafficSt
 	}
 	today := startOfDay(now)
 	todayKey := today.Format(statsDayLayout)
-	var agg *statsAgg
-	if sinceKey >= todayKey {
-		agg = newStatsAgg() // today only: no history to keep
-	} else {
-		agg = s.histLocked(rangeKey, sinceKey, todayKey).clone()
-	}
+
+	var recent []*statsDay
 	for k, d := range s.days {
 		// today, and any day after it (a clock that went back)
 		if k >= todayKey && k >= sinceKey {
-			agg.add(d)
+			recent = append(recent, d)
 		}
 	}
-	st.Totals.Upload, st.Totals.Download, st.Totals.Requests = agg.totals.Upload, agg.totals.Download, agg.totals.Requests
-	if since.IsZero() && agg.first != "" {
-		if t, err := time.ParseInLocation(statsDayLayout, agg.first, now.Location()); err == nil {
+
+	var hist *statsAgg
+	if sinceKey < todayKey {
+		hist = s.histLocked(rangeKey, sinceKey, todayKey)
+	}
+
+	var first string
+	if hist != nil {
+		st.Totals.Upload = hist.totals.Upload
+		st.Totals.Download = hist.totals.Download
+		st.Totals.Requests = hist.totals.Requests
+		first = hist.first
+	}
+
+	var recentDims map[model.StatsDimension]map[string]model.StatsBucket
+	if len(recent) == 1 {
+		d := recent[0]
+		if first == "" || d.date < first {
+			first = d.date
+		}
+		for _, h := range d.hours {
+			st.Totals.Upload += h.Upload
+			st.Totals.Download += h.Download
+			st.Totals.Requests += h.Requests
+		}
+		recentDims = d.dims
+	} else if len(recent) > 1 {
+		ra := newStatsAgg()
+		for _, d := range recent {
+			ra.add(d)
+		}
+		st.Totals.Upload += ra.totals.Upload
+		st.Totals.Download += ra.totals.Download
+		st.Totals.Requests += ra.totals.Requests
+		if ra.first != "" && (first == "" || ra.first < first) {
+			first = ra.first
+		}
+		recentDims = ra.merged
+	}
+
+	if since.IsZero() && first != "" {
+		if t, err := time.ParseInLocation(statsDayLayout, first, now.Location()); err == nil {
 			st.Since = t
 		}
 	}
-	for dim, m := range agg.merged {
-		out := make([]model.StatsBucket, 0, len(m))
-		for _, b := range m {
-			out = append(out, b)
-			if dim == model.StatsDevice && b.Key != model.StatsOtherKey {
-				st.Totals.Devices++
+
+	var histDims map[model.StatsDimension]map[string]model.StatsBucket
+	if hist != nil {
+		histDims = hist.merged
+	}
+	for _, dim := range model.StatsDimensions {
+		hm := histDims[dim]
+		rm := recentDims[dim]
+		if len(hm) == 0 && len(rm) == 0 {
+			continue
+		}
+		var out []model.StatsBucket
+		switch {
+		case len(hm) == 0:
+			out = make([]model.StatsBucket, 0, len(rm))
+			for _, b := range rm {
+				out = append(out, b)
+				if dim == model.StatsDevice && b.Key != model.StatsOtherKey {
+					st.Totals.Devices++
+				}
+			}
+		case len(rm) == 0:
+			out = make([]model.StatsBucket, 0, len(hm))
+			for _, b := range hm {
+				out = append(out, b)
+				if dim == model.StatsDevice && b.Key != model.StatsOtherKey {
+					st.Totals.Devices++
+				}
+			}
+		default:
+			out = make([]model.StatsBucket, 0, len(hm)+len(rm))
+			for key, b := range hm {
+				if rb, ok := rm[key]; ok {
+					b = mergeStatsBucket(b, rb)
+				}
+				out = append(out, b)
+				if dim == model.StatsDevice && b.Key != model.StatsOtherKey {
+					st.Totals.Devices++
+				}
+			}
+			for key, rb := range rm {
+				if _, ok := hm[key]; ok {
+					continue
+				}
+				out = append(out, rb)
+				if dim == model.StatsDevice && rb.Key != model.StatsOtherKey {
+					st.Totals.Devices++
+				}
 			}
 		}
 		sortBuckets(out)
@@ -555,20 +747,10 @@ func (s *statsStore) buildLocked(rangeKey string, now time.Time) model.TrafficSt
 	return st
 }
 
-// copyStats returns st with its own slices, so callers may sort them.
-func copyStats(st model.TrafficStats) model.TrafficStats {
-	out := st
-	out.Series = append([]model.StatsPoint(nil), st.Series...)
-	out.Buckets = make(map[model.StatsDimension][]model.StatsBucket, len(st.Buckets))
-	for dim, bs := range st.Buckets {
-		out.Buckets[dim] = append([]model.StatsBucket(nil), bs...)
-	}
-	return out
-}
-
-// loop flushes dirty days every minute and once more when ctx ends
-// (Shutdown cancels the root context before waiting for the goroutines,
-// and flushes again itself once the connection stream has stopped).
+// loop flushes dirty days every statsFlushInterval (or earlier when dirtyBytes
+// crosses statsDirtyFlushBytes) and once more when ctx ends (Shutdown cancels
+// the root context before waiting for the goroutines, and flushes again itself
+// once the connection stream has stopped).
 func (s *statsStore) loop(ctx context.Context) {
 	t := time.NewTicker(statsFlushInterval)
 	defer t.Stop()
@@ -578,6 +760,8 @@ func (s *statsStore) loop(ctx context.Context) {
 			_ = s.flushLogged()
 			return
 		case <-t.C:
+			_ = s.flushLogged()
+		case <-s.flushWake:
 			_ = s.flushLogged()
 		}
 	}
@@ -643,8 +827,103 @@ func (s *Service) statsCountry(ip string) string {
 	return ""
 }
 
-// trimCaches drops rebuildable aggregate/snapshot caches when the window hides.
+// ExportTrafficStats encodes traffic statistics for rangeKey in the requested
+// format ("csv" or "json", case-insensitive).
+func (s *Service) ExportTrafficStats(rangeKey, format string) ([]byte, error) {
+	return s.stats.export(rangeKey, format)
+}
+
+// SetStatsRetentionDays updates the traffic statistics retention window in days
+// (clamped to [1, 3650]). Expired files are pruned on the next load or flush.
+func (s *Service) SetStatsRetentionDays(days int) {
+	if s.stats != nil {
+		s.stats.setRetentionDays(days)
+	}
+}
+
+// export renders rangeKey statistics as pretty-printed JSON or UTF-8 CSV.
+func (s *statsStore) export(rangeKey, format string) ([]byte, error) {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "json":
+		st := s.snapshot(rangeKey)
+		data, err := json.MarshalIndent(st, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		return append(data, '\n'), nil
+	case "csv":
+		st := s.snapshot(rangeKey)
+		var buf bytes.Buffer
+		w := csv.NewWriter(&buf)
+		if err := w.Write([]string{
+			"dimension", "key", "detail",
+			"upload_bytes", "download_bytes", "total_bytes", "requests",
+		}); err != nil {
+			return nil, err
+		}
+		sinceStr := ""
+		if !st.Since.IsZero() {
+			sinceStr = st.Since.Format(statsDayLayout)
+		}
+		if err := w.Write([]string{
+			"summary",
+			st.Range,
+			sinceStr,
+			strconv.FormatInt(st.Totals.Upload, 10),
+			strconv.FormatInt(st.Totals.Download, 10),
+			strconv.FormatInt(st.Totals.Upload+st.Totals.Download, 10),
+			strconv.FormatInt(st.Totals.Requests, 10),
+		}); err != nil {
+			return nil, err
+		}
+		for _, dim := range model.StatsDimensions {
+			for _, b := range st.Buckets[dim] {
+				key := b.Key
+				if key == model.StatsOtherKey {
+					key = "other"
+				}
+				if err := w.Write([]string{
+					string(dim),
+					csvSafeCell(key),
+					csvSafeCell(b.Detail),
+					strconv.FormatInt(b.Upload, 10),
+					strconv.FormatInt(b.Download, 10),
+					strconv.FormatInt(b.Total(), 10),
+					strconv.FormatInt(b.Requests, 10),
+				}); err != nil {
+					return nil, err
+				}
+			}
+		}
+		w.Flush()
+		if err := w.Error(); err != nil {
+			return nil, err
+		}
+		return buf.Bytes(), nil
+	default:
+		return nil, fmt.Errorf(i18n.T("不支持的导出格式：%q"), format)
+	}
+}
+
+// csvSafeCell neutralizes spreadsheet formula prefixes (=, +, -, @, tab, CR)
+// to prevent CSV injection when the exported file is opened in Excel/Sheets.
+func csvSafeCell(s string) string {
+	if s == "" {
+		return s
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	}
+	return s
+}
+
+// trimCaches drops rebuildable aggregate/snapshot caches and evicts clean
+// historical days backed by disk files when the window hides, keeping
+// background memory proportional to today's traffic.
 func (s *statsStore) trimCaches() {
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.cache) > 0 {
@@ -652,5 +931,50 @@ func (s *statsStore) trimCaches() {
 	}
 	if len(s.hist) > 0 {
 		clear(s.hist)
+	}
+	todayKey := s.dateKeyLocked(s.now())
+
+	// Identify months whose in-memory days have any dirty/today entries or
+	// pending rewrite; month-backed days are only evicted when the whole
+	// month in memory is clean so reloading never races dirty edits.
+	dirtyMonths := map[string]bool{}
+	for k, d := range s.days {
+		if d.dirty || k >= todayKey {
+			dirtyMonths[monthOf(k)] = true
+		}
+	}
+	for m := range s.rewrite {
+		dirtyMonths[m] = true
+	}
+
+	evicted := false
+	for k, d := range s.days {
+		if k >= todayKey || d.dirty {
+			continue
+		}
+		if d.file != "" {
+			if df, ok := s.diskFiles[d.file]; ok {
+				df.loaded = false
+				s.diskFiles[d.file] = df
+				delete(s.days, k)
+				evicted = true
+			}
+			continue
+		}
+		m := monthOf(k)
+		if dirtyMonths[m] {
+			continue
+		}
+		mPath := s.monthFile(m)
+		if df, ok := s.diskFiles[mPath]; ok {
+			df.loaded = false
+			s.diskFiles[mPath] = df
+			delete(s.days, k)
+			evicted = true
+		}
+	}
+	if evicted {
+		s.histGen++
+		s.gen++
 	}
 }

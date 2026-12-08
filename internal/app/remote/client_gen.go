@@ -211,6 +211,11 @@ func (cl *Client) UpdateProxyProvider(name string) (err error) {
 	return
 }
 
+func (cl *Client) UpdateAllProxyProviders() (err error) {
+	err = cl.call("UpdateAllProxyProviders", nil)
+	return
+}
+
 func (cl *Client) HealthCheckProvider(name string) (err error) {
 	err = cl.call("HealthCheckProvider", []any{name})
 	return
@@ -350,6 +355,11 @@ func (cl *Client) TrafficStats(rangeKey string) (res0 model.TrafficStats) {
 	return
 }
 
+func (cl *Client) ExportTrafficStats(rangeKey string, format string) (res0 []byte, err error) {
+	err = cl.call("ExportTrafficStats", []any{rangeKey, format}, &res0)
+	return
+}
+
 func (cl *Client) ResetTrafficStats() (err error) {
 	err = cl.call("ResetTrafficStats", nil)
 	return
@@ -382,6 +392,11 @@ func (cl *Client) TestRule(host string) (res0 model.RuleMatch, err error) {
 
 func (cl *Client) UpdateRuleProvider(name string) (err error) {
 	err = cl.call("UpdateRuleProvider", []any{name})
+	return
+}
+
+func (cl *Client) UpdateAllRuleProviders() (err error) {
+	err = cl.call("UpdateAllRuleProviders", nil)
 	return
 }
 
