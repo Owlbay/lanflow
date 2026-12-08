@@ -18,6 +18,7 @@ func TestSyncChoiceDialog(t *testing.T) {
 	f.Sync().NeedChoice = true
 	e, r := testEnv(f)
 	p := New(e)
+	p.tab = tabSync
 	tt := ui.NewTester(p.View, 1000, 1400)
 	if !tt.HasText("配置同步") || !tt.HasText("同步位置") {
 		t.Fatalf("section missing: %q", tt.Texts())
@@ -58,6 +59,7 @@ func TestSyncBanners(t *testing.T) {
 	}
 	e, r := testEnv(f)
 	p := New(e)
+	p.tab = tabSync
 	tt := ui.NewTester(p.View, 1000, 1600)
 	joined := strings.Join(tt.Texts(), "\n")
 	for _, want := range []string{"第 42 行", "bad rule", "lanflow 2.yaml", "机场 A"} {
@@ -82,6 +84,7 @@ func TestSyncPassphraseSet(t *testing.T) {
 	f.Sync().Status = &model.ConfigSyncStatus{Mode: model.SyncFolder, Dir: "/d", Path: "/d/lanflow.yaml", State: model.SyncStateOK}
 	e, r := testEnv(f)
 	p := New(e)
+	p.tab = tabSync
 	tt := ui.NewTester(p.View, 1000, 1600)
 	if !tt.HasText("用口令加密链接") || !strings.Contains(strings.Join(tt.Texts(), "\n"), "口令丢失后无法恢复") {
 		t.Fatalf("row or its warning missing: %q", tt.Texts())
@@ -138,6 +141,7 @@ func TestSyncPassphraseUnlock(t *testing.T) {
 	f.Sync().Passphrase = "the right one"
 	e, _ := testEnv(f)
 	p := New(e)
+	p.tab = tabSync
 	tt := ui.NewTester(p.View, 1000, 1600)
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "输入同步口令以解锁订阅链接") {
 		t.Fatalf("banner missing: %q", tt.Texts())
@@ -184,6 +188,7 @@ func TestSyncAutoToggleAndManualActions(t *testing.T) {
 	}
 	e, _ := testEnv(f)
 	p := New(e)
+	p.tab = tabSync
 	tt := ui.NewTester(p.View, 1000, 1600)
 	if !tt.HasText("自动同步") || !tt.HasText("立即同步") {
 		t.Fatalf("auto sync controls missing: %q", tt.Texts())
@@ -219,6 +224,7 @@ func TestSyncDirectICloudImportAndPassphrase(t *testing.T) {
 	f.Sync().Passphrase = "open-sesame"
 	e, r := testEnv(f)
 	p := New(e)
+	p.tab = tabSync
 	tt := ui.NewTester(p.View, 1000, 1600)
 	if !tt.HasText("从 iCloud 导入") {
 		t.Fatalf("direct iCloud import button missing: %q", tt.Texts())

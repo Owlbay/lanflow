@@ -871,7 +871,7 @@ func (s *Service) noteConflicts(names []string) {
 	s.setSyncStatus(func(st *model.ConfigSyncStatus) { st.Conflicts = append([]string(nil), names...) })
 	if changed && len(names) > 0 {
 		s.notify(Notice{Kind: "error", Title: i18n.T("同步文件有冲突副本"),
-			Detail: i18n.Tf("同步文件夹里有 %d 个冲突副本（%s）。请在「设置 › 常规 › 配置同步」中选择保留哪一个；澜流不会自动删除任何副本。", len(names), names[0])})
+			Detail: i18n.Tf("同步文件夹里有 %d 个冲突副本（%s）。请在「设置 › 同步 › 配置同步」中选择保留哪一个；澜流不会自动删除任何副本。", len(names), names[0])})
 	}
 }
 

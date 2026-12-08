@@ -75,21 +75,6 @@ var searchSections = []searchSection{
 		{label: "诊断信息", keywords: "diagnostics zip"},
 		{label: "缓存", keywords: "cache"},
 	}},
-	{tabGeneral, "配置同步", []searchRow{
-		{label: "同步位置", keywords: "icloud sync"},
-		{label: "直接导入", keywords: "icloud import lanflow.yaml", cond: true},
-		{label: "自动同步", keywords: "auto manual sync", cond: true},
-		{label: "同步文件", keywords: "lanflow.yaml sync", cond: true},
-		{label: "用口令加密链接", keywords: "passphrase encrypt", cond: true},
-		{label: "同步口令", keywords: "passphrase", cond: true},
-	}},
-	{tabGeneral, "备份与同步", []searchRow{
-		{label: "WebDAV 网盘", keywords: "webdav"},
-		{label: "密码", keywords: "webdav password", cond: true},
-		{label: "备份", keywords: "backup"},
-		{label: "保留份数", keywords: "backup keep", cond: true},
-		{label: "自动备份", keywords: "backup auto", cond: true},
-	}},
 	{tabGeneral, "关于", []searchRow{
 		{label: "应用更新", keywords: "update version"},
 		{label: "自动检查更新", keywords: "update", cond: true},
@@ -99,6 +84,22 @@ var searchSections = []searchSection{
 		{label: "上报地址", keywords: "feedback url"},
 		{label: "访问令牌", keywords: "feedback token", cond: true},
 		{label: "出错时自动上报", keywords: "feedback crash", cond: true},
+	}},
+	// 同步
+	{tabSync, "配置同步", []searchRow{
+		{label: "同步位置", keywords: "icloud sync"},
+		{label: "直接导入", keywords: "icloud import lanflow.yaml", cond: true},
+		{label: "自动同步", keywords: "auto manual sync", cond: true},
+		{label: "同步文件", keywords: "lanflow.yaml sync", cond: true},
+		{label: "用口令加密链接", keywords: "passphrase encrypt", cond: true},
+		{label: "同步口令", keywords: "passphrase", cond: true},
+	}},
+	{tabSync, "备份与同步", []searchRow{
+		{label: "WebDAV 网盘", keywords: "webdav"},
+		{label: "密码", keywords: "webdav password", cond: true},
+		{label: "备份", keywords: "backup"},
+		{label: "保留份数", keywords: "backup keep", cond: true},
+		{label: "自动备份", keywords: "backup auto", cond: true},
 	}},
 	// 代理
 	{tabProxy, "代理", []searchRow{

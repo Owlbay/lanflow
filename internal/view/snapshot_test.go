@@ -142,6 +142,7 @@ var snapshots = []snapshot{
 	{name: "settings-override", page: env.Settings, arg: "override"},
 	{name: "settings-kernel", page: env.Settings, arg: "kernel"},
 	{name: "settings-advanced", page: env.Settings, arg: "advanced"},
+	{name: "settings-sync", page: env.Settings, arg: "sync"},
 
 	// Dialogs.
 	{name: "dialog-import", page: env.Subs, arg: "import-url"},
@@ -180,10 +181,10 @@ var snapshots = []snapshot{
 	{name: "dialog-export", page: env.Settings, arg: "general", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		clickScrolled(t, tt, i18n.T("导出…"))
 	}},
-	{name: "dialog-webdav", page: env.Settings, arg: "general", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+	{name: "dialog-webdav", page: env.Settings, arg: "sync", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		clickScrolled(t, tt, i18n.T("配置…"))
 	}},
-	{name: "dialog-webdav-list", page: env.Settings, arg: "general", prep: func(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+	{name: "dialog-webdav-list", page: env.Settings, arg: "sync", prep: func(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
 		if err := api.SetWebDAVPassword("secret"); err != nil {
 			t.Fatal(err)
 		}
