@@ -533,6 +533,7 @@ func (s *Service) stopLocked() (err error) {
 	st.TUN = false
 	s.state.runningTUN = false
 	st.Up, st.Down, st.Memory, st.Connections = 0, 0, 0, 0
+	st.ProxyUp, st.ProxyDown, st.DirectUp, st.DirectDown = 0, 0, 0, 0
 	s.setConnsLocked(nil)
 	s.state.routes = nil
 	s.state.tracker = connTracker{}

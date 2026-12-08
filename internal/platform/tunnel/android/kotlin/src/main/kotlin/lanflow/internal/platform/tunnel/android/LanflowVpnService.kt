@@ -82,16 +82,24 @@ class LanflowVpnService : VpnService() {
         }
 
         /** Updates the ongoing foreground notification while the VPN is up. */
-        fun updateNotification(st: NotifyStats) {
-            val s = synchronized(lock) {
-                lastStats = st
-                instance
-            } ?: return
-            if (s.asked) return
+        fun updateNotification(st: NotifyStats) = synchronized(lock) {
+            lastStats = st
+            // Under lock: finish and onDestroy cancel the notice under it,
+            // so no update can bring it back once the service stops.
+            val s = instance ?: return@synchronized
+            if (s.asked || s.noticeGone) return@synchronized
             val pm = s.getSystemService(PowerManager::class.java)
-            if (pm != null && !pm.isInteractive) return
-            val nm = s.getSystemService(NotificationManager::class.java) ?: return
+            if (pm != null && !pm.isInteractive) return@synchronized
+            val nm = s.getSystemService(NotificationManager::class.java) ?: return@synchronized
             nm.notify(NOTICE, s.buildNotification(st))
+        }
+
+        /** Takes or drops the WakeLock of the running service, on the main thread. */
+        fun setWakeLock(on: Boolean) {
+            val s = synchronized(lock) { instance } ?: return
+            Handler(Looper.getMainLooper()).post {
+                if (!s.asked && !s.noticeGone) s.updateWakeLock(on)
+            }
         }
 
         /** Reports whether the current VPN service instance holds an active WakeLock. */
@@ -109,6 +117,10 @@ class LanflowVpnService : VpnService() {
 
     @Volatile
     private var wakeLock: PowerManager.WakeLock? = null
+
+    /** The foreground notice was taken down (finish, onDestroy); guarded by lock. */
+    @Volatile
+    var noticeGone = false
 
     override fun onCreate() {
         super.onCreate()
@@ -145,7 +157,7 @@ class LanflowVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
-    private fun updateWakeLock(enable: Boolean) {
+    fun updateWakeLock(enable: Boolean) {
         if (enable) {
             if (wakeLock?.isHeld == true) return
             val pm = getSystemService(PowerManager::class.java) ?: return
@@ -269,7 +281,7 @@ class LanflowVpnService : VpnService() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(launchIntent())
-            .addAction(Notification.Action.Builder(null as Icon?, "Stop", stopIntent()).build())
+            .addAction(Notification.Action.Builder(null as Icon?, st?.stopLabel?.takeIf { it.isNotEmpty() } ?: "Stop", stopIntent()).build())
         if (!st?.subText.isNullOrEmpty()) {
             nb.setSubText(st?.subText)
         }
@@ -280,7 +292,10 @@ class LanflowVpnService : VpnService() {
     }
 
     private fun foreground() {
-        val st = synchronized(lock) { lastStats }
+        val st = synchronized(lock) {
+            noticeGone = false
+            lastStats
+        }
         val n = buildNotification(st)
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTICE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -289,8 +304,15 @@ class LanflowVpnService : VpnService() {
         }
     }
 
+    /** Removes the notice for good; no later update shows it again. */
+    private fun dropNotice() = synchronized(lock) {
+        noticeGone = true
+        getSystemService(NotificationManager::class.java)?.cancel(NOTICE)
+    }
+
     fun finish() {
         releaseWakeLock()
+        dropNotice()
         if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
         stopSelf()
     }
@@ -305,6 +327,7 @@ class LanflowVpnService : VpnService() {
 
     override fun onDestroy() {
         releaseWakeLock()
+        dropNotice()
         synchronized(lock) {
             if (instance === this) {
                 instance = null

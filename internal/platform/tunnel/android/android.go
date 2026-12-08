@@ -48,6 +48,9 @@ type VPN interface {
 	// UpdateNotification updates the foreground VPN notification with live
 	// split-speed and routing info while the VPN is active.
 	UpdateNotification(st NotifyStats) error
+	// SetWakeLock takes or drops the partial WakeLock of the running VPN
+	// service; without one it does nothing (the next Start says it).
+	SetWakeLock(on bool) error
 	// InstalledApps lists applications installed on the device (excluding
 	// Lanflow itself) for per-app proxy configuration.
 	InstalledApps(ctx context.Context) ([]AppInfo, error)
@@ -95,6 +98,7 @@ type NotifyStats struct {
 	Text      string
 	SubText   string
 	ShowSpeed bool
+	StopLabel string // the stop action's text, in the app's language
 }
 
 // BatteryInfo describes Android power and optimization state.

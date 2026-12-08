@@ -74,6 +74,7 @@ type Service struct {
 	background   atomic.Bool // the window is out of sight (SetBackground, streams.go)
 	trimming     atomic.Bool // a background memory trim is running (SetBackground)
 	notifyBusy   atomic.Bool // an Android notification update is in flight (android.go)
+	notifyAgain  atomic.Bool // a forced update came while one was in flight
 	lastNotify   time.Time   // last Android notification update (guarded by mu)
 
 	probeMu    sync.Mutex // debounces the automatic main-exit probe
@@ -180,29 +181,29 @@ type state struct {
 
 	notices []Notice
 
-	coreBin       string // resolved binary ("" when missing)
-	probePort     int
-	weSetProxy    bool           // Lanflow pointed the system proxy at itself
-	tunRunner     bool           // the manager currently uses the helper runner
-	rootStoppedAt time.Time      // when a helper-run (root) core last went away; see portwait.go
-	stray         *strayRun      // a core of the previous run found at start (takeover.go)
-	helperOK      bool           // helper.Check passed at last check
-	helperStale   bool           // last Check: installed helper of another version/protocol
-	helperSlow    bool           // last Check timed out: the helper may be there but slow to answer
-	runningTUN    bool           // the running config has TUN enabled
-	coexist       atrust.Info    // aTrust found beside Lanflow (coexist.go)
-	tailscale     tailscale.Info // Tailscale found beside Lanflow (tailscale.go)
-	tsMisses      int            // detections in a row that missed Tailscale while its layer is on
-	tsNotified    bool           // the 「检测到 Tailscale」 toast was shown in this run
-	lastAutoStart time.Time
-	autoFail      map[string]autoUpdateFailure // subscription ID → failed auto updates (subs.go)
-	youDone       bool                         // You() fetched (or being fetched) for this start
-	youBusy       bool                         // a fetchYou loop is running
-	youGen        int                          // bumps to stop an older fetchYou loop
-	hintDone      bool                         // the system-proxy hint bubble was dismissed or the proxy was turned on once (hintFile)
-	hintSaving    bool                         // hintFile write in flight
-	androidBattery model.AndroidBatteryStatus  // Android battery optimization and WakeLock state (android.go)
-	appIcons       map[string][]byte           // cached Android app PNG icons (android.go)
+	coreBin        string // resolved binary ("" when missing)
+	probePort      int
+	weSetProxy     bool           // Lanflow pointed the system proxy at itself
+	tunRunner      bool           // the manager currently uses the helper runner
+	rootStoppedAt  time.Time      // when a helper-run (root) core last went away; see portwait.go
+	stray          *strayRun      // a core of the previous run found at start (takeover.go)
+	helperOK       bool           // helper.Check passed at last check
+	helperStale    bool           // last Check: installed helper of another version/protocol
+	helperSlow     bool           // last Check timed out: the helper may be there but slow to answer
+	runningTUN     bool           // the running config has TUN enabled
+	coexist        atrust.Info    // aTrust found beside Lanflow (coexist.go)
+	tailscale      tailscale.Info // Tailscale found beside Lanflow (tailscale.go)
+	tsMisses       int            // detections in a row that missed Tailscale while its layer is on
+	tsNotified     bool           // the 「检测到 Tailscale」 toast was shown in this run
+	lastAutoStart  time.Time
+	autoFail       map[string]autoUpdateFailure // subscription ID → failed auto updates (subs.go)
+	youDone        bool                         // You() fetched (or being fetched) for this start
+	youBusy        bool                         // a fetchYou loop is running
+	youGen         int                          // bumps to stop an older fetchYou loop
+	hintDone       bool                         // the system-proxy hint bubble was dismissed or the proxy was turned on once (hintFile)
+	hintSaving     bool                         // hintFile write in flight
+	androidBattery model.AndroidBatteryStatus   // Android battery optimization and WakeLock state (android.go)
+	appIcons       map[string][]byte            // cached Android app PNG icons (android.go)
 }
 
 var _ API = (*Service)(nil)

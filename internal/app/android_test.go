@@ -227,6 +227,70 @@ func TestAndroidHostAndVPNRestart(t *testing.T) {
 		!lastOpt.BypassSystemApps || !lastOpt.WakeLock {
 		t.Fatalf("unexpected AppProxyOption: %+v", lastOpt)
 	}
+
+	// The WakeLock alone is applied to the running VPN, without a rebuild.
+	startsBefore = mgrStarts()
+	wl := h.s.Settings()
+	wl.Android.WakeLock = false
+	if err := h.s.UpdateSettings(h.s.Settings(), wl); err != nil {
+		t.Fatal(err)
+	}
+	if got := mgrStarts(); got != startsBefore {
+		t.Fatalf("core restarted on a WakeLock change: %d -> %d", startsBefore, got)
+	}
+	ah.mu.Lock()
+	lastOpt = ah.appProxy[len(ah.appProxy)-1]
+	ah.mu.Unlock()
+	if lastOpt.WakeLock {
+		t.Fatalf("WakeLock off not handed to the host: %+v", lastOpt)
+	}
+}
+
+// The package list only matters to the VPN outside "all".
+func TestAndroidVPNSettingsChanged(t *testing.T) {
+	all := model.AndroidSettings{AppProxyMode: model.AndroidAppProxyAll}
+	allPkgs := all
+	allPkgs.AppProxyPackages = []string{"a"}
+	block := model.AndroidSettings{AppProxyMode: model.AndroidAppProxyBlocklist}
+	blockPkgs := block
+	blockPkgs.AppProxyPackages = []string{"a"}
+	wake := all
+	wake.WakeLock = true
+	for _, tc := range []struct {
+		name      string
+		old, next model.AndroidSettings
+		want      bool
+	}{
+		{"packages under all", all, allPkgs, false},
+		{"wake lock", all, wake, false},
+		{"packages under blocklist", block, blockPkgs, true},
+		{"mode", all, block, true},
+		{"mode with packages", allPkgs, blockPkgs, true},
+	} {
+		if got := androidVPNSettingsChanged(tc.old, tc.next); got != tc.want {
+			t.Errorf("%s: changed = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// NotifySpeed defaults to on, so off must survive a save and a load.
+func TestAndroidNotifySpeedOffPersists(t *testing.T) {
+	dir := t.TempDir()
+	set := defaultSettings()
+	if !set.Android.NotifySpeed {
+		t.Fatal("NotifySpeed must default to on")
+	}
+	set.Android.NotifySpeed = false
+	if err := saveSettings(dir, set); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadSettings(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Android.NotifySpeed {
+		t.Fatal("NotifySpeed off came back on after a reload")
+	}
 }
 
 func TestAndroidNotificationThrottleAndBatteryIntervals(t *testing.T) {

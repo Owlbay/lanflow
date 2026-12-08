@@ -106,11 +106,15 @@ func (s *Service) applyAndroidAppProxy(a model.AndroidSettings) {
 	})
 }
 
+// androidVPNSettingsChanged reports whether the VPN must be rebuilt for
+// next: the app routing it was built with changed. The package list only
+// counts outside "all" (where it is not used); the WakeLock is applied to
+// the running service without a rebuild (applyAndroidAppProxy).
 func androidVPNSettingsChanged(old, next model.AndroidSettings) bool {
+	usesPkgs := func(mode string) bool { return mode != "" && mode != model.AndroidAppProxyAll }
 	return old.AppProxyMode != next.AppProxyMode ||
-		!slices.Equal(old.AppProxyPackages, next.AppProxyPackages) ||
-		old.BypassSystemApps != next.BypassSystemApps ||
-		old.WakeLock != next.WakeLock
+		((usesPkgs(old.AppProxyMode) || usesPkgs(next.AppProxyMode)) && !slices.Equal(old.AppProxyPackages, next.AppProxyPackages)) ||
+		old.BypassSystemApps != next.BypassSystemApps
 }
 
 func (s *Service) androidBatteryMode() string {
@@ -159,6 +163,9 @@ func (s *Service) pushAndroidNotification(force bool) {
 	s.mu.Unlock()
 
 	if !s.notifyBusy.CompareAndSwap(false, true) {
+		if force {
+			s.notifyAgain.Store(true) // sent when the one in flight is done
+		}
 		return
 	}
 	group := px.MainGroup
@@ -177,7 +184,10 @@ func (s *Service) pushAndroidNotification(force bool) {
 		Connections: st.Connections,
 	}
 	s.goBackground(func() {
-		defer s.notifyBusy.Store(false)
 		s.d.android.UpdateNotification(ns)
+		s.notifyBusy.Store(false)
+		if s.notifyAgain.Swap(false) {
+			s.pushAndroidNotification(true)
+		}
 	})
 }

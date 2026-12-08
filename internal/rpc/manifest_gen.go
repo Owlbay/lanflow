@@ -184,7 +184,7 @@ var apiMethods = []Method{
 	{Name: "RemoveCaptureLeftoverRoots", Error: true, Level: LevelDanger, Doc: "RemoveCaptureLeftoverRoots deletes leftover Lanflow CA roots from the user's trust store."},
 	{Name: "ExportCACert", Params: []Param{{Name: "path", Type: "string"}}, Error: true, Level: LevelUI, Doc: "ExportCACert writes the root certificate (never the key) as PEM."},
 	{Name: "ExportHAR", Params: []Param{{Name: "path", Type: "string"}, {Name: "withBodies", Type: "bool"}}, Error: true, Level: LevelUI, Doc: "ExportHAR writes the records as HAR 1.2; bodies only with withBodies, credentials masked either way (docs/capture.md §7.4)."},
-	{Name: "InstalledApps", Results: []string{"[]model.InstalledApp"}, Error: true, Level: LevelRead, Doc: "InstalledApps lists applications installed on the device for per-app proxy selection; returns nil on non-Android platforms."},
+	{Name: "InstalledApps", Results: []string{"[]model.InstalledApp"}, Error: true, Level: LevelSensitive, Doc: "InstalledApps lists applications installed on the device for per-app proxy selection; returns nil on non-Android platforms."},
 	{Name: "AppIcon", Params: []Param{{Name: "pkg", Type: "string"}}, Results: []string{"[]byte"}, Level: LevelRead, Doc: "AppIcon returns the launcher icon PNG bytes for an Android package name, or nil when unavailable."},
 	{Name: "AndroidBatteryStatus", Results: []string{"model.AndroidBatteryStatus"}, Level: LevelRead, Doc: "AndroidBatteryStatus returns the current Android battery optimization, power-save mode and WakeLock status (cheap read, TopicStatus)."},
 	{Name: "RequestBatteryUnrestricted", Error: true, Level: LevelUI, Doc: "RequestBatteryUnrestricted asks Android to exempt Lanflow from battery optimizations (system dialog or settings page)."},

@@ -152,6 +152,9 @@ func (s *Service) saveSettingsWith(edit func(cur model.Settings) model.Settings,
 	if err != nil {
 		return s.revertSettings(old, in, err)
 	}
+	if !needRestart && in.Android.WakeLock != old.Android.WakeLock {
+		s.applyAndroidAppProxy(in.Android) // the running VPN takes or drops it
+	}
 	if in.Android.NotifySpeed != old.Android.NotifySpeed || in.Android.BatteryMode != old.Android.BatteryMode {
 		s.pushAndroidNotification(true)
 	}
