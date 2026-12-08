@@ -2,6 +2,7 @@ package subs
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -365,7 +366,7 @@ func TestRevealInFolderForURLAndFileSubscriptions(t *testing.T) {
 	if err := tt.ChooseMenuItem("在访达中显示"); err != nil {
 		t.Fatalf("URL subscription reveal menu failed: %v (menu %q)", err, tt.Menu())
 	}
-	wantURL := api.ConfigDir() + "/profiles/s1.yaml"
+	wantURL := filepath.Join(api.ConfigDir(), "profiles", "s1.yaml")
 	if len(revealed) != 1 || revealed[0] != wantURL {
 		t.Fatalf("revealed = %v, want [%q]", revealed, wantURL)
 	}
