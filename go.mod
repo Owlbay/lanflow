@@ -7,7 +7,7 @@ tool github.com/egoist/mygo/cmd/mygo
 require (
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/andybalholm/brotli v1.3.0
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/egoist/mygo v0.11.1
 	github.com/klauspost/compress v1.20.5
 	github.com/oschwald/maxminddb-golang/v2 v2.9.1
