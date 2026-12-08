@@ -31,12 +31,13 @@ const (
 	tabOverride
 	tabKernel
 	tabAdvanced
+	tabSync
 	tabAgent
 )
 
 var (
-	tabNames = []string{"常规", "代理|设置", "TUN", "DNS", "嗅探", "覆写", "内核", "高级", "Agent"}
-	tabKeys  = []string{"general", "proxy", "tun", "dns", "sniffer", "override", "kernel", "advanced", "agent"}
+	tabNames = []string{"常规", "代理|设置", "TUN", "DNS", "嗅探", "覆写", "内核", "高级", "同步", "Agent"}
+	tabKeys  = []string{"general", "proxy", "tun", "dns", "sniffer", "override", "kernel", "advanced", "sync", "agent"}
 )
 
 // Page holds page-local UI state.
@@ -212,6 +213,8 @@ func (p *Page) View(c *ui.Context) {
 				p.kernel(c, t, s, st)
 			case tabAdvanced:
 				p.advancedTab(c, t, s, st)
+			case tabSync:
+				p.syncTab(c, t, s)
 			case tabAgent:
 				p.agentSection(c, s)
 			}

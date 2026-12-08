@@ -79,7 +79,7 @@ func init() {
 			"无法创建同步文件夹：%v":   "Cannot create the sync folder: %v",
 			"写入同步文件失败：%v":    "Writing the sync file failed: %v",
 			"同步文件有冲突副本":      "The sync file has conflict copies",
-			"同步文件夹里有 %d 个冲突副本（%s）。请在「设置 › 常规 › 配置同步」中选择保留哪一个；澜流不会自动删除任何副本。": "The sync folder has %d conflict copy(ies) (%s). Choose which to keep in Settings › General › Configuration sync; Lanflow never deletes a copy by itself.",
+			"同步文件夹里有 %d 个冲突副本（%s）。请在「设置 › 同步 › 配置同步」中选择保留哪一个；澜流不会自动删除任何副本。": "The sync folder has %d conflict copy(ies) (%s). Choose which to keep in Settings › Sync › Configuration sync; Lanflow never deletes a copy by itself.",
 			"没有找到 iCloud 云盘文件夹。请在系统设置中登录 iCloud 并打开 iCloud 云盘。":             "No iCloud Drive folder found. Sign in to iCloud in System Settings and turn on iCloud Drive.",
 			"请选择同步文件夹。": "Choose a sync folder.",
 			"iCloud 正在下载同步文件夹中已有的 lanflow.yaml，请稍后再试。": "iCloud is downloading the lanflow.yaml already in the sync folder; try again in a moment.",
@@ -94,6 +94,7 @@ func init() {
 			"移走冲突副本失败：%v":                              "Moving the conflict copy away failed: %v",
 
 			// internal/view/settings/configsync.go, internal/view/overview/page.go
+			"同步":   "Sync",
 			"配置同步": "Configuration sync",
 			"把设置、覆写、自定义规则和订阅保存为 lanflow.yaml，放进会同步的文件夹，在多台设备间保持一致；订阅链接留在钥匙串中":   "Keep settings, overrides, custom rules and subscriptions as lanflow.yaml in a synced folder, the same on every device; subscription links stay in the keychain",
 			"把设置、覆写、自定义规则和订阅保存为 lanflow.yaml，放进会同步的文件夹，在多台设备间保持一致；订阅链接留在凭据管理器中": "Keep settings, overrides, custom rules and subscriptions as lanflow.yaml in a synced folder, the same on every device; subscription links stay in Credential Manager",

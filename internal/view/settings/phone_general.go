@@ -131,9 +131,14 @@ func (p *Page) phoneGeneral(c *ui.Context, t *ui.Theme, s model.Settings) {
 		}
 	})
 	p.phoneCacheRows(c)   // 缓存 (caches.go)
-	p.phoneConfigSync(c)  // 配置同步 (configsync.go)
-	p.phoneBackup(c, s)   // 备份与同步 (backup.go)
 	p.phoneAbout(c, t, s) // 关于 (feedback.go)
+}
+
+// phoneSync is 同步 on a phone: 配置同步 (iCloud / folder sync & direct import)
+// and 备份与同步 (WebDAV backup).
+func (p *Page) phoneSync(c *ui.Context, s model.Settings) {
+	p.phoneConfigSync(c) // 配置同步 (configsync.go)
+	p.phoneBackup(c, s)  // 备份与同步 (backup.go)
 }
 
 // phoneAbout is 关于 on a phone: the version, the links as rows, 反馈.

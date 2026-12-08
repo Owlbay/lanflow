@@ -116,7 +116,7 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 	c.frame("system proxy toast", tt)
 
 	// Settings tabs and the dialogs behind them.
-	for _, tab := range []string{"general", "proxy", "dns", "sniffer", "override", "kernel"} {
+	for _, tab := range []string{"general", "proxy", "dns", "sniffer", "override", "kernel", "sync"} {
 		s.navigate(env.Settings, tab)
 		c.frame("settings "+tab, tt)
 	}

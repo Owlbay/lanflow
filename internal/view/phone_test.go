@@ -261,7 +261,7 @@ func TestPhoneSettingsSections(t *testing.T) {
 		if tt.HasText(i18n.T("设置分栏")) {
 			t.Fatalf("%s: the desktop's tabs show", key)
 		}
-		shown := map[string]string{"general": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "kernel": "日志级别", "advanced": "IPv6"}
+		shown := map[string]string{"general": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "kernel": "日志级别", "advanced": "IPv6", "sync": "同步位置"}
 		if want, ok := shown[key]; ok && !tt.HasText(i18n.T(want)) {
 			t.Fatalf("%s does not show %q: %q", key, want, tt.Texts())
 		}
@@ -378,7 +378,17 @@ func TestPhoneTouchTargets(t *testing.T) {
 	}
 	tapTab(t, tt, i18n.T("设置"))
 	for _, p := range []env.Page{env.Rules, env.Net, env.Stats} {
-		info, ok := tt.AccessByRole(ui.RoleButton, env.Title(p))
+		var info ui.AccessInfo
+		var ok bool
+		for range 4 {
+			info, ok = tt.AccessByRole(ui.RoleButton, env.Title(p))
+			if ok && info.Bounds.H >= env.TouchSize {
+				break
+			}
+			tt.Scroll(195, 400, 0, 200)
+			tt.Advance(time.Second)
+			tt.Frame()
+		}
 		if !ok || info.Bounds.H < env.TouchSize {
 			t.Errorf("row %s: %+v (%v)", p, info.Bounds, ok)
 		}
@@ -937,7 +947,8 @@ func TestPhoneSettingsGeneralKernel(t *testing.T) {
 		key  string
 		want []string
 	}{
-		{"general", []string{"外观", "导出设置…", "导入设置…", "导出诊断信息…", "清理缓存", "同步位置", "服务器地址", "保留份数", "立即备份", "测试连接", "服务器上的备份", "上报地址", "访问令牌"}},
+		{"general", []string{"外观", "导出设置…", "导入设置…", "导出诊断信息…", "清理缓存", "上报地址", "访问令牌"}},
+		{"sync", []string{"同步位置", "服务器地址", "保留份数", "立即备份", "测试连接", "服务器上的备份"}},
 		{"kernel", []string{"内核版本", "日志级别", "GeoIP 数据库", "GEOIP 规则使用", "自动更新", "更新地理数据库", "GitHub 镜像", "镜像测速"}},
 	} {
 		open(sec.key)
@@ -972,7 +983,7 @@ func TestPhoneSettingsGeneralKernel(t *testing.T) {
 	}
 
 	// An editor: 用户名 saves on 完成.
-	open("general")
+	open("sync")
 	phoneClick(t, tt, i18n.T("用户名"))
 	if got := s.phoneTitle(); got != i18n.T("用户名") {
 		t.Fatalf("用户名 pushed %q", got)
@@ -988,7 +999,7 @@ func TestPhoneSettingsGeneralKernel(t *testing.T) {
 	if got := api.Settings().WebDAV.User; got != "alice" {
 		t.Fatalf("用户名 saved %q", got)
 	}
-	if got := s.phoneTitle(); got != i18n.T("常规") {
+	if got := s.phoneTitle(); got != i18n.T("同步") {
 		t.Fatalf("完成 left %q open", got)
 	}
 
