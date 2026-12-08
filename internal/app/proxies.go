@@ -392,6 +392,7 @@ func (s *Service) SelectProxy(group, name string) error {
 	s.refreshProxies()
 	s.scheduleMainProbe()
 	s.disconnectGroup(group)
+	s.pushAndroidNotification(true)
 	return nil
 }
 

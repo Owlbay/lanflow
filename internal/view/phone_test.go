@@ -985,3 +985,181 @@ func TestPhoneSettingsGeneralKernel(t *testing.T) {
 		t.Fatalf("日志级别 saved %q", got)
 	}
 }
+
+func TestAndroidMaterialUIAndFeatures(t *testing.T) {
+	mobile.SetLook(mobile.Material)
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+
+	api, s, tt := newPhoneTest(t)
+	s.navigate(env.Overview, "")
+	tt.Frame()
+
+	// 1. FlClash-inspired Material 3 Bento Home dashboard.
+	sw, ok := tt.AccessByRole(ui.RoleSwitch, i18n.T("断开 VPN"))
+	if !ok {
+		sw, ok = tt.AccessByRole(ui.RoleSwitch, i18n.T("连接 VPN"))
+	}
+	if !ok || sw.Bounds.W < 100 || sw.Bounds.H < 100 {
+		t.Fatalf("missing large VPN hero switch: %+v %v", sw.Bounds, ok)
+	}
+	for _, want := range []string{"实时速度", "分流统计", "代理", "直连", "活动连接", "本次流量", "分应用代理", "电池策略"} {
+		if !envtestHasScrolled(tt, i18n.T(want)) {
+			t.Errorf("Material Home missing %q: %q", want, tt.Texts())
+		}
+	}
+
+	clickSwitch := func(label string) {
+		t.Helper()
+		bar, _ := tt.AccessByRole(ui.RoleTab, i18n.T("设置"))
+		barTop := bar.Bounds.Y
+		tt.Advance(time.Second)
+		tt.Frame()
+		for range 16 {
+			info, ok := tt.AccessByRole(ui.RoleSwitch, label)
+			if ok && info.Bounds.W > 0 && info.Bounds.H > 0 && info.Bounds.Y >= 100 && info.Bounds.Y+info.Bounds.H <= barTop-4 {
+				x, y := info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2
+				tt.FingerDown(x, y)
+				tt.FingerUp(x, y)
+				tt.Frame()
+				time.Sleep(30 * time.Millisecond)
+				tt.Frame()
+				return
+			}
+			dy := float32(200)
+			if ok && (info.Bounds.Y < 100 || (info.Bounds.H == 0 && info.Bounds.Y < barTop/2)) {
+				dy = -200
+			}
+			tt.Scroll(195, 400, 0, dy)
+			tt.Advance(time.Second)
+			tt.Frame()
+			tt.Frame()
+		}
+		t.Fatalf("switch %q not reachable: %q", label, tt.Texts())
+	}
+
+	// 2. Per-app proxy flow: jump from Bento quick card -> pick allowlist -> pick Chrome -> show system -> clear.
+	s.navigate(env.Overview, "")
+	tt.Frame()
+	phoneClick(t, tt, i18n.T("分应用代理"))
+	if got := s.phoneTitle(); got != i18n.T("分应用代理") {
+		t.Fatalf("expected pushed 分应用代理 page, got %q", got)
+	}
+	phoneClick(t, tt, i18n.T("仅代理已选应用"))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if api.Settings().Android.AppProxyMode == model.AndroidAppProxyAllowlist && tt.HasText("Chrome") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+		tt.Frame()
+	}
+	if got := api.Settings().Android.AppProxyMode; got != model.AndroidAppProxyAllowlist {
+		t.Fatalf("AppProxyMode = %q, want %q", got, model.AndroidAppProxyAllowlist)
+	}
+	if !tt.HasText("Chrome") {
+		t.Fatalf("installed app list did not load Chrome: %q", tt.Texts())
+	}
+	phoneClick(t, tt, "Chrome")
+	for range 15 {
+		if len(api.Settings().Android.AppProxyPackages) > 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+		tt.Frame()
+	}
+	pkgs := api.Settings().Android.AppProxyPackages
+	if len(pkgs) != 1 || pkgs[0] != "com.android.chrome" {
+		t.Fatalf("AppProxyPackages = %v, want [com.android.chrome]", pkgs)
+	}
+	clickSwitch(i18n.T("显示系统应用"))
+	if !envtestHasScrolled(tt, "Settings") {
+		t.Fatalf("system app Settings not shown after toggling 显示系统应用: %q", tt.Texts())
+	}
+	phoneClick(t, tt, i18n.T("清空"))
+	for range 15 {
+		if len(api.Settings().Android.AppProxyPackages) == 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+		tt.Frame()
+	}
+	if got := api.Settings().Android.AppProxyPackages; len(got) != 0 {
+		t.Fatalf("expected AppProxyPackages cleared, got %v", got)
+	}
+
+	// 3. Notification & Battery controls in 设置 › 常规.
+	s.phoneHub = false
+	s.navigate(env.Settings, "general")
+	tt.Frame()
+	for _, want := range []string{"通知栏实时速度", "电池策略", "保持后台唤醒锁", "系统电池优化", "请求忽略电池优化…"} {
+		if !envtestHasScrolled(tt, i18n.T(want)) {
+			t.Errorf("Material Settings general missing %q: %q", want, tt.Texts())
+		}
+	}
+	s.phoneHub = false
+	s.navigate(env.Settings, "general")
+	tt.Frame()
+	for range 15 {
+		for _, a := range tt.AccessAll() {
+			if a.Role == ui.RoleTabList && a.Name == i18n.T("页面") {
+				continue
+			}
+			switch a.Role {
+			case ui.RoleTextField, ui.RoleComboBox, ui.RolePopUpButton, ui.RoleTabList:
+				t.Errorf("Material general: desktop control %v %q on phone", a.Role, a.Name)
+			}
+		}
+		tt.Scroll(195, 400, 0, 300)
+		tt.Advance(200 * time.Millisecond)
+		tt.Frame()
+	}
+
+	s.navigate(env.Settings, "general")
+	tt.Frame()
+	clickSwitch(i18n.T("通知栏实时速度"))
+	s.navigate(env.Settings, "general")
+	tt.Frame()
+	clickSwitch(i18n.T("保持后台唤醒锁"))
+	s.navigate(env.Settings, "general")
+	tt.Frame()
+	phoneClick(t, tt, i18n.T("电池策略"))
+	phoneClick(t, tt, i18n.T("省电"))
+	phoneClick(t, tt, i18n.T("请求忽略电池优化…"))
+	for range 20 {
+		set := api.Settings().Android
+		bat := api.AndroidBatteryStatus()
+		if !set.NotifySpeed && set.WakeLock && set.BatteryMode == model.AndroidBatteryPowerSaver && bat.IgnoringOptimizations {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+		tt.Frame()
+	}
+	gotAndroid := api.Settings().Android
+	if gotAndroid.NotifySpeed || !gotAndroid.WakeLock || gotAndroid.BatteryMode != model.AndroidBatteryPowerSaver {
+		t.Fatalf("unexpected Android settings after UI updates: %+v", gotAndroid)
+	}
+	if !api.AndroidBatteryStatus().IgnoringOptimizations {
+		t.Fatal("expected battery optimization exemption after clicking request")
+	}
+
+	// 4. English Material 3 coverage across Bento Home, Settings, and pushed App-Proxy page.
+	t.Run("english-material", func(t *testing.T) {
+		i18n.SetLang(i18n.EN)
+		t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+		c := &englishChecker{t: t, data: append(api.DataStrings(), i18n.Autonym(i18n.ZH), "Chrome", "Telegram", "YouTube", "WeChat", "Alipay", "X", "Settings", "Android System WebView"), seen: map[string]bool{}}
+		for _, p := range []env.Page{env.Overview, env.Proxies, env.Subs} {
+			s.phoneHub = false
+			s.navigate(p, "")
+			c.frame("material "+string(p), tt)
+		}
+		s.phoneShowHub()
+		c.frame("material settings hub", tt)
+		for _, key := range []string{"general", "proxy", "proxy:app-proxy"} {
+			s.phoneHub = false
+			s.navigate(env.Settings, key)
+			tt.Frame()
+			time.Sleep(30 * time.Millisecond)
+			c.frame("material settings "+key, tt)
+		}
+	})
+}

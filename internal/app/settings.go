@@ -82,6 +82,11 @@ func defaultSettings() model.Settings {
 			{Name: "Apple", URL: "https://www.apple.com"},
 			{Name: "百度", URL: "https://www.baidu.com"},
 		},
+		Android: model.AndroidSettings{
+			AppProxyMode: model.AndroidAppProxyAll,
+			NotifySpeed:  true,
+			BatteryMode:  model.AndroidBatteryBalanced,
+		},
 	}
 }
 
@@ -180,7 +185,35 @@ func normalizeSettings(s model.Settings) model.Settings {
 	s.Advanced = normalizeAdvanced(s.Advanced, s.MixedPort)
 	s.Tailscale = cleanTailscaleConfig(s.Tailscale)
 	s.TailscaleBuiltin, _ = CheckTailscaleBuiltin(s.TailscaleBuiltin)
+	s.Android = normalizeAndroidSettings(s.Android)
 	return s
+}
+
+func normalizeAndroidSettings(a model.AndroidSettings) model.AndroidSettings {
+	switch a.AppProxyMode {
+	case model.AndroidAppProxyAll, model.AndroidAppProxyAllowlist, model.AndroidAppProxyBlocklist:
+	default:
+		a.AppProxyMode = model.AndroidAppProxyAll
+	}
+	switch a.BatteryMode {
+	case model.AndroidBatteryBalanced, model.AndroidBatteryPerformance, model.AndroidBatteryPowerSaver:
+	default:
+		a.BatteryMode = model.AndroidBatteryBalanced
+	}
+	if len(a.AppProxyPackages) > 0 {
+		seen := make(map[string]bool, len(a.AppProxyPackages))
+		cleaned := make([]string, 0, len(a.AppProxyPackages))
+		for _, pkg := range a.AppProxyPackages {
+			pkg = strings.TrimSpace(pkg)
+			if pkg == "" || seen[pkg] {
+				continue
+			}
+			seen[pkg] = true
+			cleaned = append(cleaned, pkg)
+		}
+		a.AppProxyPackages = cleaned
+	}
+	return a
 }
 
 // saveSettings writes settings.json atomically with mode 0600.

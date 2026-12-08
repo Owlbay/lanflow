@@ -1,0 +1,325 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"lanflow/internal/controller"
+	"lanflow/internal/model"
+	"lanflow/internal/platform/tunnel"
+)
+
+type fakeAndroidHost struct {
+	mu          sync.Mutex
+	appProxy    []tunnel.AppProxyOption
+	notifs      []tunnel.NotificationStats
+	apps        []model.InstalledApp
+	battery     model.AndroidBatteryStatus
+	reqBatteryN int
+	onRequest   func(*fakeAndroidHost)
+}
+
+func (f *fakeAndroidHost) SetAppProxy(opt tunnel.AppProxyOption) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.appProxy = append(f.appProxy, opt)
+}
+
+func (f *fakeAndroidHost) UpdateNotification(st tunnel.NotificationStats) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.notifs = append(f.notifs, st)
+}
+
+func (f *fakeAndroidHost) InstalledApps(context.Context) ([]model.InstalledApp, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]model.InstalledApp(nil), f.apps...), nil
+}
+
+func (f *fakeAndroidHost) BatteryStatus(context.Context) (model.AndroidBatteryStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.battery, nil
+}
+
+func (f *fakeAndroidHost) RequestIgnoreBatteryOptimizations(context.Context) error {
+	f.mu.Lock()
+	f.reqBatteryN++
+	fn := f.onRequest
+	f.mu.Unlock()
+	if fn != nil {
+		fn(f)
+	}
+	return nil
+}
+
+func TestAndroidSettingsNormalization(t *testing.T) {
+	s := defaultSettings()
+	s.Android.AppProxyMode = "invalid-mode"
+	s.Android.BatteryMode = "invalid-battery"
+	s.Android.AppProxyPackages = []string{" com.example.b ", "", "com.example.a", "com.example.b", "   "}
+
+	norm := normalizeSettings(s)
+	if norm.Android.AppProxyMode != model.AndroidAppProxyAll {
+		t.Fatalf("AppProxyMode = %q, want %q", norm.Android.AppProxyMode, model.AndroidAppProxyAll)
+	}
+	if norm.Android.BatteryMode != model.AndroidBatteryBalanced {
+		t.Fatalf("BatteryMode = %q, want %q", norm.Android.BatteryMode, model.AndroidBatteryBalanced)
+	}
+	wantPkgs := []string{"com.example.b", "com.example.a"}
+	if !slices.Equal(norm.Android.AppProxyPackages, wantPkgs) {
+		t.Fatalf("AppProxyPackages = %v, want %v", norm.Android.AppProxyPackages, wantPkgs)
+	}
+}
+
+func TestAndroidSplitSpeedAccounting(t *testing.T) {
+	h := newHarness(t, nil)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	h.s.d.now = func() time.Time { return now }
+
+	// Seed baseline snapshot at t=0.
+	h.s.onConnections(controller.Connections{
+		UploadTotal:   100,
+		DownloadTotal: 200,
+		Connections: []controller.Connection{
+			{ID: "p1", Upload: 100, Download: 100, Chains: []string{"JP-01", "Proxy"}},
+			{ID: "d1", Upload: 50, Download: 100, Chains: []string{"DIRECT"}},
+		},
+	})
+
+	// Advance clock by 2 seconds with +2000 up / +4000 down on proxy, +600 up / +1000 down on direct.
+	now = now.Add(2 * time.Second)
+	h.s.onConnections(controller.Connections{
+		UploadTotal:   2700,
+		DownloadTotal: 5200,
+		Connections: []controller.Connection{
+			{ID: "p1", Upload: 2100, Download: 4100, Chains: []string{"JP-01", "Proxy"}},
+			{ID: "d1", Upload: 650, Download: 1100, Chains: []string{"DIRECT"}},
+		},
+	})
+
+	st := h.s.Status()
+	if st.ProxyUp != 1000 || st.ProxyDown != 2000 {
+		t.Fatalf("proxy speeds = up:%d down:%d, want up:1000 down:2000", st.ProxyUp, st.ProxyDown)
+	}
+	if st.DirectUp != 300 || st.DirectDown != 500 {
+		t.Fatalf("direct speeds = up:%d down:%d, want up:300 down:500", st.DirectUp, st.DirectDown)
+	}
+}
+
+func TestAndroidHostAndVPNRestart(t *testing.T) {
+	saved := onPhone
+	onPhone = func() bool { return true }
+	t.Cleanup(func() { onPhone = saved })
+
+	h := newHarness(t, nil)
+	ah := &fakeAndroidHost{
+		apps: []model.InstalledApp{
+			{Package: "com.android.chrome", Label: "Chrome"},
+			{Package: "com.android.settings", Label: "Settings", System: true},
+		},
+		battery: model.AndroidBatteryStatus{Supported: true, IgnoringOptimizations: false},
+		onRequest: func(f *fakeAndroidHost) {
+			f.mu.Lock()
+			f.battery.IgnoringOptimizations = true
+			f.mu.Unlock()
+		},
+	}
+	h.s.d.android = ah
+
+	apps, err := h.s.InstalledApps()
+	if err != nil || len(apps) != 2 {
+		t.Fatalf("InstalledApps = %v, %v", apps, err)
+	}
+
+	var mu sync.Mutex
+	sawStatus := false
+	off := h.s.OnChange(func(tp Topic) {
+		if tp == TopicStatus {
+			mu.Lock()
+			sawStatus = true
+			mu.Unlock()
+		}
+	})
+	defer off()
+
+	if err := h.s.RequestBatteryUnrestricted(); err != nil {
+		t.Fatal(err)
+	}
+	if !h.s.AndroidBatteryStatus().IgnoringOptimizations {
+		t.Fatal("expected IgnoringOptimizations true after request")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		ok := sawStatus
+		mu.Unlock()
+		if ok {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	if !sawStatus {
+		mu.Unlock()
+		t.Fatal("expected TopicStatus after battery status refresh")
+	}
+	mu.Unlock()
+
+	// Start running core on simulated phone.
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(h.s.Shutdown)
+	mgrStarts := func() int {
+		h.mgr.mu.Lock()
+		defer h.mgr.mu.Unlock()
+		return h.mgr.starts
+	}
+	startsBefore := mgrStarts()
+
+	// Updating notification/battery preferences only must NOT restart the VPN.
+	cur := h.s.Settings()
+	cur.Android.NotifySpeed = false
+	cur.Android.BatteryMode = model.AndroidBatteryPowerSaver
+	if err := h.s.UpdateSettings(h.s.Settings(), cur); err != nil {
+		t.Fatal(err)
+	}
+	if got := mgrStarts(); got != startsBefore {
+		t.Fatalf("core restarted on NotifySpeed/BatteryMode change: %d -> %d", startsBefore, got)
+	}
+
+	// Changing per-app proxy mode/packages/bypass/wakelock MUST update AndroidHost and restart the running VPN.
+	next := h.s.Settings()
+	next.Android.AppProxyMode = model.AndroidAppProxyAllowlist
+	next.Android.AppProxyPackages = []string{"com.android.chrome"}
+	next.Android.BypassSystemApps = true
+	next.Android.WakeLock = true
+	if err := h.s.UpdateSettings(h.s.Settings(), next); err != nil {
+		t.Fatal(err)
+	}
+	if got := mgrStarts(); got <= startsBefore {
+		t.Fatalf("expected VPN restart on per-app proxy change; starts stayed at %d", got)
+	}
+	ah.mu.Lock()
+	lastOpt := ah.appProxy[len(ah.appProxy)-1]
+	ah.mu.Unlock()
+	if lastOpt.Mode != model.AndroidAppProxyAllowlist || !slices.Equal(lastOpt.Packages, []string{"com.android.chrome"}) ||
+		!lastOpt.BypassSystemApps || !lastOpt.WakeLock {
+		t.Fatalf("unexpected AppProxyOption: %+v", lastOpt)
+	}
+}
+
+func TestAndroidNotificationThrottleAndBatteryIntervals(t *testing.T) {
+	saved := onPhone
+	onPhone = func() bool { return true }
+	t.Cleanup(func() { onPhone = saved })
+
+	h := newHarness(t, nil)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	h.s.d.now = func() time.Time { return now }
+
+	ah := &fakeAndroidHost{}
+	h.s.d.android = ah
+
+	h.s.mu.Lock()
+	h.s.state.st.Core = model.CoreRunning
+	h.s.state.st.Mode = model.ModeRule
+	h.s.state.st.ProxyUp = 1024
+	h.s.state.st.ProxyDown = 4096
+	h.s.state.st.DirectUp = 512
+	h.s.state.st.DirectDown = 2048
+	h.s.state.st.Connections = 3
+	h.s.state.settings.Android.BatteryMode = model.AndroidBatteryPerformance
+	h.s.mu.Unlock()
+
+	if got := h.s.connInterval(); got != time.Second {
+		t.Fatalf("performance fg interval = %v, want 1s", got)
+	}
+	h.s.SetBackground(true)
+	if got := h.s.connInterval(); got != 2*time.Second {
+		t.Fatalf("performance bg interval = %v, want 2s", got)
+	}
+	h.s.mu.Lock()
+	h.s.state.settings.Android.BatteryMode = model.AndroidBatteryPowerSaver
+	h.s.mu.Unlock()
+	if got := h.s.connInterval(); got != 8*time.Second {
+		t.Fatalf("powersaver bg interval = %v, want 8s", got)
+	}
+	h.s.SetBackground(false)
+	if got := h.s.connInterval(); got != 2*time.Second {
+		t.Fatalf("powersaver fg interval = %v, want 2s", got)
+	}
+
+	waitNotifCount := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			ah.mu.Lock()
+			n := len(ah.notifs)
+			ah.mu.Unlock()
+			if n >= want {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		ah.mu.Lock()
+		n := len(ah.notifs)
+		ah.mu.Unlock()
+		t.Fatalf("got %d notifications, want >= %d", n, want)
+	}
+
+	// Forced push always sends immediately.
+	h.s.pushAndroidNotification(true)
+	waitNotifCount(1)
+
+	// Unforced push within interval is throttled.
+	now = now.Add(500 * time.Millisecond)
+	h.s.pushAndroidNotification(false)
+	time.Sleep(30 * time.Millisecond)
+	ah.mu.Lock()
+	if len(ah.notifs) != 1 {
+		t.Fatalf("throttled notification count = %d, want 1", len(ah.notifs))
+	}
+	ah.mu.Unlock()
+
+	// Advance past balanced/powersaver interval (4s). In foreground, sends #2.
+	now = now.Add(5 * time.Second)
+	h.s.pushAndroidNotification(false)
+	waitNotifCount(2)
+
+	// Unforced updates are suppressed in background when BatteryMode == powersaver.
+	h.s.SetBackground(true)
+	now = now.Add(10 * time.Second)
+	h.s.pushAndroidNotification(false)
+	time.Sleep(30 * time.Millisecond)
+	ah.mu.Lock()
+	if len(ah.notifs) != 2 {
+		t.Fatalf("powersaver background unforced update sent (%d), want 2", len(ah.notifs))
+	}
+	last := ah.notifs[len(ah.notifs)-1]
+	ah.mu.Unlock()
+	if last.ProxyUp != 1024 || last.ProxyDown != 4096 || last.DirectUp != 512 || last.DirectDown != 2048 || last.Connections != 3 {
+		t.Fatalf("unexpected notification payload: %+v", last)
+	}
+}
+
+func TestAndroidAppPackagesRedactedInFeedback(t *testing.T) {
+	s := defaultSettings()
+	s.Android.AppProxyMode = model.AndroidAppProxyAllowlist
+	s.Android.AppProxyPackages = []string{"com.secret.messenger", "org.example.bank"}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redacted := string(dropPrivateJSON(raw))
+	if strings.Contains(redacted, "com.secret.messenger") || strings.Contains(redacted, "org.example.bank") {
+		t.Fatalf("appProxyPackages leaked into redacted settings: %s", redacted)
+	}
+}

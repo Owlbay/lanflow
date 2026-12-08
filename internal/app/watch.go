@@ -291,6 +291,10 @@ func (s *Service) watchSystem() {
 func (s *Service) Resumed() {
 	s.signalGeoAutoUpdate()
 	s.systemChanged(srcWake, "OS resume event")
+	if s.d.android != nil {
+		s.goBackground(s.refreshAndroidBattery)
+		s.pushAndroidNotification(true)
+	}
 }
 
 // NetworkChanged tells the service the network connection changed.

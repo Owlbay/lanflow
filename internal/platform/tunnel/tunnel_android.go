@@ -17,6 +17,7 @@ import (
 
 	"lanflow/internal/core"
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 	"lanflow/internal/platform/tunnel/android"
 )
 
@@ -212,6 +213,7 @@ type vpnRunner struct {
 	stopping bool
 	cancel   context.CancelFunc // ends the watch of the VPN's events
 	why      error              // set when the VPN went down under the core
+	appProxy AppProxyOption
 }
 
 const stopGrace = 5 * time.Second
@@ -288,13 +290,18 @@ func (r *vpnRunner) Start(ctx context.Context, spec core.Spec) (err error) {
 	}()
 	go r.watch(wctx, v)
 
+	appOpt := r.appProxy
 	fd, err := v.Start(ctx, android.Config{
-		Session:  "Lanflow",
-		MTU:      iface.MTU,
-		Address4: iface.Address4,
-		Address6: iface.Address6,
-		DNS:      iface.DNS,
-		Exclude:  iface.Exclude,
+		Session:          "Lanflow",
+		MTU:              iface.MTU,
+		Address4:         iface.Address4,
+		Address6:         iface.Address6,
+		DNS:              iface.DNS,
+		Exclude:          iface.Exclude,
+		AppMode:          appOpt.Mode,
+		AppPackages:      append([]string(nil), appOpt.Packages...),
+		BypassSystemApps: appOpt.BypassSystemApps,
+		WakeLock:         appOpt.WakeLock,
 	})
 	if err != nil {
 		return err
@@ -470,4 +477,127 @@ func logTail(path string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// SetAppProxy records the per-app routing and WakeLock configuration for the
+// next VPN start.
+func (t *androidTunnel) SetAppProxy(opt AppProxyOption) {
+	t.runner.mu.Lock()
+	t.runner.appProxy = AppProxyOption{
+		Mode:             opt.Mode,
+		Packages:         append([]string(nil), opt.Packages...),
+		BypassSystemApps: opt.BypassSystemApps,
+		WakeLock:         opt.WakeLock,
+	}
+	t.runner.mu.Unlock()
+}
+
+// UpdateNotification formats split proxy/direct speed stats and updates the
+// Android foreground notification.
+func (t *androidTunnel) UpdateNotification(st NotificationStats) {
+	v, err := vpn()
+	if err != nil {
+		return
+	}
+	modeLabel := modeName(st.Mode)
+	title := i18n.Tf("澜流 · %s", modeLabel)
+	if st.Node != "" && st.Mode != model.ModeDirect {
+		title = fmt.Sprintf("%s · %s", title, st.Node)
+	}
+	text := i18n.T("VPN 运行中")
+	if st.ShowSpeed {
+		text = i18n.Tf("代理 ↑%s ↓%s\n直连 ↑%s ↓%s",
+			fmtSpeed(st.ProxyUp), fmtSpeed(st.ProxyDown),
+			fmtSpeed(st.DirectUp), fmtSpeed(st.DirectDown))
+	}
+	sub := ""
+	if st.Connections > 0 {
+		sub = i18n.Tn(st.Connections, "%d 个连接", st.Connections)
+	}
+	_ = v.UpdateNotification(android.NotifyStats{
+		Title:     title,
+		Text:      text,
+		SubText:   sub,
+		ShowSpeed: st.ShowSpeed,
+	})
+}
+
+func modeName(m model.Mode) string {
+	switch m {
+	case model.ModeGlobal:
+		return i18n.T("全局")
+	case model.ModeDirect:
+		return i18n.T("直连")
+	default:
+		return i18n.T("规则")
+	}
+}
+
+func fmtSpeed(bps int64) string {
+	if bps < 0 {
+		bps = 0
+	}
+	const (
+		kb = 1024
+		mb = 1024 * kb
+		gb = 1024 * mb
+	)
+	switch {
+	case bps >= gb:
+		return fmt.Sprintf("%.1f GB/s", float64(bps)/gb)
+	case bps >= mb:
+		return fmt.Sprintf("%.1f MB/s", float64(bps)/mb)
+	case bps >= kb:
+		return fmt.Sprintf("%.0f KB/s", float64(bps)/kb)
+	default:
+		return fmt.Sprintf("%d B/s", bps)
+	}
+}
+
+// InstalledApps lists applications installed on Android for per-app proxy setup.
+func (t *androidTunnel) InstalledApps(ctx context.Context) ([]model.InstalledApp, error) {
+	v, err := vpn()
+	if err != nil {
+		return nil, err
+	}
+	apps, err := v.InstalledApps(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.InstalledApp, len(apps))
+	for i, a := range apps {
+		out[i] = model.InstalledApp{
+			Package: a.Package,
+			Label:   a.Label,
+			System:  a.System,
+		}
+	}
+	return out, nil
+}
+
+// BatteryStatus queries Android battery optimization, power-save and WakeLock state.
+func (t *androidTunnel) BatteryStatus(ctx context.Context) (model.AndroidBatteryStatus, error) {
+	v, err := vpn()
+	if err != nil {
+		return model.AndroidBatteryStatus{}, err
+	}
+	info, err := v.BatteryInfo(ctx)
+	if err != nil {
+		return model.AndroidBatteryStatus{}, err
+	}
+	return model.AndroidBatteryStatus{
+		Supported:             true,
+		IgnoringOptimizations: info.IgnoringOptimizations,
+		PowerSaveMode:         info.PowerSaveMode,
+		WakeLockActive:        info.WakeLockActive,
+	}, nil
+}
+
+// RequestIgnoreBatteryOptimizations asks Android to exempt Lanflow from battery optimization.
+func (t *androidTunnel) RequestIgnoreBatteryOptimizations(ctx context.Context) error {
+	v, err := vpn()
+	if err != nil {
+		return err
+	}
+	return v.RequestIgnoreBatteryOptimizations(ctx)
 }

@@ -48,10 +48,22 @@ func IconButton(c *ui.Context, k Kit, icon, label string) ui.Element {
 }
 
 // PhoneCard is a phone's card: the surface color on the background, no
-// border, PhoneRadius corners and PhoneGap inside.
+// border on Cupertino, and tonal rounded container with hairline border on
+// Material 3.
 func PhoneCard(c *ui.Context) ui.Element {
 	t := c.Theme()
-	return ui.Column(c).Radius(PhoneRadius).Background(t.Surface).Padding(PhoneGap).Gap(8)
+	col := ui.Column(c).Background(t.Surface).Padding(PhoneGap).Gap(8)
+	if Material() {
+		return col.Radius(16).Border(1, t.Border.Alpha(0.55))
+	}
+	return col.Radius(PhoneRadius)
+}
+
+// MaterialChip draws a compact rounded tonal badge used on Android Material 3 views.
+func MaterialChip(c *ui.Context, text string, col ui.Color) ui.Element {
+	return ui.Row(c).Padding(3, 8).Radius(999).Background(col.Alpha(0.14)).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Text(c, text).FontSize(11).FontWeight(600).TextColor(col).SingleLine().FontFeatures("tnum")
+	})
 }
 
 // LargeTitle draws iOS's large title at the top of a page's scroll
@@ -84,16 +96,25 @@ func (e *Env) Scroll(c *ui.Context, p Page) ui.Element {
 func Segmented(c *ui.Context, key string, i *int, labels ...string) ui.Element {
 	t := c.Theme()
 	material := Material()
-	box := ui.Row(c.Key("seg:" + key)).FillWidth().Height(38).Padding(3).Gap(3).Radius(10).Background(t.TextMuted.Alpha(0.12)).Role(ui.RoleTabList)
+	h, outerR, innerR := float32(38), float32(10), float32(8)
+	trackBg := t.TextMuted.Alpha(0.12)
+	if material {
+		h, outerR, innerR = 40, 20, 17
+		trackBg = t.Surface
+	}
+	box := ui.Row(c.Key("seg:" + key)).FillWidth().Height(h).Padding(3).Gap(3).Radius(outerR).Background(trackBg).Role(ui.RoleTabList)
+	if material {
+		box.Border(1, t.Border.Alpha(0.55))
+	}
 	box.Children(func() {
 		for n, l := range labels {
 			on := n == *i
-			seg := ui.ButtonBase(c.Key(n)).Grow(1).Basis(0).Radius(8).Center().Role(ui.RoleTab).Label(l).Selected(on).Cursor(ui.CursorPointer)
+			seg := ui.ButtonBase(c.Key(n)).Grow(1).Basis(0).Radius(innerR).Center().Role(ui.RoleTab).Label(l).Selected(on).Cursor(ui.CursorPointer)
 			col := t.TextMuted
 			if on {
 				col = t.Text
 				if material {
-					seg.Background(t.Accent.Alpha(0.18))
+					seg.Background(t.Accent.Alpha(0.16))
 					col = t.Accent
 				} else {
 					seg.Background(t.Background).Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.12))

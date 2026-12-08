@@ -109,6 +109,9 @@ func (p *Page) phoneGeneral(c *ui.Context, t *ui.Theme, s model.Settings) {
 			p.save(s, "", nil)
 		})
 	})
+	if env.Material() {
+		p.phoneAndroidNotifyBattery(c, s)
+	}
 	phoneBlock(c, i18n.T("数据"), i18n.T("设置、覆写与自定义规则保存为 lanflow.yaml；导入会按文件内容应用"), func() {
 		if env.ActionRow(c, i18n.T("导出设置…"), false, false).Clicked() {
 			p.export.subs = false

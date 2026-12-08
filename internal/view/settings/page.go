@@ -107,6 +107,8 @@ type Page struct {
 	f2 feat2UI
 	// 配置同步 (configsync.go)
 	sync syncUI
+	// Android 分应用代理状态 (phone_android_ui.go)
+	androidApps androidAppsUI
 
 	// 反馈问题 / 反馈上报 of 关于 (feedback.go)
 	fbk feedbackUI
@@ -245,6 +247,17 @@ func (p *Page) View(c *ui.Context) {
 
 func (p *Page) handleArg(a string) {
 	p.sub = nil         // a section asked for opens on its list
+	switch a {
+	case "proxy:app-proxy":
+		p.requestTab(tabProxy)
+		if p.tab == tabProxy {
+			p.openAndroidAppProxy()
+		}
+		return
+	case "general:battery":
+		p.requestTab(tabGeneral)
+		return
+	}
 	if p.openEntry(a) { // "tab#label", from the global search (search.go)
 		return
 	}
@@ -647,6 +660,9 @@ func (p *Page) proxy(c *ui.Context, t *ui.Theme, s model.Settings, st model.Stat
 		p.delaySection(c, t, s)
 		if env.PhoneUI && e.Phone {
 			p.phoneWiFi(c, s)
+			if env.Material() {
+				p.phoneAndroidAppProxy(c, s)
+			}
 		} else {
 			p.wifiSection(c, t, s) // 按 Wi-Fi 切换订阅 (wifi.go)
 		}

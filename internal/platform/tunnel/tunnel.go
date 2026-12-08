@@ -35,6 +35,7 @@ import (
 
 	"lanflow/internal/core"
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 )
 
 // BuiltinBinary is what Binary returns for a core built into the tunnel.
@@ -50,6 +51,38 @@ type Tunnel interface {
 	Version(ctx context.Context) (string, error)
 	Validate(ctx context.Context, workDir, config string) error
 	ControllerAddress() string
+}
+
+// AppProxyOption configures Android per-app VPN routing and WakeLock behavior.
+type AppProxyOption struct {
+	Mode             string
+	Packages         []string
+	BypassSystemApps bool
+	WakeLock         bool
+}
+
+// NotificationStats carries live routing and split-speed data for the VPN
+// foreground notification.
+type NotificationStats struct {
+	Mode        model.Mode
+	Node        string
+	ShowSpeed   bool
+	ProxyUp     int64
+	ProxyDown   int64
+	DirectUp    int64
+	DirectDown  int64
+	Connections int
+}
+
+// AndroidHost is implemented by Android's tunnel to expose per-app proxy
+// routing, live notification updates, installed app listing, and battery
+// management without leaking Android-only imports into internal/app.
+type AndroidHost interface {
+	SetAppProxy(opt AppProxyOption)
+	UpdateNotification(st NotificationStats)
+	InstalledApps(ctx context.Context) ([]model.InstalledApp, error)
+	BatteryStatus(ctx context.Context) (model.AndroidBatteryStatus, error)
+	RequestIgnoreBatteryOptimizations(ctx context.Context) error
 }
 
 var (

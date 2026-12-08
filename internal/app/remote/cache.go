@@ -24,7 +24,7 @@ const (
 // topicReads lists the reads each topic invalidates. A read missing from
 // every list is dropped on every event; staticReads are never dropped.
 var topicReads = map[app.Topic][]string{
-	app.TopicStatus:       {"Status", "TUNHelperInstalled", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet"},
+	app.TopicStatus:       {"Status", "TUNHelperInstalled", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet", "AndroidBatteryStatus"},
 	app.TopicTraffic:      {"Status", "TrafficHistory"},
 	app.TopicMetrics:      {"Status"},
 	app.TopicProxies:      {"Proxies", "ProxyProviders", "ProbeRegions", "Status", "ManualNodes", "ProxyChains"},
@@ -34,7 +34,7 @@ var topicReads = map[app.Topic][]string{
 	app.TopicRules:        {"Rules", "CustomRules", "RuleProviders", "Status"},
 	app.TopicExits:        {"ExitRoutes", "You"},
 	app.TopicNet:          {"NetInfo", "Sites", "LeakCheck"},
-	app.TopicSettings:     {"Settings", "Overrides", "OverrideList", "EffectiveDNS", "EffectiveSniffer", "WebDAVInfo", "ConfigSyncStatus", "FeedbackInfo", "UIState", "GeoDataInfo", "Status", "Proxies", "IconData", "CacheUsage", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet"},
+	app.TopicSettings:     {"Settings", "Overrides", "OverrideList", "EffectiveDNS", "EffectiveSniffer", "WebDAVInfo", "ConfigSyncStatus", "FeedbackInfo", "UIState", "GeoDataInfo", "Status", "Proxies", "IconData", "CacheUsage", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet", "AndroidBatteryStatus"},
 	app.TopicCoreDownload: {"CoreDownload"},
 	app.TopicCores:        {"InstalledCores", "Status"},
 	app.TopicProbe:        {"Probe", "ProbeRegions"},

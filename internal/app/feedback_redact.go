@@ -112,9 +112,10 @@ var privateKeys = map[string]bool{
 	"proxyservernameserverpolicy": true, "lanallowedips": true, "landisallowedips": true,
 	"skipauthprefixes": true,
 	// settings.json (Go field names)
-	"policy":          true, // DNS.Policy: nameserver-policy, names internal domains
-	"tunrouteaddress": true, "tunrouteexcludeaddress": true, "tunexcludeprocess": true,
-	"corepath": true, // a path of this machine, with the user's name
+	"policy":           true, // DNS.Policy: nameserver-policy, names internal domains
+	"tunrouteaddress":  true, "tunrouteexcludeaddress": true, "tunexcludeprocess": true,
+	"appproxypackages": true, // Android.AppProxyPackages: list of installed app packages
+	"corepath":         true, // a path of this machine, with the user's name
 }
 
 // privatePairs are keys that are private only under a certain parent

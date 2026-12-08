@@ -1,9 +1,15 @@
 package lanflow.internal.platform.tunnel.android
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import dev.mygo.Native
 import dev.mygo.PluginHost
 import kotlinx.coroutines.Dispatchers
@@ -61,4 +67,68 @@ private class AndroidVPN : VPN {
     override fun nativeLibraryDir(): String = Native.context.applicationInfo.nativeLibraryDir
 
     override fun apkPath(): String = Native.context.applicationInfo.sourceDir
+
+    override fun updateNotification(st: NotifyStats) {
+        LanflowVpnService.updateNotification(st)
+    }
+
+    override suspend fun installedApps(): List<AppInfo> = withContext(Dispatchers.IO) {
+        val ctx = Native.context
+        val pm = ctx.packageManager
+        val self = ctx.packageName
+        pm.getInstalledApplications(PackageManager.GET_META_DATA)
+            .asSequence()
+            .filter { it.packageName != self }
+            .filter { ai ->
+                pm.checkPermission(Manifest.permission.INTERNET, ai.packageName) == PackageManager.PERMISSION_GRANTED ||
+                    pm.getLaunchIntentForPackage(ai.packageName) != null
+            }
+            .map { ai ->
+                val isSystem = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                    (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+                val label = runCatching { ai.loadLabel(pm).toString() }.getOrDefault("").ifBlank { ai.packageName }
+                AppInfo(
+                    `package` = ai.packageName,
+                    label = label,
+                    system = isSystem,
+                )
+            }
+            .sortedWith(compareBy<AppInfo> { it.system }.thenBy { it.label.lowercase() })
+            .toList()
+    }
+
+    override suspend fun batteryInfo(): BatteryInfo = withContext(Dispatchers.Default) {
+        val ctx = Native.context
+        val pm = ctx.getSystemService(PowerManager::class.java)
+        val ignoring = if (Build.VERSION.SDK_INT >= 23 && pm != null) {
+            pm.isIgnoringBatteryOptimizations(ctx.packageName)
+        } else {
+            true
+        }
+        BatteryInfo(
+            ignoringOptimizations = ignoring,
+            powerSaveMode = pm?.isPowerSaveMode == true,
+            screenOn = pm?.isInteractive != false,
+            wakeLockActive = LanflowVpnService.isWakeLockActive(),
+        )
+    }
+
+    @SuppressLint("BatteryLife")
+    override suspend fun requestIgnoreBatteryOptimizations() = withContext(Dispatchers.Main) {
+        val ctx = Native.context
+        val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:${ctx.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val ok = runCatching {
+            ctx.startActivity(direct)
+            true
+        }.getOrDefault(false)
+        if (!ok) {
+            val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(fallback)
+        }
+    }
 }

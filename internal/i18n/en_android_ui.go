@@ -1,0 +1,77 @@
+package i18n
+
+// English for the Android Material 3 UI, per-app proxy configuration,
+// notification split-speed stats, and battery management strategy.
+func init() {
+	registerEN(func() map[string]string {
+		return map[string]string{
+			// internal/platform/tunnel/tunnel_android.go
+			"澜流 · %s":          "Lanflow · %s",
+			"VPN 运行中":          "VPN Running",
+			"代理 ↑%s ↓%s\n直连 ↑%s ↓%s": "Proxy ↑%s ↓%s\nDirect ↑%s ↓%s",
+			"%d 个连接":           "%d connections",
+			"%d 个连接|one":       "%d connection",
+
+			// internal/view/overview/phone.go
+			"活动连接":              "Active Connections",
+			"活动连接，打开连接页":        "Active connections, open Connections",
+			"未运行":               "Not running",
+			"内存 %s":             "Memory %s",
+			"本次流量，打开统计页":        "Session traffic, open Stats",
+			"本次流量":              "Session Traffic",
+			"分应用代理设置":           "Per-app proxy settings",
+			"分应用代理":             "Per-App Proxy",
+			"电池策略设置":            "Battery policy settings",
+			"电池策略":              "Battery Strategy",
+			"正在建立系统 VPN 隧道…":    "Establishing system VPN tunnel…",
+			"分流统计":              "Split Stats",
+			"白名单 · %d 个应用":     "Allowlist · %d apps",
+			"白名单 · %d 个应用|one": "Allowlist · %d app",
+			"黑名单 · %d 个应用":     "Blocklist · %d apps",
+			"黑名单 · %d 个应用|one": "Blocklist · %d app",
+			"全部（绕过系统应用）":        "All (bypass system apps)",
+			"全部应用":              "All Apps",
+			"性能优先":              "Performance",
+			"省电模式":              "Power Saver",
+			"均衡（推荐）":            "Balanced (Recommended)",
+
+			// internal/view/settings/phone_android_ui.go
+			"仅 %d 个应用":                      "Only %d apps",
+			"绕过 %d 个应用":                     "Bypass %d apps",
+			"省电":                            "Power Saver",
+			"均衡":                            "Balanced",
+			"高频刷新实时统计与通知栏速度，响应最快但耗电略高":      "High-frequency traffic and notification updates for fastest response at higher battery cost",
+			"降低后台轮询与通知栏刷新频率，减少唤醒以延长续航":      "Lower background polling and notification refresh rates to reduce wakeups and extend battery life",
+			"自动平衡实时统计响应速度与后台电量消耗":           "Balances live stats responsiveness against background battery consumption",
+			"控制哪些 Android 应用通过 VPN 隧道访问网络":  "Control which Android apps route network traffic through the VPN tunnel",
+			"分应用代理规则":                       "Per-App Proxy Rules",
+			"支持白名单（仅代理所选）与黑名单（绕过所选）":        "Supports allowlist (proxy selected only) and blocklist (bypass selected)",
+			"通知栏统计":                         "Notification Stats",
+			"通知栏实时速度":                       "Notification Live Speed",
+			"在常驻 VPN 通知中显示代理与直连分流实时速度":      "Show live proxy and direct split speeds in the persistent VPN notification",
+			"电池管理":                          "Battery Management",
+			"保持后台唤醒锁":                       "Keep Partial WakeLock",
+			"启用部分唤醒锁防止息屏断流，可能增加电量消耗":        "Hold a partial WakeLock to prevent screen-off drops; may increase battery usage",
+			"受限（可能被系统休眠）":                   "Restricted (may be slept by system)",
+			"已忽略电池优化":                       "Battery optimization ignored",
+			"系统电池优化":                        "System Battery Optimization",
+			"请求忽略电池优化…":                     "Request Ignore Battery Optimization…",
+			"仅代理已选应用":                       "Proxy Selected Apps Only",
+			"绕过已选应用":                        "Bypass Selected Apps",
+			"分流模式":                          "App Routing Mode",
+			"切换模式或已选应用后，若 VPN 正在运行将自动重建隧道使其生效": "Changing mode or selected apps automatically restarts the VPN tunnel if running",
+			"系统应用":                          "System Apps",
+			"绕过系统应用":                        "Bypass System Apps",
+			"允许未显式加入规则的系统应用直接连接网络":          "Allow system apps not explicitly listed to connect directly",
+			"显示系统应用":                        "Show System Apps",
+			"在下方列表中同时显示系统预装应用":              "Also show preinstalled system apps in the list below",
+			"搜索应用名称或包名":                     "Search app name or package",
+			"搜索应用":                          "Search apps",
+			"清空已选":                          "Clear selected apps",
+			"正在读取已安装应用…":                    "Loading installed apps…",
+			"重试加载应用列表":                      "Retry loading apps",
+			"没有匹配的应用":                       "No matching apps",
+			"已安装应用（已选 %d）":                  "Installed Apps (%d selected)",
+		}
+	})
+}

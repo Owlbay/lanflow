@@ -45,6 +45,18 @@ type VPN interface {
 	// APKPath is the path of the app's APK, where libmihomo.so lies,
 	// uncompressed, at lib/arm64-v8a/.
 	APKPath() (string, error)
+	// UpdateNotification updates the foreground VPN notification with live
+	// split-speed and routing info while the VPN is active.
+	UpdateNotification(st NotifyStats) error
+	// InstalledApps lists applications installed on the device (excluding
+	// Lanflow itself) for per-app proxy configuration.
+	InstalledApps(ctx context.Context) ([]AppInfo, error)
+	// BatteryInfo reports current battery optimization, power-save mode,
+	// screen state and WakeLock activity.
+	BatteryInfo(ctx context.Context) (BatteryInfo, error)
+	// RequestIgnoreBatteryOptimizations opens the system prompt or settings
+	// to exempt Lanflow from Android battery optimizations.
+	RequestIgnoreBatteryOptimizations(ctx context.Context) error
 }
 
 // Config is the VPN's interface: the addresses Mihomo's TUN expects on it,
@@ -58,4 +70,35 @@ type Config struct {
 	// Exclude are prefixes routed outside the VPN, as 192.168.0.0/16
 	// (Android 13 and later; ignored before).
 	Exclude []string
+	// AppMode is "all", "allowlist", or "blocklist".
+	AppMode string
+	// AppPackages are package names allowed or disallowed depending on AppMode.
+	AppPackages []string
+	// BypassSystemApps excludes non-updated system apps in "all" / "blocklist" modes.
+	BypassSystemApps bool
+	// WakeLock holds a partial WakeLock while the VPN service runs.
+	WakeLock bool
+}
+
+// AppInfo describes an installed Android application.
+type AppInfo struct {
+	Package string
+	Label   string
+	System  bool
+}
+
+// NotifyStats carries live status and speed text for the VPN notification.
+type NotifyStats struct {
+	Title     string
+	Text      string
+	SubText   string
+	ShowSpeed bool
+}
+
+// BatteryInfo describes Android power and optimization state.
+type BatteryInfo struct {
+	IgnoringOptimizations bool
+	PowerSaveMode         bool
+	ScreenOn              bool
+	WakeLockActive        bool
 }

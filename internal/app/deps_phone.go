@@ -36,6 +36,9 @@ func phoneDeps(d deps, t tunnel.Tunnel) deps {
 	d.vpnDetect = nil
 	d.tsDetect = nil
 	d.fileIcon = nil
+	if ah, ok := t.(tunnel.AndroidHost); ok {
+		d.android = ah
+	}
 	return d
 }
 
