@@ -125,6 +125,9 @@ func (s *Shell) phoneTitle() string {
 		// A section asked for and not yet shown (the page takes its arg
 		// as it builds, after the bar).
 		if a := s.args[env.Settings]; a != "" {
+			if a == "proxy:app-proxy" {
+				return i18n.T("分应用代理")
+			}
 			key, _, _ := strings.Cut(a, ":")
 			key, _, _ = strings.Cut(key, "#")
 			if title := settings.TabTitleOf(key); title != "" {

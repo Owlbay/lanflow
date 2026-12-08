@@ -461,6 +461,9 @@ func phoneClick(t *testing.T, tt *ui.Tester, text string) {
 	if !ok {
 		t.Fatalf("no bottom bar: %q", tt.Texts())
 	}
+	// Keep taps outside mygo/ui's touchReach (14 DIPs) above the bottom bar
+	// so a non-interactive text inside a clickable card does not snap onto a bar tab.
+	const barMargin = 20
 	barTop := bar.Bounds.Y
 	tt.Advance(time.Second) // what still moves comes to rest first
 	tt.Frame()
@@ -470,7 +473,7 @@ func phoneClick(t *testing.T, tt *ui.Tester, text string) {
 			t.Fatalf("find %q: %q", text, tt.Texts())
 		}
 		// A text clipped away by its scroll container has no size.
-		if r.W > 0 && r.H > 0 && r.Y >= 100 && r.Y+r.H/2 <= barTop-4 {
+		if r.W > 0 && r.H > 0 && r.Y >= 100 && r.Y+r.H/2 <= barTop-barMargin {
 			x, y := r.X+r.W/2, r.Y+r.H/2
 			tt.FingerDown(x, y)
 			tt.FingerUp(x, y)
@@ -481,7 +484,11 @@ func phoneClick(t *testing.T, tt *ui.Tester, text string) {
 		if r.Y < 100 || (r.H == 0 && r.Y < barTop/2) {
 			dy = -200
 		}
-		tt.Scroll(r.X, 400, 0, dy)
+		sx := r.X
+		if sx <= 0 || sx >= 390 {
+			sx = 195
+		}
+		tt.Scroll(sx, 400, 0, dy)
 		tt.Advance(time.Second) // let a fling settle before finding it again
 		tt.Frame()
 		tt.Frame()
@@ -1041,7 +1048,7 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 		tt.Frame()
 		for range 16 {
 			info, ok := tt.AccessByRole(ui.RoleSwitch, label)
-			if ok && info.Bounds.W > 0 && info.Bounds.H > 0 && info.Bounds.Y >= 100 && info.Bounds.Y+info.Bounds.H <= barTop-4 {
+			if ok && info.Bounds.W > 0 && info.Bounds.H > 0 && info.Bounds.Y >= 100 && info.Bounds.Y+info.Bounds.H <= barTop-20 {
 				x, y := info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2
 				tt.FingerDown(x, y)
 				tt.FingerUp(x, y)
