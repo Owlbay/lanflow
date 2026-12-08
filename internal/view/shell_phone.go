@@ -8,6 +8,7 @@ package view
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -45,7 +46,16 @@ const (
 
 // phoneTools are the pages 设置 lists under 工具, in the desktop sidebar's
 // order. HTTPS capture stays desktop-only.
-var phoneTools = []env.Page{env.Rules, env.Net, env.Stats, env.Probe, env.Aggregate}
+var phoneTools = []env.Page{env.Rules, env.Net, env.Stats, env.Probe, env.Capture, env.Aggregate}
+
+// phoneToolsShown is phoneTools for this phone: Android (Material) has no
+// HTTPS capture; iOS keeps it.
+func phoneToolsShown() []env.Page {
+	if !env.Material() {
+		return phoneTools
+	}
+	return slices.DeleteFunc(slices.Clone(phoneTools), func(p env.Page) bool { return p == env.Capture })
+}
 
 // phoneSettingsTabs are the settings sections 设置 lists: TUN (the VPN is
 // the phone's TUN) and Agent (no local API on a phone) are left out.
@@ -421,7 +431,7 @@ func (s *Shell) phoneSettings(c *ui.Context) {
 				}
 			})
 			mobile.Section(c, i18n.T("工具"), func() {
-				for _, p := range phoneTools {
+				for _, p := range phoneToolsShown() {
 					if p == env.Capture && !s.sbCapOn && !s.sbCap.Enabled {
 						continue
 					}

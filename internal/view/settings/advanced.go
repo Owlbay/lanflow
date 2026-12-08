@@ -225,21 +225,29 @@ func (p *Page) applyAdvanced() {
 func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st model.Status) {
 	e := p.e
 	f := &p.adv
+	// Android's VPN routes through tun0 alone: no inbound ports, process
+	// matching, outbound interface or DNS listener to set there. iOS keeps
+	// them, as before.
+	android := e.Phone && env.Material()
 	ui.Column(c.Key(p.advSession)).Gap(20).Children(func() {
 		e.Kit.Banner(c, "info", i18n.T("这些选项对应 Mihomo 配置里的同名字段，留空即使用内核默认值；应用后会重新生成配置，大多数需要内核重新加载。"), nil)
 		env.Columns(c, 20, func() {
-			if !e.Phone { // phones use system VPN instead of local inbound ports or LAN sharing
+			if !android {
 				e.Kit.Section(c, i18n.T("端口与局域网"), "", func() {
 					p.advInput(c, i18n.T("HTTP 端口"), i18n.T("额外的纯 HTTP 代理端口（port）；留空则只用代理端口"), "adv-http", &f.httpPort, 84, "")
 					p.advInput(c, i18n.T("SOCKS 端口"), i18n.T("额外的纯 SOCKS5 代理端口（socks-port）"), "adv-socks", &f.socksPort, 84, "")
-					p.textRow(c, t, i18n.T("允许的局域网地址"), i18n.T("允许局域网连接时，只有这些网段可以使用代理，每行一个（lan-allowed-ips）"), "adv-lan-allow", &f.lanAllowed, 1, false)
-					p.textRow(c, t, i18n.T("禁止的局域网地址"), i18n.T("这些网段不能使用代理，每行一个（lan-disallowed-ips）"), "adv-lan-deny", &f.lanDisallowed, 1, false)
+					if !e.Phone { // a phone shares no proxy with the network
+						p.textRow(c, t, i18n.T("允许的局域网地址"), i18n.T("允许局域网连接时，只有这些网段可以使用代理，每行一个（lan-allowed-ips）"), "adv-lan-allow", &f.lanAllowed, 1, false)
+						p.textRow(c, t, i18n.T("禁止的局域网地址"), i18n.T("这些网段不能使用代理，每行一个（lan-disallowed-ips）"), "adv-lan-deny", &f.lanDisallowed, 1, false)
+					}
 					p.textRow(c, t, i18n.T("代理认证"), i18n.T("每行一个 用户名:密码；设置后 HTTP 和 SOCKS5 入口都要求登录（authentication）"), "adv-auth", &f.auth, 1, false)
 					p.textRow(c, t, i18n.T("免认证的地址"), i18n.T("来自这些网段的连接不需要认证，例如 127.0.0.1/32（skip-auth-prefixes）"), "adv-skip-auth", &f.skipAuth, 1, false)
-					if s.AllowLAN && len(lines(f.auth)) == 0 {
+					if !e.Phone && s.AllowLAN && len(lines(f.auth)) == 0 { // a phone shares no proxy with the network
 						e.Kit.Banner(c, "warn", i18n.T("已允许局域网连接但没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), nil)
 					}
 				})
+			}
+			if !e.Phone { // no system proxy, PAC or TUN of its own on a phone: the system VPN
 				p.advSystemProxy(c, t, s, st)
 				p.advTUN(c, t, s)
 			}
@@ -254,7 +262,7 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 				e.Kit.Row(c, i18n.T("TCP 并发"), i18n.T("域名有多个 IP 时同时尝试，用最快的一个（tcp-concurrent）"), func() {
 					ui.Switch(c.Key("adv-tcpc"), &f.tcpConcurrent).Label(i18n.T("TCP 并发"))
 				})
-				if !e.Phone {
+				if !android {
 					fpOpts := []string{i18n.T("默认"), i18n.T("关闭|开关"), i18n.T("严格"), i18n.T("总是")}
 					fpVals := []string{"", "off", "strict", "always"}
 					p.selectRow(c, i18n.T("进程匹配"), i18n.T("查找连接所属的进程，供 PROCESS 规则和连接页使用；关闭可省资源（find-process-mode）"), mapName(f.findProcess, fpVals, fpOpts), fpOpts, func(v string) {
@@ -266,9 +274,11 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 				e.Kit.Row(c, i18n.T("禁用 TCP 保活"), i18n.T("部分网络下可减少无效流量（disable-keep-alive）"), func() {
 					ui.Switch(c.Key("adv-ka-off"), &f.disableKeepAlive).Label(i18n.T("禁用 TCP 保活"))
 				})
-				if !e.Phone {
+				if !android {
 					ifaceDesc := i18n.T("内核的出站流量绑定到这个网卡，例如 en0；留空自动选择（interface-name）")
 					switch {
+					case e.Phone: // no interface name a phone's user would know
+						ifaceDesc = i18n.T("内核的出站流量绑定到这个网卡；留空自动选择（interface-name）")
 					case e.Linux:
 						ifaceDesc = i18n.T("内核的出站流量绑定到这个网卡，例如 eth0 或 wlan0；留空自动选择（interface-name）")
 					case !e.Mac:
@@ -290,7 +300,7 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 				p.advInput(c, i18n.T("下载 User-Agent"), i18n.T("内核下载规则集、地理数据库时使用的 UA（global-ua）"), "adv-ua", &f.globalUA, 200, "clash.meta")
 			})
 			e.Kit.Section(c, i18n.T("DNS 高级"), i18n.T("作用于当前生效的 DNS 设置，无论跟随订阅还是由澜流接管"), func() {
-				if !e.Phone {
+				if !android {
 					p.advInput(c, i18n.T("本机 DNS 监听"), i18n.T("让内核在本机提供 DNS 服务，例如 127.0.0.1:1053（listen）"), "adv-dns-listen", &f.dnsListen, 160, "")
 				}
 				e.Kit.Row(c, i18n.T("优先 HTTP/3"), i18n.T("DoH 服务器支持时用 HTTP/3 查询（prefer-h3）"), func() {

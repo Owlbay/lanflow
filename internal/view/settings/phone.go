@@ -225,6 +225,18 @@ func phoneErr(msg string) error {
 	return errors.New(msg)
 }
 
+// phonePortRow is 代理端口 on a phone (iOS): the port and ›, its editor behind.
+func (p *Page) phonePortRow(c *ui.Context, s model.Settings) {
+	if p.navRow(c, i18n.T("代理端口"), i18n.T("HTTP 和 SOCKS5 共用此端口"), strconv.Itoa(s.MixedPort)) {
+		p.pushEdit(i18n.T("代理端口"), i18n.T("1–65535；HTTP 和 SOCKS5 共用此端口"), strconv.Itoa(s.MixedPort), func(v string) error {
+			p.port.text = v
+			p.portErr = ""
+			p.commitPort(p.current())
+			return phoneErr(p.portErr)
+		}, numeric)
+	}
+}
+
 // phoneDelayRows are 测速地址 and 测速超时 on a phone.
 func (p *Page) phoneDelayRows(c *ui.Context, s model.Settings) {
 	if p.navRow(c, i18n.T("测速地址"), "", s.DelayURL) {

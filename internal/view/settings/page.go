@@ -624,9 +624,13 @@ func (p *Page) proxy(c *ui.Context, t *ui.Theme, s model.Settings, st model.Stat
 			p.phoneAndroidAppProxy(c, s)
 		}
 		e.Kit.Section(c, i18n.T("代理"), "", func() {
-			// On a phone, the system VPN routes via tun0 directly rather than a local HTTP/SOCKS5 port.
-			if !env.PhoneUI || !e.Phone {
+			// Android's VPN routes through tun0 alone, with no local
+			// HTTP/SOCKS5 port to set; iOS keeps its port.
+			switch {
+			case !env.PhoneUI || !e.Phone:
 				p.portRow(c, t, s)
+			case !env.Material():
+				p.phonePortRow(c, s)
 			}
 			lanDesc := i18n.T("仅本机可以使用代理")
 			if s.AllowLAN {

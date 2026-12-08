@@ -127,9 +127,10 @@ func TestAndroidSplitSpeedAccounting(t *testing.T) {
 }
 
 func TestAndroidHostAndVPNRestart(t *testing.T) {
-	saved := onPhone
+	saved, savedAndroid := onPhone, onAndroid
 	onPhone = func() bool { return true }
-	t.Cleanup(func() { onPhone = saved })
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = saved, savedAndroid })
 
 	h := newHarness(t, nil)
 	ah := &fakeAndroidHost{
@@ -294,9 +295,10 @@ func TestAndroidNotifySpeedOffPersists(t *testing.T) {
 }
 
 func TestAndroidNotificationThrottleAndBatteryIntervals(t *testing.T) {
-	saved := onPhone
+	saved, savedAndroid := onPhone, onAndroid
 	onPhone = func() bool { return true }
-	t.Cleanup(func() { onPhone = saved })
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = saved, savedAndroid })
 
 	h := newHarness(t, nil)
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
@@ -423,9 +425,10 @@ func TestAndroidAppIconCaching(t *testing.T) {
 }
 
 func TestPhoneDoesNotAutoStartCoreOnBootstrapOrFirstSub(t *testing.T) {
-	saved := onPhone
+	saved, savedAndroid := onPhone, onAndroid
 	onPhone = func() bool { return true }
-	t.Cleanup(func() { onPhone = saved })
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = saved, savedAndroid })
 
 	h := newHarness(t, nil)
 	t.Cleanup(h.s.Shutdown)
@@ -447,5 +450,25 @@ func TestPhoneDoesNotAutoStartCoreOnBootstrapOrFirstSub(t *testing.T) {
 	h.mgr.mu.Unlock()
 	if startsAfterSub != 0 || h.s.Status().Core != model.CoreStopped {
 		t.Fatalf("UseSubscription auto-started core on phone: starts=%d status=%v", startsAfterSub, h.s.Status().Core)
+	}
+}
+
+// iOS keeps starting the core on its own: at bootstrap and with the first
+// subscription, as before Android's VPN-first behaviour.
+func TestIOSStillAutoStartsCore(t *testing.T) {
+	saved, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return false }
+	t.Cleanup(func() { onPhone, onAndroid = saved, savedAndroid })
+
+	h := newHarness(t, nil)
+	t.Cleanup(h.s.Shutdown)
+	cur, _ := h.store.Current()
+	_ = h.store.SetCurrent("")
+	if err := h.s.UseSubscription(cur.ID); err != nil {
+		t.Fatal(err)
+	}
+	if st := h.s.Status().Core; st != model.CoreRunning {
+		t.Fatalf("first subscription on iOS left the core %v", st)
 	}
 }
