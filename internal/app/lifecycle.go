@@ -417,7 +417,7 @@ func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, pr
 	err := s.d.mgr.Start(ctx, spec)
 	cancel()
 	if err != nil {
-		if errors.Is(err, core.ErrUserStop) || errors.Is(err, core.ErrVPNRevoked) {
+		if onAndroid() && (errors.Is(err, core.ErrUserStop) || errors.Is(err, core.ErrVPNRevoked)) {
 			s.handleExternalStopLocked(err)
 			return nil
 		}
@@ -909,7 +909,7 @@ func (s *Service) handleCrash(cause error) {
 		return // a stop we requested raced with the exit report
 	}
 	s.mu.Unlock()
-	if errors.Is(cause, core.ErrUserStop) || errors.Is(cause, core.ErrVPNRevoked) {
+	if onAndroid() && (errors.Is(cause, core.ErrUserStop) || errors.Is(cause, core.ErrVPNRevoked)) {
 		s.handleExternalStopLocked(cause)
 		return
 	}

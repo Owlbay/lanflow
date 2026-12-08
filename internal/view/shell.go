@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -767,16 +768,20 @@ func (s *Shell) systemNotice(n app.Notice) {
 
 // ApplyAppearance applies the appearance setting ("system", "light", "dark").
 func ApplyAppearance(appearance string) {
+	var barStyle mygo.BarStyle
 	switch appearance {
 	case "light":
 		mygo.Theme.SetSource(mygo.ThemeLight)
-		mygo.SystemBars.SetStyle(mygo.BarStyleDark)
+		barStyle = mygo.BarStyleDark
 	case "dark":
 		mygo.Theme.SetSource(mygo.ThemeDark)
-		mygo.SystemBars.SetStyle(mygo.BarStyleLight)
+		barStyle = mygo.BarStyleLight
 	default:
 		mygo.Theme.SetSource(mygo.ThemeSystem)
-		mygo.SystemBars.SetStyle(mygo.BarStyleAuto)
+		barStyle = mygo.BarStyleAuto
+	}
+	if runtime.GOOS == "android" {
+		mygo.SystemBars.SetStyle(barStyle)
 	}
 }
 

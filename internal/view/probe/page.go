@@ -191,7 +191,10 @@ func (p *Page) View(c *ui.Context) {
 			sel := ui.Select(c.Key("target"), &p.targetLabel, labels).Label(i18n.T("出口"))
 			if e.Phone {
 				// A long node name gives way on a narrow screen.
-				sel.Shrink(1).MinWidth(0).MaxWidth(220)
+				sel.Shrink(1).MaxWidth(260)
+				if env.Material() {
+					sel.MinWidth(0).MaxWidth(220)
+				}
 			}
 			if sel.Changed() {
 				for i, l := range labels {
@@ -206,7 +209,7 @@ func (p *Page) View(c *ui.Context) {
 			body.Padding(0, 16, 16, 16)
 		}
 		body.Children(func() {
-			if e.Phone {
+			if e.Phone && env.Material() {
 				env.HorizontalWheel(ui.ScrollHorizontal(c.Key("probe-tabs-scroll")).Scrollbars(false).FillWidth().Shrink(0), &p.tabsScroll).Children(func() {
 					if ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测"), i18n.T("地区探查")).Label(i18n.T("检测项目")).Shrink(0).Changed() {
 						p.persist()

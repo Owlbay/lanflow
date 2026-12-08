@@ -125,7 +125,7 @@ func (s *Shell) phoneTitle() string {
 		// A section asked for and not yet shown (the page takes its arg
 		// as it builds, after the bar).
 		if a := s.args[env.Settings]; a != "" {
-			if a == "proxy:app-proxy" {
+			if env.Material() && a == "proxy:app-proxy" {
 				return i18n.T("分应用代理")
 			}
 			key, _, _ := strings.Cut(a, ":")
@@ -476,14 +476,14 @@ var settingsIcons = map[string]string{
 func settingsColor(t *ui.Theme, key string) ui.Color {
 	switch key {
 	case "general":
-		if t.Dark {
+		if env.Material() && t.Dark {
 			return ui.RGB(148, 163, 184)
 		}
 		return ui.RGB(142, 142, 147)
 	case "proxy", "dns":
 		return t.Accent
 	case "sniffer", "override":
-		if t.Dark {
+		if env.Material() && t.Dark {
 			return ui.RGB(129, 140, 248)
 		}
 		return ui.RGB(88, 86, 214)
@@ -522,9 +522,9 @@ func phoneTopBar(c *ui.Context, o mobile.TopBarOptions) {
 		}
 		title.Children(func() {
 			if o.Title != "" {
-				txt := ui.Text(c, o.Title).FontSize(size).FontWeight(600).SingleLine().Shrink(1).MinWidth(0).Role(ui.RoleHeading).Level(1)
+				txt := ui.Text(c, o.Title).FontSize(size).FontWeight(600).SingleLine().Role(ui.RoleHeading).Level(1)
 				if material {
-					txt.FontWeight(700)
+					txt.FontWeight(700).Shrink(1).MinWidth(0)
 				}
 			}
 		})

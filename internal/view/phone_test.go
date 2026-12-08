@@ -1339,3 +1339,67 @@ func TestAndroidPhoneNoOverflowAndDayNight(t *testing.T) {
 	}
 	i18n.SetLang(i18n.ZH)
 }
+
+// TestIOSUnaffectedByAndroidChanges verifies that Cupertino (iOS) does not pick
+// up Android Material dashboard cards, top-bar appearance menu, or Android-only
+// settings, and continues rendering all shared phone pages cleanly in day/night.
+func TestIOSUnaffectedByAndroidChanges(t *testing.T) {
+	mobile.SetLook(mobile.Cupertino)
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	i18n.SetLang(i18n.ZH)
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+
+	_, s, tt := newPhoneTest(t)
+
+	s.navigate(env.Overview, "")
+	tt.Frame()
+	if _, ok := tt.Access(i18n.T("切换外观")); ok {
+		t.Fatalf("iOS Overview should not show Android appearance menu")
+	}
+	if envtestHasScrolled(tt, i18n.T("分应用代理")) || envtestHasScrolled(tt, i18n.T("电池策略")) {
+		t.Fatalf("iOS Overview showed Android cards: %q", tt.Texts())
+	}
+
+	s.phoneShowHub()
+	tt.Frame()
+	if tt.HasText(i18n.T("全部应用")) || tt.HasText(i18n.T("均衡")) {
+		t.Fatalf("iOS Settings hub showed Android summaries: %q", tt.Texts())
+	}
+
+	s.phoneHub = false
+	s.navigate(env.Settings, "general")
+	tt.Frame()
+	if !tt.HasText(i18n.T("抓包（HTTPS 解密）")) {
+		t.Fatalf("iOS general settings missing capture switch: %q", tt.Texts())
+	}
+	if tt.HasText(i18n.T("通知栏统计")) || tt.HasText(i18n.T("电池策略")) {
+		t.Fatalf("iOS general settings showed Android controls: %q", tt.Texts())
+	}
+
+	s.navigate(env.Settings, "proxy")
+	tt.Frame()
+	if !tt.HasText(i18n.T("代理端口")) {
+		t.Fatalf("iOS proxy settings missing 代理端口: %q", tt.Texts())
+	}
+	if tt.HasText(i18n.T("分应用代理规则")) {
+		t.Fatalf("iOS proxy settings showed Android per-app proxy: %q", tt.Texts())
+	}
+
+	s.navigate(env.Settings, "kernel")
+	tt.Frame()
+	if !tt.HasText(i18n.T("重启内核")) {
+		t.Fatalf("iOS kernel settings missing 重启内核: %q", tt.Texts())
+	}
+
+	for _, dark := range []bool{false, true} {
+		tt.SetDark(dark)
+		for _, p := range []env.Page{env.Net, env.Stats, env.Probe, env.Proxies, env.Subs, env.Conns, env.Logs} {
+			s.phoneHub = false
+			s.navigate(p, "")
+			tt.Frame()
+			if len(tt.Texts()) == 0 {
+				t.Fatalf("iOS page %s dark=%v rendered empty", p, dark)
+			}
+		}
+	}
+}

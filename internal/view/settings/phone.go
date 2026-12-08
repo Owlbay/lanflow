@@ -187,13 +187,13 @@ func (p *Page) phoneEditor(c *ui.Context, sub *phoneSub) {
 // rounded, hairlines between the rows.
 func phoneGroup(c *ui.Context, rows func()) {
 	t := c.Theme()
-	col := ui.Column(c).FillWidth().MinWidth(0).Radius(env.PhoneRadius).Background(t.Surface).Clip().Dividers(0.5, t.Border)
+	col := ui.Column(c).FillWidth().Radius(env.PhoneRadius).Background(t.Surface).Clip().Dividers(0.5, t.Border)
 	if env.Material() {
 		alpha := float32(0.45)
 		if t.Dark {
 			alpha = 0.75
 		}
-		col.Radius(16).Border(1, t.Border.Alpha(alpha))
+		col.MinWidth(0).Radius(16).Border(1, t.Border.Alpha(alpha))
 	}
 	col.Children(rows)
 }

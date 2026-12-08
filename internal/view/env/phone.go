@@ -52,13 +52,13 @@ func IconButton(c *ui.Context, k Kit, icon, label string) ui.Element {
 // Material 3.
 func PhoneCard(c *ui.Context) ui.Element {
 	t := c.Theme()
-	col := ui.Column(c).Background(t.Surface).Padding(PhoneGap).Gap(8).FillWidth().MinWidth(0).Clip()
+	col := ui.Column(c).Background(t.Surface).Padding(PhoneGap).Gap(8)
 	if Material() {
 		alpha := float32(0.55)
 		if t.Dark {
 			alpha = 0.8
 		}
-		return col.Radius(16).Border(1, t.Border.Alpha(alpha))
+		return col.FillWidth().MinWidth(0).Clip().Radius(16).Border(1, t.Border.Alpha(alpha))
 	}
 	return col.Radius(PhoneRadius)
 }
@@ -142,18 +142,21 @@ func Segmented(c *ui.Context, key string, i *int, labels ...string) ui.Element {
 		h, outerR, innerR = 40, 20, 17
 		trackBg = t.Surface
 	}
-	box := ui.Row(c.Key("seg:" + key)).FillWidth().Height(h).Padding(3).Gap(3).Radius(outerR).Background(trackBg).MinWidth(0).Clip().Role(ui.RoleTabList)
+	box := ui.Row(c.Key("seg:" + key)).FillWidth().Height(h).Padding(3).Gap(3).Radius(outerR).Background(trackBg).Role(ui.RoleTabList)
 	if material {
 		alpha := float32(0.55)
 		if t.Dark {
 			alpha = 0.8
 		}
-		box.Border(1, t.Border.Alpha(alpha))
+		box.MinWidth(0).Clip().Border(1, t.Border.Alpha(alpha))
 	}
 	box.Children(func() {
 		for n, l := range labels {
 			on := n == *i
-			seg := ui.ButtonBase(c.Key(n)).Grow(1).Basis(0).MinWidth(0).Clip().Radius(innerR).Center().Role(ui.RoleTab).Label(l).Selected(on).Cursor(ui.CursorPointer)
+			seg := ui.ButtonBase(c.Key(n)).Grow(1).Basis(0).Radius(innerR).Center().Role(ui.RoleTab).Label(l).Selected(on).Cursor(ui.CursorPointer)
+			if material {
+				seg.MinWidth(0).Clip()
+			}
 			col := t.TextMuted
 			if on {
 				col = t.Text
@@ -169,7 +172,10 @@ func Segmented(c *ui.Context, key string, i *int, labels ...string) ui.Element {
 				}
 			}
 			seg.Children(func() {
-				txt := ui.Text(c, l).FontSize(14).TextColor(col).SingleLine().Shrink(1).MinWidth(0)
+				txt := ui.Text(c, l).FontSize(14).TextColor(col).SingleLine()
+				if material {
+					txt.Shrink(1).MinWidth(0)
+				}
 				if on {
 					txt.FontWeight(600)
 				}
@@ -215,7 +221,10 @@ func NavRow(c *ui.Context, k Kit, label, desc, value string) ui.Element {
 			}
 		})
 		if value != "" {
-			ui.Text(c, value).FontSize(15).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).MaxWidth(135).FontFeatures("tnum")
+			val := ui.Text(c, value).FontSize(15).TextColor(t.TextMuted).SingleLine().Shrink(1).MaxWidth(170).FontFeatures("tnum")
+			if Material() {
+				val.MinWidth(0).MaxWidth(135)
+			}
 		}
 		ui.Box(c).TextColor(t.TextMuted.Alpha(0.7)).Children(func() { k.Icon(c, "chevron", 13) })
 	})

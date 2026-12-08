@@ -500,27 +500,50 @@ func (p *Page) nodeCard(c *ui.Context, st model.Status) {
 	node, path := mainNode(px)
 	cd := env.Clickable(env.PhoneCard(c).Gap(6).MinHeight(env.TouchSize), i18n.T("当前节点，打开代理页"))
 	cd.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, i18n.T("当前节点")).FontSize(13).TextColor(t.TextMuted).Grow(1).Shrink(0)
-			if group != "" {
-				ui.Text(c, group).FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+		hdr := ui.Row(c).AlignItems(ui.Center)
+		if env.Material() {
+			hdr.FillWidth().MinWidth(0)
+		}
+		hdr.Children(func() {
+			lbl := ui.Text(c, i18n.T("当前节点")).FontSize(13).TextColor(t.TextMuted).Grow(1)
+			if env.Material() {
+				lbl.Shrink(0)
 			}
-			ui.Text(c, " ›").FontSize(15).TextColor(t.TextMuted).Shrink(0)
+			if group != "" {
+				gTxt := ui.Text(c, group).FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1)
+				if env.Material() {
+					gTxt.MinWidth(0)
+				}
+			}
+			chev := ui.Text(c, " ›").FontSize(15).TextColor(t.TextMuted)
+			if env.Material() {
+				chev.Shrink(0)
+			}
 		})
 		if node == "" || st.Core != model.CoreRunning {
 			ui.Text(c, "—").FontSize(20).FontWeight(600)
 			return
 		}
 		pr := px.Proxies[node]
-		ui.Row(c).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, node).FontSize(20).FontWeight(600).SingleLine().Shrink(1).Grow(1).MinWidth(0)
+		nodeRow := ui.Row(c).Gap(10).AlignItems(ui.Center)
+		if env.Material() {
+			nodeRow.FillWidth().MinWidth(0)
+		}
+		nodeRow.Children(func() {
+			nTxt := ui.Text(c, node).FontSize(20).FontWeight(600).SingleLine().Shrink(1).Grow(1)
+			if env.Material() {
+				nTxt.MinWidth(0)
+			}
 			k.Delay(c, pr.Delay, pr.Testing)
 		})
 		meta := pr.Type
 		if len(path) > 1 {
 			meta = strings.Join(path[1:], " › ") + " · " + meta
 		}
-		ui.Text(c, meta).FontSize(13).TextColor(t.TextMuted).SingleLine().MinWidth(0)
+		mTxt := ui.Text(c, meta).FontSize(13).TextColor(t.TextMuted).SingleLine()
+		if env.Material() {
+			mTxt.MinWidth(0)
+		}
 	})
 	if cd.Clicked() {
 		p.e.Navigate(env.Proxies, group)
@@ -564,25 +587,49 @@ func (p *Page) phoneSubCard(c *ui.Context) {
 	}
 	cd := env.Clickable(env.PhoneCard(c).Gap(6), i18n.T("当前订阅，打开订阅页"))
 	cd.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, i18n.T("当前订阅")).FontSize(13).TextColor(t.TextMuted).Grow(1).Shrink(0)
-			ui.Text(c, " ›").FontSize(15).TextColor(t.TextMuted).Shrink(0)
+		hdr := ui.Row(c).AlignItems(ui.Center)
+		if env.Material() {
+			hdr.FillWidth().MinWidth(0)
+		}
+		hdr.Children(func() {
+			lbl := ui.Text(c, i18n.T("当前订阅")).FontSize(13).TextColor(t.TextMuted).Grow(1)
+			chev := ui.Text(c, " ›").FontSize(15).TextColor(t.TextMuted)
+			if env.Material() {
+				lbl.Shrink(0)
+				chev.Shrink(0)
+			}
 		})
 		if cur == nil {
-			ui.Text(c, i18n.T("尚未选择订阅")).FontSize(15).TextColor(t.TextMuted).MinWidth(0)
+			emptyTxt := ui.Text(c, i18n.T("尚未选择订阅")).FontSize(15).TextColor(t.TextMuted)
+			if env.Material() {
+				emptyTxt.MinWidth(0)
+			}
 			return
 		}
-		ui.Text(c, cur.Name).FontSize(20).FontWeight(600).SingleLine().MinWidth(0)
+		nameTxt := ui.Text(c, cur.Name).FontSize(20).FontWeight(600).SingleLine()
+		if env.Material() {
+			nameTxt.MinWidth(0)
+		}
 		used := cur.Upload + cur.Download
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).Wrap().GapY(2).AlignItems(ui.Center).Children(func() {
+		trRow := ui.Row(c).Gap(8)
+		if env.Material() {
+			trRow.FillWidth().MinWidth(0).Wrap().GapY(2).AlignItems(ui.Center)
+		}
+		trRow.Children(func() {
 			traffic := i18n.T("无流量信息")
 			if cur.Total > 0 {
 				traffic = i18n.Tf("已用 %s / %s GB", env.FmtGB(used), env.FmtGB(cur.Total))
 			}
-			ui.Text(c, traffic).FontSize(13).TextColor(t.TextMuted).FontFeatures("tnum").Grow(1).Shrink(1).MinWidth(0).SingleLine()
+			trTxt := ui.Text(c, traffic).FontSize(13).TextColor(t.TextMuted).FontFeatures("tnum").Grow(1).SingleLine()
+			if env.Material() {
+				trTxt.Shrink(1).MinWidth(0)
+			}
 			if !cur.Expire.IsZero() {
 				txt, col := expiryText(cur.Expire, time.Now(), t)
-				ui.Text(c, txt).FontSize(13).TextColor(col).FontFeatures("tnum").SingleLine().Shrink(0)
+				expTxt := ui.Text(c, txt).FontSize(13).TextColor(col).FontFeatures("tnum").SingleLine()
+				if env.Material() {
+					expTxt.Shrink(0)
+				}
 			}
 		})
 		if cur.Total > 0 {

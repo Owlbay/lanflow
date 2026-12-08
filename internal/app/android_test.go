@@ -507,6 +507,11 @@ func TestIOSStillAutoStartsCore(t *testing.T) {
 }
 
 func TestAndroidNotificationStopDoesNotCrashOrRestart(t *testing.T) {
+	savedPhone, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = savedPhone, savedAndroid })
+
 	for _, tc := range []struct {
 		name  string
 		cause error
@@ -572,6 +577,29 @@ func TestAndroidNotificationStopDoesNotCrashOrRestart(t *testing.T) {
 		})
 	}
 
+	// iOS does not enter Android's external-stop path.
+	t.Run("ios-unaffected", func(t *testing.T) {
+		savedPhone, savedAndroid := onPhone, onAndroid
+		onPhone = func() bool { return true }
+		onAndroid = func() bool { return false }
+		t.Cleanup(func() { onPhone, onAndroid = savedPhone, savedAndroid })
+
+		h := newHarness(t, nil)
+		t.Cleanup(h.s.Shutdown)
+		h.s.d.android = nil
+		if err := h.s.StartCore(); err != nil {
+			t.Fatal(err)
+		}
+		h.mgr.crash(core.ErrUserStop)
+		h.s.handleCrash(core.ErrUserStop)
+		h.mgr.mu.Lock()
+		starts := h.mgr.starts
+		h.mgr.mu.Unlock()
+		if starts < 2 {
+			t.Fatalf("expected standard crash handling on iOS, starts=%d", starts)
+		}
+	})
+
 	// Genuine core crash still triggers crash handling (auto-restart or CoreError).
 	t.Run("real-crash-still-handled", func(t *testing.T) {
 		h := newHarness(t, nil)
@@ -591,6 +619,11 @@ func TestAndroidNotificationStopDoesNotCrashOrRestart(t *testing.T) {
 }
 
 func TestAndroidExternalCommandsAndWidgetState(t *testing.T) {
+	savedPhone, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = savedPhone, savedAndroid })
+
 	h := newHarness(t, nil)
 	t.Cleanup(h.s.Shutdown)
 	ah := &fakeAndroidHost{}
