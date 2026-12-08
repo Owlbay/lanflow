@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.ServiceInfo
@@ -35,6 +36,7 @@ class LanflowVpnService : VpnService() {
     companion object {
         const val ACTION_START = "lanflow.vpn.START"
         const val ACTION_STOP = "lanflow.vpn.STOP"
+        const val ACTION_CYCLE_MODE = "lanflow.vpn.CYCLE_MODE"
         private const val CHANNEL = "lanflow.vpn"
         private const val NOTICE = 0x4c46
 
@@ -46,8 +48,31 @@ class LanflowVpnService : VpnService() {
 
         private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
-        /** Why the VPN went down without stopAll: "revoked" or "destroyed". */
+        /** Why the VPN went down without stopAll: "stopped", "revoked", or "destroyed". */
         val events: SharedFlow<String> get() = _events
+
+        /** Reports whether the VPN foreground service is currently active. */
+        fun isRunning(): Boolean = synchronized(lock) {
+            val s = instance ?: return@synchronized false
+            !s.asked && !s.noticeGone
+        }
+
+        /** Stops the VPN cleanly on explicit user request (notification, widget, or tile). */
+        fun stopByUser(context: Context) {
+            val s = synchronized(lock) {
+                pending?.cancel()
+                pending = null
+                config = null
+                lastStats = null
+                instance
+            }
+            if (s != null) {
+                if (!s.asked) _events.tryEmit("stopped")
+                s.asked = true
+                Handler(Looper.getMainLooper()).post { s.finish() }
+            }
+            LanflowControls.onVpnStopped(context)
+        }
 
         /** Sets the VPN the next start establishes, and the descriptor it will answer with. */
         fun request(cfg: Config): CompletableDeferred<ParcelFileDescriptor> = synchronized(lock) {
@@ -129,9 +154,11 @@ class LanflowVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            if (!asked) _events.tryEmit("revoked")
-            asked = true
-            finish()
+            stopByUser(this)
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_CYCLE_MODE) {
+            LanflowControls.dispatch(this, "cycle_mode")
             return START_NOT_STICKY
         }
         // A foreground service must say so within seconds of its start.
@@ -252,6 +279,11 @@ class LanflowVpnService : VpnService() {
         return PendingIntent.getService(this, 1, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
+    private fun cycleModeIntent(): PendingIntent {
+        val i = Intent(this, LanflowVpnService::class.java).setAction(ACTION_CYCLE_MODE)
+        return PendingIntent.getService(this, 2, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = getSystemService(NotificationManager::class.java) ?: return
@@ -275,12 +307,15 @@ class LanflowVpnService : VpnService() {
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-        }.setSmallIcon(applicationInfo.icon)
+        }.setSmallIcon(R.drawable.ic_notif_vpn)
             .setContentTitle(title)
             .setContentText(text)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(launchIntent())
+            .addAction(Notification.Action.Builder(null as Icon?, st?.modeLabel?.takeIf { it.isNotEmpty() } ?: "Mode", cycleModeIntent()).build())
             .addAction(Notification.Action.Builder(null as Icon?, st?.stopLabel?.takeIf { it.isNotEmpty() } ?: "Stop", stopIntent()).build())
         if (!st?.subText.isNullOrEmpty()) {
             nb.setSubText(st?.subText)
@@ -323,6 +358,7 @@ class LanflowVpnService : VpnService() {
         if (!asked) _events.tryEmit("revoked")
         asked = true
         finish()
+        LanflowControls.onVpnStopped(this)
     }
 
     override fun onDestroy() {

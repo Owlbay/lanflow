@@ -62,6 +62,14 @@ type VPN interface {
 	// RequestIgnoreBatteryOptimizations opens the system prompt or settings
 	// to exempt Lanflow from Android battery optimizations.
 	RequestIgnoreBatteryOptimizations(ctx context.Context) error
+	// Commands yields control commands initiated from Android widgets, Quick
+	// Settings tiles, or notification actions ("toggle", "start", "stop",
+	// "cycle_mode", "refresh_status").
+	Commands(ctx context.Context) iter.Seq2[string, error]
+	// UpdateWidgetState pushes the current proxy state, speed text, localized
+	// labels, and appearance preference to home screen widgets and Quick
+	// Settings tiles.
+	UpdateWidgetState(st WidgetState) error
 }
 
 // Config is the VPN's interface: the addresses Mihomo's TUN expects on it,
@@ -99,6 +107,23 @@ type NotifyStats struct {
 	SubText   string
 	ShowSpeed bool
 	StopLabel string // the stop action's text, in the app's language
+	ModeLabel string // the cycle-mode action's text, in the app's language
+}
+
+// WidgetState carries the state rendered on Android home screen widgets and
+// Quick Settings tiles.
+type WidgetState struct {
+	State       string // "stopped", "starting", "running", "error"
+	StatusLabel string
+	Mode        string // "rule", "global", "direct"
+	ModeLabel   string
+	Node        string
+	UpSpeed     string
+	DownSpeed   string
+	Appearance  string // "system", "light", "dark"
+	Title       string
+	ToggleLabel string
+	IdleHint    string
 }
 
 // BatteryInfo describes Android power and optimization state.

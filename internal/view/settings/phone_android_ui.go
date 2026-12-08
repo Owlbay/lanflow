@@ -235,7 +235,7 @@ func (p *Page) requestAppIcon(pkg string) {
 	})
 }
 
-func appAvatarColor(pkg string) ui.Color {
+func appAvatarColor(pkg string, dark bool) ui.Color {
 	palette := []ui.Color{
 		ui.RGB(59, 130, 246),
 		ui.RGB(16, 185, 129),
@@ -243,6 +243,16 @@ func appAvatarColor(pkg string) ui.Color {
 		ui.RGB(245, 158, 11),
 		ui.RGB(236, 72, 153),
 		ui.RGB(14, 165, 233),
+	}
+	if dark {
+		palette = []ui.Color{
+			ui.RGB(96, 165, 250),
+			ui.RGB(52, 211, 153),
+			ui.RGB(167, 139, 250),
+			ui.RGB(251, 191, 36),
+			ui.RGB(244, 114, 182),
+			ui.RGB(56, 189, 248),
+		}
 	}
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(pkg))
@@ -267,9 +277,14 @@ func (p *Page) appIconView(c *ui.Context, app model.InstalledApp) {
 		return
 	}
 	p.requestAppIcon(app.Package)
-	col := appAvatarColor(app.Package)
+	dark := c.Theme().Dark
+	col := appAvatarColor(app.Package, dark)
+	alpha := float32(0.14)
+	if dark {
+		alpha = 0.22
+	}
 	ui.Box(c).Size(appIconDisplaySize, appIconDisplaySize).Radius(9).
-		Background(col.Alpha(0.14)).TextColor(col).Center().Shrink(0).Children(func() {
+		Background(col.Alpha(alpha)).TextColor(col).Center().Shrink(0).Children(func() {
 		ui.Text(c, appInitial(app.Label, app.Package)).FontSize(15).FontWeight(700).TextColor(col)
 	})
 }
@@ -384,18 +399,18 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 	}
 	if p.appDraftChanged(s) {
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			apply := ui.ButtonBase(c.Key("app-proxy-apply")).MinHeight(env.TouchSize).Grow(1).Radius(12).
+			apply := ui.ButtonBase(c.Key("app-proxy-apply")).MinHeight(env.TouchSize).Grow(1).Basis(0).MinWidth(0).Radius(12).
 				Background(t.Accent).Center().Label(i18n.T("应用更改")).Disabled(p.saving).Cursor(ui.CursorPointer)
 			apply.Children(func() {
-				ui.Text(c, i18n.Tf("应用更改（已选 %d）", len(pkgs))).FontSize(14).FontWeight(600).TextColor(t.AccentText)
+				ui.Text(c, i18n.Tf("应用更改（已选 %d）", len(pkgs))).FontSize(14).FontWeight(600).TextColor(t.AccentText).SingleLine().Shrink(1).MinWidth(0)
 			})
 			if apply.Clicked() {
 				p.applyAppDraft()
 			}
-			undo := ui.ButtonBase(c.Key("app-proxy-undo")).MinHeight(env.TouchSize).PaddingX(14).Radius(12).
+			undo := ui.ButtonBase(c.Key("app-proxy-undo")).MinHeight(env.TouchSize).PaddingX(14).Radius(12).Shrink(0).
 				Background(t.Surface).Border(1, t.Border).Center().Label(i18n.T("放弃")).Cursor(ui.CursorPointer)
 			undo.Children(func() {
-				ui.Text(c, i18n.T("放弃")).FontSize(14)
+				ui.Text(c, i18n.T("放弃")).FontSize(14).SingleLine()
 			})
 			if undo.Clicked() {
 				p.dropAppDraft()
@@ -403,30 +418,32 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 		})
 	}
 
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		env.SearchBar(c, "app-proxy-search", &p.androidApps.query, i18n.T("搜索应用名称或包名"), i18n.T("搜索应用"))
-		autoBtn := ui.ButtonBase(c.Key("app-proxy-auto")).MinHeight(env.TouchSize).PaddingX(12).Radius(12).
-			Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.35)).Center().
-			Label(i18n.T("自动选取")).Disabled(p.saving).Cursor(ui.CursorPointer)
-		autoBtn.Children(func() {
-			ui.Text(c, i18n.T("自动选取")).FontSize(13).FontWeight(600).TextColor(t.Accent)
-		})
-		if autoBtn.Clicked() {
-			p.applyAutoSelectApps(mode)
-		}
-		if len(pkgs) > 0 {
-			clr := ui.ButtonBase(c.Key("app-proxy-clear")).MinHeight(env.TouchSize).PaddingX(12).Radius(12).
-				Background(t.Surface).Border(1, t.Border).Center().Label(i18n.T("清空已选")).Cursor(ui.CursorPointer)
-			clr.Children(func() {
-				ui.Text(c, i18n.T("清空")).FontSize(13).TextColor(t.Danger)
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		env.SearchBar(c, "app-proxy-search", &p.androidApps.query, i18n.T("搜索应用名称或包名"), i18n.T("搜索应用")).FillWidth()
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			autoBtn := ui.ButtonBase(c.Key("app-proxy-auto")).MinHeight(env.TouchSize).Grow(1).Basis(0).MinWidth(0).PaddingX(12).Radius(12).
+				Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.35)).Center().
+				Label(i18n.T("自动选取")).Disabled(p.saving).Cursor(ui.CursorPointer)
+			autoBtn.Children(func() {
+				ui.Text(c, i18n.T("自动选取")).FontSize(13).FontWeight(600).TextColor(t.Accent).SingleLine().Shrink(1).MinWidth(0)
 			})
-			if clr.Clicked() {
-				p.dropAppDraft()
-				next := p.current()
-				next.Android.AppProxyPackages = nil
-				p.save(next, "", nil)
+			if autoBtn.Clicked() {
+				p.applyAutoSelectApps(mode)
 			}
-		}
+			if len(pkgs) > 0 {
+				clr := ui.ButtonBase(c.Key("app-proxy-clear")).MinHeight(env.TouchSize).PaddingX(14).Radius(12).Shrink(0).
+					Background(t.Surface).Border(1, t.Border).Center().Label(i18n.T("清空已选")).Cursor(ui.CursorPointer)
+				clr.Children(func() {
+					ui.Text(c, i18n.T("清空")).FontSize(13).TextColor(t.Danger).SingleLine()
+				})
+				if clr.Clicked() {
+					p.dropAppDraft()
+					next := p.current()
+					next.Android.AppProxyPackages = nil
+					p.save(next, "", nil)
+				}
+			}
+		})
 	})
 
 	if p.androidApps.loading && !p.androidApps.loaded {
@@ -491,13 +508,13 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 			row.Children(func() {
 				p.appIconView(c, app)
 				ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, label).FontSize(15).SingleLine().Shrink(1)
+					ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, label).FontSize(15).SingleLine().Shrink(1).MinWidth(0)
 						if app.System {
 							env.MaterialChip(c, i18n.T("系统应用"), t.TextMuted)
 						}
 					})
-					ui.Text(c, pkg).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1)
+					ui.Text(c, pkg).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 				})
 				if isSel {
 					ui.Box(c).TextColor(t.Accent).Shrink(0).Children(func() { e.Kit.Icon(c, "check", 18) })

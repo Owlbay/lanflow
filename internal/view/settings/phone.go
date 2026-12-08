@@ -189,7 +189,11 @@ func phoneGroup(c *ui.Context, rows func()) {
 	t := c.Theme()
 	col := ui.Column(c).FillWidth().Radius(env.PhoneRadius).Background(t.Surface).Clip().Dividers(0.5, t.Border)
 	if env.Material() {
-		col.Radius(16).Border(1, t.Border.Alpha(0.45))
+		alpha := float32(0.45)
+		if t.Dark {
+			alpha = 0.75
+		}
+		col.MinWidth(0).Radius(16).Border(1, t.Border.Alpha(alpha))
 	}
 	col.Children(rows)
 }

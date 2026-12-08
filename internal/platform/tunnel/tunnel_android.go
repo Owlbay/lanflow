@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -350,9 +351,12 @@ func (r *vpnRunner) watch(ctx context.Context, v android.VPN) {
 			r.mu.Unlock()
 			continue
 		}
-		if reason == "revoked" {
-			r.why = errVPNRevoked
-		} else {
+		switch reason {
+		case "stopped":
+			r.why = core.ErrUserStop
+		case "revoked":
+			r.why = fmt.Errorf("%w: %v", core.ErrVPNRevoked, errVPNRevoked)
+		default:
 			r.why = errVPNEnded
 		}
 		r.mu.Unlock()
@@ -526,6 +530,7 @@ func (t *androidTunnel) UpdateNotification(st NotificationStats) {
 		SubText:   sub,
 		ShowSpeed: st.ShowSpeed,
 		StopLabel: i18n.T("停止"),
+		ModeLabel: i18n.Tf("模式：%s", modeLabel),
 	})
 }
 
@@ -616,4 +621,73 @@ func (t *androidTunnel) RequestIgnoreBatteryOptimizations(ctx context.Context) e
 		return err
 	}
 	return v.RequestIgnoreBatteryOptimizations(ctx)
+}
+
+// Commands yields control commands sent by Android widgets, Quick Settings tiles,
+// or notification actions.
+func (t *androidTunnel) Commands(ctx context.Context) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) {
+		v, err := vpn()
+		if err != nil {
+			yield("", err)
+			return
+		}
+		for cmd, err := range v.Commands(ctx) {
+			if !yield(cmd, err) {
+				return
+			}
+		}
+	}
+}
+
+// UpdateExternalState pushes proxy state, live speeds, and appearance to
+// Android home screen widgets and Quick Settings tiles.
+func (t *androidTunnel) UpdateExternalState(st ExternalState) {
+	v, err := vpn()
+	if err != nil {
+		return
+	}
+	state := "stopped"
+	statusLabel := i18n.T("未连接")
+	toggleLabel := i18n.T("连接 VPN")
+	switch st.Core {
+	case model.CoreRunning:
+		state = "running"
+		statusLabel = i18n.T("已连接")
+		toggleLabel = i18n.T("断开 VPN")
+	case model.CoreStarting:
+		state = "starting"
+		statusLabel = i18n.T("正在连接…")
+		toggleLabel = i18n.T("断开 VPN")
+	case model.CoreError:
+		state = "error"
+		statusLabel = i18n.T("连接出错")
+	}
+	node := st.Node
+	if st.Mode == model.ModeDirect {
+		node = modeName(model.ModeDirect)
+	} else if node == "" {
+		node = i18n.T("未选择节点")
+	}
+	app := st.Appearance
+	if app == "" {
+		app = "system"
+	}
+	mode := string(st.Mode)
+	if mode == "" {
+		mode = string(model.ModeRule)
+	}
+	_ = v.UpdateWidgetState(android.WidgetState{
+		State:       state,
+		StatusLabel: statusLabel,
+		Mode:        mode,
+		ModeLabel:   modeName(st.Mode),
+		Node:        node,
+		UpSpeed:     fmtSpeed(st.Up),
+		DownSpeed:   fmtSpeed(st.Down),
+		Appearance:  app,
+		Title:       i18n.T("澜流 Lanflow"),
+		ToggleLabel: toggleLabel,
+		IdleHint:    i18n.T("点击按钮开启代理"),
+	})
 }

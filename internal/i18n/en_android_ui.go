@@ -12,6 +12,12 @@ func init() {
 			"%d 个连接":                 "%d connections",
 			"%d 个连接|one":             "%d connection",
 			"停止":                     "Stop",
+			"模式：%s":                  "Mode: %s",
+			"未选择节点":                  "No node selected",
+			"点击按钮开启代理":               "Tap power to connect",
+
+			// internal/view/overview/phone.go (appearance quick switch)
+			"切换外观": "Switch appearance",
 
 			// internal/view/settings/phone_android_ui.go (draft of the app list)
 			"应用更改":        "Apply Changes",

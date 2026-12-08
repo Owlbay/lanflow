@@ -23,6 +23,41 @@ const connectSize = 124
 // PhoneLargeTitle: 首页 starts with iOS's large title.
 func (p *Page) PhoneLargeTitle() bool { return true }
 
+// PhoneActions puts a quick appearance (light/dark/system) menu in the top
+// bar on Android Material screens.
+func (p *Page) PhoneActions(c *ui.Context) {
+	if !env.Material() {
+		return
+	}
+	icon := "moon"
+	if c.Theme().Dark {
+		icon = "sun"
+	}
+	cur := p.e.API.Settings().Appearance
+	if cur == "" {
+		cur = "system"
+	}
+	env.IconButton(c, p.e.Kit, icon, i18n.T("切换外观")).Menu(func(m *ui.Menu) {
+		opts := []struct {
+			val   string
+			label string
+		}{
+			{"system", i18n.T("跟随系统")},
+			{"light", i18n.T("浅色")},
+			{"dark", i18n.T("深色")},
+		}
+		for _, o := range opts {
+			if m.Item(o.label).Radio(cur == o.val).Chosen() && cur != o.val {
+				val := o.val
+				base := p.e.API.Settings()
+				next := base
+				next.Appearance = val
+				p.e.Run(func() error { return p.e.API.UpdateSettings(base, next) }, "")
+			}
+		}
+	})
+}
+
 // phoneView is the page on a phone.
 func (p *Page) phoneView(c *ui.Context, st model.Status) {
 	if env.Material() {
@@ -49,18 +84,22 @@ func (p *Page) androidDashboard(c *ui.Context, st model.Status) {
 	set := p.e.API.Settings()
 	bat := p.e.API.AndroidBatteryStatus()
 	run := st.Core == model.CoreRunning
+	chipAlpha := float32(0.14)
+	if t.Dark {
+		chipAlpha = 0.22
+	}
 	p.e.Scroll(c, env.Overview).Fill().Children(func() {
-		ui.Column(c).Padding(4, env.PhoneGap, 24, env.PhoneGap).Gap(12).Children(func() {
+		ui.Column(c).FillWidth().Padding(4, env.PhoneGap, 24, env.PhoneGap).Gap(12).Children(func() {
 			p.androidHeroCard(c, st)
 			p.phoneBanners(c, st)
 			p.phoneMode(c, st)
 			p.androidSpeedCard(c, st)
-			ui.Row(c).Gap(10).AlignItems(ui.Stretch).Children(func() {
-				connsCard := env.Clickable(env.PhoneCard(c).Grow(1).Basis(0).Gap(4).Padding(14), i18n.T("活动连接，打开连接页"))
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
+				connsCard := env.Clickable(env.PhoneCard(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Padding(12), i18n.T("活动连接，打开连接页"))
 				connsCard.Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).TextColor(t.Accent).Children(func() { k.Icon(c, "conns", 14) })
-						ui.Text(c, i18n.T("活动连接")).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1)
+					ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).TextColor(t.Accent).Shrink(0).Children(func() { k.Icon(c, "conns", 14) })
+						ui.Text(c, i18n.T("活动连接")).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 					})
 					val := "—"
 					sub := i18n.T("未运行")
@@ -68,18 +107,18 @@ func (p *Page) androidDashboard(c *ui.Context, st model.Status) {
 						val = env.FmtInt(int64(st.Connections))
 						sub = i18n.Tf("内存 %s", env.FmtBytes(st.Memory))
 					}
-					ui.Text(c, val).FontSize(22).FontWeight(700).FontFeatures("tnum").SingleLine()
-					ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+					ui.Text(c, val).FontSize(22).FontWeight(700).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
+					ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
 				})
 				if connsCard.Clicked() {
 					p.e.Navigate(env.Conns, "")
 				}
 
-				trafCard := env.Clickable(env.PhoneCard(c).Grow(1).Basis(0).Gap(4).Padding(14), i18n.T("本次流量，打开统计页"))
+				trafCard := env.Clickable(env.PhoneCard(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Padding(12), i18n.T("本次流量，打开统计页"))
 				trafCard.Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).TextColor(t.Success).Children(func() { k.Icon(c, "stats", 14) })
-						ui.Text(c, i18n.T("本次流量")).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1)
+					ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).TextColor(t.Success).Shrink(0).Children(func() { k.Icon(c, "stats", 14) })
+						ui.Text(c, i18n.T("本次流量")).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 					})
 					total := "—"
 					split := i18n.T("内核未启动")
@@ -87,8 +126,8 @@ func (p *Page) androidDashboard(c *ui.Context, st model.Status) {
 						total = env.FmtBytes(st.TotalUp + st.TotalDown)
 						split = fmt.Sprintf("↑ %s · ↓ %s", env.FmtBytes(st.TotalUp), env.FmtBytes(st.TotalDown))
 					}
-					ui.Text(c, total).FontSize(22).FontWeight(700).FontFeatures("tnum").SingleLine()
-					ui.Text(c, split).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+					ui.Text(c, total).FontSize(22).FontWeight(700).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
+					ui.Text(c, split).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
 				})
 				if trafCard.Clicked() {
 					p.e.Navigate(env.Stats, "")
@@ -96,35 +135,35 @@ func (p *Page) androidDashboard(c *ui.Context, st model.Status) {
 			})
 			p.nodeCard(c, st)
 			p.phoneSubCard(c)
-			ui.Row(c).Gap(10).AlignItems(ui.Stretch).Children(func() {
-				appCard := env.Clickable(env.PhoneCard(c).Grow(1).Basis(0).Gap(6).Padding(14), i18n.T("分应用代理设置"))
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
+				appCard := env.Clickable(env.PhoneCard(c).Grow(1).Basis(0).MinWidth(0).Gap(6).Padding(12), i18n.T("分应用代理设置"))
 				appCard.Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(26, 26).Radius(8).Background(t.Accent.Alpha(0.14)).TextColor(t.Accent).Center().Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(26, 26).Radius(8).Background(t.Accent.Alpha(chipAlpha)).TextColor(t.Accent).Center().Shrink(0).Children(func() {
 							k.Icon(c, "apps", 14)
 						})
-						ui.Text(c, i18n.T("分应用代理")).FontSize(13).FontWeight(600).SingleLine().Grow(1)
+						ui.Text(c, i18n.T("分应用代理")).FontSize(13).FontWeight(600).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 					})
-					ui.Text(c, androidAppModeBadge(set.Android)).FontSize(12).TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, androidAppModeBadge(set.Android)).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 				})
 				if appCard.Clicked() {
 					p.e.Navigate(env.Settings, "proxy:app-proxy")
 				}
 
-				batCard := env.Clickable(env.PhoneCard(c).Grow(1).Basis(0).Gap(6).Padding(14), i18n.T("电池策略设置"))
+				batCard := env.Clickable(env.PhoneCard(c).Grow(1).Basis(0).MinWidth(0).Gap(6).Padding(12), i18n.T("电池策略设置"))
 				batCard.Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(26, 26).Radius(8).Background(t.Success.Alpha(0.14)).TextColor(t.Success).Center().Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(26, 26).Radius(8).Background(t.Success.Alpha(chipAlpha)).TextColor(t.Success).Center().Shrink(0).Children(func() {
 							k.Icon(c, "battery", 14)
 						})
-						ui.Text(c, i18n.T("电池策略")).FontSize(13).FontWeight(600).SingleLine().Grow(1)
+						ui.Text(c, i18n.T("电池策略")).FontSize(13).FontWeight(600).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 						dotCol := t.Warning
 						if !bat.Supported || bat.IgnoringOptimizations {
 							dotCol = t.Success
 						}
 						ui.Box(c).Size(7, 7).Radius(4).Background(dotCol).Shrink(0)
 					})
-					ui.Text(c, androidBatteryLabel(set.Android.BatteryMode)).FontSize(12).TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, androidBatteryLabel(set.Android.BatteryMode)).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 				})
 				if batCard.Clicked() {
 					p.e.Navigate(env.Settings, "general:battery")
@@ -139,79 +178,95 @@ func (p *Page) androidHeroCard(c *ui.Context, st model.Status) {
 	k := p.e.Kit
 	on := p.vpnOn(st)
 	starting := st.Core == model.CoreStarting || (on && st.Core != model.CoreRunning && st.Core != model.CoreError)
+	tintAlpha := float32(0.08)
+	tintBorder := float32(0.28)
+	baseBorder := float32(0.55)
+	if t.Dark {
+		tintAlpha = 0.14
+		tintBorder = 0.42
+		baseBorder = 0.8
+	}
 	col := t.TextMuted.Alpha(0.55)
+	iconCol := ui.RGB(255, 255, 255)
+	if t.Dark {
+		col = t.SurfacePressed
+		iconCol = t.Text
+	}
 	bg := t.Surface
-	borderCol := t.Border.Alpha(0.55)
+	borderCol := t.Border.Alpha(baseBorder)
 	switch {
 	case st.Core == model.CoreError || st.Core == model.CoreMissing:
 		col = t.Danger
-		bg = t.Danger.Alpha(0.08)
-		borderCol = t.Danger.Alpha(0.28)
+		iconCol = ui.RGB(255, 255, 255)
+		bg = t.Danger.Alpha(tintAlpha)
+		borderCol = t.Danger.Alpha(tintBorder)
 	case starting:
 		col = t.Accent
-		bg = t.Accent.Alpha(0.08)
-		borderCol = t.Accent.Alpha(0.28)
+		iconCol = t.AccentText
+		bg = t.Accent.Alpha(tintAlpha)
+		borderCol = t.Accent.Alpha(tintBorder)
 	case st.Core == model.CoreRunning:
 		col = t.Success
-		bg = t.Success.Alpha(0.08)
-		borderCol = t.Success.Alpha(0.28)
+		iconCol = ui.RGB(255, 255, 255)
+		bg = t.Success.Alpha(tintAlpha)
+		borderCol = t.Success.Alpha(tintBorder)
 	}
 	label := i18n.T("连接 VPN")
 	if on {
 		label = i18n.T("断开 VPN")
 	}
-	ui.Row(c).FillWidth().Radius(20).Background(bg).Border(1, borderCol).Padding(16).Gap(16).AlignItems(ui.Center).Children(func() {
-		ring := ui.Box(c).Size(124, 124).Center().Shrink(0)
+	ui.Row(c).FillWidth().MinWidth(0).Radius(20).Background(bg).Border(1, borderCol).Padding(14).Gap(10).AlignItems(ui.Center).Clip().Children(func() {
+		ring := ui.Box(c).Size(108, 108).Center().Shrink(0)
 		if starting && !c.Preferences().ReduceMotion {
 			ph := float32(time.Now().UnixMilli()%1400) / 1400
 			ring.Draw(func(pt *ui.Painter, r ui.Rect) {
 				var path ui.Path
-				path.Circle(r.X+r.W/2, r.Y+r.H/2, 52+10*ph)
+				path.Circle(r.X+r.W/2, r.Y+r.H/2, 49+6*ph)
 				pt.StrokePath(&path, 3, t.Accent.Alpha(0.5*(1-ph)))
 			})
 			c.AnimationFrame()
 		}
 		ring.Children(func() {
-			btn := ui.ButtonBase(c.Key("connect")).Size(104, 104).Radius(52).Center().
-				Background(col).TextColor(ui.RGB(255, 255, 255)).Label(label).Role(ui.RoleSwitch).Checked(on).
+			btn := ui.ButtonBase(c.Key("connect")).Size(100, 100).Radius(50).Center().
+				Background(col).TextColor(iconCol).Label(label).Role(ui.RoleSwitch).Checked(on).
 				Disabled(st.Core == model.CoreMissing).Cursor(ui.CursorPointer).
 				Shadow(0, 6, 16, 0, col.Alpha(0.32))
 			if btn.Pressed() {
 				btn.Scale(0.96, 0.96)
 			}
-			btn.Children(func() { k.Icon(c, "power", 38) })
+			btn.Children(func() { k.Icon(c, "power", 34) })
 			if btn.Clicked() {
 				p.setVPN(!on)
 			}
 		})
 		ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Gap(6).Children(func() {
-			ui.Text(c, vpnTitle(st, on)).FontSize(21).FontWeight(700).SingleLine()
+			ui.Text(c, vpnTitle(st, on)).FontSize(20).FontWeight(700).SingleLine().Shrink(1).MinWidth(0)
 			switch st.Core {
 			case model.CoreRunning:
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).MinWidth(0).Children(func() {
 					if !st.StartedAt.IsZero() {
 						env.MaterialChip(c, i18n.Tf("已运行 %s", env.FmtUptime(time.Since(st.StartedAt))), t.Success)
 					}
 					if node, _ := mainNode(p.e.API.Proxies()); node != "" && st.Mode != model.ModeDirect {
-						env.MaterialChip(c, node, t.Accent)
+						env.MaterialChip(c, node, t.Accent).MaxWidth(155)
 					}
 				})
 				if st.CoreVersion != "" {
-					ui.Text(c, "Mihomo "+st.CoreVersion).FontSize(12).TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, "Mihomo "+st.CoreVersion).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 				}
 			case model.CoreError:
 				if st.CoreError != "" {
-					ui.Text(c, st.CoreError).FontSize(12).TextColor(t.Danger).MaxLines(2)
+					ui.Text(c, st.CoreError).FontSize(12).TextColor(t.Danger).MaxLines(2).MinWidth(0)
 				}
-				logs := ui.ButtonBase(c.Key("see-logs")).Height(34).PaddingX(10).Radius(8).Background(t.Danger.Alpha(0.14)).Center().Label(i18n.T("查看日志")).Cursor(ui.CursorPointer)
-				logs.Children(func() { ui.Text(c, i18n.T("查看日志")).FontSize(13).FontWeight(600).TextColor(t.Danger) })
+				logs := ui.ButtonBase(c.Key("see-logs")).Height(34).PaddingX(10).Radius(8).Background(t.Danger.Alpha(0.16)).Center().Label(i18n.T("查看日志")).Cursor(ui.CursorPointer)
+				logs.Children(func() { ui.Text(c, i18n.T("查看日志")).FontSize(13).FontWeight(600).TextColor(t.Danger).SingleLine() })
 				if logs.Clicked() {
 					p.e.Navigate(env.Logs, "")
 				}
 			case model.CoreStarting:
-				ui.Text(c, i18n.T("正在启动内核并建立 VPN 隧道…")).FontSize(12).TextColor(t.TextMuted).MaxLines(2)
+				ui.Text(c, i18n.T("正在启动内核并建立 VPN 隧道…")).FontSize(12).TextColor(t.TextMuted).MaxLines(2).MinWidth(0)
 			default:
-				ui.Text(c, i18n.T("轻点开启代理（同步启动内核）")).FontSize(13).TextColor(t.TextMuted)
+				ui.Text(c, i18n.T("轻点开启代理（同步启动内核）")).FontSize(13).TextColor(t.TextMuted).MaxLines(2).MinWidth(0)
 			}
 		})
 	})
@@ -221,24 +276,24 @@ func (p *Page) androidSpeedCard(c *ui.Context, st model.Status) {
 	t := c.Theme()
 	run := st.Core == model.CoreRunning
 	env.PhoneCard(c).Gap(10).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, i18n.T("实时速度")).FontSize(13).FontWeight(600).TextColor(t.TextMuted).Grow(1)
+		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, i18n.T("实时速度")).FontSize(13).FontWeight(600).TextColor(t.TextMuted).Grow(1).Shrink(1).MinWidth(0).SingleLine()
 			if run {
 				env.MaterialChip(c, i18n.T("分流统计"), t.Accent)
 			} else {
-				ui.Text(c, i18n.T("开启 VPN 后显示分流速率")).FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, i18n.T("开启 VPN 后显示分流速率")).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 			}
 		})
 		if !run {
 			return
 		}
 		up, down := p.e.API.TrafficHistory()
-		ui.Row(c).Gap(20).AlignItems(ui.Baseline).Children(func() {
+		ui.Row(c).FillWidth().GapX(16).GapY(4).Wrap().AlignItems(ui.Baseline).Children(func() {
 			speed(c, "↓", st.Down, t.Accent)
 			speed(c, "↑", st.Up, t.TextMuted)
 		})
 		p.speedChart(c, up, down, run)
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			splitPill(c, t.Accent, i18n.T("代理"), st.ProxyUp, st.ProxyDown, run)
 			splitPill(c, t.Success, i18n.T("直连"), st.DirectUp, st.DirectDown, run)
 		})
@@ -247,16 +302,21 @@ func (p *Page) androidSpeedCard(c *ui.Context, st model.Status) {
 
 func splitPill(c *ui.Context, col ui.Color, label string, up, down int64, run bool) {
 	t := c.Theme()
-	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Radius(12).Background(col.Alpha(0.08)).Padding(8, 10).Gap(3).Children(func() {
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+	alpha := float32(0.08)
+	if t.Dark {
+		alpha = 0.14
+	}
+	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Clip().Radius(12).Background(col.Alpha(alpha)).Padding(8, 10).Gap(3).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(7, 7).Radius(4).Background(col).Shrink(0)
-			ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(col).SingleLine()
+			ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(col).SingleLine().Shrink(1).MinWidth(0)
 		})
-		txt := "—"
-		if run {
-			txt = fmt.Sprintf("↓ %s · ↑ %s", env.FmtSpeed(down), env.FmtSpeed(up))
+		if !run {
+			ui.Text(c, "—").FontSize(12).TextColor(t.Text).FontFeatures("tnum").SingleLine().MinWidth(0)
+			return
 		}
-		ui.Text(c, txt).FontSize(12).TextColor(t.Text).FontFeatures("tnum").SingleLine()
+		ui.Text(c, "↓ "+env.FmtSpeed(down)).FontSize(12).TextColor(t.Text).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
+		ui.Text(c, "↑ "+env.FmtSpeed(up)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
 	})
 }
 
@@ -440,27 +500,50 @@ func (p *Page) nodeCard(c *ui.Context, st model.Status) {
 	node, path := mainNode(px)
 	cd := env.Clickable(env.PhoneCard(c).Gap(6).MinHeight(env.TouchSize), i18n.T("当前节点，打开代理页"))
 	cd.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, i18n.T("当前节点")).FontSize(13).TextColor(t.TextMuted).Grow(1)
-			if group != "" {
-				ui.Text(c, group).FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1)
+		hdr := ui.Row(c).AlignItems(ui.Center)
+		if env.Material() {
+			hdr.FillWidth().MinWidth(0)
+		}
+		hdr.Children(func() {
+			lbl := ui.Text(c, i18n.T("当前节点")).FontSize(13).TextColor(t.TextMuted).Grow(1)
+			if env.Material() {
+				lbl.Shrink(0)
 			}
-			ui.Text(c, " ›").FontSize(15).TextColor(t.TextMuted)
+			if group != "" {
+				gTxt := ui.Text(c, group).FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1)
+				if env.Material() {
+					gTxt.MinWidth(0)
+				}
+			}
+			chev := ui.Text(c, " ›").FontSize(15).TextColor(t.TextMuted)
+			if env.Material() {
+				chev.Shrink(0)
+			}
 		})
 		if node == "" || st.Core != model.CoreRunning {
 			ui.Text(c, "—").FontSize(20).FontWeight(600)
 			return
 		}
 		pr := px.Proxies[node]
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, node).FontSize(20).FontWeight(600).SingleLine().Shrink(1).Grow(1)
+		nodeRow := ui.Row(c).Gap(10).AlignItems(ui.Center)
+		if env.Material() {
+			nodeRow.FillWidth().MinWidth(0)
+		}
+		nodeRow.Children(func() {
+			nTxt := ui.Text(c, node).FontSize(20).FontWeight(600).SingleLine().Shrink(1).Grow(1)
+			if env.Material() {
+				nTxt.MinWidth(0)
+			}
 			k.Delay(c, pr.Delay, pr.Testing)
 		})
 		meta := pr.Type
 		if len(path) > 1 {
 			meta = strings.Join(path[1:], " › ") + " · " + meta
 		}
-		ui.Text(c, meta).FontSize(13).TextColor(t.TextMuted).SingleLine()
+		mTxt := ui.Text(c, meta).FontSize(13).TextColor(t.TextMuted).SingleLine()
+		if env.Material() {
+			mTxt.MinWidth(0)
+		}
 	})
 	if cd.Clicked() {
 		p.e.Navigate(env.Proxies, group)
@@ -504,25 +587,49 @@ func (p *Page) phoneSubCard(c *ui.Context) {
 	}
 	cd := env.Clickable(env.PhoneCard(c).Gap(6), i18n.T("当前订阅，打开订阅页"))
 	cd.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, i18n.T("当前订阅")).FontSize(13).TextColor(t.TextMuted).Grow(1)
-			ui.Text(c, " ›").FontSize(15).TextColor(t.TextMuted)
+		hdr := ui.Row(c).AlignItems(ui.Center)
+		if env.Material() {
+			hdr.FillWidth().MinWidth(0)
+		}
+		hdr.Children(func() {
+			lbl := ui.Text(c, i18n.T("当前订阅")).FontSize(13).TextColor(t.TextMuted).Grow(1)
+			chev := ui.Text(c, " ›").FontSize(15).TextColor(t.TextMuted)
+			if env.Material() {
+				lbl.Shrink(0)
+				chev.Shrink(0)
+			}
 		})
 		if cur == nil {
-			ui.Text(c, i18n.T("尚未选择订阅")).FontSize(15).TextColor(t.TextMuted)
+			emptyTxt := ui.Text(c, i18n.T("尚未选择订阅")).FontSize(15).TextColor(t.TextMuted)
+			if env.Material() {
+				emptyTxt.MinWidth(0)
+			}
 			return
 		}
-		ui.Text(c, cur.Name).FontSize(20).FontWeight(600).SingleLine()
+		nameTxt := ui.Text(c, cur.Name).FontSize(20).FontWeight(600).SingleLine()
+		if env.Material() {
+			nameTxt.MinWidth(0)
+		}
 		used := cur.Upload + cur.Download
-		ui.Row(c).Gap(8).Children(func() {
+		trRow := ui.Row(c).Gap(8)
+		if env.Material() {
+			trRow.FillWidth().MinWidth(0).Wrap().GapY(2).AlignItems(ui.Center)
+		}
+		trRow.Children(func() {
 			traffic := i18n.T("无流量信息")
 			if cur.Total > 0 {
 				traffic = i18n.Tf("已用 %s / %s GB", env.FmtGB(used), env.FmtGB(cur.Total))
 			}
-			ui.Text(c, traffic).FontSize(13).TextColor(t.TextMuted).FontFeatures("tnum").Grow(1).SingleLine()
+			trTxt := ui.Text(c, traffic).FontSize(13).TextColor(t.TextMuted).FontFeatures("tnum").Grow(1).SingleLine()
+			if env.Material() {
+				trTxt.Shrink(1).MinWidth(0)
+			}
 			if !cur.Expire.IsZero() {
 				txt, col := expiryText(cur.Expire, time.Now(), t)
-				ui.Text(c, txt).FontSize(13).TextColor(col).FontFeatures("tnum").SingleLine()
+				expTxt := ui.Text(c, txt).FontSize(13).TextColor(col).FontFeatures("tnum").SingleLine()
+				if env.Material() {
+					expTxt.Shrink(0)
+				}
 			}
 		})
 		if cur.Total > 0 {

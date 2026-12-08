@@ -134,7 +134,11 @@ func (p *Page) View(c *ui.Context) {
 			body.Padding(0, 16, 16, 16)
 		}
 		body.Children(func() {
-			if ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("概况"), i18n.T("连通性"), "DNS").Label(i18n.T("网络分栏")).Changed() {
+			if e.Phone && env.Material() {
+				if env.Segmented(c, "net-tabs", &p.tab, i18n.T("概况"), i18n.T("连通性"), "DNS").Label(i18n.T("网络分栏")).Changed() {
+					p.persist()
+				}
+			} else if ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("概况"), i18n.T("连通性"), "DNS").Label(i18n.T("网络分栏")).Changed() {
 				p.persist()
 			}
 			switch p.tab {

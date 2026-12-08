@@ -188,6 +188,81 @@ func (s *Service) pushAndroidNotification(force bool) {
 		s.notifyBusy.Store(false)
 		if s.notifyAgain.Swap(false) {
 			s.pushAndroidNotification(true)
+			return
 		}
+		s.pushAndroidExternalState()
+	})
+}
+
+func (s *Service) watchAndroidCommands() {
+	if s.d.android == nil {
+		return
+	}
+	for cmd, err := range s.d.android.Commands(s.rootCtx) {
+		if err != nil {
+			return
+		}
+		s.handleAndroidCommand(cmd)
+	}
+}
+
+func (s *Service) handleAndroidCommand(cmd string) {
+	switch cmd {
+	case "toggle":
+		st := s.Status().Core
+		if st == model.CoreRunning || st == model.CoreStarting {
+			_ = s.StopCore()
+		} else {
+			_ = s.StartCore()
+		}
+	case "start":
+		st := s.Status().Core
+		if st != model.CoreRunning && st != model.CoreStarting {
+			_ = s.StartCore()
+		}
+	case "stop":
+		st := s.Status().Core
+		if st == model.CoreRunning || st == model.CoreStarting {
+			_ = s.StopCore()
+		}
+	case "cycle_mode":
+		cur := s.Status().Mode
+		var next model.Mode
+		switch cur {
+		case model.ModeRule:
+			next = model.ModeGlobal
+		case model.ModeGlobal:
+			next = model.ModeDirect
+		default:
+			next = model.ModeRule
+		}
+		_ = s.SetMode(next)
+	case "refresh_status":
+		s.pushAndroidExternalState()
+	}
+}
+
+func (s *Service) pushAndroidExternalState() {
+	if s.d.android == nil {
+		return
+	}
+	s.mu.RLock()
+	st := s.state.st
+	px := s.state.proxies
+	app := s.state.settings.Appearance
+	s.mu.RUnlock()
+
+	group := px.MainGroup
+	if st.Mode == model.ModeGlobal {
+		group = "GLOBAL"
+	}
+	node := resolveNodeMap(groupIndex(px), group)
+	s.d.android.UpdateExternalState(tunnel.ExternalState{
+		Core:       st.Core,
+		Mode:       st.Mode,
+		Node:       node,
+		Up:         st.Up,
+		Down:       st.Down,
+		Appearance: app,
 	})
 }

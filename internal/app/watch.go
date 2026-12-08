@@ -294,6 +294,7 @@ func (s *Service) Resumed() {
 	if s.d.android != nil {
 		s.goBackground(s.refreshAndroidBattery)
 		s.pushAndroidNotification(true)
+		s.pushAndroidExternalState()
 	}
 }
 

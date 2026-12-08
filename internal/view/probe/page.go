@@ -68,6 +68,7 @@ type Page struct {
 
 	leakDomain string           // optional domain for the DNS comparison of 泄漏检查
 	leakOpen   map[string]*bool // 泄漏检查 items whose details are expanded, by name
+	tabsScroll ui.ScrollState   // horizontal scroll state for probe tabs on phones
 }
 
 // New returns the page.
@@ -191,6 +192,9 @@ func (p *Page) View(c *ui.Context) {
 			if e.Phone {
 				// A long node name gives way on a narrow screen.
 				sel.Shrink(1).MaxWidth(260)
+				if env.Material() {
+					sel.MinWidth(0).MaxWidth(220)
+				}
 			}
 			if sel.Changed() {
 				for i, l := range labels {
@@ -205,7 +209,13 @@ func (p *Page) View(c *ui.Context) {
 			body.Padding(0, 16, 16, 16)
 		}
 		body.Children(func() {
-			if ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测"), i18n.T("地区探查")).Label(i18n.T("检测项目")).Changed() {
+			if e.Phone && env.Material() {
+				env.HorizontalWheel(ui.ScrollHorizontal(c.Key("probe-tabs-scroll")).Scrollbars(false).FillWidth().Shrink(0), &p.tabsScroll).Children(func() {
+					if ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测"), i18n.T("地区探查")).Label(i18n.T("检测项目")).Shrink(0).Changed() {
+						p.persist()
+					}
+				})
+			} else if ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测"), i18n.T("地区探查")).Label(i18n.T("检测项目")).Changed() {
 				p.persist()
 			}
 			if targetTab(p.tab) && !running && target != model.ProbeDirect {
