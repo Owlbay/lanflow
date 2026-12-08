@@ -1,4 +1,8 @@
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="oval">
+    android:shape="rectangle">
     <solid android:color="@color/widget_btn_idle_bg" />
+    <stroke
+        android:width="1dp"
+        android:color="@color/widget_btn_idle_border" />
+    <corners android:radius="15dp" />
 </shape>

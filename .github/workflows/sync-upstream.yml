@@ -1,0 +1,61 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync from Owlbay/lanflow
+    if: github.repository == 'funkpopo/lanflow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+
+      - name: Fetch and merge upstream/main
+        env:
+          HAS_CUSTOM_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git remote get-url upstream >/dev/null 2>&1; then
+            git remote set-url upstream https://github.com/Owlbay/lanflow.git
+          else
+            git remote add upstream https://github.com/Owlbay/lanflow.git
+          fi
+
+          git fetch upstream main
+
+          ahead="$(git rev-list --count HEAD..upstream/main)"
+          if [ "${ahead}" = "0" ]; then
+            echo "Already up to date with Owlbay/lanflow (main)."
+            exit 0
+          fi
+
+          echo "Found ${ahead} new commit(s) in Owlbay/lanflow (main)."
+          wf_changes="$(git diff --name-only HEAD..upstream/main -- .github/workflows/ || true)"
+
+          git merge --no-edit upstream/main
+
+          if ! git push origin main; then
+            if [ -n "${wf_changes}" ] && [ "${HAS_CUSTOM_TOKEN}" != "true" ]; then
+              echo "::error::Upstream updated workflow file(s): ${wf_changes}. Default GITHUB_TOKEN cannot push changes under .github/workflows/. Add a repository secret UPSTREAM_SYNC_TOKEN (PAT with 'repo' + 'workflow' scopes), or run 'git fetch upstream && git merge upstream/main && git push origin main' locally."
+            fi
+            exit 1
+          fi
