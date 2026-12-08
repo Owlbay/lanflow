@@ -108,7 +108,7 @@ func (s *Service) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 	}
 
 	p.discard()
-	if !hasSub && len(old) == 0 && bin != "" && !onPhone() {
+	if !hasSub && len(old) == 0 && bin != "" && !onAndroid() {
 		_ = s.startLocked()
 	}
 	s.onManualNodeSaved(prev, outNode)

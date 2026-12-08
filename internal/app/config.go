@@ -134,7 +134,7 @@ func (s *Service) saveSettingsWith(edit func(cur model.Settings) model.Settings,
 		s.syncDNS()
 	}
 
-	androidVPNChanged := onPhone() && androidVPNSettingsChanged(old.Android, in.Android)
+	androidVPNChanged := onAndroid() && androidVPNSettingsChanged(old.Android, in.Android)
 	needRestart := (in.CorePath != old.CorePath || androidVPNChanged) && s.running()
 	needReload := needsReload(old, in) || coexistChanged || advancedNeedsReload(old.Advanced, in.Advanced) ||
 		(in.AllowLAN != old.AllowLAN && s.subscriptionListens(in.DNS.TakeOver))

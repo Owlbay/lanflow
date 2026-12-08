@@ -233,10 +233,22 @@ func TestPhoneSettingsSections(t *testing.T) {
 		t.Fatalf("设置 lists TUN or Agent: %q", tt.Texts())
 	}
 	hidden := map[string][]string{
-		"general":  {"开机时启动", "启动后自动开启系统代理", "启动时不显示窗口", "关闭窗口时", "全局快捷键", "配置文件夹", "应用更新", "抓包（HTTPS 解密）"},
-		"proxy":    {"允许局域网连接", "不走代理的地址", "代理端口"},
-		"kernel":   {"内核更新", "安装其他版本…", "内核文件", "重启内核"},
+		"general": {"开机时启动", "启动后自动开启系统代理", "启动时不显示窗口", "关闭窗口时", "全局快捷键", "配置文件夹", "应用更新"},
+		"proxy":   {"允许局域网连接", "不走代理的地址"},
+		"kernel":  {"内核更新", "安装其他版本…", "内核文件"},
+	}
+	// Android's VPN has no local ports, capture or core restart of its
+	// own; iOS keeps them.
+	androidOnly := map[string][]string{
+		"general":  {"抓包（HTTPS 解密）"},
+		"proxy":    {"代理端口"},
+		"kernel":   {"重启内核"},
 		"advanced": {"HTTP 端口", "SOCKS 端口", "代理认证", "进程匹配", "出站网卡", "本机 DNS 监听"},
+	}
+	for key, txts := range androidOnly {
+		if env.Material() {
+			hidden[key] = append(hidden[key], txts...)
+		}
 	}
 	for _, key := range phoneSettingsTabs {
 		s.phoneShowHub()
@@ -256,6 +268,13 @@ func TestPhoneSettingsSections(t *testing.T) {
 		for _, txt := range hidden[key] {
 			if envtestHasScrolled(tt, i18n.T(txt)) {
 				t.Errorf("%s shows %q on a phone", key, txt)
+			}
+		}
+		if !env.Material() {
+			for _, txt := range androidOnly[key] {
+				if !envtestHasScrolled(tt, i18n.T(txt)) {
+					t.Errorf("%s does not show %q on iOS", key, txt)
+				}
 			}
 		}
 	}
@@ -938,10 +957,10 @@ func TestPhoneSettingsGeneralKernel(t *testing.T) {
 				t.Errorf("%s: no %q row", sec.key, w)
 			}
 		}
-		for _, unwant := range []string{"抓包（HTTPS 解密）", "重启内核"} {
-			if seen[i18n.T(unwant)] {
-				t.Errorf("%s: trimmed mobile control %q still shown", sec.key, unwant)
-			}
+		// Android trims capture and the core restart; iOS keeps them.
+		trimmed := map[string]string{"general": "抓包（HTTPS 解密）", "kernel": "重启内核"}
+		if txt, ok := trimmed[sec.key]; ok && seen[i18n.T(txt)] != !env.Material() {
+			t.Errorf("%s: %q shown = %v on look %v", sec.key, txt, seen[i18n.T(txt)], mobile.Current())
 		}
 	}
 

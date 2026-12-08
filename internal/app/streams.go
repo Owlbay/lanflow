@@ -69,7 +69,7 @@ func (s *Service) startStreams() {
 // connInterval is how often the core reports the connections now.
 func (s *Service) connInterval() time.Duration {
 	bg := s.background.Load()
-	if onPhone() {
+	if onAndroid() {
 		switch s.androidBatteryMode() {
 		case model.AndroidBatteryPerformance:
 			if bg {
@@ -90,7 +90,7 @@ func (s *Service) connInterval() time.Duration {
 }
 
 func (s *Service) refreshTicksHidden() int {
-	if onPhone() {
+	if onAndroid() {
 		switch s.androidBatteryMode() {
 		case model.AndroidBatteryPerformance:
 			return 3
