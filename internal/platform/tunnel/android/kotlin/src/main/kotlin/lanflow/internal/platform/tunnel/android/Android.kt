@@ -158,4 +158,10 @@ private class AndroidVPN : VPN {
             ctx.startActivity(fallback)
         }
     }
+
+    override fun commands(): Flow<String> = LanflowControls.commands()
+
+    override fun updateWidgetState(st: WidgetState) {
+        LanflowControls.updateState(Native.context, st)
+    }
 }

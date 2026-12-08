@@ -224,8 +224,18 @@ func (s *Shell) phoneNavigate(p env.Page) {
 
 // phoneView draws the window on a phone.
 func (s *Shell) phoneView(c *ui.Context) {
-	t := c.Theme()
 	s.drain(c)
+	if env.Material() {
+		ui.Themed(c, env.MaterialPhoneTheme(c.Theme())).Fill().Children(func() {
+			s.phoneViewBody(c)
+		})
+		return
+	}
+	s.phoneViewBody(c)
+}
+
+func (s *Shell) phoneViewBody(c *ui.Context) {
+	t := c.Theme()
 	st := s.api.Status()
 	s.sidebarState()
 	tab := s.phoneTab()
@@ -394,7 +404,11 @@ func (s *Shell) phoneSettings(c *ui.Context) {
 	icon := func(name string, col ui.Color) func() {
 		return func() {
 			if env.Material() {
-				ui.Box(c).Size(34, 34).Radius(10).Background(col.Alpha(0.14)).TextColor(col).Center().Shrink(0).Children(func() {
+				alpha := float32(0.14)
+				if t.Dark {
+					alpha = 0.22
+				}
+				ui.Box(c).Size(34, 34).Radius(10).Background(col.Alpha(alpha)).TextColor(col).Center().Shrink(0).Children(func() {
 					ui.Icon(c, Icon(name)).Size(18, 18)
 				})
 				return
@@ -421,7 +435,7 @@ func (s *Shell) phoneSettings(c *ui.Context) {
 						}
 						if val != "" {
 							o.Trailing = func() {
-								ui.Text(c, val).FontSize(13).TextColor(t.TextMuted).SingleLine()
+								ui.Text(c, val).FontSize(13).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).MaxWidth(120)
 							}
 						}
 					}
@@ -459,10 +473,16 @@ var settingsIcons = map[string]string{
 func settingsColor(t *ui.Theme, key string) ui.Color {
 	switch key {
 	case "general":
+		if t.Dark {
+			return ui.RGB(148, 163, 184)
+		}
 		return ui.RGB(142, 142, 147)
 	case "proxy", "dns":
 		return t.Accent
 	case "sniffer", "override":
+		if t.Dark {
+			return ui.RGB(129, 140, 248)
+		}
 		return ui.RGB(88, 86, 214)
 	case "kernel":
 		return t.Success
@@ -499,7 +519,7 @@ func phoneTopBar(c *ui.Context, o mobile.TopBarOptions) {
 		}
 		title.Children(func() {
 			if o.Title != "" {
-				txt := ui.Text(c, o.Title).FontSize(size).FontWeight(600).SingleLine().Role(ui.RoleHeading).Level(1)
+				txt := ui.Text(c, o.Title).FontSize(size).FontWeight(600).SingleLine().Shrink(1).MinWidth(0).Role(ui.RoleHeading).Level(1)
 				if material {
 					txt.FontWeight(700)
 				}

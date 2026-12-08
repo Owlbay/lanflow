@@ -121,7 +121,11 @@ func (s *Service) saveSettingsWith(edit func(cur model.Settings) model.Settings,
 	tsChanged := (tsToggled && s.detectTailscale()) || s.tailscaleSettingsChanged(old, in)
 	coexistChanged := (in.ATrustCompat != old.ATrustCompat && s.detectCoexist()) || s.coexistSettingsChanged(old, in) || tsChanged
 	geoSignal := in.Geo.AutoUpdate && (!old.Geo.AutoUpdate || in.Geo.IntervalHours != old.Geo.IntervalHours)
+	extSync := in.Appearance != old.Appearance || in.Language != old.Language || in.Mode != old.Mode || in.MainGroup != old.MainGroup
 	if !running {
+		if extSync {
+			s.pushAndroidExternalState()
+		}
 		if geoSignal {
 			s.signalGeoAutoUpdate()
 		}
@@ -155,8 +159,11 @@ func (s *Service) saveSettingsWith(edit func(cur model.Settings) model.Settings,
 	if !needRestart && in.Android.WakeLock != old.Android.WakeLock {
 		s.applyAndroidAppProxy(in.Android) // the running VPN takes or drops it
 	}
-	if in.Android.NotifySpeed != old.Android.NotifySpeed || in.Android.BatteryMode != old.Android.BatteryMode {
+	if in.Android.NotifySpeed != old.Android.NotifySpeed || in.Android.BatteryMode != old.Android.BatteryMode || in.Language != old.Language || in.Mode != old.Mode || in.MainGroup != old.MainGroup {
 		s.pushAndroidNotification(true)
+	}
+	if extSync {
+		s.pushAndroidExternalState()
 	}
 	if err := s.followSystemProxy(old, in, ours, coexistChanged); err != nil {
 		return err

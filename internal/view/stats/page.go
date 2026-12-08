@@ -185,13 +185,13 @@ func (p *Page) tools(c *ui.Context) {
 func (p *Page) cards(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	phone := p.e.Phone
 	card := func(label, value string) {
-		col := ui.Column(c).Grow(1).Gap(3).Padding(10, 12).Radius(10).Background(t.Surface).Border(1, t.Border)
+		col := ui.Column(c).Grow(1).MinWidth(0).Clip().Gap(3).Padding(10, 12).Radius(10).Background(t.Surface).Border(1, t.Border)
 		if phone {
 			col.Padding(8, 10)
 		}
 		col.Children(func() {
-			ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).SingleLine()
-			v := ui.Text(c, value).FontSize(20).FontWeight(600).FontFeatures("tnum").SingleLine()
+			ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).SingleLine().MinWidth(0)
+			v := ui.Text(c, value).FontSize(20).FontWeight(600).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
 			if phone {
 				v.FontSize(16)
 			}
@@ -226,12 +226,16 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 		title = i18n.T("今天（按小时）")
 	}
 	ui.Column(c).Gap(6).Padding(10, 12).Radius(10).Background(t.Surface).Border(1, t.Border).Grow(1).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(12).FontWeight(600).SingleLine()
+		hdr := ui.Row(c).Gap(10).AlignItems(ui.Center)
+		if p.e.Phone {
+			hdr.Wrap().GapY(4)
+		}
+		hdr.Children(func() {
+			ui.Text(c, title).FontSize(12).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
 			ui.Spacer(c)
 			legend(c, t, i18n.T("下载"), t.Accent)
 			legend(c, t, i18n.T("上传"), t.TextMuted.Alpha(0.55))
-			ui.Text(c, i18n.Tf("峰值 %s", env.FmtBytes(peak))).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+			ui.Text(c, i18n.Tf("峰值 %s", env.FmtBytes(peak))).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 		})
 		box := ui.Box(c).Grow(1).MinHeight(40).FillWidth().Label(title)
 		px, _, hovering := box.PointerPosition()

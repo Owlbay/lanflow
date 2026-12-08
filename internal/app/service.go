@@ -380,6 +380,8 @@ func (s *Service) run() {
 	s.goBackground(s.captureLoop)
 	if s.d.android != nil {
 		s.goBackground(s.refreshAndroidBattery)
+		s.goBackground(s.watchAndroidCommands)
+		s.pushAndroidExternalState()
 	}
 }
 

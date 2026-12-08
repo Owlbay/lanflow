@@ -1200,3 +1200,135 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 		}
 	})
 }
+
+func TestAndroidPhoneNoOverflowAndDayNight(t *testing.T) {
+	mobile.SetLook(mobile.Material)
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+
+	lightTheme := env.MaterialPhoneTheme(ui.LightTheme())
+	darkTheme := env.MaterialPhoneTheme(ui.DarkTheme())
+	if lightTheme.Dark || !darkTheme.Dark {
+		t.Fatalf("unexpected dark flags: light=%v dark=%v", lightTheme.Dark, darkTheme.Dark)
+	}
+	if lightTheme.Background == darkTheme.Background || lightTheme.Surface == darkTheme.Surface {
+		t.Fatalf("day/night Material themes do not differ: light=%+v dark=%+v", lightTheme, darkTheme)
+	}
+
+	const width = 360
+	api := fake.NewInstant()
+	sa := &statusAPI{Fake: api}
+	s := New(sa, Options{Phone: true, Sync: true})
+	phoneStatus[s] = sa
+	t.Cleanup(func() { delete(phoneStatus, s) })
+	t.Cleanup(s.Close)
+	s.getPage(env.Subs).(*subs.Page).SetAsync(func(fn func()) { fn() }, func() (string, bool) { return "/tmp/test-config.yaml", true })
+	tt := ui.NewTester(s.View, width, 780)
+	tt.SetInsets(24, 0, 0, 0)
+
+	checkBounds := func(where string, skipHorizontalScroll bool) {
+		t.Helper()
+		for _, a := range tt.AccessAll() {
+			if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+				continue
+			}
+			// Horizontal pill/tab strips intentionally place off-screen items inside a clipped ScrollHorizontal.
+			if skipHorizontalScroll && a.Bounds.X >= width && a.Bounds.Y < 160 {
+				continue
+			}
+			if a.Bounds.X < -1 || a.Bounds.X+a.Bounds.W > width+1 {
+				t.Errorf("%s: element %q (role=%v) overflows 360pt screen: %+v", where, a.Name, a.Role, a.Bounds)
+			}
+		}
+		for _, txt := range tt.Texts() {
+			r, ok := tt.Find(txt)
+			if !ok || r.W <= 0 || r.H <= 0 {
+				continue
+			}
+			if skipHorizontalScroll && r.X >= width && r.Y < 160 {
+				continue
+			}
+			if r.X < -1 || r.X+r.W > width+1 {
+				t.Errorf("%s: text %q overflows 360pt screen: %+v", where, txt, r)
+			}
+		}
+	}
+
+	// Verify top bar quick appearance toggle on Android Home.
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	s.navigate(env.Overview, "")
+	tt.Frame()
+	appBtn, ok := tt.Access(i18n.T("切换外观"))
+	if !ok {
+		t.Fatalf("missing top-bar appearance toggle on Android overview")
+	}
+	tapAt(tt, appBtn.Bounds)
+	if err := tt.ChooseMenuItem(i18n.T("深色")); err != nil {
+		t.Fatalf("ChooseMenuItem(深色) failed (menu=%v): %v", tt.Menu(), err)
+	}
+	tt.Frame()
+	if got := api.Settings().Appearance; got != "dark" {
+		t.Fatalf("Appearance after quick toggle = %q, want dark", got)
+	}
+
+	// Check every Android page in light & dark, ZH & EN at 360x780.
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		i18n.SetLang(lang)
+		for _, dark := range []bool{false, true} {
+			tt.SetDark(dark)
+			modeName := "light"
+			if dark {
+				modeName = "dark"
+			}
+			prefix := lang + "/" + modeName
+
+			sa.core = nil
+			s.phoneHub = false
+			s.navigate(env.Overview, "")
+			tt.Frame()
+			checkBounds(prefix+"/overview-running", false)
+
+			errState := model.CoreError
+			setCore(s, errState, "listen tcp 127.0.0.1:7890: bind: address already in use")
+			tt.Frame()
+			checkBounds(prefix+"/overview-error", false)
+			sa.core = nil
+
+			s.navigate(env.Proxies, "")
+			tt.Frame()
+			checkBounds(prefix+"/proxies", true)
+
+			s.navigate(env.Subs, "")
+			tt.Frame()
+			checkBounds(prefix+"/subs", false)
+
+			s.navigate(env.Conns, "")
+			tt.Frame()
+			checkBounds(prefix+"/activity-conns", false)
+
+			s.navigate(env.Logs, "")
+			tt.Frame()
+			checkBounds(prefix+"/activity-logs", false)
+
+			s.phoneShowHub()
+			tt.Frame()
+			checkBounds(prefix+"/settings-hub", false)
+
+			for _, sec := range []string{"general", "proxy", "proxy:app-proxy", "dns", "sniffer", "override", "kernel", "advanced"} {
+				s.phoneHub = false
+				s.navigate(env.Settings, sec)
+				tt.Frame()
+				time.Sleep(25 * time.Millisecond)
+				tt.Frame()
+				checkBounds(prefix+"/settings-"+sec, false)
+			}
+
+			for _, p := range []env.Page{env.Rules, env.Net, env.Stats, env.Probe} {
+				s.phoneHub = false
+				s.navigate(p, "")
+				tt.Frame()
+				checkBounds(prefix+"/"+string(p), p == env.Probe)
+			}
+		}
+	}
+	i18n.SetLang(i18n.ZH)
+}

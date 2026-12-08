@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"iter"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"lanflow/internal/controller"
+	"lanflow/internal/core"
 	"lanflow/internal/model"
 	"lanflow/internal/platform/tunnel"
 )
@@ -19,6 +22,8 @@ type fakeAndroidHost struct {
 	mu          sync.Mutex
 	appProxy    []tunnel.AppProxyOption
 	notifs      []tunnel.NotificationStats
+	extStates   []tunnel.ExternalState
+	cmdCh       chan string
 	apps        []model.InstalledApp
 	icons       map[string][]byte
 	iconCalls   int
@@ -70,6 +75,34 @@ func (f *fakeAndroidHost) RequestIgnoreBatteryOptimizations(context.Context) err
 		fn(f)
 	}
 	return nil
+}
+
+func (f *fakeAndroidHost) Commands(ctx context.Context) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) {
+		f.mu.Lock()
+		ch := f.cmdCh
+		f.mu.Unlock()
+		if ch == nil {
+			<-ctx.Done()
+			return
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case cmd, ok := <-ch:
+				if !ok || !yield(cmd, nil) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func (f *fakeAndroidHost) UpdateExternalState(st tunnel.ExternalState) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.extStates = append(f.extStates, st)
 }
 
 func TestAndroidSettingsNormalization(t *testing.T) {
@@ -470,5 +503,155 @@ func TestIOSStillAutoStartsCore(t *testing.T) {
 	}
 	if st := h.s.Status().Core; st != model.CoreRunning {
 		t.Fatalf("first subscription on iOS left the core %v", st)
+	}
+}
+
+func TestAndroidNotificationStopDoesNotCrashOrRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause error
+	}{
+		{name: "user-stop", cause: core.ErrUserStop},
+		{name: "vpn-revoked", cause: errors.Join(core.ErrVPNRevoked, errors.New("revoked by system"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			t.Cleanup(h.s.Shutdown)
+			ah := &fakeAndroidHost{}
+			h.s.d.android = ah
+
+			if err := h.s.StartCore(); err != nil {
+				t.Fatal(err)
+			}
+			h.s.mu.Lock()
+			h.s.state.st.ProxyUp = 128
+			h.s.state.st.ProxyDown = 256
+			h.s.state.st.DirectUp = 64
+			h.s.state.st.DirectDown = 512
+			h.s.mu.Unlock()
+
+			h.mgr.mu.Lock()
+			startsBefore := h.mgr.starts
+			h.mgr.mu.Unlock()
+
+			// Simulate the VPN runner exiting with tc.cause.
+			h.mgr.crash(tc.cause)
+			h.s.handleCrash(tc.cause)
+
+			st := h.s.Status()
+			if st.Core != model.CoreStopped {
+				t.Fatalf("Core = %v, want %v (CoreError=%q)", st.Core, model.CoreStopped, st.CoreError)
+			}
+			if st.CoreError != "" {
+				t.Fatalf("CoreError = %q, want empty", st.CoreError)
+			}
+			if st.ProxyUp != 0 || st.ProxyDown != 0 || st.DirectUp != 0 || st.DirectDown != 0 {
+				t.Fatalf("split speeds not cleared: %+v", st)
+			}
+			h.mgr.mu.Lock()
+			startsAfter := h.mgr.starts
+			h.mgr.mu.Unlock()
+			if startsAfter != startsBefore {
+				t.Fatalf("external stop triggered auto-restart: startsBefore=%d startsAfter=%d", startsBefore, startsAfter)
+			}
+			for _, n := range h.s.TakeNotices() {
+				if n.Kind == "core-crash" || strings.Contains(n.Title, "意外退出") {
+					t.Fatalf("unexpected crash notice after %s: %+v", tc.name, n)
+				}
+			}
+			ah.mu.Lock()
+			nExt := len(ah.extStates)
+			var lastExt tunnel.ExternalState
+			if nExt > 0 {
+				lastExt = ah.extStates[nExt-1]
+			}
+			ah.mu.Unlock()
+			if nExt == 0 || lastExt.Core != model.CoreStopped {
+				t.Fatalf("expected external state CoreStopped, got n=%d last=%+v", nExt, lastExt)
+			}
+		})
+	}
+
+	// Genuine core crash still triggers crash handling (auto-restart or CoreError).
+	t.Run("real-crash-still-handled", func(t *testing.T) {
+		h := newHarness(t, nil)
+		t.Cleanup(h.s.Shutdown)
+		if err := h.s.StartCore(); err != nil {
+			t.Fatal(err)
+		}
+		h.mgr.crash(errors.New("Mihomo 内核意外退出（exit status 2）"))
+		h.s.handleCrash(errors.New("Mihomo 内核意外退出（exit status 2）"))
+		h.mgr.mu.Lock()
+		starts := h.mgr.starts
+		h.mgr.mu.Unlock()
+		if starts < 2 {
+			t.Fatalf("expected auto-restart on real crash, starts=%d", starts)
+		}
+	})
+}
+
+func TestAndroidExternalCommandsAndWidgetState(t *testing.T) {
+	h := newHarness(t, nil)
+	t.Cleanup(h.s.Shutdown)
+	ah := &fakeAndroidHost{}
+	h.s.d.android = ah
+
+	h.s.handleAndroidCommand("start")
+	if st := h.s.Status(); st.Core != model.CoreRunning {
+		t.Fatalf("after start command Core = %v, want Running", st.Core)
+	}
+	if got := h.s.Status().Mode; got != model.ModeRule {
+		t.Fatalf("initial Mode = %v, want rule", got)
+	}
+
+	h.s.handleAndroidCommand("cycle_mode")
+	if got := h.s.Status().Mode; got != model.ModeGlobal {
+		t.Fatalf("after 1st cycle_mode Mode = %v, want global", got)
+	}
+	h.s.handleAndroidCommand("cycle_mode")
+	if got := h.s.Status().Mode; got != model.ModeDirect {
+		t.Fatalf("after 2nd cycle_mode Mode = %v, want direct", got)
+	}
+	h.s.handleAndroidCommand("cycle_mode")
+	if got := h.s.Status().Mode; got != model.ModeRule {
+		t.Fatalf("after 3rd cycle_mode Mode = %v, want rule", got)
+	}
+
+	set := h.s.Settings()
+	set.Appearance = "dark"
+	if err := h.s.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+
+	h.s.handleAndroidCommand("stop")
+	if st := h.s.Status(); st.Core != model.CoreStopped {
+		t.Fatalf("after stop command Core = %v, want Stopped", st.Core)
+	}
+
+	h.s.handleAndroidCommand("toggle")
+	if st := h.s.Status(); st.Core != model.CoreRunning {
+		t.Fatalf("after toggle from stopped Core = %v, want Running", st.Core)
+	}
+	h.s.handleAndroidCommand("toggle")
+	if st := h.s.Status(); st.Core != model.CoreStopped {
+		t.Fatalf("after toggle from running Core = %v, want Stopped", st.Core)
+	}
+
+	set = h.s.Settings()
+	set.Appearance = "light"
+	if err := h.s.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	h.s.handleAndroidCommand("refresh_status")
+
+	ah.mu.Lock()
+	n := len(ah.extStates)
+	var last tunnel.ExternalState
+	if n > 0 {
+		last = ah.extStates[n-1]
+	}
+	ah.mu.Unlock()
+	if n == 0 || last.Core != model.CoreStopped || last.Appearance != "light" {
+		t.Fatalf("last ExternalState = %+v (count=%d), want Stopped + light", last, n)
 	}
 }

@@ -1,0 +1,13 @@
+<resources>
+    <string name="lanflow_tile_label">Lanflow</string>
+    <string name="lanflow_widget_name">Lanflow Proxy</string>
+    <string name="lanflow_widget_description">Toggle VPN proxy, switch routing mode, and monitor live speeds</string>
+    <string name="lanflow_widget_compact_name">Lanflow Quick Toggle</string>
+    <string name="lanflow_widget_compact_description">One-tap VPN proxy toggle</string>
+    <string name="lanflow_widget_default_title">Lanflow</string>
+    <string name="lanflow_widget_default_status">Disconnected</string>
+    <string name="lanflow_widget_default_mode">Rule</string>
+    <string name="lanflow_widget_default_node">Tap power to connect</string>
+    <string name="lanflow_widget_toggle_cd">Toggle proxy</string>
+    <string name="lanflow_widget_mode_cd">Switch routing mode</string>
+</resources>

@@ -68,7 +68,7 @@ func infoRow(c *ui.Context, label, desc, value string) {
 			}
 		})
 		if value != "" {
-			ui.Text(c, value).FontSize(15).TextColor(t.TextMuted).SingleLine().Shrink(1).MaxWidth(170).FontFeatures("tnum")
+			ui.Text(c, value).FontSize(15).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).MaxWidth(135).FontFeatures("tnum")
 		}
 	})
 }

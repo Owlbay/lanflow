@@ -770,10 +770,13 @@ func ApplyAppearance(appearance string) {
 	switch appearance {
 	case "light":
 		mygo.Theme.SetSource(mygo.ThemeLight)
+		mygo.SystemBars.SetStyle(mygo.BarStyleDark)
 	case "dark":
 		mygo.Theme.SetSource(mygo.ThemeDark)
+		mygo.SystemBars.SetStyle(mygo.BarStyleLight)
 	default:
 		mygo.Theme.SetSource(mygo.ThemeSystem)
+		mygo.SystemBars.SetStyle(mygo.BarStyleAuto)
 	}
 }
 
