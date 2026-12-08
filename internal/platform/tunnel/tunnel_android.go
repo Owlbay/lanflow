@@ -691,3 +691,34 @@ func (t *androidTunnel) UpdateExternalState(st ExternalState) {
 		IdleHint:    i18n.T("点击按钮开启代理"),
 	})
 }
+
+// InstallAPK verifies the downloaded APK and launches Android's system package
+// installer.
+func (t *androidTunnel) InstallAPK(ctx context.Context, path string) error {
+	v, err := vpn()
+	if err != nil {
+		return err
+	}
+	if err := v.InstallAPK(ctx, path); err != nil {
+		return mapInstallAPKError(err)
+	}
+	return nil
+}
+
+func mapInstallAPKError(err error) error {
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "ERR_PERMISSION_DENIED"):
+		return i18n.Error("尚未授予「安装未知应用」权限，请在系统设置中允许后再次点击安装")
+	case strings.Contains(msg, "ERR_SIGNATURE_MISMATCH"):
+		return i18n.Error("安装包签名与当前版本不一致，无法直接覆盖更新；请先备份设置后卸载重装")
+	case strings.Contains(msg, "ERR_PACKAGE_MISMATCH"):
+		return i18n.Error("安装包与当前版本包名不一致（如调试版与正式版），无法直接覆盖更新")
+	case strings.Contains(msg, "ERR_DOWNGRADE"):
+		return i18n.Error("安装包版本号低于当前版本，无法降级安装")
+	case strings.Contains(msg, "ERR_INVALID_APK"):
+		return i18n.Error("安装包文件无效或已损坏，请重新下载")
+	default:
+		return err
+	}
+}

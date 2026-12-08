@@ -70,6 +70,11 @@ type VPN interface {
 	// labels, and appearance preference to home screen widgets and Quick
 	// Settings tiles.
 	UpdateWidgetState(st WidgetState) error
+	// InstallAPK verifies the APK at path (package name, version, signing
+	// certificate) and launches Android's system package installer via
+	// FileProvider, requesting the unknown-app-sources permission first when
+	// needed.
+	InstallAPK(ctx context.Context, path string) error
 }
 
 // Config is the VPN's interface: the addresses Mihomo's TUN expects on it,

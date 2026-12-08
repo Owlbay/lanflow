@@ -9,6 +9,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/view"
+	"lanflow/internal/view/settings"
 )
 
 // onPhone is true on iOS and Android, where Lanflow is one process: no
@@ -56,6 +57,10 @@ func runPhone() {
 			Content: ui.View(shell.View),
 		})
 		shell.Attach(win)
+		if runtime.GOOS == "android" {
+			go settings.CleanupAndroidUpdateCache()
+			shell.CheckUpdatesAtLaunch()
+		}
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

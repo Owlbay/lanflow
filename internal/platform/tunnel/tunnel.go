@@ -101,6 +101,12 @@ type AndroidHost interface {
 	UpdateExternalState(st ExternalState)
 }
 
+// APKInstaller is implemented by Android's tunnel to launch the system
+// package installer for a downloaded APK update.
+type APKInstaller interface {
+	InstallAPK(ctx context.Context, path string) error
+}
+
 var (
 	mu      sync.Mutex
 	current Tunnel

@@ -152,7 +152,13 @@ type dialogText struct {
 
 // New returns the page.
 func New(e *env.Env) *Page {
-	return &Page{e: e, upd: mygoUpdater{}, relaunch: func() { mygo.App.Relaunch() },
+	var upd Updater = mygoUpdater{}
+	relaunch := func() { mygo.App.Relaunch() }
+	if runtime.GOOS == "android" {
+		upd = newAndroidUpdater(e.API)
+		relaunch = nil
+	}
+	return &Page{e: e, upd: upd, relaunch: relaunch,
 		formsStale: env.Watch(e.API, app.TopicSettings)}
 }
 

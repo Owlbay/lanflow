@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -12,6 +13,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import dev.mygo.Native
 import dev.mygo.PluginHost
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +23,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
 import kotlin.coroutines.resume
 
 // The implementation of package android on Android: Lanflow's VpnService
@@ -163,5 +168,112 @@ private class AndroidVPN : VPN {
 
     override fun updateWidgetState(st: WidgetState) {
         LanflowControls.updateState(Native.context, st)
+    }
+
+    override suspend fun installAPK(path: String) {
+        val ctx = Native.context
+        val pm = ctx.packageManager
+        val apkFile = File(path)
+        withContext(Dispatchers.IO) {
+            if (!apkFile.isFile || !apkFile.canRead()) {
+                throw IllegalStateException("ERR_INVALID_APK")
+            }
+            val apkInfo = archivePackageInfo(pm, apkFile.absolutePath)
+                ?: throw IllegalStateException("ERR_INVALID_APK")
+            if (apkInfo.packageName != ctx.packageName) {
+                throw IllegalStateException("ERR_PACKAGE_MISMATCH")
+            }
+            val installedInfo = installedPackageInfo(pm, ctx.packageName)
+            if (PackageInfoCompat.getLongVersionCode(apkInfo) < PackageInfoCompat.getLongVersionCode(installedInfo)) {
+                throw IllegalStateException("ERR_DOWNGRADE")
+            }
+            val installedDigests = signingDigests(installedInfo)
+            val apkDigests = signingDigests(apkInfo)
+            if (installedDigests.isEmpty() || apkDigests.isEmpty() || installedDigests.intersect(apkDigests).isEmpty()) {
+                throw IllegalStateException("ERR_SIGNATURE_MISMATCH")
+            }
+        }
+
+        withContext(Dispatchers.Main) {
+            if (Build.VERSION.SDK_INT >= 26 && !pm.canRequestPackageInstalls()) {
+                val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                    data = Uri.parse("package:${ctx.packageName}")
+                }
+                if (PluginHost.activity != null) {
+                    suspendCancellableCoroutine<Unit> { k ->
+                        try {
+                            PluginHost.startForResult(permIntent) { _, _ ->
+                                if (k.isActive) k.resume(Unit)
+                            }
+                        } catch (_: Throwable) {
+                            if (k.isActive) k.resume(Unit)
+                        }
+                    }
+                } else {
+                    permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { ctx.startActivity(permIntent) }
+                }
+                if (!pm.canRequestPackageInstalls()) {
+                    throw IllegalStateException("ERR_PERMISSION_DENIED")
+                }
+            }
+
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.mygo.files", apkFile)
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            (PluginHost.activity ?: ctx).startActivity(installIntent)
+        }
+    }
+
+    private fun archivePackageInfo(pm: PackageManager, path: String): PackageInfo? {
+        return when {
+            Build.VERSION.SDK_INT >= 33 -> pm.getPackageArchiveInfo(
+                path,
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+            )
+            Build.VERSION.SDK_INT >= 28 -> {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(path, PackageManager.GET_SIGNING_CERTIFICATES)
+            }
+            else -> {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(path, PackageManager.GET_SIGNATURES)
+            }
+        }
+    }
+
+    private fun installedPackageInfo(pm: PackageManager, pkg: String): PackageInfo {
+        return when {
+            Build.VERSION.SDK_INT >= 33 -> pm.getPackageInfo(
+                pkg,
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+            )
+            Build.VERSION.SDK_INT >= 28 -> {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+            }
+            else -> {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
+            }
+        }
+    }
+
+    private fun signingDigests(info: PackageInfo): Set<String> {
+        val sigs = if (Build.VERSION.SDK_INT >= 28) {
+            val si = info.signingInfo ?: return emptySet()
+            if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures
+        }
+        if (sigs.isNullOrEmpty()) return emptySet()
+        val md = MessageDigest.getInstance("SHA-256")
+        return sigs.map { sig ->
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
     }
 }
