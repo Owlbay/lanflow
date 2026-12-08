@@ -141,6 +141,9 @@ func (p *Page) phoneAbout(c *ui.Context, t *ui.Theme, s model.Settings) {
 	open := func(u string) { _ = mygo.Shell.OpenExternal(u) }
 	phoneBlock(c, i18n.T("关于"), i18n.T("基于 Mihomo（GPL-3.0）"), func() {
 		infoRow(c, i18n.T("澜流 Lanflow"), "", AppVersion())
+		if env.Material() && p.upd.Enabled() {
+			p.phoneUpdateRows(c, t, s)
+		}
 		if p.navRow(c, i18n.T("Mihomo 源代码"), "", "") {
 			open("https://github.com/MetaCubeX/mihomo/tree/" + app.PinnedCoreVersion)
 		}

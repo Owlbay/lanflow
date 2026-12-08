@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
-
 	"lanflow/internal/i18n"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/settings"
@@ -27,7 +25,7 @@ func (s *Shell) CheckUpdatesAtLaunch() {
 	if page == nil {
 		// Avoid eagerly constructing the heavy settings.Page at launch when
 		// updates are disabled or the daily check is not yet due.
-		if !mygo.Updater.Enabled() || !s.updateCheckDue(time.Now()) {
+		if !settings.DefaultUpdatesEnabled() || !s.updateCheckDue(time.Now()) {
 			return
 		}
 		page, _ = s.getPage(env.Settings).(*settings.Page)
@@ -38,7 +36,11 @@ func (s *Shell) CheckUpdatesAtLaunch() {
 		return
 	}
 	page.CheckAppUpdate(true, func(version string) {
-		s.toast(env.Note{Level: env.News, Title: i18n.Tf("澜流有新版本 %s", version), Detail: i18n.T("在「设置 › 常规 › 关于」中下载并重启。"), Action: i18n.T("前往设置"),
+		detail := i18n.T("在「设置 › 常规 › 关于」中下载并重启。")
+		if s.env.Phone {
+			detail = i18n.T("在「设置 › 常规 › 关于」中下载并安装。")
+		}
+		s.toast(env.Note{Level: env.News, Title: i18n.Tf("澜流有新版本 %s", version), Detail: detail, Action: i18n.T("前往设置"),
 			OnAction: func() { s.post(func() { s.navigate(env.Settings, "general") }) }})
 	})
 }

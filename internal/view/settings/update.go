@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -10,6 +11,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 )
 
 // Updater is what the 关于 section needs from mygo.Updater (docs/design.md
@@ -75,6 +77,15 @@ func (p *Page) SetUpdater(u Updater, relaunch func()) {
 	p.upd, p.relaunch = u, relaunch
 }
 
+// DefaultUpdatesEnabled reports whether the default updater for this platform
+// is enabled without constructing a full settings.Page.
+func DefaultUpdatesEnabled() bool {
+	if runtime.GOOS == "android" {
+		return true
+	}
+	return mygo.Updater.Enabled()
+}
+
 // UpdatesEnabled reports whether the build can update itself.
 func (p *Page) UpdatesEnabled() bool { return p.upd.Enabled() }
 
@@ -129,6 +140,8 @@ func (p *Page) CheckAppUpdate(quiet bool, found func(version string)) {
 			if found != nil {
 				found(up.Version())
 			}
+		} else if e.Phone {
+			p.toast = i18n.Tf("有新版本 %s，点击「下载并安装」更新", up.Version())
 		} else {
 			p.toast = i18n.Tf("有新版本 %s，点击「下载并重启」安装", up.Version())
 		}
@@ -145,7 +158,7 @@ func (p *Page) installAppUpdate() {
 		p.mu.Unlock()
 		return
 	}
-	p.update.installing, p.update.done, p.update.total, p.update.err = true, 0, 0, ""
+	p.update.installing, p.update.installed, p.update.done, p.update.total, p.update.err = true, false, 0, 0, ""
 	p.mu.Unlock()
 	e.Run(func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
@@ -234,6 +247,72 @@ func (p *Page) updateRows(c *ui.Context, t *ui.Theme, s model.Settings) {
 			}
 		})
 	})
+	p.switchRow(c, i18n.T("自动检查更新"), i18n.T("每天启动时检查一次，有新版本时提示"), !s.DisableUpdateCheck, func(on bool) {
+		s.DisableUpdateCheck = !on
+		p.save(s, "", nil)
+	})
+}
+
+// phoneUpdateRows draws the Android 应用更新 rows inside 关于: check, download
+// with progress, and tap-to-install via Android's system package installer.
+func (p *Page) phoneUpdateRows(c *ui.Context, t *ui.Theme, s model.Settings) {
+	p.mu.Lock()
+	u := p.update
+	p.mu.Unlock()
+	if !p.upd.Enabled() {
+		return
+	}
+	desc := i18n.T("每天启动时自动检查一次")
+	if s.DisableUpdateCheck {
+		desc = i18n.T("不会自动检查，可随时手动检查")
+	}
+	switch {
+	case u.installing:
+		if u.total > 0 {
+			desc = i18n.Tf("正在下载 %s，%d%%", u.found.Version(), u.done*100/u.total)
+		} else {
+			desc = i18n.Tf("正在下载 %s…", u.found.Version())
+		}
+		ui.Column(c.Key("phone-update-progress")).FillWidth().Padding(10, 14).Gap(8).Children(func() {
+			ui.Text(c, i18n.T("应用更新")).FontSize(15)
+			ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted)
+			v := -1.0
+			if u.total > 0 {
+				v = float64(u.done) / float64(u.total)
+			}
+			ui.Progress(c, v).FillWidth().Label(i18n.T("下载更新"))
+		})
+	case u.installed && u.found != nil:
+		infoRow(c, i18n.T("应用更新"), i18n.Tf("新版本 %s 已下载，请在系统弹窗中点击「更新」", u.found.Version()), u.found.Version())
+		if env.ActionRow(c, i18n.T("点击安装"), false, false).Clicked() {
+			p.installAppUpdate()
+		}
+	case u.found != nil:
+		infoRow(c, i18n.T("应用更新"), i18n.Tf("有新版本 %s，当前为 %s", u.found.Version(), AppVersion()), u.found.Version())
+		if env.ActionRow(c, i18n.T("下载并安装"), false, false).Clicked() {
+			p.installAppUpdate()
+		}
+	default:
+		if u.checking {
+			desc = i18n.T("正在检查更新…")
+		}
+		infoRow(c, i18n.T("应用更新"), desc, "")
+		btnLabel := i18n.T("检查更新")
+		if u.checking {
+			btnLabel = i18n.T("正在检查更新…")
+		}
+		if env.ActionRow(c, btnLabel, false, u.checking).Clicked() {
+			p.CheckAppUpdate(false, nil)
+		}
+	}
+	if u.err != "" {
+		ui.Box(c).FillWidth().Padding(8, 14).Children(func() {
+			ui.Text(c, u.err).FontSize(12).TextColor(t.Danger)
+		})
+		if env.ActionRow(c, i18n.T("前往发布页下载…"), false, false).Clicked() {
+			_ = mygo.Shell.OpenExternal(repoURL + "/releases/latest")
+		}
+	}
 	p.switchRow(c, i18n.T("自动检查更新"), i18n.T("每天启动时检查一次，有新版本时提示"), !s.DisableUpdateCheck, func(on bool) {
 		s.DisableUpdateCheck = !on
 		p.save(s, "", nil)
