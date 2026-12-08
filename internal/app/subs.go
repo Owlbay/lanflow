@@ -3,15 +3,19 @@ package app
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/netx"
 	"lanflow/internal/profile"
 )
 
@@ -34,6 +38,94 @@ func subTimeout(sub model.Subscription) time.Duration {
 	return time.Duration(sub.TimeoutSec) * time.Second
 }
 
+// blockedLoopbackPorts collects Lanflow's own localhost listener ports so SSRF
+// cannot target Lanflow's Mixed/HTTP/Socks/PAC/Probe/Capture/Controller ports.
+func (s *Service) blockedLoopbackPorts() []int {
+	seen := map[int]bool{}
+	var ports []int
+	add := func(p int) {
+		if p > 0 && p <= 65535 && !seen[p] {
+			seen[p] = true
+			ports = append(ports, p)
+		}
+	}
+
+	s.mu.RLock()
+	add(s.state.settings.MixedPort)
+	add(s.state.st.MixedPort)
+	add(s.state.settings.Advanced.HTTPPort)
+	add(s.state.settings.Advanced.SocksPort)
+	if s.state.settings.Advanced.PACPort > 0 {
+		add(s.state.settings.Advanced.PACPort)
+	} else if s.state.settings.Advanced.PACMode {
+		add(model.PACDefaultPort)
+	}
+	add(s.state.probePort)
+	s.mu.RUnlock()
+
+	s.pac.mu.Lock()
+	if s.pac.ln != nil {
+		if ta, ok := s.pac.ln.Addr().(*net.TCPAddr); ok {
+			add(ta.Port)
+		}
+	}
+	add(s.pac.port)
+	s.pac.mu.Unlock()
+
+	s.capst.mu.Lock()
+	if s.capst.run != nil {
+		add(s.capst.run.agentPort)
+		add(s.capst.run.upPort)
+	}
+	s.capst.mu.Unlock()
+
+	if s.ctrlAddr != "" {
+		if _, portStr, err := net.SplitHostPort(s.ctrlAddr); err == nil {
+			if p, err := strconv.Atoi(portStr); err == nil {
+				add(p)
+			}
+		}
+	}
+	return ports
+}
+
+func (s *Service) fetchSafeOptions() netx.SafeOptions {
+	return netx.SafeOptions{
+		AllowExplicitLocal:   true,
+		BlockedLoopbackPorts: s.blockedLoopbackPorts(),
+	}
+}
+
+func isDefaultDirectHook(fn func(time.Duration) *http.Client) bool {
+	return fn == nil || reflect.ValueOf(fn).Pointer() == reflect.ValueOf(netx.Direct).Pointer()
+}
+
+func isDefaultViaHook(fn func(int, time.Duration) *http.Client) bool {
+	return fn == nil || reflect.ValueOf(fn).Pointer() == reflect.ValueOf(netx.ViaPort).Pointer()
+}
+
+func (s *Service) safeDirectClient(timeout time.Duration, opts netx.SafeOptions) *http.Client {
+	if isDefaultDirectHook(s.d.httpDirect) {
+		return netx.SafeDirect(timeout, opts)
+	}
+	c := s.d.httpDirect(timeout)
+	if c == nil || (c.Transport == nil && c.CheckRedirect == nil) {
+		return netx.SafeDirect(timeout, opts)
+	}
+	return c
+}
+
+func (s *Service) safeViaClient(port int, timeout time.Duration, opts netx.SafeOptions) *http.Client {
+	if isDefaultViaHook(s.d.httpVia) {
+		return netx.SafeViaPort(port, timeout, opts)
+	}
+	c := s.d.httpVia(port, timeout)
+	if c == nil || (c.Transport == nil && c.CheckRedirect == nil) {
+		return netx.SafeDirect(timeout, opts)
+	}
+	return c
+}
+
 // fetchClient returns the HTTP client for a subscription download: through
 // the running core when asked and possible, else direct. timeout 0 means
 // the general fetchTimeout.
@@ -45,10 +137,11 @@ func (s *Service) fetchClient(viaProxy bool, timeout time.Duration) *http.Client
 	if timeout <= 0 {
 		timeout = fetchTimeout
 	}
+	opts := s.fetchSafeOptions()
 	if viaProxy && running {
-		return s.d.httpVia(port, timeout)
+		return s.safeViaClient(port, timeout, opts)
 	}
-	return s.d.httpDirect(timeout)
+	return s.safeDirectClient(timeout, opts)
 }
 
 // setUpdating flags a subscription as updating for the UI.
@@ -121,6 +214,9 @@ func (s *Service) ImportSubscriptionURL(rawURL, name, userAgent string, viaProxy
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return model.Subscription{}, errors.New(i18n.T("订阅链接无效。请输入以 http:// 或 https:// 开头的完整链接。"))
+	}
+	if err := netx.ValidateURL(u, s.fetchSafeOptions()); err != nil {
+		return model.Subscription{}, fmt.Errorf(i18n.T("订阅链接被安全策略拦截：%v"), err)
 	}
 	s.setImportPhase(model.ImportDownloading)
 	defer s.setImportPhase("")
@@ -334,6 +430,11 @@ func (s *Service) updateOne(sub model.Subscription) error {
 	case urlSubscriptionK:
 		if sub.URL == "" {
 			return errNeedsURL // nothing to download until the user enters the link (configsync.go)
+		}
+		if u, err := url.Parse(strings.TrimSpace(sub.URL)); err != nil {
+			return fail(errors.New(i18n.T("订阅链接无效。")))
+		} else if err := netx.ValidateURL(u, s.fetchSafeOptions()); err != nil {
+			return fail(fmt.Errorf(i18n.T("订阅更新失败：目标地址被安全策略拦截（%v）。仍在使用上次的配置。"), err))
 		}
 		timeout := subTimeout(sub)
 		ctx, cancel := s.svcCtx(timeout)
@@ -563,8 +664,12 @@ func (s *Service) EditSubscription(in model.Subscription) error {
 		if u == "" {
 			return errors.New(i18n.T("订阅链接不能为空。"))
 		}
-		if p, err := url.Parse(u); err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" {
+		p, err := url.Parse(u)
+		if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" {
 			return errors.New(i18n.T("订阅链接无效。请输入以 http:// 或 https:// 开头的完整链接。"))
+		}
+		if err := netx.ValidateURL(p, s.fetchSafeOptions()); err != nil {
+			return fmt.Errorf(i18n.T("订阅链接被安全策略拦截：%v"), err)
 		}
 		sub.URL = u
 	}

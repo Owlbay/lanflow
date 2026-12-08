@@ -102,3 +102,57 @@ func TestClientContextTimeout(t *testing.T) {
 		t.Fatal("call did not honour context deadline")
 	}
 }
+
+func TestPersistentConnReusesConnectionAndRefreshesWriteDeadline(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	// Server.Timeout is shorter than the handler sleep, so ServeConn must
+	// refresh the write deadline after Handler returns.
+	srv := &Server{
+		Timeout: 120 * time.Millisecond,
+		Handler: func(_ context.Context, req Request) Response {
+			if req.Op == OpWait {
+				time.Sleep(180 * time.Millisecond)
+				return Response{OK: true, Running: true}
+			}
+			return Response{OK: true, Version: "1.0", Protocol: Version}
+		},
+	}
+	go func() { _ = srv.Serve(ctx, l) }()
+	addr := l.Addr().String()
+	var dials int
+	c := &Client{Dial: func(ctx context.Context) (net.Conn, error) {
+		dials++
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", addr)
+	}}
+
+	conn, err := c.DialConn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	for i := 0; i < 3; i++ {
+		cctx, ccancel := context.WithTimeout(ctx, time.Second)
+		resp, err := conn.Call(cctx, Request{Op: OpPing})
+		ccancel()
+		if err != nil || !resp.OK {
+			t.Fatalf("ping %d: %+v %v", i, resp, err)
+		}
+	}
+	// Long-running OpWait past Server.Timeout must still write its response.
+	wctx, wcancel := context.WithTimeout(ctx, time.Second)
+	resp, err := conn.Call(wctx, Request{Op: OpWait})
+	wcancel()
+	if err != nil || !resp.OK || !resp.Running {
+		t.Fatalf("wait after handler > Server.Timeout: %+v %v", resp, err)
+	}
+	if dials != 1 {
+		t.Fatalf("dials = %d, want 1", dials)
+	}
+}

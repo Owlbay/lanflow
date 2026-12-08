@@ -355,7 +355,7 @@ const maxOverrideBody = 4 << 20
 // user-facing Chinese like Fetch's.
 func FetchOverride(ctx context.Context, client *http.Client, rawURL string) (string, error) {
 	if client == nil {
-		client = netx.Direct(30 * time.Second)
+		client = netx.SafeDirect(30*time.Second, netx.SafeOptions{AllowExplicitLocal: true})
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -363,6 +363,9 @@ func FetchOverride(ctx context.Context, client *http.Client, rawURL string) (str
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", errors.New("覆写链接无效：请填写以 http:// 或 https:// 开头的完整地址")
+	}
+	if err := netx.ValidateURL(u, netx.SafeOptions{AllowExplicitLocal: true}); err != nil {
+		return "", errors.New("覆写链接无效：" + sanitizeErr(err, u))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {

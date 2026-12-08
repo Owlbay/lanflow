@@ -680,6 +680,16 @@ func (cl *Client) SetWebDAVPassword(pw string) (err error) {
 	return
 }
 
+func (cl *Client) SetWebDAVBackupPassphrase(passphrase string) (err error) {
+	err = cl.call("SetWebDAVBackupPassphrase", []any{passphrase})
+	return
+}
+
+func (cl *Client) HasWebDAVBackupPassphrase() (res0 bool) {
+	_ = cl.call("HasWebDAVBackupPassphrase", nil, &res0)
+	return
+}
+
 func (cl *Client) TestWebDAV() (err error) {
 	err = cl.call("TestWebDAV", nil)
 	return
@@ -697,6 +707,11 @@ func (cl *Client) ListBackups() (res0 []model.WebDAVBackup, err error) {
 
 func (cl *Client) RestoreBackup(name string) (res0 string, err error) {
 	err = cl.call("RestoreBackup", []any{name}, &res0)
+	return
+}
+
+func (cl *Client) RestoreBackupWithPassphrase(name string, passphrase string) (res0 string, err error) {
+	err = cl.call("RestoreBackupWithPassphrase", []any{name, passphrase}, &res0)
 	return
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/netx"
 	"lanflow/internal/profile"
 )
 
@@ -119,6 +120,11 @@ func (s *Service) applyOverrideChangeLocked(o model.Override, prep *prepared) er
 
 // fetchOverride downloads a URL override's text.
 func (s *Service) fetchOverride(rawURL string) (string, error) {
+	if u, err := url.Parse(strings.TrimSpace(rawURL)); err != nil {
+		return "", errors.New(i18n.T("覆写链接无效。请输入以 http:// 或 https:// 开头的完整链接。"))
+	} else if err := netx.ValidateURL(u, s.fetchSafeOptions()); err != nil {
+		return "", fmt.Errorf(i18n.T("下载覆写失败：目标地址被安全策略拦截（%v）"), err)
+	}
 	ctx, cancel := s.svcCtx(fetchTimeout)
 	defer cancel()
 	text, err := profile.FetchOverride(ctx, s.fetchClient(true, 0), rawURL)
@@ -137,8 +143,12 @@ func (s *Service) SaveOverrideEntry(in model.Override) (out model.Override, err 
 	}
 	if in.Source == model.OverrideURL {
 		in.URL = strings.TrimSpace(in.URL)
-		if u, err := url.Parse(in.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		u, err := url.Parse(in.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return in, errors.New(i18n.T("覆写链接无效。请输入以 http:// 或 https:// 开头的完整链接。"))
+		}
+		if err := netx.ValidateURL(u, s.fetchSafeOptions()); err != nil {
+			return in, fmt.Errorf(i18n.T("覆写链接被安全策略拦截：%v"), err)
 		}
 	} else {
 		in.Source, in.URL = model.OverrideLocal, ""

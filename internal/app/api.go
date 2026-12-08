@@ -399,12 +399,15 @@ type API interface {
 	TestMirrors() []model.MirrorTest
 
 	// ---- WebDAV backup (backup.go) ----
-	WebDAVInfo() model.WebDAVInfo                          // cheap read: password store, busy, last backup (TopicSettings)
-	SetWebDAVPassword(pw string) error                     // keychain, or the 0600 file fallback; "" removes it
-	TestWebDAV() error                                     // connects, signs in, creates the remote directory
-	BackupNow() error                                      // uploads lanflow-backup-<time>.json and prunes beyond Keep
-	ListBackups() ([]model.WebDAVBackup, error)            // newest first
-	RestoreBackup(name string) (summary string, err error) // download + ImportSettings
+	WebDAVInfo() model.WebDAVInfo                                            // cheap read: password store, busy, last backup (TopicSettings)
+	SetWebDAVPassword(pw string) error                                       // keychain, or the 0600 file fallback; "" removes it
+	SetWebDAVBackupPassphrase(passphrase string) error                       // E2E backup encryption passphrase; stores derived key only; "" clears it. Window only.
+	HasWebDAVBackupPassphrase() bool                                         // cheap read: whether an E2E WebDAV backup key is stored (TopicSettings)
+	TestWebDAV() error                                                       // connects, signs in, creates the remote directory
+	BackupNow() error                                                        // uploads lanflow-backup-<time>.enc/.yaml and prunes beyond Keep
+	ListBackups() ([]model.WebDAVBackup, error)                              // newest first
+	RestoreBackup(name string) (summary string, err error)                   // download + decrypt (with stored key) + in-memory import
+	RestoreBackupWithPassphrase(name, passphrase string) (string, error)     // download + decrypt (with passphrase) + in-memory import. Window only.
 	DeleteBackup(name string) error
 
 	// ---- Lanflow's own log & diagnostics ----

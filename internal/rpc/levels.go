@@ -184,13 +184,16 @@ var methodLevels = map[string]Level{
 	"TestMirrors": LevelRead,
 
 	// ---- WebDAV backup ----
-	"WebDAVInfo":        LevelRead,
-	"SetWebDAVPassword": LevelDanger,
-	"TestWebDAV":        LevelRead,
-	"BackupNow":         LevelDanger,
-	"ListBackups":       LevelRead,
-	"RestoreBackup":     LevelDanger,
-	"DeleteBackup":      LevelDanger,
+	"WebDAVInfo":                  LevelRead,
+	"SetWebDAVPassword":           LevelDanger,
+	"SetWebDAVBackupPassphrase":   LevelUI,
+	"HasWebDAVBackupPassphrase":   LevelRead,
+	"TestWebDAV":                  LevelRead,
+	"BackupNow":                   LevelDanger,
+	"ListBackups":                 LevelRead,
+	"RestoreBackup":               LevelDanger,
+	"RestoreBackupWithPassphrase": LevelUI,
+	"DeleteBackup":                LevelDanger,
 
 	// ---- Lanflow's own log & diagnostics ----
 	"AppLogs":           LevelRead, // redacted when written

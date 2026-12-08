@@ -149,10 +149,13 @@ var apiMethods = []Method{
 	{Name: "TestMirrors", Results: []string{"[]model.MirrorTest"}, Level: LevelRead, Doc: "TestMirrors HEAD-requests a GitHub link through every MirrorPresets entry, directly, and returns the round trips (Ms = -1: failed). Blocks."},
 	{Name: "WebDAVInfo", Results: []string{"model.WebDAVInfo"}, Level: LevelRead, Doc: "cheap read: password store, busy, last backup (TopicSettings)"},
 	{Name: "SetWebDAVPassword", Params: []Param{{Name: "pw", Type: "string"}}, Error: true, Level: LevelDanger, Doc: "keychain, or the 0600 file fallback; \"\" removes it"},
+	{Name: "SetWebDAVBackupPassphrase", Params: []Param{{Name: "passphrase", Type: "string"}}, Error: true, Level: LevelUI, Doc: "E2E backup encryption passphrase; stores derived key only; \"\" clears it. Window only."},
+	{Name: "HasWebDAVBackupPassphrase", Results: []string{"bool"}, Level: LevelRead, Doc: "cheap read: whether an E2E WebDAV backup key is stored (TopicSettings)"},
 	{Name: "TestWebDAV", Error: true, Level: LevelRead, Doc: "connects, signs in, creates the remote directory"},
-	{Name: "BackupNow", Error: true, Level: LevelDanger, Doc: "uploads lanflow-backup-<time>.json and prunes beyond Keep"},
+	{Name: "BackupNow", Error: true, Level: LevelDanger, Doc: "uploads lanflow-backup-<time>.enc/.yaml and prunes beyond Keep"},
 	{Name: "ListBackups", Results: []string{"[]model.WebDAVBackup"}, Error: true, Level: LevelRead, Doc: "newest first"},
-	{Name: "RestoreBackup", Params: []Param{{Name: "name", Type: "string"}}, Results: []string{"string"}, Error: true, Level: LevelDanger, Doc: "download + ImportSettings"},
+	{Name: "RestoreBackup", Params: []Param{{Name: "name", Type: "string"}}, Results: []string{"string"}, Error: true, Level: LevelDanger, Doc: "download + decrypt (with stored key) + in-memory import"},
+	{Name: "RestoreBackupWithPassphrase", Params: []Param{{Name: "name", Type: "string"}, {Name: "passphrase", Type: "string"}}, Results: []string{"string"}, Error: true, Level: LevelUI, Doc: "download + decrypt (with passphrase) + in-memory import. Window only."},
 	{Name: "DeleteBackup", Params: []Param{{Name: "name", Type: "string"}}, Error: true, Level: LevelDanger},
 	{Name: "AppLogs", Results: []string{"[]model.LogEntry"}, Level: LevelRead, Doc: "AppLogs is Lanflow's own run log (actions, notices, errors), at most 1000 entries, oldest first; new entries emit TopicLogs. The file is lanflow.log in LogDir()."},
 	{Name: "ClearAppLogs", Level: LevelWrite, Doc: "the in-memory entries; the file is kept"},
@@ -572,6 +575,11 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{r0}, nil
 	case "SetWebDAVPassword":
 		return []any{}, api.SetWebDAVPassword(args[0].Interface().(string))
+	case "SetWebDAVBackupPassphrase":
+		return []any{}, api.SetWebDAVBackupPassphrase(args[0].Interface().(string))
+	case "HasWebDAVBackupPassphrase":
+		r0 := api.HasWebDAVBackupPassphrase()
+		return []any{r0}, nil
 	case "TestWebDAV":
 		return []any{}, api.TestWebDAV()
 	case "BackupNow":
@@ -581,6 +589,9 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{r0}, err
 	case "RestoreBackup":
 		r0, err := api.RestoreBackup(args[0].Interface().(string))
+		return []any{r0}, err
+	case "RestoreBackupWithPassphrase":
+		r0, err := api.RestoreBackupWithPassphrase(args[0].Interface().(string), args[1].Interface().(string))
 		return []any{r0}, err
 	case "DeleteBackup":
 		return []any{}, api.DeleteBackup(args[0].Interface().(string))

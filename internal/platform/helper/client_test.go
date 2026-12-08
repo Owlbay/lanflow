@@ -21,12 +21,18 @@ type fakeHelper struct {
 	exitError string
 	starts    int
 	stops     int
+	dials     int
+	waits     int
+	statuses  int
 	lastSpec  protocol.Spec
 	refuse    string // when set, start is refused with this message
 	stopped   chan struct{}
 	listener  net.Listener
 	dialErrOn bool
-	stalled   chan struct{}                         // while non-nil and open, status answers wait for it
+	noWait    bool                                  // when true, OpWait returns unknownOpText like an older helper
+	exitCh    chan struct{}                         // closed when the running core crashes or stops
+	conns     []net.Conn                            // accepted client-side conns for drop testing
+	stalled   chan struct{}                         // while non-nil and open, status/wait answers wait for it
 	version   string                                // ping version; "fake" when empty
 	protocol  int                                   // ping protocol; protocol.Version when zero
 	stage     func(protocol.Spec) protocol.Response // the stage op; nil = a helper from before it existed
@@ -48,29 +54,51 @@ func startFakeHelper(t *testing.T) *fakeHelper {
 	old := dialHelper
 	dialHelper = func(ctx context.Context) (net.Conn, error) {
 		f.mu.Lock()
+		f.dials++
 		dead := f.dialErrOn
 		f.mu.Unlock()
 		if dead {
 			return nil, &net.OpError{Op: "dial", Err: errors.New("connection refused")}
 		}
 		var d net.Dialer
-		return d.DialContext(ctx, "tcp", addr)
+		conn, err := d.DialContext(ctx, "tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		f.mu.Lock()
+		f.conns = append(f.conns, conn)
+		f.mu.Unlock()
+		return conn, nil
 	}
 	t.Cleanup(func() { cancel(); dialHelper = old })
 	return f
 }
 
-func (f *fakeHelper) handle(_ context.Context, req protocol.Request) protocol.Response {
+func (f *fakeHelper) closeActiveConns() {
+	f.mu.Lock()
+	conns := f.conns
+	f.conns = nil
+	f.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+}
+
+func (f *fakeHelper) handle(ctx context.Context, req protocol.Request) protocol.Response {
 	f.mu.Lock()
 	st := f.stalled
 	f.mu.Unlock()
-	if st != nil && req.Op == protocol.OpStatus {
-		<-st
+	if st != nil && (req.Op == protocol.OpStatus || req.Op == protocol.OpWait) {
+		select {
+		case <-st:
+		case <-ctx.Done():
+			return protocol.Response{Error: "canceled"}
+		}
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	switch req.Op {
 	case protocol.OpPing:
+		defer f.mu.Unlock()
 		v, p := f.version, f.protocol
 		if v == "" {
 			v = "fake"
@@ -80,27 +108,65 @@ func (f *fakeHelper) handle(_ context.Context, req protocol.Request) protocol.Re
 		}
 		return protocol.Response{OK: true, Version: v, Protocol: p}
 	case protocol.OpStart:
+		defer f.mu.Unlock()
 		if f.refuse != "" {
 			return protocol.Response{Error: f.refuse}
 		}
 		f.starts++
 		f.running = true
 		f.exitError = ""
+		f.exitCh = make(chan struct{})
 		f.lastSpec = *req.Spec
 		return protocol.Response{OK: true, Running: true, PID: 7}
 	case protocol.OpStop:
+		defer f.mu.Unlock()
 		f.stops++
 		f.running = false
+		if f.exitCh != nil {
+			close(f.exitCh)
+			f.exitCh = nil
+		}
 		return protocol.Response{OK: true}
 	case protocol.OpStatus:
+		defer f.mu.Unlock()
+		f.statuses++
+		return protocol.Response{OK: true, Running: f.running, ExitError: f.exitError, PID: 7, WorkDir: f.workDir}
+	case protocol.OpWait:
+		f.waits++
+		if f.noWait {
+			f.mu.Unlock()
+			return protocol.Response{Error: `未知操作: "wait"`}
+		}
+		if !f.running || f.exitCh == nil {
+			resp := protocol.Response{OK: true, Running: f.running, ExitError: f.exitError, PID: 7, WorkDir: f.workDir}
+			f.mu.Unlock()
+			return resp
+		}
+		ch := f.exitCh
+		f.mu.Unlock()
+		d := req.WaitTimeout
+		if d <= 0 || d > 15*time.Second {
+			d = 15 * time.Second
+		}
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-ch:
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
 		return protocol.Response{OK: true, Running: f.running, ExitError: f.exitError, PID: 7, WorkDir: f.workDir}
 	case protocol.OpStage:
+		defer f.mu.Unlock()
 		if f.stage != nil {
 			return f.stage(*req.Spec)
 		}
 		// What helper 0.1.3 and older answer (service.NewHandler).
 		return protocol.Response{Error: `未知操作: "stage"`}
 	}
+	f.mu.Unlock()
 	return protocol.Response{Error: "unknown"}
 }
 
@@ -108,12 +174,17 @@ func (f *fakeHelper) crash(msg string) {
 	f.mu.Lock()
 	f.running = false
 	f.exitError = msg
+	if f.exitCh != nil {
+		close(f.exitCh)
+		f.exitCh = nil
+	}
 	f.mu.Unlock()
 }
 
 func newTestRunner() *runner {
 	r := newRunner().(*runner)
 	r.pollInterval = 20 * time.Millisecond
+	r.waitTimeout = 60 * time.Millisecond
 	return r
 }
 
@@ -540,5 +611,221 @@ func TestDisableMakesTheHelperUnreachable(t *testing.T) {
 	restore()
 	if running, err := CoreRunning(context.Background(), ""); err != nil || !running {
 		t.Fatalf("CoreRunning after restore = %v, %v; want true", running, err)
+	}
+}
+
+func TestRunnerPollReusesPersistentConnectionWithWait(t *testing.T) {
+	f := startFakeHelper(t)
+	r := newTestRunner()
+	r.waitTimeout = 40 * time.Millisecond
+	ctx := context.Background()
+	if err := r.Start(ctx, core.Spec{Bin: "/b"}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Stop(ctx) }()
+
+	// Wait until multiple OpWait rounds have completed on the persistent connection.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		waits := f.waits
+		f.mu.Unlock()
+		if waits >= 4 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	f.mu.Lock()
+	dials := f.dials
+	waits := f.waits
+	statuses := f.statuses
+	f.mu.Unlock()
+	// 1 dial for Start + 1 persistent dial for poll.
+	if dials != 2 {
+		t.Fatalf("dials = %d, want 2 (1 Start + 1 persistent poll)", dials)
+	}
+	if waits < 4 {
+		t.Fatalf("waits = %d, want >= 4", waits)
+	}
+	if statuses != 0 {
+		t.Fatalf("statuses = %d, want 0 when OpWait is supported", statuses)
+	}
+}
+
+func TestRunnerPollFallsBackToPersistentStatusOnOldHelper(t *testing.T) {
+	f := startFakeHelper(t)
+	f.mu.Lock()
+	f.noWait = true
+	f.mu.Unlock()
+	r := newTestRunner()
+	ctx := context.Background()
+	if err := r.Start(ctx, core.Spec{Bin: "/b"}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Stop(ctx) }()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		statuses := f.statuses
+		f.mu.Unlock()
+		if statuses >= 4 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	f.mu.Lock()
+	dials := f.dials
+	waits := f.waits
+	statuses := f.statuses
+	f.mu.Unlock()
+	// 1 dial for Start + 1 persistent dial reused across the rejected OpWait and all OpStatus ticks.
+	if dials != 2 {
+		t.Fatalf("dials = %d, want 2 (1 Start + 1 persistent poll)", dials)
+	}
+	if waits != 1 {
+		t.Fatalf("waits = %d, want 1 (latched noWait after unknownOpText)", waits)
+	}
+	if statuses < 4 {
+		t.Fatalf("statuses = %d, want >= 4", statuses)
+	}
+
+	// Crash must still be reported via fallback OpStatus.
+	exited := r.Exited()
+	f.crash("old helper crash")
+	select {
+	case err := <-exited:
+		if err == nil || err.Error() != "old helper crash" {
+			t.Fatalf("exit err = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("crash not reported in fallback OpStatus mode")
+	}
+}
+
+func TestRunnerPollReconnectsAfterConnectionDrop(t *testing.T) {
+	f := startFakeHelper(t)
+	r := newTestRunner()
+	r.waitTimeout = 40 * time.Millisecond
+	ctx := context.Background()
+	if err := r.Start(ctx, core.Spec{Bin: "/b"}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Stop(ctx) }()
+
+	// Wait for the persistent poll connection to establish and complete at least one OpWait.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		waits := f.waits
+		f.mu.Unlock()
+		if waits >= 2 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	f.mu.Lock()
+	dialsBefore := f.dials
+	waitsBefore := f.waits
+	f.mu.Unlock()
+
+	// Drop the active connection; poll must close and redial on the next tick
+	// without falsely reporting an exit.
+	f.closeActiveConns()
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		waitsNow := f.waits
+		dialsNow := f.dials
+		f.mu.Unlock()
+		if dialsNow > dialsBefore && waitsNow >= waitsBefore+2 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	f.mu.Lock()
+	dialsAfter := f.dials
+	waitsAfter := f.waits
+	f.mu.Unlock()
+	if dialsAfter != dialsBefore+1 {
+		t.Fatalf("dials after single drop = %d, want %d", dialsAfter, dialsBefore+1)
+	}
+	if waitsAfter < waitsBefore+2 {
+		t.Fatalf("waits after reconnect = %d (was %d)", waitsAfter, waitsBefore)
+	}
+	if !r.Running() {
+		t.Fatal("runner stopped running after a single recoverable connection drop")
+	}
+}
+
+func TestRunnerPollReconnectsAfterTimeout(t *testing.T) {
+	f := startFakeHelper(t)
+	r := newTestRunner()
+	r.waitTimeout = 40 * time.Millisecond
+	r.statusWait = 30 * time.Millisecond
+	r.stall = 2 * time.Second
+	ctx := context.Background()
+	if err := r.Start(ctx, core.Spec{Bin: "/b"}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Stop(ctx) }()
+
+	// Wait for the initial persistent connection to complete one OpWait.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		waits := f.waits
+		f.mu.Unlock()
+		if waits >= 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	f.mu.Lock()
+	dialsBefore := f.dials
+	stall := make(chan struct{})
+	f.stalled = stall
+	f.mu.Unlock()
+
+	// Wait long enough for at least one OpWait timeout + fresh redial attempt.
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		dialsNow := f.dials
+		f.mu.Unlock()
+		if dialsNow > dialsBefore {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	f.mu.Lock()
+	f.stalled = nil
+	dialsAfterStall := f.dials
+	waitsAfterStall := f.waits
+	f.mu.Unlock()
+	close(stall)
+
+	if dialsAfterStall <= dialsBefore {
+		t.Fatalf("poll did not redial after timeout: dials=%d (before=%d)", dialsAfterStall, dialsBefore)
+	}
+
+	// Polling should recover and keep completing OpWaits while staying running.
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		waitsNow := f.waits
+		f.mu.Unlock()
+		if waitsNow >= waitsAfterStall+2 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !r.Running() {
+		t.Fatal("runner stopped running after recoverable timeout")
 	}
 }

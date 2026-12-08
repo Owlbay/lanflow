@@ -1,42 +1,53 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"weak"
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/syncfile"
 )
 
 // WebDAV backup and restore (Settings.WebDAV). A backup is the settings
-// export with the subscriptions included (lanflow.yaml, settingsio.go)
-// uploaded as lanflow-backup-YYYYMMDD-HHMMSS.yaml into the remote
-// directory (backups of earlier versions end in .json and still restore,
-// ImportSettings reads both); restore
-// downloads one and imports it through ImportSettings, so every part is
-// validated like a manual import. The password lives in the system
-// keychain through Secrets (wired by main) and, where the system has
-// none, obfuscated in a 0600 file of the data directory.
+// export with the subscriptions included (lanflow.yaml, settingsio.go).
+// When a backup encryption passphrase is configured, the entire YAML
+// document is sealed end-to-end (syncfile.SealBackupEnvelope) and uploaded
+// as lanflow-backup-YYYYMMDD-HHMMSS.enc; otherwise it is uploaded as
+// lanflow-backup-YYYYMMDD-HHMMSS.yaml (backups of earlier versions end in
+// .json and still restore). Restore downloads, decrypts in memory when
+// encrypted (never writing plaintext secrets to disk), and imports through
+// importSettingsBytes so every part is validated like a manual import.
+// Both the WebDAV password and the derived backup master key live in the
+// system keychain through Secrets (wired by main) and, where the system
+// has none, obfuscated in a 0600 file of the data directory.
 
 const (
-	backupPrefix     = "lanflow-backup-"
-	backupSuffix     = ".yaml"
-	backupSuffixJSON = ".json" // backups of earlier versions
-	backupTimeLayout = "20060102-150405"
-	webdavSecretKey  = "webdav-password"
-	webdavSecretFile = "webdav.secret"
-	autoBackupRetry  = time.Hour // wait between failed automatic attempts
+	backupPrefix          = "lanflow-backup-"
+	backupSuffixEnc       = ".enc"
+	backupSuffix          = ".yaml"
+	backupSuffixJSON      = ".json" // backups of earlier versions
+	backupTimeLayout      = "20060102-150405"
+	webdavSecretKey       = "webdav-password"
+	webdavSecretFile      = "webdav.secret"
+	webdavBackupKeySecret = "webdav-backup-key"
+	webdavBackupKeyFile   = "webdav-backup.key"
+	autoBackupRetry       = time.Hour // wait between failed automatic attempts
 )
 
 // SecretStore keeps small secrets in the system's credential store.
@@ -61,6 +72,94 @@ var ErrSecretNotFound = errors.New("secret not found")
 // webdavSlot is where the password is kept (configsecrets.go).
 func (s *Service) webdavSlot() *secretSlot {
 	return s.cs.webdavPW.init(webdavSecretKey, webdavSecretFile)
+}
+
+// backupKeySlots associates each live Service with its WebDAV E2E backup key
+// secretSlot without retaining the Service (cleaned up on GC via AddCleanup).
+var backupKeySlots sync.Map // weak.Pointer[Service] → *secretSlot
+
+// webdavBackupKeySlot is where the derived {masterSalt, masterKey} JSON is
+// kept (NEVER the raw passphrase).
+func (s *Service) webdavBackupKeySlot() *secretSlot {
+	wp := weak.Make(s)
+	if v, ok := backupKeySlots.Load(wp); ok {
+		return v.(*secretSlot)
+	}
+	sl := (&secretSlot{}).init(webdavBackupKeySecret, webdavBackupKeyFile)
+	if actual, loaded := backupKeySlots.LoadOrStore(wp, sl); loaded {
+		return actual.(*secretSlot)
+	}
+	runtime.AddCleanup(s, func(k weak.Pointer[Service]) {
+		backupKeySlots.Delete(k)
+	}, wp)
+	return sl
+}
+
+// loadBackupKey reads the stored {masterSalt, masterKey} from the keychain
+// (or 0600 file fallback). ok is false when no backup passphrase is set.
+func (s *Service) loadBackupKey(user bool) (masterKey, masterSalt []byte, ok bool, err error) {
+	raw, err := s.readSecret(s.webdavBackupKeySlot(), user)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if raw == "" {
+		return nil, nil, false, nil
+	}
+	var sk storedKey
+	if err := json.Unmarshal([]byte(raw), &sk); err != nil || sk.Salt == "" || sk.Key == "" {
+		return nil, nil, false, syncfile.ErrBackupCorrupt
+	}
+	masterSalt, err = base64.StdEncoding.DecodeString(sk.Salt)
+	if err != nil || len(masterSalt) < 16 {
+		return nil, nil, false, syncfile.ErrBackupCorrupt
+	}
+	masterKey, err = base64.StdEncoding.DecodeString(sk.Key)
+	if err != nil || len(masterKey) != 32 {
+		return nil, nil, false, syncfile.ErrBackupCorrupt
+	}
+	return masterKey, masterSalt, true, nil
+}
+
+// SetWebDAVBackupPassphrase implements API.SetWebDAVBackupPassphrase:
+// derives a master key with Argon2id and stores {masterSalt, masterKey}
+// (never the raw passphrase) in the keychain/secret slot. "" clears it.
+func (s *Service) SetWebDAVBackupPassphrase(passphrase string) (err error) {
+	op := "set webdav backup passphrase"
+	if passphrase == "" {
+		op = "clear webdav backup passphrase"
+	}
+	defer func() { s.logOp(op, err) }()
+	if passphrase == "" {
+		if err := s.writeSecret(s.webdavBackupKeySlot(), ""); err != nil {
+			return err
+		}
+		s.em.emit(TopicSettings)
+		return nil
+	}
+	masterKey, masterSalt, err := syncfile.NewBackupMasterKey(passphrase)
+	if err != nil {
+		return err
+	}
+	defer clear(masterKey)
+	data, err := json.Marshal(storedKey{
+		Salt: base64.StdEncoding.EncodeToString(masterSalt),
+		Key:  base64.StdEncoding.EncodeToString(masterKey),
+	})
+	if err != nil {
+		return err
+	}
+	if err := s.writeSecret(s.webdavBackupKeySlot(), string(data)); err != nil {
+		return err
+	}
+	s.em.emit(TopicSettings)
+	return nil
+}
+
+// HasWebDAVBackupPassphrase implements API.HasWebDAVBackupPassphrase (cheap
+// read from the secret slot cache; triggers a lazy background read once).
+func (s *Service) HasWebDAVBackupPassphrase() bool {
+	has, _ := s.peekSecret(s.webdavBackupKeySlot())
+	return has
 }
 
 // loadPassword returns the password, reading it once: from the keychain,
@@ -121,15 +220,17 @@ func (s *Service) WebDAVInfo() model.WebDAVInfo {
 	last := s.state.settings.WebDAV.LastBackupAt
 	s.mu.Unlock()
 	has, kind := s.peekSecret(s.webdavSlot())
+	hasBackupKey, _ := s.peekSecret(s.webdavBackupKeySlot())
 	st := feat2(s)
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return model.WebDAVInfo{
-		PasswordStore: kind,
-		HasPassword:   has,
-		Busy:          st.busy,
-		LastBackupAt:  last,
-		LastError:     st.lastError,
+		PasswordStore:       kind,
+		HasPassword:         has,
+		HasBackupPassphrase: hasBackupKey,
+		Busy:                st.busy,
+		LastBackupAt:        last,
+		LastError:           st.lastError,
 	}
 }
 
@@ -342,15 +443,28 @@ func (s *Service) backupDocument() ([]byte, error) {
 	return s.encodeExport(true), nil
 }
 
-// backupName is the file name of a backup taken at t.
+// backupName is the file name of a plaintext backup taken at t.
 func backupName(t time.Time) string {
 	return backupPrefix + t.Format(backupTimeLayout) + backupSuffix
 }
 
-// isBackupName reports whether name is one of ours (.yaml, or .json
+// backupFileName is the file name of a backup taken at t (.enc when encrypted).
+func backupFileName(t time.Time, encrypted bool) string {
+	if encrypted {
+		return backupPrefix + t.Format(backupTimeLayout) + backupSuffixEnc
+	}
+	return backupName(t)
+}
+
+// isBackupName reports whether name is one of ours (.enc, .yaml, or .json
 // from earlier versions).
 func isBackupName(name string) bool {
 	return backupStem(name) != ""
+}
+
+// isEncryptedBackupName reports whether name is an encrypted backup (.enc).
+func isEncryptedBackupName(name string) bool {
+	return isBackupName(name) && strings.HasSuffix(name, backupSuffixEnc)
 }
 
 // backupStem returns the time part of a backup name, "" for other names.
@@ -361,7 +475,7 @@ func backupStem(name string) string {
 	if strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
 		return ""
 	}
-	for _, suf := range []string{backupSuffix, backupSuffixJSON} {
+	for _, suf := range []string{backupSuffixEnc, backupSuffix, backupSuffixJSON} {
 		stem, ok := strings.CutSuffix(name, suf)
 		if !ok {
 			continue
@@ -402,6 +516,11 @@ func (s *Service) backup(auto bool) (err error) {
 	if err != nil {
 		return err
 	}
+	masterKey, masterSalt, encrypted, err := s.loadBackupKey(!auto)
+	if err != nil {
+		return err
+	}
+	defer clear(masterKey)
 	done, ok := s.webdavBegin()
 	if !ok {
 		return errWebDAVBusy
@@ -411,14 +530,24 @@ func (s *Service) backup(auto bool) (err error) {
 	if err != nil {
 		return err
 	}
+	contentType := "application/yaml; charset=utf-8"
+	if encrypted {
+		sealed, err := syncfile.SealBackupEnvelope(data, masterKey, masterSalt)
+		clear(data)
+		if err != nil {
+			return fmt.Errorf(i18n.T("加密备份失败：%v"), err)
+		}
+		data = sealed
+		contentType = "application/octet-stream"
+	}
 	ctx, cancel := s.webdavCtx()
 	defer cancel()
 	dir := webdavDir(set)
 	if err := c.mkcol(ctx, dir); err != nil {
 		return err
 	}
-	name := backupName(s.d.now())
-	if err := c.put(ctx, dir+"/"+name, data); err != nil {
+	name := backupFileName(s.d.now(), encrypted)
+	if err := c.put(ctx, dir+"/"+name, data, contentType); err != nil {
 		return fmt.Errorf(i18n.T("上传备份失败：%v"), err)
 	}
 	s.alog.Infof("webdav: uploaded %s (%d bytes)", name, len(data))
@@ -487,7 +616,12 @@ func (s *Service) ListBackups() (out []model.WebDAVBackup, err error) {
 		if e.Dir || !isBackupName(e.Name) {
 			continue
 		}
-		b := model.WebDAVBackup{Name: e.Name, Size: e.Size, Modified: e.Modified}
+		b := model.WebDAVBackup{
+			Name:      e.Name,
+			Size:      e.Size,
+			Modified:  e.Modified,
+			Encrypted: strings.HasSuffix(e.Name, backupSuffixEnc),
+		}
 		if t, err := time.ParseInLocation(backupTimeLayout, backupStem(e.Name), time.Local); err == nil {
 			b.Modified = t
 		}
@@ -497,9 +631,21 @@ func (s *Service) ListBackups() (out []model.WebDAVBackup, err error) {
 	return out, nil
 }
 
-// RestoreBackup implements API.RestoreBackup: download, then import
-// like a file the user picked.
+// RestoreBackup implements API.RestoreBackup: download, decrypt in memory
+// using the stored backup key when encrypted, and import directly without
+// writing plaintext secrets to disk.
 func (s *Service) RestoreBackup(name string) (summary string, err error) {
+	return s.restoreBackup(name, "")
+}
+
+// RestoreBackupWithPassphrase implements API.RestoreBackupWithPassphrase:
+// like RestoreBackup, using passphrase to decrypt an encrypted backup (e.g.,
+// when restoring on another device).
+func (s *Service) RestoreBackupWithPassphrase(name, passphrase string) (summary string, err error) {
+	return s.restoreBackup(name, passphrase)
+}
+
+func (s *Service) restoreBackup(name, passphrase string) (summary string, err error) {
 	defer func() { s.logOp("restore backup "+name, err) }()
 	if !isBackupName(name) {
 		return "", errors.New(i18n.T("不是澜流的备份文件名。"))
@@ -519,16 +665,38 @@ func (s *Service) RestoreBackup(name string) (summary string, err error) {
 	if err != nil {
 		return "", err
 	}
-	dir := s.opt.CacheDir
-	if dir == "" {
-		dir = s.opt.DataDir
+	if isEncryptedBackupName(name) || syncfile.IsBackupEnvelope(data) {
+		if !syncfile.IsBackupEnvelope(data) {
+			return "", syncfile.ErrBackupCorrupt
+		}
+		envSalt, err := syncfile.PeekBackupEnvelopeSalt(data)
+		if err != nil {
+			return "", err
+		}
+		var plain []byte
+		if passphrase != "" {
+			plain, err = syncfile.OpenBackupEnvelopeWithPassphrase(data, passphrase)
+			if err != nil {
+				return "", err
+			}
+		} else {
+			masterKey, masterSalt, hasKey, err := s.loadBackupKey(true)
+			if err != nil {
+				return "", err
+			}
+			defer clear(masterKey)
+			if !hasKey || !bytes.Equal(masterSalt, envSalt) {
+				return "", syncfile.ErrBackupPassphraseRequired
+			}
+			plain, err = syncfile.OpenBackupEnvelopeWithKey(data, masterKey)
+			if err != nil {
+				return "", err
+			}
+		}
+		defer clear(plain)
+		data = plain
 	}
-	tmp := filepath.Join(dir, "restore-"+name)
-	if err := writeFileAtomic(tmp, data, 0o600); err != nil {
-		return "", fmt.Errorf(i18n.T("保存下载内容失败：%v"), err)
-	}
-	defer os.Remove(tmp)
-	return s.ImportSettings(tmp)
+	return s.importSettingsBytes(name, data)
 }
 
 // DeleteBackup implements API.DeleteBackup.

@@ -34,7 +34,7 @@ var topicReads = map[app.Topic][]string{
 	app.TopicRules:        {"Rules", "CustomRules", "RuleProviders", "Status"},
 	app.TopicExits:        {"ExitRoutes", "You"},
 	app.TopicNet:          {"NetInfo", "Sites", "LeakCheck"},
-	app.TopicSettings:     {"Settings", "Overrides", "OverrideList", "EffectiveDNS", "EffectiveSniffer", "WebDAVInfo", "ConfigSyncStatus", "FeedbackInfo", "UIState", "GeoDataInfo", "Status", "Proxies", "IconData", "CacheUsage", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet"},
+	app.TopicSettings:     {"Settings", "Overrides", "OverrideList", "EffectiveDNS", "EffectiveSniffer", "WebDAVInfo", "HasWebDAVBackupPassphrase", "ConfigSyncStatus", "FeedbackInfo", "UIState", "GeoDataInfo", "Status", "Proxies", "IconData", "CacheUsage", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet"},
 	app.TopicCoreDownload: {"CoreDownload"},
 	app.TopicCores:        {"InstalledCores", "Status"},
 	app.TopicProbe:        {"Probe", "ProbeRegions"},

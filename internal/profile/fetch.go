@@ -42,7 +42,7 @@ func fetch(ctx context.Context, client *http.Client, rawURL, userAgent string) (
 // checking what the body is.
 func download(ctx context.Context, client *http.Client, rawURL, userAgent string) (Fetched, error) {
 	if client == nil {
-		client = netx.Direct(30 * time.Second)
+		client = netx.SafeDirect(30*time.Second, netx.SafeOptions{AllowExplicitLocal: true})
 	}
 	if userAgent == "" {
 		userAgent = netx.UserAgent
@@ -53,6 +53,9 @@ func download(ctx context.Context, client *http.Client, rawURL, userAgent string
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return Fetched{}, errors.New("订阅链接无效：请填写以 http:// 或 https:// 开头的完整地址")
+	}
+	if err := netx.ValidateURL(u, netx.SafeOptions{AllowExplicitLocal: true}); err != nil {
+		return Fetched{}, errors.New("订阅链接无效：" + sanitizeErr(err, u))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
@@ -114,6 +117,9 @@ func sanitizeErr(err error, u *url.URL) string {
 func transportError(err error, u *url.URL) error {
 	if errors.Is(err, context.Canceled) {
 		return errors.New("下载已取消")
+	}
+	if errors.Is(err, netx.ErrBlockedTarget) {
+		return fmt.Errorf("下载失败：目标地址被安全策略拦截（%s）", sanitizeErr(err, u))
 	}
 	var ne net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) ||
