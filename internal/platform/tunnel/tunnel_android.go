@@ -575,6 +575,15 @@ func (t *androidTunnel) InstalledApps(ctx context.Context) ([]model.InstalledApp
 	return out, nil
 }
 
+// AppIcon fetches the PNG-encoded launcher icon of an installed Android app.
+func (t *androidTunnel) AppIcon(ctx context.Context, pkg string) ([]byte, error) {
+	v, err := vpn()
+	if err != nil {
+		return nil, err
+	}
+	return v.AppIcon(ctx, pkg)
+}
+
 // BatteryStatus queries Android battery optimization, power-save and WakeLock state.
 func (t *androidTunnel) BatteryStatus(ctx context.Context) (model.AndroidBatteryStatus, error) {
 	v, err := vpn()

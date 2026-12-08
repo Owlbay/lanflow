@@ -44,8 +44,8 @@ const (
 )
 
 // phoneTools are the pages 设置 lists under 工具, in the desktop sidebar's
-// order; 抓包 shows once it is turned on, as in the sidebar.
-var phoneTools = []env.Page{env.Rules, env.Net, env.Stats, env.Probe, env.Capture, env.Aggregate}
+// order. HTTPS capture stays desktop-only.
+var phoneTools = []env.Page{env.Rules, env.Net, env.Stats, env.Probe, env.Aggregate}
 
 // phoneSettingsTabs are the settings sections 设置 lists: TUN (the VPN is
 // the phone's TUN) and Agent (no local API on a phone) are left out.

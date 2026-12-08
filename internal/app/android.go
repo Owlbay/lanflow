@@ -19,6 +19,41 @@ func (s *Service) InstalledApps() ([]model.InstalledApp, error) {
 	return s.d.android.InstalledApps(ctx)
 }
 
+const maxAppIconCache = 256
+
+// AppIcon returns cached PNG launcher icon bytes for an Android package name,
+// fetching via AndroidHost on cache miss. Returns nil when unavailable.
+func (s *Service) AppIcon(pkg string) []byte {
+	if pkg == "" || s.d.android == nil {
+		return nil
+	}
+	s.mu.RLock()
+	if s.state.appIcons != nil {
+		if data, ok := s.state.appIcons[pkg]; ok {
+			s.mu.RUnlock()
+			return append([]byte(nil), data...)
+		}
+	}
+	s.mu.RUnlock()
+
+	ctx, cancel := s.svcCtx(5 * time.Second)
+	data, err := s.d.android.AppIcon(ctx, pkg)
+	cancel()
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	cp := append([]byte(nil), data...)
+	s.mu.Lock()
+	if s.state.appIcons == nil {
+		s.state.appIcons = make(map[string][]byte)
+	} else if len(s.state.appIcons) >= maxAppIconCache {
+		clear(s.state.appIcons)
+	}
+	s.state.appIcons[pkg] = cp
+	s.mu.Unlock()
+	return append([]byte(nil), cp...)
+}
+
 // AndroidBatteryStatus returns the cached Android battery optimization,
 // power-save mode and WakeLock status.
 func (s *Service) AndroidBatteryStatus() model.AndroidBatteryStatus {

@@ -66,6 +66,7 @@ func (p *Page) PhonePop() {
 	if sub.back != nil {
 		sub.back()
 	}
+	p.clearAndroidAppIcons()
 	p.sub = nil
 }
 
@@ -186,7 +187,11 @@ func (p *Page) phoneEditor(c *ui.Context, sub *phoneSub) {
 // rounded, hairlines between the rows.
 func phoneGroup(c *ui.Context, rows func()) {
 	t := c.Theme()
-	ui.Column(c).FillWidth().Radius(env.PhoneRadius).Background(t.Surface).Clip().Dividers(0.5, t.Border).Children(rows)
+	col := ui.Column(c).FillWidth().Radius(env.PhoneRadius).Background(t.Surface).Clip().Dividers(0.5, t.Border)
+	if env.Material() {
+		col.Radius(16).Border(1, t.Border.Alpha(0.45))
+	}
+	col.Children(rows)
 }
 
 // navRow is env.NavRow with the page's kit.
@@ -218,18 +223,6 @@ func phoneErr(msg string) error {
 		return nil
 	}
 	return errors.New(msg)
-}
-
-// phonePortRow is 代理端口 on a phone: the port and ›, its editor behind.
-func (p *Page) phonePortRow(c *ui.Context, s model.Settings) {
-	if p.navRow(c, i18n.T("代理端口"), i18n.T("HTTP 和 SOCKS5 共用此端口"), strconv.Itoa(s.MixedPort)) {
-		p.pushEdit(i18n.T("代理端口"), i18n.T("1–65535；HTTP 和 SOCKS5 共用此端口"), strconv.Itoa(s.MixedPort), func(v string) error {
-			p.port.text = v
-			p.portErr = ""
-			p.commitPort(p.current())
-			return phoneErr(p.portErr)
-		}, numeric)
-	}
 }
 
 // phoneDelayRows are 测速地址 and 测速超时 on a phone.

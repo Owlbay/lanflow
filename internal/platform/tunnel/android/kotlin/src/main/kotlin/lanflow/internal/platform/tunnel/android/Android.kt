@@ -6,6 +6,8 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
 
 // The implementation of package android on Android: Lanflow's VpnService
@@ -95,6 +98,26 @@ private class AndroidVPN : VPN {
             }
             .sortedWith(compareBy<AppInfo> { it.system }.thenBy { it.label.lowercase() })
             .toList()
+    }
+
+    override suspend fun appIcon(pkg: String): ByteArray = withContext(Dispatchers.IO) {
+        if (pkg.isBlank()) return@withContext ByteArray(0)
+        runCatching {
+            val pm = Native.context.packageManager
+            val drawable = pm.getApplicationIcon(pkg).mutate()
+            val size = 96
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(bmp)
+                drawable.setBounds(0, 0, size, size)
+                drawable.draw(canvas)
+                val out = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                out.toByteArray()
+            } finally {
+                bmp.recycle()
+            }
+        }.getOrDefault(ByteArray(0))
     }
 
     override suspend fun batteryInfo(): BatteryInfo = withContext(Dispatchers.Default) {

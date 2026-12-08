@@ -1,23 +1,40 @@
 package settings
 
 import (
+	"hash/fnv"
+	"image"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/procicon"
+)
+
+const (
+	appIconDisplaySize  = 36
+	appIconDecodeEdge   = 72
+	maxConcurrentIcons  = 4
+	maxAppIconBitmapCap = 256
 )
 
 type androidAppsUI struct {
-	apps       []model.InstalledApp
-	loaded     bool
-	loading    bool
-	err        string
-	query      string
-	showSystem bool
+	apps         []model.InstalledApp
+	loaded       bool
+	loading      bool
+	err          string
+	query        string
+	showSystem   bool
+	pendingMode  string
+	icons        map[string]ui.ImageSource
+	iconLoading  map[string]bool
+	iconFail     map[string]bool
+	iconInFlight int
 }
 
 // AppProxySummary returns a short summary of the per-app proxy configuration
@@ -67,6 +84,11 @@ func batteryModeDesc(mode string) string {
 	}
 }
 
+func (p *Page) clearAndroidAppIcons() {
+	clear(p.androidApps.icons)
+	clear(p.androidApps.iconFail)
+}
+
 func (p *Page) openAndroidAppProxy() {
 	if !p.androidApps.loaded && !p.androidApps.loading {
 		p.loadAndroidApps()
@@ -89,16 +111,134 @@ func (p *Page) loadAndroidApps() {
 		p.androidApps.loading = false
 		if err != nil {
 			p.androidApps.err = err.Error()
+			p.androidApps.pendingMode = ""
 			return
 		}
 		p.androidApps.apps = apps
 		p.androidApps.loaded = true
+		if mode := p.androidApps.pendingMode; mode != "" {
+			p.androidApps.pendingMode = ""
+			p.applyAutoSelectApps(mode)
+		}
+	})
+}
+
+func (p *Page) applyAutoSelectApps(targetMode string) {
+	if !p.androidApps.loaded {
+		p.androidApps.pendingMode = targetMode
+		if !p.androidApps.loading {
+			p.loadAndroidApps()
+		}
+		return
+	}
+	pkgs := model.AutoSelectAndroidApps(p.androidApps.apps, targetMode)
+	next := p.current()
+	next.Android.AppProxyMode = targetMode
+	next.Android.AppProxyPackages = pkgs
+	if targetMode == model.AndroidAppProxyBlocklist {
+		next.Android.BypassSystemApps = true
+	}
+	p.save(next, "", nil)
+	if len(pkgs) == 0 {
+		p.e.Toast(i18n.T("未匹配到常见预设应用，请手动勾选"), false)
+		return
+	}
+	if targetMode == model.AndroidAppProxyBlocklist {
+		p.e.Toast(i18n.Tf("已自动选中 %d 个国内应用绕过代理", len(pkgs)), false)
+		return
+	}
+	p.e.Toast(i18n.Tf("已自动选中 %d 个海外应用走代理", len(pkgs)), false)
+}
+
+func (p *Page) requestAppIcon(pkg string) {
+	if pkg == "" || p.androidApps.iconLoading[pkg] || p.androidApps.iconFail[pkg] || p.androidApps.iconInFlight >= maxConcurrentIcons {
+		return
+	}
+	if p.androidApps.icons != nil {
+		if _, ok := p.androidApps.icons[pkg]; ok {
+			return
+		}
+	}
+	if p.androidApps.iconLoading == nil {
+		p.androidApps.iconLoading = make(map[string]bool)
+	}
+	p.androidApps.iconLoading[pkg] = true
+	p.androidApps.iconInFlight++
+	var decoded image.Image
+	e := p.e
+	e.Then(func() error {
+		raw := e.API.AppIcon(pkg)
+		if len(raw) == 0 {
+			return nil
+		}
+		img, err := procicon.DecodeImage(raw, appIconDecodeEdge)
+		if err == nil {
+			decoded = img
+		}
+		return nil
+	}, func(error) {
+		delete(p.androidApps.iconLoading, pkg)
+		if p.androidApps.iconInFlight > 0 {
+			p.androidApps.iconInFlight--
+		}
+		if decoded == nil {
+			if p.androidApps.iconFail == nil {
+				p.androidApps.iconFail = make(map[string]bool)
+			}
+			p.androidApps.iconFail[pkg] = true
+			return
+		}
+		if p.androidApps.icons == nil {
+			p.androidApps.icons = make(map[string]ui.ImageSource)
+		} else if len(p.androidApps.icons) >= maxAppIconBitmapCap {
+			clear(p.androidApps.icons)
+		}
+		p.androidApps.icons[pkg] = ui.NewBitmap(decoded)
+	})
+}
+
+func appAvatarColor(pkg string) ui.Color {
+	palette := []ui.Color{
+		ui.RGB(59, 130, 246),
+		ui.RGB(16, 185, 129),
+		ui.RGB(139, 92, 246),
+		ui.RGB(245, 158, 11),
+		ui.RGB(236, 72, 153),
+		ui.RGB(14, 165, 233),
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(pkg))
+	return palette[int(h.Sum32())%len(palette)]
+}
+
+func appInitial(label, pkg string) string {
+	s := strings.TrimSpace(label)
+	if s == "" {
+		s = strings.TrimSpace(pkg)
+	}
+	r, _ := utf8.DecodeRuneInString(s)
+	if r == utf8.RuneError || r == 0 {
+		return "?"
+	}
+	return string(unicode.ToUpper(r))
+}
+
+func (p *Page) appIconView(c *ui.Context, app model.InstalledApp) {
+	if src := p.androidApps.icons[app.Package]; src != nil {
+		ui.Image(c, src).Size(appIconDisplaySize, appIconDisplaySize).Radius(9).Shrink(0)
+		return
+	}
+	p.requestAppIcon(app.Package)
+	col := appAvatarColor(app.Package)
+	ui.Box(c).Size(appIconDisplaySize, appIconDisplaySize).Radius(9).
+		Background(col.Alpha(0.14)).TextColor(col).Center().Shrink(0).Children(func() {
+		ui.Text(c, appInitial(app.Label, app.Package)).FontSize(15).FontWeight(700).TextColor(col)
 	})
 }
 
 func (p *Page) phoneAndroidAppProxy(c *ui.Context, s model.Settings) {
-	p.e.Kit.Section(c, i18n.T("分应用代理"), i18n.T("控制哪些 Android 应用通过 VPN 隧道访问网络"), func() {
-		if p.navRow(c, i18n.T("分应用代理规则"), i18n.T("支持白名单（仅代理所选）与黑名单（绕过所选）"), AppProxySummary(s.Android)) {
+	p.e.Kit.Section(c, i18n.T("分应用代理"), i18n.T("控制哪些 Android 应用通过 VPN 隧道访问网络，支持一键自动选取"), func() {
+		if p.navRow(c, i18n.T("分应用代理规则"), i18n.T("支持自动选取国内外应用、白名单与黑名单"), AppProxySummary(s.Android)) {
 			p.openAndroidAppProxy()
 		}
 	})
@@ -169,7 +309,16 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 			}
 		}
 	})
+
 	if mode == model.AndroidAppProxyAll {
+		phoneBlock(c, i18n.T("智能推荐"), i18n.T("无需逐个翻找，自动识别并勾选常见国内/海外应用"), func() {
+			if env.ActionRow(c, i18n.T("自动绕过国内应用（推荐）"), false, p.saving).Clicked() {
+				p.applyAutoSelectApps(model.AndroidAppProxyBlocklist)
+			}
+			if env.ActionRow(c, i18n.T("自动仅代理海外应用"), false, p.saving).Clicked() {
+				p.applyAutoSelectApps(model.AndroidAppProxyAllowlist)
+			}
+		})
 		return
 	}
 
@@ -191,8 +340,17 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		env.SearchBar(c, "app-proxy-search", &p.androidApps.query, i18n.T("搜索应用名称或包名"), i18n.T("搜索应用"))
+		autoBtn := ui.ButtonBase(c.Key("app-proxy-auto")).MinHeight(env.TouchSize).PaddingX(12).Radius(12).
+			Background(t.Accent.Alpha(0.12)).Border(1, t.Accent.Alpha(0.35)).Center().
+			Label(i18n.T("自动选取")).Disabled(p.saving).Cursor(ui.CursorPointer)
+		autoBtn.Children(func() {
+			ui.Text(c, i18n.T("自动选取")).FontSize(13).FontWeight(600).TextColor(t.Accent)
+		})
+		if autoBtn.Clicked() {
+			p.applyAutoSelectApps(mode)
+		}
 		if len(s.Android.AppProxyPackages) > 0 {
-			clr := ui.ButtonBase(c.Key("app-proxy-clear")).MinHeight(env.TouchSize).PaddingX(12).Radius(10).
+			clr := ui.ButtonBase(c.Key("app-proxy-clear")).MinHeight(env.TouchSize).PaddingX(12).Radius(12).
 				Background(t.Surface).Border(1, t.Border).Center().Label(i18n.T("清空已选")).Cursor(ui.CursorPointer)
 			clr.Children(func() {
 				ui.Text(c, i18n.T("清空")).FontSize(13).TextColor(t.Danger)
@@ -259,12 +417,13 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 			if label == "" {
 				label = pkg
 			}
-			row := ui.ButtonBase(c.Key("app:"+pkg)).Row().MinHeight(env.TouchSize).Padding(8, 14).Gap(10).
+			row := ui.ButtonBase(c.Key("app:"+pkg)).Row().MinHeight(56).Padding(8, 14).Gap(12).
 				AlignItems(ui.Center).FillWidth().Label(label).Role(ui.RoleCheckBox).Checked(isSel).Cursor(ui.CursorPointer)
 			if row.Pressed() {
 				row.Background(t.SurfaceHover)
 			}
 			row.Children(func() {
+				p.appIconView(c, app)
 				ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, label).FontSize(15).SingleLine().Shrink(1)

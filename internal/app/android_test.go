@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"slices"
@@ -19,6 +20,8 @@ type fakeAndroidHost struct {
 	appProxy    []tunnel.AppProxyOption
 	notifs      []tunnel.NotificationStats
 	apps        []model.InstalledApp
+	icons       map[string][]byte
+	iconCalls   int
 	battery     model.AndroidBatteryStatus
 	reqBatteryN int
 	onRequest   func(*fakeAndroidHost)
@@ -40,6 +43,16 @@ func (f *fakeAndroidHost) InstalledApps(context.Context) ([]model.InstalledApp, 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]model.InstalledApp(nil), f.apps...), nil
+}
+
+func (f *fakeAndroidHost) AppIcon(_ context.Context, pkg string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.iconCalls++
+	if f.icons == nil {
+		return nil, nil
+	}
+	return append([]byte(nil), f.icons[pkg]...), nil
 }
 
 func (f *fakeAndroidHost) BatteryStatus(context.Context) (model.AndroidBatteryStatus, error) {
@@ -321,5 +334,54 @@ func TestAndroidAppPackagesRedactedInFeedback(t *testing.T) {
 	redacted := string(dropPrivateJSON(raw))
 	if strings.Contains(redacted, "com.secret.messenger") || strings.Contains(redacted, "org.example.bank") {
 		t.Fatalf("appProxyPackages leaked into redacted settings: %s", redacted)
+	}
+}
+
+func TestAndroidAppIconCaching(t *testing.T) {
+	h := newHarness(t, nil)
+	pngHeader := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 1, 2, 3}
+	ah := &fakeAndroidHost{
+		icons: map[string][]byte{"com.android.chrome": pngHeader},
+	}
+	h.s.d.android = ah
+
+	got1 := h.s.AppIcon("com.android.chrome")
+	got2 := h.s.AppIcon("com.android.chrome")
+	if !bytes.Equal(got1, pngHeader) || !bytes.Equal(got2, pngHeader) {
+		t.Fatalf("AppIcon returned unexpected bytes: %v / %v", got1, got2)
+	}
+	ah.mu.Lock()
+	calls := ah.iconCalls
+	ah.mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("expected 1 native AppIcon fetch after cache hit, got %d", calls)
+	}
+}
+
+func TestPhoneDoesNotAutoStartCoreOnBootstrapOrFirstSub(t *testing.T) {
+	saved := onPhone
+	onPhone = func() bool { return true }
+	t.Cleanup(func() { onPhone = saved })
+
+	h := newHarness(t, nil)
+	t.Cleanup(h.s.Shutdown)
+	h.s.bootstrap()
+	h.mgr.mu.Lock()
+	starts := h.mgr.starts
+	h.mgr.mu.Unlock()
+	if starts != 0 || h.s.Status().Core != model.CoreStopped {
+		t.Fatalf("bootstrap auto-started core on phone: starts=%d status=%v", starts, h.s.Status().Core)
+	}
+
+	cur, _ := h.store.Current()
+	_ = h.store.SetCurrent("")
+	if err := h.s.UseSubscription(cur.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.mgr.mu.Lock()
+	startsAfterSub := h.mgr.starts
+	h.mgr.mu.Unlock()
+	if startsAfterSub != 0 || h.s.Status().Core != model.CoreStopped {
+		t.Fatalf("UseSubscription auto-started core on phone: starts=%d status=%v", startsAfterSub, h.s.Status().Core)
 	}
 }

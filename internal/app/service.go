@@ -202,6 +202,7 @@ type state struct {
 	hintDone      bool                         // the system-proxy hint bubble was dismissed or the proxy was turned on once (hintFile)
 	hintSaving    bool                         // hintFile write in flight
 	androidBattery model.AndroidBatteryStatus  // Android battery optimization and WakeLock state (android.go)
+	appIcons       map[string][]byte           // cached Android app PNG icons (android.go)
 }
 
 var _ API = (*Service)(nil)
@@ -464,6 +465,10 @@ func (s *Service) bootstrap() {
 
 	if s.rootCtx.Err() != nil || pending {
 		return // the recovery answer decides whether to start
+	}
+	if onPhone() {
+		// On mobile the core IS the system VPN proxy; never auto-start it on app open.
+		return
 	}
 	_, hasSub := s.d.store.Current()
 	hasConfig := hasSub || len(s.d.store.ManualNodes()) > 0

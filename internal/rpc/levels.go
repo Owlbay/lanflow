@@ -237,6 +237,7 @@ var methodLevels = map[string]Level{
 
 	// ---- Android ----
 	"InstalledApps":              LevelRead,
+	"AppIcon":                    LevelRead,
 	"AndroidBatteryStatus":       LevelRead,
 	"RequestBatteryUnrestricted": LevelUI,
 

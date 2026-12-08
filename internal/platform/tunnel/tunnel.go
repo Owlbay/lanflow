@@ -81,6 +81,7 @@ type AndroidHost interface {
 	SetAppProxy(opt AppProxyOption)
 	UpdateNotification(st NotificationStats)
 	InstalledApps(ctx context.Context) ([]model.InstalledApp, error)
+	AppIcon(ctx context.Context, pkg string) ([]byte, error)
 	BatteryStatus(ctx context.Context) (model.AndroidBatteryStatus, error)
 	RequestIgnoreBatteryOptimizations(ctx context.Context) error
 }

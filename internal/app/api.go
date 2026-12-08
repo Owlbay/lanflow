@@ -504,6 +504,9 @@ type API interface {
 	// InstalledApps lists applications installed on the device for per-app
 	// proxy selection; returns nil on non-Android platforms.
 	InstalledApps() ([]model.InstalledApp, error)
+	// AppIcon returns the launcher icon PNG bytes for an Android package
+	// name, or nil when unavailable.
+	AppIcon(pkg string) []byte
 	// AndroidBatteryStatus returns the current Android battery optimization,
 	// power-save mode and WakeLock status (cheap read, TopicStatus).
 	AndroidBatteryStatus() model.AndroidBatteryStatus

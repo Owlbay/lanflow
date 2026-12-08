@@ -259,7 +259,7 @@ func (s *Service) UseSubscription(id string) (err error) {
 	s.refreshStore(TopicSubs)
 	if !running {
 		p.discard() // a stopped core composes afresh when it starts
-		if !hadPrev {
+		if !hadPrev && !onPhone() {
 			// first subscription: start the core; the system proxy stays off
 			return s.startLocked()
 		}

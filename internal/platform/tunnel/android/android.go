@@ -51,6 +51,8 @@ type VPN interface {
 	// InstalledApps lists applications installed on the device (excluding
 	// Lanflow itself) for per-app proxy configuration.
 	InstalledApps(ctx context.Context) ([]AppInfo, error)
+	// AppIcon returns the PNG-encoded launcher icon of pkg (or empty if unavailable).
+	AppIcon(ctx context.Context, pkg string) ([]byte, error)
 	// BatteryInfo reports current battery optimization, power-save mode,
 	// screen state and WakeLock activity.
 	BatteryInfo(ctx context.Context) (BatteryInfo, error)

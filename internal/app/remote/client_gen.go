@@ -858,6 +858,11 @@ func (cl *Client) InstalledApps() (res0 []model.InstalledApp, err error) {
 	return
 }
 
+func (cl *Client) AppIcon(pkg string) (res0 []byte) {
+	_ = cl.call("AppIcon", []any{pkg}, &res0)
+	return
+}
+
 func (cl *Client) AndroidBatteryStatus() (res0 model.AndroidBatteryStatus) {
 	_ = cl.call("AndroidBatteryStatus", nil, &res0)
 	return

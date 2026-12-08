@@ -620,10 +620,12 @@ func (p *Page) proxy(c *ui.Context, t *ui.Theme, s model.Settings, st model.Stat
 	e := p.e
 	// Two columns at ≥1100 pt: 代理 on the left, the rest on the right.
 	env.Columns(c, 20, func() {
+		if env.PhoneUI && e.Phone && env.Material() {
+			p.phoneAndroidAppProxy(c, s)
+		}
 		e.Kit.Section(c, i18n.T("代理"), "", func() {
-			if env.PhoneUI && e.Phone {
-				p.phonePortRow(c, s)
-			} else {
+			// On a phone, the system VPN routes via tun0 directly rather than a local HTTP/SOCKS5 port.
+			if !env.PhoneUI || !e.Phone {
 				p.portRow(c, t, s)
 			}
 			lanDesc := i18n.T("仅本机可以使用代理")
@@ -660,9 +662,6 @@ func (p *Page) proxy(c *ui.Context, t *ui.Theme, s model.Settings, st model.Stat
 		p.delaySection(c, t, s)
 		if env.PhoneUI && e.Phone {
 			p.phoneWiFi(c, s)
-			if env.Material() {
-				p.phoneAndroidAppProxy(c, s)
-			}
 		} else {
 			p.wifiSection(c, t, s) // 按 Wi-Fi 切换订阅 (wifi.go)
 		}

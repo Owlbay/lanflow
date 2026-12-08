@@ -233,9 +233,10 @@ func TestPhoneSettingsSections(t *testing.T) {
 		t.Fatalf("设置 lists TUN or Agent: %q", tt.Texts())
 	}
 	hidden := map[string][]string{
-		"general": {"开机时启动", "启动后自动开启系统代理", "启动时不显示窗口", "关闭窗口时", "全局快捷键", "配置文件夹", "应用更新"},
-		"proxy":   {"允许局域网连接", "不走代理的地址"},
-		"kernel":  {"内核更新", "安装其他版本…", "内核文件"},
+		"general":  {"开机时启动", "启动后自动开启系统代理", "启动时不显示窗口", "关闭窗口时", "全局快捷键", "配置文件夹", "应用更新", "抓包（HTTPS 解密）"},
+		"proxy":    {"允许局域网连接", "不走代理的地址", "代理端口"},
+		"kernel":   {"内核更新", "安装其他版本…", "内核文件", "重启内核"},
+		"advanced": {"HTTP 端口", "SOCKS 端口", "代理认证", "进程匹配", "出站网卡", "本机 DNS 监听"},
 	}
 	for _, key := range phoneSettingsTabs {
 		s.phoneShowHub()
@@ -248,7 +249,7 @@ func TestPhoneSettingsSections(t *testing.T) {
 		if tt.HasText(i18n.T("设置分栏")) {
 			t.Fatalf("%s: the desktop's tabs show", key)
 		}
-		shown := map[string]string{"general": "外观", "proxy": "代理端口", "dns": "DNS 设置来源", "kernel": "日志级别", "advanced": "HTTP 端口"}
+		shown := map[string]string{"general": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "kernel": "日志级别", "advanced": "IPv6"}
 		if want, ok := shown[key]; ok && !tt.HasText(i18n.T(want)) {
 			t.Fatalf("%s does not show %q: %q", key, want, tt.Texts())
 		}
@@ -878,19 +879,19 @@ func TestPhoneSettingsForms(t *testing.T) {
 	back()
 
 	// 高级: pop-up menus are choices, the fields editors.
-	open("advanced", "HTTP 端口", "进程匹配", "出站网卡", "缓存算法", "备用服务器 · 按 GeoIP 过滤")
-	phoneClick(t, tt, i18n.T("进程匹配"))
-	pushed("进程匹配")
-	phoneClick(t, tt, i18n.T("严格"))
+	open("advanced", "IPv6", "TCP 保活间隔", "地理数据加载", "缓存算法", "备用服务器 · 按 GeoIP 过滤")
+	phoneClick(t, tt, i18n.T("地理数据加载"))
+	pushed("地理数据加载")
+	phoneClick(t, tt, i18n.T("省内存"))
 	if !tt.HasText(applyBar) {
 		t.Fatalf("a choice does not bring the 应用 bar: %q", tt.Texts())
 	}
-	phoneClick(t, tt, i18n.T("HTTP 端口"))
-	pushed("HTTP 端口")
-	typeInto("HTTP 端口", "7891")
+	phoneClick(t, tt, i18n.T("TCP 保活间隔"))
+	pushed("TCP 保活间隔")
+	typeInto("TCP 保活间隔", "30")
 	back()
-	if !envtestHasScrolled(tt, "7891") {
-		t.Fatalf("HTTP 端口 does not show 7891: %q", tt.Texts())
+	if !envtestHasScrolled(tt, "30") {
+		t.Fatalf("TCP 保活间隔 does not show 30: %q", tt.Texts())
 	}
 }
 
@@ -911,7 +912,7 @@ func TestPhoneSettingsGeneralKernel(t *testing.T) {
 		want []string
 	}{
 		{"general", []string{"外观", "导出设置…", "导入设置…", "导出诊断信息…", "清理缓存", "同步位置", "服务器地址", "保留份数", "立即备份", "测试连接", "服务器上的备份", "上报地址", "访问令牌"}},
-		{"kernel", []string{"内核版本", "日志级别", "重启内核", "GeoIP 数据库", "GEOIP 规则使用", "自动更新", "更新地理数据库", "GitHub 镜像", "镜像测速"}},
+		{"kernel", []string{"内核版本", "日志级别", "GeoIP 数据库", "GEOIP 规则使用", "自动更新", "更新地理数据库", "GitHub 镜像", "镜像测速"}},
 	} {
 		open(sec.key)
 		seen := map[string]bool{}
@@ -935,6 +936,11 @@ func TestPhoneSettingsGeneralKernel(t *testing.T) {
 		for _, w := range sec.want {
 			if !seen[i18n.T(w)] {
 				t.Errorf("%s: no %q row", sec.key, w)
+			}
+		}
+		for _, unwant := range []string{"抓包（HTTPS 解密）", "重启内核"} {
+			if seen[i18n.T(unwant)] {
+				t.Errorf("%s: trimmed mobile control %q still shown", sec.key, unwant)
 			}
 		}
 	}
@@ -1037,39 +1043,51 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 		t.Fatalf("switch %q not reachable: %q", label, tt.Texts())
 	}
 
-	// 2. Per-app proxy flow: jump from Bento quick card -> pick allowlist -> pick Chrome -> show system -> clear.
+	// 2. Per-app proxy flow: smart auto-select presets (blocklist domestic + allowlist overseas) + icons + manual clear.
 	s.navigate(env.Overview, "")
 	tt.Frame()
 	phoneClick(t, tt, i18n.T("分应用代理"))
 	if got := s.phoneTitle(); got != i18n.T("分应用代理") {
 		t.Fatalf("expected pushed 分应用代理 page, got %q", got)
 	}
-	phoneClick(t, tt, i18n.T("仅代理已选应用"))
+	if png := api.AppIcon("com.android.chrome"); len(png) < 8 || string(png[:4]) != "\x89PNG" {
+		t.Fatalf("expected valid PNG from fake AppIcon, got %d bytes", len(png))
+	}
+	phoneClick(t, tt, i18n.T("自动绕过国内应用（推荐）"))
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if api.Settings().Android.AppProxyMode == model.AndroidAppProxyAllowlist && tt.HasText("Chrome") {
+		st := api.Settings().Android
+		if st.AppProxyMode == model.AndroidAppProxyBlocklist && st.BypassSystemApps && len(st.AppProxyPackages) == 2 && tt.HasText("Chrome") {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 		tt.Frame()
 	}
-	if got := api.Settings().Android.AppProxyMode; got != model.AndroidAppProxyAllowlist {
-		t.Fatalf("AppProxyMode = %q, want %q", got, model.AndroidAppProxyAllowlist)
+	gotAutoBlock := api.Settings().Android
+	if gotAutoBlock.AppProxyMode != model.AndroidAppProxyBlocklist || !gotAutoBlock.BypassSystemApps ||
+		strings.Join(gotAutoBlock.AppProxyPackages, ",") != "com.eg.android.AlipayGphone,com.tencent.mm" {
+		t.Fatalf("smart auto-bypass preset failed: %+v", gotAutoBlock)
 	}
-	if !tt.HasText("Chrome") {
-		t.Fatalf("installed app list did not load Chrome: %q", tt.Texts())
-	}
-	phoneClick(t, tt, "Chrome")
+
+	phoneClick(t, tt, i18n.T("仅代理已选应用"))
 	for range 15 {
-		if len(api.Settings().Android.AppProxyPackages) > 0 {
+		if api.Settings().Android.AppProxyMode == model.AndroidAppProxyAllowlist {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 		tt.Frame()
 	}
-	pkgs := api.Settings().Android.AppProxyPackages
-	if len(pkgs) != 1 || pkgs[0] != "com.android.chrome" {
-		t.Fatalf("AppProxyPackages = %v, want [com.android.chrome]", pkgs)
+	phoneClick(t, tt, i18n.T("自动选取"))
+	for range 20 {
+		if len(api.Settings().Android.AppProxyPackages) == 4 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+		tt.Frame()
+	}
+	gotAutoAllow := api.Settings().Android.AppProxyPackages
+	if strings.Join(gotAutoAllow, ",") != "com.android.chrome,com.google.android.youtube,com.twitter.android,org.telegram.messenger" {
+		t.Fatalf("allowlist auto-select = %v", gotAutoAllow)
 	}
 	clickSwitch(i18n.T("显示系统应用"))
 	if !envtestHasScrolled(tt, "Settings") {

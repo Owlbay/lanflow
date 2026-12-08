@@ -188,9 +188,14 @@ func (p *Page) androidHeroCard(c *ui.Context, st model.Status) {
 			ui.Text(c, vpnTitle(st, on)).FontSize(21).FontWeight(700).SingleLine()
 			switch st.Core {
 			case model.CoreRunning:
-				if !st.StartedAt.IsZero() {
-					env.MaterialChip(c, i18n.Tf("已运行 %s", env.FmtUptime(time.Since(st.StartedAt))), t.Success)
-				}
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					if !st.StartedAt.IsZero() {
+						env.MaterialChip(c, i18n.Tf("已运行 %s", env.FmtUptime(time.Since(st.StartedAt))), t.Success)
+					}
+					if node, _ := mainNode(p.e.API.Proxies()); node != "" && st.Mode != model.ModeDirect {
+						env.MaterialChip(c, node, t.Accent)
+					}
+				})
 				if st.CoreVersion != "" {
 					ui.Text(c, "Mihomo "+st.CoreVersion).FontSize(12).TextColor(t.TextMuted).SingleLine()
 				}
@@ -204,9 +209,9 @@ func (p *Page) androidHeroCard(c *ui.Context, st model.Status) {
 					p.e.Navigate(env.Logs, "")
 				}
 			case model.CoreStarting:
-				ui.Text(c, i18n.T("正在建立系统 VPN 隧道…")).FontSize(12).TextColor(t.TextMuted).MaxLines(2)
+				ui.Text(c, i18n.T("正在启动内核并建立 VPN 隧道…")).FontSize(12).TextColor(t.TextMuted).MaxLines(2)
 			default:
-				ui.Text(c, i18n.T("轻点按钮连接")).FontSize(13).TextColor(t.TextMuted)
+				ui.Text(c, i18n.T("轻点开启代理（同步启动内核）")).FontSize(13).TextColor(t.TextMuted)
 			}
 		})
 	})
@@ -215,21 +220,22 @@ func (p *Page) androidHeroCard(c *ui.Context, st model.Status) {
 func (p *Page) androidSpeedCard(c *ui.Context, st model.Status) {
 	t := c.Theme()
 	run := st.Core == model.CoreRunning
-	up, down := p.e.API.TrafficHistory()
 	env.PhoneCard(c).Gap(10).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, i18n.T("实时速度")).FontSize(13).FontWeight(600).TextColor(t.TextMuted).Grow(1)
 			if run {
 				env.MaterialChip(c, i18n.T("分流统计"), t.Accent)
+			} else {
+				ui.Text(c, i18n.T("开启 VPN 后显示分流速率")).FontSize(12).TextColor(t.TextMuted)
 			}
 		})
+		if !run {
+			return
+		}
+		up, down := p.e.API.TrafficHistory()
 		ui.Row(c).Gap(20).AlignItems(ui.Baseline).Children(func() {
-			if run {
-				speed(c, "↓", st.Down, t.Accent)
-				speed(c, "↑", st.Up, t.TextMuted)
-			} else {
-				ui.Text(c, "—").FontSize(18).FontWeight(600).TextColor(t.TextMuted)
-			}
+			speed(c, "↓", st.Down, t.Accent)
+			speed(c, "↑", st.Up, t.TextMuted)
 		})
 		p.speedChart(c, up, down, run)
 		ui.Row(c).Gap(8).Children(func() {

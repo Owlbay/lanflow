@@ -43,7 +43,7 @@ var topicReads = map[app.Topic][]string{
 	app.TopicCapture:      {"CaptureStatus", "CaptureFlows"},
 }
 
-var staticReads = map[string]bool{"ConfigDir": true, "LogDir": true, "ATrustReference": true, "LookupIP": true}
+var staticReads = map[string]bool{"ConfigDir": true, "LogDir": true, "ATrustReference": true, "LookupIP": true, "AppIcon": true}
 
 // uncachedReads are reads with effects or that block (CaptureLeftoverRoots
 // rescans the trust store and may emit TopicCapture).
@@ -183,7 +183,7 @@ func (c *readCache) putAt(gen cacheGen, method string, args []any, outs []any) {
 	mm[key] = cacheEntry{method: method, vals: vals}
 	if method == "LookupIP" {
 		c.touchLookupLocked(key)
-	} else if method == "ProcessIcon" || method == "IconData" {
+	} else if method == "ProcessIcon" || method == "IconData" || method == "AppIcon" {
 		c.pruneMethodLocked(mm, iconCacheCap)
 	}
 }
