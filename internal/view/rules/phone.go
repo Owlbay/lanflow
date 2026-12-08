@@ -54,30 +54,41 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool) {
 			})
 			return
 		}
-		rules := e.API.Rules()
+		rules := p.loadRules()
 		q := strings.TrimSpace(p.query)
+		lq := p.lowerQuery()
+		disabledCount := p.countDisabledSubRules(rules)
+
+		if p.filter != 1 {
+			ui.Row(c).Gap(6).Padding(4, 16, 4, 16).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
+				ui.Toggle(c.Key("phone-only-hit"), &p.onlyHit, i18n.T("已命中")).FontSize(12).MinHeight(32).Padding(2, 10)
+				ui.Toggle(c.Key("phone-only-disabled"), &p.onlyDisabled, i18n.T("已停用")).FontSize(12).MinHeight(32).Padding(2, 10)
+				if disabledCount > 0 {
+					ui.Button(c.Key("phone-restore-disabled"), i18n.T("恢复全部已停用")).FontSize(12).MinHeight(32).Padding(2, 10).OnClick(func() {
+						p.restoreAllDisabled()
+					})
+				}
+			})
+		}
 
 		// The custom rules shown, and their hit counts in the core.
-		all := e.API.CustomRules()
-		hits := map[string]model.Rule{}
-		for _, r := range rules {
-			if r.Custom {
-				hits[r.Type+","+r.Payload] = r
+		var all, custom []model.CustomRule
+		var hits map[ruleKey]model.Rule
+		if p.filter != 2 {
+			all = p.loadCustomRules()
+			if len(all) > 0 {
+				hits = p.loadCustomHits(rules)
 			}
-		}
-		var custom []model.CustomRule
-		lq := p.lowerQuery()
-		for _, r := range all {
-			if matches(lq, r.Type, env.RuleTypeName(r.Type), r.Payload, r.Target, env.TargetName(r.Target)) {
-				custom = append(custom, r)
-			}
+			custom = p.filteredCustomRules(all, lq)
 		}
 		var provs []model.RuleProvider
 		var subPos []int
 		subTotal := 0
+		hasUpdatableProv, anyProvUpdating := false, false
 		if p.filter != 1 {
 			subPos, subTotal = p.subRows(rules)
-			provs = e.API.RuleProviders()
+			provs = p.loadRuleProviders()
+			hasUpdatableProv, anyProvUpdating = providersUpdateState(provs)
 		}
 
 		var items []phoneItem
@@ -99,12 +110,7 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool) {
 			group(phoneCustom, len(custom), func(i int) any { return "c:" + custom[i].ID })
 		}
 		if p.filter != 1 {
-			subName := ""
-			for _, s := range e.API.Subscriptions() {
-				if s.Current {
-					subName = s.Name
-				}
-			}
+			subName := p.loadSubName()
 			note := i18n.Tf("共 %d 条", subTotal)
 			if subName != "" {
 				note = subName + " · " + note
@@ -114,6 +120,8 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool) {
 				msg := i18n.T("订阅中没有规则")
 				if q != "" {
 					msg = i18n.Tf("没有匹配“%s”的规则", q)
+				} else if p.onlyHit || p.onlyDisabled {
+					msg = i18n.T("没有符合筛选条件的规则")
 				}
 				add(phoneItem{kind: phoneMsg, title: msg, key: "m:sub"})
 			}
@@ -122,6 +130,21 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool) {
 			if len(provs) > 0 {
 				add(phoneItem{kind: phoneHead, title: i18n.T("规则集"), note: i18n.T("订阅引用的 rule-providers，可单独更新"), key: "h:providers"})
 				group(phoneProvider, len(provs), func(i int) any { return "p:" + provs[i].Name })
+			}
+		}
+
+		if p.pendingPhoneJump >= 0 {
+			target := p.pendingPhoneJump
+			p.pendingPhoneJump = -1
+			for idx, it := range items {
+				if it.kind == phoneSub && rules[subPos[it.at]].Index == target {
+					p.phoneList.ScrollTo(idx, ui.Center)
+					break
+				}
+				if it.kind == phoneCustom && p.highlightCustomID != "" && custom[it.at].ID == p.highlightCustomID {
+					p.phoneList.ScrollTo(idx, ui.Center)
+					break
+				}
 			}
 		}
 
@@ -138,10 +161,17 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool) {
 			it := items[i]
 			switch it.kind {
 			case phoneHead:
-				ui.Column(c).Gap(2).Padding(18, 20, 6, 20).Children(func() {
-					ui.Text(c, it.title).FontSize(13).FontWeight(600)
-					if it.note != "" {
-						ui.Text(c, it.note).FontSize(11).TextColor(t.TextMuted)
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(18, 20, 6, 20).Children(func() {
+					ui.Column(c).Gap(2).Grow(1).Basis(0).MinWidth(0).Children(func() {
+						ui.Text(c, it.title).FontSize(13).FontWeight(600)
+						if it.note != "" {
+							ui.Text(c, it.note).FontSize(11).TextColor(t.TextMuted)
+						}
+					})
+					if it.key == "h:providers" && hasUpdatableProv {
+						ui.Button(c.Key("phone-update-all-providers"), i18n.T("更新全部规则集")).FontSize(12).Padding(4, 10).Disabled(anyProvUpdating).Shrink(0).OnClick(func() {
+							e.Run(e.API.UpdateAllRuleProviders, i18n.T("全部规则集已更新"))
+						})
 					}
 				})
 			case phoneMsg:
@@ -204,12 +234,16 @@ func (p *Page) phoneTools(c *ui.Context, running bool) {
 
 // phoneCustomRow is a custom rule in two lines: its type and content,
 // then where it goes and its hits; ⋯ opens its menu.
-func (p *Page) phoneCustomRow(c *ui.Context, t *ui.Theme, list []model.CustomRule, i int, all []model.CustomRule, hits map[string]model.Rule, q string) {
+func (p *Page) phoneCustomRow(c *ui.Context, t *ui.Theme, list []model.CustomRule, i int, all []model.CustomRule, hits map[ruleKey]model.Rule, q string) {
 	e := p.e
 	rule := list[i]
-	first := i == 0 && len(all) > 0 && all[0].ID == rule.ID
-	h, hasHit := hits[rule.Type+","+rule.Payload]
-	ui.Row(c.Key(rule.ID)).Gap(8).AlignItems(ui.Center).MinHeight(env.TouchSize+12).Padding(6, 4, 6, 14).Children(func() {
+	first, last := customRuleBounds(rule, all)
+	h, hasHit := hits[ruleKey{typ: rule.Type, payload: rule.Payload}]
+	row := ui.Row(c.Key(rule.ID)).Gap(8).AlignItems(ui.Center).MinHeight(env.TouchSize+12).Padding(6, 4, 6, 14)
+	if p.isCustomHighlighted(rule.ID) {
+		row.Background(t.Accent.Alpha(0.12))
+	}
+	row.Children(func() {
 		ui.Column(c).Gap(4).Grow(1).Basis(0).MinWidth(0).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				e.Kit.Tag(c, env.RuleTypeName(rule.Type), "gray")
@@ -237,6 +271,9 @@ func (p *Page) phoneCustomRow(c *ui.Context, t *ui.Theme, list []model.CustomRul
 			if m.Item(i18n.T("上移")).Disabled(first).Chosen() {
 				e.Run(func() error { return e.API.MoveCustomRule(rule.ID, -1) }, "")
 			}
+			if m.Item(i18n.T("下移")).Disabled(last).Chosen() {
+				e.Run(func() error { return e.API.MoveCustomRule(rule.ID, +1) }, "")
+			}
 			m.Separator()
 			if m.Item(i18n.T("删除…")).Danger().Chosen() {
 				e.Confirm(i18n.Tf("删除规则「%s」？", ruleform.Describe(rule)), i18n.T("删除后会重新生成配置并让内核重新加载。"), i18n.T("删除"), true, func() {
@@ -254,6 +291,9 @@ func (p *Page) phoneSubRow(c *ui.Context, t *ui.Theme, r model.Rule, q string) {
 	e := p.e
 	muted := t.TextMuted
 	row := ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(env.TouchSize+12).Padding(6, 8, 6, 14)
+	if p.isSubRuleHighlighted(r.Index) {
+		row.Background(t.Accent.Alpha(0.12))
+	}
 	row.Children(func() {
 		col := ui.Column(c).Gap(4).Grow(1).Basis(0).MinWidth(0)
 		if r.Disabled {

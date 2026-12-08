@@ -51,7 +51,7 @@ var keyTables = map[string]string{
 	"internal/view/conns/page.go":           "allColumns",
 	"internal/view/conns/topology_graph.go": "columnTitles",
 	"internal/view/logs/page.go":            "levelNames",
-	"internal/view/netpage/page.go":         "siteCols",
+	"internal/view/netpage/sites.go":        "siteCols",
 	"internal/view/probe/page.go":           "regionCols unlockCols",
 	"internal/view/rules/page.go":           "columns",
 	"internal/view/stats/page.go":           "columns dimLabels rangeLabels",

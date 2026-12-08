@@ -22,11 +22,16 @@ func (p *Page) phoneTools(c *ui.Context, all []model.LogEntry) {
 		src := p.source
 		if env.Segmented(c, "log-source", &src, i18n.T("内核"), i18n.T("澜流")).Label(i18n.T("日志来源")).Changed() {
 			p.source = src
-			p.frozen, p.paused = nil, false
+			p.setPaused(false)
 			p.list.ScrollToEnd()
 			p.persist()
 		}
 		env.SearchBar(c, "search", &p.query, i18n.T("搜索"), i18n.T("搜索日志")).Bind(&p.search)
+		if p.vis.counts[levelRank["warning"]] > 0 || p.vis.counts[levelRank["error"]] > 0 {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				p.levelBadges(c, c.Theme())
+			})
+		}
 	})
 }
 
@@ -36,12 +41,20 @@ func (p *Page) phoneTools(c *ui.Context, all []model.LogEntry) {
 func (p *Page) PhoneActions(c *ui.Context) {
 	e := p.e
 	all := p.entries()
+	if p.paused && p.frozen != nil {
+		all = p.frozen
+	}
+	vis := p.visible(all, p.track[p.source].base)
 	pauseLabel, icon := i18n.T("暂停"), "pause"
 	if p.paused {
 		pauseLabel, icon = i18n.T("继续"), "play"
 	}
 	if env.IconButton(c, e.Kit, icon, pauseLabel).Clicked() {
-		p.paused = !p.paused
+		wasPaused := p.paused
+		p.setPaused(!p.paused)
+		if wasPaused {
+			p.list.ScrollToEnd()
+		}
 	}
 	env.IconButton(c, e.Kit, "more", i18n.T("更多")).Menu(func(m *ui.Menu) {
 		opts := levelOptions()
@@ -57,6 +70,15 @@ func (p *Page) PhoneActions(c *ui.Context) {
 		if m.Item(i18n.T("复制全部")).Disabled(len(all) == 0).Chosen() {
 			c.WriteClipboard(text(all))
 			e.Toast(i18n.T("已复制"), false)
+		}
+		if m.Item(i18n.T("复制筛选结果")).Disabled(len(vis) == 0).Chosen() {
+			c.WriteClipboard(textIndices(all, vis))
+			e.Toast(i18n.Tn(len(vis), "已复制 %d 条日志", len(vis)), false)
+		}
+		if m.Item(i18n.T("导出筛选结果（.log）")).Disabled(len(vis) == 0).Chosen() {
+			content := textIndices(all, vis)
+			source := p.source
+			go exportFilteredLogs(e, content, source)
 		}
 		if m.Item(i18n.T("导出诊断信息…")).Chosen() {
 			go ExportDiagnostics(e)

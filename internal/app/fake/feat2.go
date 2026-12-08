@@ -17,10 +17,11 @@ import (
 // fake behaviour beyond the settings (NetInfo reports "Home-5G").
 
 type feat2 struct {
-	password string
-	backups  []model.WebDAVBackup
-	busy     bool
-	last     time.Time
+	password         string
+	backupPassphrase string
+	backups          []model.WebDAVBackup
+	busy             bool
+	last             time.Time
 }
 
 // f2state returns the lazily allocated state; f.mu must be held.
@@ -51,11 +52,27 @@ func (f *Fake) WebDAVInfo() model.WebDAVInfo {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	st := f.f2state()
-	return model.WebDAVInfo{PasswordStore: model.PasswordStoreKeychain, HasPassword: st.password != "", Busy: st.busy, LastBackupAt: st.last}
+	return model.WebDAVInfo{
+		PasswordStore:       model.PasswordStoreKeychain,
+		HasPassword:         st.password != "",
+		HasBackupPassphrase: st.backupPassphrase != "",
+		Busy:                st.busy,
+		LastBackupAt:        st.last,
+	}
 }
 
 func (f *Fake) SetWebDAVPassword(pw string) error {
 	return f.do(func() error { f.f2state().password = pw; return nil }, app.TopicSettings)
+}
+
+func (f *Fake) SetWebDAVBackupPassphrase(passphrase string) error {
+	return f.do(func() error { f.f2state().backupPassphrase = passphrase; return nil }, app.TopicSettings)
+}
+
+func (f *Fake) HasWebDAVBackupPassphrase() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.f2state().backupPassphrase != ""
 }
 
 // webdavCheck is what every remote call needs.
@@ -98,7 +115,12 @@ func (f *Fake) BackupNow() error {
 	f.mu.Lock()
 	st := f.f2state()
 	now := time.Now()
-	st.backups = append([]model.WebDAVBackup{{Name: "lanflow-backup-" + now.Format("20060102-150405") + ".json", Size: 18_600, Modified: now}}, st.backups...)
+	enc := st.backupPassphrase != ""
+	ext := ".yaml"
+	if enc {
+		ext = ".enc"
+	}
+	st.backups = append([]model.WebDAVBackup{{Name: "lanflow-backup-" + now.Format("20060102-150405") + ext, Size: 18_600, Modified: now, Encrypted: enc}}, st.backups...)
 	if keep := f.set.WebDAV.Keep; keep > 0 && len(st.backups) > keep {
 		st.backups = st.backups[:keep]
 	}
@@ -120,6 +142,10 @@ func (f *Fake) ListBackups() ([]model.WebDAVBackup, error) {
 }
 
 func (f *Fake) RestoreBackup(name string) (string, error) {
+	return f.RestoreBackupWithPassphrase(name, "")
+}
+
+func (f *Fake) RestoreBackupWithPassphrase(name, passphrase string) (string, error) {
 	f.setBusy(true)
 	defer f.setBusy(false)
 	f.wait()

@@ -211,6 +211,7 @@ type runner struct {
 	callTimeout  time.Duration
 	stall        time.Duration // pollStallLimit when zero (tests shorten it)
 	statusWait   time.Duration // one status poll; 3 s when zero
+	waitTimeout  time.Duration // OpWait server-side wait; pollWaitTimeout when zero
 
 	mu      sync.Mutex
 	running bool
@@ -384,62 +385,176 @@ func (r *runner) stopPollingLocked() {
 // is reported after three polls.
 const pollStallLimit = 30 * time.Second
 
-// poll asks the helper for status every pollInterval and reports an exit
-// once on ch: the core exited, or the helper is unreachable (three
-// refused polls) or silent for pollStallLimit.
+// pollWaitTimeout is how long OpWait asks the helper to block before
+// answering with the running status. It is strictly less than
+// protocol.Server's 30 s exchange timeout and half of pollStallLimit.
+const pollWaitTimeout = 15 * time.Second
+
+// poll monitors the core over a single verified persistent connection and
+// reports an exit once on ch: the core exited, or the helper is unreachable
+// (three refused polls) or silent for pollStallLimit.
+//
+// It prefers OpWait so the helper pushes exits promptly without polling; if an
+// older helper answers unknownOpText ("未知操作"), poll latches noWait and falls
+// back to OpStatus on the same verified connection. On any I/O error, EOF, or
+// timeout, the connection is closed immediately so the next tick dials and
+// re-verifies a fresh endpoint.
 func (r *runner) poll(ctx context.Context, ch chan error) {
-	t := time.NewTicker(r.pollInterval)
-	defer t.Stop()
-	failures := 0
-	lastOK := time.Now()
-	for {
+	var conn *protocol.Conn
+	closeConn := func() {
+		if conn != nil {
+			_ = conn.Close()
+			conn = nil
+		}
+	}
+	defer closeConn()
+
+	sleep := func(d time.Duration) bool {
+		if d <= 0 {
+			return ctx.Err() == nil
+		}
+		t := time.NewTimer(d)
+		defer t.Stop()
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-t.C:
+			return true
 		}
-		wait := r.statusWait
-		if wait <= 0 {
-			wait = 3 * time.Second
-		}
-		cctx, cancel := context.WithTimeout(ctx, wait)
-		resp, err := r.c.Call(cctx, protocol.Request{Op: protocol.OpStatus})
-		cancel()
-		if ctx.Err() != nil {
+	}
+
+	failures := 0
+	lastOK := time.Now()
+	noWait := false
+	nextDelay := r.pollInterval
+	for {
+		if !sleep(nextDelay) {
 			return
 		}
-		var exit error
-		switch {
-		case err != nil:
-			failures++
-			stalled := errors.Is(err, context.DeadlineExceeded) || isTimeoutErr(err)
-			if stalled && time.Since(lastOK) < r.stallLimit() || !stalled && failures < 3 {
+		nextDelay = r.pollInterval
+
+		statusWait := r.statusTimeout()
+		if conn == nil {
+			dctx, dcancel := context.WithTimeout(ctx, statusWait)
+			c, err := r.c.DialConn(dctx)
+			dcancel()
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				if !r.recordPollError(&failures, lastOK, err, ctx, ch) {
+					return
+				}
 				continue
 			}
-			exit = fmt.Errorf("权限组件无响应，%w: %w", core.ErrStateUnknown, err)
-		case resp.Running:
-			failures = 0
-			lastOK = time.Now()
-			continue
-		case resp.ExitError != "":
-			exit = errors.New(resp.ExitError)
-		default:
-			exit = errors.New("Mihomo 已退出")
+			conn = c
 		}
-		r.mu.Lock()
-		if ctx.Err() == nil {
-			r.running = false
-			r.cancel = nil
-		}
-		r.mu.Unlock()
-		if ctx.Err() == nil {
-			select {
-			case ch <- exit:
-			default:
+
+		var (
+			resp  protocol.Response
+			err   error
+			start = time.Now()
+		)
+		if !noWait {
+			waitDur := r.waitDuration()
+			cctx, cancel := context.WithTimeout(ctx, waitDur+statusWait)
+			resp, err = conn.Call(cctx, protocol.Request{Op: protocol.OpWait, WaitTimeout: waitDur})
+			cancel()
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil && !isTransport(err) && strings.Contains(err.Error(), unknownOpText) {
+				noWait = true
+				cctx, cancel = context.WithTimeout(ctx, statusWait)
+				resp, err = conn.Call(cctx, protocol.Request{Op: protocol.OpStatus})
+				cancel()
+				if ctx.Err() != nil {
+					return
+				}
+			}
+		} else {
+			cctx, cancel := context.WithTimeout(ctx, statusWait)
+			resp, err = conn.Call(cctx, protocol.Request{Op: protocol.OpStatus})
+			cancel()
+			if ctx.Err() != nil {
+				return
 			}
 		}
+
+		if err != nil {
+			closeConn()
+			if !r.recordPollError(&failures, lastOK, err, ctx, ch) {
+				return
+			}
+			continue
+		}
+
+		if resp.Running {
+			failures = 0
+			lastOK = time.Now()
+			if !noWait {
+				if elapsed := time.Since(start); elapsed >= r.pollInterval {
+					nextDelay = 0
+				} else {
+					nextDelay = r.pollInterval - elapsed
+				}
+			}
+			continue
+		}
+
+		var exit error
+		if resp.ExitError != "" {
+			exit = errors.New(resp.ExitError)
+		} else {
+			exit = errors.New("Mihomo 已退出")
+		}
+		r.reportExit(ctx, ch, exit)
 		return
 	}
+}
+
+func (r *runner) recordPollError(failures *int, lastOK time.Time, err error, ctx context.Context, ch chan error) bool {
+	*failures++
+	stalled := errors.Is(err, context.DeadlineExceeded) || isTimeoutErr(err)
+	if stalled && time.Since(lastOK) < r.stallLimit() || !stalled && *failures < 3 {
+		return true
+	}
+	exit := fmt.Errorf("权限组件无响应，%w: %w", core.ErrStateUnknown, err)
+	r.reportExit(ctx, ch, exit)
+	return false
+}
+
+func (r *runner) reportExit(ctx context.Context, ch chan error, exit error) {
+	r.mu.Lock()
+	if ctx.Err() == nil {
+		r.running = false
+		r.cancel = nil
+	}
+	r.mu.Unlock()
+	if ctx.Err() == nil {
+		select {
+		case ch <- exit:
+		default:
+		}
+	}
+}
+
+func (r *runner) statusTimeout() time.Duration {
+	if r.statusWait > 0 {
+		return r.statusWait
+	}
+	return 3 * time.Second
+}
+
+func (r *runner) waitDuration() time.Duration {
+	if r.waitTimeout > 0 {
+		return r.waitTimeout
+	}
+	d := pollWaitTimeout
+	if max := r.stallLimit() / 2; max > 0 && d > max {
+		d = max
+	}
+	return d
 }
 
 // wrapTransport turns a connection failure into a user-facing message;

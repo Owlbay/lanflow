@@ -103,16 +103,51 @@ func (s *Supervisor) Running() bool {
 	return s.proc != nil
 }
 
+// DefaultWaitTimeout is the maximum time WaitStatus blocks for a running core
+// to exit before replying with the current status. It stays strictly below
+// protocol.Server's default 30 s exchange timeout.
+const DefaultWaitTimeout = 15 * time.Second
+
 // Status returns the current state for the status op.
 func (s *Supervisor) Status() protocol.Response {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.statusLocked()
+}
+
+func (s *Supervisor) statusLocked() protocol.Response {
 	r := protocol.Response{OK: true, Running: s.proc != nil, ExitError: s.exitErr}
 	if s.proc != nil {
 		r.PID = s.proc.Pid()
 		r.WorkDir = s.spec.WorkDir
 	}
 	return r
+}
+
+// WaitStatus waits up to timeout (capped at DefaultWaitTimeout) for the
+// running core to exit or ctx to be canceled, then returns Status(). If no
+// core is currently running, it returns immediately.
+func (s *Supervisor) WaitStatus(ctx context.Context, timeout time.Duration) protocol.Response {
+	if timeout <= 0 || timeout > DefaultWaitTimeout {
+		timeout = DefaultWaitTimeout
+	}
+	s.mu.Lock()
+	if s.proc == nil {
+		resp := s.statusLocked()
+		s.mu.Unlock()
+		return resp
+	}
+	done := s.done
+	s.mu.Unlock()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	return s.Status()
 }
 
 // StartCore validates spec, copies its config (and data files) into
@@ -330,6 +365,8 @@ func NewHandler(s *Supervisor, version string) protocol.Handler {
 			return s.Status()
 		case protocol.OpStatus:
 			return s.Status()
+		case protocol.OpWait:
+			return s.WaitStatus(ctx, req.WaitTimeout)
 		case protocol.OpStage:
 			if req.Spec == nil {
 				return protocol.Response{Error: "stage 请求缺少 spec"}

@@ -50,6 +50,10 @@ const (
 	// only loads files inside its work directory, which the user cannot
 	// write. The other Spec fields are ignored.
 	OpStage = "stage"
+	// OpWait waits on the helper until the running core exits (or
+	// WaitTimeout elapses, capped below Server.Timeout) and returns the
+	// current status.
+	OpWait = "wait"
 )
 
 // maxLine bounds a single request/response line (the spec carries a few
@@ -73,9 +77,10 @@ type Spec struct {
 
 // Request is one line sent by the client.
 type Request struct {
-	V    int    `json:"v"`
-	Op   string `json:"op"`
-	Spec *Spec  `json:"spec,omitempty"`
+	V           int           `json:"v"`
+	Op          string        `json:"op"`
+	Spec        *Spec         `json:"spec,omitempty"`
+	WaitTimeout time.Duration `json:"waitTimeout,omitempty"`
 }
 
 // Response is one line sent back by the service.
@@ -152,6 +157,10 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 // by line until the client closes it.
 func (s *Server) ServeConn(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.Close()
+	})
+	defer stop()
 	if s.Authorize != nil {
 		if err := s.Authorize(conn); err != nil {
 			s.logf("rejected connection: %v", err)
@@ -181,8 +190,13 @@ func (s *Server) ServeConn(ctx context.Context, conn net.Conn) {
 		} else {
 			resp = s.Handler(ctx, req)
 		}
+		// Refresh write deadline after Handler completes so a long-running
+		// handler such as OpWait does not eat into the write timeout.
+		_ = conn.SetWriteDeadline(time.Now().Add(timeout))
 		if err := WriteMessage(conn, resp); err != nil {
-			s.logf("write: %v", err)
+			if ctx.Err() == nil {
+				s.logf("write: %v", err)
+			}
 			return
 		}
 	}
@@ -197,38 +211,68 @@ func (s *Server) logf(format string, args ...any) {
 // Dialer opens a connection to the helper endpoint.
 type Dialer func(ctx context.Context) (net.Conn, error)
 
-// Client issues requests; every Call uses a fresh connection, which keeps
-// the client stateless and makes a dead helper visible immediately.
+// Client issues requests; Call uses a fresh connection, while DialConn opens
+// a persistent Conn that callers can reuse across serialized exchanges.
 type Client struct {
 	Dial Dialer
 }
 
-// Call sends req and returns the response. Transport failures and protocol
-// errors are returned as errors; application errors (resp.OK == false)
-// are returned via resp.Err() and the response is still returned.
-func (c *Client) Call(ctx context.Context, req Request) (Response, error) {
-	req.V = Version
+// Conn is a persistent client connection to the helper endpoint. Calls on a
+// Conn must be serialized. After any transport error, timeout, or context
+// cancellation, the underlying connection may be closed or out of sync;
+// callers must Close it and dial a fresh Conn.
+type Conn struct {
+	conn net.Conn
+	r    *bufio.Reader
+}
+
+// NewConn wraps an open net.Conn for repeated protocol calls.
+func NewConn(conn net.Conn) *Conn {
+	return &Conn{conn: conn, r: bufio.NewReaderSize(conn, 64<<10)}
+}
+
+// Close closes the underlying connection.
+func (c *Conn) Close() error {
+	if c == nil || c.conn == nil {
+		return nil
+	}
+	return c.conn.Close()
+}
+
+// DialConn opens a persistent connection to the helper endpoint.
+func (c *Client) DialConn(ctx context.Context) (*Conn, error) {
 	conn, err := c.Dial(ctx)
 	if err != nil {
+		return nil, err
+	}
+	return NewConn(conn), nil
+}
+
+// Call sends req on this persistent connection and returns the response
+// without closing the connection. Per-call deadlines and cancellation from ctx
+// are enforced; if ctx cancels during the call, the underlying connection is
+// closed to unblock I/O.
+func (c *Conn) Call(ctx context.Context, req Request) (Response, error) {
+	if err := ctx.Err(); err != nil {
 		return Response{}, err
 	}
-	defer conn.Close()
+	req.V = Version
 	if dl, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(dl)
+		_ = c.conn.SetDeadline(dl)
+	} else {
+		_ = c.conn.SetDeadline(time.Time{})
 	}
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = conn.Close()
-		case <-done:
+	stop := context.AfterFunc(ctx, func() {
+		_ = c.conn.Close()
+	})
+	defer stop()
+	if err := WriteMessage(c.conn, req); err != nil {
+		if ctx.Err() != nil {
+			return Response{}, ctx.Err()
 		}
-	}()
-	if err := WriteMessage(conn, req); err != nil {
 		return Response{}, err
 	}
-	line, err := readLine(bufio.NewReaderSize(conn, 64<<10))
+	line, err := readLine(c.r)
 	if err != nil {
 		if ctx.Err() != nil {
 			return Response{}, ctx.Err()
@@ -240,6 +284,18 @@ func (c *Client) Call(ctx context.Context, req Request) (Response, error) {
 		return Response{}, fmt.Errorf("权限组件响应格式错误: %w", err)
 	}
 	return resp, resp.Err()
+}
+
+// Call sends req and returns the response. Transport failures and protocol
+// errors are returned as errors; application errors (resp.OK == false)
+// are returned via resp.Err() and the response is still returned.
+func (c *Client) Call(ctx context.Context, req Request) (Response, error) {
+	conn, err := c.DialConn(ctx)
+	if err != nil {
+		return Response{}, err
+	}
+	defer conn.Close()
+	return conn.Call(ctx, req)
 }
 
 // WriteMessage writes v as one JSON line.

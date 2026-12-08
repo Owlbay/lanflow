@@ -53,6 +53,17 @@ var agentOps = map[string]agentOp{
 			return LevelWrite
 		},
 		high: func(_ *Server, args []json.RawMessage) bool { return len(args) > 0 && patchesHigh(args[0]) },
+		summary: func(_ *Server, args []json.RawMessage) string {
+			vals := make([]any, len(args))
+			for i, a := range args {
+				if i == 0 {
+					vals[i] = redactPatchJSON(a)
+				} else {
+					vals[i] = json.RawMessage(a)
+				}
+			}
+			return summarizeAny("PatchSettings", vals)
+		},
 		run: func(s *Server, ss *session, args []json.RawMessage) (any, error) {
 			var dry bool
 			if err := json.Unmarshal(args[1], &dry); err != nil {
@@ -138,14 +149,16 @@ func (s *Server) callAgentOp(ss *session, name string, op agentOp, params json.R
 	}
 	id := ss.identity()
 	if id.Agent() {
-		vals := make([]any, len(args))
-		for i, a := range args {
-			vals[i] = json.RawMessage(a)
-		}
 		high := level == LevelWrite && op.high != nil && op.high(s, args)
-		sum := summarizeAny(name, vals)
+		var sum string
 		if op.summary != nil {
 			sum = op.summary(s, args)
+		} else {
+			vals := make([]any, len(args))
+			for i, a := range args {
+				vals[i] = json.RawMessage(a)
+			}
+			sum = summarizeAny(name, vals)
 		}
 		if err := s.guard.check(ss, name, level, high, sum); err != nil {
 			if level != LevelRead {

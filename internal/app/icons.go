@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"lanflow/internal/netx"
 )
 
 // Proxy-group icons (the `icon` field of proxy-groups, docs/design.md
@@ -105,15 +107,42 @@ func (c *iconCache) failedLocked(ref string, now time.Time) bool {
 	return ok
 }
 
+func isRemoteIconURL(ref string) bool {
+	lower := strings.ToLower(ref)
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
+// isKnownRemoteIconLocked reports whether ref matches a remote group icon URL
+// present in the current runtime groupIcons map or Proxies() snapshot.
+// Caller holds s.mu.
+func (s *Service) isKnownRemoteIconLocked(ref string) bool {
+	for _, v := range s.state.groupIcons {
+		if strings.TrimSpace(v) == ref {
+			return true
+		}
+	}
+	for _, g := range s.state.proxies.Groups {
+		if strings.TrimSpace(g.Icon) == ref {
+			return true
+		}
+	}
+	return false
+}
+
 // IconData implements API.IconData.
 func (s *Service) IconData(ref string) ([]byte, bool) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return nil, false
 	}
+	remote := isRemoteIconURL(ref)
 	s.mu.Lock()
 	c := s.iconsLocked()
+	knownRemote := !remote || s.isKnownRemoteIconLocked(ref)
 	s.mu.Unlock()
+	if !knownRemote {
+		return nil, false
+	}
 	c.mu.Lock()
 	if d, ok := c.data[ref]; ok {
 		c.mu.Unlock()
@@ -131,7 +160,7 @@ func (s *Service) IconData(ref string) ([]byte, bool) {
 		c.mu.Unlock()
 		return d, true
 	}
-	if !strings.HasPrefix(ref, "http://") && !strings.HasPrefix(ref, "https://") {
+	if !remote {
 		c.mu.Lock()
 		c.failLocked(ref, time.Now())
 		c.mu.Unlock()
@@ -153,6 +182,9 @@ func (s *Service) IconData(ref string) ([]byte, bool) {
 // decodeInlineIcon decodes a data: URL or inline SVG reference.
 func decodeInlineIcon(ref string) ([]byte, bool) {
 	if strings.HasPrefix(ref, "<svg") || strings.HasPrefix(ref, "<?xml") {
+		if len(ref) > maxIconBytes {
+			return nil, false
+		}
 		return []byte(ref), true
 	}
 	if !strings.HasPrefix(ref, "data:") {
@@ -209,15 +241,27 @@ func (s *Service) fetchIcon(c *iconCache, ref string) {
 	s.em.emit(TopicProxies)
 }
 
+func (s *Service) iconClient() *http.Client {
+	opts := netx.SafeOptions{
+		AllowExplicitLocal:   false,
+		BlockedLoopbackPorts: s.blockedLoopbackPorts(),
+	}
+	return s.safeDirectClient(iconTimeout, opts)
+}
+
 func (s *Service) downloadIcon(ref string) ([]byte, error) {
+	u, err := url.Parse(ref)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, &iconError{"invalid icon URL"}
+	}
 	ctx, cancel := s.svcCtx(iconTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ref, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "Lanflow")
-	resp, err := s.d.httpDirect(iconTimeout).Do(req)
+	resp, err := s.iconClient().Do(req)
 	if err != nil {
 		return nil, err
 	}

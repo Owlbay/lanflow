@@ -55,7 +55,7 @@ const (
 	// not make this machine allocate gigabytes or spin for minutes
 	maxTime      = 16
 	minMemoryKiB = 8 * 1024
-	maxMemoryKiB = 1024 * 1024
+	maxMemoryKiB = 256 * 1024
 	maxThreads   = 16
 
 	// MinPassphraseLen is the shortest passphrase the app accepts (runes;

@@ -6,7 +6,9 @@
 package fake
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +48,7 @@ type Fake struct {
 	rules              []model.Rule
 	custom             []model.CustomRule
 	manualNodes        []model.ManualNode
+	manualSeq          int
 	chains             []model.ProxyChain
 	aggs               map[string]model.AggregateSpec // aggregate subscriptions' specs (aggregate.go)
 	aggTpls            []model.AggregateTemplate      // aggregate templates of the user's own
@@ -427,11 +431,20 @@ func (f *Fake) UIState() model.UIState {
 	for k, v := range f.set.UI.Sizes {
 		u.Sizes[k] = v
 	}
+	if f.set.UI.PinnedProxies != nil {
+		u.PinnedProxies = make([]string, len(f.set.UI.PinnedProxies))
+		copy(u.PinnedProxies, f.set.UI.PinnedProxies)
+	}
 	return u
 }
 func (f *Fake) SaveUIState(u model.UIState) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if u.PinnedProxies != nil {
+		cp := make([]string, len(u.PinnedProxies))
+		copy(cp, u.PinnedProxies)
+		u.PinnedProxies = cp
+	}
 	f.set.UI = u
 	return nil
 }
@@ -447,7 +460,16 @@ func (f *Fake) UpdateUIState(fn func(*model.UIState)) error {
 	for k, v := range f.set.UI.Sizes {
 		u.Sizes[k] = v
 	}
+	if f.set.UI.PinnedProxies != nil {
+		u.PinnedProxies = make([]string, len(f.set.UI.PinnedProxies))
+		copy(u.PinnedProxies, f.set.UI.PinnedProxies)
+	}
 	fn(&u)
+	if u.PinnedProxies != nil {
+		cp := make([]string, len(u.PinnedProxies))
+		copy(cp, u.PinnedProxies)
+		u.PinnedProxies = cp
+	}
 	f.set.UI = u
 	return nil
 }
@@ -866,6 +888,25 @@ func (f *Fake) UpdateProxyProvider(name string) error {
 		return nil
 	}, app.TopicProxies)
 }
+func (f *Fake) UpdateAllProxyProviders() error {
+	f.mu.Lock()
+	for i := range f.pprovs {
+		if f.pprovs[i].VehicleType != "Inline" && f.pprovs[i].VehicleType != "Compatible" {
+			f.pprovs[i].Updating = true
+		}
+	}
+	f.mu.Unlock()
+	f.emit(app.TopicProxies)
+	return f.do(func() error {
+		now := time.Now()
+		for i := range f.pprovs {
+			if f.pprovs[i].Updating {
+				f.pprovs[i].Updating, f.pprovs[i].UpdatedAt = false, now
+			}
+		}
+		return nil
+	}, app.TopicProxies)
+}
 func (f *Fake) HealthCheckProvider(name string) error {
 	f.mu.Lock()
 	p := f.pprov(name)
@@ -1174,7 +1215,8 @@ func (f *Fake) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 		}
 		n = v
 		if n.ID == "" {
-			n.ID = fmt.Sprintf("m%d", time.Now().UnixNano())
+			f.manualSeq++
+			n.ID = fmt.Sprintf("m%d-%d", time.Now().UnixNano(), f.manualSeq)
 			f.manualNodes = append(f.manualNodes, n)
 		} else {
 			found := false
@@ -1360,6 +1402,25 @@ func (f *Fake) UpdateRuleProvider(name string) error {
 		for i := range f.provs {
 			if f.provs[i].Name == name {
 				f.provs[i].UpdatedAt = time.Now()
+			}
+		}
+		return nil
+	}, app.TopicRules)
+}
+func (f *Fake) UpdateAllRuleProviders() error {
+	f.mu.Lock()
+	for i := range f.provs {
+		if f.provs[i].VehicleType != "Inline" {
+			f.provs[i].Updating = true
+		}
+	}
+	f.mu.Unlock()
+	f.emit(app.TopicRules)
+	return f.do(func() error {
+		now := time.Now()
+		for i := range f.provs {
+			if f.provs[i].Updating {
+				f.provs[i].Updating, f.provs[i].UpdatedAt = false, now
 			}
 		}
 		return nil
@@ -2044,6 +2105,45 @@ func (f *Fake) TrafficStats(rangeKey string) model.TrafficStats {
 		}
 	}
 	return st
+}
+
+// ExportTrafficStats exports fabricated statistics for rangeKey as CSV or JSON.
+func (f *Fake) ExportTrafficStats(rangeKey, format string) ([]byte, error) {
+	st := f.TrafficStats(rangeKey)
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "json":
+		return json.MarshalIndent(st, "", "  ")
+	case "csv":
+		var buf bytes.Buffer
+		w := csv.NewWriter(&buf)
+		_ = w.Write([]string{"dimension", "key", "detail", "upload_bytes", "download_bytes", "total_bytes", "requests"})
+		_ = w.Write([]string{
+			"summary", st.Range, "",
+			strconv.FormatInt(st.Totals.Upload, 10),
+			strconv.FormatInt(st.Totals.Download, 10),
+			strconv.FormatInt(st.Totals.Upload+st.Totals.Download, 10),
+			strconv.FormatInt(st.Totals.Requests, 10),
+		})
+		for _, dim := range model.StatsDimensions {
+			for _, b := range st.Buckets[dim] {
+				key := b.Key
+				if key == model.StatsOtherKey {
+					key = "other"
+				}
+				_ = w.Write([]string{
+					string(dim), key, b.Detail,
+					strconv.FormatInt(b.Upload, 10),
+					strconv.FormatInt(b.Download, 10),
+					strconv.FormatInt(b.Upload+b.Download, 10),
+					strconv.FormatInt(b.Requests, 10),
+				})
+			}
+		}
+		w.Flush()
+		return buf.Bytes(), w.Error()
+	default:
+		return nil, fmt.Errorf(i18n.T("不支持的导出格式：%q"), format)
+	}
 }
 
 // ResetTrafficStats empties the statistics (until the fake is rebuilt).

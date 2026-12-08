@@ -384,7 +384,7 @@ func (s *Service) onConnections(c controller.Connections) {
 		s.em.emit(TopicConns)
 	}
 	s.pushAndroidNotification(false)
-	if s.stats.record(active, now) {
+	if changed := s.stats.record(active, now); s.stats.shouldEmit(changed, now) {
 		s.em.emit(TopicStats)
 	}
 	if (hadConns || len(active) > 0) && !s.background.Load() {

@@ -61,13 +61,49 @@ func (s *Shell) searchButton(c *ui.Context) {
 	}
 }
 
+// sidebarVisibleOrder returns the main sidebar's destinations in their
+// displayed order, omitting 抓包 while it is hidden.
+func (s *Shell) sidebarVisibleOrder() []env.Page {
+	s.sidebarState()
+	capVisible := s.sbCapOn || s.sbCap.Enabled
+	out := make([]env.Page, 0, 11)
+	for _, group := range sidebarGroups {
+		for _, p := range group {
+			if p == env.Capture && !capVisible {
+				continue
+			}
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// shortcutLabel formats a page shortcut key for the current OS (⌘N vs Ctrl+N).
+func (s *Shell) shortcutLabel(key string) string {
+	if s.opts.Mac {
+		return "⌘" + key
+	}
+	return "Ctrl+" + key
+}
+
 // sidebar draws the groups of destinations.
 func (s *Shell) sidebar(c *ui.Context, st model.Status, vib bool) {
 	t := c.Theme()
-	s.sidebarState()
+	visible := s.sidebarVisibleOrder()
+	hints := make(map[env.Page]string, 10)
+	for i, p := range visible {
+		if i >= 9 {
+			break
+		}
+		hints[p] = s.shortcutLabel(fmt.Sprint(i + 1))
+	}
+	hints[env.Settings] = s.shortcutLabel(",")
 	page := string(s.page)
 	item := func(p env.Page) ui.Element {
 		e := ui.SidebarItem(c, string(p), Icon(pageIcons[string(p)]), env.Title(p))
+		if h := hints[p]; h != "" {
+			e.Tooltip(env.Title(p) + " (" + h + ")")
+		}
 		if p == env.Conns && st.Connections > 0 && st.Core == model.CoreRunning {
 			e.Children(func() {
 				ui.Badge(c, fmt.Sprint(st.Connections)).FontFeatures("tnum")
@@ -166,13 +202,17 @@ func (s *Shell) statusBar(c *ui.Context, st model.Status) {
 	}
 }
 
-// shortcuts are ⌘1–⌘9 for the nine pages, ⌘, for settings and ⌘K for
-// the global search.
+// shortcuts are ⌘1–⌘9 for the first nine visible sidebar pages, ⌘, for
+// settings and ⌘K for the global search.
 func (s *Shell) shortcuts(c *ui.Context) {
 	if c.Shortcut(ui.Cmd, ui.KeyK) && !s.pal.open {
 		s.OpenSearch()
 	}
-	for i, p := range env.Order[:9] {
+	visible := s.sidebarVisibleOrder()
+	if len(visible) > 9 {
+		visible = visible[:9]
+	}
+	for i, p := range visible {
 		if c.Shortcut(ui.Cmd, ui.Key1+ui.Key(i)) {
 			s.navigate(p, "")
 		}

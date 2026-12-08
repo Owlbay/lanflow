@@ -211,6 +211,11 @@ func (cl *Client) UpdateProxyProvider(name string) (err error) {
 	return
 }
 
+func (cl *Client) UpdateAllProxyProviders() (err error) {
+	err = cl.call("UpdateAllProxyProviders", nil)
+	return
+}
+
 func (cl *Client) HealthCheckProvider(name string) (err error) {
 	err = cl.call("HealthCheckProvider", []any{name})
 	return
@@ -350,6 +355,11 @@ func (cl *Client) TrafficStats(rangeKey string) (res0 model.TrafficStats) {
 	return
 }
 
+func (cl *Client) ExportTrafficStats(rangeKey string, format string) (res0 []byte, err error) {
+	err = cl.call("ExportTrafficStats", []any{rangeKey, format}, &res0)
+	return
+}
+
 func (cl *Client) ResetTrafficStats() (err error) {
 	err = cl.call("ResetTrafficStats", nil)
 	return
@@ -382,6 +392,11 @@ func (cl *Client) TestRule(host string) (res0 model.RuleMatch, err error) {
 
 func (cl *Client) UpdateRuleProvider(name string) (err error) {
 	err = cl.call("UpdateRuleProvider", []any{name})
+	return
+}
+
+func (cl *Client) UpdateAllRuleProviders() (err error) {
+	err = cl.call("UpdateAllRuleProviders", nil)
 	return
 }
 
@@ -680,6 +695,16 @@ func (cl *Client) SetWebDAVPassword(pw string) (err error) {
 	return
 }
 
+func (cl *Client) SetWebDAVBackupPassphrase(passphrase string) (err error) {
+	err = cl.call("SetWebDAVBackupPassphrase", []any{passphrase})
+	return
+}
+
+func (cl *Client) HasWebDAVBackupPassphrase() (res0 bool) {
+	_ = cl.call("HasWebDAVBackupPassphrase", nil, &res0)
+	return
+}
+
 func (cl *Client) TestWebDAV() (err error) {
 	err = cl.call("TestWebDAV", nil)
 	return
@@ -697,6 +722,11 @@ func (cl *Client) ListBackups() (res0 []model.WebDAVBackup, err error) {
 
 func (cl *Client) RestoreBackup(name string) (res0 string, err error) {
 	err = cl.call("RestoreBackup", []any{name}, &res0)
+	return
+}
+
+func (cl *Client) RestoreBackupWithPassphrase(name string, passphrase string) (res0 string, err error) {
+	err = cl.call("RestoreBackupWithPassphrase", []any{name, passphrase}, &res0)
 	return
 }
 

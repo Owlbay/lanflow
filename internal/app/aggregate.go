@@ -5,12 +5,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/netx"
 	"lanflow/internal/profile"
 )
 
@@ -307,9 +309,17 @@ func (s *Service) gatherAggregate(sub model.Subscription, spec model.AggregateSp
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
+				rawURL := strings.TrimSpace(in.Source.URL)
+				if u, err := url.Parse(rawURL); err != nil {
+					in.Err = errors.New(i18n.T("订阅链接无效"))
+					return
+				} else if err := netx.ValidateURL(u, s.fetchSafeOptions()); err != nil {
+					in.Err = fmt.Errorf(i18n.T("订阅链接被安全策略拦截：%v"), err)
+					return
+				}
 				ctx, cancel := s.svcCtx(timeout)
 				defer cancel()
-				f, err := s.d.prof.FetchRaw(ctx, s.fetchClient(sub.ViaProxy, timeout), strings.TrimSpace(in.Source.URL), sub.UserAgent)
+				f, err := s.d.prof.FetchRaw(ctx, s.fetchClient(sub.ViaProxy, timeout), rawURL, sub.UserAgent)
 				if err != nil {
 					in.Err = err // already says 下载失败 / 订阅链接无效
 					return

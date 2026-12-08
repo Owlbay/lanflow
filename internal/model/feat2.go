@@ -108,20 +108,22 @@ const WebDAVDefaultDir = "lanflow"
 
 // WebDAVBackup is one backup file on the server (API.ListBackups).
 type WebDAVBackup struct {
-	Name     string    // file name, lanflow-backup-YYYYMMDD-HHMMSS.json
-	Size     int64     // bytes, 0 when the server did not say
-	Modified time.Time // server's modification time; zero when unknown
+	Name      string    // file name, lanflow-backup-YYYYMMDD-HHMMSS.enc / .yaml / .json
+	Size      int64     // bytes, 0 when the server did not say
+	Modified  time.Time // server's modification time; zero when unknown
+	Encrypted bool      // true when the backup is end-to-end encrypted (.enc)
 }
 
 // WebDAVInfo is the cheap read of the backup state (API.WebDAVInfo).
 type WebDAVInfo struct {
 	// PasswordStore says where the password lives: "keychain", "file"
 	// (obfuscated, settings directory, mode 0600) or "" (no password).
-	PasswordStore string
-	HasPassword   bool
-	Busy          bool      // a backup, restore or listing is running
-	LastBackupAt  time.Time // last successful backup
-	LastError     string    // last failed automatic backup, "" when none
+	PasswordStore       string
+	HasPassword         bool
+	HasBackupPassphrase bool      // true when an E2E WebDAV backup passphrase/key is configured
+	Busy                bool      // a backup, restore or listing is running
+	LastBackupAt        time.Time // last successful backup
+	LastError           string    // last failed automatic backup, "" when none
 }
 
 // Password store kinds (WebDAVInfo.PasswordStore).
