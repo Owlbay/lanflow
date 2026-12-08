@@ -6,9 +6,11 @@ package rules
 import (
 	"cmp"
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
@@ -20,6 +22,9 @@ import (
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/rules/ruleform"
 )
+
+// jumpHighlightDuration is how long a jumped-to rule stays highlighted.
+const jumpHighlightDuration = 2 * time.Second
 
 // ruleKey identifies a runtime rule by type and payload without allocating
 // a concatenated string key on lookup.
@@ -49,12 +54,21 @@ type customFilterCache struct {
 type Page struct {
 	e *env.Env
 
-	query  string
-	search ui.Handle // the search field, focused by ⌘F
-	filter int       // 0 全部, 1 自定义, 2 订阅
-	sort   ui.SortOrder
-	table  ui.ListState
-	form   ruleform.Form
+	query        string
+	search       ui.Handle // the search field, focused by ⌘F
+	filter       int       // 0 全部, 1 自定义, 2 订阅
+	onlyHit      bool      // quick filter: subscription rules with HitCount > 0
+	onlyDisabled bool      // quick filter: temporarily disabled subscription rules
+	sort         ui.SortOrder
+	table        ui.ListState
+	selectedRow  int // row index chosen in the subscription rules table (-1 = none)
+	form         ruleform.Form
+
+	// Jump highlight from the test dialog ("规则 #N").
+	highlightRuleIndex int
+	highlightCustomID  string
+	highlightUntil     time.Time
+	pendingPhoneJump   int
 
 	// 测试… dialog
 	testOpen bool
@@ -63,13 +77,15 @@ type Page struct {
 	// sub caches which subscription rules match the query, in the order
 	// shown; see subRows. stale is set when TopicRules fires; subsStale
 	// is set when TopicSubs fires.
-	sub            subCache
-	stale          *env.Stale
-	subsStale      *env.Stale
-	rules          []model.Rule
-	rulesOK        bool
-	rulesGen       uint64
-	subGen         uint64
+	sub              subCache
+	stale            *env.Stale
+	subsStale        *env.Stale
+	rules            []model.Rule
+	rulesOK          bool
+	rulesGen         uint64
+	subGen           uint64
+	disabledCount    int
+	disabledCountGen uint64
 	customHits     map[ruleKey]model.Rule
 	customHitsGen  uint64
 	customRules    []model.CustomRule
@@ -96,12 +112,16 @@ type Page struct {
 // New returns the page.
 func New(e *env.Env) *Page {
 	p := &Page{
-		e:         e,
-		sort:      ui.SortOrder{Column: "#"},
-		stale:     env.Watch(e.API, app.TopicRules),
-		subsStale: env.Watch(e.API, app.TopicSubs),
+		e:                  e,
+		sort:               ui.SortOrder{Column: "#"},
+		selectedRow:        -1,
+		highlightRuleIndex: -1,
+		pendingPhoneJump:   -1,
+		stale:              env.Watch(e.API, app.TopicRules),
+		subsStale:          env.Watch(e.API, app.TopicSubs),
 	}
 	p.table.Sort = &p.sort
+	p.table.Selected = &p.selectedRow
 	// The rows move as hit counts change (sorted by 命中) and when the
 	// user sorts by another column: the table stays where it is scrolled
 	// rather than follow the rule at its top, which would leave the new
@@ -113,12 +133,15 @@ func New(e *env.Env) *Page {
 // Hidden releases cached runtime rules and filtered index slices when hidden.
 func (p *Page) Hidden() {
 	p.rules, p.rulesOK = nil, false
+	p.disabledCount, p.disabledCountGen = 0, 0
 	p.customHits, p.customHitsGen = nil, 0
 	p.customRules, p.customOK = nil, false
 	p.customFiltered = customFilterCache{}
 	p.provs, p.provsOK = nil, false
 	p.subName, p.subNameOK = "", false
 	p.sub = subCache{}
+	p.highlightRuleIndex, p.highlightCustomID, p.highlightUntil = -1, "", time.Time{}
+	p.pendingPhoneJump = -1
 }
 
 func (p *Page) checkRulesStale() {
@@ -252,11 +275,17 @@ var columns = []ui.TableColumn{
 // View draws the whole content area including the header.
 func (p *Page) View(c *ui.Context) {
 	e, t := p.e, c.Theme()
-	if q, ok := env.TakeQuery(e.Arg(env.Rules)); ok { // the global search
-		p.query = q
-	}
 	st := e.API.Status()
 	running := st.Core == model.CoreRunning
+	if a := e.Arg(env.Rules); a != "" {
+		if a == "test" {
+			if running {
+				p.testOpen = true
+			}
+		} else if q, ok := env.TakeQuery(a); ok { // the global search
+			p.query = q
+		}
+	}
 	if env.PhoneUI && e.Phone {
 		p.phoneView(c, t, running)
 		p.form.View(c, e)
@@ -426,7 +455,7 @@ func (p *Page) customSection(c *ui.Context, t *ui.Theme, runtime []model.Rule) {
 	// subscription rules it takes what its rows need, up to a share of
 	// the page that grows with the window, and scrolls inside.
 	only := p.filter == 1
-	sec := section(c, t, i18n.T("自定义规则"), i18n.T("优先于订阅规则，修改后自动重新加载配置"), func() {
+	sec := section(c, t, i18n.T("自定义规则"), i18n.T("优先于订阅规则，修改后自动重新加载配置"), nil, func() {
 		if len(list) == 0 {
 			msg := i18n.T("还没有自定义规则。可点击「添加规则」，或在连接页选中一条连接后添加。")
 			if q != "" {
@@ -464,18 +493,31 @@ func (p *Page) customSection(c *ui.Context, t *ui.Theme, runtime []model.Rule) {
 // section is Kit.Section that gives way when the page runs out of
 // height: the group box clips and its body scrolls inside, so a long
 // list never pushes what follows it out of the window.
-func section(c *ui.Context, t *ui.Theme, title, note string, body func()) ui.Element {
+func section(c *ui.Context, t *ui.Theme, title, note string, right func(), body func()) ui.Element {
 	col := ui.Column(c).Gap(6).Shrink(1)
 	col.Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 4).Shrink(0).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 4).Shrink(0).Children(func() {
 			ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine().Shrink(0)
 			if note != "" {
 				ui.Text(c, note).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1).Tooltip(note)
+			}
+			if right != nil {
+				ui.Spacer(c)
+				right()
 			}
 		})
 		ui.Column(c).Shrink(1).Grow(1).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Children(body)
 	})
 	return col
+}
+
+// customRuleBounds reports whether rule is the first or last entry in all
+// (accurate even when list is filtered by p.query).
+func customRuleBounds(rule model.CustomRule, all []model.CustomRule) (first, last bool) {
+	if len(all) == 0 {
+		return true, true
+	}
+	return all[0].ID == rule.ID, all[len(all)-1].ID == rule.ID
 }
 
 // customRows draws the custom rules as rows.
@@ -490,9 +532,13 @@ func (p *Page) customRow(c *ui.Context, t *ui.Theme, list []model.CustomRule, i 
 	e := p.e
 	r := list[i]
 	rule := r
-	first := i == 0 && len(all) > 0 && all[0].ID == r.ID
+	first, last := customRuleBounds(rule, all)
 	h, hasHit := hits[ruleKey{typ: r.Type, payload: r.Payload}]
-	ui.Row(c.Key(r.ID)).Gap(10).MinHeight(40).PaddingX(12).Children(func() {
+	row := ui.Row(c.Key(r.ID)).Gap(10).MinHeight(40).PaddingX(12)
+	if p.isCustomHighlighted(rule.ID) {
+		row.Background(t.Accent.Alpha(0.12))
+	}
+	row.Children(func() {
 		e.Kit.Tag(c, env.RuleTypeName(rule.Type), "gray")
 		env.Highlight(c, rule.Payload, q, t.Text).Font("monospace").Grow(1).Shrink(1).SingleLine().Tooltip(rule.Payload)
 		target := "→ " + env.TargetName(rule.Target)
@@ -512,6 +558,9 @@ func (p *Page) customRow(c *ui.Context, t *ui.Theme, list []model.CustomRule, i 
 			if m.Item(i18n.T("上移")).Disabled(first).Chosen() {
 				e.Run(func() error { return e.API.MoveCustomRule(rule.ID, -1) }, "")
 			}
+			if m.Item(i18n.T("下移")).Disabled(last).Chosen() {
+				e.Run(func() error { return e.API.MoveCustomRule(rule.ID, +1) }, "")
+			}
 			m.Separator()
 			if m.Item(i18n.T("删除…")).Danger().Chosen() {
 				e.Confirm(i18n.Tf("删除规则「%s」？", ruleform.Describe(rule)), i18n.T("删除后会重新生成配置并让内核重新加载。"), i18n.T("删除"), true, func() {
@@ -524,16 +573,22 @@ func (p *Page) customRow(c *ui.Context, t *ui.Theme, list []model.CustomRule, i 
 
 // ---- subscription rules ----
 
-// subCache is which subscription rules match the query, as positions in
-// Rules(), for the rules, query and order it was made for. The hit counts
-// change every refresh without changing which rules there are, so the
-// table reads its rows fresh from Rules() at those positions; the order
-// by hits is sorted again only when the counts did change.
+// subCache is which subscription rules match the query and quick filters, as
+// positions in Rules(), for the rules, query, filters and order it was made
+// for. The hit counts change every refresh without changing which rules there
+// are, so the table reads its rows fresh from Rules() at those positions; the
+// order by hits is sorted again only when the counts did change.
 type subCache struct {
 	n            int    // len(Rules())
 	sig          uint64 // of the rules' identities (rulesSig)
 	query        string // lowerQuery
 	lang         string // TargetName translates 直连 / 拒绝
+	onlyHit      bool   // filter: HitCount > 0
+	onlyDisabled bool   // filter: Disabled
+	hitMask      uint64 // fingerprint of (HitCount > 0) when onlyHit is active
+	hitMaskGen   uint64 // rulesGen for which hitMask was computed
+	disMask      uint64 // fingerprint of Disabled when onlyDisabled is active
+	disMaskGen   uint64 // rulesGen for which disMask was computed
 	total        int    // subscription rules
 	match        []int  // matching positions, in the order of Rules()
 	indexOrdered bool   // match positions have strictly increasing Rule.Index
@@ -586,6 +641,73 @@ func hitsSig(rules []model.Rule, pos []int) uint64 {
 	return h
 }
 
+// hitMaskSig fingerprints which subscription rules currently have HitCount > 0.
+func hitMaskSig(rules []model.Rule) uint64 {
+	h := uint64(fnvOffset64)
+	for i := range rules {
+		if !rules[i].Custom && rules[i].HitCount > 0 {
+			h = (h ^ uint64(i)) * fnvPrime64
+		}
+	}
+	return h
+}
+
+// disMaskSig fingerprints which subscription rules are currently disabled.
+func disMaskSig(rules []model.Rule) uint64 {
+	h := uint64(fnvOffset64)
+	for i := range rules {
+		if !rules[i].Custom && rules[i].Disabled {
+			h = (h ^ uint64(i)) * fnvPrime64
+		}
+	}
+	return h
+}
+
+// countDisabledSubRules returns the number of temporarily disabled subscription
+// rules, cached per rulesGen to avoid scanning on every frame.
+func (p *Page) countDisabledSubRules(rules []model.Rule) int {
+	fromCache := p.rulesGen != 0 && sameRuleSlice(rules, p.rules)
+	if fromCache && p.disabledCountGen == p.rulesGen {
+		return p.disabledCount
+	}
+	n := 0
+	for i := range rules {
+		if !rules[i].Custom && rules[i].Disabled {
+			n++
+		}
+	}
+	p.disabledCount = n
+	if fromCache {
+		p.disabledCountGen = p.rulesGen
+	} else {
+		p.disabledCountGen = 0
+	}
+	return n
+}
+
+// restoreAllDisabled re-enables every temporarily disabled subscription rule.
+func (p *Page) restoreAllDisabled() {
+	e := p.e
+	rules := p.loadRules()
+	var indices []int
+	for i := range rules {
+		if !rules[i].Custom && rules[i].Disabled {
+			indices = append(indices, rules[i].Index)
+		}
+	}
+	if len(indices) == 0 {
+		return
+	}
+	e.Run(func() error {
+		for _, idx := range indices {
+			if err := e.API.SetRuleDisabled(idx, false); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, i18n.Tf("已恢复 %d 条停用规则", len(indices)))
+}
+
 // subRows returns the positions in rules of the subscription rules shown,
 // in order, and how many subscription rules there are. The slice is the
 // cache's own: it is valid until the next call.
@@ -602,17 +724,56 @@ func (p *Page) subRows(rules []model.Rule) (pos []int, total int) {
 		sig = rulesSig(rules)
 		p.subGen = p.rulesGen
 	}
+	hitMask := sc.hitMask
+	if p.onlyHit {
+		if !fromCache || !sc.onlyHit || sc.hitMaskGen != p.rulesGen {
+			hitMask = hitMaskSig(rules)
+			if fromCache {
+				sc.hitMaskGen = p.rulesGen
+			} else {
+				sc.hitMaskGen = 0
+			}
+		}
+	}
+	disMask := sc.disMask
+	if p.onlyDisabled {
+		if !fromCache || !sc.onlyDisabled || sc.disMaskGen != p.rulesGen {
+			disMask = disMaskSig(rules)
+			if fromCache {
+				sc.disMaskGen = p.rulesGen
+			} else {
+				sc.disMaskGen = 0
+			}
+		}
+	}
 	fresh := false
-	if sc.match == nil || sc.n != len(rules) || sc.sig != sig || sc.query != lq || sc.lang != lang {
+	if sc.match == nil || sc.n != len(rules) || sc.sig != sig ||
+		sc.query != lq || sc.lang != lang ||
+		sc.onlyHit != p.onlyHit || sc.onlyDisabled != p.onlyDisabled ||
+		(p.onlyHit && sc.hitMask != hitMask) ||
+		(p.onlyDisabled && sc.disMask != disMask) {
 		match := sc.match[:0]
 		if match == nil {
 			match = []int{}
+		}
+		var hmGen, dmGen uint64
+		if p.onlyHit && fromCache {
+			hmGen = p.rulesGen
+		}
+		if p.onlyDisabled && fromCache {
+			dmGen = p.rulesGen
 		}
 		*sc = subCache{
 			n:            len(rules),
 			sig:          sig,
 			query:        lq,
 			lang:         lang,
+			onlyHit:      p.onlyHit,
+			onlyDisabled: p.onlyDisabled,
+			hitMask:      hitMask,
+			hitMaskGen:   hmGen,
+			disMask:      disMask,
+			disMaskGen:   dmGen,
 			match:        match,
 			indexOrdered: true,
 			pos:          sc.pos[:0],
@@ -626,6 +787,12 @@ func (p *Page) subRows(rules []model.Rule) (pos []int, total int) {
 				continue
 			}
 			sc.total++
+			if p.onlyHit && r.HitCount <= 0 {
+				continue
+			}
+			if p.onlyDisabled && !r.Disabled {
+				continue
+			}
 			if lq == "" || containsFold(r.Type, lq) || containsFold(r.Payload, lq) ||
 				containsFold(r.Proxy, lq) || containsFold(env.TargetName(r.Proxy), lq) {
 				if len(sc.match) > 0 && r.Index <= prevIdx {
@@ -739,6 +906,7 @@ func (p *Page) sortSubRows(rules []model.Rule, sc *subCache) {
 
 func (p *Page) subSection(c *ui.Context, t *ui.Theme, rules []model.Rule) {
 	rows, total := p.subRows(rules)
+	disabledCount := p.countDisabledSubRules(rules)
 	at := func(i int) model.Rule { return rules[rows[i]] }
 	subName := p.loadSubName()
 	note := i18n.Tf("共 %d 条", total)
@@ -747,17 +915,28 @@ func (p *Page) subSection(c *ui.Context, t *ui.Theme, rules []model.Rule) {
 	}
 	q := strings.TrimSpace(p.query)
 	ui.Column(c).Gap(8).Grow(1).Basis(0).MinHeight(200).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Baseline).Children(func() {
-			ui.Text(c, i18n.T("订阅规则")).Bold()
-			ui.Text(c, "· "+note).FontSize(11).TextColor(t.TextMuted)
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, i18n.T("订阅规则")).Bold().SingleLine().Shrink(0)
+			ui.Text(c, "· "+note).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1)
+			ui.Spacer(c)
+			ui.Toggle(c.Key("only-hit"), &p.onlyHit, i18n.T("已命中")).FontSize(12).Padding(2, 8).Shrink(0)
+			ui.Toggle(c.Key("only-disabled"), &p.onlyDisabled, i18n.T("已停用")).FontSize(12).Padding(2, 8).Shrink(0)
+			if disabledCount > 0 {
+				ui.Button(c.Key("restore-disabled"), i18n.T("恢复全部已停用")).FontSize(12).Padding(2, 8).Shrink(0).OnClick(func() {
+					p.restoreAllDisabled()
+				})
+			}
 		})
 		if len(rows) == 0 {
 			msg := i18n.T("订阅中没有规则")
 			if q != "" {
 				msg = i18n.Tf("没有匹配“%s”的规则", q)
+			} else if p.onlyHit || p.onlyDisabled {
+				msg = i18n.T("没有符合筛选条件的规则")
 			}
 			ui.Text(c, msg).TextColor(t.TextMuted).Padding(16).TextAlign(ui.Center)
 		} else {
+			p.table.KeepAccent = p.isSubHighlightActive()
 			p.table.Key = func(i int) any { return at(i).Index }
 			p.table.Label = func(i int) string { return at(i).Type + " " + at(i).Payload }
 			ui.Table(c.Key("table"), &p.table, p.tableColumns(c, t), len(rows), func(row, col int) {
@@ -843,14 +1022,35 @@ func ruleLess(a, b *model.Rule, s ui.SortOrder) bool {
 
 // ---- rule providers ----
 
+func providersUpdateState(provs []model.RuleProvider) (hasUpdatable, anyUpdating bool) {
+	for _, pr := range provs {
+		if !strings.EqualFold(pr.VehicleType, "Inline") {
+			hasUpdatable = true
+		}
+		if pr.Updating {
+			anyUpdating = true
+		}
+	}
+	return hasUpdatable, anyUpdating
+}
+
 func (p *Page) providers(c *ui.Context, t *ui.Theme) {
 	provs := p.loadRuleProviders()
 	if len(provs) == 0 {
 		return
 	}
+	hasUpdatable, anyUpdating := providersUpdateState(provs)
+	var right func()
+	if hasUpdatable {
+		right = func() {
+			ui.Button(c.Key("update-all-providers"), i18n.T("更新全部规则集")).FontSize(12).Padding(2, 8).Disabled(anyUpdating).Shrink(0).OnClick(func() {
+				p.e.Run(p.e.API.UpdateAllRuleProviders, i18n.T("全部规则集已更新"))
+			})
+		}
+	}
 	// A long list of rule sets scrolls in its own box, up to a share of
 	// the height, rather than squeezing the subscription rules above.
-	section(c, t, i18n.T("规则集"), i18n.T("订阅引用的 rule-providers，可单独更新"), func() {
+	section(c, t, i18n.T("规则集"), i18n.T("订阅引用的 rule-providers，可单独更新"), right, func() {
 		ui.Scroll(c.Key("providers")).Shrink(1).MinHeight(float32(min(len(provs), 2) * 42)).Children(func() {
 			ui.Column(c).Dividers(1, t.Border).Children(func() { p.providerRows(c, t, provs) })
 		})
@@ -933,10 +1133,11 @@ func (p *Page) testDialog(c *ui.Context, t *ui.Theme) {
 
 func (p *Page) testResultView(c *ui.Context, t *ui.Theme, r model.RuleMatch) {
 	e := p.e
-	ui.Column(c).Gap(6).Padding(12).Radius(8).Background(t.Surface).Border(1, t.Border).Selectable().Children(func() {
+	ui.Column(c).Gap(6).Padding(12).Radius(8).Background(t.Surface).Border(1, t.Border).Children(func() {
 		if r.RuleIndex < 0 && r.Rule == "" {
-			ui.Text(c, i18n.Tf("%s 未命中任何规则", r.Host)).Bold()
-			ui.Text(c, i18n.T("内核没有报告命中的规则，可能是该地址无法访问。")).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, i18n.Tf("%s 未命中任何规则", r.Host)).Bold().Selectable()
+			ui.Text(c, i18n.T("内核没有报告命中的规则，可能是该地址无法访问。")).FontSize(12).TextColor(t.TextMuted).Selectable()
+			p.testQuickAddRow(c, r)
 			return
 		}
 		src := i18n.T("订阅")
@@ -944,14 +1145,24 @@ func (p *Page) testResultView(c *ui.Context, t *ui.Theme, r model.RuleMatch) {
 			src = i18n.T("自定义")
 		}
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, r.Host).Bold().Font("monospace").SingleLine().Shrink(1).Tooltip(r.Host)
+			ui.Text(c, r.Host).Bold().Font("monospace").SingleLine().Shrink(1).Tooltip(r.Host).Selectable()
 			ui.Text(c, i18n.T("命中")).TextColor(t.TextMuted).SingleLine().Shrink(0)
 			ui.Box(c).Shrink(0).Children(func() { e.Kit.Tag(c, src, "gray") })
 			if r.RuleIndex >= 0 {
-				ui.Text(c, i18n.Tf("规则 #%d", r.RuleIndex+1)).FontFeatures("tnum").SingleLine().Shrink(0)
+				label := i18n.Tf("规则 #%d", r.RuleIndex+1)
+				btn := ui.ButtonBase(c.Key("jump-rule")).Padding(2, 6).Radius(6).Cursor(ui.CursorPointer).
+					Label(label).Tooltip(i18n.T("定位到该规则")).Shrink(0)
+				if btn.Pressed() {
+					btn.Background(t.Accent.Alpha(0.18))
+				} else if btn.Hovered() {
+					btn.Background(t.Accent.Alpha(0.1))
+				}
+				btn.OnClick(func() { p.jumpToRule(r) }).Children(func() {
+					ui.Text(c, label).FontFeatures("tnum").TextColor(t.Accent).SingleLine()
+				})
 			}
 		})
-		ui.Text(c, r.Rule).Font("monospace").FontSize(12)
+		ui.Text(c, r.Rule).Font("monospace").FontSize(12).Selectable()
 		chain := []string{env.TargetName(r.Policy)}
 		for i, hop := range r.Chain {
 			if i == 0 && hop == r.Policy {
@@ -959,8 +1170,164 @@ func (p *Page) testResultView(c *ui.Context, t *ui.Theme, r model.RuleMatch) {
 			}
 			chain = append(chain, env.TargetName(hop))
 		}
-		ui.Text(c, i18n.Tf("走向 %s", strings.Join(chain, " › "))).FontSize(12)
+		ui.Text(c, i18n.Tf("走向 %s", strings.Join(chain, " › "))).FontSize(12).Selectable()
+		p.testQuickAddRow(c, r)
 	})
+}
+
+func (p *Page) testQuickAddRow(c *ui.Context, r model.RuleMatch) {
+	if strings.TrimSpace(r.Host) == "" {
+		return
+	}
+	ui.Row(c).Gap(8).Padding(4, 0, 0, 0).Children(func() {
+		ui.Button(c.Key("quick-add-rule"), i18n.T("添加自定义规则")).FontSize(12).Padding(3, 10).OnClick(func() {
+			p.testOpen = false
+			p.form.Open(p.quickAddRuleFromMatch(r))
+		})
+	})
+}
+
+func (p *Page) quickAddRuleFromMatch(r model.RuleMatch) model.CustomRule {
+	host := strings.TrimSpace(r.Host)
+	typ := "DOMAIN"
+	payload := host
+	if ip := strings.Trim(host, "[]"); net.ParseIP(ip) != nil {
+		typ = "IP-CIDR"
+		payload = ruleform.CIDROf(ip)
+	}
+	target := r.Policy
+	if target == "" && p.e != nil {
+		target = p.e.API.Proxies().MainGroup
+	}
+	return model.CustomRule{
+		Type:    typ,
+		Payload: payload,
+		Target:  target,
+	}
+}
+
+func (p *Page) jumpToRule(r model.RuleMatch) (int, bool) {
+	var rules []model.Rule
+	var custom []model.CustomRule
+	if p.e != nil {
+		rules = p.loadRules()
+		if r.Custom {
+			custom = p.loadCustomRules()
+		}
+	} else {
+		rules = p.rules
+		custom = p.customRules
+	}
+	return p.jumpToRuleIn(rules, custom, r)
+}
+
+// jumpToRuleIn closes the test dialog, clears any filters that would hide r,
+// scrolls the list/table to the matched rule, and marks it for brief highlight.
+func (p *Page) jumpToRuleIn(rules []model.Rule, custom []model.CustomRule, r model.RuleMatch) (int, bool) {
+	p.testOpen = false
+	if r.RuleIndex < 0 {
+		return -1, false
+	}
+	if r.Custom {
+		var targetRule *model.Rule
+		for i := range rules {
+			if rules[i].Index == r.RuleIndex {
+				targetRule = &rules[i]
+				break
+			}
+		}
+		if p.filter == 2 {
+			p.filter = 0
+		}
+		findCustom := func(list []model.CustomRule) int {
+			if targetRule == nil {
+				return -1
+			}
+			for i, cr := range list {
+				if cr.Type == targetRule.Type && cr.Payload == targetRule.Payload {
+					return i
+				}
+			}
+			return -1
+		}
+		list := p.filteredCustomRules(custom, p.lowerQuery())
+		idx := findCustom(list)
+		if idx < 0 && p.query != "" {
+			p.query = ""
+			list = p.filteredCustomRules(custom, "")
+			idx = findCustom(list)
+		}
+		if idx < 0 {
+			return -1, false
+		}
+		p.highlightRuleIndex = r.RuleIndex
+		p.highlightCustomID = list[idx].ID
+		p.highlightUntil = time.Now().Add(jumpHighlightDuration)
+		if len(list) > bigCustom {
+			p.customList.ScrollTo(idx, ui.Center)
+		}
+		p.pendingPhoneJump = r.RuleIndex
+		return idx, true
+	}
+
+	findRow := func(rows []int) int {
+		for i, pos := range rows {
+			if rules[pos].Index == r.RuleIndex {
+				return i
+			}
+		}
+		return -1
+	}
+	if p.filter == 1 {
+		p.filter = 0
+	}
+	rows, _ := p.subRows(rules)
+	rowIdx := findRow(rows)
+	if rowIdx < 0 {
+		p.filter = 0
+		p.query = ""
+		p.onlyHit = false
+		p.onlyDisabled = false
+		rows, _ = p.subRows(rules)
+		rowIdx = findRow(rows)
+	}
+	if rowIdx < 0 {
+		return -1, false
+	}
+	p.highlightRuleIndex = r.RuleIndex
+	p.highlightCustomID = ""
+	p.highlightUntil = time.Now().Add(jumpHighlightDuration)
+	p.table.Choose(rowIdx)
+	p.table.ScrollTo(rowIdx, ui.Center)
+	p.pendingPhoneJump = r.RuleIndex
+	return rowIdx, true
+}
+
+func (p *Page) isSubHighlightActive() bool {
+	if p.highlightRuleIndex < 0 || p.highlightCustomID != "" {
+		return false
+	}
+	if time.Now().After(p.highlightUntil) {
+		p.highlightRuleIndex = -1
+		return false
+	}
+	return true
+}
+
+func (p *Page) isSubRuleHighlighted(ruleIndex int) bool {
+	return p.isSubHighlightActive() && p.highlightRuleIndex == ruleIndex
+}
+
+func (p *Page) isCustomHighlighted(id string) bool {
+	if p.highlightCustomID == "" || p.highlightCustomID != id {
+		return false
+	}
+	if time.Now().After(p.highlightUntil) {
+		p.highlightCustomID = ""
+		p.highlightRuleIndex = -1
+		return false
+	}
+	return true
 }
 
 func (p *Page) runTest() {

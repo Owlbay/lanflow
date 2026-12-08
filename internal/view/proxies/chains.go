@@ -569,6 +569,7 @@ func (p *Page) nodeChainMenu(m *ui.Menu, g model.ProxyGroup, n string, px model.
 	if chainNames[n] {
 		return
 	}
+	m.Separator()
 	switch pr := px.Proxies[n]; {
 	case names[n]:
 		if m.Item(i18n.T("以此为入口新建链路…")).Chosen() {

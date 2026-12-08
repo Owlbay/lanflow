@@ -7,6 +7,7 @@ package logs
 import (
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -35,9 +36,15 @@ type Page struct {
 	query      string
 	search     ui.Handle // the search field, focused by ⌘F
 	level      int       // index into levels of the lowest level shown
-	paused     bool
-	pausedAtom atomic.Bool // mirrors paused for Wants (any goroutine)
-	frozen     []model.LogEntry
+	paused           bool
+	pausedAtom       atomic.Bool  // mirrors paused for Wants (any goroutine)
+	pausedAtSeq      uint64       // sequence number (base+len) when paused
+	pausedAtCursor   uint64       // API log cursor when paused
+	pausedLastCursor uint64       // last API log cursor checked while paused
+	pausedUnread     int          // unread new log entries since paused
+	pausedTicks      atomic.Int64 // TopicLogs ticks dropped while paused
+	logsWatch        *env.Stale   // tracks TopicLogs arrivals without polling API.Logs while paused
+	frozen           []model.LogEntry
 	list       ui.ListState
 	menuOpen   bool
 	// track numbers the entries of each source (0 core, 1 app), so a line
@@ -151,6 +158,7 @@ type visCache struct {
 	query       string
 	first, last model.LogEntry
 	idx         []int
+	counts      [4]int // per-level counts across all entries (debug/info/warning/error)
 	longest     string
 	// Cached direct measurement of longest in the list's monospace 12pt font,
 	// avoiding the global colwidth.measureCache for dynamic log payloads.
@@ -165,7 +173,11 @@ type visCache struct {
 
 // New returns the page.
 func New(e *env.Env) *Page {
-	p := &Page{e: e, level: levelRank["info"]} // 级别：信息 by default (docs/design.md §5.5)
+	p := &Page{
+		e:         e,
+		level:     levelRank["info"], // 级别：信息 by default (docs/design.md §5.5)
+		logsWatch: env.Watch(e.API, app.TopicLogs),
+	}
 	p.list.FollowEnd = true
 	return p
 }
@@ -222,18 +234,35 @@ func (p *Page) View(c *ui.Context) {
 	}
 	// Paused, the log is neither read nor numbered again: the frozen copy
 	// and its numbers stand.
+	p.pausedAtom.Store(p.paused)
 	var all []model.LogEntry
 	if p.paused && p.frozen != nil {
 		all = p.frozen
+		p.refreshPausedUnread()
 	} else {
 		all = p.entries()
 		p.track[p.source].follow(all)
 		p.frozen = nil
+		if p.logsWatch != nil {
+			p.logsWatch.Take()
+		}
 		if p.paused {
 			p.frozen = all
 			if p.frozen == nil {
 				p.frozen = []model.LogEntry{}
 			}
+			p.pausedAtSeq = p.track[p.source].base + uint64(len(all))
+			cur := p.logsSince(0).Cursor
+			p.pausedAtCursor = cur
+			p.pausedLastCursor = cur
+			p.pausedUnread = 0
+			p.pausedTicks.Store(0)
+		} else {
+			p.pausedAtSeq = 0
+			p.pausedAtCursor = 0
+			p.pausedLastCursor = 0
+			p.pausedUnread = 0
+			p.pausedTicks.Store(0)
 		}
 	}
 	base := p.track[p.source].base
@@ -243,7 +272,10 @@ func (p *Page) View(c *ui.Context) {
 		if env.PhoneUI && e.Phone {
 			p.phoneTools(c, all)
 		} else {
-			e.Kit.Header(c, i18n.T("日志"), "", func() { p.tools(c, all) })
+			e.Kit.Header(c, i18n.T("日志"), "", func() { p.tools(c, all, vis) })
+		}
+		if p.paused {
+			p.pausedBanner(c, t, p.pausedUnread)
 		}
 		if c.Shortcut(ui.Cmd, ui.KeyF) {
 			p.search.Focus(c)
@@ -310,12 +342,48 @@ func (p *Page) View(c *ui.Context) {
 	})
 }
 
-func (p *Page) tools(c *ui.Context, all []model.LogEntry) {
-	e := p.e
+func (p *Page) setPaused(paused bool) {
+	p.paused = paused
+	p.pausedAtom.Store(paused)
+	p.pausedTicks.Store(0)
+	if !paused {
+		p.frozen = nil
+		p.pausedAtSeq = 0
+		p.pausedAtCursor = 0
+		p.pausedLastCursor = 0
+		p.pausedUnread = 0
+	}
+}
+
+func (p *Page) logsSince(since uint64) model.LogPage {
+	if p.isApp() {
+		return p.e.API.AppLogsSince(since, 0)
+	}
+	return p.e.API.LogsSince(since, 0)
+}
+
+// refreshPausedUnread updates pausedUnread only when TopicLogs has fired while
+// paused, keeping steady-state paused frames completely free of log reads.
+func (p *Page) refreshPausedUnread() {
+	ticks := p.pausedTicks.Swap(0)
+	watched := p.logsWatch != nil && p.logsWatch.Take()
+	if ticks == 0 && !watched {
+		return
+	}
+	pg := p.logsSince(p.pausedLastCursor)
+	if pg.Cursor > p.pausedAtCursor {
+		p.pausedLastCursor = pg.Cursor
+		p.pausedUnread = int(pg.Cursor - p.pausedAtCursor)
+	} else if ticks > 0 {
+		p.pausedUnread += int(ticks)
+	}
+}
+
+func (p *Page) tools(c *ui.Context, all []model.LogEntry, vis []int) {
+	e, t := p.e, c.Theme()
 	if ui.Segmented(c.Key("source"), &p.source, i18n.T("内核"), i18n.T("澜流")).Label(i18n.T("日志来源")).
 		Tooltip(i18n.T("内核：Mihomo 的运行日志；澜流：澜流自己的操作记录、提示和错误")).Changed() {
-		p.frozen, p.paused = nil, false
-		p.pausedAtom.Store(false)
+		p.setPaused(false)
 		p.list.ScrollToEnd()
 		p.persist()
 	}
@@ -330,17 +398,24 @@ func (p *Page) tools(c *ui.Context, all []model.LogEntry) {
 		}
 		p.persist()
 	}
+	p.levelBadges(c, t)
 	pauseLabel, icon := i18n.T("暂停"), "pause"
 	if p.paused {
 		pauseLabel, icon = i18n.T("继续"), "play"
 	}
-	ui.Button(c, "").Label(pauseLabel).Children(func() {
+	pauseBtn := ui.Button(c, "").Label(pauseLabel).Children(func() {
 		e.Kit.Icon(c, icon, 13)
 		ui.Text(c, pauseLabel)
 	}).OnClick(func() {
-		p.paused = !p.paused
-		p.pausedAtom.Store(p.paused)
+		wasPaused := p.paused
+		p.setPaused(!p.paused)
+		if wasPaused {
+			p.list.ScrollToEnd()
+		}
 	})
+	if p.paused {
+		pauseBtn.Background(t.Warning.Alpha(0.16)).Border(1, t.Warning.Alpha(0.45)).TextColor(t.Warning)
+	}
 	ui.Button(c, i18n.T("清空")).Disabled(len(all) == 0).OnClick(func() { p.clear() })
 	reveal := i18n.T("在资源管理器中显示日志文件")
 	switch {
@@ -356,6 +431,16 @@ func (p *Page) tools(c *ui.Context, all []model.LogEntry) {
 			c.WriteClipboard(text(all))
 			e.Toast(i18n.T("已复制"), false)
 		}
+		if m.Item(i18n.T("复制筛选结果")).Disabled(len(vis) == 0).Chosen() {
+			c.WriteClipboard(textIndices(all, vis))
+			e.Toast(i18n.Tn(len(vis), "已复制 %d 条日志", len(vis)), false)
+		}
+		if m.Item(i18n.T("导出筛选结果（.log）")).Disabled(len(vis) == 0).Chosen() {
+			content := textIndices(all, vis)
+			source := p.source
+			go exportFilteredLogs(e, content, source)
+		}
+		m.Separator()
 		if m.Item(i18n.T("自动换行")).Checked(p.wrap).Chosen() {
 			p.wrap = !p.wrap
 			p.persist()
@@ -374,10 +459,78 @@ func (p *Page) tools(c *ui.Context, all []model.LogEntry) {
 	}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd, Open: &p.menuOpen})
 }
 
+// levelBadges shows compact warning and error counts when present so errors
+// and warnings stand out immediately; clicking jumps to that level (or back to info).
+func (p *Page) levelBadges(c *ui.Context, t *ui.Theme) {
+	warn := p.vis.counts[levelRank["warning"]]
+	errs := p.vis.counts[levelRank["error"]]
+	if warn == 0 && errs == 0 {
+		return
+	}
+	badge := func(key, label, tip string, col ui.Color, targetLevel int) {
+		bg := col.Alpha(0.14)
+		border := col.Alpha(0)
+		if p.level == targetLevel {
+			bg = col.Alpha(0.24)
+			border = col.Alpha(0.55)
+		}
+		el := env.Clickable(
+			ui.Text(c.Key(key), label).FontSize(11).FontWeight(600).FontFeatures("tnum").
+				Padding(2, 7).Radius(999).Background(bg).Border(1, border).
+				TextColor(col).SingleLine().Shrink(0),
+			label,
+		).Tooltip(tip)
+		if el.Clicked() {
+			if p.level == targetLevel {
+				p.level = levelRank["info"]
+			} else {
+				p.level = targetLevel
+			}
+			p.persist()
+		}
+	}
+	if warn > 0 {
+		badge("warn-badge", fmt.Sprintf("%s %d", i18n.T("警告"), warn), i18n.T("仅查看警告及以上"), t.Warning, levelRank["warning"])
+	}
+	if errs > 0 {
+		badge("err-badge", fmt.Sprintf("%s %d", i18n.T("错误"), errs), i18n.T("仅查看错误"), t.Danger, levelRank["error"])
+	}
+}
+
+// pausedBanner highlights the paused state with the count of unread new logs
+// and a one-click resume action.
+func (p *Page) pausedBanner(c *ui.Context, t *ui.Theme, unread int) {
+	e := p.e
+	ui.Box(c).Padding(0, 16, 8, 16).Shrink(0).Children(func() {
+		ui.Row(c).Gap(8).Padding(6, 12).Radius(8).
+			Background(t.Warning.Alpha(0.10)).Border(1, t.Warning.Alpha(0.35)).
+			AlignItems(ui.Center).Shrink(0).Role(ui.RoleStatus).Children(func() {
+			e.Kit.Tag(c, i18n.T("已暂停"), "orange")
+			if unread > 0 {
+				ui.Text(c, i18n.Tn(unread, "+%d 条新日志", unread)).
+					FontSize(12).FontWeight(600).TextColor(t.Warning).FontFeatures("tnum").SingleLine()
+			} else {
+				ui.Text(c, i18n.T("日志输出已暂停")).
+					FontSize(12).TextColor(t.TextMuted).SingleLine()
+			}
+			ui.Spacer(c)
+			ui.Button(c, i18n.T("恢复接收")).OnClick(func() {
+				p.setPaused(false)
+				p.list.ScrollToEnd()
+			})
+		})
+	})
+}
+
 // clear empties the log shown.
 func (p *Page) clear() {
 	e := p.e
 	p.frozen = nil
+	p.pausedAtSeq = 0
+	p.pausedAtCursor = 0
+	p.pausedLastCursor = 0
+	p.pausedUnread = 0
+	p.pausedTicks.Store(0)
 	app := p.isApp()
 	e.Run(func() error {
 		if app {
@@ -420,10 +573,67 @@ func ExportDiagnostics(e *env.Env) {
 	}, i18n.Tf("已导出到 %s", filepath.Base(path)))
 }
 
+// exportFilteredLogs asks where to save the filtered log lines and writes them
+// off the UI thread. Call it on its own goroutine because the dialog blocks.
+func exportFilteredLogs(e *env.Env, content string, source int) {
+	prefix := "lanflow-core-logs-"
+	if source == 1 {
+		prefix = "lanflow-app-logs-"
+	}
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		Title:       i18n.T("导出筛选结果"),
+		DefaultPath: prefix + time.Now().Format("20060102-1504") + ".log",
+		Filters:     []mygo.FileFilter{{Name: i18n.T("日志文件"), Extensions: []string{"log"}}},
+	})
+	if err != nil || path == "" {
+		return
+	}
+	if filepath.Ext(path) == "" {
+		path += ".log"
+	}
+	e.Run(func() error {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			return err
+		}
+		env.RevealInFolder(path)
+		return nil
+	}, i18n.Tf("已导出到 %s", filepath.Base(path)))
+}
+
 // revealLogFile selects the log file in the file manager; before it has
 // ever been written, it opens the log folder instead.
 func revealLogFile(dir, name string) {
 	env.RevealInFolder(filepath.Join(dir, name))
+}
+
+func levelIndex(l string) int {
+	switch l {
+	case "debug":
+		return 0
+	case "info":
+		return 1
+	case "warning":
+		return 2
+	case "error":
+		return 3
+	default:
+		return 0
+	}
+}
+
+func levelCountIndex(l string) int {
+	switch l {
+	case "debug":
+		return 0
+	case "info":
+		return 1
+	case "warning":
+		return 2
+	case "error":
+		return 3
+	default:
+		return -1
+	}
 }
 
 // visible returns the indexes in all of the entries the level filter and
@@ -438,9 +648,13 @@ func (p *Page) visible(all []model.LogEntry, base uint64) []int {
 		return vc.idx
 	}
 	out := make([]int, 0, len(all))
+	var counts [4]int
 	var longest string
 	for i, l := range all {
-		if levelRank[l.Level] < min {
+		if ci := levelCountIndex(l.Level); ci >= 0 {
+			counts[ci]++
+		}
+		if levelIndex(l.Level) < min {
 			continue
 		}
 		if q != "" && !strings.Contains(strings.ToLower(l.Payload), q) {
@@ -461,6 +675,7 @@ func (p *Page) visible(all []model.LogEntry, base uint64) []int {
 		level:      min,
 		query:      q,
 		idx:        out,
+		counts:     counts,
 		longest:    longest,
 		msgOK:      prevMsgOK,
 		msgW:       prevMsgW,
@@ -480,6 +695,16 @@ func (p *Page) visible(all []model.LogEntry, base uint64) []int {
 func text(lines []model.LogEntry) string {
 	var b strings.Builder
 	for _, l := range lines {
+		fmt.Fprintf(&b, "%s %s %s\n", l.Time.Format("15:04:05"), levelName(l.Level), l.Payload)
+	}
+	return b.String()
+}
+
+// textIndices renders only the entries at idx from all, one per line.
+func textIndices(all []model.LogEntry, idx []int) string {
+	var b strings.Builder
+	for _, i := range idx {
+		l := all[i]
 		fmt.Fprintf(&b, "%s %s %s\n", l.Time.Format("15:04:05"), levelName(l.Level), l.Payload)
 	}
 	return b.String()
@@ -595,7 +820,11 @@ func (p *Page) Topics() []app.Topic {
 
 // Wants drops live log ticks while the view is paused.
 func (p *Page) Wants(t app.Topic) bool {
-	return t != app.TopicLogs || !p.pausedAtom.Load()
+	if t == app.TopicLogs && p.pausedAtom.Load() {
+		p.pausedTicks.Add(1)
+		return false
+	}
+	return true
 }
 
 // levelWidth is the width of the level column: that of the widest level

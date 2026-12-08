@@ -689,3 +689,259 @@ func TestFilterNodesCacheAndSortDelay(t *testing.T) {
 		t.Errorf("containsFold allocated %v times, want 0", allocs)
 	}
 }
+
+// TestPinnedNodesSortAndCacheInvalidation verifies that pinned nodes partition
+// ahead of unpinned nodes across all 3 sort modes while preserving the chosen
+// order within each partition, that toggling pin invalidates filterCache via
+// pinGen immediately, and that pinned nodes persist and restore via UIState.
+func TestPinnedNodesSortAndCacheInvalidation(t *testing.T) {
+	api := fake.NewInstant()
+	e, _ := testEnv(api)
+	p := New(e)
+	p.pxOK = true
+	p.pxGen = 1
+
+	g := model.ProxyGroup{
+		Name: "测试组",
+		Type: model.GroupSelect,
+		All:  []string{"delta", "beta", "alpha", "gamma", "epsilon"},
+		Now:  "delta",
+	}
+	px := model.ProxySnapshot{
+		Groups: []model.ProxyGroup{g},
+		Proxies: map[string]model.Proxy{
+			"delta":   {Name: "delta", Delay: 200},
+			"beta":    {Name: "beta", Delay: 50},
+			"alpha":   {Name: "alpha", Delay: 300},
+			"gamma":   {Name: "gamma", Delay: 100},
+			"epsilon": {Name: "epsilon", Delay: -1},
+		},
+	}
+
+	// Populate filterCache before pinning.
+	p.sort = sortDefault
+	before := p.filterNodes(g, px)
+	if want := []string{"delta", "beta", "alpha", "gamma", "epsilon"}; !slices.Equal(before, want) {
+		t.Fatalf("unpinned sortDefault = %v, want %v", before, want)
+	}
+	cachedHit := p.filterNodes(g, px)
+	if &before[0] != &cachedHit[0] {
+		t.Fatal("expected filterCache hit before pinning")
+	}
+
+	// Pin two nodes: filterCache must invalidate immediately without pxGen changing.
+	p.togglePin("gamma")
+	p.togglePin("alpha")
+	if p.pinGen != 2 {
+		t.Fatalf("pinGen = %d, want 2", p.pinGen)
+	}
+
+	// 1. sortDefault: pinned nodes first in subscription order, then unpinned in subscription order.
+	gotDefault := p.filterNodes(g, px)
+	if want := []string{"alpha", "gamma", "delta", "beta", "epsilon"}; !slices.Equal(gotDefault, want) {
+		t.Fatalf("pinned sortDefault = %v, want %v", gotDefault, want)
+	}
+	if &gotDefault[0] == &before[0] {
+		t.Fatal("filterCache was not invalidated on togglePin")
+	}
+
+	// 2. sortDelay: pinned sorted by delay first, then unpinned sorted by delay.
+	p.sort = sortDelay
+	gotDelay := p.filterNodes(g, px)
+	if want := []string{"gamma", "alpha", "beta", "delta", "epsilon"}; !slices.Equal(gotDelay, want) {
+		t.Fatalf("pinned sortDelay = %v, want %v", gotDelay, want)
+	}
+
+	// 3. sortName: pinned sorted by name first, then unpinned sorted by name.
+	p.sort = sortName
+	gotName := p.filterNodes(g, px)
+	if want := []string{"alpha", "gamma", "beta", "delta", "epsilon"}; !slices.Equal(gotName, want) {
+		t.Fatalf("pinned sortName = %v, want %v", gotName, want)
+	}
+
+	// 4. Persisted to UIState (sorted) and restored by a fresh Page.
+	saved := api.UIState()
+	if want := []string{"alpha", "gamma"}; !slices.Equal(saved.PinnedProxies, want) {
+		t.Fatalf("saved PinnedProxies = %v, want %v", saved.PinnedProxies, want)
+	}
+	p2 := New(e)
+	p2.restore()
+	if !p2.isPinned("alpha") || !p2.isPinned("gamma") || p2.isPinned("beta") {
+		t.Fatalf("restored pinned = %v", p2.pinned)
+	}
+
+	// 5. Unpinning invalidates filterCache immediately.
+	p.togglePin("alpha")
+	p.sort = sortDefault
+	afterUnpin := p.filterNodes(g, px)
+	if want := []string{"gamma", "delta", "beta", "alpha", "epsilon"}; !slices.Equal(afterUnpin, want) {
+		t.Fatalf("after unpin sortDefault = %v, want %v", afterUnpin, want)
+	}
+	if got := api.UIState().PinnedProxies; !slices.Equal(got, []string{"gamma"}) {
+		t.Fatalf("saved PinnedProxies after unpin = %v, want [gamma]", got)
+	}
+}
+
+// TestExpandAndCollapseAllGroups checks that 「全部展开」 and 「全部折叠」 in the
+// header 更多 menu update every visible group's open/openInit state and persist it.
+func TestExpandAndCollapseAllGroups(t *testing.T) {
+	api := fake.NewInstant()
+	e, _ := testEnv(api)
+	p := New(e)
+	tt := ui.NewTester(p.View, 900, 700)
+	vis := p.visibleGroups(api.Proxies(), api.Status())
+	if len(vis) < 2 {
+		t.Fatalf("need at least 2 visible groups, got %d", len(vis))
+	}
+
+	// Expand all groups via header 更多 menu.
+	if err := tt.Click("更多"); err != nil {
+		t.Fatalf("click 更多: %v", err)
+	}
+	if err := tt.ChooseMenuItem("全部展开"); err != nil {
+		t.Fatalf("choose 全部展开: %v (menu %q)", err, tt.Menu())
+	}
+	tt.Frame()
+	savedOpen := api.UIState().OpenGroups
+	for _, g := range vis {
+		if !p.open[g.Name] || !p.openInit[g.Name] || !savedOpen[g.Name] {
+			t.Fatalf("group %q not expanded/persisted: open=%v init=%v saved=%v", g.Name, p.open[g.Name], p.openInit[g.Name], savedOpen[g.Name])
+		}
+	}
+
+	// Collapse all groups via header 更多 menu.
+	if err := tt.Click("更多"); err != nil {
+		t.Fatalf("click 更多: %v", err)
+	}
+	if err := tt.ChooseMenuItem("全部折叠"); err != nil {
+		t.Fatalf("choose 全部折叠: %v (menu %q)", err, tt.Menu())
+	}
+	tt.Frame()
+	savedClosed := api.UIState().OpenGroups
+	for _, g := range vis {
+		if p.open[g.Name] || !p.openInit[g.Name] || savedClosed[g.Name] {
+			t.Fatalf("group %q not collapsed/persisted: open=%v init=%v saved=%v", g.Name, p.open[g.Name], p.openInit[g.Name], savedClosed[g.Name])
+		}
+	}
+}
+
+// TestNodeContextMenuAndDelaySparkline checks the enriched node context menu
+// (pin/unpin, copy name, test delay, probe node before chain items) in list and
+// grid views, builtin disabling, and delay sparkline rendering + tooltip.
+func TestNodeContextMenuAndDelaySparkline(t *testing.T) {
+	api := fake.NewInstant()
+	_ = api.SaveUIState(model.UIState{OpenGroups: map[string]bool{"节点选择": true}})
+	e, toasts := testEnv(api)
+	var navPage env.Page
+	var navArg string
+	e.Navigate = func(pg env.Page, arg string) { navPage, navArg = pg, arg }
+
+	p := New(e)
+	tt := ui.NewTester(p.View, 900, 700)
+
+	// Right-click a node in list view: new items appear before chain items.
+	if err := tt.RightClick("香港 01"); err != nil {
+		t.Fatalf("right click 香港 01: %v", err)
+	}
+	menu := tt.Menu()
+	pinIdx := slices.Index(menu, "收藏置顶")
+	copyIdx := slices.Index(menu, "复制节点名")
+	testIdx := slices.Index(menu, "测速")
+	probeIdx := slices.Index(menu, "探测该节点")
+	chainIdx := slices.Index(menu, "以所在代理组为入口新建链路…")
+	if pinIdx < 0 || copyIdx < 0 || testIdx < 0 || probeIdx < 0 || chainIdx < 0 {
+		t.Fatalf("missing menu items in %q", menu)
+	}
+	if !(pinIdx < chainIdx && copyIdx < chainIdx && testIdx < chainIdx && probeIdx < chainIdx) {
+		t.Fatalf("node actions should precede chain items: %q", menu)
+	}
+
+	// Pin node via menu -> star badge appears & menu toggles to 取消置顶.
+	if err := tt.ChooseMenuItem("收藏置顶"); err != nil {
+		t.Fatalf("choose 收藏置顶: %v", err)
+	}
+	tt.Frame()
+	if !p.isPinned("香港 01") || !tt.HasText("★") {
+		t.Fatalf("expected 香港 01 pinned with ★ badge: pinned=%v texts=%q", p.isPinned("香港 01"), tt.Texts())
+	}
+
+	// Switch to grid view and verify context menu shows 取消置顶 + probe navigation.
+	p.view = viewGrid
+	tt.Frame()
+	if err := tt.RightClick("香港 01"); err != nil {
+		t.Fatalf("grid right click 香港 01: %v", err)
+	}
+	if !slices.Contains(tt.Menu(), "取消置顶") {
+		t.Fatalf("expected 取消置顶 in grid context menu, got %q", tt.Menu())
+	}
+	if err := tt.ChooseMenuItem("探测该节点"); err != nil {
+		t.Fatalf("choose 探测该节点: %v", err)
+	}
+	if navPage != env.Probe || navArg != "ip:香港 01" {
+		t.Fatalf("Navigate = (%q, %q), want (%q, %q)", navPage, navArg, env.Probe, "ip:香港 01")
+	}
+
+	// Copy node name copies to clipboard and shows toast.
+	if err := tt.RightClick("香港 01"); err != nil {
+		t.Fatalf("right click 香港 01 for copy: %v", err)
+	}
+	if err := tt.ChooseMenuItem("复制节点名"); err != nil {
+		t.Fatalf("choose 复制节点名: %v", err)
+	}
+	if len(*toasts) == 0 || (*toasts)[len(*toasts)-1] != "已复制" {
+		t.Fatalf("expected copy toast, got %v", *toasts)
+	}
+
+	// Delay sparkline rendering with history (including timeout) in list & grid views.
+	g := model.ProxyGroup{Name: "火花", Type: model.GroupSelect, All: []string{"n1", "DIRECT"}, Now: "n1"}
+	px := model.ProxySnapshot{
+		Groups: []model.ProxyGroup{g},
+		Proxies: map[string]model.Proxy{
+			"n1":     {Name: "n1", Type: "Trojan", Delay: 120, DelayHistory: []int{95, 180, -1, 420, 120}},
+			"DIRECT": {Name: "DIRECT", Type: "Direct"},
+		},
+	}
+	if tip := delayTooltip(px.Proxies["n1"]); !strings.Contains(tip, "最近 5 次") || !strings.Contains(tip, "超时") {
+		t.Fatalf("delayTooltip = %q", tip)
+	}
+	p.open["火花"], p.openInit["火花"] = true, true
+	for _, mode := range []int{viewList, viewGrid} {
+		p.view = mode
+		sparkTT := ui.NewTester(func(c *ui.Context) {
+			ui.Scroll(c).Fill().Children(func() { p.group(c, g, g.All, len(g.All), px, groupNames(px)) })
+		}, 800, 400)
+		sparkTT.Frame()
+		if !sparkTT.HasText("120 ms") {
+			t.Fatalf("mode %d: expected delay badge, got %q", mode, sparkTT.Texts())
+		}
+	}
+}
+
+// provCountAPI wraps fake.Fake to count UpdateAllProxyProviders calls.
+type provCountAPI struct {
+	*fake.Fake
+	updateAll int
+}
+
+func (a *provCountAPI) UpdateAllProxyProviders() error {
+	a.updateAll++
+	return a.Fake.UpdateAllProxyProviders()
+}
+
+// TestUpdateAllProxyProvidersButton checks the 「更新全部代理集合」 header action.
+func TestUpdateAllProxyProvidersButton(t *testing.T) {
+	api := &provCountAPI{Fake: fake.NewInstant()}
+	e, toasts := testEnv(api.Fake)
+	e.API = api
+	p := New(e)
+	tt := ui.NewTester(p.View, 900, 900)
+	if err := tt.Click("更新全部代理集合"); err != nil {
+		t.Fatalf("click 更新全部代理集合: %v", err)
+	}
+	if api.updateAll != 1 {
+		t.Fatalf("UpdateAllProxyProviders calls = %d, want 1", api.updateAll)
+	}
+	if len(*toasts) == 0 || (*toasts)[len(*toasts)-1] != "已更新全部代理集合" {
+		t.Fatalf("toasts = %v", *toasts)
+	}
+}

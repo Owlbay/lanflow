@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
@@ -308,5 +309,141 @@ func TestDynamicLogsDoNotPolluteMeasureCache(t *testing.T) {
 	tt.Frame()
 	if p.colMetrics.lang != i18n.EN || p.vis.msgLang != i18n.EN {
 		t.Fatalf("language change did not refresh caches: colMetrics.lang=%q vis.msgLang=%q", p.colMetrics.lang, p.vis.msgLang)
+	}
+}
+
+func TestCopyFilteredAndLevelCountBadges(t *testing.T) {
+	base := time.Date(2026, 11, 8, 10, 21, 0, 0, time.Local)
+	all := append([]model.LogEntry{{Time: base.Add(-time.Second), Level: "debug", Payload: "verbose debug msg"}}, entries(20)...)
+	api := &logAPI{Fake: fake.NewInstant(), logs: all}
+	e, r := testEnv(api)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1100, 700)
+
+	// Counts per level are cached in p.vis without extra allocations:
+	// 1 debug, 16 info, 2 warning (i=3,13), 2 error (i=7,17).
+	wantCounts := [4]int{1, 16, 2, 2}
+	if p.vis.counts != wantCounts {
+		t.Fatalf("vis.counts = %v, want %v", p.vis.counts, wantCounts)
+	}
+	if !tt.HasText("警告 2") || !tt.HasText("错误 2") {
+		t.Fatalf("level count badges missing: %q", tt.Texts())
+	}
+
+	// Clicking the error badge filters to error level.
+	if err := tt.Click("错误 2"); err != nil {
+		t.Fatal(err)
+	}
+	if p.level != levelRank["error"] {
+		t.Fatalf("clicking error badge set level=%d, want %d", p.level, levelRank["error"])
+	}
+	if tt.HasText("[TCP]") || tt.HasText("[DNS]") || !tt.HasText("health check failed #17") {
+		t.Fatalf("error badge filter not applied: %q", tt.Texts())
+	}
+
+	// Narrow further with search, then copy filtered results only.
+	p.query = "#17"
+	tt.Frame()
+	if err := tt.Click("⋯"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("复制筛选结果"); err != nil {
+		t.Fatal(err)
+	}
+	clip := tt.Clipboard()
+	if n := strings.Count(clip, "\n"); n != 1 {
+		t.Fatalf("copied %d filtered lines, want 1:\n%s", n, clip)
+	}
+	if !strings.Contains(clip, "health check failed #17") || strings.Contains(clip, "#7") || strings.Contains(clip, "[TCP]") {
+		t.Fatalf("unexpected filtered clipboard:\n%s", clip)
+	}
+	if len(r.toasts) == 0 || r.toasts[len(r.toasts)-1] != "已复制 1 条日志" {
+		t.Fatalf("unexpected toasts: %q", r.toasts)
+	}
+
+	// Copy All still copies every entry (all 21 lines, ignoring filter).
+	if err := tt.Click("⋯"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("复制全部"); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(tt.Clipboard(), "\n"); n != len(all) {
+		t.Fatalf("copy all copied %d lines, want %d", n, len(all))
+	}
+
+	// Clicking the active error badge again returns to info level.
+	if err := tt.Click("错误 2"); err != nil {
+		t.Fatal(err)
+	}
+	if p.level != levelRank["info"] {
+		t.Fatalf("toggling error badge off set level=%d, want %d", p.level, levelRank["info"])
+	}
+}
+
+func TestPausedHighlightUnreadAndPhoneAtom(t *testing.T) {
+	api := &logAPI{Fake: fake.NewInstant(), logs: entries(5)}
+	e, _ := testEnv(api)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1100, 700)
+
+	if !p.Wants(app.TopicLogs) {
+		t.Fatal("unpaused page should want TopicLogs")
+	}
+	if err := tt.Click("暂停"); err != nil {
+		t.Fatal(err)
+	}
+	if !p.paused || !p.pausedAtom.Load() {
+		t.Fatalf("paused=%v pausedAtom=%v, want true/true", p.paused, p.pausedAtom.Load())
+	}
+	if p.pausedAtSeq != 5 {
+		t.Fatalf("pausedAtSeq=%d, want 5", p.pausedAtSeq)
+	}
+	if !tt.HasText("已暂停") || !tt.HasText("日志输出已暂停") || !tt.HasText("恢复接收") {
+		t.Fatalf("paused banner missing: %q", tt.Texts())
+	}
+
+	// Simulate 3 TopicLogs ticks arriving while paused.
+	for i := 0; i < 3; i++ {
+		if p.Wants(app.TopicLogs) {
+			t.Fatal("paused page must drop TopicLogs")
+		}
+	}
+	api.logs = append(api.logs, model.LogEntry{Time: time.Now(), Level: "error", Payload: "UNREAD LINE"})
+	tt.Frame()
+	if !tt.HasText("+3 条新日志") {
+		t.Fatalf("unread counter missing: %q", tt.Texts())
+	}
+	if tt.HasText("UNREAD LINE") {
+		t.Fatal("paused view must not show unread lines")
+	}
+
+	// Clicking 恢复接收 immediately unpauses and catches up.
+	if err := tt.Click("恢复接收"); err != nil {
+		t.Fatal(err)
+	}
+	if p.paused || p.pausedAtom.Load() || !p.Wants(app.TopicLogs) || p.pausedUnread != 0 {
+		t.Fatalf("not resumed cleanly: paused=%v atom=%v unread=%d", p.paused, p.pausedAtom.Load(), p.pausedUnread)
+	}
+	if !tt.HasText("UNREAD LINE") || tt.HasText("恢复接收") {
+		t.Fatalf("resumed view did not catch up: %q", tt.Texts())
+	}
+
+	// PhoneActions pause toggle must keep pausedAtom in sync.
+	e.Phone = true
+	phoneTester := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Gap(8).Children(func() { p.PhoneActions(c) })
+	}, 400, 120)
+	if err := phoneTester.Click("暂停"); err != nil {
+		t.Fatal(err)
+	}
+	if !p.paused || !p.pausedAtom.Load() || p.Wants(app.TopicLogs) {
+		t.Fatalf("phone pause did not sync pausedAtom: paused=%v atom=%v", p.paused, p.pausedAtom.Load())
+	}
+	if err := phoneTester.Click("继续"); err != nil {
+		t.Fatal(err)
+	}
+	if p.paused || p.pausedAtom.Load() || !p.Wants(app.TopicLogs) {
+		t.Fatalf("phone resume did not sync pausedAtom: paused=%v atom=%v", p.paused, p.pausedAtom.Load())
 	}
 }

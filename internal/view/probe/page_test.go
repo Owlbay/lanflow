@@ -1,8 +1,11 @@
 package probe
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -346,5 +349,229 @@ func TestLeakFix(t *testing.T) {
 		if got := leakFix(c.it, c.tun); got != c.want {
 			t.Errorf("leakFix(%s %v, tun=%v) = %q, want %q", c.it.Name, c.it.Status, c.tun, got, c.want)
 		}
+	}
+}
+
+// TestDeepLinkArgs verifies that e.Arg(env.Probe) overrides the persisted tab
+// (restore runs before consuming arg), selects targets/regions, auto-triggers
+// targeted IP/Unlock probes when core is running, and works on phone too.
+func TestDeepLinkArgs(t *testing.T) {
+	// 1. "leak" overrides a persisted "region" tab.
+	t.Run("leak-overrides-persisted-tab", func(t *testing.T) {
+		f := fake.NewInstant()
+		_ = f.SaveUIState(model.UIState{ProbeTab: "region"})
+		e, _ := testEnv(f)
+		arg := "leak"
+		e.Arg = func(env.Page) string { a := arg; arg = ""; return a }
+		p := New(e)
+		tt := ui.NewTester(p.View, 1200, 800)
+		if p.tab != tabLeak || !tt.HasText("开始检查") {
+			t.Fatalf("tab = %d, texts = %q", p.tab, tt.Texts())
+		}
+		if got := f.UIState().ProbeTab; got != "leak" {
+			t.Fatalf("persisted ProbeTab = %q, want leak", got)
+		}
+	})
+
+	// 2. "ip:<node>" switches to tabIP, selects node, and triggers offline IP probe.
+	t.Run("ip-with-node", func(t *testing.T) {
+		f := fake.NewInstant()
+		_ = f.SaveUIState(model.UIState{ProbeTab: "leak"})
+		e, _ := testEnv(f)
+		arg := "ip:东京 03"
+		e.Arg = func(env.Page) string { a := arg; arg = ""; return a }
+		p := New(e)
+		tt := ui.NewTester(p.View, 1200, 800)
+		tt.Frame()
+		if p.tab != tabIP || p.target != "东京 03" {
+			t.Fatalf("tab=%d target=%q, want tabIP / 东京 03", p.tab, p.target)
+		}
+		rep := f.Probe().IP["东京 03"]
+		if rep.IP == "" {
+			t.Fatalf("expected IP probe to auto-trigger for 东京 03, got %+v", rep)
+		}
+		if !tt.HasText("45.76.211.38") {
+			t.Fatalf("expected IP result in view: %q", tt.Texts())
+		}
+	})
+
+	// 3. "unlock:<node>" switches to tabUnlock, selects node, and triggers unlock check.
+	t.Run("unlock-with-node", func(t *testing.T) {
+		f := fake.NewInstant()
+		e, _ := testEnv(f)
+		arg := "unlock:东京 03"
+		e.Arg = func(env.Page) string { a := arg; arg = ""; return a }
+		p := New(e)
+		tt := ui.NewTester(p.View, 1200, 800)
+		tt.Frame()
+		if p.tab != tabUnlock || p.target != "东京 03" {
+			t.Fatalf("tab=%d target=%q, want tabUnlock / 东京 03", p.tab, p.target)
+		}
+		rep := f.Probe().Unlock["东京 03"]
+		if len(rep.Results) == 0 {
+			t.Fatalf("expected unlock probe to auto-trigger for 东京 03, got %+v", rep)
+		}
+		if !tt.HasText("ChatGPT") {
+			t.Fatalf("expected unlock results in view: %q", tt.Texts())
+		}
+	})
+
+	// 4. "region" and "region:JP" switch to tabRegion and set region.
+	t.Run("region-with-cc", func(t *testing.T) {
+		f := fake.NewInstant()
+		e, _ := testEnv(f)
+		arg := "region:jp"
+		e.Arg = func(env.Page) string { a := arg; arg = ""; return a }
+		p := New(e)
+		tt := ui.NewTester(p.View, 1200, 800)
+		if p.tab != tabRegion || p.region != "JP" {
+			t.Fatalf("tab=%d region=%q, want tabRegion / JP", p.tab, p.region)
+		}
+		if !tt.HasText("开始探查") {
+			t.Fatalf("expected region tab: %q", tt.Texts())
+		}
+	})
+
+	// 5. Phone view respects deep-link arg cleanly.
+	t.Run("phone-view", func(t *testing.T) {
+		f := fake.NewInstant()
+		_ = f.SaveUIState(model.UIState{ProbeTab: "region"})
+		e, _ := testEnv(f)
+		e.Phone = true
+		arg := "ip"
+		e.Arg = func(env.Page) string { a := arg; arg = ""; return a }
+		p := New(e)
+		tt := ui.NewTester(p.View, 390, 844)
+		if p.tab != tabIP || !tt.HasText("出口信息") {
+			t.Fatalf("phone deep-link: tab=%d texts=%q", p.tab, tt.Texts())
+		}
+	})
+}
+
+// TestFormatReports covers report formatting for all four probe tabs.
+func TestFormatReports(t *testing.T) {
+	ts := time.Date(2026, 12, 8, 12, 30, 0, 0, time.UTC)
+
+	leak := formatLeakReport(model.LeakResult{
+		CheckedAt: ts,
+		Items: []model.LeakItem{{
+			Name:    "DNS",
+			Status:  model.LeakWarn,
+			Summary: "仅遵守系统代理的应用由澜流解析域名",
+			Detail:  "请开启 TUN 模式",
+			Rows:    []model.LeakRow{{Label: "系统解析器", Value: "1.1.1.1"}},
+		}},
+	})
+	for _, want := range []string{"# 泄漏检查报告", "2026-12-08 12:30:00", "## DNS — 部分", "系统解析器: 1.1.1.1", "> 请开启 TUN 模式"} {
+		if !strings.Contains(leak, want) {
+			t.Errorf("leak report missing %q:\n%s", want, leak)
+		}
+	}
+
+	ipRep := formatIPReport("东京 03", model.IPReport{
+		Target:    "东京 03",
+		IP:        "45.76.211.38",
+		Place:     &model.Place{Country: "JP", City: "东京"},
+		ASN:       "AS20473",
+		Org:       "Vultr",
+		Kind:      model.IPKindDatacenter,
+		Native:    model.NativeBroadcast,
+		NativeWhy: "注册地 US",
+		Colo:      "NRT",
+		Sources:   []string{"Cloudflare trace", "GeoLite2-ASN"},
+		CheckedAt: ts,
+		Risk: []model.RiskInfo{{
+			Source:       "ippure.com",
+			HasScore:     true,
+			Score:        42,
+			Residential:  false,
+			HasBroadcast: true,
+			Broadcast:    true,
+		}},
+	})
+	for _, want := range []string{"# IP 纯净度报告 · 东京 03", "45.76.211.38", "东京", "Vultr AS20473", "机房", "广播 (注册地 US)", "NRT", "## 风险评估", "42 / 100"} {
+		if !strings.Contains(ipRep, want) {
+			t.Errorf("ip report missing %q:\n%s", want, ipRep)
+		}
+	}
+
+	unlockRep := formatUnlockReport("东京 03", model.UnlockReport{
+		Target:    "东京 03",
+		CheckedAt: ts,
+		Results: []model.UnlockResult{
+			{Service: "ChatGPT", Status: model.UnlockYes, Region: "JP", Millis: 120},
+			{Service: "Netflix", Status: model.UnlockPartial, Region: "JP", Note: "仅自制剧", Millis: 210},
+		},
+	})
+	for _, want := range []string{"# 解锁检测报告 · 东京 03", "| ChatGPT | 可用 | 日本 | — | 120 ms |", "| Netflix | 仅自制剧 | 日本 | 仅自制剧 | 210 ms |"} {
+		if !strings.Contains(unlockRep, want) {
+			t.Errorf("unlock report missing %q:\n%s", want, unlockRep)
+		}
+	}
+
+	regionRep := formatRegionReport(model.RegionReport{
+		Country:    "JP",
+		WithUnlock: true,
+		CheckedAt:  ts,
+		Nodes: []model.RegionNode{{
+			Node:   "东京 03",
+			Delay:  85,
+			Probed: true,
+			Exit:   model.EndpointInfo{IP: "45.76.211.38", Place: &model.Place{Country: "JP", City: "东京"}},
+			Unlock: []model.UnlockResult{{Service: "ChatGPT", Status: model.UnlockYes}},
+		}},
+	}, model.ProxySnapshot{}, ui.SortOrder{Column: "delay"})
+	for _, want := range []string{"# 地区探查报告 · 日本", "| 东京 03 | 85 ms | 45.76.211.38 | 东京 | 1 / 1 可用 |"} {
+		if !strings.Contains(regionRep, want) {
+			t.Errorf("region report missing %q:\n%s", want, regionRep)
+		}
+	}
+}
+
+// TestCopyAndExportReport verifies 复制报告 copies to clipboard and 导出报告
+// writes the formatted report file and toasts success.
+func TestCopyAndExportReport(t *testing.T) {
+	f := fake.NewInstant()
+	e, r := testEnv(f)
+	p := New(e)
+	outPath := filepath.Join(t.TempDir(), "probe-report.md")
+	p.SetReportIO(
+		func(fn func()) { fn() },
+		func(defaultName string) (string, bool) { return outPath, true },
+	)
+	tt := ui.NewTester(p.View, 1200, 800)
+
+	// Before running any check, buttons are disabled and do nothing.
+	_ = tt.Click("复制报告")
+	if tt.Clipboard() != "" {
+		t.Fatalf("clipboard should be empty before any check, got %q", tt.Clipboard())
+	}
+
+	// Run leak check, then copy & export.
+	if err := tt.Click("开始检查"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("复制报告"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tt.Clipboard(), "# 泄漏检查报告") || !strings.Contains(tt.Clipboard(), "WebRTC") {
+		t.Fatalf("unexpected clipboard report: %q", tt.Clipboard())
+	}
+	if len(r.toasts) == 0 || r.toasts[len(r.toasts)-1] != "已复制" {
+		t.Fatalf("toasts = %v, want 已复制", r.toasts)
+	}
+
+	if err := tt.Click("导出报告"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read exported report: %v", err)
+	}
+	if !strings.Contains(string(data), "# 泄漏检查报告") {
+		t.Fatalf("exported file content: %q", string(data))
+	}
+	if len(r.toasts) == 0 || r.toasts[len(r.toasts)-1] != "已导出到 probe-report.md" {
+		t.Fatalf("toasts = %v, want 已导出到 probe-report.md", r.toasts)
 	}
 }

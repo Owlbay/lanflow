@@ -270,8 +270,9 @@ type UIState struct {
 	// ProxySort is the 代理 page's node order: "" (subscription order),
 	// "delay" or "name".
 	ProxySort          string
-	ProxyHideTimeout   bool // the 代理 page hides timed-out nodes
-	ProxyProvidersOpen bool // the 代理 page's 代理集合 section is expanded
+	ProxyHideTimeout   bool     // the 代理 page hides timed-out nodes
+	ProxyProvidersOpen bool     // the 代理 page's 代理集合 section is expanded
+	PinnedProxies      []string `json:"pinnedProxies,omitempty"` // favorite/pinned proxy names
 	// NetTab is the 网络 page's tab: "overview", "connectivity" or "dns";
 	// ProbeTab the 检测 page's: "leak", "ip", "unlock" or "region".
 	// "" or an unknown key = the first tab.

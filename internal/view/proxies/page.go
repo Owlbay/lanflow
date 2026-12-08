@@ -69,6 +69,8 @@ type Page struct {
 	view          int              // viewList or viewGrid, remembered
 	open          map[string]bool  // group expanded state, remembered across restarts
 	openInit      map[string]bool  // groups whose default state was decided
+	pinned        map[string]bool  // favorite/pinned node names, remembered across restarts
+	pinGen        uint64           // incremented on each pin/unpin to invalidate filterCache
 	loaded        bool             // open/view restored from API.UIState
 	provOpen      bool             // 代理集合 section expanded
 	scrollTo      string           // group to reveal after Navigate
@@ -121,6 +123,7 @@ type Page struct {
 // groupFilterKey invalidates a group's cached filter/sort or match-count entry.
 type groupFilterKey struct {
 	pxGen       uint64
+	pinGen      uint64
 	query       string
 	sort        int
 	hideTimeout bool
@@ -145,7 +148,7 @@ type nodeDelay struct {
 
 // New returns the page.
 func New(e *env.Env) *Page {
-	return &Page{e: e, open: map[string]bool{}, openInit: map[string]bool{}, pending: map[string]string{},
+	return &Page{e: e, open: map[string]bool{}, openInit: map[string]bool{}, pinned: map[string]bool{}, pending: map[string]string{},
 		filterCache: map[string]groupFilterEntry{},
 		icons:       map[string]ui.ImageSource{}, iconFail: map[string]bool{}, lists: map[string]*ui.ListState{},
 		iconBusy: map[string]bool{}, iconDone: map[string]image.Image{}, decode: func(fn func()) { go fn() },
@@ -170,6 +173,17 @@ func (p *Page) restore() {
 	p.sort = sortFromKey(u.ProxySort)
 	p.hideTimeout = u.ProxyHideTimeout
 	p.provOpen = u.ProxyProvidersOpen
+	for _, name := range u.PinnedProxies {
+		if name != "" {
+			if p.pinned == nil {
+				p.pinned = map[string]bool{}
+			}
+			p.pinned[name] = true
+		}
+	}
+	if len(p.pinned) > 0 {
+		p.pinGen++
+	}
 }
 
 // sortKeys are the stored names of the sort orders, by sort constant.
@@ -191,12 +205,52 @@ func (p *Page) persist() {
 	for name, o := range p.open {
 		open[name] = o
 	}
+	var pinned []string
+	if len(p.pinned) > 0 {
+		pinned = make([]string, 0, len(p.pinned))
+		for name, ok := range p.pinned {
+			if ok {
+				pinned = append(pinned, name)
+			}
+		}
+		slices.Sort(pinned)
+	}
 	grid := p.view == viewGrid
 	order, hide, prov := sortKeys[p.sort], p.hideTimeout, p.provOpen
 	p.e.SaveUIState("proxies", func(u *model.UIState) {
 		u.OpenGroups, u.ProxyGrid = open, grid
 		u.ProxySort, u.ProxyHideTimeout, u.ProxyProvidersOpen = order, hide, prov
+		u.PinnedProxies = pinned
 	})
+}
+
+// isPinned reports whether proxy name is starred/pinned by the user.
+func (p *Page) isPinned(name string) bool {
+	return p.pinned[name]
+}
+
+// togglePin flips a proxy's pinned state, invalidates filterCache via pinGen,
+// and persists UIState.
+func (p *Page) togglePin(name string) {
+	if p.pinned == nil {
+		p.pinned = map[string]bool{}
+	}
+	if p.pinned[name] {
+		delete(p.pinned, name)
+	} else {
+		p.pinned[name] = true
+	}
+	p.pinGen++
+	p.persist()
+}
+
+// setAllGroupsOpen expands or collapses all visible groups and persists the state.
+func (p *Page) setAllGroupsOpen(groups []model.ProxyGroup, open bool) {
+	for _, g := range groups {
+		p.open[g.Name] = open
+		p.openInit[g.Name] = true
+	}
+	p.persist()
 }
 
 // View draws the whole content area including the header.
@@ -249,6 +303,16 @@ func (p *Page) View(c *ui.Context) {
 		}
 		more := ui.Button(c, "").Label(i18n.T("更多")).Tooltip(i18n.T("更多"))
 		more.Children(func() { k.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
+			if st.HasSubscriptions && run {
+				vis := p.visibleGroups(px, st)
+				if m.Item(i18n.T("全部展开")).Disabled(len(vis) == 0).Chosen() {
+					p.setAllGroupsOpen(vis, true)
+				}
+				if m.Item(i18n.T("全部折叠")).Disabled(len(vis) == 0).Chosen() {
+					p.setAllGroupsOpen(vis, false)
+				}
+				m.Separator()
+			}
 			if m.Item(i18n.T("链式代理…")).Disabled(!st.HasSubscriptions).Chosen() {
 				p.openChains()
 			}
@@ -546,6 +610,7 @@ func (p *Page) countMatches(g model.ProxyGroup) int {
 		p.filterCache[g.Name] = groupFilterEntry{
 			key: groupFilterKey{
 				pxGen:       p.pxGen,
+				pinGen:      p.pinGen,
 				query:       p.query,
 				sort:        p.sort,
 				hideTimeout: p.hideTimeout,
@@ -564,6 +629,7 @@ func (p *Page) countMatches(g model.ProxyGroup) int {
 func (p *Page) filterNodes(g model.ProxyGroup, px model.ProxySnapshot) []string {
 	key := groupFilterKey{
 		pxGen:       p.pxGen,
+		pinGen:      p.pinGen,
 		query:       p.query,
 		sort:        p.sort,
 		hideTimeout: p.hideTimeout,
@@ -617,6 +683,28 @@ func (p *Page) filterNodes(g model.ProxyGroup, px model.ProxySnapshot) []string 
 		}
 	case sortName:
 		slices.Sort(nodes)
+	}
+	if len(p.pinned) > 0 && len(nodes) > 1 {
+		pinnedCount := 0
+		for _, n := range nodes {
+			if p.pinned[n] {
+				pinnedCount++
+			}
+		}
+		if pinnedCount > 0 && pinnedCount < len(nodes) {
+			ordered := make([]string, len(nodes))
+			pi, uiIdx := 0, pinnedCount
+			for _, n := range nodes {
+				if p.pinned[n] {
+					ordered[pi] = n
+					pi++
+				} else {
+					ordered[uiIdx] = n
+					uiIdx++
+				}
+			}
+			nodes = ordered
+		}
 	}
 	if len(nodes) == 0 {
 		nodes = []string{}
@@ -943,6 +1031,99 @@ func memberKind(n string, px model.ProxySnapshot, names map[string]bool) (proto 
 	return "", false, false
 }
 
+const sparkMaxSamples = 8
+
+// delaySparkColor maps a latency sample (ms, <=0 = timeout) smoothly across
+// success -> warning -> danger, matching env.DelayKind thresholds.
+func delaySparkColor(t *ui.Theme, ms int) ui.Color {
+	switch {
+	case ms <= 0:
+		return t.Danger
+	case ms <= 150:
+		return t.Success
+	case ms <= 350:
+		return t.Success.Mix(t.Warning, float32(ms-150)/200)
+	case ms <= 800:
+		return t.Warning.Mix(t.Danger, float32(ms-350)/450)
+	default:
+		return t.Danger
+	}
+}
+
+// delaySparkline draws a compact mini bar sparkline for recent latency samples
+// (newest last, <=0 = timeout). Pure painting with zero heap allocations.
+func delaySparkline(c *ui.Context, history []int, compact bool) {
+	n := len(history)
+	if n < 2 {
+		return
+	}
+	if n > sparkMaxSamples {
+		history = history[n-sparkMaxSamples:]
+		n = sparkMaxSamples
+	}
+	var samples [sparkMaxSamples]int
+	copy(samples[:], history)
+	maxOK := 150
+	for i := range n {
+		if samples[i] > maxOK {
+			maxOK = samples[i]
+		}
+	}
+	t := c.Theme()
+	w, h, gap := float32(34), float32(14), float32(1.5)
+	if compact {
+		w, h, gap = 23, 12, 1
+	}
+	ui.Box(c).Size(w, h).Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
+		bw := (r.W - gap*float32(sparkMaxSamples-1)) / float32(sparkMaxSamples)
+		if bw < 1 {
+			bw = 1
+		}
+		startX := r.X + float32(sparkMaxSamples-n)*(bw+gap)
+		for i := range n {
+			x := startX + float32(i)*(bw+gap)
+			d := samples[i]
+			if d <= 0 {
+				pt.Fill(ui.Rect{X: x, Y: r.Y, W: bw, H: r.H}, t.Danger.Alpha(0.8), 1)
+				continue
+			}
+			frac := min(max(float32(d)/float32(maxOK), 0.18), 1.0)
+			bh := max(2, r.H*frac)
+			pt.Fill(ui.Rect{X: x, Y: r.Y + r.H - bh, W: bw, H: bh}, delaySparkColor(t, d), 1)
+		}
+	})
+}
+
+// pinBadge draws a subtle star indicator for pinned/favorite nodes.
+func (p *Page) pinBadge(c *ui.Context) {
+	t := c.Theme()
+	ui.Text(c, "★").FontSize(11).TextColor(t.Warning).Tooltip(i18n.T("已置顶")).SingleLine().Shrink(0)
+}
+
+// nodeContextMenu builds the desktop right-click menu for a node or group member:
+// pin/unpin, copy name, test delay, probe node, followed by chain actions.
+func (p *Page) nodeContextMenu(c *ui.Context, m *ui.Menu, g model.ProxyGroup, n string, builtin, isGroup bool, px model.ProxySnapshot, names map[string]bool) {
+	pinLabel := i18n.T("收藏置顶")
+	if p.isPinned(n) {
+		pinLabel = i18n.T("取消置顶")
+	}
+	if m.Item(pinLabel).Chosen() {
+		p.togglePin(n)
+	}
+	if m.Item(i18n.T("复制节点名")).Chosen() {
+		c.WriteClipboard(n)
+		p.e.Toast(i18n.T("已复制"), false)
+	}
+	if m.Item(i18n.T("测速")).Disabled(builtin).Chosen() {
+		name := n
+		p.e.Run(func() error { return p.e.API.TestProxyDelay(name) }, "")
+	}
+	if m.Item(i18n.T("探测该节点")).Disabled(builtin || isGroup || profile.IsReservedName(n)).Chosen() {
+		p.e.Navigate(env.Probe, "ip:"+n)
+	}
+	p.nodeChainMenu(m, g, n, px, names)
+}
+
 // cell draws one member as a compact grid tile: name on top, protocol and
 // delay below; the current member is tinted and gets the dot/标签 as in the
 // list. Choosing the node and testing its delay are sibling buttons, not
@@ -951,11 +1132,11 @@ func (p *Page) cell(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 	t := c.Theme()
 	k := p.e.Kit
 	pr := px.Proxies[n]
-	proto, _, builtin := memberKind(n, px, names)
+	proto, isGroup, builtin := memberKind(n, px, names)
 	cur := n == now
 
 	tile := ui.Row(c.Key("cell:"+n)).Radius(8).Border(1, t.Border).AlignItems(ui.Stretch).MinHeight(56).Clip().
-		ContextMenu(func(m *ui.Menu) { p.nodeChainMenu(m, g, n, px, names) })
+		ContextMenu(func(m *ui.Menu) { p.nodeContextMenu(c, m, g, n, builtin, isGroup, px, names) })
 	selHovered, selClicked := false, false
 	tile.Children(func() {
 		var sel ui.Element
@@ -975,6 +1156,9 @@ func (p *Page) cell(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 					} else {
 						radio.Border(1.5, t.TextMuted.Alpha(0.6))
 					}
+				}
+				if p.isPinned(n) {
+					p.pinBadge(c)
 				}
 				ui.Text(c, n).FontSize(12).FontWeight(500).SingleLine().Shrink(1).Tooltip(n)
 				if !selectable && cur {
@@ -996,11 +1180,16 @@ func (p *Page) cell(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 				return
 			}
 			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).
-				Padding(1, 4).Radius(4).Cursor(ui.CursorPointer)
+				Padding(1, 4).Radius(4).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 			if d.Hovered() {
 				d.Background(t.SurfaceHover).Tooltip(delayTooltip(pr))
 			}
-			d.Children(func() { k.Delay(c, pr.Delay, pr.Testing) })
+			d.Children(func() {
+				if len(pr.DelayHistory) >= 2 && !pr.Testing {
+					delaySparkline(c, pr.DelayHistory, true)
+				}
+				k.Delay(c, pr.Delay, pr.Testing)
+			})
 			if d.Clicked() {
 				name := n
 				p.e.Run(func() error { return p.e.API.TestProxyDelay(name) }, "")
@@ -1035,21 +1224,56 @@ func (p *Page) providers(c *ui.Context, provs []model.ProxyProvider, px model.Pr
 		box.Border(0, ui.Transparent).Radius(env.PhoneRadius)
 	}
 	box.Children(func() {
+		var parts ui.CollapsibleParts
 		wasOpen := p.provOpen
-		parts := ui.CollapsibleBase(c.Key("coll"), &p.provOpen)
+		anyUpdating := false
+		anyUpdatable := false
+		for _, pv := range provs {
+			if pv.VehicleType == "HTTP" || pv.VehicleType == "File" {
+				anyUpdatable = true
+			}
+			if pv.Updating {
+				anyUpdating = true
+			}
+		}
+		ui.Row(c).AlignItems(ui.Center).Gap(4).Padding(0, 8, 0, 0).Children(func() {
+			parts = ui.CollapsibleBase(c.Key("coll"), &p.provOpen)
+			parts.Trigger.Grow(1).MinHeight(40).Padding(6, 12).Gap(8).AlignItems(ui.Center).Label(i18n.T("代理集合"))
+			if p.e.Phone {
+				parts.Trigger.MinHeight(env.TouchSize+8).Padding(8, 14)
+			}
+			parts.Trigger.Children(func() {
+				ui.Box(c).TextColor(t.TextMuted).Children(func() { k.Icon(c, "chevron", 12) }).Rotate(90 * parts.Progress())
+				ui.Text(c, i18n.T("代理集合")).FontSize(13).FontWeight(600).SingleLine()
+				ui.Text(c, i18n.Tf("%d 个代理集合", len(provs))).FontSize(12).TextColor(t.TextMuted).SingleLine().
+					Tooltip(i18n.Tn(len(provs), "%d 个 proxy-provider", len(provs)))
+			})
+			if anyUpdatable {
+				var upAll ui.Element
+				if p.e.Phone {
+					upAll = ui.ButtonBase(c.Key("update-all-provs")).Size(env.TouchSize, env.TouchSize).
+						Radius(env.TouchSize/2).Center().TextColor(t.Accent).Cursor(ui.CursorPointer)
+				} else {
+					upAll = ui.Button(c.Key("update-all-provs"), "")
+				}
+				upAll.Label(i18n.T("更新全部代理集合")).Tooltip(i18n.T("更新全部代理集合")).Disabled(anyUpdating).Children(func() {
+					if anyUpdating {
+						ui.Spinner(c).Size(12, 12)
+					} else {
+						k.Icon(c, "refresh", 14)
+					}
+					if !p.e.Phone {
+						ui.Text(c, i18n.T("更新全部代理集合")).FontSize(12).SingleLine()
+					}
+				})
+				if upAll.Clicked() {
+					p.e.Run(p.e.API.UpdateAllProxyProviders, i18n.T("已更新全部代理集合"))
+				}
+			}
+		})
 		if p.provOpen != wasOpen {
 			p.persist()
 		}
-		parts.Trigger.MinHeight(40).Padding(6, 12).Gap(8).AlignItems(ui.Center).Label(i18n.T("代理集合"))
-		if p.e.Phone {
-			parts.Trigger.MinHeight(env.TouchSize+8).Padding(8, 14)
-		}
-		parts.Trigger.Children(func() {
-			ui.Box(c).TextColor(t.TextMuted).Children(func() { k.Icon(c, "chevron", 12) }).Rotate(90 * parts.Progress())
-			ui.Text(c, i18n.T("代理集合")).FontSize(13).FontWeight(600).SingleLine()
-			ui.Text(c, i18n.Tf("%d 个代理集合", len(provs))).FontSize(12).TextColor(t.TextMuted).SingleLine().
-				Tooltip(i18n.Tn(len(provs), "%d 个 proxy-provider", len(provs)))
-		})
 		parts.Panel(func() {
 			ui.Column(c).Padding(0, 6, 6, 6).Children(func() {
 				ui.Box(c).Height(1).Background(t.Border).Margin(0, 6, 4, 6)
@@ -1148,11 +1372,11 @@ func (p *Page) node(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 	t := c.Theme()
 	k := p.e.Kit
 	pr := px.Proxies[n]
-	proto, _, builtin := memberKind(n, px, names)
+	proto, isGroup, builtin := memberKind(n, px, names)
 	cur := n == now
 
 	row := ui.Row(c.Key("node:" + n)).Height(nodeRowH).AlignItems(ui.Stretch).Radius(6).Clip().
-		ContextMenu(func(m *ui.Menu) { p.nodeChainMenu(m, g, n, px, names) })
+		ContextMenu(func(m *ui.Menu) { p.nodeContextMenu(c, m, g, n, builtin, isGroup, px, names) })
 	selHovered := false
 	selClicked := false
 
@@ -1175,6 +1399,9 @@ func (p *Page) node(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 			} else {
 				ui.Box(c).Size(14, 14).Shrink(0)
 			}
+			if p.isPinned(n) {
+				p.pinBadge(c)
+			}
 			ui.Text(c, n).FontSize(13).SingleLine().Shrink(1).Tooltip(n)
 			if !selectable && cur {
 				k.Tag(c, i18n.T("当前"), "accent")
@@ -1196,11 +1423,16 @@ func (p *Page) node(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 		}
 		ui.Box(c).Padding(0, 8, 0, 2).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
 			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).
-				Padding(2, 6).Radius(4).MinWidth(56).AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer)
+				Padding(2, 6).Radius(4).MinWidth(56).Gap(6).AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer)
 			if d.Hovered() {
 				d.Background(t.SurfaceHover).Tooltip(delayTooltip(pr))
 			}
-			d.Children(func() { k.Delay(c, pr.Delay, pr.Testing) })
+			d.Children(func() {
+				if len(pr.DelayHistory) >= 2 && !pr.Testing {
+					delaySparkline(c, pr.DelayHistory, false)
+				}
+				k.Delay(c, pr.Delay, pr.Testing)
+			})
 			if d.Clicked() {
 				name := n
 				p.e.Run(func() error { return p.e.API.TestProxyDelay(name) }, "")

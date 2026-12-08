@@ -70,11 +70,20 @@ type Page struct {
 
 	leakDomain string           // optional domain for the DNS comparison of 泄漏检查
 	leakOpen   map[string]*bool // 泄漏检查 items whose details are expanded, by name
+
+	async    func(fn func())                          // runs report export off the UI thread; tests make it synchronous
+	saveFile func(defaultName string) (string, bool) // opens save dialog for exporting report; tests replace it
 }
 
 // New returns the page.
 func New(e *env.Env) *Page {
-	p := &Page{e: e, regionSort: ui.SortOrder{Column: "delay"}, leakOpen: map[string]*bool{}}
+	p := &Page{
+		e:          e,
+		regionSort: ui.SortOrder{Column: "delay"},
+		leakOpen:   map[string]*bool{},
+		async:      func(fn func()) { go fn() },
+		saveFile:   defaultSaveFile,
+	}
 	p.regionList.Sort = &p.regionSort
 	return p
 }
@@ -169,39 +178,108 @@ func targetLabel(t string) string {
 	return t
 }
 
+// consumeArg handles deep-link navigation arguments for the 检测 page:
+//   - "leak" -> switch to 泄漏检查
+//   - "ip" / "ip:<node>" -> switch to IP 纯净度, optionally select node and trigger offline IP probe
+//   - "unlock" / "unlock:<node>" -> switch to 解锁检测, optionally select node and trigger unlock check
+//   - "region" / "region:<cc>" -> switch to 地区探查, optionally select country code
+//
+// Always call p.restore() before consumeArg so a persisted ProbeTab never
+// overwrites the deep-link destination.
+func (p *Page) consumeArg(st model.Status, snap model.ProxySnapshot) {
+	if p.e.Arg == nil {
+		return
+	}
+	arg := strings.TrimSpace(p.e.Arg(env.Probe))
+	if arg == "" {
+		return
+	}
+	kind, val, hasVal := strings.Cut(arg, ":")
+	val = strings.TrimSpace(val)
+	running := st.Core == model.CoreRunning
+	switch kind {
+	case "leak":
+		p.tab = tabLeak
+		p.persist()
+	case "ip":
+		p.tab = tabIP
+		if hasVal && val != "" {
+			p.target = val
+		}
+		p.persist()
+		if hasVal && val != "" {
+			target := p.current(snap, st)
+			if target == val && (running || target == model.ProbeDirect) {
+				if rep := p.e.API.Probe().IP[target]; !rep.Running {
+					p.e.Run(func() error { return p.e.API.ProbeIP(target, false) }, "")
+				}
+			}
+		}
+	case "unlock":
+		p.tab = tabUnlock
+		if hasVal && val != "" {
+			p.target = val
+		}
+		p.persist()
+		if hasVal && val != "" {
+			target := p.current(snap, st)
+			if target == val && (running || target == model.ProbeDirect) {
+				if rep := p.e.API.Probe().Unlock[target]; !rep.Running {
+					p.e.Run(func() error { return p.e.API.ProbeUnlock(target) }, "")
+				}
+			}
+		}
+	case "region":
+		p.tab = tabRegion
+		if hasVal && val != "" {
+			p.region = strings.ToUpper(val)
+			p.regionName = ""
+		}
+		p.persist()
+	}
+}
+
 // View draws the whole content area including the header.
 func (p *Page) View(c *ui.Context) {
 	e, t := p.e, c.Theme()
 	p.restore()
 	st := e.API.Status()
 	snap := e.API.Proxies()
+	p.consumeArg(st, snap)
 	running := st.Core == model.CoreRunning
 	target := p.current(snap, st)
-	ui.Column(c).Fill().Children(func() {
-		e.Kit.Header(c, i18n.T("检测"), "", func() {
-			if !targetTab(p.tab) {
-				return
-			}
-			ui.Text(c, i18n.T("出口")).FontSize(12).TextColor(t.TextMuted)
-			opts := targets(snap)
-			labels := make([]string, len(opts))
-			for i, o := range opts {
-				labels[i] = targetLabel(o)
-			}
-			p.targetLabel = targetLabel(target)
-			sel := ui.Select(c.Key("target"), &p.targetLabel, labels).Label(i18n.T("出口"))
-			if e.Phone {
-				// A long node name gives way on a narrow screen.
-				sel.Shrink(1).MaxWidth(260)
-			}
-			if sel.Changed() {
-				for i, l := range labels {
-					if l == p.targetLabel {
-						p.target = opts[i]
+	hasRep := p.hasReport(snap, target)
+	var headerTools func()
+	if !e.Phone || targetTab(p.tab) || hasRep {
+		headerTools = func() {
+			if targetTab(p.tab) {
+				ui.Text(c, i18n.T("出口")).FontSize(12).TextColor(t.TextMuted)
+				opts := targets(snap)
+				labels := make([]string, len(opts))
+				for i, o := range opts {
+					labels[i] = targetLabel(o)
+				}
+				p.targetLabel = targetLabel(target)
+				sel := ui.Select(c.Key("target"), &p.targetLabel, labels).Label(i18n.T("出口"))
+				if e.Phone {
+					// A long node name gives way on a narrow screen.
+					sel.Shrink(1).MaxWidth(260)
+				}
+				if sel.Changed() {
+					for i, l := range labels {
+						if l == p.targetLabel {
+							p.target = opts[i]
+						}
 					}
 				}
 			}
-		})
+			if !e.Phone || hasRep {
+				p.reportTools(c, snap, target, hasRep)
+			}
+		}
+	}
+	ui.Column(c).Fill().Children(func() {
+		e.Kit.Header(c, i18n.T("检测"), "", headerTools)
 		body := ui.Column(c).Grow(1).Padding(0, 24, 16, 24).Gap(12)
 		if e.Phone {
 			body.Padding(0, 16, 16, 16)

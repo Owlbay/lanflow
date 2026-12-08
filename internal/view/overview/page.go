@@ -4,7 +4,9 @@
 package overview
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 	"sync"
@@ -23,12 +25,16 @@ import (
 type Page struct {
 	e *env.Env
 
-	mu           sync.Mutex
-	pendingCore  *bool // optimistic switch states while an action runs
-	pendingProxy *bool
-	pendingMode  *model.Mode
-	probing      bool
-	side         float32 // the side column's share in percent, 0 = sideDefault (divider.go), remembered in the UI state
+	mu            sync.Mutex
+	pendingCore   *bool // optimistic switch states while an action runs
+	pendingProxy  *bool
+	pendingMode   *model.Mode
+	probing       bool
+	testingAll    bool   // header 全部测速 running
+	updatingSub   bool   // header 更新订阅 (all) running
+	updatingSubID string // subscription ID currently updating inline/header
+	restarting    bool   // header 重启内核 running
+	side          float32 // the side column's share in percent, 0 = sideDefault (divider.go), remembered in the UI state
 
 	flows     map[string]*flow // exit map animation state by route group
 	land      landCache
@@ -56,7 +62,11 @@ func ProxyCommand(port int, goos string) string { return env.ShellCommandFor(por
 func (p *Page) View(c *ui.Context) {
 	k := p.e.Kit
 	st := p.e.API.Status()
-	k.Header(c, i18n.T("概览"), "", nil)
+	var tools func()
+	if st.HasSubscriptions && !(env.PhoneUI && p.e.Phone) {
+		tools = func() { p.headerTools(c, st) }
+	}
+	k.Header(c, i18n.T("概览"), "", tools)
 	if !st.HasSubscriptions {
 		p.emptyState(c, st)
 		return
@@ -106,6 +116,160 @@ func (p *Page) View(c *ui.Context) {
 			})
 		})
 	})
+}
+
+// headerTools draws high-frequency quick actions in the desktop overview header:
+// 全部测速, 更新订阅 and 重启内核.
+func (p *Page) headerTools(c *ui.Context, st model.Status) {
+	k := p.e.Kit
+	p.mu.Lock()
+	testingAll, updatingSub, updatingSubID, restarting := p.testingAll, p.updatingSub, p.updatingSubID, p.restarting
+	p.mu.Unlock()
+	running := st.Core == model.CoreRunning
+	cur := p.currentSub()
+	subBusy := updatingSub || st.SubsUpdatingTotal > 0 || (cur != nil && (cur.Updating || updatingSubID == cur.ID))
+
+	testBtn := ui.Button(c.Key("quick-test"), "").Label(i18n.T("全部测速")).Tooltip(i18n.T("测试全部节点延迟")).Disabled(!running || testingAll)
+	testBtn.Children(func() {
+		if testingAll {
+			ui.Spinner(c).Size(12, 12)
+		} else {
+			k.Icon(c, "bolt", 13)
+		}
+		ui.Text(c, i18n.T("全部测速")).SingleLine()
+	})
+	if testBtn.Clicked() {
+		p.testAllDelays()
+	}
+
+	subTip := i18n.T("更新全部订阅")
+	if cur != nil {
+		if cur.Source == "file" {
+			subTip = i18n.T("更新（重新读取文件）")
+		} else {
+			subTip = i18n.Tf("更新「%s」", cur.Name)
+		}
+	}
+	subBtn := ui.Button(c.Key("quick-sub"), "").Label(i18n.T("更新订阅")).Tooltip(subTip).Disabled(!st.HasSubscriptions || subBusy)
+	subBtn.Children(func() {
+		if subBusy {
+			ui.Spinner(c).Size(12, 12)
+		} else {
+			k.Icon(c, "refresh", 13)
+		}
+		ui.Text(c, i18n.T("更新订阅")).SingleLine()
+	})
+	if subBtn.Clicked() {
+		if cur != nil {
+			p.updateSub(*cur)
+		} else {
+			p.updateAllSubs()
+		}
+	}
+
+	restartBtn := ui.Button(c.Key("quick-restart"), "").Label(i18n.T("重启内核")).Tooltip(i18n.T("重启内核")).Disabled(!running || restarting)
+	restartBtn.Children(func() {
+		if restarting {
+			ui.Spinner(c).Size(12, 12)
+		} else {
+			k.Icon(c, "power", 13)
+		}
+		ui.Text(c, i18n.T("重启内核")).SingleLine()
+	})
+	if restartBtn.Clicked() {
+		p.restartCore()
+	}
+}
+
+// currentSub returns a copy of the active subscription, or nil if none is selected.
+func (p *Page) currentSub() *model.Subscription {
+	for _, s := range p.e.API.Subscriptions() {
+		if s.Current {
+			cp := s
+			return &cp
+		}
+	}
+	return nil
+}
+
+func (p *Page) testAllDelays() {
+	p.mu.Lock()
+	if p.testingAll {
+		p.mu.Unlock()
+		return
+	}
+	p.testingAll = true
+	p.mu.Unlock()
+	p.e.Run(func() error {
+		err := p.e.API.TestAllDelays()
+		p.mu.Lock()
+		p.testingAll = false
+		p.mu.Unlock()
+		return err
+	}, i18n.T("测速完成"))
+}
+
+func (p *Page) updateSub(s model.Subscription) {
+	p.mu.Lock()
+	if p.updatingSubID == s.ID {
+		p.mu.Unlock()
+		return
+	}
+	p.updatingSubID = s.ID
+	p.mu.Unlock()
+	ok := i18n.Tf("已更新「%s」", s.Name)
+	if s.Source == "file" {
+		ok = i18n.Tf("已重新读取「%s」", s.Name)
+	}
+	p.e.Run(func() error {
+		err := p.e.API.UpdateSubscription(s.ID)
+		p.mu.Lock()
+		if p.updatingSubID == s.ID {
+			p.updatingSubID = ""
+		}
+		p.mu.Unlock()
+		switch {
+		case err == nil:
+			p.e.Toast(ok, false)
+		case errors.Is(err, app.ErrInvalidConfig):
+			return nil
+		}
+		return err
+	}, "")
+}
+
+func (p *Page) updateAllSubs() {
+	p.mu.Lock()
+	if p.updatingSub {
+		p.mu.Unlock()
+		return
+	}
+	p.updatingSub = true
+	p.mu.Unlock()
+	p.e.Run(func() error {
+		err := p.e.API.UpdateAllSubscriptions()
+		p.mu.Lock()
+		p.updatingSub = false
+		p.mu.Unlock()
+		return err
+	}, i18n.T("订阅已更新"))
+}
+
+func (p *Page) restartCore() {
+	p.mu.Lock()
+	if p.restarting {
+		p.mu.Unlock()
+		return
+	}
+	p.restarting = true
+	p.mu.Unlock()
+	p.e.Run(func() error {
+		err := p.e.API.RestartCore()
+		p.mu.Lock()
+		p.restarting = false
+		p.mu.Unlock()
+		return err
+	}, i18n.T("内核已重启"))
 }
 
 // emptyState is the first-run guide (no subscriptions yet).
@@ -451,56 +615,84 @@ func cardTitle(c *ui.Context, title string, right func()) {
 
 func (p *Page) subscriptionCard(c *ui.Context, st model.Status) {
 	t := c.Theme()
-	var cur *model.Subscription
-	for _, s := range p.e.API.Subscriptions() {
-		if s.Current {
-			cp := s
-			cur = &cp
-			break
-		}
-	}
-	cd := env.Clickable(card(c).Shrink(0), i18n.T("当前订阅，打开订阅页"))
-	cd.Children(func() {
-		cardTitle(c, i18n.T("当前订阅"), func() { ui.Text(c, "›").TextColor(t.TextMuted) })
-		name := "—"
-		if cur != nil {
-			name = cur.Name
-		}
-		ui.Text(c, name).FontSize(17).FontWeight(600).SingleLine().Tooltip(name)
-		if cur == nil {
-			ui.Text(c, i18n.T("尚未选择订阅")).FontSize(12).TextColor(t.TextMuted)
-			return
-		}
-		// Traffic on the left, the expiry on the right: the expiry shows
-		// even when the total traffic is unknown (docs/design.md §5.1 当前订阅).
-		used := cur.Upload + cur.Download
-		// Wraps rather than truncates: in a narrow side column the expiry
-		// goes under the traffic.
-		ui.Row(c).Gap(8).Wrap().Justify(ui.SpaceBetween).Children(func() {
-			traffic := i18n.T("无流量信息")
-			switch {
-			case cur.Total > 0:
-				traffic = i18n.Tf("已用 %s / %s GB", env.FmtGB(used), env.FmtGB(cur.Total))
-			case cur.Source == "file":
-				traffic = i18n.T("本地文件 · 无流量信息")
+	cur := p.currentSub()
+	p.mu.Lock()
+	updatingID := p.updatingSubID
+	p.mu.Unlock()
+
+	card(c).Shrink(0).Children(func() {
+		// Title row with sibling inline refresh button and chevron link so no
+		// interactive control is nested inside env.Clickable.
+		ui.Row(c).Gap(6).AlignItems(ui.Center).MinHeight(24).Children(func() {
+			ui.Text(c, i18n.T("当前订阅")).FontSize(13).FontWeight(600).SingleLine()
+			ui.Spacer(c)
+			if cur != nil {
+				sub := *cur
+				busy := sub.Updating || updatingID == sub.ID
+				tip := i18n.Tf("更新「%s」", sub.Name)
+				if sub.Source == "file" {
+					tip = i18n.T("更新（重新读取文件）")
+				}
+				ref := ui.Button(c.Key("sub-refresh"), "").Label(i18n.T("更新当前订阅")).Tooltip(tip).Padding(2, 6).Disabled(busy).Shrink(0)
+				ref.Children(func() {
+					if busy {
+						ui.Spinner(c).Size(12, 12).Label(i18n.T("更新中"))
+					} else {
+						p.e.Kit.Icon(c, "refresh", 12)
+					}
+				})
+				if ref.Clicked() {
+					p.updateSub(sub)
+				}
 			}
-			ui.Text(c, traffic).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Tooltip(traffic)
-			if !cur.Expire.IsZero() {
-				txt, col := expiryText(cur.Expire, time.Now(), t)
-				ui.Text(c, txt).FontSize(12).TextColor(col).FontFeatures("tnum").SingleLine()
+			chev := env.Clickable(ui.Text(c, "›").TextColor(t.TextMuted).Padding(0, 2), i18n.T("打开订阅页"))
+			if chev.Clicked() {
+				p.e.Navigate(env.Subs, "")
 			}
 		})
-		if cur.Total > 0 {
-			frac := float64(used) / float64(cur.Total)
-			bar := ui.Progress(c, min(1, frac)).Label(i18n.T("已用流量"))
-			if frac > 0.85 {
-				bar.TextColor(t.Warning)
+
+		body := env.ClickableColumn(c, i18n.T("当前订阅，打开订阅页")).Gap(8)
+		body.Children(func() {
+			name := "—"
+			if cur != nil {
+				name = cur.Name
 			}
+			ui.Text(c, name).FontSize(17).FontWeight(600).SingleLine().Tooltip(name)
+			if cur == nil {
+				ui.Text(c, i18n.T("尚未选择订阅")).FontSize(12).TextColor(t.TextMuted)
+				return
+			}
+			// Traffic on the left, the expiry on the right: the expiry shows
+			// even when the total traffic is unknown (docs/design.md §5.1 当前订阅).
+			used := cur.Upload + cur.Download
+			// Wraps rather than truncates: in a narrow side column the expiry
+			// goes under the traffic.
+			ui.Row(c).Gap(8).Wrap().Justify(ui.SpaceBetween).Children(func() {
+				traffic := i18n.T("无流量信息")
+				switch {
+				case cur.Total > 0:
+					traffic = i18n.Tf("已用 %s / %s GB", env.FmtGB(used), env.FmtGB(cur.Total))
+				case cur.Source == "file":
+					traffic = i18n.T("本地文件 · 无流量信息")
+				}
+				ui.Text(c, traffic).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Tooltip(traffic)
+				if !cur.Expire.IsZero() {
+					txt, col := expiryText(cur.Expire, time.Now(), t)
+					ui.Text(c, txt).FontSize(12).TextColor(col).FontFeatures("tnum").SingleLine()
+				}
+			})
+			if cur.Total > 0 {
+				frac := float64(used) / float64(cur.Total)
+				bar := ui.Progress(c, min(1, frac)).Label(i18n.T("已用流量"))
+				if frac > 0.85 {
+					bar.TextColor(t.Warning)
+				}
+			}
+		})
+		if body.Clicked() {
+			p.e.Navigate(env.Subs, "")
 		}
 	})
-	if cd.Clicked() {
-		p.e.Navigate(env.Subs, "")
-	}
 }
 
 // expiryText is the subscription's expiry label and colour: red once
@@ -581,25 +773,111 @@ func bigNumber(c *ui.Context, arrow string, v int64, run bool) {
 	})
 }
 
+// chartSample describes a single hovered sample on the live speed chart.
+type chartSample struct {
+	Index  int
+	AgoSec int
+	Down   int64
+	Up     int64
+	X      float32 // normalized horizontal position in [0, 1]
+}
+
+// speedChartBounds returns the max download/upload rates and the Y-axis scale
+// denominators (sd for download, su for upload).
+func speedChartBounds(up, down []int64) (maxD, maxU int64, sd, su float32) {
+	maxD, maxU = 1, 1
+	for _, v := range down {
+		maxD = max(maxD, v)
+	}
+	for _, v := range up {
+		maxU = max(maxU, v)
+	}
+	return maxD, maxU, float32(maxD) * 1.15, float32(maxU) * 1.6
+}
+
+// peakSpeedScale returns the Y-axis top speed (matching sd = maxD*1.15) in
+// bytes/sec, or 0 when all download samples are zero.
+func peakSpeedScale(down []int64) int64 {
+	var rawMax int64
+	for _, v := range down {
+		rawMax = max(rawMax, v)
+	}
+	if rawMax <= 0 {
+		return 0
+	}
+	return max(rawMax, int64(math.Round(float64(rawMax)*1.15)))
+}
+
+// formatPeakScale formats the speed chart's Y-axis top label (e.g. "4.6 MB/s").
+func formatPeakScale(down []int64) string {
+	return env.FmtSpeed(peakSpeedScale(down))
+}
+
+// speedHoverSample maps a pointer X position px within a chart of width w to
+// the nearest sample in down (and the corresponding sample in up, right-aligned).
+func speedHoverSample(px, w float32, up, down []int64) (chartSample, bool) {
+	n := len(down)
+	if n < 2 || w <= 0 || px < 0 || px > w {
+		return chartSample{}, false
+	}
+	idx := int(math.Round(float64(px/w) * float64(n-1)))
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= n {
+		idx = n - 1
+	}
+	var u int64
+	if m := len(up); m > 0 {
+		if uiIdx := m - 1 - (n - 1 - idx); uiIdx >= 0 && uiIdx < m {
+			u = up[uiIdx]
+		}
+	}
+	return chartSample{
+		Index:  idx,
+		AgoSec: n - 1 - idx,
+		Down:   down[idx],
+		Up:     u,
+		X:      float32(idx) / float32(n-1),
+	}, true
+}
+
+// formatHoverReadout formats a hovered speed chart sample for the inline readout.
+func formatHoverReadout(s chartSample) string {
+	when := i18n.T("现在")
+	if s.AgoSec > 0 {
+		when = i18n.Tf("%d 秒前", s.AgoSec)
+	}
+	return fmt.Sprintf("%s · ↓ %s · ↑ %s", when, env.FmtSpeed(s.Down), env.FmtSpeed(s.Up))
+}
+
 // speedChart draws the last 60 seconds: down as an area + line, up as a
-// dashed line scaled to half the height.
+// dashed line scaled to half the height, with a subtle peak Y-axis scale label
+// and pointer hover crosshair + inline readout.
 func (pg *Page) speedChart(c *ui.Context, up, down []int64, run bool) {
 	t := c.Theme()
-	ui.Box(c).Height(48).Draw(func(p *ui.Painter, r ui.Rect) {
+	box := ui.Box(c.Key("speed-chart")).Height(48).FillWidth().Label(i18n.T("实时速度"))
+	px, _, over := box.PointerPosition()
+	hovering := run && len(down) >= 2 && (box.Hovered() || over)
+	var hovered chartSample
+	var hasHover bool
+	if hovering {
+		if w := box.Bounds().W; w > 0 {
+			hovered, hasHover = speedHoverSample(px, w, up, down)
+		}
+	}
+	peakLabel := ""
+	if run && len(down) >= 2 {
+		peakLabel = formatPeakScale(down)
+	}
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		for _, f := range []float32{.25, .5, .75} {
 			p.Line(r.X, r.Y+r.H*f, r.X+r.W, r.Y+r.H*f, 1, t.Border)
 		}
 		if !run || len(down) < 2 {
 			return
 		}
-		var maxD, maxU int64 = 1, 1
-		for _, v := range down {
-			maxD = max(maxD, v)
-		}
-		for _, v := range up {
-			maxU = max(maxU, v)
-		}
-		sd, su := float32(maxD)*1.15, float32(maxU)*1.6
+		_, _, sd, su := speedChartBounds(up, down)
 		line := pg.chartLine.Reset()
 		area := pg.chartArea.Reset()
 		n := len(down)
@@ -631,8 +909,28 @@ func (pg *Page) speedChart(c *ui.Context, up, down []int64, run bool) {
 			}
 			p.StrokePath(ul.Dash(0, 3, 3), 1.2, t.TextMuted)
 		}
+		if peakLabel != "" {
+			p.Text(r.X+2, r.Y+1, peakLabel, 10, t.TextMuted.Alpha(0.75))
+		}
+		if hovering {
+			if s, ok := speedHoverSample(px, r.W, up, down); ok {
+				hx := r.X + r.W*s.X
+				p.Line(hx, r.Y, hx, r.Y+r.H, 1, t.TextMuted.Alpha(0.45))
+				if len(up) >= 2 {
+					hyU := r.Y + r.H - r.H*0.5*float32(s.Up)/su
+					p.Fill(ui.Rect{X: hx - 2.5, Y: hyU - 2.5, W: 5, H: 5}, t.TextMuted, 2.5)
+				}
+				hyD := r.Y + r.H - r.H*float32(s.Down)/sd
+				p.Fill(ui.Rect{X: hx - 4.5, Y: hyD - 4.5, W: 9, H: 9}, t.Surface, 4.5)
+				p.Fill(ui.Rect{X: hx - 3, Y: hyD - 3, W: 6, H: 6}, t.Accent, 3)
+			}
+		}
 	})
 	ui.Row(c).Children(func() {
+		if hasHover {
+			ui.Text(c, formatHoverReadout(hovered)).FontSize(10).TextColor(t.Text).FontFeatures("tnum").SingleLine()
+			return
+		}
 		ui.Text(c, i18n.T("60 秒前")).FontSize(10).TextColor(t.TextMuted)
 		ui.Spacer(c)
 		ui.Text(c, i18n.T("现在")).FontSize(10).TextColor(t.TextMuted)

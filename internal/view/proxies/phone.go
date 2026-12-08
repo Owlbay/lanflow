@@ -372,7 +372,7 @@ func (p *Page) phoneCard(c *ui.Context, g model.ProxyGroup, n, now string, selec
 	t := c.Theme()
 	k := p.e.Kit
 	pr := px.Proxies[n]
-	proto, _, builtin := memberKind(n, px, names)
+	proto, isGroup, builtin := memberKind(n, px, names)
 	cur := n == now
 
 	var card ui.Element
@@ -383,10 +383,17 @@ func (p *Page) phoneCard(c *ui.Context, g model.ProxyGroup, n, now string, selec
 	}
 	card.Column().Grow(1).Basis(0).Shrink(1).MinWidth(0).MinHeight(phoneCardH).Padding(10, 12).Gap(6).
 		Radius(env.PhoneRadius).Background(t.Surface).AlignItems(ui.Stretch).
-		ContextMenu(func(m *ui.Menu) { p.phoneCardMenu(m, g, n, builtin, px, names) })
+		ContextMenu(func(m *ui.Menu) { p.phoneCardMenu(c, m, g, n, builtin, isGroup, px, names) })
 	pressed := selectable && card.Pressed()
 	card.Children(func() {
-		ui.Text(c, n).FontSize(14).FontWeight(500).MaxLines(2)
+		if p.isPinned(n) {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				p.pinBadge(c)
+				ui.Text(c, n).FontSize(14).FontWeight(500).MaxLines(2).Shrink(1)
+			})
+		} else {
+			ui.Text(c, n).FontSize(14).FontWeight(500).MaxLines(2)
+		}
 		ui.Spacer(c)
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, proto).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1)
@@ -416,13 +423,31 @@ func (p *Page) phoneCard(c *ui.Context, g model.ProxyGroup, n, now string, selec
 }
 
 // phoneCardMenu is a card's long press menu.
-func (p *Page) phoneCardMenu(m *ui.Menu, g model.ProxyGroup, n string, builtin bool, px model.ProxySnapshot, names map[string]bool) {
+func (p *Page) phoneCardMenu(c *ui.Context, m *ui.Menu, g model.ProxyGroup, n string, builtin, isGroup bool, px model.ProxySnapshot, names map[string]bool) {
+	pinLabel := i18n.T("收藏置顶")
+	if p.isPinned(n) {
+		pinLabel = i18n.T("取消置顶")
+	}
+	if m.Item(pinLabel).Chosen() {
+		p.togglePin(n)
+	}
+	if m.Item(i18n.T("复制节点名")).Chosen() {
+		c.WriteClipboard(n)
+		p.e.Toast(i18n.T("已复制"), false)
+	}
 	if !builtin {
 		if m.Item(i18n.T("测速")).Chosen() {
-			p.e.Run(func() error { return p.e.API.TestProxyDelay(n) }, "")
+			name := n
+			p.e.Run(func() error { return p.e.API.TestProxyDelay(name) }, "")
+		}
+	}
+	if !builtin && !isGroup && !profile.IsReservedName(n) {
+		if m.Item(i18n.T("探测该节点")).Chosen() {
+			p.e.Navigate(env.Probe, "ip:"+n)
 		}
 	}
 	if mn, ok := p.manualByName[n]; ok {
+		m.Separator()
 		if m.Item(i18n.T("编辑…")).Chosen() {
 			p.openManualNode(mn)
 		}

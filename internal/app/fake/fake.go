@@ -425,11 +425,20 @@ func (f *Fake) UIState() model.UIState {
 	for k, v := range f.set.UI.Sizes {
 		u.Sizes[k] = v
 	}
+	if f.set.UI.PinnedProxies != nil {
+		u.PinnedProxies = make([]string, len(f.set.UI.PinnedProxies))
+		copy(u.PinnedProxies, f.set.UI.PinnedProxies)
+	}
 	return u
 }
 func (f *Fake) SaveUIState(u model.UIState) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if u.PinnedProxies != nil {
+		cp := make([]string, len(u.PinnedProxies))
+		copy(cp, u.PinnedProxies)
+		u.PinnedProxies = cp
+	}
 	f.set.UI = u
 	return nil
 }
@@ -445,7 +454,16 @@ func (f *Fake) UpdateUIState(fn func(*model.UIState)) error {
 	for k, v := range f.set.UI.Sizes {
 		u.Sizes[k] = v
 	}
+	if f.set.UI.PinnedProxies != nil {
+		u.PinnedProxies = make([]string, len(f.set.UI.PinnedProxies))
+		copy(u.PinnedProxies, f.set.UI.PinnedProxies)
+	}
 	fn(&u)
+	if u.PinnedProxies != nil {
+		cp := make([]string, len(u.PinnedProxies))
+		copy(cp, u.PinnedProxies)
+		u.PinnedProxies = cp
+	}
 	f.set.UI = u
 	return nil
 }

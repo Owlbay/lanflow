@@ -6,10 +6,14 @@ package stats
 
 import (
 	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
@@ -19,21 +23,47 @@ import (
 	"lanflow/internal/view/colwidth"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/procicon"
+	"lanflow/internal/view/rules/ruleform"
 )
+
+const (
+	metricTraffic  = 0
+	metricRequests = 1
+)
+
+type statsRowCache struct {
+	ok     bool
+	gen    uint64
+	rng    int
+	dim    int
+	hosts  bool
+	metric int
+	query  string
+	sort   ui.SortOrder
+	lang   string
+	lan    string
+	rows   []row
+}
 
 // Page holds page-local UI state.
 type Page struct {
 	e *env.Env
 
-	rng   int  // index in rangeKeys
-	dim   int  // index in dims
-	hosts bool // the 域名 dimension lists full hosts instead of registrable domains
+	rng            int  // index in rangeKeys
+	dim            int  // index in dims
+	hosts          bool // the 域名 dimension lists full hosts instead of registrable domains
+	metric         int  // 0 = traffic bytes, 1 = requests
+	lastMetric     int
+	exportMenuOpen bool
+	selectedBar    int // clicked bar index in st.Series, -1 = none
+	selectedBarRng int // range index selectedBar belongs to
 
 	query      string
 	search     ui.Handle
 	sort       ui.SortOrder
 	list       ui.ListState
 	selected   int
+	form       ruleform.Form
 	icons      *procicon.Cache // application icons of the 进程 dimension
 	dimsScroll ui.ScrollState
 
@@ -51,19 +81,8 @@ type Page struct {
 		gen uint64
 		st  model.TrafficStats
 	}
-	rowCache struct {
-		ok    bool
-		gen   uint64
-		rng   int
-		dim   int
-		hosts bool
-		query string
-		sort  ui.SortOrder
-		lang  string
-		lan   string
-		rows  []row
-	}
-	cols colwidth.FittedCols
+	rowCache statsRowCache
+	cols     colwidth.FittedCols
 }
 
 // defaultChartH is the chart pane's height before the user drags it: the
@@ -97,7 +116,7 @@ func New(e *env.Env) *Page {
 	if icons == nil {
 		icons = procicon.New(e.API)
 	}
-	p := &Page{e: e, selected: -1, chartH: defaultChartH, sort: ui.SortOrder{Column: "total", Descending: true}, icons: icons,
+	p := &Page{e: e, selected: -1, selectedBar: -1, chartH: defaultChartH, sort: ui.SortOrder{Column: "total", Descending: true}, icons: icons,
 		data: env.Watch(e.API, app.TopicStats, app.TopicStatus)}
 	p.list.Sort = &p.sort
 	p.list.Selected = &p.selected
@@ -140,22 +159,28 @@ func (p *Page) View(c *ui.Context) {
 		p.query = q
 	}
 	st := p.loadStats()
+	p.syncMetricSort()
+	if p.selectedBarRng != p.rng || p.selectedBar >= len(st.Series) {
+		p.selectedBar = -1
+	}
+	hasData := st.Totals.Requests > 0 || st.Totals.Upload+st.Totals.Download > 0
 	subtitle := ""
 	if p.rng == len(rangeKeys)-1 && !st.Since.IsZero() {
 		subtitle = i18n.Tf("自 %s 起", env.FmtDate(st.Since))
 	}
 	if env.PhoneUI && e.Phone {
-		p.phoneView(c, t, st, subtitle)
+		p.phoneView(c, t, st, subtitle, hasData)
+		p.form.View(c, e)
 		return
 	}
 	ui.Column(c).Fill().Children(func() {
-		e.Kit.Header(c, i18n.T("统计"), subtitle, func() { p.tools(c) })
+		e.Kit.Header(c, i18n.T("统计"), subtitle, func() { p.tools(c, hasData) })
 		if c.Shortcut(ui.Cmd, ui.KeyF) {
 			p.search.Focus(c)
 		}
 		ui.Column(c).Grow(1).Padding(0, 24, 16, 24).Gap(12).Children(func() {
 			p.cards(c, t, st)
-			if st.Totals.Requests == 0 && st.Totals.Upload+st.Totals.Download == 0 {
+			if !hasData {
 				e.Kit.Empty(c, "stats", i18n.T("暂无统计数据"), i18n.T("内核运行时，经过澜流的流量会按设备、域名、进程等在这里汇总。"), nil)
 				return
 			}
@@ -169,17 +194,78 @@ func (p *Page) View(c *ui.Context) {
 			}).Grow(1).SplitReset(defaultChartH)
 		})
 	})
+	p.form.View(c, e)
 }
 
-// tools are the header's range switch and the reset button.
-func (p *Page) tools(c *ui.Context) {
+func (p *Page) syncMetricSort() {
+	if p.metric == p.lastMetric {
+		return
+	}
+	p.lastMetric = p.metric
+	if p.metric == metricRequests {
+		p.sort = ui.SortOrder{Column: "req", Descending: true}
+	} else {
+		p.sort = ui.SortOrder{Column: "total", Descending: true}
+	}
+}
+
+// tools are the header's range switch, export menu and the reset button.
+func (p *Page) tools(c *ui.Context, hasData bool) {
 	e := p.e
-	ui.Segmented(c.Key("range"), &p.rng, i18n.Options(rangeLabels...)...).Label(i18n.T("时间范围"))
+	if ui.Segmented(c.Key("range"), &p.rng, i18n.Options(rangeLabels...)...).Label(i18n.T("时间范围")).Changed() {
+		p.selectedBar = -1
+	}
+	ui.Button(c, i18n.T("导出")).Disabled(!hasData).PopoverMenuButton(func(m *ui.Menu) {
+		if m.Item(i18n.T("导出 CSV…")).Disabled(!hasData).Chosen() {
+			p.exportStats("csv")
+		}
+		if m.Item(i18n.T("导出 JSON…")).Disabled(!hasData).Chosen() {
+			p.exportStats("json")
+		}
+	}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd, Open: &p.exportMenuOpen})
 	ui.Button(c, i18n.T("重置统计")).OnClick(func() {
 		e.Confirm(i18n.T("重置统计？"), i18n.T("将删除所有已记录的流量统计，且无法恢复。"), i18n.T("重置"), true, func() {
+			p.selectedBar = -1
 			e.Run(e.API.ResetTrafficStats, i18n.T("统计已重置"))
 		})
 	})
+}
+
+func (p *Page) exportStats(format string) {
+	e := p.e
+	rangeKey := rangeKeys[p.rng]
+	go exportTrafficStats(e, rangeKey, format)
+}
+
+func exportTrafficStats(e *env.Env, rangeKey, format string) {
+	ext := "csv"
+	filterName := i18n.T("CSV 文件")
+	if format == "json" {
+		ext = "json"
+		filterName = i18n.T("JSON 文件")
+	}
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		Title:       i18n.T("导出流量统计"),
+		DefaultPath: fmt.Sprintf("lanflow-stats-%s-%s.%s", rangeKey, time.Now().Format("20060102-1504"), ext),
+		Filters:     []mygo.FileFilter{{Name: filterName, Extensions: []string{ext}}},
+	})
+	if err != nil || path == "" {
+		return
+	}
+	if filepath.Ext(path) == "" {
+		path += "." + ext
+	}
+	e.Run(func() error {
+		data, err := e.API.ExportTrafficStats(rangeKey, format)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			return err
+		}
+		env.RevealInFolder(path)
+		return nil
+	}, i18n.Tf("已导出到 %s", filepath.Base(path)))
 }
 
 // cards are the five totals.
@@ -214,28 +300,64 @@ func (p *Page) cards(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	})
 }
 
-// chart is the bar chart over time: download at the bottom, upload stacked
-// on it, hourly for 今天 and daily for the other ranges.
+// chart is the bar chart over time: download/upload stacked in traffic mode,
+// or request counts in requests mode; hourly for 今天 and daily for the other ranges.
 func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	series := st.Series
+	byReq := p.metric == metricRequests
 	var peak int64 = 1
 	for _, s := range series {
-		peak = max(peak, s.Upload+s.Download)
+		if byReq {
+			peak = max(peak, s.Requests)
+		} else {
+			peak = max(peak, s.Upload+s.Download)
+		}
 	}
 	title := i18n.T("最近 30 天")
 	if st.Hourly {
 		title = i18n.T("今天（按小时）")
 	}
 	ui.Column(c).Gap(6).Padding(10, 12).Radius(10).Background(t.Surface).Border(1, t.Border).Grow(1).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, title).FontSize(12).FontWeight(600).SingleLine()
+			if ui.Segmented(c.Key("metric"), &p.metric, i18n.T("按流量"), i18n.T("按请求数")).Label(i18n.T("统计指标")).Changed() {
+				p.syncMetricSort()
+			}
 			ui.Spacer(c)
-			legend(c, t, i18n.T("下载"), t.Accent)
-			legend(c, t, i18n.T("上传"), t.TextMuted.Alpha(0.55))
-			ui.Text(c, i18n.Tf("峰值 %s", env.FmtBytes(peak))).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+			if byReq {
+				legend(c, t, i18n.T("请求数"), t.Accent)
+				ui.Text(c, i18n.Tf("峰值 %s", env.FmtInt(peak))).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+			} else {
+				legend(c, t, i18n.T("下载"), t.Accent)
+				legend(c, t, i18n.T("上传"), t.TextMuted.Alpha(0.55))
+				ui.Text(c, i18n.Tf("峰值 %s", env.FmtBytes(peak))).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+			}
 		})
-		box := ui.Box(c).Grow(1).MinHeight(40).FillWidth().Label(title)
+		if p.selectedBar >= 0 && p.selectedBar < len(series) {
+			sel := series[p.selectedBar]
+			isToday := !st.Hourly && p.selectedBar == len(series)-1
+			ui.Row(c).Gap(8).Padding(4, 10).Radius(8).Background(t.Accent.Alpha(0.10)).Border(1, t.Accent.Alpha(0.30)).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(c, p.barSummary(sel, st.Hourly)).FontSize(11).FontWeight(600).TextColor(t.Accent).FontFeatures("tnum").SingleLine().Shrink(1)
+				ui.Spacer(c)
+				if isToday {
+					if env.LinkText(c, i18n.T("按小时查看今天"), "").FontSize(11).Clicked() {
+						p.rng = 0
+						p.selectedBar = -1
+					}
+				}
+				ui.Button(c, "").Label(i18n.T("清除选择")).Tooltip(i18n.T("清除选择")).Padding(0, 4).Children(func() {
+					ui.Text(c, "✕").FontSize(10)
+				}).OnClick(func() { p.selectedBar = -1 })
+			})
+		}
+		box := ui.Box(c.Key("plot")).Grow(1).MinHeight(40).FillWidth().Label(title).Cursor(ui.CursorPointer)
 		px, _, hovering := box.PointerPosition()
+		if box.Clicked() && len(series) > 0 {
+			if idx := barIndexAt(px, box.Bounds().W, len(series)); idx >= 0 {
+				p.selectBar(idx)
+			}
+		}
+		selIdx := p.selectedBar
 		box.Draw(func(pt *ui.Painter, r ui.Rect) {
 			const labels = 14
 			plot := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H - labels}
@@ -251,28 +373,45 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 			bw := slot * 0.68
 			hover := -1
 			if hovering && px >= 0 && px < r.W {
-				hover = min(n-1, int(px/slot))
+				hover = barIndexAt(px, r.W, n)
 			}
+			hasSel := selIdx >= 0 && selIdx < n
 			for i, s := range series {
 				x := plot.X + slot*float32(i) + (slot-bw)/2
-				hd := plot.H * float32(s.Download) / float32(peak)
-				hu := plot.H * float32(s.Upload) / float32(peak)
-				if i == hover {
-					pt.Fill(ui.Rect{X: plot.X + slot*float32(i), Y: plot.Y, W: slot, H: plot.H}, t.Accent.Alpha(0.08), 3)
+				slotRect := ui.Rect{X: plot.X + slot*float32(i), Y: plot.Y, W: slot, H: plot.H}
+				if i == selIdx {
+					pt.Fill(slotRect, t.Accent.Alpha(0.16), 3)
+					pt.Stroke(slotRect, t.Accent.Alpha(0.55), 3, 1)
+				} else if i == hover {
+					pt.Fill(slotRect, t.Accent.Alpha(0.08), 3)
 				}
-				if hd > 0 {
-					pt.Fill(ui.Rect{X: x, Y: plot.Y + plot.H - hd, W: bw, H: hd}, t.Accent, 1.5)
+				accentCol := t.Accent
+				uploadCol := t.TextMuted.Alpha(0.55)
+				if hasSel && i != selIdx {
+					accentCol = t.Accent.Alpha(0.42)
+					uploadCol = t.TextMuted.Alpha(0.25)
 				}
-				if hu > 0 {
-					pt.Fill(ui.Rect{X: x, Y: plot.Y + plot.H - hd - hu, W: bw, H: hu}, t.TextMuted.Alpha(0.55), 1.5)
+				if byReq {
+					hr := plot.H * float32(s.Requests) / float32(peak)
+					if hr > 0 {
+						pt.Fill(ui.Rect{X: x, Y: plot.Y + plot.H - hr, W: bw, H: hr}, accentCol, 1.5)
+					}
+				} else {
+					hd := plot.H * float32(s.Download) / float32(peak)
+					hu := plot.H * float32(s.Upload) / float32(peak)
+					if hd > 0 {
+						pt.Fill(ui.Rect{X: x, Y: plot.Y + plot.H - hd, W: bw, H: hd}, accentCol, 1.5)
+					}
+					if hu > 0 {
+						pt.Fill(ui.Rect{X: x, Y: plot.Y + plot.H - hd - hu, W: bw, H: hu}, uploadCol, 1.5)
+					}
 				}
 				if lab := axisLabel(i, n, s.Time, st.Hourly); lab != "" {
 					pt.Text(plot.X+slot*float32(i), plot.Y+plot.H+3, lab, 10, t.TextMuted)
 				}
 			}
 			if hover >= 0 {
-				s := series[hover]
-				tip := i18n.Tn(int(s.Requests), "%s · ↓ %s ↑ %s · %d 次请求", tipTime(s.Time, st.Hourly), env.FmtBytes(s.Download), env.FmtBytes(s.Upload), s.Requests)
+				tip := p.barSummary(series[hover], st.Hourly)
 				tw, _ := pt.MeasureText(0, ui.Span{Text: tip, Size: 11})
 				tx := min(max(r.X+px+10, r.X), r.X+r.W-tw-8)
 				pt.Fill(ui.Rect{X: tx - 6, Y: r.Y + 2, W: tw + 12, H: 20}, t.Background, 6)
@@ -281,6 +420,36 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 			}
 		})
 	})
+}
+
+func (p *Page) selectBar(idx int) {
+	if p.selectedBar == idx && p.selectedBarRng == p.rng {
+		p.selectedBar = -1
+		return
+	}
+	p.selectedBar = idx
+	p.selectedBarRng = p.rng
+}
+
+func barIndexAt(px, width float32, n int) int {
+	if n <= 0 || width <= 0 || px < 0 || px >= width {
+		return -1
+	}
+	idx := int(px / (width / float32(n)))
+	if idx < 0 {
+		return 0
+	}
+	if idx >= n {
+		return n - 1
+	}
+	return idx
+}
+
+func (p *Page) barSummary(s model.StatsPoint, hourly bool) string {
+	if p.metric == metricRequests {
+		return i18n.Tn(int(s.Requests), "%s · %d 次请求 · ↓ %s ↑ %s", tipTime(s.Time, hourly), s.Requests, env.FmtBytes(s.Download), env.FmtBytes(s.Upload))
+	}
+	return i18n.Tn(int(s.Requests), "%s · ↓ %s ↑ %s · %d 次请求", tipTime(s.Time, hourly), env.FmtBytes(s.Download), env.FmtBytes(s.Upload), s.Requests)
 }
 
 // axisLabel labels every 6th hour or every 5th day.
@@ -349,10 +518,7 @@ func (p *Page) table(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	p.list.Key = func(i int) any { return rows[i].Key }
 	p.list.Label = func(i int) string { return rows[i].name }
 	p.list.CellMenu = func(m *ui.Menu, r, _ int) {
-		if m.Item(i18n.T("复制名称")).Chosen() {
-			c.WriteClipboard(rows[r].name)
-			e.Toast(i18n.T("已复制"), false)
-		}
+		p.rowMenu(c, m, rows[r])
 	}
 	cols := p.cols.Get(c, func() []ui.TableColumn { return env.I18nColumns(columns) })
 	ui.Column(c).Grow(1).Radius(10).Border(1, t.Border).Clip().Children(func() {
@@ -410,28 +576,133 @@ func (p *Page) cell(c *ui.Context, t *ui.Theme, r row, col, q string) {
 	}
 }
 
+// activeDim returns the currently displayed stats dimension (expanding 域名
+// to StatsHost when 完整主机名 is checked).
+func (p *Page) activeDim() model.StatsDimension {
+	dim := dims[p.dim]
+	if dim == model.StatsDomain && p.hosts {
+		return model.StatsHost
+	}
+	return dim
+}
+
+// rowMenu builds the context menu for a table or phone row.
+func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, r row) {
+	e := p.e
+	if m.Item(i18n.T("复制名称")).Chosen() {
+		c.WriteClipboard(r.name)
+		e.Toast(i18n.T("已复制"), false)
+	}
+	connQ, ruleQ, customRule := rowNavTarget(p.activeDim(), r.StatsBucket)
+	if connQ == "" && ruleQ == "" && customRule == nil {
+		return
+	}
+	m.Separator()
+	if connQ != "" {
+		if m.Item(i18n.T("在连接页查看")).Chosen() {
+			e.Navigate(env.Conns, env.QueryArg(connQ))
+		}
+	}
+	if ruleQ != "" {
+		if m.Item(i18n.T("在规则页查看")).Chosen() {
+			e.Navigate(env.Rules, env.QueryArg(ruleQ))
+		}
+	}
+	if customRule != nil {
+		if m.Item(i18n.T("添加自定义规则")).Chosen() {
+			cr := *customRule
+			cr.Target = e.API.Proxies().MainGroup
+			p.form.Open(cr)
+		}
+	}
+}
+
+// rowNavTarget derives navigation queries and an optional custom-rule template
+// for a stats bucket, skipping empty and StatsOtherKey rows.
+func rowNavTarget(dim model.StatsDimension, b model.StatsBucket) (connQuery, ruleQuery string, customRule *model.CustomRule) {
+	if b.Key == "" || b.Key == model.StatsOtherKey {
+		return "", "", nil
+	}
+	switch dim {
+	case model.StatsDevice:
+		return b.Key, "", nil
+	case model.StatsDomain:
+		host := hostOnly(b.Key)
+		cr := model.CustomRule{Type: "DOMAIN-SUFFIX", Payload: ruleform.SuffixOf(host)}
+		if isIP(host) {
+			cr.Type, cr.Payload = "IP-CIDR", ruleform.CIDROf(host)
+		}
+		return b.Key, b.Key, &cr
+	case model.StatsHost:
+		host := hostOnly(b.Key)
+		cr := model.CustomRule{Type: "DOMAIN", Payload: host}
+		if isIP(host) {
+			cr.Type, cr.Payload = "IP-CIDR", ruleform.CIDROf(host)
+		}
+		return b.Key, b.Key, &cr
+	case model.StatsProcess:
+		return b.Key, b.Key, &model.CustomRule{Type: "PROCESS-NAME", Payload: b.Key}
+	case model.StatsRule:
+		rule, payload, _ := strings.Cut(b.Key, ",")
+		q := payload
+		if q == "" {
+			q = rule
+		}
+		return q, q, nil
+	case model.StatsProxy:
+		group, node, _ := strings.Cut(b.Key, "/")
+		q := node
+		if q == "" {
+			q = group
+		}
+		return q, "", nil
+	default:
+		return "", "", nil
+	}
+}
+
+func hostOnly(h string) string {
+	if i := strings.LastIndex(h, ":"); i > 0 && strings.Count(h, ":") == 1 {
+		return h[:i]
+	}
+	if strings.HasPrefix(h, "[") {
+		if j := strings.Index(h, "]"); j > 0 {
+			return h[1:j]
+		}
+	}
+	return h
+}
+
+func isIP(h string) bool {
+	_, err := netip.ParseAddr(strings.Trim(h, "[]"))
+	return err == nil
+}
+
 // rows maps the chosen dimension's buckets to table rows, filtered by the
 // search and sorted.
 func (p *Page) rows(st model.TrafficStats) []row {
+	p.syncMetricSort()
 	lan := p.e.API.Status().LANAddress
 	q := strings.ToLower(strings.TrimSpace(p.query))
 	lang := i18n.Lang()
 	rc := &p.rowCache
 	if rc.ok && rc.gen == p.stCache.gen && rc.rng == p.rng && rc.dim == p.dim && rc.hosts == p.hosts &&
-		rc.query == q && rc.sort == p.sort && rc.lang == lang && rc.lan == lan {
+		rc.metric == p.metric && rc.query == q && rc.sort == p.sort && rc.lang == lang && rc.lan == lan {
 		return rc.rows
 	}
-	dim := dims[p.dim]
-	if dim == model.StatsDomain && p.hosts {
-		dim = model.StatsHost
-	}
+	dim := p.activeDim()
 	total := st.Totals.Upload + st.Totals.Download
+	totalReq := st.Totals.Requests
 	rows := make([]row, 0, len(st.Buckets[dim]))
 	for _, b := range st.Buckets[dim] {
 		r := row{StatsBucket: b}
 		r.name, r.detail = p.label(dim, b, lan)
 		r.nameLower = strings.ToLower(r.name)
-		if total > 0 {
+		if p.metric == metricRequests {
+			if totalReq > 0 {
+				r.share = float64(b.Requests) / float64(totalReq)
+			}
+		} else if total > 0 {
 			r.share = float64(b.Total()) / float64(total)
 		}
 		if q != "" && !strings.Contains(r.nameLower, q) && !strings.Contains(strings.ToLower(r.detail), q) && !strings.Contains(strings.ToLower(b.Key), q) {
@@ -440,18 +711,7 @@ func (p *Page) rows(st model.TrafficStats) []row {
 		rows = append(rows, r)
 	}
 	sortRows(rows, p.sort)
-	*rc = struct {
-		ok    bool
-		gen   uint64
-		rng   int
-		dim   int
-		hosts bool
-		query string
-		sort  ui.SortOrder
-		lang  string
-		lan   string
-		rows  []row
-	}{ok: true, gen: p.stCache.gen, rng: p.rng, dim: p.dim, hosts: p.hosts, query: q, sort: p.sort, lang: lang, lan: lan, rows: rows}
+	*rc = statsRowCache{ok: true, gen: p.stCache.gen, rng: p.rng, dim: p.dim, hosts: p.hosts, metric: p.metric, query: q, sort: p.sort, lang: lang, lan: lan, rows: rows}
 	return rows
 }
 
@@ -527,7 +787,9 @@ func sortRows(rows []row, s ui.SortOrder) {
 			return a.Download < b.Download
 		case "last":
 			return a.LastSeen.Before(b.LastSeen)
-		default: // "total", "share"
+		case "share":
+			return a.share < b.share
+		default: // "total"
 			return a.Total() < b.Total()
 		}
 	}

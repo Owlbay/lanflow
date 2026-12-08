@@ -148,14 +148,20 @@ func (p *Page) View(c *ui.Context) {
 		if !p.e.Mac {
 			tip = i18n.T("更新所有链接订阅（Ctrl+R）")
 		}
-		b := ui.Button(c, "").Label(i18n.T("全部更新")).Tooltip(tip).Disabled(len(subs) == 0 || updating)
+		st := p.e.API.Status()
+		busy := updating || st.SubsUpdatingTotal > 0
+		btnText := i18n.T("全部更新")
+		if st.SubsUpdatingTotal > 1 {
+			btnText = i18n.Tf("更新中 (%d/%d)…", st.SubsUpdatingDone, st.SubsUpdatingTotal)
+		}
+		b := ui.Button(c, "").Label(i18n.T("全部更新")).Tooltip(tip).Disabled(len(subs) == 0 || busy)
 		b.Children(func() {
-			if updating {
+			if busy {
 				ui.Spinner(c).Size(12, 12)
 			} else {
 				k.Icon(c, "refresh", 13)
 			}
-			ui.Text(c, i18n.T("全部更新")).SingleLine()
+			ui.Text(c, btnText).SingleLine()
 		})
 		if b.Clicked() {
 			p.updateAll()
