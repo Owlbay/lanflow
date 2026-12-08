@@ -308,6 +308,7 @@ class LanflowVpnService : VpnService() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }.setSmallIcon(R.drawable.ic_notif_vpn)
+            .setColor(0xFF2563EB.toInt())
             .setContentTitle(title)
             .setContentText(text)
             .setCategory(Notification.CATEGORY_SERVICE)

@@ -5,17 +5,24 @@
     android:background="@drawable/widget_card_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="12dp"
+    android:paddingStart="10dp"
     android:paddingTop="8dp"
-    android:paddingEnd="10dp"
+    android:paddingEnd="8dp"
     android:paddingBottom="8dp">
+
+    <ImageView
+        android:layout_width="26dp"
+        android:layout_height="26dp"
+        android:importantForAccessibility="no"
+        android:src="@drawable/ic_lanflow_logo" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
         android:layout_weight="1"
         android:orientation="vertical"
-        android:paddingEnd="8dp">
+        android:paddingEnd="6dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -23,21 +30,21 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <View
+            <ImageView
                 android:id="@+id/widget_compact_dot"
-                android:layout_width="7dp"
-                android:layout_height="7dp"
-                android:background="@drawable/widget_dot_stopped" />
+                android:layout_width="6dp"
+                android:layout_height="6dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/widget_dot_stopped" />
 
             <TextView
                 android:id="@+id/widget_compact_title"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="5dp"
                 android:layout_weight="1"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:singleLine="true"
                 android:text="@string/lanflow_widget_default_title"
                 android:textColor="@color/widget_text_primary"
                 android:textSize="13sp"
@@ -48,23 +55,30 @@
             android:id="@+id/widget_compact_sub"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="1dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:singleLine="true"
             android:text="@string/lanflow_widget_default_status"
             android:textColor="@color/widget_text_secondary"
             android:textSize="11sp" />
     </LinearLayout>
 
-    <ImageButton
+    <FrameLayout
         android:id="@+id/widget_compact_toggle"
         android:layout_width="38dp"
         android:layout_height="38dp"
         android:background="@drawable/widget_btn_idle"
+        android:clickable="true"
         android:contentDescription="@string/lanflow_widget_toggle_cd"
-        android:padding="9dp"
-        android:scaleType="centerInside"
-        android:src="@drawable/ic_widget_power"
-        android:tint="@color/widget_btn_idle_icon" />
+        android:focusable="true">
+
+        <ImageView
+            android:id="@+id/widget_compact_toggle_icon"
+            android:layout_width="19dp"
+            android:layout_height="19dp"
+            android:layout_gravity="center"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_widget_power"
+            android:tint="@color/widget_btn_idle_icon" />
+    </FrameLayout>
 </LinearLayout>

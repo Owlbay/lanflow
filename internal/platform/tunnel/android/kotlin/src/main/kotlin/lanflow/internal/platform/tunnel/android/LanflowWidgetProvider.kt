@@ -5,7 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
-import android.view.View
+import android.os.Bundle
 import android.widget.RemoteViews
 
 /**
@@ -23,62 +23,76 @@ class LanflowWidgetProvider : AppWidgetProvider() {
             appWidgetIds: IntArray,
             st: WidgetState,
         ) {
-            val themed = LanflowControls.themedContext(context, st.appearance)
-            val isForcedTheme = st.appearance == "light" || st.appearance == "dark"
-            val darkForced = st.appearance == "dark"
-
             for (id in appWidgetIds) {
                 val rv = RemoteViews(context.packageName, R.layout.widget_lanflow)
-                bindCommonTheme(rv, themed, isForcedTheme, darkForced)
-                bindState(context, rv, themed, st, isForcedTheme, darkForced)
+                bindCommonTheme(context, rv, st)
+                bindState(context, rv, st)
                 bindIntents(context, rv)
                 appWidgetManager.updateAppWidget(id, rv)
             }
         }
 
         private fun bindCommonTheme(
+            context: Context,
             rv: RemoteViews,
-            themed: Context,
-            isForcedTheme: Boolean,
-            darkForced: Boolean,
+            st: WidgetState,
         ) {
-            val cardBg = when {
-                !isForcedTheme -> R.drawable.widget_card_bg
-                darkForced -> R.drawable.widget_card_bg_dark
-                else -> R.drawable.widget_card_bg_light
+            val appearance = st.appearance
+            val cardBg = if (st.state == "running") {
+                LanflowControls.selectThemedDrawable(
+                    appearance,
+                    R.drawable.widget_card_bg_running,
+                    R.drawable.widget_card_bg_running_light,
+                    R.drawable.widget_card_bg_running_dark,
+                )
+            } else {
+                LanflowControls.selectThemedDrawable(
+                    appearance,
+                    R.drawable.widget_card_bg,
+                    R.drawable.widget_card_bg_light,
+                    R.drawable.widget_card_bg_dark,
+                )
             }
-            val pillBg = when {
-                !isForcedTheme -> R.drawable.widget_pill_bg
-                darkForced -> R.drawable.widget_pill_bg_dark
-                else -> R.drawable.widget_pill_bg_light
-            }
+            val pillBg = LanflowControls.selectThemedDrawable(
+                appearance,
+                R.drawable.widget_pill_bg,
+                R.drawable.widget_pill_bg_light,
+                R.drawable.widget_pill_bg_dark,
+            )
+            val modeChipBg = LanflowControls.selectThemedDrawable(
+                appearance,
+                R.drawable.widget_mode_chip_bg,
+                R.drawable.widget_mode_chip_bg_light,
+                R.drawable.widget_mode_chip_bg_dark,
+            )
+
             rv.setInt(R.id.widget_root, "setBackgroundResource", cardBg)
-            rv.setInt(R.id.widget_mode_btn, "setBackgroundResource", pillBg)
+            rv.setInt(R.id.widget_route_bar, "setBackgroundResource", pillBg)
+            rv.setInt(R.id.widget_mode_btn, "setBackgroundResource", modeChipBg)
             rv.setInt(R.id.widget_down_pill, "setBackgroundResource", pillBg)
             rv.setInt(R.id.widget_up_pill, "setBackgroundResource", pillBg)
 
-            rv.setTextColor(R.id.widget_title, themed.getColor(R.color.widget_text_primary))
-            rv.setTextColor(R.id.widget_node, themed.getColor(R.color.widget_text_secondary))
-            rv.setTextColor(R.id.widget_mode_text, themed.getColor(R.color.widget_accent))
-            rv.setTextColor(R.id.widget_down_arrow, themed.getColor(R.color.widget_speed_down))
-            rv.setTextColor(R.id.widget_up_arrow, themed.getColor(R.color.widget_speed_up))
-            rv.setTextColor(R.id.widget_down_speed, themed.getColor(R.color.widget_text_primary))
-            rv.setTextColor(R.id.widget_up_speed, themed.getColor(R.color.widget_text_primary))
-            rv.setInt(R.id.widget_mode_icon, "setColorFilter", themed.getColor(R.color.widget_accent))
+            LanflowControls.applyTextColor(context, rv, R.id.widget_title, R.color.widget_text_primary, appearance)
+            LanflowControls.applyTextColor(context, rv, R.id.widget_node, R.color.widget_text_secondary, appearance)
+            LanflowControls.applyTextColor(context, rv, R.id.widget_mode_text, R.color.widget_accent, appearance)
+            LanflowControls.applyTextColor(context, rv, R.id.widget_down_arrow, R.color.widget_speed_down, appearance)
+            LanflowControls.applyTextColor(context, rv, R.id.widget_up_arrow, R.color.widget_speed_up, appearance)
+            LanflowControls.applyImageTint(context, rv, R.id.widget_mode_icon, R.color.widget_accent, appearance)
         }
 
         private fun bindState(
             context: Context,
             rv: RemoteViews,
-            themed: Context,
             st: WidgetState,
-            isForcedTheme: Boolean,
-            darkForced: Boolean,
         ) {
+            val appearance = st.appearance
             val title = st.title.ifEmpty { context.getString(R.string.lanflow_widget_default_title) }
             rv.setTextViewText(R.id.widget_title, title)
             rv.setTextViewText(R.id.widget_status, st.statusLabel)
-            rv.setTextViewText(R.id.widget_mode_text, st.modeLabel.ifEmpty { context.getString(R.string.lanflow_widget_default_mode) })
+            rv.setTextViewText(
+                R.id.widget_mode_text,
+                st.modeLabel.ifEmpty { context.getString(R.string.lanflow_widget_default_mode) },
+            )
             rv.setContentDescription(R.id.widget_toggle_btn, st.toggleLabel)
 
             val (dotRes, statusColorRes, btnBgRes, activeBtn) = when (st.state) {
@@ -86,32 +100,40 @@ class LanflowWidgetProvider : AppWidgetProvider() {
                 "starting" -> Quad(R.drawable.widget_dot_starting, R.color.widget_status_starting, R.drawable.widget_btn_starting, true)
                 "error" -> Quad(R.drawable.widget_dot_error, R.color.widget_status_error, R.drawable.widget_btn_error, true)
                 else -> {
-                    val idleBg = when {
-                        !isForcedTheme -> R.drawable.widget_btn_idle
-                        darkForced -> R.drawable.widget_btn_idle_dark
-                        else -> R.drawable.widget_btn_idle_light
-                    }
+                    val idleBg = LanflowControls.selectThemedDrawable(
+                        appearance,
+                        R.drawable.widget_btn_idle,
+                        R.drawable.widget_btn_idle_light,
+                        R.drawable.widget_btn_idle_dark,
+                    )
                     Quad(R.drawable.widget_dot_stopped, R.color.widget_status_stopped, idleBg, false)
                 }
             }
 
-            rv.setInt(R.id.widget_status_dot, "setBackgroundResource", dotRes)
-            rv.setTextColor(R.id.widget_status, themed.getColor(statusColorRes))
+            rv.setImageViewResource(R.id.widget_status_dot, dotRes)
+            LanflowControls.applyTextColor(context, rv, R.id.widget_status, statusColorRes, appearance)
             rv.setInt(R.id.widget_toggle_btn, "setBackgroundResource", btnBgRes)
-            val iconColor = themed.getColor(if (activeBtn) R.color.widget_btn_active_icon else R.color.widget_btn_idle_icon)
-            rv.setInt(R.id.widget_toggle_btn, "setColorFilter", iconColor)
+            LanflowControls.applyImageTint(
+                context,
+                rv,
+                R.id.widget_toggle_icon,
+                if (activeBtn) R.color.widget_btn_active_icon else R.color.widget_btn_idle_icon,
+                appearance,
+            )
 
             if (st.state == "running") {
                 rv.setTextViewText(R.id.widget_node, st.node)
                 rv.setTextViewText(R.id.widget_down_speed, st.downSpeed)
                 rv.setTextViewText(R.id.widget_up_speed, st.upSpeed)
-                rv.setViewVisibility(R.id.widget_down_pill, View.VISIBLE)
-                rv.setViewVisibility(R.id.widget_up_pill, View.VISIBLE)
+                LanflowControls.applyTextColor(context, rv, R.id.widget_down_speed, R.color.widget_text_primary, appearance)
+                LanflowControls.applyTextColor(context, rv, R.id.widget_up_speed, R.color.widget_text_primary, appearance)
             } else {
                 val hint = st.idleHint.ifEmpty { context.getString(R.string.lanflow_widget_default_node) }
                 rv.setTextViewText(R.id.widget_node, hint)
                 rv.setTextViewText(R.id.widget_down_speed, "—")
                 rv.setTextViewText(R.id.widget_up_speed, "—")
+                LanflowControls.applyTextColor(context, rv, R.id.widget_down_speed, R.color.widget_text_secondary, appearance)
+                LanflowControls.applyTextColor(context, rv, R.id.widget_up_speed, R.color.widget_text_secondary, appearance)
             }
         }
 
@@ -149,6 +171,16 @@ class LanflowWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         updateWidgets(context, appWidgetManager, appWidgetIds, LanflowControls.currentState(context))
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateWidgets(context, appWidgetManager, intArrayOf(appWidgetId), LanflowControls.currentState(context))
     }
 
     private data class Quad(val dot: Int, val statusColor: Int, val btnBg: Int, val active: Boolean)

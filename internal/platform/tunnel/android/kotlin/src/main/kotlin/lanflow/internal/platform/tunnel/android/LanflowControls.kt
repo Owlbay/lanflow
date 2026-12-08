@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.service.quicksettings.TileService
+import android.widget.RemoteViews
 import dev.mygo.HostImpl
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -239,5 +240,43 @@ internal object LanflowControls {
         val cfg = Configuration(context.resources.configuration)
         cfg.uiMode = (cfg.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or nightFlag
         return context.createConfigurationContext(cfg)
+    }
+
+    /** Picks a system-adaptive or forced light/dark drawable resource ID. */
+    fun selectThemedDrawable(appearance: String, systemRes: Int, lightRes: Int, darkRes: Int): Int {
+        return when (appearance) {
+            "light" -> lightRes
+            "dark" -> darkRes
+            else -> systemRes
+        }
+    }
+
+    /**
+     * Applies a themed text color to a TextView inside RemoteViews. On API 31+ in
+     * "system" mode, sets both light and dark colors so launcher theme changes
+     * apply immediately without waking the app process.
+     */
+    fun applyTextColor(context: Context, rv: RemoteViews, viewId: Int, colorRes: Int, appearance: String) {
+        if (appearance != "light" && appearance != "dark" && Build.VERSION.SDK_INT >= 31) {
+            val light = themedContext(context, "light").getColor(colorRes)
+            val dark = themedContext(context, "dark").getColor(colorRes)
+            rv.setColorInt(viewId, "setTextColor", light, dark)
+        } else {
+            rv.setTextColor(viewId, themedContext(context, appearance).getColor(colorRes))
+        }
+    }
+
+    /**
+     * Applies a themed color filter to an ImageView inside RemoteViews.
+     * MUST only be called with an ImageView ID (never FrameLayout or LinearLayout).
+     */
+    fun applyImageTint(context: Context, rv: RemoteViews, imageViewId: Int, colorRes: Int, appearance: String) {
+        if (appearance != "light" && appearance != "dark" && Build.VERSION.SDK_INT >= 31) {
+            val light = themedContext(context, "light").getColor(colorRes)
+            val dark = themedContext(context, "dark").getColor(colorRes)
+            rv.setColorInt(imageViewId, "setColorFilter", light, dark)
+        } else {
+            rv.setInt(imageViewId, "setColorFilter", themedContext(context, appearance).getColor(colorRes))
+        }
     }
 }
