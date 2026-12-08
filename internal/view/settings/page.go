@@ -35,12 +35,13 @@ const (
 	tabOverride
 	tabKernel
 	tabAdvanced
+	tabSync
 	tabAgent
 )
 
 var (
-	tabNames = []string{"常规", "代理|设置", "TUN", "DNS", "嗅探", "覆写", "内核", "高级", "Agent"}
-	tabKeys  = []string{"general", "proxy", "tun", "dns", "sniffer", "override", "kernel", "advanced", "agent"}
+	tabNames = []string{"常规", "代理|设置", "TUN", "DNS", "嗅探", "覆写", "内核", "高级", "同步", "Agent"}
+	tabKeys  = []string{"general", "proxy", "tun", "dns", "sniffer", "override", "kernel", "advanced", "sync", "agent"}
 )
 
 // Page holds page-local UI state.
@@ -216,6 +217,8 @@ func (p *Page) View(c *ui.Context) {
 				p.kernel(c, t, s, st)
 			case tabAdvanced:
 				p.advancedTab(c, t, s, st)
+			case tabSync:
+				p.syncTab(c, t, s)
 			case tabAgent:
 				p.agentSection(c, s)
 			}
@@ -549,8 +552,6 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 			p.cacheRow(c)
 			p.exportDialog(c, t)
 		})
-		p.configSyncSection(c, t) // 配置同步 (configsync.go)
-		p.backupSection(c, t, s)  // 备份与同步 (backup.go)
 		e.Kit.Section(c, i18n.T("关于"), "", func() {
 			ui.Row(c).Gap(12).MinHeight(56).PaddingX(12).Children(func() {
 				ui.Column(c).Gap(4).Grow(1).Children(func() {
@@ -572,6 +573,22 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 			p.starRow(c)
 			p.feedbackRows(c, t, s)
 		})
+	})
+}
+
+// ---- 同步 ----
+
+// syncTab holds 配置同步 (iCloud / folder sync, auto/manual toggle, direct
+// import, passphrase encryption) and 备份与同步 (WebDAV backup).
+func (p *Page) syncTab(c *ui.Context, t *ui.Theme, s model.Settings) {
+	if env.PhoneUI && p.e.Phone {
+		p.phoneSync(c, s)
+		return
+	}
+	env.Columns(c, 20, func() {
+		p.configSyncSection(c, t)
+	}, func() {
+		p.backupSection(c, t, s)
 	})
 }
 

@@ -59,7 +59,7 @@ func phoneToolsShown() []env.Page {
 
 // phoneSettingsTabs are the settings sections 设置 lists: TUN (the VPN is
 // the phone's TUN) and Agent (no local API on a phone) are left out.
-var phoneSettingsTabs = []string{"general", "proxy", "dns", "sniffer", "override", "kernel", "advanced"}
+var phoneSettingsTabs = []string{"general", "proxy", "dns", "sniffer", "override", "kernel", "advanced", "sync"}
 
 // phoneTabOf returns the bottom bar's tab of page p.
 func phoneTabOf(p env.Page) int {
@@ -451,7 +451,7 @@ func (s *Shell) phoneSettings(c *ui.Context) {
 // settingsIcons are the icons of 设置's rows.
 var settingsIcons = map[string]string{
 	"general": "settings", "proxy": "proxies", "dns": "net", "sniffer": "search",
-	"override": "doc", "kernel": "power", "advanced": "bolt",
+	"override": "doc", "kernel": "power", "advanced": "bolt", "sync": "refresh",
 }
 
 // settingsColor is the tile behind a section's icon, as iOS's Settings
@@ -460,7 +460,7 @@ func settingsColor(t *ui.Theme, key string) ui.Color {
 	switch key {
 	case "general":
 		return ui.RGB(142, 142, 147)
-	case "proxy", "dns":
+	case "proxy", "dns", "sync":
 		return t.Accent
 	case "sniffer", "override":
 		return ui.RGB(88, 86, 214)

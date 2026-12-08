@@ -298,7 +298,7 @@ func (p *Page) coreBanners(c *ui.Context, st model.Status) {
 	}
 	// 配置同步 (docs/config-sync.md): a refused change, conflict
 	// copies or sealed links waiting for the passphrase need the user;
-	// the details are in 设置 › 常规.
+	// the details are in 设置 › 同步.
 	if cs := p.e.API.ConfigSyncStatus(); cs.Error != "" || len(cs.Conflicts) > 0 || cs.Locked {
 		ui.Box(c).Padding(0, 12, 10, 12).Children(func() {
 			msg := i18n.Tf("同步文件有冲突副本（%s），请选择保留哪一个。", strings.Join(cs.Conflicts, i18n.T("、")))
@@ -311,7 +311,7 @@ func (p *Page) coreBanners(c *ui.Context, st model.Status) {
 			}
 			k.Banner(c, kind, msg, func() {
 				if ui.Button(c, i18n.T("查看")).Clicked() {
-					p.e.Navigate(env.Settings, "general")
+					p.e.Navigate(env.Settings, "sync")
 				}
 			})
 		})

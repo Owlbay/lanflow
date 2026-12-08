@@ -20,6 +20,8 @@ func SettingsPlace(key string) string {
 		return i18n.T("设置 › 嗅探")
 	case "advanced":
 		return i18n.T("设置 › 高级")
+	case "sync":
+		return i18n.T("设置 › 同步")
 	}
 	return Title(Settings)
 }

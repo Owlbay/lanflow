@@ -45,6 +45,7 @@ func init() {
 			"设置 › DNS": "Settings › DNS",
 			"设置 › 嗅探":  "Settings › Sniffing",
 			"设置 › 高级":  "Settings › Advanced",
+			"设置 › 同步":  "Settings › Sync",
 			"前往%s":     "Go to %s",
 		}
 	})
