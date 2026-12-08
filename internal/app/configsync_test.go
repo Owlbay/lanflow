@@ -704,3 +704,171 @@ func TestSyncMissingManualNodeKeychainRef(t *testing.T) {
 		t.Fatalf("unresolved keychain ref dropped on rewrite: %+v", doc.ManualNodes)
 	}
 }
+
+func TestSyncMultiPlatformICloudDetection(t *testing.T) {
+	// 1. Windows iCloudDrive layout (%USERPROFILE%\iCloudDrive\Lanflow)
+	hWin, _, _ := syncHarness(t)
+	winDrive := syncfile.ICloudDriveWindows(hWin.s.cs.home)
+	winDir := filepath.Join(winDrive, syncfile.ICloudSubdir)
+	if err := os.MkdirAll(winDrive, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hWin.s.invalidateICloudCache()
+	if st := hWin.s.ConfigSyncStatus(); !st.ICloudAvailable || st.ICloudDir != winDir || st.ICloudHasFile {
+		t.Fatalf("windows iCloudDrive not detected: %+v", st)
+	}
+	if err := os.MkdirAll(winDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(winDir, syncfile.FileName), syncfile.Encode(syncfile.Doc{Format: syncfile.Format, Settings: defaultSettings()}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hWin.s.invalidateICloudCache()
+	if st := hWin.s.ConfigSyncStatus(); !st.ICloudHasFile {
+		t.Fatalf("ICloudHasFile false after creating lanflow.yaml: %+v", st)
+	}
+
+	// 2. Ubiquity container (iCloud~com~lanflow~app/Documents) chosen when it holds
+	// lanflow.yaml and CloudDocs has none.
+	hCont, _, _ := syncHarness(t)
+	macDrive := syncfile.ICloudDrive(hCont.s.cs.home)
+	contDir := syncfile.ICloudContainerDir(hCont.s.cs.home)
+	if err := os.MkdirAll(macDrive, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(contDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(contDir, syncfile.FileName), syncfile.Encode(syncfile.Doc{Format: syncfile.Format, Settings: defaultSettings()}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hCont.s.invalidateICloudCache()
+	if st := hCont.s.ConfigSyncStatus(); !st.ICloudAvailable || st.ICloudDir != contDir || !st.ICloudHasFile {
+		t.Fatalf("ubiquity container not preferred when it has file: %+v", st)
+	}
+}
+
+func TestSyncAutoManualSwitchAndManualPushPull(t *testing.T) {
+	h, _, dir := syncHarness(t)
+	if err := h.s.SetConfigSync(model.SyncFolder, dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	if st := h.s.ConfigSyncStatus(); !st.AutoSync || !h.s.syncAutoActive() {
+		t.Fatalf("expected auto sync on by default: %+v", st)
+	}
+
+	// Turn off auto sync (manual mode).
+	if err := h.s.SetConfigSyncAuto(false); err != nil {
+		t.Fatal(err)
+	}
+	if st := h.s.ConfigSyncStatus(); st.AutoSync || h.s.syncAutoActive() || st.PendingLocal {
+		t.Fatalf("expected manual sync clean state: %+v", st)
+	}
+
+	// Local change marks PendingLocal without writing disk automatically.
+	set := h.s.Settings()
+	set.LogLevel = "debug"
+	if err := h.s.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	h.s.markSyncDirty()
+	if st := h.s.ConfigSyncStatus(); !st.PendingLocal {
+		t.Fatalf("expected PendingLocal true in manual mode: %+v", st)
+	}
+	if doc := readSync(t, dir); doc.Settings.LogLevel == "debug" {
+		t.Fatal("manual mode must not write changes automatically")
+	}
+
+	// Manual push writes local config and clears PendingLocal.
+	res, err := h.s.SyncConfigNow(model.SyncDirPush)
+	if err != nil || res.Action != "pushed" {
+		t.Fatalf("manual push: res=%+v err=%v", res, err)
+	}
+	if st := h.s.ConfigSyncStatus(); st.PendingLocal {
+		t.Fatalf("PendingLocal should clear after push: %+v", st)
+	}
+	if doc := readSync(t, dir); doc.Settings.LogLevel != "debug" {
+		t.Fatalf("pushed file has logLevel=%q, want debug", doc.Settings.LogLevel)
+	}
+
+	// Pushing again with no changes reports unchanged.
+	res, err = h.s.SyncConfigNow(model.SyncDirPush)
+	if err != nil || res.Action != "unchanged" {
+		t.Fatalf("second push: res=%+v err=%v", res, err)
+	}
+
+	// External edit is loaded by manual pull.
+	writeExternal(t, dir, func(d *syncfile.Doc) { d.Settings.LogLevel = "error" })
+	res, err = h.s.SyncConfigNow(model.SyncDirPull)
+	if err != nil || res.Action != "pulled" {
+		t.Fatalf("manual pull: res=%+v err=%v", res, err)
+	}
+	if h.s.Settings().LogLevel != "error" {
+		t.Fatalf("local logLevel=%q after pull, want error", h.s.Settings().LogLevel)
+	}
+
+	// When BOTH local and remote changed, SyncDirBoth asks the user (ErrConfigSyncChoice).
+	set = h.s.Settings()
+	set.LogLevel = "warning"
+	if err := h.s.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	h.s.markSyncDirty()
+	writeExternal(t, dir, func(d *syncfile.Doc) { d.Settings.LogLevel = "silent" })
+	if _, err := h.s.SyncConfigNow(model.SyncDirBoth); !errors.Is(err, ErrConfigSyncChoice) {
+		t.Fatalf("both changed: err=%v, want ErrConfigSyncChoice", err)
+	}
+}
+
+func TestImportConfigFileDirectAndSealed(t *testing.T) {
+	// Source device writes a passphrase-sealed lanflow.yaml to iCloud Drive.
+	src, _, _ := syncHarness(t)
+	drive := syncfile.ICloudDrive(src.s.cs.home)
+	if err := os.MkdirAll(drive, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	src.s.invalidateICloudCache()
+	set := src.s.Settings()
+	set.LogLevel = "warning"
+	if err := src.s.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.s.SetConfigSync(model.SyncICloud, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.s.SetSyncPassphrase("my-secret-passphrase"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fresh device shares the same iCloud Drive home, with sync OFF.
+	dst, _, _ := syncHarness(t)
+	dst.s.cs.home = src.s.cs.home
+	dst.s.invalidateICloudCache()
+	if st := dst.s.ConfigSyncStatus(); !st.ICloudAvailable || !st.ICloudHasFile {
+		t.Fatalf("fresh device did not see iCloud file: %+v", st)
+	}
+
+	// Direct iCloud import without passphrase asks for passphrase.
+	if _, err := dst.s.ImportConfigFile("", ""); !errors.Is(err, ErrSyncPassphraseRequired) {
+		t.Fatalf("empty passphrase: err=%v, want ErrSyncPassphraseRequired", err)
+	}
+	// Wrong passphrase fails cleanly.
+	if _, err := dst.s.ImportConfigFile("", "wrong-passphrase"); !errors.Is(err, syncfile.ErrWrongPassphrase) {
+		t.Fatalf("wrong passphrase: err=%v, want ErrWrongPassphrase", err)
+	}
+	// Right passphrase unseals and imports settings + subscription URL.
+	res, err := dst.s.ImportConfigFile("", "my-secret-passphrase")
+	if err != nil || !res.Applied {
+		t.Fatalf("import with passphrase: res=%+v err=%v", res, err)
+	}
+	if dst.s.Settings().LogLevel != "warning" {
+		t.Fatalf("imported logLevel=%q, want warning", dst.s.Settings().LogLevel)
+	}
+	if subs := dst.s.Subscriptions(); len(subs) == 0 || subs[0].URL == "" {
+		t.Fatalf("sealed subscription URL not unsealed on import: %+v", subs)
+	}
+	// Sync remains off because this was a direct one-shot import.
+	if dst.s.Settings().Sync.Mode != model.SyncOff {
+		t.Fatalf("direct import unexpectedly turned sync on: %+v", dst.s.Settings().Sync)
+	}
+}

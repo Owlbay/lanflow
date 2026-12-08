@@ -12,7 +12,14 @@
   "ios": {
     "infoPlist": {
       "LanflowAppGroup": "group.com.lanflow.app",
-      "NSLocalNetworkUsageDescription": "澜流需要连接局域网中的代理服务器（如路由器或 NAS 上的节点）和设备。Lanflow connects to proxy servers and devices on your local network."
+      "NSLocalNetworkUsageDescription": "澜流需要连接局域网中的代理服务器（如路由器或 NAS 上的节点）和设备。Lanflow connects to proxy servers and devices on your local network.",
+      "NSUbiquitousContainers": {
+        "iCloud.com.lanflow.app": {
+          "NSUbiquitousContainerIsDocumentScopePublic": true,
+          "NSUbiquitousContainerName": "Lanflow",
+          "NSUbiquitousContainerSupportedFolderLevels": "Any"
+        }
+      }
     }
   },
   "windows": {

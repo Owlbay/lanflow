@@ -26,6 +26,7 @@ const (
 	passSet    passMode = iota // turn sealing on
 	passChange                 // a new passphrase
 	passUnlock                 // enter it on this device
+	passImport                 // unlock and import a sealed config file directly
 )
 
 // passDialog is the passphrase dialog's state, read and written on the
@@ -34,17 +35,26 @@ type passDialog struct {
 	mode          passMode
 	open          bool
 	pass, confirm string
+	importPath    string // file path for passImport ("" = iCloud Drive)
 	err           string // shown in the dialog: a wrong passphrase keeps it open
 	busy          bool
 	session       int // bumps the inputs' keys so they start empty
 }
 
 func (p *Page) openPassDialog(mode passMode) {
+	p.openPassDialogWithPath(mode, "")
+}
+
+func (p *Page) openImportPassDialog(path string) {
+	p.openPassDialogWithPath(passImport, path)
+}
+
+func (p *Page) openPassDialogWithPath(mode passMode, importPath string) {
 	n := 0
 	if p.sync.pass != nil {
 		n = p.sync.pass.session + 1
 	}
-	d := &passDialog{mode: mode, open: true, session: n}
+	d := &passDialog{mode: mode, open: true, importPath: importPath, session: n}
 	p.sync.pass = d
 	if env.PhoneUI && p.e.Phone { // a page in place of the dialog; back closes it
 		title, _, _ := p.passTexts(mode)
@@ -71,8 +81,16 @@ func (p *Page) passTexts(mode passMode) (title, intro, okLabel string) {
 			intro = i18n.T("输入在其他设备上设置的同步口令，以解锁同步文件中的订阅链接。口令正确后，链接存入本机凭据管理器，之后启动无需再次输入。")
 		}
 		okLabel = i18n.T("解锁")
+	case passImport:
+		title = i18n.T("输入同步口令以导入")
+		intro = i18n.T("配置文件中的订阅链接或密码已用同步口令加密。输入同步口令即可解密并导入本机。")
+		okLabel = i18n.T("导入")
 	}
 	return title, intro, okLabel
+}
+
+func (m passMode) needsConfirm() bool {
+	return m == passSet || m == passChange
 }
 
 // phonePassPage is the passphrase dialog as a phone's page: the note,
@@ -86,7 +104,7 @@ func (p *Page) phonePassPage(c *ui.Context) {
 	}
 	_, intro, okLabel := p.passTexts(d.mode)
 	phoneFoot(c, intro)
-	if d.mode != passUnlock {
+	if d.mode.needsConfirm() {
 		phoneDangerNote(c, i18n.T("口令不会保存在任何地方，澜流也无法找回。口令丢失后，同步文件中的链接无法恢复，只能在各设备上重新输入。同步文件放在第三方云盘上，请使用足够长、不与其他服务共用的口令（至少 8 个字符）。"))
 	}
 	phoneSpacer(c)
@@ -94,7 +112,7 @@ func (p *Page) phonePassPage(c *ui.Context) {
 	phoneGroup(c, func() {
 		s := strconv.Itoa(d.session)
 		submitted = phoneField(c, "sync-pass-1-"+s, i18n.T("同步口令"), i18n.T("同步口令"), &d.pass, true, d.busy).Submitted()
-		if d.mode != passUnlock {
+		if d.mode.needsConfirm() {
 			submitted = phoneField(c, "sync-pass-2-"+s, i18n.T("再次输入口令"), i18n.T("再次输入口令"), &d.confirm, true, d.busy).Submitted() || submitted
 		}
 	})
@@ -191,13 +209,13 @@ func (p *Page) submitPass() {
 	if d == nil || d.busy {
 		return
 	}
-	mode, pass, confirm := d.mode, d.pass, d.confirm
+	mode, pass, confirm, importPath := d.mode, d.pass, d.confirm, d.importPath
 	switch {
 	case pass == "":
 		d.err = i18n.T("请输入同步口令。")
-	case mode != passUnlock && utf8.RuneCountInString(pass) < syncfile.MinPassphraseLen:
+	case mode.needsConfirm() && utf8.RuneCountInString(pass) < syncfile.MinPassphraseLen:
 		d.err = syncfile.ErrShortPassphrase.Error()
-	case mode != passUnlock && pass != confirm:
+	case mode.needsConfirm() && pass != confirm:
 		d.err = i18n.T("两次输入的口令不一致。")
 	default:
 		d.err, d.busy = "", true
@@ -211,12 +229,23 @@ func (p *Page) submitPass() {
 		ok = i18n.T("已用口令加密同步文件中的链接")
 	case passChange:
 		ok = i18n.T("同步口令已修改；其他设备需要输入新口令")
+	case passImport:
+		ok = i18n.T("配置已导入")
 	}
+	var importSummary string
 	e.Then(func() error {
-		if mode == passUnlock {
+		switch mode {
+		case passUnlock:
 			return e.API.UnlockSync(pass)
+		case passImport:
+			res, err := e.API.ImportConfigFile(importPath, pass)
+			if err == nil && res.Summary != "" {
+				importSummary = res.Summary
+			}
+			return err
+		default:
+			return e.API.SetSyncPassphrase(pass)
 		}
-		return e.API.SetSyncPassphrase(pass)
 	}, func(err error) {
 		// d is the dialog the job started from, which Escape may have
 		// closed meanwhile: its error is then toasted instead.
@@ -236,6 +265,9 @@ func (p *Page) submitPass() {
 			d.err = err.Error()
 		default:
 			d.open, d.pass, d.confirm = false, "", ""
+			if importSummary != "" {
+				ok = importSummary
+			}
 			e.Toast(ok, false)
 		}
 	})
@@ -261,13 +293,13 @@ func (p *Page) passphraseDialog(c *ui.Context, t *ui.Theme) {
 		ui.Column(c.Key("sync-pass")).Width(env.DialogWidth(c, 440)).Gap(12).Children(func() {
 			ui.Text(c, title).FontSize(15).Bold()
 			ui.Text(c, intro).FontSize(12).TextColor(t.TextMuted)
-			if d.mode != passUnlock {
+			if d.mode.needsConfirm() {
 				ui.Text(c, i18n.T("口令不会保存在任何地方，澜流也无法找回。口令丢失后，同步文件中的链接无法恢复，只能在各设备上重新输入。同步文件放在第三方云盘上，请使用足够长、不与其他服务共用的口令（至少 8 个字符）。")).FontSize(12).TextColor(t.Danger)
 			}
 			key := func(k string) *ui.Context { return c.Key(k + "-" + strconv.Itoa(session)) }
 			in := ui.TextInput(key("sync-pass-1"), &d.pass).Password().Disabled(busy).Placeholder(i18n.T("同步口令")).Label(i18n.T("同步口令"))
 			submitted := in.Submitted()
-			if d.mode != passUnlock {
+			if d.mode.needsConfirm() {
 				in2 := ui.TextInput(key("sync-pass-2"), &d.confirm).Password().Disabled(busy).Placeholder(i18n.T("再次输入口令")).Label(i18n.T("再次输入口令"))
 				submitted = submitted || in2.Submitted()
 			}

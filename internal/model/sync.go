@@ -10,15 +10,29 @@ import "time"
 // Sync modes (ConfigSyncSettings.Mode).
 const (
 	SyncOff    = ""       // no sync
-	SyncICloud = "icloud" // ~/Library/Mobile Documents/com~apple~CloudDocs/Lanflow (macOS)
+	SyncICloud = "icloud" // iCloud Drive/Lanflow (macOS, Windows, iOS)
 	SyncFolder = "folder" // ConfigSyncSettings.Dir
+)
+
+// Manual sync directions (API.SyncConfigNow).
+const (
+	SyncDirBoth = ""     // pull if remote changed, push if local changed, prompt if both
+	SyncDirPush = "push" // write this device's configuration to the sync file
+	SyncDirPull = "pull" // load the sync file onto this device
 )
 
 // ConfigSyncSettings is where this machine syncs its configuration
 // (Settings.Sync). It is machine-local and never written to the file.
 type ConfigSyncSettings struct {
-	Mode string `json:"mode,omitempty"` // SyncOff, SyncICloud or SyncFolder
-	Dir  string `json:"dir,omitempty"`  // the folder for SyncFolder
+	Mode   string `json:"mode,omitempty"`   // SyncOff, SyncICloud or SyncFolder
+	Dir    string `json:"dir,omitempty"`    // the folder for SyncFolder (or iOS bookmarked iCloud folder)
+	Manual bool   `json:"manual,omitempty"` // true = manual sync only (no background auto push/pull)
+}
+
+// ConfigSyncResult is the outcome of a manual sync operation (API.SyncConfigNow).
+type ConfigSyncResult struct {
+	Action  string // "pushed", "pulled", "unchanged"
+	Summary string // human-readable summary
 }
 
 // Sync states (ConfigSyncStatus.State).
@@ -36,10 +50,19 @@ type ConfigSyncStatus struct {
 	Path  string // Dir/lanflow.yaml, "" when off
 	State string // SyncState*
 
-	// ICloudAvailable: this is macOS and iCloud Drive's folder exists;
-	// ICloudDir is the folder the iCloud mode uses.
+	// ICloudAvailable: iCloud Drive is available directly on this device
+	// (macOS, Windows with iCloud Drive, or iOS with iCloud container);
+	// ICloudDir is the folder the iCloud mode uses; ICloudHasFile is true
+	// when lanflow.yaml (or its iCloud placeholder) already exists there.
 	ICloudAvailable bool
 	ICloudDir       string
+	ICloudHasFile   bool
+
+	// AutoSync is true when background automatic push/pull is enabled
+	// (!Settings.Sync.Manual). PendingLocal is true when local changes
+	// have not yet been written to the sync file (relevant in manual mode).
+	AutoSync     bool
+	PendingLocal bool
 
 	LastAppliedAt time.Time // the last external change loaded
 	LastWrittenAt time.Time // the last time this machine wrote the file

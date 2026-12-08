@@ -706,7 +706,7 @@ func (r *runner) chainsCmd(sub string) (any, error) {
 	return nil, usageError("未知命令 chains " + sub)
 }
 
-// syncCmd is `config sync status|apply`.
+// syncCmd is `config sync status|apply|push|pull|now`.
 func (r *runner) syncCmd(sub string) (any, error) {
 	switch sub {
 	case "status", "":
@@ -729,20 +729,34 @@ func (r *runner) syncCmd(sub string) (any, error) {
 			return nil, err
 		}
 		return PatchView{Applied: res.Applied, Changed: res.Changed, Diff: DiffText(res.Diff)}, nil
+	case "push", "pull", "now":
+		dir := model.SyncDirBoth
+		if sub == "push" {
+			dir = model.SyncDirPush
+		} else if sub == "pull" {
+			dir = model.SyncDirPull
+		}
+		var res model.ConfigSyncResult
+		if err := r.c.Conn().CallAPI(context.Background(), "SyncConfigNow", []any{dir}, &res); err != nil {
+			return nil, err
+		}
+		return res, nil
 	}
 	return nil, usageError("未知命令 config sync " + sub)
 }
 
 // SyncStatusView is the output of config sync status.
 type SyncStatusView struct {
-	Mode           string   `json:"mode"`
-	State          string   `json:"state"`
-	Path           string   `json:"path,omitempty"`
-	LastAppliedAt  string   `json:"lastAppliedAt,omitempty"`
-	LastWrittenAt  string   `json:"lastWrittenAt,omitempty"`
-	Summary        string   `json:"summary,omitempty"`
-	Error          string   `json:"error,omitempty"`
-	ErrorLine      int      `json:"errorLine,omitempty"`
+	Mode               string   `json:"mode"`
+	AutoSync           bool     `json:"autoSync"`
+	PendingLocal       bool     `json:"pendingLocal,omitempty"`
+	State              string   `json:"state"`
+	Path               string   `json:"path,omitempty"`
+	LastAppliedAt      string   `json:"lastAppliedAt,omitempty"`
+	LastWrittenAt      string   `json:"lastWrittenAt,omitempty"`
+	Summary            string   `json:"summary,omitempty"`
+	Error              string   `json:"error,omitempty"`
+	ErrorLine          int      `json:"errorLine,omitempty"`
 	Conflicts          []string `json:"conflicts,omitempty"`
 	MissingSecrets     []string `json:"missingSecrets,omitempty"`
 	MissingNodeSecrets []string `json:"missingNodeSecrets,omitempty"`
@@ -754,7 +768,7 @@ func syncStatusView(st model.ConfigSyncStatus) SyncStatusView {
 	if mode == "" {
 		mode = "off"
 	}
-	v := SyncStatusView{Mode: mode, State: st.State, Path: st.Path, Summary: st.Summary, Error: st.Error,
+	v := SyncStatusView{Mode: mode, AutoSync: st.AutoSync, PendingLocal: st.PendingLocal, State: st.State, Path: st.Path, Summary: st.Summary, Error: st.Error,
 		ErrorLine: st.ErrorLine, Conflicts: st.Conflicts, MissingSecrets: st.MissingSecrets, MissingNodeSecrets: st.MissingNodeSecrets}
 	if !st.LastAppliedAt.IsZero() {
 		v.LastAppliedAt = st.LastAppliedAt.Local().Format(time.RFC3339)

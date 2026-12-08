@@ -620,6 +620,21 @@ func (cl *Client) SetConfigSync(mode string, dir string, choice string) (err err
 	return
 }
 
+func (cl *Client) SetConfigSyncAuto(auto bool) (err error) {
+	err = cl.call("SetConfigSyncAuto", []any{auto})
+	return
+}
+
+func (cl *Client) SyncConfigNow(direction string) (res0 model.ConfigSyncResult, err error) {
+	err = cl.call("SyncConfigNow", []any{direction}, &res0)
+	return
+}
+
+func (cl *Client) ImportConfigFile(path string, passphrase string) (res0 model.ConfigApplyResult, err error) {
+	err = cl.call("ImportConfigFile", []any{path, passphrase}, &res0)
+	return
+}
+
 func (cl *Client) ResolveConfigConflict(name string, keepCopy bool) (err error) {
 	err = cl.call("ResolveConfigConflict", []any{name, keepCopy})
 	return

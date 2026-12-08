@@ -165,6 +165,9 @@ var methodLevels = map[string]Level{
 	// ---- configuration sync ----
 	"ConfigSyncStatus":      LevelRead,
 	"SetConfigSync":         LevelDanger, // writes outside the data directory
+	"SetConfigSyncAuto":     LevelDanger, // changes sync mode
+	"SyncConfigNow":         LevelDanger, // reads or writes outside the data directory
+	"ImportConfigFile":      LevelUI,     // reads a user-chosen file and may take a passphrase
 	"ResolveConfigConflict": LevelDanger,
 	"ApplyConfigFile":       LevelWrite, // like the settings writes; undo restores settings, rules and overrides
 	"SetSyncPassphrase":     LevelUI,    // the passphrase is typed in the window only, never by an agent

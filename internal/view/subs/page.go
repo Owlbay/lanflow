@@ -50,6 +50,8 @@ type Page struct {
 	async func(fn func())
 	// pickFile opens the system file dialog; tests replace it.
 	pickFile func() (string, bool)
+	// reveal opens a file's folder in the system file manager; tests replace it.
+	reveal func(path string)
 
 	// aggOnly: this is the 聚合订阅 page (NewAggregates), not 订阅.
 	aggOnly bool
@@ -72,6 +74,7 @@ func New(e *env.Env) *Page {
 	p := &Page{e: e, sel: -1}
 	p.list.Sort = &p.sort
 	p.async = func(fn func()) { go fn() }
+	p.reveal = env.RevealInFolder
 	p.pickFile = func() (string, bool) {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Title:   i18n.T("从文件导入订阅"),
@@ -440,12 +443,16 @@ func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, s model.Subscription) {
 	if m.Item(i18n.T("打开官网")).Disabled(sub.HomePage == "").Tooltip(sub.HomePage).Chosen() {
 		_ = mygo.Shell.OpenExternal(sub.HomePage)
 	}
-	show := i18n.T("在访达中显示")
-	if !p.e.Mac {
-		show = i18n.T("在资源管理器中显示")
+	show := i18n.T("在资源管理器中显示")
+	switch {
+	case p.e.Mac:
+		show = i18n.T("在访达中显示")
+	case p.e.Linux:
+		show = i18n.T("在文件管理器中显示")
 	}
-	if m.Item(show).Disabled(sub.FilePath == "").Chosen() {
-		env.RevealInFolder(sub.FilePath)
+	revealPath := subRevealPath(sub, p.e.API.ConfigDir())
+	if m.Item(show).Disabled(revealPath == "").Chosen() {
+		p.reveal(revealPath)
 	}
 	m.Separator()
 	del := m.Item(i18n.T("删除…")).Danger().Disabled(sub.Current)
@@ -562,6 +569,19 @@ func ImportToast(path string, first bool) string {
 		return i18n.T("已导入并启动")
 	}
 	return i18n.Tf("已导入 %s", filepath.Base(path))
+}
+
+// subRevealPath returns the file to reveal in the system file manager for sub:
+// the imported source file when present, otherwise the downloaded/stored YAML
+// under <ConfigDir>/profiles/<id>.yaml (for URL and aggregate subscriptions).
+func subRevealPath(sub model.Subscription, configDir string) string {
+	if sub.FilePath != "" {
+		return sub.FilePath
+	}
+	if sub.ID == "" || sub.NeedsURL || configDir == "" {
+		return ""
+	}
+	return filepath.Join(configDir, "profiles", sub.ID+".yaml")
 }
 
 // isURL reports whether s looks like a subscription link.

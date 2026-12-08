@@ -173,3 +173,80 @@ func TestSyncPassphraseUnlock(t *testing.T) {
 		t.Fatalf("unlocked state not shown: %q", tt.Texts())
 	}
 }
+
+// TestSyncAutoToggleAndManualActions: toggling 自动同步 switches between
+// automatic mode (立即同步) and manual mode (立即上传 / 立即拉取).
+func TestSyncAutoToggleAndManualActions(t *testing.T) {
+	f := fake.NewInstant()
+	f.Sync().Status = &model.ConfigSyncStatus{
+		Mode: model.SyncICloud, Dir: "/icloud/Lanflow", Path: "/icloud/Lanflow/lanflow.yaml",
+		State: model.SyncStateOK, AutoSync: true, ICloudAvailable: true,
+	}
+	e, _ := testEnv(f)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 1600)
+	if !tt.HasText("自动同步") || !tt.HasText("立即同步") {
+		t.Fatalf("auto sync controls missing: %q", tt.Texts())
+	}
+	clickRole(t, tt, ui.RoleSwitch, "自动同步")
+	tt.Frame()
+	if !tt.HasText("立即上传") || !tt.HasText("立即拉取") {
+		t.Fatalf("manual sync controls missing after toggling auto off: %q", tt.Texts())
+	}
+	if err := tt.Click("立即上传"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("立即拉取"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	want := []string{"auto:off", "sync:push", "sync:pull"}
+	if got := strings.Join(f.Sync().Calls, ","); got != strings.Join(want, ",") {
+		t.Fatalf("calls = %q, want %q", got, strings.Join(want, ","))
+	}
+}
+
+// TestSyncDirectICloudImportAndPassphrase: when sync is off and iCloud has
+// lanflow.yaml, 从 iCloud 导入 triggers direct import and prompts for the
+// sync passphrase when sealed.
+func TestSyncDirectICloudImportAndPassphrase(t *testing.T) {
+	f := fake.NewInstant()
+	f.Sync().Status = &model.ConfigSyncStatus{
+		State: model.SyncStateOff, ICloudAvailable: true, ICloudDir: "/icloud/Lanflow", ICloudHasFile: true,
+	}
+	f.Sync().ImportLocked = true
+	f.Sync().Passphrase = "open-sesame"
+	e, r := testEnv(f)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 1600)
+	if !tt.HasText("从 iCloud 导入") {
+		t.Fatalf("direct iCloud import button missing: %q", tt.Texts())
+	}
+	if err := tt.Click("从 iCloud 导入"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("输入同步口令以导入") {
+		t.Fatalf("import passphrase dialog did not open: %q", tt.Texts())
+	}
+	p.mu.Lock()
+	p.sync.pass.pass = "wrong-pass"
+	p.mu.Unlock()
+	p.submitPass()
+	tt.Frame()
+	if !tt.HasText("同步口令不正确，请重新输入。") {
+		t.Fatalf("wrong passphrase error not shown: %q", tt.Texts())
+	}
+	p.mu.Lock()
+	p.sync.pass.pass = "open-sesame"
+	p.mu.Unlock()
+	p.submitPass()
+	tt.Frame()
+	if tt.HasText("输入同步口令以导入") {
+		t.Fatalf("import passphrase dialog still open: %q", tt.Texts())
+	}
+	if !strings.Contains(strings.Join(r.toasts, "\n"), "已导入设置和订阅") {
+		t.Fatalf("expected import summary toast, got %q", r.toasts)
+	}
+}

@@ -12,11 +12,27 @@ import (
 // ICloudSubdir is Lanflow's folder inside iCloud Drive.
 const ICloudSubdir = "Lanflow"
 
-// ICloudDrive returns iCloud Drive's local folder under home
-// (~/Library/Mobile Documents/com~apple~CloudDocs); it exists only on a
-// Mac signed in to iCloud with iCloud Drive on.
+// ICloudContainerID is Lanflow's iCloud Drive ubiquity container identifier
+// used by signed iOS/macOS builds.
+const ICloudContainerID = "iCloud.com.lanflow.app"
+
+// ICloudDrive returns iCloud Drive's local folder under home on macOS
+// (~/Library/Mobile Documents/com~apple~CloudDocs); it exists on a Mac
+// signed in to iCloud with iCloud Drive on.
 func ICloudDrive(home string) string {
 	return filepath.Join(home, "Library", "Mobile Documents", "com~apple~CloudDocs")
+}
+
+// ICloudContainerDir returns Lanflow's iCloud ubiquity container Documents
+// folder under home on macOS (~/Library/Mobile Documents/iCloud~com~lanflow~app/Documents).
+func ICloudContainerDir(home string) string {
+	return filepath.Join(home, "Library", "Mobile Documents", "iCloud~com~lanflow~app", "Documents")
+}
+
+// ICloudDriveWindows returns the default iCloud Drive folder on Windows
+// (%USERPROFILE%\iCloudDrive).
+func ICloudDriveWindows(home string) string {
+	return filepath.Join(home, "iCloudDrive")
 }
 
 // PlaceholderName is the name iCloud gives a file it has not downloaded

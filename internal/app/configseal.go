@@ -40,6 +40,10 @@ const syncKeySecret = "sync-key" // keychain key of the derived key
 // cannot open the file's secrets.
 var ErrSyncLocked = i18n.Error("请先输入当前的同步口令解锁，再修改口令。")
 
+// ErrSyncPassphraseRequired is returned by ImportConfigFile when the file
+// contains secrets sealed with a sync passphrase that this device lacks.
+var ErrSyncPassphraseRequired = i18n.Error("配置文件中的订阅链接或密码已用同步口令加密，请输入同步口令以导入。")
+
 // sealState is the encryption state of the sync file; under its own mu
 // (a leaf, never held across I/O or the KDF).
 type sealState struct {
@@ -203,6 +207,11 @@ func (s *Service) sealPrimed() bool {
 // opens nothing.
 func (s *Service) unsealDoc(doc syncfile.Doc) (out syncfile.Doc, webdav string) {
 	key, _ := s.keyFor(doc)
+	return unsealDocWithKey(doc, key)
+}
+
+// unsealDocWithKey opens doc's sealed values using key (nil leaves them locked).
+func unsealDocWithKey(doc syncfile.Doc, key []byte) (out syncfile.Doc, webdav string) {
 	open := func(path, v string) string {
 		if key == nil {
 			return ""
