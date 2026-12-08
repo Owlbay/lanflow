@@ -1,19 +1,53 @@
 package app
 
-import "lanflow/internal/model"
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"lanflow/internal/i18n"
+	"lanflow/internal/model"
+)
+
+const uiStateFile = "ui-state.json"
+
+func loadUIStateFile(dir string) (model.UIState, bool) {
+	data, err := os.ReadFile(filepath.Join(dir, uiStateFile))
+	if err != nil {
+		return model.UIState{}, false
+	}
+	var u model.UIState
+	if json.Unmarshal(data, &u) != nil {
+		return model.UIState{}, false
+	}
+	return u, true
+}
+
+func saveUIStateFile(dir string, u model.UIState) error {
+	data, err := json.Marshal(u)
+	if err != nil {
+		return fmt.Errorf(i18n.T("保存设置失败：%v"), err)
+	}
+	if err := writeFileAtomic(filepath.Join(dir, uiStateFile), data, 0o600); err != nil {
+		return fmt.Errorf(i18n.T("保存设置失败：%v"), err)
+	}
+	return nil
+}
 
 // UI state (docs/design.md §5.2 展开状态: remember each group's expanded
-// state) lives in Settings.UI and is saved with settings.json, but through
-// its own methods so a click on a group header never goes near the core.
+// state) is persisted to ui-state.json (and merged on loadSettings) so a
+// click on a group header or sort column never rewrites settings.json or
+// goes near the core.
 
 // UIState returns the remembered presentation state.
 func (s *Service) UIState() model.UIState {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return copyUIState(s.state.settings.UI)
 }
 
-// SaveUIState records u and writes settings.json. It replaces the whole
+// SaveUIState records u and writes ui-state.json. It replaces the whole
 // state: two pages that read, change and save their own field race with
 // each other; UpdateUIState does not.
 func (s *Service) SaveUIState(u model.UIState) error {
@@ -21,16 +55,19 @@ func (s *Service) SaveUIState(u model.UIState) error {
 }
 
 // UpdateUIState changes the remembered presentation state in place and
-// writes settings.json: fn gets the current state (a private copy) under
+// writes ui-state.json: fn gets the current state (a private copy) under
 // the settings lock, so concurrent updates of different fields (one page's
 // open groups, another's log level) never lose each other. fn must not
 // block or call back into the service.
 func (s *Service) UpdateUIState(fn func(*model.UIState)) error {
-	return s.updateSettings(func(set *model.Settings) {
-		u := copyUIState(set.UI)
-		fn(&u)
-		set.UI = copyUIState(u)
-	})
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	s.mu.Lock()
+	u := copyUIState(s.state.settings.UI)
+	fn(&u)
+	s.state.settings.UI = copyUIState(u)
+	s.mu.Unlock()
+	return saveUIStateFile(s.opt.DataDir, u)
 }
 
 func copyUIState(u model.UIState) model.UIState {

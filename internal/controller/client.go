@@ -46,8 +46,8 @@ func newClient(d DialFunc) *client {
 			return nil, errors.New("controller: TLS is not supported over the control socket")
 		},
 		ForceAttemptHTTP2:     false,
-		MaxIdleConns:          4,
-		MaxIdleConnsPerHost:   4,
+		MaxIdleConns:          10,
+		MaxIdleConnsPerHost:   10,
 		IdleConnTimeout:       30 * time.Second,
 		ResponseHeaderTimeout: 0, // governed by the per-call context
 		DisableCompression:    true,

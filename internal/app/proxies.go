@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -14,6 +14,55 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
+
+func proxySnapshotEqual(a, b model.ProxySnapshot) bool {
+	if a.MainGroup != b.MainGroup || len(a.Groups) != len(b.Groups) || len(a.Proxies) != len(b.Proxies) {
+		return false
+	}
+	for i := range a.Groups {
+		ag, bg := &a.Groups[i], &b.Groups[i]
+		if ag.Name != bg.Name || ag.Type != bg.Type || ag.Now != bg.Now || ag.Hidden != bg.Hidden || ag.Icon != bg.Icon || !slices.Equal(ag.All, bg.All) {
+			return false
+		}
+	}
+	for k, av := range a.Proxies {
+		bv, ok := b.Proxies[k]
+		if !ok ||
+			av.Name != bv.Name ||
+			av.Type != bv.Type ||
+			av.UDP != bv.UDP ||
+			av.Delay != bv.Delay ||
+			av.Testing != bv.Testing ||
+			av.Provider != bv.Provider ||
+			!slices.Equal(av.DelayHistory, bv.DelayHistory) {
+			return false
+		}
+	}
+	return true
+}
+
+func proxyProvidersEqual(a, b []model.ProxyProvider) bool {
+	if len(a) != len(b) || (a == nil) != (b == nil) {
+		return false
+	}
+	for i := range a {
+		ap, bp := &a[i], &b[i]
+		if ap.Name != bp.Name ||
+			ap.VehicleType != bp.VehicleType ||
+			ap.TestURL != bp.TestURL ||
+			!ap.UpdatedAt.Equal(bp.UpdatedAt) ||
+			ap.Upload != bp.Upload ||
+			ap.Download != bp.Download ||
+			ap.Total != bp.Total ||
+			!ap.Expire.Equal(bp.Expire) ||
+			ap.Updating != bp.Updating ||
+			ap.Checking != bp.Checking ||
+			!slices.Equal(ap.Proxies, bp.Proxies) {
+			return false
+		}
+	}
+	return true
+}
 
 const (
 	probeGroup          = "LANFLOW-PROBE"
@@ -75,6 +124,17 @@ func buildSnapshot(raw map[string]controller.Proxy, testing map[string]bool, mai
 			if mp.Delay <= 0 {
 				mp.Delay = -1
 			}
+			const maxHistory = 8
+			start := max(0, n-maxHistory)
+			hist := make([]int, 0, n-start)
+			for _, h := range p.History[start:] {
+				d := h.Delay
+				if d <= 0 {
+					d = -1
+				}
+				hist = append(hist, d)
+			}
+			mp.DelayHistory = hist
 		}
 		snap.Proxies[name] = mp
 	}
@@ -159,12 +219,17 @@ func pickMainGroup(groups []model.ProxyGroup, pref string) string {
 	return ""
 }
 
-// resolveNode follows group selections down to a node name.
-func resolveNode(snap model.ProxySnapshot, name string) string {
-	byName := map[string]model.ProxyGroup{}
+// groupIndex builds a name→group lookup table once for repeated resolution.
+func groupIndex(snap model.ProxySnapshot) map[string]model.ProxyGroup {
+	byName := make(map[string]model.ProxyGroup, len(snap.Groups))
 	for _, g := range snap.Groups {
 		byName[g.Name] = g
 	}
+	return byName
+}
+
+// resolveNodeMap follows group selections down to a node name using a prebuilt map.
+func resolveNodeMap(byName map[string]model.ProxyGroup, name string) string {
 	for i := 0; i < 16; i++ {
 		g, ok := byName[name]
 		if !ok || g.Now == "" {
@@ -173,6 +238,11 @@ func resolveNode(snap model.ProxySnapshot, name string) string {
 		name = g.Now
 	}
 	return name
+}
+
+// resolveNode follows group selections down to a node name.
+func resolveNode(snap model.ProxySnapshot, name string) string {
+	return resolveNodeMap(groupIndex(snap), name)
 }
 
 // refreshProxies reloads GET /proxies (and the proxy-providers) into the
@@ -200,7 +270,7 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 	s.mu.Lock()
 	s.state.rawProxy = raw
 	snap := buildSnapshot(raw, s.state.testing, s.state.settings.MainGroup)
-	changed := !reflect.DeepEqual(snap, s.state.proxies)
+	changed := !proxySnapshotEqual(snap, s.state.proxies)
 	countChanged := visibleGroupCount(snap.Groups) != visibleGroupCount(s.state.proxies.Groups)
 	s.state.proxies = snap
 	s.state.snapPending = false
@@ -277,7 +347,11 @@ func (s *Service) testNodes(names []string) {
 func (s *Service) finishDelay(name string, delay int) {
 	s.mu.Lock()
 	if p, ok := s.state.rawProxy[name]; ok {
-		p.History = append(append([]controller.DelayHistory(nil), p.History...), controller.DelayHistory{Time: s.d.now(), Delay: delay})
+		const maxHistory = 8
+		p.History = append(p.History, controller.DelayHistory{Time: s.d.now(), Delay: delay})
+		if len(p.History) > maxHistory {
+			p.History = append([]controller.DelayHistory(nil), p.History[len(p.History)-maxHistory:]...)
+		}
 		s.state.rawProxy[name] = p
 	}
 	delete(s.state.testing, name)
@@ -443,7 +517,7 @@ func (s *Service) refreshProxyProvidersCtx(parent context.Context) {
 	}
 	sort.Slice(provs, func(i, j int) bool { return provs[i].Name < provs[j].Name })
 	s.mu.Lock()
-	changed := !reflect.DeepEqual(provs, s.state.pprovs)
+	changed := !proxyProvidersEqual(provs, s.state.pprovs)
 	s.state.pprovs = provs
 	s.mu.Unlock()
 	if changed {
@@ -453,8 +527,8 @@ func (s *Service) refreshProxyProvidersCtx(parent context.Context) {
 
 // ProxyProviders returns the proxy-providers with their busy flags.
 func (s *Service) ProxyProviders() []model.ProxyProvider {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	out := make([]model.ProxyProvider, len(s.state.pprovs))
 	for i, p := range s.state.pprovs {
 		p.Proxies = append([]string(nil), p.Proxies...)

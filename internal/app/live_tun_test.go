@@ -220,7 +220,8 @@ func liveCoexist(t *testing.T, s *Service) {
 		t.Fatal("simulated aTrust not picked up")
 	}
 	s.mu.Lock()
-	rt := string(s.state.runtimeYAML)
+	rtBytes, _ := os.ReadFile(s.runtime)
+	rt := string(rtBytes)
 	s.mu.Unlock()
 	if !strings.Contains(rt, "route-exclude-address") || !strings.Contains(rt, "IP-CIDR,"+ip+"/32,DIRECT") {
 		t.Fatalf("runtime config lacks the aTrust layer:\n%s", tail(rt, 60))

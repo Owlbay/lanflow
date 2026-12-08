@@ -37,6 +37,9 @@ type Page struct {
 	dests     destState  // destination countries by route
 	hits      []hitArc   // arcs of the last frame, for click testing
 	hitOrigin [2]float32 // map box origin of the last frame
+	chartLine ui.Path    // reused paths for speedChart
+	chartArea ui.Path
+	chartUp   ui.Path
 }
 
 // New returns the page.
@@ -57,7 +60,7 @@ func (p *Page) View(c *ui.Context) {
 		p.emptyState(c, st)
 		return
 	}
-	if p.e.Phone {
+	if env.PhoneUI && p.e.Phone {
 		p.phoneView(c, st)
 		return
 	}
@@ -537,7 +540,7 @@ func (p *Page) speedCard(c *ui.Context, st model.Status) {
 				bigNumber(c, "↑", st.Up, run)
 				bigNumber(c, "↓", st.Down, run)
 			})
-			speedChart(c, up, down, run)
+			p.speedChart(c, up, down, run)
 			ui.Row(c).Gap(4).Children(func() {
 				foot := "—"
 				if run {
@@ -579,7 +582,7 @@ func bigNumber(c *ui.Context, arrow string, v int64, run bool) {
 
 // speedChart draws the last 60 seconds: down as an area + line, up as a
 // dashed line scaled to half the height.
-func speedChart(c *ui.Context, up, down []int64, run bool) {
+func (pg *Page) speedChart(c *ui.Context, up, down []int64, run bool) {
 	t := c.Theme()
 	ui.Box(c).Height(48).Draw(func(p *ui.Painter, r ui.Rect) {
 		for _, f := range []float32{.25, .5, .75} {
@@ -596,7 +599,8 @@ func speedChart(c *ui.Context, up, down []int64, run bool) {
 			maxU = max(maxU, v)
 		}
 		sd, su := float32(maxD)*1.15, float32(maxU)*1.6
-		var line, area ui.Path
+		line := pg.chartLine.Reset()
+		area := pg.chartArea.Reset()
 		n := len(down)
 		for i, v := range down {
 			x := r.X + r.W*float32(i)/float32(n-1)
@@ -610,10 +614,10 @@ func speedChart(c *ui.Context, up, down []int64, run bool) {
 			}
 		}
 		area.LineTo(r.X+r.W, r.Y+r.H).Close()
-		p.FillPath(&area, t.Accent.Alpha(0.12))
-		p.StrokePath(&line, 1.6, t.Accent)
+		p.FillPath(area, t.Accent.Alpha(0.12))
+		p.StrokePath(line, 1.6, t.Accent)
 		if len(up) >= 2 {
-			var ul ui.Path
+			ul := pg.chartUp.Reset()
 			m := len(up)
 			for i, v := range up {
 				x := r.X + r.W*float32(i)/float32(m-1)

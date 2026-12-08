@@ -81,12 +81,13 @@ const (
 
 // Proxy is one outbound (node or group) as Mihomo reports it.
 type Proxy struct {
-	Name     string
-	Type     string // "Shadowsocks", "Vmess", "Selector", "URLTest", "Direct", ...
-	UDP      bool
-	Delay    int // ms; 0 = not tested, -1 = timeout / failed
-	Testing  bool
-	Provider string // proxy-provider name, "" for inline
+	Name         string
+	Type         string // "Shadowsocks", "Vmess", "Selector", "URLTest", "Direct", ...
+	UDP          bool
+	Delay        int   // ms; 0 = not tested, -1 = timeout / failed
+	DelayHistory []int `json:"delayHistory,omitempty"` // recent latency samples (ms, -1 = timeout), newest last
+	Testing      bool
+	Provider     string // proxy-provider name, "" for inline
 }
 
 // GroupType is the normalized group kind.
@@ -383,8 +384,10 @@ type DNSResult struct {
 	// through the system resolver while TUN hijacks DNS. Empty when
 	// applications do not resolve through the core (system proxy mode:
 	// the proxy receives the host name and resolves it itself).
-	AppAnswers []string
-	AppSource  string // "listener", "system" or ""
+	AppAnswers   []string
+	AppSource    string   // "listener", "system" or ""
+	Millis       int64    `json:"millis,omitempty"`       // round-trip lookup latency in ms
+	ReverseHosts []string `json:"reverseHosts,omitempty"` // hostnames mapped from a Fake-IP reverse lookup
 }
 
 // KV is an ordered key/value pair.

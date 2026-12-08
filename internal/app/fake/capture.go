@@ -98,6 +98,15 @@ func (f *Fake) CaptureFlows() []model.CaptureFlow {
 	return out
 }
 
+func (f *Fake) CaptureFlowsSince(seq, epoch int64) model.CaptureFlowDelta {
+	flows := f.CaptureFlows()
+	var minID int64
+	if len(flows) > 0 {
+		minID = flows[0].ID
+	}
+	return model.CaptureFlowDelta{Full: true, Changed: flows, Seq: int64(len(flows)), MinID: minID, Epoch: 1}
+}
+
 func (f *Fake) CaptureFlow(id int64) (model.CaptureFlowDetail, error) {
 	c := f.capInit()
 	c.mu.Lock()

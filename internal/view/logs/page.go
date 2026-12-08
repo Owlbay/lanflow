@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -30,13 +31,14 @@ var (
 type Page struct {
 	e *env.Env
 
-	query    string
-	search   ui.Handle // the search field, focused by ⌘F
-	level    int       // index into levels of the lowest level shown
-	paused   bool
-	frozen   []model.LogEntry
-	list     ui.ListState
-	menuOpen bool
+	query      string
+	search     ui.Handle // the search field, focused by ⌘F
+	level      int       // index into levels of the lowest level shown
+	paused     bool
+	pausedAtom atomic.Bool // mirrors paused for Wants (any goroutine)
+	frozen     []model.LogEntry
+	list       ui.ListState
+	menuOpen   bool
 	// track numbers the entries of each source (0 core, 1 app), so a line
 	// keeps its identity as older ones leave the full buffer; endSeq is
 	// the number after the last entry there was when the list last
@@ -55,6 +57,16 @@ type Page struct {
 
 // isApp reports whether Lanflow's own log is shown.
 func (p *Page) isApp() bool { return p.source == 1 }
+
+// Hidden releases cached filtered indices and non-paused snapshots when hidden.
+func (p *Page) Hidden() {
+	if !p.paused {
+		p.frozen = nil
+	}
+	p.vis = visCache{}
+	p.track[0].prev = nil
+	p.track[1].prev = nil
+}
 
 // entries returns the log of the chosen source.
 func (p *Page) entries() []model.LogEntry {
@@ -127,6 +139,7 @@ type visCache struct {
 	query       string
 	first, last model.LogEntry
 	idx         []int
+	longest     string
 }
 
 // New returns the page.
@@ -206,7 +219,7 @@ func (p *Page) View(c *ui.Context) {
 	vis := p.visible(all, base)
 
 	ui.Column(c).Fill().Children(func() {
-		if e.Phone {
+		if env.PhoneUI && e.Phone {
 			p.phoneTools(c, all)
 		} else {
 			e.Kit.Header(c, i18n.T("日志"), "", func() { p.tools(c, all) })
@@ -237,7 +250,7 @@ func (p *Page) View(c *ui.Context) {
 			if !e.Phone {
 				levelW = levelWidth(c)
 			}
-			if e.Phone {
+			if env.PhoneUI && e.Phone {
 				// Two lines an entry, wrapped: no sideways scrolling.
 				ui.List(c.Key("list"), &p.list, len(vis), func(i int) {
 					p.phoneLine(c, t, all[vis[i]])
@@ -281,6 +294,7 @@ func (p *Page) tools(c *ui.Context, all []model.LogEntry) {
 	if ui.Segmented(c.Key("source"), &p.source, i18n.T("内核"), i18n.T("澜流")).Label(i18n.T("日志来源")).
 		Tooltip(i18n.T("内核：Mihomo 的运行日志；澜流：澜流自己的操作记录、提示和错误")).Changed() {
 		p.frozen, p.paused = nil, false
+		p.pausedAtom.Store(false)
 		p.list.ScrollToEnd()
 		p.persist()
 	}
@@ -302,7 +316,10 @@ func (p *Page) tools(c *ui.Context, all []model.LogEntry) {
 	ui.Button(c, "").Label(pauseLabel).Children(func() {
 		e.Kit.Icon(c, icon, 13)
 		ui.Text(c, pauseLabel)
-	}).OnClick(func() { p.paused = !p.paused })
+	}).OnClick(func() {
+		p.paused = !p.paused
+		p.pausedAtom.Store(p.paused)
+	})
 	ui.Button(c, i18n.T("清空")).Disabled(len(all) == 0).OnClick(func() { p.clear() })
 	reveal := i18n.T("在资源管理器中显示日志文件")
 	switch {
@@ -400,6 +417,7 @@ func (p *Page) visible(all []model.LogEntry, base uint64) []int {
 		return vc.idx
 	}
 	out := make([]int, 0, len(all))
+	var longest string
 	for i, l := range all {
 		if levelRank[l.Level] < min {
 			continue
@@ -407,9 +425,12 @@ func (p *Page) visible(all []model.LogEntry, base uint64) []int {
 		if q != "" && !strings.Contains(strings.ToLower(l.Payload), q) {
 			continue
 		}
+		if len(l.Payload) > len(longest) {
+			longest = l.Payload
+		}
 		out = append(out, i)
 	}
-	*vc = visCache{ok: true, source: p.source, base: base, n: len(all), level: min, query: q, idx: out}
+	*vc = visCache{ok: true, source: p.source, base: base, n: len(all), level: min, query: q, idx: out, longest: longest}
 	if len(all) > 0 {
 		vc.first, vc.last = all[0], all[len(all)-1]
 	}
@@ -469,13 +490,12 @@ func (p *Page) line(c *ui.Context, t *ui.Theme, l model.LogEntry, levelW float32
 // contentWidth returns the DIP width needed so the widest visible log line
 // renders without truncation inside the horizontal scroll container.
 func (p *Page) contentWidth(c *ui.Context, all []model.LogEntry, vis []int, levelW float32) float32 {
-	var longest string
-	longestBytes := 0
-	for _, idx := range vis {
-		s := all[idx].Payload
-		if len(s) > longestBytes {
-			longestBytes = len(s)
-			longest = s
+	longest := p.vis.longest
+	if !p.vis.ok {
+		for _, idx := range vis {
+			if s := all[idx].Payload; len(s) > len(longest) {
+				longest = s
+			}
 		}
 	}
 	timeW := colwidth.Text(c, "monospace", 12, 0, "00:00:00")
@@ -488,6 +508,11 @@ func (p *Page) contentWidth(c *ui.Context, all []model.LogEntry, vis []int, leve
 // rebuilds it only for these (and its own).
 func (p *Page) Topics() []app.Topic {
 	return []app.Topic{app.TopicLogs}
+}
+
+// Wants drops live log ticks while the view is paused.
+func (p *Page) Wants(t app.Topic) bool {
+	return t != app.TopicLogs || !p.pausedAtom.Load()
 }
 
 // levelWidth is the width of the level column: that of the widest level

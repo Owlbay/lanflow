@@ -23,6 +23,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 
 	"lanflow/internal/platform/helper/protocol"
 	"lanflow/internal/platform/helper/service"
@@ -43,6 +44,10 @@ func main() {
 		fmt.Printf("lanflow-helper %s (protocol %d)\n", version, protocol.Version)
 		return
 	case "run":
+		if os.Getenv("GOMEMLIMIT") == "" && os.Getenv("GOGC") == "" {
+			debug.SetMemoryLimit(16 << 20)
+			debug.SetGCPercent(30)
+		}
 		logger, closeLog := openLogger(service.LogPath)
 		defer closeLog()
 		logger.Printf("lanflow-helper %s starting", version)

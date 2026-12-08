@@ -413,22 +413,13 @@ func (p *Page) drawMap(c *ui.Context, box ui.Element, rs []route, dests map[stri
 
 		b.clip = ui.Rect{X: r.X - clipMargin, Y: r.Y - clipMargin, W: r.W + 2*clipMargin, H: r.H + 2*clipMargin}
 		pt.Clip(r, 0, func() {
-			// The disc, darker toward the limb, with a thin atmosphere.
-			disc := circle(g.cx, g.cy, g.R)
-			pt.Fill(disc, t.TextMuted.Alpha(0.07), g.R)
-			pt.FillRadialGradient(disc, ui.RadialGradient{Radius: g.R, Stops: []ui.GradientStop{
-				{Color: t.TextMuted.Alpha(0), At: 0.72}, {Color: t.TextMuted.Alpha(0.16), At: 1},
-			}}, g.R)
-			pt.StrokePath(visibleCircle(&b.path, g.cx, g.cy, g.R+3, r, clipMargin), 6, t.Accent.Alpha(0.08))
-			pt.StrokePath(visibleCircle(&b.path, g.cx, g.cy, g.R+0.5, r, clipMargin), 1, t.TextMuted.Alpha(0.3))
-			// The graticule and the land, the front half of the dots,
-			// fainter toward the limb, larger when zoomed in so far that
-			// they spread apart: from the ground canvases, redrawn only
-			// when the globe turned (globe_ground.go).
+			// The disc, atmosphere glow, limb outline, graticule and land dots
+			// are all cached in the ground canvas and redrawn only when the
+			// globe rotates, resizes, or changes theme (globe_ground.go).
 			step := landStep(g.R)
 			dotR := float32(clamp(step*float64(g.R)*math.Pi/180/4, 1.25, 3))
 			ground := over(t.Surface, t.TextMuted.Alpha(0.07))
-			p.ground.draw(pt, b, r, g, p.land.points(step), step, dotR, t.TextMuted, over(ground, t.TextMuted.Alpha(gratAlpha)))
+			p.ground.draw(pt, b, r, g, p.land.points(step), step, dotR, t.TextMuted, over(ground, t.TextMuted.Alpha(gratAlpha)), t.Accent)
 
 			fr := &mapFrame{pt: pt, t: t, b: b, r: r, g: g, now: now, reduce: reduce, focused: focused, ambient: ambient, live: live,
 				you: you, guessed: guessed, exits: exits, dests: dests}
@@ -511,6 +502,7 @@ func (p *Page) drawRoutes(fr *mapFrame) {
 	// exit to the country's representative city, fainter once no
 	// connection is left; drawn under the request animation.
 	destMarks := b.destMarks
+	destIdx := 0
 	for _, ed := range exits {
 		col := routeColor(ed.r, t)
 		for _, d := range dests[ed.r.Group] {
@@ -522,8 +514,13 @@ func (p *Page) drawRoutes(fr *mapFrame) {
 			if d.conns == 0 {
 				alpha = 0.14
 			}
-			b.dest.build(g, ed.vec, dv, arcLift(ed.vec, dv, 0)*0.6, destSamples)
-			b.dest.dashed(pt, b, 1, col.Alpha(alpha))
+			if destIdx >= len(b.destArcs) {
+				b.destArcs = append(b.destArcs, arc{})
+			}
+			da := &b.destArcs[destIdx]
+			destIdx++
+			da.build(g, ed.vec, dv, arcLift(ed.vec, dv, 0)*0.6, destSamples)
+			da.dashed(pt, b, 1, col.Alpha(alpha))
 			if dx, dy, vis := g.project(dv); vis > 0 && !cities[d.place.City] {
 				cities[d.place.City] = true
 				destMarks = append(destMarks, destMark{dx, dy, vis, d.place.City, ed.r.Group, d.conns > 0})

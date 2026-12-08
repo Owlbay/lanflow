@@ -1,9 +1,6 @@
 package settings
 
 import (
-	"bytes"
-	"image"
-	_ "image/png"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
@@ -108,10 +105,7 @@ func (m *menuBarPreview) icon(l trayart.Look, dark bool) (ui.ImageSource, float3
 	if key == m.key {
 		return m.src, m.w
 	}
-	img, _, err := image.Decode(bytes.NewReader(trayart.PNG(l, trayart.Ink{Dark: dark})))
-	if err != nil {
-		return nil, 0
-	}
+	img := trayart.Render(l, trayart.Ink{Dark: dark})
 	m.key, m.src, m.w = key, ui.NewBitmap(img), float32(img.Bounds().Dx())/2
 	return m.src, m.w
 }

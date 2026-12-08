@@ -1,6 +1,8 @@
 package profile
 
 import (
+	"strings"
+
 	"gopkg.in/yaml.v3"
 
 	"lanflow/internal/model"
@@ -96,6 +98,44 @@ func applyAdvanced(c *composer, a model.AdvancedSettings) {
 		}
 		if len(a.TUNExcludeInterface) > 0 {
 			mapSet(tun, "exclude-interface", strSeq(a.TUNExcludeInterface))
+		}
+	}
+	// The processes TUN does not take over: only while TUN is on (the
+	// option sits under 高级 › TUN); with the system proxy alone an app
+	// that uses the proxy keeps going through the rules as before.
+	tunOn := false
+	if tun := deref(mapGet(c.root, "tun")); tun != nil && tun.Kind == yaml.MappingNode {
+		if en := deref(mapGet(tun, "enable")); en != nil && en.Value == "true" {
+			tunOn = true
+		}
+	}
+	if tunOn && len(a.TUNExcludeProcess) > 0 {
+		var items []*yaml.Node
+		seen := make(map[string]bool, len(a.TUNExcludeProcess))
+		for _, proc := range a.TUNExcludeProcess {
+			proc = strings.TrimSpace(proc)
+			if proc == "" || strings.Contains(proc, ",") {
+				continue
+			}
+			kind := "PROCESS-NAME"
+			if strings.ContainsAny(proc, `/\`) {
+				kind = "PROCESS-PATH"
+			}
+			rule := kind + "," + proc + ",DIRECT"
+			if !seen[rule] {
+				seen[rule] = true
+				items = append(items, c.mark(strNode(rule)))
+			}
+		}
+		if len(items) > 0 {
+			rs := c.seq("rules")
+			kept := make([]*yaml.Node, 0, len(rs.Content))
+			for _, n := range rs.Content {
+				if !seen[n.Value] {
+					kept = append(kept, n)
+				}
+			}
+			rs.Content = append(items, kept...)
 		}
 	}
 

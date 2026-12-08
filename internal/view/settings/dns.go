@@ -1,7 +1,7 @@
 package settings
 
 import (
-	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -76,10 +76,22 @@ func canonDNS(d model.DNSSettings) model.DNSSettings {
 	return dnsFormFrom(d).toSettings()
 }
 
-func dnsEqual(a, b model.DNSSettings) bool { return reflect.DeepEqual(canonDNS(a), canonDNS(b)) }
+func dnsEqual(a, b model.DNSSettings) bool {
+	ca, cb := canonDNS(a), canonDNS(b)
+	return ca.TakeOver == cb.TakeOver &&
+		ca.EnhancedMode == cb.EnhancedMode &&
+		ca.RespectRules == cb.RespectRules &&
+		ca.UseSystemHosts == cb.UseSystemHosts &&
+		slices.Equal(ca.Nameserver, cb.Nameserver) &&
+		slices.Equal(ca.ProxyServerNameserver, cb.ProxyServerNameserver) &&
+		slices.Equal(ca.DirectNameserver, cb.DirectNameserver) &&
+		slices.Equal(ca.Policy, cb.Policy) &&
+		slices.Equal(ca.FakeIPFilter, cb.FakeIPFilter) &&
+		slices.Equal(ca.Hosts, cb.Hosts)
+}
 
 func (p *Page) dnsDirty() bool {
-	return p.dnsInit && !reflect.DeepEqual(p.dns.toSettings(), canonDNS(p.dnsLoaded))
+	return p.dnsInit && !dnsEqual(p.dns.toSettings(), p.dnsLoaded)
 }
 
 func (p *Page) discardDNS() {
@@ -120,7 +132,7 @@ func dnsFollowMsg(eff model.EffectiveDNS, subName string) string {
 
 func (p *Page) dnsTab(c *ui.Context, t *ui.Theme, s model.Settings) {
 	e := p.e
-	if e.Phone {
+	if env.PhoneUI && e.Phone {
 		p.dnsPhone(c, t)
 		return
 	}
@@ -282,7 +294,7 @@ func (p *Page) dnsPhone(c *ui.Context, t *ui.Theme) {
 
 // textRow is a multi-line list field.
 func (p *Page) textRow(c *ui.Context, t *ui.Theme, label, desc, key string, text *string, minLines int, ro bool) {
-	if p.e.Phone { // how many lines and ›, an editor of them behind it
+	if env.PhoneUI && p.e.Phone { // how many lines and ›, an editor of them behind it
 		if p.navRow(c, label, desc, linesValue(*text)) {
 			opts := []func(*phoneSub){multiline}
 			if ro {

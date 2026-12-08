@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
+
 	"lanflow/internal/i18n"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/settings"
@@ -21,8 +23,18 @@ func (s *Shell) CheckUpdatesAtLaunch() {
 	if s.api.Settings().DisableUpdateCheck {
 		return
 	}
-	page, ok := s.pages[env.Settings].(*settings.Page)
-	if !ok || !page.UpdatesEnabled() || !s.updateCheckDue(time.Now()) {
+	page, _ := s.pageIfCreated(env.Settings).(*settings.Page)
+	if page == nil {
+		// Avoid eagerly constructing the heavy settings.Page at launch when
+		// updates are disabled or the daily check is not yet due.
+		if !mygo.Updater.Enabled() || !s.updateCheckDue(time.Now()) {
+			return
+		}
+		page, _ = s.getPage(env.Settings).(*settings.Page)
+		if page == nil {
+			return
+		}
+	} else if !page.UpdatesEnabled() || !s.updateCheckDue(time.Now()) {
 		return
 	}
 	page.CheckAppUpdate(true, func(version string) {
@@ -35,7 +47,8 @@ func (s *Shell) CheckUpdatesAtLaunch() {
 // installed update (default mygo.App.Relaunch). The window process of the
 // split ends the service, its core and decryption process first.
 func (s *Shell) SetRelaunch(fn func()) {
-	if page, ok := s.pages[env.Settings].(*settings.Page); ok {
+	s.relaunchFn = fn
+	if page, ok := s.pageIfCreated(env.Settings).(*settings.Page); ok {
 		page.SetRelaunch(fn)
 	}
 }
@@ -43,7 +56,8 @@ func (s *Shell) SetRelaunch(fn func()) {
 // SetRelaunchElevated sets the callback used on Windows to relaunch Lanflow
 // with administrator privileges.
 func (s *Shell) SetRelaunchElevated(fn func()) {
-	if page, ok := s.pages[env.Settings].(*settings.Page); ok {
+	s.relaunchElevatedFn = fn
+	if page, ok := s.pageIfCreated(env.Settings).(*settings.Page); ok {
 		page.SetRelaunchElevated(fn)
 	}
 }

@@ -44,6 +44,7 @@ type AdvancedSettings struct {
 	TUNDevice                 string   `json:"tunDevice,omitempty"`                 // `device`; empty = Lanflow's fixed name (utun1700 on macOS)
 	TUNIncludeInterface       []string `json:"tunIncludeInterface,omitempty"`       // `include-interface`
 	TUNExcludeInterface       []string `json:"tunExcludeInterface,omitempty"`       // `exclude-interface`
+	TUNExcludeProcess         []string `json:"tunExcludeProcess,omitempty"`         // per-app bypass: prepends PROCESS-NAME / PROCESS-PATH DIRECT rules
 
 	// ---- core behaviour ----
 	IPv6              bool   `json:"ipv6,omitempty"`              // `ipv6`: let the core resolve and connect over IPv6
@@ -116,6 +117,7 @@ func (a AdvancedSettings) Clone() AdvancedSettings {
 	a.TUNDNSHijack = cp(a.TUNDNSHijack)
 	a.TUNIncludeInterface = cp(a.TUNIncludeInterface)
 	a.TUNExcludeInterface = cp(a.TUNExcludeInterface)
+	a.TUNExcludeProcess = cp(a.TUNExcludeProcess)
 	a.DNSDefaultNameserver = cp(a.DNSDefaultNameserver)
 	a.DNSFallback = cp(a.DNSFallback)
 	a.DNSFallbackFilter.IPCIDR = cp(a.DNSFallbackFilter.IPCIDR)

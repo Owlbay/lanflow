@@ -73,14 +73,12 @@ func (s *Service) subscriptionSections(v storeView) (model.EffectiveDNS, model.E
 		return dns, snf
 	}
 	s.mu.Unlock()
-	for _, l := range layers {
-		ov := l.Text
-		if strings.TrimSpace(ov) == "" {
-			continue
+	if len(layers) > 0 {
+		ovs := make([]string, len(layers))
+		for i, l := range layers {
+			ovs[i] = l.Text
 		}
-		if merged, err := profile.ApplyOverride(data, ov); err == nil {
-			data = merged
-		}
+		data = profile.ApplyOverrides(data, ovs)
 	}
 	dns, snf := parseEffectiveSections(data)
 	s.mu.Lock()

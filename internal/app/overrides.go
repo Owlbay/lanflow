@@ -51,23 +51,27 @@ func (s *Service) affectsCurrent(o model.Override) bool {
 // validateOverrideLocked checks o: the composed config of the subscription
 // args names (else the current one when o takes part in it, else the
 // first one it takes part in) passes the core's validation; when no
-// subscription uses o, only its YAML syntax is checked. opMu must be held.
-func (s *Service) validateOverrideLocked(o model.Override, args composeArgs) error {
-	syntax := func() error {
+// subscription uses o, only its YAML syntax is checked. When the validated
+// target is the current subscription, the prepared artifact is returned so the
+// caller can hand it straight to reloadPrepared instead of composing and
+// running mihomo -t a second time. opMu must be held.
+func (s *Service) validateOverrideLocked(o model.Override, args composeArgs) (*prepared, error) {
+	syntax := func() (*prepared, error) {
 		if strings.TrimSpace(o.Text) == "" {
-			return nil
+			return nil, nil
 		}
 		if _, err := profile.ApplyOverride([]byte("{}\n"), o.Text); err != nil {
-			return fmt.Errorf(i18n.T("覆写未保存，%v"), err)
+			return nil, fmt.Errorf(i18n.T("覆写未保存，%v"), err)
 		}
-		return nil
+		return nil, nil
 	}
 	if !o.Enabled {
 		return syntax()
 	}
+	cur, hasCur := s.d.store.Current()
 	target := args.subID
 	if target == "" {
-		if cur, ok := s.d.store.Current(); ok && overrideTakesPart(o, cur) {
+		if hasCur && overrideTakesPart(o, cur) {
 			target = cur.ID
 		} else {
 			for _, sub := range s.d.store.List() {
@@ -85,20 +89,30 @@ func (s *Service) validateOverrideLocked(o model.Override, args composeArgs) err
 	args.ov = &o
 	p, err := s.prepare(args)
 	if err != nil {
-		return fmt.Errorf(i18n.T("覆写未保存，%v"), err)
+		return nil, fmt.Errorf(i18n.T("覆写未保存，%v"), err)
 	}
-	p.discard() // validated only; the reload composes again
-	return nil
+	if hasCur && target == cur.ID {
+		return &p, nil
+	}
+	p.discard()
+	return nil, nil
 }
 
 // applyOverrideChangeLocked refreshes the caches after the store changed
-// and reloads the core when the current subscription's config changed.
+// and reloads the core when the current subscription's config changed,
+// reusing prep when non-nil to avoid a duplicate Compose + mihomo -t.
 // opMu must be held.
-func (s *Service) applyOverrideChangeLocked(o model.Override) error {
+func (s *Service) applyOverrideChangeLocked(o model.Override, prep *prepared) error {
 	affects := s.affectsCurrent(o)
 	s.refreshStore(TopicSettings)
 	if affects {
+		if prep != nil {
+			return s.reloadPrepared(*prep)
+		}
 		return s.reloadLocked()
+	}
+	if prep != nil {
+		prep.discard()
 	}
 	return nil
 }
@@ -168,20 +182,30 @@ func (s *Service) SaveOverrideEntry(in model.Override) (out model.Override, err 
 	if in.ID == "" || in.Text != prev.Text || in.UpdatedAt.IsZero() {
 		in.UpdatedAt = s.d.now()
 	}
-	if err := s.validateOverrideLocked(in, composeArgs{}); err != nil {
+	prep, err := s.validateOverrideLocked(in, composeArgs{})
+	if err != nil {
 		return in, err
 	}
 	out, err = s.d.store.PutOverride(in)
 	if err != nil {
+		if prep != nil {
+			prep.discard()
+		}
 		return in, fmt.Errorf(i18n.T("保存覆写失败：%v"), err)
 	}
 	// Both the old and the new form may touch the current config (e.g. a
 	// global entry made local).
 	if prev.ID != "" && s.affectsCurrent(prev) {
 		s.refreshStore(TopicSettings)
+		if prep != nil && s.affectsCurrent(out) {
+			return out, s.reloadPrepared(*prep)
+		}
+		if prep != nil {
+			prep.discard()
+		}
 		return out, s.reloadLocked()
 	}
-	return out, s.applyOverrideChangeLocked(out)
+	return out, s.applyOverrideChangeLocked(out, prep)
 }
 
 // DeleteOverrideEntry removes an override entry (API).
@@ -220,7 +244,7 @@ func (s *Service) MoveOverrideEntry(id string, delta int) error {
 		return fmt.Errorf(i18n.T("调整覆写顺序失败：%v"), err)
 	}
 	if o.Enabled {
-		return s.applyOverrideChangeLocked(o)
+		return s.applyOverrideChangeLocked(o, nil)
 	}
 	s.refreshStore(TopicSettings)
 	return nil
@@ -253,13 +277,15 @@ func (s *Service) UpdateOverrideEntry(id string) (err error) {
 	}
 	o.Text = text
 	o.UpdatedAt = s.d.now()
-	if err := s.validateOverrideLocked(o, composeArgs{}); err != nil {
+	prep, err := s.validateOverrideLocked(o, composeArgs{})
+	if err != nil {
 		return fmt.Errorf(i18n.T("覆写未更新：%v"), err)
 	}
 	if _, err := s.d.store.PutOverride(o); err != nil {
+		prep.discard()
 		return fmt.Errorf(i18n.T("保存覆写失败：%v"), err)
 	}
-	return s.applyOverrideChangeLocked(o)
+	return s.applyOverrideChangeLocked(o, prep)
 }
 
 // overridesSnapshot builds the Overrides read from the store: the list,

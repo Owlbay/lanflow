@@ -24,7 +24,7 @@ func newTest(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) {
 	api := fake.NewInstant()
 	s := New(api, Options{Mac: true, Sync: true})
 	t.Cleanup(s.Close)
-	s.pages[env.Subs].(*subs.Page).SetAsync(func(fn func()) { fn() }, func() (string, bool) { return "/tmp/test-config.yaml", true })
+	s.getPage(env.Subs).(*subs.Page).SetAsync(func(fn func()) { fn() }, func() (string, bool) { return "/tmp/test-config.yaml", true })
 	tt := ui.NewTester(s.View, DefaultWidth, DefaultHeight)
 	return api, s, tt
 }
@@ -205,7 +205,7 @@ func TestSubscriptionDeleteRefusesCurrent(t *testing.T) {
 	api, s, tt := newTest(t)
 	s.navigate(env.Subs, "")
 	tt.Frame()
-	page := s.pages[env.Subs].(*subs.Page)
+	page := s.getPage(env.Subs).(*subs.Page)
 	var current, other string
 	for _, sub := range api.Subscriptions() {
 		if sub.Current {

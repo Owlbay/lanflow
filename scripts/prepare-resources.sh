@@ -35,7 +35,7 @@ cp bin/geo/geoip.metadb bin/geo/geosite.dat bin/geo/GeoLite2-ASN.mmdb resources/
 # scripts/check-helper-version.sh makes a release bump it when its code changed.
 VERSION="$(tr -d ' \r\n' < cmd/lanflow-helper/VERSION)"
 GOOS="$GOOS_T" GOARCH="$GOARCH_T" CGO_ENABLED=0 go build -trimpath \
-  -ldflags "-s -w -X main.version=${VERSION}" -o "$PLAT/lanflow-helper$EXT" ./cmd/lanflow-helper
+  -gcflags=all=-l -ldflags "-s -w -buildid= -X main.version=${VERSION}" -o "$PLAT/lanflow-helper$EXT" ./cmd/lanflow-helper
 chmod +x "$PLAT/mihomo$EXT" "$PLAT/lanflow-helper$EXT" 2>/dev/null || true
 
 # The app checks the helper it hands to the root installer against

@@ -74,12 +74,27 @@ type trayPanel struct {
 }
 
 func newTrayPanel(tr *tray, h host) *trayPanel {
+	var icons map[string]ui.ImageSource
+	var iconFail map[string]bool
+	if tr != nil {
+		if tr.panelIcons == nil {
+			tr.panelIcons = map[string]ui.ImageSource{}
+		}
+		if tr.panelIconFail == nil {
+			tr.panelIconFail = map[string]bool{}
+		}
+		icons = tr.panelIcons
+		iconFail = tr.panelIconFail
+	} else {
+		icons = map[string]ui.ImageSource{}
+		iconFail = map[string]bool{}
+	}
 	p := &trayPanel{
 		tr:          tr,
 		h:           h,
 		revealGroup: true,
-		icons:       map[string]ui.ImageSource{},
-		iconFail:    map[string]bool{},
+		icons:       icons,
+		iconFail:    iconFail,
 		iconBusy:    map[string]bool{},
 		iconDone:    map[string]image.Image{},
 	}

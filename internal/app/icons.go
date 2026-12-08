@@ -12,13 +12,11 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
 
 // Proxy-group icons (the `icon` field of proxy-groups, docs/design.md
 // §5.2). The controller does not report it, so the runtime config is read
-// at commit time (groupIconsOf) and Proxies() fills ProxyGroup.Icon from
+// at commit time (parseRuntimeMeta) and Proxies() fills ProxyGroup.Icon from
 // it. IconData turns a reference into image bytes: data: URLs and inline
 // SVG at once, http(s) URLs through a direct client into a disk cache
 // under CacheDir/icons, fetched once in the background.
@@ -29,29 +27,6 @@ const (
 	maxIconsCache = 16 << 20  // the whole cache directory
 	iconTimeout   = 15 * time.Second
 )
-
-// groupIconsOf reads proxy-groups[].icon from a composed config.
-func groupIconsOf(yamlText []byte) map[string]string {
-	var doc struct {
-		Groups []struct {
-			Name string `yaml:"name"`
-			Icon string `yaml:"icon"`
-		} `yaml:"proxy-groups"`
-	}
-	if err := yaml.Unmarshal(yamlText, &doc); err != nil {
-		return nil
-	}
-	out := map[string]string{}
-	for _, g := range doc.Groups {
-		if icon := strings.TrimSpace(g.Icon); icon != "" && g.Name != "" {
-			out[g.Name] = icon
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
 
 // Bounds of the in-memory icon cache: the icons of the configs used in one
 // run are a few dozen, but a config can name any number of URLs.
@@ -93,6 +68,15 @@ func (c *iconCache) putLocked(ref string, d []byte) {
 		c.size -= len(c.data[victim])
 		delete(c.data, victim)
 	}
+}
+
+// clearMem drops in-memory icon bytes (disk cache keeps them for fast reload).
+func (c *iconCache) clearMem() {
+	c.mu.Lock()
+	c.data = map[string][]byte{}
+	c.order = nil
+	c.size = 0
+	c.mu.Unlock()
 }
 
 // failLocked remembers a failed reference, forgetting the oldest beyond

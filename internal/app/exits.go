@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
 	"time"
 
@@ -14,6 +13,41 @@ import (
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
 )
+
+// probeGate is a 1-slot semaphore supporting Lock, Unlock, TryLock, and
+// context-cancellable acquisition without polling timers.
+type probeGate struct {
+	ch chan struct{}
+}
+
+func newProbeGate() probeGate { return probeGate{ch: make(chan struct{}, 1)} }
+
+func (g probeGate) Lock() { g.ch <- struct{}{} }
+
+func (g probeGate) Unlock() { <-g.ch }
+
+func (g probeGate) TryLock() bool {
+	select {
+	case g.ch <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (g probeGate) LockContext(ctx context.Context) bool {
+	select {
+	case g.ch <- struct{}{}:
+		return true
+	default:
+	}
+	select {
+	case g.ch <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
 
 const (
 	probeDebounce = 3 * time.Second
@@ -42,10 +76,7 @@ func buildRoutes(conns []model.Connection, snap model.ProxySnapshot, mode model.
 	if main == "" {
 		return nil
 	}
-	isGroup := map[string]bool{}
-	for _, g := range snap.Groups {
-		isGroup[g.Name] = true
-	}
+	byName := groupIndex(snap)
 	order := []string{main}
 	stats := map[string]*routeStat{main: {}}
 	for _, c := range conns {
@@ -84,7 +115,7 @@ func buildRoutes(conns []model.Connection, snap model.ProxySnapshot, mode model.
 	routes := make([]model.ExitRoute, 0, len(order))
 	for _, g := range order {
 		st := stats[g]
-		node := resolveNode(snap, g)
+		node := resolveNodeMap(byName, g)
 		newestChains := st.newest.Chains
 		if st.newest.CaptureLeg && len(st.newest.CaptureReturnChains) > 0 {
 			newestChains = st.newest.CaptureReturnChains
@@ -170,13 +201,13 @@ func (d dialerMap) dialerOf(node string, snap model.ProxySnapshot) string {
 // covers the chains Lanflow generates (their clones carry dialer-proxy)
 // and those a subscription or override writes.
 func chainHops(chain []string, snap model.ProxySnapshot, dialers dialerMap) int {
-	isGroup := map[string]bool{}
-	for _, g := range snap.Groups {
-		isGroup[g.Name] = true
-	}
+	return chainHopsMap(chain, groupIndex(snap), snap, dialers)
+}
+
+func chainHopsMap(chain []string, byName map[string]model.ProxyGroup, snap model.ProxySnapshot, dialers dialerMap) int {
 	n := 0
 	for _, c := range chain {
-		if !isGroup[c] {
+		if _, ok := byName[c]; !ok {
 			n++
 		}
 	}
@@ -191,7 +222,7 @@ func chainHops(chain []string, snap model.ProxySnapshot, dialers dialerMap) int 
 		if d == "" {
 			break
 		}
-		d = resolveNode(snap, d)
+		d = resolveNodeMap(byName, d)
 		if seen[d] || d == "DIRECT" || d == "REJECT" {
 			break
 		}
@@ -199,6 +230,58 @@ func chainHops(chain []string, snap model.ProxySnapshot, dialers dialerMap) int 
 		cur = d
 	}
 	return n
+}
+
+func placePtrEqual(a, b *model.Place) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func endpointInfoEqual(a, b model.EndpointInfo) bool {
+	return a.IP == b.IP &&
+		a.ISP == b.ISP &&
+		a.ASN == b.ASN &&
+		a.BoundIface == b.BoundIface &&
+		placePtrEqual(a.Place, b.Place)
+}
+
+func endpointPtrEqual(a, b *model.EndpointInfo) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return endpointInfoEqual(*a, *b)
+}
+
+func exitInfoEqual(a, b model.ExitInfo) bool {
+	return a.Node == b.Node &&
+		a.Source == b.Source &&
+		a.Colo == b.Colo &&
+		a.Path == b.Path &&
+		a.PathNote == b.PathNote &&
+		a.ChainHops == b.ChainHops &&
+		a.MeasuredAt.Equal(b.MeasuredAt) &&
+		placePtrEqual(a.Place, b.Place) &&
+		endpointInfoEqual(a.Exit, b.Exit) &&
+		endpointPtrEqual(a.Entry, b.Entry)
+}
+
+func exitRoutesEqual(a, b []model.ExitRoute) bool {
+	if len(a) != len(b) || (a == nil) != (b == nil) {
+		return false
+	}
+	for i := range a {
+		if a[i].Group != b[i].Group ||
+			a[i].Node != b[i].Node ||
+			a[i].Speed != b[i].Speed ||
+			a[i].Connections != b[i].Connections ||
+			a[i].Main != b[i].Main ||
+			!exitInfoEqual(a[i].Exit, b[i].Exit) {
+			return false
+		}
+	}
+	return true
 }
 
 // rebuildRoutes recomputes the exit routes from the current connections and
@@ -223,45 +306,47 @@ func (s *Service) rebuildRoutes() {
 	mode := s.state.st.Mode
 	routes := buildRoutes(conns, snap, mode, s.state.exits)
 	fills := s.routeFillsLocked(routes, conns, snap)
-	var known map[string]model.ExitInfo // the current info of the nodes to fill
-	if len(fills) > 0 {
-		known = make(map[string]model.ExitInfo, len(fills))
-		for _, f := range fills {
-			if info, ok := s.state.exits[f.node]; ok {
-				known[f.node] = info
-			}
+	if len(fills) == 0 {
+		changed := !exitRoutesEqual(routes, s.state.routes)
+		s.state.routes = routes
+		s.mu.Unlock()
+		if changed {
+			s.em.emit(TopicExits)
+		}
+		return
+	}
+	known := make(map[string]model.ExitInfo, len(fills))
+	for _, f := range fills {
+		if info, ok := s.state.exits[f.node]; ok {
+			known[f.node] = info
 		}
 	}
 	s.mu.Unlock()
 
-	if len(fills) > 0 {
-		updated := make(map[string]model.ExitInfo, len(fills))
-		for _, f := range fills {
-			info, ok := known[f.node]
-			if !ok || info.Source != model.LocateProbe {
-				info = s.d.loc.Guess(f.node)
-				info.Node = f.node
-			}
-			if f.entry != "" {
-				s.d.loc.Analyze(&info, f.entry, f.hops)
-			}
-			updated[f.node] = info
+	updated := make(map[string]model.ExitInfo, len(fills))
+	for _, f := range fills {
+		info, ok := known[f.node]
+		if !ok || info.Source != model.LocateProbe {
+			info = s.d.loc.Guess(f.node)
+			info.Node = f.node
 		}
-		s.mu.Lock()
-		for n, info := range updated {
-			if cur, ok := s.state.exits[n]; ok && cur.Source == model.LocateProbe && info.Source != model.LocateProbe {
-				continue // a probe finished meanwhile; keep it
-			}
-			s.state.exits[n] = info
+		if f.entry != "" {
+			s.d.loc.Analyze(&info, f.entry, f.hops)
 		}
-		for _, f := range fills {
-			s.state.exitEntry[f.node] = f.entry
-		}
-		routes = buildRoutes(conns, snap, mode, s.state.exits)
-		s.mu.Unlock()
+		updated[f.node] = info
 	}
 	s.mu.Lock()
-	changed := !reflect.DeepEqual(routes, s.state.routes)
+	for n, info := range updated {
+		if cur, ok := s.state.exits[n]; ok && cur.Source == model.LocateProbe && info.Source != model.LocateProbe {
+			continue // a probe finished meanwhile; keep it
+		}
+		s.state.exits[n] = info
+	}
+	for _, f := range fills {
+		s.state.exitEntry[f.node] = f.entry
+	}
+	routes = buildRoutes(conns, snap, mode, s.state.exits)
+	changed := !exitRoutesEqual(routes, s.state.routes)
 	s.state.routes = routes
 	s.mu.Unlock()
 	if changed {
@@ -292,13 +377,22 @@ func (s *Service) routeFillsLocked(routes []model.ExitRoute, conns []model.Conne
 		}
 	}
 	var fills []routeFill
+	var byName map[string]model.ProxyGroup
 	for _, r := range routes {
 		_, known := s.state.exits[r.Node]
-		entry, hops := "", 1
-		if c, ok := byGroup[r.Group]; ok {
-			entry, hops = c.RemoteDestination, chainHops(c.Chains, snap, s.state.dialers)
+		c, hasConn := byGroup[r.Group]
+		entry := ""
+		if hasConn {
+			entry = c.RemoteDestination
 		}
 		if !known || (entry != "" && s.state.exitEntry[r.Node] != entry) {
+			hops := 1
+			if hasConn {
+				if byName == nil {
+					byName = groupIndex(snap)
+				}
+				hops = chainHopsMap(c.Chains, byName, snap, s.state.dialers)
+			}
 			fills = append(fills, routeFill{r.Node, entry, hops})
 		}
 	}
@@ -372,21 +466,7 @@ func (s *Service) probeNode(ctx context.Context, node string) error {
 // lockProbeExit takes probeExitMu, giving up when ctx ends first; it
 // reports whether the caller now holds it.
 func (s *Service) lockProbeExit(ctx context.Context) bool {
-	if s.probeExitMu.TryLock() {
-		return true
-	}
-	t := time.NewTicker(50 * time.Millisecond)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return false
-		case <-t.C:
-			if s.probeExitMu.TryLock() {
-				return true
-			}
-		}
-	}
+	return s.probeExitMu.LockContext(ctx)
 }
 
 // probeNodeLocked is probeNode for a caller that holds probeExitMu.

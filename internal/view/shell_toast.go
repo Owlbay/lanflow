@@ -43,7 +43,7 @@ func toastTitle(tt ui.Toast) string {
 // bar.
 func (s *Shell) toastView(c *ui.Context) {
 	switch {
-	case !s.opts.Phone:
+	case !env.PhoneUI || !s.opts.Phone:
 		s.desktopToasts(c)
 	case mobile.Current() == mobile.Material:
 		s.snackbars(c)

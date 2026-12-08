@@ -9,4 +9,4 @@ cd "$(dirname "$0")/.."
 GOOS_T="$1"; GOARCH_T="$2"; shift 2
 FLAGS_FILE="bin/${GOOS_T}-${GOARCH_T}/app-ldflags"
 [ -f "$FLAGS_FILE" ] || { echo "error: $FLAGS_FILE missing; run scripts/prepare-resources.sh $GOOS_T $GOARCH_T first" >&2; exit 1; }
-MYGO_LDFLAGS="$(cat "$FLAGS_FILE")" go tool mygo build -platform "${GOOS_T}/${GOARCH_T}" "$@"
+GOFLAGS="${GOFLAGS:-} -gcflags=lanflow/...=-l" MYGO_LDFLAGS="-buildid= $(cat "$FLAGS_FILE")" go tool mygo build -platform "${GOOS_T}/${GOARCH_T}" "$@"

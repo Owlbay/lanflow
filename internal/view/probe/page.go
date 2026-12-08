@@ -450,7 +450,7 @@ func (p *Page) unlockTab(c *ui.Context, t *ui.Theme, target string) {
 			return
 		}
 		rows := rep.Results
-		if e.Phone {
+		if env.PhoneUI && e.Phone {
 			p.phoneUnlock(c, t, rows)
 			return
 		}
@@ -608,7 +608,7 @@ func (p *Page) regionTab(c *ui.Context, t *ui.Theme, st model.Status, snap model
 		sortRows(rows, p.regionSort)
 		mainGroup := snap.MainGroup
 		cur := mainNode(snap, st)
-		if e.Phone {
+		if env.PhoneUI && e.Phone {
 			p.phoneRegion(c, t, rows, rep.WithUnlock, cur, mainGroup)
 			return
 		}

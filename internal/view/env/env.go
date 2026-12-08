@@ -24,6 +24,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/procicon"
 )
 
 // Page identifies a sidebar destination.
@@ -76,9 +77,35 @@ func ParseImportURL(arg string) (url, name string, ok bool) {
 	return url, name, true
 }
 
-// Title returns the page's Chinese title.
+// Title returns the page's localized title.
 func Title(p Page) string {
-	return map[Page]string{Overview: i18n.T("概览"), Proxies: i18n.T("代理"), Subs: i18n.T("订阅"), Conns: i18n.T("连接"), Logs: i18n.T("日志"), Rules: i18n.T("规则|页"), Net: i18n.T("网络"), Stats: i18n.T("统计"), Probe: i18n.T("检测"), Capture: i18n.T("抓包"), Aggregate: i18n.T("聚合订阅"), Settings: i18n.T("设置")}[p]
+	switch p {
+	case Overview:
+		return i18n.T("概览")
+	case Proxies:
+		return i18n.T("代理")
+	case Subs:
+		return i18n.T("订阅")
+	case Conns:
+		return i18n.T("连接")
+	case Logs:
+		return i18n.T("日志")
+	case Rules:
+		return i18n.T("规则|页")
+	case Net:
+		return i18n.T("网络")
+	case Stats:
+		return i18n.T("统计")
+	case Probe:
+		return i18n.T("检测")
+	case Capture:
+		return i18n.T("抓包")
+	case Aggregate:
+		return i18n.T("聚合订阅")
+	case Settings:
+		return i18n.T("设置")
+	}
+	return ""
 }
 
 // I18nColumns returns cols with their titles translated (i18n.T), for a
@@ -94,7 +121,8 @@ func I18nColumns(cols []ui.TableColumn) []ui.TableColumn {
 
 // Env is shared by all pages of one window.
 type Env struct {
-	API app.API
+	API       app.API
+	ProcIcons *procicon.Cache // shared application icon cache across conns/stats/capture
 
 	// Navigate switches the sidebar page; arg is an optional page-specific
 	// target (e.g. a group name for Proxies, a settings tab for Settings).

@@ -257,7 +257,13 @@ func (s *Service) ProbeIP(target string, online bool) error {
 func (s *Service) probeIP(target string, online bool) {
 	ctx, cancel := s.svcCtx(probeIPTimeout)
 	defer cancel()
-	s.probeExitMu.Lock()
+	if !s.lockProbeExit(ctx) {
+		s.mu.Lock()
+		s.state.probe.ip[target] = model.IPReport{Target: target, Error: errProbeGroupBusy.Error(), CheckedAt: s.d.now()}
+		s.mu.Unlock()
+		s.em.emit(TopicProbe)
+		return
+	}
 	defer s.probeExitMu.Unlock()
 
 	rep := model.IPReport{Target: target}
@@ -346,20 +352,31 @@ func applyRisk(rep *model.IPReport) {
 	}
 }
 
-// fetchRisk asks both free sources through client; each that answers
-// adds a RiskInfo, the failures are joined into err text.
+// fetchRisk asks both free sources concurrently through client; each that
+// answers adds a RiskInfo, the failures are joined into err text.
 func fetchRisk(ctx context.Context, client *http.Client) ([]model.RiskInfo, string) {
+	type res struct {
+		r   model.RiskInfo
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		r, err := fetchIppure(ctx, client, ippureURL)
+		ch <- res{r, err}
+	}()
+	r1, err1 := fetchIPAPI(ctx, client, ipAPIURL)
+	r2 := <-ch
 	var out []model.RiskInfo
 	var errs []string
-	if r, err := fetchIPAPI(ctx, client, ipAPIURL); err != nil {
-		errs = append(errs, srcIPAPI+": "+err.Error())
+	if err1 != nil {
+		errs = append(errs, srcIPAPI+": "+err1.Error())
 	} else {
-		out = append(out, r)
+		out = append(out, r1)
 	}
-	if r, err := fetchIppure(ctx, client, ippureURL); err != nil {
-		errs = append(errs, srcIppure+": "+err.Error())
+	if r2.err != nil {
+		errs = append(errs, srcIppure+": "+r2.err.Error())
 	} else {
-		out = append(out, r)
+		out = append(out, r2.r)
 	}
 	return out, strings.Join(errs, "; ")
 }
@@ -466,7 +483,17 @@ func (s *Service) ProbeUnlock(target string) error {
 func (s *Service) probeUnlock(target string) {
 	ctx, cancel := s.svcCtx(probeUnlockTimeout)
 	defer cancel()
-	s.probeExitMu.Lock()
+	if !s.lockProbeExit(ctx) {
+		s.mu.Lock()
+		rep := s.state.probe.unlock[target]
+		rep.Running = false
+		rep.CheckedAt = s.d.now()
+		rep.Error = errProbeGroupBusy.Error()
+		s.state.probe.unlock[target] = rep
+		s.mu.Unlock()
+		s.em.emit(TopicProbe)
+		return
+	}
 	defer s.probeExitMu.Unlock()
 
 	client, err := s.exitClient(ctx, target, unlockTimeout)
@@ -571,42 +598,43 @@ func (s *Service) probeRegion(country string, nodes []string, withUnlock bool) {
 
 	// Exits (and unlock), one node at a time: the probe group holds one
 	// selection.
-	s.probeExitMu.Lock()
-	for i, n := range nodes {
-		if ctx.Err() != nil {
-			break
-		}
-		nctx, ncancel := context.WithTimeout(ctx, probeTimeout+probeUnlockTimeout)
-		info, err := s.measureExit(nctx, n)
-		var unlock []model.UnlockResult
-		if err == nil && withUnlock {
-			if client, cerr := s.exitClient(nctx, n, unlockTimeout); cerr == nil {
-				unlock = runUnlockChecks(nctx, client, unlockChecks, nil)
-			} else {
-				err = cerr
+	if s.lockProbeExit(ctx) {
+		for i, n := range nodes {
+			if ctx.Err() != nil {
+				break
 			}
-		}
-		ncancel()
-		update(i, func(rn *model.RegionNode) {
-			rn.Probed = err == nil
-			if err != nil {
-				rn.Error = err.Error()
-			} else {
-				rn.Exit = info.Exit
-				if info.Place != nil {
-					p := *info.Place
-					rn.Exit.Place = &p
+			nctx, ncancel := context.WithTimeout(ctx, probeTimeout+probeUnlockTimeout)
+			info, err := s.measureExit(nctx, n)
+			var unlock []model.UnlockResult
+			if err == nil && withUnlock {
+				if client, cerr := s.exitClient(nctx, n, unlockTimeout); cerr == nil {
+					unlock = runUnlockChecks(nctx, client, unlockChecks, nil)
+				} else {
+					err = cerr
 				}
 			}
-			rn.Unlock = unlock
-		})
-		s.mu.Lock()
-		if s.state.probe.region.Country == country {
-			s.state.probe.region.Done = i + 1
+			ncancel()
+			update(i, func(rn *model.RegionNode) {
+				rn.Probed = err == nil
+				if err != nil {
+					rn.Error = err.Error()
+				} else {
+					rn.Exit = info.Exit
+					if info.Place != nil {
+						p := *info.Place
+						rn.Exit.Place = &p
+					}
+				}
+				rn.Unlock = unlock
+			})
+			s.mu.Lock()
+			if s.state.probe.region.Country == country {
+				s.state.probe.region.Done = i + 1
+			}
+			s.mu.Unlock()
 		}
-		s.mu.Unlock()
+		s.probeExitMu.Unlock()
 	}
-	s.probeExitMu.Unlock()
 
 	s.mu.Lock()
 	if s.state.probe.region.Country == country {

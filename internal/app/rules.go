@@ -6,7 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -59,14 +59,22 @@ func (s *Service) refreshRules() {
 	ctx, cancel := s.svcCtx(ctrlTimeout)
 	raw, err := s.d.ctrl.Rules(ctx)
 	cancel()
-	s.mu.Lock()
-	s.state.rulesBusy = false
 	if err != nil {
+		s.mu.Lock()
+		s.state.rulesBusy = false
 		s.mu.Unlock()
 		return
 	}
-	rules := mapRules(raw, len(s.state.custom))
-	changed := !reflect.DeepEqual(rules, s.state.rules)
+	s.mu.Lock()
+	customLen := len(s.state.custom)
+	s.mu.Unlock()
+	rules := mapRules(raw, customLen)
+	s.mu.Lock()
+	s.state.rulesBusy = false
+	if len(s.state.custom) != customLen {
+		rules = mapRules(raw, len(s.state.custom))
+	}
+	changed := !runtimeRulesEqual(rules, s.state.rules)
 	countChanged := len(rules) != len(s.state.rules)
 	s.state.rules = rules
 	s.state.rulesAt = s.d.now()
@@ -107,12 +115,28 @@ func (s *Service) refreshProviders() {
 	}
 	sort.Slice(provs, func(i, j int) bool { return provs[i].Name < provs[j].Name })
 	s.mu.Lock()
-	changed := !reflect.DeepEqual(provs, s.state.provs)
+	changed := !ruleProvidersEqual(provs, s.state.provs)
 	s.state.provs = provs
 	s.mu.Unlock()
 	if changed {
 		s.em.emit(TopicRules)
 	}
+}
+
+func runtimeRulesEqual(a, b []model.Rule) bool {
+	return slices.EqualFunc(a, b, func(x, y model.Rule) bool {
+		return x.Index == y.Index && x.Type == y.Type && x.Payload == y.Payload &&
+			x.Proxy == y.Proxy && x.Size == y.Size && x.Disabled == y.Disabled &&
+			x.HitCount == y.HitCount && x.Custom == y.Custom && x.HitAt.Equal(y.HitAt)
+	})
+}
+
+func ruleProvidersEqual(a, b []model.RuleProvider) bool {
+	return slices.EqualFunc(a, b, func(x, y model.RuleProvider) bool {
+		return x.Name == y.Name && x.Behavior == y.Behavior && x.Format == y.Format &&
+			x.Count == y.Count && x.VehicleType == y.VehicleType && x.Updating == y.Updating &&
+			x.UpdatedAt.Equal(y.UpdatedAt)
+	})
 }
 
 // validateCustomRule checks a rule the user typed.
@@ -191,13 +215,12 @@ func (s *Service) applyCustomRules(old, rules []model.CustomRule) ([]model.Custo
 	if err != nil {
 		return nil, fmt.Errorf(i18n.T("保存自定义规则失败：%v"), err)
 	}
+	s.refreshStore(TopicRules)
 	if err := s.reloadLocked(); err != nil {
 		_, _ = s.d.store.SetCustomRules(old)
 		s.refreshStore(TopicRules)
 		return nil, fmt.Errorf(i18n.T("规则已撤销：%v"), err)
 	}
-	s.refreshStore(TopicRules)
-	s.refreshRules()
 	return saved, nil
 }
 
@@ -338,11 +361,17 @@ func (s *Service) TestRule(input string) (model.RuleMatch, error) {
 		return model.RuleMatch{}, errCoreNotRunning
 	}
 	started := s.d.now()
-	client := s.d.httpVia(port, testRuleWait)
+	wait := testRuleWait
+	if iv := 2*s.connInterval() + time.Second; iv > wait {
+		wait = iv // the window is in the background: the stream is slower
+	}
+	reqCtx, reqCancel := s.svcCtx(wait)
+	defer reqCancel()
+	client := s.d.httpVia(port, wait)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		req, err := http.NewRequest(http.MethodHead, reqURL, nil)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodHead, reqURL, nil)
 		if err != nil {
 			return
 		}
@@ -353,10 +382,6 @@ func (s *Service) TestRule(input string) (model.RuleMatch, error) {
 	// The connections stream already reports every connection each
 	// second (connInterval): watch its state instead of asking the core
 	// for the whole list five times a second.
-	wait := testRuleWait
-	if iv := 2*s.connInterval() + time.Second; iv > wait {
-		wait = iv // the window is in the background: the stream is slower
-	}
 	deadline := time.Now().Add(wait)
 	for time.Now().Before(deadline) {
 		time.Sleep(testRulePoll)
@@ -371,6 +396,7 @@ func (s *Service) TestRule(input string) (model.RuleMatch, error) {
 		if found == nil {
 			continue
 		}
+		reqCancel()
 		if open {
 			ctx, cancel := s.svcCtx(ctrlTimeout)
 			_ = s.d.ctrl.CloseConnection(ctx, m.ID)
@@ -378,6 +404,7 @@ func (s *Service) TestRule(input string) (model.RuleMatch, error) {
 		}
 		return matchFrom(m.Rule, m.RulePayload, m.Chains, host, rules, customCount), nil
 	}
+	reqCancel()
 	<-done
 	return model.RuleMatch{}, errors.New(i18n.T("3 秒内没有在连接列表中看到这次请求，无法得知命中的规则。请检查内核是否正常，然后重试。"))
 }

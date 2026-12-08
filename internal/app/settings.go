@@ -93,12 +93,18 @@ func loadSettings(dir string) (model.Settings, error) {
 	data, err := os.ReadFile(filepath.Join(dir, settingsFile))
 	if err != nil {
 		if os.IsNotExist(err) {
+			if u, ok := loadUIStateFile(dir); ok {
+				s.UI = u
+			}
 			return s, nil
 		}
 		return s, fmt.Errorf(i18n.T("读取设置失败：%v"), err)
 	}
 	if err := json.Unmarshal(data, &s); err != nil {
 		return defaultSettings(), fmt.Errorf(i18n.T("设置文件损坏，已使用默认设置：%v"), err)
+	}
+	if u, ok := loadUIStateFile(dir); ok {
+		s.UI = u
 	}
 	return normalizeSettings(s), nil
 }

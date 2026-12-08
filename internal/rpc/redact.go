@@ -51,8 +51,15 @@ func RedactValue(v any) any {
 		v = subs
 	case []model.CaptureFlow:
 		v = captureSummaries(x)
+	case model.CaptureFlowDelta:
+		v = captureDeltaSummaries(x)
 	case model.CaptureFlowDetail:
 		v = captureStructure(x)
+	case model.DNSResult:
+		// DNSQuery is a read-level method, but the hosts a Fake-IP maps
+		// back to come from the connections, which are sensitive.
+		x.ReverseHosts = nil
+		v = x
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -80,6 +87,24 @@ func captureSummaries(fs []model.CaptureFlow) any {
 		out[i] = f
 	}
 	return map[string]any{"source": "lanflow-capture", "note": captureNote, "flows": out}
+}
+
+func captureDeltaSummaries(d model.CaptureFlowDelta) any {
+	out := make([]model.CaptureFlow, len(d.Changed))
+	for i, f := range d.Changed {
+		f.Path = redact.Path(f.Path)
+		f.ProcessPath = ""
+		out[i] = f
+	}
+	return map[string]any{
+		"source": "lanflow-capture",
+		"note":   captureNote,
+		"full":   d.Full,
+		"seq":    d.Seq,
+		"minId":  d.MinID,
+		"epoch":  d.Epoch,
+		"flows":  out,
+	}
 }
 
 func captureStructure(d model.CaptureFlowDetail) any {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,8 @@ type database struct {
 
 	mu      sync.Mutex
 	checked time.Time // when the file was last looked at
+	lastUse time.Time // when a lookup last used this database
+	active  string    // resolved path (supports ASN.mmdb vs GeoLite2-ASN.mmdb)
 	mtime   time.Time // of the file the reader was made from
 	size    int64
 }
@@ -56,27 +59,49 @@ func (d *database) use(now time.Time, fn func(r *maxminddb.Reader)) {
 	}
 }
 
+// releaseIdle frees the off-heap database memory if it has not been used for
+// maxIdle (or unconditionally when maxIdle <= 0). The next lookup reloads it.
+func (d *database) releaseIdle(now time.Time, maxIdle time.Duration) {
+	if d.path == "" {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if maxIdle > 0 && !d.lastUse.IsZero() && now.Sub(d.lastUse) < maxIdle {
+		return
+	}
+	d.rw.Lock()
+	old := d.free
+	d.r, d.free = nil, nil
+	d.rw.Unlock()
+	if old != nil {
+		old()
+	}
+	d.checked = time.Time{}
+}
+
 // refresh reads the file again when it changed since the last look. A
 // failure is never remembered as "opened": the reader in use stays, and
 // the file is tried again at the next check.
 func (d *database) refresh(now time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.lastUse = now
 	if !d.checked.IsZero() && now.Sub(d.checked) >= 0 && now.Sub(d.checked) < dbCheckEvery {
 		return
 	}
 	d.checked = now
-	st, err := os.Stat(d.path)
-	if err != nil {
+	path, st := d.resolvePath()
+	if st == nil {
 		return // gone for the moment (being replaced): keep what we have
 	}
 	d.rw.RLock()
 	have := d.r != nil
 	d.rw.RUnlock()
-	if have && st.ModTime().Equal(d.mtime) && st.Size() == d.size {
+	if have && path == d.active && st.ModTime().Equal(d.mtime) && st.Size() == d.size {
 		return
 	}
-	data, free, err := readOffHeap(d.path)
+	data, free, err := readOffHeap(path)
 	if err != nil {
 		return
 	}
@@ -92,7 +117,42 @@ func (d *database) refresh(now time.Time) {
 	if old != nil {
 		old()
 	}
-	d.mtime, d.size = st.ModTime(), st.Size()
+	d.active, d.mtime, d.size = path, st.ModTime(), st.Size()
+}
+
+// resolvePath chooses d.path, or a newer sibling ASN.mmdb when d.path names
+// GeoLite2-ASN.mmdb (Mihomo saves updated ASN databases as ASN.mmdb).
+func (d *database) resolvePath() (string, os.FileInfo) {
+	st, err := os.Stat(d.path)
+	if strings.EqualFold(filepath.Base(d.path), "GeoLite2-ASN.mmdb") {
+		alt := filepath.Join(filepath.Dir(d.path), "ASN.mmdb")
+		if ast, aerr := os.Stat(alt); aerr == nil && (err != nil || ast.ModTime().After(st.ModTime())) {
+			return alt, ast
+		}
+	}
+	if err != nil {
+		return "", nil
+	}
+	return d.path, st
+}
+
+// lookupCountryCode resolves only an IP's ISO country code offline, avoiding
+// loading the ASN database when only country accounting is needed.
+func (l *locator) lookupCountryCode(ip string) string {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
+		return ""
+	}
+	addr = addr.Unmap()
+	code := ""
+	l.geoDB.use(l.now(), func(db *maxminddb.Reader) { code = strings.Clone(lookupCountry(db, addr)) })
+	return code
+}
+
+func (l *locator) releaseIdle(maxIdle time.Duration) {
+	now := l.now()
+	l.geoDB.releaseIdle(now, maxIdle)
+	l.asnDB.releaseIdle(now, maxIdle)
 }
 
 // lookup resolves an IP offline. Missing databases or unknown IPs leave

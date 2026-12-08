@@ -12,8 +12,12 @@
 package rpc
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -111,6 +115,63 @@ func ParseIdentity(s string) (Identity, error) {
 
 // maxLine bounds one message (connection lists can be large).
 const maxLine = 64 << 20
+
+// maxKeptLineBuf is the largest per-connection read buffer retained between
+// RPC messages so one huge response does not pin megabytes forever.
+const maxKeptLineBuf = 256 << 10
+
+var errLineTooLong = errors.New("rpc: message exceeds maxLine")
+
+// readLine reads a single '\n'-terminated line from br into buf (without the
+// trailing '\r'/'\n'), bounded by maxLen. The returned slice aliases buf until
+// the next call; buffers larger than maxKeptLineBuf are released before returning.
+func readLine(br *bufio.Reader, buf *bytes.Buffer, maxLen int) ([]byte, error) {
+	if buf.Cap() > maxKeptLineBuf {
+		*buf = bytes.Buffer{}
+	} else {
+		buf.Reset()
+	}
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(frag) > 0 {
+			if buf.Len()+len(frag) > maxLen {
+				return nil, errLineTooLong
+			}
+			// Fast path: full line fits in bufio.Reader's buffer with no prior fragments.
+			if err == nil && buf.Len() == 0 {
+				if n := len(frag); n > 0 && frag[n-1] == '\n' {
+					frag = frag[:n-1]
+					if n = len(frag); n > 0 && frag[n-1] == '\r' {
+						frag = frag[:n-1]
+					}
+				}
+				return frag, nil
+			}
+			buf.Write(frag)
+		}
+		if err == nil {
+			b := buf.Bytes()
+			if n := len(b); n > 0 && b[n-1] == '\n' {
+				b = b[:n-1]
+				if n = len(b); n > 0 && b[n-1] == '\r' {
+					b = b[:n-1]
+				}
+			}
+			return b, nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if errors.Is(err, io.EOF) && buf.Len() > 0 {
+			b := buf.Bytes()
+			if n := len(b); n > 0 && b[n-1] == '\r' {
+				b = b[:n-1]
+			}
+			return b, nil
+		}
+		return nil, err
+	}
+}
 
 // message is any JSON-RPC 2.0 message: request (ID and Method), response
 // (ID and Result or Error) or notification (Method without ID).

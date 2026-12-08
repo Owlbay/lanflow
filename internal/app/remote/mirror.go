@@ -2,6 +2,7 @@ package remote
 
 import (
 	"slices"
+	"sort"
 	"sync"
 	"sync/atomic"
 
@@ -22,10 +23,10 @@ const (
 )
 
 type mirror struct {
-	// connsGen and logsGen count the events of the lists' topics. They
+	// connsGen, logsGen and capGen count the events of the lists' topics. They
 	// are atomic: events arrive on the connection's reading goroutine,
 	// which must never wait for mu while a read holds it for a call.
-	connsGen, logsGen atomic.Uint64
+	connsGen, logsGen, capGen atomic.Uint64
 
 	mu sync.Mutex // the copies; held across the calls that refresh them
 
@@ -40,6 +41,12 @@ type mirror struct {
 	logs, appLogs             []model.LogEntry // oldest first
 	logsCursor, appLogsCursor uint64
 	logsSeen, appLogsSeen     uint64
+
+	capFlows []model.CaptureFlow // oldest first
+	capIndex map[int64]int
+	capSeq   int64
+	capEpoch int64
+	capSeen  uint64
 }
 
 func newMirror() *mirror {
@@ -50,7 +57,7 @@ func newMirror() *mirror {
 
 func (m *mirror) serves(method string) bool {
 	switch method {
-	case "Connections", "ClosedConnections", "Logs", "AppLogs":
+	case "Connections", "ClosedConnections", "Logs", "AppLogs", "CaptureFlows":
 		return true
 	}
 	return false
@@ -61,10 +68,13 @@ func (m *mirror) reset() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.conns, m.closed, m.logs, m.appLogs = nil, nil, nil, nil
+	m.capFlows, m.capIndex = nil, nil
 	m.connsCursor, m.closedCursor, m.logsCursor, m.appLogsCursor = 0, 0, 0, 0
+	m.capSeq, m.capEpoch = 0, 0
 	// Everything is stale: the next read of each list starts over.
 	m.connsSeen, m.closedSeen = m.connsGen.Add(1)-1, m.connsGen.Load()-1
 	m.logsSeen, m.appLogsSeen = m.logsGen.Add(1)-1, m.logsGen.Load()-1
+	m.capSeen = m.capGen.Add(1) - 1
 }
 
 func (m *mirror) invalidate(t app.Topic) {
@@ -73,6 +83,8 @@ func (m *mirror) invalidate(t app.Topic) {
 		m.connsGen.Add(1)
 	case app.TopicLogs:
 		m.logsGen.Add(1)
+	case app.TopicCapture:
+		m.capGen.Add(1)
 	}
 }
 
@@ -110,8 +122,55 @@ func (m *mirror) read(cl *Client, method string, outs []any) error {
 			}
 		}
 		*outs[0].(*[]model.LogEntry) = slices.Clone(m.appLogs)
+	case "CaptureFlows":
+		if g := m.capGen.Load(); g != m.capSeen {
+			if err = m.fetchCapture(cl); err == nil {
+				m.capSeen = g
+			}
+		}
+		*outs[0].(*[]model.CaptureFlow) = slices.Clone(m.capFlows)
 	}
 	return err
+}
+
+func (m *mirror) fetchCapture(cl *Client) error {
+	var d model.CaptureFlowDelta
+	if err := cl.raw("CaptureFlowsSince", []any{m.capSeq, m.capEpoch}, &d); err != nil {
+		return err
+	}
+	if d.Full || d.Epoch != m.capEpoch {
+		m.capFlows = slices.Clone(d.Changed)
+		m.capIndex = make(map[int64]int, len(m.capFlows))
+		for i, f := range m.capFlows {
+			m.capIndex[f.ID] = i
+		}
+		m.capSeq, m.capEpoch = d.Seq, d.Epoch
+		return nil
+	}
+	if m.capIndex == nil {
+		m.capIndex = make(map[int64]int, len(m.capFlows)+len(d.Changed))
+		for i, f := range m.capFlows {
+			m.capIndex[f.ID] = i
+		}
+	}
+	for _, f := range d.Changed {
+		if i, ok := m.capIndex[f.ID]; ok {
+			m.capFlows[i] = f
+		} else {
+			m.capIndex[f.ID] = len(m.capFlows)
+			m.capFlows = append(m.capFlows, f)
+		}
+	}
+	if len(m.capFlows) > 0 && d.MinID > 0 && m.capFlows[0].ID < d.MinID {
+		k := sort.Search(len(m.capFlows), func(i int) bool { return m.capFlows[i].ID >= d.MinID })
+		m.capFlows = append([]model.CaptureFlow(nil), m.capFlows[k:]...)
+		m.capIndex = make(map[int64]int, len(m.capFlows))
+		for i, f := range m.capFlows {
+			m.capIndex[f.ID] = i
+		}
+	}
+	m.capSeq, m.capEpoch = d.Seq, d.Epoch
+	return nil
 }
 
 func (m *mirror) fetchConns(cl *Client) error {
@@ -194,6 +253,7 @@ func ApplyClosedPage(list []model.Connection, p model.ConnPage, max int) []model
 	slices.Reverse(add) // newest first
 	list = append(add, list...)
 	if len(list) > max {
+		clear(list[max:])
 		list = list[:max]
 	}
 	return list

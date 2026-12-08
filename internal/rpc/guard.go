@@ -186,7 +186,7 @@ func (g *guard) check(ss *session, method string, level Level, high bool, summar
 }
 
 // captureReads are the methods that return captured traffic.
-var captureReads = map[string]bool{"CaptureFlows": true, "CaptureFlow": true}
+var captureReads = map[string]bool{"CaptureFlows": true, "CaptureFlowsSince": true, "CaptureFlow": true}
 
 // isolate keeps reading captured traffic and acting apart within one
 // connection (docs/capture.md §10): a request body is an ideal carrier

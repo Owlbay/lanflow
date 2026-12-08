@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -102,7 +103,7 @@ var ErrConfigSyncChoice = i18n.Error("同步文件夹中已有不同的 lanflow.
 type configSyncState struct {
 	// secrets replaces Secrets for this service (tests); nil = Secrets.
 	secrets            SecretStore
-	links              linkSecrets // links this run put into the keychain (configsecrets.go)
+	links              linkSecrets       // links this run put into the keychain (configsecrets.go)
 	unresolvedNodeRefs map[string]string // manualNodes.<id>.<field> → unresolved keychain:<key> ref (under cs.mu)
 	// webdavPW is the WebDAV password (backup.go). It lives here, beside
 	// secrets, because both go through secretStore.
@@ -246,38 +247,94 @@ func (s *Service) knownHash(path string) string {
 
 // ---- loop ----
 
-// configSyncLoop runs the sync steps until shutdown.
+// configSyncLoop runs the sync steps until shutdown. When sync is turned off
+// the 1s poll timer stays stopped until settings change, avoiding idle CPU wakeups.
 func (s *Service) configSyncLoop() {
+	wake := make(chan struct{}, 1)
+	signalWake := func() {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
 	off := s.em.add(func(t Topic) {
 		switch t {
-		case TopicSettings, TopicSubs, TopicRules, TopicProxies:
-			s.cs.mu.Lock()
-			s.cs.dirty = true
-			s.cs.mu.Unlock()
+		case TopicSettings, TopicSubs, TopicRules:
+			s.markSyncDirty()
+			if t == TopicSettings {
+				signalWake()
+			}
 		}
 	})
 	defer off()
 	s.cs.mu.Lock()
 	s.cs.dirty = true // compare the file with this machine once at start
 	s.cs.mu.Unlock()
-	t := time.NewTicker(syncPoll)
-	defer t.Stop()
+
+	var ticker *time.Ticker
+	var tickCh <-chan time.Time
+	stopTick := func() {
+		if ticker != nil {
+			ticker.Stop()
+			ticker = nil
+			tickCh = nil
+		}
+	}
+	defer stopTick()
+	ensureTick := func(active bool) {
+		if active {
+			if ticker == nil {
+				ticker = time.NewTicker(syncPoll)
+				tickCh = ticker.C
+			}
+		} else {
+			stopTick()
+		}
+	}
+	ensureTick(s.syncActive())
+
 	for {
 		select {
 		case <-s.rootCtx.Done():
 			return
-		case <-t.C:
+		case <-wake:
+			wasActive := ticker != nil
+			active := s.syncActive()
+			ensureTick(active)
+			if !active {
+				s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{} })
+			} else if !wasActive && !s.cs.paused.Load() {
+				s.syncStep()
+			}
+		case <-tickCh:
 			if !s.cs.paused.Load() {
+				if !s.syncActive() {
+					ensureTick(false)
+					s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{} })
+					continue
+				}
 				s.syncStep()
 			}
 		}
 	}
 }
 
+func (s *Service) syncSettings() model.ConfigSyncSettings {
+	s.mu.Lock()
+	set := s.state.settings.Sync
+	s.mu.Unlock()
+	return set
+}
+
+func (s *Service) syncActive() bool {
+	set := s.syncSettings()
+	return set.Mode == model.SyncICloud || (set.Mode == model.SyncFolder && strings.TrimSpace(set.Dir) != "")
+}
+
 // syncStep looks at the folder once: loads an external change, asks
 // iCloud for a missing file, writes a local change.
 func (s *Service) syncStep() {
-	set := s.Settings().Sync
+	set := s.syncSettings()
 	dir := s.syncDir(set)
 	if dir == "" {
 		s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{} })
@@ -964,17 +1021,44 @@ func refsOnly(d syncfile.Doc) syncfile.Doc {
 	return d
 }
 
+const syncBackupKeep = 20
+
 // backupSyncFile keeps a copy of a file about to be replaced by the
-// user's explicit choice in <DataDir>/sync-backups.
+// user's explicit choice in <DataDir>/sync-backups, pruning older copies beyond
+// syncBackupKeep so the directory never grows without bound.
 func (s *Service) backupSyncFile(name string, data []byte) error {
-	dst := filepath.Join(s.opt.DataDir, syncBackupDir, s.d.now().Format("20060102-150405.000")+"-"+filepath.Base(name))
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+	dir := filepath.Join(s.opt.DataDir, syncBackupDir)
+	dst := filepath.Join(dir, s.d.now().Format("20060102-150405.000")+"-"+filepath.Base(name))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf(i18n.T("备份原有同步文件失败：%v"), err)
 	}
 	if err := writeFileAtomic(dst, data, 0o600); err != nil {
 		return fmt.Errorf(i18n.T("备份原有同步文件失败：%v"), err)
 	}
+	pruneSyncBackups(dir, syncBackupKeep)
 	return nil
+}
+
+func pruneSyncBackups(dir string, keep int) {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) <= keep {
+		return
+	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			files = append(files, e.Name())
+		}
+	}
+	if len(files) <= keep {
+		return
+	}
+	// Backup filenames start with YYYYMMDD-HHMMSS.mmm so lexicographical order
+	// is chronological; drop the oldest excess entries.
+	sort.Strings(files)
+	for _, f := range files[:len(files)-keep] {
+		_ = os.Remove(filepath.Join(dir, f))
+	}
 }
 
 // ResolveConfigConflict implements API.ResolveConfigConflict: the user

@@ -8,6 +8,11 @@
 ; at that folder instead, unless this version has an entry of its own or
 ; the folder was given on the command line (/D=).
 
+; Increase solid LZMA dictionary size (default 8 MB) so the three Go binaries
+; (Lanflow.exe, mihomo.exe, lanflow-helper.exe) share cross-file compression
+; across the solid stream.
+SetCompressorDictSize 64
+
 !macro customInit
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\com.lanflow.app" "InstallLocation"
   StrCmp $0 "" 0 lanflow_init_done
@@ -25,6 +30,15 @@
   StrCmp $0 "" lanflow_init_done
   StrCpy $INSTDIR $0
   lanflow_init_done:
+!macroend
+
+!macro customInstall
+  ; Apply Windows 10/11 transparent NTFS CompactOS LZX compression to the
+  ; installed directory. This shrinks on-disk footprint by ~60-65% without
+  ; altering file bytes/SHA-256 or increasing private working-set RAM.
+  ; /i ignores errors on non-NTFS volumes (e.g., exFAT/FAT32).
+  nsExec::Exec '"$SYSDIR\compact.exe" /c /s:"$INSTDIR" /i /q /exe:lzx'
+  Pop $0
 !macroend
 
 !macro customUnInstall

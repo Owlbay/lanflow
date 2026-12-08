@@ -19,7 +19,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
-	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/split"
 	"lanflow/internal/view"
@@ -35,14 +34,24 @@ import (
 // nodes and traffic, switches that seem to work while nothing is proxied,
 // and serve the same made-up data to ctl and MCP clients.
 func backend(lang string) app.API {
-	if os.Getenv("LANFLOW_FAKE") == "1" {
-		return fake.New()
+	if api := fakeBackend(); api != nil {
+		return api
 	}
 	api, err := newService(lang)
 	if err != nil {
 		backendFailed(lang, err)
 	}
 	return api
+}
+
+// armCrashOutput is the first thing of each WhenReady: mygo.App.Run points
+// the runtime's crash output at mygo's crash.log, and the service's
+// crash.txt has to have it back for the crash-report notice of the next
+// start (applog.ErrorLog.CaptureCrashOutput).
+func armCrashOutput(api app.API) {
+	if s, ok := api.(interface{ ArmCrashOutput() }); ok {
+		s.ArmCrashOutput()
+	}
 }
 
 // backendFailed reports why Lanflow cannot start (log, stderr and a
@@ -221,6 +230,7 @@ func runSingle(locked bool) {
 	})
 
 	mygo.App.WhenReady(func() {
+		armCrashOutput(api)
 		settings := api.Settings()
 		exe := executable()
 		queueAutostart(exe, settings.OpenAtLogin, settings.RunAsAdmin)

@@ -26,6 +26,7 @@ import (
 	"lanflow/internal/view/netpage"
 	"lanflow/internal/view/overview"
 	"lanflow/internal/view/probe"
+	"lanflow/internal/view/procicon"
 	"lanflow/internal/view/proxies"
 	"lanflow/internal/view/rules"
 	"lanflow/internal/view/settings"
@@ -109,12 +110,13 @@ type Shell struct {
 	off        func()
 	offKeys    func() // the settings subscription of RegisterShortcuts
 
-	page  env.Page
-	args  map[env.Page]string
-	pages map[env.Page]pageView
+	page    env.Page
+	args    map[env.Page]string
+	pagesMu sync.RWMutex
+	pages   map[env.Page]pageView
 
-	// topics are the topics that rebuild each page (nil: all), fixed in
-	// New; shown is the page shown, for onChange on other goroutines.
+	// topics are the topics that rebuild each page (nil: all), populated
+	// lazily as pages are created; shown is the page shown, for onChange.
 	topics map[env.Page]map[app.Topic]bool
 	shown  atomic.Value // env.Page
 
@@ -147,12 +149,15 @@ type Shell struct {
 	hiddenFlag   string // file that records the tray notice was shown (ConfigDir); "" = memory only
 	updateStamp  string // file that records the last launch-time update check; "" = check every launch
 
-	keys        *keys  // global shortcuts registered by this process (keys.go)
-	closeWindow func() // Remote: close the window, ending its process (SetCloseWindow)
+	keys               *keys  // global shortcuts registered by this process (keys.go)
+	closeWindow        func() // Remote: close the window, ending its process (SetCloseWindow)
+	relaunchFn         func() // forwarded to settings.Page when lazily created
+	relaunchElevatedFn func() // forwarded to settings.Page when lazily created
 
 	// Frames for data changes are rate-limited (redrawData): the streams
 	// tick several times a second, a frame rebuilds the whole page.
 	active  atomic.Bool // the window has focus (OnFocus / OnBlur)
+	hidden  atomic.Bool // the window is hidden or minimized
 	rdMu    sync.Mutex
 	rdTimer *time.Timer
 	rdLast  time.Time
@@ -187,10 +192,11 @@ func New(api app.API, opts Options) *Shell {
 	s := &Shell{api: api, opts: opts, page: env.Overview, args: map[env.Page]string{}}
 	s.keys = newKeys(s)
 	s.env = &env.Env{
-		API:      api,
-		Navigate: s.navigate,
-		Arg:      s.takeArg,
-		Notify:   s.toast,
+		API:       api,
+		ProcIcons: procicon.New(api),
+		Navigate:  s.navigate,
+		Arg:       s.takeArg,
+		Notify:    s.toast,
 		Toast: func(msg string, isError bool) {
 			if isError {
 				s.errorToast(msg, "")
@@ -221,52 +227,118 @@ func New(api app.API, opts Options) *Shell {
 		SetGlobalShortcut: s.SetGlobalShortcut,
 		OpenFeedback:      func() { s.OpenFeedback("") },
 	}
-	if opts.Phone {
+	if env.PhoneUI && opts.Phone {
 		s.env.PhoneScroll = s.phoneScroll
 	}
 	if !opts.Sync {
 		// Tests (Sync) save at once; the app saves half a second after
-		// the last change, through one writer.
+		// the last change, through one writer, and decodes process icons
+		// off the UI thread so IPC + PNG decode never stall 60 fps frames.
 		s.env.UIState = env.NewUIStateSaver(api, uiStateDelay)
+		s.env.ProcIcons.SetAsync(func(fn func()) { go fn() }, s.redrawData)
 	}
 	if dir := api.ConfigDir(); filepath.IsAbs(dir) {
 		s.hiddenFlag = filepath.Join(dir, "tray-notice-shown")
 		s.updateStamp = filepath.Join(dir, "update-check")
 	}
-	s.pages = map[env.Page]pageView{
-		env.Overview:  overview.New(s.env),
-		env.Proxies:   proxies.New(s.env),
-		env.Subs:      subs.New(s.env),
-		env.Conns:     conns.New(s.env),
-		env.Logs:      logs.New(s.env),
-		env.Rules:     rules.New(s.env),
-		env.Net:       netpage.New(s.env),
-		env.Stats:     stats.New(s.env),
-		env.Probe:     probe.New(s.env),
-		env.Capture:   capture.New(s.env),
-		env.Aggregate: subs.NewAggregates(s.env),
-		env.Settings:  settings.New(s.env),
-	}
-	s.topics = map[env.Page]map[app.Topic]bool{}
-	for id, p := range s.pages {
-		tp, ok := p.(topicPage)
-		if !ok {
-			continue
-		}
-		set := map[app.Topic]bool{}
-		for _, t := range shellTopics {
-			set[t] = true
-		}
-		for _, t := range tp.Topics() {
-			set[t] = true
-		}
-		s.topics[id] = set
-	}
+	s.pages = make(map[env.Page]pageView, 12)
+	s.topics = make(map[env.Page]map[app.Topic]bool, 12)
+	// Instantiate only the initial landing page eagerly; all other 11 pages
+	// are constructed lazily on first navigation to reduce startup latency
+	// and memory footprint.
+	_ = s.getPage(env.Overview)
 	s.sbSetDirty.Store(true)
 	s.sbCapDirty.Store(true)
 	s.shown.Store(s.page)
 	s.off = api.OnChange(s.onChange)
 	return s
+}
+
+func validPage(p env.Page) bool {
+	switch p {
+	case env.Overview, env.Proxies, env.Subs, env.Conns, env.Logs, env.Rules,
+		env.Net, env.Stats, env.Probe, env.Capture, env.Aggregate, env.Settings:
+		return true
+	}
+	return false
+}
+
+// pageIfCreated returns id if already constructed, without creating it.
+func (s *Shell) pageIfCreated(id env.Page) pageView {
+	s.pagesMu.RLock()
+	p := s.pages[id]
+	s.pagesMu.RUnlock()
+	return p
+}
+
+// getPage returns the page view for id, instantiating it lazily on first use.
+func (s *Shell) getPage(id env.Page) pageView {
+	s.pagesMu.RLock()
+	p := s.pages[id]
+	s.pagesMu.RUnlock()
+	if p != nil {
+		return p
+	}
+	if !validPage(id) {
+		return nil
+	}
+	var created pageView
+	switch id {
+	case env.Overview:
+		created = overview.New(s.env)
+	case env.Proxies:
+		created = proxies.New(s.env)
+	case env.Subs:
+		created = subs.New(s.env)
+	case env.Conns:
+		created = conns.New(s.env)
+	case env.Logs:
+		created = logs.New(s.env)
+	case env.Rules:
+		created = rules.New(s.env)
+	case env.Net:
+		created = netpage.New(s.env)
+	case env.Stats:
+		created = stats.New(s.env)
+	case env.Probe:
+		created = probe.New(s.env)
+	case env.Capture:
+		created = capture.New(s.env)
+	case env.Aggregate:
+		created = subs.NewAggregates(s.env)
+	case env.Settings:
+		sp := settings.New(s.env)
+		if s.relaunchFn != nil {
+			sp.SetRelaunch(s.relaunchFn)
+		}
+		if s.relaunchElevatedFn != nil {
+			sp.SetRelaunchElevated(s.relaunchElevatedFn)
+		}
+		created = sp
+	default:
+		return nil
+	}
+	var topicSet map[app.Topic]bool
+	if tp, ok := created.(topicPage); ok {
+		topicSet = make(map[app.Topic]bool, len(shellTopics)+len(tp.Topics()))
+		for _, t := range shellTopics {
+			topicSet[t] = true
+		}
+		for _, t := range tp.Topics() {
+			topicSet[t] = true
+		}
+	}
+	s.pagesMu.Lock()
+	if existing := s.pages[id]; existing != nil {
+		s.pagesMu.Unlock()
+		return existing
+	}
+	s.pages[id] = created
+	if topicSet != nil {
+		s.topics[id] = topicSet
+	}
+	s.pagesMu.Unlock()
+	return created
 }
 
 // Env returns the environment pages see.
@@ -301,16 +373,31 @@ func (s *Shell) Attach(win *mygo.Window) {
 // hold caches for drawing (a page's Hidden method) when it goes out of
 // sight, so that they free them until the window shows again.
 func (s *Shell) setBackground(hidden bool) {
+	wasHidden := s.hidden.Swap(hidden)
 	if b, ok := s.api.(interface{ SetBackground(bool) }); ok {
 		b.SetBackground(hidden)
 	}
 	if !hidden {
+		if wasHidden {
+			s.Redraw()
+		}
 		return
 	}
+	s.rdMu.Lock()
+	if s.rdTimer != nil {
+		s.rdTimer.Stop()
+		s.rdTimer = nil
+	}
+	s.rdMu.Unlock()
+	s.pagesMu.RLock()
 	for _, p := range s.pages {
 		if h, ok := p.(interface{ Hidden() }); ok {
 			h.Hidden()
 		}
+	}
+	s.pagesMu.RUnlock()
+	if s.env != nil && s.env.ProcIcons != nil {
+		s.env.ProcIcons.Clear()
 	}
 }
 
@@ -362,7 +449,7 @@ const (
 // redrawData asks for a frame for a change of the service's data, rate
 // limited; safe from any goroutine.
 func (s *Shell) redrawData() {
-	if s.invalidate == nil {
+	if s.invalidate == nil || s.hidden.Load() {
 		return
 	}
 	gap := redrawActive
@@ -409,6 +496,8 @@ func (s *Shell) onChange(t app.Topic) {
 				s.systemNotice(n)
 			}
 		}
+	case app.TopicProcIcons:
+		s.env.ProcIcons.Changed()
 	case app.TopicCapture:
 		s.sbCapDirty.Store(true)
 		if s.win != nil { // docs/capture.md §7.2: 窗口标题加「· 解密中」
@@ -416,7 +505,11 @@ func (s *Shell) onChange(t app.Topic) {
 			if s.api.CaptureStatus().Enabled {
 				title += " · " + i18n.T("解密中")
 			}
-			s.win.SetTitle(title)
+			s.post(func() {
+				if s.win != nil {
+					s.win.SetTitle(title)
+				}
+			})
 		}
 	case app.TopicSettings:
 		s.sbSetDirty.Store(true)
@@ -429,19 +522,28 @@ func (s *Shell) onChange(t app.Topic) {
 			i18n.SetLang(lang)
 		}
 		if s.win != nil { // mygo's theme needs the running app; tests have none
-			ApplyAppearance(set.Appearance)
-			ApplyLanguage(set.Language)
-			s.win.SetTitle(i18n.T("澜流 Lanflow"))
+			appearance, language := set.Appearance, set.Language
+			title := i18n.T("澜流 Lanflow")
+			s.onUI(func() {
+				ApplyAppearance(appearance)
+				ApplyLanguage(language)
+				if s.win != nil {
+					s.win.SetTitle(title)
+				}
+			})
 		}
 		if s.win != nil && !s.opts.Remote {
-			ApplyOpenAtLogin(set.OpenAtLogin)
-			// Settings changed behind the settings page (an import, another
-			// window): follow the stored shortcut.
-			if set.GlobalShortcut != s.keys.get(model.ShortcutSystemProxy) {
-				if err := s.SetGlobalShortcut(set.GlobalShortcut); err != nil {
-					log.Printf("lanflow: global shortcut: %v", err)
+			openAtLogin, shortcut := set.OpenAtLogin, set.GlobalShortcut
+			s.onUI(func() {
+				ApplyOpenAtLogin(openAtLogin)
+				// Settings changed behind the settings page (an import, another
+				// window): follow the stored shortcut.
+				if shortcut != s.keys.get(model.ShortcutSystemProxy) {
+					if err := s.SetGlobalShortcut(shortcut); err != nil {
+						log.Printf("lanflow: global shortcut: %v", err)
+					}
 				}
-			}
+			})
 		}
 	}
 	if s.tray != nil {
@@ -456,14 +558,17 @@ func (s *Shell) onChange(t app.Topic) {
 // shell's own topics always do, the rest only when the page reads them.
 func (s *Shell) wants(t app.Topic) bool {
 	page, _ := s.shown.Load().(env.Page)
+	s.pagesMu.RLock()
 	set, ok := s.topics[page]
+	pv := s.pages[page]
+	s.pagesMu.RUnlock()
 	if !ok {
 		return true
 	}
 	if !set[t] {
 		return false
 	}
-	if g, ok := s.pages[page].(topicGate); ok && !slices.Contains(shellTopics, t) {
+	if g, ok := pv.(topicGate); ok && !slices.Contains(shellTopics, t) {
 		return g.Wants(t)
 	}
 	return true
@@ -549,18 +654,22 @@ func (s *Shell) onUI(fn func()) {
 }
 
 func (s *Shell) navigate(p env.Page, arg string) {
-	if _, ok := s.pages[p]; !ok {
+	if !validPage(p) {
 		return
 	}
 	if p != s.page {
 		// The page left frees what it keeps for drawing (Hidden).
-		if h, ok := s.pages[s.page].(interface{ Hidden() }); ok {
+		s.pagesMu.RLock()
+		cur := s.pages[s.page]
+		s.pagesMu.RUnlock()
+		if h, ok := cur.(interface{ Hidden() }); ok {
 			h.Hidden()
 		}
 	}
+	_ = s.getPage(p)
 	s.page = p
 	s.shown.Store(p)
-	if s.opts.Phone {
+	if env.PhoneUI && s.opts.Phone {
 		s.phoneNavigate(p)
 	}
 	if arg != "" {
@@ -692,7 +801,7 @@ func ApplyOpenAtLogin(open bool) {
 
 // View draws the whole window.
 func (s *Shell) View(c *ui.Context) {
-	if s.opts.Phone {
+	if env.PhoneUI && s.opts.Phone {
 		s.phoneView(c)
 		return
 	}
@@ -723,7 +832,7 @@ func (s *Shell) View(c *ui.Context) {
 		})
 		ui.Box(c).Width(1).Background(t.Border).Shrink(0)
 		ui.Column(c).Grow(1).Background(t.Background).Clip().Children(func() {
-			if p := s.pages[s.page]; p != nil {
+			if p := s.getPage(s.page); p != nil {
 				p.View(c)
 			}
 		})

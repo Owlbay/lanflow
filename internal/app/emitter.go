@@ -42,7 +42,7 @@ func (e *emitter) add(fn func(Topic)) func() {
 func (e *emitter) emit(topics ...Topic) {
 	var fire []Topic
 	e.mu.Lock()
-	if e.closed {
+	if e.closed || len(e.listeners) == 0 {
 		e.mu.Unlock()
 		return
 	}
@@ -73,7 +73,8 @@ func (e *emitter) windowEnd(t Topic) {
 		e.mu.Unlock()
 		return
 	}
-	if !e.pending[t] {
+	if !e.pending[t] || len(e.listeners) == 0 {
+		delete(e.pending, t)
 		delete(e.timers, t)
 		e.mu.Unlock()
 		return

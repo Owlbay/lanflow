@@ -14,7 +14,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
@@ -25,7 +24,7 @@ import (
 )
 
 // appVersion is shown in 关于.
-const appVersion = "0.1.25"
+const appVersion = "0.1.26"
 
 const (
 	tabGeneral = iota
@@ -63,6 +62,10 @@ type Page struct {
 	saving    bool           // a settings save is running or queued; switches wait for it
 	caches    cacheState     // 缓存 row of 数据 (caches.go)
 	menuBar   menuBarPreview // 菜单栏 preview (menubar.go)
+
+	// formsStale gates loadForms so 1 Hz / 60 fps frames do not run form
+	// dirty/equality checks unless TopicSettings actually fired.
+	formsStale *env.Stale
 
 	// DNS (dns.go)
 	dns        dnsForm
@@ -151,7 +154,8 @@ type dialogText struct {
 
 // New returns the page.
 func New(e *env.Env) *Page {
-	return &Page{e: e, upd: mygoUpdater{}, relaunch: func() { mygo.App.Relaunch() }}
+	return &Page{e: e, upd: mygoUpdater{}, relaunch: func() { mygo.App.Relaunch() },
+		formsStale: env.Watch(e.API, app.TopicSettings)}
 }
 
 // SetRelaunchElevated sets the callback that restarts Lanflow with
@@ -184,7 +188,7 @@ func (p *Page) View(c *ui.Context) {
 				}
 			})
 		}
-		if e.Phone && p.sub != nil {
+		if env.PhoneUI && e.Phone && p.sub != nil {
 			p.phoneSubView(c)
 			return
 		}
@@ -408,6 +412,12 @@ func (p *Page) pumpSaves() {
 // loadForms fills the DNS and sniffer forms from the saved settings when
 // they have no unapplied edits.
 func (p *Page) loadForms(s model.Settings) {
+	// While a form has edits the change stays pending (Take is not
+	// called), so the form reloads once the edits are applied or dropped.
+	dirty := p.dnsInit && p.dnsDirty() || p.snfInit && p.snfDirty() || p.advInit && p.advDirty()
+	if p.dnsInit && p.snfInit && p.advInit && p.formsStale != nil && (dirty || !p.formsStale.Take()) {
+		return
+	}
 	if !p.dnsInit || (!p.dnsDirty() && !dnsEqual(s.DNS, p.dnsLoaded)) {
 		p.dns, p.dnsLoaded, p.dnsInit = dnsFormFrom(s.DNS), s.DNS, true
 		p.dnsSession++
@@ -425,7 +435,7 @@ func (p *Page) loadForms(s model.Settings) {
 
 func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 	e := p.e
-	if e.Phone {
+	if env.PhoneUI && e.Phone {
 		p.phoneGeneral(c, t, s) // list rows (phone_general.go)
 		return
 	}
@@ -598,7 +608,7 @@ func (p *Page) proxy(c *ui.Context, t *ui.Theme, s model.Settings, st model.Stat
 	// Two columns at ≥1100 pt: 代理 on the left, the rest on the right.
 	env.Columns(c, 20, func() {
 		e.Kit.Section(c, i18n.T("代理"), "", func() {
-			if e.Phone {
+			if env.PhoneUI && e.Phone {
 				p.phonePortRow(c, s)
 			} else {
 				p.portRow(c, t, s)
@@ -635,7 +645,7 @@ func (p *Page) proxy(c *ui.Context, t *ui.Theme, s model.Settings, st model.Stat
 		})
 	}, func() {
 		p.delaySection(c, t, s)
-		if e.Phone {
+		if env.PhoneUI && e.Phone {
 			p.phoneWiFi(c, s)
 		} else {
 			p.wifiSection(c, t, s) // 按 Wi-Fi 切换订阅 (wifi.go)
@@ -739,7 +749,7 @@ var defaultBypass = sysproxy.DefaultBypass
 func (p *Page) kernel(c *ui.Context, t *ui.Theme, s model.Settings, st model.Status) {
 	e := p.e
 	running := st.Core == model.CoreRunning
-	if e.Phone { // a phone's core comes with the app, in its VPN (phone_general.go)
+	if env.PhoneUI && e.Phone { // a phone's core comes with the app, in its VPN (phone_general.go)
 		p.phoneKernel(c, t, s, st)
 		return
 	}
@@ -980,7 +990,7 @@ func (p *Page) switchRow(c *ui.Context, label, desc string, on bool, set func(bo
 }
 
 func (p *Page) selectRow(c *ui.Context, label, desc, value string, options []string, set func(string)) {
-	if p.e.Phone { // the value and ›, a list of choices behind it
+	if env.PhoneUI && p.e.Phone { // the value and ›, a list of choices behind it
 		if p.navRow(c, label, desc, value) {
 			p.pushChoice(label, value, options, set)
 		}
@@ -995,7 +1005,7 @@ func (p *Page) selectRow(c *ui.Context, label, desc, value string, options []str
 }
 
 func (p *Page) applyBar(c *ui.Context, t *ui.Theme, discard, apply func()) {
-	if p.e.Phone { // a phone's bar: the note, then 应用 and 放弃 as rows
+	if env.PhoneUI && p.e.Phone { // a phone's bar: the note, then 应用 and 放弃 as rows
 		ui.Column(c).Gap(6).Padding(10, env.PhoneGap).Background(t.Background).BorderWidth(0.5, 0, 0, 0).BorderColor(t.Border).Shrink(0).Children(func() {
 			ui.Text(c, i18n.T("有未应用的更改。应用时会重新生成配置、校验，并让内核重新加载。")).FontSize(12).TextColor(t.TextMuted)
 			phoneGroup(c, func() {
@@ -1090,7 +1100,7 @@ func lines(text string) []string {
 func joinLines(xs []string) string { return strings.Join(xs, "\n") }
 
 // yaml is the editor language for override texts.
-var yaml = editor.LanguageFor("override.yaml")
+var yaml = env.YAMLLanguage()
 
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own).

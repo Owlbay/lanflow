@@ -52,8 +52,20 @@ func (p *Page) loadCaches(api cacheAPI) {
 }
 
 // Hidden is called by the shell when the page goes out of sight: the
-// cache sizes are read again when it shows next.
-func (p *Page) Hidden() { p.caches.loaded = false }
+// cache sizes are read again when it shows next, and closed modal/preview
+// buffers are released.
+func (p *Page) Hidden() {
+	p.caches.loaded = false
+	if !p.rt.open {
+		p.rt.lines = nil
+	}
+	if !p.ov.open {
+		p.ov.state, p.ov.diff, p.ov.saved = nil, nil, ""
+	}
+	p.menuBar.mu.Lock()
+	p.menuBar.key, p.menuBar.src, p.menuBar.w = "", nil, 0
+	p.menuBar.mu.Unlock()
+}
 
 // cacheRow draws the row.
 func (p *Page) cacheRow(c *ui.Context) {

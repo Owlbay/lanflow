@@ -46,7 +46,7 @@ func (p *Page) openPassDialog(mode passMode) {
 	}
 	d := &passDialog{mode: mode, open: true, session: n}
 	p.sync.pass = d
-	if p.e.Phone { // a page in place of the dialog; back closes it
+	if env.PhoneUI && p.e.Phone { // a page in place of the dialog; back closes it
 		title, _, _ := p.passTexts(mode)
 		p.pushPage(title, p.phonePassPage)
 		p.sub.back = func() { d.open = false }
@@ -165,7 +165,7 @@ func (p *Page) syncPassphraseRows(c *ui.Context, st model.ConfigSyncStatus, busy
 			})
 	}
 	passDesc := i18n.T("已在本机保存由口令派生的密钥，启动时无需再次输入。修改口令后，其他设备需要输入新口令。")
-	if e.Phone { // the row says what is kept, each action is a row
+	if env.PhoneUI && e.Phone { // the row says what is kept, each action is a row
 		infoRow(c, i18n.T("同步口令"), passDesc, "")
 		if env.ActionRow(c, i18n.T("修改口令…"), false, busy).Clicked() {
 			p.openPassDialog(passChange)

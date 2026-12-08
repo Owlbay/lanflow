@@ -58,12 +58,12 @@ func TestChangedCoalesced(t *testing.T) {
 // TestSlowClientDropped: a client that does not read is disconnected at
 // the write timeout, and nothing is queued for it afterwards.
 func TestSlowClientDropped(t *testing.T) {
-	old := writeTimeout
-	writeTimeout = 100 * time.Millisecond
-	defer func() { writeTimeout = old }()
 	a, b := net.Pipe() // unbuffered: a write waits for the reader
 	defer b.Close()
 	ss := newSession(a)
+	// The session's own timeout, not the package's: a server another test
+	// left running may read that one while it starts a session.
+	ss.writeTimeout = 100 * time.Millisecond
 	defer ss.cancel()
 	go ss.writeLoop()
 	ss.send(message{ID: json.RawMessage("1"), Result: json.RawMessage(`[]`)})

@@ -2,10 +2,12 @@ package rpc
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strconv"
 	"sync"
@@ -118,11 +120,19 @@ func (c *Conn) Err() error {
 }
 
 func (c *Conn) read() {
-	sc := bufio.NewScanner(c.c)
-	sc.Buffer(make([]byte, 64<<10), maxLine)
-	for sc.Scan() {
+	br := bufio.NewReaderSize(c.c, 32<<10)
+	var lineBuf bytes.Buffer
+	var readErr error
+	for {
+		rawLine, err := readLine(br, &lineBuf, maxLine)
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				readErr = err
+			}
+			break
+		}
 		var m message
-		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
+		if err := json.Unmarshal(rawLine, &m); err != nil {
 			continue
 		}
 		if m.Method != "" && len(m.ID) == 0 {
@@ -148,7 +158,7 @@ func (c *Conn) read() {
 			ch <- m
 		}
 	}
-	err := sc.Err()
+	err := readErr
 	if err == nil {
 		err = errors.New("澜流已关闭本机接口连接")
 	}
@@ -193,6 +203,13 @@ func (c *Conn) dispatch() {
 		fn := c.queue[0]
 		c.queue[0] = nil
 		c.queue = c.queue[1:]
+		if len(c.queue) == 0 {
+			if cap(c.queue) > 64 {
+				c.queue = nil
+			} else {
+				c.queue = c.queue[:0]
+			}
+		}
 		c.qmu.Unlock()
 		fn()
 	}

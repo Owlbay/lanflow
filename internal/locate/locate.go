@@ -6,6 +6,7 @@ package locate
 
 import (
 	"context"
+	"time"
 
 	"lanflow/internal/model"
 )
@@ -52,6 +53,14 @@ func (l *Locator) Reset() error { return l.l.reset() }
 
 // Lookup resolves an IP offline (country place + ISP + ASN).
 func (l *Locator) Lookup(ip string) model.EndpointInfo { return l.l.lookup(ip) }
+
+// LookupCountry resolves only an IP's ISO country code offline without opening
+// the ASN database.
+func (l *Locator) LookupCountry(ip string) string { return l.l.lookupCountryCode(ip) }
+
+// ReleaseIdle releases off-heap MMDB buffers that have been idle for at least
+// maxIdle (or immediately when maxIdle <= 0). Databases reload lazily on next lookup.
+func (l *Locator) ReleaseIdle(maxIdle time.Duration) { l.l.releaseIdle(maxIdle) }
 
 // Analyze fills info.Entry (from entryIP = the connection's
 // remoteDestination, looked up offline), info.Path and info.PathNote:

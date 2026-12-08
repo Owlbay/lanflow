@@ -16,7 +16,10 @@ import (
 // read depends on, and drops everything after an action (whose effect the
 // events report a moment later).
 
-const lookupIPCap = 2048
+const (
+	lookupIPCap  = 2048
+	iconCacheCap = 256
+)
 
 // topicReads lists the reads each topic invalidates. A read missing from
 // every list is dropped on every event; staticReads are never dropped.
@@ -24,14 +27,14 @@ var topicReads = map[app.Topic][]string{
 	app.TopicStatus:       {"Status", "TUNHelperInstalled", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet"},
 	app.TopicTraffic:      {"Status", "TrafficHistory"},
 	app.TopicMetrics:      {"Status"},
-	app.TopicProxies:      {"Proxies", "ProxyProviders", "IconData", "ProbeRegions", "Status", "ManualNodes", "ProxyChains"},
-	app.TopicSubs:         {"Subscriptions", "EffectiveDNS", "EffectiveSniffer", "ProbeRegions", "Status", "Proxies", "OverrideList", "Overrides", "ManualNodes", "ProxyChains"},
+	app.TopicProxies:      {"Proxies", "ProxyProviders", "ProbeRegions", "Status", "ManualNodes", "ProxyChains"},
+	app.TopicSubs:         {"Subscriptions", "EffectiveDNS", "EffectiveSniffer", "ProbeRegions", "Status", "Proxies", "IconData", "OverrideList", "Overrides", "ManualNodes", "ProxyChains"},
 	app.TopicConns:        {"Connections", "ClosedConnections", "Status"},
 	app.TopicLogs:         {"Logs", "AppLogs"},
 	app.TopicRules:        {"Rules", "CustomRules", "RuleProviders", "Status"},
 	app.TopicExits:        {"ExitRoutes", "You"},
 	app.TopicNet:          {"NetInfo", "Sites", "LeakCheck"},
-	app.TopicSettings:     {"Settings", "Overrides", "OverrideList", "EffectiveDNS", "EffectiveSniffer", "WebDAVInfo", "ConfigSyncStatus", "FeedbackInfo", "UIState", "GeoDataInfo", "Status", "Proxies", "CacheUsage", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet"},
+	app.TopicSettings:     {"Settings", "Overrides", "OverrideList", "EffectiveDNS", "EffectiveSniffer", "WebDAVInfo", "ConfigSyncStatus", "FeedbackInfo", "UIState", "GeoDataInfo", "Status", "Proxies", "IconData", "CacheUsage", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet"},
 	app.TopicCoreDownload: {"CoreDownload"},
 	app.TopicCores:        {"InstalledCores", "Status"},
 	app.TopicProbe:        {"Probe", "ProbeRegions"},
@@ -79,13 +82,15 @@ type cacheGen struct {
 	unlisted uint64
 }
 
+// readCache partitions entries by method name so 1 Hz topic invalidations
+// are O(1) instead of scanning thousands of LookupIP / icon entries.
 type readCache struct {
 	mu          sync.Mutex
 	resetGen    uint64
 	clearGen    uint64
 	unlistedGen uint64
 	methGen     map[string]uint64
-	m           map[string]cacheEntry
+	byMethod    map[string]map[string]cacheEntry
 	lookupCap   int
 	lookupList  *list.List
 	lookupElems map[string]*list.Element
@@ -94,7 +99,7 @@ type readCache struct {
 func newReadCache() *readCache {
 	return &readCache{
 		methGen:     map[string]uint64{},
-		m:           map[string]cacheEntry{},
+		byMethod:    map[string]map[string]cacheEntry{},
 		lookupCap:   lookupIPCap,
 		lookupList:  list.New(),
 		lookupElems: map[string]*list.Element{},
@@ -104,6 +109,11 @@ func newReadCache() *readCache {
 func cacheKey(method string, args []any) string {
 	if len(args) == 0 {
 		return method
+	}
+	if len(args) == 1 {
+		if s, ok := args[0].(string); ok {
+			return method + "\x00" + s
+		}
 	}
 	b, _ := json.Marshal(args)
 	return method + string(b)
@@ -126,7 +136,11 @@ func (c *readCache) get(method string, args []any, outs []any) bool {
 	}
 	key := cacheKey(method, args)
 	c.mu.Lock()
-	e, ok := c.m[key]
+	var e cacheEntry
+	var ok bool
+	if mm := c.byMethod[method]; mm != nil {
+		e, ok = mm[key]
+	}
 	if ok && len(e.vals) == len(outs) && method == "LookupIP" {
 		if elem, exists := c.lookupElems[key]; exists {
 			c.lookupList.MoveToFront(elem)
@@ -161,9 +175,28 @@ func (c *readCache) putAt(gen cacheGen, method string, args []any, outs []any) {
 	if gen != c.genLocked(method) {
 		return
 	}
-	c.m[key] = cacheEntry{method: method, vals: vals}
+	mm := c.byMethod[method]
+	if mm == nil {
+		mm = map[string]cacheEntry{}
+		c.byMethod[method] = mm
+	}
+	mm[key] = cacheEntry{method: method, vals: vals}
 	if method == "LookupIP" {
 		c.touchLookupLocked(key)
+	} else if method == "ProcessIcon" || method == "IconData" {
+		c.pruneMethodLocked(mm, iconCacheCap)
+	}
+}
+
+func (c *readCache) pruneMethodLocked(mm map[string]cacheEntry, capLimit int) {
+	if len(mm) <= capLimit {
+		return
+	}
+	for k := range mm {
+		delete(mm, k)
+		if len(mm) <= capLimit/2 {
+			break
+		}
 	}
 }
 
@@ -178,6 +211,7 @@ func (c *readCache) touchLookupLocked(key string) {
 	if capLimit <= 0 {
 		capLimit = lookupIPCap
 	}
+	mm := c.byMethod["LookupIP"]
 	for c.lookupList.Len() > capLimit {
 		back := c.lookupList.Back()
 		if back == nil {
@@ -186,28 +220,122 @@ func (c *readCache) touchLookupLocked(key string) {
 		evicted := back.Value.(string)
 		c.lookupList.Remove(back)
 		delete(c.lookupElems, evicted)
-		delete(c.m, evicted)
+		if mm != nil {
+			delete(mm, evicted)
+		}
 	}
+}
+
+// actionTopics maps frequent mutating API calls to the topics they affect so
+// calling an action invalidates only the relevant reads instead of nuking the
+// entire client cache (which would stall the next UI frame on 17+ cold RPCs).
+// Actions not listed here fall back to clear().
+var actionTopics = map[string][]app.Topic{
+	"SelectProxy":          {app.TopicProxies, app.TopicExits, app.TopicStatus},
+	"TestDelay":            {app.TopicProxies},
+	"TestGroupDelays":      {app.TopicProxies},
+	"TestAllDelays":        {app.TopicProxies},
+	"UpdateProxyProvider":  {app.TopicProxies},
+	"HealthCheckProvider":  {app.TopicProxies},
+	"SetMode":              {app.TopicStatus, app.TopicSettings, app.TopicExits},
+	"SetSystemProxy":       {app.TopicStatus, app.TopicSettings},
+	"SetTUN":               {app.TopicStatus, app.TopicSettings},
+	"CloseConnection":      {app.TopicConns, app.TopicStatus},
+	"CloseAllConnections":  {app.TopicConns, app.TopicStatus},
+	"ClearLogs":            {app.TopicLogs},
+	"ClearCaptureFlows":    {app.TopicCapture},
+	"SetCaptureRecording":  {app.TopicCapture},
+	"ExtendCapture":        {app.TopicCapture},
+	"DismissProxyHint":     {app.TopicStatus},
+	"FlushDNSCache":        {app.TopicNet},
+	"FlushFakeIPCache":     {app.TopicNet},
+	"TestSites":            {app.TopicNet},
+	"RefreshNet":           {app.TopicNet},
+	"RunLeakCheck":         {app.TopicNet},
+	"ProbeExit":            {app.TopicExits, app.TopicProbe},
+	"ProbeIP":              {app.TopicProbe},
+	"ProbeUnlock":          {app.TopicProbe},
+	"ProbeRegion":          {app.TopicProbe, app.TopicProxies},
+	"UpdateGeoData":        {app.TopicSettings},
+	"ResetTrafficStats":    {app.TopicStats},
+	"SaveCustomRule":       {app.TopicRules, app.TopicStatus},
+	"DeleteCustomRule":     {app.TopicRules, app.TopicStatus},
+	"SetCustomRuleEnabled": {app.TopicRules, app.TopicStatus},
+	"SetRuleEnabled":       {app.TopicRules, app.TopicStatus},
+	"MoveCustomRule":       {app.TopicRules},
+	"UpdateRuleProvider":   {app.TopicRules},
+	"SaveManualNode":       {app.TopicProxies, app.TopicSubs, app.TopicStatus},
+	"DeleteManualNode":     {app.TopicProxies, app.TopicSubs, app.TopicStatus},
+	"SaveProxyChain":       {app.TopicProxies, app.TopicSubs, app.TopicStatus},
+	"DeleteProxyChain":     {app.TopicProxies, app.TopicSubs, app.TopicStatus},
+	"SaveOverride":         {app.TopicSettings, app.TopicSubs, app.TopicRules, app.TopicProxies},
+	"SaveOverrideEntry":    {app.TopicSettings, app.TopicSubs, app.TopicRules, app.TopicProxies},
+	"DeleteOverride":       {app.TopicSettings, app.TopicSubs, app.TopicRules, app.TopicProxies},
+	"SetOverrideEnabled":   {app.TopicSettings, app.TopicSubs, app.TopicRules, app.TopicProxies},
+	"SetSubOverrides":      {app.TopicSettings, app.TopicSubs, app.TopicRules, app.TopicProxies},
+	"PatchUIState":         {app.TopicSettings},
 }
 
 // invalidate drops the reads that depend on t and those depending on no
 // topic in particular.
 func (c *readCache) invalidate(t app.Topic) {
-	drop := map[string]bool{}
-	for _, m := range topicReads[t] {
-		drop[m] = true
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.invalidateLocked(t)
+}
+
+func (c *readCache) invalidateLocked(t app.Topic) {
 	for _, m := range topicReads[t] {
+		if m == "ProcessIcon" && t == app.TopicProcIcons {
+			// Only evict negative (nil/empty) ProcessIcon misses so already-loaded
+			// icons stay cached when a single new icon arrives.
+			if mm := c.byMethod["ProcessIcon"]; len(mm) > 0 {
+				for k, e := range mm {
+					if len(e.vals) == 0 || !e.vals[0].IsValid() || (e.vals[0].Kind() == reflect.Slice && e.vals[0].Len() == 0) {
+						delete(mm, k)
+					}
+				}
+				c.methGen["ProcessIcon"]++
+			}
+			continue
+		}
 		c.methGen[m]++
+		delete(c.byMethod, m)
 	}
-	c.unlistedGen++
-	for k, e := range c.m {
-		if drop[e.method] || (!listedReads[e.method] && !staticReads[e.method]) {
-			delete(c.m, k)
+	// fetchIcon emits TopicProxies when an icon finishes downloading: evict
+	// negative IconData misses so newly downloaded icons appear immediately
+	// while keeping already-loaded icons cached across 10s delay ticks.
+	if t == app.TopicProxies {
+		if mm := c.byMethod["IconData"]; len(mm) > 0 {
+			for k, e := range mm {
+				if len(e.vals) >= 2 && e.vals[1].Kind() == reflect.Bool && !e.vals[1].Bool() {
+					delete(mm, k)
+				}
+			}
+			c.methGen["IconData"]++
 		}
 	}
+	c.unlistedGen++
+	for method := range c.byMethod {
+		if !listedReads[method] && !staticReads[method] {
+			delete(c.byMethod, method)
+		}
+	}
+}
+
+// invalidateAction drops only the reads affected by action method, falling
+// back to clear() for actions without an explicit topic mapping.
+func (c *readCache) invalidateAction(method string) {
+	topics, ok := actionTopics[method]
+	if !ok {
+		c.clear()
+		return
+	}
+	c.mu.Lock()
+	for _, t := range topics {
+		c.invalidateLocked(t)
+	}
+	c.mu.Unlock()
 }
 
 // drop forgets every result of method.
@@ -215,11 +343,7 @@ func (c *readCache) drop(method string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.methGen[method]++
-	for k, e := range c.m {
-		if e.method == method {
-			delete(c.m, k)
-		}
-	}
+	delete(c.byMethod, method)
 	if method == "LookupIP" {
 		c.lookupList.Init()
 		clear(c.lookupElems)
@@ -231,9 +355,9 @@ func (c *readCache) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.clearGen++
-	for k, e := range c.m {
-		if !staticReads[e.method] {
-			delete(c.m, k)
+	for method := range c.byMethod {
+		if !staticReads[method] {
+			delete(c.byMethod, method)
 		}
 	}
 }
@@ -243,15 +367,18 @@ func (c *readCache) reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.resetGen++
-	clear(c.m)
+	clear(c.byMethod)
 	c.lookupList.Init()
 	clear(c.lookupElems)
 }
 
+var byteSliceType = reflect.TypeFor[[]byte]()
+
 // copyTop copies a slice's backing array, so that a view sorting the list
-// it was given in place does not change the cached one.
+// it was given in place does not change the cached one. Immutable []byte
+// blobs (PNG icons) are returned directly without copying.
 func copyTop(v reflect.Value) reflect.Value {
-	if v.Kind() != reflect.Slice || v.IsNil() {
+	if v.Kind() != reflect.Slice || v.IsNil() || v.Type() == byteSliceType {
 		return v
 	}
 	out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())

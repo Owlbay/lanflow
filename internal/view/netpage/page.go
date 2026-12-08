@@ -879,7 +879,7 @@ func (p *Page) dnsBox(c *ui.Context, t *ui.Theme, running bool, res *model.DNSRe
 			qrow.MinHeight(env.TouchSize + 8).PaddingY(4)
 		}
 		qrow.Children(func() {
-			in := ui.TextInput(c.Key("dns"), &p.dnsName).Placeholder(i18n.T("域名")).Font("monospace").Grow(1).Label(i18n.T("域名"))
+			in := ui.TextInput(c.Key("dns"), &p.dnsName).Placeholder(i18n.T("域名或 Fake-IP")).Font("monospace").Grow(1).Label(i18n.T("域名或 Fake-IP"))
 			if in.Submitted() {
 				p.query()
 			}
@@ -909,6 +909,9 @@ func (p *Page) dnsResult(c *ui.Context, t *ui.Theme, r model.DNSResult) {
 		if r.Status != "" {
 			head += "  " + r.Status
 		}
+		if r.Millis > 0 {
+			head += fmt.Sprintf("  %d ms", r.Millis)
+		}
 		ui.Text(c, head).Font("monospace").FontSize(12).TextColor(t.TextMuted)
 		list := func(answers []string) {
 			for _, a := range answers {
@@ -916,6 +919,13 @@ func (p *Page) dnsResult(c *ui.Context, t *ui.Theme, r model.DNSResult) {
 			}
 		}
 		switch {
+		case r.Type == "FAKE-IP":
+			ui.Text(c, i18n.T("Fake-IP 反查对应域名")).FontSize(11).TextColor(t.TextMuted)
+			if len(r.ReverseHosts) == 0 {
+				ui.Text(c, i18n.T("当前活动与已关闭连接中未找到该 Fake-IP 对应的域名。")).FontSize(12)
+			} else {
+				list(r.ReverseHosts)
+			}
 		case r.Status == "NXDOMAIN":
 			ui.Text(c, i18n.T("域名不存在（NXDOMAIN）")).FontSize(12)
 		case len(r.AppAnswers) > 0 && r.FakeIP:

@@ -135,7 +135,7 @@ func (p *Page) View(c *ui.Context) {
 	if len(subs) > 0 && c.Shortcut(ui.Cmd, ui.KeyR) {
 		p.updateAll()
 	}
-	if p.e.Phone {
+	if env.PhoneUI && p.e.Phone {
 		p.phoneView(c, sortSubs(subs, p.sort), switching)
 		p.dialogs(c)
 		return

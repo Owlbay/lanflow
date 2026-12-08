@@ -46,62 +46,200 @@ type searchSection struct {
 	rows  []searchRow
 }
 
-func r(label string, keywords ...string) searchRow {
-	return searchRow{label: label, keywords: strings.Join(keywords, " ")}
-}
-
-// rc is r for a row the tab draws only in some states (WebDAV set up,
-// sync on, TUN on…).
-func rc(label string, keywords ...string) searchRow {
-	row := r(label, keywords...)
-	row.cond = true
-	return row
-}
-
 var searchSections = []searchSection{
 	// 常规
-	{tabGeneral, "常规", []searchRow{r("开机时启动", "login autostart"), rc("默认使用管理员启动", "admin administrator uac elevate windows"), r("启动后自动开启系统代理", "system proxy"), r("启动时不显示窗口", "silent tray"), r("关闭窗口时", "close tray"), r("外观", "dark light theme"), r("语言", "language english")}},
-	{tabGeneral, "功能", []searchRow{r("抓包（HTTPS 解密）", "capture mitm https")}},
-	{tabGeneral, "菜单栏显示", []searchRow{r("实时速度", "menubar speed"), r("流量图", "menubar graph"), r("当前节点", "menubar node"), r("代理模式", "menubar mode")}},
-	{tabGeneral, "全局快捷键", []searchRow{r("添加快捷键", "hotkey shortcut")}},
-	{tabGeneral, "数据", []searchRow{r("配置文件夹", "config folder directory"), r("导出 / 导入设置", "export import lanflow.yaml"), r("诊断信息", "diagnostics zip"), r("缓存", "cache")}},
-	{tabGeneral, "配置同步", []searchRow{r("同步位置", "icloud sync"), rc("同步文件", "lanflow.yaml sync"), rc("用口令加密链接", "passphrase encrypt"), rc("同步口令", "passphrase")}},
-	{tabGeneral, "备份与同步", []searchRow{r("WebDAV 网盘", "webdav"), rc("密码", "webdav password"), r("备份", "backup"), rc("保留份数", "backup keep"), rc("自动备份", "backup auto")}},
-	{tabGeneral, "关于", []searchRow{r("应用更新", "update version"), rc("自动检查更新", "update"), r("在 GitHub 上点 Star", "github star repo"), r("反馈问题", "feedback bug report"), r("反馈上报", "feedback"), r("上报地址", "feedback url"), rc("访问令牌", "feedback token"), rc("出错时自动上报", "feedback crash")}},
+	{tabGeneral, "常规", []searchRow{
+		{label: "开机时启动", keywords: "login autostart"},
+		{label: "默认使用管理员启动", keywords: "admin administrator uac elevate windows", cond: true},
+		{label: "启动后自动开启系统代理", keywords: "system proxy"},
+		{label: "启动时不显示窗口", keywords: "silent tray"},
+		{label: "关闭窗口时", keywords: "close tray"},
+		{label: "外观", keywords: "dark light theme"},
+		{label: "语言", keywords: "language english"},
+	}},
+	{tabGeneral, "功能", []searchRow{
+		{label: "抓包（HTTPS 解密）", keywords: "capture mitm https"},
+	}},
+	{tabGeneral, "菜单栏显示", []searchRow{
+		{label: "实时速度", keywords: "menubar speed"},
+		{label: "流量图", keywords: "menubar graph"},
+		{label: "当前节点", keywords: "menubar node"},
+		{label: "代理模式", keywords: "menubar mode"},
+	}},
+	{tabGeneral, "全局快捷键", []searchRow{
+		{label: "添加快捷键", keywords: "hotkey shortcut"},
+	}},
+	{tabGeneral, "数据", []searchRow{
+		{label: "配置文件夹", keywords: "config folder directory"},
+		{label: "导出 / 导入设置", keywords: "export import lanflow.yaml"},
+		{label: "诊断信息", keywords: "diagnostics zip"},
+		{label: "缓存", keywords: "cache"},
+	}},
+	{tabGeneral, "配置同步", []searchRow{
+		{label: "同步位置", keywords: "icloud sync"},
+		{label: "同步文件", keywords: "lanflow.yaml sync", cond: true},
+		{label: "用口令加密链接", keywords: "passphrase encrypt", cond: true},
+		{label: "同步口令", keywords: "passphrase", cond: true},
+	}},
+	{tabGeneral, "备份与同步", []searchRow{
+		{label: "WebDAV 网盘", keywords: "webdav"},
+		{label: "密码", keywords: "webdav password", cond: true},
+		{label: "备份", keywords: "backup"},
+		{label: "保留份数", keywords: "backup keep", cond: true},
+		{label: "自动备份", keywords: "backup auto", cond: true},
+	}},
+	{tabGeneral, "关于", []searchRow{
+		{label: "应用更新", keywords: "update version"},
+		{label: "自动检查更新", keywords: "update", cond: true},
+		{label: "在 GitHub 上点 Star", keywords: "github star repo"},
+		{label: "反馈问题", keywords: "feedback bug report"},
+		{label: "反馈上报", keywords: "feedback"},
+		{label: "上报地址", keywords: "feedback url"},
+		{label: "访问令牌", keywords: "feedback token", cond: true},
+		{label: "出错时自动上报", keywords: "feedback crash", cond: true},
+	}},
 	// 代理
-	{tabProxy, "代理", []searchRow{r("代理端口", "mixed-port port http socks"), r("允许局域网连接", "allow-lan lan"), r("不走代理的地址", "bypass skip-proxy"), r("实测节点出口位置", "exit probe")}},
-	{tabProxy, "延迟测试", []searchRow{r("测速地址", "delay url latency"), r("测速超时", "delay timeout latency"), r("切换节点时断开该组的连接", "close connections switch")}},
-	{tabProxy, "按 Wi-Fi 切换订阅", []searchRow{r("其他网络", "wifi ssid subscription")}},
+	{tabProxy, "代理", []searchRow{
+		{label: "代理端口", keywords: "mixed-port port http socks"},
+		{label: "允许局域网连接", keywords: "allow-lan lan"},
+		{label: "不走代理的地址", keywords: "bypass skip-proxy"},
+		{label: "实测节点出口位置", keywords: "exit probe"},
+	}},
+	{tabProxy, "延迟测试", []searchRow{
+		{label: "测速地址", keywords: "delay url latency"},
+		{label: "测速超时", keywords: "delay timeout latency"},
+		{label: "切换节点时断开该组的连接", keywords: "close connections switch"},
+	}},
+	{tabProxy, "按 Wi-Fi 切换订阅", []searchRow{
+		{label: "其他网络", keywords: "wifi ssid subscription"},
+	}},
 	// TUN
-	{tabTUN, "TUN 模式", []searchRow{r("TUN 模式（增强模式）", "tun enhanced"), rc("TUN 协议栈", "tun stack gvisor system mixed"), rc("自动设置系统 DNS", "tun dns"), r("aTrust 兼容", "atrust vpn"), r("Tailscale 兼容", "tailscale tailnet magicdns")}},
-	{tabTUN, "进阶 TUN 参数", []searchRow{r("MTU、严格路由与排除网段", "mtu strict-route")}},
+	{tabTUN, "TUN 模式", []searchRow{
+		{label: "TUN 模式（增强模式）", keywords: "tun enhanced"},
+		{label: "TUN 协议栈", keywords: "tun stack gvisor system mixed", cond: true},
+		{label: "自动设置系统 DNS", keywords: "tun dns", cond: true},
+		{label: "aTrust 兼容", keywords: "atrust vpn"},
+		{label: "Tailscale 兼容", keywords: "tailscale tailnet magicdns"},
+	}},
+	{tabTUN, "进阶 TUN 参数", []searchRow{
+		{label: "MTU、严格路由与排除网段", keywords: "mtu strict-route"},
+	}},
 	// DNS
-	{tabDNS, "DNS", []searchRow{r("DNS 设置来源", "dns")}},
-	{tabDNS, "解析", []searchRow{r("模式", "enhanced-mode fake-ip redir-host"), r("上游服务器", "nameserver doh dot"), r("节点域名解析", "proxy-server-nameserver"), r("直连域名解析", "direct-nameserver"), r("遵循分流规则", "respect-rules")}},
-	{tabDNS, "按域名指定服务器", []searchRow{r("", "nameserver-policy")}},
-	{tabDNS, "Fake-IP 与 Hosts", []searchRow{r("Fake-IP 排除", "fake-ip-filter"), r("使用系统 hosts", "use-system-hosts"), r("自定义 hosts", "hosts")}},
+	{tabDNS, "DNS", []searchRow{
+		{label: "DNS 设置来源", keywords: "dns"},
+	}},
+	{tabDNS, "解析", []searchRow{
+		{label: "模式", keywords: "enhanced-mode fake-ip redir-host"},
+		{label: "上游服务器", keywords: "nameserver doh dot"},
+		{label: "节点域名解析", keywords: "proxy-server-nameserver"},
+		{label: "直连域名解析", keywords: "direct-nameserver"},
+		{label: "遵循分流规则", keywords: "respect-rules"},
+	}},
+	{tabDNS, "按域名指定服务器", []searchRow{
+		{label: "", keywords: "nameserver-policy"},
+	}},
+	{tabDNS, "Fake-IP 与 Hosts", []searchRow{
+		{label: "Fake-IP 排除", keywords: "fake-ip-filter"},
+		{label: "使用系统 hosts", keywords: "use-system-hosts"},
+		{label: "自定义 hosts", keywords: "hosts"},
+	}},
 	// 嗅探
-	{tabSniffer, "嗅探", []searchRow{r("嗅探设置来源", "sniffer"), r("启用嗅探", "sniffer sniff")}},
+	{tabSniffer, "嗅探", []searchRow{
+		{label: "嗅探设置来源", keywords: "sniffer"},
+		{label: "启用嗅探", keywords: "sniffer sniff"},
+	}},
 	{tabSniffer, "协议与端口", nil},
-	{tabSniffer, "行为", []searchRow{r("用嗅探结果覆盖目标地址", "override-destination"), r("嗅探纯 IP 连接", "parse-pure-ip"), r("强制嗅探的域名", "force-domain"), r("跳过嗅探的域名", "skip-domain"), r("跳过嗅探的目标地址", "skip-dst-address")}},
+	{tabSniffer, "行为", []searchRow{
+		{label: "用嗅探结果覆盖目标地址", keywords: "override-destination"},
+		{label: "嗅探纯 IP 连接", keywords: "parse-pure-ip"},
+		{label: "强制嗅探的域名", keywords: "force-domain"},
+		{label: "跳过嗅探的域名", keywords: "skip-domain"},
+		{label: "跳过嗅探的目标地址", keywords: "skip-dst-address"},
+	}},
 	// 覆写
 	{tabOverride, "覆写列表", nil},
 	{tabOverride, "订阅使用的覆写", nil},
-	{tabOverride, "合成结果", []searchRow{r("运行时配置", "runtime config yaml")}},
+	{tabOverride, "合成结果", []searchRow{
+		{label: "运行时配置", keywords: "runtime config yaml"},
+	}},
 	// 内核
-	{tabKernel, "内核版本", []searchRow{r("Mihomo 版本", "mihomo core version")}},
-	{tabKernel, "内核更新", []searchRow{r("更新通道", "alpha channel"), r("自动安装更新", "core update")}},
-	{tabKernel, "内核", []searchRow{r("内核文件", "mihomo binary"), r("日志级别", "log-level")}},
-	{tabKernel, "外部资源", []searchRow{r("GEOIP 规则使用", "geodata-mode mmdb dat"), r("自动更新", "geo-auto-update"), r("上次更新", "geoip geosite")}},
-	{tabKernel, "下载镜像", []searchRow{r("GitHub 镜像", "mirror github"), r("镜像测速", "mirror")}},
+	{tabKernel, "内核版本", []searchRow{
+		{label: "Mihomo 版本", keywords: "mihomo core version"},
+	}},
+	{tabKernel, "内核更新", []searchRow{
+		{label: "更新通道", keywords: "alpha channel"},
+		{label: "自动安装更新", keywords: "core update"},
+	}},
+	{tabKernel, "内核", []searchRow{
+		{label: "内核文件", keywords: "mihomo binary"},
+		{label: "日志级别", keywords: "log-level"},
+	}},
+	{tabKernel, "外部资源", []searchRow{
+		{label: "GEOIP 规则使用", keywords: "geodata-mode mmdb dat"},
+		{label: "自动更新", keywords: "geo-auto-update"},
+		{label: "上次更新", keywords: "geoip geosite"},
+	}},
+	{tabKernel, "下载镜像", []searchRow{
+		{label: "GitHub 镜像", keywords: "mirror github"},
+		{label: "镜像测速", keywords: "mirror"},
+	}},
 	// 高级
-	{tabAdvanced, "端口与局域网", []searchRow{r("HTTP 端口", "port http"), r("SOCKS 端口", "socks-port socks"), r("允许的局域网地址", "lan-allowed-ips"), r("禁止的局域网地址", "lan-disallowed-ips"), r("代理认证", "authentication password"), r("免认证的地址", "skip-auth-prefixes")}},
-	{tabAdvanced, "系统代理", []searchRow{r("PAC 模式", "pac"), r("国内域名直连", "pac china"), r("PAC 端口", "pac port")}},
-	{tabAdvanced, "TUN", []searchRow{r("严格路由", "strict-route"), r("DNS 模式", "tun dns-mode"), r("MTU", "mtu"), r("网卡名称", "tun device"), r("端点无关 NAT", "endpoint-independent-nat"), r("只接管这些网段", "route-address"), r("不接管的网段", "route-exclude-address"), r("DNS 劫持", "dns-hijack"), r("只在这些网卡上接管", "include-interface"), r("不在这些网卡上接管", "exclude-interface")}},
-	{tabAdvanced, "内核行为", []searchRow{r("统一延迟", "unified-delay"), r("TCP 并发", "tcp-concurrent"), r("进程匹配", "find-process-mode"), r("禁用 TCP 保活", "disable-keep-alive"), r("TCP 保活间隔", "keep-alive-interval"), r("TCP 保活空闲", "keep-alive-idle"), r("出站网卡", "interface-name"), r("下载 User-Agent", "global-ua"), r("地理数据加载", "geodata-loader"), r("禁用 ETag", "etag"), r("保存 Fake-IP 映射", "store-fake-ip")}},
-	{tabAdvanced, "DNS 高级", []searchRow{r("本机 DNS 监听", "dns listen"), r("优先 HTTP/3", "prefer-h3"), r("缓存算法", "cache-algorithm arc lru"), r("引导服务器", "default-nameserver"), r("备用服务器", "fallback"), r("备用服务器 · 按 GeoIP 过滤", "fallback-filter geoip"), r("备用服务器 · 直连网段", "fallback-filter ipcidr"), r("备用服务器 · 域名", "fallback-filter domain")}},
-	{tabAdvanced, "嗅探高级", []searchRow{r("不强制 DNS 映射", "force-dns-mapping")}},
-	{tabAgent, "Agent 接入", []searchRow{r("MCP 配置", "mcp claude agent ctl"), r("已授权的 agent", "agent audit consent")}},
+	{tabAdvanced, "端口与局域网", []searchRow{
+		{label: "HTTP 端口", keywords: "port http"},
+		{label: "SOCKS 端口", keywords: "socks-port socks"},
+		{label: "允许的局域网地址", keywords: "lan-allowed-ips"},
+		{label: "禁止的局域网地址", keywords: "lan-disallowed-ips"},
+		{label: "代理认证", keywords: "authentication password"},
+		{label: "免认证的地址", keywords: "skip-auth-prefixes"},
+	}},
+	{tabAdvanced, "系统代理", []searchRow{
+		{label: "PAC 模式", keywords: "pac"},
+		{label: "国内域名直连", keywords: "pac china"},
+		{label: "PAC 端口", keywords: "pac port"},
+	}},
+	{tabAdvanced, "TUN", []searchRow{
+		{label: "严格路由", keywords: "strict-route"},
+		{label: "DNS 模式", keywords: "tun dns-mode"},
+		{label: "MTU", keywords: "mtu"},
+		{label: "网卡名称", keywords: "tun device"},
+		{label: "端点无关 NAT", keywords: "endpoint-independent-nat"},
+		{label: "只接管这些网段", keywords: "route-address"},
+		{label: "不接管的网段", keywords: "route-exclude-address"},
+		{label: "DNS 劫持", keywords: "dns-hijack"},
+		{label: "只在这些网卡上接管", keywords: "include-interface"},
+		{label: "不在这些网卡上接管", keywords: "exclude-interface"},
+		{label: "不接管的进程", keywords: "process bypass exclude app"},
+	}},
+	{tabAdvanced, "内核行为", []searchRow{
+		{label: "统一延迟", keywords: "unified-delay"},
+		{label: "TCP 并发", keywords: "tcp-concurrent"},
+		{label: "进程匹配", keywords: "find-process-mode"},
+		{label: "禁用 TCP 保活", keywords: "disable-keep-alive"},
+		{label: "TCP 保活间隔", keywords: "keep-alive-interval"},
+		{label: "TCP 保活空闲", keywords: "keep-alive-idle"},
+		{label: "出站网卡", keywords: "interface-name"},
+		{label: "下载 User-Agent", keywords: "global-ua"},
+		{label: "地理数据加载", keywords: "geodata-loader"},
+		{label: "禁用 ETag", keywords: "etag"},
+		{label: "保存 Fake-IP 映射", keywords: "store-fake-ip"},
+	}},
+	{tabAdvanced, "DNS 高级", []searchRow{
+		{label: "本机 DNS 监听", keywords: "dns listen"},
+		{label: "优先 HTTP/3", keywords: "prefer-h3"},
+		{label: "缓存算法", keywords: "cache-algorithm arc lru"},
+		{label: "引导服务器", keywords: "default-nameserver"},
+		{label: "备用服务器", keywords: "fallback"},
+		{label: "备用服务器 · 按 GeoIP 过滤", keywords: "fallback-filter geoip"},
+		{label: "备用服务器 · 直连网段", keywords: "fallback-filter ipcidr"},
+		{label: "备用服务器 · 域名", keywords: "fallback-filter domain"},
+	}},
+	{tabAdvanced, "嗅探高级", []searchRow{
+		{label: "不强制 DNS 映射", keywords: "force-dns-mapping"},
+	}},
+	{tabAgent, "Agent 接入", []searchRow{
+		{label: "MCP 配置", keywords: "mcp claude agent ctl"},
+		{label: "已授权的 agent", keywords: "agent audit consent"},
+	}},
 }
 
 // SearchIndex returns the searchable sections and rows of the settings,

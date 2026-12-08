@@ -2,8 +2,10 @@ package app
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"regexp"
 	"strings"
@@ -408,13 +410,17 @@ func (s *Service) SaveOverride(key, text string) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := s.validateOverrideLocked(*args.ov, args); err != nil {
+	prep, err := s.validateOverrideLocked(*args.ov, args)
+	if err != nil {
 		return err
 	}
 	if err := s.d.store.SetOverride(key, text); err != nil {
+		if prep != nil {
+			prep.discard()
+		}
 		return fmt.Errorf(i18n.T("保存覆写失败：%v"), err)
 	}
-	return s.applyOverrideChangeLocked(*args.ov)
+	return s.applyOverrideChangeLocked(*args.ov, prep)
 }
 
 // PreviewOverride diffs the current runtime config against the config
@@ -428,6 +434,7 @@ func (s *Service) PreviewOverride(key, text string) ([]model.DiffLine, error) {
 	if err != nil {
 		return nil, err
 	}
+	in.SkipLines = true
 	out, err := s.d.prof.Compose(in)
 	if err != nil {
 		return nil, err
@@ -443,16 +450,19 @@ func (s *Service) PreviewOverride(key, text string) ([]model.DiffLine, error) {
 // subscription matches, else a fresh composition with the stored overrides).
 func (s *Service) currentYAML(subID string) ([]byte, error) {
 	s.mu.Lock()
-	y := s.state.runtimeYAML
+	has := s.state.hasRuntime
 	curID := s.state.st.CurrentSubscription
 	s.mu.Unlock()
-	if y != nil && (subID == "" || subID == curID) {
-		return y, nil
+	if has && (subID == "" || subID == curID) {
+		if y, err := os.ReadFile(s.runtime); err == nil && len(y) > 0 {
+			return y, nil
+		}
 	}
 	in, _, err := s.buildInput(composeArgs{subID: subID})
 	if err != nil {
 		return nil, err
 	}
+	in.SkipLines = true
 	out, err := s.d.prof.Compose(in)
 	if err != nil {
 		return nil, err
@@ -478,8 +488,9 @@ func (s *Service) RuntimeConfig() ([]model.RuntimeLine, error) {
 	if err != nil {
 		return nil, err
 	}
+	sum := sha256.Sum256(out.YAML)
 	s.mu.Lock()
-	if s.state.runtimeYAML != nil && bytes.Equal(out.YAML, s.state.runtimeYAML) {
+	if s.state.hasRuntime && sum == s.state.runtimeHash {
 		s.state.runtimeLines = out.Lines // the running config: keep it
 	}
 	s.mu.Unlock()

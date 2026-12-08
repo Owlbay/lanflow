@@ -2,11 +2,16 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"lanflow/internal/core"
 	"lanflow/internal/fsx"
@@ -168,6 +173,7 @@ func (s *Service) prepare(a composeArgs) (prepared, error) {
 	if err != nil {
 		return prepared{}, err
 	}
+	in.SkipLines = true
 	out, err := s.d.prof.Compose(in)
 	if err != nil {
 		return prepared{}, err
@@ -229,17 +235,83 @@ func (s *Service) commit(p prepared) error {
 		p.discard()
 		return fmt.Errorf(i18n.T("写入运行时配置失败：%v"), err)
 	}
-	icons := groupIconsOf(p.out.YAML)
-	rd := parseRuntimeDNS(p.out.YAML)
+	icons, rd, dialers := parseRuntimeMeta(p.out.YAML)
+	sum := sha256.Sum256(p.out.YAML)
 	s.mu.Lock()
-	s.state.runtimeYAML = p.out.YAML
+	s.state.runtimeHash = sum
+	s.state.hasRuntime = true
 	s.state.runtimeDNS = rd
 	s.state.runtimeLines = nil // annotated on demand (RuntimeConfig): one entry per line adds up
 	s.state.groupIcons = icons
-	s.state.dialers = dialersOf(p.out.YAML)
+	s.state.dialers = dialers
 	s.mu.Unlock()
 	s.noteChainWarnings(p.out.ChainNotes)
 	return nil
+}
+
+// parseRuntimeMeta extracts proxy-groups icons, dns settings, and dialer-proxy
+// metadata in a single yaml.Unmarshal pass outside Service.mu.
+func parseRuntimeMeta(yamlText []byte) (icons map[string]string, rd runtimeDNS, dialers dialerMap) {
+	var doc struct {
+		Groups []struct {
+			Name string `yaml:"name"`
+			Icon string `yaml:"icon"`
+		} `yaml:"proxy-groups"`
+		DNS struct {
+			Listen string `yaml:"listen"`
+			Mode   string `yaml:"enhanced-mode"`
+			Range  string `yaml:"fake-ip-range"`
+		} `yaml:"dns"`
+		Proxies []struct {
+			Name   string `yaml:"name"`
+			Dialer string `yaml:"dialer-proxy"`
+		} `yaml:"proxies"`
+		Providers map[string]struct {
+			Dialer   string `yaml:"dialer-proxy"`
+			Override struct {
+				Dialer string `yaml:"dialer-proxy"`
+			} `yaml:"override"`
+		} `yaml:"proxy-providers"`
+	}
+	if err := yaml.Unmarshal(yamlText, &doc); err != nil {
+		var te *yaml.TypeError
+		if !errors.As(err, &te) {
+			return nil, runtimeDNS{}, dialerMap{}
+		}
+	}
+	for _, g := range doc.Groups {
+		if icon := strings.TrimSpace(g.Icon); icon != "" && g.Name != "" {
+			if icons == nil {
+				icons = map[string]string{}
+			}
+			icons[g.Name] = icon
+		}
+	}
+	rd = runtimeDNS{Listen: strings.TrimSpace(doc.DNS.Listen), FakeIP: doc.DNS.Mode == "fake-ip"}
+	if _, n, err := net.ParseCIDR(strings.TrimSpace(doc.DNS.Range)); err == nil {
+		rd.FakeRange = n
+	}
+	for _, p := range doc.Proxies {
+		if d := strings.TrimSpace(p.Dialer); d != "" && p.Name != "" {
+			if dialers.nodes == nil {
+				dialers.nodes = map[string]string{}
+			}
+			dialers.nodes[p.Name] = d
+		}
+	}
+	for name, pv := range doc.Providers {
+		d := strings.TrimSpace(pv.Override.Dialer)
+		if d == "" {
+			d = strings.TrimSpace(pv.Dialer)
+		}
+		if d != "" {
+			if dialers.providers == nil {
+				dialers.providers = map[string]string{}
+			}
+			dialers.providers[name] = d
+		}
+	}
+	return icons, rd, dialers
 }
 
 // rollback restores runtime.yaml.bak over runtime.yaml (one rename) after a
@@ -650,7 +722,11 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 	}
 	defer func() { s.logOp("reload config", err) }()
 	s.mu.Lock()
-	prevYAML := s.state.runtimeYAML
+	prevHash := s.state.runtimeHash
+	prevHas := s.state.hasRuntime
+	prevDNS := s.state.runtimeDNS
+	prevIcons := s.state.groupIcons
+	prevDialers := s.state.dialers
 	s.mu.Unlock()
 	if err := s.commit(p); err != nil {
 		return err
@@ -687,11 +763,10 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 			}
 			rcancel()
 		}
-		icons, rd := groupIconsOf(prevYAML), parseRuntimeDNS(prevYAML)
 		s.mu.Lock()
-		s.state.runtimeYAML, s.state.runtimeLines = prevYAML, nil
-		s.state.runtimeDNS, s.state.groupIcons = rd, icons
-		s.state.dialers = dialersOf(prevYAML)
+		s.state.runtimeHash, s.state.hasRuntime, s.state.runtimeLines = prevHash, prevHas, nil
+		s.state.runtimeDNS, s.state.groupIcons = prevDNS, prevIcons
+		s.state.dialers = prevDialers
 		s.mu.Unlock()
 		if restoreErr != nil {
 			return fmt.Errorf(i18n.T("内核重新加载配置失败：%v；恢复运行配置也失败：%v。请重新启动内核。"), err, restoreErr)
@@ -722,6 +797,51 @@ func (s *Service) afterConfigChange() {
 	s.rebuildRoutes()
 	s.captureAfterReload()   // capture.go
 	s.tailscaleAfterConfig() // tailscale_builtin.go
+	// Mihomo opens its REST controller socket before finishing provider
+	// initialization, so an immediate GET /proxies after a fast startup can
+	// temporarily return zero groups. Retry briefly in the background so
+	// groups populate as soon as Mihomo finishes applying its config.
+	if s.running() && !s.hasProxyGroups() {
+		s.goBackground(s.retryInitialProxies)
+	}
+}
+
+func (s *Service) hasProxyGroups() bool {
+	s.mu.Lock()
+	n := len(s.state.proxies.Groups)
+	s.mu.Unlock()
+	return n > 0
+}
+
+func (s *Service) retryInitialProxies() {
+	delays := [...]time.Duration{
+		50 * time.Millisecond,
+		100 * time.Millisecond,
+		200 * time.Millisecond,
+		400 * time.Millisecond,
+		500 * time.Millisecond,
+	}
+	for _, d := range delays {
+		t := time.NewTimer(d)
+		select {
+		case <-s.rootCtx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		if !s.running() || s.hasProxyGroups() {
+			return
+		}
+		s.refreshProxies()
+		if s.hasProxyGroups() {
+			s.restoreSelections()
+			s.pruneExits()
+			s.refreshRules()
+			s.refreshProviders()
+			s.rebuildRoutes()
+			return
+		}
+	}
 }
 
 func (s *Service) running() bool {

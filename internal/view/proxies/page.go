@@ -72,14 +72,17 @@ type Page struct {
 	scrollTo     string           // group to reveal after Navigate
 	locate       locateState      // 定位当前节点 (locate.go)
 	manual       manualNodeDialog // 添加 / 编辑手动节点 (manual_dialog.go)
+	manualNodes  []model.ManualNode
 	manualByName map[string]model.ManualNode
 	chains       chainsDialog                // 链式代理 (chains.go)
 	chainList    []model.ProxyChain          // API.ProxyChains of this build
 	chainByName  map[string]model.ProxyChain // chains in force, by their group's name
-	icons        map[string]ui.ImageSource   // decoded group icons by reference (locate.go)
-	iconFail     map[string]bool             // references that do not decode
-	lists        map[string]*ui.ListState    // the virtual lists of large groups, by group
-	phone        phoneState                  // the layout on a phone (phone.go)
+	listsStale   *env.Stale                  // refreshes chainList / manualNodes on TopicProxies/TopicSubs
+	listsLoaded  bool
+	icons        map[string]ui.ImageSource // decoded group icons by reference (locate.go)
+	iconFail     map[string]bool           // references that do not decode
+	lists        map[string]*ui.ListState  // the virtual lists of large groups, by group
+	phone        phoneState                // the layout on a phone (phone.go)
 
 	// idle is set by View when no node of the snapshot it draws is being
 	// tested: no group then walks its members to look for one (group).
@@ -103,7 +106,8 @@ type Page struct {
 func New(e *env.Env) *Page {
 	return &Page{e: e, open: map[string]bool{}, openInit: map[string]bool{}, pending: map[string]string{},
 		icons: map[string]ui.ImageSource{}, iconFail: map[string]bool{}, lists: map[string]*ui.ListState{},
-		iconBusy: map[string]bool{}, iconDone: map[string]image.Image{}, decode: func(fn func()) { go fn() }}
+		iconBusy: map[string]bool{}, iconDone: map[string]image.Image{}, decode: func(fn func()) { go fn() },
+		listsStale: env.Watch(e.API, app.TopicProxies, app.TopicSubs)}
 }
 
 // restore loads the remembered expanded states and view once.
@@ -159,7 +163,7 @@ func (p *Page) View(c *ui.Context) {
 	px := p.e.API.Proxies()
 	run := st.Core == model.CoreRunning
 	p.restore()
-	if p.e.Phone { // phone.go: group pills over a grid of node cards
+	if env.PhoneUI && p.e.Phone { // phone.go: group pills over a grid of node cards
 		p.phoneView(c, st, px)
 		return
 	}
@@ -284,20 +288,23 @@ func (p *Page) View(c *ui.Context) {
 	p.chainsDialogView(c, px)
 }
 
-// loadLists reads the chains and the manual nodes of this build, and
-// returns the manual nodes.
+// loadLists reads the chains and the manual nodes when stale, and returns the
+// manual nodes.
 func (p *Page) loadLists() []model.ManualNode {
-	p.chainList = p.e.API.ProxyChains()
-	p.chainByName = map[string]model.ProxyChain{}
-	for _, ch := range p.chainList {
-		p.chainByName[ch.Name] = ch
+	if !p.listsLoaded || p.listsStale == nil || p.listsStale.Take() {
+		p.chainList = p.e.API.ProxyChains()
+		p.chainByName = make(map[string]model.ProxyChain, len(p.chainList))
+		for _, ch := range p.chainList {
+			p.chainByName[ch.Name] = ch
+		}
+		p.manualNodes = p.e.API.ManualNodes()
+		p.manualByName = make(map[string]model.ManualNode, len(p.manualNodes))
+		for _, mn := range p.manualNodes {
+			p.manualByName[mn.Name] = mn
+		}
+		p.listsLoaded = true
 	}
-	manualNodes := p.e.API.ManualNodes()
-	p.manualByName = make(map[string]model.ManualNode, len(manualNodes))
-	for _, mn := range manualNodes {
-		p.manualByName[mn.Name] = mn
-	}
-	return manualNodes
+	return p.manualNodes
 }
 
 // noSubscriptions is the page without a subscription.
@@ -606,6 +613,44 @@ func (p *Page) group(c *ui.Context, g model.ProxyGroup, nodes []string, matched 
 	})
 }
 
+// delayTooltip builds the hover tooltip for a node's latency badge, appending
+// recent samples, mean, jitter, and timeout ratio when multiple tests exist.
+func delayTooltip(pr model.Proxy) string {
+	base := i18n.T("单击重新测速")
+	if len(pr.DelayHistory) < 2 {
+		return base
+	}
+	parts := make([]string, 0, len(pr.DelayHistory))
+	var sum, okCount, minD, maxD, timeouts int
+	for _, d := range pr.DelayHistory {
+		if d <= 0 {
+			timeouts++
+			parts = append(parts, i18n.T("超时"))
+			continue
+		}
+		if okCount == 0 || d < minD {
+			minD = d
+		}
+		if d > maxD {
+			maxD = d
+		}
+		sum += d
+		okCount++
+		parts = append(parts, strconv.Itoa(d))
+	}
+	line := i18n.Tf("最近 %d 次：%s", len(pr.DelayHistory), strings.Join(parts, " → "))
+	if okCount > 0 {
+		avg := sum / okCount
+		jitter := maxD - minD
+		if timeouts > 0 {
+			line += i18n.Tf("（均值 %d ms，抖动 %d ms，超时 %d/%d）", avg, jitter, timeouts, len(pr.DelayHistory))
+		} else {
+			line += i18n.Tf("（均值 %d ms，抖动 %d ms）", avg, jitter)
+		}
+	}
+	return base + "\n" + line
+}
+
 // anyTesting reports whether a latency test runs on any node of px.
 func anyTesting(px model.ProxySnapshot) bool {
 	for _, pr := range px.Proxies {
@@ -748,10 +793,10 @@ func (p *Page) cell(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 				ui.Text(c, "—").FontSize(12).TextColor(t.TextMuted).Margin(0, 4, 2, 0)
 				return
 			}
-			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).Tooltip(i18n.T("单击重新测速")).
+			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).
 				Padding(1, 4).Radius(4).Cursor(ui.CursorPointer)
 			if d.Hovered() {
-				d.Background(t.SurfaceHover)
+				d.Background(t.SurfaceHover).Tooltip(delayTooltip(pr))
 			}
 			d.Children(func() { k.Delay(c, pr.Delay, pr.Testing) })
 			if d.Clicked() {
@@ -948,10 +993,10 @@ func (p *Page) node(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 			return
 		}
 		ui.Box(c).Padding(0, 8, 0, 2).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).Tooltip(i18n.T("单击重新测速")).
+			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).
 				Padding(2, 6).Radius(4).MinWidth(56).AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer)
 			if d.Hovered() {
-				d.Background(t.SurfaceHover)
+				d.Background(t.SurfaceHover).Tooltip(delayTooltip(pr))
 			}
 			d.Children(func() { k.Delay(c, pr.Delay, pr.Testing) })
 			if d.Clicked() {
