@@ -133,8 +133,15 @@ func (p *Page) phoneCard(c *ui.Context, s model.Subscription, switching string) 
 			actions[i].Color = &bg
 		}
 	}
+	swipeRadius := float32(env.PhoneRadius)
+	if env.Material() {
+		swipeRadius = 16
+	}
 	mobile.SwipeRow(c.Key("sub-swipe-"+s.ID), st, mobile.SwipeOptions{Trailing: actions}, func() {
 		card := env.PhoneCard(c.Key("sub-card-" + s.ID)).Role(ui.RoleButton).Label(s.Name)
+		if s.Current && env.Material() {
+			card.Border(1.5, t.Accent.Alpha(0.7))
+		}
 		if card.Pressed() {
 			card.Background(t.SurfacePressed)
 		}
@@ -148,7 +155,7 @@ func (p *Page) phoneCard(c *ui.Context, s model.Subscription, switching string) 
 				p.use(sub)
 			}
 		}
-	}).Radius(env.PhoneRadius)
+	}).Radius(swipeRadius)
 }
 
 // phoneCardBody is what a card shows: the name with a check on the
@@ -166,7 +173,11 @@ func (p *Page) phoneCardBody(c *ui.Context, s model.Subscription, switching stri
 			ui.Spinner(c).Size(16, 16).Label(i18n.T("切换中"))
 		}
 		if s.Current {
-			ui.Box(c).TextColor(t.Accent).Label(i18n.T("当前")).Shrink(0).Children(func() { k.Icon(c, "check", 20) })
+			if env.Material() {
+				env.MaterialChip(c, i18n.T("使用中"), t.Accent)
+			} else {
+				ui.Box(c).TextColor(t.Accent).Label(i18n.T("当前")).Shrink(0).Children(func() { k.Icon(c, "check", 20) })
+			}
 		}
 	})
 	// 更新于 … · 到期 …, the troubles in the warning colors.

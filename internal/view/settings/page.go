@@ -107,6 +107,8 @@ type Page struct {
 	f2 feat2UI
 	// 配置同步 (configsync.go)
 	sync syncUI
+	// Android 分应用代理状态 (phone_android_ui.go)
+	androidApps androidAppsUI
 
 	// 反馈问题 / 反馈上报 of 关于 (feedback.go)
 	fbk feedbackUI
@@ -245,6 +247,17 @@ func (p *Page) View(c *ui.Context) {
 
 func (p *Page) handleArg(a string) {
 	p.sub = nil         // a section asked for opens on its list
+	switch a {
+	case "proxy:app-proxy":
+		p.requestTab(tabProxy)
+		if p.tab == tabProxy {
+			p.openAndroidAppProxy()
+		}
+		return
+	case "general:battery":
+		p.requestTab(tabGeneral)
+		return
+	}
 	if p.openEntry(a) { // "tab#label", from the global search (search.go)
 		return
 	}
@@ -607,10 +620,12 @@ func (p *Page) proxy(c *ui.Context, t *ui.Theme, s model.Settings, st model.Stat
 	e := p.e
 	// Two columns at ≥1100 pt: 代理 on the left, the rest on the right.
 	env.Columns(c, 20, func() {
+		if env.PhoneUI && e.Phone && env.Material() {
+			p.phoneAndroidAppProxy(c, s)
+		}
 		e.Kit.Section(c, i18n.T("代理"), "", func() {
-			if env.PhoneUI && e.Phone {
-				p.phonePortRow(c, s)
-			} else {
+			// On a phone, the system VPN routes via tun0 directly rather than a local HTTP/SOCKS5 port.
+			if !env.PhoneUI || !e.Phone {
 				p.portRow(c, t, s)
 			}
 			lanDesc := i18n.T("仅本机可以使用代理")

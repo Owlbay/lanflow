@@ -500,6 +500,20 @@ type API interface {
 	// credentials masked either way (docs/capture.md §7.4).
 	ExportHAR(path string, withBodies bool) error
 
+	// ---- Android VPN, per-app proxy & battery (deps_phone.go / android.go) ----
+	// InstalledApps lists applications installed on the device for per-app
+	// proxy selection; returns nil on non-Android platforms.
+	InstalledApps() ([]model.InstalledApp, error)
+	// AppIcon returns the launcher icon PNG bytes for an Android package
+	// name, or nil when unavailable.
+	AppIcon(pkg string) []byte
+	// AndroidBatteryStatus returns the current Android battery optimization,
+	// power-save mode and WakeLock status (cheap read, TopicStatus).
+	AndroidBatteryStatus() model.AndroidBatteryStatus
+	// RequestBatteryUnrestricted asks Android to exempt Lanflow from battery
+	// optimizations (system dialog or settings page).
+	RequestBatteryUnrestricted() error
+
 	// Shutdown restores the system proxy if Lanflow set it and stops the
 	// core. Called once when the app quits.
 	Shutdown()

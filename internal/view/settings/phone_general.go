@@ -103,12 +103,9 @@ func httpURL(v string) bool {
 func (p *Page) phoneGeneral(c *ui.Context, t *ui.Theme, s model.Settings) {
 	e := p.e
 	e.Kit.Section(c, i18n.T("常规"), "", func() { p.lookRows(c, s) })
-	e.Kit.Section(c, i18n.T("功能"), "", func() {
-		p.switchRow(c, i18n.T("抓包（HTTPS 解密）"), i18n.T("显示「抓包」页，可按域名或程序解密 HTTPS 请求；关闭时同时停止解密"), s.CaptureEnabled, func(on bool) {
-			s.CaptureEnabled = on
-			p.save(s, "", nil)
-		})
-	})
+	if env.Material() {
+		p.phoneAndroidNotifyBattery(c, s)
+	}
 	phoneBlock(c, i18n.T("数据"), i18n.T("设置、覆写与自定义规则保存为 lanflow.yaml；导入会按文件内容应用"), func() {
 		if env.ActionRow(c, i18n.T("导出设置…"), false, false).Clicked() {
 			p.export.subs = false
@@ -153,7 +150,6 @@ func (p *Page) phoneAbout(c *ui.Context, t *ui.Theme, s model.Settings) {
 // VPN; its version, the log level, 重启内核, the geo databases and the
 // download mirror.
 func (p *Page) phoneKernel(c *ui.Context, t *ui.Theme, s model.Settings, st model.Status) {
-	e := p.e
 	phoneBlock(c, i18n.T("内核"), "", func() {
 		infoRow(c, i18n.T("内核版本"), "", env.Dash(st.CoreVersion))
 		lvlOpts := []string{i18n.T("调试"), i18n.T("信息"), i18n.T("警告"), i18n.T("错误"), i18n.T("静默")}
@@ -163,9 +159,6 @@ func (p *Page) phoneKernel(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 			s.LogLevel = mapValue(v, lvlOpts, lvlVals)
 			p.save(s, "", nil)
 		})
-		if env.ActionRow(c, i18n.T("重启内核"), false, st.Core == model.CoreMissing || st.Core == model.CoreStarting).Clicked() {
-			e.Run(e.API.RestartCore, i18n.T("内核已重启"))
-		}
 	})
 	p.phoneGeo(c, s, st.Core == model.CoreRunning)
 	p.phoneMirror(c, s) // 下载镜像 (mirror.go)

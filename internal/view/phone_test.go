@@ -233,9 +233,10 @@ func TestPhoneSettingsSections(t *testing.T) {
 		t.Fatalf("设置 lists TUN or Agent: %q", tt.Texts())
 	}
 	hidden := map[string][]string{
-		"general": {"开机时启动", "启动后自动开启系统代理", "启动时不显示窗口", "关闭窗口时", "全局快捷键", "配置文件夹", "应用更新"},
-		"proxy":   {"允许局域网连接", "不走代理的地址"},
-		"kernel":  {"内核更新", "安装其他版本…", "内核文件"},
+		"general":  {"开机时启动", "启动后自动开启系统代理", "启动时不显示窗口", "关闭窗口时", "全局快捷键", "配置文件夹", "应用更新", "抓包（HTTPS 解密）"},
+		"proxy":    {"允许局域网连接", "不走代理的地址", "代理端口"},
+		"kernel":   {"内核更新", "安装其他版本…", "内核文件", "重启内核"},
+		"advanced": {"HTTP 端口", "SOCKS 端口", "代理认证", "进程匹配", "出站网卡", "本机 DNS 监听"},
 	}
 	for _, key := range phoneSettingsTabs {
 		s.phoneShowHub()
@@ -248,7 +249,7 @@ func TestPhoneSettingsSections(t *testing.T) {
 		if tt.HasText(i18n.T("设置分栏")) {
 			t.Fatalf("%s: the desktop's tabs show", key)
 		}
-		shown := map[string]string{"general": "外观", "proxy": "代理端口", "dns": "DNS 设置来源", "kernel": "日志级别", "advanced": "HTTP 端口"}
+		shown := map[string]string{"general": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "kernel": "日志级别", "advanced": "IPv6"}
 		if want, ok := shown[key]; ok && !tt.HasText(i18n.T(want)) {
 			t.Fatalf("%s does not show %q: %q", key, want, tt.Texts())
 		}
@@ -878,19 +879,19 @@ func TestPhoneSettingsForms(t *testing.T) {
 	back()
 
 	// 高级: pop-up menus are choices, the fields editors.
-	open("advanced", "HTTP 端口", "进程匹配", "出站网卡", "缓存算法", "备用服务器 · 按 GeoIP 过滤")
-	phoneClick(t, tt, i18n.T("进程匹配"))
-	pushed("进程匹配")
-	phoneClick(t, tt, i18n.T("严格"))
+	open("advanced", "IPv6", "TCP 保活间隔", "地理数据加载", "缓存算法", "备用服务器 · 按 GeoIP 过滤")
+	phoneClick(t, tt, i18n.T("地理数据加载"))
+	pushed("地理数据加载")
+	phoneClick(t, tt, i18n.T("省内存"))
 	if !tt.HasText(applyBar) {
 		t.Fatalf("a choice does not bring the 应用 bar: %q", tt.Texts())
 	}
-	phoneClick(t, tt, i18n.T("HTTP 端口"))
-	pushed("HTTP 端口")
-	typeInto("HTTP 端口", "7891")
+	phoneClick(t, tt, i18n.T("TCP 保活间隔"))
+	pushed("TCP 保活间隔")
+	typeInto("TCP 保活间隔", "30")
 	back()
-	if !envtestHasScrolled(tt, "7891") {
-		t.Fatalf("HTTP 端口 does not show 7891: %q", tt.Texts())
+	if !envtestHasScrolled(tt, "30") {
+		t.Fatalf("TCP 保活间隔 does not show 30: %q", tt.Texts())
 	}
 }
 
@@ -911,7 +912,7 @@ func TestPhoneSettingsGeneralKernel(t *testing.T) {
 		want []string
 	}{
 		{"general", []string{"外观", "导出设置…", "导入设置…", "导出诊断信息…", "清理缓存", "同步位置", "服务器地址", "保留份数", "立即备份", "测试连接", "服务器上的备份", "上报地址", "访问令牌"}},
-		{"kernel", []string{"内核版本", "日志级别", "重启内核", "GeoIP 数据库", "GEOIP 规则使用", "自动更新", "更新地理数据库", "GitHub 镜像", "镜像测速"}},
+		{"kernel", []string{"内核版本", "日志级别", "GeoIP 数据库", "GEOIP 规则使用", "自动更新", "更新地理数据库", "GitHub 镜像", "镜像测速"}},
 	} {
 		open(sec.key)
 		seen := map[string]bool{}
@@ -935,6 +936,11 @@ func TestPhoneSettingsGeneralKernel(t *testing.T) {
 		for _, w := range sec.want {
 			if !seen[i18n.T(w)] {
 				t.Errorf("%s: no %q row", sec.key, w)
+			}
+		}
+		for _, unwant := range []string{"抓包（HTTPS 解密）", "重启内核"} {
+			if seen[i18n.T(unwant)] {
+				t.Errorf("%s: trimmed mobile control %q still shown", sec.key, unwant)
 			}
 		}
 	}
@@ -984,4 +990,194 @@ func TestPhoneSettingsGeneralKernel(t *testing.T) {
 	if got := api.Settings().LogLevel; got != "debug" {
 		t.Fatalf("日志级别 saved %q", got)
 	}
+}
+
+func TestAndroidMaterialUIAndFeatures(t *testing.T) {
+	mobile.SetLook(mobile.Material)
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+
+	api, s, tt := newPhoneTest(t)
+	s.navigate(env.Overview, "")
+	tt.Frame()
+
+	// 1. FlClash-inspired Material 3 Bento Home dashboard.
+	sw, ok := tt.AccessByRole(ui.RoleSwitch, i18n.T("断开 VPN"))
+	if !ok {
+		sw, ok = tt.AccessByRole(ui.RoleSwitch, i18n.T("连接 VPN"))
+	}
+	if !ok || sw.Bounds.W < 100 || sw.Bounds.H < 100 {
+		t.Fatalf("missing large VPN hero switch: %+v %v", sw.Bounds, ok)
+	}
+	for _, want := range []string{"实时速度", "分流统计", "代理", "直连", "活动连接", "本次流量", "分应用代理", "电池策略"} {
+		if !envtestHasScrolled(tt, i18n.T(want)) {
+			t.Errorf("Material Home missing %q: %q", want, tt.Texts())
+		}
+	}
+
+	clickSwitch := func(label string) {
+		t.Helper()
+		bar, _ := tt.AccessByRole(ui.RoleTab, i18n.T("设置"))
+		barTop := bar.Bounds.Y
+		tt.Advance(time.Second)
+		tt.Frame()
+		for range 16 {
+			info, ok := tt.AccessByRole(ui.RoleSwitch, label)
+			if ok && info.Bounds.W > 0 && info.Bounds.H > 0 && info.Bounds.Y >= 100 && info.Bounds.Y+info.Bounds.H <= barTop-4 {
+				x, y := info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2
+				tt.FingerDown(x, y)
+				tt.FingerUp(x, y)
+				tt.Frame()
+				time.Sleep(30 * time.Millisecond)
+				tt.Frame()
+				return
+			}
+			dy := float32(200)
+			if ok && (info.Bounds.Y < 100 || (info.Bounds.H == 0 && info.Bounds.Y < barTop/2)) {
+				dy = -200
+			}
+			tt.Scroll(195, 400, 0, dy)
+			tt.Advance(time.Second)
+			tt.Frame()
+			tt.Frame()
+		}
+		t.Fatalf("switch %q not reachable: %q", label, tt.Texts())
+	}
+
+	// 2. Per-app proxy flow: smart auto-select presets (blocklist domestic + allowlist overseas) + icons + manual clear.
+	s.navigate(env.Overview, "")
+	tt.Frame()
+	phoneClick(t, tt, i18n.T("分应用代理"))
+	if got := s.phoneTitle(); got != i18n.T("分应用代理") {
+		t.Fatalf("expected pushed 分应用代理 page, got %q", got)
+	}
+	if png := api.AppIcon("com.android.chrome"); len(png) < 8 || string(png[:4]) != "\x89PNG" {
+		t.Fatalf("expected valid PNG from fake AppIcon, got %d bytes", len(png))
+	}
+	phoneClick(t, tt, i18n.T("自动绕过国内应用（推荐）"))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		st := api.Settings().Android
+		if st.AppProxyMode == model.AndroidAppProxyBlocklist && st.BypassSystemApps && len(st.AppProxyPackages) == 2 && tt.HasText("Chrome") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+		tt.Frame()
+	}
+	gotAutoBlock := api.Settings().Android
+	if gotAutoBlock.AppProxyMode != model.AndroidAppProxyBlocklist || !gotAutoBlock.BypassSystemApps ||
+		strings.Join(gotAutoBlock.AppProxyPackages, ",") != "com.eg.android.AlipayGphone,com.tencent.mm" {
+		t.Fatalf("smart auto-bypass preset failed: %+v", gotAutoBlock)
+	}
+
+	phoneClick(t, tt, i18n.T("仅代理已选应用"))
+	for range 15 {
+		if api.Settings().Android.AppProxyMode == model.AndroidAppProxyAllowlist {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+		tt.Frame()
+	}
+	phoneClick(t, tt, i18n.T("自动选取"))
+	for range 20 {
+		if len(api.Settings().Android.AppProxyPackages) == 4 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+		tt.Frame()
+	}
+	gotAutoAllow := api.Settings().Android.AppProxyPackages
+	if strings.Join(gotAutoAllow, ",") != "com.android.chrome,com.google.android.youtube,com.twitter.android,org.telegram.messenger" {
+		t.Fatalf("allowlist auto-select = %v", gotAutoAllow)
+	}
+	clickSwitch(i18n.T("显示系统应用"))
+	if !envtestHasScrolled(tt, "Settings") {
+		t.Fatalf("system app Settings not shown after toggling 显示系统应用: %q", tt.Texts())
+	}
+	phoneClick(t, tt, i18n.T("清空"))
+	for range 15 {
+		if len(api.Settings().Android.AppProxyPackages) == 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+		tt.Frame()
+	}
+	if got := api.Settings().Android.AppProxyPackages; len(got) != 0 {
+		t.Fatalf("expected AppProxyPackages cleared, got %v", got)
+	}
+
+	// 3. Notification & Battery controls in 设置 › 常规.
+	s.phoneHub = false
+	s.navigate(env.Settings, "general")
+	tt.Frame()
+	for _, want := range []string{"通知栏实时速度", "电池策略", "保持后台唤醒锁", "系统电池优化", "请求忽略电池优化…"} {
+		if !envtestHasScrolled(tt, i18n.T(want)) {
+			t.Errorf("Material Settings general missing %q: %q", want, tt.Texts())
+		}
+	}
+	s.phoneHub = false
+	s.navigate(env.Settings, "general")
+	tt.Frame()
+	for range 15 {
+		for _, a := range tt.AccessAll() {
+			if a.Role == ui.RoleTabList && a.Name == i18n.T("页面") {
+				continue
+			}
+			switch a.Role {
+			case ui.RoleTextField, ui.RoleComboBox, ui.RolePopUpButton, ui.RoleTabList:
+				t.Errorf("Material general: desktop control %v %q on phone", a.Role, a.Name)
+			}
+		}
+		tt.Scroll(195, 400, 0, 300)
+		tt.Advance(200 * time.Millisecond)
+		tt.Frame()
+	}
+
+	s.navigate(env.Settings, "general")
+	tt.Frame()
+	clickSwitch(i18n.T("通知栏实时速度"))
+	s.navigate(env.Settings, "general")
+	tt.Frame()
+	clickSwitch(i18n.T("保持后台唤醒锁"))
+	s.navigate(env.Settings, "general")
+	tt.Frame()
+	phoneClick(t, tt, i18n.T("电池策略"))
+	phoneClick(t, tt, i18n.T("省电"))
+	phoneClick(t, tt, i18n.T("请求忽略电池优化…"))
+	for range 20 {
+		set := api.Settings().Android
+		bat := api.AndroidBatteryStatus()
+		if !set.NotifySpeed && set.WakeLock && set.BatteryMode == model.AndroidBatteryPowerSaver && bat.IgnoringOptimizations {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+		tt.Frame()
+	}
+	gotAndroid := api.Settings().Android
+	if gotAndroid.NotifySpeed || !gotAndroid.WakeLock || gotAndroid.BatteryMode != model.AndroidBatteryPowerSaver {
+		t.Fatalf("unexpected Android settings after UI updates: %+v", gotAndroid)
+	}
+	if !api.AndroidBatteryStatus().IgnoringOptimizations {
+		t.Fatal("expected battery optimization exemption after clicking request")
+	}
+
+	// 4. English Material 3 coverage across Bento Home, Settings, and pushed App-Proxy page.
+	t.Run("english-material", func(t *testing.T) {
+		i18n.SetLang(i18n.EN)
+		t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+		c := &englishChecker{t: t, data: append(api.DataStrings(), i18n.Autonym(i18n.ZH), "Chrome", "Telegram", "YouTube", "WeChat", "Alipay", "X", "Settings", "Android System WebView"), seen: map[string]bool{}}
+		for _, p := range []env.Page{env.Overview, env.Proxies, env.Subs} {
+			s.phoneHub = false
+			s.navigate(p, "")
+			c.frame("material "+string(p), tt)
+		}
+		s.phoneShowHub()
+		c.frame("material settings hub", tt)
+		for _, key := range []string{"general", "proxy", "proxy:app-proxy"} {
+			s.phoneHub = false
+			s.navigate(env.Settings, key)
+			tt.Frame()
+			time.Sleep(30 * time.Millisecond)
+			c.frame("material settings "+key, tt)
+		}
+	})
 }

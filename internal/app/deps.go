@@ -19,6 +19,7 @@ import (
 	"lanflow/internal/platform/sysdns"
 	"lanflow/internal/platform/sysproxy"
 	"lanflow/internal/platform/tailscale"
+	"lanflow/internal/platform/tunnel"
 	"lanflow/internal/profile"
 )
 
@@ -226,6 +227,10 @@ type deps struct {
 	// fileIcon draws the icon of a file or application bundle as a PNG of
 	// px by px pixels (procicon.go); nil = no process icons.
 	fileIcon func(path string, px int) ([]byte, error)
+
+	// android exposes Android-only VPN extensions (per-app proxy, live
+	// notification updates, battery management); nil elsewhere.
+	android tunnel.AndroidHost
 }
 
 // ---- real adapters ----

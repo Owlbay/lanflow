@@ -6,7 +6,6 @@ func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{
 			"%s 毫秒": "%s ms",
-			"1–65535；HTTP 和 SOCKS5 共用此端口": "1–65535; HTTP and SOCKS5 share this port",
 			"代理页和代理组的测速都用这里的地址和超时":        "Latency tests on the Proxies page and in groups use this URL and timeout",
 			"使用当前 Wi-Fi「%s」":              "Use current Wi-Fi “%s”",
 			"切换到":                         "Switch to",

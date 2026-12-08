@@ -405,6 +405,7 @@ func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, pr
 		}
 	}
 	s.d.mgr.SetRunner(s.runnerFor(useTUN))
+	s.applyAndroidAppProxy(set.Android)
 	logFile := s.logFile
 	if useTUN {
 		logFile = s.tunLogFile()
@@ -431,7 +432,8 @@ func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, pr
 	st.Mode, st.MixedPort, st.AllowLAN = set.Mode, set.MixedPort, set.AllowLAN
 	st.TUN = useTUN
 	s.state.runningTUN = useTUN
-	st.Up, st.Down, st.TotalUp, st.TotalDown, st.Memory, st.Connections = 0, 0, 0, 0, 0, 0
+	st.Up, st.Down, st.ProxyUp, st.ProxyDown, st.DirectUp, st.DirectDown = 0, 0, 0, 0, 0, 0
+	st.TotalUp, st.TotalDown, st.Memory, st.Connections = 0, 0, 0, 0
 	s.state.up, s.state.down = nil, nil
 	s.setConnsLocked(nil)
 	s.state.tracker = connTracker{}
@@ -445,6 +447,8 @@ func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, pr
 	s.scheduleMainProbe()
 	s.goBackground(s.fetchYou)
 	s.signalGeoAutoUpdate()
+	s.pushAndroidNotification(true)
+	s.refreshAndroidBattery()
 	return nil
 }
 

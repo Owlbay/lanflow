@@ -127,11 +127,15 @@ func (s *Service) saveSettingsWith(edit func(cur model.Settings) model.Settings,
 		}
 		return nil // a stopped core picks the new settings up at its next start
 	}
+	if in.Android.BatteryMode != old.Android.BatteryMode {
+		s.startConnStream()
+	}
 	if (in.TUNSetDNS != old.TUNSetDNS || coexistChanged) && in.TUN == old.TUN {
 		s.syncDNS()
 	}
 
-	needRestart := in.CorePath != old.CorePath && s.running()
+	androidVPNChanged := onPhone() && androidVPNSettingsChanged(old.Android, in.Android)
+	needRestart := (in.CorePath != old.CorePath || androidVPNChanged) && s.running()
 	needReload := needsReload(old, in) || coexistChanged || advancedNeedsReload(old.Advanced, in.Advanced) ||
 		(in.AllowLAN != old.AllowLAN && s.subscriptionListens(in.DNS.TakeOver))
 	var err error
@@ -147,6 +151,9 @@ func (s *Service) saveSettingsWith(edit func(cur model.Settings) model.Settings,
 	}
 	if err != nil {
 		return s.revertSettings(old, in, err)
+	}
+	if in.Android.NotifySpeed != old.Android.NotifySpeed || in.Android.BatteryMode != old.Android.BatteryMode {
+		s.pushAndroidNotification(true)
 	}
 	if err := s.followSystemProxy(old, in, ours, coexistChanged); err != nil {
 		return err

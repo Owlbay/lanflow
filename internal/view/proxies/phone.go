@@ -321,6 +321,9 @@ func (p *Page) phonePills(c *ui.Context, groups []model.ProxyGroup, chosen strin
 				pressed := b.Pressed()
 				b.Children(func() {
 					pill := ui.Row(c).Height(34).PaddingX(14).Radius(17).Gap(6).AlignItems(ui.Center)
+					if env.Material() {
+						pill.Radius(14)
+					}
 					switch {
 					case cur:
 						pill.Background(t.Accent).TextColor(ui.RGB(255, 255, 255))
@@ -328,6 +331,9 @@ func (p *Page) phonePills(c *ui.Context, groups []model.ProxyGroup, chosen strin
 						pill.Background(t.SurfaceHover)
 					default:
 						pill.Background(t.Surface)
+						if env.Material() {
+							pill.Border(1, t.Border.Alpha(0.55))
+						}
 					}
 					pill.Children(func() {
 						p.groupIcon(c, g.Icon)
@@ -380,6 +386,9 @@ func (p *Page) phoneCard(c *ui.Context, g model.ProxyGroup, n, now string, selec
 	card.Column().Grow(1).Basis(0).Shrink(1).MinWidth(0).MinHeight(phoneCardH).Padding(10, 12).Gap(6).
 		Radius(env.PhoneRadius).Background(t.Surface).AlignItems(ui.Stretch).
 		ContextMenu(func(m *ui.Menu) { p.phoneCardMenu(m, g, n, builtin, px, names) })
+	if env.Material() {
+		card.Radius(14)
+	}
 	pressed := selectable && card.Pressed()
 	card.Children(func() {
 		ui.Text(c, n).FontSize(14).FontWeight(500).MaxLines(2)
@@ -399,6 +408,10 @@ func (p *Page) phoneCard(c *ui.Context, g model.ProxyGroup, n, now string, selec
 		card.Background(t.Accent.Alpha(0.12)).Border(1.5, t.Accent)
 	case pressed:
 		card.Background(t.SurfaceHover)
+	default:
+		if env.Material() {
+			card.Border(1, t.Border.Alpha(0.45))
+		}
 	}
 	if reveal, tint := p.locating(c, g.Name, cur); tint {
 		card.Background(t.Accent.Alpha(0.28))

@@ -73,6 +73,8 @@ type Service struct {
 	streamWG     sync.WaitGroup
 	background   atomic.Bool // the window is out of sight (SetBackground, streams.go)
 	trimming     atomic.Bool // a background memory trim is running (SetBackground)
+	notifyBusy   atomic.Bool // an Android notification update is in flight (android.go)
+	lastNotify   time.Time   // last Android notification update (guarded by mu)
 
 	probeMu    sync.Mutex // debounces the automatic main-exit probe
 	selMu      sync.Mutex // guards selections (selections.go)
@@ -199,6 +201,8 @@ type state struct {
 	youGen        int                          // bumps to stop an older fetchYou loop
 	hintDone      bool                         // the system-proxy hint bubble was dismissed or the proxy was turned on once (hintFile)
 	hintSaving    bool                         // hintFile write in flight
+	androidBattery model.AndroidBatteryStatus  // Android battery optimization and WakeLock state (android.go)
+	appIcons       map[string][]byte           // cached Android app PNG icons (android.go)
 }
 
 var _ API = (*Service)(nil)
@@ -373,6 +377,9 @@ func (s *Service) run() {
 	s.goBackground(s.geoAutoUpdateLoop)
 	s.goBackground(func() { s.stats.loop(s.rootCtx) })
 	s.goBackground(s.captureLoop)
+	if s.d.android != nil {
+		s.goBackground(s.refreshAndroidBattery)
+	}
 }
 
 func (s *Service) goBackground(fn func()) {
@@ -458,6 +465,10 @@ func (s *Service) bootstrap() {
 
 	if s.rootCtx.Err() != nil || pending {
 		return // the recovery answer decides whether to start
+	}
+	if onPhone() {
+		// On mobile the core IS the system VPN proxy; never auto-start it on app open.
+		return
 	}
 	_, hasSub := s.d.store.Current()
 	hasConfig := hasSub || len(s.d.store.ManualNodes()) > 0
@@ -993,6 +1004,7 @@ func copySettings(in model.Settings) model.Settings {
 	out.Shortcuts = append([]model.Shortcut(nil), in.Shortcuts...)
 	out.SSIDRules = append([]model.SSIDRule(nil), in.SSIDRules...)
 	out.AgentGrants = append([]model.AgentGrant(nil), in.AgentGrants...)
+	out.Android = in.Android.Clone()
 	return out
 }
 

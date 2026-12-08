@@ -44,8 +44,8 @@ const (
 )
 
 // phoneTools are the pages 设置 lists under 工具, in the desktop sidebar's
-// order; 抓包 shows once it is turned on, as in the sidebar.
-var phoneTools = []env.Page{env.Rules, env.Net, env.Stats, env.Probe, env.Capture, env.Aggregate}
+// order. HTTPS capture stays desktop-only.
+var phoneTools = []env.Page{env.Rules, env.Net, env.Stats, env.Probe, env.Aggregate}
 
 // phoneSettingsTabs are the settings sections 设置 lists: TUN (the VPN is
 // the phone's TUN) and Agent (no local API on a phone) are left out.
@@ -383,17 +383,38 @@ func (s *Shell) phoneSettings(c *ui.Context) {
 	t := c.Theme()
 	icon := func(name string, col ui.Color) func() {
 		return func() {
+			if env.Material() {
+				ui.Box(c).Size(34, 34).Radius(10).Background(col.Alpha(0.14)).TextColor(col).Center().Shrink(0).Children(func() {
+					ui.Icon(c, Icon(name)).Size(18, 18)
+				})
+				return
+			}
 			ui.Box(c).Size(30, 30).Radius(8).Background(col).TextColor(ui.RGB(255, 255, 255)).Center().Shrink(0).Children(func() {
 				ui.Icon(c, Icon(name)).Size(18, 18)
 			})
 		}
 	}
+	set := s.api.Settings().Android
 	s.env.Scroll(c, phoneSettingsPage).Fill().Children(func() {
 		ui.Column(c).FillWidth().Gap(24).Padding(0, 0, 24, 0).Children(func() {
 			ui.Box(c).PaddingX(env.PhoneGap).Children(func() { env.LargeTitle(c, i18n.T("设置")) })
 			mobile.Section(c, "", func() {
 				for _, key := range phoneSettingsTabs {
 					o := mobile.RowOptions{Title: settings.TabTitleOf(key), Leading: icon(settingsIcons[key], settingsColor(t, key)), Disclosure: true}
+					if env.Material() {
+						val := ""
+						switch key {
+						case "general":
+							val = settings.BatteryModeSummary(set.BatteryMode)
+						case "proxy":
+							val = settings.AppProxySummary(set)
+						}
+						if val != "" {
+							o.Trailing = func() {
+								ui.Text(c, val).FontSize(13).TextColor(t.TextMuted).SingleLine()
+							}
+						}
+					}
 					if mobile.ListRow(c.Key("set:"+key), o).Clicked() {
 						s.navigate(env.Settings, key)
 					}
@@ -468,7 +489,10 @@ func phoneTopBar(c *ui.Context, o mobile.TopBarOptions) {
 		}
 		title.Children(func() {
 			if o.Title != "" {
-				ui.Text(c, o.Title).FontSize(size).FontWeight(600).SingleLine().Role(ui.RoleHeading).Level(1)
+				txt := ui.Text(c, o.Title).FontSize(size).FontWeight(600).SingleLine().Role(ui.RoleHeading).Level(1)
+				if material {
+					txt.FontWeight(700)
+				}
 			}
 		})
 		trail := ui.Row(c).AlignItems(ui.Center).Justify(ui.End)
