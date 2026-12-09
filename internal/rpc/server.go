@@ -220,6 +220,7 @@ type outMsg struct {
 	b     []byte
 	topic string        // of a "changed" notification, else ""
 	done  chan struct{} // closed once written, when someone waits
+	err   error         // of the write, set before done is closed
 }
 
 func (s *Server) serveConn(ss *session) {
@@ -449,6 +450,7 @@ func (ss *session) writeLoop() {
 		_ = ss.c.SetWriteDeadline(time.Now().Add(ss.writeTimeout))
 		_, err := ss.c.Write(om.b)
 		if om.done != nil {
+			om.err = err
 			close(om.done)
 		}
 		if err != nil {
