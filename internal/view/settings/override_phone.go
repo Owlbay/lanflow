@@ -223,8 +223,10 @@ func (p *Page) phoneOverrideLink(c *ui.Context) {
 		name := overrideLinkName(u, d.name)
 		d.busy, d.err = true, ""
 		page := p.sub
+		var saved model.Override
 		e.Then(func() error {
-			_, err := e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideURL, URL: u})
+			var err error
+			saved, err = e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideURL, URL: u})
 			return err
 		}, func(err error) {
 			d.busy = false
@@ -235,7 +237,7 @@ func (p *Page) phoneOverrideLink(c *ui.Context) {
 			if p.sub == page {
 				p.sub = nil
 			}
-			e.Toast(i18n.Tf("已导入「%s」", name), false)
+			e.Toast(importedScriptNote(saved, i18n.Tf("已导入「%s」", name)), false)
 		})
 	})
 }

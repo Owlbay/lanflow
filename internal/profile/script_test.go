@@ -221,3 +221,90 @@ func TestComposeEmptyScriptSkipped(t *testing.T) {
 		t.Fatalf("mode = %v, want rule", m["mode"])
 	}
 }
+
+// TestComposeNoopScriptChangesNothing: a script that hands the config back
+// untouched leaves the composed YAML exactly as it was — no sorted keys, no
+// flow style turned into block style — so 预览差异 shows nothing for it.
+func TestComposeNoopScriptChangesNothing(t *testing.T) {
+	sub := `
+proxies: [{name: 甲, type: ss, server: a.example.com, port: 443, cipher: aes-128-gcm, password: p}]
+proxy-groups: [{name: 选择, type: select, proxies: [甲]}]
+rules: [MATCH,选择]
+`
+	in := Input{Subscription: []byte(sub), Managed: Managed{MixedPort: 7890, Mode: model.ModeRule}}
+	plain, err := Compose(in)
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	in.Overrides = []Layer{{Name: "脚本", Type: model.OverrideJS, Text: ScriptTemplate}}
+	withScript, err := Compose(in)
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	if string(withScript.YAML) != string(plain.YAML) {
+		t.Fatalf("a no-op script rewrote the config:\n%s\nwant\n%s", withScript.YAML, plain.YAML)
+	}
+}
+
+// TestComposeScriptKeepsOrder is the regression test for the round trip
+// through a Go map: a script that changes nothing must not rewrite the
+// document's key order (it would make every preview diff show the whole
+// config as changed). The script receives the config as JSON, so comments and
+// flow style are normalized — that is expected, the order is not.
+func TestComposeScriptKeepsOrder(t *testing.T) {
+	sub := `
+proxies:
+  - name: 甲
+    type: ss
+    server: a.example.com
+    port: 443
+    cipher: aes-128-gcm
+    password: p
+proxy-groups:
+  - name: 选择
+    type: select
+    proxies: [甲]
+x-num:
+  80: 端口
+rules:
+  - MATCH,选择
+`
+	noop := "function main(config) {\n  return config;\n}\n"
+	out, err := Compose(Input{
+		Subscription: []byte(sub),
+		Overrides:    []Layer{{Name: "脚本", Type: model.OverrideJS, Text: noop}},
+		Managed:      Managed{MixedPort: 7890, Mode: model.ModeRule},
+	})
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	yaml := string(out.YAML)
+	for _, want := range []string{
+		"- name: 甲\n    type: ss\n    server: a.example.com\n    port: 443\n    cipher: aes-128-gcm\n    password: p\n",
+		"- name: 选择\n    type: select\n",
+	} {
+		if !strings.Contains(yaml, want) {
+			t.Fatalf("key order changed, want\n%s\nin\n%s", want, yaml)
+		}
+	}
+	// 非字符串键（YAML 合法、JSON 没有）也要能交给脚本，而不是让 json.Marshal 失败。
+	// 回到 YAML 时它变成字符串键（JSON 的对象键只能是字符串），值不变即可。
+	if !strings.Contains(yaml, "x-num:") || !strings.Contains(yaml, "端口") {
+		t.Fatalf("the numeric key did not survive:\n%s", yaml)
+	}
+}
+
+// TestComposeScriptPrintReachesLog: console output is handed to Input.ScriptLog
+// (the run log) with the layer's name, and the print cap still applies.
+func TestComposeScriptPrintReachesLog(t *testing.T) {
+	var got []string
+	in := scriptInput(Layer{Name: "脚本", Type: model.OverrideJS,
+		Text: "function main(config) { console.log('hello', 42); return config; }"})
+	in.ScriptLog = func(layer, line string) { got = append(got, layer+"|"+line) }
+	if _, err := Compose(in); err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	if len(got) != 1 || got[0] != "脚本|hello 42" {
+		t.Fatalf("log lines = %q", got)
+	}
+}

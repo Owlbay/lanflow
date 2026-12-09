@@ -357,23 +357,36 @@ func (s *store) setLegacyOverride(key, typ, text string) error {
 // maxOverrideBody is the largest override text accepted from a URL.
 const maxOverrideBody = 4 << 20
 
-// scriptMainPattern finds the entry point a script override defines.
-var scriptMainPattern = regexp.MustCompile(`\bfunction\s+main\s*\(|\bmain\s*=\s*(?:function\b|\(|[\w$]+\s*=>)`)
+// scriptMainPattern finds the entry point a script override defines. The
+// assignment forms also cover an async one, so a script that cannot run is
+// reported as such (the compose step refuses async) rather than as a script
+// without main.
+var scriptMainPattern = regexp.MustCompile(`\bfunction\s+main\s*\(|\bmain\s*=\s*(?:async\s+)?(?:function\b|\(|[\w$]+\s*=>)`)
 
 // DetectOverrideType tells what a downloaded override is: a link whose file
-// name ends in .js, or text that defines a main function, is a script;
-// anything else must be a YAML mapping.
+// name ends in .js is a script, and so is text that defines a main function
+// but cannot be read as a YAML mapping; anything else must be a YAML mapping.
+// YAML is tried first on purpose — a script is never a mapping, so this order
+// cannot misread a script, while the other way round a YAML override that
+// happens to contain "function main(" (in a comment, say) would be taken for
+// a script and refused.
 func DetectOverrideType(ext, text string) (string, error) {
-	if strings.EqualFold(ext, ".js") || scriptMainPattern.MatchString(text) {
-		if err := CheckOverrideScript(text); err != nil {
+	isJS := strings.EqualFold(ext, ".js")
+	var yamlErr error
+	if !isJS {
+		if _, err := parseOverride(text); err != nil {
+			yamlErr = err
+		} else {
+			return model.OverrideYAML, nil
+		}
+	}
+	if err := CheckOverrideScript(text); err != nil {
+		if isJS || scriptMainPattern.MatchString(text) {
 			return "", err
 		}
-		return model.OverrideJS, nil
+		return "", fmt.Errorf("下载的内容不是 YAML 覆写：%s", yamlErr.Error())
 	}
-	if _, err := parseOverride(text); err != nil {
-		return "", fmt.Errorf("下载的内容不是 YAML 覆写：%s", err.Error())
-	}
-	return model.OverrideYAML, nil
+	return model.OverrideJS, nil
 }
 
 // FetchOverride downloads an override from url with client (nil = a direct

@@ -31,12 +31,16 @@ type overrideDialog struct {
 	err        string
 	saved      string // text as saved, to tell edits
 	savedType  string // type as saved, to tell a switch of 类型
+	// templated is true while the script template below is only the one
+	// setOverrideType filled in, so switching back to YAML can take it away
+	// again without touching text the user wrote.
+	templated bool
 }
 
 // setOverrideType switches the dialog between a YAML override and a script:
-// the editor's syntax, label and placeholder follow, an empty YAML editor
-// starts from the script template, and a template left untouched on the way
-// back clears it again.
+// the editor's syntax, label and placeholder follow, an empty editor starts
+// from the script template, and that template is taken away again when the
+// user switches straight back to YAML (text the user wrote is kept).
 func (d *overrideDialog) setOverrideType(typ string) {
 	d.typ = typ
 	buf := d.state.Buffer
@@ -44,14 +48,19 @@ func (d *overrideDialog) setOverrideType(typ string) {
 		buf.SetLanguage(nil) // plain text: no YAML keys inside a script
 		if strings.TrimSpace(buf.String()) == "" {
 			buf.Set(profile.ScriptTemplate)
+			d.templated = true
 		}
 		d.state.Label = i18n.T("覆写脚本")
 		d.state.Placeholder = i18n.T("// main(config, profileName) 返回修改后的配置")
 		return
 	}
 	buf.SetLanguage(yaml)
-	if strings.TrimSpace(buf.String()) == strings.TrimSpace(profile.ScriptTemplate) {
-		buf.Set("")
+	// 只收回“切换时自己填进去、并且没被改过”的模板：原本就长这样的 YAML 覆写不受影响。
+	if d.templated {
+		d.templated = false
+		if strings.TrimSpace(buf.String()) == strings.TrimSpace(profile.ScriptTemplate) {
+			buf.Set("")
+		}
 	}
 	d.state.Label = i18n.T("覆写 YAML")
 	d.state.Placeholder = i18n.T("# 在这里写 YAML 覆写，例如\n# log-level: warning\n# +rules:\n#   - DOMAIN-SUFFIX,example.com,DIRECT")

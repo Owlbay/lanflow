@@ -28,7 +28,12 @@ import (
 // version saves settings with nothing else, so it must not stay on a
 // service without the method: the handshake fails and the window replaces
 // that service (internal/split, protocolMismatch).
-const ProtocolVersion = 2
+//
+// 3: SaveOverride and PreviewOverride take the override's type (typ) before
+// its text, so an older window or phone cannot call them (its two arguments
+// would be refused as a parameter count mismatch instead of the handshake
+// failing and the stale service being replaced).
+const ProtocolVersion = 3
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).
 type Level string

@@ -582,3 +582,22 @@ func TestProtocolVersionCoversUpdateSettings(t *testing.T) {
 		t.Fatalf("UpdateSettings in the manifest: %v, protocol version %d (1 had no UpdateSettings)", ok, rpc.ProtocolVersion)
 	}
 }
+
+// TestProtocolVersionCoversOverrideType: SaveOverride and PreviewOverride
+// gained the typ argument. A service from before it must fail the handshake
+// (and be replaced), not answer an old two-argument call with a parameter
+// count mismatch.
+func TestProtocolVersionCoversOverrideType(t *testing.T) {
+	for _, name := range []string{"SaveOverride", "PreviewOverride"} {
+		m, ok := rpc.Lookup(name)
+		if !ok {
+			t.Fatalf("%s is not in the manifest", name)
+		}
+		if len(m.Params) != 3 || m.Params[1].Name != "typ" {
+			t.Fatalf("%s params = %+v, want (key, typ, text)", name, m.Params)
+		}
+	}
+	if rpc.ProtocolVersion < 3 {
+		t.Fatalf("protocol version %d (2 had SaveOverride without typ)", rpc.ProtocolVersion)
+	}
+}

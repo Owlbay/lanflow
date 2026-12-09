@@ -63,8 +63,11 @@ type composer struct {
 	skipLines bool
 	// profileName is the subscription's name, handed to scripts (script.go).
 	profileName string
-	keySrc      map[string]string     // top-level key -> layer that last set it
-	nodeSrc     map[*yaml.Node]string // rule item nodes -> layer
+	// logScript receives what a script prints (Input.ScriptLog), nil when
+	// nobody wants it.
+	logScript func(layer, line string)
+	keySrc    map[string]string     // top-level key -> layer that last set it
+	nodeSrc   map[*yaml.Node]string // rule item nodes -> layer
 }
 
 func (c *composer) touched(key string, replaced bool) {
@@ -145,15 +148,32 @@ func (c *composer) applyScriptLayer(l Layer) error {
 	if strings.TrimSpace(l.Text) == "" {
 		return nil
 	}
-	before := c.attribution()
-	out, err := applyScript(l.Text, c.profileName, c.root)
+	before := c.root
+	a := c.attribution()
+	out, err := applyScript(l.Text, c.profileName, before, c.scriptLog(l.Name))
 	if err != nil {
 		return fmt.Errorf("%s%s", l.Name, err.Error())
 	}
-	c.root = out
-	c.layer = l.Name
-	c.restoreAttribution(before, l.Name)
+	c.root, c.layer = out, l.Name
+	// 脚本把配置原样交回来（比如没改模板）时保留原文档：注释、锚点、flow
+	// 写法都不动，预览差异也就不会显示成“整份都改了”。内容相同才这么做，
+	// 比较用 JSON 指纹（"?" 开头表示解码失败，不参与比较）。
+	if fb, fo := fingerprint(before), fingerprint(out); fo == fb && strings.HasPrefix(fo, "{") {
+		c.root = before
+	} else {
+		// 保序与 skipLines 无关：预览差异（skipLines）恰恰最需要它。
+		restoreOrder(c.root, before)
+	}
+	c.restoreAttribution(a, l.Name)
 	return nil
+}
+
+// scriptLog returns the sink for what a script prints, nil when there is none.
+func (c *composer) scriptLog(layer string) func(string) {
+	if c.logScript == nil {
+		return nil
+	}
+	return func(line string) { c.logScript(layer, line) }
 }
 
 // attribution is the layer labels of the top-level keys and of the items of
@@ -161,7 +181,6 @@ func (c *composer) applyScriptLayer(l Layer) error {
 // Values are compared by fingerprint (the JSON of their content), so the
 // quoting an override uses does not matter.
 type attribution struct {
-	keys  []string                     // key order
 	value map[string]string            // key -> fingerprint of its value
 	src   map[string]string            // key -> layer
 	items map[string]map[string]string // key -> item fingerprint -> layer
@@ -174,7 +193,6 @@ func (c *composer) attribution() *attribution {
 	a := &attribution{value: map[string]string{}, src: map[string]string{}, items: map[string]map[string]string{}}
 	for i := 0; i+1 < len(c.root.Content); i += 2 {
 		k, v := c.root.Content[i], c.root.Content[i+1]
-		a.keys = append(a.keys, k.Value)
 		a.value[k.Value] = fingerprint(v)
 		a.src[k.Value] = c.keySrc[k.Value]
 		if deref(v).Kind != yaml.SequenceNode {
@@ -191,8 +209,8 @@ func (c *composer) attribution() *attribution {
 
 // restoreAttribution relabels the document a script produced: a top-level
 // key whose value is unchanged keeps its layer (and so do the items of its
-// sequence), everything else belongs to layer. The keys keep the order they
-// had, so a script only reorders what it writes itself.
+// sequence), everything else belongs to layer. Key order is restoreOrder's
+// business.
 func (c *composer) restoreAttribution(a *attribution, layer string) {
 	if a == nil || c.skipLines {
 		return
@@ -217,23 +235,52 @@ func (c *composer) restoreAttribution(a *attribution, layer string) {
 			c.nodeSrc[item] = itemSrc
 		}
 	}
-	c.reorder(a.keys)
 }
 
-// reorder puts the top-level keys the document had before the script back in
-// their former order; keys the script added follow, in its own order.
-func (c *composer) reorder(keys []string) {
-	if len(keys) == 0 || len(c.root.Content) < 2 {
+// restoreOrder puts the keys of every mapping in after back in the order they
+// had in before. A script receives the config as a plain object and hands it
+// back as JSON, which loses the order (a Go map sorts its keys), so without
+// this a script that changed nothing would still rewrite the whole document
+// alphabetically — and the preview diff would show every line as changed.
+// Keys the script added follow, in its own order; a sequence whose length
+// changed is left alone, since there is nothing to pair its items with.
+func restoreOrder(after, before *yaml.Node) {
+	after, before = deref(after), deref(before)
+	if after == nil || before == nil || after.Kind != before.Kind {
 		return
 	}
-	pos := make(map[string]int, len(keys))
-	for i, k := range keys {
-		pos[k] = i
+	switch after.Kind {
+	case yaml.MappingNode:
+		sortKeys(after, before)
+		for i := 0; i+1 < len(after.Content); i += 2 {
+			restoreOrder(after.Content[i+1], mapGet(before, after.Content[i].Value))
+		}
+	case yaml.SequenceNode:
+		if len(after.Content) != len(before.Content) {
+			return
+		}
+		for i := range after.Content {
+			restoreOrder(after.Content[i], before.Content[i])
+		}
+	}
+}
+
+// sortKeys puts the pairs of m in the key order of before; keys m does not
+// share with it stay behind, in their own order.
+func sortKeys(m, before *yaml.Node) {
+	if len(m.Content) < 4 || len(before.Content) < 2 {
+		return
+	}
+	pos := make(map[string]int, len(before.Content)/2)
+	for i := 0; i+1 < len(before.Content); i += 2 {
+		if _, known := pos[before.Content[i].Value]; !known {
+			pos[before.Content[i].Value] = i
+		}
 	}
 	type pair struct{ k, v *yaml.Node }
-	pairs := make([]pair, 0, len(c.root.Content)/2)
-	for i := 0; i+1 < len(c.root.Content); i += 2 {
-		pairs = append(pairs, pair{c.root.Content[i], c.root.Content[i+1]})
+	pairs := make([]pair, 0, len(m.Content)/2)
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		pairs = append(pairs, pair{m.Content[i], m.Content[i+1]})
 	}
 	slices.SortStableFunc(pairs, func(x, y pair) int {
 		xi, xok := pos[x.k.Value]
@@ -248,11 +295,11 @@ func (c *composer) reorder(keys []string) {
 		}
 		return 0
 	})
-	out := make([]*yaml.Node, 0, len(c.root.Content))
+	out := make([]*yaml.Node, 0, len(m.Content))
 	for _, p := range pairs {
 		out = append(out, p.k, p.v)
 	}
-	c.root.Content = out
+	m.Content = out
 }
 
 // fingerprint identifies a node by content, ignoring quoting and key order.
@@ -279,7 +326,8 @@ func compose(in Input) (Output, error) {
 			return Output{}, fmt.Errorf("订阅内容%s", err.Error())
 		}
 	}
-	c := &composer{root: root, layer: layerSub, skipLines: in.SkipLines, profileName: in.SubName, keySrc: map[string]string{}}
+	c := &composer{root: root, layer: layerSub, skipLines: in.SkipLines, profileName: in.SubName,
+		logScript: in.ScriptLog, keySrc: map[string]string{}}
 	if !in.SkipLines {
 		c.nodeSrc = map[*yaml.Node]string{}
 	}

@@ -453,8 +453,10 @@ func (p *Page) importOverrideLink() {
 	name := overrideLinkName(u, d.name)
 	d.busy, d.err = true, ""
 	// The dialog cannot be closed while busy, so it is still this one.
+	var saved model.Override
 	e.Then(func() error {
-		_, err := e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideURL, URL: u})
+		var err error
+		saved, err = e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideURL, URL: u})
 		return err
 	}, func(err error) {
 		d.busy = false
@@ -463,8 +465,18 @@ func (p *Page) importOverrideLink() {
 			return
 		}
 		d.open = false
-		e.Toast(i18n.Tf("已导入「%s」", name), false)
+		e.Toast(importedScriptNote(saved, i18n.Tf("已导入「%s」", name)), false)
 	})
+}
+
+// importedScriptNote tells the user when a link turned out to serve a script:
+// the type follows the content, so an override that looked like YAML now runs
+// code on every compose. The plain message is kept for a YAML override.
+func importedScriptNote(o model.Override, msg string) string {
+	if !o.IsScript() {
+		return msg
+	}
+	return msg + i18n.T("，它是一份 JavaScript 脚本覆写，每次生成配置时都会执行")
 }
 
 // overrideLinkName is the name of an override imported from u: name, or

@@ -296,3 +296,49 @@ func TestFetchParsesHomePage(t *testing.T) {
 		t.Errorf("HomePage = %q", f.HomePage)
 	}
 }
+
+// TestDetectOverrideTypePrefersYAML: a YAML override is parsed as YAML first,
+// so a link whose text happens to contain the entry point's spelling (in a
+// comment, say) stays a YAML override instead of being refused as a broken
+// script. A .js link is still a script.
+func TestDetectOverrideTypePrefersYAML(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ name, ext, text, want string }{
+		{"plain yaml", ".yaml", "log-level: warning\n", model.OverrideYAML},
+		{"yaml mentioning main", ".yaml", "# function main(config) 的例子\nlog-level: warning\n", model.OverrideYAML},
+		{"yaml mentioning an assignment", ".yaml", "# main = (c) => c\nrules:\n  - MATCH,DIRECT\n", model.OverrideYAML},
+		{"script", "", "function main(config) {\n  return config;\n}\n", model.OverrideJS},
+		{"script by extension", ".js", "function main(config) {\n  return config;\n}\n", model.OverrideJS},
+		{"empty", ".yaml", "", model.OverrideYAML},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			typ, err := DetectOverrideType(c.ext, c.text)
+			if err != nil || typ != c.want {
+				t.Fatalf("DetectOverrideType(%q) = %q, %v; want %q", c.ext, typ, err, c.want)
+			}
+		})
+	}
+}
+
+// TestScriptMainPatternAsync: an async entry point is recognised as main, so
+// the syntax check reports the async it cannot run instead of "no main".
+func TestScriptMainPatternAsync(t *testing.T) {
+	t.Parallel()
+	for _, s := range []string{
+		"function main(config) { return config; }",
+		"async function main(config) { return config; }",
+		"main = function (config) { return config; }",
+		"main = (config) => config",
+		"main = async function (config) { return config; }",
+		"main = async (config) => config",
+		"main = async config => config",
+	} {
+		if !scriptMainPattern.MatchString(s) {
+			t.Errorf("not recognised as main: %s", s)
+		}
+	}
+	if scriptMainPattern.MatchString("function other(config) { return config; }") {
+		t.Error("a function that is not main must not match")
+	}
+}

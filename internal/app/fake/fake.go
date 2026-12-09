@@ -1629,8 +1629,9 @@ func (f *Fake) ApplySniffer(s model.SnifferSettings) error {
 }
 func (f *Fake) SaveOverride(key, typ, text string) error {
 	return f.do(func() error {
+		// 脚本按 JavaScript 编译检查一次（空脚本本来就返回 nil，不必另判）。
 		if typ == model.OverrideJS {
-			if err := profile.CheckOverrideScript(text); err != nil && text != "" {
+			if err := profile.CheckOverrideScript(text); err != nil {
 				return err
 			}
 		} else if strings.Contains(text, "\t") {

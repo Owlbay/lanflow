@@ -369,6 +369,7 @@ func init() {
 			"删除覆写「%s」？":   "Delete the override \"%s\"?",
 			"使用它的订阅会重新生成配置。此操作无法撤销。": "Subscriptions using it regenerate their config. This cannot be undone.",
 			"已导入「%s」": "Imported \"%s\"",
+			"，它是一份 JavaScript 脚本覆写，每次生成配置时都会执行": ", and it is a JavaScript override script that runs every time the config is composed",
 			"请输入以 http:// 或 https:// 开头的链接。": "Enter a link starting with http:// or https://.",
 			"订阅使用的覆写":                        "Overrides per Subscription",
 			"每个订阅可以额外选择要应用的覆写；全局覆写始终应用":      "Each subscription can pick extra overrides to apply; global overrides always apply",

@@ -50,8 +50,10 @@ func CheckOverrideScript(script string) error {
 // applyScript runs a JavaScript override on the document built so far and
 // returns the document it produced. The script runs in a fresh goja runtime
 // with no file, network or process access; main(config, profileName) gets the
-// configuration as a plain JS object and must return the new one.
-func applyScript(script, profileName string, root *yaml.Node) (*yaml.Node, error) {
+// configuration as a plain JS object and must return the new one. log, when
+// not nil, receives one line per console call (so a script can be debugged
+// from the run log); what it prints counts against scriptMaxPrint.
+func applyScript(script, profileName string, root *yaml.Node, log func(string)) (*yaml.Node, error) {
 	in, err := documentJSON(root)
 	if err != nil {
 		return nil, err
@@ -64,11 +66,20 @@ func applyScript(script, profileName string, root *yaml.Node) (*yaml.Node, error
 	vm.SetMaxCallStackSize(scriptMaxStack)
 	printed := 0
 	print := func(call goja.FunctionCall) goja.Value {
-		for _, a := range call.Arguments {
-			printed += len(a.String())
-			if printed > scriptMaxPrint {
-				panic(vm.NewGoError(errors.New("脚本打印了太多内容")))
+		var b strings.Builder
+		for i, a := range call.Arguments {
+			if i > 0 {
+				b.WriteByte(' ')
 			}
+			b.WriteString(a.String())
+		}
+		line := b.String()
+		printed += len(line)
+		if printed > scriptMaxPrint {
+			panic(vm.NewGoError(errors.New("脚本打印了太多内容")))
+		}
+		if log != nil {
+			log(line)
 		}
 		return goja.Undefined()
 	}
@@ -134,17 +145,44 @@ func applyScript(script, profileName string, root *yaml.Node) (*yaml.Node, error
 }
 
 // documentJSON renders the composed document as the JSON a script receives:
-// aliases and merge keys are resolved, mappings become objects.
+// aliases and merge keys are resolved, mappings become objects; the order is
+// not kept here (a Go map sorts its keys) — restoreOrder puts it back.
 func documentJSON(root *yaml.Node) ([]byte, error) {
 	var v any
 	if err := root.Decode(&v); err != nil {
 		return nil, fmt.Errorf("无法把配置交给脚本：%v", err)
 	}
-	data, err := json.Marshal(v)
+	data, err := json.Marshal(jsonSafe(v))
 	if err != nil {
 		return nil, fmt.Errorf("无法把配置交给脚本：%v", err)
 	}
 	return data, nil
+}
+
+// jsonSafe replaces the maps yaml.v3 builds for a mapping with non-string keys
+// (map[any]any) with objects, so such a document reaches the script instead of
+// failing json.Marshal. Object keys are strings in JSON, so the keys are
+// spelled out.
+func jsonSafe(v any) any {
+	switch t := v.(type) {
+	case map[any]any:
+		m := make(map[string]any, len(t))
+		for k, val := range t {
+			m[fmt.Sprint(k)] = jsonSafe(val)
+		}
+		return m
+	case map[string]any:
+		for k, val := range t {
+			t[k] = jsonSafe(val)
+		}
+		return t
+	case []any:
+		for i, val := range t {
+			t[i] = jsonSafe(val)
+		}
+		return t
+	}
+	return v
 }
 
 // jsonDoc parses the JSON a script returned into a YAML document (JSON is a

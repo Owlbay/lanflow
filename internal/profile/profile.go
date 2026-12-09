@@ -174,7 +174,11 @@ type Input struct {
 	Subscription []byte // raw subscription YAML
 	// SubName is the subscription's name, handed to script overrides as
 	// profileName ("" when there is none).
-	SubName        string
+	SubName string
+	// ScriptLog, when not nil, receives what a script override prints: the
+	// layer's name and one line per console call (nil discards it, as tests
+	// and previews do).
+	ScriptLog      func(layer, line string)
 	SubOverride    string
 	GlobalOverride string
 	// Overrides are the override-list layers (Layers), applied in order
