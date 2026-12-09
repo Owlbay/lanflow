@@ -832,7 +832,7 @@ func (f *Fake) UnfixProxy(group string) error {
 		for i, g := range f.px.Groups {
 			if g.Name == group {
 				if !g.CanFix() {
-					return errors.New("该代理组不支持取消固定")
+					return errors.New(i18n.T("该代理组不支持取消固定"))
 				}
 				f.px.Groups[i].Fixed = ""
 				return nil
