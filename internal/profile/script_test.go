@@ -188,13 +188,33 @@ func TestComposeScriptTimeout(t *testing.T) {
 }
 
 func TestComposeScriptPrintLimit(t *testing.T) {
-	script := `function main(config) {
+	cases := []struct {
+		name   string
+		script string
+	}{
+		{
+			name: "long output",
+			script: `function main(config) {
   for (let i = 0; i < 200000; i++) { console.log("xxxxxxxxxxxxxxxxxxxx"); }
   return config;
-}`
-	_, err := Compose(scriptInput(Layer{Name: "脚本", Type: model.OverrideJS, Text: script}))
-	if err == nil || !strings.Contains(err.Error(), "脚本打印了太多内容") {
-		t.Fatalf("err = %v, want the print cap", err)
+}`,
+		},
+		{
+			// 空参调用单行内容长度为 0，也必须受打印上限约束，防止刷爆运行日志。
+			name: "empty args flood",
+			script: `function main(config) {
+  for (let i = 0; i < 20000; i++) { console.log(); }
+  return config;
+}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Compose(scriptInput(Layer{Name: "脚本", Type: model.OverrideJS, Text: tc.script}))
+			if err == nil || !strings.Contains(err.Error(), "脚本打印了太多内容") {
+				t.Fatalf("err = %v, want the print cap", err)
+			}
+		})
 	}
 }
 
@@ -229,6 +249,7 @@ func TestComposeNoopScriptChangesNothing(t *testing.T) {
 	sub := `
 proxies: [{name: 甲, type: ss, server: a.example.com, port: 443, cipher: aes-128-gcm, password: p}]
 proxy-groups: [{name: 选择, type: select, proxies: [甲]}]
+x-num: {80: 端口}
 rules: [MATCH,选择]
 `
 	in := Input{Subscription: []byte(sub), Managed: Managed{MixedPort: 7890, Mode: model.ModeRule}}
@@ -269,10 +290,11 @@ x-num:
 rules:
   - MATCH,选择
 `
-	noop := "function main(config) {\n  return config;\n}\n"
+	// 实际修改一个字段以绕过原样返回短路，确保真正经过 restoreOrder 恢复嵌套键序。
+	edit := "function main(config) {\n  config['log-level'] = 'debug';\n  return config;\n}\n"
 	out, err := Compose(Input{
 		Subscription: []byte(sub),
-		Overrides:    []Layer{{Name: "脚本", Type: model.OverrideJS, Text: noop}},
+		Overrides:    []Layer{{Name: "脚本", Type: model.OverrideJS, Text: edit}},
 		Managed:      Managed{MixedPort: 7890, Mode: model.ModeRule},
 	})
 	if err != nil {

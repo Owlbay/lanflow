@@ -308,7 +308,9 @@ func fingerprint(n *yaml.Node) string {
 	if err := n.Decode(&v); err != nil {
 		return "?" + n.Value
 	}
-	data, err := json.Marshal(v)
+	// 与 documentJSON 保持一致：把非字符串键（map[any]any）规整为字符串键，
+	// 避免含数字键的配置在原样返回零差异比对和来源归属中失配。
+	data, err := json.Marshal(jsonSafe(v))
 	if err != nil {
 		return "?" + n.Value
 	}

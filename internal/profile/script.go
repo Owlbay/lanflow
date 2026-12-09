@@ -74,7 +74,8 @@ func applyScript(script, profileName string, root *yaml.Node, log func(string)) 
 			b.WriteString(a.String())
 		}
 		line := b.String()
-		printed += len(line)
+		// 每次调用至少计入单行日志开销，防止空参 console.log() 绕过上限刷爆运行日志。
+		printed += len(line) + 64
 		if printed > scriptMaxPrint {
 			panic(vm.NewGoError(errors.New("脚本打印了太多内容")))
 		}
