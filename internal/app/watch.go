@@ -276,6 +276,30 @@ func (w *watchState) selfSince(t, now time.Time) map[string]bool {
 	return out
 }
 
+func (s *Service) wakeWatch() {
+	if s.watchWake == nil {
+		return
+	}
+	select {
+	case s.watchWake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) watchSleepInterval() time.Duration {
+	bg := s.background.Load()
+	if onAndroid() {
+		if bg {
+			return 5 * time.Minute
+		}
+		return time.Minute
+	}
+	if bg {
+		return 6 * watchInterval
+	}
+	return watchInterval
+}
+
 // watchSystem runs the watcher until shutdown.
 func (s *Service) watchSystem() {
 	w := &sysWatcher{
@@ -290,29 +314,31 @@ func (s *Service) watchSystem() {
 	}
 	w.tick()
 	s.takeNetBaseline()
-	t := time.NewTicker(watchInterval)
-	defer t.Stop()
+	lastTick := s.d.now()
 	var ticks int
 	for {
+		sleep := s.watchSleepInterval()
+		t := time.NewTimer(sleep)
 		select {
 		case <-s.rootCtx.Done():
+			t.Stop()
 			return
+		case <-s.watchWake:
+			t.Stop()
+			continue
 		case <-t.C:
-			ticks++
-			// When hidden in the tray, OS Power.OnResume / Network.OnChanged
-			// deliver wake and network transitions immediately; reduce interface
-			// polling frequency to 6× watchInterval (30s) and adjust w.interval
-			// accordingly so normal background ticks never false-trigger onWake.
-			bg := s.background.Load()
-			if !bg {
-				w.interval = watchInterval
-				w.tick()
-			} else if ticks%6 == 0 {
-				w.interval = 6 * watchInterval
-				w.tick()
+			now := s.d.now()
+			elapsed := now.Sub(lastTick)
+			lastTick = now
+			if elapsed > 0 {
+				w.interval = elapsed
+			} else {
+				w.interval = sleep
 			}
+			w.tick()
 			s.feat2Tick() // Wi-Fi subscription rules, automatic WebDAV backup (feat2state.go)
-			if ticks%12 == 0 {
+			ticks++
+			if ticks%12 == 0 || onAndroid() {
 				if r, ok := s.d.loc.(interface{ ReleaseIdle(time.Duration) }); ok {
 					r.ReleaseIdle(2 * time.Minute)
 				}

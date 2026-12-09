@@ -120,6 +120,16 @@ func apkHas(apk, name string) bool {
 	return false
 }
 
+func withDefaultEnv(env []string, key, val string) []string {
+	prefix := key + "="
+	for _, e := range env {
+		if strings.HasPrefix(e, prefix) {
+			return env
+		}
+	}
+	return append(env, prefix+val)
+}
+
 const cmdTimeout = 30 * time.Second
 
 // versionRe matches the first line of `mihomo -v`, as core does.
@@ -322,7 +332,7 @@ func (r *vpnRunner) Start(ctx context.Context, spec core.Spec) (err error) {
 	}
 	cmd := command(spec.Bin, "-d", spec.WorkDir, "-f", config, "-ext-ctl-unix", spec.Controller)
 	cmd.Dir = spec.WorkDir
-	cmd.Env = append(os.Environ(), spec.Env...)
+	cmd.Env = withDefaultEnv(append(os.Environ(), spec.Env...), "GOMEMLIMIT", "128MiB")
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.ExtraFiles = []*os.File{tun} // descriptor 3: tunFD
 	if err := cmd.Start(); err != nil {

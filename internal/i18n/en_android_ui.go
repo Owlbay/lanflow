@@ -5,6 +5,9 @@ package i18n
 func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{
+			// internal/app/android.go
+			"核心进程已退出": "Core process exited",
+
 			// internal/platform/tunnel/tunnel_android.go
 			"澜流 · %s":                "Lanflow · %s",
 			"VPN 运行中":                "VPN Running",
@@ -96,21 +99,21 @@ func init() {
 			"已安装应用（已选 %d）":     "Installed Apps (%d selected)",
 
 			// Android in-app APK update
-			"尚未授予「安装未知应用」权限，请在系统设置中允许后再次点击安装":         "Permission to install unknown apps is not granted; enable it in system settings and tap install again",
-			"安装包签名与当前版本不一致，无法直接覆盖更新；请先备份设置后卸载重装":     "Installer signature does not match the installed app; back up your settings, uninstall, and reinstall",
-			"安装包与当前版本包名不一致（如调试版与正式版），无法直接覆盖更新":      "Installer package ID does not match the current build (e.g. debug vs. release); cannot update in place",
-			"安装包版本号低于当前版本，无法降级安装":                   "Installer version is older than the current version; downgrade is not allowed",
-			"安装包文件无效或已损坏，请重新下载":                     "Installer package is invalid or corrupted; please download again",
-			"当前构建不支持应用内安装 APK":                      "This build does not support in-app APK installation",
-			"安装包 SHA-256 校验不匹配":                     "APK SHA-256 checksum mismatch",
-			"安装包体积异常过大":                             "APK file size is unexpectedly large",
-			"下载的安装包为空":                              "Downloaded APK file is empty",
-			"有新版本 %s，点击「下载并安装」更新":                   "Version %s is available; tap Download & Install to update",
-			"新版本 %s 已下载，请在系统弹窗中点击「更新」":              "Version %s downloaded; tap Update in the system prompt",
-			"点击安装":                                  "Install Update",
-			"下载并安装":                                 "Download & Install",
-			"前往发布页下载…":                              "Download on Release Page…",
-			"在「设置 › 常规 › 关于」中下载并安装。":                "Download and install it in Settings › General › About.",
+			"尚未授予「安装未知应用」权限，请在系统设置中允许后再次点击安装":    "Permission to install unknown apps is not granted; enable it in system settings and tap install again",
+			"安装包签名与当前版本不一致，无法直接覆盖更新；请先备份设置后卸载重装": "Installer signature does not match the installed app; back up your settings, uninstall, and reinstall",
+			"安装包与当前版本包名不一致（如调试版与正式版），无法直接覆盖更新":   "Installer package ID does not match the current build (e.g. debug vs. release); cannot update in place",
+			"安装包版本号低于当前版本，无法降级安装":                "Installer version is older than the current version; downgrade is not allowed",
+			"安装包文件无效或已损坏，请重新下载":                  "Installer package is invalid or corrupted; please download again",
+			"当前构建不支持应用内安装 APK":                   "This build does not support in-app APK installation",
+			"安装包 SHA-256 校验不匹配":                  "APK SHA-256 checksum mismatch",
+			"安装包体积异常过大":                          "APK file size is unexpectedly large",
+			"下载的安装包为空":                           "Downloaded APK file is empty",
+			"有新版本 %s，点击「下载并安装」更新":                "Version %s is available; tap Download & Install to update",
+			"新版本 %s 已下载，请在系统弹窗中点击「更新」":           "Version %s downloaded; tap Update in the system prompt",
+			"点击安装":     "Install Update",
+			"下载并安装":    "Download & Install",
+			"前往发布页下载…": "Download on Release Page…",
+			"在「设置 › 常规 › 关于」中下载并安装。": "Download and install it in Settings › General › About.",
 		}
 	})
 }

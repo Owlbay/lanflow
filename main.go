@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -192,6 +193,40 @@ func runSingle(locked bool) {
 		mygo.Power.OnResume(w.Resumed)
 		mygo.Network.OnChanged(func(mygo.NetworkStatus) { w.NetworkChanged() })
 	}
+	var cleanup sync.Once
+	var stopWatcher func()
+	finish := func() {
+		cleanup.Do(func() {
+			if stopWatcher != nil {
+				stopWatcher()
+			}
+			if offAutostart != nil {
+				offAutostart()
+			}
+			stopLocalAPI()
+			shell.Close()
+			api.Shutdown()
+		})
+	}
+	boundFinish := func() {
+		done := make(chan struct{})
+		go func() { finish(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(finishWatchdog):
+			log.Printf("lanflow: single: cleanup did not finish in %s; exiting without it", finishWatchdog)
+		}
+	}
+	triggerQuit := func() {
+		signaled.Store(true)
+		mygo.App.Quit()
+		time.Sleep(quitWatchdog)
+		log.Printf("lanflow: single: quit did not finish in %s; exiting", quitWatchdog)
+		boundFinish()
+		os.Exit(0)
+	}
+	stopWatcher = startExitWatcher(triggerQuit, boundFinish)
+
 	// A termination signal (pkill, logout scripts, an installer replacing
 	// the app) must not wait on the quit confirmation nobody will answer:
 	// quit straight away; OnWillQuit still restores the system proxy and DNS.
@@ -199,11 +234,10 @@ func runSingle(locked bool) {
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-sigs
-		signaled.Store(true)
-		mygo.App.Quit()
+		triggerQuit()
 	}()
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-		if quitting || signaled.Load() {
+		if e.SessionEnding || quitting || signaled.Load() {
 			quitting = true
 			return
 		}
@@ -220,14 +254,7 @@ func runSingle(locked bool) {
 		}
 		quitting = true
 	})
-	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
-		if offAutostart != nil {
-			offAutostart()
-		}
-		stopLocalAPI()
-		shell.Close()
-		api.Shutdown()
-	})
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { finish() })
 
 	mygo.App.WhenReady(func() {
 		armCrashOutput(api)
@@ -251,6 +278,7 @@ func runSingle(locked bool) {
 				shell.HiddenToTray()
 				return
 			}
+			e.PreventDefault()
 			mygo.App.Quit()
 		})
 		if err := shell.StartTray(); err != nil {

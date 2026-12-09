@@ -91,3 +91,66 @@ func TestFDConfigNoTUNNoIPv6(t *testing.T) {
 		}
 	}
 }
+
+func TestFDConfigAndroidPowerDefaults(t *testing.T) {
+	src := `mixed-port: 7890
+proxy-groups:
+  - name: Auto
+    type: url-test
+    proxies: [A]
+  - name: ExplicitFalse
+    type: fallback
+    lazy: false
+    proxies: [A]
+  - name: Manual
+    type: select
+    proxies: [A]
+`
+	out, _, err := fdConfig([]byte(src), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := yaml.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["find-process-mode"] != "off" {
+		t.Errorf("find-process-mode = %v, want off", got["find-process-mode"])
+	}
+	if got["geodata-loader"] != "memconservative" {
+		t.Errorf("geodata-loader = %v, want memconservative", got["geodata-loader"])
+	}
+	if got["keep-alive-idle"] != 600 || got["keep-alive-interval"] != 60 {
+		t.Errorf("keep-alive = (%v, %v), want (600, 60)", got["keep-alive-idle"], got["keep-alive-interval"])
+	}
+	groups := got["proxy-groups"].([]any)
+	if g0 := groups[0].(map[string]any); g0["lazy"] != true {
+		t.Errorf("Auto group lazy = %v, want true", g0["lazy"])
+	}
+	if g1 := groups[1].(map[string]any); g1["lazy"] != false {
+		t.Errorf("ExplicitFalse group lazy = %v, want false", g1["lazy"])
+	}
+	if g2 := groups[2].(map[string]any); g2["lazy"] != nil {
+		t.Errorf("Manual group should not get lazy, got %v", g2["lazy"])
+	}
+
+	// User-specified top-level settings are preserved.
+	custom := `find-process-mode: strict
+geodata-loader: standard
+keep-alive-idle: 120
+`
+	out2, _, err := fdConfig([]byte(custom), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got2 map[string]any
+	if err := yaml.Unmarshal(out2, &got2); err != nil {
+		t.Fatal(err)
+	}
+	if got2["find-process-mode"] != "strict" || got2["geodata-loader"] != "standard" || got2["keep-alive-idle"] != 120 {
+		t.Errorf("user overrides lost: %+v", got2)
+	}
+	if _, ok := got2["keep-alive-interval"]; ok {
+		t.Errorf("keep-alive-interval should not be injected when user set keep-alive-idle: %+v", got2)
+	}
+}

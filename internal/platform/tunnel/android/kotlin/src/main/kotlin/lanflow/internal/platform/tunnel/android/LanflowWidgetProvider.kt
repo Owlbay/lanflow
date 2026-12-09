@@ -23,19 +23,39 @@ class LanflowWidgetProvider : AppWidgetProvider() {
             appWidgetIds: IntArray,
             st: WidgetState,
         ) {
+            val palette = LanflowControls.ThemePalette(context, st.appearance)
             for (id in appWidgetIds) {
                 val rv = RemoteViews(context.packageName, R.layout.widget_lanflow)
-                bindCommonTheme(context, rv, st)
-                bindState(context, rv, st)
+                bindCommonTheme(rv, st, palette)
+                bindState(context, rv, st, palette)
                 bindIntents(context, rv)
                 appWidgetManager.updateAppWidget(id, rv)
             }
         }
 
-        private fun bindCommonTheme(
+        fun updateSpeeds(
             context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetIds: IntArray,
+            st: WidgetState,
+        ) {
+            val rv = RemoteViews(context.packageName, R.layout.widget_lanflow)
+            if (st.state == "running") {
+                rv.setTextViewText(R.id.widget_down_speed, st.downSpeed)
+                rv.setTextViewText(R.id.widget_up_speed, st.upSpeed)
+            } else {
+                rv.setTextViewText(R.id.widget_down_speed, "—")
+                rv.setTextViewText(R.id.widget_up_speed, "—")
+            }
+            for (id in appWidgetIds) {
+                appWidgetManager.partiallyUpdateAppWidget(id, rv)
+            }
+        }
+
+        private fun bindCommonTheme(
             rv: RemoteViews,
             st: WidgetState,
+            palette: LanflowControls.ThemePalette,
         ) {
             val appearance = st.appearance
             val cardBg = if (st.state == "running") {
@@ -72,18 +92,19 @@ class LanflowWidgetProvider : AppWidgetProvider() {
             rv.setInt(R.id.widget_down_pill, "setBackgroundResource", pillBg)
             rv.setInt(R.id.widget_up_pill, "setBackgroundResource", pillBg)
 
-            LanflowControls.applyTextColor(context, rv, R.id.widget_title, R.color.widget_text_primary, appearance)
-            LanflowControls.applyTextColor(context, rv, R.id.widget_node, R.color.widget_text_secondary, appearance)
-            LanflowControls.applyTextColor(context, rv, R.id.widget_mode_text, R.color.widget_accent, appearance)
-            LanflowControls.applyTextColor(context, rv, R.id.widget_down_arrow, R.color.widget_speed_down, appearance)
-            LanflowControls.applyTextColor(context, rv, R.id.widget_up_arrow, R.color.widget_speed_up, appearance)
-            LanflowControls.applyImageTint(context, rv, R.id.widget_mode_icon, R.color.widget_accent, appearance)
+            palette.applyTextColor(rv, R.id.widget_title, R.color.widget_text_primary)
+            palette.applyTextColor(rv, R.id.widget_node, R.color.widget_text_secondary)
+            palette.applyTextColor(rv, R.id.widget_mode_text, R.color.widget_accent)
+            palette.applyTextColor(rv, R.id.widget_down_arrow, R.color.widget_speed_down)
+            palette.applyTextColor(rv, R.id.widget_up_arrow, R.color.widget_speed_up)
+            palette.applyImageTint(rv, R.id.widget_mode_icon, R.color.widget_accent)
         }
 
         private fun bindState(
             context: Context,
             rv: RemoteViews,
             st: WidgetState,
+            palette: LanflowControls.ThemePalette,
         ) {
             val appearance = st.appearance
             val title = st.title.ifEmpty { context.getString(R.string.lanflow_widget_default_title) }
@@ -111,29 +132,27 @@ class LanflowWidgetProvider : AppWidgetProvider() {
             }
 
             rv.setImageViewResource(R.id.widget_status_dot, dotRes)
-            LanflowControls.applyTextColor(context, rv, R.id.widget_status, statusColorRes, appearance)
+            palette.applyTextColor(rv, R.id.widget_status, statusColorRes)
             rv.setInt(R.id.widget_toggle_btn, "setBackgroundResource", btnBgRes)
-            LanflowControls.applyImageTint(
-                context,
+            palette.applyImageTint(
                 rv,
                 R.id.widget_toggle_icon,
                 if (activeBtn) R.color.widget_btn_active_icon else R.color.widget_btn_idle_icon,
-                appearance,
             )
 
             if (st.state == "running") {
                 rv.setTextViewText(R.id.widget_node, st.node)
                 rv.setTextViewText(R.id.widget_down_speed, st.downSpeed)
                 rv.setTextViewText(R.id.widget_up_speed, st.upSpeed)
-                LanflowControls.applyTextColor(context, rv, R.id.widget_down_speed, R.color.widget_text_primary, appearance)
-                LanflowControls.applyTextColor(context, rv, R.id.widget_up_speed, R.color.widget_text_primary, appearance)
+                palette.applyTextColor(rv, R.id.widget_down_speed, R.color.widget_text_primary)
+                palette.applyTextColor(rv, R.id.widget_up_speed, R.color.widget_text_primary)
             } else {
                 val hint = st.idleHint.ifEmpty { context.getString(R.string.lanflow_widget_default_node) }
                 rv.setTextViewText(R.id.widget_node, hint)
                 rv.setTextViewText(R.id.widget_down_speed, "—")
                 rv.setTextViewText(R.id.widget_up_speed, "—")
-                LanflowControls.applyTextColor(context, rv, R.id.widget_down_speed, R.color.widget_text_secondary, appearance)
-                LanflowControls.applyTextColor(context, rv, R.id.widget_up_speed, R.color.widget_text_secondary, appearance)
+                palette.applyTextColor(rv, R.id.widget_down_speed, R.color.widget_text_secondary)
+                palette.applyTextColor(rv, R.id.widget_up_speed, R.color.widget_text_secondary)
             }
         }
 
@@ -169,7 +188,23 @@ class LanflowWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
     }
 
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        LanflowControls.fullWidgetsPresent = true
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        LanflowControls.fullWidgetsPresent = false
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        LanflowControls.fullWidgetsPresent = null
+    }
+
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        LanflowControls.fullWidgetsPresent = appWidgetIds.isNotEmpty()
         updateWidgets(context, appWidgetManager, appWidgetIds, LanflowControls.currentState(context))
     }
 

@@ -106,6 +106,36 @@ func fdConfig(src []byte, fd int) ([]byte, FDInterface, error) {
 	}
 	// Interfaces are the system's to choose on a phone, not the config's.
 	del(root, "interface-name")
+	// Mobile power/runtime defaults when unset: avoid /proc scans that fail
+	// under Android SELinux, trim geo memory, lengthen idle TCP keep-alives
+	// to reduce cellular radio wakeups, and mark auto-test groups lazy.
+	if child(root, "find-process-mode") == nil {
+		set(root, "find-process-mode", scalar("!!str", "off"))
+	}
+	if child(root, "geodata-loader") == nil {
+		set(root, "geodata-loader", scalar("!!str", "memconservative"))
+	}
+	if child(root, "disable-keep-alive") == nil && child(root, "keep-alive-idle") == nil && child(root, "keep-alive-interval") == nil {
+		set(root, "keep-alive-idle", scalar("!!int", "600"))
+		set(root, "keep-alive-interval", scalar("!!int", "60"))
+	}
+	if groups := child(root, "proxy-groups"); groups != nil && groups.Kind == yaml.SequenceNode {
+		for _, g := range groups.Content {
+			if g.Kind != yaml.MappingNode {
+				continue
+			}
+			typ := child(g, "type")
+			if typ == nil {
+				continue
+			}
+			switch typ.Value {
+			case "url-test", "fallback", "load-balance":
+				if child(g, "lazy") == nil {
+					set(g, "lazy", scalar("!!bool", "true"))
+				}
+			}
+		}
+	}
 	// The VPN gives apps a DNS server that only the TUN's dns-hijack
 	// answers: without Mihomo's DNS, names do not resolve. profile.compose
 	// adds this DNS only when TUN mode is on, which on a phone the VPN is

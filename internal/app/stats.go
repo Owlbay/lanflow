@@ -74,18 +74,19 @@ type statsStore struct {
 	retentionDays int                      // configured retention window (default statsRetentionDays)
 	resetGen      uint64                   // bumps on reset() to guard lazy loads against stale reads
 	dirtyBytes    int64                    // byte delta accumulated since last flush trigger
+	dirtyWake     chan struct{}            // arms deferred periodic flush only when data is dirty
 	flushWake     chan struct{}            // non-blocking wakeup for loop() on large dirty byte delta
 	lastEmit      time.Time                // last TopicStats emit from connection stream
 	emitPending   bool                     // throttled record() change waiting for next TopicStats emit
 	prev          map[string]statsSample   // by connection ID
-	prevSeq  uint64                 // monotonic tick for in-place prev pruning
-	ips      map[string]string      // destination IP → country code
-	gen      uint64                 // bumps on every change; the snapshot cache keys on it
-	cache    map[string]cachedStats
-	rewrite  map[string]bool // past months whose file must be written again (days expired)
-	dayStart time.Time       // cached local midnight start for dayKey
-	dayEnd   time.Time       // cached local next-midnight bound for dayKey
-	dayKey   string          // cached statsDayLayout for [dayStart, dayEnd)
+	prevSeq       uint64                   // monotonic tick for in-place prev pruning
+	ips           map[string]string        // destination IP → country code
+	gen           uint64                   // bumps on every change; the snapshot cache keys on it
+	cache         map[string]cachedStats
+	rewrite       map[string]bool // past months whose file must be written again (days expired)
+	dayStart      time.Time       // cached local midnight start for dayKey
+	dayEnd        time.Time       // cached local next-midnight bound for dayKey
+	dayKey        string          // cached statsDayLayout for [dayStart, dayEnd)
 
 	// histGen bumps when a day other than today changes (load, expiry,
 	// reset, a late sample for yesterday); hist caches the aggregate of a
@@ -128,6 +129,7 @@ func newStatsStore(dir string, now func() time.Time, country func(ip string) str
 		days:          map[string]*statsDay{},
 		diskFiles:     map[string]diskStatsFile{},
 		retentionDays: statsRetentionDays,
+		dirtyWake:     make(chan struct{}, 1),
 		flushWake:     make(chan struct{}, 1),
 		prev:          map[string]statsSample{},
 		ips:           map[string]string{},
@@ -258,6 +260,11 @@ func (s *statsStore) record(conns []model.Connection, now time.Time) bool {
 			s.dirtyBytes = 0
 			select {
 			case s.flushWake <- struct{}{}:
+			default:
+			}
+		} else if s.dirtyWake != nil {
+			select {
+			case s.dirtyWake <- struct{}{}:
 			default:
 			}
 		}
@@ -747,21 +754,36 @@ func (s *statsStore) buildLocked(rangeKey string, now time.Time) model.TrafficSt
 	return st
 }
 
-// loop flushes dirty days every statsFlushInterval (or earlier when dirtyBytes
-// crosses statsDirtyFlushBytes) and once more when ctx ends (Shutdown cancels
-// the root context before waiting for the goroutines, and flushes again itself
-// once the connection stream has stopped).
+// loop flushes dirty days statsFlushInterval after the first dirty write
+// (or earlier when dirtyBytes crosses statsDirtyFlushBytes) and once more
+// when ctx ends. When nothing is dirty, it waits without arming any timer.
 func (s *statsStore) loop(ctx context.Context) {
-	t := time.NewTicker(statsFlushInterval)
-	defer t.Stop()
+	var timer *time.Timer
+	var timerC <-chan time.Time
+	stopTimer := func() {
+		if timer != nil {
+			timer.Stop()
+			timer = nil
+			timerC = nil
+		}
+	}
+	defer stopTimer()
 	for {
 		select {
 		case <-ctx.Done():
 			_ = s.flushLogged()
 			return
-		case <-t.C:
+		case <-s.dirtyWake:
+			if timer == nil {
+				timer = time.NewTimer(statsFlushInterval)
+				timerC = timer.C
+			}
+		case <-timerC:
+			timer = nil
+			timerC = nil
 			_ = s.flushLogged()
 		case <-s.flushWake:
+			stopTimer()
 			_ = s.flushLogged()
 		}
 	}

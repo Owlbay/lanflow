@@ -23,6 +23,7 @@ class LanflowCompactWidgetProvider : AppWidgetProvider() {
             st: WidgetState,
         ) {
             val appearance = st.appearance
+            val palette = LanflowControls.ThemePalette(context, appearance)
             for (id in appWidgetIds) {
                 val rv = RemoteViews(context.packageName, R.layout.widget_lanflow_compact)
                 val cardBg = if (st.state == "running") {
@@ -41,7 +42,7 @@ class LanflowCompactWidgetProvider : AppWidgetProvider() {
                     )
                 }
                 rv.setInt(R.id.widget_compact_root, "setBackgroundResource", cardBg)
-                LanflowControls.applyTextColor(context, rv, R.id.widget_compact_title, R.color.widget_text_primary, appearance)
+                palette.applyTextColor(rv, R.id.widget_compact_title, R.color.widget_text_primary)
 
                 val title = st.title.ifEmpty { context.getString(R.string.lanflow_widget_default_title) }
                 rv.setTextViewText(R.id.widget_compact_title, title)
@@ -72,14 +73,12 @@ class LanflowCompactWidgetProvider : AppWidgetProvider() {
                     }
                 }
                 rv.setImageViewResource(R.id.widget_compact_dot, dotRes)
-                LanflowControls.applyTextColor(context, rv, R.id.widget_compact_sub, subColorRes, appearance)
+                palette.applyTextColor(rv, R.id.widget_compact_sub, subColorRes)
                 rv.setInt(R.id.widget_compact_toggle, "setBackgroundResource", btnBgRes)
-                LanflowControls.applyImageTint(
-                    context,
+                palette.applyImageTint(
                     rv,
                     R.id.widget_compact_toggle_icon,
                     if (activeBtn) R.color.widget_btn_active_icon else R.color.widget_btn_idle_icon,
-                    appearance,
                 )
 
                 LanflowControls.launchAppPendingIntent(context, 300)?.let { pi ->

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"lanflow/internal/controller"
@@ -75,7 +77,12 @@ func (s *Service) applySystemProxy() error {
 	m, owned := s.readMarker()
 	saved := m.Saved
 	if !owned {
-		saved, _ = s.d.sys.Snapshot() // best effort: without it we fall back to Clear
+		// Never snapshot Lanflow's own loopback proxy (e.g. left behind
+		// without a marker): restoring it on exit would lock the system
+		// onto a stopped port.
+		if cur, err := s.d.sys.Get(); err != nil || !isLanflowProxy(cur, port) {
+			saved, _ = s.d.sys.Snapshot() // best effort: without it we fall back to Clear
+		}
 	}
 	if adv.PACMode {
 		url, err := s.startPAC(adv.PACPort)
@@ -86,12 +93,14 @@ func (s *Service) applySystemProxy() error {
 			return fmt.Errorf(i18n.T("开启 PAC 代理失败：%v。内核仍在运行，可以手动把系统代理指向 127.0.0.1:%d。"), err, port)
 		}
 		s.writeMarkerPAC(port, saved, url)
+		s.armProxyGuard()
 		return nil
 	}
 	if err := s.d.sys.Set("127.0.0.1", port, bypass); err != nil {
 		return fmt.Errorf(i18n.T("开启系统代理失败：%v。内核仍在运行，可以手动把系统代理指向 127.0.0.1:%d。"), err, port)
 	}
 	s.writeMarker(port, saved)
+	s.armProxyGuard()
 	s.stopPAC() // PAC mode was turned off: the manual proxy replaced the PAC URL
 	return nil
 }
@@ -144,8 +153,13 @@ func (s *Service) releaseProxy() error {
 	}
 	if len(m.Saved) > 0 {
 		if err := s.d.sys.Restore(m.Saved); err == nil {
-			s.removeMarker()
-			return nil
+			// Verify Restore did not leave the proxy pointing at Lanflow
+			// (e.g. a snapshot taken while our own proxy was still set).
+			if after, gerr := s.d.sys.Get(); gerr != nil || !proxyIsOurs(after, m, port) {
+				s.removeMarker()
+				s.disarmProxyGuard()
+				return nil
+			}
 		}
 	}
 	if m.PAC != "" {
@@ -156,6 +170,7 @@ func (s *Service) releaseProxy() error {
 		return err
 	}
 	s.removeMarker()
+	s.disarmProxyGuard()
 	return nil
 }
 
@@ -183,6 +198,31 @@ func (s *Service) abandonProxy(m proxyMarker, port int) {
 		_ = r.ReleaseDialUp(m.Saved, "127.0.0.1", port, m.PAC)
 	}
 	s.removeMarker()
+	s.disarmProxyGuard()
+}
+
+func (s *Service) armProxyGuard() {
+	if s.d.proxyGuard != nil {
+		s.d.proxyGuard.Arm(s.opt.DataDir)
+	}
+}
+
+func (s *Service) disarmProxyGuard() {
+	if s.d.proxyGuard != nil {
+		s.d.proxyGuard.Disarm()
+	}
+}
+
+func isLanflowProxy(cur sysproxy.State, port int) bool {
+	if port > 0 && cur.Enabled && isLoopback(cur.Host) && cur.Port == port {
+		return true
+	}
+	if cur.PACURL != "" {
+		if u, err := url.Parse(cur.PACURL); err == nil && isLoopback(u.Hostname()) && strings.HasSuffix(u.Path, pacPath) {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveRecovery answers the "recovery" notice: restore = turn the leftover
@@ -237,6 +277,7 @@ func (s *Service) reclaimProxyLocked() {
 	s.state.st.SystemProxy = true
 	s.state.st.PendingRecovery = false
 	s.mu.Unlock()
+	s.armProxyGuard()
 	s.em.emit(TopicStatus)
 }
 

@@ -137,25 +137,29 @@ func runService(args split.Args) {
 		mygo.Network.OnChanged(func(mygo.NetworkStatus) { w.NetworkChanged() })
 	}
 	var cleanup sync.Once
+	var sessionEnding atomic.Bool
+	var stopWatcher func()
 	finish := func() {
 		cleanup.Do(func() {
-			srv.SendUI(rpc.UIQuit, "")
+			if stopWatcher != nil {
+				stopWatcher()
+			}
+			if srv != nil {
+				if sessionEnding.Load() {
+					go srv.SendUI(rpc.UIQuit, "")
+				} else {
+					srv.SendUI(rpc.UIQuit, "")
+				}
+			}
 			offNotices()
-			_ = srv.Close()
+			if srv != nil {
+				_ = srv.Close()
+			}
 			bg.Close()
 			api.Shutdown()
 		})
 	}
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	go func() {
-		<-sigs
-		signaled.Store(true)
-		mygo.App.Quit()
-		// The main thread may be stuck (a system prompt): restore the
-		// proxy and go anyway.
-		time.Sleep(quitWatchdog)
-		log.Printf("lanflow: service: quit did not finish in %s; exiting", quitWatchdog)
+	boundFinish := func() {
 		// finish runs once: when the quit got stuck inside it, this call
 		// waits on that one, so it is bounded too. Restoring the proxy
 		// and stopping the core take well under finishWatchdog.
@@ -166,9 +170,33 @@ func runService(args split.Args) {
 		case <-time.After(finishWatchdog):
 			log.Printf("lanflow: service: cleanup did not finish in %s; exiting without it", finishWatchdog)
 		}
+	}
+	triggerQuit := func() {
+		signaled.Store(true)
+		mygo.App.Quit()
+		// The main thread may be stuck (a system prompt): restore the
+		// proxy and go anyway.
+		time.Sleep(quitWatchdog)
+		log.Printf("lanflow: service: quit did not finish in %s; exiting", quitWatchdog)
+		boundFinish()
 		os.Exit(0)
+	}
+	stopWatcher = startExitWatcher(triggerQuit, func() {
+		sessionEnding.Store(true)
+		signaled.Store(true)
+		boundFinish()
+	})
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigs
+		triggerQuit()
 	}()
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if e.SessionEnding {
+			sessionEnding.Store(true)
+			return
+		}
 		if confirmed.Load() || signaled.Load() {
 			return
 		}
@@ -581,9 +609,9 @@ func runWindow(args split.Args) {
 		// Closing the window ends this process only; any other quit (⌘Q,
 		// the app menu, the tray asking) is 退出澜流 and ends the service
 		// too, after the usual confirmation.
-		if quitting.Load() || closingWindow.Load() || serviceQuitting.Load() || signaled.Load() {
+		if e.SessionEnding || quitting.Load() || closingWindow.Load() || serviceQuitting.Load() || signaled.Load() {
 			quitting.Store(true)
-			if !serviceQuitting.Load() {
+			if !e.SessionEnding && !serviceQuitting.Load() {
 				go detach() // at once: a new window may be asked for meanwhile
 			}
 			return

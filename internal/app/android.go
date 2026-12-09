@@ -1,9 +1,11 @@
 package app
 
 import (
+	"errors"
 	"slices"
 	"time"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/platform/tunnel"
 )
@@ -139,6 +141,9 @@ func (s *Service) pushAndroidNotification(force bool) {
 	if s.d.android == nil {
 		return
 	}
+	if !force && s.screenOff.Load() {
+		return
+	}
 	now := s.d.now()
 	s.mu.Lock()
 	st := s.state.st
@@ -238,7 +243,50 @@ func (s *Service) handleAndroidCommand(cmd string) {
 		}
 		_ = s.SetMode(next)
 	case "refresh_status":
+		s.mu.Lock()
+		s.hasExtState = false
+		s.mu.Unlock()
 		s.pushAndroidExternalState()
+	case "screen_off":
+		s.setScreenOff(true)
+	case "screen_on":
+		s.setScreenOff(false)
+	}
+}
+
+func (s *Service) setScreenOff(off bool) {
+	if s.screenOff.Swap(off) == off {
+		return
+	}
+	s.reconcileStreams()
+	if !off {
+		s.wakeRefresh()
+		if s.running() {
+			s.pushAndroidNotification(true)
+			s.pushAndroidExternalState()
+		}
+	}
+}
+
+// AndroidResumed handles foregrounding of the Android UI without treating an
+// activity switch as a sleep wake (which would flush DNS and close active
+// connections across all apps).
+func (s *Service) AndroidResumed() {
+	s.setScreenOff(false)
+	s.signalGeoAutoUpdate()
+	if s.d.android != nil {
+		s.goBackground(s.refreshAndroidBattery)
+		s.pushAndroidNotification(true)
+		s.pushAndroidExternalState()
+	}
+	if s.running() {
+		if !s.d.mgr.Running() {
+			s.goBackground(func() {
+				s.handleCrash(errors.New(i18n.T("核心进程已退出")))
+			})
+		} else {
+			s.goBackground(s.fetchYou)
+		}
 	}
 }
 
@@ -246,23 +294,40 @@ func (s *Service) pushAndroidExternalState() {
 	if s.d.android == nil {
 		return
 	}
-	s.mu.RLock()
+	s.mu.Lock()
 	st := s.state.st
 	px := s.state.proxies
 	app := s.state.settings.Appearance
-	s.mu.RUnlock()
-
 	group := px.MainGroup
 	if st.Mode == model.ModeGlobal {
 		group = "GLOBAL"
 	}
 	node := resolveNodeMap(groupIndex(px), group)
-	s.d.android.UpdateExternalState(tunnel.ExternalState{
+	ext := tunnel.ExternalState{
 		Core:       st.Core,
 		Mode:       st.Mode,
 		Node:       node,
 		Up:         st.Up,
 		Down:       st.Down,
 		Appearance: app,
-	})
+	}
+	if s.hasExtState {
+		if ext == s.lastExtState {
+			s.mu.Unlock()
+			return
+		}
+		if s.screenOff.Load() &&
+			ext.Core == s.lastExtState.Core &&
+			ext.Mode == s.lastExtState.Mode &&
+			ext.Node == s.lastExtState.Node &&
+			ext.Appearance == s.lastExtState.Appearance {
+			s.mu.Unlock()
+			return
+		}
+	}
+	s.lastExtState = ext
+	s.hasExtState = true
+	s.mu.Unlock()
+
+	s.d.android.UpdateExternalState(ext)
 }

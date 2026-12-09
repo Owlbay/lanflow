@@ -64,18 +64,26 @@ type Service struct {
 	em    *emitter
 
 	// streams of the running core (guarded by mu)
-	streamCtx    context.Context // parent of every stream; nil while stopped
-	streamCancel context.CancelFunc
-	logsCancel   context.CancelFunc
-	logsDone     chan struct{} // closed when the current log stream returned
-	connsCancel  context.CancelFunc
-	connsDone    chan struct{} // closed when the current connections stream returned
-	streamWG     sync.WaitGroup
-	background   atomic.Bool // the window is out of sight (SetBackground, streams.go)
-	trimming     atomic.Bool // a background memory trim is running (SetBackground)
-	notifyBusy   atomic.Bool // an Android notification update is in flight (android.go)
-	notifyAgain  atomic.Bool // a forced update came while one was in flight
-	lastNotify   time.Time   // last Android notification update (guarded by mu)
+	streamCtx     context.Context // parent of every stream; nil while stopped
+	streamCancel  context.CancelFunc
+	trafficCancel context.CancelFunc
+	trafficDone   chan struct{} // closed when the current traffic stream returned
+	logsCancel    context.CancelFunc
+	logsDone      chan struct{} // closed when the current log stream returned
+	connsCancel   context.CancelFunc
+	connsDone     chan struct{} // closed when the current connections stream returned
+	streamWG      sync.WaitGroup
+	refreshWake   chan struct{} // wakes refreshLoop immediately on foreground/screen-on
+	watchWake     chan struct{} // wakes watchSystem immediately on foreground
+	background    atomic.Bool   // the window is out of sight (SetBackground, streams.go)
+	screenOff     atomic.Bool   // Android screen is off (LanflowVpnService screen receiver)
+	androidLogDim atomic.Bool   // Android screen-off throttled Mihomo log-level to warning
+	trimming      atomic.Bool   // a background memory trim is running (SetBackground)
+	notifyBusy    atomic.Bool   // an Android notification update is in flight (android.go)
+	notifyAgain   atomic.Bool   // a forced update came while one was in flight
+	lastNotify    time.Time     // last Android notification update (guarded by mu)
+	lastExtState  tunnel.ExternalState
+	hasExtState   bool
 
 	probeMu    sync.Mutex // debounces the automatic main-exit probe
 	selMu      sync.Mutex // guards selections (selections.go)
@@ -121,8 +129,8 @@ type Service struct {
 	crashWin          time.Duration
 	crashMaxTries     int
 	crashHealthyAfter time.Duration
-	crashDelayFirst   bool                                      // tests: also delay attempt 0 through afterFunc
-	crashBackoffHook  func(attempt int, delay time.Duration)    // tests: observe scheduled backoff
+	crashDelayFirst   bool                                   // tests: also delay attempt 0 through afterFunc
+	crashBackoffHook  func(attempt int, delay time.Duration) // tests: observe scheduled backoff
 	drainWait         time.Duration
 	drainPoll         time.Duration
 	drainCloseTimeout time.Duration
@@ -338,6 +346,8 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 		probeExitMu: newProbeGate(),
 		em:          newEmitter(),
 		geoUpd:      geoUpdateState{checkCh: make(chan struct{}, 1)},
+		refreshWake: make(chan struct{}, 1),
+		watchWake:   make(chan struct{}, 1),
 	}
 	s.vault.Store(vault)
 	nw.clock = func() time.Time { return s.d.now() }
@@ -476,13 +486,19 @@ func (s *Service) run() {
 	s.goBackground(s.autoUpdateLoop)
 	s.goBackground(s.watchSystem)
 	s.goBackground(s.configSyncLoop)
-	s.goBackground(s.watchCoexist)
-	s.goBackground(s.watchTailscale)
+	if s.d.vpnDetect != nil {
+		s.goBackground(s.watchCoexist)
+	}
+	if s.d.tsDetect != nil {
+		s.goBackground(s.watchTailscale)
+	}
 	s.goBackground(s.bootstrap)
-	s.goBackground(s.coreUpdateLoop)
+	if !onAndroid() {
+		s.goBackground(s.coreUpdateLoop)
+		s.goBackground(s.captureLoop)
+	}
 	s.goBackground(s.geoAutoUpdateLoop)
 	s.goBackground(func() { s.stats.loop(s.rootCtx) })
-	s.goBackground(s.captureLoop)
 	if s.d.android != nil {
 		s.goBackground(s.refreshAndroidBattery)
 		s.goBackground(s.watchAndroidCommands)
@@ -1224,11 +1240,12 @@ func (s *Service) Shutdown() {
 		hadCore := s.state.st.Core == model.CoreRunning || s.state.st.Core == model.CoreStarting
 		port, lan := s.state.st.MixedPort, s.state.st.AllowLAN
 		s.mu.Unlock()
-		if ours {
+		if ours || s.markerExists() {
 			if err := s.releaseProxy(); err != nil {
 				s.alog.Errorf("quit: restore the system proxy: %v", err)
 			}
 		}
+		s.disarmProxyGuard()
 		s.stopPAC()
 		s.releaseDNS()
 		s.captureShutdown()

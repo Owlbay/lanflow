@@ -97,7 +97,17 @@ type topicPage interface{ Topics() []app.Topic }
 // shellTopics are the topics the shell's own parts draw: the sidebar's
 // status bar and badge (Status), the queued notices (Notice) and the
 // language and appearance (Settings). They rebuild whatever page shows.
-var shellTopics = []app.Topic{app.TopicStatus, app.TopicTraffic, app.TopicNotice, app.TopicSettings, app.TopicCapture}
+var (
+	shellTopics      = []app.Topic{app.TopicStatus, app.TopicTraffic, app.TopicNotice, app.TopicSettings, app.TopicCapture}
+	phoneShellTopics = []app.Topic{app.TopicStatus, app.TopicNotice, app.TopicSettings}
+)
+
+func (s *Shell) baseTopics() []app.Topic {
+	if s.opts.Phone {
+		return phoneShellTopics
+	}
+	return shellTopics
+}
 
 // Shell is the state of the main window.
 type Shell struct {
@@ -321,8 +331,9 @@ func (s *Shell) getPage(id env.Page) pageView {
 	}
 	var topicSet map[app.Topic]bool
 	if tp, ok := created.(topicPage); ok {
-		topicSet = make(map[app.Topic]bool, len(shellTopics)+len(tp.Topics()))
-		for _, t := range shellTopics {
+		base := s.baseTopics()
+		topicSet = make(map[app.Topic]bool, len(base)+len(tp.Topics()))
+		for _, t := range base {
 			topicSet[t] = true
 		}
 		for _, t := range tp.Topics() {
@@ -368,6 +379,11 @@ func (s *Shell) Attach(win *mygo.Window) {
 	win.OnShow(func() { s.setBackground(false) })
 	win.OnRestore(func() { s.setBackground(false) })
 }
+
+// SetBackground updates the shell and service background visibility state.
+// Phone builds wire OS suspend/resume events here directly because phone
+// windows do not emit desktop hide/minimize events.
+func (s *Shell) SetBackground(hidden bool) { s.setBackground(hidden) }
 
 // setBackground passes the window's visibility to a service that adapts
 // to it (the real one does, the fake does not), and tells the pages that
@@ -443,8 +459,9 @@ func (s *Shell) Redraw() {
 // each frame builds the whole page. The first change after a quiet spell
 // draws at once; the rest of the window waits for the next slot.
 const (
-	redrawActive = 250 * time.Millisecond
-	redrawIdle   = time.Second
+	redrawActive      = 250 * time.Millisecond
+	redrawActivePhone = 500 * time.Millisecond
+	redrawIdle        = time.Second
 )
 
 // redrawData asks for a frame for a change of the service's data, rate
@@ -454,6 +471,9 @@ func (s *Shell) redrawData() {
 		return
 	}
 	gap := redrawActive
+	if s.opts.Phone {
+		gap = redrawActivePhone
+	}
 	if !s.active.Load() {
 		gap = redrawIdle
 	}
@@ -569,7 +589,7 @@ func (s *Shell) wants(t app.Topic) bool {
 	if !set[t] {
 		return false
 	}
-	if g, ok := pv.(topicGate); ok && !slices.Contains(shellTopics, t) {
+	if g, ok := pv.(topicGate); ok && !slices.Contains(s.baseTopics(), t) {
 		return g.Wants(t)
 	}
 	return true
