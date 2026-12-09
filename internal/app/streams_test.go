@@ -129,6 +129,27 @@ func (c *countRulesCtrl) Rules(ctx context.Context) ([]controller.Rule, error) {
 	return c.ctrlClient.Rules(ctx)
 }
 
+// waitEmitterIdle waits until every coalesce window has ended, so every
+// trailing callback has been delivered. A fixed sleep is not enough on a
+// slow runner: a window's trailing callback (an emission merged into it)
+// can come after the sleep and be counted in the next step.
+func waitEmitterIdle(t *testing.T, e *emitter) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		e.mu.Lock()
+		n := len(e.timers)
+		e.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("emitter still has %d open windows", n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // TestMetricsDoNotEmitTopicStatus: high-frequency traffic, memory and
 // connection updates emit TopicTraffic / TopicMetrics / TopicConns without
 // triggering TopicStatus.
@@ -162,8 +183,8 @@ func TestMetricsDoNotEmitTopicStatus(t *testing.T) {
 		return false
 	}
 
-	// Wait past any startup coalesce window, then clear recorded topics.
-	time.Sleep(coalesceWindow + 40*time.Millisecond)
+	// Wait out any startup coalesce window, then clear recorded topics.
+	waitEmitterIdle(t, h.s.em)
 	mu.Lock()
 	clear(seen)
 	mu.Unlock()
@@ -184,7 +205,7 @@ func TestMetricsDoNotEmitTopicStatus(t *testing.T) {
 		t.Fatalf("missing expected metric topics: %+v", seen)
 		mu.Unlock()
 	}
-	time.Sleep(coalesceWindow + 40*time.Millisecond)
+	waitEmitterIdle(t, h.s.em) // trailing callbacks delivered
 	mu.Lock()
 	statusCount := seen[TopicStatus]
 	clear(seen)
@@ -203,7 +224,7 @@ func TestMetricsDoNotEmitTopicStatus(t *testing.T) {
 	if !waitUntil(func() bool { return seen[TopicConns] >= 1 }) {
 		t.Fatal("TopicConns not emitted")
 	}
-	time.Sleep(coalesceWindow + 40*time.Millisecond)
+	waitEmitterIdle(t, h.s.em) // trailing callbacks delivered
 	mu.Lock()
 	defer mu.Unlock()
 	if seen[TopicMetrics] != 0 || seen[TopicStatus] != 0 {

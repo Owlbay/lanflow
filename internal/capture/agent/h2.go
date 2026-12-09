@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
 	"strconv"
 	"sync"
 
@@ -290,18 +291,33 @@ func (p *h2Parser) reset(id uint32, code http2.ErrCode) {
 	p.server(id, h2event{rst: "RST_STREAM " + code.String()})
 }
 
-// closeOpen finishes the streams open now (the server's side has ended).
+// closeOpen finishes the streams whose response is not over (the server's
+// side has ended). A stream already answered stays: the request side may
+// be behind and its body still to come, which would otherwise be dropped,
+// and its record, finished with the response, must not take an error. A
+// stream being replayed (register holds s.mu) is judged once that is done.
 func (p *h2Parser) closeOpen() {
 	p.mu.Lock()
-	ss := p.streams
-	p.streams = map[uint32]*h2stream{}
+	ss := make(map[uint32]*h2stream, len(p.streams))
+	maps.Copy(ss, p.streams)
 	p.mu.Unlock()
-	for _, s := range ss {
-		p.c.finish(s.rec, "连接已关闭")
+	for id, s := range ss {
+		s.mu.Lock()
+		p.mu.Lock()
+		open := !s.respDone && p.streams[id] == s
+		if open {
+			delete(p.streams, id)
+		}
+		p.mu.Unlock()
+		s.mu.Unlock()
+		if open {
+			p.c.finish(s.rec, "连接已关闭")
+		}
 	}
 }
 
-// abort finishes every open stream (parse failure or end of connection).
+// abort finishes every stream still waiting for its response (parse
+// failure or end of connection) and forgets the rest.
 func (p *h2Parser) abort(msg string) {
 	p.mu.Lock()
 	ss := p.streams
@@ -309,6 +325,12 @@ func (p *h2Parser) abort(msg string) {
 	p.parked, p.parkedN = map[uint32][]h2event{}, 0
 	p.mu.Unlock()
 	for _, s := range ss {
+		s.mu.Lock()
+		answered := s.respDone // finished with its response already
+		s.mu.Unlock()
+		if answered {
+			continue
+		}
 		if msg == "" || msg == "HTTP/2 解析中止：EOF" {
 			p.c.finish(s.rec, "连接已关闭")
 		} else {
