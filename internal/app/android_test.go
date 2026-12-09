@@ -704,6 +704,14 @@ type androidPowerCtrl struct {
 	flushDNSN  int
 }
 
+// conns reads the fake controller's open /connections streams, under its
+// own lock (fakeCtrl.mu), not androidPowerCtrl.mu.
+func (c *androidPowerCtrl) conns() int {
+	c.fakeCtrl.mu.Lock()
+	defer c.fakeCtrl.mu.Unlock()
+	return c.fakeCtrl.connActive
+}
+
 func (c *androidPowerCtrl) CloseAllConnections(ctx context.Context) error {
 	c.mu.Lock()
 	c.closeAllN++
@@ -786,7 +794,7 @@ func TestAndroidScreenOffPausesStreamsAndNotifications(t *testing.T) {
 	waitCond("foreground streams active", func() bool {
 		ctrl.mu.Lock()
 		defer ctrl.mu.Unlock()
-		return ctrl.trfActive == 1 && ctrl.logsActive == 1 && ctrl.fakeCtrl.connActive == 1
+		return ctrl.trfActive == 1 && ctrl.logsActive == 1 && ctrl.conns() == 1
 	})
 
 	// Background + screen_off pauses /traffic, /logs, and /connections.
@@ -795,7 +803,7 @@ func TestAndroidScreenOffPausesStreamsAndNotifications(t *testing.T) {
 	waitCond("streams paused on bg+screen_off", func() bool {
 		ctrl.mu.Lock()
 		defer ctrl.mu.Unlock()
-		return ctrl.trfActive == 0 && ctrl.logsActive == 0 && ctrl.fakeCtrl.connActive == 0
+		return ctrl.trfActive == 0 && ctrl.logsActive == 0 && ctrl.conns() == 0
 	})
 
 	ah.mu.Lock()
@@ -825,7 +833,7 @@ func TestAndroidScreenOffPausesStreamsAndNotifications(t *testing.T) {
 	waitCond("connections resumed on screen_on", func() bool {
 		ctrl.mu.Lock()
 		defer ctrl.mu.Unlock()
-		return ctrl.fakeCtrl.connActive == 1 && ctrl.trfActive == 0 && ctrl.logsActive == 0
+		return ctrl.conns() == 1 && ctrl.trfActive == 0 && ctrl.logsActive == 0
 	})
 	waitCond("notification pushed on screen_on", func() bool {
 		ah.mu.Lock()
