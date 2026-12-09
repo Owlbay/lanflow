@@ -21,10 +21,10 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 
 	ui.Column(c).Radius(10).Background(bg).Border(1, border).Clip().Shrink(1).MinHeight(0).Children(func() {
 		if !st.HasSubscriptions {
-			ui.Column(c).Padding(16, 14).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
+			ui.Column(c).Padding(16, 12).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
 				ui.Box(c).TextColor(t.TextMuted).Children(func() { k.Icon(c, "subs", 22) })
 				ui.Text(c, i18n.T("还没有订阅")).FontSize(13).FontWeight(600)
-				ui.Text(c, i18n.T("导入订阅或添加节点后，即可在此快速切换")).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center)
+				ui.Text(c, i18n.T("导入订阅或添加节点后，即可在此快速切换")).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
 				if ui.PrimaryButton(c, i18n.T("打开澜流导入")).Clicked() {
 					p.openWindow("")
 				}
@@ -32,10 +32,10 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 			return
 		}
 		if !run {
-			ui.Column(c).Padding(16, 14).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
+			ui.Column(c).Padding(16, 12).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
 				ui.Box(c).TextColor(t.TextMuted).Children(func() { k.Icon(c, "power", 22) })
 				ui.Text(c, i18n.T("内核未启动")).FontSize(13).FontWeight(600)
-				ui.Text(c, i18n.T("启动内核后可浏览与切换节点")).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center)
+				ui.Text(c, i18n.T("启动内核后可浏览与切换节点")).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
 				if st.Core == model.CoreStarting {
 					ui.Spinner(c).Label(i18n.T("启动中…"))
 				} else if ui.PrimaryButton(c, i18n.T("启动内核")).Disabled(st.Core == model.CoreMissing).Clicked() {
@@ -48,8 +48,8 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 		groups := visibleTrayGroups(px, st)
 		g, ok := p.activeGroup(groups, px, st)
 		if !ok {
-			ui.Column(c).Padding(16, 14).Gap(4).AlignItems(ui.Center).FillWidth().Children(func() {
-				ui.Text(c, i18n.T("暂无可用代理组")).FontSize(12.5).TextColor(t.TextMuted)
+			ui.Column(c).Padding(16, 12).Gap(4).AlignItems(ui.Center).FillWidth().Children(func() {
+				ui.Text(c, i18n.T("暂无可用代理组")).FontSize(13).TextColor(t.TextMuted)
 			})
 			return
 		}
@@ -85,11 +85,11 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 		}
 
 		// Active group header row
-		ui.Row(c).Padding(7, 10, 5, 10).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Row(c).Padding(8, 10, 6, 10).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					p.groupIcon(c, g.Icon)
-					ui.Text(c, g.Name).FontSize(12.5).FontWeight(600).SingleLine().Shrink(1).MinWidth(0).Tooltip(g.Name)
+					ui.Text(c, g.Name).FontSize(13).FontWeight(600).SingleLine().Shrink(1).MinWidth(0).Tooltip(g.Name)
 					ui.Box(c).Shrink(0).Children(func() { k.Tag(c, env.GroupTypeName(g.Type), "gray") })
 					if g.Name == px.MainGroup {
 						ui.Box(c).Shrink(0).Children(func() { k.Tag(c, i18n.T("主"), "accent") })
@@ -99,10 +99,10 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 				if now != "" {
 					summary = i18n.Tn(len(g.All), "当前：%s · %d 个节点", now, len(g.All))
 				}
-				ui.Text(c, summary).FontSize(10.5).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).Tooltip(summary)
+				ui.Text(c, summary).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).Tooltip(summary)
 			})
 
-			ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
 				if now != "" {
 					loc := ui.ButtonBase(c.Key("tray-locate")).Size(24, 24).Radius(6).Center().
 						Label(i18n.T("定位当前节点")).Tooltip(i18n.T("定位当前节点")).Cursor(ui.CursorPointer).TextColor(t.TextMuted)
@@ -184,7 +184,7 @@ func (p *trayPanel) groupStrip(c *ui.Context, t *ui.Theme, border ui.Color, grou
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 						for _, gr := range groups {
 							cur := gr.Name == active && !p.groupView
-							pill := ui.ButtonBase(c.Key("tg:"+gr.Name)).Height(25).Padding(0, 8).Gap(5).Radius(7).
+							pill := ui.ButtonBase(c.Key("tg:"+gr.Name)).Height(25).Padding(0, 8).Gap(6).Radius(8).
 								AlignItems(ui.Center).Shrink(0).Label(gr.Name).Cursor(ui.CursorPointer)
 							tip := gr.Name + " · " + env.GroupTypeName(gr.Type)
 							if gr.Now != "" {
@@ -201,12 +201,12 @@ func (p *trayPanel) groupStrip(c *ui.Context, t *ui.Theme, border ui.Color, grou
 							}
 							pill.Children(func() {
 								p.groupIcon(c, gr.Icon)
-								lbl := ui.Text(c, gr.Name).FontSize(11.5).SingleLine().MaxWidth(112)
+								lbl := ui.Text(c, gr.Name).FontSize(12).SingleLine().MaxWidth(112)
 								if cur {
 									lbl.FontWeight(600).TextColor(t.Accent)
 								}
 								if gr.Name == mainName && !cur {
-									ui.Box(c).Size(5, 5).Radius(3).Background(t.Accent.Alpha(0.7)).Shrink(0)
+									ui.Box(c).Size(5, 5).Radius(999).Background(t.Accent.Alpha(0.7)).Shrink(0)
 								}
 							})
 							if cur && p.revealGroup {
@@ -225,7 +225,7 @@ func (p *trayPanel) groupStrip(c *ui.Context, t *ui.Theme, border ui.Color, grou
 			if p.groupView {
 				btnLabel = i18n.T("返回节点列表")
 			}
-			allBtn := ui.ButtonBase(c.Key("tray-groups-toggle")).Height(25).Padding(0, 7).Gap(4).Radius(7).
+			allBtn := ui.ButtonBase(c.Key("tray-groups-toggle")).Height(25).Padding(0, 8).Gap(4).Radius(8).
 				AlignItems(ui.Center).Shrink(0).Label(btnLabel).Tooltip(btnLabel).Cursor(ui.CursorPointer)
 			if p.groupView {
 				allBtn.Background(t.Accent.Alpha(0.16)).Border(1, t.Accent.Alpha(0.42)).TextColor(t.Accent)
@@ -237,7 +237,7 @@ func (p *trayPanel) groupStrip(c *ui.Context, t *ui.Theme, border ui.Color, grou
 			}
 			allBtn.Children(func() {
 				k.Icon(c, "layers", 12)
-				ui.Text(c, fmt.Sprintf("%d", len(groups))).FontSize(10.5).FontWeight(500).FontFeatures("tnum").SingleLine()
+				ui.Text(c, fmt.Sprintf("%d", len(groups))).FontSize(11).FontWeight(500).FontFeatures("tnum").SingleLine()
 			})
 			if allBtn.Clicked() {
 				p.groupView = !p.groupView
@@ -249,13 +249,13 @@ func (p *trayPanel) groupStrip(c *ui.Context, t *ui.Theme, border ui.Color, grou
 
 func (p *trayPanel) allGroupsBrowser(c *ui.Context, t *ui.Theme, border ui.Color, groups []model.ProxyGroup, active string, px model.ProxySnapshot, maxRows int, pendingGroup, pendingNode string) {
 	k := kit{}
-	ui.Row(c).Padding(7, 10, 5, 10).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+	ui.Row(c).Padding(8, 10, 6, 10).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 		ui.Box(c).TextColor(t.Accent).Shrink(0).Children(func() { k.Icon(c, "layers", 13) })
-		ui.Text(c, i18n.T("全部代理组")).FontSize(12.5).FontWeight(600).SingleLine()
-		ui.Text(c, fmt.Sprintf("%d", len(groups))).FontSize(10.5).Padding(1, 5).Radius(999).
+		ui.Text(c, i18n.T("全部代理组")).FontSize(13).FontWeight(600).SingleLine()
+		ui.Text(c, fmt.Sprintf("%d", len(groups))).FontSize(11).Padding(1, 6).Radius(999).
 			Background(t.TextMuted.Alpha(0.14)).TextColor(t.TextMuted).FontFeatures("tnum").Shrink(0)
 		ui.Spacer(c)
-		backBtn := ui.ButtonBase(c.Key("tray-groups-back")).Padding(2, 7).Radius(6).Center().
+		backBtn := ui.ButtonBase(c.Key("tray-groups-back")).Padding(2, 8).Radius(6).Center().
 			Label(i18n.T("返回")).Tooltip(i18n.T("返回节点列表")).Cursor(ui.CursorPointer).TextColor(t.TextMuted)
 		if backBtn.Hovered() {
 			backBtn.Background(t.SurfaceHover).TextColor(t.Text)
@@ -313,7 +313,7 @@ func (p *trayPanel) groupBrowserRow(c *ui.Context, t *ui.Theme, gr model.ProxyGr
 		}
 
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				nameEl := ui.Text(c, gr.Name).FontSize(12).SingleLine().Shrink(1).MinWidth(0).Tooltip(gr.Name)
 				if cur {
 					nameEl.FontWeight(600).TextColor(t.Accent)
@@ -325,10 +325,10 @@ func (p *trayPanel) groupBrowserRow(c *ui.Context, t *ui.Theme, gr model.ProxyGr
 				}
 			})
 			meta := i18n.Tn(len(gr.All), "%s · %d 个节点", env.GroupTypeName(gr.Type), len(gr.All))
-			ui.Text(c, meta).FontSize(10.5).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(c, meta).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 		})
 
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			if now == "" {
 				ui.Text(c, "—").FontSize(11).TextColor(t.TextMuted).SingleLine()
 			} else {
@@ -416,9 +416,9 @@ func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, n
 		}
 		sel.Row().Grow(1).Shrink(1).Gap(8).AlignItems(ui.Center).Children(func() {
 			if selectable {
-				radio := ui.Box(c).Size(10, 10).Radius(5).Shrink(0)
+				radio := ui.Box(c).Size(10, 10).Radius(999).Shrink(0)
 				if cur {
-					radio.Border(3, t.Accent).Background(t.Background)
+					radio.Border(3, t.Accent).Background(t.Background) // design-ok: 单选框的选中环
 				} else {
 					radio.Border(1.5, t.TextMuted.Alpha(0.55))
 				}
@@ -427,7 +427,7 @@ func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, n
 				if cur {
 					dotCol = t.Accent
 				}
-				ui.Box(c).Size(6, 6).Radius(3).Background(dotCol).Shrink(0)
+				ui.Box(c).Size(6, 6).Radius(999).Background(dotCol).Shrink(0)
 			}
 
 			ui.Column(c).Grow(1).Shrink(1).Gap(1).Children(func() {
@@ -437,7 +437,7 @@ func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, n
 				}
 				meta := trayNodeMeta(n, pr, groupNames)
 				if meta != "" {
-					ui.Text(c, meta).FontSize(10.5).TextColor(t.TextMuted).SingleLine().Shrink(1)
+					ui.Text(c, meta).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1)
 				}
 			})
 		})
@@ -446,7 +446,7 @@ func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, n
 		}
 
 		// Delay pill button (click tests this single node)
-		delayBtn := ui.ButtonBase(c.Key("delay")).Padding(2, 7).Radius(999).Center().Shrink(0).
+		delayBtn := ui.ButtonBase(c.Key("delay")).Padding(2, 8).Radius(999).Center().Shrink(0).
 			Label(i18n.Tf("测试 %s 延迟", n)).Tooltip(i18n.T("测试该节点延迟")).Disabled(pr.Testing).Cursor(ui.CursorPointer)
 		if pr.Testing {
 			delayBtn.Background(t.TextMuted.Alpha(0.10))

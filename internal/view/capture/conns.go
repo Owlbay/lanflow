@@ -164,7 +164,7 @@ func (p *Page) connDetail(c *ui.Context, t *ui.Theme, f model.CaptureFlow, st mo
 	cn := p.conns[f.ID]
 	p.wide = false // nothing here needs the room
 	p.panel(c, t, "cdetail", func() {
-		ui.Row(c).Padding(12, 14, 6, 14).Gap(6).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).Padding(12, 12, 6, 12).Gap(6).AlignItems(ui.Start).Children(func() {
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
 				ui.Text(c, f.Host).Bold().FontSize(12).Selectable()
 				state := i18n.T("进行中")
@@ -175,7 +175,7 @@ func (p *Page) connDetail(c *ui.Context, t *ui.Theme, f model.CaptureFlow, st mo
 			})
 			p.closeButton(c)
 		})
-		ui.Scroll(c).Grow(1).Padding(6, 14, 14, 14).Gap(8).Selectable().Children(func() {
+		ui.Scroll(c).Grow(1).Padding(6, 12, 12, 12).Gap(8).Selectable().Children(func() {
 			p.decryptCard(c, t, f, st)
 			kv(c, t, i18n.T("程序"), env.Dash(cn.Process))
 			if cn.ProcessPath != "" {

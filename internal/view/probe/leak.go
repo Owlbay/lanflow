@@ -174,7 +174,7 @@ func (p *Page) leakRow(c *ui.Context, t *ui.Theme, it model.LeakItem, tun bool) 
 				place := env.SettingsPlace(key)
 				l := e.GoLink(c, i18n.Tf("前往%s", place), i18n.Tf("%s：前往%s", name, place), env.Settings, key)
 				if e.Phone {
-					l.Padding(15, 0)
+					l.Padding(16, 0)
 				}
 			}
 		})
@@ -185,7 +185,7 @@ func (p *Page) leakRow(c *ui.Context, t *ui.Theme, it model.LeakItem, tun bool) 
 		parts.Panel(func() {
 			panel := ui.Column(c).Gap(4).Padding(0, 12, 10, 40)
 			if e.Phone {
-				panel.Padding(0, 14, 12, 34)
+				panel.Padding(0, 12, 12, 32)
 			}
 			panel.Children(func() {
 				if len(it.Rows) > 0 {

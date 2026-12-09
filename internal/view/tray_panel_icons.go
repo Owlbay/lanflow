@@ -23,7 +23,7 @@ func (p *trayPanel) groupIcon(c *ui.Context, ref string) {
 			return
 		}
 	}
-	ui.Image(c, src).Size(trayGroupIconSz, trayGroupIconSz).Shrink(0).Radius(3)
+	ui.Image(c, src).Size(trayGroupIconSz, trayGroupIconSz).Shrink(0).Radius(4)
 }
 
 func (p *trayPanel) loadIcon(ref string) ui.ImageSource {

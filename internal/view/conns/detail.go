@@ -27,9 +27,9 @@ func (p *Page) detail(c *ui.Context, t *ui.Theme, cn model.Connection, active bo
 // the back button above it closes it and the buttons are a finger's size.
 func (p *Page) detailBody(c *ui.Context, t *ui.Theme, cn model.Connection, active, phone bool) {
 	e := p.e
-	sc := ui.Scroll(c).Grow(1).Padding(14, 16).Gap(12)
+	sc := ui.Scroll(c).Grow(1).Padding(12, 16).Gap(12)
 	if phone {
-		sc.Basis(0).MinHeight(0).Padding(14, 16, 24, 16).Gap(14)
+		sc.Basis(0).MinHeight(0).Padding(12, 16, 24, 16).Gap(12)
 	}
 	sc.Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Start).Children(func() {

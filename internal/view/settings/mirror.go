@@ -181,7 +181,7 @@ func (p *Page) phoneMirror(c *ui.Context, s model.Settings) {
 func phoneMirrorResult(c *ui.Context, k env.Kit, r model.MirrorTest, inUse bool) bool {
 	t := c.Theme()
 	name := mirrorLabel(r.URL)
-	row := ui.ButtonBase(c.Key("mirror-result:"+r.URL)).Row().MinHeight(env.TouchSize).Padding(8, 14).Gap(10).AlignItems(ui.Center).FillWidth().
+	row := ui.ButtonBase(c.Key("mirror-result:"+r.URL)).Row().MinHeight(env.TouchSize).Padding(8, 12).Gap(10).AlignItems(ui.Center).FillWidth().
 		Label(name).Role(ui.RoleRadio).Checked(inUse).Disabled(r.Ms <= 0).Cursor(ui.CursorPointer)
 	if row.Pressed() {
 		row.Background(t.SurfaceHover)

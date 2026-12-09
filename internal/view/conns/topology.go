@@ -39,10 +39,6 @@ const (
 	topoFPS = 60
 )
 
-// topoRouteColors colour the routes after the main one, as the exit map
-// does (overview.routeColors: 系统紫、粉、青、橙).
-var topoRouteColors = []ui.Color{ui.Hex("#AF52DE"), ui.Hex("#FF2D55"), ui.Hex("#30B0C7"), ui.Hex("#FF9500")}
-
 type topoWeightKey struct {
 	isLink bool
 	c1     Column
@@ -321,7 +317,7 @@ func routeColor(route string, g *Graph, t *ui.Theme) ui.Color {
 			if i == 0 {
 				return t.Accent
 			}
-			return topoRouteColors[(i-1)%len(topoRouteColors)]
+			return env.RouteColors[(i-1)%len(env.RouteColors)]
 		}
 	}
 	return t.TextMuted

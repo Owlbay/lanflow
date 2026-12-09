@@ -15,10 +15,8 @@ import (
 	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 )
-
-// routeColors are the colors of the routes after the main one (系统紫、粉、青、橙).
-var routeColors = []ui.Color{ui.Hex("#AF52DE"), ui.Hex("#FF2D55"), ui.Hex("#30B0C7"), ui.Hex("#FF9500")}
 
 // dest is one destination country of a route.
 type dest struct {
@@ -176,7 +174,7 @@ func (p *Page) routes(now time.Time) []route {
 		if i == 0 || r.Main {
 			r.color = ui.Color{}
 		} else {
-			r.color = routeColors[k%len(routeColors)]
+			r.color = env.RouteColors[k%len(env.RouteColors)]
 			k++
 		}
 		seen[r.Group] = true

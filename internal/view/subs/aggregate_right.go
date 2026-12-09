@@ -29,16 +29,16 @@ func (p *Page) aggRight(c *ui.Context, subs []model.Subscription) {
 	}, func() {
 		switch {
 		case d.previewing:
-			ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(60, 0).Children(func() {
+			ui.Column(c).Gap(8).AlignItems(ui.Center).Padding(64, 0).Children(func() {
 				ui.Spinner(c).Size(18, 18)
-				ui.Text(c, i18n.T("正在下载来源并生成配置…")).FontSize(12.5).TextColor(t.TextMuted)
+				ui.Text(c, i18n.T("正在下载来源并生成配置…")).FontSize(13).TextColor(t.TextMuted)
 			})
 			return
 		case d.preview == nil:
 			if d.previewErr != "" {
 				k.Banner(c, "error", d.previewErr, nil)
 			}
-			ui.Column(c).Gap(10).AlignItems(ui.Center).Padding(70, 16).TextColor(t.TextMuted).Children(func() {
+			ui.Column(c).Gap(10).AlignItems(ui.Center).Padding(64, 16).TextColor(t.TextMuted).Children(func() {
 				k.Icon(c, "graph", 40)
 				ui.Text(c, i18n.T("添加节点后显示可视化关系图")).FontSize(13).TextAlign(ui.Center)
 				ui.Text(c, i18n.T("在左侧填好来源，点「生成配置」下载来源并生成，不会保存。")).FontSize(12).TextAlign(ui.Center).MaxWidth(320)
@@ -61,7 +61,7 @@ func (p *Page) aggRight(c *ui.Context, subs []model.Subscription) {
 		p.aggSourceSummary(c, subs)
 		if d.view == aggViewYAML {
 			yml := d.preview.YAML
-			ui.TextArea(c.Key("agg-yaml"), &yml).Font("monospace").FontSize(11.5).Lines(16, 400).ReadOnly(true).Label(i18n.T("生成的 YAML"))
+			ui.TextArea(c.Key("agg-yaml"), &yml).Font("monospace").FontSize(12).Lines(16, 400).ReadOnly(true).Label(i18n.T("生成的 YAML"))
 			return
 		}
 		p.aggGraph(c)
@@ -108,7 +108,7 @@ func (p *Page) aggSourceSummary(c *ui.Context, subs []model.Subscription) {
 		})
 	}
 	if total > 0 {
-		ui.Text(c, i18n.Tf("订阅流量：已用 %s / %s GB", env.FmtGB(up), env.FmtGB(total))).FontSize(11.5).TextColor(t.TextMuted).FontFeatures("tnum")
+		ui.Text(c, i18n.Tf("订阅流量：已用 %s / %s GB", env.FmtGB(up), env.FmtGB(total))).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 	}
 }
 
@@ -129,7 +129,7 @@ func (p *Page) aggGraph(c *ui.Context) {
 		stat := func(n int, label string, col ui.Color) {
 			ui.Column(c).Gap(2).Grow(1).Basis(0).AlignItems(ui.Center).Padding(10, 6).Radius(10).Background(t.Background).Children(func() {
 				ui.Text(c, strconv.Itoa(n)).FontSize(20).FontWeight(600).TextColor(col).FontFeatures("tnum")
-				ui.Text(c, label).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+				ui.Text(c, label).FontSize(12).TextColor(t.TextMuted).SingleLine()
 			})
 		}
 		stat(visible, i18n.T("节点"), t.Accent)
@@ -145,19 +145,19 @@ func (p *Page) aggGraph(c *ui.Context) {
 			ui.Text(c, g.Name).FontSize(13).FontWeight(500).SingleLine().Shrink(1).MinWidth(0).Tooltip(g.Name)
 			ui.Spacer(c)
 			ui.Column(c).Gap(1).AlignItems(ui.End).Shrink(0).Children(func() {
-				ui.Text(c, i18n.Tn(g.Members, "%s · %d 成员", typeLabel(g.Type), g.Members)).FontSize(11.5).SingleLine()
+				ui.Text(c, i18n.Tn(g.Members, "%s · %d 成员", typeLabel(g.Type), g.Members)).FontSize(12).SingleLine()
 				defText := i18n.Tf("默认：%s", memberLabel(g.Default))
 				ui.Text(c, defText).FontSize(11).TextColor(t.TextMuted).SingleLine().MaxWidth(160).MinWidth(0).Tooltip(defText)
 			})
 		})
 		cb.Panel(func() {
-			ui.Column(c).Gap(3).Padding(4, 4, 6, 20).Children(func() {
+			ui.Column(c).Gap(4).Padding(4, 4, 6, 20).Children(func() {
 				p.aggGroupMembers(c, g)
 				if len(g.Rules) > 0 {
-					ui.Text(c, i18n.T("规则")).FontSize(11.5).FontWeight(600).Margin(6, 0, 0, 0)
+					ui.Text(c, i18n.T("规则")).FontSize(12).FontWeight(600).Margin(6, 0, 0, 0)
 				}
 				for _, r := range g.Rules {
-					ui.Text(c, r).FontSize(11.5).Font("monospace").TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).Tooltip(r)
+					ui.Text(c, r).FontSize(12).Font("monospace").TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).Tooltip(r)
 				}
 			})
 		})
@@ -165,25 +165,25 @@ func (p *Page) aggGraph(c *ui.Context) {
 	}
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(6, 0, 0, 2).Children(func() {
 		ui.Box(c).TextColor(t.TextMuted).Children(func() { k.Icon(c, "server", 13) })
-		ui.Text(c, i18n.T("节点列表")).FontSize(12.5).FontWeight(600)
+		ui.Text(c, i18n.T("节点列表")).FontSize(13).FontWeight(600)
 		ui.Spacer(c)
-		ui.Text(c, i18n.Tf("共 %d 个", visible)).FontSize(11.5).TextColor(t.TextMuted)
+		ui.Text(c, i18n.Tf("共 %d 个", visible)).FontSize(12).TextColor(t.TextMuted)
 	})
 	shown := 0
-	ui.Column(c).Gap(3).Children(func() {
+	ui.Column(c).Gap(4).Children(func() {
 		for _, n := range pv.Nodes {
 			if n.Hidden {
 				continue
 			}
 			if shown == aggGraphNodes {
-				ui.Text(c, i18n.Tf("还有 %d 个节点未列出", visible-aggGraphNodes)).FontSize(11.5).TextColor(t.TextMuted)
+				ui.Text(c, i18n.Tf("还有 %d 个节点未列出", visible-aggGraphNodes)).FontSize(12).TextColor(t.TextMuted)
 				break
 			}
 			shown++
 			ui.Row(c.Key("gn-"+n.Name)).Gap(8).AlignItems(ui.Center).Padding(4, 10).Radius(8).Background(t.Background).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(t.Danger.Alpha(0.8)).Shrink(0)
+				ui.Box(c).Size(6, 6).Radius(999).Background(t.Danger.Alpha(0.8)).Shrink(0)
 				ui.Text(c, n.Name).FontSize(12).SingleLine().Shrink(1).Grow(1).Selectable()
-				ui.Text(c, strings.ToUpper(n.Type)).FontSize(10).FontWeight(600).Padding(1, 5).Radius(4).
+				ui.Text(c, strings.ToUpper(n.Type)).FontSize(10).FontWeight(600).Padding(1, 6).Radius(4).
 					Background(t.Danger.Alpha(0.14)).TextColor(t.Danger).SingleLine().Shrink(0)
 			})
 		}
@@ -219,12 +219,12 @@ func (p *Page) aggGroupMembers(c *ui.Context, g *model.AggregateGroupView) {
 	choose := editable && (g.Type == model.AggTypeSelect || g.Type == model.AggTypeRejectFirst || g.Type == model.AggTypeDirectFirst)
 	i := d.groupIndex(g.ID)
 	ui.Row(c.Key("mhead")).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, i18n.T("成员")).FontSize(11.5).FontWeight(600).SingleLine()
-		ui.Text(c, strconv.Itoa(g.Members)).FontSize(11.5).TextColor(t.TextMuted).FontFeatures("tnum")
+		ui.Text(c, i18n.T("成员")).FontSize(12).FontWeight(600).SingleLine()
+		ui.Text(c, strconv.Itoa(g.Members)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 		ui.Spacer(c)
 		if editable && i >= 0 {
 			if gr := d.spec.Groups[i]; gr.Default != "" || len(gr.Excluded) > 0 {
-				if ui.Button(c, i18n.T("恢复成员")).FontSize(11.5).Padding(2, 8).MinHeight(22).Clicked() {
+				if ui.Button(c, i18n.T("恢复成员")).FontSize(12).Padding(2, 8).MinHeight(22).Clicked() {
 					d.editMembers(g, func(gr *model.AggregateGroup) { gr.Default, gr.Excluded = "", nil })
 				}
 			}
@@ -258,7 +258,7 @@ func (p *Page) aggGroupMembers(c *ui.Context, g *model.AggregateGroupView) {
 			continue
 		}
 		if shown == aggMemberRows {
-			ui.Text(c, i18n.T("还有更多成员未列出，请用搜索查找")).FontSize(11.5).TextColor(t.TextMuted)
+			ui.Text(c, i18n.T("还有更多成员未列出，请用搜索查找")).FontSize(12).TextColor(t.TextMuted)
 			break
 		}
 		shown++
@@ -275,9 +275,9 @@ func (p *Page) aggGroupMembers(c *ui.Context, g *model.AggregateGroupView) {
 						if isDef {
 							ring = t.Accent
 						}
-						ui.Box(c).Size(12, 12).Radius(6).Border(1.5, ring).Center().Shrink(0).Children(func() {
+						ui.Box(c).Size(12, 12).Radius(999).Border(1.5, ring).Center().Shrink(0).Children(func() {
 							if isDef {
-								ui.Box(c).Size(6, 6).Radius(3).Background(t.Accent)
+								ui.Box(c).Size(6, 6).Radius(999).Background(t.Accent)
 							}
 						})
 					}
@@ -292,13 +292,13 @@ func (p *Page) aggGroupMembers(c *ui.Context, g *model.AggregateGroupView) {
 				})
 			}
 			if choose {
-				b := ui.Button(c.Key("def"), "").Label(i18n.Tf("设为默认：%s", name)).Role(ui.RoleRadio).Checked(isDef).Padding(3, 8).MinHeight(26).
+				b := ui.Button(c.Key("def"), "").Label(i18n.Tf("设为默认：%s", name)).Role(ui.RoleRadio).Checked(isDef).Padding(4, 8).MinHeight(26).
 					Background(ui.Color{}).Border(0, ui.Color{}).TextColor(t.Text).Justify(ui.Start).Grow(1).Shrink(1).MinWidth(0)
 				if b.Children(inner).Clicked() {
 					def = m.Ref
 				}
 			} else {
-				ui.Row(c).Padding(3, 8).MinHeight(26).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(inner)
+				ui.Row(c).Padding(4, 8).MinHeight(26).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(inner)
 			}
 			if editable {
 				icon, label := "eye", i18n.Tf("移出 %s", name)
@@ -312,7 +312,7 @@ func (p *Page) aggGroupMembers(c *ui.Context, g *model.AggregateGroupView) {
 		})
 	}
 	if shown == 0 {
-		ui.Text(c, i18n.T("没有匹配的成员")).FontSize(11.5).TextColor(t.TextMuted)
+		ui.Text(c, i18n.T("没有匹配的成员")).FontSize(12).TextColor(t.TextMuted)
 	}
 	if def != "" {
 		d.setDefaultMember(g, def)

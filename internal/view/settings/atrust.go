@@ -231,7 +231,7 @@ func (p *Page) atrustDialog(c *ui.Context, t *ui.Theme, s model.Settings) {
 
 // atrustField is one list of the sheet: label, hint, text and its error.
 func (p *Page) atrustField(c *ui.Context, t *ui.Theme, key string, text *string, label, hint, errMsg string) {
-	ui.Column(c).Gap(3).Children(func() {
+	ui.Column(c).Gap(4).Children(func() {
 		ui.Text(c, label).FontSize(13)
 		ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted)
 		ui.TextArea(c.Key(key), text).Font("monospace").FontSize(12).Lines(3, 10).Label(label)

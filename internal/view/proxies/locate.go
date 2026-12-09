@@ -51,7 +51,7 @@ func (p *Page) groupIcon(c *ui.Context, ref string) {
 			return // not loaded or decoded yet, or never
 		}
 	}
-	ui.Image(c, src).Size(iconSize, iconSize).Shrink(0).Radius(3)
+	ui.Image(c, src).Size(iconSize, iconSize).Shrink(0).Radius(4)
 }
 
 // loadIcon returns the icon of ref once it is decoded, nil until then: it

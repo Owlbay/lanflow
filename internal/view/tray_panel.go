@@ -203,7 +203,7 @@ func (p *trayPanel) View(c *ui.Context) {
 	// Never taller than the window: when the fonts run taller than the row
 	// budget of trayMaxVisibleRows assumes (Noto CJK on Linux), the node list
 	// gives up the difference so the footer stays on screen.
-	box := ui.Column(c).FillWidth().MaxHeightPercent(100).Padding(10, 12, 10, 12).Gap(7)
+	box := ui.Column(c).FillWidth().MaxHeightPercent(100).Padding(10, 12, 10, 12).Gap(8)
 	switch {
 	case c.Vibrancy():
 	case runtime.GOOS == "windows":
@@ -253,7 +253,7 @@ func (p *trayPanel) header(c *ui.Context, t *ui.Theme, st model.Status, capSt mo
 				} else if st.Core == model.CoreStopped {
 					titleCol = t.TextMuted
 				}
-				ui.Text(c, title).FontSize(13.5).FontWeight(600).TextColor(titleCol).SingleLine().Shrink(1)
+				ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(titleCol).SingleLine().Shrink(1)
 				if run && st.TUN {
 					k.Tag(c, "TUN", "green")
 				}
@@ -279,12 +279,12 @@ func (p *trayPanel) header(c *ui.Context, t *ui.Theme, st model.Status, capSt mo
 
 		if run {
 			ui.Column(c).AlignItems(ui.End).Gap(1).Shrink(0).Children(func() {
-				ui.Text(c, "↑ "+env.FmtSpeed(st.Up)).FontSize(10.5).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
-				ui.Text(c, "↓ "+env.FmtSpeed(st.Down)).FontSize(10.5).TextColor(t.Text).FontWeight(500).FontFeatures("tnum").SingleLine()
+				ui.Text(c, "↑ "+env.FmtSpeed(st.Up)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+				ui.Text(c, "↓ "+env.FmtSpeed(st.Down)).FontSize(11).TextColor(t.Text).FontWeight(500).FontFeatures("tnum").SingleLine()
 			})
 		}
 
-		openBtn := ui.ButtonBase(c.Key("tray-open-top")).Size(28, 28).Radius(7).Center().
+		openBtn := ui.ButtonBase(c.Key("tray-open-top")).Size(28, 28).Radius(8).Center().
 			Label(i18n.T("打开澜流")).Tooltip(i18n.T("打开澜流")).Cursor(ui.CursorPointer).TextColor(t.TextMuted)
 		if openBtn.Hovered() {
 			openBtn.Background(t.SurfaceHover).TextColor(t.Text)
@@ -298,10 +298,10 @@ func (p *trayPanel) header(c *ui.Context, t *ui.Theme, st model.Status, capSt mo
 
 func (p *trayPanel) consentBanner(c *ui.Context, t *ui.Theme, extra []*mygo.MenuItem) {
 	k := kit{}
-	ui.Column(c).Gap(4).Padding(7, 10).Radius(9).Background(t.Warning.Alpha(0.12)).Border(1, t.Warning.Alpha(0.35)).Shrink(0).Children(func() {
+	ui.Column(c).Gap(4).Padding(8, 10).Radius(8).Background(t.Warning.Alpha(0.12)).Border(1, t.Warning.Alpha(0.35)).Shrink(0).Children(func() {
 		for i, it := range extra {
 			it := it
-			row := ui.ButtonBase(c.Key(fmt.Sprintf("consent:%d", i))).FillWidth().Padding(3, 4).Gap(6).Radius(6).AlignItems(ui.Center).
+			row := ui.ButtonBase(c.Key(fmt.Sprintf("consent:%d", i))).FillWidth().Padding(4, 4).Gap(6).Radius(6).AlignItems(ui.Center).
 				Label(it.Label).Tooltip(it.ToolTip).Cursor(ui.CursorPointer)
 			if row.Hovered() {
 				row.Background(t.Warning.Alpha(0.16))
@@ -331,7 +331,7 @@ func (p *trayPanel) footer(c *ui.Context, t *ui.Theme, st model.Status) {
 	}
 
 	ui.Row(c).Gap(4).Padding(2, 0, 0, 0).AlignItems(ui.Center).Shrink(0).Children(func() {
-		cmdBtn := ui.ButtonBase(c.Key("tray-copy-cmd")).Padding(5, 8).Gap(5).Radius(7).AlignItems(ui.Center).
+		cmdBtn := ui.ButtonBase(c.Key("tray-copy-cmd")).Padding(6, 8).Gap(6).Radius(8).AlignItems(ui.Center).
 			Label(i18n.T("复制终端代理命令")).Tooltip(i18n.T("复制终端代理命令")).Cursor(ui.CursorPointer)
 		if copied {
 			cmdBtn.Background(t.Success.Alpha(0.14)).TextColor(t.Success)
@@ -343,10 +343,10 @@ func (p *trayPanel) footer(c *ui.Context, t *ui.Theme, st model.Status) {
 		cmdBtn.Children(func() {
 			if copied {
 				k.Icon(c, "check", 12)
-				ui.Text(c, i18n.T("已复制")).FontSize(11.5).FontWeight(500).SingleLine()
+				ui.Text(c, i18n.T("已复制")).FontSize(12).FontWeight(500).SingleLine()
 			} else {
 				k.Icon(c, "copy", 12)
-				ui.Text(c, i18n.T("终端命令")).FontSize(11.5).SingleLine()
+				ui.Text(c, i18n.T("终端命令")).FontSize(12).SingleLine()
 			}
 		})
 		cmdBtn.Menu(func(m *ui.Menu) {
@@ -363,32 +363,32 @@ func (p *trayPanel) footer(c *ui.Context, t *ui.Theme, st model.Status) {
 
 		ui.Spacer(c)
 
-		fbBtn := ui.ButtonBase(c.Key("tray-feedback")).Padding(5, 8).Radius(7).Center().
+		fbBtn := ui.ButtonBase(c.Key("tray-feedback")).Padding(6, 8).Radius(8).Center().
 			Label(i18n.T("反馈问题")).Cursor(ui.CursorPointer).TextColor(t.TextMuted)
 		if fbBtn.Hovered() {
 			fbBtn.Background(t.SurfaceHover).TextColor(t.Text)
 		}
-		fbBtn.Children(func() { ui.Text(c, i18n.T("反馈")).FontSize(11.5).SingleLine() })
+		fbBtn.Children(func() { ui.Text(c, i18n.T("反馈")).FontSize(12).SingleLine() })
 		if fbBtn.Clicked() {
 			p.openWindow(OpenFeedback)
 		}
 
-		openBtn := ui.ButtonBase(c.Key("tray-open")).Padding(5, 8).Radius(7).Center().
+		openBtn := ui.ButtonBase(c.Key("tray-open")).Padding(6, 8).Radius(8).Center().
 			Label(i18n.T("打开澜流")).Cursor(ui.CursorPointer).TextColor(t.Text)
 		if openBtn.Hovered() {
 			openBtn.Background(t.SurfaceHover)
 		}
-		openBtn.Children(func() { ui.Text(c, i18n.T("打开")).FontSize(11.5).FontWeight(500).SingleLine() })
+		openBtn.Children(func() { ui.Text(c, i18n.T("打开")).FontSize(12).FontWeight(500).SingleLine() })
 		if openBtn.Clicked() {
 			p.openWindow("")
 		}
 
-		quitBtn := ui.ButtonBase(c.Key("tray-quit")).Padding(5, 8).Radius(7).Center().
+		quitBtn := ui.ButtonBase(c.Key("tray-quit")).Padding(6, 8).Radius(8).Center().
 			Label(i18n.T("退出澜流")).Cursor(ui.CursorPointer).TextColor(t.Danger)
 		if quitBtn.Hovered() {
 			quitBtn.Background(t.Danger.Alpha(0.12))
 		}
-		quitBtn.Children(func() { ui.Text(c, i18n.T("退出")).FontSize(11.5).FontWeight(500).SingleLine() })
+		quitBtn.Children(func() { ui.Text(c, i18n.T("退出")).FontSize(12).FontWeight(500).SingleLine() })
 		if quitBtn.Clicked() {
 			if p.close != nil {
 				p.close()

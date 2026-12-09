@@ -53,7 +53,7 @@ func (s *Shell) searchButton(c *ui.Context) {
 	}
 	btn.Children(func() {
 		k.Icon(c, "search", 14)
-		ui.Text(c, i18n.T("搜索")).FontSize(12.5).TextColor(t.TextMuted).Grow(1).SingleLine()
+		ui.Text(c, i18n.T("搜索")).FontSize(13).TextColor(t.TextMuted).Grow(1).SingleLine()
 		ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum")
 	})
 	if btn.Clicked() {
@@ -151,7 +151,7 @@ func (s *Shell) sidebar(c *ui.Context, st model.Status, vib bool) {
 func (s *Shell) statusBar(c *ui.Context, st model.Status) {
 	t := c.Theme()
 	k := s.env.Kit
-	bar := env.ClickableColumn(c, i18n.T("状态：回到概览")).Padding(10, 18, 14, 18).Gap(3).Shrink(0)
+	bar := env.ClickableColumn(c, i18n.T("状态：回到概览")).Padding(10, 16, 12, 16).Gap(4).Shrink(0)
 	bar.Children(func() {
 		ui.Box(c).Height(1).Background(t.Border).Margin(0, -8, 8, -8)
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -186,15 +186,15 @@ func (s *Shell) statusBar(c *ui.Context, st model.Status) {
 		}
 		if st.Core == model.CoreRunning {
 			if st.SystemProxy {
-				ui.Text(c, i18n.T("系统代理已开启")).FontSize(11).TextColor(t.TextMuted).Margin(0, 0, 0, 14)
+				ui.Text(c, i18n.T("系统代理已开启")).FontSize(11).TextColor(t.TextMuted).Margin(0, 0, 0, 12)
 			}
 			// The active core on one line; a long custom build string is
 			// cut there, its whole text on hover.
 			if v := st.CoreVersion; v != "" {
-				ui.Text(c, "Mihomo "+v).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Margin(0, 0, 0, 14).Tooltip("Mihomo " + v)
+				ui.Text(c, "Mihomo "+v).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Margin(0, 0, 0, 12).Tooltip("Mihomo " + v)
 			}
-			ui.Text(c, "↑ "+env.FmtSpeed(st.Up)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").Margin(0, 0, 0, 14)
-			ui.Text(c, "↓ "+env.FmtSpeed(st.Down)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").Margin(0, 0, 0, 14)
+			ui.Text(c, "↑ "+env.FmtSpeed(st.Up)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").Margin(0, 0, 0, 12)
+			ui.Text(c, "↓ "+env.FmtSpeed(st.Down)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").Margin(0, 0, 0, 12)
 		}
 	})
 	if bar.Clicked() {

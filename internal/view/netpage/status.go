@@ -151,7 +151,7 @@ func (p *Page) statusLine(c *ui.Context, t *ui.Theme, k string, value func(), pa
 	l := p.e.GoLink(c, i18n.T("更改"), i18n.Tf("更改%s", k), page, arg)
 	if p.e.Phone {
 		// A finger's height.
-		l.Padding(15, 6)
+		l.Padding(16, 6)
 	}
 }
 

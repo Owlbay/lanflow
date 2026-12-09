@@ -83,7 +83,7 @@ func (p *Page) phoneExport(c *ui.Context) {
 		})
 	})
 	if p.export.subs {
-		ui.Text(c, i18n.T("订阅链接与手动节点含有你的访问令牌或凭据，导出的文件请勿分享给他人。")).FontSize(12).TextColor(t.Warning).PaddingX(14)
+		ui.Text(c, i18n.T("订阅链接与手动节点含有你的访问令牌或凭据，导出的文件请勿分享给他人。")).FontSize(12).TextColor(t.Warning).PaddingX(12)
 	}
 	phoneSpacer(c)
 	phoneGroup(c, func() {

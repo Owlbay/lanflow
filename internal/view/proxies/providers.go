@@ -35,7 +35,7 @@ func (p *Page) providers(c *ui.Context, provs []model.ProxyProvider, px model.Pr
 			parts = ui.CollapsibleBase(c.Key("coll"), &p.provOpen)
 			parts.Trigger.Grow(1).MinHeight(40).Padding(6, 12).Gap(8).AlignItems(ui.Center).Label(i18n.T("代理集合"))
 			if p.e.Phone {
-				parts.Trigger.MinHeight(env.TouchSize+8).Padding(8, 14)
+				parts.Trigger.MinHeight(env.TouchSize+8).Padding(8, 12)
 			}
 			parts.Trigger.Children(func() {
 				ui.Box(c).TextColor(t.TextMuted).Children(func() { k.Icon(c, "chevron", 12) }).Rotate(90 * parts.Progress())
@@ -44,25 +44,32 @@ func (p *Page) providers(c *ui.Context, provs []model.ProxyProvider, px model.Pr
 					Tooltip(i18n.Tn(len(provs), "%d 个 proxy-provider", len(provs)))
 			})
 			if anyUpdatable {
-				var upAll ui.Element
-				if p.e.Phone {
-					upAll = ui.ButtonBase(c.Key("update-all-provs")).Size(env.TouchSize, env.TouchSize).
-						Radius(env.TouchSize / 2).Center().TextColor(t.Accent).Cursor(ui.CursorPointer)
-				} else {
-					upAll = ui.Button(c.Key("update-all-provs"), "")
-				}
-				upAll.Label(i18n.T("更新全部代理集合")).Tooltip(i18n.T("更新全部代理集合")).Disabled(anyUpdating).Children(func() {
-					if anyUpdating {
-						ui.Spinner(c).Size(12, 12)
+				drawUpAll := func() {
+					var upAll ui.Element
+					if p.e.Phone {
+						upAll = ui.ButtonBase(c.Key("update-all-provs")).Size(env.TouchSize, env.TouchSize).
+							Radius(env.TouchSize / 2).Center().TextColor(t.Accent).Cursor(ui.CursorPointer)
 					} else {
-						k.Icon(c, "refresh", 14)
+						upAll = ui.Button(c.Key("update-all-provs"), "")
 					}
-					if !p.e.Phone {
-						ui.Text(c, i18n.T("更新全部代理集合")).FontSize(12).SingleLine()
+					upAll.Label(i18n.T("更新全部代理集合")).Tooltip(i18n.T("更新全部代理集合")).Disabled(anyUpdating).Children(func() {
+						if anyUpdating {
+							ui.Spinner(c).Size(12, 12)
+						} else {
+							k.Icon(c, "refresh", 14)
+						}
+						if !p.e.Phone {
+							ui.Text(c, i18n.T("更新全部代理集合")).FontSize(12).SingleLine()
+						}
+					})
+					if upAll.Clicked() {
+						p.e.Run(p.e.API.UpdateAllProxyProviders, i18n.T("已更新全部代理集合"))
 					}
-				})
-				if upAll.Clicked() {
-					p.e.Run(p.e.API.UpdateAllProxyProviders, i18n.T("已更新全部代理集合"))
+				}
+				if p.e.Phone {
+					drawUpAll()
+				} else { // a group's title row: a light button (DESIGN.md §5.1)
+					env.Actions(c, drawUpAll)
 				}
 			}
 		})

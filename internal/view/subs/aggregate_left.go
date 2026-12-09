@@ -20,13 +20,13 @@ const aggNodeRows = 300
 
 // aggIconButton draws a small borderless icon button.
 func (p *Page) aggIconButton(c *ui.Context, icon, label string, disabled bool) bool {
-	return ui.Button(c, "").Label(label).Tooltip(label).Disabled(disabled).Padding(3, 4).MinHeight(24).Background(ui.Color{}).
+	return ui.Button(c, "").Label(label).Tooltip(label).Disabled(disabled).Padding(4, 4).MinHeight(24).Background(ui.Color{}).
 		Border(0, ui.Color{}).Children(func() { p.e.Kit.Icon(c, icon, 14) }).Clicked()
 }
 
 // aggTinyButton draws a half-height icon button, two of which stack (上移 / 下移).
 func (p *Page) aggTinyButton(c *ui.Context, icon, label string, disabled bool) bool {
-	return ui.Button(c, "").Label(label).Tooltip(label).Disabled(disabled).Padding(0, 3).MinHeight(12).Height(12).Background(ui.Color{}).
+	return ui.Button(c, "").Label(label).Tooltip(label).Disabled(disabled).Padding(0, 4).MinHeight(12).Height(12).Background(ui.Color{}).
 		Border(0, ui.Color{}).Children(func() { p.e.Kit.Icon(c, icon, 10) }).Clicked()
 }
 
@@ -103,7 +103,7 @@ func (p *Page) aggSection(c *ui.Context, key, icon, title, badge string, body fu
 	cb.Trigger.Gap(8).AlignItems(ui.Center).Padding(6, 2).Label(title).Children(func() {
 		ui.Box(c).TextColor(t.TextMuted).Rotate(90 * cb.Progress()).Children(func() { k.Icon(c, "chevron", 12) })
 		ui.Box(c).TextColor(t.Accent).Children(func() { k.Icon(c, icon, 14) })
-		ui.Text(c, title).FontSize(13.5).FontWeight(600).SingleLine().Shrink(1)
+		ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine().Shrink(1)
 		ui.Spacer(c)
 		if badge != "" {
 			k.Tag(c, badge, "accent")
@@ -140,7 +140,7 @@ func (p *Page) aggSourceCards(c *ui.Context, subs []model.Subscription) {
 			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
 				for ki, icon := range aggKindIcons {
 					sel := f.kind == ki
-					b := ui.Button(c, "").Label(aggKindLabel(ki)).Tooltip(aggKindLabel(ki)).Padding(3, 3).MinHeight(22).Selected(sel).Border(0, ui.Color{})
+					b := ui.Button(c, "").Label(aggKindLabel(ki)).Tooltip(aggKindLabel(ki)).Padding(4, 4).MinHeight(22).Selected(sel).Border(0, ui.Color{})
 					if sel {
 						b.Background(t.Accent.Alpha(0.18)).TextColor(t.Accent)
 					} else {
@@ -154,7 +154,7 @@ func (p *Page) aggSourceCards(c *ui.Context, subs []model.Subscription) {
 				if strings.TrimSpace(f.name) != "" {
 					title = f.name
 				}
-				ui.Text(c, title).FontSize(12.5).FontWeight(500).SingleLine().Shrink(1).MinWidth(56).Margin(0, 0, 0, 4)
+				ui.Text(c, title).FontSize(13).FontWeight(500).SingleLine().Shrink(1).MinWidth(56).Margin(0, 0, 0, 4)
 				if r := d.sourceReport(f.id); r != nil {
 					if r.Error != "" {
 						ui.Text(c, "✕ "+i18n.T("失败")).FontSize(11).Padding(1, 6).Radius(999).Background(t.Danger.Alpha(0.14)).
@@ -198,7 +198,7 @@ func (p *Page) aggSourceCards(c *ui.Context, subs []model.Subscription) {
 		Background(ui.Color{}).Border(1, t.Border).BorderStyle(ui.BorderDashed).Radius(10).MinHeight(32)
 	add.Children(func() {
 		k.Icon(c, "plus", 12)
-		ui.Text(c, i18n.T("添加订阅/节点源")).FontSize(12.5)
+		ui.Text(c, i18n.T("添加订阅/节点源")).FontSize(13)
 	})
 	if add.Clicked() {
 		d.addSource(model.AggSourceURL)
@@ -251,7 +251,7 @@ func (p *Page) aggSourceArea(c *ui.Context, key string, value *string, f *aggSrc
 		bar = t.Accent
 	}
 	h.Children(func() {
-		ui.Box(c).Size(36, 3).Radius(2).Background(bar)
+		ui.Box(c).Size(36, 3).Radius(999).Background(bar)
 	})
 	if _, dy, held := h.Dragged(); held && dy != 0 {
 		resize(dy)
@@ -301,7 +301,7 @@ func (p *Page) aggTemplatePicker(c *ui.Context) {
 	t := c.Theme()
 	k := p.e.Kit
 	d := &p.agg
-	ui.Text(c, i18n.T("选择模板")).FontSize(12.5).TextColor(t.TextMuted).Margin(6, 0, 0, 2)
+	ui.Text(c, i18n.T("选择模板")).FontSize(13).TextColor(t.TextMuted).Margin(6, 0, 0, 2)
 	card := func(key string, selected bool, title, desc string, right func(), onClick func()) {
 		b := ui.Button(c.Key(key), "").Label(title).FillWidth().Padding(10, 12).Radius(10).Justify(ui.Start).Selected(selected)
 		if selected {
@@ -316,13 +316,13 @@ func (p *Page) aggTemplatePicker(c *ui.Context) {
 				if selected {
 					ring = t.Accent
 				}
-				ui.Box(c).Size(14, 14).Radius(7).Border(1.5, ring).Center().Shrink(0).Children(func() {
+				ui.Box(c).Size(14, 14).Radius(999).Border(1.5, ring).Center().Shrink(0).Children(func() {
 					if selected {
-						ui.Box(c).Size(7, 7).Radius(4).Background(t.Accent)
+						ui.Box(c).Size(7, 7).Radius(999).Background(t.Accent)
 					}
 				})
 				ui.Column(c).Gap(2).Grow(1).Shrink(1).AlignItems(ui.Start).Children(func() {
-					ui.Text(c, title).FontSize(13.5).FontWeight(600).SingleLine()
+					ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine()
 					ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted).SingleLine()
 				})
 				right()
@@ -357,7 +357,7 @@ func (p *Page) aggTemplatePicker(c *ui.Context) {
 		})
 	}, func() { d.dlg.myTpl = true })
 	if d.spec.Template == "" {
-		ui.Text(c, i18n.T("当前使用自定义的代理组，可在高级模式中查看和修改。")).FontSize(11.5).TextColor(t.TextMuted).Margin(0, 2)
+		ui.Text(c, i18n.T("当前使用自定义的代理组，可在高级模式中查看和修改。")).FontSize(12).TextColor(t.TextMuted).Margin(0, 2)
 	}
 }
 
@@ -384,7 +384,7 @@ func (p *Page) aggNodes(c *ui.Context) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, i18n.T("起始端口")).FontSize(12).TextColor(t.TextMuted)
 			ui.TextInput(c.Key("listen"), &d.listen).Placeholder("7900").Width(90).FontFeatures("tnum").Label(i18n.T("起始端口"))
-			ui.Text(c, i18n.T("每个节点一个 mixed 端口，按节点顺序依次加一，局域网设备可直接指定节点。")).FontSize(11.5).TextColor(t.TextMuted).Shrink(1)
+			ui.Text(c, i18n.T("每个节点一个 mixed 端口，按节点顺序依次加一，局域网设备可直接指定节点。")).FontSize(12).TextColor(t.TextMuted).Shrink(1)
 		})
 	}
 	if d.preview == nil {
@@ -404,15 +404,15 @@ func (p *Page) aggNodes(c *ui.Context) {
 				continue
 			}
 			if shown == aggNodeRows {
-				ui.Text(c, i18n.Tf("还有更多节点未列出，请用搜索查找")).FontSize(11.5).TextColor(t.TextMuted)
+				ui.Text(c, i18n.Tf("还有更多节点未列出，请用搜索查找")).FontSize(12).TextColor(t.TextMuted)
 				break
 			}
 			shown++
 			ui.Row(c.Key("node-"+n.Name)).Gap(8).AlignItems(ui.Center).Padding(4, 8).Radius(8).Background(t.Background).
 				Opacity(map[bool]float32{true: 0.45, false: 1}[n.Hidden]).Children(func() {
-				ui.Text(c, strings.ToUpper(n.Type)).FontSize(10).FontWeight(600).Padding(1, 5).Radius(4).
+				ui.Text(c, strings.ToUpper(n.Type)).FontSize(10).FontWeight(600).Padding(1, 6).Radius(4).
 					Background(t.Danger.Alpha(0.14)).TextColor(t.Danger).SingleLine().Shrink(0)
-				ui.Text(c, n.Name).FontSize(12.5).SingleLine().Shrink(1).Grow(1).MinWidth(0).Selectable().Tooltip(n.Name)
+				ui.Text(c, n.Name).FontSize(13).SingleLine().Shrink(1).Grow(1).MinWidth(0).Selectable().Tooltip(n.Name)
 				if n.Relay != "" {
 					k.Tag(c, "⇢ "+n.Relay, "accent")
 				}
@@ -454,7 +454,7 @@ func (p *Page) aggRelays(c *ui.Context) {
 	t := c.Theme()
 	k := p.e.Kit
 	d := &p.agg
-	ui.Text(c, i18n.T("落地节点经中转组连接（dialer-proxy）。两项都按节点名称用正则匹配；中转节点本身不会再经中转。")).FontSize(11.5).TextColor(t.TextMuted)
+	ui.Text(c, i18n.T("落地节点经中转组连接（dialer-proxy）。两项都按节点名称用正则匹配；中转节点本身不会再经中转。")).FontSize(12).TextColor(t.TextMuted)
 	remove := -1
 	for i := range d.spec.Relays {
 		r := &d.spec.Relays[i]
@@ -509,11 +509,11 @@ func (p *Page) aggGroups(c *ui.Context) {
 		}
 	})
 	if src == 1 {
-		ui.TextInput(c.Key("rule-base"), &d.spec.RuleBaseURL).Placeholder(profile.DefaultRuleBaseURL).Font("monospace").FontSize(11.5).
+		ui.TextInput(c.Key("rule-base"), &d.spec.RuleBaseURL).Placeholder(profile.DefaultRuleBaseURL).Font("monospace").FontSize(12).
 			Label(i18n.T("规则集 URL")).FillWidth()
-		ui.Text(c, i18n.T("规则集（.mrs）由内核首次启动时下载，之后每天更新；留空使用 MetaCubeX meta-rules-dat。")).FontSize(11.5).TextColor(t.TextMuted)
+		ui.Text(c, i18n.T("规则集（.mrs）由内核首次启动时下载，之后每天更新；留空使用 MetaCubeX meta-rules-dat。")).FontSize(12).TextColor(t.TextMuted)
 	} else {
-		ui.Text(c, i18n.T("使用澜流自带的 GeoSite / GeoIP 数据库，启动内核不需要下载规则；少数只有远程版的 IP 规则集会被跳过。")).FontSize(11.5).TextColor(t.TextMuted)
+		ui.Text(c, i18n.T("使用澜流自带的 GeoSite / GeoIP 数据库，启动内核不需要下载规则；少数只有远程版的 IP 规则集会被跳过。")).FontSize(12).TextColor(t.TextMuted)
 	}
 	ui.Text(c, i18n.T("分流规则组")).FontSize(12).TextColor(t.TextMuted).Margin(4, 0, 0, 2)
 	for _, cat := range profile.AggregateCategories {
@@ -549,7 +549,7 @@ func (p *Page) aggGroups(c *ui.Context) {
 					if g.Filter != "" {
 						meta += " · " + g.Filter
 					}
-					ui.Text(c, meta).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, meta).FontSize(12).TextColor(t.TextMuted).SingleLine()
 				})
 				if p.aggIconButton(c, "edit", i18n.T("编辑分组"), false) {
 					d.dlg.openGroup(d.spec, i)
@@ -579,9 +579,9 @@ func (p *Page) aggCategory(c *ui.Context, id, title, count string, body func()) 
 	d := &p.agg
 	open := d.cats[id]
 	cb := ui.CollapsibleBase(c.Key("cat-"+id), &open)
-	cb.Trigger.Gap(8).AlignItems(ui.Center).Padding(7, 10).Radius(8).Background(t.Background).Label(title).Children(func() {
+	cb.Trigger.Gap(8).AlignItems(ui.Center).Padding(8, 10).Radius(8).Background(t.Background).Label(title).Children(func() {
 		ui.Box(c).TextColor(t.TextMuted).Rotate(90 * cb.Progress()).Children(func() { k.Icon(c, "chevron", 11) })
-		ui.Text(c, title).FontSize(12.5).SingleLine()
+		ui.Text(c, title).FontSize(13).SingleLine()
 		ui.Spacer(c)
 		k.Tag(c, count, "gray")
 	})
@@ -612,7 +612,7 @@ func (p *Page) aggModuleRow(c *ui.Context, m profile.AggregateModule) {
 			if n := len(profile.AggGroupRules(g)); n > 0 {
 				meta += " · " + i18n.Tf("%d 规则集", n)
 			}
-			ui.Text(c, meta).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, meta).FontSize(12).TextColor(t.TextMuted).SingleLine()
 		})
 		v := on
 		sw := ui.Switch(c.Key("on"), &v).Label(groupLabel(g)).Disabled(m.Required)
@@ -636,10 +636,10 @@ func (p *Page) aggCustomRules(c *ui.Context) {
 	}
 	box("rl-lib", func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, i18n.T("方法一：搜索规则集")).FontSize(12.5).FontWeight(600)
+			ui.Text(c, i18n.T("方法一：搜索规则集")).FontSize(13).FontWeight(600)
 			k.Tag(c, i18n.T("推荐"), "orange")
 			ui.Spacer(c)
-			ui.Text(c, i18n.Tf("%d 规则", profile.RuleSetCount())).FontSize(11.5).TextColor(t.TextMuted).FontFeatures("tnum")
+			ui.Text(c, i18n.Tf("%d 规则", profile.RuleSetCount())).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 		})
 		lib := ui.Button(c, "").Label(i18n.T("打开规则库")).FillWidth()
 		lib.Children(func() {
@@ -656,7 +656,7 @@ func (p *Page) aggCustomRules(c *ui.Context) {
 	}
 	box("rl-manual", func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, i18n.T("方法二：手动添加规则")).FontSize(12.5).FontWeight(600)
+			ui.Text(c, i18n.T("方法二：手动添加规则")).FontSize(13).FontWeight(600)
 			ui.Spacer(c)
 			if ui.Button(c, i18n.T("批量导入")).Clicked() {
 				d.dlg.bulk, d.dlg.bulkText, d.dlg.bulkMsg = true, "", ""
@@ -696,9 +696,9 @@ func (p *Page) aggCustomRules(c *ui.Context) {
 			if j := indexOf(ids, r.Target); j >= 0 {
 				tl = labels[j]
 			}
-			ui.Row(c.Key(fmt.Sprintf("cr-%d", i))).Gap(8).AlignItems(ui.Center).Padding(5, 10).Radius(8).Background(t.Background).Children(func() {
-				ui.Text(c, r.Type).FontSize(10.5).FontWeight(600).TextColor(t.Accent).SingleLine().Shrink(0)
-				ui.Text(c, r.Value).FontSize(12.5).Font("monospace").SingleLine().Shrink(1).Grow(1).Selectable()
+			ui.Row(c.Key(fmt.Sprintf("cr-%d", i))).Gap(8).AlignItems(ui.Center).Padding(6, 10).Radius(8).Background(t.Background).Children(func() {
+				ui.Text(c, r.Type).FontSize(11).FontWeight(600).TextColor(t.Accent).SingleLine().Shrink(0)
+				ui.Text(c, r.Value).FontSize(13).Font("monospace").SingleLine().Shrink(1).Grow(1).Selectable()
 				ui.Text(c, "→ "+tl).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1)
 				if p.aggIconButton(c, "trash", i18n.T("删除规则"), false) {
 					remove = i
@@ -718,7 +718,7 @@ func (p *Page) aggRuleOrder(c *ui.Context, views []model.AggregateRuleView) {
 	k := p.e.Kit
 	d := &p.agg
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, i18n.T("全部规则可调整顺序，MATCH 固定在最后。")).FontSize(11.5).TextColor(t.TextMuted).Grow(1).Shrink(1)
+		ui.Text(c, i18n.T("全部规则可调整顺序，MATCH 固定在最后。")).FontSize(12).TextColor(t.TextMuted).Grow(1).Shrink(1)
 		if len(d.spec.RuleOrder) > 0 && ui.Button(c, i18n.T("恢复默认顺序")).Clicked() {
 			d.spec.RuleOrder = nil
 		}
@@ -727,11 +727,11 @@ func (p *Page) aggRuleOrder(c *ui.Context, views []model.AggregateRuleView) {
 	ui.Column(c).Gap(4).Children(func() {
 		for i, v := range views {
 			last := i == len(views)-1
-			ui.Row(c.Key("ro-"+v.Key)).Gap(8).AlignItems(ui.Center).Padding(5, 8).Radius(8).Background(t.Background).Children(func() {
+			ui.Row(c.Key("ro-"+v.Key)).Gap(8).AlignItems(ui.Center).Padding(6, 8).Radius(8).Background(t.Background).Children(func() {
 				ui.Text(c, strconv.Itoa(i+1)).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).Width(22).TextAlign(ui.End).Shrink(0)
 				ui.Column(c).Gap(1).Grow(1).Shrink(1).Children(func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, v.Label).FontSize(12.5).SingleLine().Shrink(1)
+						ui.Text(c, v.Label).FontSize(13).SingleLine().Shrink(1)
 						if v.Custom {
 							k.Tag(c, i18n.T("自定义"), "accent")
 						}
@@ -761,7 +761,7 @@ func (p *Page) aggBase(c *ui.Context) {
 	d := &p.agg
 	ui.TextArea(c.Key("base"), &d.spec.Base).Font("monospace").FontSize(12).Lines(6, 18).
 		Placeholder("# " + i18n.T("基础配置") + "\nmixed-port: 7890\nallow-lan: true\n...\n# " + i18n.T("DNS 配置") + "\ndns:\n  enable: true\n  ...").Label(i18n.T("基础和 DNS 配置"))
-	ui.Text(c, i18n.T("合并到生成配置的顶层；proxies、proxy-groups、rules 等由生成器写出的键会被忽略。澜流自身的端口、DNS 等设置仍会覆盖这里的同名项。")).FontSize(11.5).TextColor(t.TextMuted)
+	ui.Text(c, i18n.T("合并到生成配置的顶层；proxies、proxy-groups、rules 等由生成器写出的键会被忽略。澜流自身的端口、DNS 等设置仍会覆盖这里的同名项。")).FontSize(12).TextColor(t.TextMuted)
 }
 
 // ---- subscription settings ----
@@ -771,7 +771,7 @@ func (p *Page) aggSettings(c *ui.Context) {
 	d := &p.agg
 	row := func(label string, control func()) {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).MinHeight(32).Wrap().Children(func() {
-			ui.Text(c, label).FontSize(12.5).Width(96).Shrink(0)
+			ui.Text(c, label).FontSize(13).Width(96).Shrink(0)
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).Children(control)
 		})
 	}
@@ -795,5 +795,5 @@ func (p *Page) aggSettings(c *ui.Context) {
 	if d.id == "" {
 		ui.Checkbox(c.Key("agg-use"), &d.use, i18n.T("导入后立即使用"))
 	}
-	ui.Text(c, i18n.T("到了自动更新时间，澜流会重新下载各来源并重新生成配置。")).FontSize(11.5).TextColor(t.TextMuted)
+	ui.Text(c, i18n.T("到了自动更新时间，澜流会重新下载各来源并重新生成配置。")).FontSize(12).TextColor(t.TextMuted)
 }

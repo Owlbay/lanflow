@@ -356,7 +356,7 @@ func (p *Page) zoomButton(c *ui.Context, icon, glyph, label string, fn func()) {
 		if icon != "" && p.e.Kit != nil {
 			p.e.Kit.Icon(c, icon, 14)
 		} else {
-			ui.Text(c, glyph).FontSize(14).TextColor(t.Text).SingleLine()
+			ui.Text(c, glyph).FontSize(13).TextColor(t.Text).SingleLine()
 		}
 	})
 	if b.Clicked() {

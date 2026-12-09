@@ -353,7 +353,7 @@ func (p *Page) ipTab(c *ui.Context, t *ui.Theme, target string) {
 						ui.Text(c, "—").FontSize(20).TextColor(t.TextMuted)
 					default:
 						ui.Text(c, rep.IP).FontSize(20).FontFeatures("tnum").Selectable()
-						ui.Column(c).Gap(5).Children(func() {
+						ui.Column(c).Gap(6).Children(func() {
 							kv(c, i18n.T("位置"), placeText(e.Mac, rep.Place), nil)
 							kv(c, i18n.T("运营商"), orgText(rep.ASN, rep.Org), nil)
 							kv(c, i18n.T("IP 类型"), "", func() { e.Kit.Tag(c, kindText(rep.Kind), kindTagKind(rep.Kind)) })

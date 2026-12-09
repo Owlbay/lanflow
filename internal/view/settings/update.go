@@ -273,7 +273,7 @@ func (p *Page) phoneUpdateRows(c *ui.Context, t *ui.Theme, s model.Settings) {
 		} else {
 			desc = i18n.Tf("正在下载 %s…", u.found.Version())
 		}
-		ui.Column(c.Key("phone-update-progress")).FillWidth().Padding(10, 14).Gap(8).Children(func() {
+		ui.Column(c.Key("phone-update-progress")).FillWidth().Padding(10, 12).Gap(8).Children(func() {
 			ui.Text(c, i18n.T("应用更新")).FontSize(15)
 			ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted)
 			v := -1.0
@@ -306,7 +306,7 @@ func (p *Page) phoneUpdateRows(c *ui.Context, t *ui.Theme, s model.Settings) {
 		}
 	}
 	if u.err != "" {
-		ui.Box(c).FillWidth().Padding(8, 14).Children(func() {
+		ui.Box(c).FillWidth().Padding(8, 12).Children(func() {
 			ui.Text(c, u.err).FontSize(12).TextColor(t.Danger)
 		})
 		if env.ActionRow(c, i18n.T("前往发布页下载…"), false, false).Clicked() {

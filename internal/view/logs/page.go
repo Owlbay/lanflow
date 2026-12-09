@@ -334,7 +334,7 @@ func (p *Page) View(c *ui.Context) {
 				ui.Button(c, "").Children(func() {
 					e.Kit.Icon(c, "down", 13)
 					ui.Text(c, label)
-				}).Radius(999).Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.18)).
+				}).Radius(999).Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.18)). // design-ok: 浮层投影，只用半透明黑
 					Attach(ui.AnchorBottom, ui.AnchorBottom).Bottom(14).
 					OnClick(func() { p.list.ScrollToEnd() })
 			}
@@ -735,7 +735,7 @@ func (p *Page) line(c *ui.Context, t *ui.Theme, l model.LogEntry, levelW float32
 	color, timeColor := lineColors(l.Level, t)
 	row := ui.Row(c).MinHeight(22).Gap(10).PaddingX(16)
 	if p.wrap {
-		row.AlignItems(ui.Start).PaddingY(3)
+		row.AlignItems(ui.Start).PaddingY(4)
 	} else {
 		row.AlignItems(ui.Center)
 	}

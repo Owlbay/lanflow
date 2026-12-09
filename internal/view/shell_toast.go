@@ -75,10 +75,10 @@ func newestFirst(toasts []ui.Toast) []ui.Toast {
 
 func (s *Shell) desktopToasts(c *ui.Context) {
 	t := c.Theme()
-	fill, shadow := t.Background, ui.RGBA(0, 0, 0, 0.14)
+	fill, shadow := t.Background, ui.RGBA(0, 0, 0, 0.14) // design-ok: 浮层投影，只用半透明黑
 	if t.Dark {
 		// The page is Background: a card of it would only show by its border.
-		fill, shadow = t.SurfaceHover, ui.RGBA(0, 0, 0, 0.45)
+		fill, shadow = t.SurfaceHover, ui.RGBA(0, 0, 0, 0.45) // design-ok: 浮层投影，只用半透明黑
 	}
 	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
 		// In the bottom left corner of the page area, the one place pages
@@ -133,9 +133,9 @@ func (s *Shell) toastText(c *ui.Context, tt ui.Toast, muted ui.Color) {
 func (s *Shell) phoneToasts(c *ui.Context) {
 	t := c.Theme()
 	top, _, _, _ := c.SafeArea()
-	fill, shadow := t.Background, ui.RGBA(0, 0, 0, 0.16)
+	fill, shadow := t.Background, ui.RGBA(0, 0, 0, 0.16) // design-ok: 浮层投影，只用半透明黑
 	if t.Dark {
-		fill, shadow = t.SurfaceHover, ui.RGBA(0, 0, 0, 0.5)
+		fill, shadow = t.SurfaceHover, ui.RGBA(0, 0, 0, 0.5) // design-ok: 浮层投影，只用半透明黑
 	}
 	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
 		viewport.Justify(ui.Start).AlignItems(ui.Stretch).Gap(8).Padding(top+8, 12, 0, 12)
@@ -143,7 +143,7 @@ func (s *Shell) phoneToasts(c *ui.Context) {
 			p := ui.ToastBase(c, tt)
 			opacity, dy := toastFade(c, tt, p.Left())
 			off := s.swipeToast(c, p.Root, tt.ID, false)
-			box := p.Root.Row().AlignItems(ui.Center).Gap(10).Padding(12, 12, 12, 14).Radius(16).MinHeight(env.TouchSize).
+			box := p.Root.Row().AlignItems(ui.Center).Gap(10).Padding(12, 12, 12, 12).Radius(12).MinHeight(env.TouchSize).
 				Background(fill).TextColor(t.Text).Shadow(0, 8, 24, 0, shadow).
 				Opacity(opacity).Translate(0, min(0, off)-3*dy)
 			box.Children(func() {
@@ -178,7 +178,7 @@ func (s *Shell) snackbars(c *ui.Context) {
 			opacity, dy := toastFade(c, tt, p.Left())
 			off := s.swipeToast(c, p.Root, tt.ID, true)
 			box := p.Root.Row().AlignItems(ui.Center).Gap(8).Padding(6, 8, 6, 16).Radius(4).MinHeight(48).
-				Background(fill).TextColor(text).Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, 0.25)).
+				Background(fill).TextColor(text).Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, 0.25)). // design-ok: 浮层投影，只用半透明黑
 				Opacity(opacity).Translate(off, dy)
 			box.Children(func() {
 				if tt.Type == "error" {

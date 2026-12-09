@@ -172,9 +172,11 @@ var snapshots = []snapshot{
 	}},
 	{name: "dialog-override-editor", page: env.Settings, arg: "override:global"},
 	{name: "dialog-runtime-config", page: env.Settings, arg: "override", prep: clickOnly("查看…")},
-	{name: "dialog-atrust", page: env.Settings, arg: "proxy", prep: clickOnly("配置…")},
+	{name: "dialog-atrust", page: env.Settings, arg: "tun", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+		clickScrolled(t, tt, i18n.T("配置…"))
+	}},
 	{name: "dialog-bypass", page: env.Settings, arg: "proxy", prep: clickOnly("编辑…")},
-	{name: "dialog-tun-helper", page: env.Settings, arg: "proxy", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+	{name: "dialog-tun-helper", page: env.Settings, arg: "tun", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		clickSwitch(t, tt, i18n.T("TUN 模式（增强模式）"))
 	}},
 	{name: "dialog-core-install", page: env.Settings, arg: "kernel", prep: clickOnly("安装其他版本…")},

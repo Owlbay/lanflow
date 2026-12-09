@@ -270,7 +270,7 @@ func (p *Page) chainRow(c *ui.Context, ch model.ProxyChain, i int, chains []mode
 	d := &p.chains
 	ui.Row(c.Key("chain:"+ch.ID)).MinHeight(48).Padding(6, 8, 6, 12).Gap(10).AlignItems(ui.Center).Radius(8).
 		Background(t.Surface).Border(1, t.Border.Alpha(0.6)).Children(func() {
-		ui.Column(c).Gap(3).Grow(1).Shrink(1).Children(func() {
+		ui.Column(c).Gap(4).Grow(1).Shrink(1).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, ch.Name).FontSize(13).FontWeight(600).SingleLine().Shrink(1).Tooltip(ch.Name)
 				_, label, color := chainState(ch, px)
@@ -280,7 +280,7 @@ func (p *Page) chainRow(c *ui.Context, ch model.ProxyChain, i int, chains []mode
 				}
 			})
 			path := strings.Join(ch.Hops, " → ")
-			ui.Text(c, path).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Tooltip(path)
+			ui.Text(c, path).FontSize(12).TextColor(t.TextMuted).SingleLine().Tooltip(path)
 		})
 		on := ch.Enabled
 		sw := ui.Switch(c.Key("on"), &on).Label(i18n.Tf("启用 %s", ch.Name)).Disabled(d.saving)
@@ -296,14 +296,16 @@ func (p *Page) chainRow(c *ui.Context, ch model.ProxyChain, i int, chains []mode
 		if ui.Button(c, i18n.T("编辑")).Disabled(d.saving).Clicked() {
 			p.editChain(ch)
 		}
-		ui.Button(c, "").Label(i18n.Tf("更多 %s", ch.Name)).Tooltip(i18n.T("更多")).Children(func() { k.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
-			if m.Item(i18n.T("测试延迟")).Disabled(!slices.ContainsFunc(px.Groups, func(g model.ProxyGroup) bool { return g.Name == ch.Name })).Chosen() {
-				name := ch.Name
-				p.e.Run(func() error { return p.e.API.TestGroupDelay(name) }, "")
-			}
-			if m.Item(i18n.T("删除…")).Danger().Chosen() {
-				p.askDeleteChain(ch, chains)
-			}
+		env.Actions(c, func() {
+			ui.Button(c, "").Label(i18n.Tf("更多 %s", ch.Name)).Tooltip(i18n.T("更多")).Children(func() { k.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
+				if m.Item(i18n.T("测试延迟")).Disabled(!slices.ContainsFunc(px.Groups, func(g model.ProxyGroup) bool { return g.Name == ch.Name })).Chosen() {
+					name := ch.Name
+					p.e.Run(func() error { return p.e.API.TestGroupDelay(name) }, "")
+				}
+				if m.Item(i18n.T("删除…")).Danger().Chosen() {
+					p.askDeleteChain(ch, chains)
+				}
+			})
 		})
 	})
 }
@@ -427,7 +429,7 @@ func (p *Page) chainEditor(c *ui.Context, d *chainsDialog, chains []model.ProxyC
 				for _, h := range chainHints(dr.hops, px, groups) {
 					ui.Row(c).Gap(6).AlignItems(ui.Start).Children(func() {
 						ui.Box(c).TextColor(t.Warning).Children(func() { k.Icon(c, "warn", 13) })
-						ui.Text(c, h).FontSize(11.5).TextColor(t.Warning).Shrink(1)
+						ui.Text(c, h).FontSize(12).TextColor(t.Warning).Shrink(1)
 					})
 				}
 				ui.Checkbox(c, &dr.enabled, i18n.T("启用这条链路")).Disabled(d.saving)
@@ -533,7 +535,7 @@ func (p *Page) chainGroupPanel(c *ui.Context, g model.ProxyGroup, ch model.Proxy
 					role = i18n.T("落地")
 				}
 				ui.Box(c).Padding(2, 8).Radius(6).Background(t.Surface).Border(1, t.Border.Alpha(0.6)).Shrink(1).Children(func() {
-					ui.Text(c, h).FontSize(12.5).SingleLine().Tooltip(role + " · " + h)
+					ui.Text(c, h).FontSize(13).SingleLine().Tooltip(role + " · " + h)
 				})
 			}
 		})

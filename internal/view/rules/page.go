@@ -1167,7 +1167,7 @@ func (p *Page) testQuickAddRow(c *ui.Context, r model.RuleMatch) {
 		return
 	}
 	ui.Row(c).Gap(8).Padding(4, 0, 0, 0).Children(func() {
-		ui.Button(c.Key("quick-add-rule"), i18n.T("添加自定义规则")).FontSize(12).Padding(3, 10).OnClick(func() {
+		ui.Button(c.Key("quick-add-rule"), i18n.T("添加自定义规则")).FontSize(12).Padding(4, 10).OnClick(func() {
 			p.testOpen = false
 			p.form.Open(p.quickAddRuleFromMatch(r))
 		})
