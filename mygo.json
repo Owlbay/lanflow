@@ -1,7 +1,7 @@
 {
   "name": "Lanflow",
   "identifier": "com.lanflow.app",
-  "version": "0.1.29",
+  "version": "0.1.30",
   "urlSchemes": ["lanflow", "clash"],
   "out": "build",
   "resourcesExclude": ["icon.png"],
