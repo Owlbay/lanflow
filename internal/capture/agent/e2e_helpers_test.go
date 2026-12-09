@@ -13,6 +13,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -322,7 +323,7 @@ func (k *kernel) waitForwarding(host string, mixed int) {
 }
 
 // forwards reports whether a CONNECT through the mixed port reaches a
-// listener of the test (MATCH,DIRECT).
+// listener of the test (MATCH,DIRECT) or is held by the agent.
 func forwards(host string, mixed int) bool {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -350,11 +351,30 @@ func forwards(host string, mixed int) bool {
 	if err != nil || resp.StatusCode != http.StatusOK {
 		return false
 	}
+	// Forwarded: the connection reached the listener, or it is held open
+	// (an app selection sends this process to the agent, which waits for
+	// a TLS hello). Not yet: mihomo drops it, the read ends at once.
+	ended := make(chan bool, 1)
+	go func() {
+		_ = c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		_, err := c.Read(make([]byte, 1))
+		var ne net.Error
+		ended <- !(errors.As(err, &ne) && ne.Timeout())
+	}()
 	select {
 	case <-reached:
 		return true
-	case <-time.After(time.Second):
-		return false
+	case dropped := <-ended:
+		if !dropped {
+			return true
+		}
+		// The listener closing what reached it ends the read too.
+		select {
+		case <-reached:
+			return true
+		case <-time.After(100 * time.Millisecond):
+			return false
+		}
 	}
 }
 
