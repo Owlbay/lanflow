@@ -74,6 +74,36 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+// TestScriptOverride keeps a script entry's type through the file, and checks
+// that validation compiles a script instead of parsing it as YAML
+// (docs/design.md §6.9).
+func TestScriptOverride(t *testing.T) {
+	t.Parallel()
+	doc := Doc{Format: Format, Overrides: []Override{
+		{ID: "js1", Name: "脚本", Enabled: true, Global: true, Type: model.OverrideJS,
+			Text: "function main(config, profileName) {\n  config.mode = 'global';\n  return config;\n}\n"},
+	}}
+	data := Encode(doc)
+	got, err := Decode(data, model.Settings{})
+	if err != nil {
+		t.Fatalf("Decode: %v\n%s", err, data)
+	}
+	if len(got.Overrides) != 1 || got.Overrides[0].Type != model.OverrideJS {
+		t.Fatalf("type lost: %+v", got.Overrides)
+	}
+	// A script that does not compile, and an unknown type, are refused; the
+	// messages tell the two kinds apart.
+	for _, c := range []struct{ name, text, has string }{
+		{"bad script", "format: 1\noverrides:\n  - id: g\n    name: g\n    enabled: true\n    type: js\n    text: \"function main( {\"\n", "JavaScript"},
+		{"bad type", "format: 1\noverrides:\n  - id: g\n    name: g\n    enabled: true\n    type: ts\n    text: \"a: 1\"\n", "yaml"},
+	} {
+		_, err := Decode([]byte(c.text), model.Settings{})
+		if err == nil || !strings.Contains(err.Error(), c.has) {
+			t.Errorf("%s: got %v, want an error mentioning %q", c.name, err, c.has)
+		}
+	}
+}
+
 func TestMachineLocalItemsStayOut(t *testing.T) {
 	t.Parallel()
 	doc := sampleDoc()

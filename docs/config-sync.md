@@ -60,6 +60,16 @@ overrides:           # 覆写列表，按应用顺序
     url: https://example.com/override.yaml   # 从链接下载的覆写；text 是上次下载的内容
     text: |
       ...
+  - id: 9b7e4c21
+    name: 脚本覆写
+    enabled: true
+    global: false
+    type: js           # 省略即 yaml；js 时 text 是覆写脚本（docs/design.md §6.9）
+    text: |
+      function main(config, profileName) {
+        config.mode = "global";
+        return config;
+      }
 customRules:         # 自定义规则，按匹配顺序，位于订阅规则之前
   - type: DOMAIN-SUFFIX
     payload: openai.com

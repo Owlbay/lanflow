@@ -269,20 +269,23 @@ type API interface {
 	UpdateSettings(base, next model.Settings) error
 	ApplyDNS(d model.DNSSettings) error
 	ApplySniffer(s model.SnifferSettings) error
-	// SaveOverride sets the text of the override entry key (an override ID;
-	// "global" and a subscription's ID name the legacy entries, created on
-	// demand) after validating the composed config; "" removes it.
-	SaveOverride(key, text string) error
-	PreviewOverride(key, text string) ([]model.DiffLine, error)
+	// SaveOverride sets the type and text of the override entry key (an
+	// override ID; "global" and a subscription's ID name the legacy entries,
+	// created on demand) after validating the composed config; "" text
+	// removes it. typ is model.OverrideYAML (or "") or model.OverrideJS.
+	SaveOverride(key, typ, text string) error
+	PreviewOverride(key, typ, text string) ([]model.DiffLine, error)
 
 	// ---- override list (model.Override, docs/design.md §6.9) ----
 	// OverrideList is the ordered list; cheap read (TopicSettings).
 	OverrideList() []model.Override
 	// SaveOverrideEntry adds (empty ID) or updates an entry: name, enabled,
-	// global, source, URL and text. A URL entry without text is downloaded
-	// first. When the entry takes part in a subscription's config, that
-	// config is validated with the core before anything is stored, and the
-	// running core reloads when it is affected.
+	// global, source, URL, type and text. Type is model.OverrideYAML (or "",
+	// its default) or model.OverrideJS, and a URL entry without text is
+	// downloaded first, the type following what the link serves. When the
+	// entry takes part in a subscription's config, that config is validated
+	// with the core before anything is stored, and the running core reloads
+	// when it is affected.
 	SaveOverrideEntry(o model.Override) (model.Override, error)
 	DeleteOverrideEntry(id string) error
 	MoveOverrideEntry(id string, delta int) error // -1 = up

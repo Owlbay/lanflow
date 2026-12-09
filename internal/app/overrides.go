@@ -52,13 +52,20 @@ func (s *Service) affectsCurrent(o model.Override) bool {
 // validateOverrideLocked checks o: the composed config of the subscription
 // args names (else the current one when o takes part in it, else the
 // first one it takes part in) passes the core's validation; when no
-// subscription uses o, only its YAML syntax is checked. When the validated
-// target is the current subscription, the prepared artifact is returned so the
-// caller can hand it straight to reloadPrepared instead of composing and
-// running mihomo -t a second time. opMu must be held.
+// subscription uses o, only its syntax is checked (YAML, or a script that
+// compiles and defines main). When the validated target is the current
+// subscription, the prepared artifact is returned so the caller can hand it
+// straight to reloadPrepared instead of composing and running mihomo -t a
+// second time. opMu must be held.
 func (s *Service) validateOverrideLocked(o model.Override, args composeArgs) (*prepared, error) {
 	syntax := func() (*prepared, error) {
 		if strings.TrimSpace(o.Text) == "" {
+			return nil, nil
+		}
+		if o.IsScript() {
+			if err := profile.CheckOverrideScript(o.Text); err != nil {
+				return nil, fmt.Errorf(i18n.T("覆写未保存，%v"), err)
+			}
 			return nil, nil
 		}
 		if _, err := profile.ApplyOverride([]byte("{}\n"), o.Text); err != nil {
@@ -118,20 +125,36 @@ func (s *Service) applyOverrideChangeLocked(o model.Override, prep *prepared) er
 	return nil
 }
 
-// fetchOverride downloads a URL override's text.
-func (s *Service) fetchOverride(rawURL string) (string, error) {
+// fetchOverride downloads a URL override: its text, and the type detected
+// from the link's extension and the content (profile.DetectOverrideType).
+func (s *Service) fetchOverride(rawURL string) (string, string, error) {
 	if u, err := url.Parse(strings.TrimSpace(rawURL)); err != nil {
-		return "", errors.New(i18n.T("覆写链接无效。请输入以 http:// 或 https:// 开头的完整链接。"))
+		return "", "", errors.New(i18n.T("覆写链接无效。请输入以 http:// 或 https:// 开头的完整链接。"))
 	} else if err := netx.ValidateURL(u, s.fetchSafeOptions()); err != nil {
-		return "", fmt.Errorf(i18n.T("下载覆写失败：目标地址被安全策略拦截（%v）"), err)
+		return "", "", fmt.Errorf(i18n.T("下载覆写失败：目标地址被安全策略拦截（%v）"), err)
 	}
 	ctx, cancel := s.svcCtx(fetchTimeout)
 	defer cancel()
-	text, err := profile.FetchOverride(ctx, s.fetchClient(true, 0), rawURL)
+	text, typ, err := profile.FetchOverride(ctx, s.fetchClient(true, 0), rawURL)
 	if err != nil {
-		return "", fmt.Errorf(i18n.T("下载覆写失败：%v"), err)
+		return "", "", fmt.Errorf(i18n.T("下载覆写失败：%v"), err)
 	}
-	return text, nil
+	return text, typ, nil
+}
+
+// overrideType resolves the type the interface asked for: "" keeps the
+// entry's own type (YAML when it has none).
+func overrideType(typ, current string) (string, error) {
+	switch typ {
+	case "":
+		if current == model.OverrideJS {
+			return model.OverrideJS, nil
+		}
+		return model.OverrideYAML, nil
+	case model.OverrideYAML, model.OverrideJS:
+		return typ, nil
+	}
+	return "", errors.New(i18n.T("覆写类型无效。"))
 }
 
 // SaveOverrideEntry adds or updates an override entry (API).
@@ -153,6 +176,11 @@ func (s *Service) SaveOverrideEntry(in model.Override) (out model.Override, err 
 	} else {
 		in.Source, in.URL = model.OverrideLocal, ""
 	}
+	typ, err := overrideType(in.Type, "")
+	if err != nil {
+		return in, err
+	}
+	in.Type = typ
 	// lookup finds the entry in being replaced. Only the legacy IDs may be
 	// created by name: "global" and a subscription's ID (settings import).
 	lookup := func() (model.Override, error) {
@@ -173,11 +201,11 @@ func (s *Service) SaveOverrideEntry(in model.Override) (out model.Override, err 
 		if _, err := lookup(); err != nil {
 			return in, err
 		}
-		text, err := s.fetchOverride(in.URL)
+		text, typ, err := s.fetchOverride(in.URL)
 		if err != nil {
 			return in, err
 		}
-		in.Text = text
+		in.Text, in.Type = text, typ
 		in.UpdatedAt = s.d.now()
 	}
 	s.opMu.Lock()
@@ -272,7 +300,7 @@ func (s *Service) UpdateOverrideEntry(id string) (err error) {
 	}
 	// Download without opMu (see SaveOverrideEntry), then take the entry
 	// as it is now: edits made during the download stay.
-	text, err := s.fetchOverride(was.URL)
+	text, typ, err := s.fetchOverride(was.URL)
 	if err != nil {
 		return err
 	}
@@ -285,7 +313,7 @@ func (s *Service) UpdateOverrideEntry(id string) (err error) {
 	if o.Source != model.OverrideURL || o.URL != was.URL {
 		return errors.New(i18n.T("这条覆写在下载期间被修改了，请重新更新。"))
 	}
-	o.Text = text
+	o.Text, o.Type = text, typ
 	o.UpdatedAt = s.d.now()
 	prep, err := s.validateOverrideLocked(o, composeArgs{})
 	if err != nil {

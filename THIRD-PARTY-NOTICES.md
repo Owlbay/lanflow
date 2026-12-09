@@ -53,6 +53,10 @@ This product includes GeoLite2 Data created by MaxMind, available from <https://
 | [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | BSD-3-Clause |
 | [golang.org/x/text](https://pkg.go.dev/golang.org/x/text) | BSD-3-Clause |
 | [gopkg.in/yaml.v3](https://github.com/go-yaml/yaml/tree/v3) | MIT 与 Apache-2.0 |
+| [github.com/dop251/goja](https://github.com/dop251/goja)（JavaScript 引擎，执行覆写脚本） | MIT |
+| [github.com/dlclark/regexp2/v2](https://github.com/dlclark/regexp2)（goja 的依赖） | MIT |
+| [github.com/go-sourcemap/sourcemap](https://github.com/go-sourcemap/sourcemap)（goja 的依赖） | BSD-3-Clause |
+| [github.com/google/pprof](https://github.com/google/pprof)（goja 的依赖） | Apache-2.0 |
 
 各模块的许可证文件收在包内 `licenses/go/<模块>@<版本>/`；被编入的包所在子目录若另有许可证文件，也一并收在对应子目录下。
 

@@ -401,7 +401,7 @@ func restoreOverrides(api app.API, old []model.Override) error {
 	ids := make([]string, len(old))
 	for i, o := range old {
 		c, ok := byID[o.ID]
-		if ok && c.Name == o.Name && c.Enabled == o.Enabled && c.Global == o.Global && c.Source == o.Source && c.URL == o.URL && c.Text == o.Text {
+		if ok && c.Name == o.Name && c.Enabled == o.Enabled && c.Global == o.Global && c.Source == o.Source && c.URL == o.URL && c.IsScript() == o.IsScript() && c.Text == o.Text {
 			ids[i] = o.ID
 			continue
 		}

@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"encoding/json"
 	"fmt"
 	"runtime"
 	"slices"
@@ -60,8 +61,10 @@ type composer struct {
 	root      *yaml.Node
 	layer     string
 	skipLines bool
-	keySrc    map[string]string     // top-level key -> layer that last set it
-	nodeSrc   map[*yaml.Node]string // rule item nodes -> layer
+	// profileName is the subscription's name, handed to scripts (script.go).
+	profileName string
+	keySrc      map[string]string     // top-level key -> layer that last set it
+	nodeSrc     map[*yaml.Node]string // rule item nodes -> layer
 }
 
 func (c *composer) touched(key string, replaced bool) {
@@ -111,22 +114,158 @@ func (c *composer) mark(n *yaml.Node) *yaml.Node {
 	return n
 }
 
-func (c *composer) applyOverrideLayer(text, layer string) error {
-	over, err := parseOverride(text)
+// applyOverrideLayer applies one override: a YAML text merged into the
+// document, or a script run on it (script.go).
+func (c *composer) applyOverrideLayer(l Layer) error {
+	if l.Type == model.OverrideJS {
+		return c.applyScriptLayer(l)
+	}
+	over, err := parseOverride(l.Text)
 	if err != nil {
-		return fmt.Errorf("%s%s", layer, err.Error())
+		return fmt.Errorf("%s%s", l.Name, err.Error())
 	}
 	if over == nil {
 		return nil
 	}
-	c.layer = layer
+	c.layer = l.Name
 	if !c.skipLines {
-		walk(over, func(n *yaml.Node) { c.nodeSrc[n] = layer })
+		walk(over, func(n *yaml.Node) { c.nodeSrc[n] = l.Name })
 	}
 	if err := mergeOverride(c.root, over, c); err != nil {
-		return fmt.Errorf("%s%s", layer, err.Error())
+		return fmt.Errorf("%s%s", l.Name, err.Error())
 	}
 	return nil
+}
+
+// applyScriptLayer runs a JavaScript override on the document built so far
+// and replaces the document with what it returned. Lines the script left
+// alone keep their layer; everything else is attributed to the entry.
+func (c *composer) applyScriptLayer(l Layer) error {
+	// 与空 YAML 覆写保持一致：纯空白脚本直接跳过，不触发“缺少 main 函数”报错。
+	if strings.TrimSpace(l.Text) == "" {
+		return nil
+	}
+	before := c.attribution()
+	out, err := applyScript(l.Text, c.profileName, c.root)
+	if err != nil {
+		return fmt.Errorf("%s%s", l.Name, err.Error())
+	}
+	c.root = out
+	c.layer = l.Name
+	c.restoreAttribution(before, l.Name)
+	return nil
+}
+
+// attribution is the layer labels of the top-level keys and of the items of
+// their sequences, snapshotted before a script rewrites the whole document.
+// Values are compared by fingerprint (the JSON of their content), so the
+// quoting an override uses does not matter.
+type attribution struct {
+	keys  []string                     // key order
+	value map[string]string            // key -> fingerprint of its value
+	src   map[string]string            // key -> layer
+	items map[string]map[string]string // key -> item fingerprint -> layer
+}
+
+func (c *composer) attribution() *attribution {
+	if c.skipLines {
+		return nil
+	}
+	a := &attribution{value: map[string]string{}, src: map[string]string{}, items: map[string]map[string]string{}}
+	for i := 0; i+1 < len(c.root.Content); i += 2 {
+		k, v := c.root.Content[i], c.root.Content[i+1]
+		a.keys = append(a.keys, k.Value)
+		a.value[k.Value] = fingerprint(v)
+		a.src[k.Value] = c.keySrc[k.Value]
+		if deref(v).Kind != yaml.SequenceNode {
+			continue
+		}
+		m := map[string]string{}
+		for _, item := range deref(v).Content {
+			m[fingerprint(item)] = c.nodeSrc[item]
+		}
+		a.items[k.Value] = m
+	}
+	return a
+}
+
+// restoreAttribution relabels the document a script produced: a top-level
+// key whose value is unchanged keeps its layer (and so do the items of its
+// sequence), everything else belongs to layer. The keys keep the order they
+// had, so a script only reorders what it writes itself.
+func (c *composer) restoreAttribution(a *attribution, layer string) {
+	if a == nil || c.skipLines {
+		return
+	}
+	for i := 0; i+1 < len(c.root.Content); i += 2 {
+		k, v := c.root.Content[i], c.root.Content[i+1]
+		key := k.Value
+		if fp, known := a.value[key]; known && fp == fingerprint(v) {
+			c.keySrc[key] = a.src[key]
+		} else {
+			c.keySrc[key] = layer
+		}
+		if deref(v).Kind != yaml.SequenceNode {
+			continue
+		}
+		known := a.items[key]
+		for _, item := range deref(v).Content {
+			itemSrc := layer
+			if s, ok := known[fingerprint(item)]; ok {
+				itemSrc = s
+			}
+			c.nodeSrc[item] = itemSrc
+		}
+	}
+	c.reorder(a.keys)
+}
+
+// reorder puts the top-level keys the document had before the script back in
+// their former order; keys the script added follow, in its own order.
+func (c *composer) reorder(keys []string) {
+	if len(keys) == 0 || len(c.root.Content) < 2 {
+		return
+	}
+	pos := make(map[string]int, len(keys))
+	for i, k := range keys {
+		pos[k] = i
+	}
+	type pair struct{ k, v *yaml.Node }
+	pairs := make([]pair, 0, len(c.root.Content)/2)
+	for i := 0; i+1 < len(c.root.Content); i += 2 {
+		pairs = append(pairs, pair{c.root.Content[i], c.root.Content[i+1]})
+	}
+	slices.SortStableFunc(pairs, func(x, y pair) int {
+		xi, xok := pos[x.k.Value]
+		yi, yok := pos[y.k.Value]
+		switch {
+		case xok && yok:
+			return xi - yi
+		case xok:
+			return -1
+		case yok:
+			return 1
+		}
+		return 0
+	})
+	out := make([]*yaml.Node, 0, len(c.root.Content))
+	for _, p := range pairs {
+		out = append(out, p.k, p.v)
+	}
+	c.root.Content = out
+}
+
+// fingerprint identifies a node by content, ignoring quoting and key order.
+func fingerprint(n *yaml.Node) string {
+	var v any
+	if err := n.Decode(&v); err != nil {
+		return "?" + n.Value
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		return "?" + n.Value
+	}
+	return string(data)
 }
 
 func compose(in Input) (Output, error) {
@@ -140,7 +279,7 @@ func compose(in Input) (Output, error) {
 			return Output{}, fmt.Errorf("订阅内容%s", err.Error())
 		}
 	}
-	c := &composer{root: root, layer: layerSub, skipLines: in.SkipLines, keySrc: map[string]string{}}
+	c := &composer{root: root, layer: layerSub, skipLines: in.SkipLines, profileName: in.SubName, keySrc: map[string]string{}}
 	if !in.SkipLines {
 		c.nodeSrc = map[*yaml.Node]string{}
 	}
@@ -155,17 +294,20 @@ func compose(in Input) (Output, error) {
 		lanWarns = confineSubscription(root, in.DNS.TakeOver)
 	}
 
-	if err := c.applyOverrideLayer(in.SubOverride, layerSubOverride); err != nil {
+	if err := c.applyOverrideLayer(Layer{Name: layerSubOverride, Text: in.SubOverride}); err != nil {
 		return Output{}, err
 	}
-	if err := c.applyOverrideLayer(in.GlobalOverride, layerGlobal); err != nil {
+	if err := c.applyOverrideLayer(Layer{Name: layerGlobal, Text: in.GlobalOverride}); err != nil {
 		return Output{}, err
 	}
 	for _, l := range in.Overrides {
-		if err := c.applyOverrideLayer(l.Text, l.Name); err != nil {
+		if err := c.applyOverrideLayer(l); err != nil {
 			return Output{}, err
 		}
 	}
+	// A script layer replaces the whole document (applyScriptLayer), so the
+	// local root must follow c.root: everything below reads it.
+	root = c.root
 
 	// ---- Lanflow settings ----
 	c.layer = layerLanflow

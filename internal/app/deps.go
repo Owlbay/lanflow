@@ -130,7 +130,7 @@ type profileStore interface {
 	Content(id string) ([]byte, error)
 	SetContent(id string, data []byte) error
 	Override(key string) string
-	SetOverride(key, text string) error
+	SetOverride(key, typ, text string) error
 	Overrides() []model.Override
 	GetOverride(id string) (model.Override, bool)
 	PutOverride(o model.Override) (model.Override, error)

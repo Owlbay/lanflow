@@ -515,13 +515,13 @@ func (cl *Client) ApplySniffer(s model.SnifferSettings) (err error) {
 	return
 }
 
-func (cl *Client) SaveOverride(key string, text string) (err error) {
-	err = cl.call("SaveOverride", []any{key, text})
+func (cl *Client) SaveOverride(key string, typ string, text string) (err error) {
+	err = cl.call("SaveOverride", []any{key, typ, text})
 	return
 }
 
-func (cl *Client) PreviewOverride(key string, text string) (res0 []model.DiffLine, err error) {
-	err = cl.call("PreviewOverride", []any{key, text}, &res0)
+func (cl *Client) PreviewOverride(key string, typ string, text string) (res0 []model.DiffLine, err error) {
+	err = cl.call("PreviewOverride", []any{key, typ, text}, &res0)
 	return
 }
 

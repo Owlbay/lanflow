@@ -754,7 +754,7 @@ func (s *fakeStore) Override(key string) string {
 	}
 	return o.Text
 }
-func (s *fakeStore) SetOverride(key, text string) error {
+func (s *fakeStore) SetOverride(key, typ, text string) error {
 	if text == "" {
 		return s.DeleteOverride(key)
 	}
@@ -763,6 +763,10 @@ func (s *fakeStore) SetOverride(key, text string) error {
 		o = model.Override{ID: key, Name: key, Enabled: true, Global: key == "global", Source: model.OverrideLocal}
 	}
 	o.Text = text
+	o.Type = ""
+	if typ == model.OverrideJS {
+		o.Type = model.OverrideJS
+	}
 	if _, err := s.PutOverride(o); err != nil {
 		return err
 	}
@@ -910,6 +914,13 @@ func (p *fakeProf) Compose(in profile.Input) (profile.Output, error) {
 	for _, l := range in.Overrides {
 		if strings.Contains(l.Text, "BAD") {
 			return profile.Output{}, errors.New(l.Name + "覆写 YAML 有误")
+		}
+		// A script layer fails the compose when it does not compile, as the
+		// real composer does (docs/design.md §6.9).
+		if l.Type == model.OverrideJS {
+			if err := profile.CheckOverrideScript(l.Text); err != nil {
+				return profile.Output{}, errors.New(l.Name + "覆写脚本有误：" + err.Error())
+			}
 		}
 		fmt.Fprintf(&layers, "# %s\n%s", l.Name, l.Text)
 	}

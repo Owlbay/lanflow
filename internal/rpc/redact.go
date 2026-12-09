@@ -926,9 +926,10 @@ func redactMethodArgs(method string, args []any) []any {
 			out[1] = "***"
 		}
 	case method == "SaveOverride" || method == "PreviewOverride":
-		if len(out) > 1 {
-			if s, ok := out[1].(string); ok {
-				out[1] = redactYAML(s)
+		// 参数顺序为 (key, typ, text)，需要脱敏的是第 3 个参数 text。
+		if len(out) > 2 {
+			if s, ok := out[2].(string); ok {
+				out[2] = redactYAML(s)
 			}
 		}
 	}

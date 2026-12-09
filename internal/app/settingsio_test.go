@@ -18,7 +18,7 @@ func TestExportSettingsExcludesSecretsByDefault(t *testing.T) {
 	if err := h.s.SaveSettings(set); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.s.SaveOverride("global", "log-level: warning\n"); err != nil {
+	if err := h.s.SaveOverride("global", "", "log-level: warning\n"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.s.SaveCustomRule(model.CustomRule{Type: "DOMAIN-SUFFIX", Payload: "openai.com", Target: "DIRECT"}); err != nil {
@@ -112,7 +112,7 @@ func TestImportSettingsAppliesAndKeepsLocalChoices(t *testing.T) {
 	if err := src.s.SaveSettings(set); err != nil {
 		t.Fatal(err)
 	}
-	_ = src.s.SaveOverride("global", "log-level: warning\n")
+	_ = src.s.SaveOverride("global", "", "log-level: warning\n")
 	if _, err := src.s.SaveCustomRule(model.CustomRule{Type: "DOMAIN-SUFFIX", Payload: "openai.com", Target: "DIRECT"}); err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +159,38 @@ func TestImportSettingsAppliesAndKeepsLocalChoices(t *testing.T) {
 	}
 }
 
+// TestImportKeepsTheFileOverrideType is the regression test for the type of an
+// imported override: an entry the file gives no type is YAML, whatever type
+// this machine stores for the same key (importOverrideType).
+func TestImportKeepsTheFileOverrideType(t *testing.T) {
+	src := newHarness(t, nil)
+	_ = src.s.SaveOverride("global", "", "unified-delay: true\n")
+	path := filepath.Join(t.TempDir(), "lanflow.yaml")
+	if err := src.s.ExportSettings(path, false); err != nil {
+		t.Fatal(err)
+	}
+
+	dst := newHarness(t, nil)
+	// This machine's global override is a script: the file's YAML must still
+	// be imported as YAML instead of being validated as a script.
+	if err := dst.s.SaveOverride("global", model.OverrideJS, "function main(config) { return config; }"); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := dst.s.ImportSettings(path)
+	if err != nil {
+		t.Fatalf("ImportSettings: %v", err)
+	}
+	if strings.Contains(summary, "未导入") {
+		t.Fatalf("summary = %q", summary)
+	}
+	o, ok := dst.store.GetOverride("global")
+	if !ok {
+		t.Fatal("no global entry after the import")
+	}
+	if o.Type == model.OverrideJS || o.Text != "unified-delay: true\n" {
+		t.Fatalf("imported global = %+v", o)
+	}
+}
 func TestImportSettingsRejectsBadFiles(t *testing.T) {
 	h := newHarness(t, nil)
 	dir := t.TempDir()

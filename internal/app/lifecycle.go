@@ -112,6 +112,7 @@ func (s *Service) buildInput(a composeArgs) (profile.Input, model.Subscription, 
 	}
 	in := profile.Input{
 		Subscription: data,
+		SubName:      sub.Name, // a script override receives it as profileName
 		Overrides:    profile.Layers(substituteOverride(list, a.ov), layerSub),
 		CustomRules:  s.d.store.CustomRules(),
 		ManualNodes:  manualNodes,

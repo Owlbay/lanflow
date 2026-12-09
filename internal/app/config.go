@@ -380,11 +380,11 @@ func (s *Service) ApplySniffer(sn model.SnifferSettings) error {
 	}, false)
 }
 
-// overrideArgs builds composeArgs that substitute the text of the override
-// entry key: an override ID, or the legacy keys "global" (a global entry)
-// and a subscription's ID (an entry that subscription selects), created on
-// demand (profile.Store.SetOverride).
-func (s *Service) overrideArgs(key, text string) (composeArgs, error) {
+// overrideArgs builds composeArgs that substitute the type and text of the
+// override entry key: an override ID, or the legacy keys "global" (a global
+// entry) and a subscription's ID (an entry that subscription selects),
+// created on demand (profile.Store.SetOverride).
+func (s *Service) overrideArgs(key, typ, text string) (composeArgs, error) {
 	o, ok := s.d.store.GetOverride(key)
 	switch {
 	case ok:
@@ -397,7 +397,11 @@ func (s *Service) overrideArgs(key, text string) (composeArgs, error) {
 		}
 		o = model.Override{ID: key, Name: sub.Name + i18n.T(" 覆写"), Enabled: true, Source: model.OverrideLocal}
 	}
-	o.Text = text
+	t, err := overrideType(typ, o.Type)
+	if err != nil {
+		return composeArgs{}, err
+	}
+	o.Type, o.Text = t, text
 	args := composeArgs{ov: &o}
 	if sub, found := s.d.store.Get(key); found {
 		// The legacy per-subscription entry: compose against that subscription,
@@ -412,8 +416,8 @@ func (s *Service) overrideArgs(key, text string) (composeArgs, error) {
 }
 
 // SaveOverride validates the override by composing and running mihomo -t,
-// stores it, and reloads when it affects the running config.
-func (s *Service) SaveOverride(key, text string) (err error) {
+// stores its type and text, and reloads when it affects the running config.
+func (s *Service) SaveOverride(key, typ, text string) (err error) {
 	defer func() { s.logOp("save override "+key, err) }()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
@@ -423,7 +427,7 @@ func (s *Service) SaveOverride(key, text string) (err error) {
 		}
 		return s.deleteOverrideLocked(key)
 	}
-	args, err := s.overrideArgs(key, text)
+	args, err := s.overrideArgs(key, typ, text)
 	if err != nil {
 		return err
 	}
@@ -431,7 +435,7 @@ func (s *Service) SaveOverride(key, text string) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := s.d.store.SetOverride(key, text); err != nil {
+	if err := s.d.store.SetOverride(key, args.ov.Type, text); err != nil {
 		if prep != nil {
 			prep.discard()
 		}
@@ -441,9 +445,9 @@ func (s *Service) SaveOverride(key, text string) (err error) {
 }
 
 // PreviewOverride diffs the current runtime config against the config
-// composed with the new override text.
-func (s *Service) PreviewOverride(key, text string) ([]model.DiffLine, error) {
-	args, err := s.overrideArgs(key, text)
+// composed with the new override.
+func (s *Service) PreviewOverride(key, typ, text string) ([]model.DiffLine, error) {
+	args, err := s.overrideArgs(key, typ, text)
 	if err != nil {
 		return nil, err
 	}

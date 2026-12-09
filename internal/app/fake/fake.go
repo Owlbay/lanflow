@@ -1627,10 +1627,18 @@ func (f *Fake) ApplyDNS(d model.DNSSettings) error {
 func (f *Fake) ApplySniffer(s model.SnifferSettings) error {
 	return f.do(func() error { f.set.Sniffer = s; return nil }, app.TopicSettings)
 }
-func (f *Fake) SaveOverride(key, text string) error {
+func (f *Fake) SaveOverride(key, typ, text string) error {
 	return f.do(func() error {
-		if strings.Contains(text, "\t") {
+		if typ == model.OverrideJS {
+			if err := profile.CheckOverrideScript(text); err != nil && text != "" {
+				return err
+			}
+		} else if strings.Contains(text, "\t") {
 			return errors.New(i18n.T("第 2 行：YAML 不允许使用 Tab 缩进。当前配置未改变"))
+		}
+		t := model.OverrideYAML
+		if typ == model.OverrideJS {
+			t = model.OverrideJS
 		}
 		i := f.findOverride(key)
 		if text == "" {
@@ -1640,10 +1648,10 @@ func (f *Fake) SaveOverride(key, text string) error {
 			return nil
 		}
 		if i >= 0 {
-			f.ovl[i].Text, f.ovl[i].UpdatedAt = text, time.Now()
+			f.ovl[i].Text, f.ovl[i].Type, f.ovl[i].UpdatedAt = text, t, time.Now()
 			return nil
 		}
-		o := model.Override{ID: key, Name: key, Enabled: true, Source: model.OverrideLocal, Text: text, UpdatedAt: time.Now()}
+		o := model.Override{ID: key, Name: key, Enabled: true, Source: model.OverrideLocal, Type: t, Text: text, UpdatedAt: time.Now()}
 		if key == "global" {
 			o.Name, o.Global = i18n.T("全局覆写"), true
 		} else if sub := f.sub(key); sub != nil {
@@ -1654,7 +1662,7 @@ func (f *Fake) SaveOverride(key, text string) error {
 		return nil
 	}, app.TopicSettings)
 }
-func (f *Fake) PreviewOverride(key, text string) ([]model.DiffLine, error) {
+func (f *Fake) PreviewOverride(key, typ, text string) ([]model.DiffLine, error) {
 	f.wait()
 	var out []model.DiffLine
 	for _, l := range strings.Split(text, "\n") {

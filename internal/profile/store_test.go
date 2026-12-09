@@ -43,10 +43,10 @@ func TestStoreLayoutAndPermissions(t *testing.T) {
 	if err := s.SetContent(sub.ID, []byte(validSub)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOverride(sub.ID, "a: 1\n"); err != nil {
+	if err := s.SetOverride(sub.ID, "", "a: 1\n"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOverride("global", "b: 2\n"); err != nil {
+	if err := s.SetOverride("global", "", "b: 2\n"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SetCustomRules([]model.CustomRule{{Type: "DOMAIN", Payload: "a", Target: "DIRECT"}}); err != nil {
@@ -175,13 +175,13 @@ func TestStoreCRUD(t *testing.T) {
 	if s.Override("global") != "" || s.Override(a.ID) != "" {
 		t.Error("overrides should start empty")
 	}
-	if err := s.SetOverride(a.ID, "x: 1\n"); err != nil {
+	if err := s.SetOverride(a.ID, "", "x: 1\n"); err != nil {
 		t.Fatal(err)
 	}
 	if s.Override(a.ID) != "x: 1\n" {
 		t.Error("override not stored")
 	}
-	if err := s.SetOverride(a.ID, ""); err != nil {
+	if err := s.SetOverride(a.ID, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if s.Override(a.ID) != "" {
@@ -190,7 +190,7 @@ func TestStoreCRUD(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "overrides", a.ID+".yaml")); !os.IsNotExist(err) {
 		t.Error("override file should be removed")
 	}
-	if err := s.SetOverride("../x", "a"); err == nil {
+	if err := s.SetOverride("../x", "", "a"); err == nil {
 		t.Error("bad override key must be rejected")
 	}
 	if s.Override("../../etc/passwd") != "" {
@@ -198,7 +198,7 @@ func TestStoreCRUD(t *testing.T) {
 	}
 
 	// Delete removes files and clears current.
-	if err := s.SetOverride(b.ID, "y: 1\n"); err != nil {
+	if err := s.SetOverride(b.ID, "", "y: 1\n"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetContent(b.ID, []byte("z")); err != nil {
@@ -247,7 +247,7 @@ func TestStorePersistsAcrossReopen(t *testing.T) {
 	_, _ = s.Put(model.Subscription{Name: "B", Source: "url", URL: "https://b"})
 	_ = s.SetCurrent(a.ID)
 	_ = s.SetContent(a.ID, []byte(validSub))
-	_ = s.SetOverride("global", "g: 1\n")
+	_ = s.SetOverride("global", "", "g: 1\n")
 	_, _ = s.SetCustomRules([]model.CustomRule{{Type: "DOMAIN", Payload: "a", Target: "DIRECT"}})
 
 	s2, err := Open(dir)
@@ -332,11 +332,11 @@ func TestStoreConcurrency(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				if err := s.SetOverride(sub.ID, "a: 1\n"); err != nil {
+				if err := s.SetOverride(sub.ID, "", "a: 1\n"); err != nil {
 					t.Error(err)
 					return
 				}
-				_ = s.SetOverride("global", fmt.Sprintf("w: %d\n", w))
+				_ = s.SetOverride("global", "", fmt.Sprintf("w: %d\n", w))
 				_ = s.SetCurrent(sub.ID)
 				_, _ = s.SetCustomRules([]model.CustomRule{{Type: "DOMAIN", Payload: fmt.Sprint(w), Target: "DIRECT"}})
 				_ = s.List()

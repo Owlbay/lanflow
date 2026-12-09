@@ -386,6 +386,7 @@ func TestSummarizeSecretMethods(t *testing.T) {
 	t.Run("SaveOverride", func(t *testing.T) {
 		got := summarize("SaveOverride", []reflect.Value{
 			reflect.ValueOf("global"),
+			reflect.ValueOf("yaml"),
 			reflect.ValueOf("authentication:\n  - alice:ov-arg-secret\n"),
 		})
 		assertNoSecrets(t, got, "ov-arg-secret")

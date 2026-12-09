@@ -106,7 +106,7 @@ func TestEffectiveDNSFollowsSubscriptionAndOverrides(t *testing.T) {
 	}
 
 	// A global override replaces the subscription's dns section.
-	if err := h.s.SaveOverride("global", "dns:\n  enhanced-mode: redir-host\n  nameserver: [8.8.8.8]\n"); err != nil {
+	if err := h.s.SaveOverride("global", "", "dns:\n  enhanced-mode: redir-host\n  nameserver: [8.8.8.8]\n"); err != nil {
 		t.Fatal(err)
 	}
 	d = h.s.EffectiveDNS()
@@ -121,7 +121,7 @@ func TestEffectiveDNSFollowsSubscriptionAndOverrides(t *testing.T) {
 	// Switching to a subscription without a dns section → defaults.
 	other, _ := h.store.Put(model.Subscription{Name: "另一个", Source: "url", URL: "https://example.com/other"})
 	_ = h.store.SetContent(other.ID, []byte("proxies: []\n"))
-	if err := h.s.SaveOverride("global", ""); err != nil {
+	if err := h.s.SaveOverride("global", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.s.UseSubscription(other.ID); err != nil {

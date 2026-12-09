@@ -286,6 +286,7 @@ func init() {
 
 			// internal/app/overrides.go
 			"覆写未保存，%v": "Override not saved: %v",
+			"覆写类型无效。":   "Invalid override type.",
 			"请填写覆写名称。": "Enter a name for the override.",
 			"覆写链接无效。请输入以 http:// 或 https:// 开头的完整链接。": "Invalid override link. Enter a full link starting with http:// or https://.",
 			"下载覆写失败：%v":          "Downloading the override failed: %v",
