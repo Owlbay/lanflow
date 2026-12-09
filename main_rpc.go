@@ -19,8 +19,8 @@ import (
 // (LANFLOW_FAKE=1), for trying agents without touching the real setup.
 // prompt asks the user to allow an agent's writes. The returned function
 // stops serving.
-func startLocalAPI(api app.API, prompt rpc.PromptFunc, host rpc.Host) (stop func()) {
-	srv := serveLocalAPI(api, prompt, host)
+func startLocalAPI(o app.Options, api app.API, prompt rpc.PromptFunc, host rpc.Host) (stop func()) {
+	srv := serveLocalAPI(o, api, prompt, host)
 	if srv == nil {
 		return func() {}
 	}
@@ -28,8 +28,7 @@ func startLocalAPI(api app.API, prompt rpc.PromptFunc, host rpc.Host) (stop func
 }
 
 // serveLocalAPI starts the server; nil when it cannot listen (logged).
-func serveLocalAPI(api app.API, prompt rpc.PromptFunc, host rpc.Host) *rpc.Server {
-	o := app.DefaultOptions("Lanflow")
+func serveLocalAPI(o app.Options, api app.API, prompt rpc.PromptFunc, host rpc.Host) *rpc.Server {
 	srv, err := rpc.Start(o.DataDir, rpc.Options{API: api, Version: mygo.App.Version(), AuditDir: o.LogDir, Prompt: prompt, Host: host})
 	if err != nil {
 		log.Printf("lanflow: local api: %v", err)

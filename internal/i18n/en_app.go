@@ -277,6 +277,11 @@ func init() {
 			// internal/app/mirror.go
 			"镜像地址须是以 http:// 或 https:// 开头的完整地址": "The mirror must be a full URL starting with http:// or https://",
 
+			// internal/app/data_dir.go
+			"复制数据目录失败：%w":            "Failed to copy the data directory: %w",
+			"放置数据目录失败：%w":            "Failed to move the data directory into place: %w",
+			"删除旧数据目录 %s 失败（已切换到 %s）：%v": "Failed to remove the old data directory %s (switched to %s): %v",
+
 			// internal/app/network.go
 			"读取网络信息失败：%v":        "Failed to read network information: %v",
 			"请输入要查询的域名。":         "Enter a domain to look up.",
@@ -286,6 +291,7 @@ func init() {
 
 			// internal/app/overrides.go
 			"覆写未保存，%v": "Override not saved: %v",
+			"覆写类型无效。":   "Invalid override type.",
 			"请填写覆写名称。": "Enter a name for the override.",
 			"覆写链接无效。请输入以 http:// 或 https:// 开头的完整链接。": "Invalid override link. Enter a full link starting with http:// or https://.",
 			"下载覆写失败：%v":          "Downloading the override failed: %v",

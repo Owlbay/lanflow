@@ -65,6 +65,7 @@ Mihomo 子进程：代理协议、路由规则、DNS
 - 先接 GET /version、GET /proxies 和 PUT /proxies/{name}；再接 /configs、/traffic、/logs、/connections。按官方 API 文档确认方法和请求字段。
 - UI 线程不运行阻塞请求；后台请求通过明确的状态更新刷新 UI。退出时取消请求并回收自身子进程。页面自己的状态只在 UI 线程读写：后台任务经 `Env.RunThen`（或方法 `Env.Then`，`internal/view/env`）执行，任务本身只计算，结果由 `done` 回调在 UI 线程、下一次构建之前写回，视图读取时不需要锁；`Env.OnUI` 供任意 goroutine 把一段代码排到 UI 线程。设置按补丁保存：页面调用 `API.UpdateSettings(base, next)`（`base` 是它读到的设置，`next` 是改过的；`app.EditSettings(api, func(*Settings))` 是读、改、提交的简写），服务在持有操作锁时只把两者不同的设置项合并进当前存储的设置（`model.MergeSettings`：由导出字段组成的结构体逐字段比较，列表、时间各算一项），再走与 `SaveSettings` 相同的校验、落盘和应用路径。因此两个页面、界面与 `lanflow ctl`／MCP、界面与配置同步同时各改各的设置项不会互相覆盖；同一个列表（如连通性网站）被两方同时修改时仍是后写的生效。`SaveSettings` 是整份替换，只留给确实要替换全部设置的场景（导入设置、加载配置文件，服务内部经 `saveSettingsFrom`）。设置页的保存仍在视图层排队逐个执行（`internal/view/settings/page.go` `saveThen`），保证同一设置项的先后两次修改按顺序落地；排队期间控件显示并基于草稿继续修改，某次保存失败时草稿按存储的设置加上仍在排队的修改重算。
 - 本地配置默认权限 0600，运行目录 0700；正式应用使用系统用户数据目录，避免把订阅和凭据存进代码仓库。
+- Windows 上的正式安装是便携的：数据放在 exe 旁边的 `data` 目录（`internal/app/portable_windows.go`），首次启动把 `%APPDATA%\Lanflow` 整体搬过去（`MoveDataDir`：同卷 rename，跨卷复制后删旧；目标已存在则不合并）。目录不可写（装在 Program Files、只读介质）或旁边没有 `mihomo.exe`（开发/测试构建）时仍用 `%APPDATA%\Lanflow`，搬迁失败也继续用旧目录。日志与缓存不动，仍在 `%LOCALAPPDATA%\Lanflow\Logs|Cache`；TUN 内核日志一直在数据目录内（权限组件的要求），无需调整。数据目录变了，已安装的权限组件仍绑定旧目录，需要「设置 › 网络 › 重新安装…」一次。
 
 ## 分阶段验收
 

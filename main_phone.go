@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/view"
 	"lanflow/internal/view/settings"
@@ -23,7 +24,7 @@ const onPhone = runtime.GOOS == "ios" || runtime.GOOS == "android"
 func runPhone() {
 	mygo.App.SetName("Lanflow")
 	mygo.App.SetLanguages("zh-Hans", "en")
-	api := backend(i18n.FromSystem(mygo.App.PreferredLanguages()))
+	api := backend(app.DefaultOptions("Lanflow"), i18n.FromSystem(mygo.App.PreferredLanguages()))
 	if c, ok := api.(interface{ CatchPanic(where string) }); ok {
 		defer c.CatchPanic("main")
 	}

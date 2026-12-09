@@ -24,12 +24,19 @@ type Options struct {
 	// directory (applog.ErrorLog.CaptureCrashOutput); process-wide, so only
 	// the app sets it, not tests.
 	CaptureCrashes bool
+	// MigratedFrom is the data directory the app used before it became
+	// portable, set by DefaultOptions on Windows when DataDir is the folder
+	// beside the executable (<exe dir>\data): main moves it into DataDir once
+	// (MoveDataDir). "" everywhere else.
+	MigratedFrom string
 }
 
 // DefaultOptions returns the platform's conventional directories for appName:
 // macOS ~/Library/Application Support/<app>, ~/Library/Logs/<app>,
 // ~/Library/Caches/<app>; Windows %APPDATA%\<app>, %LOCALAPPDATA%\<app>\Logs,
-// %LOCALAPPDATA%\<app>\Cache; elsewhere the XDG directories.
+// %LOCALAPPDATA%\<app>\Cache; elsewhere the XDG directories. On Windows a
+// portable copy keeps its data beside the executable instead (<exe
+// dir>\data, MigratedFrom names the folder it moved out of).
 func DefaultOptions(appName string) Options {
 	home, _ := os.UserHomeDir()
 	o := Options{Mac: runtime.GOOS == "darwin", ResourceDir: resourceDir()}
@@ -57,7 +64,14 @@ func DefaultOptions(appName string) Options {
 		if local == "" {
 			local = filepath.Join(home, "AppData", "Local")
 		}
-		o.DataDir = filepath.Join(roaming, appName)
+		// 便携：正式安装的副本把数据放在 exe 旁边的 data 目录
+		// （portable_windows.go）；目录不可写（装在 Program Files、只读介质）
+		// 或这是开发/测试构建时，仍用 %APPDATA%\<app>。
+		fallback := filepath.Join(roaming, appName)
+		o.DataDir = fallback
+		if data := portableDataDir(fallback); data != "" {
+			o.DataDir, o.MigratedFrom = data, fallback
+		}
 		o.LogDir = filepath.Join(local, appName, "Logs")
 		o.CacheDir = filepath.Join(local, appName, "Cache")
 	default:

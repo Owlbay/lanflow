@@ -34,11 +34,11 @@ import (
 // error dialog. It never falls back to the fake: that would show sample
 // nodes and traffic, switches that seem to work while nothing is proxied,
 // and serve the same made-up data to ctl and MCP clients.
-func backend(lang string) app.API {
+func backend(opt app.Options, lang string) app.API {
 	if api := fakeBackend(); api != nil {
 		return api
 	}
-	api, err := newService(lang)
+	api, err := newService(opt, lang)
 	if err != nil {
 		backendFailed(lang, err)
 	}
@@ -96,29 +96,38 @@ func main() {
 	if args.WaitExit > 0 {
 		split.WaitExit(args.WaitExit, 30*time.Second)
 	}
-	dataDir := app.DefaultOptions("Lanflow").DataDir
+	// 便携副本（Windows: <exe 目录>\data）首次启动时，把旧数据目录整体搬过来；
+	// 搬迁失败就继续用旧目录，不让配置在无声中变成默认值。
+	opt := app.DefaultOptions("Lanflow")
+	if opt.MigratedFrom != "" {
+		if err := app.MoveDataDir(opt.MigratedFrom, opt.DataDir); err != nil {
+			log.Print(i18n.Tf("迁移数据目录到 %s 失败：%v（继续使用 %s）", opt.DataDir, err, opt.MigratedFrom))
+			opt.DataDir = opt.MigratedFrom
+		}
+	}
+	dataDir := opt.DataDir
 	if maybeElevate(args, dataDir) {
 		os.Exit(0)
 	}
 	switch {
 	case split.SingleProcess(dataDir):
-		runSingle(false)
+		runSingle(opt, false)
 	case args.Service:
-		runService(args)
+		runService(opt, args)
 	default:
-		runWindow(args)
+		runWindow(opt, args)
 	}
 }
 
 // runSingle is Lanflow in one process, as before the split: the service,
 // the window, the tray and the shortcuts together. locked is true when the
 // caller (runWindow fallback) already acquired the single-instance lock.
-func runSingle(locked bool) {
+func runSingle(opt app.Options, locked bool) {
 	if !locked && !mygo.App.RequestSingleInstanceLock() {
 		return // the running instance takes over
 	}
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyRegular)
-	api := backend(i18n.FromSystem(mygo.App.PreferredLanguages()))
+	api := backend(opt, i18n.FromSystem(mygo.App.PreferredLanguages()))
 	// A panic on the main goroutine (UI callbacks run here) is recorded in
 	// errors.jsonl, then raised again (internal/app/errlog.go).
 	if c, ok := api.(interface{ CatchPanic(where string) }); ok {
@@ -137,7 +146,7 @@ func runSingle(locked bool) {
 		Linux:    runtime.GOOS == "linux",
 		Elevated: isElevated(),
 	})
-	stopLocalAPI := startLocalAPI(api, agentPrompt(shell), singleHost{shell})
+	stopLocalAPI := startLocalAPI(opt, api, agentPrompt(shell), singleHost{shell})
 	if p := os.Getenv("LANFLOW_PAGE"); p != "" && os.Getenv("LANFLOW_FAKE") == "1" {
 		// Development aid: open on a page, e.g. "subs" or "subs:import-url".
 		page, arg, _ := strings.Cut(p, ":")
