@@ -261,7 +261,7 @@ func (p *Page) View(c *ui.Context) {
 		e.Kit.Header(c, i18n.T("抓包"), StatusText(st), func() { p.tools(c, st) })
 		ui.Column(c).Padding(0, 16).Gap(8).Shrink(0).Children(func() { p.banners(c, st) })
 		if p.editing {
-			ui.Scroll(c).Grow(1).Padding(8, 16, 16, 16).Gap(14).Children(func() {
+			ui.Scroll(c).Grow(1).Padding(8, 16, 16, 16).Gap(12).Children(func() {
 				if !st.Settings.Acknowledged {
 					p.intro(c, t, st)
 				}
@@ -658,7 +658,7 @@ func (p *Page) cell(c *ui.Context, t *ui.Theme, f model.CaptureFlow, col string)
 	case "time":
 		ui.Text(c, f.Start.Format("15:04:05")).FontFeatures("tnum").TextColor(muted).SingleLine()
 	case "process":
-		ui.Row(c).Gap(5).AlignItems(ui.Center).FillWidth().Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
 			if f.Process != "" {
 				p.icons.Draw(c, t, f.ProcessPath, procicon.Size)
 			}

@@ -27,7 +27,7 @@ func (p *Page) dnsSection(c *ui.Context, t *ui.Theme, running bool) {
 			flush := func(label string, job func() error, ok string) {
 				b := env.LinkText(c, label, "")
 				if e.Phone {
-					b.Padding(15, 4)
+					b.Padding(16, 4)
 				}
 				if !running {
 					b.TextColor(t.TextMuted).Cursor(ui.CursorDefault).Disabled(true)

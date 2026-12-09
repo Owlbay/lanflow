@@ -78,13 +78,13 @@ func (p *Page) menuBarPreview(c *ui.Context, t *ui.Theme, s model.Settings) {
 	title := trayart.TitleForBar(st, node, s, true)
 	src, w := p.menuBar.icon(look, t.Dark)
 
-	bar := ui.RGB(236, 236, 236)
-	ink := ui.RGB(0, 0, 0)
+	bar := ui.RGB(236, 236, 236) // design-ok: 预览系统菜单栏的固定配色
+	ink := ui.RGB(0, 0, 0)       // design-ok: 预览系统菜单栏的固定配色
 	if t.Dark {
-		bar, ink = ui.RGB(40, 40, 42), ui.RGB(255, 255, 255)
+		bar, ink = ui.RGB(40, 40, 42), ui.RGB(255, 255, 255) // design-ok: 预览系统菜单栏的固定配色
 	}
-	ui.Row(c).Padding(10, 14).Children(func() {
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Padding(3, 10).Radius(6).Background(bar).Children(func() {
+	ui.Row(c).Padding(10, 12).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(4, 10).Radius(6).Background(bar).Children(func() {
 			if src != nil {
 				ui.Image(c, src).Width(w).Height(18)
 			}

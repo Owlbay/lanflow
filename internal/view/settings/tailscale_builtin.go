@@ -141,7 +141,7 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, t *ui.Theme, s model.Settin
 	b := st.Tailscale.Builtin
 	keySet := e.API.TailscaleAuthKeySet()
 	field := func(key string, text *string, label, hint, ph, errMsg string) {
-		ui.Column(c).Gap(3).Children(func() {
+		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c, label).FontSize(13)
 			ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted)
 			ui.TextInput(c.Key(key), text).Placeholder(ph).Label(label)
@@ -178,13 +178,13 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, t *ui.Theme, s model.Settin
 						})
 						ui.Column(c).Gap(10).Grow(1).Basis(0).Children(func() {
 							field("tsb-control", &d.form.controlURL, i18n.T("控制服务器"), i18n.T("可选：Headscale 等自建控制服务器的地址；留空使用 Tailscale 官方"), "https://controlplane.tailscale.com", errs["control"])
-							ui.Column(c).Gap(3).Children(func() {
+							ui.Column(c).Gap(4).Children(func() {
 								ui.Switch(c.Key("tsb-routes"), &d.form.acceptRoutes).Label(i18n.T("接受子网路由"))
 								ui.Text(c, i18n.T("要经 tailnet 访问的网段和拆分 DNS 域名请填在「Tailscale 兼容 › 配置…」中，两种模式共用")).FontSize(11).TextColor(t.TextMuted)
 							})
 						})
 					})
-					ui.Column(c).Gap(3).Children(func() {
+					ui.Column(c).Gap(4).Children(func() {
 						ui.Text(c, i18n.T("Auth key")).FontSize(13)
 						hint := i18n.T("可选：在 Tailscale 管理后台生成，填写后无需在浏览器登录；保存在系统钥匙串中。已登录的设备会忽略它")
 						if keySet {

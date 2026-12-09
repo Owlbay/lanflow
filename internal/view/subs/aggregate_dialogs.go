@@ -192,7 +192,7 @@ func (p *Page) aggAutoDialog(c *ui.Context) {
 			if ui.Button(c, i18n.T("恢复默认排除")).Clicked() {
 				g.autoExc = profile.DefaultAggregateExclude
 			}
-			ui.Text(c, i18n.T("默认排除剩余流量、到期时间等信息条目。")).FontSize(11.5).TextColor(t.TextMuted)
+			ui.Text(c, i18n.T("默认排除剩余流量、到期时间等信息条目。")).FontSize(12).TextColor(t.TextMuted)
 			dialogButtons(c, i18n.T("取消"), i18n.T("保存"), func() { g.auto = false }, func() {
 				probe := d.spec.Clone()
 				probe.Version = model.AggregateSpecVersion
@@ -254,9 +254,9 @@ func (p *Page) aggBatchDialog(c *ui.Context) {
 							}
 						}
 						ui.Row(c).Gap(6).Children(func() {
-							ui.Text(c, n.Name).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Shrink(1)
-							ui.Text(c, "→").FontSize(11.5).TextColor(t.TextMuted)
-							ui.Text(c, strings.Join(strings.Fields(to), " ")).FontSize(11.5).SingleLine().Shrink(1)
+							ui.Text(c, n.Name).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1)
+							ui.Text(c, "→").FontSize(12).TextColor(t.TextMuted)
+							ui.Text(c, strings.Join(strings.Fields(to), " ")).FontSize(12).SingleLine().Shrink(1)
 						})
 					}
 				})
@@ -310,7 +310,7 @@ func (p *Page) aggGroupDialog(c *ui.Context) {
 					g.gType = types[max(indexOf(typeLabels, lbl), 0)]
 				}
 			})
-			ui.Text(c, i18n.T("手动选择：默认跟随节点选择；自动测速 / 故障转移 / 负载均衡：在匹配的节点中自动挑选；拦截、直连：默认拒绝或直连，可再切换。")).FontSize(11.5).TextColor(t.TextMuted)
+			ui.Text(c, i18n.T("手动选择：默认跟随节点选择；自动测速 / 故障转移 / 负载均衡：在匹配的节点中自动挑选；拦截、直连：默认拒绝或直连，可再切换。")).FontSize(12).TextColor(t.TextMuted)
 			if g.gCustom {
 				field(c, i18n.T("节点筛选（正则，可选）"), func() {
 					ui.TextInput(c.Key("gfilter"), &g.gFilter).Placeholder(i18n.T("香港|HK")).Font("monospace").FontSize(12).Label(i18n.T("节点筛选"))
@@ -319,7 +319,7 @@ func (p *Page) aggGroupDialog(c *ui.Context) {
 					ui.Row(c).Gap(4).Wrap().Children(func() {
 						for i, r := range g.gRules {
 							ui.Row(c.Key("gr-"+r)).Gap(2).AlignItems(ui.Center).Padding(1, 2, 1, 8).Radius(999).Background(t.Accent.Alpha(0.12)).Children(func() {
-								ui.Text(c, r).FontSize(11.5).Font("monospace")
+								ui.Text(c, r).FontSize(12).Font("monospace")
 								if p.aggIconButton(c, "close", i18n.T("移除"), false) {
 									g.gRules = append(g.gRules[:i:i], g.gRules[i+1:]...)
 								}
@@ -424,23 +424,23 @@ func (p *Page) aggLibDialog(c *ui.Context) {
 				have[profile.AggregateRuleKey(r.Type, r.Value)] = true
 			}
 			ui.Scroll(c.Key("libscroll")).MaxHeight(360).Children(func() {
-				ui.Column(c).Gap(3).Padding(0, 6, 0, 0).Children(func() {
+				ui.Column(c).Gap(4).Padding(0, 6, 0, 0).Children(func() {
 					sets := profile.SearchRuleSets(g.libQ, aggLibRows)
 					if len(sets) == 0 {
 						ui.Text(c, i18n.T("没有匹配的规则集")).FontSize(12).TextColor(t.TextMuted).Padding(10, 0)
 					}
 					for _, s := range sets {
 						added := have[s.Ref]
-						b := ui.Button(c.Key("lib-"+s.Ref), "").Label(s.Ref).FillWidth().Justify(ui.Start).Padding(5, 10).Background(t.Background).Border(0, ui.Color{}).Disabled(added)
+						b := ui.Button(c.Key("lib-"+s.Ref), "").Label(s.Ref).FillWidth().Justify(ui.Start).Padding(6, 10).Background(t.Background).Border(0, ui.Color{}).Disabled(added)
 						b.Children(func() {
 							kind := "GeoSite"
 							if s.IP {
 								kind = "GeoIP"
 							}
-							ui.Text(c, kind).FontSize(10.5).FontWeight(600).TextColor(t.Accent).Width(48).Shrink(0)
-							ui.Text(c, s.Name).FontSize(12.5).Font("monospace").SingleLine().Grow(1).Shrink(1)
+							ui.Text(c, kind).FontSize(11).FontWeight(600).TextColor(t.Accent).Width(48).Shrink(0)
+							ui.Text(c, s.Name).FontSize(13).Font("monospace").SingleLine().Grow(1).Shrink(1)
 							if added {
-								ui.Text(c, i18n.T("已添加")).FontSize(11.5).TextColor(t.TextMuted)
+								ui.Text(c, i18n.T("已添加")).FontSize(12).TextColor(t.TextMuted)
 							} else {
 								k.Icon(c, "plus", 12)
 							}
@@ -582,15 +582,15 @@ func (p *Page) aggMyTplDialog(c *ui.Context) {
 				ui.Text(c, d.tplErr).FontSize(12).TextColor(t.Danger)
 			}
 			if len(d.templates) == 0 {
-				ui.Text(c, i18n.T("还没有模板。在编辑器底部点「保存为模板」即可保存当前设置。")).FontSize(12.5).TextColor(t.TextMuted).Padding(12, 0)
+				ui.Text(c, i18n.T("还没有模板。在编辑器底部点「保存为模板」即可保存当前设置。")).FontSize(13).TextColor(t.TextMuted).Padding(12, 0)
 			}
 			del := -1
 			for i, tp := range d.templates {
 				groups := len(profile.UpgradeAggregateSpec(tp.Spec).Groups)
 				ui.Row(c.Key("mt-"+tp.ID)).Gap(8).AlignItems(ui.Center).Padding(8, 10).Radius(10).Background(t.Background).Border(1, t.Border.Alpha(0.6)).Children(func() {
 					ui.Column(c).Gap(2).Grow(1).Shrink(1).Children(func() {
-						ui.Text(c, tp.Name).FontSize(13.5).FontWeight(600).SingleLine()
-						ui.Text(c, i18n.Tf("%d 代理组 · %d 条自定义规则 · %s", groups, len(tp.Spec.Rules), tp.Created.Format("2006-01-02"))).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+						ui.Text(c, tp.Name).FontSize(13).FontWeight(600).SingleLine()
+						ui.Text(c, i18n.Tf("%d 代理组 · %d 条自定义规则 · %s", groups, len(tp.Spec.Rules), tp.Created.Format("2006-01-02"))).FontSize(12).TextColor(t.TextMuted).SingleLine()
 					})
 					if ui.Button(c, i18n.T("套用")).Clicked() {
 						d.applyMyTemplate(tp)

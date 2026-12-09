@@ -399,52 +399,54 @@ func (p *Page) group(c *ui.Context, g model.ProxyGroup, nodes []string, matched 
 					ui.Text(c, now).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).Tooltip(now)
 				}
 			})
-			if now != "" {
-				loc := ui.Button(c, "").Label(i18n.Tf("定位当前节点 %s", g.Name)).Tooltip(i18n.T("定位当前节点")).Children(func() {
-					k.Icon(c, "locate", 14)
-				})
-				if loc.Clicked() {
-					p.locateNow(c, g.Name)
-				}
-			}
-			test := ui.Button(c, "").Label(i18n.Tf("测速 %s", g.Name)).Tooltip(i18n.T("组内测速")).Disabled(groupTesting).Children(func() {
-				if groupTesting {
-					ui.Spinner(c).Size(12, 12)
-				} else {
-					k.Icon(c, "bolt", 14)
-				}
-			})
-			if test.Clicked() {
-				name := g.Name
-				p.e.Run(func() error { return p.e.API.TestGroupDelay(name) }, "")
-			}
-			ui.Button(c, "").Label(i18n.Tf("更多 %s", g.Name)).Tooltip(i18n.T("更多")).Children(func() { k.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
-				if g.Name == profile.ManualGroupName {
-					m.Submenu(i18n.T("添加节点"), func(sub *ui.Menu) {
-						p.addNodeMenu(c, sub)
+			env.Actions(c, func() {
+				if now != "" {
+					loc := ui.Button(c, "").Label(i18n.Tf("定位当前节点 %s", g.Name)).Tooltip(i18n.T("定位当前节点")).Children(func() {
+						k.Icon(c, "locate", 14)
 					})
-					m.Separator()
-				}
-				if isChain {
-					if m.Item(i18n.T("编辑链路…")).Chosen() {
-						p.editChain(chain)
+					if loc.Clicked() {
+						p.locateNow(c, g.Name)
 					}
-					m.Separator()
 				}
-				if g.Name == profile.ChainGroupName || g.Name == profile.ChainGroupAltName {
-					if m.Item(i18n.T("管理链式代理…")).Chosen() {
-						p.openChains()
+				test := ui.Button(c, "").Label(i18n.Tf("测速 %s", g.Name)).Tooltip(i18n.T("组内测速")).Disabled(groupTesting).Children(func() {
+					if groupTesting {
+						ui.Spinner(c).Size(12, 12)
+					} else {
+						k.Icon(c, "bolt", 14)
 					}
-					m.Separator()
-				}
-				if m.Item(i18n.T("设为主代理组")).Checked(g.Name == px.MainGroup).Disabled(!selectable).Chosen() {
+				})
+				if test.Clicked() {
 					name := g.Name
-					p.e.Run(func() error { return p.e.API.SetMainGroup(name) }, i18n.Tf("已将「%s」设为主代理组", name))
+					p.e.Run(func() error { return p.e.API.TestGroupDelay(name) }, "")
 				}
-				if m.Item(i18n.T("复制组名")).Chosen() {
-					c.WriteClipboard(g.Name)
-					p.e.Toast(i18n.T("已复制"), false)
-				}
+				ui.Button(c, "").Label(i18n.Tf("更多 %s", g.Name)).Tooltip(i18n.T("更多")).Children(func() { k.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
+					if g.Name == profile.ManualGroupName {
+						m.Submenu(i18n.T("添加节点"), func(sub *ui.Menu) {
+							p.addNodeMenu(c, sub)
+						})
+						m.Separator()
+					}
+					if isChain {
+						if m.Item(i18n.T("编辑链路…")).Chosen() {
+							p.editChain(chain)
+						}
+						m.Separator()
+					}
+					if g.Name == profile.ChainGroupName || g.Name == profile.ChainGroupAltName {
+						if m.Item(i18n.T("管理链式代理…")).Chosen() {
+							p.openChains()
+						}
+						m.Separator()
+					}
+					if m.Item(i18n.T("设为主代理组")).Checked(g.Name == px.MainGroup).Disabled(!selectable).Chosen() {
+						name := g.Name
+						p.e.Run(func() error { return p.e.API.SetMainGroup(name) }, i18n.Tf("已将「%s」设为主代理组", name))
+					}
+					if m.Item(i18n.T("复制组名")).Chosen() {
+						c.WriteClipboard(g.Name)
+						p.e.Toast(i18n.T("已复制"), false)
+					}
+				})
 			})
 		})
 		if o != open {
@@ -550,7 +552,7 @@ func (p *Page) bigGrid(c *ui.Context, g model.ProxyGroup, nodes []string, cols i
 	_, h := c.Size()
 	shown := min(max(int(h*0.55/gridRowH), bigGroupRows/2), maxBigGroupRows/2, rows)
 	ui.List(c.Key("tiles"), ls, rows, func(i int) {
-		ui.Grid(c).Columns(cols).Gap(6).Padding(3, 6).Children(func() {
+		ui.Grid(c).Columns(cols).Gap(6).Padding(4, 6).Children(func() {
 			for _, n := range nodes[i*cols : min((i+1)*cols, len(nodes))] {
 				p.cell(c, g, n, now, selectable, px, names)
 			}

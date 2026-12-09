@@ -63,7 +63,7 @@ func (p *Page) detail(c *ui.Context, t *ui.Theme, f model.CaptureFlow) {
 		p.det.Unlock()
 	}
 	p.panel(c, t, "detail", func() {
-		ui.Row(c).Padding(12, 14, 6, 14).Gap(6).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).Padding(12, 12, 6, 12).Gap(6).AlignItems(ui.Start).Children(func() {
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
 				title := f.Host
 				if f.Method != "" {
@@ -92,7 +92,7 @@ func (p *Page) detail(c *ui.Context, t *ui.Theme, f model.CaptureFlow) {
 		if p.tab >= len(tabs) {
 			p.tab = 0
 		}
-		ui.Row(c).Padding(0, 14).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 			// The tabs as a segmented control while it fits the panel (about
 			// 64 DIPs a tab), else as a drop-down.
 			if p.panelW == 0 || p.panelW >= float32(len(tabs))*64+28 {
@@ -108,10 +108,10 @@ func (p *Page) detail(c *ui.Context, t *ui.Theme, f model.CaptureFlow) {
 				}
 			}
 		})
-		ui.Row(c).Padding(4, 14).Children(func() {
+		ui.Row(c).Padding(4, 12).Children(func() {
 			ui.Checkbox(c.Key("reveal"), &p.reveal, i18n.T("显示打码的原值"))
 		})
-		ui.Scroll(c).Grow(1).Padding(6, 14, 14, 14).Gap(8).Selectable().Children(func() {
+		ui.Scroll(c).Grow(1).Padding(6, 12, 12, 12).Gap(8).Selectable().Children(func() {
 			switch {
 			case errText != "":
 				ui.Text(c, errText).FontSize(12).TextColor(t.Danger)

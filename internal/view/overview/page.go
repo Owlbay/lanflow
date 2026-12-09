@@ -600,7 +600,7 @@ func (p *Page) pickCore() {
 // card is a rounded surface the overview's panels share.
 func card(c *ui.Context) ui.Element {
 	t := c.Theme()
-	return ui.Column(c).Radius(10).Background(t.Surface).Border(1, t.Border).Padding(12, 14).Gap(8)
+	return ui.Column(c).Radius(10).Background(t.Surface).Border(1, t.Border).Padding(12, 12).Gap(8)
 }
 
 func cardTitle(c *ui.Context, title string, right func()) {

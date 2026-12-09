@@ -379,7 +379,7 @@ func (p *Page) installDialog(c *ui.Context, t *ui.Theme) {
 func (p *Page) releaseRow(c *ui.Context, t *ui.Theme, r model.CoreRelease, downloading bool) {
 	e := p.e
 	ui.Row(c.Key("rel-"+r.Version)).Gap(12).Padding(10, 12).AlignItems(ui.Start).Children(func() {
-		ui.Column(c).Gap(3).Grow(1).Children(func() {
+		ui.Column(c).Gap(4).Grow(1).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, r.Version).FontSize(13).Bold().FontFeatures("tnum")
 				if !r.PublishedAt.IsZero() {

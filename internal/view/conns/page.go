@@ -430,7 +430,7 @@ func (p *Page) cell(c *ui.Context, t *ui.Theme, cn model.Connection, row int, co
 			env.Highlight(c, cn.Host, q, t.Text).SingleLine().Tooltip(cn.Host)
 		case "process":
 			name := processDisplayName(cn)
-			ui.Row(c).Gap(5).AlignItems(ui.Center).FillWidth().Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
 				if cn.Process != "" {
 					p.icons.Draw(c, t, cn.ProcessPath, procicon.Size)
 				}

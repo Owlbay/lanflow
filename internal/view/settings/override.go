@@ -198,43 +198,45 @@ func (p *Page) overrideRow(c *ui.Context, t *ui.Theme, o model.Override, index, 
 			ui.Text(c, overrideMeta(o)).FontSize(11).TextColor(t.TextMuted).SingleLine()
 		})
 		ui.Button(c, i18n.T("编辑…")).OnClick(func() { p.openOverride(id) })
-		ui.Button(c, "").Label(i18n.Tf("更多 %s", o.Name)).Tooltip(i18n.T("更多")).Children(func() { e.Kit.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
-			if m.Item(i18n.T("重命名…")).Chosen() {
-				p.openName(id, o.Name)
-			}
-			if m.Item(i18n.T("作用于所有订阅")).Checked(o.Global).Disabled(id == "global").Chosen() {
-				n := o
-				n.Global = !o.Global
-				p.saveEntry(n, "")
-			}
-			m.Separator()
-			if m.Item(i18n.T("上移")).Disabled(index == 0).Chosen() {
-				e.Run(func() error { return e.API.MoveOverrideEntry(id, -1) }, "")
-			}
-			if m.Item(i18n.T("下移")).Disabled(index >= count-1).Chosen() {
-				e.Run(func() error { return e.API.MoveOverrideEntry(id, 1) }, "")
-			}
-			if o.Source == model.OverrideURL {
+		env.Actions(c, func() {
+			ui.Button(c, "").Label(i18n.Tf("更多 %s", o.Name)).Tooltip(i18n.T("更多")).Children(func() { e.Kit.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
+				if m.Item(i18n.T("重命名…")).Chosen() {
+					p.openName(id, o.Name)
+				}
+				if m.Item(i18n.T("作用于所有订阅")).Checked(o.Global).Disabled(id == "global").Chosen() {
+					n := o
+					n.Global = !o.Global
+					p.saveEntry(n, "")
+				}
 				m.Separator()
-				if m.Item(i18n.T("更新")).Disabled(busy).Chosen() {
-					p.setBusy(id, true)
-					e.Run(func() error {
-						defer p.setBusy(id, false)
-						return e.API.UpdateOverrideEntry(id)
-					}, i18n.Tf("已更新「%s」", o.Name))
+				if m.Item(i18n.T("上移")).Disabled(index == 0).Chosen() {
+					e.Run(func() error { return e.API.MoveOverrideEntry(id, -1) }, "")
 				}
-				if m.Item(i18n.T("复制链接")).Chosen() {
-					c.WriteClipboard(o.URL)
-					e.Toast(i18n.T("已复制"), false)
+				if m.Item(i18n.T("下移")).Disabled(index >= count-1).Chosen() {
+					e.Run(func() error { return e.API.MoveOverrideEntry(id, 1) }, "")
 				}
-			}
-			m.Separator()
-			if m.Item(i18n.T("删除…")).Danger().Chosen() {
-				name := o.Name
-				e.Confirm(i18n.Tf("删除覆写「%s」？", name), i18n.T("使用它的订阅会重新生成配置。此操作无法撤销。"), i18n.T("删除"), true, func() {
-					e.Run(func() error { return e.API.DeleteOverrideEntry(id) }, i18n.Tf("已删除「%s」", name))
-				})
-			}
+				if o.Source == model.OverrideURL {
+					m.Separator()
+					if m.Item(i18n.T("更新")).Disabled(busy).Chosen() {
+						p.setBusy(id, true)
+						e.Run(func() error {
+							defer p.setBusy(id, false)
+							return e.API.UpdateOverrideEntry(id)
+						}, i18n.Tf("已更新「%s」", o.Name))
+					}
+					if m.Item(i18n.T("复制链接")).Chosen() {
+						c.WriteClipboard(o.URL)
+						e.Toast(i18n.T("已复制"), false)
+					}
+				}
+				m.Separator()
+				if m.Item(i18n.T("删除…")).Danger().Chosen() {
+					name := o.Name
+					e.Confirm(i18n.Tf("删除覆写「%s」？", name), i18n.T("使用它的订阅会重新生成配置。此操作无法撤销。"), i18n.T("删除"), true, func() {
+						e.Run(func() error { return e.API.DeleteOverrideEntry(id) }, i18n.Tf("已删除「%s」", name))
+					})
+				}
+			})
 		})
 	})
 }

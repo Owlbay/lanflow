@@ -245,7 +245,7 @@ func (p *Page) replayModal(c *ui.Context, t *ui.Theme) {
 				go p.sendReplay()
 			}
 		})
-		ui.Row(c).Gap(14).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
+		ui.Row(c).Gap(12).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
 			ui.Segmented(c.Key("rp-tab"), &r.tab, i18n.T("请求头"), i18n.T("请求体")).Label(i18n.T("请求页签"))
 			ui.Spacer(c)
 			ui.Checkbox(c.Key("rp-direct"), &r.direct, i18n.T("直接连接（不经内核）"))

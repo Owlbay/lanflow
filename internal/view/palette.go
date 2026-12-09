@@ -486,7 +486,7 @@ func (s *Shell) paletteDialog(c *ui.Context) {
 func (s *Shell) palRow(c *ui.Context, t *ui.Theme, i int, it palItem) {
 	k := s.env.Kit
 	row := env.ClickableRow(c.Key("pal:"+strconv.Itoa(it.group)+":"+it.title+"|"+it.sub), it.title).
-		Gap(10).Padding(7, 10).Radius(8).AlignItems(ui.Center)
+		Gap(10).Padding(8, 10).Radius(8).AlignItems(ui.Center)
 	selected := i == s.pal.sel
 	if selected {
 		row.Background(t.Accent.Alpha(0.16))

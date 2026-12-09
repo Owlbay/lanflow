@@ -98,7 +98,7 @@ func Highlight(c *ui.Context, text, q string, color ui.Color) ui.Element {
 // with right (tags, a spinner, a link) at its end, then body.
 func InfoCard(c *ui.Context, title string, right func(), body func()) {
 	t := c.Theme()
-	ui.Column(c).Grow(1).Basis(0).Padding(14).Gap(10).Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
+	ui.Column(c).Grow(1).Basis(0).Padding(12).Gap(10).Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, title).Bold().FontSize(13).Grow(1)
 			if right != nil {

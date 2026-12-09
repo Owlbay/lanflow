@@ -49,7 +49,7 @@ func (p *Page) phoneSites(c *ui.Context, t *ui.Theme, sites []model.SiteCheck, r
 		}
 		ui.Column(c).Shrink(0).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Dividers(1, t.Border).Children(func() {
 			for _, s := range sites {
-				ui.Row(c.Key(s.URL)).Gap(8).MinHeight(env.TouchSize).Padding(6, 4, 6, 14).AlignItems(ui.Center).Children(func() {
+				ui.Row(c.Key(s.URL)).Gap(8).MinHeight(env.TouchSize).Padding(6, 4, 6, 12).AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
 						ui.Text(c, s.Name).FontSize(13).SingleLine()
 						ui.Text(c, hostOf(s.URL)).FontSize(11).TextColor(t.TextMuted).SingleLine()

@@ -328,7 +328,7 @@ func (p *Page) cell(c *ui.Context, s model.Subscription, col string, switching s
 		}
 		used := s.Upload + s.Download
 		frac := float64(used) / float64(s.Total)
-		ui.Column(c).Gap(3).Padding(3, 0).Children(func() {
+		ui.Column(c).Gap(4).Padding(4, 0).Children(func() {
 			ui.Text(c, fmt.Sprintf("%s / %s GB", env.FmtGB(used), env.FmtGB(s.Total))).FontSize(11).FontFeatures("tnum").SingleLine()
 			bar := ui.Progress(c, min(1, frac)).Width(120).Label(i18n.T("已用流量"))
 			if frac > 0.85 {
@@ -374,8 +374,10 @@ func (p *Page) cell(c *ui.Context, s model.Subscription, col string, switching s
 			}
 		})
 	case "menu":
-		ui.Button(c, "").Label(i18n.Tf("更多 %s", s.Name)).Tooltip(i18n.T("更多")).Children(func() { k.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
-			p.rowMenu(c, m, s)
+		env.Actions(c, func() {
+			ui.Button(c, "").Label(i18n.Tf("更多 %s", s.Name)).Tooltip(i18n.T("更多")).Children(func() { k.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
+				p.rowMenu(c, m, s)
+			})
 		})
 	}
 }

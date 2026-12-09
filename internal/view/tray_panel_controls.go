@@ -125,7 +125,7 @@ func (p *trayPanel) controlsCard(c *ui.Context, t *ui.Theme, bg, border ui.Color
 		}
 
 		// Bottom row: Mode segmented control
-		ui.Box(c).Padding(7, 8).Shrink(0).Children(func() {
+		ui.Box(c).Padding(8, 8).Shrink(0).Children(func() {
 			idx := trayModeIndex(mode)
 			if ui.Segmented(c.Key("tray-mode"), &idx, i18n.T("规则"), i18n.T("全局"), i18n.T("直连")).FillEqually().Label(i18n.T("模式")).Changed() {
 				target := trayModes[idx]
@@ -146,7 +146,7 @@ func (p *trayPanel) controlsCard(c *ui.Context, t *ui.Theme, bg, border ui.Color
 
 func (p *trayPanel) toggleTile(c *ui.Context, t *ui.Theme, key, icon, label, tip string, on, disabled bool, activeCol ui.Color, onClick func()) {
 	k := kit{}
-	btn := ui.ButtonBase(c.Key("tile:"+key)).Column().Grow(1).Basis(0).Padding(7, 6).Gap(4).Radius(8).
+	btn := ui.ButtonBase(c.Key("tile:"+key)).Column().Grow(1).Basis(0).Padding(8, 6).Gap(4).Radius(8).
 		AlignItems(ui.Center).Label(label).Disabled(disabled).Cursor(ui.CursorPointer)
 	if tip != "" {
 		btn.Tooltip(tip)
@@ -172,15 +172,15 @@ func (p *trayPanel) toggleTile(c *ui.Context, t *ui.Theme, key, icon, label, tip
 	}
 
 	btn.Children(func() {
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).TextColor(fg).Shrink(0).Children(func() { k.Icon(c, icon, 13) })
 			dotCol := t.TextMuted.Alpha(0.45)
 			if on {
 				dotCol = activeCol
 			}
-			ui.Box(c).Size(6, 6).Radius(3).Background(dotCol).Shrink(0)
+			ui.Box(c).Size(6, 6).Radius(999).Background(dotCol).Shrink(0)
 		})
-		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(labelCol).SingleLine()
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(labelCol).SingleLine()
 	})
 	if btn.Clicked() {
 		onClick()
@@ -203,7 +203,7 @@ func (p *trayPanel) subscriptionCard(c *ui.Context, t *ui.Theme, bg, border ui.C
 		ui.Text(c, i18n.T("订阅")).FontSize(12).TextColor(t.TextMuted).Shrink(0)
 		ui.Spacer(c)
 
-		btn := ui.ButtonBase(c.Key("tray-sub")).Padding(3, 6).Gap(5).Radius(6).AlignItems(ui.Center).Shrink(1).
+		btn := ui.ButtonBase(c.Key("tray-sub")).Padding(4, 6).Gap(6).Radius(6).AlignItems(ui.Center).Shrink(1).
 			Label(i18n.T("切换订阅")).Disabled(len(subs) == 0).Cursor(ui.CursorPointer)
 		if btn.Hovered() && len(subs) > 0 {
 			btn.Background(t.SurfaceHover)

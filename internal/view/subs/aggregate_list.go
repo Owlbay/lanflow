@@ -111,7 +111,7 @@ func (p *Page) aggCard(c *ui.Context, s model.Subscription, switching string) {
 	t := c.Theme()
 	k := p.e.Kit
 	sub := s
-	card := ui.Row(c.Key("agg-card-"+s.ID)).Gap(14).AlignItems(ui.Center).Padding(14, 16).Radius(14).
+	card := ui.Row(c.Key("agg-card-"+s.ID)).Gap(12).AlignItems(ui.Center).Padding(12, 16).Radius(12).
 		Background(t.Surface).Border(1, t.Border.Alpha(0.65))
 	if s.Current {
 		card.Border(1.5, t.Accent.Alpha(0.8))
@@ -119,9 +119,9 @@ func (p *Page) aggCard(c *ui.Context, s model.Subscription, switching string) {
 	card.Children(func() {
 		ui.Box(c).Size(40, 40).Radius(10).Background(t.Accent.Alpha(0.12)).TextColor(t.Accent).
 			AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() { k.Icon(c, "layers", 20) })
-		ui.Column(c).Gap(5).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+		ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, s.Name).FontSize(14.5).FontWeight(600).SingleLine().Shrink(1).Tooltip(s.Name)
+				ui.Text(c, s.Name).FontSize(15).FontWeight(600).SingleLine().Shrink(1).Tooltip(s.Name)
 				if s.Current {
 					k.Tag(c, i18n.T("当前"), "accent")
 				}
@@ -152,18 +152,23 @@ func (p *Page) aggCard(c *ui.Context, s model.Subscription, switching string) {
 				}
 			})
 		})
+		// One framed button a card (编辑); the rest only show a face when
+		// hovered, and the page's one primary button is 新建聚合订阅
+		// (DESIGN.md §5.1).
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if !s.Current {
-				if ui.Button(c, i18n.T("使用")).Disabled(switching != "").Tooltip(i18n.T("使用此订阅")).Clicked() {
-					p.use(sub)
+			env.Actions(c, func() {
+				if !s.Current {
+					if ui.Button(c, i18n.T("使用")).Disabled(switching != "").Tooltip(i18n.T("使用此订阅")).Clicked() {
+						p.use(sub)
+					}
 				}
-			}
-			up := ui.Button(c, "").Label(i18n.Tf("更新 %s", s.Name)).Tooltip(i18n.T("重新下载来源并生成")).Disabled(s.Updating)
-			up.Children(func() { k.Icon(c, "refresh", 13) })
-			if up.Clicked() {
-				p.update(sub)
-			}
-			ed := ui.PrimaryButton(c, "").Label(i18n.Tf("编辑 %s", s.Name))
+				up := ui.Button(c, "").Label(i18n.Tf("更新 %s", s.Name)).Tooltip(i18n.T("重新下载来源并生成")).Disabled(s.Updating)
+				up.Children(func() { k.Icon(c, "refresh", 13) })
+				if up.Clicked() {
+					p.update(sub)
+				}
+			})
+			ed := ui.Button(c, "").Label(i18n.Tf("编辑 %s", s.Name))
 			ed.Children(func() {
 				k.Icon(c, "edit", 13)
 				ui.Text(c, i18n.T("编辑")).SingleLine()
@@ -171,8 +176,10 @@ func (p *Page) aggCard(c *ui.Context, s model.Subscription, switching string) {
 			if ed.Clicked() {
 				p.openAggregate(&sub)
 			}
-			ui.Button(c, "").Label(i18n.Tf("更多 %s", s.Name)).Tooltip(i18n.T("更多")).Children(func() { k.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
-				p.aggMenu(m, sub)
+			env.Actions(c, func() {
+				ui.Button(c, "").Label(i18n.Tf("更多 %s", s.Name)).Tooltip(i18n.T("更多")).Children(func() { k.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
+					p.aggMenu(m, sub)
+				})
 			})
 		})
 	})

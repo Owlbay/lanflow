@@ -199,7 +199,7 @@ func (p *Page) View(c *ui.Context) {
 		}
 		body := ui.Scroll(c.Key(tabKeys[p.tab])).Grow(1).Padding(4, 24, 24).Gap(20)
 		if e.Phone {
-			body.Padding(16, 16, 24).Gap(22)
+			body.Padding(16, 16, 24).Gap(24)
 		}
 		body.Children(func() {
 			switch p.tab {

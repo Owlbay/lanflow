@@ -56,7 +56,7 @@ func (k kit) Header(c *ui.Context, title, subtitle string, tools func()) {
 		}
 		ui.Spacer(c)
 		if tools != nil {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(tools)
+			env.Actions(c, tools)
 		}
 	})
 }
@@ -129,7 +129,7 @@ func (k kit) Row(c *ui.Context, label, desc string, control func()) {
 		// A finger's height (44 pt). A control too wide to leave the
 		// label phoneLabelWidth goes under it, rather than squeezing the
 		// label into a column of a word a line.
-		row.MinHeight(env.TouchSize).Padding(8, 14).Wrap().GapY(8)
+		row.MinHeight(env.TouchSize).Padding(8, 14).Wrap().GapY(8) // design-ok: 手机行内边距按 phone-ui.md
 		if materialPhone {
 			row.FillWidth().MinWidth(0)
 		}
@@ -235,7 +235,7 @@ func (kit) Delay(c *ui.Context, ms int, testing bool) {
 
 // Dot draws an 8 pt status dot.
 func (kit) Dot(c *ui.Context, kind string) {
-	ui.Box(c).Size(8, 8).Radius(4).Background(statusColor(c.Theme(), kind)).Shrink(0)
+	ui.Box(c).Size(8, 8).Radius(999).Background(statusColor(c.Theme(), kind)).Shrink(0)
 }
 
 // Icon draws a monochrome line icon by name, in the text color.

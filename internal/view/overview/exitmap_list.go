@@ -79,7 +79,7 @@ func (p *Page) routeList(c *ui.Context, st model.Status, rs []route, run, direct
 		rt := r
 		col := routeColor(rt, t)
 		groups := strings.Join(rt.Groups, " · ")
-		item := env.ClickableColumn(c.Key("route:"+rt.Group), i18n.Tf("%s：%s，在代理页查看", groups, rt.Node)).Padding(6).Gap(3).Radius(6)
+		item := env.ClickableColumn(c.Key("route:"+rt.Group), i18n.Tf("%s：%s，在代理页查看", groups, rt.Node)).Padding(6).Gap(4).Radius(6)
 		if item.Hovered() {
 			item.Background(t.SurfaceHover)
 		}

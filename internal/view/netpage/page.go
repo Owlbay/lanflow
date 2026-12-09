@@ -201,7 +201,7 @@ func (p *Page) dnsTab(c *ui.Context, t *ui.Theme, running bool) {
 				val.SingleLine()
 			}
 			if l := p.e.GoLink(c, i18n.T("更改"), i18n.Tf("更改%s", "DNS"), env.Settings, "dns"); p.e.Phone {
-				l.Padding(15, 6)
+				l.Padding(16, 6)
 			}
 		})
 		p.dnsSection(c, t, running)
@@ -229,7 +229,7 @@ func sectionTitle(c *ui.Context, t *ui.Theme, title, note string, tools func()) 
 func (p *Page) panel(c *ui.Context, t *ui.Theme, title string, body func()) {
 	ui.Column(c).Gap(6).Grow(1).Children(func() {
 		sectionTitle(c, t, title, "", nil)
-		ui.Column(c).Grow(1).Padding(10, 14).Gap(6).Radius(10).Background(t.Surface).Border(1, t.Border).Children(body)
+		ui.Column(c).Grow(1).Padding(10, 12).Gap(6).Radius(10).Background(t.Surface).Border(1, t.Border).Children(body)
 	})
 }
 

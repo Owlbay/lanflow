@@ -184,9 +184,9 @@ func (p *Page) cell(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 		sel.Column().Grow(1).Shrink(1).Padding(8, 4, 8, 10).Gap(4).AlignItems(ui.Start).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
 				if selectable {
-					radio := ui.Box(c).Size(10, 10).Radius(5).Shrink(0)
+					radio := ui.Box(c).Size(10, 10).Radius(999).Shrink(0)
 					if cur {
-						radio.Border(3, t.Accent).Background(t.Background)
+						radio.Border(3, t.Accent).Background(t.Background) // design-ok: 单选框的选中环
 					} else {
 						radio.Border(1.5, t.TextMuted.Alpha(0.6))
 					}
@@ -271,9 +271,9 @@ func (p *Page) node(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 		}
 		sel.Row().Grow(1).Shrink(1).Padding(0, 6, 0, 12).Gap(10).AlignItems(ui.Center).Children(func() {
 			if selectable {
-				radio := ui.Box(c).Size(14, 14).Radius(7).Shrink(0)
+				radio := ui.Box(c).Size(14, 14).Radius(999).Shrink(0)
 				if cur {
-					radio.Border(4, t.Accent).Background(t.Background)
+					radio.Border(4, t.Accent).Background(t.Background) // design-ok: 单选框的选中环
 				} else {
 					radio.Border(1.5, t.TextMuted.Alpha(0.6))
 				}
@@ -321,13 +321,15 @@ func (p *Page) node(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 		})
 		if mn, isManual := p.manualByName[n]; isManual {
 			ui.Box(c).Padding(0, 4, 0, 0).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-				ui.Button(c, "").Label(i18n.Tf("更多 %s", n)).Tooltip(i18n.T("更多")).Children(func() { k.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
-					if m.Item(i18n.T("编辑…")).Chosen() {
-						p.openManualNode(mn)
-					}
-					if m.Item(i18n.T("删除…")).Danger().Chosen() {
-						p.askDeleteManualNode(mn)
-					}
+				env.Actions(c, func() {
+					ui.Button(c, "").Label(i18n.Tf("更多 %s", n)).Tooltip(i18n.T("更多")).Children(func() { k.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
+						if m.Item(i18n.T("编辑…")).Chosen() {
+							p.openManualNode(mn)
+						}
+						if m.Item(i18n.T("删除…")).Danger().Chosen() {
+							p.askDeleteManualNode(mn)
+						}
+					})
 				})
 			})
 		}

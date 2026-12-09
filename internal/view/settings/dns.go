@@ -234,7 +234,7 @@ func (p *Page) dnsPhone(c *ui.Context, t *ui.Theme) {
 	}
 	srcOpts := []string{i18n.T("跟随订阅"), i18n.T("由澜流接管")}
 	modeOpts := []string{"Fake-IP", i18n.T("真实 IP")}
-	ui.Column(c.Key(p.dnsSession)).Gap(22).Children(func() {
+	ui.Column(c.Key(p.dnsSession)).Gap(24).Children(func() {
 		foot := i18n.T("接管后，以下设置整体替换订阅中的 dns 段")
 		if ro {
 			foot = ""
