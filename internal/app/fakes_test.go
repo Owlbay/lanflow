@@ -139,6 +139,18 @@ func (f *fakeCtrl) SelectProxy(_ context.Context, group, name string) error {
 	f.selected = append(f.selected, [2]string{group, name})
 	if p, ok := f.proxies[group]; ok {
 		p.Now = name
+		if p.Type == "URLTest" || p.Type == "Fallback" {
+			p.Fixed = name
+		}
+		f.proxies[group] = p
+	}
+	return nil
+}
+func (f *fakeCtrl) UnfixProxy(_ context.Context, group string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if p, ok := f.proxies[group]; ok {
+		p.Fixed = ""
 		f.proxies[group] = p
 	}
 	return nil

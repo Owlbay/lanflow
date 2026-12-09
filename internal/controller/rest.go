@@ -68,6 +68,11 @@ func (c *client) selectProxy(ctx context.Context, group, name string) error {
 	return c.do(ctx, request{method: http.MethodPut, path: "/proxies/" + escape(group), body: body, op: "切换节点失败"})
 }
 
+// DELETE /proxies/{group}：取消 url-test / fallback 等分组的固定节点选择
+func (c *client) unfixProxy(ctx context.Context, group string) error {
+	return c.do(ctx, request{method: http.MethodDelete, path: "/proxies/" + escape(group), op: "取消固定节点失败"})
+}
+
 // delayQuery builds ?url=&timeout=<ms>.
 func delayQuery(testURL string, timeout time.Duration) url.Values {
 	if timeout <= 0 {

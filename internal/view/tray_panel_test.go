@@ -343,3 +343,43 @@ func (m *manyGroupAPI) Proxies() model.ProxySnapshot {
 	}
 	return px
 }
+
+// TestTrayPanelFixAndUnfixAutoGroup 验证托盘面板中非 selector（url-test）分组的固定与取消固定交互。
+func TestTrayPanelFixAndUnfixAutoGroup(t *testing.T) {
+	api := fake.NewInstant()
+	if err := api.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	_, p, tt := newTrayPanelTester(t, api, true)
+	p.selectGroup("自动选择")
+	tt.Frame()
+
+	findAuto := func() model.ProxyGroup {
+		for _, g := range api.Proxies().Groups {
+			if g.Name == "自动选择" {
+				return g
+			}
+		}
+		t.Fatal("自动选择 group missing")
+		return model.ProxyGroup{}
+	}
+
+	if err := tt.Click("固定选择 香港 01"); err != nil {
+		t.Fatalf("tray click fix: %v", err)
+	}
+	tt.Frame()
+	if g := findAuto(); g.Now != "香港 01" || g.Fixed != "香港 01" {
+		t.Fatalf("tray after fix: now=%q fixed=%q", g.Now, g.Fixed)
+	}
+	if !tt.HasText("已固定") {
+		t.Fatalf("tray expected 已固定 tag: %q", tt.Texts())
+	}
+
+	if err := tt.Click("取消固定 香港 01"); err != nil {
+		t.Fatalf("tray click unfix: %v", err)
+	}
+	tt.Frame()
+	if g := findAuto(); g.Fixed != "" {
+		t.Fatalf("tray after unfix: fixed=%q, want empty", g.Fixed)
+	}
+}

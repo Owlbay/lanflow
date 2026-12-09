@@ -14,7 +14,7 @@ import (
 	"lanflow/internal/view/env"
 )
 
-func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, st model.Status, px model.ProxySnapshot, capRow, consentRow bool, pendingGroup, pendingNode string) {
+func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, st model.Status, px model.ProxySnapshot, capRow, consentRow bool, pendingGroup, pendingNode, pendingFixGroup string, pendingFix *string) {
 	api := p.h.hostAPI()
 	run := st.Core == model.CoreRunning
 	k := kit{}
@@ -71,6 +71,10 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 		if pendingGroup == g.Name && pendingNode != "" {
 			now = pendingNode
 		}
+		fixed := g.Fixed
+		if pendingFixGroup == g.Name && pendingFix != nil {
+			fixed = *pendingFix
+		}
 		nodes := filterTrayNodes(g, p.query)
 		groupNames := make(map[string]bool, len(px.Groups))
 		for _, gr := range px.Groups {
@@ -93,6 +97,9 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 					ui.Box(c).Shrink(0).Children(func() { k.Tag(c, env.GroupTypeName(g.Type), "gray") })
 					if g.Name == px.MainGroup {
 						ui.Box(c).Shrink(0).Children(func() { k.Tag(c, i18n.T("主"), "accent") })
+					}
+					if g.CanFix() && fixed != "" {
+						ui.Box(c).Shrink(0).Children(func() { k.Tag(c, i18n.T("已固定"), "accent") })
 					}
 				})
 				summary := i18n.Tn(len(g.All), "%d 个节点", len(g.All))
@@ -169,7 +176,7 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 		}
 
 		ui.List(c.Key("tray-nodes"), &p.nodeList, len(nodes), func(i int) {
-			p.nodeRow(c, t, g, nodes[i], now, selectable, px, groupNames)
+			p.nodeRow(c, t, g, nodes[i], now, fixed, selectable, px, groupNames)
 		}).Height(listH).Shrink(1).MinHeight(min(listH, 2*trayNodeRowH)).FillWidth().Label(g.Name)
 	})
 }
@@ -379,10 +386,11 @@ func filterTrayGroups(groups []model.ProxyGroup, query string) []model.ProxyGrou
 	return out
 }
 
-func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, now string, selectable bool, px model.ProxySnapshot, groupNames map[string]bool) {
+func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, now, fixed string, selectable bool, px model.ProxySnapshot, groupNames map[string]bool) {
 	api := p.h.hostAPI()
 	pr := px.Proxies[n]
 	cur := n == now
+	isFixed := g.CanFix() && fixed != "" && n == fixed
 	k := kit{}
 
 	tint := false
@@ -476,6 +484,67 @@ func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, n
 		if delayBtn.Clicked() {
 			nodeName := n
 			p.h.runJob(func() error { return api.TestProxyDelay(nodeName) }, "")
+		}
+
+		// 非 selector 分组（url-test/fallback）右侧固定图标按钮：点击固定，再次点击取消固定。
+		if g.CanFix() {
+			fixLabel := i18n.Tf("固定选择 %s", n)
+			fixTip := i18n.T("固定选择此节点")
+			if isFixed {
+				fixLabel = i18n.Tf("取消固定 %s", n)
+				fixTip = i18n.T("取消固定，恢复自动选择")
+			}
+			fixBtn := ui.ButtonBase(c.Key("fix")).Size(24, 24).Radius(6).Center().Shrink(0).
+				Label(fixLabel).Tooltip(fixTip).Cursor(ui.CursorPointer)
+			if isFixed {
+				bgAlpha := float32(0.14)
+				if fixBtn.Hovered() {
+					bgAlpha = 0.22
+				}
+				fixBtn.Background(t.Accent.Alpha(bgAlpha)).TextColor(t.Accent)
+			} else {
+				fixBtn.TextColor(t.TextMuted)
+				if fixBtn.Hovered() {
+					fixBtn.Background(t.SurfaceHover).TextColor(t.Text)
+				}
+			}
+			fixBtn.Children(func() { k.Icon(c, "pin", 12) })
+			if fixBtn.Clicked() {
+				groupName, nodeName := g.Name, n
+				if isFixed {
+					empty := ""
+					p.mu.Lock()
+					p.pendingFixGroup, p.pendingFix = groupName, &empty
+					p.mu.Unlock()
+					p.runWithClear(func() error {
+						return api.UnfixProxy(groupName)
+					}, i18n.T("已取消固定，恢复自动选择"), func() {
+						p.mu.Lock()
+						if p.pendingFixGroup == groupName && p.pendingFix == &empty {
+							p.pendingFixGroup, p.pendingFix = "", nil
+						}
+						p.mu.Unlock()
+					})
+				} else {
+					fixedCopy := nodeName
+					p.mu.Lock()
+					p.pendingGroup, p.pendingNode = groupName, nodeName
+					p.pendingFixGroup, p.pendingFix = groupName, &fixedCopy
+					p.mu.Unlock()
+					p.runWithClear(func() error {
+						return api.SelectProxy(groupName, nodeName)
+					}, i18n.Tf("已固定到 %s", nodeName), func() {
+						p.mu.Lock()
+						if p.pendingGroup == groupName && p.pendingNode == nodeName {
+							p.pendingGroup, p.pendingNode = "", ""
+						}
+						if p.pendingFixGroup == groupName && p.pendingFix == &fixedCopy {
+							p.pendingFixGroup, p.pendingFix = "", nil
+						}
+						p.mu.Unlock()
+					})
+				}
+			}
 		}
 	})
 

@@ -41,6 +41,7 @@ type Proxy struct {
 	Type     string         `json:"type"`
 	UDP      bool           `json:"udp"`
 	Now      string         `json:"now,omitempty"`
+	Fixed    string         `json:"fixed,omitempty"` // 非 selector 分组当前手动固定的节点名，空表示自动选择
 	All      []string       `json:"all,omitempty"`
 	Hidden   bool           `json:"hidden,omitempty"`
 	History  []DelayHistory `json:"history"`
@@ -191,6 +192,11 @@ func (c *Client) UpdateGeo(ctx context.Context) error { return c.c.updateGeo(ctx
 func (c *Client) Proxies(ctx context.Context) (map[string]Proxy, error) { return c.c.proxies(ctx) }
 func (c *Client) SelectProxy(ctx context.Context, group, name string) error {
 	return c.c.selectProxy(ctx, group, name)
+}
+
+// UnfixProxy 发送 DELETE /proxies/{group}，取消非 selector 分组的手动固定节点，恢复自动选择。
+func (c *Client) UnfixProxy(ctx context.Context, group string) error {
+	return c.c.unfixProxy(ctx, group)
 }
 
 // ProxyDelay does GET /proxies/{name}/delay; returns ms.

@@ -340,13 +340,7 @@ func (p *Page) group(c *ui.Context, g model.ProxyGroup, nodes []string, matched 
 	k := p.e.Kit
 	open := p.isOpen(g, px)
 	o := open
-	p.mu.Lock()
-	pendingNow := p.pending[g.Name]
-	p.mu.Unlock()
-	now := g.Now
-	if pendingNow != "" {
-		now = pendingNow
-	}
+	now, fixed := p.groupState(g)
 	// Only while some node is being tested (View looks once a build)
 	// is a group's member list walked for its own.
 	groupTesting := false
@@ -380,6 +374,9 @@ func (p *Page) group(c *ui.Context, g model.ProxyGroup, nodes []string, matched 
 				ui.Text(c, g.Name).FontSize(13).FontWeight(600).SingleLine().Shrink(1).MinWidth(0).Tooltip(g.Name)
 				if g.Name == px.MainGroup {
 					k.Tag(c, i18n.T("主代理组"), "gray")
+				}
+				if g.CanFix() && fixed != "" && !inForce {
+					k.Tag(c, i18n.T("已固定"), "accent")
 				}
 				meta := groupTypeName(g.Type)
 				if now != "" && !inForce {
@@ -472,22 +469,22 @@ func (p *Page) group(c *ui.Context, g model.ProxyGroup, nodes []string, matched 
 					winW, _ := c.Size()
 					cols := gridColumnsFor(winW - gridChrome)
 					if len(nodes) > bigGroup {
-						p.bigGrid(c, g, nodes, cols, now, selectable, px, names)
+						p.bigGrid(c, g, nodes, cols, now, fixed, selectable, px, names)
 						return
 					}
 					ui.Grid(c).Columns(cols).Gap(6).Padding(4, 6, 2, 6).Children(func() {
 						for _, n := range nodes {
-							p.cell(c, g, n, now, selectable, px, names)
+							p.cell(c, g, n, now, fixed, selectable, px, names)
 						}
 					})
 					return
 				}
 				if len(nodes) > bigGroup {
-					p.bigList(c, g, nodes, now, selectable, px, names)
+					p.bigList(c, g, nodes, now, fixed, selectable, px, names)
 					return
 				}
 				for _, n := range nodes {
-					p.node(c, g, n, now, selectable, px, names)
+					p.node(c, g, n, now, fixed, selectable, px, names)
 				}
 			})
 		})
@@ -506,7 +503,7 @@ func anyTesting(px model.ProxySnapshot) bool {
 
 // bigList shows a large group's members in a virtual list, scrolled to
 // the current member when 定位当前节点 asks for it.
-func (p *Page) bigList(c *ui.Context, g model.ProxyGroup, nodes []string, now string, selectable bool, px model.ProxySnapshot, names map[string]bool) {
+func (p *Page) bigList(c *ui.Context, g model.ProxyGroup, nodes []string, now, fixed string, selectable bool, px model.ProxySnapshot, names map[string]bool) {
 	ls := p.lists[g.Name]
 	if ls == nil {
 		ls = &ui.ListState{}
@@ -522,7 +519,7 @@ func (p *Page) bigList(c *ui.Context, g model.ProxyGroup, nodes []string, now st
 		}
 	}
 	ui.List(c.Key("nodes"), ls, len(nodes), func(i int) {
-		p.node(c, g, nodes[i], now, selectable, px, names)
+		p.node(c, g, nodes[i], now, fixed, selectable, px, names)
 	}).Height(float32(bigListRows(c, len(nodes))) * nodeRowH).FillWidth().Label(g.Name)
 }
 
@@ -534,7 +531,7 @@ const gridRowH = 56 + 6
 // virtual list of rows of cols tiles, which builds only the rows in view
 // (a group of hundreds of nodes is otherwise hundreds of tiles each build,
 // several times a second while a latency test runs).
-func (p *Page) bigGrid(c *ui.Context, g model.ProxyGroup, nodes []string, cols int, now string, selectable bool, px model.ProxySnapshot, names map[string]bool) {
+func (p *Page) bigGrid(c *ui.Context, g model.ProxyGroup, nodes []string, cols int, now, fixed string, selectable bool, px model.ProxySnapshot, names map[string]bool) {
 	key := "grid:" + g.Name
 	ls := p.lists[key]
 	if ls == nil {
@@ -554,7 +551,7 @@ func (p *Page) bigGrid(c *ui.Context, g model.ProxyGroup, nodes []string, cols i
 	ui.List(c.Key("tiles"), ls, rows, func(i int) {
 		ui.Grid(c).Columns(cols).Gap(6).Padding(4, 6).Children(func() {
 			for _, n := range nodes[i*cols : min((i+1)*cols, len(nodes))] {
-				p.cell(c, g, n, now, selectable, px, names)
+				p.cell(c, g, n, now, fixed, selectable, px, names)
 			}
 		})
 	}).Height(float32(shown) * gridRowH).FillWidth().Label(g.Name)

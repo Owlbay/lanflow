@@ -21,7 +21,7 @@ func proxySnapshotEqual(a, b model.ProxySnapshot) bool {
 	}
 	for i := range a.Groups {
 		ag, bg := &a.Groups[i], &b.Groups[i]
-		if ag.Name != bg.Name || ag.Type != bg.Type || ag.Now != bg.Now || ag.Hidden != bg.Hidden || ag.Icon != bg.Icon || !slices.Equal(ag.All, bg.All) {
+		if ag.Name != bg.Name || ag.Type != bg.Type || ag.Now != bg.Now || ag.Fixed != bg.Fixed || ag.Hidden != bg.Hidden || ag.Icon != bg.Icon || !slices.Equal(ag.All, bg.All) {
 			return false
 		}
 	}
@@ -174,7 +174,7 @@ func buildSnapshot(raw map[string]controller.Proxy, testing map[string]bool, mai
 	}
 	for _, name := range order {
 		p := raw[name]
-		g := model.ProxyGroup{Name: name, Type: groupTypes[p.Type], Now: p.Now, Hidden: p.Hidden}
+		g := model.ProxyGroup{Name: name, Type: groupTypes[p.Type], Now: p.Now, Fixed: p.Fixed, Hidden: p.Hidden}
 		if g.Type == "" {
 			g.Type = model.GroupSelect
 		}
@@ -185,6 +185,7 @@ func buildSnapshot(raw map[string]controller.Proxy, testing map[string]bool, mai
 		}
 		if g.Type == model.GroupLoadBalance {
 			g.Now = ""
+			g.Fixed = ""
 		}
 		snap.Groups = append(snap.Groups, g)
 	}
@@ -377,7 +378,24 @@ func (s *Service) flushSnapshot() {
 	s.em.emit(TopicProxies)
 }
 
-// SelectProxy selects name in group.
+// isSelectGroup reports whether group is a manual selector group (or GLOBAL)
+// whose choice Lanflow persists in selections.json.
+func (s *Service) isSelectGroup(group string) bool {
+	if group == "GLOBAL" {
+		return true
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, g := range s.state.proxies.Groups {
+		if g.Name == group {
+			return g.Type == model.GroupSelect
+		}
+	}
+	return true
+}
+
+// SelectProxy selects name in group (for selector groups) or fixes name in
+// url-test / fallback groups.
 func (s *Service) SelectProxy(group, name string) error {
 	if !s.running() {
 		return errCoreNotRunning
@@ -388,7 +406,30 @@ func (s *Service) SelectProxy(group, name string) error {
 	if err != nil {
 		return fmt.Errorf(i18n.T("切换「%s」到「%s」失败：%v"), group, name, err)
 	}
-	s.rememberSelection(group, name)
+	// 非 selector 分组（如 url-test/fallback）的固定状态仅依赖内核运行时与 cache.db，
+	// 不写入应用层 selections.json。
+	if s.isSelectGroup(group) {
+		s.rememberSelection(group, name)
+	}
+	s.refreshProxies()
+	s.scheduleMainProbe()
+	s.disconnectGroup(group)
+	s.pushAndroidNotification(true)
+	s.pushAndroidExternalState()
+	return nil
+}
+
+// UnfixProxy 取消非 selector 分组（如 url-test、fallback）的手动固定节点，恢复自动选择。
+func (s *Service) UnfixProxy(group string) error {
+	if !s.running() {
+		return errCoreNotRunning
+	}
+	ctx, cancel := s.svcCtx(ctrlTimeout)
+	err := s.d.ctrl.UnfixProxy(ctx, group)
+	cancel()
+	if err != nil {
+		return fmt.Errorf(i18n.T("取消「%s」固定节点失败：%v"), group, err)
+	}
 	s.refreshProxies()
 	s.scheduleMainProbe()
 	s.disconnectGroup(group)
