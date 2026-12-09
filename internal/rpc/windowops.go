@@ -132,12 +132,24 @@ func (s *Server) attachUI(ss *session, arg string) AttachResult {
 		return res
 	}
 	s.mu.Lock()
-	cur := s.ui
-	if cur != nil && cur != ss && cur.ctx.Err() == nil {
+	for {
+		cur := s.ui
+		if cur == nil || cur == ss || cur.ctx.Err() != nil {
+			break
+		}
 		s.mu.Unlock()
-		cur.sendUI(UICommand{Cmd: UIShow, Arg: arg})
-		res.Forwarded = true
-		return res
+		if cur.sendUI(UICommand{Cmd: UIShow, Arg: arg}) {
+			res.Forwarded = true
+			return res
+		}
+		// The window cannot be reached: it closed its connection, and the
+		// service has not read the end of it yet (a window that quits and
+		// opens again at once). The caller becomes the window instead of
+		// being sent to one that is gone.
+		s.mu.Lock()
+		if s.ui == cur {
+			s.ui = nil
+		}
 	}
 	s.ui = ss
 	s.mu.Unlock()
@@ -194,7 +206,7 @@ func (ss *session) sendUI(u UICommand) bool {
 	}
 	select {
 	case <-om.done:
-		return true
+		return om.err == nil
 	case <-ss.wdone:
 		return false
 	case <-time.After(flushTimeout):

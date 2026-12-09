@@ -13,6 +13,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -290,7 +291,9 @@ func startKernel(t *testing.T, cfg []byte, mixed int, host string) *kernel {
 				// of its log, which a busy machine (CI with -race) takes
 				// a while to reach, then give it the moment to finish.
 				if err == nil && (k.logged("Start initial compatible provider") || time.Since(started) > 3*time.Second) {
-					time.Sleep(200 * time.Millisecond)
+					// That line is where loading starts, not where it ends:
+					// wait until a connection is actually forwarded.
+					k.waitForwarding(host, mixed)
 					break
 				}
 			}
@@ -301,6 +304,78 @@ func startKernel(t *testing.T, cfg []byte, mixed int, host string) *kernel {
 		time.Sleep(20 * time.Millisecond)
 	}
 	return k
+}
+
+// waitForwarding waits, at most 5s, until mihomo forwards a connection
+// through the mixed port. Before it has loaded everything it answers a
+// CONNECT and then drops the connection, and the first request of a test
+// would end in EOF. Should it never forward (a test's own config), the
+// test goes on as before.
+func (k *kernel) waitForwarding(host string, mixed int) {
+	deadline := time.Now().Add(5 * time.Second)
+	for !forwards(host, mixed) {
+		if time.Now().After(deadline) {
+			k.t.Logf("mihomo does not forward through the mixed port yet; going on")
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// forwards reports whether a CONNECT through the mixed port reaches a
+// listener of the test (MATCH,DIRECT) or is held by the agent.
+func forwards(host string, mixed int) bool {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return false
+	}
+	defer ln.Close()
+	reached := make(chan struct{}, 1)
+	go func() {
+		if c, err := ln.Accept(); err == nil {
+			c.Close()
+			reached <- struct{}{}
+		}
+	}()
+	c, err := net.DialTimeout("tcp", net.JoinHostPort(host, itoa(mixed)), time.Second)
+	if err != nil {
+		return false
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(time.Second))
+	addr := ln.Addr().String()
+	if _, err := fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", addr, addr); err != nil {
+		return false
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		return false
+	}
+	// Forwarded: the connection reached the listener, or it is held open
+	// (an app selection sends this process to the agent, which waits for
+	// a TLS hello). Not yet: mihomo drops it, the read ends at once.
+	ended := make(chan bool, 1)
+	go func() {
+		_ = c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		_, err := c.Read(make([]byte, 1))
+		var ne net.Error
+		ended <- !(errors.As(err, &ne) && ne.Timeout())
+	}()
+	select {
+	case <-reached:
+		return true
+	case dropped := <-ended:
+		if !dropped {
+			return true
+		}
+		// The listener closing what reached it ends the read too.
+		select {
+		case <-reached:
+			return true
+		case <-time.After(100 * time.Millisecond):
+			return false
+		}
+	}
 }
 
 func (k *kernel) dial(ctx context.Context) (net.Conn, error) {
