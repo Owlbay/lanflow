@@ -81,3 +81,38 @@ func TestPageTopics(t *testing.T) {
 		}
 	}
 }
+
+func TestPhoneShellTopicsAndBackground(t *testing.T) {
+	api := fake.NewInstant()
+	s := New(api, Options{Phone: true, Sync: true})
+	defer s.Close()
+
+	var frames int
+	s.invalidate = func() { frames++ }
+
+	s.navigate(env.Settings, "")
+	if s.wants(app.TopicTraffic) {
+		t.Fatal("phone Settings page should not rebuild on TopicTraffic")
+	}
+	s.navigate(env.Overview, "")
+	if !s.wants(app.TopicTraffic) {
+		t.Fatal("phone Overview page should rebuild on TopicTraffic")
+	}
+
+	s.SetBackground(true)
+	if !s.hidden.Load() {
+		t.Fatal("SetBackground(true) did not set hidden")
+	}
+	before := frames
+	s.onChange(app.TopicTraffic)
+	if frames != before {
+		t.Fatalf("redrawData ran while hidden: before=%d after=%d", before, frames)
+	}
+	s.SetBackground(false)
+	if s.hidden.Load() {
+		t.Fatal("SetBackground(false) did not clear hidden")
+	}
+	if frames <= before {
+		t.Fatal("SetBackground(false) did not request redraw")
+	}
+}

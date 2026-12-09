@@ -6,15 +6,19 @@ import (
 	"encoding/json"
 	"errors"
 	"iter"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"lanflow/internal/controller"
 	"lanflow/internal/core"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/atrust"
+	"lanflow/internal/platform/tailscale"
 	"lanflow/internal/platform/tunnel"
 )
 
@@ -686,5 +690,255 @@ func TestAndroidExternalCommandsAndWidgetState(t *testing.T) {
 	ah.mu.Unlock()
 	if n == 0 || last.Core != model.CoreStopped || last.Appearance != "light" {
 		t.Fatalf("last ExternalState = %+v (count=%d), want Stopped + light", last, n)
+	}
+}
+
+type androidPowerCtrl struct {
+	*fakeCtrl
+	mu         sync.Mutex
+	memActive  int
+	memStarts  int
+	trfActive  int
+	logsActive int
+	closeAllN  int
+	flushDNSN  int
+}
+
+func (c *androidPowerCtrl) CloseAllConnections(ctx context.Context) error {
+	c.mu.Lock()
+	c.closeAllN++
+	c.mu.Unlock()
+	return c.fakeCtrl.CloseAllConnections(ctx)
+}
+
+func (c *androidPowerCtrl) FlushDNSCache(ctx context.Context) error {
+	c.mu.Lock()
+	c.flushDNSN++
+	c.mu.Unlock()
+	return c.fakeCtrl.FlushDNSCache(ctx)
+}
+
+func (c *androidPowerCtrl) StreamMemory(ctx context.Context, fn func(controller.Memory)) error {
+	c.mu.Lock()
+	c.memActive++
+	c.memStarts++
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.memActive--
+		c.mu.Unlock()
+	}()
+	return c.fakeCtrl.StreamMemory(ctx, fn)
+}
+
+func (c *androidPowerCtrl) StreamTraffic(ctx context.Context, fn func(controller.Traffic)) error {
+	c.mu.Lock()
+	c.trfActive++
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.trfActive--
+		c.mu.Unlock()
+	}()
+	return c.fakeCtrl.StreamTraffic(ctx, fn)
+}
+
+func (c *androidPowerCtrl) StreamLogs(ctx context.Context, level string, fn func(controller.Log)) error {
+	c.mu.Lock()
+	c.logsActive++
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.logsActive--
+		c.mu.Unlock()
+	}()
+	return c.fakeCtrl.StreamLogs(ctx, level, fn)
+}
+
+func TestAndroidScreenOffPausesStreamsAndNotifications(t *testing.T) {
+	savedPhone, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = savedPhone, savedAndroid })
+
+	h := newHarness(t, nil)
+	ctrl := &androidPowerCtrl{fakeCtrl: h.ctrl}
+	h.s.d.ctrl = ctrl
+	ah := &fakeAndroidHost{}
+	h.s.d.android = ah
+
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+
+	waitCond := func(desc string, fn func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if fn() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	waitCond("foreground streams active", func() bool {
+		ctrl.mu.Lock()
+		defer ctrl.mu.Unlock()
+		return ctrl.trfActive == 1 && ctrl.logsActive == 1 && ctrl.fakeCtrl.connActive == 1
+	})
+
+	// Background + screen_off pauses /traffic, /logs, and /connections.
+	h.s.SetBackground(true)
+	h.s.handleAndroidCommand("screen_off")
+	waitCond("streams paused on bg+screen_off", func() bool {
+		ctrl.mu.Lock()
+		defer ctrl.mu.Unlock()
+		return ctrl.trfActive == 0 && ctrl.logsActive == 0 && ctrl.fakeCtrl.connActive == 0
+	})
+
+	ah.mu.Lock()
+	notifsBefore := len(ah.notifs)
+	extBefore := len(ah.extStates)
+	ah.mu.Unlock()
+
+	// Unforced notification and speed-only external state are suppressed while screen is off.
+	h.s.mu.Lock()
+	h.s.state.st.Up = 999
+	h.s.state.st.Down = 888
+	h.s.mu.Unlock()
+	h.s.pushAndroidNotification(false)
+	h.s.pushAndroidExternalState()
+	time.Sleep(30 * time.Millisecond)
+	ah.mu.Lock()
+	if len(ah.notifs) != notifsBefore {
+		t.Fatalf("unforced notification sent while screen off: got %d, want %d", len(ah.notifs), notifsBefore)
+	}
+	if len(ah.extStates) != extBefore {
+		t.Fatalf("speed-only external state pushed while screen off: got %d, want %d", len(ah.extStates), extBefore)
+	}
+	ah.mu.Unlock()
+
+	// screen_on in background resumes /connections and pushes latest notification/external state.
+	h.s.handleAndroidCommand("screen_on")
+	waitCond("connections resumed on screen_on", func() bool {
+		ctrl.mu.Lock()
+		defer ctrl.mu.Unlock()
+		return ctrl.fakeCtrl.connActive == 1 && ctrl.trfActive == 0 && ctrl.logsActive == 0
+	})
+	waitCond("notification pushed on screen_on", func() bool {
+		ah.mu.Lock()
+		defer ah.mu.Unlock()
+		return len(ah.notifs) > notifsBefore && len(ah.extStates) > extBefore
+	})
+
+	// Foreground resumes /traffic and /logs too.
+	h.s.SetBackground(false)
+	waitCond("traffic and logs resumed on foreground", func() bool {
+		ctrl.mu.Lock()
+		defer ctrl.mu.Unlock()
+		return ctrl.trfActive == 1 && ctrl.logsActive == 1
+	})
+}
+
+func TestAndroidResumedDoesNotCloseConnectionsOrFlushDNS(t *testing.T) {
+	savedPhone, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = savedPhone, savedAndroid })
+
+	ctrl := &androidPowerCtrl{fakeCtrl: newFakeCtrl()}
+	h := newHarness(t, nil)
+	h.s.d.ctrl = ctrl
+	ah := &fakeAndroidHost{}
+	h.s.d.android = ah
+
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	h.s.AndroidResumed()
+	time.Sleep(50 * time.Millisecond)
+
+	ctrl.mu.Lock()
+	closedN, flushedN := ctrl.closeAllN, ctrl.flushDNSN
+	ctrl.mu.Unlock()
+	if closedN != 0 || flushedN != 0 {
+		t.Fatalf("AndroidResumed closed/flushed: CloseAll=%d FlushDNS=%d", closedN, flushedN)
+	}
+}
+
+func TestAndroidExternalStateDeduplication(t *testing.T) {
+	h := newHarness(t, nil)
+	ah := &fakeAndroidHost{}
+	h.s.d.android = ah
+
+	h.s.pushAndroidExternalState()
+	h.s.pushAndroidExternalState()
+	h.s.pushAndroidExternalState()
+
+	ah.mu.Lock()
+	n1 := len(ah.extStates)
+	ah.mu.Unlock()
+	if n1 != 1 {
+		t.Fatalf("expected 1 UpdateExternalState for identical state, got %d", n1)
+	}
+
+	h.s.handleAndroidCommand("refresh_status")
+	ah.mu.Lock()
+	n2 := len(ah.extStates)
+	ah.mu.Unlock()
+	if n2 != 2 {
+		t.Fatalf("expected refresh_status to force UpdateExternalState, got %d", n2)
+	}
+}
+
+func TestAndroidSkipsMemoryStreamAndDesktopLoops(t *testing.T) {
+	savedPhone, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = savedPhone, savedAndroid })
+
+	ctrl := &androidPowerCtrl{fakeCtrl: newFakeCtrl()}
+	h := newHarness(t, nil)
+	h.s.d.ctrl = ctrl
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	ctrl.mu.Lock()
+	memStarts := ctrl.memStarts
+	ctrl.mu.Unlock()
+	if memStarts != 0 {
+		t.Fatalf("StreamMemory started %d times on Android, want 0", memStarts)
+	}
+
+	// Verify run() skips coexist & tailscale detectors on Android/phone.
+	var vpnCalls, tsCalls atomic.Int32
+	d := phoneDeps(deps{
+		ctrl: ctrl, mgr: newFakeMgr(), core: &fakeCore{bin: "/fake/mihomo"},
+		sys: &fakeSys{}, dns: &fakeDNS{}, helper: &fakeHelper{}, loc: &fakeLoc{}, store: newFakeStore(), prof: &fakeProf{},
+		netinfo:    func(context.Context) (model.NetInfo, error) { return model.NetInfo{}, nil },
+		httpDirect: func(time.Duration) *http.Client { return &http.Client{} },
+		httpVia:    func(int, time.Duration) *http.Client { return &http.Client{} },
+		freePort:   func() (int, error) { return 40001, nil },
+		portInUse:  func(int, bool) bool { return false },
+		vpnDetect:  func(context.Context, func(string) bool) atrust.Info { vpnCalls.Add(1); return atrust.Info{} },
+		tsDetect:   func(context.Context, func(string) bool) tailscale.Info { tsCalls.Add(1); return tailscale.Info{} },
+		now:        time.Now,
+	}, nil)
+	if d.vpnDetect != nil || d.tsDetect != nil {
+		t.Fatal("phoneDeps did not clear desktop vpnDetect/tsDetect")
+	}
+	dir := t.TempDir()
+	s, err := newServiceWith(Options{DataDir: dir, LogDir: dir, CacheDir: dir, ResourceDir: dir}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.run()
+	time.Sleep(20 * time.Millisecond)
+	s.Shutdown()
+	if vpnCalls.Load() != 0 || tsCalls.Load() != 0 {
+		t.Fatalf("desktop detectors called on phone: vpn=%d ts=%d", vpnCalls.Load(), tsCalls.Load())
 	}
 }

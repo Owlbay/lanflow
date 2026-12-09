@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"runtime"
+	"sync"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -37,13 +38,30 @@ func runPhone() {
 	mygo.App.OnOpenURL(shell.OpenImportLink)
 	// The system may end a phone app in the background at any time and
 	// never asks it to quit: frames stop on suspend, so slow the service's
-	// streams down as a hidden desktop window does. The VPN keeps running
-	// apart from the app.
-	if b, ok := api.(interface{ SetBackground(bool) }); ok {
-		mygo.Power.OnSuspend(func() { b.SetBackground(true) })
-		mygo.Power.OnResume(func() { b.SetBackground(false) })
-	}
-	if w, ok := api.(interface {
+	// streams down and trim caches via shell.SetBackground. The VPN keeps
+	// running apart from the app.
+	mygo.Power.OnSuspend(func() { shell.SetBackground(true) })
+	mygo.Power.OnResume(func() { shell.SetBackground(false) })
+	if runtime.GOOS == "android" {
+		if w, ok := api.(interface{ AndroidResumed() }); ok {
+			mygo.Power.OnResume(w.AndroidResumed)
+		}
+		if w, ok := api.(interface{ NetworkChanged() }); ok {
+			var netMu sync.Mutex
+			var lastNet mygo.NetworkStatus
+			var hasNet bool
+			mygo.Network.OnChanged(func(st mygo.NetworkStatus) {
+				netMu.Lock()
+				same := hasNet && st == lastNet
+				lastNet = st
+				hasNet = true
+				netMu.Unlock()
+				if !same {
+					w.NetworkChanged()
+				}
+			})
+		}
+	} else if w, ok := api.(interface {
 		Resumed()
 		NetworkChanged()
 	}); ok {

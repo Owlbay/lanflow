@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
@@ -113,10 +115,12 @@ class LanflowVpnService : VpnService() {
             // so no update can bring it back once the service stops.
             val s = instance ?: return@synchronized
             if (s.asked || s.noticeGone) return@synchronized
+            if (st == s.lastPostedStats) return@synchronized
             val pm = s.getSystemService(PowerManager::class.java)
             if (pm != null && !pm.isInteractive) return@synchronized
             val nm = s.getSystemService(NotificationManager::class.java) ?: return@synchronized
             nm.notify(NOTICE, s.buildNotification(st))
+            s.lastPostedStats = st
         }
 
         /** Takes or drops the WakeLock of the running service, on the main thread. */
@@ -147,9 +151,58 @@ class LanflowVpnService : VpnService() {
     @Volatile
     var noticeGone = false
 
+    private var lastPostedStats: NotifyStats? = null
+    private var cachedAppTitle: String? = null
+    private var cachedLaunchPi: PendingIntent? = null
+    private var cachedStopPi: PendingIntent? = null
+    private var cachedCycleModePi: PendingIntent? = null
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> LanflowControls.emitSystemEvent("screen_off")
+                Intent.ACTION_SCREEN_ON -> {
+                    LanflowControls.emitSystemEvent("screen_on")
+                    synchronized(lock) {
+                        if (!asked && !noticeGone) {
+                            val st = lastStats
+                            if (st != null && st != lastPostedStats) {
+                                val nm = getSystemService(NotificationManager::class.java)
+                                if (nm != null) {
+                                    nm.notify(NOTICE, buildNotification(st))
+                                    lastPostedStats = st
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
-        synchronized(lock) { instance = this }
+        ensureChannel()
+        cachedAppTitle = applicationInfo.loadLabel(packageManager).toString()
+        cachedLaunchPi = launchIntent()
+        cachedStopPi = stopIntent()
+        cachedCycleModePi = cycleModeIntent()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(screenReceiver, filter)
+            }
+        }
+        synchronized(lock) {
+            lastPostedStats = null
+            instance = this
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -175,7 +228,12 @@ class LanflowVpnService : VpnService() {
         updateWakeLock(cfg.wakeLock)
         try {
             val pfd = establish(cfg) ?: throw IllegalStateException("VPN permission was not granted")
-            if (!d.complete(pfd)) pfd.close()
+            if (!d.complete(pfd)) {
+                pfd.close()
+            } else {
+                val interactive = getSystemService(PowerManager::class.java)?.isInteractive != false
+                LanflowControls.emitSystemEvent(if (interactive) "screen_on" else "screen_off")
+            }
         } catch (e: Throwable) {
             updateWakeLock(false)
             d.completeExceptionally(e)
@@ -298,10 +356,12 @@ class LanflowVpnService : VpnService() {
     }
 
     private fun buildNotification(st: NotifyStats?): Notification {
-        ensureChannel()
-        val appTitle = applicationInfo.loadLabel(packageManager).toString()
+        val appTitle = cachedAppTitle ?: applicationInfo.loadLabel(packageManager).toString().also { cachedAppTitle = it }
         val title = st?.title?.takeIf { it.isNotEmpty() } ?: appTitle
         val text = st?.text?.takeIf { it.isNotEmpty() } ?: "VPN"
+        val launchPi = cachedLaunchPi ?: launchIntent().also { cachedLaunchPi = it }
+        val cyclePi = cachedCycleModePi ?: cycleModeIntent().also { cachedCycleModePi = it }
+        val stopPi = cachedStopPi ?: stopIntent().also { cachedStopPi = it }
         val nb = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, CHANNEL)
         } else {
@@ -315,9 +375,9 @@ class LanflowVpnService : VpnService() {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setContentIntent(launchIntent())
-            .addAction(Notification.Action.Builder(null as Icon?, st?.modeLabel?.takeIf { it.isNotEmpty() } ?: "Mode", cycleModeIntent()).build())
-            .addAction(Notification.Action.Builder(null as Icon?, st?.stopLabel?.takeIf { it.isNotEmpty() } ?: "Stop", stopIntent()).build())
+            .setContentIntent(launchPi)
+            .addAction(Notification.Action.Builder(null as Icon?, st?.modeLabel?.takeIf { it.isNotEmpty() } ?: "Mode", cyclePi).build())
+            .addAction(Notification.Action.Builder(null as Icon?, st?.stopLabel?.takeIf { it.isNotEmpty() } ?: "Stop", stopPi).build())
         if (!st?.subText.isNullOrEmpty()) {
             nb.setSubText(st?.subText)
         }
@@ -343,6 +403,7 @@ class LanflowVpnService : VpnService() {
     /** Removes the notice for good; no later update shows it again. */
     private fun dropNotice() = synchronized(lock) {
         noticeGone = true
+        lastPostedStats = null
         getSystemService(NotificationManager::class.java)?.cancel(NOTICE)
     }
 
@@ -363,12 +424,14 @@ class LanflowVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(screenReceiver) }
         releaseWakeLock()
         dropNotice()
         synchronized(lock) {
             if (instance === this) {
                 instance = null
                 lastStats = null
+                lastPostedStats = null
             }
         }
         if (!asked) _events.tryEmit("destroyed")

@@ -39,31 +39,31 @@ const (
 func (s *Service) startStreams() {
 	s.stopStreams()
 	ctx, cancel := context.WithCancel(s.rootCtx)
-	logCtx, logCancel := context.WithCancel(ctx)
-	logsDone := make(chan struct{})
 	s.mu.Lock()
 	s.streamCtx, s.streamCancel = ctx, cancel
-	s.logsCancel, s.logsDone = logCancel, logsDone
-	level := s.state.settings.LogLevel
-	s.streamWG.Add(5)
 	s.mu.Unlock()
 
 	run := func(fn func(context.Context)) {
+		s.mu.Lock()
+		if s.streamCancel == nil {
+			s.mu.Unlock()
+			return
+		}
+		s.streamWG.Add(1)
+		s.mu.Unlock()
 		go func() {
 			defer s.streamWG.Done()
 			fn(ctx)
 		}()
 	}
-	run(func(ctx context.Context) { _ = s.d.ctrl.StreamTraffic(ctx, s.onTraffic) })
-	run(func(ctx context.Context) { _ = s.d.ctrl.StreamMemory(ctx, s.onMemory) })
+	if !onAndroid() {
+		// On Android, /connections already updates Memory and /traffic is managed
+		// dynamically by reconcileStreams (paused in background / screen-off).
+		run(func(ctx context.Context) { _ = s.d.ctrl.StreamMemory(ctx, s.onMemory) })
+	}
 	run(s.refreshLoop)
 	run(s.runTailscaleLogs) // tailscale_builtin.go
-	go func() {
-		defer s.streamWG.Done()
-		defer close(logsDone)
-		s.runLogStream(logCtx, level)
-	}()
-	s.startConnStream()
+	s.reconcileStreams()
 }
 
 // connInterval is how often the core reports the connections now.
@@ -133,6 +133,159 @@ func (s *Service) startConnStream() {
 	}()
 }
 
+func (s *Service) stopConnStream() {
+	s.mu.Lock()
+	cancel := s.connsCancel
+	s.connsCancel = nil
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (s *Service) ensureTrafficStream() {
+	s.mu.Lock()
+	if s.streamCancel == nil || s.trafficCancel != nil {
+		s.mu.Unlock()
+		return
+	}
+	prev := s.trafficDone
+	ctx, cancel := context.WithCancel(s.streamCtx)
+	done := make(chan struct{})
+	s.trafficCancel, s.trafficDone = cancel, done
+	s.streamWG.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.streamWG.Done()
+		defer close(done)
+		if prev != nil {
+			<-prev
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		_ = s.d.ctrl.StreamTraffic(ctx, s.onTraffic)
+	}()
+}
+
+func (s *Service) stopTrafficStream() {
+	s.mu.Lock()
+	cancel := s.trafficCancel
+	s.trafficCancel = nil
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (s *Service) ensureLogStream(level string) {
+	s.mu.Lock()
+	if s.streamCancel == nil || s.logsCancel != nil {
+		s.mu.Unlock()
+		return
+	}
+	prev := s.logsDone
+	ctx, cancel := context.WithCancel(s.streamCtx)
+	done := make(chan struct{})
+	s.logsCancel, s.logsDone = cancel, done
+	s.streamWG.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.streamWG.Done()
+		defer close(done)
+		if prev != nil {
+			<-prev
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		s.runLogStream(ctx, level)
+	}()
+}
+
+func (s *Service) stopLogStream() {
+	s.mu.Lock()
+	cancel := s.logsCancel
+	s.logsCancel = nil
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// reconcileStreams adjusts active streams for foreground/background and
+// Android screen-off state.
+func (s *Service) reconcileStreams() {
+	s.mu.Lock()
+	active := s.streamCancel != nil
+	level := s.state.settings.LogLevel
+	s.mu.Unlock()
+	if !active {
+		return
+	}
+	if !onAndroid() {
+		s.ensureTrafficStream()
+		s.ensureLogStream(level)
+		s.startConnStream()
+		return
+	}
+	bg := s.background.Load()
+	screenOff := s.screenOff.Load()
+	if !bg && !screenOff {
+		s.ensureTrafficStream()
+		s.ensureLogStream(level)
+	} else {
+		s.stopTrafficStream()
+		s.stopLogStream()
+	}
+	if bg && screenOff {
+		s.stopConnStream()
+		s.throttleAndroidCoreLogs(true, level)
+	} else {
+		s.throttleAndroidCoreLogs(false, level)
+		s.startConnStream()
+	}
+}
+
+func (s *Service) throttleAndroidCoreLogs(throttle bool, userLevel string) {
+	if s.d.ctrl == nil {
+		return
+	}
+	if userLevel == "" {
+		userLevel = "info"
+	}
+	if throttle {
+		if userLevel != "info" && userLevel != "debug" {
+			return
+		}
+		if !s.androidLogDim.CompareAndSwap(false, true) {
+			return
+		}
+		s.goBackground(func() {
+			if !s.running() || !s.androidLogDim.Load() {
+				return
+			}
+			lvl := "warning"
+			ctx, cancel := s.svcCtx(ctrlTimeout)
+			_ = s.d.ctrl.PatchConfigs(ctx, controller.ConfigPatch{LogLevel: &lvl})
+			cancel()
+		})
+		return
+	}
+	if !s.androidLogDim.CompareAndSwap(true, false) {
+		return
+	}
+	s.goBackground(func() {
+		if !s.running() || s.androidLogDim.Load() {
+			return
+		}
+		lvl := userLevel
+		ctx, cancel := s.svcCtx(ctrlTimeout)
+		_ = s.d.ctrl.PatchConfigs(ctx, controller.ConfigPatch{LogLevel: &lvl})
+		cancel()
+	})
+}
+
 // SetBackground tells the service whether the window is out of sight
 // (hidden to the tray, minimized): in the background the connections
 // stream slows to connIntervalHidden and the proxies and rules refresh
@@ -142,7 +295,14 @@ func (s *Service) SetBackground(background bool) {
 	if s.background.Swap(background) == background {
 		return
 	}
-	s.startConnStream()
+	s.reconcileStreams()
+	if !background {
+		s.wakeRefresh()
+		s.wakeWatch()
+		if onAndroid() {
+			s.em.emit(TopicStatus, TopicTraffic, TopicMetrics, TopicConns, TopicStats, TopicLogs)
+		}
+	}
 	// At most one trim runs at a time: FreeOSMemory is a full GC, and a
 	// window shown and hidden quickly must not pile them up (each holds an
 	// OS thread on Windows).
@@ -184,11 +344,22 @@ func (s *Service) SetBackground(background bool) {
 // stream has returned.
 func (s *Service) restartLogStream(level string) {
 	s.mu.Lock()
-	if s.streamCancel == nil || s.logsCancel == nil {
+	if s.streamCancel == nil {
 		s.mu.Unlock()
 		return
 	}
-	s.logsCancel()
+	if onAndroid() && (s.background.Load() || s.screenOff.Load()) {
+		if s.logsCancel != nil {
+			s.logsCancel()
+			s.logsCancel = nil
+		}
+		s.mu.Unlock()
+		s.androidLogDim.Store(false)
+		return
+	}
+	if s.logsCancel != nil {
+		s.logsCancel()
+	}
 	prev := s.logsDone
 	logCtx, logCancel := context.WithCancel(s.streamCtx)
 	done := make(chan struct{})
@@ -223,11 +394,16 @@ func (s *Service) runLogStream(ctx context.Context, level string) {
 func (s *Service) stopStreams() {
 	s.mu.Lock()
 	cancel := s.streamCancel
+	trafficCancel := s.trafficCancel
 	logCancel := s.logsCancel
 	connCancel := s.connsCancel
-	s.streamCancel, s.logsCancel, s.connsCancel = nil, nil, nil
-	s.streamCtx, s.logsDone, s.connsDone = nil, nil, nil
+	s.streamCancel, s.trafficCancel, s.logsCancel, s.connsCancel = nil, nil, nil, nil
+	s.streamCtx, s.trafficDone, s.logsDone, s.connsDone = nil, nil, nil, nil
 	s.mu.Unlock()
+	s.androidLogDim.Store(false)
+	if trafficCancel != nil {
+		trafficCancel()
+	}
 	if logCancel != nil {
 		logCancel()
 	}
@@ -240,20 +416,53 @@ func (s *Service) stopStreams() {
 	s.streamWG.Wait()
 }
 
+func (s *Service) wakeRefresh() {
+	if s.refreshWake == nil {
+		return
+	}
+	select {
+	case s.refreshWake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) emitUI(topics ...Topic) {
+	if onAndroid() && s.background.Load() {
+		return
+	}
+	s.em.emit(topics...)
+}
+
 // refreshLoop refreshes the proxies every 10 s while running, every minute
 // in the background, within the streams' context. The rules are fetched
 // after config changes and when read (Rules), not here.
 func (s *Service) refreshLoop(ctx context.Context) {
-	t := time.NewTicker(refreshInterval)
-	defer t.Stop()
-	ticks := 0
 	for {
+		if onAndroid() && s.background.Load() && s.screenOff.Load() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.refreshWake:
+				continue
+			}
+		}
+		wait := refreshInterval
+		if s.background.Load() {
+			wait = refreshInterval * time.Duration(s.refreshTicksHidden())
+		}
+		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			t.Stop()
 			return
+		case <-s.refreshWake:
+			t.Stop()
+			if s.background.Load() && s.screenOff.Load() {
+				continue
+			}
+			s.refreshProxiesCtx(ctx)
 		case <-t.C:
-			ticks++
-			if s.background.Load() && ticks%s.refreshTicksHidden() != 0 {
+			if onAndroid() && s.background.Load() && s.screenOff.Load() {
 				continue
 			}
 			s.refreshProxiesCtx(ctx)
@@ -270,7 +479,7 @@ func (s *Service) onTraffic(t controller.Traffic) {
 	s.state.down = appendRing(s.state.down, down, trafficHistory)
 	s.state.st.Up, s.state.st.Down = up, down
 	s.mu.Unlock()
-	s.em.emit(TopicTraffic)
+	s.emitUI(TopicTraffic)
 }
 
 func appendRing(h []int64, v int64, n int) []int64 {
@@ -287,7 +496,7 @@ func (s *Service) onMemory(m controller.Memory) {
 	s.state.st.Memory = m.InUse
 	s.mu.Unlock()
 	if changed {
-		s.em.emit(TopicMetrics)
+		s.emitUI(TopicMetrics)
 	}
 }
 
@@ -314,7 +523,7 @@ func (s *Service) onLog(l controller.Log) {
 	s.mu.Lock()
 	s.state.logs.Push(e)
 	s.mu.Unlock()
-	s.em.emit(TopicLogs)
+	s.emitUI(TopicLogs)
 }
 
 func (s *Service) onConnections(c controller.Connections) {
@@ -369,6 +578,12 @@ func (s *Service) onConnections(c controller.Connections) {
 	s.state.st.DirectUp, s.state.st.DirectDown = directUp, directDown
 	s.state.st.TotalUp = max(0, c.UploadTotal-inTotUp-s.state.innerClosedUp)
 	s.state.st.TotalDown = max(0, c.DownloadTotal-inTotDown-s.state.innerClosedDown)
+	if onAndroid() && (s.background.Load() || s.screenOff.Load()) {
+		// /traffic is paused off-screen on Android; derive total speeds from
+		// active connections so widget updates stay accurate.
+		s.state.st.Up = proxyUp + directUp
+		s.state.st.Down = proxyDown + directDown
+	}
 	if c.Memory > 0 {
 		s.state.st.Memory = c.Memory
 	}
@@ -379,13 +594,13 @@ func (s *Service) onConnections(c controller.Connections) {
 		s.state.st.Memory != prevMem
 	s.mu.Unlock()
 	if metricsChanged {
-		s.em.emit(TopicConns, TopicMetrics)
+		s.emitUI(TopicConns, TopicMetrics)
 	} else {
-		s.em.emit(TopicConns)
+		s.emitUI(TopicConns)
 	}
 	s.pushAndroidNotification(false)
 	if changed := s.stats.record(active, now); s.stats.shouldEmit(changed, now) {
-		s.em.emit(TopicStats)
+		s.emitUI(TopicStats)
 	}
 	if (hadConns || len(active) > 0) && !s.background.Load() {
 		// Idle (no connections before or now): the routes only change with

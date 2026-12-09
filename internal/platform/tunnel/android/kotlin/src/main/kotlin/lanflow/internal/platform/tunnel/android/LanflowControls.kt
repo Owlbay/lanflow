@@ -47,6 +47,13 @@ internal object LanflowControls {
     @Volatile
     private var lastNonSpeedSignature: String = ""
 
+    @Volatile
+    var fullWidgetsPresent: Boolean? = null
+
+    fun emitSystemEvent(event: String) {
+        commandChannel.trySend(event)
+    }
+
     fun commands(): Flow<String> = flow {
         for (cmd in commandChannel) {
             emit(cmd)
@@ -141,9 +148,18 @@ internal object LanflowControls {
     fun updateState(context: Context, st: WidgetState) {
         val appCtx = context.applicationContext
         val sig = "${st.state}|${st.statusLabel}|${st.mode}|${st.modeLabel}|${st.node}|${st.appearance}|${st.title}|${st.toggleLabel}|${st.idleHint}"
-        val nonSpeedChanged = sig != lastNonSpeedSignature
-        lastNonSpeedSignature = sig
-        saveState(appCtx, st)
+        val nonSpeedChanged: Boolean
+        synchronized(lock) {
+            nonSpeedChanged = sig != lastNonSpeedSignature
+            if (!nonSpeedChanged && st == cachedState) {
+                return
+            }
+            lastNonSpeedSignature = sig
+            cachedState = st
+        }
+        if (nonSpeedChanged) {
+            saveState(appCtx, st)
+        }
         refreshExternalUi(appCtx, st, force = nonSpeedChanged)
     }
 
@@ -205,6 +221,9 @@ internal object LanflowControls {
     }
 
     fun refreshExternalUi(context: Context, st: WidgetState, force: Boolean) {
+        if (!force && fullWidgetsPresent == false) {
+            return
+        }
         val pm = context.getSystemService(PowerManager::class.java)
         if (!force && pm != null && !pm.isInteractive) {
             return
@@ -212,16 +231,23 @@ internal object LanflowControls {
         mainHandler.post {
             val awm = AppWidgetManager.getInstance(context)
             val fullIds = awm.getAppWidgetIds(ComponentName(context, LanflowWidgetProvider::class.java))
+            fullWidgetsPresent = fullIds.isNotEmpty()
             if (fullIds.isNotEmpty()) {
-                LanflowWidgetProvider.updateWidgets(context, awm, fullIds, st)
+                if (force) {
+                    LanflowWidgetProvider.updateWidgets(context, awm, fullIds, st)
+                } else {
+                    LanflowWidgetProvider.updateSpeeds(context, awm, fullIds, st)
+                }
             }
-            val compactIds = awm.getAppWidgetIds(ComponentName(context, LanflowCompactWidgetProvider::class.java))
-            if (compactIds.isNotEmpty()) {
-                LanflowCompactWidgetProvider.updateWidgets(context, awm, compactIds, st)
-            }
-            if (force && Build.VERSION.SDK_INT >= 24) {
-                runCatching {
-                    TileService.requestListeningState(context, ComponentName(context, LanflowTileService::class.java))
+            if (force) {
+                val compactIds = awm.getAppWidgetIds(ComponentName(context, LanflowCompactWidgetProvider::class.java))
+                if (compactIds.isNotEmpty()) {
+                    LanflowCompactWidgetProvider.updateWidgets(context, awm, compactIds, st)
+                }
+                if (Build.VERSION.SDK_INT >= 24) {
+                    runCatching {
+                        TileService.requestListeningState(context, ComponentName(context, LanflowTileService::class.java))
+                    }
                 }
             }
         }
@@ -252,18 +278,39 @@ internal object LanflowControls {
     }
 
     /**
+     * Caches light/dark/fixed themed Context instances for a single RemoteViews
+     * render pass so createConfigurationContext is called at most twice per update.
+     */
+    class ThemePalette(context: Context, private val appearance: String) {
+        private val adaptive = appearance != "light" && appearance != "dark" && Build.VERSION.SDK_INT >= 31
+        private val singleCtx: Context by lazy(LazyThreadSafetyMode.NONE) { themedContext(context, appearance) }
+        private val lightCtx: Context by lazy(LazyThreadSafetyMode.NONE) { themedContext(context, "light") }
+        private val darkCtx: Context by lazy(LazyThreadSafetyMode.NONE) { themedContext(context, "dark") }
+
+        fun applyTextColor(rv: RemoteViews, viewId: Int, colorRes: Int) {
+            if (adaptive) {
+                rv.setColorInt(viewId, "setTextColor", lightCtx.getColor(colorRes), darkCtx.getColor(colorRes))
+            } else {
+                rv.setTextColor(viewId, singleCtx.getColor(colorRes))
+            }
+        }
+
+        fun applyImageTint(rv: RemoteViews, imageViewId: Int, colorRes: Int) {
+            if (adaptive) {
+                rv.setColorInt(imageViewId, "setColorFilter", lightCtx.getColor(colorRes), darkCtx.getColor(colorRes))
+            } else {
+                rv.setInt(imageViewId, "setColorFilter", singleCtx.getColor(colorRes))
+            }
+        }
+    }
+
+    /**
      * Applies a themed text color to a TextView inside RemoteViews. On API 31+ in
      * "system" mode, sets both light and dark colors so launcher theme changes
      * apply immediately without waking the app process.
      */
     fun applyTextColor(context: Context, rv: RemoteViews, viewId: Int, colorRes: Int, appearance: String) {
-        if (appearance != "light" && appearance != "dark" && Build.VERSION.SDK_INT >= 31) {
-            val light = themedContext(context, "light").getColor(colorRes)
-            val dark = themedContext(context, "dark").getColor(colorRes)
-            rv.setColorInt(viewId, "setTextColor", light, dark)
-        } else {
-            rv.setTextColor(viewId, themedContext(context, appearance).getColor(colorRes))
-        }
+        ThemePalette(context, appearance).applyTextColor(rv, viewId, colorRes)
     }
 
     /**
@@ -271,12 +318,6 @@ internal object LanflowControls {
      * MUST only be called with an ImageView ID (never FrameLayout or LinearLayout).
      */
     fun applyImageTint(context: Context, rv: RemoteViews, imageViewId: Int, colorRes: Int, appearance: String) {
-        if (appearance != "light" && appearance != "dark" && Build.VERSION.SDK_INT >= 31) {
-            val light = themedContext(context, "light").getColor(colorRes)
-            val dark = themedContext(context, "dark").getColor(colorRes)
-            rv.setColorInt(imageViewId, "setColorFilter", light, dark)
-        } else {
-            rv.setInt(imageViewId, "setColorFilter", themedContext(context, appearance).getColor(colorRes))
-        }
+        ThemePalette(context, appearance).applyImageTint(rv, imageViewId, colorRes)
     }
 }

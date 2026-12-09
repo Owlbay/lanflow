@@ -666,6 +666,13 @@ func (s *Service) fetchYouLoop() {
 			return
 		}
 		s.state.net.PublicIPStatus, s.state.net.PublicIPError = "failed", err.Error()
+		if onAndroid() && s.background.Load() {
+			s.state.youBusy = false
+			s.state.youDone = false
+			s.mu.Unlock()
+			s.em.emit(TopicNet)
+			return
+		}
 		s.mu.Unlock()
 		s.em.emit(TopicNet)
 		wait := youBackoff[min(attempt, len(youBackoff)-1)]

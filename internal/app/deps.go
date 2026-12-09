@@ -165,6 +165,13 @@ type strayCores interface {
 	Stop(ctx context.Context, workDir string, tun bool) error
 }
 
+// proxyGuard watches the service process from outside on platforms where
+// an abrupt kill leaves the system proxy pointing at a dead loopback port.
+type proxyGuard interface {
+	Arm(dataDir string)
+	Disarm()
+}
+
 // deps bundles everything the service depends on.
 type deps struct {
 	ctrl       ctrlClient
@@ -231,6 +238,10 @@ type deps struct {
 	// android exposes Android-only VPN extensions (per-app proxy, live
 	// notification updates, battery management); nil elsewhere.
 	android tunnel.AndroidHost
+
+	// proxyGuard arms an out-of-process Windows system-proxy cleanup guard
+	// while Lanflow owns the system proxy; nil elsewhere or in tests.
+	proxyGuard proxyGuard
 }
 
 // ---- real adapters ----
@@ -367,5 +378,6 @@ func realDeps(ctrl *controller.Client, mgr *core.Manager, store *profile.Store, 
 		tsDetect:      tailscale.Detect,
 		now:           time.Now,
 		fileIcon:      procicon.Load,
+		proxyGuard:    newProxyGuard(),
 	}
 }
