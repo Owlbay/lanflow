@@ -186,6 +186,22 @@ func (p *Page) phoneDavPassword(c *ui.Context) {
 		}
 	})
 	phoneFoot(c, desc)
+	if env.Material() {
+		ui.Box(c).Margin(6, 0, 0, 0).FillWidth().Children(func() { // design-ok: Android Material 3 手机端规范
+			if env.MaterialPrimaryButton(c, i18n.T("保存"), f.davPass == "").Clicked() {
+				p.phoneSaveDavPassword(f.davPass)
+			}
+		})
+		if info.HasPassword {
+			ui.Box(c).Margin(4, 0, 0, 0).FillWidth().Children(func() {
+				if env.MaterialTonalButton(c, i18n.T("清除密码"), true, false).Clicked() {
+					p.sub = nil
+					e.Run(func() error { return e.API.SetWebDAVPassword("") }, i18n.T("密码已清除"))
+				}
+			})
+		}
+		return
+	}
 	phoneSpacer(c)
 	phoneGroup(c, func() {
 		if env.ActionRow(c, i18n.T("保存"), false, f.davPass == "").Clicked() {

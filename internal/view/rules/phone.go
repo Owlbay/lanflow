@@ -61,6 +61,45 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool) {
 
 		if p.filter != 1 {
 			ui.Row(c).Gap(6).Padding(4, 16, 4, 16).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
+				if env.Material() {
+					chip := func(key, label string, on *bool) {
+						b := ui.ButtonBase(c.Key(key)).MinHeight(36).Padding(0, 14).Radius(999).Center().
+							Label(label).Role(ui.RoleCheckBox).Checked(*on).Cursor(ui.CursorPointer)
+						if *on {
+							b.Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.38))
+						} else {
+							b.Background(t.Surface).Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark)))
+						}
+						if b.Pressed() {
+							b.Background(t.SurfaceHover)
+						}
+						b.Children(func() {
+							tx := ui.Text(c, label).FontSize(12).FontWeight(500).SingleLine()
+							if *on {
+								tx.FontWeight(600).TextColor(t.Accent)
+							}
+						})
+						if b.Clicked() {
+							*on = !*on
+						}
+					}
+					chip("phone-only-hit", i18n.T("已命中"), &p.onlyHit)
+					chip("phone-only-disabled", i18n.T("已停用"), &p.onlyDisabled)
+					if disabledCount > 0 {
+						b := ui.ButtonBase(c.Key("phone-restore-disabled")).MinHeight(36).Padding(0, 14).Radius(999).Center().
+							Label(i18n.T("恢复全部已停用")).Background(t.Surface).Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark))).Cursor(ui.CursorPointer)
+						if b.Pressed() {
+							b.Background(t.SurfaceHover)
+						}
+						b.Children(func() {
+							ui.Text(c, i18n.T("恢复全部已停用")).FontSize(12).FontWeight(500).TextColor(t.Accent).SingleLine()
+						})
+						if b.Clicked() {
+							p.restoreAllDisabled()
+						}
+					}
+					return
+				}
 				ui.Toggle(c.Key("phone-only-hit"), &p.onlyHit, i18n.T("已命中")).FontSize(12).MinHeight(32).Padding(2, 10)
 				ui.Toggle(c.Key("phone-only-disabled"), &p.onlyDisabled, i18n.T("已停用")).FontSize(12).MinHeight(32).Padding(2, 10)
 				if disabledCount > 0 {
@@ -163,9 +202,16 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool) {
 			case phoneHead:
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(18, 20, 6, 20).Children(func() {
 					ui.Column(c).Gap(2).Grow(1).Basis(0).MinWidth(0).Children(func() {
-						ui.Text(c, it.title).FontSize(13).FontWeight(600)
+						tx := ui.Text(c, it.title).FontSize(13).FontWeight(600)
+						if env.Material() {
+							tx.TextColor(t.Accent)
+						}
 						if it.note != "" {
-							ui.Text(c, it.note).FontSize(11).TextColor(t.TextMuted)
+							nSize := float32(11)
+							if env.Material() {
+								nSize = 12
+							}
+							ui.Text(c, it.note).FontSize(nSize).TextColor(t.TextMuted)
 						}
 					})
 					if it.key == "h:providers" && hasUpdatableProv {
@@ -190,14 +236,22 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool) {
 // phoneGroupRow draws a row of a rounded group: the group's box is drawn
 // row by row, so that the list can build only the rows in view.
 func (p *Page) phoneGroupRow(c *ui.Context, t *ui.Theme, it phoneItem, row func()) {
+	material := env.Material()
 	ui.Column(c).Padding(0, 16).Children(func() {
 		box := ui.Column(c).Background(t.Surface).BorderColor(t.Border)
+		if material {
+			box.BorderColor(t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark)))
+		}
 		var top, bottom float32
+		corner := float32(10)
+		if material {
+			corner = 16
+		}
 		if it.first {
-			top = 10
+			top = corner
 		}
 		if it.last {
-			bottom = 10
+			bottom = corner
 		}
 		box.Radius(top, top, bottom, bottom)
 		// Sides on every row, the top on the first, a hairline under
@@ -215,6 +269,44 @@ func (p *Page) phoneGroupRow(c *ui.Context, t *ui.Theme, it phoneItem, row func(
 // then the source filter across the width.
 func (p *Page) phoneTools(c *ui.Context, running bool) {
 	e := p.e
+	t := c.Theme()
+	if env.Material() {
+		ui.Column(c).Gap(10).Padding(8, 16, 4, 16).Shrink(0).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				env.SearchBar(c, "search", &p.query, i18n.T("搜索规则"), i18n.T("搜索规则")).Bind(&p.search)
+				testBtn := ui.ButtonBase(c.Key("phone-rule-test")).MinHeight(env.TouchSize).PaddingX(14).Radius(12).Center().
+					Label(i18n.T("测试…")).Disabled(!running).Background(t.Surface).
+					Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark))).Shrink(0).Cursor(ui.CursorPointer)
+				if testBtn.Pressed() && running {
+					testBtn.Background(t.SurfaceHover)
+				}
+				testBtn.Children(func() {
+					tx := ui.Text(c, i18n.T("测试…")).FontSize(13).FontWeight(600).SingleLine()
+					if !running {
+						tx.TextColor(t.TextMuted)
+					}
+				})
+				if testBtn.Clicked() {
+					p.testOpen = true
+				}
+				addBtn := ui.ButtonBase(c.Key("phone-rule-add")).Size(env.TouchSize, env.TouchSize).Radius(12).Center().
+					Label(i18n.T("添加规则")).TextColor(t.AccentText).Shrink(0).Cursor(ui.CursorPointer)
+				bg := t.Accent
+				if addBtn.Pressed() {
+					bg = t.Accent.Mix(ui.RGB(0, 0, 0), 0.14)
+				}
+				addBtn.Background(bg)
+				addBtn.Children(func() {
+					e.Kit.Icon(c, "plus", 18)
+				})
+				if addBtn.Clicked() {
+					p.form.Open(model.CustomRule{Target: e.API.Proxies().MainGroup})
+				}
+			})
+			env.Segmented(c, "rules-filter", &p.filter, i18n.T("全部"), i18n.T("自定义"), i18n.T("订阅")).Label(i18n.T("规则来源"))
+		})
+		return
+	}
 	ui.Column(c).Gap(8).Padding(10, 16, 4, 16).Shrink(0).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索规则")).Label(i18n.T("搜索规则")).

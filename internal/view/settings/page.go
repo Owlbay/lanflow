@@ -200,6 +200,9 @@ func (p *Page) View(c *ui.Context) {
 		body := ui.Scroll(c.Key(tabKeys[p.tab])).Grow(1).Padding(4, 24, 24).Gap(20)
 		if e.Phone {
 			body.Padding(16, 16, 24).Gap(24)
+			if env.Material() {
+				body.Padding(12, 16, 24).Gap(16)
+			}
 		}
 		body.Children(func() {
 			switch p.tab {
@@ -452,12 +455,30 @@ func (p *Page) loadForms(s model.Settings) {
 // ---- shared rows ----
 
 func (p *Page) switchRow(c *ui.Context, label, desc string, on bool, set func(bool)) {
+	if p.e.Phone && env.Material() {
+		v := on
+		if env.MaterialSwitchRow(c, label, label, desc, &v, p.saving) {
+			set(v)
+		}
+		return
+	}
 	p.e.Kit.Row(c, label, desc, func() {
 		v := on
 		if ui.Switch(c.Key(label), &v).Label(label).Disabled(p.saving).Changed() {
 			set(v)
 		}
 	})
+}
+
+func (p *Page) boundSwitchRow(c *ui.Context, key, label, desc string, on *bool, disabled bool) bool {
+	if p.e.Phone && env.Material() {
+		return env.MaterialSwitchRow(c, key, label, desc, on, disabled)
+	}
+	changed := false
+	p.e.Kit.Row(c, label, desc, func() {
+		changed = ui.Switch(c.Key(key), on).Label(label).Disabled(disabled).Changed()
+	})
+	return changed
 }
 
 func (p *Page) selectRow(c *ui.Context, label, desc, value string, options []string, set func(string)) {
@@ -477,6 +498,28 @@ func (p *Page) selectRow(c *ui.Context, label, desc, value string, options []str
 
 func (p *Page) applyBar(c *ui.Context, t *ui.Theme, discard, apply func()) {
 	if env.PhoneUI && p.e.Phone { // a phone's bar: the note, then 应用 and 放弃 as rows
+		if env.Material() {
+			ui.Column(c).Gap(10).Padding(12, 16).Background(t.Surface).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Shrink(0).Children(func() {
+				ui.Text(c, i18n.T("有未应用的更改。应用时会重新生成配置、校验，并让内核重新加载。")).FontSize(12).TextColor(t.TextMuted)
+				ui.Row(c).FillWidth().Gap(10).Children(func() {
+					ui.Box(c).Shrink(0).Children(func() {
+						if env.MaterialTonalButton(c, i18n.T("放弃"), true, p.applying).MinWidth(88).Clicked() {
+							discard()
+						}
+					})
+					ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+						label := i18n.T("应用")
+						if p.applying {
+							label = i18n.T("应用中…")
+						}
+						if env.MaterialPrimaryButton(c, label, p.applying).Clicked() {
+							apply()
+						}
+					})
+				})
+			})
+			return
+		}
 		ui.Column(c).Gap(6).Padding(10, env.PhoneGap).Background(t.Background).BorderWidth(0.5, 0, 0, 0).BorderColor(t.Border).Shrink(0).Children(func() {
 			ui.Text(c, i18n.T("有未应用的更改。应用时会重新生成配置、校验，并让内核重新加载。")).FontSize(12).TextColor(t.TextMuted)
 			phoneGroup(c, func() {

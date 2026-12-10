@@ -99,28 +99,20 @@ func (p *Page) pushPage(title string, body func(c *ui.Context)) {
 
 // phoneSubView draws the pushed page.
 func (p *Page) phoneSubView(c *ui.Context) {
-	t := c.Theme()
 	sub := p.sub
+	padTop, padBottom, gap := float32(16), float32(24), float32(8)
+	if env.Material() {
+		padTop, padBottom, gap = 12, 28, 14
+	}
 	ui.Scroll(c.Key("sub:" + sub.title)).Fill().Children(func() {
-		ui.Column(c).Padding(16, env.PhoneGap, 24, env.PhoneGap).Gap(8).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Padding(padTop, env.PhoneGap, padBottom, env.PhoneGap).Gap(gap).Children(func() {
 			switch {
 			case sub.body != nil:
 				sub.body(c)
 			case sub.options != nil:
 				phoneGroup(c, func() {
 					for _, o := range sub.options {
-						row := ui.ButtonBase(c.Key("opt:"+o)).Row().MinHeight(env.TouchSize).Padding(8, 14).AlignItems(ui.Center).FillWidth().
-							Label(o).Role(ui.RoleRadio).Checked(o == sub.value).Cursor(ui.CursorPointer)
-						if row.Pressed() {
-							row.Background(t.SurfaceHover)
-						}
-						row.Children(func() {
-							ui.Text(c, o).FontSize(15).Grow(1).Shrink(1)
-							if o == sub.value {
-								ui.Box(c).TextColor(t.Accent).Children(func() { p.e.Kit.Icon(c, "check", 16) })
-							}
-						})
-						if row.Clicked() {
+						if phoneOptionRow(c, p.e.Kit, o, o == sub.value) {
 							choose := sub.choose
 							p.sub = nil
 							if o != sub.value && choose != nil {
@@ -140,14 +132,27 @@ func (p *Page) phoneSubView(c *ui.Context) {
 // the note under it, 完成 under that.
 func (p *Page) phoneEditor(c *ui.Context, sub *phoneSub) {
 	t := c.Theme()
-	phoneGroup(c, func() {
-		ui.Box(c).Padding(6, 10).Children(func() {
+	material := env.Material()
+	grp := phoneGroupBox(c)
+	grp.Children(func() {
+		padV, padH := float32(6), float32(10)
+		if material {
+			padV, padH = 8, 12
+		}
+		ui.Box(c).Padding(padV, padH).Children(func() {
 			if sub.multiline {
-				ui.TextArea(c.Key("sub-edit"), &sub.text).Font("monospace").FontSize(13).Lines(8, 24).ReadOnly(sub.readOnly).
+				in := ui.TextArea(c.Key("sub-edit"), &sub.text).Font("monospace").FontSize(13).Lines(8, 24).ReadOnly(sub.readOnly).
 					Label(sub.title).FillWidth().Border(0, ui.Transparent).Background(ui.Transparent)
+				if material && in.Focused() {
+					grp.Border(1.5, t.Accent)
+				}
 				return
 			}
-			in := ui.TextInput(c.Key("sub-edit"), &sub.text).Label(sub.title).FillWidth().Height(36).FontSize(16).ReadOnly(sub.readOnly).
+			h, fsize := float32(36), float32(16)
+			if material {
+				h, fsize = 40, 15
+			}
+			in := ui.TextInput(c.Key("sub-edit"), &sub.text).Label(sub.title).FillWidth().Height(h).FontSize(fsize).ReadOnly(sub.readOnly).
 				Border(0, ui.Transparent).Background(ui.Transparent).Autocorrect(false).Capitalize(ui.CapitalizeNone)
 			if sub.mono {
 				in.Font("monospace").FontSize(14)
@@ -158,6 +163,9 @@ func (p *Page) phoneEditor(c *ui.Context, sub *phoneSub) {
 			if sub.placeholder != "" {
 				in.Placeholder(sub.placeholder)
 			}
+			if material && in.Focused() {
+				grp.Border(1.5, t.Accent)
+			}
 			if in.Changed() {
 				sub.err = ""
 			}
@@ -167,35 +175,53 @@ func (p *Page) phoneEditor(c *ui.Context, sub *phoneSub) {
 		})
 	})
 	if sub.err != "" {
-		ui.Text(c, sub.err).FontSize(13).TextColor(t.Danger).PaddingX(14)
+		if material {
+			ui.Box(c).FillWidth().Padding(8, 12).Radius(10).Background(t.Danger.Alpha(0.10)).Children(func() {
+				ui.Text(c, sub.err).FontSize(13).TextColor(t.Danger)
+			})
+		} else {
+			ui.Text(c, sub.err).FontSize(13).TextColor(t.Danger).PaddingX(14)
+		}
 	}
 	if sub.note != "" {
-		ui.Text(c, sub.note).FontSize(13).TextColor(t.TextMuted).PaddingX(14)
+		if material {
+			ui.Text(c, sub.note).FontSize(13).TextColor(t.TextMuted).Padding(2, 6)
+		} else {
+			ui.Text(c, sub.note).FontSize(13).TextColor(t.TextMuted).PaddingX(14)
+		}
 	}
 	if !sub.readOnly {
-		ui.Box(c).Margin(12, 0, 0, 0).Children(func() {
-			phoneGroup(c, func() {
-				if env.ActionRow(c, i18n.T("完成"), false, false).Clicked() {
+		if material {
+			ui.Box(c).Margin(6, 0, 0, 0).FillWidth().Children(func() {
+				if env.MaterialPrimaryButton(c, i18n.T("完成"), false).Clicked() {
 					p.PhonePop()
 				}
 			})
-		})
+		} else {
+			ui.Box(c).Margin(12, 0, 0, 0).Children(func() {
+				phoneGroup(c, func() {
+					if env.ActionRow(c, i18n.T("完成"), false, false).Clicked() {
+						p.PhonePop()
+					}
+				})
+			})
+		}
 	}
+}
+
+func phoneGroupBox(c *ui.Context) ui.Element {
+	t := c.Theme()
+	col := ui.Column(c).FillWidth().Radius(env.PhoneRadius).Background(t.Surface).Clip().Dividers(0.5, t.Border)
+	if env.Material() {
+		col.MinWidth(0).Radius(16).Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark))).Dividers(0.5, env.MaterialDividerColor(t))
+	}
+	return col
 }
 
 // phoneGroup is a group of rows on a phone: the surface on the background,
 // rounded, hairlines between the rows.
 func phoneGroup(c *ui.Context, rows func()) {
-	t := c.Theme()
-	col := ui.Column(c).FillWidth().Radius(env.PhoneRadius).Background(t.Surface).Clip().Dividers(0.5, t.Border)
-	if env.Material() {
-		alpha := float32(0.45)
-		if t.Dark {
-			alpha = 0.75
-		}
-		col.MinWidth(0).Radius(16).Border(1, t.Border.Alpha(alpha))
-	}
-	col.Children(rows)
+	phoneGroupBox(c).Children(rows)
 }
 
 // navRow is env.NavRow with the page's kit.
@@ -341,6 +367,17 @@ func (p *Page) phoneWiFiRule(c *ui.Context, ssid string) {
 			}
 		}
 	})
+	if env.Material() {
+		ui.Box(c).Margin(8, 0, 0, 0).FillWidth().Children(func() {
+			if env.MaterialTonalButton(c, i18n.T("删除规则"), true, p.saving).Clicked() {
+				rules := append([]model.SSIDRule(nil), s.SSIDRules[:i]...)
+				s.SSIDRules = append(rules, s.SSIDRules[i+1:]...)
+				p.sub = nil
+				p.save(s, i18n.Tf("已删除 Wi-Fi「%s」的规则", ssid), nil)
+			}
+		})
+		return
+	}
 	ui.Box(c).Margin(16, 0, 0, 0).Children(func() {
 		phoneGroup(c, func() {
 			if env.ActionRow(c, i18n.T("删除规则"), true, p.saving).Clicked() {
@@ -360,11 +397,19 @@ func (p *Page) phoneWiFiAdd(c *ui.Context) {
 	e := p.e
 	names, byName, _ := p.subNames()
 	cur := strings.TrimSpace(e.API.NetInfo().SSID)
-	ui.Text(c, i18n.T("Wi-Fi 名称（SSID）")).FontSize(13).TextColor(t.TextMuted).PaddingX(14)
+	labelPad := float32(14)
+	if env.Material() {
+		labelPad = 8
+	}
+	ui.Text(c, i18n.T("Wi-Fi 名称（SSID）")).FontSize(13).TextColor(t.TextMuted).PaddingX(labelPad)
 	phoneGroup(c, func() {
-		ui.Box(c).Padding(6, 10).Children(func() {
+		padV, padH, h, fs := float32(6), float32(10), float32(36), float32(16)
+		if env.Material() {
+			padV, padH, h, fs = 8, 12, 40, 15
+		}
+		ui.Box(c).Padding(padV, padH).Children(func() {
 			in := ui.TextInput(c.Key("wifi-ssid"), &p.f2.wifiSSID).Placeholder(i18n.T("Wi-Fi 名称（SSID）")).Label(i18n.T("Wi-Fi 名称（SSID）")).
-				FillWidth().Height(36).FontSize(16).Border(0, ui.Transparent).Background(ui.Transparent).Autocorrect(false).Capitalize(ui.CapitalizeNone)
+				FillWidth().Height(h).FontSize(fs).Border(0, ui.Transparent).Background(ui.Transparent).Autocorrect(false).Capitalize(ui.CapitalizeNone)
 			if in.Changed() {
 				p.f2.wifiErr = ""
 			}
@@ -374,9 +419,9 @@ func (p *Page) phoneWiFiAdd(c *ui.Context) {
 		}
 	})
 	if cur == "" {
-		ui.Text(c, i18n.T("读不到当前 Wi-Fi 的名称时，请手动填写。")).FontSize(13).TextColor(t.TextMuted).PaddingX(14)
+		ui.Text(c, i18n.T("读不到当前 Wi-Fi 的名称时，请手动填写。")).FontSize(13).TextColor(t.TextMuted).PaddingX(labelPad)
 	}
-	ui.Text(c, i18n.T("切换到")).FontSize(13).TextColor(t.TextMuted).Padding(12, 14, 0, 14)
+	ui.Text(c, i18n.T("切换到")).FontSize(13).TextColor(t.TextMuted).Padding(12, labelPad, 0, labelPad)
 	phoneGroup(c, func() {
 		for _, name := range names {
 			if phoneCheckRow(c, e.Kit, name, name == p.f2.wifiSub) {
@@ -385,7 +430,19 @@ func (p *Page) phoneWiFiAdd(c *ui.Context) {
 		}
 	})
 	if p.f2.wifiErr != "" {
-		ui.Text(c, p.f2.wifiErr).FontSize(13).TextColor(t.Danger).PaddingX(14)
+		ui.Text(c, p.f2.wifiErr).FontSize(13).TextColor(t.Danger).PaddingX(labelPad)
+	}
+	if env.Material() {
+		ui.Box(c).Margin(8, 0, 0, 0).FillWidth().Children(func() {
+			if env.MaterialPrimaryButton(c, i18n.T("添加"), p.saving || len(names) == 0).Clicked() {
+				before := p.f2.wifiAdded
+				p.addWiFiRule(p.current(), byName)
+				if p.f2.wifiAdded != before {
+					p.sub = nil
+				}
+			}
+		})
+		return
 	}
 	ui.Box(c).Margin(16, 0, 0, 0).Children(func() {
 		phoneGroup(c, func() {
@@ -400,20 +457,49 @@ func (p *Page) phoneWiFiAdd(c *ui.Context) {
 	})
 }
 
-// phoneCheckRow is a row of a list of choices, checked when on; it
-// reports a tap.
-func phoneCheckRow(c *ui.Context, k env.Kit, label string, on bool) bool {
+func phoneOptionRow(c *ui.Context, k env.Kit, label string, on bool) bool {
 	t := c.Theme()
+	material := env.Material()
 	row := ui.ButtonBase(c.Key("check:"+label)).Row().MinHeight(env.TouchSize).Padding(8, 14).AlignItems(ui.Center).FillWidth().
 		Label(label).Role(ui.RoleRadio).Checked(on).Cursor(ui.CursorPointer)
+	if material {
+		row.MinWidth(0).MinHeight(54).Padding(12, 16).Gap(12).Justify(ui.Start)
+	}
 	if row.Pressed() {
 		row.Background(t.SurfaceHover)
+	} else if material && on {
+		alpha := float32(0.08)
+		if t.Dark {
+			alpha = 0.15
+		}
+		row.Background(t.Accent.Alpha(alpha))
 	}
 	row.Children(func() {
-		ui.Text(c, label).FontSize(15).Grow(1).Shrink(1)
+		tx := ui.Text(c, label).FontSize(15).Grow(1).Shrink(1)
+		if material {
+			tx.MinWidth(0)
+			if on {
+				tx.FontWeight(600).TextColor(t.Accent)
+			} else {
+				tx.FontWeight(500)
+			}
+			badge := ui.Box(c).Size(20, 20).Radius(10).Center().Shrink(0)
+			if on {
+				badge.Background(t.Accent).TextColor(t.AccentText).Children(func() { k.Icon(c, "check", 12) })
+			} else {
+				badge.Border(1.5, t.TextMuted.Alpha(0.45))
+			}
+			return
+		}
 		if on {
 			ui.Box(c).TextColor(t.Accent).Children(func() { k.Icon(c, "check", 16) })
 		}
 	})
 	return row.Clicked()
+}
+
+// phoneCheckRow is a row of a list of choices, checked when on; it
+// reports a tap.
+func phoneCheckRow(c *ui.Context, k env.Kit, label string, on bool) bool {
+	return phoneOptionRow(c, k, label, on)
 }

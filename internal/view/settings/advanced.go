@@ -253,15 +253,9 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 			}
 		}, func() {
 			e.Kit.Section(c, i18n.T("内核行为"), "", func() {
-				e.Kit.Row(c, "IPv6", i18n.T("解析 AAAA 记录并允许经 IPv6 连接（ipv6）"), func() {
-					ui.Switch(c.Key("adv-ipv6"), &f.ipv6).Label("IPv6")
-				})
-				e.Kit.Row(c, i18n.T("统一延迟"), i18n.T("测速结果扣除握手时间，不同协议的节点更可比（unified-delay）"), func() {
-					ui.Switch(c.Key("adv-unified"), &f.unifiedDelay).Label(i18n.T("统一延迟"))
-				})
-				e.Kit.Row(c, i18n.T("TCP 并发"), i18n.T("域名有多个 IP 时同时尝试，用最快的一个（tcp-concurrent）"), func() {
-					ui.Switch(c.Key("adv-tcpc"), &f.tcpConcurrent).Label(i18n.T("TCP 并发"))
-				})
+				p.boundSwitchRow(c, "adv-ipv6", "IPv6", i18n.T("解析 AAAA 记录并允许经 IPv6 连接（ipv6）"), &f.ipv6, false)
+				p.boundSwitchRow(c, "adv-unified", i18n.T("统一延迟"), i18n.T("测速结果扣除握手时间，不同协议的节点更可比（unified-delay）"), &f.unifiedDelay, false)
+				p.boundSwitchRow(c, "adv-tcpc", i18n.T("TCP 并发"), i18n.T("域名有多个 IP 时同时尝试，用最快的一个（tcp-concurrent）"), &f.tcpConcurrent, false)
 				if !android {
 					fpOpts := []string{i18n.T("默认"), i18n.T("关闭|开关"), i18n.T("严格"), i18n.T("总是")}
 					fpVals := []string{"", "off", "strict", "always"}
@@ -271,9 +265,7 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 				}
 				p.advInput(c, i18n.T("TCP 保活间隔"), i18n.T("秒；留空用内核默认值（keep-alive-interval）"), "adv-ka-int", &f.keepAliveInterval, 84, "")
 				p.advInput(c, i18n.T("TCP 保活空闲"), i18n.T("秒；空闲多久后开始发送保活（keep-alive-idle）"), "adv-ka-idle", &f.keepAliveIdle, 84, "")
-				e.Kit.Row(c, i18n.T("禁用 TCP 保活"), i18n.T("部分网络下可减少无效流量（disable-keep-alive）"), func() {
-					ui.Switch(c.Key("adv-ka-off"), &f.disableKeepAlive).Label(i18n.T("禁用 TCP 保活"))
-				})
+				p.boundSwitchRow(c, "adv-ka-off", i18n.T("禁用 TCP 保活"), i18n.T("部分网络下可减少无效流量（disable-keep-alive）"), &f.disableKeepAlive, false)
 				if !android {
 					ifaceDesc := i18n.T("内核的出站流量绑定到这个网卡，例如 en0；留空自动选择（interface-name）")
 					switch {
@@ -291,21 +283,15 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 				p.selectRow(c, i18n.T("地理数据加载"), i18n.T("省内存模式启动更快、占用更少（geodata-loader）"), mapName(f.geodataLoader, glVals, glOpts), glOpts, func(v string) {
 					f.geodataLoader = mapValue(v, glOpts, glVals)
 				})
-				e.Kit.Row(c, i18n.T("禁用 ETag"), i18n.T("下载规则集和地理数据库时不带 ETag 校验（etag-support）"), func() {
-					ui.Switch(c.Key("adv-etag"), &f.disableETag).Label(i18n.T("禁用 ETag"))
-				})
-				e.Kit.Row(c, i18n.T("保存 Fake-IP 映射"), i18n.T("重启后 Fake-IP 与域名的对应关系不变（profile.store-fake-ip）"), func() {
-					ui.Switch(c.Key("adv-store-fakeip"), &f.storeFakeIP).Label(i18n.T("保存 Fake-IP 映射"))
-				})
+				p.boundSwitchRow(c, "adv-etag", i18n.T("禁用 ETag"), i18n.T("下载规则集和地理数据库时不带 ETag 校验（etag-support）"), &f.disableETag, false)
+				p.boundSwitchRow(c, "adv-store-fakeip", i18n.T("保存 Fake-IP 映射"), i18n.T("重启后 Fake-IP 与域名的对应关系不变（profile.store-fake-ip）"), &f.storeFakeIP, false)
 				p.advInput(c, i18n.T("下载 User-Agent"), i18n.T("内核下载规则集、地理数据库时使用的 UA（global-ua）"), "adv-ua", &f.globalUA, 200, "clash.meta")
 			})
 			e.Kit.Section(c, i18n.T("DNS 高级"), i18n.T("作用于当前生效的 DNS 设置，无论跟随订阅还是由澜流接管"), func() {
 				if !android {
 					p.advInput(c, i18n.T("本机 DNS 监听"), i18n.T("让内核在本机提供 DNS 服务，例如 127.0.0.1:1053（listen）"), "adv-dns-listen", &f.dnsListen, 160, "")
 				}
-				e.Kit.Row(c, i18n.T("优先 HTTP/3"), i18n.T("DoH 服务器支持时用 HTTP/3 查询（prefer-h3）"), func() {
-					ui.Switch(c.Key("adv-dns-h3"), &f.dnsPreferH3).Label(i18n.T("优先 HTTP/3"))
-				})
+				p.boundSwitchRow(c, "adv-dns-h3", i18n.T("优先 HTTP/3"), i18n.T("DoH 服务器支持时用 HTTP/3 查询（prefer-h3）"), &f.dnsPreferH3, false)
 				caOpts := []string{i18n.T("默认"), "LRU", "ARC"}
 				caVals := []string{"", "lru", "arc"}
 				p.selectRow(c, i18n.T("缓存算法"), i18n.T("ARC 命中率更高，占用稍多（cache-algorithm）"), mapName(f.dnsCache, caVals, caOpts), caOpts, func(v string) {
@@ -330,9 +316,7 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 				p.textRow(c, t, i18n.T("备用服务器 · 域名"), i18n.T("这些域名总是采用备用结果，每行一个（fallback-filter.domain）"), "adv-ff-domain", &f.ffDomain, 1, false)
 			})
 			e.Kit.Section(c, i18n.T("嗅探高级"), "", func() {
-				e.Kit.Row(c, i18n.T("不强制 DNS 映射"), i18n.T("默认对 Fake-IP 或 DNS 映射到的连接总是嗅探；关闭后只按端口列表嗅探（force-dns-mapping）"), func() {
-					ui.Switch(c.Key("adv-snf-fdm"), &f.snfNoForceMapping).Label(i18n.T("不强制 DNS 映射"))
-				})
+				p.boundSwitchRow(c, "adv-snf-fdm", i18n.T("不强制 DNS 映射"), i18n.T("默认对 Fake-IP 或 DNS 映射到的连接总是嗅探；关闭后只按端口列表嗅探（force-dns-mapping）"), &f.snfNoForceMapping, false)
 			})
 		})
 	})

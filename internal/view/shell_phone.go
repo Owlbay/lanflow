@@ -318,17 +318,29 @@ func (s *Shell) phoneViewBody(c *ui.Context) {
 // phoneBackButton is the top bar's back button of a pushed page.
 func (s *Shell) phoneBackButton(c *ui.Context) {
 	t := c.Theme()
+	if env.Material() {
+		btn := ui.ButtonBase(c.Key("phone:back")).Size(env.TouchSize, env.TouchSize).Radius(env.TouchSize / 2).Center().
+			Label(i18n.T("返回")).TextColor(t.Text).Cursor(ui.CursorPointer)
+		if btn.Pressed() {
+			btn.Background(t.SurfaceHover)
+		}
+		btn.Children(func() {
+			ui.Icon(c, Icon("chevron")).Size(20, 20).Rotate(180)
+		})
+		if btn.Clicked() {
+			s.phoneBack()
+		}
+		return
+	}
 	btn := ui.ButtonBase(c.Key("phone:back")).Row().Height(env.TouchSize).MinWidth(env.TouchSize).PaddingX(8).Gap(2).AlignItems(ui.Center).
 		Label(i18n.T("返回")).TextColor(t.Accent)
 	btn.Children(func() {
 		ui.Icon(c, Icon("chevron")).Size(18, 18).Rotate(180)
-		if !env.Material() { // iOS names where it goes; Android's arrow alone
-			parent := i18n.T("设置")
-			if sub, ok := s.phoneSub(); ok {
-				_, parent, _ = sub.PhoneSub()
-			}
-			ui.Text(c, parent).FontSize(17).TextColor(t.Accent).SingleLine().MaxWidth(110)
+		parent := i18n.T("设置")
+		if sub, ok := s.phoneSub(); ok {
+			_, parent, _ = sub.PhoneSub()
 		}
+		ui.Text(c, parent).FontSize(17).TextColor(t.Accent).SingleLine().MaxWidth(110)
 	})
 	if btn.Clicked() {
 		s.phoneBack()
@@ -502,10 +514,17 @@ func phoneTopBar(c *ui.Context, o mobile.TopBarOptions) {
 	height, size := float32(44), float32(17)
 	if material {
 		height, size = 56, 22
+		if o.Leading != nil {
+			size = 20
+		}
 	}
-	ui.Row(c).FillWidth().Height(height).Shrink(0).Background(*o.Background).AlignItems(ui.Center).PaddingX(4).Role(ui.RoleGroup).Children(func() {
+	row := ui.Row(c).FillWidth().Height(height).Shrink(0).Background(*o.Background).AlignItems(ui.Center).PaddingX(4).Role(ui.RoleGroup)
+	if material && o.Leading != nil {
+		row.Gap(4)
+	}
+	row.Children(func() {
 		lead := ui.Row(c).AlignItems(ui.Center)
-		if !material || o.Leading != nil {
+		if !material {
 			lead.MinWidth(88) // iOS: room for 〈 设置, the title centered
 		}
 		if material && o.Leading == nil {
@@ -524,7 +543,10 @@ func phoneTopBar(c *ui.Context, o mobile.TopBarOptions) {
 			if o.Title != "" {
 				txt := ui.Text(c, o.Title).FontSize(size).FontWeight(600).SingleLine().Role(ui.RoleHeading).Level(1)
 				if material {
-					txt.FontWeight(700).Shrink(1).MinWidth(0)
+					if o.Leading == nil {
+						txt.FontWeight(700)
+					}
+					txt.Shrink(1).MinWidth(0)
 				}
 			}
 		})
