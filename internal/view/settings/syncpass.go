@@ -119,6 +119,18 @@ func (p *Page) phonePassPage(c *ui.Context) {
 	if d.err != "" {
 		phoneDangerNote(c, d.err)
 	}
+	if env.Material() {
+		ui.Box(c).Margin(6, 0, 0, 0).FillWidth().Children(func() { // design-ok: Android Material 3 手机端规范
+			label := okLabel
+			if d.busy {
+				label = i18n.T("正在处理")
+			}
+			if env.MaterialPrimaryButton(c, label, d.busy || d.pass == "").Clicked() || submitted {
+				p.submitPass()
+			}
+		})
+		return
+	}
 	phoneSpacer(c)
 	phoneGroup(c, func() {
 		label := okLabel
@@ -142,29 +154,27 @@ func (p *Page) syncPassphraseRows(c *ui.Context, st model.ConfigSyncStatus, busy
 			desc = i18n.T("关闭时同步文件只写凭据引用，另一台设备需要重新输入订阅链接。开启后，链接和 WebDAV 密码用口令加密写进文件；口令丢失后无法恢复这些链接。")
 		}
 	}
-	e.Kit.Row(c, i18n.T("用口令加密链接"), desc, func() {
-		on := st.Encrypted
-		if ui.Switch(c.Key("sync-seal"), &on).Label(i18n.T("用口令加密链接")).Disabled(busy).Changed() {
-			if on {
-				p.openPassDialog(passSet)
-			} else {
-				confirmBody := i18n.T("同步文件改回只写钥匙串引用，加密的链接和 WebDAV 密码从文件中移除，本机钥匙串里的派生密钥也会删除。其他设备之后需要自己的钥匙串里有链接，否则要重新输入。")
-				doneMsg := i18n.T("已关闭口令加密；同步文件改回钥匙串引用")
-				if !e.Mac {
-					confirmBody = i18n.T("同步文件改回只写凭据引用，加密的链接和 WebDAV 密码从文件中移除，本机凭据管理器里的派生密钥也会删除。其他设备之后需要自己的凭据存储里有链接，否则要重新输入。")
-					doneMsg = i18n.T("已关闭口令加密；同步文件改回凭据引用")
-				}
-				if e.Phone {
-					confirmBody = i18n.T("同步文件改回只写凭据引用，加密的链接和 WebDAV 密码从文件中移除，本机安全存储里的派生密钥也会删除。其他设备之后需要自己的凭据存储里有链接，否则要重新输入。")
-				}
-				e.Confirm(i18n.T("关闭口令加密？"),
-					confirmBody,
-					i18n.T("关闭加密"), true, func() {
-						p.syncJob(func() error { return e.API.SetSyncPassphrase("") }, doneMsg)
-					})
+	on := st.Encrypted
+	if p.boundSwitchRow(c, "sync-seal", i18n.T("用口令加密链接"), desc, &on, busy) {
+		if on {
+			p.openPassDialog(passSet)
+		} else {
+			confirmBody := i18n.T("同步文件改回只写钥匙串引用，加密的链接和 WebDAV 密码从文件中移除，本机钥匙串里的派生密钥也会删除。其他设备之后需要自己的钥匙串里有链接，否则要重新输入。")
+			doneMsg := i18n.T("已关闭口令加密；同步文件改回钥匙串引用")
+			if !e.Mac {
+				confirmBody = i18n.T("同步文件改回只写凭据引用，加密的链接和 WebDAV 密码从文件中移除，本机凭据管理器里的派生密钥也会删除。其他设备之后需要自己的凭据存储里有链接，否则要重新输入。")
+				doneMsg = i18n.T("已关闭口令加密；同步文件改回凭据引用")
 			}
+			if e.Phone {
+				confirmBody = i18n.T("同步文件改回只写凭据引用，加密的链接和 WebDAV 密码从文件中移除，本机安全存储里的派生密钥也会删除。其他设备之后需要自己的凭据存储里有链接，否则要重新输入。")
+			}
+			e.Confirm(i18n.T("关闭口令加密？"),
+				confirmBody,
+				i18n.T("关闭加密"), true, func() {
+					p.syncJob(func() error { return e.API.SetSyncPassphrase("") }, doneMsg)
+				})
 		}
-	})
+	}
 	if !st.Encrypted || st.Locked {
 		return
 	}

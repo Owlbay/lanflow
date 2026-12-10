@@ -75,15 +75,30 @@ func (p *Page) exportDialog(c *ui.Context, t *ui.Theme) {
 // note, 包含订阅链接与手动节点 as a switch, 导出….
 func (p *Page) phoneExport(c *ui.Context) {
 	t := c.Theme()
+	material := env.Material()
 	phoneFoot(c, i18n.T("导出常规、代理、DNS、嗅探与内核设置，以及覆写、链式代理和自定义规则。内核文件路径不会导出。"))
 	phoneGroup(c, func() {
 		label := i18n.T("包含订阅链接与手动节点")
-		p.e.Kit.Row(c, label, "", func() {
-			ui.Switch(c.Key("export-subs"), &p.export.subs).Label(label)
-		})
+		p.boundSwitchRow(c, "export-subs", label, "", &p.export.subs, false)
 	})
 	if p.export.subs {
-		ui.Text(c, i18n.T("订阅链接与手动节点含有你的访问令牌或凭据，导出的文件请勿分享给他人。")).FontSize(12).TextColor(t.Warning).PaddingX(12)
+		if material {
+			ui.Box(c).FillWidth().Padding(10, 12).Radius(12).Background(t.Warning.Alpha(0.10)).Border(1, t.Warning.Alpha(0.25)).Children(func() { // design-ok: Android Material 3 手机端规范
+				ui.Text(c, i18n.T("订阅链接与手动节点含有你的访问令牌或凭据，导出的文件请勿分享给他人。")).FontSize(12).TextColor(t.Warning)
+			})
+		} else {
+			ui.Text(c, i18n.T("订阅链接与手动节点含有你的访问令牌或凭据，导出的文件请勿分享给他人。")).FontSize(12).TextColor(t.Warning).PaddingX(12)
+		}
+	}
+	if material {
+		ui.Box(c).Margin(6, 0, 0, 0).FillWidth().Children(func() { // design-ok: Android Material 3 手机端规范
+			if env.MaterialPrimaryButton(c, i18n.T("导出…"), false).Clicked() {
+				include := p.export.subs
+				p.sub = nil
+				go p.exportSettings(include)
+			}
+		})
+		return
 	}
 	phoneSpacer(c)
 	phoneGroup(c, func() {

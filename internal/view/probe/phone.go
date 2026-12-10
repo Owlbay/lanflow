@@ -18,7 +18,11 @@ import (
 // scrolling when it is longer than the screen.
 func phoneBox(c *ui.Context, t *ui.Theme, key, label string, rows func()) {
 	ui.Scroll(c.Key(key)).Grow(1).Basis(0).Children(func() {
-		ui.Column(c).Shrink(0).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Dividers(1, t.Border).Label(label).Children(rows)
+		col := ui.Column(c).Shrink(0).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Dividers(1, t.Border).Label(label)
+		if env.Material() {
+			col.Radius(16).Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark))).Dividers(0.5, env.MaterialDividerColor(t))
+		}
+		col.Children(rows)
 	})
 }
 

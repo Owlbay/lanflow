@@ -95,6 +95,25 @@ func (p *Page) persist() {
 	p.e.SaveUIState("net", func(u *model.UIState) { u.NetTab = key })
 }
 
+// PhoneActions puts the retest icon button in the phone top bar on Android Material.
+func (p *Page) PhoneActions(c *ui.Context) {
+	e := p.e
+	if !e.Phone || !env.Material() {
+		return
+	}
+	for _, s := range e.API.Sites() {
+		if s.ViaProxy == -2 || s.Direct == -2 {
+			ui.Box(c).Size(env.TouchSize, env.TouchSize).Center().Children(func() {
+				ui.Spinner(c).Label(i18n.T("测试中…"))
+			})
+			return
+		}
+	}
+	if env.IconButton(c, e.Kit, "refresh", i18n.T("重新测试")).Clicked() {
+		p.retest()
+	}
+}
+
 // View draws the whole content area including the header.
 func (p *Page) View(c *ui.Context) {
 	e, t := p.e, c.Theme()
@@ -110,19 +129,21 @@ func (p *Page) View(c *ui.Context) {
 		}
 	}
 	ui.Column(c).Fill().Children(func() {
-		e.Kit.Header(c, i18n.T("网络"), "", func() {
-			if testing {
-				ui.Row(c).Gap(6).Children(func() {
-					ui.Spinner(c)
-					ui.Text(c, i18n.T("测试中…")).TextColor(t.TextMuted)
-				})
-				return
-			}
-			ui.Button(c, "").Label(i18n.T("重新测试")).Tooltip(i18n.T("重新读取本机网络、公网地址和网站连通性")).Children(func() {
-				e.Kit.Icon(c, "refresh", 13)
-				ui.Text(c, i18n.T("重新测试"))
-			}).OnClick(p.retest)
-		})
+		if !(e.Phone && env.Material()) {
+			e.Kit.Header(c, i18n.T("网络"), "", func() {
+				if testing {
+					ui.Row(c).Gap(6).Children(func() {
+						ui.Spinner(c)
+						ui.Text(c, i18n.T("测试中…")).TextColor(t.TextMuted)
+					})
+					return
+				}
+				ui.Button(c, "").Label(i18n.T("重新测试")).Tooltip(i18n.T("重新读取本机网络、公网地址和网站连通性")).Children(func() {
+					e.Kit.Icon(c, "refresh", 13)
+					ui.Text(c, i18n.T("重新测试"))
+				}).OnClick(p.retest)
+			})
+		}
 		// Three tabs (docs/design.md §5.7). 概况: the exit cards on top,
 		// the local network and the proxy status side by side below;
 		// 连通性: the site table taking the whole height; DNS: the
@@ -130,6 +151,9 @@ func (p *Page) View(c *ui.Context) {
 		body := ui.Column(c).Grow(1).Padding(0, 24, 20, 24).Gap(12).Clip()
 		if e.Phone {
 			body.Padding(0, 16, 16, 16)
+			if env.Material() {
+				body.Padding(4, 16, 16, 16)
+			}
 		}
 		body.Children(func() {
 			if e.Phone && env.Material() {
