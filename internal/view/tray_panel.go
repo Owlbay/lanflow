@@ -53,17 +53,17 @@ type trayPanel struct {
 	icons    map[string]ui.ImageSource
 	iconFail map[string]bool
 
-	mu           sync.Mutex
-	pendingCore  *bool
-	pendingProxy *bool
-	pendingTUN   *bool
-	pendingMode  *model.Mode
+	mu              sync.Mutex
+	pendingCore     *bool
+	pendingProxy    *bool
+	pendingTUN      *bool
+	pendingMode     *model.Mode
 	pendingGroup    string
 	pendingNode     string
 	pendingFixGroup string
 	pendingFix      *string // 非 nil 表示托盘正在乐观固定（非空）或取消固定（空串）
 	iconBusy        map[string]bool
-	iconDone     map[string]image.Image
+	iconDone        map[string]image.Image
 }
 
 func newTrayPanel(tr *tray, h host) *trayPanel {

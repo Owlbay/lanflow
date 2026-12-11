@@ -382,4 +382,17 @@ func TestTrayPanelFixAndUnfixAutoGroup(t *testing.T) {
 	if g := findAuto(); g.Fixed != "" {
 		t.Fatalf("tray after unfix: fixed=%q, want empty", g.Fixed)
 	}
+
+	// 组头的「已固定」标签同样可以取消固定（固定节点被过滤或删除时的入口）。
+	if err := tt.Click("固定选择 东京 03"); err != nil {
+		t.Fatalf("tray click fix again: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("取消固定（东京 03）"); err != nil {
+		t.Fatalf("tray click header unfix: %v", err)
+	}
+	tt.Frame()
+	if g := findAuto(); g.Fixed != "" {
+		t.Fatalf("tray after header unfix: fixed=%q, want empty", g.Fixed)
+	}
 }

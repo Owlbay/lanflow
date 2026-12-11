@@ -1016,6 +1016,25 @@ func TestFixAndUnfixAutoGroup(t *testing.T) {
 		if g := findAuto(); g.Now != "新加坡 02" || g.Fixed != "新加坡 02" {
 			t.Fatalf("phone after fix: now=%q fixed=%q", g.Now, g.Fixed)
 		}
+		if info, ok := ptt.AccessByRole(ui.RoleButton, "取消固定 新加坡 02"); !ok || info.Bounds.W < env.TouchSize || info.Bounds.H < env.TouchSize {
+			t.Fatalf("phone fix button too small: %+v", info.Bounds)
+		}
+		// 组级入口：搜索把固定节点过滤掉后仍可取消固定。
+		pp.query = "东京"
+		ptt.Frame()
+		if err := ptt.Click("取消固定（新加坡 02）"); err != nil {
+			t.Fatalf("phone click head unfix: %v", err)
+		}
+		ptt.Frame()
+		if g := findAuto(); g.Fixed != "" {
+			t.Fatalf("phone after head unfix: fixed=%q, want empty", g.Fixed)
+		}
+		pp.query = ""
+		ptt.Frame()
+		if err := ptt.Click("固定选择 新加坡 02"); err != nil {
+			t.Fatalf("phone click fix again: %v", err)
+		}
+		ptt.Frame()
 		if err := ptt.Click("取消固定 新加坡 02"); err != nil {
 			t.Fatalf("phone click unfix: %v", err)
 		}

@@ -99,7 +99,13 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 						ui.Box(c).Shrink(0).Children(func() { k.Tag(c, i18n.T("主"), "accent") })
 					}
 					if g.CanFix() && fixed != "" {
-						ui.Box(c).Shrink(0).Children(func() { k.Tag(c, i18n.T("已固定"), "accent") })
+						// 标签本身可点：固定节点被删除或被搜索过滤时仍能取消固定。
+						tag := ui.ButtonBase(c.Key("tray-unfix")).Shrink(0).Label(i18n.Tf("取消固定（%s）", fixed)).
+							Tooltip(i18n.Tf("已固定到 %s，点击取消固定", fixed)).Cursor(ui.CursorPointer)
+						tag.Children(func() { k.Tag(c, i18n.T("已固定"), "accent") })
+						if tag.Clicked() {
+							p.unfixGroup(g.Name)
+						}
 					}
 				})
 				summary := i18n.Tn(len(g.All), "%d 个节点", len(g.All))
@@ -510,39 +516,10 @@ func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, n
 			}
 			fixBtn.Children(func() { k.Icon(c, "pin", 12) })
 			if fixBtn.Clicked() {
-				groupName, nodeName := g.Name, n
 				if isFixed {
-					empty := ""
-					p.mu.Lock()
-					p.pendingFixGroup, p.pendingFix = groupName, &empty
-					p.mu.Unlock()
-					p.runWithClear(func() error {
-						return api.UnfixProxy(groupName)
-					}, i18n.T("已取消固定，恢复自动选择"), func() {
-						p.mu.Lock()
-						if p.pendingFixGroup == groupName && p.pendingFix == &empty {
-							p.pendingFixGroup, p.pendingFix = "", nil
-						}
-						p.mu.Unlock()
-					})
+					p.unfixGroup(g.Name)
 				} else {
-					fixedCopy := nodeName
-					p.mu.Lock()
-					p.pendingGroup, p.pendingNode = groupName, nodeName
-					p.pendingFixGroup, p.pendingFix = groupName, &fixedCopy
-					p.mu.Unlock()
-					p.runWithClear(func() error {
-						return api.SelectProxy(groupName, nodeName)
-					}, i18n.Tf("已固定到 %s", nodeName), func() {
-						p.mu.Lock()
-						if p.pendingGroup == groupName && p.pendingNode == nodeName {
-							p.pendingGroup, p.pendingNode = "", ""
-						}
-						if p.pendingFixGroup == groupName && p.pendingFix == &fixedCopy {
-							p.pendingFixGroup, p.pendingFix = "", nil
-						}
-						p.mu.Unlock()
-					})
+					p.fixNode(g.Name, n)
 				}
 			}
 		}
@@ -650,4 +627,44 @@ func trayNodeMeta(name string, pr model.Proxy, groupNames map[string]bool) strin
 		parts = append(parts, "UDP")
 	}
 	return strings.Join(parts, " · ")
+}
+
+// fixNode 乐观地把 url-test/fallback 分组固定到 nodeName。
+func (p *trayPanel) fixNode(groupName, nodeName string) {
+	api := p.h.hostAPI()
+	fixedCopy := nodeName
+	p.mu.Lock()
+	p.pendingGroup, p.pendingNode = groupName, nodeName
+	p.pendingFixGroup, p.pendingFix = groupName, &fixedCopy
+	p.mu.Unlock()
+	p.runWithClear(func() error {
+		return api.SelectProxy(groupName, nodeName)
+	}, i18n.Tf("已固定到 %s", nodeName), func() {
+		p.mu.Lock()
+		if p.pendingGroup == groupName && p.pendingNode == nodeName {
+			p.pendingGroup, p.pendingNode = "", ""
+		}
+		if p.pendingFixGroup == groupName && p.pendingFix == &fixedCopy {
+			p.pendingFixGroup, p.pendingFix = "", nil
+		}
+		p.mu.Unlock()
+	})
+}
+
+// unfixGroup 乐观地取消分组的固定节点，恢复自动选择。
+func (p *trayPanel) unfixGroup(groupName string) {
+	api := p.h.hostAPI()
+	empty := ""
+	p.mu.Lock()
+	p.pendingFixGroup, p.pendingFix = groupName, &empty
+	p.mu.Unlock()
+	p.runWithClear(func() error {
+		return api.UnfixProxy(groupName)
+	}, i18n.T("已取消固定，恢复自动选择"), func() {
+		p.mu.Lock()
+		if p.pendingFixGroup == groupName && p.pendingFix == &empty {
+			p.pendingFixGroup, p.pendingFix = "", nil
+		}
+		p.mu.Unlock()
+	})
 }

@@ -146,7 +146,11 @@ func (p *Page) fixButton(c *ui.Context, g model.ProxyGroup, n, fixed string, ico
 		label = i18n.Tf("取消固定 %s", n)
 		tip = i18n.T("取消固定，恢复自动选择")
 	}
-	btn := ui.ButtonBase(c.Key("fix")).Size(24, 24).Radius(6).Center().Shrink(0).
+	size := float32(24)
+	if env.PhoneUI && p.e.Phone {
+		size = env.TouchSize // phone-ui.md：可点区域 ≥ 44pt
+	}
+	btn := ui.ButtonBase(c.Key("fix")).Size(size, size).Radius(6).Center().Shrink(0).
 		Label(label).Tooltip(tip).Cursor(ui.CursorPointer)
 	if isFixed {
 		bgAlpha := float32(0.14)

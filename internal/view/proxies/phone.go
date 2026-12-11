@@ -317,6 +317,19 @@ func (p *Page) phoneHead(c *ui.Context, st model.Status, px model.ProxySnapshot,
 			if env.Material() {
 				infoTxt.MinWidth(0)
 			}
+			// 固定节点可能被搜索或「隐藏超时节点」过滤掉，组级入口保证总能取消固定。
+			if g.CanFix() && fixed != "" && !isChain {
+				label := i18n.Tf("取消固定（%s）", fixed)
+				unfix := ui.ButtonBase(c.Key("phone-unfix")).Row().Height(env.TouchSize).PaddingX(12).Gap(6).AlignItems(ui.Center).
+					Radius(env.PhoneRadius).Background(t.Accent.Alpha(0.12)).TextColor(t.Accent).Label(label).Cursor(ui.CursorPointer)
+				unfix.Children(func() {
+					k.Icon(c, "pin", 14)
+					ui.Text(c, label).FontSize(14).FontWeight(500).SingleLine().Shrink(1).MinWidth(0)
+				})
+				if unfix.Clicked() {
+					p.unfix(g.Name)
+				}
+			}
 			if inForce {
 				ui.Column(c).Radius(env.PhoneRadius).Background(t.Surface).Padding(4, 0).Children(func() {
 					p.chainGroupPanel(c, g, chain, px)

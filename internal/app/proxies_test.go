@@ -280,3 +280,28 @@ func TestFixAndUnfixAutoGroup(t *testing.T) {
 		t.Fatalf("after UnfixProxy: fixed=%q, want empty", g.Fixed)
 	}
 }
+
+// TestSnapshotDropsStaleFixed：固定节点被订阅更新删掉后，内核仍从 cache.db 报告 fixed，
+// 但实际已回到自动选择，快照不应再显示为已固定。
+func TestSnapshotDropsStaleFixed(t *testing.T) {
+	raw := map[string]controller.Proxy{
+		"GLOBAL": {Name: "GLOBAL", Type: "Selector", Now: "自动选择", All: []string{"自动选择", "故障转移"}},
+		"自动选择":   {Name: "自动选择", Type: "URLTest", Now: "东京 03", Fixed: "已删除节点", All: []string{"香港 01", "东京 03"}},
+		"故障转移":   {Name: "故障转移", Type: "Fallback", Now: "香港 01", Fixed: "香港 01", All: []string{"香港 01", "东京 03"}},
+		"香港 01":  {Name: "香港 01", Type: "Shadowsocks"},
+		"东京 03":  {Name: "东京 03", Type: "Shadowsocks"},
+	}
+	snap := buildSnapshot(raw, nil, "")
+	for _, g := range snap.Groups {
+		switch g.Name {
+		case "自动选择":
+			if g.Fixed != "" {
+				t.Errorf("stale fixed kept: %q", g.Fixed)
+			}
+		case "故障转移":
+			if g.Fixed != "香港 01" {
+				t.Errorf("valid fixed dropped: %q", g.Fixed)
+			}
+		}
+	}
+}

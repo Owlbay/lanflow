@@ -187,6 +187,11 @@ func buildSnapshot(raw map[string]controller.Proxy, testing map[string]bool, mai
 			g.Now = ""
 			g.Fixed = ""
 		}
+		// cache.db 按组名记住固定节点；订阅更新删掉该节点后内核仍报告 fixed，
+		// 但实际已回到自动选择，这里不再显示为已固定。
+		if g.Fixed != "" && !slices.Contains(g.All, g.Fixed) {
+			g.Fixed = ""
+		}
 		snap.Groups = append(snap.Groups, g)
 	}
 	snap.MainGroup = pickMainGroup(snap.Groups, mainPref)

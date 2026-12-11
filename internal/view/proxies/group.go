@@ -435,6 +435,12 @@ func (p *Page) group(c *ui.Context, g model.ProxyGroup, nodes []string, matched 
 						}
 						m.Separator()
 					}
+					if g.CanFix() && fixed != "" && !inForce {
+						if m.Item(i18n.Tf("取消固定（%s）", fixed)).Chosen() {
+							p.unfix(g.Name)
+						}
+						m.Separator()
+					}
 					if m.Item(i18n.T("设为主代理组")).Checked(g.Name == px.MainGroup).Disabled(!selectable).Chosen() {
 						name := g.Name
 						p.e.Run(func() error { return p.e.API.SetMainGroup(name) }, i18n.Tf("已将「%s」设为主代理组", name))
