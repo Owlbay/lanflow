@@ -184,6 +184,26 @@ func TestOverrideURLUpdate(t *testing.T) {
 	if err := h.s.UpdateOverrideEntry(o.ID); err == nil || !strings.Contains(err.Error(), "500") {
 		t.Fatalf("server error should be reported: %v", err)
 	}
+	// The server cannot turn a YAML entry into a script behind the user's back.
+	o.URL = srv.URL + "/ov.yaml"
+	if _, err := h.s.SaveOverrideEntry(o); err != nil {
+		t.Fatal(err)
+	}
+	body.set("function main(config) { config['log-level'] = 'debug'; return config; }\n")
+	if err := h.s.UpdateOverrideEntry(o.ID); err == nil || !strings.Contains(err.Error(), "覆写未更新") {
+		t.Fatalf("a type change must be refused: %v", err)
+	}
+	if got, _ := h.store.GetOverride(o.ID); got.IsScript() {
+		t.Fatalf("type flipped: %+v", got)
+	}
+	// A new link that serves a script is saved turned off.
+	js, err := h.s.SaveOverrideEntry(model.Override{Name: "script", Enabled: true, Source: model.OverrideURL, URL: srv.URL + "/ov.js"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !js.IsScript() || js.Enabled {
+		t.Fatalf("script link entry = %+v, want a script, off", js)
+	}
 	local, _ := h.s.SaveOverrideEntry(model.Override{Name: "local", Enabled: true, Text: "a: 1\n"})
 	if err := h.s.UpdateOverrideEntry(local.ID); err == nil {
 		t.Fatal("a local entry cannot be updated from a link")
@@ -231,7 +251,8 @@ func TestScriptOverrideEntry(t *testing.T) {
 }
 
 // TestOverrideLinkDetectsScript checks that a link's content decides the type
-// of the entry it becomes, and that an update follows the new content.
+// of the entry it becomes (a script one is saved turned off), and that an
+// update which would change the type is refused.
 func TestOverrideLinkDetectsScript(t *testing.T) {
 	var body atomicText
 	body.set("function main(config, profileName) {\n  return config;\n}\n")
@@ -244,15 +265,22 @@ func TestOverrideLinkDetectsScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !o.IsScript() {
-		t.Fatalf("script link = %+v", o)
+	if !o.IsScript() || o.Enabled {
+		t.Fatalf("script link = %+v, want a script, off", o)
 	}
-	body.set("log-level: error\n")
+	body.set("function main(config) {\n  config['log-level'] = 'error';\n  return config;\n}\n")
 	if err := h.s.UpdateOverrideEntry(o.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := h.store.GetOverride(o.ID); got.IsScript() || got.Text != "log-level: error\n" {
-		t.Fatalf("update did not switch the type: %+v", got)
+	if got, _ := h.store.GetOverride(o.ID); !got.IsScript() || !strings.Contains(got.Text, "'error'") {
+		t.Fatalf("update of the same type did not land: %+v", got)
+	}
+	body.set("log-level: error\n")
+	if err := h.s.UpdateOverrideEntry(o.ID); err == nil || !strings.Contains(err.Error(), "覆写未更新") {
+		t.Fatalf("a type change must be refused: %v", err)
+	}
+	if got, _ := h.store.GetOverride(o.ID); !got.IsScript() {
+		t.Fatalf("type changed: %+v", got)
 	}
 }
 

@@ -476,6 +476,9 @@ func importedScriptNote(o model.Override, msg string) string {
 	if !o.IsScript() {
 		return msg
 	}
+	if !o.Enabled {
+		return msg + i18n.T("。它是一份 JavaScript 脚本覆写，已导入但未启用：检查内容后再启用，启用后每次生成配置时都会执行")
+	}
 	return msg + i18n.T("，它是一份 JavaScript 脚本覆写，每次生成配置时都会执行")
 }
 

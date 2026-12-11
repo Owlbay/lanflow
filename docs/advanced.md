@@ -41,7 +41,7 @@ Mihomo 的 `PATCH /configs` 只能即时修改端口、模式、TUN、局域网�
 | YAML 覆写 | 全局一份 + 每个订阅可选一份；深度合并，支持三种写法：`rules` 整体替换、`+rules` 插到前面、`rules+` 追加到后面 | P2 |
 | 编辑与校验 | 等宽编辑器（MyGo `CodeEditor`）；保存前做一次完整合成和 `mihomo -t`，失败时显示错误行 | P2 |
 | 合成预览 | 保存前显示合成结果与当前运行配置的差异（MyGo `DiffViewer`） | P2 |
-| JS 脚本覆写 | 做：goja 纯 JS 沙箱执行 `main(config, profileName)`，返回值替换当前配置；5 秒超时与输出上限（内存无配额，超时是唯一护栏），失败与 YAML 覆写一样中止（docs/design.md §6.9） | P2 |
+| JS 脚本覆写 | 做：goja 纯 JS 沙箱执行 `main(config, profileName)`，返回值替换当前配置；5 秒超时（超时即返回，不占住操作锁）、堆增长看门狗、易放大内置函数的长度上限、正则匹配超时、返回值嵌套与大小上限，失败与 YAML 覆写一样中止（docs/design.md §6.9） | P2 |
 
 ## 3. DNS
 

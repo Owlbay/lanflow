@@ -237,32 +237,91 @@ func (c *composer) restoreAttribution(a *attribution, layer string) {
 	}
 }
 
-// restoreOrder puts the keys of every mapping in after back in the order they
-// had in before. A script receives the config as a plain object and hands it
-// back as JSON, which loses the order (a Go map sorts its keys), so without
-// this a script that changed nothing would still rewrite the whole document
-// alphabetically — and the preview diff would show every line as changed.
-// Keys the script added follow, in its own order; a sequence whose length
-// changed is left alone, since there is nothing to pair its items with.
+// restoreOrder makes the document a script returned look like before
+// wherever the script left it alone. A script receives the config as a plain
+// object and hands it back as JSON, which loses what JSON cannot say: the
+// key order (a Go map sorts its keys), comments and quoting, and the spelling
+// of scalars — 0123, 1e5, 0x10, .inf, a date or an integer past 2^53 would
+// come back as some other number or string, and a password or short-id
+// written that way would silently change. So:
+//
+//   - a value whose content (fingerprint) did not change is replaced by the
+//     original node, as written;
+//   - mappings get back their key order, keys the script added follow in its
+//     own order;
+//   - sequence items pair by position when the length is kept, else by
+//     content, so an item that is still there keeps its form.
 func restoreOrder(after, before *yaml.Node) {
-	after, before = deref(after), deref(before)
-	if after == nil || before == nil || after.Kind != before.Kind {
+	b := deref(before)
+	if after == nil || b == nil || after.Kind == yaml.AliasNode {
+		return
+	}
+	if after.Kind == yaml.ScalarNode {
+		if b.Kind == yaml.ScalarNode && fingerprint(after) == fingerprint(b) {
+			after.Tag, after.Value, after.Style = b.Tag, b.Value, b.Style
+		}
+		return
+	}
+	if after.Kind != b.Kind {
+		return
+	}
+	// Reusing a whole subtree keeps its comments and flow style, but an alias
+	// in it may point at an anchor outside it, which the new document does
+	// not have: such a subtree is walked instead.
+	if !hasAlias(b) && fingerprint(after) == fingerprint(b) {
+		anchor := after.Anchor
+		*after = *b
+		if anchor == "" {
+			after.Anchor = b.Anchor
+		}
 		return
 	}
 	switch after.Kind {
 	case yaml.MappingNode:
-		sortKeys(after, before)
+		sortKeys(after, b)
 		for i := 0; i+1 < len(after.Content); i += 2 {
-			restoreOrder(after.Content[i+1], mapGet(before, after.Content[i].Value))
+			restoreOrder(after.Content[i+1], mapGet(b, after.Content[i].Value))
 		}
 	case yaml.SequenceNode:
-		if len(after.Content) != len(before.Content) {
+		if len(after.Content) == len(b.Content) {
+			for i := range after.Content {
+				restoreOrder(after.Content[i], b.Content[i])
+			}
 			return
 		}
-		for i := range after.Content {
-			restoreOrder(after.Content[i], before.Content[i])
+		pool := map[string][]*yaml.Node{}
+		for _, item := range b.Content {
+			fp := fingerprint(item)
+			pool[fp] = append(pool[fp], item)
+		}
+		for _, item := range after.Content {
+			fp := fingerprint(item)
+			if list := pool[fp]; len(list) > 0 {
+				pool[fp] = list[1:]
+				restoreOrder(item, list[0])
+			}
 		}
 	}
+}
+
+// hasAlias reports whether an alias node (or a merge key) occurs under n.
+func hasAlias(n *yaml.Node) bool {
+	found := false
+	var visit func(*yaml.Node)
+	visit = func(n *yaml.Node) {
+		if n == nil || found {
+			return
+		}
+		if n.Kind == yaml.AliasNode {
+			found = true
+			return
+		}
+		for _, c := range n.Content {
+			visit(c)
+		}
+	}
+	visit(n)
+	return found
 }
 
 // sortKeys puts the pairs of m in the key order of before; keys m does not

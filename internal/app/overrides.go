@@ -157,6 +157,14 @@ func overrideType(typ, current string) (string, error) {
 	return "", errors.New(i18n.T("覆写类型无效。"))
 }
 
+// overrideTypeName names an override type in messages.
+func overrideTypeName(typ string) string {
+	if typ == model.OverrideJS {
+		return i18n.T("JavaScript 脚本")
+	}
+	return "YAML"
+}
+
 // SaveOverrideEntry adds or updates an override entry (API).
 func (s *Service) SaveOverrideEntry(in model.Override) (out model.Override, err error) {
 	defer func() { s.logOp("save override entry "+in.Name, err) }()
@@ -207,6 +215,12 @@ func (s *Service) SaveOverrideEntry(in model.Override) (out model.Override, err 
 		}
 		in.Text, in.Type = text, typ
 		in.UpdatedAt = s.d.now()
+		// A link that serves a script would run code from that server on
+		// every compose: a new one is saved off until the user, having seen
+		// it, turns it on.
+		if in.ID == "" && typ == model.OverrideJS {
+			in.Enabled = false
+		}
 	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
@@ -312,6 +326,11 @@ func (s *Service) UpdateOverrideEntry(id string) (err error) {
 	}
 	if o.Source != model.OverrideURL || o.URL != was.URL {
 		return errors.New(i18n.T("这条覆写在下载期间被修改了，请重新更新。"))
+	}
+	// The server must not turn a YAML entry into a script (or back) behind
+	// the user's back: a script runs on every compose.
+	if was, _ := overrideType("", o.Type); was != typ {
+		return fmt.Errorf(i18n.T("链接内容从 %s 变成了 %s，覆写未更新。确认要使用新内容的话，请删除这条覆写后重新导入。"), overrideTypeName(was), overrideTypeName(typ))
 	}
 	o.Text, o.Type = text, typ
 	o.UpdatedAt = s.d.now()
