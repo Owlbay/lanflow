@@ -18,7 +18,8 @@ import (
 // (YAML or script) and the runtime config stay dialogs.
 func (p *Page) overridePhone(c *ui.Context, t *ui.Theme, list []model.Override, subIDs map[string]bool) {
 	e := p.e
-	ui.Column(c).Gap(6).PaddingX(14).Children(func() {
+	material := env.Material()
+	intro := func() {
 		ui.Text(c, i18n.T("覆写用 YAML 或 JavaScript 修改订阅配置，订阅更新后依然有效。")+i18n.T("列表中的覆写按顺序应用：全局的作用于所有订阅，其余由各订阅自行选择。")).FontSize(13).TextColor(t.TextMuted)
 		ui.RichText(c,
 			ui.Span{Text: i18n.T("写法："), Color: t.TextMuted, Size: 12},
@@ -29,7 +30,13 @@ func (p *Page) overridePhone(c *ui.Context, t *ui.Theme, list []model.Override, 
 			ui.Span{Text: "key+", Font: "monospace", Size: 12},
 			ui.Span{Text: i18n.T(" 追加到后面。保存前会完整校验，失败不会影响当前配置。"), Color: t.TextMuted, Size: 12},
 		)
-	})
+	}
+	if material {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(6).Padding(12, 14).Radius(14).Background(t.Surface).
+			Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark))).Children(intro)
+	} else {
+		ui.Column(c).Gap(6).PaddingX(14).Children(intro)
+	}
 	p.phoneSection(c, i18n.T("覆写列表"), i18n.T("按从上到下的顺序应用"), func() {
 		for _, o := range list {
 			id := o.ID
@@ -44,6 +51,12 @@ func (p *Page) overridePhone(c *ui.Context, t *ui.Theme, list []model.Override, 
 				value := i18n.T("已启用")
 				if !o.Enabled {
 					value = i18n.T("已停用")
+				}
+				if material {
+					if phoneOverrideMaterialRow(c, e.Kit, o.Name, desc, value, o.Enabled) {
+						p.pushOverride(o)
+					}
+					return
 				}
 				if p.navRow(c, o.Name, desc, value) {
 					p.pushOverride(o)
@@ -183,6 +196,18 @@ func (p *Page) phoneOverride(c *ui.Context, id string) {
 			}
 		}
 	})
+	if env.Material() {
+		ui.Box(c).Margin(6, 0, 0, 0).FillWidth().Children(func() {
+			if env.MaterialTonalButton(c, i18n.T("删除覆写"), true, busy).Clicked() {
+				name := o.Name
+				e.Confirm(i18n.Tf("删除覆写「%s」？", name), i18n.T("使用它的订阅会重新生成配置。此操作无法撤销。"), i18n.T("删除"), true, func() {
+					p.sub = nil
+					e.Run(func() error { return e.API.DeleteOverrideEntry(id) }, i18n.Tf("已删除「%s」", name))
+				})
+			}
+		})
+		return
+	}
 	phoneActions(c, func() {
 		if env.ActionRow(c, i18n.T("删除覆写"), true, busy).Clicked() {
 			name := o.Name
@@ -192,6 +217,33 @@ func (p *Page) phoneOverride(c *ui.Context, id string) {
 			})
 		}
 	})
+}
+
+func phoneOverrideMaterialRow(c *ui.Context, k env.Kit, label, desc, status string, enabled bool) bool {
+	t := c.Theme()
+	row := ui.ButtonBase(c.Key("nav:"+label)).Row().MinWidth(0).MinHeight(54).Padding(12, 16).Gap(12).AlignItems(ui.Center).
+		Justify(ui.Start).FillWidth().Label(label).Cursor(ui.CursorPointer)
+	if row.Pressed() {
+		row.Background(t.SurfaceHover)
+	}
+	if env.Reveal(row, label) {
+		row.Background(t.Accent.Alpha(0.12))
+	}
+	row.Children(func() {
+		ui.Column(c).Gap(3).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+			ui.Text(c, label).FontSize(15).FontWeight(500)
+			if desc != "" {
+				ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted)
+			}
+		})
+		col := t.TextMuted
+		if enabled {
+			col = t.Success
+		}
+		env.MaterialChip(c, status, col)
+		ui.Box(c).TextColor(t.TextMuted.Alpha(0.65)).Shrink(0).Children(func() { k.Icon(c, "chevron", 14) })
+	})
+	return row.Clicked()
 }
 
 // phoneOverrideLink imports an override from a link: the link, its name,
@@ -205,6 +257,43 @@ func (p *Page) phoneOverrideLink(c *ui.Context) {
 	phoneInput(c, "ov-link-name", i18n.T("覆写名称"), &d.name, i18n.T("名称（留空则用文件名）"), false, d.busy)
 	if d.err != "" {
 		ui.Text(c, d.err).FontSize(13).TextColor(t.Danger).PaddingX(14).Role(ui.RoleAlert)
+	}
+	if env.Material() {
+		ui.Text(c, i18n.T("下载链接指向的 YAML 或脚本作为一条覆写；之后可在它的页面中「更新」。")).FontSize(13).TextColor(t.TextMuted).PaddingX(8)
+		ui.Box(c).Margin(6, 0, 0, 0).FillWidth().Children(func() {
+			label := i18n.T("导入")
+			if d.busy {
+				label = i18n.T("正在下载…")
+			}
+			if !env.MaterialPrimaryButton(c, label, d.busy).Clicked() {
+				return
+			}
+			u := strings.TrimSpace(d.url)
+			if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+				d.err = i18n.T("请输入以 http:// 或 https:// 开头的链接。")
+				return
+			}
+			name := overrideLinkName(u, d.name)
+			d.busy, d.err = true, ""
+			page := p.sub
+			var saved model.Override
+			e.Then(func() error {
+				var err error
+				saved, err = e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideURL, URL: u})
+				return err
+			}, func(err error) {
+				d.busy = false
+				if err != nil {
+					d.err = err.Error()
+					return
+				}
+				if p.sub == page {
+					p.sub = nil
+				}
+				e.Toast(importedScriptNote(saved, i18n.Tf("已导入「%s」", name)), false)
+			})
+		})
+		return
 	}
 	ui.Text(c, i18n.T("下载链接指向的 YAML 或脚本作为一条覆写；之后可在它的页面中「更新」。")).FontSize(13).TextColor(t.TextMuted).PaddingX(14)
 	phoneActions(c, func() {

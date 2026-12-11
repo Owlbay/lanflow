@@ -24,9 +24,19 @@ const phoneChartH = 150
 // table.
 func (p *Page) phoneView(c *ui.Context, t *ui.Theme, st model.TrafficStats, subtitle string, hasData bool) {
 	e := p.e
+	material := env.Material()
 	ui.Column(c).Fill().Children(func() {
-		e.Kit.Header(c, i18n.T("统计"), subtitle, func() { p.tools(c, hasData) })
-		ui.Scroll(c.Key("phone")).Grow(1).Padding(0, 16, 16, 16).Gap(12).Children(func() {
+		if !material {
+			e.Kit.Header(c, i18n.T("统计"), subtitle, func() { p.tools(c, hasData) })
+		}
+		padTop := float32(0)
+		if material {
+			padTop = 4
+		}
+		ui.Scroll(c.Key("phone")).Grow(1).Padding(padTop, 16, 16, 16).Gap(12).Children(func() {
+			if material {
+				p.phoneMaterialTools(c, t, subtitle, hasData)
+			}
 			p.cards(c, t, st)
 			if !hasData {
 				e.Kit.Empty(c, "stats", i18n.T("暂无统计数据"), i18n.T("内核运行时，经过澜流的流量会按设备、域名、进程等在这里汇总。"), nil)
@@ -42,16 +52,69 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, st model.TrafficStats, subt
 	})
 }
 
+func (p *Page) phoneMaterialTools(c *ui.Context, t *ui.Theme, subtitle string, hasData bool) {
+	e := p.e
+	if subtitle != "" {
+		ui.Text(c, subtitle).FontSize(12).TextColor(t.TextMuted).Padding(0, 4).FontFeatures("tnum")
+	}
+	if env.Segmented(c, "stats-range", &p.rng, i18n.Options(rangeLabels...)...).Label(i18n.T("时间范围")).Changed() {
+		p.selectedBar = -1
+	}
+	ui.Row(c).FillWidth().Gap(8).Children(func() {
+		exp := ui.ButtonBase(c.Key("phone-stats-export")).Grow(1).Basis(0).MinWidth(0).MinHeight(40).PaddingX(14).Radius(12).Center().
+			Label(i18n.T("导出")).Disabled(!hasData).Background(t.Surface).
+			Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark))).Cursor(ui.CursorPointer)
+		if exp.Pressed() && hasData {
+			exp.Background(t.SurfaceHover)
+		}
+		exp.Children(func() {
+			tx := ui.Text(c, i18n.T("导出")).FontSize(13).FontWeight(600).SingleLine()
+			if !hasData {
+				tx.TextColor(t.TextMuted)
+			}
+		})
+		exp.PopoverMenuButton(func(m *ui.Menu) {
+			if m.Item(i18n.T("导出 CSV…")).Disabled(!hasData).Chosen() {
+				p.exportStats("csv")
+			}
+			if m.Item(i18n.T("导出 JSON…")).Disabled(!hasData).Chosen() {
+				p.exportStats("json")
+			}
+		}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd, Open: &p.exportMenuOpen})
+
+		rst := ui.ButtonBase(c.Key("phone-stats-reset")).Grow(1).Basis(0).MinWidth(0).MinHeight(40).PaddingX(14).Radius(12).Center().
+			Label(i18n.T("重置统计")).Background(t.Surface).
+			Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark))).Cursor(ui.CursorPointer)
+		if rst.Pressed() {
+			rst.Background(t.SurfaceHover)
+		}
+		rst.Children(func() {
+			ui.Text(c, i18n.T("重置统计")).FontSize(13).FontWeight(600).TextColor(t.Danger).SingleLine()
+		})
+		if rst.Clicked() {
+			e.Confirm(i18n.T("重置统计？"), i18n.T("将删除所有已记录的流量统计，且无法恢复。"), i18n.T("重置"), true, func() {
+				p.selectedBar = -1
+				e.Run(e.API.ResetTrafficStats, i18n.T("统计已重置"))
+			})
+		}
+	})
+}
+
 // phoneList is the dimension switch, the search and the rows on a phone.
 func (p *Page) phoneList(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	e := p.e
+	material := env.Material()
 	// The cut-off last dimension shows that the strip scrolls; a bar
 	// would cover the segments.
 	env.HorizontalWheel(ui.ScrollHorizontal(c.Key("dims")).Shrink(0).Scrollbars(false), &p.dimsScroll).Children(func() {
 		ui.Segmented(c.Key("dim"), &p.dim, i18n.Options(dimLabels...)...).Label(i18n.T("统计维度")).Shrink(0)
 	})
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索统计")).Grow(1).Bind(&p.search)
+		if material {
+			env.SearchBar(c, "search", &p.query, i18n.T("搜索"), i18n.T("搜索统计")).Bind(&p.search)
+		} else {
+			ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索统计")).Grow(1).Bind(&p.search)
+		}
 		if dims[p.dim] == model.StatsDomain {
 			ui.Checkbox(c, &p.hosts, i18n.T("完整主机名")).Shrink(0)
 		}
@@ -70,7 +133,11 @@ func (p *Page) phoneList(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	if more > 0 {
 		rows = rows[:phoneRows]
 	}
-	ui.Column(c).Shrink(0).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Dividers(1, t.Border).Label(i18n.T("统计")).Children(func() {
+	listCol := ui.Column(c).Shrink(0).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Dividers(1, t.Border).Label(i18n.T("统计"))
+	if material {
+		listCol.Radius(16).Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark))).Dividers(0.5, env.MaterialDividerColor(t))
+	}
+	listCol.Children(func() {
 		for _, r := range rows {
 			p.phoneRow(c, t, r, q)
 		}

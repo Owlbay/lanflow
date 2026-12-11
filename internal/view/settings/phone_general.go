@@ -26,12 +26,21 @@ import (
 // the rows, and a footnote under them (none when "").
 func phoneBlock(c *ui.Context, title, foot string, rows func()) {
 	t := c.Theme()
-	sec := ui.Column(c).Gap(6).Shrink(0).FillWidth()
+	material := env.Material()
+	gap := float32(6)
+	if material {
+		gap = 8
+	}
+	sec := ui.Column(c).Gap(gap).Shrink(0).FillWidth()
 	lit := title != "" && env.Reveal(sec, title) // a jump from the search
 	sec.Children(func() {
 		if title != "" {
-			tx := ui.Text(c, title).FontSize(13).FontWeight(600).Padding(0, 4).SingleLine()
-			if lit {
+			pad := float32(4)
+			if material {
+				pad = 8
+			}
+			tx := ui.Text(c, title).FontSize(13).FontWeight(600).Padding(0, pad).SingleLine()
+			if material || lit {
 				tx.TextColor(t.Accent)
 			}
 		}
@@ -44,33 +53,55 @@ func phoneBlock(c *ui.Context, title, foot string, rows func()) {
 
 // phoneFoot is a footnote of a group, or a note on a pushed page.
 func phoneFoot(c *ui.Context, text string) {
-	ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted).PaddingX(14)
+	pad := float32(14)
+	if env.Material() {
+		pad = 8
+	}
+	ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted).PaddingX(pad)
 }
 
 // phoneDangerNote is a note in the danger color on a pushed page.
 func phoneDangerNote(c *ui.Context, text string) {
-	ui.Text(c, text).FontSize(13).TextColor(c.Theme().Danger).PaddingX(14)
+	t := c.Theme()
+	if env.Material() {
+		ui.Box(c).FillWidth().Padding(10, 12).Radius(12).Background(t.Danger.Alpha(0.10)).Border(1, t.Danger.Alpha(0.25)).Children(func() {
+			ui.Text(c, text).FontSize(13).TextColor(t.Danger)
+		})
+		return
+	}
+	ui.Text(c, text).FontSize(13).TextColor(t.Danger).PaddingX(14)
 }
 
 // infoRow is a row that only shows: the label (and a smaller second
 // line), the value muted at the end; no chevron, no tap.
 func infoRow(c *ui.Context, label, desc, value string) {
 	t := c.Theme()
+	material := env.Material()
 	row := ui.Row(c.Key("info:"+label)).MinHeight(env.TouchSize).Padding(8, 14).Gap(10).AlignItems(ui.Center).FillWidth()
+	if material {
+		row.MinWidth(0).MinHeight(52).Padding(12, 16).Gap(12)
+	}
 	if env.Reveal(row, label) {
 		row.Background(t.Accent.Alpha(0.12))
 	}
 	row.Children(func() {
-		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-			ui.Text(c, label).FontSize(15)
+		gap := float32(2)
+		if material {
+			gap = 3
+		}
+		ui.Column(c).Gap(gap).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+			tx := ui.Text(c, label).FontSize(15)
+			if material {
+				tx.FontWeight(500)
+			}
 			if desc != "" {
 				ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted)
 			}
 		})
 		if value != "" {
 			val := ui.Text(c, value).FontSize(15).TextColor(t.TextMuted).SingleLine().Shrink(1).MaxWidth(170).FontFeatures("tnum")
-			if env.Material() {
-				val.MinWidth(0).MaxWidth(135)
+			if material {
+				val.FontSize(13).FontWeight(500).MinWidth(0).MaxWidth(150)
 			}
 		}
 	})
@@ -83,8 +114,12 @@ func phoneSpacer(c *ui.Context) { ui.Box(c).Height(8) }
 // what is typed. It reports a submit.
 func phoneField(c *ui.Context, key, label, placeholder string, text *string, password, disabled bool) ui.Element {
 	var in ui.Element
-	ui.Box(c).Padding(6, 10).Children(func() {
-		in = ui.TextInput(c.Key(key), text).Label(label).Placeholder(placeholder).FillWidth().Height(36).FontSize(16).
+	padV, padH, h, fs := float32(6), float32(10), float32(36), float32(16)
+	if env.Material() {
+		padV, padH, h, fs = 8, 12, 40, 15
+	}
+	ui.Box(c).Padding(padV, padH).Children(func() {
+		in = ui.TextInput(c.Key(key), text).Label(label).Placeholder(placeholder).FillWidth().Height(h).FontSize(fs).
 			Border(0, ui.Transparent).Background(ui.Transparent).Autocorrect(false).Capitalize(ui.CapitalizeNone).Disabled(disabled)
 		if password {
 			in.Password()

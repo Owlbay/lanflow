@@ -19,10 +19,15 @@ import (
 // (the explanation a desktop puts beside the title).
 func (p *Page) phoneSection(c *ui.Context, title, foot string, body func()) {
 	t := c.Theme()
-	ui.Column(c).Gap(6).Shrink(0).Children(func() {
+	gap := float32(6)
+	pad := float32(14)
+	if env.Material() {
+		gap, pad = 8, 8
+	}
+	ui.Column(c).Gap(gap).Shrink(0).FillWidth().Children(func() {
 		p.e.Kit.Section(c, title, "", body)
 		if foot != "" {
-			ui.Text(c, foot).FontSize(12).TextColor(t.TextMuted).PaddingX(14)
+			ui.Text(c, foot).FontSize(12).TextColor(t.TextMuted).PaddingX(pad)
 		}
 	})
 }
@@ -32,7 +37,10 @@ func (p *Page) phoneSection(c *ui.Context, title, foot string, body func()) {
 func (p *Page) phoneValueRow(c *ui.Context, label, desc, value string) {
 	t := c.Theme()
 	p.e.Kit.Row(c, label, desc, func() {
-		ui.Text(c, value).FontSize(15).TextColor(t.TextMuted).SingleLine().MaxWidth(170)
+		val := ui.Text(c, value).FontSize(15).TextColor(t.TextMuted).SingleLine().MaxWidth(170)
+		if env.Material() {
+			val.FontSize(13).FontWeight(500).Shrink(1).MinWidth(0).MaxWidth(140)
+		}
 	})
 }
 
@@ -50,6 +58,9 @@ func (p *Page) phoneChoiceRow(c *ui.Context, label, desc, value string, options 
 
 // phoneSwitchRow is a row with a switch bound to on.
 func (p *Page) phoneSwitchRow(c *ui.Context, key, label, desc string, on *bool, disabled bool) bool {
+	if p.e.Phone && env.Material() {
+		return env.MaterialSwitchRow(c, key, label, desc, on, disabled)
+	}
 	changed := false
 	p.e.Kit.Row(c, label, desc, func() {
 		changed = ui.Switch(c.Key(key), on).Label(label).Disabled(disabled).Changed()
@@ -61,17 +72,28 @@ func (p *Page) phoneSwitchRow(c *ui.Context, key, label, desc string, on *bool, 
 // under its label.
 func phoneInput(c *ui.Context, key, label string, text *string, placeholder string, mono, ro bool) ui.Element {
 	t := c.Theme()
-	ui.Text(c, label).FontSize(13).TextColor(t.TextMuted).Padding(4, 14, 0, 14)
+	material := env.Material()
+	labelPadTop, labelPadX := float32(4), float32(14)
+	padV, padH, h, fs := float32(6), float32(10), float32(36), float32(16)
+	if material {
+		labelPadTop, labelPadX = 2, 8
+		padV, padH, h, fs = 8, 12, 40, 15
+	}
+	ui.Text(c, label).FontSize(13).TextColor(t.TextMuted).Padding(labelPadTop, labelPadX, 0, labelPadX)
 	var in ui.Element
-	phoneGroup(c, func() {
-		ui.Box(c).Padding(6, 10).Children(func() {
-			in = ui.TextInput(c.Key(key), text).Label(label).FillWidth().Height(36).FontSize(16).ReadOnly(ro).
+	grp := phoneGroupBox(c)
+	grp.Children(func() {
+		ui.Box(c).Padding(padV, padH).Children(func() {
+			in = ui.TextInput(c.Key(key), text).Label(label).FillWidth().Height(h).FontSize(fs).ReadOnly(ro).
 				Border(0, ui.Transparent).Background(ui.Transparent).Autocorrect(false).Capitalize(ui.CapitalizeNone)
 			if mono {
 				in.Font("monospace").FontSize(14)
 			}
 			if placeholder != "" {
 				in.Placeholder(placeholder)
+			}
+			if material && in.Focused() {
+				grp.Border(1.5, t.Accent)
 			}
 		})
 	})
@@ -139,6 +161,20 @@ func (p *Page) phoneKVEdit(c *ui.Context, kvs *[]model.KV, i int, sp kvSpec) {
 	kv := &(*kvs)[i]
 	phoneInput(c, "kv-k", sp.keyLabel, &kv.Key, sp.keyHint, true, false)
 	phoneInput(c, "kv-v", sp.valueLabel, &kv.Value, sp.valueHint, true, false)
+	if env.Material() {
+		ui.Box(c).Margin(6, 0, 0, 0).FillWidth().Children(func() {
+			if env.MaterialPrimaryButton(c, i18n.T("完成"), false).Clicked() {
+				p.PhonePop()
+			}
+		})
+		ui.Box(c).Margin(4, 0, 0, 0).FillWidth().Children(func() {
+			if env.MaterialTonalButton(c, sp.del, true, false).Clicked() {
+				*kvs = append((*kvs)[:i], (*kvs)[i+1:]...)
+				p.sub = nil
+			}
+		})
+		return
+	}
 	phoneActions(c, func() {
 		if env.ActionRow(c, i18n.T("完成"), false, false).Clicked() {
 			p.PhonePop()

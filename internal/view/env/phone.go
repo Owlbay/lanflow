@@ -4,6 +4,8 @@ package env
 // icon buttons, cards without borders and the large titles of iOS.
 
 import (
+	"time"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 )
@@ -47,6 +49,19 @@ func IconButton(c *ui.Context, k Kit, icon, label string) ui.Element {
 	return b
 }
 
+// MaterialCardBorderAlpha returns the border alpha for Material 3 surface cards.
+func MaterialCardBorderAlpha(dark bool) float32 {
+	if dark {
+		return 0.80
+	}
+	return 0.55
+}
+
+// MaterialDividerColor returns the subtle hairline divider color for Material 3 lists.
+func MaterialDividerColor(t *ui.Theme) ui.Color {
+	return t.Border.Alpha(0.70)
+}
+
 // PhoneCard is a phone's card: the surface color on the background, no
 // border on Cupertino, and tonal rounded container with hairline border on
 // Material 3.
@@ -54,11 +69,7 @@ func PhoneCard(c *ui.Context) ui.Element {
 	t := c.Theme()
 	col := ui.Column(c).Background(t.Surface).Padding(PhoneGap).Gap(8)
 	if Material() {
-		alpha := float32(0.55)
-		if t.Dark {
-			alpha = 0.8
-		}
-		return col.FillWidth().MinWidth(0).Clip().Radius(16).Border(1, t.Border.Alpha(alpha))
+		return col.FillWidth().MinWidth(0).Clip().Radius(16).Border(1, t.Border.Alpha(MaterialCardBorderAlpha(t.Dark)))
 	}
 	return col.Radius(PhoneRadius)
 }
@@ -205,8 +216,12 @@ type PhoneStack interface {
 // TouchSize high at least. Clicked reports a tap.
 func NavRow(c *ui.Context, k Kit, label, desc, value string) ui.Element {
 	t := c.Theme()
+	material := Material()
 	row := ui.ButtonBase(c.Key("nav:"+label)).Row().MinHeight(TouchSize).Padding(8, 14).Gap(10).AlignItems(ui.Center).FillWidth().
 		Label(label).Cursor(ui.CursorPointer)
+	if material {
+		row.MinWidth(0).MinHeight(54).Padding(12, 16).Gap(12).Justify(ui.Start)
+	}
 	if row.Pressed() {
 		row.Background(t.SurfaceHover)
 	}
@@ -214,19 +229,31 @@ func NavRow(c *ui.Context, k Kit, label, desc, value string) ui.Element {
 		row.Background(t.Accent.Alpha(0.12))
 	}
 	row.Children(func() {
-		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-			ui.Text(c, label).FontSize(15)
+		gap := float32(2)
+		if material {
+			gap = 3
+		}
+		ui.Column(c).Gap(gap).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+			tx := ui.Text(c, label).FontSize(15)
+			if material {
+				tx.FontWeight(500)
+			}
 			if desc != "" {
 				ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted)
 			}
 		})
 		if value != "" {
 			val := ui.Text(c, value).FontSize(15).TextColor(t.TextMuted).SingleLine().Shrink(1).MaxWidth(170).FontFeatures("tnum")
-			if Material() {
-				val.MinWidth(0).MaxWidth(135)
+			if material {
+				val.FontSize(13).FontWeight(500).MinWidth(0).MaxWidth(140)
 			}
 		}
-		ui.Box(c).TextColor(t.TextMuted.Alpha(0.7)).Children(func() { k.Icon(c, "chevron", 13) })
+		chevAlpha := float32(0.7)
+		chevSize := float32(13)
+		if material {
+			chevAlpha, chevSize = 0.65, 14
+		}
+		ui.Box(c).TextColor(t.TextMuted.Alpha(chevAlpha)).Shrink(0).Children(func() { k.Icon(c, "chevron", chevSize) })
 	})
 	return row
 }
@@ -235,6 +262,7 @@ func NavRow(c *ui.Context, k Kit, label, desc, value string) ui.Element {
 // accent color (red when danger), TouchSize high, the whole row tappable.
 func ActionRow(c *ui.Context, label string, danger, disabled bool) ui.Element {
 	t := c.Theme()
+	material := Material()
 	col := t.Accent
 	if danger {
 		col = t.Danger
@@ -244,17 +272,138 @@ func ActionRow(c *ui.Context, label string, danger, disabled bool) ui.Element {
 	}
 	row := ui.ButtonBase(c.Key("act:"+label)).Row().MinHeight(TouchSize).Padding(8, 14).AlignItems(ui.Center).FillWidth().
 		Label(label).Disabled(disabled).Cursor(ui.CursorPointer)
+	if material {
+		row.MinWidth(0).MinHeight(52).Padding(12, 16).Gap(10).Justify(ui.Start)
+	}
 	if row.Pressed() {
+		if material && !disabled {
+			row.Background(col.Alpha(0.10))
+		} else {
+			row.Background(t.SurfaceHover)
+		}
+	}
+	row.Children(func() {
+		tx := ui.Text(c, label).FontSize(15).TextColor(col)
+		if material {
+			tx.FontWeight(500).Grow(1).Shrink(1).MinWidth(0)
+		}
+	})
+	return row
+}
+
+// MaterialPrimaryButton draws a full-width Material 3 filled primary action button.
+func MaterialPrimaryButton(c *ui.Context, label string, disabled bool) ui.Element {
+	t := c.Theme()
+	btn := ui.ButtonBase(c.Key("m3pri:"+label)).FillWidth().MinWidth(0).MinHeight(48).PaddingX(16).Radius(14).Center().
+		Label(label).Disabled(disabled).Cursor(ui.CursorPointer)
+	bg, fg := t.Accent, t.AccentText
+	if disabled {
+		bg, fg = t.TextMuted.Alpha(0.16), t.TextMuted
+	} else if btn.Pressed() {
+		bg = t.Accent.Mix(ui.RGB(0, 0, 0), 0.14)
+	}
+	btn.Background(bg)
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(15).FontWeight(600).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
+	})
+	return btn
+}
+
+// MaterialTonalButton draws a full-width Material 3 tonal action button.
+func MaterialTonalButton(c *ui.Context, label string, danger, disabled bool) ui.Element {
+	t := c.Theme()
+	col := t.Accent
+	if danger {
+		col = t.Danger
+	}
+	if disabled {
+		col = t.TextMuted
+	}
+	bgAlpha := float32(0.12)
+	if t.Dark {
+		bgAlpha = 0.18
+	}
+	btn := ui.ButtonBase(c.Key("m3tonal:"+label)).FillWidth().MinWidth(0).MinHeight(48).PaddingX(16).Radius(14).Center().
+		Label(label).Disabled(disabled).Cursor(ui.CursorPointer)
+	if disabled {
+		btn.Background(t.TextMuted.Alpha(0.12)).Border(1, t.Border.Alpha(0.60))
+	} else {
+		if btn.Pressed() {
+			bgAlpha = 0.24
+		}
+		btn.Background(col.Alpha(bgAlpha)).Border(1, col.Alpha(0.24))
+	}
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(15).FontWeight(600).TextColor(col).SingleLine().Shrink(1).MinWidth(0)
+	})
+	return btn
+}
+
+// MaterialSwitchRow draws a full-row tappable Material 3 switch row backed by ui.SwitchBase.
+func MaterialSwitchRow(c *ui.Context, key, label, desc string, on *bool, disabled bool) bool {
+	t := c.Theme()
+	row := ui.SwitchBase(c.Key("sw:"+key), on).Row().FillWidth().MinWidth(0).MinHeight(54).
+		Padding(12, 16).Gap(12).AlignItems(ui.Center).Justify(ui.Start).
+		Label(label).Disabled(disabled).Cursor(ui.CursorPointer)
+	if row.Pressed() && !disabled {
 		row.Background(t.SurfaceHover)
 	}
-	row.Children(func() { ui.Text(c, label).FontSize(15).TextColor(col) })
-	return row
+	if Reveal(row, label) {
+		row.Background(t.Accent.Alpha(0.12))
+	}
+	target := float32(0)
+	if *on {
+		target = 1
+	}
+	pos := row.Animate("knob", target, 150*time.Millisecond)
+	row.Children(func() {
+		ui.Column(c).Gap(3).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+			lbl := ui.Text(c, label).FontSize(15).FontWeight(500)
+			if disabled {
+				lbl.TextColor(t.TextMuted)
+			}
+			if desc != "" {
+				ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted)
+			}
+		})
+		ui.Box(c).Size(48, 28).Radius(14).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+			offTrack := t.SurfaceHover.Mix(t.Border, 0.55)
+			onTrack := t.Accent
+			if disabled {
+				offTrack = offTrack.Alpha(0.50)
+				onTrack = onTrack.Alpha(0.42)
+			}
+			trackCol := offTrack.Mix(onTrack, pos)
+			p.Fill(r, trackCol, r.H/2)
+			if pos < 0.99 {
+				borderCol := t.TextMuted.Alpha(0.55 * (1 - pos))
+				if disabled {
+					borderCol = borderCol.Alpha(0.50)
+				}
+				p.Stroke(r, borderCol, r.H/2, 1.5)
+			}
+			d := 16 + 4*pos
+			pad := (r.H - d) / 2
+			cx := pad + d/2 + pos*(r.W-r.H)
+			knob := ui.Rect{X: r.X + cx - d/2, Y: r.Y + (r.H-d)/2, W: d, H: d}
+			knobCol := t.TextMuted.Mix(t.AccentText, pos)
+			if disabled {
+				knobCol = knobCol.Alpha(0.75)
+			}
+			p.Fill(knob, knobCol, d/2)
+		})
+	})
+	return row.Changed()
 }
 
 // SearchBar is a phone's search field: the system's look, a tinted
 // rounded bar with no border, 36 pt high, the width it is given.
 func SearchBar(c *ui.Context, key string, text *string, placeholder, label string) ui.Element {
 	t := c.Theme()
-	return ui.SearchField(c.Key(key), text).Placeholder(placeholder).Label(label).
+	sb := ui.SearchField(c.Key(key), text).Placeholder(placeholder).Label(label).
 		Height(36).Radius(10).Border(0, ui.Transparent).Background(t.TextMuted.Alpha(0.12)).Grow(1).Shrink(1).MinWidth(0)
+	if Material() {
+		sb.Height(44).Radius(22).Background(t.Surface).Border(1, t.Border.Alpha(0.65))
+	}
+	return sb
 }

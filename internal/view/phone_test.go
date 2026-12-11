@@ -1141,9 +1141,34 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 	if got := api.Settings().Android.AppProxyPackages; len(got) != 0 {
 		t.Fatalf("expected AppProxyPackages cleared, got %v", got)
 	}
+	// Verify per-app proxy search + cache invalidation + draft toggle.
+	phoneClick(t, tt, i18n.T("搜索应用"))
+	tt.Type("YouTube")
+	tt.Frame()
+	if !tt.HasText("YouTube") || tt.HasText("Chrome") {
+		t.Fatalf("expected only YouTube filtered in app proxy search, got %q", tt.Texts())
+	}
+	phoneClick(t, tt, "com.google.android.youtube")
+	if !tt.HasText(i18n.Tf("应用更改（已选 %d）", 1)) {
+		t.Fatalf("expected draft apply button after selecting YouTube: %q", tt.Texts())
+	}
+	phoneClick(t, tt, i18n.T("放弃"))
+	// Clear search query to verify cached list restores Chrome.
+	phoneClick(t, tt, "Clear")
+	tt.Frame()
+	if !tt.HasText("Chrome") {
+		t.Fatalf("expected Chrome restored after clearing search query: %q", tt.Texts())
+	}
 
 	// 3. Notification & Battery controls in 设置 › 常规.
 	s.phoneHub = false
+	s.navigate(env.Settings, "advanced")
+	tt.Frame()
+	tt.Frame()
+	// Top bar title on Material pushed pages sits beside the back button (no 88pt iOS gap).
+	if hdr, ok := tt.Find(i18n.T("高级")); !ok || hdr.X > 80 || hdr.Y >= 105 {
+		t.Fatalf("expected Material pushed title near back button (X <= 80, Y < 105), got ok=%v bounds=%+v", ok, hdr)
+	}
 	s.navigate(env.Settings, "general")
 	tt.Frame()
 	for _, want := range []string{"通知栏实时速度", "电池策略", "保持后台唤醒锁", "系统电池优化", "请求忽略电池优化…"} {
@@ -1171,7 +1196,26 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 
 	s.navigate(env.Settings, "general")
 	tt.Frame()
-	clickSwitch(i18n.T("通知栏实时速度"))
+	// Verify MaterialSwitchRow is full-row tappable (scroll back into view, then tap on left label area).
+	var swNotify ui.AccessInfo
+	var swOK bool
+	for range 16 {
+		swNotify, swOK = tt.AccessByRole(ui.RoleSwitch, i18n.T("通知栏实时速度"))
+		if swOK && swNotify.Bounds.W > 0 && swNotify.Bounds.H > 0 && swNotify.Bounds.Y >= 110 {
+			break
+		}
+		tt.Scroll(195, 400, 0, -250)
+		tt.Advance(time.Second)
+		tt.Frame()
+	}
+	if !swOK || swNotify.Bounds.W < 250 {
+		t.Fatalf("expected full-width MaterialSwitchRow for 通知栏实时速度, got ok=%v bounds=%+v", swOK, swNotify.Bounds)
+	}
+	tt.FingerDown(swNotify.Bounds.X+24, swNotify.Bounds.Y+swNotify.Bounds.H/2)
+	tt.FingerUp(swNotify.Bounds.X+24, swNotify.Bounds.Y+swNotify.Bounds.H/2)
+	tt.Frame()
+	time.Sleep(30 * time.Millisecond)
+	tt.Frame()
 	s.navigate(env.Settings, "general")
 	tt.Frame()
 	clickSwitch(i18n.T("保持后台唤醒锁"))
@@ -1331,7 +1375,7 @@ func TestAndroidPhoneNoOverflowAndDayNight(t *testing.T) {
 			tt.Frame()
 			checkBounds(prefix+"/settings-hub", false)
 
-			for _, sec := range []string{"general", "proxy", "proxy:app-proxy", "dns", "sniffer", "override", "kernel", "advanced"} {
+			for _, sec := range []string{"general", "proxy", "proxy:app-proxy", "dns", "sniffer", "override", "kernel", "advanced", "sync"} {
 				s.phoneHub = false
 				s.navigate(env.Settings, sec)
 				tt.Frame()

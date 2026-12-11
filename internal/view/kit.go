@@ -68,21 +68,21 @@ func (k kit) Section(c *ui.Context, title, note string, body func()) {
 	materialPhone := k.phone && env.Material()
 	sec := ui.Column(c).Gap(6).Shrink(0)
 	if materialPhone {
-		sec.FillWidth().MinWidth(0)
+		sec.Gap(8).FillWidth().MinWidth(0)
 	}
 	lit := env.Reveal(sec, title) // a jump from the global search (env/reveal.go)
 	sec.Children(func() {
 		if title != "" || note != "" {
 			if materialPhone {
-				ui.Column(c).Gap(2).Padding(0, 4).FillWidth().MinWidth(0).Children(func() {
+				ui.Column(c).Gap(2).Padding(0, 8).FillWidth().MinWidth(0).Children(func() {
 					if title != "" {
-						tx := ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine().MinWidth(0)
+						tx := ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(t.Accent).SingleLine().MinWidth(0)
 						if lit {
 							tx.TextColor(t.Accent)
 						}
 					}
 					if note != "" {
-						ui.Text(c, note).FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+						ui.Text(c, note).FontSize(12).TextColor(t.TextMuted).MinWidth(0)
 					}
 				})
 			} else {
@@ -105,7 +105,7 @@ func (k kit) Section(c *ui.Context, title, note string, body func()) {
 			// surface on the background, 12 pt corners.
 			box.Border(0, ui.Transparent).Radius(env.PhoneRadius)
 			if materialPhone {
-				box.FillWidth().MinWidth(0)
+				box.FillWidth().MinWidth(0).Radius(16).Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark))).Dividers(0.5, env.MaterialDividerColor(t)) // design-ok: Android Material 3 手机端规范
 			}
 		}
 		box.Children(body)
@@ -131,7 +131,7 @@ func (k kit) Row(c *ui.Context, label, desc string, control func()) {
 		// label into a column of a word a line.
 		row.MinHeight(env.TouchSize).Padding(8, 14).Wrap().GapY(8) // design-ok: 手机行内边距按 phone-ui.md
 		if materialPhone {
-			row.FillWidth().MinWidth(0)
+			row.FillWidth().MinWidth(0).MinHeight(52).Padding(12, 16) // design-ok: Android Material 3 手机端规范
 		}
 	}
 	if env.Reveal(row, label) {
@@ -142,7 +142,7 @@ func (k kit) Row(c *ui.Context, label, desc string, control func()) {
 		if k.phone {
 			lc.Grow(1).Basis(phoneLabelWidth)
 			if materialPhone {
-				lc.MinWidth(0)
+				lc.Gap(3).MinWidth(0) // design-ok: Android Material 3 手机端规范
 			}
 		}
 		size, small := float32(13), float32(11)
@@ -150,7 +150,10 @@ func (k kit) Row(c *ui.Context, label, desc string, control func()) {
 			size, small = 15, 12
 		}
 		lc.Children(func() {
-			ui.Text(c, label).FontSize(size)
+			tx := ui.Text(c, label).FontSize(size)
+			if materialPhone {
+				tx.FontWeight(500)
+			}
 			if desc != "" {
 				ui.Text(c, desc).FontSize(small).TextColor(t.TextMuted)
 			}
@@ -199,7 +202,11 @@ func (k kit) Banner(c *ui.Context, kind, msg string, actions func()) {
 	b := ui.Row(c).Gap(10).Padding(8, 12).Radius(8).Background(col.Alpha(0.10)).Border(1, col.Alpha(0.35)).
 		AlignItems(ui.Center).Shrink(0).Role(ui.RoleStatus)
 	if materialPhone {
-		b.FillWidth().MinWidth(0).Wrap().GapY(8)
+		bgAlpha := float32(0.08)
+		if t.Dark {
+			bgAlpha = 0.16
+		}
+		b.FillWidth().MinWidth(0).Wrap().GapY(8).Radius(14).Padding(12, 14).Background(col.Alpha(bgAlpha)).Border(1, col.Alpha(0.28)) // design-ok: Android Material 3 手机端规范
 	}
 	b.Children(func() {
 		ui.Box(c).TextColor(col).Shrink(0).Children(func() { k.Icon(c, icon, 16) })
