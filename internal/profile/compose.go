@@ -249,8 +249,8 @@ func (c *composer) restoreAttribution(a *attribution, layer string) {
 //     original node, as written;
 //   - mappings get back their key order, keys the script added follow in its
 //     own order;
-//   - sequence items pair by position when the length is kept, else by
-//     content, so an item that is still there keeps its form.
+//   - sequence items pair by name, then by content, then by position, so an
+//     item that is still there keeps its form wherever the script moved it.
 func restoreOrder(after, before *yaml.Node) {
 	b := deref(before)
 	if after == nil || b == nil || after.Kind == yaml.AliasNode {
@@ -283,25 +283,102 @@ func restoreOrder(after, before *yaml.Node) {
 			restoreOrder(after.Content[i+1], mapGet(b, after.Content[i].Value))
 		}
 	case yaml.SequenceNode:
-		if len(after.Content) == len(b.Content) {
-			for i := range after.Content {
-				restoreOrder(after.Content[i], b.Content[i])
-			}
-			return
-		}
-		pool := map[string][]*yaml.Node{}
-		for _, item := range b.Content {
-			fp := fingerprint(item)
-			pool[fp] = append(pool[fp], item)
-		}
-		for _, item := range after.Content {
-			fp := fingerprint(item)
-			if list := pool[fp]; len(list) > 0 {
-				pool[fp] = list[1:]
-				restoreOrder(item, list[0])
-			}
+		// Pair the items by name first (a proxy or a group carries a unique
+		// one): a script that reorders them keeps each item's own spelling.
+		afterRest, beforeRest := pairByName(after, b)
+		// Then pair what is left by content: a script that unshifts a new item
+		// into a list without names (rules, a scalar list) moves every index,
+		// and pairing by position would rewrite the items it never touched
+		// (012345 would come back as 5349).
+		afterRest, beforeRest = pairByFingerprint(afterRest, beforeRest)
+		// What still is left is paired in order, so an item the script renamed
+		// still comes back from its original when another one was added.
+		for i := 0; i < len(afterRest) && i < len(beforeRest); i++ {
+			restoreOrder(afterRest[i], beforeRest[i])
 		}
 	}
+}
+
+// pairByName restores in place the items of after whose name matches an item of
+// before, and returns the items neither side paired, in their own order. A name
+// matches at most once per item, so a script that duplicated an item restores
+// only the first of the copies.
+func pairByName(after, before *yaml.Node) ([]*yaml.Node, []*yaml.Node) {
+	byName := map[string][]*yaml.Node{}
+	for _, item := range before.Content {
+		if name := itemName(item); name != "" {
+			byName[name] = append(byName[name], item)
+		}
+	}
+	used := map[*yaml.Node]bool{}
+	var afterRest []*yaml.Node
+	for _, item := range after.Content {
+		name := itemName(item)
+		list := byName[name]
+		if len(list) == 0 {
+			afterRest = append(afterRest, item)
+			continue
+		}
+		byName[name] = list[1:]
+		used[list[0]] = true
+		restoreOrder(item, list[0])
+	}
+	var beforeRest []*yaml.Node
+	for _, item := range before.Content {
+		if !used[item] {
+			beforeRest = append(beforeRest, item)
+		}
+	}
+	return afterRest, beforeRest
+}
+
+// pairByFingerprint restores in place the items of after whose content matches
+// an item of before, and returns the items neither side paired, in their own
+// order. Two items that read back the same are interchangeable, so a match
+// keeps its own spelling wherever the script moved it.
+func pairByFingerprint(after, before []*yaml.Node) ([]*yaml.Node, []*yaml.Node) {
+	if len(after) == 0 || len(before) == 0 {
+		return after, before
+	}
+	byPrint := map[string][]*yaml.Node{}
+	for _, item := range before {
+		key := fingerprint(item)
+		byPrint[key] = append(byPrint[key], item)
+	}
+	used := map[*yaml.Node]bool{}
+	var afterRest []*yaml.Node
+	for _, item := range after {
+		key := fingerprint(item)
+		list := byPrint[key]
+		if len(list) == 0 {
+			afterRest = append(afterRest, item)
+			continue
+		}
+		byPrint[key] = list[1:]
+		used[list[0]] = true
+		restoreOrder(item, list[0])
+	}
+	var beforeRest []*yaml.Node
+	for _, item := range before {
+		if !used[item] {
+			beforeRest = append(beforeRest, item)
+		}
+	}
+	return afterRest, beforeRest
+}
+
+// itemName returns the value of a mapping item's "name" key, and "" for any
+// other node: only mappings are paired by name, lists of scalars keep their
+// order.
+func itemName(n *yaml.Node) string {
+	n = deref(n)
+	if n == nil || n.Kind != yaml.MappingNode {
+		return ""
+	}
+	if v := mapGet(n, "name"); v != nil && v.Kind == yaml.ScalarNode {
+		return v.Value
+	}
+	return ""
 }
 
 // hasAlias reports whether an alias node (or a merge key) occurs under n.
