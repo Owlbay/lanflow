@@ -190,12 +190,12 @@ func (p *Page) phoneView(c *ui.Context, st model.Status, px model.ProxySnapshot)
 	if names == nil {
 		names = groupNames(px)
 	}
-	now := ""
+	now, fixed := "", ""
 	var nodes []string
 	chain, isChain := p.chainByName[g.Name]
 	inForce := false
 	if have {
-		now = p.groupNow(g)
+		now, fixed = p.groupState(g)
 		inForce = isChain && len(g.All) == 1 && profile.IsChainClone(g.All[0])
 		if !inForce {
 			nodes = p.filterNodes(g, px)
@@ -225,12 +225,12 @@ func (p *Page) phoneView(c *ui.Context, st model.Status, px model.ProxySnapshot)
 	list := ui.List(c.Key("phone-list"), ls, n, func(i int) {
 		switch {
 		case i == 0:
-			p.phoneHead(c, st, px, groups, g, have, now, len(nodes), inForce, chain, isChain)
+			p.phoneHead(c, st, px, groups, g, have, now, fixed, len(nodes), inForce, chain, isChain)
 		case i <= rows:
 			ui.Row(c).Padding(0, env.PhoneGap, 10, env.PhoneGap).Gap(10).AlignItems(ui.Stretch).Children(func() {
 				row := nodes[(i-1)*phoneCols : min(i*phoneCols, len(nodes))]
 				for _, name := range row {
-					p.phoneCard(c, g, name, now, selectable, px, names)
+					p.phoneCard(c, g, name, now, fixed, selectable, px, names)
 				}
 				for range phoneCols - len(row) {
 					ui.Box(c).Grow(1).Basis(0)
@@ -249,7 +249,7 @@ func (p *Page) phoneView(c *ui.Context, st model.Status, px model.ProxySnapshot)
 
 // phoneHead is the list's first row: the large title, the search field,
 // the direct mode's banner, the group pills and the summary line.
-func (p *Page) phoneHead(c *ui.Context, st model.Status, px model.ProxySnapshot, groups []model.ProxyGroup, g model.ProxyGroup, have bool, now string, count int, inForce bool, chain model.ProxyChain, isChain bool) {
+func (p *Page) phoneHead(c *ui.Context, st model.Status, px model.ProxySnapshot, groups []model.ProxyGroup, g model.ProxyGroup, have bool, now, fixed string, count int, inForce bool, chain model.ProxyChain, isChain bool) {
 	t := c.Theme()
 	k := p.e.Kit
 	pad := func(body func()) { ui.Column(c).PaddingX(env.PhoneGap).Gap(8).Children(body) }
@@ -309,10 +309,26 @@ func (p *Page) phoneHead(c *ui.Context, st model.Status, px model.ProxySnapshot,
 			}
 			if g.Type != model.GroupSelect && !isChain && p.query == "" {
 				info = groupTypeName(g.Type) + " · " + info
+				if g.CanFix() && fixed != "" {
+					info += " · " + i18n.T("已固定")
+				}
 			}
 			infoTxt := ui.Text(c, info).FontSize(13).TextColor(t.TextMuted).MaxLines(2)
 			if env.Material() {
 				infoTxt.MinWidth(0)
+			}
+			// 固定节点可能被搜索或「隐藏超时节点」过滤掉，组级入口保证总能取消固定。
+			if g.CanFix() && fixed != "" && !isChain {
+				label := i18n.Tf("取消固定（%s）", fixed)
+				unfix := ui.ButtonBase(c.Key("phone-unfix")).Row().Height(env.TouchSize).PaddingX(12).Gap(6).AlignItems(ui.Center).
+					Radius(env.PhoneRadius).Background(t.Accent.Alpha(0.12)).TextColor(t.Accent).Label(label).Cursor(ui.CursorPointer)
+				unfix.Children(func() {
+					k.Icon(c, "pin", 14)
+					ui.Text(c, label).FontSize(14).FontWeight(500).SingleLine().Shrink(1).MinWidth(0)
+				})
+				if unfix.Clicked() {
+					p.unfix(g.Name)
+				}
 			}
 			if inForce {
 				ui.Column(c).Radius(env.PhoneRadius).Background(t.Surface).Padding(4, 0).Children(func() {
@@ -397,7 +413,7 @@ func (p *Page) phoneFoot(c *ui.Context, px model.ProxySnapshot, empty bool) {
 // phoneCard draws one member as a card: its name over its protocol and
 // delay. A tap on a select group's card chooses it; a long press offers
 // testing it, chains and, for a manual node, editing.
-func (p *Page) phoneCard(c *ui.Context, g model.ProxyGroup, n, now string, selectable bool, px model.ProxySnapshot, names map[string]bool) {
+func (p *Page) phoneCard(c *ui.Context, g model.ProxyGroup, n, now, fixed string, selectable bool, px model.ProxySnapshot, names map[string]bool) {
 	t := c.Theme()
 	k := p.e.Kit
 	pr := px.Proxies[n]
@@ -412,18 +428,23 @@ func (p *Page) phoneCard(c *ui.Context, g model.ProxyGroup, n, now string, selec
 	}
 	card.Column().Grow(1).Basis(0).Shrink(1).MinWidth(0).MinHeight(phoneCardH).Padding(10, 12).Gap(6).
 		Radius(env.PhoneRadius).Background(t.Surface).AlignItems(ui.Stretch).
-		ContextMenu(func(m *ui.Menu) { p.phoneCardMenu(c, m, g, n, builtin, isGroup, px, names) })
+		ContextMenu(func(m *ui.Menu) { p.phoneCardMenu(c, m, g, n, fixed, builtin, isGroup, px, names) })
 	if env.Material() {
 		card.Clip().Radius(14)
 	}
 	pressed := selectable && card.Pressed()
 	card.Children(func() {
-		if p.isPinned(n) {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				p.pinBadge(c)
-				nTxt := ui.Text(c, n).FontSize(14).FontWeight(500).MaxLines(2).Shrink(1)
+		if p.isPinned(n) || g.CanFix() {
+			ui.Row(c).Gap(4).AlignItems(ui.Start).Children(func() {
+				if p.isPinned(n) {
+					p.pinBadge(c)
+				}
+				nTxt := ui.Text(c, n).FontSize(14).FontWeight(500).MaxLines(2).Grow(1).Shrink(1)
 				if env.Material() {
 					nTxt.MinWidth(0)
+				}
+				if g.CanFix() {
+					p.fixButton(c, g, n, fixed, 13)
 				}
 			})
 		} else {
@@ -480,7 +501,22 @@ func (p *Page) phoneCard(c *ui.Context, g model.ProxyGroup, n, now string, selec
 }
 
 // phoneCardMenu is a card's long press menu.
-func (p *Page) phoneCardMenu(c *ui.Context, m *ui.Menu, g model.ProxyGroup, n string, builtin, isGroup bool, px model.ProxySnapshot, names map[string]bool) {
+func (p *Page) phoneCardMenu(c *ui.Context, m *ui.Menu, g model.ProxyGroup, n, fixed string, builtin, isGroup bool, px model.ProxySnapshot, names map[string]bool) {
+	if g.CanFix() {
+		isFixed := fixed != "" && n == fixed
+		fixLabel := i18n.T("固定选择此节点")
+		if isFixed {
+			fixLabel = i18n.T("取消固定")
+		}
+		if m.Item(fixLabel).Chosen() {
+			if isFixed {
+				p.unfix(g.Name)
+			} else {
+				p.fix(g.Name, n)
+			}
+		}
+		m.Separator()
+	}
 	pinLabel := i18n.T("收藏置顶")
 	if p.isPinned(n) {
 		pinLabel = i18n.T("取消置顶")

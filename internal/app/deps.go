@@ -37,6 +37,7 @@ type ctrlClient interface {
 	UpdateGeo(ctx context.Context) error
 	Proxies(ctx context.Context) (map[string]controller.Proxy, error)
 	SelectProxy(ctx context.Context, group, name string) error
+	UnfixProxy(ctx context.Context, group string) error
 	ProxyDelay(ctx context.Context, name, url string, timeout time.Duration) (int, error)
 	GroupDelay(ctx context.Context, group, url string, timeout time.Duration) (map[string]int, error)
 	Rules(ctx context.Context) ([]controller.Rule, error)

@@ -803,10 +803,13 @@ func (f *Fake) SelectProxy(group, name string) error {
 	return f.do(func() error {
 		for i, g := range f.px.Groups {
 			if g.Name == group {
-				if g.Type != model.GroupSelect {
+				if g.Type != model.GroupSelect && !g.CanFix() {
 					return errors.New(i18n.T("该代理组不能手动选择"))
 				}
 				f.px.Groups[i].Now = name
+				if g.CanFix() {
+					f.px.Groups[i].Fixed = name
+				}
 				if f.set.DisconnectOnSwitch {
 					kept := f.conns[:0]
 					for _, c := range f.conns {
@@ -816,6 +819,22 @@ func (f *Fake) SelectProxy(group, name string) error {
 					}
 					f.conns = kept
 				}
+				return nil
+			}
+		}
+		return fmt.Errorf(i18n.T("找不到代理组「%s」"), group)
+	}, app.TopicProxies, app.TopicExits, app.TopicConns)
+}
+
+// UnfixProxy 取消非 selector 分组的固定节点，恢复自动选择。
+func (f *Fake) UnfixProxy(group string) error {
+	return f.do(func() error {
+		for i, g := range f.px.Groups {
+			if g.Name == group {
+				if !g.CanFix() {
+					return errors.New(i18n.T("该代理组不支持取消固定"))
+				}
+				f.px.Groups[i].Fixed = ""
 				return nil
 			}
 		}

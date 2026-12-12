@@ -237,17 +237,44 @@ func (s *Server) prepareUndo(method string, args []reflect.Value) undoPrep {
 		}
 	case method == "SelectProxy":
 		group := argString(args, 0)
-		prev := ""
+		prev, prevFixed := "", ""
+		canFix := false
 		for _, g := range api.Proxies().Groups {
 			if g.Name == group {
 				prev = g.Now
+				prevFixed = g.Fixed
+				canFix = g.CanFix()
 			}
+		}
+		// 非 selector 分组（url-test/fallback）原本未固定时，撤销应调用 UnfixProxy 恢复自动选择，
+		// 避免再次 SelectProxy 把原自动选中的节点强行固定住。
+		if canFix && prevFixed == "" {
+			return func([]any) (func() (string, error), string) {
+				return plain(func() error { return api.UnfixProxy(group) }), fmt.Sprintf("取消「%s」固定节点，恢复自动选择", group)
+			}
+		}
+		if canFix && prevFixed != "" {
+			prev = prevFixed
 		}
 		if prev == "" {
 			return nil
 		}
 		return func([]any) (func() (string, error), string) {
 			return plain(func() error { return api.SelectProxy(group, prev) }), fmt.Sprintf("「%s」改回「%s」", group, prev)
+		}
+	case method == "UnfixProxy":
+		group := argString(args, 0)
+		prevFixed := ""
+		for _, g := range api.Proxies().Groups {
+			if g.Name == group {
+				prevFixed = g.Fixed
+			}
+		}
+		if prevFixed == "" {
+			return nil
+		}
+		return func([]any) (func() (string, error), string) {
+			return plain(func() error { return api.SelectProxy(group, prevFixed) }), fmt.Sprintf("「%s」恢复固定到「%s」", group, prevFixed)
 		}
 	case method == "UseSubscription":
 		prev := api.Status().CurrentSubscription

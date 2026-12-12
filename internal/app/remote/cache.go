@@ -232,6 +232,7 @@ func (c *readCache) touchLookupLocked(key string) {
 // Actions not listed here fall back to clear().
 var actionTopics = map[string][]app.Topic{
 	"SelectProxy":          {app.TopicProxies, app.TopicExits, app.TopicStatus},
+	"UnfixProxy":           {app.TopicProxies, app.TopicExits, app.TopicStatus},
 	"TestDelay":            {app.TopicProxies},
 	"TestGroupDelays":      {app.TopicProxies},
 	"TestAllDelays":        {app.TopicProxies},

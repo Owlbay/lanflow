@@ -456,3 +456,66 @@ func TestConsentTimesOutWhenPromptHangs(t *testing.T) {
 		t.Fatalf("waited %s", d)
 	}
 }
+
+// TestAutoGroupFixUnfixUndo 验证自动选择分组通过 RPC 固定与取消固定后的撤销行为：
+// 未固定 -> 固定 A -> 撤销恢复未固定；已固定 A -> 固定 B -> 撤销恢复固定 A；
+// 已固定 A -> 取消固定 -> 撤销恢复固定 A。
+func TestAutoGroupFixUnfixUndo(t *testing.T) {
+	h := start(t, nil)
+	c := h.dial(t, "ctl", false)
+	findAuto := func() model.ProxyGroup {
+		for _, g := range h.fake.Proxies().Groups {
+			if g.Name == "自动选择" {
+				return g
+			}
+		}
+		t.Fatal("自动选择 group missing")
+		return model.ProxyGroup{}
+	}
+
+	// 1. 原本未固定 -> 固定到「东京 03」-> 撤销应恢复为未固定（自动选择），而不是固定到旧节点。
+	if g := findAuto(); g.Fixed != "" {
+		t.Fatalf("initial fixed = %q, want empty", g.Fixed)
+	}
+	if err := c.SelectProxy("自动选择", "东京 03"); err != nil {
+		t.Fatalf("fix auto group: %v", err)
+	}
+	if g := findAuto(); g.Fixed != "东京 03" {
+		t.Fatalf("after fix: fixed = %q, want 东京 03", g.Fixed)
+	}
+	var u rpc.UndoResult
+	if err := c.Conn().CallAPI(context.Background(), "Undo", nil, &u); err != nil {
+		t.Fatalf("undo first fix: %v", err)
+	}
+	if g := findAuto(); u.Method != "SelectProxy" || g.Fixed != "" {
+		t.Fatalf("after undo first fix: undo=%+v fixed=%q, want empty", u, g.Fixed)
+	}
+
+	// 2. 固定到「香港 01」-> 改为固定「东京 03」-> 撤销应恢复固定「香港 01」。
+	if err := c.SelectProxy("自动选择", "香港 01"); err != nil {
+		t.Fatalf("fix 香港 01: %v", err)
+	}
+	if err := c.SelectProxy("自动选择", "东京 03"); err != nil {
+		t.Fatalf("fix 东京 03: %v", err)
+	}
+	if err := c.Conn().CallAPI(context.Background(), "Undo", nil, &u); err != nil {
+		t.Fatalf("undo switch fix: %v", err)
+	}
+	if g := findAuto(); u.Method != "SelectProxy" || g.Fixed != "香港 01" {
+		t.Fatalf("after undo switch fix: undo=%+v fixed=%q, want 香港 01", u, g.Fixed)
+	}
+
+	// 3. 取消固定 -> 撤销应恢复固定「香港 01」。
+	if err := c.UnfixProxy("自动选择"); err != nil {
+		t.Fatalf("UnfixProxy: %v", err)
+	}
+	if g := findAuto(); g.Fixed != "" {
+		t.Fatalf("after unfix: fixed = %q, want empty", g.Fixed)
+	}
+	if err := c.Conn().CallAPI(context.Background(), "Undo", nil, &u); err != nil {
+		t.Fatalf("undo unfix: %v", err)
+	}
+	if g := findAuto(); u.Method != "UnfixProxy" || g.Fixed != "香港 01" {
+		t.Fatalf("after undo unfix: undo=%+v fixed=%q, want 香港 01", u, g.Fixed)
+	}
+}

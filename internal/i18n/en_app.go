@@ -318,6 +318,7 @@ func init() {
 			// internal/app/proxies.go
 			"内核未启动。请先启动内核。":     "The core is not running. Start it first.",
 			"切换「%s」到「%s」失败：%v":  "Failed to switch “%s” to “%s”: %v",
+			"取消「%s」固定节点失败：%v":   "Failed to unfix node in “%s”: %v",
 			"没有找到代理组「%s」":       "Proxy group “%s” not found",
 			"没有找到代理集合「%s」":      "Proxy provider “%s” not found",
 			"更新代理集合「%s」失败：%v":   "Failed to update proxy provider “%s”: %v",

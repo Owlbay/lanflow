@@ -79,9 +79,10 @@ type Page struct {
 	// it synchronous.
 	decode func(fn func())
 
-	mu      sync.Mutex
-	pending map[string]string // optimistic selection by group
-	testing bool              // 全部测速 running
+	mu           sync.Mutex
+	pending      map[string]string // optimistic selection by group
+	pendingFixed map[string]string // 非 selector 分组乐观固定状态（key 存在且值为 "" 表示取消固定中）
+	testing      bool              // 全部测速 running
 	// iconGen is incremented by Hidden() so in-flight decode goroutines
 	// discard stale results instead of re-populating iconDone while hidden.
 	iconGen uint64
@@ -94,7 +95,7 @@ type Page struct {
 
 // New returns the page.
 func New(e *env.Env) *Page {
-	return &Page{e: e, open: map[string]bool{}, openInit: map[string]bool{}, pinned: map[string]bool{}, pending: map[string]string{},
+	return &Page{e: e, open: map[string]bool{}, openInit: map[string]bool{}, pinned: map[string]bool{}, pending: map[string]string{}, pendingFixed: map[string]string{},
 		filterCache: map[string]groupFilterEntry{},
 		icons:       map[string]ui.ImageSource{}, iconFail: map[string]bool{}, lists: map[string]*ui.ListState{},
 		iconBusy: map[string]bool{}, iconDone: map[string]image.Image{}, decode: func(fn func()) { go fn() },
@@ -449,6 +450,22 @@ func (p *Page) stoppedManualSection(c *ui.Context, nodes []model.ManualNode) {
 	})
 }
 
+// groupState 返回代理组当前的生效节点与固定节点，合并乐观 pending 状态。
+func (p *Page) groupState(g model.ProxyGroup) (now, fixed string) {
+	p.mu.Lock()
+	pendingNow := p.pending[g.Name]
+	pf, hasPF := p.pendingFixed[g.Name]
+	p.mu.Unlock()
+	now, fixed = g.Now, g.Fixed
+	if pendingNow != "" {
+		now = pendingNow
+	}
+	if hasPF {
+		fixed = pf
+	}
+	return now, fixed
+}
+
 // pick selects a node: optimistic until the core confirms.
 func (p *Page) pick(group, name string) {
 	p.mu.Lock()
@@ -461,6 +478,48 @@ func (p *Page) pick(group, name string) {
 		p.mu.Unlock()
 		return err
 	}, i18n.Tf("已切换到 %s", name))
+}
+
+// fix 强制固定非 selector 分组使用指定节点（乐观更新直到内核确认）。
+func (p *Page) fix(group, name string) {
+	p.mu.Lock()
+	if p.pendingFixed == nil {
+		p.pendingFixed = map[string]string{}
+	}
+	p.pending[group] = name
+	p.pendingFixed[group] = name
+	p.mu.Unlock()
+	p.e.Run(func() error {
+		err := p.e.API.SelectProxy(group, name)
+		p.mu.Lock()
+		if p.pending[group] == name {
+			delete(p.pending, group)
+		}
+		if p.pendingFixed[group] == name {
+			delete(p.pendingFixed, group)
+		}
+		p.mu.Unlock()
+		return err
+	}, i18n.Tf("已固定到 %s", name))
+}
+
+// unfix 取消非 selector 分组的固定节点，恢复自动选择。
+func (p *Page) unfix(group string) {
+	p.mu.Lock()
+	if p.pendingFixed == nil {
+		p.pendingFixed = map[string]string{}
+	}
+	p.pendingFixed[group] = ""
+	p.mu.Unlock()
+	p.e.Run(func() error {
+		err := p.e.API.UnfixProxy(group)
+		p.mu.Lock()
+		if pf, ok := p.pendingFixed[group]; ok && pf == "" {
+			delete(p.pendingFixed, group)
+		}
+		p.mu.Unlock()
+		return err
+	}, i18n.T("已取消固定，恢复自动选择"))
 }
 
 func (p *Page) testAll() {

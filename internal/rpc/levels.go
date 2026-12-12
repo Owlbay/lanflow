@@ -48,6 +48,7 @@ var methodLevels = map[string]Level{
 
 	// ---- proxies ----
 	"SelectProxy":         LevelWrite,
+	"UnfixProxy":          LevelWrite,
 	"TestGroupDelay":      LevelRead,
 	"TestProxyDelay":      LevelRead,
 	"TestAllDelays":       LevelRead,

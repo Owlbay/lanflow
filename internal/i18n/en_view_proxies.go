@@ -184,8 +184,18 @@ func init() {
 			"以所在代理组为入口新建链路…":                 "New Chain Entering Through This Group…",
 			"订阅提供方的节点不能直接做入口，已改用它所在的代理组「%s」": "A proxy provider's node cannot be the entry itself; its group “%s” is used instead",
 			"链路已停用，命中它的流量被拒绝":                "Chain disabled: traffic matching it is rejected",
-			"视图":         "View",
-			"%s · 当前 %s": "%s · now %s",
+			"视图":             "View",
+			"%s · 当前 %s":     "%s · now %s",
+			"已固定":            "Fixed",
+			"固定选择此节点":        "Fix this node",
+			"固定选择 %s":        "Fix %s",
+			"取消固定":           "Unfix",
+			"取消固定，恢复自动选择":    "Unfix and resume auto selection",
+			"取消固定 %s":        "Unfix %s",
+			"已固定到 %s":        "Fixed to %s",
+			"已取消固定，恢复自动选择":   "Unfixed; resumed auto selection",
+			"取消固定（%s）":       "Unfix (%s)",
+			"已固定到 %s，点击取消固定": "Fixed to %s; click to unfix",
 		}
 	})
 }

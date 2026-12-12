@@ -28,6 +28,7 @@ func init() {
 			"测试该节点延迟":      "Test node latency",
 			"终端命令":         "Terminal Cmd",
 			"该代理组暂无节点":     "No nodes in this group",
+			"（已固定）":        " (fixed)",
 		}
 	})
 }

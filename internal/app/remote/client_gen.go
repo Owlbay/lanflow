@@ -181,6 +181,11 @@ func (cl *Client) SelectProxy(group string, name string) (err error) {
 	return
 }
 
+func (cl *Client) UnfixProxy(group string) (err error) {
+	err = cl.call("UnfixProxy", []any{group})
+	return
+}
+
 func (cl *Client) TestGroupDelay(group string) (err error) {
 	err = cl.call("TestGroupDelay", []any{group})
 	return

@@ -23,7 +23,7 @@ Names are the MCP tool names; `lanflow ctl` equivalents in brackets.
 **Change (asks the user the first time, audited, undoable)**
 
 The user answers in Lanflow: just this time, always, or deny. "Always" covers the small changes only.
-- `select_proxy` [`ctl proxies select <group> <node>`], `set_mode` [`ctl mode set rule|global|direct`], `set_main_group`.
+- `select_proxy` [`ctl proxies select <group> <node>`] — on a url-test / fallback group this fixes the node; `unfix_proxy` [`ctl proxies unfix <group>`] returns it to automatic selection. `set_mode` [`ctl mode set rule|global|direct`], `set_main_group`.
 - `save_custom_rule`, `delete_custom_rule`, `move_custom_rule` [`ctl rule add <TYPE> <payload> <target> [--dry-run]`].
 - `patch_settings` [`ctl config set <Path> <value> [--dry-run]`, `ctl config apply <file> [--dry-run]`] — change settings field by field, e.g. `{"Mode":"rule","Advanced":{"ipv6":true}}`; name fields as `settings` returns them, and send a list whole (it replaces the stored one; masked entries such as `user:***` stand for the stored ones). `dryRun: true` returns the diff only. Patching `TUN`/`TUNStack`/`TUNSetDNS`, `DNS.*`, `MixedPort` and the other ports, `AllowLAN` and the LAN address and authentication lists, `AutoSystemProxy` and `Advanced.pac*`, `Advanced.tun*`/`dns*`/`interfaceName`, `SSIDRules`/`SSIDDefaultSub` or the `Geo` database URLs is a high-impact change (below). `CorePath`, `CoreVersion`, `CoreChannel`, `CoreAutoInstall`, `DownloadMirror`, `WebDAV`, `Feedback` and `Sync` cannot be patched: the user sets those in Lanflow.
 - `update_subscription` / `update_all_subscriptions` [`ctl sub update [--all]`].

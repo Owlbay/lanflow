@@ -53,15 +53,17 @@ type trayPanel struct {
 	icons    map[string]ui.ImageSource
 	iconFail map[string]bool
 
-	mu           sync.Mutex
-	pendingCore  *bool
-	pendingProxy *bool
-	pendingTUN   *bool
-	pendingMode  *model.Mode
-	pendingGroup string
-	pendingNode  string
-	iconBusy     map[string]bool
-	iconDone     map[string]image.Image
+	mu              sync.Mutex
+	pendingCore     *bool
+	pendingProxy    *bool
+	pendingTUN      *bool
+	pendingMode     *model.Mode
+	pendingGroup    string
+	pendingNode     string
+	pendingFixGroup string
+	pendingFix      *string // 非 nil 表示托盘正在乐观固定（非空）或取消固定（空串）
+	iconBusy        map[string]bool
+	iconDone        map[string]image.Image
 }
 
 func newTrayPanel(tr *tray, h host) *trayPanel {
@@ -197,6 +199,7 @@ func (p *trayPanel) View(c *ui.Context) {
 	p.mu.Lock()
 	pc, pp, pt, pm := p.pendingCore, p.pendingProxy, p.pendingTUN, p.pendingMode
 	pGroup, pNode := p.pendingGroup, p.pendingNode
+	pFixGroup, pFix := p.pendingFixGroup, p.pendingFix
 	p.mu.Unlock()
 
 	c.Root().Background(ui.Transparent)
@@ -224,7 +227,7 @@ func (p *trayPanel) View(c *ui.Context) {
 			p.consentBanner(c, t, extra)
 		}
 		p.controlsCard(c, t, cardBg, cardBorder, st, set, capSt, pc, pp, pt, pm)
-		p.nodesCard(c, t, cardBg, cardBorder, st, px, set.CaptureEnabled || capSt.Enabled, len(extra) > 0, pGroup, pNode)
+		p.nodesCard(c, t, cardBg, cardBorder, st, px, set.CaptureEnabled || capSt.Enabled, len(extra) > 0, pGroup, pNode, pFixGroup, pFix)
 		p.subscriptionCard(c, t, cardBg, cardBorder, subs)
 		p.footer(c, t, st)
 	})
