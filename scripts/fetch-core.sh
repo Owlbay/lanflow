@@ -160,6 +160,32 @@ print(next((a.get("digest") or "" for a in r.get("assets",[]) if a.get("name")==
 
 is_sha256() { [[ "$1" =~ ^[0-9a-f]{64}$ ]]; }
 
+extract_zip() { # archive dest
+	mkdir -p "$2"
+	if command -v unzip >/dev/null 2>&1; then
+		unzip -q -o "$1" -d "$2"
+		return
+	fi
+	local src="$1" dst="$2"
+	if command -v cygpath >/dev/null 2>&1; then
+		src="$(cygpath -w "$src")"
+		dst="$(cygpath -w "$dst")"
+	fi
+	if command -v pwsh >/dev/null 2>&1; then
+		LANFLOW_ZIP="$src" LANFLOW_DEST="$dst" pwsh -NoProfile -Command 'Expand-Archive -LiteralPath $env:LANFLOW_ZIP -DestinationPath $env:LANFLOW_DEST -Force'
+		return
+	fi
+	if command -v powershell.exe >/dev/null 2>&1; then
+		LANFLOW_ZIP="$src" LANFLOW_DEST="$dst" powershell.exe -NoProfile -Command 'Expand-Archive -LiteralPath $env:LANFLOW_ZIP -DestinationPath $env:LANFLOW_DEST -Force'
+		return
+	fi
+	if python3 -I -c "" >/dev/null 2>&1; then
+		python3 -I -m zipfile -e "$src" "$dst"
+		return
+	fi
+	die "unzip, PowerShell, or python3 is required to extract $(basename "$1")"
+}
+
 # fetch_try URL DEST EXPECTED: download URL to DEST unless DEST already has
 # EXPECTED; returns 1 (DEST untouched) when the download does not match.
 fetch_try() {
@@ -206,8 +232,7 @@ gz)
 	gunzip -c "$ARCHIVE" >"$TMP/$OUT_NAME"
 	;;
 zip)
-	command -v unzip >/dev/null 2>&1 || die "unzip is required to extract $ASSET"
-	unzip -q -o "$ARCHIVE" -d "$TMP/unzip"
+	extract_zip "$ARCHIVE" "$TMP/unzip"
 	found="$(find "$TMP/unzip" -type f -name 'mihomo*.exe' | head -n 1)"
 	[ -n "$found" ] || die "no mihomo*.exe inside $ASSET"
 	mv "$found" "$TMP/$OUT_NAME"

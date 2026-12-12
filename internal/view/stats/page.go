@@ -277,7 +277,7 @@ func (p *Page) cards(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 		if phone {
 			col.Padding(8, 10)
 			if materialPhone {
-				col.MinWidth(0).Clip()
+				col.MinWidth(0).Clip().Radius(16).Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark))) // design-ok: Android Material 3 手机端规范
 			}
 		}
 		col.Children(func() {
@@ -325,7 +325,11 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	if st.Hourly {
 		title = i18n.T("今天（按小时）")
 	}
-	ui.Column(c).Gap(6).Padding(10, 12).Radius(10).Background(t.Surface).Border(1, t.Border).Grow(1).Children(func() {
+	chartCol := ui.Column(c).Gap(6).Padding(10, 12).Radius(10).Background(t.Surface).Border(1, t.Border).Grow(1)
+	if p.e.Phone && env.Material() {
+		chartCol.Radius(16).Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark))) // design-ok: Android Material 3 手机端规范
+	}
+	chartCol.Children(func() {
 		materialPhone := p.e.Phone && env.Material()
 		hdr := ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap()
 		if materialPhone {

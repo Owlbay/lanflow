@@ -147,6 +147,22 @@ func (p *Page) phoneFeedbackToken(c *ui.Context) {
 		}
 	})
 	phoneFoot(c, i18n.T("可选；以 Authorization: Bearer 发送，保存在本机的安全存储中"))
+	if env.Material() {
+		ui.Box(c).Margin(6, 0, 0, 0).FillWidth().Children(func() { // design-ok: Android Material 3 手机端规范
+			if env.MaterialPrimaryButton(c, i18n.T("保存"), strings.TrimSpace(f.token) == "").Clicked() {
+				save()
+			}
+		})
+		if info.TokenSet {
+			ui.Box(c).Margin(4, 0, 0, 0).FillWidth().Children(func() {
+				if env.MaterialTonalButton(c, i18n.T("清除令牌"), true, false).Clicked() {
+					p.sub = nil
+					e.Run(func() error { return e.API.SetFeedbackToken("") }, i18n.T("令牌已清除"))
+				}
+			})
+		}
+		return
+	}
 	phoneSpacer(c)
 	phoneGroup(c, func() {
 		if env.ActionRow(c, i18n.T("保存"), false, strings.TrimSpace(f.token) == "").Clicked() {

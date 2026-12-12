@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	appIconDisplaySize = 36
-	appIconDecodeEdge  = 72
+	appIconDisplaySize = 40
+	appIconDecodeEdge  = 80
 	maxConcurrentIcons = 4
 	// maxAppIconBitmapCap bounds the decoded icons kept while the page is
 	// open (about 20 KB each). Every row asks each frame, so at the bound
@@ -27,8 +27,16 @@ const (
 	maxAppIconBitmapCap = 512
 )
 
+type indexedApp struct {
+	app        model.InstalledApp
+	labelLower string
+	pkgLower   string
+}
+
 type androidAppsUI struct {
 	apps         []model.InstalledApp
+	indexed      []indexedApp
+	appsGen      int
 	loaded       bool
 	loading      bool
 	err          string
@@ -44,6 +52,15 @@ type androidAppsUI struct {
 	// would rebuild the VPN; draftSet says whether there is one.
 	draft    []string
 	draftSet bool
+
+	// Cached filtered & sorted app list so scrolling never re-sorts or
+	// lowercases every installed app per frame.
+	cachedShown   []model.InstalledApp
+	cachedGen     int
+	cachedQuery   string
+	cachedShowSys bool
+	cachedPkgs    []string
+	cachedValid   bool
 }
 
 // AppProxySummary returns a short summary of the per-app proxy configuration
@@ -153,6 +170,17 @@ func (p *Page) loadAndroidApps() {
 			return
 		}
 		p.androidApps.apps = apps
+		indexed := make([]indexedApp, len(apps))
+		for i, a := range apps {
+			indexed[i] = indexedApp{
+				app:        a,
+				labelLower: strings.ToLower(a.Label),
+				pkgLower:   strings.ToLower(a.Package),
+			}
+		}
+		p.androidApps.indexed = indexed
+		p.androidApps.appsGen++
+		p.androidApps.cachedValid = false
 		p.androidApps.loaded = true
 		if mode := p.androidApps.pendingMode; mode != "" {
 			p.androidApps.pendingMode = ""
@@ -273,7 +301,7 @@ func appInitial(label, pkg string) string {
 
 func (p *Page) appIconView(c *ui.Context, app model.InstalledApp) {
 	if src := p.androidApps.icons[app.Package]; src != nil {
-		ui.Image(c, src).Size(appIconDisplaySize, appIconDisplaySize).Radius(9).Shrink(0)
+		ui.Image(c, src).Size(appIconDisplaySize, appIconDisplaySize).Radius(11).Shrink(0)
 		return
 	}
 	p.requestAppIcon(app.Package)
@@ -283,9 +311,9 @@ func (p *Page) appIconView(c *ui.Context, app model.InstalledApp) {
 	if dark {
 		alpha = 0.22
 	}
-	ui.Box(c).Size(appIconDisplaySize, appIconDisplaySize).Radius(9).
+	ui.Box(c).Size(appIconDisplaySize, appIconDisplaySize).Radius(11).
 		Background(col.Alpha(alpha)).TextColor(col).Center().Shrink(0).Children(func() {
-		ui.Text(c, appInitial(app.Label, app.Package)).FontSize(15).FontWeight(700).TextColor(col)
+		ui.Text(c, appInitial(app.Label, app.Package)).FontSize(16).FontWeight(700).TextColor(col)
 	})
 }
 
@@ -318,11 +346,22 @@ func (p *Page) phoneAndroidNotifyBattery(c *ui.Context, s model.Settings) {
 		})
 		bat := e.API.AndroidBatteryStatus()
 		if bat.Supported {
+			t := c.Theme()
 			optVal := i18n.T("受限（可能被系统休眠）")
+			dotCol := t.Warning
 			if bat.IgnoringOptimizations {
 				optVal = i18n.T("已忽略电池优化")
+				dotCol = t.Success
 			}
-			infoRow(c, i18n.T("系统电池优化"), "", optVal)
+			ui.Row(c.Key("info:battery-opt")).MinWidth(0).MinHeight(52).Padding(12, 16).Gap(12).AlignItems(ui.Center).FillWidth().Children(func() {
+				ui.Column(c).Gap(3).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+					ui.Text(c, i18n.T("系统电池优化")).FontSize(15).FontWeight(500)
+					ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(8, 8).Radius(4).Background(dotCol).Shrink(0)
+						ui.Text(c, optVal).FontSize(12).TextColor(t.TextMuted).Shrink(1).MinWidth(0)
+					})
+				})
+			})
 			if !bat.IgnoringOptimizations {
 				if env.ActionRow(c, i18n.T("请求忽略电池优化…"), false, p.saving).Clicked() {
 					e.Run(e.API.RequestBatteryUnrestricted, "")
@@ -399,18 +438,32 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 	}
 	if p.appDraftChanged(s) {
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			apply := ui.ButtonBase(c.Key("app-proxy-apply")).MinHeight(env.TouchSize).Grow(1).Basis(0).MinWidth(0).Radius(12).
-				Background(t.Accent).Center().Label(i18n.T("应用更改")).Disabled(p.saving).Cursor(ui.CursorPointer)
+			apply := ui.ButtonBase(c.Key("app-proxy-apply")).MinHeight(46).Grow(1).Basis(0).MinWidth(0).Radius(12).
+				Center().Label(i18n.T("应用更改")).Disabled(p.saving).Cursor(ui.CursorPointer)
+			applyBg := t.Accent
+			if p.saving {
+				applyBg = t.TextMuted.Alpha(0.16)
+			} else if apply.Pressed() {
+				applyBg = t.Accent.Mix(ui.RGB(0, 0, 0), 0.14)
+			}
+			apply.Background(applyBg)
 			apply.Children(func() {
-				ui.Text(c, i18n.Tf("应用更改（已选 %d）", len(pkgs))).FontSize(14).FontWeight(600).TextColor(t.AccentText).SingleLine().Shrink(1).MinWidth(0)
+				fg := t.AccentText
+				if p.saving {
+					fg = t.TextMuted
+				}
+				ui.Text(c, i18n.Tf("应用更改（已选 %d）", len(pkgs))).FontSize(14).FontWeight(600).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
 			})
 			if apply.Clicked() {
 				p.applyAppDraft()
 			}
-			undo := ui.ButtonBase(c.Key("app-proxy-undo")).MinHeight(env.TouchSize).PaddingX(14).Radius(12).Shrink(0).
+			undo := ui.ButtonBase(c.Key("app-proxy-undo")).MinHeight(46).PaddingX(16).Radius(12).Shrink(0).
 				Background(t.Surface).Border(1, t.Border).Center().Label(i18n.T("放弃")).Cursor(ui.CursorPointer)
+			if undo.Pressed() {
+				undo.Background(t.SurfaceHover)
+			}
 			undo.Children(func() {
-				ui.Text(c, i18n.T("放弃")).FontSize(14).SingleLine()
+				ui.Text(c, i18n.T("放弃")).FontSize(14).FontWeight(500).SingleLine()
 			})
 			if undo.Clicked() {
 				p.dropAppDraft()
@@ -421,9 +474,13 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		env.SearchBar(c, "app-proxy-search", &p.androidApps.query, i18n.T("搜索应用名称或包名"), i18n.T("搜索应用")).FillWidth()
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			autoBtn := ui.ButtonBase(c.Key("app-proxy-auto")).MinHeight(env.TouchSize).Grow(1).Basis(0).MinWidth(0).PaddingX(12).Radius(12).
-				Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.35)).Center().
-				Label(i18n.T("自动选取")).Disabled(p.saving).Cursor(ui.CursorPointer)
+			autoBtn := ui.ButtonBase(c.Key("app-proxy-auto")).MinHeight(46).Grow(1).Basis(0).MinWidth(0).PaddingX(12).Radius(12).
+				Center().Label(i18n.T("自动选取")).Disabled(p.saving).Cursor(ui.CursorPointer)
+			autoAlpha := float32(0.14)
+			if autoBtn.Pressed() && !p.saving {
+				autoAlpha = 0.24
+			}
+			autoBtn.Background(t.Accent.Alpha(autoAlpha)).Border(1, t.Accent.Alpha(0.32))
 			autoBtn.Children(func() {
 				ui.Text(c, i18n.T("自动选取")).FontSize(13).FontWeight(600).TextColor(t.Accent).SingleLine().Shrink(1).MinWidth(0)
 			})
@@ -431,10 +488,15 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 				p.applyAutoSelectApps(mode)
 			}
 			if len(pkgs) > 0 {
-				clr := ui.ButtonBase(c.Key("app-proxy-clear")).MinHeight(env.TouchSize).PaddingX(14).Radius(12).Shrink(0).
-					Background(t.Surface).Border(1, t.Border).Center().Label(i18n.T("清空已选")).Cursor(ui.CursorPointer)
+				clr := ui.ButtonBase(c.Key("app-proxy-clear")).MinHeight(46).PaddingX(16).Radius(12).Shrink(0).
+					Border(1, t.Danger.Alpha(0.28)).Center().Label(i18n.T("清空已选")).Cursor(ui.CursorPointer)
+				clrAlpha := float32(0.10)
+				if clr.Pressed() {
+					clrAlpha = 0.20
+				}
+				clr.Background(t.Danger.Alpha(clrAlpha))
 				clr.Children(func() {
-					ui.Text(c, i18n.T("清空")).FontSize(13).TextColor(t.Danger).SingleLine()
+					ui.Text(c, i18n.T("清空")).FontSize(13).FontWeight(600).TextColor(t.Danger).SingleLine()
 				})
 				if clr.Clicked() {
 					p.dropAppDraft()
@@ -463,27 +525,7 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 	}
 
 	q := strings.ToLower(strings.TrimSpace(p.androidApps.query))
-	var shown []model.InstalledApp
-	for _, app := range p.androidApps.apps {
-		isSel := selected[app.Package]
-		if app.System && !p.androidApps.showSystem && !isSel {
-			continue
-		}
-		if q != "" && !strings.Contains(strings.ToLower(app.Label), q) && !strings.Contains(strings.ToLower(app.Package), q) {
-			continue
-		}
-		shown = append(shown, app)
-	}
-	slices.SortFunc(shown, func(a, b model.InstalledApp) int {
-		sa, sb := selected[a.Package], selected[b.Package]
-		if sa != sb {
-			if sa {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label))
-	})
+	shown := p.filteredSortedApps(q, p.androidApps.showSystem, pkgs, selected)
 
 	if len(shown) == 0 {
 		phoneBlock(c, "", "", func() {
@@ -493,6 +535,10 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 	}
 
 	phoneBlock(c, i18n.Tf("已安装应用（已选 %d）", len(pkgs)), "", func() {
+		selTint := float32(0.06)
+		if t.Dark {
+			selTint = 0.12
+		}
 		for _, app := range shown {
 			pkg := app.Package
 			isSel := selected[pkg]
@@ -500,24 +546,32 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 			if label == "" {
 				label = pkg
 			}
-			row := ui.ButtonBase(c.Key("app:"+pkg)).Row().MinHeight(56).Padding(8, 14).Gap(12).
-				AlignItems(ui.Center).FillWidth().Label(label).Role(ui.RoleCheckBox).Checked(isSel).Cursor(ui.CursorPointer)
+			row := ui.ButtonBase(c.Key("app:"+pkg)).Row().MinWidth(0).MinHeight(60).Padding(10, 16).Gap(12).
+				AlignItems(ui.Center).Justify(ui.Start).FillWidth().Label(label).Role(ui.RoleCheckBox).Checked(isSel).Cursor(ui.CursorPointer)
 			if row.Pressed() {
 				row.Background(t.SurfaceHover)
+			} else if isSel {
+				row.Background(t.Accent.Alpha(selTint))
 			}
 			row.Children(func() {
 				p.appIconView(c, app)
 				ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
 					ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, label).FontSize(15).SingleLine().Shrink(1).MinWidth(0)
+						tx := ui.Text(c, label).FontSize(15).FontWeight(500).SingleLine().Shrink(1).MinWidth(0)
+						if isSel {
+							tx.FontWeight(600)
+						}
 						if app.System {
 							env.MaterialChip(c, i18n.T("系统应用"), t.TextMuted)
 						}
 					})
 					ui.Text(c, pkg).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 				})
+				box := ui.Box(c).Size(22, 22).Radius(6).Center().Shrink(0)
 				if isSel {
-					ui.Box(c).TextColor(t.Accent).Shrink(0).Children(func() { e.Kit.Icon(c, "check", 18) })
+					box.Background(t.Accent).TextColor(t.AccentText).Children(func() { e.Kit.Icon(c, "check", 14) })
+				} else {
+					box.Border(1.5, t.TextMuted.Alpha(0.45))
 				}
 			})
 			if row.Clicked() {
@@ -533,6 +587,41 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 			}
 		}
 	})
+}
+
+func (p *Page) filteredSortedApps(q string, showSys bool, pkgs []string, selected map[string]bool) []model.InstalledApp {
+	a := &p.androidApps
+	if a.cachedValid && a.cachedGen == a.appsGen && a.cachedQuery == q && a.cachedShowSys == showSys && slices.Equal(a.cachedPkgs, pkgs) {
+		return a.cachedShown
+	}
+	var shown []model.InstalledApp
+	for _, item := range a.indexed {
+		isSel := selected[item.app.Package]
+		if item.app.System && !showSys && !isSel {
+			continue
+		}
+		if q != "" && !strings.Contains(item.labelLower, q) && !strings.Contains(item.pkgLower, q) {
+			continue
+		}
+		shown = append(shown, item.app)
+	}
+	slices.SortFunc(shown, func(x, y model.InstalledApp) int {
+		sx, sy := selected[x.Package], selected[y.Package]
+		if sx != sy {
+			if sx {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(x.Label), strings.ToLower(y.Label))
+	})
+	a.cachedShown = shown
+	a.cachedGen = a.appsGen
+	a.cachedQuery = q
+	a.cachedShowSys = showSys
+	a.cachedPkgs = slices.Clone(pkgs)
+	a.cachedValid = true
+	return shown
 }
 
 // anyInstalled reports whether a selected package is installed.
