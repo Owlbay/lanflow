@@ -1,6 +1,6 @@
 module lanflow/mobile/ios/tunnelcore
 
-go 1.27.4
+go 1.27.5
 
 // Mihomo's own replacement, which a dependency's go.mod cannot pass on.
 replace google.golang.org/protobuf => github.com/metacubex/protobuf-go v0.0.0-20260306035419-7ceee0674686
