@@ -273,7 +273,6 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 	if err != nil {
 		return
 	}
-	s.cleanStaleFixed(parent, raw)
 	s.mu.Lock()
 	s.state.rawProxy = raw
 	snap := buildSnapshot(raw, s.state.testing, s.state.settings.MainGroup)
@@ -281,7 +280,6 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 	countChanged := visibleGroupCount(snap.Groups) != visibleGroupCount(s.state.proxies.Groups)
 	s.state.proxies = snap
 	s.state.snapPending = false
-	s.pruneStaleFixedTriedLocked(raw)
 	fallbackNotices := s.collectFixedFallbackNoticesLocked(snap)
 	s.mu.Unlock()
 	for _, n := range fallbackNotices {
@@ -301,7 +299,7 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 }
 
 // hasLoadedMembers 判断代理组是否已加载出除占位兜底（COMPATIBLE）之外的实际成员，
-// 避免 proxy-provider 尚未拉取完成时误把合法的固定节点当成已删除而清理掉。
+// 用于在 proxy-provider 尚未拉取完成时跳过回退提醒，避免把未就绪占位态误判为不可用回退。
 func hasLoadedMembers(all []string) bool {
 	for _, m := range all {
 		if m != "" && m != "COMPATIBLE" && m != probeGroup {
@@ -311,70 +309,10 @@ func hasLoadedMembers(all []string) bool {
 	return false
 }
 
-// cleanStaleFixed 检查内核回报的 url-test / fallback 分组中是否有已不在成员列表里的固定节点，
-// 若存在则顺手调用 UnfixProxy 清理内核 cache.db，避免后续同名节点重新出现时意外恢复固定。
-func (s *Service) cleanStaleFixed(parent context.Context, raw map[string]controller.Proxy) {
-	var stale []string
-	for name, p := range raw {
-		if name == probeGroup || p.Fixed == "" {
-			continue
-		}
-		gt := groupTypes[p.Type]
-		if gt != model.GroupURLTest && gt != model.GroupFallback {
-			continue
-		}
-		if !hasLoadedMembers(p.All) {
-			continue
-		}
-		if !slices.Contains(p.All, p.Fixed) {
-			stale = append(stale, name)
-		}
-	}
-	if len(stale) == 0 {
-		return
-	}
-	sort.Strings(stale)
-	for _, name := range stale {
-		fixedVal := raw[name].Fixed
-		s.mu.Lock()
-		if s.state.staleFixedTried == nil {
-			s.state.staleFixedTried = map[string]string{}
-		}
-		alreadyTried := s.state.staleFixedTried[name] == fixedVal
-		if !alreadyTried {
-			s.state.staleFixedTried[name] = fixedVal
-		}
-		s.mu.Unlock()
-		if alreadyTried {
-			continue
-		}
-		ctx, cancel := s.ctrlCtx(parent, ctrlTimeout)
-		err := s.d.ctrl.UnfixProxy(ctx, name)
-		cancel()
-		if err != nil {
-			s.alog.Warnf("clear stale fixed proxy of %q: %v", name, err)
-			continue
-		}
-		p := raw[name]
-		p.Fixed = ""
-		raw[name] = p
-		s.alog.Infof("cleared stale fixed proxy %q of %q", fixedVal, name)
-	}
-}
-
-// pruneStaleFixedTriedLocked 清除已不再处于失效固定状态的去重记录，
-// 保证未来再次出现同名失效固定节点时仍能触发清理。
-func (s *Service) pruneStaleFixedTriedLocked(raw map[string]controller.Proxy) {
-	for name, tried := range s.state.staleFixedTried {
-		p, ok := raw[name]
-		if !ok || p.Fixed == "" || p.Fixed != tried || !hasLoadedMembers(p.All) || slices.Contains(p.All, p.Fixed) {
-			delete(s.state.staleFixedTried, name)
-		}
-	}
-}
-
 // collectFixedFallbackNoticesLocked 检测自动选择分组的固定节点是否因不可用而回退到其他节点，
 // 仅在状态首次进入回退（或固定目标变化）时生成应用内 Toast 提醒，避免轮询重复刷屏。
+// 去重表 fixedFallbackNotified 故意跨内核启停生命周期保留（不随 StopCore/StartCore 清空），
+// 仅在有效快照确认恢复、取消固定、更换固定目标或分组消失时释放。
 func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot) []Notice {
 	var notices []Notice
 	seen := make(map[string]bool, len(snap.Groups))
@@ -383,7 +321,11 @@ func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot) []
 			continue
 		}
 		seen[g.Name] = true
-		if g.Fixed != "" && g.Now != "" && g.Fixed != g.Now {
+		// 内核仍处于未选出/COMPATIBLE 占位态或成员尚未加载完成时，跳过回退提醒且不改动去重表。
+		if g.Now == "" || g.Now == "COMPATIBLE" || !hasLoadedMembers(g.All) {
+			continue
+		}
+		if g.Fixed != "" && g.Fixed != g.Now {
 			if s.state.fixedFallbackNotified == nil {
 				s.state.fixedFallbackNotified = map[string]string{}
 			}

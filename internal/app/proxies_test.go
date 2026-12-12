@@ -308,7 +308,8 @@ func TestSnapshotDropsStaleFixed(t *testing.T) {
 }
 
 // TestRefreshCleansStaleFixedAndNotifiesFallback 验证：
-// 1. 刷新快照发现自动组固定节点已不在成员列表时，自动调用内核 UnfixProxy 清理 cache.db；
+// 1. 刷新快照发现自动组固定节点已不在成员列表时，不自动发 UnfixProxy 写请求（避免部分 provider 未就绪误清与并发竞态），
+//    但视图快照会过滤掉该失效 Fixed；
 // 2. 固定节点不可用并由内核回退到其他节点（Fixed != Now）时，仅在状态跃迁时发一次应用内 Toast 提醒，避免轮询刷屏。
 func TestRefreshCleansStaleFixedAndNotifiesFallback(t *testing.T) {
 	h := newHarness(t, nil)
@@ -330,22 +331,20 @@ func TestRefreshCleansStaleFixedAndNotifiesFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. StartCore 首次刷新应已自动调用一次 UnfixProxy 清理失效固定记录。
+	// 1. StartCore 首次刷新及后续轮询均不应自动调用 UnfixProxy，内核 Fixed 保持原样，视图快照已过滤。
+	h.s.refreshProxies()
 	h.ctrl.mu.Lock()
 	unfixedCount := len(h.ctrl.unfixed)
 	ctrlFixed := h.ctrl.proxies["自动选择"].Fixed
 	h.ctrl.mu.Unlock()
-	if unfixedCount != 1 || ctrlFixed != "" {
-		t.Fatalf("stale fixed cleanup: unfixed=%d ctrlFixed=%q, want 1 and empty", unfixedCount, ctrlFixed)
+	if unfixedCount != 0 || ctrlFixed != "已删除节点" {
+		t.Fatalf("refresh should not auto-unfix stale fixed: unfixed=%d ctrlFixed=%q", unfixedCount, ctrlFixed)
 	}
-	// 再次刷新不应重复调用 UnfixProxy。
-	h.s.refreshProxies()
-	h.ctrl.mu.Lock()
-	if len(h.ctrl.unfixed) != 1 {
-		h.ctrl.mu.Unlock()
-		t.Fatalf("unexpected repeat UnfixProxy: %v", h.ctrl.unfixed)
+	for _, g := range h.s.Proxies().Groups {
+		if g.Name == "自动选择" && g.Fixed != "" {
+			t.Fatalf("snapshot should filter stale fixed, got %q", g.Fixed)
+		}
 	}
-	h.ctrl.mu.Unlock()
 
 	// 清空启动阶段可能产生的其他通知。
 	_ = h.s.TakeNotices()
@@ -396,9 +395,10 @@ func TestRefreshCleansStaleFixedAndNotifiesFallback(t *testing.T) {
 }
 
 // TestStaleFixedGuardsAndHiddenFallbackNotice 验证：
-// 1. proxy-provider 尚未加载完成（All 仅含 COMPATIBLE）时，不误把合法固定节点当失效清理；
-// 2. UnfixProxy 失败时，轮询刷新不会重复尝试清理；
-// 3. Hidden 隐藏自动组发生回退时，不弹出令用户困惑的 Toast 提醒。
+// 1. proxy-provider 尚未加载完成（All 仅含 COMPATIBLE）或成员已加载但 Now 仍为 COMPATIBLE 占位态时，
+//    不误调 UnfixProxy、不弹「回退到 COMPATIBLE」Toast，且不误清既有回退去重记录；
+// 2. Hidden 隐藏自动组发生回退时，不弹出令用户困惑的 Toast 提醒；
+// 3. 固定节点不在成员列表时，多次轮询也不自动发起 UnfixProxy 写请求。
 func TestStaleFixedGuardsAndHiddenFallbackNotice(t *testing.T) {
 	h := newHarness(t, nil)
 	h.ctrl.mu.Lock()
@@ -427,25 +427,64 @@ func TestStaleFixedGuardsAndHiddenFallbackNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. provider 未加载完（只有 COMPATIBLE）：不应调用 UnfixProxy，且内核 Fixed 保留。
+	// 1. provider 未加载完（只有 COMPATIBLE）：不应调用 UnfixProxy，内核 Fixed 保留，且不弹回退 Toast。
 	h.ctrl.mu.Lock()
 	if len(h.ctrl.unfixed) != 0 || h.ctrl.proxies["自动选择"].Fixed != "香港 01" {
 		h.ctrl.mu.Unlock()
 		t.Fatalf("unloaded provider group should not be unfixed: unfixed=%v fixed=%q", h.ctrl.unfixed, h.ctrl.proxies["自动选择"].Fixed)
 	}
-	// 3. 隐藏自动组 Fixed != Now 不应弹出 Toast。
 	h.ctrl.mu.Unlock()
 	for _, n := range h.s.TakeNotices() {
-		if strings.Contains(n.Title, "隐藏自动组") {
-			t.Fatalf("hidden group should not emit fallback toast: %+v", n)
+		if strings.Contains(n.Title, "隐藏自动组") || strings.Contains(n.Title, "自动选择") {
+			t.Fatalf("unloaded or hidden group should not emit fallback toast: %+v", n)
 		}
 	}
 
-	// provider 加载出真实节点并包含「香港 01」后，快照恢复显示「香港 01」已固定。
+	// 1b. All 已含真实成员（含被固定节点）但 Now 仍为占位 COMPATIBLE（REV-009）：不得误弹「回退到 COMPATIBLE」Toast。
 	h.ctrl.mu.Lock()
 	p := h.ctrl.proxies["自动选择"]
-	p.Now = "香港 01"
+	p.Now = "COMPATIBLE"
 	p.All = []string{"香港 01", "东京 03"}
+	h.ctrl.proxies["自动选择"] = p
+	h.ctrl.mu.Unlock()
+	h.s.refreshProxies()
+	if ns := h.s.TakeNotices(); len(ns) != 0 {
+		t.Fatalf("COMPATIBLE placeholder Now should not emit fallback toast: %+v", ns)
+	}
+
+	// 真实回退到「东京 03」弹一次 Toast 后，若短暂出现 Now == COMPATIBLE 占位态再回到「东京 03」，不应重复弹 Toast。
+	h.ctrl.mu.Lock()
+	p = h.ctrl.proxies["自动选择"]
+	p.Now = "东京 03"
+	h.ctrl.proxies["自动选择"] = p
+	h.ctrl.mu.Unlock()
+	h.s.refreshProxies()
+	if ns := h.s.TakeNotices(); len(ns) != 1 {
+		t.Fatalf("first real fallback notices = %+v, want 1", ns)
+	}
+	h.ctrl.mu.Lock()
+	p = h.ctrl.proxies["自动选择"]
+	p.Now = "COMPATIBLE"
+	h.ctrl.proxies["自动选择"] = p
+	h.ctrl.mu.Unlock()
+	h.s.refreshProxies()
+	if ns := h.s.TakeNotices(); len(ns) != 0 {
+		t.Fatalf("transient COMPATIBLE should not emit toast: %+v", ns)
+	}
+	h.ctrl.mu.Lock()
+	p = h.ctrl.proxies["自动选择"]
+	p.Now = "东京 03"
+	h.ctrl.proxies["自动选择"] = p
+	h.ctrl.mu.Unlock()
+	h.s.refreshProxies()
+	if ns := h.s.TakeNotices(); len(ns) != 0 {
+		t.Fatalf("transient COMPATIBLE should preserve dedup state, got duplicate toast: %+v", ns)
+	}
+
+	// provider 加载出真实节点并恢复到「香港 01」后，快照正常显示「香港 01」已固定。
+	h.ctrl.mu.Lock()
+	p = h.ctrl.proxies["自动选择"]
+	p.Now = "香港 01"
 	h.ctrl.proxies["自动选择"] = p
 	h.ctrl.mu.Unlock()
 	h.s.refreshProxies()
@@ -459,13 +498,12 @@ func TestStaleFixedGuardsAndHiddenFallbackNotice(t *testing.T) {
 		t.Fatalf("after provider loaded: fixed = %q, want 香港 01", foundFixed)
 	}
 
-	// 2. 真实失效节点且 UnfixProxy 返回错误时，多次轮询只尝试清理一次。
+	// 3. 即使固定节点不在成员列表，多次轮询刷新也不自动调用 UnfixProxy。
 	h.ctrl.mu.Lock()
 	p = h.ctrl.proxies["自动选择"]
 	p.Fixed = "已删除节点"
 	p.Now = "东京 03"
 	h.ctrl.proxies["自动选择"] = p
-	h.ctrl.unfixErr = errors.New("405 method not allowed")
 	h.ctrl.mu.Unlock()
 
 	h.s.refreshProxies()
@@ -474,7 +512,7 @@ func TestStaleFixedGuardsAndHiddenFallbackNotice(t *testing.T) {
 	h.ctrl.mu.Lock()
 	gotCalls := len(h.ctrl.unfixed)
 	h.ctrl.mu.Unlock()
-	if gotCalls != 1 {
-		t.Fatalf("failed UnfixProxy should only be attempted once per stale value, got %d calls", gotCalls)
+	if gotCalls != 0 {
+		t.Fatalf("refresh should never auto-call UnfixProxy, got %d calls", gotCalls)
 	}
 }

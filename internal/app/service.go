@@ -146,8 +146,10 @@ type state struct {
 	rawProxy              map[string]controller.Proxy
 	testing               map[string]bool
 	snapPending           bool              // delay results wait for flushSnapshot (proxies.go)
-	fixedFallbackNotified map[string]string // 自动组固定节点不可用回退时已提醒过的固定节点名（按组名去重）
-	staleFixedTried       map[string]string // 已尝试清理过的失效固定节点名（组名 -> 节点名），避免失败时轮询刷日志
+	// 自动组固定节点不可用回退时已提醒过的固定节点名（按组名去重）。
+	// 跨内核启停生命周期故意保留，避免重启后对同一未恢复固定目标重复弹通知；
+	// 仅在快照刷新确认恢复、取消固定、更换固定目标或分组消失时释放。
+	fixedFallbackNotified map[string]string
 
 	pprovs    []model.ProxyProvider // proxy-providers, sorted by name (proxies.go)
 	pprovBusy map[string]string     // provider → "update" | "check" while an action runs
