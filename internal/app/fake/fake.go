@@ -799,6 +799,20 @@ func (f *Fake) ResolveRecovery(bool) error {
 	return f.do(func() error { f.st.PendingRecovery = false; return nil })
 }
 
+// disconnectGroupLocked 在开启切换断连时移除经过指定分组的模拟连接；调用方需持有 f.mu。
+func (f *Fake) disconnectGroupLocked(group string) {
+	if !f.set.DisconnectOnSwitch {
+		return
+	}
+	kept := f.conns[:0]
+	for _, c := range f.conns {
+		if !slices.Contains(c.Chains, group) {
+			kept = append(kept, c)
+		}
+	}
+	f.conns = kept
+}
+
 func (f *Fake) SelectProxy(group, name string) error {
 	return f.do(func() error {
 		for i, g := range f.px.Groups {
@@ -810,15 +824,7 @@ func (f *Fake) SelectProxy(group, name string) error {
 				if g.CanFix() {
 					f.px.Groups[i].Fixed = name
 				}
-				if f.set.DisconnectOnSwitch {
-					kept := f.conns[:0]
-					for _, c := range f.conns {
-						if !slices.Contains(c.Chains, group) {
-							kept = append(kept, c)
-						}
-					}
-					f.conns = kept
-				}
+				f.disconnectGroupLocked(group)
 				return nil
 			}
 		}
@@ -835,6 +841,7 @@ func (f *Fake) UnfixProxy(group string) error {
 					return errors.New(i18n.T("该代理组不支持取消固定"))
 				}
 				f.px.Groups[i].Fixed = ""
+				f.disconnectGroupLocked(group)
 				return nil
 			}
 		}

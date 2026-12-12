@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -303,5 +304,93 @@ func TestSnapshotDropsStaleFixed(t *testing.T) {
 				t.Errorf("valid fixed dropped: %q", g.Fixed)
 			}
 		}
+	}
+}
+
+// TestRefreshCleansStaleFixedAndNotifiesFallback 验证：
+// 1. 刷新快照发现自动组固定节点已不在成员列表时，自动调用内核 UnfixProxy 清理 cache.db；
+// 2. 固定节点不可用并由内核回退到其他节点（Fixed != Now）时，仅在状态跃迁时发一次应用内 Toast 提醒，避免轮询刷屏。
+func TestRefreshCleansStaleFixedAndNotifiesFallback(t *testing.T) {
+	h := newHarness(t, nil)
+	h.ctrl.mu.Lock()
+	h.ctrl.proxies["自动选择"] = controller.Proxy{
+		Name:  "自动选择",
+		Type:  "URLTest",
+		Now:   "东京 03",
+		Fixed: "已删除节点",
+		All:   []string{"香港 01", "东京 03"},
+	}
+	if g, ok := h.ctrl.proxies["GLOBAL"]; ok {
+		g.All = append(g.All, "自动选择")
+		h.ctrl.proxies["GLOBAL"] = g
+	}
+	h.ctrl.mu.Unlock()
+
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. StartCore 首次刷新应已自动调用一次 UnfixProxy 清理失效固定记录。
+	h.ctrl.mu.Lock()
+	unfixedCount := len(h.ctrl.unfixed)
+	ctrlFixed := h.ctrl.proxies["自动选择"].Fixed
+	h.ctrl.mu.Unlock()
+	if unfixedCount != 1 || ctrlFixed != "" {
+		t.Fatalf("stale fixed cleanup: unfixed=%d ctrlFixed=%q, want 1 and empty", unfixedCount, ctrlFixed)
+	}
+	// 再次刷新不应重复调用 UnfixProxy。
+	h.s.refreshProxies()
+	h.ctrl.mu.Lock()
+	if len(h.ctrl.unfixed) != 1 {
+		h.ctrl.mu.Unlock()
+		t.Fatalf("unexpected repeat UnfixProxy: %v", h.ctrl.unfixed)
+	}
+	h.ctrl.mu.Unlock()
+
+	// 清空启动阶段可能产生的其他通知。
+	_ = h.s.TakeNotices()
+
+	// 2. 模拟「香港 01」被固定但不可用，内核回退到「东京 03」（Fixed != Now）。
+	h.ctrl.mu.Lock()
+	p := h.ctrl.proxies["自动选择"]
+	p.Fixed = "香港 01"
+	p.Now = "东京 03"
+	h.ctrl.proxies["自动选择"] = p
+	h.ctrl.mu.Unlock()
+
+	h.s.refreshProxies()
+	ns := h.s.TakeNotices()
+	if len(ns) != 1 || ns[0].Kind != "toast" || ns[0].System ||
+		!strings.Contains(ns[0].Title, "自动选择") ||
+		!strings.Contains(ns[0].Detail, "香港 01") ||
+		!strings.Contains(ns[0].Detail, "东京 03") {
+		t.Fatalf("fallback notices = %+v, want 1 toast naming group/fixed/now", ns)
+	}
+
+	// 连续轮询刷新且状态未变时，不应重复弹通知。
+	h.s.refreshProxies()
+	if ns := h.s.TakeNotices(); len(ns) != 0 {
+		t.Fatalf("duplicate fallback notices on poll: %+v", ns)
+	}
+
+	// 恢复正常（Now == Fixed）后再次不可用回退，应重新提醒一次。
+	h.ctrl.mu.Lock()
+	p = h.ctrl.proxies["自动选择"]
+	p.Now = "香港 01"
+	h.ctrl.proxies["自动选择"] = p
+	h.ctrl.mu.Unlock()
+	h.s.refreshProxies()
+	if ns := h.s.TakeNotices(); len(ns) != 0 {
+		t.Fatalf("unexpected notice on recovery: %+v", ns)
+	}
+
+	h.ctrl.mu.Lock()
+	p = h.ctrl.proxies["自动选择"]
+	p.Now = "东京 03"
+	h.ctrl.proxies["自动选择"] = p
+	h.ctrl.mu.Unlock()
+	h.s.refreshProxies()
+	if ns := h.s.TakeNotices(); len(ns) != 1 {
+		t.Fatalf("re-fallback notices = %+v, want 1", ns)
 	}
 }

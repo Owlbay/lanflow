@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image/png"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -241,5 +242,63 @@ func TestTrayRetainsReplacedMenusForOpenPopup(t *testing.T) {
 	tr.mu.Unlock()
 	if pinnedAfterDestroy != nil || retainedAfterDestroy != nil {
 		t.Fatalf("destroy() did not clear menu refs: pinned=%v retained=%d", pinnedAfterDestroy != nil, len(retainedAfterDestroy))
+	}
+}
+
+// TestTrayRefreshRebuildsWhenFixedChangesWithoutNowChange 验证：
+// 即使自动组的 Now 节点未变，只要 Fixed 状态变化，原生托盘菜单的签名也会失效并重建；
+// 同时验证固定节点不可用回退（Fixed != Now）时的组标题展示。
+func TestTrayRefreshRebuildsWhenFixedChangesWithoutNowChange(t *testing.T) {
+	api := fake.NewInstant()
+	tr := &tray{h: testTrayHost{api: api}}
+	tr.refreshMenu(true)
+
+	findAutoSubmenu := func() (*mygo.MenuItem, []*mygo.MenuItem) {
+		tr.mu.Lock()
+		menu := tr.menu
+		tr.mu.Unlock()
+		for _, it := range menu.Items() {
+			if it.Label == "全部代理组" {
+				for _, g := range it.Submenu {
+					if strings.HasPrefix(g.Label, "自动选择") {
+						return g, g.Submenu
+					}
+				}
+			}
+		}
+		t.Fatal("自动选择 submenu missing")
+		return nil, nil
+	}
+
+	// 自动选择初始 Now="香港 01", Fixed=""；固定到同一个节点「香港 01」时 Now 不变。
+	if err := api.SelectProxy("自动选择", "香港 01"); err != nil {
+		t.Fatal(err)
+	}
+	tr.refreshMenu(false)
+	gItem, sub := findAutoSubmenu()
+	if gItem.Label != "自动选择：香港 01（已固定）" {
+		t.Fatalf("after fix same node: label = %q, want 自动选择：香港 01（已固定）", gItem.Label)
+	}
+	if len(sub) == 0 || sub[0].Label != "取消固定（香港 01）" {
+		t.Fatalf("after fix same node: first submenu item = %+v, want 取消固定（香港 01）", sub)
+	}
+
+	// 取消固定后 Now 仍为「香港 01」，菜单同样必须重建并移除固定标记与取消入口。
+	if err := api.UnfixProxy("自动选择"); err != nil {
+		t.Fatal(err)
+	}
+	tr.refreshMenu(false)
+	gItem, sub = findAutoSubmenu()
+	if gItem.Label != "自动选择：香港 01" {
+		t.Fatalf("after unfix same node: label = %q, want 自动选择：香港 01", gItem.Label)
+	}
+	if len(sub) > 0 && strings.HasPrefix(sub[0].Label, "取消固定") {
+		t.Fatalf("after unfix same node: stale unfix item still present: %q", sub[0].Label)
+	}
+
+	// 固定节点不可用回退时（Fixed != Now），组标题应明确标注固定目标不可用而非误标当前节点。
+	got := trayGroupLabel(model.ProxyGroup{Name: "自动选择", Type: model.GroupURLTest, Now: "东京 03", Fixed: "香港 01"})
+	if got != "自动选择：东京 03（固定 香港 01 不可用）" {
+		t.Fatalf("fallback trayGroupLabel = %q", got)
 	}
 }

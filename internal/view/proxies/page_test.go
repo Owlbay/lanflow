@@ -1044,3 +1044,68 @@ func TestFixAndUnfixAutoGroup(t *testing.T) {
 		}
 	}
 }
+
+// fixedFallbackAPI 模拟 url-test 固定节点超时不可用、内核回退到其他存活节点（Fixed != Now）的快照。
+type fixedFallbackAPI struct {
+	*fake.Fake
+}
+
+func (a *fixedFallbackAPI) Proxies() model.ProxySnapshot {
+	px := a.Fake.Proxies()
+	for i, g := range px.Groups {
+		if g.Name == "自动选择" {
+			px.Groups[i].Now = "东京 03"
+			px.Groups[i].Fixed = "香港 01"
+		}
+	}
+	p := px.Proxies["香港 01"]
+	p.Delay = -1
+	px.Proxies["香港 01"] = p
+	return px
+}
+
+// TestFixedFallbackDisplayAndHideTimeout 验证固定节点不可用回退（Fixed != Now）时：
+// 1. 开启「隐藏超时节点」仍保留被固定的超时节点；
+// 2. 列表/网格视图组头显示「固定不可用」，超时固定节点标「已固定 · 不可用」，回退节点标「当前」；
+// 3. unfix 会同步清理该组遗留的乐观 pending 状态。
+func TestFixedFallbackDisplayAndHideTimeout(t *testing.T) {
+	base := fake.NewInstant()
+	_ = base.SaveUIState(model.UIState{
+		OpenGroups:       map[string]bool{"节点选择": false, "自动选择": true},
+		ProxyHideTimeout: true,
+	})
+	e, _ := testEnv(base)
+	e.API = &fixedFallbackAPI{Fake: base}
+	p := New(e)
+	tt := ui.NewTester(p.View, 900, 700)
+
+	// 列表视图：超时固定节点「香港 01」不被隐藏，且状态标签区分清晰。
+	if !tt.HasText("香港 01") {
+		t.Fatalf("timed-out fixed node should stay visible under hideTimeout: %q", tt.Texts())
+	}
+	if !tt.HasText("固定不可用") || !tt.HasText("已固定 · 不可用") || !tt.HasText("当前") {
+		t.Fatalf("expected fallback tags in list view: %q", tt.Texts())
+	}
+
+	// 网格视图同样区分展示。
+	if err := tt.Click("网格"); err != nil {
+		t.Fatalf("switch to grid: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("已固定 · 不可用") || !tt.HasText("当前") {
+		t.Fatalf("expected fallback tags in grid view: %q", tt.Texts())
+	}
+
+	// 乐观 pending：unfix 应同时清掉尚未返回的 pending[group]。
+	e.Run = func(fn func() error, _ string) {} // 暂不执行异步回调，观察同步乐观态
+	p.mu.Lock()
+	p.pending["自动选择"] = "香港 01"
+	p.mu.Unlock()
+	p.unfix("自动选择")
+	p.mu.Lock()
+	_, stillPending := p.pending["自动选择"]
+	p.mu.Unlock()
+	if stillPending {
+		t.Fatal("unfix did not clear stale pending selection for group")
+	}
+}

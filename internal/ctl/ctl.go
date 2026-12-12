@@ -858,7 +858,11 @@ func (r *runner) print(v any) error {
 		for _, g := range x {
 			now := g.Now
 			if g.Fixed != "" {
-				now += "（已固定）"
+				if g.Now == "" || g.Fixed == g.Now {
+					now = g.Fixed + "（已固定）"
+				} else {
+					now = fmt.Sprintf("%s（固定 %s 不可用）", g.Now, g.Fixed)
+				}
 			}
 			fmt.Fprintf(tw, "%s\t%s\t→ %s\n", g.Name, g.Type, now)
 			for _, m := range g.Members {

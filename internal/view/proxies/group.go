@@ -243,9 +243,9 @@ func (p *Page) filterNodes(g model.ProxyGroup, px model.ProxySnapshot) []string 
 		if q != "" && !containsFold(n, q) {
 			continue
 		}
-		// The member in use stays listed even when it timed out: it is
-		// what 定位当前节点 reveals and what the user must see to change.
-		if p.hideTimeout && px.Proxies[n].Delay < 0 && n != g.Now {
+		// The member in use (or the fixed target of an auto group) stays listed
+		// even when it timed out, so the user can always see and change it.
+		if p.hideTimeout && px.Proxies[n].Delay < 0 && n != g.Now && n != g.Fixed {
 			continue
 		}
 		nodes = append(nodes, n)
@@ -376,7 +376,13 @@ func (p *Page) group(c *ui.Context, g model.ProxyGroup, nodes []string, matched 
 					k.Tag(c, i18n.T("主代理组"), "gray")
 				}
 				if g.CanFix() && fixed != "" && !inForce {
-					k.Tag(c, i18n.T("已固定"), "accent")
+					if now != "" && fixed != now {
+						ui.Box(c).Shrink(0).Tooltip(i18n.Tf("已固定节点「%s」不可用，暂回退到「%s」", fixed, now)).Children(func() {
+							k.Tag(c, i18n.T("固定不可用"), "orange")
+						})
+					} else {
+						k.Tag(c, i18n.T("已固定"), "accent")
+					}
 				}
 				meta := groupTypeName(g.Type)
 				if now != "" && !inForce {

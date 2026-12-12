@@ -273,6 +273,7 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 	if err != nil {
 		return
 	}
+	s.cleanStaleFixed(parent, raw)
 	s.mu.Lock()
 	s.state.rawProxy = raw
 	snap := buildSnapshot(raw, s.state.testing, s.state.settings.MainGroup)
@@ -280,7 +281,11 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 	countChanged := visibleGroupCount(snap.Groups) != visibleGroupCount(s.state.proxies.Groups)
 	s.state.proxies = snap
 	s.state.snapPending = false
+	fallbackNotices := s.collectFixedFallbackNoticesLocked(snap)
 	s.mu.Unlock()
+	for _, n := range fallbackNotices {
+		s.notify(n)
+	}
 	if changed {
 		if countChanged {
 			s.em.emit(TopicProxies, TopicStatus)
@@ -292,6 +297,76 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 	if changed {
 		s.rebuildRoutes()
 	}
+}
+
+// cleanStaleFixed 检查内核回报的 url-test / fallback 分组中是否有已不在成员列表里的固定节点，
+// 若存在则顺手调用 UnfixProxy 清理内核 cache.db，避免后续同名节点重新出现时意外恢复固定。
+func (s *Service) cleanStaleFixed(parent context.Context, raw map[string]controller.Proxy) {
+	var stale []string
+	for name, p := range raw {
+		if name == probeGroup || p.Fixed == "" {
+			continue
+		}
+		gt := groupTypes[p.Type]
+		if gt != model.GroupURLTest && gt != model.GroupFallback {
+			continue
+		}
+		if !slices.Contains(p.All, p.Fixed) {
+			stale = append(stale, name)
+		}
+	}
+	if len(stale) == 0 {
+		return
+	}
+	sort.Strings(stale)
+	for _, name := range stale {
+		ctx, cancel := s.ctrlCtx(parent, ctrlTimeout)
+		err := s.d.ctrl.UnfixProxy(ctx, name)
+		cancel()
+		if err != nil {
+			s.alog.Warnf("clear stale fixed proxy of %q: %v", name, err)
+			continue
+		}
+		p := raw[name]
+		old := p.Fixed
+		p.Fixed = ""
+		raw[name] = p
+		s.alog.Infof("cleared stale fixed proxy %q of %q", old, name)
+	}
+}
+
+// collectFixedFallbackNoticesLocked 检测自动选择分组的固定节点是否因不可用而回退到其他节点，
+// 仅在状态首次进入回退（或固定目标变化）时生成应用内 Toast 提醒，避免轮询重复刷屏。
+func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot) []Notice {
+	var notices []Notice
+	seen := make(map[string]bool, len(snap.Groups))
+	for _, g := range snap.Groups {
+		if !g.CanFix() {
+			continue
+		}
+		seen[g.Name] = true
+		if g.Fixed != "" && g.Now != "" && g.Fixed != g.Now {
+			if s.state.fixedFallbackNotified == nil {
+				s.state.fixedFallbackNotified = map[string]string{}
+			}
+			if s.state.fixedFallbackNotified[g.Name] != g.Fixed {
+				s.state.fixedFallbackNotified[g.Name] = g.Fixed
+				notices = append(notices, Notice{
+					Kind:   "toast",
+					Title:  i18n.Tf("「%s」固定节点不可用", g.Name),
+					Detail: i18n.Tf("已固定节点「%s」当前不可用，暂自动回退到「%s」。", g.Fixed, g.Now),
+				})
+			}
+		} else {
+			delete(s.state.fixedFallbackNotified, g.Name)
+		}
+	}
+	for name := range s.state.fixedFallbackNotified {
+		if !seen[name] {
+			delete(s.state.fixedFallbackNotified, name)
+		}
+	}
+	return notices
 }
 
 // setTesting marks names as being tested (or not) and emits.

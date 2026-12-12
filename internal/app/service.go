@@ -142,10 +142,11 @@ type state struct {
 	settings model.Settings
 	up, down []int64
 
-	proxies     model.ProxySnapshot
-	rawProxy    map[string]controller.Proxy
-	testing     map[string]bool
-	snapPending bool // delay results wait for flushSnapshot (proxies.go)
+	proxies               model.ProxySnapshot
+	rawProxy              map[string]controller.Proxy
+	testing               map[string]bool
+	snapPending           bool              // delay results wait for flushSnapshot (proxies.go)
+	fixedFallbackNotified map[string]string // 自动组固定节点不可用回退时已提醒过的固定节点名（按组名去重）
 
 	pprovs    []model.ProxyProvider // proxy-providers, sorted by name (proxies.go)
 	pprovBusy map[string]string     // provider → "update" | "check" while an action runs
