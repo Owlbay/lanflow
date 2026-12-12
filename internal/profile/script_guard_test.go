@@ -59,10 +59,19 @@ func TestScriptNativeLimits(t *testing.T) {
 		"replaceAll":     `"a".repeat(1e6).replaceAll("a", "b".repeat(1e4))`,
 		"array buffer":   `new ArrayBuffer(2 ** 33)`,
 		"typed array":    `new Float64Array(2 ** 30)`,
-		"backtracking":   `/(a+)+$/.test("a".repeat(40) + "b"); /^(\w+\s?)*$/.test("a ".repeat(30) + "!")`,
-		"busy loop":      `while (true) {}`,
-		"deep return":    `var o = {}; for (var i = 0; i < 100000; i++) o = {o: o}; c.deep = o`,
-		"big join":       `var s = "x".repeat(4e6); var a = Array(1e6).fill(s); a.join("")`,
+		// The original constructor and the prototype methods reach the same
+		// allocation as the guarded globals, and a string or array-like argument
+		// is converted by goja after the check.
+		"prototype ctor":   `new ArrayBuffer.prototype.constructor(2 ** 33)`,
+		"string length":    `new Uint8Array("134217728")`,
+		"array-like":       `new Uint8Array({length: 2 ** 30})`,
+		"valueOf length":   `new ArrayBuffer({valueOf: function () { return 2 ** 33 }})`,
+		"buffer transfer":  `new ArrayBuffer(8).transfer(2 ** 33)`,
+		"buffer transfer2": `new ArrayBuffer(8).transferToFixedLength(2 ** 33)`,
+		"backtracking":     `/(a+)+$/.test("a".repeat(40) + "b"); /^(\w+\s?)*$/.test("a ".repeat(30) + "!")`,
+		"busy loop":        `while (true) {}`,
+		"deep return":      `var o = {}; for (var i = 0; i < 100000; i++) o = {o: o}; c.deep = o`,
+		"big join":         `var s = "x".repeat(4e6); var a = Array(1e6).fill(s); a.join("")`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, took, err := runScriptOn(t, "a: 1\n", "function main(c){ "+body+"; return c }")
@@ -130,6 +139,43 @@ rules:
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in\n%s", want, text)
 		}
+	}
+}
+
+// TestScriptKeepsSpellingAcrossReorder: a proxy is paired by its name, so a
+// script that reorders the list keeps each proxy's own spelling; an item the
+// script renamed is paired in order, so adding another one does not turn
+// "012345" (octal to a YAML parser) into "5349".
+func TestScriptKeepsSpellingAcrossReorder(t *testing.T) {
+	sub := `proxies:
+  - {name: a, type: ss, server: s.example.com, port: 8388, password: 012345, cipher: aes-128-gcm}
+  - {name: b, type: ss, server: t.example.com, port: 8388, password: 0777, cipher: aes-128-gcm}
+rules:
+  - MATCH,DIRECT
+`
+	for name, script := range map[string]string{
+		"swap":           `function main(c){ var p = c.proxies; c.proxies = [p[1], p[0]]; return c }`,
+		"rename and add": `function main(c){ c.proxies[0].name = "a2"; c.proxies.push({name: "c", type: "ss", server: "u", port: 1, password: "p", cipher: "aes-128-gcm"}); return c }`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := Input{Subscription: []byte(sub), SubName: "s", Overrides: []Layer{{Name: "脚本", Type: model.OverrideJS, Text: script}},
+				Managed: Managed{MixedPort: 7890, Mode: model.ModeRule, LogLevel: "info"}}
+			out, err := Compose(in)
+			if err != nil {
+				t.Fatalf("Compose: %v", err)
+			}
+			text := string(out.YAML)
+			for _, want := range []string{"password: 012345", "password: 0777"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("missing %q in\n%s", want, text)
+				}
+			}
+			for _, bad := range []string{"password: 5349", "password: 511"} {
+				if strings.Contains(text, bad) {
+					t.Errorf("rewritten to %q in\n%s", bad, text)
+				}
+			}
+		})
 	}
 }
 

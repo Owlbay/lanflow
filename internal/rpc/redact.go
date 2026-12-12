@@ -541,7 +541,15 @@ func redactAggregatePreview(p model.AggregatePreview) model.AggregatePreview {
 
 func redactOverride(o model.Override) model.Override {
 	if o.Text != "" {
-		o.Text = redactYAML(o.Text)
+		// A script is not YAML: a one-line script parses as a plain scalar, so
+		// redactYAML would take the structured branch, never reach the script
+		// literals, and hand the credentials inside it back to the caller (and
+		// rewrite the text through yaml.Marshal when something else matched).
+		if o.IsScript() {
+			o.Text = applog.Redact(redactScriptLiterals(o.Text))
+		} else {
+			o.Text = redactYAML(o.Text)
+		}
 	}
 	return o
 }
@@ -766,7 +774,10 @@ func redactScriptLiterals(text string) string {
 		for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
 			i++
 		}
-		if i < last {
+		// "password =" at the end of the text: nothing follows the assignment,
+		// and maskScriptValue reads text[i], so stop here instead of indexing
+		// past the end.
+		if i >= len(text) || i < last {
 			continue
 		}
 		b.WriteString(text[last:i])

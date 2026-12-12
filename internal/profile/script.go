@@ -105,23 +105,42 @@ const scriptGuards = `(function (maxStr, maxArr, maxBuf) {
     }
   });
   wrap(Array, "from", function (_, a) { if (len(a[0]) > maxArr) tooBig(); });
-  function guardCtor(name, unit) {
+  function guardCtor(name, unit, arrayLike) {
     var C = globalThis[name];
     if (typeof C !== "function") return;
-    globalThis[name] = new Proxy(C, {
+    var P = new Proxy(C, {
       apply: function (t, self, a) { check(a); return apply(t, self, a); },
       construct: function (t, a, nt) { check(a); return Reflect.construct(t, a, nt); }
     });
+    globalThis[name] = P;
+    // The original constructor stays reachable as C.prototype.constructor, and
+    // "new ArrayBuffer.prototype.constructor(n)" would skip the check, so point
+    // it at the guarded one too.
+    var proto = C.prototype;
+    if (proto && proto.constructor === C) {
+      Object.defineProperty(proto, "constructor", { value: P, writable: true, configurable: true });
+    }
     function check(a) {
-      var x = a[0], n = typeof x === "number" ? x : (x && typeof x === "object" ? len(x) : 0);
+      var x = a[0];
+      // goja converts the argument with ToIndex: a number as it is, a string by
+      // Number(), an object as an array-like by its length (a typed array
+      // constructor only; an ArrayBuffer takes no array-like).
+      var n = arrayLike && x !== null && typeof x === "object" ? len(x) : Number(x);
       if (n * unit > maxBuf) throw new R(name + " 过大（上限 " + maxBuf + " 字节）");
     }
   }
-  guardCtor("ArrayBuffer", 1);
-  ["Int8Array", "Uint8Array", "Uint8ClampedArray"].forEach(function (k) { guardCtor(k, 1); });
-  ["Int16Array", "Uint16Array", "Float16Array"].forEach(function (k) { guardCtor(k, 2); });
-  ["Int32Array", "Uint32Array", "Float32Array"].forEach(function (k) { guardCtor(k, 4); });
-  ["Float64Array", "BigInt64Array", "BigUint64Array"].forEach(function (k) { guardCtor(k, 8); });
+  guardCtor("ArrayBuffer", 1, false);
+  guardCtor("SharedArrayBuffer", 1, false);
+  ["Int8Array", "Uint8Array", "Uint8ClampedArray"].forEach(function (k) { guardCtor(k, 1, true); });
+  ["Int16Array", "Uint16Array", "Float16Array"].forEach(function (k) { guardCtor(k, 2, true); });
+  ["Int32Array", "Uint32Array", "Float32Array"].forEach(function (k) { guardCtor(k, 4, true); });
+  ["Float64Array", "BigInt64Array", "BigUint64Array"].forEach(function (k) { guardCtor(k, 8, true); });
+  // The ArrayBuffer prototype hands out a new buffer without the constructor.
+  ["transfer", "transferToFixedLength", "resize"].forEach(function (k) {
+    wrap(ArrayBuffer.prototype, k, function (_, a) {
+      if (Number(a[0]) > maxBuf) throw new R("ArrayBuffer 过大（上限 " + maxBuf + " 字节）");
+    });
+  });
 })`
 
 // scriptDepth checks, before JSON.stringify walks it natively, that the

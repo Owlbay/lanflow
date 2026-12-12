@@ -528,3 +528,43 @@ func TestRedactScriptOverride(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactScriptOverrideOneLine(t *testing.T) {
+	// A one-line script is valid YAML as a plain scalar, so it used to skip the
+	// script literals and come back with its credentials intact.
+	js := `function main(c){c.authentication=["alice:one-line-pass"];c["secret"]="one-line-secret";return c;}`
+	got := redactOverride(model.Override{Type: model.OverrideJS, Text: js}).Text
+	assertNoSecrets(t, got, "one-line-pass", "one-line-secret")
+	for _, keep := range []string{"function main(c)", "return c;"} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("lost %q:\n%s", keep, got)
+		}
+	}
+}
+
+func TestRedactUnfinishedAssignment(t *testing.T) {
+	// Text that is not YAML and ends with an assignment whose value is missing:
+	// maskScriptValue used to read text[i] past the end and panic, which turned
+	// the whole call into an internal error.
+	for _, text := range []string{
+		"password =",
+		"password:",
+		"x: [1, 2\npassword =",
+		"function main(c) {\n\tc.secret =",
+	} {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("%q panicked: %v", text, r)
+				}
+			}()
+			if got := redactScriptLiterals(text); got != text {
+				t.Errorf("%q: got %q, want it unchanged", text, got)
+			}
+			if got := redactOverride(model.Override{Type: model.OverrideJS, Text: text}).Text; got != text {
+				t.Errorf("%q: script override got %q, want it unchanged", text, got)
+			}
+			_ = redactYAML(text)
+		}()
+	}
+}
