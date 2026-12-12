@@ -116,12 +116,18 @@ type ProxyGroup struct {
 	Name   string
 	Type   GroupType
 	Now    string   // currently selected member ("" for load-balance)
+	Fixed  string   // 非 selector 分组手动固定的节点名，"" 表示未固定（自动选择）
 	All    []string // members in order (nodes or other groups)
 	Hidden bool
 	// Icon is the group's `icon` field from the config: an http(s) URL, a
 	// data: URL or inline SVG; "" when the group has none. API.IconData
 	// turns it into image bytes.
 	Icon string
+}
+
+// CanFix 返回该代理组是否支持手动固定节点（Mihomo 原生支持 url-test 与 fallback）。
+func (g ProxyGroup) CanFix() bool {
+	return g.Type == GroupURLTest || g.Type == GroupFallback
 }
 
 // ProxySnapshot is the whole proxy view.

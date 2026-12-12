@@ -54,7 +54,8 @@ const usage = `用法: lanflow ctl <命令> [参数] [--format json|table]
 命令:
   status                              内核、系统代理、TUN、模式与当前订阅
   proxies list [代理组]                代理组、当前选择与节点延迟
-  proxies select <代理组> <节点>        切换节点
+  proxies select <代理组> <节点>        切换节点；自动测速 / 故障转移组为固定节点
+  proxies unfix <代理组>                取消自动测速 / 故障转移组的固定节点，恢复自动选择
   proxies test <代理组>                 测试代理组内节点的延迟
   mode set <rule|global|direct>       切换出站模式
   sub list                            订阅列表（不含订阅链接）
@@ -275,6 +276,14 @@ func (r *runner) run() (any, error) {
 				return nil, err
 			}
 			return map[string]any{"ok": true, "group": r.arg(2), "selected": r.arg(3)}, nil
+		case "unfix":
+			if err := r.need(3, "proxies unfix <代理组>"); err != nil {
+				return nil, err
+			}
+			if err := r.c.UnfixProxy(r.arg(2)); err != nil {
+				return nil, err
+			}
+			return map[string]any{"ok": true, "group": r.arg(2), "fixed": ""}, nil
 		case "test":
 			if err := r.need(3, "proxies test <代理组>"); err != nil {
 				return nil, err
@@ -428,6 +437,7 @@ type GroupView struct {
 	Name    string       `json:"name"`
 	Type    string       `json:"type"`
 	Now     string       `json:"now,omitempty"`
+	Fixed   string       `json:"fixed,omitempty"` // 自动测速 / 故障转移组手动固定的节点
 	Members []MemberView `json:"members"`
 }
 
@@ -460,7 +470,7 @@ func GroupsOf(px model.ProxySnapshot, only string) []GroupView {
 		if only == "" && (g.Hidden || g.Name == "GLOBAL") {
 			continue
 		}
-		gv := GroupView{Name: g.Name, Type: string(g.Type), Now: g.Now}
+		gv := GroupView{Name: g.Name, Type: string(g.Type), Now: g.Now, Fixed: g.Fixed}
 		for _, m := range g.All {
 			p := px.Proxies[m]
 			gv.Members = append(gv.Members, MemberView{Name: m, Type: p.Type, Delay: p.Delay})
@@ -846,7 +856,11 @@ func (r *runner) print(v any) error {
 	switch x := v.(type) {
 	case []GroupView:
 		for _, g := range x {
-			fmt.Fprintf(tw, "%s\t%s\t→ %s\n", g.Name, g.Type, g.Now)
+			now := g.Now
+			if g.Fixed != "" {
+				now += "（已固定）"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t→ %s\n", g.Name, g.Type, now)
 			for _, m := range g.Members {
 				mark := " "
 				if m.Name == g.Now {

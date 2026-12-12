@@ -611,6 +611,15 @@ func (tr *tray) nodeItems(g model.ProxyGroup, px model.ProxySnapshot) []*mygo.Me
 	dark := tr.t != nil && tr.t.Dark()
 	seen := make(map[string]struct{}, len(g.All))
 	var out []*mygo.MenuItem
+	fixable := g.CanFix()
+	if fixable && g.Fixed != "" {
+		out = append(out, &mygo.MenuItem{
+			Label: i18n.Tf("取消固定（%s）", g.Fixed),
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				h.runJob(func() error { return h.hostAPI().UnfixProxy(g.Name) }, i18n.T("已取消固定，恢复自动选择"))
+			},
+		}, mygo.Separator())
+	}
 	for _, n := range g.All {
 		if _, dup := seen[n]; dup {
 			continue
@@ -621,10 +630,14 @@ func (tr *tray) nodeItems(g model.ProxyGroup, px model.ProxySnapshot) []*mygo.Me
 			Label:    n,
 			Type:     mygo.MenuItemRadio,
 			Checked:  g.Now == n,
-			Disabled: g.Type != model.GroupSelect,
+			Disabled: g.Type != model.GroupSelect && !fixable,
 			KeepOpen: true,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				h.runJob(func() error { return h.hostAPI().SelectProxy(g.Name, name) }, i18n.Tf("已切换到 %s", name))
+				msg := i18n.Tf("已切换到 %s", name)
+				if fixable {
+					msg = i18n.Tf("已固定到 %s", name)
+				}
+				h.runJob(func() error { return h.hostAPI().SelectProxy(g.Name, name) }, msg)
 			},
 		}
 		if p, ok := px.Proxies[n]; ok && p.Delay != 0 {
@@ -646,6 +659,9 @@ func (tr *tray) groupItems(groups []model.ProxyGroup, px model.ProxySnapshot) []
 		label := gr.Name
 		if gr.Now != "" {
 			label = i18n.Tf("%s：%s", gr.Name, gr.Now)
+		}
+		if gr.CanFix() && gr.Fixed != "" {
+			label += i18n.T("（已固定）")
 		}
 		out = append(out, &mygo.MenuItem{
 			Label:   label,

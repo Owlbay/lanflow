@@ -101,6 +101,7 @@ type API interface {
 
 	// ---- proxies ----
 	SelectProxy(group, name string) error
+	UnfixProxy(group string) error
 	TestGroupDelay(group string) error // returns when done; Proxies() shows Testing meanwhile
 	TestProxyDelay(name string) error
 	TestAllDelays() error

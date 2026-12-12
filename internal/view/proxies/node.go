@@ -134,9 +134,64 @@ func (p *Page) pinBadge(c *ui.Context) {
 	ui.Text(c, "★").FontSize(11).TextColor(t.Warning).Tooltip(i18n.T("已置顶")).SingleLine().Shrink(0)
 }
 
+// fixButton 绘制非 selector 分组（url-test/fallback）节点右侧的固定图标按钮。
+// 未固定时点击强制固定该节点；已固定时高亮显示，再次点击取消固定恢复自动选择。
+func (p *Page) fixButton(c *ui.Context, g model.ProxyGroup, n, fixed string, iconSize float32) {
+	t := c.Theme()
+	k := p.e.Kit
+	isFixed := fixed != "" && n == fixed
+	label := i18n.Tf("固定选择 %s", n)
+	tip := i18n.T("固定选择此节点")
+	if isFixed {
+		label = i18n.Tf("取消固定 %s", n)
+		tip = i18n.T("取消固定，恢复自动选择")
+	}
+	size := float32(24)
+	if env.PhoneUI && p.e.Phone {
+		size = env.TouchSize // phone-ui.md：可点区域 ≥ 44pt
+	}
+	btn := ui.ButtonBase(c.Key("fix")).Size(size, size).Radius(6).Center().Shrink(0).
+		Label(label).Tooltip(tip).Cursor(ui.CursorPointer)
+	if isFixed {
+		bgAlpha := float32(0.14)
+		if btn.Hovered() {
+			bgAlpha = 0.22
+		}
+		btn.Background(t.Accent.Alpha(bgAlpha)).TextColor(t.Accent)
+	} else {
+		btn.TextColor(t.TextMuted)
+		if btn.Hovered() {
+			btn.Background(t.SurfaceHover).TextColor(t.Text)
+		}
+	}
+	btn.Children(func() { k.Icon(c, "pin", iconSize) })
+	if btn.Clicked() {
+		if isFixed {
+			p.unfix(g.Name)
+		} else {
+			p.fix(g.Name, n)
+		}
+	}
+}
+
 // nodeContextMenu builds the desktop right-click menu for a node or group member:
-// pin/unpin, copy name, test delay, probe node, followed by chain actions.
-func (p *Page) nodeContextMenu(c *ui.Context, m *ui.Menu, g model.ProxyGroup, n string, builtin, isGroup bool, px model.ProxySnapshot, names map[string]bool) {
+// fix/unfix (for auto groups), pin/unpin, copy name, test delay, probe node, followed by chain actions.
+func (p *Page) nodeContextMenu(c *ui.Context, m *ui.Menu, g model.ProxyGroup, n, fixed string, builtin, isGroup bool, px model.ProxySnapshot, names map[string]bool) {
+	if g.CanFix() {
+		isFixed := fixed != "" && n == fixed
+		fixLabel := i18n.T("固定选择此节点")
+		if isFixed {
+			fixLabel = i18n.T("取消固定")
+		}
+		if m.Item(fixLabel).Chosen() {
+			if isFixed {
+				p.unfix(g.Name)
+			} else {
+				p.fix(g.Name, n)
+			}
+		}
+		m.Separator()
+	}
 	pinLabel := i18n.T("收藏置顶")
 	if p.isPinned(n) {
 		pinLabel = i18n.T("取消置顶")
@@ -162,15 +217,16 @@ func (p *Page) nodeContextMenu(c *ui.Context, m *ui.Menu, g model.ProxyGroup, n 
 // delay below; the current member is tinted and gets the dot/标签 as in the
 // list. Choosing the node and testing its delay are sibling buttons, not
 // one inside the other.
-func (p *Page) cell(c *ui.Context, g model.ProxyGroup, n, now string, selectable bool, px model.ProxySnapshot, names map[string]bool) {
+func (p *Page) cell(c *ui.Context, g model.ProxyGroup, n, now, fixed string, selectable bool, px model.ProxySnapshot, names map[string]bool) {
 	t := c.Theme()
 	k := p.e.Kit
 	pr := px.Proxies[n]
 	proto, isGroup, builtin := memberKind(n, px, names)
 	cur := n == now
+	isFixed := g.CanFix() && fixed != "" && n == fixed
 
 	tile := ui.Row(c.Key("cell:"+n)).Radius(8).Border(1, t.Border).AlignItems(ui.Stretch).MinHeight(56).Clip().
-		ContextMenu(func(m *ui.Menu) { p.nodeContextMenu(c, m, g, n, builtin, isGroup, px, names) })
+		ContextMenu(func(m *ui.Menu) { p.nodeContextMenu(c, m, g, n, fixed, builtin, isGroup, px, names) })
 	selHovered, selClicked := false, false
 	tile.Children(func() {
 		var sel ui.Element
@@ -197,7 +253,11 @@ func (p *Page) cell(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 				ui.Text(c, n).FontSize(12).FontWeight(500).SingleLine().Shrink(1).Tooltip(n)
 				if !selectable && cur {
 					ui.Spacer(c)
-					k.Tag(c, i18n.T("当前"), "accent")
+					if isFixed {
+						k.Tag(c, i18n.T("已固定"), "accent")
+					} else {
+						k.Tag(c, i18n.T("当前"), "accent")
+					}
 				}
 			})
 			if proto != "" {
@@ -207,8 +267,11 @@ func (p *Page) cell(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 		if selectable && sel.Clicked() {
 			selClicked = true
 		}
-		// The delay sits at the bottom right, beside the protocol.
-		ui.Column(c).Justify(ui.End).Padding(0, 6, 10, 0).Shrink(0).Children(func() {
+		// 右侧列：非 selector 分组顶部放置固定图标按钮，底部放置延迟。
+		ui.Column(c).Justify(ui.End).AlignItems(ui.End).Padding(4, 6, 8, 0).Gap(2).Shrink(0).Children(func() {
+			if g.CanFix() {
+				p.fixButton(c, g, n, fixed, 12)
+			}
 			if builtin {
 				ui.Text(c, "—").FontSize(12).TextColor(t.TextMuted).Margin(0, 4, 2, 0)
 				return
@@ -249,15 +312,16 @@ func (p *Page) cell(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 
 // node draws one member row with independent sibling buttons for node
 // selection (left) and single-node latency testing (right).
-func (p *Page) node(c *ui.Context, g model.ProxyGroup, n, now string, selectable bool, px model.ProxySnapshot, names map[string]bool) {
+func (p *Page) node(c *ui.Context, g model.ProxyGroup, n, now, fixed string, selectable bool, px model.ProxySnapshot, names map[string]bool) {
 	t := c.Theme()
 	k := p.e.Kit
 	pr := px.Proxies[n]
 	proto, isGroup, builtin := memberKind(n, px, names)
 	cur := n == now
+	isFixed := g.CanFix() && fixed != "" && n == fixed
 
 	row := ui.Row(c.Key("node:" + n)).Height(nodeRowH).AlignItems(ui.Stretch).Radius(6).Clip().
-		ContextMenu(func(m *ui.Menu) { p.nodeContextMenu(c, m, g, n, builtin, isGroup, px, names) })
+		ContextMenu(func(m *ui.Menu) { p.nodeContextMenu(c, m, g, n, fixed, builtin, isGroup, px, names) })
 	selHovered := false
 	selClicked := false
 
@@ -285,7 +349,11 @@ func (p *Page) node(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 			}
 			ui.Text(c, n).FontSize(13).SingleLine().Shrink(1).Tooltip(n)
 			if !selectable && cur {
-				k.Tag(c, i18n.T("当前"), "accent")
+				if isFixed {
+					k.Tag(c, i18n.T("已固定"), "accent")
+				} else {
+					k.Tag(c, i18n.T("当前"), "accent")
+				}
 			}
 			if proto != "" {
 				ui.Text(c, proto).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(0)
@@ -300,25 +368,33 @@ func (p *Page) node(c *ui.Context, g model.ProxyGroup, n, now string, selectable
 			ui.Box(c).Padding(0, 10, 0, 6).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
 				ui.Text(c, "—").FontSize(12).TextColor(t.TextMuted)
 			})
+		} else {
+			ui.Box(c).Padding(0, 8, 0, 2).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
+				d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).
+					Padding(2, 6).Radius(4).MinWidth(56).Gap(6).AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer)
+				if d.Hovered() {
+					d.Background(t.SurfaceHover).Tooltip(delayTooltip(pr))
+				}
+				d.Children(func() {
+					if len(pr.DelayHistory) >= 2 && !pr.Testing {
+						delaySparkline(c, pr.DelayHistory, false)
+					}
+					k.Delay(c, pr.Delay, pr.Testing)
+				})
+				if d.Clicked() {
+					name := n
+					p.e.Run(func() error { return p.e.API.TestProxyDelay(name) }, "")
+				}
+			})
+		}
+		if g.CanFix() {
+			ui.Box(c).Padding(0, 6, 0, 0).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
+				p.fixButton(c, g, n, fixed, 13)
+			})
+		}
+		if builtin {
 			return
 		}
-		ui.Box(c).Padding(0, 8, 0, 2).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).
-				Padding(2, 6).Radius(4).MinWidth(56).Gap(6).AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer)
-			if d.Hovered() {
-				d.Background(t.SurfaceHover).Tooltip(delayTooltip(pr))
-			}
-			d.Children(func() {
-				if len(pr.DelayHistory) >= 2 && !pr.Testing {
-					delaySparkline(c, pr.DelayHistory, false)
-				}
-				k.Delay(c, pr.Delay, pr.Testing)
-			})
-			if d.Clicked() {
-				name := n
-				p.e.Run(func() error { return p.e.API.TestProxyDelay(name) }, "")
-			}
-		})
 		if mn, isManual := p.manualByName[n]; isManual {
 			ui.Box(c).Padding(0, 4, 0, 0).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
 				env.Actions(c, func() {

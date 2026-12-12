@@ -945,3 +945,102 @@ func TestUpdateAllProxyProvidersButton(t *testing.T) {
 		t.Fatalf("toasts = %v", *toasts)
 	}
 }
+
+// TestFixAndUnfixAutoGroup 验证 url-test 分组在列表/网格/手机视图中支持点击固定图标
+// 强制选择节点、测速不覆盖、再次点击取消固定，且 selector 分组行为保持不变。
+func TestFixAndUnfixAutoGroup(t *testing.T) {
+	api := fake.NewInstant()
+	_ = api.SaveUIState(model.UIState{OpenGroups: map[string]bool{"节点选择": false, "自动选择": true}})
+	e, toasts := testEnv(api)
+	p := New(e)
+	tt := ui.NewTester(p.View, 900, 700)
+
+	findAuto := func() model.ProxyGroup {
+		for _, g := range api.Proxies().Groups {
+			if g.Name == "自动选择" {
+				return g
+			}
+		}
+		t.Fatal("自动选择 group missing")
+		return model.ProxyGroup{}
+	}
+
+	// 列表视图：点击「香港 01」右侧的固定图标按钮。
+	if err := tt.Click("固定选择 香港 01"); err != nil {
+		t.Fatalf("click fix in list: %v", err)
+	}
+	tt.Frame()
+	if g := findAuto(); g.Now != "香港 01" || g.Fixed != "香港 01" {
+		t.Fatalf("after fix: now=%q fixed=%q", g.Now, g.Fixed)
+	}
+	if !tt.HasText("已固定") {
+		t.Fatalf("expected 已固定 tag in list view: %q", tt.Texts())
+	}
+
+	// 触发测速后，已固定节点仍保持固定。
+	if err := api.TestGroupDelay("自动选择"); err != nil {
+		t.Fatalf("TestGroupDelay: %v", err)
+	}
+	tt.Frame()
+	if g := findAuto(); g.Now != "香港 01" || g.Fixed != "香港 01" {
+		t.Fatalf("after delay test: now=%q fixed=%q", g.Now, g.Fixed)
+	}
+
+	// 切换到网格视图，再次点击固定图标取消固定。
+	if err := tt.Click("网格"); err != nil {
+		t.Fatalf("switch to grid: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("取消固定 香港 01"); err != nil {
+		t.Fatalf("click unfix in grid: %v", err)
+	}
+	tt.Frame()
+	if g := findAuto(); g.Fixed != "" {
+		t.Fatalf("after unfix in grid: fixed=%q, want empty", g.Fixed)
+	}
+	if len(*toasts) == 0 || (*toasts)[len(*toasts)-1] != "已取消固定，恢复自动选择" {
+		t.Fatalf("toasts = %v", *toasts)
+	}
+
+	// 手机端视图（当编译启用 PhoneUI 时同步验证）。
+	if env.PhoneUI {
+		pe, _ := testEnv(api)
+		pe.Phone = true
+		pp := New(pe)
+		pp.phone.group = "自动选择"
+		ptt := ui.NewTester(pp.View, 390, 760)
+		if err := ptt.Click("固定选择 新加坡 02"); err != nil {
+			t.Fatalf("phone click fix: %v", err)
+		}
+		ptt.Frame()
+		if g := findAuto(); g.Now != "新加坡 02" || g.Fixed != "新加坡 02" {
+			t.Fatalf("phone after fix: now=%q fixed=%q", g.Now, g.Fixed)
+		}
+		if info, ok := ptt.AccessByRole(ui.RoleButton, "取消固定 新加坡 02"); !ok || info.Bounds.W < env.TouchSize || info.Bounds.H < env.TouchSize {
+			t.Fatalf("phone fix button too small: %+v", info.Bounds)
+		}
+		// 组级入口：搜索把固定节点过滤掉后仍可取消固定。
+		pp.query = "东京"
+		ptt.Frame()
+		if err := ptt.Click("取消固定（新加坡 02）"); err != nil {
+			t.Fatalf("phone click head unfix: %v", err)
+		}
+		ptt.Frame()
+		if g := findAuto(); g.Fixed != "" {
+			t.Fatalf("phone after head unfix: fixed=%q, want empty", g.Fixed)
+		}
+		pp.query = ""
+		ptt.Frame()
+		if err := ptt.Click("固定选择 新加坡 02"); err != nil {
+			t.Fatalf("phone click fix again: %v", err)
+		}
+		ptt.Frame()
+		if err := ptt.Click("取消固定 新加坡 02"); err != nil {
+			t.Fatalf("phone click unfix: %v", err)
+		}
+		ptt.Frame()
+		if g := findAuto(); g.Fixed != "" {
+			t.Fatalf("phone after unfix: fixed=%q, want empty", g.Fixed)
+		}
+	}
+}

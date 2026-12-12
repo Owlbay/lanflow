@@ -147,3 +147,30 @@ func TestConfigSync(t *testing.T) {
 		t.Fatalf("unknown sub: %d", code)
 	}
 }
+
+func TestProxiesFixAndUnfix(t *testing.T) {
+	s := rpctest.Start(t, nil)
+	if _, errs, code := run(t, s, "proxies", "select", "自动选择", "东京 03"); code != 0 {
+		t.Fatalf("fix: %s", errs)
+	}
+	out, _, code := run(t, s, "proxies", "list", "自动选择")
+	var gs []GroupView
+	if code != 0 || json.Unmarshal([]byte(out), &gs) != nil || len(gs) != 1 || gs[0].Fixed != "东京 03" {
+		t.Fatalf("list after fix: %s", out)
+	}
+	out, _, _ = run(t, s, "proxies", "list", "自动选择", "--format", "table")
+	if !strings.Contains(out, "东京 03（已固定）") {
+		t.Fatalf("table:\n%s", out)
+	}
+	if _, errs, code := run(t, s, "proxies", "unfix", "自动选择"); code != 0 {
+		t.Fatalf("unfix: %s", errs)
+	}
+	out, _, _ = run(t, s, "proxies", "list", "自动选择")
+	gs = nil
+	if json.Unmarshal([]byte(out), &gs) != nil || len(gs) != 1 || gs[0].Fixed != "" {
+		t.Fatalf("list after unfix: %s", out)
+	}
+	if _, _, code := run(t, s, "proxies", "unfix"); code != ExitUsage {
+		t.Fatalf("unfix without group: %d", code)
+	}
+}

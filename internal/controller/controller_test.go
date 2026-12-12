@@ -304,6 +304,65 @@ func TestProxiesSelectDelay(t *testing.T) {
 	}
 }
 
+// TestUnfixProxyAndFixedField 验证非 selector 分组的 fixed 字段解析与 DELETE /proxies/{group} 取消固定接口。
+func TestUnfixProxyAndFixedField(t *testing.T) {
+	f := newFake(t)
+	const autoGroup = "自动选择"
+	const escapedAutoGroup = "%E8%87%AA%E5%8A%A8%E9%80%89%E6%8B%A9"
+	fixed := "节点1"
+
+	f.mux.HandleFunc("GET /proxies", func(w http.ResponseWriter, r *http.Request) {
+		jsonOK(w, map[string]any{
+			"proxies": map[string]any{
+				autoGroup: map[string]any{
+					"name":  autoGroup,
+					"type":  "URLTest",
+					"now":   "节点1",
+					"fixed": fixed,
+					"all":   []string{"节点1", "节点2"},
+					"alive": true,
+				},
+			},
+		})
+	})
+	f.mux.HandleFunc("DELETE /proxies/{name}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("name") != autoGroup {
+			mihomoErr(w, 400, "Bad Request")
+			return
+		}
+		fixed = ""
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	c := f.client()
+	ps, err := c.Proxies(ctxT(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := ps[autoGroup]; g.Type != "URLTest" || g.Fixed != "节点1" {
+		t.Fatalf("url-test group = %+v, want fixed=节点1", g)
+	}
+
+	if err := c.UnfixProxy(ctxT(t), autoGroup); err != nil {
+		t.Fatalf("UnfixProxy: %v", err)
+	}
+	if got := f.last(); got.Method != http.MethodDelete || got.RawPath != "/proxies/"+escapedAutoGroup {
+		t.Fatalf("unfix recorded %+v", got)
+	}
+
+	ps, err = c.Proxies(ctxT(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := ps[autoGroup]; g.Fixed != "" {
+		t.Fatalf("after UnfixProxy fixed = %q, want empty", g.Fixed)
+	}
+
+	if err := c.UnfixProxy(ctxT(t), chineseGroup); err == nil || err.Error() != "取消固定节点失败：Bad Request" {
+		t.Fatalf("unfix selector err = %v", err)
+	}
+}
+
 func TestRulesAndProviders(t *testing.T) {
 	f := newFake(t)
 	f.mux.HandleFunc("GET /rules", func(w http.ResponseWriter, r *http.Request) {

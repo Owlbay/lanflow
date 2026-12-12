@@ -217,3 +217,91 @@ func TestUIStatePersists(t *testing.T) {
 		t.Fatalf("on disk after SaveSettings: port %d ui %+v", set.MixedPort, set.UI)
 	}
 }
+
+// TestFixAndUnfixAutoGroup 验证非 selector（url-test）分组的固定节点、测速不覆盖固定、
+// 不写入 selections.json 以及取消固定恢复自动选择。
+func TestFixAndUnfixAutoGroup(t *testing.T) {
+	h := newHarness(t, nil)
+	h.ctrl.mu.Lock()
+	h.ctrl.proxies["自动选择"] = controller.Proxy{
+		Name: "自动选择",
+		Type: "URLTest",
+		Now:  "香港 01",
+		All:  []string{"香港 01", "东京 03", "美国 05"},
+	}
+	if g, ok := h.ctrl.proxies["GLOBAL"]; ok {
+		g.All = append(g.All, "自动选择")
+		h.ctrl.proxies["GLOBAL"] = g
+	}
+	h.ctrl.mu.Unlock()
+
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+
+	findAuto := func() model.ProxyGroup {
+		for _, g := range h.s.Proxies().Groups {
+			if g.Name == "自动选择" {
+				return g
+			}
+		}
+		t.Fatal("自动选择 group missing")
+		return model.ProxyGroup{}
+	}
+
+	// 1. 固定选择「东京 03」。
+	if err := h.s.SelectProxy("自动选择", "东京 03"); err != nil {
+		t.Fatalf("SelectProxy on url-test: %v", err)
+	}
+	if g := findAuto(); g.Now != "东京 03" || g.Fixed != "东京 03" {
+		t.Fatalf("after fix: now=%q fixed=%q, want 东京 03", g.Now, g.Fixed)
+	}
+	// 非 selector 分组不写入 selections.json。
+	h.s.selMu.Lock()
+	if got := h.s.loadSelectionsLocked()[h.s.selectionKey()]["自动选择"]; got != "" {
+		h.s.selMu.Unlock()
+		t.Fatalf("url-test fixed choice should not be persisted in selections.json, got %q", got)
+	}
+	h.s.selMu.Unlock()
+
+	// 2. 分组测速完成后，已固定节点仍保持不变。
+	if err := h.s.TestGroupDelay("自动选择"); err != nil {
+		t.Fatalf("TestGroupDelay: %v", err)
+	}
+	if g := findAuto(); g.Now != "东京 03" || g.Fixed != "东京 03" {
+		t.Fatalf("after TestGroupDelay: now=%q fixed=%q, want 东京 03", g.Now, g.Fixed)
+	}
+
+	// 3. 取消固定后，Fixed 清空。
+	if err := h.s.UnfixProxy("自动选择"); err != nil {
+		t.Fatalf("UnfixProxy: %v", err)
+	}
+	if g := findAuto(); g.Fixed != "" {
+		t.Fatalf("after UnfixProxy: fixed=%q, want empty", g.Fixed)
+	}
+}
+
+// TestSnapshotDropsStaleFixed：固定节点被订阅更新删掉后，内核仍从 cache.db 报告 fixed，
+// 但实际已回到自动选择，快照不应再显示为已固定。
+func TestSnapshotDropsStaleFixed(t *testing.T) {
+	raw := map[string]controller.Proxy{
+		"GLOBAL": {Name: "GLOBAL", Type: "Selector", Now: "自动选择", All: []string{"自动选择", "故障转移"}},
+		"自动选择":   {Name: "自动选择", Type: "URLTest", Now: "东京 03", Fixed: "已删除节点", All: []string{"香港 01", "东京 03"}},
+		"故障转移":   {Name: "故障转移", Type: "Fallback", Now: "香港 01", Fixed: "香港 01", All: []string{"香港 01", "东京 03"}},
+		"香港 01":  {Name: "香港 01", Type: "Shadowsocks"},
+		"东京 03":  {Name: "东京 03", Type: "Shadowsocks"},
+	}
+	snap := buildSnapshot(raw, nil, "")
+	for _, g := range snap.Groups {
+		switch g.Name {
+		case "自动选择":
+			if g.Fixed != "" {
+				t.Errorf("stale fixed kept: %q", g.Fixed)
+			}
+		case "故障转移":
+			if g.Fixed != "香港 01" {
+				t.Errorf("valid fixed dropped: %q", g.Fixed)
+			}
+		}
+	}
+}

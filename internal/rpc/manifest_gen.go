@@ -48,6 +48,7 @@ var apiMethods = []Method{
 	{Name: "SetMode", Params: []Param{{Name: "m", Type: "model.Mode"}}, Error: true, Level: LevelWrite},
 	{Name: "ResolveRecovery", Params: []Param{{Name: "restore", Type: "bool"}}, Error: true, Level: LevelUI, Doc: "answer to a \"recovery\" notice: true = turn system proxy off"},
 	{Name: "SelectProxy", Params: []Param{{Name: "group", Type: "string"}, {Name: "name", Type: "string"}}, Error: true, Level: LevelWrite},
+	{Name: "UnfixProxy", Params: []Param{{Name: "group", Type: "string"}}, Error: true, Level: LevelWrite},
 	{Name: "TestGroupDelay", Params: []Param{{Name: "group", Type: "string"}}, Error: true, Level: LevelRead, Doc: "returns when done; Proxies() shows Testing meanwhile"},
 	{Name: "TestProxyDelay", Params: []Param{{Name: "name", Type: "string"}}, Error: true, Level: LevelRead},
 	{Name: "TestAllDelays", Error: true, Level: LevelRead},
@@ -340,6 +341,8 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{}, api.ResolveRecovery(args[0].Interface().(bool))
 	case "SelectProxy":
 		return []any{}, api.SelectProxy(args[0].Interface().(string), args[1].Interface().(string))
+	case "UnfixProxy":
+		return []any{}, api.UnfixProxy(args[0].Interface().(string))
 	case "TestGroupDelay":
 		return []any{}, api.TestGroupDelay(args[0].Interface().(string))
 	case "TestProxyDelay":
