@@ -254,7 +254,7 @@ func (p *Page) cell(c *ui.Context, g model.ProxyGroup, n, now, fixed string, sel
 				if !selectable && (cur || isFixed) {
 					ui.Spacer(c)
 					switch {
-					case cur && isFixed:
+					case isFixed && (cur || now == ""):
 						k.Tag(c, i18n.T("已固定"), "accent")
 					case isFixed:
 						k.Tag(c, i18n.T("已固定 · 不可用"), "orange")
@@ -353,7 +353,7 @@ func (p *Page) node(c *ui.Context, g model.ProxyGroup, n, now, fixed string, sel
 			ui.Text(c, n).FontSize(13).SingleLine().Shrink(1).Tooltip(n)
 			if !selectable && (cur || isFixed) {
 				switch {
-				case cur && isFixed:
+				case isFixed && (cur || now == ""):
 					k.Tag(c, i18n.T("已固定"), "accent")
 				case isFixed:
 					k.Tag(c, i18n.T("已固定 · 不可用"), "orange")

@@ -394,3 +394,87 @@ func TestRefreshCleansStaleFixedAndNotifiesFallback(t *testing.T) {
 		t.Fatalf("re-fallback notices = %+v, want 1", ns)
 	}
 }
+
+// TestStaleFixedGuardsAndHiddenFallbackNotice 验证：
+// 1. proxy-provider 尚未加载完成（All 仅含 COMPATIBLE）时，不误把合法固定节点当失效清理；
+// 2. UnfixProxy 失败时，轮询刷新不会重复尝试清理；
+// 3. Hidden 隐藏自动组发生回退时，不弹出令用户困惑的 Toast 提醒。
+func TestStaleFixedGuardsAndHiddenFallbackNotice(t *testing.T) {
+	h := newHarness(t, nil)
+	h.ctrl.mu.Lock()
+	h.ctrl.proxies["自动选择"] = controller.Proxy{
+		Name:  "自动选择",
+		Type:  "URLTest",
+		Now:   "COMPATIBLE",
+		Fixed: "香港 01",
+		All:   []string{"COMPATIBLE"},
+	}
+	h.ctrl.proxies["隐藏自动组"] = controller.Proxy{
+		Name:   "隐藏自动组",
+		Type:   "URLTest",
+		Now:    "东京 03",
+		Fixed:  "香港 01",
+		All:    []string{"香港 01", "东京 03"},
+		Hidden: true,
+	}
+	if g, ok := h.ctrl.proxies["GLOBAL"]; ok {
+		g.All = append(g.All, "自动选择", "隐藏自动组")
+		h.ctrl.proxies["GLOBAL"] = g
+	}
+	h.ctrl.mu.Unlock()
+
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. provider 未加载完（只有 COMPATIBLE）：不应调用 UnfixProxy，且内核 Fixed 保留。
+	h.ctrl.mu.Lock()
+	if len(h.ctrl.unfixed) != 0 || h.ctrl.proxies["自动选择"].Fixed != "香港 01" {
+		h.ctrl.mu.Unlock()
+		t.Fatalf("unloaded provider group should not be unfixed: unfixed=%v fixed=%q", h.ctrl.unfixed, h.ctrl.proxies["自动选择"].Fixed)
+	}
+	// 3. 隐藏自动组 Fixed != Now 不应弹出 Toast。
+	h.ctrl.mu.Unlock()
+	for _, n := range h.s.TakeNotices() {
+		if strings.Contains(n.Title, "隐藏自动组") {
+			t.Fatalf("hidden group should not emit fallback toast: %+v", n)
+		}
+	}
+
+	// provider 加载出真实节点并包含「香港 01」后，快照恢复显示「香港 01」已固定。
+	h.ctrl.mu.Lock()
+	p := h.ctrl.proxies["自动选择"]
+	p.Now = "香港 01"
+	p.All = []string{"香港 01", "东京 03"}
+	h.ctrl.proxies["自动选择"] = p
+	h.ctrl.mu.Unlock()
+	h.s.refreshProxies()
+	foundFixed := ""
+	for _, g := range h.s.Proxies().Groups {
+		if g.Name == "自动选择" {
+			foundFixed = g.Fixed
+		}
+	}
+	if foundFixed != "香港 01" {
+		t.Fatalf("after provider loaded: fixed = %q, want 香港 01", foundFixed)
+	}
+
+	// 2. 真实失效节点且 UnfixProxy 返回错误时，多次轮询只尝试清理一次。
+	h.ctrl.mu.Lock()
+	p = h.ctrl.proxies["自动选择"]
+	p.Fixed = "已删除节点"
+	p.Now = "东京 03"
+	h.ctrl.proxies["自动选择"] = p
+	h.ctrl.unfixErr = errors.New("405 method not allowed")
+	h.ctrl.mu.Unlock()
+
+	h.s.refreshProxies()
+	h.s.refreshProxies()
+	h.s.refreshProxies()
+	h.ctrl.mu.Lock()
+	gotCalls := len(h.ctrl.unfixed)
+	h.ctrl.mu.Unlock()
+	if gotCalls != 1 {
+		t.Fatalf("failed UnfixProxy should only be attempted once per stale value, got %d calls", gotCalls)
+	}
+}

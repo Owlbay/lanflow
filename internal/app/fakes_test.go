@@ -37,6 +37,7 @@ type fakeCtrl struct {
 	patches    []controller.ConfigPatch
 	selected   [][2]string
 	unfixed    []string
+	unfixErr   error
 	reloads    int
 	reloadFn   func(path string) error
 	version    string
@@ -151,6 +152,9 @@ func (f *fakeCtrl) UnfixProxy(_ context.Context, group string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.unfixed = append(f.unfixed, group)
+	if f.unfixErr != nil {
+		return f.unfixErr
+	}
 	if p, ok := f.proxies[group]; ok {
 		p.Fixed = ""
 		f.proxies[group] = p
