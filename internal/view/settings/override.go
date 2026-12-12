@@ -59,6 +59,9 @@ func linesDesc(text string) string {
 // overrideMeta is the muted line under an entry's name.
 func overrideMeta(o model.Override) string {
 	meta := linesDesc(o.Text)
+	if o.IsScript() {
+		meta = i18n.T("脚本 · ") + meta
+	}
 	if o.Source == model.OverrideURL {
 		meta += i18n.T(" · 链接")
 	}
@@ -92,7 +95,7 @@ func (p *Page) overrideTab(c *ui.Context, t *ui.Theme) {
 	// the subscriptions' choices and the result on the right.
 	env.Columns(c, 20, func() {
 		ui.Column(c).Gap(6).Padding(12).Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
-			ui.Text(c, i18n.T("覆写用 YAML 修改订阅配置，订阅更新后依然有效。")+i18n.T("列表中的覆写按顺序应用：全局的作用于所有订阅，其余由各订阅自行选择。"))
+			ui.Text(c, i18n.T("覆写用 YAML 或 JavaScript 修改订阅配置，订阅更新后依然有效。")+i18n.T("列表中的覆写按顺序应用：全局的作用于所有订阅，其余由各订阅自行选择。"))
 			ui.RichText(c,
 				ui.Span{Text: i18n.T("写法："), Color: t.TextMuted, Size: 12},
 				ui.Span{Text: "key", Font: "monospace", Size: 12},
@@ -285,13 +288,14 @@ func (p *Page) openName(id, name string) {
 	d.session++
 }
 
-// importOverrideFile picks a YAML file and adds it as a local entry. The
-// system dialog blocks, so it runs on its own goroutine.
+// importOverrideFile picks a YAML or .js file and adds it as a local entry,
+// a script when its name ends in .js. The system dialog blocks, so it runs
+// on its own goroutine.
 func (p *Page) importOverrideFile() {
 	e := p.e
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Title:   i18n.T("从文件导入覆写"),
-		Filters: []mygo.FileFilter{{Name: i18n.T("YAML 配置"), Extensions: []string{"yaml", "yml"}}},
+		Filters: []mygo.FileFilter{{Name: i18n.T("YAML 配置或脚本"), Extensions: []string{"yaml", "yml", "js"}}},
 	})
 	if err != nil || len(paths) == 0 {
 		return
@@ -303,7 +307,11 @@ func (p *Page) importOverrideFile() {
 			return i18n.Error(i18n.Tf("读取文件失败：%v", err))
 		}
 		name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-		_, err = e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideLocal, Text: string(data)})
+		typ := model.OverrideYAML
+		if strings.EqualFold(filepath.Ext(path), ".js") {
+			typ = model.OverrideJS
+		}
+		_, err = e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideLocal, Type: typ, Text: string(data)})
 		return err
 	}, i18n.Tf("已导入 %s", filepath.Base(path)))
 }
@@ -367,7 +375,7 @@ func (p *Page) overrideListDialogs(c *ui.Context, t *ui.Theme) {
 		md := ui.Modal(c, &d.open, func() {
 			ui.Column(c.Key("ov-link")).Width(env.DialogWidth(c, 420)).Gap(10).Children(func() {
 				ui.Text(c, i18n.T("从链接导入覆写")).FontSize(15).Bold()
-				ui.Text(c, i18n.T("下载链接指向的 YAML 作为一条覆写；之后可在它的菜单中「更新」。")).FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, i18n.T("下载链接指向的 YAML 或脚本作为一条覆写；之后可在它的菜单中「更新」。")).FontSize(12).TextColor(t.TextMuted)
 				ui.TextInput(c.Key("url"), &d.url).Placeholder("https://").Label(i18n.T("覆写链接")).AutoFocus().ReadOnly(d.busy).Invalid(d.err != "")
 				ui.TextInput(c.Key("name"), &d.name).Placeholder(i18n.T("名称（留空则用文件名）")).Label(i18n.T("覆写名称")).ReadOnly(d.busy)
 				if d.err != "" {
@@ -445,8 +453,10 @@ func (p *Page) importOverrideLink() {
 	name := overrideLinkName(u, d.name)
 	d.busy, d.err = true, ""
 	// The dialog cannot be closed while busy, so it is still this one.
+	var saved model.Override
 	e.Then(func() error {
-		_, err := e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideURL, URL: u})
+		var err error
+		saved, err = e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideURL, URL: u})
 		return err
 	}, func(err error) {
 		d.busy = false
@@ -455,8 +465,21 @@ func (p *Page) importOverrideLink() {
 			return
 		}
 		d.open = false
-		e.Toast(i18n.Tf("已导入「%s」", name), false)
+		e.Toast(importedScriptNote(saved, i18n.Tf("已导入「%s」", name)), false)
 	})
+}
+
+// importedScriptNote tells the user when a link turned out to serve a script:
+// the type follows the content, so an override that looked like YAML now runs
+// code on every compose. The plain message is kept for a YAML override.
+func importedScriptNote(o model.Override, msg string) string {
+	if !o.IsScript() {
+		return msg
+	}
+	if !o.Enabled {
+		return msg + i18n.T("。它是一份 JavaScript 脚本覆写，已导入但未启用：检查内容后再启用，启用后每次生成配置时都会执行")
+	}
+	return msg + i18n.T("，它是一份 JavaScript 脚本覆写，每次生成配置时都会执行")
 }
 
 // overrideLinkName is the name of an override imported from u: name, or

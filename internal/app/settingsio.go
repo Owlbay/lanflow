@@ -131,23 +131,32 @@ func (s *Service) importSettingsBytes(name string, data []byte) (summary string,
 		cur := s.Overrides()
 		// The legacy single texts: from older files, or from the list's
 		// "global" and per-subscription entries.
-		global, perSub := ex.Overrides.Global, map[string]string{}
+		global, globalType := ex.Overrides.Global, model.OverrideYAML
+		perSub, types := map[string]string{}, map[string]string{}
 		for id, text := range ex.Overrides.PerSub {
-			perSub[id] = text
+			// 旧格式 PerSub 只有 YAML 文本，显式标记为 YAML，避免落入 overrideType 的「空 = 保留本机类型」。
+			perSub[id], types[id] = text, model.OverrideYAML
+		}
+		curType := map[string]string{}
+		for _, o := range cur.List {
+			curType[o.ID] = importOverrideType(o.Type)
 		}
 		var others []model.Override
 		for _, o := range ex.Overrides.List {
 			switch {
 			case o.ID == "global":
-				global = o.Text
+				// 文件里省略的类型（空串）按 YAML 处理：这里不能沿用
+				// overrideType 的「空 = 保留本机类型」，否则文件里的 YAML
+				// 覆写会被当成脚本校验（本机同一 key 是脚本时必然失败）。
+				global, globalType = o.Text, importOverrideType(o.Type)
 			case s.hasSubscription(o.ID):
-				perSub[o.ID] = o.Text
+				perSub[o.ID], types[o.ID] = o.Text, importOverrideType(o.Type)
 			default:
 				others = append(others, o)
 			}
 		}
-		if global != cur.Global {
-			if err := s.SaveOverride("global", global); err != nil {
+		if global != cur.Global || (global != "" && globalType != curType["global"]) {
+			if err := s.SaveOverride("global", globalType, global); err != nil {
 				skipped = append(skipped, i18n.Tf("全局覆写（%s）", err.Error()))
 			} else {
 				done = append(done, i18n.T("全局覆写|项"))
@@ -159,10 +168,10 @@ func (s *Service) importSettingsBytes(name string, data []byte) (summary string,
 				unknown++
 				continue
 			}
-			if text == cur.PerSub[id] {
+			if text == cur.PerSub[id] && (text == "" || types[id] == curType[id]) {
 				continue
 			}
-			if err := s.SaveOverride(id, text); err != nil {
+			if err := s.SaveOverride(id, types[id], text); err != nil {
 				skipped = append(skipped, i18n.Tf("订阅覆写（%s）", err.Error()))
 				continue
 			}
@@ -258,6 +267,16 @@ func (s *Service) hasSubscription(id string) bool {
 	return ok
 }
 
+// importOverrideType resolves the type of an override entry read from a file:
+// an omitted type ("") is OverrideYAML, its default. It must not be left to
+// overrideType, where "" means "keep the type stored on this machine".
+func importOverrideType(typ string) string {
+	if typ == model.OverrideJS {
+		return model.OverrideJS
+	}
+	return model.OverrideYAML
+}
+
 // mergeOverrideList adds the imported override entries as new entries
 // (local IDs are assigned here), skipping those an entry of the same name
 // and text already covers. It returns how many were added and the
@@ -265,12 +284,12 @@ func (s *Service) hasSubscription(id string) bool {
 func (s *Service) mergeOverrideList(in, cur []model.Override) (int, []string) {
 	have := map[string]bool{}
 	for _, o := range cur {
-		have[o.Name+"\x00"+o.Text] = true
+		have[o.Name+"\x00"+importOverrideType(o.Type)+"\x00"+o.Text] = true
 	}
 	n := 0
 	var errs []string
 	for _, o := range in {
-		if have[o.Name+"\x00"+o.Text] {
+		if have[o.Name+"\x00"+importOverrideType(o.Type)+"\x00"+o.Text] {
 			continue
 		}
 		o.ID = ""

@@ -14,13 +14,13 @@ import (
 
 // overridePhone is the 覆写 tab on a phone: the explanation as a note,
 // an entry a row pushing its page, the ways to add one as action rows,
-// each subscription a row pushing its choices, 运行时配置 a row. The YAML
-// editor and the runtime config stay dialogs.
+// each subscription a row pushing its choices, 运行时配置 a row. The editor
+// (YAML or script) and the runtime config stay dialogs.
 func (p *Page) overridePhone(c *ui.Context, t *ui.Theme, list []model.Override, subIDs map[string]bool) {
 	e := p.e
 	material := env.Material()
 	intro := func() {
-		ui.Text(c, i18n.T("覆写用 YAML 修改订阅配置，订阅更新后依然有效。")+i18n.T("列表中的覆写按顺序应用：全局的作用于所有订阅，其余由各订阅自行选择。")).FontSize(13).TextColor(t.TextMuted)
+		ui.Text(c, i18n.T("覆写用 YAML 或 JavaScript 修改订阅配置，订阅更新后依然有效。")+i18n.T("列表中的覆写按顺序应用：全局的作用于所有订阅，其余由各订阅自行选择。")).FontSize(13).TextColor(t.TextMuted)
 		ui.RichText(c,
 			ui.Span{Text: i18n.T("写法："), Color: t.TextMuted, Size: 12},
 			ui.Span{Text: "key", Font: "monospace", Size: 12},
@@ -64,7 +64,7 @@ func (p *Page) overridePhone(c *ui.Context, t *ui.Theme, list []model.Override, 
 			})
 		}
 		if env.ActionRow(c, i18n.T("新建…"), false, false).Clicked() {
-			p.pushEdit(i18n.T("新建覆写"), i18n.T("创建后打开它的 YAML 编辑器。"), "", func(v string) error {
+			p.pushEdit(i18n.T("新建覆写"), i18n.T("创建后打开它的编辑器，可选择 YAML 或脚本。"), "", func(v string) error {
 				if name := strings.TrimSpace(v); name != "" {
 					p.saveEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideLocal}, "")
 				}
@@ -165,7 +165,11 @@ func (p *Page) phoneOverride(c *ui.Context, id string) {
 		}
 	})
 	phoneActions(c, func() {
-		if env.ActionRow(c, i18n.T("编辑 YAML…"), false, false).Clicked() {
+		rowLabel := i18n.T("编辑 YAML…")
+		if o.IsScript() {
+			rowLabel = i18n.T("编辑脚本…")
+		}
+		if env.ActionRow(c, rowLabel, false, false).Clicked() {
 			p.openOverride(id)
 		}
 		if env.ActionRow(c, i18n.T("上移"), false, index == 0).Clicked() {
@@ -255,7 +259,7 @@ func (p *Page) phoneOverrideLink(c *ui.Context) {
 		ui.Text(c, d.err).FontSize(13).TextColor(t.Danger).PaddingX(14).Role(ui.RoleAlert)
 	}
 	if env.Material() {
-		ui.Text(c, i18n.T("下载链接指向的 YAML 作为一条覆写；之后可在它的页面中「更新」。")).FontSize(13).TextColor(t.TextMuted).PaddingX(8)
+		ui.Text(c, i18n.T("下载链接指向的 YAML 或脚本作为一条覆写；之后可在它的页面中「更新」。")).FontSize(13).TextColor(t.TextMuted).PaddingX(8)
 		ui.Box(c).Margin(6, 0, 0, 0).FillWidth().Children(func() {
 			label := i18n.T("导入")
 			if d.busy {
@@ -272,8 +276,10 @@ func (p *Page) phoneOverrideLink(c *ui.Context) {
 			name := overrideLinkName(u, d.name)
 			d.busy, d.err = true, ""
 			page := p.sub
+			var saved model.Override
 			e.Then(func() error {
-				_, err := e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideURL, URL: u})
+				var err error
+				saved, err = e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideURL, URL: u})
 				return err
 			}, func(err error) {
 				d.busy = false
@@ -284,12 +290,12 @@ func (p *Page) phoneOverrideLink(c *ui.Context) {
 				if p.sub == page {
 					p.sub = nil
 				}
-				e.Toast(i18n.Tf("已导入「%s」", name), false)
+				e.Toast(importedScriptNote(saved, i18n.Tf("已导入「%s」", name)), false)
 			})
 		})
 		return
 	}
-	ui.Text(c, i18n.T("下载链接指向的 YAML 作为一条覆写；之后可在它的页面中「更新」。")).FontSize(13).TextColor(t.TextMuted).PaddingX(14)
+	ui.Text(c, i18n.T("下载链接指向的 YAML 或脚本作为一条覆写；之后可在它的页面中「更新」。")).FontSize(13).TextColor(t.TextMuted).PaddingX(14)
 	phoneActions(c, func() {
 		label := i18n.T("导入")
 		if d.busy {
@@ -306,8 +312,10 @@ func (p *Page) phoneOverrideLink(c *ui.Context) {
 		name := overrideLinkName(u, d.name)
 		d.busy, d.err = true, ""
 		page := p.sub
+		var saved model.Override
 		e.Then(func() error {
-			_, err := e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideURL, URL: u})
+			var err error
+			saved, err = e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideURL, URL: u})
 			return err
 		}, func(err error) {
 			d.busy = false
@@ -318,7 +326,7 @@ func (p *Page) phoneOverrideLink(c *ui.Context) {
 			if p.sub == page {
 				p.sub = nil
 			}
-			e.Toast(i18n.Tf("已导入「%s」", name), false)
+			e.Toast(importedScriptNote(saved, i18n.Tf("已导入「%s」", name)), false)
 		})
 	})
 }

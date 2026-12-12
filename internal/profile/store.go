@@ -688,8 +688,10 @@ func validOverrideKey(key string) bool {
 
 // override and setOverride are the legacy single-text accessors, now views
 // of the override list (overrides.go).
-func (s *store) override(key string) string         { return s.legacyOverride(key) }
-func (s *store) setOverride(key, text string) error { return s.setLegacyOverride(key, text) }
+func (s *store) override(key string) string { return s.legacyOverride(key) }
+func (s *store) setOverride(key, typ, text string) error {
+	return s.setLegacyOverride(key, typ, text)
+}
 
 func (s *store) customRules() []model.CustomRule {
 	s.mu.RLock()

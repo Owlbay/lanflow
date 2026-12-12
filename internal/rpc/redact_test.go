@@ -386,6 +386,7 @@ func TestSummarizeSecretMethods(t *testing.T) {
 	t.Run("SaveOverride", func(t *testing.T) {
 		got := summarize("SaveOverride", []reflect.Value{
 			reflect.ValueOf("global"),
+			reflect.ValueOf("yaml"),
 			reflect.ValueOf("authentication:\n  - alice:ov-arg-secret\n"),
 		})
 		assertNoSecrets(t, got, "ov-arg-secret")
@@ -503,5 +504,27 @@ func TestKeepManualNodeSecrets(t *testing.T) {
 				t.Fatalf("got err %v, want CodeInvalidParams", err)
 			}
 		})
+	}
+}
+
+// TestRedactScriptOverride: a JavaScript override is not YAML, so its
+// credentials are found in the code: the literals given to credential keys.
+func TestRedactScriptOverride(t *testing.T) {
+	js := `function main(c) {
+  c.proxies.push({name: "x", type: "ss", server: "1.2.3.4", password: "js-secret-1", cipher: "aes"});
+  c["secret"] = "js-secret-2";
+  const token = 'js-secret-3';
+  c.authentication = ["alice:js-secret-4", ` + "`bob:js-secret-8`" + `];
+  c.proxies[0].uuid = "js-secret-5";
+  c["proxy-providers"] = {p: {url: "https://sub.example.com/api?token=js-secret-6"}};
+  if (c.secret == "keep-me") {}
+  return c;
+}`
+	got := redactOverride(model.Override{Type: model.OverrideJS, Text: js}).Text
+	assertNoSecrets(t, got, "js-secret-1", "js-secret-2", "js-secret-3", "js-secret-4", "js-secret-5", "js-secret-6", "js-secret-8")
+	for _, keep := range []string{`server: "1.2.3.4"`, `cipher: "aes"`, `"keep-me"`, "return c;"} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("lost %q:\n%s", keep, got)
+		}
 	}
 }

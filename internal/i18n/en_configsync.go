@@ -49,6 +49,8 @@ func init() {
 			"覆写 ID 重复": "duplicate override ID",
 			"覆写链接应以 http:// 或 https:// 开头":  "the override link should start with http:// or https://",
 			"覆写内容不是有效的 YAML：":               "the override is not valid YAML: ",
+			"覆写脚本不是有效的 JavaScript：":           "the override script is not valid JavaScript: ",
+			"覆写类型只能是 yaml 或 js，实际为 %s":       "an override type is yaml or js, not %s",
 			"覆写「%s」不在 overrides 列表中":        "override \"%s\" is not in the overrides list",
 			"自定义规则需要 type、payload 和 target": "a custom rule needs type, payload and target",
 

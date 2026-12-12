@@ -112,13 +112,18 @@ func (s *Service) buildInput(a composeArgs) (profile.Input, model.Subscription, 
 	}
 	in := profile.Input{
 		Subscription: data,
-		Overrides:    profile.Layers(substituteOverride(list, a.ov), layerSub),
-		CustomRules:  s.d.store.CustomRules(),
-		ManualNodes:  manualNodes,
-		ProxyChains:  s.d.store.ProxyChains(),
-		DNS:          set.DNS,
-		Sniffer:      set.Sniffer,
-		Geo:          mirroredGeo(set), // the download mirror applies to geox-url (mirror.go)
+		SubName:      sub.Name, // a script override receives it as profileName
+		// 脚本里 console.log 的内容进运行日志（debug 级），方便排查脚本；
+		// applog 写入时统一脱敏，总量由脚本的打印上限约束。日志行沿用英文，
+		// 与运行日志的其它条目一致（i18n 的中文门禁也只接受 T/Error/Tf）。
+		ScriptLog:   func(layer, line string) { s.alog.Debugf("override script %s: %s", layer, line) },
+		Overrides:   profile.Layers(substituteOverride(list, a.ov), layerSub),
+		CustomRules: s.d.store.CustomRules(),
+		ManualNodes: manualNodes,
+		ProxyChains: s.d.store.ProxyChains(),
+		DNS:         set.DNS,
+		Sniffer:     set.Sniffer,
+		Geo:         mirroredGeo(set), // the download mirror applies to geox-url (mirror.go)
 		Managed: profile.Managed{
 			MixedPort: set.MixedPort,
 			AllowLAN:  set.AllowLAN,

@@ -2,6 +2,7 @@ package profile
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -145,16 +146,62 @@ func TestOverridesListCRUDAndOrder(t *testing.T) {
 	}
 }
 
+// A script entry keeps its type across a reopen; a list written before
+// types existed reads back as YAML, and the type travels into the layers.
+func TestOverridesTypeRoundTrip(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "profile")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetOverride("global", model.OverrideJS, ScriptTemplate); err != nil {
+		t.Fatal(err)
+	}
+	// An entry written before types existed: no "Type" key at all.
+	files, err := os.ReadFile(filepath.Join(dir, overridesFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []map[string]any
+	if err := json.Unmarshal(files, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0]["Type"] != model.OverrideJS {
+		t.Fatalf("stored list = %v", list)
+	}
+	list[0]["Type"] = nil
+	old, _ := json.MarshalIndent(list, "", "  ")
+	if err := os.WriteFile(filepath.Join(dir, overridesFile), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, ok := s2.GetOverride("global")
+	if !ok || o.IsScript() || o.Type != "" {
+		t.Fatalf("an entry without a type must read as YAML, got %+v", o)
+	}
+	if err := s2.SetOverride("global", model.OverrideJS, ScriptTemplate); err != nil {
+		t.Fatal(err)
+	}
+	layers := Layers(s2.Overrides(), model.Subscription{})
+	if len(layers) != 1 || layers[0].Type != model.OverrideJS {
+		t.Fatalf("layers = %+v", layers)
+	}
+}
+
 // The legacy accessors create and select entries the way the single texts
 // behaved, and compose attributes the layers by name.
 func TestOverridesLegacyAccessorsAndCompose(t *testing.T) {
 	t.Parallel()
 	s, _ := openTestStore(t)
 	sub, _ := s.Put(model.Subscription{Name: "A", Source: "url", URL: "https://a"})
-	if err := s.SetOverride(sub.ID, "log-level: debug\n"); err != nil {
+	if err := s.SetOverride(sub.ID, "", "log-level: debug\n"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOverride("global", "log-level: warning\n"); err != nil {
+	if err := s.SetOverride("global", "", "log-level: warning\n"); err != nil {
 		t.Fatal(err)
 	}
 	extra, _ := s.PutOverride(model.Override{Name: "extra", Enabled: true, Global: true, Text: "rules+:\n  - DOMAIN,x.com,DIRECT\n"})
@@ -191,7 +238,7 @@ func TestOverridesLegacyAccessorsAndCompose(t *testing.T) {
 		t.Errorf("error should name the layer: %v", err)
 	}
 	// Clearing deletes the entry.
-	if err := s.SetOverride("global", ""); err != nil {
+	if err := s.SetOverride("global", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := s.GetOverride("global"); ok {
@@ -208,22 +255,28 @@ func TestFetchOverride(t *testing.T) {
 			_, _ = w.Write([]byte("# from server\nlog-level: warning\n"))
 		case "/list.yaml":
 			_, _ = w.Write([]byte("- not\n- a mapping\n"))
+		case "/script.js":
+			_, _ = w.Write([]byte(ScriptTemplate))
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer srv.Close()
-	text, err := FetchOverride(context.Background(), srv.Client(), srv.URL+"/ok.yaml")
-	if err != nil || text != "# from server\nlog-level: warning\n" {
-		t.Fatalf("fetch: %q %v", text, err)
+	text, typ, err := FetchOverride(context.Background(), srv.Client(), srv.URL+"/ok.yaml")
+	if err != nil || text != "# from server\nlog-level: warning\n" || typ != model.OverrideYAML {
+		t.Fatalf("fetch: %q %q %v", text, typ, err)
 	}
-	if _, err := FetchOverride(context.Background(), srv.Client(), srv.URL+"/list.yaml"); err == nil || !strings.Contains(err.Error(), "YAML 覆写") {
+	if _, _, err := FetchOverride(context.Background(), srv.Client(), srv.URL+"/list.yaml"); err == nil || !strings.Contains(err.Error(), "YAML 覆写") {
 		t.Errorf("a list is not an override: %v", err)
 	}
-	if _, err := FetchOverride(context.Background(), srv.Client(), srv.URL+"/missing.yaml"); err == nil || !strings.Contains(err.Error(), "404") {
+	// A .js link is a script, whatever the content says.
+	if _, typ, err := FetchOverride(context.Background(), srv.Client(), srv.URL+"/script.js"); err != nil || typ != model.OverrideJS {
+		t.Errorf("script: %q %v", typ, err)
+	}
+	if _, _, err := FetchOverride(context.Background(), srv.Client(), srv.URL+"/missing.yaml"); err == nil || !strings.Contains(err.Error(), "404") {
 		t.Errorf("404 should be reported: %v", err)
 	}
-	if _, err := FetchOverride(context.Background(), srv.Client(), "ftp://x"); err == nil {
+	if _, _, err := FetchOverride(context.Background(), srv.Client(), "ftp://x"); err == nil {
 		t.Error("non-http links are rejected")
 	}
 }
@@ -241,5 +294,51 @@ func TestFetchParsesHomePage(t *testing.T) {
 	}
 	if f.HomePage != "https://portal.example.com/" {
 		t.Errorf("HomePage = %q", f.HomePage)
+	}
+}
+
+// TestDetectOverrideTypePrefersYAML: a YAML override is parsed as YAML first,
+// so a link whose text happens to contain the entry point's spelling (in a
+// comment, say) stays a YAML override instead of being refused as a broken
+// script. A .js link is still a script.
+func TestDetectOverrideTypePrefersYAML(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ name, ext, text, want string }{
+		{"plain yaml", ".yaml", "log-level: warning\n", model.OverrideYAML},
+		{"yaml mentioning main", ".yaml", "# function main(config) 的例子\nlog-level: warning\n", model.OverrideYAML},
+		{"yaml mentioning an assignment", ".yaml", "# main = (c) => c\nrules:\n  - MATCH,DIRECT\n", model.OverrideYAML},
+		{"script", "", "function main(config) {\n  return config;\n}\n", model.OverrideJS},
+		{"script by extension", ".js", "function main(config) {\n  return config;\n}\n", model.OverrideJS},
+		{"empty", ".yaml", "", model.OverrideYAML},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			typ, err := DetectOverrideType(c.ext, c.text)
+			if err != nil || typ != c.want {
+				t.Fatalf("DetectOverrideType(%q) = %q, %v; want %q", c.ext, typ, err, c.want)
+			}
+		})
+	}
+}
+
+// TestScriptMainPatternAsync: an async entry point is recognised as main, so
+// the syntax check reports the async it cannot run instead of "no main".
+func TestScriptMainPatternAsync(t *testing.T) {
+	t.Parallel()
+	for _, s := range []string{
+		"function main(config) { return config; }",
+		"async function main(config) { return config; }",
+		"main = function (config) { return config; }",
+		"main = (config) => config",
+		"main = async function (config) { return config; }",
+		"main = async (config) => config",
+		"main = async config => config",
+	} {
+		if !scriptMainPattern.MatchString(s) {
+			t.Errorf("not recognised as main: %s", s)
+		}
+	}
+	if scriptMainPattern.MatchString("function other(config) { return config; }") {
+		t.Error("a function that is not main must not match")
 	}
 }

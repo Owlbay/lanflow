@@ -59,8 +59,9 @@ func (s *Store) SetContent(id string, data []byte) error { return s.s.setContent
 // Override returns the override text for key ("global" or a subscription ID), "" if none.
 func (s *Store) Override(key string) string { return s.s.override(key) }
 
-// SetOverride stores the override text ("" deletes it).
-func (s *Store) SetOverride(key, text string) error { return s.s.setOverride(key, text) }
+// SetOverride stores the type and text of an override ("" text deletes it).
+// An empty typ means model.OverrideYAML.
+func (s *Store) SetOverride(key, typ, text string) error { return s.s.setOverride(key, typ, text) }
 
 // CustomRules returns the custom rules in order.
 func (s *Store) CustomRules() []model.CustomRule { return s.s.customRules() }
@@ -170,7 +171,14 @@ type Managed struct {
 
 // Input is everything Compose needs.
 type Input struct {
-	Subscription   []byte // raw subscription YAML
+	Subscription []byte // raw subscription YAML
+	// SubName is the subscription's name, handed to script overrides as
+	// profileName ("" when there is none).
+	SubName string
+	// ScriptLog, when not nil, receives what a script override prints: the
+	// layer's name and one line per console call (nil discards it, as tests
+	// and previews do).
+	ScriptLog      func(layer, line string)
 	SubOverride    string
 	GlobalOverride string
 	// Overrides are the override-list layers (Layers), applied in order

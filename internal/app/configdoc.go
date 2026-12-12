@@ -74,7 +74,7 @@ func buildDoc(st localState, links docLinks) syncfile.Doc {
 			continue
 		}
 		listed[o.ID] = true
-		e := syncfile.Override{ID: o.ID, Name: o.Name, Enabled: o.Enabled, Global: o.Global, Text: o.Text}
+		e := syncfile.Override{ID: o.ID, Name: o.Name, Enabled: o.Enabled, Global: o.Global, Type: o.Type, Text: o.Text}
 		if o.Source == model.OverrideURL {
 			e.URL = o.URL
 		}
@@ -186,7 +186,7 @@ func docToExport(doc syncfile.Doc, resolve func(ref string) string) (model.Setti
 }
 
 func overrideFromDoc(o syncfile.Override) model.Override {
-	out := model.Override{ID: o.ID, Name: o.Name, Enabled: o.Enabled, Global: o.Global, Source: model.OverrideLocal, Text: o.Text}
+	out := model.Override{ID: o.ID, Name: o.Name, Enabled: o.Enabled, Global: o.Global, Source: model.OverrideLocal, Type: o.Type, Text: o.Text}
 	if o.URL != "" {
 		out.Source, out.URL = model.OverrideURL, o.URL
 	}

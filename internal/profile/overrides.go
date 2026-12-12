@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -31,6 +32,8 @@ const overridesFile = "overrides.json"
 type Layer struct {
 	Name string
 	Text string
+	// Type is model.OverrideYAML (empty means this too) or model.OverrideJS.
+	Type string
 }
 
 // Layers returns the overrides that apply to sub, in list order: the
@@ -59,7 +62,7 @@ func Layers(list []model.Override, sub model.Subscription) []Layer {
 		case name == "":
 			name = o.ID
 		}
-		out = append(out, Layer{Name: name, Text: o.Text})
+		out = append(out, Layer{Name: name, Text: o.Text, Type: o.Type})
 	}
 	return out
 }
@@ -301,11 +304,11 @@ func (s *store) legacyOverride(key string) string {
 	return ""
 }
 
-// setLegacyOverride is Store.SetOverride: it writes the text of the entry
-// whose ID is key, creating it ("global" as a global entry, a subscription
-// ID as an entry that subscription selects) and deleting it when text is
-// empty, as the single texts behaved.
-func (s *store) setLegacyOverride(key, text string) error {
+// setLegacyOverride is Store.SetOverride: it writes the type and text of the
+// entry whose ID is key, creating it ("global" as a global entry, a
+// subscription ID as an entry that subscription selects) and deleting it when
+// text is empty, as the single texts behaved.
+func (s *store) setLegacyOverride(key, typ, text string) error {
 	if !validOverrideKey(key) {
 		return fmt.Errorf("覆写键无效：%q（应为 global 或订阅 ID）", key)
 	}
@@ -331,6 +334,10 @@ func (s *store) setLegacyOverride(key, text string) error {
 	}
 	s.mu.Unlock()
 	o.Text = text
+	o.Type = ""
+	if typ == model.OverrideJS {
+		o.Type = model.OverrideJS
+	}
 	o.UpdatedAt = time.Now()
 	if _, err := s.putOverride(o); err != nil {
 		return err
@@ -350,10 +357,43 @@ func (s *store) setLegacyOverride(key, text string) error {
 // maxOverrideBody is the largest override text accepted from a URL.
 const maxOverrideBody = 4 << 20
 
-// FetchOverride downloads an override's YAML from url with client (nil =
-// a direct client) and checks it is a key/value mapping. Errors are
+// scriptMainPattern finds the entry point a script override defines. The
+// assignment forms also cover an async one, so a script that cannot run is
+// reported as such (the compose step refuses async) rather than as a script
+// without main.
+var scriptMainPattern = regexp.MustCompile(`\bfunction\s+main\s*\(|\bmain\s*=\s*(?:async\s+)?(?:function\b|\(|[\w$]+\s*=>)`)
+
+// DetectOverrideType tells what a downloaded override is: a link whose file
+// name ends in .js is a script, and so is text that defines a main function
+// but cannot be read as a YAML mapping; anything else must be a YAML mapping.
+// YAML is tried first on purpose — a script is never a mapping, so this order
+// cannot misread a script, while the other way round a YAML override that
+// happens to contain "function main(" (in a comment, say) would be taken for
+// a script and refused.
+func DetectOverrideType(ext, text string) (string, error) {
+	isJS := strings.EqualFold(ext, ".js")
+	var yamlErr error
+	if !isJS {
+		if _, err := parseOverride(text); err != nil {
+			yamlErr = err
+		} else {
+			return model.OverrideYAML, nil
+		}
+	}
+	if err := CheckOverrideScript(text); err != nil {
+		if isJS || scriptMainPattern.MatchString(text) {
+			return "", err
+		}
+		return "", fmt.Errorf("下载的内容不是 YAML 覆写：%s", yamlErr.Error())
+	}
+	return model.OverrideJS, nil
+}
+
+// FetchOverride downloads an override from url with client (nil = a direct
+// client): the text, and the type it detected (DetectOverrideType). YAML must
+// be a key/value mapping; a script must be valid JavaScript. Errors are
 // user-facing Chinese like Fetch's.
-func FetchOverride(ctx context.Context, client *http.Client, rawURL string) (string, error) {
+func FetchOverride(ctx context.Context, client *http.Client, rawURL string) (string, string, error) {
 	if client == nil {
 		client = netx.SafeDirect(30*time.Second, netx.SafeOptions{AllowExplicitLocal: true})
 	}
@@ -362,35 +402,36 @@ func FetchOverride(ctx context.Context, client *http.Client, rawURL string) (str
 	}
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", errors.New("覆写链接无效：请填写以 http:// 或 https:// 开头的完整地址")
+		return "", "", errors.New("覆写链接无效：请填写以 http:// 或 https:// 开头的完整地址")
 	}
 	if err := netx.ValidateURL(u, netx.SafeOptions{AllowExplicitLocal: true}); err != nil {
-		return "", errors.New("覆写链接无效：" + sanitizeErr(err, u))
+		return "", "", errors.New("覆写链接无效：" + sanitizeErr(err, u))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return "", errors.New("覆写链接无效：" + sanitizeErr(err, u))
+		return "", "", errors.New("覆写链接无效：" + sanitizeErr(err, u))
 	}
 	req.Header.Set("User-Agent", netx.UserAgent)
 	req.Header.Set("Accept", "*/*")
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", transportError(err, u)
+		return "", "", transportError(err, u)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return "", statusError(resp.StatusCode)
+		return "", "", statusError(resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxOverrideBody+1))
 	if err != nil {
-		return "", transportError(err, u)
+		return "", "", transportError(err, u)
 	}
 	if len(body) > maxOverrideBody {
-		return "", errors.New("下载失败：覆写内容超过 4 MB，不像是覆写文件，请检查链接")
+		return "", "", errors.New("下载失败：覆写内容超过 4 MB，不像是覆写文件，请检查链接")
 	}
 	text := string(body)
-	if _, err := parseOverride(text); err != nil {
-		return "", fmt.Errorf("下载的内容不是 YAML 覆写：%s", err.Error())
+	typ, err := DetectOverrideType(filepath.Ext(u.Path), text)
+	if err != nil {
+		return "", "", err
 	}
-	return text, nil
+	return text, typ, nil
 }

@@ -122,13 +122,13 @@ func TestOverrideEntriesValidateOrderAndReload(t *testing.T) {
 		t.Fatalf("list after delete = %+v", h.s.OverrideList())
 	}
 	// Legacy keys still work and show up in the legacy views.
-	if err := h.s.SaveOverride("global", "ipv6: true\n"); err != nil {
+	if err := h.s.SaveOverride("global", "", "ipv6: true\n"); err != nil {
 		t.Fatal(err)
 	}
 	if ov := h.s.Overrides(); ov.Global != "ipv6: true\n" || len(ov.List) != 2 {
 		t.Fatalf("legacy global view: %+v", ov)
 	}
-	if err := h.s.SaveOverride(cur.ID, "mode: rule\n"); err != nil {
+	if err := h.s.SaveOverride(cur.ID, "", "mode: rule\n"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := h.store.Get(cur.ID)
@@ -184,9 +184,103 @@ func TestOverrideURLUpdate(t *testing.T) {
 	if err := h.s.UpdateOverrideEntry(o.ID); err == nil || !strings.Contains(err.Error(), "500") {
 		t.Fatalf("server error should be reported: %v", err)
 	}
+	// The server cannot turn a YAML entry into a script behind the user's back.
+	o.URL = srv.URL + "/ov.yaml"
+	if _, err := h.s.SaveOverrideEntry(o); err != nil {
+		t.Fatal(err)
+	}
+	body.set("function main(config) { config['log-level'] = 'debug'; return config; }\n")
+	if err := h.s.UpdateOverrideEntry(o.ID); err == nil || !strings.Contains(err.Error(), "覆写未更新") {
+		t.Fatalf("a type change must be refused: %v", err)
+	}
+	if got, _ := h.store.GetOverride(o.ID); got.IsScript() {
+		t.Fatalf("type flipped: %+v", got)
+	}
+	// A new link that serves a script is saved turned off.
+	js, err := h.s.SaveOverrideEntry(model.Override{Name: "script", Enabled: true, Source: model.OverrideURL, URL: srv.URL + "/ov.js"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !js.IsScript() || js.Enabled {
+		t.Fatalf("script link entry = %+v, want a script, off", js)
+	}
 	local, _ := h.s.SaveOverrideEntry(model.Override{Name: "local", Enabled: true, Text: "a: 1\n"})
 	if err := h.s.UpdateOverrideEntry(local.ID); err == nil {
 		t.Fatal("a local entry cannot be updated from a link")
+	}
+}
+
+// TestScriptOverrideEntry saves a script as an entry of its own type, previews
+// it, refuses code that does not compile, and switches back to YAML
+// (docs/design.md §6.9).
+func TestScriptOverrideEntry(t *testing.T) {
+	const script = "function main(config, profileName) {\n  config['log-level'] = 'warning';\n  return config;\n}\n"
+	h := newHarness(t, nil)
+	if err := h.s.SaveOverride("global", model.OverrideJS, script); err != nil {
+		t.Fatal(err)
+	}
+	o, _ := h.store.GetOverride("global")
+	if !o.IsScript() || o.Text != script {
+		t.Fatalf("saved entry = %+v", o)
+	}
+	if lines, err := h.s.PreviewOverride("global", model.OverrideJS, script); err != nil || len(lines) == 0 {
+		t.Fatalf("preview: %v %+v", err, lines)
+	}
+	// Code that does not compile is refused before it is stored; a disabled
+	// entry is checked for syntax alone, which needs no compose.
+	if _, err := h.s.SaveOverrideEntry(model.Override{Name: "off", Enabled: false, Source: model.OverrideLocal, Type: model.OverrideJS, Text: "function main( {"}); err == nil || !strings.Contains(err.Error(), "覆写未保存") {
+		t.Fatalf("bad script: %v", err)
+	}
+	if _, err := h.s.SaveOverrideEntry(model.Override{Name: "on", Enabled: true, Global: true, Source: model.OverrideLocal, Type: model.OverrideJS, Text: "function main( {"}); err == nil || !strings.Contains(err.Error(), "覆写未保存") {
+		t.Fatalf("bad script in a composed layer: %v", err)
+	}
+	if got, _ := h.store.GetOverride("global"); got.Text != script {
+		t.Fatalf("a refused save must not land: %+v", got)
+	}
+	// Only yaml and js are types.
+	if err := h.s.SaveOverride("global", "ts", script); err == nil || !strings.Contains(err.Error(), "覆写类型无效") {
+		t.Fatalf("bad type: %v", err)
+	}
+	// Switching back to YAML is a type change, not an error.
+	if err := h.s.SaveOverride("global", model.OverrideYAML, "log-level: warning\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := h.store.GetOverride("global"); got.IsScript() {
+		t.Fatalf("type not switched back: %+v", got)
+	}
+}
+
+// TestOverrideLinkDetectsScript checks that a link's content decides the type
+// of the entry it becomes (a script one is saved turned off), and that an
+// update which would change the type is refused.
+func TestOverrideLinkDetectsScript(t *testing.T) {
+	var body atomicText
+	body.set("function main(config, profileName) {\n  return config;\n}\n")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body.get()))
+	}))
+	defer srv.Close()
+	h := newHarness(t, nil)
+	o, err := h.s.SaveOverrideEntry(model.Override{Name: "remote", Enabled: true, Global: true, Source: model.OverrideURL, URL: srv.URL + "/ov"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !o.IsScript() || o.Enabled {
+		t.Fatalf("script link = %+v, want a script, off", o)
+	}
+	body.set("function main(config) {\n  config['log-level'] = 'error';\n  return config;\n}\n")
+	if err := h.s.UpdateOverrideEntry(o.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := h.store.GetOverride(o.ID); !got.IsScript() || !strings.Contains(got.Text, "'error'") {
+		t.Fatalf("update of the same type did not land: %+v", got)
+	}
+	body.set("log-level: error\n")
+	if err := h.s.UpdateOverrideEntry(o.ID); err == nil || !strings.Contains(err.Error(), "覆写未更新") {
+		t.Fatalf("a type change must be refused: %v", err)
+	}
+	if got, _ := h.store.GetOverride(o.ID); !got.IsScript() {
+		t.Fatalf("type changed: %+v", got)
 	}
 }
 
@@ -205,10 +299,10 @@ func (a *atomicText) get() string  { a.mu.Lock(); defer a.mu.Unlock(); return a.
 func TestOverrideListExportImport(t *testing.T) {
 	src := newHarness(t, nil)
 	cur, _ := src.store.Current()
-	if err := src.s.SaveOverride("global", "log-level: warning\n"); err != nil {
+	if err := src.s.SaveOverride("global", "", "log-level: warning\n"); err != nil {
 		t.Fatal(err)
 	}
-	if err := src.s.SaveOverride(cur.ID, "mode: global\n"); err != nil {
+	if err := src.s.SaveOverride(cur.ID, "", "mode: global\n"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := src.s.SaveOverrideEntry(model.Override{Name: "extra", Enabled: true, Text: "ipv6: true\n"}); err != nil {

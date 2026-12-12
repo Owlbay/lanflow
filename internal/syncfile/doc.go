@@ -20,6 +20,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/profile"
 )
 
 const (
@@ -74,6 +75,9 @@ type Override struct {
 	// Text is then the last downloaded text.
 	URL  string `sync:"url,omitempty"`
 	Text string `sync:"text"`
+	// Type is model.OverrideYAML (or empty, its default) for YAML text and
+	// model.OverrideJS for a script (docs/design.md §6.9).
+	Type string `sync:"type,omitempty"`
 }
 
 // Rule is a custom rule (model.CustomRule); IDs are local.
@@ -507,10 +511,21 @@ func validate(doc Doc, top *yaml.Node) error {
 		if o.URL != "" && !strings.HasPrefix(o.URL, "http://") && !strings.HasPrefix(o.URL, "https://") {
 			return errAt(NodeAt(top, p+".url"), p+".url", i18n.T("覆写链接应以 http:// 或 https:// 开头"))
 		}
-		var probe yaml.Node
-		if err := yaml.Unmarshal([]byte(o.Text), &probe); err != nil {
-			e := errAt(NodeAt(top, p+".text"), p+".text", i18n.T("覆写内容不是有效的 YAML：")+strings.TrimPrefix(err.Error(), "yaml: "))
-			return e
+		switch o.Type {
+		case "", model.OverrideYAML:
+			var probe yaml.Node
+			if err := yaml.Unmarshal([]byte(o.Text), &probe); err != nil {
+				e := errAt(NodeAt(top, p+".text"), p+".text", i18n.T("覆写内容不是有效的 YAML：")+strings.TrimPrefix(err.Error(), "yaml: "))
+				return e
+			}
+		case model.OverrideJS:
+			// A script is checked by compiling it: it is not run here, since
+			// it needs the config the machine composes at runtime.
+			if err := profile.CheckOverrideScript(o.Text); err != nil {
+				return errAt(NodeAt(top, p+".text"), p+".text", i18n.T("覆写脚本不是有效的 JavaScript：")+err.Error())
+			}
+		default:
+			return errAt(NodeAt(top, p+".type"), p+".type", i18n.Tf("覆写类型只能是 yaml 或 js，实际为 %s", o.Type))
 		}
 	}
 	for i, s := range doc.Subscriptions {

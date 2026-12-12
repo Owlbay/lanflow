@@ -350,28 +350,28 @@ func TestExitRoutesFromService(t *testing.T) {
 func TestOverrideValidatesBeforeSave(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
-	if err := h.s.SaveOverride("global", "BAD: yaml"); err == nil {
+	if err := h.s.SaveOverride("global", "", "BAD: yaml"); err == nil {
 		t.Fatal("compose failure must reject the override")
 	}
 	if h.store.Override("global") != "" {
 		t.Fatal("rejected override must not be stored")
 	}
 	h.core.validateErr = errors.New("line 3: unknown field")
-	if err := h.s.SaveOverride("global", "log-level: warning\n"); err == nil {
+	if err := h.s.SaveOverride("global", "", "log-level: warning\n"); err == nil {
 		t.Fatal("validate failure must reject the override")
 	}
 	if h.store.Override("global") != "" {
 		t.Fatal("rejected override must not be stored")
 	}
 	h.core.validateErr = nil
-	if err := h.s.SaveOverride("global", "log-level: warning\n"); err != nil {
+	if err := h.s.SaveOverride("global", "", "log-level: warning\n"); err != nil {
 		t.Fatal(err)
 	}
 	if h.store.Override("global") != "log-level: warning\n" || h.s.Overrides().Global != "log-level: warning\n" {
 		t.Fatal("override not stored")
 	}
 	// the runtime file is untouched while stopped; preview still works
-	diff, err := h.s.PreviewOverride("global", "x: 1\n")
+	diff, err := h.s.PreviewOverride("global", "", "x: 1\n")
 	if err != nil || len(diff) != 2 {
 		t.Fatalf("preview: %v %+v", err, diff)
 	}

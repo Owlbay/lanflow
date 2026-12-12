@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -738,7 +739,105 @@ func redactYAMLTextFallback(text string) string {
 			}
 		}
 	}
-	return applog.Redact(strings.Join(lines, "\n"))
+	return applog.Redact(redactScriptLiterals(strings.Join(lines, "\n")))
+}
+
+// redactScriptLiterals masks, in text that is not YAML (a JavaScript
+// override), the string literals given to a credential key: password: "x",
+// c["secret"] = 'x', o.uuid = "x", authentication = ["user:pass"]. The key is
+// matched as a whole word, then a closing quote or bracket, then : or =
+// (not ==), then a string or an array of strings.
+func redactScriptLiterals(text string) string {
+	var b strings.Builder
+	last := 0
+	for _, m := range scriptKeyPattern.FindAllStringSubmatchIndex(text, -1) {
+		key := strings.ToLower(text[m[2]:m[3]])
+		if key != "authentication" && !yamlProxySecretKeys[key] {
+			continue
+		}
+		i := m[1]
+		for i < len(text) && strings.ContainsRune(" \t\"'`]", rune(text[i])) {
+			i++
+		}
+		if i >= len(text) || (text[i] != ':' && text[i] != '=') || (i+1 < len(text) && text[i+1] == '=') {
+			continue
+		}
+		i++
+		for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
+			i++
+		}
+		if i < last {
+			continue
+		}
+		b.WriteString(text[last:i])
+		last = maskScriptValue(&b, text, i)
+	}
+	if last == 0 {
+		return text
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}
+
+var scriptKeyPattern = regexp.MustCompile(`(?i)(?:^|[^\w-])([a-z][\w-]*)\b`)
+
+// maskScriptValue writes the value at text[i:] masked when it is a string
+// literal or an array of them, and returns where the copied part ends.
+func maskScriptValue(b *strings.Builder, text string, i int) int {
+	literal := func(i int) int { // end of the literal opening at i, or -1
+		q := text[i]
+		for j := i + 1; j < len(text); j++ {
+			switch text[j] {
+			case '\\':
+				j++
+			case q:
+				return j + 1
+			case '\n':
+				if q != '`' {
+					return -1
+				}
+			}
+		}
+		return -1
+	}
+	isQuote := func(c byte) bool { return c == '"' || c == '\'' || c == '`' }
+	switch {
+	case isQuote(text[i]):
+		if end := literal(i); end > 0 {
+			b.WriteByte(text[i])
+			b.WriteString("***")
+			b.WriteByte(text[i])
+			return end
+		}
+	case text[i] == '[':
+		j := i + 1
+		var out strings.Builder
+		out.WriteByte('[')
+		for j < len(text) {
+			c := text[j]
+			switch {
+			case c == ']':
+				out.WriteByte(']')
+				b.WriteString(out.String())
+				return j + 1
+			case isQuote(c):
+				end := literal(j)
+				if end < 0 {
+					return i
+				}
+				out.WriteByte(c)
+				out.WriteString("***")
+				out.WriteByte(c)
+				j = end
+			case c == ',' || c == ' ' || c == '\t' || c == '\n' || c == '\r':
+				out.WriteByte(c)
+				j++
+			default:
+				return i // not a plain list of strings: leave it
+			}
+		}
+	}
+	return i
 }
 
 func redactSettings(s model.Settings) model.Settings {
@@ -926,9 +1025,10 @@ func redactMethodArgs(method string, args []any) []any {
 			out[1] = "***"
 		}
 	case method == "SaveOverride" || method == "PreviewOverride":
-		if len(out) > 1 {
-			if s, ok := out[1].(string); ok {
-				out[1] = redactYAML(s)
+		// 参数顺序为 (key, typ, text)，需要脱敏的是第 3 个参数 text。
+		if len(out) > 2 {
+			if s, ok := out[2].(string); ok {
+				out[2] = redactYAML(s)
 			}
 		}
 	}

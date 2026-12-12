@@ -105,9 +105,9 @@ func (g *gated) UpdateSettings(base, next model.Settings) error {
 	return err
 }
 
-func (g *gated) PreviewOverride(key, text string) ([]model.DiffLine, error) {
+func (g *gated) PreviewOverride(key, typ, text string) ([]model.DiffLine, error) {
 	g.enter("preview")
-	return g.Fake.PreviewOverride(key, text)
+	return g.Fake.PreviewOverride(key, typ, text)
 }
 
 func (g *gated) RuntimeConfig() ([]model.RuntimeLine, error) {

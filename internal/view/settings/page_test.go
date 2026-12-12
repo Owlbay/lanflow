@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
+	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
 
@@ -383,6 +384,71 @@ func TestOverrideEditorSaveError(t *testing.T) {
 	}
 	if !strings.Contains(tt.Clipboard(), "mixed-port: 7890\nmode: rule\n") {
 		t.Fatalf("clipboard: %q", tt.Clipboard())
+	}
+}
+
+// TestOverrideEditorScriptType switches an entry between YAML and a script:
+// the template fills an empty editor, a script that does not compile shows its
+// error inline, and a valid one saves with its type (docs/design.md §6.9).
+func TestOverrideEditorScriptType(t *testing.T) {
+	f := fake.NewInstant()
+	e, r := testEnv(f)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 900)
+	if err := tt.Click("覆写"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("编辑…"); err != nil {
+		t.Fatal(err)
+	}
+	if p.ov.typ != model.OverrideYAML || !tt.HasText("覆写类型") {
+		t.Fatalf("a YAML entry opens as YAML: %q", p.ov.typ)
+	}
+	// 类型 → JavaScript fills an empty editor with the template.
+	p.SetOverrideText("")
+	tt.Frame()
+	if err := tt.Click("JavaScript"); err != nil {
+		t.Fatal(err)
+	}
+	if p.ov.typ != model.OverrideJS || !strings.Contains(p.OverrideText(), "function main(config, profileName)") {
+		t.Fatalf("switch: type=%q text=%q", p.ov.typ, p.OverrideText())
+	}
+	// A script that does not compile is reported inline and saves nothing.
+	p.SetOverrideText("function main( {")
+	tt.Frame()
+	if err := tt.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	if !p.ov.open || p.ov.err == "" || f.Overrides().List[0].Type == model.OverrideJS {
+		t.Fatalf("bad script: open=%v err=%q list=%+v", p.ov.open, p.ov.err, f.Overrides().List)
+	}
+	// A valid script saves as a script.
+	text := "function main(config, profileName) {\n  config.mode = 'global';\n  return config;\n}\n"
+	p.SetOverrideText(text)
+	tt.Frame()
+	if err := tt.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	o := f.Overrides().List[0]
+	if p.ov.open || o.Type != model.OverrideJS || o.Text != text {
+		t.Fatalf("save: open=%v entry=%+v", p.ov.open, o)
+	}
+	if len(r.toasts) == 0 || !strings.HasPrefix(r.toasts[len(r.toasts)-1], "覆写已保存") {
+		t.Fatalf("toasts: %q", r.toasts)
+	}
+	// Reopening shows it as a script; 类型 back to YAML keeps the text, so
+	// nothing typed is lost by a switch.
+	if err := tt.Click("编辑…"); err != nil {
+		t.Fatal(err)
+	}
+	if p.ov.typ != model.OverrideJS {
+		t.Fatalf("reopen: type=%q", p.ov.typ)
+	}
+	if err := tt.Click("YAML"); err != nil {
+		t.Fatal(err)
+	}
+	if p.ov.typ != model.OverrideYAML || p.OverrideText() != text {
+		t.Fatalf("switch back: type=%q text=%q", p.ov.typ, p.OverrideText())
 	}
 }
 
