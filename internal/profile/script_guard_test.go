@@ -68,10 +68,11 @@ func TestScriptNativeLimits(t *testing.T) {
 		"valueOf length":   `new ArrayBuffer({valueOf: function () { return 2 ** 33 }})`,
 		"buffer transfer":  `new ArrayBuffer(8).transfer(2 ** 33)`,
 		"buffer transfer2": `new ArrayBuffer(8).transferToFixedLength(2 ** 33)`,
-		"backtracking":     `/(a+)+$/.test("a".repeat(40) + "b"); /^(\w+\s?)*$/.test("a ".repeat(30) + "!")`,
-		"busy loop":        `while (true) {}`,
-		"deep return":      `var o = {}; for (var i = 0; i < 100000; i++) o = {o: o}; c.deep = o`,
-		"big join":         `var s = "x".repeat(4e6); var a = Array(1e6).fill(s); a.join("")`,
+		// The check and the engine each converted the argument, so an object
+		"backtracking": `/(a+)+$/.test("a".repeat(40) + "b"); /^(\w+\s?)*$/.test("a ".repeat(30) + "!")`,
+		"busy loop":    `while (true) {}`,
+		"deep return":  `var o = {}; for (var i = 0; i < 100000; i++) o = {o: o}; c.deep = o`,
+		"big join":     `var s = "x".repeat(4e6); var a = Array(1e6).fill(s); a.join("")`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, took, err := runScriptOn(t, "a: 1\n", "function main(c){ "+body+"; return c }")
@@ -176,6 +177,86 @@ rules:
 				}
 			}
 		})
+	}
+}
+
+// TestScriptCtorArgumentReadOnce: the constructor reads its argument once, here,
+// and hands the engine a value it will not evaluate again — a second read is how
+// an object used to answer small to the check and large to the engine.
+func TestScriptCtorArgumentReadOnce(t *testing.T) {
+	// An object answering small to the check and large to the engine would
+	// allocate past the cap: the constructor hands the engine the number it
+	// verified instead, so the buffer keeps that size. 68157440 is 65 MiB, over
+	// the cap and small enough to leave the test process alive on a regression.
+	if _, _, err := runScriptOn(t, "a: 1\n", `function main(c) {
+  var i = 0;
+  var ab = new ArrayBuffer({ valueOf: function () { return i++ ? 68157440 : 1 } });
+  if (ab.byteLength !== 1) throw new Error("new 申请了 " + ab.byteLength + " 字节");
+  if (i !== 1) throw new Error("valueOf 读了 " + i + " 次");
+  var j = 0;
+  var t = new ArrayBuffer(8).transfer({ valueOf: function () { return j++ ? 68157440 : 8 } });
+  if (t.byteLength !== 8) throw new Error("transfer 申请了 " + t.byteLength + " 字节");
+  if (j !== 1) throw new Error("valueOf 读了 " + j + " 次");
+  return c;
+}`); err != nil {
+		t.Fatalf("双次求值: %v", err)
+	}
+	// The number it does read is checked whatever object carries it: a buffer
+	// with its own valueOf cannot ask for more than the cap either.
+	if _, _, err := runScriptOn(t, "a: 1\n", `function main(c) {
+  var ab = new ArrayBuffer(8);
+  ab.valueOf = function () { return 68157440 };
+  new ArrayBuffer(ab);
+  return c;
+}`); err == nil || !strings.Contains(err.Error(), "过大") {
+		t.Fatalf("err = %v, want the size limit", err)
+	}
+	if _, _, err := runScriptOn(t, "a: 1\n", `function main(c) {
+  var i = 0;
+  var n = new Uint8Array({ get length() { return i++ ? 68157440 : 2 } });
+  if (n.length !== 2) throw new Error("长度被放大: " + n.length);
+  if (i !== 1) throw new Error("length 读了 " + i + " 次");
+  return c;
+}`); err != nil {
+		t.Fatalf("array-like 源: %v", err)
+	}
+	// A source that already holds its length keeps working.
+	if _, _, err := runScriptOn(t, "a: 1\n", `function main(c) {
+  var arr = new Uint8Array([1, 2, 3]);
+  var bv = new Uint8Array(new ArrayBuffer(4));
+  var tv = new Uint8Array(new Uint8Array(4));
+  var al = new Uint8Array({ length: 3, 0: 1, 1: 2, 2: 3 });
+  if (arr.length !== 3 || arr[2] !== 3) throw new Error("数组源");
+  if (bv.length !== 4) throw new Error("ArrayBuffer 源");
+  if (tv.length !== 4) throw new Error("typed array 源");
+  if (al.length !== 3 || al[2] !== 3) throw new Error("array-like 源");
+  return c;
+}`); err != nil {
+		t.Fatalf("视图源: %v", err)
+	}
+}
+
+// TestScriptKeepsSpellingOnUnshift: a list without names has no name to pair by,
+// so it pairs by content — an item the script shifted down keeps "012345"
+// instead of coming back as the number a YAML parser makes of it (5349).
+func TestScriptKeepsSpellingOnUnshift(t *testing.T) {
+	in := Input{Subscription: []byte("custom: [012345, 0777]\n"), SubName: "s",
+		Overrides: []Layer{{Name: "脚本", Type: model.OverrideJS, Text: `function main(c){ c.custom.unshift("new"); return c }`}},
+		Managed:   Managed{MixedPort: 7890, Mode: model.ModeRule, LogLevel: "info"}}
+	out, err := Compose(in)
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	text := string(out.YAML)
+	for _, want := range []string{"012345", "0777", "new"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in\n%s", want, text)
+		}
+	}
+	for _, bad := range []string{"5349", "511"} {
+		if strings.Contains(text, bad) {
+			t.Errorf("rewritten to %q in\n%s", bad, text)
+		}
 	}
 }
 

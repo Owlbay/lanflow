@@ -540,18 +540,23 @@ func redactAggregatePreview(p model.AggregatePreview) model.AggregatePreview {
 }
 
 func redactOverride(o model.Override) model.Override {
-	if o.Text != "" {
-		// A script is not YAML: a one-line script parses as a plain scalar, so
-		// redactYAML would take the structured branch, never reach the script
-		// literals, and hand the credentials inside it back to the caller (and
-		// rewrite the text through yaml.Marshal when something else matched).
-		if o.IsScript() {
-			o.Text = applog.Redact(redactScriptLiterals(o.Text))
-		} else {
-			o.Text = redactYAML(o.Text)
-		}
-	}
+	o.Text = redactOverrideText(o.Type, o.Text)
 	return o
+}
+
+// redactOverrideText redacts an override body by its type. A script is not YAML:
+// a one-line script parses as a plain scalar, so redactYAML would take the
+// structured branch, never reach the script literals, and hand the credentials
+// inside it back to the caller (and rewrite the text through yaml.Marshal when
+// something else matched).
+func redactOverrideText(typ, text string) string {
+	if text == "" {
+		return text
+	}
+	if typ == model.OverrideJS {
+		return applog.Redact(redactScriptLiterals(text))
+	}
+	return redactYAML(text)
 }
 
 func redactOverrides(o model.Overrides) model.Overrides {
@@ -1039,7 +1044,8 @@ func redactMethodArgs(method string, args []any) []any {
 		// 参数顺序为 (key, typ, text)，需要脱敏的是第 3 个参数 text。
 		if len(out) > 2 {
 			if s, ok := out[2].(string); ok {
-				out[2] = redactYAML(s)
+				typ, _ := out[1].(string)
+				out[2] = redactOverrideText(typ, s)
 			}
 		}
 	}

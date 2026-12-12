@@ -80,6 +80,10 @@ const scriptGuards = `(function (maxStr, maxArr, maxBuf) {
   function tooLong() { throw new R("字符串过长（上限 " + maxStr + "）"); }
   function tooBig() { throw new R("数组过大（上限 " + maxArr + "）"); }
   var sp = String.prototype;
+  // Views share their memory with what they are built on: the constructors ask
+  // these prototypes to tell a view from a plain array-like.
+  var abProto = ArrayBuffer.prototype;
+  var sabProto = typeof SharedArrayBuffer === "function" ? SharedArrayBuffer.prototype : null;
   wrap(sp, "repeat", function (s, a) { if (String(s).length * Number(a[0]) > maxStr) tooLong(); });
   wrap(sp, "padStart", function (s, a) { if (Number(a[0]) > maxStr) tooLong(); });
   wrap(sp, "padEnd", function (s, a) { if (Number(a[0]) > maxStr) tooLong(); });
@@ -109,8 +113,8 @@ const scriptGuards = `(function (maxStr, maxArr, maxBuf) {
     var C = globalThis[name];
     if (typeof C !== "function") return;
     var P = new Proxy(C, {
-      apply: function (t, self, a) { check(a); return apply(t, self, a); },
-      construct: function (t, a, nt) { check(a); return Reflect.construct(t, a, nt); }
+      apply: function (t, self, a) { return apply(t, self, sanitize(a)); },
+      construct: function (t, a, nt) { return Reflect.construct(t, sanitize(a), nt); }
     });
     globalThis[name] = P;
     // The original constructor stays reachable as C.prototype.constructor, and
@@ -120,13 +124,52 @@ const scriptGuards = `(function (maxStr, maxArr, maxBuf) {
     if (proto && proto.constructor === C) {
       Object.defineProperty(proto, "constructor", { value: P, writable: true, configurable: true });
     }
-    function check(a) {
+    function limit(bytes) {
+      if (bytes > maxBuf) throw new R(name + " 过大（上限 " + maxBuf + " 字节）");
+    }
+    function binary(x) {
+      return ArrayBuffer.isView(x) || abProto.isPrototypeOf(x) ||
+        (sabProto !== null && sabProto.isPrototypeOf(x));
+    }
+    // sanitize hands the engine a value it will not evaluate a second time.
+    // goja converts the argument with ToIndex / ToLength itself, so an object
+    // whose valueOf or length getter answered small when the check asked and
+    // large when the engine asked would slip past maxBuf and allocate without
+    // bound.
+    function sanitize(a) {
+      if (a.length === 0) return a;
       var x = a[0];
-      // goja converts the argument with ToIndex: a number as it is, a string by
-      // Number(), an object as an array-like by its length (a typed array
-      // constructor only; an ArrayBuffer takes no array-like).
-      var n = arrayLike && x !== null && typeof x === "object" ? len(x) : Number(x);
-      if (n * unit > maxBuf) throw new R(name + " 过大（上限 " + maxBuf + " 字节）");
+      if (x === null || typeof x !== "object") {
+        var n = Number(x);
+        limit(n * unit);
+        a[0] = n;
+        return a;
+      }
+      if (!arrayLike) {
+        // An ArrayBuffer takes a number and nothing else: no view is shared.
+        var m = Number(x);
+        if (m > 0) limit(m);
+        a[0] = m;
+        return a;
+      }
+      // A typed array built over a view copies what that view holds, so its
+      // size is bounded by the run that made the view.
+      if (binary(x)) return a;
+      // An array's length is a non-configurable own property, so the engine
+      // reads the same number this check did.
+      if (Array.isArray(x)) {
+        limit(x.length * unit);
+        return a;
+      }
+      // Any other array-like is read once, here, into a fixed-length array:
+      // the engine then walks a plain array whose length cannot change.
+      var count = len(x);
+      if (count > maxArr) tooBig();
+      limit(count * unit);
+      var copy = new Array(count);
+      for (var i = 0; i < count; i++) copy[i] = x[i];
+      a[0] = copy;
+      return a;
     }
   }
   guardCtor("ArrayBuffer", 1, false);
@@ -135,11 +178,22 @@ const scriptGuards = `(function (maxStr, maxArr, maxBuf) {
   ["Int16Array", "Uint16Array", "Float16Array"].forEach(function (k) { guardCtor(k, 2, true); });
   ["Int32Array", "Uint32Array", "Float32Array"].forEach(function (k) { guardCtor(k, 4, true); });
   ["Float64Array", "BigInt64Array", "BigUint64Array"].forEach(function (k) { guardCtor(k, 8, true); });
-  // The ArrayBuffer prototype hands out a new buffer without the constructor.
+  // The ArrayBuffer prototype hands out a new buffer without the constructor,
+  // and it too converted its argument with ToIndex, so it gets the same
+  // treatment: read the length once, hand the engine a number.
   ["transfer", "transferToFixedLength", "resize"].forEach(function (k) {
-    wrap(ArrayBuffer.prototype, k, function (_, a) {
-      if (Number(a[0]) > maxBuf) throw new R("ArrayBuffer 过大（上限 " + maxBuf + " 字节）");
-    });
+    var f = abProto[k];
+    if (typeof f !== "function") return;
+    var w = { [k]: function () {
+      var a = [];
+      if (arguments.length > 0) {
+        var n = Number(arguments[0]);
+        if (n > maxBuf) throw new R("ArrayBuffer 过大（上限 " + maxBuf + " 字节）");
+        a = [n];
+      }
+      return apply(f, this, a);
+    } }[k];
+    Object.defineProperty(abProto, k, { value: w, writable: true, configurable: true });
   });
 })`
 

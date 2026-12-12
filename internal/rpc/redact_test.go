@@ -394,6 +394,23 @@ func TestSummarizeSecretMethods(t *testing.T) {
 			t.Errorf("expected masked auth in SaveOverride summary, got: %q", got)
 		}
 	})
+
+	t.Run("SaveOverrideScript", func(t *testing.T) {
+		// 脚本不是 YAML：单行脚本会被当成一个普通标量，按 YAML 脱敏会把它
+		// 原样交回（凭据照样进审计日志），所以这里必须走脚本字面量那条路。
+		script := `function main(c) { c.authentication = ["alice:one-line-pass"]; c["token"] = "one-line-secret"; return c }`
+		for _, method := range []string{"SaveOverride", "PreviewOverride"} {
+			got := summarize(method, []reflect.Value{
+				reflect.ValueOf("global"),
+				reflect.ValueOf(model.OverrideJS),
+				reflect.ValueOf(script),
+			})
+			assertNoSecrets(t, got, "one-line-pass", "one-line-secret")
+			if strings.Contains(got, "authentication:\n") {
+				t.Errorf("%s rewrote the script as YAML: %q", method, got)
+			}
+		}
+	})
 }
 
 func TestPatchSettingsSummaryRedactsAuthentication(t *testing.T) {
