@@ -69,8 +69,14 @@ func init() {
 // cannot interrupt them. The checks throw RangeError like the engine does.
 const scriptGuards = `(function (maxStr, maxArr, maxBuf) {
   "use strict";
-  var apply = Reflect.apply, R = RangeError;
-  function len(o) { var n = o == null ? 0 : Number(o.length); return n > 0 ? n : 0; }
+  // 初始化时捕获核心内建与原生访问器，防止脚本事后篡改全局对象绕过守卫。
+  var apply = Reflect.apply, construct = Reflect.construct, R = RangeError, T = TypeError;
+  var Num = Number, floor = Math.floor, createObj = Object.create;
+  var getDesc = Object.getOwnPropertyDescriptor, getProto = Object.getPrototypeOf;
+  var isView = ArrayBuffer.isView, symIter = Symbol.iterator;
+  var DV = DataView, rProto = R.prototype;
+  function toLen(v) { var n = Num(v); return n > 0 ? floor(n) : 0; }
+  function len(o) { return o == null ? 0 : toLen(o.length); }
   function wrap(obj, name, check) {
     var f = obj[name];
     if (typeof f !== "function") return;
@@ -84,6 +90,28 @@ const scriptGuards = `(function (maxStr, maxArr, maxBuf) {
   // these prototypes to tell a view from a plain array-like.
   var abProto = ArrayBuffer.prototype;
   var sabProto = typeof SharedArrayBuffer === "function" ? SharedArrayBuffer.prototype : null;
+  // 捕获内部槽探测：仅真 ArrayBuffer / SharedArrayBuffer / TypedArray 能通过接收者校验，
+  // 防止 Object.create(ArrayBuffer.prototype) 或 Proxy 伪造类型绕过限额。
+  // 注：goja 中 ArrayBuffer.prototype.byteLength 报错会调用接收者 toString()（数组会触发 join），
+  // 改用捕获的 DataView(x, -1)：非真 ArrayBuffer 抛固定 TypeError 且零副作用，真 ArrayBuffer（含 detached）抛 RangeError。
+  var sabByteLen = sabProto ? (getDesc(sabProto, "byteLength") || {}).get : null;
+  var taProto = typeof Uint8Array === "function" ? getProto(Uint8Array.prototype) : null;
+  var taLen = taProto ? (getDesc(taProto, "length") || {}).get : null;
+  function isRealBuffer(x) {
+    if (typeof DV === "function") {
+      try { construct(DV, [x, -1]); } catch (e) {
+        if (e && getProto(e) === rProto) return true;
+      }
+    }
+    if (sabByteLen) {
+      try { apply(sabByteLen, x, []); return true; } catch (_) {}
+    }
+    return false;
+  }
+  function typedArrayLen(x) {
+    if (!taLen || !isView(x)) return -1;
+    try { return apply(taLen, x, []); } catch (_) { return -1; }
+  }
   wrap(sp, "repeat", function (s, a) { if (String(s).length * Number(a[0]) > maxStr) tooLong(); });
   wrap(sp, "padStart", function (s, a) { if (Number(a[0]) > maxStr) tooLong(); });
   wrap(sp, "padEnd", function (s, a) { if (Number(a[0]) > maxStr) tooLong(); });
@@ -114,7 +142,7 @@ const scriptGuards = `(function (maxStr, maxArr, maxBuf) {
     if (typeof C !== "function") return;
     var P = new Proxy(C, {
       apply: function (t, self, a) { return apply(t, self, sanitize(a)); },
-      construct: function (t, a, nt) { return Reflect.construct(t, sanitize(a), nt); }
+      construct: function (t, a, nt) { return construct(t, sanitize(a), nt); }
     });
     globalThis[name] = P;
     // The original constructor stays reachable as C.prototype.constructor, and
@@ -127,9 +155,40 @@ const scriptGuards = `(function (maxStr, maxArr, maxBuf) {
     function limit(bytes) {
       if (bytes > maxBuf) throw new R(name + " 过大（上限 " + maxBuf + " 字节）");
     }
-    function binary(x) {
-      return ArrayBuffer.isView(x) || abProto.isPrototypeOf(x) ||
-        (sabProto !== null && sabProto.isPrototypeOf(x));
+    // 将非真 ArrayBuffer / TypedArray 的源做有界快照：优先走受限迭代协议，
+    // 否则按 ToLength 读一次 length 后拷贝；无原型且自有 Symbol.iterator=null 隔离原型污染。
+    function snapshot(x) {
+      var copy = createObj(null);
+      var iter = x[symIter];
+      if (iter != null) {
+        if (typeof iter !== "function") throw new T("对象不可迭代");
+        var it = apply(iter, x, []);
+        if (it === null || (typeof it !== "object" && typeof it !== "function")) {
+          throw new T("迭代器返回值无效");
+        }
+        var next = it.next;
+        if (typeof next !== "function") throw new T("迭代器缺少 next 方法");
+        var idx = 0;
+        for (;;) {
+          var step = apply(next, it, []);
+          if (step === null || (typeof step !== "object" && typeof step !== "function")) {
+            throw new T("迭代器结果无效");
+          }
+          if (step.done) break;
+          if (idx >= maxArr) tooBig();
+          limit((idx + 1) * unit);
+          copy[idx++] = step.value;
+        }
+        copy.length = idx;
+      } else {
+        var count = toLen(x.length);
+        if (count > maxArr) tooBig();
+        limit(count * unit);
+        for (var i = 0; i < count; i++) copy[i] = x[i];
+        copy.length = count;
+      }
+      copy[symIter] = null;
+      return copy;
     }
     // sanitize hands the engine a value it will not evaluate a second time.
     // goja converts the argument with ToIndex / ToLength itself, so an object
@@ -139,36 +198,29 @@ const scriptGuards = `(function (maxStr, maxArr, maxBuf) {
     function sanitize(a) {
       if (a.length === 0) return a;
       var x = a[0];
-      if (x === null || typeof x !== "object") {
-        var n = Number(x);
-        limit(n * unit);
-        a[0] = n;
-        return a;
-      }
       if (!arrayLike) {
         // An ArrayBuffer takes a number and nothing else: no view is shared.
-        var m = Number(x);
+        var m = Num(x);
         if (m > 0) limit(m);
         a[0] = m;
         return a;
       }
-      // A typed array built over a view copies what that view holds, so its
-      // size is bounded by the run that made the view.
-      if (binary(x)) return a;
-      // An array's length is a non-configurable own property, so the engine
-      // reads the same number this check did.
-      if (Array.isArray(x)) {
-        limit(x.length * unit);
+      if (x === null || (typeof x !== "object" && typeof x !== "function")) {
+        var n = Num(x);
+        limit(n * unit);
+        a[0] = n;
         return a;
       }
-      // Any other array-like is read once, here, into a fixed-length array:
-      // the engine then walks a plain array whose length cannot change.
-      var count = len(x);
-      if (count > maxArr) tooBig();
-      limit(count * unit);
-      var copy = new Array(count);
-      for (var i = 0; i < count; i++) copy[i] = x[i];
-      a[0] = copy;
+      // 真 ArrayBuffer / SharedArrayBuffer 共享底层内存视图，不额外分配，直接放行。
+      if (isRealBuffer(x)) return a;
+      // 真 TypedArray 按内部元素个数乘目标元素字节宽度限额，防止跨宽度扩容超限。
+      var taCount = typedArrayLen(x);
+      if (taCount >= 0) {
+        limit(taCount * unit);
+        return a;
+      }
+      // DataView、Proxy 数组、自定义迭代器及其他 array-like 统一走有界快照。
+      a[0] = snapshot(x);
       return a;
     }
   }
@@ -186,8 +238,9 @@ const scriptGuards = `(function (maxStr, maxArr, maxBuf) {
     if (typeof f !== "function") return;
     var w = { [k]: function () {
       var a = [];
-      if (arguments.length > 0) {
-        var n = Number(arguments[0]);
+      // 显式传入 undefined 时保持原引擎语义（transfer 保留原长度），不经 Number() 误转为 NaN/0。
+      if (arguments.length > 0 && arguments[0] !== undefined) {
+        var n = Num(arguments[0]);
         if (n > maxBuf) throw new R("ArrayBuffer 过大（上限 " + maxBuf + " 字节）");
         a = [n];
       }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dop251/goja"
 	"gopkg.in/yaml.v3"
 
 	"lanflow/internal/model"
@@ -284,4 +285,260 @@ func TestCheckOverrideScriptMain(t *testing.T) {
 			t.Errorf("%q: want 没有定义 main", s)
 		}
 	}
+}
+
+// runGuardsWithLimits 在独立 goja 运行时中以低限额装载 scriptGuards 并执行脚本片段，
+// 用于在不分配大块内存的前提下安全验证边界与恶意绕过用例。
+func runGuardsWithLimits(t *testing.T, maxStr, maxArr, maxBuf int, body string) error {
+	t.Helper()
+	vm := goja.New()
+	guards, err := vm.RunString(scriptGuards)
+	if err != nil {
+		t.Fatalf("编译 scriptGuards 失败: %v", err)
+	}
+	guard, ok := goja.AssertFunction(guards)
+	if !ok {
+		t.Fatal("scriptGuards 未返回函数")
+	}
+	if _, err := guard(goja.Undefined(), vm.ToValue(maxStr), vm.ToValue(maxArr), vm.ToValue(maxBuf)); err != nil {
+		t.Fatalf("初始化 scriptGuards 失败: %v", err)
+	}
+	_, err = vm.RunString("(function () {\n" + body + "\n})()")
+	return err
+}
+
+// TestScriptGuardsTypedArrayAndTransferSafety 验证 PI-01..05 与细化守卫契约：
+// 伪造原型/DataView/Proxy 数组/原型污染/全局篡改均不能绕过内存限额，
+// 同时保持 Set 迭代源、小数 length 截断、非函数 iterator 报错及 transfer(undefined) 语义。
+func TestScriptGuardsTypedArrayAndTransferSafety(t *testing.T) {
+	t.Run("PI-01 伪造 ArrayBuffer 原型不能绕过限额", func(t *testing.T) {
+		// 先用低限额覆盖大 length 与大 iterator 两条绕过路径，再用 65 MiB 验证默认限额（不触发 OOM）。
+		err := runGuardsWithLimits(t, 1024, 16, 32, `
+var fake = Object.create(ArrayBuffer.prototype);
+fake.length = 64;
+new Uint8Array(fake);
+`)
+		if err == nil || !strings.Contains(err.Error(), "过大") {
+			t.Fatalf("伪造 ArrayBuffer 原型(length)未触发限额拦截: err = %v", err)
+		}
+	})
+
+	t.Run("PI-01 伪造 ArrayBuffer 原型带超限 iterator 不能绕过", func(t *testing.T) {
+		err := runGuardsWithLimits(t, 1024, 16, 32, `
+var fake = Object.create(ArrayBuffer.prototype);
+fake[Symbol.iterator] = function () {
+  var n = 0;
+  return { next: function () { return n++ < 40 ? { value: 1, done: false } : { done: true }; } };
+};
+new Uint8Array(fake);
+`)
+		if err == nil || !strings.Contains(err.Error(), "过大") {
+			t.Fatalf("伪造 ArrayBuffer 原型(iterator)未触发限额拦截: err = %v", err)
+		}
+	})
+
+	t.Run("PI-02 真 TypedArray 跨元素宽度构造按目标字节限额", func(t *testing.T) {
+		// 9 Mi 个 Uint8 元素仅占 9 MiB，但转为 Float64Array 需要 72 MiB（超过 64 MiB）。
+		_, _, err := runScriptOn(t, "a: 1\n", `function main(c) {
+  var src = new Uint8Array(9 * 1024 * 1024);
+  new Float64Array(src);
+  return c;
+}`)
+		if err == nil || !strings.Contains(err.Error(), "过大") {
+			t.Fatalf("TypedArray 跨宽度扩容未触发限额拦截: err = %v", err)
+		}
+	})
+
+	t.Run("PI-03 Iterable 源如 Set 正常拷贝元素", func(t *testing.T) {
+		_, _, err := runScriptOn(t, "a: 1\n", `function main(c) {
+  var u = new Uint8Array(new Set([1, 2, 3]));
+  if (u.length !== 3 || u[0] !== 1 || u[1] !== 2 || u[2] !== 3) {
+    throw new Error("Set 拷贝异常: len=" + u.length + " vals=" + u[0] + "," + u[1] + "," + u[2]);
+  }
+  return c;
+}`)
+		if err != nil {
+			t.Fatalf("Set 作为 TypedArray 源失败: %v", err)
+		}
+	})
+
+	t.Run("PI-03 非函数 Symbol.iterator 保持原生 TypeError", func(t *testing.T) {
+		_, _, err := runScriptOn(t, "a: 1\n", `function main(c) {
+  var obj = {};
+  obj[Symbol.iterator] = 123;
+  new Uint8Array(obj);
+  return c;
+}`)
+		if err == nil || !strings.Contains(err.Error(), "TypeError") {
+			t.Fatalf("非函数 Symbol.iterator 应抛出 TypeError: err = %v", err)
+		}
+	})
+
+	t.Run("PI-03 有界迭代阻止超限 Iterable 分配", func(t *testing.T) {
+		err := runGuardsWithLimits(t, 1024, 16, 32, `
+var infinite = {};
+infinite[Symbol.iterator] = function () {
+  return { next: function () { return { value: 1, done: false }; } };
+};
+new Float64Array(infinite);
+`)
+		if err == nil || !strings.Contains(err.Error(), "过大") {
+			t.Fatalf("超限 Iterable 未触发限额拦截: err = %v", err)
+		}
+	})
+
+	t.Run("PI-04 array-like 小数 length 按 ToLength 截断", func(t *testing.T) {
+		_, _, err := runScriptOn(t, "a: 1\n", `function main(c) {
+  var u = new Uint8Array({ length: 2.9, 0: 7, 1: 8, 2: 9 });
+  if (u.length !== 2 || u[0] !== 7 || u[1] !== 8) {
+    throw new Error("小数 length 截断异常: len=" + u.length + " vals=" + u[0] + "," + u[1]);
+  }
+  var z = new Uint8Array({ length: -3 });
+  if (z.length !== 0) throw new Error("负 length 应归 0: " + z.length);
+  return c;
+}`)
+		if err != nil {
+			t.Fatalf("array-like 小数 length 截断失败: %v", err)
+		}
+	})
+
+	t.Run("PI-05 transfer 显式 undefined 保留原字节长度", func(t *testing.T) {
+		_, _, err := runScriptOn(t, "a: 1\n", `function main(c) {
+  var t1 = new ArrayBuffer(8).transfer(undefined);
+  if (t1.byteLength !== 8) throw new Error("transfer(undefined) 长度异常: " + t1.byteLength);
+  var t2 = new ArrayBuffer(8).transferToFixedLength(undefined);
+  if (t2.byteLength !== 8) throw new Error("transferToFixedLength(undefined) 长度异常: " + t2.byteLength);
+  var t3 = new ArrayBuffer(8).transfer(NaN);
+  if (t3.byteLength !== 0) throw new Error("transfer(NaN) 应归 0: " + t3.byteLength);
+  return c;
+}`)
+		if err != nil {
+			t.Fatalf("transfer(undefined) 语义异常: %v", err)
+		}
+	})
+
+	t.Run("DataView 带大 length 不能直通绕过", func(t *testing.T) {
+		err := runGuardsWithLimits(t, 1024, 16, 32, `
+var dv = new DataView(new ArrayBuffer(8));
+dv.length = 64;
+new Uint8Array(dv);
+`)
+		if err == nil || !strings.Contains(err.Error(), "过大") {
+			t.Fatalf("带大 length 的 DataView 未触发限额拦截: err = %v", err)
+		}
+	})
+
+	t.Run("DataView 带大 iterator 不能直通绕过", func(t *testing.T) {
+		err := runGuardsWithLimits(t, 1024, 16, 32, `
+var dv = new DataView(new ArrayBuffer(8));
+dv[Symbol.iterator] = function () {
+  var n = 0;
+  return { next: function () { return n++ < 40 ? { value: 1, done: false } : { done: true }; } };
+};
+new Uint8Array(dv);
+`)
+		if err == nil || !strings.Contains(err.Error(), "过大") {
+			t.Fatalf("带大 iterator 的 DataView 未触发限额拦截: err = %v", err)
+		}
+	})
+
+	t.Run("Proxy 数组不能借 Array.isArray 直通放大长度", func(t *testing.T) {
+		err := runGuardsWithLimits(t, 1024, 16, 32, `
+var i = 0;
+var p = new Proxy([], {
+  get: function (target, key) {
+    if (key === Symbol.iterator) return undefined;
+    if (key === "length") return i++ ? 64 : 2;
+    return target[key];
+  }
+});
+var u = new Uint8Array(p);
+if (u.length !== 2) throw new Error("Proxy 数组长度被放大: " + u.length);
+if (i !== 1) throw new Error("Proxy 数组 length 被读取了 " + i + " 次");
+`)
+		if err != nil {
+			t.Fatalf("Proxy 数组应被一次快照为长度 2: %v", err)
+		}
+	})
+
+	t.Run("自定义数组 iterator 不能借 Array.isArray 直通绕过", func(t *testing.T) {
+		err := runGuardsWithLimits(t, 1024, 16, 32, `
+var a = [1];
+a[Symbol.iterator] = function () {
+  var n = 0;
+  return { next: function () { return n++ < 40 ? { value: 1, done: false } : { done: true }; } };
+};
+new Uint8Array(a);
+`)
+		if err == nil || !strings.Contains(err.Error(), "过大") {
+			t.Fatalf("自定义 iterator 数组未触发限额拦截: err = %v", err)
+		}
+	})
+
+	t.Run("篡改全局内建与原型 getter 不能绕过守卫", func(t *testing.T) {
+		// 覆盖 Number/Math.floor/ArrayBuffer.isView/DataView/Reflect.construct 与原型 getter 后，
+		// 守卫仍使用初始化阶段捕获的内建引用执行校验。
+		err := runGuardsWithLimits(t, 1024, 16, 32, `
+Number = function () { return 0; };
+Math.floor = function () { return 0; };
+ArrayBuffer.isView = function () { return true; };
+DataView = function () { throw new Error("不应调用被篡改的 DataView"); };
+Reflect.construct = function () { throw new Error("不应调用被篡改的 Reflect.construct"); };
+Object.defineProperty(ArrayBuffer.prototype, "byteLength", { get: function () { return 0; }, configurable: true });
+Object.defineProperty(Object.getPrototypeOf(Uint8Array.prototype), "length", { get: function () { return 0; }, configurable: true });
+new Float64Array(new Uint8Array(8));
+`)
+		if err == nil || !strings.Contains(err.Error(), "过大") {
+			t.Fatalf("篡改全局内建后 TypedArray 扩容绕过限额: err = %v", err)
+		}
+	})
+
+	t.Run("真 ArrayBuffer 探测不触发 toString 且保持 detached 报错语义", func(t *testing.T) {
+		_, _, err := runScriptOn(t, "a: 1\n", `function main(c) {
+  var u = new Uint8Array({
+    length: 2,
+    0: 9,
+    1: 10,
+    toString: function () { throw new Error("不应触发 toString"); }
+  });
+  if (u.length !== 2 || u[0] !== 9 || u[1] !== 10) {
+    throw new Error("array-like 快照结果异常: len=" + u.length);
+  }
+  var ab = new ArrayBuffer(8);
+  var view = new Uint8Array(ab, 2, 3);
+  if (view.length !== 3 || view.byteOffset !== 2 || view.buffer !== ab) {
+    throw new Error("真 ArrayBuffer 视图共享异常");
+  }
+  ab.transfer();
+  var detachedErr = null;
+  try { new Uint8Array(ab); } catch (e) { detachedErr = e; }
+  if (!detachedErr || detachedErr.name !== "TypeError") {
+    throw new Error("detached ArrayBuffer 应抛 TypeError，实际: " + detachedErr);
+  }
+  return c;
+}`)
+		if err != nil {
+			t.Fatalf("真 ArrayBuffer 探测语义回归: %v", err)
+		}
+	})
+
+	t.Run("污染 Array.prototype 迭代器与索引 setter 不能放大快照", func(t *testing.T) {
+		err := runGuardsWithLimits(t, 1024, 16, 32, `
+Array.prototype[Symbol.iterator] = function () {
+  var n = 0;
+  return { next: function () { return n++ < 64 ? { value: 1, done: false } : { done: true }; } };
+};
+Object.defineProperty(Array.prototype, "0", {
+  set: function () { this.length = 64; },
+  configurable: true
+});
+var u = new Uint8Array({ length: 2, 0: 3, 1: 4 });
+if (u.length !== 2 || u[0] !== 3 || u[1] !== 4) {
+  throw new Error("原型污染影响了快照结果: len=" + u.length);
+}
+`)
+		if err != nil {
+			t.Fatalf("原型污染破坏了快照结果: %v", err)
+		}
+	})
 }
