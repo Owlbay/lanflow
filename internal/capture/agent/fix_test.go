@@ -956,8 +956,14 @@ func TestGuardParser(t *testing.T) {
 					panic("fail on broken state")
 				}
 			}, reqPipe, respPipe)
-			var p *h2Parser
-			p.headers(nil, true) // nil dereference
+			// A runtime fault the bounds check raises in Go code. Not a nil
+			// dereference: on Windows that is a hardware exception Windows
+			// dispatches on this fresh goroutine's small stack, and from Go
+			// 1.27.5 the runtime throws when the dispatch runs below its bottom
+			// ("exception dispatched below goroutine stack bottom"), which
+			// takes down the whole test binary instead of reaching guardParser.
+			var frames [][]byte
+			_ = frames[len(frames)]
 		}()
 		select {
 		case <-done:
