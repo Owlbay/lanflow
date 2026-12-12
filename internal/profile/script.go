@@ -244,6 +244,11 @@ func applyScript(script, profileName string, root *yaml.Node, log func(string)) 
 		vmRef atomic.Pointer[goja.Runtime]
 		done  atomic.Bool // set once applyScript returned: the run may no longer log
 	)
+	// The limits are read here, on the caller's goroutine: a run that
+	// outlives applyScript must not read them after a later caller (a test)
+	// changed them.
+	timeout, maxHeap := scriptTimeout, scriptMaxHeap
+	timeoutStop := scriptStop(fmt.Sprintf("脚本运行超过 %s", timeout))
 	ch := make(chan result, 1)
 	go func() {
 		defer func() {
@@ -256,10 +261,10 @@ func applyScript(script, profileName string, root *yaml.Node, log func(string)) 
 				log(line)
 			}
 		}
-		out, err := runScript(script, profileName, in, logLine, &vmRef)
+		out, err := runScript(script, profileName, in, logLine, &vmRef, timeout, maxHeap)
 		ch <- result{out, err}
 	}()
-	deadline := time.NewTimer(scriptTimeout + scriptGrace)
+	deadline := time.NewTimer(timeout + scriptGrace)
 	defer deadline.Stop()
 	select {
 	case r := <-ch:
@@ -267,14 +272,14 @@ func applyScript(script, profileName string, root *yaml.Node, log func(string)) 
 	case <-deadline.C:
 		done.Store(true)
 		if vm := vmRef.Load(); vm != nil {
-			vm.Interrupt("timeout")
+			vm.Interrupt(timeoutStop)
 		}
-		return nil, fmt.Errorf("脚本运行超过 %s", scriptTimeout)
+		return nil, errors.New(string(timeoutStop))
 	}
 }
 
 // runScript is one run of applyScript, on the configuration as JSON.
-func runScript(script, profileName string, in []byte, log func(string), vmRef *atomic.Pointer[goja.Runtime]) (*yaml.Node, error) {
+func runScript(script, profileName string, in []byte, log func(string), vmRef *atomic.Pointer[goja.Runtime], timeout time.Duration, maxHeap uint64) (*yaml.Node, error) {
 	if len(in) > scriptMaxConfig {
 		return nil, errors.New("配置过大，脚本无法处理")
 	}
@@ -306,9 +311,10 @@ func runScript(script, profileName string, in []byte, log func(string), vmRef *a
 	}
 	_ = vm.Set("console", console)
 
-	timer := time.AfterFunc(scriptTimeout, func() { vm.Interrupt("timeout") })
+	timeoutStop := scriptStop(fmt.Sprintf("脚本运行超过 %s", timeout))
+	timer := time.AfterFunc(timeout, func() { vm.Interrupt(timeoutStop) })
 	defer timer.Stop()
-	stopWatch := watchHeap(vm)
+	stopWatch := watchHeap(vm, maxHeap)
 	defer stopWatch()
 
 	guards, err := vm.RunString(scriptGuards)
@@ -401,10 +407,13 @@ func documentJSON(root *yaml.Node) ([]byte, error) {
 	return data, nil
 }
 
-// watchHeap interrupts vm once the heap has grown by scriptMaxHeap since the
+// scriptStop is the value a run is interrupted with: the message to show.
+type scriptStop string
+
+// watchHeap interrupts vm once the heap has grown by maxHeap since the
 // run began; the returned func stops the watch. The heap is the process's,
 // so this is a coarse brake, not an accounting.
-func watchHeap(vm *goja.Runtime) (stop func()) {
+func watchHeap(vm *goja.Runtime, maxHeap uint64) (stop func()) {
 	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
 	heap := func() uint64 {
 		metrics.Read(sample)
@@ -414,6 +423,7 @@ func watchHeap(vm *goja.Runtime) (stop func()) {
 		return sample[0].Value.Uint64()
 	}
 	base := heap()
+	stopWith := scriptStop(fmt.Sprintf("脚本占用内存超过 %d MB", maxHeap>>20))
 	quit := make(chan struct{})
 	go func() {
 		t := time.NewTicker(20 * time.Millisecond)
@@ -423,8 +433,8 @@ func watchHeap(vm *goja.Runtime) (stop func()) {
 			case <-quit:
 				return
 			case <-t.C:
-				if h := heap(); h > base && h-base > scriptMaxHeap {
-					vm.Interrupt("memory")
+				if h := heap(); h > base && h-base > maxHeap {
+					vm.Interrupt(stopWith)
 					return
 				}
 			}
@@ -548,11 +558,8 @@ func scriptError(err error) error {
 func jsErrorText(err error) string {
 	var interrupted *goja.InterruptedError
 	if errors.As(err, &interrupted) {
-		switch interrupted.Value() {
-		case "timeout":
-			return fmt.Sprintf("脚本运行超过 %s", scriptTimeout)
-		case "memory":
-			return fmt.Sprintf("脚本占用内存超过 %d MB", scriptMaxHeap>>20)
+		if s, ok := interrupted.Value().(scriptStop); ok {
+			return string(s)
 		}
 		return "脚本被中断"
 	}
