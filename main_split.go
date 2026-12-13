@@ -675,6 +675,10 @@ func runWindow(args split.Args) {
 				return
 			}
 			closingWindow.Store(true)
+			// macOS 关闭窗口时隐藏 Dock 图标
+			if runtime.GOOS == "darwin" {
+			    mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
+			}
 			detachDone := make(chan struct{})
 			go func() {
 				detach() // a new window may attach while this one goes
