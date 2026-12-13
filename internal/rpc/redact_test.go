@@ -413,6 +413,91 @@ func TestSummarizeSecretMethods(t *testing.T) {
 	})
 }
 
+// REV-004：业务层可继承已存类型，授权和审计生成摘要时却只有调用参数。
+func TestOverrideSummaryRedaction(t *testing.T) {
+	const script = `function main(c){c.authentication=["alice:demo-pass"];c["token"]="demo-token";return c;}`
+	const config = "mode: rule\nauthentication: [\"alice:demo-pass\"]\n"
+	for _, tc := range []struct{ name, typ, text, keep string }{
+		{"显式脚本", model.OverrideJS, script, "return c;"},
+		{"继承脚本", "", script, "return c;"},
+		{"脚本含冒号", "", `function main(c){c.note="a: b";c.authentication=["alice:demo-pass"];return c;}`, "return c;"},
+		{"凭据含空格", "", `function main(c){c.authentication=["alice: demo-pass"];return c;}`, "return c;"},
+		{"未知类型", "unknown", script, "return c;"},
+		{"显式配置", model.OverrideYAML, config, "alice:***"},
+		{"默认配置", "", config, "alice:***"},
+	} {
+		for _, method := range []string{"SaveOverride", "PreviewOverride"} {
+			t.Run(method+"/"+tc.name, func(t *testing.T) {
+				args := []reflect.Value{reflect.ValueOf("global"), reflect.ValueOf(tc.typ), reflect.ValueOf(tc.text)}
+				summary := summarize(method, args)
+				assertNoSecrets(t, summary, "demo-pass", "demo-token")
+				if !strings.Contains(summary, tc.keep) || !strings.Contains(summary, "***") {
+					t.Errorf("摘要应保留非敏感内容及掩码，实际为 %q", summary)
+				}
+				audit := &auditLog{}
+				audit.add(&session{}, method, args, nil)
+				if entries := audit.recent(1); len(entries) != 1 || entries[0].Params != summary {
+					t.Errorf("审计参数与授权摘要不一致：%+v", entries)
+				}
+			})
+		}
+	}
+}
+
+// REV-015：旧字段没有自己的类型，列表也可能缺失或来自脚本类型引入前的版本。
+func TestRedactOverridesLegacyViews(t *testing.T) {
+	const global = `function main(c){c.authentication=["alice:global-pass"];return c;}`
+	const sub = `function main(c){c["token"]="sub-token";return c;}`
+	const config = "mode: rule\nauthentication: [\"bob:yaml-pass\"]\n"
+	t.Run("同一标识的旧正文不同", func(t *testing.T) {
+		in := model.Overrides{Global: global, List: []model.Override{{ID: "global", Type: model.OverrideYAML, Text: config}}}
+		got := redactOverrides(in)
+		assertNoSecrets(t, mustJSON(t, got), "global-pass", "yaml-pass")
+		if !strings.Contains(got.Global, "return c;") || !strings.Contains(got.List[0].Text, "mode: rule") {
+			t.Error("不同版本的正文应分别保留")
+		}
+	})
+	for _, tc := range []struct {
+		name, typ string
+		withList  bool
+	}{
+		{"有类型", model.OverrideJS, true}, {"缺类型", "", true}, {"缺列表", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := model.Overrides{Global: global, PerSub: map[string]string{"sub": sub, "cfg": config}}
+			if tc.withList {
+				in.List = []model.Override{
+					{ID: "sub", Type: tc.typ, Text: sub},
+					{ID: "cfg", Text: config},
+					{ID: "global", Type: tc.typ, Text: global},
+				}
+			}
+			before := mustJSON(t, in)
+			got := redactOverrides(in)
+			assertNoSecrets(t, mustJSON(t, got), "global-pass", "sub-token", "yaml-pass")
+			if !strings.Contains(got.Global, "return c;") || !strings.Contains(got.PerSub["sub"], "return c;") ||
+				!strings.Contains(got.PerSub["cfg"], "bob:***") || !strings.Contains(got.PerSub["cfg"], "mode: rule") {
+				t.Errorf("旧字段丢失了非敏感内容：%+v", got)
+			}
+			if (in.List == nil) != (got.List == nil) || len(in.List) != len(got.List) {
+				t.Fatal("脱敏改变了列表结构")
+			}
+			for _, item := range got.List {
+				legacy := got.PerSub[item.ID]
+				if item.ID == "global" {
+					legacy = got.Global
+				}
+				if item.Text != legacy {
+					t.Errorf("条目 %s 的列表与旧字段正文不一致", item.ID)
+				}
+			}
+			if mustJSON(t, in) != before {
+				t.Error("脱敏修改了原始覆写")
+			}
+		})
+	}
+}
+
 func TestPatchSettingsSummaryRedactsAuthentication(t *testing.T) {
 	patch := json.RawMessage(`{"Advanced":{"authentication":["alice:patch-secret-1","bob:patch-secret-2"],"skipAuthPrefixes":["127.0.0.1/8"]},"WebDAV":{"url":"https://u:p@dav.example.com/dir?token=tok"}}`)
 	sum := summarizeAny("PatchSettings", []any{patch, json.RawMessage(`false`)})
