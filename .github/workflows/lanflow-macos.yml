@@ -1,0 +1,87 @@
+# Place in .github/workflows/lanflow-macos.yml on the fork's default branch.
+# Based on Owlbay/lanflow v0.1.31. Builds the selected branch, without publishing.
+name: Lanflow macOS ARM64
+"on":
+  workflow_dispatch:
+    inputs:
+      dock_patch:
+        description: "实验性补丁：关闭到托盘时隐藏 Dock 图标"
+        type: boolean
+        default: true
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Apply temporary Dock patch to the window process
+        if: inputs.dock_patch
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("main_split.go")
+          src = path.read_text()
+          target = "\t\t\tclosingWindow.Store(true)\n\t\t\tdetachDone := make(chan struct{})"
+          change = '''if runtime.GOOS == "darwin" {
+              mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
+          }'''
+          if src.count(target) != 1 or "if !cl.Settings().CloseToTray {" not in src.split(target)[0]:
+              raise SystemExit("Unexpected close handler. Review main_split.go or uncheck dock_patch.")
+          updated = target.replace("detachDone :=", change + "\n\t\t\tdetachDone :=")
+          path.write_text(src.replace(target, updated))
+          PY
+          gofmt -w main_split.go
+          git diff --check
+          git diff -- main_split.go
+
+      - name: Prepare verified Mihomo, geodata, helper and licenses
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/prepare-resources.sh darwin arm64
+
+      - name: Build ad hoc signed macOS app and DMG
+        run: scripts/build-app.sh darwin arm64
+
+      - name: Verify app, helper and disk image
+        run: |
+          set -euo pipefail
+          app=build/darwin-arm64/Lanflow.app
+          codesign --verify --verbose=2 "$app"
+          res="$app/Contents/Resources"
+          want="$(sed -n 's/.*ExpectedHelperSHA256=\([0-9a-f]*\).*/\1/p' bin/darwin-arm64/app-ldflags)"
+          got="$(shasum -a 256 "$res/lanflow-helper" | cut -d' ' -f1)"
+          [[ -n "$want" && "$got" == "$want" ]]
+          test -x "$res/mihomo"
+          for f in geoip.metadb geosite.dat GeoLite2-ASN.mmdb; do
+            cmp "resources/geo/$f" "$res/geo/$f"
+          done
+          mkdir -p dist
+          cp build/darwin-arm64/*.dmg dist/
+          cd dist
+          hdiutil verify *.dmg
+          shasum -a 256 *.dmg > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Save DMG and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Lanflow-ARM64-${{ inputs.dock_patch && 'dock-test' || 'original' }}-${{ github.run_number }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
