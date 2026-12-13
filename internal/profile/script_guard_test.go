@@ -454,6 +454,9 @@ func TestScriptMethodArgumentReadOnce(t *testing.T) {
 // 8 个 UTF-16 码元即可验证替换标记、回调结果与未匹配片段的累计预算。
 func TestScriptReplacementBudget(t *testing.T) {
 	for name, body := range map[string]string{
+		"未闭合标记":   `eq("ab".replace(/(?<a>a)b/,"$<"),"$<")`,
+		"未闭合组名":   `eq("ab".replace(/(?<a>a)b/,"$<a"),"$<a")`,
+		"未闭合后续扫":  `eq("ab".replace(/(?<a>a)b/,"x$<a$&"),"x$<aab")`,
 		"命名组回调":   `var n=0;eq("ab".replace(/(?<a>a)b/,function(m,g,i,s,groups){eq(groups.a,g);eq(i,0);eq(s,"ab");n++;return g}),"a");eq(n,1)`,
 		"自定义正则执行": `var re=/a/;re.exec=()=>({0:"a",index:0,length:1,groups:"x"});eq("ab".replace(re,"$<0>"),"xb")`,
 		"无匹配":     `eq("12345678".replaceAll("x","long"),"12345678");eq("abcdefgh".replace(/z/g,()=>{throw 1}),"abcdefgh")`,

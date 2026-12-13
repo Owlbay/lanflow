@@ -146,10 +146,16 @@ const scriptGuards = `(function (maxStr, maxArr, maxBuf, arrayView, newWriter) {
       else if (token === "&") write(matched);
       else if (token === "\x60") write(s, 0, pos);
       else if (token === "'") write(s, pos + matched.length, s.length);
-      else if (token === "<" && groups !== undefined && (i = index(template, ">", start)) >= 0) {
-        var value = groups[apply(slice, template, [start, i])];
+      else if (token === "<" && groups !== undefined) {
+        var close = index(template, ">", start);
+        // 未闭合时原样写出 "$<"，从其后继续扫描，避免回退或漏掉后续替换标记。
+        if (close < 0) {
+          write("$<");
+          continue;
+        }
+        var value = groups[apply(slice, template, [start, close])];
         if (value !== undefined) write(text(value));
-        start = i + 1;
+        start = close + 1;
       } else {
         // $01 可以引用第一组，$12 在只有第一组时表示第一组后接字面量 2。
         var n = token >= "0" && token <= "9" ? +token : -1;
