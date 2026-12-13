@@ -280,11 +280,7 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 	countChanged := visibleGroupCount(snap.Groups) != visibleGroupCount(s.state.proxies.Groups)
 	s.state.proxies = snap
 	s.state.snapPending = false
-	fallbackNotices := s.collectFixedFallbackNoticesLocked(snap, raw)
 	s.mu.Unlock()
-	for _, n := range fallbackNotices {
-		s.notify(n)
-	}
 	if changed {
 		if countChanged {
 			s.em.emit(TopicProxies, TopicStatus)
@@ -292,7 +288,14 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 			s.em.emit(TopicProxies)
 		}
 	}
-	s.refreshProxyProvidersCtx(parent)
+	// 先刷新权威代理集合成员清单，再判断节点是暂时缺失还是已从订阅中消失。
+	providersReady := s.refreshProxyProvidersCtx(parent)
+	s.mu.Lock()
+	fallbackNotices := s.collectFixedFallbackNoticesLocked(s.state.proxies, s.state.rawProxy, providersReady)
+	s.mu.Unlock()
+	for _, n := range fallbackNotices {
+		s.notify(n)
+	}
 	if changed {
 		s.rebuildRoutes()
 	}
@@ -314,7 +317,7 @@ func hasLoadedMembers(all []string) bool {
 // 去重表 fixedFallbackNotified 故意跨内核启停生命周期保留（不随 StopCore/StartCore 清空），
 // 仅在有效快照确认恢复、原始内核取消固定、更换固定目标或分组消失时释放；
 // 若原始内核仍保留 Fixed，仅因当前部分成员快照暂缺该节点而被 buildSnapshot 过滤隐藏，则保留去重不误释放。
-func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot, raw map[string]controller.Proxy) []Notice {
+func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot, raw map[string]controller.Proxy, providersReady bool) []Notice {
 	var notices []Notice
 	seen := make(map[string]bool, len(snap.Groups))
 	for _, g := range snap.Groups {
@@ -326,24 +329,53 @@ func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot, ra
 		if g.Now == "" || g.Now == "COMPATIBLE" || !hasLoadedMembers(g.All) {
 			continue
 		}
-		if g.Fixed != "" && g.Fixed != g.Now {
-			if s.state.fixedFallbackNotified == nil {
-				s.state.fixedFallbackNotified = map[string]string{}
-			}
-			if s.state.fixedFallbackNotified[g.Name] != g.Fixed {
-				s.state.fixedFallbackNotified[g.Name] = g.Fixed
-				notices = append(notices, Notice{
-					Kind:   "toast",
-					Title:  i18n.Tf("「%s」固定节点不可用", g.Name),
-					Detail: i18n.Tf("已固定节点「%s」当前不可用，暂自动回退到「%s」。", g.Fixed, g.Now),
-				})
-			}
-		} else if g.Fixed == "" && raw[g.Name].Fixed != "" {
-			// 多 provider 部分成员快照时，buildSnapshot 会暂清展示 Fixed；
-			// 此时原始内核固定目标仍在，不视为恢复或取消，保留既有去重记录。
-			continue
-		} else {
+
+		fixed := g.Fixed
+		missingFromGroup := fixed == ""
+		if missingFromGroup {
+			fixed = raw[g.Name].Fixed
+		}
+		if fixed == "" || fixed == g.Now {
 			delete(s.state.fixedFallbackNotified, g.Name)
+			continue
+		}
+		if missingFromGroup {
+			// provider 清单未成功刷新、正在更新，或仍包含固定节点时，先按部分快照处理并保留去重状态。
+			if !providersReady {
+				continue
+			}
+			updating := false
+			for _, action := range s.state.pprovBusy {
+				if action == "update" {
+					updating = true
+					break
+				}
+			}
+			if updating {
+				continue
+			}
+			stillInProvider := false
+			for _, provider := range s.state.pprovs {
+				if slices.Contains(provider.Proxies, fixed) {
+					stillInProvider = true
+					break
+				}
+			}
+			if stillInProvider {
+				continue
+			}
+		}
+
+		if s.state.fixedFallbackNotified == nil {
+			s.state.fixedFallbackNotified = map[string]string{}
+		}
+		if s.state.fixedFallbackNotified[g.Name] != fixed {
+			s.state.fixedFallbackNotified[g.Name] = fixed
+			notices = append(notices, Notice{
+				Kind:   "toast",
+				Title:  i18n.Tf("「%s」固定节点不可用", g.Name),
+				Detail: i18n.Tf("已固定节点「%s」当前不可用，暂自动回退到「%s」。", fixed, g.Now),
+			})
 		}
 	}
 	for name := range s.state.fixedFallbackNotified {
@@ -599,15 +631,16 @@ func (s *Service) TestAllDelays() error {
 
 // refreshProxyProvidersCtx reloads GET /providers/proxies, bounded by
 // parent (nil = rootCtx); it emits only when the providers changed.
-func (s *Service) refreshProxyProvidersCtx(parent context.Context) {
+// 返回值用于确认本轮成员清单是否可用于判定固定节点已从订阅中消失。
+func (s *Service) refreshProxyProvidersCtx(parent context.Context) bool {
 	if !s.running() {
-		return
+		return false
 	}
 	ctx, cancel := s.ctrlCtx(parent, ctrlTimeout)
 	raw, err := s.d.ctrl.ProxyProviders(ctx)
 	cancel()
 	if err != nil {
-		return
+		return false
 	}
 	provs := make([]model.ProxyProvider, 0, len(raw))
 	for name, p := range raw {
@@ -631,6 +664,7 @@ func (s *Service) refreshProxyProvidersCtx(parent context.Context) {
 	if changed {
 		s.em.emit(TopicProxies)
 	}
+	return true
 }
 
 // ProxyProviders returns the proxy-providers with their busy flags.

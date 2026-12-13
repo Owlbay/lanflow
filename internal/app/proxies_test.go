@@ -421,6 +421,14 @@ func TestStaleFixedGuardsAndHiddenFallbackNotice(t *testing.T) {
 		g.All = append(g.All, "自动选择", "隐藏自动组")
 		h.ctrl.proxies["GLOBAL"] = g
 	}
+	// 代理集合成员清单仍包含固定目标时，说明组成员快照可能暂缺该节点，不应过早提醒。
+	h.ctrl.pprovs = map[string]controller.ProxyProvider{
+		"机场订阅": {
+			Name:        "机场订阅",
+			VehicleType: "HTTP",
+			Proxies:     []controller.Proxy{{Name: "香港 01"}, {Name: "东京 03"}},
+		},
+	}
 	h.ctrl.mu.Unlock()
 
 	if err := h.s.StartCore(); err != nil {
@@ -558,5 +566,56 @@ func TestStaleFixedGuardsAndHiddenFallbackNotice(t *testing.T) {
 	h.ctrl.mu.Unlock()
 	if gotCalls != 0 {
 		t.Fatalf("refresh should never auto-call UnfixProxy, got %d calls", gotCalls)
+	}
+}
+
+// TestRefreshNotifiesWhenFixedNodeDisappearsFromProvider 验证：固定节点已从完整代理集合成员列表消失，
+// 自动组当前回退到其他有效节点时应提醒一次；刷新不得擅自取消内核固定状态，也不得轮询刷屏。
+func TestRefreshNotifiesWhenFixedNodeDisappearsFromProvider(t *testing.T) {
+	h := newHarness(t, nil)
+	h.ctrl.mu.Lock()
+	group := h.ctrl.proxies["自动选择"]
+	group.Now = "东京 03"
+	group.Fixed = "已删除节点"
+	group.All = []string{"东京 03"}
+	h.ctrl.proxies["自动选择"] = group
+	h.ctrl.pprovs = map[string]controller.ProxyProvider{
+		"机场订阅": {
+			Name:        "机场订阅",
+			VehicleType: "HTTP",
+			Proxies:     []controller.Proxy{{Name: "东京 03"}},
+		},
+	}
+	h.ctrl.mu.Unlock()
+	h.s.setProviderBusy("机场订阅", "update")
+
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	if notices := h.s.TakeNotices(); len(notices) != 0 {
+		t.Fatalf("provider update in progress should defer missing-node notice: %+v", notices)
+	}
+	h.s.setProviderBusy("机场订阅", "")
+	h.s.refreshProxies()
+
+	notices := h.s.TakeNotices()
+	if len(notices) != 1 || notices[0].Kind != "toast" || notices[0].System ||
+		!strings.Contains(notices[0].Title, "自动选择") ||
+		!strings.Contains(notices[0].Detail, "已删除节点") ||
+		!strings.Contains(notices[0].Detail, "东京 03") {
+		t.Fatalf("missing fixed node notices = %+v, want one fallback toast naming group/fixed/now", notices)
+	}
+
+	h.s.refreshProxies()
+	if notices := h.s.TakeNotices(); len(notices) != 0 {
+		t.Fatalf("duplicate notice after polling: %+v", notices)
+	}
+
+	h.ctrl.mu.Lock()
+	fixed := h.ctrl.proxies["自动选择"].Fixed
+	unfixed := len(h.ctrl.unfixed)
+	h.ctrl.mu.Unlock()
+	if fixed != "已删除节点" || unfixed != 0 {
+		t.Fatalf("refresh changed kernel fixed state: fixed=%q unfix calls=%d", fixed, unfixed)
 	}
 }
