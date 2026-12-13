@@ -1109,3 +1109,64 @@ func TestFixedFallbackDisplayAndHideTimeout(t *testing.T) {
 		t.Fatal("unfix did not clear stale pending selection for group")
 	}
 }
+
+// 只改变请求中的状态，快照始终不变，确保预热过的缓存也能跟随操作和失败回滚。
+func TestFilterNodesPendingHideTimeout(t *testing.T) {
+	px := model.ProxySnapshot{Proxies: map[string]model.Proxy{
+		"A": {Delay: 20}, "B": {Delay: -1},
+	}}
+	for _, tc := range []struct {
+		name, now, fixed string
+		act              func(*Page, string)
+		before, pending  []string
+	}{
+		{"取消固定后隐藏已回退的超时节点", "A", "B", (*Page).unfix, []string{"A", "B"}, []string{"A"}},
+		{"取消固定后保留仍在使用的超时节点", "B", "B", (*Page).unfix, []string{"A", "B"}, []string{"A", "B"}},
+		{"固定时显示超时目标", "A", "", func(p *Page, group string) { p.fix(group, "B") }, []string{"A"}, []string{"A", "B"}},
+		{"切换后隐藏原来的超时节点", "B", "", func(p *Page, group string) { p.pick(group, "A") }, []string{"A", "B"}, []string{"A"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// 该组只存在于页面快照中，执行暂存的请求时，服务会返回找不到组的错误。
+			g := model.ProxyGroup{Name: "已移除的测试组", All: []string{"A", "B"}, Now: tc.now, Fixed: tc.fixed}
+			e, _ := testEnv(fake.NewInstant())
+			var run func() error
+			e.Run = func(job func() error, _ string) { run = job }
+			p := New(e)
+			p.pxOK, p.hideTimeout = true, true
+			check := func(stage string, want []string) {
+				t.Helper()
+				if got := p.filterNodes(g, px); !slices.Equal(got, want) {
+					t.Errorf("%s显示 %v，期望 %v", stage, got, want)
+				}
+			}
+			check("操作前", tc.before)
+			tc.act(p, g.Name)
+			check("等待内核响应时", tc.pending)
+			if run == nil || run() == nil {
+				t.Fatal("预期对已移除分组的请求失败")
+			}
+			check("请求失败后", tc.before)
+		})
+	}
+}
+
+// 收起分组时会复用展开列表的匹配数。取消固定失败后，旧的零匹配不能让整组消失。
+func TestCollapsedMatchesAfterUnfixFailure(t *testing.T) {
+	e, _ := testEnv(fake.NewInstant())
+	var run func() error
+	e.Run = func(job func() error, _ string) { run = job }
+	p := New(e)
+	p.pxOK, p.hideTimeout, p.query = true, true, "B"
+	g := model.ProxyGroup{Name: "已移除的测试组", Type: model.GroupURLTest, All: []string{"A", "B"}, Now: "A", Fixed: "B"}
+	px := model.ProxySnapshot{Proxies: map[string]model.Proxy{"B": {Delay: -1}}}
+	p.unfix(g.Name)
+	if got := p.filterNodes(g, px); len(got) != 0 {
+		t.Errorf("取消固定时不应匹配已超时的 B，得到 %v", got)
+	}
+	if run == nil || run() == nil {
+		t.Fatal("预期取消固定失败")
+	}
+	if got := p.countMatches(g); got != 1 {
+		t.Errorf("取消固定失败后应重新匹配 B，得到 %d 个匹配", got)
+	}
+}
