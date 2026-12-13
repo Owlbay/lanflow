@@ -308,9 +308,9 @@ func TestSnapshotDropsStaleFixed(t *testing.T) {
 }
 
 // TestRefreshCleansStaleFixedAndNotifiesFallback 验证：
-// 1. 刷新快照发现自动组固定节点已不在成员列表时，不自动发 UnfixProxy 写请求（避免部分 provider 未就绪误清与并发竞态），
-//    但视图快照会过滤掉该失效 Fixed；
-// 2. 固定节点不可用并由内核回退到其他节点（Fixed != Now）时，仅在状态跃迁时发一次应用内 Toast 提醒，避免轮询刷屏。
+//  1. 刷新快照发现自动组固定节点已不在成员列表时，不自动发 UnfixProxy 写请求（避免部分 provider 未就绪误清与并发竞态），
+//     但视图快照会过滤掉该失效 Fixed；
+//  2. 固定节点不可用并由内核回退到其他节点（Fixed != Now）时，仅在状态跃迁时发一次应用内 Toast 提醒，避免轮询刷屏。
 func TestRefreshCleansStaleFixedAndNotifiesFallback(t *testing.T) {
 	h := newHarness(t, nil)
 	h.ctrl.mu.Lock()
@@ -395,10 +395,10 @@ func TestRefreshCleansStaleFixedAndNotifiesFallback(t *testing.T) {
 }
 
 // TestStaleFixedGuardsAndHiddenFallbackNotice 验证：
-// 1. proxy-provider 尚未加载完成（All 仅含 COMPATIBLE）或成员已加载但 Now 仍为 COMPATIBLE 占位态时，
-//    不误调 UnfixProxy、不弹「回退到 COMPATIBLE」Toast，且不误清既有回退去重记录；
-// 2. Hidden 隐藏自动组发生回退时，不弹出令用户困惑的 Toast 提醒；
-// 3. 固定节点不在成员列表时，多次轮询也不自动发起 UnfixProxy 写请求。
+//  1. proxy-provider 尚未加载完成（All 仅含 COMPATIBLE）或成员已加载但 Now 仍为 COMPATIBLE 占位态时，
+//     不误调 UnfixProxy、不弹「回退到 COMPATIBLE」Toast，且不误清既有回退去重记录；
+//  2. Hidden 隐藏自动组发生回退时，不弹出令用户困惑的 Toast 提醒；
+//  3. 固定节点不在成员列表时，多次轮询也不自动发起 UnfixProxy 写请求。
 func TestStaleFixedGuardsAndHiddenFallbackNotice(t *testing.T) {
 	h := newHarness(t, nil)
 	h.ctrl.mu.Lock()
@@ -479,6 +479,50 @@ func TestStaleFixedGuardsAndHiddenFallbackNotice(t *testing.T) {
 	h.s.refreshProxies()
 	if ns := h.s.TakeNotices(); len(ns) != 0 {
 		t.Fatalf("transient COMPATIBLE should preserve dedup state, got duplicate toast: %+v", ns)
+	}
+
+	// 1c. 多 provider 部分成员快照（All 暂缩为仅含回退节点「东京 03」，但 raw.Fixed 仍为「香港 01」）：
+	// buildSnapshot 会清空展示 Fixed，但通知去重记录不得被误删；成员补齐后不应重复弹 Toast。
+	h.ctrl.mu.Lock()
+	p = h.ctrl.proxies["自动选择"]
+	p.All = []string{"东京 03"}
+	p.Now = "东京 03"
+	p.Fixed = "香港 01"
+	h.ctrl.proxies["自动选择"] = p
+	h.ctrl.mu.Unlock()
+	h.s.refreshProxies()
+	if ns := h.s.TakeNotices(); len(ns) != 0 {
+		t.Fatalf("partial member snapshot should not emit toast: %+v", ns)
+	}
+	h.ctrl.mu.Lock()
+	p = h.ctrl.proxies["自动选择"]
+	p.All = []string{"香港 01", "东京 03"}
+	h.ctrl.proxies["自动选择"] = p
+	h.ctrl.mu.Unlock()
+	h.s.refreshProxies()
+	if ns := h.s.TakeNotices(); len(ns) != 0 {
+		t.Fatalf("partial member snapshot should preserve dedup state, got duplicate toast: %+v", ns)
+	}
+
+	// 真实取消固定（raw.Fixed == ""）后应释放去重，重新固定并回退时再次提醒一次。
+	h.ctrl.mu.Lock()
+	p = h.ctrl.proxies["自动选择"]
+	p.Fixed = ""
+	h.ctrl.proxies["自动选择"] = p
+	h.ctrl.mu.Unlock()
+	h.s.refreshProxies()
+	if ns := h.s.TakeNotices(); len(ns) != 0 {
+		t.Fatalf("unfix should not emit toast: %+v", ns)
+	}
+	h.ctrl.mu.Lock()
+	p = h.ctrl.proxies["自动选择"]
+	p.Fixed = "香港 01"
+	p.Now = "东京 03"
+	h.ctrl.proxies["自动选择"] = p
+	h.ctrl.mu.Unlock()
+	h.s.refreshProxies()
+	if ns := h.s.TakeNotices(); len(ns) != 1 {
+		t.Fatalf("after real unfix and re-fix fallback, notices = %+v, want 1", ns)
 	}
 
 	// provider 加载出真实节点并恢复到「香港 01」后，快照正常显示「香港 01」已固定。

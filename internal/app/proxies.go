@@ -280,7 +280,7 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 	countChanged := visibleGroupCount(snap.Groups) != visibleGroupCount(s.state.proxies.Groups)
 	s.state.proxies = snap
 	s.state.snapPending = false
-	fallbackNotices := s.collectFixedFallbackNoticesLocked(snap)
+	fallbackNotices := s.collectFixedFallbackNoticesLocked(snap, raw)
 	s.mu.Unlock()
 	for _, n := range fallbackNotices {
 		s.notify(n)
@@ -312,8 +312,9 @@ func hasLoadedMembers(all []string) bool {
 // collectFixedFallbackNoticesLocked 检测自动选择分组的固定节点是否因不可用而回退到其他节点，
 // 仅在状态首次进入回退（或固定目标变化）时生成应用内 Toast 提醒，避免轮询重复刷屏。
 // 去重表 fixedFallbackNotified 故意跨内核启停生命周期保留（不随 StopCore/StartCore 清空），
-// 仅在有效快照确认恢复、取消固定、更换固定目标或分组消失时释放。
-func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot) []Notice {
+// 仅在有效快照确认恢复、原始内核取消固定、更换固定目标或分组消失时释放；
+// 若原始内核仍保留 Fixed，仅因当前部分成员快照暂缺该节点而被 buildSnapshot 过滤隐藏，则保留去重不误释放。
+func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot, raw map[string]controller.Proxy) []Notice {
 	var notices []Notice
 	seen := make(map[string]bool, len(snap.Groups))
 	for _, g := range snap.Groups {
@@ -337,6 +338,10 @@ func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot) []
 					Detail: i18n.Tf("已固定节点「%s」当前不可用，暂自动回退到「%s」。", g.Fixed, g.Now),
 				})
 			}
+		} else if g.Fixed == "" && raw[g.Name].Fixed != "" {
+			// 多 provider 部分成员快照时，buildSnapshot 会暂清展示 Fixed；
+			// 此时原始内核固定目标仍在，不视为恢复或取消，保留既有去重记录。
+			continue
 		} else {
 			delete(s.state.fixedFallbackNotified, g.Name)
 		}
