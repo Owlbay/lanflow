@@ -299,10 +299,8 @@ func restoreOrder(after, before *yaml.Node) {
 	}
 }
 
-// pairByName restores in place the items of after whose name matches an item of
-// before, and returns the items neither side paired, in their own order. A name
-// matches at most once per item, so a script that duplicated an item restores
-// only the first of the copies.
+// pairByName 只恢复前后两侧都唯一的名称。同名项保留原序，交给内容指纹优先配对，
+// 避免脚本删除或移动其中一项后，另一项提前占用它的原始拼写。
 func pairByName(after, before *yaml.Node) ([]*yaml.Node, []*yaml.Node) {
 	byName := map[string][]*yaml.Node{}
 	for _, item := range before.Content {
@@ -310,16 +308,21 @@ func pairByName(after, before *yaml.Node) ([]*yaml.Node, []*yaml.Node) {
 			byName[name] = append(byName[name], item)
 		}
 	}
+	afterCount := map[string]int{}
+	for _, item := range after.Content {
+		if name := itemName(item); name != "" {
+			afterCount[name]++
+		}
+	}
 	used := map[*yaml.Node]bool{}
 	var afterRest []*yaml.Node
 	for _, item := range after.Content {
 		name := itemName(item)
 		list := byName[name]
-		if len(list) == 0 {
+		if len(list) != 1 || afterCount[name] != 1 {
 			afterRest = append(afterRest, item)
 			continue
 		}
-		byName[name] = list[1:]
 		used[list[0]] = true
 		restoreOrder(item, list[0])
 	}
