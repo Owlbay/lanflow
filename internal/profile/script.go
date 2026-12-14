@@ -67,62 +67,510 @@ func init() {
 // scriptGuards runs before a script: it puts size checks in front of the
 // built-ins that can allocate or loop a lot in one native call, where goja
 // cannot interrupt them. The checks throw RangeError like the engine does.
-const scriptGuards = `(function (maxStr, maxArr, maxBuf) {
+const scriptGuards = `(function (maxStr, maxArr, maxBuf, arrayView, newWriter) {
   "use strict";
-  var apply = Reflect.apply, R = RangeError;
-  function len(o) { var n = o == null ? 0 : Number(o.length); return n > 0 ? n : 0; }
-  function wrap(obj, name, check) {
+  // 初始化时捕获核心内建与原生访问器，防止脚本事后篡改全局对象绕过守卫。
+  var apply = Reflect.apply, construct = Reflect.construct, R = RangeError, T = TypeError;
+  var Num = Number, floor = Math.floor, createObj = Object.create;
+  var getDesc = Object.getOwnPropertyDescriptor, getProto = Object.getPrototypeOf;
+  var isView = ArrayBuffer.isView, symIter = Symbol.iterator;
+  var DV = DataView, rProto = R.prototype;
+  function toLen(v) { var n = Num(v); return n > 0 ? floor(n) : 0; }
+  var Obj = Object, ProxyCtor = Proxy, Str = String, setProto = Object.setPrototypeOf;
+  function wrap(obj, name, run) {
     var f = obj[name];
     if (typeof f !== "function") return;
-    var w = { [name]: function () { check(this, arguments); return apply(f, this, arguments); } }[name];
+    // 省略的实参不能从 Object.prototype 上继承同名的数字属性。
+    var w = { [name]: function () { return run(f, this, setProto(arguments, null), name); } }[name];
+    Object.defineProperty(w, "length", { value: f.length });
     Object.defineProperty(obj, name, { value: w, writable: true, configurable: true });
   }
   function tooLong() { throw new R("字符串过长（上限 " + maxStr + "）"); }
   function tooBig() { throw new R("数组过大（上限 " + maxArr + "）"); }
   var sp = String.prototype;
-  wrap(sp, "repeat", function (s, a) { if (String(s).length * Number(a[0]) > maxStr) tooLong(); });
-  wrap(sp, "padStart", function (s, a) { if (Number(a[0]) > maxStr) tooLong(); });
-  wrap(sp, "padEnd", function (s, a) { if (Number(a[0]) > maxStr) tooLong(); });
-  ["replace", "replaceAll"].forEach(function (k) {
-    wrap(sp, k, function (s, a) {
-      if (typeof a[1] === "string" && String(s).length * (a[1].length + 1) > maxStr) tooLong();
-    });
+  // Views share their memory with what they are built on: the constructors ask
+  // these prototypes to tell a view from a plain array-like.
+  var abProto = ArrayBuffer.prototype;
+  var sabProto = typeof SharedArrayBuffer === "function" ? SharedArrayBuffer.prototype : null;
+  // 捕获内部槽探测：仅真 ArrayBuffer / SharedArrayBuffer / TypedArray 能通过接收者校验，
+  // 防止 Object.create(ArrayBuffer.prototype) 或 Proxy 伪造类型绕过限额。
+  // 注：goja 中 ArrayBuffer.prototype.byteLength 报错会调用接收者 toString()（数组会触发 join），
+  // 改用捕获的 DataView(x, -1)：非真 ArrayBuffer 抛固定 TypeError 且零副作用，真 ArrayBuffer（含 detached）抛 RangeError。
+  var sabByteLen = sabProto ? (getDesc(sabProto, "byteLength") || {}).get : null;
+  var taProto = typeof Uint8Array === "function" ? getProto(Uint8Array.prototype) : null;
+  var taLen = taProto ? (getDesc(taProto, "length") || {}).get : null;
+  function isRealBuffer(x) {
+    if (typeof DV === "function") {
+      try { construct(DV, [x, -1]); } catch (e) {
+        if (e && getProto(e) === rProto) return true;
+      }
+    }
+    if (sabByteLen) {
+      try { apply(sabByteLen, x, []); return true; } catch (_) {}
+    }
+    return false;
+  }
+  function typedArrayLen(x) {
+    if (!taLen || !isView(x)) return -1;
+    try { return apply(taLen, x, []); } catch (_) { return -1; }
+  }
+  // String(Symbol) 允许显式转换，内建方法的隐式 ToString 则必须抛错。
+  function text(v) {
+    if (typeof v === "symbol") throw new T("符号不能隐式转换为字符串");
+    return Str(v);
+  }
+  function receiver(v) {
+    if (v == null) throw new T("方法接收者不能为空");
+    return v;
+  }
+  function sizedString(f, self, a, name) {
+    var s = text(receiver(self)), n = +a[0];
+    // 先转换接收者，再转换长度。负数、NaN 和省略填充串等细节由原方法处理。
+    if (name === "repeat" ? s.length * floor(n) > maxStr : floor(n) > maxStr) tooLong();
+    return apply(f, s, [n, a[1]]);
+  }
+  wrap(sp, "repeat", sizedString);
+  wrap(sp, "padStart", sizedString);
+  wrap(sp, "padEnd", sizedString);
+  var indexOf = sp.indexOf, slice = sp.slice, symReplace = Symbol.replace, symMatch = Symbol.match;
+  var rxProto = RegExp.prototype, rxSource = getDesc(rxProto, "source").get;
+  function index(s, find, start) { return apply(indexOf, s, [find, start]); }
+  // 替换模板逐段写入。前缀、后缀和捕获组均可能重复出现，不能按模板字面长度估算。
+  function expand(write, template, s, pos, matched, args, count, groups) {
+    var start = 0, i;
+    while ((i = index(template, "$", start)) >= 0 && i + 1 < template.length) {
+      write(template, start, i);
+      var token = template[i + 1];
+      start = i + 2;
+      if (token === "$") write("$");
+      else if (token === "&") write(matched);
+      else if (token === "\x60") write(s, 0, pos);
+      else if (token === "'") write(s, pos + matched.length, s.length);
+      else if (token === "<" && groups !== undefined) {
+        var close = index(template, ">", start);
+        // 未闭合时原样写出 "$<"，从其后继续扫描，避免回退或漏掉后续替换标记。
+        if (close < 0) {
+          write("$<");
+          continue;
+        }
+        var value = groups[apply(slice, template, [start, close])];
+        if (value !== undefined) write(text(value));
+        start = close + 1;
+      } else {
+        // $01 可以引用第一组，$12 在只有第一组时表示第一组后接字面量 2。
+        var n = token >= "0" && token <= "9" ? +token : -1;
+        var next = template[start];
+        if (n >= 0 && next >= "0" && next <= "9" && n * 10 + (+next) <= count) {
+          n = n * 10 + (+next);
+          if (n > 0) start++;
+        }
+        if (n > 0 && n <= count) write(args[n] === undefined ? "" : args[n]);
+        else { write("$"); start = i + 1; }
+      }
+    }
+    write(template, start, template.length);
+  }
+  function replaceMatches(s, replacement, find, all, regex) {
+    var callback = typeof replacement === "function", template = callback ? null : text(replacement);
+    var write = newWriter(tooLong), cursor = 0;
+    function match(args, pos, groups, count) {
+      var matched = args[0];
+      if (pos < cursor) return;
+      write(s, cursor, pos);
+      if (callback) write(text(apply(replacement, undefined, args)));
+      else expand(write, template, s, pos, matched, args, count, groups);
+      cursor = pos + matched.length;
+    }
+    if (regex) {
+      // 匹配顺序、空匹配推进、lastIndex 和捕获组由 goja 处理。只让原生方法拼空替换，
+      // 真正的输出写入有界缓冲区，末尾未匹配的文本也要计入预算。
+      apply(regex, find, [s, function () {
+        var end = arguments.length - 1, groups;
+        // 输入字符串之前一定是数值偏移。自定义 exec 的 groups 也可能是字符串。
+        if (typeof arguments[end - 1] !== "number") groups = arguments[end--];
+        match(arguments, arguments[end - 1], groups, end - 2);
+        return "";
+      }]);
+    } else {
+      // 普通字符串按需查找，避免原生 replaceAll 先收集全部匹配位置。
+      for (var from = 0; from <= s.length; from = cursor + (find.length ? 0 : 1)) {
+        var pos = index(s, find, from);
+        if (pos < 0) break;
+        match([find, pos, s], pos, undefined, 0);
+        if (!all) break;
+      }
+    }
+    if (cursor < s.length) write(s, cursor, s.length);
+    return write();
+  }
+  wrap(rxProto, symReplace, function (f, self, a) {
+    return replaceMatches(text(a[0]), a[1], receiver(self), false, f);
   });
+  function isPattern(x) {
+    var marker = x[symMatch];
+    if (marker !== undefined) return !!marker;
+    try { apply(rxSource, x, []); return x !== rxProto; } catch (_) { return false; }
+  }
+  function replaceString(_, self, a, name) {
+    var x = a[0], all = name === "replaceAll";
+    receiver(self);
+    // 自定义协议先于接收者的字符串转换，并且可能返回任意类型。
+    if (x != null && (typeof x === "object" || typeof x === "function")) {
+      if (all && isPattern(x) && index(text(receiver(x.flags)), "g", 0) < 0) throw new T("replaceAll 需要全局正则");
+      var method = x[symReplace];
+      if (method != null) return apply(method, x, [self, a[1]]);
+    }
+    return replaceMatches(text(self), a[1], text(x), all, null);
+  }
+  wrap(sp, "replace", replaceString);
+  wrap(sp, "replaceAll", replaceString);
   // Array.prototype methods walk length indices natively, holes included.
-  var ap = Array.prototype;
-  Object.getOwnPropertyNames(ap).forEach(function (k) {
-    if (k === "constructor" || k === "length") return;
-    var d = Object.getOwnPropertyDescriptor(ap, k);
-    if (d && typeof d.value === "function") wrap(ap, k, function (o) { if (len(o) > maxArr) tooBig(); });
-  });
-  wrap(ap, "join", function (o, a) {
-    var sep = a[0] === undefined ? 1 : String(a[0]).length, total = 0, n = len(o);
+  var ap = Array.prototype, isArray = Array.isArray, define = Object.defineProperty, hasKey = Reflect.has;
+  var spread = Symbol.isConcatSpreadable, species = Symbol.species, Arr = Array;
+  function checkedLength(o) {
+    var n = toLen(+o.length);
     if (n > maxArr) tooBig();
-    for (var i = 0; i < n; i++) {
-      var v = o[i];
-      total += (v == null ? 0 : String(v).length) + sep;
+    return n;
+  }
+  // 类数组只固定 length，索引仍按原方法需要的顺序读写，回调和返回值看到原对象。
+  var callbacks = createObj(null);
+  function arrayMethod(f, self, a, name) {
+    var o = Obj(receiver(self)), view = arrayView(o, checkedLength(o), isArray(o), hasKey);
+    var cb = a[0];
+    if (view !== o && typeof cb === "function" && callbacks[name]) {
+      a[0] = function () {
+        arguments[arguments.length - 1] = o;
+        return apply(cb, this, arguments);
+      };
+    }
+    var result = apply(f, view, a);
+    return result === view ? o : result;
+  }
+  Object.getOwnPropertyNames(ap).forEach(function (k) {
+    // toString 委托 join，迭代器在 next 时读取实时长度，创建时不应预读。
+    if (/^(constructor|length|join|concat|toString|keys|values|entries)$/.test(k)) return;
+    callbacks[k] = /^(every|some|forEach|map|filter|flatMap|find|findIndex|findLast|findLastIndex|reduce|reduceRight)$/.test(k);
+    var d = Object.getOwnPropertyDescriptor(ap, k);
+    if (d && typeof d.value === "function") wrap(ap, k, arrayMethod);
+  });
+  // concat 只对需要展开的项读取长度。不展开时，结果必须保留原对象的身份。
+  wrap(ap, "concat", function (_, self, a) {
+    var o = Obj(receiver(self)), C = isArray(o) ? o.constructor : undefined;
+    if (C != null && Obj(C) === C) C = C[species];
+    var out = construct(C == null ? Arr : C, [0]), n = 0;
+    function append(value) {
+      define(out, n++, {value: value, writable: true, enumerable: true, configurable: true});
+    }
+    for (var i = -1; i < a.length; i++) {
+      var x = i < 0 ? o : a[i], flag = x != null && Obj(x) === x ? x[spread] : false;
+      if (flag === undefined ? isArray(x) : flag) {
+        var l = checkedLength(x);
+        if (n + l > maxArr) tooBig();
+        for (var j = 0; j < l; j++) {
+          if (j in x) append(x[j]); else n++;
+        }
+      } else {
+        if (n >= maxArr) tooBig();
+        append(x);
+      }
+    }
+    out.length = n;
+    return out;
+  });
+  var joining = new WeakSet(), has = joining.has, add = joining.add, remove = joining.delete;
+  wrap(ap, "join", function (f, self, a) {
+    var o = Obj(receiver(self));
+    if (apply(has, joining, [o])) return "";
+    apply(add, joining, [o]);
+    try {
+      var n = checkedLength(o), sep = a[0] === undefined ? "," : text(a[0]);
+      var parts = createObj(null), total = n > 0 ? (n - 1) * sep.length : 0;
       if (total > maxStr) tooLong();
+      for (var i = 0; i < n; i++) {
+        var v = o[i], part = v == null ? "" : text(v);
+        if ((total += part.length) > maxStr) tooLong();
+        parts[i] = part;
+      }
+      parts.length = n;
+      return apply(f, parts, [sep]);
+    } finally {
+      apply(remove, joining, [o]);
     }
   });
-  wrap(Array, "from", function (_, a) { if (len(a[0]) > maxArr) tooBig(); });
-  function guardCtor(name, unit) {
+  wrap(Array, "from", function (f, self, a) {
+    var x = a[0], mapper = a[1];
+    if (x == null || (mapper !== undefined && typeof mapper !== "function")) return apply(f, self, a);
+    var iter = x[symIter];
+    if (iter != null) {
+      if (typeof iter !== "function") throw new T("对象不可迭代");
+      // 让原生 Array.from 控制构造和迭代器关闭。每产出一个元素才计数，不预读 length。
+      var source = createObj(null);
+      source[symIter] = function () { return apply(iter, x, []); };
+      return apply(f, self, [source, function (v, i) {
+        if (i >= maxArr) tooBig();
+        return mapper === undefined ? v : apply(mapper, this, [v, i]);
+      }, a[2]]);
+    }
+    var n = checkedLength(x);
+    // 不提前复制元素，保留映射回调对后续索引的修改。
+    a[0] = new ProxyCtor(createObj(null), {get: function (_, k) {
+      if (k === symIter) return null;
+      return k === "length" ? n : x[k];
+    }});
+    return apply(f, self, a);
+  });
+  // Function.prototype.apply and its two siblings hand goja an array-like, and
+  // goja reserves room for its length before it reads a single element
+  // (make([]Value, 0, length)): "{length: 2 ** 31}" asks for 32 GiB in one go,
+  // which ends the process. boundedArgs decides what they get instead: a view
+  // whose length is its internal slot, or a copy whose length is a plain slot.
+  function copyByLength(x, unit, limit) {
+    var count = toLen(x.length);
+    if (count > maxArr) tooBig();
+    if (limit) limit(count * unit);
+    var copy = createObj(null);
+    for (var i = 0; i < count; i++) copy[i] = x[i];
+    copy.length = count;
+    copy[symIter] = null;
+    return copy;
+  }
+  // The prototypes the typed array constructors were given, kept in guardCtor.
+  var taProtos = [];
+  // pinnedViewLen is the element count of a typed array whose length goja reads
+  // from its internal slot, and -1 for anything else. goja looks "length" up on
+  // the view, then up its prototype chain: a "length" of the view's own, or a
+  // chain that is no longer the one it was given, could answer differently, and
+  // such a view is copied like any other list.
+  function pinnedViewLen(x) {
+    if (!taLen || !isView(x)) return -1;
+    var p = getProto(x);
+    if (taProtos.indexOf(p) < 0 || getProto(p) !== taProto) return -1;
+    var d = getDesc(taProto, "length");
+    if (d == null || d.get !== taLen) return -1;
+    if (getDesc(x, "length") != null || getDesc(p, "length") != null) return -1;
+    try { return apply(taLen, x, []); } catch (_) { return -1; }
+  }
+  function boundedArgs(x) {
+    if (x === null || (typeof x !== "object" && typeof x !== "function")) return x;
+    // A view whose length is its internal slot is kept, so that the usual
+    // String.fromCharCode.apply(null, bytes) stays native.
+    var n = pinnedViewLen(x);
+    if (n >= 0) {
+      if (n > maxArr) tooBig();
+      return x;
+    }
+    return copyByLength(x);
+  }
+  // The declared parameters keep each one's arity: apply has 2, Reflect.apply 3
+  // and Reflect.construct 2.
+  function guardArgs(obj, name, at) {
+    var f = obj[name];
+    if (typeof f !== "function") return;
+    var w = { [name]: function (p0, p1, p2) {
+      if (arguments.length > at) arguments[at] = boundedArgs(arguments[at]);
+      return apply(f, this, arguments);
+    } }[name];
+    Object.defineProperty(w, "length", { value: at + 1 });
+    Object.defineProperty(obj, name, { value: w, writable: true, configurable: true });
+  }
+  var fp = Function.prototype;
+  guardArgs(fp, "apply", 1);
+  guardArgs(Reflect, "apply", 2);
+  guardArgs(Reflect, "construct", 1);
+  function guardCtor(name, unit, arrayLike) {
     var C = globalThis[name];
     if (typeof C !== "function") return;
-    globalThis[name] = new Proxy(C, {
-      apply: function (t, self, a) { check(a); return apply(t, self, a); },
-      construct: function (t, a, nt) { check(a); return Reflect.construct(t, a, nt); }
+    var P = new Proxy(C, {
+      apply: function (t, self, a) { return apply(t, self, sanitize(a)); },
+      construct: function (t, a, nt) { return construct(t, sanitize(a), nt); }
     });
-    function check(a) {
-      var x = a[0], n = typeof x === "number" ? x : (x && typeof x === "object" ? len(x) : 0);
-      if (n * unit > maxBuf) throw new R(name + " 过大（上限 " + maxBuf + " 字节）");
+    globalThis[name] = P;
+    // The original constructor stays reachable as C.prototype.constructor, and
+    // "new ArrayBuffer.prototype.constructor(n)" would skip the check, so point
+    // it at the guarded one too.
+    var proto = C.prototype;
+    if (proto && proto.constructor === C) {
+      Object.defineProperty(proto, "constructor", { value: P, writable: true, configurable: true });
+    }
+    // The prototypes are kept as goja made them: a view still on one of them is
+    // where pinnedViewLen expects its length to be.
+    if (arrayLike) taProtos.push(proto);
+    function limit(bytes) {
+      if (bytes > maxBuf) throw new R(name + " 过大（上限 " + maxBuf + " 字节）");
+    }
+    // 将非真 ArrayBuffer / TypedArray 的源做有界快照：优先走受限迭代协议，
+    // 否则交给 copyByLength；无原型且自有 Symbol.iterator=null 隔离原型污染。
+    function snapshot(x) {
+      var iter = x[symIter];
+      if (iter == null) return copyByLength(x, unit, limit);
+      if (typeof iter !== "function") throw new T("对象不可迭代");
+      var it = apply(iter, x, []);
+      if (it === null || (typeof it !== "object" && typeof it !== "function")) {
+        throw new T("迭代器返回值无效");
+      }
+      var next = it.next;
+      if (typeof next !== "function") throw new T("迭代器缺少 next 方法");
+      var copy = createObj(null);
+      var idx = 0;
+      for (;;) {
+        var step = apply(next, it, []);
+        if (step === null || (typeof step !== "object" && typeof step !== "function")) {
+          throw new T("迭代器结果无效");
+        }
+        if (step.done) break;
+        if (idx >= maxArr) tooBig();
+        limit((idx + 1) * unit);
+        copy[idx++] = step.value;
+      }
+      copy.length = idx;
+      copy[symIter] = null;
+      return copy;
+    }
+    // sanitize hands the engine a value it will not evaluate a second time.
+    // goja converts the argument with ToIndex / ToLength itself, so an object
+    // whose valueOf or length getter answered small when the check asked and
+    // large when the engine asked would slip past maxBuf and allocate without
+    // bound.
+    function sanitize(a) {
+      if (a.length === 0) return a;
+      var x = a[0];
+      if (!arrayLike) {
+        // An ArrayBuffer takes a number and nothing else: no view is shared.
+        var m = Num(x);
+        if (m > 0) limit(m);
+        a[0] = m;
+        return a;
+      }
+      if (x === null || (typeof x !== "object" && typeof x !== "function")) {
+        var n = Num(x);
+        limit(n * unit);
+        a[0] = n;
+        return a;
+      }
+      // 真 ArrayBuffer / SharedArrayBuffer 共享底层内存视图，不额外分配，直接放行。
+      if (isRealBuffer(x)) return a;
+      // 真 TypedArray 按内部元素个数乘目标元素字节宽度限额，防止跨宽度扩容超限。
+      var taCount = typedArrayLen(x);
+      if (taCount >= 0) {
+        limit(taCount * unit);
+        return a;
+      }
+      // DataView、Proxy 数组、自定义迭代器及其他 array-like 统一走有界快照。
+      a[0] = snapshot(x);
+      return a;
     }
   }
-  guardCtor("ArrayBuffer", 1);
-  ["Int8Array", "Uint8Array", "Uint8ClampedArray"].forEach(function (k) { guardCtor(k, 1); });
-  ["Int16Array", "Uint16Array", "Float16Array"].forEach(function (k) { guardCtor(k, 2); });
-  ["Int32Array", "Uint32Array", "Float32Array"].forEach(function (k) { guardCtor(k, 4); });
-  ["Float64Array", "BigInt64Array", "BigUint64Array"].forEach(function (k) { guardCtor(k, 8); });
+  guardCtor("ArrayBuffer", 1, false);
+  guardCtor("SharedArrayBuffer", 1, false);
+  ["Int8Array", "Uint8Array", "Uint8ClampedArray"].forEach(function (k) { guardCtor(k, 1, true); });
+  ["Int16Array", "Uint16Array", "Float16Array"].forEach(function (k) { guardCtor(k, 2, true); });
+  ["Int32Array", "Uint32Array", "Float32Array"].forEach(function (k) { guardCtor(k, 4, true); });
+  ["Float64Array", "BigInt64Array", "BigUint64Array"].forEach(function (k) { guardCtor(k, 8, true); });
+  // The ArrayBuffer prototype hands out a new buffer without the constructor,
+  // and it too converted its argument with ToIndex, so it gets the same
+  // treatment: read the length once, hand the engine a number.
+  ["transfer", "transferToFixedLength", "resize"].forEach(function (k) {
+    var f = abProto[k];
+    if (typeof f !== "function") return;
+    var w = { [k]: function () {
+      var a = [];
+      // 显式传入 undefined 时保持原引擎语义（transfer 保留原长度），不经 Number() 误转为 NaN/0。
+      if (arguments.length > 0 && arguments[0] !== undefined) {
+        var n = Num(arguments[0]);
+        if (n > maxBuf) throw new R("ArrayBuffer 过大（上限 " + maxBuf + " 字节）");
+        a = [n];
+      }
+      return apply(f, this, a);
+    } }[k];
+    Object.defineProperty(abProto, k, { value: w, writable: true, configurable: true });
+  });
 })`
+
+// installScriptGuards 让低限额测试和生产脚本使用完全相同的初始化路径。
+func installScriptGuards(vm *goja.Runtime, maxStr, maxArr, maxBuf int) error {
+	guards, err := vm.RunString(scriptGuards)
+	if err != nil {
+		return err
+	}
+	guard, ok := goja.AssertFunction(guards)
+	if !ok {
+		return errors.New("脚本守卫未返回函数")
+	}
+	// 原生数组的 length 是内部数值。Proxy 在 goja 中的类名为 Object，不能按数组直通。
+	// 其他接收者保留原始索引访问。Go 的 Get 可以返回 nil 表示空槽，JS get 陷阱
+	// 只能返回 undefined，会让 map 等方法错误地对空槽调用回调。
+	arrayView := func(call goja.FunctionCall) goja.Value {
+		o := call.Argument(0).ToObject(vm)
+		if o.ClassName() == "Array" {
+			return o
+		}
+		// 使用空目标，避免冻结对象的只读 length（如字符串 "2"）与已转换的数值冲突。
+		target := vm.NewObject()
+		if call.Argument(2).ToBoolean() {
+			target = vm.NewArray()
+		}
+		length := call.Argument(1)
+		has, _ := goja.AssertFunction(call.Argument(3))
+		return vm.ToValue(vm.NewProxy(target, &goja.ProxyTrapConfig{
+			Get: func(_ *goja.Object, key string, _ goja.Value) goja.Value {
+				if key == "length" {
+					return length
+				}
+				return o.Get(key)
+			},
+			Has: func(_ *goja.Object, key string) bool {
+				v, err := has(goja.Undefined(), o, vm.ToValue(key))
+				if err != nil {
+					panic(err)
+				}
+				return v.ToBoolean()
+			},
+			DeleteProperty: func(_ *goja.Object, key string) bool {
+				if err := o.Delete(key); err != nil {
+					panic(err)
+				}
+				return true
+			},
+			Set: func(_ *goja.Object, key string, v, _ goja.Value) bool {
+				if err := o.Set(key, v); err != nil {
+					panic(err)
+				}
+				return true
+			},
+		}))
+	}
+	_, err = guard(goja.Undefined(), vm.ToValue(maxStr), vm.ToValue(maxArr), vm.ToValue(maxBuf), vm.ToValue(arrayView), vm.ToValue(scriptWriter(vm, maxStr)))
+	return err
+}
+
+// scriptWriter 每次替换单独计数，用 goja 的 UTF-16 切片直接写入，避免先生成超限字符串。
+func scriptWriter(vm *goja.Runtime, limit int) func(goja.FunctionCall) goja.Value {
+	return func(init goja.FunctionCall) goja.Value {
+		tooLong, _ := goja.AssertFunction(init.Argument(0))
+		var buf goja.StringBuilder
+		remaining := limit
+		return vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			if len(call.Arguments) == 0 {
+				return buf.String()
+			}
+			s := call.Argument(0).(goja.String)
+			start, end := 0, s.Length()
+			if len(call.Arguments) == 3 {
+				start, end = int(call.Argument(1).ToInteger()), int(call.Argument(2).ToInteger())
+			}
+			if end <= start {
+				return goja.Undefined()
+			}
+			if end-start > remaining {
+				_, err := tooLong(goja.Undefined())
+				panic(err)
+			}
+			remaining -= end - start
+			buf.WriteSubstring(s, start, end)
+			return goja.Undefined()
+		})
+	}
+}
 
 // scriptDepth checks, before JSON.stringify walks it natively, that the
 // value a script returned does not nest past the limit. It is plain JS, so
@@ -317,12 +765,7 @@ func runScript(script, profileName string, in []byte, log func(string), vmRef *a
 	stopWatch := watchHeap(vm, maxHeap)
 	defer stopWatch()
 
-	guards, err := vm.RunString(scriptGuards)
-	if err != nil {
-		return nil, scriptError(err)
-	}
-	guard, _ := goja.AssertFunction(guards)
-	if _, err := guard(goja.Undefined(), vm.ToValue(scriptMaxString), vm.ToValue(scriptMaxArray), vm.ToValue(scriptMaxBuffer)); err != nil {
+	if err := installScriptGuards(vm, scriptMaxString, scriptMaxArray, scriptMaxBuffer); err != nil {
 		return nil, scriptError(err)
 	}
 
