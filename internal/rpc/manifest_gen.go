@@ -146,6 +146,11 @@ var apiMethods = []Method{
 	{Name: "SetSyncPassphrase", Params: []Param{{Name: "passphrase", Type: "string"}}, Error: true, Level: LevelUI, Doc: "SetSyncPassphrase seals the sync file's secrets with passphrase (configseal.go): turns it on, or changes the passphrase (everything sealed again, the file rewritten atomically; other devices are asked for the new one). \"\" turns it off: the file goes back to keychain references. The derived key, never the passphrase, is kept in this machine's keychain. Window only."},
 	{Name: "UnlockSync", Params: []Param{{Name: "passphrase", Type: "string"}}, Error: true, Level: LevelUI, Doc: "UnlockSync enters the sync passphrase on this device: the derived key goes into the keychain and the file's secrets are loaded; a wrong one returns syncfile.ErrWrongPassphrase. Window only."},
 	{Name: "ForgetSyncPassphrase", Error: true, Level: LevelUI, Doc: "ForgetSyncPassphrase removes the derived key from this machine's keychain; links already here stay."},
+	{Name: "DataBundlePlan", Params: []Param{{Name: "includeContent", Type: "bool"}}, Results: []string{"model.DataPlan"}, Error: true, Level: LevelRead, Doc: "DataBundlePlan compares this machine's local file subscriptions, aggregate subscriptions, aggregate templates and (includeContent) link subscriptions' content with the sync folder's data/ and returns the plan. It writes nothing; the plan is valid for 10 minutes. Without an unlocked sync passphrase it returns ErrDataNeedsPassphrase."},
+	{Name: "DataBundleApply", Params: []Param{{Name: "planID", Type: "string"}, {Name: "choices", Type: "map[string]string"}}, Results: []string{"model.DataApplyResult"}, Error: true, Level: LevelDanger, Doc: "DataBundleApply applies the plan planID with choices (item key → \"keepLocal\", \"useRemote\", \"keepBoth\" or \"skip\"; items not named take their default). When either side changed since the plan it returns ErrDataPlanStale and writes nothing. What it replaces is backed up in <DataDir>/sync-backups first."},
+	{Name: "ExportLanflowPack", Params: []Param{{Name: "path", Type: "string"}, {Name: "passphrase", Type: "string"}, {Name: "includeSecrets", Type: "bool"}}, Error: true, Level: LevelUI, Doc: "ExportLanflowPack writes lanflow.yaml and the data items to path as a .lanflow file, sealed with passphrase (\"\" = plaintext: the window confirms it first); links and credentials only when includeSecrets. Window only."},
+	{Name: "ImportLanflowPackPlan", Params: []Param{{Name: "path", Type: "string"}, {Name: "passphrase", Type: "string"}}, Results: []string{"model.DataPlan"}, Error: true, Level: LevelUI, Doc: "ImportLanflowPackPlan opens the .lanflow file path (passphrase for a sealed one) and returns the plan of importing it. It writes nothing. Window only."},
+	{Name: "ImportLanflowPackApply", Params: []Param{{Name: "planID", Type: "string"}, {Name: "choices", Type: "map[string]string"}}, Results: []string{"model.DataApplyResult"}, Error: true, Level: LevelDanger, Doc: "ImportLanflowPackApply applies the import plan planID with choices, then merges its lanflow.yaml as ImportSettings does."},
 	{Name: "ATrustReference", Results: []string{"string"}, Level: LevelRead, Doc: "ATrustReference is a commented YAML template of the aTrust lists with generic example values, for the user to copy and fill in."},
 	{Name: "ImportATrustConfig", Params: []Param{{Name: "path", Type: "string"}}, Results: []string{"model.ATrustConfig", "string"}, Error: true, Level: LevelSensitive, Doc: "ImportATrustConfig reads path (Lanflow's YAML/JSON, or a JavaScript override script such as atrust-coexist.js), validates and deduplicates the lists and returns them with a summary for the user to review; nothing is saved until SaveSettings."},
 	{Name: "ExportATrustConfig", Params: []Param{{Name: "path", Type: "string"}}, Error: true, Level: LevelWrite, Doc: "ExportATrustConfig writes Settings().ATrust to path as YAML."},
@@ -206,6 +211,7 @@ var apiParamType = map[string]reflect.Type{
 	"bool":                    reflect.TypeFor[bool](),
 	"int":                     reflect.TypeFor[int](),
 	"int64":                   reflect.TypeFor[int64](),
+	"map[string]string":       reflect.TypeFor[map[string]string](),
 	"model.AggregateSpec":     reflect.TypeFor[model.AggregateSpec](),
 	"model.AggregateTemplate": reflect.TypeFor[model.AggregateTemplate](),
 	"model.CaptureSettings":   reflect.TypeFor[model.CaptureSettings](),
@@ -577,6 +583,20 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{}, api.UnlockSync(args[0].Interface().(string))
 	case "ForgetSyncPassphrase":
 		return []any{}, api.ForgetSyncPassphrase()
+	case "DataBundlePlan":
+		r0, err := api.DataBundlePlan(args[0].Interface().(bool))
+		return []any{r0}, err
+	case "DataBundleApply":
+		r0, err := api.DataBundleApply(args[0].Interface().(string), args[1].Interface().(map[string]string))
+		return []any{r0}, err
+	case "ExportLanflowPack":
+		return []any{}, api.ExportLanflowPack(args[0].Interface().(string), args[1].Interface().(string), args[2].Interface().(bool))
+	case "ImportLanflowPackPlan":
+		r0, err := api.ImportLanflowPackPlan(args[0].Interface().(string), args[1].Interface().(string))
+		return []any{r0}, err
+	case "ImportLanflowPackApply":
+		r0, err := api.ImportLanflowPackApply(args[0].Interface().(string), args[1].Interface().(map[string]string))
+		return []any{r0}, err
 	case "ATrustReference":
 		r0 := api.ATrustReference()
 		return []any{r0}, nil

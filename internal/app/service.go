@@ -102,6 +102,7 @@ type Service struct {
 
 	f2    feat2State                    // Wi-Fi rules and WebDAV backup (feat2state.go); its own lock
 	cs    configSyncState               // configuration sync (configsync.go); its own locks
+	dbs   dataBundleState               // data bundle sync and .lanflow packs (databundle.go); its own locks
 	vault atomic.Pointer[profile.Vault] // optional local at-rest field cipher backed by OS keychain (configsecrets.go)
 
 	// bgMu guards closing against wg.Add: once Shutdown sets closing, no

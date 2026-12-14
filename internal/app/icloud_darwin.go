@@ -54,6 +54,20 @@ func platformDownloadICloud(path string) error {
 	return nil
 }
 
+// platformCoordinatedRead reads a file of the sync folder's data/. A file
+// iCloud has evicted (dataless) is not read, which would wait for the
+// download: it is errDataPlaceholder, and dataDownloadAll has asked for it.
+func platformCoordinatedRead(path string) ([]byte, error) {
+	if fi, err := os.Stat(path); err == nil && platformICloudPending(fi) {
+		return nil, fmt.Errorf("%w: %s", errDataPlaceholder, filepath.Base(path))
+	}
+	return defaultCoordinatedRead(path)
+}
+
+// platformCoordinatedWrite writes a file of the sync folder's data/
+// atomically.
+func platformCoordinatedWrite(path string, b []byte) error { return defaultCoordinatedWrite(path, b) }
+
 func saveSyncDirBookmark(string, string) {}
 
 func restoreSyncDirBookmark(string, string) string { return "" }

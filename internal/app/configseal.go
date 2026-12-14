@@ -424,13 +424,17 @@ func (s *Service) syncFileForSeal() (dir string, doc syncfile.Doc, data []byte, 
 // sealing on, or changes the passphrase (every secret is sealed again
 // under a new salt and the file rewritten atomically; other devices are
 // asked for the new one); "" turns it off, the file going back to
-// keychain references.
+// keychain references. The data bundle of the folder follows
+// (databundle_seal.go): sealed again under the new passphrase, or marked
+// disabled when it is turned off.
 func (s *Service) SetSyncPassphrase(passphrase string) (err error) {
 	op := "set sync passphrase"
 	if passphrase == "" {
 		op = "turn off sync passphrase"
 	}
 	defer func() { s.logOp(op, err) }()
+	s.dbs.runMu.Lock()
+	defer s.dbs.runMu.Unlock()
 	s.cs.runMu.Lock()
 	defer s.cs.runMu.Unlock()
 	dir, doc, data, err := s.syncFileForSeal()
@@ -451,12 +455,28 @@ func (s *Service) SetSyncPassphrase(passphrase string) (err error) {
 	// sealed values together with the encryption block.
 	ss := &s.cs.seal
 	ss.mu.Lock()
-	locked := ss.header != nil && ss.key == nil
+	sealed := ss.header != nil
+	locked := sealed && ss.key == nil
+	oldKey := ss.key
 	ss.mu.Unlock()
 	if locked {
 		return ErrSyncLocked
 	}
+	// The data bundle is under the current passphrase's key: read it all
+	// before anything changes (nothing to do while sealing is off).
+	var rs *dataReseal
+	if sealed {
+		if rs, err = s.prepareDataReseal(dir, oldKey, passphrase == ""); err != nil {
+			return err
+		}
+	}
+	var newKey []byte
 	if passphrase == "" {
+		if rs != nil {
+			if err := rs.disable(); err != nil {
+				return err
+			}
+		}
 		s.resetSeal()
 		s.deleteStoredKey()
 		s.markSealedPrimed()
@@ -465,7 +485,16 @@ func (s *Service) SetSyncPassphrase(passphrase string) (err error) {
 		if err != nil {
 			return err
 		}
+		if rs != nil && rs.key != nil {
+			if err := rs.reseal(key); err != nil {
+				return err
+			}
+			newKey = key
+		}
 		if err := s.saveStoredKey(enc.Salt, key); err != nil {
+			if newKey != nil {
+				rs.restore()
+			}
 			return err
 		}
 		ss.mu.Lock()
@@ -476,6 +505,9 @@ func (s *Service) SetSyncPassphrase(passphrase string) (err error) {
 	s.cs.dirty = true
 	s.cs.mu.Unlock()
 	s.writeSyncFile(dir)
+	if newKey != nil {
+		rs.rebase(newKey)
+	}
 	s.em.emit(TopicSettings)
 	if st := s.ConfigSyncStatus(); st.State == model.SyncStateError && st.Error != "" {
 		return errors.New(st.Error)

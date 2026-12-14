@@ -95,6 +95,9 @@ type Page struct {
 	delayURL, delayMs       field
 	delayURLErr, delayMsErr string
 
+	// 数据包 on a phone (databundle_phone.go)
+	dbp dataPhoneUI
+
 	// 内核更新与设置导出 (kernel.go)
 	export exportDialog
 	// 内核版本管理 (cores.go)

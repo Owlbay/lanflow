@@ -135,7 +135,7 @@ func sourceLiterals(t *testing.T) []literal {
 			t.Fatal(err)
 		}
 	}
-	for _, f := range []string{"main.go", "main_service.go", "main_phone.go", filepath.Join("internal", "locate", "analyze.go"), filepath.Join("internal", "locate", "direct.go"), filepath.Join("internal", "profile", "chain_notes.go"), filepath.Join("internal", "profile", "aggregate_catalog.go")} {
+	for _, f := range []string{"main.go", "main_service.go", "main_phone.go", filepath.Join("internal", "locate", "analyze.go"), filepath.Join("internal", "locate", "direct.go"), filepath.Join("internal", "profile", "chain_notes.go"), filepath.Join("internal", "profile", "aggregate_catalog.go"), filepath.Join("internal", "profile", "bundle.go")} {
 		if _, err := os.Stat(filepath.Join(root, f)); err == nil {
 			files = append(files, filepath.Join(root, f))
 		}

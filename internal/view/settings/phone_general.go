@@ -173,6 +173,7 @@ func (p *Page) phoneGeneral(c *ui.Context, t *ui.Theme, s model.Settings) {
 // and 备份与同步 (WebDAV backup).
 func (p *Page) phoneSync(c *ui.Context, s model.Settings) {
 	p.phoneConfigSync(c) // 配置同步 (configsync.go)
+	p.phoneDataBundle(c) // 数据包 (databundle_phone.go)
 	p.phoneBackup(c, s)  // 备份与同步 (backup.go)
 }
 

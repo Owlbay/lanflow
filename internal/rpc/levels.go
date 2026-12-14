@@ -175,6 +175,13 @@ var methodLevels = map[string]Level{
 	"UnlockSync":            LevelUI,
 	"ForgetSyncPassphrase":  LevelUI,
 
+	// ---- data bundle ----
+	"DataBundlePlan":         LevelRead,   // reads only
+	"DataBundleApply":        LevelDanger, // writes the sync folder and this machine's data
+	"ExportLanflowPack":      LevelUI,     // takes the export passphrase
+	"ImportLanflowPackPlan":  LevelUI,     // takes the export passphrase
+	"ImportLanflowPackApply": LevelDanger, // writes this machine's data
+
 	// ---- aTrust ----
 	"ATrustReference":    LevelRead,
 	"ImportATrustConfig": LevelSensitive, // reads a local file

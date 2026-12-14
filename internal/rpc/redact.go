@@ -984,6 +984,32 @@ var secretArg0Methods = map[string]bool{
 	"SetFeedbackToken":          true,
 }
 
+// secretArg1Methods are RPC methods whose second parameter is a raw
+// passphrase. An empty one ("no passphrase": a plaintext export, or "ask
+// me") stays visible so consent prompts and audit logs show that choice.
+var secretArg1Methods = map[string]bool{
+	"RestoreBackupWithPassphrase": true,
+	"ImportConfigFile":            true,
+	"ExportLanflowPack":           true,
+	"ImportLanflowPackPlan":       true,
+}
+
+// maskSecretArg returns "***" for any value but the empty string.
+func maskSecretArg(v any) any {
+	switch x := v.(type) {
+	case string:
+		if x == "" {
+			return x
+		}
+	case json.RawMessage:
+		var s string
+		if json.Unmarshal(x, &s) == nil && s == "" {
+			return ""
+		}
+	}
+	return "***"
+}
+
 func redactMethodArgs(method string, args []any) []any {
 	if len(args) == 0 {
 		return args
@@ -1020,9 +1046,9 @@ func redactMethodArgs(method string, args []any) []any {
 				out[0] = redactPatchJSON(json.RawMessage(b))
 			}
 		}
-	case method == "RestoreBackupWithPassphrase":
+	case secretArg1Methods[method]:
 		if len(out) > 1 {
-			out[1] = "***"
+			out[1] = maskSecretArg(out[1])
 		}
 	case method == "SaveOverride" || method == "PreviewOverride":
 		// 参数顺序为 (key, typ, text)，需要脱敏的是第 3 个参数 text。

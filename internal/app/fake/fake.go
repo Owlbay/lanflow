@@ -74,6 +74,7 @@ type Fake struct {
 	cores              []model.InstalledCore // installed Mihomo versions (CoreReleases / InstalledCores / UseCore…)
 	cachesCleaned      bool                  // CleanCaches was called: CacheUsage reports the core cache only
 	syncTest           *SyncTest             // configuration sync answers (configsync.go)
+	dataTest           *DataBundleTest       // data bundle answers (databundle.go)
 	battery            model.AndroidBatteryStatus
 }
 

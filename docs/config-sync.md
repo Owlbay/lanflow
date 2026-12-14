@@ -144,6 +144,8 @@ webdavPassword: enc:v1:Zt3m…
 | `settings.sync` | 同步方式本身 |
 | `settings.advanced.tunDevice`、`tunIncludeInterface`、`tunExcludeInterface`、`interfaceName` | 本机网卡名 |
 
+本地文件订阅、聚合订阅、聚合模板（以及可选的链接订阅已下载内容）不在 `lanflow.yaml` 里，可用数据包单独同步或导出，见 `docs/data-bundle.md`。
+
 另外：从本地文件导入的订阅（内容只在本机）、当前使用的订阅（各设备可以不同，Wi-Fi 规则也会切换它）、订阅内容与流量信息、运行时数据都不在文件里。从本地文件导入的订阅自带的旧式订阅覆写也随订阅留在本机。
 
 ## 加载（外部变化）
