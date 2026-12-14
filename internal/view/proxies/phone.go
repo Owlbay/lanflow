@@ -310,7 +310,11 @@ func (p *Page) phoneHead(c *ui.Context, st model.Status, px model.ProxySnapshot,
 			if g.Type != model.GroupSelect && !isChain && p.query == "" {
 				info = groupTypeName(g.Type) + " · " + info
 				if g.CanFix() && fixed != "" {
-					info += " · " + i18n.T("已固定")
+					if now != "" && fixed != now {
+						info += " · " + i18n.Tf("固定 %s 不可用", fixed)
+					} else {
+						info += " · " + i18n.T("已固定")
+					}
 				}
 			}
 			infoTxt := ui.Text(c, info).FontSize(13).TextColor(t.TextMuted).MaxLines(2)

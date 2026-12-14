@@ -29,6 +29,7 @@ func init() {
 			"终端命令":         "Terminal Cmd",
 			"该代理组暂无节点":     "No nodes in this group",
 			"（已固定）":        " (fixed)",
+			"（固定 %s 不可用）":  " (fixed %s unavailable)",
 		}
 	})
 }

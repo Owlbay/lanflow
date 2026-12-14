@@ -100,9 +100,16 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 					}
 					if g.CanFix() && fixed != "" {
 						// 标签本身可点：固定节点被删除或被搜索过滤时仍能取消固定。
+						fallback := now != "" && fixed != now
+						tagText, tagKind := i18n.T("已固定"), "accent"
+						tagTip := i18n.Tf("已固定到 %s，点击取消固定", fixed)
+						if fallback {
+							tagText, tagKind = i18n.T("固定不可用"), "orange"
+							tagTip = i18n.Tf("已固定节点「%s」不可用，点击取消固定", fixed)
+						}
 						tag := ui.ButtonBase(c.Key("tray-unfix")).Shrink(0).Label(i18n.Tf("取消固定（%s）", fixed)).
-							Tooltip(i18n.Tf("已固定到 %s，点击取消固定", fixed)).Cursor(ui.CursorPointer)
-						tag.Children(func() { k.Tag(c, i18n.T("已固定"), "accent") })
+							Tooltip(tagTip).Cursor(ui.CursorPointer)
+						tag.Children(func() { k.Tag(c, tagText, tagKind) })
 						if tag.Clicked() {
 							p.unfixGroup(g.Name)
 						}
@@ -656,6 +663,10 @@ func (p *trayPanel) unfixGroup(groupName string) {
 	api := p.h.hostAPI()
 	empty := ""
 	p.mu.Lock()
+	// 同步清除该组尚未返回的乐观节点，避免取消固定时界面仍短暂显示旧的乐观目标。
+	if p.pendingGroup == groupName {
+		p.pendingGroup, p.pendingNode = "", ""
+	}
 	p.pendingFixGroup, p.pendingFix = groupName, &empty
 	p.mu.Unlock()
 	p.runWithClear(func() error {

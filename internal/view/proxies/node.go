@@ -251,11 +251,14 @@ func (p *Page) cell(c *ui.Context, g model.ProxyGroup, n, now, fixed string, sel
 					p.pinBadge(c)
 				}
 				ui.Text(c, n).FontSize(12).FontWeight(500).SingleLine().Shrink(1).Tooltip(n)
-				if !selectable && cur {
+				if !selectable && (cur || isFixed) {
 					ui.Spacer(c)
-					if isFixed {
+					switch {
+					case isFixed && (cur || now == ""):
 						k.Tag(c, i18n.T("已固定"), "accent")
-					} else {
+					case isFixed:
+						k.Tag(c, i18n.T("已固定 · 不可用"), "orange")
+					default:
 						k.Tag(c, i18n.T("当前"), "accent")
 					}
 				}
@@ -348,10 +351,13 @@ func (p *Page) node(c *ui.Context, g model.ProxyGroup, n, now, fixed string, sel
 				p.pinBadge(c)
 			}
 			ui.Text(c, n).FontSize(13).SingleLine().Shrink(1).Tooltip(n)
-			if !selectable && cur {
-				if isFixed {
+			if !selectable && (cur || isFixed) {
+				switch {
+				case isFixed && (cur || now == ""):
 					k.Tag(c, i18n.T("已固定"), "accent")
-				} else {
+				case isFixed:
+					k.Tag(c, i18n.T("已固定 · 不可用"), "orange")
+				default:
 					k.Tag(c, i18n.T("当前"), "accent")
 				}
 			}

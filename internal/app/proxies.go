@@ -288,10 +288,102 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 			s.em.emit(TopicProxies)
 		}
 	}
-	s.refreshProxyProvidersCtx(parent)
+	// 先刷新权威代理集合成员清单，再判断节点是暂时缺失还是已从订阅中消失。
+	providersReady := s.refreshProxyProvidersCtx(parent)
+	s.mu.Lock()
+	fallbackNotices := s.collectFixedFallbackNoticesLocked(s.state.proxies, s.state.rawProxy, providersReady)
+	s.mu.Unlock()
+	for _, n := range fallbackNotices {
+		s.notify(n)
+	}
 	if changed {
 		s.rebuildRoutes()
 	}
+}
+
+// hasLoadedMembers 判断代理组是否已加载出除占位兜底（COMPATIBLE）之外的实际成员，
+// 用于在 proxy-provider 尚未拉取完成时跳过回退提醒，避免把未就绪占位态误判为不可用回退。
+func hasLoadedMembers(all []string) bool {
+	for _, m := range all {
+		if m != "" && m != "COMPATIBLE" && m != probeGroup {
+			return true
+		}
+	}
+	return false
+}
+
+// collectFixedFallbackNoticesLocked 检测自动选择分组的固定节点是否因不可用而回退到其他节点，
+// 仅在状态首次进入回退（或固定目标变化）时生成应用内 Toast 提醒，避免轮询重复刷屏。
+// 去重表 fixedFallbackNotified 故意跨内核启停生命周期保留（不随 StopCore/StartCore 清空），
+// 仅在有效快照确认恢复、原始内核取消固定、更换固定目标或分组消失时释放；
+// 若原始内核仍保留 Fixed，仅因当前部分成员快照暂缺该节点而被 buildSnapshot 过滤隐藏，则保留去重不误释放。
+func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot, raw map[string]controller.Proxy, providersReady bool) []Notice {
+	var notices []Notice
+	seen := make(map[string]bool, len(snap.Groups))
+	for _, g := range snap.Groups {
+		if !g.CanFix() || g.Hidden {
+			continue
+		}
+		seen[g.Name] = true
+		// 内核仍处于未选出/COMPATIBLE 占位态或成员尚未加载完成时，跳过回退提醒且不改动去重表。
+		if g.Now == "" || g.Now == "COMPATIBLE" || !hasLoadedMembers(g.All) {
+			continue
+		}
+
+		fixed := g.Fixed
+		missingFromGroup := fixed == ""
+		if missingFromGroup {
+			fixed = raw[g.Name].Fixed
+		}
+		if fixed == "" || fixed == g.Now {
+			delete(s.state.fixedFallbackNotified, g.Name)
+			continue
+		}
+		if missingFromGroup {
+			// provider 清单未成功刷新、正在更新，或仍包含固定节点时，先按部分快照处理并保留去重状态。
+			if !providersReady {
+				continue
+			}
+			updating := false
+			for _, action := range s.state.pprovBusy {
+				if action == "update" {
+					updating = true
+					break
+				}
+			}
+			if updating {
+				continue
+			}
+			stillInProvider := false
+			for _, provider := range s.state.pprovs {
+				if slices.Contains(provider.Proxies, fixed) {
+					stillInProvider = true
+					break
+				}
+			}
+			if stillInProvider {
+				continue
+			}
+		}
+
+		if s.state.fixedFallbackNotified == nil {
+			s.state.fixedFallbackNotified = map[string]string{}
+		}
+		if s.state.fixedFallbackNotified[g.Name] != fixed {
+			s.state.fixedFallbackNotified[g.Name] = fixed
+			notices = append(notices, Notice{
+				Kind:   "toast",
+				Title:  i18n.Tf("「%s」固定节点不可用", g.Name),
+				Detail: i18n.Tf("已固定节点「%s」当前不可用，暂自动回退到「%s」。", fixed, g.Now),
+			})
+		}
+	}
+	for name := range s.state.fixedFallbackNotified {
+		if !seen[name] {
+			delete(s.state.fixedFallbackNotified, name)
+		}
+	}
+	return notices
 }
 
 // setTesting marks names as being tested (or not) and emits.
@@ -539,15 +631,16 @@ func (s *Service) TestAllDelays() error {
 
 // refreshProxyProvidersCtx reloads GET /providers/proxies, bounded by
 // parent (nil = rootCtx); it emits only when the providers changed.
-func (s *Service) refreshProxyProvidersCtx(parent context.Context) {
+// 返回值用于确认本轮成员清单是否可用于判定固定节点已从订阅中消失。
+func (s *Service) refreshProxyProvidersCtx(parent context.Context) bool {
 	if !s.running() {
-		return
+		return false
 	}
 	ctx, cancel := s.ctrlCtx(parent, ctrlTimeout)
 	raw, err := s.d.ctrl.ProxyProviders(ctx)
 	cancel()
 	if err != nil {
-		return
+		return false
 	}
 	provs := make([]model.ProxyProvider, 0, len(raw))
 	for name, p := range raw {
@@ -571,6 +664,7 @@ func (s *Service) refreshProxyProvidersCtx(parent context.Context) {
 	if changed {
 		s.em.emit(TopicProxies)
 	}
+	return true
 }
 
 // ProxyProviders returns the proxy-providers with their busy flags.

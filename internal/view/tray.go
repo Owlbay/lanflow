@@ -276,7 +276,7 @@ func (tr *tray) refreshMenuWith(force bool, st model.Status, px model.ProxySnaps
 	groups := visibleTrayGroups(px, st)
 	var delays strings.Builder
 	for _, gr := range groups {
-		fmt.Fprintf(&sig, "%s=%s;%v;%s;", gr.Name, gr.Now, tr.menuIcon(gr.Icon) != nil, gr.Type)
+		fmt.Fprintf(&sig, "%s=%s;%s;%v;%s;", gr.Name, gr.Now, gr.Fixed, tr.menuIcon(gr.Icon) != nil, gr.Type)
 		for _, n := range gr.All {
 			sig.WriteString(n + ",")
 			fmt.Fprintf(&delays, "%d,", px.Proxies[n].Delay)
@@ -502,7 +502,7 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 	}
 	if hasGroup {
 		items = append(items,
-			&mygo.MenuItem{Label: i18n.Tf("%s：%s", g.Name, g.Now), Disabled: !run, Icon: tr.menuIcon(g.Icon), Submenu: tr.nodeItems(g, px)},
+			&mygo.MenuItem{Label: trayGroupLabel(g), Disabled: !run, Icon: tr.menuIcon(g.Icon), Submenu: tr.nodeItems(g, px)},
 			&mygo.MenuItem{Label: i18n.T("测试当前组延迟"), Disabled: !run, Click: func(*mygo.MenuItem, *mygo.Window) {
 				name := g.Name
 				h.runJob(func() error { return api.TestGroupDelay(name) }, i18n.Tf("「%s」测速完成", name))
@@ -653,18 +653,27 @@ func (tr *tray) nodeItems(g model.ProxyGroup, px model.ProxySnapshot) []*mygo.Me
 	return out
 }
 
+// trayGroupLabel 构造原生托盘菜单中的代理组标题，区分正常固定与固定节点不可用回退。
+func trayGroupLabel(gr model.ProxyGroup) string {
+	label := gr.Name
+	if gr.Now != "" {
+		label = i18n.Tf("%s：%s", gr.Name, gr.Now)
+	}
+	if gr.CanFix() && gr.Fixed != "" {
+		if gr.Now == "" || gr.Fixed == gr.Now {
+			label += i18n.T("（已固定）")
+		} else {
+			label += i18n.Tf("（固定 %s 不可用）", gr.Fixed)
+		}
+	}
+	return label
+}
+
 func (tr *tray) groupItems(groups []model.ProxyGroup, px model.ProxySnapshot) []*mygo.MenuItem {
 	out := make([]*mygo.MenuItem, 0, len(groups))
 	for _, gr := range groups {
-		label := gr.Name
-		if gr.Now != "" {
-			label = i18n.Tf("%s：%s", gr.Name, gr.Now)
-		}
-		if gr.CanFix() && gr.Fixed != "" {
-			label += i18n.T("（已固定）")
-		}
 		out = append(out, &mygo.MenuItem{
-			Label:   label,
+			Label:   trayGroupLabel(gr),
 			Icon:    tr.menuIcon(gr.Icon),
 			Badge:   env.GroupTypeName(gr.Type),
 			Submenu: tr.nodeItems(gr, px),

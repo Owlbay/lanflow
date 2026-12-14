@@ -174,3 +174,20 @@ func TestProxiesFixAndUnfix(t *testing.T) {
 		t.Fatalf("unfix without group: %d", code)
 	}
 }
+
+func TestProxiesTableFixedFallback(t *testing.T) {
+	var out bytes.Buffer
+	r := &runner{o: opts{format: "table"}, env: Env{Stdout: &out}}
+	err := r.print([]GroupView{{
+		Name:  "自动选择",
+		Type:  "url-test",
+		Now:   "东京 03",
+		Fixed: "香港 01",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "东京 03（固定 香港 01 不可用）") {
+		t.Fatalf("table fallback output:\n%s", out.String())
+	}
+}
