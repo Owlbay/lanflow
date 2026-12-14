@@ -142,7 +142,9 @@ func (p *Page) phoneDataBundle(c *ui.Context) {
 	phoneBlock(c, i18n.T("数据包"), foot, func() {
 		if st.Path != "" {
 			label := i18n.T("同步数据到同步文件夹…")
-			if st.Mode == model.SyncICloud && !env.Material() { // no iCloud on Android
+			// ICloudAvailable is false where there is no iCloud Drive
+			// client (Android, Linux), so the entry never names iCloud there.
+			if st.Mode == model.SyncICloud && st.ICloudAvailable {
 				label = i18n.T("迁移数据到 iCloud…")
 			}
 			if env.ActionRow(c, label, false, busy).Clicked() {
