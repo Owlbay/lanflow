@@ -16,7 +16,7 @@ import (
 const phoneRows = 200
 
 // phoneChartH is the chart's height on a phone.
-const phoneChartH = 150
+const phoneChartH = 184
 
 // phoneView is the page on a phone (env.Env.Phone): one column that
 // scrolls, the totals three a line, the chart, the dimensions in a strip
@@ -133,13 +133,14 @@ func (p *Page) phoneList(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	if more > 0 {
 		rows = rows[:phoneRows]
 	}
+	pal := buildRoutePalette(st, p.activeDim(), t, p.metric == metricRequests)
 	listCol := ui.Column(c).Shrink(0).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Dividers(1, t.Border).Label(i18n.T("统计"))
 	if material {
 		listCol.Radius(16).Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark))).Dividers(0.5, env.MaterialDividerColor(t))
 	}
 	listCol.Children(func() {
 		for _, r := range rows {
-			p.phoneRow(c, t, r, q)
+			p.phoneRow(c, t, &pal, r, q)
 		}
 	})
 	if more > 0 {
@@ -148,8 +149,9 @@ func (p *Page) phoneList(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 }
 
 // phoneRow is one bucket on a phone: the name and its total on the first
-// line, the detail and the upload and download under them.
-func (p *Page) phoneRow(c *ui.Context, t *ui.Theme, r row, q string) {
+// line, the detail and the upload and download under them, and a segmented
+// share bar below.
+func (p *Page) phoneRow(c *ui.Context, t *ui.Theme, pal *routePalette, r row, q string) {
 	withIcon := dims[p.dim] == model.StatsProcess && r.Key != "" && r.Key != model.StatsOtherKey
 	row := ui.Row(c.Key(r.Key)).Gap(10).MinHeight(env.TouchSize).Padding(8, 14).AlignItems(ui.Center)
 	row.ContextMenu(func(m *ui.Menu) {
@@ -180,6 +182,28 @@ func (p *Page) phoneRow(c *ui.Context, t *ui.Theme, r row, q string) {
 				}
 				ui.Text(c, secondary).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 			})
+			if r.share > 0 {
+				share := float32(r.share)
+				byReq := p.metric == metricRequests
+				rowTotal := r.Total()
+				valOf := func(rt model.StatsRouteTraffic) int64 { return rt.Upload + rt.Download }
+				if byReq {
+					rowTotal = r.Requests
+					valOf = func(rt model.StatsRouteTraffic) int64 { return rt.Requests }
+				}
+				segs := pal.segments(r.Routes, rowTotal, valOf, t)
+				ui.Box(c).Height(4).FillWidth().Draw(func(pt *ui.Painter, b ui.Rect) {
+					pt.Fill(b, t.Border, 2)
+					fillRect := ui.Rect{X: b.X, Y: b.Y, W: min(b.W, max(2, b.W*share)), H: b.H}
+					if len(segs) > 0 && rowTotal > 0 {
+						pt.Clip(fillRect, 2, func() {
+							drawHorizontalSegments(pt, fillRect, segs, rowTotal)
+						})
+					} else {
+						pt.Fill(fillRect, t.Accent, 2)
+					}
+				})
+			}
 		})
 	})
 }

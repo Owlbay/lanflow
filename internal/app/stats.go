@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +31,7 @@ import (
 
 const (
 	statsBucketCap        = 500 // buckets kept per dimension per day; the rest folds into StatsOtherKey
+	statsRouteCap         = 32  // route breakdown entries kept per hour/bucket; the rest folds into StatsOtherKey
 	statsRetentionDays    = 90
 	statsRetentionMinDays = 1
 	statsRetentionMaxDays = 3650
@@ -240,12 +242,14 @@ func (s *statsStore) record(conns []model.Connection, now time.Time) bool {
 		}
 		changed = true
 		addedBytes += du + dd
+		route := statsRouteOf(c)
 		pt := &day.hours[hour]
 		pt.Upload += du
 		pt.Download += dd
 		pt.Requests += n
+		pt.Routes = addRoute(pt.Routes, route, n, du, dd)
 		for _, k := range s.keysOf(c) {
-			s.addLocked(day, k.dim, k.key, k.detail, n, du, dd, now)
+			s.addLocked(day, k.dim, k.key, k.detail, route, n, du, dd, now)
 		}
 	}
 	for id, p := range s.prev {
@@ -280,6 +284,133 @@ func (s *statsStore) record(conns []model.Connection, now time.Time) bool {
 type statsKey struct {
 	dim         model.StatsDimension
 	key, detail string
+}
+
+// statsRouteOf extracts the final outbound name (node, DIRECT, REJECT, …)
+// for traffic attribution, using the outer return chain for MITM capture legs.
+func statsRouteOf(c model.Connection) string {
+	chains := c.Chains
+	if c.CaptureLeg && len(c.CaptureReturnChains) > 0 {
+		chains = c.CaptureReturnChains
+	}
+	if len(chains) == 0 {
+		return ""
+	}
+	return chains[len(chains)-1]
+}
+
+// addRoute accumulates delta bytes and requests for route, capping the slice
+// at twice statsRouteCap before folding the tail into StatsOtherKey.
+func addRoute(routes []model.StatsRouteTraffic, route string, n, up, down int64) []model.StatsRouteTraffic {
+	for i := range routes {
+		if routes[i].Route == route {
+			routes[i].Requests += n
+			routes[i].Upload += up
+			routes[i].Download += down
+			return routes
+		}
+	}
+	if len(routes) >= 2*statsRouteCap {
+		routes = foldRoutes(routes, statsRouteCap)
+		for i := range routes {
+			if routes[i].Route == route {
+				routes[i].Requests += n
+				routes[i].Upload += up
+				routes[i].Download += down
+				return routes
+			}
+		}
+	}
+	return append(routes, model.StatsRouteTraffic{
+		Route:    route,
+		Requests: n,
+		Upload:   up,
+		Download: down,
+	})
+}
+
+// sortRoutes orders route entries biggest total first, then most requests, then route name.
+func sortRoutes(rs []model.StatsRouteTraffic) {
+	sort.Slice(rs, func(i, j int) bool {
+		a, b := &rs[i], &rs[j]
+		if a.Total() != b.Total() {
+			return a.Total() > b.Total()
+		}
+		if a.Requests != b.Requests {
+			return a.Requests > b.Requests
+		}
+		return a.Route < b.Route
+	})
+}
+
+// foldRoutes keeps the keep biggest non-StatsOtherKey routes and folds the rest into StatsOtherKey.
+func foldRoutes(rs []model.StatsRouteTraffic, keep int) []model.StatsRouteTraffic {
+	if len(rs) == 0 {
+		return nil
+	}
+	rest := make([]model.StatsRouteTraffic, 0, len(rs))
+	var other model.StatsRouteTraffic
+	hasOther := false
+	for _, r := range rs {
+		if r.Route == model.StatsOtherKey {
+			other.Requests += r.Requests
+			other.Upload += r.Upload
+			other.Download += r.Download
+			hasOther = true
+			continue
+		}
+		rest = append(rest, r)
+	}
+	if len(rest) <= keep {
+		return rs
+	}
+	sortRoutes(rest)
+	other.Route = model.StatsOtherKey
+	for _, r := range rest[keep:] {
+		other.Requests += r.Requests
+		other.Upload += r.Upload
+		other.Download += r.Download
+	}
+	out := make([]model.StatsRouteTraffic, 0, keep+1)
+	out = append(out, rest[:keep]...)
+	if hasOther || other.Requests > 0 || other.Upload > 0 || other.Download > 0 {
+		out = append(out, other)
+	}
+	sortRoutes(out)
+	return out
+}
+
+// cloneSortedRoutes returns a fresh sorted copy of rs (or nil when empty) so
+// returned snapshots never share mutable backing arrays with store state.
+func cloneSortedRoutes(rs []model.StatsRouteTraffic) []model.StatsRouteTraffic {
+	if len(rs) == 0 {
+		return nil
+	}
+	out := slices.Clone(rs)
+	sortRoutes(out)
+	return out
+}
+
+// mergeRoutesInPlace folds add into an owned dst slice without mutating add.
+func mergeRoutesInPlace(dst, add []model.StatsRouteTraffic) []model.StatsRouteTraffic {
+	for _, r := range add {
+		dst = addRoute(dst, r.Route, r.Requests, r.Upload, r.Download)
+	}
+	return dst
+}
+
+// mergeRoutesNew returns a newly allocated, sorted slice combining a and b
+// without mutating either input slice.
+func mergeRoutesNew(a, b []model.StatsRouteTraffic) []model.StatsRouteTraffic {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
+	}
+	out := make([]model.StatsRouteTraffic, 0, len(a)+len(b))
+	out = append(out, a...)
+	out = mergeRoutesInPlace(out, b)
+	out = foldRoutes(out, statsRouteCap)
+	sortRoutes(out)
+	return out
 }
 
 // keysOf maps a connection to its bucket in every dimension. The result
@@ -374,7 +505,7 @@ func (s *statsStore) dayLocked(now time.Time) *statsDay {
 
 // addLocked adds to one bucket, folding the dimension down when it holds
 // twice the cap (flush folds it to the cap itself).
-func (s *statsStore) addLocked(day *statsDay, dim model.StatsDimension, key, detail string, n, up, down int64, now time.Time) {
+func (s *statsStore) addLocked(day *statsDay, dim model.StatsDimension, key, detail, route string, n, up, down int64, now time.Time) {
 	m := day.dims[dim]
 	if m == nil {
 		m = map[string]model.StatsBucket{}
@@ -393,6 +524,7 @@ func (s *statsStore) addLocked(day *statsDay, dim model.StatsDimension, key, det
 	b.Requests += n
 	b.Upload += up
 	b.Download += down
+	b.Routes = addRoute(b.Routes, route, n, up, down)
 	if now.After(b.LastSeen) {
 		b.LastSeen = now
 	}
@@ -415,16 +547,20 @@ func foldBuckets(m map[string]model.StatsBucket, keep int) {
 	other, ok := m[model.StatsOtherKey]
 	if !ok {
 		other = model.StatsBucket{Key: model.StatsOtherKey}
+	} else {
+		other.Routes = slices.Clone(other.Routes)
 	}
 	for _, b := range rest[keep:] {
 		other.Requests += b.Requests
 		other.Upload += b.Upload
 		other.Download += b.Download
+		other.Routes = mergeRoutesInPlace(other.Routes, b.Routes)
 		if b.LastSeen.After(other.LastSeen) {
 			other.LastSeen = b.LastSeen
 		}
 		delete(m, b.Key)
 	}
+	other.Routes = foldRoutes(other.Routes, statsRouteCap)
 	m[model.StatsOtherKey] = other
 }
 
@@ -561,12 +697,14 @@ func (a *statsAgg) addBuckets(dim model.StatsDimension, m map[string]model.Stats
 	for key, b := range m {
 		o, ok := out[key]
 		if !ok {
+			b.Routes = slices.Clone(b.Routes)
 			out[key] = b
 			continue
 		}
 		o.Requests += b.Requests
 		o.Upload += b.Upload
 		o.Download += b.Download
+		o.Routes = mergeRoutesInPlace(o.Routes, b.Routes)
 		if b.LastSeen.After(o.LastSeen) {
 			o.LastSeen = b.LastSeen
 			if b.Detail != "" {
@@ -595,11 +733,12 @@ func (s *statsStore) histLocked(rangeKey, sinceKey, todayKey string) *statsAgg {
 	return h
 }
 
-// mergeStatsBucket folds add into base without allocating.
+// mergeStatsBucket folds add into base without mutating either input's Routes.
 func mergeStatsBucket(base, add model.StatsBucket) model.StatsBucket {
 	base.Requests += add.Requests
 	base.Upload += add.Upload
 	base.Download += add.Download
+	base.Routes = mergeRoutesNew(base.Routes, add.Routes)
 	if add.LastSeen.After(base.LastSeen) {
 		base.LastSeen = add.LastSeen
 		if add.Detail != "" {
@@ -689,6 +828,7 @@ func (s *statsStore) buildLocked(rangeKey string, now time.Time) model.TrafficSt
 		case len(hm) == 0:
 			out = make([]model.StatsBucket, 0, len(rm))
 			for _, b := range rm {
+				b.Routes = cloneSortedRoutes(b.Routes)
 				out = append(out, b)
 				if dim == model.StatsDevice && b.Key != model.StatsOtherKey {
 					st.Totals.Devices++
@@ -697,6 +837,7 @@ func (s *statsStore) buildLocked(rangeKey string, now time.Time) model.TrafficSt
 		case len(rm) == 0:
 			out = make([]model.StatsBucket, 0, len(hm))
 			for _, b := range hm {
+				b.Routes = cloneSortedRoutes(b.Routes)
 				out = append(out, b)
 				if dim == model.StatsDevice && b.Key != model.StatsOtherKey {
 					st.Totals.Devices++
@@ -707,6 +848,8 @@ func (s *statsStore) buildLocked(rangeKey string, now time.Time) model.TrafficSt
 			for key, b := range hm {
 				if rb, ok := rm[key]; ok {
 					b = mergeStatsBucket(b, rb)
+				} else {
+					b.Routes = cloneSortedRoutes(b.Routes)
 				}
 				out = append(out, b)
 				if dim == model.StatsDevice && b.Key != model.StatsOtherKey {
@@ -717,6 +860,7 @@ func (s *statsStore) buildLocked(rangeKey string, now time.Time) model.TrafficSt
 				if _, ok := hm[key]; ok {
 					continue
 				}
+				rb.Routes = cloneSortedRoutes(rb.Routes)
 				out = append(out, rb)
 				if dim == model.StatsDevice && rb.Key != model.StatsOtherKey {
 					st.Totals.Devices++
@@ -735,6 +879,7 @@ func (s *statsStore) buildLocked(rangeKey string, now time.Time) model.TrafficSt
 			st.Series[h].Time = today.Add(time.Duration(h) * time.Hour)
 			if d != nil {
 				st.Series[h].Upload, st.Series[h].Download, st.Series[h].Requests = d.hours[h].Upload, d.hours[h].Download, d.hours[h].Requests
+				st.Series[h].Routes = cloneSortedRoutes(d.hours[h].Routes)
 			}
 		}
 	} else {
@@ -743,10 +888,17 @@ func (s *statsStore) buildLocked(rangeKey string, now time.Time) model.TrafficSt
 			day := today.AddDate(0, 0, i+1-statsSeriesDays)
 			st.Series[i].Time = day
 			if d := s.days[day.Format(statsDayLayout)]; d != nil {
+				var dayRoutes []model.StatsRouteTraffic
 				for _, h := range d.hours {
 					st.Series[i].Upload += h.Upload
 					st.Series[i].Download += h.Download
 					st.Series[i].Requests += h.Requests
+					dayRoutes = mergeRoutesInPlace(dayRoutes, h.Routes)
+				}
+				if len(dayRoutes) > 0 {
+					dayRoutes = foldRoutes(dayRoutes, statsRouteCap)
+					sortRoutes(dayRoutes)
+					st.Series[i].Routes = dayRoutes
 				}
 			}
 		}
