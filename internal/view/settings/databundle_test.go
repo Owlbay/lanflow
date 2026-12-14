@@ -17,6 +17,7 @@ func dataTestPage(t *testing.T) (*fake.Fake, *Page, *ui.Tester) {
 	f.Sync().Status = &model.ConfigSyncStatus{Mode: model.SyncFolder, Dir: "/d", Path: "/d/lanflow.yaml", AutoSync: true}
 	e, _ := testEnv(f)
 	p := New(e)
+	p.tab = tabSync
 	return f, p, ui.NewTester(p.View, 1000, 1400)
 }
 

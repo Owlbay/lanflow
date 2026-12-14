@@ -33,6 +33,10 @@ type bundleLocal struct {
 	Sub            model.Subscription `json:"sub"`
 	Content        []byte             `json:"content"` // base64 in JSON
 	LegacyOverride string             `json:"legacyOverride"`
+	// LegacyOverrideType is the override's model.Override.Type: "" (YAML,
+	// also what items written before script overrides carry) or
+	// model.OverrideJS.
+	LegacyOverrideType string `json:"legacyOverrideType,omitempty"`
 }
 
 type bundleAggregate struct {
@@ -81,9 +85,11 @@ func (s *Store) bundleItems(includeContent bool) ([]BundleItem, error) {
 			if err != nil {
 				return nil, err
 			}
-			plain, err := json.Marshal(bundleLocal{
-				Sub: bundleSub(sub), Content: content, LegacyOverride: st.legacyOverride(sub.ID),
-			})
+			lo := bundleLocal{Sub: bundleSub(sub), Content: content, LegacyOverride: st.legacyOverride(sub.ID)}
+			if o, ok := st.getOverride(sub.ID); ok && lo.LegacyOverride != "" {
+				lo.LegacyOverrideType = o.Type
+			}
+			plain, err := json.Marshal(lo)
 			if err != nil {
 				return nil, err
 			}
@@ -192,7 +198,7 @@ func (s *Store) applyBundleItem(it BundleItem, newID string) error {
 		if _, err := st.put(sub); err != nil {
 			return err
 		}
-		return st.setLegacyOverride(id, p.LegacyOverride)
+		return st.setLegacyOverride(id, p.LegacyOverrideType, p.LegacyOverride)
 	case BundleAggregate:
 		var p bundleAggregate
 		if err := json.Unmarshal(it.Plain, &p); err != nil {

@@ -18,6 +18,7 @@ func dbPhone(t *testing.T, mode string) (*fake.Fake, *Page, *ui.Tester, *rec) {
 	e, r := testEnv(f)
 	e.Phone = true
 	p := New(e)
+	p.tab = tabSync
 	return f, p, ui.NewTester(p.View, 390, 2600), r
 }
 

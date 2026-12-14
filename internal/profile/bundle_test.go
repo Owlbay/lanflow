@@ -22,7 +22,7 @@ func bundleFixture(t *testing.T, s *Store) {
 	if err := s.SetContent(loc.ID, []byte("proxies: []\n")); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetOverride(loc.ID, "mode: rule\n"); err != nil {
+	if err := s.SetOverride(loc.ID, "", "mode: rule\n"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Put(model.Subscription{ID: "b2", Name: "聚合", Source: model.SourceAggregate}); err != nil {
@@ -229,4 +229,31 @@ func TestBundleDeleteAndInvalid(t *testing.T) {
 func readFileT(p string) (string, error) {
 	b, err := os.ReadFile(p)
 	return string(b), err
+}
+
+func TestBundleScriptOverrideKeepsType(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundleFixture(t, s)
+	const script = "function main(config) { return config }\n"
+	if err := s.SetOverride("a1", model.OverrideJS, script); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.BundleItems(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items {
+		if it.Kind == BundleLocal && it.ID == "a1" {
+			if err := s.ApplyBundleItem(it, "ffa1"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	o, ok := s.s.getOverride("ffa1")
+	if !ok || o.Text != script || o.Type != model.OverrideJS {
+		t.Fatalf("copy override = %+v, %v; want the script with type %q", o, ok, model.OverrideJS)
+	}
 }
