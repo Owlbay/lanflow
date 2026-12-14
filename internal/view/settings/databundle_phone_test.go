@@ -49,13 +49,13 @@ func TestDataBundlePhonePlan(t *testing.T) {
 			t.Fatalf("%q missing: %q", want, tt.Texts())
 		}
 	}
-	if len(f.DataBundle().Choices) != 0 {
+	if len(f.DataBundleChoices()) != 0 {
 		t.Fatal("applied before confirm")
 	}
 	// 确认 is disabled while the conflict is open.
 	_ = tt.Click("确认并应用")
 	tt.Frame()
-	if len(f.DataBundle().Choices) != 0 {
+	if len(f.DataBundleChoices()) != 0 {
 		t.Fatal("confirmed with an open conflict")
 	}
 	if err := tt.Click("两份都保留"); err != nil {
@@ -68,9 +68,11 @@ func TestDataBundlePhonePlan(t *testing.T) {
 	if err := tt.Click("确认并应用"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
-	tt.Frame()
-	ch := f.DataBundle().Choices
+	// The apply runs off the UI goroutine: wait for it and its result page.
+	waitForFrame(t, tt, "the apply and its result page", func() bool {
+		return len(f.DataBundleChoices()) > 0 && tt.HasText("备份位置")
+	})
+	ch := f.DataBundleChoices()
 	if len(ch) != 1 || ch[0]["local/a1b2c3d4"] != "keepBoth" || ch[0]["aggregate/b2c3d4e5"] != "useRemote" {
 		t.Fatalf("choices %v", ch)
 	}

@@ -67,7 +67,7 @@ func TestDataBundlePlanDialog(t *testing.T) {
 	// 确认 does nothing while the conflict is unresolved.
 	_ = tt.Click("确认并应用")
 	tt.Frame()
-	if slices.Contains(f.DataBundle().Calls, "apply") {
+	if slices.Contains(f.DataBundleCalls(), "apply") {
 		t.Fatal("applied with an unresolved conflict")
 	}
 	if err := tt.Click("全部：保留本机"); err != nil {
@@ -81,11 +81,12 @@ func TestDataBundlePlanDialog(t *testing.T) {
 	if err := tt.Click("确认并应用"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
-	if !slices.Contains(f.DataBundle().Calls, "apply") {
-		t.Fatalf("not applied: %v", f.DataBundle().Calls)
+	// The apply runs off the UI goroutine: wait until the fake has it.
+	waitForFrame(t, tt, "the apply", func() bool { return len(f.DataBundleChoices()) > 0 })
+	if !slices.Contains(f.DataBundleCalls(), "apply") {
+		t.Fatalf("not applied: %v", f.DataBundleCalls())
 	}
-	ch := f.DataBundle().Choices[0]
+	ch := f.DataBundleChoices()[0]
 	if ch["local/a1b2c3d4"] != "keepLocal" || ch["aggregate/b2c3d4e5"] != "useRemote" || ch["template/c3d4e5f6"] != "keepLocal" {
 		t.Fatalf("choices %v", ch)
 	}

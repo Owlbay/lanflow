@@ -2,6 +2,7 @@ package fake
 
 import (
 	"maps"
+	"slices"
 
 	"lanflow/internal/app"
 	"lanflow/internal/model"
@@ -28,6 +29,26 @@ func (f *Fake) DataBundle() *DataBundleTest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.dataTestLocked()
+}
+
+// DataBundleCalls returns a copy of the recorded calls, read under the
+// fake's lock: safe while an apply runs on another goroutine.
+func (f *Fake) DataBundleCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.dataTestLocked().Calls)
+}
+
+// DataBundleChoices returns a copy of the choices the applies received,
+// read under the fake's lock.
+func (f *Fake) DataBundleChoices() []map[string]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]map[string]string, 0, len(f.dataTestLocked().Choices))
+	for _, c := range f.dataTestLocked().Choices {
+		out = append(out, maps.Clone(c))
+	}
+	return out
 }
 
 func (f *Fake) dataTestLocked() *DataBundleTest {
