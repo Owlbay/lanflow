@@ -74,6 +74,7 @@ type Fake struct {
 	cores              []model.InstalledCore // installed Mihomo versions (CoreReleases / InstalledCores / UseCore…)
 	cachesCleaned      bool                  // CleanCaches was called: CacheUsage reports the core cache only
 	syncTest           *SyncTest             // configuration sync answers (configsync.go)
+	dataTest           *DataBundleTest       // data bundle answers (databundle.go)
 	battery            model.AndroidBatteryStatus
 }
 
@@ -799,6 +800,20 @@ func (f *Fake) ResolveRecovery(bool) error {
 	return f.do(func() error { f.st.PendingRecovery = false; return nil })
 }
 
+// disconnectGroupLocked 在开启切换断连时移除经过指定分组的模拟连接；调用方需持有 f.mu。
+func (f *Fake) disconnectGroupLocked(group string) {
+	if !f.set.DisconnectOnSwitch {
+		return
+	}
+	kept := f.conns[:0]
+	for _, c := range f.conns {
+		if !slices.Contains(c.Chains, group) {
+			kept = append(kept, c)
+		}
+	}
+	f.conns = kept
+}
+
 func (f *Fake) SelectProxy(group, name string) error {
 	return f.do(func() error {
 		for i, g := range f.px.Groups {
@@ -810,15 +825,7 @@ func (f *Fake) SelectProxy(group, name string) error {
 				if g.CanFix() {
 					f.px.Groups[i].Fixed = name
 				}
-				if f.set.DisconnectOnSwitch {
-					kept := f.conns[:0]
-					for _, c := range f.conns {
-						if !slices.Contains(c.Chains, group) {
-							kept = append(kept, c)
-						}
-					}
-					f.conns = kept
-				}
+				f.disconnectGroupLocked(group)
 				return nil
 			}
 		}
@@ -835,6 +842,7 @@ func (f *Fake) UnfixProxy(group string) error {
 					return errors.New(i18n.T("该代理组不支持取消固定"))
 				}
 				f.px.Groups[i].Fixed = ""
+				f.disconnectGroupLocked(group)
 				return nil
 			}
 		}
@@ -2073,12 +2081,152 @@ func (f *Fake) TrafficStats(rangeKey string) model.TrafficStats {
 		return st
 	}
 	r := rand.New(rand.NewSource(42))
+	type routeWeight struct {
+		route string
+		w     float64
+	}
+	splitRoutes := func(up, down, req int64, ws []routeWeight) []model.StatsRouteTraffic {
+		if len(ws) == 0 || (up == 0 && down == 0 && req == 0) {
+			return nil
+		}
+		var sumW float64
+		best := 0
+		for i, w := range ws {
+			if w.w > 0 {
+				sumW += w.w
+			}
+			if w.w > ws[best].w {
+				best = i
+			}
+		}
+		if sumW <= 0 {
+			return nil
+		}
+		out := make([]model.StatsRouteTraffic, 0, len(ws))
+		var remUp, remDown, remReq = up, down, req
+		bestIdx := -1
+		for i, w := range ws {
+			if w.w <= 0 {
+				continue
+			}
+			f := w.w / sumW
+			u := int64(float64(up) * f)
+			d := int64(float64(down) * f)
+			rq := int64(float64(req) * f)
+			remUp -= u
+			remDown -= d
+			remReq -= rq
+			if i == best {
+				bestIdx = len(out)
+			}
+			out = append(out, model.StatsRouteTraffic{Route: w.route, Upload: u, Download: d, Requests: rq})
+		}
+		if bestIdx >= 0 {
+			out[bestIdx].Upload += remUp
+			out[bestIdx].Download += remDown
+			out[bestIdx].Requests += remReq
+		}
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].Total() != out[j].Total() {
+				return out[i].Total() > out[j].Total()
+			}
+			return out[i].Route < out[j].Route
+		})
+		return out
+	}
+	fakeBucketRoutes := func(dim model.StatsDimension, b model.StatsBucket) []routeWeight {
+		switch dim {
+		case model.StatsProxy:
+			if b.Detail != "" {
+				return []routeWeight{{b.Detail, 1}}
+			}
+			return []routeWeight{{b.Key, 1}}
+		case model.StatsDomain:
+			switch b.Key {
+			case "googlevideo.com", "spotify.com":
+				return []routeWeight{{"香港 01", 0.78}, {"东京 03", 0.22}}
+			case "bilibili.com":
+				return []routeWeight{{"DIRECT", 1}}
+			case "apple.com":
+				return []routeWeight{{"DIRECT", 0.62}, {"东京 03", 0.38}}
+			case "github.com", "openai.com", "google.com":
+				return []routeWeight{{"东京 03", 0.72}, {"香港 01", 0.28}}
+			default:
+				return []routeWeight{{"香港 01", 0.50}, {"东京 03", 0.38}, {"DIRECT", 0.12}}
+			}
+		case model.StatsHost:
+			switch b.Key {
+			case "rr3---sn-i3b7kn7s.googlevideo.com", "i.ytimg.com":
+				return []routeWeight{{"香港 01", 0.80}, {"东京 03", 0.20}}
+			case "www.bilibili.com":
+				return []routeWeight{{"DIRECT", 1}}
+			case "www.apple.com":
+				return []routeWeight{{"DIRECT", 0.65}, {"东京 03", 0.35}}
+			default:
+				return []routeWeight{{"东京 03", 0.62}, {"香港 01", 0.38}}
+			}
+		case model.StatsRule:
+			switch b.Key {
+			case "GeoSite,youtube":
+				return []routeWeight{{"香港 01", 0.82}, {"东京 03", 0.18}}
+			case "GeoSite,cn", "GeoIP,CN":
+				return []routeWeight{{"DIRECT", 1}}
+			case "Match,":
+				return []routeWeight{{"东京 03", 0.55}, {"DIRECT", 0.45}}
+			default:
+				return []routeWeight{{"东京 03", 0.64}, {"香港 01", 0.36}}
+			}
+		case model.StatsCountry:
+			switch b.Key {
+			case "CN":
+				return []routeWeight{{"DIRECT", 1}}
+			case "US", "JP":
+				return []routeWeight{{"东京 03", 0.68}, {"香港 01", 0.32}}
+			case "":
+				return []routeWeight{{"DIRECT", 0.70}, {"东京 03", 0.30}}
+			default:
+				return []routeWeight{{"香港 01", 0.60}, {"东京 03", 0.40}}
+			}
+		case model.StatsDevice:
+			switch b.Key {
+			case "127.0.0.1":
+				return []routeWeight{{"香港 01", 0.46}, {"东京 03", 0.36}, {"DIRECT", 0.18}}
+			case "192.168.1.8":
+				return []routeWeight{{"东京 03", 0.52}, {"DIRECT", 0.30}, {"香港 01", 0.18}}
+			default:
+				return []routeWeight{{"DIRECT", 0.55}, {"香港 01", 0.30}, {"东京 03", 0.15}}
+			}
+		case model.StatsProcess:
+			switch b.Key {
+			case "git", "Python":
+				return []routeWeight{{"东京 03", 0.72}, {"DIRECT", 0.28}}
+			case "Safari":
+				return []routeWeight{{"DIRECT", 0.48}, {"香港 01", 0.34}, {"东京 03", 0.18}}
+			case "":
+				return []routeWeight{{"DIRECT", 0.75}, {"东京 03", 0.25}}
+			default:
+				return []routeWeight{{"香港 01", 0.52}, {"东京 03", 0.34}, {"DIRECT", 0.14}}
+			}
+		default: // StatsInbound
+			switch b.Key {
+			case "HTTP":
+				return []routeWeight{{"香港 01", 0.48}, {"东京 03", 0.34}, {"DIRECT", 0.18}}
+			case "Socks5":
+				return []routeWeight{{"东京 03", 0.64}, {"香港 01", 0.24}, {"DIRECT", 0.12}}
+			default:
+				return []routeWeight{{"DIRECT", 0.50}, {"东京 03", 0.30}, {"香港 01", 0.20}}
+			}
+		}
+	}
 	bucket := func(key, detail string, req int64, mb float64) model.StatsBucket {
 		down := int64(mb * scale * float64(1<<20) * (0.7 + 0.6*r.Float64()))
 		return model.StatsBucket{Key: key, Detail: detail, Requests: int64(float64(req)*scale) + 1, Upload: down / int64(6+r.Intn(20)), Download: down,
 			LastSeen: now.Add(-time.Duration(r.Intn(6*3600)) * time.Second)}
 	}
 	add := func(dim model.StatsDimension, bs ...model.StatsBucket) {
+		for i := range bs {
+			bs[i].Routes = splitRoutes(bs[i].Upload, bs[i].Download, bs[i].Requests, fakeBucketRoutes(dim, bs[i]))
+		}
 		sort.Slice(bs, func(i, j int) bool { return bs[i].Total() > bs[j].Total() })
 		st.Buckets[dim] = bs
 		if dim == model.StatsDevice {
@@ -2106,6 +2254,12 @@ func (f *Fake) TrafficStats(rangeKey string) model.TrafficStats {
 	add(model.StatsProxy, bucket("节点选择/东京 03", "东京 03", 1100, 1000), bucket("流媒体/香港 01", "香港 01", 480, 1480), bucket("DIRECT", "DIRECT", 620, 600))
 	add(model.StatsCountry, bucket("US", "", 1200, 2000), bucket("CN", "", 520, 600), bucket("JP", "", 180, 140), bucket("NL", "", 140, 70), bucket("SG", "", 60, 30), bucket("", "", 90, 20))
 	add(model.StatsInbound, bucket("HTTP", "", 1600, 2300), bucket("Socks5", "", 420, 300), bucket("Tun", "", 220, 60))
+	seriesWeights := func(i int) []routeWeight {
+		hk := 0.38 + 0.14*float64(i%3)
+		jp := 0.34 + 0.10*float64((i+1)%3)
+		dir := 0.14 + 0.08*float64((i+2)%4)
+		return []routeWeight{{"香港 01", hk}, {"东京 03", jp}, {"DIRECT", dir}}
+	}
 	if rangeKey == model.StatsToday {
 		st.Hourly = true
 		st.Series = make([]model.StatsPoint, 24)
@@ -2117,6 +2271,7 @@ func (f *Fake) TrafficStats(rangeKey string) model.TrafficStats {
 				st.Series[i].Download = int64(w * float64(st.Totals.Download) / float64(h+1) * (0.6 + 0.8*r.Float64()))
 				st.Series[i].Upload = st.Series[i].Download / 9
 				st.Series[i].Requests = int64(w * float64(st.Totals.Requests) / float64(h+1))
+				st.Series[i].Routes = splitRoutes(st.Series[i].Upload, st.Series[i].Download, st.Series[i].Requests, seriesWeights(i))
 			}
 		}
 	} else {
@@ -2130,6 +2285,7 @@ func (f *Fake) TrafficStats(rangeKey string) model.TrafficStats {
 			st.Series[i].Download = int64(float64(st.Totals.Download) / float64(days) * (0.4 + 1.2*r.Float64()))
 			st.Series[i].Upload = st.Series[i].Download / 9
 			st.Series[i].Requests = int64(float64(st.Totals.Requests) / float64(days))
+			st.Series[i].Routes = splitRoutes(st.Series[i].Upload, st.Series[i].Download, st.Series[i].Requests, seriesWeights(i))
 		}
 	}
 	return st

@@ -24,9 +24,10 @@ import (
 // syncUI is the section's state; the fields set by jobs are under p.mu.
 type syncUI struct {
 	busy   bool
-	choice *syncChoice // the 合并 dialog, nil when closed
-	pass   *passDialog // the 同步口令 dialog, nil when closed
-	diff   *syncDiff   // the 差异预览 dialog, nil when closed
+	choice *syncChoice  // the 合并 dialog, nil when closed
+	pass   *passDialog  // the 同步口令 dialog, nil when closed
+	diff   *syncDiff    // the 差异预览 dialog, nil when closed
+	data   dataBundleUI // the 数据包 rows and dialogs (databundle.go)
 }
 
 // syncChoice is a pending SetConfigSync or manual SyncConfigNow that needs
@@ -115,6 +116,7 @@ func (p *Page) configSyncSection(c *ui.Context, t *ui.Theme) {
 					}
 				})
 			})
+			p.dataBundleRows(c, st, busy)
 			return
 		}
 		autoDesc := i18n.T("配置改动时自动写入同步文件，并实时加载其他设备的修改")
@@ -154,10 +156,12 @@ func (p *Page) configSyncSection(c *ui.Context, t *ui.Theme) {
 		})
 		p.syncPassphraseRows(c, st, busy)
 		p.syncBanners(c, st, busy)
+		p.dataBundleRows(c, st, busy)
 	})
 	p.syncChoiceDialog(c, t, st)
 	p.passphraseDialog(c, t)
 	p.syncDiffDialog(c, t)
+	p.dataBundleDialogs(c, t, st)
 }
 
 // phoneConfigSync is 配置同步 on a phone: where the file lives as a

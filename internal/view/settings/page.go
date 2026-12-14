@@ -20,7 +20,7 @@ import (
 )
 
 // appVersion is shown in 关于.
-const appVersion = "0.1.31"
+const appVersion = "0.1.33"
 
 const (
 	tabGeneral = iota
@@ -94,6 +94,9 @@ type Page struct {
 	// 延迟测试 (delay.go)
 	delayURL, delayMs       field
 	delayURLErr, delayMsErr string
+
+	// 数据包 on a phone (databundle_phone.go)
+	dbp dataPhoneUI
 
 	// 内核更新与设置导出 (kernel.go)
 	export exportDialog

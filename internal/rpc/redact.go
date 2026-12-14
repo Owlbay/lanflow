@@ -540,30 +540,58 @@ func redactAggregatePreview(p model.AggregatePreview) model.AggregatePreview {
 }
 
 func redactOverride(o model.Override) model.Override {
-	if o.Text != "" {
-		o.Text = redactYAML(o.Text)
-	}
+	o.Text = redactOverrideText(o.Type, o.Text)
 	return o
 }
 
-func redactOverrides(o model.Overrides) model.Overrides {
-	if o.Global != "" {
-		o.Global = redactYAML(o.Global)
+// redactOverrideText redacts an override body by its type. A script is not YAML:
+// a one-line script parses as a plain scalar, so redactYAML would take the
+// structured branch, never reach the script literals, and hand the credentials
+// inside it back to the caller (and rewrite the text through yaml.Marshal when
+// something else matched).
+func redactOverrideText(typ, text string) string {
+	if text == "" {
+		return text
 	}
+	if typ == model.OverrideJS {
+		return applog.Redact(redactScriptLiterals(text))
+	}
+	masked := redactYAML(text)
+	if typ == model.OverrideYAML {
+		return masked
+	}
+	// 空类型可能继承脚本，未知类型也会在校验前进入摘要。脚本甚至能被
+	// 解析为 YAML 映射（字符串里有冒号加空格），因此再对完整正文检查字面量。
+	return redactLiterals(masked, true)
+}
+
+func redactOverrides(o model.Overrides) model.Overrides {
+	// 同一条目的旧字段直接复用列表结果。旧快照可能缺列表或正文不同，
+	// 此时只对旧字段自己的内容脱敏，不能用列表正文覆盖它。
+	byID := make(map[string]int, len(o.List))
+	var list []model.Override
+	if o.List != nil {
+		list = make([]model.Override, len(o.List))
+		for i, item := range o.List {
+			list[i] = redactOverride(item)
+			byID[item.ID] = i
+		}
+	}
+	legacy := func(id, text string) string {
+		if i, ok := byID[id]; ok && o.List[i].Text == text {
+			return list[i].Text
+		}
+		return redactOverrideText("", text)
+	}
+	o.Global = legacy("global", o.Global)
 	if o.PerSub != nil {
 		ps := make(map[string]string, len(o.PerSub))
 		for k, v := range o.PerSub {
-			ps[k] = redactYAML(v)
+			ps[k] = legacy(k, v)
 		}
 		o.PerSub = ps
 	}
-	if o.List != nil {
-		list := make([]model.Override, len(o.List))
-		for i, item := range o.List {
-			list[i] = redactOverride(item)
-		}
-		o.List = list
-	}
+	o.List = list
 	return o
 }
 
@@ -748,6 +776,10 @@ func redactYAMLTextFallback(text string) string {
 // matched as a whole word, then a closing quote or bracket, then : or =
 // (not ==), then a string or an array of strings.
 func redactScriptLiterals(text string) string {
+	return redactLiterals(text, false)
+}
+
+func redactLiterals(text string, afterYAML bool) string {
 	var b strings.Builder
 	last := 0
 	for _, m := range scriptKeyPattern.FindAllStringSubmatchIndex(text, -1) {
@@ -762,15 +794,19 @@ func redactScriptLiterals(text string) string {
 		if i >= len(text) || (text[i] != ':' && text[i] != '=') || (i+1 < len(text) && text[i+1] == '=') {
 			continue
 		}
+		keepMaskedAuth := afterYAML && key == "authentication" && text[i] == ':'
 		i++
 		for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
 			i++
 		}
-		if i < last {
+		// "password =" at the end of the text: nothing follows the assignment,
+		// and maskScriptValue reads text[i], so stop here instead of indexing
+		// past the end.
+		if i >= len(text) || i < last {
 			continue
 		}
 		b.WriteString(text[last:i])
-		last = maskScriptValue(&b, text, i)
+		last = maskScriptValue(&b, text, i, keepMaskedAuth)
 	}
 	if last == 0 {
 		return text
@@ -783,7 +819,19 @@ var scriptKeyPattern = regexp.MustCompile(`(?i)(?:^|[^\w-])([a-z][\w-]*)\b`)
 
 // maskScriptValue writes the value at text[i:] masked when it is a string
 // literal or an array of them, and returns where the copied part ends.
-func maskScriptValue(b *strings.Builder, text string, i int) int {
+func maskScriptValue(b *strings.Builder, text string, i int, keepMaskedAuth bool) int {
+	// YAML 行内数组也像脚本数组。仅保留 maskAuth 已处理过的用户名，
+	// 不把带有多个冒号的原始密码误认为掩码。
+	writeLiteral := func(out *strings.Builder, start, end int) {
+		value := text[start+1 : end-1]
+		if _, pass, ok := strings.Cut(value, ":"); keepMaskedAuth && ok && pass == "***" {
+			out.WriteString(text[start:end])
+			return
+		}
+		out.WriteByte(text[start])
+		out.WriteString("***")
+		out.WriteByte(text[start])
+	}
 	literal := func(i int) int { // end of the literal opening at i, or -1
 		q := text[i]
 		for j := i + 1; j < len(text); j++ {
@@ -804,9 +852,7 @@ func maskScriptValue(b *strings.Builder, text string, i int) int {
 	switch {
 	case isQuote(text[i]):
 		if end := literal(i); end > 0 {
-			b.WriteByte(text[i])
-			b.WriteString("***")
-			b.WriteByte(text[i])
+			writeLiteral(b, i, end)
 			return end
 		}
 	case text[i] == '[':
@@ -825,9 +871,7 @@ func maskScriptValue(b *strings.Builder, text string, i int) int {
 				if end < 0 {
 					return i
 				}
-				out.WriteByte(c)
-				out.WriteString("***")
-				out.WriteByte(c)
+				writeLiteral(&out, j, end)
 				j = end
 			case c == ',' || c == ' ' || c == '\t' || c == '\n' || c == '\r':
 				out.WriteByte(c)
@@ -984,6 +1028,32 @@ var secretArg0Methods = map[string]bool{
 	"SetFeedbackToken":          true,
 }
 
+// secretArg1Methods are RPC methods whose second parameter is a raw
+// passphrase. An empty one ("no passphrase": a plaintext export, or "ask
+// me") stays visible so consent prompts and audit logs show that choice.
+var secretArg1Methods = map[string]bool{
+	"RestoreBackupWithPassphrase": true,
+	"ImportConfigFile":            true,
+	"ExportLanflowPack":           true,
+	"ImportLanflowPackPlan":       true,
+}
+
+// maskSecretArg returns "***" for any value but the empty string.
+func maskSecretArg(v any) any {
+	switch x := v.(type) {
+	case string:
+		if x == "" {
+			return x
+		}
+	case json.RawMessage:
+		var s string
+		if json.Unmarshal(x, &s) == nil && s == "" {
+			return ""
+		}
+	}
+	return "***"
+}
+
 func redactMethodArgs(method string, args []any) []any {
 	if len(args) == 0 {
 		return args
@@ -1020,15 +1090,16 @@ func redactMethodArgs(method string, args []any) []any {
 				out[0] = redactPatchJSON(json.RawMessage(b))
 			}
 		}
-	case method == "RestoreBackupWithPassphrase":
+	case secretArg1Methods[method]:
 		if len(out) > 1 {
-			out[1] = "***"
+			out[1] = maskSecretArg(out[1])
 		}
 	case method == "SaveOverride" || method == "PreviewOverride":
 		// 参数顺序为 (key, typ, text)，需要脱敏的是第 3 个参数 text。
 		if len(out) > 2 {
 			if s, ok := out[2].(string); ok {
-				out[2] = redactYAML(s)
+				typ, _ := out[1].(string)
+				out[2] = redactOverrideText(typ, s)
 			}
 		}
 	}

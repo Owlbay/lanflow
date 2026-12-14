@@ -316,13 +316,15 @@ func init() {
 			"探查超时，未完成的节点已跳过": "The probe timed out; unfinished nodes were skipped",
 
 			// internal/app/proxies.go
-			"内核未启动。请先启动内核。":     "The core is not running. Start it first.",
-			"切换「%s」到「%s」失败：%v":  "Failed to switch “%s” to “%s”: %v",
-			"取消「%s」固定节点失败：%v":   "Failed to unfix node in “%s”: %v",
-			"没有找到代理组「%s」":       "Proxy group “%s” not found",
-			"没有找到代理集合「%s」":      "Proxy provider “%s” not found",
-			"更新代理集合「%s」失败：%v":   "Failed to update proxy provider “%s”: %v",
-			"代理集合「%s」健康检查失败：%v": "Health check of proxy provider “%s” failed: %v",
+			"内核未启动。请先启动内核。":              "The core is not running. Start it first.",
+			"切换「%s」到「%s」失败：%v":           "Failed to switch “%s” to “%s”: %v",
+			"取消「%s」固定节点失败：%v":            "Failed to unfix node in “%s”: %v",
+			"「%s」固定节点不可用":                "Fixed node unavailable in “%s”",
+			"已固定节点「%s」当前不可用，暂自动回退到「%s」。": "Fixed node “%s” is unavailable; temporarily fell back to “%s”.",
+			"没有找到代理组「%s」":                "Proxy group “%s” not found",
+			"没有找到代理集合「%s」":               "Proxy provider “%s” not found",
+			"更新代理集合「%s」失败：%v":            "Failed to update proxy provider “%s”: %v",
+			"代理集合「%s」健康检查失败：%v":          "Health check of proxy provider “%s” failed: %v",
 
 			// internal/app/rules.go
 			"不支持的规则类型「%s」":                         "Unsupported rule type “%s”",

@@ -509,6 +509,8 @@ func (p *Page) unfix(group string) {
 	if p.pendingFixed == nil {
 		p.pendingFixed = map[string]string{}
 	}
+	// 同步清除未返回的乐观切换节点，避免取消固定后界面仍短暂卡在刚点选的节点上。
+	delete(p.pending, group)
 	p.pendingFixed[group] = ""
 	p.mu.Unlock()
 	p.e.Run(func() error {

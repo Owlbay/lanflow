@@ -46,6 +46,8 @@ type groupFilterKey struct {
 	sort        int
 	hideTimeout bool
 	wantNodes   bool
+	now         string
+	fixed       string
 }
 
 // groupFilterEntry caches either a collapsed group's search match count
@@ -170,18 +172,32 @@ func hasPrefixFold(s, prefixLower string) bool {
 	return true
 }
 
+// filterKey 只在超时过滤会影响列表时读取组头使用的生效状态。
+// 请求发起和失败回滚时，快照版本可能没变，但当前组的可见节点已经变了。
+func (p *Page) filterKey(g model.ProxyGroup, wantNodes bool) groupFilterKey {
+	key := groupFilterKey{
+		pxGen:       p.pxGen,
+		pinGen:      p.pinGen,
+		query:       p.query,
+		sort:        p.sort,
+		hideTimeout: p.hideTimeout,
+		wantNodes:   wantNodes,
+	}
+	if wantNodes && p.hideTimeout {
+		key.now, key.fixed = p.groupState(g)
+	}
+	return key
+}
+
 // countMatches counts the members of g whose name has the search in it.
-// Results are cached per group by (pxGen, query, sort, hideTimeout); if an
+// Results are cached per group by filterKey; if an
 // expanded entry (wantNodes == true) already exists for the same parameters
 // (e.g., during a collapse animation), its count is reused without clobbering
 // its cached nodes slice.
 func (p *Page) countMatches(g model.ProxyGroup) int {
 	if p.pxOK && p.filterCache != nil {
-		if entry, ok := p.filterCache[g.Name]; ok &&
-			entry.key.pxGen == p.pxGen &&
-			entry.key.query == p.query &&
-			entry.key.sort == p.sort &&
-			entry.key.hideTimeout == p.hideTimeout {
+		// 收起时若借用展开列表的匹配数，也要检查固定或切换操作是否改变了列表。
+		if entry, ok := p.filterCache[g.Name]; ok && entry.key == p.filterKey(g, entry.key.wantNodes) {
 			return entry.matched
 		}
 	}
@@ -197,14 +213,7 @@ func (p *Page) countMatches(g model.ProxyGroup) int {
 			p.filterCache = map[string]groupFilterEntry{}
 		}
 		p.filterCache[g.Name] = groupFilterEntry{
-			key: groupFilterKey{
-				pxGen:       p.pxGen,
-				pinGen:      p.pinGen,
-				query:       p.query,
-				sort:        p.sort,
-				hideTimeout: p.hideTimeout,
-				wantNodes:   false,
-			},
+			key:     p.filterKey(g, false),
 			matched: n,
 		}
 	}
@@ -214,16 +223,9 @@ func (p *Page) countMatches(g model.ProxyGroup) int {
 // filterNodes applies deduplication, search, timeout filter, and sort.
 // Deduplication keeps the first occurrence so groups combining explicit
 // proxies: with include-all-proxies: true never render duplicate widget keys.
-// Results are cached per group by (pxGen, query, sort, hideTimeout, wantNodes).
+// Results are cached per group by filterKey.
 func (p *Page) filterNodes(g model.ProxyGroup, px model.ProxySnapshot) []string {
-	key := groupFilterKey{
-		pxGen:       p.pxGen,
-		pinGen:      p.pinGen,
-		query:       p.query,
-		sort:        p.sort,
-		hideTimeout: p.hideTimeout,
-		wantNodes:   true,
-	}
+	key := p.filterKey(g, true)
 	if p.pxOK && p.filterCache != nil {
 		if entry, ok := p.filterCache[g.Name]; ok && entry.key == key {
 			return entry.nodes
@@ -243,9 +245,9 @@ func (p *Page) filterNodes(g model.ProxyGroup, px model.ProxySnapshot) []string 
 		if q != "" && !containsFold(n, q) {
 			continue
 		}
-		// The member in use stays listed even when it timed out: it is
-		// what 定位当前节点 reveals and what the user must see to change.
-		if p.hideTimeout && px.Proxies[n].Delay < 0 && n != g.Now {
+		// The member in use (or the fixed target of an auto group) stays listed
+		// even when it timed out, so the user can always see and change it.
+		if key.hideTimeout && px.Proxies[n].Delay < 0 && n != key.now && n != key.fixed {
 			continue
 		}
 		nodes = append(nodes, n)
@@ -376,7 +378,13 @@ func (p *Page) group(c *ui.Context, g model.ProxyGroup, nodes []string, matched 
 					k.Tag(c, i18n.T("主代理组"), "gray")
 				}
 				if g.CanFix() && fixed != "" && !inForce {
-					k.Tag(c, i18n.T("已固定"), "accent")
+					if now != "" && fixed != now {
+						ui.Box(c).Shrink(0).Tooltip(i18n.Tf("已固定节点「%s」不可用，暂回退到「%s」", fixed, now)).Children(func() {
+							k.Tag(c, i18n.T("固定不可用"), "orange")
+						})
+					} else {
+						k.Tag(c, i18n.T("已固定"), "accent")
+					}
 				}
 				meta := groupTypeName(g.Type)
 				if now != "" && !inForce {

@@ -72,6 +72,7 @@ You may edit that file directly (settings, `overrides`, `customRules`, `subscrip
 
 - Keep `format: 1`. Subscription links are written `keychain:sub-<id>`, or `enc:v1:…` when the user encrypts them with a sync passphrase; never replace a reference or an `enc:` value with the real link, never edit or move `enc:` values or the `encryption` block, and never put links, passwords or tokens into the file. The passphrase is entered in Lanflow's window only.
 - Machine-local items (TUN, the core path, interface names, UI state, agent grants, the sync setting) are not in the file and are ignored if you add them.
+- Local-file subscriptions, aggregate subscriptions and aggregate templates are not in `lanflow.yaml`; they travel in the data bundle (`data/` next to it, or a `.lanflow` file; see `docs/data-bundle.md`). The only data-bundle call open to you is `DataBundlePlan`, which is read-only: it compares this machine with the sync folder and writes nothing. Applying a plan, exporting and importing `.lanflow` files write data or need a passphrase, so they are not offered to agents; send the user to Settings › General › Configuration sync.
 - Lanflow rewrites the file in its canonical form after loading it, so comments you add are not kept.
 
 ## Never

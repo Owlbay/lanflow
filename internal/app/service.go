@@ -102,6 +102,7 @@ type Service struct {
 
 	f2    feat2State                    // Wi-Fi rules and WebDAV backup (feat2state.go); its own lock
 	cs    configSyncState               // configuration sync (configsync.go); its own locks
+	dbs   dataBundleState               // data bundle sync and .lanflow packs (databundle.go); its own locks
 	vault atomic.Pointer[profile.Vault] // optional local at-rest field cipher backed by OS keychain (configsecrets.go)
 
 	// bgMu guards closing against wg.Add: once Shutdown sets closing, no
@@ -146,6 +147,12 @@ type state struct {
 	rawProxy    map[string]controller.Proxy
 	testing     map[string]bool
 	snapPending bool // delay results wait for flushSnapshot (proxies.go)
+	// 自动组固定节点不可用回退时已提醒过的固定节点名（按组名去重）。
+	// 跨内核启停生命周期故意保留，避免重启后对同一未恢复固定目标重复弹通知；
+	// 仅在快照刷新确认恢复、取消固定、更换固定目标或分组消失时释放。
+	fixedFallbackNotified map[string]string
+	// 各组最近一次回退提醒的固定节点与时间，用于节点反复上下线时的提醒冷却。
+	fixedFallbackLast map[string]fixedFallbackStamp
 
 	pprovs    []model.ProxyProvider // proxy-providers, sorted by name (proxies.go)
 	pprovBusy map[string]string     // provider → "update" | "check" while an action runs

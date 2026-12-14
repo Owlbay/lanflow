@@ -317,8 +317,8 @@ func TestChartBarClickDrillDownAndExportMenu(t *testing.T) {
 	}
 
 	// Clicking directly on the chart plot selects the clicked bar via PointerPosition + Clicked.
-	// Header is ~48px, cards ~56px, chart header ~34px -> y=200 lands inside the plot area.
-	tt.ClickAt(600, 200)
+	// Header + cards + chart header + route legend put the plot around y=214..300 -> y=240 lands inside the plot area.
+	tt.ClickAt(600, 240)
 	tt.Frame()
 	if p.selectedBar < 0 {
 		t.Fatalf("clicking chart plot did not select a bar: selectedBar=%d", p.selectedBar)

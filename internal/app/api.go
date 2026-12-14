@@ -385,6 +385,32 @@ type API interface {
 	// keychain; links already here stay.
 	ForgetSyncPassphrase() error
 
+	// ---- data bundle (databundle.go, lanflowpack.go; specs/data-bundle-sync) ----
+	// DataBundlePlan compares this machine's local file subscriptions,
+	// aggregate subscriptions, aggregate templates and (includeContent)
+	// link subscriptions' content with the sync folder's data/ and returns
+	// the plan. It writes nothing; the plan is valid for 10 minutes.
+	// Without an unlocked sync passphrase it returns ErrDataNeedsPassphrase.
+	DataBundlePlan(includeContent bool) (model.DataPlan, error)
+	// DataBundleApply applies the plan planID with choices (item key →
+	// "keepLocal", "useRemote", "keepBoth" or "skip"; items not named take
+	// their default). When either side changed since the plan it returns
+	// ErrDataPlanStale and writes nothing. What it replaces is backed up
+	// in <DataDir>/sync-backups first.
+	DataBundleApply(planID string, choices map[string]string) (model.DataApplyResult, error)
+	// ExportLanflowPack writes lanflow.yaml and the data items to path as
+	// a .lanflow file, sealed with passphrase ("" = plaintext: the window
+	// confirms it first); links and credentials only when includeSecrets.
+	// Window only.
+	ExportLanflowPack(path, passphrase string, includeSecrets bool) error
+	// ImportLanflowPackPlan opens the .lanflow file path (passphrase for a
+	// sealed one) and returns the plan of importing it. It writes nothing.
+	// Window only.
+	ImportLanflowPackPlan(path, passphrase string) (model.DataPlan, error)
+	// ImportLanflowPackApply applies the import plan planID with choices,
+	// then merges its lanflow.yaml as ImportSettings does.
+	ImportLanflowPackApply(planID string, choices map[string]string) (model.DataApplyResult, error)
+
 	// ---- aTrust 兼容 (atrustcfg.go) ----
 	// ATrustReference is a commented YAML template of the aTrust lists
 	// with generic example values, for the user to copy and fill in.

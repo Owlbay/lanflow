@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -45,10 +46,13 @@ import (
 //   - an iCloud placeholder (.lanflow.yaml.icloud) asks iCloud to download
 //     the file (brctl download) and waits;
 //   - conflict copies ("lanflow 2.yaml") are listed for the user to pick
-//     from (ResolveConfigConflict); nothing is deleted automatically.
+//     from (ResolveConfigConflict); nothing is deleted automatically;
+//   - the data bundle beside the file (data/, databundle.go) is synced by
+//     its own step, dataSyncStep, independent of the file and of a held
+//     version of it (see "data bundle" below).
 //
 // Lock order: runMu → opMu → settingsMu → mu; cs.mu is a leaf, never held
-// across I/O.
+// across I/O. The data step never holds runMu (dbs.runMu → cs.runMu).
 
 const (
 	syncPoll          = time.Second
@@ -73,6 +77,12 @@ const (
 	// file is read again after syncRecheck.
 	syncFreshFile = 3 * time.Second
 	syncRecheck   = time.Minute
+
+	// The data bundle (data/): a local change of its items is written
+	// this long after the last one; in manual mode the folder is looked
+	// at every dataManualPoll (only to count what waits).
+	dataLocalDelay = time.Second
+	dataManualPoll = 5 * time.Second
 )
 
 // ErrSyncHeld is what an operation that must rewrite the sync file says
@@ -140,6 +150,8 @@ type configSyncState struct {
 	icloudDir     string    // iCloudDir's cached answer
 	icloudHasFile bool      // whether icloudDir already holds lanflow.yaml (or placeholder)
 	icloudAt      time.Time // when it was looked up
+
+	data dataLoop // continuous sync of the data bundle (dataSyncStep)
 }
 
 // ---- folders ----
@@ -323,6 +335,9 @@ func (s *Service) configSyncLoop() {
 			if t == TopicSettings {
 				signalWake()
 			}
+			if t == TopicSubs {
+				s.markDataDirty()
+			}
 		}
 	})
 	defer off()
@@ -330,51 +345,75 @@ func (s *Service) configSyncLoop() {
 	s.cs.dirty = true // compare the file with this machine once at start
 	s.cs.mu.Unlock()
 
+	// The poll: every syncPoll in automatic mode; every dataManualPoll in
+	// manual mode, where only the data bundle is looked at (to count what
+	// waits); stopped when sync is off.
 	var ticker *time.Ticker
 	var tickCh <-chan time.Time
+	var every time.Duration
 	stopTick := func() {
 		if ticker != nil {
 			ticker.Stop()
 			ticker = nil
 			tickCh = nil
 		}
+		every = 0
 	}
 	defer stopTick()
-	ensureTick := func(active bool) {
-		if active {
-			if ticker == nil {
-				ticker = time.NewTicker(syncPoll)
-				tickCh = ticker.C
-			}
-		} else {
-			stopTick()
+	ensureTick := func(d time.Duration) {
+		if d == every {
+			return
+		}
+		stopTick()
+		if d > 0 {
+			ticker = time.NewTicker(d)
+			tickCh = ticker.C
+			every = d
 		}
 	}
-	ensureTick(s.syncAutoActive())
+	pollEvery := func() time.Duration {
+		switch {
+		case s.syncAutoActive():
+			return syncPoll
+		case s.syncActive():
+			return dataManualPoll
+		}
+		return 0
+	}
+	ensureTick(pollEvery())
 
 	for {
 		select {
 		case <-s.rootCtx.Done():
 			return
 		case <-wake:
-			wasActive := ticker != nil
+			was := every
+			ensureTick(pollEvery())
 			auto := s.syncAutoActive()
-			ensureTick(auto)
-			if !s.syncActive() {
+			switch {
+			case !s.syncActive():
 				s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{} })
-			} else if auto && !wasActive && !s.cs.paused.Load() {
+				s.resetDataSync()
+			case s.cs.paused.Load():
+			case auto && was != syncPoll:
 				s.syncStep()
+				s.dataSyncStep(true)
+			case was == 0:
+				s.dataSyncStep(false)
 			}
 		case <-tickCh:
 			if !s.cs.paused.Load() {
-				if !s.syncAutoActive() {
-					ensureTick(false)
-					if !s.syncActive() {
-						s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{} })
-					}
+				ensureTick(pollEvery())
+				if !s.syncActive() {
+					s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{} })
+					s.resetDataSync()
 					continue
 				}
-				s.syncStep()
+				auto := s.syncAutoActive()
+				if auto {
+					s.syncStep()
+				}
+				s.dataSyncStep(auto) // after syncStep: never under cs.runMu
 			}
 		}
 	}
@@ -917,6 +956,7 @@ func (s *Service) ConfigSyncStatus() model.ConfigSyncStatus {
 	st.MissingSecrets = append([]string(nil), st.MissingSecrets...)
 	st.MissingNodeSecrets = append([]string(nil), st.MissingNodeSecrets...)
 	pendingLocal := s.cs.localChanged
+	st.Data = s.cs.data.st
 	s.cs.mu.Unlock()
 	st.Mode = set.Mode
 	st.AutoSync = !set.Manual
@@ -1461,4 +1501,355 @@ func (s *Service) ResolveConfigConflict(name string, keepCopy bool) (err error) 
 	s.writeSyncFile(dir)
 	s.noteConflicts(syncfile.Look(dir).Conflicts)
 	return nil
+}
+
+// ---- data bundle ----
+//
+// The data bundle (data/ beside lanflow.yaml, databundle.go) is synced
+// continuously once this machine has synced it (specs/data-bundle-sync,
+// decision 16):
+//
+//   - the step looks only at data/manifest.json's size and time, and at
+//     conflict copies ("data/manifest 2.json", "data 2/"); a change is
+//     planned once it has been stable for the debounce time;
+//   - a local change of the items (TopicSubs) is planned dataLocalDelay
+//     after the last one, and everything again every syncRecheck (the
+//     templates change without an event), or every syncDownloadRetry
+//     while something cannot be read yet;
+//   - automatic mode applies the plan's defaults: the items changed on one
+//     side only are written, conflicts are left (skip) and counted, with a
+//     notice and the banner. Manual mode only counts (Data.Pending,
+//     Data.Conflicts) and never writes;
+//   - nothing is applied without a confirmation before this machine
+//     synced the bundle once (no data-sync-state.json: the user migrates,
+//     or confirms the first plan), nor while the folder has conflict
+//     copies of the bundle (another device's change may be missing);
+//   - without data/manifest.json there is no bundle: nothing is planned
+//     (moving data in is the user's explicit migration).
+//
+// It never takes cs.runMu and does not look at a held lanflow.yaml: the
+// file and the bundle do not wait for each other.
+
+// dataLoop is the state of the data bundle's step (under cs.mu).
+type dataLoop struct {
+	dir         string    // the sync folder of look
+	look        dataLook  // data/ as last seen
+	changedAt   time.Time // when look last changed
+	planned     bool      // plannedLook was planned
+	plannedLook dataLook
+	localDirty  bool      // the items changed here since the last plan
+	localAt     time.Time // the last local change
+	recheckAt   time.Time // plan again then, even when nothing changed
+
+	appliedFP string    // the plan last applied automatically, and when
+	appliedAt time.Time // (the same plan is applied again after syncRecheck only)
+
+	notedConflicts, notedCopies, notedErrs string // the notices last shown
+
+	st model.DataSyncStatus
+}
+
+// dataLook is what data/ looks like at one moment.
+type dataLook struct {
+	exists, placeholder bool // data/manifest.json is there (downloaded) / only its placeholder
+	size                int64
+	mod                 time.Time
+	copies              []string // conflict copies of the bundle: "data/manifest 2.json", "data 2/"
+}
+
+func (a dataLook) same(b dataLook) bool {
+	return a.exists == b.exists && a.placeholder == b.placeholder && a.size == b.size && a.mod.Equal(b.mod) &&
+		strings.Join(a.copies, "\x00") == strings.Join(b.copies, "\x00")
+}
+
+// The conflict copies sync services leave of the manifest and of the data
+// folder (the same services as syncfile.IsConflictCopy).
+var (
+	dataManifestCopy = regexp.MustCompile(`(?i)^manifest( \d+| ?\(.+\)|-[A-Za-z0-9][A-Za-z0-9-]*| - (copy|\x{526F}\x{672C})( \(\d+\))?|\.sync-conflict-.+)\.json$`)
+	dataFolderCopy   = regexp.MustCompile(`(?i)^data( \d+| ?\(.+\)| - (copy|\x{526F}\x{672C})( \(\d+\))?|\.sync-conflict-.+)$`)
+)
+
+// lookData takes a snapshot of the sync folder dir's data bundle.
+func lookData(dir string) dataLook {
+	var l dataLook
+	ddir := filepath.Join(dir, dataDirName)
+	if fi, err := os.Stat(filepath.Join(ddir, dataManifestName)); err == nil && fi.Mode().IsRegular() {
+		l.exists, l.size, l.mod = true, fi.Size(), fi.ModTime()
+	} else if _, err := os.Stat(filepath.Join(ddir, syncfile.PlaceholderName(dataManifestName))); err == nil {
+		l.placeholder = true
+	}
+	if entries, err := os.ReadDir(ddir); err == nil {
+		for _, e := range entries {
+			name := e.Name()
+			if target, ok := placeholderTarget(name); ok {
+				name = target
+			}
+			if !e.IsDir() && dataManifestCopy.MatchString(name) {
+				l.copies = append(l.copies, dataDirName+"/"+name)
+			}
+		}
+	}
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, e := range entries {
+			if e.IsDir() && dataFolderCopy.MatchString(e.Name()) {
+				l.copies = append(l.copies, e.Name()+"/")
+			}
+		}
+	}
+	sort.Strings(l.copies)
+	return l
+}
+
+// markDataDirty records a local change of the data bundle's items.
+func (s *Service) markDataDirty() {
+	now := s.d.now()
+	s.cs.mu.Lock()
+	s.cs.data.localDirty, s.cs.data.localAt = true, now
+	s.cs.mu.Unlock()
+}
+
+// resetDataSync forgets the data bundle's step (sync off).
+func (s *Service) resetDataSync() {
+	s.cs.mu.Lock()
+	changed := s.cs.data.st != model.DataSyncStatus{}
+	s.cs.data = dataLoop{}
+	s.cs.mu.Unlock()
+	if changed {
+		s.em.emit(TopicSettings)
+	}
+}
+
+// setDataStatus changes ConfigSyncStatus.Data, emitting TopicSettings
+// when it changed.
+func (s *Service) setDataStatus(dir string, st model.DataSyncStatus) {
+	s.cs.mu.Lock()
+	if syncPathKey(s.cs.data.dir) != syncPathKey(dir) {
+		s.cs.mu.Unlock()
+		return // the folder changed meanwhile
+	}
+	changed := s.cs.data.st != st
+	s.cs.data.st = st
+	s.cs.mu.Unlock()
+	if changed {
+		s.em.emit(TopicSettings)
+	}
+}
+
+// dataNotice shows n once for key in *noted ("" resets it).
+func (s *Service) dataNotice(noted *string, key string, n Notice) {
+	s.cs.mu.Lock()
+	again := *noted == key
+	*noted = key
+	s.cs.mu.Unlock()
+	if key != "" && !again {
+		s.notify(n)
+	}
+}
+
+// hasDataBase reports whether this machine has synced the data bundle
+// before (data-sync-state.json, the base of the comparison).
+func (s *Service) hasDataBase() bool {
+	_, err := os.Stat(s.dataStatePath())
+	return err == nil
+}
+
+// dataPlanSum counts a plan's items.
+type dataPlanSum struct {
+	pending, conflicts int // waiting to be synced / changed on both sides
+	actionable         int // a default that writes something
+	downloads          int // a default that writes here
+	incomplete         int // not downloaded yet
+	conflictKeys       string
+}
+
+func sumDataPlan(items []syncfile.DataPlanItem) dataPlanSum {
+	var n dataPlanSum
+	var keys []string
+	for _, it := range items {
+		switch it.State {
+		case syncfile.DataSame, syncfile.DataTooLarge:
+			continue
+		case syncfile.DataConflict, syncfile.DataKindMismatch:
+			n.conflicts++
+			keys = append(keys, it.Key())
+			continue
+		case syncfile.DataIncomplete:
+			n.incomplete++
+		}
+		n.pending++
+		if it.Default != syncfile.DataSkip {
+			n.actionable++
+			if it.Default == syncfile.DataUseRemote {
+				n.downloads++
+			}
+		}
+	}
+	n.conflictKeys = strings.Join(keys, "\x00")
+	return n
+}
+
+// dataSyncPlan is DataBundlePlan for the step: the plan of the sync
+// folder's bundle, not kept (savePlan keeps it for an apply), and the
+// folder's manifest.
+func (s *Service) dataSyncPlan() (*dataPlanRec, syncfile.DataManifest, error) {
+	s.dbs.runMu.Lock()
+	defer s.dbs.runMu.Unlock()
+	dir, target, err := s.dataSyncDir()
+	if err != nil {
+		return nil, syncfile.DataManifest{}, err
+	}
+	snap, err := s.dataSnapshot(dir, false)
+	if err != nil {
+		return nil, syncfile.DataManifest{}, err
+	}
+	items := syncfile.PlanData(snap.localSide, snap.remoteSide, snap.base.Items)
+	capDataTotal(items)
+	rec := &dataPlanRec{target: target, fp: snap.fingerprint(), items: items, dir: dir, includeContent: snap.includeContent}
+	return rec, snap.manifest, nil
+}
+
+// dataSyncStep looks at the sync folder's data bundle once and, when it
+// or this machine's items changed, plans it: applied in automatic mode
+// (auto), counted in manual mode. Called by the loop after syncStep,
+// never under cs.runMu.
+func (s *Service) dataSyncStep(auto bool) {
+	dir := s.syncDir(s.syncSettings())
+	if dir == "" {
+		s.resetDataSync()
+		return
+	}
+	now := s.d.now()
+	look := lookData(dir)
+
+	s.cs.mu.Lock()
+	d := &s.cs.data
+	if syncPathKey(d.dir) != syncPathKey(dir) {
+		*d = dataLoop{dir: dir, look: look, changedAt: now}
+	} else if !look.same(d.look) {
+		d.look, d.changedAt = look, now
+	}
+	debounce, localDelay := s.cs.debounce, dataLocalDelay
+	if debounce == 0 {
+		debounce = syncDebounce
+	} else {
+		localDelay = debounce // tests
+	}
+	stable := now.Sub(d.changedAt) >= debounce
+	due := !d.planned || !look.same(d.plannedLook) ||
+		(d.localDirty && now.Sub(d.localAt) >= localDelay) ||
+		(!d.recheckAt.IsZero() && !now.Before(d.recheckAt))
+	if !stable || !due {
+		s.cs.mu.Unlock()
+		return // still changing, or nothing to do
+	}
+	d.planned, d.plannedLook, d.localDirty = true, look, false
+	d.recheckAt = now.Add(syncRecheck)
+	lastFP, lastAt := d.appliedFP, d.appliedAt
+	s.cs.mu.Unlock()
+
+	if !look.exists && !look.placeholder {
+		// No bundle in the folder: moving data in is the user's migration.
+		s.setDataStatus(dir, model.DataSyncStatus{})
+		s.cs.mu.Lock()
+		s.cs.data.notedConflicts, s.cs.data.notedCopies, s.cs.data.notedErrs = "", "", ""
+		s.cs.mu.Unlock()
+		return
+	}
+	retrySoon := func() {
+		s.cs.mu.Lock()
+		if syncPathKey(s.cs.data.dir) == syncPathKey(dir) {
+			s.cs.data.recheckAt = now.Add(syncDownloadRetry)
+		}
+		s.cs.mu.Unlock()
+	}
+
+	copiesNote := ""
+	if len(look.copies) > 0 {
+		copiesNote = i18n.Tf("同步文件夹里有数据包的冲突副本（%s），其他设备的改动可能没有写进数据包。在把冲突副本移出同步文件夹之前，订阅数据不会自动同步；请在「设置 › 常规 › 配置同步」中查看计划并确认。澜流不会自动删除任何副本。", strings.Join(look.copies, i18n.T("、")))
+	}
+	if auto {
+		s.dataNotice(&s.cs.data.notedCopies, copiesNote, Notice{Kind: "error", Title: i18n.T("数据包有冲突副本"), Detail: copiesNote})
+	}
+
+	rec, m, err := s.dataSyncPlan()
+	if err != nil {
+		retrySoon()
+		s.setDataStatus(dir, model.DataSyncStatus{Error: err.Error()})
+		return
+	}
+	if m.Disabled {
+		// The passphrase was turned off: the bundle is no longer synced.
+		s.setDataStatus(dir, model.DataSyncStatus{Generation: m.Generation})
+		return
+	}
+	sum := sumDataPlan(rec.items)
+	applyErr := ""
+	hasBase := s.hasDataBase()
+	// The first sync here is confirmed by the user, except when there is
+	// nothing to write: then it only records the base.
+	firstSame := !hasBase && sum.pending == 0 && sum.conflicts == 0
+	repeat := rec.fp == lastFP && now.Sub(lastAt) < syncRecheck
+	if auto && copiesNote == "" && !repeat && ((hasBase && sum.actionable > 0) || firstSame) {
+		s.savePlan(rec)
+		res, err := s.DataBundleApply(rec.id, nil)
+		switch {
+		case errors.Is(err, ErrDataPlanStale):
+			// changed meanwhile: plan again at the next step
+			s.cs.mu.Lock()
+			if syncPathKey(s.cs.data.dir) == syncPathKey(dir) {
+				s.cs.data.recheckAt = now
+			}
+			s.cs.mu.Unlock()
+		case err != nil:
+			applyErr = err.Error()
+			s.dataNotice(&s.cs.data.notedErrs, applyErr, Notice{Kind: "error", Title: i18n.T("订阅数据未能同步"), Detail: applyErr})
+		default:
+			if len(res.Errors) > 0 {
+				msg := strings.Join(res.Errors, "\n")
+				s.dataNotice(&s.cs.data.notedErrs, msg, Notice{Kind: "error", Title: i18n.T("部分订阅数据未能同步"), Detail: msg})
+			} else {
+				s.dataNotice(&s.cs.data.notedErrs, "", Notice{})
+			}
+			if sum.downloads > 0 && res.Applied > 0 {
+				s.alog.Infof("data bundle: applied %d item(s) from the sync folder", res.Applied)
+				s.notify(Notice{Kind: "toast", Title: i18n.T("已同步其他设备的订阅数据")})
+			}
+			// The folder as this apply left it is not a change to plan;
+			// what is left is counted from a new plan.
+			after := lookData(dir)
+			s.cs.mu.Lock()
+			if syncPathKey(s.cs.data.dir) == syncPathKey(dir) {
+				s.cs.data.look, s.cs.data.plannedLook, s.cs.data.changedAt = after, after, now
+			}
+			s.cs.mu.Unlock()
+			if rec, m, err = s.dataSyncPlan(); err != nil {
+				retrySoon()
+				s.setDataStatus(dir, model.DataSyncStatus{Error: err.Error()})
+				return
+			}
+			sum = sumDataPlan(rec.items)
+			s.cs.mu.Lock()
+			if syncPathKey(s.cs.data.dir) == syncPathKey(dir) {
+				s.cs.data.appliedFP, s.cs.data.appliedAt = rec.fp, now
+			}
+			s.cs.mu.Unlock()
+		}
+	}
+	if sum.incomplete > 0 {
+		retrySoon()
+	}
+
+	if auto {
+		conflictKeys := sum.conflictKeys
+		s.dataNotice(&s.cs.data.notedConflicts, conflictKeys, Notice{Kind: "error", Title: i18n.T("订阅数据有冲突"),
+			Detail: i18n.Tn(sum.conflicts, "有 %d 项订阅数据在本机和其他设备上都改过，不会自动同步。请在「设置 › 常规 › 配置同步」中查看计划，逐项选择保留哪一份。", sum.conflicts)})
+	}
+	st := model.DataSyncStatus{Enabled: true, Generation: m.Generation, Pending: sum.pending, Conflicts: sum.conflicts}
+	switch {
+	case applyErr != "":
+		st.Error = applyErr
+	case copiesNote != "":
+		st.Error = copiesNote
+	}
+	s.setDataStatus(dir, st)
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -99,26 +100,59 @@ type statsAnyFile struct {
 	Days  []statsDayFile `json:"days"`
 }
 
+type statsRouteFile struct {
+	Key  string `json:"k"`
+	Up   int64  `json:"u,omitempty"`
+	Down int64  `json:"d,omitempty"`
+	Req  int64  `json:"n,omitempty"`
+}
+
 type statsPointFile struct {
-	Up   int64 `json:"u,omitempty"`
-	Down int64 `json:"d,omitempty"`
-	Req  int64 `json:"n,omitempty"`
+	Up     int64            `json:"u,omitempty"`
+	Down   int64            `json:"d,omitempty"`
+	Req    int64            `json:"n,omitempty"`
+	Routes []statsRouteFile `json:"r,omitempty"`
 }
 
 type statsBucketFile struct {
-	Key    string    `json:"k"`
-	Detail string    `json:"dt,omitempty"`
-	Req    int64     `json:"n"`
-	Up     int64     `json:"u"`
-	Down   int64     `json:"d"`
-	Last   statsTime `json:"t"`
+	Key    string           `json:"k"`
+	Detail string           `json:"dt,omitempty"`
+	Req    int64            `json:"n"`
+	Up     int64            `json:"u"`
+	Down   int64            `json:"d"`
+	Last   statsTime        `json:"t"`
+	Routes []statsRouteFile `json:"r,omitempty"`
+}
+
+func routesToFile(rs []model.StatsRouteTraffic) []statsRouteFile {
+	if len(rs) == 0 {
+		return nil
+	}
+	norm := foldRoutes(slices.Clone(rs), statsRouteCap)
+	sortRoutes(norm)
+	out := make([]statsRouteFile, len(norm))
+	for i, r := range norm {
+		out[i] = statsRouteFile{Key: r.Route, Up: r.Upload, Down: r.Download, Req: r.Requests}
+	}
+	return out
+}
+
+func routesFromFile(rs []statsRouteFile) []model.StatsRouteTraffic {
+	if len(rs) == 0 {
+		return nil
+	}
+	out := make([]model.StatsRouteTraffic, len(rs))
+	for i, r := range rs {
+		out[i] = model.StatsRouteTraffic{Route: r.Key, Upload: r.Up, Download: r.Down, Requests: r.Req}
+	}
+	return out
 }
 
 // toFile folds the day to the cap and converts it to its file form.
 func (d *statsDay) toFile(now time.Time) statsDayFile {
 	f := statsDayFile{Date: d.date, Dims: make(map[string][]statsBucketFile, len(d.dims)), Saved: statsTime(now)}
 	for i, h := range d.hours {
-		f.Hours[i] = statsPointFile{Up: h.Upload, Down: h.Download, Req: h.Requests}
+		f.Hours[i] = statsPointFile{Up: h.Upload, Down: h.Download, Req: h.Requests, Routes: routesToFile(h.Routes)}
 	}
 	for dim, m := range d.dims {
 		foldBuckets(m, statsBucketCap)
@@ -129,7 +163,7 @@ func (d *statsDay) toFile(now time.Time) statsDayFile {
 		sortBuckets(bs)
 		out := make([]statsBucketFile, len(bs))
 		for i, b := range bs {
-			out[i] = statsBucketFile{Key: b.Key, Detail: b.Detail, Req: b.Requests, Up: b.Upload, Down: b.Download, Last: statsTime(b.LastSeen)}
+			out[i] = statsBucketFile{Key: b.Key, Detail: b.Detail, Req: b.Requests, Up: b.Upload, Down: b.Download, Last: statsTime(b.LastSeen), Routes: routesToFile(b.Routes)}
 		}
 		f.Dims[string(dim)] = out
 	}
@@ -140,12 +174,12 @@ func (d *statsDay) toFile(now time.Time) statsDayFile {
 func (f *statsDayFile) day() *statsDay {
 	d := newStatsDay(f.Date)
 	for i, h := range f.Hours {
-		d.hours[i] = model.StatsPoint{Upload: h.Up, Download: h.Down, Requests: h.Req}
+		d.hours[i] = model.StatsPoint{Upload: h.Up, Download: h.Down, Requests: h.Req, Routes: routesFromFile(h.Routes)}
 	}
 	for dim, bs := range f.Dims {
 		m := make(map[string]model.StatsBucket, len(bs))
 		for _, b := range bs {
-			m[b.Key] = model.StatsBucket{Key: b.Key, Detail: b.Detail, Requests: b.Req, Upload: b.Up, Download: b.Down, LastSeen: time.Time(b.Last)}
+			m[b.Key] = model.StatsBucket{Key: b.Key, Detail: b.Detail, Requests: b.Req, Upload: b.Up, Download: b.Down, LastSeen: time.Time(b.Last), Routes: routesFromFile(b.Routes)}
 		}
 		d.dims[model.StatsDimension(dim)] = m
 	}
@@ -536,6 +570,7 @@ func mergeStatsDay(into, from *statsDay) {
 		into.hours[i].Upload += from.hours[i].Upload
 		into.hours[i].Download += from.hours[i].Download
 		into.hours[i].Requests += from.hours[i].Requests
+		into.hours[i].Routes = mergeRoutesInPlace(into.hours[i].Routes, from.hours[i].Routes)
 	}
 	for dim, m := range from.dims {
 		cur := into.dims[dim]
@@ -548,6 +583,7 @@ func mergeStatsDay(into, from *statsDay) {
 				o.Requests += b.Requests
 				o.Upload += b.Upload
 				o.Download += b.Download
+				o.Routes = mergeRoutesInPlace(o.Routes, b.Routes)
 				if b.LastSeen.After(o.LastSeen) {
 					o.LastSeen = b.LastSeen
 				}
@@ -557,6 +593,7 @@ func mergeStatsDay(into, from *statsDay) {
 				cur[key] = o
 				continue
 			}
+			b.Routes = slices.Clone(b.Routes)
 			cur[key] = b
 		}
 	}
