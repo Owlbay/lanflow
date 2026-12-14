@@ -317,6 +317,7 @@ func hasLoadedMembers(all []string) bool {
 // 去重表 fixedFallbackNotified 故意跨内核启停生命周期保留（不随 StopCore/StartCore 清空），
 // 仅在有效快照确认恢复、原始内核取消固定、更换固定目标或分组消失时释放；
 // 若原始内核仍保留 Fixed，仅因当前部分成员快照暂缺该节点而被 buildSnapshot 过滤隐藏，则保留去重不误释放。
+// 恢复后同一固定节点再次回退时，fixedFallbackCooldown 内不重复提醒；更换固定目标或取消固定不受冷却限制。
 func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot, raw map[string]controller.Proxy, providersReady bool) []Notice {
 	var notices []Notice
 	seen := make(map[string]bool, len(snap.Groups))
@@ -337,6 +338,10 @@ func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot, ra
 		}
 		if fixed == "" || fixed == g.Now {
 			delete(s.state.fixedFallbackNotified, g.Name)
+			if fixed == "" {
+				// 取消固定后重新固定是用户的新操作，不沿用上一次的提醒冷却。
+				delete(s.state.fixedFallbackLast, g.Name)
+			}
 			continue
 		}
 		if missingFromGroup {
@@ -371,6 +376,15 @@ func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot, ra
 		}
 		if s.state.fixedFallbackNotified[g.Name] != fixed {
 			s.state.fixedFallbackNotified[g.Name] = fixed
+			// 同一固定节点反复上线下线时，冷却期内只记录进入回退，不重复弹出提醒。
+			now := s.d.now()
+			if last, ok := s.state.fixedFallbackLast[g.Name]; ok && last.fixed == fixed && now.Sub(last.at) < fixedFallbackCooldown {
+				continue
+			}
+			if s.state.fixedFallbackLast == nil {
+				s.state.fixedFallbackLast = map[string]fixedFallbackStamp{}
+			}
+			s.state.fixedFallbackLast[g.Name] = fixedFallbackStamp{fixed: fixed, at: now}
 			notices = append(notices, Notice{
 				Kind:   "toast",
 				Title:  i18n.Tf("「%s」固定节点不可用", g.Name),
@@ -383,7 +397,21 @@ func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot, ra
 			delete(s.state.fixedFallbackNotified, name)
 		}
 	}
+	for name := range s.state.fixedFallbackLast {
+		if !seen[name] {
+			delete(s.state.fixedFallbackLast, name)
+		}
+	}
 	return notices
+}
+
+// fixedFallbackCooldown 是同一组同一固定节点两次回退提醒之间的最短间隔。
+const fixedFallbackCooldown = 30 * time.Minute
+
+// fixedFallbackStamp 记录某组最近一次弹出回退提醒时的固定节点与时间。
+type fixedFallbackStamp struct {
+	fixed string
+	at    time.Time
 }
 
 // setTesting marks names as being tested (or not) and emits.
