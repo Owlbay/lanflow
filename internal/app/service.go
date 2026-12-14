@@ -151,6 +151,8 @@ type state struct {
 	// 跨内核启停生命周期故意保留，避免重启后对同一未恢复固定目标重复弹通知；
 	// 仅在快照刷新确认恢复、取消固定、更换固定目标或分组消失时释放。
 	fixedFallbackNotified map[string]string
+	// 各组最近一次回退提醒的固定节点与时间，用于节点反复上下线时的提醒冷却。
+	fixedFallbackLast map[string]fixedFallbackStamp
 
 	pprovs    []model.ProxyProvider // proxy-providers, sorted by name (proxies.go)
 	pprovBusy map[string]string     // provider → "update" | "check" while an action runs

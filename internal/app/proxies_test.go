@@ -327,6 +327,20 @@ func TestRefreshCleansStaleFixedAndNotifiesFallback(t *testing.T) {
 	}
 	h.ctrl.mu.Unlock()
 
+	// 可控时钟：验证同一固定节点反复回退时的提醒冷却。
+	var clockMu sync.Mutex
+	clock := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	h.s.d.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return clock
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		clock = clock.Add(d)
+		clockMu.Unlock()
+	}
+
 	if err := h.s.StartCore(); err != nil {
 		t.Fatal(err)
 	}
@@ -372,25 +386,64 @@ func TestRefreshCleansStaleFixedAndNotifiesFallback(t *testing.T) {
 		t.Fatalf("duplicate fallback notices on poll: %+v", ns)
 	}
 
-	// 恢复正常（Now == Fixed）后再次不可用回退，应重新提醒一次。
-	h.ctrl.mu.Lock()
-	p = h.ctrl.proxies["自动选择"]
-	p.Now = "香港 01"
-	h.ctrl.proxies["自动选择"] = p
-	h.ctrl.mu.Unlock()
-	h.s.refreshProxies()
+	setNow := func(now string) {
+		h.ctrl.mu.Lock()
+		p := h.ctrl.proxies["自动选择"]
+		p.Now = now
+		h.ctrl.proxies["自动选择"] = p
+		h.ctrl.mu.Unlock()
+		h.s.refreshProxies()
+	}
+
+	// 恢复正常（Now == Fixed）时不提醒。
+	setNow("香港 01")
 	if ns := h.s.TakeNotices(); len(ns) != 0 {
 		t.Fatalf("unexpected notice on recovery: %+v", ns)
 	}
 
+	// 节点抖动：冷却期内同一固定节点再次回退，不重复提醒。
+	advance(5 * time.Minute)
+	setNow("东京 03")
+	if ns := h.s.TakeNotices(); len(ns) != 0 {
+		t.Fatalf("flapping re-fallback within cooldown notices = %+v, want none", ns)
+	}
+
+	// 冷却期过后再次恢复又回退，应重新提醒一次。
+	setNow("香港 01")
+	advance(fixedFallbackCooldown)
+	setNow("东京 03")
+	if ns := h.s.TakeNotices(); len(ns) != 1 {
+		t.Fatalf("re-fallback after cooldown notices = %+v, want 1", ns)
+	}
+
+	// 更换固定目标不受冷却限制。
 	h.ctrl.mu.Lock()
 	p = h.ctrl.proxies["自动选择"]
-	p.Now = "东京 03"
+	p.Fixed = "东京 03"
+	p.Now = "香港 01"
+	h.ctrl.proxies["自动选择"] = p
+	h.ctrl.mu.Unlock()
+	h.s.refreshProxies()
+	if ns := h.s.TakeNotices(); len(ns) != 1 || !strings.Contains(ns[0].Detail, "东京 03") {
+		t.Fatalf("new fixed target notices = %+v, want 1 naming 东京 03", ns)
+	}
+
+	// 取消固定后重新固定同一节点是新操作，立即提醒。
+	h.ctrl.mu.Lock()
+	p = h.ctrl.proxies["自动选择"]
+	p.Fixed = ""
+	h.ctrl.proxies["自动选择"] = p
+	h.ctrl.mu.Unlock()
+	h.s.refreshProxies()
+	_ = h.s.TakeNotices()
+	h.ctrl.mu.Lock()
+	p = h.ctrl.proxies["自动选择"]
+	p.Fixed = "东京 03"
 	h.ctrl.proxies["自动选择"] = p
 	h.ctrl.mu.Unlock()
 	h.s.refreshProxies()
 	if ns := h.s.TakeNotices(); len(ns) != 1 {
-		t.Fatalf("re-fallback notices = %+v, want 1", ns)
+		t.Fatalf("refix after unfix notices = %+v, want 1", ns)
 	}
 }
 
