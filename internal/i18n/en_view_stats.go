@@ -38,6 +38,11 @@ func init() {
 			"此范围内暂无数据":                    "No data in this range",
 			"复制名称":                        "Copy Name",
 			"本机":                          "This Device",
+			"其他节点":                        "Other nodes",
+			"下载为实色，上传为浅色叠加在上方":            "Download is solid; upload is stacked above in a lighter tint",
+			"总占比 %.1f%%（%s）":               "Total share %.1f%% (%s)",
+			"%s · %d 次请求（%.1f%%）":         "%s · %d requests (%.1f%%)",
+			"%s · %d 次请求（%.1f%%）|one":     "%s · %d request (%.1f%%)",
 		}
 	})
 }

@@ -86,8 +86,8 @@ type Page struct {
 }
 
 // defaultChartH is the chart pane's height before the user drags it: the
-// card with a 104 DIP plot.
-const defaultChartH = 154
+// card with the route legend and a ~104 DIP plot.
+const defaultChartH = 176
 
 var rangeKeys = []string{model.StatsToday, model.StatsWeek, model.StatsMonth, model.StatsAll}
 
@@ -106,7 +106,7 @@ var columns = []ui.TableColumn{
 	{Title: "上传", ID: "up", Width: 86, Align: ui.End, Sortable: true},
 	{Title: "下载", ID: "down", Width: 86, Align: ui.End, Sortable: true},
 	{Title: "总计", ID: "total", Width: 86, Align: ui.End, Sortable: true},
-	{Title: "占比", ID: "share", Width: 130, Sortable: true},
+	{Title: "占比", ID: "share", Width: 140, Sortable: true},
 	{Title: "最近活动", ID: "last", Width: 100, Align: ui.End, Sortable: true},
 }
 
@@ -313,6 +313,7 @@ func (p *Page) cards(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	series := st.Series
 	byReq := p.metric == metricRequests
+	pal := buildRoutePalette(st, p.activeDim(), t, byReq)
 	var peak int64 = 1
 	for _, s := range series {
 		if byReq {
@@ -346,22 +347,69 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 			ui.Spacer(c)
 			var pTxt ui.Element
 			if byReq {
-				legend(c, t, i18n.T("请求数"), t.Accent)
+				if !pal.hasRoutes() {
+					legend(c, t, i18n.T("请求数"), t.Accent)
+				}
 				pTxt = ui.Text(c, i18n.Tf("峰值 %s", env.FmtInt(peak))).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
 			} else {
-				legend(c, t, i18n.T("下载"), t.Accent)
-				legend(c, t, i18n.T("上传"), t.TextMuted.Alpha(0.55))
+				if pal.hasRoutes() {
+					stackTip := i18n.T("下载为实色，上传为浅色叠加在上方")
+					legendTip(c, t, i18n.T("下载"), t.Text.Alpha(0.75), stackTip)
+					legendTip(c, t, i18n.T("上传"), t.Text.Alpha(0.30), stackTip)
+				} else {
+					legend(c, t, i18n.T("下载"), t.Accent)
+					legend(c, t, i18n.T("上传"), t.TextMuted.Alpha(0.55))
+				}
 				pTxt = ui.Text(c, i18n.Tf("峰值 %s", env.FmtBytes(peak))).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
 			}
 			if materialPhone {
 				pTxt.Shrink(0)
 			}
 		})
+		if pal.hasRoutes() {
+			rRow := ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap()
+			if materialPhone {
+				rRow.GapY(4)
+			}
+			rRow.Children(func() {
+				for _, e := range pal.entries {
+					valText := ""
+					if e.seriesVal > 0 {
+						if byReq {
+							valText = env.FmtInt(e.req)
+						} else {
+							valText = env.FmtBytes(e.up + e.down)
+						}
+					}
+					tip := e.label
+					if e.up+e.down > 0 || e.req > 0 {
+						tip = i18n.Tn(int(e.req), "%s · %d 次请求 · ↓ %s ↑ %s", e.label, e.req, env.FmtBytes(e.down), env.FmtBytes(e.up))
+					}
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Tooltip(tip).Children(func() {
+						ui.Box(c).Size(10, 10).Radius(2).Background(e.color)
+						ui.Text(c, e.label).FontSize(11).TextColor(t.Text).SingleLine()
+						if valText != "" {
+							ui.Text(c, valText).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+						}
+					})
+				}
+			})
+		}
 		if p.selectedBar >= 0 && p.selectedBar < len(series) {
 			sel := series[p.selectedBar]
 			isToday := !st.Hourly && p.selectedBar == len(series)-1
+			summary := p.barSummary(sel, st.Hourly)
+			selTotal := sel.Upload + sel.Download
+			selValOf := func(rt model.StatsRouteTraffic) int64 { return rt.Upload + rt.Download }
+			if byReq {
+				selTotal = sel.Requests
+				selValOf = func(rt model.StatsRouteTraffic) int64 { return rt.Requests }
+			}
+			if brief := barRouteBrief(pal.segments(sel.Routes, selTotal, selValOf, t), selTotal); brief != "" {
+				summary += " · " + brief
+			}
 			ui.Row(c).Gap(8).Padding(4, 10).Radius(8).Background(t.Accent.Alpha(0.10)).Border(1, t.Accent.Alpha(0.30)).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, p.barSummary(sel, st.Hourly)).FontSize(11).FontWeight(600).TextColor(t.Accent).FontFeatures("tnum").SingleLine().Shrink(1)
+				ui.Text(c, summary).FontSize(11).FontWeight(600).TextColor(t.Accent).FontFeatures("tnum").SingleLine().Shrink(1).Tooltip(summary)
 				ui.Spacer(c)
 				if isToday {
 					if env.LinkText(c, i18n.T("按小时查看今天"), "").FontSize(11).Clicked() {
@@ -409,25 +457,53 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 				} else if i == hover {
 					pt.Fill(slotRect, t.Accent.Alpha(0.08), 3)
 				}
-				accentCol := t.Accent
-				uploadCol := t.TextMuted.Alpha(0.55)
+				dimAlpha := float32(1)
 				if hasSel && i != selIdx {
-					accentCol = t.Accent.Alpha(0.42)
-					uploadCol = t.TextMuted.Alpha(0.25)
+					dimAlpha = 0.38
 				}
 				if byReq {
 					hr := plot.H * float32(s.Requests) / float32(peak)
 					if hr > 0 {
-						pt.Fill(ui.Rect{X: x, Y: plot.Y + plot.H - hr, W: bw, H: hr}, accentCol, 1.5)
+						hr = min(plot.H, max(1.5, hr))
+						barRect := ui.Rect{X: x, Y: plot.Y + plot.H - hr, W: bw, H: hr}
+						segs := pal.segments(s.Routes, s.Requests, func(rt model.StatsRouteTraffic) int64 { return rt.Requests }, t)
+						if len(segs) > 0 {
+							pt.Clip(barRect, 1.5, func() {
+								drawVerticalSegments(pt, barRect, segs, s.Requests, dimAlpha)
+							})
+						} else {
+							pt.Fill(barRect, t.Accent.Alpha(dimAlpha), 1.5)
+						}
 					}
 				} else {
 					hd := plot.H * float32(s.Download) / float32(peak)
 					hu := plot.H * float32(s.Upload) / float32(peak)
 					if hd > 0 {
-						pt.Fill(ui.Rect{X: x, Y: plot.Y + plot.H - hd, W: bw, H: hd}, accentCol, 1.5)
+						downRect := ui.Rect{X: x, Y: plot.Y + plot.H - hd, W: bw, H: hd}
+						downSegs := pal.segments(s.Routes, s.Download, func(rt model.StatsRouteTraffic) int64 { return rt.Download }, t)
+						if len(downSegs) > 0 {
+							pt.Clip(downRect, 1.5, func() {
+								drawVerticalSegments(pt, downRect, downSegs, s.Download, dimAlpha)
+							})
+						} else {
+							pt.Fill(downRect, t.Accent.Alpha(dimAlpha), 1.5)
+						}
 					}
 					if hu > 0 {
-						pt.Fill(ui.Rect{X: x, Y: plot.Y + plot.H - hd - hu, W: bw, H: hu}, uploadCol, 1.5)
+						upY := max(plot.Y, plot.Y+plot.H-hd-hu)
+						upH := hu
+						if s.Download > 0 && hd+hu >= 4 && hu > 1 {
+							upH = hu - 1
+						}
+						upRect := ui.Rect{X: x, Y: upY, W: bw, H: upH}
+						upSegs := pal.segments(s.Routes, s.Upload, func(rt model.StatsRouteTraffic) int64 { return rt.Upload }, t)
+						if len(upSegs) > 0 {
+							pt.Clip(upRect, 1.5, func() {
+								drawVerticalSegments(pt, upRect, upSegs, s.Upload, 0.48*dimAlpha)
+							})
+						} else {
+							pt.Fill(upRect, t.TextMuted.Alpha(0.55*dimAlpha), 1.5)
+						}
 					}
 				}
 				if lab := axisLabel(i, n, s.Time, st.Hourly); lab != "" {
@@ -435,12 +511,55 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 				}
 			}
 			if hover >= 0 {
-				tip := p.barSummary(series[hover], st.Hourly)
+				hs := series[hover]
+				tip := p.barSummary(hs, st.Hourly)
 				tw, _ := pt.MeasureText(0, ui.Span{Text: tip, Size: 11})
-				tx := min(max(r.X+px+10, r.X), r.X+r.W-tw-8)
-				pt.Fill(ui.Rect{X: tx - 6, Y: r.Y + 2, W: tw + 12, H: 20}, t.Background, 6)
-				pt.Stroke(ui.Rect{X: tx - 6, Y: r.Y + 2, W: tw + 12, H: 20}, t.Border, 6, 1)
-				pt.Text(tx, r.Y+5, tip, 11, t.Text)
+				hoverTotal := hs.Upload + hs.Download
+				hoverVal := func(rt model.StatsRouteTraffic) int64 { return rt.Upload + rt.Download }
+				if byReq {
+					hoverTotal = hs.Requests
+					hoverVal = func(rt model.StatsRouteTraffic) int64 { return rt.Requests }
+				}
+				segs := pal.segments(hs.Routes, hoverTotal, hoverVal, t)
+				routeLines := barRouteTooltipLines(segs, hoverTotal, byReq)
+				maxLines := int((r.H - 4 - 29) / 15)
+				if len(routeLines) > 0 && maxLines >= 1 {
+					if len(routeLines) > maxLines {
+						routeLines = routeLines[:maxLines]
+					}
+					cw := tw
+					for _, ln := range routeLines {
+						lw, _ := pt.MeasureText(0, ui.Span{Text: ln.text, Size: 11})
+						cw = max(cw, 12+lw)
+					}
+					cw += 12
+					ch := float32(10 + 16 + 3 + len(routeLines)*15)
+					tx := min(max(r.X+px+10, r.X), r.X+r.W-cw)
+					ty := min(max(r.Y+2, r.Y), r.Y+r.H-ch)
+					pt.Fill(ui.Rect{X: tx, Y: ty, W: cw, H: ch}, t.Background, 6)
+					pt.Stroke(ui.Rect{X: tx, Y: ty, W: cw, H: ch}, t.Border, 6, 1)
+					pt.Text(tx+6, ty+5, tip, 11, t.Text)
+					for j, ln := range routeLines {
+						ly := ty + 5 + 16 + 3 + float32(j)*15
+						pt.Fill(ui.Rect{X: tx + 6, Y: ly + 3, W: 8, H: 8}, ln.color, 2)
+						pt.Text(tx+18, ly, ln.text, 11, t.TextMuted)
+					}
+				} else if brief := barRouteBrief(segs, hoverTotal); brief != "" && r.H >= 42 {
+					bw2, _ := pt.MeasureText(0, ui.Span{Text: brief, Size: 11})
+					cw := max(tw, bw2) + 12
+					const ch = float32(40)
+					tx := min(max(r.X+px+10, r.X), r.X+r.W-cw)
+					ty := min(max(r.Y+2, r.Y), r.Y+r.H-ch)
+					pt.Fill(ui.Rect{X: tx, Y: ty, W: cw, H: ch}, t.Background, 6)
+					pt.Stroke(ui.Rect{X: tx, Y: ty, W: cw, H: ch}, t.Border, 6, 1)
+					pt.Text(tx+6, ty+5, tip, 11, t.Text)
+					pt.Text(tx+6, ty+22, brief, 11, t.TextMuted)
+				} else {
+					tx := min(max(r.X+px+10, r.X), r.X+r.W-tw-8)
+					pt.Fill(ui.Rect{X: tx - 6, Y: r.Y + 2, W: tw + 12, H: 20}, t.Background, 6)
+					pt.Stroke(ui.Rect{X: tx - 6, Y: r.Y + 2, W: tw + 12, H: 20}, t.Border, 6, 1)
+					pt.Text(tx, r.Y+5, tip, 11, t.Text)
+				}
 			}
 		})
 	})
@@ -518,6 +637,13 @@ func legend(c *ui.Context, t *ui.Theme, label string, col ui.Color) {
 	})
 }
 
+func legendTip(c *ui.Context, t *ui.Theme, label string, col ui.Color, tip string) {
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Tooltip(tip).Children(func() {
+		ui.Box(c).Size(10, 10).Radius(2).Background(col)
+		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)
+	})
+}
+
 // table is the dimension switch, the search and the sortable rows.
 func (p *Page) table(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	e := p.e
@@ -539,6 +665,7 @@ func (p *Page) table(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 		}
 		return
 	}
+	pal := buildRoutePalette(st, p.activeDim(), t, p.metric == metricRequests)
 	p.list.Key = func(i int) any { return rows[i].Key }
 	p.list.Label = func(i int) string { return rows[i].name }
 	p.list.CellMenu = func(m *ui.Menu, r, _ int) {
@@ -547,13 +674,13 @@ func (p *Page) table(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	cols := p.cols.Get(c, func() []ui.TableColumn { return env.I18nColumns(columns) })
 	ui.Column(c).Grow(1).Radius(10).Border(1, t.Border).Clip().Children(func() {
 		ui.Table(c.Key("table"), &p.list, cols, len(rows), func(r, col int) {
-			p.cell(c, t, rows[r], cols[col].ID, q)
+			p.cell(c, t, &pal, rows[r], cols[col].ID, q)
 		}).Grow(1).FillHeight().Label(i18n.T("统计"))
 	})
 }
 
 // cell builds one cell; col is the column's ID.
-func (p *Page) cell(c *ui.Context, t *ui.Theme, r row, col, q string) {
+func (p *Page) cell(c *ui.Context, t *ui.Theme, pal *routePalette, r row, col, q string) {
 	switch col {
 	case "name":
 		withIcon := dims[p.dim] == model.StatsProcess && r.Key != "" && r.Key != model.StatsOtherKey
@@ -586,11 +713,27 @@ func (p *Page) cell(c *ui.Context, t *ui.Theme, r row, col, q string) {
 		ui.Text(c, env.FmtBytes(r.Total())).FontFeatures("tnum").SingleLine()
 	case "share":
 		share := float32(r.share)
-		ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
+		byReq := p.metric == metricRequests
+		rowTotal := r.Total()
+		valOf := func(rt model.StatsRouteTraffic) int64 { return rt.Upload + rt.Download }
+		if byReq {
+			rowTotal = r.Requests
+			valOf = func(rt model.StatsRouteTraffic) int64 { return rt.Requests }
+		}
+		segs := pal.segments(r.Routes, rowTotal, valOf, t)
+		tip := shareTooltip(r, segs, rowTotal, byReq)
+		ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Tooltip(tip).Children(func() {
 			ui.Box(c).Height(6).Grow(1).Draw(func(pt *ui.Painter, b ui.Rect) {
 				pt.Fill(b, t.Border, 3)
 				if share > 0 {
-					pt.Fill(ui.Rect{X: b.X, Y: b.Y, W: max(2, b.W*share), H: b.H}, t.Accent, 3)
+					fillRect := ui.Rect{X: b.X, Y: b.Y, W: min(b.W, max(2, b.W*share)), H: b.H}
+					if len(segs) > 0 && rowTotal > 0 {
+						pt.Clip(fillRect, 3, func() {
+							drawHorizontalSegments(pt, fillRect, segs, rowTotal)
+						})
+					} else {
+						pt.Fill(fillRect, t.Accent, 3)
+					}
 				}
 			})
 			ui.Text(c, fmt.Sprintf("%.1f%%", r.share*100)).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).Width(44).TextAlign(ui.End).SingleLine()

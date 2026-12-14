@@ -32,6 +32,18 @@ const (
 // off a day's per-dimension cap (shown as 「其他」).
 const StatsOtherKey = "\x00other"
 
+// StatsRouteTraffic records traffic routed through one final outbound
+// (a proxy node name, "DIRECT", "REJECT", or StatsOtherKey for folded tail).
+type StatsRouteTraffic struct {
+	Route    string `json:"route"`
+	Upload   int64  `json:"upload,omitempty"`
+	Download int64  `json:"download,omitempty"`
+	Requests int64  `json:"requests,omitempty"`
+}
+
+// Total is Upload + Download.
+func (r StatsRouteTraffic) Total() int64 { return r.Upload + r.Download }
+
 // StatsBucket is one row of a dimension: everything with the same key.
 type StatsBucket struct {
 	Key      string // the grouping value (IP, domain, process name, "Rule,Payload", "Group/Node", country code, inbound type)
@@ -40,6 +52,7 @@ type StatsBucket struct {
 	Upload   int64  // bytes
 	Download int64
 	LastSeen time.Time
+	Routes   []StatsRouteTraffic `json:"routes,omitempty"`
 }
 
 // Total is Upload + Download.
@@ -51,6 +64,7 @@ type StatsPoint struct {
 	Upload   int64
 	Download int64
 	Requests int64
+	Routes   []StatsRouteTraffic `json:"routes,omitempty"`
 }
 
 // StatsTotals sums a range.
