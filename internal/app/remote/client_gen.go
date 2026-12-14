@@ -665,6 +665,31 @@ func (cl *Client) ForgetSyncPassphrase() (err error) {
 	return
 }
 
+func (cl *Client) DataBundlePlan(includeContent bool) (res0 model.DataPlan, err error) {
+	err = cl.call("DataBundlePlan", []any{includeContent}, &res0)
+	return
+}
+
+func (cl *Client) DataBundleApply(planID string, choices map[string]string) (res0 model.DataApplyResult, err error) {
+	err = cl.call("DataBundleApply", []any{planID, choices}, &res0)
+	return
+}
+
+func (cl *Client) ExportLanflowPack(path string, passphrase string, includeSecrets bool) (err error) {
+	err = cl.call("ExportLanflowPack", []any{path, passphrase, includeSecrets})
+	return
+}
+
+func (cl *Client) ImportLanflowPackPlan(path string, passphrase string) (res0 model.DataPlan, err error) {
+	err = cl.call("ImportLanflowPackPlan", []any{path, passphrase}, &res0)
+	return
+}
+
+func (cl *Client) ImportLanflowPackApply(planID string, choices map[string]string) (res0 model.DataApplyResult, err error) {
+	err = cl.call("ImportLanflowPackApply", []any{planID, choices}, &res0)
+	return
+}
+
 func (cl *Client) ATrustReference() (res0 string) {
 	_ = cl.call("ATrustReference", nil, &res0)
 	return

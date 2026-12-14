@@ -100,6 +100,9 @@ type ConfigSyncStatus struct {
 	Locked            bool
 	PassphraseChanged bool
 	LockedSecrets     int
+
+	// Data is the state of the data bundle (data/ beside lanflow.yaml).
+	Data DataSyncStatus
 }
 
 // Answers to the choice when sync is turned on beside an existing file

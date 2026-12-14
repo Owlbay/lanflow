@@ -355,6 +355,26 @@ func TestSummarizeSecretMethods(t *testing.T) {
 		})
 	}
 
+	for _, method := range []string{"RestoreBackupWithPassphrase", "ImportConfigFile", "ExportLanflowPack", "ImportLanflowPackPlan"} {
+		t.Run(method+"/passphrase", func(t *testing.T) {
+			args := []reflect.Value{reflect.ValueOf("/tmp/x.lanflow"), reflect.ValueOf("pack-passphrase-secret")}
+			if method == "ExportLanflowPack" {
+				args = append(args, reflect.ValueOf(true))
+			}
+			got := summarize(method, args)
+			assertNoSecrets(t, got, "pack-passphrase-secret")
+			if !strings.Contains(got, `"***"`) || !strings.Contains(got, `"/tmp/x.lanflow"`) {
+				t.Errorf("summarize(%s) = %q, want path kept and passphrase masked", method, got)
+			}
+		})
+		t.Run(method+"/empty", func(t *testing.T) {
+			got := summarize(method, []reflect.Value{reflect.ValueOf("/tmp/x.lanflow"), reflect.ValueOf("")})
+			if strings.Contains(got, "***") {
+				t.Errorf("summarize(%s) with empty passphrase = %q, want the empty choice visible", method, got)
+			}
+		})
+	}
+
 	t.Run("ImportSubscriptionURL", func(t *testing.T) {
 		args := []reflect.Value{
 			reflect.ValueOf("https://alice:urlpass@sub.example.com/api/sub?token=subsecret123#frag"),
