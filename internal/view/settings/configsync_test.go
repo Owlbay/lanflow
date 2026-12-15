@@ -132,7 +132,8 @@ func TestSyncPassphraseSet(t *testing.T) {
 	}
 }
 
-// TestSyncPassphraseUnlock: a locked device shows the banner; a wrong
+// TestSyncPassphraseUnlock: a locked device shows the 同步口令 row with
+// 输入口令… under the encryption switch; a wrong
 // passphrase says so in the dialog, the right one unlocks.
 func TestSyncPassphraseUnlock(t *testing.T) {
 	f := fake.NewInstant()
@@ -144,7 +145,7 @@ func TestSyncPassphraseUnlock(t *testing.T) {
 	p.tab = tabSync
 	tt := ui.NewTester(p.View, 1000, 1600)
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "输入同步口令以解锁订阅链接") {
-		t.Fatalf("banner missing: %q", tt.Texts())
+		t.Fatalf("locked row missing: %q", tt.Texts())
 	}
 	if tt.HasText("修改口令…") {
 		t.Fatal("change offered while locked")
@@ -254,5 +255,44 @@ func TestSyncDirectICloudImportAndPassphrase(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(r.toasts, "\n"), "已导入设置和订阅") {
 		t.Fatalf("expected import summary toast, got %q", r.toasts)
+	}
+}
+
+// TestSyncPromptsUnlockOnNewDevice: bringing a sealed sync file onto a
+// device without its key (turning sync on with the file's configuration,
+// or pulling it) opens the 输入同步口令 dialog by itself; pushing does not.
+func TestSyncPromptsUnlockOnNewDevice(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		run    func(p *Page)
+		prompt bool
+	}{
+		{"use-file", func(p *Page) { p.setSync(model.SyncFolder, "/d", model.SyncUseFile) }, true},
+		{"pull", func(p *Page) { p.syncNow(model.SyncDirPull) }, true},
+		{"push", func(p *Page) { p.syncNow(model.SyncDirPush) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fake.NewInstant()
+			f.Sync().Status = &model.ConfigSyncStatus{Mode: model.SyncFolder, Dir: "/d", Path: "/d/lanflow.yaml", State: model.SyncStateOK,
+				Encrypted: true, Locked: true, LockedSecrets: 3}
+			e, _ := testEnv(f)
+			p := New(e)
+			p.tab = tabSync
+			tt := ui.NewTester(p.View, 1000, 1600)
+			open := func() bool {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				return p.sync.pass != nil && p.sync.pass.open && p.sync.pass.mode == passUnlock
+			}
+			if open() {
+				t.Fatal("dialog open before syncing")
+			}
+			tc.run(p)
+			tt.Frame()
+			tt.Frame()
+			if got := open(); got != tc.prompt {
+				t.Fatalf("unlock dialog open = %v, want %v: %q", got, tc.prompt, tt.Texts())
+			}
+		})
 	}
 }

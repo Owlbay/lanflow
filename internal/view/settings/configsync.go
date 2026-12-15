@@ -403,19 +403,7 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 			}
 		})
 	}
-	if st.Locked {
-		msg := i18n.Tf("输入同步口令以解锁订阅链接（同步文件中有 %d 项加密的链接或密码，本机还不能读取）。", st.LockedSecrets)
-		if st.PassphraseChanged {
-			msg = i18n.T("同步口令已在另一台设备上修改。输入新口令以解锁订阅链接；在此之前，本机已有的链接照常使用。")
-		}
-		banner("locked", "info", msg, func() {
-			ui.Button(c, i18n.T("输入口令…")).Disabled(busy).OnClick(func() { p.openPassDialog(passUnlock) })
-		}, func() {
-			if env.ActionRow(c, i18n.T("输入口令…"), false, busy).Clicked() {
-				p.openPassDialog(passUnlock)
-			}
-		})
-	}
+	// Locked: the 同步口令 row under 用口令加密链接 asks for it (syncLockedRow).
 	if st.WebDAVPasswordMissing && !st.Locked {
 		msg := secrets(i18n.T("同步文件中设置了 WebDAV 密码，但本机钥匙串里没有；需要备份到 WebDAV 时请重新输入密码。"),
 			i18n.T("同步文件中设置了 WebDAV 密码，但本机凭据管理器里没有；需要备份到 WebDAV 时请重新输入密码。"),
@@ -435,6 +423,9 @@ func (p *Page) setSync(mode, dir, choice string) {
 			p.sync.choice = &syncChoice{mode: mode, dir: dir, open: true}
 			p.mu.Unlock()
 			return nil
+		}
+		if err == nil && mode != model.SyncOff {
+			p.promptUnlockIfLocked()
 		}
 		return err
 	}, syncOK(mode, choice))
@@ -490,6 +481,9 @@ func (p *Page) syncNow(direction string) {
 		}
 		if res.Summary != "" {
 			e.Toast(res.Summary, false)
+		}
+		if direction != model.SyncDirPush {
+			p.promptUnlockIfLocked()
 		}
 		return nil
 	}, "")
