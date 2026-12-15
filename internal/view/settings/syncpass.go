@@ -175,7 +175,11 @@ func (p *Page) syncPassphraseRows(c *ui.Context, st model.ConfigSyncStatus, busy
 				})
 		}
 	}
-	if !st.Encrypted || st.Locked {
+	if !st.Encrypted {
+		return
+	}
+	if st.Locked {
+		p.syncLockedRow(c, st, busy)
 		return
 	}
 	forget := func() {
@@ -209,6 +213,38 @@ func (p *Page) syncPassphraseRows(c *ui.Context, st model.ConfigSyncStatus, busy
 			ui.Button(c, i18n.T("在本机忘记口令")).Disabled(busy).OnClick(forget)
 		})
 	})
+}
+
+// syncLockedRow is the 同步口令 row of a device that has no key for the
+// sync file (a new computer, or the passphrase changed elsewhere): the
+// place to enter it, right under the switch that shows encryption is on.
+func (p *Page) syncLockedRow(c *ui.Context, st model.ConfigSyncStatus, busy bool) {
+	msg := i18n.Tf("输入同步口令以解锁订阅链接（同步文件中有 %d 项加密的链接或密码，本机还不能读取）。", st.LockedSecrets)
+	if st.PassphraseChanged {
+		msg = i18n.T("同步口令已在另一台设备上修改。输入新口令以解锁订阅链接；在此之前，本机已有的链接照常使用。")
+	}
+	if env.PhoneUI && p.e.Phone {
+		infoRow(c, i18n.T("同步口令"), msg, "")
+		if env.ActionRow(c, i18n.T("输入口令…"), false, busy).Clicked() {
+			p.openPassDialog(passUnlock)
+		}
+		return
+	}
+	p.e.Kit.Row(c, i18n.T("同步口令"), msg, func() {
+		if ui.PrimaryButton(c, i18n.T("输入口令…")).Disabled(busy).Clicked() {
+			p.openPassDialog(passUnlock)
+		}
+	})
+}
+
+// promptUnlockIfLocked opens the 输入同步口令 dialog when the sync file
+// that was just brought in is sealed and this device has no key for it,
+// so a new computer is asked for the passphrase right away instead of
+// leaving its subscriptions without links. Off the UI thread.
+func (p *Page) promptUnlockIfLocked() {
+	if st := p.e.API.ConfigSyncStatus(); st.Encrypted && st.Locked {
+		p.e.OnUI(func() { p.openPassDialog(passUnlock) })
+	}
 }
 
 // submitPass runs the dialog's action off the UI thread (the key
