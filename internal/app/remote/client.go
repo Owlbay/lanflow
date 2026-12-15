@@ -181,8 +181,8 @@ func (cl *Client) raw(method string, args []any, outs ...any) error {
 	err := conn.CallAPI(ctx, method, args, outs...)
 	if err != nil {
 		var e *rpc.Error
-		if errors.As(err, &e) && e.Data != nil && e.Data.Kind == "helper-required" {
-			err = app.ErrHelperRequired
+		if errors.As(err, &e) {
+			err = rpc.KnownError(e) // errors.Is works on the window side too
 		}
 		cl.setErr(err)
 	}

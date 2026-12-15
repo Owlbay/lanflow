@@ -471,8 +471,8 @@ func toError(err error) *Error {
 		return e
 	}
 	out := &Error{Code: CodeApp, Message: err.Error()}
-	if errors.Is(err, app.ErrHelperRequired) {
-		out.Data = &ErrorData{Kind: "helper-required"}
+	if kind := errKind(err); kind != "" {
+		out.Data = &ErrorData{Kind: kind}
 	}
 	return out
 }
