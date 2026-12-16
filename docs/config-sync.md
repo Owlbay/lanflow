@@ -241,7 +241,7 @@ iCloud 可能只留下占位文件 `.lanflow.yaml.icloud`。此时澜流运行 `
 
 - `ConfigSyncStatus()`（读）：同步位置、文件路径、状态（`off` / `ok` / `waiting` / `error`）、上次加载 / 写入时间、拒绝原因与行号、冲突副本、缺少的钥匙串条目，以及加密状态（`Encrypted`、`Locked`、`PassphraseChanged`、`LockedSecrets`）。`lanflow ctl config sync status`。
 - `SetSyncPassphrase(passphrase)`、`UnlockSync(passphrase)`、`ForgetSyncPassphrase()` 为「仅窗口」级（`LevelUI`）：口令只在澜流界面里输入，agent 既不能设置也不能输入口令。
-- `ApplyConfigFile(path, dryRun)`（写，可撤销）：按「加载」的流程加载任意一个 `lanflow.yaml`（`path` 为空表示同步文件），返回改动的部分和差异；`dryRun` 只返回差异。差异是本机 `lanflow.yaml` 的文本，订阅链接只以引用出现。`lanflow ctl config sync apply [文件] [--dry-run]`；MCP 工具 `apply_config_file`。
+- `ApplyConfigFile(path, dryRun)`（写，可撤销）：按「加载」的流程加载任意一个 `lanflow.yaml`（`path` 为空表示同步文件），返回改动的部分和差异；`dryRun` 只返回差异。差异是本机 `lanflow.yaml` 的文本，订阅链接只以引用出现。`lanflow ctl config sync apply [文件] [--dry-run]`；MCP 工具 `apply_config_file`。agent（MCP 与 ctl）加载的文件若会改动 agent 不能改的设置（内核来源、下载镜像、WebDAV、反馈服务等，同 `PatchSettings` 的禁改清单）则被拒绝，dry run 不受限；MCP 和不在终端里运行的 ctl 只能加载同步目录里的文件。同步文件与冲突副本超过 8 MiB、`data/` 里的文件超过 64 MiB 时不读取。
 - `SetConfigSync`、`ResolveConfigConflict` 为危险级：MCP 不提供，ctl 每次都要在澜流里确认。
 - agent 可以直接编辑同步文件夹里的 `lanflow.yaml`，澜流校验通过后自动加载，不通过则保持原状并在 `config_sync_status` 里给出行号（见 `skills/lanflow/SKILL.md`）。注意这条路径不经过 MCP 的逐次授权，能写同步文件夹的程序都能改配置；`agentGrants` 等本机授权因此不在文件里。
 
@@ -250,7 +250,7 @@ iCloud 可能只留下占位文件 `.lanflow.yaml.icloud`。此时澜流运行 `
 - 「导出…」写出 `lanflow.yaml` 格式（不含本机项）；勾选「包含订阅链接与手动节点」时订阅链接与手动节点凭据以明文写出（文件要拿到别的设备导入），否则不含订阅和手动节点。
 - 「导入…」读 `lanflow.yaml`，也读旧版本导出的 JSON；两者都按原有的合并方式导入（设置覆盖、覆写与规则追加去重、手动节点与链式代理按名称跳过已有的、订阅按链接新增），本机项（TUN、内核路径、agent 授权等）保持不变。文件中的 `keychain:` 引用在本机钥匙串中找得到就用，找不到链接的订阅或缺少凭据的手动节点在导入结果中列出。
 - WebDAV 备份上传 `lanflow-backup-<时间>.yaml`（含订阅链接与手动节点）；`.json` 的旧备份仍会列出并可恢复。
-- **WebDAV 地址需在本机确认**（`internal/app/backup.go`）：地址、账号和备份计划随同步文件与导入的文件走，密码留在本机（或以密文带来）。能写同步文件的人因此可以把地址指向自己的服务器并打开自动备份，让本机把密码和带全部订阅链接的备份发过去。所以密码与服务器绑定：本机记下用户最后确认的 `scheme://host[:port]`（`<数据目录>/webdav.origin`）。在本机保存地址、输入密码，或手动执行测试连接、备份、列出、恢复、删除，都算确认。设置里的地址指向另一台服务器（经同步或导入变更）时，自动备份暂停，发一次提醒，`WebDAVInfo.LastError` 说明原因；在「设置 › 备份」确认地址后点一次「测试连接」或「立即备份」即恢复。升级前已有的地址在第一次检查时视为已确认。
+- **WebDAV 地址需在本机确认**（`internal/app/backup.go`）：地址、账号和备份计划随同步文件与导入的文件走，密码留在本机（或以密文带来）。能写同步文件的人因此可以把地址指向自己的服务器并打开自动备份，让本机把密码和带全部订阅链接的备份发过去。所以密码与服务器绑定：本机记下用户最后确认的 `scheme://host[:port]`（`<数据目录>/webdav.origin`）。在本机保存地址、输入密码，或手动执行测试连接、备份、列出、恢复、删除，都算确认；从同步文件或导入的文件里解出的密码只存进本机，不算确认（密文只绑字段、不绑地址，可以和别的地址一起重放）。测试连接和列出备份会用本机密码登录并确认地址，所以对 agent 是 danger 级（MCP 不开放，ctl 每次确认）。设置里的地址指向另一台服务器（经同步或导入变更）时，自动备份暂停，发一次提醒，`WebDAVInfo.LastError` 说明原因；在「设置 › 备份」确认地址后点一次「测试连接」或「立即备份」即恢复。升级前已有的地址在第一次检查时视为已确认。
 - **公网 `http://` 被拒绝**（`internal/app/webdav.go`）：`http://` 下密码以明文发送，只允许本机或局域网内的服务器——回环、私有、链路本地和 100.64.0.0/10 地址，不带点的主机名，以及 `.local`、`.lan`、`.home`、`.internal`、`.home.arpa`、`.localhost`、`.ts.net` 结尾的名称；其余须用 `https://`。
 
 ## 手动验证（iCloud）
