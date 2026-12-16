@@ -339,7 +339,7 @@ func TestSecretFallbackV2AndLegacyV1Compat(t *testing.T) {
 		t.Fatalf("Service read legacy v1 webdav.secret = (%q, %v), want %q", pw, err, secret)
 	}
 
-	// Writing a new password upgrades the on-disk file to v2.
+	// Writing a new password writes the on-disk file as v3 (spec sync-integrity §5).
 	if err := h.s.SetWebDAVPassword("upgraded-pw"); err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestSecretFallbackV2AndLegacyV1Compat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(strings.TrimSpace(string(diskBytes)), fallbackSecretV2Prefix) {
-		t.Fatalf("expected upgraded webdav.secret to use v2 format, got %q", string(diskBytes))
+	if !strings.HasPrefix(strings.TrimSpace(string(diskBytes)), fallbackSecretV3Prefix) {
+		t.Fatalf("expected upgraded webdav.secret to use v3 format, got %q", string(diskBytes))
 	}
 }
