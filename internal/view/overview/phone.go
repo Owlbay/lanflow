@@ -414,7 +414,7 @@ func (p *Page) phoneBanners(c *ui.Context, st model.Status) {
 	if st.Core == model.CoreMissing {
 		p.missingBanner(c, st)
 	}
-	if cs := p.e.API.ConfigSyncStatus(); cs.Error != "" || len(cs.Conflicts) > 0 || cs.Locked {
+	if cs := p.e.API.ConfigSyncStatus(); cs.Error != "" || len(cs.Conflicts) > 0 || cs.Locked || cs.Pending != nil {
 		ui.Column(c).Margin(0, -12).Children(func() {
 			st := st
 			st.Core = model.CoreRunning // only the sync's banner

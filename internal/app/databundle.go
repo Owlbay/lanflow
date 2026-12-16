@@ -34,7 +34,8 @@ import (
 // collects both sides again and refuses with ErrDataPlanStale when they
 // changed; otherwise it backs up what it replaces into
 // <DataDir>/sync-backups/<time>/, applies the local side (rolled back on
-// failure), writes the item files, the manifest (generation+1), checks
+// failure), writes the item files, the manifest (the next generation:
+// past the folder's and the one synced here; signed), checks
 // the files back and records the new base.
 //
 // Lock order: dbs.runMu → opMu → (the rest, see configsync.go); dbs.mu
@@ -89,6 +90,10 @@ type dataPlanRec struct {
 	dir            string
 	includeContent bool
 
+	// unverified is the folder manifest's model.SyncUnverified* reason
+	// when planned ("" = verified): the plan is not applied automatically.
+	unverified string
+
 	// .lanflow import
 	pack   bool
 	yaml   []byte
@@ -134,6 +139,14 @@ type dataSnap struct {
 	manifest    syncfile.DataManifest
 	hasManifest bool
 	manifestRaw []byte
+	// unverified is why the manifest is not verified, a
+	// model.SyncUnverified* code: unsigned (no MAC), badmac (the MAC does
+	// not match) or rollback (a generation older than base.Generation).
+	// "" when verified, or when the folder has no manifest. The plan is
+	// made all the same, for the user to see (spec sync-integrity §4);
+	// the user's apply of it writes a manifest of the user's choices only
+	// (confirmUnverified).
+	unverified string
 
 	local      map[string]profile.BundleItem
 	localSide  map[string]syncfile.DataSide
@@ -229,6 +242,7 @@ func (s *Service) dataSnapshot(dir string, includeContent, firstContent bool) (*
 		return nil, err
 	}
 	snap := &dataSnap{dir: dir, key: key, remote: map[string]remoteItem{}, remoteSide: map[string]syncfile.DataSide{}}
+	snap.base = s.readDataState() // before collectRemote: it checks the generation against it
 	if err := s.collectRemote(snap); err != nil {
 		return nil, err
 	}
@@ -237,13 +251,14 @@ func (s *Service) dataSnapshot(dir string, includeContent, firstContent bool) (*
 	if snap.local, snap.localSide, err = collectLocal(bs, snap.includeContent, key); err != nil {
 		return nil, err
 	}
-	snap.base = s.readDataState()
 	return snap, nil
 }
 
 // collectRemote reads the manifest and every item file it names. A file
 // missing, still a placeholder, failing its fileSha256 or not opening is
-// an incomplete item; a placeholder manifest is ErrDataIncomplete.
+// an incomplete item; a placeholder manifest is ErrDataIncomplete. The
+// manifest's MAC and generation are checked against the data key and
+// snap.base; the result goes into snap.unverified.
 func (s *Service) collectRemote(snap *dataSnap) error {
 	base := filepath.Join(snap.dir, dataDirName)
 	raw, err := s.dataReadFile(filepath.Join(base, dataManifestName))
@@ -264,6 +279,10 @@ func (s *Service) collectRemote(snap *dataSnap) error {
 		return err
 	}
 	snap.manifest, snap.hasManifest, snap.manifestRaw = m, true, raw
+	snap.unverified = manifestUnverified(m, snap.key, snap.base.Generation)
+	if snap.unverified != "" {
+		s.alog.Warnf("data bundle: the manifest is not verified (%s, generation %d, synced here %d)", snap.unverified, m.Generation, snap.base.Generation)
+	}
 	for _, e := range m.Items {
 		k := syncfile.DataKey(e.Kind, e.ID)
 		if e.Deleted {
@@ -294,6 +313,36 @@ func (s *Service) collectRemote(snap *dataSnap) error {
 		snap.remoteSide[k] = side
 	}
 	return nil
+}
+
+// manifestUnverified is why manifest m is not verified under dataKey,
+// a model.SyncUnverified* code, "" when it is: its MAC is checked, then
+// its generation against seen, the one this machine last synced.
+func manifestUnverified(m syncfile.DataManifest, dataKey []byte, seen int) string {
+	switch err := syncfile.VerifyDataManifest(m, dataKey); {
+	case errors.Is(err, syncfile.ErrDataManifestUnsigned):
+		return model.SyncUnverifiedUnsigned
+	case err != nil:
+		return model.SyncUnverifiedBadMAC
+	case m.Generation < seen:
+		return model.SyncUnverifiedRollback
+	}
+	return ""
+}
+
+// dataUnverifiedNote is DataSyncStatus.Unverified for the reason code
+// ("" for none).
+func dataUnverifiedNote(reason string) string {
+	switch reason {
+	case "":
+		return ""
+	case model.SyncUnverifiedUnsigned:
+		return i18n.T("同步文件夹里的数据包清单没有校验码，可能由旧版本写入，或校验码被删除。在确认之前，订阅数据不会自动同步；请在「设置 › 常规 › 配置同步」中查看计划并确认。")
+	case model.SyncUnverifiedRollback:
+		return i18n.T("同步文件夹里的数据包清单比本机已同步过的版本旧，可能是旧的清单被放回。在确认之前，订阅数据不会自动同步；请在「设置 › 常规 › 配置同步」中查看计划并确认。")
+	default:
+		return i18n.T("同步文件夹里的数据包清单校验码不符，清单可能被改动过。在确认之前，订阅数据不会自动同步；请在「设置 › 常规 › 配置同步」中查看计划并确认。")
+	}
 }
 
 func (s *Service) dataStatePath() string { return filepath.Join(s.opt.DataDir, dataStateFile) }
@@ -564,11 +613,17 @@ type dataApplier struct {
 	// contentAt is the folder's link subscription content written here:
 	// subscription ID → the item's modifiedAt in the manifest.
 	contentAt map[string]time.Time
+
+	// Over an unverified manifest (decision 14): kept is the folder's
+	// entries the user's choices keep as they are (the same as here, or
+	// applied here); drop is the entries left out of the manifest written.
+	kept map[string]bool
+	drop map[string]bool
 }
 
 func (s *Service) newApplier(bs bundleStore, local map[string]profile.BundleItem, others ...map[string]syncfile.DataSide) *dataApplier {
 	a := &dataApplier{s: s, bs: bs, local: local, base: map[string]*string{}, taken: map[string]bool{}, tpls: map[string]bool{}, touch: map[string]bool{},
-		contentAt: map[string]time.Time{}}
+		contentAt: map[string]time.Time{}, kept: map[string]bool{}, drop: map[string]bool{}}
 	for _, sub := range s.d.store.List() {
 		a.taken[sub.ID] = true
 	}
@@ -703,7 +758,7 @@ func (a *dataApplier) applyLocal() (undo func(), err error) {
 // sync-backups: the folder's manifest and item files, and this machine's
 // items (sealed with the local vault when there is one).
 func (a *dataApplier) backup(snap *dataSnap) error {
-	if len(a.ops) == 0 && len(a.remote) == 0 {
+	if len(a.ops) == 0 && len(a.remote) == 0 && len(a.drop) == 0 {
 		return nil
 	}
 	dir := filepath.Join(a.s.opt.DataDir, syncBackupDir, a.s.d.now().Format("20060102-150405.000"))
@@ -801,6 +856,7 @@ func (s *Service) DataBundleApply(planID string, choices map[string]string) (res
 	for i, it := range rec.items {
 		a.planSync(snap, it, chosen[i])
 	}
+	a.confirmUnverified(snap, rec.items)
 	if err := a.sealUploads(snap); err != nil {
 		return a.res, err
 	}
@@ -905,6 +961,7 @@ func (a *dataApplier) planSync(snap *dataSnap, it syncfile.DataPlanItem, c syncf
 	switch {
 	case it.State == syncfile.DataSame:
 		a.setBase(key, it.Local.MAC)
+		a.kept[key] = true
 		return
 	case c == syncfile.DataSkip:
 		skip("")
@@ -921,6 +978,7 @@ func (a *dataApplier) planSync(snap *dataSnap, it syncfile.DataPlanItem, c syncf
 		}
 		a.useItem(it.Kind, it.ID, snap.remote[key].plain, false)
 		a.setBase(key, it.Remote.MAC)
+		a.kept[key] = true
 		if it.Kind == syncfile.DataContent {
 			a.contentAt[it.ID] = snap.remote[key].entry.ModifiedAt
 		}
@@ -932,6 +990,7 @@ func (a *dataApplier) planSync(snap *dataSnap, it syncfile.DataPlanItem, c syncf
 		a.ops = append(a.ops, dataLocalOp{kind: string(it.Kind), id: it.ID})
 		a.touch[it.ID] = it.Kind != syncfile.DataTemplate
 		a.dropBase(key)
+		a.kept[key] = true // the folder's tombstone, applied here
 	case c == syncfile.DataKeepBoth:
 		a.useItem(rk, it.ID, snap.remote[rkey].plain, true)
 		upload()
@@ -942,6 +1001,42 @@ func (a *dataApplier) planSync(snap *dataSnap, it syncfile.DataPlanItem, c syncf
 		}
 	}
 	a.res.Applied++
+}
+
+// confirmUnverified makes the manifest written over an unverified one
+// hold the user's choices only (decision 14): the folder's entries the
+// user took (or that are the same as here) and the uploads stay; of the
+// rest — skipped, refused here, or not in the plan — a tombstone is left
+// out, and an item is replaced by this machine's version when there is
+// one it can write (the base moves to it), left out otherwise. Nothing
+// of an unverified manifest is signed unless the user took it.
+func (a *dataApplier) confirmUnverified(snap *dataSnap, items []syncfile.DataPlanItem) {
+	if snap.unverified == "" {
+		return
+	}
+	queued := map[string]bool{}
+	for _, op := range a.remote {
+		queued[syncfile.DataKey(op.kind, op.id)] = true
+	}
+	tooLarge := map[string]bool{}
+	for _, it := range items {
+		if it.State == syncfile.DataTooLarge {
+			tooLarge[it.Key()] = true
+		}
+	}
+	for _, e := range snap.manifest.Items {
+		k := syncfile.DataKey(e.Kind, e.ID)
+		if a.kept[k] || queued[k] {
+			continue
+		}
+		if l, ok := snap.local[k]; ok && !e.Deleted && !tooLarge[k] {
+			mac := snap.localSide[k].MAC
+			a.remote = append(a.remote, dataRemoteOp{kind: e.Kind, id: e.ID, plain: l.Plain, mac: mac})
+			a.setBase(k, mac)
+			continue
+		}
+		a.drop[k] = true
+	}
 }
 
 // sealUploads seals the files to write and checks the bundle's total.
@@ -966,6 +1061,9 @@ func (a *dataApplier) sealUploads(snap *dataSnap) error {
 		}
 		op.file = f
 		sizes[k] = int64(len(op.plain))
+	}
+	for k := range a.drop {
+		delete(sizes, k)
 	}
 	for _, n := range sizes {
 		total += n
@@ -1015,8 +1113,15 @@ func (a *dataApplier) writeRemote(snap *dataSnap) error {
 		done = append(done, written{path, sha, k})
 		entries[k] = syncfile.DataEntry{Kind: op.kind, ID: op.id, FileSha256: sha, MAC: op.mac, Size: int64(len(op.plain)), ModifiedAt: now}
 	}
-	gen := snap.manifest.Generation
-	if len(a.remote) > 0 || !snap.hasManifest || pruned {
+	// The generation this machine has synced never goes back
+	// (decision 15): a manifest written is past both it and the folder's.
+	gen := max(snap.manifest.Generation, snap.base.Generation)
+	for k := range a.drop { // not confirmed from an unverified manifest
+		delete(entries, k)
+	}
+	// An unverified manifest is always written again, signed: it then
+	// holds what the user confirmed only (decision 14).
+	if len(a.remote) > 0 || !snap.hasManifest || pruned || snap.unverified != "" {
 		m.Format, m.V = syncfile.DataManifestFormat, syncfile.DataManifestVersion
 		m.Generation = gen + 1
 		m.KeyCheck = syncfile.DataKeyCheck(snap.key)
@@ -1027,6 +1132,7 @@ func (a *dataApplier) writeRemote(snap *dataSnap) error {
 		for _, k := range dataSortedKeys(entries) {
 			m.Items = append(m.Items, entries[k])
 		}
+		syncfile.SignDataManifest(&m, snap.key) // last: every other field is set
 		if err := s.dataWriteFile(filepath.Join(base, dataManifestName), m.Encode()); err != nil {
 			restore()
 			return fmt.Errorf(i18n.T("写入数据包清单失败：%v"), err)

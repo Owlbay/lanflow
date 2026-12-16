@@ -19,7 +19,7 @@ type SyncTest struct {
 	Status       *model.ConfigSyncStatus // returned by ConfigSyncStatus when set
 	Resolved     []string                // ResolveConfigConflict calls, "name:copy" or "name:file"
 	Passphrase   string                  // the right passphrase for UnlockSync / ImportConfigFile ("" = any)
-	Calls        []string                // SetSyncPassphrase / UnlockSync / ForgetSyncPassphrase / SetConfigSyncAuto / SyncConfigNow / ImportConfigFile calls
+	Calls        []string                // SetSyncPassphrase / UnlockSync / ForgetSyncPassphrase / SetConfigSyncAuto / SyncConfigNow / ImportConfigFile / ConfirmSyncFile calls
 	ImportLocked bool                    // ImportConfigFile with empty passphrase returns app.ErrSyncPassphraseRequired
 	ImportPaths  []string                // paths passed to ImportConfigFile
 }
@@ -185,6 +185,26 @@ func (f *Fake) SetSyncPassphrase(passphrase string) error {
 		}
 		return nil
 	}, app.TopicSettings)
+}
+
+// ConfirmSyncFile loads the pending change of SyncTest.Status when hash
+// is its Pending.Hash; otherwise app.ErrSyncPendingChanged.
+func (f *Fake) ConfirmSyncFile(hash string) (model.ConfigApplyResult, error) {
+	var res model.ConfigApplyResult
+	err := f.do(func() error {
+		if f.syncTest == nil {
+			f.syncTest = &SyncTest{}
+		}
+		f.syncTest.Calls = append(f.syncTest.Calls, "confirm:"+hash)
+		st := f.syncTest.Status
+		if st == nil || st.Pending == nil || hash == "" || st.Pending.Hash != hash {
+			return app.ErrSyncPendingChanged
+		}
+		res = model.ConfigApplyResult{Applied: len(st.Pending.Changed) > 0, Changed: append([]string(nil), st.Pending.Changed...), Summary: st.Pending.Summary}
+		st.Pending, st.State = nil, model.SyncStateOK
+		return nil
+	}, app.TopicSettings)
+	return res, err
 }
 
 func (f *Fake) UnlockSync(passphrase string) error {

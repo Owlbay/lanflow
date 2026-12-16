@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 
 	"lanflow/internal/app"
@@ -25,6 +26,11 @@ const maxApplyFile = 8 << 20
 // A ctl away from a terminal (a script, an agent running `lanflow ctl`)
 // is held to the sync folder like MCP (mcpRefuses): it would choose
 // which local file Lanflow reads.
+//
+// While the sync file has a change waiting for the user's confirmation
+// (ConfigSyncStatus.Pending), no agent loads the sync file itself: that
+// would confirm the change, which only the window does (ConfirmSyncFile
+// is LevelUI; specs/sync-integrity decision 12).
 func (s *Server) applyFileRefuses(ss *session, name string, args []reflect.Value) error {
 	if name == "ExportATrustConfig" {
 		return exportPathRefuses(args)
@@ -33,7 +39,8 @@ func (s *Server) applyFileRefuses(ss *session, name string, args []reflect.Value
 		return nil
 	}
 	path, dry := args[0].String(), args[1].Bool()
-	syncPath := s.o.API.ConfigSyncStatus().Path
+	st := s.o.API.ConfigSyncStatus()
+	syncPath := st.Path
 	id := ss.identity()
 	ss.mu.Lock()
 	interactive := ss.interactive
@@ -47,6 +54,9 @@ func (s *Server) applyFileRefuses(ss *session, name string, args []reflect.Value
 	if strings.TrimSpace(path) == "" {
 		path = syncPath
 	}
+	if st.Pending != nil && isSyncFile(path, syncPath) {
+		return denied("同步文件有待确认的改动：只能在澜流窗口的「设置 › 常规 › 配置同步」中查看并加载")
+	}
 	locked, err := lockedInFile(path, s.o.API.Settings())
 	if err != nil {
 		return nil // app.ApplyConfigFile reports why the file cannot be read
@@ -55,6 +65,34 @@ func (s *Server) applyFileRefuses(ss *session, name string, args []reflect.Value
 		return denied("这份配置文件会修改 agent 不能修改的设置（%s）：请在澜流窗口中加载它", strings.Join(locked, ", "))
 	}
 	return nil
+}
+
+// isSyncFile reports whether path names the sync file syncFile, links
+// followed (case-insensitively on Windows). An empty path is the sync
+// file (ApplyConfigFile loads it then).
+func isSyncFile(path, syncFile string) bool {
+	if syncFile == "" {
+		return false
+	}
+	if strings.TrimSpace(path) == "" {
+		return true
+	}
+	resolve := func(p string) string {
+		p = filepath.Clean(p)
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		// not there (yet): its folder, links followed
+		if d, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+			return filepath.Join(d, filepath.Base(p))
+		}
+		return p
+	}
+	a, b := resolve(path), resolve(syncFile)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // lockedInFile lists the settings of patchLocked that loading the

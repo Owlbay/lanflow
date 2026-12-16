@@ -226,8 +226,11 @@ func TestSealChangePassphraseOtherDevice(t *testing.T) {
 	}
 
 	step(b)
+	// B's key does not open the new file: it cannot verify it, so the
+	// change waits (specs/sync-integrity §2) until the new passphrase is
+	// entered here
 	st := b.s.ConfigSyncStatus()
-	if !st.Locked || !st.PassphraseChanged {
+	if st.State != model.SyncStatePending || st.Pending == nil || st.Pending.Reason != model.SyncUnverifiedLocked {
 		t.Fatalf("other device status = %+v", st)
 	}
 	if subURL(b, "cafe0001") != sealLink {
@@ -239,7 +242,7 @@ func TestSealChangePassphraseOtherDevice(t *testing.T) {
 	if err := b.s.UnlockSync(sealPass2); err != nil {
 		t.Fatal(err)
 	}
-	if st := b.s.ConfigSyncStatus(); st.Locked || st.PassphraseChanged {
+	if st := b.s.ConfigSyncStatus(); st.Locked || st.PassphraseChanged || st.State != model.SyncStateOK || st.Pending != nil {
 		t.Fatalf("after the new passphrase: %+v", st)
 	}
 
@@ -300,7 +303,8 @@ func TestSealMovedValueRefused(t *testing.T) {
 	if len(syncfile.SealedValues(readSync(t, dir))) != 4 {
 		t.Fatal("second subscription not written")
 	}
-	writeExternal(t, dir, func(d *syncfile.Doc) {
+	// signed (by a device with the passphrase): loaded by itself
+	writeSigned(t, h, dir, func(d *syncfile.Doc) {
 		var first string
 		for _, s := range d.Subscriptions {
 			if s.ID == "cafe0001" {
@@ -473,8 +477,10 @@ func TestSealManualNodesRoundTripAndLockedDevice(t *testing.T) {
 		t.Fatal("unlocked node secret not stored in keychain")
 	}
 
-	// Sync device B's LogLevel change onto A before A modifies n2.
+	// Sync device B's LogLevel change onto A before A modifies n2. B wrote
+	// it while locked, so it is not signed: A asks before loading it.
 	step(a)
+	mustConfirm(t, a, model.SyncUnverifiedNoMAC)
 
 	// Clearing optional ObfsPassword on unlocked device A clears it in the sealed file and keychain.
 	n2.ObfsPassword = ""

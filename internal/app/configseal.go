@@ -192,6 +192,18 @@ func (s *Service) sealOn() bool {
 	return ss.header != nil
 }
 
+// sealKey returns this machine's key for the sync file's encryption, nil
+// when it is not sealed or this machine is locked.
+func (s *Service) sealKey() []byte {
+	ss := &s.cs.seal
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if ss.header == nil {
+		return nil
+	}
+	return ss.key
+}
+
 // sealPrimed reports whether the file's encryption state is known.
 func (s *Service) sealPrimed() bool {
 	ss := &s.cs.seal
@@ -285,6 +297,9 @@ func (s *Service) sealDoc(doc *syncfile.Doc, subs []model.Subscription, nodes []
 		return
 	}
 	h := *ss.header
+	// the stamp of the file it was read from is not this document's:
+	// stampLocalDoc gives it a new one when this machine has the key
+	h.Seq, h.MAC = 0, ""
 	doc.Encryption = &h
 	if ss.values == nil {
 		ss.values = map[string]sealedItem{}

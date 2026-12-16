@@ -290,7 +290,9 @@ func localChange(t *testing.T, h *harness, payload string) {
 
 // TestSyncRefusedVersionIsKeptAndRetried: a version refused for a reason
 // of this machine (its port is taken here) stays in the folder whatever
-// changes locally, and loads once the reason is gone.
+// changes locally, and loads once the reason is gone. (A verified one:
+// another device's change signed with the same passphrase; an unverified
+// one is not loaded by itself at all.)
 func TestSyncRefusedVersionIsKeptAndRetried(t *testing.T) {
 	t.Parallel()
 	h, _, dir := syncHarness(t)
@@ -300,9 +302,10 @@ func TestSyncRefusedVersionIsKeptAndRetried(t *testing.T) {
 	if err := h.s.SetConfigSync(model.SyncFolder, dir, ""); err != nil {
 		t.Fatal(err)
 	}
+	sealSync(t, h)
 	path := filepath.Join(dir, syncfile.FileName)
 	h.taken[7999] = true
-	ext := writeExternal(t, dir, func(d *syncfile.Doc) {
+	ext := writeSigned(t, h, dir, func(d *syncfile.Doc) {
 		d.Settings.MixedPort = 7999
 		d.Settings.LogLevel = "warning"
 		d.Subscriptions = append(d.Subscriptions, syncfile.Subscription{ID: "other001", Name: "另一台的订阅", URL: "https://b.example/sub"})
@@ -365,16 +368,18 @@ func TestSyncRefusedVersionIsKeptAndRetried(t *testing.T) {
 	}
 }
 
-// TestSyncRetryBacksOff: every failed retry waits longer.
+// TestSyncRetryBacksOff: every failed retry (of a verified version)
+// waits longer.
 func TestSyncRetryBacksOff(t *testing.T) {
 	t.Parallel()
 	h, _, dir := syncHarness(t)
 	if err := h.s.SetConfigSync(model.SyncFolder, dir, ""); err != nil {
 		t.Fatal(err)
 	}
+	sealSync(t, h)
 	path := filepath.Join(dir, syncfile.FileName)
 	h.taken[7999] = true
-	writeExternal(t, dir, func(d *syncfile.Doc) { d.Settings.MixedPort = 7999 })
+	writeSigned(t, h, dir, func(d *syncfile.Doc) { d.Settings.MixedPort = 7999 })
 	var waits []time.Duration
 	for i := 0; i < 8; i++ {
 		before := time.Now()
@@ -553,12 +558,13 @@ func TestSyncLoadIsAllOrNothing(t *testing.T) {
 			if err := h.s.SetConfigSync(model.SyncFolder, dir, ""); err != nil {
 				t.Fatal(err)
 			}
+			sealSync(t, h) // signed: loaded (and retried) by itself
 			before := h.s.snapshotLocal()
 
 			h.ctrl.mu.Lock()
 			h.ctrl.reloadFn = func(string) error { return errors.New("reload refused") }
 			h.ctrl.mu.Unlock()
-			ext := writeExternal(t, dir, func(d *syncfile.Doc) {
+			ext := writeSigned(t, h, dir, func(d *syncfile.Doc) {
 				d.CustomRules = []syncfile.Rule{{Type: "DOMAIN", Payload: "theirs.example", Target: "DIRECT"}}
 				d.Overrides = []syncfile.Override{{ID: "theirs1", Name: "对方", Enabled: true, Global: true, Text: "ipv6: false\n"}}
 				d.Subscriptions[0].Name = "改了名"
@@ -623,10 +629,11 @@ func TestSyncDropsSubscriptionsLast(t *testing.T) {
 	if err := h.s.SetConfigSync(model.SyncFolder, dir, ""); err != nil {
 		t.Fatal(err)
 	}
+	sealSync(t, h) // signed: loaded (and retried) by itself
 	h.ctrl.mu.Lock()
 	h.ctrl.reloadFn = func(string) error { return errors.New("reload refused") }
 	h.ctrl.mu.Unlock()
-	writeExternal(t, dir, func(d *syncfile.Doc) {
+	writeSigned(t, h, dir, func(d *syncfile.Doc) {
 		var keep []syncfile.Subscription
 		for _, s := range d.Subscriptions {
 			if s.ID != extra.ID {
@@ -716,6 +723,7 @@ func TestSyncReadsAnUnchangedFileOnce(t *testing.T) {
 	}
 	writeExternal(t, dir, func(d *syncfile.Doc) { d.Settings.LogLevel = "debug" })
 	step(h)
+	mustConfirm(t, h, model.SyncUnverifiedUnsigned) // no passphrase: confirmed by the user
 	if h.s.Settings().LogLevel != "debug" {
 		t.Fatal("external change not loaded")
 	}

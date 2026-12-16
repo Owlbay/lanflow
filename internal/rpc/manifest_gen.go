@@ -143,6 +143,7 @@ var apiMethods = []Method{
 	{Name: "ImportConfigFile", Params: []Param{{Name: "path", Type: "string"}, {Name: "passphrase", Type: "string"}}, Results: []string{"model.ConfigApplyResult"}, Error: true, Level: LevelUI, Doc: "ImportConfigFile directly imports a lanflow.yaml file (path \"\" reads from iCloud Drive when available). When the file's secrets are sealed with a sync passphrase this device does not hold, passphrase unlocks them; \"\" returns ErrSyncPassphraseRequired so the UI can prompt."},
 	{Name: "ResolveConfigConflict", Params: []Param{{Name: "name", Type: "string"}, {Name: "keepCopy", Type: "bool"}}, Error: true, Level: LevelDanger, Doc: "ResolveConfigConflict keeps the conflict copy name (keepCopy: it is loaded and becomes lanflow.yaml) or the current file; the copy not kept moves to <DataDir>/sync-backups."},
 	{Name: "ApplyConfigFile", Params: []Param{{Name: "path", Type: "string"}, {Name: "dryRun", Type: "bool"}}, Results: []string{"model.ConfigApplyResult"}, Error: true, Level: LevelWrite, Doc: "ApplyConfigFile loads a lanflow.yaml (path absolute; \"\" = the sync file) the way an external change of the sync file loads: validated with the core, nothing stored on failure, errors with the line. dryRun only returns what would change. The diff shows links as keychain references."},
+	{Name: "ConfirmSyncFile", Params: []Param{{Name: "hash", Type: "string"}}, Results: []string{"model.ConfigApplyResult"}, Error: true, Level: LevelUI, Doc: "ConfirmSyncFile loads the sync file's pending change after the user has seen it. hash must be ConfigSyncStatus.Pending.Hash; a file changed since is refused (ErrSyncPendingChanged). Window only: an agent confirming it would make the confirmation meaningless."},
 	{Name: "SetSyncPassphrase", Params: []Param{{Name: "passphrase", Type: "string"}}, Error: true, Level: LevelUI, Doc: "SetSyncPassphrase seals the sync file's secrets with passphrase (configseal.go): turns it on, or changes the passphrase (everything sealed again, the file rewritten atomically; other devices are asked for the new one). \"\" turns it off: the file goes back to keychain references. The derived key, never the passphrase, is kept in this machine's keychain. Window only."},
 	{Name: "UnlockSync", Params: []Param{{Name: "passphrase", Type: "string"}}, Error: true, Level: LevelUI, Doc: "UnlockSync enters the sync passphrase on this device: the derived key goes into the keychain and the file's secrets are loaded; a wrong one returns syncfile.ErrWrongPassphrase. Window only."},
 	{Name: "ForgetSyncPassphrase", Error: true, Level: LevelUI, Doc: "ForgetSyncPassphrase removes the derived key from this machine's keychain; links already here stay."},
@@ -576,6 +577,9 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{}, api.ResolveConfigConflict(args[0].Interface().(string), args[1].Interface().(bool))
 	case "ApplyConfigFile":
 		r0, err := api.ApplyConfigFile(args[0].Interface().(string), args[1].Interface().(bool))
+		return []any{r0}, err
+	case "ConfirmSyncFile":
+		r0, err := api.ConfirmSyncFile(args[0].Interface().(string))
 		return []any{r0}, err
 	case "SetSyncPassphrase":
 		return []any{}, api.SetSyncPassphrase(args[0].Interface().(string))
