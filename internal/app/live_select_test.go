@@ -46,7 +46,7 @@ rules:
 			set := s.Settings()
 			set.CorePath, set.ProbeExits, set.DisableUpdateCheck = coreBin, false, true
 			set.TUN, set.Mode, set.AutoSystemProxy = false, model.ModeRule, false
-			saveWithFreePort(t, s, set)
+			saveWithFreePort(t, s, &set)
 			if _, err := s.ImportSubscriptionFile(sub, true); err != nil {
 				t.Fatal(err)
 			}

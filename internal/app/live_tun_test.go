@@ -58,7 +58,7 @@ func TestLiveTUN(t *testing.T) {
 	set := s.Settings()
 	set.CorePath, set.ProbeExits = filepath.Join(res, "mihomo"), false
 	set.ATrustCompat = true // off by default; liveCoexist needs it
-	saveWithFreePort(t, s, set)
+	saveWithFreePort(t, s, &set)
 	sub := filepath.Join(root, "sub.yaml")
 	os.WriteFile(sub, []byte("proxies:\n  - name: 直连节点\n    type: direct\nproxy-groups:\n  - name: 节点选择\n    type: select\n    proxies: [直连节点]\nrules:\n  - MATCH,节点选择\n"), 0o600)
 	if _, err := s.ImportSubscriptionFile(sub, true); err != nil {
