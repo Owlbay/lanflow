@@ -1515,3 +1515,25 @@ func TestLimitedRetryGivesUp(t *testing.T) {
 		t.Fatalf("after %d tries the version is still retried: %+v", syncRetryLimited, held)
 	}
 }
+
+// TestAdoptedWebDAVPasswordDoesNotConfirmServer: a WebDAV password that
+// comes sealed in a sync file (or an import) is stored, but the server
+// the same file names stays unconfirmed: a sealed value is bound to its
+// field, not to the server, so it could be replayed next to an address
+// of someone else's.
+func TestAdoptedWebDAVPasswordDoesNotConfirmServer(t *testing.T) {
+	t.Parallel()
+	h, _ := webdavHarness(t)
+	remote := h.s.Settings()
+	remote.WebDAV.URL = "https://attacker.example.com/dav"
+	if err := h.s.saveSettingsFrom(remote, true); err != nil {
+		t.Fatal(err)
+	}
+	h.s.adoptWebDAVPassword("from-the-file")
+	if pw, err := h.s.loadPassword(); err != nil || pw != "from-the-file" {
+		t.Fatalf("password not stored: %q, %v", pw, err)
+	}
+	if h.s.webdavOriginConfirmed(h.s.Settings().WebDAV) {
+		t.Fatal("the server named by the file was confirmed with the adopted password")
+	}
+}

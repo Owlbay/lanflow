@@ -254,7 +254,11 @@ func unsealDocWithKey(doc syncfile.Doc, key []byte) (out syncfile.Doc, webdav st
 }
 
 // adoptWebDAVPassword stores a password opened from the file when this
-// machine has none or another one.
+// machine has none or another one. Unlike SetWebDAVPassword it does not
+// confirm the server in the settings: the file may have changed that
+// address too, and a sealed value is bound to its field, not to the
+// server, so automatic backups still wait for the user to confirm it
+// here (backup.go, webdavOriginConfirmed).
 func (s *Service) adoptWebDAVPassword(pw string) {
 	if pw == "" {
 		return
@@ -262,9 +266,11 @@ func (s *Service) adoptWebDAVPassword(pw string) {
 	if cur, err := s.loadPassword(); err == nil && cur == pw {
 		return
 	}
-	if err := s.SetWebDAVPassword(pw); err != nil {
+	if err := s.writeSecret(s.webdavSlot(), pw); err != nil {
 		s.alog.Warnf("config sync: store the WebDAV password from the file: %v", err)
+		return
 	}
+	s.em.emit(TopicSettings)
 }
 
 // sealDoc turns the references of a document about to be written into
@@ -406,7 +412,7 @@ func (s *Service) syncFileForSeal() (dir string, doc syncfile.Doc, data []byte, 
 	if dir == "" {
 		return "", doc, nil, errors.New(i18n.T("配置同步未开启。"))
 	}
-	data, err = os.ReadFile(filepath.Join(dir, syncfile.FileName))
+	data, err = readSyncFile(filepath.Join(dir, syncfile.FileName))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return dir, doc, nil, nil
