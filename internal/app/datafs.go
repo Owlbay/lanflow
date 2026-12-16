@@ -3,12 +3,14 @@ package app
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/syncfile"
 )
 
@@ -39,7 +41,13 @@ func (s *Service) dataReadFile(path string) ([]byte, error) {
 	if filepath.Base(path) == dataManifestName {
 		s.dataDownloadAll(filepath.Dir(path))
 	}
+	if fi, err := os.Stat(path); err == nil && fi.Size() > maxDataFile {
+		return nil, fmt.Errorf(i18n.T("数据包文件 %s 过大（%d 字节），已拒绝读取。"), filepath.Base(path), fi.Size())
+	}
 	b, err := platformCoordinatedRead(path)
+	if err == nil && len(b) > maxDataFile {
+		return nil, fmt.Errorf(i18n.T("数据包文件 %s 过大（%d 字节），已拒绝读取。"), filepath.Base(path), len(b))
+	}
 	if err == nil || !errors.Is(err, os.ErrNotExist) {
 		return b, err
 	}
@@ -48,6 +56,40 @@ func (s *Service) dataReadFile(path string) ([]byte, error) {
 		return nil, errDataPlaceholder
 	}
 	return nil, err
+}
+
+// maxDataFile is the largest file of data/ that is read: anyone who can
+// write the sync folder could otherwise make this machine read a file of
+// any size into memory. An item holds a subscription's content at most
+// (profile's maxBody, 32 MiB), sealed and encoded.
+const maxDataFile = 64 << 20
+
+// maxSyncFile is the largest lanflow.yaml (or conflict copy of it) that
+// is read, like ApplyConfigFile's limit.
+const maxSyncFile = 8 << 20
+
+var errSyncFileTooLarge = i18n.Error("文件过大，不像是澜流的设置文件。")
+
+// readSyncFile reads a lanflow.yaml of the sync folder, refusing one
+// larger than maxSyncFile (what it is given may grow while it reads).
+// Open errors are os.Open's, so os.IsNotExist holds for a missing file.
+func readSyncFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err == nil && fi.Size() > maxSyncFile {
+		return nil, errSyncFileTooLarge
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxSyncFile+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxSyncFile {
+		return nil, errSyncFileTooLarge
+	}
+	return b, nil
 }
 
 // dataWriteFile writes a file of data/, creating its folder.
