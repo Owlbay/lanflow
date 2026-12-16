@@ -41,8 +41,6 @@ func init() {
 
 			// internal/view/shell_update.go
 			"澜流有新版本 %s": "Lanflow %s is available",
-			"在「设置 › 常规 › 关于」中下载并重启。": "Download and restart in Settings › General › About.",
-			"前往设置": "Open Settings",
 
 			// internal/view/shortcuts.go
 			"「%s」测速完成":     "\"%s\" delay test done",

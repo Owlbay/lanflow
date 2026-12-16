@@ -113,7 +113,6 @@ func init() {
 			"点击安装":     "Install Update",
 			"下载并安装":    "Download & Install",
 			"前往发布页下载…": "Download on Release Page…",
-			"在「设置 › 常规 › 关于」中下载并安装。": "Download and install it in Settings › General › About.",
 		}
 	})
 }

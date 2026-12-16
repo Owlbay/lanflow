@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -32,6 +33,8 @@ const (
 	androidChecksumsMax    = 1 << 20   // 1 MB safety limit for SHA256SUMS.txt
 	androidMaxAPKSize      = 256 << 20 // 256 MB safety limit for an APK
 	androidProgressStep    = 64 << 10  // report progress every 64 KB
+	androidNotesMax        = 256 << 10 // 256 KB safety limit for release-notes.md
+	androidNotesAsset      = "release-notes.md"
 )
 
 // androidReleaseBase is the GitHub Releases base URL; tests override it.
@@ -179,6 +182,7 @@ func (u *androidUpdater) Check(ctx context.Context) (Update, error) {
 			version: ver,
 			asset:   asset,
 			sha256:  sum,
+			notes:   u.fetchReleaseNotes(ctx, ver, checksumOf(body, androidNotesAsset)),
 		}, nil
 	}
 	if lastErr == nil {
@@ -188,6 +192,50 @@ func (u *androidUpdater) Check(ctx context.Context) (Update, error) {
 }
 
 func fetchChecksums(ctx context.Context, client *http.Client, rawURL string) ([]byte, error) {
+	data, err := fetchCapped(ctx, client, rawURL, androidChecksumsMax)
+	if errors.Is(err, errTooLarge) {
+		return nil, errors.New("SHA256SUMS.txt too large")
+	}
+	return data, err
+}
+
+var errTooLarge = errors.New("file too large")
+
+// fetchReleaseNotes downloads release-notes.md of version over the same
+// routes as the APK and checks it against sum, its line in SHA256SUMS.txt
+// (specs/update-notes-dialog §3). Notes are extra: any failure is logged
+// and gives "", so the update is still offered. No line, no request: the
+// releases before 0.1.38 have no notes.
+func (u *androidUpdater) fetchReleaseNotes(ctx context.Context, version, sum string) string {
+	if sum == "" {
+		return ""
+	}
+	// By version, not latest/: latest may have moved since SHA256SUMS.txt.
+	rawURL := fmt.Sprintf("%s/download/v%s/%s", strings.TrimRight(u.releaseBase, "/"), version, androidNotesAsset)
+	lastErr := errors.New("no HTTP route available")
+	for _, a := range u.routes(rawURL, androidCheckTimeout) {
+		if ctx.Err() != nil {
+			lastErr = ctx.Err()
+			break
+		}
+		data, err := fetchCapped(ctx, a.client, a.url, androidNotesMax)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if sha256Sum(data) != sum {
+			lastErr = errors.New("SHA-256 mismatch")
+			continue
+		}
+		return string(data)
+	}
+	log.Printf("lanflow: update notes %s: %v", version, lastErr)
+	return ""
+}
+
+// fetchCapped GETs rawURL and returns its body, failing with errTooLarge
+// past limit bytes.
+func fetchCapped(ctx context.Context, client *http.Client, rawURL string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
@@ -201,14 +249,32 @@ func fetchChecksums(ctx context.Context, client *http.Client, rawURL string) ([]
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, androidChecksumsMax+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > androidChecksumsMax {
-		return nil, errors.New("SHA256SUMS.txt too large")
+	if int64(len(data)) > limit {
+		return nil, errTooLarge
 	}
 	return data, nil
+}
+
+// checksumOf returns the lower-case SHA-256 that SHA256SUMS.txt gives for
+// the file name, "" when it has no such line.
+func checksumOf(body []byte, name string) string {
+	sc := bufio.NewScanner(strings.NewReader(string(body)))
+	for sc.Scan() {
+		m := checksumLineRe.FindStringSubmatch(strings.TrimSpace(sc.Text()))
+		if m != nil && filepath.Base(m[2]) == name {
+			return strings.ToLower(m[1])
+		}
+	}
+	return ""
+}
+
+func sha256Sum(b []byte) string {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
 }
 
 // parseAndroidAPKChecksum parses SHA256SUMS.txt and returns the highest-version
@@ -251,9 +317,11 @@ type androidUpdate struct {
 	version string
 	asset   string
 	sha256  string
+	notes   string // release-notes.md, checked; "" when missing or bad
 }
 
 func (u *androidUpdate) Version() string { return u.version }
+func (u *androidUpdate) Notes() string   { return u.notes }
 
 func (u *androidUpdate) Install(ctx context.Context, progress func(downloaded, total int64)) error {
 	dir := u.updater.cacheDir()

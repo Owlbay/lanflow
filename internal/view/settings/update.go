@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -28,6 +29,9 @@ type Updater interface {
 // Update is a newer version of the app, ready to download.
 type Update interface {
 	Version() string
+	// Notes is this version's release notes in Markdown, "" when there
+	// are none.
+	Notes() string
 	// Install downloads the update, checks its signature and replaces the
 	// app; progress gets the bytes downloaded so far and the total.
 	Install(ctx context.Context, progress func(downloaded, total int64)) error
@@ -52,6 +56,10 @@ func (mygoUpdater) Check(ctx context.Context) (Update, error) {
 type mygoUpdate struct{ u *mygo.Update }
 
 func (m mygoUpdate) Version() string { return m.u.Version }
+
+// Notes is the notes field of the signed update manifest (the version's
+// section of CHANGELOG.md), fetched with the check itself.
+func (m mygoUpdate) Notes() string { return m.u.Notes }
 func (m mygoUpdate) Install(ctx context.Context, progress func(downloaded, total int64)) error {
 	return m.u.Install(ctx, progress)
 }
@@ -65,6 +73,66 @@ type updateState struct {
 	total      int64
 	installed  bool   // downloaded and in place; takes effect at the next launch
 	err        string // last failure, shown under the row
+}
+
+// UpdateInfo is a copy of the update state for views outside the page: the
+// sidebar's NEW badge and the update notes dialog read it, so they agree
+// with the 关于 rows (specs/update-notes-dialog §2).
+type UpdateInfo struct {
+	Version     string // "" = no newer version found
+	Notes       string
+	Installing  bool
+	Done, Total int64 // download progress, Total 0 = unknown
+	Installed   bool  // downloaded and in place, waiting for the relaunch (Android: for the system installer)
+	Err         string
+}
+
+// UpdateInfo returns a copy of the update state.
+func (p *Page) UpdateInfo() UpdateInfo {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	u := p.update
+	info := UpdateInfo{
+		Installing: u.installing,
+		Done:       u.done,
+		Total:      u.total,
+		Installed:  u.installed,
+		Err:        u.err,
+	}
+	if u.found != nil {
+		info.Version, info.Notes = u.found.Version(), u.found.Notes()
+	}
+	return info
+}
+
+// SetShowUpdateNotes sets what 查看更新内容 in 关于 does: the shell opens
+// its update notes dialog. Without it the button is not shown.
+func (p *Page) SetShowUpdateNotes(fn func()) { p.showNotes = fn }
+
+// SetOnUpToDate sets what runs when a check, automatic or manual, succeeds
+// and finds no newer version: the shell forgets the version its stamp file
+// recorded as found (specs/update-notes-dialog §6). It runs on the check's
+// background goroutine, without the page's lock; a failed check does not
+// call it.
+func (p *Page) SetOnUpToDate(fn func()) {
+	p.mu.Lock()
+	p.onUpToDate = fn
+	p.mu.Unlock()
+}
+
+// ReleasePageURL is the GitHub release page of a version, with or without
+// its leading v.
+func ReleasePageURL(version string) string {
+	return repoURL + "/releases/tag/v" + strings.TrimPrefix(strings.TrimSpace(version), "v")
+}
+
+// RelaunchForUpdate starts the installed version, as 重新启动 does. It does
+// nothing where there is no relaunch (Android, whose system installer
+// restarts the app).
+func (p *Page) RelaunchForUpdate() {
+	if p.relaunch != nil {
+		p.relaunch()
+	}
 }
 
 // SetRelaunch replaces how 重新启动 starts the installed version: the
@@ -101,7 +169,8 @@ func AppVersion() string {
 // CheckAppUpdate looks for a newer version off the UI thread. A manual
 // check (quiet false) toasts the outcome; a background one only calls
 // found with the version when there is one. Errors of a quiet check are
-// kept out of the way: the user did not ask.
+// kept out of the way: the user did not ask. Either kind of check that
+// succeeds without a newer version calls the SetOnUpToDate callback.
 func (p *Page) CheckAppUpdate(quiet bool, found func(version string)) {
 	e := p.e
 	p.mu.Lock()
@@ -115,6 +184,14 @@ func (p *Page) CheckAppUpdate(quiet bool, found func(version string)) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		up, err := p.upd.Check(ctx)
+		// upToDate runs after the lock is released (defers run last in,
+		// first out): the shell's callback does file work.
+		var upToDate func()
+		defer func() {
+			if upToDate != nil {
+				upToDate()
+			}
+		}()
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		p.update.checking = false
@@ -130,6 +207,7 @@ func (p *Page) CheckAppUpdate(quiet bool, found func(version string)) {
 		}
 		if up == nil {
 			p.update.found = nil
+			upToDate = p.onUpToDate
 			if !quiet {
 				p.toast = i18n.T("已是最新版本")
 			}
@@ -149,8 +227,10 @@ func (p *Page) CheckAppUpdate(quiet bool, found func(version string)) {
 	}, "")
 }
 
-// installAppUpdate downloads the found version and restarts the app.
-func (p *Page) installAppUpdate() {
+// InstallAppUpdate downloads the found version and restarts the app; on
+// Android it hands the APK to the system installer (again, once it is
+// downloaded).
+func (p *Page) InstallAppUpdate() {
 	e := p.e
 	p.mu.Lock()
 	up := p.update.found
@@ -220,13 +300,12 @@ func (p *Page) updateRows(c *ui.Context, t *ui.Theme, s model.Settings) {
 	e.Kit.Row(c, i18n.T("应用更新"), desc, func() {
 		ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				if u.found != nil && p.showNotes != nil {
+					ui.Button(c, i18n.T("查看更新内容")).OnClick(p.showNotes)
+				}
 				switch {
 				case u.installed:
-					ui.PrimaryButton(c, i18n.T("重新启动")).OnClick(func() {
-						if p.relaunch != nil {
-							p.relaunch()
-						}
-					})
+					ui.PrimaryButton(c, i18n.T("重新启动")).OnClick(p.RelaunchForUpdate)
 				case u.installing:
 					v := -1.0
 					if u.total > 0 {
@@ -234,7 +313,7 @@ func (p *Page) updateRows(c *ui.Context, t *ui.Theme, s model.Settings) {
 					}
 					ui.Progress(c, v).Width(160).Label(i18n.T("下载更新"))
 				case u.found != nil:
-					ui.PrimaryButton(c, i18n.T("下载并重启")).OnClick(p.installAppUpdate)
+					ui.PrimaryButton(c, i18n.T("下载并重启")).OnClick(p.InstallAppUpdate)
 				default:
 					if u.checking {
 						ui.Spinner(c).Size(14, 14).Label(i18n.T("正在检查更新"))
@@ -285,12 +364,12 @@ func (p *Page) phoneUpdateRows(c *ui.Context, t *ui.Theme, s model.Settings) {
 	case u.installed && u.found != nil:
 		infoRow(c, i18n.T("应用更新"), i18n.Tf("新版本 %s 已下载，请在系统弹窗中点击「更新」", u.found.Version()), u.found.Version())
 		if env.ActionRow(c, i18n.T("点击安装"), false, false).Clicked() {
-			p.installAppUpdate()
+			p.InstallAppUpdate()
 		}
 	case u.found != nil:
 		infoRow(c, i18n.T("应用更新"), i18n.Tf("有新版本 %s，当前为 %s", u.found.Version(), AppVersion()), u.found.Version())
 		if env.ActionRow(c, i18n.T("下载并安装"), false, false).Clicked() {
-			p.installAppUpdate()
+			p.InstallAppUpdate()
 		}
 	default:
 		if u.checking {
@@ -303,6 +382,11 @@ func (p *Page) phoneUpdateRows(c *ui.Context, t *ui.Theme, s model.Settings) {
 		}
 		if env.ActionRow(c, btnLabel, false, u.checking).Clicked() {
 			p.CheckAppUpdate(false, nil)
+		}
+	}
+	if u.found != nil && p.showNotes != nil {
+		if env.ActionRow(c, i18n.T("查看更新内容"), false, false).Clicked() {
+			p.showNotes()
 		}
 	}
 	if u.err != "" {

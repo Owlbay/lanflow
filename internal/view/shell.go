@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
@@ -175,6 +176,12 @@ type Shell struct {
 
 	detail     *detailReq // 「查看详情」 dialog of an error toast
 	detailOpen bool
+	// The update notes dialog (shell_update_dialog.go): whether it is
+	// open, the Markdown view's options of its notes, and what opens a
+	// link (nil: the system's browser; tests replace it).
+	updOpen bool
+	updMD   *markdown.Options
+	openURL func(url string)
 	// The long-text dialogs enlarged to the window (env.ExpandButton);
 	// kept across dialogs, as a user who wanted the room once will again.
 	detailBig, invalidBig, consentBig bool
@@ -325,6 +332,11 @@ func (s *Shell) getPage(id env.Page) pageView {
 		if s.relaunchElevatedFn != nil {
 			sp.SetRelaunchElevated(s.relaunchElevatedFn)
 		}
+		// 关于's 查看更新内容 opens the shell's update notes dialog.
+		sp.SetShowUpdateNotes(s.showUpdateNotes)
+		// A check that finds no newer version, automatic or manual, drops
+		// the found line of the update-check stamp (shell_update.go).
+		sp.SetOnUpToDate(s.forgetUpdateFound)
 		created = sp
 	default:
 		return nil
@@ -850,9 +862,25 @@ func (s *Shell) View(c *ui.Context) {
 		side.Children(func() {
 			// The strip around the window controls drags the window, as a
 			// title bar does (double-click zooms or minimizes per the system).
-			strip := ui.Box(c).Height(10).Shrink(0)
+			// A newer version found shows NEW at its end, level with the
+			// controls; the badge takes its own clicks (updateBadge). Without
+			// a drawn title bar the strip is a 10 pt gap, and NEW goes on a
+			// line of its own above the search field.
+			newVer := s.newVersion()
+			strip := ui.Row(c).Height(10).Shrink(0)
 			if bar.Height > 0 {
-				strip.Height(max(bar.Height, 52)).DragWindow().Label(i18n.T("标题栏"))
+				strip.Height(max(bar.Height, 52)).DragWindow().Label(i18n.T("标题栏")).Justify(ui.End).AlignItems(ui.Start)
+				if newVer != "" {
+					strip.Children(func() {
+						ui.Row(c).Height(bar.Height).AlignItems(ui.Center).Padding(0, 12, 0, 0).Children(func() {
+							s.updateBadge(c, newVer)
+						})
+					})
+				}
+			} else if newVer != "" {
+				ui.Row(c).Shrink(0).Justify(ui.End).Padding(0, 10, 6, 10).Children(func() {
+					s.updateBadge(c, newVer)
+				})
 			}
 			s.searchButton(c)
 			s.sidebar(c, st, vib)

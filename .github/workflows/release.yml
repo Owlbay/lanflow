@@ -49,6 +49,13 @@ jobs:
             exit 1
           fi
 
+      # mygo signs this section into the update manifest while building; a
+      # missing one would only show up after the platform builds have run.
+      - name: Require release notes in CHANGELOG.md
+        run: |
+          version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' mygo.json)"
+          scripts/check-changelog.sh "${version}"
+
       - name: Require tag to match mygo.json version
         run: |
           version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' mygo.json)"
@@ -598,6 +605,11 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      # Attached to the release before the checksums are generated, so
+      # SHA256SUMS.txt covers it: the Android app reads its update notes here.
+      - name: Write release-notes.md
+        run: src/scripts/check-changelog.sh "${GITHUB_REF_NAME#v}" > artifacts/release-notes.md
+
       # The head of the release notes: which file to download on which
       # device, then what ships besides Lanflow itself (Mihomo's GPL-3.0 and
       # its source, and the SHA-256 of the geo databases packed into every
@@ -618,6 +630,10 @@ jobs:
           apk="lanflow-${ver}-android-arm64.apk"
           dl="${repo}/releases/download/${GITHUB_REF_NAME}"
           {
+            echo "### 更新内容"
+            echo
+            cat artifacts/release-notes.md
+            echo
             echo "### 下载哪个文件"
             echo
             echo "| 设备 | 系统要求 | 下载 |"
@@ -635,7 +651,7 @@ jobs:
             echo "- 安装包没有经过 Apple / 微软签名，第一次打开会被系统拦截，放行方法见 [安装说明](${repo}#安装)。"
             echo "- Linux 也可以不用 root、装到自己的用户目录：\`curl -fsSL ${repo}/releases/latest/download/install.sh | sh\`。这样装的会在应用内自动更新；.deb / .rpm 装的不会，新版本下载后重新安装。Linux 版目前只能设置 GNOME 的系统代理，TUN 模式还不支持；托盘图标需要 AppIndicator（GNOME 要装 AppIndicator 扩展）。"
             if [ -s "artifacts/$apk" ]; then
-              echo "- 安卓版不会在应用内提示更新，新版本下载后直接覆盖安装，设置和订阅都会保留。"
+              echo "- 安卓版会在应用内提示更新，也可以下载后直接覆盖安装，设置和订阅都会保留。"
             fi
             echo "- 其余附件不用手动下载：\`.tar.gz\`、\`.delta\`、\`update-*.json\` 是已安装的桌面版自动更新和 Linux 安装脚本用的；\`SHA256SUMS.txt\` 用来[校验下载](${repo}#验证下载)。"
             echo

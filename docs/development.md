@@ -109,9 +109,10 @@ scripts/build-app.sh darwin arm64             # build/darwin-arm64/Lanflow.app �
    - `mygo.json` 的 `version`；
    - `internal/view/settings/page.go` 的 `appVersion` 常量（未打包运行时「关于」里显示的版本）；
    - 权限组件的代码或它的依赖有改动时，另把 `cmd/lanflow-helper/VERSION` 加一（CI 和发布流程都会检查；已安装的权限组件只在版本号不同时才会被替换）。
-2. 升级内核固定版本时，同步修改 `scripts/fetch-core.sh` 的 `PINNED_VERSION` 与各平台 SHA-256、`internal/app/coredl.go` 的 `pinnedCoreVersion`、`internal/app/coresums.go` 的 SHA-256，以及 `THIRD-PARTY-NOTICES.md` 里的版本号与链接（测试和 CI 会核对）。各平台的 SHA-256 取自 Mihomo 发布页的 asset digest。
-3. 提交并推送到 main，等这个提交的 CI 通过。
-4. 在这个提交上打同名 tag（`v` 加 `mygo.json` 的版本号）并推送：
+2. 在 `CHANGELOG.md` 加 `## <版本>` 一节（与改版本号放在同一个提交里），用「新增功能」「优化改进」「问题修复」分类，写给用户看。这一节会签进更新清单、显示在应用内的更新弹窗，并作为 `release-notes.md` 附件（安卓版从这里取）和发布说明的开头；没有这一节发布会失败（`scripts/check-changelog.sh <版本>` 可以本地检查）。
+3. 升级内核固定版本时，同步修改 `scripts/fetch-core.sh` 的 `PINNED_VERSION` 与各平台 SHA-256、`internal/app/coredl.go` 的 `pinnedCoreVersion`、`internal/app/coresums.go` 的 SHA-256，以及 `THIRD-PARTY-NOTICES.md` 里的版本号与链接（测试和 CI 会核对）。各平台的 SHA-256 取自 Mihomo 发布页的 asset digest。
+4. 提交并推送到 main，等这个提交的 CI 通过。
+5. 在这个提交上打同名 tag（`v` 加 `mygo.json` 的版本号）并推送：
 
    ```sh
    v="v$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' mygo.json)"

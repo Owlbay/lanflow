@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mobile"
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
@@ -589,16 +591,116 @@ func (u *fakeUpdater) Check(context.Context) (Update, error) {
 
 type fakeUpdate struct {
 	version    string
+	notes      string
 	installErr error
 	installs   int
+	midway     func() // called halfway through Install, if set
 }
 
 func (u *fakeUpdate) Version() string { return u.version }
+func (u *fakeUpdate) Notes() string   { return u.notes }
 func (u *fakeUpdate) Install(_ context.Context, progress func(done, total int64)) error {
 	u.installs++
 	progress(50, 100)
+	if u.midway != nil {
+		u.midway()
+	}
 	progress(100, 100)
 	return u.installErr
+}
+
+// TestUpdateInfoNotes checks UpdateInfo carries the found version, its
+// notes and the download state, and that 关于 offers 查看更新内容 only
+// once the shell set what it does.
+func TestUpdateInfoNotes(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	p := New(e)
+	if got := p.UpdateInfo(); got != (UpdateInfo{}) {
+		t.Fatalf("before a check: %+v", got)
+	}
+	up := &fakeUpdate{version: "0.2.0", notes: "### 新增功能\n- 更新内容弹窗"}
+	relaunched := 0
+	p.SetUpdater(&fakeUpdater{enabled: true, up: up}, func() { relaunched++ })
+	p.CheckAppUpdate(true, nil)
+	info := p.UpdateInfo()
+	if info.Version != "0.2.0" || info.Notes != up.notes || info.Installing || info.Installed {
+		t.Fatalf("after the check: %+v", info)
+	}
+
+	var mid UpdateInfo
+	up.midway = func() { mid = p.UpdateInfo() }
+	p.InstallAppUpdate()
+	if !mid.Installing || mid.Done != 50 || mid.Total != 100 || mid.Installed {
+		t.Fatalf("while downloading: %+v", mid)
+	}
+	info = p.UpdateInfo()
+	if info.Installing || !info.Installed || info.Done != 100 || info.Total != 100 || info.Err != "" || info.Version != "0.2.0" {
+		t.Fatalf("after the download: %+v", info)
+	}
+	p.RelaunchForUpdate()
+	if relaunched != 2 { // once after the install, once for the call
+		t.Fatalf("relaunched = %d", relaunched)
+	}
+
+	// A failed download keeps the version and reports the error.
+	p2 := New(e)
+	p2.SetUpdater(&fakeUpdater{enabled: true, up: &fakeUpdate{version: "0.3.0", installErr: errors.New("signature mismatch")}}, nil)
+	p2.CheckAppUpdate(true, nil)
+	p2.InstallAppUpdate()
+	if info := p2.UpdateInfo(); info.Version != "0.3.0" || info.Installed || info.Installing || !strings.Contains(info.Err, "signature mismatch") {
+		t.Fatalf("failed download: %+v", info)
+	}
+
+	// 查看更新内容 in 关于, desktop.
+	p3 := New(e)
+	p3.SetUpdater(&fakeUpdater{enabled: true, up: &fakeUpdate{version: "0.4.0"}}, nil)
+	tt := ui.NewTester(p3.View, 1000, 1600)
+	p3.CheckAppUpdate(true, nil)
+	tt.Frame()
+	if !tt.HasText("下载并重启") || tt.HasText("查看更新内容") {
+		t.Fatalf("without SetShowUpdateNotes: %q", tt.Texts())
+	}
+	shown := 0
+	p3.SetShowUpdateNotes(func() { shown++ })
+	tt.Frame()
+	if err := tt.Click("查看更新内容"); err != nil {
+		t.Fatalf("查看更新内容: %v %q", err, tt.Texts())
+	}
+	if shown != 1 {
+		t.Fatalf("shown = %d", shown)
+	}
+
+	// 查看更新内容 in 关于, Android phone.
+	mobile.SetLook(mobile.Material)
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	pe, _ := testEnv(f)
+	pe.Phone = true
+	p4 := New(pe)
+	p4.SetUpdater(&fakeUpdater{enabled: true, up: &fakeUpdate{version: "0.4.0"}}, nil)
+	phoneShown := 0
+	p4.SetShowUpdateNotes(func() { phoneShown++ })
+	tt4 := ui.NewTester(p4.View, 390, 2200)
+	if tt4.HasText("查看更新内容") {
+		t.Fatalf("phone shows 查看更新内容 before a version is found: %q", tt4.Texts())
+	}
+	p4.CheckAppUpdate(true, nil)
+	tt4.Frame()
+	if err := tt4.Click("查看更新内容"); err != nil {
+		t.Fatalf("phone 查看更新内容: %v %q", err, tt4.Texts())
+	}
+	if phoneShown != 1 {
+		t.Fatalf("phone shown = %d", phoneShown)
+	}
+}
+
+func TestReleasePageURL(t *testing.T) {
+	const want = "https://github.com/Owlbay/lanflow/releases/tag/v0.1.38"
+	for _, v := range []string{"0.1.38", "v0.1.38"} {
+		if got := ReleasePageURL(v); got != want {
+			t.Errorf("ReleasePageURL(%q) = %q, want %q", v, got, want)
+		}
+	}
 }
 
 // TestAppUpdateDisabledState checks a build without an update source shows
@@ -747,5 +849,58 @@ func scrollTo(t *testing.T, tt *ui.Tester, text string) {
 		}
 		tt.Scroll(r.X, float32(h)/2, 0, 300)
 		tt.Frame()
+	}
+}
+
+// TestAppUpdateUpToDate checks the SetOnUpToDate callback runs once for a
+// check, quiet or manual, that finds no newer version, without the page's
+// lock held, and not for a failed check or one that finds a version.
+func TestAppUpdateUpToDate(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	p := New(e)
+	fu := &fakeUpdater{enabled: true}
+	p.SetUpdater(fu, nil)
+	calls := 0
+	p.SetOnUpToDate(func() {
+		calls++
+		_ = p.UpdateInfo() // takes p.mu: deadlocks if the lock is still held
+	})
+
+	p.CheckAppUpdate(true, func(string) { t.Fatal("found without a newer version") })
+	if calls != 1 {
+		t.Fatalf("quiet up-to-date check: calls = %d", calls)
+	}
+	p.CheckAppUpdate(false, nil)
+	if calls != 2 {
+		t.Fatalf("manual up-to-date check: calls = %d", calls)
+	}
+
+	fu.err = errors.New("offline")
+	p.CheckAppUpdate(true, nil)
+	p.CheckAppUpdate(false, nil)
+	fu.err = mygo.ErrUpdatesDisabled
+	p.CheckAppUpdate(false, nil)
+	if calls != 2 {
+		t.Fatalf("failed checks must not call it: calls = %d", calls)
+	}
+	fu.err = nil
+
+	fu.up = &fakeUpdate{version: "0.2.0"}
+	p.CheckAppUpdate(true, nil)
+	p.CheckAppUpdate(false, nil)
+	if calls != 2 || p.UpdateInfo().Version != "0.2.0" {
+		t.Fatalf("a found version must not call it: calls = %d, %+v", calls, p.UpdateInfo())
+	}
+	if fu.checks != 7 {
+		t.Fatalf("checks = %d, want 7", fu.checks)
+	}
+
+	// Without a callback an up-to-date check works as before.
+	p2 := New(e)
+	p2.SetUpdater(&fakeUpdater{enabled: true}, nil)
+	p2.CheckAppUpdate(true, nil)
+	if p2.UpdateInfo().Version != "" {
+		t.Fatalf("no callback: %+v", p2.UpdateInfo())
 	}
 }

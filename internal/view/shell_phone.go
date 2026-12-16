@@ -361,8 +361,13 @@ func (s *Shell) phoneButtons(st model.Status) []mobile.BarButton {
 		}
 	}
 	set := btn(i18n.T("设置"), "settings")
-	if s.sbCap.Enabled {
-		set.Badge = "•" // HTTPS decryption runs (docs/capture.md §7.2)
+	switch {
+	case s.sbCap.Enabled:
+		// HTTPS decryption runs (docs/capture.md §7.2): the safety notice
+		// goes before a new version's.
+		set.Badge = "•"
+	case s.newVersion() != "":
+		set.Badge = "NEW" // specs/update-notes-dialog §4
 	}
 	return []mobile.BarButton{
 		btn(i18n.T("首页"), "overview"),
