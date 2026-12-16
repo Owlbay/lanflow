@@ -17,6 +17,11 @@ func init() {
 			"密钥派生参数超出允许范围":                                    "the key derivation parameters are out of range",
 			"有加密的值，但文件缺少 encryption（口令参数）":                    "there are encrypted values, but the file has no encryption block (passphrase parameters)",
 			"订阅链接应为 keychain:<id> 引用、enc:v1: 加密值或 http(s) 链接": "the subscription link should be a keychain:<id> reference, an enc:v1: encrypted value or an http(s) link",
+			// internal/syncfile/seal.go (encryption.mac), filemac.go
+			"校验码 mac 应为 64 位十六进制数":        "the mac should be 64 hexadecimal digits",
+			"同步文件没有用同步口令加密，无法确认它是否被改动。":   "The sync file is not encrypted with a sync passphrase, so whether it was changed cannot be checked.",
+			"同步文件缺少校验码，可能由旧版本写入，或校验码被删除。": "The sync file has no check code: it was written by an older version, or the code was removed.",
+			"同步文件的校验码不符，文件可能被改动过。":        "The sync file's check code does not match; the file may have been changed.",
 			// internal/app/configseal.go
 			"同步文件中没有用口令加密的链接。":          "The sync file has no links encrypted with a passphrase.",
 			"同步文件无效：%v":                 "The sync file is invalid: %v",

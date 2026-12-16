@@ -68,6 +68,7 @@ const (
 	MaxDataTotalSize = 200 << 20
 
 	dataKeyInfo   = "lanflow-data-v1"
+	manifestInfo  = "lanflow-data-manifest-v1"
 	dataCheckText = "lanflow-data-check"
 	dataKeyCheckN = 16
 	dataMagic     = "LFD1"
@@ -80,6 +81,11 @@ var (
 	ErrDataKeyMismatch     = i18n.Error("数据包的密钥与本机的同步口令不符，口令可能已在其他设备上修改。")
 	ErrDataItemDamaged     = i18n.Error("数据项已损坏，或不属于这一项。")
 	ErrDataManifestInvalid = i18n.Error("数据包清单无效。")
+	// ErrDataManifestUnsigned is a manifest without a MAC: written by an
+	// older version, or the MAC was taken out.
+	ErrDataManifestUnsigned = i18n.Error("数据包清单缺少校验码，可能由旧版本写入，或校验码被删除。")
+	// ErrDataManifestBadMAC is a manifest whose MAC does not match.
+	ErrDataManifestBadMAC = i18n.Error("数据包清单的校验码不符，清单可能被改动过。")
 )
 
 // dataManifestError is ErrDataManifestInvalid with what is wrong.
@@ -104,6 +110,10 @@ type DataManifest struct {
 	// turned off: kept, not deleted, until the user clears it.
 	Disabled bool        `json:"disabled,omitempty"`
 	Items    []DataEntry `json:"items"`
+	// MAC is hex HMAC-SHA256 of the manifest's canonical form with MAC
+	// left out, under a key derived from the data key (SignDataManifest).
+	// Older versions neither write nor read it.
+	MAC string `json:"mac,omitempty"`
 }
 
 // DataOptions are the bundle's options, the same on every device.
@@ -143,6 +153,40 @@ func DataKeyCheck(dataKey []byte) string {
 func (m DataManifest) CheckKey(dataKey []byte) error {
 	if subtle.ConstantTimeCompare([]byte(m.KeyCheck), []byte(DataKeyCheck(dataKey))) != 1 {
 		return ErrDataKeyMismatch
+	}
+	return nil
+}
+
+// manifestMAC is the MAC of m (its own MAC left out) under dataKey.
+func manifestMAC(m DataManifest, dataKey []byte) []byte {
+	k, err := hkdf.Key(sha256.New, dataKey, nil, manifestInfo, keyLen)
+	if err != nil {
+		panic("syncfile: hkdf: " + err.Error()) // only for a length over 255 hashes
+	}
+	m.MAC = ""
+	h := hmac.New(sha256.New, k)
+	h.Write(m.Encode())
+	return h.Sum(nil)
+}
+
+// SignDataManifest fills in the manifest's MAC under dataKey:
+// hex HMAC-SHA256(HKDF(dataKey, info lanflow-data-manifest-v1),
+// Encode(m with MAC "")). Sign last, after every other field is set.
+func SignDataManifest(m *DataManifest, dataKey []byte) {
+	m.MAC = hex.EncodeToString(manifestMAC(*m, dataKey))
+}
+
+// VerifyDataManifest checks the manifest's MAC under dataKey:
+// ErrDataManifestUnsigned without one, ErrDataManifestBadMAC when it does
+// not match (a field was changed, or another key). It says nothing of the
+// generation: the caller compares it with the one it has seen.
+func VerifyDataManifest(m DataManifest, dataKey []byte) error {
+	if m.MAC == "" {
+		return ErrDataManifestUnsigned
+	}
+	got, err := hex.DecodeString(m.MAC)
+	if err != nil || !hmac.Equal(got, manifestMAC(m, dataKey)) {
+		return ErrDataManifestBadMAC
 	}
 	return nil
 }
@@ -239,6 +283,9 @@ func DecodeDataManifest(b []byte) (DataManifest, error) {
 	}
 	if m.Generation < 0 {
 		return DataManifest{}, dataManifestError{i18n.T("generation 不能为负数")}
+	}
+	if m.MAC != "" && !isHexSHA256(m.MAC) {
+		return DataManifest{}, dataManifestError{i18n.T("清单的 mac 应为 64 位十六进制数")}
 	}
 	seen := make(map[DataEntry]bool, len(m.Items))
 	for i, e := range m.Items {

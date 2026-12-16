@@ -76,6 +76,14 @@ type Encryption struct {
 	Threads   int    `sync:"threads"`
 	Salt      string `sync:"salt"`  // base64, 16 bytes
 	Check     string `sync:"check"` // enc:v1: of a known text, to recognise the right passphrase
+	// Seq is the write sequence number, one more each time a device with
+	// the key writes the file with new content (filemac.go); it lets a
+	// device refuse an older file replayed over a newer one.
+	Seq int `sync:"seq,omitempty"`
+	// MAC is hex HMAC-SHA256 of the whole file with MAC left out, under a
+	// key derived from the sync key (filemac.go). Absent in files written
+	// by older versions or by a device that cannot unlock the passphrase.
+	MAC string `sync:"mac,omitempty"`
 }
 
 // Errors of sealing and opening.
@@ -135,6 +143,9 @@ func (e Encryption) Validate() error {
 	}
 	if err := checkSealedFormat(e.Check); err != nil {
 		return err
+	}
+	if e.MAC != "" && !isHexSHA256(e.MAC) {
+		return errors.New(i18n.T("校验码 mac 应为 64 位十六进制数"))
 	}
 	return nil
 }
