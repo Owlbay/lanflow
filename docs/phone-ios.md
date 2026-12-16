@@ -18,7 +18,7 @@ Lanflow.app                       主 App（MyGo 构建）：界面 + 服务层
 | Runner | `internal/platform/tunnel/iosvpn/vpn_ios.go` | `Start`：把配置交给扩展，经插件 `startVPNTunnel`；`Stop`：`stopVPNTunnel` 并等系统报告断开；系统报告断开而非 `Stop` 时经 `Exited` 报告（附 `fetchLastDisconnectError` 的原因和内核日志末尾）。同时实现 `core.ConfigStager`（热重载）和 `core.Adopter`（App 重开时 VPN 仍在运行） |
 | 插件 | `internal/platform/tunnel/iosvpn/ios/LanflowTunnelPlugin.swift` | 方法 `start` / `stop` / `status` / `message`，事件 `status`；首次 `start` 时保存 VPN 配置，系统随之请求用户允许 |
 | 扩展 | `mobile/ios/PacketTunnel/PacketTunnelProvider.swift` | 设置隧道网络（地址、全部路由、TUN 内的 DNS、IPv6 视配置而定），拿到 utun 描述符后启动内核；处理 App 消息 `stage` / `memory` / `version` |
-| 内核 | `mobile/ios/tunnelcore`（独立 Go 模块） | Mihomo v1.19.34 以库方式运行；`-buildmode=c-archive` 链进扩展 |
+| 内核 | `mobile/ios/tunnelcore`（独立 Go 模块） | Mihomo v1.19.35 以库方式运行；`-buildmode=c-archive` 链进扩展 |
 
 ### App Group 里的文件
 

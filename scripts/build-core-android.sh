@@ -37,8 +37,8 @@
 #   ANDROID_NDK_HOME the NDK
 set -euo pipefail
 
-PINNED_VERSION="v1.19.34"
-PINNED_H1="h1:+nkzw4xRehvk2ldLHMelXszd0ES1ysE/ArL92KPfQno="
+PINNED_VERSION="v1.19.35"
+PINNED_H1="h1:rXnZaSUqbnq4DJ30zrYkatcN+y25HvyuRJJHy/OJKU0="
 MIHOMO_VERSION="${MIHOMO_VERSION:-$PINNED_VERSION}"
 MIN_SDK=29 # mygo.json android.minSdk
 
