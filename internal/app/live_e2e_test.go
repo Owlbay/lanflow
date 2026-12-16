@@ -188,12 +188,10 @@ func (e *e2eEnv) newService(t *testing.T) (*Service, model.Settings) {
 		}
 	})
 	set := s.Settings()
-	set.CorePath, set.MixedPort, set.ProbeExits, set.DisableUpdateCheck = filepath.Join(e.res, "mihomo"), freePort(t), false, true
+	set.CorePath, set.ProbeExits, set.DisableUpdateCheck = filepath.Join(e.res, "mihomo"), false, true
 	set.TUN, set.Mode, set.AutoSystemProxy, set.DisconnectOnSwitch = false, model.ModeRule, false, false
 	set.DNS = e2eDNS()
-	if err := s.SaveSettings(set); err != nil {
-		t.Fatal(err)
-	}
+	saveWithFreePort(t, s, &set)
 	if subs := s.Subscriptions(); len(subs) > 0 {
 		if err := s.UseSubscription(subs[0].ID); err != nil {
 			t.Fatal(err)

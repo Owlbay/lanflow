@@ -51,10 +51,8 @@ func TestLiveSystemProxy(t *testing.T) {
 	}
 	defer s.Shutdown()
 	set := s.Settings()
-	set.CorePath, set.MixedPort, set.ProbeExits = bin, freePort(t), false
-	if err := s.SaveSettings(set); err != nil {
-		t.Fatal(err)
-	}
+	set.CorePath, set.ProbeExits = bin, false
+	saveWithFreePort(t, s, &set)
 	sub := filepath.Join(root, "sub.yaml")
 	os.WriteFile(sub, []byte("proxies:\n  - name: 直连节点\n    type: direct\nproxy-groups:\n  - name: 节点选择\n    type: select\n    proxies: [直连节点]\nrules:\n  - MATCH,节点选择\n"), 0o600)
 	if _, err := s.ImportSubscriptionFile(sub, true); err != nil {

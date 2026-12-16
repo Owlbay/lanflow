@@ -44,13 +44,10 @@ func TestLiveAggregate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Shutdown()
-	port := freePort(t)
 	set := s.Settings()
-	set.CorePath, set.MixedPort, set.ProbeExits, set.DisableUpdateCheck = filepath.Join(res, "mihomo"), port, false, true
+	set.CorePath, set.ProbeExits, set.DisableUpdateCheck = filepath.Join(res, "mihomo"), false, true
 	set.TUN, set.Mode, set.AutoSystemProxy = false, model.ModeRule, false
-	if err := s.SaveSettings(set); err != nil {
-		t.Fatal(err)
-	}
+	port := saveWithFreePort(t, s, &set)
 	localSub, err := s.ImportSubscriptionFile(local, true)
 	if err != nil {
 		t.Fatal(err)

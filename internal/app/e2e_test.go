@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/netx"
 )
@@ -51,11 +53,8 @@ func TestEndToEndRealCore(t *testing.T) {
 
 	set := s.Settings()
 	set.CorePath = bin
-	set.MixedPort = freePort(t)
 	set.ProbeExits = false
-	if err := s.SaveSettings(set); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
-	}
+	saveWithFreePort(t, s, &set)
 
 	sub := filepath.Join(root, "sub.yaml")
 	os.WriteFile(sub, []byte(`proxies:
@@ -197,6 +196,28 @@ func freePort(t *testing.T) int {
 	}
 	defer l.Close()
 	return l.Addr().(*net.TCPAddr).Port
+}
+
+// saveWithFreePort saves *set with a free mixed port and returns the port,
+// which it also leaves in set.MixedPort for the caller.
+// freePort closes its listener before SaveSettings checks the port, so a
+// parallel test or another process may take it in between; SaveSettings
+// then refuses it and a fresh port is tried, a few times at most.
+func saveWithFreePort(t *testing.T, s *Service, set *model.Settings) int {
+	t.Helper()
+	was := s.Settings().MixedPort
+	var err error
+	for range 5 {
+		set.MixedPort = freePort(t)
+		if err = s.SaveSettings(*set); err == nil {
+			return set.MixedPort
+		}
+		if err.Error() != fmt.Sprintf(i18n.T("端口 %d 已被其他程序占用（可能是另一款代理软件），已保留原端口 %d。"), set.MixedPort, was) {
+			break
+		}
+	}
+	t.Fatalf("SaveSettings: %v", err)
+	return 0
 }
 
 func e2eWait(t *testing.T, d time.Duration, what string, ok func() bool) {
