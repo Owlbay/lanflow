@@ -116,7 +116,13 @@ func WriteATrustConfig(path string, cfg model.ATrustConfig) error {
 		return err
 	}
 	head := "# " + i18n.T("澜流 aTrust 兼容配置。在「设置 › 代理 › aTrust 兼容 › 配置… › 导入…」中载入；各项含义见「复制参考配置」。") + "\n"
-	if err := os.WriteFile(path, []byte(head+string(body)), 0o600); err != nil {
+	// A symbolic link is not followed: the caller (an agent, too) names
+	// the file, and the link could point at any file of the user's. The
+	// write replaces the file whole (temporary file and rename).
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf(i18n.T("%s 是符号链接，不能写入"), filepath.Base(path))
+	}
+	if err := writeFileAtomic(path, []byte(head+string(body)), 0o600); err != nil {
 		return fmt.Errorf(i18n.T("写入 %s 失败：%v"), filepath.Base(path), err)
 	}
 	return nil

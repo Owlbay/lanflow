@@ -25,6 +25,11 @@ const (
 
 const geoBase = "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/"
 
+// DefaultSettings returns the settings of a fresh installation: what a
+// lanflow.yaml that leaves a setting out loads for it (rpc checks what an
+// agent's ApplyConfigFile would change with it).
+func DefaultSettings() model.Settings { return defaultSettings() }
+
 // defaultSettings returns the settings of a fresh installation.
 func defaultSettings() model.Settings {
 	return model.Settings{

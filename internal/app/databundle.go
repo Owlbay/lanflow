@@ -172,7 +172,7 @@ func (s *Service) dataSyncDir() (dir, target string, err error) {
 // dataKeyFor is the data key of the sync folder dir: derived from this
 // machine's sync key, when it opens lanflow.yaml's encryption block.
 func (s *Service) dataKeyFor(dir string) ([]byte, error) {
-	data, err := os.ReadFile(filepath.Join(dir, syncfile.FileName))
+	data, err := readSyncFile(filepath.Join(dir, syncfile.FileName))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			if syncfile.Look(dir).Placeholder {

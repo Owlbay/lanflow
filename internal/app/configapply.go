@@ -731,7 +731,7 @@ func (s *Service) ApplyConfigFile(path string, dryRun bool) (res model.ConfigApp
 	if fi.Size() > 8<<20 {
 		return res, errors.New(i18n.T("文件过大，不像是澜流的设置文件。"))
 	}
-	data, err := os.ReadFile(path)
+	data, err := readSyncFile(path)
 	if err != nil {
 		return res, fmt.Errorf(i18n.T("读取文件失败：%v"), err)
 	}

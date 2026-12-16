@@ -599,6 +599,10 @@ func (s *Server) callAPI(ss *session, m Method, params json.RawMessage) (any, er
 			return nil, err
 		}
 	}
+	if err := s.applyFileRefuses(ss, m.Name, args); err != nil {
+		s.audit.add(ss, m.Name, args, err)
+		return nil, err
+	}
 	if err := s.guard.check(ss, m.Name, m.Level, isHighImpact(m.Name, args), summarize(m.Name, args)); err != nil {
 		if m.Level != LevelRead {
 			s.audit.add(ss, m.Name, args, err)

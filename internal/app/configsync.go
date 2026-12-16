@@ -511,7 +511,7 @@ func (s *Service) checkSyncFile(dir, path string, snap syncfile.Snapshot, now ti
 	if unchanged && (!sameHeld || waiting) {
 		return !sameHeld
 	}
-	data, err := os.ReadFile(path)
+	data, err := readSyncFile(path)
 	if err != nil {
 		s.syncFailed(path, "", fmt.Errorf(i18n.T("读取同步文件失败：%v"), err), 0)
 		return false
@@ -818,7 +818,7 @@ func (s *Service) writeSyncFile(dir string) {
 		return
 	}
 	h := syncfile.Hash(data)
-	if old, err := os.ReadFile(path); err == nil {
+	if old, err := readSyncFile(path); err == nil {
 		if syncfile.Hash(old) == h {
 			// already there (a restart, or another machine wrote the same)
 			s.rememberHash(path, h)
@@ -1035,7 +1035,7 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 	var fileDoc syncfile.Doc
 	fileOK := false // the file is there and decodes
 	if snap.Exists {
-		fileData, err = os.ReadFile(path)
+		fileData, err = readSyncFile(path)
 		if err != nil {
 			return fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
 		}
@@ -1178,7 +1178,7 @@ func (s *Service) SyncConfigNow(direction string) (res model.ConfigSyncResult, e
 	if !snap.Exists {
 		return s.manualPushLocked(dir, path, snap)
 	}
-	fileData, err := os.ReadFile(path)
+	fileData, err := readSyncFile(path)
 	if err != nil {
 		return res, fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
 	}
@@ -1215,7 +1215,7 @@ func (s *Service) SyncConfigNow(direction string) (res model.ConfigSyncResult, e
 // manualPushLocked writes this device's config to dir/lanflow.yaml; runMu held.
 func (s *Service) manualPushLocked(dir, path string, snap syncfile.Snapshot) (model.ConfigSyncResult, error) {
 	if snap.Exists {
-		old, err := os.ReadFile(path)
+		old, err := readSyncFile(path)
 		if err != nil {
 			return model.ConfigSyncResult{}, fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
 		}
@@ -1276,7 +1276,7 @@ func (s *Service) manualPullLocked(dir, path string, snap syncfile.Snapshot) (mo
 	if !snap.Exists {
 		return model.ConfigSyncResult{}, errors.New(i18n.T("同步文件夹中还没有 lanflow.yaml，请先上传配置。"))
 	}
-	data, err := os.ReadFile(path)
+	data, err := readSyncFile(path)
 	if err != nil {
 		return model.ConfigSyncResult{}, fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
 	}
@@ -1346,7 +1346,7 @@ func (s *Service) ImportConfigFile(path, passphrase string) (res model.ConfigApp
 			return res, errors.New(i18n.T("iCloud 云盘中还没有 lanflow.yaml 配置文件。"))
 		}
 	}
-	data, err := os.ReadFile(path)
+	data, err := readSyncFile(path)
 	if err != nil {
 		return res, fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
 	}
@@ -1462,7 +1462,7 @@ func (s *Service) ResolveConfigConflict(name string, keepCopy bool) (err error) 
 	s.cs.runMu.Lock()
 	defer s.cs.runMu.Unlock()
 	copyPath := filepath.Join(dir, name)
-	data, err := os.ReadFile(copyPath)
+	data, err := readSyncFile(copyPath)
 	if err != nil {
 		return fmt.Errorf(i18n.T("读取冲突副本失败：%v"), err)
 	}
@@ -1472,7 +1472,7 @@ func (s *Service) ResolveConfigConflict(name string, keepCopy bool) (err error) 
 		if err != nil {
 			return fmt.Errorf(i18n.T("冲突副本无效：%v"), err)
 		}
-		if cur, err := os.ReadFile(path); err == nil && syncfile.Foreign(cur) {
+		if cur, err := readSyncFile(path); err == nil && syncfile.Foreign(cur) {
 			return errSyncForeign // lanflow.yaml itself must not be rewritten
 		}
 		plain, webdav := s.unsealDoc(doc)
@@ -1481,7 +1481,7 @@ func (s *Service) ResolveConfigConflict(name string, keepCopy bool) (err error) 
 		}
 		s.primeSeal(doc)
 		s.adoptWebDAVPassword(webdav)
-		cur, err := os.ReadFile(path)
+		cur, err := readSyncFile(path)
 		if err == nil {
 			if err := s.backupSyncFile(path, cur); err != nil {
 				return err
