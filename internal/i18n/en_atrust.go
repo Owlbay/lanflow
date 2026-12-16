@@ -9,7 +9,8 @@ func init() {
 			// ---- internal/app/atrustcfg.go ----
 			atrustReferenceZH: atrustReferenceEN,
 			"澜流 aTrust 兼容配置。在「设置 › 代理 › aTrust 兼容 › 配置… › 导入…」中载入；各项含义见「复制参考配置」。": "Lanflow aTrust compatibility configuration. Load it with Settings > Proxy > aTrust Compatibility > Configure… > Import…; see Copy Reference Config for what each field means.",
-			"读取 %s 失败：%v": "Failed to read %s: %v",
+			"读取 %s 失败：%v":                  "Failed to read %s: %v",
+			"%s 是符号链接，不能写入":                "%s is a symbolic link and was not written to",
 			"%s 过大（%d 字节），不像是 aTrust 配置文件": "%s is too large (%d bytes) to be an aTrust configuration file",
 			"%s 不是有效的 YAML/JSON：%v":        "%s is not valid YAML/JSON: %v",
 			"文件里没有可识别的 aTrust 配置。支持澜流的 YAML/JSON 格式，以及 JavaScript 覆写脚本（如 atrust-coexist.js）。": "The file holds no recognisable aTrust configuration. Lanflow's YAML/JSON format and a JavaScript override script (such as atrust-coexist.js) are supported.",

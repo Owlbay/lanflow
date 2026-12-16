@@ -196,3 +196,24 @@ func equalConfig(a, b model.ATrustConfig) bool {
 	return slices.Equal(a.CorpDomains, b.CorpDomains) && slices.Equal(a.DirectDomains, b.DirectDomains) &&
 		slices.Equal(a.CorpDNS, b.CorpDNS) && slices.Equal(a.ExcludeCIDRs, b.ExcludeCIDRs) && slices.Equal(a.DirectCIDRs, b.DirectCIDRs)
 }
+
+// TestATrustExportDoesNotFollowLinks: the export names its file (an agent
+// may too); a symbolic link there is refused, and what it points at is
+// left alone.
+func TestATrustExportDoesNotFollowLinks(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "profile")
+	if err := os.WriteFile(target, []byte("keep me\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "atrust.yaml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("no symbolic links here:", err)
+	}
+	if err := WriteATrustConfig(link, model.ATrustConfig{CorpDomains: []string{"corp.example.com"}}); err == nil {
+		t.Fatal("wrote through a symbolic link")
+	}
+	if b, _ := os.ReadFile(target); string(b) != "keep me\n" {
+		t.Fatalf("the link's target changed: %q", b)
+	}
+}

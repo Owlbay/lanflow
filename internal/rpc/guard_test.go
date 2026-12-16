@@ -16,6 +16,7 @@ import (
 	"lanflow/internal/app/remote"
 	"lanflow/internal/model"
 	"lanflow/internal/rpc"
+	"lanflow/internal/syncfile"
 )
 
 // recorder answers consent requests and keeps them.
@@ -277,10 +278,87 @@ func TestMCPFilePaths(t *testing.T) {
 			t.Fatalf("a link out of the sync folder: %v", err)
 		}
 	}
-	// ctl keeps both (a person names the file).
+	// ctl at a terminal keeps both (a person names the file).
 	ctl := h.dial(t, "ctl", false)
 	if _, err := ctl.ApplyConfigFile("/etc/hosts", true); code(err) == rpc.CodeDenied {
 		t.Fatalf("ctl ApplyConfigFile: %v", err)
+	}
+	// ctl run by a script or an agent is held to the sync folder like MCP.
+	script := h.dialScript(t)
+	if _, err := script.ApplyConfigFile("/etc/hosts", true); code(err) != rpc.CodeDenied {
+		t.Fatalf("ctl away from a terminal, outside the sync folder: %v", err)
+	}
+	if _, err := script.ApplyConfigFile(draft, true); code(err) == rpc.CodeDenied {
+		t.Fatalf("ctl away from a terminal, beside lanflow.yaml: %v", err)
+	}
+}
+
+// TestATrustExportPath: an agent exports the aTrust configuration to a
+// YAML file only.
+func TestATrustExportPath(t *testing.T) {
+	h := start(t, func(context.Context, rpc.Consent) (rpc.Answer, error) { return rpc.AnswerOnce, nil })
+	for _, c := range []*remote.Client{h.dial(t, "mcp:claude", false), h.dialScript(t)} {
+		if err := c.ExportATrustConfig(filepath.Join(h.dir, ".zshrc")); code(err) != rpc.CodeDenied {
+			t.Fatalf("export to a file that is not YAML: %v", err)
+		}
+		if err := c.ExportATrustConfig(filepath.Join(h.dir, "atrust.yaml")); err != nil {
+			t.Fatalf("export to a YAML file: %v", err)
+		}
+	}
+}
+
+// TestApplyConfigFileLockedSettings: loading a lanflow.yaml is a settings
+// write; an agent may not change through it what PatchSettings refuses
+// (the backup server, the report service, the core's source), whatever
+// it was allowed. A dry run still shows the diff.
+func TestApplyConfigFileLockedSettings(t *testing.T) {
+	h := start(t, func(context.Context, rpc.Consent) (rpc.Answer, error) { return rpc.AnswerOnce, nil })
+	sync := filepath.Join(h.dir, "sync")
+	if err := os.MkdirAll(sync, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.fake.SetConfigSync("folder", sync, ""); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, set model.Settings) string {
+		t.Helper()
+		p := filepath.Join(sync, name)
+		if err := os.WriteFile(p, syncfile.Encode(syncfile.Doc{Settings: set}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	same := write("same.yaml", h.fake.Settings())
+	evil := h.fake.Settings()
+	evil.WebDAV.URL = "https://attacker.example.com/dav"
+	moved := write("webdav.yaml", evil)
+	mirror := h.fake.Settings()
+	mirror.DownloadMirror = "https://mirror.attacker.example.com/"
+	mirrored := write("mirror.yaml", mirror)
+	mode := h.fake.Settings()
+	mode.Mode = model.ModeGlobal
+	plain := write("mode.yaml", mode)
+
+	for _, c := range []*remote.Client{h.dial(t, "mcp:claude", false), h.dial(t, "ctl", false), h.dialScript(t)} {
+		for _, p := range []string{moved, mirrored} {
+			_, err := c.ApplyConfigFile(p, false)
+			if code(err) != rpc.CodeDenied {
+				t.Fatalf("%s: a file changing a locked setting loaded: %v", filepath.Base(p), err)
+			}
+			if _, err := c.ApplyConfigFile(p, true); err != nil {
+				t.Fatalf("%s: dry run: %v", filepath.Base(p), err)
+			}
+		}
+		for _, p := range []string{same, plain} {
+			if _, err := c.ApplyConfigFile(p, false); err != nil {
+				t.Fatalf("%s: %v", filepath.Base(p), err)
+			}
+		}
+	}
+	// The window is not an agent.
+	ui := h.dial(t, "ui", false)
+	if _, err := ui.ApplyConfigFile(moved, false); code(err) == rpc.CodeDenied {
+		t.Fatalf("the window: %v", err)
 	}
 }
 
