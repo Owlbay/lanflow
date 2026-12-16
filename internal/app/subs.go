@@ -492,6 +492,11 @@ func (s *Service) updateSubClaimed(id string) (claimed bool, err error) {
 	}
 	defer s.endUpdating(id)
 	err = s.updateOne(sub)
+	if err == nil {
+		// it has new content: no longer waiting for the data bundle's
+		// (specs/sync-use-saved-content, decision 7)
+		s.endContentWait(id)
+	}
 	s.refreshStore(TopicSubs)
 	return true, err
 }
@@ -815,8 +820,8 @@ func (s *Service) runAutoUpdates() {
 		}
 	}
 	for _, sub := range ordered {
-		if sub.AutoUpdateHours <= 0 {
-			continue
+		if sub.AutoUpdateHours <= 0 || s.contentWaiting(sub.ID) {
+			continue // off, or waiting for its content from the data bundle
 		}
 		interval := time.Duration(sub.AutoUpdateHours) * time.Hour
 		if now.Sub(sub.UpdatedAt) < interval {

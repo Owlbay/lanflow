@@ -23,7 +23,9 @@
 | `local` | 订阅 ID | 本地文件订阅的元数据、内容和旧式覆写；`FilePath` 置空（在其他设备上显示为「来自其他设备」） |
 | `aggregate` | 订阅 ID | 聚合订阅的元数据和 `AggregateSpec` |
 | `template` | 模板 ID | 一个聚合模板 |
-| `content` | 订阅 ID | 链接订阅已下载的内容；仅当 manifest 的 `options.includeContent` 为真时才有（默认不带） |
+| `content` | 订阅 ID | 链接订阅已下载的内容；仅当 manifest 的 `options.includeContent` 为真时才有。设置页的「包含链接订阅的已下载内容」默认勾选；手机的「数据包」页也有同一个开关，同样默认勾选。后台持续同步只在已有 manifest 时工作，并沿用它的 `options.includeContent`；**后台不会自动写第一份 manifest**，要在某台设备上执行一次「迁移数据到 iCloud / 同步文件夹」（写入前会列出计划，由用户确认）（已写着 `false` 的不会被自动改成 `true`，需在设置页勾选后再迁移一次）。
+
+新设备开启同步并解锁同步口令后（前提是已有某台设备执行过迁移、同步文件夹里有 manifest），从配置同步来的新链接订阅如果在 manifest 里有 `content` 项，就不立即下载，而是等数据包把内容写入后直接使用：订阅的更新时间取该项的 `modifiedAt`，之后按订阅自己的自动更新周期再更新（保存的内容没过期就不下载）。解锁后 10 分钟仍没写入（冲突待选、文件未从 iCloud 下载完、同步出错）才照旧下载；手动点「更新」不受影响。manifest 里没有该订阅的 `content` 时也照旧立即下载。 |
 
 manifest 只记录 `format`（`lanflow-data`）、`v`（1）、`generation`、`keyCheck`、`options`、`writtenAt`、`device`（仅展示）和每项的 `kind`、`id`、`fileSha256`、`mac`、`size`、`modifiedAt`。删除用墓碑（`deleted: true`）表示，保留 30 天。manifest 是提交点：读取方只信任 `fileSha256` 与文件一致的项。
 

@@ -38,7 +38,7 @@ import (
 // the files back and records the new base.
 //
 // Lock order: dbs.runMu → opMu → (the rest, see configsync.go); dbs.mu
-// is a leaf.
+// and dbs.waitMu are leaves.
 
 const (
 	dataDirName      = "data"
@@ -67,6 +67,14 @@ type dataBundleState struct {
 	// failLocal (tests) is called before each local change of an apply;
 	// an error fails the apply there.
 	failLocal func(kind, id string) error
+
+	// Link subscriptions that arrived through lanflow.yaml and wait for
+	// their content from the bundle instead of being downloaded
+	// (specs/sync-use-saved-content §2, "waiting for content" below).
+	// waitMu is a leaf.
+	waitMu   sync.Mutex
+	waits    map[string]time.Time // subscription ID → when its clock started (zero = locked: not started)
+	waitLoop bool                 // contentWaitLoop runs
 }
 
 // dataPlanRec is a plan waiting for its apply.
@@ -99,6 +107,7 @@ type bundleStore interface {
 	BundleItems(includeContent bool) ([]profile.BundleItem, error)
 	ApplyBundleItem(it profile.BundleItem, newID string) error
 	DeleteBundleItem(kind, id string) error
+	SetSubscriptionUpdatedAt(id string, t time.Time) error
 }
 
 func (s *Service) bundleStore() (bundleStore, error) {
@@ -208,7 +217,9 @@ func collectLocal(bs bundleStore, includeContent bool, macKey []byte) (map[strin
 }
 
 // dataSnapshot collects both sides of the sync folder dir and the base.
-func (s *Service) dataSnapshot(dir string, includeContent bool) (*dataSnap, error) {
+// Content is included when includeContent or the folder's manifest says
+// so; firstContent is the option when the folder has no manifest yet.
+func (s *Service) dataSnapshot(dir string, includeContent, firstContent bool) (*dataSnap, error) {
 	bs, err := s.bundleStore()
 	if err != nil {
 		return nil, err
@@ -222,7 +233,7 @@ func (s *Service) dataSnapshot(dir string, includeContent bool) (*dataSnap, erro
 		return nil, err
 	}
 	// The option is the bundle's: once on, every device carries content.
-	snap.includeContent = includeContent || snap.manifest.Options.IncludeContent
+	snap.includeContent = includeContent || snap.manifest.Options.IncludeContent || (!snap.hasManifest && firstContent)
 	if snap.local, snap.localSide, err = collectLocal(bs, snap.includeContent, key); err != nil {
 		return nil, err
 	}
@@ -474,7 +485,7 @@ func (s *Service) DataBundlePlan(includeContent bool) (plan model.DataPlan, err 
 	if err != nil {
 		return plan, err
 	}
-	snap, err := s.dataSnapshot(dir, includeContent)
+	snap, err := s.dataSnapshot(dir, includeContent, false)
 	if err != nil {
 		return plan, err
 	}
@@ -549,10 +560,15 @@ type dataApplier struct {
 	taken  map[string]bool    // subscription IDs in use (for copies)
 	tpls   map[string]bool    // template IDs in use (for copies)
 	touch  map[string]bool    // subscription IDs changed here
+
+	// contentAt is the folder's link subscription content written here:
+	// subscription ID → the item's modifiedAt in the manifest.
+	contentAt map[string]time.Time
 }
 
 func (s *Service) newApplier(bs bundleStore, local map[string]profile.BundleItem, others ...map[string]syncfile.DataSide) *dataApplier {
-	a := &dataApplier{s: s, bs: bs, local: local, base: map[string]*string{}, taken: map[string]bool{}, tpls: map[string]bool{}, touch: map[string]bool{}}
+	a := &dataApplier{s: s, bs: bs, local: local, base: map[string]*string{}, taken: map[string]bool{}, tpls: map[string]bool{}, touch: map[string]bool{},
+		contentAt: map[string]time.Time{}}
 	for _, sub := range s.d.store.List() {
 		a.taken[sub.ID] = true
 	}
@@ -772,7 +788,7 @@ func (s *Service) DataBundleApply(planID string, choices map[string]string) (res
 		s.dropDataPlan(planID)
 		return res, ErrDataPlanStale
 	}
-	snap, err := s.dataSnapshot(rec.dir, rec.includeContent)
+	snap, err := s.dataSnapshot(rec.dir, rec.includeContent, false)
 	if err != nil {
 		return res, err
 	}
@@ -792,20 +808,73 @@ func (s *Service) DataBundleApply(planID string, choices map[string]string) (res
 		return a.res, err
 	}
 
+	if err := a.applySync(snap); err != nil {
+		return a.res, err
+	}
+	a.useContent()
+	return a.res, nil
+}
+
+// applySync makes the local changes and writes the folder under opMu.
+func (a *dataApplier) applySync(snap *dataSnap) error {
+	s := a.s
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	undo, err := a.applyLocal()
 	if err != nil {
 		s.refreshStore(TopicSubs)
-		return a.res, fmt.Errorf(i18n.T("应用到本机失败，已恢复原状：%w"), err)
+		return fmt.Errorf(i18n.T("应用到本机失败，已恢复原状：%w"), err)
 	}
 	if err := a.writeRemote(snap); err != nil {
 		undo()
 		s.refreshStore(TopicSubs)
-		return a.res, err
+		return err
 	}
+	a.stampContent()
 	a.afterLocal()
-	return a.res, nil
+	return nil
+}
+
+// stampContent gives each link subscription whose content was written
+// from the folder the time that content was saved (its modifiedAt; never
+// moving UpdatedAt back) and ends its wait for the content. opMu held.
+func (a *dataApplier) stampContent() {
+	for id, at := range a.contentAt {
+		if err := a.bs.SetSubscriptionUpdatedAt(id, at); err != nil {
+			a.s.alog.Warnf("data bundle: content %s: set its update time: %v", id, err)
+		}
+		a.s.endContentWait(id)
+	}
+}
+
+// useContent makes the first link subscription whose content was written
+// from the folder the current one when this machine has none, as
+// downloadSynced does (in the background: UseSubscription may start the
+// core). The current one was reloaded by afterLocal.
+func (a *dataApplier) useContent() {
+	if len(a.contentAt) == 0 {
+		return
+	}
+	if _, ok := a.s.d.store.Current(); ok {
+		return
+	}
+	ids := dataSortedKeys(a.contentAt)
+	s := a.s
+	s.goBackground(func() {
+		for _, id := range ids {
+			if _, ok := s.d.store.Current(); ok {
+				return
+			}
+			if _, ok := s.d.store.Get(id); !ok {
+				continue
+			}
+			if err := s.UseSubscription(id); err != nil {
+				s.alog.Warnf("data bundle: use %s: %v", id, err)
+				continue
+			}
+			return
+		}
+	})
 }
 
 // planSync plans one item of a data bundle sync with choice c.
@@ -852,6 +921,9 @@ func (a *dataApplier) planSync(snap *dataSnap, it syncfile.DataPlanItem, c syncf
 		}
 		a.useItem(it.Kind, it.ID, snap.remote[key].plain, false)
 		a.setBase(key, it.Remote.MAC)
+		if it.Kind == syncfile.DataContent {
+			a.contentAt[it.ID] = snap.remote[key].entry.ModifiedAt
+		}
 	case c == syncfile.DataUseRemote:
 		if why := a.guardDelete(it.Kind, it.ID); why != "" {
 			skip(why)
@@ -989,4 +1061,173 @@ func (a *dataApplier) writeRemote(snap *dataSnap) error {
 		a.res.Errors = append(a.res.Errors, fmt.Sprintf(i18n.T("保存同步状态失败：%v"), err))
 	}
 	return nil
+}
+
+// ---- waiting for content ----
+
+// A link subscription that arrives through lanflow.yaml is downloaded at
+// once (downloadSynced), unless the folder's manifest has its content, or
+// the folder has data/ whose manifest cannot be read yet: then it waits
+// for that content (specs/sync-use-saved-content §2, decision 6). The
+// automatic update skips it meanwhile. The wait ends when the content is
+// written here (stampContent), when an update of the subscription
+// succeeds (updateSubClaimed), when the subscription is deleted, or when
+// it has not been written contentWaitMax after this machine could open
+// the bundle: then the subscription is downloaded after all. While this
+// machine is locked the wait goes on, and its clock starts at the unlock.
+// The waits live in memory only.
+
+const (
+	contentWaitMax  = 10 * time.Minute
+	contentWaitPoll = 15 * time.Second
+)
+
+// bundleContentIDs is the set of link subscriptions whose content the
+// manifest of sync folder dir has (not deleted). The manifest is plain
+// metadata: no key is needed. None (nil) without a folder, when the
+// folder has no data/, or when the bundle is disabled. unread says the
+// folder has data/ but its manifest cannot be read yet (not there, an
+// iCloud placeholder, or still downloading): any new link may have its
+// content there, so every one waits, ended by contentWaitMax at the
+// latest (specs/sync-use-saved-content, decision 6). Reading the
+// manifest asks iCloud to download the files of data/ not downloaded
+// yet (dataReadFile).
+func (s *Service) bundleContentIDs(dir string) (ids map[string]bool, unread bool) {
+	if dir == "" {
+		return nil, false
+	}
+	dataDir := filepath.Join(dir, dataDirName)
+	raw, err := s.dataReadFile(filepath.Join(dataDir, dataManifestName))
+	if err != nil {
+		fi, serr := os.Stat(dataDir)
+		return nil, serr == nil && fi.IsDir()
+	}
+	m, err := syncfile.DecodeDataManifest(raw)
+	if err != nil || m.Disabled {
+		return nil, false
+	}
+	for _, e := range m.Items {
+		if e.Kind != syncfile.DataContent || e.Deleted {
+			continue
+		}
+		if ids == nil {
+			ids = map[string]bool{}
+		}
+		ids[e.ID] = true
+	}
+	return ids, false
+}
+
+// syncUnlocked reports whether this machine can open the data bundle as
+// far as it knows: not while the sync file is sealed and this machine has
+// no key for it, nor before the file's encryption is known. With sync
+// off there is nothing to wait for.
+func (s *Service) syncUnlocked() bool {
+	if !s.syncActive() {
+		return true
+	}
+	ss := &s.cs.seal
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	return ss.primed && (ss.header == nil || ss.key != nil)
+}
+
+// waitContent records that subscription id waits for its content from
+// the data bundle, starting the loop that ends overdue waits.
+func (s *Service) waitContent(id string) {
+	var start time.Time
+	if s.syncUnlocked() {
+		start = s.d.now()
+	}
+	s.dbs.waitMu.Lock()
+	if s.dbs.waits == nil {
+		s.dbs.waits = map[string]time.Time{}
+	}
+	s.dbs.waits[id] = start
+	run := !s.dbs.waitLoop
+	s.dbs.waitLoop = true
+	s.dbs.waitMu.Unlock()
+	s.alog.Infof("config sync: subscription %s waits for its content from the data bundle", id)
+	if run {
+		s.goBackground(s.contentWaitLoop)
+	}
+}
+
+// endContentWait ends subscription id's wait, if it has one.
+func (s *Service) endContentWait(id string) {
+	s.dbs.waitMu.Lock()
+	delete(s.dbs.waits, id)
+	s.dbs.waitMu.Unlock()
+}
+
+// contentWaiting reports whether subscription id waits for its content.
+func (s *Service) contentWaiting(id string) bool {
+	s.dbs.waitMu.Lock()
+	defer s.dbs.waitMu.Unlock()
+	_, ok := s.dbs.waits[id]
+	return ok
+}
+
+// contentWaitLoop checks the waits every contentWaitPoll until none is left.
+func (s *Service) contentWaitLoop() {
+	t := time.NewTicker(contentWaitPoll)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.rootCtx.Done():
+			s.dbs.waitMu.Lock()
+			s.dbs.waitLoop = false
+			s.dbs.waitMu.Unlock()
+			return
+		case <-t.C:
+			if !s.checkContentWaits() {
+				return
+			}
+		}
+	}
+}
+
+// checkContentWaits ends the waits of deleted subscriptions, starts the
+// clock of those waiting since before the unlock, and downloads those
+// waiting longer than contentWaitMax since. It reports whether any wait
+// is left; when none is, the loop is marked stopped.
+func (s *Service) checkContentWaits() bool {
+	now := s.d.now()
+	unlocked := s.syncUnlocked()
+	s.dbs.waitMu.Lock()
+	ids := dataSortedKeys(s.dbs.waits)
+	s.dbs.waitMu.Unlock()
+	gone := map[string]bool{}
+	for _, id := range ids {
+		if _, ok := s.d.store.Get(id); !ok {
+			gone[id] = true
+		}
+	}
+	var due []string
+	s.dbs.waitMu.Lock()
+	for _, id := range ids {
+		start, ok := s.dbs.waits[id]
+		switch {
+		case !ok:
+		case gone[id]:
+			delete(s.dbs.waits, id)
+		case !unlocked:
+			s.dbs.waits[id] = time.Time{} // locked again: the clock starts at the next unlock
+		case start.IsZero():
+			s.dbs.waits[id] = now
+		case now.Sub(start) >= contentWaitMax:
+			delete(s.dbs.waits, id)
+			due = append(due, id)
+		}
+	}
+	left := len(s.dbs.waits) > 0
+	if !left {
+		s.dbs.waitLoop = false
+	}
+	s.dbs.waitMu.Unlock()
+	for _, id := range due {
+		s.alog.Warnf("config sync: the content of subscription %s did not arrive from the data bundle; downloading it", id)
+		s.goBackground(func() { s.downloadSynced(id) })
+	}
+	return left
 }

@@ -1050,7 +1050,7 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 			return fmt.Errorf(i18n.T("同步文件无效，无法使用：%v"), derr)
 		case choice == model.SyncUseFile:
 			plain, webdav := s.unsealDoc(fileDoc)
-			if _, err := s.applyDoc(plain, false); err != nil {
+			if _, err := s.applyDocIn(plain, false, target); err != nil {
 				return fmt.Errorf(i18n.T("同步文件中的配置未能加载：%v"), err)
 			}
 			s.adoptWebDAVPassword(webdav)
@@ -1698,7 +1698,9 @@ func (s *Service) dataSyncPlan() (*dataPlanRec, syncfile.DataManifest, error) {
 	if err != nil {
 		return nil, syncfile.DataManifest{}, err
 	}
-	snap, err := s.dataSnapshot(dir, false)
+	// The folder's manifest decides whether content is included; the
+	// first one written here includes it (specs/sync-use-saved-content §1).
+	snap, err := s.dataSnapshot(dir, false, true)
 	if err != nil {
 		return nil, syncfile.DataManifest{}, err
 	}

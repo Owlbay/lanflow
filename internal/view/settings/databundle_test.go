@@ -152,3 +152,15 @@ func TestDataBundleExportDialog(t *testing.T) {
 }
 
 func appErrNeedsPassphrase() error { return app.ErrDataNeedsPassphrase }
+
+// TestDataBundleContentDefault: 包含链接订阅的已下载内容 starts ticked.
+func TestDataBundleContentDefault(t *testing.T) {
+	_, p, tt := dataTestPage(t)
+	tt.Frame()
+	if !p.sync.data.includeContent {
+		t.Fatal("includeContent should default to true")
+	}
+	if !tt.HasText("包含链接订阅的已下载内容") {
+		t.Fatalf("checkbox missing: %q", tt.Texts())
+	}
+}

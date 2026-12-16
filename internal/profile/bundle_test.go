@@ -257,3 +257,44 @@ func TestBundleScriptOverrideKeepsType(t *testing.T) {
 		t.Fatalf("copy override = %+v, %v; want the script with type %q", o, ok, model.OverrideJS)
 	}
 }
+
+// SetSubscriptionUpdatedAt only moves UpdatedAt forward
+// (specs/sync-use-saved-content §3), and survives a reopen.
+func TestBundleSetSubscriptionUpdatedAt(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+	if _, err := s.Put(model.Subscription{ID: "c3", Name: "链接", Source: "url", URL: "https://y/sub", UpdatedAt: t0}); err != nil {
+		t.Fatal(err)
+	}
+	at := func() time.Time { sub, _ := s.Get("c3"); return sub.UpdatedAt }
+
+	for _, older := range []time.Time{t0.Add(-time.Hour), t0, {}} {
+		if err := s.SetSubscriptionUpdatedAt("c3", older); err != nil {
+			t.Fatal(err)
+		}
+		if !at().Equal(t0) {
+			t.Fatalf("set to %v: UpdatedAt moved to %v", older, at())
+		}
+	}
+	later := t0.Add(6 * time.Hour)
+	if err := s.SetSubscriptionUpdatedAt("c3", later); err != nil {
+		t.Fatal(err)
+	}
+	if !at().Equal(later) {
+		t.Fatalf("UpdatedAt = %v, want %v", at(), later)
+	}
+	if err := s.SetSubscriptionUpdatedAt("nope", later); err == nil {
+		t.Fatal("an unknown subscription is not an error")
+	}
+	re, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sub, _ := re.Get("c3"); !sub.UpdatedAt.Equal(later) {
+		t.Fatalf("after reopening: %v", sub.UpdatedAt)
+	}
+}

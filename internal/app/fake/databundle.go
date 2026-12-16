@@ -21,6 +21,7 @@ type DataBundleTest struct {
 	Calls      []string            // "plan", "apply", "export", "import-plan", "import-apply"
 	Choices    []map[string]string // the choices both applies received
 	Exports    []string            // paths passed to ExportLanflowPack
+	Include    []bool              // the includeContent each DataBundlePlan received
 }
 
 // DataBundle is the fake's DataBundleTest (guarded by the fake's lock:
@@ -49,6 +50,14 @@ func (f *Fake) DataBundleChoices() []map[string]string {
 		out = append(out, maps.Clone(c))
 	}
 	return out
+}
+
+// DataBundleIncludes returns a copy of the includeContent values the
+// plans received, read under the fake's lock.
+func (f *Fake) DataBundleIncludes() []bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.dataTestLocked().Include)
 }
 
 func (f *Fake) dataTestLocked() *DataBundleTest {
@@ -81,6 +90,7 @@ func (f *Fake) DataBundlePlan(includeContent bool) (model.DataPlan, error) {
 	err := f.do(func() error {
 		t := f.dataTestLocked()
 		t.Calls = append(t.Calls, "plan")
+		t.Include = append(t.Include, includeContent)
 		if t.PlanErr != nil {
 			return t.PlanErr
 		}

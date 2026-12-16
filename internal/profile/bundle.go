@@ -262,6 +262,34 @@ func (s *store) bundleTarget(sub model.Subscription, id string, asCopy bool) mod
 
 func copyName(name string) string { return fmt.Sprintf(i18n.T("%s（副本）"), name) }
 
+// setSubscriptionUpdatedAt moves subscription id's UpdatedAt forward to t
+// (specs/sync-use-saved-content §3): content written from the data bundle
+// was saved at t on another device. A time that is not later than the one
+// stored (or zero) changes nothing.
+func (s *Store) setSubscriptionUpdatedAt(id string, t time.Time) error {
+	st := s.s
+	if !validID(id) {
+		return fmt.Errorf(i18n.T("订阅 ID 无效：%q"), id)
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	i := st.find(id)
+	if i < 0 {
+		return fmt.Errorf(i18n.T("订阅不存在（%s），可能已被删除"), id)
+	}
+	e := &st.index.Subscriptions[i]
+	if t.IsZero() || !t.After(e.UpdatedAt) {
+		return nil
+	}
+	old := e.UpdatedAt
+	e.UpdatedAt = t
+	if err := st.saveIndex(); err != nil {
+		e.UpdatedAt = old
+		return err
+	}
+	return nil
+}
+
 // DeleteBundleItem removes a data item: a subscription with its content and
 // override, a template, or only the downloaded content. An item that is not
 // there is not an error.
