@@ -82,6 +82,7 @@ jobs:
             echo "- [ ] \`mobile/ios/tunnelcore\`：\`go get github.com/metacubex/mihomo@$latest\`；\`internal/platform/tunnel/iosvpn/iosvpn.go\`：\`CoreVersion\`"
             echo "- [ ] \`THIRD-PARTY-NOTICES.md\`、\`docs/\` 中的版本号与源码链接；LICENSE 是否有变化"
             echo "- [ ] \`internal/app/coresums_test.go\` 中「非固定版本」样例不要与新版本相同"
+            echo "- [ ] \`CHANGELOG.md\`：在下一个版本的「优化改进」里写上内核升级和对用户有影响的变化（发版要求有这一节，内容会显示在更新弹窗里）"
             echo
             echo "## 发布说明"
             echo
