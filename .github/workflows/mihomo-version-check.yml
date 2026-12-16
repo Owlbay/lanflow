@@ -1,0 +1,102 @@
+name: Mihomo version check
+
+# Once a day, compare the pinned Mihomo core (PINNED_VERSION in
+# scripts/fetch-core.sh) with the latest stable release of MetaCubeX/mihomo.
+# When a newer one is out, open an issue for it, once per version: an issue
+# whose title names that version, open or closed, is never opened again.
+
+on:
+  schedule:
+    - cron: "17 1 * * *" # 01:17 UTC, 09:17 in China
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: mihomo-version-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check for a new Mihomo release
+    # Forks (e.g. the upstream-sync mirror) must not open issues.
+    if: github.repository == 'Owlbay/lanflow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/fetch-core.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Compare with the latest release and open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          pinned="$(sed -n 's/^PINNED_VERSION="\([^"]*\)".*/\1/p' scripts/fetch-core.sh)"
+          [ -n "$pinned" ] || { echo "::error::cannot read PINNED_VERSION from scripts/fetch-core.sh"; exit 1; }
+
+          # releases/latest skips prereleases and drafts (the rolling Alpha
+          # build is a prerelease).
+          release="$(gh api repos/MetaCubeX/mihomo/releases/latest)"
+          latest="$(jq -r .tag_name <<<"$release")"
+          url="$(jq -r .html_url <<<"$release")"
+          published="$(jq -r .published_at <<<"$release")"
+          echo "pinned: $pinned, latest: $latest ($published)"
+
+          if ! [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::warning::unexpected tag $latest; nothing to do"
+            exit 0
+          fi
+          newest="$(printf '%s\n%s\n' "${pinned#v}" "${latest#v}" | sort -V | tail -1)"
+          if [ "$latest" = "$pinned" ] || [ "$newest" != "${latest#v}" ]; then
+            echo "Pinned $pinned is up to date."
+            exit 0
+          fi
+
+          title="Mihomo 内核新版本 $latest 已发布（当前固定 $pinned）"
+          # One issue per version, open or closed: search titles for the tag.
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --search "\"Mihomo 内核新版本 $latest\" in:title" --json number,url --jq '.[0].url // empty')"
+          if [ -n "$existing" ]; then
+            echo "An issue for $latest already exists: $existing"
+            exit 0
+          fi
+
+          notes="$(jq -r '.body // ""' <<<"$release")"
+          body_file="$(mktemp)"
+          {
+            echo "MetaCubeX/mihomo 发布了 **$latest**（$published），澜流当前固定的是 **$pinned**。"
+            echo
+            echo "- 发布页：$url"
+            echo "- 完整对比：https://github.com/MetaCubeX/mihomo/compare/$pinned...$latest"
+            echo
+            echo "## 升级要改的地方"
+            echo
+            echo "- [ ] \`scripts/fetch-core.sh\`：\`PINNED_VERSION\` 与各平台安装包 SHA-256（发布页 asset digest）"
+            echo "- [ ] \`internal/app/coresums.go\`：同一组 SHA-256；\`internal/app/coredl.go\`：\`pinnedCoreVersion\`"
+            echo "- [ ] \`scripts/build-core-android.sh\`：\`PINNED_VERSION\` 与 \`PINNED_H1\`"
+            echo "- [ ] \`mobile/ios/tunnelcore\`：\`go get github.com/metacubex/mihomo@$latest\`；\`internal/platform/tunnel/iosvpn/iosvpn.go\`：\`CoreVersion\`"
+            echo "- [ ] \`THIRD-PARTY-NOTICES.md\`、\`docs/\` 中的版本号与源码链接；LICENSE 是否有变化"
+            echo "- [ ] \`internal/app/coresums_test.go\` 中「非固定版本」样例不要与新版本相同"
+            echo "- [ ] \`CHANGELOG.md\`：在下一个版本的「优化改进」里写上内核升级和对用户有影响的变化（发版要求有这一节，内容会显示在更新弹窗里）"
+            echo
+            echo "## 发布说明"
+            echo
+            # In a code block: the notes' "@user" and "#123" (upstream's)
+            # must not mention people or link to this repository's issues.
+            echo "<details><summary>展开</summary>"
+            echo
+            echo '~~~~text'
+            printf '%s\n' "$notes" | tr -d '\r' | sed 's/^~~~~/ ~~~~/'
+            echo '~~~~'
+            echo
+            echo "</details>"
+            echo
+            echo "_由 \`.github/workflows/mihomo-version-check.yml\` 自动创建。_"
+          } >"$body_file"
+
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body_file" --label dependencies
