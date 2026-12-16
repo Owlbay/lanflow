@@ -162,8 +162,11 @@ func New(e *env.Env) *Page {
 		upd = newAndroidUpdater(e.API)
 		relaunch = nil
 	}
-	return &Page{e: e, upd: upd, relaunch: relaunch,
+	p := &Page{e: e, upd: upd, relaunch: relaunch,
 		formsStale: env.Watch(e.API, app.TopicSettings)}
+	// 包含链接订阅的已下载内容 starts ticked (specs/sync-use-saved-content).
+	p.sync.data.includeContent = true
+	return p
 }
 
 // SetRelaunchElevated sets the callback that restarts Lanflow with

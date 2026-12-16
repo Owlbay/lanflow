@@ -120,6 +120,12 @@ func (s *Store) ApplyBundleItem(it BundleItem, newID string) error {
 // DeleteBundleItem removes a data item.
 func (s *Store) DeleteBundleItem(kind, id string) error { return s.deleteBundleItem(kind, id) }
 
+// SetSubscriptionUpdatedAt moves a subscription's UpdatedAt forward to t
+// (never back): the time content written from the data bundle was saved.
+func (s *Store) SetSubscriptionUpdatedAt(id string, t time.Time) error {
+	return s.setSubscriptionUpdatedAt(id, t)
+}
+
 // ---- download ----
 
 // Fetched is a downloaded subscription.

@@ -122,3 +122,30 @@ func TestDataBundlePhoneImportPassphrase(t *testing.T) {
 }
 
 func range3(s ...string) []string { return s }
+
+// TestDataBundlePhoneContentDefault: the phone's page starts with the
+// downloaded content included (it has no checkbox, the plan takes it).
+func TestDataBundlePhoneContentDefault(t *testing.T) {
+	_, p, _, _ := dbPhone(t, model.SyncFolder)
+	if !p.sync.data.includeContent {
+		t.Fatal("includeContent should default to true on a phone")
+	}
+}
+
+// TestDataBundlePhoneContentSwitch: the page shows the switch, on by
+// default; turned off, the plan asks for no downloaded content.
+func TestDataBundlePhoneContentSwitch(t *testing.T) {
+	f, p, tt, _ := dbPhone(t, model.SyncFolder)
+	if !tt.HasText("包含链接订阅的已下载内容") {
+		t.Fatalf("switch missing: %q", tt.Texts())
+	}
+	p.dbpSyncPlan()
+	if got := f.DataBundleIncludes(); len(got) != 1 || !got[0] {
+		t.Fatalf("default includes %v, want [true]", got)
+	}
+	p.sync.data.includeContent = false
+	p.dbpSyncPlan()
+	if got := f.DataBundleIncludes(); len(got) != 2 || got[1] {
+		t.Fatalf("includes %v, want [true false]", got)
+	}
+}
