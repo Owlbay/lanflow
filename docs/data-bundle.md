@@ -27,7 +27,9 @@
 
 新设备开启同步并解锁同步口令后（前提是已有某台设备执行过迁移、同步文件夹里有 manifest），从配置同步来的新链接订阅如果在 manifest 里有 `content` 项，就不立即下载，而是等数据包把内容写入后直接使用：订阅的更新时间取该项的 `modifiedAt`，之后按订阅自己的自动更新周期再更新（保存的内容没过期就不下载）。解锁后 10 分钟仍没写入（冲突待选、文件未从 iCloud 下载完、同步出错）才照旧下载；手动点「更新」不受影响。manifest 里没有该订阅的 `content` 时也照旧立即下载。 |
 
-manifest 只记录 `format`（`lanflow-data`）、`v`（1）、`generation`、`keyCheck`、`options`、`writtenAt`、`device`（仅展示）和每项的 `kind`、`id`、`fileSha256`、`mac`、`size`、`modifiedAt`。删除用墓碑（`deleted: true`）表示，保留 30 天。manifest 是提交点：读取方只信任 `fileSha256` 与文件一致的项。
+manifest 只记录 `format`（`lanflow-data`）、`v`（1）、`generation`、`keyCheck`、`options`、`writtenAt`、`device`（仅展示）和每项的 `kind`、`id`、`fileSha256`、`mac`、`size`、`modifiedAt`，以及整份 manifest 的 `mac`。删除用墓碑（`deleted: true`）表示，保留 30 天。manifest 是提交点：读取方只信任 `fileSha256` 与文件一致的项。
+
+manifest 另带 `mac`：用数据密钥经 HKDF（info `lanflow-data-manifest-v1`）派生的子密钥，对去掉 `mac` 的规范编码做 HMAC-SHA256。缺少 `mac`、`mac` 不符，或 `generation` 小于本机记录时，后台不自动应用，只提示一次；用户查看计划并确认后，本机重写并签名 manifest（跳过的墓碑不保留，跳过的旧条目由本机版本取代），写入的 `generation` 为本机记录与 manifest 中较大者加一。详见 `docs/config-sync.md`「外部改动的认证与挂起确认」与 `specs/sync-integrity/spec.md`。
 
 本机三方比较的基准存在 `<数据目录>/data-sync-state.json`，不上云。
 
