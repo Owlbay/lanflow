@@ -146,8 +146,8 @@ func (s *Shell) showDetail(text string) {
 	})
 }
 
-// dialogs draws the confirmation, the invalid-config alert and the
-// recovery dialog.
+// dialogs draws the confirmation, the invalid-config alert, the update
+// notes dialog and the recovery dialog.
 func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 	t := c.Theme()
 	k := s.env.Kit
@@ -199,6 +199,7 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 	}
 	s.consentDialog(c)
 	s.feedbackDialogs(c)
+	s.updateDialog(c)
 	// The prompt follows the status: it is up while the question is open
 	// (whether or not a notice announced it, and again after an answer
 	// that failed: this dialog is the only place that answers it) and

@@ -117,6 +117,8 @@ type Page struct {
 	upd              Updater
 	relaunch         func()
 	relaunchElevated func()
+	showNotes        func() // 查看更新内容: the shell's update notes dialog (SetShowUpdateNotes)
+	onUpToDate       func() // a check found no newer version (SetOnUpToDate); read under mu
 
 	// Settings saves run one at a time, in order (save): saveQ holds the
 	// ones not finished, oldest first, saveBusy says the first is running,
