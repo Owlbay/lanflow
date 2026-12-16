@@ -34,7 +34,7 @@ import (
 // CoreVersion is the Mihomo built into the extension: tunnelcore's go.mod
 // requires it, and the build script stamps it (version_test.go keeps them
 // equal).
-const CoreVersion = "v1.19.34"
+const CoreVersion = "v1.19.35"
 
 // AppGroupKey is the Info.plist key of the App Group's identifier, in the
 // app's (mygo.json ios.infoPlist) and the extension's.

@@ -39,7 +39,7 @@ Android 10 起应用不能执行数据目录里的文件（W^X），能执行的
 官方 `mihomo-android-arm64` 发布版的 TUN 启动时无条件读 `/data/system/packages.xml`（用于包名↔uid 映射），只有 root 能读，普通 App 里报 `build android rules: read packages list: permission denied`，TUN 起不来。`-tags cmfa` 可以绕开，但会打开 embed 模式，禁用 `PUT /configs` 热重载和 system DNS。
 
 所以 `scripts/build-core-android.sh` 从源码编译：
-- 源码是 Go 模块 `github.com/metacubex/mihomo@v1.19.34`，`go mod download` 按 sum.golang.org 校验，脚本再比对固定的 `h1:` 值；依赖按 Mihomo 自己的 go.sum 校验
+- 源码是 Go 模块 `github.com/metacubex/mihomo@v1.19.35`，`go mod download` 按 sum.golang.org 校验，脚本再比对固定的 `h1:` 值；依赖按 Mihomo 自己的 go.sum 校验
 - 只改一处（在源码副本上）：`listener/sing_tun/server_android.go` 的 `buildAndroidRules` 在配置没写 `include-package`/`exclude-package`/`include-android-user` 时直接返回，不读包列表。澜流不用这些字段，分应用由 VpnService 决定。上游这个函数变了脚本会停下
 - 构建参数同官方发布版：`-tags with_gvisor -trimpath`，`constant.Version` 写版本号；用 NDK 的 `aarch64-linux-android29-clang`
 
