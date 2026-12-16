@@ -171,6 +171,7 @@ var methodLevels = map[string]Level{
 	"ImportConfigFile":      LevelUI,     // reads a user-chosen file and may take a passphrase
 	"ResolveConfigConflict": LevelDanger,
 	"ApplyConfigFile":       LevelWrite, // like the settings writes; undo restores settings, rules and overrides
+	"ConfirmSyncFile":       LevelUI,    // the user's confirmation of an unverified change: never an agent's
 	"SetSyncPassphrase":     LevelUI,    // the passphrase is typed in the window only, never by an agent
 	"UnlockSync":            LevelUI,
 	"ForgetSyncPassphrase":  LevelUI,

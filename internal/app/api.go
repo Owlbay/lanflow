@@ -370,6 +370,10 @@ type API interface {
 	// dryRun only returns what would change. The diff shows links as
 	// keychain references.
 	ApplyConfigFile(path string, dryRun bool) (model.ConfigApplyResult, error)
+	// ConfirmSyncFile loads the sync file's pending change after the user has seen it.
+	// hash must be ConfigSyncStatus.Pending.Hash; a file changed since is refused (ErrSyncPendingChanged).
+	// Window only: an agent confirming it would make the confirmation meaningless.
+	ConfirmSyncFile(hash string) (model.ConfigApplyResult, error)
 	// SetSyncPassphrase seals the sync file's secrets with passphrase
 	// (configseal.go): turns it on, or changes the passphrase (everything
 	// sealed again, the file rewritten atomically; other devices are asked

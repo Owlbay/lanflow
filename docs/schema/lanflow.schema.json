@@ -52,6 +52,13 @@
             "null"
           ]
         },
+        "mac": {
+          "pattern": "^[0-9A-Fa-f]{64}$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "memoryKiB": {
           "type": "integer"
         },
@@ -61,6 +68,9 @@
             "string",
             "null"
           ]
+        },
+        "seq": {
+          "type": "integer"
         },
         "threads": {
           "type": "integer"

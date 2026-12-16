@@ -155,6 +155,12 @@ func (p *Page) phoneDataBundle(c *ui.Context) {
 				go p.dbpSyncPlan()
 			}
 		}
+		if st.Path != "" && st.Data.Unverified != "" {
+			infoRow(c, i18n.T("数据包清单未验证"), i18n.Tf("%s查看计划并确认。", st.Data.Unverified), "")
+			if env.ActionRow(c, i18n.T("查看计划…"), false, busy).Clicked() {
+				go p.dbpSyncPlan()
+			}
+		}
 		if env.ActionRow(c, i18n.T("导出数据包…"), false, busy).Clicked() {
 			p.dbp.exp.pass, p.dbp.exp.pass2, p.dbp.exp.err = "", "", ""
 			p.pushPage(i18n.T("导出数据包"), p.phoneDataExport)

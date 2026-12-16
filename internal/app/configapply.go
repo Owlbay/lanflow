@@ -755,11 +755,12 @@ func (s *Service) ApplyConfigFile(path string, dryRun bool) (res model.ConfigApp
 	if !dryRun && path == syncPath {
 		// loaded: the poller must not load it again
 		s.rememberHash(path, syncfile.Hash(data))
+		s.noteVerifiedSeq(filepath.Dir(path), doc)
 		s.releaseHeld()
 		s.primeSeal(doc)
 		s.adoptWebDAVPassword(webdav)
 		s.cs.mu.Lock()
-		s.cs.canon, s.cs.dirty = syncfile.Encode(doc), true
+		s.cs.canon, s.cs.dirty = syncfile.Unstamped(doc), true
 		s.cs.mu.Unlock()
 	}
 	return res, nil

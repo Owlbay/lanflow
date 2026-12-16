@@ -415,3 +415,24 @@ func containsAll(s string, subs ...string) bool {
 	}
 	return true
 }
+
+// TestSyncPendingBanner: a sync change waiting for confirmation shows a
+// line on the overview, and 查看 goes to 设置 › 同步.
+func TestSyncPendingBanner(t *testing.T) {
+	f := fake.NewInstant()
+	f.Sync().Status = &model.ConfigSyncStatus{Mode: model.SyncFolder, Dir: "/d", Path: "/d/lanflow.yaml", State: model.SyncStatePending,
+		Pending: &model.SyncPending{Hash: "h", Reason: model.SyncUnverifiedLocked}}
+	e, r := testEnv(f)
+	p := New(e)
+	tt := ui.NewTester(p.View, 960, 640)
+	tt.Frame()
+	if !tt.HasText("同步文件有待确认的改动；输入同步口令后可验证并加载，也可以查看后手动确认。") {
+		t.Fatalf("pending line missing: %q", tt.Texts())
+	}
+	if err := tt.Click("查看"); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.nav) == 0 || r.nav[len(r.nav)-1] != string(env.Settings)+":sync" {
+		t.Fatalf("nav %q", r.nav)
+	}
+}

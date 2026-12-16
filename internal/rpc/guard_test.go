@@ -362,6 +362,67 @@ func TestApplyConfigFileLockedSettings(t *testing.T) {
 	}
 }
 
+// TestApplyConfigFilePendingSyncFile: while the sync file has a change
+// waiting for the user's confirmation, no agent loads the sync file
+// itself (that would confirm it: ConfirmSyncFile is the window's); a dry
+// run, another file and the window still may (specs/sync-integrity
+// decision 12).
+func TestApplyConfigFilePendingSyncFile(t *testing.T) {
+	h := start(t, func(context.Context, rpc.Consent) (rpc.Answer, error) { return rpc.AnswerOnce, nil })
+	sync := filepath.Join(h.dir, "sync")
+	if err := os.MkdirAll(sync, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.fake.SetConfigSync("folder", sync, ""); err != nil {
+		t.Fatal(err)
+	}
+	syncPath := filepath.Join(sync, syncfile.FileName)
+	body := syncfile.Encode(syncfile.Doc{Settings: h.fake.Settings()})
+	if err := os.WriteFile(syncPath, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	draft := filepath.Join(sync, "draft.yaml")
+	if err := os.WriteFile(draft, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(sync, "link.yaml")
+	hasLink := os.Symlink(syncPath, link) == nil
+	st := h.fake.ConfigSyncStatus()
+	st.State = model.SyncStatePending
+	st.Pending = &model.SyncPending{Hash: syncfile.Hash(body), Reason: model.SyncUnverifiedUnsigned}
+	h.fake.Sync().Status = &st
+
+	for _, c := range []*remote.Client{h.dial(t, "mcp:claude", false), h.dial(t, "ctl", false), h.dialScript(t)} {
+		for _, p := range []string{"", syncPath} {
+			if _, err := c.ApplyConfigFile(p, false); code(err) != rpc.CodeDenied {
+				t.Fatalf("%q: the pending sync file loaded by an agent: %v", p, err)
+			}
+			if _, err := c.ApplyConfigFile(p, true); code(err) == rpc.CodeDenied {
+				t.Fatalf("%q: dry run: %v", p, err)
+			}
+		}
+		if hasLink {
+			if _, err := c.ApplyConfigFile(link, false); code(err) != rpc.CodeDenied {
+				t.Fatalf("a link to the pending sync file: %v", err)
+			}
+		}
+		if _, err := c.ApplyConfigFile(draft, false); err != nil {
+			t.Fatalf("another file beside the sync file: %v", err)
+		}
+	}
+	// The window confirms.
+	ui := h.dial(t, "ui", false)
+	if _, err := ui.ApplyConfigFile(syncPath, false); err != nil {
+		t.Fatalf("the window: %v", err)
+	}
+	// Nothing pending: an agent loads the sync file again.
+	h.fake.Sync().Status.Pending, h.fake.Sync().Status.State = nil, model.SyncStateOK
+	mcp := h.dial(t, "mcp:claude", false)
+	if _, err := mcp.ApplyConfigFile(syncPath, false); err != nil {
+		t.Fatalf("without a pending change: %v", err)
+	}
+}
+
 // panicky panics in SetMode.
 type panicky struct{ *fake.Fake }
 

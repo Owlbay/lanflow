@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -462,5 +463,525 @@ func TestDataBundleSyncFirstSameRecordsBase(t *testing.T) {
 	dataStep(a)
 	if st := dataStatus(b); st.Conflicts != 0 || st.Pending != 0 {
 		t.Fatalf("B after its change: %+v", st)
+	}
+}
+
+// The manifest's MAC and generation (specs/sync-integrity §4,
+// acceptance 3): a manifest this machine cannot verify is planned but not
+// applied automatically; the user's confirmed plan still is.
+
+const unverifiedTitle = "数据包清单未通过验证"
+
+// writeManifest replaces the folder's manifest with m as it is (its MAC
+// left as given).
+func writeManifest(t *testing.T, dir string, m syncfile.DataManifest) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, dataDirName, dataManifestName), m.Encode(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func countNotices(ns []Notice, title string) int {
+	n := 0
+	for _, x := range ns {
+		if x.Title == title {
+			n++
+		}
+	}
+	return n
+}
+
+// Every manifest written is signed under the data key, and a signed one
+// is synced automatically as before.
+func TestDataBundleSyncManifestMAC(t *testing.T) {
+	t.Parallel()
+	a, b, dir, sa, sb := syncedPair(t)
+	key := dataKeyOf(t, a)
+	m := readManifest(t, dir)
+	if m.MAC == "" || syncfile.VerifyDataManifest(m, key) != nil {
+		t.Fatalf("the migrated manifest is not signed: %+v", m)
+	}
+	if strings.Count(string(manifestBytes(t, dir)), `"mac"`) < 1 {
+		t.Fatal("no mac in the manifest file")
+	}
+
+	if err := sa.SetAggregateSpec(dataAggID, changedSpec()); err != nil {
+		t.Fatal(err)
+	}
+	a.s.markDataDirty()
+	dataStep(a)
+	m2 := readManifest(t, dir)
+	if m2.Generation != m.Generation+1 || syncfile.VerifyDataManifest(m2, key) != nil {
+		t.Fatalf("A's automatic write is not signed: generation %d, %v", m2.Generation, syncfile.VerifyDataManifest(m2, key))
+	}
+	dataStep(b)
+	if spec, _ := sb.AggregateSpec(dataAggID); len(spec.Sources) != 2 {
+		t.Fatalf("a signed manifest was not applied automatically: %+v", spec)
+	}
+	if st := dataStatus(b); st.Unverified != "" || st.Pending != 0 || st.Generation != m2.Generation {
+		t.Fatalf("B's status: %+v", st)
+	}
+	if ns := b.s.TakeNotices(); hasNotice(ns, unverifiedTitle) {
+		t.Fatalf("B's notices = %v", noticeTitles(ns))
+	}
+	for _, h := range []*harness{a, b} {
+		if st := dataStatus(h); st.Unverified != "" {
+			t.Fatalf("status = %+v", st)
+		}
+	}
+}
+
+// A passphrase change signs the resealed manifest under the new data key;
+// turning the passphrase off signs the disabled one under the old.
+func TestDataBundleManifestMACPassphrase(t *testing.T) {
+	t.Parallel()
+	a, _, _, _, dir := migrated(t)
+	oldKey := dataKeyOf(t, a)
+	if err := a.s.SetSyncPassphrase(sealPass2); err != nil {
+		t.Fatal(err)
+	}
+	newKey := dataKeyOf(t, a)
+	m := readManifest(t, dir)
+	if err := syncfile.VerifyDataManifest(m, newKey); err != nil {
+		t.Fatalf("the resealed manifest under the new key: %v", err)
+	}
+	if err := syncfile.VerifyDataManifest(m, oldKey); err == nil {
+		t.Fatal("the resealed manifest verifies under the old key")
+	}
+
+	if err := a.s.SetSyncPassphrase(""); err != nil {
+		t.Fatal(err)
+	}
+	off := readManifest(t, dir)
+	if !off.Disabled || off.Generation != m.Generation+1 || off.MAC == m.MAC {
+		t.Fatalf("disabled manifest = %+v", off)
+	}
+	if err := syncfile.VerifyDataManifest(off, newKey); err != nil {
+		t.Fatalf("the disabled manifest: %v", err)
+	}
+}
+
+// A manifest that does not verify is not applied automatically: a
+// tombstone added, its MAC taken out, an older generation put back. The
+// status says why, the notice is shown once, and the plan the user
+// confirms is applied.
+func TestDataBundleSyncUnverified(t *testing.T) {
+	t.Parallel()
+
+	t.Run("tombstone", func(t *testing.T) {
+		t.Parallel()
+		_, b, dir, _, sb := syncedPair(t)
+		before := readManifest(t, dir)
+		m := before
+		m.Items = append([]syncfile.DataEntry(nil), before.Items...)
+		for i, e := range m.Items {
+			if e.Kind == syncfile.DataTemplate {
+				m.Items[i] = syncfile.DataEntry{Kind: e.Kind, ID: e.ID, Deleted: true, ModifiedAt: time.Now().UTC()}
+			}
+		}
+		writeManifest(t, dir, m) // the old MAC no longer matches
+		yaml := syncBytes(t, dir)
+
+		dataStep(b)
+		if tpls, _ := sb.AggregateTemplates(); len(tpls) != 1 {
+			t.Fatalf("a tampered tombstone deleted the template: %+v", tpls)
+		}
+		st := dataStatus(b)
+		if st.Unverified != dataUnverifiedNote(model.SyncUnverifiedBadMAC) || st.Unverified == "" || st.Pending != 1 || !st.Enabled {
+			t.Fatalf("B's status: %+v", st)
+		}
+		if ns := b.s.TakeNotices(); countNotices(ns, unverifiedTitle) != 1 {
+			t.Fatalf("B's notices = %v", noticeTitles(ns))
+		}
+		dataRecheck(b)
+		dataStep(b)
+		if ns := b.s.TakeNotices(); hasNotice(ns, unverifiedTitle) {
+			t.Fatal("the same manifest was shown twice")
+		}
+		if tpls, _ := sb.AggregateTemplates(); len(tpls) != 1 {
+			t.Fatalf("deleted on the recheck: %+v", tpls)
+		}
+		if syncBytes(t, dir) != yaml {
+			t.Fatal("the data step changed lanflow.yaml")
+		}
+
+		// The user sees the plan and confirms it.
+		p := mustPlan(t, b)
+		if got := planStates(p)["template/"+dataTplID]; got == "same" || got == "" {
+			t.Fatalf("the plan does not show the deletion: %v", planStates(p))
+		}
+		mustApply(t, b, p, nil)
+		if tpls, _ := sb.AggregateTemplates(); len(tpls) != 0 {
+			t.Fatalf("the confirmed plan was not applied: %+v", tpls)
+		}
+	})
+
+	t.Run("nomac", func(t *testing.T) {
+		t.Parallel()
+		a, b, dir, sa, sb := syncedPair(t)
+		if err := sa.SetAggregateSpec(dataAggID, changedSpec()); err != nil {
+			t.Fatal(err)
+		}
+		a.s.markDataDirty()
+		dataStep(a)
+		m := readManifest(t, dir)
+		m.MAC = ""
+		writeManifest(t, dir, m)
+
+		dataStep(b)
+		if spec, _ := sb.AggregateSpec(dataAggID); len(spec.Sources) != 1 {
+			t.Fatalf("a manifest without a MAC was applied: %+v", spec)
+		}
+		if st := dataStatus(b); st.Unverified != dataUnverifiedNote(model.SyncUnverifiedUnsigned) || st.Pending != 1 {
+			t.Fatalf("B's status: %+v", st)
+		}
+		if ns := b.s.TakeNotices(); countNotices(ns, unverifiedTitle) != 1 {
+			t.Fatalf("B's notices = %v", noticeTitles(ns))
+		}
+		// Manual mode says why as well, without a notice.
+		if err := b.s.SetConfigSyncAuto(false); err != nil {
+			t.Fatal(err)
+		}
+		dataRecheck(b)
+		dataStep(b)
+		if st := dataStatus(b); st.Unverified == "" {
+			t.Fatalf("manual mode: %+v", st)
+		}
+		mustApply(t, b, mustPlan(t, b), nil)
+		if spec, _ := sb.AggregateSpec(dataAggID); len(spec.Sources) != 2 {
+			t.Fatalf("the confirmed plan was not applied: %+v", spec)
+		}
+	})
+
+	t.Run("nomac local change", func(t *testing.T) {
+		// Nor is this machine's change written over an unverified manifest.
+		t.Parallel()
+		_, b, dir, _, sb := syncedPair(t)
+		m := readManifest(t, dir)
+		m.MAC = ""
+		writeManifest(t, dir, m)
+		before := manifestBytes(t, dir)
+		if err := sb.SetContent(dataLocalID, []byte("proxies: [b-unverified]\n")); err != nil {
+			t.Fatal(err)
+		}
+		b.s.markDataDirty()
+		dataStep(b)
+		if !bytes.Equal(before, manifestBytes(t, dir)) {
+			t.Fatal("a local change was written automatically over an unverified manifest")
+		}
+		if st := dataStatus(b); st.Unverified == "" || st.Pending != 1 {
+			t.Fatalf("B's status: %+v", st)
+		}
+		// Confirmed, it is written, and the manifest is signed again.
+		mustApply(t, b, mustPlan(t, b), nil)
+		if err := syncfile.VerifyDataManifest(readManifest(t, dir), dataKeyOf(t, b)); err != nil {
+			t.Fatalf("the manifest written from the confirmed plan: %v", err)
+		}
+		dataRecheck(b)
+		dataStep(b)
+		if st := dataStatus(b); st.Unverified != "" {
+			t.Fatalf("B's status after the confirmed write: %+v", st)
+		}
+	})
+}
+
+// An older manifest put back with its own (valid) MAC is a rollback: not
+// applied automatically, applied when the user confirms the plan.
+func TestDataBundleSyncRollback(t *testing.T) {
+	t.Parallel()
+	a, b, dir, sa, sb := syncedPair(t)
+	old := dataFiles(t, dir)
+	if err := sa.SetAggregateSpec(dataAggID, changedSpec()); err != nil {
+		t.Fatal(err)
+	}
+	a.s.markDataDirty()
+	dataStep(a)
+	dataStep(b)
+	if spec, _ := sb.AggregateSpec(dataAggID); len(spec.Sources) != 2 {
+		t.Fatalf("B did not take A's change: %+v", spec)
+	}
+	seen := readManifest(t, dir).Generation
+	b.s.TakeNotices()
+
+	// Every file of the older generation put back.
+	for rel, data := range old {
+		if err := os.WriteFile(filepath.Join(dir, dataDirName, rel), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := readManifest(t, dir)
+	if m.Generation >= seen || syncfile.VerifyDataManifest(m, dataKeyOf(t, b)) != nil {
+		t.Fatalf("the replayed manifest: generation %d (seen %d), %v", m.Generation, seen, syncfile.VerifyDataManifest(m, dataKeyOf(t, b)))
+	}
+
+	dataStep(b)
+	if spec, _ := sb.AggregateSpec(dataAggID); len(spec.Sources) != 2 {
+		t.Fatalf("a replayed manifest was applied automatically: %+v", spec)
+	}
+	st := dataStatus(b)
+	if st.Unverified != dataUnverifiedNote(model.SyncUnverifiedRollback) || st.Pending != 1 {
+		t.Fatalf("B's status: %+v", st)
+	}
+	if ns := b.s.TakeNotices(); countNotices(ns, unverifiedTitle) != 1 {
+		t.Fatalf("B's notices = %v", noticeTitles(ns))
+	}
+	// The user confirms the plan: it is applied.
+	mustApply(t, b, mustPlan(t, b), nil)
+	if spec, _ := sb.AggregateSpec(dataAggID); len(spec.Sources) != 1 {
+		t.Fatalf("the confirmed plan was not applied: %+v", spec)
+	}
+}
+
+// Decision 14: the user's confirmed plan over an unverified manifest
+// writes the manifest again, signed (decision 15 for its generation): the
+// automatic sync goes on, on every device.
+func TestDataBundleSyncUnverifiedConfirmSigns(t *testing.T) {
+	t.Parallel()
+	a, b, dir, sa, sb := syncedPair(t)
+	if err := sa.SetAggregateSpec(dataAggID, changedSpec()); err != nil {
+		t.Fatal(err)
+	}
+	a.s.markDataDirty()
+	dataStep(a)
+	m := readManifest(t, dir)
+	m.MAC = ""
+	writeManifest(t, dir, m)
+	dataStep(b)
+	dataStep(a)
+	if sa, sb := dataStatus(a), dataStatus(b); sa.Unverified == "" || sb.Unverified == "" {
+		t.Fatalf("before confirming: A %+v, B %+v", sa, sb)
+	}
+
+	// B's plan only changes B; confirmed, the manifest is written again.
+	mustApply(t, b, mustPlan(t, b), nil)
+	if spec, _ := sb.AggregateSpec(dataAggID); len(spec.Sources) != 2 {
+		t.Fatalf("the confirmed plan was not applied: %+v", spec)
+	}
+	m2 := readManifest(t, dir)
+	if m2.Generation != m.Generation+1 || syncfile.VerifyDataManifest(m2, dataKeyOf(t, b)) != nil {
+		t.Fatalf("after confirming: generation %d (was %d), %v", m2.Generation, m.Generation, syncfile.VerifyDataManifest(m2, dataKeyOf(t, b)))
+	}
+	if len(m2.Items) != len(m.Items) {
+		t.Fatalf("entries %d → %d", len(m.Items), len(m2.Items))
+	}
+	for i, e := range m2.Items {
+		if old := m.Items[i]; e.Kind != old.Kind || e.ID != old.ID || e.MAC != old.MAC || e.FileSha256 != old.FileSha256 {
+			t.Fatalf("an entry the user took changed: %+v → %+v", old, e)
+		}
+	}
+	b.s.TakeNotices()
+	a.s.TakeNotices()
+
+	// Both devices sync automatically again.
+	for _, h := range []*harness{a, b} {
+		dataRecheck(h)
+		dataStep(h)
+		if st := dataStatus(h); st.Unverified != "" || st.Pending != 0 {
+			t.Fatalf("after B confirmed: %+v", st)
+		}
+		if ns := h.s.TakeNotices(); hasNotice(ns, unverifiedTitle) {
+			t.Fatalf("notices = %v", noticeTitles(ns))
+		}
+	}
+	if err := sa.SetContent(dataLocalID, []byte("proxies: [a-after-confirm]\n")); err != nil {
+		t.Fatal(err)
+	}
+	a.s.markDataDirty()
+	dataStep(a)
+	dataStep(b)
+	if c, _ := sb.Content(dataLocalID); string(c) != "proxies: [a-after-confirm]\n" {
+		t.Fatalf("A's change did not reach B automatically: %q", c)
+	}
+}
+
+// Decision 14: a tombstone of an unverified manifest the user skipped is
+// not signed into the manifest written; the other device keeps the item.
+func TestDataBundleSyncUnverifiedSkippedTombstone(t *testing.T) {
+	t.Parallel()
+	a, b, dir, sa, sb := syncedPair(t)
+	m := readManifest(t, dir)
+	for i, e := range m.Items {
+		if e.Kind == syncfile.DataTemplate {
+			m.Items[i] = syncfile.DataEntry{Kind: e.Kind, ID: e.ID, Deleted: true, ModifiedAt: time.Now().UTC()}
+		}
+	}
+	writeManifest(t, dir, m)
+	dataStep(b)
+	if st := dataStatus(b); st.Unverified != dataUnverifiedNote(model.SyncUnverifiedBadMAC) {
+		t.Fatalf("B's status: %+v", st)
+	}
+
+	mustApply(t, b, mustPlan(t, b), map[string]string{"template/" + dataTplID: "skip"})
+	m2 := readManifest(t, dir)
+	if syncfile.VerifyDataManifest(m2, dataKeyOf(t, b)) != nil {
+		t.Fatal("the manifest written after confirming is not signed")
+	}
+	for _, e := range m2.Items {
+		if e.Kind == syncfile.DataTemplate && e.ID == dataTplID && e.Deleted {
+			t.Fatalf("the skipped tombstone was signed: %+v", e)
+		}
+	}
+	if tpls, _ := sb.AggregateTemplates(); len(tpls) != 1 {
+		t.Fatalf("B lost the template it skipped: %+v", tpls)
+	}
+
+	// Neither device deletes the template afterwards.
+	for i := 0; i < 2; i++ {
+		for _, h := range []*harness{a, b} {
+			dataRecheck(h)
+			dataStep(h)
+			if st := dataStatus(h); st.Unverified != "" {
+				t.Fatalf("status: %+v", st)
+			}
+		}
+	}
+	if tpls, _ := sa.AggregateTemplates(); len(tpls) != 1 {
+		t.Fatalf("A deleted the template: %+v", tpls)
+	}
+	if tpls, _ := sb.AggregateTemplates(); len(tpls) != 1 {
+		t.Fatalf("B deleted the template: %+v", tpls)
+	}
+}
+
+// Decision 14: an older item of an unverified manifest the user skipped
+// is replaced by this machine's version (sealed again, the base moved).
+func TestDataBundleSyncUnverifiedSkippedOldItem(t *testing.T) {
+	t.Parallel()
+	a, b, dir, sa, sb := syncedPair(t)
+	old := dataFiles(t, dir)
+	if err := sa.SetAggregateSpec(dataAggID, changedSpec()); err != nil {
+		t.Fatal(err)
+	}
+	a.s.markDataDirty()
+	dataStep(a)
+	dataStep(b)
+	current := readManifest(t, dir)
+	for rel, data := range old { // the older generation put back
+		if err := os.WriteFile(filepath.Join(dir, dataDirName, rel), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dataStep(b)
+	if st := dataStatus(b); st.Unverified != dataUnverifiedNote(model.SyncUnverifiedRollback) {
+		t.Fatalf("B's status: %+v", st)
+	}
+
+	mustApply(t, b, mustPlan(t, b), map[string]string{"aggregate/" + dataAggID: "skip"})
+	if spec, _ := sb.AggregateSpec(dataAggID); len(spec.Sources) != 2 {
+		t.Fatalf("B took the skipped item: %+v", spec)
+	}
+	m2 := readManifest(t, dir)
+	key := dataKeyOf(t, b)
+	if syncfile.VerifyDataManifest(m2, key) != nil || m2.Generation != current.Generation+1 {
+		t.Fatalf("after confirming: generation %d (seen %d), %v", m2.Generation, current.Generation, syncfile.VerifyDataManifest(m2, key))
+	}
+	var want string
+	for _, e := range current.Items {
+		if e.Kind == syncfile.DataAggregate && e.ID == dataAggID {
+			want = e.MAC
+		}
+	}
+	found := false
+	for _, e := range m2.Items {
+		if e.Kind != syncfile.DataAggregate || e.ID != dataAggID {
+			continue
+		}
+		found = true
+		if e.MAC != want {
+			t.Fatalf("the skipped old item was kept: MAC %s, want B's %s", e.MAC, want)
+		}
+		f, err := os.ReadFile(filepath.Join(dir, dataDirName, dataItemsDir, dataItemFile(e.Kind, e.ID)))
+		if err != nil || dataSHA(f) != e.FileSha256 {
+			t.Fatalf("the item file: %v", err)
+		}
+		if plain, err := syncfile.OpenDataItem(key, e.Kind, e.ID, f); err != nil || syncfile.DataItemMAC(key, e.Kind, e.ID, plain) != want {
+			t.Fatalf("the item file does not hold B's version: %v", err)
+		}
+	}
+	if !found {
+		t.Fatal("the skipped item is gone from the manifest though B has it")
+	}
+	if got := b.s.readDataState().Items["aggregate/"+dataAggID]; got != want {
+		t.Fatalf("B's base %s, want %s", got, want)
+	}
+
+	// Nothing waits on either device; A keeps its (= B's) version.
+	for _, h := range []*harness{a, b} {
+		dataRecheck(h)
+		dataStep(h)
+		if st := dataStatus(h); st.Unverified != "" || st.Pending != 0 || st.Conflicts != 0 {
+			t.Fatalf("status: %+v", st)
+		}
+	}
+	if spec, _ := sa.AggregateSpec(dataAggID); len(spec.Sources) != 2 {
+		t.Fatalf("A's spec: %+v", spec)
+	}
+}
+
+// Decision 15: a manifest written is past both the folder's generation
+// and the one this machine synced: after a rollback the user confirmed,
+// the other devices do not take it for a rollback.
+func TestDataBundleSyncRollbackGeneration(t *testing.T) {
+	t.Parallel()
+	a, b, dir, sa, sb := syncedPair(t)
+	old := dataFiles(t, dir)
+	if err := sa.SetAggregateSpec(dataAggID, changedSpec()); err != nil {
+		t.Fatal(err)
+	}
+	a.s.markDataDirty()
+	dataStep(a)
+	dataStep(b)
+	seen := readManifest(t, dir).Generation
+	for rel, data := range old {
+		if err := os.WriteFile(filepath.Join(dir, dataDirName, rel), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if replayed := readManifest(t, dir).Generation; replayed >= seen {
+		t.Fatalf("replayed generation %d, seen %d", replayed, seen)
+	}
+	dataStep(b)
+	if st := dataStatus(b); st.Unverified != dataUnverifiedNote(model.SyncUnverifiedRollback) {
+		t.Fatalf("B's status: %+v", st)
+	}
+	mustApply(t, b, mustPlan(t, b), nil) // the user takes the older version
+	if spec, _ := sb.AggregateSpec(dataAggID); len(spec.Sources) != 1 {
+		t.Fatalf("B's spec: %+v", spec)
+	}
+	if g := readManifest(t, dir).Generation; g != seen+1 {
+		t.Fatalf("generation written %d, want %d", g, seen+1)
+	}
+	if g := b.s.readDataState().Generation; g != seen+1 {
+		t.Fatalf("B's recorded generation %d, want %d", g, seen+1)
+	}
+	dataStep(a)
+	if st := dataStatus(a); st.Unverified != "" {
+		t.Fatalf("A takes B's write for a rollback: %+v", st)
+	}
+	if spec, _ := sa.AggregateSpec(dataAggID); len(spec.Sources) != 1 {
+		t.Fatalf("A did not take B's confirmed version automatically: %+v", spec)
+	}
+}
+
+// Decision 15 for a passphrase change: the resealed manifest is past the
+// generation this machine synced, even when the folder's is older.
+func TestDataBundleManifestMACResealGeneration(t *testing.T) {
+	t.Parallel()
+	a, _, _, _, dir := migrated(t)
+	st := a.s.readDataState()
+	st.Generation = 7 // this machine synced a later generation than the folder's
+	data, _ := json.Marshal(st)
+	if err := os.WriteFile(a.s.dataStatePath(), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.s.SetSyncPassphrase(sealPass2); err != nil {
+		t.Fatal(err)
+	}
+	m := readManifest(t, dir)
+	if m.Generation != 8 || syncfile.VerifyDataManifest(m, dataKeyOf(t, a)) != nil {
+		t.Fatalf("resealed manifest: generation %d, %v", m.Generation, syncfile.VerifyDataManifest(m, dataKeyOf(t, a)))
+	}
+	if g := a.s.readDataState().Generation; g != 8 {
+		t.Fatalf("A's recorded generation %d, want 8", g)
 	}
 }

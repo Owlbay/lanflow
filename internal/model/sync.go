@@ -41,7 +41,29 @@ const (
 	SyncStateOK      = "ok"      // the file and this machine agree
 	SyncStateWaiting = "waiting" // iCloud is still downloading the file
 	SyncStateError   = "error"   // the last external change was refused, or the file cannot be written
+	SyncStatePending = "pending" // an external change could not be verified and waits for the user (ConfigSyncStatus.Pending)
 )
+
+// Why a change found in the sync folder is not verified
+// (SyncPending.Reason; the data bundle's manifest uses the same codes).
+// An unverified change is never loaded or applied automatically.
+const (
+	SyncUnverifiedUnsigned = "unsigned" // no sync passphrase: the file has no encryption block
+	SyncUnverifiedLocked   = "locked"   // sealed, but this machine has no key that opens it
+	SyncUnverifiedNoMAC    = "nomac"    // sealed and this machine has the key, but there is no MAC (an older version wrote it, or it was removed)
+	SyncUnverifiedBadMAC   = "badmac"   // the MAC does not match: the content was changed
+	SyncUnverifiedRollback = "rollback" // the MAC matches, but the write sequence number is older than one this machine accepted
+)
+
+// SyncPending is an external change of the sync file that waits for the
+// user's confirmation (API.ConfirmSyncFile). Nothing in it reveals a link.
+type SyncPending struct {
+	Hash    string   // the file content's hash, to pass to API.ConfirmSyncFile
+	Reason  string   // SyncUnverified*
+	Detail  string   // why it is not verified, one sentence for people
+	Summary string   // what loading it would do (as ConfigApplyResult.Summary)
+	Changed []string // the parts it would change (as ConfigApplyResult.Changed)
+}
 
 // ConfigSyncStatus is the cheap read of the sync state (API.ConfigSyncStatus).
 type ConfigSyncStatus struct {
@@ -73,6 +95,12 @@ type ConfigSyncStatus struct {
 	// unknown. The running configuration was left as it was.
 	Error     string
 	ErrorLine int
+
+	// Pending is the external change waiting for the user's confirmation
+	// (State == SyncStatePending), nil when none. Until it is confirmed,
+	// or the file is overwritten with this machine's configuration
+	// (SyncConfigNow push), this machine neither loads nor writes the file.
+	Pending *SyncPending
 
 	// Conflicts are copies the sync service left beside the file
 	// ("lanflow 2.yaml"); the user picks which one to keep

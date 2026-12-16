@@ -464,12 +464,18 @@ func (p *Page) coreBanners(c *ui.Context, st model.Status) {
 	// 配置同步 (docs/config-sync.md): a refused change, conflict
 	// copies or sealed links waiting for the passphrase need the user;
 	// the details are in 设置 › 同步.
-	if cs := p.e.API.ConfigSyncStatus(); cs.Error != "" || len(cs.Conflicts) > 0 || cs.Locked {
+	if cs := p.e.API.ConfigSyncStatus(); cs.Error != "" || len(cs.Conflicts) > 0 || cs.Locked || cs.Pending != nil {
 		ui.Box(c).Padding(0, 12, 10, 12).Children(func() {
 			msg := i18n.Tf("同步文件有冲突副本（%s），请选择保留哪一个。", strings.Join(cs.Conflicts, i18n.T("、")))
 			kind := "warn"
 			if len(cs.Conflicts) == 0 {
 				msg, kind = i18n.T("输入同步口令以解锁订阅链接。"), "info"
+			}
+			if cs.Pending != nil {
+				msg, kind = i18n.T("同步文件有待确认的改动，请查看后加载或用本机配置覆盖。"), "warn"
+				if cs.Pending.Reason == model.SyncUnverifiedLocked {
+					msg = i18n.T("同步文件有待确认的改动；输入同步口令后可验证并加载，也可以查看后手动确认。")
+				}
 			}
 			if cs.Error != "" {
 				msg, kind = i18n.Tf("同步文件的修改没有加载，配置保持不变：%s", cs.Error), "error"

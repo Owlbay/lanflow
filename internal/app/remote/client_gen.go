@@ -650,6 +650,11 @@ func (cl *Client) ApplyConfigFile(path string, dryRun bool) (res0 model.ConfigAp
 	return
 }
 
+func (cl *Client) ConfirmSyncFile(hash string) (res0 model.ConfigApplyResult, err error) {
+	err = cl.call("ConfirmSyncFile", []any{hash}, &res0)
+	return
+}
+
 func (cl *Client) SetSyncPassphrase(passphrase string) (err error) {
 	err = cl.call("SetSyncPassphrase", []any{passphrase})
 	return

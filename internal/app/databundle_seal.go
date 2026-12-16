@@ -15,11 +15,11 @@ import (
 // §3 修改或关闭同步口令). Its key is derived from the sync key, so:
 //
 //   - a new passphrase seals every item file of data/ again under the new
-//     data key and rewrites the manifest (generation+1, the new keyCheck
+//     data key and rewrites the manifest (the next generation, the new keyCheck
 //     and MACs); the base of this machine (data-sync-state.json) moves to
 //     the new MACs, so the next plan here compares as before;
 //   - turning the passphrase off leaves data/ in place and marks the
-//     manifest disabled (generation+1): the bundle cannot be kept in the
+//     manifest disabled (the next generation): the bundle cannot be kept in the
 //     clear, and its files are kept until the user clears them.
 //
 // Everything is read and opened before anything changes: a bundle that is
@@ -42,9 +42,15 @@ type dataReseal struct {
 	file map[string][]byte // item key → its .lfd file
 	open map[string][]byte // item key → its plaintext
 
+	// signKey signs the disabled manifest when turning off: the data key
+	// of the current passphrase, when the manifest is under it (nil
+	// otherwise: then it is written without a MAC).
+	signKey []byte
+
 	written []string          // item keys written by reseal
 	macs    map[string]string // old MAC → new MAC, after reseal
 	gen     int               // the manifest's generation before
+	next    int               // the generation written: past the manifest's and this machine's (decision 15)
 }
 
 // prepareDataReseal reads the bundle of the sync folder dir for a
@@ -68,11 +74,14 @@ func (s *Service) prepareDataReseal(dir string, syncKey []byte, off bool) (*data
 	if m.Disabled {
 		return nil, nil
 	}
-	rs := &dataReseal{s: s, dir: base, m: m, raw: raw, gen: m.Generation}
+	rs := &dataReseal{s: s, dir: base, m: m, raw: raw, gen: m.Generation, next: max(m.Generation, s.readDataState().Generation) + 1}
+	key, err := syncfile.DeriveDataKey(syncKey)
 	if off {
+		if err == nil && m.CheckKey(key) == nil {
+			rs.signKey = key
+		}
 		return rs, nil
 	}
-	key, err := syncfile.DeriveDataKey(syncKey)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +119,7 @@ func (s *Service) prepareDataReseal(dir string, syncKey []byte, off bool) (*data
 
 // stamp makes m the next generation, written now by this machine.
 func (rs *dataReseal) stamp(m *syncfile.DataManifest) {
-	m.Generation = rs.gen + 1
+	m.Generation = rs.next
 	m.WrittenAt = rs.s.d.now()
 	m.Device, _ = os.Hostname()
 }
@@ -143,6 +152,7 @@ func (rs *dataReseal) reseal(syncKey []byte) error {
 	}
 	m.KeyCheck = syncfile.DataKeyCheck(key)
 	rs.stamp(&m)
+	syncfile.SignDataManifest(&m, key)
 
 	for _, e := range m.Items {
 		k := syncfile.DataKey(e.Kind, e.ID)
@@ -170,6 +180,10 @@ func (rs *dataReseal) disable() error {
 	m := rs.m
 	m.Disabled = true
 	rs.stamp(&m)
+	m.MAC = "" // the old one does not cover this manifest
+	if rs.signKey != nil {
+		syncfile.SignDataManifest(&m, rs.signKey)
+	}
 	if err := rs.s.dataWriteFile(filepath.Join(rs.dir, dataManifestName), m.Encode()); err != nil {
 		return fmt.Errorf(i18n.T("写入数据包清单失败：%v"), err)
 	}
@@ -177,7 +191,9 @@ func (rs *dataReseal) disable() error {
 	return nil
 }
 
-// restore puts back the item files reseal wrote and the manifest.
+// restore puts back the item files reseal wrote and the manifest, the
+// manifest as it was (its bytes, with the MAC it had: the key is put back
+// as well).
 func (rs *dataReseal) restore() {
 	for _, k := range rs.written {
 		kind, id, _ := syncfile.ParseDataKey(k)
@@ -222,8 +238,8 @@ func (rs *dataReseal) rebase(syncKey []byte) {
 			st.Items[k] = nv
 		}
 	}
-	if st.Generation == rs.gen {
-		st.Generation = rs.gen + 1
+	if st.Generation >= rs.gen { // in step with the folder: the new manifest is the one synced
+		st.Generation = rs.next
 	}
 	data, _ := json.Marshal(st)
 	if err := writeFileAtomic(s.dataStatePath(), data, 0o600); err != nil {

@@ -260,6 +260,11 @@ func TestSyncLoadsValidExternalChange(t *testing.T) {
 		d.Overrides = append(d.Overrides, syncfile.Override{ID: "ext1", Name: "外部", Enabled: true, Global: true, Text: "ipv6: false\n"})
 	})
 	step(h)
+	// no passphrase: the change waits for the user (specs/sync-integrity §2)
+	if h.s.Settings().LogLevel == "warning" || reloads(h) != before || len(h.core.validated) != validated {
+		t.Fatal("an unsigned external change was loaded without confirmation")
+	}
+	mustConfirm(t, h, model.SyncUnverifiedUnsigned)
 	set := h.s.Settings()
 	if set.LogLevel != "warning" || !set.AllowLAN {
 		t.Fatalf("settings not loaded: %+v", set)
@@ -321,15 +326,19 @@ func TestSyncRefusesInvalidChange(t *testing.T) {
 		d.CustomRules = []syncfile.Rule{{Type: "DOMAIN", Payload: "c.example", Target: "DIRECT"}}
 	})
 	step(h)
-	st = h.s.ConfigSyncStatus()
-	if st.State != model.SyncStateError || !strings.Contains(st.Error, "bad rule") {
+	// no passphrase: it waits for the user, and confirming it fails
+	// with the core's error; it stays pending
+	if _, err := confirmPending(t, h, model.SyncUnverifiedUnsigned); err == nil || !strings.Contains(err.Error(), "bad rule") {
+		t.Fatalf("confirming a configuration the core refuses: %v", err)
+	}
+	if st := h.s.ConfigSyncStatus(); st.State != model.SyncStatePending || st.Pending == nil {
 		t.Fatalf("status = %+v", st)
 	}
 	if h.s.Settings().LogLevel == "error" || len(h.s.CustomRules()) != 0 {
 		t.Fatal("a configuration the core refused was loaded")
 	}
 
-	// the same refused content is not tried again; a fixed one loads
+	// the same content is not loaded by itself; a fixed one loads
 	h.core.mu.Lock()
 	h.core.validateErr = nil
 	h.core.mu.Unlock()
@@ -339,6 +348,7 @@ func TestSyncRefusesInvalidChange(t *testing.T) {
 	}
 	writeExternal(t, dir, func(d *syncfile.Doc) { d.Settings.LogLevel = "debug" })
 	step(h)
+	mustConfirm(t, h, model.SyncUnverifiedUnsigned)
 	if st := h.s.ConfigSyncStatus(); h.s.Settings().LogLevel != "debug" || st.State != model.SyncStateOK || st.Error != "" {
 		t.Fatalf("fixed file not loaded: %+v", st)
 	}
@@ -353,6 +363,7 @@ func TestSyncMissingKeychainRef(t *testing.T) {
 		d.Subscriptions = append(d.Subscriptions, syncfile.Subscription{ID: "cafe0001", Name: "另一台的订阅", URL: syncfile.SubscriptionRef("cafe0001"), AutoUpdateHours: 24})
 	})
 	step(h)
+	mustConfirm(t, h, model.SyncUnverifiedUnsigned) // no passphrase: confirmed by the user
 	st := h.s.ConfigSyncStatus()
 	if st.State != model.SyncStateOK || len(st.MissingSecrets) != 1 || st.MissingSecrets[0] != "另一台的订阅" {
 		t.Fatalf("status = %+v", st)
@@ -456,6 +467,7 @@ func TestSyncICloudPlaceholderDownloads(t *testing.T) {
 	os.Remove(filepath.Join(dir, syncfile.PlaceholderName(syncfile.FileName)))
 	os.WriteFile(filepath.Join(dir, syncfile.FileName), syncfile.Encode(other), 0o600)
 	step(h)
+	mustConfirm(t, h, model.SyncUnverifiedUnsigned) // no passphrase: confirmed by the user
 	if h.s.Settings().LogLevel != "error" {
 		t.Fatal("downloaded file not loaded")
 	}
@@ -566,6 +578,7 @@ func TestSyncPlainLinkMovesToKeychain(t *testing.T) {
 	id := h.s.Subscriptions()[0].ID
 	writeExternal(t, dir, func(d *syncfile.Doc) { d.Subscriptions[0].URL = "https://new.example/sub?token=t0k" })
 	step(h)
+	mustConfirm(t, h, model.SyncUnverifiedUnsigned) // no passphrase: confirmed by the user
 	step(h)
 	if got, _ := h.store.Get(id); got.URL != "https://new.example/sub?token=t0k" {
 		t.Fatalf("link not used: %q", got.URL)
@@ -616,6 +629,7 @@ func TestSyncManualNodesKeychainAndExternalChanges(t *testing.T) {
 		d.ManualNodes[0].Password = "pw-2"
 	})
 	step(h)
+	mustConfirm(t, h, model.SyncUnverifiedUnsigned) // no passphrase: confirmed by the user
 	step(h)
 	if got := h.s.ManualNodes(); len(got) != 1 || got[0].Password != "pw-2" {
 		t.Fatalf("password-only external change not applied: %+v", got)
@@ -635,6 +649,7 @@ func TestSyncManualNodesKeychainAndExternalChanges(t *testing.T) {
 		d.ProxyChains = []syncfile.Chain{{ID: "c1", Name: "手动中转", Hops: []string{"香港 01", "node-b"}, Enabled: true}}
 	})
 	step(h)
+	mustConfirm(t, h, model.SyncUnverifiedUnsigned)
 	if len(h.s.ManualNodes()) != 2 || len(h.s.ProxyChains()) != 1 {
 		t.Fatalf("external manual node or chain not loaded: nodes=%+v chains=%+v", h.s.ManualNodes(), h.s.ProxyChains())
 	}
@@ -679,6 +694,7 @@ func TestSyncMissingManualNodeKeychainRef(t *testing.T) {
 		}}
 	})
 	step(h)
+	mustConfirm(t, h, model.SyncUnverifiedUnsigned) // no passphrase: confirmed by the user
 	st := h.s.ConfigSyncStatus()
 	if st.State != model.SyncStateOK || len(st.MissingNodeSecrets) != 1 || st.MissingNodeSecrets[0] != "另一台的节点" {
 		t.Fatalf("status = %+v", st)

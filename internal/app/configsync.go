@@ -89,6 +89,11 @@ const (
 // while a version this machine refused is still in the folder.
 var ErrSyncHeld = i18n.Error("同步文件夹里有一个本机未能加载的版本，本机不会覆盖它。请先解决加载失败的原因，或关闭配置同步后重新开启并选择「用本机配置覆盖文件」。")
 
+// ErrSyncPendingChanged is what ConfirmSyncFile says when the change the
+// user looked at is no longer the one waiting: the file changed since, or
+// it was loaded or overwritten meanwhile.
+var ErrSyncPendingChanged = i18n.Error("同步文件在你查看之后又有了变化，或已不再等待确认。请重新查看后再确认。")
+
 // errSyncForeign is what choosing this machine's configuration says for a
 // file this build must not rewrite (syncfile.Foreign).
 var errSyncForeign = i18n.Error("同步文件由更新版本的澜流写入，或使用了本机不支持的加密方式，本机不能覆盖它。请先更新本机的澜流；如确实要弃用这份文件，请先在同步文件夹中手动移走它。")
@@ -100,6 +105,7 @@ type heldFile struct {
 	foreign    bool      // never to be written over (syncfile.Foreign)
 	retryAt    time.Time // when to load it again; zero = the content itself is invalid
 	tries      int
+	pending    bool // not verified: waits for the user (ConfirmSyncFile), never retried
 }
 
 // ErrConfigSyncChoice is what SetConfigSync returns when the folder
@@ -128,16 +134,21 @@ type configSyncState struct {
 
 	runMu sync.Mutex // one sync step, enable or apply at a time
 
-	mu            sync.Mutex
-	loaded        bool              // persisted hashes read
-	dirty         bool              // a local change waits to be written (set at start: compare once)
-	localChanged  bool              // a local edit happened since last write/load (shown in manual mode)
-	hashes        map[string]string // path → hash of the content last written or processed there
-	canon         []byte            // the canonical text last written or loaded
-	snap          syncfile.Snapshot // the folder as last seen
-	snapDir       string
-	changedAt     time.Time // when snap last changed
-	held          heldFile  // a refused version still in the folder (path "" = none)
+	mu           sync.Mutex
+	loaded       bool              // persisted hashes read
+	dirty        bool              // a local change waits to be written (set at start: compare once)
+	localChanged bool              // a local edit happened since last write/load (shown in manual mode)
+	hashes       map[string]string // path → hash of the content last written or processed there
+	seqs         map[string]int    // folder → highest write sequence number accepted there (verified or signed here)
+	canon        []byte            // the canonical text last written or loaded, without its stamp (syncfile.Unstamped)
+	// over is the hash of a file the user chose to overwrite (push): the
+	// next write replaces it even when it holds the same configuration
+	// (one unsigned, or signed wrongly), until a write succeeds.
+	over      string
+	snap      syncfile.Snapshot // the folder as last seen
+	snapDir   string
+	changedAt time.Time // when snap last changed
+	held      heldFile  // a refused version still in the folder (path "" = none)
 	// read: the snapshot whose content was last read and dealt with, so an
 	// unchanged file is not read and hashed every second
 	read          syncfile.Snapshot
@@ -145,6 +156,7 @@ type configSyncState struct {
 	readAt        time.Time // wall clock; zero = read the file at the next step
 	askedAt       time.Time // last iCloud download request
 	notified      string    // the error last shown as a notice
+	pendingNoted  string    // the hash of the unverified change last shown as a notice
 	conflicts     string    // the conflict set last shown as a notice
 	st            model.ConfigSyncStatus
 	icloudDir     string    // iCloudDir's cached answer
@@ -260,6 +272,10 @@ func (s *Service) syncDir(set model.ConfigSyncSettings) string {
 
 type syncPersist struct {
 	Hashes map[string]string `json:"hashes"`
+	// Seqs is the highest write sequence number of lanflow.yaml accepted
+	// per sync folder (syncPathKey): a verified file with a lower one is a
+	// replayed old version (specs/sync-integrity §2).
+	Seqs map[string]int `json:"seqs,omitempty"`
 }
 
 func (s *Service) syncStatePath() string { return filepath.Join(s.opt.DataDir, syncStateFile) }
@@ -279,16 +295,34 @@ func (s *Service) loadSyncHashesLocked() {
 	}
 	s.cs.loaded = true
 	s.cs.hashes = map[string]string{}
+	s.cs.seqs = map[string]int{}
 	data, err := os.ReadFile(s.syncStatePath())
 	if err != nil {
 		return
 	}
 	var p syncPersist
-	if json.Unmarshal(data, &p) == nil && p.Hashes != nil {
+	if json.Unmarshal(data, &p) == nil {
 		for k, v := range p.Hashes {
 			s.cs.hashes[syncPathKey(k)] = v
 		}
+		for k, v := range p.Seqs {
+			s.cs.seqs[syncPathKey(k)] = v
+		}
 	}
+}
+
+// saveSyncState writes the persisted hashes and sequence numbers; data
+// is their JSON, taken under cs.mu.
+func (s *Service) saveSyncState(data []byte) {
+	if err := writeFileAtomic(s.syncStatePath(), data, 0o600); err != nil {
+		s.alog.Warnf("config sync: save state: %v", err)
+	}
+}
+
+// syncStateJSONLocked is the persisted state; cs.mu held.
+func (s *Service) syncStateJSONLocked() []byte {
+	data, _ := json.Marshal(syncPersist{Hashes: s.cs.hashes, Seqs: s.cs.seqs})
+	return data
 }
 
 // rememberHash records the content last written or processed at path.
@@ -297,11 +331,91 @@ func (s *Service) rememberHash(path, hash string) {
 	s.cs.mu.Lock()
 	s.loadSyncHashesLocked()
 	s.cs.hashes[key] = hash
-	data, _ := json.Marshal(syncPersist{Hashes: s.cs.hashes})
+	data := s.syncStateJSONLocked()
 	s.cs.mu.Unlock()
-	if err := writeFileAtomic(s.syncStatePath(), data, 0o600); err != nil {
-		s.alog.Warnf("config sync: save state: %v", err)
+	s.saveSyncState(data)
+}
+
+// acceptedSeq is the highest write sequence number of the sync file
+// accepted in the folder dir (0 = none).
+func (s *Service) acceptedSeq(dir string) int {
+	key := syncPathKey(dir)
+	s.cs.mu.Lock()
+	defer s.cs.mu.Unlock()
+	s.loadSyncHashesLocked()
+	return s.cs.seqs[key]
+}
+
+// rememberSeq raises the folder dir's accepted sequence number to seq.
+func (s *Service) rememberSeq(dir string, seq int) {
+	key := syncPathKey(dir)
+	s.cs.mu.Lock()
+	s.loadSyncHashesLocked()
+	if seq <= s.cs.seqs[key] {
+		s.cs.mu.Unlock()
+		return
 	}
+	s.cs.seqs[key] = seq
+	data := s.syncStateJSONLocked()
+	s.cs.mu.Unlock()
+	s.saveSyncState(data)
+}
+
+// verifySyncDoc decides whether doc, a content of the sync file in the
+// folder dir that this machine neither wrote nor loaded, may be loaded
+// without asking (specs/sync-integrity §2): "" when it is verified —
+// sealed with a key this machine has, its MAC right and its sequence
+// number not below the highest accepted here —, else the
+// model.SyncUnverified* reason.
+func (s *Service) verifySyncDoc(dir string, doc syncfile.Doc) string {
+	if doc.Encryption == nil {
+		return model.SyncUnverifiedUnsigned
+	}
+	key, _ := s.keyFor(doc)
+	if key == nil {
+		return model.SyncUnverifiedLocked
+	}
+	switch err := syncfile.VerifyDoc(doc, key); {
+	case errors.Is(err, syncfile.ErrFileNoMAC):
+		return model.SyncUnverifiedNoMAC
+	case err != nil:
+		return model.SyncUnverifiedBadMAC
+	}
+	if doc.Encryption.Seq < s.acceptedSeq(dir) {
+		return model.SyncUnverifiedRollback
+	}
+	return ""
+}
+
+// noteVerifiedSeq records the sequence number of doc, a sync file loaded
+// or found in the folder dir, when its MAC is right under this machine's
+// key; an unsigned or unverified file changes nothing.
+func (s *Service) noteVerifiedSeq(dir string, doc syncfile.Doc) {
+	if doc.Encryption == nil || doc.Encryption.Seq <= 0 {
+		return
+	}
+	key, _ := s.keyFor(doc)
+	if key == nil || syncfile.VerifyDoc(doc, key) != nil {
+		return
+	}
+	s.rememberSeq(dir, doc.Encryption.Seq)
+}
+
+// pendingDetail says, in one sentence, why a change is not verified.
+func pendingDetail(reason string) string {
+	switch reason {
+	case model.SyncUnverifiedUnsigned:
+		return i18n.T("同步文件没有设置同步口令，澜流无法确认这次改动来自你自己的设备。")
+	case model.SyncUnverifiedLocked:
+		return i18n.T("本机没有能打开同步文件的同步口令（尚未解锁，或口令已在其他设备上修改），无法验证这次改动。")
+	case model.SyncUnverifiedNoMAC:
+		return i18n.T("同步文件缺少校验码：可能由旧版本的澜流或尚未解锁的设备写入，也可能校验码被人删除了。")
+	case model.SyncUnverifiedBadMAC:
+		return i18n.T("同步文件的校验码不符，文件可能在同步文件夹中被改动过。")
+	case model.SyncUnverifiedRollback:
+		return i18n.T("同步文件比本机已加载过的版本更旧，可能有人放回了旧的文件。")
+	}
+	return ""
 }
 
 func (s *Service) knownHash(path string) string {
@@ -565,11 +679,21 @@ func (s *Service) holdExternal(path, hash string, data []byte, retry bool, limit
 }
 
 // releaseHeld forgets the refused version: it loaded, was replaced, or
-// the user decided.
+// the user decided. An unverified change waiting for the user is no
+// longer pending either.
 func (s *Service) releaseHeld() {
 	s.cs.mu.Lock()
+	pending := s.cs.held.pending || s.cs.st.Pending != nil
 	s.cs.held = heldFile{}
 	s.cs.mu.Unlock()
+	if pending {
+		s.setSyncStatus(func(st *model.ConfigSyncStatus) {
+			st.Pending = nil
+			if st.State == model.SyncStatePending {
+				st.State = model.SyncStateOK
+			}
+		})
+	}
 }
 
 // syncHeld returns the refused version in the way of writing path.
@@ -614,26 +738,52 @@ func (s *Service) loadExternal(path string, data []byte, hash string) {
 		s.alog.Warnf("config sync: %s: %v", path, w)
 	}
 	plain, webdav := s.unsealDoc(doc)
+	if hash != s.knownHash(path) {
+		// Another device's change (or anyone's who can write the folder):
+		// loaded only when verified (specs/sync-integrity §2).
+		if reason := s.verifySyncDoc(filepath.Dir(path), doc); reason != "" {
+			s.pendExternal(path, data, hash, plain, reason)
+			return
+		}
+	}
 	res, err := s.applyDoc(plain, false)
 	if err != nil {
-		line := 0
-		var de *docError
-		if errors.As(err, &de) {
-			line = syncfile.LineOf(data, de.path)
-		}
-		retry, limit := retryable(err)
-		s.holdExternal(path, hash, data, retry, limit)
-		s.syncRefused(path, err, line)
+		s.refuseExternal(path, data, hash, err)
 		return
 	}
+	s.syncLoaded(path, hash, doc, webdav, res)
+	if res.Applied {
+		s.alog.Infof("config sync: loaded %s: %s", path, res.Summary)
+		s.notify(Notice{Kind: "toast", Title: i18n.T("已加载同步的配置"), Detail: res.Summary})
+	}
+}
+
+// refuseExternal holds a content of the sync file that applyDoc refused
+// and says why, with the line when the error points at one.
+func (s *Service) refuseExternal(path string, data []byte, hash string, err error) {
+	line := 0
+	var de *docError
+	if errors.As(err, &de) {
+		line = syncfile.LineOf(data, de.path)
+	}
+	retry, limit := retryable(err)
+	s.holdExternal(path, hash, data, retry, limit)
+	s.syncRefused(path, err, line)
+}
+
+// syncLoaded records doc, the content hash of the sync file at path, as
+// loaded onto this machine (res): it is this machine's file now. Any
+// held or pending version is released.
+func (s *Service) syncLoaded(path, hash string, doc syncfile.Doc, webdav string, res model.ConfigApplyResult) {
 	s.rememberHash(path, hash)
+	s.noteVerifiedSeq(filepath.Dir(path), doc)
 	s.releaseHeld()
 	s.primeSeal(doc)
 	s.adoptWebDAVPassword(webdav)
 	now := s.d.now()
 	missing := s.missingSecrets(doc)
 	s.cs.mu.Lock()
-	s.cs.canon = syncfile.Encode(doc)
+	s.cs.canon = syncfile.Unstamped(doc)
 	// a canonical rewrite is due when the file is not (comments, plain
 	// links, settings out of range): the writer compares texts
 	s.cs.dirty = true
@@ -641,15 +791,42 @@ func (s *Service) loadExternal(path string, data []byte, hash string) {
 	s.cs.notified = ""
 	s.cs.mu.Unlock()
 	s.setSyncStatus(func(st *model.ConfigSyncStatus) {
-		st.State, st.Error, st.ErrorLine = model.SyncStateOK, "", 0
+		st.State, st.Error, st.ErrorLine, st.Pending = model.SyncStateOK, "", 0, nil
 		st.MissingSecrets, st.MissingNodeSecrets, st.WebDAVPasswordMissing = missing.subs, missing.nodes, missing.webdav
 		if res.Applied {
 			st.LastAppliedAt, st.Summary = now, res.Summary
 		}
 	})
-	if res.Applied {
-		s.alog.Infof("config sync: loaded %s: %s", path, res.Summary)
-		s.notify(Notice{Kind: "toast", Title: i18n.T("已加载同步的配置"), Detail: res.Summary})
+}
+
+// pendExternal holds an unverified content of the sync file (reason, a
+// model.SyncUnverified*) for the user: it is not loaded, and, as for a
+// refused one, this machine neither writes over the file nor writes its
+// own changes until the user confirms it (ConfirmSyncFile), overwrites it
+// (SyncConfigNow push) or another version replaces it. A content that
+// would be refused anyway is refused as before.
+func (s *Service) pendExternal(path string, data []byte, hash string, plain syncfile.Doc, reason string) {
+	dry, err := s.applyDoc(plain, true)
+	if err != nil {
+		s.refuseExternal(path, data, hash, err)
+		return
+	}
+	s.holdExternal(path, hash, data, false, 0)
+	p := &model.SyncPending{Hash: hash, Reason: reason, Detail: pendingDetail(reason), Summary: dry.Summary,
+		Changed: append([]string(nil), dry.Changed...)}
+	s.cs.mu.Lock()
+	s.cs.held.pending = true
+	again := s.cs.pendingNoted == hash
+	s.cs.pendingNoted = hash
+	s.cs.notified = ""
+	s.cs.mu.Unlock()
+	s.setSyncStatus(func(st *model.ConfigSyncStatus) {
+		st.State, st.Error, st.ErrorLine, st.Pending = model.SyncStatePending, "", 0, p
+	})
+	s.alog.Warnf("config sync: %s changed (%s) but is not verified (%s); waiting for the user", path, hash[:12], reason)
+	if !again {
+		s.notify(Notice{Kind: "error", Title: i18n.T("同步文件有待确认的改动"),
+			Detail: p.Detail + "\n" + i18n.T("改动没有加载。请在「设置 › 同步 › 配置同步」中查看改动，确认后加载，或用本机配置覆盖文件；在此之前本机不会覆盖这份文件，本机的配置改动也暂不写入。")})
 	}
 }
 
@@ -657,6 +834,8 @@ func (s *Service) loadExternal(path string, data []byte, hash string) {
 // and is now held: the status also says what happens to local changes.
 func (s *Service) syncRefused(path string, err error, line int) {
 	h, _ := s.syncHeld(path)
+	// a change that was waiting for the user is replaced by this one
+	s.setSyncStatus(func(st *model.ConfigSyncStatus) { st.Pending = nil })
 	s.syncFailed(path, h.hash, fmt.Errorf("%w\n%s", err, heldNote(h)), line)
 }
 
@@ -778,10 +957,11 @@ func (s *Service) applyUnresolvedNodeRefs(doc *syncfile.Doc) {
 	}
 }
 
-// encodeLocalSyncData builds the canonical lanflow.yaml bytes for this
-// machine's current configuration (storing any new link/node secrets in the
-// keychain and applying the active seal state). runMu held.
-func (s *Service) encodeLocalSyncData() []byte {
+// localSyncDoc builds the lanflow.yaml document of this machine's current
+// configuration (storing any new link/node secrets in the keychain and
+// applying the active seal state), not stamped yet: compare it with
+// syncfile.Unstamped, stamp it (stampLocalDoc) only to write it. runMu held.
+func (s *Service) localSyncDoc() syncfile.Doc {
 	st := s.snapshotLocal()
 	if err := s.storeLinkSecrets(st.subs); err != nil {
 		s.alog.Warnf("config sync: keychain: %v (the file keeps keychain references; this machine keeps its links)", err)
@@ -801,34 +981,87 @@ func (s *Service) encodeLocalSyncData() []byte {
 		}
 		s.sealDoc(&doc, st.subs, st.manualNodes, pw)
 	}
-	return syncfile.Encode(doc)
+	return doc
+}
+
+// fileHolds reports whether old, the sync file's bytes, already holds
+// local (syncfile.Unstamped of this machine's document) as this machine
+// would write it: the same configuration, stamped under this machine's
+// key when it has one, so writing would change nothing. It also returns
+// the file's document (nil when it does not decode).
+func (s *Service) fileHolds(old, local []byte) (bool, *syncfile.Doc) {
+	doc, err := syncfile.Decode(old, defaultSettings())
+	if err != nil {
+		return false, nil
+	}
+	if !bytes.Equal(syncfile.Unstamped(doc), local) {
+		return false, &doc
+	}
+	if doc.Encryption == nil {
+		return true, &doc
+	}
+	key := s.sealKey()
+	return key == nil || syncfile.VerifyDoc(doc, key) == nil, &doc
+}
+
+// stampLocalDoc stamps doc, about to be written to the folder dir over
+// the file old (nil = none or unreadable), with the next write sequence
+// number and its MAC when this machine has the file's key, and returns
+// the number (0 = not stamped: no passphrase, or locked). The number is
+// one past both the highest accepted here and the current file's, when
+// that one verifies. runMu held.
+func (s *Service) stampLocalDoc(dir string, doc *syncfile.Doc, old *syncfile.Doc) int {
+	if doc.Encryption == nil {
+		return 0
+	}
+	key := s.sealKey()
+	if key == nil {
+		return 0 // locked: written without a MAC (sealDoc cleared the stamp)
+	}
+	seq := s.acceptedSeq(dir)
+	if old != nil && old.Encryption != nil && old.Encryption.Seq > seq && syncfile.VerifyDoc(*old, key) == nil {
+		seq = old.Encryption.Seq
+	}
+	seq++
+	if err := syncfile.StampDoc(doc, key, seq); err != nil {
+		s.alog.Warnf("config sync: sign the sync file: %v", err)
+		return 0
+	}
+	return seq
 }
 
 // writeSyncFile writes this machine's configuration when its canonical
-// text changed since the last write or load. runMu held.
+// text (without the stamp) changed since the last write or load. runMu
+// held.
 func (s *Service) writeSyncFile(dir string) {
 	path := filepath.Join(dir, syncfile.FileName)
-	data := s.encodeLocalSyncData()
+	doc := s.localSyncDoc()
+	data := syncfile.Unstamped(doc)
 	s.cs.mu.Lock()
 	s.cs.dirty = false
 	s.cs.localChanged = false
-	same := bytes.Equal(data, s.cs.canon) && s.cs.snap.Exists
+	over := s.cs.over
+	same := over == "" && bytes.Equal(data, s.cs.canon) && s.cs.snap.Exists
 	s.cs.mu.Unlock()
 	if same {
 		return
 	}
-	h := syncfile.Hash(data)
+	var oldDoc *syncfile.Doc
 	if old, err := readSyncFile(path); err == nil {
-		if syncfile.Hash(old) == h {
+		holds, od := s.fileHolds(old, data)
+		if holds {
 			// already there (a restart, or another machine wrote the same)
-			s.rememberHash(path, h)
+			s.rememberHash(path, syncfile.Hash(old))
+			s.noteVerifiedSeq(dir, *od)
 			s.cs.mu.Lock()
-			s.cs.canon = data
+			s.cs.canon, s.cs.over = data, ""
 			s.cs.mu.Unlock()
 			return
 		}
+		oldDoc = od
 		s.cs.mu.Lock()
-		ours := bytes.Equal(old, s.cs.canon)
+		ours := (over != "" && syncfile.Hash(old) == over) || bytes.Equal(old, s.cs.canon) ||
+			(od != nil && bytes.Equal(syncfile.Unstamped(*od), s.cs.canon))
 		s.cs.mu.Unlock()
 		if !ours && syncfile.Hash(old) != s.knownHash(path) {
 			// A version this machine neither wrote nor loaded: one it
@@ -855,16 +1088,21 @@ func (s *Service) writeSyncFile(dir string) {
 		s.syncFailed(path, "", fmt.Errorf(i18n.T("无法创建同步文件夹：%v"), err), 0)
 		return
 	}
-	if err := writeFileAtomic(path, data, 0o600); err != nil {
+	seq := s.stampLocalDoc(dir, &doc, oldDoc)
+	out := syncfile.Encode(doc)
+	if err := writeFileAtomic(path, out, 0o600); err != nil {
 		s.syncFailed(path, "", fmt.Errorf(i18n.T("写入同步文件失败：%v"), err), 0)
 		return
 	}
-	s.rememberHash(path, h)
+	s.rememberHash(path, syncfile.Hash(out))
+	if seq > 0 {
+		s.rememberSeq(dir, seq)
+	}
 	s.invalidateICloudCache()
 	now := s.d.now()
 	snap := syncfile.Look(dir)
 	s.cs.mu.Lock()
-	s.cs.canon = data
+	s.cs.canon, s.cs.over = data, ""
 	s.cs.snap, s.cs.snapDir, s.cs.changedAt = snap, dir, time.Time{}
 	s.cs.mu.Unlock()
 	s.setSyncStatus(func(st *model.ConfigSyncStatus) {
@@ -873,7 +1111,7 @@ func (s *Service) writeSyncFile(dir string) {
 			st.State = model.SyncStateOK
 		}
 	})
-	s.alog.Infof("config sync: wrote %s (%d bytes)", path, len(data))
+	s.alog.Infof("config sync: wrote %s (%d bytes, seq %d)", path, len(out), seq)
 }
 
 // askDownload asks iCloud to download the file behind a placeholder,
@@ -955,6 +1193,11 @@ func (s *Service) ConfigSyncStatus() model.ConfigSyncStatus {
 	st.Conflicts = append([]string(nil), st.Conflicts...)
 	st.MissingSecrets = append([]string(nil), st.MissingSecrets...)
 	st.MissingNodeSecrets = append([]string(nil), st.MissingNodeSecrets...)
+	if st.Pending != nil {
+		p := *st.Pending
+		p.Changed = append([]string(nil), p.Changed...)
+		st.Pending = &p
+	}
 	pendingLocal := s.cs.localChanged
 	st.Data = s.cs.data.st
 	s.cs.mu.Unlock()
@@ -1000,6 +1243,7 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 		s.releaseHeld()
 		s.cs.mu.Lock()
 		s.cs.localChanged = false
+		s.cs.over = ""
 		s.cs.mu.Unlock()
 		s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{} })
 		s.em.emit(TopicSettings)
@@ -1094,14 +1338,16 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 	s.cs.dirty = true
 	s.cs.localChanged = false
 	s.cs.notified = ""
+	s.cs.over = ""
 	if snap.Exists && choice == model.SyncUseFile {
-		s.cs.canon = syncfile.Encode(fileDoc)
+		s.cs.canon = syncfile.Unstamped(fileDoc)
 	} else {
 		s.cs.canon = fileData // backed up (or none): write this machine's configuration now
 	}
 	s.cs.mu.Unlock()
 	if snap.Exists && choice == model.SyncUseFile {
 		s.rememberHash(path, syncfile.Hash(fileData))
+		s.noteVerifiedSeq(target, fileDoc)
 		m := s.missingSecrets(fileDoc)
 		s.setSyncStatus(func(st *model.ConfigSyncStatus) {
 			*st = model.ConfigSyncStatus{
@@ -1183,11 +1429,11 @@ func (s *Service) SyncConfigNow(direction string) (res model.ConfigSyncResult, e
 		return res, fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
 	}
 	s.ensureSealPrimed(fileData)
-	localData := s.encodeLocalSyncData()
+	localData := syncfile.Unstamped(s.localSyncDoc())
 	fileHash := syncfile.Hash(fileData)
-	localHash := syncfile.Hash(localData)
-	if fileHash == localHash {
+	if holds, fileDoc := s.fileHolds(fileData, localData); holds {
 		s.rememberHash(path, fileHash)
+		s.noteVerifiedSeq(dir, *fileDoc)
 		s.releaseHeld()
 		s.cs.mu.Lock()
 		s.cs.canon = localData
@@ -1212,6 +1458,57 @@ func (s *Service) SyncConfigNow(direction string) (res model.ConfigSyncResult, e
 	}
 }
 
+// ConfirmSyncFile implements API.ConfirmSyncFile: loads the sync file's
+// pending change (ConfigSyncStatus.Pending, an external change that could
+// not be verified) after the user has seen it, the way a verified change
+// loads. hash must be Pending.Hash and still the file's content;
+// otherwise it returns ErrSyncPendingChanged and loads nothing. A load
+// that fails leaves the change pending and returns why.
+func (s *Service) ConfirmSyncFile(hash string) (res model.ConfigApplyResult, err error) {
+	defer func() { s.logOp("confirm sync file", err) }()
+	dir := s.syncDir(s.Settings().Sync)
+	if dir == "" {
+		return res, errors.New(i18n.T("配置同步未开启。"))
+	}
+	s.cs.runMu.Lock()
+	defer s.cs.runMu.Unlock()
+	path := filepath.Join(dir, syncfile.FileName)
+	s.cs.mu.Lock()
+	held, pending := s.cs.held, s.cs.st.Pending
+	s.cs.mu.Unlock()
+	if hash == "" || pending == nil || pending.Hash != hash || !held.pending || held.hash != hash || syncPathKey(held.path) != syncPathKey(path) {
+		return res, ErrSyncPendingChanged
+	}
+	data, err := readSyncFile(path)
+	if err != nil {
+		return res, fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
+	}
+	if syncfile.Hash(data) != hash {
+		s.cs.mu.Lock()
+		s.cs.readAt = time.Time{} // the next step looks at the new content
+		s.cs.mu.Unlock()
+		return res, ErrSyncPendingChanged
+	}
+	doc, err := syncfile.Decode(data, defaultSettings())
+	if err != nil {
+		return res, err
+	}
+	plain, webdav := s.unsealDoc(doc)
+	res, err = s.applyDoc(plain, false)
+	if err != nil {
+		var de *docError
+		if errors.As(err, &de) {
+			if line := syncfile.LineOf(data, de.path); line > 0 {
+				err = fmt.Errorf(i18n.T("第 %d 行：%w"), line, err)
+			}
+		}
+		return res, err
+	}
+	s.syncLoaded(path, hash, doc, webdav, res)
+	s.alog.Infof("config sync: loaded %s after confirmation (%s): %s", path, pending.Reason, res.Summary)
+	return res, nil
+}
+
 // manualPushLocked writes this device's config to dir/lanflow.yaml; runMu held.
 func (s *Service) manualPushLocked(dir, path string, snap syncfile.Snapshot) (model.ConfigSyncResult, error) {
 	if snap.Exists {
@@ -1227,10 +1524,10 @@ func (s *Service) manualPushLocked(dir, path string, snap syncfile.Snapshot) (mo
 		} else if !s.sealPrimed() {
 			s.markSealedPrimed()
 		}
-		data := s.encodeLocalSyncData()
-		h := syncfile.Hash(data)
-		if syncfile.Hash(old) == h {
-			s.rememberHash(path, h)
+		data := syncfile.Unstamped(s.localSyncDoc())
+		if holds, oldDoc := s.fileHolds(old, data); holds {
+			s.rememberHash(path, syncfile.Hash(old))
+			s.noteVerifiedSeq(dir, *oldDoc)
 			s.releaseHeld()
 			s.cs.mu.Lock()
 			s.cs.canon = data
@@ -1248,6 +1545,7 @@ func (s *Service) manualPushLocked(dir, path string, snap syncfile.Snapshot) (mo
 		s.releaseHeld()
 		s.cs.mu.Lock()
 		s.cs.canon = old // force writeSyncFile to replace old
+		s.cs.over = syncfile.Hash(old)
 		s.cs.dirty = true
 		s.cs.mu.Unlock()
 		s.writeSyncFile(dir)
@@ -1294,19 +1592,20 @@ func (s *Service) manualPullLocked(dir, path string, snap syncfile.Snapshot) (mo
 	}
 	hash := syncfile.Hash(data)
 	s.rememberHash(path, hash)
+	s.noteVerifiedSeq(dir, doc)
 	s.releaseHeld()
 	s.primeSeal(doc)
 	s.adoptWebDAVPassword(webdav)
 	now := s.d.now()
 	missing := s.missingSecrets(doc)
 	s.cs.mu.Lock()
-	s.cs.canon = syncfile.Encode(doc)
+	s.cs.canon = syncfile.Unstamped(doc)
 	s.cs.dirty, s.cs.localChanged = false, false
 	s.cs.notified = ""
 	s.cs.snap, s.cs.snapDir = snap, dir
 	s.cs.mu.Unlock()
 	s.setSyncStatus(func(st *model.ConfigSyncStatus) {
-		st.State, st.Error, st.ErrorLine = model.SyncStateOK, "", 0
+		st.State, st.Error, st.ErrorLine, st.Pending = model.SyncStateOK, "", 0, nil
 		st.MissingSecrets, st.MissingNodeSecrets, st.WebDAVPasswordMissing = missing.subs, missing.nodes, missing.webdav
 		if res.Applied {
 			st.LastAppliedAt, st.Summary = now, res.Summary
@@ -1544,7 +1843,7 @@ type dataLoop struct {
 	appliedFP string    // the plan last applied automatically, and when
 	appliedAt time.Time // (the same plan is applied again after syncRecheck only)
 
-	notedConflicts, notedCopies, notedErrs string // the notices last shown
+	notedConflicts, notedCopies, notedErrs, notedUnverified string // the notices last shown
 
 	st model.DataSyncStatus
 }
@@ -1706,7 +2005,7 @@ func (s *Service) dataSyncPlan() (*dataPlanRec, syncfile.DataManifest, error) {
 	}
 	items := syncfile.PlanData(snap.localSide, snap.remoteSide, snap.base.Items)
 	capDataTotal(items)
-	rec := &dataPlanRec{target: target, fp: snap.fingerprint(), items: items, dir: dir, includeContent: snap.includeContent}
+	rec := &dataPlanRec{target: target, fp: snap.fingerprint(), items: items, dir: dir, includeContent: snap.includeContent, unverified: snap.unverified}
 	return rec, snap.manifest, nil
 }
 
@@ -1753,7 +2052,7 @@ func (s *Service) dataSyncStep(auto bool) {
 		// No bundle in the folder: moving data in is the user's migration.
 		s.setDataStatus(dir, model.DataSyncStatus{})
 		s.cs.mu.Lock()
-		s.cs.data.notedConflicts, s.cs.data.notedCopies, s.cs.data.notedErrs = "", "", ""
+		s.cs.data.notedConflicts, s.cs.data.notedCopies, s.cs.data.notedErrs, s.cs.data.notedUnverified = "", "", "", ""
 		s.cs.mu.Unlock()
 		return
 	}
@@ -1784,6 +2083,17 @@ func (s *Service) dataSyncStep(auto bool) {
 		s.setDataStatus(dir, model.DataSyncStatus{Generation: m.Generation})
 		return
 	}
+	// A manifest that is not verified (no MAC, a wrong one, an older
+	// generation) is planned but not applied automatically, as beside
+	// conflict copies: the user sees the plan and confirms it.
+	unverifiedNote := dataUnverifiedNote(rec.unverified)
+	if auto {
+		key := ""
+		if unverifiedNote != "" {
+			key = unverifiedNote + "\x00" + dataSHA(m.Encode()) // once per manifest
+		}
+		s.dataNotice(&s.cs.data.notedUnverified, key, Notice{Kind: "error", Title: i18n.T("数据包清单未通过验证"), Detail: unverifiedNote})
+	}
 	sum := sumDataPlan(rec.items)
 	applyErr := ""
 	hasBase := s.hasDataBase()
@@ -1791,7 +2101,7 @@ func (s *Service) dataSyncStep(auto bool) {
 	// nothing to write: then it only records the base.
 	firstSame := !hasBase && sum.pending == 0 && sum.conflicts == 0
 	repeat := rec.fp == lastFP && now.Sub(lastAt) < syncRecheck
-	if auto && copiesNote == "" && !repeat && ((hasBase && sum.actionable > 0) || firstSame) {
+	if auto && copiesNote == "" && unverifiedNote == "" && !repeat && ((hasBase && sum.actionable > 0) || firstSame) {
 		s.savePlan(rec)
 		res, err := s.DataBundleApply(rec.id, nil)
 		switch {
@@ -1846,7 +2156,8 @@ func (s *Service) dataSyncStep(auto bool) {
 		s.dataNotice(&s.cs.data.notedConflicts, conflictKeys, Notice{Kind: "error", Title: i18n.T("订阅数据有冲突"),
 			Detail: i18n.Tn(sum.conflicts, "有 %d 项订阅数据在本机和其他设备上都改过，不会自动同步。请在「设置 › 常规 › 配置同步」中查看计划，逐项选择保留哪一份。", sum.conflicts)})
 	}
-	st := model.DataSyncStatus{Enabled: true, Generation: m.Generation, Pending: sum.pending, Conflicts: sum.conflicts}
+	st := model.DataSyncStatus{Enabled: true, Generation: m.Generation, Pending: sum.pending, Conflicts: sum.conflicts,
+		Unverified: dataUnverifiedNote(rec.unverified)}
 	switch {
 	case applyErr != "":
 		st.Error = applyErr

@@ -267,3 +267,112 @@ func TestDataManifestRejects(t *testing.T) {
 		}
 	}
 }
+
+// TestDataManifestMAC: a signed manifest verifies after going through
+// the file; changing any field, another key, or taking the MAC out fails.
+func TestDataManifestMAC(t *testing.T) {
+	t.Parallel()
+	key := testDataKey(t, 1)
+	m := testManifest(t)
+	if err := VerifyDataManifest(m, key); !errors.Is(err, ErrDataManifestUnsigned) {
+		t.Fatalf("unsigned: %v, want ErrDataManifestUnsigned", err)
+	}
+	SignDataManifest(&m, key)
+	if !isHexSHA256(m.MAC) {
+		t.Fatalf("mac %q", m.MAC)
+	}
+	if err := VerifyDataManifest(m, key); err != nil {
+		t.Fatalf("VerifyDataManifest: %v", err)
+	}
+	enc := m.Encode()
+	if !strings.Contains(string(enc), `"mac": "`+m.MAC+`"`) {
+		t.Fatalf("mac not written:\n%s", enc)
+	}
+	got, err := DecodeDataManifest(enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MAC != m.MAC || !bytes.Equal(got.Encode(), enc) {
+		t.Fatalf("decode/encode changed the signed manifest:\n%s\n%s", enc, got.Encode())
+	}
+	if err := VerifyDataManifest(got, key); err != nil {
+		t.Fatalf("VerifyDataManifest after the file: %v", err)
+	}
+	// signing again gives the same MAC: the MAC is not signed
+	again := got
+	SignDataManifest(&again, key)
+	if again.MAC != m.MAC {
+		t.Fatal("re-signing changed the MAC")
+	}
+	// item order and time zone are not part of what is signed
+	shuffled := got
+	shuffled.Items = []DataEntry{got.Items[3], got.Items[1], got.Items[0], got.Items[2]}
+	shuffled.WrittenAt = got.WrittenAt.In(time.FixedZone("UTC-5", -5*3600))
+	if err := VerifyDataManifest(shuffled, key); err != nil {
+		t.Fatalf("reordered items: %v", err)
+	}
+	upper := got
+	upper.MAC = strings.ToUpper(got.MAC)
+	if err := VerifyDataManifest(upper, key); err != nil {
+		t.Fatalf("upper-case MAC: %v", err)
+	}
+
+	if err := VerifyDataManifest(got, testDataKey(t, 2)); !errors.Is(err, ErrDataManifestBadMAC) {
+		t.Fatalf("another key: %v, want ErrDataManifestBadMAC", err)
+	}
+	edits := map[string]func(m *DataManifest){
+		"tombstone added": func(m *DataManifest) { m.Items[1] = DataEntry{Kind: m.Items[1].Kind, ID: m.Items[1].ID, Deleted: true} },
+		"tombstone moved": func(m *DataManifest) { m.Items[0].ID = "y" },
+		"item dropped":    func(m *DataManifest) { m.Items = m.Items[1:] },
+		"item file hash":  func(m *DataManifest) { m.Items[2].FileSha256 = m.Items[3].FileSha256 },
+		"item mac":        func(m *DataManifest) { m.Items[2].MAC = m.Items[3].MAC },
+		"item size":       func(m *DataManifest) { m.Items[2].Size++ },
+		"item time":       func(m *DataManifest) { m.Items[2].ModifiedAt = m.Items[2].ModifiedAt.Add(time.Second) },
+		"generation down": func(m *DataManifest) { m.Generation = 41 },
+		"generation up":   func(m *DataManifest) { m.Generation = 43 },
+		"disabled":        func(m *DataManifest) { m.Disabled = true },
+		"options":         func(m *DataManifest) { m.Options.IncludeContent = false },
+		"key check":       func(m *DataManifest) { m.KeyCheck = DataKeyCheck(testDataKey(t, 2)) },
+		"device":          func(m *DataManifest) { m.Device = "other" },
+		"written at":      func(m *DataManifest) { m.WrittenAt = m.WrittenAt.Add(time.Hour) },
+	}
+	for name, f := range edits {
+		d, err := DecodeDataManifest(enc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f(&d)
+		if err := VerifyDataManifest(d, key); !errors.Is(err, ErrDataManifestBadMAC) {
+			t.Errorf("%s: %v, want ErrDataManifestBadMAC", name, err)
+		}
+		back, err := DecodeDataManifest(d.Encode())
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if err := VerifyDataManifest(back, key); !errors.Is(err, ErrDataManifestBadMAC) {
+			t.Errorf("%s through the file: %v, want ErrDataManifestBadMAC", name, err)
+		}
+	}
+
+	// the MAC taken out of the file
+	stripped := strings.Replace(string(enc), `,
+  "mac": "`+m.MAC+`"`, "", 1)
+	d, err := DecodeDataManifest([]byte(stripped))
+	if err != nil || d.MAC != "" {
+		t.Fatalf("stripped: %v %q\n%s", err, d.MAC, stripped)
+	}
+	if err := VerifyDataManifest(d, key); !errors.Is(err, ErrDataManifestUnsigned) {
+		t.Fatalf("mac stripped: %v, want ErrDataManifestUnsigned", err)
+	}
+	// a MAC that is not 64 hex digits is an invalid manifest
+	for _, bad := range []string{"zz", strings.Repeat("g", 64), strings.Repeat("a", 62)} {
+		b := got
+		b.MAC = bad
+		if _, err := DecodeDataManifest(b.Encode()); !errors.Is(err, ErrDataManifestInvalid) {
+			t.Errorf("mac %q: %v, want ErrDataManifestInvalid", bad, err)
+		}
+		if err := VerifyDataManifest(b, key); !errors.Is(err, ErrDataManifestBadMAC) {
+			t.Errorf("Verify with mac %q: %v, want ErrDataManifestBadMAC", bad, err)
+		}
+	}
+}

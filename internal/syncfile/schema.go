@@ -42,6 +42,7 @@ var patterns = map[string]string{
 	"encryption.kdf":      `^argon2id$`,
 	"encryption.salt":     `^[A-Za-z0-9+/=]+$`,
 	"encryption.check":    `^enc:v1:[A-Za-z0-9+/=]+$`,
+	"encryption.mac":      `^[0-9A-Fa-f]{64}$`,
 }
 
 // descriptions explain the top-level keys.

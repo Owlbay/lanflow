@@ -59,4 +59,10 @@ type DataSyncStatus struct {
 	Pending    int    // items waiting to be synced
 	Conflicts  int    // items changed on both sides, waiting for the user
 	Error      string // why the data bundle cannot be synced now, "" when it can
+
+	// Unverified says, for people, why the folder's manifest is not
+	// verified (no MAC, a MAC that does not match, or an older generation
+	// than this machine synced): the bundle is then not applied
+	// automatically, only from a plan the user confirmed. "" when verified.
+	Unverified string
 }

@@ -22,6 +22,9 @@ func init() {
 			"第 %d 项重复":                        "item %d is repeated",
 			"第 %d 项的大小无效":                     "item %d has an invalid size",
 			"第 %d 项缺少有效的 fileSha256 或 mac":    "item %d has no valid fileSha256 or mac",
+			"清单的 mac 应为 64 位十六进制数":            "the manifest's mac should be 64 hexadecimal digits",
+			"数据包清单缺少校验码，可能由旧版本写入，或校验码被删除。": "The data bundle's manifest has no check code: it was written by an older version, or the code was removed.",
+			"数据包清单的校验码不符，清单可能被改动过。":        "The data bundle's manifest check code does not match; it may have been changed.",
 			// internal/syncfile/lanflowpack.go
 			"不是有效的 .lanflow 文件，或文件已损坏。": "This is not a valid .lanflow file, or the file is damaged.",
 			"有数据项超过 20 MiB 的单项上限。":      "A data item is over the 20 MiB limit per item.",

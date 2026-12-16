@@ -247,6 +247,13 @@ func (p *Page) dataBundleRows(c *ui.Context, st model.ConfigSyncStatus, busy boo
 				}
 			})
 		})
+		if st.Data.Unverified != "" {
+			e.Kit.Row(c, i18n.T("数据包清单未验证"), i18n.Tf("%s查看计划并确认。", st.Data.Unverified), func() {
+				if ui.Button(c, i18n.T("查看计划…")).Disabled(busy).Clicked() {
+					p.openDataPlan(st)
+				}
+			})
+		}
 		if st.Data.Conflicts > 0 || st.Data.Pending > 0 {
 			msg := i18n.Tf("有 %d 项数据待同步", st.Data.Pending)
 			if st.Data.Conflicts > 0 {

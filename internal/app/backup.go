@@ -187,15 +187,29 @@ func (s *Service) SetWebDAVPassword(pw string) (err error) {
 	return nil
 }
 
+// ---- file fallback for secrets (no system keychain) ----
+//
+// A secret kept in a file of the data directory is sealed with AES-256-GCM
+// as prefix ‖ base64(salt16 ‖ nonce12 ‖ ciphertext). v3 (the only format
+// written) derives the key from this installation's random key
+// (<data directory>/secret.key) together with machine entropy, so the file
+// alone cannot be opened from public facts about the machine. v2 (machine
+// entropy only) and v1 (XOR) files are still read and are rewritten as v3
+// (configsecrets.go fetchSecret).
+
 const (
 	fallbackSecretV2Prefix = "lfsec:v2:"
 	fallbackSecretV2Info   = "lanflow-fallback-secret/v2"
-	fallbackSecretV2Salt   = 16
+	fallbackSecretV3Prefix = "lfsec:v3:"
+	fallbackSecretV3Info   = "lanflow-fallback-secret/v3"
+	fallbackSecretV2Salt   = 16 // the v3 layout is the same
 	fallbackSecretV2Nonce  = 12
+
+	installKeyFile = "secret.key" // this installation's random key, data directory
+	installKeySize = 32
 )
 
-// obfuscate encrypts pw for the file fallback using AES-256-GCM keyed via
-// HKDF-SHA256 over machine/user-scoped entropy and a per-file random salt.
+// obfuscate encrypts pw in the v2 format with no data directory (tests).
 func obfuscate(pw string) string {
 	return obfuscateWithDir("", pw)
 }
@@ -206,68 +220,32 @@ func deobfuscate(s string) string {
 	return deobfuscateWithDir("", s)
 }
 
-// obfuscateWithDir encrypts pw with AES-256-GCM under a 32-byte key derived
-// via HKDF-SHA256 over machine/user/dataDir-scoped entropy and a random 16B salt.
+// obfuscateWithDir encrypts pw in the v2 format: AES-256-GCM under a key
+// derived via HKDF-SHA256 over machine/user/dataDir-scoped entropy and a
+// random 16B salt. Nothing writes v2 any more; it stays for reading old
+// files and for tests that make them.
 func obfuscateWithDir(dataDir, pw string) string {
-	salt := make([]byte, fallbackSecretV2Salt)
-	if _, err := rand.Read(salt); err != nil {
-		return ""
-	}
-	nonce := make([]byte, fallbackSecretV2Nonce)
-	if _, err := rand.Read(nonce); err != nil {
-		return ""
-	}
-	key, err := deriveFallbackSecretKey(dataDir, salt)
+	out, err := sealFallbackSecret(fallbackSecretV2Prefix, dataDir, pw, func(salt []byte) ([]byte, error) {
+		return deriveFallbackSecretKey(dataDir, salt)
+	})
 	if err != nil {
 		return ""
 	}
-	defer clear(key)
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return ""
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return ""
-	}
-	ct := aead.Seal(nil, nonce, []byte(pw), fallbackSecretAAD(dataDir))
-	raw := make([]byte, 0, len(salt)+len(nonce)+len(ct))
-	raw = append(raw, salt...)
-	raw = append(raw, nonce...)
-	raw = append(raw, ct...)
-	return fallbackSecretV2Prefix + base64.StdEncoding.EncodeToString(raw)
+	return out
 }
 
-// deobfuscateWithDir decrypts a v2 fallback secret file bound to dataDir,
-// transparently falling back to legacy v1 XOR files. Returns "" if unreadable
-// or if GCM authentication fails.
+// deobfuscateWithDir decrypts a v2 fallback secret bound to dataDir, or a
+// legacy v1 XOR one. Returns "" if unreadable, if GCM authentication
+// fails, or for a v3 secret (openFallbackSecret reads those).
 func deobfuscateWithDir(dataDir, s string) string {
+	if strings.HasPrefix(s, fallbackSecretV3Prefix) {
+		return ""
+	}
 	if b64, ok := strings.CutPrefix(s, fallbackSecretV2Prefix); ok {
-		raw, err := base64.StdEncoding.DecodeString(b64)
-		if err != nil || len(raw) < fallbackSecretV2Salt+fallbackSecretV2Nonce+16 {
-			return ""
-		}
-		salt := raw[:fallbackSecretV2Salt]
-		nonce := raw[fallbackSecretV2Salt : fallbackSecretV2Salt+fallbackSecretV2Nonce]
-		ct := raw[fallbackSecretV2Salt+fallbackSecretV2Nonce:]
-		key, err := deriveFallbackSecretKey(dataDir, salt)
-		if err != nil {
-			return ""
-		}
-		defer clear(key)
-		block, err := aes.NewCipher(key)
-		if err != nil {
-			return ""
-		}
-		aead, err := cipher.NewGCM(block)
-		if err != nil {
-			return ""
-		}
-		plain, err := aead.Open(nil, nonce, ct, fallbackSecretAAD(dataDir))
-		if err != nil {
-			return ""
-		}
-		return string(plain)
+		plain, _ := openFallbackSealed(b64, dataDir, func(salt []byte) ([]byte, error) {
+			return deriveFallbackSecretKey(dataDir, salt)
+		})
+		return plain
 	}
 	// Legacy v1 format: base64(nonce[16] || xorStream(nonce, pw)).
 	raw, err := base64.StdEncoding.DecodeString(s)
@@ -284,6 +262,87 @@ func obfuscateV1(pw string) string {
 	return base64.StdEncoding.EncodeToString(append(nonce, xorStream(nonce, []byte(pw))...))
 }
 
+// encryptFallbackSecretV3 seals pw in the v3 format with installKey.
+func encryptFallbackSecretV3(dataDir string, installKey []byte, pw string) (string, error) {
+	return sealFallbackSecret(fallbackSecretV3Prefix, dataDir, pw, func(salt []byte) ([]byte, error) {
+		return deriveFallbackSecretKeyV3(dataDir, installKey, salt)
+	})
+}
+
+// decryptFallbackSecretV3 opens a v3 secret (prefix included) with
+// installKey; ok is false when it is malformed or fails authentication.
+func decryptFallbackSecretV3(dataDir string, installKey []byte, s string) (string, bool) {
+	b64, ok := strings.CutPrefix(s, fallbackSecretV3Prefix)
+	if !ok {
+		return "", false
+	}
+	return openFallbackSealed(b64, dataDir, func(salt []byte) ([]byte, error) {
+		return deriveFallbackSecretKeyV3(dataDir, installKey, salt)
+	})
+}
+
+// sealFallbackSecret is the v2/v3 layout: prefix ‖ base64(salt ‖ nonce ‖
+// GCM(key(salt), pw, AAD)).
+func sealFallbackSecret(prefix, dataDir, pw string, derive func(salt []byte) ([]byte, error)) (string, error) {
+	salt := make([]byte, fallbackSecretV2Salt)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	nonce := make([]byte, fallbackSecretV2Nonce)
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	key, err := derive(salt)
+	if err != nil {
+		return "", err
+	}
+	defer clear(key)
+	aead, err := fallbackAEAD(key)
+	if err != nil {
+		return "", err
+	}
+	ct := aead.Seal(nil, nonce, []byte(pw), fallbackSecretAAD(dataDir))
+	raw := make([]byte, 0, len(salt)+len(nonce)+len(ct))
+	raw = append(raw, salt...)
+	raw = append(raw, nonce...)
+	raw = append(raw, ct...)
+	return prefix + base64.StdEncoding.EncodeToString(raw), nil
+}
+
+// openFallbackSealed reverses sealFallbackSecret for the part after the prefix.
+func openFallbackSealed(b64, dataDir string, derive func(salt []byte) ([]byte, error)) (string, bool) {
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || len(raw) < fallbackSecretV2Salt+fallbackSecretV2Nonce+16 {
+		return "", false
+	}
+	salt := raw[:fallbackSecretV2Salt]
+	nonce := raw[fallbackSecretV2Salt : fallbackSecretV2Salt+fallbackSecretV2Nonce]
+	ct := raw[fallbackSecretV2Salt+fallbackSecretV2Nonce:]
+	key, err := derive(salt)
+	if err != nil {
+		return "", false
+	}
+	defer clear(key)
+	aead, err := fallbackAEAD(key)
+	if err != nil {
+		return "", false
+	}
+	plain, err := aead.Open(nil, nonce, ct, fallbackSecretAAD(dataDir))
+	if err != nil {
+		return "", false
+	}
+	return string(plain), true
+}
+
+func fallbackAEAD(key []byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
+
+// fallbackSecretAAD is the associated data of both v2 and v3.
 func fallbackSecretAAD(dataDir string) []byte {
 	if dataDir == "" {
 		return []byte(fallbackSecretV2Info)
@@ -295,6 +354,76 @@ func deriveFallbackSecretKey(dataDir string, salt []byte) ([]byte, error) {
 	ikm := fallbackMachineEntropy(dataDir)
 	defer clear(ikm)
 	return hkdf.Key(sha256.New, ikm, salt, fallbackSecretV2Info, 32)
+}
+
+// deriveFallbackSecretKeyV3 is HKDF-SHA256(installKey ‖ machine entropy,
+// salt, "lanflow-fallback-secret/v3").
+func deriveFallbackSecretKeyV3(dataDir string, installKey, salt []byte) ([]byte, error) {
+	if len(installKey) != installKeySize {
+		return nil, errors.New("install key has invalid length")
+	}
+	ent := fallbackMachineEntropy(dataDir)
+	defer clear(ent)
+	ikm := make([]byte, 0, len(installKey)+len(ent))
+	ikm = append(ikm, installKey...)
+	ikm = append(ikm, ent...)
+	defer clear(ikm)
+	return hkdf.Key(sha256.New, ikm, salt, fallbackSecretV3Info, 32)
+}
+
+// installKeyMu serializes creating secret.key: two slots writing their
+// first v3 file at once must not each create a different key.
+var installKeyMu sync.Mutex
+
+// readInstallKey reads dataDir's secret.key; an error satisfying
+// os.IsNotExist when there is none. A group- or world-accessible file is
+// narrowed to 0600 first (POSIX).
+func readInstallKey(dataDir string) ([]byte, error) {
+	path := filepath.Join(dataDir, installKeyFile)
+	_ = restrictSecretFile(path) // best effort; the read below still works
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) != installKeySize {
+		clear(data)
+		return nil, fmt.Errorf("%s: %d bytes, want %d", installKeyFile, len(data), installKeySize)
+	}
+	return data, nil
+}
+
+// loadOrCreateInstallKey returns dataDir's secret.key, creating it (32
+// random bytes, 0600, written atomically) when there is none.
+func loadOrCreateInstallKey(dataDir string) ([]byte, error) {
+	installKeyMu.Lock()
+	defer installKeyMu.Unlock()
+	key, err := readInstallKey(dataDir)
+	if err == nil || !os.IsNotExist(err) {
+		return key, err
+	}
+	key = make([]byte, installKeySize)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	if err := writeFileAtomic(filepath.Join(dataDir, installKeyFile), key, 0o600); err != nil {
+		clear(key)
+		return nil, err
+	}
+	return key, nil
+}
+
+// restrictSecretFile narrows a secret file that the group or other users
+// can access to 0600 (POSIX only; Windows has no such modes). It returns
+// the error of a chmod that failed; a missing file is not an error.
+func restrictSecretFile(path string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	st, err := os.Stat(path)
+	if err != nil || st.Mode().Perm()&0o077 == 0 {
+		return nil
+	}
+	return os.Chmod(path, 0o600)
 }
 
 func fallbackMachineEntropy(dataDir string) []byte {

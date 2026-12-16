@@ -49,8 +49,8 @@ func init() {
 			"覆写 ID 重复": "duplicate override ID",
 			"覆写链接应以 http:// 或 https:// 开头":  "the override link should start with http:// or https://",
 			"覆写内容不是有效的 YAML：":               "the override is not valid YAML: ",
-			"覆写脚本不是有效的 JavaScript：":           "the override script is not valid JavaScript: ",
-			"覆写类型只能是 yaml 或 js，实际为 %s":       "an override type is yaml or js, not %s",
+			"覆写脚本不是有效的 JavaScript：":         "the override script is not valid JavaScript: ",
+			"覆写类型只能是 yaml 或 js，实际为 %s":      "an override type is yaml or js, not %s",
 			"覆写「%s」不在 overrides 列表中":        "override \"%s\" is not in the overrides list",
 			"自定义规则需要 type、payload 和 target": "a custom rule needs type, payload and target",
 
@@ -94,6 +94,28 @@ func init() {
 			"冲突副本无效：%v":                                "The conflict copy is not valid: %v",
 			"冲突副本中的配置未能加载：%v":                          "The configuration in the conflict copy could not be loaded: %v",
 			"移走冲突副本失败：%v":                              "Moving the conflict copy away failed: %v",
+
+			// internal/app/configsync.go: unverified changes (specs/sync-integrity)
+			"同步文件在你查看之后又有了变化，或已不再等待确认。请重新查看后再确认。":           "The sync file changed after you looked at it, or the change no longer waits for confirmation. Look at it again before confirming.",
+			"同步文件没有设置同步口令，澜流无法确认这次改动来自你自己的设备。":              "The sync file has no sync passphrase, so Lanflow cannot tell whether this change came from one of your own devices.",
+			"本机没有能打开同步文件的同步口令（尚未解锁，或口令已在其他设备上修改），无法验证这次改动。": "This machine has no sync passphrase that opens the sync file (not unlocked yet, or the passphrase was changed on another device), so this change cannot be verified.",
+			"同步文件缺少校验码：可能由旧版本的澜流或尚未解锁的设备写入，也可能校验码被人删除了。":    "The sync file has no checksum: an older Lanflow or a device that is not unlocked may have written it, or the checksum was removed.",
+			"同步文件的校验码不符，文件可能在同步文件夹中被改动过。":                   "The sync file's checksum does not match; the file may have been changed in the sync folder.",
+			"同步文件比本机已加载过的版本更旧，可能有人放回了旧的文件。":                 "The sync file is older than a version this machine already loaded; someone may have put an old file back.",
+			"同步文件有待确认的改动": "The sync file has a change to confirm",
+			"改动没有加载。请在「设置 › 同步 › 配置同步」中查看改动，确认后加载，或用本机配置覆盖文件；在此之前本机不会覆盖这份文件，本机的配置改动也暂不写入。": "The change was not loaded. Look at it in Settings › Sync › Configuration sync, then load it, or overwrite the file with this machine's configuration; until then this machine does not write over the file, and its configuration changes are not written to the sync folder.",
+
+			// internal/view/settings/configsync.go, overview: unverified change waits (specs/sync-integrity)
+			"查看差异":         "View differences",
+			"加载":           "Load",
+			"输入同步口令…":      "Enter sync passphrase…",
+			"用本机配置覆盖同步文件？": "Overwrite the sync file with this machine's configuration?",
+			"同步文件中待确认的改动不会被加载；原文件先备份到数据目录的 sync-backups 文件夹，再写入本机配置。": "The change waiting in the sync file will not be loaded; the file is first backed up to the sync-backups folder in the data directory, then this machine's configuration is written.",
+			"覆盖文件": "Overwrite file",
+			"同步文件有待确认的改动，请查看后加载或用本机配置覆盖。":           "The sync file has a change to confirm. Look at it, then load it or overwrite it with this machine's configuration.",
+			"同步文件有待确认的改动；输入同步口令后可验证并加载，也可以查看后手动确认。": "The sync file has a change to confirm. Enter the sync passphrase to verify and load it, or look at it and confirm by hand.",
+			"数据包清单未验证":   "Data bundle manifest not verified",
+			"%s查看计划并确认。": "%s Review the plan and confirm.",
 
 			// internal/view/settings/configsync.go, internal/view/overview/page.go
 			"同步":   "Sync",

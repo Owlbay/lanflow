@@ -44,8 +44,8 @@ const secretRetry = 5 * time.Minute
 
 // secretSlot is one small secret of this machine (the WebDAV password,
 // the feedback token): in the system keychain, or — where the system has
-// none — obfuscated in a 0600 file of the data directory. It is read once
-// and cached.
+// none — sealed in a 0600 file of the data directory (lfsec:v3, keyed by
+// this installation's secret.key; backup.go). It is read once and cached.
 //
 // The keychain may show a prompt and block for as long as the user takes,
 // so mu is never held across the read: the cheap reads the UI makes on
@@ -87,14 +87,71 @@ func (s *Service) fetchSecret(sl *secretSlot) (value, kind string, err error) {
 			return "", "", fmt.Errorf(i18n.T("读取钥匙串失败：%v"), err)
 		}
 	}
-	data, err := os.ReadFile(filepath.Join(s.opt.DataDir, sl.file))
+	path := filepath.Join(s.opt.DataDir, sl.file)
+	if err := restrictSecretFile(path); err != nil {
+		s.alog.Warnf("%s: narrowing %s to 0600: %v", sl.key, sl.file, err)
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", model.PasswordStoreFile, nil
 		}
 		return "", "", fmt.Errorf(i18n.T("读取密码文件失败：%v"), err)
 	}
-	return deobfuscateWithDir(s.opt.DataDir, strings.TrimSpace(string(data))), model.PasswordStoreFile, nil
+	value, legacy := s.openFallbackSecret(sl, strings.TrimSpace(string(data)))
+	if legacy && value != "" {
+		// v1 / v2: rewrite as v3 now (a failure only costs the upgrade)
+		if err := s.writeFallbackSecret(path, value); err != nil {
+			s.alog.Warnf("%s: upgrading %s to v3: %v", sl.key, sl.file, err)
+		} else {
+			s.alog.Infof("%s: upgraded %s to v3", sl.key, sl.file)
+		}
+	}
+	return value, model.PasswordStoreFile, nil
+}
+
+// openFallbackSecret decodes the content of a slot's file. legacy says it
+// was v1 or v2 (to be rewritten as v3). A v3 file this installation's
+// secret.key cannot open (missing, or not the key it was written with)
+// reads as no secret, with a warning.
+func (s *Service) openFallbackSecret(sl *secretSlot, text string) (value string, legacy bool) {
+	if text == "" {
+		return "", false
+	}
+	if !strings.HasPrefix(text, fallbackSecretV3Prefix) {
+		value = deobfuscateWithDir(s.opt.DataDir, text)
+		if value == "" {
+			s.alog.Warnf("%s: %s is unreadable; treated as no secret", sl.key, sl.file)
+		}
+		return value, true
+	}
+	key, err := readInstallKey(s.opt.DataDir)
+	if err != nil {
+		s.alog.Warnf("%s: %s needs %s: %v; treated as no secret", sl.key, sl.file, installKeyFile, err)
+		return "", false
+	}
+	defer clear(key)
+	value, ok := decryptFallbackSecretV3(s.opt.DataDir, key, text)
+	if !ok {
+		s.alog.Warnf("%s: %s cannot be opened with %s; treated as no secret", sl.key, sl.file, installKeyFile)
+		return "", false
+	}
+	return value, false
+}
+
+// writeFallbackSecret writes value to path in the v3 format, creating
+// secret.key when this installation has none.
+func (s *Service) writeFallbackSecret(path, value string) error {
+	key, err := loadOrCreateInstallKey(s.opt.DataDir)
+	if err != nil {
+		return err
+	}
+	defer clear(key)
+	text, err := encryptFallbackSecretV3(s.opt.DataDir, key, value)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, []byte(text+"\n"), 0o600)
 }
 
 // readSecret returns the slot's secret, reading it when this run has not
@@ -198,7 +255,7 @@ func (s *Service) writeSecret(sl *secretSlot, value string) error {
 			return fmt.Errorf(i18n.T("删除密码文件失败：%v"), err)
 		}
 	default:
-		if err := writeFileAtomic(path, []byte(obfuscateWithDir(s.opt.DataDir, value)+"\n"), 0o600); err != nil {
+		if err := s.writeFallbackSecret(path, value); err != nil {
 			return fmt.Errorf(i18n.T("保存密码文件失败：%v"), err)
 		}
 	}
