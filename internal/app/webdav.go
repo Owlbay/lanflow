@@ -150,8 +150,27 @@ func (c *webdavClient) href(p string) string {
 	return u.String()
 }
 
-// do sends one request and checks the status against ok.
+// errWebDAVDotSegment refuses a remote path with a "." or ".." segment:
+// the request would reach outside the configured directory.
+var errWebDAVDotSegment = i18n.Error("WebDAV 远端目录不能包含「.」或「..」。")
+
+// hasDotSegment reports whether the slash-separated path p has a "." or
+// ".." segment.
+func hasDotSegment(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// do sends one request and checks the status against ok. A path with a
+// "." or ".." segment is refused before anything is sent.
 func (c *webdavClient) do(ctx context.Context, method, p string, body []byte, hdr map[string]string, ok ...int) (*http.Response, error) {
+	if hasDotSegment(p) {
+		return nil, errWebDAVDotSegment
+	}
 	var r io.Reader
 	if body != nil {
 		r = bytes.NewReader(body)

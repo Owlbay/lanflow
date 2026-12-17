@@ -223,6 +223,9 @@ func (s *Service) checkSettingsChange(old, in model.Settings) error {
 	if in.MixedPort != old.MixedPort && s.d.portInUse(in.MixedPort, in.AllowLAN) {
 		return fmt.Errorf(i18n.T("端口 %d 已被其他程序占用（可能是另一款代理软件），已保留原端口 %d。"), in.MixedPort, old.MixedPort)
 	}
+	if in.WebDAV.Dir != old.WebDAV.Dir && hasDotSegment(strings.TrimSpace(in.WebDAV.Dir)) {
+		return errWebDAVDotSegment
+	}
 	for _, p := range []struct{ was, now int }{{old.Advanced.HTTPPort, in.Advanced.HTTPPort}, {old.Advanced.SocksPort, in.Advanced.SocksPort}} {
 		if p.now != 0 && p.now != p.was && s.d.portInUse(p.now, in.AllowLAN) {
 			return fmt.Errorf(i18n.T("端口 %d 已被其他程序占用，请换一个端口。"), p.now)
