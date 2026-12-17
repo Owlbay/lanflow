@@ -4,6 +4,10 @@ package i18n
 func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{
+			// internal/app/databundle.go: overrides that items bring
+			"附带 JavaScript 脚本覆写：应用后会由脚本改写这个订阅生成的配置。": "Brings a JavaScript override: once applied, the script rewrites the configuration made from this subscription.",
+			"附带 YAML 覆写：应用后会改写这个订阅生成的配置。":            "Brings a YAML override: once applied, it rewrites the configuration made from this subscription.",
+			"「%s」附带的覆写未通过校验，已停用：%v":                  "The override that came with “%s” failed its check and was turned off: %v",
 			"不加密导出":  "Export unencrypted",
 			"不加密导出？": "Export unencrypted?",
 			"不加密时，文件里的订阅内容和节点凭据都是明文。": "Without encryption, the subscription content and node credentials in the file are plain text.",
