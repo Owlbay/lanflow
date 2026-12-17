@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -506,6 +507,11 @@ func (s *Service) modelPlan(rec *dataPlanRec, local map[string]profile.BundleIte
 			name = it.ID
 		}
 		problems := append([]string(nil), it.Problems...)
+		if it.State != syncfile.DataSame {
+			if note := bundledOverrideNote(rk, remote[syncfile.DataKey(rk, it.ID)]); note != "" {
+				problems = append(problems, note)
+			}
+		}
 		switch {
 		case it.State == syncfile.DataIncomplete:
 			problems = append(problems, i18n.T("同步文件夹中的这一项还没有下载完整，或文件已损坏。"))
@@ -813,6 +819,7 @@ func (a *dataApplier) afterLocal() {
 	if len(a.ops) == 0 {
 		return
 	}
+	a.checkBundledOverrides()
 	a.s.refreshStore(TopicSubs)
 	a.s.markSyncDirty()
 	if cur, ok := a.s.d.store.Current(); ok && a.touch[cur.ID] {
@@ -820,6 +827,88 @@ func (a *dataApplier) afterLocal() {
 			a.res.Errors = append(a.res.Errors, err.Error())
 		}
 	}
+}
+
+// bundledOverride returns the override a local file subscription item
+// carries (its legacyOverride) and its type; "" when it has none.
+func bundledOverride(kind syncfile.DataKind, plain []byte) (text, typ string) {
+	if kind != syncfile.DataLocal {
+		return "", ""
+	}
+	var p struct {
+		Text string `json:"legacyOverride"`
+		Type string `json:"legacyOverrideType"`
+	}
+	if json.Unmarshal(plain, &p) != nil {
+		return "", ""
+	}
+	return p.Text, p.Type
+}
+
+// bundledOverrideNote is the plan's line for an item that brings an
+// override: the user sees that it will rewrite the subscription's config,
+// and whether it is a script, before choosing.
+func bundledOverrideNote(kind syncfile.DataKind, plain []byte) string {
+	text, typ := bundledOverride(kind, plain)
+	switch {
+	case strings.TrimSpace(text) == "":
+		return ""
+	case typ == model.OverrideJS:
+		return i18n.T("附带 JavaScript 脚本覆写：应用后会由脚本改写这个订阅生成的配置。")
+	}
+	return i18n.T("附带 YAML 覆写：应用后会改写这个订阅生成的配置。")
+}
+
+// checkBundledOverrides checks the overrides that applied local file
+// subscription items brought, as SaveOverride checks one the user saves
+// (its syntax, then the composed config with mihomo -t). They were
+// stored without it (profile.applyBundleItem): one that fails is kept,
+// turned off, and named in the result's errors. opMu held.
+func (a *dataApplier) checkBundledOverrides() {
+	for _, op := range a.ops {
+		if op.apply == nil {
+			continue
+		}
+		if text, _ := bundledOverride(syncfile.DataKind(op.apply.Kind), op.apply.Plain); strings.TrimSpace(text) == "" {
+			continue
+		}
+		o, ok := a.s.d.store.GetOverride(op.id)
+		if !ok || !o.Enabled {
+			continue
+		}
+		err := checkOverrideSyntax(o)
+		if err == nil {
+			var p prepared
+			if p, err = a.s.prepare(composeArgs{subID: op.id, ov: &o}); err == nil {
+				p.discard()
+			}
+		}
+		if err == nil {
+			continue
+		}
+		o.Enabled = false
+		if _, perr := a.s.d.store.PutOverride(o); perr != nil {
+			a.s.alog.Errorf("data bundle: turn off the override of %s: %v", op.id, perr)
+		}
+		name := dataItemName(syncfile.DataLocal, op.apply.Plain)
+		if name == "" {
+			name = op.id
+		}
+		a.res.Errors = append(a.res.Errors, i18n.Tf("「%s」附带的覆写未通过校验，已停用：%v", name, err))
+	}
+}
+
+// checkOverrideSyntax checks an override's text on its own: a script
+// compiles and defines main, YAML applies to an empty config.
+func checkOverrideSyntax(o model.Override) error {
+	if strings.TrimSpace(o.Text) == "" {
+		return nil
+	}
+	if o.IsScript() {
+		return profile.CheckOverrideScript(o.Text)
+	}
+	_, err := profile.ApplyOverride([]byte("{}\n"), o.Text)
+	return err
 }
 
 // DataBundleApply implements API.DataBundleApply.

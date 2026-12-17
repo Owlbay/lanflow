@@ -29,6 +29,8 @@
 
 manifest 只记录 `format`（`lanflow-data`）、`v`（1）、`generation`、`keyCheck`、`options`、`writtenAt`、`device`（仅展示）和每项的 `kind`、`id`、`fileSha256`、`mac`、`size`、`modifiedAt`，以及整份 manifest 的 `mac`。删除用墓碑（`deleted: true`）表示，保留 30 天。manifest 是提交点：读取方只信任 `fileSha256` 与文件一致的项。
 
+本地文件订阅项附带的覆写（`legacyOverride`，可以是 JavaScript 脚本）会在计划里标出（「附带 JavaScript 脚本覆写」或「附带 YAML 覆写」）。应用后按「保存覆写」的同样规则校验（语法，以及组合配置后的 `mihomo -t`）：不通过的覆写保留但停用，结果的错误列表里说明。.lanflow 导入和数据包同步都是如此。
+
 manifest 另带 `mac`：用数据密钥经 HKDF（info `lanflow-data-manifest-v1`）派生的子密钥，对去掉 `mac` 的规范编码做 HMAC-SHA256。缺少 `mac`、`mac` 不符，或 `generation` 小于本机记录时，后台不自动应用，只提示一次；用户查看计划并确认后，本机重写并签名 manifest（跳过的墓碑不保留，跳过的旧条目由本机版本取代），写入的 `generation` 为本机记录与 manifest 中较大者加一。详见 `docs/config-sync.md`「外部改动的认证与挂起确认」与 `specs/sync-integrity/spec.md`。
 
 本机三方比较的基准存在 `<数据目录>/data-sync-state.json`，不上云。
