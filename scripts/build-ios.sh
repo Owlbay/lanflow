@@ -14,6 +14,8 @@
 # A device build signs with the profiles of a paid developer account with the
 # Network Extensions and App Groups capabilities (docs/phone-ios.md):
 #   - the app's: picked by mygo (mygo.json ios.provisioningProfile / team);
+#     with App Groups, Network Extensions and, for the containers of
+#     ios.infoPlist.NSUbiquitousContainers, iCloud (iCloud Documents);
 #   - the extension's, for <identifier>.PacketTunnel:
 #       LANFLOW_IOS_EXT_PROFILE=/path/to/PacketTunnel.mobileprovision
 #   - the identity defaults to the one mygo signed the app with;
@@ -159,6 +161,31 @@ else
 		-c "Add :com.apple.developer.networking.networkextension:0 string packet-tunnel-provider" "$APP_ENT"
 	pb 'Print :com.apple.security.application-groups' "$APP_ENT" | grep -q "$APP_GROUP" ||
 		{ echo "error: the app's profile lacks the App Group $APP_GROUP" >&2; exit 1; }
+
+	# iCloud Documents (the containers of mygo.json
+	# ios.infoPlist.NSUbiquitousContainers): a profile lists both container
+	# environments and every service (*), which App Store Connect refuses;
+	# sign with the values Xcode exports, the profile's environment and
+	# CloudDocuments, and leave out what the app does not use (key-value
+	# storage, development containers).
+	CONTAINERS="$(plutil -extract ios.infoPlist.NSUbiquitousContainers json -o - mygo.json 2>/dev/null |
+		grep -oE '"iCloud\.[^"]+"' | tr -d '"' || true)"
+	if [ -n "$CONTAINERS" ]; then
+		for c in $CONTAINERS; do
+			for k in icloud-container-identifiers ubiquity-container-identifiers; do
+				grep -qF "$c" <<<"$(pb "Print :com.apple.developer.$k" "$APP_ENT")" ||
+					{ echo "error: the app's profile lacks the iCloud container $c ($k): turn on iCloud (iCloud Documents, container $c) for $IDENTIFIER at developer.apple.com, then make the profile again" >&2; exit 1; }
+			done
+		done
+		ICLOUD_ENV=Production
+		[ "$(pb 'Print :get-task-allow' "$APP_ENT")" = true ] && ICLOUD_ENV=Development
+		for k in icloud-container-environment icloud-services icloud-container-development-container-identifiers ubiquity-kvstore-identifier; do
+			/usr/libexec/PlistBuddy -c "Delete :com.apple.developer.$k" "$APP_ENT" 2>/dev/null || true
+		done
+		/usr/libexec/PlistBuddy -c "Add :com.apple.developer.icloud-container-environment string $ICLOUD_ENV" \
+			-c "Add :com.apple.developer.icloud-services array" \
+			-c "Add :com.apple.developer.icloud-services:0 string CloudDocuments" "$APP_ENT"
+	fi
 
 	IDENTITY="${LANFLOW_IOS_IDENTITY:-}"
 	if [ -z "$IDENTITY" ]; then
