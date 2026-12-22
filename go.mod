@@ -12,7 +12,7 @@ require (
 	github.com/dop251/goja v0.0.0-20261203221755-2444fb574d84
 	github.com/egoist/mygo v0.11.1
 	github.com/klauspost/compress v1.20.5
-	github.com/oschwald/maxminddb-golang/v2 v2.9.1
+	github.com/oschwald/maxminddb-golang/v2 v2.10.0
 	golang.org/x/crypto v0.61.0
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
