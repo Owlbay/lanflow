@@ -518,3 +518,99 @@ func TestUnlockNoteNotRepeated(t *testing.T) {
 		t.Fatalf("仅自制剧 shown %d times, want 1: %q", n, tt.Texts())
 	}
 }
+
+// The panel of 泄漏检查's results is as high as its lines; with every
+// item's details open it stops at the page's end and scrolls inside.
+func TestLeakPanelHeight(t *testing.T) {
+	const height = 440
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1200, height)
+	clickTab(t, tt, "开始检查")
+	settle := func() {
+		for range 4 { // the details open one frame after another
+			tt.Advance(time.Second)
+			tt.Frame()
+		}
+	}
+	settle()
+	panel := func() ui.Rect {
+		t.Helper()
+		a, ok := tt.AccessByRole(ui.RoleGroup, "泄漏检查")
+		if !ok {
+			t.Fatalf("no results panel: %q", tt.Texts())
+		}
+		return a.Bounds
+	}
+	last := func() ui.Rect {
+		t.Helper()
+		a, ok := tt.Access("DNS 对比 · 正常")
+		if !ok {
+			t.Fatalf("no last line: %q", tt.Texts())
+		}
+		return a.Bounds
+	}
+	box, l := panel(), last()
+	if gap := box.Y + box.H - (l.Y + l.H); gap < 0 || gap > 2 {
+		t.Fatalf("the panel ends %v below its last line: %+v, %+v", gap, box, l)
+	}
+	for _, it := range f.LeakCheck().Items {
+		*p.leakOpened(it.Name) = true
+	}
+	settle()
+	box = panel()
+	if end := box.Y + box.H; end > height-15 || end < height-17 {
+		t.Fatalf("the full panel ends at %v of %v", end, height)
+	}
+	if last().H != 0 {
+		t.Fatalf("the last line shows without scrolling: %+v", last())
+	}
+	tt.Scroll(600, 300, 0, 5000)
+	settle()
+	if r := last(); r.H < 34 {
+		t.Fatalf("the panel does not scroll to its last line: %+v", r)
+	}
+	if head, ok := tt.Find("重新检查"); !ok || head.H == 0 {
+		t.Fatal("the page scrolled, not the panel")
+	}
+}
+
+// leakAPI reports an IPv6 leak, with TUN on or off.
+type leakAPI struct {
+	*fake.Fake
+	tun bool
+}
+
+func (a *leakAPI) Status() model.Status {
+	st := a.Fake.Status()
+	st.TUN = a.tun
+	return st
+}
+
+func (a *leakAPI) LeakCheck() model.LeakResult {
+	return model.LeakResult{CheckedAt: time.Now(), Items: []model.LeakItem{{Name: "IPv6", Status: model.LeakFail, Summary: "泄漏"}}}
+}
+
+// On a phone the fix is a row a finger's height under the item, and only
+// when 设置 has the section there: a phone lists no TUN.
+func TestPhoneLeakFix(t *testing.T) {
+	f := fake.NewInstant()
+	e, r := testEnv(f)
+	api := &leakAPI{Fake: f}
+	e.API, e.Phone = api, true
+	tt := ui.NewTester(New(e).View, 360, 700)
+	if tt.HasText("前往设置 › TUN") {
+		t.Fatalf("a link to 设置 › TUN on a phone: %q", tt.Texts())
+	}
+	api.tun = true
+	tt.Frame()
+	a, ok := tt.AccessByRole(ui.RoleButton, "IPv6：前往设置 › 高级")
+	if !ok || a.Bounds.H < env.TouchSize {
+		t.Fatalf("the fix: %v %+v", ok, a.Bounds)
+	}
+	clickTab(t, tt, "前往设置 › 高级")
+	if len(r.nav) != 1 || r.nav[0] != "settings:advanced" {
+		t.Fatalf("nav %q", r.nav)
+	}
+}

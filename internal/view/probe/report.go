@@ -95,10 +95,7 @@ func (p *Page) reportTools(c *ui.Context, target string, hasRep bool) {
 		ui.Text(c, i18n.T("复制报告")).SingleLine()
 	})
 	if copyBtn.Clicked() {
-		if txt := p.formatReport(target); txt != "" {
-			c.WriteClipboard(txt)
-			e.Toast(i18n.T("已复制"), false)
-		}
+		p.copyReport(c, target)
 	}
 
 	exportBtn := ui.Button(c.Key("export-report"), "").Label(i18n.T("导出报告")).Tooltip(i18n.T("将当前检测报告保存为文件")).Disabled(!hasRep)
@@ -107,9 +104,22 @@ func (p *Page) reportTools(c *ui.Context, target string, hasRep bool) {
 		ui.Text(c, i18n.T("导出报告")).SingleLine()
 	})
 	if exportBtn.Clicked() {
-		if txt := p.formatReport(target); txt != "" {
-			p.exportReport(txt, p.reportFileName())
-		}
+		p.exportCurrent(target)
+	}
+}
+
+// copyReport copies the current tab's report, if any.
+func (p *Page) copyReport(c *ui.Context, target string) {
+	if txt := p.formatReport(target); txt != "" {
+		c.WriteClipboard(txt)
+		p.e.Toast(i18n.T("已复制"), false)
+	}
+}
+
+// exportCurrent exports the current tab's report, if any.
+func (p *Page) exportCurrent(target string) {
+	if txt := p.formatReport(target); txt != "" {
+		p.exportReport(txt, p.reportFileName())
 	}
 }
 
