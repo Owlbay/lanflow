@@ -4,6 +4,8 @@
 # its first start, before any proxy runs, and does not start when it cannot.
 #   resources/geo/                                  the databases, verified
 #   resources/<goos>-<goarch>/licenses/geodata/     their origin and attribution
+# GeoLite2-ASN.mmdb is for the app's own lookups: the core looks for ASN.mmdb
+# and still downloads it for IP-ASN rules.
 # The core of a phone comes with its tunnel, not from resources/
 # (prepare-resources.sh does the desktop's).
 # Usage: scripts/prepare-geo.sh <ios|android> [goarch]   (default arm64)
