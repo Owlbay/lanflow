@@ -15,6 +15,8 @@
 - 平板侧栏的两处小问题：英文选中「连接」且有四位数连接时名称被省略；中文放大 2 倍时数量把两个字的名称挤成竖排。改 `shell_sidebar.go`，并让 `TestShellNamesWhole` 查选中项。
 - 删掉已不起作用的 `main.go` 里的 `VibrancySidebar`、`shell_toast.go` 里 `SidebarWidth+1` 的 `+1`（分隔线已去掉）。
 - 文档按 T06 更新：侧栏 212、平板 214、图标栏 88，无分隔线和毛玻璃，底部只有连接状态和模式；侧栏方向键只移动焦点，回车才打开；⌘K 的变化；放大文字时的导航字号和「99+」。涉及 `docs/design.md` §4、§9、§11，`docs/features.md`、`docs/phone-ui.md`、`docs/capture.md` §7.2。
+- ⌘K 的「清空日志」（`palette.go`）现在立即清空、不能撤销，和 spec §6 不一致：改走日志页 `clear.go` 的撤销，成功提示「日志已清空」随之去掉。
+- `docs/design.md` §5.5、`docs/phone-ui.md` 日志页按 T17 更新：级别分段与「显示调试日志」、清空可撤销并移入 ⋯、警告和错误只用标签、类型列、手机搜索按钮。
 
 范围：
 - 改：`internal/view/design_test.go`（删旧检查）、`internal/view/env/phone.go`（删没人用的 Material 部件）、各处不再使用的旧控件；新建 `internal/view/a11y_test.go`；`docs/design.md` §4–§11（§10 界面用语写入 spec §7.1 的原则和表）、`docs/phone-ui.md`、`docs/features.md`、`docs/limitations.md`、`README.md` 里的界面说明；`docs/prototype/`（标注已过时）
