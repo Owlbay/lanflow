@@ -2,6 +2,7 @@ package subs
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -82,7 +83,7 @@ func (p *Page) aggLeft(c *ui.Context, subs []model.Subscription) {
 			ui.Text(c, i18n.T("生成配置")).SingleLine()
 		})
 		if gen.Clicked() {
-			p.previewAggregate(subs)
+			p.previewAggregate()
 		}
 		tpl := ui.Button(c, "").Label(i18n.T("保存为模板"))
 		tpl.Children(func() {
@@ -130,11 +131,7 @@ func (p *Page) aggSourceCards(c *ui.Context, subs []model.Subscription) {
 	t := c.Theme()
 	k := p.e.Kit
 	d := &p.agg
-	labels := subChoices(subs, d.id)
-	var subLabels []string
-	for _, l := range labels {
-		subLabels = append(subLabels, l.label)
-	}
+	choices := subChoices(subs, d.id)
 	remove, move, dir := -1, -1, 0
 	for i := range d.sources {
 		f := &d.sources[i]
@@ -190,13 +187,13 @@ func (p *Page) aggSourceCards(c *ui.Context, subs []model.Subscription) {
 					d.openSource(i)
 				}
 				if p.aggIconButton(c, "check", i18n.T("解析并预览"), d.previewing) {
-					p.previewAggregate(subs)
+					p.previewAggregate()
 				}
 				if p.aggIconButton(c, "close", i18n.T("删除来源"), false) {
 					remove = i
 				}
 			})
-			p.aggSourceBody(c, f, subLabels, false)
+			p.aggSourceBody(c, f, choices, false)
 		})
 	}
 	if remove >= 0 {
@@ -293,13 +290,17 @@ func aggLinksNote() string {
 	return i18n.T("每行一条分享链接，也可以粘贴 Clash YAML 格式的节点（单个、列表或带 proxies 的配置），两种可以混在一起。")
 }
 
+// aggSubGone says why a source whose subscription is not there anymore
+// gives nothing, in the words of its preview's report.
+func aggSubGone() string { return i18n.T("引用的订阅已被删除") }
+
 func aggSubNote() string {
 	return i18n.T("使用这个订阅上次下载的内容；先更新它，再更新聚合订阅即可拿到新节点。")
 }
 
 // aggSourceBody draws the input of a source for its kind, in its card or
 // in the large editor (展开编辑).
-func (p *Page) aggSourceBody(c *ui.Context, f *aggSrcForm, subLabels []string, large bool) {
+func (p *Page) aggSourceBody(c *ui.Context, f *aggSrcForm, choices []subChoice, large bool) {
 	t := c.Theme()
 	switch aggKinds[f.kind] {
 	case model.AggSourceURL:
@@ -313,15 +314,25 @@ func (p *Page) aggSourceBody(c *ui.Context, f *aggSrcForm, subLabels []string, l
 			aggLinksExample)
 		ui.Text(c, aggLinksNote()).FontSize(11).TextColor(t.TextMuted)
 	case model.AggSourceSub:
-		if len(subLabels) == 0 {
+		at := f.subIndex(choices)
+		gone := at < 0 && f.sub != ""
+		if gone {
+			ui.Text(c, aggSubGone()).FontSize(12).TextColor(env.StatusText(t, t.Danger))
+		}
+		if len(choices) == 0 {
 			ui.Text(c, i18n.T("还没有其他订阅可选。")).FontSize(12).TextColor(t.TextMuted)
 			return
 		}
-		if f.sub == "" {
-			f.sub = subLabels[0]
+		labels, sel := subLabels(choices), i18n.T("请选择")
+		if at >= 0 {
+			sel = labels[at]
 		}
-		p.touch(ui.Select(c.Key("sub"), &f.sub, subLabels).Label(i18n.T("订阅")))
-		ui.Text(c, aggSubNote()).FontSize(11).TextColor(t.TextMuted)
+		if p.touch(ui.Select(c.Key("sub"), &sel, labels).Label(i18n.T("订阅"))).Changed() {
+			f.sub, f.subAuto = choices[slices.Index(labels, sel)].id, false
+		}
+		if !gone {
+			ui.Text(c, aggSubNote()).FontSize(11).TextColor(t.TextMuted)
+		}
 	}
 }
 

@@ -37,7 +37,7 @@ func (p *Page) aggRight(c *ui.Context, subs []model.Subscription) {
 			ui.Text(c, map[bool]string{true: i18n.T("保存到澜流"), false: i18n.T("导入澜流")}[d.id != ""]).SingleLine()
 		})
 		if save.Clicked() {
-			p.saveAggregate(subs)
+			p.saveAggregate()
 		}
 		if d.id == "" {
 			ui.Checkbox(c.Key("agg-use-r"), &d.use, i18n.T("立即使用"))
@@ -71,10 +71,10 @@ func (p *Page) aggPreview(c *ui.Context, subs []model.Subscription) {
 		})
 		return
 	}
-	if d.previewStale(subs) {
+	if d.previewStale() {
 		k.Banner(c, "info", i18n.T("设置改过了，预览可能已过时。"), func() {
 			if p.touch(ui.Button(c, i18n.T("重新生成"))).Clicked() {
-				p.previewAggregate(subs)
+				p.previewAggregate()
 			}
 		})
 	}
