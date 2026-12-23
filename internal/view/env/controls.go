@@ -67,7 +67,8 @@ func Button(c *ui.Context, b Btn) ui.Element {
 	}
 	pressable(c, el)
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
-		if el.Hovered() || el.Pressed() {
+		// What is leaving, as a dialog closing, is drawn after it was built.
+		if el.Valid() && (el.Hovered() || el.Pressed()) {
 			p.Fill(r, k.Hover, r.H/2)
 		}
 	})

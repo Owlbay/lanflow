@@ -21,7 +21,8 @@ func init() {
 			"标题栏": "Title bar",
 
 			// internal/view/shell_dialogs.go
-			"退出后将关闭系统代理":               "Quitting turns off the system proxy",
+			"退出后将关闭系统代理": "Quitting turns off the system proxy",
+			"内核也会停止。":    "The core stops too.",
 			"由澜流开启的系统代理会恢复为关闭，内核也会停止。": "The system proxy Lanflow turned on is turned off again, and the core stops.",
 			"退出":      "Quit",
 			"查看详情":    "Details",
@@ -29,7 +30,7 @@ func init() {
 			"好":       "OK",
 			"复制错误":    "Copy Error",
 			"系统代理未恢复": "System Proxy Not Restored",
-			"上次澜流未正常退出，系统代理仍指向 127.0.0.1:%d。如果不处理，部分应用可能无法联网。": "Lanflow did not quit properly last time and the system proxy still points at 127.0.0.1:%d. Left as is, some apps may not reach the network.",
+			"上次未正常退出，系统代理仍指向 127.0.0.1:%d，部分应用可能无法联网。": "Lanflow did not quit properly last time. The system proxy still points at 127.0.0.1:%d, so some apps may not reach the network.",
 			"保持开启并启动内核": "Keep On and Start Core",
 			"恢复为关闭":     "Turn Off",
 			"「%s」更新后的配置未通过校验，已继续使用上次的配置。": "The updated config of “%s” failed validation; the previous config stays in use.",

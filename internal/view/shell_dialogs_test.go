@@ -4,12 +4,14 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
+	"lanflow/internal/view/env"
 )
 
 // TestRecoveryPromptCannotBeDismissed: Escape closed the "系统代理未恢复"
@@ -185,5 +187,45 @@ func TestAskQuitBeforeFirstFrame(t *testing.T) {
 	tt.Frame()
 	if !quit {
 		t.Fatal("quit did not run")
+	}
+}
+
+// TestAskQuitCommitsFirst: 取消 keeps a deletion waiting, and 退出 quits only
+// once it is done, as the service that does it may go before the window.
+func TestAskQuitCommitsFirst(t *testing.T) {
+	s := New(fake.NewInstant(), Options{Mac: true}) // the jobs run on goroutines
+	t.Cleanup(s.Close)
+	tt := ui.NewTester(s.View, DefaultWidth, DefaultHeight)
+	tt.Frame()
+	deleting, done := make(chan struct{}), make(chan struct{})
+	s.env.Undoable(env.Undo{Key: "sub:1", Title: "已删除「备用机场」", Commit: func() error {
+		close(deleting)
+		<-done
+		return nil
+	}})
+	quit := false
+	ask := func(press string) {
+		s.AskQuit(func() { quit = true })
+		tt.Frame()
+		tt.Advance(time.Second)
+		click(t, tt, press)
+		tt.Frame()
+	}
+	ask("取消")
+	if quit || !s.env.CanUndo() {
+		t.Fatalf("取消: quit %v, the deletion waits %v", quit, s.env.CanUndo())
+	}
+	ask("退出")
+	<-deleting
+	tt.Frame()
+	if quit {
+		t.Fatal("quits while it still deletes")
+	}
+	close(done)
+	for end := time.Now().Add(2 * time.Second); !quit && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		tt.Frame()
+	}
+	if !quit {
+		t.Fatal("does not quit")
 	}
 }

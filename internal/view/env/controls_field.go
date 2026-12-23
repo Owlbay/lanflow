@@ -38,7 +38,7 @@ func fieldRing(f ui.Element, k *TokenSet, radius float32, wrong bool) ui.Element
 		switch {
 		case wrong:
 			p.Stroke(r, k.Bad, radius, 1.5)
-		case f.FocusWithin():
+		case f.Valid() && f.FocusWithin():
 			p.Stroke(r, k.Accent, radius, 1.5)
 		case k.OutlineWidth > 0:
 			p.Stroke(r, k.Outline, radius, k.OutlineWidth)

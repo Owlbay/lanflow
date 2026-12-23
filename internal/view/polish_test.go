@@ -4,6 +4,7 @@ import (
 	"image/color"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
@@ -11,10 +12,9 @@ import (
 	"lanflow/internal/view/env"
 )
 
-// TestConfirmDangerNotDefault checks that Enter cancels a dangerous
-// confirmation rather than running it (docs/design.md §6.4), and runs one
-// that is not dangerous.
-func TestConfirmDangerNotDefault(t *testing.T) {
+// TestConfirmDefaultsToCancel checks that Enter cancels a confirmation
+// rather than running it, dangerous or not (specs/ui-redesign §5).
+func TestConfirmDefaultsToCancel(t *testing.T) {
 	for _, danger := range []bool{true, false} {
 		_, s, tt := newTest(t)
 		ran := false
@@ -22,7 +22,7 @@ func TestConfirmDangerNotDefault(t *testing.T) {
 		tt.Frame()
 		tt.Key(0, ui.KeyEnter)
 		tt.Frame()
-		if ran == danger {
+		if ran {
 			t.Errorf("danger %v: Enter ran the action: %v", danger, ran)
 		}
 		if tt.HasText("说明") {
@@ -42,6 +42,7 @@ func TestPhoneConfirm(t *testing.T) {
 			ran := false
 			s.askReq(&confirmReq{title: "标题", body: "说明", ok: "执行", danger: true, onOK: func() { ran = true }})
 			tt.Frame()
+			tt.Advance(time.Second) // it comes in from smaller
 			for _, label := range []string{"取消", "执行"} {
 				a, ok := tt.AccessByRole(ui.RoleButton, label)
 				if !ok || a.Bounds.H < env.TouchSize {

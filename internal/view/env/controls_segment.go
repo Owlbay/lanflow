@@ -103,8 +103,11 @@ func Segment(c *ui.Context, items []string, sel int, onPick func(int)) ui.Elemen
 		if sel < 0 || sel >= len(items) {
 			return
 		}
-		b := chosen.LayoutBounds()
-		m.to = span{b.X - r.X, b.W}
+		// What is leaving, as a dialog closing, is drawn after it was built.
+		if chosen.Valid() {
+			b := chosen.LayoutBounds()
+			m.to = span{b.X - r.X, b.W}
+		}
 		at := m.mid(m.way.paint(p, MotionSegment))
 		// An overshoot stays inside the control.
 		x0, x1 := max(at.x, 1), min(at.x+at.w, r.W-1)

@@ -576,6 +576,8 @@ func TestSnapshots(t *testing.T) {
 					sh.prep(t, api, s, tt)
 					tt.Frame()
 				}
+				tt.Advance(time.Second) // a dialog or a menu is in place
+				tt.Frame()
 				name := filepath.Join(dir, sh.name+"-"+sz.name+"-"+th.name+".png")
 				f, err := os.Create(name)
 				if err != nil {

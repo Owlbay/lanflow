@@ -2,6 +2,7 @@ package proxies
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
@@ -43,6 +44,7 @@ func TestPhoneButtons(t *testing.T) {
 	mobile.SetLook(mobile.Material)
 	check := func(t *testing.T, tt *ui.Tester, labels ...string) {
 		t.Helper()
+		tt.Advance(time.Second) // a dialog comes in from smaller
 		for _, l := range labels {
 			a, ok := tt.AccessByRole(ui.RoleButton, i18n.T(l))
 			if b := a.Bounds; !ok || b.H < env.TouchSize || b.X < 0 || b.X+b.W > w-41 {

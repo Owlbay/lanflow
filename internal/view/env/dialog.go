@@ -10,33 +10,30 @@ import (
 // list of backups) share these helpers so that they grow with the window,
 // never run off it, and can be enlarged to nearly the whole window.
 //
-// ui.Modal itself keeps its panel 20 DIPs inside the window
-// (MaxWidth/MaxHeight); content taller than that is cut off unless a part
-// of it shrinks and scrolls, which DialogBody and LongText do.
+// A dialog's panel keeps 20 DIPs inside the window (MaxWidth/MaxHeight);
+// content taller than that is cut off unless a part of it shrinks and
+// scrolls, which DialogFields and LongText do.
 
-// dialogMargin is the room ui.Modal keeps between its panel and the
-// window's edges, on each side.
+// dialogMargin is the room between a dialog's panel and the window's edges,
+// on each side.
 const dialogMargin = 20
 
-// dialogRoom is what ui.Modal's margins and Modal's panel (20 of padding
-// and 1 of border on each side) take of the window, in each direction.
-const dialogRoom = 2*dialogMargin + 40 + 2
+// dialogRoom is what the margins and Modal's panel (20 of padding and 1 of
+// border on each side) take of the window, in each direction.
+const dialogRoom = 2*dialogMargin + 2*dialogPad + 2
 
-// Modal is ui.Modal with a 1 px border around the panel: in dark mode the
-// panel is nearly the color of the dimmed page, and only the border shows
-// where it ends. Every dialog of the app uses it.
-//
-// ui.Modal centers its panel in the whole window. On a phone the panel
-// goes in the middle of what the system's bars and the keyboard leave, and
-// is no higher than that.
+// Modal shows what fn builds in a panel over the page while *open: in the
+// middle of the window, between a tablet's system bars, and on a phone in a
+// sheet at its bottom, above the keyboard. Escape, Android's back and a
+// press outside close it, which Dismissed on the panel reports: a page that
+// cannot let it go then sets *open again. New dialogs use Dialog, whose sheet
+// a finger pulls down as well, and which asks before it loses what was typed.
 func Modal(c *ui.Context, open *bool, fn func()) ui.Element {
-	panel := ui.Modal(c, open, fn).Border(1, c.Theme().Border)
-	if top, right, bottom, left := c.SafeArea(); top+right+bottom+left > 0 {
-		w, h := DialogArea(c)
-		panel.Margin(top, right, bottom, left).MaxWidth(max(w-2*dialogMargin, 0)).MaxHeight(max(h-2*dialogMargin, 0))
-	}
-	return panel
+	return panel(c, open, sheets(c), func(ui.Element) { fn() })
 }
+
+// sheets reports whether dialogs are sheets at the bottom of the window.
+func sheets(c *ui.Context) bool { return PhoneUI && FormOf(c) == FormPhone }
 
 // DialogArea is the part of the window a dialog has: on a phone without
 // the system's bars and the keyboard.
@@ -74,10 +71,10 @@ func DialogError(c *ui.Context, err string, shown *string) {
 // lower by itself), and on a phone at least TouchSize high.
 //
 // On a phone it also leaves the focus in the field the user types in: taking
-// it would send the keyboard away as the finger comes down, and Modal would
-// move the button from under the finger, which loses the tap.
+// it would send the keyboard away as the finger comes down, and the
+// dialog would move the button from under the finger, which loses the tap.
 //
-//	if env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), e.Phone).Clicked() { … }
+//	if env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), e.Touch).Clicked() { … }
 func DialogButton(b ui.Element, phone bool) ui.Element {
 	b.AlignSelf(ui.Stretch)
 	if PhoneUI && phone {
@@ -88,12 +85,16 @@ func DialogButton(b ui.Element, phone bool) ui.Element {
 
 // DialogWidth returns the width of a dialog whose width at the minimum
 // window size is base: it grows in proportion with the window, up to
-// 1.75 × base, and never goes past the room ui.Modal allows. Content-heavy
-// dialogs use it in place of a fixed Width(base).
+// 1.75 × base, and never goes past the room Modal allows. Content-heavy
+// dialogs use it in place of a fixed Width(base). On a phone it is as wide as
+// the sheet.
 //
 //	ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(12).Children(...)
 func DialogWidth(c *ui.Context, base float32) float32 {
 	w, _ := DialogArea(c)
+	if sheets(c) {
+		return max(w-2*dialogPad, 0)
+	}
 	room := w - dialogRoom
 	if w <= 0 {
 		return base
@@ -106,7 +107,7 @@ func DialogWidth(c *ui.Context, base float32) float32 {
 
 // DialogMaxHeight returns the most a part of a dialog may take of the
 // window's height when reserve DIPs go to the rest of it (title, text,
-// buttons): what is left of the window inside ui.Modal's margins, never
+// buttons): what is left of the window inside Modal's margins, never
 // below 120. Use it in place of a fixed MaxHeight on a dialog's Scroll so
 // that it shows more on a tall window.
 func DialogMaxHeight(c *ui.Context, reserve float32) float32 {
@@ -127,63 +128,130 @@ type DialogOptions struct {
 	// title row; while *Expanded is true the dialog fills the window but
 	// for a margin, and the body takes all the height.
 	Expanded *bool
+	// OK is what the dialog is for: 导入, 保存. With it Dialog draws the
+	// buttons, 取消 and OK, in the bottom right corner, and in the title bar
+	// of a phone's sheet, which has no room for Expanded then; the body
+	// scrolls by itself, and footer adds what else goes at the bottom left.
+	// While OK is Busy the dialog stays.
+	OK *Btn
+	// Unsaved tells that the dialog holds changes: whatever closes it but
+	// 取消 asks 「放弃修改？」 first.
+	Unsaved bool
 }
 
 // Dialog shows a modal dialog with a title row, a body and a footer of
 // buttons, sized for a lot of content: it is DialogWidth(o.Width) wide,
 // as high as its content up to the window's height, and with o.Expanded
-// it can be enlarged to fill the window.
+// it can be enlarged to fill the window. On a phone it is a sheet at the
+// bottom of the window, which a finger pulls down by its title to close.
 //
 // body is laid out in a column that takes the height the window leaves
-// and shrinks when the content is taller: put the long part in a LongText
-// or a ui.Scroll with Grow(1) (and MinHeight(0)) so that it scrolls rather
-// than pushing the buttons off the window. footer draws the buttons, laid
-// out in a row ending at the right (a ui.Spacer splits off a left group);
-// it may be nil. It returns the panel, a zero Element while closed; Dismissed on it
-// reports Escape or a click outside, as ui.Modal's does.
+// and shrinks when the content is taller: without o.OK, put the long part in
+// a LongText or a ui.Scroll with Grow(1) (and MinHeight(0)) so that it
+// scrolls rather than pushing the buttons off the window. footer draws the
+// buttons, laid out in a row ending at the right (a ui.Spacer splits off a
+// left group); it may be nil. It returns the panel, a zero Element while
+// closed; Dismissed on it reports Escape or a click outside, as Modal's does,
+// but not a sheet pulled down: use o.Unsaved and o.OK's Busy to keep it.
 //
-//	env.Dialog(c, &d.open, env.DialogOptions{Title: "运行配置", Width: 560, Expanded: &d.big},
-//		func() { env.LongText(c, d.text, true).Grow(1) },
-//		func() { if ui.PrimaryButton(c, "好").Clicked() { d.open = false } })
+//	env.Dialog(c, &d.open, env.DialogOptions{Title: "导入订阅", Unsaved: d.url != "",
+//		OK: &env.Btn{Label: "导入", Busy: d.busy, OnClick: p.importLink}},
+//		func() { env.Input(c, &d.url, d.err).Label("订阅链接") }, nil)
 func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.Element {
 	if !*open {
 		return ui.Element{}
 	}
-	base := o.Width
-	if base <= 0 {
-		base = 460
+	sheet := sheets(c)
+	busy := o.OK != nil && o.OK.Busy
+	pulled := false
+	var asking *bool
+	var no, yes Btn
+	if o.OK != nil {
+		no = Btn{Kind: Secondary, OnCard: true, Label: i18n.T("取消"), Disabled: busy, OnClick: func() { *open = false }}
+		yes = *o.OK
+		if yes.Kind != Danger {
+			yes.Kind = Primary
+		}
+		yes.Disabled = yes.Disabled || busy
 	}
-	big := o.Expanded != nil && *o.Expanded
-	w, h := DialogArea(c)
-	panel := Modal(c, open, func() {
+	button := func(b Btn) barItem {
+		return barItem{buttonWidth(c, b), func() { Button(c, b).KeepFocus() }}
+	}
+	p := panel(c, open, sheet, func(p ui.Element) {
+		p.Label(o.Title)
+		asking = ui.Local(p, "asking", func() bool { return false })
+		big := o.Expanded != nil && *o.Expanded
 		col := ui.Column(c).Gap(12).MinHeight(0).Shrink(1)
-		if big {
-			// As big as ui.Modal lets it be.
-			col.Width(max(w-dialogRoom, 0)).Height(max(h-dialogRoom, 0))
+		if w, h := DialogArea(c); big {
+			// As big as the panel lets it be.
+			if !sheet {
+				col.Width(max(w-dialogRoom, 0))
+			}
+			col.Height(max(h-dialogRoom, 0))
 		} else {
+			base := o.Width
+			if base <= 0 {
+				base = 460
+			}
 			col.Width(DialogWidth(c, base))
 		}
 		col.Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if o.Icon != nil {
-					ui.Box(c).Shrink(0).Children(o.Icon)
-				}
-				ui.Text(c, o.Title).FontSize(15).FontWeight(600).Grow(1).Shrink(1)
-				if o.Expanded != nil {
-					ExpandButton(c, o.Expanded)
-				}
-			})
+			var expand barItem
+			if o.Expanded != nil {
+				expand = barItem{TouchSize, func() { ExpandButton(c, o.Expanded) }}
+			}
+			switch {
+			case sheet && o.OK != nil:
+				pulled = pullSheet(c, p, sheetHead(c, o.Title, o.Icon, button(no), button(yes)))
+			case sheet:
+				pulled = pullSheet(c, p, sheetHead(c, o.Title, o.Icon, barItem{}, expand))
+			default:
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+					dialogTitle(c, o.Title, o.Icon).Shrink(1).MinWidth(0)
+					ui.Spacer(c)
+					if expand.draw != nil {
+						expand.draw()
+					}
+				})
+			}
 			b := ui.Column(c).Gap(12).MinHeight(0).Shrink(1)
 			if big {
 				b.Grow(1)
 			}
-			b.Children(body)
-			if footer != nil {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.End).Shrink(0).Children(footer)
+			if o.OK != nil {
+				b.Children(func() { DialogFields(c, 12, body) })
+			} else {
+				b.Children(body)
+			}
+			row := ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.End).Shrink(0)
+			switch {
+			case o.OK == nil && footer != nil:
+				row.Children(footer)
+			case o.OK == nil || sheet && footer == nil:
+				row.Hidden(true)
+			default:
+				row.Children(func() {
+					if footer != nil {
+						footer()
+					}
+					ui.Spacer(c)
+					if !sheet {
+						button(no).draw()
+						button(yes).draw()
+					}
+				})
 			}
 		})
 	})
-	return panel
+	if gone := p.Dismissed() || pulled; gone {
+		*open = busy || o.Unsaved
+		*asking = !busy && o.Unsaved
+		c.Invalidate()
+	}
+	if *asking && Alert(c, asking, AlertOptions{Title: i18n.T("放弃修改？"), OK: i18n.T("放弃"), Danger: true}) {
+		*open = false
+	}
+	return p
 }
 
 var (
@@ -205,7 +273,10 @@ func ExpandButton(c *ui.Context, expanded *bool) bool {
 	if *expanded {
 		label, icon = i18n.T("还原大小"), restoreIcon
 	}
-	b := ClickableRow(c, label).Padding(4).Radius(6).Shrink(0).TextColor(t.TextMuted).Tooltip(label)
+	b := ClickableRow(c, label).Padding(4).Radius(6).Shrink(0).TextColor(t.TextMuted).Tooltip(label).KeepFocus()
+	if FormOf(c) != FormDesktop {
+		b.Size(TouchSize, TouchSize).Radius(RadiusFull).Center()
+	}
 	if b.Hovered() {
 		b.Background(t.Surface).TextColor(t.Text)
 	}

@@ -227,9 +227,34 @@ var phoneSnapshots = []snapshot{
 	{name: "rules-test", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		click(t, tt, i18n.T("测试…"))
 		tt.Frame()
+		tt.Advance(time.Second) // the sheet is in place
+		tt.Frame()
 		tt.Type("www.google.com")
 		click(t, tt, i18n.T("测试"))
 	}},
+}
+
+// TestPhoneSnapshotSteps goes through the steps before each phone snapshot
+// on one screen: TestPhoneSnapshots, which stops at the first that no longer
+// works, does not run by default.
+func TestPhoneSnapshotSteps(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	sz := phoneSizes[0]
+	mobile.SetLook(sz.look)
+	for _, sh := range slices.Concat(phoneSnapshots, moreSnapshots) {
+		if sh.prep == nil {
+			continue
+		}
+		t.Run(sh.name, func(t *testing.T) {
+			api, s, tt := newPhoneTest(t)
+			tt.SetSize(sz.w, sz.h)
+			tt.SetInsets(sz.insetTop, 0, sz.insetDown, 0)
+			s.navigate(sh.page, sh.arg)
+			tt.Frame()
+			sh.prep(t, api, s, tt)
+			tt.Frame()
+		})
+	}
 }
 
 // TestPhoneSnapshots renders phoneSnapshots on phone screens, light and
@@ -267,6 +292,8 @@ func TestPhoneSnapshots(t *testing.T) {
 					sh.prep(t, api, s, tt)
 					tt.Frame()
 				}
+				tt.Advance(time.Second) // a dialog or a menu is in place
+				tt.Frame()
 				name := filepath.Join(dir, "phone-"+sh.name+"-"+sz.name+"-"+theme+".png")
 				f, err := os.Create(name)
 				if err != nil {

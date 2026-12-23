@@ -799,6 +799,8 @@ func TestPhonePushedBarActions(t *testing.T) {
 	if !tt.HasText(i18n.T("模板名称")) {
 		t.Fatalf("保存为模板 did not open: %q", tt.Texts())
 	}
+	tt.Advance(time.Second) // the sheet is in place
+	tt.Frame()
 	click(t, tt, i18n.T("取消"))
 	tt.Advance(time.Second)
 	click(t, tt, i18n.T("模式")) // a list of choices over the editor
