@@ -65,11 +65,18 @@ func TestFollowModeShowsSubscriptionSections(t *testing.T) {
 }
 
 // 上次更新 comes from the geo files: shipped copies say so, a download
-// shows its time, and only without files does the manual time count.
+// shows its time, and the manual time counts when it is later or there are
+// no files.
 func TestGeoUpdatedText(t *testing.T) {
 	when := time.Date(2026, 3, 4, 5, 6, 0, 0, time.Local)
 	if got := geoUpdatedText(model.GeoDataInfo{Files: 3, Bundled: true, UpdatedAt: when}, time.Time{}); got != "随应用附带" {
 		t.Errorf("bundled = %q", got)
+	}
+	if got := geoUpdatedText(model.GeoDataInfo{Files: 3, Bundled: true, UpdatedAt: when}, when.Add(time.Hour)); got != "2026-03-04 06:06" {
+		t.Errorf("updated out of sight = %q", got)
+	}
+	if got := geoUpdatedText(model.GeoDataInfo{Files: 3, Bundled: true, UpdatedAt: when}, when.Add(-time.Hour)); got != "随应用附带" {
+		t.Errorf("bundled after an update = %q", got)
 	}
 	if got := geoUpdatedText(model.GeoDataInfo{Files: 3, UpdatedAt: when}, time.Time{}); got != "2026-03-04 05:06" {
 		t.Errorf("downloaded = %q", got)

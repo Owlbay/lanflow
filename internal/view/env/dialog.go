@@ -25,8 +25,48 @@ const dialogRoom = 2*dialogMargin + 40 + 2
 // Modal is ui.Modal with a 1 px border around the panel: in dark mode the
 // panel is nearly the color of the dimmed page, and only the border shows
 // where it ends. Every dialog of the app uses it.
+//
+// ui.Modal centers its panel in the whole window. On a phone the panel
+// goes in the middle of what the system's bars and the keyboard leave, and
+// is no higher than that.
 func Modal(c *ui.Context, open *bool, fn func()) ui.Element {
-	return ui.Modal(c, open, fn).Border(1, c.Theme().Border)
+	panel := ui.Modal(c, open, fn).Border(1, c.Theme().Border)
+	if top, right, bottom, left := c.SafeArea(); top+right+bottom+left > 0 {
+		w, h := DialogArea(c)
+		panel.Margin(top, right, bottom, left).MaxWidth(max(w-2*dialogMargin, 0)).MaxHeight(max(h-2*dialogMargin, 0))
+	}
+	return panel
+}
+
+// DialogArea is the part of the window a dialog has: on a phone without
+// the system's bars and the keyboard.
+func DialogArea(c *ui.Context) (width, height float32) {
+	w, h := c.Size()
+	top, right, bottom, left := c.SafeArea()
+	return w - left - right, h - top - bottom
+}
+
+// DialogFields lays out the fields of a dialog above its buttons: a column
+// that scrolls when the window, or what a phone's keyboard leaves of it, is
+// too low for all of them, so that the buttons under it stay in sight. The
+// column it is in needs MinHeight(0) and Shrink(1).
+func DialogFields(c *ui.Context, gap float32, fn func()) {
+	ui.Scroll(c.Key("fields")).MinHeight(0).Shrink(1).Children(func() {
+		ui.Column(c).Gap(gap).Shrink(0).Children(fn)
+	})
+}
+
+// DialogError draws a dialog's error err ("" for none) under its fields,
+// and scrolls DialogFields to it when it is new. shown is the error drawn
+// last, which the dialog keeps.
+func DialogError(c *ui.Context, err string, shown *string) {
+	if err != "" {
+		e := ui.Text(c, err).FontSize(12).TextColor(c.Theme().Danger).Role(ui.RoleAlert)
+		if err != *shown {
+			e.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
+		}
+	}
+	*shown = err
 }
 
 // DialogButton fits b, a button of a dialog's bottom row, to its row: as
@@ -49,7 +89,7 @@ func DialogButton(b ui.Element, phone bool) ui.Element {
 //
 //	ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(12).Children(...)
 func DialogWidth(c *ui.Context, base float32) float32 {
-	w, _ := c.Size()
+	w, _ := DialogArea(c)
 	room := w - dialogRoom
 	if w <= 0 {
 		return base
@@ -66,7 +106,7 @@ func DialogWidth(c *ui.Context, base float32) float32 {
 // below 120. Use it in place of a fixed MaxHeight on a dialog's Scroll so
 // that it shows more on a tall window.
 func DialogMaxHeight(c *ui.Context, reserve float32) float32 {
-	_, h := c.Size()
+	_, h := DialogArea(c)
 	return max(h-dialogRoom-reserve, 120)
 }
 
@@ -110,7 +150,7 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 		base = 460
 	}
 	big := o.Expanded != nil && *o.Expanded
-	w, h := c.Size()
+	w, h := DialogArea(c)
 	panel := Modal(c, open, func() {
 		col := ui.Column(c).Gap(12).MinHeight(0).Shrink(1)
 		if big {

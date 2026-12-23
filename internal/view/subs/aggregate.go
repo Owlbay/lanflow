@@ -826,8 +826,12 @@ func (p *Page) saveAggregate() {
 	d.err, d.saving = "", true
 	rec, use, session := d.record(), d.use && d.id == "", d.session
 	var saved model.Subscription
+	var startErr error
 	p.e.Then(func() (err error) {
-		saved, err = p.e.API.SaveAggregate(rec, spec, use)
+		before := p.e.API.Status()
+		if saved, err = p.e.API.SaveAggregate(rec, spec, use); err == nil {
+			startErr = coreNotStarted(p.e.API, before, saved.ID)
+		}
 		return err
 	}, func(err error) {
 		if p.agg.session != session {
@@ -839,6 +843,10 @@ func (p *Page) saveAggregate() {
 			return
 		}
 		p.agg.open = false
+		if startErr != nil {
+			p.e.Toast(i18n.Tf("已导入 %s，但内核启动失败：%s", saved.Name, startErr.Error()), true)
+			return
+		}
 		p.e.Toast(i18n.Tf("已导入澜流：「%s」", saved.Name), false)
 	})
 }

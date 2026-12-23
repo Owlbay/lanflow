@@ -20,7 +20,8 @@
 #       LANFLOW_IOS_EXT_PROFILE=/path/to/PacketTunnel.mobileprovision
 #   - the identity defaults to the one mygo signed the app with;
 #       LANFLOW_IOS_IDENTITY overrides it (a SHA-1 or a name).
-# LANFLOW_IOS_SKIP_APP=1 reuses the app mygo built last.
+# LANFLOW_IOS_SKIP_APP=1 reuses the app mygo built last. SKIP_GEO=1 packs the
+# geo databases bin/geo/ has instead of the latest (scripts/prepare-geo.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -53,6 +54,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 # --- 1. the app -------------------------------------------------------------
 if [ "${LANFLOW_IOS_SKIP_APP:-}" != 1 ]; then
+	scripts/prepare-geo.sh ios arm64
 	if [ "$MODE" = simulator ]; then
 		go tool mygo build -platform ios/simulator
 	else
@@ -68,6 +70,7 @@ else
 	ditto -x -k "$IPA" "$WORK/ipa"
 	APP="$(ls -d "$WORK"/ipa/Payload/*.app | head -1)"
 fi
+[ -s "$APP/geo/geoip.metadb" ] || { echo "error: the app has no geo databases (scripts/prepare-geo.sh)" >&2; exit 1; }
 
 # --- 2. Mihomo as a library -------------------------------------------------
 # Tags: gVisor for the TUN's mixed stack; low memory buffers for the

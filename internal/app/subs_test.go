@@ -2,8 +2,10 @@ package app
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
+	"lanflow/internal/model"
 	"lanflow/internal/profile"
 )
 
@@ -76,5 +78,81 @@ func TestImportWithoutSwitchingValidates(t *testing.T) {
 	h.prof.fetched = profile.Fetched{Data: []byte("<html>")}
 	if _, err := h.s.ImportSubscriptionURL("https://example.com/c", "", "", false, false); err == nil || len(h.store.List()) != 2 {
 		t.Fatalf("err = %v, %d subscriptions", err, len(h.store.List()))
+	}
+}
+
+// The first subscription is imported even when the core then does not start:
+// an error would have the user import it again, and store a second copy.
+func TestImportKeptWhenCoreDoesNotStart(t *testing.T) {
+	h := newHarness(t, nil)
+	cur, _ := h.store.Current()
+	_ = h.store.SetCurrent("")
+	_ = h.store.Delete(cur.ID)
+	h.s.refreshStore(TopicSubs)
+	h.prof.fetched = profile.Fetched{Data: []byte("proxies: [a]\n"), Name: "机场 B"}
+	h.mgr.startErr = errors.New("permission denied")
+	sub, err := h.s.ImportSubscriptionURL("https://example.com/b", "", "", false, true)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if list := h.store.List(); len(list) != 1 || !sub.Current || sub.Name != "机场 B" {
+		t.Fatalf("sub = %+v, %d subscriptions", sub, len(list))
+	}
+	if st := h.s.Status(); st.Core != model.CoreError || !strings.Contains(st.CoreError, "permission denied") {
+		t.Fatalf("core %v, error %q", st.Core, st.CoreError)
+	}
+}
+
+// An import the core refuses leaves nothing behind when it was to be used
+// either, so that importing again does not add a second copy.
+func TestFailedImportInUseLeavesNothing(t *testing.T) {
+	h := newHarness(t, nil)
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := h.store.Current()
+	h.prof.fetched = profile.Fetched{Data: []byte("proxies: [a]\n"), Name: "机场 B"}
+	h.core.validateErr = errors.New("bad")
+	for range 2 {
+		if _, err := h.s.ImportSubscriptionURL("https://example.com/b", "", "", false, true); err == nil {
+			t.Fatal("invalid config must be rejected")
+		}
+	}
+	if cur, _ := h.store.Current(); len(h.store.List()) != 1 || cur.ID != before.ID {
+		t.Fatalf("%d subscriptions, current %q", len(h.store.List()), cur.ID)
+	}
+}
+
+// manualNodeOnly is a service whose core runs on a manual node, with no
+// subscription.
+func manualNodeOnly(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t, nil)
+	cur, _ := h.store.Current()
+	_ = h.store.SetCurrent("")
+	_ = h.store.Delete(cur.ID)
+	h.s.refreshStore(TopicSubs)
+	if _, err := h.s.SaveManualNode(model.ManualNode{
+		Name: "solo", Type: model.ProxyTypeSS, Server: "9.9.9.9", Port: 8388, Cipher: "aes-128-gcm", Password: "pw",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if st := h.s.Status(); st.Core != model.CoreRunning || st.CurrentSubscription != "" {
+		t.Fatalf("core %v, current %q", st.Core, st.CurrentSubscription)
+	}
+	return h
+}
+
+// A core that runs on manual nodes and refuses the first subscription goes on
+// with them: that import failed, and nothing of it stays.
+func TestFirstImportRefusedByRunningCore(t *testing.T) {
+	h := manualNodeOnly(t)
+	h.prof.fetched = profile.Fetched{Data: []byte("proxies: [a]\n"), Name: "机场 B"}
+	h.ctrl.reloadFn = func(string) error { return errors.New("refused") }
+	if _, err := h.s.ImportSubscriptionURL("https://example.com/b", "", "", false, true); err == nil {
+		t.Fatal("the refused configuration counts as imported")
+	}
+	if st := h.s.Status(); len(h.store.List()) != 0 || st.CurrentSubscription != "" || st.Core != model.CoreRunning {
+		t.Fatalf("%d subscriptions, current %q, core %v", len(h.store.List()), st.CurrentSubscription, st.Core)
 	}
 }

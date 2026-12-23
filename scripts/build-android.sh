@@ -8,7 +8,7 @@
 #   build/android/lanflow-<version>-android-arm64.apk
 #
 # Steps: scripts/build-core-android.sh (Mihomo from verified source, into
-# the plugin's jniLibs), then `go tool mygo build -platform android/arm64`
+# the plugin's jniLibs), scripts/prepare-geo.sh (the geo databases), then `go tool mygo build -platform android/arm64`
 # (docs/phone-android.md), then apksigner prints whom the APK is signed by.
 #
 # Signing: without LANFLOW_ANDROID_KEYSTORE the APK is signed with the
@@ -54,6 +54,7 @@ else
 fi
 
 scripts/build-core-android.sh
+scripts/prepare-geo.sh android arm64
 
 rm -f "build/android/lanflow-$version.apk" "build/android/lanflow-$version.aab"
 go tool mygo build -platform android/arm64
@@ -63,6 +64,7 @@ apk="build/android/lanflow-$version.apk"
 # The core must be inside, stored uncompressed (it is run from the APK).
 files="$(unzip -l "$apk")" # whole, not piped: grep -q would end unzip with SIGPIPE
 grep -q 'lib/arm64-v8a/libmihomo.so$' <<<"$files" || die "$apk has no lib/arm64-v8a/libmihomo.so"
+grep -q 'assets/resources/geo/geoip.metadb$' <<<"$files" || die "$apk has no geo databases"
 
 out="build/android/lanflow-$version-android-arm64.apk"
 mv -f "$apk" "$out"

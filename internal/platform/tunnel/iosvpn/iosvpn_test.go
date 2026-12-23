@@ -72,6 +72,19 @@ func TestHandOver(t *testing.T) {
 		t.Errorf("geoip.metadb = %q after update", b)
 	}
 
+	// What the core downloaded itself since is not taken back.
+	newest := later.Add(time.Hour)
+	if err := os.WriteFile(filepath.Join(p.Home, "geoip.metadb"), []byte("downloaded"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(filepath.Join(p.Home, "geoip.metadb"), newest, newest)
+	if err := handOver(p, work, config); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(p.Home, "geoip.metadb")); string(b) != "downloaded" {
+		t.Errorf("geoip.metadb = %q, the core's own update is lost", b)
+	}
+
 	// StageConfig before a start returns source.yaml, which Start then
 	// hands over again: the file stays as it is.
 	staged := filepath.Join(p.Home, sourceName)

@@ -173,6 +173,8 @@ jobs:
             gradle-${{ runner.os }}-
 
       - name: Build APK
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # the geo databases' sums, from the GitHub API
         run: scripts/build-android.sh
 
   test:

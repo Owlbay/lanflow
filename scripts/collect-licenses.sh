@@ -74,38 +74,7 @@ Lanflow 随包分发 Mihomo ${MIHOMO_VERSION} 的官方发布版，作为独立�
 EOF
 
 # --- geodata --------------------------------------------------------------
-{
-  cat <<'EOF'
-Geo databases shipped with Lanflow (the folder geo/)
-
-  geoip.metadb        IP to country and category
-  geosite.dat         domain categories
-  GeoLite2-ASN.mmdb   IP to autonomous system
-
-All three are downloaded, unmodified, from the "latest" release of
-https://github.com/MetaCubeX/meta-rules-dat (GPL-3.0). That repository
-compiles them from the projects named in its README, among them
-Loyalsoldier/geoip, v2fly/domain-list-community and
-Loyalsoldier/domain-list-custom; see there for the full list and the
-license of each source.
-
-GeoLite2-ASN.mmdb, and the MaxMind data that the IP databases build on:
-  This product includes GeoLite2 Data created by MaxMind, available from
-  https://www.maxmind.com.
-
-The map's land outline is made with Natural Earth (public domain),
-https://www.naturalearthdata.com.
-
-SHA-256 of the files packed with this build:
-EOF
-  for f in geoip.metadb geosite.dat GeoLite2-ASN.mmdb; do
-    if [ -f "resources/geo/$f" ]; then
-      printf '  %s  %s\n' "$(sha256 "resources/geo/$f")" "$f"
-    else
-      printf '  (not packed)  %s\n' "$f"
-    fi
-  done
-} > "$DEST/geodata/NOTICE.txt"
+scripts/geo-notice.sh > "$DEST/geodata/NOTICE.txt"
 
 # --- Go ---------------------------------------------------------------------
 # A license file is one of these names, in any case, with any extension.
