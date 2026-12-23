@@ -3,9 +3,8 @@ package model
 import "time"
 
 // 检测 page (API.Probe*): what an exit looks like from the outside (IP
-// 纯净度), which services it unlocks (解锁检测) and how the nodes of one
-// region compare (地区探查). Every probe runs on demand only; results are
-// snapshots the UI reads from ProbeState.
+// 纯净度) and which services it unlocks (解锁检测). Every probe runs on
+// demand only; results are snapshots the UI reads from ProbeState.
 
 // ProbeDirect is the ProbeTarget of the direct connection (no node).
 const ProbeDirect = "DIRECT"
@@ -88,38 +87,8 @@ type UnlockReport struct {
 	CheckedAt time.Time
 }
 
-// ProbeRegion groups the nodes whose names place them in one country.
-type ProbeRegion struct {
-	Country string   // ISO code
-	Name    string   // Chinese name
-	Nodes   []string // node names in config order
-}
-
-// RegionNode is one node's row of the 地区探查 table.
-type RegionNode struct {
-	Node    string
-	Delay   int  // ms; 0 = not tested, -1 = timeout
-	Testing bool // delay test running
-	Probed  bool // exit measured
-	Exit    EndpointInfo
-	Error   string         // why the exit could not be measured
-	Unlock  []UnlockResult // nil unless the probe ran with unlock checks
-}
-
-// RegionReport is the state of the last 地区探查.
-type RegionReport struct {
-	Country    string
-	Running    bool
-	WithUnlock bool
-	Done       int // nodes finished
-	Nodes      []RegionNode
-	Error      string
-	CheckedAt  time.Time
-}
-
 // ProbeState is everything the 检测 page reads (API.Probe, TopicProbe).
 type ProbeState struct {
 	IP     map[string]IPReport     // by target
 	Unlock map[string]UnlockReport // by target
-	Region RegionReport
 }

@@ -419,8 +419,8 @@ func (s *Service) pruneExits() {
 			delete(s.state.exitEntry, n)
 		}
 	}
-	// The 检测 page's reports and name guesses of nodes that are gone
-	// (probe.go). The direct connection is no node, and a report still
+	// The 检测 page's reports of nodes that are gone (probe.go).
+	// The direct connection is no node, and a report still
 	// being written belongs to its probe.
 	pr := &s.state.probe
 	for n, rep := range pr.ip {
@@ -431,11 +431,6 @@ func (s *Service) pruneExits() {
 	for n, rep := range pr.unlock {
 		if _, ok := nodes[n]; !ok && n != model.ProbeDirect && !rep.Running {
 			delete(pr.unlock, n)
-		}
-	}
-	for n := range pr.regionCache {
-		if _, ok := nodes[n]; !ok {
-			delete(pr.regionCache, n)
 		}
 	}
 }

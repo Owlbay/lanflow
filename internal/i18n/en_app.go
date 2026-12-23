@@ -302,10 +302,7 @@ func init() {
 
 			// internal/app/probe.go
 			"这个出口正在检测中，请稍候。":                      "This exit is being checked. Please wait.",
-			"地区探查正在进行中，请稍候。":                      "A region probe is already running. Please wait.",
 			"请选择要检测的出口。":                          "Choose an exit to check.",
-			"这个地区没有节点。":                           "There are no nodes in this region.",
-			"直连模式下流量不经过节点，没有出口可以检测。":              "In direct mode traffic does not go through nodes, so there is no exit to check.",
 			"切换探测节点「%s」失败：%v":                     "Failed to switch the probe node to \"%s\": %v",
 			"找不到节点「%s」":                           "Node \"%s\" not found",
 			"「%s」是代理组，请选择具体节点":                    "\"%s\" is a proxy group; choose a node",
@@ -313,7 +310,6 @@ func init() {
 			"数据库归属 %s，Cloudflare 判定 %s，不一致（本地推断）": "Database: %s, Cloudflare: %s; they differ (local inference)",
 			"%s 判定":       "Reported by %s",
 			"响应中没有 ip 字段": "The response has no ip field",
-			"探查超时，未完成的节点已跳过": "The probe timed out; unfinished nodes were skipped",
 
 			// internal/app/proxies.go
 			"内核未启动。请先启动内核。":              "The core is not running. Start it first.",

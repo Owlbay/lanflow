@@ -679,7 +679,6 @@ func TestPruneExitsDropsProbeTablesOfGoneNodes(t *testing.T) {
 	h.s.state.probe.unlock = map[string]model.UnlockReport{
 		"香港 01": {}, "旧节点": {}, "检测中的旧节点": {Running: true}, model.ProbeDirect: {},
 	}
-	h.s.state.probe.regionCache = map[string]string{"香港 01": "HK", "旧节点": "JP"}
 	h.s.mu.Unlock()
 
 	h.s.pruneExits()
@@ -699,9 +698,6 @@ func TestPruneExitsDropsProbeTablesOfGoneNodes(t *testing.T) {
 	}
 	keys(len(h.s.state.probe.ip), func(k string) bool { _, ok := h.s.state.probe.ip[k]; return ok })
 	keys(len(h.s.state.probe.unlock), func(k string) bool { _, ok := h.s.state.probe.unlock[k]; return ok })
-	if _, ok := h.s.state.probe.regionCache["旧节点"]; ok || len(h.s.state.probe.regionCache) != 1 {
-		t.Fatalf("regionCache = %v", h.s.state.probe.regionCache)
-	}
 }
 
 // The table of subjects without an icon is bounded like the icons (item 11).

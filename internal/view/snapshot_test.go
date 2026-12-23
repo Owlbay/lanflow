@@ -129,12 +129,6 @@ var snapshots = []snapshot{
 		tt.Frame()
 		click(t, tt, i18n.T("开始检测"))
 	}},
-	{name: "probe-region", page: env.Probe, prep: clickOnly("地区探查")},
-	{name: "probe-region-result", page: env.Probe, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		click(t, tt, i18n.T("地区探查"))
-		tt.Frame()
-		click(t, tt, i18n.T("开始探查"))
-	}},
 	{name: "settings-general", page: env.Settings, arg: "general"},
 	{name: "settings-proxy", page: env.Settings, arg: "proxy"},
 	{name: "settings-dns", page: env.Settings, arg: "dns"},

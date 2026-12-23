@@ -465,11 +465,6 @@ func (cl *Client) Probe() (res0 model.ProbeState) {
 	return
 }
 
-func (cl *Client) ProbeRegions() (res0 []model.ProbeRegion) {
-	_ = cl.call("ProbeRegions", nil, &res0)
-	return
-}
-
 func (cl *Client) ProbeIP(target string, online bool) (err error) {
 	err = cl.call("ProbeIP", []any{target, online})
 	return
@@ -477,11 +472,6 @@ func (cl *Client) ProbeIP(target string, online bool) (err error) {
 
 func (cl *Client) ProbeUnlock(target string) (err error) {
 	err = cl.call("ProbeUnlock", []any{target})
-	return
-}
-
-func (cl *Client) ProbeRegion(country string, withUnlock bool) (err error) {
-	err = cl.call("ProbeRegion", []any{country, withUnlock})
 	return
 }
 

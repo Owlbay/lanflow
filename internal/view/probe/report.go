@@ -51,15 +51,13 @@ func (p *Page) hasReport(snap model.ProxySnapshot, target string) bool {
 	case tabUnlock:
 		rep, has := p.e.API.Probe().Unlock[target]
 		return has && len(rep.Results) > 0
-	case tabRegion:
-		return len(p.e.API.Probe().Region.Nodes) > 0
 	default:
 		return len(p.e.API.LeakCheck().Items) > 0
 	}
 }
 
 // formatReport formats the current tab's result as readable Markdown.
-func (p *Page) formatReport(snap model.ProxySnapshot, target string) string {
+func (p *Page) formatReport(target string) string {
 	switch p.tab {
 	case tabIP:
 		rep, has := p.e.API.Probe().IP[target]
@@ -73,12 +71,6 @@ func (p *Page) formatReport(snap model.ProxySnapshot, target string) string {
 			return ""
 		}
 		return formatUnlockReport(target, rep)
-	case tabRegion:
-		rep := p.e.API.Probe().Region
-		if len(rep.Nodes) == 0 {
-			return ""
-		}
-		return formatRegionReport(rep, snap, p.regionSort)
 	default:
 		lk := p.e.API.LeakCheck()
 		if len(lk.Items) == 0 {
@@ -95,7 +87,7 @@ func (p *Page) reportFileName() string {
 }
 
 // reportTools renders the 复制报告 and 导出报告 header buttons.
-func (p *Page) reportTools(c *ui.Context, snap model.ProxySnapshot, target string, hasRep bool) {
+func (p *Page) reportTools(c *ui.Context, target string, hasRep bool) {
 	e := p.e
 	copyBtn := ui.Button(c.Key("copy-report"), "").Label(i18n.T("复制报告")).Tooltip(i18n.T("复制当前检测报告到剪贴板")).Disabled(!hasRep)
 	copyBtn.Children(func() {
@@ -103,7 +95,7 @@ func (p *Page) reportTools(c *ui.Context, snap model.ProxySnapshot, target strin
 		ui.Text(c, i18n.T("复制报告")).SingleLine()
 	})
 	if copyBtn.Clicked() {
-		if txt := p.formatReport(snap, target); txt != "" {
+		if txt := p.formatReport(target); txt != "" {
 			c.WriteClipboard(txt)
 			e.Toast(i18n.T("已复制"), false)
 		}
@@ -115,7 +107,7 @@ func (p *Page) reportTools(c *ui.Context, snap model.ProxySnapshot, target strin
 		ui.Text(c, i18n.T("导出报告")).SingleLine()
 	})
 	if exportBtn.Clicked() {
-		if txt := p.formatReport(snap, target); txt != "" {
+		if txt := p.formatReport(target); txt != "" {
 			p.exportReport(txt, p.reportFileName())
 		}
 	}
@@ -286,58 +278,6 @@ func formatUnlockReport(target string, rep model.UnlockReport) string {
 			mdCell(countryText(r.Region)),
 			mdCell(env.Dash(r.Note)),
 			ms)
-	}
-	return b.String()
-}
-
-// formatRegionReport formats a 地区探查 result as a Markdown table.
-func formatRegionReport(rep model.RegionReport, snap model.ProxySnapshot, sortOrder ui.SortOrder) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n", i18n.Tf("地区探查报告 · %s", countryText(rep.Country)))
-	if !rep.CheckedAt.IsZero() {
-		fmt.Fprintf(&b, "\n- %s: %s\n", i18n.T("探查时间"), rep.CheckedAt.Format("2006-01-02 15:04:05"))
-	}
-	if rep.Error != "" {
-		fmt.Fprintf(&b, "- %s: %s\n", i18n.T("错误"), rep.Error)
-	}
-	rows := make([]regionRow, len(rep.Nodes))
-	for i, n := range rep.Nodes {
-		if px, ok := snap.Proxies[n.Node]; ok && (n.Testing || n.Delay == 0) {
-			n.Delay, n.Testing = px.Delay, px.Testing || n.Testing
-		}
-		r := regionRow{RegionNode: n}
-		for _, u := range n.Unlock {
-			r.total++
-			if u.Status == model.UnlockYes || u.Status == model.UnlockPartial {
-				r.unlocked++
-			}
-		}
-		rows[i] = r
-	}
-	sortRows(rows, sortOrder)
-
-	fmt.Fprintf(&b, "\n| %s | %s | %s | %s | %s |\n",
-		i18n.T("节点"), i18n.T("延迟"), i18n.T("出口 IP"), i18n.T("出口位置"), i18n.T("解锁"))
-	b.WriteString("| --- | --- | --- | --- | --- |\n")
-	for _, r := range rows {
-		ip := "—"
-		place := "—"
-		if r.Error != "" {
-			ip = i18n.T("失败") + " (" + r.Error + ")"
-		} else if r.Probed {
-			ip = env.Dash(r.Exit.IP)
-			place = placeText(false, r.Exit.Place)
-		}
-		unlock := "—"
-		if rep.WithUnlock && r.total > 0 {
-			unlock = i18n.Tf("%d / %d 可用", r.unlocked, r.total)
-		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n",
-			mdCell(r.Node),
-			mdCell(env.FmtDelay(r.Delay, r.Testing)),
-			mdCell(ip),
-			mdCell(place),
-			mdCell(unlock))
 	}
 	return b.String()
 }

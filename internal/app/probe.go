@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -15,12 +14,11 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/locate"
 	"lanflow/internal/model"
-	"lanflow/internal/profile"
 )
 
 // 检测 page (docs/design.md §5.7 延伸): what an exit looks like from the
 // outside, modelled on sites such as ippure.com, but measured by Lanflow
-// itself and only when the user presses the button. Three probes, each
+// itself and only when the user presses the button. Two probes, each
 // kept in state.probe and published through TopicProbe as it progresses:
 //
 //   - IP 纯净度 (ProbeIP): the exit's address, place, ASN and kind from
@@ -30,9 +28,6 @@ import (
 //     (fraud score, residential, broadcast), each labelled by name.
 //   - 解锁检测 (ProbeUnlock): the service table of unlock.go through the
 //     exit.
-//   - 地区探查 (ProbeRegion): every node whose name places it in one
-//     country: delay (the usual test), measured exit, optionally the
-//     unlock checks.
 //
 // A node is reached the way exits.go probes do: selected in the hidden
 // LANFLOW-PROBE group and requested through the core's probe listener;
@@ -43,7 +38,6 @@ const (
 	probeIPTimeout     = 40 * time.Second
 	probeUnlockTimeout = 30 * time.Second
 	probeOnlineTimeout = 10 * time.Second
-	probeRegionTimeout = 10 * time.Minute
 
 	ipAPIURL  = "http://ip-api.com/json/?fields=status,message,query,countryCode,isp,org,as,asname,mobile,proxy,hosting"
 	ippureURL = "https://my.ippure.com/v1/info"
@@ -55,20 +49,15 @@ const (
 )
 
 var (
-	errProbeBusy       = i18n.Error("这个出口正在检测中，请稍候。")
-	errRegionBusy      = i18n.Error("地区探查正在进行中，请稍候。")
-	errProbePort       = i18n.Error("探测端口不可用")
-	errProbeNoNode     = i18n.Error("请选择要检测的出口。")
-	errRegionNoNodes   = i18n.Error("这个地区没有节点。")
-	errProbeDirectMode = i18n.Error("直连模式下流量不经过节点，没有出口可以检测。")
+	errProbeBusy   = i18n.Error("这个出口正在检测中，请稍候。")
+	errProbePort   = i18n.Error("探测端口不可用")
+	errProbeNoNode = i18n.Error("请选择要检测的出口。")
 )
 
 // probeState is the 检测 page's part of Service.state (guarded by mu).
 type probeState struct {
-	ip          map[string]model.IPReport
-	unlock      map[string]model.UnlockReport
-	region      model.RegionReport
-	regionCache map[string]string // node → ISO country guessed from the name
+	ip     map[string]model.IPReport
+	unlock map[string]model.UnlockReport
 }
 
 // Probe returns the state of every probe (copied).
@@ -76,7 +65,7 @@ func (s *Service) Probe() model.ProbeState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.state.probe
-	out := model.ProbeState{IP: make(map[string]model.IPReport, len(p.ip)), Unlock: make(map[string]model.UnlockReport, len(p.unlock)), Region: p.region}
+	out := model.ProbeState{IP: make(map[string]model.IPReport, len(p.ip)), Unlock: make(map[string]model.UnlockReport, len(p.unlock))}
 	for k, v := range p.ip {
 		v.Risk = append([]model.RiskInfo(nil), v.Risk...)
 		v.Sources = append([]string(nil), v.Sources...)
@@ -86,71 +75,6 @@ func (s *Service) Probe() model.ProbeState {
 		v.Results = append([]model.UnlockResult(nil), v.Results...)
 		out.Unlock[k] = v
 	}
-	out.Region.Nodes = make([]model.RegionNode, len(p.region.Nodes))
-	for i, n := range p.region.Nodes {
-		n.Unlock = append([]model.UnlockResult(nil), n.Unlock...)
-		out.Region.Nodes[i] = n
-	}
-	return out
-}
-
-// ProbeRegions groups the current nodes by the country their names
-// suggest (the locator's name guess), sorted by node count.
-func (s *Service) ProbeRegions() []model.ProbeRegion {
-	s.mu.Lock()
-	snap := s.state.proxies
-	if s.state.probe.regionCache == nil {
-		s.state.probe.regionCache = map[string]string{}
-	}
-	cache := s.state.probe.regionCache
-	var names []string
-	for _, p := range snap.Proxies {
-		if _, isGroup := groupTypes[p.Type]; isGroup || p.Name == "DIRECT" || p.Name == "REJECT" || p.Name == probeGroup || p.Name == "GLOBAL" || profile.IsChainClone(p.Name) {
-			continue
-		}
-		names = append(names, p.Name)
-	}
-	var missing []string
-	for _, n := range names {
-		if _, ok := cache[n]; !ok {
-			missing = append(missing, n)
-		}
-	}
-	s.mu.Unlock()
-	if len(missing) > 0 {
-		found := make(map[string]string, len(missing))
-		for _, n := range missing {
-			cc := ""
-			if info := s.d.loc.Guess(n); info.Place != nil {
-				cc = info.Place.Country
-			}
-			found[n] = cc
-		}
-		s.mu.Lock()
-		for n, cc := range found {
-			cache[n] = cc
-		}
-		s.mu.Unlock()
-	}
-	s.mu.Lock()
-	byCountry := map[string][]string{}
-	for _, n := range names {
-		if cc := cache[n]; cc != "" {
-			byCountry[cc] = append(byCountry[cc], n)
-		}
-	}
-	s.mu.Unlock()
-	out := make([]model.ProbeRegion, 0, len(byCountry))
-	for cc, nodes := range byCountry {
-		sort.Strings(nodes)
-		out = append(out, model.ProbeRegion{Country: cc, Name: geo.CountryName(cc), Nodes: nodes})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if len(out[i].Nodes) != len(out[j].Nodes) {
-			return len(out[i].Nodes) > len(out[j].Nodes)
-		}
-		return out[i].Country < out[j].Country
-	})
 	return out
 }
 
@@ -522,128 +446,6 @@ func (s *Service) probeUnlock(target string) {
 		rep.Done = len(results)
 	}
 	s.state.probe.unlock[target] = rep
-	s.mu.Unlock()
-	s.em.emit(TopicProbe)
-}
-
-// ---- 地区探查 ----
-
-// ProbeRegion tests every node of country (ProbeRegions) in the
-// background: delay first (all at once, the usual test), then exit and,
-// with withUnlock, the unlock table, node by node. Probe().Region follows
-// along (TopicProbe); the delay column can also be read live from
-// Proxies().
-func (s *Service) ProbeRegion(country string, withUnlock bool) error {
-	if !s.running() {
-		return errCoreNotRunning
-	}
-	s.mu.Lock()
-	mode := s.state.st.Mode
-	busy := s.state.probe.region.Running
-	s.mu.Unlock()
-	if mode == model.ModeDirect {
-		return errProbeDirectMode
-	}
-	if busy {
-		return errRegionBusy
-	}
-	var nodes []string
-	for _, r := range s.ProbeRegions() {
-		if r.Country == country {
-			nodes = r.Nodes
-		}
-	}
-	if len(nodes) == 0 {
-		return errRegionNoNodes
-	}
-	rep := model.RegionReport{Country: country, Running: true, WithUnlock: withUnlock, Nodes: make([]model.RegionNode, len(nodes))}
-	for i, n := range nodes {
-		rep.Nodes[i] = model.RegionNode{Node: n, Testing: true}
-	}
-	s.mu.Lock()
-	if s.state.probe.region.Running {
-		s.mu.Unlock()
-		return errRegionBusy
-	}
-	s.state.probe.region = rep
-	s.mu.Unlock()
-	s.em.emit(TopicProbe)
-	s.goBackground(func() { s.probeRegion(country, nodes, withUnlock) })
-	return nil
-}
-
-func (s *Service) probeRegion(country string, nodes []string, withUnlock bool) {
-	ctx, cancel := s.svcCtx(probeRegionTimeout)
-	defer cancel()
-
-	update := func(i int, fn func(n *model.RegionNode)) {
-		s.mu.Lock()
-		rep := &s.state.probe.region
-		if rep.Country == country && i < len(rep.Nodes) {
-			fn(&rep.Nodes[i])
-		}
-		s.mu.Unlock()
-		s.em.emit(TopicProbe)
-	}
-
-	// Delays, all nodes at once (testNodes limits the concurrency itself).
-	s.testNodes(nodes)
-	s.mu.Lock()
-	snap := s.state.proxies
-	s.mu.Unlock()
-	for i, n := range nodes {
-		d := snap.Proxies[n].Delay
-		update(i, func(rn *model.RegionNode) { rn.Delay, rn.Testing = d, false })
-	}
-
-	// Exits (and unlock), one node at a time: the probe group holds one
-	// selection.
-	if s.lockProbeExit(ctx) {
-		for i, n := range nodes {
-			if ctx.Err() != nil {
-				break
-			}
-			nctx, ncancel := context.WithTimeout(ctx, probeTimeout+probeUnlockTimeout)
-			info, err := s.measureExit(nctx, n)
-			var unlock []model.UnlockResult
-			if err == nil && withUnlock {
-				if client, cerr := s.exitClient(nctx, n, unlockTimeout); cerr == nil {
-					unlock = runUnlockChecks(nctx, client, unlockChecks, nil)
-				} else {
-					err = cerr
-				}
-			}
-			ncancel()
-			update(i, func(rn *model.RegionNode) {
-				rn.Probed = err == nil
-				if err != nil {
-					rn.Error = err.Error()
-				} else {
-					rn.Exit = info.Exit
-					if info.Place != nil {
-						p := *info.Place
-						rn.Exit.Place = &p
-					}
-				}
-				rn.Unlock = unlock
-			})
-			s.mu.Lock()
-			if s.state.probe.region.Country == country {
-				s.state.probe.region.Done = i + 1
-			}
-			s.mu.Unlock()
-		}
-		s.probeExitMu.Unlock()
-	}
-
-	s.mu.Lock()
-	if s.state.probe.region.Country == country {
-		s.state.probe.region.Running = false
-		s.state.probe.region.CheckedAt = s.d.now()
-		if ctx.Err() != nil {
-			s.state.probe.region.Error = i18n.T("探查超时，未完成的节点已跳过")
-		}
-	}
 	s.mu.Unlock()
 	s.em.emit(TopicProbe)
 }

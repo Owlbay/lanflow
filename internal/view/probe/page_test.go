@@ -43,7 +43,7 @@ func TestIPTab(t *testing.T) {
 	p := New(e)
 	tt := ui.NewTester(p.View, 1200, 800)
 	clickTab(t, tt, "IP 纯净度")
-	for _, s := range []string{"检测", "泄漏检查", "IP 纯净度", "解锁检测", "地区探查", "出口信息 · 东京 03", "在浏览器中检查 IP 纯净度", "尚未检测。按「检测出口」读取这个出口的地址、位置、ASN 和类型。", "风险评估"} {
+	for _, s := range []string{"检测", "泄漏检查", "IP 纯净度", "解锁检测", "出口信息 · 东京 03", "在浏览器中检查 IP 纯净度", "尚未检测。按「检测出口」读取这个出口的地址、位置、ASN 和类型。", "风险评估"} {
 		if !tt.HasText(s) {
 			t.Errorf("missing %q: %q", s, tt.Texts())
 		}
@@ -99,69 +99,6 @@ func TestUnlockTab(t *testing.T) {
 	}
 }
 
-// 地区探查 lists the region's nodes with delay, exit and the 设为当前 action
-// that selects the node in the main group.
-func TestRegionTab(t *testing.T) {
-	f := fake.NewInstant()
-	e, r := testEnv(f)
-	p := New(e)
-	tt := ui.NewTester(p.View, 1200, 800)
-	clickTab(t, tt, "地区探查")
-	if !tt.HasText("开始探查") || p.region != "HK" {
-		t.Fatalf("region %q: %q", p.region, tt.Texts())
-	}
-	p.region, p.regionName = "JP", ""
-	p.withUnlock = true
-	tt.Frame()
-	if err := tt.Click("开始探查"); err != nil {
-		t.Fatal(err)
-	}
-	rep := f.Probe().Region
-	if rep.Running || rep.Country != "JP" || len(rep.Nodes) != 2 {
-		t.Fatalf("report = %+v", rep)
-	}
-	for _, s := range []string{"东京 03", "东京 04", "45.76.211.38", "当前", "设为当前", "10 / 10 可用"} {
-		if !tt.HasText(s) {
-			t.Errorf("missing %q: %q", s, tt.Texts())
-		}
-	}
-	if err := tt.Click("设为当前 东京 04"); err != nil {
-		t.Fatal(err)
-	}
-	if now := groupNow(f.Proxies(), "节点选择"); now != "东京 04" {
-		t.Fatalf("main group now %q", now)
-	}
-	if len(r.toasts) == 0 || r.toasts[len(r.toasts)-1] != "已切换到「东京 04」" {
-		t.Fatalf("toasts: %q", r.toasts)
-	}
-}
-
-func groupNow(snap model.ProxySnapshot, group string) string {
-	for _, g := range snap.Groups {
-		if g.Name == group {
-			return g.Now
-		}
-	}
-	return ""
-}
-
-func TestSortRows(t *testing.T) {
-	rows := []regionRow{
-		{RegionNode: model.RegionNode{Node: "b", Delay: -1}},
-		{RegionNode: model.RegionNode{Node: "a", Delay: 300}},
-		{RegionNode: model.RegionNode{Node: "c", Delay: 0}},
-		{RegionNode: model.RegionNode{Node: "d", Delay: 80}},
-	}
-	sortRows(rows, ui.SortOrder{Column: "delay"})
-	if got := rows[0].Node + rows[1].Node + rows[2].Node + rows[3].Node; got != "dacb" {
-		t.Errorf("by delay: %s", got)
-	}
-	sortRows(rows, ui.SortOrder{Column: "node", Descending: true})
-	if got := rows[0].Node + rows[3].Node; got != "da" {
-		t.Errorf("by node desc: %s", got)
-	}
-}
-
 // With the core stopped only the direct exit can be probed.
 func TestStopped(t *testing.T) {
 	f := fake.NewInstant()
@@ -191,7 +128,7 @@ func clickTab(t *testing.T, tt *ui.Tester, name string) {
 }
 
 // The header's 出口 shows only on the tabs that probe the chosen exit:
-// 泄漏检查 is about this machine and 地区探查 picks its own nodes.
+// 泄漏检查 is about this machine.
 func TestTargetOnlyOnExitTabs(t *testing.T) {
 	f := fake.NewInstant()
 	e, _ := testEnv(f)
@@ -199,7 +136,7 @@ func TestTargetOnlyOnExitTabs(t *testing.T) {
 	for _, c := range []struct {
 		tab  string
 		want bool
-	}{{"泄漏检查", false}, {"IP 纯净度", true}, {"解锁检测", true}, {"地区探查", false}, {"泄漏检查", false}} {
+	}{{"泄漏检查", false}, {"IP 纯净度", true}, {"解锁检测", true}, {"泄漏检查", false}} {
 		clickTab(t, tt, c.tab)
 		if _, got := tt.Find("出口"); got != c.want {
 			t.Errorf("%s: 出口 shown = %v, want %v", c.tab, got, c.want)
@@ -217,22 +154,16 @@ func TestTabPersists(t *testing.T) {
 	if p.tab != tabLeak || !tt.HasText("开始检查") {
 		t.Fatalf("first tab: %d %q", p.tab, tt.Texts())
 	}
-	clickTab(t, tt, "地区探查")
-	if got := f.UIState().ProbeTab; got != "region" {
+	clickTab(t, tt, "解锁检测")
+	if got := f.UIState().ProbeTab; got != "unlock" {
 		t.Fatalf("ProbeTab = %q", got)
 	}
-	p = New(e)
-	tt = ui.NewTester(p.View, 1200, 800)
-	if p.tab != tabRegion || !tt.HasText("开始探查") {
-		t.Fatalf("region not restored: %d %q", p.tab, tt.Texts())
-	}
-	clickTab(t, tt, "解锁检测")
 	p = New(e)
 	ui.NewTester(p.View, 1200, 800)
 	if p.tab != tabUnlock {
 		t.Fatalf("unlock not restored: %d", p.tab)
 	}
-	if tabFromKey("") != tabLeak || tabFromKey("bogus") != tabLeak || tabFromKey("ip") != tabIP {
+	if tabFromKey("") != tabLeak || tabFromKey("region") != tabLeak || tabFromKey("ip") != tabIP {
 		t.Error("tabFromKey")
 	}
 }
@@ -353,13 +284,13 @@ func TestLeakFix(t *testing.T) {
 }
 
 // TestDeepLinkArgs verifies that e.Arg(env.Probe) overrides the persisted tab
-// (restore runs before consuming arg), selects targets/regions, auto-triggers
+// (restore runs before consuming arg), selects targets, auto-triggers
 // targeted IP/Unlock probes when core is running, and works on phone too.
 func TestDeepLinkArgs(t *testing.T) {
-	// 1. "leak" overrides a persisted "region" tab.
+	// 1. "leak" overrides a persisted "unlock" tab.
 	t.Run("leak-overrides-persisted-tab", func(t *testing.T) {
 		f := fake.NewInstant()
-		_ = f.SaveUIState(model.UIState{ProbeTab: "region"})
+		_ = f.SaveUIState(model.UIState{ProbeTab: "unlock"})
 		e, _ := testEnv(f)
 		arg := "leak"
 		e.Arg = func(env.Page) string { a := arg; arg = ""; return a }
@@ -416,26 +347,10 @@ func TestDeepLinkArgs(t *testing.T) {
 		}
 	})
 
-	// 4. "region" and "region:JP" switch to tabRegion and set region.
-	t.Run("region-with-cc", func(t *testing.T) {
-		f := fake.NewInstant()
-		e, _ := testEnv(f)
-		arg := "region:jp"
-		e.Arg = func(env.Page) string { a := arg; arg = ""; return a }
-		p := New(e)
-		tt := ui.NewTester(p.View, 1200, 800)
-		if p.tab != tabRegion || p.region != "JP" {
-			t.Fatalf("tab=%d region=%q, want tabRegion / JP", p.tab, p.region)
-		}
-		if !tt.HasText("开始探查") {
-			t.Fatalf("expected region tab: %q", tt.Texts())
-		}
-	})
-
-	// 5. Phone view respects deep-link arg cleanly.
+	// 4. Phone view respects deep-link arg cleanly.
 	t.Run("phone-view", func(t *testing.T) {
 		f := fake.NewInstant()
-		_ = f.SaveUIState(model.UIState{ProbeTab: "region"})
+		_ = f.SaveUIState(model.UIState{ProbeTab: "unlock"})
 		e, _ := testEnv(f)
 		e.Phone = true
 		arg := "ip"
@@ -448,7 +363,7 @@ func TestDeepLinkArgs(t *testing.T) {
 	})
 }
 
-// TestFormatReports covers report formatting for all four probe tabs.
+// TestFormatReports covers report formatting for every probe tab.
 func TestFormatReports(t *testing.T) {
 	ts := time.Date(2026, 12, 8, 12, 30, 0, 0, time.UTC)
 
@@ -506,24 +421,6 @@ func TestFormatReports(t *testing.T) {
 	for _, want := range []string{"# 解锁检测报告 · 东京 03", "| ChatGPT | 可用 | 日本 | — | 120 ms |", "| Netflix | 仅自制剧 | 日本 | 仅自制剧 | 210 ms |"} {
 		if !strings.Contains(unlockRep, want) {
 			t.Errorf("unlock report missing %q:\n%s", want, unlockRep)
-		}
-	}
-
-	regionRep := formatRegionReport(model.RegionReport{
-		Country:    "JP",
-		WithUnlock: true,
-		CheckedAt:  ts,
-		Nodes: []model.RegionNode{{
-			Node:   "东京 03",
-			Delay:  85,
-			Probed: true,
-			Exit:   model.EndpointInfo{IP: "45.76.211.38", Place: &model.Place{Country: "JP", City: "东京"}},
-			Unlock: []model.UnlockResult{{Service: "ChatGPT", Status: model.UnlockYes}},
-		}},
-	}, model.ProxySnapshot{}, ui.SortOrder{Column: "delay"})
-	for _, want := range []string{"# 地区探查报告 · 日本", "| 东京 03 | 85 ms | 45.76.211.38 | 东京 | 1 / 1 可用 |"} {
-		if !strings.Contains(regionRep, want) {
-			t.Errorf("region report missing %q:\n%s", want, regionRep)
 		}
 	}
 }

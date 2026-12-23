@@ -124,10 +124,8 @@ var methodLevels = map[string]Level{
 
 	// ---- 检测 page ----
 	"Probe":        LevelRead,
-	"ProbeRegions": LevelRead,
 	"ProbeIP":      LevelRead,
 	"ProbeUnlock":  LevelRead,
-	"ProbeRegion":  LevelRead,
 
 	// ---- settings ----
 	"EffectiveDNS":     LevelRead,

@@ -105,11 +105,9 @@ var apiMethods = []Method{
 	{Name: "LeakCheck", Results: []string{"model.LeakResult"}, Level: LevelRead, Doc: "LeakCheck is a cheap read of the 泄漏检查 state: the items of the last RunLeakCheck and whether one is running (TopicNet)."},
 	{Name: "RunLeakCheck", Error: true, Level: LevelRead, Doc: "RunLeakCheck tests whether DNS requests and IPv6 traffic bypass the proxy (docs/design.md §5.7 泄漏检查), on demand only; results land in LeakCheck(). Needs the running core."},
 	{Name: "RunLeakCheckWith", Params: []Param{{Name: "domain", Type: "string"}}, Error: true, Level: LevelRead, Doc: "RunLeakCheckWith is RunLeakCheck with a domain of the user's choice added to the DNS comparison (\"\" = the test host only)."},
-	{Name: "Probe", Results: []string{"model.ProbeState"}, Level: LevelRead, Doc: "Probe is a cheap read of the 检测 page state: the IP 纯净度 and 解锁检测 reports by target (a node name or model.ProbeDirect) and the last 地区探查 (TopicProbe)."},
-	{Name: "ProbeRegions", Results: []string{"[]model.ProbeRegion"}, Level: LevelRead, Doc: "ProbeRegions groups the current nodes by the country their names suggest, most nodes first. Cheap read (cached per node)."},
+	{Name: "Probe", Results: []string{"model.ProbeState"}, Level: LevelRead, Doc: "Probe is a cheap read of the 检测 page state: the IP 纯净度 and 解锁检测 reports by target (a node name or model.ProbeDirect) (TopicProbe)."},
 	{Name: "ProbeIP", Params: []Param{{Name: "target", Type: "string"}, {Name: "online", Type: "bool"}}, Error: true, Level: LevelRead, Doc: "ProbeIP measures target's exit in the background (Cloudflare trace + bundled databases); with online it also asks the free, keyless ip-api.com and ippure.com through the same exit. Returns at once; the report lands in Probe().IP[target]."},
 	{Name: "ProbeUnlock", Params: []Param{{Name: "target", Type: "string"}}, Error: true, Level: LevelRead, Doc: "ProbeUnlock runs the service unlock checks through target in the background; results arrive one by one in Probe().Unlock[target]."},
-	{Name: "ProbeRegion", Params: []Param{{Name: "country", Type: "string"}, {Name: "withUnlock", Type: "bool"}}, Error: true, Level: LevelRead, Doc: "ProbeRegion tests every node of country (ProbeRegions): delay, exit and, with withUnlock, the unlock checks; Probe().Region follows along."},
 	{Name: "EffectiveDNS", Results: []string{"model.EffectiveDNS"}, Level: LevelRead, Doc: "EffectiveDNS returns the DNS configuration in force: Settings().DNS when it takes over, else the current subscription's dns section after the overrides (docs/design.md §5.8 跟随订阅). Cheap read (TopicSettings, TopicSubs)."},
 	{Name: "EffectiveSniffer", Results: []string{"model.EffectiveSniffer"}, Level: LevelRead, Doc: "EffectiveSniffer is EffectiveDNS for the sniffer section."},
 	{Name: "GeoDataInfo", Results: []string{"model.GeoDataInfo"}, Level: LevelRead, Doc: "GeoDataInfo reports when the geo database files in the core's work directory last changed, picking up the core's own scheduled updates (docs/design.md:526 外部资源 · 上次更新). Cheap read."},
@@ -487,15 +485,10 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 	case "Probe":
 		r0 := api.Probe()
 		return []any{r0}, nil
-	case "ProbeRegions":
-		r0 := api.ProbeRegions()
-		return []any{r0}, nil
 	case "ProbeIP":
 		return []any{}, api.ProbeIP(args[0].Interface().(string), args[1].Interface().(bool))
 	case "ProbeUnlock":
 		return []any{}, api.ProbeUnlock(args[0].Interface().(string))
-	case "ProbeRegion":
-		return []any{}, api.ProbeRegion(args[0].Interface().(string), args[1].Interface().(bool))
 	case "EffectiveDNS":
 		r0 := api.EffectiveDNS()
 		return []any{r0}, nil

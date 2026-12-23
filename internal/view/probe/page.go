@@ -1,9 +1,8 @@
 // Package probe is the 检测 page (docs/design.md §5.9): whether this
 // machine's traffic bypasses the proxy (泄漏检查), what the chosen exit
-// looks like from the outside (IP 纯净度), which services it unlocks
-// (解锁检测) and how the nodes of one region compare (地区探查). Every
-// check runs only when the user presses its button; third-party sources
-// are named next to their results.
+// looks like from the outside (IP 纯净度) and which services it unlocks
+// (解锁检测). Every check runs only when the user presses its button;
+// third-party sources are named next to their results.
 package probe
 
 import (
@@ -32,11 +31,10 @@ const (
 	tabLeak = iota
 	tabIP
 	tabUnlock
-	tabRegion
 )
 
 // tabKeys are the stored names of the tabs (model.UIState.ProbeTab), by tab.
-var tabKeys = []string{"leak", "ip", "unlock", "region"}
+var tabKeys = []string{"leak", "ip", "unlock"}
 
 // tabFromKey is the tab stored as k; the first one for "" or a key it
 // does not know.
@@ -58,15 +56,8 @@ type Page struct {
 	target      string // node name or model.ProbeDirect; "" = follow the main group
 	targetLabel string // the Select's current label
 
-	region     string // ISO country chosen for 地区探查
-	regionName string // the Select's current label
-	withUnlock bool
-
 	unlockList ui.ListState
 	unlockCols colwidth.FittedCols
-	regionList ui.ListState
-	regionCols colwidth.FittedCols
-	regionSort ui.SortOrder
 
 	leakDomain string           // optional domain for the DNS comparison of 泄漏检查
 	leakOpen   map[string]*bool // 泄漏检查 items whose details are expanded, by name
@@ -77,15 +68,12 @@ type Page struct {
 
 // New returns the page.
 func New(e *env.Env) *Page {
-	p := &Page{
+	return &Page{
 		e:          e,
-		regionSort: ui.SortOrder{Column: "delay"},
 		leakOpen:   map[string]*bool{},
 		async:      func(fn func()) { go fn() },
 		saveFile:   defaultSaveFile,
 	}
-	p.regionList.Sort = &p.regionSort
-	return p
 }
 
 // restore loads the remembered tab once.
@@ -104,7 +92,7 @@ func (p *Page) persist() {
 }
 
 // targetTab reports whether tab probes the exit chosen in the header:
-// 泄漏检查 is about this machine and 地区探查 picks its own nodes.
+// 泄漏检查 is about this machine.
 func targetTab(tab int) bool { return tab == tabIP || tab == tabUnlock }
 
 // targets lists the exits the user can choose: the direct connection and
@@ -182,7 +170,6 @@ func targetLabel(t string) string {
 //   - "leak" -> switch to 泄漏检查
 //   - "ip" / "ip:<node>" -> switch to IP 纯净度, optionally select node and trigger offline IP probe
 //   - "unlock" / "unlock:<node>" -> switch to 解锁检测, optionally select node and trigger unlock check
-//   - "region" / "region:<cc>" -> switch to 地区探查, optionally select country code
 //
 // Always call p.restore() before consumeArg so a persisted ProbeTab never
 // overwrites the deep-link destination.
@@ -229,13 +216,6 @@ func (p *Page) consumeArg(st model.Status, snap model.ProxySnapshot) {
 				}
 			}
 		}
-	case "region":
-		p.tab = tabRegion
-		if hasVal && val != "" {
-			p.region = strings.ToUpper(val)
-			p.regionName = ""
-		}
-		p.persist()
 	}
 }
 
@@ -277,7 +257,7 @@ func (p *Page) View(c *ui.Context) {
 				}
 			}
 			if !e.Phone || hasRep {
-				p.reportTools(c, snap, target, hasRep)
+				p.reportTools(c, target, hasRep)
 			}
 		}
 	}
@@ -290,11 +270,11 @@ func (p *Page) View(c *ui.Context) {
 		body.Children(func() {
 			if e.Phone && env.Material() {
 				env.HorizontalWheel(ui.ScrollHorizontal(c.Key("probe-tabs-scroll")).Scrollbars(false).FillWidth().Shrink(0), &p.tabsScroll).Children(func() {
-					if ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测"), i18n.T("地区探查")).Label(i18n.T("检测项目")).Shrink(0).Changed() {
+					if ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测")).Label(i18n.T("检测项目")).Shrink(0).Changed() {
 						p.persist()
 					}
 				})
-			} else if ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测"), i18n.T("地区探查")).Label(i18n.T("检测项目")).Changed() {
+			} else if ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测")).Label(i18n.T("检测项目")).Changed() {
 				p.persist()
 			}
 			if targetTab(p.tab) && !running && target != model.ProbeDirect {
@@ -305,8 +285,6 @@ func (p *Page) View(c *ui.Context) {
 				p.ipTab(c, t, target)
 			case tabUnlock:
 				p.unlockTab(c, t, target)
-			case tabRegion:
-				p.regionTab(c, t, st, snap)
 			default:
 				p.leakTab(c, t, st)
 			}
@@ -427,7 +405,7 @@ func (p *Page) ipTab(c *ui.Context, t *ui.Theme, target string) {
 			})
 		})
 		if !has && !rep.Running {
-			// First view: what the three tabs do and that nothing runs on its
+			// First view: what the tabs do and that nothing runs on its
 			// own, with the one primary action of the page.
 			e.Kit.Empty(c, "probe", i18n.T("按需检测，不会自动运行"),
 				i18n.T("读取所选出口的地址、位置、运营商和风险评分。只在你按下按钮时发出请求。"),
@@ -599,220 +577,6 @@ func unlockText(status string) string {
 		return i18n.T("失败")
 	}
 	return i18n.T("检测中…")
-}
-
-// ---- 地区探查 ----
-
-var regionCols = []ui.TableColumn{
-	{Title: "节点", ID: "node", MinWidth: 140, Sortable: true},
-	{Title: "延迟", ID: "delay", Width: 80, Align: ui.End, Sortable: true},
-	{Title: "出口 IP", ID: "ip", Width: 150, Sortable: true},
-	{Title: "出口位置", ID: "place", Width: 120, Sortable: true},
-	{Title: "解锁", ID: "unlock", Width: 110, Sortable: true},
-	{Title: "操作", ID: "action", Width: 90, Fixed: true},
-}
-
-// regionRow is a 地区探查 row with the live delay merged in.
-type regionRow struct {
-	model.RegionNode
-	unlocked, total int
-}
-
-func (p *Page) regionTab(c *ui.Context, t *ui.Theme, st model.Status, snap model.ProxySnapshot) {
-	e := p.e
-	regions := e.API.ProbeRegions()
-	rep := e.API.Probe().Region
-	running := st.Core == model.CoreRunning
-	// Keep the choice valid: default to the region with the most nodes.
-	labels := make([]string, len(regions))
-	byLabel := map[string]string{}
-	found := false
-	for i, r := range regions {
-		labels[i] = fmt.Sprintf("%s%s (%d)", env.FlagPrefixFor(e.Mac, r.Country), countryText(r.Country), len(r.Nodes))
-		byLabel[labels[i]] = r.Country
-		if r.Country == p.region {
-			p.regionName, found = labels[i], true
-		}
-	}
-	if !found && len(regions) > 0 {
-		p.region, p.regionName = regions[0].Country, labels[0]
-	}
-	ui.Column(c).Grow(1).Gap(8).Children(func() {
-		tools := ui.Row(c).Gap(8).AlignItems(ui.Center)
-		if e.Phone {
-			tools.Wrap().Shrink(0)
-		}
-		tools.Children(func() {
-			ui.Text(c, i18n.T("地区")).FontSize(12).TextColor(t.TextMuted)
-			if len(regions) == 0 {
-				ui.Text(c, i18n.T("没有能从名称判断地区的节点")).FontSize(12).TextColor(t.TextMuted)
-			} else {
-				sel := ui.Select(c.Key("region"), &p.regionName, labels).Label(i18n.T("地区"))
-				if sel.Changed() {
-					if cc, ok := byLabel[p.regionName]; ok {
-						p.region = cc
-					}
-				}
-			}
-			ui.Checkbox(c, &p.withUnlock, i18n.T("同时检测解锁"))
-			ui.Spacer(c)
-			switch {
-			case rep.Running:
-				ui.Spinner(c).Size(12, 12).Label(i18n.T("探查中…"))
-				ui.Text(c, i18n.Tf("%d / %d", rep.Done, len(rep.Nodes))).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
-			default:
-				if !rep.CheckedAt.IsZero() {
-					ui.Text(c, i18n.Tf("上次探查 %s", rep.CheckedAt.Format("15:04:05"))).FontSize(11).TextColor(t.TextMuted)
-				}
-				region, withUnlock := p.region, p.withUnlock
-				ui.PrimaryButton(c, i18n.T("开始探查")).Disabled(!running || len(regions) == 0).OnClick(func() {
-					e.Run(func() error { return e.API.ProbeRegion(region, withUnlock) }, "")
-				})
-			}
-		})
-		if rep.Error != "" {
-			e.Kit.Banner(c, "error", rep.Error, nil)
-		}
-		if len(rep.Nodes) == 0 {
-			title, desc := i18n.T("尚未探查"), i18n.T("对所选地区的每个节点测延迟、实测出口地址，并可同时检测解锁；点「设为当前」把节点切换到主代理组。")
-			if len(regions) == 0 {
-				title, desc = i18n.T("没有可探查的地区"), i18n.T("地区按节点名称判断（如「香港 01」「JP Tokyo」）。订阅里的节点名都不含地区时，这里没有可选项。")
-			}
-			e.Kit.Empty(c, "probe", title, desc, nil)
-			return
-		}
-		rows := make([]regionRow, len(rep.Nodes))
-		for i, n := range rep.Nodes {
-			if px, ok := snap.Proxies[n.Node]; ok && (n.Testing || n.Delay == 0) {
-				n.Delay, n.Testing = px.Delay, px.Testing || n.Testing
-			}
-			r := regionRow{RegionNode: n}
-			for _, u := range n.Unlock {
-				r.total++
-				if u.Status == model.UnlockYes || u.Status == model.UnlockPartial {
-					r.unlocked++
-				}
-			}
-			rows[i] = r
-		}
-		sortRows(rows, p.regionSort)
-		mainGroup := snap.MainGroup
-		cur := mainNode(snap, st)
-		if env.PhoneUI && e.Phone {
-			p.phoneRegion(c, t, rows, rep.WithUnlock, cur, mainGroup)
-			return
-		}
-		p.regionList.Key = func(i int) any { return rows[i].Node }
-		// The rows move as delays arrive: the table stays where it is scrolled.
-		p.regionList.KeepOffset = true
-		cols := p.regionCols.Get(c, func() []ui.TableColumn { return env.I18nColumns(regionCols) })
-		ui.Table(c.Key("region"), &p.regionList, cols, len(rows), func(row, col int) {
-			r := rows[row]
-			switch regionCols[col].ID {
-			case "node":
-				ui.Text(c, r.Node).SingleLine().Tooltip(r.Node)
-			case "delay":
-				e.Kit.Delay(c, r.Delay, r.Testing)
-			case "ip":
-				switch {
-				case r.Error != "":
-					ui.Text(c, i18n.T("失败")).TextColor(t.Danger).Tooltip(r.Error)
-				case !r.Probed:
-					ui.Text(c, "—").TextColor(t.TextMuted)
-				default:
-					ui.Text(c, r.Exit.IP).FontFeatures("tnum").SingleLine().Selectable().Tooltip(r.Exit.IP)
-				}
-			case "place":
-				if r.Probed {
-					pt := placeText(e.Mac, r.Exit.Place)
-					ui.Text(c, pt).SingleLine().Tooltip(pt)
-				} else {
-					ui.Text(c, "—").TextColor(t.TextMuted)
-				}
-			case "unlock":
-				switch {
-				case !rep.WithUnlock:
-					ui.Text(c, "—").TextColor(t.TextMuted)
-				case r.total == 0:
-					ui.Text(c, "—").TextColor(t.TextMuted)
-				default:
-					kind := "green"
-					if r.unlocked < r.total {
-						kind = "orange"
-					}
-					if r.unlocked == 0 {
-						kind = "red"
-					}
-					// Which services: the tag only counts them.
-					var lines []string
-					for _, u := range r.Unlock {
-						line := i18n.T(u.Service) + " · " + unlockText(u.Status)
-						if u.Region != "" {
-							line += " · " + countryText(u.Region)
-						}
-						lines = append(lines, line)
-					}
-					ui.Box(c).Tooltip(strings.Join(lines, "\n")).Children(func() {
-						e.Kit.Tag(c, i18n.Tf("%d / %d 可用", r.unlocked, r.total), kind)
-					})
-				}
-			case "action":
-				if r.Node == cur {
-					e.Kit.Tag(c, i18n.T("当前"), "accent")
-					return
-				}
-				node := r.Node
-				b := env.LinkText(c, i18n.T("设为当前"), i18n.Tf("设为当前 %s", node)).Tooltip(i18n.Tf("在「%s」中选择「%s」", mainGroup, node))
-				if b.Clicked() && mainGroup != "" {
-					e.Run(func() error { return e.API.SelectProxy(mainGroup, node) }, i18n.Tf("已切换到「%s」", node))
-				}
-			}
-		}).FillWidth().Radius(8).Border(1, t.Border).Label(i18n.T("地区探查"))
-	})
-}
-
-// sortRows orders the region rows by s; untested delays sort last.
-func sortRows(rows []regionRow, s ui.SortOrder) {
-	less := func(a, b regionRow) bool {
-		switch s.Column {
-		case "delay":
-			da, db := delayRank(a.Delay), delayRank(b.Delay)
-			if da != db {
-				return da < db
-			}
-		case "ip":
-			if a.Exit.IP != b.Exit.IP {
-				return a.Exit.IP < b.Exit.IP
-			}
-		case "place":
-			pa, pb := placeText(false, a.Exit.Place), placeText(false, b.Exit.Place)
-			if pa != pb {
-				return pa < pb
-			}
-		case "unlock":
-			if a.unlocked != b.unlocked {
-				return a.unlocked > b.unlocked
-			}
-		}
-		return a.Node < b.Node
-	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		if s.Descending {
-			return less(rows[j], rows[i])
-		}
-		return less(rows[i], rows[j])
-	})
-}
-
-// delayRank orders delays: measured ascending, then untested, then timeouts.
-func delayRank(ms int) int {
-	switch {
-	case ms > 0:
-		return ms
-	case ms == 0:
-		return 1 << 30
-	}
-	return 1<<30 + 1
 }
 
 // ---- helpers ----

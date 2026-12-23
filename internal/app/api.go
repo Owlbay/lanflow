@@ -27,7 +27,7 @@ const (
 
 	TopicCoreDownload Topic = "coredl"    // CoreDownload() changed (progress of DownloadCore / InstallCore / UseCore)
 	TopicCores        Topic = "cores"     // InstalledCores() changed (a version installed, removed or switched to)
-	TopicProbe        Topic = "probe"     // Probe() changed (检测 page: IP 纯净度 / 解锁检测 / 地区探查 progress)
+	TopicProbe        Topic = "probe"     // Probe() changed (检测 page: IP 纯净度 / 解锁检测 progress)
 	TopicStats        Topic = "stats"     // TrafficStats() changed (new bytes accounted, or a reset)
 	TopicProcIcons    Topic = "procicons" // ProcessIcon() has an icon it did not have before
 )
@@ -227,12 +227,9 @@ type API interface {
 
 	// ---- 检测 page (probe.go) ----
 	// Probe is a cheap read of the 检测 page state: the IP 纯净度 and
-	// 解锁检测 reports by target (a node name or model.ProbeDirect) and the
-	// last 地区探查 (TopicProbe).
+	// 解锁检测 reports by target (a node name or model.ProbeDirect)
+	// (TopicProbe).
 	Probe() model.ProbeState
-	// ProbeRegions groups the current nodes by the country their names
-	// suggest, most nodes first. Cheap read (cached per node).
-	ProbeRegions() []model.ProbeRegion
 	// ProbeIP measures target's exit in the background (Cloudflare trace +
 	// bundled databases); with online it also asks the free, keyless
 	// ip-api.com and ippure.com through the same exit. Returns at once; the
@@ -241,9 +238,6 @@ type API interface {
 	// ProbeUnlock runs the service unlock checks through target in the
 	// background; results arrive one by one in Probe().Unlock[target].
 	ProbeUnlock(target string) error
-	// ProbeRegion tests every node of country (ProbeRegions): delay, exit
-	// and, with withUnlock, the unlock checks; Probe().Region follows along.
-	ProbeRegion(country string, withUnlock bool) error
 
 	// ---- settings ----
 	// EffectiveDNS returns the DNS configuration in force: Settings().DNS
