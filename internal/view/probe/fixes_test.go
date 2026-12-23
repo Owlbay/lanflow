@@ -181,6 +181,7 @@ func TestRegistryDot(t *testing.T) {
 		{"no routing", ok, late, skip, nil, "", "203.0.113.0/24", "gray", "203.0.113.0/24 · RIPEstat 超时"},
 		{"no registration", late, ok, ok, origin("valid"), "203.0.113.0/24", "", "gray", "203.0.113.0/24 · AS64500 · RPKI 有效 · RDAP 超时"},
 		{"no RPKI", ok, ok, late, origin(""), "203.0.113.0/24", "", "gray", "203.0.113.0/24 · AS64500 · RPKI 没有查到 · RIPEstat 超时"},
+		{"no usable origins", ok, ok, model.SourceInvalid, nil, "203.0.113.0/24", "", "gray", "203.0.113.0/24 · RIPEstat 返回的内容无效"},
 		{"routing awaited", ok, wait, wait, nil, "", "203.0.113.0/24", "", "203.0.113.0/24 · 其余检测中…"},
 		{"RPKI awaited", ok, ok, wait, origin(""), "203.0.113.0/24", "", "", "203.0.113.0/24 · AS64500 · RPKI 检测中…"},
 		{"invalid", late, ok, ok, origin("invalid_asn"), "203.0.113.0/24", "", "orange", "203.0.113.0/24 · AS64500 · RPKI 需复核 · RDAP 超时"},
@@ -189,6 +190,13 @@ func TestRegistryDot(t *testing.T) {
 		r := x.registry(model.ExitAddress{Registry: &model.Registry{RDAPStatus: c.rdap, RoutingStatus: c.routing, RPKIStatus: c.rpki, Origins: c.origins, Prefix: c.prefix, Range: c.rng}})
 		if r.dot != c.dot || r.text != c.text {
 			t.Errorf("%s: %q %q, want %q %q", c.what, r.dot, r.text, c.dot, c.text)
+		}
+		origins := "" // said only where the source gave none it should have
+		if c.rpki == model.SourceInvalid {
+			origins = "返回的内容无效"
+		}
+		if got := detail(r, "起源 ASN"); got != origins {
+			t.Errorf("%s: 起源 ASN %q, want %q", c.what, got, origins)
 		}
 	}
 }

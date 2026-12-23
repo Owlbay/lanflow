@@ -691,6 +691,9 @@ func (x exit) registry(a model.ExitAddress) row {
 	for _, o := range g.Origins {
 		add(o.ASN, "RPKI "+rpkiDetail(o.RPKI, g.RPKIStatus))
 	}
+	if len(g.Origins) == 0 && g.RoutingStatus == model.SourceOK && g.RPKIStatus != model.SourceSkipped {
+		failed(i18n.T("起源 ASN"), model.SourceRIPEstat, g.RPKIStatus)
+	}
 	switch {
 	case len(g.PTR) > 0:
 		add(i18n.T("反向域名"), list(g.PTR))
@@ -766,8 +769,10 @@ func (x exit) registryGaps(g *model.Registry) (late bool, bad []string) {
 	}
 	missing(model.SourceRegistry, g.RDAPStatus)
 	missing(model.SourceRIPEstat, g.RoutingStatus)
-	// The origins are validated once the routing is known, if there are any.
-	if (g.RoutingStatus == model.SourceOK || g.RoutingStatus == "") && len(g.Origins) > 0 {
+	// The origins are validated once the routing is known. That there are
+	// none to validate the status says, not the list: it is empty too when
+	// the source gave no usable one.
+	if (g.RoutingStatus == model.SourceOK || g.RoutingStatus == "") && g.RPKIStatus != model.SourceSkipped {
 		missing(model.SourceRIPEstat, g.RPKIStatus)
 	}
 	return late, bad

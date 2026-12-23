@@ -314,6 +314,9 @@ func init() {
 			"重测":       "Again",
 			"镜像仓库能否连上": "Whether the image registry connects",
 			"间隔 15 秒测三轮，看出口是否变化": "Three rounds 15 seconds apart, to see whether the exit changes",
+
+			// Whom a check contacts, and what a source or a list left out.
+			"起源 ASN": "Origin ASN",
 		}
 	})
 }
