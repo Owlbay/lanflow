@@ -265,3 +265,29 @@ func TestUndoSlowCommit(t *testing.T) {
 		}
 	})
 }
+
+// CommitUndo returns once the deletions are done, or after undoWait.
+func TestCommitUndo(t *testing.T) {
+	limit := undoWait
+	t.Cleanup(func() { undoWait = limit })
+	s := New(fake.NewInstant(), Options{Mac: true})
+	deleted := false
+	s.env.Undoable(env.Undo{Key: "rule:1", Commit: func() error {
+		time.Sleep(50 * time.Millisecond)
+		deleted = true
+		return nil
+	}})
+	if s.CommitUndo(); !deleted {
+		t.Fatal("did not wait for the deletion")
+	}
+	undoWait = 20 * time.Millisecond
+	stuck, done := make(chan struct{}), make(chan struct{})
+	defer close(stuck)
+	s.env.Undoable(env.Undo{Key: "rule:2", Commit: func() error { <-stuck; return nil }})
+	go func() { s.CommitUndo(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("waits for a deletion that never ends")
+	}
+}

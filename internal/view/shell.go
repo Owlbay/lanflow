@@ -457,6 +457,14 @@ const uiStateDelay = 500 * time.Millisecond
 // A page's next job waits as long as they take. A variable for the tests.
 var undoWait = 3 * time.Second
 
+// CommitUndo commits the deletions still waiting and waits for them, undoWait
+// at most: for a quit that ends the service before the window closes. Not on
+// the UI thread.
+func (s *Shell) CommitUndo() {
+	s.env.FlushUndo()
+	s.env.WaitUndo(undoWait)
+}
+
 // Close unregisters the shell from the API, commits the deletions still
 // waiting and saves what the pages still had to remember.
 func (s *Shell) Close() {
