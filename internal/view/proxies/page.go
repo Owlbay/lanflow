@@ -311,11 +311,7 @@ func (p *Page) View(c *ui.Context) {
 			names := p.groupNameSet
 			p.idle = !p.anyTestingVal
 			shown := 0
-			list := ui.Column(c).Gap(8)
-			if st.Mode == model.ModeDirect {
-				list.Opacity(0.6)
-			}
-			list.Children(func() {
+			ui.Column(c).Gap(8).Children(func() {
 				for _, g := range groups {
 					// Only an expanded group's members are filtered and
 					// sorted; a collapsed one only counts its matches while
