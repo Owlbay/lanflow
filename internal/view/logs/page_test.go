@@ -12,6 +12,7 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/seqring"
 	"lanflow/internal/view/colwidth"
 	"lanflow/internal/view/env"
 )
@@ -19,11 +20,19 @@ import (
 // logAPI serves a fixed log so tests do not depend on the fake's random lines.
 type logAPI struct {
 	*fake.Fake
-	logs []model.LogEntry
+	logs  []model.LogEntry
+	epoch uint64 // the number the log was last emptied at
 }
 
 func (a *logAPI) Logs() []model.LogEntry { return append([]model.LogEntry(nil), a.logs...) }
-func (a *logAPI) ClearLogs()             { a.logs = nil }
+func (a *logAPI) ClearLogs() {
+	a.epoch += uint64(len(a.logs)) + 1
+	a.logs = nil
+}
+func (a *logAPI) LogsSince(since uint64, limit int) model.LogPage {
+	p := seqring.SliceSince(a.logs, a.epoch+uint64(len(a.logs)), a.epoch, since, limit)
+	return model.LogPage{Entries: p.Items, Cursor: p.Cursor, Reset: p.Reset, More: p.More}
+}
 
 type rec struct{ toasts []string }
 
@@ -67,28 +76,29 @@ func TestLevelFilterAndSearch(t *testing.T) {
 	e, _ := testEnv(api)
 	p := New(e)
 	tt := ui.NewTester(p.View, 1000, 700)
-	if !tt.HasText("[TCP]") || !tt.HasText("[DNS]") {
+	if !tt.HasText("DomainSuffix") || !tt.HasText("resolve api") {
 		t.Fatalf("log rows missing: %q", tt.Texts())
 	}
-	// The filter starts at 信息 (docs/design.md §5.5).
-	if p.level != 1 || !tt.HasText("级别：信息") {
-		t.Fatalf("default level %d, texts %q", p.level, tt.Texts())
+	// The filter starts at 全部, which is 信息 and above (docs/design.md §5.5).
+	if p.level != levelRank["info"] {
+		t.Fatalf("default level %d", p.level)
 	}
-	// Level: 错误 hides info and warning lines.
-	if err := tt.Click("级别：信息"); err != nil {
+	// 错误 hides info and warning lines.
+	if err := tt.Click("错误 2"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("级别：错误"); err != nil {
-		t.Fatal(err)
-	}
-	if tt.HasText("[TCP]") || tt.HasText("[DNS]") || !tt.HasText("health check failed") {
+	if tt.HasText("DomainSuffix") || tt.HasText("resolve api") || !tt.HasText("health check failed") {
 		t.Fatalf("level filter: %q", tt.Texts())
 	}
-	// Back to 调试 and search.
-	if err := tt.Click("级别：错误"); err != nil {
+	// 警告 takes the errors in.
+	if err := tt.Click("警告 4"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("级别：调试"); err != nil {
+	if tt.HasText("DomainSuffix") || !tt.HasText("resolve api") || !tt.HasText("health check failed") {
+		t.Fatalf("level filter: %q", tt.Texts())
+	}
+	// 全部, then search.
+	if err := tt.Click("全部"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("搜索日志"); err != nil {
@@ -96,7 +106,7 @@ func TestLevelFilterAndSearch(t *testing.T) {
 	}
 	tt.Type("api13")
 	for _, s := range tt.Texts() {
-		if strings.Contains(s, "[TCP]") {
+		if strings.Contains(s, "DomainSuffix") {
 			t.Fatalf("search did not filter: %q", s)
 		}
 	}
@@ -140,9 +150,19 @@ func TestPauseClearAndCopy(t *testing.T) {
 	if len(r.toasts) == 0 || r.toasts[len(r.toasts)-1] != "已复制" {
 		t.Fatalf("toasts: %q", r.toasts)
 	}
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("清空"); err != nil {
 		t.Fatal(err)
 	}
+	// Gone from the page at once, from the service once 撤销 is past.
+	tt.Frame()
+	if len(api.logs) == 0 || !tt.HasText("暂无日志") {
+		t.Fatalf("clear: %d logs, texts %q", len(api.logs), tt.Texts())
+	}
+	e.FlushUndo()
+	tt.Frame()
 	if len(api.logs) != 0 || !tt.HasText("暂无日志") {
 		t.Fatalf("clear: %d logs, texts %q", len(api.logs), tt.Texts())
 	}
@@ -186,10 +206,7 @@ func TestCopyAllIgnoresFilter(t *testing.T) {
 	e, _ := testEnv(api)
 	p := New(e)
 	tt := ui.NewTester(p.View, 1000, 700)
-	if err := tt.Click("级别：信息"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("级别：错误"); err != nil {
+	if err := tt.Click("错误 2"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("搜索日志"); err != nil {
@@ -197,7 +214,7 @@ func TestCopyAllIgnoresFilter(t *testing.T) {
 	}
 	tt.Type("#17")
 	tt.Frame()
-	if tt.HasText("[TCP]") || tt.HasText("#7") {
+	if tt.HasText("DomainSuffix") || tt.HasText("#7") {
 		t.Fatalf("filter not applied: %q", tt.Texts())
 	}
 	if err := tt.Click("更多"); err != nil {
@@ -215,18 +232,91 @@ func TestCopyAllIgnoresFilter(t *testing.T) {
 	}
 }
 
-// TestLineColors: a warning or error line is coloured as a whole, time
-// column included; other lines keep the default colour with a muted time.
-func TestLineColors(t *testing.T) {
-	th := ui.LightTheme()
-	if text, tm := lineColors("warning", th); text != env.StatusText(th, th.Warning) || tm != text {
-		t.Errorf("warning colours %v %v", text, tm)
+// TestSplitType: a line's "[TCP] " goes in a column of its own; other
+// brackets stay with the message.
+func TestSplitType(t *testing.T) {
+	for _, c := range []struct{ line, typ, msg string }{
+		{"[TCP] a --> b", "TCP", "a --> b"},
+		{"[Sniffer] x", "Sniffer", "x"},
+		{"plain line", "", "plain line"},
+		{"[2001:db8::1] refused", "", "[2001:db8::1] refused"},
+		{"[VeryLongType] x", "", "[VeryLongType] x"},
+		{"[TCP]x", "", "[TCP]x"},
+		{"[] x", "", "[] x"},
+	} {
+		if typ, msg := splitType(c.line); typ != c.typ || msg != c.msg {
+			t.Errorf("%q: %q, %q", c.line, typ, msg)
+		}
 	}
-	if text, tm := lineColors("error", th); text != th.Danger || tm != th.Danger {
-		t.Errorf("error colours %v %v", text, tm)
+}
+
+// TestDebugLogs: ⋯ 显示调试日志 takes the debug lines into 全部, and is
+// remembered.
+func TestDebugLogs(t *testing.T) {
+	all := entries(5)
+	all[0] = model.LogEntry{Time: all[0].Time, Level: "debug", Payload: "verbose debug msg"}
+	api := &logAPI{Fake: fake.NewInstant(), logs: all}
+	e, _ := testEnv(api)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 700)
+	toggle := func() {
+		t.Helper()
+		if err := tt.Click("更多"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.Click("显示调试日志"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
 	}
-	if text, tm := lineColors("info", th); text != th.Text || tm != th.TextMuted {
-		t.Errorf("info colours %v %v", text, tm)
+	if tt.HasText("verbose debug msg") {
+		t.Fatal("debug lines show unasked")
+	}
+	toggle()
+	if !tt.HasText("verbose debug msg") || !tt.HasText("调试") || api.UIState().LogLevel != "debug" {
+		t.Fatalf("asked for: level %q, texts %q", api.UIState().LogLevel, tt.Texts())
+	}
+	// 全部 keeps them after a look at the errors.
+	for _, label := range []string{"错误", "全部"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tt.Frame()
+	if !tt.HasText("verbose debug msg") {
+		t.Fatal("全部 lost the debug lines")
+	}
+	toggle()
+	if tt.HasText("verbose debug msg") || api.UIState().LogLevel != "info" {
+		t.Fatalf("off again: %q", tt.Texts())
+	}
+}
+
+// TestEmptyStates: each says what there is to say and no more.
+func TestEmptyStates(t *testing.T) {
+	api := &logAPI{Fake: fake.NewInstant()}
+	e, _ := testEnv(api)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 700)
+	if !tt.HasText("暂无日志") || tt.HasText("内核未启动") {
+		t.Fatalf("running: %q", tt.Texts())
+	}
+	if err := api.StopCore(); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("内核未启动") {
+		t.Fatalf("stopped: %q", tt.Texts())
+	}
+	p.paused = true
+	tt.Frame()
+	if !tt.HasText("暂无日志") || tt.HasText("内核未启动") {
+		t.Fatalf("paused: %q", tt.Texts())
+	}
+	p.paused, p.query = false, "nothing"
+	tt.Frame()
+	if !tt.HasText("没有匹配“nothing”的日志") {
+		t.Fatalf("searching: %q", tt.Texts())
 	}
 }
 
@@ -312,7 +402,7 @@ func TestDynamicLogsDoNotPolluteMeasureCache(t *testing.T) {
 	}
 }
 
-func TestCopyFilteredAndLevelCountBadges(t *testing.T) {
+func TestCopyFilteredAndLevelCounts(t *testing.T) {
 	base := time.Date(2026, 11, 8, 10, 21, 0, 0, time.Local)
 	all := append([]model.LogEntry{{Time: base.Add(-time.Second), Level: "debug", Payload: "verbose debug msg"}}, entries(20)...)
 	api := &logAPI{Fake: fake.NewInstant(), logs: all}
@@ -326,19 +416,17 @@ func TestCopyFilteredAndLevelCountBadges(t *testing.T) {
 	if p.vis.counts != wantCounts {
 		t.Fatalf("vis.counts = %v, want %v", p.vis.counts, wantCounts)
 	}
-	if !tt.HasText("警告 2") || !tt.HasText("错误 2") {
-		t.Fatalf("level count badges missing: %q", tt.Texts())
+	if !tt.HasText("警告 4") || !tt.HasText("错误 2") {
+		t.Fatalf("level counts missing: %q", tt.Texts())
 	}
-
-	// Clicking the error badge filters to error level.
 	if err := tt.Click("错误 2"); err != nil {
 		t.Fatal(err)
 	}
 	if p.level != levelRank["error"] {
-		t.Fatalf("clicking error badge set level=%d, want %d", p.level, levelRank["error"])
+		t.Fatalf("错误 set level=%d, want %d", p.level, levelRank["error"])
 	}
-	if tt.HasText("[TCP]") || tt.HasText("[DNS]") || !tt.HasText("health check failed #17") {
-		t.Fatalf("error badge filter not applied: %q", tt.Texts())
+	if tt.HasText("DomainSuffix") || tt.HasText("resolve api") || !tt.HasText("health check failed #17") {
+		t.Fatalf("错误 filter not applied: %q", tt.Texts())
 	}
 
 	// Narrow further with search, then copy filtered results only.
@@ -372,13 +460,6 @@ func TestCopyFilteredAndLevelCountBadges(t *testing.T) {
 		t.Fatalf("copy all copied %d lines, want %d", n, len(all))
 	}
 
-	// Clicking the active error badge again returns to info level.
-	if err := tt.Click("错误 2"); err != nil {
-		t.Fatal(err)
-	}
-	if p.level != levelRank["info"] {
-		t.Fatalf("toggling error badge off set level=%d, want %d", p.level, levelRank["info"])
-	}
 }
 
 func TestPausedHighlightUnreadAndPhoneAtom(t *testing.T) {
@@ -399,33 +480,35 @@ func TestPausedHighlightUnreadAndPhoneAtom(t *testing.T) {
 	if p.pausedAtSeq != 5 {
 		t.Fatalf("pausedAtSeq=%d, want 5", p.pausedAtSeq)
 	}
-	if !tt.HasText("已暂停") || !tt.HasText("日志输出已暂停") || !tt.HasText("恢复接收") {
-		t.Fatalf("paused banner missing: %q", tt.Texts())
+	if !tt.HasText("已暂停") || tt.HasText("恢复接收") {
+		t.Fatalf("paused banner wrong: %q", tt.Texts())
 	}
 
-	// Simulate 3 TopicLogs ticks arriving while paused.
+	// Simulate 3 TopicLogs ticks arriving while paused, with two lines: it
+	// is the lines that count.
 	for i := 0; i < 3; i++ {
 		if p.Wants(app.TopicLogs) {
 			t.Fatal("paused page must drop TopicLogs")
 		}
 	}
-	api.logs = append(api.logs, model.LogEntry{Time: time.Now(), Level: "error", Payload: "UNREAD LINE"})
+	api.logs = append(api.logs, model.LogEntry{Time: time.Now(), Level: "error", Payload: "UNREAD LINE"},
+		model.LogEntry{Time: time.Now(), Level: "info", Payload: "ANOTHER"})
 	tt.Frame()
-	if !tt.HasText("+3 条新日志") {
+	if !tt.HasText("+2 条新日志") {
 		t.Fatalf("unread counter missing: %q", tt.Texts())
 	}
 	if tt.HasText("UNREAD LINE") {
 		t.Fatal("paused view must not show unread lines")
 	}
 
-	// Clicking 恢复接收 immediately unpauses and catches up.
-	if err := tt.Click("恢复接收"); err != nil {
+	// Clicking 继续 immediately unpauses and catches up.
+	if err := tt.Click("继续"); err != nil {
 		t.Fatal(err)
 	}
 	if p.paused || p.pausedAtom.Load() || !p.Wants(app.TopicLogs) || p.pausedUnread != 0 {
 		t.Fatalf("not resumed cleanly: paused=%v atom=%v unread=%d", p.paused, p.pausedAtom.Load(), p.pausedUnread)
 	}
-	if !tt.HasText("UNREAD LINE") || tt.HasText("恢复接收") {
+	if !tt.HasText("UNREAD LINE") || tt.HasText("已暂停") {
 		t.Fatalf("resumed view did not catch up: %q", tt.Texts())
 	}
 
@@ -468,5 +551,52 @@ func TestLastLineClearsSidewaysBar(t *testing.T) {
 	}
 	if bottom := r.Y + r.H; bottom > h-10 {
 		t.Errorf("the last line ends at %.1f of %d, under the scroll bar", bottom, h)
+	}
+}
+
+// TestPhoneFollowsEndOnReturn: a phone's list left at its end shows its end
+// again, though the shell kept the scroll position of an older one.
+func TestPhoneFollowsEndOnReturn(t *testing.T) {
+	api := &logAPI{Fake: fake.NewInstant(), logs: entries(100)}
+	e, _ := testEnv(api)
+	e.SetForm(env.FormPhone)
+	var st ui.ScrollState
+	e.PhoneScroll = func(env.Page) *ui.ScrollState { return &st }
+	p := New(e)
+	show := true
+	tt := ui.NewTester(func(c *ui.Context) {
+		if show {
+			p.View(c)
+		}
+	}, 390, 700)
+	tt.Frame()
+	if !p.list.AtEnd() || st.Y == 0 {
+		t.Fatalf("the list starts at its end, tracked: %v, %v", p.list.AtEnd(), st.Y)
+	}
+	p.Hidden()
+	show = false
+	tt.Frame()
+	for i := range 20 {
+		api.logs = append(api.logs, model.LogEntry{Time: time.Now(), Level: "info", Payload: fmt.Sprint("away ", i)})
+	}
+	show = true
+	tt.Frame()
+	tt.Frame()
+	if !p.list.AtEnd() || !tt.HasText("away 19") {
+		t.Fatalf("back at the end: %v, %q", p.list.AtEnd(), tt.Texts())
+	}
+}
+
+// With a search, each level counts the lines choosing it would show.
+func TestLevelCountsFollowSearch(t *testing.T) {
+	api := &logAPI{Fake: fake.NewInstant(), logs: entries(20)}
+	e, _ := testEnv(api)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 700)
+	p.query = "#7"
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("错误 1") || !tt.HasText("警告 1") || tt.HasText("错误 2") {
+		t.Fatalf("counts: %q", tt.Texts())
 	}
 }

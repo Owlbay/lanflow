@@ -75,13 +75,9 @@ func init() {
 			"导出筛选结果（.log）":   "Export Filtered (.log)",
 			"导出筛选结果":         "Export Filtered Logs",
 			"日志文件":           "Log File",
-			"仅查看警告及以上":       "Show warnings and above",
-			"仅查看错误":          "Show errors only",
 			"已暂停":            "Paused",
 			"+%d 条新日志":       "+%d new log lines",
 			"+%d 条新日志|one":   "+%d new log line",
-			"日志输出已暂停":        "Log stream paused",
-			"恢复接收":           "Resume",
 
 			// Stats Page (Wave 3D)
 			"导出 JSON…":                "Export JSON…",
