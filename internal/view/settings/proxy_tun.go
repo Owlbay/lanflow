@@ -16,7 +16,7 @@ import (
 
 func (p *Page) proxy(c *ui.Context, s model.Settings, st model.Status) {
 	e := p.e
-	if env.PhoneUI && e.Phone && env.Material() {
+	if env.PhoneUI && e.Mobile && env.Material() { // a tablet has it too
 		p.phoneAndroidAppProxy(c, s)
 	}
 	e.Kit.Section(c, "", "", func() {

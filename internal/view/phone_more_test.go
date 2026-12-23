@@ -157,7 +157,7 @@ func TestPhoneMoreDirect(t *testing.T) {
 	tapTab(t, tt, more)
 	phoneClick(t, tt, i18n.T("设置"))
 	phonePickSection(t, tt, "proxy")
-	phoneClick(t, tt, i18n.T("分应用代理规则"))
+	phoneClick(t, tt, i18n.T("分应用代理"))
 	shows(apps)
 	back(i18n.T("设置"), more)
 }

@@ -635,12 +635,13 @@ func TestNavigationArgOpensOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	// the fake's stable channel has v1.19.34 while v1.19.33 runs
-	if len(r.toasts) == 0 || !strings.HasPrefix(r.toasts[len(r.toasts)-1], "有新版本 v1.19.34") {
+	// the fake's stable channel has v1.19.34 while v1.19.33 runs: the row
+	// says so, with no notification beside it
+	if len(r.toasts) != 0 {
 		t.Fatalf("toasts: %q", r.toasts)
 	}
 	tt.Frame()
-	if !tt.HasText("更新到 v1.19.34") {
+	if !tt.HasText("有新版本 v1.19.34") || !tt.HasText("更新到 v1.19.34") {
 		t.Fatalf("update button missing: %q", tt.Texts())
 	}
 	// The kernel tab is taller than the window with Windows' fonts.
@@ -895,7 +896,7 @@ func TestAppUpdateFlow(t *testing.T) {
 	relaunched := 0
 	p.SetUpdater(fu, func() { relaunched++ })
 	tt := ui.NewTester(p.View, 1000, 1600) // tall enough for 关于 below 菜单栏显示, 配置同步 and 备份与同步
-	if !tt.HasText("每天启动时自动检查一次") || !tt.HasText("自动检查更新") {
+	if !tt.HasText("每天启动时检查一次") || !tt.HasText("自动检查更新") {
 		t.Fatalf("enabled state missing: %q", tt.Texts())
 	}
 
@@ -984,13 +985,6 @@ func TestAppUpdateFlow(t *testing.T) {
 	tt.Frame()
 	if !f.Settings().DisableUpdateCheck {
 		t.Fatal("the switch must store DisableUpdateCheck")
-	}
-	// An idle page explains the choice.
-	p5 := New(e)
-	p5.SetUpdater(&fakeUpdater{enabled: true}, nil)
-	tt5 := ui.NewTester(p5.View, 1000, 1500)
-	if !tt5.HasText("不会自动检查，可随时手动检查") {
-		t.Fatalf("auto check off: %q", tt5.Texts())
 	}
 }
 

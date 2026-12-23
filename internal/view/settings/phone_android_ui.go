@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"hash/fnv"
 	"image"
 	"slices"
 	"strings"
@@ -43,6 +42,7 @@ type androidAppsUI struct {
 	query        string
 	showSystem   bool
 	pendingMode  string
+	dialog       bool // 分应用代理 open on a tablet, in a phone's page's place
 	icons        map[string]ui.ImageSource
 	iconLoading  map[string]bool
 	iconFail     map[string]bool
@@ -102,11 +102,11 @@ func batteryModeFromSummary(name string) string {
 func batteryModeDesc(mode string) string {
 	switch mode {
 	case model.AndroidBatteryPerformance:
-		return i18n.T("高频刷新实时统计与通知栏速度，响应最快但耗电略高")
+		return i18n.T("统计和通知栏速度刷新更快，耗电略高")
 	case model.AndroidBatteryPowerSaver:
-		return i18n.T("降低后台轮询与通知栏刷新频率，减少唤醒以延长续航")
+		return i18n.T("统计和通知栏速度刷新更慢")
 	default:
-		return i18n.T("自动平衡实时统计响应速度与后台电量消耗")
+		return ""
 	}
 }
 
@@ -120,8 +120,37 @@ func (p *Page) openAndroidAppProxy() {
 		p.loadAndroidApps()
 	}
 	p.dropAppDraft()
+	if !p.e.Phone { // a tablet has the desktop's page, which pushes nothing
+		p.androidApps.dialog = true
+		return
+	}
 	p.pushPage(i18n.T("分应用代理"), p.phoneAppProxyPage)
 	p.sub.back = p.applyAppDraft
+}
+
+// appProxyDialog is the pushed page's content on a tablet. The ticked
+// packages save as it closes.
+func (p *Page) appProxyDialog(c *ui.Context) {
+	a := &p.androidApps
+	if !a.dialog {
+		return
+	}
+	closed := func() {
+		a.dialog = false
+		p.applyAppDraft()
+	}
+	env.Dialog(c.Key("app-proxy"), &a.dialog, env.DialogOptions{Title: i18n.T("分应用代理"), Width: 560},
+		func() {
+			ui.Scroll(c.Key("app-proxy-list")).Height(env.DialogMaxHeight(c, 120)).MinHeight(0).Shrink(1).Children(func() {
+				ui.Column(c).FillWidth().Gap(env.Sizes(c).CardGap).Shrink(0).Children(func() { p.phoneAppProxyPage(c) })
+			})
+		},
+		func() {
+			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("关闭"), OnClick: closed})
+		})
+	if !a.dialog {
+		p.applyAppDraft()
+	}
 }
 
 // appPackages is the package list shown: the draft, or the saved one.
@@ -263,30 +292,6 @@ func (p *Page) requestAppIcon(pkg string) {
 	})
 }
 
-func appAvatarColor(pkg string, dark bool) ui.Color {
-	palette := []ui.Color{
-		ui.RGB(59, 130, 246),
-		ui.RGB(16, 185, 129),
-		ui.RGB(139, 92, 246),
-		ui.RGB(245, 158, 11),
-		ui.RGB(236, 72, 153),
-		ui.RGB(14, 165, 233),
-	}
-	if dark {
-		palette = []ui.Color{
-			ui.RGB(96, 165, 250),
-			ui.RGB(52, 211, 153),
-			ui.RGB(167, 139, 250),
-			ui.RGB(251, 191, 36),
-			ui.RGB(244, 114, 182),
-			ui.RGB(56, 189, 248),
-		}
-	}
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(pkg))
-	return palette[int(h.Sum32())%len(palette)]
-}
-
 func appInitial(label, pkg string) string {
 	s := strings.TrimSpace(label)
 	if s == "" {
@@ -299,36 +304,34 @@ func appInitial(label, pkg string) string {
 	return string(unicode.ToUpper(r))
 }
 
+// The corners of an app's icon.
+const appIconRadius = 11
+
 func (p *Page) appIconView(c *ui.Context, app model.InstalledApp) {
 	if src := p.androidApps.icons[app.Package]; src != nil {
-		ui.Image(c, src).Size(appIconDisplaySize, appIconDisplaySize).Radius(11).Shrink(0)
+		ui.Image(c, src).Size(appIconDisplaySize, appIconDisplaySize).Radius(appIconRadius).Shrink(0)
 		return
 	}
 	p.requestAppIcon(app.Package)
-	dark := c.Theme().Dark
-	col := appAvatarColor(app.Package, dark)
-	alpha := float32(0.14)
-	if dark {
-		alpha = 0.22
-	}
-	ui.Box(c).Size(appIconDisplaySize, appIconDisplaySize).Radius(11).
-		Background(col.Alpha(alpha)).TextColor(col).Center().Shrink(0).Children(func() {
-		ui.Text(c, appInitial(app.Label, app.Package)).FontSize(16).FontWeight(700).TextColor(col)
+	k := env.Tokens(c)
+	ui.Box(c).Size(appIconDisplaySize, appIconDisplaySize).Radius(appIconRadius).Background(k.Track).Center().Shrink(0).Children(func() {
+		env.Text(c, env.TextDialog, appInitial(app.Label, app.Package)).TextColor(k.Nav)
 	})
 }
 
 func (p *Page) phoneAndroidAppProxy(c *ui.Context, s model.Settings) {
-	p.e.Kit.Section(c, i18n.T("分应用代理"), i18n.T("控制哪些 Android 应用通过 VPN 隧道访问网络，支持一键自动选取"), func() {
-		if p.navRow(c, i18n.T("分应用代理规则"), i18n.T("支持自动选取国内外应用、白名单与黑名单"), AppProxySummary(s.Android)) {
+	p.e.Kit.Section(c, "", "", func() {
+		if p.navRow(c, i18n.T("分应用代理"), "", AppProxySummary(s.Android)) {
 			p.openAndroidAppProxy()
 		}
 	})
+	p.appProxyDialog(c)
 }
 
 func (p *Page) phoneAndroidNotifyBattery(c *ui.Context, s model.Settings) {
 	e := p.e
-	e.Kit.Section(c, i18n.T("通知栏统计"), "", func() {
-		p.switchRow(c, i18n.T("通知栏实时速度"), i18n.T("在常驻 VPN 通知中显示代理与直连分流实时速度"), s.Android.NotifySpeed, func(on bool) {
+	e.Kit.Section(c, "", "", func() {
+		p.switchRow(c, i18n.T("通知栏实时速度"), i18n.T("分别显示代理和直连的速度"), s.Android.NotifySpeed, func(on bool) {
 			s.Android.NotifySpeed = on
 			p.save(s, "", nil)
 		})
@@ -340,30 +343,19 @@ func (p *Page) phoneAndroidNotifyBattery(c *ui.Context, s model.Settings) {
 			s.Android.BatteryMode = batteryModeFromSummary(v)
 			p.save(s, "", nil)
 		})
-		p.switchRow(c, i18n.T("保持后台唤醒锁"), i18n.T("启用部分唤醒锁防止息屏断流，可能增加电量消耗"), s.Android.WakeLock, func(on bool) {
+		p.switchRow(c, i18n.T("保持后台唤醒锁"), i18n.T("防止息屏后断网，可能增加耗电"), s.Android.WakeLock, func(on bool) {
 			s.Android.WakeLock = on
 			p.save(s, "", nil)
 		})
 		bat := e.API.AndroidBatteryStatus()
 		if bat.Supported {
-			t := c.Theme()
-			optVal := i18n.T("受限（可能被系统休眠）")
-			dotCol := t.Warning
+			state, kind := i18n.T("受限（可能被系统休眠）"), "orange"
 			if bat.IgnoringOptimizations {
-				optVal = i18n.T("已忽略电池优化")
-				dotCol = t.Success
+				state, kind = i18n.T("已忽略电池优化"), "green"
 			}
-			ui.Row(c.Key("info:battery-opt")).MinWidth(0).MinHeight(52).Padding(12, 16).Gap(12).AlignItems(ui.Center).FillWidth().Children(func() {
-				ui.Column(c).Gap(3).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-					ui.Text(c, i18n.T("系统电池优化")).FontSize(15).FontWeight(500)
-					ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(8, 8).Radius(4).Background(dotCol).Shrink(0)
-						ui.Text(c, optVal).FontSize(12).TextColor(t.TextMuted).Shrink(1).MinWidth(0)
-					})
-				})
-			})
+			e.Kit.Row(c, i18n.T("系统电池优化"), "", func() { e.Kit.Tag(c, state, kind) })
 			if !bat.IgnoringOptimizations {
-				if env.ActionRow(c, i18n.T("请求忽略电池优化…"), false, p.saving).Clicked() {
+				if actionRow(c, i18n.T("请求忽略电池优化…"), false, p.saving).Clicked() {
 					e.Run(e.API.RequestBatteryUnrestricted, "")
 				}
 			}
@@ -375,7 +367,7 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 	if !p.androidApps.loaded && !p.androidApps.loading && p.androidApps.err == "" {
 		p.loadAndroidApps()
 	}
-	t := c.Theme()
+	k, z := env.Tokens(c), env.Sizes(c)
 	e := p.e
 	s := p.current()
 	mode := s.Android.AppProxyMode
@@ -390,7 +382,11 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 		{model.AndroidAppProxyAllowlist, i18n.T("仅代理已选应用")},
 		{model.AndroidAppProxyBlocklist, i18n.T("绕过已选应用")},
 	}
-	phoneBlock(c, i18n.T("分流模式"), i18n.T("切换模式或已选应用后，若 VPN 正在运行将自动重建隧道使其生效"), func() {
+	note := ""
+	if e.API.Status().Core == model.CoreRunning {
+		note = i18n.T("更改后会自动重建 VPN 隧道")
+	}
+	phoneBlock(c, i18n.T("分流模式"), note, func() {
 		for _, m := range modes {
 			if phoneCheckRow(c, e.Kit, m.label, mode == m.key) {
 				if mode != m.key {
@@ -405,11 +401,11 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 	})
 
 	if mode == model.AndroidAppProxyAll {
-		phoneBlock(c, i18n.T("智能推荐"), i18n.T("无需逐个翻找，自动识别并勾选常见国内/海外应用"), func() {
-			if env.ActionRow(c, i18n.T("自动绕过国内应用（推荐）"), false, p.saving).Clicked() {
+		phoneBlock(c, i18n.T("智能推荐"), "", func() {
+			if actionRow(c, i18n.T("自动绕过国内应用（推荐）"), false, p.saving).Clicked() {
 				p.applyAutoSelectApps(model.AndroidAppProxyBlocklist)
 			}
-			if env.ActionRow(c, i18n.T("自动仅代理海外应用"), false, p.saving).Clicked() {
+			if actionRow(c, i18n.T("自动仅代理海外应用"), false, p.saving).Clicked() {
 				p.applyAutoSelectApps(model.AndroidAppProxyAllowlist)
 			}
 		})
@@ -422,7 +418,7 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 			next.Android.BypassSystemApps = on
 			p.save(next, "", nil)
 		})
-		p.switchRow(c, i18n.T("显示系统应用"), i18n.T("在下方列表中同时显示系统预装应用"), p.androidApps.showSystem, func(on bool) {
+		p.switchRow(c, i18n.T("显示系统应用"), "", p.androidApps.showSystem, func(on bool) {
 			p.androidApps.showSystem = on
 		})
 	})
@@ -438,72 +434,24 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 	}
 	if p.appDraftChanged(s) {
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			apply := ui.ButtonBase(c.Key("app-proxy-apply")).MinHeight(46).Grow(1).Basis(0).MinWidth(0).Radius(12).
-				Center().Label(i18n.T("应用更改")).Disabled(p.saving).Cursor(ui.CursorPointer)
-			applyBg := t.Accent
-			if p.saving {
-				applyBg = t.TextMuted.Alpha(0.16)
-			} else if apply.Pressed() {
-				applyBg = t.Accent.Mix(ui.RGB(0, 0, 0), 0.14)
-			}
-			apply.Background(applyBg)
-			apply.Children(func() {
-				fg := t.AccentText
-				if p.saving {
-					fg = t.TextMuted
-				}
-				ui.Text(c, i18n.Tf("应用更改（已选 %d）", len(pkgs))).FontSize(14).FontWeight(600).TextColor(fg).SingleLine().Shrink(1).MinWidth(0)
-			})
-			if apply.Clicked() {
-				p.applyAppDraft()
-			}
-			undo := ui.ButtonBase(c.Key("app-proxy-undo")).MinHeight(46).PaddingX(16).Radius(12).Shrink(0).
-				Background(t.Surface).Border(1, t.Border).Center().Label(i18n.T("放弃")).Cursor(ui.CursorPointer)
-			if undo.Pressed() {
-				undo.Background(t.SurfaceHover)
-			}
-			undo.Children(func() {
-				ui.Text(c, i18n.T("放弃")).FontSize(14).FontWeight(500).SingleLine()
-			})
-			if undo.Clicked() {
-				p.dropAppDraft()
-			}
+			env.Button(c.Key("app-proxy-apply"), env.Btn{Kind: env.Primary, Label: i18n.Tf("应用更改（已选 %d）", len(pkgs)),
+				Disabled: p.saving, OnClick: p.applyAppDraft}).Grow(1).Justify(ui.Center)
+			env.Button(c.Key("app-proxy-undo"), env.Btn{Kind: env.Secondary, OnCard: p.androidApps.dialog, Label: i18n.T("放弃"), OnClick: p.dropAppDraft})
 		})
 	}
 
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		env.SearchBar(c, "app-proxy-search", &p.androidApps.query, i18n.T("搜索应用名称或包名"), i18n.T("搜索应用")).FillWidth()
+		env.SearchBox(c.Key("app-proxy-search"), &p.androidApps.query, i18n.T("搜索应用名称或包名")).Label(i18n.T("搜索应用")).FillWidth()
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			autoBtn := ui.ButtonBase(c.Key("app-proxy-auto")).MinHeight(46).Grow(1).Basis(0).MinWidth(0).PaddingX(12).Radius(12).
-				Center().Label(i18n.T("自动选取")).Disabled(p.saving).Cursor(ui.CursorPointer)
-			autoAlpha := float32(0.14)
-			if autoBtn.Pressed() && !p.saving {
-				autoAlpha = 0.24
-			}
-			autoBtn.Background(t.Accent.Alpha(autoAlpha)).Border(1, t.Accent.Alpha(0.32))
-			autoBtn.Children(func() {
-				ui.Text(c, i18n.T("自动选取")).FontSize(13).FontWeight(600).TextColor(t.Accent).SingleLine().Shrink(1).MinWidth(0)
-			})
-			if autoBtn.Clicked() {
-				p.applyAutoSelectApps(mode)
-			}
+			env.Button(c.Key("app-proxy-auto"), env.Btn{Kind: env.Secondary, OnCard: p.androidApps.dialog, Label: i18n.T("自动选取"), Disabled: p.saving,
+				OnClick: func() { p.applyAutoSelectApps(mode) }}).Grow(1).Justify(ui.Center)
 			if len(pkgs) > 0 {
-				clr := ui.ButtonBase(c.Key("app-proxy-clear")).MinHeight(46).PaddingX(16).Radius(12).Shrink(0).
-					Border(1, t.Danger.Alpha(0.28)).Center().Label(i18n.T("清空已选")).Cursor(ui.CursorPointer)
-				clrAlpha := float32(0.10)
-				if clr.Pressed() {
-					clrAlpha = 0.20
-				}
-				clr.Background(t.Danger.Alpha(clrAlpha))
-				clr.Children(func() {
-					ui.Text(c, i18n.T("清空")).FontSize(13).FontWeight(600).TextColor(t.Danger).SingleLine()
-				})
-				if clr.Clicked() {
+				env.Button(c.Key("app-proxy-clear"), env.Btn{Kind: env.Secondary, OnCard: p.androidApps.dialog, Label: i18n.T("清空"), OnClick: func() {
 					p.dropAppDraft()
 					next := p.current()
 					next.Android.AppProxyPackages = nil
 					p.save(next, "", nil)
-				}
+				}}).Label(i18n.T("清空已选"))
 			}
 		})
 	})
@@ -517,7 +465,7 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 	if p.androidApps.err != "" {
 		phoneDangerNote(c, p.androidApps.err)
 		phoneGroup(c, func() {
-			if env.ActionRow(c, i18n.T("重试加载应用列表"), false, p.androidApps.loading).Clicked() {
+			if actionRow(c, i18n.T("重试加载应用列表"), false, p.androidApps.loading).Clicked() {
 				p.loadAndroidApps()
 			}
 		})
@@ -535,10 +483,6 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 	}
 
 	phoneBlock(c, i18n.Tf("已安装应用（已选 %d）", len(pkgs)), "", func() {
-		selTint := float32(0.06)
-		if t.Dark {
-			selTint = 0.12
-		}
 		for _, app := range shown {
 			pkg := app.Package
 			isSel := selected[pkg]
@@ -546,32 +490,28 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 			if label == "" {
 				label = pkg
 			}
-			row := ui.ButtonBase(c.Key("app:"+pkg)).Row().MinWidth(0).MinHeight(60).Padding(10, 16).Gap(12).
+			row := ui.ButtonBase(c.Key("app:"+pkg)).Row().MinWidth(0).MinHeight(60).Padding(10, 16, 10, 20).Gap(12).
 				AlignItems(ui.Center).Justify(ui.Start).FillWidth().Label(label).Role(ui.RoleCheckBox).Checked(isSel).Cursor(ui.CursorPointer)
-			if row.Pressed() {
-				row.Background(t.SurfaceHover)
-			} else if isSel {
-				row.Background(t.Accent.Alpha(selTint))
+			hoverGround(c, row, 0)
+			if isSel {
+				row.Background(k.AccentSoft)
 			}
 			row.Children(func() {
 				p.appIconView(c, app)
 				ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
 					ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-						tx := ui.Text(c, label).FontSize(15).FontWeight(500).SingleLine().Shrink(1).MinWidth(0)
-						if isSel {
-							tx.FontWeight(600)
-						}
+						env.OneLine(c, env.Text(c, env.TextBodyStrong, label)).Shrink(1).MinWidth(0)
 						if app.System {
-							env.MaterialChip(c, i18n.T("系统应用"), t.TextMuted)
+							env.Tag(c, i18n.T("系统应用"), "gray")
 						}
 					})
-					ui.Text(c, pkg).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+					env.OneLine(c, env.Text(c, env.TextCaption, pkg)).TextColor(k.Muted).Shrink(1).MinWidth(0)
 				})
-				box := ui.Box(c).Size(22, 22).Radius(6).Center().Shrink(0)
+				box := ui.Box(c).Size(22, 22).Radius(env.RadiusFull).Center().Shrink(0)
 				if isSel {
-					box.Background(t.Accent).TextColor(t.AccentText).Children(func() { e.Kit.Icon(c, "check", 14) })
+					box.Background(k.Accent).TextColor(k.OnFill).Children(func() { e.Kit.Icon(c, "check", z.IconInline) })
 				} else {
-					box.Border(1.5, t.TextMuted.Alpha(0.45))
+					box.Border(1, k.Muted)
 				}
 			})
 			if row.Clicked() {

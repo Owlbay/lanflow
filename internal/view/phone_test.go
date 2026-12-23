@@ -612,7 +612,7 @@ func TestIOSUnaffectedByAndroidChanges(t *testing.T) {
 	if !tt.HasText(i18n.T("抓包（HTTPS 解密）")) {
 		t.Fatalf("iOS general settings missing capture switch: %q", tt.Texts())
 	}
-	if tt.HasText(i18n.T("通知栏统计")) || tt.HasText(i18n.T("电池策略")) {
+	if tt.HasText(i18n.T("通知栏实时速度")) || tt.HasText(i18n.T("电池策略")) {
 		t.Fatalf("iOS general settings showed Android controls: %q", tt.Texts())
 	}
 
@@ -621,7 +621,7 @@ func TestIOSUnaffectedByAndroidChanges(t *testing.T) {
 	if !tt.HasText(i18n.T("代理端口")) {
 		t.Fatalf("iOS proxy settings missing 代理端口: %q", tt.Texts())
 	}
-	if tt.HasText(i18n.T("分应用代理规则")) {
+	if tt.HasText(i18n.T("分应用代理")) {
 		t.Fatalf("iOS proxy settings showed Android per-app proxy: %q", tt.Texts())
 	}
 

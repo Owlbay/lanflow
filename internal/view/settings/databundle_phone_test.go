@@ -105,7 +105,7 @@ func TestDataBundlePhoneImportPassphrase(t *testing.T) {
 	p.dbpImportPlan("/x/a.lanflow", "")
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("这个文件已加密，输入导出时设置的口令。") {
+	if !tt.HasText("导出口令") {
 		t.Fatalf("passphrase page missing: %q", tt.Texts())
 	}
 	p.dbpImportPlan("/x/a.lanflow", "wrong-pass")

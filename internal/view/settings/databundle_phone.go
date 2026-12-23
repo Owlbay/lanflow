@@ -138,7 +138,10 @@ func (p *Page) phoneDataBundle(c *ui.Context) {
 	p.mu.Lock()
 	busy := p.dbp.busy
 	p.mu.Unlock()
-	foot := i18n.T("本地文件订阅、聚合订阅和聚合模板不在 lanflow.yaml 里；迁移后其他设备开启同步即可使用。内容已加密，需要先设置同步口令")
+	foot := ""
+	if st.Path != "" {
+		foot = i18n.T("把本地文件订阅、聚合订阅和聚合模板加密后放进同步文件夹，供其他设备使用；需要先设置同步口令")
+	}
 	phoneBlock(c, i18n.T("数据包"), foot, func() {
 		if st.Path != "" {
 			// Shared with the desktop's checkbox; ticked by default.
@@ -151,21 +154,21 @@ func (p *Page) phoneDataBundle(c *ui.Context) {
 			if st.Mode == model.SyncICloud && st.ICloudAvailable {
 				label = i18n.T("迁移数据到 iCloud…")
 			}
-			if env.ActionRow(c, label, false, busy).Clicked() {
+			if actionRow(c, label, false, busy).Clicked() {
 				go p.dbpSyncPlan()
 			}
 		}
 		if st.Path != "" && st.Data.Unverified != "" {
 			infoRow(c, i18n.T("数据包清单未验证"), i18n.Tf("%s查看计划并确认。", st.Data.Unverified), "")
-			if env.ActionRow(c, i18n.T("查看计划…"), false, busy).Clicked() {
+			if actionRow(c, i18n.T("查看计划…"), false, busy).Clicked() {
 				go p.dbpSyncPlan()
 			}
 		}
-		if env.ActionRow(c, i18n.T("导出数据包…"), false, busy).Clicked() {
+		if actionRow(c, i18n.T("导出数据包…"), false, busy).Clicked() {
 			p.dbp.exp.pass, p.dbp.exp.pass2, p.dbp.exp.err = "", "", ""
 			p.pushPage(i18n.T("导出数据包"), p.phoneDataExport)
 		}
-		if env.ActionRow(c, i18n.T("导入数据包…"), false, busy).Clicked() {
+		if actionRow(c, i18n.T("导入数据包…"), false, busy).Clicked() {
 			go p.dbpPickImport()
 		}
 	})
@@ -247,7 +250,7 @@ func (p *Page) dbpSyncPlan() {
 func (p *Page) dbpPickImport() {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Title:   i18n.T("导入数据包"),
-		Message: i18n.T("选择用「导出数据包…」保存的 .lanflow 文件。导入前会先列出与本机的差异，由你确认。"),
+		Message: i18n.T("选择 .lanflow 文件，应用前会列出与本机的差异。"),
 		Filters: dbPackFilter(),
 	})
 	if err != nil || len(paths) == 0 {
@@ -295,7 +298,6 @@ func (p *Page) phoneDataPass(c *ui.Context) {
 	if p.dbpShow() {
 		return
 	}
-	phoneFoot(c, i18n.T("这个文件已加密，输入导出时设置的口令。"))
 	phoneGroup(c, func() {
 		phoneField(c, "dbp-pass", i18n.T("导出口令"), i18n.T("导出口令"), &p.dbp.pass, true, false)
 	})
@@ -303,7 +305,7 @@ func (p *Page) phoneDataPass(c *ui.Context) {
 		phoneDangerNote(c, p.dbp.passErr)
 	}
 	phoneActions(c, func() {
-		if env.ActionRow(c, i18n.T("继续"), false, p.dbp.pass == "").Clicked() {
+		if actionRow(c, i18n.T("继续"), false, p.dbp.pass == "").Clicked() {
 			path, pass := p.dbp.pack, p.dbp.pass
 			p.sub = nil
 			go p.dbpImportPlan(path, pass)
@@ -318,7 +320,7 @@ func (p *Page) phoneDataPlan(c *ui.Context) {
 	if p.dbpShow() {
 		return
 	}
-	t := c.Theme()
+	k := env.Tokens(c)
 	p.mu.Lock()
 	plan, pack := p.dbp.plan, p.dbp.pack != ""
 	p.mu.Unlock()
@@ -340,12 +342,12 @@ func (p *Page) phoneDataPlan(c *ui.Context) {
 		phoneFoot(c, i18n.T("没有需要同步的数据。"))
 	}
 	for _, w := range plan.Warnings {
-		ui.Text(c, w).FontSize(12).TextColor(t.Warning).PaddingX(14)
+		env.Text(c, env.TextCaption, w).TextColor(k.WarnText).PaddingX(4)
 	}
 	if conflicts > 0 {
-		phoneBlock(c, i18n.Tf("批量处理 %d 项冲突", conflicts), i18n.T("也可以在下面逐项选择；每个冲突都要选过才能确认"), func() {
+		phoneBlock(c, i18n.Tf("批量处理 %d 项冲突", conflicts), "", func() {
 			for i, v := range vals[:3] {
-				if env.ActionRow(c, names[i], false, false).Clicked() {
+				if actionRow(c, names[i], false, false).Clicked() {
 					p.dbpBatch(v)
 				}
 			}
@@ -377,7 +379,7 @@ func (p *Page) phoneDataPlan(c *ui.Context) {
 		foot = i18n.Tf("还有 %d 项冲突没有选择", open)
 	}
 	phoneBlock(c, "", foot, func() {
-		if env.ActionRow(c, i18n.T("确认并应用"), false, open > 0 || p.dbpBusy()).Clicked() {
+		if actionRow(c, i18n.T("确认并应用"), false, open > 0 || p.dbpBusy()).Clicked() {
 			p.dbpConfirm(changes)
 		}
 	})
@@ -392,7 +394,6 @@ func (p *Page) dbpBusy() bool {
 // dbpItem is a card: the name, its kind and state under it, the problems,
 // and the choice as a row that pushes the list of what is allowed.
 func (p *Page) dbpItem(c *ui.Context, it model.DataPlanItem, names, vals []string) {
-	t := c.Theme()
 	desc := dbKindName(it.Kind) + " · " + dbStateName(it.State)
 	if it.State == "kindMismatch" && it.RemoteKind != "" {
 		desc += " (" + dbKindName(it.Kind) + " ↔ " + dbKindName(it.RemoteKind) + ")"
@@ -422,7 +423,7 @@ func (p *Page) dbpItem(c *ui.Context, it model.DataPlanItem, names, vals []strin
 		})
 	}
 	for _, pr := range it.Problems {
-		ui.Text(c, pr).FontSize(12).TextColor(t.Danger).PaddingX(14)
+		errorText(c, pr).PaddingX(20)
 	}
 }
 
@@ -498,7 +499,7 @@ func (p *Page) phoneDataResult(c *ui.Context) {
 		phoneDangerNote(c, msg)
 	}
 	phoneActions(c, func() {
-		if env.ActionRow(c, i18n.T("完成"), false, false).Clicked() {
+		if actionRow(c, i18n.T("完成"), false, false).Clicked() {
 			p.sub = nil
 		}
 	})
@@ -508,27 +509,26 @@ func (p *Page) phoneDataResult(c *ui.Context) {
 // and credentials, the passphrase that seals the file (empty exports it
 // in plain, which is confirmed).
 func (p *Page) phoneDataExport(c *ui.Context) {
-	t := c.Theme()
 	x := &p.dbp.exp
-	phoneFoot(c, i18n.T("把全部设置连同本地订阅、聚合订阅和聚合模板打包成一个 .lanflow 文件，可在任意平台导入。"))
+	phoneFoot(c, i18n.T("包含全部设置、本地订阅、聚合订阅和聚合模板，可在任意平台导入。"))
 	phoneGroup(c, func() {
 		label := i18n.T("包含订阅链接与手动节点")
-		p.e.Kit.Row(c, label, "", func() { ui.Switch(c.Key("dbp-secrets"), &x.secrets).Label(label) })
+		p.boundSwitchRow(c, "dbp-secrets", label, "", &x.secrets, false)
 	})
 	if x.secrets {
-		ui.Text(c, i18n.T("订阅链接与手动节点含有你的访问令牌或凭据，导出的文件请勿分享给他人。")).FontSize(12).TextColor(t.Warning).PaddingX(14)
+		env.Text(c, env.TextCaption, exportWarning()).TextColor(env.Tokens(c).WarnText).PaddingX(4)
 	}
 	phoneSpacer(c)
 	phoneGroup(c, func() {
 		phoneField(c, "dbp-xpass", i18n.T("导出口令"), i18n.T("导出口令（至少 8 个字符）"), &x.pass, true, false)
 		phoneField(c, "dbp-xpass2", i18n.T("再输入一次"), i18n.T("再输入一次"), &x.pass2, true, false)
 	})
-	phoneFoot(c, i18n.T("文件用这个口令加密；留空则以明文导出，数据包里的订阅内容和凭据不再受保护。"))
+	phoneFoot(c, i18n.T("留空则以明文导出，任何拿到文件的人都能读取订阅内容和凭据。"))
 	if x.err != "" {
 		phoneDangerNote(c, x.err)
 	}
 	phoneActions(c, func() {
-		if env.ActionRow(c, i18n.T("导出…"), false, p.dbpBusy()).Clicked() {
+		if actionRow(c, i18n.T("导出…"), false, p.dbpBusy()).Clicked() {
 			p.dbpExportClick()
 		}
 	})

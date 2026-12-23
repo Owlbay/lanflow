@@ -57,7 +57,7 @@ func runtimeSource(src string) string {
 	return i18n.T(key)
 }
 
-func (p *Page) runtimeDialog(c *ui.Context, t *ui.Theme) {
+func (p *Page) runtimeDialog(c *ui.Context, _ *ui.Theme) {
 	e := p.e
 	d := &p.rt
 	if !d.open {
@@ -66,55 +66,49 @@ func (p *Page) runtimeDialog(c *ui.Context, t *ui.Theme) {
 		}
 		return
 	}
-	env.Modal(c, &d.open, func() {
-		w, h := dialogSize(c, 620, 480, p.dlgFull)
-		ui.Column(c.Key("runtime")).Width(w).Height(h).Gap(10).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, i18n.T("运行时配置")).FontSize(15).FontWeight(600).SingleLine().Shrink(1)
-				ui.Spacer(c)
-				env.ExpandButton(c, &p.dlgFull)
-			})
-			ui.Text(c, i18n.T("最终交给内核的配置（只读）。右侧灰字标注每段的来源。")).FontSize(12).TextColor(t.TextMuted)
+	k, z := env.Tokens(c), env.Sizes(c)
+	env.Dialog(c.Key("runtime"), &d.open, env.DialogOptions{Title: i18n.T("运行时配置"), Width: 620, Expanded: &p.dlgFull},
+		func() {
+			_, h := dialogSize(c, 620, 480, p.dlgFull)
+			h = max(h-80, 120)
 			if d.loading || d.err != "" {
-				ui.Scroll(c).Grow(1).Basis(0).MinHeight(120).Padding(8, 10).Radius(6).Background(t.Surface).Border(1, t.Border).Selectable().Children(func() {
+				ui.Scroll(c).Height(h).Padding(8, 12).Radius(z.FieldRadius).Background(k.Track).Selectable().Children(func() {
 					if d.loading {
-						ui.Row(c).Gap(6).Children(func() {
-							ui.Spinner(c)
-							ui.Text(c, i18n.T("正在合成…")).TextColor(t.TextMuted)
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							env.Spinner(c, 14, i18n.T("正在合成…"))
+							env.Text(c, env.TextCaption, i18n.T("正在合成…")).TextColor(k.Muted)
 						})
 						return
 					}
-					ui.Text(c, d.err).TextColor(t.Danger)
+					errorText(c, d.err)
 				})
-			} else {
-				// A virtual list: only the lines in view are built. A
-				// subscription with ten thousand rules made thirty thousand
-				// elements a frame as a plain scroll of rows.
-				lines := d.lines
-				ui.List(c.Key("runtime-lines"), &d.list, len(lines), func(i int) {
-					l := lines[i]
-					ui.Row(c).Gap(12).MinHeight(20).PaddingX(10).Children(func() {
-						ui.Text(c, l.Text).Font("monospace").FontSize(12).NoWrap().Grow(1).PreserveSpaces()
-						if l.Source != "" {
-							ui.Text(c, runtimeSource(l.Source)).FontSize(11).TextColor(t.TextMuted).Unselectable()
-						}
-					})
-				}).Grow(1).Basis(0).MinHeight(120).Padding(8, 0).Radius(6).Background(t.Surface).Border(1, t.Border).Selectable().KeepScrollbars(true).Label(i18n.T("运行时配置"))
+				return
 			}
-			ui.Row(c).Gap(8).Children(func() {
-				env.DialogButton(ui.Button(c, i18n.T("复制")), p.e.Touch).Disabled(len(d.lines) == 0).OnClick(func() {
-					var b strings.Builder
-					for _, l := range d.lines {
-						b.WriteString(l.Text + "\n")
+			// A virtual list: only the lines in view are built. A
+			// subscription with ten thousand rules made thirty thousand
+			// elements a frame as a plain scroll of rows.
+			lines := d.lines
+			size, _ := env.TextStyle(c, env.TextCaption)
+			ui.List(c.Key("runtime-lines"), &d.list, len(lines), func(i int) {
+				l := lines[i]
+				ui.Row(c).Gap(12).MinHeight(20).PaddingX(10).Children(func() {
+					ui.Text(c, l.Text).Font("monospace").FontSize(size).NoWrap().Grow(1).PreserveSpaces()
+					if l.Source != "" {
+						env.Text(c, env.TextMini, runtimeSource(l.Source)).TextColor(k.Muted).Unselectable()
 					}
-					c.WriteClipboard(b.String())
-					e.Toast(i18n.T("已复制"), false)
 				})
-				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Touch).Clicked() {
-					d.open = false
+			}).Height(h).Shrink(1).MinHeight(120).Padding(8, 0).Radius(z.FieldRadius).Background(k.Track).Selectable().KeepScrollbars(true).Label(i18n.T("运行时配置"))
+		},
+		func() {
+			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("复制"), Disabled: len(d.lines) == 0, OnClick: func() {
+				var b strings.Builder
+				for _, l := range d.lines {
+					b.WriteString(l.Text + "\n")
 				}
-			})
+				c.WriteClipboard(b.String())
+				e.Toast(i18n.T("已复制"), false)
+			}})
+			ui.Spacer(c)
+			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("关闭"), OnClick: func() { d.open = false }})
 		})
-	})
 }

@@ -23,67 +23,63 @@ func (p *Page) kernel(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 		p.phoneKernel(c, t, s, st)
 		return
 	}
-	// Two columns at ≥1100 pt: 内核 on the left, the resources on the right.
-	env.Columns(c, 24, func() {
-		if !e.Mobile { // the core comes with the app, in the system VPN
-			p.coreVersionSection(c, t, s, st) // 内核版本 + installed list (cores.go)
-			p.coreUpdateSection(c, s)         // 自动检查 / 更新通道 / 自动安装 (cores.go)
+	if !e.Mobile { // the core comes with the app, in the system VPN
+		p.coreVersionSection(c, s, st) // 内核版本 + installed list (cores.go)
+		p.coreUpdateSection(c, s)      // 自动检查 / 更新通道 / 自动安装 (cores.go)
+	}
+	e.Kit.Section(c, i18n.T("内核"), "", func() {
+		k := env.Tokens(c)
+		file, fileDesc := i18n.T("内置"), ""
+		if s.CorePath != "" {
+			file, fileDesc = s.CorePath, i18n.T("自定义内核文件")
+			if s.CoreVersion != "" {
+				file, fileDesc = s.CoreVersion, ""
+			}
 		}
-		e.Kit.Section(c, i18n.T("内核"), "", func() {
-			file, fileDesc := i18n.T("内置"), ""
-			if s.CorePath != "" {
-				file, fileDesc = s.CorePath, i18n.T("自定义内核文件")
-				if s.CoreVersion != "" {
-					file, fileDesc = s.CoreVersion, i18n.T("已安装的内核版本")
-				}
-			}
-			if st.Core == model.CoreMissing {
-				fileDesc = i18n.T("未找到内核文件")
-			}
-			dl := e.API.CoreDownload()
-			if e.Mobile {
-				e.Kit.Row(c, i18n.T("内核版本"), "", func() {
-					ui.Text(c, env.Dash(st.CoreVersion)).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
-				})
-			}
-			if !e.Mobile {
-				e.Kit.Row(c, i18n.T("内核文件"), fileDesc, func() {
-					ui.Row(c).Gap(10).Children(func() {
-						color := t.TextMuted
-						if st.Core == model.CoreMissing {
-							color = t.Danger
-						}
-						ui.Text(c, file).TextColor(color).SingleLine().MaxWidth(260).Tooltip(file)
-						if st.Core == model.CoreMissing && !dl.Active {
-							ui.PrimaryButton(c, i18n.T("下载内核")).OnClick(func() { p.updateCore("") })
-						}
-						if s.CorePath != "" && s.CoreVersion == "" {
-							ui.Button(c, i18n.T("恢复内置")).Disabled(dl.Active).OnClick(func() { p.useCore("") })
-						}
-						ui.Button(c, i18n.T("更改…")).Disabled(dl.Active).OnClick(func() { go p.chooseCore() })
-					})
-				})
-			}
-			lvlOpts := []string{i18n.T("调试"), i18n.T("信息"), i18n.T("警告"), i18n.T("错误"), i18n.T("静默")}
-			lvlVals := []string{"debug", "info", "warning", "error", "silent"}
-			p.selectRow(c, i18n.T("日志级别"), "", mapName(s.LogLevel, lvlVals, lvlOpts), lvlOpts, func(v string) {
-				s.LogLevel = mapValue(v, lvlOpts, lvlVals)
-				p.save(s, "", nil)
+		if st.Core == model.CoreMissing {
+			fileDesc = i18n.T("未找到内核文件")
+		}
+		dl := e.API.CoreDownload()
+		if e.Mobile {
+			e.Kit.Row(c, i18n.T("内核版本"), "", func() {
+				env.Num(c, env.TextBody, env.Dash(st.CoreVersion)).TextColor(k.Muted).SingleLine()
 			})
-			if e.Mobile && env.Material() {
-				return // Android starts and stops the core with the VPN switch only
-			}
-			e.Kit.Row(c, "", "", func() {
-				ui.Button(c, i18n.T("重启内核")).Disabled(st.Core == model.CoreMissing || st.Core == model.CoreStarting).OnClick(func() {
-					e.Run(e.API.RestartCore, i18n.T("内核已重启"))
+		} else {
+			e.Kit.Row(c, i18n.T("内核文件"), fileDesc, func() {
+				ui.Row(c).Gap(10).Wrap().AlignItems(ui.Center).Children(func() {
+					color := k.Muted
+					if st.Core == model.CoreMissing {
+						color = k.BadText
+					}
+					env.OneLine(c, env.Text(c, env.TextBody, file)).TextColor(color).MaxWidth(260).Tooltip(file)
+					if st.Core == model.CoreMissing && !dl.Active {
+						env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("下载内核"), OnClick: func() { p.updateCore("") }})
+					}
+					if s.CorePath != "" && s.CoreVersion == "" {
+						env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("恢复内置"), Disabled: dl.Active, OnClick: func() { p.useCore("") }})
+					}
+					env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("更改…"), Disabled: dl.Active, OnClick: func() { go p.chooseCore() }})
 				})
 			})
+		}
+		lvlOpts := []string{i18n.T("调试"), i18n.T("信息"), i18n.T("警告"), i18n.T("错误"), i18n.T("静默")}
+		lvlVals := []string{"debug", "info", "warning", "error", "silent"}
+		p.selectRow(c, i18n.T("日志级别"), "", mapName(s.LogLevel, lvlVals, lvlOpts), lvlOpts, func(v string) {
+			s.LogLevel = mapValue(v, lvlOpts, lvlVals)
+			p.save(s, "", nil)
 		})
-	}, func() {
-		p.geoSection(c, t, s, running)
-		p.mirrorSection(c, t, s) // 下载镜像 (mirror.go)
+		if e.Mobile && env.Material() {
+			return // Android starts and stops the core with the VPN switch only
+		}
+		e.Kit.Row(c, "", "", func() {
+			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("重启内核"),
+				Disabled: st.Core == model.CoreMissing || st.Core == model.CoreStarting,
+				OnClick:  func() { e.Run(e.API.RestartCore, i18n.T("内核已重启")) }})
+		})
 	})
-	p.installDialog(c, t) // 安装其他版本… (cores.go)
+	p.geoSection(c, s, running)
+	p.mirrorSection(c, s) // 下载镜像 (mirror.go)
+	p.installDialog(c)    // 安装其他版本… (cores.go)
 }
 
 // checkUpdate asks the service for a newer core in the chosen channel and
@@ -101,20 +97,19 @@ func (p *Page) checkUpdate(current string) {
 			e.Toast(err.Error(), true)
 			return
 		}
-		if current == "" {
-			current = info.Current
-		}
 		latest, msg := "", i18n.T("已是最新版本")
 		switch {
 		case info.Available:
-			latest, msg = info.Latest, i18n.Tf("有新版本 %s，当前为 %s。点击「更新」安装", info.Latest, current)
+			latest, msg = info.Latest, "" // the row offers it
 		case info.Installed && info.Latest != current:
 			msg = i18n.Tf("最新版本 %s 已安装，可在列表中点「使用」切换", info.Latest)
 		}
 		p.mu.Lock()
 		p.latest = latest
 		p.mu.Unlock()
-		e.Toast(msg, false)
+		if msg != "" {
+			e.Toast(msg, false)
+		}
 	})
 }
 
@@ -122,8 +117,7 @@ func (p *Page) checkUpdate(current string) {
 // variable so that tests can answer it).
 var pickCoreFile = func() ([]string, error) {
 	opts := mygo.OpenDialogOptions{
-		Title:   i18n.T("选择 Mihomo 内核文件"),
-		Message: i18n.T("选择一个 Mihomo 可执行文件；留空则使用内置内核。"),
+		Title: i18n.T("选择 Mihomo 内核文件"),
 	}
 	if runtime.GOOS == "windows" {
 		opts.Filters = []mygo.FileFilter{{Name: "Mihomo", Extensions: []string{"exe"}}}
@@ -156,46 +150,45 @@ func (p *Page) chooseCore() {
 	}
 }
 
-func (p *Page) geoSection(c *ui.Context, t *ui.Theme, s model.Settings, running bool) {
+func (p *Page) geoSection(c *ui.Context, s model.Settings, running bool) {
 	e := p.e
 	g := s.Geo
 	urls := []struct {
 		label, desc string
 		get         func(*model.GeoSettings) *string
 	}{
-		{i18n.T("GeoIP 数据库"), i18n.T("IP → 国家（DAT 格式）。选择 DAT 时用于 GEOIP 规则"), func(g *model.GeoSettings) *string { return &g.GeoIP }},
+		{i18n.T("GeoIP 数据库"), i18n.T("IP → 国家，DAT 格式"), func(g *model.GeoSettings) *string { return &g.GeoIP }},
 		{i18n.T("GeoSite 数据库"), i18n.T("域名分类，如 cn、google、youtube，供 GEOSITE 规则使用"), func(g *model.GeoSettings) *string { return &g.GeoSite }},
-		{i18n.T("MMDB 数据库"), i18n.T("IP → 国家（MaxMind 格式）。默认用于 GEOIP 规则"), func(g *model.GeoSettings) *string { return &g.MMDB }},
+		{i18n.T("MMDB 数据库"), i18n.T("IP → 国家，MaxMind 格式"), func(g *model.GeoSettings) *string { return &g.MMDB }},
 		{i18n.T("ASN 数据库"), i18n.T("IP → 运营商，供 IP-ASN 规则和「网络」页使用"), func(g *model.GeoSettings) *string { return &g.ASN }},
 	}
-	e.Kit.Section(c, i18n.T("外部资源"), i18n.T("规则匹配用到的地理数据库"), func() {
+	e.Kit.Section(c, i18n.T("外部资源"), "", func() {
 		for i, u := range urls {
-			i, u := i, u
-			stackedRow(c, t, u.label, u.desc, func() {
+			stackedRow(c, nil, u.label, u.desc, func() {
 				f := &p.geoURLs[i]
 				f.show(*u.get(&g))
-				in := ui.TextInput(c.Key("geo-"+strconv.Itoa(i)), &f.text).Font("monospace").FontSize(12).FillWidth().Label(u.label)
+				in := env.Input(c.Key("geo-"+strconv.Itoa(i)), &f.text, "").Font("monospace").Label(u.label)
 				if f.commit(in) {
 					v := strings.TrimSpace(f.text)
-					if v != *u.get(&g) && (strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://")) {
+					if v != *u.get(&g) && httpURL(v) {
 						*u.get(&s.Geo) = v
 						p.save(s, "", nil)
 					}
 				}
 			})
 		}
-		e.Kit.Row(c, i18n.T("GEOIP 规则使用"), i18n.T("对应 geodata-mode。一般保持 MMDB；订阅规则依赖 DAT 特有的分类时再改为 DAT"), func() {
+		e.Kit.Row(c, i18n.T("GEOIP 规则使用"), i18n.T("一般保持 MMDB；订阅规则用到 DAT 特有的分类时再改"), func() {
 			mode := 0
 			if g.Mode == "dat" {
 				mode = 1
 			}
-			if ui.Segmented(c.Key("geomode"), &mode, "MMDB", "DAT").Label(i18n.T("GEOIP 规则使用")).Changed() {
-				s.Geo.Mode = []string{"db", "dat"}[mode]
+			env.Segment(c.Key("geomode"), []string{"MMDB", "DAT"}, mode, func(i int) {
+				s.Geo.Mode = []string{"db", "dat"}[i]
 				p.save(s, "", nil)
-			}
+			}).Label(i18n.T("GEOIP 规则使用"))
 		})
-		e.Kit.Row(c, i18n.T("自动更新"), i18n.T("由内核按间隔下载（geo-auto-update）"), func() {
-			ui.Row(c).Gap(10).Children(func() {
+		e.Kit.Row(c, i18n.T("自动更新"), "", func() {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				if g.AutoUpdate {
 					opts := []string{i18n.T("每 12 小时"), i18n.T("每 24 小时"), i18n.T("每 3 天"), i18n.T("每周")}
 					vals := []int{12, 24, 72, 168}
@@ -205,17 +198,17 @@ func (p *Page) geoSection(c *ui.Context, t *ui.Theme, s model.Settings, running 
 							cur = opts[i]
 						}
 					}
-					if ui.Select(c.Key("geoint"), &cur, opts).Label(i18n.T("更新间隔")).Changed() {
+					selectOf(c, "geoint", i18n.T("更新间隔"), cur, opts, func(v string) {
 						for i, o := range opts {
-							if o == cur {
+							if o == v {
 								s.Geo.IntervalHours = vals[i]
 							}
 						}
 						p.save(s, "", nil)
-					}
+					})
 				}
 				on := g.AutoUpdate
-				if ui.Switch(c.Key("geoauto"), &on).Label(i18n.T("自动更新")).Changed() {
+				if flip(c, "geoauto", i18n.T("自动更新"), &on, false) {
 					s.Geo.AutoUpdate = on
 					if s.Geo.IntervalHours == 0 {
 						s.Geo.IntervalHours = 24
@@ -224,12 +217,11 @@ func (p *Page) geoSection(c *ui.Context, t *ui.Theme, s model.Settings, running 
 				}
 			})
 		})
-		e.Kit.Row(c, i18n.T("上次更新"), i18n.T("应用内置一份初始数据库，首次启动无需下载"), func() {
-			ui.Row(c).Gap(10).Children(func() {
-				ui.Text(c, geoUpdatedText(e.API.GeoDataInfo(), g.UpdatedAt)).TextColor(t.TextMuted).FontFeatures("tnum")
-				ui.Button(c, i18n.T("立即更新")).Disabled(!running).Tooltip(i18n.T("需要内核运行")).OnClick(func() {
-					e.Run(e.API.UpdateGeoData, i18n.T("地理数据库已更新"))
-				})
+		e.Kit.Row(c, i18n.T("上次更新"), "", func() {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				env.Num(c, env.TextBody, geoUpdatedText(e.API.GeoDataInfo(), g.UpdatedAt)).TextColor(env.Tokens(c).Muted)
+				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("立即更新"), Disabled: !running,
+					OnClick: func() { e.Run(e.API.UpdateGeoData, i18n.T("地理数据库已更新")) }}).Tooltip(i18n.T("需要内核运行"))
 			})
 		})
 	})

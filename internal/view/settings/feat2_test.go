@@ -17,17 +17,9 @@ import (
 // chooseOption opens the select named label and picks option.
 func chooseOption(t *testing.T, tt *ui.Tester, label, option string) {
 	t.Helper()
-	if _, ok := tt.AccessByRole(ui.RolePopUpButton, label); ok { // ui.Select
-		clickRole(t, tt, ui.RolePopUpButton, label)
-		tt.Frame()
-		if err := tt.Click(option); err != nil {
-			t.Fatalf("option %q: %v (%q)", option, err, tt.Texts())
-		}
-	} else { // env.Select
-		clickRole(t, tt, ui.RoleMenuButton, label)
-		if err := tt.ChooseMenuItem(option); err != nil {
-			t.Fatalf("option %q: %v (%q)", option, err, tt.Menu())
-		}
+	clickRole(t, tt, ui.RoleMenuButton, label)
+	if err := tt.ChooseMenuItem(option); err != nil {
+		t.Fatalf("option %q: %v (%q)", option, err, tt.Menu())
 	}
 	tt.Frame()
 }
@@ -231,7 +223,7 @@ func TestMirrorSection(t *testing.T) {
 	if f.Settings().DownloadMirror != "https://ghfast.top/" {
 		t.Fatalf("mirror = %q", f.Settings().DownloadMirror)
 	}
-	if len(r.toasts) == 0 || r.toasts[len(r.toasts)-1] != "下载镜像已改为 ghfast.top" {
+	if len(r.toasts) != 0 { // the row shows the new mirror
 		t.Fatalf("toasts = %q", r.toasts)
 	}
 	if err := tt.Click("测速"); err != nil {
@@ -332,8 +324,16 @@ func TestBackupSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("3 份备份") || !tt.HasText("lanflow-backup-20261108-213000.json") {
+	if !tt.HasText("lanflow-backup-20261108-213000.json") {
 		t.Fatalf("list: %q", tt.Texts())
+	}
+	backups := func() (n int) {
+		for _, s := range tt.Texts() {
+			if s == "恢复" {
+				n++
+			}
+		}
+		return n
 	}
 	// Restore the newest (the first 恢复), confirmed.
 	info, ok := tt.AccessByRole(ui.RoleButton, "恢复")
@@ -355,14 +355,14 @@ func TestBackupSection(t *testing.T) {
 	}
 	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
 	tt.Frame()
-	if !strings.HasPrefix(r.confirms[len(r.confirms)-1], "删除 ") || !tt.HasText("2 份备份") {
+	if !strings.HasPrefix(r.confirms[len(r.confirms)-1], "删除 ") || backups() != 2 {
 		t.Fatalf("delete: %q %q", r.confirms, tt.Texts())
 	}
 	// A declined confirmation changes nothing.
 	r.confirmAccept = false
 	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
 	tt.Frame()
-	if !tt.HasText("2 份备份") {
+	if backups() != 2 {
 		t.Fatalf("deleted without confirmation: %q", tt.Texts())
 	}
 }

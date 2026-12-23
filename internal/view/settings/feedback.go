@@ -40,8 +40,8 @@ func validEndpoint(v string) bool {
 // starRow is the row of 关于 under 应用更新 that opens the project's
 // GitHub page, to star it or follow its releases.
 func (p *Page) starRow(c *ui.Context) {
-	p.e.Kit.Row(c, i18n.T("在 GitHub 上点 Star"), i18n.T("觉得好用欢迎点个 Star，也可在那里关注新版本"), func() {
-		ui.Button(c, i18n.T("打开 GitHub")).Tooltip(repoURL).OnClick(func() { _ = mygo.Shell.OpenExternal(repoURL) })
+	p.e.Kit.Row(c, i18n.T("在 GitHub 上点 Star"), "", func() {
+		cardButton(c, i18n.T("打开 GitHub"), false, func() { _ = mygo.Shell.OpenExternal(repoURL) }).Tooltip(repoURL)
 	})
 }
 
@@ -49,8 +49,8 @@ func (p *Page) starRow(c *ui.Context) {
 func (p *Page) feedbackRows(c *ui.Context, t *ui.Theme, s model.Settings) {
 	e := p.e
 	info := e.API.FeedbackInfo()
-	e.Kit.Row(c, i18n.T("反馈问题"), i18n.T("描述遇到的问题，附上脱敏后的诊断信息；发送前可以查看全部内容"), func() {
-		ui.Button(c, i18n.T("反馈问题…")).Disabled(e.OpenFeedback == nil).OnClick(func() {
+	e.Kit.Row(c, i18n.T("反馈问题"), "", func() {
+		cardButton(c, i18n.T("反馈问题…"), e.OpenFeedback == nil, func() {
 			if e.OpenFeedback != nil {
 				e.OpenFeedback()
 			}
@@ -64,9 +64,7 @@ func (p *Page) feedbackRows(c *ui.Context, t *ui.Theme, s model.Settings) {
 		}
 	}
 	e.Kit.Row(c, i18n.T("反馈上报"), desc, func() {
-		if ui.Button(c, i18n.T("配置…")).Clicked() {
-			p.fbk.open, p.fbk.endpointErr = true, ""
-		}
+		cardButton(c, i18n.T("配置…"), false, func() { p.fbk.open, p.fbk.endpointErr = true, "" }).Description(i18n.T("反馈上报"))
 	})
 }
 
@@ -76,7 +74,7 @@ func (p *Page) phoneFeedback(c *ui.Context, t *ui.Theme, s model.Settings) {
 	e := p.e
 	info := e.API.FeedbackInfo()
 	phoneBlock(c, "", "", func() {
-		if e.OpenFeedback != nil && p.navRow(c, i18n.T("反馈问题"), i18n.T("描述遇到的问题，附上脱敏后的诊断信息；发送前可以查看全部内容"), "") {
+		if e.OpenFeedback != nil && p.navRow(c, i18n.T("反馈问题"), "", "") {
 			e.OpenFeedback()
 		}
 	})
@@ -87,7 +85,7 @@ func (p *Page) phoneFeedback(c *ui.Context, t *ui.Theme, s model.Settings) {
 	phoneBlock(c, i18n.T("反馈上报"), foot, func() {
 		host := strings.TrimPrefix(strings.TrimPrefix(s.Feedback.Endpoint, "https://"), "http://")
 		if p.navRow(c, i18n.T("上报地址"), "", valueOr(host, i18n.T("未设置"))) {
-			p.pushEdit(i18n.T("上报地址"), i18n.T("反馈会以 POST {上报地址}/v1/reports 发送到你自己部署的服务；留空时反馈只能保存到文件。"), s.Feedback.Endpoint, func(v string) error {
+			p.pushEdit(i18n.T("上报地址"), i18n.T("填你自己部署的服务地址；留空则反馈只能保存到文件。"), s.Feedback.Endpoint, func(v string) error {
 				v = strings.TrimRight(strings.TrimSpace(v), "/")
 				s := p.current()
 				switch {
@@ -112,7 +110,7 @@ func (p *Page) phoneFeedback(c *ui.Context, t *ui.Theme, s model.Settings) {
 			p.pushPage(i18n.T("访问令牌"), p.phoneFeedbackToken)
 		}
 		if s.Feedback.Endpoint != "" {
-			p.switchRow(c, i18n.T("出错时自动上报"), i18n.T("只发送错误摘要（时间、类别、脱敏后的消息与版本），不含诊断信息和日志；默认关闭"), s.Feedback.AutoReport, func(on bool) {
+			p.switchRow(c, i18n.T("出错时自动上报"), i18n.T("只发送错误摘要（时间、类别、脱敏后的消息与版本），不含诊断信息和日志"), s.Feedback.AutoReport, func(on bool) {
 				s.Feedback.AutoReport = on
 				p.save(s, "", nil)
 			})
@@ -145,33 +143,12 @@ func (p *Page) phoneFeedbackToken(c *ui.Context) {
 			save()
 		}
 	})
-	phoneFoot(c, i18n.T("可选；以 Authorization: Bearer 发送，保存在本机的安全存储中"))
-	if env.Material() {
-		ui.Box(c).Margin(6, 0, 0, 0).FillWidth().Children(func() { // design-ok: Android Material 3 手机端规范
-			if env.MaterialPrimaryButton(c, i18n.T("保存"), strings.TrimSpace(f.token) == "").Clicked() {
-				save()
-			}
-		})
-		if info.TokenSet {
-			ui.Box(c).Margin(4, 0, 0, 0).FillWidth().Children(func() {
-				if env.MaterialTonalButton(c, i18n.T("清除令牌"), true, false).Clicked() {
-					p.sub = nil
-					e.Run(func() error { return e.API.SetFeedbackToken("") }, i18n.T("令牌已清除"))
-				}
-			})
-		}
-		return
-	}
-	phoneSpacer(c)
-	phoneGroup(c, func() {
-		if env.ActionRow(c, i18n.T("保存"), false, strings.TrimSpace(f.token) == "").Clicked() {
-			save()
-		}
-	})
+	phoneFoot(c, i18n.T("可选，保存在本机的安全存储中"))
+	wideButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("保存"), Disabled: strings.TrimSpace(f.token) == "", OnClick: save})
 	if info.TokenSet {
 		phoneSpacer(c)
 		phoneGroup(c, func() {
-			if env.ActionRow(c, i18n.T("清除令牌"), true, false).Clicked() {
+			if actionRow(c, i18n.T("清除令牌"), true, false).Clicked() {
 				p.sub = nil
 				e.Run(func() error { return e.API.SetFeedbackToken("") }, i18n.T("令牌已清除"))
 			}
@@ -198,21 +175,22 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 			p.save(s, "", nil)
 		}
 	}
-	env.Modal(c, &f.open, func() {
-		ui.Column(c.Key("feedback-config")).Width(env.DialogWidth(c, 520)).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("反馈上报")).FontSize(15).FontWeight(600)
-			ui.RichText(c).FontSize(12).TextColor(t.TextMuted).Children(func() {
-				ui.Text(c, i18n.T("反馈会以 POST {上报地址}/v1/reports 发送到你自己部署的服务（例如 Cloudflare Worker）；接口约定见 "))
+	env.Dialog(c.Key("feedback-config"), &f.open, env.DialogOptions{Title: i18n.T("反馈上报"), Width: 520},
+		func() {
+			k := env.Tokens(c)
+			size, _ := env.TextStyle(c, env.TextCaption)
+			ui.RichText(c).FontSize(size).TextColor(k.Muted).Children(func() {
+				ui.Text(c, i18n.T("反馈会发送到你自己部署的服务，接口约定见 "))
 				ui.Link(c, "docs/feedback-api.md", feedbackDocURL)
-				ui.Text(c, i18n.T("。留空时反馈只能保存到文件，再自行发送。"))
+				ui.Text(c, i18n.T("。留空则反馈只能保存到文件。"))
 			})
-			ui.Column(c).Radius(8).Border(1, t.Border).Clip().Dividers(1, t.Border).Children(func() {
+			env.Card(c).Shrink(0).Dividers(1, k.Hair).Children(func() {
 				e.Kit.Row(c, i18n.T("上报地址"), i18n.T("例如 https://lanflow-feedback.example.workers.dev"), func() {
 					ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
 						if f.endpointErr == "" {
 							f.endpoint.show(s.Feedback.Endpoint)
 						}
-						in := ui.TextInput(c.Key("fb-endpoint"), &f.endpoint.text).Width(280).Label(i18n.T("上报地址")).Invalid(f.endpointErr != "")
+						in := rowInput(c, "fb-endpoint", &f.endpoint.text, 280, f.endpointErr).Label(i18n.T("上报地址"))
 						if in.Changed() {
 							f.endpointErr = ""
 						}
@@ -220,30 +198,30 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 							saveEndpoint()
 						}
 						if f.endpointErr != "" {
-							ui.Text(c, f.endpointErr).FontSize(11).TextColor(t.Danger)
+							errorText(c, f.endpointErr)
 						}
 					})
 				})
-				tokDesc := i18n.T("可选；以 Authorization: Bearer 发送，保存在系统钥匙串中")
+				tokDesc := i18n.T("可选，保存在系统钥匙串中")
 				if info.TokenSet {
 					tokDesc = i18n.T("已设置；保存在系统钥匙串中")
 				}
 				if !e.Mac {
-					tokDesc = i18n.T("可选；以 Authorization: Bearer 发送，保存在系统凭据管理器中")
+					tokDesc = i18n.T("可选，保存在系统凭据管理器中")
 					if info.TokenSet {
 						tokDesc = i18n.T("已设置；保存在系统凭据管理器中")
 					}
 				}
 				if e.Mobile { // the field's dots say that one is set
-					tokDesc = i18n.T("可选；以 Authorization: Bearer 发送，保存在本机的安全存储中")
+					tokDesc = i18n.T("可选，保存在本机的安全存储中")
 				}
 				e.Kit.Row(c, i18n.T("访问令牌"), tokDesc, func() {
-					ui.Row(c.Key("fb-token-" + strconv.Itoa(f.tokenSession))).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c.Key("fb-token-" + strconv.Itoa(f.tokenSession))).Gap(8).Wrap().AlignItems(ui.Center).Justify(ui.End).Children(func() {
 						ph := i18n.T("输入令牌")
 						if info.TokenSet {
 							ph = "••••••••"
 						}
-						in := ui.TextInput(c.Key("fb-token"), &f.token).Width(160).Password().Placeholder(ph).Label(i18n.T("访问令牌"))
+						in := rowInput(c, "fb-token", &f.token, 160, "").Password().Placeholder(ph).Label(i18n.T("访问令牌"))
 						save := func() {
 							tok := f.token
 							if strings.TrimSpace(tok) == "" {
@@ -256,31 +234,29 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 						if in.Submitted() {
 							save()
 						}
-						ui.Button(c, i18n.T("保存")).Disabled(strings.TrimSpace(f.token) == "").OnClick(save)
+						cardButton(c, i18n.T("保存"), strings.TrimSpace(f.token) == "", save)
 						if info.TokenSet {
-							ui.Button(c, i18n.T("清除")).OnClick(func() {
+							cardButton(c, i18n.T("清除"), false, func() {
 								e.Run(func() error { return e.API.SetFeedbackToken("") }, i18n.T("令牌已清除"))
 							})
 						}
 					})
 				})
-				e.Kit.Row(c, i18n.T("出错时自动上报"), i18n.T("只发送错误摘要（时间、类别、脱敏后的消息与版本），不含诊断信息和日志；默认关闭"), func() {
+				e.Kit.Row(c, i18n.T("出错时自动上报"), i18n.T("只发送错误摘要（时间、类别、脱敏后的消息与版本），不含诊断信息和日志"), func() {
 					v := s.Feedback.AutoReport
-					if ui.Switch(c.Key("fb-auto"), &v).Label(i18n.T("出错时自动上报")).Disabled(p.saving || s.Feedback.Endpoint == "").Changed() {
+					if flip(c, "fb-auto", i18n.T("出错时自动上报"), &v, p.saving || s.Feedback.Endpoint == "") {
 						s.Feedback.AutoReport = v
 						p.save(s, "", nil)
 					}
 				})
 			})
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Spacer(c)
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Touch).Clicked() {
-					if f.endpoint.take() {
-						saveEndpoint()
-					}
-					f.open = false
+		},
+		func() {
+			env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("完成"), OnClick: func() {
+				if f.endpoint.take() {
+					saveEndpoint()
 				}
-			})
+				f.open = false
+			}}).KeepFocus()
 		})
-	})
 }

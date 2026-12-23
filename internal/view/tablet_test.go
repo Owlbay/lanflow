@@ -2,6 +2,7 @@ package view
 
 import (
 	"errors"
+	"image/color"
 	"slices"
 	"strconv"
 	"strings"
@@ -193,7 +194,7 @@ func TestTabletForms(t *testing.T) {
 			}, "再次输入口令", "同步口令"},
 			{"sync diff", env.Settings, "sync", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("预览差异")) }, "配置差异 · lanflow.yaml", ""},
 			{"data export", env.Settings, "sync", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("导出 .lanflow…")) }, "不加密（任何拿到文件的人都能读取）", ""},
-			{"WebDAV", env.Settings, "sync", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("配置…")) }, "填写网盘的 WebDAV 地址和账号；每一项在离开输入框时保存。", "用户名"},
+			{"WebDAV", env.Settings, "sync", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("配置…")) }, "服务器地址", "用户名"},
 			{"backups", env.Settings, "sync", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("管理备份…")) }, "", ""},
 			{"export", env.Settings, "general", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("导出…")) }, "选择位置并导出…", ""},
 			{"feedback", env.Settings, "general", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("配置…")) }, "例如 https://lanflow-feedback.example.workers.dev", ""},
@@ -1101,6 +1102,61 @@ func TestTabletNavWidths(t *testing.T) {
 		}
 		if got := it.Bounds.X + it.Bounds.W + end; got != c.want {
 			t.Errorf("%d×%d: the navigation is %v wide, want %v", c.w, c.h, got, c.want)
+		}
+	}
+}
+
+// TestTabletAndroidAppProxy: an Android tablet has 分应用代理 in 设置 › 代理,
+// in a dialog where the phone has a page.
+func TestTabletAndroidAppProxy(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	mobile.SetLook(mobile.Material)
+	_, s, tt := newTabletTest(t, 1180, 820)
+	s.navigate(env.Settings, "proxy")
+	resize(tt, 1180, 4000)
+	click(t, tt, i18n.T("分应用代理"))
+	settlePhone(tt)
+	if !tt.HasText(i18n.T("分流模式")) {
+		t.Fatalf("not open: %q", tt.Texts())
+	}
+	click(t, tt, i18n.T("关闭"))
+	settlePhone(tt)
+	if tt.HasText(i18n.T("分流模式")) {
+		t.Fatalf("still open: %q", tt.Texts())
+	}
+	s.navigate(env.Settings, "proxy:app-proxy")
+	settlePhone(tt)
+	if !tt.HasText(i18n.T("分流模式")) {
+		t.Fatalf("概览's way does not open it: %q", tt.Texts())
+	}
+}
+
+// In the dialog, which is as white as a card, the buttons of 分应用代理 have
+// the grey ground of a card's buttons.
+func TestTabletAndroidAppProxyButtons(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	mobile.SetLook(mobile.Material)
+	api, s, tt := newTabletTest(t, 1180, 820)
+	set := api.Settings()
+	set.Android.AppProxyMode = model.AndroidAppProxyBlocklist
+	set.Android.AppProxyPackages = []string{"com.example.app"}
+	if err := api.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	s.navigate(env.Settings, "proxy:app-proxy")
+	settlePhone(tt)
+	settlePhone(tt) // the dialog fades in
+	img := tt.Image()
+	scale := float32(img.Bounds().Dx()) / 1180
+	at := func(x, y float32) color.RGBA { return img.RGBAAt(int(x*scale), int(y*scale)) }
+	for _, name := range []string{"自动选取", "清空已选"} {
+		b, ok := tt.AccessByRole(ui.RoleButton, i18n.T(name))
+		if !ok {
+			t.Fatalf("no %s: %q", name, tt.Texts())
+		}
+		y := b.Bounds.Y + b.Bounds.H/2
+		if face, ground := at(b.Bounds.X+8, y), at(b.Bounds.X-4, y); face == ground {
+			t.Errorf("%s has no ground of its own: %v", name, face)
 		}
 	}
 }

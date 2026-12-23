@@ -84,32 +84,8 @@ func (p *Page) cacheRow(c *ui.Context) {
 		desc = i18n.T("正在读取…")
 	}
 	e.Kit.Row(c, i18n.T("缓存"), desc, func() {
-		b := ui.Button(c, i18n.T("清理缓存")).Disabled(cs.busy || cs.items == nil)
-		if b.Clicked() {
-			p.cleanCaches(api)
-		}
-	})
-}
-
-// phoneCacheRows are the row on a phone: the sizes, 清理缓存 under them.
-func (p *Page) phoneCacheRows(c *ui.Context) {
-	api, ok := p.e.API.(cacheAPI)
-	if !ok {
-		return
-	}
-	cs := &p.caches
-	if !cs.loaded && !cs.busy {
-		p.loadCaches(api)
-	}
-	desc := cacheSummary(cs.items)
-	if cs.items == nil {
-		desc = i18n.T("正在读取…")
-	}
-	phoneBlock(c, "", "", func() {
-		infoRow(c, i18n.T("缓存"), desc, "")
-		if env.ActionRow(c, i18n.T("清理缓存"), false, cs.busy || cs.items == nil).Clicked() {
-			p.cleanCaches(api)
-		}
+		env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("清理缓存"), Disabled: cs.busy || cs.items == nil,
+			OnClick: func() { p.cleanCaches(api) }})
 	})
 }
 

@@ -6,9 +6,7 @@ package i18n
 func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{
-			"下载链接指向的 YAML 或脚本作为一条覆写；之后可在它的页面中「更新」。": "Downloads the YAML or script the link points to as an override; later, tap Update on its page.",
-			"两个字母的国家代码，例如 CN":                       "A two-letter country code, e.g. CN",
-			"创建后打开它的编辑器，可选择 YAML 或脚本。":              "Its editor opens once it's created; pick YAML or a script there.",
+			"两个字母的国家代码，例如 CN": "A two-letter country code, e.g. CN",
 			"删除此项":   "Delete",
 			"删除覆写":   "Delete Override",
 			"启用":     "Enable",
