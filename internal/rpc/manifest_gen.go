@@ -105,8 +105,10 @@ var apiMethods = []Method{
 	{Name: "LeakCheck", Results: []string{"model.LeakResult"}, Level: LevelRead, Doc: "LeakCheck is a cheap read of the 泄漏检查 state: the items of the last RunLeakCheck and whether one is running (TopicNet)."},
 	{Name: "RunLeakCheck", Error: true, Level: LevelRead, Doc: "RunLeakCheck tests whether DNS requests and IPv6 traffic bypass the proxy (docs/design.md §5.7 泄漏检查), on demand only; results land in LeakCheck(). Needs the running core."},
 	{Name: "RunLeakCheckWith", Params: []Param{{Name: "domain", Type: "string"}}, Error: true, Level: LevelRead, Doc: "RunLeakCheckWith is RunLeakCheck with a domain of the user's choice added to the DNS comparison (\"\" = the test host only)."},
-	{Name: "Probe", Results: []string{"model.ProbeState"}, Level: LevelRead, Doc: "Probe is a cheap read of the 检测 page state: the IP 纯净度 and 解锁检测 reports by target (a node name or model.ProbeDirect) (TopicProbe)."},
-	{Name: "ProbeIP", Params: []Param{{Name: "target", Type: "string"}, {Name: "online", Type: "bool"}}, Error: true, Level: LevelRead, Doc: "ProbeIP measures target's exit in the background (Cloudflare trace + bundled databases); with online it also asks the free, keyless ip-api.com and ippure.com through the same exit. Returns at once; the report lands in Probe().IP[target]."},
+	{Name: "Probe", Results: []string{"model.ProbeState"}, Level: LevelRead, Doc: "Probe is a cheap read of the 检测 page state: the 出口 IP and 服务解锁 reports by target (a node name or model.ProbeDirect) and the run in progress (TopicProbe)."},
+	{Name: "ProbeAll", Params: []Param{{Name: "target", Type: "string"}, {Name: "leakDomain", Type: "string"}}, Error: true, Level: LevelUI, Doc: "ProbeAll runs the leak check, the 出口 IP and the 服务解锁 of target in one go and returns at once; one at a time. leakDomain may be \"\" (see RunLeakCheckWith); the leak check is left out while the core is stopped. Results land in Probe() and LeakCheck()."},
+	{Name: "StopProbe", Error: true, Level: LevelUI, Doc: "StopProbe ends the ProbeAll in progress, keeping what it has found; without one it does nothing."},
+	{Name: "ProbeIP", Params: []Param{{Name: "target", Type: "string"}, {Name: "online", Type: "bool"}}, Error: true, Level: LevelRead, Doc: "ProbeIP measures target's exit in the background (Cloudflare trace + bundled databases); with online it also asks IPQuery and IPPure through the same exit, except those turned off in Settings().Probe, and ipify when Cloudflare does not answer. Returns at once; the report lands in Probe().IP[target]."},
 	{Name: "ProbeUnlock", Params: []Param{{Name: "target", Type: "string"}}, Error: true, Level: LevelRead, Doc: "ProbeUnlock runs the service unlock checks through target in the background; results arrive one by one in Probe().Unlock[target]."},
 	{Name: "EffectiveDNS", Results: []string{"model.EffectiveDNS"}, Level: LevelRead, Doc: "EffectiveDNS returns the DNS configuration in force: Settings().DNS when it takes over, else the current subscription's dns section after the overrides (docs/design.md §5.8 跟随订阅). Cheap read (TopicSettings, TopicSubs)."},
 	{Name: "EffectiveSniffer", Results: []string{"model.EffectiveSniffer"}, Level: LevelRead, Doc: "EffectiveSniffer is EffectiveDNS for the sniffer section."},
@@ -485,6 +487,10 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 	case "Probe":
 		r0 := api.Probe()
 		return []any{r0}, nil
+	case "ProbeAll":
+		return []any{}, api.ProbeAll(args[0].Interface().(string), args[1].Interface().(string))
+	case "StopProbe":
+		return []any{}, api.StopProbe()
 	case "ProbeIP":
 		return []any{}, api.ProbeIP(args[0].Interface().(string), args[1].Interface().(bool))
 	case "ProbeUnlock":

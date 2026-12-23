@@ -69,6 +69,7 @@ type Fake struct {
 	coreDL             model.CoreDownload
 	leak               model.LeakResult      // 泄漏检查 result (RunLeakCheck)
 	probe              model.ProbeState      // 检测 page state (probe.go)
+	probeGen           int                   // of the ProbeAll in progress; another number ends it
 	statsReset         bool                  // ResetTrafficStats was called: TrafficStats is empty
 	f2                 *feat2                // WebDAV backup and mirror state (feat2.go), allocated on first use
 	cores              []model.InstalledCore // installed Mihomo versions (CoreReleases / InstalledCores / UseCore…)
@@ -1479,6 +1480,14 @@ func (f *Fake) RunLeakCheckWith(domain string) error {
 	f.mu.Unlock()
 	f.emit(app.TopicNet)
 	f.wait()
+	f.mu.Lock()
+	f.leak = model.LeakResult{Items: fakeLeakItems(tun, domain), CheckedAt: time.Now()}
+	f.mu.Unlock()
+	f.emit(app.TopicNet)
+	return nil
+}
+
+func fakeLeakItems(tun bool, domain string) []model.LeakItem {
 	var items []model.LeakItem
 	if tun {
 		items = []model.LeakItem{
@@ -1497,11 +1506,7 @@ func (f *Fake) RunLeakCheckWith(domain string) error {
 			fakeLeakDNSCmp(domain, "104.16.123.96"),
 		}
 	}
-	f.mu.Lock()
-	f.leak = model.LeakResult{Items: items, CheckedAt: time.Now()}
-	f.mu.Unlock()
-	f.emit(app.TopicNet)
-	return nil
+	return items
 }
 
 // fakeLeakRTCRows are the WebRTC item's rows with the STUN-mapped address.

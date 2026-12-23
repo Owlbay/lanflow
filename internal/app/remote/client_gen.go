@@ -465,6 +465,16 @@ func (cl *Client) Probe() (res0 model.ProbeState) {
 	return
 }
 
+func (cl *Client) ProbeAll(target string, leakDomain string) (err error) {
+	err = cl.call("ProbeAll", []any{target, leakDomain})
+	return
+}
+
+func (cl *Client) StopProbe() (err error) {
+	err = cl.call("StopProbe", nil)
+	return
+}
+
 func (cl *Client) ProbeIP(target string, online bool) (err error) {
 	err = cl.call("ProbeIP", []any{target, online})
 	return

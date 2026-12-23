@@ -468,6 +468,7 @@ func (s *Service) failStart(err error, st model.CoreState) error {
 func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, prev model.CoreState) error {
 	fail := s.failStart
 	if prev == model.CoreRunning {
+		s.endProbeRuns()
 		s.stopStreams()
 	}
 	useTUN := set.TUN && helperOK
@@ -544,9 +545,12 @@ func (s *Service) tunLogFile() string {
 	return p
 }
 
-// noteCoreStopped records when a helper-run (root) core went away, so the
-// next start waits long enough for its TIME_WAIT sockets (portwait.go).
+// noteCoreStopped ends the 检测 runs that began while the core was going
+// down (the next one would not know the node they selected), and records
+// when a helper-run (root) core went away, so the next start waits long
+// enough for its TIME_WAIT sockets (portwait.go).
 func (s *Service) noteCoreStopped() {
+	s.endProbeRuns()
 	s.mu.Lock()
 	helper := s.state.tunRunner
 	s.mu.Unlock()
@@ -645,6 +649,7 @@ func (s *Service) drainConnectionsLocked(ctx context.Context, waitForZero bool) 
 // stopLocked stops the core; opMu must be held.
 func (s *Service) stopLocked() (err error) {
 	defer func() { s.logOp("stop core", err) }()
+	s.endProbeRuns()
 	s.stopStreams()
 	s.mu.Lock()
 	ours := s.state.weSetProxy
@@ -751,6 +756,7 @@ func (s *Service) ensureStarted() error {
 // pointing at a core that is not there; the error says so.
 func (s *Service) restartLocked() (err error) {
 	defer func() { s.logOp("restart core", err) }()
+	s.endProbeRuns()
 	s.stopStreams()
 	drainCtx, drainCancel := context.WithTimeout(context.Background(), s.drainTotalTimeout(false))
 	s.drainConnectionsLocked(drainCtx, false)
@@ -899,7 +905,7 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 	path, err := s.reloadPath(ctx)
 	attempted := err == nil
 	if err == nil {
-		err = s.d.ctrl.ReloadConfig(ctx, path)
+		err = s.reloadCore(ctx, path)
 	}
 	if err == nil && check != nil {
 		err = check(ctx, false)
@@ -920,7 +926,7 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 				restoreErr = serr
 				s.alog.Warnf("reload config: restore the helper's copy: %v", serr)
 			} else if check != nil && attempted {
-				restoreErr = s.d.ctrl.ReloadConfig(rctx, restored)
+				restoreErr = s.reloadCore(rctx, restored)
 				if restoreErr == nil {
 					restoreErr = check(rctx, true)
 				}
@@ -948,6 +954,15 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 	s.syncDNS()
 	s.afterConfigChange()
 	return nil
+}
+
+// reloadCore makes the running core read the config at path; every hot
+// reload goes through it. A reload resets what the probe group selects, so
+// it ends the 检测 runs, and again those that began while it was going on.
+func (s *Service) reloadCore(ctx context.Context, path string) error {
+	s.endProbeRuns()
+	defer s.endProbeRuns()
+	return s.d.ctrl.ReloadConfig(ctx, path)
 }
 
 // afterConfigChange refreshes everything the controller reports after a
@@ -1110,6 +1125,7 @@ func (s *Service) handleCrash(cause error) {
 		s.handleExternalStopLocked(cause)
 		return
 	}
+	s.endProbeRuns()
 	s.stopStreams()
 	s.mu.Lock()
 	startedAt := s.state.st.StartedAt
@@ -1263,6 +1279,7 @@ func (s *Service) crashedCircuitOpenLocked(msg string, g coreGone) {
 // Quick Settings tile, or widget) or the system revoked VPN permission.
 // opMu must be held.
 func (s *Service) handleExternalStopLocked(cause error) {
+	s.endProbeRuns()
 	s.stopStreams()
 	s.mu.Lock()
 	st := &s.state.st

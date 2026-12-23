@@ -8,6 +8,7 @@ import (
 	"io"
 	"lanflow/internal/seqring"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,6 +21,7 @@ import (
 	"lanflow/internal/controller"
 	"lanflow/internal/core"
 	"lanflow/internal/i18n"
+	"lanflow/internal/ipquality"
 	"lanflow/internal/locate"
 	"lanflow/internal/model"
 	"lanflow/internal/platform/atrust"
@@ -98,7 +100,9 @@ type Service struct {
 	recheckTimer *time.Timer
 	nw           *watchState // what the recheck compares and Lanflow's own changes (watch.go)
 
-	probeExitMu probeGate // one 检测 probe uses the probe group at a time (probe.go)
+	probeExitMu probeGate                // one 检测 probe uses the probe group at a time (probe.go)
+	pauses      *ipquality.Pauses        // sources of the 检测 page that keep failing (probe_sources.go); its own lock
+	probePublic func(ip netip.Addr) bool // tests let documentation addresses pass for public ones; nil = ipquality.IsPublic
 
 	f2    feat2State                    // Wi-Fi rules and WebDAV backup (feat2state.go); its own lock
 	cs    configSyncState               // configuration sync (configsync.go); its own locks
@@ -187,10 +191,11 @@ type state struct {
 	routes    []model.ExitRoute
 	you       *model.EndpointInfo
 
-	net   model.NetInfo
-	sites []model.SiteCheck
-	leak  model.LeakResult // 泄漏检查 (leak.go)
-	probe probeState       // 检测 page (probe.go)
+	net     model.NetInfo
+	sites   []model.SiteCheck
+	leak    model.LeakResult // 泄漏检查 (leak.go)
+	leakGen uint64           // of the leak check in progress; another number voids it
+	probe   probeState       // 检测 page (probe.go)
 
 	// effective DNS / sniffer sections (effective.go): what the current
 	// subscription's config says after the overrides, refreshed with the
@@ -356,6 +361,7 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 		refreshWake: make(chan struct{}, 1),
 		watchWake:   make(chan struct{}, 1),
 	}
+	s.pauses = ipquality.NewPauses(func() time.Time { return s.d.now() })
 	s.vault.Store(vault)
 	nw.clock = func() time.Time { return s.d.now() }
 	s.alog, _ = applog.Open(o.LogDir) // a failure keeps the log in memory only

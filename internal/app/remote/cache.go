@@ -257,6 +257,8 @@ var actionTopics = map[string][]app.Topic{
 	"ProbeExit":            {app.TopicExits, app.TopicProbe},
 	"ProbeIP":              {app.TopicProbe},
 	"ProbeUnlock":          {app.TopicProbe},
+	"ProbeAll":             {app.TopicProbe, app.TopicNet},
+	"StopProbe":            {app.TopicProbe, app.TopicNet},
 	"UpdateGeoData":        {app.TopicSettings},
 	"ResetTrafficStats":    {app.TopicStats},
 	"SaveCustomRule":       {app.TopicRules, app.TopicStatus},

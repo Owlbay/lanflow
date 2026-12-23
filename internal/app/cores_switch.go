@@ -139,6 +139,7 @@ func (s *Service) switchCore(target, desiredPath, version string) error {
 	// 2. Stop the old core. The system proxy and DNS are left as they are.
 	s.updateCoreDL(func(dl *model.CoreDownload) { dl.Phase = phaseInstall })
 	if wasRunning {
+		s.endProbeRuns()
 		s.stopStreams()
 		drainCtx, drainCancel := context.WithTimeout(ctx, s.drainTotalTimeout(false))
 		s.drainConnectionsLocked(drainCtx, false)

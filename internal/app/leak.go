@@ -68,16 +68,33 @@ func (s *Service) RunLeakCheck() error { return s.RunLeakCheckWith("") }
 // RunLeakCheckWith is RunLeakCheck with the user's domain (may be "")
 // added to the DNS comparison.
 func (s *Service) RunLeakCheckWith(domain string) error {
+	ctx, cancel := s.svcCtx(leakTimeout)
+	defer cancel()
+	return s.leakCheck(ctx, domain, nil)
+}
+
+// leakCheck is the check for RunLeakCheckWith and, with run set, for a
+// ProbeAll. Ending that run ends the check too (endLeakLocked): the
+// previous result stays and what this one still finds is dropped.
+func (s *Service) leakCheck(ctx context.Context, domain string, run *probeRun) error {
 	if !s.running() {
 		return errCoreNotRunning
 	}
 	s.mu.Lock()
+	if run != nil && !s.state.probe.runs[run] {
+		s.mu.Unlock()
+		return nil
+	}
 	if s.state.leak.Checking {
 		s.mu.Unlock()
 		return errLeakBusy
 	}
+	s.state.leakGen++
+	gen := s.state.leakGen
+	if run != nil {
+		run.leakGen = gen
+	}
 	s.state.leak.Checking = true
-	s.state.leak.Error = ""
 	st := s.state.st
 	port := s.state.settings.MixedPort
 	netInfo := s.state.net
@@ -95,8 +112,6 @@ func (s *Service) RunLeakCheckWith(domain string) error {
 	s.mu.Unlock()
 	s.em.emit(TopicNet)
 
-	ctx, cancel := s.svcCtx(leakTimeout)
-	defer cancel()
 	var items []model.LeakItem
 	if st.Mode == model.ModeDirect {
 		skip := i18n.T("直连模式下所有流量都不经过代理，无需检查。切换到规则或全局模式后再检查。")
@@ -113,10 +128,26 @@ func (s *Service) RunLeakCheckWith(domain string) error {
 	}
 
 	s.mu.Lock()
-	s.state.leak = model.LeakResult{Items: items, CheckedAt: s.d.now()}
+	live := s.state.leakGen == gen
+	if live {
+		s.state.leak = model.LeakResult{Items: items, CheckedAt: s.d.now()}
+	}
 	s.mu.Unlock()
-	s.em.emit(TopicNet)
+	if live {
+		s.em.emit(TopicNet)
+	}
 	return nil
+}
+
+// endLeakLocked voids the check numbered gen and reports whether it was
+// still going; call with mu held.
+func (s *Service) endLeakLocked(gen uint64) bool {
+	if gen == 0 || s.state.leakGen != gen || !s.state.leak.Checking {
+		return false
+	}
+	s.state.leakGen++
+	s.state.leak.Checking = false
+	return true
 }
 
 // runLeakChecks runs the probes concurrently (each has its own network

@@ -59,13 +59,13 @@ func TestIPTab(t *testing.T) {
 			t.Errorf("missing %q: %q", s, tt.Texts())
 		}
 	}
-	if tt.HasText("来源 ip-api.com") {
+	if tt.HasText("来源 IPQuery") {
 		t.Fatal("no online source before 在线检测")
 	}
 	if err := tt.Click("在线检测"); err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"来源 ip-api.com", "来源 ippure.com", "42 / 100", "代理 / VPN", "广播 IP", "ippure.com 判定"} {
+	for _, s := range []string{"来源 IPQuery", "来源 ippure.com", "42 / 100", "代理 / VPN", "广播 IP", "ippure.com 判定"} {
 		if !tt.HasText(s) {
 			t.Errorf("missing %q: %q", s, tt.Texts())
 		}

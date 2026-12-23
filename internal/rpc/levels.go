@@ -126,6 +126,8 @@ var methodLevels = map[string]Level{
 	"Probe":        LevelRead,
 	"ProbeIP":      LevelRead,
 	"ProbeUnlock":  LevelRead,
+	"ProbeAll":     LevelUI,
+	"StopProbe":    LevelUI,
 
 	// ---- settings ----
 	"EffectiveDNS":     LevelRead,

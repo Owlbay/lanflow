@@ -29,17 +29,21 @@ import (
 // ---- controller ----
 
 type fakeCtrl struct {
-	mu         sync.Mutex
-	proxies    map[string]controller.Proxy
-	conns      controller.Connections
-	rules      []controller.Rule
-	provs      map[string]controller.RuleProvider
-	patches    []controller.ConfigPatch
-	selected   [][2]string
-	unfixed    []string
-	unfixErr   error
-	reloads    int
-	reloadFn   func(path string) error
+	mu       sync.Mutex
+	proxies  map[string]controller.Proxy
+	conns    controller.Connections
+	rules    []controller.Rule
+	provs    map[string]controller.RuleProvider
+	patches  []controller.ConfigPatch
+	selected [][2]string
+	unfixed  []string
+	unfixErr error
+	reloads  int
+	reloadFn func(path string) error
+	// Set through hook; each runs in the middle of its call.
+	selectFn   func(ctx context.Context, group string) error
+	patchFn    func() error
+	closeAllFn func() error
 	version    string
 	configs    controller.Configs
 	configsErr error
@@ -79,6 +83,9 @@ func newFakeCtrl() *fakeCtrl {
 	}
 }
 
+// hook sets the hooks of f while the service runs.
+func (f *fakeCtrl) hook(fn func(f *fakeCtrl)) { f.mu.Lock(); fn(f); f.mu.Unlock() }
+
 func (f *fakeCtrl) Version(context.Context) (string, error) { return f.version, nil }
 func (f *fakeCtrl) Configs(context.Context) (controller.Configs, error) {
 	f.mu.Lock()
@@ -87,8 +94,12 @@ func (f *fakeCtrl) Configs(context.Context) (controller.Configs, error) {
 }
 func (f *fakeCtrl) PatchConfigs(_ context.Context, p controller.ConfigPatch) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.patches = append(f.patches, p)
+	fn := f.patchFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn()
+	}
 	return nil
 }
 func (f *fakeCtrl) ReloadConfig(_ context.Context, path string) error {
@@ -135,7 +146,15 @@ func (f *fakeCtrl) Proxies(context.Context) (map[string]controller.Proxy, error)
 	}
 	return out, nil
 }
-func (f *fakeCtrl) SelectProxy(_ context.Context, group, name string) error {
+func (f *fakeCtrl) SelectProxy(ctx context.Context, group, name string) error {
+	f.mu.Lock()
+	fn := f.selectFn
+	f.mu.Unlock()
+	if fn != nil {
+		if err := fn(ctx, group); err != nil {
+			return err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.selected = append(f.selected, [2]string{group, name})
@@ -230,7 +249,15 @@ func (f *fakeCtrl) CloseConnection(_ context.Context, id string) error {
 	f.closedIDs = append(f.closedIDs, id)
 	return nil
 }
-func (f *fakeCtrl) CloseAllConnections(context.Context) error { return nil }
+func (f *fakeCtrl) CloseAllConnections(context.Context) error {
+	f.mu.Lock()
+	fn := f.closeAllFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn()
+	}
+	return nil
+}
 func (f *fakeCtrl) DNSQuery(context.Context, string, string) (controller.DNSResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -582,6 +609,9 @@ type fakeLoc struct {
 	recorded []string // nodes passed to Record
 	// directErr, when set, decides whether Direct fails (public IP retry tests).
 	directErr func() error
+	// known is what Lookup answers by address; recordErr is Record's.
+	known     map[string]model.EndpointInfo
+	recordErr error
 }
 
 func (l *fakeLoc) Guess(node string) model.ExitInfo {
@@ -605,7 +635,7 @@ func (l *fakeLoc) Record(node string, tr locate.TraceResult, measuredAt time.Tim
 	l.mu.Lock()
 	l.recorded = append(l.recorded, node)
 	l.mu.Unlock()
-	return model.ExitInfo{Node: node, Source: model.LocateProbe, Exit: model.EndpointInfo{IP: tr.IP}, Colo: tr.Colo, MeasuredAt: measuredAt}, nil
+	return model.ExitInfo{Node: node, Source: model.LocateProbe, Exit: model.EndpointInfo{IP: tr.IP}, Colo: tr.Colo, MeasuredAt: measuredAt}, l.recordErr
 }
 func (l *fakeLoc) Direct(context.Context) (model.EndpointInfo, error) {
 	if l.directErr != nil {
@@ -620,7 +650,13 @@ func (l *fakeLoc) Analyze(info *model.ExitInfo, entryIP string, hops int) {
 	info.ChainHops = hops
 	info.Path = model.PathDirect
 }
-func (l *fakeLoc) Lookup(ip string) model.EndpointInfo { return model.EndpointInfo{IP: ip} }
+func (l *fakeLoc) Lookup(ip string) model.EndpointInfo {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	info := l.known[ip]
+	info.IP = ip
+	return info
+}
 
 // ---- profile store ----
 

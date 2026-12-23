@@ -300,15 +300,18 @@ func init() {
 			"无法启动 PAC 服务：%v": "Cannot start the PAC server: %v",
 
 			// internal/app/probe.go
-			"这个出口正在检测中，请稍候。":                      "This exit is being checked. Please wait.",
-			"请选择要检测的出口。":                          "Choose an exit to check.",
-			"切换探测节点「%s」失败：%v":                     "Failed to switch the probe node to \"%s\": %v",
-			"找不到节点「%s」":                           "Node \"%s\" not found",
-			"「%s」是代理组，请选择具体节点":                    "\"%s\" is a proxy group; choose a node",
-			"数据库归属 %s，Cloudflare 判定 %s，一致（本地推断）":  "Database: %s, Cloudflare: %s; they agree (local inference)",
-			"数据库归属 %s，Cloudflare 判定 %s，不一致（本地推断）": "Database: %s, Cloudflare: %s; they differ (local inference)",
-			"%s 判定":       "Reported by %s",
-			"响应中没有 ip 字段": "The response has no ip field",
+			"这个出口正在检测中，请稍候。":        "This exit is being checked. Please wait.",
+			"请选择要检测的出口。":            "Choose an exit to check.",
+			"切换探测节点「%s」失败：%v":       "Failed to switch the probe node to \"%s\": %v",
+			"找不到节点「%s」":             "Node \"%s\" not found",
+			"「%s」是代理组，请选择具体节点":      "\"%s\" is a proxy group; choose a node",
+			"已有一轮检测正在进行，请等它完成或先停止。": "A check is in progress. Wait for it to finish or stop it first.",
+			"出口不可用":                 "Exit unavailable",
+			"没有取得出口地址：%s":           "No exit address was obtained: %s",
+			"拒绝访问":                  "Access refused",
+			"返回的内容无效":               "The answer is not valid",
+			"多次失败，暂停中":              "Paused after repeated failures",
+			"%s 判定":                 "Reported by %s",
 
 			// internal/app/proxies.go
 			"内核未启动。请先启动内核。":              "The core is not running. Start it first.",

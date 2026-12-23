@@ -308,6 +308,9 @@ func settingsPatch(old, in model.Settings) (patch controller.ConfigPatch, ok boo
 // applySettingsHot patches the running core with the hot-patchable
 // changes and updates Status; opMu must be held.
 func (s *Service) applySettingsHot(old, in model.Settings) error {
+	if in.Mode != old.Mode {
+		s.endProbeRuns()
+	}
 	if patch, ok := settingsPatch(old, in); ok {
 		ctx, cancel := s.svcCtx(ctrlTimeout)
 		err := s.d.ctrl.PatchConfigs(ctx, patch)
@@ -323,6 +326,9 @@ func (s *Service) applySettingsHot(old, in model.Settings) error {
 	s.mu.Lock()
 	s.state.st.Mode, s.state.st.MixedPort, s.state.st.AllowLAN = in.Mode, in.MixedPort, in.AllowLAN
 	s.mu.Unlock()
+	if in.Mode != old.Mode {
+		s.endProbeRuns() // those that began since: they checked the old mode
+	}
 	s.em.emit(TopicStatus)
 	return nil
 }

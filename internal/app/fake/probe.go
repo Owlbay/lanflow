@@ -19,6 +19,9 @@ func (f *Fake) Probe() model.ProbeState {
 	defer f.mu.Unlock()
 	out := model.ProbeState{IP: map[string]model.IPReport{}, Unlock: map[string]model.UnlockReport{}}
 	for k, v := range f.probe.IP {
+		v.Addresses = append([]model.ExitAddress(nil), v.Addresses...)
+		v.Sources = append([]model.SourceFact(nil), v.Sources...)
+		v.SameExit = append([]string(nil), v.SameExit...)
 		v.Risk = append([]model.RiskInfo(nil), v.Risk...)
 		v.SourceNames = append([]string(nil), v.SourceNames...)
 		out.IP[k] = v
@@ -27,6 +30,7 @@ func (f *Fake) Probe() model.ProbeState {
 		v.Results = append([]model.UnlockResult(nil), v.Results...)
 		out.Unlock[k] = v
 	}
+	out.Run = f.probe.Run
 	return out
 }
 
@@ -39,11 +43,15 @@ func (f *Fake) probeTarget(target string) error {
 	if target != model.ProbeDirect && f.st.Core != model.CoreRunning {
 		return i18n.Error("内核未启动。请先启动内核。")
 	}
+	f.probeMapsLocked()
+	return nil
+}
+
+func (f *Fake) probeMapsLocked() {
 	if f.probe.IP == nil {
 		f.probe.IP = map[string]model.IPReport{}
 		f.probe.Unlock = map[string]model.UnlockReport{}
 	}
-	return nil
 }
 
 // ProbeIP fills a sample report: the direct connection is a residential
@@ -57,15 +65,24 @@ func (f *Fake) ProbeIP(target string, online bool) error {
 	f.mu.Unlock()
 	f.emit(app.TopicProbe)
 	f.wait()
+	f.mu.Lock()
+	f.probe.IP[target] = sampleReport(target, ProbeOneAddress, f.set.Probe, online)
+	f.mu.Unlock()
+	f.emit(app.TopicProbe)
+	return nil
+}
+
+// legacyReport fills the single-address fields the page reads until it
+// shows Addresses.
+func legacyReport(target string, online bool) model.IPReport {
 	rep := model.IPReport{Target: target, SourceNames: []string{"Cloudflare trace", "GeoLite2-ASN / GeoIP"}, CheckedAt: time.Now()}
 	if target == model.ProbeDirect {
-		you := f.You()
+		you := (*Fake)(nil).You()
 		rep.IP, rep.Place, rep.ASN, rep.Org = you.IP, you.Place, you.ASN, you.ISP
 		rep.Kind, rep.Native, rep.DBCountry = model.IPKindResidential, model.NativeYes, "CN"
-		rep.NativeWhy = i18n.Tf("数据库归属 %s，Cloudflare 判定 %s，一致（本地推断）", "CN", "CN")
 		if online {
 			rep.Risk = []model.RiskInfo{
-				{Source: "ip-api.com", HasFlags: true, RegionOfBlock: "CN"},
+				{Source: model.SourceIPQuery, HasFlags: true, RegionOfBlock: "CN"},
 				{Source: "ippure.com", HasScore: true, Score: 8, Residential: true, HasBroadcast: true, RegionOfBlock: "CN"},
 			}
 		}
@@ -76,11 +93,10 @@ func (f *Fake) ProbeIP(target string, online bool) error {
 		rep.DBCountry = "US"
 		if x.Place != nil {
 			rep.Native = model.NativeBroadcast
-			rep.NativeWhy = i18n.Tf("数据库归属 %s，Cloudflare 判定 %s，不一致（本地推断）", "US", x.Place.Country)
 		}
 		if online {
 			rep.Risk = []model.RiskInfo{
-				{Source: "ip-api.com", HasFlags: true, Hosting: true, Proxy: strings.HasPrefix(target, "美国"), RegionOfBlock: "US"},
+				{Source: model.SourceIPQuery, HasFlags: true, Hosting: true, Proxy: strings.HasPrefix(target, "美国"), RegionOfBlock: "US"},
 				{Source: "ippure.com", HasScore: true, Score: 42, HasBroadcast: true, Broadcast: true, RegionOfBlock: "US"},
 			}
 			rep.NativeWhy = i18n.Tf("%s 判定", "ippure.com")
@@ -91,11 +107,7 @@ func (f *Fake) ProbeIP(target string, online bool) error {
 			rep.SourceNames = append(rep.SourceNames, r.Source)
 		}
 	}
-	f.mu.Lock()
-	f.probe.IP[target] = rep
-	f.mu.Unlock()
-	f.emit(app.TopicProbe)
-	return nil
+	return rep
 }
 
 // fakeUnlock is the sample verdict table for an exit in country cc.
@@ -129,13 +141,7 @@ func (f *Fake) ProbeUnlock(target string) error {
 	if err := f.probeTarget(target); err != nil {
 		return err
 	}
-	cc := "CN"
-	if target != model.ProbeDirect {
-		if x := exitOf(target); x.Place != nil {
-			cc = x.Place.Country
-		}
-	}
-	results := fakeUnlock(cc)
+	results := fakeUnlock(sampleCountry(target))
 	pending := make([]model.UnlockResult, len(results))
 	for i, r := range results {
 		pending[i] = model.UnlockResult{Service: r.Service, Status: model.UnlockPending}

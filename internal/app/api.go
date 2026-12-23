@@ -226,14 +226,23 @@ type API interface {
 	RunLeakCheckWith(domain string) error
 
 	// ---- 检测 page (probe.go) ----
-	// Probe is a cheap read of the 检测 page state: the IP 纯净度 and
-	// 解锁检测 reports by target (a node name or model.ProbeDirect)
-	// (TopicProbe).
+	// Probe is a cheap read of the 检测 page state: the 出口 IP and 服务解锁
+	// reports by target (a node name or model.ProbeDirect) and the run in
+	// progress (TopicProbe).
 	Probe() model.ProbeState
+	// ProbeAll runs the leak check, the 出口 IP and the 服务解锁 of target in
+	// one go and returns at once; one at a time. leakDomain may be "" (see
+	// RunLeakCheckWith); the leak check is left out while the core is
+	// stopped. Results land in Probe() and LeakCheck().
+	ProbeAll(target, leakDomain string) error
+	// StopProbe ends the ProbeAll in progress, keeping what it has found;
+	// without one it does nothing.
+	StopProbe() error
 	// ProbeIP measures target's exit in the background (Cloudflare trace +
-	// bundled databases); with online it also asks the free, keyless
-	// ip-api.com and ippure.com through the same exit. Returns at once; the
-	// report lands in Probe().IP[target].
+	// bundled databases); with online it also asks IPQuery and IPPure through
+	// the same exit, except those turned off in Settings().Probe, and ipify
+	// when Cloudflare does not answer. Returns at once; the report lands in
+	// Probe().IP[target].
 	ProbeIP(target string, online bool) error
 	// ProbeUnlock runs the service unlock checks through target in the
 	// background; results arrive one by one in Probe().Unlock[target].

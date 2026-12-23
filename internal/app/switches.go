@@ -451,6 +451,9 @@ func (s *Service) SetMode(m model.Mode) (err error) {
 		old = set.Mode
 		set.Mode = m
 	})
+	if m != old {
+		s.endProbeRuns()
+	}
 	if s.running() {
 		mode := string(m)
 		ctx, cancel := s.svcCtx(ctrlTimeout)
@@ -471,6 +474,9 @@ func (s *Service) SetMode(m model.Mode) (err error) {
 	s.mu.Lock()
 	s.state.st.Mode = m
 	s.mu.Unlock()
+	if m != old {
+		s.endProbeRuns() // those that began since: they checked the old mode
+	}
 	s.em.emit(TopicStatus, TopicSettings)
 	s.rebuildRoutes()
 	s.pushAndroidNotification(true)
