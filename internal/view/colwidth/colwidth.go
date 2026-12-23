@@ -138,9 +138,14 @@ func Shrink(c *ui.Context, cols []ui.TableColumn, room float32, ids ...string) [
 // font family at size, rounded up, with pad added: for a column of
 // labels that must line up without a table.
 func Text(c *ui.Context, family string, size, pad float32, texts ...string) float32 {
+	return Weighted(c, family, size, 0, pad, texts...)
+}
+
+// Weighted is Text for labels drawn in the font weight given.
+func Weighted(c *ui.Context, family string, size float32, weight int, pad float32, texts ...string) float32 {
 	var widest float32
 	for _, s := range texts {
-		if w := measureCached(c, s, family, size, 0, false); w > widest {
+		if w := measureCached(c, s, family, size, weight, false); w > widest {
 			widest = w
 		}
 	}

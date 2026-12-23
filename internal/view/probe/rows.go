@@ -12,6 +12,7 @@ import (
 	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/colwidth"
 	"lanflow/internal/view/env"
 )
 
@@ -155,8 +156,19 @@ const (
 	detailIndent  = 50 // where a row's name starts: 12 + chevron 12 + 8 + dotSlot + 8
 )
 
-// nameWidth is the column of the rows' names: the English ones are longer.
-func nameWidth() float32 { return byLang(112, 136) }
+// nameWidth is the column of the names of the rows of gs, wide enough for the
+// widest: the font of Linux is larger and wider than that of macOS.
+func nameWidth(c *ui.Context, gs []group) float32 {
+	var names []string
+	for _, g := range gs {
+		for _, r := range g.rows {
+			if !r.block { // an address, over the columns
+				names = append(names, r.name)
+			}
+		}
+	}
+	return max(byLang(112, 136), colwidth.Weighted(c, "", 13, 500, 0, names...))
+}
 
 func byLang(zh, en float32) float32 {
 	if i18n.Lang() == i18n.EN {
@@ -286,7 +298,7 @@ func (p *Page) drawRow(c *ui.Context, t *ui.Theme, r row, focus bool) {
 			return
 		}
 		p.drawState(c, r)
-		ui.Text(c, r.name).FontSize(13).FontWeight(500).SingleLine().Width(nameWidth()).Shrink(0)
+		ui.Text(c, r.name).FontSize(13).FontWeight(500).SingleLine().Width(p.nameW).Shrink(0)
 		if r.word != "" {
 			ui.Text(c, r.word).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
 		}
@@ -330,7 +342,7 @@ func (p *Page) drawRow(c *ui.Context, t *ui.Theme, r row, focus bool) {
 						ui.TextInput(c.Key("leakdomain"), &p.leakDomain).Placeholder(i18n.T("附加对比的域名（可选）")).Label(i18n.T("附加对比的域名（可选）")).
 							Font("monospace").Width(260).Tooltip(i18n.T("下次检测时与其他域名一起对比三路解析结果"))
 					}
-					drawDetail(c, t, r, nameWidth())
+					drawDetail(c, t, r, p.nameW)
 					for _, l := range r.links {
 						b := env.LinkText(c, l.text, l.label).FontSize(12).AlignSelf(ui.Start)
 						if l.danger {
@@ -381,7 +393,7 @@ func (p *Page) drawService(c *ui.Context, t *ui.Theme, r row) {
 		cell := func(s string, w float32) ui.Element {
 			return ui.Text(c, s).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine().Width(w).Shrink(0)
 		}
-		ui.Text(c, r.name).FontSize(13).FontWeight(500).SingleLine().Width(nameWidth()).Shrink(0)
+		ui.Text(c, r.name).FontSize(13).FontWeight(500).SingleLine().Width(p.nameW).Shrink(0).Tooltip(r.name)
 		if r.hint {
 			ui.Text(c, r.word).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
 			ui.Text(c, r.text).FontSize(12).TextColor(t.TextMuted).Grow(1).Shrink(1).SingleLine().Tooltip(r.text)

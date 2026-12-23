@@ -49,6 +49,8 @@ type Page struct {
 	// last: see passFocus.
 	acting, acted string
 
+	nameW float32 // the column of the lines' names in this frame: see nameWidth
+
 	settings bool // the dialog 检测设置 is open
 	saving   bool // a change of 检测设置 is being saved
 
@@ -296,6 +298,8 @@ func (p *Page) View(c *ui.Context) {
 		return
 	}
 	p.acted, p.acting = p.acting, ""
+	groups := s.groups()
+	p.nameW = nameWidth(c, groups)
 	ui.Column(c).Fill().Children(func() {
 		e.Kit.Header(c, i18n.T("检测"), "", func() {
 			ui.Text(c, i18n.T("出口")).FontSize(12).TextColor(t.TextMuted)
@@ -318,7 +322,7 @@ func (p *Page) View(c *ui.Context) {
 			ui.Column(c).Shrink(1).MinHeight(0).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Role(ui.RoleGroup).Label(i18n.T("检测结果")).Children(func() {
 				ui.Scroll(c.Key("results")).Shrink(1).MinHeight(0).Children(func() {
 					ui.Column(c).Children(func() {
-						for i, g := range s.groups() {
+						for i, g := range groups {
 							p.drawGroup(c, t, s, g, i == 0)
 						}
 					})

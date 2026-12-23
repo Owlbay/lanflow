@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
 
@@ -387,6 +388,57 @@ func TestKeepsExitWithoutNodes(t *testing.T) {
 			if got := p.read().target; got != node {
 				t.Errorf("stopped %v, manual %v: the page is on %q", stopped, manual, got)
 			}
+		}
+	}
+}
+
+// The column of the names is as wide as the widest of them in the font at
+// hand, the same for every line, and a service's name has a tooltip.
+func TestNamesWhole(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		i18n.SetLang(lang)
+		api := fake.NewInstant()
+		set := api.Settings()
+		set.Language, set.Probe.MoreServices = lang, true
+		if err := api.SaveSettings(set); err != nil {
+			t.Fatal(err)
+		}
+		e, _ := testEnv(api)
+		p := New(e)
+		need := map[string]float32{}
+		tt := ui.NewTester(func(c *ui.Context) {
+			th := *c.Theme()
+			th.Font = "monospace" // wider than the system's font everywhere
+			c.SetTheme(&th)
+			for _, g := range p.read().groups() {
+				for _, r := range g.rows {
+					w, _ := c.MeasureText(0, ui.Span{Text: r.name, Size: 13, Weight: 500})
+					need[r.name] = w
+				}
+			}
+			p.View(c)
+		}, 1000-200, 2400)
+		api.ShowProbe(node, fake.ProbeOneAddress)
+		tt.Frame()
+		if len(need) != 4+9+10+8+2 {
+			t.Fatalf("%s: %d names", lang, len(need))
+		}
+		var column float32
+		for name, w := range need {
+			r, ok := tt.Find(name)
+			if !ok || r.W < w-0.5 {
+				t.Errorf("%s: %q is cut: %v %v wide, needs %v", lang, name, ok, r.W, w)
+			}
+			if column == 0 {
+				column = r.W
+			}
+			if r.W != column {
+				t.Errorf("%s: %q is %v wide, others %v", lang, name, r.W, column)
+			}
+		}
+		if a, ok := tt.Access("YouTube Premium"); !ok || a.Description != "YouTube Premium" {
+			t.Errorf("%s: no tooltip: %v %+v", lang, ok, a)
 		}
 	}
 }

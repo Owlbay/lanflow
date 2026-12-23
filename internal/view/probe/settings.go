@@ -127,7 +127,7 @@ func (p *Page) listStates(c *ui.Context, t *ui.Theme, lists []model.ProbeList, g
 	if len(r.detail) == 0 {
 		return
 	}
-	pad, keyW := float32(12), nameWidth()
+	pad, keyW := float32(12), p.nameW
 	if env.PhoneUI && p.e.Phone {
 		pad, keyW = 14, phoneKeyWidth
 	}

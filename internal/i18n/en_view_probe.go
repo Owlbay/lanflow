@@ -204,7 +204,7 @@ func init() {
 			"%d 个 IPv6 地址|one": "%d IPv6 address",
 			"%d 个网络环境共 %s":     "%[2]s across %[1]d networks",
 			"至少 %d 个网络环境共 %s":  "%[2]s across at least %[1]d networks",
-			"其中 %d 次网络环境未知，无法判断是否变化": "network unknown for %d, so inconclusive",
+			"其中 %d 次网络环境未知，无法判断是否变化": "network unknown for %d, inconclusive",
 			"其中 %d 次网络环境未知，未参与比较":    "network unknown for %d, not compared",
 			"%d 个网络环境":   "%d networks",
 			"%d 次网络环境未知": "network unknown for %d",
