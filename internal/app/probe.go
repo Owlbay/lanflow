@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -159,9 +160,23 @@ func (p *probeState) compare(rep *model.IPReport) {
 		}
 	}
 	slices.Sort(rep.SameExit)
-	if direct := p.addrs[model.ProbeDirect]; len(direct) > 0 && rep.Target != model.ProbeDirect {
-		rep.DirectSame = new(slices.Contains(direct, ip))
+	if rep.Target != model.ProbeDirect {
+		rep.DirectSame = sameAsDirect(p.addrs[model.ProbeDirect], ip)
 	}
+}
+
+// sameAsDirect says whether ip is among the addresses the direct connection
+// was seen from; nil when none of those is of ip's family, since the one to
+// compare with was not obtained then.
+func sameAsDirect(direct []string, ip string) *bool {
+	if slices.Contains(direct, ip) {
+		return new(true)
+	}
+	v6 := strings.Contains(ip, ":")
+	if slices.ContainsFunc(direct, func(d string) bool { return strings.Contains(d, ":") == v6 }) {
+		return new(false)
+	}
+	return nil
 }
 
 // checkTarget validates a probe target against the running core.

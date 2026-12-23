@@ -588,6 +588,35 @@ func TestProbeComparesExits(t *testing.T) {
 	}
 }
 
+// The primary address differs from the direct one only when the direct
+// connection was seen from an address of the same family: one that was not
+// obtained proves nothing.
+func TestProbeDirectSameFamily(t *testing.T) {
+	const v6, v6b = "2606:54c0:7680:8::2a:4", "2606:54c0:7680:8::2a:5"
+	for _, c := range []struct {
+		name   string
+		direct []string
+		ip     string
+		want   *bool
+	}{
+		{"the same", []string{ipA}, ipA, new(true)},
+		{"the same, not the first", []string{v6, ipA}, ipA, new(true)},
+		{"another of the family", []string{ipB}, ipA, new(false)},
+		{"another of the family, not the first", []string{v6, ipB}, ipA, new(false)},
+		{"another IPv6", []string{v6b, ipA}, v6, new(false)},
+		{"no IPv4 seen", []string{v6}, ipA, nil},
+		{"no IPv6 seen", []string{ipA}, v6, nil},
+		{"not checked", nil, ipA, nil},
+	} {
+		p := probeState{addrs: map[string][]string{model.ProbeDirect: c.direct}}
+		rep := model.IPReport{Target: node, Addresses: []model.ExitAddress{{IP: c.ip}}}
+		p.compare(&rep)
+		if got := rep.DirectSame; (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
+			t.Errorf("%s: direct %q, exit %s: got %v", c.name, c.direct, c.ip, got)
+		}
+	}
+}
+
 // The direct address belongs to the network it was measured in: after a
 // change or a wake there is nothing to compare with until the direct
 // connection is checked again and answers.

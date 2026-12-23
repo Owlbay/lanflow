@@ -172,7 +172,8 @@ type IPReport struct {
 	SameExit     []string      // other nodes checked since the program started with the same primary address
 	// DirectSame says whether the primary address equals the direct one;
 	// nil = the direct connection has not been checked in this network (a
-	// network change or a wake clears it), or this is the direct connection.
+	// network change or a wake clears it), it was not seen from an address
+	// of the same family, or this is the direct connection.
 	DirectSame     *bool
 	PathNote       string // locate.Analyze's remark about the path, "" when there is none
 	Valid, Planned int    // completeness: pieces of evidence obtained / planned; Planned 0 = not shown
