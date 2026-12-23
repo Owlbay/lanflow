@@ -72,9 +72,6 @@ func (p *Page) aggLeft(c *ui.Context, subs []model.Subscription) {
 			c.Invalidate()
 		}).Label(i18n.T("模式"))
 	}, func() {
-		if d.err != "" {
-			k.Banner(c, "error", d.err, nil)
-		}
 		if d.mode == aggModeQuick {
 			p.aggSourceCards(c, subs)
 			p.aggTemplatePicker(c)
@@ -101,6 +98,7 @@ func (p *Page) aggLeft(c *ui.Context, subs []model.Subscription) {
 		p.aggSection(c, "base", "doc", i18n.T("基础和 DNS 配置"), "YAML", func() { p.aggBase(c) })
 		p.aggSection(c, "settings", "settings", i18n.T("订阅设置"), "", func() { p.aggSettings(c) })
 	}, func() {
+		p.aggError(c)
 		if aggButton(c, "bolt", i18n.T("生成配置"), d.previewing || d.saving, d.previewing).Clicked() {
 			p.previewAggregate()
 		}
@@ -108,6 +106,14 @@ func (p *Page) aggLeft(c *ui.Context, subs []model.Subscription) {
 			d.dlg.openSaveTpl(d.name)
 		}
 	})
+}
+
+// aggError says, over a column's buttons, what keeps the form from being built
+// or saved: outside the scrolling body, to be seen wherever that is.
+func (p *Page) aggError(c *ui.Context) {
+	if err := p.agg.err; err != "" {
+		ui.Scroll(c.Key("agg-err")).FillWidth().MaxHeight(140).Shrink(0).Children(func() { p.e.Kit.Banner(c, "error", err, nil) })
+	}
 }
 
 // aggSection draws a collapsible section of the advanced mode: a chevron,

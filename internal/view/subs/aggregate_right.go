@@ -31,11 +31,8 @@ func (p *Page) aggRight(c *ui.Context, subs []model.Subscription, two bool) {
 			c.Invalidate()
 		}).Label(i18n.T("预览方式"))
 	}, func() { p.aggPreview(c, subs, !two) }, func() {
-		// What keeps the form from being saved is said by the generator,
-		// which a narrow window does not show next to this button. It is
-		// outside the scrolling body, to be seen wherever that is.
-		if !two && d.err != "" {
-			ui.Scroll(c.Key("agg-err-r")).FillWidth().MaxHeight(140).Shrink(0).Children(func() { k.Banner(c, "error", d.err, nil) })
+		if !two { // else the generator beside it says it
+			p.aggError(c)
 		}
 		label := i18n.T("导入澜流")
 		if d.id != "" {

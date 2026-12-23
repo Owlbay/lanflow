@@ -990,3 +990,40 @@ func TestAggregateDeleteUndo(t *testing.T) {
 		t.Fatalf("done: listed %d, stored %d", len(p.myTemplates()), stored())
 	}
 }
+
+// TestAggregateErrorStays: beside the preview, too, why the form was not saved
+// shows wherever the form is scrolled, once.
+func TestAggregateErrorStays(t *testing.T) {
+	const w, h = 1200, 700
+	e, _ := testEnv(failingAPI{fake.NewInstant()})
+	p := NewAggregates(e)
+	tt := ui.NewTester(envtest.Themed(env.FormDesktop, p.View), w, h)
+	p.openAggregate(nil)
+	tt.Frame()
+	p.agg.sources[2].links = "trojan://pw@tw.example.com:443#台湾"
+	top, ok := tt.Find("#1")
+	if !ok {
+		t.Fatalf("no form: %q", tt.Texts())
+	}
+	tt.Scroll(200, 400, 0, 5000)
+	tt.Frame()
+	tt.Frame()
+	if now, _ := tt.Find("#1"); now.Y >= top.Y {
+		t.Fatalf("the form did not scroll: %+v from %+v", now, top)
+	}
+	if err := tt.Click("导入澜流"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	shown := 0
+	for _, s := range tt.Texts() {
+		if s == "写入配置失败" {
+			shown++
+		}
+	}
+	r, _ := tt.Find("写入配置失败")
+	if p.agg.err != "写入配置失败" || shown != 1 || r.H <= 0 || r.Y < 0 || r.Y+r.H > h {
+		t.Fatalf("%q shows %d times, at %+v", p.agg.err, shown, r)
+	}
+}
