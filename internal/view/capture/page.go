@@ -351,9 +351,15 @@ func (p *Page) tools(c *ui.Context, st model.CaptureStatus) {
 	if bsRunning {
 		bsLabel = i18n.T("搜索中…")
 	}
-	ui.Button(c, bsLabel).Disabled(!st.Enabled || qNorm == "" || bsRunning).
-		Tooltip(i18n.T("在后台扫描请求/响应头、已解码正文和 WebSocket 文本消息")).
-		OnClick(func() { p.startBodySearch(p.query) })
+	canSearchBody := st.Enabled && qNorm != "" && !bsRunning
+	// A narrow window keeps 搜正文 in 更多, so that the header's status
+	// text shows whole (docs/design.md §4).
+	wide := env.TwoColumns(c)
+	if wide {
+		ui.Button(c, bsLabel).Disabled(!canSearchBody).
+			Tooltip(i18n.T("在后台扫描请求/响应头、已解码正文和 WebSocket 文本消息")).
+			OnClick(func() { p.startBodySearch(p.query) })
+	}
 	rec := !st.Settings.NoRecord
 	recLabel, recTip := i18n.T("暂停记录"), i18n.T("暂停后不再跟踪连接、不再解密和保存请求，节省资源")
 	if !rec {
@@ -368,14 +374,23 @@ func (p *Page) tools(c *ui.Context, st model.CaptureStatus) {
 		}
 		ui.Button(c, i18n.T("关闭解密")).OnClick(func() { e.Run(func() error { return e.API.SetCapture(false) }, i18n.T("已关闭解密")) })
 	} else {
-		ui.PrimaryButton(c, i18n.T("开启解密")).Disabled(st.CA != model.CATrusted || (st.Domains == 0 && st.Apps == 0) || !st.Settings.Acknowledged).
+		// While editing 完成 is the primary button.
+		enable := ui.Button
+		if !p.editing {
+			enable = ui.PrimaryButton
+		}
+		enable(c, i18n.T("开启解密")).Disabled(st.CA != model.CATrusted || (st.Domains == 0 && st.Apps == 0) || !st.Settings.Acknowledged).
 			OnClick(func() { e.Run(func() error { return e.API.SetCapture(true) }, "") })
 	}
-	label := i18n.T("选择…")
+	label, button := i18n.T("选择…"), ui.Button
 	if p.editing {
 		label = i18n.T("完成")
+		if st.Settings.Acknowledged {
+			// It saves; before that the explanation's 继续 is the primary.
+			button = ui.PrimaryButton
+		}
 	}
-	ui.Button(c, label).OnClick(func() {
+	button(c, label).OnClick(func() {
 		switch {
 		case !p.editing:
 			p.loadEditor(st.Settings)
@@ -390,6 +405,9 @@ func (p *Page) tools(c *ui.Context, st model.CaptureStatus) {
 		}
 	})
 	ui.Button(c, "").Label(i18n.T("更多")).Tooltip(i18n.T("更多")).Children(func() { e.Kit.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
+		if !wide && m.Item(bsLabel).Disabled(!canSearchBody).Chosen() {
+			p.startBodySearch(p.query)
+		}
 		if m.Item(i18n.T("只看已解密")).Checked(p.onlyDec).Chosen() {
 			p.onlyDec = !p.onlyDec
 		}

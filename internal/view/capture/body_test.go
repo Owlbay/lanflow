@@ -268,6 +268,80 @@ func TestDoneSaves(t *testing.T) {
 	}
 }
 
+// TestEditorOnePrimary: the editor is saved by the header's 完成 alone:
+// no 保存 button, and 开启解密 gives up the primary color meanwhile.
+func TestEditorOnePrimary(t *testing.T) {
+	api := fake.NewInstant()
+	arg := ""
+	e, _ := testEnv(api, &arg)
+	p := New(e)
+	set := api.CaptureStatus().Settings
+	set.Acknowledged, set.Domains = true, []string{"example.com"}
+	if err := api.SaveCaptureSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.InstallCACert(); err != nil {
+		t.Fatal(err)
+	}
+	var accent ui.Color
+	tt := ui.NewTester(func(c *ui.Context) {
+		accent = c.Theme().Accent
+		p.View(c)
+	}, 1300, 2000)
+	// filled reports whether the button is drawn on the accent color.
+	filled := func(name string) bool {
+		a, ok := tt.AccessByRole(ui.RoleButton, name)
+		if !ok {
+			t.Fatalf("no button %q: %q", name, tt.Texts())
+		}
+		r, g, b, _ := tt.Image().At(int(a.Bounds.X)+4, int(a.Bounds.Y+a.Bounds.H/2)).RGBA()
+		wr, wg, wb := uint32(accent.R)*0x101, uint32(accent.G)*0x101, uint32(accent.B)*0x101
+		near := func(x, y uint32) bool { return max(x, y)-min(x, y) < 0x1000 }
+		return near(r, wr) && near(g, wg) && near(b, wb)
+	}
+	if !filled("开启解密") {
+		t.Fatal("开启解密 is not primary outside the editor")
+	}
+	if err := tt.Click("选择…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Move(0, 1999) // off 完成, which takes 选择…'s place under the pointer
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "保存"); ok {
+		t.Error("the editor still has its own 保存")
+	}
+	if filled("开启解密") || !filled("完成") {
+		t.Errorf("primary while editing: 开启解密 %v, 完成 %v", filled("开启解密"), filled("完成"))
+	}
+}
+
+// TestBodySearchInNarrowMenu: a narrow window keeps 搜正文 in 更多.
+func TestBodySearchInNarrowMenu(t *testing.T) {
+	api := fake.NewInstant()
+	if err := api.SetCapture(true); err != nil {
+		t.Fatal(err)
+	}
+	arg := ""
+	e, _ := testEnv(api, &arg)
+	p := New(e)
+	p.async = func(fn func()) { fn() }
+	p.query = "octocat"
+	tt := ui.NewTester(p.View, 1000, 700)
+	if tt.HasText("搜正文") {
+		t.Fatal("搜正文 still in the narrow header")
+	}
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("搜正文"); err != nil {
+		t.Fatalf("%v (menu %q)", err, tt.Menu())
+	}
+	tt.Frame()
+	if !tt.HasText("api.github.com") {
+		t.Fatalf("body search did not run: %q", tt.Texts())
+	}
+}
+
 // TestExportsAskOffTheBuild: the save dialog is not opened while the view
 // builds (the menu item's Chosen), but by what spawn starts.
 func TestExportsAskOffTheBuild(t *testing.T) {

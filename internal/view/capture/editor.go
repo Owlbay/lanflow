@@ -138,10 +138,6 @@ func (p *Page) editor(c *ui.Context, t *ui.Theme, st model.CaptureStatus) {
 			ui.TextInput(c.Key("ports"), &p.ports).Width(160).Placeholder(model.CaptureDefaultPorts).Label(i18n.T("端口"))
 		})
 	})
-	ui.Row(c).Gap(8).Children(func() {
-		ui.Spacer(c)
-		ui.PrimaryButton(c, i18n.T("保存")).OnClick(func() { p.save(st.Settings) })
-	})
 }
 
 // checker runs CheckCaptureTarget and lists its stages.

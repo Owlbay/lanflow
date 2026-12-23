@@ -4,6 +4,7 @@
 package conns
 
 import (
+	"math"
 	"strings"
 	"sync/atomic"
 
@@ -77,6 +78,7 @@ type Page struct {
 	colsStale *env.Stale
 	colsCache colwidth.FittedCols
 	colsRoom  float32 // the page's width cols were chosen for
+	searchW   float32 // the header search field's width (fitSearch)
 
 	// hay caches each connection's search text, lowercased, by ID
 	// (haystack); kept only while a query is typed.
@@ -257,8 +259,9 @@ func (p *Page) View(c *ui.Context) {
 		p.form.View(c, e)
 		return
 	}
-	ui.Column(c).Fill().Children(func() {
-		e.Kit.Header(c, i18n.T("连接"), subtitle, func() { p.tools(c, running, nActive) })
+	page := ui.Column(c).Fill()
+	page.Children(func() {
+		e.Kit.Header(c, i18n.T("连接"), subtitle, func() { p.tools(c, page, subtitle, running, nActive) })
 		if c.Shortcut(ui.Cmd, ui.KeyF) {
 			p.search.Focus(c)
 		}
@@ -323,15 +326,27 @@ func (p *Page) lists(st model.Status) (active, closed []model.Connection, nActiv
 	return active, closed, nActive
 }
 
-func (p *Page) tools(c *ui.Context, running bool, n int) {
+func (p *Page) tools(c *ui.Context, page ui.Element, subtitle string, running bool, n int) {
 	e := p.e
-	// The toolbar must fit beside the title at the minimum window width
-	// (docs/design.md §4), with the topology's extra controls too.
-	searchWidth := float32(130)
-	if env.TwoColumns(c) {
-		searchWidth = 180
+	// A narrow window keeps 全部断开 in the view's 「⋯」 menu, so that the
+	// header's status text shows whole (docs/design.md §4).
+	wide := env.TwoColumns(c)
+	closeAll := func() {
+		e.Confirm(i18n.Tn(n, "断开全部 %d 个连接？", n), i18n.T("应用会自动重新建立需要的连接。"), i18n.T("断开"), false, func() {
+			p.sel = ""
+			e.Run(e.API.CloseAllConnections, i18n.T("已断开全部连接"))
+		})
 	}
-	ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索连接")).Width(searchWidth).Bind(&p.search)
+	closeAllItem := func(m *ui.Menu) {
+		if wide {
+			return
+		}
+		m.Separator()
+		if m.Item(i18n.T("全部断开")).Disabled(!running || n == 0).Chosen() {
+			closeAll()
+		}
+	}
+	search := ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索连接")).MinWidth(searchMinWidth).Shrink(0).Bind(&p.search)
 	pauseLabel, icon := i18n.T("暂停"), "pause"
 	if p.paused {
 		pauseLabel, icon = i18n.T("继续"), "play"
@@ -353,6 +368,7 @@ func (p *Page) tools(c *ui.Context, running bool, n int) {
 			if m.Item(i18n.T("分端口")).Checked(p.topo.byPort).Chosen() {
 				p.topo.byPort = !p.topo.byPort
 			}
+			closeAllItem(m)
 		})
 	} else {
 		ui.Segmented(c.Key("tab"), &p.tab, i18n.T("活动"), i18n.T("已关闭")).Label(i18n.T("连接列表"))
@@ -399,15 +415,54 @@ func (p *Page) tools(c *ui.Context, running bool, n int) {
 				snapshot := append([]model.Connection(nil), p.sorted.rows...)
 				p.exportCSV(snapshot)
 			}
+			closeAllItem(m)
 		})
 	}
-	ui.Segmented(c.Key("view"), &p.view, i18n.T("列表"), i18n.T("拓扑")).Label(i18n.T("连接视图"))
-	ui.Button(c, i18n.T("全部断开")).Disabled(!running || n == 0).OnClick(func() {
-		e.Confirm(i18n.Tn(n, "断开全部 %d 个连接？", n), i18n.T("应用会自动重新建立需要的连接。"), i18n.T("断开"), false, func() {
-			p.sel = ""
-			e.Run(e.API.CloseAllConnections, i18n.T("已断开全部连接"))
-		})
-	})
+	last := ui.Segmented(c.Key("view"), &p.view, i18n.T("列表"), i18n.T("拓扑")).Label(i18n.T("连接视图"))
+	if wide {
+		last = ui.Button(c, i18n.T("全部断开")).Disabled(!running || n == 0).OnClick(closeAll)
+	}
+	widest := float32(130)
+	if wide {
+		widest = 180
+	}
+	p.fitSearch(c, page, subtitle, search, last, widest)
+}
+
+// The narrowest the header's search field gets: searchMinWidth while it
+// is empty, searchTypedWidth with a query, below which its input (never
+// under 60 wide) pushes the clear button over the next control.
+const (
+	searchMinWidth   = 76
+	searchTypedWidth = 121
+)
+
+// fitSearch makes the search field widest, or as much narrower as the
+// header needs to show its status text whole, down to its minimum
+// (docs/design.md §4): only then is the status cut. The toolbar does not
+// shrink its controls (those that do not fit go to its menu), so the room
+// is worked out here, from the texts and the controls of the last frame.
+func (p *Page) fitSearch(c *ui.Context, page ui.Element, subtitle string, search, last ui.Element, widest float32) {
+	// kit.Header: 24 of padding on each side, a gap of 8 after the title
+	// and around the spacer, 4 before the status; and 1 for rounding.
+	const chrome = 2*24 + 3*8 + 4 + 1
+	width, narrowest := widest, float32(searchMinWidth)
+	if p.query != "" {
+		narrowest = searchTypedWidth
+	}
+	// What follows the field; unknown on the first frame.
+	end, from := last.Bounds(), search.Bounds()
+	if rest := end.X + end.W - (from.X + from.W); from.W > 0 && rest > 0 {
+		title, _ := c.MeasureText(0, ui.Span{Text: i18n.T("连接"), Size: 20, Weight: 600})
+		status, _ := c.MeasureText(0, ui.Span{Text: subtitle, Size: 13, Features: "tnum"})
+		room := page.Bounds().W - chrome - title - status - rest
+		width = min(widest, max(narrowest, float32(math.Floor(float64(room)))))
+	}
+	search.Width(width)
+	if width != p.searchW {
+		p.searchW = width
+		c.Invalidate() // the controls move: fit again with their new places
+	}
 }
 
 func (p *Page) body(c *ui.Context, t *ui.Theme, active, closed []model.Connection) {

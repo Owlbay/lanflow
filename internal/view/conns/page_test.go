@@ -321,7 +321,8 @@ func TestCloseAllAsks(t *testing.T) {
 	f := fake.NewInstant()
 	e, r := testEnv(f)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 700)
+	// A wide window has the button in the header.
+	tt := ui.NewTester(p.View, 1200, 700)
 	if err := tt.Click("全部断开"); err != nil {
 		t.Fatal(err)
 	}
@@ -333,6 +334,33 @@ func TestCloseAllAsks(t *testing.T) {
 	}
 	if len(r.toasts) != 1 || r.toasts[0] != "已断开全部连接" {
 		t.Fatalf("toasts: %q", r.toasts)
+	}
+}
+
+// TestCloseAllInNarrowMenu: a narrow window keeps 全部断开 in the view's
+// 「⋯」 menu, of the list and of the topology, and it still asks.
+func TestCloseAllInNarrowMenu(t *testing.T) {
+	for _, tc := range []struct {
+		view int
+		menu string
+	}{{0, "筛选与导出"}, {1, "拓扑选项"}} {
+		f := fake.NewInstant()
+		e, r := testEnv(f)
+		p := New(e)
+		p.view = tc.view
+		tt := ui.NewTester(p.View, 1000, 700)
+		if tt.HasText("全部断开") {
+			t.Fatalf("view %d: 全部断开 still in the narrow header", tc.view)
+		}
+		if err := tt.Click(tc.menu); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.ChooseMenuItem("全部断开"); err != nil {
+			t.Fatalf("view %d: %v (menu %q)", tc.view, err, tt.Menu())
+		}
+		if len(r.confirms) != 1 || len(f.Connections()) != 0 {
+			t.Fatalf("view %d: confirms %q, %d active", tc.view, r.confirms, len(f.Connections()))
+		}
 	}
 }
 
