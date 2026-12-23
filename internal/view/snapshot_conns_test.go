@@ -1,6 +1,7 @@
 package view
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -14,10 +15,16 @@ import (
 var connsSnapshots = []snapshot{
 	{name: "conns", page: env.Conns},
 	{name: "conns-detail", page: env.Conns, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		click(t, tt, "www.google.com:443")
+		// The rows come in no fixed order, and not all fit: the first one.
+		for _, txt := range tt.Texts() {
+			if strings.HasSuffix(txt, ":443") {
+				click(t, tt, txt)
+				return
+			}
+		}
 	}},
 	{name: "conns-closed", page: env.Conns, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		click(t, tt, i18n.T("已关闭"))
+		click(t, tt, i18n.Tf("已关闭 %d", 0))
 	}},
 	{name: "conns-topology", page: env.Conns, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		click(t, tt, i18n.T("拓扑"))

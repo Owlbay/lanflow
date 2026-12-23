@@ -1,15 +1,19 @@
 package conns
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 	"lanflow/internal/view/rules/ruleform"
 )
 
@@ -48,12 +52,17 @@ func indexOf(texts []string, s string) int {
 	return -1
 }
 
+// shows reports whether the table has the column.
+func shows(p *Page, id string) bool {
+	return slices.ContainsFunc(p.cols, func(c ui.TableColumn) bool { return c.ID == id })
+}
+
 func TestColumnChooser(t *testing.T) {
 	f := fake.NewInstant()
 	e, r := testEnv(f)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 700)
-	if !tt.HasText("进程") || !tt.HasText("Safari") {
+	tt := ui.NewTester(p.View, 1200, 700)
+	if !shows(p, "process") || !tt.HasText("Safari") {
 		t.Fatalf("process column missing: %q", tt.Texts())
 	}
 	if err := tt.RightClick("主机"); err != nil {
@@ -66,7 +75,7 @@ func TestColumnChooser(t *testing.T) {
 		t.Fatalf("hidden columns saved: %v", got)
 	}
 	tt.Frame()
-	if tt.HasText("进程") || tt.HasText("Safari") {
+	if shows(p, "process") || tt.HasText("Safari") {
 		t.Fatalf("hidden column still shown: %q", tt.Texts())
 	}
 	if len(p.cols) != len(allColumns)-1 {
@@ -88,11 +97,11 @@ func TestColumnChooser(t *testing.T) {
 	if err := tt.ChooseMenuItem("显示全部列"); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.Settings().ConnHiddenColumns; len(got) != 0 {
+	if got := f.Settings().ConnHiddenColumns; len(got) != 1 || got[0] != columnsChosen {
 		t.Fatalf("hidden columns after 显示全部列: %v", got)
 	}
 	tt.Frame()
-	if !tt.HasText("进程") || !tt.HasText("时长") {
+	if !shows(p, "process") || !shows(p, "dur") {
 		t.Fatalf("columns not restored: %q", tt.Texts())
 	}
 	if len(r.toasts) != 0 {
@@ -100,35 +109,102 @@ func TestColumnChooser(t *testing.T) {
 	}
 }
 
-// At the minimum window size every column fits beside the sidebar, in both
-// languages; a wide window gives them their full widths.
-func TestColumnsFitMinimumWindow(t *testing.T) {
+// TestColumnsFitNarrowPage: a narrow page leaves out 规则, then 进程, then
+// 时长, and no more, so that the table does not scroll sideways: at the
+// minimum window, beside a tablet's rail (a content 656 wide), in both
+// languages. Columns the user chose stay as chosen.
+func TestColumnsFitNarrowPage(t *testing.T) {
 	defer i18n.SetLang(i18n.Lang())
+	shown := func(p *Page) (ids []string) {
+		for _, col := range p.cols {
+			ids = append(ids, col.ID)
+		}
+		return ids
+	}
+	all := []string{"host", "process", "rule", "chain", "down", "up", "total", "dur", "close"}
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
 		i18n.SetLang(lang)
-		e, _ := testEnv(fake.NewInstant())
-		p := New(e)
-		tt := ui.NewTester(p.View, 1000, 600)
-		if len(p.cols) != len(allColumns) {
-			t.Fatalf("%s: %d columns shown", lang, len(p.cols))
-		}
-		if got := colsWidth(p.cols); got > 1000-sidebarWidth {
-			t.Errorf("%s: columns take %v, the page has %v", lang, got, 1000-sidebarWidth)
-		}
-		// The figures are whole all the same (padded 10 on each side).
-		ui.NewTester(func(c *ui.Context) {
-			for _, col := range p.cols {
-				if s := widestFigures[col.ID]; s != "" {
-					if w, _ := c.MeasureText(0, ui.Span{Text: s, Features: "tnum"}); w > col.Width-20 {
-						t.Errorf("%s: %s: %q takes %v of %v", lang, col.ID, s, w, col.Width-20)
-					}
-				}
+		for _, tc := range []struct {
+			form    env.Form
+			w, room float32
+			want    []string
+		}{
+			{env.FormDesktop, 1400, 1140, all},
+			{env.FormDesktop, 1000, 740, []string{"host", "process", "chain", "down", "up", "total", "dur", "close"}},
+			// 744 less the rail and the page's margins.
+			{env.FormTablet, 744, 608, []string{"host", "chain", "down", "up", "total", "close"}},
+		} {
+			f := fake.NewInstant()
+			e, _ := testEnv(f)
+			e.Mobile, e.Touch = tc.form == env.FormTablet, tc.form == env.FormTablet
+			p := New(e)
+			tt := ui.NewTester(envtest.Themed(tc.form, p.View), int(tc.w), 700)
+			tt.Frame()
+			got := shown(p)
+			// English titles and figures may need one more left out.
+			ok := slices.Equal(got, tc.want) || lang == i18n.EN && tc.form == env.FormDesktop && tc.w == 1000 && !slices.Contains(got, "rule")
+			if !ok {
+				t.Errorf("%s %v: columns %v, want %v", lang, tc.w, got, tc.want)
 			}
-		}, 1000, 600)
-		tt.SetSize(1400, 800)
+			if w := colsWidth(p.cols); w > tc.room {
+				t.Errorf("%s %v: columns take %v, the table has %v", lang, tc.w, w, tc.room)
+			}
+			// The user's choice holds, however narrow the page.
+			if err := app.EditSettings(f, func(s *model.Settings) { s.ConnHiddenColumns = []string{"up"} }); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			want := slices.DeleteFunc(slices.Clone(all), func(id string) bool { return id == "up" })
+			if got := shown(p); !slices.Equal(got, want) {
+				t.Errorf("%s %v: columns %v with a choice of the user's, want %v", lang, tc.w, got, want)
+			}
+		}
+	}
+}
+
+// TestShowHiddenNarrowColumn: ticking a column a narrow page left out shows
+// it, and it stays.
+func TestShowHiddenNarrowColumn(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 700)
+	if shows(p, "rule") {
+		t.Fatalf("规则 shows at the minimum window: %q", tt.Texts())
+	}
+	if err := tt.RightClick("主机"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("规则"); err != nil {
+		t.Fatalf("%v (menu %q)", err, tt.Menu())
+	}
+	tt.Frame()
+	if got := f.Settings().ConnHiddenColumns; len(got) != 1 || got[0] != columnsChosen || !shows(p, "rule") {
+		t.Fatalf("saved %v, texts %q", got, tt.Texts())
+	}
+}
+
+// TestCloseFromRow: a row's ⋯ closes its connection; the row goes, without a
+// toast, also while the list is paused.
+func TestCloseFromRow(t *testing.T) {
+	for _, paused := range []bool{false, true} {
+		f := fake.NewInstant()
+		e, r := testEnv(f)
+		p := New(e)
+		p.sort = ui.SortOrder{Column: "host"}
+		tt := ui.NewTester(p.View, 1200, 700)
+		p.paused = paused
 		tt.Frame()
-		if got, want := p.cols[3].Width, allColumns[3].Width; got != want {
-			t.Errorf("%s: chain column %v in a wide window, want %v", lang, got, want)
+		first := p.sorted.rows[0].Host
+		if err := tt.Click("更多操作"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.ChooseMenuItem("断开"); err != nil {
+			t.Fatalf("%v (menu %q)", err, tt.Menu())
+		}
+		tt.Frame()
+		if tt.HasText(first) || len(f.Connections()) != 13 || len(r.toasts) != 0 {
+			t.Errorf("paused %v: %s still listed, or %d active, toasts %q", paused, first, len(f.Connections()), r.toasts)
 		}
 	}
 }
@@ -145,7 +221,7 @@ func TestStoppedOffersStart(t *testing.T) {
 		if err := tt.Click("启动内核"); err != nil {
 			t.Fatalf("phone %v: %v", phone, err)
 		}
-		if f.Status().Core != model.CoreRunning || len(r.toasts) != 1 || r.toasts[0] != "内核已启动" {
+		if f.Status().Core != model.CoreRunning || len(r.toasts) != 0 {
 			t.Fatalf("phone %v: core %v, toasts %q", phone, f.Status().Core, r.toasts)
 		}
 	}
@@ -167,9 +243,9 @@ func TestSortByHostAndCloseOne(t *testing.T) {
 	f := fake.NewInstant()
 	e, r := testEnv(f)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 700)
-	if !tt.HasText("14 个活动连接") {
-		t.Fatalf("subtitle missing: %q", tt.Texts())
+	tt := ui.NewTester(p.View, 1200, 700)
+	if !tt.HasText("活动 14") || !tt.HasText("已关闭 0") {
+		t.Fatalf("counts missing: %q", tt.Texts())
 	}
 	if err := tt.Click("主机"); err != nil {
 		t.Fatal(err)
@@ -215,7 +291,7 @@ func TestSortByHostAndCloseOne(t *testing.T) {
 	}
 
 	// The 已关闭 tab shows it.
-	if err := tt.Click("已关闭"); err != nil {
+	if err := tt.Click("已关闭 1"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("slack.com:443") || tt.HasText("www.google.com:443") {
@@ -227,6 +303,9 @@ func TestAddRuleFromConnection(t *testing.T) {
 	f := fake.NewInstant()
 	e, r := testEnv(f)
 	p := New(e)
+	// The fake's idle connections have no order of their own by speed, and
+	// beside the detail the table's scroll bar lies over the last row seen.
+	p.sort = ui.SortOrder{Column: "host"}
 	tt := ui.NewTester(p.View, 1000, 700)
 	if err := tt.Click("rr3---sn-i3b7kn7s.googlevideo.com:443"); err != nil {
 		t.Fatal(err)
@@ -327,50 +406,61 @@ func TestSearchPauseAndEmptyStates(t *testing.T) {
 	}
 }
 
+// TestCloseAllAsks: 全部断开 is in ⋯, of the list and of the topology, and
+// asks first.
 func TestCloseAllAsks(t *testing.T) {
-	f := fake.NewInstant()
-	e, r := testEnv(f)
-	p := New(e)
-	// A wide window has the button in the header.
-	tt := ui.NewTester(p.View, 1200, 700)
-	if err := tt.Click("全部断开"); err != nil {
-		t.Fatal(err)
-	}
-	if len(r.confirms) != 1 || !strings.HasPrefix(r.confirms[0], "断开全部 14 个连接") {
-		t.Fatalf("confirm: %q", r.confirms)
-	}
-	if len(f.Connections()) != 0 || len(f.ClosedConnections()) != 14 {
-		t.Fatalf("connections after 全部断开: %d active, %d closed", len(f.Connections()), len(f.ClosedConnections()))
-	}
-	if len(r.toasts) != 1 || r.toasts[0] != "已断开全部连接" {
-		t.Fatalf("toasts: %q", r.toasts)
-	}
-}
-
-// TestCloseAllInNarrowMenu: a narrow window keeps 全部断开 in the view's
-// 「⋯」 menu, of the list and of the topology, and it still asks.
-func TestCloseAllInNarrowMenu(t *testing.T) {
-	for _, tc := range []struct {
-		view int
-		menu string
-	}{{0, "筛选与导出"}, {1, "拓扑选项"}} {
+	for _, view := range []int{0, 1} {
 		f := fake.NewInstant()
 		e, r := testEnv(f)
 		p := New(e)
-		p.view = tc.view
+		p.view = view
 		tt := ui.NewTester(p.View, 1000, 700)
-		if tt.HasText("全部断开") {
-			t.Fatalf("view %d: 全部断开 still in the narrow header", tc.view)
-		}
-		if err := tt.Click(tc.menu); err != nil {
+		if err := tt.Click("更多"); err != nil {
 			t.Fatal(err)
 		}
 		if err := tt.ChooseMenuItem("全部断开"); err != nil {
-			t.Fatalf("view %d: %v (menu %q)", tc.view, err, tt.Menu())
+			t.Fatalf("view %d: %v (menu %q)", view, err, tt.Menu())
 		}
-		if len(r.confirms) != 1 || len(f.Connections()) != 0 {
-			t.Fatalf("view %d: confirms %q, %d active", tc.view, r.confirms, len(f.Connections()))
+		if len(r.confirms) != 1 || !strings.HasPrefix(r.confirms[0], "断开全部 14 个连接") {
+			t.Fatalf("view %d: confirm %q", view, r.confirms)
 		}
+		if len(f.Connections()) != 0 || len(f.ClosedConnections()) != 14 || len(r.toasts) != 0 {
+			t.Fatalf("view %d: %d active, %d closed, toasts %q", view, len(f.Connections()), len(f.ClosedConnections()), r.toasts)
+		}
+	}
+}
+
+// TestProtoFilter: ⋯ lists one protocol, a button says so and lists all
+// again, and 断开筛选结果 asks and closes what is listed.
+func TestProtoFilter(t *testing.T) {
+	f := fake.NewInstant()
+	e, r := testEnv(f)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1200, 700)
+	choose := func(item string) {
+		t.Helper()
+		if err := tt.Click("更多"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.ChooseMenuItem(item); err != nil {
+			t.Fatalf("%v (menu %q)", err, tt.Menu())
+		}
+		tt.Frame()
+	}
+	choose("仅 UDP")
+	if len(p.sorted.rows) != 1 || !tt.HasText("仅 UDP") {
+		t.Fatalf("%d rows: %q", len(p.sorted.rows), tt.Texts())
+	}
+	choose("断开筛选结果")
+	if len(r.confirms) != 1 || len(f.Connections()) != 13 || len(r.toasts) != 0 {
+		t.Fatalf("confirms %q, %d active, toasts %q", r.confirms, len(f.Connections()), r.toasts)
+	}
+	if err := tt.Click("仅 UDP"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if p.proto != 0 || len(p.sorted.rows) != 13 {
+		t.Fatalf("proto %d, %d rows", p.proto, len(p.sorted.rows))
 	}
 }
 
@@ -404,7 +494,7 @@ func TestTopologyViewAndClickToList(t *testing.T) {
 	if err := tt.Click("拓扑"); err != nil {
 		t.Fatal(err)
 	}
-	if p.view != 1 || !tt.HasText("拓扑选项") || tt.HasText("www.google.com:443") {
+	if p.view != 1 || !tt.HasText("速度") || tt.HasText("www.google.com:443") {
 		t.Fatalf("topology view not shown: view=%d texts %q", p.view, tt.Texts())
 	}
 	g := p.topo.graph
@@ -452,9 +542,8 @@ func TestTopologyViewAndClickToList(t *testing.T) {
 	if len(p.topo.graph.Paths) != 13 {
 		t.Fatalf("%d paths after closing one", len(p.topo.graph.Paths))
 	}
-	// 含已关闭 lives in the 拓扑选项 menu, which keeps the toolbar within
-	// the minimum window width.
-	if err := tt.Click("拓扑选项"); err != nil {
+	// 含已关闭 lives in ⋯.
+	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.ChooseMenuItem("含已关闭"); err != nil {
@@ -500,8 +589,9 @@ func (c *countConns) ClosedConnections() []model.Connection {
 	return c.Fake.ClosedConnections()
 }
 
-// TestReadsOnlyShownList: the list view reads only the tab it shows.
-func TestReadsOnlyShownList(t *testing.T) {
+// TestReadsListsOnce: the lists are read once for each change of the
+// connections, not for each build.
+func TestReadsListsOnce(t *testing.T) {
 	f := fake.NewInstant()
 	api := &countConns{Fake: f}
 	e, _ := testEnv(f)
@@ -509,14 +599,11 @@ func TestReadsOnlyShownList(t *testing.T) {
 	p := New(e)
 	tt := ui.NewTester(p.View, 1000, 700)
 	tt.Frame()
-	if api.closed != 0 || api.active == 0 {
-		t.Fatalf("活动 tab read active %d, closed %d", api.active, api.closed)
-	}
 	p.tab = 1
-	a := api.active
 	tt.Frame()
-	if api.active != a || api.closed == 0 {
-		t.Fatalf("已关闭 tab read active %d more, closed %d", api.active-a, api.closed)
+	tt.Frame()
+	if api.closed != 1 || api.active != 1 {
+		t.Fatalf("read active %d times, closed %d", api.active, api.closed)
 	}
 }
 
@@ -574,7 +661,7 @@ func TestChosenRowWithoutFocusKeepsMutedText(t *testing.T) {
 	f := fake.NewInstant()
 	e, _ := testEnv(f)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 700)
+	tt := ui.NewTester(p.View, 1400, 700)
 	if err := tt.Click("slack.com:443"); err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +677,7 @@ func TestChosenRowWithoutFocusKeepsMutedText(t *testing.T) {
 		t.Fatalf("rule column header missing: %q", tt.Texts())
 	}
 	img := tt.Image()
-	scale := float32(img.Bounds().Dx()) / 1000
+	scale := float32(img.Bounds().Dx()) / 1400
 	lum := func(x, y int) float64 {
 		c := img.RGBAAt(x, y)
 		return (0.2126*float64(c.R) + 0.7152*float64(c.G) + 0.0722*float64(c.B)) / 255
@@ -625,5 +712,164 @@ func TestChosenRowWithoutFocusKeepsMutedText(t *testing.T) {
 	}
 	if bright > 0 {
 		t.Fatalf("%d pixels of the chosen, unfocused row's rule cell are brighter than its background (%d%%): text in the accent's white", bright, bg)
+	}
+}
+
+// TestPausedColorsSurviveHidden: a paused page hidden and shown again holds
+// its lists, and the colors of their nodes with them.
+func TestPausedColorsSurviveHidden(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1200, 700)
+	color := func() ui.Color {
+		key, _, _ := env.CanonicalRoute("东京 03")
+		return p.colors[key]
+	}
+	before := color()
+	if before == (ui.Color{}) {
+		t.Fatal("no color for 东京 03")
+	}
+	if err := tt.Click("暂停"); err != nil {
+		t.Fatal(err)
+	}
+	p.Hidden()
+	tt.Frame()
+	if got := color(); got != before {
+		t.Errorf("color %v after hiding, want %v", got, before)
+	}
+}
+
+// failsAfter closes ok connections, then fails.
+type failsAfter struct {
+	*fake.Fake
+	ok int
+}
+
+func (f *failsAfter) CloseConnection(id string) error {
+	if f.ok == 0 {
+		return errors.New("关不掉")
+	}
+	f.ok--
+	return f.Fake.CloseConnection(id)
+}
+
+// TestCloseManyWhilePaused: 全部断开 and 断开筛选结果 take the rows from a
+// paused list too; of a batch that fails half way, those closed.
+func TestCloseManyWhilePaused(t *testing.T) {
+	for _, tc := range []struct {
+		name, item  string
+		fails       bool
+		rows, toast int
+	}{
+		{name: "all", item: "全部断开", rows: 0},
+		{name: "filtered", item: "断开筛选结果", rows: 0},
+		{name: "half", item: "断开筛选结果", fails: true, rows: -2, toast: 1},
+	} {
+		f := fake.NewInstant()
+		e, r := testEnv(f)
+		if tc.fails {
+			e.API = &failsAfter{Fake: f, ok: 2}
+		}
+		// As in the shell, what follows a job runs between builds.
+		var done []func()
+		e.RunThen = func(job func() error, then func(error)) {
+			err := job()
+			done = append(done, func() { then(err) })
+		}
+		p := New(e)
+		tt := ui.NewTester(p.View, 1200, 700)
+		p.paused = true
+		if tc.item == "断开筛选结果" {
+			p.proto = 1
+		}
+		tt.Frame()
+		listed, active := len(p.sorted.rows), len(p.frozen.active)
+		if err := tt.Click("更多"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.ChooseMenuItem(tc.item); err != nil {
+			t.Fatal(err)
+		}
+		if len(done) != 1 {
+			t.Fatalf("%s: %d jobs", tc.name, len(done))
+		}
+		done[0]()
+		tt.Frame()
+		want, left := 0, 0
+		if tc.item == "断开筛选结果" {
+			left = active - listed
+		}
+		if tc.rows < 0 {
+			want, left = listed+tc.rows, active+tc.rows
+		}
+		if len(p.sorted.rows) != want || len(p.frozen.active) != left || len(r.toasts) != tc.toast {
+			t.Errorf("%s: %d rows, %d active, toasts %q; want %d, %d", tc.name, len(p.sorted.rows), len(p.frozen.active), r.toasts, want, left)
+		}
+	}
+}
+
+// oldNodes leaves the first connections through nodes no exit names.
+type oldNodes struct{ *fake.Fake }
+
+func (o oldNodes) Connections() []model.Connection {
+	cs := slices.Clone(o.Fake.Connections())
+	for i := range cs[:5] {
+		node := "B old"
+		if i == 0 {
+			node = "A old"
+		}
+		cs[i].Chains, cs[i].CaptureLeg = []string{"节点选择", node}, false
+	}
+	return cs
+}
+
+// TestSameColorInBothViews: a node has one color in the list and in the
+// topology, also one that is no current exit.
+func TestSameColorInBothViews(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	e.API = oldNodes{f}
+	p := New(e)
+	tt := ui.NewTester(p.View, 1200, 700)
+	list := p.colors
+	p.view = 1
+	tt.Frame()
+	if p.topo.graph == nil {
+		t.Fatal("no graph")
+	}
+	got := p.topoColors(ui.LightTheme(), p.topo.graph)
+	for _, node := range []string{"A old", "B old", "东京 03", "香港 01"} {
+		key, _, _ := env.CanonicalRoute(node)
+		if got[key] != list[key] || list[key] == (ui.Color{}) {
+			t.Errorf("%s: list %v, topology %v", node, list[key], got[key])
+		}
+	}
+}
+
+// TestSortByExit: the 出口 column sorts as it reads, by node, then groups.
+func TestSortByExit(t *testing.T) {
+	cn := func(id string, chains ...string) model.Connection {
+		return model.Connection{ID: id, Chains: chains}
+	}
+	rows := sortRows([]model.Connection{
+		cn("b", "A 组", "乙"), cn("a2", "B 组", "甲"), cn("a1", "A 组", "甲"),
+	}, ui.SortOrder{Column: "chain"})
+	var ids []string
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	if want := []string{"b", "a1", "a2"}; !slices.Equal(ids, want) {
+		t.Errorf("order %v, want %v", ids, want)
+	}
+}
+
+// TestHostWidensFirst: what a page has beyond the least widths goes to 主机
+// before the other texts.
+func TestHostWidensFirst(t *testing.T) {
+	cols := []ui.TableColumn{{ID: "host", MinWidth: 130}, {ID: "process", Width: 84}}
+	widen(cols, hostWidth-130+10)
+	if cols[0].MinWidth != hostWidth || cols[1].Width != 94 {
+		t.Errorf("host %v, process %v", cols[0].MinWidth, cols[1].Width)
 	}
 }

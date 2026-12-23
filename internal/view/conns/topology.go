@@ -127,7 +127,8 @@ func topologyCaptureChains(conns []model.Connection) []model.Connection {
 }
 
 // topology draws the 拓扑 view under the header.
-func (p *Page) topology(c *ui.Context, t *ui.Theme, active, closed []model.Connection) {
+func (p *Page) topology(c *ui.Context, active, closed []model.Connection) {
+	t, k, s := c.Theme(), env.Tokens(c), env.Sizes(c)
 	tp := &p.topo
 	lim := tp.limit()
 	px := p.e.API.Proxies()
@@ -175,13 +176,21 @@ func (p *Page) topology(c *ui.Context, t *ui.Theme, active, closed []model.Conne
 		if strings.TrimSpace(p.query) != "" {
 			p.e.Kit.Empty(c, "search", i18n.Tf("没有匹配“%s”的连接", strings.TrimSpace(p.query)), "", nil)
 		} else {
-			p.e.Kit.Empty(c, "conns", i18n.T("暂无活动连接"), i18n.T("有连接经过澜流时，这里会画出它们从设备到目标的路径。"), nil)
+			p.e.Kit.Empty(c, "conns", i18n.T("暂无活动连接"), "", nil)
 		}
 		return
 	}
 	reduce := c.Preferences().ReduceMotion
 
-	m := ui.Box(c.Key("topology")).Grow(1).FillWidth().Clip().Label(i18n.T("网络拓扑")).Description(topoDescription(g))
+	colors := p.topoColors(t, g)
+	var sizes topoText
+	sizes.label, _ = env.TextStyle(c, env.TextMini)
+	sizes.sub, _ = env.TextStyle(c, env.TextMini)
+	// A card on the page's color, as the list's table.
+	var m ui.Element
+	env.Card(c).Grow(1).MinHeight(0).Clip().Margin(0, s.PagePad, s.PagePad, s.PagePad).Children(func() {
+		m = ui.Box(c.Key("topology")).Grow(1).FillWidth().Clip().Label(i18n.T("网络拓扑")).Description(topoDescription(g))
+	})
 	// Hover and click use the geometry of the last paint.
 	tp.hover.node, tp.hover.link = -1, -1
 	if x, y, over := m.PointerPosition(); over && len(tp.layout.Boxes) == len(g.Nodes) {
@@ -209,11 +218,17 @@ func (p *Page) topology(c *ui.Context, t *ui.Theme, active, closed []model.Conne
 	// moving between builds.
 	m.Draw(func(pt *ui.Painter, r ui.Rect) {
 		nodeW, linkW, moving := tp.smooth(g, pt.Now(), reduce)
-		tp.draw(pt, r, t, g, nodeW, linkW)
+		tp.draw(pt, r, t, k, colors, sizes, g, nodeW, linkW)
 		if moving {
 			pt.AnimationFrameRate(topoFPS)
 		}
 	})
+}
+
+// topoColors are the colors of the graph's routes: the list's, its nodes
+// first and in its order, so that a node has one color in both views.
+func (p *Page) topoColors(t *ui.Theme, g *Graph) map[string]ui.Color {
+	return env.RouteColorsFor(t, p.exits, slices.Concat(p.nodes, g.Routes)...)
 }
 
 // showInList switches to the list view filtered to q.
@@ -302,30 +317,22 @@ func (tp *topology) smooth(g *Graph, now time.Time, reduce bool) (nodes, links [
 }
 
 // routeColor is the colour of the traffic leaving through route, as the
-// exit map colours its routes: the main one in the accent, the rest in
-// turn; DIRECT green, REJECT red, unknown muted.
-func routeColor(route string, g *Graph, t *ui.Theme) ui.Color {
-	switch route {
-	case "DIRECT":
-		return t.Success
-	case "REJECT":
-		return t.Danger
-	case "":
-		return t.TextMuted
-	}
-	for i, r := range g.Routes {
-		if r == route {
-			if i == 0 {
-				return t.Accent
-			}
-			return env.RouteColors[(i-1)%len(env.RouteColors)]
+// overview and the statistics give it (env.RouteColorsFor).
+func routeColor(route string, colors map[string]ui.Color, t *ui.Theme) ui.Color {
+	if route != "" {
+		key, _, _ := env.CanonicalRoute(route)
+		if col, ok := colors[key]; ok {
+			return col
 		}
 	}
 	return t.TextMuted
 }
 
+// topoText are the sizes of the labels' two lines.
+type topoText struct{ label, sub float32 }
+
 // draw paints the graph in r.
-func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, g *Graph, nodeW, linkW []float64) {
+func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, k *env.TokenSet, colors map[string]ui.Color, sizes topoText, g *Graph, nodeW, linkW []float64) {
 	tp.area = r
 	if r.W < 120 || r.H < 60 {
 		tp.layout = Layout{}
@@ -348,7 +355,7 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, g *Graph, nodeW
 
 	// Column headers.
 	for c := Column(0); c < numColumns; c++ {
-		pt.RichText(l.ColumnX[c], r.Y+topoPad, 0, ui.Span{Text: i18n.T(columnTitles[c]), Size: 11, Weight: 600, Color: t.TextMuted})
+		pt.RichText(l.ColumnX[c], r.Y+topoPad, 0, ui.Span{Text: i18n.T(columnTitles[c]), Size: sizes.label, Weight: 600, Color: t.TextMuted})
 	}
 	// Bands, dim ones first so lit ones draw over them.
 	for pass := 0; pass < 2; pass++ {
@@ -356,7 +363,7 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, g *Graph, nodeW
 			if (pass == 0) == b.Highlight {
 				continue
 			}
-			col := routeColor(g.Links[b.Link].Route, g, t)
+			col := routeColor(g.Links[b.Link].Route, colors, t)
 			alpha := float32(0.3)
 			switch {
 			case b.Highlight:
@@ -372,7 +379,7 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, g *Graph, nodeW
 		n := g.Nodes[b.Node]
 		col := t.Text.Alpha(0.75)
 		if n.Column == ColNode {
-			col = routeColor(n.Route, g, t)
+			col = routeColor(n.Route, colors, t)
 		}
 		if n.Other {
 			col = t.TextMuted.Alpha(0.6)
@@ -401,7 +408,7 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, g *Graph, nodeW
 		if icon {
 			maxW -= topoIconSize + topoLabelGap
 		}
-		label := ui.Span{Text: tp.elided(pt, n.Label, maxW, 11, 500), Size: 11, Weight: 500, Color: textCol}
+		label := ui.Span{Text: tp.elided(pt, n.Label, maxW, sizes.label, 500), Size: sizes.label, Weight: 500, Color: textCol}
 		// Measure label once (both width and height) instead of twice per node.
 		lw, lh := pt.MeasureText(0, label)
 		sub := ""
@@ -412,7 +419,7 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, g *Graph, nodeW
 		var sw, sh float32
 		var subSpan ui.Span
 		if sub != "" {
-			subSpan = ui.Span{Text: tp.elided(pt, sub, maxW, 10, 400), Size: 10, Color: subCol}
+			subSpan = ui.Span{Text: tp.elided(pt, sub, maxW, sizes.sub, 400), Size: sizes.sub, Color: subCol}
 			sw, sh = pt.MeasureText(0, subSpan)
 			y = b.Y + (b.H-lh-sh)/2
 		}
@@ -426,12 +433,12 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, g *Graph, nodeW
 			hw += topoIconSize + topoLabelGap
 		}
 		if hw > 0 {
-			pt.Fill(ui.Rect{X: x - 3, Y: y - 1, W: hw + 6, H: lh + sh + 2}, t.Background.Alpha(0.72), 3)
+			pt.Fill(ui.Rect{X: x - 3, Y: y - 1, W: hw + 6, H: lh + sh + 2}, k.Card.Alpha(0.72), 3)
 		}
 		if icon {
 			tp.icons.Paint(pt, n.Path, ui.Rect{X: x, Y: y + (lh-topoIconSize)/2, W: topoIconSize, H: topoIconSize})
 			if dim {
-				pt.Fill(ui.Rect{X: x, Y: y + (lh-topoIconSize)/2, W: topoIconSize, H: topoIconSize}, t.Background.Alpha(0.5), 0)
+				pt.Fill(ui.Rect{X: x, Y: y + (lh-topoIconSize)/2, W: topoIconSize, H: topoIconSize}, k.Card.Alpha(0.5), 0)
 			}
 			x += topoIconSize + topoLabelGap
 		}

@@ -456,9 +456,9 @@ func TestVerbs(t *testing.T) {
 // entry of the key for every other count and in Chinese.
 func TestPlural(t *testing.T) {
 	t.Cleanup(func() { SetLang(ZH) })
-	const key = "%d 个活动连接"
+	const key = "已导出 %d 条连接"
 	SetLang(EN)
-	for n, want := range map[int]string{0: "0 active connections", 1: "1 active connection", 2: "2 active connections", 21: "21 active connections"} {
+	for n, want := range map[int]string{0: "Exported 0 connections", 1: "Exported 1 connection", 2: "Exported 2 connections", 21: "Exported 21 connections"} {
 		if got := Tn(n, key, n); got != want {
 			t.Errorf("Tn(%d) = %q, want %q", n, got, want)
 		}
@@ -468,7 +468,7 @@ func TestPlural(t *testing.T) {
 		t.Errorf("no entry for one: %q", got)
 	}
 	SetLang(ZH)
-	if got := Tn(1, key, 1); got != "1 个活动连接" {
+	if got := Tn(1, key, 1); got != "已导出 1 条连接" {
 		t.Errorf("Chinese: %q", got)
 	}
 	if T(key+PluralOne) != key {

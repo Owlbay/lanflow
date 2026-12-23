@@ -661,7 +661,13 @@ func TestTabletBack(t *testing.T) {
 			// A connection's detail closes first.
 			s.navigate(env.Conns, "")
 			settlePhone(tt)
-			click(t, tt, "slack.com:443")
+			// The rows come in no fixed order, and not all fit: the first one.
+			for _, txt := range tt.Texts() {
+				if strings.HasSuffix(txt, ":443") {
+					click(t, tt, txt)
+					break
+				}
+			}
 			settlePhone(tt)
 			closeDetail := i18n.T("关闭详情")
 			if _, ok := tt.Access(closeDetail); !ok {

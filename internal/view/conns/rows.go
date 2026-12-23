@@ -208,7 +208,9 @@ func sortRows(rows []model.Connection, s ui.SortOrder) []model.Connection {
 		case "rule":
 			k.text = ruleName(*cn)
 		case "chain":
-			k.text = chain(*cn)
+			// As the cell reads: the node, then the groups.
+			node, via := exitParts(*cn)
+			k.text = nodeName(node, *cn) + "\x00" + via
 		case "up":
 			k.num = cn.UpSpeed
 		case "total":
@@ -362,7 +364,7 @@ func isIP(h string) bool {
 // processTip is the 进程 cell's tooltip: the name with the full path.
 func processTip(cn model.Connection) string {
 	if cn.IsInner() {
-		return i18n.T("链式代理的前置跳：澜流与内核为下一跳建立的连接，流量已计入它所服务的连接")
+		return i18n.T("为链式代理的下一跳建立的连接，流量已计入它所服务的连接")
 	}
 	if cn.ProcessPath == "" {
 		return cn.Process

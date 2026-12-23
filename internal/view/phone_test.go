@@ -686,7 +686,7 @@ func TestPhoneTabReselect(t *testing.T) {
 		_, s, tt := newPhoneTest(t)
 		tt.SetSize(390, 500) // every page is longer
 		more := i18n.T("更多")
-		for _, tab := range []string{env.Title(env.Overview), env.Title(env.Proxies), env.Title(env.Subs), more} {
+		for _, tab := range []string{env.Title(env.Overview), env.Title(env.Proxies), env.Title(env.Subs), env.Title(env.Conns), more} {
 			tapTab(t, tt, tab)
 			settlePhone(tt)
 			start := tt.AccessAll()
