@@ -226,8 +226,8 @@ func (p *Page) View(c *ui.Context) {
 
 	k.Header(c, i18n.T("代理"), "", func() {
 		if st.HasSubscriptions {
-			ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索节点")).Label(i18n.T("搜索节点")).Width(180).Bind(&p.search)
-			if ui.Segmented(c.Key("view"), &p.view, i18n.T("列表"), i18n.T("网格")).Label(i18n.T("视图")).Changed() {
+			ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索节点")).Label(i18n.T("搜索节点")).Width(180).Margin(0, 6, 0, 0).Bind(&p.search) // 8 with the toolbar's gap: framed controls
+			if ui.Segmented(c.Key("view"), &p.view, i18n.T("列表"), i18n.T("网格")).Label(i18n.T("视图")).Margin(0, 6, 0, 0).Changed() {
 				p.persist()
 			}
 			ui.MenuButton(c, i18n.T("排序"), p.sortMenu).Label(i18n.T("排序"))
@@ -292,8 +292,13 @@ func (p *Page) View(c *ui.Context) {
 		return
 	}
 
-	ui.Scroll(c).Grow(1).Children(func() {
-		body := ui.Column(c).Padding(0, 24, 20, 24).Gap(12)
+	sc := ui.Scroll(c.Key("body")).Grow(1)
+	h := sc.Bounds().H
+	sc.Children(func() {
+		body := ui.Column(c).Padding(0, 24, 20, 24).Gap(16)
+		if h > 0 {
+			body.MinHeight(h) // an empty search centers in the page
+		}
 		body.Children(func() {
 			if st.Mode == model.ModeDirect {
 				k.Banner(c, "warn", i18n.T("当前为直连模式，节点选择不生效。"), func() {
@@ -306,11 +311,7 @@ func (p *Page) View(c *ui.Context) {
 			names := p.groupNameSet
 			p.idle = !p.anyTestingVal
 			shown := 0
-			list := ui.Column(c).Gap(10)
-			if st.Mode == model.ModeDirect {
-				list.Opacity(0.6)
-			}
-			list.Children(func() {
+			ui.Column(c).Gap(8).Children(func() {
 				for _, g := range groups {
 					// Only an expanded group's members are filtered and
 					// sorted; a collapsed one only counts its matches while
@@ -385,12 +386,17 @@ func (p *Page) loadLists() []model.ManualNode {
 // noSubscriptions is the page without a subscription.
 func (p *Page) noSubscriptions(c *ui.Context) {
 	p.e.Kit.Empty(c, "proxies", i18n.T("还没有订阅"), i18n.T("导入订阅或手动添加代理节点后，这里会列出代理组和节点。"), func() {
-		if ui.PrimaryButton(c, i18n.T("导入订阅")).Clicked() {
-			p.e.Navigate(env.Subs, "import-url")
-		}
-		ui.MenuButton(c, i18n.T("手动添加节点"), func(m *ui.Menu) {
+		url := ui.PrimaryButton(c, i18n.T("导入订阅"))
+		add := ui.MenuButton(c, i18n.T("手动添加节点"), func(m *ui.Menu) {
 			p.addNodeMenu(c, m)
 		}).Label(i18n.T("手动添加节点"))
+		if p.e.Phone { // a finger's size
+			url.MinHeight(env.TouchSize)
+			add.MinHeight(env.TouchSize)
+		}
+		if url.Clicked() {
+			p.e.Navigate(env.Subs, "import-url")
+		}
 	})
 }
 
@@ -401,7 +407,11 @@ func (p *Page) coreStopped(c *ui.Context, st model.Status) {
 			ui.Spinner(c).Label(i18n.T("启动中"))
 			return
 		}
-		if ui.PrimaryButton(c, i18n.T("启动内核")).Clicked() {
+		start := ui.PrimaryButton(c, i18n.T("启动内核"))
+		if p.e.Phone { // a finger's size
+			start.MinHeight(env.TouchSize)
+		}
+		if start.Clicked() {
 			p.e.Run(p.e.API.StartCore, i18n.T("内核已启动"))
 		}
 	})

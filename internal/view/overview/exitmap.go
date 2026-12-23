@@ -216,7 +216,7 @@ func (p *Page) exitCard(c *ui.Context, st model.Status, rs []route, grow float32
 
 	// The map card takes the left two thirds of the page and all its
 	// height (docs/design.md §5.1), so the globe grows with the window.
-	box := ui.Column(c).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Grow(grow).Basis(0).MinWidth(mapMinWidth).MinHeight(cardHeight).Padding(8, 12, 8, 12).Gap(2)
+	box := ui.Column(c).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Grow(grow).Basis(0).MinWidth(mapMinWidth).MinHeight(cardHeight).Padding(8, 12, 8, 12).Gap(6)
 	if p.e.Phone { // no border on a phone, nor a bordered button (docs/phone-ui.md)
 		box.Border(0, ui.Transparent).Radius(env.PhoneRadius).MinWidth(0)
 	}
@@ -236,7 +236,7 @@ func (p *Page) exitCard(c *ui.Context, st model.Status, rs []route, grow float32
 					p.probe()
 				}
 			default:
-				b := ui.Button(c, "").Label(i18n.T("实测出口")).Tooltip(i18n.T("经各出口访问 Cloudflare trace，测出真实出口位置")).Disabled(probing)
+				b := ui.Button(c, "").Label(i18n.T("实测出口")).Tooltip(i18n.T("经各出口访问 Cloudflare trace，测出真实出口位置")).Padding(2, 10).Disabled(probing)
 				b.Children(func() {
 					if probing {
 						ui.Spinner(c).Size(12, 12)
@@ -285,13 +285,14 @@ func (p *Page) mapBox(c *ui.Context, rs []route, dests map[string][]dest, you *m
 		}
 		return false
 	})
-	// Zoom buttons in the corner of the map, about its centre: in,
-	// out, back to the framing of the exits, and the whole sphere.
+	// Zoom buttons in the top right corner of the map (toasts come up in
+	// the page's bottom left), about its centre: in, out, back to the
+	// framing of the exits, and the whole sphere.
 	m.Children(func() {
 		if p.e.Phone {
 			return // fingers pinch and turn the globe; double tap recenters
 		}
-		ui.Row(c).Absolute().Right(6).Bottom(6).Gap(4).Children(func() {
+		ui.Row(c).Absolute().Right(6).Top(6).Gap(4).Children(func() {
 			p.zoomButton(c, "plus", "+", i18n.T("放大"), func() { p.view.zoomBy(buttonZoom, time.Now()) })
 			p.zoomButton(c, "", "−", i18n.T("缩小"), func() { p.view.zoomBy(1/buttonZoom, time.Now()) })
 			p.zoomButton(c, "locate", "⌖", i18n.T("复位视角"), func() { p.view.recenter(time.Now(), reduce) })

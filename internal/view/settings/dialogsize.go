@@ -13,7 +13,7 @@ import (
 // room when full (env.ExpandButton toggles it). A fixed size left these a
 // small box on a large window.
 func dialogSize(c *ui.Context, baseW, prefH float32, full bool) (w, h float32) {
-	const margin = 80 // ui.Modal's 20 to the window and the panel's padding, each side
+	const margin = 82 // ui.Modal's 20 to the window, the panel's 20 of padding and 1 of border, each side
 	ww, wh := c.Size()
 	if ww <= 0 || wh <= 0 { // no window yet
 		return baseW, prefH

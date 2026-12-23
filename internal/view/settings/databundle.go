@@ -17,7 +17,7 @@ import (
 	"lanflow/internal/view/env"
 )
 
-// 数据包 (specs/data-bundle-sync), in 设置 › 常规 › 配置同步: moving the
+// 数据包 (specs/data-bundle-sync), in 设置 › 同步 › 配置同步: moving the
 // data lanflow.yaml does not carry (local file subscriptions, aggregate
 // subscriptions and templates) to the sync folder, exporting everything to
 // a .lanflow file and importing one. Every change is a plan first: the
@@ -498,9 +498,9 @@ func (p *Page) dataPlanDialogView(c *ui.Context, t *ui.Theme, st model.ConfigSyn
 	}
 	groups := groupDataPlan(pd.plan.Items)
 	unresolved := pd.unresolved()
-	ui.Modal(c, &pd.open, func() {
+	env.Modal(c, &pd.open, func() {
 		ui.Column(c.Key("data-plan")).Width(env.DialogWidth(c, 640)).Gap(12).Children(func() {
-			ui.Text(c, title).FontSize(15).Bold()
+			ui.Text(c, title).FontSize(15).FontWeight(600)
 			ui.Text(c, i18n.T("确认之前不会写入任何东西。会被覆盖的内容先备份到数据目录的 sync-backups 文件夹。")).FontSize(12).TextColor(t.TextMuted)
 			for _, w := range pd.plan.Warnings {
 				ui.Text(c, w).FontSize(12).TextColor(t.Danger)
@@ -533,10 +533,10 @@ func (p *Page) dataPlanDialogView(c *ui.Context, t *ui.Theme, st model.ConfigSyn
 					ui.Spinner(c).Label(i18n.T("正在处理")).Size(14, 14)
 				}
 				ui.Spacer(c)
-				if ui.Button(c, i18n.T("取消")).Disabled(pd.busy).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(pd.busy).Clicked() {
 					pd.open = false
 				}
-				if ui.PrimaryButton(c, i18n.T("确认并应用")).Disabled(pd.busy || unresolved > 0).Clicked() {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("确认并应用")), p.e.Phone).Disabled(pd.busy || unresolved > 0).Clicked() {
 					p.applyDataPlan(pd)
 				}
 			})
@@ -550,7 +550,7 @@ func (p *Page) dataGroupView(c *ui.Context, t *ui.Theme, pd *dataPlanDialog, g d
 		if g.id == dgConflict || g.id == dgProblem {
 			col = t.Danger
 		}
-		ui.Text(c, i18n.Tf("%s · %d", g.title, len(g.items))).FontSize(12).Bold().TextColor(col)
+		ui.Text(c, i18n.Tf("%s · %d", g.title, len(g.items))).FontSize(12).FontWeight(600).TextColor(col)
 		for _, it := range g.items {
 			ui.Row(c.Key("data-i-" + it.Key)).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Column(c).Gap(1).Children(func() {
@@ -581,9 +581,9 @@ func (p *Page) dataGroupView(c *ui.Context, t *ui.Theme, pd *dataPlanDialog, g d
 }
 
 func (p *Page) dataExportDialogView(c *ui.Context, t *ui.Theme, x *dataExportDialog) {
-	ui.Modal(c, &x.open, func() {
+	env.Modal(c, &x.open, func() {
 		ui.Column(c.Key("data-export")).Width(env.DialogWidth(c, 460)).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("导出 .lanflow")).FontSize(15).Bold()
+			ui.Text(c, i18n.T("导出 .lanflow")).FontSize(15).FontWeight(600)
 			ui.Text(c, i18n.T("把全部配置、本地文件订阅、聚合订阅和聚合模板打包成一个文件，可以在任意平台导入。导出口令只用于这个文件，与同步口令无关；口令不会保存，丢失后文件无法打开。")).FontSize(12).TextColor(t.TextMuted)
 			ui.Checkbox(c.Key("data-export-secrets"), &x.secrets, i18n.T("包含订阅链接和凭据"))
 			ui.Checkbox(c.Key("data-export-plain"), &x.plain, i18n.T("不加密（任何拿到文件的人都能读取）"))
@@ -600,10 +600,10 @@ func (p *Page) dataExportDialogView(c *ui.Context, t *ui.Theme, x *dataExportDia
 			}
 			ui.Row(c).Gap(8).Children(func() {
 				ui.Spacer(c)
-				if ui.Button(c, i18n.T("取消")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
 					x.open = false
 				}
-				if ui.PrimaryButton(c, i18n.T("导出…")).Clicked() || submitted {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("导出…")), p.e.Phone).Clicked() || submitted {
 					p.submitExport(x)
 				}
 			})
@@ -612,9 +612,9 @@ func (p *Page) dataExportDialogView(c *ui.Context, t *ui.Theme, x *dataExportDia
 }
 
 func (p *Page) dataImportPassView(c *ui.Context, t *ui.Theme, ip *dataImportPass) {
-	ui.Modal(c, &ip.open, func() {
+	env.Modal(c, &ip.open, func() {
 		ui.Column(c.Key("data-import-pass")).Width(env.DialogWidth(c, 440)).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("输入导出口令")).FontSize(15).Bold()
+			ui.Text(c, i18n.T("输入导出口令")).FontSize(15).FontWeight(600)
 			ui.Text(c, i18n.T("这个 .lanflow 文件已加密。输入导出时设置的口令即可打开。")).FontSize(12).TextColor(t.TextMuted)
 			in := ui.TextInput(c.Key("data-import-pass-"+strconv.Itoa(ip.session)), &ip.pass).Password().Disabled(ip.busy).Placeholder(i18n.T("导出口令")).Label(i18n.T("导出口令"))
 			submitted := in.Submitted()
@@ -626,10 +626,10 @@ func (p *Page) dataImportPassView(c *ui.Context, t *ui.Theme, ip *dataImportPass
 					ui.Spinner(c).Label(i18n.T("正在处理")).Size(14, 14)
 				}
 				ui.Spacer(c)
-				if ui.Button(c, i18n.T("取消")).Disabled(ip.busy).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(ip.busy).Clicked() {
 					ip.open = false
 				}
-				if ui.PrimaryButton(c, i18n.T("打开")).Disabled(ip.busy || ip.pass == "").Clicked() || submitted {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("打开")), p.e.Phone).Disabled(ip.busy || ip.pass == "").Clicked() || submitted {
 					p.planLanflowImport(ip.path, ip.pass)
 				}
 			})

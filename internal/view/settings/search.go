@@ -102,7 +102,7 @@ var searchSections = []searchSection{
 		{label: "自动备份", keywords: "backup auto", cond: true},
 	}},
 	// 代理
-	{tabProxy, "代理", []searchRow{
+	{tabProxy, "代理|设置", []searchRow{
 		{label: "代理端口", keywords: "mixed-port port http socks"},
 		{label: "允许局域网连接", keywords: "allow-lan lan"},
 		{label: "不走代理的地址", keywords: "bypass skip-proxy"},

@@ -20,6 +20,7 @@ const (
 	TopicConns    Topic = "conns"    // Connections()/ClosedConnections() changed (≈ every second)
 	TopicLogs     Topic = "logs"     // new log entries
 	TopicRules    Topic = "rules"    // Rules()/CustomRules()/RuleProviders() changed
+	TopicRuleHits Topic = "rulehits" // only the hit counts and times in Rules() changed
 	TopicExits    Topic = "exits"    // ExitRoutes()/You() changed
 	TopicNet      Topic = "net"      // NetInfo()/Sites()/Direct() changed
 	TopicSettings Topic = "settings" // Settings()/Overrides() changed
@@ -70,7 +71,7 @@ type API interface {
 	ClosedConnectionsSince(since uint64, limit int) model.ConnPage
 	LogsSince(since uint64, limit int) model.LogPage
 	AppLogsSince(since uint64, limit int) model.LogPage
-	Rules() []model.Rule // runtime rules incl. custom ones first
+	Rules() []model.Rule // runtime rules, in the core's order and spelling; custom ones carry CustomID
 	CustomRules() []model.CustomRule
 	RuleProviders() []model.RuleProvider
 	ExitRoutes() []model.ExitRoute // main group first
@@ -191,6 +192,11 @@ type API interface {
 	ResetTrafficStats() error
 
 	// ---- rules ----
+	// RefreshRules asks for the current hit counts: the service fetches the
+	// rules from the core in the background, once at a time, and TopicRules
+	// or TopicRuleHits fires when something changed. The rules page calls it
+	// while it is shown; it does nothing while the core is stopped.
+	RefreshRules()
 	SaveCustomRule(r model.CustomRule) (model.CustomRule, error) // empty ID = new, placed first
 	DeleteCustomRule(id string) error
 	MoveCustomRule(id string, delta int) error // -1 = up

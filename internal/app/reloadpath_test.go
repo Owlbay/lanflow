@@ -104,7 +104,7 @@ func TestReloadUsesHelperStagedConfig(t *testing.T) {
 		b, _ := os.ReadFile(h.s.runtime)
 		atStage = append(atStage, string(b))
 		reloaded = append(reloaded, path)
-		return errors.New("reload refused")
+		return errRefused
 	}
 	h.ctrl.mu.Unlock()
 	before, _ := os.ReadFile(h.s.runtime)

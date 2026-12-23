@@ -601,6 +601,11 @@ func (r *runner) ruleCmd(sub string) (any, error) {
 		}
 		rule := model.CustomRule{Type: typ, Payload: r.arg(3), Target: r.arg(4)}
 		if r.o.dryRun {
+			// as saving it stores or refuses it
+			rule, err := app.NormalizeCustomRule(rule)
+			if err != nil {
+				return nil, err
+			}
 			cur := r.c.CustomRules()
 			if err := r.read(); err != nil {
 				return nil, err

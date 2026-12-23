@@ -370,6 +370,10 @@ func (cl *Client) ResetTrafficStats() (err error) {
 	return
 }
 
+func (cl *Client) RefreshRules() {
+	_ = cl.call("RefreshRules", nil)
+}
+
 func (cl *Client) SaveCustomRule(r model.CustomRule) (res0 model.CustomRule, err error) {
 	err = cl.call("SaveCustomRule", []any{r}, &res0)
 	return

@@ -93,9 +93,9 @@ func (p *Page) overrideTab(c *ui.Context, t *ui.Theme) {
 	}
 	// Two columns at ≥1100 pt: the explanation and the list on the left,
 	// the subscriptions' choices and the result on the right.
-	env.Columns(c, 20, func() {
+	env.Columns(c, 24, func() {
 		ui.Column(c).Gap(6).Padding(12).Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
-			ui.Text(c, i18n.T("覆写用 YAML 或 JavaScript 修改订阅配置，订阅更新后依然有效。")+i18n.T("列表中的覆写按顺序应用：全局的作用于所有订阅，其余由各订阅自行选择。"))
+			ui.Text(c, i18n.T("覆写用 YAML 或 JavaScript 修改订阅配置，订阅更新后依然有效。列表中的覆写按顺序应用：全局的作用于所有订阅，其余由各订阅自行选择。"))
 			ui.RichText(c,
 				ui.Span{Text: i18n.T("写法："), Color: t.TextMuted, Size: 12},
 				ui.Span{Text: "key", Font: "monospace", Size: 12},
@@ -143,7 +143,9 @@ func (p *Page) overrideTab(c *ui.Context, t *ui.Theme) {
 						})
 						ui.Text(c, selectionDesc(s, byID)).FontSize(11).TextColor(t.TextMuted).SingleLine()
 					})
-					ui.Button(c, i18n.T("选择…")).Label(i18n.Tf("选择… %s", s.Name)).OnClick(func() { p.openSelection(s, list) })
+					env.Actions(c, func() {
+						ui.Button(c, i18n.T("选择…")).Label(i18n.Tf("选择… %s", s.Name)).OnClick(func() { p.openSelection(s, list) })
+					})
 				})
 			}
 		})
@@ -200,8 +202,8 @@ func (p *Page) overrideRow(c *ui.Context, t *ui.Theme, o model.Override, index, 
 			})
 			ui.Text(c, overrideMeta(o)).FontSize(11).TextColor(t.TextMuted).SingleLine()
 		})
-		ui.Button(c, i18n.T("编辑…")).OnClick(func() { p.openOverride(id) })
 		env.Actions(c, func() {
+			ui.Button(c, i18n.T("编辑…")).OnClick(func() { p.openOverride(id) })
 			ui.Button(c, "").Label(i18n.Tf("更多 %s", o.Name)).Tooltip(i18n.T("更多")).Children(func() { e.Kit.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
 				if m.Item(i18n.T("重命名…")).Chosen() {
 					p.openName(id, o.Name)
@@ -330,13 +332,13 @@ func (p *Page) openSelection(s model.Subscription, list []model.Override) {
 func (p *Page) overrideListDialogs(c *ui.Context, t *ui.Theme) {
 	e := p.e
 	if d := &p.ovl.name; d.open {
-		ui.Modal(c, &d.open, func() {
+		env.Modal(c, &d.open, func() {
 			ui.Column(c.Key(d.session)).Width(env.DialogWidth(c, 380)).Gap(10).Children(func() {
 				title := i18n.T("新建覆写")
 				if d.id != "" {
 					title = i18n.T("重命名覆写")
 				}
-				ui.Text(c, title).FontSize(15).Bold()
+				ui.Text(c, title).FontSize(15).FontWeight(600)
 				in := ui.TextInput(c.Key("name"), &d.text).Placeholder(i18n.T("覆写名称")).Label(i18n.T("覆写名称")).AutoFocus()
 				save := func() {
 					name := strings.TrimSpace(d.text)
@@ -359,22 +361,22 @@ func (p *Page) overrideListDialogs(c *ui.Context, t *ui.Theme) {
 					save()
 				}
 				ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-					if ui.Button(c, i18n.T("取消")).Clicked() {
+					if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
 						d.open = false
 					}
 					label := i18n.T("创建")
 					if d.id != "" {
 						label = i18n.T("保存")
 					}
-					ui.PrimaryButton(c, label).Disabled(strings.TrimSpace(d.text) == "").OnClick(save)
+					env.DialogButton(ui.PrimaryButton(c, label), p.e.Phone).Disabled(strings.TrimSpace(d.text) == "").OnClick(save)
 				})
 			})
 		})
 	}
 	if d := &p.ovl.link; d.open {
-		md := ui.Modal(c, &d.open, func() {
+		md := env.Modal(c, &d.open, func() {
 			ui.Column(c.Key("ov-link")).Width(env.DialogWidth(c, 420)).Gap(10).Children(func() {
-				ui.Text(c, i18n.T("从链接导入覆写")).FontSize(15).Bold()
+				ui.Text(c, i18n.T("从链接导入覆写")).FontSize(15).FontWeight(600)
 				ui.Text(c, i18n.T("下载链接指向的 YAML 或脚本作为一条覆写；之后可在它的菜单中「更新」。")).FontSize(12).TextColor(t.TextMuted)
 				ui.TextInput(c.Key("url"), &d.url).Placeholder("https://").Label(i18n.T("覆写链接")).AutoFocus().ReadOnly(d.busy).Invalid(d.err != "")
 				ui.TextInput(c.Key("name"), &d.name).Placeholder(i18n.T("名称（留空则用文件名）")).Label(i18n.T("覆写名称")).ReadOnly(d.busy)
@@ -382,12 +384,12 @@ func (p *Page) overrideListDialogs(c *ui.Context, t *ui.Theme) {
 					ui.Text(c, d.err).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
 				}
 				ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-					ui.Button(c, i18n.T("取消")).Disabled(d.busy).OnClick(func() { d.open = false })
+					env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(d.busy).OnClick(func() { d.open = false })
 					label := i18n.T("导入")
 					if d.busy {
 						label = i18n.T("正在下载…")
 					}
-					ui.PrimaryButton(c, label).Disabled(d.busy).OnClick(p.importOverrideLink)
+					env.DialogButton(ui.PrimaryButton(c, label), p.e.Phone).Disabled(d.busy).OnClick(p.importOverrideLink)
 				})
 			})
 		})
@@ -397,9 +399,9 @@ func (p *Page) overrideListDialogs(c *ui.Context, t *ui.Theme) {
 	}
 	if d := &p.ovl.sel; d.open {
 		list := e.API.OverrideList()
-		ui.Modal(c, &d.open, func() {
+		env.Modal(c, &d.open, func() {
 			ui.Column(c.Key("ov-sel-" + d.subID)).Width(env.DialogWidth(c, 420)).Gap(10).Children(func() {
-				ui.Text(c, i18n.Tf("选择覆写 · %s", d.subName)).FontSize(15).Bold()
+				ui.Text(c, i18n.Tf("选择覆写 · %s", d.subName)).FontSize(15).FontWeight(600)
 				ui.Text(c, i18n.T("勾选的覆写按列表顺序应用于这个订阅；全局覆写始终应用。")).FontSize(12).TextColor(t.TextMuted)
 				if len(list) == 0 {
 					ui.Text(c, i18n.T("还没有覆写")).TextColor(t.TextMuted)
@@ -417,10 +419,10 @@ func (p *Page) overrideListDialogs(c *ui.Context, t *ui.Theme) {
 					}
 				}
 				ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-					if ui.Button(c, i18n.T("取消")).Clicked() {
+					if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
 						d.open = false
 					}
-					ui.PrimaryButton(c, i18n.T("保存")).OnClick(func() {
+					env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Phone).OnClick(func() {
 						var ids []string
 						for _, o := range list {
 							if !o.Global && d.chosen[o.ID] {

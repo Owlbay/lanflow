@@ -18,6 +18,30 @@ import (
 // window's edges, on each side.
 const dialogMargin = 20
 
+// dialogRoom is what ui.Modal's margins and Modal's panel (20 of padding
+// and 1 of border on each side) take of the window, in each direction.
+const dialogRoom = 2*dialogMargin + 40 + 2
+
+// Modal is ui.Modal with a 1 px border around the panel: in dark mode the
+// panel is nearly the color of the dimmed page, and only the border shows
+// where it ends. Every dialog of the app uses it.
+func Modal(c *ui.Context, open *bool, fn func()) ui.Element {
+	return ui.Modal(c, open, fn).Border(1, c.Theme().Border)
+}
+
+// DialogButton fits b, a button of a dialog's bottom row, to its row: as
+// high as the buttons beside it (a primary button has no border and is 2
+// lower by itself), and on a phone at least TouchSize high.
+//
+//	if env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), e.Phone).Clicked() { … }
+func DialogButton(b ui.Element, phone bool) ui.Element {
+	b.AlignSelf(ui.Stretch)
+	if PhoneUI && phone {
+		b.MinHeight(TouchSize).MinWidth(72).Justify(ui.Center)
+	}
+	return b
+}
+
 // DialogWidth returns the width of a dialog whose width at the minimum
 // window size is base: it grows in proportion with the window, up to
 // 1.75 × base, and never goes past the room ui.Modal allows. Content-heavy
@@ -26,7 +50,7 @@ const dialogMargin = 20
 //	ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(12).Children(...)
 func DialogWidth(c *ui.Context, base float32) float32 {
 	w, _ := c.Size()
-	room := w - 2*dialogMargin - 40 // the panel's own padding
+	room := w - dialogRoom
 	if w <= 0 {
 		return base
 	}
@@ -43,7 +67,7 @@ func DialogWidth(c *ui.Context, base float32) float32 {
 // that it shows more on a tall window.
 func DialogMaxHeight(c *ui.Context, reserve float32) float32 {
 	_, h := c.Size()
-	return max(h-2*dialogMargin-40-reserve, 120)
+	return max(h-dialogRoom-reserve, 120)
 }
 
 // DialogOptions configure Dialog.
@@ -87,12 +111,11 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 	}
 	big := o.Expanded != nil && *o.Expanded
 	w, h := c.Size()
-	panel := ui.Modal(c, open, func() {
+	panel := Modal(c, open, func() {
 		col := ui.Column(c).Gap(12).MinHeight(0).Shrink(1)
 		if big {
-			// The panel's padding is 20 on each side; it is as big as
-			// ui.Modal lets it be.
-			col.Width(max(w-2*dialogMargin-40, 0)).Height(max(h-2*dialogMargin-40, 0))
+			// As big as ui.Modal lets it be.
+			col.Width(max(w-dialogRoom, 0)).Height(max(h-dialogRoom, 0))
 		} else {
 			col.Width(DialogWidth(c, base))
 		}

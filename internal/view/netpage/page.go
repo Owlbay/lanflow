@@ -138,10 +138,13 @@ func (p *Page) View(c *ui.Context) {
 					})
 					return
 				}
-				ui.Button(c, "").Label(i18n.T("重新测试")).Tooltip(i18n.T("重新读取本机网络、公网地址和网站连通性")).Children(func() {
+				retest := ui.Button(c, "").Label(i18n.T("重新测试")).Tooltip(i18n.T("重新读取本机网络、公网地址和网站连通性")).Children(func() {
 					e.Kit.Icon(c, "refresh", 13)
 					ui.Text(c, i18n.T("重新测试"))
 				}).OnClick(p.retest)
+				if env.PhoneUI && e.Phone {
+					retest.MinHeight(env.TouchSize)
+				}
 			})
 		}
 		// Three tabs (docs/design.md §5.7). 概况: the exit cards on top,
@@ -156,12 +159,18 @@ func (p *Page) View(c *ui.Context) {
 			}
 		}
 		body.Children(func() {
-			if e.Phone && env.Material() {
+			if env.PhoneUI && e.Phone {
 				if env.Segmented(c, "net-tabs", &p.tab, i18n.T("概况"), i18n.T("连通性"), "DNS").Label(i18n.T("网络分栏")).Changed() {
 					p.persist()
 				}
-			} else if ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("概况"), i18n.T("连通性"), "DNS").Label(i18n.T("网络分栏")).Changed() {
-				p.persist()
+			} else {
+				tabs := ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("概况"), i18n.T("连通性"), "DNS").Label(i18n.T("网络分栏"))
+				if !e.Phone {
+					tabs.AlignSelf(ui.Start)
+				}
+				if tabs.Changed() {
+					p.persist()
+				}
 			}
 			switch p.tab {
 			case tabConn:
@@ -225,7 +234,7 @@ func (p *Page) dnsTab(c *ui.Context, t *ui.Theme, running bool) {
 				val.SingleLine()
 			}
 			if l := p.e.GoLink(c, i18n.T("更改"), i18n.Tf("更改%s", "DNS"), env.Settings, "dns"); p.e.Phone {
-				l.Padding(16, 6)
+				l.Padding(16, 12)
 			}
 		})
 		p.dnsSection(c, t, running)
@@ -236,7 +245,7 @@ func (p *Page) dnsTab(c *ui.Context, t *ui.Theme, running bool) {
 // aligned, what tools builds.
 func sectionTitle(c *ui.Context, t *ui.Theme, title, note string, tools func()) {
 	ui.Row(c).Gap(6).AlignItems(ui.Baseline).Padding(0, 4).Shrink(0).Children(func() {
-		ui.Text(c, title).Bold().SingleLine().Shrink(0)
+		ui.Text(c, title).FontWeight(600).SingleLine().Shrink(0)
 		if note != "" {
 			ui.Text(c, note).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1)
 		}
@@ -281,7 +290,13 @@ func (p *Page) kvCell(c *ui.Context, t *ui.Theme, k, v string, extra func()) {
 		})
 		return
 	}
-	ui.Row(c).Gap(6).AlignItems(ui.Center).MarginEnd(8).Children(func() {
+	cell := ui.Row(c).Gap(6).AlignItems(ui.Center)
+	if extra == nil {
+		// Off the next pair; a cell with an extra ends its line and needs
+		// the room (an English 实测 tag beside a city's name).
+		cell.MarginEnd(8)
+	}
+	cell.Children(func() {
 		ui.Text(c, v).FontSize(12).FontFeatures("tnum").Selectable().SingleLine().Shrink(1).Tooltip(v)
 		if extra != nil {
 			extra()

@@ -150,9 +150,9 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, t *ui.Theme, s model.Settin
 			}
 		})
 	}
-	ui.Modal(c, &d.open, func() {
+	env.Modal(c, &d.open, func() {
 		ui.Column(c.Key(d.session)).Width(env.DialogWidth(c, 640)).Gap(10).Children(func() {
-			ui.Text(c, i18n.T("内置 Tailscale")).FontSize(15).Bold()
+			ui.Text(c, i18n.T("内置 Tailscale")).FontSize(15).FontWeight(600)
 			ui.Text(c, i18n.T("澜流的内核自己作为设备加入 tailnet，不用再运行 Tailscale App。局限：只有经过澜流的流量（TUN、系统代理、设置了代理的应用）能访问 tailnet；本机不会以自己的身份成为 tailnet 节点，别的设备无法经 tailnet 访问本机的服务（SSH、文件共享），Taildrop 和 Tailscale SSH 不可用；退出澜流即断开 tailnet。检测到 Tailscale App 运行时内置节点会暂停。")).FontSize(12).TextColor(t.TextMuted)
 			if s.TailscaleBuiltin.Enabled {
 				if txt := tsBuiltinStateText(b); txt != "" {
@@ -190,6 +190,12 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, t *ui.Theme, s model.Settin
 						if keySet {
 							hint = i18n.T("已设置；保存在系统钥匙串中。已登录的设备会忽略它")
 						}
+						if !e.Mac {
+							hint = i18n.T("可选：在 Tailscale 管理后台生成，填写后无需在浏览器登录；保存在系统凭据管理器中。已登录的设备会忽略它")
+							if keySet {
+								hint = i18n.T("已设置；保存在系统凭据管理器中。已登录的设备会忽略它")
+							}
+						}
 						ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted)
 						ui.Row(c.Key("tsb-key-" + strconv.Itoa(d.keyN))).Gap(8).AlignItems(ui.Center).Children(func() {
 							ph := "tskey-auth-…"
@@ -219,19 +225,19 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, t *ui.Theme, s model.Settin
 					})
 				})
 			})
-			ui.Row(c).Gap(8).Wrap().Children(func() {
+			ui.Row(c).Gap(8).Children(func() {
 				if s.TailscaleBuiltin.Enabled || b.LoginName != "" {
-					ui.Button(c, i18n.T("退出登录…")).OnClick(func() {
+					env.DialogButton(ui.Button(c, i18n.T("退出登录…")), p.e.Phone).OnClick(func() {
 						e.Confirm(i18n.T("退出内置 Tailscale 的登录？"), i18n.T("内置节点会换用新的状态目录、重新登录（或使用 auth key）；原来的设备仍留在 tailnet 管理后台中，可以在那里删除。"), i18n.T("退出登录"), true, func() {
 							e.Run(e.API.LogoutTailscale, i18n.T("已退出内置 Tailscale 的登录"))
 						})
 					})
 				}
 				ui.Spacer(c)
-				if ui.Button(c, i18n.T("取消")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
 					d.open = false
 				}
-				ui.PrimaryButton(c, i18n.T("保存")).Disabled(len(errs) > 0 || p.saving).OnClick(func() {
+				env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Phone).Disabled(len(errs) > 0 || p.saving).OnClick(func() {
 					s.TailscaleBuiltin = next
 					d.open = false
 					p.save(s, i18n.T("内置 Tailscale 配置已保存"), nil)

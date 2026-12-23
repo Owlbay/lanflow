@@ -306,12 +306,16 @@ func newMainWindow(shell *view.Shell, hidden bool) *mygo.Window {
 	// primary display's work area. StateKey restores the size and
 	// position of the last run over these.
 	width, height := view.FitWorkArea(mygo.Screen.PrimaryDisplay().WorkArea)
+	minHeight := view.MinHeight
+	if runtime.GOOS == "windows" {
+		minHeight = view.MinHeightWindows
+	}
 	opts := mygo.WindowOptions{
 		Title:     i18n.T("澜流 Lanflow"),
 		Width:     width,
 		Height:    height,
 		MinWidth:  view.MinWidth,
-		MinHeight: view.MinHeight,
+		MinHeight: minHeight,
 		StateKey:  "main",
 		Hidden:    hidden,
 		Content:   ui.View(shell.View),

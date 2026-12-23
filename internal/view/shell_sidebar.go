@@ -45,7 +45,7 @@ func (s *Shell) searchButton(c *ui.Context) {
 		hint, tip = "Ctrl+K", i18n.T("全局搜索 (Ctrl+K)")
 	}
 	btn := ui.ButtonBase(c.Key("sb:search")).Row().Height(28).Margin(0, 10, 6, 10).Padding(0, 8).Gap(6).
-		Radius(7).AlignItems(ui.Center).Shrink(0).
+		Radius(8).AlignItems(ui.Center).Shrink(0).
 		Label(i18n.T("全局搜索")).Tooltip(tip).Cursor(ui.CursorPointer).
 		Background(t.Background.Alpha(0.6)).Border(1, t.Border.Alpha(0.6)).TextColor(t.TextMuted)
 	if btn.Hovered() {
@@ -114,13 +114,15 @@ func (s *Shell) sidebar(c *ui.Context, st model.Status, vib bool) {
 		}
 		return e
 	}
-	divider := func() {
-		ui.Box(c).Height(1).Background(t.Border).Margin(6, 8).Shrink(0)
+	// Every line spans what the items' selection does, 10 from the edges:
+	// ui.Sidebar has that padding itself, its siblings do not.
+	divider := func(side float32) {
+		ui.Box(c).Height(1).Background(t.Border).Margin(6, side).Shrink(0)
 	}
 	main := ui.Sidebar(c, &page, func() {
 		for i, group := range sidebarGroups {
 			if i > 0 {
-				divider()
+				divider(0)
 			}
 			for _, p := range group {
 				// 抓包 shows once it is turned on in 设置 › 常规 (or runs).
@@ -137,7 +139,7 @@ func (s *Shell) sidebar(c *ui.Context, st model.Status, vib bool) {
 	if main.Changed() {
 		s.navigate(env.Page(page), "")
 	}
-	divider()
+	divider(10)
 	bottom := ui.Sidebar(c, &page, func() { item(env.Settings) }).Shrink(0).Label(i18n.T("更多"))
 	if vib {
 		bottom.Background(ui.Transparent)
@@ -153,7 +155,7 @@ func (s *Shell) statusBar(c *ui.Context, st model.Status) {
 	k := s.env.Kit
 	bar := env.ClickableColumn(c, i18n.T("状态：回到概览")).Padding(10, 16, 12, 16).Gap(4).Shrink(0)
 	bar.Children(func() {
-		ui.Box(c).Height(1).Background(t.Border).Margin(0, -8, 8, -8)
+		ui.Box(c).Height(1).Background(t.Border).Margin(0, -6, 8, -6)
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			switch st.Core {
 			case model.CoreRunning:

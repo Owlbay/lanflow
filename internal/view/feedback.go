@@ -153,10 +153,10 @@ func (s *Shell) feedbackDialogs(c *ui.Context) {
 			ui.Text(c, i18n.T("澜流上次运行时意外退出。反馈时会附上崩溃记录，发送前可以查看全部内容。")).FontSize(13).Shrink(0)
 			env.LongText(c, cr.Message, true)
 		}, func() {
-			if ui.Button(c, i18n.T("不用了")).Clicked() {
+			if env.DialogButton(ui.Button(c, i18n.T("不用了")), s.opts.Phone).Clicked() {
 				f.crashOpen = false
 			}
-			if ui.PrimaryButton(c, i18n.T("反馈…")).Clicked() {
+			if env.DialogButton(ui.PrimaryButton(c, i18n.T("反馈…")), s.opts.Phone).Clicked() {
 				f.crashOpen = false
 				s.OpenFeedback(i18n.Tf("上次澜流意外退出（%s）。", cr.Time.Local().Format("2006-01-02 15:04")))
 			}
@@ -174,7 +174,7 @@ func (s *Shell) feedbackDialogs(c *ui.Context) {
 		return
 	}
 	info := s.api.FeedbackInfo()
-	env.Dialog(c, &f.open, env.DialogOptions{Title: i18n.T("反馈问题"), Width: 600, Expanded: &f.big}, func() {
+	env.Dialog(c, &f.open, env.DialogOptions{Title: i18n.T("反馈问题|标题"), Width: 600, Expanded: &f.big}, func() {
 		// Keyed by the session, so that a new dialog starts with empty
 		// inputs.
 		ui.Column(c.Key(fmt.Sprint("feedback-", f.session))).Gap(12).MinHeight(0).Shrink(1).Grow(1).Children(func() {
@@ -186,9 +186,9 @@ func (s *Shell) feedbackDialogs(c *ui.Context) {
 		})
 	}, func() {
 		if f.report == nil {
-			s.feedbackComposeButtons(c, info)
+			s.dialogFooter(c, func() { s.feedbackComposeButtons(c, info) })
 		} else {
-			s.feedbackPreviewButtons(c, info)
+			s.dialogFooter(c, func() { s.feedbackPreviewButtons(c, info) })
 		}
 	})
 }
@@ -230,11 +230,11 @@ func (s *Shell) feedbackComposeButtons(c *ui.Context, info model.FeedbackInfo) {
 		ui.Spinner(c).Label(i18n.T("正在生成报告")).Size(14, 14)
 	}
 	ui.Spacer(c)
-	if ui.Button(c, i18n.T("取消")).Clicked() {
+	if env.DialogButton(ui.Button(c, i18n.T("取消")), s.opts.Phone).Clicked() {
 		f.open = false
 	}
 	empty := strings.TrimSpace(f.desc) == ""
-	if ui.PrimaryButton(c, i18n.T("预览将要发送的内容")).Disabled(busy || empty).Clicked() {
+	if env.DialogButton(ui.PrimaryButton(c, i18n.T("预览将要发送的内容")), s.opts.Phone).Disabled(busy || empty).Clicked() {
 		opts := model.FeedbackOptions{Description: f.desc, Contact: f.contact, IncludeDiagnostics: f.withDiag, IncludeLog: f.withLog}
 		var rep model.FeedbackReport
 		s.fbJob("build", func() (err error) {
@@ -256,13 +256,12 @@ func (s *Shell) feedbackPreview(c *ui.Context, t *ui.Theme, info model.FeedbackI
 		where = i18n.Tf("将发送到 %s", endpointHost(info.Endpoint))
 	}
 	ui.Text(c, i18n.Tf("报告 %s · 共 %s · %s", rep.ID, fmtSize(rep.Size), where)).FontSize(12).TextColor(t.TextMuted).Selectable()
-	// The report fills the dialog's height and scrolls; enlarged, it has
-	// nearly the whole window.
-	ui.Scroll(c).Grow(1).Shrink(1).MinHeight(0).Children(func() {
+	ui.Text(c, i18n.T("报告内容")).FontSize(13).FontWeight(600).Shrink(0)
+	// The report fills the dialog's height and scrolls in its frame, which
+	// stays; enlarged, it has nearly the whole window.
+	ui.Scroll(c).Grow(1).Shrink(1).MinHeight(0).Padding(8, 10).Radius(6).Background(t.Surface).Border(1, t.Border).Children(func() {
 		ui.Column(c).Gap(10).Children(func() {
-			ui.Text(c, i18n.T("报告内容")).FontSize(13).FontWeight(600)
-			ui.Text(c, f.preview).Font("monospace").FontSize(11).Padding(8, 10).Radius(6).
-				Background(t.Surface).Border(1, t.Border).Selectable()
+			ui.Text(c, f.preview).Font("monospace").FontSize(11).Selectable()
 			if len(rep.Attachments) > 0 {
 				ui.Text(c, i18n.Tf("附件：诊断包 diagnostics.tar.gz，%d 个文件", len(rep.Attachments))).FontSize(13).FontWeight(600)
 				for _, a := range rep.Attachments {
@@ -272,8 +271,7 @@ func (s *Shell) feedbackPreview(c *ui.Context, t *ui.Theme, info model.FeedbackI
 						f.expanded[a.Name] = open
 					}
 					ui.Collapsible(c.Key("fb-att-"+a.Name), fmt.Sprintf("%s · %s", a.Name, fmtSize(a.Size)), open, func() {
-						ui.Text(c, a.Content).Font("monospace").FontSize(11).Padding(8, 10).Radius(6).
-							Background(t.Surface).Border(1, t.Border).Selectable()
+						ui.Text(c, a.Content).Font("monospace").FontSize(11).Selectable()
 					})
 				}
 			}
@@ -295,15 +293,24 @@ func (s *Shell) feedbackPreviewButtons(c *ui.Context, info model.FeedbackInfo) {
 	case "save":
 		ui.Spinner(c).Label(i18n.T("正在保存")).Size(14, 14)
 	}
-	if ui.Button(c, i18n.T("返回修改")).Disabled(busy).Clicked() {
+	if env.DialogButton(ui.Button(c, i18n.T("返回修改")), s.opts.Phone).Disabled(busy).Clicked() {
 		f.report, f.preview, f.err = nil, "", ""
 	}
 	ui.Spacer(c)
-	if ui.Button(c, i18n.T("保存到文件…")).Disabled(busy).Clicked() {
+	// Without an endpoint the file is all the report can go to: it is the
+	// main button, and there is no 发送.
+	save := ui.Button
+	if info.Endpoint == "" {
+		save = ui.PrimaryButton
+	}
+	if env.DialogButton(save(c, i18n.T("保存到文件…")), s.opts.Phone).Disabled(busy).Clicked() {
 		id := rep.ID
 		go s.saveFeedback(id)
 	}
-	if ui.PrimaryButton(c, i18n.T("发送")).Disabled(busy || info.Endpoint == "").Clicked() {
+	if info.Endpoint == "" {
+		return
+	}
+	if env.DialogButton(ui.PrimaryButton(c, i18n.T("发送")), s.opts.Phone).Disabled(busy).Clicked() {
 		id := rep.ID
 		var sent model.FeedbackSent
 		s.fbJob("send", func() (err error) {

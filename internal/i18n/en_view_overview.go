@@ -70,7 +70,7 @@ func init() {
 			"现在":          "now",
 			"TUN 模式开关":    "TUN mode switch",
 			"接管所有应用的流量":   "Captures the traffic of every app",
-			"首次开启需安装权限组件": "The first time needs the helper installed",
+			"首次开启需安装权限组件": "Installs a helper on first use",
 		}
 	})
 }

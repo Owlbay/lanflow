@@ -44,18 +44,23 @@ func (p *Page) backupSection(c *ui.Context, t *ui.Theme, s model.Settings) {
 		if info.LastError != "" {
 			last = i18n.Tf("上次自动备份失败：%s", info.LastError)
 		}
+		// Without a server neither can work; the tooltip says what is missing.
+		noServer, tip := strings.TrimSpace(w.URL) == "", ""
+		if noServer {
+			tip = i18n.T("请先填写 WebDAV 服务器地址。")
+		}
 		e.Kit.Row(c, i18n.T("备份"), last, func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if busy {
 					ui.Spinner(c).Label(i18n.T("正在处理")).Size(14, 14)
 				}
-				ui.Button(c, i18n.T("管理备份…")).Disabled(busy).OnClick(func() {
+				ui.Button(c, i18n.T("管理备份…")).Disabled(busy || noServer).Tooltip(tip).OnClick(func() {
 					f.davListOpen = true
 					if !f.davListed {
 						p.davListJob("list", nil, "")
 					}
 				})
-				ui.PrimaryButton(c, i18n.T("立即备份")).Disabled(busy).OnClick(func() {
+				ui.Button(c, i18n.T("立即备份")).Disabled(busy || noServer).Tooltip(tip).OnClick(func() {
 					p.davListJob("backup", e.API.BackupNow, i18n.T("已备份到 WebDAV"))
 				})
 			})
@@ -292,9 +297,9 @@ func (p *Page) backupConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings, 
 		return
 	}
 	w := s.WebDAV
-	ui.Modal(c, &f.davOpen, func() {
+	env.Modal(c, &f.davOpen, func() {
 		ui.Column(c.Key("dav-config")).Width(env.DialogWidth(c, 520)).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("WebDAV 网盘")).FontSize(15).Bold()
+			ui.Text(c, i18n.T("WebDAV 网盘|标题")).FontSize(15).FontWeight(600)
 			ui.Text(c, i18n.T("填写网盘的 WebDAV 地址和账号；每一项在离开输入框时保存。")).FontSize(12).TextColor(t.TextMuted)
 			ui.Column(c).Radius(8).Border(1, t.Border).Clip().Dividers(1, t.Border).Children(func() {
 				p.davField(c, t, i18n.T("服务器地址"), i18n.T("WebDAV 地址，例如 https://dav.jianguoyun.com/dav/"), "dav-url", &f.davURL, w.URL, 0, func(v string) {
@@ -380,11 +385,11 @@ func (p *Page) backupConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings, 
 				if busy {
 					ui.Spinner(c).Label(i18n.T("正在处理")).Size(14, 14)
 				}
-				ui.Button(c, i18n.T("测试连接")).Disabled(busy).OnClick(func() {
+				env.DialogButton(ui.Button(c, i18n.T("测试连接")), p.e.Phone).Disabled(busy).OnClick(func() {
 					p.davJob("test", func() error { return e.API.TestWebDAV() }, i18n.T("连接成功，远程目录可用"))
 				})
 				ui.Spacer(c)
-				if ui.PrimaryButton(c, i18n.T("完成")).Clicked() {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Phone).Clicked() {
 					f.davOpen = false
 				}
 			})
@@ -398,10 +403,10 @@ func (p *Page) backupListDialog(c *ui.Context, t *ui.Theme, busy bool) {
 	if !f.davListOpen {
 		return
 	}
-	ui.Modal(c, &f.davListOpen, func() {
+	env.Modal(c, &f.davListOpen, func() {
 		ui.Column(c.Key("dav-list")).Width(env.DialogWidth(c, 520)).Gap(12).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, i18n.T("服务器上的备份")).FontSize(15).Bold()
+				ui.Text(c, i18n.T("服务器上的备份")).FontSize(15).FontWeight(600)
 				if f.davListed {
 					ui.Text(c, i18n.Tf("%d 份备份", len(f.davBackups))).FontSize(12).TextColor(t.TextMuted)
 				}
@@ -430,7 +435,7 @@ func (p *Page) backupListDialog(c *ui.Context, t *ui.Theme, busy bool) {
 			}
 			ui.Row(c).Children(func() {
 				ui.Spacer(c)
-				if ui.Button(c, i18n.T("关闭")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Phone).Clicked() {
 					f.davListOpen = false
 				}
 			})
@@ -447,7 +452,7 @@ func (p *Page) backupRow(c *ui.Context, b model.WebDAVBackup, busy bool) {
 		desc += " · " + env.FmtBytes(b.Size)
 	}
 	e.Kit.Row(c, b.Name, desc, func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		env.Actions(c, func() {
 			ui.Button(c, i18n.T("恢复")).Disabled(busy).OnClick(func() {
 				e.Confirm(i18n.Tf("恢复 %s 的备份？", when), i18n.T("备份中的设置、覆写、自定义规则和订阅会应用到本机；内核文件路径和 TUN 开关保持不变。"), i18n.T("恢复"), false, func() {
 					summary := ""

@@ -43,8 +43,12 @@ const (
 	DefaultWidth  = 1180
 	DefaultHeight = 780
 	MinWidth      = 1000
-	MinHeight     = 600
-	SidebarWidth  = 200
+	MinHeight     = 680
+	// MinHeightWindows is the least height on Windows: at 150% scaling a
+	// 1080p display leaves about 670, and without the traffic lights the
+	// sidebar fits in less.
+	MinHeightWindows = 600
+	SidebarWidth     = 200
 )
 
 // FitWorkArea returns the default window size clamped to the work area
@@ -844,6 +848,12 @@ func (s *Shell) View(c *ui.Context) {
 	if env.PhoneUI && s.opts.Phone {
 		s.phoneView(c)
 		return
+	}
+	if th := *c.Theme(); !th.Dark {
+		// Small secondary text on a group's surface: 4.4:1 as the theme
+		// has it, 4.8:1 so.
+		th.TextMuted = th.TextMuted.Mix(th.Text, 0.08)
+		c.SetTheme(&th)
 	}
 	t := c.Theme()
 	s.drain(c)

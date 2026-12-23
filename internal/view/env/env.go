@@ -101,7 +101,7 @@ func Title(p Page) string {
 	case Capture:
 		return i18n.T("抓包")
 	case Aggregate:
-		return i18n.T("聚合订阅")
+		return i18n.T("聚合订阅|页")
 	case Settings:
 		return i18n.T("设置")
 	}
@@ -288,7 +288,7 @@ func Basic() Kit { return basic{} }
 
 func (basic) Header(c *ui.Context, title, subtitle string, tools func()) {
 	ui.Row(c).Gap(8).Padding(12).Children(func() {
-		ui.Text(c, title).FontSize(20).Bold()
+		ui.Text(c, title).FontSize(20).FontWeight(600)
 		if subtitle != "" {
 			ui.Text(c, subtitle).TextColor(c.Theme().TextMuted)
 		}
@@ -300,7 +300,7 @@ func (basic) Header(c *ui.Context, title, subtitle string, tools func()) {
 }
 func (basic) Section(c *ui.Context, title, note string, body func()) {
 	ui.Column(c).Gap(6).Children(func() {
-		ui.Text(c, title).Bold()
+		ui.Text(c, title).FontWeight(600)
 		if body != nil {
 			body()
 		}
@@ -317,7 +317,7 @@ func (basic) Row(c *ui.Context, label, desc string, control func()) {
 }
 func (basic) Empty(c *ui.Context, icon, title, desc string, actions func()) {
 	ui.Column(c).Fill().Center().Gap(8).Children(func() {
-		ui.Text(c, title).Bold()
+		ui.Text(c, title).FontWeight(600)
 		ui.Text(c, desc).TextColor(c.Theme().TextMuted)
 		if actions != nil {
 			ui.Row(c).Gap(8).Children(actions)
@@ -362,3 +362,6 @@ func CoreDownloadText(dl model.CoreDownload) string {
 	}
 	return i18n.Tf("正在处理 Mihomo %s…", dl.Version)
 }
+
+// RuleTypeLabel is the way a rule type is shown: model.RuleTypeLabel.
+func RuleTypeLabel(rule string) string { return model.RuleTypeLabel(rule) }

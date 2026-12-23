@@ -23,9 +23,9 @@ func init() {
 			"导出诊断信息": "Export Diagnostics",
 			"日志来源":   "Log source",
 			"澜流":     "Lanflow",
-			"已暂停。按「继续」恢复接收新日志。":                      "Paused. Press Resume to receive new entries.",
-			"澜流自身的操作和错误会记录在这里。":                      "Lanflow's own actions and errors are recorded here.",
-			"内核运行时，连接、DNS 和错误记录会实时显示在这里；可用「级别」缩小范围。": "While the core runs, its connection, DNS and error entries appear here live; narrow them with Level.",
+			"已暂停。按「继续」恢复接收新日志。":           "Paused. Press Resume to receive new entries.",
+			"澜流自身的操作和错误会记录在这里。":           "Lanflow's own actions and errors are recorded here.",
+			"内核运行时，连接、DNS 和错误记录会实时显示在这里。": "While the core runs, connection, DNS and error entries appear here live.",
 		}
 	})
 }

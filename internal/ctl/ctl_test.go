@@ -78,6 +78,14 @@ func TestConfigDryRunAndUndo(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "+ DOMAIN-SUFFIX,example.org,DIRECT") {
 		t.Fatalf("rule dry run: %s", out)
 	}
+	// The rule is shown as it would be saved, and refused as saving refuses it.
+	out, _, code = run(t, s, "rule", "add", "domain-suffix", "*.例子.中国", "DIRECT", "--dry-run")
+	if code != 0 || !strings.Contains(out, "+ DOMAIN-SUFFIX,xn--fsqu00a.xn--fiqs8s,DIRECT") {
+		t.Fatalf("rule dry run: %s", out)
+	}
+	if out, errs, code = run(t, s, "rule", "add", "domain", "*.example.org", "DIRECT", "--dry-run"); code != ExitError || !strings.Contains(errs, "example.org") {
+		t.Fatalf("dry run of a rule that cannot be saved: %d %s %s", code, out, errs)
+	}
 	out, _, _ = run(t, s, "audit")
 	if !strings.Contains(out, `"method": "PatchSettings"`) {
 		t.Fatalf("audit: %s", out)

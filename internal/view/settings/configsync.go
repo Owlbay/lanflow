@@ -53,12 +53,8 @@ func (p *Page) configSyncSection(c *ui.Context, t *ui.Theme) {
 	p.mu.Lock()
 	busy := p.sync.busy
 	p.mu.Unlock()
-	syncDesc := i18n.T("把设置、覆写、自定义规则和订阅保存为 lanflow.yaml，放进会同步的文件夹，在多台设备间保持一致；订阅链接留在钥匙串中")
-	if !e.Mac {
-		syncDesc = i18n.T("把设置、覆写、自定义规则和订阅保存为 lanflow.yaml，放进会同步的文件夹，在多台设备间保持一致；订阅链接留在凭据管理器中")
-	}
-	e.Kit.Section(c, i18n.T("配置同步"), syncDesc, func() {
-		off, icloud, folder := i18n.T("关闭"), i18n.T("iCloud 云盘"), i18n.T("自定义文件夹…")
+	e.Kit.Section(c, i18n.T("配置同步"), i18n.T("把设置、规则和订阅存进会同步的文件夹，多台设备保持一致"), func() {
+		off, icloud, folder := i18n.T("关闭|开关"), i18n.T("iCloud 云盘"), i18n.T("自定义文件夹…")
 		opts := []string{off}
 		if st.ICloudAvailable || st.Mode == model.SyncICloud {
 			opts = append(opts, icloud)
@@ -78,7 +74,11 @@ func (p *Page) configSyncSection(c *ui.Context, t *ui.Theme) {
 		case !st.ICloudAvailable && e.Windows:
 			desc = i18n.T("关闭时设置只保存在本机；安装 iCloud for Windows 后可直接同步 iCloud 云盘，也可选择 OneDrive 等文件夹")
 		}
-		e.Kit.Row(c, i18n.T("同步位置"), desc, func() {
+		links := i18n.T("订阅链接留在钥匙串中")
+		if !e.Mac {
+			links = i18n.T("订阅链接留在凭据管理器中")
+		}
+		e.Kit.Row(c, i18n.T("同步位置"), desc+"\n"+links, func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if busy {
 					ui.Spinner(c).Label(i18n.T("正在处理")).Size(14, 14)
@@ -173,7 +173,7 @@ func (p *Page) phoneConfigSync(c *ui.Context) {
 	p.mu.Lock()
 	busy := p.sync.busy
 	p.mu.Unlock()
-	off, icloud, folder := i18n.T("关闭"), i18n.T("iCloud 云盘"), i18n.T("自定义文件夹…")
+	off, icloud, folder := i18n.T("关闭|开关"), i18n.T("iCloud 云盘"), i18n.T("自定义文件夹…")
 	opts := []string{off}
 	if st.ICloudAvailable || st.Mode == model.SyncICloud {
 		opts = append(opts, icloud)
@@ -204,12 +204,16 @@ func (p *Page) phoneConfigSync(c *ui.Context) {
 			})
 		}
 		if st.Path == "" {
+			importLabel := i18n.T("从 iCloud / 文件导入…")
+			if env.Material() {
+				importLabel = i18n.T("从文件导入…")
+			}
 			if st.ICloudAvailable && st.ICloudHasFile {
 				if env.ActionRow(c, i18n.T("从 iCloud 导入"), false, busy).Clicked() {
 					p.importSyncFile("")
 				}
 			}
-			if env.ActionRow(c, i18n.T("从 iCloud / 文件导入…"), false, busy).Clicked() {
+			if env.ActionRow(c, importLabel, false, busy).Clicked() {
 				go p.pickSyncImportFile()
 			}
 			return
@@ -326,7 +330,7 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 			p.phoneBanner(c, key, kind, msg, phone)
 			return
 		}
-		e.Kit.Banner(c, kind, msg, desk)
+		p.sectionBanner(c, kind, msg, desk)
 	}
 	// secrets picks the wording of where secrets live: the keychain on
 	// macOS, the credential manager elsewhere, the device's secure
@@ -610,23 +614,23 @@ func (p *Page) syncChoiceDialog(c *ui.Context, t *ui.Theme, st model.ConfigSyncS
 	if ch.mode == model.SyncICloud {
 		choiceDir = st.ICloudDir
 	}
-	ui.Modal(c, &ch.open, func() {
+	env.Modal(c, &ch.open, func() {
 		ui.Column(c.Key("sync-choice")).Width(env.DialogWidth(c, 460)).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("同步文件夹中已有配置")).FontSize(15).Bold()
+			ui.Text(c, i18n.T("同步文件夹中已有配置")).FontSize(15).FontWeight(600)
 			ui.Text(c, i18n.T("文件夹里的 lanflow.yaml 与本机配置不同，可能来自另一台设备。请选择保留哪一份：")).FontSize(12).TextColor(t.TextMuted)
 			ui.Text(c, i18n.T("· 使用文件中的配置：校验通过后加载到本机，替换本机的设置、覆写、自定义规则和订阅（TUN、内核路径等本机项不变）。")).FontSize(12)
 			ui.Text(c, i18n.T("· 用本机配置覆盖文件：原文件先备份到数据目录的 sync-backups 文件夹，再写入本机配置。")).FontSize(12)
 			ui.Row(c).Gap(8).Children(func() {
 				if choiceDir != "" {
-					if ui.Button(c, i18n.T("预览差异")).Clicked() {
+					if env.DialogButton(ui.Button(c, i18n.T("预览差异")), p.e.Phone).Clicked() {
 						p.openSyncDiff("lanflow.yaml", filepath.Join(choiceDir, "lanflow.yaml"))
 					}
 				}
 				ui.Spacer(c)
-				if ui.Button(c, i18n.T("取消")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
 					ch.open = false
 				}
-				if ui.Button(c, i18n.T("用本机配置覆盖文件")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("用本机配置覆盖文件")), p.e.Phone).Clicked() {
 					ch.open = false
 					if ch.manual {
 						p.syncNow(model.SyncDirPush)
@@ -634,7 +638,7 @@ func (p *Page) syncChoiceDialog(c *ui.Context, t *ui.Theme, st model.ConfigSyncS
 						p.setSync(ch.mode, ch.dir, model.SyncUseLocal)
 					}
 				}
-				if ui.PrimaryButton(c, i18n.T("使用文件中的配置")).Clicked() {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("使用文件中的配置")), p.e.Phone).Clicked() {
 					ch.open = false
 					if ch.manual {
 						p.syncNow(model.SyncDirPull)
@@ -698,13 +702,13 @@ func (p *Page) syncDiffDialog(c *ui.Context, t *ui.Theme) {
 	if d == nil {
 		return
 	}
-	ui.Modal(c, &d.open, func() {
+	env.Modal(c, &d.open, func() {
 		ui.Column(c.Key("sync-diff")).Width(env.DialogWidth(c, 640)).Gap(12).Children(func() {
-			ui.Text(c, i18n.Tf("配置差异 · %s", title)).FontSize(15).Bold()
+			ui.Text(c, i18n.Tf("配置差异 · %s", title)).FontSize(15).FontWeight(600)
 			syncDiffBody(c, t, loading, errText, res)
 			ui.Row(c).Children(func() {
 				ui.Spacer(c)
-				if ui.PrimaryButton(c, i18n.T("关闭")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Phone).Clicked() {
 					d.open = false
 				}
 			})

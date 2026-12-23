@@ -2,11 +2,70 @@ package subs
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
+	"lanflow/internal/view/env"
 )
+
+// TestSwipeColorReadable: the white label of a swiped card's action reads
+// (4.5:1) on both themes' colors and on a light system accent, and a color
+// that is dark enough stays as it is.
+func TestSwipeColorReadable(t *testing.T) {
+	light, dark := ui.LightTheme(), ui.DarkTheme()
+	for _, col := range []ui.Color{light.Accent, light.Danger, dark.Accent, dark.Danger, dark.Warning} {
+		if r := whiteContrast(swipeColor(col)); r < 4.5 {
+			t.Errorf("white on %v: %.2f:1", col, r)
+		}
+	}
+	if got := swipeColor(light.Danger); got != light.Danger {
+		t.Errorf("light danger changed to %v", got)
+	}
+}
+
+// TestPhoneDialogButtons: the buttons of the import and edit dialogs are a
+// finger's height on a phone.
+func TestPhoneDialogButtons(t *testing.T) {
+	api := fake.NewInstant()
+	e, _ := testEnv(api)
+	e.Phone = true
+	p := New(e)
+	tt := ui.NewTester(p.View, 390, 844)
+	check := func(names ...string) {
+		t.Helper()
+		tt.Frame()
+		tt.Advance(time.Second)
+		for _, name := range names {
+			if b := access(t, tt, ui.RoleButton, name, 0).Bounds; b.H < env.TouchSize {
+				t.Errorf("%s is %.0f high", name, b.H)
+			}
+		}
+	}
+	p.imp = importDialog{open: true}
+	check("取消", "开始导入")
+	p.imp.open = false
+	tt.Frame()
+	for _, s := range api.Subscriptions() {
+		if s.Source == "url" {
+			p.openEdit(s)
+			break
+		}
+	}
+	check("取消", "保存")
+	// 自动更新 stays inside the dialog: every control ends on the screen
+	// with the dialog's padding left.
+	tt.SetSize(360, 780)
+	tt.Frame()
+	for _, a := range tt.AccessAll() {
+		if a.Name == "每 24 小时" || a.Name == "自动更新" {
+			if end := a.Bounds.X + a.Bounds.W; end > 320 {
+				t.Errorf("%s ends at %.0f", a.Name, end)
+			}
+		}
+	}
+}
 
 // TestPhonePullRefresh: a pull to refresh (Refreshing set by the finger)
 // runs 全部更新, and the indicator goes away once it is done, not before.

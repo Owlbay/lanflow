@@ -20,6 +20,7 @@ func init() {
 			"上报服务器拒绝了报告（%d）：%s":  "The report server refused the report (%d): %s",
 			// internal/view/feedback.go
 			"反馈问题":             "Report a problem",
+			"反馈问题|标题":          "Report a Problem",
 			"反馈问题…":            "Report a Problem…",
 			"在 GitHub 上点 Star": "Star on GitHub",
 			"觉得好用欢迎点个 Star，也可在那里关注新版本": "If Lanflow helps you, give it a star; you can also watch for new releases there",
@@ -71,6 +72,8 @@ func init() {
 			"上报地址须是以 https:// 开头的完整地址":                        "The endpoint must be a full address starting with https://",
 			"可选；以 Authorization: Bearer 发送，保存在系统钥匙串中":         "Optional; sent as Authorization: Bearer and kept in the system keychain",
 			"已设置；保存在系统钥匙串中":                                   "Set; kept in the system keychain",
+			"可选；以 Authorization: Bearer 发送，保存在系统凭据管理器中":       "Optional; sent as Authorization: Bearer and kept in the system credential store",
+			"已设置；保存在系统凭据管理器中":                                 "Set; kept in the system credential store",
 			"访问令牌":    "Access token",
 			"输入令牌":    "Enter the token",
 			"令牌已保存":   "Token saved",

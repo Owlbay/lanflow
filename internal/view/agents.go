@@ -127,19 +127,21 @@ func (s *Shell) consentDialog(c *ui.Context) {
 			env.LongText(c, r.Summary, true).Grow(1)
 		}
 	}, func() {
-		if ui.Button(c, i18n.T("拒绝")).Clicked() {
-			reply("deny")
-		}
-		if consentRemembers(r.AgentConsent) {
-			if ui.Button(c, i18n.T("仅本次")).Clicked() {
+		s.dialogFooter(c, func() {
+			if env.DialogButton(ui.Button(c, i18n.T("拒绝")), s.opts.Phone).Clicked() {
+				reply("deny")
+			}
+			if consentRemembers(r.AgentConsent) {
+				if env.DialogButton(ui.Button(c, i18n.T("仅本次")), s.opts.Phone).Clicked() {
+					reply("once")
+				}
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("始终允许")), s.opts.Phone).Clicked() {
+					reply("always")
+				}
+			} else if env.DialogButton(ui.PrimaryButton(c, i18n.T("允许")), s.opts.Phone).Clicked() {
 				reply("once")
 			}
-			if ui.PrimaryButton(c, i18n.T("始终允许")).Clicked() {
-				reply("always")
-			}
-		} else if ui.PrimaryButton(c, i18n.T("允许")).Clicked() {
-			reply("once")
-		}
+		})
 	})
 	if !s.consentOpen && !r.done {
 		// Closed with Esc or a click outside: a refusal.

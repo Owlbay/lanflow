@@ -24,7 +24,7 @@ var apiMethods = []Method{
 	{Name: "ClosedConnectionsSince", Params: []Param{{Name: "since", Type: "uint64"}, {Name: "limit", Type: "int"}}, Results: []string{"model.ConnPage"}, Level: LevelSensitive},
 	{Name: "LogsSince", Params: []Param{{Name: "since", Type: "uint64"}, {Name: "limit", Type: "int"}}, Results: []string{"model.LogPage"}, Level: LevelSensitive},
 	{Name: "AppLogsSince", Params: []Param{{Name: "since", Type: "uint64"}, {Name: "limit", Type: "int"}}, Results: []string{"model.LogPage"}, Level: LevelRead},
-	{Name: "Rules", Results: []string{"[]model.Rule"}, Level: LevelRead, Doc: "runtime rules incl. custom ones first"},
+	{Name: "Rules", Results: []string{"[]model.Rule"}, Level: LevelRead, Doc: "runtime rules, in the core's order and spelling; custom ones carry CustomID"},
 	{Name: "CustomRules", Results: []string{"[]model.CustomRule"}, Level: LevelRead},
 	{Name: "RuleProviders", Results: []string{"[]model.RuleProvider"}, Level: LevelRead},
 	{Name: "ExitRoutes", Results: []string{"[]model.ExitRoute"}, Level: LevelRead, Doc: "main group first"},
@@ -87,6 +87,7 @@ var apiMethods = []Method{
 	{Name: "TrafficStats", Params: []Param{{Name: "rangeKey", Type: "string"}}, Results: []string{"model.TrafficStats"}, Level: LevelRead, Doc: "TrafficStats is a cheap read of the statistics of one range (model.StatsToday, StatsWeek, StatsMonth or StatsAll): totals, a time series and the buckets of every dimension (TopicStats)."},
 	{Name: "ExportTrafficStats", Params: []Param{{Name: "rangeKey", Type: "string"}, {Name: "format", Type: "string"}}, Results: []string{"[]byte"}, Error: true, Level: LevelRead, Doc: "ExportTrafficStats exports traffic statistics for rangeKey as CSV or JSON."},
 	{Name: "ResetTrafficStats", Error: true, Level: LevelDanger, Doc: "ResetTrafficStats forgets every statistic, on disk too."},
+	{Name: "RefreshRules", Level: LevelRead, Doc: "RefreshRules asks for the current hit counts: the service fetches the rules from the core in the background, once at a time, and TopicRules or TopicRuleHits fires when something changed. The rules page calls it while it is shown; it does nothing while the core is stopped."},
 	{Name: "SaveCustomRule", Params: []Param{{Name: "r", Type: "model.CustomRule"}}, Results: []string{"model.CustomRule"}, Error: true, Level: LevelWrite, Doc: "empty ID = new, placed first"},
 	{Name: "DeleteCustomRule", Params: []Param{{Name: "id", Type: "string"}}, Error: true, Level: LevelWrite},
 	{Name: "MoveCustomRule", Params: []Param{{Name: "id", Type: "string"}, {Name: "delta", Type: "int"}}, Error: true, Level: LevelWrite, Doc: "-1 = up"},
@@ -441,6 +442,9 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{r0}, err
 	case "ResetTrafficStats":
 		return []any{}, api.ResetTrafficStats()
+	case "RefreshRules":
+		api.RefreshRules()
+		return []any{}, nil
 	case "SaveCustomRule":
 		r0, err := api.SaveCustomRule(args[0].Interface().(model.CustomRule))
 		return []any{r0}, err

@@ -157,12 +157,15 @@ func runSearch(ctx context.Context, c *remote.Client, a map[string]json.RawMessa
 			note("rules", err)
 		}
 		for _, r := range rules {
-			if matches(r.Type, r.Payload, r.Proxy) {
+			// The core spells types its own way (DomainSuffix): match
+			// either spelling, name the rule as the config does.
+			typ := model.RuleTypeLabel(r.Type)
+			if matches(r.Type, typ, r.Payload, r.Proxy) {
 				d := fmt.Sprintf("#%d", r.Index)
 				if r.Disabled {
 					d += ", disabled"
 				}
-				hit(SearchHit{Kind: "rule", Name: strings.Trim(r.Type+","+r.Payload+","+r.Proxy, ","), Detail: d, Next: "test_rule / set_rule_disabled"})
+				hit(SearchHit{Kind: "rule", Name: strings.Trim(typ+","+r.Payload+","+r.Proxy, ","), Detail: d, Next: "test_rule / set_rule_disabled"})
 			}
 		}
 	}

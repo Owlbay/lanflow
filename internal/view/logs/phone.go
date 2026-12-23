@@ -28,9 +28,7 @@ func (p *Page) phoneTools(c *ui.Context, all []model.LogEntry) {
 		}
 		env.SearchBar(c, "search", &p.query, i18n.T("搜索"), i18n.T("搜索日志")).Bind(&p.search)
 		if p.vis.counts[levelRank["warning"]] > 0 || p.vis.counts[levelRank["error"]] > 0 {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				p.levelBadges(c, c.Theme())
-			})
+			p.levelBadges(c, c.Theme(), 6)
 		}
 	})
 }

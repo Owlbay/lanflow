@@ -205,7 +205,7 @@ func (p *Page) View(c *ui.Context) {
 			p.phoneSubView(c)
 			return
 		}
-		body := ui.Scroll(c.Key(tabKeys[p.tab])).Grow(1).Padding(4, 24, 24).Gap(20)
+		body := ui.Scroll(c.Key(tabKeys[p.tab])).Grow(1).Padding(4, 24, 24).Gap(24)
 		if e.Phone {
 			body.Padding(16, 16, 24).Gap(24)
 			if env.Material() {
@@ -628,6 +628,13 @@ var yaml = env.YAMLLanguage()
 // rebuilds it only for these (and its own).
 func (p *Page) Topics() []app.Topic {
 	return []app.Topic{app.TopicStatus, app.TopicSettings, app.TopicSubs, app.TopicCoreDownload, app.TopicCores, app.TopicNet}
+}
+
+// sectionBanner is a banner among the rows of a Kit.Section: set in from
+// the section's edge as the rows' content is, so that its own border does
+// not run along the section's.
+func (p *Page) sectionBanner(c *ui.Context, kind, msg string, actions func()) {
+	ui.Box(c).Padding(8, 12).Children(func() { p.e.Kit.Banner(c, kind, msg, actions) })
 }
 
 // stackedRow is a settings row whose control (a URL input, say) takes the

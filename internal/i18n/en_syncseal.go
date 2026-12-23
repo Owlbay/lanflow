@@ -2,7 +2,7 @@ package i18n
 
 // English of the sync passphrase: secrets sealed into lanflow.yaml
 // (internal/syncfile/seal.go, internal/app/configseal.go) and its part of
-// 设置 › 常规 › 配置同步.
+// 设置 › 同步 › 配置同步.
 func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{

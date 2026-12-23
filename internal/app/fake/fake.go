@@ -47,8 +47,10 @@ type Fake struct {
 	connVer            *seqring.Versions[model.Connection]
 	rules              []model.Rule
 	custom             []model.CustomRule
+	subRules           [][3]string // the subscription's rules: type, payload, policy
 	manualNodes        []model.ManualNode
 	manualSeq          int
+	ruleSeq            int // numbers the custom rules added
 	chains             []model.ProxyChain
 	aggs               map[string]model.AggregateSpec // aggregate subscriptions' specs (aggregate.go)
 	aggTpls            []model.AggregateTemplate      // aggregate templates of the user's own
@@ -165,11 +167,12 @@ func build() *Fake {
 			Download: int64(rand.Intn(8e6)), Upload: int64(rand.Intn(5e5)), Start: now.Add(-time.Duration(rand.Intn(900)) * time.Second)})
 	}
 	f.custom = []model.CustomRule{{ID: "r1", Type: "DOMAIN-SUFFIX", Payload: "openai.com", Target: "节点选择"}, {ID: "r2", Type: "PROCESS-NAME", Payload: "Steam", Target: "DIRECT"}}
-	subRules := [][3]string{{"DOMAIN-SUFFIX", "local", "DIRECT"}, {"IP-CIDR", "192.168.0.0/16", "DIRECT"}, {"GEOSITE", "private", "DIRECT"},
-		{"GEOSITE", "category-ads-all", "REJECT"}, {"DOMAIN-SUFFIX", "google.com", "节点选择"}, {"GEOSITE", "youtube", "流媒体"},
-		{"GEOSITE", "github", "节点选择"}, {"DOMAIN-SUFFIX", "slack.com", "节点选择"}, {"IP-CIDR", "149.154.160.0/20", "节点选择"},
-		{"GEOSITE", "cn", "DIRECT"}, {"GEOIP", "CN", "DIRECT"}, {"MATCH", "", "节点选择"}}
-	f.rebuildRules(subRules)
+	// as the core spells them in GET /rules
+	f.subRules = [][3]string{{"DomainSuffix", "local", "DIRECT"}, {"IPCIDR", "192.168.0.0/16", "DIRECT"}, {"GeoSite", "private", "DIRECT"},
+		{"GeoSite", "category-ads-all", "REJECT"}, {"DomainSuffix", "google.com", "节点选择"}, {"GeoSite", "youtube", "流媒体"},
+		{"GeoSite", "github", "节点选择"}, {"DomainSuffix", "slack.com", "节点选择"}, {"IPCIDR", "149.154.160.0/20", "节点选择"},
+		{"GeoSite", "cn", "DIRECT"}, {"GeoIP", "CN", "DIRECT"}, {"Match", "", "节点选择"}}
+	f.rebuildRules()
 	f.provs = []model.RuleProvider{{Name: "anti-ad", Behavior: "domain", Format: "mrs", Count: 82341, VehicleType: "HTTP", UpdatedAt: now.Add(-26 * time.Hour)},
 		{Name: "telegram-cidr", Behavior: "ipcidr", Format: "yaml", Count: 18, VehicleType: "HTTP", UpdatedAt: now.Add(-72 * time.Hour)}}
 	f.set = model.Settings{CloseToTray: true, Appearance: "system", Language: "zh", MixedPort: 7890, Bypass: []string{"localhost", "127.0.0.1", "192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "*.local"},
@@ -204,14 +207,27 @@ func build() *Fake {
 
 const geoURL = "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/"
 
-func (f *Fake) rebuildRules(sub [][3]string) {
+// coreRuleType is how the core spells the types of custom rules.
+var coreRuleType = map[string]string{"DOMAIN-SUFFIX": "DomainSuffix", "DOMAIN": "Domain", "DOMAIN-KEYWORD": "DomainKeyword",
+	"IP-CIDR": "IPCIDR", "PROCESS-NAME": "ProcessName"}
+
+// rebuildRules makes the runtime rules as a core that loaded the config
+// reports them: in its spelling, domains in lower case.
+func (f *Fake) rebuildRules() {
 	f.rules = nil
 	for _, c := range f.custom {
-		f.rules = append(f.rules, model.Rule{Index: len(f.rules), Type: c.Type, Payload: c.Payload, Proxy: c.Target, Size: -1, Custom: true, HitCount: int64(rand.Intn(200)), HitAt: time.Now().Add(-time.Minute)})
+		typ, payload := c.Type, c.Payload
+		if t := coreRuleType[typ]; t != "" {
+			typ = t
+		}
+		if strings.HasPrefix(typ, "Domain") {
+			payload = strings.ToLower(payload)
+		}
+		f.rules = append(f.rules, model.Rule{Index: len(f.rules), Type: typ, Payload: payload, Proxy: c.Target, Size: -1, Custom: c.ID != "", CustomID: c.ID, HitCount: int64(rand.Intn(200)), HitAt: time.Now().Add(-time.Minute)})
 	}
-	for _, r := range sub {
+	for _, r := range f.subRules {
 		size := -1
-		if r[0] == "GEOSITE" {
+		if r[0] == "GeoSite" {
 			size = 1000 + rand.Intn(100000)
 		}
 		f.rules = append(f.rules, model.Rule{Index: len(f.rules), Type: r[0], Payload: r[1], Proxy: r[2], Size: size, HitCount: int64(rand.Intn(900)), HitAt: time.Now().Add(-time.Duration(rand.Intn(3600)) * time.Second)})
@@ -1209,7 +1225,9 @@ func (f *Fake) SaveCustomRule(r model.CustomRule) (model.CustomRule, error) {
 			return errors.New(i18n.T("请填写规则内容"))
 		}
 		if r.ID == "" {
-			r.ID = fmt.Sprintf("r%d", time.Now().UnixNano())
+			// The clock of Windows gives rules added in a row one time.
+			f.ruleSeq++
+			r.ID = fmt.Sprintf("r%d-%d", time.Now().UnixNano(), f.ruleSeq)
 			f.custom = append([]model.CustomRule{r}, f.custom...)
 		} else {
 			for i := range f.custom {
@@ -1218,7 +1236,7 @@ func (f *Fake) SaveCustomRule(r model.CustomRule) (model.CustomRule, error) {
 				}
 			}
 		}
-		f.rebuildRules(nil)
+		f.rebuildRules()
 		return nil
 	}, app.TopicRules)
 	return r, err
@@ -1228,6 +1246,7 @@ func (f *Fake) DeleteCustomRule(id string) error {
 		for i, r := range f.custom {
 			if r.ID == id {
 				f.custom = append(f.custom[:i], f.custom[i+1:]...)
+				f.rebuildRules()
 				break
 			}
 		}
@@ -1389,12 +1408,39 @@ func (f *Fake) MoveCustomRule(id string, delta int) error {
 				j := i + delta
 				if j >= 0 && j < len(f.custom) {
 					f.custom[i], f.custom[j] = f.custom[j], f.custom[i]
+					f.rebuildRules()
 				}
 				break
 			}
 		}
 		return nil
 	}, app.TopicRules)
+}
+
+// RefreshRules counts one more hit for the rule of some connection.
+func (f *Fake) RefreshRules() {
+	f.mu.Lock()
+	hit := f.st.Core == model.CoreRunning && f.hitRule()
+	f.mu.Unlock()
+	if hit {
+		f.emit(app.TopicRuleHits)
+	}
+}
+
+// hitRule counts it, false when no connection has a rule in the list; mu is
+// held.
+func (f *Fake) hitRule() bool {
+	for _, at := range rand.Perm(len(f.conns)) {
+		c := &f.conns[at]
+		for i := range f.rules {
+			if r := &f.rules[i]; !r.Disabled && r.Type == c.Rule && r.Payload == c.RulePayload {
+				r.HitCount++
+				r.HitAt = time.Now()
+				return true
+			}
+		}
+	}
+	return false
 }
 func (f *Fake) SetRuleDisabled(index int, disabled bool) error {
 	return f.do(func() error {
@@ -1413,13 +1459,17 @@ func (f *Fake) TestRule(host string) (model.RuleMatch, error) {
 		if r.Disabled {
 			continue
 		}
-		if (r.Type == "DOMAIN-SUFFIX" && (h == r.Payload || strings.HasSuffix(h, "."+r.Payload))) ||
-			(r.Type == "GEOSITE" && strings.Contains(h, r.Payload)) || r.Type == "MATCH" {
+		if (r.Type == "DomainSuffix" && (h == r.Payload || strings.HasSuffix(h, "."+r.Payload))) ||
+			(r.Type == "GeoSite" && strings.Contains(h, r.Payload)) || r.Type == "Match" {
 			chain := []string{r.Proxy}
 			if r.Proxy != "DIRECT" && r.Proxy != "REJECT" {
 				chain = append(chain, f.resolve(r.Proxy))
 			}
-			return model.RuleMatch{Host: h, RuleIndex: r.Index, Rule: r.Type + "," + r.Payload, Custom: r.Custom, Policy: r.Proxy, Chain: chain}, nil
+			rule := r.Type + "," + r.Payload
+			if r.Payload == "" {
+				rule = r.Type
+			}
+			return model.RuleMatch{Host: h, RuleIndex: r.Index, Rule: rule, Custom: r.Custom, CustomID: r.CustomID, Policy: r.Proxy, Chain: chain}, nil
 		}
 	}
 	return model.RuleMatch{Host: h, RuleIndex: -1}, nil
@@ -1702,9 +1752,9 @@ func (f *Fake) PreviewOverride(key, typ, text string) ([]model.DiffLine, error) 
 	return out, nil
 }
 func (f *Fake) RuntimeConfig() ([]model.RuntimeLine, error) {
-	return []model.RuntimeLine{{Text: "mixed-port: 7890", Source: i18n.T("澜流设置")}, {Text: "mode: rule", Source: i18n.T("澜流设置")}, {Text: "log-level: warning", Source: i18n.T("全局覆写")},
-		{Text: "dns:", Source: i18n.T("订阅")}, {Text: "  enhanced-mode: fake-ip", Source: ""}, {Text: "proxy-groups:", Source: i18n.T("订阅")}, {Text: "  - name: 节点选择", Source: ""},
-		{Text: "rules:", Source: ""}, {Text: "  - DOMAIN-SUFFIX,openai.com,节点选择", Source: i18n.T("自定义规则")}, {Text: "  - DOMAIN-SUFFIX,example.com,DIRECT", Source: i18n.T("全局覆写")}, {Text: "  - DOMAIN-SUFFIX,local,DIRECT", Source: i18n.T("订阅")}}, nil
+	return []model.RuntimeLine{{Text: "mixed-port: 7890", Source: "澜流设置"}, {Text: "mode: rule", Source: "澜流设置"}, {Text: "log-level: warning", Source: "全局覆写"},
+		{Text: "dns:", Source: "订阅"}, {Text: "  enhanced-mode: fake-ip", Source: ""}, {Text: "proxy-groups:", Source: "订阅"}, {Text: "  - name: 节点选择", Source: ""},
+		{Text: "rules:", Source: ""}, {Text: "  - DOMAIN-SUFFIX,openai.com,节点选择", Source: "自定义规则"}, {Text: "  - DOMAIN-SUFFIX,example.com,DIRECT", Source: "全局覆写"}, {Text: "  - DOMAIN-SUFFIX,local,DIRECT", Source: "订阅"}}, nil
 }
 func (f *Fake) UpdateGeoData() error {
 	return f.do(func() error {
@@ -2019,6 +2069,7 @@ func (f *Fake) ImportSettings(path string) (string, error) {
 	}
 	if len(ex.CustomRules) > 0 {
 		f.custom = ex.CustomRules
+		f.rebuildRules()
 		parts = append(parts, fmt.Sprintf(i18n.T("%d 条自定义规则"), len(ex.CustomRules)))
 	}
 	f.mu.Unlock()

@@ -10,6 +10,7 @@ import (
 	"lanflow/internal/capture/redact"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/colwidth"
 	"lanflow/internal/view/env"
 )
 
@@ -69,7 +70,7 @@ func (p *Page) detail(c *ui.Context, t *ui.Theme, f model.CaptureFlow) {
 				if f.Method != "" {
 					title = f.Method + " " + flowURL(f, !p.reveal)
 				}
-				ui.Text(c, title).Bold().FontSize(12).Selectable()
+				ui.Text(c, title).FontWeight(600).FontSize(12).Selectable()
 				meta := strings.ToUpper(f.Proto)
 				if f.Status > 0 {
 					meta += " · " + strconv.Itoa(f.Status)
@@ -79,11 +80,15 @@ func (p *Page) detail(c *ui.Context, t *ui.Theme, f model.CaptureFlow) {
 				}
 				ui.Text(c, meta).FontSize(11).TextColor(t.TextMuted)
 			})
-			if f.Method != "" {
-				ui.Button(c, i18n.T("重新发送…")).Tooltip(i18n.T("编辑后重新发送这个请求")).OnClick(func() { p.openReplay(f.ID, false) })
-			}
-			env.ExpandButton(c, &p.wide)
-			p.closeButton(c)
+			env.Actions(c, func() {
+				if f.Method != "" {
+					ui.Button(c, "").Label(i18n.T("重新发送…")).Tooltip(i18n.T("编辑后重新发送这个请求")).Children(func() {
+						p.e.Kit.Icon(c, "edit", 14)
+					}).OnClick(func() { p.openReplay(f.ID, false) })
+				}
+				env.ExpandButton(c, &p.wide)
+				p.closeButton(c)
+			})
 		})
 		tabs := []string{i18n.T("概要"), i18n.T("请求头"), i18n.T("请求体"), i18n.T("响应头"), i18n.T("响应体")}
 		if len(d.WSFrames) > 0 {
@@ -93,9 +98,13 @@ func (p *Page) detail(c *ui.Context, t *ui.Theme, f model.CaptureFlow) {
 			p.tab = 0
 		}
 		ui.Row(c).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-			// The tabs as a segmented control while it fits the panel (about
-			// 64 DIPs a tab), else as a drop-down.
-			if p.panelW == 0 || p.panelW >= float32(len(tabs))*64+28 {
+			// The tabs as a segmented control while it fits the panel with
+			// their titles in the language shown, else as a drop-down.
+			need := float32(28)
+			for _, s := range tabs {
+				need += colwidth.Text(c, "", t.FontSize, 28, s)
+			}
+			if p.panelW == 0 || p.panelW >= need {
 				ui.Segmented(c.Key("dtab"), &p.tab, tabs...).Label(i18n.T("详情页签")).Shrink(1)
 				return
 			}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,6 +103,13 @@ func (s *Service) ImportSettings(path string) (summary string, err error) {
 // directly in memory (used by ImportSettings and WebDAV RestoreBackup without
 // writing decrypted secrets to disk).
 func (s *Service) importSettingsBytes(name string, data []byte) (summary string, err error) {
+	return s.mergeSettings(name, data, false)
+}
+
+// mergeSettings is importSettingsBytes; rulesAsIs adds the custom rules with
+// their content as it is written, for a data pack, whose import has no
+// summary to name the rules left out.
+func (s *Service) mergeSettings(name string, data []byte, rulesAsIs bool) (summary string, err error) {
 	defer func() { s.logOp("import settings "+name, err) }()
 	if len(data) > maxImportBytes {
 		return "", errors.New(i18n.T("文件过大，不像是澜流的设置文件。"))
@@ -213,13 +221,14 @@ func (s *Service) importSettingsBytes(name string, data []byte) (summary string,
 	}
 
 	if len(ex.CustomRules) > 0 {
-		n, err := s.mergeCustomRules(ex.CustomRules)
+		n, bad, err := s.mergeCustomRules(ex.CustomRules, rulesAsIs)
 		switch {
 		case err != nil:
 			skipped = append(skipped, i18n.Tf("自定义规则（%s）", err.Error()))
 		case n > 0:
 			done = append(done, fmt.Sprintf(i18n.T("%d 条自定义规则"), n))
 		}
+		skipped = append(skipped, bad...)
 	}
 
 	if len(ex.Subscriptions) > 0 {
@@ -304,39 +313,69 @@ func (s *Service) mergeOverrideList(in, cur []model.Override) (int, []string) {
 	return n, errs
 }
 
-// mergeCustomRules appends the imported rules that do not exist yet and
-// returns how many were added.
-func (s *Service) mergeCustomRules(in []model.CustomRule) (int, error) {
+// mergeCustomRules appends the imported rules that do not exist yet, their
+// content as NormalizeCustomRule writes it unless asIs. It returns how many
+// were added and the rules left out, the rest still applies: a backup may
+// hold rules an earlier version saved that the core never matches. Some
+// cannot be written so that it does. Others would come to life next to a
+// rule with that content which works already, and take its traffic over (or
+// never get any).
+func (s *Service) mergeCustomRules(in []model.CustomRule, asIs bool) (added int, bad []string, err error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	old := s.d.store.CustomRules()
-	seen := map[string]bool{}
+	// A rule stored in another spelling counts only when the core reads it
+	// the same: *.a.com does not stand for a.com, which matches.
+	stored := map[string]bool{} // ruleKey
+	live := map[string]bool{}   // type and content of the rules that work, here or in the file
 	for _, r := range old {
-		seen[r.Type+","+r.Payload+","+r.Target] = true
+		stored[ruleKey(r)] = true
+		r.Payload = CoreRulePayload(r)
+		stored[ruleKey(r)] = true
+		live[r.Type+","+r.Payload] = true
 	}
-	rules := append([]model.CustomRule(nil), old...)
-	added := 0
 	for _, r := range in {
+		if r, err := validateCustomRule(r); err == nil {
+			live[r.Type+","+CoreRulePayload(r)] = true
+		}
+	}
+	seen := maps.Clone(stored)
+	rules := append([]model.CustomRule(nil), old...)
+	for i, r := range in {
 		r, err := validateCustomRule(r)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
-		key := r.Type + "," + r.Payload + "," + r.Target
-		if seen[key] {
+		if seen[ruleKey(r)] {
+			continue // as stored here, e.g. this machine's own backup
+		}
+		if !asIs {
+			was := r
+			if r, err = NormalizeCustomRule(r); err != nil {
+				bad = append(bad, i18n.Tf("第 %d 条自定义规则「%s」（%s）", i+1, r.Payload, err.Error()))
+				continue
+			}
+			if r.Payload != CoreRulePayload(was) && live[r.Type+","+r.Payload] && !stored[ruleKey(r)] {
+				why := i18n.Tf("这种写法原来不会命中，改写成 %s 后与另一条生效的规则内容相同，为保持原来的走向而跳过", r.Payload)
+				bad = append(bad, i18n.Tf("第 %d 条自定义规则「%s」（%s）", i+1, was.Payload, why))
+				continue
+			}
+		}
+		if seen[ruleKey(r)] {
 			continue
 		}
-		seen[key] = true
+		seen[ruleKey(r)] = true
 		r.ID = "" // the store assigns local IDs
 		rules = append(rules, r)
 		added++
 	}
 	if added == 0 {
-		return 0, nil
+		return 0, bad, nil
 	}
 	if _, err := s.applyCustomRules(old, rules); err != nil {
-		return 0, err
+		return 0, bad, err
 	}
-	return added, nil
+	return added, bad, nil
 }
 
 // mergeProxyChains adds the imported chains whose names this machine does

@@ -2066,7 +2066,7 @@ func (s *Service) dataSyncStep(auto bool) {
 
 	copiesNote := ""
 	if len(look.copies) > 0 {
-		copiesNote = i18n.Tf("同步文件夹里有数据包的冲突副本（%s），其他设备的改动可能没有写进数据包。在把冲突副本移出同步文件夹之前，订阅数据不会自动同步；请在「设置 › 常规 › 配置同步」中查看计划并确认。澜流不会自动删除任何副本。", strings.Join(look.copies, i18n.T("、")))
+		copiesNote = i18n.Tf("同步文件夹里有数据包的冲突副本（%s），其他设备的改动可能没有写进数据包。在把冲突副本移出同步文件夹之前，订阅数据不会自动同步；请在「设置 › 同步 › 配置同步」中查看计划并确认。澜流不会自动删除任何副本。", strings.Join(look.copies, i18n.T("、")))
 	}
 	if auto {
 		s.dataNotice(&s.cs.data.notedCopies, copiesNote, Notice{Kind: "error", Title: i18n.T("数据包有冲突副本"), Detail: copiesNote})
@@ -2154,7 +2154,7 @@ func (s *Service) dataSyncStep(auto bool) {
 	if auto {
 		conflictKeys := sum.conflictKeys
 		s.dataNotice(&s.cs.data.notedConflicts, conflictKeys, Notice{Kind: "error", Title: i18n.T("订阅数据有冲突"),
-			Detail: i18n.Tn(sum.conflicts, "有 %d 项订阅数据在本机和其他设备上都改过，不会自动同步。请在「设置 › 常规 › 配置同步」中查看计划，逐项选择保留哪一份。", sum.conflicts)})
+			Detail: i18n.Tn(sum.conflicts, "有 %d 项订阅数据在本机和其他设备上都改过，不会自动同步。请在「设置 › 同步 › 配置同步」中查看计划，逐项选择保留哪一份。", sum.conflicts)})
 	}
 	st := model.DataSyncStatus{Enabled: true, Generation: m.Generation, Pending: sum.pending, Conflicts: sum.conflicts,
 		Unverified: dataUnverifiedNote(rec.unverified)}
