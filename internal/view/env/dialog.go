@@ -73,11 +73,15 @@ func DialogError(c *ui.Context, err string, shown *string) {
 // high as the buttons beside it (a primary button has no border and is 2
 // lower by itself), and on a phone at least TouchSize high.
 //
+// On a phone it also leaves the focus in the field the user types in: taking
+// it would send the keyboard away as the finger comes down, and Modal would
+// move the button from under the finger, which loses the tap.
+//
 //	if env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), e.Phone).Clicked() { … }
 func DialogButton(b ui.Element, phone bool) ui.Element {
 	b.AlignSelf(ui.Stretch)
 	if PhoneUI && phone {
-		b.MinHeight(TouchSize).MinWidth(72).Justify(ui.Center)
+		b.MinHeight(TouchSize).MinWidth(72).Justify(ui.Center).KeepFocus()
 	}
 	return b
 }

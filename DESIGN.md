@@ -146,7 +146,7 @@
 | 键值行 | `env.KV` |
 | 分段控件、开关、下拉框、表格、折叠组 | mygo 自带的 `ui.Segmented`、`ui.Switch`、`ui.MenuButton`、`ui.Table`、`ui.Collapsible` |
 
-对话框一律用 `env.Dialog` 或 `env.Modal`（面板带 1px 描边，深色下才看得出边界），不直接用 `ui.Modal`；底部按钮用 `env.DialogButton` 包一层，主按钮和带框按钮才等高，手机上才够 44。带输入框的对话框把字段放进 `env.DialogFields`、报错用 `env.DialogError`：手机键盘弹出或窗口较矮时字段滚动，按钮始终可见。
+对话框一律用 `env.Dialog` 或 `env.Modal`（面板带 1px 描边，深色下才看得出边界），不直接用 `ui.Modal`；底部按钮用 `env.DialogButton` 包一层，主按钮和带框按钮才等高，手机上才够 44。带输入框的对话框把字段放进 `env.DialogFields`、报错用 `env.DialogError`：手机键盘弹出或窗口较矮时字段滚动，按钮始终可见。手机上点 `env.DialogButton` 不会收起键盘：键盘一收对话框就移位，这一下会点空；字段里的复选框同样加 `KeepFocus`。
 
 需要的东西 Kit 没有时，先在 Kit 或 env 里补一个，再在页面里用，不要在单个页面里自己拼一套样式。
 

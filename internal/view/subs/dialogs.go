@@ -248,13 +248,13 @@ func (p *Page) importView(c *ui.Context) {
 				field(c, i18n.T("名称（可选）"), func() {
 					ui.TextInput(c.Key("name"), &d.name).Placeholder(i18n.T("留空则使用订阅提供的名称")).Label(i18n.T("订阅名称")).ReadOnly(loading)
 				})
-				ui.Checkbox(c, &d.use, i18n.T("导入后立即使用")).Disabled(loading)
+				p.dialogCheckbox(c, &d.use, i18n.T("导入后立即使用")).Disabled(loading)
 				ui.Collapsible(c, i18n.T("高级：User-Agent、通过代理下载"), &d.advanced, func() {
 					ui.Column(c).Gap(8).Padding(4, 0, 0, 0).Children(func() {
 						field(c, "User-Agent", func() {
 							ui.TextInput(c.Key("ua"), &d.ua).Placeholder(i18n.T("留空使用默认 User-Agent")).Label("User-Agent").ReadOnly(loading)
 						})
-						ui.Checkbox(c, &d.viaProxy, i18n.T("通过代理下载")).Disabled(loading)
+						p.dialogCheckbox(c, &d.viaProxy, i18n.T("通过代理下载")).Disabled(loading)
 					})
 				})
 				if loading {
@@ -391,7 +391,7 @@ func (p *Page) applyImport(c *ui.Context, r *importResult) {
 	}
 	switch {
 	case r.startErr != nil:
-		p.e.Toast(i18n.Tf("已导入 %s，但内核启动失败：%s", r.sub.Name, r.startErr.Error()), true)
+		p.e.Toast(importedNotStarted(r.sub.Name, r.startErr), true)
 	case r.first:
 		p.e.Toast(i18n.T("已导入并启动"), false)
 	case r.use:
@@ -420,7 +420,7 @@ func (p *Page) editView(c *ui.Context) {
 					field(c, "User-Agent", func() {
 						ui.TextInput(c.Key("ua"), &d.ua).Placeholder(i18n.T("留空使用默认 User-Agent")).Label("User-Agent")
 					})
-					ui.Checkbox(c, &d.viaProxy, i18n.T("通过代理更新"))
+					p.dialogCheckbox(c, &d.viaProxy, i18n.T("通过代理更新"))
 					field(c, i18n.T("下载超时（秒）"), func() {
 						ui.TextInput(c.Key("timeout"), &d.timeout).Placeholder(i18n.Tf("留空为 %d 秒", defaultTimeoutSec)).Width(120).FontFeatures("tnum").
 							Label(i18n.T("下载超时（秒）")).Invalid(d.err != "" && !validTimeout(d.timeout))
@@ -438,6 +438,16 @@ func (p *Page) editView(c *ui.Context) {
 			})
 		})
 	})
+}
+
+// dialogCheckbox is a checkbox among a dialog's fields: on a phone a tap on it
+// leaves the keyboard up, as on env.DialogButton.
+func (p *Page) dialogCheckbox(c *ui.Context, on *bool, label string) ui.Element {
+	box := ui.Checkbox(c, on, label)
+	if p.e.Phone {
+		box.KeepFocus()
+	}
+	return box
 }
 
 // autoChoice is the 自动更新 control of the edit dialog: segments as wide

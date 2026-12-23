@@ -844,7 +844,7 @@ func (p *Page) saveAggregate() {
 		}
 		p.agg.open = false
 		if startErr != nil {
-			p.e.Toast(i18n.Tf("已导入 %s，但内核启动失败：%s", saved.Name, startErr.Error()), true)
+			p.e.Toast(importedNotStarted(saved.Name, startErr), true)
 			return
 		}
 		p.e.Toast(i18n.Tf("已导入澜流：「%s」", saved.Name), false)

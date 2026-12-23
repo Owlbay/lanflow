@@ -559,12 +559,20 @@ func ImportFile(api app.API, path string, first bool) error {
 	}
 	if first {
 		if err := startFirst(api, before); err != nil {
-			return fmt.Errorf(i18n.T("已导入 %s，但内核启动失败：%s"), sub.Name, err)
+			return errors.New(importedNotStarted(sub.Name, err))
 		}
 	} else if err := coreNotStarted(api, before, sub.ID); err != nil {
-		return fmt.Errorf(i18n.T("已导入 %s，但内核启动失败：%s"), sub.Name, err)
+		return errors.New(importedNotStarted(sub.Name, err))
 	}
 	return nil
+}
+
+// importedNotStarted says that the subscription name is in but the core does
+// not run, for err. The service's error starts with the same words as the end
+// of this sentence: they are said once.
+func importedNotStarted(name string, err error) string {
+	words, _, _ := strings.Cut(i18n.T("内核启动失败：%v。可在「日志」中查看详情，或重新启动。"), "%v")
+	return i18n.Tf("已导入 %s，但内核启动失败：%s", name, strings.TrimPrefix(err.Error(), words))
 }
 
 // coreNotStarted is the error of the core that the service started with the
