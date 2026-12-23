@@ -9,6 +9,7 @@ func init() {
 			"内容":      "Content",
 			"策略":      "Policy",
 			"命中":      "Hits",
+			"命中|动词":   "hit",
 			"最近命中":    "Last Hit",
 			"全部状态":    "All Statuses",
 			"搜索规则":    "Search rules",

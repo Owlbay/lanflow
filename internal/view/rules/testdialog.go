@@ -73,7 +73,7 @@ func (p *Page) testResultView(c *ui.Context, r model.RuleMatch) {
 		}
 		ui.Row(c).Gap(8).GapY(4).AlignItems(ui.Center).Wrap().FillWidth().Children(func() {
 			env.Text(c, env.TextBodyStrong, r.Host).SingleLine().Shrink(1).MinWidth(0).Tooltip(r.Host).Selectable()
-			env.Text(c, env.TextBody, i18n.T("命中")).TextColor(k.Muted).SingleLine().Shrink(0)
+			env.Text(c, env.TextBody, i18n.T("命中|动词")).TextColor(k.Muted).SingleLine().Shrink(0)
 			env.Text(c, env.TextCaption, src).TextColor(k.Muted).SingleLine().Shrink(0)
 			if r.RuleIndex >= 0 {
 				label := i18n.Tf("规则 #%d", r.RuleIndex+1)
