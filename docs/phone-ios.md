@@ -28,7 +28,7 @@ Lanflow.app                       主 App（MyGo 构建）：界面 + 服务层
 <group>/core/          Mihomo 的 home（-d）
   source.yaml          主 App 交来的运行时配置（其中指向主 App 内核目录的绝对路径已改到此目录）
   config.yaml          扩展据 source.yaml 生成、内核实际运行的配置
-  geoip.metadb 等      从主 App 内核目录复制的地理数据（大小或时间变了才复制）
+  geoip.metadb 等      从主 App 内核目录复制的地理数据（没有或比那边旧才复制，内核自己更新过的不会被换回旧的）
   mihomo.log           内核日志（超过 2 MB 轮转一份）
 <group>/c.sock         控制接口的 unix socket，主 App 的 controller 客户端照常连接
 ```

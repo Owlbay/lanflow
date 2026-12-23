@@ -88,9 +88,14 @@ func DefaultOptions(appName string) Options {
 
 // resourceDir finds the directory holding bundled resources: the app
 // bundle's Resources folder on macOS, a resources/ folder or the executable's
-// own folder otherwise, and ./bin during development.
+// own folder otherwise (on iOS the app bundle), and ./bin during
+// development. On Android they are in the APK: MyGo's host copies them out
+// and says where (mygo.PathResources).
 func resourceDir() string {
 	var candidates []string
+	if dir := os.Getenv("MYGO_RESOURCES"); dir != "" && runtime.GOOS == "android" {
+		candidates = append(candidates, dir)
+	}
 	if exe, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exe)
 		candidates = append(candidates,

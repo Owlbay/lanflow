@@ -889,7 +889,8 @@ func isLoopback(host string) bool {
 }
 
 // copyBundledGeo copies the bundled geodata files into the work dir when
-// they are missing, so the first start needs no download.
+// they are missing or cannot be used, under the names the core knows, so the
+// first start needs no download.
 func copyBundledGeo(src, dst string) {
 	entries, err := os.ReadDir(src)
 	if err != nil {
@@ -899,8 +900,12 @@ func copyBundledGeo(src, dst string) {
 		if e.IsDir() {
 			continue
 		}
-		target := filepath.Join(dst, e.Name())
-		if _, err := os.Stat(target); err == nil {
+		target := filepath.Join(dst, coreGeoName(e.Name()))
+		if usableGeo(target) {
+			continue
+		}
+		// Earlier versions copied the ASN database under the bundle's name.
+		if old := filepath.Join(dst, e.Name()); old != target && usableGeo(old) && os.Rename(old, target) == nil {
 			continue
 		}
 		in, err := os.Open(filepath.Join(src, e.Name()))

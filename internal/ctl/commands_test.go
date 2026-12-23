@@ -12,6 +12,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"lanflow/internal/app"
+	"lanflow/internal/app/fake"
 	"lanflow/internal/app/remote"
 	"lanflow/internal/model"
 	"lanflow/internal/rpc"
@@ -438,5 +440,38 @@ func TestChainsListSetUndo(t *testing.T) {
 	}
 	if _, _, code = run(t, s, "chains", "frobnicate"); code != ExitUsage {
 		t.Fatalf("unknown chains command: %d", code)
+	}
+}
+
+// firstSub is the API without a subscription, whose core does not start with
+// the first one.
+type firstSub struct {
+	app.API
+	id string
+}
+
+func (f *firstSub) Status() model.Status {
+	st := f.API.Status()
+	st.CurrentSubscription, st.Core = f.id, model.CoreStopped
+	if f.id != "" {
+		st.Core, st.CoreError = model.CoreError, "permission denied"
+	}
+	return st
+}
+
+func (f *firstSub) ImportSubscriptionURL(url, name, ua string, viaProxy, use bool) (model.Subscription, error) {
+	s, err := f.API.ImportSubscriptionURL(url, name, ua, viaProxy, use)
+	f.id = s.ID
+	return s, err
+}
+
+// The first subscription is added even when the core does not start with it:
+// sub add succeeds, so that a script does not add it again, and says so on
+// standard error.
+func TestSubAddCoreNotStarted(t *testing.T) {
+	s := rpctest.StartAPI(t, nil, func(f *fake.Fake) app.API { return &firstSub{API: f} })
+	out, errs, code := run(t, s, "sub", "add", "https://sub.example.com/link/abcdef", "--name", "新订阅")
+	if code != 0 || !strings.Contains(out, "新订阅") || !strings.Contains(errs, "内核没有启动：permission denied") {
+		t.Fatalf("sub add: %d %s %s", code, out, errs)
 	}
 }

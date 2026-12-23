@@ -88,8 +88,8 @@ func geoFile(name string) bool {
 
 // handOver gives the extension's core what it runs on: the runtime config
 // as source.yaml, with paths into the app's core directory moved into the
-// container, and the geodata of that directory, copied where it is new or
-// changed.
+// container, and the geodata of that directory, copied where it is missing
+// or older.
 func handOver(p Paths, workDir, config string) error {
 	if err := os.MkdirAll(p.Home, 0o700); err != nil {
 		return fmt.Errorf(i18n.T("无法创建系统 VPN 的内核目录：%w"), err)
@@ -134,7 +134,8 @@ func syncGeo(from, to string) error {
 		if err != nil {
 			continue
 		}
-		if di, err := os.Stat(dst); err == nil && di.Size() == si.Size() && !di.ModTime().Before(si.ModTime()) {
+		// The core updates its own copy: one as new as the app's stays.
+		if di, err := os.Stat(dst); err == nil && !di.ModTime().Before(si.ModTime()) {
 			continue
 		}
 		if err := copyFile(src, dst); err != nil {
