@@ -566,12 +566,23 @@ func TestProbeTurnOnKeepsFocus(t *testing.T) {
 					return out
 				}
 				tab := func(to string) bool {
+					// The short way round: backwards to what is in the
+					// second half.
+					var stops []string
+					for _, a := range tt.AccessAll() {
+						if a.Focusable {
+							stops = append(stops, a.Name)
+						}
+					}
+					var mods ui.Modifiers
+					if slices.Index(stops, to) > len(stops)/2 {
+						mods = ui.Shift
+					}
 					for range 120 {
 						if focus().Name == to {
 							return true
 						}
-						tt.Key(0, ui.KeyTab)
-						tt.Frame()
+						tt.Key(mods, ui.KeyTab) // draws the frame itself
 					}
 					return false
 				}

@@ -258,10 +258,10 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 				_ = tt.Click(a.Name)
 			}
 		}
-		for range 30 {
+		untilStill(tt, 30, func() {
 			tt.Advance(time.Second)
 			tt.Frame()
-		}
+		})
 		c.frame(fmt.Sprintf("probe state %d", state), tt)
 	}
 	click(t, tt, i18n.T("导出报告"))
@@ -275,10 +275,10 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 		{on: true, stability: fake.StabilityOneFailed, history: fake.HistorySteady, lists: listsNever},
 	} {
 		m.show(t, api, s)
-		for range 30 {
+		untilStill(tt, 30, func() {
 			tt.Advance(time.Second)
 			tt.Frame()
-		}
+		})
 		c.frame(fmt.Sprintf("probe more %+v", m), tt)
 		openCheckSettings(t, s, tt)
 		c.frame(fmt.Sprintf("check settings %+v", m), tt)
