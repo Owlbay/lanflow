@@ -185,9 +185,11 @@ func autoIndex(hours int) int {
 }
 
 // openImport opens the URL import dialog, prefilled from the clipboard
-// when it holds a link.
+// when it holds a link. 导入后立即使用 starts off, so an import does not
+// replace the subscription in use; only the first one, which the service
+// always switches to, starts with it on.
 func (p *Page) openImport(c *ui.Context) {
-	p.imp = importDialog{open: true, use: true}
+	p.imp = importDialog{open: true, use: !p.e.API.Status().HasSubscriptions}
 	if clip := strings.TrimSpace(c.ReadClipboard()); isURL(clip) {
 		p.imp.url = clip
 	}
