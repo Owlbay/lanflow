@@ -205,7 +205,8 @@ func TestSubscriptionImportDialog(t *testing.T) {
 	if !tt.HasText("下载失败：HTTP 403。链接可能已失效，请在机场后台重新复制订阅链接") {
 		t.Fatalf("download error missing: %q", tt.Texts())
 	}
-	// A good link imports and closes the dialog.
+	// A good link imports and closes the dialog; 导入后立即使用 is off by
+	// default, so the subscription in use stays.
 	click(t, tt, "订阅链接")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("https://example.com/sub")
@@ -214,13 +215,13 @@ func TestSubscriptionImportDialog(t *testing.T) {
 	click(t, tt, "开始导入")
 	tt.Advance(time.Second)
 	subs := api.Subscriptions()
-	if len(subs) != 4 || subs[3].Name != "测试机场" || !subs[3].Current {
+	if len(subs) != 4 || subs[3].Name != "测试机场" || subs[3].Current {
 		t.Fatalf("import result: %+v", subs)
 	}
 	if tt.HasText("从链接导入订阅") {
 		t.Errorf("dialog still open after a successful import")
 	}
-	if !tt.HasText("已导入并切换到 测试机场") {
+	if !tt.HasText("订阅已导入") {
 		t.Errorf("toast missing: %q", tt.Texts())
 	}
 }
