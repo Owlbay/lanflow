@@ -1,5 +1,5 @@
 # T29 缩短界面测试加 -race 的用时
-指派：opus　　依赖：T21、T24、T27、T28
+指派：opus　　依赖：T24、T27、T28
 
 背景：CI 用 `go test -race -timeout 20m`，超时就整体失败。
 

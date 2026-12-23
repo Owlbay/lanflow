@@ -22,6 +22,11 @@
 - 文档按 T10 更新：`docs/phone-ui.md` 概览一节（单列卡片、顶栏按钮、安卓外观在 ⋯、出口图在概览里）。
 - 文档按 T24 更新：托盘面板顶部文字与窗口一致、启动中「再点一次可取消」、慢开关的中间态、反馈框的「放弃修改？」。
 - 托盘面板正在连接时，节点卡的标题仍写「内核未启动」，和顶部的「正在连接…」矛盾：改用连接状态的文字（`tray_panel_nodes.go` 约 37 行，是「不许碰行为」的例外，补一个测试）。
+- T27、T28 留下的清理（是「不许碰行为」的例外，各补一个测试）：
+  - `env.Segment` 放不下时已会自己横向滚动：删掉统计页多套一层的 `largeSegment`（`stats/list.go`、`page.go`），右端恢复渐隐和箭头。
+  - `subs/phone.go` 的 `phoneAggregates` 去掉没用的参数（调用处在 `aggregate_list.go`）；同一处「新建聚合订阅」按钮在英文、文字 2 倍时超出屏幕，让文字换行或限制宽度。
+  - 手机镜像测速失败的那一行是禁用按钮，原因被淡化、读屏读不到：原因用正常的错误色，并放进无障碍说明（`settings/mirror.go`）。
+- 文档按 T27、T28 更新：`docs/phone-ui.md` 第 86 行还写着已删除的 `env.PhoneCard`、`env.Segmented` 和分段条「最小 64」；⌘K 清空日志可撤销；TUN 切换中设置页和概览页同时显示；平板横屏连接页默认不显示规则列。
 - 删掉没人用的 `env.SizeOverviewSide`、`env.SizeStatsChart`，以及 `internal/view/kit.go` 的 `statusColor`。
 - `internal/i18n/i18n.go`、`internal/view/env/controls_snapshot_test.go` 里还用已删的「%d 个活动连接」当样例，换掉。
 
