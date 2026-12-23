@@ -407,6 +407,12 @@ TestDone, TestTotal int // 正在进行的测速：已完成 / 总数；没有�
 - 按 §7.1 审一遍本卡界面上的所有文字，改完 [copy.md](copy.md) 里自己那一节；没照做的写进报告并说明原因。
 - 新的中文文字补英文；不再使用的文字从 i18n 目录删掉。
 - 页面里改设置只用 `app.EditSettings`，不整份保存，避免覆盖同时发生的其他修改。
+- 浮层（T03 完成后）：
+  - 表单对话框用 `env.Dialog` 的 `DialogOptions.OK` 和 `Unsaved`，不自己画「取消」和确认按钮，手机上才有把手、能下拉，按钮才到标题栏两端。
+  - 菜单和下拉用 `env.Menu`、`env.ContextMenu`、`env.Select`；确认用 `e.Confirm`。
+  - 删除用 `e.Undoable`，写法见 `docs/notifications.md`「撤销」；在同一类对象上开始别的修改前先 `e.FlushUndo()`。
+  - `e.Run`、`e.RunThen` 会等删除执行完，必须立即生效的操作不经过它们。
+  - 在 `Draw` 里读元素状态前先判断 `Valid()`，否则对话框退场时会 panic。
 - 单独搭建页面的测试用 `envtest.Themed` 注入主题，否则量到的是 MyGo 的默认颜色。
 - 出浅色、深色快照，对照 refs 看过，报告里写明和参考图不同的地方。
 - 「不能丢的功能」逐条核对，在报告里列出每条现在的入口。
