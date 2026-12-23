@@ -26,6 +26,7 @@ type feedbackDialog struct {
 	open     bool
 	session  int // keys the inputs, so a new dialog starts empty
 	desc     string
+	prefill  string // what desc started as
 	contact  string
 	withDiag bool
 	withLog  bool
@@ -48,6 +49,7 @@ func (s *Shell) OpenFeedback(prefill string) {
 		if !f.open {
 			f.session++
 			f.desc, f.contact, f.err = prefill, "", ""
+			f.prefill = prefill
 			f.withDiag, f.withLog = true, false
 			f.report, f.preview, f.expanded = nil, "", nil
 		}
@@ -139,24 +141,30 @@ func endpointHost(ep string) string {
 	return ep
 }
 
+// footButton is a button of a dialog's bottom row.
+func (s *Shell) footButton(c *ui.Context, b env.Btn) ui.Element {
+	b.OnCard = b.Kind == env.Secondary
+	return env.DialogButton(env.Button(c, b), s.env.Touch)
+}
+
 // feedbackDialogs draws the crash prompt and the 反馈问题 dialog.
 func (s *Shell) feedbackDialogs(c *ui.Context) {
-	t := c.Theme()
+	tk := env.Tokens(c)
 	k := s.env.Kit
 	f := &s.fb
 	if f.crash != nil {
 		cr := f.crash
 		env.Dialog(c, &f.crashOpen, env.DialogOptions{
 			Title: i18n.T("上次异常退出，是否反馈？"), Width: 440,
-			Icon: func() { ui.Box(c).TextColor(t.Warning).Children(func() { k.Icon(c, "warn", 18) }) },
+			Icon: func() { ui.Box(c).TextColor(tk.Warn).Children(func() { k.Icon(c, "warn", 18) }) },
 		}, func() {
-			ui.Text(c, i18n.T("澜流上次运行时意外退出。反馈时会附上崩溃记录，发送前可以查看全部内容。")).FontSize(13).Shrink(0)
+			env.Text(c, env.TextBody, i18n.T("反馈会附上崩溃记录，发送前可以查看全部内容。")).Shrink(0)
 			env.LongText(c, cr.Message, true)
 		}, func() {
-			if env.DialogButton(ui.Button(c, i18n.T("不用了")), s.env.Touch).Clicked() {
+			if s.footButton(c, env.Btn{Kind: env.Secondary, Label: i18n.T("不用了")}).Clicked() {
 				f.crashOpen = false
 			}
-			if env.DialogButton(ui.PrimaryButton(c, i18n.T("反馈…")), s.env.Touch).Clicked() {
+			if s.footButton(c, env.Btn{Label: i18n.T("反馈…")}).Clicked() {
 				f.crashOpen = false
 				s.OpenFeedback(i18n.Tf("上次澜流意外退出（%s）。", cr.Time.Local().Format("2006-01-02 15:04")))
 			}
@@ -174,96 +182,113 @@ func (s *Shell) feedbackDialogs(c *ui.Context) {
 		return
 	}
 	info := s.api.FeedbackInfo()
-	env.Dialog(c, &f.open, env.DialogOptions{Title: i18n.T("反馈问题|标题"), Width: 600, Expanded: &f.big}, func() {
+	title, next := i18n.T("反馈问题|标题"), i18n.T("预览将要发送的内容")
+	if env.FormOf(c) == env.FormPhone {
+		// They share the sheet's title bar with 取消.
+		title, next = i18n.T("反馈问题|短"), i18n.T("预览")
+		if f.report == nil {
+			f.big = false // the bar has no 还原 for what the preview enlarged
+		}
+	}
+	// What was typed is not lost to a click beside the dialog, or a pull.
+	o := env.DialogOptions{Title: title, Width: 600, Expanded: &f.big,
+		Unsaved: f.desc != f.prefill || f.contact != ""}
+	var footer func()
+	if f.report == nil {
+		o.OK = &env.Btn{Label: next, Busy: f.busy == "build",
+			Disabled: f.busy != "" || strings.TrimSpace(f.desc) == "",
+			OnClick:  s.buildFeedback}
+	} else {
+		footer = func() {
+			s.dialogFooter(c, func() { s.feedbackPreviewButtons(c, info) })
+		}
+	}
+	env.Dialog(c, &f.open, o, func() {
 		// Keyed by the session, so that a new dialog starts with empty
 		// inputs.
 		ui.Column(c.Key(fmt.Sprint("feedback-", f.session))).Gap(12).MinHeight(0).Shrink(1).Grow(1).Children(func() {
 			if f.report == nil {
-				s.feedbackCompose(c, t, info)
+				s.feedbackCompose(c, info)
 			} else {
-				s.feedbackPreview(c, t, info)
+				s.feedbackPreview(c, info)
 			}
 		})
-	}, func() {
-		if f.report == nil {
-			s.dialogFooter(c, func() { s.feedbackComposeButtons(c, info) })
-		} else {
-			s.dialogFooter(c, func() { s.feedbackPreviewButtons(c, info) })
-		}
-	})
+	}, footer)
 }
 
-func (s *Shell) feedbackCompose(c *ui.Context, t *ui.Theme, info model.FeedbackInfo) {
+func (s *Shell) feedbackCompose(c *ui.Context, info model.FeedbackInfo) {
 	f := &s.fb
 	k := s.env.Kit
 	busy := f.busy != ""
-	ui.Text(c, i18n.T("说说遇到了什么问题。发送前会完整展示将要上传的内容，确认后才会发出。")).FontSize(12).TextColor(t.TextMuted)
+	tk, sz := env.Tokens(c), env.Sizes(c)
+	caption := func(text string) {
+		env.Text(c, env.TextCaption, text).TextColor(tk.Muted)
+	}
+	caption(i18n.T("发送前会展示将要上传的全部内容。"))
 	maxLines := 10
 	if f.big {
 		maxLines = 30 // enlarged: room for a long account
 	}
-	ui.TextArea(c.Key("fb-desc"), &f.desc).Lines(4, maxLines).Placeholder(i18n.T("例如：开启 TUN 后部分网站打不开，重启内核后恢复")).Label(i18n.T("问题描述")).ReadOnly(busy)
-	ui.TextInput(c.Key("fb-contact"), &f.contact).Placeholder(i18n.T("邮箱或其他联系方式（可选）")).Label(i18n.T("联系方式")).ReadOnly(busy)
+	size, _ := env.TextStyle(c, env.TextBody)
+	desc := ui.TextArea(c.Key("fb-desc"), &f.desc).Lines(4, maxLines).Placeholder(i18n.T("例如：开启 TUN 后部分网站打不开，重启内核后恢复")).Label(i18n.T("问题描述")).ReadOnly(busy).
+		FontSize(size).Padding(8, 14).Radius(sz.FieldRadius).Border(0, ui.Transparent).Background(tk.Track)
+	// The edge of env.Input, which has one line.
+	desc.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		switch {
+		case desc.Valid() && desc.Focused():
+			p.Stroke(r, tk.Accent, sz.FieldRadius, 1.5)
+		case tk.OutlineWidth > 0:
+			p.Stroke(r, tk.Outline, sz.FieldRadius, tk.OutlineWidth)
+		}
+	})
+	env.Input(c.Key("fb-contact"), &f.contact, "").Placeholder(i18n.T("邮箱或其他联系方式（可选）")).Label(i18n.T("联系方式")).ReadOnly(busy)
 	ui.Column(c).Gap(6).Children(func() {
 		ui.Checkbox(c.Key("fb-diag"), &f.withDiag, i18n.T("附带诊断信息：脱敏后的设置与配置、内核的警告和错误、网络状态")).Disabled(busy)
 		ui.Checkbox(c.Key("fb-log"), &f.withLog, i18n.T("附带最近的澜流运行日志（已脱敏）")).Disabled(busy)
-		note := i18n.T("还没有错误记录")
 		if info.Errors > 0 {
-			note = i18n.Tf("最近的错误记录（至多 %d 条）会一并附上", 50)
+			caption(i18n.Tf("最近的错误记录（至多 %d 条）会一并附上", 50))
 		}
-		ui.Text(c, note).FontSize(12).TextColor(t.TextMuted)
 	})
-	ui.Text(c, i18n.T("节点地址、密码、订阅链接和令牌会被去除，公网 IP 会被遮盖；不包含连接明细和访问过的域名。")).FontSize(12).TextColor(t.TextMuted)
+	caption(i18n.T("节点地址、密码、订阅链接和令牌会被去除，公网 IP 会被遮盖；不包含连接明细和访问过的域名。"))
 	if strings.TrimSpace(info.Endpoint) == "" {
-		k.Banner(c, "info", i18n.T("还没有设置上报地址：报告只能保存到文件，再自行发送。可在 设置 › 关于 › 反馈上报 中配置。"), nil)
+		k.Banner(c, "info", i18n.T("未设置上报地址，报告只能保存到文件。可在 设置 › 关于 › 反馈上报 中配置。"), nil)
 	}
 	if f.err != "" {
-		ui.Text(c, f.err).FontSize(12).TextColor(t.Danger).Selectable()
+		env.Text(c, env.TextCaption, f.err).TextColor(tk.BadText).Selectable()
 	}
 }
 
-// feedbackComposeButtons is the footer of the compose step.
-func (s *Shell) feedbackComposeButtons(c *ui.Context, info model.FeedbackInfo) {
+// buildFeedback makes the report to preview.
+func (s *Shell) buildFeedback() {
 	f := &s.fb
-	busy := f.busy != ""
-	if busy {
-		ui.Spinner(c).Label(i18n.T("正在生成报告")).Size(14, 14)
-	}
-	ui.Spacer(c)
-	if env.DialogButton(ui.Button(c, i18n.T("取消")), s.env.Touch).Clicked() {
-		f.open = false
-	}
-	empty := strings.TrimSpace(f.desc) == ""
-	if env.DialogButton(ui.PrimaryButton(c, i18n.T("预览将要发送的内容")), s.env.Touch).Disabled(busy || empty).Clicked() {
-		opts := model.FeedbackOptions{Description: f.desc, Contact: f.contact, IncludeDiagnostics: f.withDiag, IncludeLog: f.withLog}
-		var rep model.FeedbackReport
-		s.fbJob("build", func() (err error) {
-			rep, err = s.api.BuildFeedback(opts)
-			return err
-		}, func(err error) {
-			if err == nil {
-				f.report, f.preview, f.expanded = &rep, previewJSON(rep), map[string]*bool{}
-			}
-		})
-	}
+	opts := model.FeedbackOptions{Description: f.desc, Contact: f.contact, IncludeDiagnostics: f.withDiag, IncludeLog: f.withLog}
+	var rep model.FeedbackReport
+	s.fbJob("build", func() (err error) {
+		rep, err = s.api.BuildFeedback(opts)
+		return err
+	}, func(err error) {
+		if err == nil {
+			f.report, f.preview, f.expanded = &rep, previewJSON(rep), map[string]*bool{}
+		}
+	})
 }
 
-func (s *Shell) feedbackPreview(c *ui.Context, t *ui.Theme, info model.FeedbackInfo) {
+func (s *Shell) feedbackPreview(c *ui.Context, info model.FeedbackInfo) {
 	f := &s.fb
 	rep := f.report
 	where := i18n.T("未设置上报地址，只能保存到文件")
 	if info.Endpoint != "" {
 		where = i18n.Tf("将发送到 %s", endpointHost(info.Endpoint))
 	}
-	ui.Text(c, i18n.Tf("报告 %s · 共 %s · %s", rep.ID, fmtSize(rep.Size), where)).FontSize(12).TextColor(t.TextMuted).Selectable()
-	ui.Text(c, i18n.T("报告内容")).FontSize(13).FontWeight(600).Shrink(0)
+	tk, sz := env.Tokens(c), env.Sizes(c)
+	env.Num(c, env.TextCaption, i18n.Tf("报告 %s · 共 %s · %s", rep.ID, fmtSize(rep.Size), where)).TextColor(tk.Muted).Selectable()
 	// The report fills the dialog's height and scrolls in its frame, which
 	// stays; enlarged, it has nearly the whole window.
-	ui.Scroll(c).Grow(1).Shrink(1).MinHeight(0).Padding(8, 10).Radius(6).Background(t.Surface).Border(1, t.Border).Children(func() {
+	ui.Scroll(c).Grow(1).Shrink(1).MinHeight(0).Padding(8, 10).Radius(sz.FieldRadius).Background(tk.Track).Children(func() {
 		ui.Column(c).Gap(10).Children(func() {
-			ui.Text(c, f.preview).Font("monospace").FontSize(11).Selectable()
+			env.Text(c, env.TextMini, f.preview).Font("monospace").Selectable()
 			if len(rep.Attachments) > 0 {
-				ui.Text(c, i18n.Tf("附件：诊断包 diagnostics.tar.gz，%d 个文件", len(rep.Attachments))).FontSize(13).FontWeight(600)
+				env.Text(c, env.TextBodyStrong, i18n.Tf("附件：诊断包 diagnostics.tar.gz，%d 个文件", len(rep.Attachments)))
 				for _, a := range rep.Attachments {
 					open := f.expanded[a.Name]
 					if open == nil {
@@ -271,14 +296,14 @@ func (s *Shell) feedbackPreview(c *ui.Context, t *ui.Theme, info model.FeedbackI
 						f.expanded[a.Name] = open
 					}
 					ui.Collapsible(c.Key("fb-att-"+a.Name), fmt.Sprintf("%s · %s", a.Name, fmtSize(a.Size)), open, func() {
-						ui.Text(c, a.Content).Font("monospace").FontSize(11).Selectable()
+						env.Text(c, env.TextMini, a.Content).Font("monospace").Selectable()
 					})
 				}
 			}
 		})
 	})
 	if f.err != "" {
-		ui.Text(c, f.err).FontSize(12).TextColor(t.Danger).Selectable()
+		env.Text(c, env.TextCaption, f.err).TextColor(tk.BadText).Selectable()
 	}
 }
 
@@ -289,28 +314,28 @@ func (s *Shell) feedbackPreviewButtons(c *ui.Context, info model.FeedbackInfo) {
 	busy := f.busy != ""
 	switch f.busy {
 	case "send":
-		ui.Spinner(c).Label(i18n.T("正在发送")).Size(14, 14)
+		env.Spinner(c, env.Sizes(c).IconInline, i18n.T("正在发送"))
 	case "save":
-		ui.Spinner(c).Label(i18n.T("正在保存")).Size(14, 14)
+		env.Spinner(c, env.Sizes(c).IconInline, i18n.T("正在保存"))
 	}
-	if env.DialogButton(ui.Button(c, i18n.T("返回修改")), s.env.Touch).Disabled(busy).Clicked() {
+	if s.footButton(c, env.Btn{Kind: env.Secondary, Label: i18n.T("返回修改"), Disabled: busy}).Clicked() {
 		f.report, f.preview, f.err = nil, "", ""
 	}
 	ui.Spacer(c)
 	// Without an endpoint the file is all the report can go to: it is the
 	// main button, and there is no 发送.
-	save := ui.Button
+	save := env.Btn{Kind: env.Secondary, Label: i18n.T("保存到文件…"), Disabled: busy}
 	if info.Endpoint == "" {
-		save = ui.PrimaryButton
+		save.Kind = env.Primary
 	}
-	if env.DialogButton(save(c, i18n.T("保存到文件…")), s.env.Touch).Disabled(busy).Clicked() {
+	if s.footButton(c, save).Clicked() {
 		id := rep.ID
 		go s.saveFeedback(id)
 	}
 	if info.Endpoint == "" {
 		return
 	}
-	if env.DialogButton(ui.PrimaryButton(c, i18n.T("发送")), s.env.Touch).Disabled(busy).Clicked() {
+	if s.footButton(c, env.Btn{Label: i18n.T("发送"), Disabled: busy}).Clicked() {
 		id := rep.ID
 		var sent model.FeedbackSent
 		s.fbJob("send", func() (err error) {
@@ -321,7 +346,7 @@ func (s *Shell) feedbackPreviewButtons(c *ui.Context, info model.FeedbackInfo) {
 				return
 			}
 			f.open = false
-			msg := i18n.T("反馈已发送，谢谢！")
+			msg := i18n.T("反馈已发送")
 			if sent.Duplicate {
 				msg = i18n.T("这份反馈之前已发送过")
 			}

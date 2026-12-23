@@ -106,7 +106,7 @@ func (s *Shell) consentDialog(c *ui.Context) {
 		return
 	}
 	r := s.consents[0]
-	t := c.Theme()
+	tk := env.Tokens(c)
 	k := s.env.Kit
 	reply := func(a string) {
 		if r.done {
@@ -118,9 +118,9 @@ func (s *Shell) consentDialog(c *ui.Context) {
 	}
 	env.Dialog(c, &s.consentOpen, env.DialogOptions{
 		Title: consentTitle(r.AgentConsent), Width: 460, Expanded: &s.consentBig,
-		Icon: func() { ui.Box(c).TextColor(t.Warning).Children(func() { k.Icon(c, "warn", 18) }) },
+		Icon: func() { ui.Box(c).TextColor(tk.Warn).Children(func() { k.Icon(c, "warn", 18) }) },
 	}, func() {
-		ui.Text(c, consentBody(r.AgentConsent)).FontSize(13).Shrink(0)
+		env.Text(c, env.TextBody, consentBody(r.AgentConsent)).Shrink(0)
 		if r.Summary != "" {
 			// A batch of changes can be long: it scrolls, so that the
 			// answers below stay in view.
@@ -128,17 +128,17 @@ func (s *Shell) consentDialog(c *ui.Context) {
 		}
 	}, func() {
 		s.dialogFooter(c, func() {
-			if env.DialogButton(ui.Button(c, i18n.T("拒绝")), s.env.Touch).Clicked() {
+			if s.footButton(c, env.Btn{Kind: env.Secondary, Label: i18n.T("拒绝")}).Clicked() {
 				reply("deny")
 			}
 			if consentRemembers(r.AgentConsent) {
-				if env.DialogButton(ui.Button(c, i18n.T("仅本次")), s.env.Touch).Clicked() {
+				if s.footButton(c, env.Btn{Kind: env.Secondary, Label: i18n.T("仅本次")}).Clicked() {
 					reply("once")
 				}
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("始终允许")), s.env.Touch).Clicked() {
+				if s.footButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("始终允许")}).Clicked() {
 					reply("always")
 				}
-			} else if env.DialogButton(ui.PrimaryButton(c, i18n.T("允许")), s.env.Touch).Clicked() {
+			} else if s.footButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("允许")}).Clicked() {
 				reply("once")
 			}
 		})

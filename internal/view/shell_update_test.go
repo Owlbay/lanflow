@@ -198,8 +198,8 @@ func TestUpdateBadgeNoTitleBar(t *testing.T) {
 	}
 	click(t, tt, "NEW")
 	tt.Frame()
-	// Notes are optional: the dialog says where to read about the version.
-	if !tt.HasText("这个版本没有附更新说明，可在发布页查看。") {
+	// without release notes the dialog says there are none
+	if !tt.HasText("没有更新说明") {
 		t.Fatalf("no empty-notes text: %q", tt.Texts())
 	}
 }

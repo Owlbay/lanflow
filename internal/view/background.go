@@ -268,7 +268,7 @@ func (b *Background) ConfirmQuit() bool {
 	if b.ask == nil {
 		return true
 	}
-	return b.ask(i18n.T("退出后将关闭系统代理"), i18n.T("由澜流开启的系统代理会恢复为关闭，内核也会停止。"),
+	return b.ask(i18n.T("退出后将关闭系统代理"), i18n.T("内核也会停止。"),
 		[]string{i18n.T("退出"), i18n.T("取消")}, 1) == 0
 }
 

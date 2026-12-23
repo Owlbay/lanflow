@@ -31,15 +31,14 @@ func init() {
 			"；目标国家：%s": "; destination countries: %s",
 
 			// internal/view/overview/page.go
-			"运行中":              "Running",
 			"正在下载内核":           "Downloading Core",
 			"未找到 Mihomo 内核：%s": "Mihomo core not found: %s",
 			"选择内核文件":           "Choose Core File",
 			"已选择内核文件":          "Core file chosen",
 			"到期 %s":            "Expires %s",
 			"实时速度":             "Live Speed",
-			"地图上的「你」按系统时区推测": "“You” on the map is a guess from the system time zone",
-			"你的位置：未知":        "Your location: unknown",
+			"地图上的「你」按系统时区推测":   "“You” on the map is a guess from the system time zone",
+			"你的位置：未知":          "Your location: unknown",
 
 			"内核开关":        "Core switch",
 			"系统代理开关":      "System proxy switch",

@@ -14,18 +14,18 @@ import (
 	"lanflow/internal/view/env"
 )
 
-func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, st model.Status, px model.ProxySnapshot, capRow, consentRow bool, pendingGroup, pendingNode, pendingFixGroup string, pendingFix *string) {
+func (p *trayPanel) nodesCard(c *ui.Context, st model.Status, conn env.ConnState, px model.ProxySnapshot, capRow, consentRow bool, pendingGroup, pendingNode, pendingFixGroup string, pendingFix *string) {
 	api := p.h.hostAPI()
 	run := st.Core == model.CoreRunning
+	tk, s := env.Tokens(c), env.Sizes(c)
 	k := kit{}
 
-	ui.Column(c).Radius(10).Background(bg).Border(1, border).Clip().Shrink(1).MinHeight(0).Children(func() {
+	p.card(c).Clip().Shrink(1).MinHeight(0).Children(func() {
 		if !st.HasSubscriptions {
 			ui.Column(c).Padding(16, 12).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
-				ui.Box(c).TextColor(t.TextMuted).Children(func() { k.Icon(c, "subs", 22) })
-				ui.Text(c, i18n.T("还没有订阅")).FontSize(13).FontWeight(600)
-				ui.Text(c, i18n.T("导入订阅或添加节点后，即可在此快速切换")).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
-				if ui.PrimaryButton(c, i18n.T("打开澜流导入")).Clicked() {
+				ui.Box(c).TextColor(tk.Muted).Children(func() { k.Icon(c, "subs", 22) })
+				env.Text(c, env.TextBodyStrong, i18n.T("还没有订阅"))
+				if env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("打开澜流导入")}).Clicked() {
 					p.openWindow("")
 				}
 			})
@@ -33,13 +33,12 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 		}
 		if !run {
 			ui.Column(c).Padding(16, 12).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
-				ui.Box(c).TextColor(t.TextMuted).Children(func() { k.Icon(c, "power", 22) })
-				ui.Text(c, i18n.T("内核未启动")).FontSize(13).FontWeight(600)
-				ui.Text(c, i18n.T("启动内核后可浏览与切换节点")).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
-				if st.Core == model.CoreStarting {
-					ui.Spinner(c).Label(i18n.T("启动中…"))
-				} else if ui.PrimaryButton(c, i18n.T("启动内核")).Disabled(st.Core == model.CoreMissing).Clicked() {
-					p.h.runJob(api.StartCore, i18n.T("内核已启动"))
+				ui.Box(c).TextColor(tk.Muted).Children(func() { k.Icon(c, "power", 22) })
+				env.Text(c, env.TextBodyStrong, i18n.T("内核未启动"))
+				if conn == env.ConnStarting {
+					env.Spinner(c, s.Icon, conn.Label())
+				} else if env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("启动内核"), Disabled: st.Core == model.CoreMissing}).Clicked() {
+					p.coreCall(true, api.StartCore)
 				}
 			})
 			return
@@ -49,7 +48,7 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 		g, ok := p.activeGroup(groups, px, st)
 		if !ok {
 			ui.Column(c).Padding(16, 12).Gap(4).AlignItems(ui.Center).FillWidth().Children(func() {
-				ui.Text(c, i18n.T("暂无可用代理组")).FontSize(13).TextColor(t.TextMuted)
+				env.Text(c, env.TextBody, i18n.T("暂无可用代理组")).TextColor(tk.Muted)
 			})
 			return
 		}
@@ -58,12 +57,12 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 		}
 
 		if len(groups) > 1 {
-			p.groupStrip(c, t, border, groups, g.Name, px.MainGroup)
+			p.groupStrip(c, groups, g.Name, px.MainGroup)
 		}
 
 		maxRows := trayMaxVisibleRows(len(groups) > 1, capRow, consentRow, st.Mode == model.ModeDirect)
 		if p.groupView {
-			p.allGroupsBrowser(c, t, border, groups, g.Name, px, maxRows, pendingGroup, pendingNode)
+			p.allGroupsBrowser(c, groups, g.Name, px, maxRows, pendingGroup, pendingNode)
 			return
 		}
 
@@ -93,10 +92,10 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					p.groupIcon(c, g.Icon)
-					ui.Text(c, g.Name).FontSize(13).FontWeight(600).SingleLine().Shrink(1).MinWidth(0).Tooltip(g.Name)
-					ui.Box(c).Shrink(0).Children(func() { k.Tag(c, env.GroupTypeName(g.Type), "gray") })
+					env.Text(c, env.TextBodyStrong, g.Name).SingleLine().Shrink(1).MinWidth(0).Tooltip(g.Name)
+					env.Tag(c, env.GroupTypeName(g.Type), "gray")
 					if g.Name == px.MainGroup {
-						ui.Box(c).Shrink(0).Children(func() { k.Tag(c, i18n.T("主"), "accent") })
+						env.Tag(c, i18n.T("主"), "accent")
 					}
 					if g.CanFix() && fixed != "" {
 						// 标签本身可点：固定节点被删除或被搜索过滤时仍能取消固定。
@@ -109,7 +108,7 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 						}
 						tag := ui.ButtonBase(c.Key("tray-unfix")).Shrink(0).Label(i18n.Tf("取消固定（%s）", fixed)).
 							Tooltip(tagTip).Cursor(ui.CursorPointer)
-						tag.Children(func() { k.Tag(c, tagText, tagKind) })
+						tag.Children(func() { env.Tag(c, tagText, tagKind) })
 						if tag.Clicked() {
 							p.unfixGroup(g.Name)
 						}
@@ -119,51 +118,35 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 				if now != "" {
 					summary = i18n.Tn(len(g.All), "当前：%s · %d 个节点", now, len(g.All))
 				}
-				ui.Text(c, summary).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).Tooltip(summary)
+				env.Text(c, env.TextMini, summary).TextColor(tk.Muted).SingleLine().Shrink(1).MinWidth(0).Tooltip(summary)
 			})
 
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
 				if now != "" {
-					loc := ui.ButtonBase(c.Key("tray-locate")).Size(24, 24).Radius(6).Center().
-						Label(i18n.T("定位当前节点")).Tooltip(i18n.T("定位当前节点")).Cursor(ui.CursorPointer).TextColor(t.TextMuted)
-					if loc.Hovered() {
-						loc.Background(t.SurfaceHover).TextColor(t.Text)
-					}
-					loc.Children(func() { k.Icon(c, "locate", 13) })
+					loc := env.Button(c.Key("tray-locate"), env.Btn{Kind: env.Plain, Icon: "locate", IconOnly: true, Label: i18n.T("定位当前节点")})
 					if loc.Clicked() {
 						p.locateUntil = c.Now().Add(trayLocateTime)
 						p.locateShown = false
 					}
 				}
 
-				test := ui.ButtonBase(c.Key("tray-test-group")).Size(24, 24).Radius(6).Center().
-					Label(i18n.T("测试当前组延迟")).Tooltip(i18n.T("测试当前组延迟")).Disabled(groupTesting).Cursor(ui.CursorPointer).TextColor(t.TextMuted)
-				if test.Hovered() && !groupTesting {
-					test.Background(t.SurfaceHover).TextColor(t.Text)
-				}
-				test.Children(func() {
-					if groupTesting {
-						ui.Spinner(c).Size(12, 12).Label(i18n.T("测速中"))
-					} else {
-						k.Icon(c, "bolt", 13)
-					}
-				})
-				if test.Clicked() {
+				test := env.Button(c.Key("tray-test-group"), env.Btn{Kind: env.Plain, Icon: "bolt", IconOnly: true, Label: i18n.T("测试当前组延迟"), Busy: groupTesting})
+				if test.Clicked() && !groupTesting {
 					name := g.Name
-					p.h.runJob(func() error { return api.TestGroupDelay(name) }, i18n.Tf("「%s」测速完成", name))
+					p.h.runJob(func() error { return api.TestGroupDelay(name) }, "")
 				}
 			})
 		})
 
 		// Search field + optional direct mode notice
 		ui.Column(c).Padding(0, 10, 6, 10).Gap(4).Shrink(0).Children(func() {
-			ui.SearchField(c.Key("tray-node-search"), &p.query).Placeholder(i18n.T("搜索节点…")).Label(i18n.T("搜索节点")).FillWidth()
+			trayPanelSearch(c.Key("tray-node-search"), &p.query, i18n.T("搜索节点…"), i18n.T("搜索节点"))
 			if st.Mode == model.ModeDirect {
-				ui.Text(c, i18n.T("当前为直连模式，节点选择不生效")).FontSize(11).TextColor(t.Warning).SingleLine()
+				env.Text(c, env.TextMini, i18n.T("当前为直连模式，节点选择不生效")).TextColor(tk.WarnText).SingleLine()
 			}
 		})
 
-		ui.Box(c).Height(1).Background(border).Shrink(0)
+		ui.Box(c).Height(1).Background(tk.Hair).Shrink(0)
 
 		if len(nodes) == 0 {
 			ui.Column(c).Height(68).Center().FillWidth().Children(func() {
@@ -171,7 +154,7 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 				if strings.TrimSpace(p.query) != "" {
 					msg = i18n.Tf("没有匹配“%s”的节点", p.query)
 				}
-				ui.Text(c, msg).FontSize(12).TextColor(t.TextMuted)
+				env.Text(c, env.TextCaption, msg).TextColor(tk.Muted)
 			})
 			return
 		}
@@ -189,12 +172,18 @@ func (p *trayPanel) nodesCard(c *ui.Context, t *ui.Theme, bg, border ui.Color, s
 		}
 
 		ui.List(c.Key("tray-nodes"), &p.nodeList, len(nodes), func(i int) {
-			p.nodeRow(c, t, g, nodes[i], now, fixed, selectable, px, groupNames)
+			p.nodeRow(c, g, nodes[i], now, fixed, selectable, px, groupNames)
 		}).Height(listH).Shrink(1).MinHeight(min(listH, 2*trayNodeRowH)).FillWidth().Label(g.Name)
 	})
 }
 
-func (p *trayPanel) groupStrip(c *ui.Context, t *ui.Theme, border ui.Color, groups []model.ProxyGroup, active, mainName string) {
+// trayPanelSearch is a search field on one of the panel's cards.
+func trayPanelSearch(c *ui.Context, value *string, placeholder, label string) {
+	env.SearchBox(c, value, placeholder).Label(label).Background(env.Tokens(c).Track).NoShadow().FillWidth()
+}
+
+func (p *trayPanel) groupStrip(c *ui.Context, groups []model.ProxyGroup, active, mainName string) {
+	tk := env.Tokens(c)
 	k := kit{}
 	ui.Column(c).Shrink(0).Children(func() {
 		ui.Row(c).Padding(6, 8).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -204,29 +193,29 @@ func (p *trayPanel) groupStrip(c *ui.Context, t *ui.Theme, border ui.Color, grou
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 						for _, gr := range groups {
 							cur := gr.Name == active && !p.groupView
-							pill := ui.ButtonBase(c.Key("tg:"+gr.Name)).Height(25).Padding(0, 8).Gap(6).Radius(8).
+							pill := ui.ButtonBase(c.Key("tg:"+gr.Name)).Height(25).Padding(0, 8).Gap(6).Radius(env.RadiusFull).
 								AlignItems(ui.Center).Shrink(0).Label(gr.Name).Cursor(ui.CursorPointer)
 							tip := gr.Name + " · " + env.GroupTypeName(gr.Type)
 							if gr.Now != "" {
 								tip += " · " + gr.Now
 							}
 							pill.Tooltip(tip)
-							if cur {
-								pill.Background(t.Accent.Alpha(0.16)).Border(1, t.Accent.Alpha(0.42))
-							} else {
-								pill.Background(t.Background.Alpha(0.5)).Border(1, t.Border.Alpha(0.65))
-								if pill.Hovered() {
-									pill.Background(t.SurfaceHover)
-								}
+							switch {
+							case cur:
+								pill.Background(tk.AccentSoft)
+							case pill.Hovered():
+								pill.Background(tk.Hover.Over(tk.Track))
+							default:
+								pill.Background(tk.Track)
 							}
 							pill.Children(func() {
 								p.groupIcon(c, gr.Icon)
-								lbl := ui.Text(c, gr.Name).FontSize(12).SingleLine().MaxWidth(112)
+								lbl := env.Text(c, env.TextCaption, gr.Name).SingleLine().MaxWidth(112)
 								if cur {
-									lbl.FontWeight(600).TextColor(t.Accent)
+									lbl.TextColor(tk.AccentText)
 								}
 								if gr.Name == mainName && !cur {
-									ui.Box(c).Size(5, 5).Radius(999).Background(t.Accent.Alpha(0.7)).Shrink(0)
+									ui.Box(c).Size(5, 5).Radius(env.RadiusFull).Background(tk.Accent).Shrink(0)
 								}
 							})
 							if cur && p.revealGroup {
@@ -245,56 +234,51 @@ func (p *trayPanel) groupStrip(c *ui.Context, t *ui.Theme, border ui.Color, grou
 			if p.groupView {
 				btnLabel = i18n.T("返回节点列表")
 			}
-			allBtn := ui.ButtonBase(c.Key("tray-groups-toggle")).Height(25).Padding(0, 8).Gap(4).Radius(8).
+			allBtn := ui.ButtonBase(c.Key("tray-groups-toggle")).Height(25).Padding(0, 8).Gap(4).Radius(env.RadiusFull).
 				AlignItems(ui.Center).Shrink(0).Label(btnLabel).Tooltip(btnLabel).Cursor(ui.CursorPointer)
-			if p.groupView {
-				allBtn.Background(t.Accent.Alpha(0.16)).Border(1, t.Accent.Alpha(0.42)).TextColor(t.Accent)
-			} else {
-				allBtn.Background(t.Background.Alpha(0.5)).Border(1, t.Border.Alpha(0.65)).TextColor(t.TextMuted)
-				if allBtn.Hovered() {
-					allBtn.Background(t.SurfaceHover).TextColor(t.Text)
-				}
+			switch {
+			case p.groupView:
+				allBtn.Background(tk.AccentSoft).TextColor(tk.AccentText)
+			case allBtn.Hovered():
+				allBtn.Background(tk.Hover.Over(tk.Track)).TextColor(tk.Text)
+			default:
+				allBtn.Background(tk.Track).TextColor(tk.Muted)
 			}
 			allBtn.Children(func() {
-				k.Icon(c, "layers", 12)
-				ui.Text(c, fmt.Sprintf("%d", len(groups))).FontSize(11).FontWeight(500).FontFeatures("tnum").SingleLine()
+				k.Icon(c, "layers", env.Sizes(c).IconInline)
+				env.Num(c, env.TextMini, fmt.Sprintf("%d", len(groups))).SingleLine()
 			})
 			if allBtn.Clicked() {
 				p.groupView = !p.groupView
 			}
 		})
-		ui.Box(c).Height(1).Background(border).Shrink(0)
+		ui.Box(c).Height(1).Background(tk.Hair).Shrink(0)
 	})
 }
 
-func (p *trayPanel) allGroupsBrowser(c *ui.Context, t *ui.Theme, border ui.Color, groups []model.ProxyGroup, active string, px model.ProxySnapshot, maxRows int, pendingGroup, pendingNode string) {
+func (p *trayPanel) allGroupsBrowser(c *ui.Context, groups []model.ProxyGroup, active string, px model.ProxySnapshot, maxRows int, pendingGroup, pendingNode string) {
+	tk := env.Tokens(c)
 	k := kit{}
 	ui.Row(c).Padding(8, 10, 6, 10).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Box(c).TextColor(t.Accent).Shrink(0).Children(func() { k.Icon(c, "layers", 13) })
-		ui.Text(c, i18n.T("全部代理组")).FontSize(13).FontWeight(600).SingleLine()
-		ui.Text(c, fmt.Sprintf("%d", len(groups))).FontSize(11).Padding(1, 6).Radius(999).
-			Background(t.TextMuted.Alpha(0.14)).TextColor(t.TextMuted).FontFeatures("tnum").Shrink(0)
+		ui.Box(c).TextColor(tk.AccentText).Shrink(0).Children(func() { k.Icon(c, "layers", env.Sizes(c).IconInline) })
+		env.Text(c, env.TextBodyStrong, i18n.T("全部代理组")).SingleLine()
+		env.Tag(c, fmt.Sprintf("%d", len(groups)), "gray")
 		ui.Spacer(c)
-		backBtn := ui.ButtonBase(c.Key("tray-groups-back")).Padding(2, 8).Radius(6).Center().
-			Label(i18n.T("返回")).Tooltip(i18n.T("返回节点列表")).Cursor(ui.CursorPointer).TextColor(t.TextMuted)
-		if backBtn.Hovered() {
-			backBtn.Background(t.SurfaceHover).TextColor(t.Text)
-		}
-		backBtn.Children(func() { ui.Text(c, i18n.T("返回")).FontSize(11).SingleLine() })
-		if backBtn.Clicked() {
+		back := env.Button(c.Key("tray-groups-back"), env.Btn{Kind: env.Plain, Label: i18n.T("返回")}).Tooltip(i18n.T("返回节点列表"))
+		if back.Clicked() {
 			p.groupView = false
 		}
 	})
 
 	ui.Column(c).Padding(0, 10, 6, 10).Shrink(0).Children(func() {
-		ui.SearchField(c.Key("tray-group-search"), &p.groupQuery).Placeholder(i18n.T("搜索代理组…")).Label(i18n.T("搜索代理组")).FillWidth()
+		trayPanelSearch(c.Key("tray-group-search"), &p.groupQuery, i18n.T("搜索代理组…"), i18n.T("搜索代理组"))
 	})
-	ui.Box(c).Height(1).Background(border).Shrink(0)
+	ui.Box(c).Height(1).Background(tk.Hair).Shrink(0)
 
 	filtered := filterTrayGroups(groups, p.groupQuery)
 	if len(filtered) == 0 {
 		ui.Column(c).Height(68).Center().FillWidth().Children(func() {
-			ui.Text(c, i18n.Tf("没有匹配“%s”的代理组", p.groupQuery)).FontSize(12).TextColor(t.TextMuted)
+			env.Text(c, env.TextCaption, i18n.Tf("没有匹配“%s”的代理组", p.groupQuery)).TextColor(tk.Muted)
 		})
 		return
 	}
@@ -305,11 +289,12 @@ func (p *trayPanel) allGroupsBrowser(c *ui.Context, t *ui.Theme, border ui.Color
 
 	p.groupList.Key = func(i int) any { return filtered[i].Name }
 	ui.List(c.Key("tray-groups-list"), &p.groupList, len(filtered), func(i int) {
-		p.groupBrowserRow(c, t, filtered[i], filtered[i].Name == active, px, pendingGroup, pendingNode)
+		p.groupBrowserRow(c, filtered[i], filtered[i].Name == active, px, pendingGroup, pendingNode)
 	}).Height(listH).Shrink(1).MinHeight(min(listH, 2*trayGroupRowH)).FillWidth().Label(i18n.T("全部代理组"))
 }
 
-func (p *trayPanel) groupBrowserRow(c *ui.Context, t *ui.Theme, gr model.ProxyGroup, cur bool, px model.ProxySnapshot, pendingGroup, pendingNode string) {
+func (p *trayPanel) groupBrowserRow(c *ui.Context, gr model.ProxyGroup, cur bool, px model.ProxySnapshot, pendingGroup, pendingNode string) {
+	tk := env.Tokens(c)
 	k := kit{}
 	now := gr.Now
 	if pendingGroup == gr.Name && pendingNode != "" {
@@ -319,51 +304,48 @@ func (p *trayPanel) groupBrowserRow(c *ui.Context, t *ui.Theme, gr model.ProxyGr
 	row := ui.ButtonBase(c.Key("tgr:"+gr.Name)).Row().Height(trayGroupRowH).Padding(4, 10).Gap(8).
 		AlignItems(ui.Center).FillWidth().Label(gr.Name).Cursor(ui.CursorPointer)
 	if cur {
-		row.Background(t.Accent.Alpha(0.10))
+		row.Background(tk.AccentSoft)
 	} else if row.Hovered() {
-		row.Background(t.SurfaceHover)
+		row.Background(tk.Hover)
 	}
 	row.Children(func() {
 		if gr.Icon != "" && !p.iconFail[strings.TrimSpace(gr.Icon)] {
 			p.groupIcon(c, gr.Icon)
 		} else {
-			ui.Box(c).Size(trayGroupIconSz, trayGroupIconSz).Center().TextColor(t.TextMuted).Shrink(0).Children(func() {
-				k.Icon(c, "proxies", 12)
+			ui.Box(c).Size(trayGroupIconSz, trayGroupIconSz).Center().TextColor(tk.Muted).Shrink(0).Children(func() {
+				k.Icon(c, "proxies", env.Sizes(c).IconInline)
 			})
 		}
 
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				nameEl := ui.Text(c, gr.Name).FontSize(12).SingleLine().Shrink(1).MinWidth(0).Tooltip(gr.Name)
+				name := env.Text(c, env.TextCaption, gr.Name).SingleLine().Shrink(1).MinWidth(0).Tooltip(gr.Name)
 				if cur {
-					nameEl.FontWeight(600).TextColor(t.Accent)
-				} else {
-					nameEl.FontWeight(500)
+					name.TextColor(tk.AccentText)
 				}
 				if gr.Name == px.MainGroup {
-					ui.Box(c).Shrink(0).Children(func() { k.Tag(c, i18n.T("主"), "accent") })
+					env.Tag(c, i18n.T("主"), "accent")
 				}
 			})
 			meta := i18n.Tn(len(gr.All), "%s · %d 个节点", env.GroupTypeName(gr.Type), len(gr.All))
-			ui.Text(c, meta).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			env.Text(c, env.TextMini, meta).TextColor(tk.Muted).SingleLine().Shrink(1).MinWidth(0)
 		})
 
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			if now == "" {
-				ui.Text(c, "—").FontSize(11).TextColor(t.TextMuted).SingleLine()
+				env.Text(c, env.TextMini, "—").TextColor(tk.Muted).SingleLine()
 			} else {
-				nowCol := t.TextMuted
+				nowCol := tk.Muted
 				if cur {
-					nowCol = t.Accent
+					nowCol = tk.AccentText
 				}
-				ui.Text(c, now).FontSize(11).TextColor(nowCol).SingleLine().MaxWidth(104).Tooltip(now)
+				env.Text(c, env.TextMini, now).TextColor(nowCol).SingleLine().MaxWidth(104).Tooltip(now)
 				if pr, ok := px.Proxies[now]; ok && pr.Delay != 0 {
-					col := statusColor(t, env.DelayKind(pr.Delay))
-					ui.Text(c, env.FmtDelay(pr.Delay, false)).FontSize(10).FontWeight(500).TextColor(env.StatusText(t, col)).
-						Padding(1, 5).Radius(999).Background(col.Alpha(0.13)).FontFeatures("tnum").SingleLine().Shrink(0)
+					kind := env.DelayKind(pr.Delay)
+					env.Tag(c, env.FmtDelay(pr.Delay, false), kind).FontFeatures("tnum")
 				}
 			}
-			ui.Box(c).TextColor(t.TextMuted).Shrink(0).Children(func() { k.Icon(c, "chevron", 11) })
+			ui.Box(c).TextColor(tk.Muted).Shrink(0).Children(func() { k.Icon(c, "chevron", env.Sizes(c).IconInline) })
 		})
 	})
 	if row.Clicked() {
@@ -399,11 +381,12 @@ func filterTrayGroups(groups []model.ProxyGroup, query string) []model.ProxyGrou
 	return out
 }
 
-func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, now, fixed string, selectable bool, px model.ProxySnapshot, groupNames map[string]bool) {
+func (p *trayPanel) nodeRow(c *ui.Context, g model.ProxyGroup, n, now, fixed string, selectable bool, px model.ProxySnapshot, groupNames map[string]bool) {
 	api := p.h.hostAPI()
 	pr := px.Proxies[n]
 	cur := n == now
 	isFixed := g.CanFix() && fixed != "" && n == fixed
+	tk := env.Tokens(c)
 	k := kit{}
 
 	tint := false
@@ -420,9 +403,9 @@ func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, n
 	row := ui.Row(c.Key("tn:"+n)).Height(trayNodeRowH).Padding(4, 10).Gap(8).AlignItems(ui.Center)
 	switch {
 	case tint:
-		row.Background(t.Accent.Alpha(0.18))
+		row.Background(tk.Accent.Alpha(0.18))
 	case cur:
-		row.Background(t.Accent.Alpha(0.08))
+		row.Background(tk.AccentSoft)
 	}
 
 	selHovered := false
@@ -437,28 +420,28 @@ func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, n
 		}
 		sel.Row().Grow(1).Shrink(1).Gap(8).AlignItems(ui.Center).Children(func() {
 			if selectable {
-				radio := ui.Box(c).Size(10, 10).Radius(999).Shrink(0)
+				radio := ui.Box(c).Size(10, 10).Radius(env.RadiusFull).Shrink(0)
 				if cur {
-					radio.Border(3, t.Accent).Background(t.Background) // design-ok: 单选框的选中环
+					radio.Border(3, tk.Accent).Background(tk.Card)
 				} else {
-					radio.Border(1.5, t.TextMuted.Alpha(0.55))
+					radio.Border(1.5, tk.Off)
 				}
 			} else {
-				dotCol := t.TextMuted.Alpha(0.35)
+				dotCol := tk.Off
 				if cur {
-					dotCol = t.Accent
+					dotCol = tk.Accent
 				}
-				ui.Box(c).Size(6, 6).Radius(999).Background(dotCol).Shrink(0)
+				ui.Box(c).Size(6, 6).Radius(env.RadiusFull).Background(dotCol).Shrink(0)
 			}
 
 			ui.Column(c).Grow(1).Shrink(1).Gap(1).Children(func() {
-				nameEl := ui.Text(c, n).FontSize(12).SingleLine().Shrink(1).Tooltip(n)
+				name := env.Text(c, env.TextCaption, n).SingleLine().Shrink(1).Tooltip(n)
 				if cur {
-					nameEl.FontWeight(600).TextColor(t.Accent)
+					name.TextColor(tk.AccentText)
 				}
 				meta := trayNodeMeta(n, pr, groupNames)
 				if meta != "" {
-					ui.Text(c, meta).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1)
+					env.Text(c, env.TextMini, meta).TextColor(tk.Muted).SingleLine().Shrink(1)
 				}
 			})
 		})
@@ -467,33 +450,17 @@ func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, n
 		}
 
 		// Delay pill button (click tests this single node)
-		delayBtn := ui.ButtonBase(c.Key("delay")).Padding(2, 8).Radius(999).Center().Shrink(0).
+		delayBtn := ui.ButtonBase(c.Key("delay")).Padding(2, 8).Radius(env.RadiusFull).Center().Shrink(0).
 			Label(i18n.Tf("测试 %s 延迟", n)).Tooltip(i18n.T("测试该节点延迟")).Disabled(pr.Testing).Cursor(ui.CursorPointer)
-		if pr.Testing {
-			delayBtn.Background(t.TextMuted.Alpha(0.10))
-			delayBtn.Children(func() { ui.Spinner(c).Size(11, 11).Label(i18n.T("测速中")) })
-		} else {
-			kind := env.DelayKind(pr.Delay)
-			col := statusColor(t, kind)
-			bgAlpha := float32(0.13)
-			if delayBtn.Hovered() {
-				bgAlpha = 0.22
-			}
-			if pr.Delay == 0 {
-				delayBtn.Background(t.TextMuted.Alpha(0.10))
-				if delayBtn.Hovered() {
-					delayBtn.Background(t.SurfaceHover)
-				}
-				delayBtn.Children(func() {
-					ui.Text(c, "—").FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
-				})
-			} else {
-				delayBtn.Background(col.Alpha(bgAlpha))
-				delayBtn.Children(func() {
-					ui.Text(c, env.FmtDelay(pr.Delay, false)).FontSize(11).TextColor(env.StatusText(t, col)).FontWeight(500).FontFeatures("tnum").SingleLine()
-				})
-			}
+		face := tk.Track
+		if pr.Delay != 0 && !pr.Testing {
+			face = env.ToneOf(c, env.DelayKind(pr.Delay)).Soft
 		}
+		if delayBtn.Hovered() && !pr.Testing {
+			face = tk.Hover.Over(face)
+		}
+		delayBtn.Background(face)
+		delayBtn.Children(func() { env.Delay(c, pr.Delay, pr.Testing) })
 		if delayBtn.Clicked() {
 			nodeName := n
 			p.h.runJob(func() error { return api.TestProxyDelay(nodeName) }, "")
@@ -507,21 +474,17 @@ func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, n
 				fixLabel = i18n.Tf("取消固定 %s", n)
 				fixTip = i18n.T("取消固定，恢复自动选择")
 			}
-			fixBtn := ui.ButtonBase(c.Key("fix")).Size(24, 24).Radius(6).Center().Shrink(0).
+			fixBtn := ui.ButtonBase(c.Key("fix")).Size(24, 24).Radius(env.RadiusFull).Center().Shrink(0).
 				Label(fixLabel).Tooltip(fixTip).Cursor(ui.CursorPointer)
-			if isFixed {
-				bgAlpha := float32(0.14)
-				if fixBtn.Hovered() {
-					bgAlpha = 0.22
-				}
-				fixBtn.Background(t.Accent.Alpha(bgAlpha)).TextColor(t.Accent)
-			} else {
-				fixBtn.TextColor(t.TextMuted)
-				if fixBtn.Hovered() {
-					fixBtn.Background(t.SurfaceHover).TextColor(t.Text)
-				}
+			switch {
+			case isFixed:
+				fixBtn.Background(tk.AccentSoft).TextColor(tk.AccentText)
+			case fixBtn.Hovered():
+				fixBtn.Background(tk.Hover).TextColor(tk.Text)
+			default:
+				fixBtn.TextColor(tk.Muted)
 			}
-			fixBtn.Children(func() { k.Icon(c, "pin", 12) })
+			fixBtn.Children(func() { k.Icon(c, "pin", env.Sizes(c).IconInline) })
 			if fixBtn.Clicked() {
 				if isFixed {
 					p.unfixGroup(g.Name)
@@ -533,7 +496,7 @@ func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, n
 	})
 
 	if !tint && !cur && selHovered {
-		row.Background(t.SurfaceHover)
+		row.Background(tk.Hover)
 	}
 	if selClicked {
 		groupName, nodeName := g.Name, n
@@ -542,7 +505,7 @@ func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, n
 		p.mu.Unlock()
 		p.runWithClear(func() error {
 			return api.SelectProxy(groupName, nodeName)
-		}, i18n.Tf("已切换到 %s", nodeName), func() {
+		}, func() {
 			p.mu.Lock()
 			if p.pendingGroup == groupName && p.pendingNode == nodeName {
 				p.pendingGroup, p.pendingNode = "", ""
@@ -550,7 +513,6 @@ func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, n
 			p.mu.Unlock()
 		})
 	}
-	_ = k
 }
 
 func (p *trayPanel) activeGroup(groups []model.ProxyGroup, px model.ProxySnapshot, st model.Status) (model.ProxyGroup, bool) {
@@ -646,7 +608,7 @@ func (p *trayPanel) fixNode(groupName, nodeName string) {
 	p.mu.Unlock()
 	p.runWithClear(func() error {
 		return api.SelectProxy(groupName, nodeName)
-	}, i18n.Tf("已固定到 %s", nodeName), func() {
+	}, func() {
 		p.mu.Lock()
 		if p.pendingGroup == groupName && p.pendingNode == nodeName {
 			p.pendingGroup, p.pendingNode = "", ""
@@ -671,7 +633,7 @@ func (p *trayPanel) unfixGroup(groupName string) {
 	p.mu.Unlock()
 	p.runWithClear(func() error {
 		return api.UnfixProxy(groupName)
-	}, i18n.T("已取消固定，恢复自动选择"), func() {
+	}, func() {
 		p.mu.Lock()
 		if p.pendingFixGroup == groupName && p.pendingFix == &empty {
 			p.pendingFixGroup, p.pendingFix = "", nil

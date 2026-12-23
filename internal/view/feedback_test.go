@@ -1,11 +1,14 @@
 package view
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
+	"lanflow/internal/i18n"
 )
 
 // TestFeedbackDialog: compose, preview everything, send only with an
@@ -14,12 +17,12 @@ func TestFeedbackDialog(t *testing.T) {
 	api, s, tt := newTest(t)
 	s.OpenFeedback("TUN 下网页打不开")
 	tt.Frame()
-	if !tt.HasText("反馈问题") || !tt.HasText("预览将要发送的内容") || !tt.HasText("还没有设置上报地址：报告只能保存到文件，再自行发送。可在 设置 › 关于 › 反馈上报 中配置。") {
+	if !tt.HasText("反馈问题") || !tt.HasText("预览将要发送的内容") || !tt.HasText("未设置上报地址，报告只能保存到文件。可在 设置 › 关于 › 反馈上报 中配置。") {
 		t.Fatalf("compose: %q", tt.Texts())
 	}
 	click(t, tt, "预览将要发送的内容")
 	tt.Frame()
-	if !tt.HasText("报告内容") || !tt.HasText("保存到文件…") || !tt.HasText("附件：诊断包 diagnostics.tar.gz，4 个文件") {
+	if !tt.HasText("返回修改") || !tt.HasText("保存到文件…") || !tt.HasText("附件：诊断包 diagnostics.tar.gz，4 个文件") {
 		t.Fatalf("preview: %q", tt.Texts())
 	}
 	if !hasPrefix(tt, "system.txt · ") {
@@ -38,7 +41,7 @@ func TestFeedbackDialog(t *testing.T) {
 	click(t, tt, "发送")
 	tt.Frame()
 	tt.Frame()
-	if tt.HasText("报告内容") || !tt.HasText("反馈已发送，谢谢！") {
+	if tt.HasText("返回修改") || !tt.HasText("反馈已发送") {
 		t.Fatalf("after sending: %q", tt.Texts())
 	}
 	if api.FeedbackInfo().LastSentAt.IsZero() {
@@ -70,4 +73,92 @@ func hasPrefix(tt interface{ Texts() []string }, p string) bool {
 		}
 	}
 	return false
+}
+
+// TestFeedbackKeepsWhatWasTyped: a click beside the dialog asks before it
+// drops an account or a contact, and closes an untouched one at once.
+func TestFeedbackKeepsWhatWasTyped(t *testing.T) {
+	_, s, tt := newTest(t)
+	beside := func() {
+		for range 10 { // the dialog has come in
+			tt.Advance(100 * time.Millisecond)
+		}
+		tt.ClickAt(5, 400)
+		tt.Frame()
+		tt.Frame()
+	}
+	s.OpenFeedback("上次澜流意外退出。")
+	tt.Frame()
+	beside()
+	if s.fb.open || tt.HasText("放弃修改？") {
+		t.Fatalf("an untouched dialog: open %v, %q", s.fb.open, tt.Texts())
+	}
+	for _, preview := range []bool{false, true} {
+		s.OpenFeedback("")
+		tt.Frame()
+		s.fb.desc = "网页打不开"
+		tt.Frame()
+		if preview {
+			click(t, tt, "预览将要发送的内容")
+			tt.Frame()
+		}
+		beside()
+		if !s.fb.open || !tt.HasText("放弃修改？") || s.fb.desc != "网页打不开" {
+			t.Fatalf("preview %v: open %v, desc %q, %q", preview, s.fb.open, s.fb.desc, strings.Join(tt.Texts(), "|"))
+		}
+		click(t, tt, "放弃")
+		tt.Frame()
+		if s.fb.open {
+			t.Fatalf("preview %v: still open after 放弃", preview)
+		}
+	}
+}
+
+// TestFeedbackPhoneCompose: on a phone the compose step has its title in one
+// line with its buttons, and is not left enlarged by the preview, as it has no
+// button to undo that.
+func TestFeedbackPhoneCompose(t *testing.T) {
+	defer i18n.SetLang(i18n.ZH)
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		i18n.SetLang(lang)
+		_, s, tt := newPhoneTest(t)
+		tt.SetSize(360, 780) // the narrowest in use
+		settle := func() {
+			for range 10 { // the sheet has come up
+				tt.Advance(100 * time.Millisecond)
+			}
+			tt.Frame()
+		}
+		s.OpenFeedback("")
+		tt.Frame()
+		s.fb.desc = "网页打不开"
+		settle()
+		composed := func(when string) (top float32) {
+			t.Helper()
+			title, ok := tt.AccessByRole(ui.RoleHeading, i18n.T("反馈问题|短"))
+			no, ok1 := tt.AccessByRole(ui.RoleButton, i18n.T("取消"))
+			yes, ok2 := tt.AccessByRole(ui.RoleButton, i18n.T("预览"))
+			if !ok || !ok1 || !ok2 {
+				t.Fatalf("%s %s: title %v, cancel %v, preview %v: %q", lang, when, ok, ok1, ok2, tt.Texts())
+			}
+			a, b, c := no.Bounds, title.Bounds, yes.Bounds
+			if b.X < a.X+a.W+8 || b.X+b.W+8 > c.X || b.Y < a.Y || b.Y+b.H > a.Y+a.H {
+				t.Errorf("%s %s: the title at %v is not between %v and %v", lang, when, b, a, c)
+			}
+			return a.Y
+		}
+		top := composed("first")
+		click(t, tt, i18n.T("预览"))
+		settle()
+		click(t, tt, i18n.T("放大窗口"))
+		settle()
+		if !s.fb.big {
+			t.Fatal("not enlarged")
+		}
+		click(t, tt, i18n.T("返回修改"))
+		settle()
+		if back := composed("back"); back != top || s.fb.desc != "网页打不开" {
+			t.Errorf("%s: back at the compose step it begins at %v, was %v; desc %q", lang, back, top, s.fb.desc)
+		}
+	}
 }
