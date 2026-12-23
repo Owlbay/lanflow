@@ -215,8 +215,16 @@ func factOf(rep model.IPReport, source string) model.SourceFact {
 	return model.SourceFact{}
 }
 
+// mainIP is the primary address of rep, "" without one.
+func mainIP(rep model.IPReport) string {
+	if len(rep.Addresses) == 0 {
+		return ""
+	}
+	return rep.Addresses[0].IP
+}
+
 // One run fills the three groups through one selection of the node; the
-// single-address fields follow the primary address.
+// conclusions follow what the sources said of the address.
 func TestProbeAll(t *testing.T) {
 	st := newSites()
 	h := probeHarness(t, st)
@@ -237,22 +245,15 @@ func TestProbeAll(t *testing.T) {
 	if a := rep.Addresses[0]; a.IP != ipA || a.Kind != model.IPKindDatacenter || a.Region != model.RegionDiffer || len(a.SeenBy) != 3 || a.Local.ASN != "AS20473" || a.PlaceFrom != model.SourceCloudflare {
 		t.Errorf("address = %+v", a)
 	}
-	if rep.IP != ipA || rep.Colo != "NRT" || rep.Place == nil || rep.Place.Country != "JP" || rep.DBCountry != "US" || rep.Kind != model.IPKindDatacenter || rep.ASN != "AS20473" || rep.Org != "Vultr" || rep.RiskError != "" {
-		t.Errorf("single-address fields = %+v", rep)
+	if a := rep.Addresses[0]; a.Place == nil || a.Place.Country != "JP" || a.Local.Place == nil || a.Local.Place.Country != "US" || a.Local.ISP != "Vultr" || factOf(rep, model.SourceCloudflare).Colo != "NRT" {
+		t.Errorf("place = %+v", a)
 	}
-	if rep.Native != model.NativeBroadcast || !strings.Contains(rep.NativeWhy, "IPPure") {
-		t.Errorf("native = %q %q", rep.Native, rep.NativeWhy)
-	}
-	if len(rep.Risk) != 2 || rep.Risk[0].Source != "IPQuery" || !rep.Risk[0].HasFlags || !rep.Risk[0].Proxy || !rep.Risk[0].Hosting || rep.Risk[0].HasScore {
-		t.Errorf("IPQuery = %+v", rep.Risk)
-	} else if r := rep.Risk[1]; r.Source != "IPPure" || !r.HasScore || r.Score != 42 || !r.Broadcast || r.HasFlags {
-		t.Errorf("IPPure = %+v", r)
-	}
-	if f := factOf(rep, model.SourceIPQuery); f.Score == nil || *f.Score != 0 || f.RecentOK != 1 || f.RecentTotal != 1 {
+	yes := func(b *bool) bool { return b != nil && *b }
+	if f := factOf(rep, model.SourceIPQuery); f.Score == nil || *f.Score != 0 || f.RecentOK != 1 || f.RecentTotal != 1 || !yes(f.Datacenter) || !(yes(f.Proxy) || yes(f.VPN)) {
 		t.Errorf("IPQuery fact = %+v", f)
 	}
-	if got, want := strings.Join(rep.SourceNames, ","), "Cloudflare,IPQuery,IPPure,"+srcGeoDB; got != want {
-		t.Errorf("sources = %q, want %q", got, want)
+	if f := factOf(rep, model.SourceIPPure); f.Score == nil || *f.Score != 42 || !yes(f.Broadcast) {
+		t.Errorf("IPPure fact = %+v", f)
 	}
 	if unlock.Done != len(unlockChecks) || len(unlock.Results) != len(unlockChecks) || unlock.Error != "" || unlock.CheckedAt.IsZero() {
 		t.Errorf("unlock = %+v", unlock)
@@ -290,9 +291,9 @@ func TestProbeStateCopied(t *testing.T) {
 	h := probeHarness(t, newSites())
 	startCore(t, h)
 	rep, _ := probeAll(t, h, node)
-	rep.Sources[0].Source, rep.Addresses[0].IP, rep.Risk[0].Source, rep.SourceNames[0] = "x", "x", "x", "x"
+	rep.Sources[0].Source, rep.Addresses[0].IP = "x", "x"
 	rep = h.s.Probe().IP[node]
-	if rep.Sources[0].Source == "x" || rep.Addresses[0].IP == "x" || rep.Risk[0].Source == "x" || rep.SourceNames[0] == "x" {
+	if rep.Sources[0].Source == "x" || rep.Addresses[0].IP == "x" {
 		t.Fatalf("shared with a reader: %+v", rep)
 	}
 }
@@ -313,7 +314,7 @@ func TestProbeAllFallback(t *testing.T) {
 	}
 	startCore(t, h)
 	rep, unlock := probeAll(t, h, node)
-	if rep.Error != "" || rep.IP != ipA || rep.Colo != "" || len(rep.Addresses) != 1 {
+	if rep.Error != "" || mainIP(rep) != ipA || factOf(rep, model.SourceIpify).Colo != "" || len(rep.Addresses) != 1 {
 		t.Fatalf("report = %+v", rep)
 	}
 	if cf, ip := factOf(rep, model.SourceCloudflare), factOf(rep, model.SourceIpify); cf.Status != model.SourceTimeout || ip.Status != model.SourceOK || rep.Sources[1].Source != model.SourceIpify {
@@ -361,7 +362,7 @@ func TestProbeAllBudget(t *testing.T) {
 			if got := st.asked(false, addressHosts...); len(got) != c.want {
 				t.Errorf("requests = %q, want %d", got, c.want)
 			}
-			if rep.IP != ipA || rep.Error != "" || len(rep.Risk) != 0 || !strings.Contains(rep.RiskError, "IPQuery") || !strings.Contains(rep.RiskError, "IPPure") {
+			if mainIP(rep) != ipA || rep.Error != "" || factOf(rep, model.SourceIPQuery).Status == model.SourceOK || factOf(rep, model.SourceIPPure).Status == model.SourceOK {
 				t.Errorf("report = %+v", rep)
 			}
 		})
@@ -410,7 +411,7 @@ func TestProbeAllDirectBound(t *testing.T) {
 	made := 0
 	h.s.d.directProbe = func(context.Context, time.Duration) (*http.Client, error) { made++; return st.client(), nil }
 	rep, unlock := probeAll(t, h, model.ProbeDirect) // the core is not needed
-	if rep.IP != ipA || len(rep.Risk) != 2 || rep.RiskError != "" || unlock.Done != len(unlockChecks) || made != 1 {
+	if mainIP(rep) != ipA || factOf(rep, model.SourceIPQuery).Status != model.SourceOK || factOf(rep, model.SourceIPPure).Status != model.SourceOK || unlock.Done != len(unlockChecks) || made != 1 {
 		t.Fatalf("report = %+v\nunlock = %+v\nclients: %d", rep, unlock, made)
 	}
 	for _, r := range unlock.Results {
@@ -430,7 +431,7 @@ func TestProbeAllDirectBound(t *testing.T) {
 		return nil, errors.New("no physical interface")
 	}
 	rep, unlock = probeAll(t, h, model.ProbeDirect)
-	if rep.Error != "no physical interface" || unlock.Error != rep.Error || rep.IP != "" || len(rep.Addresses) != 0 {
+	if rep.Error != "no physical interface" || unlock.Error != rep.Error || len(rep.Addresses) != 0 {
 		t.Errorf("report = %+v\nunlock = %+v", rep, unlock)
 	}
 	for _, f := range rep.Sources {
@@ -477,7 +478,7 @@ func TestProbeDirectLostOnPhone(t *testing.T) {
 			t.Fatal(err)
 		}
 		<-reached // the address is there, the services are out
-		if rep := h.s.Probe().IP[model.ProbeDirect]; rep.IP != ipA {
+		if rep := h.s.Probe().IP[model.ProbeDirect]; mainIP(rep) != ipA {
 			t.Fatalf("before: %+v", rep)
 		}
 		mu.Lock()
@@ -489,7 +490,7 @@ func TestProbeDirectLostOnPhone(t *testing.T) {
 		close(goOn)
 		p := waitRuns(t, h)
 		rep, unlock := p.IP[model.ProbeDirect], p.Unlock[model.ProbeDirect]
-		if rep.Error != errTunnelDirect.Error() || rep.IP != "" || len(rep.Addresses) != 0 || unlock.Error != rep.Error || rep.Running || unlock.Running {
+		if rep.Error != errTunnelDirect.Error() || len(rep.Addresses) != 0 || unlock.Error != rep.Error || rep.Running || unlock.Running {
 			t.Errorf("stopped %v: report = %+v\nunlock = %+v", stop, rep, unlock)
 		}
 		if a := h.s.state.probe.addrs[model.ProbeDirect]; a != nil { // no run is left
@@ -601,7 +602,7 @@ func TestProbeAllStop(t *testing.T) {
 	st.set(func(st *sites) { st.hold, st.stubborn, st.ok[hostCF] = nil, false, traceOK })
 	release()
 	p = waitRuns(t, h)
-	if rep := p.IP[node]; rep.IP != ipA || rep.Error != "" || len(rep.Addresses) != 1 {
+	if rep := p.IP[node]; mainIP(rep) != ipA || rep.Error != "" || len(rep.Addresses) != 1 {
 		t.Errorf("the new run = %+v", rep)
 	}
 	h.loc.mu.Lock()
@@ -690,7 +691,7 @@ func TestProbeStopKeepsResults(t *testing.T) {
 	_ = h.s.StopProbe()
 	p := waitRuns(t, h)
 	rep := p.IP[node]
-	if rep.IP != ipA || rep.Error != "" || rep.LastKnown != nil || len(rep.Risk) != 1 || factOf(rep, model.SourceIPPure).Status != model.SourceCanceled {
+	if mainIP(rep) != ipA || rep.Error != "" || rep.LastKnown != nil || factOf(rep, model.SourceIPQuery).Status != model.SourceOK || factOf(rep, model.SourceIPPure).Status != model.SourceCanceled {
 		t.Errorf("report = %+v", rep)
 	}
 	if !slices.Equal(rep.Addresses[0].SeenBy, []string{model.SourceCloudflare, model.SourceIPQuery}) {
@@ -789,7 +790,7 @@ func TestProbeEndsOnChange(t *testing.T) {
 			}
 			release()
 			waitRuns(t, n.harness)
-			if ip := n.s.Probe().IP[node].IP; (ip != "") != c.live {
+			if ip := mainIP(n.s.Probe().IP[node]); (ip != "") != c.live {
 				t.Errorf("address %q after the end", ip)
 			}
 		})
@@ -963,7 +964,7 @@ func TestProbeIPOffline(t *testing.T) {
 			if got := st.asked(false); !slices.Equal(got, []string{hostCF}) {
 				t.Errorf("%s: asked %q, want Cloudflare alone", target, got)
 			}
-			if (rep.IP == ipA) == down || (rep.Error != "") != down || len(rep.Risk) != 0 || rep.RiskError != "" || len(rep.Sources) != 1 {
+			if (mainIP(rep) == ipA) == down || (rep.Error != "") != down || len(rep.Sources) != 1 {
 				t.Errorf("%s: report = %+v", target, rep)
 			}
 			if _, ok := p.Unlock[target]; ok || p.Run.Running {
@@ -982,7 +983,7 @@ func TestProbeIPOnline(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep := waitRuns(t, h).IP[node]
-	if got := st.asked(false, addressHosts...); len(got) != 3 || len(rep.Risk) != 2 {
+	if got := st.asked(false, addressHosts...); len(got) != 3 || factOf(rep, model.SourceIPQuery).Score == nil || factOf(rep, model.SourceIPPure).Score == nil {
 		t.Errorf("asked %q, report %+v", got, rep)
 	}
 }
@@ -1047,7 +1048,7 @@ func TestProbeSourceOff(t *testing.T) {
 	if f := factOf(rep, model.SourceIPQuery); f.Status != model.SourceOff || f.Millis != 0 {
 		t.Errorf("IPQuery = %+v", f)
 	}
-	if len(rep.Risk) != 1 || rep.Risk[0].Source != model.SourceIPPure || rep.RiskError != "" {
+	if factOf(rep, model.SourceIPPure).Status != model.SourceOK {
 		t.Errorf("report = %+v", rep)
 	}
 }
@@ -1093,7 +1094,7 @@ func TestSourcePause(t *testing.T) {
 	if f.Status != model.SourcePaused || !f.RetryAt.Equal(h.s.d.now().Round(0).Add(15*time.Minute)) || f.Millis != 0 || asked() != 0 {
 		t.Fatalf("after the failures: %+v", f)
 	}
-	if rep.IP != ipA || len(rep.Risk) != 1 {
+	if mainIP(rep) != ipA || factOf(rep, model.SourceIPPure).Score == nil {
 		t.Errorf("report = %+v", rep)
 	}
 	pass(15 * time.Minute)
@@ -1143,7 +1144,7 @@ func TestProbeLastKnown(t *testing.T) {
 	h.s.state.exits[node] = model.ExitInfo{Node: node, Source: model.LocateProbe, Exit: model.EndpointInfo{IP: ipA, Place: &jp}, Place: &jp, MeasuredAt: at}
 	h.s.mu.Unlock()
 	rep, unlock := probeAll(t, h, node)
-	if rep.Error == "" || rep.IP != "" || len(rep.Addresses) != 0 || rep.LastKnown == nil || !rep.LastKnownAt.Equal(at) {
+	if rep.Error == "" || len(rep.Addresses) != 0 || rep.LastKnown == nil || !rep.LastKnownAt.Equal(at) {
 		t.Fatalf("report = %+v", rep)
 	}
 	for _, s := range []string{"Cloudflare", "ipify", "IPQuery", "IPPure"} {
@@ -1155,9 +1156,6 @@ func TestProbeLastKnown(t *testing.T) {
 	// database's counts, and one piece of evidence agrees with nothing.
 	if a := rep.LastKnown; a.IP != ipA || a.Region != model.RegionUnknown || a.Place == nil || a.Place.Country != "US" || a.PlaceFrom != "GeoIP" || len(a.SeenBy) != 0 || a.Kind != model.IPKindDatacenter {
 		t.Errorf("last known = %+v", a)
-	}
-	if len(rep.Risk) != 0 {
-		t.Errorf("risk = %+v", rep.Risk)
 	}
 	for _, f := range rep.Sources {
 		if f.Score != nil {
@@ -1187,10 +1185,10 @@ func TestProbeTwoAddresses(t *testing.T) {
 	h := probeHarness(t, st)
 	startCore(t, h)
 	rep, _ := probeAll(t, h, node)
-	if len(rep.Addresses) != 2 || rep.Addresses[0].IP != ipA || rep.Addresses[1].IP != ipB || rep.IP != ipA {
+	if len(rep.Addresses) != 2 || rep.Addresses[0].IP != ipA || rep.Addresses[1].IP != ipB {
 		t.Fatalf("addresses = %+v", rep.Addresses)
 	}
-	if len(rep.Risk) != 1 || rep.Risk[0].Source != model.SourceIPQuery || rep.Native != model.NativeUnknown {
+	if slices.Contains(rep.Addresses[0].SeenBy, model.SourceIPPure) || !slices.Equal(rep.Addresses[1].SeenBy, []string{model.SourceIPPure}) || factOf(rep, model.SourceIPPure).IP != ipB {
 		t.Errorf("the other address's evidence reached the primary one: %+v", rep)
 	}
 }
@@ -1203,13 +1201,12 @@ func TestProbeRiskMissingFields(t *testing.T) {
 	h := probeHarness(t, st)
 	startCore(t, h)
 	rep, _ := probeAll(t, h, node)
-	for _, r := range rep.Risk {
-		if r.HasScore || r.HasFlags || r.HasBroadcast {
-			t.Errorf("%+v", r)
-		}
+	query, pure := factOf(rep, model.SourceIPQuery), factOf(rep, model.SourceIPPure)
+	if query.Status != model.SourceOK || query.Score != nil || query.Proxy != nil || query.Datacenter != nil || query.VPN == nil {
+		t.Errorf("IPQuery = %+v", query)
 	}
-	if len(rep.Risk) != 2 || rep.Native != model.NativeUnknown {
-		t.Errorf("report = %+v", rep)
+	if pure.Status != model.SourceOK || pure.Score != nil || pure.Broadcast != nil || pure.Residential == nil {
+		t.Errorf("IPPure = %+v", pure)
 	}
 }
 
@@ -1229,7 +1226,7 @@ func TestProbeExitCache(t *testing.T) {
 	h.s.state.exitEntry[clone] = "101.89.12.40"
 	h.s.mu.Unlock()
 	rep, _ := probeAll(t, h, clone)
-	if rep.IP != ipA || rep.Error != "" {
+	if mainIP(rep) != ipA || rep.Error != "" {
 		t.Fatalf("report = %+v", rep)
 	}
 	h.s.mu.Lock()
@@ -1269,7 +1266,7 @@ func TestProbeWaitsForGroup(t *testing.T) {
 		t.Error("the run did not stop")
 	}
 	h.s.probeExitMu.Unlock()
-	if rep, _ := probeAll(t, h, node); rep.IP != ipA {
+	if rep, _ := probeAll(t, h, node); mainIP(rep) != ipA {
 		t.Errorf("after the wait: %+v", rep)
 	}
 }

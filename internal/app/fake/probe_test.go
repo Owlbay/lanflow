@@ -61,7 +61,7 @@ func TestShowProbe(t *testing.T) {
 	f.ShowProbe(node, ProbeSourcesFailed)
 	p = f.Probe()
 	rep = p.IP[node]
-	if rep.Error == "" || rep.IP != "" || len(rep.Addresses) != 0 || rep.LastKnown == nil || rep.LastKnown.Region != model.RegionUnknown || rep.LastKnownAt.IsZero() {
+	if rep.Error == "" || len(rep.Addresses) != 0 || rep.LastKnown == nil || rep.LastKnown.Region != model.RegionUnknown || rep.LastKnownAt.IsZero() {
 		t.Errorf("failed: %+v", rep)
 	}
 	for _, s := range rep.Sources {

@@ -331,8 +331,7 @@ func sampleReport(target string, state ProbeSample, set model.ProbeSettings, onl
 		ev[x.IP] = local
 	}
 
-	rep := legacyReport(target, online)
-	rep.GeoAt, rep.ASNAt = now.Add(-3*24*time.Hour), now.Add(-9*24*time.Hour)
+	rep := model.IPReport{Target: target, GeoAt: now.Add(-3 * 24 * time.Hour), ASNAt: now.Add(-9 * 24 * time.Hour), CheckedAt: now}
 	if state == ProbeSourcesFailed {
 		last := ipquality.LocalOnly(x.IP, local)
 		rep = model.IPReport{Target: target, GeoAt: rep.GeoAt, ASNAt: rep.ASNAt, CheckedAt: now, LastKnown: &last, LastKnownAt: now.Add(-3 * time.Hour),

@@ -2,7 +2,6 @@ package fake
 
 import (
 	"slices"
-	"strings"
 	"time"
 
 	"lanflow/internal/app"
@@ -24,8 +23,6 @@ func (f *Fake) Probe() model.ProbeState {
 		v.Addresses = append([]model.ExitAddress(nil), v.Addresses...)
 		v.Sources = append([]model.SourceFact(nil), v.Sources...)
 		v.SameExit = append([]string(nil), v.SameExit...)
-		v.Risk = append([]model.RiskInfo(nil), v.Risk...)
-		v.SourceNames = append([]string(nil), v.SourceNames...)
 		out.IP[k] = v
 	}
 	for k, v := range f.probe.Unlock {
@@ -85,44 +82,6 @@ func (f *Fake) ProbeIP(target string, online bool) error {
 	f.mu.Unlock()
 	f.emit(app.TopicProbe)
 	return nil
-}
-
-// legacyReport fills the single-address fields the page reads until it
-// shows Addresses.
-func legacyReport(target string, online bool) model.IPReport {
-	rep := model.IPReport{Target: target, SourceNames: []string{"Cloudflare trace", "GeoLite2-ASN / GeoIP"}, CheckedAt: time.Now()}
-	if target == model.ProbeDirect {
-		you := (*Fake)(nil).You()
-		rep.IP, rep.Place, rep.ASN, rep.Org = you.IP, you.Place, you.ASN, you.ISP
-		rep.Kind, rep.Native, rep.DBCountry = model.IPKindResidential, model.NativeYes, "CN"
-		if online {
-			rep.Risk = []model.RiskInfo{
-				{Source: model.SourceIPQuery, HasFlags: true, RegionOfBlock: "CN"},
-				{Source: "ippure.com", HasScore: true, Score: 8, Residential: true, HasBroadcast: true, RegionOfBlock: "CN"},
-			}
-		}
-	} else {
-		x := exitOf(target)
-		rep.IP, rep.Place, rep.ASN, rep.Org, rep.Colo = x.Exit.IP, x.Place, x.Exit.ASN, x.Exit.ISP, x.Colo
-		rep.Kind = model.IPKindDatacenter
-		rep.DBCountry = "US"
-		if x.Place != nil {
-			rep.Native = model.NativeBroadcast
-		}
-		if online {
-			rep.Risk = []model.RiskInfo{
-				{Source: model.SourceIPQuery, HasFlags: true, Hosting: true, Proxy: strings.HasPrefix(target, "美国"), RegionOfBlock: "US"},
-				{Source: "ippure.com", HasScore: true, Score: 42, HasBroadcast: true, Broadcast: true, RegionOfBlock: "US"},
-			}
-			rep.NativeWhy = i18n.Tf("%s 判定", "ippure.com")
-		}
-	}
-	if online {
-		for _, r := range rep.Risk {
-			rep.SourceNames = append(rep.SourceNames, r.Source)
-		}
-	}
-	return rep
 }
 
 // fakeUnlock is the sample verdict table for an exit in country cc.

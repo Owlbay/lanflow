@@ -375,7 +375,7 @@ func TestProbeListsCompareAgain(t *testing.T) {
 	check := func(when string, rep model.IPReport) {
 		t.Helper()
 		a := rep.Addresses[0]
-		if a.Kind != model.IPKindDatacenter || !slices.Equal(a.KindFrom, []string{iplist.AWS}) || rep.Kind != a.Kind || !slices.Equal(hitLists(a), []string{iplist.AWS}) ||
+		if a.Kind != model.IPKindDatacenter || !slices.Equal(a.KindFrom, []string{iplist.AWS}) || !slices.Equal(hitLists(a), []string{iplist.AWS}) ||
 			a.Lists[0].Prefix != "45.76.211.0/24" || !slices.Equal(a.ListsChecked, networkIDs) || rep.Planned != 16 || rep.Valid != 16 {
 			t.Errorf("%s: %+v, %d / %d", when, a, rep.Valid, rep.Planned)
 		}

@@ -317,7 +317,6 @@ func init() {
 			"拒绝访问":                  "Access refused",
 			"返回的内容无效":               "The answer is not valid",
 			"多次失败，暂停中":              "Paused after repeated failures",
-			"%s 判定":                 "Reported by %s",
 			"没有登记机构负责这个地址":          "No registry is responsible for this address",
 			"转到未收录的登记机构":            "Referred to a registry that is not covered",
 			"跳转次数过多或目标不被允许":         "Too many redirects, or one that is not allowed",

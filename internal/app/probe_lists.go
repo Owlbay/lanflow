@@ -371,7 +371,6 @@ func relistReport(rep *model.IPReport, found map[string]listMatch) bool {
 	rep.Addresses = ipquality.Merge(rep.Sources, evidence)
 	rep.Valid, rep.Planned = ipquality.Completeness(
 		ipquality.Plan{Lists: found[rep.Addresses[0].IP].planned, Registry: registry}, rep.Sources, rep.Addresses)
-	fillPrimary(rep)
 	return true
 }
 

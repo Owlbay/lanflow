@@ -68,32 +68,6 @@ const (
 	HintDynamic   = "dynamic"
 )
 
-// Native-IP verdicts (IPReport.Native): is the address used where its
-// block is registered, or announced somewhere else (广播 IP)?
-const (
-	NativeYes       = "native"
-	NativeBroadcast = "broadcast"
-	NativeUnknown   = ""
-)
-
-// RiskInfo is what a free online IP-reputation source said about an
-// address. Source names the site ("ip-api.com", "ippure.com"); a field
-// is only meaningful when the source reports it (Has*).
-type RiskInfo struct {
-	Source string
-	// ip-api.com flags
-	HasFlags               bool
-	Proxy, Hosting, Mobile bool
-	// ippure.com: fraud score 0-100 (higher = riskier), residential and
-	// broadcast verdicts
-	HasScore      bool
-	Score         int
-	Residential   bool
-	Broadcast     bool
-	HasBroadcast  bool
-	RegionOfBlock string // ISO country the block is registered in, when told
-}
-
 // SourceFact is what one source said in this run, as it said it. A nil
 // pointer means the source did not give the field (or gave an invalid
 // value): it is unknown, never "no" or 0.
@@ -202,22 +176,7 @@ type IPReport struct {
 	DirectSame     *bool
 	PathNote       string // locate.Analyze's remark about the path, "" when there is none
 	Valid, Planned int    // completeness: pieces of evidence obtained / planned; Planned 0 = not shown
-
-	// The single-address fields below describe the primary address.
-	IP        string
-	Place     *Place // where the address is seen from (Cloudflare trace loc + colo, else the local database)
-	ASN       string // "AS13335"
-	Org       string // organisation (short name)
-	Kind      string // IPKind*
-	Native    string // NativeYes, NativeBroadcast or NativeUnknown
-	NativeWhy string // the comparison the verdict rests on, translated
-	Colo      string // Cloudflare colo that answered
-	DBCountry string // the local database's country for the IP ("" when unknown)
-	Risk      []RiskInfo
-	RiskError string // why the online sources could not be read, "" when they were not asked or answered
-	// SourceNames holds the names of the sources consulted, in order.
-	SourceNames []string
-	CheckedAt   time.Time
+	CheckedAt      time.Time
 }
 
 // Unlock statuses (UnlockResult.Status).

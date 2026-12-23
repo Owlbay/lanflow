@@ -13,8 +13,6 @@ import (
 // Publishing what a run found: every write goes through updateIP,
 // updateServices or updateStability, which drop it once the run has ended.
 
-const srcGeoDB = "GeoLite2-ASN / GeoIP" // IPReport.SourceNames
-
 // probeLive reports whether r has not ended.
 func (s *Service) probeLive(r *probeRun) bool {
 	s.mu.Lock()
@@ -90,7 +88,6 @@ func (s *Service) conclude(r *probeRun) {
 		rep.Sources = slices.Clone(r.facts)
 		rep.Addresses = addrs
 		rep.Valid, rep.Planned = valid, planned
-		fillPrimary(rep)
 		if len(addrs) == 0 {
 			return
 		}
@@ -229,69 +226,4 @@ func failureText(f model.SourceFact) string {
 		return i18n.T("连接失败")
 	}
 	return ""
-}
-
-// fillPrimary writes the single-address fields of rep, which the page reads
-// until it shows Addresses, from the primary address and the sources that
-// saw it.
-func fillPrimary(rep *model.IPReport) {
-	rep.SourceNames, rep.Risk = nil, nil
-	var risk []model.SourceFact
-	for _, f := range rep.Sources {
-		if f.Status == model.SourceOK && f.IP != "" {
-			rep.SourceNames = append(rep.SourceNames, f.Source)
-		}
-		if f.Source == model.SourceIPQuery || f.Source == model.SourceIPPure {
-			risk = append(risk, f)
-		}
-	}
-	rep.RiskError = failures(risk)
-	if len(rep.Addresses) == 0 {
-		return
-	}
-	a := rep.Addresses[0]
-	rep.IP, rep.Place, rep.Kind = a.IP, a.Place, a.Kind
-	rep.ASN, rep.Org = a.Local.ASN, a.Local.ISP
-	if a.Local.Place != nil {
-		rep.DBCountry = a.Local.Place.Country
-	}
-	if rep.ASN != "" || rep.Org != "" || rep.DBCountry != "" {
-		rep.SourceNames = append(rep.SourceNames, srcGeoDB)
-	}
-	for _, f := range rep.Sources {
-		if f.Status != model.SourceOK || f.IP != a.IP {
-			continue
-		}
-		if f.Source == model.SourceCloudflare {
-			rep.Colo = f.Colo
-		}
-		if f.Broadcast != nil {
-			rep.Native = model.NativeYes
-			if *f.Broadcast {
-				rep.Native = model.NativeBroadcast
-			}
-			rep.NativeWhy = i18n.Tf("%s 判定", f.Source)
-		}
-	}
-	for _, f := range risk {
-		if f.Status == model.SourceOK && f.IP == a.IP {
-			rep.Risk = append(rep.Risk, riskInfo(f))
-		}
-	}
-}
-
-// riskInfo is f as a RiskInfo. That one has no "not reported": a group of
-// fields is marked present only when the source gave every field that is
-// shown with it, else a missing one would read as "no".
-func riskInfo(f model.SourceFact) model.RiskInfo {
-	is := func(b *bool) bool { return b != nil && *b }
-	out := model.RiskInfo{Source: f.Source, RegionOfBlock: f.Country}
-	if f.Proxy != nil && f.VPN != nil && f.Datacenter != nil && f.Mobile != nil {
-		out.HasFlags, out.Proxy, out.Hosting, out.Mobile = true, is(f.Proxy) || is(f.VPN), is(f.Datacenter), is(f.Mobile)
-	}
-	if f.Score != nil && f.Residential != nil {
-		out.HasScore, out.Score, out.Residential = true, *f.Score, is(f.Residential)
-	}
-	out.HasBroadcast, out.Broadcast = f.Broadcast != nil, is(f.Broadcast)
-	return out
 }

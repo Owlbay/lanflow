@@ -118,8 +118,6 @@ func (s *Service) Probe() model.ProbeState {
 		// What the elements point to is never changed once published.
 		v.Addresses = append([]model.ExitAddress(nil), v.Addresses...)
 		v.Sources = append([]model.SourceFact(nil), v.Sources...)
-		v.Risk = append([]model.RiskInfo(nil), v.Risk...)
-		v.SourceNames = append([]string(nil), v.SourceNames...)
 		p.compare(&v)
 		out.IP[k] = v
 	}
