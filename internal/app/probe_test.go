@@ -53,6 +53,8 @@ type sites struct {
 	ok   map[string]func(path string) string
 	fail map[string]any // int = HTTP status, error = the request fails
 	head http.Header    // of every failed answer
+	// answer, when set, is asked first; "" leaves the answer to the maps.
+	answer func(r *http.Request) string
 	// hold, when set, is called for every request before its answer.
 	hold func(r *http.Request)
 	// stubborn: requests are answered although they were canceled.
@@ -71,6 +73,7 @@ func (s *sites) RoundTrip(r *http.Request) (*http.Response, error) {
 	s.mu.Lock()
 	s.seen = append(s.seen, host)
 	hold, stubborn, fail, ok, head := s.hold, s.stubborn, s.fail[host], s.ok[host], s.head
+	answer := s.answer
 	s.mu.Unlock()
 	if hold != nil {
 		hold(r)
@@ -89,6 +92,12 @@ func (s *sites) RoundTrip(r *http.Request) (*http.Response, error) {
 			resp.Header = head.Clone()
 		}
 	default:
+		if answer != nil {
+			body = answer(r)
+		}
+		if body != "" {
+			break
+		}
 		if ok != nil {
 			body = ok(r.URL.Path)
 		} else {
@@ -384,7 +393,7 @@ func TestFetchSourceRedirects(t *testing.T) {
 			}
 			return resp, nil
 		})}
-		if resp := h.s.fetchSource(context.Background(), client, "https://api.example.com/one", time.Second); resp.Code != want || resp.Err != nil {
+		if resp := h.s.fetchSource(context.Background(), client, "https://api.example.com/one", "", time.Second); resp.Code != want || resp.Err != nil {
 			t.Errorf("%s: %d %v, want %d", to, resp.Code, resp.Err, want)
 		}
 		if slices.ContainsFunc(hosts, func(h string) bool { return h != "https://api.example.com" }) || len(hosts) > 1+maxSameHostRedirects {
@@ -482,6 +491,9 @@ func TestProbeDirectLostOnPhone(t *testing.T) {
 		rep, unlock := p.IP[model.ProbeDirect], p.Unlock[model.ProbeDirect]
 		if rep.Error != errTunnelDirect.Error() || rep.IP != "" || len(rep.Addresses) != 0 || unlock.Error != rep.Error || rep.Running || unlock.Running {
 			t.Errorf("stopped %v: report = %+v\nunlock = %+v", stop, rep, unlock)
+		}
+		if a := h.s.state.probe.addrs[model.ProbeDirect]; a != nil { // no run is left
+			t.Errorf("stopped %v: other exits are still compared with %q", stop, a)
 		}
 	}
 }
@@ -970,7 +982,7 @@ func TestProbeIPOnline(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep := waitRuns(t, h).IP[node]
-	if got := st.asked(false); len(got) != 3 || len(rep.Risk) != 2 {
+	if got := st.asked(false, addressHosts...); len(got) != 3 || len(rep.Risk) != 2 {
 		t.Errorf("asked %q, report %+v", got, rep)
 	}
 }

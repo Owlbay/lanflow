@@ -10,9 +10,10 @@ import (
 	"lanflow/internal/ipquality"
 	"lanflow/internal/locate"
 	"lanflow/internal/model"
+	"lanflow/internal/netx"
 )
 
-// The requests of the 出口 IP part. At most five: Cloudflare, ipify when
+// The requests that find the exit's address. At most five: Cloudflare, ipify when
 // Cloudflare fails, the two risk sources side by side, and one retry that
 // those two share.
 
@@ -42,6 +43,11 @@ func (s *Service) firstFacts(r *probeRun) []model.SourceFact {
 	}
 	add(model.SourceIPQuery, r.set.IPQuery)
 	add(model.SourceIPPure, r.set.IPPure)
+	add(model.SourceCloudflare4, r.set.DualStack)
+	add(model.SourceCloudflare6, r.set.DualStack)
+	add(model.SourceRegistry, r.set.Registry)
+	add(model.SourceRIPEstat, r.set.Registry)
+	add(model.SourcePTR, r.set.Registry)
 	return facts
 }
 
@@ -53,7 +59,8 @@ func (s *Service) sourceFact(source, status string) model.SourceFact {
 }
 
 // probeAddress asks the sources, publishes each answer with the conclusions
-// so far, and reports whether any of them saw an address.
+// so far, and reports whether any of them saw an address. It closes the
+// report when there is nothing to look further into.
 func (s *Service) probeAddress(r *probeRun, client *http.Client) bool {
 	url := s.d.traceURL
 	if url == "" {
@@ -83,6 +90,9 @@ func (s *Service) probeAddress(r *probeRun, client *http.Client) bool {
 		}
 		wg.Wait()
 	}
+	if found := len(r.addresses()) > 0; found && r.online {
+		return true
+	}
 	return s.finishIP(r)
 }
 
@@ -108,7 +118,9 @@ func (s *Service) askSource(r *probeRun, client *http.Client, source, url string
 // ask makes one request and notes it for the pauses; again reports whether
 // it may be repeated.
 func (s *Service) ask(r *probeRun, client *http.Client, source, url string, timeout time.Duration) (f model.SourceFact, again bool) {
-	resp := s.fetchSource(r.ctx, client, url, timeout)
+	ctx, timer := netx.WithTimer(r.ctx, r.target != model.ProbeDirect)
+	resp := s.fetchSource(ctx, client, url, "application/json, text/plain", timeout)
+	resp.Timing = timer.Timing()
 	f = ipquality.Parser{Public: s.probePublic}.Fact(source, resp)
 	f.RecentOK, f.RecentTotal = s.pauses.Recent(source)
 	r.work.Lock()
@@ -121,7 +133,7 @@ func (s *Service) ask(r *probeRun, client *http.Client, source, url string, time
 
 // fetchSource GETs url through client. Redirects are followed to the same
 // host over HTTPS only.
-func (s *Service) fetchSource(ctx context.Context, client *http.Client, url string, timeout time.Duration) ipquality.Response {
+func (s *Service) fetchSource(ctx context.Context, client *http.Client, url, accept string, timeout time.Duration) ipquality.Response {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	start := time.Now()
@@ -134,7 +146,7 @@ func (s *Service) fetchSource(ctx context.Context, client *http.Client, url stri
 		return done(ipquality.Response{Err: err})
 	}
 	req.Header.Set("User-Agent", "Lanflow/0.1 ip-check")
-	req.Header.Set("Accept", "application/json, text/plain")
+	req.Header.Set("Accept", accept)
 	c := *client
 	c.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		if len(via) > maxSameHostRedirects || next.URL.Scheme != "https" || !strings.EqualFold(next.URL.Host, via[0].URL.Host) {
@@ -172,8 +184,9 @@ func (s *Service) settleSources(r *probeRun) {
 
 // recordProbedExit puts a node's trace into the exit cache and on the exit
 // map, as the background probe does (probeNodeLocked), with the path
-// analysed. Without a connection through the node now, the entry seen last
-// is used, so that the map keeps what it says about the path.
+// analysed, and the remark about the path into the report. Without a
+// connection through the node now, the entry seen last is used, so that the
+// map keeps what it says about the path.
 func (s *Service) recordProbedExit(r *probeRun, tr locate.TraceResult, at time.Time, rtt time.Duration) {
 	node := r.target
 	if node == model.ProbeDirect || !s.probeLive(r) {
@@ -190,8 +203,12 @@ func (s *Service) recordProbedExit(r *probeRun, tr locate.TraceResult, at time.T
 		entry, hops = s.state.exitEntry[node], max(s.state.exits[node].ChainHops, 1)
 	}
 	s.mu.Unlock()
+	// The name can contradict the measurement without a known entry too: the
+	// report says so, the map stays as the background probe leaves it.
+	analyzed := info
+	s.d.loc.Analyze(&analyzed, entry, hops)
 	if entry != "" {
-		s.d.loc.Analyze(&info, entry, hops)
+		info = analyzed
 	}
 	s.mu.Lock()
 	live := s.state.probe.runs[r]
@@ -202,6 +219,7 @@ func (s *Service) recordProbedExit(r *probeRun, tr locate.TraceResult, at time.T
 	s.mu.Unlock()
 	if live {
 		s.rebuildRoutes()
+		s.updateIP(r, func(rep *model.IPReport) { rep.PathNote = analyzed.PathNote })
 	}
 }
 

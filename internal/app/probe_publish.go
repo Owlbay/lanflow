@@ -73,12 +73,40 @@ func (s *Service) addFact(r *probeRun, f model.SourceFact) {
 			r.evidence[ip] = s.localEvidence(ip)
 		}
 	}
+	s.conclude(r)
+}
+
+// conclude draws the conclusions from what r knows and publishes them with
+// the facts; call with r.work held.
+func (s *Service) conclude(r *probeRun) {
 	addrs := ipquality.Merge(r.facts, r.evidence)
+	valid, planned := ipquality.Completeness(ipquality.Plan{Registry: r.online && r.set.Registry}, r.facts, addrs)
 	s.updateIP(r, func(rep *model.IPReport) {
 		rep.Sources = slices.Clone(r.facts)
 		rep.Addresses = addrs
+		rep.Valid, rep.Planned = valid, planned
 		fillPrimary(rep)
+		if len(addrs) == 0 {
+			return
+		}
+		seen := make([]string, len(addrs))
+		for i, a := range addrs {
+			seen[i] = a.IP
+		}
+		p := &s.state.probe
+		if p.addrs == nil {
+			p.addrs = map[string][]string{}
+		}
+		p.addrs[r.target] = seen
 	})
+}
+
+// addresses are the addresses the sources of r saw so far, the primary one
+// first.
+func (r *probeRun) addresses() []string {
+	r.work.Lock()
+	defer r.work.Unlock()
+	return ipquality.Addresses(r.facts)
 }
 
 // localEvidence is what the local databases say about ip. It must not come
@@ -92,6 +120,11 @@ func (s *Service) localEvidence(ip string) ipquality.Evidence {
 func (s *Service) finishIP(r *probeRun) (found bool) {
 	s.updateIP(r, func(rep *model.IPReport) {
 		if found = len(rep.Addresses) > 0; !found {
+			for i := range rep.Sources {
+				if rep.Sources[i].Status == model.SourcePending {
+					rep.Sources[i].Status = model.SourceSkipped // no address to ask about
+				}
+			}
 			rep.Error = errNoAddress(rep.Sources).Error()
 			rep.LastKnown, rep.LastKnownAt = r.last, r.lastAt
 		}
@@ -118,6 +151,9 @@ func (s *Service) writeFailure(r *probeRun, err error, ended bool) {
 	if !live && !ended {
 		s.mu.Unlock()
 		return
+	}
+	if r.ip && ended {
+		delete(p.addrs, r.target)
 	}
 	if rep, ok := p.ip[r.target]; ok && r.ip && (live || !rep.Running) {
 		out := model.IPReport{Target: r.target, Error: err.Error(), LastKnown: r.last, LastKnownAt: r.lastAt, GeoAt: rep.GeoAt, ASNAt: rep.ASNAt, CheckedAt: now}
@@ -190,7 +226,7 @@ func fillPrimary(rep *model.IPReport) {
 	rep.SourceNames, rep.Risk = nil, nil
 	var risk []model.SourceFact
 	for _, f := range rep.Sources {
-		if f.Status == model.SourceOK {
+		if f.Status == model.SourceOK && f.IP != "" {
 			rep.SourceNames = append(rep.SourceNames, f.Source)
 		}
 		if f.Source == model.SourceIPQuery || f.Source == model.SourceIPPure {

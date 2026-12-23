@@ -183,7 +183,7 @@ type IPReport struct {
     Addresses []ExitAddress // 第一个是主地址
     Sources   []SourceFact
     SameExit  []string      // 本次运行期间检测过、主地址相同的其他节点
-    DirectSame *bool        // 主地址是否与直连地址相同；nil = 本次运行期间没测过直连，或本身就是直连
+    DirectSame *bool        // 主地址是否与直连地址相同；nil = 在当前网络下没测过直连，或本身就是直连；换网时清除
     PathNote  string        // locate.Analyze 的路径说明（入口出口对比、名称与实测不符、延迟不合理）
     Valid, Planned int      // 完整度：有效项 / 计划项
     CheckedAt time.Time
@@ -270,7 +270,7 @@ ProbeAll(东京 03)
 - 单请求超时：Trace 与 ipify 8 秒，IPQuery、IPPure、RDAP 6 秒，RIPEstat 10 秒（实测 RPKI 要 1.7–7.2 秒），解锁沿用 10 秒。
 - 前三步最多 5 个请求：回显 ≤ 2，风险 2，另有 1 次重试由两个风险来源共用。只有超时和 5xx 可重试；429、401、403、格式错误不重试。
 - 暂停来源：同一来源连续 3 次临时失败（超时、5xx、网络错误）后暂停 15 分钟；到时下次检测试一次，仍失败则暂停 1 小时；成功即清零。429 按 `Retry-After` 暂停（没有时 15 分钟，最长 1 小时）。暂停中不发请求，记 `SourcePaused`。适用于 ipify、IPQuery、IPPure、RDAP、RIPEstat，不适用于 Cloudflare（它是主回显）。节点本身不通时不计入：同一轮没有任何来源成功，就不算来源的失败。只存在内存里。
-- 登记与路由只查主地址和另一地址族的第一个地址，最多两个地址；每个地址 RDAP 1 次（跳转最多 2 次）、network-info 1 次、RPKI 最多 3 个 ASN。同一轮内这两个来源各自并发 1。
+- 登记与路由只查主地址和另一地址族的第一个地址，最多两个地址；每个地址 RDAP 1 次（跳转最多 2 次）、network-info 1 次、RPKI 最多 3 个 ASN。同一轮内这两个来源各自并发 1。双栈、登记、路由、PTR 合计最多 30 秒（与解锁相同），到时未完成的记 `SourceTimeout`，已得到的保留；这种超时不算来源的连续失败。
 - 响应体上限 64 KB（RDAP 与引导表 512 KB），超过即为 `SourceInvalid`，不解析截断的内容。重定向只允许到同一主机的 HTTPS 地址；RDAP 只允许到五大登记机构的主机。
 - 登记与路由的结果只在内存里缓存：RDAP 7 天、路由与 RPKI 6 小时，最多 64 个地址。明细写明查询时间。其他来源不缓存。
 - 每轮有自己的编号，写结果和写出口缓存前都核对。停止、内核停止或重启或异常退出、任何热重载（切订阅、改 TUN 等）、切换模式、网络变化与唤醒、用户断开全部连接都会结束本轮，之后到达的结果丢弃。结束只做取消和编号作废，不等待。
@@ -286,7 +286,7 @@ ProbeAll(东京 03)
 | Cloudflare 双栈 | `https://1.1.1.1/cdn-cgi/trace`、`https://[2606:4700:4700::1111]/cdn-cgi/trace` | `ip`；用字面地址，两条路径都能指定地址族，也不增加第三方 |
 | RDAP | 按 IANA 引导表（IPv4、IPv6 各一份，本机缓存 7 天）最长匹配选登记机构 | `name`、`handle`、`country`、`startAddress` / `endAddress`、`cidr0_cidrs`、`events`、`roles` 含 `registrant` 的组织名 |
 | RIPEstat | `/data/network-info/`、`/data/rpki-validation/`，带 `sourceapp=lanflow` | `data.prefix`、`data.asns`、`data.status` |
-| PTR | 经内核 DNS 查反向域名；内核未运行时跳过 | 主机名 |
+| PTR | `https://1.1.1.1/dns-query?name=<反向域名>&type=PTR`（`Accept: application/dns-json`），走本轮同一路径 | 主机名 |
 
 - RDAP 的 3xx 响应也带正文，不能当结果解析。转到五大登记机构以外的主机就停止，写「转到未收录的登记机构」。
 - 登记国家可能缺失，缺失就留空，不从地址文字里推断；它是登记信息，不参与地区一致性比较。不读取、不显示联系人。
@@ -408,7 +408,7 @@ type ProbeSettings struct {
 | 12 | 名单、更多服务、历史默认关闭，但在页面上占一行并可就地启用（默认，可改） | 方案要求由用户启用；占一行才能让用户看到有这个能力 |
 | 13 | Spamhaus 与 Apple 各自单独启用（默认，可改） | DROP 本意是拦截流量，用来标注出口属于延伸用途；Apple 文件大 |
 | 14 | 名单放缓存目录，历史放数据目录（默认，可改） | 名单可重新下载，历史不能被系统随意清掉 |
-| 15 | 登记与路由查询走所选出口，不走本机直连（默认，可改） | 否则登记机构会同时看到本机 IP 和所查出口，把两者关联起来 |
+| 15 | 登记与路由查询走所选出口，不走本机直连（默认，可改） | 否则登记机构会同时看到本机 IP 和所查出口，把两者关联起来。PTR 同理：经内核 DNS 查询会从本机直连发给 DNS 服务商，所以改用已在访问的 Cloudflare，经同一出口查 |
 | 16 | 双栈用 Cloudflare 的字面地址（默认，可改） | 不增加第三方；实测 IPv4 端证书有效，ipify 的 IPv6 端点两次失败 |
 | 17 | 默认窗口只保证前两组不滚动（默认，可改） | 能力增加后全部行放不进一屏，缩小字号会违反 DESIGN.md |
 | 18 | 报告默认打码，完整版单独确认（默认，可改） | 原方案第 08 节要求；报告常被贴到公开的地方 |

@@ -428,6 +428,11 @@ func (s *Service) pruneExits() {
 			delete(pr.ip, n)
 		}
 	}
+	for n := range pr.addrs {
+		if _, ok := nodes[n]; !ok && n != model.ProbeDirect && !pr.ip[n].Running {
+			delete(pr.addrs, n)
+		}
+	}
 	for n, rep := range pr.unlock {
 		if _, ok := nodes[n]; !ok && n != model.ProbeDirect && !rep.Running {
 			delete(pr.unlock, n)

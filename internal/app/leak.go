@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -32,7 +33,8 @@ import (
 //     answer.
 //   - IPv6: request the trace over IPv6 only, without a proxy, as an
 //     application that ignores the system proxy would, and compare the
-//     reported address with the proxied exit.
+//     reported address with the proxied exit. Its details also say whether
+//     the network translates IPv4 for IPv6 hosts (NAT64 / DNS64).
 //   - WebRTC: send a STUN Binding Request over plain UDP, as a browser's
 //     WebRTC stack does (it ignores the system proxy), and compare the
 //     address the STUN server saw with the proxied exit and the real IP.
@@ -156,6 +158,7 @@ func (s *Service) runLeakChecks(ctx context.Context, st model.Status, n model.Ne
 	var (
 		wg                       sync.WaitGroup
 		dnsItem, v6Item, cmpItem model.LeakItem
+		nat64                    model.LeakRow
 		dnsP                     dnsProbe
 		exitIP, mapped           string
 		exitErr, mappedErr       error
@@ -164,7 +167,7 @@ func (s *Service) runLeakChecks(ctx context.Context, st model.Status, n model.Ne
 	if traceURL == "" {
 		traceURL = locate.TraceURL
 	}
-	wg.Add(4)
+	wg.Add(5)
 	go func() { // the system resolver vs. the core, then the comparison
 		defer wg.Done()
 		dnsItem, dnsP = s.dnsLeak(ctx, st, n, rd)
@@ -173,6 +176,10 @@ func (s *Service) runLeakChecks(ctx context.Context, st model.Status, n model.Ne
 	go func() { // IPv6
 		defer wg.Done()
 		v6Item = s.ipv6Leak(ctx, st, n, port)
+	}()
+	go func() { // a detail of the IPv6 item
+		defer wg.Done()
+		nat64 = s.nat64Row(ctx, st.TUN, listenAddr(rd.Listen), n.DNS)
 	}()
 	go func() { // the proxied exit (IPv4), shared by WebRTC and IP 类型
 		defer wg.Done()
@@ -190,6 +197,7 @@ func (s *Service) runLeakChecks(ctx context.Context, st model.Status, n model.Ne
 		mapped, mappedErr = stun(ctx)
 	}()
 	wg.Wait()
+	v6Item.Rows = append(v6Item.Rows, nat64)
 	rtcItem := webrtcLeakItem(webrtcProbe{tun: st.TUN, sysProxy: st.SystemProxy, mapped: mapped, mappedErr: mappedErr, exit: exitIP, direct: you.IP, local6: n.IPv6})
 	typeItem := ipTypeItem(s.ipTypeProbe(exitIP, exitErr, you))
 	return []model.LeakItem{dnsItem, v6Item, rtcItem, typeItem, cmpItem}
@@ -241,17 +249,17 @@ type dnsProbe struct {
 
 func (s *Service) dnsLeak(ctx context.Context, st model.Status, n model.NetInfo, rd runtimeDNS) (model.LeakItem, dnsProbe) {
 	p := dnsProbe{tun: st.TUN, sysProxy: st.SystemProxy, fakeIP: rd.FakeIP, fakeRange: rd.FakeRange, listen: listenAddr(rd.Listen), sysDNS: n.DNS}
-	p.sysAnswers, p.sysErr = s.appDNS(ctx, "", leakTestHost)
+	p.sysAnswers, p.sysErr = s.appDNS(ctx, "", leakTestHost, "A")
 	p.coreAnswers, p.coreErr = s.coreDNS(ctx, leakTestHost)
 	return dnsLeakItem(p), p
 }
 
-// appDNS resolves name's A records through server ("" = system resolver)
+// appDNS resolves name's qtype records through server ("" = system resolver)
 // within appDNSTimeout.
-func (s *Service) appDNS(ctx context.Context, server, name string) ([]string, error) {
+func (s *Service) appDNS(ctx context.Context, server, name, qtype string) ([]string, error) {
 	actx, cancel := context.WithTimeout(ctx, appDNSTimeout)
 	defer cancel()
-	return s.d.appDNS(actx, server, name, "A")
+	return s.d.appDNS(actx, server, name, qtype)
 }
 
 // coreDNS resolves name's A records through the core's resolver.
@@ -387,13 +395,13 @@ type dnsCompareProbe struct {
 func (s *Service) dnsCompare(ctx context.Context, p dnsProbe, domain string) model.LeakItem {
 	cp := dnsCompareProbe{fakeRange: p.fakeRange, listen: p.listen, sysDNS: p.sysDNS}
 	host := dnsAnswers{name: leakTestHost, core: p.coreAnswers, coreErr: p.coreErr, sys: p.sysAnswers, sysErr: p.sysErr}
-	host.pub, host.pubErr = s.appDNS(ctx, leakPublicDNS, leakTestHost)
+	host.pub, host.pubErr = s.appDNS(ctx, leakPublicDNS, leakTestHost, "A")
 	cp.names = append(cp.names, host)
 	if domain != "" {
 		d := dnsAnswers{name: domain}
 		d.core, d.coreErr = s.coreDNS(ctx, domain)
-		d.sys, d.sysErr = s.appDNS(ctx, "", domain)
-		d.pub, d.pubErr = s.appDNS(ctx, leakPublicDNS, domain)
+		d.sys, d.sysErr = s.appDNS(ctx, "", domain, "A")
+		d.pub, d.pubErr = s.appDNS(ctx, leakPublicDNS, domain, "A")
 		cp.names = append(cp.names, d)
 	}
 	return dnsCompareItem(cp)
@@ -691,6 +699,74 @@ func ipv6LeakItem(p ipv6Probe) model.LeakItem {
 		item.Detail = i18n.T("系统代理和 TUN 都未开启，应用直接连接。开启系统代理或 TUN 模式后再检查。")
 	}
 	return item
+}
+
+// ---- NAT64 / DNS64 ----
+
+// nat64Host has IPv4 addresses only, 192.0.0.170 and 192.0.0.171: an IPv6
+// address for it was made up by a DNS64 resolver, out of the network's NAT64
+// prefix and one of the two (RFC 7050).
+const nat64Host = "ipv4only.arpa"
+
+// nat64Row says whether the network translates IPv4 for hosts that have IPv6
+// only. While Lanflow answers the system's DNS (TUN takes port 53, or the
+// system asks the core's listener) the answer says nothing about the network.
+func (s *Service) nat64Row(ctx context.Context, tun bool, listen string, sysDNS []string) model.LeakRow {
+	row := model.LeakRow{Label: "NAT64 / DNS64"}
+	if tun || listen != "" && pointsAt(sysDNS, listen) {
+		row.Value = i18n.T("由澜流接管，未判断")
+		return row
+	}
+	answers, err := s.appDNS(ctx, "", nat64Host, "AAAA")
+	row.Value = nat64Text(answers, err)
+	return row
+}
+
+// nat64Text judges the answers for nat64Host.
+func nat64Text(answers []string, err error) string {
+	other := false
+	for _, s := range answers {
+		a, perr := netip.ParseAddr(strings.TrimSpace(s))
+		if perr != nil || a.Unmap().Is4() {
+			continue // the IPv4 address in IPv6 notation, from the system's own library
+		}
+		if p, ok := nat64Prefix(a); ok {
+			return i18n.Tf("有，前缀 %s", p)
+		}
+		other = true
+	}
+	var none *net.DNSError
+	var filtered *net.AddrError // only IPv4 answers, dropped by package net
+	switch {
+	case other:
+		return i18n.T("无法判断：系统 DNS 返回了意外的地址")
+	case err == nil, errors.As(err, &none) && none.IsNotFound, errors.As(err, &filtered):
+		return i18n.T("没有发现")
+	}
+	return i18n.Tf("本次没有测到（%v）", shortErr(err))
+}
+
+// nat64Prefix finds one of nat64Host's addresses in a, at the places where a
+// prefix of each allowed length puts it (RFC 6052 §2.2), and returns the
+// prefix.
+func nat64Prefix(a netip.Addr) (netip.Prefix, bool) {
+	b := a.As16()
+	for _, bits := range []int{96, 64, 56, 48, 40, 32} {
+		var v4 [4]byte
+		at := bits / 8
+		for i := range v4 {
+			if at == 8 {
+				at++ // bits 64 to 71 are always zero
+			}
+			v4[i] = b[at]
+			at++
+		}
+		if v4 == [4]byte{192, 0, 0, 170} || v4 == [4]byte{192, 0, 0, 171} {
+			p, err := a.Prefix(bits)
+			return p, err == nil
+		}
+	}
+	return netip.Prefix{}, false
 }
 
 var directIPv6Transport = func() *http.Transport {

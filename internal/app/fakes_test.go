@@ -612,6 +612,7 @@ type fakeLoc struct {
 	// known is what Lookup answers by address; recordErr is Record's.
 	known     map[string]model.EndpointInfo
 	recordErr error
+	note      string // the PathNote of Analyze
 }
 
 func (l *fakeLoc) Guess(node string) model.ExitInfo {
@@ -648,7 +649,7 @@ func (l *fakeLoc) Direct(context.Context) (model.EndpointInfo, error) {
 func (l *fakeLoc) Analyze(info *model.ExitInfo, entryIP string, hops int) {
 	info.Entry = &model.EndpointInfo{IP: entryIP}
 	info.ChainHops = hops
-	info.Path = model.PathDirect
+	info.Path, info.PathNote = model.PathDirect, l.note
 }
 func (l *fakeLoc) Lookup(ip string) model.EndpointInfo {
 	l.mu.Lock()

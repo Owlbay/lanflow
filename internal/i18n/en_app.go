@@ -125,8 +125,13 @@ func init() {
 			// internal/app/leak.go
 			"泄漏检查正在进行中，请稍候。": "A leak check is already running. Please wait.",
 			"直连模式下所有流量都不经过代理，无需检查。切换到规则或全局模式后再检查。": "In Direct mode no traffic goes through the proxy, so there is nothing to check. Switch to Rule or Global mode and check again.",
-			"当前为直连模式":      "Direct mode is active",
-			"系统解析器无法解析 %s": "The system resolver could not resolve %s",
+			"当前为直连模式":              "Direct mode is active",
+			"由澜流接管，未判断":            "Handled by Lanflow; not determined",
+			"有，前缀 %s":              "Yes, prefix %s",
+			"没有发现":                 "None found",
+			"本次没有测到（%v）":           "Not measured this time (%v)",
+			"无法判断：系统 DNS 返回了意外的地址": "Cannot tell: the system DNS returned an unexpected address",
+			"系统解析器无法解析 %s":         "The system resolver could not resolve %s",
 			"无法判断 DNS 请求的去向（%v）。请检查网络连接后重试。": "Where DNS requests go could not be determined (%v). Check the network connection and try again.",
 			"系统 DNS 请求经过澜流": "System DNS requests go through Lanflow",
 			"系统解析器返回的是澜流分配的 Fake-IP，说明应用的域名查询已由内核处理，不会直接发给运营商的 DNS。": "The system resolver returned a Fake-IP assigned by Lanflow, so apps' domain lookups are handled by the core instead of going straight to the ISP's DNS.",
@@ -312,6 +317,11 @@ func init() {
 			"返回的内容无效":               "The answer is not valid",
 			"多次失败，暂停中":              "Paused after repeated failures",
 			"%s 判定":                 "Reported by %s",
+			"没有登记机构负责这个地址":          "No registry is responsible for this address",
+			"转到未收录的登记机构":            "Referred to a registry that is not covered",
+			"跳转次数过多或目标不被允许":         "Too many redirects, or one that is not allowed",
+			"没有取得登记机构目录":            "The directory of registries was not obtained",
+			"不是公网地址，没有查询":           "Not a public address; nothing was sent",
 
 			// internal/app/proxies.go
 			"内核未启动。请先启动内核。":              "The core is not running. Start it first.",

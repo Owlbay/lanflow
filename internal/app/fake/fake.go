@@ -1506,6 +1506,11 @@ func fakeLeakItems(tun bool, domain string) []model.LeakItem {
 			fakeLeakDNSCmp(domain, "104.16.123.96"),
 		}
 	}
+	nat64 := i18n.T("没有发现")
+	if tun {
+		nat64 = i18n.T("由澜流接管，未判断")
+	}
+	items[1].Rows = []model.LeakRow{{Label: "NAT64 / DNS64", Value: nat64}}
 	return items
 }
 

@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,5 +71,77 @@ func TestLeakCheckUsesIPv6Route(t *testing.T) {
 	}
 	if v6 := itemByName(h.s.LeakCheck().Items, "IPv6"); v6.Status != model.LeakOK {
 		t.Fatalf("IPv6 item with the TUN owning ::/0 = %+v", v6)
+	}
+}
+
+// An IPv6 address for the name that has IPv4 addresses only comes from a
+// DNS64 resolver and holds the NAT64 prefix.
+func TestNAT64Text(t *testing.T) {
+	notFound := &net.DNSError{Err: "no such host", IsNotFound: true}
+	for _, c := range []struct {
+		name    string
+		answers []string
+		err     error
+		want    string
+	}{
+		{"well-known prefix", []string{"64:ff9b::c000:aa", "64:ff9b::c000:ab"}, nil, "有，前缀 64:ff9b::/96"},
+		{"/64", []string{"2001:db8:1:2:c0:0:aa00:0"}, nil, "有，前缀 2001:db8:1:2::/64"},
+		{"/48", []string{"2001:db8:1:c000:0:ab00::"}, nil, "有，前缀 2001:db8:1::/48"},
+		{"/32", []string{"2001:db8:c000:aa::"}, nil, "有，前缀 2001:db8::/32"},
+		{"no such record", nil, notFound, "没有发现"},
+		{"filtered by package net", nil, &net.AddrError{Err: "no suitable address found", Addr: nat64Host}, "没有发现"},
+		{"IPv4 in IPv6 notation", []string{"::ffff:192.0.0.170"}, nil, "没有发现"},
+		{"another address", []string{"2001:db8::1"}, nil, "无法判断：系统 DNS 返回了意外的地址"},
+		{"no answer", nil, &net.DNSError{Err: "i/o timeout", IsTimeout: true}, "本次没有测到（i/o timeout）"},
+	} {
+		if got := nat64Text(c.answers, c.err); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// The IPv6 item says so, and asks nothing while Lanflow answers the
+// system's DNS.
+func TestLeakCheckNAT64(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		tun    bool
+		listen string
+		want   string
+	}{
+		{"tun", true, "", "由澜流接管，未判断"},
+		{"system DNS is the core", false, "127.0.0.1:1053", "由澜流接管，未判断"},
+		{"the network's DNS", false, "", "有，前缀 64:ff9b::/96"},
+	} {
+		h := newHarness(t, nil)
+		h.s.d.httpDirect6 = func(time.Duration) *http.Client { return failingClient() }
+		h.s.d.httpVia = func(int, time.Duration) *http.Client { return failingClient() }
+		h.s.d.stun = func(context.Context) (string, error) { return "", errors.New("no answer") }
+		var asked atomic.Int32
+		h.s.d.appDNS = func(_ context.Context, server, name, qtype string) ([]string, error) {
+			if name != nat64Host {
+				return []string{"198.18.0.7"}, nil
+			}
+			asked.Add(1)
+			if server != "" || qtype != "AAAA" {
+				t.Errorf("asked %q for %s", server, qtype)
+			}
+			return []string{"64:ff9b::c000:aa"}, nil
+		}
+		if err := h.s.StartCore(); err != nil {
+			t.Fatal(err)
+		}
+		h.s.mu.Lock()
+		h.s.state.st.TUN = c.tun
+		h.s.state.net.DNS = []string{"127.0.0.1"}
+		h.s.state.runtimeDNS = runtimeDNS{Listen: c.listen}
+		h.s.mu.Unlock()
+		if err := h.s.RunLeakCheck(); err != nil {
+			t.Fatal(err)
+		}
+		rows := itemByName(h.s.LeakCheck().Items, "IPv6").Rows
+		if len(rows) != 1 || rows[0].Value != c.want || (asked.Load() > 0) != (c.name == "the network's DNS") {
+			t.Errorf("%s: rows %+v, asked %d times", c.name, rows, asked.Load())
+		}
 	}
 }

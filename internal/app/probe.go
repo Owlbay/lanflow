@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,8 +21,9 @@ import (
 // outside, measured by Lanflow itself and only when the user asks.
 //
 // One press is one run (probeRun): this machine's leaks (leak.go), the
-// 出口 IP (probe_sources.go asks, package ipquality concludes) and the
-// services of unlock.go. ProbeIP and ProbeUnlock are runs of one part.
+// 出口 IP (probe_sources.go asks, package ipquality concludes, and
+// probe_depth.go looks further into the address) and the services of
+// unlock.go. ProbeIP and ProbeUnlock are runs of one part.
 // Results land in state.probe as they come (probe_publish.go), announced
 // by TopicProbe.
 //
@@ -44,6 +46,7 @@ import (
 const (
 	probeLockWait      = 20 * time.Second // for another probe to leave the probe group
 	probeUnlockTimeout = 30 * time.Second // all services, once the exit is ours
+	probeDepthTimeout  = 30 * time.Second // all of probe_depth.go, beside the services
 	probeClientTimeout = 10 * time.Second // the longest single request of a run
 )
 
@@ -60,6 +63,10 @@ type probeState struct {
 	unlock map[string]model.UnlockReport
 	runs   map[*probeRun]bool // the live ones
 	main   *probeRun          // the live ProbeAll, nil = none
+	// addrs are the addresses each exit was last seen from, the primary one
+	// first. Unlike the reports they stay while an exit is checked again. The
+	// direct one goes when the network changes (forgetDirect).
+	addrs map[string][]string
 }
 
 // probeRun is one run. Its identity is its number: a run missing from
@@ -100,6 +107,7 @@ func (s *Service) Probe() model.ProbeState {
 		v.Sources = append([]model.SourceFact(nil), v.Sources...)
 		v.Risk = append([]model.RiskInfo(nil), v.Risk...)
 		v.SourceNames = append([]string(nil), v.SourceNames...)
+		p.compare(&v)
 		out.IP[k] = v
 	}
 	for k, v := range p.unlock {
@@ -110,6 +118,26 @@ func (s *Service) Probe() model.ProbeState {
 		out.Run = model.ProbeRun{Target: p.main.target, Running: true}
 	}
 	return out
+}
+
+// compare says how rep's primary address relates to the other exits checked
+// since the program started, and to the direct one if that was checked in
+// this network. It is worked out on every read: checking one exit changes
+// what is true of the others.
+func (p *probeState) compare(rep *model.IPReport) {
+	if len(rep.Addresses) == 0 {
+		return
+	}
+	ip := rep.Addresses[0].IP
+	for exit, addrs := range p.addrs {
+		if exit != rep.Target && exit != model.ProbeDirect && addrs[0] == ip {
+			rep.SameExit = append(rep.SameExit, exit)
+		}
+	}
+	slices.Sort(rep.SameExit)
+	if direct := p.addrs[model.ProbeDirect]; len(direct) > 0 && rep.Target != model.ProbeDirect {
+		rep.DirectSame = new(slices.Contains(direct, ip))
+	}
 }
 
 // checkTarget validates a probe target against the running core.
@@ -241,6 +269,19 @@ func (s *Service) endProbeRuns() {
 	}
 }
 
+// forgetDirect drops the direct exit's address: it was another network's.
+// Call it after endProbeRuns, or a run from before could write it again.
+func (s *Service) forgetDirect() {
+	s.mu.Lock()
+	addrs := s.state.probe.addrs
+	_, known := addrs[model.ProbeDirect]
+	delete(addrs, model.ProbeDirect)
+	s.mu.Unlock()
+	if known {
+		s.em.emit(TopicProbe)
+	}
+}
+
 // endProbe voids r, settles what it leaves unfinished and cancels its
 // requests. It also closes a run that is complete, with nothing left to
 // settle. The second call does nothing.
@@ -261,6 +302,9 @@ func (s *Service) endProbe(r *probeRun) {
 			if rep.Sources[i].Status == model.SourcePending {
 				rep.Sources[i].Status = model.SourceCanceled
 			}
+		}
+		for i := range rep.Addresses {
+			rep.Addresses[i].Registry = canceledRegistry(rep.Addresses[i].Registry)
 		}
 		if len(rep.Addresses) == 0 {
 			rep.Error = i18n.T("已停止")
@@ -331,6 +375,13 @@ func (s *Service) runProbeExit(r *probeRun) {
 	if r.ip {
 		found = s.probeAddress(r, client)
 	}
+	var depth sync.WaitGroup
+	if r.ip && r.online && found && r.ctx.Err() == nil {
+		depth.Go(func() {
+			s.probeDepth(r, client)
+			s.finishIP(r)
+		})
+	}
 	if r.unlock && r.ctx.Err() == nil {
 		if found {
 			s.probeServices(r, client)
@@ -341,6 +392,7 @@ func (s *Service) runProbeExit(r *probeRun) {
 			})
 		}
 	}
+	depth.Wait()
 	s.settleSources(r)
 	if err := s.directLost(r.target); err != nil {
 		s.retractProbe(r, err)

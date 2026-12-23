@@ -492,6 +492,7 @@ func (s *Service) recheckFor(triggers []string) {
 	}
 
 	s.endProbeRuns() // the network may lead elsewhere now
+	s.forgetDirect()
 	res := s.recheckWith(info, infoErr, !known || len(changes) > 0 || infoErr != nil, wake, changes)
 
 	var b strings.Builder
