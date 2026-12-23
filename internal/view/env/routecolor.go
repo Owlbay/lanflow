@@ -33,34 +33,59 @@ func CanonicalRoute(raw string) (key, label string, special bool) {
 // come first: the main one takes the accent, the others the next colors in
 // their order, so that a node in use has one color on every page that passes
 // them. The nodes that are not among them follow in the order given; without
-// exits the first of these takes the accent. Direct, rejected and unknown
-// traffic have colors of their own (RouteOther).
+// exits the first of these takes the accent. Once all colors are taken, a node
+// takes one that none of nodes, which show together, has: that of an exit not
+// among them. Direct, rejected and unknown traffic have colors of their own
+// (RouteOther).
 func RouteColorsFor(t *ui.Theme, exits []model.ExitRoute, nodes ...string) map[string]ui.Color {
 	k := tokensOf(t)
 	out := map[string]ui.Color{routeDirect: k.Direct, routeReject: t.Danger, model.StatsOtherKey: RouteOther(t)}
 	turn := append([]ui.Color{t.Accent, k.Up}, routeHues[:]...)
 	n := 0
-	add := func(node string) {
+	// free is a color no node of nodes has yet, the accent only for want of
+	// another.
+	free := func() (ui.Color, bool) {
+		used := map[ui.Color]bool{}
+		for _, node := range nodes {
+			key, _, _ := CanonicalRoute(node)
+			if col, ok := out[key]; ok {
+				used[col] = true
+			}
+		}
+		for i := range turn {
+			if col := turn[(i+1)%len(turn)]; !used[col] {
+				return col, true
+			}
+		}
+		return ui.Color{}, false
+	}
+	add := func(node string, exit bool) {
 		key, _, special := CanonicalRoute(node)
 		if _, done := out[key]; done || special {
 			return
 		}
-		out[key] = turn[0]
+		col := turn[0]
 		if n > 0 {
-			out[key] = turn[1+(n-1)%(len(turn)-1)]
+			col = turn[1+(n-1)%(len(turn)-1)]
 		}
+		if n >= len(turn) && !exit { // an exit has the same one on every page
+			if unused, ok := free(); ok {
+				col = unused
+			}
+		}
+		out[key] = col
 		n++
 	}
 	for _, r := range exits {
 		if r.Main {
-			add(r.Node)
+			add(r.Node, true)
 		}
 	}
 	for _, r := range exits {
-		add(r.Node)
+		add(r.Node, true)
 	}
 	for _, node := range nodes {
-		add(node)
+		add(node, false)
 	}
 	return out
 }
