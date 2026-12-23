@@ -213,11 +213,39 @@ func (x exit) listsReady() row {
 		}
 	}
 	if hasGap(on, "", gapLoading) {
-		r.dot, r.word = "", ""
+		r.dot, r.word, r.text = "", "", loadingText(on, "")
 		r.notes = []string{i18n.T("下载完成后自动比对，不必重新检测。")}
 	}
 	r.links = listLinks(hasGap(on, "", updatable...))
 	return r
+}
+
+// loadingText says that lists are on their way, and what is wrong with the
+// others of ls.
+func loadingText(ls []model.ProbeList, family string) string {
+	rest := slices.DeleteFunc(slices.Clone(ls), func(l model.ProbeList) bool { return gapOf(l, family) == gapLoading })
+	return join(append([]string{i18n.T("正在下载，完成后自动比对")}, gapTexts(rest, family)...)...)
+}
+
+// listsComing reports whether lists that a was not compared with are being
+// downloaded: what is said of a is not all there will be.
+func (x exit) listsComing(a model.ExitAddress) bool {
+	return slices.ContainsFunc(x.enabledLists(), func(l model.ProbeList) bool {
+		return l.Updating && !slices.Contains(a.ListsChecked, l.ID) && !slices.ContainsFunc(a.Lists, func(h model.ListHit) bool { return h.List == l.ID })
+	})
+}
+
+// firstDownload is about how much the first check downloads, in MB: the
+// lists that are on and were never obtained. 0 = nothing.
+func firstDownload(ls []model.ProbeList) (mb float64) {
+	size := map[string]float64{"network": 3.3, "drop": 0.16, "relay": 12} // the files; what is kept of them is smaller
+	for _, l := range ls {
+		if l.Enabled && l.Entries == 0 && !l.Updating && l.Error == "" {
+			mb += size[l.Group]
+			size[l.Group] = 0
+		}
+	}
+	return mb
 }
 
 // listed is 网段名单 for the address a: where it is listed, where not, and
@@ -318,7 +346,11 @@ func (x exit) listed(a model.ExitAddress) row {
 	if half != "" {
 		parts = append(parts, half)
 	}
-	r.text = strings.Join(append(parts, gapTexts(missed, fam)...), " · ")
+	if len(parts) == 0 && hasGap(missed, fam, gapLoading) {
+		r.text = loadingText(missed, fam)
+	} else {
+		r.text = strings.Join(append(parts, gapTexts(missed, fam)...), " · ")
+	}
 	if len(hits) > 0 {
 		return r
 	}
@@ -339,11 +371,11 @@ func (x exit) listed(a model.ExitAddress) row {
 }
 
 // listsOff is 网段名单 with every list off. Turning them on downloads the
-// first group, so it says how much and from where, the amount first: a narrow window cuts
-// the end.
+// first group, so it says how much and from where.
 func (x exit) listsOff() row {
 	name, _ := exitRow(rowLists)
 	r := offRow(rowLists, name, i18n.T("启用后下载约 3.3 MB 官方网段：Tor、AWS、Google、Oracle、Cloudflare"), func(set *model.ProbeSettings) { set.NetworkLists = true })
+	r.brief = join(r.word, i18n.T("启用后下载约 3.3 MB 官方网段：Tor、AWS、Google、Oracle、Cloudflare|行")) // shorter in English
 	r.links = listLinks(false)
 	return r
 }

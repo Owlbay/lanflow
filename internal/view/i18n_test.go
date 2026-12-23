@@ -243,7 +243,8 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 	s.navigate(env.Probe, "")
 	tt.Frame()
 	c.frame("probe", tt)
-	for _, state := range []fake.ProbeSample{fake.ProbeInProgress, fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed} {
+	c.data = append(c.data, "只能看到自制剧") // the sample's; the service's texts have their English
+	for _, state := range []fake.ProbeSample{fake.ProbeInProgress, fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed, fake.ProbeMixed} {
 		api.ShowProbe("东京 03", state)
 		// The sample's WebRTC advice is shorter than the service's, whose
 		// texts have their English.
@@ -258,15 +259,17 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 				_ = tt.Click(a.Name)
 			}
 		}
-		for range 30 {
+		untilStill(tt, 30, func() {
 			tt.Advance(time.Second)
 			tt.Frame()
-		}
+		})
 		c.frame(fmt.Sprintf("probe state %d", state), tt)
 	}
-	click(t, tt, i18n.T("导出报告"))
-	c.frame("probe export", tt)
-	click(t, tt, i18n.T("取消"))
+	click(t, tt, i18n.T("报告"))
+	for _, item := range tt.Menu() {
+		c.text("probe report menu", item)
+	}
+	tt.CloseMenu()
 	tt.Frame()
 	for _, m := range []moreSample{
 		allOn(fake.StabilityInProgress, fake.HistoryEmpty), allOn(fake.StabilityChanged, fake.HistoryChanged),
@@ -275,10 +278,10 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 		{on: true, stability: fake.StabilityOneFailed, history: fake.HistorySteady, lists: listsNever},
 	} {
 		m.show(t, api, s)
-		for range 30 {
+		untilStill(tt, 30, func() {
 			tt.Advance(time.Second)
 			tt.Frame()
-		}
+		})
 		c.frame(fmt.Sprintf("probe more %+v", m), tt)
 		openCheckSettings(t, s, tt)
 		c.frame(fmt.Sprintf("check settings %+v", m), tt)

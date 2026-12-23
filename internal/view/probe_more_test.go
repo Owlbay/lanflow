@@ -75,9 +75,12 @@ func listsPartial(l *model.ProbeList) {
 	}
 }
 
+// onlineChecks has the online sources of 检测设置 on and nothing else.
+var onlineChecks = model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true}
+
 // moreSample is a state of what 检测 has beside its sources.
 type moreSample struct {
-	on        bool // everything of 检测设置, else as it comes
+	on        bool // everything of 检测设置, else only the online sources
 	probe     fake.ProbeSample
 	reach     fake.ReachSample
 	stability fake.StabilityState
@@ -87,14 +90,11 @@ type moreSample struct {
 
 func (m moreSample) show(t *testing.T, api *fake.Fake, s *Shell) {
 	t.Helper()
+	checks := onlineChecks
 	if m.on {
-		set := api.Settings()
-		set.Language = i18n.Lang() // saving applies it
-		set.Probe = model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true, NetworkLists: true, AppleRelay: true, SpamhausDROP: true, MoreServices: true, History: true}
-		if err := api.SaveSettings(set); err != nil {
-			t.Fatal(err)
-		}
+		checks = allChecks
 	}
+	setChecks(t, api, checks)
 	if m.lists != nil {
 		s.env.API = oddLists{api, m.lists}
 	}
@@ -166,6 +166,7 @@ func openCheckSettings(t *testing.T, s *Shell, tt *ui.Tester) {
 // moreSnapshots are the states of 更多服务, 稳定性与历史, 网段名单 and
 // 检测设置, for the desktop and for phones; the "" scroll to the end.
 var moreSnapshots = []snapshot{
+	{name: "probe-off", page: env.Probe, prep: showMore(moreSample{})},
 	{name: "probe-off-end", page: env.Probe, prep: showMore(moreSample{}, "", "", "", "")},
 	{name: "probe-on", page: env.Probe, prep: showMore(allOn(fake.StabilitySteady, fake.HistorySteady))},
 	{name: "probe-on-mid", page: env.Probe, prep: showMore(allOn(fake.StabilitySteady, fake.HistorySteady), "", "")},
@@ -176,6 +177,7 @@ var moreSnapshots = []snapshot{
 	{name: "probe-turned-on", page: env.Probe, prep: showTurnedOn},
 	{name: "probe-stability-running", page: env.Probe, prep: showMore(allOn(fake.StabilityInProgress, fake.HistoryEmpty), "", "", "", "")},
 	{name: "probe-two-lists", page: env.Probe, prep: showMore(moreSample{on: true, probe: fake.ProbeTwoAddresses, reach: fake.ReachNoExit, stability: fake.StabilityFamilies, history: fake.HistoryFamilies}, "")},
+	{name: "probe-lists-first", page: env.Probe, prep: showMore(moreSample{on: true, probe: fake.ProbeOneAddress, lists: listsNever})},
 	{name: "probe-lists-loading", page: env.Probe, prep: showMore(moreSample{on: true, lists: listsNever}, "网段名单")},
 	{name: "probe-lists-old", page: env.Probe, prep: showMore(moreSample{on: true, probe: fake.ProbeOneAddress, reach: fake.ReachInProgress, lists: listsOld}, "网段名单")},
 	{name: "probe-lists-partial", page: env.Probe, prep: showMore(moreSample{on: true, probe: fake.ProbeOneAddress, lists: listsPartial}, "网段名单")},
@@ -191,16 +193,9 @@ var moreSnapshots = []snapshot{
 
 // showTurnedOn has 登记与路由 and 双栈 turned on after the check.
 func showTurnedOn(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
-	set := api.Settings()
-	set.Language, set.Probe = i18n.Lang(), model.ProbeSettings{IPQuery: true, IPPure: true}
-	if err := api.SaveSettings(set); err != nil {
-		t.Fatal(err)
-	}
+	setChecks(t, api, model.ProbeSettings{IPQuery: true, IPPure: true})
 	api.ShowProbe(probeNode, fake.ProbeOneAddress)
-	set.Probe.Registry, set.Probe.DualStack = true, true
-	if err := api.SaveSettings(set); err != nil {
-		t.Fatal(err)
-	}
+	setChecks(t, api, onlineChecks)
 	tt.Frame()
 	openLines(t, tt, "", "登记与路由", "")
 }
@@ -291,9 +286,23 @@ func lineWidth(t *testing.T, s string, size float32, weight int) float32 {
 	return r.W
 }
 
+// linesHeight is the height s takes uncut in lines of width.
+func linesHeight(t *testing.T, s string, size, width float32) float32 {
+	t.Helper()
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Width(width).Children(func() { ui.Text(c, s).FontSize(size).FontFeatures("tnum") })
+	}, 1000, 300)
+	r, ok := tt.Find(s)
+	if !ok {
+		t.Fatalf("cannot measure %q", s)
+	}
+	return r.H
+}
+
 // Whatever can be turned on in its line says there, whole, what that means:
 // for the lists from where and how much. The names of the lines and of the
-// services are whole too. In the smallest window and in both languages.
+// services are whole too, and before a check what each line looks at. In the
+// smallest window and in both languages.
 func TestProbeLinesWhole(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
@@ -320,6 +329,24 @@ func TestProbeLinesWhole(t *testing.T) {
 				t.Errorf("%s, %s: %q is cut: %v wide, needs %v", lang, what, s, r.W, need)
 			}
 		}
+		// two is whole for a text of 12 that may take two lines.
+		two := func(what, s string) {
+			t.Helper()
+			r, ok := tt.Find(s)
+			if !ok {
+				t.Errorf("%s, %s: no %q in %q", lang, what, s, tt.Texts())
+			} else if need := linesHeight(t, s, 12, r.W); r.H < need-0.5 {
+				t.Errorf("%s, %s: %q is cut: %+v, needs %v high", lang, what, s, r, need)
+			}
+		}
+		save(allChecks)
+		api.ShowProbe(probeNode, fake.ProbeNotRun)
+		tt.Frame()
+		for _, text := range []string{"网站看到的出口地址和位置", "地址属于机房、运营商、住宅还是移动网络", "各来源判定的国家是否一致", "第三方评分，以及 VPN、代理、Tor 标记",
+			"是否在云厂商、CDN、Tor 等公布的名单中", "登记机构、宣告的网段和 RPKI 授权", "IPv4 与 IPv6 是否都能使用", "建立连接和收到首字节各用多久", "每个来源的状态、耗时和看到的地址",
+			"域名查询是否绕过代理", "IPv6 流量是否绕过代理", "浏览器是否会暴露真实 IP", "系统、内核与公共 DNS 的结果是否一致", "每 15 秒一轮，看出口是否变化"} {
+			two("before", i18n.T(text))
+		}
 		save(model.ProbeSettings{})
 		for _, state := range []fake.ProbeSample{fake.ProbeNotRun, fake.ProbeOneAddress, fake.ProbeTwoAddresses} {
 			api.ShowProbe(probeNode, state)
@@ -331,8 +358,8 @@ func TestProbeLinesWhole(t *testing.T) {
 				}
 			}
 			means := map[string]string{
-				"风险": "第三方评分，以及 VPN、代理、Tor 标记", "网段名单": probeListsOff, "登记与路由": "登记机构、宣告的网段和 RPKI 授权",
-				"双栈": "IPv4 与 IPv6 是否都能使用", "更多服务": "只看能否连上 GitHub、npm、Docker Hub 等 8 项服务", "历史": "只在本机记录，可随时清除",
+				"风险": "第三方评分，以及 VPN、代理、Tor 标记", "网段名单": probeListsOff + "|行", "登记与路由": "登记机构、宣告的网段和 RPKI 授权",
+				"双栈": "IPv4 与 IPv6 是否都能使用", "更多服务": "只看能否连上 GitHub、npm、Docker Hub 等 8 项服务", "历史": "只记在本机，可随时清除",
 			}
 			for name, text := range means {
 				if !slices.Contains(on, i18n.T(name)) {
@@ -341,18 +368,21 @@ func TestProbeLinesWhole(t *testing.T) {
 					}
 					t.Errorf("%s, state %d: %q cannot be turned on: %q", lang, state, name, on)
 				}
-				size := float32(12)
+				text = i18n.T("未启用") + " · " + i18n.T(text)
 				if name == "更多服务" { // beside the title
-					size = 11
+					text = i18n.T(means[name]) + " · " + i18n.T("未启用")
 				}
-				whole("off", i18n.T(text), size, 400)
+				two("off", text)
 			}
 		}
 		save(model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true, NetworkLists: true, MoreServices: true, History: true})
 		api.ShowProbe(probeNode, fake.ProbeOneAddress)
 		api.ShowReach(probeNode, fake.ReachMixed)
 		tt.Frame()
-		for _, name := range []string{"地址", "网络类型", "地区", "风险", "网段名单", "登记与路由", "双栈", "连接耗时", "数据来源", "三轮复测", "历史"} {
+		for _, name := range []string{"地址", "网络类型", "地区", "风险", "网段名单", "登记与路由", "双栈", "连接耗时", "数据来源"} {
+			whole("name", i18n.T(name), 12, 400)
+		}
+		for _, name := range []string{"DNS", "IPv6", "WebRTC", "DNS 对比", "三轮复测", "历史"} {
 			whole("name", i18n.T(name), 13, 500)
 		}
 		for _, res := range slices.Concat(api.Probe().Unlock[probeNode].Results, api.Probe().Reach[probeNode].Results) {
@@ -368,7 +398,13 @@ func TestProbeLinesWhole(t *testing.T) {
 			if i < 0 {
 				t.Fatalf("%s, %s: no %q in %q", lang, name, part, tt.Texts())
 			}
-			whole(name, tt.Texts()[i], 12, 400)
+			// A third of the window is too narrow for it: the line's name and
+			// its details have it whole.
+			if _, ok := tt.Access(i18n.T(name) + " · " + tt.Texts()[i]); !ok && !slices.ContainsFunc(tt.AccessAll(), func(a ui.AccessInfo) bool {
+				return a.Role == ui.RoleDisclosure && strings.Contains(a.Name, part)
+			}) {
+				t.Errorf("%s, %s: no line says %q", lang, name, part)
+			}
 		}
 		few := i18n.T("同一地址族的有效观测不足两次，无法比较")
 		api.ShowHistory(probeNode, fake.HistoryOnce)
@@ -396,49 +432,48 @@ func TestProbeLinesWhole(t *testing.T) {
 	}
 }
 
-// Beside the title of 本机泄漏 it says whom that contacts, not through the
-// exit chosen: whole, on more lines where one is too short, before a check and
-// after, and the title stays whole too. The page's foot names the sources.
+// Beside the title of 本机泄漏 it says that it is not about the exit chosen;
+// whom it contacts is in the title's tooltip and, whole, at the page's foot
+// with the sources, before a check and after.
 func TestProbeAsks(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	hosts := []string{"Cloudflare", "Google", "STUN", "223.5.5.5"} // app.leakPublicDNS, netx.STUNServers, locate.TraceURL
+	asked := []string{"Cloudflare", "Google", "STUN", "223.5.5.5", "ipify", "RIPEstat"} // app.leakPublicDNS, netx.STUNServers, locate.TraceURL
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
 		for _, w := range []int{MinWidth, DefaultWidth} {
 			i18n.SetLang(lang)
 			api := fake.NewInstant()
+			setChecks(t, api, allChecks)
 			s := New(api, Options{Mac: true, Sync: true})
 			t.Cleanup(s.Close)
 			tt := ui.NewTester(s.View, w, MinHeight)
 			s.navigate(env.Probe, "")
 			for _, state := range []fake.ProbeSample{fake.ProbeNotRun, fake.ProbeOneAddress} {
 				api.ShowProbe(probeNode, state)
-				tt.Frame()
+				tt.Scroll(600, 400, 0, -5000)
+				settlePhone(tt)
+				if !slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.HasPrefix(s, i18n.T("与所选出口无关")+" · ") }) {
+					t.Errorf("%s at %d: 本机泄漏 does not say what it is about: %q", lang, w, tt.Texts())
+				}
+				told := false
+				for _, a := range tt.AccessAll() {
+					if a.Role == ui.RoleText && a.Name == i18n.T("本机泄漏") {
+						told = told || strings.Contains(a.Description, "223.5.5.5") && strings.Contains(a.Description, "STUN")
+					}
+				}
+				if !told {
+					t.Errorf("%s at %d: the title's tooltip does not say whom 本机泄漏 contacts", lang, w)
+				}
+				tt.Scroll(600, 400, 0, 5000)
+				settlePhone(tt)
 				i := slices.IndexFunc(tt.Texts(), func(s string) bool {
-					return !slices.ContainsFunc(hosts, func(h string) bool { return !strings.Contains(s, h) })
+					return !slices.ContainsFunc(asked, func(h string) bool { return !strings.Contains(s, h) })
 				})
 				if i < 0 {
-					t.Fatalf("%s at %d: whom 本机泄漏 contacts is not said: %q", lang, w, tt.Texts())
+					t.Fatalf("%s at %d: the foot does not say whom a check contacts: %q", lang, w, tt.Texts())
 				}
-				aside := tt.Texts()[i]
-				r, _ := tt.Find(aside)
-				var title ui.Rect // Find's is the group's, of the same name
-				if a, ok := tt.AccessByRole(ui.RoleText, i18n.T("本机泄漏")); ok {
-					title = a.Bounds
-				}
-				dns, _ := tt.Find("DNS")
-				// Each of its lines is some 13 high.
-				if lines := lineWidth(t, aside, 11, 400) / r.W; lines > 1.05 && r.H < 24 || lines > 2 && r.H < 36 || r.Y+r.H > dns.Y || r.X+r.W > float32(w)-24 {
-					t.Errorf("%s at %d: %q %+v, %.2f lines; the title %+v, the first line %+v", lang, w, aside, r, lines, title, dns)
-				}
-				if need := lineWidth(t, i18n.T("本机泄漏"), 13, 600); title.W < need-0.5 {
-					t.Errorf("%s at %d: the title is cut: %v wide, needs %v", lang, w, title.W, need)
-				}
-				foot := slices.IndexFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, "ipify") && strings.Contains(s, "RIPEstat") })
-				if foot < 0 {
-					t.Fatalf("%s at %d: the foot does not name ipify: %q", lang, w, tt.Texts())
-				}
-				if f, _ := tt.Find(tt.Texts()[foot]); f.Y+f.H > MinHeight || f.H == 0 {
-					t.Errorf("%s at %d: the foot is at %+v", lang, w, f)
+				foot := tt.Texts()[i]
+				if r, _ := tt.Find(foot); r.H == 0 || r.Y+r.H > MinHeight || r.X+r.W > float32(w)-24 || r.H < linesHeight(t, foot, 11, r.W)-0.5 {
+					t.Errorf("%s at %d: the foot is not whole in view: %+v", lang, w, r)
 				}
 			}
 		}
@@ -566,17 +601,28 @@ func TestProbeTurnOnKeepsFocus(t *testing.T) {
 					return out
 				}
 				tab := func(to string) bool {
+					// The short way round: backwards to what is in the
+					// second half.
+					var stops []string
+					for _, a := range tt.AccessAll() {
+						if a.Focusable {
+							stops = append(stops, a.Name)
+						}
+					}
+					var mods ui.Modifiers
+					if slices.Index(stops, to) > len(stops)/2 {
+						mods = ui.Shift
+					}
 					for range 120 {
 						if focus().Name == to {
 							return true
 						}
-						tt.Key(0, ui.KeyTab)
-						tt.Frame()
+						tt.Key(mods, ui.KeyTab) // draws the frame itself
 					}
 					return false
 				}
 				if !tab(c.press) {
-					t.Fatalf("state %d: cannot tab to %q", state, c.press)
+					t.Fatalf("state %d: cannot tab to %q, at %q", state, c.press, focus().Name)
 				}
 				if c.made != "" { // it stays running
 					api.Delay = time.Hour

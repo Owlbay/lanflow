@@ -21,6 +21,7 @@ const (
 	ProbeOneAddress                       // 单地址: every source saw the same address
 	ProbeTwoAddresses                     // 两个地址: IPPure was reached over IPv6; both kinds of list hits
 	ProbeSourcesFailed                    // 来源失败: no address, the one measured last is shown
+	ProbeMixed                            // as ProbeOneAddress, and every verdict there is of a service
 )
 
 // ShowProbe puts the results of target, and the leak check, into state
@@ -40,7 +41,7 @@ func (f *Fake) ShowProbe(target string, state ProbeSample) {
 		f.probe.Unlock[target] = sampleUnlock(target, state)
 		if f.set.Probe.MoreServices {
 			f.probe.Reach[target] = sampleReach(target, map[ProbeSample]ReachSample{
-				ProbeInProgress: ReachInProgress, ProbeOneAddress: ReachOK, ProbeTwoAddresses: ReachMixed, ProbeSourcesFailed: ReachNoExit,
+				ProbeInProgress: ReachInProgress, ProbeOneAddress: ReachOK, ProbeTwoAddresses: ReachMixed, ProbeSourcesFailed: ReachNoExit, ProbeMixed: ReachMixed,
 			}[state])
 		}
 		f.leak = model.LeakResult{Items: fakeLeakItems(f.st.TUN, ""), CheckedAt: time.Now()}
@@ -195,6 +196,23 @@ func sampleUnlock(target string, state ProbeSample) model.UnlockReport {
 		}
 	default:
 		rep.Done = len(rep.Results)
+	}
+	if state == ProbeMixed {
+		for i := range rep.Results {
+			r := &rep.Results[i]
+			switch r.Service {
+			case "Claude":
+				r.Status, r.Region = model.UnlockLimited, ""
+			case "Disney+":
+				r.Status, r.Region, r.Note, r.Millis = model.UnlockError, "", i18n.T("超时"), 10000
+			case "TikTok":
+				r.Status, r.Note = model.UnlockNo, i18n.T("所在地区不支持")
+			case "Spotify":
+				r.Status, r.Region = model.UnlockUnknown, ""
+			case "Google 搜索":
+				r.Status = model.UnlockChallenge
+			}
+		}
 	}
 	return rep
 }

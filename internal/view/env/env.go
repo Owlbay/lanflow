@@ -274,11 +274,19 @@ type Kit interface {
 	Delay(c *ui.Context, ms int, testing bool)
 	// Dot draws a status dot; kind is "green", "orange", "red", "gray", "accent".
 	Dot(c *ui.Context, kind string)
+	// Mark draws how a check came out, by shape and color: a thin check
+	// ("green"), a filled disc with an exclamation mark ("orange") or a cross
+	// ("red"), an empty ring for what is not known ("gray"), a spinner while it
+	// is awaited (""). What needs attention stands out over what is fine.
+	Mark(c *ui.Context, kind string)
 	// Icon draws a monochrome line icon by name (overview, proxies, subs,
 	// conns, logs, rules, net, settings, search, more, plus, refresh, bolt,
 	// pause, play, copy, close, down, warn, check, doc, power, link).
 	Icon(c *ui.Context, name string, size float32)
 }
+
+// MarkSize is the width and height of a Kit.Mark.
+const MarkSize = 16
 
 // basic is a minimal Kit used until the shell provides the real one.
 type basic struct{}
@@ -335,6 +343,7 @@ func (basic) Banner(c *ui.Context, kind, msg string, actions func()) {
 func (basic) Tag(c *ui.Context, text, kind string)          { ui.Badge(c, text) }
 func (basic) Delay(c *ui.Context, ms int, testing bool)     { ui.Text(c, FmtDelay(ms, testing)) }
 func (basic) Dot(c *ui.Context, kind string)                { ui.Text(c, "●") }
+func (basic) Mark(c *ui.Context, kind string)               { ui.Box(c).Size(MarkSize, MarkSize).Shrink(0) }
 func (basic) Icon(c *ui.Context, name string, size float32) {}
 
 // CoreDownloadText describes a core download in progress, e.g.

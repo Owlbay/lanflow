@@ -3,6 +3,7 @@ package view
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -53,12 +54,32 @@ func settlePhone(tt *ui.Tester) {
 	}
 }
 
+// untilStill calls step until it no longer changes what is on the screen,
+// twice in a row, or max times. Frames are slow under the race detector:
+// a test that scrolls to the end or waits for lines to open need not draw
+// the rest of a fixed number of them.
+func untilStill(tt *ui.Tester, max int, step func()) {
+	was, still := tt.AccessAll(), 0
+	for i := 0; i < max && still < 2; i++ {
+		step()
+		now := tt.AccessAll()
+		if reflect.DeepEqual(was, now) {
+			still++
+		} else {
+			still = 0
+		}
+		was = now
+	}
+}
+
 // TestPhoneProbeLayout checks that the exit, the button and the groups stand
 // in this order in every state, and that no text runs off the screen.
 func TestPhoneProbeLayout(t *testing.T) {
 	phoneLooksLangs(t, func(t *testing.T) {
 		api, _, tt := newPhoneProbe(t)
-		for _, state := range []fake.ProbeSample{fake.ProbeNotRun, fake.ProbeInProgress, fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed} {
+		setChecks(t, api, allChecks)
+		tt.SetSize(360, 6000) // all in view at once
+		for _, state := range []fake.ProbeSample{fake.ProbeNotRun, fake.ProbeInProgress, fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed, fake.ProbeMixed} {
 			api.ShowProbe(probeNode, state)
 			settlePhone(tt)
 			run := i18n.T("重新检测")
@@ -70,24 +91,26 @@ func TestPhoneProbeLayout(t *testing.T) {
 			}
 			exit, ok1 := tt.AccessByRole(ui.RoleButton, i18n.T("出口"))
 			btn, ok2 := tt.AccessByRole(ui.RoleButton, run)
-			leak, ok3 := tt.Find(i18n.T("本机泄漏"))
-			if !ok1 || !ok2 || !ok3 || exit.Bounds.Y >= btn.Bounds.Y || btn.Bounds.Y >= leak.Y {
-				t.Fatalf("state %d: 出口 %v %+v, %q %v %+v, 本机泄漏 %v %+v", state, ok1, exit.Bounds, run, ok2, btn.Bounds, ok3, leak)
+			if !ok1 || !ok2 || exit.Bounds.Y >= btn.Bounds.Y {
+				t.Fatalf("state %d: 出口 %v %+v, %q %v %+v", state, ok1, exit.Bounds, run, ok2, btn.Bounds)
+			}
+			// Under them the verdict and the groups, 出口 IP first.
+			y := btn.Bounds.Y
+			for _, name := range []string{i18n.T("结论"), i18n.T("出口 IP") + " · " + probeNode, i18n.T("本机泄漏"), i18n.T("服务解锁") + " · " + probeNode, i18n.T("更多服务") + " · " + probeNode, i18n.T("稳定性与历史") + " · " + probeNode} {
+				g, ok := tt.AccessByRole(ui.RoleGroup, name)
+				if !ok || g.Bounds.Y <= y {
+					t.Fatalf("state %d: %q %v %+v, under %v", state, name, ok, g.Bounds, y)
+				}
+				y = g.Bounds.Y
 			}
 			if btn.Bounds.W < 360-3*env.PhoneGap {
 				t.Errorf("state %d: the button is %v wide", state, btn.Bounds.W)
 			}
-			for range 12 {
-				for _, text := range tt.Texts() {
-					if r, ok := tt.Find(text); ok && r.W > 0 && r.H > 0 && (r.X < -1 || r.X+r.W > 361) {
-						t.Errorf("state %d: %q runs off the screen: %+v", state, text, r)
-					}
+			for _, text := range tt.Texts() {
+				if r, ok := tt.Find(text); ok && r.W > 0 && (r.X < -1 || r.X+r.W > 361) {
+					t.Errorf("state %d: %q runs off the screen: %+v", state, text, r)
 				}
-				tt.Scroll(180, 500, 0, 300)
-				settlePhone(tt)
 			}
-			tt.Scroll(180, 500, 0, -5000)
-			settlePhone(tt)
 		}
 	})
 }
@@ -97,6 +120,8 @@ func TestPhoneProbeLayout(t *testing.T) {
 func TestPhoneTouchTargetsProbe(t *testing.T) {
 	phoneLooksLangs(t, func(t *testing.T) {
 		api, s, tt := newPhoneProbe(t)
+		setChecks(t, api, onlineChecks)
+		tt.Frame()
 		check := func(where string, want ...string) {
 			t.Helper()
 			// A box is reported as its scroll container clips it: the most
@@ -106,7 +131,7 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 				name string
 			}
 			seen := map[key]ui.Rect{}
-			for range 40 {
+			look := func() {
 				for _, a := range tt.AccessAll() {
 					if a.Role != ui.RoleButton && a.Role != ui.RoleRadio && a.Role != ui.RoleLink && a.Role != ui.RoleTab && a.Role != ui.RoleTextField && a.Role != ui.RoleSwitch && !a.Focusable {
 						continue
@@ -115,9 +140,12 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 					r := seen[k]
 					seen[k] = ui.Rect{W: max(r.W, a.Bounds.W), H: max(r.H, a.Bounds.H)}
 				}
-				tt.Scroll(180, 500, 0, 150)
-				settlePhone(tt)
 			}
+			look()
+			untilStill(tt, 60, func() {
+				tt.Scroll(180, 500, 0, 250)
+				look()
+			})
 			names := map[string]bool{}
 			for k, r := range seen {
 				names[k.name] = true
@@ -137,7 +165,8 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 		exitGroup := i18n.T("出口 IP") + " · " + probeNode
 
 		dns := i18n.T("DNS 对比") + " · "
-		click(t, tt, dns+i18n.T("未检测")+" · "+i18n.T("系统、内核与公共 DNS 的结果是否一致"))
+		openLines(t, tt, dns+i18n.T("未检测")+" · "+i18n.T("系统、内核与公共 DNS 的结果是否一致"))
+		tt.Scroll(180, 500, 0, -5000)
 		settlePhone(tt)
 		check("before", i18n.Tf("启用 %s", i18n.T("网段名单")), i18n.Tf("启用 %s", i18n.T("更多服务")), i18n.Tf("启用 %s", i18n.T("历史")), i18n.Tf("开始 %s", i18n.T("三轮复测")), i18n.T("更多"), i18n.T("出口"), i18n.T("开始检测"), i18n.T("附加对比的域名（可选）"),
 			again(i18n.T("本机泄漏")), again(exitGroup), again(i18n.T("服务解锁")+" · "+probeNode))
@@ -148,16 +177,15 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 		}
 		check("results", i18n.T("重新检测"), dns+i18n.T("正常")+" · "+i18n.T("系统解析器的结果与内核或公共 DNS 一致"))
 		// Every line opened, with the links in the details.
-		for range 24 {
+		untilStill(tt, 40, func() {
 			for _, a := range tt.AccessAll() {
 				if a.Role == ui.RoleDisclosure && !a.Expanded && a.Bounds.H >= env.TouchSize {
 					_ = tt.Click(a.Name)
-					settlePhone(tt)
+					tt.Advance(time.Second)
 				}
 			}
 			tt.Scroll(180, 500, 0, 150)
-			settlePhone(tt)
-		}
+		})
 		tt.Scroll(180, 500, 0, -5000)
 		settlePhone(tt)
 		check("details", i18n.T("在浏览器中检查 IP 纯净度"))

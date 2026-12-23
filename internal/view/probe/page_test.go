@@ -95,13 +95,28 @@ func (c *calls) StopProbe() error {
 
 const node = "东京 03" // the main group's node in the sample data
 
-// leakAside is beside the title of 本机泄漏.
-const leakAside = "查本机，与所选出口无关 · 由本机直接访问 Cloudflare、Google STUN 和公共 DNS（223.5.5.5），对方可能看到本机公网 IP"
+// leakAsked says whom 本机泄漏 contacts, in the footnote.
+const leakAsked = "本机泄漏由本机直接访问 Cloudflare、Google STUN 和公共 DNS（223.5.5.5），对方可能看到本机公网 IP。"
 
-// open shows the page over a recording service, w × h.
+// online has the online sources of 检测设置 on and nothing else.
+var online = model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true}
+
+// setChecks sets what there is to check, whatever the defaults are.
+func setChecks(t *testing.T, api *fake.Fake, checks model.ProbeSettings) {
+	t.Helper()
+	set := api.Settings()
+	set.Probe = checks
+	if err := api.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// open shows the page over a recording service, w × h, with the online
+// sources on.
 func open(t *testing.T, w, h int) (*calls, *Page, *rec, *ui.Tester) {
 	t.Helper()
 	api := &calls{Fake: fake.NewInstant()}
+	setChecks(t, api.Fake, online)
 	e, r := testEnv(api.Fake)
 	e.API = api
 	p := New(e)
@@ -113,6 +128,17 @@ func click(t *testing.T, tt *ui.Tester, name string) {
 	if err := tt.Click(name); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
+}
+
+// choose chooses item in the menu 报告.
+func choose(t *testing.T, tt *ui.Tester, item string) {
+	t.Helper()
+	click(t, tt, "报告")
+	if err := tt.ChooseMenuItem(item); err != nil {
+		t.Fatalf("%v: %q", err, tt.Menu())
+	}
+	tt.CloseMenu()
+	tt.Frame()
 }
 
 // settle lets details finish opening.
@@ -194,14 +220,21 @@ func TestProbePageAllRows(t *testing.T) {
 			if r.dot != "gray" || r.text == "" {
 				t.Errorf("%s: %+v", g.title, r)
 			}
-			want(t, tt, r.name, r.text)
+			want(t, tt, r.name)
+			if g.id == groupUnlock { // under the mouse, for a tile is small
+				if a, ok := tt.AccessByRole(ui.RoleGroup, r.name+" · 未检测 · "+r.text); !ok {
+					t.Errorf("%s does not say what it checks: %+v", r.id, a)
+				}
+			} else {
+				want(t, tt, r.line())
+			}
 		}
 	}
 	if got := strings.Join(off, " "); got != "ip:lists more:history" {
 		t.Errorf("off: %s", got)
 	}
-	want(t, tt, "本机泄漏", leakAside, "出口 IP · "+node, "服务解锁 · "+node, "更多服务", "稳定性与历史 · "+node, "开始检测")
-	if n := count(tt, "未检测"); n != 4+8+10+1+3 { // the lines, and three titles
+	want(t, tt, "还没有检测 "+node, "本机泄漏", "与所选出口无关 · 未检测", "出口 IP · "+node, "服务解锁 · "+node, "更多服务", "稳定性与历史 · "+node, "开始检测")
+	if n := count(tt, "未检测"); n != 4+2+10 { // the verdict's figures, two titles, the services: the other lines say what they check
 		t.Errorf("未检测 shown %d times", n)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "启用 更多服务"); !ok {
@@ -263,18 +296,16 @@ func TestProbePageOneRun(t *testing.T) {
 		}
 	}
 	want(t, tt, "重新检测", "45.76.211.38 · 日本 东京", "Vultr AS20473 · 机房", "IPPure 42 / 100 · IPQuery 0 / 100",
-		"系统解析器的结果与内核或公共 DNS 一致", "ChatGPT", "国际版", "Cloudflare、IPQuery、IPPure 均已返回", "IPv4 可用 · IPv6 本轮未测到",
+		"系统解析器的结果与内核或公共 DNS 一致", "ChatGPT", "可用 · 日本 · 国际版", "Cloudflare、IPQuery、IPPure 均已返回", "IPv4 可用 · IPv6 本轮未测到",
 		"建链与握手 148 ms · 首字节 64 ms")
-	if r := find(t, p, "more:stability"); r.word != "未检测" || count(tt, "未检测") != 1 { // by itself only
+	if r := find(t, p, "more:stability"); r.word != "未检测" || count(tt, "未检测") != 0 { // by itself only
 		t.Errorf("三轮复测: %+v", r)
 	}
 	if tt.HasText("开始检测") || tt.HasText("IP 类型") {
 		t.Errorf("%q", tt.Texts())
 	}
-	if n := count(tt, "仅自制剧"); n != 1 {
-		t.Errorf("Netflix's note repeats the verdict: %d", n)
-	}
-	want(t, tt, "未启用") // no list is on
+	want(t, tt, "部分可用 · 日本", "Netflix：只能看到自制剧")
+	want(t, tt, "未启用 · 启用后下载约 3.3 MB 官方网段：Tor、AWS、Google、Oracle、Cloudflare") // no list is on
 	click(t, tt, "DNS 对比 · 正常 · 系统解析器的结果与内核或公共 DNS 一致")
 	settle(tt)
 	want(t, tt, "example.com：93.184.215.14")
@@ -533,48 +564,103 @@ func TestDots(t *testing.T) {
 	}
 }
 
-// At the default window 本机泄漏 and 出口 IP show whole; at the smallest one
-// the list scrolls and nothing else does.
+// At the default window the verdict, both columns and the last services of
+// 服务解锁 show without scrolling, the columns ending on one line; at the
+// smallest one nothing is wider than the window and only what is under the
+// header scrolls. With everything on and with nothing measured alike.
 func TestProbePageFits(t *testing.T) {
-	_, _, _, tt := open(t, 1180-200, 780) // the sidebar's 200 aside
-	click(t, tt, "开始检测")
-	settle(tt)
-	src, ok := tt.Access("数据来源 · Cloudflare、IPQuery、IPPure 均已返回")
-	if !ok || src.Bounds.H < rowHeight {
-		t.Fatalf("数据来源 is not in view: %v %+v", ok, src.Bounds)
-	}
+	const side = 200     // the sidebar's
+	const high = 780 - 7 // the header here is lower than the app's
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	all := model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true, NetworkLists: true, AppleRelay: true, SpamhausDROP: true, MoreServices: true, History: true}
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		i18n.SetLang(lang)
+		for _, checks := range []model.ProbeSettings{online, all} {
+			for _, state := range []fake.ProbeSample{fake.ProbeNotRun, fake.ProbeInProgress, fake.ProbeOneAddress, fake.ProbeMixed} {
+				where := fmt.Sprintf("%s, state %d, lists %v", lang, state, checks.NetworkLists)
+				api, p, _, tt := open(t, 1180-side, high)
+				checks := checks
+				set := api.Settings()
+				set.Language, set.Probe = lang, checks
+				if err := api.SaveSettings(set); err != nil {
+					t.Fatal(err)
+				}
+				api.ShowProbe(node, state)
+				settle(tt)
+				group := func(name string) ui.Rect {
+					t.Helper()
+					a, ok := tt.AccessByRole(ui.RoleGroup, name)
+					if !ok {
+						t.Fatalf("%s: no group %q", where, name)
+					}
+					return a.Bounds
+				}
+				bottom := func(r ui.Rect) float32 { return r.Y + r.H }
+				verdict, exit, more := group(i18n.T("结论")), group(i18n.T("出口 IP")+" · "+node), group(i18n.T("稳定性与历史")+" · "+node)
+				if bottom(verdict) > exit.Y || exit.X+exit.W > more.X {
+					t.Errorf("%s: verdict %+v, exit %+v, more %+v", where, verdict, exit, more)
+				}
+				if d := bottom(exit) - bottom(more); d > 0.5 || d < -0.5 {
+					t.Errorf("%s: the columns end at %v and %v", where, bottom(exit), bottom(more))
+				}
+				for _, g := range p.read().groups()[:4] {
+					if g.id == groupReach {
+						continue
+					}
+					for _, r := range g.rows {
+						a, ok := tt.Access(r.label())
+						if !ok && g.id != groupUnlock { // a line that does not open is texts
+							a, ok = tt.Access(r.name)
+						}
+						if !ok || a.Bounds.H == 0 || bottom(a.Bounds) > high {
+							t.Errorf("%s: %s is not in view: %v %+v", where, r.id, ok, a.Bounds)
+						}
+					}
+				}
 
-	api, _, _, tt := open(t, 1000-200, 680)
-	api.ShowProbe(node, fake.ProbeOneAddress)
-	settle(tt)
-	list, ok := tt.AccessByRole(ui.RoleGroup, "检测结果")
-	if !ok || list.Bounds.Y+list.Bounds.H > 680-16 {
-		t.Fatalf("the list: %v %+v", ok, list.Bounds)
-	}
-	if _, ok := tt.Find("Bing"); ok && tt.HasText("Bing") {
-		if r, _ := tt.Find("Bing"); r.Y+r.H < list.Bounds.Y+list.Bounds.H {
-			t.Fatalf("the list has nothing to scroll: %+v", r)
+				tt.SetSize(1000-side, 680)
+				settle(tt)
+				fits := func() {
+					t.Helper()
+					for _, a := range tt.AccessAll() {
+						if a.Bounds.W > 0 && (a.Bounds.X < -0.5 || a.Bounds.X+a.Bounds.W > 1000-side+0.5) {
+							t.Errorf("%s: %v %q runs out of the window: %+v", where, a.Role, a.Name, a.Bounds)
+						}
+					}
+				}
+				fits()
+				head, _ := tt.Find(i18n.T("检测"))
+				tt.Scroll(400, 400, 0, 5000)
+				settle(tt)
+				fits()
+				if now, _ := tt.Find(i18n.T("检测")); now != head {
+					t.Errorf("%s: the header scrolled: %+v, was %+v", where, now, head)
+				}
+				foot, ok := tt.Find(p.read().footnote())
+				if !ok || foot.H == 0 || bottom(foot) > 680 {
+					t.Errorf("%s: the page does not scroll to its foot: %v %+v", where, ok, foot)
+				}
+			}
 		}
-	}
-	head, _ := tt.Find("重新检测")
-	tt.Scroll(400, 400, 0, 5000)
-	settle(tt)
-	r, ok := tt.Find("Bing")
-	if !ok || r.Y+r.H > list.Bounds.Y+list.Bounds.H {
-		t.Fatalf("the list does not scroll to its end: %v %+v", ok, r)
-	}
-	if now, _ := tt.Find("重新检测"); now != head {
-		t.Fatalf("the page scrolled: %+v, was %+v", now, head)
-	}
-	if foot, ok := tt.Find("检测会经所选出口访问 Cloudflare（无回应时改问 ipify）、IPQuery、IPPure、登记机构、RIPEstat 和上列服务，不登录账号。"); !ok || foot.Y+foot.H > 680 {
-		t.Fatalf("the footnote: %v %+v", ok, foot)
 	}
 }
 
 // The footnote names only the sources that are on.
 func TestFootnote(t *testing.T) {
+	// Before the first check: how much it downloads, of what is on and was
+	// never obtained.
+	never := []model.ProbeList{{ID: "tor", Group: "network", Enabled: true}, {ID: "aws", Group: "network", Enabled: true}, {ID: "drop", Group: "drop", Enabled: true}, {ID: "apple", Group: "relay", Enabled: true}}
+	if got := (state{lists: never}).footnote(); !strings.Contains(got, "首次检测会下载约 15 MB 名单。") {
+		t.Error(got)
+	}
+	for i := range never {
+		never[i].Entries = 1
+	}
+	if got := (state{lists: never}).footnote(); strings.Contains(got, "首次检测") {
+		t.Error(got)
+	}
 	s := state{set: model.ProbeSettings{IPPure: true}}
-	if got := s.footnote(); got != "检测会经所选出口访问 Cloudflare（无回应时改问 ipify）、IPPure 和上列服务，不登录账号。" {
+	if got := s.footnote(); got != "检测会经所选出口访问 Cloudflare（无回应时改问 ipify）、IPPure 和上列服务，不登录账号。结果只反映当前出口，不代表账号一定可用。"+leakAsked {
 		t.Fatal(got)
 	}
 }
@@ -587,7 +673,7 @@ func TestLeakFixLinks(t *testing.T) {
 	click(t, tt, "开始检测")
 	links := 0
 	for _, s := range tt.Texts() {
-		if strings.Contains(s, "前往设置") {
+		if s == "TUN 设置" {
 			links++
 		}
 	}
@@ -606,7 +692,7 @@ func TestLeakFixLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	click(t, tt, "重新检测")
-	if tt.HasText("前往设置 › TUN") {
+	if tt.HasText("TUN 设置") {
 		t.Fatalf("links on passing items: %q", tt.Texts())
 	}
 }
@@ -720,7 +806,7 @@ func TestPhoneLeakFix(t *testing.T) {
 	e, r := testEnv(f)
 	api := &leakAPI{Fake: f}
 	e.API, e.Phone = api, true
-	tt := ui.NewTester(New(e).View, 360, 700)
+	tt := ui.NewTester(New(e).View, 360, 2400)
 	if tt.HasText("前往设置 › TUN") {
 		t.Fatalf("a link to 设置 › TUN on a phone: %q", tt.Texts())
 	}

@@ -147,6 +147,10 @@ func TestSourceOff(t *testing.T) {
 	if r := find(t, p, "ip:registry"); r.word != "未检测" || r.text != "已启用，下次检测时生效" || r.act != nil || !slices.Contains(r.notes, "检测开始时还没有启用，所以没有结果；重新检测后才会访问它的来源。") {
 		t.Errorf("%+v", r)
 	}
+	// It was not asked, so it is not among what came to no conclusion.
+	if g := p.read().exitGroup(); strings.Contains(g.summary, "未确认") {
+		t.Error(g.summary)
+	}
 }
 
 // failing refuses to save.
@@ -257,7 +261,7 @@ func TestListStates(t *testing.T) {
 		{"incomplete, hit", []model.ProbeList{noASN}, v4, []string{"drop"}, []model.ListHit{{List: "drop", Prefix: "203.0.113.0/24"}}, "red", "", "命中 Spamhaus DROP", ""},
 		{"incomplete and expired", []model.ProbeList{both("aws"), partOld}, v4, []string{"aws"}, nil, "gray", "", "未命中 AWS · 已过期：Cloudflare", "已过期 · 更新于 2026-12-01 · 下载不完整 · 没有比对"},
 		{"covers it, not compared", []model.ProbeList{have("tor"), both("aws")}, v4, []string{"tor"}, nil, "gray", "", "未命中 Tor · 没有比对：AWS", "没有比对"},
-		{"none yet", []model.ProbeList{loading}, v4, nil, nil, "", "", "下载中：AWS", "下载中…"},
+		{"none yet", []model.ProbeList{loading}, v4, nil, nil, "", "", "正在下载，完成后自动比对", "下载中…"},
 		{"old copy", []model.ProbeList{stale}, v4, []string{"tor"}, nil, "green", "", "未命中 Tor", "更新失败（超时） · 仍在使用 2026-12-01 的版本"},
 		{"hit while loading", []model.ProbeList{have("tor"), loading}, v4, []string{"tor"}, []model.ListHit{{List: "tor"}}, "red", "", "命中 Tor · 下载中：AWS", "下载中…"},
 	} {
@@ -419,7 +423,7 @@ func TestStability(t *testing.T) {
 		state           fake.StabilityState
 		dot, word, text string // text: a part
 	}{
-		{fake.StabilityNotRun, "gray", "未检测", "间隔 15 秒测三轮，看出口是否变化"},
+		{fake.StabilityNotRun, "gray", "未检测", "每 15 秒一轮，看出口是否变化"},
 		{fake.StabilityInProgress, "", "检测中…", "已完成 2 / 3 轮，每轮间隔 15 秒"},
 		{fake.StabilitySteady, "green", "", "3 轮有效 · 地址未变 · 217–251 ms"},
 		{fake.StabilityChanged, "orange", "", "3 轮有效 · 2 个 IPv4 地址 · 变化 1 次"},
@@ -478,7 +482,7 @@ func TestHistory(t *testing.T) {
 		word  string
 		text  string
 	}{
-		{false, fake.HistoryEmpty, "gray", "未启用", "只在本机记录，可随时清除"},
+		{false, fake.HistoryEmpty, "gray", "未启用", "只记在本机，可随时清除"},
 		{true, fake.HistoryEmpty, "gray", "暂无记录", "每次检测和复测后各记一条"},
 		{true, fake.HistorySteady, "green", "", "22 天内 36 次有效观测 · 地址未变"},
 		{true, fake.HistoryChanged, "orange", "", "22 天内 24 次有效观测 · 3 个 IPv4 地址 · 变化 2 次 · ASN 变化 1 次 · 网络类型变化 1 次"},

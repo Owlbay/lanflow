@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"slices"
 	"strings"
 
 	"lanflow/internal/i18n"
@@ -9,6 +10,11 @@ import (
 )
 
 // ---- 本机泄漏 ----
+
+// leakAsks says whom 本机泄漏 contacts.
+func leakAsks() string {
+	return i18n.T("本机泄漏由本机直接访问 Cloudflare、Google STUN 和公共 DNS（223.5.5.5），对方可能看到本机公网 IP。")
+}
 
 // leakLines are the checks shown, in order. The service's IP 类型 item is
 // left out: the 出口 IP group says the same.
@@ -23,11 +29,12 @@ func leakLines() []row {
 
 func (s state) leakGroup() group {
 	lk := s.leak
-	g := group{id: groupLeak, title: i18n.T("本机泄漏"), hint: i18n.T("查本机，与所选出口无关"), summary: i18n.T("未检测"),
+	name := i18n.T("本机泄漏")
+	g := group{id: groupLeak, title: name, name: name, hint: i18n.T("查本机，与所选出口无关"), about: i18n.T("与所选出口无关"), summary: i18n.T("未检测"),
 		running: lk.Checking, blocked: !s.coreRunning(), checked: len(lk.Items) > 0}
 	// The hosts of the trace over IPv6, STUN (netx.STUNServers) and the DNS
 	// comparison (leakPublicDNS in package app).
-	g.asks = i18n.T("由本机直接访问 Cloudflare、Google STUN 和公共 DNS（223.5.5.5），对方可能看到本机公网 IP")
+	g.asks = strings.TrimSpace(leakAsks())
 	if lk.Error != "" {
 		g.hint, g.failed = lk.Error, true
 	}
@@ -38,16 +45,16 @@ func (s state) leakGroup() group {
 	for _, it := range lk.Items {
 		items[it.Name] = it
 	}
-	ok, attention := 0, 0
 	for _, r := range leakLines() {
 		it, has := items[r.id]
 		r.domain = r.id == model.LeakItemDNSCmp
 		switch {
 		case lk.Checking:
-			r.dot, r.word = "", i18n.T("检测中…")
+			r = waitingRow(r.id, r.name, r.text)
+			r.domain = r.id == model.LeakItemDNSCmp
 		case has:
 			r.dot, r.word = leakState(it.Status)
-			r.text, r.hint = it.Summary, false
+			r.text, r.hint, r.quiet = it.Summary, false, it.Status == model.LeakOK || it.Status == model.LeakWarn
 			for _, d := range it.Rows {
 				r.detail = append(r.detail, kv{k: d.Label, v: d.Value})
 			}
@@ -56,16 +63,10 @@ func (s state) leakGroup() group {
 			}
 			if key := leakFix(it, s.st.TUN); key != "" {
 				place := env.SettingsPlace(key)
-				r.fix = &link{text: i18n.Tf("前往%s", place), label: i18n.Tf("%s：前往%s", r.name, place), page: env.Settings, arg: key}
-			}
-			switch it.Status {
-			case model.LeakOK:
-				ok++
-			case model.LeakWarn, model.LeakFail:
-				attention++
+				r.fix = &link{text: i18n.Tf("前往%s", place), short: leakFixShort(key), label: i18n.Tf("%s：前往%s", r.name, place), page: env.Settings, arg: key}
 			}
 			if !s.coreRunning() { // it was so while the core ran
-				r.dot, r.word, r.hint = "gray", i18n.Tf("上次：%s", r.word), true
+				r.dot, r.word, r.hint, r.quiet = "gray", i18n.Tf("上次：%s", r.word), true, false
 			}
 		}
 		r.id = "leak:" + r.id
@@ -73,26 +74,53 @@ func (s state) leakGroup() group {
 	}
 	switch {
 	case !s.coreRunning():
-		g.summary = i18n.T("需要内核运行")
+		g.about, g.summary = "", i18n.T("需要内核运行")
 		if g.checked && !lk.Checking && !lk.CheckedAt.IsZero() {
-			g.summary += " · " + i18n.Tf("上次检查于 %s", env.FmtDateTime(lk.CheckedAt))
+			g.summary += " · " + i18n.Tf("上次检查于 %s", clock(lk.CheckedAt))
 		}
 	case lk.Checking:
 		g.summary = ""
-	case g.checked:
-		var parts []string
-		if ok > 0 {
-			parts = append(parts, i18n.Tf("%d 项正常", ok))
-		}
-		if attention > 0 {
-			parts = append(parts, i18n.Tf("%d 项需注意", attention))
-		}
-		if !lk.CheckedAt.IsZero() {
-			parts = append(parts, lk.CheckedAt.Format("15:04:05"))
-		}
-		g.summary = strings.Join(parts, " · ")
+	case g.checked: // how many are fine is in the verdict
+		g.summary = join(unconfirmed(s.leakTally().open), clock(lk.CheckedAt))
 	}
 	return g
+}
+
+// unconfirmed says that n lines came to no conclusion, "" for none.
+func unconfirmed(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return i18n.Tf("%d 项未确认", n)
+}
+
+// leakTally counts the checks shown by what they found.
+type leakTally struct{ ok, warn, fail, open int }
+
+func (s state) leakTally() (n leakTally) {
+	shown := leakLines()
+	for _, it := range s.leak.Items {
+		switch {
+		case !slices.ContainsFunc(shown, func(r row) bool { return r.id == it.Name }):
+		case it.Status == model.LeakOK:
+			n.ok++
+		case it.Status == model.LeakWarn:
+			n.warn++
+		case it.Status == model.LeakFail:
+			n.fail++
+		default:
+			n.open++
+		}
+	}
+	return n
+}
+
+// leakFixShort is the link to the Settings tab key in a line of the page.
+func leakFixShort(key string) string {
+	if key == "tun" {
+		return i18n.T("TUN 设置")
+	}
+	return i18n.T("高级设置")
 }
 
 // leakFix is the Settings tab (settings tabKeys) where what a leak item

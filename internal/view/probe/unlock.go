@@ -2,7 +2,7 @@ package probe
 
 import (
 	"fmt"
-	"strings"
+	"slices"
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
@@ -17,7 +17,7 @@ func unlockLines() []row {
 		serviceLine("ChatGPT", i18n.T("所在地区能否使用")),
 		serviceLine("Claude", i18n.T("所在地区能否使用")),
 		serviceLine("Gemini", i18n.T("所在地区能否使用")),
-		serviceLine("Netflix", i18n.T("能看全部影片还是仅自制剧")),
+		serviceLine("Netflix", i18n.T("能看授权片还是只有自制剧")),
 		serviceLine("YouTube Premium", i18n.T("所在地区是否提供 Premium")),
 		serviceLine("Disney+", i18n.T("所在地区是否开通")),
 		serviceLine("TikTok", i18n.T("能否访问，判定为哪个地区")),
@@ -62,6 +62,7 @@ func (s state) unlockGroup() group {
 	}
 	if elsewhere > 0 && !g.failed {
 		g.hint = i18n.Tn(elsewhere, "%d 项的判定地区与出口地区不同", elsewhere)
+		g.summary = join(g.summary, g.hint)
 	}
 	return g
 }
@@ -70,20 +71,22 @@ func (s state) unlockGroup() group {
 func (s state) reachGroup() group {
 	if !s.set.MoreServices {
 		name := i18n.T("更多服务")
-		return group{id: groupReach, title: name, hint: i18n.T("只看能否连上 GitHub、npm、Docker Hub 等 8 项服务"), summary: i18n.T("未启用"), off: true,
+		about := i18n.T("只看能否连上 GitHub、npm、Docker Hub 等 8 项服务")
+		return group{id: groupReach, title: name, name: name, hint: about, about: about, summary: i18n.T("未启用"), off: true,
 			act: turnOn(name, func(set *model.ProbeSettings) { set.MoreServices = true })}
 	}
 	g := s.services(groupReach, i18n.T("更多服务"), s.reach, s.hasReach, reachLines())
 	if !g.failed {
 		g.hint = i18n.T("只看能否连上")
+		g.about = g.hint
 	}
 	return g
 }
 
 // services is the group of the services in rep, or of lines as long as
 // there is no report.
-func (s state) services(id, title string, rep model.UnlockReport, has bool, lines []row) group {
-	g := group{id: id, title: title + " · " + targetLabel(s.target), summary: i18n.T("未检测"),
+func (s state) services(id, name string, rep model.UnlockReport, has bool, lines []row) group {
+	g := group{id: id, title: name + " · " + targetLabel(s.target), name: name, summary: i18n.T("未检测"),
 		running: rep.Running, blocked: !s.reachable(), checked: has && (rep.Done > 0 || !rep.Running)}
 	if !rep.CheckedAt.IsZero() {
 		g.at = rep.CheckedAt.Format(reportTime)
@@ -102,7 +105,6 @@ func (s state) services(id, title string, rep model.UnlockReport, has bool, line
 		g.checked = g.checked && !g.failed
 		return g
 	}
-	usable, unknown := 0, 0
 	for _, res := range rep.Results {
 		// The checks' names are the app's own: most are brand names, the
 		// others have an English entry.
@@ -111,43 +113,56 @@ func (s state) services(id, title string, rep model.UnlockReport, has bool, line
 			r.region = countryText(res.Region)
 		}
 		r.dot, r.word = unlockState(res.Status)
-		if res.Note != r.word { // Netflix's 仅自制剧 is both
+		if res.Note != r.word { // the note may say no more than the verdict
 			r.text = res.Note
 		}
-		switch res.Status {
-		case model.UnlockYes, model.UnlockReachable:
-			usable++
-		case model.UnlockError, model.UnlockPending:
-			unknown++
+		if r.why = r.text; r.why == "" {
+			r.why = unlockWhy(res.Status)
 		}
 		g.rows = append(g.rows, r)
 	}
-	if rep.Running {
+	n := tally(rep)
+	switch {
+	case rep.Running:
 		g.summary = fmt.Sprintf("%d / %d", rep.Done, len(rep.Results))
-		return g
-	}
-	// What was not measured is no 不可用.
-	if unknown == len(rep.Results) {
+	case n.open == n.all: // what was not measured is no 不可用
 		g.summary = i18n.T("未测到")
-		return g
+	default:
+		g.summary = i18n.Tf("%d / %d 可用", n.usable, n.all)
+		if id == groupReach {
+			g.summary = i18n.Tf("%d / %d 可达", n.usable, n.all)
+		}
+		g.summary = join(g.summary, unconfirmed(n.open), clock(rep.CheckedAt))
 	}
-	parts := []string{i18n.Tf("%d / %d 可用", usable, len(rep.Results))}
-	if id == groupReach {
-		parts[0] = i18n.Tf("%d / %d 可达", usable, len(rep.Results))
-	}
-	if unknown > 0 {
-		parts = append(parts, i18n.Tf("%d 项未测到", unknown))
-	}
-	if !rep.CheckedAt.IsZero() {
-		parts = append(parts, rep.CheckedAt.Format("15:04:05"))
-	}
-	g.summary = strings.Join(parts, " · ")
 	return g
 }
 
-// unlockState is the dot and the word of a service's verdict.
+// serviceTally counts verdicts. open are those without one, which are
+// neither 可用 nor 不可用.
+type serviceTally struct{ all, usable, partial, no, open int }
+
+func tally(rep model.UnlockReport) serviceTally {
+	n := serviceTally{all: len(rep.Results)}
+	for _, res := range rep.Results {
+		switch res.Status {
+		case model.UnlockYes, model.UnlockReachable:
+			n.usable++
+		case model.UnlockPartial:
+			n.partial++
+		case model.UnlockNo:
+			n.no++
+		default:
+			n.open++
+		}
+	}
+	return n
+}
+
+// unlockState is the mark and the word of a service's verdict.
 func unlockState(status string) (dot, word string) {
 	switch status {
+	case model.UnlockPending:
+		return "", i18n.T("检测中…")
 	case model.UnlockYes:
 		return "green", i18n.T("可用")
 	case model.UnlockReachable:
@@ -155,11 +170,62 @@ func unlockState(status string) (dot, word string) {
 	case model.UnlockNo:
 		return "red", i18n.T("不可用")
 	case model.UnlockPartial:
-		return "orange", i18n.T("仅自制剧")
+		return "orange", i18n.T("部分可用")
 	case model.UnlockChallenge:
 		return "orange", i18n.T("需要验证")
+	case model.UnlockLimited:
+		return "gray", i18n.T("限流")
 	case model.UnlockError:
 		return "gray", i18n.T("失败")
 	}
-	return "", i18n.T("检测中…")
+	return "gray", i18n.T("无法判断")
+}
+
+// unlockWhy is the reason of a verdict that came without one, "" for those
+// that need none.
+func unlockWhy(status string) string {
+	switch status {
+	case model.UnlockPending, model.UnlockYes, model.UnlockReachable:
+		return ""
+	case model.UnlockNo, model.UnlockPartial:
+		return i18n.T("服务没有说明原因")
+	case model.UnlockChallenge:
+		return i18n.T("要先通过人机验证")
+	case model.UnlockLimited:
+		return i18n.T("访问过于频繁，被服务暂时限制")
+	case model.UnlockError:
+		return i18n.T("没有收到可用的回应")
+	}
+	return i18n.T("回应里没有能下结论的内容")
+}
+
+// reason is why the services named are not 可用.
+type reason struct {
+	names []string
+	why   string
+}
+
+// who names the services; all is how many the group has.
+func (r reason) who(all int) string {
+	if len(r.names) == all && all > 1 {
+		return i18n.Tf("全部 %d 项服务", all)
+	}
+	return list(r.names)
+}
+
+// reasons are those of the services in rows that are not fine, in order; the
+// services with the same one share it.
+func reasons(rows []row) (out []reason) {
+	for _, r := range rows {
+		if !r.service || r.hint || r.dot == "" || r.dot == "green" {
+			continue
+		}
+		at := slices.IndexFunc(out, func(o reason) bool { return o.why == r.why })
+		if at < 0 {
+			out = append(out, reason{why: r.why})
+			at = len(out) - 1
+		}
+		out[at].names = append(out[at].names, r.name)
+	}
+	return out
 }

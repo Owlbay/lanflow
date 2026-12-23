@@ -121,9 +121,10 @@ var phoneSnapshots = []snapshot{
 			t.Fatal(err)
 		}
 	}},
-	{name: "probe", page: env.Probe}, // 未检测
+	{name: "probe", page: env.Probe, prep: showProbe(fake.ProbeNotRun)}, // 未检测
 	{name: "probe-running", page: env.Probe, prep: showProbe(fake.ProbeInProgress)},
 	{name: "probe-one", page: env.Probe, prep: showProbe(fake.ProbeOneAddress)},
+	{name: "probe-mixed-scrolled", page: env.Probe, prep: showProbe(fake.ProbeMixed, "", "")},
 	{name: "probe-one-scrolled", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "")},
 	{name: "probe-one-end", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "", "", "", "")},
 	{name: "probe-one-open", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "DNS 对比")},
@@ -233,6 +234,7 @@ func TestPhoneSnapshots(t *testing.T) {
 		t.Skip("set LANFLOW_SNAP_DIR to write snapshots")
 	}
 	only := os.Getenv("LANFLOW_SNAP_ONLY")
+	snapLang(t)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

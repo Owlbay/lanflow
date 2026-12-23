@@ -91,10 +91,10 @@ func fakeUnlock(cc string) []model.UnlockResult {
 	}
 	out := []model.UnlockResult{
 		yes("ChatGPT", cc), yes("Claude", cc), yes("Gemini", cc),
-		{Service: "Netflix", Status: model.UnlockPartial, Region: cc, Note: i18n.T("仅自制剧"), Millis: 640},
+		{Service: "Netflix", Status: model.UnlockPartial, Region: cc, Note: i18n.T("只能看到自制剧"), Millis: 640},
 		yes("YouTube Premium", cc),
 		yes("Disney+", cc), yes("TikTok", cc), yes("Spotify", cc),
-		yes("Google 搜索", ""), {Service: "Bing", Status: model.UnlockYes, Region: cc, Note: i18n.T("国际版"), Millis: 120},
+		{Service: "Google 搜索", Status: model.UnlockReachable, Millis: 367}, {Service: "Bing", Status: model.UnlockYes, Region: cc, Note: i18n.T("国际版"), Millis: 120},
 	}
 	if cc == "CN" {
 		for i := range out {

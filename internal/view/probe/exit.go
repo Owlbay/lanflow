@@ -67,14 +67,16 @@ func exitRow(id string) (name, what string) {
 
 func (s state) exitGroup() group {
 	rep := s.ip
-	g := group{id: groupExit, title: i18n.T("出口 IP") + " · " + targetLabel(s.target), summary: i18n.T("未检测"),
+	name := i18n.T("出口 IP")
+	g := group{id: groupExit, title: name + " · " + targetLabel(s.target), name: name, summary: i18n.T("未检测"),
 		running: rep.Running, blocked: !s.reachable(), checked: s.hasIP && (len(rep.Addresses) > 0 || !rep.Running)}
 	if !rep.CheckedAt.IsZero() {
 		g.at = rep.CheckedAt.Format(reportTime)
 	}
 	x := exit{rep: rep, set: s.set, lists: s.lists}
 	if s.hasIP {
-		g.rows, g.summary = x.rows(), x.summary()
+		g.rows = x.rows()
+		g.summary = x.summary(g.rows)
 	} else {
 		for _, id := range exitRows {
 			g.rows = append(g.rows, x.blank(id, func(id, name, what string) row {
@@ -156,6 +158,7 @@ func (x exit) off(id string) (row, bool) {
 		return row{}, false
 	case on:
 		r := idleRow(id, name, i18n.T("已启用，下次检测时生效"))
+		r.unrun = true
 		r.notes = []string{i18n.T("检测开始时还没有启用，所以没有结果；重新检测后才会访问它的来源。")}
 		return r, true
 	}
@@ -192,24 +195,23 @@ func (x exit) main() []model.SourceFact {
 	return out
 }
 
-func (x exit) summary() string {
-	var parts []string
+// summary is how much of the evidence was found, how many of rows came to no
+// conclusion, and when.
+func (x exit) summary(rows []row) string {
+	out := ""
 	if x.rep.Planned > 0 {
-		parts = append(parts, i18n.Tf("证据 %d / %d", x.rep.Valid, x.rep.Planned))
+		out = i18n.Tf("证据 %d / %d", x.rep.Valid, x.rep.Planned)
 	}
-	if facts := x.main(); len(facts) > 0 {
-		n := 0
-		for _, f := range facts {
-			if f.Status == model.SourceOK {
-				n++
-			}
+	if x.rep.Running {
+		return out
+	}
+	open := 0
+	for _, r := range rows { // what is or was off was not asked
+		if r.dot == "gray" && !r.unrun && r.act == nil && r.id != rowLast {
+			open++
 		}
-		parts = append(parts, i18n.Tf("%d / %d 个来源", n, len(facts)))
 	}
-	if !x.rep.Running && !x.rep.CheckedAt.IsZero() {
-		parts = append(parts, x.rep.CheckedAt.Format("15:04:05"))
-	}
-	return strings.Join(parts, " · ")
+	return join(out, unconfirmed(open), clock(x.rep.CheckedAt))
 }
 
 func (x exit) rows() []row {
@@ -289,7 +291,11 @@ func (x exit) withoutAddress() []row {
 		l.notes = []string{i18n.T("这是缓存的地址，归属只来自本地库，不代表出口现在的情况。")}
 		out = append(out, l)
 	}
-	return append(out, rest(func(id, name, _ string) row { return unknownRow(id, name, i18n.T("本轮没有取得出口地址")) })...)
+	return append(out, rest(func(id, name, _ string) row {
+		r := unknownRow(id, name, i18n.T("本轮没有取得出口地址"))
+		r.brief = i18n.T("没有地址，无法判断") // why is said once, in the first line
+		return r
+	})...)
 }
 
 // several is the remark that sites see different addresses, when there is
@@ -484,6 +490,30 @@ func (x exit) countries(a model.ExitAddress) (out []kv) {
 	return out
 }
 
+// oddOne says which source disagrees with all the others, "" when it is not
+// one against several.
+func oddOne(said []kv) string {
+	by := map[string][]string{}
+	for _, e := range said {
+		by[e.v] = append(by[e.v], e.k)
+	}
+	if len(by) != 2 || len(said) < 3 {
+		return ""
+	}
+	odd, rest := "", ""
+	for cc, who := range by {
+		if len(who) == 1 {
+			odd = cc
+		} else {
+			rest = cc
+		}
+	}
+	if odd == "" || rest == "" {
+		return ""
+	}
+	return i18n.Tf("%s 判定为%s，其余 %d 个来源为%s", by[odd][0], countryText(odd), len(by[rest]), countryText(rest))
+}
+
 func (x exit) region(a model.ExitAddress) row {
 	name, what := exitRow(rowRegion)
 	said := x.countries(a)
@@ -500,7 +530,7 @@ func (x exit) region(a model.ExitAddress) row {
 		for _, e := range said {
 			parts = append(parts, e.k+" "+countryText(e.v))
 		}
-		r.text = strings.Join(parts, " · ")
+		r.text, r.brief = strings.Join(parts, " · "), oddOne(said)
 	default:
 		if x.pending(model.SourceIPQuery, model.SourceIPPure) {
 			return waitingRow(rowRegion, name, what)
@@ -537,6 +567,19 @@ func riskLinks() []link {
 	return []link{{text: i18n.T("在浏览器中检查 IP 纯净度"), url: ippureURL}}
 }
 
+// riskSources are the sources of scores and marks, in display order.
+var riskSources = []string{model.SourceIPPure, model.SourceIPQuery}
+
+// riskMarks are what f marks its address as.
+func riskMarks(f model.SourceFact) (out []string) {
+	for _, m := range []flag{{"VPN", f.VPN}, {i18n.T("代理|标记"), f.Proxy}, {"Tor", f.Tor}} {
+		if m.value != nil && *m.value {
+			out = append(out, m.name)
+		}
+	}
+	return out
+}
+
 // risk is what the risk sources that saw a said, each for itself: the
 // scales differ, so no score is made of them. alone: a is the only
 // address, so what became of the other sources belongs here too.
@@ -545,7 +588,7 @@ func (x exit) risk(a model.ExitAddress, alone bool) row {
 	r := row{id: rowRisk, name: name, links: riskLinks()}
 	top, marked, waiting := -1, false, false
 	var parts []string
-	for _, s := range []string{model.SourceIPPure, model.SourceIPQuery} {
+	for _, s := range riskSources {
 		f, ok := x.fact(s)
 		if !ok {
 			continue
@@ -572,13 +615,7 @@ func (x exit) risk(a model.ExitAddress, alone bool) row {
 			top = max(top, *f.Score)
 		}
 		parts = append(parts, s+" "+score)
-		var marks []string
-		for _, m := range []flag{{"VPN", f.VPN}, {i18n.T("代理|标记"), f.Proxy}, {"Tor", f.Tor}} {
-			if m.value != nil && *m.value {
-				marks = append(marks, m.name)
-			}
-		}
-		if len(marks) > 0 {
+		if marks := riskMarks(f); len(marks) > 0 {
 			marked = true
 			parts = append(parts, i18n.Tf("%s 标记为 %s", s, list(marks)))
 		}

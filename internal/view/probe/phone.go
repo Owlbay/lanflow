@@ -2,7 +2,6 @@ package probe
 
 import (
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -12,8 +11,9 @@ import (
 )
 
 // The 检测 page on a phone (docs/phone-ui.md): the exit (a row that pushes
-// the list of exits), the one button the screen's width, and the same
-// groups and lines as on the desktop, all scrolling. The report's actions
+// the list of exits), the one button the screen's width, the verdict and the
+// same groups and lines as on the desktop, all scrolling. Nothing is said in
+// a tooltip only. The report's actions
 // and 检测设置, which is pushed too, are in the top bar's ⋯ (PhoneActions).
 
 // PhoneActions are the top bar's: ⋯ with the report's, disabled until there
@@ -93,8 +93,13 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, s state) {
 			if phonePrimary(c, label, disabled).Clicked() {
 				run()
 			}
+			p.phoneVerdict(c, t, s.verdict())
+			by := map[string]group{}
 			for _, g := range s.groups() {
-				p.phoneDrawGroup(c, t, s, g)
+				by[g.id] = g
+			}
+			for _, id := range []string{groupExit, groupLeak, groupUnlock, groupReach, groupMore} {
+				p.phoneDrawGroup(c, t, s, by[id])
 			}
 			ui.Text(c, s.footnote()).FontSize(12).TextColor(t.TextMuted).PaddingX(4)
 		})
@@ -114,6 +119,24 @@ func phoneGroup(c *ui.Context, t *ui.Theme, label string, rows func()) {
 	col.Children(rows)
 }
 
+// phoneVerdict is the verdict: what the exit is over the figures, two by two.
+func (p *Page) phoneVerdict(c *ui.Context, t *ui.Theme, v verdict) {
+	line := t.Border
+	if env.Material() {
+		line = env.MaterialDividerColor(t)
+	}
+	phoneGroup(c, t, i18n.T("结论"), func() {
+		ui.Column(c).FillWidth().MinWidth(0).Padding(14).Gap(6).Children(func() { p.drawIdentity(c, t, v) })
+		for cells := range slices.Chunk(v.cells, 2) {
+			ui.Row(c.Key(cells[0].name)).FillWidth().AlignItems(ui.Stretch).Dividers(0.5, line).Children(func() {
+				for _, l := range cells {
+					ui.Column(c.Key(l.name)).Grow(1).Shrink(1).Basis(0).MinWidth(0).Padding(10, 14).Children(func() { drawCell(c, t, l, 0) })
+				}
+			})
+		}
+	})
+}
+
 // phonePrimary is the page's one button, the screen's width.
 func phonePrimary(c *ui.Context, label string, disabled bool) ui.Element {
 	if env.Material() {
@@ -128,15 +151,12 @@ func (p *Page) phoneDrawGroup(c *ui.Context, t *ui.Theme, s state, g group) {
 	ui.Column(c.Key(g.id)).FillWidth().MinWidth(0).Shrink(0).Gap(6).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).PaddingStart(4).Children(func() {
 			ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-				ui.Text(c, g.title).FontSize(15).FontWeight(600).SingleLine().MinWidth(0)
-				if g.hint != "" {
-					hint := ui.Text(c, g.aside()).FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, g.name).FontSize(15).FontWeight(600).SingleLine().MinWidth(0)
+				if text := g.aside(); text != "" {
+					aside := ui.Text(c, text).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 					if g.failed {
-						hint.TextColor(env.StatusText(t, t.Danger))
+						aside.TextColor(env.StatusText(t, t.Danger))
 					}
-				}
-				if g.summary != "" {
-					ui.Text(c, g.summary).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 				}
 			})
 			if g.act != nil {
@@ -159,6 +179,10 @@ func (p *Page) phoneDrawGroup(c *ui.Context, t *ui.Theme, s state, g group) {
 			return
 		}
 		phoneGroup(c, t, g.title, func() {
+			if g.id == groupUnlock || g.id == groupReach {
+				p.phoneTiles(c, t, g)
+				return
+			}
 			for _, r := range g.rows {
 				p.phoneRow(c, t, r)
 			}
@@ -166,12 +190,44 @@ func (p *Page) phoneDrawGroup(c *ui.Context, t *ui.Theme, s state, g group) {
 	})
 }
 
+// phoneTiles are the services, two in a row, and under them why those that
+// are not fine are not, and what else is said of those that are.
+func (p *Page) phoneTiles(c *ui.Context, t *ui.Theme, g group) {
+	line := t.Border
+	if env.Material() {
+		line = env.MaterialDividerColor(t)
+	}
+	p.drawTileRows(c, g.rows, 2, 0.5, line, func(r row) {
+		ui.Row(c.Key(r.id)).Grow(1).Shrink(1).Basis(0).MinWidth(0).MinHeight(56).Padding(8, 10).Gap(6).AlignItems(ui.Center).
+			Role(ui.RoleGroup).Label(r.label()).Children(func() {
+			p.e.Kit.Mark(c, r.dot)
+			ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+				ui.Text(c, r.name).FontSize(14).FontWeight(500)
+				ui.Text(c, r.tileText()).FontSize(12).TextColor(r.tileColor(t))
+			})
+		})
+	})
+	why := reasons(g.rows)
+	for _, r := range g.rows {
+		if r.dot == "green" && r.text != "" && !r.noteShort() {
+			why = append(why, reason{names: []string{r.name}, why: r.text})
+		}
+	}
+	if len(why) > 0 {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(6).Padding(10, 14).Children(func() {
+			for _, w := range why {
+				drawReason(c, t, w, len(g.rows))
+			}
+		})
+	}
+}
+
 // phoneRow is a line on a phone: the name and state over the conclusion,
 // the details opening under them, and a row to the fix when there is one.
 func (p *Page) phoneRow(c *ui.Context, t *ui.Theme, r row) {
 	line := func() {
 		if !r.block {
-			p.drawState(c, r)
+			p.e.Kit.Mark(c, r.dot)
 		}
 		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
@@ -181,15 +237,12 @@ func (p *Page) phoneRow(c *ui.Context, t *ui.Theme, r row) {
 					return
 				}
 				name.SingleLine()
-				if r.service && !r.hint {
-					ui.Spacer(c)
-				}
-				if r.word != "" {
+				if r.word != "" && !r.quiet {
 					ui.Text(c, r.word).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
 				}
 			})
-			if text := phoneText(r); text != "" {
-				ui.Text(c, text).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").MaxLines(3)
+			if r.text != "" && !(r.opens() && *p.opened(r.id)) { // the details begin with it
+				ui.Text(c, r.text).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").MaxLines(3)
 			}
 		})
 	}
@@ -258,7 +311,7 @@ func (p *Page) phoneDetail(c *ui.Context, t *ui.Theme, r row, line func()) {
 		ui.Box(c).TextColor(t.TextMuted.Alpha(0.7)).Shrink(0).Children(func() { p.e.Kit.Icon(c, "chevron", 13) }).Rotate(90 * parts.Progress())
 	})
 	parts.Panel(func() {
-		ui.Column(c).Gap(8).FillWidth().MinWidth(0).Padding(0, 14, 12, 34).Children(func() {
+		ui.Column(c).Gap(8).FillWidth().MinWidth(0).Padding(0, 14, 12, 40).Children(func() {
 			drawConclusion(c, r)
 			if r.domain {
 				p.phoneDomain(c, t)
@@ -271,24 +324,6 @@ func (p *Page) phoneDetail(c *ui.Context, t *ui.Theme, r row, line func()) {
 			}
 		}
 	})
-}
-
-// phoneText is the second line of a row: a service's columns in one.
-func phoneText(r row) string {
-	if !r.service || r.hint {
-		return r.text
-	}
-	var parts []string
-	if r.region != "—" && r.region != "" {
-		parts = append(parts, r.region)
-	}
-	if r.millis > 0 {
-		parts = append(parts, millis(r.millis))
-	}
-	if r.text != "" {
-		parts = append(parts, r.text)
-	}
-	return strings.Join(parts, " · ")
 }
 
 // phoneDomain is the field for the domain DNS 对比 adds.

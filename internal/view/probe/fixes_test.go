@@ -85,7 +85,7 @@ func TestKeepsExitWhileRunning(t *testing.T) {
 	api.ShowProbe(node, fake.ProbeOneAddress)
 	tt.Frame()
 	want(t, tt, "重新检测", "出口 IP · "+node, "Cloudflare、IPQuery、IPPure 均已返回")
-	click(t, tt, "复制报告")
+	choose(t, tt, "复制报告")
 	if !strings.Contains(tt.Clipboard(), "IPPure 42 / 100") {
 		t.Errorf("the report copied is not of the exit shown:\n%s", tt.Clipboard())
 	}
@@ -131,7 +131,7 @@ func TestHiddenRaceRun(t *testing.T) {
 
 // What was not measured is not counted as unavailable.
 func TestUnlockSummary(t *testing.T) {
-	at := time.Date(2026, 12, 23, 15, 9, 41, 0, time.Local)
+	at := time.Date(2025, 12, 23, 15, 9, 41, 0, time.Local) // with the date, for it is not today
 	report := func(status ...string) state {
 		rep := model.UnlockReport{CheckedAt: at, Done: len(status)}
 		for _, s := range status {
@@ -144,9 +144,9 @@ func TestUnlockSummary(t *testing.T) {
 		s    state
 		want string
 	}{
-		{report(yes, no, model.UnlockPartial), "1 / 3 可用 · 15:09:41"},
-		{report(yes, no, bad, bad), "1 / 4 可用 · 2 项未测到 · 15:09:41"},
-		{report(no, bad), "0 / 2 可用 · 1 项未测到 · 15:09:41"},
+		{report(yes, no, model.UnlockPartial), "1 / 3 可用 · 2025-12-23 15:09"},
+		{report(yes, no, bad, bad), "1 / 4 可用 · 2 项未确认 · 2025-12-23 15:09"},
+		{report(no, bad), "0 / 2 可用 · 1 项未确认 · 2025-12-23 15:09"},
 		{report(bad, bad, bad), "未测到"},
 	} {
 		if got := c.s.unlockGroup().summary; got != c.want {
@@ -161,7 +161,7 @@ func TestUnlockSummary(t *testing.T) {
 	api.ShowProbe(node, fake.ProbeInProgress)
 	tt.Frame()
 	click(t, tt, "停止")
-	if !slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.HasPrefix(s, "3 / 10 可用 · 6 项未测到 · ") }) {
+	if !slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.HasPrefix(s, "3 / 10 可用 · 6 项未确认 · ") }) {
 		t.Errorf("%q", tt.Texts())
 	}
 }
@@ -396,8 +396,9 @@ func TestKeepsExitWithoutNodes(t *testing.T) {
 	}
 }
 
-// The column of the names is as wide as the widest of them in the font at
-// hand, the same for every line, and a service's name has a tooltip.
+// The column of the names in 出口 IP is as wide as the widest of them in the
+// font at hand, the same for every line; a service's name is in its tooltip,
+// too, for it has a fifth of the window.
 func TestNamesWhole(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
@@ -415,22 +416,23 @@ func TestNamesWhole(t *testing.T) {
 			th := *c.Theme()
 			th.Font = "monospace" // wider than the system's font everywhere
 			c.SetTheme(&th)
-			for _, g := range p.read().groups() {
-				for _, r := range g.rows {
-					w, _ := c.MeasureText(0, ui.Span{Text: r.name, Size: 13, Weight: 500})
-					need[r.name] = w
-				}
+			for _, r := range p.read().exitGroup().rows {
+				need[r.name], _ = c.MeasureText(0, ui.Span{Text: r.name, Size: 12})
 			}
 			p.View(c)
 		}, 1000-200, 2400)
 		api.ShowProbe(node, fake.ProbeOneAddress)
 		tt.Frame()
-		if len(need) != 4+9+10+8+2 {
+		if len(need) != 9 {
 			t.Fatalf("%s: %d names", lang, len(need))
 		}
+		card, _ := tt.AccessByRole(ui.RoleGroup, i18n.T("出口 IP")+" · "+node)
 		var column float32
 		for name, w := range need {
 			r, ok := tt.Find(name)
+			if ok && r.Y < card.Bounds.Y && name == i18n.T("连接耗时") {
+				continue // the verdict's
+			}
 			if !ok || r.W < w-0.5 {
 				t.Errorf("%s: %q is cut: %v %v wide, needs %v", lang, name, ok, r.W, w)
 			}
@@ -441,8 +443,12 @@ func TestNamesWhole(t *testing.T) {
 				t.Errorf("%s: %q is %v wide, others %v", lang, name, r.W, column)
 			}
 		}
-		if a, ok := tt.Access("YouTube Premium"); !ok || a.Description != "YouTube Premium" {
-			t.Errorf("%s: no tooltip: %v %+v", lang, ok, a)
+		for _, g := range []group{p.read().unlockGroup(), p.read().reachGroup()} {
+			for _, r := range g.rows {
+				if a, ok := tt.AccessByRole(ui.RoleGroup, r.label()); !ok || !strings.HasPrefix(a.Description, r.name) {
+					t.Errorf("%s: %s has no tooltip: %v %+v", lang, r.id, ok, a)
+				}
+			}
 		}
 	}
 }

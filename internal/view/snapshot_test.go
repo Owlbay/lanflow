@@ -110,22 +110,20 @@ var snapshots = []snapshot{
 			t.Fatal(err)
 		}
 	}},
-	{name: "probe", page: env.Probe}, // 未检测
+	{name: "probe", page: env.Probe, prep: showProbe(fake.ProbeNotRun)}, // 未检测
 	{name: "probe-running", page: env.Probe, prep: showProbe(fake.ProbeInProgress)},
 	{name: "probe-one", page: env.Probe, prep: showProbe(fake.ProbeOneAddress)},
 	{name: "probe-one-end", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "", "")},
+	{name: "probe-mixed", page: env.Probe, prep: showProbe(fake.ProbeMixed)},
+	{name: "probe-mixed-end", page: env.Probe, prep: showProbe(fake.ProbeMixed, "", "")},
 	{name: "probe-one-open", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "DNS 对比", "网络类型", "风险")},
 	{name: "probe-one-open-more", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "数据来源", "登记与路由", "")},
 	{name: "probe-two", page: env.Probe, prep: showProbe(fake.ProbeTwoAddresses)},
 	{name: "probe-two-end", page: env.Probe, prep: showProbe(fake.ProbeTwoAddresses, "")},
 	{name: "probe-failed", page: env.Probe, prep: showProbe(fake.ProbeSourcesFailed)},
 	{name: "probe-one-stopped", page: env.Probe, prep: probeThenStop("WebRTC")},
+	{name: "probe-stopped", page: env.Probe, prep: stopCore},
 	{name: "probe-missing", page: env.Probe, prep: missingNode},
-	{name: "probe-export", page: env.Probe, prep: func(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
-		api.ShowProbe("东京 03", fake.ProbeOneAddress)
-		tt.Frame()
-		click(t, tt, i18n.T("导出报告"))
-	}},
 	{name: "settings-general", page: env.Settings, arg: "general"},
 	{name: "settings-proxy", page: env.Settings, arg: "proxy"},
 	{name: "settings-dns", page: env.Settings, arg: "dns"},
@@ -345,11 +343,25 @@ func clickSwitch(t *testing.T, tt *ui.Tester, label string) {
 	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
 }
 
-// showProbe shows 检测 with the results of state for the main group's node
-// and opens the lines named; each "" among them scrolls the list a screen
+// allChecks has everything of 检测设置 on.
+var allChecks = model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true, NetworkLists: true, AppleRelay: true, SpamhausDROP: true, MoreServices: true, History: true}
+
+// setChecks sets what 检测 is to check, in place of the defaults.
+func setChecks(t *testing.T, api *fake.Fake, checks model.ProbeSettings) {
+	t.Helper()
+	set := api.Settings()
+	set.Language, set.Probe = i18n.Lang(), checks // saving applies the language
+	if err := api.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// showProbe shows 检测, all of it on, with the results of state for the main
+// group's node and opens the lines named; each "" among them scrolls the list a screen
 // on.
 func showProbe(state fake.ProbeSample, lines ...string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
 	return func(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+		setChecks(t, api, allChecks)
 		api.ShowProbe("东京 03", state)
 		tt.Frame()
 		openLines(t, tt, lines...)
@@ -501,12 +513,21 @@ func aggregatePrep(clicks ...string) func(*testing.T, *fake.Fake, *Shell, *ui.Te
 // frames as PNG files to the directory in LANFLOW_SNAP_DIR (a review aid
 // for layout work; skipped otherwise). LANFLOW_SNAP_ONLY limits the run
 // to snapshots whose name contains it.
+// snapLang has the snapshots in the language of LANFLOW_SNAP_LANG ("en").
+func snapLang(t *testing.T) {
+	if lang := os.Getenv("LANFLOW_SNAP_LANG"); lang != "" {
+		i18n.SetLang(lang)
+		t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	}
+}
+
 func TestSnapshots(t *testing.T) {
 	dir := os.Getenv("LANFLOW_SNAP_DIR")
 	if dir == "" {
 		t.Skip("set LANFLOW_SNAP_DIR to write snapshots")
 	}
 	only := os.Getenv("LANFLOW_SNAP_ONLY")
+	snapLang(t)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

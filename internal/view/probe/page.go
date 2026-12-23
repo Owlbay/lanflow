@@ -40,16 +40,13 @@ type Page struct {
 	leakDomain string           // optional domain for DNS 对比
 	open       map[string]*bool // the lines whose details are open, by row.id
 
-	exporting bool                                    // the export dialog is open
-	async     func(fn func())                         // runs report export off the UI thread; tests make it synchronous
-	saveFile  func(defaultName string) (string, bool) // opens save dialog for exporting report; tests replace it
+	async    func(fn func())                         // runs report export off the UI thread; tests make it synchronous
+	saveFile func(defaultName string) (string, bool) // opens save dialog for exporting report; tests replace it
 
 	// acting is the line or group (row.id, group.id) whose button has the
 	// keyboard's focus in this frame, acted the one that had it in the
 	// last: see passFocus.
 	acting, acted string
-
-	nameW float32 // the column of the lines' names in this frame: see nameWidth
 
 	settings bool // the dialog 检测设置 is open
 	saving   bool // a change of 检测设置 is being saved
@@ -326,13 +323,11 @@ func (p *Page) View(c *ui.Context) {
 		return
 	}
 	p.acted, p.acting = p.acting, ""
-	groups := s.groups()
-	p.nameW = nameWidth(c, groups)
 	ui.Column(c).Fill().Children(func() {
 		e.Kit.Header(c, i18n.T("检测"), "", func() {
 			ui.Text(c, i18n.T("出口")).FontSize(12).TextColor(t.TextMuted)
 			p.exitSelect(c, s.target)
-			p.reportTools(c, s)
+			p.reportMenu(c, s)
 			name := i18n.T("检测设置")
 			tune := ui.Button(c.Key("settings"), "").PaddingX(0).Width(28).Justify(ui.Center).Label(name).Tooltip(name).Shrink(0)
 			tune.Children(func() { e.Kit.Icon(c, "settings", 14) })
@@ -342,29 +337,23 @@ func (p *Page) View(c *ui.Context) {
 			label, disabled, run := p.primary(s)
 			ui.PrimaryButton(c.Key("run"), label).Disabled(disabled).Shrink(0).OnClick(run)
 		})
-		// Only the list scrolls (docs/design.md §4).
-		ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(0, 24, 16, 24).Gap(8).Children(func() {
-			if !s.reachable() {
-				e.Kit.Banner(c, "warn", s.unreachable(), nil)
-			}
-			ui.Column(c).Shrink(1).MinHeight(0).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Role(ui.RoleGroup).Label(i18n.T("检测结果")).Children(func() {
-				ui.Scroll(c.Key("results")).Shrink(1).MinHeight(0).Children(func() {
-					ui.Column(c).Children(func() {
-						for i, g := range groups {
-							p.drawGroup(c, t, s, g, i == 0)
-						}
-					})
-				})
-			})
-			ui.Row(c).Gap(6).AlignItems(ui.Baseline).Shrink(0).Children(func() {
-				ui.Text(c, s.footnote()).FontSize(11).TextColor(t.TextMuted).Shrink(1).MinWidth(0)
-				if env.LinkText(c, i18n.T("检测设置"), "").FontSize(11).Shrink(0).Clicked() {
-					p.openSettings()
+		// The header stays, all below it scrolls (docs/design.md §4).
+		ui.Scroll(c.Key("results")).Grow(1).Basis(0).MinHeight(0).Children(func() {
+			ui.Column(c).Padding(0, 24, 16, 24).Gap(8).Role(ui.RoleGroup).Label(i18n.T("检测结果")).Children(func() {
+				if !s.reachable() {
+					e.Kit.Banner(c, "warn", s.unreachable(), nil)
 				}
+				p.drawVerdict(c, t, s.verdict())
+				p.drawCards(c, t, s)
+				ui.Row(c).Gap(6).AlignItems(ui.End).Children(func() {
+					ui.Text(c, s.footnote()).FontSize(11).TextColor(t.TextMuted).Shrink(1).MinWidth(0)
+					if env.LinkText(c, i18n.T("检测设置"), "").FontSize(11).Shrink(0).Clicked() {
+						p.openSettings()
+					}
+				})
 			})
 		})
 	})
-	p.exportDialog(c, s.target)
 	p.settingsDialog(c, t)
 }
 
@@ -402,10 +391,13 @@ func (s state) footnote() string {
 		names = append(names, i18n.T("登记机构|来源"), model.SourceRIPEstat)
 	}
 	out := i18n.Tf("检测会经所选出口访问 %s 和上列服务，不登录账号。", list(names))
+	if mb := firstDownload(s.lists); mb >= 1 {
+		out += i18n.Tf("首次检测会下载约 %.0f MB 名单。", mb)
+	}
 	if s.set.NetworkLists || s.set.AppleRelay || s.set.SpamhausDROP {
 		out += i18n.T("已启用的名单到期时会从发布方更新。")
 	}
-	return out
+	return out + i18n.T("结果只反映当前出口，不代表账号一定可用。") + leakAsks()
 }
 
 // Topics are the service topics this page's view reads; the shell

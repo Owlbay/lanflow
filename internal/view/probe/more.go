@@ -17,7 +17,8 @@ import (
 const stabilityRounds = 3
 
 func (s state) moreGroup() group {
-	return group{id: groupMore, title: i18n.T("稳定性与历史") + " · " + targetLabel(s.target), single: true,
+	name := i18n.T("稳定性与历史")
+	return group{id: groupMore, title: name + " · " + targetLabel(s.target), name: name, single: true,
 		checked: len(s.stable.Samples) > 0 || s.stable.Error != "" || s.history.Samples > 0,
 		rows:    []row{s.stabilityRow(), s.historyRow()}}
 }
@@ -89,7 +90,7 @@ func stabilityNote() string {
 
 func (s state) stabilityRow() row {
 	const id = groupMore + ":stability"
-	name, what := i18n.T("三轮复测"), i18n.T("间隔 15 秒测三轮，看出口是否变化")
+	name, what := i18n.T("三轮复测"), i18n.T("每 15 秒一轮，看出口是否变化")
 	rep := s.stable
 	sum := ipquality.SumStability(rep.Samples)
 	var detail []kv
@@ -161,7 +162,7 @@ func compared(sum ipquality.Stability) int {
 // turned off: the records stay until they are cleared or expire.
 func (s state) historyRow() row {
 	const id = groupMore + ":history"
-	name, what := i18n.T("历史"), i18n.T("只在本机记录，可随时清除")
+	name, what := i18n.T("历史"), i18n.T("只记在本机，可随时清除")
 	h := s.history
 	var r row
 	switch {

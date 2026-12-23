@@ -142,47 +142,23 @@ func reportFileName() string {
 	return fmt.Sprintf("lanflow-probe-report-%s.md", time.Now().Format("20060102-1504"))
 }
 
-// reportTools renders the 复制报告 and 导出报告 header buttons.
-func (p *Page) reportTools(c *ui.Context, s state) {
-	e, has := p.e, s.hasReport()
-	copyBtn := ui.Button(c.Key("copy-report"), "").Label(i18n.T("复制报告")).Tooltip(i18n.T("复制打码后的检测报告")).Disabled(!has).Shrink(0)
-	copyBtn.Children(func() {
-		e.Kit.Icon(c, "copy", 13)
-		ui.Text(c, i18n.T("复制报告")).SingleLine()
-	})
-	if copyBtn.Clicked() {
-		p.copyReport(c, s.target)
-	}
-
-	exportBtn := ui.Button(c.Key("export-report"), "").Label(i18n.T("导出报告")).Tooltip(i18n.T("将检测报告保存为文件")).Disabled(!has).Shrink(0)
-	exportBtn.Children(func() {
-		e.Kit.Icon(c, "down", 13)
-		ui.Text(c, i18n.T("导出报告")).SingleLine()
-	})
-	if exportBtn.Clicked() {
-		p.exporting = true
-	}
-}
-
-// exportDialog offers the redacted report, and the complete one behind a
-// confirmation.
-func (p *Page) exportDialog(c *ui.Context, target string) {
-	env.Dialog(c, &p.exporting, env.DialogOptions{Title: i18n.T("导出检测报告"), Width: 460}, func() {
-		ui.Text(c, i18n.T("报告默认打码：公网 IPv4 只留前两段，IPv6 只留前 32 位，反向域名只留注册域，节点名写成「节点」。")).FontSize(13)
-	}, func() {
-		if env.DialogButton(ui.Button(c, i18n.T("导出完整报告…")), false).Clicked() {
-			p.exporting = false
-			p.confirmFullReport(target)
+// reportMenu is the header's 报告: the redacted report, and the complete one
+// behind a confirmation.
+func (p *Page) reportMenu(c *ui.Context, s state) {
+	has := s.hasReport()
+	ui.MenuButton(c.Key("report"), i18n.T("报告"), func(m *ui.Menu) {
+		if m.Item(i18n.T("复制报告")).Chosen() {
+			p.copyReport(c, s.target)
 		}
-		ui.Spacer(c)
-		if env.DialogButton(ui.Button(c, i18n.T("取消")), false).Clicked() {
-			p.exporting = false
+		if m.Item(i18n.T("导出报告…")).Chosen() {
+			p.exportReport(s.target, false)
 		}
-		if env.DialogButton(ui.PrimaryButton(c, i18n.T("导出")), false).Clicked() {
-			p.exporting = false
-			p.exportReport(target, false)
+		m.Separator()
+		if m.Item(i18n.T("导出完整报告…")).Chosen() {
+			p.confirmFullReport(s.target)
 		}
-	})
+	}).Disabled(!has).Shrink(0).
+		Tooltip(i18n.T("报告默认打码：公网 IPv4 只留前两段，IPv6 只留前 32 位，反向域名只留注册域，节点名写成「节点」。"))
 }
 
 // confirmFullReport exports the complete report once the user has agreed to

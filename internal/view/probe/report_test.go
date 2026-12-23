@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
 )
@@ -34,7 +36,7 @@ func TestReportRedaction(t *testing.T) {
 	for _, state := range []fake.ProbeSample{fake.ProbeInProgress, fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed} {
 		api.ShowProbe(node, state)
 		tt.Frame()
-		click(t, tt, "复制报告")
+		choose(t, tt, "复制报告")
 		masked := tt.Clipboard()
 		if !strings.HasPrefix(masked, "# 检测报告 · 节点\n") {
 			t.Fatalf("state %d: %q", state, masked)
@@ -53,26 +55,21 @@ func TestReportRedaction(t *testing.T) {
 
 	api.ShowProbe(node, fake.ProbeTwoAddresses)
 	tt.Frame()
-	click(t, tt, "复制报告")
+	choose(t, tt, "复制报告")
 	for _, s := range []string{"45.76.x.x", "2001:19f0:x", "vultrusercontent.com", "节点", "IPPure 42 / 100"} {
 		if !strings.Contains(tt.Clipboard(), s) {
 			t.Errorf("the report lacks %q:\n%s", s, tt.Clipboard())
 		}
 	}
-	export := func(button string) string {
+	export := func(item string) string {
 		t.Helper()
 		_ = os.Remove(out)
-		click(t, tt, "导出报告")
-		settle(tt)
-		click(t, tt, button)
+		choose(t, tt, item)
 		settle(tt)
 		b, _ := os.ReadFile(out)
 		return string(b)
 	}
-	if got := export("取消"); got != "" {
-		t.Fatal("cancelling exported")
-	}
-	if got := export("导出"); !strings.Contains(got, "45.76.x.x") || strings.Contains(got, "45.76.211.38") || agree != nil {
+	if got := export("导出报告…"); !strings.Contains(got, "45.76.x.x") || strings.Contains(got, "45.76.211.38") || agree != nil {
 		t.Fatalf("exported:\n%s", got)
 	}
 	if got := export("导出完整报告…"); got != "" || agree == nil {
@@ -169,17 +166,15 @@ func TestRedactMixed(t *testing.T) {
 // 未检测; nothing to report disables its buttons.
 func TestReportGroups(t *testing.T) {
 	api, p, _, tt := open(t, 1180, 1100)
-	_ = tt.Click("复制报告")
-	_ = tt.Click("导出报告")
-	if tt.Clipboard() != "" || p.exporting {
-		t.Fatal("the report's buttons work without a report")
+	if a, ok := tt.AccessByRole(ui.RoleMenuButton, "报告"); !ok || !a.Disabled {
+		t.Fatalf("报告 without a report: %v %+v", ok, a)
 	}
 	if err := api.ProbeUnlock(node); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	rep := p.reportOf(node, true)
-	for _, s := range []string{"# 检测报告 · 东京 03\n", "\n## 本机泄漏\n\n未检测\n", "\n## 出口 IP · 东京 03\n\n未检测\n", "\n## 服务解锁 · 东京 03\n", "| Netflix | 仅自制剧 |"} {
+	for _, s := range []string{"# 检测报告 · 东京 03\n", "\n## 本机泄漏\n\n未检测\n", "\n## 出口 IP · 东京 03\n\n未检测\n", "\n## 服务解锁 · 东京 03\n", "| Netflix | 部分可用 |"} {
 		if !strings.Contains(rep, s) {
 			t.Errorf("missing %q:\n%s", s, rep)
 		}

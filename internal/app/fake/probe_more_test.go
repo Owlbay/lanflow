@@ -25,7 +25,7 @@ func TestShowReach(t *testing.T) {
 	if got := statuses(ReachOK); got[model.UnlockReachable] != 8 {
 		t.Errorf("ok: %v", got)
 	}
-	if got := statuses(ReachMixed); got[model.UnlockReachable] != 1 || got[model.UnlockNo] != 5 || got[model.UnlockChallenge] != 1 || got[model.UnlockError] != 1 {
+	if got := statuses(ReachMixed); got[model.UnlockReachable] != 1 || got[model.UnlockNo] != 2 || got[model.UnlockUnknown] != 2 || got[model.UnlockLimited] != 1 || got[model.UnlockChallenge] != 1 || got[model.UnlockError] != 1 {
 		t.Errorf("mixed: %v", got)
 	}
 	if got := statuses(ReachNoExit); got[model.UnlockError] != 8 {
@@ -36,6 +36,7 @@ func TestShowReach(t *testing.T) {
 	}
 
 	// A run has them only when they are on.
+	f.set.Probe.MoreServices = false
 	if err := f.ProbeAll(node, ""); err != nil {
 		t.Fatal(err)
 	}

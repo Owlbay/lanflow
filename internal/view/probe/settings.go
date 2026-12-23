@@ -80,7 +80,7 @@ func (p *Page) settingsBody(c *ui.Context, t *ui.Theme) {
 	})
 
 	state := func(group string) { p.listStates(c, t, lists, group) }
-	k.Section(c, i18n.T("本地名单"), i18n.T("启用时下载，检测时更新到期的；先经代理下载，失败再直连"), func() {
+	k.Section(c, i18n.T("本地名单"), i18n.T("首次检测时下载，全部约 15 MB；之后检测时更新到期的，关闭后重新启用时立即下载。先经代理，失败再直连"), func() {
 		sw(i18n.T("官方网段与 Tor"), i18n.T("从 Tor Project、AWS、Google、Oracle 和 Cloudflare 下载，约 3.3 MB。它们会看到下载所用的 IP。"), set.NetworkLists, func(s *model.ProbeSettings, on bool) { s.NetworkLists = on })
 		state("network")
 		sw("Spamhaus DROP", i18n.T("从 spamhaus.org 下载被劫持或专供恶意活动的网段，约 160 KB。它会看到下载所用的 IP。"), set.SpamhausDROP, func(s *model.ProbeSettings, on bool) { s.SpamhausDROP = on })
@@ -127,7 +127,7 @@ func (p *Page) listStates(c *ui.Context, t *ui.Theme, lists []model.ProbeList, g
 	if len(r.detail) == 0 {
 		return
 	}
-	pad, keyW := float32(12), p.nameW
+	pad, keyW := float32(12), detailKeyWidth(c, r)
 	if env.PhoneUI && p.e.Phone {
 		pad, keyW = 14, phoneKeyWidth
 	}

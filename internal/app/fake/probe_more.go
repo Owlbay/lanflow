@@ -48,14 +48,14 @@ func fakeReach(mixed bool) []model.UnlockResult {
 	}
 	if mixed {
 		set := func(i int, status, note string) { out[i].Status, out[i].Note = status, note }
-		set(1, model.UnlockNo, i18n.T("拒绝访问，原因不明"))
-		set(2, model.UnlockNo, i18n.T("限流"))
+		set(1, model.UnlockUnknown, i18n.T("拒绝访问，原因不明"))
+		set(2, model.UnlockLimited, "")
 		set(3, model.UnlockNo, i18n.T("因法律原因不可用"))
-		set(4, model.UnlockChallenge, i18n.T("需要验证"))
+		set(4, model.UnlockChallenge, "")
 		set(5, model.UnlockNo, i18n.T("疑似地区受限"))
 		set(6, model.UnlockError, i18n.T("超时"))
 		out[6].Millis = 10000
-		set(7, model.UnlockNo, i18n.T("响应内容不符"))
+		set(7, model.UnlockUnknown, "")
 	}
 	return out
 }
