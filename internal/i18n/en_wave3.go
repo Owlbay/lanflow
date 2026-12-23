@@ -48,8 +48,6 @@ func init() {
 			"规则集已更新":   "Rule sets updated",
 
 			// Proxies Page (Wave 3D)
-			"全部展开":      "Expand All",
-			"全部折叠":      "Collapse All",
 			"已置顶":       "Pinned",
 			"收藏置顶":      "Pin Node",
 			"取消置顶":      "Unpin Node",

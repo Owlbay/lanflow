@@ -2,22 +2,78 @@ package view
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
 
 // proxiesSnapshots are those of 代理.
 var proxiesSnapshots = []snapshot{
-	{name: "proxies", page: env.Proxies},
-	{name: "empty-proxies-stopped", page: env.Proxies, prep: stopCore},
+	{name: "proxies", page: env.Proxies, prep: proxyGrid},
+	{name: "proxies-list", page: env.Proxies},
+	{name: "proxies-auto", page: env.Proxies, arg: "自动选择", prep: fixedAuto},
+	{name: "proxies-testing", page: env.Proxies, prep: proxiesTesting},
+	{name: "proxies-providers", page: env.Proxies, prep: clickOnly("代理集合")},
+	{name: "proxies-chain", page: env.Proxies, prep: proxyChain},
+	{name: "proxies-add", page: env.Proxies, prep: clickOnly("添加节点")},
+	{name: "empty-proxies-stopped", page: env.Proxies, prep: stoppedWithNode},
 	{name: "empty-proxies-first-run", page: env.Proxies, prep: snapFirstRun},
 	{name: "empty-proxies-search", page: env.Proxies, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		tt.Key(ui.Cmd, ui.KeyF)
 		tt.Type("zzzz")
 	}},
 	{name: "mode-direct-proxies", page: env.Proxies, prep: setMode(model.ModeDirect)},
+}
+
+// proxyGrid shows 代理's nodes as cards, as they are on a phone at first.
+func proxyGrid(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
+	if _, ok := tt.AccessByRole(ui.RoleRadio, i18n.T("网格")); ok {
+		clickSegment("网格")(t, api, s, tt)
+	}
+}
+
+// fixedAuto has 自动选择 keep a node.
+func fixedAuto(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
+	proxyGrid(t, api, s, tt)
+	if err := api.SelectProxy("自动选择", "香港 02"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// proxiesTesting has 全部测速 go on while the snapshot is taken.
+func proxiesTesting(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
+	proxyGrid(t, api, s, tt)
+	api.Delay = time.Second
+	s.env.Run = func(job func() error, _ string) { go func() { _ = job() }() }
+	click(t, tt, i18n.T("全部测速"))
+	deadline := time.Now().Add(20 * time.Second)
+	for api.Proxies().TestDone < 3 {
+		if time.Now().After(deadline) {
+			t.Fatal("the test does not go on")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Cleanup(func() { _ = api.CancelDelayTests() })
+}
+
+// proxyChain shows a chain in force.
+func proxyChain(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
+	if _, err := api.SetProxyChains([]model.ProxyChain{{Name: "中转", Hops: []string{"香港 01", "东京 03"}, Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	s.navigate(env.Proxies, "中转")
+	tt.Frame()
+}
+
+// stoppedWithNode stops the core, which leaves the manual nodes.
+func stoppedWithNode(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
+	if _, err := api.SaveManualNode(model.ManualNode{Name: "东京 VPS", Type: model.ProxyTypeSOCKS5, Server: "1.2.3.4", Port: 1080}); err != nil {
+		t.Fatal(err)
+	}
+	stopCore(t, api, s, tt)
 }

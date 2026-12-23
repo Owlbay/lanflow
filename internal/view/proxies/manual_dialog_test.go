@@ -79,7 +79,8 @@ func TestManualNodeDialogAllProtocolsAndCRUD(t *testing.T) {
 	}
 
 	// Delete node.
-	p.askDeleteManualNode(api.ManualNodes()[0])
+	p.deleteManualNode(api.ManualNodes()[0].ID, api.ManualNodes()[0].Name)
+	p.e.FlushUndo() // the time to take it back is over
 	tt.Frame()
 	if got := api.ManualNodes(); len(got) != 0 {
 		t.Fatalf("expected 0 nodes after delete, got %+v", got)

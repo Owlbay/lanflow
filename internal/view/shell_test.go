@@ -151,29 +151,31 @@ func TestModeChange(t *testing.T) {
 		t.Errorf("direct-mode note missing on the map list: %q", tt.Texts())
 	}
 	click(t, tt, "代理")
-	if !tt.HasText("当前为直连模式，节点选择不生效。") {
+	if !tt.HasText("直连模式下节点选择不生效。") {
 		t.Errorf("direct-mode banner missing on proxies: %q", tt.Texts())
 	}
 }
 
 func TestProxySelection(t *testing.T) {
 	api := fake.NewInstant()
-	_ = api.SaveUIState(model.UIState{OpenGroups: map[string]bool{"节点选择": true}})
 	s := New(api, Options{Mac: true, Sync: true})
 	t.Cleanup(s.Close)
 	tt := ui.NewTester(s.View, DefaultWidth, DefaultHeight)
 	s.navigate(env.Proxies, "")
 	tt.Frame()
-	click(t, tt, "香港 01")
-	if now := api.Proxies().Groups[0].Now; now != "香港 01" {
-		t.Fatalf("节点选择 now %q after clicking 香港 01", now)
+	click(t, tt, "香港 02")
+	if now := api.Proxies().Groups[0].Now; now != "香港 02" {
+		t.Fatalf("节点选择 now %q after clicking 香港 02", now)
 	}
-	if !tt.HasText("已切换到 香港 01") {
-		t.Errorf("toast missing: %q", tt.Texts())
+	if tt.HasText("已切换到 香港 02") { // the page shows it
+		t.Errorf("a pick on the page notifies: %q", tt.Texts())
 	}
-	// A URL-test group cannot be picked from: its rows are not buttons.
+	// A group is a tab beside the nodes, and one of the main group's members.
+	if _, ok := tt.AccessByRole(ui.RoleTab, "自动选择"); !ok {
+		t.Errorf("no tab for the group 自动选择: %q", tt.Texts())
+	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "自动选择"); !ok {
-		t.Errorf("the group 自动选择 header should be a disclosure button")
+		t.Errorf("自动选择 cannot be picked: %q", tt.Texts())
 	}
 	// Search hides groups without matches.
 	click(t, tt, "搜索节点")

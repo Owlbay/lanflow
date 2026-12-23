@@ -70,7 +70,6 @@ func TestChainGroupAndDialog(t *testing.T) {
 	if _, err := api.SetProxyChains([]model.ProxyChain{{Name: "中转", Hops: []string{"香港 01", "东京 03"}, Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
-	_ = api.SaveUIState(model.UIState{OpenGroups: map[string]bool{"中转": true, "节点选择": true, profile.ManualGroupName: true}})
 	e, toasts := testEnv(api)
 	e.API = provided{api}
 	p := New(e)
@@ -99,6 +98,8 @@ func TestChainGroupAndDialog(t *testing.T) {
 	tt.Frame()
 
 	// a node of the configuration can be the exit
+	p.choose(profile.ManualGroupName)
+	tt.Frame()
 	if err := tt.RightClick("重新测速 东京 VPS"); err != nil {
 		t.Fatal(err)
 	}

@@ -1,11 +1,13 @@
 package proxies
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
@@ -86,7 +88,7 @@ func delaySparkColor(t *ui.Theme, ms int) ui.Color {
 
 // delaySparkline draws a compact mini bar sparkline for recent latency samples
 // (newest last, <=0 = timeout). Pure painting with zero heap allocations.
-func delaySparkline(c *ui.Context, history []int, compact bool) {
+func delaySparkline(c *ui.Context, history []int) {
 	n := len(history)
 	if n < 2 {
 		return
@@ -104,12 +106,9 @@ func delaySparkline(c *ui.Context, history []int, compact bool) {
 		}
 	}
 	t := c.Theme()
-	w, h, gap := float32(34), float32(14), float32(1.5)
-	if compact {
-		w, h, gap = 23, 12, 1
-	}
+	const w, h, gap = 23, 12, 1
 	ui.Box(c).Size(w, h).Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
-		bw := (r.W - gap*float32(sparkMaxSamples-1)) / float32(sparkMaxSamples)
+		bw := (r.W - gap*(sparkMaxSamples-1)) / sparkMaxSamples
 		if bw < 1 {
 			bw = 1
 		}
@@ -128,314 +127,317 @@ func delaySparkline(c *ui.Context, history []int, compact bool) {
 	})
 }
 
-// pinBadge draws a subtle star indicator for pinned/favorite nodes.
-func (p *Page) pinBadge(c *ui.Context) {
-	t := c.Theme()
-	ui.Text(c, "★").FontSize(11).TextColor(t.Warning).Tooltip(i18n.T("已置顶")).SingleLine().Shrink(0)
+// nodeItem is one member of a group as its card or its row shows it.
+type nodeItem struct {
+	name string
+	model.Proxy
+	kind             string // its protocol, or what it is
+	isGroup, builtin bool
+	cur, fixed       bool
 }
 
-// fixButton 绘制非 selector 分组（url-test/fallback）节点右侧的固定图标按钮。
-// 未固定时点击强制固定该节点；已固定时高亮显示，再次点击取消固定恢复自动选择。
-func (p *Page) fixButton(c *ui.Context, g model.ProxyGroup, n, fixed string, iconSize float32) {
-	t := c.Theme()
-	k := p.e.Kit
-	isFixed := fixed != "" && n == fixed
-	label := i18n.Tf("固定选择 %s", n)
-	tip := i18n.T("固定选择此节点")
-	if isFixed {
-		label = i18n.Tf("取消固定 %s", n)
-		tip = i18n.T("取消固定，恢复自动选择")
-	}
-	size := float32(24)
-	if env.PhoneUI && p.e.Phone {
-		size = env.TouchSize // phone-ui.md：可点区域 ≥ 44pt
-	}
-	btn := ui.ButtonBase(c.Key("fix")).Size(size, size).Radius(6).Center().Shrink(0).
-		Label(label).Tooltip(tip).Cursor(ui.CursorPointer)
-	if isFixed {
-		bgAlpha := float32(0.14)
-		if btn.Hovered() {
-			bgAlpha = 0.22
+func (p *Page) nodeItem(v *groupView, n string, px model.ProxySnapshot) nodeItem {
+	it := nodeItem{name: n, Proxy: px.Proxies[n], cur: n == v.now, fixed: v.CanFix() && v.fixed == n}
+	it.kind, it.isGroup, it.builtin = memberKind(n, px, p.groupNameSet)
+	return it
+}
+
+// nodeTile is the square before a node's name: its region's code, or an icon
+// for a group.
+func nodeTile(c *ui.Context, it nodeItem, px model.ProxySnapshot) {
+	if it.isGroup {
+		icon := "bolt"
+		if slices.ContainsFunc(px.Groups, func(g model.ProxyGroup) bool { return g.Name == it.name && g.Type == model.GroupSelect }) {
+			icon = "layers"
 		}
-		btn.Background(t.Accent.Alpha(bgAlpha)).TextColor(t.Accent)
-	} else {
-		btn.TextColor(t.TextMuted)
-		if btn.Hovered() {
-			btn.Background(t.SurfaceHover).TextColor(t.Text)
+		env.IconTile(c, icon)
+		return
+	}
+	code := "–"
+	if at, ok := geo.FromName(it.name); ok && !it.builtin {
+		code = at.Country
+	}
+	env.Tile(c, code)
+}
+
+// nodeName is a node's name, after a star when it is pinned.
+func (p *Page) nodeName(c *ui.Context, it nodeItem) ui.Element {
+	if p.isPinned(it.name) {
+		env.Text(c, env.TextCaption, "★").TextColor(env.Tokens(c).WarnText).Label(i18n.T("已置顶")).Shrink(0)
+	}
+	return env.OneLine(c, env.Text(c, env.TextBodyStrong, it.name)).Shrink(1).MinWidth(0)
+}
+
+// checkSize is the mark of the member in use.
+const checkSize = 18
+
+// checkMark shows that a node is the one in use; it grows in as one is chosen.
+func (p *Page) checkMark(c *ui.Context) ui.Element {
+	k := env.Tokens(c)
+	return ui.Row(c.Key("check")).Center().Size(checkSize, checkSize).Shrink(0).Radius(env.RadiusFull).Background(k.Accent).TextColor(k.OnFill).
+		IgnoreInput(true).Role(ui.RoleImage).Label(i18n.T("当前")).
+		Transition(ui.ElementTransition{Animation: &env.MotionCheck, Enter: &ui.Motion{Scale: 0.5}}).
+		Children(func() { p.e.Kit.Icon(c, "check", 12) })
+}
+
+// delayButton is a node's delay, after its recent ones where there is room;
+// a click tests the node again. It takes a finger's room of the space around
+// it, padX to its sides and padY above and below.
+func (p *Page) delayButton(c *ui.Context, it nodeItem, padX, padY float32, history bool) {
+	k := env.Tokens(c)
+	if it.builtin {
+		return // they have none
+	}
+	d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", it.name)).Padding(padY, padX).Margin(-padY, -padX).
+		Gap(6).AlignItems(ui.Center).Justify(ui.End).Shrink(0).Radius(env.RadiusFull).Cursor(ui.CursorPointer)
+	if d.Hovered() {
+		d.Background(k.Hover).Tooltip(delayTooltip(it.Proxy))
+	}
+	d.Children(func() {
+		if history && len(it.DelayHistory) >= 2 && !it.Testing {
+			delaySparkline(c, it.DelayHistory)
+		}
+		if it.Delay == 0 && !it.Testing {
+			env.Num(c, env.TextCaption, i18n.T("未测")).TextColor(k.Muted).SingleLine()
+			return
+		}
+		env.Delay(c, it.Delay, it.Testing)
+	})
+	if d.Clicked() {
+		p.testNode(it.name)
+	}
+}
+
+// fixButton 绘制非 selector 分组（url-test/fallback）节点上的固定图标按钮。
+// 未固定时点击强制固定该节点；已固定时高亮显示（filled 时带底色），再次点击取消固定恢复自动选择。
+func (p *Page) fixButton(c *ui.Context, v *groupView, it nodeItem, filled bool) ui.Element {
+	k := env.Tokens(c)
+	label := i18n.Tf("固定选择 %s", it.name)
+	if it.fixed {
+		label = i18n.Tf("取消固定 %s", it.name)
+	}
+	btn := env.Button(c.Key("fix"), env.Btn{Kind: env.Plain, Icon: "pin", IconOnly: true, Label: label})
+	if it.fixed {
+		btn.TextColor(k.AccentText)
+		if filled {
+			btn.Background(k.AccentSoft)
 		}
 	}
-	btn.Children(func() { k.Icon(c, "pin", iconSize) })
 	if btn.Clicked() {
-		if isFixed {
-			p.unfix(g.Name)
-		} else {
-			p.fix(g.Name, n)
-		}
+		p.toggleFix(v, it)
+	}
+	return btn
+}
+
+func (p *Page) toggleFix(v *groupView, it nodeItem) {
+	if it.fixed {
+		p.unfix(v.Name)
+	} else {
+		p.fix(v.Name, it.name)
 	}
 }
 
-// nodeContextMenu builds the desktop right-click menu for a node or group member:
-// fix/unfix (for auto groups), pin/unpin, copy name, test delay, probe node, followed by chain actions.
-func (p *Page) nodeContextMenu(c *ui.Context, m *ui.Menu, g model.ProxyGroup, n, fixed string, builtin, isGroup bool, px model.ProxySnapshot, names map[string]bool) {
-	if g.CanFix() {
-		isFixed := fixed != "" && n == fixed
-		fixLabel := i18n.T("固定选择此节点")
-		if isFixed {
-			fixLabel = i18n.T("取消固定")
+// nodeMenu fills the menu of a node's card or row, by the secondary button
+// or a long press.
+func (p *Page) nodeMenu(c *ui.Context, m *ui.Menu, v *groupView, it nodeItem, px model.ProxySnapshot) {
+	if v.CanFix() {
+		label := i18n.T("固定选择此节点")
+		if it.fixed {
+			label = i18n.T("取消固定")
 		}
-		if m.Item(fixLabel).Chosen() {
-			if isFixed {
-				p.unfix(g.Name)
-			} else {
-				p.fix(g.Name, n)
-			}
+		if m.Item(label).Chosen() {
+			p.toggleFix(v, it)
 		}
 		m.Separator()
 	}
-	pinLabel := i18n.T("收藏置顶")
-	if p.isPinned(n) {
-		pinLabel = i18n.T("取消置顶")
+	pin := i18n.T("收藏置顶")
+	if p.isPinned(it.name) {
+		pin = i18n.T("取消置顶")
 	}
-	if m.Item(pinLabel).Chosen() {
-		p.togglePin(n)
+	if m.Item(pin).Chosen() {
+		p.togglePin(it.name)
 	}
 	if m.Item(i18n.T("复制节点名")).Chosen() {
-		c.WriteClipboard(n)
+		c.WriteClipboard(it.name)
 		p.e.Toast(i18n.T("已复制"), false)
 	}
-	if m.Item(i18n.T("测速")).Disabled(builtin).Chosen() {
-		name := n
-		p.e.Run(func() error { return p.e.API.TestProxyDelay(name) }, "")
+	if m.Item(i18n.T("测速")).Disabled(it.builtin).Chosen() {
+		p.testNode(it.name)
 	}
-	if m.Item(i18n.T("探测该节点")).Disabled(builtin || isGroup || profile.IsReservedName(n)).Chosen() {
-		p.e.Navigate(env.Probe, "ip:"+n)
+	if m.Item(i18n.T("探测该节点")).Disabled(it.builtin || it.isGroup || profile.IsReservedName(it.name)).Chosen() {
+		p.e.Navigate(env.Probe, "ip:"+it.name)
 	}
-	p.nodeChainMenu(m, g, n, px, names)
+	p.nodeChainMenu(m, v.ProxyGroup, it.name, px, p.groupNameSet)
+	if mn, ok := p.manualByName[it.name]; ok {
+		m.Separator()
+		p.manualNodeMenu(m, mn)
+	}
 }
 
-// cell draws one member as a compact grid tile: name on top, protocol and
-// delay below; the current member is tinted and gets the dot/标签 as in the
-// list. Choosing the node and testing its delay are sibling buttons, not
-// one inside the other.
-func (p *Page) cell(c *ui.Context, g model.ProxyGroup, n, now, fixed string, selectable bool, px model.ProxySnapshot, names map[string]bool) {
-	t := c.Theme()
-	k := p.e.Kit
-	pr := px.Proxies[n]
-	proto, isGroup, builtin := memberKind(n, px, names)
-	cur := n == now
-	isFixed := g.CanFix() && fixed != "" && n == fixed
+// nodePick is the button that chooses the node, under all of box, its card
+// or its row; the delay and the pin on it are buttons beside it, not in it.
+// In a group that picks by itself it chooses nothing, and only names the
+// node. box shows the pointer over it.
+func (p *Page) nodePick(c *ui.Context, box ui.Element, v *groupView, it nodeItem) ui.Element {
+	k := env.Tokens(c)
+	if !v.selectable() {
+		return ui.Box(c.Key("sel")).Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(-1).Role(ui.RoleGroup).Label(it.name)
+	}
+	sel := ui.ButtonBase(c.Key("sel")).Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(-1).
+		Label(it.name).Cursor(ui.CursorPointer)
+	if it.cur {
+		sel.Description(i18n.T("当前"))
+	}
+	if sel.Hovered() || sel.Pressed() {
+		box.Background(k.Hover.Over(k.Card))
+	}
+	if sel.Clicked() && !it.cur {
+		p.pick(v.Name, it.name)
+	}
+	return sel
+}
 
-	tile := ui.Row(c.Key("cell:"+n)).Radius(8).Border(1, t.Border).AlignItems(ui.Stretch).MinHeight(56).Clip().
-		ContextMenu(func(m *ui.Menu) { p.nodeContextMenu(c, m, g, n, fixed, builtin, isGroup, px, names) })
-	selHovered, selClicked := false, false
-	tile.Children(func() {
-		var sel ui.Element
-		if selectable {
-			sel = ui.ButtonBase(c.Key("sel")).Label(n).Cursor(ui.CursorPointer)
-			selHovered = sel.Hovered()
-		} else {
-			sel = ui.Column(c.Key("sel"))
+// ring draws the ring of the chosen one of several cards around el, outside
+// its edge, so that it takes no room.
+func ring(c *ui.Context, el ui.Element, radius float32) {
+	k := env.Tokens(c)
+	el.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+		w := k.RingWidth
+		pt.Stroke(ui.Rect{X: r.X - w, Y: r.Y - w, W: r.W + 2*w, H: r.H + 2*w}, k.Ring, radius+w, w)
+	})
+}
+
+// Sizes of a node's card.
+const (
+	cardHigh      = 82
+	cardHighTouch = 92
+	cardPad       = 14
+	cardPadY      = 12
+	tileHigh      = 28 // env.Tile's
+)
+
+// nodeCard draws one member as a card of the grid: its region and name over
+// its protocol and delay. The current one has a ring and a check mark, on a
+// phone's narrow card with a pin at the protocol: the two in the corner left
+// the name a single letter.
+func (p *Page) nodeCard(c *ui.Context, v *groupView, n string, px model.ProxySnapshot) {
+	k, s := env.Tokens(c), env.Sizes(c)
+	it := p.nodeItem(v, n, px)
+	high, padY := float32(cardHigh), float32(8)
+	roomy := env.FormOf(c) == env.FormDesktop
+	if !roomy {
+		high, padY = cardHighTouch, 14
+	}
+	card := ui.Column(c.Key("cell:"+n)).Grow(1).Basis(0).MinWidth(0).MinHeight(high).Padding(cardPadY, cardPad).Gap(8).
+		Radius(s.NodeRadius).Background(k.Card)
+	env.Elevate(c, card, env.ElevCard)
+	env.ContextMenu(c, card, func(m *ui.Menu) { p.nodeMenu(c, m, v, it, px) })
+	if p.located(c, v.Name) && it.cur {
+		card.Background(k.AccentSoft)
+	}
+	if it.cur {
+		ring(c, card, s.NodeRadius)
+	}
+	card.Children(func() {
+		sel := p.nodePick(c, card, v, it)
+		sel.Radius(s.NodeRadius)
+		// What the corner holds, over the card's padding: the pin, before it
+		// the mark. A select group keeps the mark's room on every card, so
+		// that no name moves as one is chosen.
+		pin, inset := float32(0), (s.Control-s.Icon)/2 // the pin's icon lines up with the delay
+		if v.CanFix() {
+			pin = s.Control - inset
+			if !roomy {
+				pin = s.Icon + 6
+			}
 		}
-		// Column(): a ButtonBase lays its children out in a row.
-		sel.Column().Grow(1).Shrink(1).Padding(8, 4, 8, 10).Gap(4).AlignItems(ui.Start).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
-				if selectable {
-					radio := ui.Box(c).Size(10, 10).Radius(999).Shrink(0)
-					if cur {
-						radio.Border(3, t.Accent).Background(t.Background) // design-ok: 单选框的选中环
-					} else {
-						radio.Border(1.5, t.TextMuted.Alpha(0.6))
-					}
-				}
-				if p.isPinned(n) {
-					p.pinBadge(c)
-				}
-				ui.Text(c, n).FontSize(12).FontWeight(500).SingleLine().Shrink(1).Tooltip(n)
-				if !selectable && (cur || isFixed) {
-					ui.Spacer(c)
-					switch {
-					case isFixed && (cur || now == ""):
-						k.Tag(c, i18n.T("已固定"), "accent")
-					case isFixed:
-						k.Tag(c, i18n.T("已固定 · 不可用"), "orange")
-					default:
-						k.Tag(c, i18n.T("当前"), "accent")
-					}
-				}
-			})
-			if proto != "" {
-				ui.Text(c, proto).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1)
+		low := v.CanFix() && env.FormOf(c) == env.FormPhone
+		room := pin
+		if v.selectable() || it.cur && !low {
+			room += checkSize + 4
+		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(tileHigh).PaddingRight(room).IgnoreInput(true).Children(func() {
+			nodeTile(c, it, px)
+			if p.nodeName(c, it).Truncated() {
+				sel.Tooltip(n)
 			}
 		})
-		if selectable && sel.Clicked() {
-			selClicked = true
+		if v.CanFix() {
+			// A finger's button is as wide as half a name: it stays without a
+			// background there, and the mark reaches over its empty part.
+			p.fixButton(c, v, it, roomy).Absolute().Top(cardPadY + (tileHigh-s.Control)/2).Right(cardPad - inset)
 		}
-		// 右侧列：非 selector 分组顶部放置固定图标按钮，底部放置延迟。
-		ui.Column(c).Justify(ui.End).AlignItems(ui.End).Padding(4, 6, 8, 0).Gap(2).Shrink(0).Children(func() {
-			if g.CanFix() {
-				p.fixButton(c, g, n, fixed, 12)
+		if it.cur && !low {
+			p.checkMark(c).Absolute().Top(cardPadY + (tileHigh-checkSize)/2).Right(cardPad + pin)
+		}
+		ui.Spacer(c).PassThrough()
+		ui.Row(c).Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
+			if it.cur && low {
+				p.checkMark(c)
 			}
-			if builtin {
-				ui.Text(c, "—").FontSize(12).TextColor(t.TextMuted).Margin(0, 4, 2, 0)
-				return
-			}
-			d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).
-				Padding(1, 4).Radius(4).Gap(4).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-			if d.Hovered() {
-				d.Background(t.SurfaceHover).Tooltip(delayTooltip(pr))
-			}
-			d.Children(func() {
-				if len(pr.DelayHistory) >= 2 && !pr.Testing {
-					delaySparkline(c, pr.DelayHistory, true)
-				}
-				k.Delay(c, pr.Delay, pr.Testing)
-			})
-			if d.Clicked() {
-				name := n
-				p.e.Run(func() error { return p.e.API.TestProxyDelay(name) }, "")
-			}
+			p.nodeKind(c, v, it)
+			ui.Spacer(c).PassThrough()
+			p.delayButton(c, it, cardPad, padY, env.FormOf(c) != env.FormPhone)
 		})
 	})
-	switch {
-	case cur:
-		tile.Background(t.Accent.Alpha(0.08)).Border(1, t.Accent.Alpha(0.5))
-	case selHovered:
-		tile.Background(t.SurfaceHover)
-	}
-	if reveal, tint := p.locating(c, g.Name, cur); tint {
-		tile.Background(t.Accent.Alpha(0.28))
-		if reveal {
-			tile.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter, Animation: &ui.Smooth})
-		}
-	}
-	if selectable && selClicked && !cur {
-		p.pick(g.Name, n)
+}
+
+// nodeKind is a node's protocol; the fixed node that does not work says so.
+func (p *Page) nodeKind(c *ui.Context, v *groupView, it nodeItem) {
+	if it.fixed && v.fixedDown() {
+		env.Tag(c, i18n.T("固定不可用"), "orange").IgnoreInput(true)
+	} else if it.kind != "" {
+		env.OneLine(c, env.Text(c, env.TextCaption, it.kind)).TextColor(env.Tokens(c).Muted).Shrink(1).MinWidth(0).IgnoreInput(true)
 	}
 }
 
-// node draws one member row with independent sibling buttons for node
-// selection (left) and single-node latency testing (right).
-func (p *Page) node(c *ui.Context, g model.ProxyGroup, n, now, fixed string, selectable bool, px model.ProxySnapshot, names map[string]bool) {
-	t := c.Theme()
-	k := p.e.Kit
-	pr := px.Proxies[n]
-	proto, isGroup, builtin := memberKind(n, px, names)
-	cur := n == now
-	isFixed := g.CanFix() && fixed != "" && n == fixed
+// nodeRowHeight is the height of a row of the list.
+func nodeRowHeight(c *ui.Context) float32 { return env.Sizes(c).TableRow * env.TextScale(c) }
 
-	row := ui.Row(c.Key("node:" + n)).Height(nodeRowH).AlignItems(ui.Stretch).Radius(6).Clip().
-		ContextMenu(func(m *ui.Menu) { p.nodeContextMenu(c, m, g, n, fixed, builtin, isGroup, px, names) })
-	selHovered := false
-	selClicked := false
-
+// nodeRow draws the i-th member as a row of the list, on the card the list
+// is.
+func (p *Page) nodeRow(c *ui.Context, v *groupView, i int, px model.ProxySnapshot) ui.Element {
+	k, s := env.Tokens(c), env.Sizes(c)
+	n := v.nodes[i]
+	it := p.nodeItem(v, n, px)
+	phone := env.FormOf(c) == env.FormPhone
+	row := ui.Row(c.Key("node:" + n)).Height(nodeRowHeight(c)).PaddingX(s.CardPad).Gap(10).AlignItems(ui.Center).Background(k.Card)
+	env.ContextMenu(c, row, func(m *ui.Menu) { p.nodeMenu(c, m, v, it, px) })
 	row.Children(func() {
-		var sel ui.Element
-		if selectable {
-			sel = ui.ButtonBase(c.Key("sel")).Label(n).Cursor(ui.CursorPointer)
-			selHovered = sel.Hovered()
-		} else {
-			sel = ui.Row(c.Key("sel"))
+		sel := p.nodePick(c, row, v, it)
+		sel.FocusRingOffset(-3)
+		if p.located(c, v.Name) && it.cur {
+			row.Background(k.AccentSoft)
 		}
-		sel.Row().Grow(1).Shrink(1).Padding(0, 6, 0, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-			if selectable {
-				radio := ui.Box(c).Size(14, 14).Radius(999).Shrink(0)
-				if cur {
-					radio.Border(4, t.Accent).Background(t.Background) // design-ok: 单选框的选中环
-				} else {
-					radio.Border(1.5, t.TextMuted.Alpha(0.6))
-				}
-			} else {
-				ui.Box(c).Size(14, 14).Shrink(0)
-			}
-			if p.isPinned(n) {
-				p.pinBadge(c)
-			}
-			ui.Text(c, n).FontSize(13).SingleLine().Shrink(1).Tooltip(n)
-			if !selectable && (cur || isFixed) {
-				switch {
-				case isFixed && (cur || now == ""):
-					k.Tag(c, i18n.T("已固定"), "accent")
-				case isFixed:
-					k.Tag(c, i18n.T("已固定 · 不可用"), "orange")
-				default:
-					k.Tag(c, i18n.T("当前"), "accent")
-				}
-			}
-			if proto != "" {
-				ui.Text(c, proto).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(0)
-			}
-			ui.Spacer(c)
-		})
-		if selectable && sel.Clicked() {
-			selClicked = true
+		if i > 0 {
+			ui.Box(c).Absolute().Top(0).Left(s.CardPad).Right(s.CardPad).Height(1).Background(k.Hair).IgnoreInput(true)
 		}
-
-		if builtin {
-			ui.Box(c).Padding(0, 10, 0, 6).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, "—").FontSize(12).TextColor(t.TextMuted)
+		ui.Row(c).Shrink(0).IgnoreInput(true).Children(func() { nodeTile(c, it, px) })
+		title := func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(1).PassThrough().Children(func() {
+				name := p.nodeName(c, it).IgnoreInput(true)
+				if name.Truncated() {
+					sel.Tooltip(n)
+				}
+				if it.cur {
+					p.checkMark(c)
+				}
+			})
+		}
+		if phone {
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).PassThrough().Children(func() {
+				title()
+				p.nodeKind(c, v, it)
 			})
 		} else {
-			ui.Box(c).Padding(0, 8, 0, 2).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-				d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", n)).
-					Padding(2, 6).Radius(4).MinWidth(56).Gap(6).AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer)
-				if d.Hovered() {
-					d.Background(t.SurfaceHover).Tooltip(delayTooltip(pr))
-				}
-				d.Children(func() {
-					if len(pr.DelayHistory) >= 2 && !pr.Testing {
-						delaySparkline(c, pr.DelayHistory, false)
-					}
-					k.Delay(c, pr.Delay, pr.Testing)
-				})
-				if d.Clicked() {
-					name := n
-					p.e.Run(func() error { return p.e.API.TestProxyDelay(name) }, "")
-				}
-			})
+			title()
+			p.nodeKind(c, v, it)
+			ui.Spacer(c).PassThrough()
 		}
-		if g.CanFix() {
-			ui.Box(c).Padding(0, 6, 0, 0).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-				p.fixButton(c, g, n, fixed, 13)
-			})
-		}
-		if builtin {
-			return
-		}
-		if mn, isManual := p.manualByName[n]; isManual {
-			ui.Box(c).Padding(0, 4, 0, 0).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-				env.Actions(c, func() {
-					ui.Button(c, "").Label(i18n.Tf("更多 %s", n)).Tooltip(i18n.T("更多")).Children(func() { k.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
-						if m.Item(i18n.T("编辑…")).Chosen() {
-							p.openManualNode(mn)
-						}
-						if m.Item(i18n.T("删除…")).Danger().Chosen() {
-							p.askDeleteManualNode(mn)
-						}
-					})
-				})
-			})
+		p.delayButton(c, it, 10, 14, !phone)
+		if v.CanFix() {
+			p.fixButton(c, v, it, true).MarginEnd(-8)
 		}
 	})
-
-	switch {
-	case cur:
-		row.Background(t.Accent.Alpha(0.08))
-	case selHovered:
-		row.Background(t.SurfaceHover)
-	}
-	if reveal, tint := p.locating(c, g.Name, cur); tint {
-		row.Background(t.Accent.Alpha(0.28))
-		if reveal {
-			row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter, Animation: &ui.Smooth})
-		}
-	}
-	if selectable && selClicked && !cur {
-		p.pick(g.Name, n)
-	}
-}
-
-func (p *Page) askDeleteManualNode(mn model.ManualNode) {
-	p.e.Confirm(i18n.Tf("删除节点「%s」？", mn.Name), i18n.T("删除后会重新生成配置。"), i18n.T("删除"), true, func() {
-		p.e.Run(func() error { return p.e.API.DeleteManualNode(mn.ID) }, i18n.T("节点已删除"))
-	})
+	return row
 }

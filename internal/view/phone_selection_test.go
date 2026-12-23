@@ -151,7 +151,7 @@ func TestPhoneCurrentCardKeepsSize(t *testing.T) {
 			tt.FingerUp(x, y)
 			tt.Frame()
 			tt.Frame()
-			if !tt.HasText("当前 新加坡 02") {
+			if a, ok := tt.AccessByRole(ui.RoleButton, "新加坡 02"); !ok || a.Description != "当前" {
 				t.Fatalf("新加坡 02 was not chosen: %q", tt.Texts())
 			}
 			for _, n := range names {

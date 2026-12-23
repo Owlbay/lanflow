@@ -20,8 +20,7 @@ func TestEmptySearchCentered(t *testing.T) {
 	e, _ := testEnv(fake.NewInstant())
 	p := New(e)
 	p.query = "zzzz"
-	tt := ui.NewTester(p.View, 979, 780)
-	tt.Frame()
+	tt := open(p, 979, 780)
 	tt.Frame()
 	if r, ok := tt.Find("没有匹配“zzzz”的节点"); !ok || r.Y < 300 || r.Y > 500 {
 		t.Errorf("empty search at %+v (%v)", r, ok)
@@ -78,7 +77,7 @@ func TestPhoneButtons(t *testing.T) {
 		if err := api.StopCore(); err != nil {
 			t.Fatal(err)
 		}
-		tt = ui.NewTester(New(e).View, w, 700)
+		tt = ui.NewTester(envtest.Themed(env.FormPhone, New(e).View), w, 700)
 		tt.Frame()
 		check(t, tt, 41, "启动内核")
 	}

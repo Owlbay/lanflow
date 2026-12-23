@@ -15,26 +15,38 @@ import (
 	"lanflow/internal/model"
 )
 
-// 定位当前节点 expands the group and tints its current member for a
-// moment; group icons decode from the fake's inline SVG.
+// 定位当前节点 clears the search, scrolls to the current member of the group
+// shown and tints it for a moment; group icons decode from the fake's inline
+// SVG.
 func TestLocateAndGroupIcons(t *testing.T) {
 	api := fake.NewInstant()
+	_ = api.SaveUIState(model.UIState{ProxyGroupSel: "流媒体"})
 	e, _ := testEnv(api)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 800)
-	p.open["流媒体"], p.openInit["流媒体"] = false, true
-	tt.Frame()
-	info, ok := tt.AccessByRole(ui.RoleButton, "定位当前节点 流媒体")
-	if !ok {
-		t.Fatalf("no locate button: %q", tt.Texts())
+	tt := open(p, 1000, 800)
+	now := ""
+	for _, g := range api.Proxies().Groups {
+		if g.Name == "流媒体" {
+			now = g.Now
+		}
 	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
-	if !p.open["流媒体"] || p.locate.group != "流媒体" || p.locate.until.IsZero() {
-		t.Fatalf("locate state: open=%v %+v", p.open["流媒体"], p.locate)
+	p.query = now[:len("香")]
+	tt.Frame()
+	chooseIn(t, tt, "更多", "定位当前节点")
+	if p.query != "" || p.locate.group != "流媒体" || p.locate.until.IsZero() {
+		t.Fatalf("locate state: query %q %+v", p.query, p.locate)
 	}
 	tt.Frame()
 	if !p.locate.shown {
-		t.Fatal("the current member's row should have been revealed")
+		t.Fatal("the current member should have been revealed")
+	}
+	if r, ok := tt.Find(now); !ok || r.Y > 800 {
+		t.Fatalf("%s at %+v (%v)", now, r, ok)
+	}
+	tt.Advance(highlightFor)
+	tt.Frame()
+	if p.locate != (locateState{}) {
+		t.Fatalf("still tinted: %+v", p.locate)
 	}
 	if _, ok := p.icons[api.Proxies().Groups[0].Icon]; !ok {
 		t.Fatal("the group's inline SVG icon should decode and be cached")
@@ -143,7 +155,7 @@ func TestHiddenClearsCachesAndDiscardsStaleIconDecodes(t *testing.T) {
 	p.decode = func(fn func()) { jobs = append(jobs, fn) }
 
 	// Populate snapshot, filterCache, visGroups, lists, and icons.
-	tt := ui.NewTester(p.View, 900, 700)
+	tt := open(p, 900, 700)
 	tt.Frame()
 	if !p.pxOK || len(p.px.Groups) == 0 || len(p.filterCache) == 0 || !p.visGroupsOK || len(p.groupNameSet) == 0 || !p.listsLoaded || len(p.manualNodes) == 0 || len(p.chainList) == 0 {
 		t.Fatalf("expected populated caches before Hidden(): pxOK=%v groups=%d filter=%d visOK=%v names=%d lists=%v manual=%d chains=%d",
@@ -185,9 +197,9 @@ func TestHiddenClearsCachesAndDiscardsStaleIconDecodes(t *testing.T) {
 	if p.pxOK || len(p.px.Groups) != 0 || len(p.px.Proxies) != 0 {
 		t.Fatalf("px not cleared: pxOK=%v groups=%d proxies=%d", p.pxOK, len(p.px.Groups), len(p.px.Proxies))
 	}
-	if len(p.filterCache) != 0 || p.visGroups != nil || p.visGroupsOK || p.groupNameSet != nil || p.anyTestingVal {
-		t.Fatalf("derived caches not cleared: filter=%d vis=%v visOK=%v names=%v testing=%v",
-			len(p.filterCache), p.visGroups, p.visGroupsOK, p.groupNameSet, p.anyTestingVal)
+	if len(p.filterCache) != 0 || p.visGroups != nil || p.visGroupsOK || p.groupNameSet != nil || len(p.tallies) != 0 {
+		t.Fatalf("derived caches not cleared: filter=%d vis=%v visOK=%v names=%v tallies=%v",
+			len(p.filterCache), p.visGroups, p.visGroupsOK, p.groupNameSet, p.tallies)
 	}
 	if p.listsLoaded || p.manualNodes != nil || p.chainList != nil || p.manualByName != nil || p.chainByName != nil {
 		t.Fatalf("lists not cleared: loaded=%v manual=%v chain=%v", p.listsLoaded, p.manualNodes, p.chainList)
@@ -321,7 +333,7 @@ func TestSubscriptionSwitchPrunesStaleIcons(t *testing.T) {
 	p := New(e)
 	p.decode = func(fn func()) { fn() }
 
-	tt := ui.NewTester(p.View, 900, 700)
+	tt := open(p, 900, 700)
 	tt.Frame()
 	if _, ok := p.icons["sub1-only.svg"]; !ok {
 		t.Fatal("expected sub1-only.svg cached")
