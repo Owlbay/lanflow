@@ -95,14 +95,14 @@ func (p *Page) View(c *ui.Context) {
 		main.Children(func() {
 			p.exitCard(c, st, rs, 100-side)
 			p.sideDivider(c, total)
-			ui.Column(c).Grow(side).Basis(0).MinWidth(sideMinWidth).MinHeight(0).Gap(12).Children(func() {
+			ui.Column(c).Grow(side).Basis(0).MinWidth(sideMinWidth).MinHeight(0).Gap(8).Children(func() {
 				// In a short window (or when a banner opens under the
 				// switches) the cards above scroll rather than pushing
 				// the terminal proxy row past the clipped page bottom.
 				cards := ui.Scroll(c.Key("side-cards")).Grow(1).Shrink(1).MinHeight(0)
 				cardsH := cards.Bounds().H
 				cards.Children(func() {
-					col := ui.Column(c).Gap(12)
+					col := ui.Column(c).Gap(8)
 					if cardsH > 0 {
 						col.MinHeight(cardsH)
 					}
@@ -277,10 +277,15 @@ func (p *Page) emptyState(c *ui.Context, st model.Status) {
 	k := p.e.Kit
 	ui.Column(c).Grow(1).Center().Gap(20).Children(func() {
 		k.Empty(c, "subs", i18n.T("还没有订阅"), i18n.T("导入机场提供的订阅链接或 YAML 配置文件后即可开始使用。"), func() {
-			if ui.PrimaryButton(c, i18n.T("导入订阅")).Clicked() {
+			url, file := ui.PrimaryButton(c, i18n.T("导入订阅")), ui.Button(c, i18n.T("从文件导入"))
+			if p.e.Phone { // a finger's size
+				url.MinHeight(env.TouchSize)
+				file.MinHeight(env.TouchSize)
+			}
+			if url.Clicked() {
 				p.e.Navigate(env.Subs, "import-url")
 			}
-			if ui.Button(c, i18n.T("从文件导入")).Clicked() {
+			if file.Clicked() {
 				p.e.Navigate(env.Subs, "import-file")
 			}
 		})
@@ -326,12 +331,17 @@ func (p *Page) coreRows(c *ui.Context, st model.Status, pc, pp *bool, busy bool)
 			case model.CoreRunning:
 				k.Dot(c, "green")
 				ui.Text(c, i18n.T("运行中")).FontSize(13).SingleLine().Shrink(0)
+				// The time first: a narrow window cuts the end off, and the
+				// version also shows at the foot of the sidebar.
 				meta := ""
-				if st.CoreVersion != "" {
-					meta = "· " + st.CoreVersion
-				}
 				if !st.StartedAt.IsZero() {
-					meta += i18n.Tf(" · 已运行 %s", env.FmtUptime(time.Since(st.StartedAt)))
+					meta = strings.TrimSpace(i18n.Tf(" · 已运行 %s", env.FmtUptime(time.Since(st.StartedAt))))
+				}
+				if st.CoreVersion != "" {
+					if meta != "" {
+						meta += " "
+					}
+					meta += "· " + st.CoreVersion
 				}
 				ui.Text(c, meta).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Tooltip(strings.TrimPrefix(meta, "· "))
 			case model.CoreStarting:
@@ -418,7 +428,7 @@ func (p *Page) modeRows(c *ui.Context, st model.Status, pm *model.Mode, busy boo
 			case !st.TUNAvailable:
 				desc = i18n.T("首次开启需安装权限组件")
 			}
-			ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).Tooltip(desc)
 		}, func() {
 			on := st.TUN
 			ui.Switch(c, &on).Label(i18n.T("TUN 模式开关")).Disabled(busy || (!st.TUN && !st.TUNAvailable && env.NoTUNHelper(p.e))).OnChange(func() { env.SetTUN(p.e, on) })
@@ -527,7 +537,7 @@ func modeIndex(m model.Mode) int {
 // right-aligned control.
 func row(c *ui.Context, label string, middle func(), control func()) {
 	ui.Row(c).MinHeight(40).Padding(6, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(13).MinWidth(72).Shrink(0).SingleLine()
+		ui.Text(c, label).FontSize(13).MinWidth(84).Shrink(0).SingleLine()
 		if middle != nil {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(1).Children(middle)
 		}
@@ -632,29 +642,32 @@ func (p *Page) subscriptionCard(c *ui.Context, st model.Status) {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).MinHeight(24).Children(func() {
 			ui.Text(c, i18n.T("当前订阅")).FontSize(13).FontWeight(600).SingleLine()
 			ui.Spacer(c)
-			if cur != nil {
-				sub := *cur
-				busy := sub.Updating || updatingID == sub.ID
-				tip := i18n.Tf("更新「%s」", sub.Name)
-				if sub.Source == "file" {
-					tip = i18n.T("更新（重新读取文件）")
-				}
-				ref := ui.Button(c.Key("sub-refresh"), "").Label(i18n.T("更新当前订阅")).Tooltip(tip).Padding(2, 6).Disabled(busy).Shrink(0)
-				ref.Children(func() {
-					if busy {
-						ui.Spinner(c).Size(12, 12).Label(i18n.T("更新中"))
-					} else {
-						p.e.Kit.Icon(c, "refresh", 12)
+			env.Actions(c, func() {
+				if cur != nil {
+					sub := *cur
+					busy := sub.Updating || updatingID == sub.ID
+					tip := i18n.Tf("更新「%s」", sub.Name)
+					if sub.Source == "file" {
+						tip = i18n.T("更新（重新读取文件）")
 					}
-				})
-				if ref.Clicked() {
-					p.updateSub(sub)
+					ref := ui.Button(c.Key("sub-refresh"), "").Label(i18n.T("更新当前订阅")).Tooltip(tip).Padding(4, 6).Disabled(busy).Shrink(0)
+					ref.Children(func() {
+						if busy {
+							ui.Spinner(c).Size(12, 12).Label(i18n.T("更新中"))
+						} else {
+							p.e.Kit.Icon(c, "refresh", 13)
+						}
+					})
+					if ref.Clicked() {
+						p.updateSub(sub)
+					}
 				}
-			}
-			chev := env.Clickable(ui.Text(c, "›").TextColor(t.TextMuted).Padding(0, 2), i18n.T("打开订阅页"))
-			if chev.Clicked() {
-				p.e.Navigate(env.Subs, "")
-			}
+				chev := ui.Button(c.Key("sub-open"), "").Label(i18n.T("打开订阅页")).Tooltip(i18n.T("打开订阅页")).Padding(4, 6).Shrink(0)
+				chev.Children(func() { p.e.Kit.Icon(c, "chevron", 13) })
+				if chev.Clicked() {
+					p.e.Navigate(env.Subs, "")
+				}
+			})
 		})
 
 		body := env.ClickableColumn(c, i18n.T("当前订阅，打开订阅页")).Gap(8)
@@ -735,18 +748,26 @@ func (p *Page) speedCard(c *ui.Context, st model.Status) {
 			body.Opacity(0.5)
 		}
 		body.Children(func() {
-			ui.Row(c).Gap(16).AlignItems(ui.Baseline).Children(func() {
+			// In a narrow side column 下行 goes under 上行 rather than both
+			// being cut off.
+			ui.Row(c).Gap(16).GapY(0).Wrap().AlignItems(ui.Baseline).Children(func() {
 				bigNumber(c, "↑", st.Up, run)
 				bigNumber(c, "↓", st.Down, run)
 			})
 			p.speedChart(c, up, down, run)
-			ui.Row(c).Gap(4).Children(func() {
+			ui.Row(c).Gap(4).GapY(0).Wrap().Children(func() {
 				foot := "—"
 				if run {
 					foot = i18n.Tf("本次 ↑ %s ↓ %s · 连接 %d · 内存 %s", env.FmtBytes(st.TotalUp), env.FmtBytes(st.TotalDown), st.Connections, env.FmtBytes(st.Memory))
 				}
-				// Wraps in a narrow side column instead of cutting off 内存.
-				ui.Text(c, foot).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").Grow(1).Shrink(1)
+				// Wraps in a narrow side column instead of cutting off 内存,
+				// at the dots only, never within a figure.
+				for i, part := range strings.Split(foot, " · ") {
+					if i > 0 {
+						part = "· " + part
+					}
+					ui.Text(c, part).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Shrink(0)
+				}
 			})
 		})
 	})
@@ -769,7 +790,7 @@ func legend(c *ui.Context, label string, col ui.Color, dashed bool) {
 
 func bigNumber(c *ui.Context, arrow string, v int64, run bool) {
 	t := c.Theme()
-	ui.Row(c).Gap(4).AlignItems(ui.Baseline).Children(func() {
+	ui.Row(c).Gap(4).AlignItems(ui.Baseline).Shrink(0).Children(func() {
 		ui.Text(c, arrow).FontSize(13).TextColor(t.TextMuted)
 		txt := "—"
 		if run {
@@ -876,7 +897,11 @@ func (pg *Page) speedChart(c *ui.Context, up, down []int64, run bool) {
 	if run && len(down) >= 2 {
 		peakLabel = formatPeakScale(down)
 	}
-	box.Draw(func(p *ui.Painter, r ui.Rect) {
+	box.Draw(func(p *ui.Painter, full ui.Rect) {
+		// The scale's label has a strip of its own over the plot, whose top
+		// line is the speed it names.
+		r := ui.Rect{X: full.X, Y: full.Y + 12, W: full.W, H: full.H - 12}
+		p.Line(r.X, r.Y, r.X+r.W, r.Y, 1, t.Border)
 		for _, f := range []float32{.25, .5, .75} {
 			p.Line(r.X, r.Y+r.H*f, r.X+r.W, r.Y+r.H*f, 1, t.Border)
 		}
@@ -916,7 +941,7 @@ func (pg *Page) speedChart(c *ui.Context, up, down []int64, run bool) {
 			p.StrokePath(ul.Dash(0, 3, 3), 1.2, t.TextMuted)
 		}
 		if peakLabel != "" {
-			p.Text(r.X+2, r.Y+1, peakLabel, 10, t.TextMuted.Alpha(0.75))
+			p.Text(full.X, full.Y, peakLabel, 10, t.TextMuted)
 		}
 		if hovering {
 			if s, ok := speedHoverSample(px, r.W, up, down); ok {
@@ -953,7 +978,7 @@ func (p *Page) terminalRow(c *ui.Context, st model.Status) {
 	cmd := ProxyCommand(st.MixedPort, goos)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 		ui.Text(c, i18n.T("终端代理")).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
-		ui.Text(c, cmd).Font("monospace").FontSize(11).SingleLine().Grow(1).Shrink(1).Basis(0).Padding(4, 8).Radius(6).
+		ui.Text(c, cmd).Font("monospace").FontSize(11).SingleLine().Grow(1).Shrink(1).Basis(0).Padding(6, 8).Radius(6).
 			Background(t.Surface).Border(1, t.Border).Selectable().Tooltip(cmd)
 		b := ui.Button(c, "").Label(i18n.T("复制终端代理命令")).Tooltip(i18n.T("复制到剪贴板")).Shrink(0).Children(func() {
 			p.e.Kit.Icon(c, "copy", 13)

@@ -415,7 +415,7 @@ func (p *Page) manualDialogView(c *ui.Context) {
 		if d.id != "" {
 			id := d.id
 			name := d.name
-			if ui.Button(c, i18n.T("删除")).TextColor(t.Danger).Disabled(d.saving).Clicked() {
+			if env.DialogButton(ui.Button(c, i18n.T("删除")), p.e.Phone).TextColor(t.Danger).Disabled(d.saving).Clicked() {
 				p.e.Confirm(i18n.Tf("删除节点「%s」？", name), i18n.T("删除后会重新生成配置。"), i18n.T("删除"), true, func() {
 					d.open = false
 					p.e.Run(func() error { return p.e.API.DeleteManualNode(id) }, i18n.T("节点已删除"))
@@ -423,14 +423,14 @@ func (p *Page) manualDialogView(c *ui.Context) {
 			}
 		}
 		ui.Spacer(c)
-		if ui.Button(c, i18n.T("取消")).Disabled(d.saving).Clicked() {
+		if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(d.saving).Clicked() {
 			d.open = false
 		}
 		label := i18n.T("保存")
 		if d.saving {
 			label = i18n.T("保存中…")
 		}
-		if ui.PrimaryButton(c, label).Disabled(d.saving).Clicked() {
+		if env.DialogButton(ui.PrimaryButton(c, label), p.e.Phone).Disabled(d.saving).Clicked() {
 			p.saveManualNode()
 		}
 	})
@@ -451,7 +451,7 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 				})
 			})
 		})
-		ui.Row(c).Gap(16).Children(func() {
+		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
 			ui.Checkbox(c, &d.udp, i18n.T("启用 UDP")).Disabled(d.saving)
 			ui.Checkbox(c, &d.tls, i18n.T("启用 TLS")).Disabled(d.saving)
 			if d.tls {
@@ -472,7 +472,7 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 				})
 			})
 		})
-		ui.Row(c).Gap(16).Children(func() {
+		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
 			ui.Checkbox(c, &d.tls, i18n.T("HTTPS（TLS）")).Disabled(d.saving)
 			if d.tls {
 				ui.Checkbox(c, &d.skipCertVerify, i18n.T("跳过证书验证")).Disabled(d.saving)
@@ -532,7 +532,7 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 				})
 			})
 		})
-		ui.Row(c).Gap(16).Children(func() {
+		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
 			ui.Checkbox(c, &d.udp, i18n.T("启用 UDP")).Disabled(d.saving)
 			ui.Checkbox(c, &d.tls, i18n.T("启用 TLS")).Disabled(d.saving)
 			if d.tls {
@@ -572,7 +572,7 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 				})
 			})
 		})
-		ui.Row(c).Gap(16).Children(func() {
+		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
 			ui.Checkbox(c, &d.udp, i18n.T("启用 UDP")).Disabled(d.saving)
 			ui.Checkbox(c, &d.tls, i18n.T("启用 TLS")).Disabled(d.saving)
 			ui.Checkbox(c, &d.skipCertVerify, i18n.T("跳过证书验证")).Disabled(d.saving)
@@ -609,7 +609,7 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 		manualField(c, i18n.T("密码"), func() {
 			ui.TextInput(c.Key("pass"), &d.password).Label(i18n.T("密码")).Password().FillWidth().ReadOnly(d.saving)
 		})
-		ui.Row(c).Gap(16).Children(func() {
+		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
 			ui.Checkbox(c, &d.udp, i18n.T("启用 UDP")).Disabled(d.saving)
 			ui.Checkbox(c, &d.skipCertVerify, i18n.T("跳过证书验证")).Disabled(d.saving)
 		})
@@ -770,7 +770,7 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 				})
 			})
 		})
-		ui.Row(c).Gap(16).Children(func() {
+		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
 			ui.Checkbox(c, &d.skipCertVerify, i18n.T("跳过证书验证")).Disabled(d.saving)
 			ui.Checkbox(c, &d.reduceRTT, "Reduce RTT").Disabled(d.saving)
 			ui.Checkbox(c, &d.disableSNI, i18n.T("禁用 SNI")).Disabled(d.saving)
@@ -792,7 +792,7 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 				})
 			})
 		})
-		ui.Row(c).Gap(16).Children(func() {
+		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
 			ui.Checkbox(c, &d.udp, i18n.T("启用 UDP")).Disabled(d.saving)
 			ui.Checkbox(c, &d.skipCertVerify, i18n.T("跳过证书验证")).Disabled(d.saving)
 		})

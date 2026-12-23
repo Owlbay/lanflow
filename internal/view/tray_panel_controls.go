@@ -37,7 +37,7 @@ func (p *trayPanel) controlsCard(c *ui.Context, t *ui.Theme, bg, border ui.Color
 	ui.Column(c).Radius(10).Background(bg).Border(1, border).Dividers(1, border).Shrink(0).Children(func() {
 		// Top row: 3 equal toggle tiles (内核 / 系统代理 / TUN 模式)
 		ui.Row(c).Padding(8, 8).Gap(6).Shrink(0).Children(func() {
-			p.toggleTile(c, t, "core", "power", i18n.T("内核"), "", coreOn, busy, t.Accent, func() {
+			p.toggleTile(c, t, "core", "power", i18n.T("内核"), "", coreOn, busy, func() {
 				next := !coreOn
 				p.mu.Lock()
 				p.pendingCore = &next
@@ -62,7 +62,7 @@ func (p *trayPanel) controlsCard(c *ui.Context, t *ui.Theme, bg, border ui.Color
 			if set.GlobalShortcut != "" {
 				proxyTip += " (" + set.GlobalShortcut + ")"
 			}
-			p.toggleTile(c, t, "sysproxy", "net", i18n.T("系统代理"), proxyTip, proxyOn, busy, t.Accent, func() {
+			p.toggleTile(c, t, "sysproxy", "net", i18n.T("系统代理"), proxyTip, proxyOn, busy, func() {
 				next := !proxyOn
 				p.mu.Lock()
 				p.pendingProxy = &next
@@ -80,7 +80,7 @@ func (p *trayPanel) controlsCard(c *ui.Context, t *ui.Theme, bg, border ui.Color
 				})
 			})
 
-			p.toggleTile(c, t, "tun", "tun", i18n.T("TUN 模式"), i18n.T("接管系统全部流量"), tunOn, busy, t.Success, func() {
+			p.toggleTile(c, t, "tun", "tun", i18n.T("TUN 模式"), i18n.T("接管系统全部流量"), tunOn, busy, func() {
 				next := !tunOn
 				if next && !api.TUNHelperInstalled() {
 					p.openWindow(OpenTUN)
@@ -144,7 +144,7 @@ func (p *trayPanel) controlsCard(c *ui.Context, t *ui.Theme, bg, border ui.Color
 	})
 }
 
-func (p *trayPanel) toggleTile(c *ui.Context, t *ui.Theme, key, icon, label, tip string, on, disabled bool, activeCol ui.Color, onClick func()) {
+func (p *trayPanel) toggleTile(c *ui.Context, t *ui.Theme, key, icon, label, tip string, on, disabled bool, onClick func()) {
 	k := kit{}
 	btn := ui.ButtonBase(c.Key("tile:"+key)).Column().Grow(1).Basis(0).Padding(8, 6).Gap(4).Radius(8).
 		AlignItems(ui.Center).Label(label).Disabled(disabled).Cursor(ui.CursorPointer)
@@ -155,11 +155,11 @@ func (p *trayPanel) toggleTile(c *ui.Context, t *ui.Theme, key, icon, label, tip
 	fg := t.TextMuted
 	labelCol := t.Text
 	if on {
-		fg = activeCol
-		labelCol = activeCol
-		btn.Background(activeCol.Alpha(0.14)).Border(1, activeCol.Alpha(0.35))
+		fg = t.Accent
+		labelCol = t.Accent
+		btn.Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.35))
 		if btn.Hovered() && !disabled {
-			btn.Background(activeCol.Alpha(0.20))
+			btn.Background(t.Accent.Alpha(0.20))
 		}
 	} else {
 		btn.Background(t.Background.Alpha(0.45)).Border(1, t.Border.Alpha(0.75))
@@ -176,7 +176,7 @@ func (p *trayPanel) toggleTile(c *ui.Context, t *ui.Theme, key, icon, label, tip
 			ui.Box(c).TextColor(fg).Shrink(0).Children(func() { k.Icon(c, icon, 13) })
 			dotCol := t.TextMuted.Alpha(0.45)
 			if on {
-				dotCol = activeCol
+				dotCol = t.Accent
 			}
 			ui.Box(c).Size(6, 6).Radius(999).Background(dotCol).Shrink(0)
 		})

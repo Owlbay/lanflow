@@ -258,8 +258,10 @@ func (p *Page) androidHeroCard(c *ui.Context, st model.Status) {
 				if st.CoreError != "" {
 					ui.Text(c, st.CoreError).FontSize(12).TextColor(t.Danger).MaxLines(2).MinWidth(0)
 				}
-				logs := ui.ButtonBase(c.Key("see-logs")).Height(34).PaddingX(10).Radius(8).Background(t.Danger.Alpha(0.16)).Center().Label(i18n.T("查看日志")).Cursor(ui.CursorPointer)
-				logs.Children(func() { ui.Text(c, i18n.T("查看日志")).FontSize(13).FontWeight(600).TextColor(t.Danger).SingleLine() })
+				logs := ui.ButtonBase(c.Key("see-logs")).Height(env.TouchSize).PaddingX(10).Radius(8).Background(t.Danger.Alpha(0.16)).Center().Label(i18n.T("查看日志")).Cursor(ui.CursorPointer)
+				logs.Children(func() {
+					ui.Text(c, i18n.T("查看日志")).FontSize(13).FontWeight(600).TextColor(t.Danger).SingleLine()
+				})
 				if logs.Clicked() {
 					p.e.Navigate(env.Logs, "")
 				}
@@ -320,16 +322,15 @@ func splitPill(c *ui.Context, col ui.Color, label string, up, down int64, run bo
 	})
 }
 
+// androidAppModeBadge and androidBatteryLabel use the words of 设置
+// (settings.AppProxySummary, settings.BatteryModeSummary).
 func androidAppModeBadge(a model.AndroidSettings) string {
 	switch a.AppProxyMode {
 	case model.AndroidAppProxyAllowlist:
-		return i18n.Tn(len(a.AppProxyPackages), "白名单 · %d 个应用", len(a.AppProxyPackages))
+		return i18n.Tn(len(a.AppProxyPackages), "仅 %d 个应用", len(a.AppProxyPackages))
 	case model.AndroidAppProxyBlocklist:
-		return i18n.Tn(len(a.AppProxyPackages), "黑名单 · %d 个应用", len(a.AppProxyPackages))
+		return i18n.Tn(len(a.AppProxyPackages), "绕过 %d 个应用", len(a.AppProxyPackages))
 	default:
-		if a.BypassSystemApps {
-			return i18n.T("全部（绕过系统应用）")
-		}
 		return i18n.T("全部应用")
 	}
 }
@@ -339,9 +340,9 @@ func androidBatteryLabel(mode string) string {
 	case model.AndroidBatteryPerformance:
 		return i18n.T("性能优先")
 	case model.AndroidBatteryPowerSaver:
-		return i18n.T("省电模式")
+		return i18n.T("省电")
 	default:
-		return i18n.T("均衡（推荐）")
+		return i18n.T("均衡")
 	}
 }
 

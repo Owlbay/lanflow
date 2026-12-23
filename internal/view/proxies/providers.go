@@ -15,8 +15,11 @@ func (p *Page) providers(c *ui.Context, provs []model.ProxyProvider, px model.Pr
 	t := c.Theme()
 	k := p.e.Kit
 	box := ui.Column(c.Key("providers")).Radius(10).Background(t.Surface).Border(1, t.Border).Clip()
-	if p.e.Phone { // as the node cards: the surface, no border
+	if p.e.Phone { // as the node cards: the surface, a hairline on Material only
 		box.Border(0, ui.Transparent).Radius(env.PhoneRadius)
+		if env.Material() {
+			box.Border(1, materialCardBorder(t)).Radius(materialCardRadius)
+		}
 	}
 	box.Children(func() {
 		var parts ui.CollapsibleParts

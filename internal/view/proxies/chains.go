@@ -237,11 +237,11 @@ func (p *Page) chainsDialogView(c *ui.Context, px model.ProxySnapshot) {
 			k.Icon(c, "plus", 13)
 			ui.Text(c, i18n.T("新建链路")).SingleLine()
 		})
-		if add.Clicked() {
+		if env.DialogButton(add, p.e.Phone).Clicked() {
 			p.newChain("", "")
 		}
 		ui.Spacer(c)
-		if ui.PrimaryButton(c, i18n.T("完成")).Clicked() {
+		if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Phone).Clicked() {
 			d.open = false
 		}
 	})
@@ -363,6 +363,30 @@ func (p *Page) chainEditor(c *ui.Context, d *chainsDialog, chains []model.ProxyC
 		}
 		return opts
 	}
+	// The latency test: beside the buttons, or on a phone, whose row has no
+	// room for it, at the end of the body.
+	testing := func() {
+		saved := dr.id != "" && slices.ContainsFunc(chains, func(x model.ProxyChain) bool {
+			return x.ID == dr.id && x.Name == strings.TrimSpace(dr.name) && slices.Equal(x.Hops, dr.hops) && x.Enabled == dr.enabled
+		})
+		inForce := saved && slices.ContainsFunc(px.Groups, func(g model.ProxyGroup) bool { return g.Name == dr.name })
+		test := ui.Button(c, i18n.T("测试延迟")).Disabled(d.saving || !inForce)
+		if !inForce {
+			test.Tooltip(i18n.T("保存并生效后才能测试延迟"))
+		}
+		if env.DialogButton(test, p.e.Phone).Clicked() {
+			name := dr.name
+			p.e.Run(func() error { return p.e.API.TestGroupDelay(name) }, "")
+		}
+		if inForce {
+			for _, g := range px.Groups {
+				if g.Name == dr.name && len(g.All) == 1 {
+					pr := px.Proxies[g.All[0]]
+					k.Delay(c, pr.Delay, pr.Testing)
+				}
+			}
+		}
+	}
 	env.Dialog(c, &d.open, env.DialogOptions{Title: title, Width: 520}, func() {
 		ui.Scroll(c.Key(fmt.Sprint("chain-edit", d.session))).MaxHeight(env.DialogMaxHeight(c, 150)).Children(func() {
 			ui.Column(c).Gap(10).Padding(0, 4, 4, 0).Children(func() {
@@ -389,9 +413,9 @@ func (p *Page) chainEditor(c *ui.Context, d *chainsDialog, chains []model.ProxyC
 					}
 					opts = withCur(opts, dr.hops[i])
 					ui.Row(c.Key(fmt.Sprint("hop", i))).Gap(6).AlignItems(ui.End).FillWidth().Children(func() {
-						ui.Column(c).Grow(1).Shrink(1).Children(func() {
+						ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
 							manualField(c, label, func() {
-								sel := ui.Select(c.Key("sel"), &dr.hops[i], opts).Label(label).Disabled(d.saving || len(opts) == 0).FillWidth()
+								sel := ui.Select(c.Key("sel"), &dr.hops[i], opts).Label(label).Disabled(d.saving || len(opts) == 0).FillWidth().MinWidth(0)
 								if sel.Changed() {
 									d.err = ""
 								}
@@ -433,41 +457,27 @@ func (p *Page) chainEditor(c *ui.Context, d *chainsDialog, chains []model.ProxyC
 					})
 				}
 				ui.Checkbox(c, &dr.enabled, i18n.T("启用这条链路")).Disabled(d.saving)
+				if p.e.Phone {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(testing)
+				}
 				if d.err != "" {
 					ui.Text(c, d.err).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
 				}
 			})
 		})
 	}, func() {
-		saved := dr.id != "" && slices.ContainsFunc(chains, func(x model.ProxyChain) bool {
-			return x.ID == dr.id && x.Name == strings.TrimSpace(dr.name) && slices.Equal(x.Hops, dr.hops) && x.Enabled == dr.enabled
-		})
-		inForce := saved && slices.ContainsFunc(px.Groups, func(g model.ProxyGroup) bool { return g.Name == dr.name })
-		test := ui.Button(c, i18n.T("测试延迟")).Disabled(d.saving || !inForce)
-		if !inForce {
-			test.Tooltip(i18n.T("保存并生效后才能测试延迟"))
-		}
-		if test.Clicked() {
-			name := dr.name
-			p.e.Run(func() error { return p.e.API.TestGroupDelay(name) }, "")
-		}
-		if inForce {
-			for _, g := range px.Groups {
-				if g.Name == dr.name && len(g.All) == 1 {
-					pr := px.Proxies[g.All[0]]
-					k.Delay(c, pr.Delay, pr.Testing)
-				}
-			}
+		if !p.e.Phone {
+			testing()
 		}
 		ui.Spacer(c)
-		if ui.Button(c, i18n.T("返回")).Disabled(d.saving).Clicked() {
+		if env.DialogButton(ui.Button(c, i18n.T("返回")), p.e.Phone).Disabled(d.saving).Clicked() {
 			d.editing, d.err = false, ""
 		}
 		label := i18n.T("保存")
 		if d.saving {
 			label = i18n.T("保存中…")
 		}
-		if ui.PrimaryButton(c, label).Disabled(d.saving).Clicked() {
+		if env.DialogButton(ui.PrimaryButton(c, label), p.e.Phone).Disabled(d.saving).Clicked() {
 			p.saveChain(chains)
 		}
 	})

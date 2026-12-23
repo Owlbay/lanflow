@@ -54,7 +54,7 @@ func delayTooltip(pr model.Proxy) string {
 // nested group (one of names), or node with its protocol.
 func memberKind(n string, px model.ProxySnapshot, names map[string]bool) (proto string, isGroup, builtin bool) {
 	if names[n] {
-		return i18n.T("代理组"), true, false
+		return i18n.T("代理组|类型"), true, false
 	}
 	if n == "DIRECT" || n == "REJECT" {
 		return i18n.T("内置"), false, true

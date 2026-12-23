@@ -359,7 +359,7 @@ func (p *trayPanel) groupBrowserRow(c *ui.Context, t *ui.Theme, gr model.ProxyGr
 				ui.Text(c, now).FontSize(11).TextColor(nowCol).SingleLine().MaxWidth(104).Tooltip(now)
 				if pr, ok := px.Proxies[now]; ok && pr.Delay != 0 {
 					col := statusColor(t, env.DelayKind(pr.Delay))
-					ui.Text(c, env.FmtDelay(pr.Delay, false)).FontSize(10).FontWeight(500).TextColor(col).
+					ui.Text(c, env.FmtDelay(pr.Delay, false)).FontSize(10).FontWeight(500).TextColor(env.StatusText(t, col)).
 						Padding(1, 5).Radius(999).Background(col.Alpha(0.13)).FontFeatures("tnum").SingleLine().Shrink(0)
 				}
 			}
@@ -490,7 +490,7 @@ func (p *trayPanel) nodeRow(c *ui.Context, t *ui.Theme, g model.ProxyGroup, n, n
 			} else {
 				delayBtn.Background(col.Alpha(bgAlpha))
 				delayBtn.Children(func() {
-					ui.Text(c, env.FmtDelay(pr.Delay, false)).FontSize(11).TextColor(col).FontWeight(500).FontFeatures("tnum").SingleLine()
+					ui.Text(c, env.FmtDelay(pr.Delay, false)).FontSize(11).TextColor(env.StatusText(t, col)).FontWeight(500).FontFeatures("tnum").SingleLine()
 				})
 			}
 		}
@@ -621,7 +621,7 @@ func trayNodeMeta(name string, pr model.Proxy, groupNames map[string]bool) strin
 	var parts []string
 	switch {
 	case groupNames[name]:
-		parts = append(parts, i18n.T("代理组"))
+		parts = append(parts, i18n.T("代理组|类型"))
 	case name == "DIRECT" || name == "REJECT":
 		parts = append(parts, i18n.T("内置"))
 	case pr.Type != "":
