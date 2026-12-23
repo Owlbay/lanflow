@@ -6,7 +6,6 @@ func init() {
 		return map[string]string{
 			"写入 %s 失败：%v": "Failed to write %s: %v",
 			"下载":          "Download",
-			"校验":          "Validate",
 			"安装":          "Install",
 			"内置":          "Built-in",
 			"、":           ", ",

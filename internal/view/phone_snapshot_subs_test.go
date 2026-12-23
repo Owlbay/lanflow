@@ -17,6 +17,18 @@ var phoneSubsSnapshots = []snapshot{
 	{name: "dialog-import", page: env.Subs, arg: "import-url"},
 	// 订阅, 聚合订阅 and 规则 (internal/view/subs, internal/view/rules).
 	{name: "subs-empty", page: env.Subs, prep: snapFirstRun},
+	{name: "subs-menu", page: env.Subs, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+		click(t, tt, i18n.Tf("更多 %s", "备用机场"))
+		tt.Advance(time.Second)
+	}},
+	{name: "subs-import-menu", page: env.Subs, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+		click(t, tt, i18n.T("导入"))
+		tt.Advance(time.Second)
+	}},
+	{name: "dialog-import-error", page: env.Subs, arg: "import-url:https://example.com/fail", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+		pressDialog(t, tt, i18n.T("导入"))
+		tt.Advance(time.Second)
+	}},
 	{name: "subs-swiped", page: env.Subs, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		r, ok := tt.Find("备用机场")
 		if !ok {

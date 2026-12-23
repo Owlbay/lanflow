@@ -1,10 +1,14 @@
 package view
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
+	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/view/env"
 )
@@ -16,9 +20,14 @@ func TestPhoneSubsCards(t *testing.T) {
 	api, s, tt := newPhoneTest(t)
 	s.navigate(env.Subs, "")
 	tt.Frame()
-	for _, gone := range []string{i18n.T("双击切换订阅 · 可将 YAML 文件拖到此处导入"), i18n.T("全部更新"), i18n.Tf("更多 %s", "备用机场")} {
-		if _, ok := tt.Find(gone); ok {
-			t.Fatalf("%q shows on a phone: %q", gone, tt.Texts())
+	// ⟳ and ⋯ are icons, a finger's size.
+	for _, icon := range []string{i18n.T("全部更新"), i18n.Tf("更多 %s", "备用机场")} {
+		b, ok := tt.AccessByRole(ui.RoleButton, icon)
+		if !ok {
+			b, ok = tt.AccessByRole(ui.RoleMenuButton, icon)
+		}
+		if !ok || b.Bounds.W < env.TouchSize || b.Bounds.H < env.TouchSize {
+			t.Fatalf("%q: %v %+v", icon, ok, b.Bounds)
 		}
 	}
 	// (备用机场's config fails the fake's check: 本地测试's does not.)
@@ -34,7 +43,8 @@ func TestPhoneSubsCards(t *testing.T) {
 			tt.Advance(16 * time.Millisecond)
 		}
 	}
-	// A swipe left on 备用机场 shows 删除 at the card's end; a tap on it asks.
+	// A swipe left on 备用机场 shows 删除 at the card's end; a tap on it
+	// deletes, until 撤销.
 	r, ok := tt.Find("备用机场")
 	if !ok {
 		t.Fatalf("no 备用机场: %q", tt.Texts())
@@ -54,11 +64,15 @@ func TestPhoneSubsCards(t *testing.T) {
 	tt.FingerUp(350, y)
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText(i18n.Tf("删除「%s」？", "备用机场")) {
-		t.Fatalf("swiped 备用机场, then tapped 删除: no confirmation: %q", tt.Texts())
+	settleToast(tt)
+	if !tt.HasText(i18n.Tf("已删除「%s」", "备用机场")) || tt.HasText(i18n.Tf("更多 %s", "备用机场")) {
+		t.Fatalf("swiped 备用机场, then tapped 删除: %q", tt.Texts())
 	}
-	click(t, tt, i18n.T("取消"))
+	click(t, tt, i18n.T("撤销|删除"))
 	tt.Frame()
+	if !tt.HasText(i18n.Tf("更多 %s", "备用机场")) || len(api.Subscriptions()) != 3 {
+		t.Fatalf("taken back, but not there: %q", tt.Texts())
+	}
 	// (The pull to refresh: subs.TestPhonePullRefresh; a desktop system's
 	// scroll views have no overscroll for a finger to pull.)
 	// The top bar's + is a finger's size and opens the imports.
@@ -69,5 +83,70 @@ func TestPhoneSubsCards(t *testing.T) {
 	click(t, tt, i18n.T("导入"))
 	if menu := strings.Join(tt.Menu(), "|"); !strings.Contains(menu, i18n.T("从链接导入…")) || !strings.Contains(menu, i18n.T("新建聚合订阅…")) {
 		t.Fatalf("+ menu: %q", menu)
+	}
+}
+
+// deleteCounter counts the deletions that reach the service.
+type deleteCounter struct {
+	*fake.Fake
+	deleted []string
+}
+
+func (a *deleteCounter) DeleteSubscription(id string) error {
+	a.deleted = append(a.deleted, id)
+	return a.Fake.DeleteSubscription(id)
+}
+
+// TestUndoDeleteSubscription: ⋯ → 删除 takes the row away at once, and the
+// subscription goes when its 6 seconds are over, or as the app quits, once;
+// not at all when 撤销 brings it back.
+func TestUndoDeleteSubscription(t *testing.T) {
+	const name = "本地测试"
+	more := i18n.Tf("更多 %s", name) // the row's ⋯
+	for _, phone := range []bool{false, true} {
+		for what, tc := range map[string]struct {
+			end     func(t *testing.T, s *Shell, tt *ui.Tester)
+			deleted int
+			back    bool
+		}{
+			"taken back": {func(t *testing.T, _ *Shell, tt *ui.Tester) {
+				click(t, tt, i18n.T("撤销|删除"))
+				tt.Advance(10 * time.Second)
+			}, 0, true},
+			"its time over": {func(t *testing.T, _ *Shell, tt *ui.Tester) { tt.Advance(6 * time.Second) }, 1, false},
+			"the app quits": {func(t *testing.T, s *Shell, _ *ui.Tester) { s.Close() }, 1, false},
+		} {
+			t.Run(fmt.Sprintf("%s, phone %v", what, phone), func(t *testing.T) {
+				api := &deleteCounter{Fake: fake.NewInstant()}
+				s := New(api, Options{Sync: true, Mobile: phone})
+				w, h := 1000, 700
+				if phone {
+					w, h = 390, 844
+				}
+				tt := ui.NewTester(s.View, w, h)
+				defer s.Close()
+				s.navigate(env.Subs, "")
+				tt.Frame()
+				click(t, tt, more)
+				if err := tt.ChooseMenuItem(i18n.T("删除")); err != nil {
+					t.Fatal(err)
+				}
+				settleToast(tt)
+				if tt.HasText(more) || !tt.HasText(i18n.Tf("已删除「%s」", name)) || len(api.deleted) != 0 {
+					t.Fatalf("deleted: %q on the page, %q in the service", tt.Texts(), api.deleted)
+				}
+				tc.end(t, s, tt)
+				if len(api.deleted) != tc.deleted {
+					t.Errorf("%d deletions, want %d", len(api.deleted), tc.deleted)
+				}
+				if what == "the app quits" {
+					return // and draws no more
+				}
+				tt.Frame()
+				if tt.HasText(more) != tc.back {
+					t.Errorf("the row is back: %v, want %v: %q", !tc.back, tc.back, tt.Texts())
+				}
+			})
+		}
 	}
 }

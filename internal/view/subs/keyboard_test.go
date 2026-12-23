@@ -2,14 +2,17 @@ package subs
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 // TestDialogsAboveKeyboard: on a phone the import and edit dialogs stay
@@ -33,9 +36,9 @@ func TestDialogsAboveKeyboard(t *testing.T) {
 			name, submit string
 			open         func(p *Page)
 		}{
-			{"import", "开始导入", func(p *Page) { p.imp = importDialog{open: true} }},
-			{"import advanced", "开始导入", func(p *Page) { p.imp = importDialog{open: true, advanced: true} }},
-			{"import failed", "开始导入", func(p *Page) {
+			{"import", "导入", func(p *Page) { p.imp = importDialog{open: true} }},
+			{"import advanced", "导入", func(p *Page) { p.imp = importDialog{open: true, advanced: true} }},
+			{"import failed", "导入", func(p *Page) {
 				p.imp = importDialog{open: true, advanced: true, phase: phaseError, err: long}
 			}},
 			{"aggregate patterns", "保存", func(p *Page) { p.openAggregate(nil); p.agg.dlg.auto = true }},
@@ -51,12 +54,13 @@ func TestDialogsAboveKeyboard(t *testing.T) {
 				e.SetForm(env.FormPhone)
 				p := New(e)
 				d.open(p)
-				tt := ui.NewTester(p.View, sc.w, sc.h)
+				tt := ui.NewTester(envtest.Themed(env.FormPhone, p.View), sc.w, sc.h)
 				check := func(bottom float32) {
 					t.Helper()
 					tt.SetInsets(sc.top, 0, bottom, 0)
 					for range 3 {
 						tt.Frame()
+						tt.Advance(time.Second)
 					}
 					inside := func(what string, b ui.Rect) {
 						t.Helper()
@@ -65,8 +69,10 @@ func TestDialogsAboveKeyboard(t *testing.T) {
 						}
 					}
 					for _, a := range tt.AccessAll() {
-						if a.Role == ui.RoleDialog {
-							inside("dialog", a.Bounds)
+						// (The sheet's ground goes on under the home indicator
+						// and the keyboard.)
+						if a.Role == ui.RoleDialog && a.Bounds.Y < sc.top {
+							t.Errorf("dialog: %+v, over the status bar", a.Bounds)
 						}
 					}
 					for _, name := range []string{"取消", d.submit} {
@@ -97,23 +103,25 @@ func TestDialogErrorShows(t *testing.T) {
 	e.SetForm(env.FormPhone)
 	p := New(e)
 	p.imp = importDialog{open: true, advanced: true, url: "example.com"}
-	tt := ui.NewTester(p.View, 375, 667)
+	tt := ui.NewTester(envtest.Themed(env.FormPhone, p.View), 375, 667)
 	tt.SetInsets(20, 0, 260, 0)
 	tt.Frame()
-	if err := tt.Click("开始导入"); err != nil {
+	tt.Advance(time.Second)
+	if err := tt.Click("导入"); err != nil {
 		t.Fatal(err)
 	}
 	for range 3 {
 		tt.Frame()
+		tt.Advance(time.Second)
 	}
 	msg, ok := tt.Find(p.imp.err)
 	ok2 := false
 	var button ui.Rect
-	if a, found := tt.AccessByRole(ui.RoleButton, "开始导入"); found {
+	if a, found := tt.AccessByRole(ui.RoleButton, "导入"); found {
 		button, ok2 = a.Bounds, true
 	}
-	if p.imp.err == "" || !ok || !ok2 || msg.Y+msg.H > button.Y {
-		t.Fatalf("error %q at %+v (%v), the buttons at %+v", p.imp.err, msg, ok, button)
+	if p.imp.err == "" || !ok || !ok2 || msg.H == 0 || msg.Y < button.Y+button.H || msg.Y+msg.H > 667-260 {
+		t.Fatalf("error %q at %+v (%v), under the buttons at %+v and over the keyboard", p.imp.err, msg, ok, button)
 	}
 }
 
@@ -141,7 +149,7 @@ func TestDialogTapKeepsKeyboard(t *testing.T) {
 			e.SetForm(env.FormPhone)
 			p := New(e)
 			open := d.open(p)
-			tt := ui.NewTester(p.View, w, h)
+			tt := ui.NewTester(envtest.Themed(env.FormPhone, p.View), w, h)
 			// The keyboard is up while a field takes text.
 			follow := func() bool {
 				up, _ := tt.TextInputActive()
@@ -151,9 +159,11 @@ func TestDialogTapKeepsKeyboard(t *testing.T) {
 					tt.SetInsets(top, 0, home, 0)
 				}
 				tt.Frame()
+				tt.Advance(time.Second)
 				return up
 			}
 			tt.Frame()
+			tt.Advance(time.Second)
 			if !follow() {
 				t.Fatal("no field takes text")
 			}
@@ -166,16 +176,17 @@ func TestDialogTapKeepsKeyboard(t *testing.T) {
 				x, y := b.Bounds.X+b.Bounds.W/2, b.Bounds.Y+b.Bounds.H/2
 				tt.FingerDown(x, y)
 				follow()
-				if now, _ := tt.AccessByRole(role, name); now.Bounds.Y != b.Bounds.Y {
+				// (A button shrinks a little while it is pressed.)
+				if now, _ := tt.AccessByRole(role, name); math.Abs(float64(now.Bounds.Y-b.Bounds.Y)) > 1 {
 					t.Errorf("%s went from %v to %v under the finger", name, b.Bounds.Y, now.Bounds.Y)
 				}
 				tt.FingerUp(x, y)
 				tt.Frame()
 			}
 			if d.name == "import" {
-				tap(ui.RoleCheckBox, "导入后立即使用")
+				tap(ui.RoleSwitch, "导入后立即使用")
 				if !p.imp.use {
-					t.Error("the tap on the checkbox was lost")
+					t.Error("the tap on the switch was lost")
 				}
 			}
 			tap(ui.RoleButton, "取消")

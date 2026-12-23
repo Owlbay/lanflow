@@ -190,13 +190,13 @@ func TestSubscriptionImportDialog(t *testing.T) {
 	api, s, tt := newTest(t)
 	s.navigate(env.Subs, "import-url")
 	tt.Frame()
-	if !tt.HasText("从链接导入订阅") {
+	if !tt.HasText("从链接导入") {
 		t.Fatalf("dialog not open: %q", tt.Texts())
 	}
 	click(t, tt, "订阅链接")
 	tt.Type("ftp://nope")
-	click(t, tt, "开始导入")
-	if !tt.HasText("请输入以 http:// 或 https:// 开头的订阅链接。") {
+	pressDialog(t, tt, "导入")
+	if !tt.HasText("链接须以 http:// 或 https:// 开头。") {
 		t.Fatalf("validation error missing: %q", tt.Texts())
 	}
 	if len(api.Subscriptions()) != 3 {
@@ -206,7 +206,7 @@ func TestSubscriptionImportDialog(t *testing.T) {
 	click(t, tt, "订阅链接")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("https://example.com/fail")
-	click(t, tt, "开始导入")
+	pressDialog(t, tt, "导入")
 	if !tt.HasText("下载失败：HTTP 403。链接可能已失效，请在机场后台重新复制订阅链接") {
 		t.Fatalf("download error missing: %q", tt.Texts())
 	}
@@ -217,63 +217,42 @@ func TestSubscriptionImportDialog(t *testing.T) {
 	tt.Type("https://example.com/sub")
 	click(t, tt, "订阅名称")
 	tt.Type("测试机场")
-	click(t, tt, "开始导入")
+	pressDialog(t, tt, "导入")
 	tt.Advance(time.Second)
 	subs := api.Subscriptions()
 	if len(subs) != 4 || subs[3].Name != "测试机场" || subs[3].Current {
 		t.Fatalf("import result: %+v", subs)
 	}
-	if tt.HasText("从链接导入订阅") {
+	if tt.HasText("从链接导入") {
 		t.Errorf("dialog still open after a successful import")
 	}
-	if !tt.HasText("订阅已导入") {
-		t.Errorf("toast missing: %q", tt.Texts())
+	// The page shows it: no notification says so.
+	if tt.HasText("订阅已导入") || !tt.HasText("更多 测试机场") {
+		t.Errorf("after the import: %q", tt.Texts())
 	}
 }
 
-func TestSubscriptionDeleteRefusesCurrent(t *testing.T) {
+// TestSubscriptionDeleteCurrent: a current subscription that cannot make place
+// for the next one stays; another one goes, with 撤销.
+func TestSubscriptionDeleteCurrent(t *testing.T) {
 	api, s, tt := newTest(t)
 	s.navigate(env.Subs, "")
 	tt.Frame()
-	page := s.getPage(env.Subs).(*subs.Page)
-	var current, other string
-	for _, sub := range api.Subscriptions() {
-		if sub.Current {
-			current = sub.ID
-		} else if sub.Source == "file" {
-			other = sub.ID
-		}
-	}
-	// The row menu disables deleting the current subscription: choosing
-	// it does nothing.
+	// The next one is 备用机场, whose config fails the fake's check.
 	click(t, tt, "更多 我的机场")
-	items := tt.Menu()
-	if len(items) == 0 {
-		t.Fatalf("row menu did not open")
+	if err := tt.ChooseMenuItem("删除"); err != nil {
+		t.Fatal(err)
 	}
-	_ = tt.ChooseMenuItem("删除…")
-	tt.Frame()
-	if tt.HasText("删除「我的机场」？") {
-		t.Errorf("delete confirmation shown for the current subscription")
+	tt.Advance(10 * time.Second)
+	if len(api.Subscriptions()) != 3 || !api.Subscriptions()[0].Current || !tt.HasText("更多 我的机场") {
+		t.Fatalf("deleted without another to use: %+v", api.Subscriptions())
 	}
-	tt.CloseMenu()
-	// Asked directly, the API refuses and the error is toasted.
-	page.AskDelete(current)
-	tt.Frame()
-	click(t, tt, "删除")
-	if !tt.HasText("请先切换到其他订阅") {
-		t.Errorf("refusal toast missing: %q", tt.Texts())
+	s.getPage(env.Subs).(*subs.Page).AskDelete("s3")
+	settleToast(tt)
+	if !tt.HasText("已删除「本地测试」") || tt.HasText("更多 本地测试") {
+		t.Fatalf("not deleted: %q", tt.Texts())
 	}
-	if len(api.Subscriptions()) != 3 {
-		t.Fatalf("current subscription deleted")
-	}
-	// Another one deletes after confirmation.
-	page.AskDelete(other)
-	tt.Frame()
-	if !tt.HasText("删除「本地测试」？") {
-		t.Fatalf("confirmation missing: %q", tt.Texts())
-	}
-	click(t, tt, "删除")
+	tt.Advance(10 * time.Second)
 	if len(api.Subscriptions()) != 2 {
 		t.Fatalf("subscription not deleted")
 	}
@@ -518,7 +497,7 @@ func (f *firstRun) ImportSubscriptionFile(path string, use bool) (model.Subscrip
 
 // TestFileDropFirstImportStarts: the first subscription ever, dropped as a
 // file, is used, starts the core and toasts 「已导入并启动」 (docs/design.md
-// §8.1); later drops only toast 「已导入 <file>」.
+// §8.1); later ones only show in the list on 订阅.
 func TestFileDropFirstImportStarts(t *testing.T) {
 	inner := fake.NewInstant()
 	if err := inner.StopCore(); err != nil {
@@ -538,8 +517,8 @@ func TestFileDropFirstImportStarts(t *testing.T) {
 	}
 	s.importFiles([]string{"/tmp/second.yaml"})
 	tt.Frame()
-	if !tt.HasText("已导入 second.yaml") {
-		t.Fatalf("second import toast: %q", tt.Texts())
+	if tt.HasText("已导入 second.yaml") || !tt.HasText("更多 second.yaml") {
+		t.Fatalf("after the second drop: %q", tt.Texts())
 	}
 	subs := api.Subscriptions()
 	if len(subs) != 5 || subs[3].Name != "first.yaml" || subs[4].Name != "second.yaml" {

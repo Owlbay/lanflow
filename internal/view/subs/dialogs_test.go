@@ -29,7 +29,7 @@ func TestAutoIndexSnapsToNearestChoice(t *testing.T) {
 // import whose dialog was replaced does not touch the new dialog.
 func TestImportCancelAndLateResult(t *testing.T) {
 	api := fake.NewInstant()
-	e, toasts := testEnv(api)
+	e, _ := testEnv(api)
 	p := New(e)
 	var held []func()
 	p.SetAsync(func(fn func()) { held = append(held, fn) }, nil)
@@ -57,14 +57,14 @@ func TestImportCancelAndLateResult(t *testing.T) {
 	if !p.imp.open || p.imp.phase != phaseIdle || p.imp.url != "https://other.example/typing" {
 		t.Fatalf("the late result changed the new dialog: %+v", p.imp)
 	}
-	if len(api.Subscriptions()) != n+1 || len(*toasts) == 0 {
-		t.Fatalf("the import itself: %d subscriptions (were %d), toasts %q", len(api.Subscriptions()), n, *toasts)
+	if len(api.Subscriptions()) != n+1 {
+		t.Fatalf("the import itself: %d subscriptions (were %d)", len(api.Subscriptions()), n)
 	}
 	// The new dialog's own import still ends in it.
 	p.doImport()
 	held[1]()
 	tt.Frame()
-	if p.imp.phase != phaseDone {
+	if p.imp.open {
 		t.Fatalf("own import: phase %d", p.imp.phase)
 	}
 }

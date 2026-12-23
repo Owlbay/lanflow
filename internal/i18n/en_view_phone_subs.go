@@ -6,7 +6,7 @@ func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{
 			// internal/view/subs/phone.go
-			"从订阅链接导入，或选择一个 .yaml / .yml 配置文件。": "Import from a subscription link, or choose a .yaml / .yml config file.",
+			"把多个订阅和节点合成一个，自己决定节点、代理组和分流规则。": "Combine several subscriptions and nodes into one, with the nodes, proxy groups and routing rules you choose.",
 		}
 	})
 }

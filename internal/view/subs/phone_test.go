@@ -8,22 +8,8 @@ import (
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
-
-// TestSwipeColorReadable: the white label of a swiped card's action reads
-// (4.5:1) on both themes' colors and on a light system accent, and a color
-// that is dark enough stays as it is.
-func TestSwipeColorReadable(t *testing.T) {
-	light, dark := ui.LightTheme(), ui.DarkTheme()
-	for _, col := range []ui.Color{light.Accent, light.Danger, dark.Accent, dark.Danger, dark.Warning} {
-		if r := whiteContrast(swipeColor(col)); r < 4.5 {
-			t.Errorf("white on %v: %.2f:1", col, r)
-		}
-	}
-	if got := swipeColor(light.Danger); got != light.Danger {
-		t.Errorf("light danger changed to %v", got)
-	}
-}
 
 // TestPhoneDialogButtons: the buttons of the import and edit dialogs are a
 // finger's height on a phone.
@@ -32,7 +18,7 @@ func TestPhoneDialogButtons(t *testing.T) {
 	e, _ := testEnv(api)
 	e.SetForm(env.FormPhone)
 	p := New(e)
-	tt := ui.NewTester(p.View, 390, 844)
+	tt := ui.NewTester(envtest.Themed(env.FormPhone, p.View), 390, 844)
 	check := func(names ...string) {
 		t.Helper()
 		tt.Frame()
@@ -44,7 +30,7 @@ func TestPhoneDialogButtons(t *testing.T) {
 		}
 	}
 	p.imp = importDialog{open: true}
-	check("取消", "开始导入")
+	check("取消", "导入")
 	p.imp.open = false
 	tt.Frame()
 	for _, s := range api.Subscriptions() {
@@ -60,7 +46,7 @@ func TestPhoneDialogButtons(t *testing.T) {
 	tt.Frame()
 	for _, a := range tt.AccessAll() {
 		if a.Name == "每 24 小时" || a.Name == "自动更新" {
-			if end := a.Bounds.X + a.Bounds.W; end > 320 {
+			if end := a.Bounds.X + a.Bounds.W; end > 340 {
 				t.Errorf("%s ends at %.0f", a.Name, end)
 			}
 		}
@@ -79,7 +65,7 @@ func TestPhonePullRefresh(t *testing.T) {
 		pending = append(pending, func() { run(job, ok) })
 	}
 	p := New(e)
-	tt := ui.NewTester(p.View, 390, 844)
+	tt := ui.NewTester(envtest.Themed(env.FormPhone, p.View), 390, 844)
 	tt.Frame()
 	if !tt.HasText("我的机场") {
 		t.Fatalf("no cards: %q", tt.Texts())

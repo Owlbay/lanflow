@@ -4,11 +4,11 @@ package subs
 
 import (
 	"errors"
-	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -39,12 +39,17 @@ type Page struct {
 
 	// impSeq numbers the imports started (importDialog.session).
 	impSeq int
+	// importOpen shows the menu of the 导入 button (importAnchor), which last
+	// went at importShut; drawnAt is when the page was drawn last.
+	importOpen          bool
+	importShut, drawnAt time.Time
+	// shown: the page is on the screen, where an import's outcome shows
+	// without a notification.
+	shown bool
 
 	mu        sync.Mutex
 	switching string // subscription being switched to
 	updating  bool   // 全部更新 running
-	// impResults are set by the import goroutines, taken by the view.
-	impResults []*importResult
 
 	// async runs fn off the UI thread; tests make it synchronous.
 	async func(fn func())
@@ -65,8 +70,6 @@ type Page struct {
 	refresh ui.RefreshState
 	// swipes are the phone's cards' swipe states, by subscription ID.
 	swipes map[string]*mobile.SwipeState
-
-	cols colwidth.FittedCols
 }
 
 // New returns the page.
@@ -75,17 +78,21 @@ func New(e *env.Env) *Page {
 	p.list.Sort = &p.sort
 	p.async = func(fn func()) { go fn() }
 	p.reveal = env.RevealInFolder
-	p.pickFile = func() (string, bool) {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Title:   i18n.T("从文件导入订阅"),
-			Filters: []mygo.FileFilter{{Name: i18n.T("YAML 配置"), Extensions: []string{"yaml", "yml"}}},
-		})
-		if err != nil || len(paths) == 0 {
-			return "", false
-		}
-		return paths[0], true
-	}
+	p.pickFile = PickFile
 	return p
+}
+
+// PickFile has the user choose a YAML file to import, in the system's dialog;
+// ok is false when they chose none. Not for the UI thread.
+func PickFile() (path string, ok bool) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Title:   i18n.T("从文件导入订阅"),
+		Filters: []mygo.FileFilter{{Name: i18n.T("YAML 配置"), Extensions: []string{"yaml", "yml"}}},
+	})
+	if err != nil || len(paths) == 0 {
+		return "", false
+	}
+	return paths[0], true
 }
 
 // SetAsync replaces how background work runs (tests run it inline) and
@@ -105,12 +112,9 @@ func (p *Page) View(c *ui.Context) {
 		p.aggregatesView(c)
 		return
 	}
-	t := c.Theme()
-	k := p.e.Kit
-	subs := p.e.API.Subscriptions()
-	p.mu.Lock()
-	switching, updating := p.switching, p.updating
-	p.mu.Unlock()
+	p.shown = true
+	subs := p.listed()
+	switching := p.switchingTo()
 	switch arg := p.e.Arg(env.Subs); {
 	case arg == "import-file":
 		p.importFile()
@@ -128,6 +132,7 @@ func (p *Page) View(c *ui.Context) {
 			p.openImport(c)
 			if u != "" {
 				p.imp.url, p.imp.name = u, name
+				p.imp.opened = p.imp.form()
 			}
 		}
 	}
@@ -141,95 +146,182 @@ func (p *Page) View(c *ui.Context) {
 		p.updateAll()
 	}
 	if env.PhoneUI && p.e.Phone {
-		p.phoneView(c, sortSubs(subs, p.sort), switching)
+		p.phoneView(c, subs, switching)
 		p.dialogs(c)
 		return
 	}
 
-	k.Header(c, i18n.T("订阅"), "", func() {
-		tip := i18n.T("更新所有链接订阅（⌘R）")
-		if !p.e.Mac {
-			tip = i18n.T("更新所有链接订阅（Ctrl+R）")
+	p.e.Kit.Header(c, i18n.T("订阅"), "", func() {
+		tools := env.Tools{Buttons: []env.Btn{p.updateButton()}}
+		if len(subs) > 0 { // the empty state has its own
+			b := p.importButton()
+			tools.Primary = &b
 		}
-		st := p.e.API.Status()
-		busy := updating || st.SubsUpdatingTotal > 0
-		btnText := i18n.T("全部更新")
-		if st.SubsUpdatingTotal > 1 {
-			btnText = i18n.Tf("更新中 (%d/%d)…", st.SubsUpdatingDone, st.SubsUpdatingTotal)
-		}
-		b := ui.Button(c, "").Label(i18n.T("全部更新")).Tooltip(tip).Disabled(len(subs) == 0 || busy)
-		b.Children(func() {
-			if busy {
-				ui.Spinner(c).Size(12, 12)
-			} else {
-				k.Icon(c, "refresh", 13)
-			}
-			ui.Text(c, btnText).SingleLine()
-		})
-		if b.Clicked() {
-			p.updateAll()
-		}
-		ui.MenuButton(c, i18n.T("导入"), func(m *ui.Menu) {
-			p.importMenu(c, m)
-		}).Label(i18n.T("导入"))
+		env.HeaderTools(c, tools)
 	})
-
+	p.importAnchor(c)
 	if len(subs) == 0 {
-		k.Empty(c, "subs", i18n.T("还没有订阅"), i18n.T("也可以把 .yaml / .yml 文件拖到这个窗口。"), func() {
-			if ui.PrimaryButton(c, i18n.T("从链接导入")).Clicked() {
-				p.openImport(c)
-			}
-			if ui.Button(c, i18n.T("从文件导入")).Clicked() {
-				p.importFile()
-			}
-			if ui.Button(c, i18n.T("新建聚合订阅")).Clicked() {
-				p.e.Navigate(env.Aggregate, "new")
-			}
+		p.empty(c)
+	} else {
+		pad := env.Sizes(c).PagePad
+		ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(0, pad, pad, pad).Children(func() {
+			p.table(c, subs, switching)
 		})
-		p.dialogs(c)
-		return
 	}
-
-	subs = sortSubs(subs, p.sort)
-	ui.Column(c).Grow(1).Padding(0, 24, 16, 24).Gap(8).Children(func() {
-		p.list.Selected = &p.sel
-		p.list.RoundRows = true
-		p.list.Key = func(i int) any {
-			if i < len(subs) {
-				return subs[i].ID
-			}
-			return i
-		}
-		p.list.Label = func(i int) string {
-			if i < len(subs) {
-				return subs[i].Name
-			}
-			return ""
-		}
-		cols := p.cols.Get(c, func() []ui.TableColumn { return env.I18nColumns(columns) })
-		tbl := ui.Table(c, &p.list, cols, len(subs), func(row, col int) {
-			if row >= len(subs) {
-				return
-			}
-			p.cell(c, subs[row], columns[col].ID, switching)
-		}).Grow(1).Label(i18n.T("订阅"))
-		if tbl.Submitted() && p.sel >= 0 && p.sel < len(subs) && !subs[p.sel].Current {
-			p.use(subs[p.sel])
-		}
-		ui.Text(c, i18n.T("双击切换订阅 · 可将 YAML 文件拖到此处导入")).FontSize(11).TextColor(t.TextMuted).TextAlign(ui.Center)
-	})
 	p.dialogs(c)
 }
 
-// columns of the subscription table (docs/design.md §5.3); every data
-// column sorts.
+// Hidden tells the page that it is off the screen.
+func (p *Page) Hidden() { p.shown = false }
+
+// listed returns the subscriptions the page shows, in its order: without
+// those deleted that 撤销 can still bring back.
+func (p *Page) listed() []model.Subscription {
+	return sortSubs(p.kept(p.e.API.Subscriptions()), p.sort)
+}
+
+// kept leaves out of subs those deleted that 撤销 can still bring back.
+func (p *Page) kept(subs []model.Subscription) []model.Subscription {
+	out := make([]model.Subscription, 0, len(subs))
+	for _, s := range subs {
+		if !p.e.Undoing(undoKey(s.ID)) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// switchingTo is the subscription being switched to, "" for none.
+func (p *Page) switchingTo() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.switching
+}
+
+func (p *Page) setSwitching(id string) {
+	p.mu.Lock()
+	p.switching = id
+	p.mu.Unlock()
+}
+
+// updateButton is 全部更新, which counts while it runs.
+func (p *Page) updateButton() env.Btn {
+	st := p.e.API.Status()
+	p.mu.Lock()
+	busy := p.updating || st.SubsUpdatingTotal > 0
+	p.mu.Unlock()
+	b := env.Btn{Icon: "refresh", Label: i18n.T("全部更新"), Busy: busy, Disabled: busy || !st.HasSubscriptions, OnClick: p.updateAll}
+	if st.SubsUpdatingTotal > 1 {
+		b.Label = i18n.Tf("更新中 (%d/%d)…", st.SubsUpdatingDone, st.SubsUpdatingTotal)
+	}
+	return b
+}
+
+// importButton opens the 导入 menu, which hangs from importAnchor: the
+// header, and the phone's top bar, draw the button themselves.
+func (p *Page) importButton() env.Btn {
+	return env.Btn{Icon: "plus", Label: i18n.T("导入"), OnClick: func() {
+		// A press on the button, being outside the menu, has closed it.
+		p.importOpen = p.drawnAt.Sub(p.importShut) > 500*time.Millisecond
+	}}
+}
+
+// importAnchor is a point under the 导入 button that holds its menu.
+func (p *Page) importAnchor(c *ui.Context) {
+	was := p.importOpen
+	ui.Box(c).FillWidth().Shrink(0).Children(func() {
+		at := ui.Box(c.Key("import-anchor")).Absolute().Top(0).Right(env.Sizes(c).PagePad)
+		env.Menu(c, at, func(m *ui.Menu) { p.importMenu(c, m) }, env.MenuOptions{End: true, Open: &p.importOpen}).
+			TabStop(false).AccessHidden(true)
+	})
+	p.drawnAt = c.Now()
+	if was && !p.importOpen {
+		p.importShut = p.drawnAt
+	}
+}
+
+// empty is the page without subscriptions: the ways to get one.
+func (p *Page) empty(c *ui.Context) {
+	hint := i18n.T("也可以把 .yaml / .yml 文件拖到这个窗口。")
+	if p.e.Mobile { // nothing to drag from
+		hint = ""
+	}
+	p.e.Kit.Empty(c, "subs", i18n.T("还没有订阅"), hint, func() {
+		env.Button(c, env.Btn{Label: i18n.T("从链接导入"), OnClick: func() { p.openImport(c) }})
+		env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("从文件导入"), OnClick: p.importFile})
+		env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("新建聚合订阅"), OnClick: func() { p.e.Navigate(env.Aggregate, "new") }})
+	})
+}
+
+// columns of the subscription table; every data column sorts.
 var columns = []ui.TableColumn{
-	{Title: "名称", ID: "name", MinWidth: 160, Sortable: true},
-	{Title: "来源", ID: "source", Width: 64, Sortable: true},
-	{Title: "已用 / 总量", ID: "usage", Width: 160, Sortable: true},
-	{Title: "到期", ID: "expire", Width: 100, Sortable: true},
-	{Title: "更新于", ID: "updated", Width: 136, Sortable: true},
-	{Title: "", ID: "menu", Width: 56, Fixed: true},
+	{Title: "名称", ID: "name", Sortable: true, Fixed: true},
+	{Title: "用量", ID: "usage", Sortable: true, Fixed: true},
+	{Title: "到期", ID: "expire", Sortable: true, Fixed: true},
+	{Title: "更新于", ID: "updated", Sortable: true, Fixed: true},
+	{Title: "", ID: "menu", Fixed: true},
+}
+
+// The columns' widths: at least these, and more in a wide table, as a share
+// of it. 名称 takes what they leave.
+const (
+	usageWidth, usageShare     = 150, 0.26
+	expireWidth, expireShare   = 126, 0.16
+	updatedWidth, updatedShare = 118, 0.20
+	menuWidth                  = 64
+)
+
+// tableHead is the height of the table's header, and tableHeadTouch where
+// fingers sort by it.
+const (
+	tableHead      = 42
+	tableHeadTouch = 48
+)
+
+// table is the subscriptions in a card as high as they need.
+func (p *Page) table(c *ui.Context, subs []model.Subscription, switching string) {
+	k, s := env.Tokens(c), env.Sizes(c)
+	head := float32(tableHead)
+	if env.FormOf(c) != env.FormDesktop {
+		head = tableHeadTouch
+	}
+	// A table's header is 8 units of the theme's spacing high.
+	th := *c.Theme()
+	th.Spacing, th.Border = head/8, k.Hair
+	p.list.Selected, p.list.RowHeight, p.list.SelectionColor = &p.sel, s.SubRow*env.TextScale(c), k.Hover
+	p.list.Key = func(i int) any {
+		if i < len(subs) {
+			return subs[i].ID
+		}
+		return i
+	}
+	p.list.Label = func(i int) string {
+		if i < len(subs) {
+			return subs[i].Name
+		}
+		return ""
+	}
+	card := env.Card(c)
+	card.Height(head + 1 + float32(len(subs))*p.list.RowHeight).Shrink(1).MinHeight(0).Clip()
+	room := card.Bounds().W // of the last frame
+	card.Children(func() {
+		ui.Themed(c, &th).Background(ui.Transparent).Grow(1).Basis(0).MinHeight(0).Children(func() {
+			cols := env.I18nColumns(columns)
+			scale := env.TextScale(c)
+			cols[1].Width = max(usageWidth, room*usageShare)
+			cols[2].Width = max(expireWidth*scale, room*expireShare)
+			cols[3].Width = max(updatedWidth*scale, room*updatedShare)
+			cols[4].Width = menuWidth
+			tbl := ui.Table(c, &p.list, colwidth.Fit(c, cols), len(subs), func(row, col int) {
+				if row < len(subs) {
+					p.cell(c, subs[row], columns[col].ID, switching, row > 0)
+				}
+			}).Grow(1).Label(i18n.T("订阅"))
+			if tbl.Submitted() && p.sel >= 0 && p.sel < len(subs) {
+				p.use(subs[p.sel])
+			}
+		})
+	})
 }
 
 // sortSubs returns the subscriptions in the table's order: the store's
@@ -257,8 +349,6 @@ func sortSubs(subs []model.Subscription, s ui.SortOrder) []model.Subscription {
 		switch s.Column {
 		case "name":
 			return a.Name < b.Name, a.Name != b.Name
-		case "source":
-			return a.Source < b.Source, a.Source != b.Source
 		case "usage":
 			fa, fb := usedFraction(a), usedFraction(b)
 			return fa < fb, fa != fb
@@ -292,94 +382,175 @@ func usedFraction(s model.Subscription) float64 {
 	return float64(s.Upload+s.Download) / float64(s.Total)
 }
 
-// cell builds one table cell; col is the column's ID.
-func (p *Page) cell(c *ui.Context, s model.Subscription, col string, switching string) {
-	t := c.Theme()
-	k := p.e.Kit
-	switch col {
-	case "name":
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 0).MinHeight(32).Children(func() {
-			if s.Current {
-				k.Dot(c, "accent")
-			} else {
-				ui.Box(c).Size(8, 8)
-			}
-			name := ui.Text(c, s.Name).FontSize(13).SingleLine().Shrink(1).Tooltip(s.Name)
-			if s.Current {
-				name.FontWeight(600)
-			}
-			if s.Current {
-				k.Tag(c, i18n.T("当前"), "accent")
-			}
-		})
-	case "source":
-		src := i18n.T("文件")
-		switch s.Source {
-		case "url":
-			src = i18n.T("链接")
-		case model.SourceAggregate:
-			src = i18n.T("聚合")
-		}
-		ui.Text(c, src).FontSize(12).TextColor(t.TextMuted)
-	case "usage":
-		if s.Total <= 0 {
-			ui.Text(c, "—").FontSize(12).TextColor(t.TextMuted)
-			return
-		}
-		used := s.Upload + s.Download
-		frac := float64(used) / float64(s.Total)
-		ui.Column(c).Gap(4).Padding(4, 0).Children(func() {
-			ui.Text(c, fmt.Sprintf("%s / %s GB", env.FmtGB(used), env.FmtGB(s.Total))).FontSize(11).FontFeatures("tnum").SingleLine()
-			bar := ui.Progress(c, min(1, frac)).Width(120).Label(i18n.T("已用流量"))
-			if frac > 0.85 {
-				bar.TextColor(t.Warning)
-			}
-		})
-	case "expire":
-		switch {
-		case s.Expire.IsZero():
-			ui.Text(c, "—").FontSize(12).TextColor(t.TextMuted)
-		case s.Expire.Before(time.Now()):
-			ui.Text(c, i18n.T("已过期")).FontSize(12).TextColor(t.Danger)
-		case time.Until(s.Expire) < 7*24*time.Hour:
-			ui.Text(c, env.FmtDate(s.Expire)).FontSize(12).TextColor(env.StatusText(t, t.Warning)).FontFeatures("tnum")
-		default:
-			ui.Text(c, env.FmtDate(s.Expire)).FontSize(12).FontFeatures("tnum")
-		}
-	case "updated":
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			switch {
-			case s.Updating:
-				ui.Spinner(c).Size(12, 12).Label(i18n.T("更新中"))
-				ui.Text(c, i18n.T("更新中…")).FontSize(12).TextColor(t.TextMuted)
-			case switching == s.ID:
-				ui.Spinner(c).Size(12, 12).Label(i18n.T("切换中"))
-				ui.Text(c, i18n.T("切换中…")).FontSize(12).TextColor(t.TextMuted)
-			case s.NeedsURL:
-				// From lanflow.yaml with a keychain reference this machine
-				// does not have (docs/config-sync.md): 编辑 asks for the link.
-				tip := i18n.T("这个订阅来自配置同步，本机钥匙串里没有它的链接。请在「编辑」中重新输入订阅链接。")
-				if !p.e.Mac {
-					tip = i18n.T("这个订阅来自配置同步，本机凭据管理器里没有它的链接。请在「编辑」中重新输入订阅链接。")
-				}
-				ui.Text(c, i18n.T("需要重新输入链接")).FontSize(12).TextColor(env.StatusText(t, t.Warning)).
-					Tooltip(tip)
-			default:
-				ui.Text(c, env.FmtAgo(s.UpdatedAt)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
-				if s.LastError != "" {
-					ui.Box(c).TextColor(t.Warning).Cursor(ui.CursorHelp).Tooltip(s.LastError).Label(i18n.T("更新失败")).Children(func() {
-						k.Icon(c, "warn", 13)
-					})
-				}
-			}
-		})
-	case "menu":
-		env.Actions(c, func() {
-			ui.Button(c, "").Label(i18n.Tf("更多 %s", s.Name)).Tooltip(i18n.T("更多")).Children(func() { k.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
-				p.rowMenu(c, m, s)
-			})
-		})
+// cell builds one table cell; col is the column's ID, and line draws the
+// line over the row.
+func (p *Page) cell(c *ui.Context, s model.Subscription, col, switching string, line bool) {
+	k := env.Tokens(c)
+	// All of the cell, its padding too, for the row's menu.
+	box := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).AlignItems(ui.Center).Padding(0, 14)
+	env.ContextMenu(c, box, func(m *ui.Menu) { p.rowMenu(c, m, s) })
+	if line {
+		box.DrawOver(func(p *ui.Painter, r ui.Rect) { p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 1}, k.Hair, 0) })
 	}
+	box.Children(func() {
+		switch col {
+		case "name":
+			row := ui.Row(c)
+			if !s.Current {
+				row = env.ClickableRow(c, s.Name).Description(i18n.T("使用此订阅"))
+				if row.Clicked() {
+					p.use(s)
+				}
+			}
+			row.Gap(12).AlignItems(ui.Center).AlignSelf(ui.Stretch).Shrink(1).MinWidth(0).Children(func() {
+				p.currentMark(c, s, switching)
+				names(c, s)
+			})
+		case "usage":
+			if s.Total <= 0 {
+				env.Text(c, env.TextBody, "—").TextColor(k.Muted)
+				return
+			}
+			usage(c, s)
+		case "expire":
+			if s.Expire.IsZero() {
+				env.Text(c, env.TextBody, "—").TextColor(k.Muted)
+				return
+			}
+			text, col := expiry(c, s)
+			if s.Expire.Before(time.Now()) {
+				text = i18n.T("已过期")
+			}
+			env.Num(c, env.TextBody, text).TextColor(col).SingleLine()
+		case "updated":
+			p.updated(c, s, env.FmtAgo(s.UpdatedAt))
+		case "menu":
+			ui.Spacer(c)
+			p.moreButton(c, s)
+		}
+	})
+}
+
+// moreButton is the ⋯ of a row, or of a phone's card.
+func (p *Page) moreButton(c *ui.Context, s model.Subscription) {
+	b := env.Button(c, env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: i18n.Tf("更多 %s", s.Name)}).Shrink(0)
+	if env.FormOf(c) == env.FormDesktop {
+		b.Tooltip(i18n.T("更多"))
+	}
+	env.Menu(c, b, func(m *ui.Menu) { p.rowMenu(c, m, s) }, env.MenuOptions{End: true})
+}
+
+// markSize is the circle before a name.
+const markSize = 22
+
+// currentMark is the circle before a name: ticked for the subscription in
+// use, a spinner while it is being switched to.
+func (p *Page) currentMark(c *ui.Context, s model.Subscription, switching string) {
+	k := env.Tokens(c)
+	box := ui.Box(c).Size(markSize, markSize).Shrink(0).Center()
+	switch {
+	case switching == s.ID:
+		box.Children(func() { env.Spinner(c, env.Sizes(c).Icon, i18n.T("切换中")) })
+	case s.Current:
+		box.Radius(env.RadiusFull).Background(k.Accent).TextColor(k.OnFill).Label(i18n.T("当前")).
+			Children(func() { p.e.Kit.Icon(c, "check", env.Sizes(c).IconInline) })
+	default:
+		box.Radius(env.RadiusFull).Border(1.5, k.Off).AccessHidden(true)
+	}
+}
+
+// names is a subscription's name, over where it is from when not a link.
+func names(c *ui.Context, s model.Subscription) {
+	ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
+		env.Text(c, env.TextBodyStrong, s.Name).SingleLine().MinWidth(0).Tooltip(s.Name)
+		from := ""
+		switch s.Source {
+		case "file":
+			from = i18n.T("本地文件")
+		case model.SourceAggregate:
+			from = i18n.T("聚合订阅")
+		}
+		if from != "" {
+			env.Text(c, env.TextCaption, from).TextColor(env.Tokens(c).Muted).SingleLine()
+		}
+	})
+}
+
+// How much of its traffic a subscription has used when the bar warns.
+const (
+	usageHigh = 0.80
+	usageFull = 0.95
+)
+
+// usage is the traffic used of the quota, over a bar.
+func usage(c *ui.Context, s model.Subscription) {
+	k := env.Tokens(c)
+	frac := min(1, usedFraction(s))
+	col := k.Accent
+	switch {
+	case frac >= usageFull:
+		col = k.Bad
+	case frac >= usageHigh:
+		col = k.Warn
+	}
+	ui.Column(c).Gap(8).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+		env.Num(c, env.TextBodyStrong, usedOf(s)).SingleLine()
+		ui.Progress(c, frac).Label(i18n.T("已用流量")).FillWidth().Height(6).TextColor(col).Background(k.Track)
+	})
+}
+
+// usedOf is 「32.5 / 200 GB」.
+func usedOf(s model.Subscription) string {
+	gb := func(b int64) string { return strings.TrimSuffix(env.FmtGB(b), ".0") }
+	return gb(s.Upload+s.Download) + " / " + gb(s.Total) + " GB"
+}
+
+// expiry is the day a subscription ends, in the color of how soon that is.
+func expiry(c *ui.Context, s model.Subscription) (string, ui.Color) {
+	k := env.Tokens(c)
+	col := k.Text
+	switch {
+	case s.Expire.Before(time.Now()):
+		col = k.BadText
+	case time.Until(s.Expire) < 7*24*time.Hour:
+		col = k.WarnText
+	}
+	return env.FmtDate(s.Expire), col
+}
+
+// updated says when a subscription was updated, in the words of when, or what
+// is wrong with it.
+func (p *Page) updated(c *ui.Context, s model.Subscription, when string) {
+	k, level := env.Tokens(c), env.TextBody
+	if env.FormOf(c) == env.FormPhone {
+		level = env.TextCaption
+	}
+	switch {
+	case s.Updating:
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			env.Spinner(c, env.Sizes(c).IconInline, i18n.T("更新中"))
+			env.Text(c, level, i18n.T("更新中…")).TextColor(k.Muted).SingleLine()
+		})
+	case s.NeedsURL:
+		// From lanflow.yaml with a keychain reference this machine
+		// does not have (docs/config-sync.md): 编辑 asks for the link.
+		env.Text(c, env.TextCaption, i18n.T("需要重新输入链接")).TextColor(k.WarnText).Tooltip(p.needsURLTip())
+	case s.LastError != "":
+		env.Tag(c, i18n.T("更新失败"), "orange").Tooltip(s.LastError)
+	case when != "":
+		env.Num(c, level, when).TextColor(k.Muted).SingleLine()
+	}
+}
+
+// needsURLTip says why the link has to be entered again.
+func (p *Page) needsURLTip() string {
+	switch {
+	case p.e.Mobile:
+		return i18n.T("这个订阅来自配置同步，本机的安全存储里没有它的链接。请在「编辑」中重新输入订阅链接。")
+	case p.e.Mac:
+		return i18n.T("这个订阅来自配置同步，本机钥匙串里没有它的链接。请在「编辑」中重新输入订阅链接。")
+	}
+	return i18n.T("这个订阅来自配置同步，本机凭据管理器里没有它的链接。请在「编辑」中重新输入订阅链接。")
 }
 
 // importMenu is the 导入 menu: from a link, from a file, a new aggregate
@@ -406,22 +577,16 @@ func (p *Page) openEdit(sub model.Subscription) {
 	}
 	p.edit = editDialog{open: true, id: sub.ID, name: sub.Name, url: sub.URL, isURL: sub.Source == "url",
 		auto: autoIndex(sub.AutoUpdateHours), ua: sub.UserAgent, viaProxy: sub.ViaProxy, timeout: timeoutText(sub.TimeoutSec)}
+	p.edit.opened = p.edit.form()
 }
 
-// rowMenu is the ⋯ menu of a row.
+// rowMenu is the menu of a row, or of a phone's card.
 func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, s model.Subscription) {
 	sub := s
 	if m.Item(i18n.T("使用此订阅")).Disabled(sub.Current).Chosen() {
 		p.use(sub)
 	}
-	update := i18n.T("更新")
-	switch sub.Source {
-	case "file":
-		update = i18n.T("更新（重新读取文件）")
-	case model.SourceAggregate:
-		update = i18n.T("更新（重新下载来源并生成）")
-	}
-	if m.Item(update).Disabled(sub.Updating).Chosen() {
+	if m.Item(i18n.T("更新")).Disabled(sub.Updating).Chosen() {
 		p.update(sub)
 	}
 	if sub.Source == model.SourceAggregate {
@@ -456,17 +621,38 @@ func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, s model.Subscription) {
 	if m.Item(show).Disabled(revealPath == "").Chosen() {
 		p.reveal(revealPath)
 	}
-	m.Separator()
-	del := m.Item(i18n.T("删除…")).Danger().Disabled(sub.Current)
-	if sub.Current {
-		del.Tooltip(i18n.T("请先切换到其他订阅"))
+	p.deleteItem(m, sub)
+}
+
+// deleteItem ends a subscription's menu with 删除, which the only one there
+// is does not have.
+func (p *Page) deleteItem(m *ui.Menu, s model.Subscription) {
+	del := env.DeleteItem(m, i18n.T("删除"))
+	switch {
+	case p.only():
+		del.Disabled(true).Subtitle(i18n.T("这是唯一的订阅"))
+	case p.held(s):
+		del.Disabled(true)
 	}
 	if del.Chosen() {
-		p.askDelete(sub)
+		p.askDelete(s)
 	}
 }
 
-// AskDelete asks to delete the subscription with that ID (the ⋯ menu's 删除…).
+// held reports whether s is being switched to or away from: it cannot be
+// deleted until that is over.
+func (p *Page) held(s model.Subscription) bool {
+	to := p.switchingTo()
+	return to != "" && (s.Current || s.ID == to)
+}
+
+// only reports whether there is a single subscription, which stays.
+func (p *Page) only() bool { return len(p.kept(p.e.API.Subscriptions())) < 2 }
+
+// undoKey names a subscription whose deletion can be taken back.
+func undoKey(id string) string { return "sub:" + id }
+
+// AskDelete deletes the subscription with that ID, as the ⋯ menu's 删除.
 func (p *Page) AskDelete(id string) {
 	for _, s := range p.e.API.Subscriptions() {
 		if s.ID == id {
@@ -476,10 +662,58 @@ func (p *Page) AskDelete(id string) {
 	}
 }
 
-// askDelete confirms, then deletes.
+// askDelete deletes a subscription, which 撤销 brings back. The one in use
+// makes place for the next in the list first, or the one before it; where
+// that cannot be used, nothing is deleted. The only one stays.
 func (p *Page) askDelete(s model.Subscription) {
-	p.e.Confirm(i18n.Tf("删除「%s」？", s.Name), i18n.T("此操作无法撤销。"), i18n.T("删除"), true, func() {
-		p.e.Run(func() error { return p.e.API.DeleteSubscription(s.ID) }, i18n.Tf("已删除「%s」", s.Name))
+	if p.only() || p.held(s) {
+		return
+	}
+	if !s.Current {
+		p.undoable(s, nil)
+		return
+	}
+	next := p.neighbour(s.ID)
+	p.switchTo(next, func() { p.undoable(s, func() { p.switchTo(s.ID, nil) }) })
+}
+
+func (p *Page) undoable(s model.Subscription, revert func()) {
+	p.e.Undoable(env.Undo{
+		Key:    undoKey(s.ID),
+		Title:  i18n.Tf("已删除「%s」", s.Name),
+		Commit: func() error { return p.e.API.DeleteSubscription(s.ID) },
+		Revert: revert,
+	})
+}
+
+// neighbour is the subscription after id in the page's list, or before it
+// when it is the last.
+func (p *Page) neighbour(id string) string {
+	subs := p.listed()
+	for i, s := range subs {
+		switch {
+		case s.ID != id:
+		case i+1 < len(subs):
+			return subs[i+1].ID
+		case i > 0:
+			return subs[i-1].ID
+		}
+	}
+	return ""
+}
+
+// switchTo uses the subscription id, with a spinner on its row meanwhile,
+// and then calls done (nil for none), unless it could not be used.
+func (p *Page) switchTo(id string, done func()) {
+	p.setSwitching(id)
+	p.e.Then(func() error { return p.e.API.UseSubscription(id) }, func(err error) {
+		p.setSwitching("")
+		switch {
+		case err != nil:
+			p.e.Toast(err.Error(), true)
+		case done != nil:
+			done()
+		}
 	})
 }
 
@@ -487,34 +721,23 @@ func (p *Page) askDelete(s model.Subscription) {
 // validation failure is reported by the service as the §6.3 dialog, so it
 // is not toasted again.
 func (p *Page) update(s model.Subscription) {
-	ok := i18n.Tf("已更新「%s」", s.Name)
-	if s.Source == "file" {
-		ok = i18n.Tf("已重新读取「%s」", s.Name)
-	}
+	p.e.FlushUndo()
 	p.e.Run(func() error {
 		err := p.e.API.UpdateSubscription(s.ID)
-		switch {
-		case err == nil:
-			p.e.Toast(ok, false)
-		case errors.Is(err, app.ErrInvalidConfig):
+		if errors.Is(err, app.ErrInvalidConfig) {
 			return nil
 		}
 		return err
 	}, "")
 }
 
-// use switches to a subscription, showing a spinner on its row meanwhile.
+// use switches to a subscription, one at a time.
 func (p *Page) use(s model.Subscription) {
-	p.mu.Lock()
-	p.switching = s.ID
-	p.mu.Unlock()
-	p.e.Run(func() error {
-		err := p.e.API.UseSubscription(s.ID)
-		p.mu.Lock()
-		p.switching = ""
-		p.mu.Unlock()
-		return err
-	}, i18n.Tf("已切换到 %s", s.Name))
+	if s.Current || p.switchingTo() != "" {
+		return
+	}
+	p.e.FlushUndo()
+	p.switchTo(s.ID, nil)
 }
 
 func (p *Page) updateAll() {
@@ -525,46 +748,116 @@ func (p *Page) updateAll() {
 	}
 	p.updating = true
 	p.mu.Unlock()
+	p.e.FlushUndo()
 	p.e.Run(func() error {
 		err := p.e.API.UpdateAllSubscriptions()
 		p.mu.Lock()
 		p.updating = false
 		p.mu.Unlock()
 		return err
-	}, i18n.T("订阅已更新"))
+	}, "")
 }
 
 // importFile picks a YAML file and imports it.
 func (p *Page) importFile() {
 	first := !p.e.API.Status().HasSubscriptions
+	p.e.FlushUndo()
 	p.async(func() {
 		path, ok := p.pickFile()
 		if !ok {
 			return
 		}
-		p.e.Run(func() error { return ImportFile(p.e.API, path, first) }, ImportToast(path, first))
+		var r Imported
+		p.e.Then(func() (err error) {
+			r, err = ImportFile(p.e.API, path, first)
+			return err
+		}, func(err error) { ToastFile(p.e, path, r, err, p.shown) })
 	})
 }
 
-// ImportFile imports a YAML file as a subscription. The first subscription
-// ever (first: there was none before) is used and the core is started
-// right away (docs/design.md §8.1 首次启动); when the core then fails to
-// start, the import is kept and the error says so. The shell's drag and
-// drop uses it too.
-func ImportFile(api app.API, path string, first bool) error {
-	before := api.Status()
-	sub, err := api.ImportSubscriptionFile(path, first)
-	if err != nil {
-		return err
+// Imported is an import that succeeded: the subscription is there, whatever
+// became of the core.
+type Imported struct {
+	Sub model.Subscription
+	// Started: the core runs, started for the first subscription. When it
+	// does not and StartErr is nil, the user cancelled the start, or none was
+	// due: there were subscriptions before.
+	Started bool
+	// StartErr is why the core does not run, though it was started for this
+	// subscription.
+	StartErr error
+}
+
+// StartMessage says that the subscription is in, but the core does not run;
+// "" unless StartErr is set.
+func (r Imported) StartMessage() string {
+	if r.StartErr == nil {
+		return ""
 	}
-	if first {
-		if err := startFirst(api, before); err != nil {
-			return errors.New(importedNotStarted(sub.Name, err))
-		}
-	} else if err := coreNotStarted(api, before, sub.ID); err != nil {
-		return errors.New(importedNotStarted(sub.Name, err))
+	return importedNotStarted(r.Sub.Name, r.StartErr)
+}
+
+// Link is a subscription link to import.
+type Link struct {
+	URL       string
+	Name      string // "" for the name the subscription gives
+	UserAgent string // "" for the default
+	ViaProxy  bool   // download it through the proxy
+	Use       bool   // use it at once; the first one is used anyway
+}
+
+// CheckLink returns what is wrong with a subscription link as typed or
+// pasted, nil when it can be imported.
+func CheckLink(url string) error {
+	if !isURL(url) {
+		return errors.New(i18n.T("链接须以 http:// 或 https:// 开头。"))
 	}
 	return nil
+}
+
+// ImportLink downloads a subscription, checks it and saves it. The first
+// subscription ever is used and the core is started right away
+// (docs/design.md §8.1 首次启动). The error is why nothing was imported; a
+// core that then does not start is no error (Imported.StartErr). Not for the
+// UI thread.
+func ImportLink(api app.API, l Link) (Imported, error) {
+	if err := CheckLink(l.URL); err != nil {
+		return Imported{}, err
+	}
+	return importSub(api, !api.Status().HasSubscriptions, func() (model.Subscription, error) {
+		return api.ImportSubscriptionURL(strings.TrimSpace(l.URL), strings.TrimSpace(l.Name), strings.TrimSpace(l.UserAgent), l.ViaProxy, l.Use)
+	})
+}
+
+// ImportFile imports a YAML file as a subscription, as ImportLink does a
+// link; first tells that there was none before, for the first of several
+// files imported at once.
+func ImportFile(api app.API, path string, first bool) (Imported, error) {
+	return importSub(api, first, func() (model.Subscription, error) { return api.ImportSubscriptionFile(path, first) })
+}
+
+// importSub adds a subscription and, when it is the first, starts the core.
+func importSub(api app.API, first bool, add func() (model.Subscription, error)) (Imported, error) {
+	before := api.Status()
+	// Whether the service started the core for it already.
+	var started atomic.Bool
+	off := api.OnChange(func(t app.Topic) {
+		if t == app.TopicStatus && api.Status().Core == model.CoreStarting {
+			started.Store(true)
+		}
+	})
+	sub, err := add()
+	off()
+	if err != nil {
+		return Imported{}, err
+	}
+	r := Imported{Sub: sub}
+	if first {
+		r.Started, r.StartErr = startFirst(api, before, started.Load())
+	} else {
+		r.StartErr = coreNotStarted(api, before, sub.ID)
+	}
+	return r, nil
 }
 
 // importedNotStarted says that the subscription name is in but the core does
@@ -593,24 +886,38 @@ func coreNotStarted(api app.API, before model.Status, id string) error {
 	return nil
 }
 
-// startFirst starts the core for the first subscription, just imported;
-// before is the status before the import. The import may have tried to
-// start it already: when that failed it is not tried again, which on a
-// phone would ask for the VPN's permission a second time.
-func startFirst(api app.API, before model.Status) error {
-	if st := api.Status(); st.Core == model.CoreError && before.Core != model.CoreError {
-		return errors.New(st.CoreError)
+// startFirst starts the core for the first subscription, just imported, and
+// reports whether it runs; before is the status before the import. The import
+// may have tried to start it already (tried): when that failed, or the user
+// cancelled it, it is not tried again, which on a phone would ask for the
+// VPN's permission a second time. A start cancelled is no error.
+func startFirst(api app.API, before model.Status, tried bool) (running bool, err error) {
+	switch st := api.Status(); {
+	case st.Core == model.CoreError && before.Core != model.CoreError:
+		return false, errors.New(st.CoreError)
+	case tried && st.Core == model.CoreStopped:
+		return false, nil
 	}
-	return api.StartCore()
+	if err := api.StartCore(); err != nil {
+		return false, err
+	}
+	return api.Status().Core == model.CoreRunning, nil
 }
 
-// ImportToast is the success message of ImportFile: 「已导入并启动」 for the
-// first subscription, else 「已导入 <file>」.
-func ImportToast(path string, first bool) string {
-	if first {
-		return i18n.T("已导入并启动")
+// ToastFile says what became of ImportFile: why it failed, 「已导入并启动」 for
+// the first subscription, else 「已导入 <file>」, unless shown: the 订阅 page is
+// on the screen, and its list shows that already.
+func ToastFile(e *env.Env, path string, r Imported, err error, shown bool) {
+	switch {
+	case err != nil:
+		e.Toast(err.Error(), true)
+	case r.StartErr != nil:
+		e.Toast(r.StartMessage(), true)
+	case r.Started:
+		e.Toast(i18n.T("已导入并启动"), false)
+	case !shown:
+		e.Toast(i18n.Tf("已导入 %s", filepath.Base(path)), false)
 	}
-	return i18n.Tf("已导入 %s", filepath.Base(path))
 }
 
 // subRevealPath returns the file to reveal in the system file manager for sub:

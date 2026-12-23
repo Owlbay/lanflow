@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 func testEnv(api app.API) (*env.Env, *[]string) {
@@ -36,26 +39,84 @@ func testEnv(api app.API) (*env.Env, *[]string) {
 	return e, &toasts
 }
 
-func TestImportValidationAndSuccess(t *testing.T) {
+// press clicks the button named label that is drawn last: a dialog's over the
+// page's.
+func press(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	for range 2 { // what comes in is in its place
+		tt.Advance(time.Second)
+		tt.Frame()
+	}
+	var at *ui.Rect
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleButton && a.Name == label {
+			at = &a.Bounds
+		}
+	}
+	if at == nil {
+		t.Fatalf("no button %s: %q", label, tt.Texts())
+	}
+	tt.ClickAt(at.X+at.W/2, at.Y+at.H/2)
+	tt.Frame()
+}
+
+// TestImportErrors: a link that is no link, or whose download fails, leaves
+// the dialog open, with the reason under the field; editing the link takes
+// the reason away.
+func TestImportErrors(t *testing.T) {
+	const notLink = "链接须以 http:// 或 https:// 开头。"
+	for _, tc := range []struct{ url, want string }{
+		{"", notLink},
+		{"abc", notLink},
+		{"https://example.com/fail", "下载失败：HTTP 403。链接可能已失效，请在机场后台重新复制订阅链接"},
+	} {
+		for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+			t.Run(fmt.Sprintf("%q/%v", tc.url, form), func(t *testing.T) {
+				api := fake.NewInstant()
+				e, toasts := testEnv(api)
+				e.SetForm(form)
+				p := New(e)
+				p.SetAsync(func(fn func()) { fn() }, nil)
+				p.imp = importDialog{open: true, url: tc.url}
+				tt := ui.NewTester(envtest.Themed(form, p.View), 800, 800)
+				tt.Frame()
+				press(t, tt, "导入")
+				tt.Frame()
+				if !p.imp.open || p.imp.phase != phaseError || len(api.Subscriptions()) != 3 {
+					t.Fatalf("open %v, phase %d, %d subscriptions", p.imp.open, p.imp.phase, len(api.Subscriptions()))
+				}
+				if len(*toasts) != 0 {
+					t.Errorf("toasts %q", *toasts)
+				}
+				in, ok := tt.AccessByRole(ui.RoleTextField, "订阅链接")
+				msg, shown := tt.Find(tc.want)
+				name, _ := tt.AccessByRole(ui.RoleTextField, "订阅名称")
+				if !ok || !shown || msg.Y < in.Bounds.Y+in.Bounds.H || msg.Y+msg.H > name.Bounds.Y {
+					t.Fatalf("%q at %+v (%v), the field at %+v, the next at %+v", tc.want, msg, shown, in.Bounds, name.Bounds)
+				}
+				if !in.Invalid {
+					t.Error("the field is not marked as wrong")
+				}
+				tt.ClickAt(in.Bounds.X+30, in.Bounds.Y+in.Bounds.H/2)
+				tt.Type("x")
+				tt.Frame()
+				if tt.HasText(tc.want) || p.imp.err != "" {
+					t.Error("the reason stays while the link is edited")
+				}
+			})
+		}
+	}
+}
+
+func TestImportSucceeds(t *testing.T) {
 	api := fake.NewInstant()
 	e, toasts := testEnv(api)
 	p := New(e)
 	p.SetAsync(func(fn func()) { fn() }, nil)
 	tt := ui.NewTester(p.View, 800, 600)
-	p.imp = importDialog{open: true, use: true, url: "example.com"}
+	p.imp = importDialog{open: true, use: true, url: "https://example.com/sub", name: "新机场"}
 	tt.Frame()
-	p.doImport()
-	tt.Frame()
-	if p.imp.phase != phaseError || !tt.HasText("请输入以 http:// 或 https:// 开头的订阅链接。") {
-		t.Fatalf("validation: phase %d texts %q", p.imp.phase, tt.Texts())
-	}
-	p.imp.url, p.imp.name = "https://example.com/sub", "新机场"
-	p.doImport()
-	tt.Frame()
-	if p.imp.phase != phaseDone || !p.imp.open {
-		t.Fatalf("after import: phase %d open %v", p.imp.phase, p.imp.open)
-	}
-	tt.Advance(time.Second)
+	press(t, tt, "导入")
 	if p.imp.open {
 		t.Errorf("dialog still open")
 	}
@@ -63,13 +124,25 @@ func TestImportValidationAndSuccess(t *testing.T) {
 	if len(subs) != 4 || subs[3].Name != "新机场" || !subs[3].Current {
 		t.Errorf("subs %+v", subs)
 	}
-	if len(*toasts) == 0 || (*toasts)[len(*toasts)-1] != "已导入并切换到 新机场" {
-		t.Errorf("toasts %v", *toasts)
+	// The page shows it; elsewhere a notification says so.
+	if len(*toasts) != 0 {
+		t.Errorf("toasts on the page %q", *toasts)
+	}
+	for _, tc := range []struct {
+		use  bool
+		want string
+	}{{true, "已导入并切换到 再来"}, {false, "订阅已导入"}} {
+		p.imp = importDialog{open: true, use: tc.use, url: "https://example.com/sub", name: "再来"}
+		p.Hidden()
+		p.doImport()
+		if len(*toasts) == 0 || (*toasts)[len(*toasts)-1] != tc.want {
+			t.Errorf("toasts off the page %q, want %q", *toasts, tc.want)
+		}
 	}
 }
 
-// TestImportUseDefault: 导入后立即使用 starts off, except for the first
-// subscription, which is always used.
+// TestImportUseDefault: 导入后立即使用 starts off; the first subscription is
+// always used, and not asked about.
 func TestImportUseDefault(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -89,27 +162,121 @@ func TestImportUseDefault(t *testing.T) {
 				p.View(c)
 			}, 800, 600)
 			tt.Frame()
-			if !tt.HasText("导入后立即使用") || p.imp.use != tc.want {
+			if tt.HasText("导入后立即使用") == tc.want || p.imp.use != tc.want {
 				t.Fatalf("use %v, want %v; texts %q", p.imp.use, tc.want, tt.Texts())
 			}
 		})
 	}
 }
 
-func TestDeleteRefusesCurrent(t *testing.T) {
-	api := fake.NewInstant()
-	e, toasts := testEnv(api)
-	p := New(e)
+// useLog records the subscriptions switched to and deleted; fail makes a
+// switch fail.
+type useLog struct {
+	*fake.Fake
+	log  []string
+	fail bool
+}
+
+func (a *useLog) UseSubscription(id string) error {
+	a.log = append(a.log, "use "+id)
+	if a.fail {
+		return errors.New("bad config")
+	}
+	return a.Fake.UseSubscription(id)
+}
+
+func (a *useLog) DeleteSubscription(id string) error {
+	a.log = append(a.log, "delete "+id)
+	return a.Fake.DeleteSubscription(id)
+}
+
+func currentID(api app.API) string {
+	for _, s := range api.Subscriptions() {
+		if s.Current {
+			return s.ID
+		}
+	}
+	return ""
+}
+
+// TestDeleteCurrentSubscription: deleting the one in use switches to the next
+// in the list first, or to the one before the last; a switch that fails
+// deletes nothing; 撤销 switches back; the only one cannot be deleted.
+func TestDeleteCurrentSubscription(t *testing.T) {
+	setup := func() (*useLog, *env.Env, *Page, *[]string) {
+		api := &useLog{Fake: fake.NewInstant()}
+		// (The fake's s2 cannot be used.)
+		if err := api.Fake.DeleteSubscription("s2"); err != nil {
+			t.Fatal(err)
+		}
+		e, toasts := testEnv(api)
+		return api, e, New(e), toasts
+	}
+	check := func(what string, api *useLog, current string, log ...string) {
+		t.Helper()
+		if got := currentID(api); got != current || !slices.Equal(api.log, log) {
+			t.Errorf("%s: %s in use, want %s; %q, want %q", what, got, current, api.log, log)
+		}
+	}
+
+	api, e, p, toasts := setup()
 	p.AskDelete("s1")
-	if len(api.Subscriptions()) != 3 {
-		t.Fatalf("current subscription deleted")
+	check("deleting", api, "s3", "use s3")
+	if got := p.listed(); len(got) != 1 || got[0].ID != "s3" {
+		t.Errorf("the list still has it: %+v", got)
 	}
-	if len(*toasts) != 1 || (*toasts)[0] != "请先切换到其他订阅" {
-		t.Errorf("toasts %v", *toasts)
+	e.UndoLast()
+	check("taken back", api, "s1", "use s3", "use s1")
+	if len(p.listed()) != 2 || len(api.Subscriptions()) != 2 {
+		t.Errorf("taken back, but not listed: %+v", p.listed())
 	}
-	p.AskDelete("s3")
-	if len(api.Subscriptions()) != 2 {
-		t.Fatalf("subscription not deleted")
+	p.AskDelete("s1")
+	e.FlushUndo()
+	check("over", api, "s3", "use s3", "use s1", "use s3", "delete s1")
+	if len(*toasts) != 0 {
+		t.Errorf("toasts %q", *toasts)
+	}
+
+	// The last one makes place for the one before it, in the order shown.
+	api, _, p, _ = setup()
+	p.sort = ui.SortOrder{Column: "name", Descending: true}
+	if order := p.listed(); len(order) != 2 || order[1].ID != "s1" {
+		t.Fatalf("s1 is not the last: %+v", order)
+	}
+	p.AskDelete("s1")
+	check("sorted", api, "s3", "use s3")
+
+	api, e, p, toasts = setup()
+	api.fail = true
+	p.AskDelete("s1")
+	e.FlushUndo()
+	check("a switch that fails", api, "s1", "use s3")
+	if len(p.listed()) != 2 || len(*toasts) != 1 || (*toasts)[0] != "bad config" {
+		t.Errorf("a switch that fails: %d listed, toasts %q", len(p.listed()), *toasts)
+	}
+
+	// The only one: grayed out, with the reason, in every form.
+	api, e, p, _ = setup()
+	if err := api.Fake.DeleteSubscription("s3"); err != nil {
+		t.Fatal(err)
+	}
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		e.SetForm(form)
+		tt := ui.NewTester(envtest.Themed(form, p.View), 800, 800)
+		tt.Frame()
+		if err := tt.Click("更多 我的机场"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if !tt.HasText("这是唯一的订阅") {
+			t.Errorf("form %v: no reason: %q", form, tt.Texts())
+		}
+		_ = tt.ChooseMenuItem("删除")
+		p.AskDelete("s1")
+		check("the only one", api, "s1")
+		if len(p.listed()) != 1 {
+			t.Errorf("form %v: the only one was deleted", form)
+		}
 	}
 }
 
@@ -177,11 +344,8 @@ func TestUpdateFileSubscriptionAndViewConfig(t *testing.T) {
 	if err := tt.Click("更多 本地测试"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("更新（重新读取文件）"); err != nil {
+	if err := tt.ChooseMenuItem("更新"); err != nil {
 		t.Fatalf("%v (menu %q)", err, tt.Menu())
-	}
-	if len(*toasts) == 0 || (*toasts)[len(*toasts)-1] != "已重新读取「本地测试」" {
-		t.Fatalf("toasts %v", *toasts)
 	}
 	// A link subscription updates as before.
 	if err := tt.Click("更多 我的机场"); err != nil {
@@ -190,7 +354,8 @@ func TestUpdateFileSubscriptionAndViewConfig(t *testing.T) {
 	if err := tt.ChooseMenuItem("更新"); err != nil {
 		t.Fatal(err)
 	}
-	if (*toasts)[len(*toasts)-1] != "已更新「我的机场」" {
+	// The rows show the new time: nothing more is said.
+	if len(*toasts) != 0 {
 		t.Fatalf("toasts %v", *toasts)
 	}
 
@@ -227,6 +392,37 @@ func TestUpdateFileSubscriptionAndViewConfig(t *testing.T) {
 	}
 }
 
+// TestViewConfigFindKey: 查看配置 names the key that finds only on a computer.
+func TestViewConfigFindKey(t *testing.T) {
+	const note = "原始内容，未应用覆写。"
+	for _, tc := range []struct {
+		name string
+		form env.Form
+		mac  bool
+		want string
+	}{
+		{"mac", env.FormDesktop, true, note + "⌘F 查找。"},
+		{"windows", env.FormDesktop, false, note + "Ctrl+F 查找。"},
+		{"tablet", env.FormTablet, false, note},
+		{"phone", env.FormPhone, false, note},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := fake.NewInstant()
+			e, _ := testEnv(api)
+			e.Mac = tc.mac
+			e.SetForm(tc.form)
+			p := New(e)
+			tt := ui.NewTester(envtest.Themed(tc.form, p.View), 820, 1000)
+			tt.Frame()
+			p.openRaw(api.Subscriptions()[0])
+			tt.Frame()
+			if !slices.Contains(tt.Texts(), tc.want) {
+				t.Errorf("no %q: %q", tc.want, tt.Texts())
+			}
+		})
+	}
+}
+
 // phaseAPI reports the import phase the service would.
 type phaseAPI struct {
 	*fake.Fake
@@ -246,13 +442,13 @@ func TestImportShowsValidationStep(t *testing.T) {
 	tt := ui.NewTester(p.View, 800, 600)
 	p.imp = importDialog{open: true, use: true, url: "https://example.com/sub", phase: phaseLoading}
 	tt.Frame()
-	if p.imp.step != 0 || !tt.HasText("正在下载…") {
-		t.Fatalf("downloading: step %d texts %q", p.imp.step, tt.Texts())
+	if !tt.HasText("正在下载…") {
+		t.Fatalf("downloading: %q", tt.Texts())
 	}
 	api.phase = model.ImportValidating
 	tt.Frame()
-	if p.imp.step != 1 || !tt.HasText("✓ 下载") || !tt.HasText("正在校验…") {
-		t.Fatalf("validating: step %d texts %q", p.imp.step, tt.Texts())
+	if !tt.HasText("正在校验…") {
+		t.Fatalf("validating: %q", tt.Texts())
 	}
 }
 
@@ -269,7 +465,7 @@ func TestDeepLinkPrefillsImportDialog(t *testing.T) {
 	if len(api.Subscriptions()) != 3 {
 		t.Fatal("a deep link must not import by itself")
 	}
-	if !tt.HasText("从链接导入订阅") {
+	if !tt.HasText("从链接导入") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 }
@@ -279,13 +475,177 @@ func TestTableShowsStates(t *testing.T) {
 	e, _ := testEnv(api)
 	p := New(e)
 	tt := ui.NewTester(p.View, 900, 600)
-	for _, want := range []string{"我的机场", "当前", "32.5 / 200.0 GB", "2027-03-01", "已过期", "更新失败", "文件"} {
-		if want == "已过期" {
-			continue
-		}
+	for _, want := range []string{"我的机场", "当前", "32.5 / 200 GB", "2027-03-01", "更新失败", "本地文件", "—"} {
 		if !tt.HasText(want) {
-			t.Errorf("missing %q in %q", want, tt.Texts())
+			if _, ok := tt.Find(want); !ok {
+				t.Errorf("missing %q in %q", want, tt.Texts())
+			}
 		}
+	}
+}
+
+// listAPI has the subscriptions given.
+type listAPI struct {
+	app.API
+	subs []model.Subscription
+}
+
+func (a *listAPI) Subscriptions() []model.Subscription { return a.subs }
+
+// TestStatesInEveryForm: the end of a subscription, its being overdue, a
+// failed update and a missing link show in the table and on a phone's cards.
+func TestStatesInEveryForm(t *testing.T) {
+	now := time.Now()
+	api := &listAPI{API: fake.NewInstant(), subs: []model.Subscription{
+		{ID: "a", Name: "过期的", Source: "url", Expire: now.Add(-time.Hour), UpdatedAt: now.Add(-10 * time.Minute)},
+		{ID: "b", Name: "快到期", Source: "url", Expire: now.Add(48 * time.Hour), LastError: "timeout"},
+		{ID: "c", Name: "没链接", Source: "url", NeedsURL: true},
+		{ID: "d", Name: "更新的", Source: model.SourceAggregate, Updating: true, Current: true},
+	}}
+	for _, tc := range []struct {
+		form         env.Form
+		mac          bool
+		where, avoid string
+	}{
+		{env.FormDesktop, true, "钥匙串", "凭据管理器"},
+		{env.FormDesktop, false, "凭据管理器", "安全存储"},
+		{env.FormTablet, false, "本机的安全存储", "凭据管理器"},
+		{env.FormPhone, false, "本机的安全存储", "凭据管理器"},
+	} {
+		e, _ := testEnv(api)
+		e.Mac = tc.mac
+		e.SetForm(tc.form)
+		p := New(e)
+		tt := ui.NewTester(envtest.Themed(tc.form, p.View), 800, 900)
+		tt.Frame()
+		for _, want := range []string{"已过期", env.FmtDate(now.Add(48 * time.Hour)), "更新失败", "需要重新输入链接", "聚合订阅", "更新中…"} {
+			found := slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, want) })
+			if !found {
+				t.Errorf("form %v: missing %q in %q", tc.form, want, tt.Texts())
+			}
+		}
+		if tip := p.needsURLTip(); !strings.Contains(tip, tc.where) || strings.Contains(tip, tc.avoid) {
+			t.Errorf("form %v, mac %v: %q", tc.form, tc.mac, tip)
+		}
+	}
+}
+
+// TestUseFromTable: a click on a name, a double click on the row and Enter
+// use a subscription; a click elsewhere on the row only chooses it.
+func TestUseFromTable(t *testing.T) {
+	api := &useLog{Fake: fake.NewInstant()}
+	e, _ := testEnv(api)
+	p := New(e)
+	tt := ui.NewTester(envtest.Themed(env.FormDesktop, p.View), 900, 600)
+	tt.Frame()
+	press(t, tt, "本地测试")
+	if got := currentID(api); got != "s3" {
+		t.Fatalf("the name clicked: %s in use", got)
+	}
+	r, ok := tt.Find("32.5 / 200 GB")
+	if !ok {
+		t.Fatal("no usage")
+	}
+	tt.ClickAt(r.X+r.W+20, r.Y+r.H/2)
+	tt.Frame()
+	if got := currentID(api); got != "s3" || p.sel != 0 {
+		t.Fatalf("a click on the row: %s in use, row %d chosen", got, p.sel)
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if got := currentID(api); got != "s1" {
+		t.Fatalf("Enter: %s in use", got)
+	}
+	// A right-click on the row has the menu of its ⋯.
+	r, _ = tt.Find("本地测试")
+	tt.RightClickAt(500, r.Y+r.H/2)
+	tt.Frame()
+	if menu := strings.Join(tt.Menu(), "|"); !strings.Contains(menu, "使用此订阅") || !strings.Contains(menu, "删除") {
+		t.Fatalf("right-click: %q", menu)
+	}
+}
+
+// TestImportFileToast: a file imported on the page, whose list shows it, is not
+// said again; off the page it is, and so is a failure on it.
+func TestImportFileToast(t *testing.T) {
+	api := &failFile{Fake: fake.NewInstant()}
+	e, toasts := testEnv(api)
+	p := New(e)
+	p.SetAsync(func(fn func()) { fn() }, func() (string, bool) { return "/tmp/x.yaml", true })
+	tt := ui.NewTester(p.View, 900, 600)
+	tt.Frame()
+	p.importFile()
+	tt.Frame()
+	if !tt.HasText("更多 x.yaml") || len(*toasts) != 0 {
+		t.Errorf("on the page: toasts %q, texts %q", *toasts, tt.Texts())
+	}
+	p.Hidden()
+	p.importFile()
+	if len(*toasts) != 1 || (*toasts)[0] != "已导入 x.yaml" {
+		t.Errorf("off the page: toasts %q", *toasts)
+	}
+	*toasts = nil
+	tt.Frame() // back on the page
+	api.err = errors.New("不是 YAML")
+	p.importFile()
+	if len(*toasts) != 1 || (*toasts)[0] != "不是 YAML" {
+		t.Errorf("failed on the page: toasts %q", *toasts)
+	}
+}
+
+// failFile fails to import files once err is set.
+type failFile struct {
+	*fake.Fake
+	err error
+}
+
+func (f *failFile) ImportSubscriptionFile(path string, use bool) (model.Subscription, error) {
+	if f.err != nil {
+		return model.Subscription{}, f.err
+	}
+	return f.Fake.ImportSubscriptionFile(path, use)
+}
+
+// TestImportMenu: the header's 导入 opens the menu, and closes it.
+func TestImportMenu(t *testing.T) {
+	e, _ := testEnv(fake.NewInstant())
+	var went []string
+	e.Navigate = func(p env.Page, arg string) { went = append(went, string(p)+" "+arg) }
+	p := New(e)
+	picked := 0
+	p.SetAsync(func(fn func()) { fn() }, func() (string, bool) { picked++; return "", false })
+	tt := ui.NewTester(envtest.Themed(env.FormDesktop, func(c *ui.Context) { p.View(c) }), 900, 600)
+	tt.Frame()
+	open := func() string {
+		t.Helper()
+		press(t, tt, "导入")
+		tt.Frame()
+		return strings.Join(tt.Menu(), "|")
+	}
+	if menu := open(); !strings.Contains(menu, "从链接导入…") || !strings.Contains(menu, "从文件导入…") || !strings.Contains(menu, "新建聚合订阅…") {
+		t.Fatalf("menu %q", menu)
+	}
+	if menu := open(); menu != "" {
+		t.Fatalf("a second press leaves it open: %q", menu)
+	}
+	tt.Advance(time.Second)
+	for _, item := range []string{"从链接导入…", "从文件导入…", "新建聚合订阅…"} {
+		open()
+		if err := tt.ChooseMenuItem(item); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if item == "从链接导入…" {
+			if !p.imp.open {
+				t.Error("no import dialog")
+			}
+			p.imp.open = false
+			tt.Frame()
+		}
+		tt.Advance(time.Second)
+	}
+	if picked != 1 || len(went) != 1 {
+		t.Errorf("%d files picked, went to %q", picked, went)
 	}
 }
 
@@ -347,8 +707,7 @@ func (f *firstRun) ImportSubscriptionFile(path string, use bool) (model.Subscrip
 
 // TestImportFileFirstStartsCore: 「从文件导入」 of the first subscription ever
 // starts the core and toasts 「已导入并启动」 (docs/design.md §8.1); with a
-// subscription already there it toasts 「已导入 <file>」 and leaves the core
-// alone.
+// subscription already there it leaves the core alone.
 func TestImportFileFirstStartsCore(t *testing.T) {
 	inner := fake.NewInstant()
 	if err := inner.StopCore(); err != nil {
@@ -375,9 +734,6 @@ func TestImportFileFirstStartsCore(t *testing.T) {
 	}
 	if (*toasts)[len(*toasts)-1] != "已导入 second.yaml" {
 		t.Fatalf("toasts %v", *toasts)
-	}
-	if ImportToast("/a/b.yaml", false) != "已导入 b.yaml" || ImportToast("/a/b.yaml", true) != "已导入并启动" {
-		t.Error("ImportToast")
 	}
 }
 
@@ -417,10 +773,7 @@ func TestImportFirstCoreDoesNotStart(t *testing.T) {
 	p.SetAsync(func(fn func()) { fn() }, nil)
 	p.imp = importDialog{open: true, url: "https://example.com/sub", name: "新机场", use: true}
 	tt := ui.NewTester(p.View, 800, 600)
-	if err := tt.Click("开始导入"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
+	press(t, tt, "导入")
 	if p.imp.phase == phaseError || api.starts != 1 {
 		t.Errorf("phase %d (%s), %d starts", p.imp.phase, p.imp.err, api.starts)
 	}
@@ -513,6 +866,110 @@ func TestSavedButCoreDoesNotStart(t *testing.T) {
 		t.Errorf("the editor stays open: %s", p.agg.err)
 	}
 	check("aggregate", *toasts)
+}
+
+// slowFirst is the fake without a subscription, whose service starts the core
+// with the first one, as the real one does, unless android.
+type slowFirst struct {
+	*fake.Fake
+	mu       sync.Mutex
+	imported bool
+	android  bool
+	starts   int
+}
+
+func (f *slowFirst) Status() model.Status {
+	st := f.Fake.Status()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st.HasSubscriptions = f.imported
+	return st
+}
+
+func (f *slowFirst) add(sub model.Subscription, err error) (model.Subscription, error) {
+	f.mu.Lock()
+	f.imported = true
+	f.mu.Unlock()
+	if err == nil && !f.android {
+		err = f.StartCore()
+	}
+	return sub, err
+}
+
+func (f *slowFirst) StartCore() error {
+	f.mu.Lock()
+	f.starts++
+	f.mu.Unlock()
+	return f.Fake.StartCore()
+}
+
+// TestImportThenCancelStart: the user cancels the start of the core that the
+// first import set off. The core is not started again, nothing says that it
+// failed or runs, and the subscription is there.
+func TestImportThenCancelStart(t *testing.T) {
+	for _, android := range []bool{false, true} { // the page starts the core itself there
+		for _, file := range []bool{false, true} {
+			t.Run(fmt.Sprintf("android %v, file %v", android, file), func(t *testing.T) {
+				api := &slowFirst{Fake: fake.NewInstant(), android: android}
+				if err := api.StopCore(); err != nil {
+					t.Fatal(err)
+				}
+				n := len(api.Subscriptions())
+				api.Delay = time.Minute // of the start: it ends by being cancelled
+				defer api.OnChange(func(topic app.Topic) {
+					if topic == app.TopicStatus && api.Status().Core == model.CoreStarting {
+						_ = api.CancelStart()
+					}
+				})()
+				var r Imported
+				var err error
+				if file {
+					r, err = ImportFile(instantImport{api}, "/tmp/a.yaml", true)
+				} else {
+					r, err = ImportLink(instantImport{api}, Link{URL: "https://example.com/sub", Name: "新机场", Use: true})
+				}
+				if err != nil || r.Started || r.StartErr != nil {
+					t.Errorf("%+v, %v", r, err)
+				}
+				if st := api.Status(); st.Core != model.CoreStopped || api.starts != 1 {
+					t.Errorf("core %s after %d starts", st.Core, api.starts)
+				}
+				if subs := api.Subscriptions(); len(subs) != n+1 || !subs[n].Current || subs[n].ID != r.Sub.ID {
+					t.Errorf("subscriptions %+v", subs)
+				}
+
+				// What the page says of it: nothing on 订阅.
+				e, toasts := testEnv(api)
+				p := New(e)
+				p.shown = true
+				p.imported(0, true, r, nil)
+				ToastFile(e, "/tmp/a.yaml", r, nil, true)
+				if len(*toasts) != 0 {
+					t.Errorf("toasts %q", *toasts)
+				}
+			})
+		}
+	}
+}
+
+// instantImport adds subscriptions without the fake's delay, which is the
+// start's.
+type instantImport struct{ *slowFirst }
+
+func (f instantImport) quick(add func() (model.Subscription, error)) (model.Subscription, error) {
+	delay := f.Delay
+	f.Delay = 0
+	sub, err := add()
+	f.Delay = delay
+	return f.add(sub, err)
+}
+
+func (f instantImport) ImportSubscriptionURL(url, name, ua string, viaProxy, use bool) (model.Subscription, error) {
+	return f.quick(func() (model.Subscription, error) { return f.Fake.ImportSubscriptionURL(url, name, ua, viaProxy, use) })
+}
+
+func (f instantImport) ImportSubscriptionFile(path string, use bool) (model.Subscription, error) {
+	return f.quick(func() (model.Subscription, error) { return f.Fake.ImportSubscriptionFile(path, use) })
 }
 
 func TestRevealInFolderForURLAndFileSubscriptions(t *testing.T) {

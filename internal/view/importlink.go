@@ -64,13 +64,13 @@ func ParseImportLink(rawURL string) (target, name string, ok bool) {
 
 // dropOverlay highlights the window while YAML files are dragged over it.
 func (s *Shell) dropOverlay(c *ui.Context) {
-	t := c.Theme()
+	k := env.Tokens(c)
 	ui.Overlay(c, func() {
-		ui.Column(c).Absolute().Left(12).Top(12).Right(12).Bottom(12).Center().Gap(6).Radius(12).
-			Border(2, t.Accent).BorderStyle(ui.BorderDashed).Background(t.Background.Alpha(0.88)).PassThrough().Children(func() {
-			ui.Box(c).TextColor(t.Accent).Children(func() { s.env.Kit.Icon(c, "down", 28) })
-			ui.Text(c, i18n.T("松开以导入")).FontSize(15).FontWeight(600)
-			ui.Text(c, i18n.T("支持 .yaml / .yml 文件")).FontSize(12).TextColor(t.TextMuted)
+		ui.Column(c).Absolute().Left(12).Top(12).Right(12).Bottom(12).Center().Gap(6).Radius(env.Sizes(c).CardRadius).
+			Border(2, k.Accent).BorderStyle(ui.BorderDashed).Background(k.Bg.Alpha(0.88)).PassThrough().Children(func() {
+			ui.Box(c).TextColor(k.AccentText).Children(func() { s.env.Kit.Icon(c, "down", 28) })
+			env.Text(c, env.TextSection, i18n.T("松开以导入"))
+			env.Text(c, env.TextCaption, i18n.T("支持 .yaml / .yml 文件")).TextColor(k.Muted)
 		})
 	})
 }
@@ -93,8 +93,12 @@ func (s *Shell) importFiles(paths []string) {
 	// (docs/design.md §8.1: Toast「已导入并启动」).
 	none := !s.api.Status().HasSubscriptions
 	s.navigate(env.Subs, "")
-	for i, p := range yaml {
-		path, first := p, none && i == 0
-		s.run(func() error { return subs.ImportFile(s.api, path, first) }, subs.ImportToast(path, first))
+	s.env.FlushUndo()
+	for i, path := range yaml {
+		var r subs.Imported
+		s.env.Then(func() (err error) {
+			r, err = subs.ImportFile(s.api, path, none && i == 0)
+			return err
+		}, func(err error) { subs.ToastFile(s.env, path, r, err, s.Page() == env.Subs) })
 	}
 }

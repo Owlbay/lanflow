@@ -168,11 +168,12 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 	click(t, tt, i18n.T("取消"))
 	tt.Frame()
 	click(t, tt, i18n.Tf("更多 %s", "备用机场"))
-	if err := tt.ChooseMenuItem(i18n.T("删除…")); err != nil {
+	if err := tt.ChooseMenuItem(i18n.T("删除")); err != nil {
 		t.Fatal(err)
 	}
-	c.frame("delete confirmation", tt)
-	click(t, tt, i18n.T("取消"))
+	settleToast(tt)
+	c.frame("subscription deleted", tt)
+	click(t, tt, i18n.T("撤销|删除"))
 	tt.Frame()
 	click(t, tt, i18n.Tf("更多 %s", "备用机场"))
 	if err := tt.ChooseMenuItem(i18n.T("使用此订阅")); err != nil {
