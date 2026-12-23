@@ -5,8 +5,8 @@ import "time"
 // Level is how much a transient notification asks of the user, the same on
 // the desktop and on phones (docs/notifications.md). It decides how long
 // the notification shows and how it looks; where it shows is the shell's
-// business (top center of the page on the desktop, under the status bar on
-// iOS, above the tab bar on Android).
+// business (the page's bottom left corner on a computer, the bottom center on
+// a tablet, above the bar of tabs on a phone).
 //
 // What lasts (the core stopped, a subscription about to expire, a read-only
 // setting) is no notification: the page shows it as a Banner for as long
@@ -24,6 +24,8 @@ const (
 	// update failed, the core exited. It stays longer and offers what to
 	// do next (查看详情, 查看日志, 重试).
 	Attention
+	// Deleted says what the user deleted and offers 撤销: Undoable shows it.
+	Deleted
 )
 
 // Timeout is how long a notification of the level shows. The time stops
@@ -33,10 +35,10 @@ func (l Level) Timeout() time.Duration {
 	switch l {
 	case News:
 		return 4 * time.Second
-	case Attention:
+	case Attention, Deleted:
 		return 6 * time.Second
 	}
-	return 2 * time.Second
+	return 2200 * time.Millisecond
 }
 
 // Note is a transient notification.
@@ -50,6 +52,13 @@ type Note struct {
 	// Action labels a button that runs OnAction and closes the note.
 	Action   string
 	OnAction func()
+	// OnClose runs on the UI thread once the note is gone, by its action, its
+	// time, the user or newer notes; not when a note of the same Key takes
+	// its place.
+	OnClose func()
+	// Over, when set, tells that there is nothing left for the note to
+	// offer, which closes it.
+	Over func() bool
 	// Key merges notes: a note whose key is showing replaces it and counts
 	// how many times it came (×3). Empty means Level and Title together, so
 	// the same message never stacks up.

@@ -159,6 +159,10 @@ type Env struct {
 	// the Then method, which then runs both at once.
 	RunThen func(job func() error, done func(err error))
 
+	// Go runs fn off the UI thread; nil in Env values without a shell
+	// (tests), where it runs at once.
+	Go func(fn func())
+
 	// Confirm shows a modal confirmation; onOK runs on the UI thread.
 	Confirm func(title, body, okLabel string, danger bool, onOK func())
 
@@ -222,6 +226,8 @@ type Env struct {
 
 	// panes holds each PaneSize key's last loaded or saved size.
 	panes map[string]float32
+
+	undo undos // undo.go
 }
 
 // Then is RunThen: job off the UI thread, then done(err) on the UI

@@ -154,6 +154,9 @@ type Shell struct {
 	// toastSwipe is how far a finger moved each toast it drags, by toast
 	// ID (shell_toast.go). UI thread.
 	toastSwipe map[string]float32
+	// undoToasts are the toasts showing that offer 撤销, by ID, and whether
+	// that is over (env.Note.Over). UI thread.
+	undoToasts map[string]func() bool
 	notices    []app.Notice
 
 	asked []*confirmReq // confirmations asked from any goroutine, under mu (ask)
@@ -244,6 +247,7 @@ func New(api app.API, opts Options) *Shell {
 		},
 		Run:     s.run,
 		RunThen: s.runThen,
+		Go:      s.goDo,
 		Confirm: s.ask,
 		Redraw:  s.Redraw,
 
@@ -412,6 +416,11 @@ func (s *Shell) SetBackground(hidden bool) { s.setBackground(hidden) }
 // hold caches for drawing (a page's Hidden method) when it goes out of
 // sight, so that they free them until the window shows again.
 func (s *Shell) setBackground(hidden bool) {
+	if hidden && s.env != nil {
+		// No one is there to take a deletion back, and a phone may end the
+		// app without a word.
+		s.env.FlushUndo()
+	}
 	wasHidden := s.hidden.Swap(hidden)
 	if b, ok := s.api.(interface{ SetBackground(bool) }); ok {
 		b.SetBackground(hidden)
@@ -444,9 +453,15 @@ func (s *Shell) setBackground(hidden bool) {
 // it is saved.
 const uiStateDelay = 500 * time.Millisecond
 
-// Close unregisters the shell from the API and saves what the pages
-// still had to remember.
+// undoWait is the longest quitting waits for the deletions being committed.
+// A page's next job waits as long as they take. A variable for the tests.
+var undoWait = 3 * time.Second
+
+// Close unregisters the shell from the API, commits the deletions still
+// waiting and saves what the pages still had to remember.
 func (s *Shell) Close() {
+	s.env.FlushUndo()
+	defer s.env.WaitUndo(undoWait)
 	if s.off != nil {
 		s.off()
 	}
@@ -650,10 +665,22 @@ func (s *Shell) run(job func() error, okMsg string) {
 		s.Redraw()
 	}
 	if s.opts.Sync {
-		do()
+		do() // the commits are done, or this is one of them
 		return
 	}
-	go do()
+	go func() {
+		s.env.WaitUndo(0)
+		do()
+	}()
+}
+
+// goDo is Env.Go: fn off the UI thread, or at once with Sync.
+func (s *Shell) goDo(fn func()) {
+	if s.opts.Sync {
+		fn()
+		return
+	}
+	go fn()
 }
 
 // runThen is Env.RunThen: the job off the UI thread, done on it (post).
@@ -678,6 +705,7 @@ func (s *Shell) runThen(job func() error, done func(err error)) {
 		return
 	}
 	go func() {
+		s.env.WaitUndo(0)
 		err := job()
 		s.onUI(func() { finish(err) })
 	}()
@@ -870,6 +898,7 @@ func (s *Shell) View(c *ui.Context) {
 	w, h := c.Size()
 	s.setForm(env.FormFor(s.opts.Mobile, w, h))
 	env.ApplyTheme(c, s.form)
+	c.SetMenuPresentation(ui.PopoverMenus)
 	if env.PhoneUI && s.env.Phone {
 		s.phoneView(c)
 		return
@@ -997,11 +1026,24 @@ func (s *Shell) showToast(c *ui.Context, n env.Note) {
 		s.noteCount = map[string]int{}
 	}
 	s.noteCount[key]++
+	if n.Over != nil {
+		s.noteCount[key] = 1 // 撤销 and deleted again
+		if s.undoToasts == nil {
+			s.undoToasts = map[string]func() bool{}
+		}
+		s.undoToasts[key] = n.Over
+	}
 	tt := ui.Toast{
 		ID: key, Title: n.Title, Timeout: n.Level.Timeout(),
 		Action: n.Action, OnAction: n.OnAction,
-		Data:    noteLook{level: n.Level, count: s.noteCount[key]},
-		OnClose: func() { delete(s.noteCount, key) },
+		Data: noteLook{count: s.noteCount[key]},
+		OnClose: func() {
+			delete(s.noteCount, key)
+			delete(s.undoToasts, key)
+			if n.OnClose != nil {
+				n.OnClose()
+			}
+		},
 	}
 	if n.Level != env.Attention || n.Action != "" {
 		tt.Description = n.Detail

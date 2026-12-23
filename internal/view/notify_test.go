@@ -12,7 +12,7 @@ import (
 )
 
 func TestNoteLevels(t *testing.T) {
-	for l, want := range map[env.Level]time.Duration{env.Done: 2 * time.Second, env.News: 4 * time.Second, env.Attention: 6 * time.Second} {
+	for l, want := range map[env.Level]time.Duration{env.Done: 2200 * time.Millisecond, env.News: 4 * time.Second, env.Attention: 6 * time.Second, env.Deleted: 6 * time.Second} {
 		if got := l.Timeout(); got != want {
 			t.Errorf("level %d: Timeout = %v, want %v", l, got, want)
 		}
@@ -110,51 +110,68 @@ func phoneToast(t *testing.T, look mobile.Look, n env.Note) (*Shell, *ui.Tester,
 
 func TestPhoneToastPlacement(t *testing.T) {
 	long := i18n.T("订阅更新失败：连接超时。仍在使用上次的配置。")
-	t.Run("ios", func(t *testing.T) {
-		_, _, r, w, _ := phoneToast(t, mobile.Cupertino, env.Note{Level: env.Attention, Title: long})
-		if r.Y < 47 {
-			t.Errorf("toast at y=%v is under the status bar", r.Y)
+	for _, tc := range []struct {
+		name string
+		look mobile.Look
+		bar  float32 // the bar of tabs with the system's
+	}{{"ios", mobile.Cupertino, 49 + 34}, {"android", mobile.Material, 80}} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, tt, r, w, h := phoneToast(t, tc.look, env.Note{Level: env.Attention, Title: long})
+			if bottom := r.Y + r.H; bottom > h-tc.bar || bottom < h-tc.bar-60 {
+				t.Errorf("toast line %v is not right above the bar of tabs (screen height %v)", r, h)
+			}
+			if r.X < 12 || r.X+r.W > w-12 || r.W < w/2 {
+				t.Errorf("toast line %v should span the screen (width %v)", r, w)
+			}
+			// Above the keyboard, which covers the bar.
+			tt.SetInsets(40, 0, 300, 0)
+			tt.Advance(time.Second)
+			if r, _ := tt.Find(long); r.Y+r.H > h-300 || r.Y+r.H < h-360 {
+				t.Errorf("toast line %v is not right above the keyboard (screen height %v)", r, h)
+			}
+		})
+	}
+}
+
+func TestTabletToastPlacement(t *testing.T) {
+	_, s, tt := newPhoneTest(t)
+	const w, h = 1180, 820
+	tt.SetSize(w, h)
+	tt.SetInsets(24, 0, 20, 0)
+	tt.Frame()
+	msg := i18n.T("已复制")
+	showNote(s, tt, env.Note{Title: msg})
+	a, ok := tt.AccessByRole(ui.RoleStatus, "")
+	for _, x := range tt.AccessAll() {
+		if x.Role == ui.RoleStatus {
+			if r, found := tt.Find(msg); found && r.Y >= x.Bounds.Y && r.Y < x.Bounds.Y+x.Bounds.H {
+				a, ok = x, true
+			}
 		}
-		if r.Y > 200 {
-			t.Errorf("toast at y=%v: iOS toasts come down from the top", r.Y)
-		}
-		if r.X < 12 || r.X+r.W > w-12 {
-			t.Errorf("toast line %v leaves the screen (width %v)", r, w)
-		}
-		if r.W < w/2 {
-			t.Errorf("toast line %v is squeezed: it should span the screen", r)
-		}
-	})
-	t.Run("android", func(t *testing.T) {
-		_, _, r, w, h := phoneToast(t, mobile.Material, env.Note{Level: env.Attention, Title: long})
-		if r.Y+r.H > h-80 {
-			t.Errorf("snackbar line %v covers the tab bar (screen height %v)", r, h)
-		}
-		if r.Y < h/2 {
-			t.Errorf("snackbar at y=%v: Android snackbars sit at the bottom", r.Y)
-		}
-		if r.X < 12 || r.X+r.W > w-12 || r.W < w/2 {
-			t.Errorf("snackbar line %v should span the screen (width %v)", r, w)
-		}
-	})
+	}
+	if b := a.Bounds; !ok || b.X+b.W/2 < w/2-1 || b.X+b.W/2 > w/2+1 || b.Y+b.H > h-20 || b.Y+b.H < h-80 {
+		t.Errorf("the toast is at %+v, want the bottom center of %d × %d", a.Bounds, w, h)
+	}
 }
 
 func TestPhoneToastSwipeAway(t *testing.T) {
 	msg := i18n.T("已复制")
-	t.Run("ios swipes up", func(t *testing.T) {
-		_, tt, r, _, _ := phoneToast(t, mobile.Cupertino, env.Note{Title: msg})
-		x, y := r.X+r.W/2, r.Y+r.H/2
-		tt.FingerDown(x, y)
-		for i := 1; i <= 6; i++ {
-			tt.FingerMove(x, y-float32(i)*12)
+	t.Run("ios swipes up or down", func(t *testing.T) {
+		for _, dir := range []float32{-1, 1} { // down as well: it sits at the bottom
+			_, tt, r, _, _ := phoneToast(t, mobile.Cupertino, env.Note{Title: msg})
+			x, y := r.X+r.W/2, r.Y+r.H/2
+			tt.FingerDown(x, y)
+			for i := 1; i <= 6; i++ {
+				tt.FingerMove(x, y+dir*float32(i)*12)
+				tt.Frame()
+			}
+			tt.FingerUp(x, y+dir*72)
 			tt.Frame()
-		}
-		tt.FingerUp(x, y-72)
-		tt.Frame()
-		tt.Advance(time.Second)
-		tt.Frame()
-		if tt.HasText(msg) {
-			t.Fatal("a toast swiped up should close")
+			tt.Advance(time.Second)
+			tt.Frame()
+			if tt.HasText(msg) {
+				t.Fatalf("a toast swiped by %v should close", dir*72)
+			}
 		}
 	})
 	t.Run("android swipes sideways", func(t *testing.T) {

@@ -17,6 +17,9 @@ func init() {
 			"正在连接": "Connecting",
 			"正在断开": "Disconnecting",
 
+			// internal/view/env/undo.go
+			"撤销|删除": "Undo",
+
 			// internal/view/env/dialog.go
 			"放大窗口": "Enlarge",
 			"还原大小": "Restore size",
