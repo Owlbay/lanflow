@@ -288,13 +288,13 @@ func TestListUpdate(t *testing.T) {
 	p.update(model.SourceOK, allIDs...)
 
 	want := map[string]model.ProbeList{
-		Tor:        {Group: GroupNetwork, Entries: 400, PublishedAt: time.Date(2026, 12, 23, 5, 51, 20, 0, time.UTC)},
-		AWS:        {Group: GroupNetwork, Entries: 8100, PublishedAt: time.Unix(1797995225, 0).UTC()},
-		Google:     {Group: GroupNetwork, Entries: 600, PublishedAt: time.UnixMilli(1797991458575).UTC()},
-		Oracle:     {Group: GroupNetwork, Entries: 600, PublishedAt: time.Date(2026, 11, 26, 11, 11, 43, 865595000, time.UTC)},
-		Cloudflare: {Group: GroupNetwork, Entries: 11},
-		DROP:       {Group: GroupDROP, Entries: 750, PublishedAt: time.Unix(dropAt, 0).UTC(), Copyright: "(c) Test Project"},
-		Apple:      {Group: GroupRelay, Entries: 100001},
+		Tor:        {Group: GroupNetwork, IPv4: 400, Entries: 400, PublishedAt: time.Date(2026, 12, 23, 5, 51, 20, 0, time.UTC)},
+		AWS:        {Group: GroupNetwork, IPv4: 8099, IPv6: 1, Entries: 8100, PublishedAt: time.Unix(1797995225, 0).UTC()},
+		Google:     {Group: GroupNetwork, IPv4: 599, IPv6: 1, Entries: 600, PublishedAt: time.UnixMilli(1797991458575).UTC()},
+		Oracle:     {Group: GroupNetwork, IPv4: 600, Entries: 600, PublishedAt: time.Date(2026, 11, 26, 11, 11, 43, 865595000, time.UTC)},
+		Cloudflare: {Group: GroupNetwork, IPv4: 8, IPv6: 3, Entries: 11},
+		DROP:       {Group: GroupDROP, IPv4: 600, IPv6: 30, Entries: 750, PublishedAt: time.Unix(dropAt, 0).UTC(), Copyright: "(c) Test Project"},
+		Apple:      {Group: GroupRelay, IPv4: 1, IPv6: 100000, Entries: 100001},
 	}
 	for restart := range 2 { // the second round reads the files
 		if restart == 1 {

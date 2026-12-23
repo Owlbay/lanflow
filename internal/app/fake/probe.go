@@ -112,13 +112,13 @@ func fakeUnlock(cc string) []model.UnlockResult {
 
 // sampleLists are the network lists as they are when turned on.
 var sampleLists = []model.ProbeList{
-	{ID: iplist.Tor, Group: iplist.GroupNetwork, Entries: 1353, Size: 12 << 10},
-	{ID: iplist.AWS, Group: iplist.GroupNetwork, Entries: 17993, Size: 265 << 10},
-	{ID: iplist.Google, Group: iplist.GroupNetwork, Entries: 1169, Size: 13 << 10},
-	{ID: iplist.Oracle, Group: iplist.GroupNetwork, Entries: 1345, Size: 20 << 10},
-	{ID: iplist.Cloudflare, Group: iplist.GroupNetwork, Entries: 22, Size: 1 << 10},
-	{ID: iplist.DROP, Group: iplist.GroupDROP, Entries: 2367, Size: 46 << 10, Copyright: "(c) 2026 The Spamhaus Project SLU"},
-	{ID: iplist.Apple, Group: iplist.GroupRelay, Entries: 285229, Size: 5734 << 10},
+	{ID: iplist.Tor, Group: iplist.GroupNetwork, IPv4: 1353, Entries: 1353, Size: 12 << 10},
+	{ID: iplist.AWS, Group: iplist.GroupNetwork, IPv4: 10901, IPv6: 7092, Entries: 17993, Size: 265 << 10},
+	{ID: iplist.Google, Group: iplist.GroupNetwork, IPv4: 1068, IPv6: 101, Entries: 1169, Size: 13 << 10},
+	{ID: iplist.Oracle, Group: iplist.GroupNetwork, IPv4: 1121, IPv6: 224, Entries: 1345, Size: 20 << 10},
+	{ID: iplist.Cloudflare, Group: iplist.GroupNetwork, IPv4: 15, IPv6: 7, Entries: 22, Size: 1 << 10},
+	{ID: iplist.DROP, Group: iplist.GroupDROP, IPv4: 1769, IPv6: 91, Entries: 2367, Size: 46 << 10, Copyright: "(c) 2026 The Spamhaus Project SLU"},
+	{ID: iplist.Apple, Group: iplist.GroupRelay, IPv4: 41000, IPv6: 244229, Entries: 285229, Size: 5734 << 10},
 }
 
 // ProbeLists returns the sample lists; those that are on were updated five

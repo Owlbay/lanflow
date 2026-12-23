@@ -58,6 +58,26 @@ func (c *calls) ProbeUnlock(target string) error {
 	return c.Fake.ProbeUnlock(target)
 }
 
+func (c *calls) ProbeReach(target string) error {
+	c.made = append(c.made, "reach "+target)
+	return c.Fake.ProbeReach(target)
+}
+
+func (c *calls) ProbeStability(target string) error {
+	c.made = append(c.made, "stability "+target)
+	return c.Fake.ProbeStability(target)
+}
+
+func (c *calls) UpdateProbeLists(ids []string) error {
+	c.made = append(c.made, "lists")
+	return c.Fake.UpdateProbeLists(ids)
+}
+
+func (c *calls) ClearProbeHistory() error {
+	c.made = append(c.made, "clear")
+	return c.Fake.ClearProbeHistory()
+}
+
 func (c *calls) RunLeakCheck() error {
 	c.made = append(c.made, "leak")
 	return c.Fake.RunLeakCheck()
@@ -141,26 +161,48 @@ func detail(r row, k string) string {
 	return ""
 }
 
-// Before any check the page shows every line of its three groups, each
-// with what it checks, and asks nothing: not when it opens, nor when an
-// exit is chosen or a line opened.
+// Before any check the page shows every line of its groups, each with what
+// it checks; what is off keeps its line, or its title, and can be turned on
+// there. Nothing is asked: not when the page opens, nor when an exit is
+// chosen or a line opened.
 func TestProbePageAllRows(t *testing.T) {
-	api, p, r, tt := open(t, 1180, 1100)
+	api, p, r, tt := open(t, 1180, 1400)
 	groups := p.read().groups()
-	for i, n := range []int{4, 9, 10} {
-		if g := groups[i]; len(g.rows) != n || g.checked {
+	rows := []int{4, 9, 10, 0, 2} // 更多服务 is off
+	if len(groups) != len(rows) {
+		t.Fatalf("%d groups", len(groups))
+	}
+	off := []string{}
+	for i, n := range rows {
+		g := groups[i]
+		if len(g.rows) != n || g.checked {
 			t.Fatalf("%s: %d rows, want %d; checked %v", g.title, len(g.rows), n, g.checked)
 		}
-		for _, r := range groups[i].rows {
-			if r.dot != "gray" || r.word != "未检测" || r.text == "" {
-				t.Errorf("%s: %+v", groups[i].title, r)
+		want(t, tt, g.title)
+		for _, r := range g.rows {
+			if r.word == "未启用" {
+				off = append(off, r.id)
+				if _, ok := tt.AccessByRole(ui.RoleButton, "启用 "+r.name); !ok || r.act == nil {
+					t.Errorf("%s cannot be turned on: %+v", r.id, r)
+				}
+			} else if r.word != "未检测" {
+				t.Errorf("%s: %+v", g.title, r)
+			}
+			if r.dot != "gray" || r.text == "" {
+				t.Errorf("%s: %+v", g.title, r)
 			}
 			want(t, tt, r.name, r.text)
 		}
 	}
-	want(t, tt, "本机泄漏", "查本机，与所选出口无关", "出口 IP · "+node, "服务解锁 · "+node, "开始检测")
-	if n := count(tt, "未检测"); n != 4+9+10+3 {
+	if got := strings.Join(off, " "); got != "ip:lists more:history" {
+		t.Errorf("off: %s", got)
+	}
+	want(t, tt, "本机泄漏", "查本机，与所选出口无关", "出口 IP · "+node, "服务解锁 · "+node, "更多服务", "稳定性与历史 · "+node, "开始检测")
+	if n := count(tt, "未检测"); n != 4+8+10+1+3 { // the lines, and three titles
 		t.Errorf("未检测 shown %d times", n)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "启用 更多服务"); !ok {
+		t.Error("更多服务 cannot be turned on")
 	}
 	// The services are listed as the service checks them.
 	if err := api.Fake.ProbeUnlock(node); err != nil {
@@ -171,9 +213,27 @@ func TestProbePageAllRows(t *testing.T) {
 			t.Errorf("service %d is %q, the check's %q", i, got, res.Service)
 		}
 	}
+	set := api.Settings()
+	set.Probe.MoreServices = true
+	if err := api.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := api.Fake.ProbeReach(other); err != nil {
+		t.Fatal(err)
+	}
+	reach := p.read().reachGroup()
+	for i, res := range api.Fake.Probe().Reach[other].Results {
+		if got := reach.rows[i]; got.name != i18n.T(res.Service) || got.word != "未检测" || got.text == "" {
+			t.Errorf("service %d is %+v, the check's %q", i, got, res.Service)
+		}
+	}
+	if len(reach.rows) != 8 {
+		t.Errorf("更多服务: %d rows", len(reach.rows))
+	}
 	p.target = model.ProbeDirect
 	tt.Frame()
-	want(t, tt, "出口 IP · 直连（本机）")
+	want(t, tt, "出口 IP · 直连（本机）", "更多服务 · 直连（本机）")
 	click(t, tt, "DNS 对比 · 未检测 · 系统、内核与公共 DNS 的结果是否一致")
 	click(t, tt, "风险 · 未检测 · 第三方评分，以及 VPN、代理、Tor 标记")
 	settle(tt)
@@ -185,7 +245,7 @@ func TestProbePageAllRows(t *testing.T) {
 	}
 }
 
-// One press fills all three groups with one call, which takes the domain
+// One press fills the groups with one call, which takes the domain
 // typed into DNS 对比's details.
 func TestProbePageOneRun(t *testing.T) {
 	api, p, r, tt := open(t, 1180, 1100)
@@ -194,7 +254,7 @@ func TestProbePageOneRun(t *testing.T) {
 	if len(api.made) != 1 || api.made[0] != "all "+node+" example.com" {
 		t.Fatalf("calls %q", api.made)
 	}
-	for _, g := range p.read().groups() {
+	for _, g := range p.read().groups()[:3] {
 		if !g.checked || g.running {
 			t.Errorf("%s: %+v", g.title, g)
 		}
@@ -202,7 +262,10 @@ func TestProbePageOneRun(t *testing.T) {
 	want(t, tt, "重新检测", "45.76.211.38 · 日本 东京", "Vultr AS20473 · 机房", "IPPure 42 / 100 · IPQuery 0 / 100",
 		"系统解析器的结果与内核或公共 DNS 一致", "ChatGPT", "国际版", "Cloudflare、IPQuery、IPPure 均已返回", "IPv4 可用 · IPv6 本轮未测到",
 		"建链与握手 148 ms · 首字节 64 ms")
-	if tt.HasText("未检测") || tt.HasText("开始检测") || tt.HasText("IP 类型") {
+	if r := find(t, p, "more:stability"); r.word != "未检测" || count(tt, "未检测") != 1 { // by itself only
+		t.Errorf("三轮复测: %+v", r)
+	}
+	if tt.HasText("开始检测") || tt.HasText("IP 类型") {
 		t.Errorf("%q", tt.Texts())
 	}
 	if n := count(tt, "仅自制剧"); n != 1 {
@@ -392,7 +455,7 @@ func TestMissingFields(t *testing.T) {
 	if r := x.region(a); r.dot != "gray" || r.word != "未知" {
 		t.Errorf("region: %+v", r)
 	}
-	if r := lists(a); r.word != "未启用" {
+	if r := x.listed(a); r.word != "未启用" {
 		t.Errorf("lists: %+v", r)
 	}
 	if r := x.stacks(); r.dot == "green" {
@@ -449,9 +512,9 @@ func TestDots(t *testing.T) {
 		{"conflict", exit{}.kind(model.ExitAddress{Kind: model.IPKindConflict}).dot, "orange"},
 		{"residential", exit{}.kind(model.ExitAddress{Kind: model.IPKindResidential}).dot, "green"},
 		{"differ", exit{}.region(model.ExitAddress{Region: model.RegionDiffer}).dot, "orange"},
-		{"cloud", lists(model.ExitAddress{Lists: []model.ListHit{{List: "aws"}}}).dot, "orange"},
-		{"cloud and drop", lists(model.ExitAddress{Lists: []model.ListHit{{List: "drop"}, {List: "aws"}}}).dot, "red"},
-		{"relay", lists(model.ExitAddress{Lists: []model.ListHit{{List: "apple"}}}).dot, "green"},
+		{"cloud", exit{}.listed(model.ExitAddress{Lists: []model.ListHit{{List: "aws"}}}).dot, "orange"},
+		{"cloud and drop", exit{}.listed(model.ExitAddress{Lists: []model.ListHit{{List: "drop"}, {List: "aws"}}}).dot, "red"},
+		{"relay", exit{}.listed(model.ExitAddress{Lists: []model.ListHit{{List: "apple"}}}).dot, "green"},
 		{"rpki", exit{}.registry(model.ExitAddress{Registry: &model.Registry{Prefix: "203.0.113.0/24", Origins: []model.Origin{{ASN: "AS1", RPKI: "invalid_length"}}}}).dot, "orange"},
 		{"no roa", exit{}.registry(model.ExitAddress{Registry: &model.Registry{Prefix: "203.0.113.0/24", Origins: []model.Origin{{ASN: "AS1", RPKI: "unknown"}}}}).dot, "green"},
 	} {

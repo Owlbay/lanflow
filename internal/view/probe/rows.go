@@ -20,6 +20,8 @@ const (
 	groupLeak   = "leak"
 	groupExit   = "ip"
 	groupUnlock = "unlock"
+	groupReach  = "reach" // 更多服务
+	groupMore   = "more"  // 稳定性与历史
 )
 
 // group is a part of the page: a title line and its rows.
@@ -31,7 +33,10 @@ type group struct {
 	running   bool
 	blocked   bool // the group cannot be run now
 	checked   bool // there is something to report
+	off       bool // turned off in 检测设置: act turns it on
+	single    bool // its lines are run one by one: no ↻
 	at        string
+	act       *link // at the end of the title line, in place of ↻
 	rows      []row
 }
 
@@ -56,6 +61,7 @@ type row struct {
 	notes  []string
 	domain bool  // the details hold the field for the domain to compare
 	fix    *link // where in Settings what is wrong can be fixed
+	act    *link // what the line can do, a button at its end: 启用, 开始
 	links  []link
 }
 
@@ -66,19 +72,30 @@ type kv struct {
 	full bool
 }
 
-// link opens a page of the app, or url in the browser.
+// link opens a page of the app, or url in the browser, or does something
+// on this page.
 type link struct {
-	text, label string
-	page        env.Page
-	arg, url    string
+	text, label      string
+	page             env.Page
+	arg, url         string
+	do               func(p *Page)
+	disabled, danger bool
 }
 
-func (l link) follow(e *env.Env) {
-	if l.url != "" {
+func (l link) follow(p *Page) {
+	switch {
+	case l.do != nil:
+		l.do(p)
+	case l.url != "":
 		_ = mygo.Shell.OpenExternal(l.url)
-		return
+	default:
+		p.e.Navigate(l.page, l.arg)
 	}
-	e.Navigate(l.page, l.arg)
+}
+
+// turnOn is the 启用 of name, which fn turns on in 检测设置.
+func turnOn(name string, fn func(set *model.ProbeSettings)) *link {
+	return &link{text: i18n.T("启用"), label: i18n.Tf("启用 %s", name), do: func(p *Page) { p.change(fn) }}
 }
 
 // opens reports whether the row has details.
@@ -108,9 +125,9 @@ func waitingRow(id, name, what string) row {
 	return row{id: id, name: name, word: i18n.T("检测中…"), text: what, hint: true}
 }
 
-// offRow is a line whose sources are turned off.
-func offRow(id, name, what string) row {
-	return row{id: id, name: name, dot: "gray", word: i18n.T("未启用"), text: what, hint: true}
+// offRow is a line whose sources are turned off; on turns them on.
+func offRow(id, name, what string, on func(set *model.ProbeSettings)) row {
+	return row{id: id, name: name, dot: "gray", word: i18n.T("未启用"), text: what, hint: true, act: turnOn(name, on)}
 }
 
 // unknownRow is a line that came to no conclusion because of why.
@@ -134,6 +151,7 @@ const (
 	rowHeight     = 32 // DESIGN.md §4.3: list row
 	serviceHeight = 28 // table row
 	dotSlot       = 10
+	regionWidth   = 80 // of a service's region
 	detailIndent  = 50 // where a row's name starts: 12 + chevron 12 + 8 + dotSlot + 8
 )
 
@@ -147,33 +165,70 @@ func byLang(zh, en float32) float32 {
 	return zh
 }
 
+// passFocus names what of g takes the keyboard's focus because the button
+// that had it is gone: 启用 goes once it has turned something on. That is
+// the line itself (row.id), which opens and shuts, or else the title of the
+// group (group.id), which does nothing. "" = nothing: the button is still
+// there, or was not in g. Without it the next Tab would start from the top of
+// the window. It must never be a button that asks for something, such as ↻:
+// Enter clicks again and again while it is held down.
+func (p *Page) passFocus(g group) string {
+	if p.acted == "" {
+		return ""
+	}
+	at := slices.IndexFunc(g.rows, func(r row) bool { return r.id == p.acted })
+	switch {
+	case at < 0 && (g.id != p.acted || g.act != nil), at >= 0 && g.rows[at].act != nil:
+		return ""
+	case at >= 0 && g.rows[at].opens():
+		return p.acted
+	}
+	return g.id
+}
+
 func (p *Page) drawGroup(c *ui.Context, t *ui.Theme, s state, g group, first bool) {
+	idle := !g.blocked && !s.run.Running
+	focus := p.passFocus(g)
 	line := func() { ui.Box(c).Height(1).FillWidth().Shrink(0).Background(t.Border) }
 	ui.Column(c.Key(g.id)).Role(ui.RoleGroup).Label(g.title).Children(func() {
 		if !first {
 			line()
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Height(rowHeight).PaddingX(12).Background(t.Background).Children(func() {
-			ui.Text(c, g.title).FontSize(13).FontWeight(600).SingleLine().Shrink(1).Tooltip(g.title)
+			title := ui.Text(c, g.title).FontSize(13).FontWeight(600).SingleLine().Shrink(1).TabStop(false)
+			if title.Truncated() { // not beside the title itself when it has the focus
+				title.Tooltip(g.title)
+			}
+			if focus == g.id {
+				title.Focus()
+			}
 			hint := ui.Text(c, g.hint).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1).Tooltip(g.hint)
 			if g.failed {
 				hint.TextColor(env.StatusText(t, t.Danger))
 			}
 			ui.Spacer(c)
 			ui.Text(c, g.summary).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Shrink(0)
+			if g.act != nil {
+				p.drawAct(c, t, g.id, g.act)
+			}
+			if g.act != nil || g.single {
+				return
+			}
 			if g.running {
 				ui.Box(c).Width(28).Center().Shrink(0).Children(func() { ui.Spinner(c).Size(12, 12).Label(i18n.T("检测中…")) })
 				return
 			}
 			env.Actions(c, func() {
-				b := ui.Button(c.Key("again"), "").PaddingX(0).Width(28).Justify(ui.Center).Disabled(g.blocked || s.run.Running).Label(i18n.Tf("只重新检测 %s", g.title)).Tooltip(i18n.T("只重新检测这一组"))
+				b := ui.Button(c.Key("again"), "").PaddingX(0).Width(28).Justify(ui.Center).Disabled(!idle).Label(i18n.Tf("只重新检测 %s", g.title)).Tooltip(i18n.T("只重新检测这一组"))
 				b.Children(func() { p.e.Kit.Icon(c, "refresh", 13) })
 				if b.Clicked() {
 					p.runGroup(g.id, s.target)
 				}
 			})
 		})
-		line()
+		if len(g.rows) > 0 {
+			line()
+		}
 		for _, r := range g.rows {
 			if r.apart {
 				line()
@@ -181,8 +236,25 @@ func (p *Page) drawGroup(c *ui.Context, t *ui.Theme, s state, g group, first boo
 			if r.service {
 				p.drawService(c, t, r)
 			} else {
-				p.drawRow(c, t, r)
+				p.drawRow(c, t, r, focus == r.id)
 			}
+		}
+	})
+}
+
+// drawAct draws what a line can do: a quiet button at its end, the words on
+// the line of the texts above and below. id is the line's or the group's.
+func (p *Page) drawAct(c *ui.Context, t *ui.Theme, id string, l *link) {
+	env.Actions(c, func() {
+		b := ui.Button(c.Key("act"), l.text).FontSize(12).PaddingX(8).Margin(0, -8, 0, 0).Label(l.label).Disabled(l.disabled)
+		if !l.disabled {
+			b.TextColor(t.Accent)
+		}
+		if b.FocusVisible() { // with the mouse, nothing is to scroll or light up
+			p.acting = id
+		}
+		if b.Clicked() {
+			l.follow(p)
 		}
 	})
 }
@@ -199,8 +271,9 @@ func (p *Page) drawState(c *ui.Context, r row) {
 }
 
 // drawRow draws a line (chevron, dot, name, state, conclusion) that opens
-// its details, with the link to the fix at its end when there is one.
-func (p *Page) drawRow(c *ui.Context, t *ui.Theme, r row) {
+// its details, with the link to the fix at its end when there is one. focus
+// gives it the keyboard's focus.
+func (p *Page) drawRow(c *ui.Context, t *ui.Theme, r row, focus bool) {
 	line := func(turn float32) { // of the chevron
 		ui.Box(c).Size(12, 12).Shrink(0).TextColor(t.TextMuted).Children(func() {
 			if r.opens() {
@@ -228,6 +301,9 @@ func (p *Page) drawRow(c *ui.Context, t *ui.Theme, r row) {
 			if r.opens() {
 				parts = ui.CollapsibleBase(c.Key("coll"), p.opened(r.id))
 				tr := parts.Trigger.Grow(1).Shrink(1).MinWidth(0).Gap(8).PaddingX(12).Height(rowHeight).AlignItems(ui.Center).Label(r.label())
+				if focus {
+					tr.Focus()
+				}
 				if tr.Hovered() {
 					tr.Background(t.SurfaceHover)
 				}
@@ -237,6 +313,9 @@ func (p *Page) drawRow(c *ui.Context, t *ui.Theme, r row) {
 			}
 			if f := r.fix; f != nil {
 				ui.Box(c).Padding(0, 12, 0, 0).Shrink(0).Children(func() { p.e.GoLink(c, f.text, f.label, f.page, f.arg) })
+			}
+			if r.act != nil {
+				ui.Box(c).Padding(0, 12, 0, 0).Shrink(0).Children(func() { p.drawAct(c, t, r.id, r.act) })
 			}
 		})
 		if !r.opens() {
@@ -254,8 +333,11 @@ func (p *Page) drawRow(c *ui.Context, t *ui.Theme, r row) {
 					drawDetail(c, t, r, nameWidth())
 					for _, l := range r.links {
 						b := env.LinkText(c, l.text, l.label).FontSize(12).AlignSelf(ui.Start)
+						if l.danger {
+							b.TextColor(env.StatusText(t, t.Danger))
+						}
 						if b.Clicked() {
-							l.follow(p.e)
+							l.follow(p)
 						}
 					}
 				})
@@ -290,7 +372,8 @@ func drawDetail(c *ui.Context, t *ui.Theme, r row, keyW float32) {
 	}
 }
 
-// drawService draws a service: dot, name, verdict, region, time, note.
+// drawService draws a service: dot, name, verdict, region (服务解锁 only),
+// time, note.
 func (p *Page) drawService(c *ui.Context, t *ui.Theme, r row) {
 	ui.Row(c.Key(r.id)).Gap(8).PaddingX(12).Height(serviceHeight).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Width(12).Shrink(0)
@@ -304,10 +387,16 @@ func (p *Page) drawService(c *ui.Context, t *ui.Theme, r row) {
 			ui.Text(c, r.text).FontSize(12).TextColor(t.TextMuted).Grow(1).Shrink(1).SingleLine().Tooltip(r.text)
 			return
 		}
-		cell(r.word, byLang(72, 88)).TextColor(t.Text)
-		region := cell(r.region, 80)
-		if utf8.RuneCountInString(r.region) > 6 { // may be cut
-			region.Tooltip(r.region)
+		word := byLang(72, 88)
+		if r.region == "" { // no such column: a verdict of 更多服务 is longer
+			word += 8 + regionWidth
+		}
+		cell(r.word, word).TextColor(t.Text)
+		if r.region != "" {
+			region := cell(r.region, regionWidth)
+			if utf8.RuneCountInString(r.region) > 6 { // may be cut
+				region.Tooltip(r.region)
+			}
 		}
 		cell(millis(r.millis), 64)
 		ui.Text(c, r.text).FontSize(12).TextColor(t.TextMuted).Grow(1).Shrink(1).SingleLine().Tooltip(r.text)

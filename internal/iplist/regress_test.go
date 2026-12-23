@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -303,4 +304,62 @@ func TestListLookupCovering(t *testing.T) {
 	p.pass(30 * 24 * time.Hour) // all expired
 	covering("104.16.0.1", ids...)
 	covering("2606:4700::1", Cloudflare)
+}
+
+// Which files of a list are missing, and which families it has, is read
+// from the files: it is still known after a restart, when the error of the
+// update is not.
+func TestListStatusCoverage(t *testing.T) {
+	p := newPublisher(t)
+	type cover struct {
+		partial   bool
+		ip4, ip6  int
+		err       string
+		published bool
+	}
+	check := func(when, id string, want cover) {
+		t.Helper()
+		st := p.status(id)
+		if got := (cover{st.Partial, st.IPv4, st.IPv6, st.Error, st.Entries > 0}); got != want {
+			t.Errorf("%s, %s: %+v, want %+v", when, id, got, want)
+		}
+	}
+	check("before", Cloudflare, cover{}) // nothing at all is not a part
+	for _, name := range []string{"cloudflare-v6", "drop-asn"} {
+		p.set(name, answer{status: 503})
+	}
+	p.update(model.SourceOK, Tor, Google)
+	p.update(model.SourceFailed, Cloudflare, DROP)
+	for _, when := range []string{"updated", "restarted"} {
+		failed := model.SourceFailed
+		if when == "restarted" {
+			p.s, failed = p.open(), ""
+		}
+		check(when, Cloudflare, cover{true, 8, 0, failed, true})
+		check(when, DROP, cover{true, 600, 30, failed, true})
+		check(when, Tor, cover{false, 400, 0, "", true}) // whole, and without IPv6
+		if st := p.status(Google); st.Partial || st.IPv4 == 0 || st.IPv4+st.IPv6 != st.Entries {
+			t.Errorf("%s: %+v", when, st)
+		}
+		if due := p.s.Due([]string{Tor, Cloudflare, DROP}); !slices.Equal(due, []string{Cloudflare, DROP}) {
+			t.Errorf("%s: due %q", when, due)
+		}
+	}
+	// The files that were missing arrive.
+	p.set("cloudflare-v6", answer{body: cf6Sample})
+	p.set("drop-asn", answer{body: asnSample(120)})
+	p.update(model.SourceOK, Cloudflare, DROP)
+	check("whole", Cloudflare, cover{false, 8, 3, "", true})
+	check("whole", DROP, cover{false, 600, 30, "", true})
+	if st := p.status(DROP); st.Entries != 750 {
+		t.Errorf("DROP has %d entries", st.Entries)
+	}
+	// One file cannot be read any more.
+	for _, name := range []string{"cloudflare-v6.bin", "cloudflare-v6.prev.bin"} {
+		if err := os.WriteFile(filepath.Join(p.dir, name), []byte("damaged"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.s = p.open()
+	check("damaged", Cloudflare, cover{true, 8, 0, "", true})
 }

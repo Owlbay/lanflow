@@ -220,7 +220,8 @@ func (s *Store) accepts(t Token) bool {
 // same network too, and those of an unknown network are compared with
 // nothing. Kinds are compared when the same sources had a say in them.
 // Networks counts the networks of the successful checks, all unknown ones as
-// one.
+// one. Compared counts the checks that had an earlier one to be compared
+// with, UnknownNetwork those left out.
 func (s *Store) Summary(exit string) model.ProbeHistory {
 	id := s.digest("exit", exit)
 	direct := exit == model.ProbeDirect
@@ -267,12 +268,16 @@ func (s *Store) Summary(exit string) model.ProbeHistory {
 			if direct {
 				networks[r.Network] = true
 			}
-			if !direct || r.Network != "" {
+			if direct && r.Network == "" {
+				h.UnknownNetwork++
+			} else {
 				g := group{r.Network, r.Family}
 				l := last[g]
 				if l == nil {
 					l = &seen{kinds: map[string]string{}}
 					last[g] = l
+				} else {
+					h.Compared++
 				}
 				h.IPChanges += changed(&l.addr, r.Addr)
 				h.ASNChanges += changed(&l.asn, r.ASN)

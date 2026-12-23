@@ -69,6 +69,10 @@ func (s state) report(full bool) string {
 
 func writeGroup(b *strings.Builder, g group, full bool) {
 	fmt.Fprintf(b, "\n## %s\n\n", g.title)
+	if g.off {
+		fmt.Fprintf(b, "%s\n", i18n.T("未启用"))
+		return
+	}
 	if !g.checked {
 		if g.failed {
 			fmt.Fprintf(b, "%s: %s\n", i18n.T("未检测"), g.hint)
@@ -83,7 +87,7 @@ func writeGroup(b *strings.Builder, g group, full bool) {
 	if g.hint != "" {
 		fmt.Fprintf(b, "- %s\n", g.hint)
 	}
-	if g.id == groupUnlock {
+	if g.id == groupUnlock || g.id == groupReach {
 		writeServices(b, g.rows)
 		return
 	}
@@ -122,7 +126,7 @@ func writeServices(b *strings.Builder, rows []row) {
 		i18n.T("服务"), i18n.T("结果"), i18n.T("地区"), i18n.T("说明"), i18n.T("耗时"))
 	b.WriteString("| --- | --- | --- | --- | --- |\n")
 	for _, r := range rows {
-		fmt.Fprintf(b, "| %s | %s | %s | %s | %s |\n", mdCell(r.name), mdCell(r.word), mdCell(r.region), mdCell(env.Dash(r.text)), millis(r.millis))
+		fmt.Fprintf(b, "| %s | %s | %s | %s | %s |\n", mdCell(r.name), mdCell(r.word), mdCell(env.Dash(r.region)), mdCell(env.Dash(r.text)), millis(r.millis))
 	}
 }
 

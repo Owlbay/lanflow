@@ -221,11 +221,16 @@ func (f *Fake) ProbeStability(target string) error {
 type HistorySample int
 
 const (
-	HistoryEmpty       HistorySample = iota // no records
-	HistorySteady                           // 37 checks in 22 days, one failed, one address
-	HistoryChanged                          // the address changed twice, ASN and type once
-	HistoryTwoNetworks                      // direct: another address in each of two networks, no change within one
-	HistoryFamilies                         // one IPv6 and one IPv4 address, and types judged with and without IPQuery: no change
+	HistoryEmpty          HistorySample = iota // no records
+	HistorySteady                              // 37 checks in 22 days, one failed, one address
+	HistoryChanged                             // the address changed twice, ASN and type once
+	HistoryTwoNetworks                         // direct: another address in each of two networks, no change within one
+	HistoryApart                               // direct: one check in each of two networks, nothing to compare
+	HistoryUnknownNetwork                      // direct: one check at home, three in networks that are not known
+	HistoryFamilies                            // one IPv6 and one IPv4 address, and types judged with and without IPQuery: no change
+	HistoryOnce                                // one check today
+	HistoryApartFamilies                       // direct: at home once by IPv4 and once by IPv6, once in another network, nothing to compare
+	HistoryApartUnknown                        // direct: at home once by IPv4 and once by IPv6, once in a network that is not known, nothing to compare
 )
 
 // ShowHistory replaces target's records. It does not turn recording on
@@ -236,12 +241,17 @@ func (f *Fake) ShowHistory(target string, state HistorySample) {
 		f.probeHist = map[string][]histItem{}
 	}
 	delete(f.probeHist, target)
-	checks := map[HistorySample]int{HistorySteady: 37, HistoryChanged: 24, HistoryTwoNetworks: 12, HistoryFamilies: 16}[state]
-	start := time.Now().Add(-22 * 24 * time.Hour)
+	checks := map[HistorySample]int{HistorySteady: 37, HistoryChanged: 24, HistoryTwoNetworks: 12, HistoryApart: 2, HistoryUnknownNetwork: 4, HistoryFamilies: 16, HistoryOnce: 1, HistoryApartFamilies: 3, HistoryApartUnknown: 3}[state]
+	ago := 22 * 24 * time.Hour
+	switch state {
+	case HistoryApart, HistoryUnknownNetwork, HistoryOnce, HistoryApartFamilies, HistoryApartUnknown:
+		ago = 20 * time.Hour
+	}
+	start := time.Now().Add(-ago)
 	var out []histItem
 	for i := range checks {
 		r := histItem{ip: sampleIP(target), HistoryPoint: model.HistoryPoint{
-			At: start.Add(22 * 24 * time.Hour * time.Duration(i) / time.Duration(checks)), OK: true,
+			At: start.Add(ago * time.Duration(i) / time.Duration(checks)), OK: true,
 			ASN: "AS20473", Country: sampleCountry(target), Kind: model.IPKindDatacenter, IPPure: new(42), IPQuery: new(0),
 		}, kindFrom: "ASN,IPPure,IPQuery"}
 		switch {
@@ -256,6 +266,16 @@ func (f *Fake) ShowHistory(target string, state HistorySample) {
 			if r.network = i / 3 % 2; r.network == 1 {
 				r.ip = "114.88.12.7"
 			}
+		case state == HistoryApart && i == 1:
+			r.network, r.ip = 1, "114.88.12.7"
+		case state == HistoryUnknownNetwork && i > 0:
+			r.network, r.ip = networkUnknown, [...]string{"114.88.12.7", "114.88.12.9"}[i%2]
+		case (state == HistoryApartFamilies || state == HistoryApartUnknown) && i == 1:
+			r.ip = sampleIPv6
+		case state == HistoryApartFamilies && i == 2:
+			r.network, r.ip = 1, "114.88.12.7"
+		case state == HistoryApartUnknown && i == 2:
+			r.network = networkUnknown
 		case state == HistoryFamilies:
 			r.ip, r.Kind = sampleIPv6, model.IPKindMobile
 			if i%4 == 1 {
@@ -274,11 +294,15 @@ func (f *Fake) ShowHistory(target string, state HistorySample) {
 	f.emit(app.TopicProbe)
 }
 
+// networkUnknown is the histItem.network of a check whose network was not
+// found out.
+const networkUnknown = -1
+
 // histItem is one recorded check; its Addr and Family are given when read.
 type histItem struct {
 	model.HistoryPoint
 	ip       string
-	network  int
+	network  int    // of the direct connection
 	kindFrom string // what its Kind was judged from, sorted
 }
 
@@ -344,11 +368,18 @@ func (f *Fake) ProbeHistory(target string) model.ProbeHistory {
 			}
 			r.Addr = addrs[r.ip]
 			networks[r.network] = true
+			if r.network == networkUnknown { // compared with nothing
+				h.UnknownNetwork++
+				h.Recent = append(h.Recent, r.HistoryPoint)
+				continue
+			}
 			g := group{r.network, r.Family}
 			was := last[g]
 			if was == nil {
 				was = &seen{r, map[string]string{}}
 				last[g] = was
+			} else {
+				h.Compared++
 			}
 			if r.ip != was.ip {
 				h.IPChanges++

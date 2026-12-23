@@ -65,9 +65,9 @@ func TestProbeHeaderLongName(t *testing.T) {
 				if sel.W > 220.5 || sel.W < 120 {
 					t.Errorf("%s at %d: the list of exits is %v wide", lang, w, sel.W)
 				}
-				copyBox, exportBox, runBox := fits(ui.RoleButton, i18n.T("复制报告")), fits(ui.RoleButton, i18n.T("导出报告")), fits(ui.RoleButton, i18n.T(run))
-				if sel.X+sel.W > copyBox.X || copyBox.X+copyBox.W > exportBox.X || exportBox.X+exportBox.W > runBox.X {
-					t.Errorf("%s at %d: the header overlaps: %+v %+v %+v %+v", lang, w, sel, copyBox, exportBox, runBox)
+				copyBox, exportBox, setBox, runBox := fits(ui.RoleButton, i18n.T("复制报告")), fits(ui.RoleButton, i18n.T("导出报告")), fits(ui.RoleButton, i18n.T("检测设置")), fits(ui.RoleButton, i18n.T(run))
+				if sel.X+sel.W > copyBox.X || copyBox.X+copyBox.W > exportBox.X || exportBox.X+exportBox.W > setBox.X || setBox.X+setBox.W > runBox.X {
+					t.Errorf("%s at %d: the header overlaps: %+v %+v %+v %+v %+v", lang, w, sel, copyBox, exportBox, setBox, runBox)
 				}
 				for _, name := range []string{"复制报告", "导出报告", run} { // their words whole
 					if r, ok := tt.Find(i18n.T(name)); !ok || r.W < textWidth(t, i18n.T(name))-0.5 {

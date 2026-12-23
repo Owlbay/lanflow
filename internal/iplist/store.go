@@ -209,17 +209,22 @@ func (s *Store) ReleaseIdle(maxIdle time.Duration) {
 
 // Status is the state of every list. Enabled is left to the caller. For a
 // list of several files the times are those of the oldest one, and it is
-// expired as soon as one of them is.
+// expired as soon as one of them is; it is partial while one is missing,
+// which is seen from the files, not from how the last update went.
 func (s *Store) Status() []model.ProbeList {
 	now := s.now()
 	out := make([]model.ProbeList, 0, len(s.lists))
 	for _, l := range s.lists {
 		st := model.ProbeList{ID: l.id, Group: l.group}
+		have := 0
 		for _, p := range l.parts {
 			p.mu.Lock()
 			if s.load(p, false) {
 				h := p.h
+				have++
 				st.Entries += h.Entries
+				st.IPv4 += h.V4
+				st.IPv6 += h.V6
 				st.Size += p.size
 				st.Expired = st.Expired || older(now, h.Checked, l.expire)
 				st.UpdatedAt = oldest(st.UpdatedAt, h.Checked)
@@ -230,6 +235,7 @@ func (s *Store) Status() []model.ProbeList {
 			}
 			p.mu.Unlock()
 		}
+		st.Partial = have > 0 && have < len(l.parts)
 		s.mu.Lock()
 		st.Updating, st.Error = l.running != nil, l.err
 		s.mu.Unlock()

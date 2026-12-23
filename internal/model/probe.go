@@ -247,11 +247,18 @@ type StabilitySample struct {
 type ProbeList struct {
 	ID, Group                  string // Group: "network" (clouds, CDN, Tor), "relay" (Apple), "drop" (Spamhaus)
 	Enabled, Updating, Expired bool
-	Entries                    int       // 0 = no usable copy
-	Size                       int64     // bytes on disk
-	PublishedAt, UpdatedAt     time.Time // zero when unknown / never downloaded
-	Error                      string    // Source* status of the last failed update, "" when it did not fail
-	Copyright                  string    // the publisher's notice, "" when the list carries none
+	// Partial: the list is made of several files, some of which were never
+	// obtained (or cannot be read). It is read from the files, so it is
+	// still known after a restart, when Error is not.
+	Partial bool
+	// IPv4 and IPv6 count the ranges of each family. Only a list that is
+	// not Partial and has none of a family does not cover it.
+	IPv4, IPv6             int
+	Entries                int       // as published, ASNs included; 0 = no usable copy
+	Size                   int64     // bytes on disk
+	PublishedAt, UpdatedAt time.Time // zero when unknown / never downloaded
+	Error                  string    // Source* status of the last failed update, "" when it did not fail
+	Copyright              string    // the publisher's notice, "" when the list carries none
 }
 
 // ProbeHistory sums up the history of one exit (API.ProbeHistory). It
@@ -267,9 +274,16 @@ type ProbeHistory struct {
 	// between records whose type was judged from the same sources, those on
 	// this machine included.
 	IPChanges, ASNChanges, KindChanges int
+	// Compared counts the valid checks that were compared with an earlier
+	// one: of the same family and, for the direct connection, the same
+	// known network. While it is 0 nothing can be said of a change.
+	Compared int
+	// UnknownNetwork counts the valid checks of the direct connection whose
+	// network is unknown: they were compared with nothing. 0 for a node.
+	UnknownNetwork int
 	// Networks is how many network environments the records of the direct
-	// connection come from (changes are only counted within one); 0 for a
-	// node.
+	// connection come from, all unknown ones as one (changes are only
+	// counted within one); 0 for a node.
 	Networks    int
 	First, Last time.Time      // zero when there are no samples
 	Recent      []HistoryPoint // at most 20, newest first

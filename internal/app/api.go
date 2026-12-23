@@ -279,9 +279,10 @@ type API interface {
 	// ProbeHistory is a cheap read of what was recorded of target
 	// (TopicProbe; Settings().Probe.History turns recording on). Records stay
 	// after it is turned off, for 30 days or until ClearProbeHistory. The
-	// address never changed only when DistinctIPv4, DistinctIPv6 and Networks
-	// are each at most 1: IPChanges does not count between two networks, nor
-	// between IPv4 and IPv6.
+	// address never changed only when Compared is above 0 and DistinctIPv4,
+	// DistinctIPv6 and Networks are each at most 1: IPChanges does not count
+	// between two networks, nor between IPv4 and IPv6, nor in a network that
+	// is unknown.
 	ProbeHistory(target string) model.ProbeHistory
 	// ClearProbeHistory deletes the records of every exit; a check in
 	// progress is not recorded any more.

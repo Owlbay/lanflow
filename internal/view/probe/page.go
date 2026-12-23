@@ -1,14 +1,16 @@
-// Package probe is the 检测 page (docs/design.md §5.9): one list of three
-// groups, whether this machine's traffic bypasses the proxy (本机泄漏),
-// what the chosen exit looks like from the outside (出口 IP) and which
-// services it unlocks (服务解锁). Every line says its conclusion first and
-// opens its details.
+// Package probe is the 检测 page (docs/design.md §5.9): one list of groups,
+// whether this machine's traffic bypasses the proxy (本机泄漏), what the
+// chosen exit looks like from the outside (出口 IP), which services it
+// unlocks (服务解锁) or reaches (更多服务), and whether it stays the same
+// (稳定性与历史). Every line says its conclusion first and opens its details.
+// What is turned off keeps its line, which turns it on.
 //
-// Nothing is asked before the user presses a button: opening the page,
-// choosing another exit and opening details only read what is there.
+// Nothing is asked before the user presses a button: opening the page or
+// 检测设置, choosing another exit and opening details only read what is there.
 //
-// leak.go, exit.go and unlock.go turn the service's results into lines
-// (rows.go); this file and phone.go draw them, report.go writes them down.
+// leak.go, exit.go, lists.go, unlock.go and more.go turn the service's
+// results into lines (rows.go); this file and phone.go draw them, report.go
+// writes them down. settings.go is 检测设置.
 package probe
 
 import (
@@ -42,10 +44,20 @@ type Page struct {
 	async     func(fn func())                         // runs report export off the UI thread; tests make it synchronous
 	saveFile  func(defaultName string) (string, bool) // opens save dialog for exporting report; tests replace it
 
-	// Phones (phone.go). choosing: the list of exits is pushed; atomic
-	// because Hidden clears it from other goroutines.
-	choosing atomic.Bool
-	exitList ui.ListState // its place
+	// acting is the line or group (row.id, group.id) whose button has the
+	// keyboard's focus in this frame, acted the one that had it in the
+	// last: see passFocus.
+	acting, acted string
+
+	settings bool // the dialog 检测设置 is open
+	saving   bool // a change of 检测设置 is being saved
+
+	// Phones (phone.go). choosing: the list of exits is pushed,
+	// phoneSettings: 检测设置 is; atomic because Hidden clears them from
+	// other goroutines.
+	choosing, phoneSettings atomic.Bool
+	exitList                ui.ListState   // the place in the list of exits
+	scroll                  ui.ScrollState // that of the page under it
 }
 
 // New returns the page.
@@ -155,6 +167,11 @@ type state struct {
 	hasIP     bool
 	unlock    model.UnlockReport
 	hasUnlock bool
+	reach     model.UnlockReport // 更多服务
+	hasReach  bool
+	stable    model.StabilityReport
+	history   model.ProbeHistory
+	lists     []model.ProbeList
 }
 
 // read takes the state of the exit chosen.
@@ -165,9 +182,11 @@ func (p *Page) read() state {
 
 func (p *Page) readFor(target string, st model.Status) state {
 	probe := p.e.API.Probe()
-	s := state{st: st, target: target, run: probe.Run, set: p.e.API.Settings().Probe, leak: p.e.API.LeakCheck()}
+	s := state{st: st, target: target, run: probe.Run, set: p.e.API.Settings().Probe, leak: p.e.API.LeakCheck(),
+		stable: probe.Stability[target], history: p.e.API.ProbeHistory(target), lists: p.e.API.ProbeLists()}
 	s.ip, s.hasIP = probe.IP[target]
 	s.unlock, s.hasUnlock = probe.Unlock[target]
+	s.reach, s.hasReach = probe.Reach[target]
 	return s
 }
 
@@ -176,16 +195,29 @@ func (s state) coreRunning() bool { return s.st.Core == model.CoreRunning }
 // reachable: a node needs the core, the direct connection does not.
 func (s state) reachable() bool { return s.coreRunning() || s.target == model.ProbeDirect }
 
+// busy: something of this exit, or a run of another, is going on.
+func (s state) busy() bool {
+	return s.run.Running || s.ip.Running || s.unlock.Running || s.reach.Running
+}
+
 // groups are the page's groups, in order.
-func (s state) groups() []group { return []group{s.leakGroup(), s.exitGroup(), s.unlockGroup()} }
+func (s state) groups() []group {
+	return []group{s.leakGroup(), s.exitGroup(), s.unlockGroup(), s.reachGroup(), s.moreGroup()}
+}
 
 // ---- actions ----
 
-// probeAll runs the three groups.
+// probeAll runs the groups, 更多服务 when it is on.
 func (p *Page) probeAll(target string) {
 	p.kept.Store(&target)
 	domain := strings.TrimSpace(p.leakDomain)
 	p.e.Run(func() error { return p.e.API.ProbeAll(target, domain) }, "")
+}
+
+// probeStability runs 三轮复测. Its results are about target, as a run's.
+func (p *Page) probeStability(target string) {
+	p.kept.Store(&target)
+	p.e.Run(func() error { return p.e.API.ProbeStability(target) }, "")
 }
 
 func (p *Page) stop() { p.e.Run(p.e.API.StopProbe, "") }
@@ -204,6 +236,8 @@ func (p *Page) runGroup(id, target string) {
 		p.e.Run(func() error { return p.e.API.ProbeIP(target, true) }, "")
 	case groupUnlock:
 		p.e.Run(func() error { return p.e.API.ProbeUnlock(target) }, "")
+	case groupReach:
+		p.e.Run(func() error { return p.e.API.ProbeReach(target) }, "")
 	}
 }
 
@@ -214,11 +248,11 @@ func (p *Page) primary(s state) (label string, disabled bool, run func()) {
 		return i18n.T("停止"), false, p.stop
 	}
 	label = i18n.T("开始检测")
-	if s.hasIP || s.hasUnlock || len(s.leak.Items) > 0 {
+	if s.hasIP || s.hasUnlock || s.hasReach || len(s.leak.Items) > 0 {
 		label = i18n.T("重新检测")
 	}
 	// A group of this exit running by itself: the service would refuse.
-	busy := s.ip.Running || s.unlock.Running
+	busy := s.ip.Running || s.unlock.Running || s.reach.Running && s.set.MoreServices
 	return label, busy || !s.reachable(), func() { p.probeAll(s.target) }
 }
 
@@ -261,11 +295,18 @@ func (p *Page) View(c *ui.Context) {
 		p.phoneView(c, t, s)
 		return
 	}
+	p.acted, p.acting = p.acting, ""
 	ui.Column(c).Fill().Children(func() {
 		e.Kit.Header(c, i18n.T("检测"), "", func() {
 			ui.Text(c, i18n.T("出口")).FontSize(12).TextColor(t.TextMuted)
 			p.exitSelect(c, s.target)
 			p.reportTools(c, s)
+			name := i18n.T("检测设置")
+			tune := ui.Button(c.Key("settings"), "").PaddingX(0).Width(28).Justify(ui.Center).Label(name).Tooltip(name).Shrink(0)
+			tune.Children(func() { e.Kit.Icon(c, "settings", 14) })
+			if tune.Clicked() {
+				p.openSettings()
+			}
 			label, disabled, run := p.primary(s)
 			ui.PrimaryButton(c.Key("run"), label).Disabled(disabled).Shrink(0).OnClick(run)
 		})
@@ -283,10 +324,16 @@ func (p *Page) View(c *ui.Context) {
 					})
 				})
 			})
-			ui.Text(c, s.footnote()).FontSize(11).TextColor(t.TextMuted).Shrink(0)
+			ui.Row(c).Gap(6).AlignItems(ui.Baseline).Shrink(0).Children(func() {
+				ui.Text(c, s.footnote()).FontSize(11).TextColor(t.TextMuted).Shrink(1).MinWidth(0)
+				if env.LinkText(c, i18n.T("检测设置"), "").FontSize(11).Shrink(0).Clicked() {
+					p.openSettings()
+				}
+			})
 		})
 	})
 	p.exportDialog(c, s.target)
+	p.settingsDialog(c, t)
 }
 
 // exitWidth is the most the list of exits takes of the header, so that a
@@ -322,12 +369,17 @@ func (s state) footnote() string {
 	if s.set.Registry {
 		names = append(names, i18n.T("登记机构|来源"), model.SourceRIPEstat)
 	}
-	return i18n.Tf("检测会经所选出口访问 %s 和上列服务，不登录账号。", list(names))
+	out := i18n.Tf("检测会经所选出口访问 %s 和上列服务，不登录账号。", list(names))
+	if s.set.NetworkLists || s.set.AppleRelay || s.set.SpamhausDROP {
+		out += i18n.T("已启用的名单到期时会从发布方更新。")
+	}
+	return out
 }
 
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own). TopicNet carries the
-// 本机泄漏 results (API.LeakCheck), TopicSettings which sources are on.
+// 本机泄漏 results (API.LeakCheck), TopicSettings what is on; the lists and
+// the history come with TopicProbe.
 func (p *Page) Topics() []app.Topic {
 	return []app.Topic{app.TopicStatus, app.TopicProbe, app.TopicProxies, app.TopicNet, app.TopicSettings}
 }

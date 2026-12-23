@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -354,13 +355,22 @@ func showProbe(state fake.ProbeSample, lines ...string) func(*testing.T, *fake.F
 	}
 }
 
+// openLines opens the lines named, scrolling to those out of view, and
+// scrolls the list on for each "".
 func openLines(t *testing.T, tt *ui.Tester, lines ...string) {
 	t.Helper()
 	for _, line := range lines {
 		if line == "" {
 			tt.Scroll(300, 400, 0, 400)
 		} else {
-			click(t, tt, i18n.T(line))
+			for i := 0; i < 8 && tt.Click(i18n.T(line)) != nil; i++ { // out of view
+				dy := float32(250)
+				if i > 3 {
+					dy = -250
+				}
+				tt.Scroll(300, 400, 0, dy)
+				settlePhone(tt)
+			}
 		}
 		for range 4 { // the details open one frame after another
 			tt.Advance(time.Second)
@@ -507,7 +517,7 @@ func TestSnapshots(t *testing.T) {
 	}{{"light", false}, {"dark", true}}
 	for _, th := range themes {
 		for _, sz := range sizes {
-			for _, sh := range snapshots {
+			for _, sh := range slices.Concat(snapshots, moreSnapshots) {
 				if only != "" && !strings.Contains(sh.name, only) {
 					continue
 				}

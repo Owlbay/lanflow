@@ -51,6 +51,11 @@ func (s state) secrets() secrets {
 	if s.ip.LastKnown != nil {
 		exit(s.ip.LastKnown.IP)
 	}
+	for _, round := range s.stable.Samples {
+		for _, ip := range round.IPs {
+			exit(ip)
+		}
+	}
 	return out
 }
 

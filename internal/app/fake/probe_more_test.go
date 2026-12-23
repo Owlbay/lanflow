@@ -110,21 +110,25 @@ func TestProbeStability(t *testing.T) {
 
 func TestShowHistory(t *testing.T) {
 	f := NewInstant()
-	type sum struct{ samples, valid, ip4, ip6, ipChanges, asnChanges, kindChanges, networks int }
+	type sum struct{ samples, valid, ip4, ip6, ipChanges, asnChanges, kindChanges, networks, compared, unknown int }
 	for _, c := range []struct {
 		target string
 		state  HistorySample
 		want   sum
 	}{
 		{node, HistoryEmpty, sum{}},
-		{node, HistorySteady, sum{samples: 37, valid: 36, ip4: 1}},
-		{node, HistoryChanged, sum{samples: 24, valid: 24, ip4: 3, ipChanges: 2, asnChanges: 1, kindChanges: 1}},
-		{model.ProbeDirect, HistoryTwoNetworks, sum{samples: 12, valid: 12, ip4: 2, networks: 2}},
-		{node, HistoryFamilies, sum{samples: 16, valid: 16, ip4: 1, ip6: 1}},
+		{node, HistorySteady, sum{samples: 37, valid: 36, ip4: 1, compared: 35}},
+		{node, HistoryChanged, sum{samples: 24, valid: 24, ip4: 3, ipChanges: 2, asnChanges: 1, kindChanges: 1, compared: 23}},
+		{model.ProbeDirect, HistoryTwoNetworks, sum{samples: 12, valid: 12, ip4: 2, networks: 2, compared: 10}},
+		{model.ProbeDirect, HistoryApart, sum{samples: 2, valid: 2, ip4: 2, networks: 2}},
+		{model.ProbeDirect, HistoryApartFamilies, sum{samples: 3, valid: 3, ip4: 2, ip6: 1, networks: 2}},
+		{model.ProbeDirect, HistoryApartUnknown, sum{samples: 3, valid: 3, ip4: 1, ip6: 1, networks: 2, unknown: 1}},
+		{model.ProbeDirect, HistoryUnknownNetwork, sum{samples: 4, valid: 4, ip4: 3, networks: 2, unknown: 3}},
+		{node, HistoryFamilies, sum{samples: 16, valid: 16, ip4: 1, ip6: 1, compared: 14}},
 	} {
 		f.ShowHistory(c.target, c.state)
 		h := f.ProbeHistory(c.target)
-		if got := (sum{h.Samples, h.Valid, h.DistinctIPv4, h.DistinctIPv6, h.IPChanges, h.ASNChanges, h.KindChanges, h.Networks}); got != c.want {
+		if got := (sum{h.Samples, h.Valid, h.DistinctIPv4, h.DistinctIPv6, h.IPChanges, h.ASNChanges, h.KindChanges, h.Networks, h.Compared, h.UnknownNetwork}); got != c.want {
 			t.Errorf("%d: %+v, want %+v", c.state, got, c.want)
 		}
 		if len(h.Recent) != min(c.want.samples, 20) || h.First.IsZero() != (c.want.samples == 0) || h.Enabled {

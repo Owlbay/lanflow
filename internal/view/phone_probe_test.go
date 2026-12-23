@@ -108,7 +108,7 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 			seen := map[key]ui.Rect{}
 			for range 40 {
 				for _, a := range tt.AccessAll() {
-					if a.Role != ui.RoleButton && a.Role != ui.RoleRadio && a.Role != ui.RoleLink && a.Role != ui.RoleTab && a.Role != ui.RoleTextField && !a.Focusable {
+					if a.Role != ui.RoleButton && a.Role != ui.RoleRadio && a.Role != ui.RoleLink && a.Role != ui.RoleTab && a.Role != ui.RoleTextField && a.Role != ui.RoleSwitch && !a.Focusable {
 						continue
 					}
 					k := key{a.Role, a.Name}
@@ -139,7 +139,7 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 		dns := i18n.T("DNS 对比") + " · "
 		click(t, tt, dns+i18n.T("未检测")+" · "+i18n.T("系统、内核与公共 DNS 的结果是否一致"))
 		settlePhone(tt)
-		check("before", i18n.T("更多"), i18n.T("出口"), i18n.T("开始检测"), i18n.T("附加对比的域名（可选）"),
+		check("before", i18n.Tf("启用 %s", i18n.T("网段名单")), i18n.Tf("启用 %s", i18n.T("更多服务")), i18n.Tf("启用 %s", i18n.T("历史")), i18n.Tf("开始 %s", i18n.T("三轮复测")), i18n.T("更多"), i18n.T("出口"), i18n.T("开始检测"), i18n.T("附加对比的域名（可选）"),
 			again(i18n.T("本机泄漏")), again(exitGroup), again(i18n.T("服务解锁")+" · "+probeNode))
 		click(t, tt, i18n.T("开始检测"))
 		settlePhone(tt)
@@ -171,6 +171,16 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 			t.Fatalf("title %q", s.phoneTitle())
 		}
 		check("exits", i18n.T("返回"), probeNode)
+
+		// Everything on, with 检测设置 and its switches.
+		click(t, tt, i18n.T("返回"))
+		settlePhone(tt)
+		allOn(fake.StabilityChanged, fake.HistoryChanged).show(t, api, s)
+		settlePhone(tt)
+		check("all on", i18n.Tf("只重新检测 %s", i18n.T("更多服务")+" · "+probeNode), i18n.Tf("开始 %s", i18n.T("三轮复测")))
+		openCheckSettings(t, s, tt)
+		check("settings", i18n.T("返回"), "IPQuery", "IPPure", i18n.T("登记与路由"), i18n.T("双栈"), i18n.T("官方网段与 Tor"), "Spamhaus DROP", i18n.T("iCloud 专用代理"),
+			i18n.T("检测更多服务"), i18n.T("记录检测历史"), i18n.T("立即更新"), i18n.T("清除历史…"))
 	})
 }
 

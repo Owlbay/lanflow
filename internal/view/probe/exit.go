@@ -72,18 +72,25 @@ func (s state) exitGroup() group {
 	if !rep.CheckedAt.IsZero() {
 		g.at = rep.CheckedAt.Format(reportTime)
 	}
-	if !s.hasIP {
-		for _, id := range exitRows {
-			name, what := exitRow(id)
-			r := idleRow(id, name, what)
-			if id == rowRisk {
-				r.links = riskLinks()
-			}
-			g.rows = append(g.rows, r)
-		}
-	} else {
-		x := exit{rep: rep, set: s.set}
+	x := exit{rep: rep, set: s.set, lists: s.lists}
+	if s.hasIP {
 		g.rows, g.summary = x.rows(), x.summary()
+	} else {
+		for _, id := range exitRows {
+			g.rows = append(g.rows, x.blank(id, func(id, name, what string) row {
+				if id == rowLists {
+					return x.listsReady()
+				}
+				r := idleRow(id, name, what)
+				switch id { // these can be turned on in place: see passFocus
+				case rowRegistry:
+					r.notes = []string{registryAsks()}
+				case rowStacks:
+					r.notes = []string{stacksAsk()}
+				}
+				return r
+			}))
+		}
 	}
 	for i := range g.rows {
 		g.rows[i].id = groupExit + ":" + g.rows[i].id
@@ -93,8 +100,9 @@ func (s state) exitGroup() group {
 
 // exit makes the rows of one report.
 type exit struct {
-	rep model.IPReport
-	set model.ProbeSettings // what is on now
+	rep   model.IPReport
+	set   model.ProbeSettings // what is on now
+	lists []model.ProbeList   // the network lists as they are now
 }
 
 func (x exit) fact(source string) (model.SourceFact, bool) {
@@ -114,24 +122,57 @@ func (x exit) pending(sources ...string) bool {
 	})
 }
 
-// off reports whether what the row id is about is turned off: the run says
-// so of its sources, the settings of the lists and of a run without them.
-func (x exit) off(id string) bool {
-	source := func(name string, on bool) bool {
-		if f, ok := x.fact(name); ok {
-			return f.Status == model.SourceOff
-		}
-		return !on
-	}
+// off is the row id when what it is about was turned off: in the run, as
+// its sources say, or in the settings when they say nothing. What was
+// turned on since then shows with the next check.
+func (x exit) off(id string) (row, bool) {
+	name, what := exitRow(id)
+	var sources []string
+	on, turn := false, func(*model.ProbeSettings) {}
 	switch id {
 	case rowRisk:
-		return source(model.SourceIPQuery, x.set.IPQuery) && source(model.SourceIPPure, x.set.IPPure)
-	case rowLists:
-		return !x.set.NetworkLists && !x.set.AppleRelay && !x.set.SpamhausDROP
+		sources, on = []string{model.SourceIPQuery, model.SourceIPPure}, x.set.IPQuery || x.set.IPPure
+		turn = func(set *model.ProbeSettings) { set.IPQuery, set.IPPure = true, true }
 	case rowRegistry:
-		return source(model.SourceRegistry, x.set.Registry)
+		sources, on = []string{model.SourceRegistry}, x.set.Registry
+		turn = func(set *model.ProbeSettings) { set.Registry = true }
+	case rowStacks:
+		sources, on = []string{model.SourceCloudflare4, model.SourceCloudflare6}, x.set.DualStack
+		turn = func(set *model.ProbeSettings) { set.DualStack = true }
+	case rowLists:
+		return x.listsOff(), !x.set.NetworkLists && !x.set.AppleRelay && !x.set.SpamhausDROP
+	default:
+		return row{}, false
 	}
-	return false
+	known, ran := false, false
+	for _, s := range sources {
+		if f, ok := x.fact(s); ok {
+			known, ran = true, ran || f.Status != model.SourceOff
+		}
+	}
+	switch {
+	case ran || !known && on:
+		return row{}, false
+	case on:
+		r := idleRow(id, name, i18n.T("已启用，下次检测时生效"))
+		r.notes = []string{i18n.T("检测开始时还没有启用，所以没有结果；重新检测后才会访问它的来源。")}
+		return r, true
+	}
+	return offRow(id, name, what, turn), true
+}
+
+// blank is the row id without a result: what is off says so, the others
+// are made by fn.
+func (x exit) blank(id string, fn func(id, name, what string) row) row {
+	name, what := exitRow(id)
+	r, off := x.off(id)
+	if !off {
+		r = fn(id, name, what)
+	}
+	if id == rowRisk {
+		r.links = riskLinks()
+	}
+	return r
 }
 
 // asked reports whether f was to be asked in this run.
@@ -181,7 +222,7 @@ func (x exit) rows() []row {
 		name, _ := exitRow(rowAddress)
 		out = []row{
 			{id: rowAddress, name: name, dot: "green", text: a.IP + " · " + placeText(a.Place), detail: x.addressDetail(a, true)},
-			x.kind(a), x.region(a), x.risk(a, true), lists(a), x.registry(a),
+			x.kind(a), x.region(a), x.risk(a, true), x.listed(a), x.registry(a),
 		}
 	default:
 		if r, ok := several(addrs); ok {
@@ -191,13 +232,16 @@ func (x exit) rows() []row {
 		for i, a := range addrs {
 			rows := []row{
 				{id: rowAddress, name: a.IP, block: true, apart: len(out) > 0, text: strings.Join([]string{family(a.IP), placeText(a.Place), i18n.Tf("%s 看到", list(a.SeenBy))}, " · "), detail: x.addressDetail(a, i == 0)},
-				x.kind(a), x.region(a), x.risk(a, false), lists(a),
+				x.kind(a), x.region(a), x.risk(a, false), x.listed(a),
 			}
 			if a.Registry != nil {
 				queried = true
 				rows = append(rows, x.registry(a))
 			}
 			for _, r := range rows {
+				if i > 0 { // once is enough
+					r.act = nil
+				}
 				r.id, r.nested = fmt.Sprintf("%s:%d", r.id, i+1), !r.block
 				out = append(out, r)
 			}
@@ -218,17 +262,9 @@ func (x exit) rows() []row {
 // conclusion is drawn, not even from the address measured last.
 func (x exit) withoutAddress() []row {
 	// rest are the rows after the address.
-	rest := func(blank func(id, name, what string) row) (out []row) {
+	rest := func(fn func(id, name, what string) row) (out []row) {
 		for _, id := range []string{rowKind, rowRegion, rowRisk, rowLists, rowRegistry} {
-			name, what := exitRow(id)
-			r := blank(id, name, what)
-			if x.off(id) {
-				r = offRow(id, name, what)
-			}
-			if id == rowRisk {
-				r.links = riskLinks()
-			}
-			out = append(out, r)
+			out = append(out, x.blank(id, fn))
 		}
 		return out
 	}
@@ -506,10 +542,9 @@ func riskLinks() []link {
 func (x exit) risk(a model.ExitAddress, alone bool) row {
 	name, what := exitRow(rowRisk)
 	r := row{id: rowRisk, name: name, links: riskLinks()}
-	top, marked, off, waiting := -1, false, 0, false
+	top, marked, waiting := -1, false, false
 	var parts []string
-	sources := []string{model.SourceIPPure, model.SourceIPQuery}
-	for _, s := range sources {
+	for _, s := range []string{model.SourceIPPure, model.SourceIPQuery} {
 		f, ok := x.fact(s)
 		if !ok {
 			continue
@@ -517,7 +552,6 @@ func (x exit) risk(a model.ExitAddress, alone bool) row {
 		if f.Status != model.SourceOK {
 			switch {
 			case f.Status == model.SourceOff:
-				off++
 			case f.Status == model.SourcePending:
 				waiting = true
 			case alone:
@@ -563,11 +597,10 @@ func (x exit) risk(a model.ExitAddress, alone bool) row {
 	}
 	if len(parts) == 0 {
 		blank := unknownRow(rowRisk, name, i18n.T("看到这个地址的来源没有给出评分"))
-		switch {
-		case waiting:
+		if waiting {
 			blank = waitingRow(rowRisk, name, what)
-		case off == len(sources):
-			blank = offRow(rowRisk, name, what)
+		} else if r, off := x.off(rowRisk); off {
+			blank = r
 		}
 		blank.links = r.links
 		return blank
@@ -590,101 +623,17 @@ func (x exit) risk(a model.ExitAddress, alone bool) row {
 	return r
 }
 
-// ---- 网段名单 ----
-
-// listName names a list by its ID (model.ProbeList.ID).
-func listName(id string) string {
-	switch id {
-	case "tor":
-		return "Tor"
-	case "aws":
-		return "AWS"
-	case "google":
-		return "Google Cloud"
-	case "oracle":
-		return "Oracle Cloud"
-	case "cloudflare":
-		return "Cloudflare"
-	case "apple":
-		return i18n.T("iCloud 专用代理")
-	case "drop":
-		return "Spamhaus DROP"
-	}
-	return id
-}
-
-func cloudList(id string) bool {
-	return id == "aws" || id == "google" || id == "oracle" || id == "cloudflare"
-}
-
-func lists(a model.ExitAddress) row {
-	name, what := exitRow(rowLists)
-	if len(a.Lists) == 0 && len(a.ListsChecked) == 0 {
-		return offRow(rowLists, name, what)
-	}
-	r := row{id: rowLists, name: name, dot: "green"}
-	hit := map[string]bool{}
-	var hits, clear []string
-	for _, h := range a.Lists {
-		v := []string{}
-		switch h.List {
-		case "apple":
-			v = append(v, i18n.T("属于已公布的 iCloud 专用代理网段"))
-		case "tor", "drop":
-			v = append(v, i18n.T("在名单中"))
-		default:
-			v = append(v, i18n.Tf("属于 %s 公布的网段", listName(h.List)))
-		}
-		if h.Prefix != "" {
-			v = append(v, h.Prefix)
-		}
-		if len(h.Tags) > 0 {
-			v = append(v, list(h.Tags))
-		}
-		r.detail = append(r.detail, kv{k: listName(h.List), v: strings.Join(v, " · ")})
-		if !hit[h.List] {
-			hit[h.List] = true
-			hits = append(hits, listName(h.List))
-		}
-		switch {
-		case h.List == "tor" || h.List == "drop":
-			r.dot = "red"
-		case cloudList(h.List) && r.dot != "red":
-			r.dot = "orange"
-		}
-	}
-	for _, id := range a.ListsChecked {
-		if !hit[id] {
-			clear = append(clear, listName(id))
-		}
-	}
-	if len(clear) > 0 {
-		r.detail = append(r.detail, kv{k: i18n.T("不在名单中"), v: list(clear)})
-		r.notes = []string{i18n.T("不在名单中只说明这些名单没有收录，不代表地址是住宅或安全。")}
-	}
-	switch {
-	case len(hits) > 0:
-		r.text = i18n.Tf("命中 %s|名单", list(hits))
-	case len(clear) > 3:
-		r.text = i18n.Tf("未命中 %s 等 %d 份名单", list(clear[:3]), len(clear))
-	default:
-		r.text = i18n.Tf("未命中 %s", list(clear))
-	}
-	return r
-}
-
 // ---- 登记与路由 ----
 
 func (x exit) registry(a model.ExitAddress) row {
 	name, what := exitRow(rowRegistry)
 	g := a.Registry
 	if g == nil {
-		rdap, ok := x.fact(model.SourceRegistry)
-		switch {
-		case x.pending(model.SourceRegistry, model.SourceRIPEstat, model.SourcePTR):
+		if x.pending(model.SourceRegistry, model.SourceRIPEstat, model.SourcePTR) {
 			return waitingRow(rowRegistry, name, what)
-		case ok && rdap.Status == model.SourceOff:
-			return offRow(rowRegistry, name, what)
+		}
+		if r, off := x.off(rowRegistry); off {
+			return r
 		}
 		return unknownRow(rowRegistry, name, i18n.T("本轮没有查询"))
 	}
@@ -862,8 +811,8 @@ func (x exit) stacks() row {
 		}
 		return unknownRow(rowStacks, name, i18n.T("本轮没有检测"))
 	case !asked(f4) && !asked(f6):
-		if f4.Status == model.SourceOff {
-			return offRow(rowStacks, name, what)
+		if r, off := x.off(rowStacks); off {
+			return r
 		}
 		return unknownRow(rowStacks, name, i18n.T("本轮没有检测"))
 	case x.pending(model.SourceCloudflare4) && x.pending(model.SourceCloudflare6):

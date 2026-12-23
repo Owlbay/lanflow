@@ -268,6 +268,24 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 	c.frame("probe export", tt)
 	click(t, tt, i18n.T("取消"))
 	tt.Frame()
+	for _, m := range []moreSample{
+		allOn(fake.StabilityInProgress, fake.HistoryEmpty), allOn(fake.StabilityChanged, fake.HistoryChanged),
+		{on: true, probe: fake.ProbeTwoAddresses, reach: fake.ReachNoExit, stability: fake.StabilityFailed, history: fake.HistoryTwoNetworks},
+		{on: true, probe: fake.ProbeOneAddress, reach: fake.ReachInProgress, stability: fake.StabilityStopped, history: fake.HistoryFamilies, lists: listsOld},
+		{on: true, stability: fake.StabilityOneFailed, history: fake.HistorySteady, lists: listsNever},
+	} {
+		m.show(t, api, s)
+		for range 30 {
+			tt.Advance(time.Second)
+			tt.Frame()
+		}
+		c.frame(fmt.Sprintf("probe more %+v", m), tt)
+		openCheckSettings(t, s, tt)
+		c.frame(fmt.Sprintf("check settings %+v", m), tt)
+		click(t, tt, i18n.T("完成"))
+		tt.Frame()
+		s.env.API = api
+	}
 
 	// Network: the DNS tab and the add-site dialog on 连通性.
 	s.navigate(env.Net, "")

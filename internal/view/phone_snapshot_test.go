@@ -4,6 +4,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -241,7 +242,7 @@ func TestPhoneSnapshots(t *testing.T) {
 			theme = "dark"
 		}
 		for _, sz := range phoneSizes {
-			for _, sh := range phoneSnapshots {
+			for _, sh := range slices.Concat(phoneSnapshots, moreSnapshots) {
 				if only != "" && !strings.Contains(sh.name, only) {
 					continue
 				}

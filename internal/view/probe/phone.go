@@ -3,6 +3,7 @@ package probe
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -13,10 +14,10 @@ import (
 // The 检测 page on a phone (docs/phone-ui.md): the exit (a row that pushes
 // the list of exits), the one button the screen's width, and the same
 // groups and lines as on the desktop, all scrolling. The report's actions
-// are in the top bar's ⋯ (PhoneActions).
+// and 检测设置, which is pushed too, are in the top bar's ⋯ (PhoneActions).
 
 // PhoneActions are the top bar's: ⋯ with the report's, disabled until there
-// is one.
+// is one, and 检测设置.
 func (p *Page) PhoneActions(c *ui.Context) {
 	s := p.read()
 	has := s.hasReport()
@@ -30,26 +31,36 @@ func (p *Page) PhoneActions(c *ui.Context) {
 		if m.Item(i18n.T("导出完整报告…")).Disabled(!has).Chosen() {
 			p.confirmFullReport(s.target)
 		}
+		m.Separator()
+		if m.Item(i18n.T("检测设置")).Chosen() {
+			p.openSettings()
+		}
 	})
 }
 
-// PhoneSub is the pushed list of exits.
+// PhoneSub is the pushed list of exits, or 检测设置.
 func (p *Page) PhoneSub() (title, parent string, ok bool) {
-	if !p.choosing.Load() {
-		return "", "", false
+	switch {
+	case p.choosing.Load():
+		return i18n.T("出口"), i18n.T("检测"), true
+	case p.phoneSettings.Load():
+		return i18n.T("检测设置"), i18n.T("检测"), true
 	}
-	return i18n.T("出口"), i18n.T("检测"), true
+	return "", "", false
 }
 
-// PhonePop closes the list of exits.
-func (p *Page) PhonePop() { p.choosing.Store(false) }
+// PhonePop closes what is pushed.
+func (p *Page) PhonePop() {
+	p.choosing.Store(false)
+	p.phoneSettings.Store(false)
+}
 
 // Hidden is called by the shell when the page goes out of sight: coming
-// back shows the page, not the list of exits it pushed, and follows the
+// back shows the page, not what it pushed, and follows the
 // main group again unless the user chose an exit. It may run on another
 // goroutine than the UI's (the app going to the background).
 func (p *Page) Hidden() {
-	p.choosing.Store(false)
+	p.PhonePop()
 	p.kept.Store(nil)
 }
 
@@ -59,7 +70,13 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, s state) {
 		p.phoneExits(c, t, targets(p.e.API.Proxies()), s.target)
 		return
 	}
-	ui.Scroll(c.Key("phone-probe")).Fill().Children(func() {
+	if p.phoneSettings.Load() {
+		ui.Scroll(c.Key("phone-probe-settings")).Fill().Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Padding(12, env.PhoneGap, 24, env.PhoneGap).Gap(24).Children(func() { p.settingsBody(c, t) })
+		})
+		return
+	}
+	ui.Scroll(c.Key("phone-probe")).TrackScroll(&p.scroll).Fill().Children(func() {
 		ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Padding(4, env.PhoneGap, 24, env.PhoneGap).Gap(12).Children(func() {
 			phoneGroup(c, t, "", func() {
 				if env.NavRow(c, p.e.Kit, i18n.T("出口"), "", targetLabel(s.target)).Clicked() {
@@ -122,6 +139,12 @@ func (p *Page) phoneDrawGroup(c *ui.Context, t *ui.Theme, s state, g group) {
 					ui.Text(c, g.summary).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 				}
 			})
+			if g.act != nil {
+				p.phoneAct(c, t, g.act)
+			}
+			if g.act != nil || g.single {
+				return
+			}
 			if g.running {
 				ui.Box(c).Size(env.TouchSize, env.TouchSize).Center().Shrink(0).Children(func() {
 					ui.Spinner(c).Size(16, 16).Label(i18n.T("检测中…"))
@@ -132,6 +155,9 @@ func (p *Page) phoneDrawGroup(c *ui.Context, t *ui.Theme, s state, g group) {
 				p.runGroup(g.id, s.target)
 			}
 		})
+		if len(g.rows) == 0 {
+			return
+		}
 		phoneGroup(c, t, g.title, func() {
 			for _, r := range g.rows {
 				p.phoneRow(c, t, r)
@@ -169,24 +195,61 @@ func (p *Page) phoneRow(c *ui.Context, t *ui.Theme, r row) {
 	}
 	ui.Column(c.Key(r.id)).FillWidth().MinWidth(0).Children(func() {
 		if r.opens() {
-			p.phoneDetail(c, t, r, line)
+			ui.Column(c).FillWidth().MinWidth(0).Children(func() {
+				p.phoneDetail(c, t, r, line)
+				if r.act != nil {
+					ui.Row(c).Absolute().Top(4).Right(0).Children(func() { p.phoneAct(c, t, r.act) })
+				}
+			})
 		} else {
-			ui.Row(c).FillWidth().Gap(10).Padding(10, 14).MinHeight(env.TouchSize).AlignItems(ui.Center).Children(line)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Gap(10).Padding(10, 14).MinHeight(env.TouchSize).AlignItems(ui.Center).Children(line)
+				if r.act != nil {
+					p.phoneAct(c, t, r.act)
+				}
+			})
 		}
 		// A phone has no TUN section in Settings: its VPN always carries
 		// all traffic.
 		if f := r.fix; f != nil && f.arg != "tun" {
 			if env.ActionRow(c, f.text, false, false).Label(f.label).Clicked() {
-				f.follow(p.e)
+				f.follow(p)
 			}
 		}
 	})
 }
 
+// phoneActWidth is the width of a phoneAct.
+func phoneActWidth() float32 { return byLang(60, 80) }
+
+// phoneAct is what a line can do, a button of a finger's size at its end.
+func (p *Page) phoneAct(c *ui.Context, t *ui.Theme, l *link) {
+	b := ui.ButtonBase(c.Key("act")).Width(phoneActWidth()).MinHeight(env.TouchSize).Shrink(0).Center().
+		Label(l.label).Disabled(l.disabled).Cursor(ui.CursorPointer)
+	if b.Pressed() {
+		b.Background(t.SurfaceHover)
+	}
+	b.Children(func() {
+		tx := ui.Text(c, l.text).FontSize(15).FontWeight(500).TextColor(t.Accent).SingleLine()
+		if l.disabled {
+			tx.TextColor(t.TextMuted)
+		}
+	})
+	if b.Clicked() {
+		l.follow(p)
+	}
+}
+
+// phoneKeyWidth is the column of the names in a line's details.
+const phoneKeyWidth = 92
+
 // phoneDetail is the line of a row with details, opening them under it.
 func (p *Page) phoneDetail(c *ui.Context, t *ui.Theme, r row, line func()) {
 	parts := ui.CollapsibleBase(c.Key("coll"), p.opened(r.id))
 	tr := parts.Trigger.FillWidth().Gap(10).Padding(10, 14).MinHeight(env.TouchSize).AlignItems(ui.Center).Label(r.label())
+	if r.act != nil { // the button lies over this end, beside what opens
+		tr.Padding(10, phoneActWidth(), 10, 14)
+	}
 	if tr.Pressed() {
 		tr.Background(t.SurfaceHover)
 	}
@@ -200,11 +263,11 @@ func (p *Page) phoneDetail(c *ui.Context, t *ui.Theme, r row, line func()) {
 			if r.domain {
 				p.phoneDomain(c, t)
 			}
-			drawDetail(c, t, r, 92)
+			drawDetail(c, t, r, phoneKeyWidth)
 		})
 		for _, l := range r.links {
-			if env.ActionRow(c, l.text, false, false).Clicked() {
-				l.follow(p.e)
+			if env.ActionRow(c, l.text, l.danger, l.disabled).Clicked() {
+				l.follow(p)
 			}
 		}
 	})
@@ -216,7 +279,7 @@ func phoneText(r row) string {
 		return r.text
 	}
 	var parts []string
-	if r.region != "—" {
+	if r.region != "—" && r.region != "" {
 		parts = append(parts, r.region)
 	}
 	if r.millis > 0 {
@@ -236,6 +299,40 @@ func (p *Page) phoneDomain(c *ui.Context, t *ui.Theme) {
 	if env.Material() {
 		in.Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark)))
 	}
+}
+
+// phoneSwitch is a row that is a switch as a whole, so that a finger finds
+// it; it reports a change of on. Screen readers read desc as its
+// description: they do not go into a switch.
+func phoneSwitch(c *ui.Context, label, desc string, on *bool, disabled bool) bool {
+	if env.Material() {
+		return env.MaterialSwitchRow(c, label, label, desc, on, disabled)
+	}
+	t := c.Theme()
+	row := ui.SwitchBase(c.Key("sw:"+label), on).Row().FillWidth().MinWidth(0).MinHeight(env.TouchSize).Padding(8, 14).Gap(12).
+		AlignItems(ui.Center).Justify(ui.Start).Label(label).Description(desc).Disabled(disabled)
+	if row.Pressed() {
+		row.Background(t.SurfaceHover)
+	}
+	to := float32(0)
+	if *on {
+		to = 1
+	}
+	pos := row.Animate("knob", to, 150*time.Millisecond)
+	row.Children(func() {
+		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+			ui.Text(c, label).FontSize(15)
+			if desc != "" {
+				ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted)
+			}
+		})
+		ui.Box(c).Size(51, 31).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, t.TextMuted.Alpha(0.35).Mix(t.Accent, pos), r.H/2)
+			d := r.H - 4
+			p.Fill(ui.Rect{X: r.X + 2 + pos*(r.W-r.H), Y: r.Y + 2, W: d, H: d}, t.AccentText, d/2)
+		})
+	})
+	return row.Changed()
 }
 
 // phoneExitRow is the height of a row of the list of exits, its hairline

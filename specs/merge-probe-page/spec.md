@@ -230,6 +230,8 @@ ClearProbeHistory() error
 type ProbeList struct {
     ID, Group string // Group："network"（云与 CDN、Tor）、"relay"（Apple）、"drop"（Spamhaus）
     Enabled, Updating, Expired bool
+    Partial bool // 由多个文件组成，有的从未取得；重启后仍能看出来
+    IPv4, IPv6 int // 各地址族的网段条数；完整且为 0 才能说「不覆盖」
     Entries int; Size int64
     PublishedAt, UpdatedAt time.Time
     Error, Copyright string // Error 为 Source* 状态码
@@ -237,6 +239,8 @@ type ProbeList struct {
 type ProbeHistory struct {
     Enabled bool
     Samples, Valid, DistinctIPv4, DistinctIPv6, IPChanges, ASNChanges, KindChanges int
+    Compared int // 真正比较过的次数：同一已知网络、同一地址族里第二次及以后的有效观测
+    UnknownNetwork int // 仅直连：网络环境未知、没有参与比较的有效观测
     Networks int // 仅直连：记录涉及几个网络环境；大于 1 时界面要写明，不能只写「地址未变」；两个 Distinct 都不超过 1 且 Networks 不超过 1 才算未变
     First, Last time.Time
     Recent []HistoryPoint // 最近 20 条，新的在前
@@ -360,7 +364,7 @@ type ProbeSettings struct {
     History      bool // 默认 false
 }
 ```
-对话框分四组：在线来源、本地名单（条数、大小、更新时间、错误、「立即更新」）、更多服务、历史（「清除历史」要先确认）。每个开关下写清会访问谁、会让对方看到什么。关闭来源后下一轮生效。
+手机上是推入的一页（按 `docs/phone-ui.md` 对长内容的规定）。对话框分四组：在线来源、本地名单（条数、大小、更新时间、错误、「立即更新」）、更多服务、历史（「清除历史」要先确认）。每个开关下写清会访问谁、会让对方看到什么。关闭来源后下一轮生效。
 
 ### 10. 更多服务
 只判断能否连上，单独计数，不混进「8 / 10 可用」：
@@ -383,7 +387,7 @@ type ProbeSettings struct {
 - 存 `DataDir/probe-history.json`（安卓 `<应用目录>/no_backup/<应用名>/`，iOS `DataDir/no-backup/`，不备份标记打在目录上），0600，原子写。每条只有：时间、是否成功、出口名与地址的摘要、地址族、网络环境摘要（只用于直连，由网卡与网关算出）、ASN、国家、网络类型及判定它的来源、两个评分。不存地址原文、节点名、主机名或第三方响应。
 - 摘要是 HMAC-SHA256，密钥由安装密钥经 HKDF 派生，用独立的用途标识。
 - 保留 30 天，最多 5000 条。关闭后不再追加，已有记录保留到清除或到期。清除后，清除前开始的检测不得再写入。
-- 直连的变化只在同一网络环境内比较。网络类型只在判定来源相同的记录之间比较：某个来源超时或被关闭时类型会退到较弱的证据，那不是出口变了。判定来源包括所有参与判断的证据：风险来源、实际比对过的云厂商与 CDN 名单（未命中也算）、本地 ASN 库是否认得这个地址；只存来源的固定标识。历史行写「22 天内 36 次有效观测，地址未变」这样的事实。
+- 直连的变化只在同一网络环境内比较。网络类型只在判定来源相同的记录之间比较：某个来源超时或被关闭时类型会退到较弱的证据，那不是出口变了。判定来源包括所有参与判断的证据：风险来源、实际比对过的云厂商与 CDN 名单（未命中也算）、本地 ASN 库是否认得这个地址；只存来源的固定标识。历史行写「22 天内 36 次有效观测，地址未变」这样的事实；没有任何两次可比较时（每个网络只测过一次、网络环境未知）写灰点和原因，不写「没有变化」。
 - 不进入同步、备份、数据包、诊断包和反馈，也不进入手机的系统备份：安卓放到系统规定的 `no_backup` 目录；iOS 标记为不备份，做不到时写进 `docs/limitations.md`。
 
 ### 12. 入口与报告

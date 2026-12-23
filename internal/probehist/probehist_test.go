@@ -647,3 +647,41 @@ func TestProbeHistoryOptions(t *testing.T) {
 		t.Error("an empty path was accepted")
 	}
 }
+
+// Compared and UnknownNetwork tell whether "no change" says anything: one
+// check in each network, or checks of unknown networks, compare nothing.
+func TestProbeHistoryCompared(t *testing.T) {
+	const a4, b4, a6 = "203.0.113.1", "203.0.113.2", "2001:db8::1"
+	type check struct{ network, ip string }
+	type sum struct{ valid, compared, unknown, networks, changes int }
+	for _, c := range []struct {
+		what         string
+		in           []check
+		direct, node sum
+	}{
+		{"once", []check{{"home", a4}}, sum{1, 0, 0, 1, 0}, sum{valid: 1}},
+		{"twice", []check{{"home", a4}, {"home", a4}}, sum{2, 1, 0, 1, 0}, sum{valid: 2, compared: 1}},
+		{"failed between", []check{{"home", a4}, {"home", ""}, {"home", a4}}, sum{2, 1, 0, 1, 0}, sum{valid: 2, compared: 1}},
+		{"one of each family", []check{{"home", a4}, {"home", a6}}, sum{2, 0, 0, 1, 0}, sum{valid: 2}},
+		{"two networks", []check{{"home", a4}, {"office", b4}}, sum{2, 0, 0, 2, 0}, sum{valid: 2, compared: 1, changes: 1}},
+		{"two networks twice", []check{{"home", a4}, {"office", b4}, {"home", a4}, {"office", b4}}, sum{4, 2, 0, 2, 0}, sum{valid: 4, compared: 3, changes: 3}},
+		{"unknown", []check{{"", a4}, {"", b4}, {"", a4}}, sum{3, 0, 3, 1, 0}, sum{valid: 3, compared: 2, changes: 2}},
+		{"one known", []check{{"home", a4}, {"", b4}, {"", a4}, {"", b4}}, sum{4, 0, 3, 2, 0}, sum{valid: 4, compared: 3, changes: 3}},
+		{"changed", []check{{"home", a4}, {"", a4}, {"home", b4}}, sum{3, 1, 1, 2, 1}, sum{valid: 3, compared: 2, changes: 1}},
+	} {
+		s, clk := newStore(t)
+		for _, v := range c.in {
+			for _, exit := range []string{model.ProbeDirect, "n"} {
+				record1(t, s, Sample{Exit: exit, Network: v.network, IP: v.ip})
+			}
+		}
+		for _, s := range []*Store{s, reopen(t, s.path, clk)} {
+			for exit, want := range map[string]sum{model.ProbeDirect: c.direct, "n": c.node} {
+				h := s.Summary(exit)
+				if got := (sum{h.Valid, h.Compared, h.UnknownNetwork, h.Networks, h.IPChanges}); got != want {
+					t.Errorf("%s, %s: %+v, want %+v", c.what, exit, got, want)
+				}
+			}
+		}
+	}
+}

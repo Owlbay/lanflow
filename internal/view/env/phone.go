@@ -479,11 +479,13 @@ func MaterialTonalButton(c *ui.Context, label string, danger, disabled bool) ui.
 }
 
 // MaterialSwitchRow draws a full-row tappable Material 3 switch row backed by ui.SwitchBase.
+// The row is one control to assistive technology, which reads desc as its
+// description.
 func MaterialSwitchRow(c *ui.Context, key, label, desc string, on *bool, disabled bool) bool {
 	t := c.Theme()
 	row := ui.SwitchBase(c.Key("sw:"+key), on).Row().FillWidth().MinWidth(0).MinHeight(54).
 		Padding(12, 16).Gap(12).AlignItems(ui.Center).Justify(ui.Start).
-		Label(label).Disabled(disabled).Cursor(ui.CursorPointer)
+		Label(label).Description(desc).Disabled(disabled).Cursor(ui.CursorPointer)
 	if row.Pressed() && !disabled {
 		row.Background(t.SurfaceHover)
 	}
