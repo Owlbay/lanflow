@@ -55,7 +55,7 @@ func fakeReach(mixed bool) []model.UnlockResult {
 		set(5, model.UnlockNo, i18n.T("疑似地区受限"))
 		set(6, model.UnlockError, i18n.T("超时"))
 		out[6].Millis = 10000
-		set(7, model.UnlockUnknown, "")
+		set(7, model.UnlockUnknown, i18n.T("页面内容不符，可能已改版"))
 	}
 	return out
 }

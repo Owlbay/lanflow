@@ -47,9 +47,9 @@ func wantHistory(t *testing.T, h *harness, target string, samples, valid int) mo
 	return got
 }
 
-// With the default settings a check leaves nothing on the disk, not even
-// the key the history would need.
-func TestProbeHistoryOffByDefault(t *testing.T) {
+// With the history off a check leaves nothing on the disk, not even the key
+// the history would need.
+func TestProbeHistoryOff(t *testing.T) {
 	h := probeHarness(t, newSites())
 	h.s.probeRoundGap = time.Millisecond
 	startCore(t, h)
@@ -58,7 +58,7 @@ func TestProbeHistoryOffByDefault(t *testing.T) {
 	probeStability(t, h, node)
 	h.s.pruneHistory()
 	if got := wantHistory(t, h, node, 0, 0); got.Enabled {
-		t.Error("on by default")
+		t.Error("on although turned off")
 	}
 	if err := h.s.ClearProbeHistory(); err != nil {
 		t.Errorf("clearing nothing: %v", err)

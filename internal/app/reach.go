@@ -3,13 +3,9 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"net"
 	"net/http"
-	"net/url"
+	"regexp"
 	"strings"
-	"sync"
-	"time"
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
@@ -17,14 +13,16 @@ import (
 
 // 更多服务: can an exit reach the developer and system services below? Only
 // that is judged: no region is read and nothing is inferred about what an
-// account may do. No request logs in or follows a redirect, and every
-// verdict rests on a marker in the body or the headers as well as on the
-// status, so that a block page does not count as the site.
+// account may do. No request logs in, follows a redirect or is retried, and
+// every verdict rests on a marker in the body or the headers as well as on
+// the status, so that a block page does not count as the site. What has no
+// marker is left to settle (unlock_common.go).
 
-// reachParallel is how many services are asked at once.
+// reachParallel is how many services are asked at once, beside the
+// unlockParallel of the other table.
 const reachParallel = 4
 
-const aiStudioURL = "https://aistudio.google.com/"
+var reAppleSuccess = regexp.MustCompile(`(?is)<title>\s*success\s*</title>.*<body>\s*success\s*</body>`)
 
 // reachChecks is the service table, in display order. Each service makes
 // one request.
@@ -40,19 +38,18 @@ var reachChecks = []unlockCheck{
 		unlockReq{URL: "https://api.githubcopilot.com/_ping"},
 		http.StatusOK,
 		func(r unlockResp) bool { return strings.TrimSpace(r.Body) == "OK" }),
-	reachCheck("Docker Hub",
-		unlockReq{URL: "https://registry-1.docker.io/v2/"},
-		http.StatusUnauthorized, // the registry asks for a token first
-		func(r unlockResp) bool {
-			h := r.Header.Get("WWW-Authenticate")
-			return strings.Contains(h, `realm="https://auth.docker.io/`)
-		}),
+	{
+		Name:  "Docker Hub",
+		Reqs:  []unlockReq{{URL: "https://registry-1.docker.io/v2/", NoRedirect: true}},
+		Judge: judgeDockerHub,
+	},
 	reachCheck("npm",
 		unlockReq{URL: "https://registry.npmjs.org/-/ping"},
 		http.StatusOK,
 		func(r unlockResp) bool {
 			var obj map[string]any
-			return json.Unmarshal([]byte(r.Body), &obj) == nil && obj != nil
+			return strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") &&
+				json.Unmarshal([]byte(r.Body), &obj) == nil && obj != nil && len(obj) == 0
 		}),
 	reachCheck("PyPI",
 		unlockReq{URL: "https://pypi.org/simple/six/", Headers: map[string]string{"Accept": "application/vnd.pypi.simple.v1+json"}},
@@ -64,24 +61,9 @@ var reachChecks = []unlockCheck{
 			return json.Unmarshal([]byte(r.Body), &project) == nil && project.Name == "six"
 		}),
 	{
-		Name: "Google AI Studio",
-		Reqs: []unlockReq{{URL: aiStudioURL, NoRedirect: true}},
-		Judge: func(rs []unlockResp) model.UnlockResult {
-			r := rs[0]
-			if res, done := reachRefused(r); done {
-				return res
-			}
-			loc := r.Header.Get("Location")
-			switch {
-			case strings.Contains(loc, "available-regions"):
-				return model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("疑似地区受限")}
-			case r.Status == http.StatusOK && strings.Contains(r.Body, "AI Studio"):
-				return model.UnlockResult{Status: model.UnlockReachable}
-			case r.Status == http.StatusFound && sameHost(aiStudioURL, loc):
-				return model.UnlockResult{Status: model.UnlockReachable}
-			}
-			return reachUnexpected(r, http.StatusOK)
-		},
+		Name:  "Google AI Studio",
+		Reqs:  []unlockReq{{URL: "https://aistudio.google.com/", NoRedirect: true}},
+		Judge: judgeAIStudio,
 	},
 	reachCheck("Google 接口",
 		unlockReq{URL: "https://play.googleapis.com/generate_204"},
@@ -90,7 +72,7 @@ var reachChecks = []unlockCheck{
 	reachCheck("Apple 联网检查",
 		unlockReq{URL: "https://captive.apple.com/hotspot-detect.html"},
 		http.StatusOK,
-		func(r unlockResp) bool { return strings.Contains(r.Body, "Success") }),
+		func(r unlockResp) bool { return reAppleSuccess.MatchString(r.Body) }),
 }
 
 // reachCheck is a service that is reachable when it answers status and
@@ -101,101 +83,44 @@ func reachCheck(name string, req unlockReq, status int, marked func(unlockResp) 
 		Name: name,
 		Reqs: []unlockReq{req},
 		Judge: func(rs []unlockResp) model.UnlockResult {
-			if res, done := reachRefused(rs[0]); done {
-				return res
-			}
-			if rs[0].Status == status && marked(rs[0]) {
+			if r := rs[0]; r.Err == nil && r.Status == status && marked(r) {
 				return model.UnlockResult{Status: model.UnlockReachable}
 			}
-			return reachUnexpected(rs[0], status)
+			return settle(rs[0])
 		},
 	}
 }
 
-// reachRefused is the verdict for a failed request and for the refusals
-// that read the same from every service; done is false for other answers.
-func reachRefused(r unlockResp) (res model.UnlockResult, done bool) {
+func judgeDockerHub(rs []unlockResp) model.UnlockResult {
+	r := rs[0]
 	switch {
 	case r.Err != nil:
-		return reachErr(r.Err), true
-	case r.Header.Get("Cf-Mitigated") == "challenge":
-		return model.UnlockResult{Status: model.UnlockChallenge, Note: i18n.T("需要验证")}, true
-	case r.Status == http.StatusUnavailableForLegalReasons:
-		return model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("因法律原因不可用")}, true
-	case r.Status == http.StatusForbidden:
-		return model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("拒绝访问，原因不明")}, true
-	case r.Status == http.StatusTooManyRequests:
-		return model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("限流")}, true
+	// The registry asks for a token first.
+	case r.Status == http.StatusUnauthorized && strings.Contains(r.Header.Get("WWW-Authenticate"), `realm="https://auth.docker.io/`):
+		return model.UnlockResult{Status: model.UnlockReachable}
+	case r.Status == http.StatusForbidden && strings.Contains(strings.ToLower(r.Body), "docker") && strings.Contains(strings.ToLower(r.Body), "export control"):
+		return model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("可能受美国出口管制限制")}
 	}
-	return model.UnlockResult{}, false
+	return settle(r)
 }
 
-// reachErr is unlockErr that also knows a client's Timeout by its type: when
-// that ends a read, the text may only say that the request was canceled.
-func reachErr(err error) model.UnlockResult {
-	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() {
-		err = context.DeadlineExceeded
+func judgeAIStudio(rs []unlockResp) model.UnlockResult {
+	r := rs[0]
+	to := r.location()
+	const host = "aistudio.google.com"
+	switch {
+	case r.Err != nil || challenged(r):
+	// First: the page about the regions can be on the site's own host.
+	case strings.Contains(to.Path, "available-regions") && (onDomain(to, "google.com") || onDomain(to, "google.dev")):
+		return model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("疑似地区受限")}
+	case to.Scheme == "https" && (to.Host == host || to.Host == "accounts.google.com" || onConsent(to)),
+		r.Status == http.StatusOK && strings.Contains(r.Body, "AI Studio"):
+		return model.UnlockResult{Status: model.UnlockReachable, Note: i18n.T("未登录，不能确认地区是否支持")}
 	}
-	return unlockErr(err)
+	return settle(r)
 }
 
-// reachUnexpected is the verdict for an answer that is not the service's:
-// the wrong status, or the right one without the marker. A marker missing
-// from a body that broke off says nothing: the request failed.
-func reachUnexpected(r unlockResp, want int) model.UnlockResult {
-	if r.Status == want {
-		if r.BodyErr != nil {
-			return reachErr(r.BodyErr)
-		}
-		return model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("响应内容不符")}
-	}
-	return model.UnlockResult{Status: model.UnlockNo, Note: i18n.Tf("HTTP %d", r.Status)}
-}
-
-// sameHost reports whether the Location loc of a response to from stays on
-// the same HTTPS host.
-func sameHost(from, loc string) bool {
-	base, err := url.Parse(from)
-	if err != nil || loc == "" {
-		return false
-	}
-	to, err := base.Parse(loc)
-	return err == nil && to.Scheme == "https" && to.Host == base.Host
-}
-
-// runReachChecks runs checks through client, at most reachParallel at a
-// time, and returns the verdicts in table order; onResult, when set, is
-// called as each lands (from several goroutines). Cookies the client may
-// hold are not sent.
+// runReachChecks is runServices for reachChecks.
 func runReachChecks(ctx context.Context, client *http.Client, checks []unlockCheck, onResult func(i int, r model.UnlockResult)) []model.UnlockResult {
-	anonymous := *client
-	anonymous.Jar = nil
-	out := make([]model.UnlockResult, len(checks))
-	slots := make(chan struct{}, reachParallel)
-	var wg sync.WaitGroup
-	for i, ck := range checks {
-		slots <- struct{}{}
-		wg.Add(1)
-		go func(i int, ck unlockCheck) {
-			defer wg.Done()
-			defer func() { <-slots }()
-			start := time.Now()
-			cctx, cancel := context.WithTimeout(ctx, unlockTimeout)
-			defer cancel()
-			rs := make([]unlockResp, len(ck.Reqs))
-			for j, r := range ck.Reqs {
-				rs[j] = doUnlockReq(cctx, &anonymous, r)
-			}
-			res := ck.Judge(rs)
-			res.Service = ck.Name
-			res.Millis = max(1, int(time.Since(start)/time.Millisecond))
-			out[i] = res
-			if onResult != nil {
-				onResult(i, res)
-			}
-		}(i, ck)
-	}
-	wg.Wait()
-	return out
+	return runServices(ctx, client, checks, reachParallel, onResult)
 }

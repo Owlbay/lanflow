@@ -37,7 +37,7 @@
 | 83、84 | 跨站一致性、双栈地区 | 按地址分块；双栈明细 |
 | 87 | 节点复用 | 地址明细「同出口节点」，只列已测节点 |
 | 88 | 直连与代理对比 | 地址明细：本次运行期间测过直连时，写明与直连地址是否相同 |
-| 89–98 | ChatGPT、Claude、Gemini、Netflix、YouTube Premium、Disney+、TikTok、Spotify、Google 搜索、Bing | 服务解锁组（已有，判定不改） |
+| 89–98 | ChatGPT、Claude、Gemini、Netflix、YouTube Premium、Disney+、TikTok、Spotify、Google 搜索、Bing | 服务解锁组，判定见 spec §13 |
 | 99、100 | Microsoft Copilot、Perplexity | 不做：条款禁止自动访问 |
 | 101 | Grok | 不做：没有可靠判据，条款页读不到 |
 | 102–109 | AI Studio、GitHub、GitHub Copilot、Docker Hub、npm、PyPI、Google Play、Apple | 更多服务组；后两项只能说明接口可达 |

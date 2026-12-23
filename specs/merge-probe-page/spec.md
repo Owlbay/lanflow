@@ -201,7 +201,7 @@ type StabilityReport struct {
 type StabilitySample struct { At time.Time; OK bool; IPs []string; Millis int }
 ```
 - `IPKind` 新增 `IPKindISP`（运营商网络）和 `IPKindConflict`（来源不一致）。`locate.Kind` 由名称关键字命中运营商时返回 `IPKindISP`，不再返回 `IPKindResidential`；`IPKindResidential` 只在 IPPure 明确报告 `isResidential: true` 时出现。
-- 解锁状态新增 `UnlockReachable`（「可达」，只给「更多服务」）、`UnlockChallenge`（「需要验证」）、`UnlockLimited`（「限流」）、`UnlockUnknown`（「无法判断」）；`UnlockPartial` 改为通用的「部分可用」，由说明写清哪部分不可用。判定规则见 §13。
+- 解锁状态新增 `UnlockReachable`（「可达」：能连上、网站正常应答，但不能证明功能可用；「更多服务」和 Google 搜索使用，计入「可用」的项数）、`UnlockChallenge`（「需要验证」）、`UnlockLimited`（「限流」）、`UnlockUnknown`（「无法判断」）；`UnlockPartial` 改为通用的「部分可用」，由说明写清哪部分不可用。判定规则见 §13。
 - 完整度：计划项是本轮已启用且适用的证据项（地址、位置、ASN、网络类型、地区、各风险来源、每份名单、RDAP、路由、RPKI、PTR），超时、失效、缺字段计入计划项但不计入有效项；未启用、不适用的不计入。计划项为 0 时不显示。
 - 泄漏状态新增 `LeakUnknown = "unknown"`，显示「未确认」。
 - 删除 `RiskInfo`、`Native*`、`IPReport` 的单地址旧字段和 `UIState.ProbeTab`。界面与服务一起发布，不留兼容字段；配置里残留的 `ProbeTab` 会被 JSON 忽略。
@@ -265,20 +265,21 @@ ProbeAll(东京 03)
       ② IPQuery、IPPure 并行，各自回显看到的地址
       ③ 归并，发布出口 IP
       ④ 本地名单比对，发布
-      ⑤ 至少有一个地址 → 并行：10 项解锁（及更多服务）｜双栈｜登记与路由
-         一个也没有 → 这几项记为「出口不可用」，不再请求
+      ⑤ 并行：10 项解锁（及更多服务）｜双栈｜登记与路由（登记与路由要先有地址）
+         一个地址也没有时解锁与更多服务照常检测，各写各的结果；
+         地址来源和服务都没有收到任何 HTTP 响应时，才写「经该出口的请求全部失败」
       ⑥ 记入历史（启用时）
     → 关闭空闲连接，释放 probeExitMu
 ```
 - 每个阶段的计时从拿到锁后开始。现在 `probeUnlock` 把等锁的时间算进自己的 30 秒，两项连着跑时会被提前截断。
-- 单请求超时：Trace 与 ipify 8 秒，IPQuery、IPPure、RDAP 6 秒，RIPEstat 10 秒（实测 RPKI 要 1.7–7.2 秒），解锁沿用 10 秒。
+- 单请求超时：Trace 与 ipify 8 秒，IPQuery、IPPure、RDAP 6 秒，RIPEstat 10 秒（实测 RPKI 要 1.7–7.2 秒），服务每项最多 15 秒（§13）。
 - 前三步最多 5 个请求：回显 ≤ 2，风险 2，另有 1 次重试由两个风险来源共用。只有超时和 5xx 可重试；429、401、403、格式错误不重试。
 - 暂停来源：同一来源连续 3 次临时失败（超时、5xx、网络错误）后暂停 15 分钟；到时下次检测试一次，仍失败则暂停 1 小时；成功即清零。429 按 `Retry-After` 暂停（没有时 15 分钟，最长 1 小时）。暂停中不发请求，记 `SourcePaused`。适用于 ipify、IPQuery、IPPure、RDAP、RIPEstat，不适用于 Cloudflare（它是主回显）。节点本身不通时不计入：同一轮没有任何来源成功，就不算来源的失败。只存在内存里。
 - 登记与路由只查主地址和另一地址族的第一个地址，最多两个地址；每个地址 RDAP 1 次（跳转最多 2 次）、network-info 1 次、RPKI 最多 3 个 ASN。同一轮内这两个来源各自并发 1。双栈、登记、路由、PTR 合计最多 30 秒（与解锁相同），到时未完成的记 `SourceTimeout`，已得到的保留；这种超时不算来源的连续失败。
 - 响应体上限 64 KB（RDAP 与引导表 512 KB），超过即为 `SourceInvalid`，不解析截断的内容。重定向只允许到同一主机的 HTTPS 地址；RDAP 只允许到五大登记机构的主机。
 - 登记与路由的结果只在内存里缓存：RDAP 7 天、路由与 RPKI 6 小时，最多 64 个地址。明细写明查询时间。其他来源不缓存。
 - 每轮有自己的编号，写结果和写出口缓存前都核对。停止、内核停止或重启或异常退出、任何热重载（切订阅、改 TUN 等）、切换模式、网络变化与唤醒、用户断开全部连接、更新代理集合后所测节点已不存在，都会结束本轮，之后到达的结果丢弃。结束只做取消和编号作废，不等待。
-- 停止后：已得到的结果保留；未完成的来源记 `SourceCanceled`，未完成的解锁项记 `UnlockError` 加说明「已停止」；本机泄漏保留上一次结果。
+- 停止后：已得到的结果保留；未完成的来源记 `SourceCanceled`，未完成的解锁项记 `UnlockError` 加说明「已停止」；本机泄漏保留上一次结果。不是用户停止而是被换网、内核重启或重载作废时，说明写真实原因：「网络已变化，请重新检测」「内核已重启或重新加载，请重新检测」。不自动重跑。
 
 ### 5. 来源
 | 来源 | 地址 | 读取的字段 |
@@ -331,6 +332,18 @@ ProbeAll(东京 03)
 - `measureExit` 保存出口前没有分析路径，会抹掉出口地图上已有的路径说明；缓存文件写入失败时会丢弃有效的测量结果；链式代理末端节点可能选不中。照 `probeNodeLocked` 的做法处理。
 - NAT64 / DNS64：用系统解析器查 `ipv4only.arpa` 的 AAAA。系统 DNS 由澜流接管时答案不可信，写「由澜流接管，未判断」。
 - `LeakItemIPType` 明细里「澜流本身不访问这些网站」已不属实，删掉这句。
+- `locate.Kind` 按名称判断类型时，英文关键字按单词边界匹配（允许复数），中文别名仍按子串，避免把 `Amazonia`、`Lawson` 认成 AWS；Google Fiber（AS16591）等例外单列。只有通用机房词（hosting、server、cloud）与运营商词同时命中、又不是已知运营商品牌时返回未知。
+
+本机泄漏的结论（`internal/app/leak.go`）：
+1. **没有证据就是「未确认」**（`LeakUnknown`），不写「需注意」，更不写「正常」。组标题把未确认的项数写出来。
+2. **WebRTC**：先看 STUN 看到的地址是不是本机真实地址（物理网卡取得的公网地址，IPv6 还包括本机全部接口地址及同一 /64），是就不给正常；再看是否等于代理出口。只有澜流的 TUN 开着才写「经过澜流」；没开而地址等于代理出口时写「UDP 从代理出口出去，但不是澜流接管的」。地址只与同一地址族比较，没有同族地址就写未确认。
+3. **DNS**：澜流的 TUN 没开时看到的 Fake-IP 不是澜流分配的，不能算通过。TUN 用真实 IP 模式时，「系统与内核结果相同」不能证明查询经过澜流，写未确认并说明。
+4. **DNS 对比**：系统结果是澜流的 Fake-IP 时写「由澜流解析，无需对比」；是别人的 Fake-IP 时写未确认并指向 DNS 行。至少有两路独立结果且一致才写「一致」。TUN 劫持 53 端口时，公共 DNS 的查询绑定物理网卡发出；做不到就不算独立的一路。
+5. **IPv6**：只有路由表确认没有 IPv6 默认路由，或系统明确报网络不可达时，才写「没有 IPv6」；收到任何 HTTP 响应都说明能连通。超时、证书错误、路由读不到写未确认。TUN 开着时结合路由判断：走 TUN 且不是本机地址为正常；走 TUN 但是本机地址写「已进入澜流，但按规则直连」；不走 TUN 且是本机地址为未通过。
+6. **另一个 TUN**：默认路由属于别的 TUN 网卡时，组顶部写「另一个 TUN（<网卡名>）正在接管本机流量」，建议「先关闭那个软件的 TUN 再检测」，其余依赖路径的结论写未确认。只能给出网卡名，不说是哪个软件。
+7. **旧数据不当本次结果**：代理出口本次没取到时可以列出「上次测得」，但不据此下结论，唯一例外是 STUN 地址等于旧出口且已知本机公网地址与之不同。换网时立即清掉本机公网地址。收到非 200 响应时写「返回 HTTP N，没有取得地址」，不归因于节点。
+8. **结果过期**：记下检测时的 TUN、系统代理、模式和网络，任一变化后结果标「网络或设置已变化，请重新检测」，不再参与结论卡。单独点的泄漏检查同样会被换网、内核重载作废。
+9. **手机**：以「VPN 是否已连接」代替 TUN 开关。安卓把澜流自己排除在 VPN 之外，测到的不代表其他应用，四项写未确认并说明原因。iOS 判断不了的写未确认。手机文字不提「开启 TUN / 系统代理」。
 
 ### 8. 名单
 | ID | 地址 | 刷新 / 过期 | 最少条数 | 默认 |
@@ -343,7 +356,9 @@ ProbeAll(东京 03)
 | `apple` | `https://mask-api.icloud.com/egress-ip-ranges.csv`（12 MB） | 3 天 / 14 天 | 100000 | 开，可单独关闭 |
 | `drop` | `https://www.spamhaus.org/drop/drop_v4.json`、`drop_v6.json`、`asndrop.json` | 1 天 / 48 小时 | 500、20、100 | 开，可单独关闭 |
 
-- 前五份作为一组「官方网段与 Tor」一起开关（约 3.3 MB）。默认全部开启：首次点「开始检测」时下载从未取得的名单，共约 15 MB；从设置里重新启用时立即下载。之后只在点「开始检测」或「立即更新」时刷新到期的名单，刷新不阻塞检测，下载完用新名单重新比对本机已有的结果。首轮名单还没到时，「网段名单」行写「正在下载」，不写「未命中」。
+- 前五份作为一组「官方网段与 Tor」一起开关（约 3.3 MB）。默认全部开启：首次点「开始检测」时下载从未取得的名单，共约 15 MB；从设置里重新启用时立即下载。之后只在点「开始检测」或「立即更新」时刷新到期的名单，刷新不阻塞检测，下载完用新名单重新比对本机已有的结果。首轮名单还没到时，「网段名单」行写「正在下载，完成后自动比对」，不写「未命中」。`ProbeIP(…, true)` 也会下载从未取得的名单。
+- 下载失败的名单按 10 分钟、1 小时、6 小时退避，不在每次检测时重试；「立即更新」不受限。429 按 `Retry-After`，不换路径重试；403 可换一条路径试一次。连续 20 秒收不到数据就放弃该文件。小名单最多 3 份并行，Apple 的大文件排最后。未过期的旧名单继续使用。
+- 首次下载前，页脚写明「首次检测会下载约 15 MB 名单」。
 - 下载线路：内核运行时先经代理，再直连。不用镜像：没有可核对的校验值。不占用探测组，不计入检测的请求数。
 - 替换前检查：TLS、大小上限（解压后 Apple 32 MB、AWS 8 MB、其余 1 MB）、格式、地址族、条数下限；出现非公网段、过宽前缀（IPv4 短于 /8、IPv6 短于 /16）、条数比旧版少一半以上、发布时间倒退时拒绝；旧版已过期时不再拿它比较条数和发布时间，否则发布方正常的大改动会让名单一直更新不了。DROP 末行必须是 metadata 且条数相符。AWS 另核对响应头里的 MD5。
 - 拒绝或失败时保留旧版并记下原因；文件和 ETag / Last-Modified 在检查通过后才一起替换；另存上一版，当前文件读不出来时退回上一版。
@@ -381,7 +396,7 @@ type ProbeSettings struct {
 
 ### 11. 稳定性与历史
 - 三轮复测：每轮新建连接，请求 Trace（失败时 ipify）。轮与轮之间释放探测组，每轮重新选定节点。结果写有效轮数、不同地址数、变化次数和耗时范围；失败的轮不算换过地址。地址只与同一地址族的上一次比较：ipify 只返回 IPv4，双栈出口一次回显 IPv6、一次回显 IPv4 不是出口变了，历史同理。只写观察到的事实，例如「3 轮有效，地址未变」，不写「固定 IP」。
-- 历史默认开启。启用时，`ProbeAll`、`ProbeIP(…, true)` 和每轮复测各记一条。
+- 历史默认开启。启用时，`ProbeAll`、`ProbeIP(…, true)` 和每轮复测各记一条；没有真正发出过请求的（探测端口不可用、等不到探测组、切换节点失败、来源都在暂停）不记。历史文件和它用到的安装密钥只在第一次写入时创建，读取和清理不创建。
 - 存 `DataDir/probe-history.json`（安卓 `<应用目录>/no_backup/<应用名>/`，iOS `DataDir/no-backup/`，不备份标记打在目录上），0600，原子写。每条只有：时间、是否成功、出口名与地址的摘要、地址族、网络环境摘要（只用于直连，由网卡与网关算出）、ASN、国家、网络类型及判定它的来源、两个评分。不存地址原文、节点名、主机名或第三方响应。
 - 摘要是 HMAC-SHA256，密钥由安装密钥经 HKDF 派生，用独立的用途标识。
 - 保留 30 天，最多 5000 条。关闭后不再追加，已有记录保留到清除或到期。清除后，清除前开始的检测不得再写入。
@@ -403,7 +418,7 @@ type ProbeSettings struct {
 2. 服务自己的正反面证据优先；没有时再看公共情况：连接失败、超时 → 失败；人机验证（`cf-mitigated: challenge`、Google 的 `/sorry/` 等）→ 需要验证；429 → 限流；451 → 不可用「因法律原因不可用」；403 → 无法判断「拒绝访问，原因不明」；5xx → 无法判断「服务器错误（HTTP N）」；其余 → 无法判断「页面内容不符，可能已改版」。
 3. 依赖「没有某标记」的结论，在正文截断或中断时一律写无法判断或失败。
 4. 每个请求有自己的读取上限和停止条件：读到所需标记就关闭连接，不下载整页。同一服务的请求并行，每项服务最多 15 秒。5xx 可重试一次，403、429 不重试（Claude 接口的 403 除外，见下）。
-5. 请求不带凭据，不沿用上一次检测的 Cookie。跳转目标解析成 URL 后比较主机和路径，不对整串做包含判断。
+5. 请求不带凭据，不沿用上一次检测的 Cookie。跳转次数过多写无法判断「反复跳转」。trace 失败或 `loc` 为空、`XX`、`T1` 算地区未知，不能当成「不在未支持集合里」。跳转目标解析成 URL 后比较主机和路径，不对整串做包含判断。
 6. 地区取该服务自己判定的地区，取不到就留空，不猜、不默认 US。
 7. 固定影片 ID、地区名单等会过期的数据集中放在一处，写明来源和核对日期。
 
@@ -411,18 +426,18 @@ type ProbeSettings struct {
 
 | 服务 | 请求 | 可用 | 部分可用 | 不可用 | 其余要点与地区 |
 |---|---|---|---|---|---|
-| ChatGPT | `api.openai.com/v1/models`（无密钥，看地区）、`chatgpt.com/`（前 64 KB）、`chatgpt.com/cdn-cgi/trace`、`ios.chat.openai.com/`（只作补充） | 接口 401 且是 OpenAI 的 JSON 错误，网页 200 且标题为 ChatGPT | 接口通过而网页 403；或 iOS 域名正文含 `disallowed ISP` / `VPN`：「网页可用，手机 App 可能拒绝这个 IP」；或接口不支持而网页正常 | 接口 403 且 `error.code` 含 `unsupported_country` | 网页要求验证 → 需要验证。iOS 域名的 `{"cf_details":…,"type":"dc"}` 忽略。地区取 trace |
-| Claude | `api.anthropic.com/v1/models`（无密钥，看地区）、`claude.ai/`（不跟随跳转，前 16 KB）、`claude.ai/cdn-cgi/trace` | 接口 401 `authentication_error`，且网页 200 或只要求人机验证（说明「网页可能先做人机验证」） | 接口通过而网页是不带验证标记的 403 | 网页跳到或标题为 `app-unavailable-in-region`；或接口两次（隔约 1 秒）都是 403 `forbidden` | 只凭 `claude.ai` 的 403 不下结论。接口连不上而网页要求验证 → 需要验证。地区取 trace |
-| Gemini | `gemini.google.com/`（读到地区标记为止，上限 2 MB） | 正文是 Gemini 页面，地区标记 `,2,1,200,"XXX"` 在官方支持名单内；没有标记时 `45631641` 为 true | — | 最终路径 `/unsupported`；`45631641` 为 false；或地区标记是官方明确不支持的 | 标记在约 834 KB 处。地区不在任一名单 → 无法判断。官方名单静态保存，不用 Gemini API 的名单 |
-| Netflix | 两部授权片 `title/81280792`、`title/70143836` 和自制剧 `title/80057281`（各读到标记为止，上限 1.5 MB） | 任一授权片可看：「可看授权片，不只是自制剧」 | 两部授权片都明确不可看而自制剧可看：「只能看到自制剧」 | 三部都明确不可看 | 可看 = `metaData` 的 `isAvailable:true` 或 `og:video`；不可看 = `isAvailable:false` 或 `data-uia="locally-unavailable"`，不能凭缺少 `og:video` 判断。地区取 `requestCountry.id` |
-| YouTube Premium | `www.youtube.com/premium?hl=en`（`Cookie: SOCS=CAI`，上限 2 MB） | 出现购买组件 `"premiumPurchaseButtonRenderer":{` 或 `"lpOfferCardViewModel":{` | — | 正文含 `Premium is not available in your country`；跳到 `www.google.cn` | 停在同意页 → 无法判断。地区取 `INNERTUBE_CONTEXT_GL` |
-| Disney+ | `www.disneyplus.com/`（前 64 KB） | 200，地区在页面 `countriesConfig` 中有 `marketing` | — | 最终路径含 `/welcome/unavailable`，或标题含 `not available in your region` | 地区取响应头 `physical-location`，不用网址、标题或响应头 `region` |
-| TikTok | `www.tiktok.com/explore`（读到标记为止） | 200 且 `webapp.app-context` 里有两位 `region` | — | 跳到 `/hk/notfound` 或停用说明页 | 「Please wait...」页 → 需要验证。地区只取 `webapp.app-context` |
-| Spotify | `spclient.wg.spotify.com/signup/public/v1/account?validate=1`（只读注册配置，不提交资料） | `is_country_launched:true` 且 `status:1` | — | `is_country_launched:false`（字段必须存在） | `status` 320 / 120 → 无法判断「可能被识别为代理，注册会受限」。地区取 `country` |
-| Google 搜索 | `www.google.com/search?q=lanflow`（不跟随跳转，不重试） | 200 且标题为 Google Search；或跳到 `consent.google.*`（说明先处理 Cookie 提示） | 跳到 `google.cn` | — | `/sorry/` 或异常流量页 → 需要验证。地区只在同意页地址有 `gl` 时取 |
-| Bing | `www.bing.com/`（读到标记为止） | 200 且能取到 `window._G`：「国际版」 | 最终主机 `cn.bing.com` 或地区为 CN：「国内版」 | — | 地区取 `RevIpCC`，其次 `Region` |
+| ChatGPT | `api.openai.com/v1/models`（无密钥，看地区）、`chatgpt.com/`（前 64 KB）、`chatgpt.com/cdn-cgi/trace`、`ios.chat.openai.com/`（只作补充） | 接口 401 且是 OpenAI 的 JSON 错误，网页 200 且标题为 ChatGPT | 接口通过而网页 403；接口通过而 trace 的地区在 OpenAI 未支持集合里；接口不支持，但网页正常且 trace 的地区已知、不在未支持集合里 | 接口 403 且 `error.code` 含 `unsupported_country` | 网页要求验证 → 需要验证。iOS 域名只用来补说明「手机 App 可能拒绝这个 IP」（正文含 `disallowed ISP` 时），不改变状态。地区取 trace |
+| Claude | `api.anthropic.com/v1/models`（无密钥，看地区）、`claude.ai/`（不跟随跳转，前 16 KB）、`claude.ai/cdn-cgi/trace` | 接口 401 `authentication_error`，且 trace 的地区已知、不在 Anthropic 未支持集合里，且网页 200 或只要求人机验证（说明「网页对检测程序要求人机验证，未确认能否打开」） | 接口通过而网页是不带验证标记的 403、网页提示地区不支持，或 trace 的地区在未支持集合里 | 接口没有通过，且网页跳到 `app-unavailable-in-region`；或接口两次（隔约 1 秒）都是 403 `forbidden` | 只凭 `claude.ai` 的 403 不下结论。网页要求验证，而 trace 没取到地区或接口连不上 → 需要验证。网页跳到自己的 `/login` 算能打开。地区取 trace |
+| Gemini | `gemini.google.com/`（读到地区标记为止，上限 2 MB） | 正文是 Gemini 页面，地区标记 `,2,1,200,"XXX"` 在官方支持名单内，且 `45631641` 不为 false | — | 最终路径 `/unsupported`；或地区标记是官方明确不支持的 | 标记在约 834 KB 处。带 `SOCS=CAI`。地区不在任一名单、没有地区标记、地区受支持而 `45631641` 为 false → 无法判断。三位代码直接用自带的表比较和换算，不经 `geo.Alpha2`（它不认识 AFG、PRK 等）。官方名单静态保存，不用 Gemini API 的名单 |
+| Netflix | 两部授权片 `title/81280792`、`title/70143836` 和自制剧 `title/80057281`（各读到标记为止，上限 1.5 MB） | 任一授权片可看：「可看授权片，不只是自制剧」；只有一部时写明 | 两部授权片都明确不可看而自制剧可看：「只能看到自制剧」 | 三部都明确不可看；或没有影片可看且地区是官方未开通的 CN、KP、RU、SY | 可看 = `metaData` 的 `isAvailable:true`；不可看 = `isAvailable:false` 或 `data-uia="locally-unavailable"`；`og:video` 不作证据。地区取 `requestCountry.id` |
+| YouTube Premium | `www.youtube.com/premium?hl=en`（`Cookie: SOCS=CAI`，上限 2 MB） | 出现购买组件 `"premiumPurchaseButtonRenderer":{` 或 `"lpOfferCardViewModel":{` | — | 正文含 `Premium is not available in your country`；跳到 `www.google.cn`；或正文读完整、没有购买组件且地区为 CN | 停在同意页、两种标记同时出现 → 无法判断。地区取 `INNERTUBE_CONTEXT_GL` |
+| Disney+ | `www.disneyplus.com/`（前 64 KB） | 200，地区在页面 `countriesConfig` 中有 `marketing`（说明「是否拦截这个 IP 测不出来」） | — | 最终路径为 `/welcome/unavailable`，或标题含 `not available in your region` | 地区没有 `marketing` → 无法判断（也门、利比亚等已开通也没有该字段）。跳到别的网站（如 Hotstar）→ 无法判断并写主机。地区取响应头 `physical-location`，不用网址、标题或响应头 `region` |
+| TikTok | `www.tiktok.com/explore`（读到标记为止） | 200 且 `webapp.app-context` 里有两位 `region` | — | 最终路径 `/hk/notfound`，或正文含 `hknotfound-page` | 「Please wait...」页 → 需要验证。转到 `/about`、`/status`、landing 说明页，或地区为 IN（封禁可能仍有效）→ 无法判断。地区只取 `webapp.app-context` |
+| Spotify | `spclient.wg.spotify.com/signup/public/v1/account?validate=1`（只读注册配置，不提交资料） | `is_country_launched:true` 且 `status:1` | — | `is_country_launched:false`（字段必须存在） | `status` 不是 1 → 无法判断并写出数值，320 / 120 补一句「可能限制代理注册」。地区取 `country` |
+| Google 搜索 | `www.google.com/search?q=lanflow`（不跟随跳转，不重试） | 200 且正文含 `id="rso"`（有搜索结果） | — | — | 平常返回的是要浏览器运行脚本的外壳页（标题 Google Search、含 `enablejs`）→ **可达**「搜索页能打开，没有当场要求验证」；跳到 `consent.google.*` 或其他国家的 `google.*/search` 也是可达。`/sorry/` 或 429 的异常流量页 → 需要验证；不在 200 的正文里搜 captcha 字样。跳到 `google.cn` → 无法判断。地区只在同意页地址有 `gl` 时取 |
+| Bing | `www.bing.com/`（读到标记为止） | 200 且能取到 `window._G`：「国际版」；标题含 Microsoft Bing 但没有地区时只写「首页能打开」 | 最终主机 `cn.bing.com`，或 `RevIpCC`、`Region` 任一为 CN：「国内版」 | — | 地区取 `RevIpCC`，其次 `Region`。跟随跳转时用本次检测专用的临时 Cookie |
 
-「更多服务」8 项的可达判据见 §10，实测仍成立，补充：Docker Hub 的 403 正文同时提到 Docker 与 export control 时写不可用；npm 要求 JSON 类型且正文为空对象；AI Studio 接受同主机的各种 3xx，跳到 `accounts.google.com` 也算可达，`available-regions` 必须先于同主机判断，说明写「未登录，不能确认地区是否支持」；Apple 要求标题和正文都是 `Success`。其余情况按上面的通用规则，不写「不可用」。
+「更多服务」8 项的可达判据见 §10，实测仍成立，补充：Docker Hub 的 403 正文同时提到 Docker 与 export control 时写不可用；npm 要求 JSON 类型且正文为空对象；AI Studio 接受同主机的各种 3xx，跳到 `accounts.google.com`、`consent.google.*` 也算可达，`available-regions` 必须先于同主机判断，说明写「未登录，不能确认地区是否支持」；Apple 要求标题和正文都是 `Success`。其余情况按上面的通用规则，不写「不可用」。
 
 一轮服务解锁的下载量约 1 MB（压缩后），比原来多，因为结论所在的位置就在页面后段。
 
@@ -451,7 +466,10 @@ type ProbeSettings struct {
 | 20 | 来源评分不缓存，登记与路由在内存中缓存（默认，可改） | 原方案允许缓存评分，但用户要求每次都发，缓存会让结果看起来像本轮测得 |
 | 21 | 代理集合（proxy-provider）里的节点与普通节点一样可以检测；所选出口找不到时写明「找不到」，不悄悄换成直连 | 内核的 `/proxies` 不列代理集合的节点，只看它会把当前节点当成不存在并改测本机直连，既得到错误的结论，又把本机公网 IP 交给第三方 |
 | 22 | 「可用」和「不可用」都要有正面证据，否则写「无法判断」（用户 2026-12-23 要求「保证可靠」） | 旧规则把 Claude 的人机验证说成地区不支持，把 Netflix 仅自制剧说成完整解锁；说不准时写不准，比说错好 |
-| 23 | Claude 的接口放行、网页要求人机验证时写「可用」，并说明网页可能先做验证（默认，可改） | 人机验证针对的是检测程序而不是出口，美国住宅出口也一样；写「需要验证」会让每个节点都一样，失去区分作用 |
+| 23 | Claude 的接口放行、网页出口地区受支持、网页要求人机验证时写「可用」，并说明未确认网页能否打开（默认，可改） | 人机验证针对的是检测程序而不是出口，美国住宅出口也一样；写「需要验证」会让每个节点都一样，失去区分作用 |
+| 24 | 泄漏检查只对有直接证据的情况写「正常」；手机上测不到其他应用时写未确认（用户 2026-12-23 要求「保证可靠」） | 旧写法在别的代理软件接管流量、直连规则命中测试域名时会说「经过澜流」，属于把泄漏说成安全 |
+| 25 | 没有出口地址时仍检测各项服务（默认，可改） | 几个地址来源大多在 Cloudflare 上，会一起失败，而 Google、Netflix 可能照常可用 |
+| 26 | 试用过本分支旧版的机器不迁移开关（默认，可改） | 正式版没有发布过这些设置；迁移会分不清「旧默认」和「用户关掉的」 |
 
 ## 开放问题
 无。条款中没有直接答案的点（ARIN 与 RIPE 数据用于第三方商业分发、AWS 与 Oracle 站点条款是否涵盖网段文件）记入 `docs/limitations.md`，相关来源都可单独关闭。

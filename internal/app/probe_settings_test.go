@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,8 +13,12 @@ import (
 	"lanflow/internal/syncfile"
 )
 
+// allOn is the default: every choice is on.
+var allOn = model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true,
+	NetworkLists: true, AppleRelay: true, SpamhausDROP: true, MoreServices: true, History: true}
+
 // localProbe is a choice that differs from the default in every field.
-var localProbe = model.ProbeSettings{NetworkLists: true, AppleRelay: true, SpamhausDROP: true, MoreServices: true, History: true}
+var localProbe = model.ProbeSettings{}
 
 func setProbe(t *testing.T, h *harness, p model.ProbeSettings) {
 	t.Helper()
@@ -42,18 +47,23 @@ func wantNoProbe(t *testing.T, what string, yaml []byte) {
 	}
 }
 
-// TestProbeSettingsDefaults: settings saved before the probe section get
-// the defaults, one that lacks fields gets them for those, and a source
-// turned off stays off after a restart.
-func TestProbeSettingsDefaults(t *testing.T) {
-	def := model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true}
+// TestProbeDefaultsOn: a new installation, and settings saved before the
+// probe section, have everything on; a section that lacks fields gets those
+// on; what the user turns off stays off after a restart; and before the first
+// check no list is downloaded, no history written and no site asked.
+func TestProbeDefaultsOn(t *testing.T) {
+	without := func(off func(*model.ProbeSettings)) model.ProbeSettings {
+		p := allOn
+		off(&p)
+		return p
+	}
 	for name, c := range map[string]struct {
 		file string
 		want model.ProbeSettings
 	}{
-		"no section":    {`{"MixedPort": 7899}`, def},
-		"empty section": {`{"Probe": {}}`, def},
-		"one field":     {`{"Probe": {"IPPure": false}}`, model.ProbeSettings{IPQuery: true, Registry: true, DualStack: true}},
+		"no section":    {`{"MixedPort": 7899}`, allOn},
+		"empty section": {`{"Probe": {}}`, allOn},
+		"one field":     {`{"Probe": {"IPPure": false}}`, without(func(p *model.ProbeSettings) { p.IPPure = false })},
 	} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, settingsFile), []byte(c.file), 0o600); err != nil {
@@ -64,18 +74,82 @@ func TestProbeSettingsDefaults(t *testing.T) {
 		}
 	}
 
-	h := newHarness(t, nil)
-	if got := h.s.Settings().Probe; got != def {
-		t.Fatalf("fresh installation: %+v", got)
-	}
-	setProbe(t, h, localProbe)
-	s2, err := newServiceWith(Options{DataDir: h.dir, LogDir: h.dir, CacheDir: h.dir, ResourceDir: h.dir}, h.s.d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(s2.Shutdown)
-	if got := s2.Settings().Probe; got != localProbe {
-		t.Fatalf("after a restart: %+v, want %+v", got, localProbe)
+	for name, file := range map[string]string{
+		"new installation": "",
+		"old settings":     `{"MixedPort": 7890}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, pub := newSites(), newPublishers()
+			h := probeHarnessFrom(t, st, file)
+			wireLists(h, st, pub)
+			if got := h.s.Settings().Probe; got != allOn {
+				t.Fatalf("settings: %+v", got)
+			}
+
+			// Everything that happens without a check: the start, reading the
+			// page, a change of the settings, the history's housekeeping.
+			startCore(t, h)
+			h.s.Probe()
+			for _, l := range h.s.ProbeLists() {
+				if !l.Enabled || l.Updating || !l.UpdatedAt.IsZero() {
+					t.Errorf("list before a check: %+v", l)
+				}
+			}
+			if got := wantHistory(t, h, node, 0, 0); !got.Enabled {
+				t.Error("history off")
+			}
+			h.s.pruneHistory()
+			set := h.s.Settings()
+			set.LogLevel = "warning"
+			if err := h.s.SaveSettings(set); err != nil {
+				t.Fatal(err)
+			}
+			waitLists(t, h)
+			if got := pub.asked(); len(got) != 0 {
+				t.Errorf("downloaded before a check: %q", got)
+			}
+			// Cloudflare is left out: the overview's exit map asks it too.
+			hosts := append([]string{hostIpify, hostQuery, hostIPPure}, reachHosts()...)
+			if got := st.asked(false, hosts...); len(got) != 0 {
+				t.Errorf("asked before a check: %q", got)
+			}
+			if historyLeft(h.dir) {
+				t.Error("history written before a check")
+			}
+			if files, _ := filepath.Glob(filepath.Join(h.dir, ipIntelDir, "*")); len(files) != 0 {
+				t.Errorf("files before a check: %q", files)
+			}
+
+			// The first check does download and record.
+			probeAll(t, h, node)
+			var ids []string
+			for id := range listURLs {
+				ids = append(ids, id)
+			}
+			if !waitFor(func() bool {
+				return !slices.ContainsFunc(h.s.ProbeLists(), func(l model.ProbeList) bool { return l.UpdatedAt.IsZero() })
+			}) {
+				t.Errorf("lists after a check: %+v", h.s.ProbeLists())
+			}
+			if got := pub.asked(); len(got) != len(urlsOf(ids...)) {
+				t.Errorf("downloaded by the first check: %q", got)
+			}
+			wantHistory(t, h, node, 1, 1)
+
+			// What the user turns off stays off after a restart.
+			want := without(func(p *model.ProbeSettings) { p.IPQuery, p.AppleRelay, p.History = false, false, false })
+			setProbe(t, h, want)
+			waitLists(t, h)
+			h.s.Shutdown()
+			s2, err := newServiceWith(h.s.opt, h.s.d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(s2.Shutdown)
+			if got := s2.Settings().Probe; got != want {
+				t.Errorf("after a restart: %+v, want %+v", got, want)
+			}
+		})
 	}
 }
 

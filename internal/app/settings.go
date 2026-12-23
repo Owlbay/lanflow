@@ -95,8 +95,9 @@ func defaultSettings() model.Settings {
 			NotifySpeed:  true,
 			BatteryMode:  model.AndroidBatteryBalanced,
 		},
-		// lists, more services and history stay off until the user asks
-		Probe: model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true},
+		// all on; nothing is downloaded or recorded before the first check
+		Probe: model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true,
+			NetworkLists: true, AppleRelay: true, SpamhausDROP: true, MoreServices: true, History: true},
 	}
 }
 

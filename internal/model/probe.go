@@ -177,6 +177,14 @@ type IPReport struct {
 	DirectSame     *bool
 	PathNote       string // locate.Analyze's remark about the path, "" when there is none
 	Valid, Planned int    // completeness: pieces of evidence obtained / planned; Planned 0 = not shown
+	// ListsPending are the network lists (ProbeList.ID) that are being
+	// downloaded and that the primary address will be compared with when they
+	// arrive, without another check: until then the conclusions are
+	// preliminary. Empty = none.
+	ListsPending []string
+	// Stale says why the report no longer describes the exit, translated, ""
+	// = it does. Set for the direct connection when the network changes.
+	Stale string
 	CheckedAt      time.Time
 }
 
@@ -192,8 +200,8 @@ const (
 	UnlockChallenge = "challenge" // 需要验证: a check that only a person passes
 	UnlockLimited   = "limited"   // 限流
 	UnlockUnknown   = "unknown"   // 无法判断
-	// Only for 更多服务 (ProbeState.Reach), which asks no more than
-	// whether a service can be reached.
+	// The service lets the exit in, and no more is known. For 更多服务
+	// (ProbeState.Reach), which asks no more, and for Google 搜索.
 	UnlockReachable = "reachable" // 可达
 )
 
@@ -201,7 +209,7 @@ const (
 type UnlockResult struct {
 	Service string // "Netflix", "ChatGPT"…
 	Status  string // UnlockYes…
-	Region  string // ISO 3166-1 alpha-2 country the service places the exit in, or "EU"; "" when it did not say
+	Region  string // ISO 3166-1 alpha-2 country the service places the exit in; "" when it did not say
 	Note    string // short explanation, translated
 	Millis  int    // how long the check took, 0 when it did not run
 }
@@ -213,6 +221,7 @@ type UnlockReport struct {
 	Done      int // results in
 	Results   []UnlockResult
 	Error     string
+	Stale     string // as IPReport.Stale
 	CheckedAt time.Time
 }
 
@@ -236,6 +245,7 @@ type StabilityReport struct {
 	Target    string
 	Running   bool
 	Error     string
+	Stale     string            // as IPReport.Stale
 	Samples   []StabilitySample // one per round, failed rounds included
 	CheckedAt time.Time         // zero until there is a result
 }
