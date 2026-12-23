@@ -5,6 +5,9 @@
 
 不能丢的功能：搜索、暂停、活动 / 已关闭、拓扑、按路由筛选、断开筛选结果 / 全部（确认）、CSV 导出、列显隐与列宽、按列排序、详情面板与宽度、行菜单、从连接添加规则、程序图标、每秒刷新、1000 行的性能。
 
+要做到：
+- 路由颜色用 `env.RouteColorsFor`，和概览、统计一致。
+
 范围：
 - 改：`internal/view/conns/*.go`；`internal/view/colwidth/colwidth.go`；新建 `internal/view/conns/design_test.go`；`internal/view/snapshot_conns_test.go`、`internal/view/phone_conns_test.go`、`internal/view/phone_snapshot_conns_test.go`；`internal/i18n/en_view_conns.go`、`en_view_phone_conns.go`
 - 不许碰：`internal/app`；`colwidth` 的 `Text`、`Weighted` 签名和结果（检测页在用）；拓扑图的布局算法（只换颜色和线宽）

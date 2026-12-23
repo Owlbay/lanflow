@@ -3,6 +3,9 @@
 
 背景：删掉过渡代码，跨页面检查一遍，文档与实现对齐。
 
+要做到：
+- `docs/design.md` §1 的「不做品牌化视觉」与新规范矛盾，改掉。
+
 范围：
 - 改：`internal/view/design_test.go`（删旧检查）、`internal/view/env/phone.go`（删没人用的 Material 部件）、各处不再使用的旧控件；新建 `internal/view/a11y_test.go`；`docs/design.md` §4–§11（§10 界面用语写入 spec §7.1 的原则和表）、`docs/phone-ui.md`、`docs/features.md`、`docs/limitations.md`、`README.md` 里的界面说明；`docs/prototype/`（标注已过时）
 - 不许碰：行为；发现行为问题时开列清单交主会话派回对应的卡

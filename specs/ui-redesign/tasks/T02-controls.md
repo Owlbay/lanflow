@@ -8,6 +8,7 @@
 - `Kit.Header` 按 §9 的顺序排列并自动收进 ⋯；`Kit.Section`、`Kit.Row`、`Kit.Empty`、`Kit.Banner`、`Kit.Tag`、`Kit.Delay`、`Kit.Mark` 换新样式。`Kit.Mark` 的五种形状和含义不变，颜色改用 Ok / Warn / Bad / Muted，并放进 `controls` 快照。
 - 触感包一层 `env.Haptic`，测试里能记录被调用的种类；桌面空操作；开关由 `env.SetHaptics(on bool)` 设置，默认开，T22 接上设置项。
 - 转圈、呼吸只重绘，不重建视图。
+- 标签底色换成 `*Soft`：现在绿、灰标签放在浅色页面底上只有约 4.2:1。
 
 范围：
 - 改：新建 `internal/view/env/controls*.go`、`internal/view/env/switch.go`、`internal/view/env/haptic.go`；`internal/view/kit.go`、`internal/view/env/widgets.go`、`internal/view/env/actions.go`、`internal/view/env/clickable.go`、`internal/view/env/searchfit.go`、`internal/view/env/pane.go`、`internal/view/icons.go`；`internal/view/header_test.go`；`internal/i18n/en_view_env.go`

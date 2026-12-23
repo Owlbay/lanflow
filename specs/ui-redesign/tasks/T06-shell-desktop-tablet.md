@@ -8,6 +8,7 @@
 - 拆分快照时，`showProbe`、`showStale`、`openLines`、`probeThenStop`、`missingNode`、`allChecks`、`setChecks` 移到 `snapshot_probe_test.go`，`snapLang` 留在 `snapshot_test.go`，名称和签名不变（手机测试也在用）。`TestTabletSnapshots` 同样接上 `probe_more_test.go` 的 `moreSnapshots`。
 - `env/connstate.go`：由 `model.Status` 和形态得出 spec §8.1 五种状态的纯函数，侧栏底部先用，T09、T10、T24 共用。
 - ⌘K 结果里设置项只写所在分栏，如「外观　常规」；页面不加附注。
+- 侧栏选中行的连接数用 `Text`：`Muted` 放在浅色 `Selected` 上不到 4.5:1。
 
 不能丢的功能：「NEW」标记；抓包项的显示条件和「解密中」徽标；连接数徽标；状态条点击回概览；窗口拖动；拖放导入；⌘K 的全部分组和操作；⌘1–⌘9、⌘,、⌘F、⌘R；macOS 侧栏毛玻璃改为纯色 Bg（设计如此）。
 

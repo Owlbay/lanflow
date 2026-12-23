@@ -5,6 +5,9 @@
 
 不能丢的功能：四个时间范围；CSV / JSON 导出；重置；流量 / 请求切换；选柱与按小时下钻；全部维度；完整主机名；搜索；行菜单；程序图标。
 
+要做到：
+- 给 `env.NewRoutePalette` 传 `API.ExitRoutes()`，让同一出口在各页颜色相同；图例里「下载 / 上传」不能再用灰色深浅表示，会和「其他节点」混淆。
+
 范围：
 - 改：`internal/view/stats/*.go`；新建 `internal/view/stats/design_test.go`；`internal/view/snapshot_stats_test.go`、`internal/view/phone_stats_test.go`；`internal/i18n/en_view_stats.go`
 - 不许碰：`internal/app/stats*.go`
