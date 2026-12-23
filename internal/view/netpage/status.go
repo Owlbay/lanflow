@@ -18,13 +18,19 @@ func (p *Page) localSection(c *ui.Context, t *ui.Theme, n model.NetInfo) {
 		if ipv6 == "" {
 			ipv6 = i18n.T("未分配公网地址")
 		}
-		p.kvGrid(c, func() {
-			p.kvCell(c, t, i18n.T("网络接口"), env.Dash(n.Interface), nil)
-			p.kvCell(c, t, i18n.T("Wi-Fi 名称"), env.Dash(n.SSID), nil)
-			p.kvCell(c, t, i18n.T("局域网 IP"), env.Dash(n.LANIP), nil)
-			p.kvCell(c, t, i18n.T("网关"), env.Dash(n.Gateway), nil)
-			p.kvCell(c, t, i18n.T("系统 DNS"), env.Dash(strings.Join(n.DNS, ", ")), nil)
-			p.kvCell(c, t, "IPv6", ipv6, nil)
+		// One pair per line, the value wrapping: two pairs a line cut the
+		// values short.
+		ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1)).GapX(12).GapY(6).AlignItems(ui.Start).Children(func() {
+			line := func(k, v string) {
+				ui.Text(c, k).FontSize(12).TextColor(t.TextMuted).SingleLine()
+				ui.Text(c, v).FontSize(12).FontFeatures("tnum").Selectable()
+			}
+			line(i18n.T("网络接口"), env.Dash(n.Interface))
+			line(i18n.T("Wi-Fi 名称"), env.Dash(n.SSID))
+			line(i18n.T("局域网 IP"), env.Dash(n.LANIP))
+			line(i18n.T("网关"), env.Dash(n.Gateway))
+			line(i18n.T("系统 DNS"), env.Dash(strings.Join(n.DNS, ", ")))
+			line("IPv6", ipv6)
 		})
 	})
 }

@@ -333,18 +333,8 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	}
 	chartCol.Children(func() {
 		materialPhone := p.e.Phone && env.Material()
-		hdr := ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap()
-		if materialPhone {
-			hdr.GapY(4)
-		}
-		hdr.Children(func() {
-			tTxt := ui.Text(c, title).FontSize(12).FontWeight(600).SingleLine()
-			if materialPhone {
-				tTxt.Shrink(1).MinWidth(0)
-			}
-			if ui.Segmented(c.Key("metric"), &p.metric, i18n.T("按流量"), i18n.T("按请求数")).Label(i18n.T("统计指标")).Changed() {
-				p.syncMetricSort()
-			}
+		// The legend and the peak end the title's line.
+		key := func() {
 			ui.Spacer(c)
 			var pTxt ui.Element
 			if byReq {
@@ -366,7 +356,24 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 			if materialPhone {
 				pTxt.Shrink(0)
 			}
-		})
+		}
+		if env.PhoneUI && p.e.Phone {
+			// The title, the metric across the width, then the legend: a
+			// finger does not fit beside the title.
+			ui.Text(c, title).FontSize(12).FontWeight(600).SingleLine()
+			if env.Segmented(c, "stats-metric", &p.metric, i18n.T("按流量"), i18n.T("按请求数")).Label(i18n.T("统计指标")).Shrink(0).Changed() {
+				p.syncMetricSort()
+			}
+			ui.Row(c).Gap(10).GapY(4).AlignItems(ui.Center).Wrap().Children(key)
+		} else {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(c, title).FontSize(12).FontWeight(600).SingleLine()
+				if ui.Segmented(c.Key("metric"), &p.metric, i18n.T("按流量"), i18n.T("按请求数")).Label(i18n.T("统计指标")).Changed() {
+					p.syncMetricSort()
+				}
+				key()
+			})
+		}
 		if pal.hasRoutes() {
 			rRow := ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap()
 			if materialPhone {
@@ -409,18 +416,33 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 			if brief := barRouteBrief(pal.segments(sel.Routes, selTotal, selValOf, t), selTotal); brief != "" {
 				summary += " · " + brief
 			}
-			ui.Row(c).Gap(8).Padding(4, 10).Radius(8).Background(t.Accent.Alpha(0.10)).Border(1, t.Accent.Alpha(0.30)).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, summary).FontSize(11).FontWeight(600).TextColor(t.Accent).FontFeatures("tnum").SingleLine().Shrink(1).Tooltip(summary)
+			phone := env.PhoneUI && p.e.Phone
+			selRow := ui.Row(c).Gap(8).Padding(4, 10).Radius(8).Background(t.Accent.Alpha(0.10)).Border(1, t.Accent.Alpha(0.30)).AlignItems(ui.Center).Shrink(0)
+			if phone {
+				selRow.Padding(0, 0, 0, 10) // the finger-high buttons make the height
+			}
+			selRow.Children(func() {
+				sum := ui.Text(c, summary).FontSize(11).FontWeight(600).TextColor(t.Accent).FontFeatures("tnum").Shrink(1).Tooltip(summary)
+				if !phone {
+					sum.SingleLine() // a phone has no hover: it wraps
+				}
 				ui.Spacer(c)
 				if isToday {
-					if env.LinkText(c, i18n.T("按小时查看今天"), "").FontSize(11).Clicked() {
+					l := env.LinkText(c, i18n.T("按小时查看今天"), "").FontSize(11)
+					if phone {
+						l.Padding(16, 4).Shrink(0)
+					}
+					if l.Clicked() {
 						p.rng = 0
 						p.selectedBar = -1
 					}
 				}
-				ui.Button(c, "").Label(i18n.T("清除选择")).Tooltip(i18n.T("清除选择")).Padding(0, 4).Children(func() {
+				clear := ui.Button(c, "").Label(i18n.T("清除选择")).Tooltip(i18n.T("清除选择")).Padding(0, 4).Children(func() {
 					ui.Text(c, "✕").FontSize(10)
 				}).OnClick(func() { p.selectedBar = -1 })
+				if phone {
+					clear.Size(env.TouchSize, env.TouchSize).Shrink(0)
+				}
 			})
 		}
 		box := ui.Box(c.Key("plot")).Grow(1).MinHeight(40).FillWidth().Label(title).Cursor(ui.CursorPointer)

@@ -20,15 +20,16 @@ func (p *Page) dnsSection(c *ui.Context, t *ui.Theme, running bool) {
 	p.mu.Lock()
 	res, errText := p.dnsRes, p.dnsErr
 	p.mu.Unlock()
+	if env.PhoneUI && e.Phone {
+		p.phoneDNSSection(c, t, running, res, errText)
+		return
+	}
 	// A long answer (many records, long TXT strings) scrolls inside the
 	// box instead of running past the bottom of the window.
 	ui.Column(c).Gap(6).Shrink(1).MinHeight(0).Children(func() {
-		flushes := func() {
+		sectionTitle(c, t, i18n.T("DNS 查询"), i18n.T("经内核的解析器"), func() {
 			flush := func(label string, job func() error, ok string) {
 				b := env.LinkText(c, label, "")
-				if e.Phone {
-					b.Padding(16, 4)
-				}
 				if !running {
 					b.TextColor(t.TextMuted).Cursor(ui.CursorDefault).Disabled(true)
 				} else if b.Clicked() {
@@ -38,48 +39,81 @@ func (p *Page) dnsSection(c *ui.Context, t *ui.Theme, running bool) {
 			flush(i18n.T("清除 DNS 缓存"), e.API.FlushDNSCache, i18n.T("已清除 DNS 缓存"))
 			ui.Text(c, "·").FontSize(12).TextColor(t.TextMuted)
 			flush(i18n.T("清除 Fake-IP 缓存"), e.API.FlushFakeIPCache, i18n.T("已清除 Fake-IP 缓存"))
-		}
-		if e.Phone {
-			// The links go on their own line under the title.
-			sectionTitle(c, t, i18n.T("DNS 查询"), i18n.T("经内核的解析器"), nil)
-			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Padding(0, 4).Shrink(0).Children(flushes)
-		} else {
-			sectionTitle(c, t, i18n.T("DNS 查询"), i18n.T("经内核的解析器"), flushes)
-		}
-		box := ui.Column(c).Shrink(1).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Dividers(1, t.Border)
-		box.Children(func() { p.dnsBox(c, t, running, res, errText) })
+		})
+		p.dnsGroup(c, t).Children(func() {
+			ui.Row(c).Gap(8).PaddingX(12).MinHeight(40).AlignItems(ui.Center).Shrink(0).Children(func() {
+				p.dnsNameInput(c)
+				p.dnsTypeSelect(c)
+				p.dnsButton(c, running)
+			})
+			p.dnsOutcome(c, t, res, errText)
+		})
 	})
 }
 
-// dnsBox is the DNS 查询 group: the query row and the last result.
-func (p *Page) dnsBox(c *ui.Context, t *ui.Theme, running bool, res *model.DNSResult, errText string) {
-	{
-		qrow := ui.Row(c).Gap(8).PaddingX(12).MinHeight(40).AlignItems(ui.Center).Shrink(0)
-		if p.e.Phone {
-			qrow.MinHeight(env.TouchSize + 8).PaddingY(4)
-		}
-		qrow.Children(func() {
-			in := ui.TextInput(c.Key("dns"), &p.dnsName).Placeholder(i18n.T("域名或 Fake-IP")).Font("monospace").Grow(1).Label(i18n.T("域名或 Fake-IP"))
-			if in.Submitted() {
-				p.query()
-			}
-			if sel := ui.Select(c.Key("dnstype"), &p.dnsType, dnsTypes).Label(i18n.T("记录类型")); p.e.Phone {
-				sel.MinWidth(96).MaxWidth(96).Shrink(0) // room for HTTPS
-			}
-			label := i18n.T("查询")
-			querying := p.querying.Load()
-			if querying {
-				label = i18n.T("查询中…")
-			}
-			ui.PrimaryButton(c, label).Disabled(!running || querying || strings.TrimSpace(p.dnsName) == "").OnClick(p.query).
-				Tooltip(i18n.T("查询经由内核的解析器；Fake-IP 模式下同时显示应用实际拿到的地址和解析到的真实地址"))
+// phoneDNSSection is DNS 查询 on a phone: the name on its own line, the
+// record type and 查询 sharing the next one, and the two cache flushes as
+// rows under the result.
+func (p *Page) phoneDNSSection(c *ui.Context, t *ui.Theme, running bool, res *model.DNSResult, errText string) {
+	e := p.e
+	ui.Column(c).Gap(6).Shrink(1).MinHeight(0).Children(func() {
+		sectionTitle(c, t, i18n.T("DNS 查询"), i18n.T("经内核的解析器"), nil)
+		p.dnsGroup(c, t).Children(func() {
+			ui.Column(c).Gap(8).Padding(8, 12).Shrink(0).Children(func() {
+				p.dnsNameInput(c).Grow(0).MinHeight(env.TouchSize)
+				ui.Row(c).Gap(8).Children(func() {
+					p.dnsTypeSelect(c).Grow(1).Basis(0).MinWidth(0).MinHeight(env.TouchSize)
+					p.dnsButton(c, running).Grow(1).Basis(0).MinWidth(0).MinHeight(env.TouchSize)
+				})
+			})
+			p.dnsOutcome(c, t, res, errText)
 		})
-		switch {
-		case errText != "":
-			ui.Text(c, errText).FontSize(12).TextColor(t.Danger).Padding(6, 12)
-		case res != nil:
-			ui.Scroll(c.Key("dnsres")).Shrink(1).Children(func() { p.dnsResult(c, t, *res) })
-		}
+		p.dnsGroup(c, t).Shrink(0).MarginTop(6).Children(func() {
+			flush := func(label string, job func() error, ok string) {
+				if env.ActionRow(c, label, false, !running).Clicked() {
+					e.Run(job, ok)
+				}
+			}
+			flush(i18n.T("清除 DNS 缓存"), e.API.FlushDNSCache, i18n.T("已清除 DNS 缓存"))
+			flush(i18n.T("清除 Fake-IP 缓存"), e.API.FlushFakeIPCache, i18n.T("已清除 Fake-IP 缓存"))
+		})
+	})
+}
+
+// dnsGroup is the bordered box of a DNS 查询 group.
+func (p *Page) dnsGroup(c *ui.Context, t *ui.Theme) ui.Element {
+	return ui.Column(c).Shrink(1).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Dividers(1, t.Border)
+}
+
+func (p *Page) dnsNameInput(c *ui.Context) ui.Element {
+	in := ui.TextInput(c.Key("dns"), &p.dnsName).Placeholder(i18n.T("域名或 Fake-IP")).Font("monospace").Grow(1).Label(i18n.T("域名或 Fake-IP"))
+	if in.Submitted() {
+		p.query()
+	}
+	return in
+}
+
+func (p *Page) dnsTypeSelect(c *ui.Context) ui.Element {
+	return ui.Select(c.Key("dnstype"), &p.dnsType, dnsTypes).Label(i18n.T("记录类型"))
+}
+
+func (p *Page) dnsButton(c *ui.Context, running bool) ui.Element {
+	label := i18n.T("查询")
+	querying := p.querying.Load()
+	if querying {
+		label = i18n.T("查询中…")
+	}
+	return ui.PrimaryButton(c, label).Disabled(!running || querying || strings.TrimSpace(p.dnsName) == "").OnClick(p.query).
+		Tooltip(i18n.T("查询经由内核的解析器；Fake-IP 模式下同时显示应用实际拿到的地址和解析到的真实地址"))
+}
+
+// dnsOutcome is the last query's error or result.
+func (p *Page) dnsOutcome(c *ui.Context, t *ui.Theme, res *model.DNSResult, errText string) {
+	switch {
+	case errText != "":
+		ui.Text(c, errText).FontSize(12).TextColor(t.Danger).Padding(6, 12)
+	case res != nil:
+		ui.Scroll(c.Key("dnsres")).Shrink(1).Children(func() { p.dnsResult(c, t, *res) })
 	}
 }
 

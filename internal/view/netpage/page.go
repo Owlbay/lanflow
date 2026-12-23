@@ -138,10 +138,13 @@ func (p *Page) View(c *ui.Context) {
 					})
 					return
 				}
-				ui.Button(c, "").Label(i18n.T("重新测试")).Tooltip(i18n.T("重新读取本机网络、公网地址和网站连通性")).Children(func() {
+				retest := ui.Button(c, "").Label(i18n.T("重新测试")).Tooltip(i18n.T("重新读取本机网络、公网地址和网站连通性")).Children(func() {
 					e.Kit.Icon(c, "refresh", 13)
 					ui.Text(c, i18n.T("重新测试"))
 				}).OnClick(p.retest)
+				if env.PhoneUI && e.Phone {
+					retest.MinHeight(env.TouchSize)
+				}
 			})
 		}
 		// Three tabs (docs/design.md §5.7). 概况: the exit cards on top,
@@ -231,7 +234,7 @@ func (p *Page) dnsTab(c *ui.Context, t *ui.Theme, running bool) {
 				val.SingleLine()
 			}
 			if l := p.e.GoLink(c, i18n.T("更改"), i18n.Tf("更改%s", "DNS"), env.Settings, "dns"); p.e.Phone {
-				l.Padding(16, 6)
+				l.Padding(16, 12)
 			}
 		})
 		p.dnsSection(c, t, running)
