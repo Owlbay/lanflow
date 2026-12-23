@@ -7,7 +7,7 @@
 
 范围：
 - 改：`internal/view/conns/*.go`；`internal/view/colwidth/colwidth.go`；新建 `internal/view/conns/design_test.go`；`internal/view/snapshot_conns_test.go`、`internal/view/phone_conns_test.go`、`internal/view/phone_snapshot_conns_test.go`；`internal/i18n/en_view_conns.go`、`en_view_phone_conns.go`
-- 不许碰：`internal/app`；拓扑图的布局算法（只换颜色和线宽）
+- 不许碰：`internal/app`；`colwidth` 的 `Text`、`Weighted` 签名和结果（检测页在用）；拓扑图的布局算法（只换颜色和线宽）
 - 参考图：`Conns`、`PadConns`、`PhoneConns`
 
 完成标准（另见 [spec.md](../spec.md) §12）：

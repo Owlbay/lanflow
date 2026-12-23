@@ -402,10 +402,11 @@ TestDone, TestTotal int // 正在进行的测速：已完成 / 总数；没有�
 
 ### 12. 任务卡的通用要求
 每张卡都要满足，卡里不再重复：
-- 卡里「完成标准」列的命令通过，外加 `go vet ./internal/...`、`go test ./internal/view/... ./internal/i18n`。桌面卡也要跑，因为桌面和手机共用很多函数。
+- 卡里「完成标准」列的命令通过，外加 `go vet ./internal/...`、`go test -timeout 20m ./internal/view/... ./internal/i18n`。桌面卡也要跑，因为桌面和手机共用很多函数。
 - 只改「范围」里的文件。别的卡的文件非改不可时停下报告，不顺手改。
 - 按 §7.1 审一遍本卡界面上的所有文字，改完 [copy.md](copy.md) 里自己那一节；没照做的写进报告并说明原因。
 - 新的中文文字补英文；不再使用的文字从 i18n 目录删掉。
+- 页面里改设置只用 `app.EditSettings`，不整份保存，避免覆盖同时发生的其他修改。
 - 出浅色、深色快照，对照 refs 看过，报告里写明和参考图不同的地方。
 - 「不能丢的功能」逐条核对，在报告里列出每条现在的入口。
 - 改到的行为写进报告的「文档」一栏，由 T25 统一更新 `docs/design.md` 和 `docs/phone-ui.md` 的各页章节，避免多张卡同时改同一份文档。
@@ -417,7 +418,7 @@ TestDone, TestTotal int // 正在进行的测速：已完成 / 总数；没有�
 |---|---|
 | 1 | T01、T04 |
 | 2 | T02、T05 |
-| 3 | T03、T08 |
+| 3 | T03、T08、T26 |
 | 4 | T06、T07、T12 |
 | 5 | T09（之后 T10）、T11、T13（之后 T14）、T15–T21、T22（之后 T23） |
 | 6 | T24 |
@@ -455,8 +456,8 @@ TestDone, TestTotal int // 正在进行的测速：已完成 / 总数；没有�
 
 ## 验收标准
 - [ ] 运行 `go vet ./... && go tool mygo vet .`，期望没有输出、退出码 0
-- [ ] 运行 `CGO_ENABLED=0 go test -shuffle=on ./...`，期望全部通过
-- [ ] 运行 `go test -race ./internal/app/... ./internal/view/...`，期望通过
+- [ ] 运行 `CGO_ENABLED=0 go test -timeout 20m -shuffle=on ./...`，期望全部通过
+- [ ] 运行 `go test -timeout 20m -race ./internal/app/... ./internal/view/...`，期望通过
 - [ ] 运行 `go test ./internal/view/... -run 'TestDesign'`，期望通过，且 `internal/view` 里没有旧的 `designScoped`
 - [ ] 运行 `grep -rnE 'design-ok:' internal/view --include='*.go' | wc -l`，期望不大于 25，每处都写了原因
 - [ ] 运行 `LANFLOW_SNAP_DIR=<目录> go test ./internal/view -run 'TestSnapshots|TestPhoneSnapshots|TestTabletSnapshots' -count=1`，期望 §9.2 每页都有桌面、平板横屏、平板竖屏、手机的浅色和深色图；主会话逐张对照 refs，布局、控件种类和位置一致，没有截断和重叠

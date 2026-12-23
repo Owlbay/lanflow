@@ -7,7 +7,7 @@
 - 所选组记在 `UIState.ProxyGroupSel`（T04 加的字段，只在本机），取代展开状态；第一次为主代理组。
 - 主按钮是「添加节点」；链式代理、定位当前节点收进 ⋯。删除手动节点走撤销。
 
-不能丢的功能：搜索（跨组，没有匹配的组隐藏）；网格 / 列表；排序与隐藏超时；主组、固定 / 取消固定、「固定不可用」、停用标签；节点菜单全部项（固定、置顶、复制、测速、探测、编辑、删除、以此建链路）；单节点测速（点延迟数字）；延迟走势；代理集合更新和健康检查；大组虚拟列表；全局模式的 GLOBAL 组；直连模式横幅；内核停止时仍显示手动节点；⌘K 定位节点；⌘R。
+不能丢的功能：搜索（跨组，没有匹配的组隐藏）；网格 / 列表；排序与隐藏超时；主组、固定 / 取消固定、「固定不可用」、停用标签；节点菜单全部项（固定、置顶、复制、测速、探测、编辑、删除、以此为落地新建链路 / 以所在代理组为入口新建链路）；`Proxies` 里没有条目的代理集合节点照常显示名字、可选、可探测，延迟写「未测」，不计入「n 个可用」；单节点测速（点延迟数字）；延迟走势；代理集合更新和健康检查；大组虚拟列表；全局模式的 GLOBAL 组；直连模式横幅；内核停止时仍显示手动节点；⌘K 定位节点；⌘R。
 
 范围：
 - 改：`internal/view/proxies/page.go`、`group.go`、`node.go`、`locate.go`、`providers.go`、`phone.go` 及测试；新建 `internal/view/proxies/design_test.go`；`internal/view/snapshot_proxies_test.go`、`internal/view/phone_proxies_test.go`、`internal/view/phone_snapshot_proxies_test.go`；`internal/i18n/en_view_proxies.go`、`en_view_phone_proxies.go`

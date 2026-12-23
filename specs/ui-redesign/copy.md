@@ -2,7 +2,7 @@
 
 原则和判断方法见 [spec.md](spec.md) §7.1。每张卡只看自己那一节。
 
-下面 463 条来自对 main `4e70c3d` 的逐页审查，每条都由另一个审查者复核过。原文逐字取自代码；行号以那个提交为准，对不上时按原文搜。
+下面 552 条来自对 main `4e70c3d` 的逐页审查（T21、T26 两节是对 `f3bf547`），每条都由另一个审查者复核过。原文逐字取自代码；行号以那个提交为准，对不上时按原文搜。
 
 - 「删」：界面和 i18n 目录里都去掉。「仅当」：只在写明的条件下出现。其余是新的写法。
 - 照做会让用户看错状态、不知道后果或丢掉隐私说明时，保留原文并写进报告。
@@ -32,7 +32,7 @@
 | 网络 | 「无法访问」 | 不通时；通的不写 |
 | 网络 | 「5 分钟前测试」 | 距上次测试满 1 分钟 |
 | 网络 | Cloudflare 机房 | 和出口不在同一城市 |
-| 检测 | 地区 | 识别到时；表格没有就写「—」，手机不显示 |
+| 检测 | 服务格里的地区 | 识别到时，写在「结论 · 地区」里 |
 | 统计 | 「本机」后的 IP | 有多行「本机」需要区分 |
 | 更多 | 行尾的值 | 需要处理的事：「1 个错误」 |
 | 设置 | 局域网地址 | 「允许局域网连接」开启后：「其他设备可通过 192.168.1.23:7890 使用代理」 |
@@ -316,15 +316,53 @@
 
 ## T21 检测页
 
+行号以 main `f3bf547` 为准。PR #163 之前的旧清单已随旧页面消失。`specs/merge-probe-page` 已拍板决策里写明的文字不改。
+
 | 原文 | 改成 | 位置 |
 |---|---|---|
-| 按需运行，不会自动检查 | 删 | probe/leak.go:65（PR #163 的分支里已没有这句） |
-| 检查 DNS、IPv6 和 WebRTC 是否绕过代理，以及出口 IP 的类型 | 删 | probe/leak.go:34（按钮悬停提示）；91 行空状态里的同一句保留（PR #163 的分支里已没有这句） |
-| 正在比较系统解析器、内核和代理出口看到的地址。 | 删 | probe/leak.go:87（PR #163 的分支里已没有这句） |
-| 按需检测，不会自动运行 | 尚未检测 | probe/page.go:342（PR #163 的分支里已没有这句） |
-| 尚未检测。按「检测出口」读取这个出口的地址、位置、ASN 和类型。 | 删 | probe/page.go:357（PR #163 的分支里已没有这句） |
-| 复制当前检测报告到剪贴板 | 删 | probe/report.go:92，按钮悬停提示（PR #163 的分支里已没有这句） |
-| 将当前检测报告保存为文件 | 删 | probe/report.go:101，按钮悬停提示（PR #163 的分支里已没有这句） |
+| 点「开始检测」，一次查完本机泄漏、出口 IP 和 %d 项服务。 | 包括本机泄漏、出口 IP 和 %d 项服务。 | probe/verdict.go:118 |
+| 点「开始检测」，查出口 IP 和 %d 项服务；本机泄漏需要内核运行。 | 包括出口 IP 和 %d 项服务。 | probe/verdict.go:116 |
+| 选择其他出口后再检测。 | 删 | probe/verdict.go:112 |
+| 启动内核后再检测，或选择直连。 | 删 | probe/verdict.go:114 |
+| 内核未启动：只能检测直连出口。 | 内核未启动：启动后再检测，或选择直连。 | probe/page.go:224 |
+| 正在取得出口地址… | 删 | probe/verdict.go:89 |
+| 网络已变化，请重新检测 | 已过期 | probe/verdict.go:206、256、337、371（文字来自 internal/app/probe.go:82–90、leak.go:71） |
+| %d 项正常 | 仅当同一格有「需注意」或「未确认」的项时显示；全部正常时不写 | probe/verdict.go:245 |
+| 全部可用 | 删 | probe/verdict.go:360 |
+| 未检测 | 删（只删服务格里的这一行） | probe/draw.go:547（文字来自 rows.go:198；手机 phone.go:212 同用 tileText） |
+| 检测开始时还没有启用，所以没有结果；重新检测后才会访问它的来源。 | 删 | probe/exit.go:166 |
+| 没有取得出口地址：%s | %s | probe/exit.go:286；probe/more.go:145（文字来自 internal/app/probe.go:762） |
+| 本轮没有取得出口地址 | 没有地址，无法判断 | probe/exit.go:299 |
+| 这是缓存的地址，归属只来自本地库，不代表出口现在的情况。 | 删 | probe/exit.go:295 |
+| 只说明本次检测中不同网站看到的地址不同，不代表节点一定会轮换地址。 | 不同网站看到的地址不同，不代表节点会轮换地址。 | probe/exit.go:317 |
+| 地址 | 删（只删「地址」行明细里的「地址：<IP> · IPv4」这一条） | probe/exit.go:344 |
+| 看到它的来源 | 仅当只有一个出口地址时显示 | probe/exit.go:344 |
+| 不同 | 仅当：「与直连地址」这一条仅当相同时显示，连同标签一起隐藏 | probe/exit.go:356 |
+| 一致 | 删 | probe/exit.go:527 |
+| 分数越高风险越大；各来源的评分标准不同，不合并计算。 | 分数越高风险越大；各来源的评分标准不同。 | probe/exit.go:664 |
+| %s（登记信息，不代表地址所在地） | %s（不代表地址所在地） | probe/exit.go:725 |
+| 同一网段可以由多个 ASN 宣告，这本身不是异常。 | 同一网段由多个 ASN 宣告不是异常。 | probe/exit.go:781 |
+| 本轮未测到只说明这次没有收到回应，不代表节点不支持。 | 仅当 IPv4 或 IPv6 显示「本轮未测到」时出现，原句不变 | probe/exit.go:904 |
+| 经节点时，建链与握手包含连接节点、连接目标和 TLS 握手，不能拆开。 | 建链与握手包含连接节点、连接目标和 TLS 握手。 | probe/exit.go:941 |
+| Cloudflare 没有回应时改问 ipify。近期成功率只统计澜流本次启动以来最近 20 次请求。 | 近期成功率只统计本次启动以来最近 20 次请求。 | probe/exit.go:986 |
+| %s 已返回 | 仅当还有来源在检测中时显示（后面接「其余检测中…」） | probe/exit.go:1027 |
+| 不在名单中只说明这些名单没有收录，不代表地址是住宅或安全。 | 不在名单中不代表地址是住宅或安全。 | probe/lists.go:290 |
+| 下载完成后自动比对，不必重新检测。 | 删 | probe/lists.go:342 |
+| 查本机，与所选出口无关 | 与所选出口无关 | probe/leak.go:33 |
+| 下次检测时与其他域名一起对比三路解析结果 | 删 | probe/draw.go:414 |
+| 只说明这几轮观察到的情况。没有测到的一轮不算换过地址，IPv4 与 IPv6 分别比较。 | 没有测到的一轮不算换过地址，IPv4 与 IPv6 分别比较。 | probe/more.go:93 |
+| 列出最近 20 条，记录保留 30 天。不存 IP 地址，编号相同就是同一个地址。变化只在同一地址族、同一网络内比较。 | 有记录时显示原句；暂无记录时只写「记录保留 30 天，不存 IP 地址。」 | probe/more.go:179（文字在 218 行） |
+| 已清除检测历史 | 仅当从「检测设置」里清除时弹出 | probe/settings.go:51 |
+| 经所选出口访问，下次检测起生效；选直连时对方看到的是本机公网 IP | 经所选出口访问；选直连时对方看到的是本机公网 IP | probe/settings.go:75 |
+| 更新名单 | 名单 | probe/settings.go:91 |
+| 检测时一并访问 GitHub、GitHub Copilot、Docker Hub、npm、PyPI、Google 和 Apple，只看能否连上，不登录账号。它们会看到出口 IP。 | 访问 GitHub、GitHub Copilot、Docker Hub、npm、PyPI、Google 和 Apple，只看能否连上，不登录账号。它们会看到出口 IP。 | probe/settings.go:95 |
+| 只存在本机，保留 30 天；不存 IP 地址和节点名，不进入同步、备份和诊断包。关闭后不再记录，已有记录保留。 | 只存在本机，保留 30 天；不存 IP 地址和节点名，不进入同步、备份和诊断包。关闭后已有记录保留。 | probe/settings.go:99 |
+| 清除历史 | 全部出口的记录 | probe/settings.go:100 |
+| 删除全部出口的检测记录 | 删 | probe/settings.go:100 |
+| 首次检测时下载，全部约 15 MB；之后检测时更新到期的，关闭后重新启用时立即下载。先经代理，失败再直连 | 首次检测时下载，全部约 15 MB；之后检测时更新到期的，重新启用时立即下载。先经代理，失败再直连 | probe/settings.go:83 |
+| RPKI 需复核只说明路由与授权记录不符，不代表恶意。 | RPKI 需复核不代表恶意。 | probe/exit.go:778 |
+| 有效观测 | 仅当有效次数大于 0 且小于总次数时显示「有效观测 %d / %d」，否则标签和值一起隐藏 | probe/more.go:207 |
+| 没有比对 | 仅当已有出口地址（family 不为空）时追加；检测前的明细只写「未下载」「更新失败（…）」等名单自身的状态 | probe/lists.go:153 |
 
 ## T22 设置（一）
 
@@ -631,3 +669,63 @@
 | 报告内容 | 删 | feedback.go:259 |
 | 反馈已发送，谢谢！ | 反馈已发送 | feedback.go:324 |
 | 澜流上次运行时意外退出。反馈时会附上崩溃记录，发送前可以查看全部内容。 | 反馈会附上崩溃记录，发送前可以查看全部内容。 | feedback.go:153 |
+
+## T26 服务层与聚合模板的说明
+
+行号以 main `f3bf547` 为准。示例数据 `internal/app/fake/fake.go` 里的同一句一起改。
+
+| 原文 | 改成 | 位置 |
+|---|---|---|
+| 直连模式下所有流量都不经过代理，无需检查。切换到规则或全局模式后再检查。 | 所有流量都不经过代理。切换到规则或全局模式后再检查。 | internal/app/leak.go:136 |
+| 澜流自己的连接不经过它建立的 VPN，在这里测到的只是澜流的直连路径，不能说明其他应用的流量是否经过 VPN，所以没有检测。 | 删 | internal/app/leak.go:298 |
+| 应用的域名查询先到内核的 DNS 服务，再由内核按设置向上游查询。 | 删 | internal/app/leak.go:421 |
+| 系统解析器返回的是澜流分配的 Fake-IP，说明应用的域名查询已由内核处理，不会直接发给运营商的 DNS。 | 系统解析器返回的是澜流分配的 Fake-IP。 | internal/app/leak.go:429；示例数据 internal/app/fake/fake.go:1544 同步改 |
+| TUN 已开启，但系统解析器返回了真实地址（%s），说明域名查询绕过了内核，直接发给了系统 DNS（%s）。请在设置 › 代理中开启「自动设置系统 DNS」，或把系统 DNS 改为任意公网地址，让 TUN 接管 53 端口的查询。 | TUN 已开启，但系统解析器返回了真实地址（%s），域名查询直接发给了系统 DNS（%s）。请在设置 › TUN 中开启「自动设置系统 DNS」，或把系统 DNS 改为任意公网地址，让 TUN 接管 53 端口的查询。 | internal/app/leak.go:444 |
+| TUN 已开启，但系统解析器返回了真实地址（%s），说明域名查询绕过了内核，直接发给了系统 DNS（%s）。请在系统网络设置中把当前连接的 DNS 改为公共 DNS，或检查本机 VPN/防病毒拦截，让 TUN 接管 53 端口的查询。 | TUN 已开启，但系统解析器返回了真实地址（%s），域名查询直接发给了系统 DNS（%s）。请在系统网络设置中把当前连接的 DNS 改为公共 DNS，或检查本机 VPN/防病毒拦截，让 TUN 接管 53 端口的查询。 | internal/app/leak.go:446 |
+| 系统代理模式下，浏览器等遵守系统代理的应用把域名交给澜流处理，不会泄漏；不遵守系统代理的程序直接使用系统 DNS（%s）。要让所有应用的 DNS 请求经过澜流，请开启 TUN 模式。 | 不遵守系统代理的程序直接使用系统 DNS（%s）。要让所有应用的 DNS 请求经过澜流，请开启 TUN 模式。 | internal/app/leak.go:464；示例数据 internal/app/fake/fake.go:1552 同步改 |
+| 系统 DNS 返回的地址既不是内核解析到的，也不是公共 DNS 解析到的，可能被运营商劫持或污染。CDN 域名在不同地区本来就会返回不同地址，若该域名使用 CDN，这可能是正常现象；若是普通域名，建议开启 TUN 或「自动设置系统 DNS」让查询经过澜流。 | 可能被运营商劫持或污染。CDN 域名在不同地区会返回不同地址，可能是正常现象；若是普通域名，建议开启 TUN 或「自动设置系统 DNS」让查询经过澜流。 | internal/app/leak.go:611 |
+| 系统 DNS 返回的地址既不是内核解析到的，也不是公共 DNS 解析到的，可能被运营商劫持或污染。CDN 域名在不同地区本来就会返回不同地址，若该域名使用 CDN，这可能是正常现象；若是普通域名，建议开启 TUN 让查询经过澜流。 | 可能被运营商劫持或污染。CDN 域名在不同地区会返回不同地址，可能是正常现象；若是普通域名，建议开启 TUN 让查询经过澜流。 | internal/app/leak.go:613 |
+| 系统解析器与至少一路独立查询返回了相同的地址，没有发现劫持或污染的迹象。内核与公共 DNS 的结果不同属正常现象（内核可能经代理在境外解析）。 | 仅当内核与公共 DNS 的结果不同时显示：内核与公共 DNS 的结果不同属正常现象：内核可能经代理在境外解析。 | internal/app/leak.go:629；示例数据 internal/app/fake/fake.go:1588 同步改 |
+| 系统解析器的结果就是内核给出的，运营商的 DNS 没有参与。 | 删 | internal/app/leak.go:632 |
+| 直接发出的 UDP 探测没有收到任何公共 STUN 服务器的回应：UDP 被网络拦截或 STUN 服务不可达。本次没有测到，无法确认浏览器的 WebRTC 是否会暴露真实 IP。 | UDP 被网络拦截或 STUN 服务不可达，无法确认浏览器的 WebRTC 是否会暴露真实 IP。 | internal/app/leak.go:682 |
+| 系统代理模式只覆盖 TCP 的 HTTP/HTTPS 请求，而浏览器的 WebRTC 直接用 UDP 向 STUN 服务器询问公网地址，网站可借此拿到真实 IP。要堵住这个口子，请开启 TUN 模式让 UDP 也经过澜流。 | 系统代理只覆盖 HTTP/HTTPS 请求，浏览器的 WebRTC 用 UDP 直接询问公网地址，网站可借此拿到真实 IP。请开启 TUN 模式，让 UDP 也经过澜流。 | internal/app/leak.go:743；示例数据 internal/app/fake/fake.go:1554 有相近的一句，一并改 |
+| 本次没有取得代理出口。STUN 服务器看到的地址与上次测得的出口相同，也不是本机公网地址，说明直接发出的 UDP 已被接管。 | 本次没有取得代理出口，但 STUN 看到的不是本机公网地址。 | internal/app/leak.go:774 |
+| STUN 服务器看到的是代理出口地址，说明直接发出的 UDP 已被接管；浏览器的 WebRTC 不会暴露真实 IP。 | 浏览器的 WebRTC 不会暴露真实 IP。 | internal/app/leak.go:778；示例数据 internal/app/fake/fake.go:1546 同步改 |
+| 澜流默认让 TUN 同时接管 IPv6；请检查订阅或覆写中是否设置了 ipv6: false、改动了 tun.inet6-address 或 tun.route-address，改好后重启内核再检查。临时的办法是在系统网络设置中关闭 IPv6。 | 请检查订阅或覆写中是否设置了 ipv6: false、改动了 tun.inet6-address 或 tun.route-address，改好后重启内核再检查。也可以先在系统网络设置中关闭 IPv6。 | internal/app/leak.go:905 |
+| 本机经 %s 有 IPv6 默认路由，而 TUN 没有接管 IPv6（::/0 不经过 TUN）。支持 IPv6 的网站会被应用直接连接，不经过代理。%s。 | 本机经 %s 有 IPv6 默认路由，而 TUN 没有接管 IPv6。支持 IPv6 的网站会被应用直接连接。%s。 | internal/app/leak.go:925 |
+| 系统的 IPv6 路由指向澜流，强制走 IPv6 的请求进入了内核，并从 %s 出去，这不是本机的地址。 | 系统的 IPv6 路由指向澜流，出口不是本机地址。 | internal/app/leak.go:936 |
+| 系统的 IPv6 路由指向澜流，应用的 IPv6 连接都会进入内核，不会绕过代理；本次经 IPv6 访问外网失败（%v），可能是澜流的 IPv6 设置已关闭，或节点不支持 IPv6。 | 应用的 IPv6 连接不会绕过代理。本次经 IPv6 访问外网失败（%v），可能是澜流的 IPv6 设置已关闭，或节点不支持 IPv6。 | internal/app/leak.go:943 |
+| 系统代理模式下，浏览器等遵守系统代理的应用经代理访问，不受影响；不遵守系统代理的程序对支持 IPv6 的网站会直接连接。开启 TUN 模式可接管全部流量。 | 不遵守系统代理的程序会直接连接支持 IPv6 的网站。开启 TUN 模式可接管全部流量。 | internal/app/leak.go:954 |
+| 没有 IPv6 连接，也就不存在 IPv6 流量绕过代理的问题。 | 删 | internal/app/leak.go:964；示例数据 internal/app/fake/fake.go:1545、1553 同步改 |
+| Netflix 未在这个地区开通 | 所在地区尚未开通 | internal/app/unlock_judges.go:264（unlock_test.go:323 的期望值同步改） |
+| TikTok 不在香港提供服务 | 不在香港提供服务 | internal/app/unlock_judges.go:391（unlock_test.go:350–352 的期望值同步改） |
+| 能返回搜索结果 | 删 | internal/app/unlock_judges.go:445（unlock_test.go:368 的期望值改为空） |
+| 手动选择代理节点 | 删 | internal/profile/aggregate_catalog.go:83 |
+| 自动选择最快节点 | 删 | internal/profile/aggregate_catalog.go:84 |
+| 拦截广告和追踪器 | 广告和追踪器 | internal/profile/aggregate_catalog.go:85 |
+| Google Gemini (Bard) 等 | 删 | internal/profile/aggregate_catalog.go:89 |
+| YouTube 视频、YouTube Music | 含 YouTube Music | internal/profile/aggregate_catalog.go:90 |
+| Twitter/X 社交平台 | 删 | internal/profile/aggregate_catalog.go:97 |
+| Discord 语音聊天 | 删 | internal/profile/aggregate_catalog.go:99 |
+| Disney+ 视频 | 删 | internal/profile/aggregate_catalog.go:104 |
+| Steam 游戏平台 | 删 | internal/profile/aggregate_catalog.go:109 |
+| Google Scholar 学术搜索 | 删 | internal/profile/aggregate_catalog.go:124 |
+| 局域网和私有IP直连 | 局域网和私有 IP | internal/profile/aggregate_catalog.go:131 |
+| 国内网站和服务直连 | 删 | internal/profile/aggregate_catalog.go:132 |
+| 成人网站（默认关闭） | 删 | internal/profile/aggregate_catalog.go:128 |
+| 基础代理组 + 国内外分流 | 广告拦截、国内外分流 | internal/profile/aggregate_catalog.go:198 |
+| 完整代理组 + 常用规则 | 另加 AI、YouTube、Telegram 等常用服务 | internal/profile/aggregate_catalog.go:199 |
+| 全部功能 + 扩展规则集 | 另加流媒体、社交、游戏、金融等 | internal/profile/aggregate_catalog.go:201 |
+| STUN 看到的是 %s，而本次测得的代理出口是 %s，一个是 IPv4，一个是 IPv6，不能直接比较。它也不是已知的本机地址。 | STUN 看到的 %s 没有同类型的代理出口可比，也不是已知的本机地址。 | internal/app/leak.go:716 |
+| Telegram 消息和通话 | Telegram，含通话 | internal/profile/aggregate_catalog.go:96 |
+| Netflix 视频 | Netflix | internal/profile/aggregate_catalog.go:103 |
+| 若是普通域名，建议开启 TUN 让查询经过澜流。 | 仅当 TUN 未开启（p.dns.path.tun 为 false）时显示这一句。TUN 已开启时：613 去掉这一句；611 改为「若是普通域名，建议开启「自动设置系统 DNS」让查询经过澜流。」 | internal/app/leak.go:613（611 同理） |
+| 系统解析器返回的是真实地址（%s），与内核一致，但不能证明查询经过澜流：许多域名在各处都解析到同一组地址。TUN 默认劫持所有发往 53 端口的查询；如果系统 DNS（%s）使用 DoH/DoT，查询会绕过内核。 | 系统解析器返回的是真实地址（%s），与内核一致，但不能证明查询经过澜流：许多域名在各处都解析到同一组地址。如果系统 DNS（%s）使用 DoH/DoT，查询会绕过内核。 | internal/app/leak.go:457 |
+| 经内核和直接查询系统 DNS 返回的都是真实地址，而两者结果不同（系统：%s；内核：%s）。TUN 默认劫持所有发往 53 端口的查询；如果系统 DNS（%s）使用 DoH/DoT，查询会绕过内核。 | 系统和内核返回的都是真实地址，但结果不同（系统：%s；内核：%s）。如果系统 DNS（%s）使用 DoH/DoT，查询会绕过内核。 | internal/app/leak.go:459 |
+| 至少一路解析没有返回结果（超时或被拦截）。直接发往公共 DNS 的 UDP 查询若总是超时，通常是网络拦截了 53 端口的外部查询。 | 至少一路解析没有返回结果。公共 DNS 若总是超时，通常是网络拦截了 53 端口的外部查询。 | internal/app/leak.go:622 |
+| 没有能确认系统的默认路由属于澜流的 TUN。STUN 服务器看到的是代理出口地址，本次没有暴露真实 IP。 | 没能确认系统的默认路由属于澜流的 TUN。本次没有暴露真实 IP。 | internal/app/leak.go:770 |
+| 强制走 IPv6 的请求直接从本机地址 %s 出去，而不是代理节点。TUN 没有接管 IPv6，支持 IPv6 的网站会被应用直接连接。 | IPv6 请求直接从本机地址 %s 出去。TUN 没有接管 IPv6，支持 IPv6 的网站会被应用直接连接。 | internal/app/leak.go:918 |
+| 系统的 IPv6 路由指向澜流，测试请求却从本机地址 %s 出去：规则让 %s 直连。要让它走代理，请修改对应的规则。 | 测试请求从本机地址 %s 出去：规则让 %s 直连。要让它走代理，请修改对应的规则。 | internal/app/leak.go:929 |
+| 系统的 IPv6 路由指向澜流。本机网卡上没有公网 IPv6 地址，可能经过 NAT，无从对比；测试域名也可能按规则直连。 | 本机网卡上没有公网 IPv6 地址，可能经过 NAT，无从对比；测试域名也可能按规则直连。 | internal/app/leak.go:932 |
+| 系统的 IPv6 路由指向澜流，应用的 IPv6 连接都会进入内核；但%s，无法确认它从哪里出去。 | %s，无法确认 IPv6 流量从哪里出去。 | internal/app/leak.go:939 |
+| 非中国域名走代理 | 国外域名 | internal/profile/aggregate_catalog.go:133 |

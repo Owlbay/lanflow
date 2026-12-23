@@ -5,6 +5,7 @@
 
 要做到：
 - 按 spec §9.1、§10。侧栏宽 212，去掉右侧分隔线。侧栏宽度只在一处定义，`env/pane.go`、`capture/page.go` 引用它。
+- 拆分快照时，`showProbe`、`showStale`、`openLines`、`probeThenStop`、`missingNode`、`allChecks`、`setChecks` 移到 `snapshot_probe_test.go`，`snapLang` 留在 `snapshot_test.go`，名称和签名不变（手机测试也在用）。`TestTabletSnapshots` 同样接上 `probe_more_test.go` 的 `moreSnapshots`。
 - `env/connstate.go`：由 `model.Status` 和形态得出 spec §8.1 五种状态的纯函数，侧栏底部先用，T09、T10、T24 共用。
 - ⌘K 结果里设置项只写所在分栏，如「外观　常规」；页面不加附注。
 

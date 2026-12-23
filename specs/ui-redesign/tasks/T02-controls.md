@@ -5,7 +5,7 @@
 
 要做到：
 - 实现 spec §4。`Kit` 接口的现有方法名和参数保留，内部换成新样子，让没改的页面继续能编译、能用。
-- `Kit.Header` 按 §9 的顺序排列并自动收进 ⋯；`Kit.Section`、`Kit.Row`、`Kit.Empty`、`Kit.Banner`、`Kit.Tag`、`Kit.Delay` 换新样式。
+- `Kit.Header` 按 §9 的顺序排列并自动收进 ⋯；`Kit.Section`、`Kit.Row`、`Kit.Empty`、`Kit.Banner`、`Kit.Tag`、`Kit.Delay`、`Kit.Mark` 换新样式。`Kit.Mark` 的五种形状和含义不变，颜色改用 Ok / Warn / Bad / Muted，并放进 `controls` 快照。
 - 触感包一层 `env.Haptic`，测试里能记录被调用的种类；桌面空操作；开关由 `env.SetHaptics(on bool)` 设置，默认开，T22 接上设置项。
 - 转圈、呼吸只重绘，不重建视图。
 
