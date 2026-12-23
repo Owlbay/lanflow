@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-device="desktop">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>检测页合并预览</title>
+<style>
+:root{--bg:#1c1c1e;--surface:#28282a;--hover:#323234;--border:#3c3c3f;--text:#f2f2f4;--muted:#a0a0a6;--accent:#0a7aff;--ok:#30c157;--warn:#ff9f0a;--bad:#ff453a;--stage:#0f0f10;color-scheme:dark}
+[data-theme=light]{--bg:#fff;--surface:#f7f7f8;--hover:#ededf0;--border:#dcdce0;--text:#1c1c1e;--muted:#66666c;--accent:#0067e0;--ok:#1f9d43;--warn:#c26a00;--bad:#d6302a;--stage:#e6e6ea;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:var(--stage);color:var(--text);font:13px/1.45 -apple-system,"Segoe UI Variable","PingFang SC","Microsoft YaHei",sans-serif}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:12px 16px;color:var(--muted)}
+.bar strong{color:var(--text);font-weight:600}
+.seg{display:inline-flex;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:2px}
+.seg button{border:0;background:none;padding:3px 10px;border-radius:4px;color:var(--muted)}
+.seg button[aria-pressed=true]{background:var(--hover);color:var(--text)}
+.win{width:min(980px,calc(100% - 32px));height:780px;margin:0 auto 24px;background:var(--bg);border:1px solid var(--border);border-radius:12px;display:flex;flex-direction:column;overflow:hidden}
+.head{display:flex;align-items:center;gap:8px;padding:20px 24px 12px}
+.head h1{font-size:20px;font-weight:600;margin:0;flex:1}
+.head label{color:var(--muted);font-size:12px}
+select,input{background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:4px 8px}
+.ghost{background:none;border:0;border-radius:6px;padding:4px 8px}
+.ghost:hover:not(:disabled){background:var(--hover)}
+.ghost:disabled{opacity:.45;cursor:default}
+.primary{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:5px 14px;min-width:80px}
+.list{flex:1;min-height:0;margin:0 24px;background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:auto}
+.group{display:flex;align-items:center;gap:8px;min-height:34px;padding:0 12px;background:var(--bg);border-bottom:1px solid var(--border)}
+.group:not(:first-child){border-top:1px solid var(--border)}
+.group h2{font-size:13px;font-weight:600;margin:0;white-space:nowrap}
+.group .hint{color:var(--muted);font-size:11px;flex:1}
+.group .sum{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.addr{padding:6px 12px 4px 36px;font-size:12px;font-weight:600}
+.addr span{color:var(--muted);font-weight:400}
+.row{display:grid;grid-template-columns:12px 10px 112px 88px 1fr;gap:8px;align-items:center;width:100%;min-height:32px;padding:0 12px;text-align:left;background:none;border:0}
+button.row:hover{background:var(--hover)}
+.row .chev{color:var(--muted);transition:transform .15s}
+.row[aria-expanded=true] .chev{transform:rotate(90deg)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
+.dot.run{background:none;border:2px solid var(--muted);border-top-color:transparent;width:11px;height:11px;margin-left:-1px;animation:s 1s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.dot.run{animation:none}.row .chev{transition:none}}
+.name{font-weight:500;white-space:nowrap}
+.word{color:var(--muted);font-size:12px;white-space:nowrap}
+.txt{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.txt i{font-style:normal;color:var(--muted)}
+.row.svc{min-height:28px}
+.svc .txt{display:grid;grid-template-columns:80px 70px 1fr;gap:8px}
+.detail{padding:2px 12px 10px 62px;font-size:12px}
+.detail dl{display:grid;grid-template-columns:120px 1fr;gap:3px 8px;margin:0 0 6px}
+.detail dt{color:var(--muted)}.detail dd{margin:0;overflow-wrap:anywhere}
+.detail p{margin:0 0 6px;color:var(--muted)}
+.detail input{width:min(260px,100%)}
+.foot{padding:8px 24px 14px;color:var(--muted);font-size:11px}
+.ponly{display:none}
+[data-device=phone] .win{width:min(390px,calc(100% - 16px));height:800px;border-radius:28px}
+[data-device=phone] .head{padding:18px 16px 8px}
+[data-device=phone] .head .d{display:none}
+[data-device=phone] .ponly{display:block}
+[data-device=phone] .ptools{padding:0 16px 12px;display:grid;gap:8px}
+[data-device=phone] .ptools>label{display:flex;align-items:center;justify-content:space-between;min-height:44px}
+[data-device=phone] .ptools .primary{min-height:44px}
+[data-device=phone] .list{margin:0 16px}
+[data-device=phone] .group{display:grid;grid-template-columns:1fr auto auto;gap:0 8px;padding:4px 0 4px 12px}
+[data-device=phone] .group .hint{grid-column:1/3;grid-row:2}
+[data-device=phone] .group .ghost{grid-row:1/3;grid-column:3}
+[data-device=phone] .group .ghost{min-width:44px;min-height:44px}
+[data-device=phone] .row{grid-template-columns:12px 10px auto 1fr;min-height:52px;padding:7px 12px;row-gap:1px}
+[data-device=phone] .txt{grid-column:3/-1;white-space:normal}
+[data-device=phone] .svc .txt{grid-template-columns:60px 60px 1fr}
+[data-device=phone] .detail{padding-left:46px}
+[data-device=phone] .detail dl{grid-template-columns:88px 1fr}
+[data-device=phone] .foot{padding:8px 16px 16px}
+</style>
+</head>
+<body>
+<div class="bar">
+  <strong>布局预览 · 示例数据</strong>
+  <span class="seg" id="state" role="group" aria-label="状态"></span>
+  <span class="seg" id="device" role="group" aria-label="设备"></span>
+  <span class="seg" id="theme" role="group" aria-label="主题"></span>
+</div>
+<main class="win">
+  <div class="head">
+    <h1>检测</h1>
+    <label class="d" for="t1">出口</label>
+    <select class="d" id="t1"><option>东京 03</option></select>
+    <button class="ghost d rep">复制报告</button>
+    <button class="ghost d rep">导出报告</button>
+    <button class="primary d go"></button>
+    <button class="ghost ponly" aria-label="更多操作">⋯</button>
+  </div>
+  <div class="ptools ponly">
+    <label>出口 <select><option>东京 03</option></select></label>
+    <button class="primary go"></button>
+  </div>
+  <div class="list" id="list"></div>
+  <div class="foot">检测会经所选出口访问 Cloudflare、IPQuery、IPPure 和上列服务，不登录账号。</div>
+</main>
+<script>
+const A='203.0.113.10',B='203.0.113.12';
+const STATES={idle:'未检测',running:'检测中',one:'单地址',two:'两个地址',fail:'来源失败'};
+let state='one';const open=new Set();
+const $=s=>document.querySelector(s);
+const dl=o=>'<dl>'+Object.entries(o).map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')+'</dl>';
+const domain='<p><input aria-label="附加对比的域名（可选）" placeholder="附加对比的域名（可选）"></p>';
+const leak=[
+ ['DNS','ok','正常','系统 DNS 请求经过澜流','<p>系统解析器返回的是澜流分配的 Fake-IP，域名查询已由内核处理。</p>','域名查询是否绕过代理'],
+ ['IPv6','ok','正常','本机没有可用的公网 IPv6','<p>没有 IPv6 连接，不存在 IPv6 流量绕过代理的问题。</p>','IPv6 流量是否绕过代理'],
+ ['WebRTC','ok','正常',`WebRTC（UDP）流量经过澜流，出口 ${A}`,dl({'STUN 看到':A,'代理出口':A,'本机公网':'198.51.100.20'}),'浏览器是否会暴露真实 IP'],
+ ['DNS 对比','ok','正常','系统解析器的结果与内核或公共 DNS 一致',domain+dl({'内核':'104.16.123.96','系统解析器':'198.18.0.7','公共 DNS':'104.16.124.96'}),'三路解析结果是否一致']];
+const SVC=[['ChatGPT','ok','可用','日本','320 ms',''],['Claude','ok','可用','日本','298 ms',''],['Gemini','ok','可用','—','341 ms',''],['Netflix','warn','仅自制剧','日本','510 ms',''],['YouTube Premium','ok','可用','日本','402 ms',''],['Disney+','bad','不可用','—','377 ms','所在地区不支持'],['TikTok','ok','可用','日本','265 ms',''],['Spotify','ok','可用','日本','288 ms',''],['Google 搜索','ok','可用','—','190 ms',''],['Bing','ok','可用','日本','120 ms','国际版']];
+// src 是看到这个地址的在线来源；没看到或没返回的来源不出现在明细里
+const kind=src=>['网络类型','warn','机房','Example Cloud AS64500',dl({'ASN 推测':'机房',...(src.includes('IPQuery')?{'IPQuery':'机房：是'}:{}),...(src.includes('IPPure')?{'IPPure':'住宅：否'}:{})}),'地址属于机房、运营商还是移动网络'];
+const region=src=>['地区','ok','一致',`${src.length+1} 份证据都判定为日本`,dl({'本地 GeoIP':'日本',...Object.fromEntries(src.map(s=>[s,s==='Cloudflare'?'日本 · NRT 机房':'日本']))}),'各来源判定的国家是否一致'];
+function risk(q,p){
+  const t=[p!=null?`IPPure ${p} / 100`:'',q!=null?`IPQuery ${q} / 100`:''].filter(Boolean).join(' · ');
+  return ['风险','ok','',t,dl({...(p!=null?{'IPPure':`风险分 ${p}，广播 IP：未提供`}:{}),...(q!=null?{'IPQuery':`风险分 ${q}，VPN、代理、Tor 均未标记`}:{})})+'<p>各来源评分标准不同，不合并计算。</p>','第三方评分，以及 VPN、代理、Tor 标记'];
+}
+const srcRow=f=>f?['数据来源','warn','2 / 3','IPQuery 限流，其余已返回',dl({'Cloudflare':A+' · 210 ms','IPQuery':'限流（HTTP 429）','IPPure':A+' · 430 ms'}),'']:['数据来源','ok','3 / 3','Cloudflare、IPQuery、IPPure 均已返回',dl({'Cloudflare':A+' · 210 ms','IPQuery':A+' · 380 ms','IPPure':(state==='two'?B:A)+' · 430 ms'}),'会访问 Cloudflare、IPQuery、IPPure'];
+const addrRow=src=>['地址','ok','',`${A} · 日本 东京`,dl({'地址族':'IPv4','看到它的来源':src.join('、')}),'网站看到的出口地址和位置'];
+function row(id,r,mode){
+  const [n,c,w,t,d,h]=r,run=mode==='run',idle=mode==='idle',canOpen=(!run&&!idle)||n==='DNS 对比',o=open.has(id)&&canOpen;
+  const dot=run?'run':idle?'':c,word=run?'检测中':idle?'未检测':w,text=run||idle?`<i>${h}</i>`:t;
+  return `<button class="row" data-id="${id}" aria-expanded="${o}"><span class="chev" aria-hidden="true">›</span><span class="dot ${dot}"></span><span class="name">${n}</span><span class="word">${word}</span><span class="txt">${text}</span></button>`+(o?`<div class="detail">${idle||run?domain:d}</div>`:'');
+}
+const group=(t,h,s)=>`<div class="group"><h2>${t}</h2><span class="hint">${h}</span><span class="sum">${s}</span><button class="ghost" aria-label="只重新检测${t}">↻</button></div>`;
+function render(){
+  const idle=state==='idle',run=state==='running',m=idle?'idle':'';
+  let h=group('本机泄漏','查本机，与所选出口无关',idle?'未检测':'4 项正常 · 15:09:35')+leak.map((r,i)=>row('l'+i,r,m)).join('');
+  h+=group('出口 IP','东京 03',idle?'未检测':run?'1 / 3 个来源':state==='fail'?'2 / 3 个来源 · 15:09:38':'3 / 3 个来源 · 15:09:38');
+  if(state==='two'){
+    h+=row('m',['地址','warn','2 个','不同网站看到的出口地址不同','<p>只说明本次检测中存在差异，不代表节点一定会轮换地址。</p>','']);
+    h+=`<div class="addr">${A} <span>IPv4 · 日本 东京 · Cloudflare、IPQuery 看到</span></div>`+[kind(['Cloudflare','IPQuery']),region(['Cloudflare','IPQuery']),risk(0,null)].map((r,i)=>row('a'+i,r)).join('');
+    h+=`<div class="addr">${B} <span>IPv4 · 日本 · IPPure 看到</span></div>`+[kind(['IPPure']),region(['IPPure']),risk(null,18)].map((r,i)=>row('b'+i,r)).join('');
+    h+=row('s',srcRow());
+  }else{
+    const f=state==='fail',src=f?['Cloudflare','IPPure']:['Cloudflare','IPQuery','IPPure'];
+    h+=row('i0',addrRow(src),m)+[kind(src),region(src),f?risk(null,18):risk(0,18),srcRow(f)].map((r,i)=>row('i'+(i+1),r,run?'run':m)).join('');
+  }
+  h+=group('服务解锁','东京 03',idle?'未检测':run?'0 / 10':'8 / 10 可用 · 15:09:41');
+  h+=SVC.map(([n,c,w,g,ms,note])=>`<div class="row svc"><span></span><span class="dot ${run?'run':idle?'':c}"></span><span class="name">${n}</span><span class="word">${run?'检测中':idle?'未检测':w}</span><span class="txt">${idle||run?'':`<span>${g}</span><i>${ms}</i><i>${note}</i>`}</span></div>`).join('');
+  $('#list').innerHTML=h;
+  document.querySelectorAll('.go').forEach(b=>b.textContent=idle?'开始检测':run?'停止':'重新检测');
+  document.querySelectorAll('.rep').forEach(b=>b.disabled=idle);
+}
+function seg(id,opts,get,set){
+  const el=$(id),draw=()=>el.innerHTML=Object.entries(opts).map(([k,v])=>`<button data-k="${k}" aria-pressed="${k===get()}">${v}</button>`).join('');
+  el.onclick=e=>{const k=e.target.dataset.k;if(k){set(k);draw();render()}};draw();return draw;
+}
+const root=document.documentElement;
+const drawState=seg('#state',STATES,()=>state,k=>state=k);
+seg('#device',{desktop:'桌面',phone:'手机'},()=>root.dataset.device,k=>root.dataset.device=k);
+seg('#theme',{dark:'深色',light:'浅色'},()=>root.dataset.theme,k=>root.dataset.theme=k);
+$('#list').onclick=e=>{const b=e.target.closest('button.row');if(!b)return;const id=b.dataset.id;open.has(id)?open.delete(id):open.add(id);render()};
+let timer;
+document.querySelectorAll('.go').forEach(b=>b.onclick=()=>{clearTimeout(timer);const go=state!=='running';state=go?'running':'idle';drawState();render();if(go)timer=setTimeout(()=>{if(state==='running'){state='one';drawState();render()}},1600)});
+render();
+</script>
+</body>
+</html>
