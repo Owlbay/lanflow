@@ -29,14 +29,15 @@ var placeholders = map[string]string{
 
 // Form is the dialog's state; keep one per page.
 type Form struct {
-	open    bool
-	rule    model.CustomRule
-	typ     string // Chinese type name bound to the select
-	target  string // Chinese target name bound to the select
-	err     string
-	saving  bool
-	saved   bool // set by the save job; View turns it into a toast
-	session int
+	open     bool
+	rule     model.CustomRule
+	typ      string // Chinese type name bound to the select
+	target   string // Chinese target name bound to the select
+	err      string
+	errShown string // the err drawn last (env.DialogError)
+	saving   bool
+	saved    bool // set by the save job; View turns it into a toast
+	session  int
 }
 
 // Open shows the dialog for r: an empty ID adds a new rule, otherwise it
@@ -96,47 +97,47 @@ func (f *Form) View(c *ui.Context, e *env.Env) {
 		width, minH = env.DialogWidth(c, 420), env.TouchSize
 	}
 	env.Modal(c, &f.open, func() {
-		ui.Column(c.Key(f.session)).Width(width).Gap(12).Children(func() {
+		ui.Column(c.Key(f.session)).Width(width).Gap(12).MinHeight(0).Shrink(1).Children(func() {
 			ui.Text(c, title).FontSize(15).FontWeight(600)
-			ui.Form(c, func() {
-				ui.Field(c, i18n.T("类型"), func() {
-					if ui.Select(c, &f.typ, typeNames).MinHeight(minH).Changed() {
-						for i, n := range typeNames {
-							if n == f.typ {
-								f.rule.Type = Types[i]
+			env.DialogFields(c, 12, func() {
+				ui.Form(c, func() {
+					ui.Field(c, i18n.T("类型"), func() {
+						if ui.Select(c, &f.typ, typeNames).MinHeight(minH).Changed() {
+							for i, n := range typeNames {
+								if n == f.typ {
+									f.rule.Type = Types[i]
+								}
+							}
+							f.err = ""
+						}
+					})
+					ui.Field(c, i18n.T("内容"), func() {
+						in := ui.TextInput(c.Key("payload"), &f.rule.Payload).Placeholder(placeholders[f.rule.Type]).
+							Font("monospace").FillWidth().MinHeight(minH).Invalid(f.err != "")
+						if f.rule.ID == "" {
+							in.AutoFocus()
+						}
+						if in.Submitted() {
+							f.save(e)
+						}
+						if in.Changed() {
+							f.err = ""
+						}
+					})
+					ui.Field(c, i18n.T("走向"), func() {
+						if ui.Select(c, &f.target, targetNames).MinHeight(minH).Changed() {
+							for i, n := range targetNames {
+								if n == f.target {
+									f.rule.Target = targets[i]
+								}
 							}
 						}
-						f.err = ""
-					}
+					})
 				})
-				ui.Field(c, i18n.T("内容"), func() {
-					in := ui.TextInput(c.Key("payload"), &f.rule.Payload).Placeholder(placeholders[f.rule.Type]).
-						Font("monospace").FillWidth().MinHeight(minH).Invalid(f.err != "")
-					if f.rule.ID == "" {
-						in.AutoFocus()
-					}
-					if in.Submitted() {
-						f.save(e)
-					}
-					if in.Changed() {
-						f.err = ""
-					}
-				})
-				ui.Field(c, i18n.T("走向"), func() {
-					if ui.Select(c, &f.target, targetNames).MinHeight(minH).Changed() {
-						for i, n := range targetNames {
-							if n == f.target {
-								f.rule.Target = targets[i]
-							}
-						}
-					}
-				})
+				ui.Text(c, i18n.T("自定义规则排在订阅规则之前，保存后会重新生成配置并让内核重新加载。")).FontSize(11).TextColor(t.TextMuted)
+				env.DialogError(c, f.err, &f.errShown)
 			})
-			ui.Text(c, i18n.T("自定义规则排在订阅规则之前，保存后会重新生成配置并让内核重新加载。")).FontSize(11).TextColor(t.TextMuted)
-			if f.err != "" {
-				ui.Text(c, f.err).FontSize(12).TextColor(t.Danger)
-			}
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(8).Shrink(0).Children(func() {
 				if f.rule.ID != "" {
 					id := f.rule.ID
 					env.DialogButton(ui.Button(c, i18n.T("删除")), e.Phone).TextColor(t.Danger).Disabled(f.saving).OnClick(func() {
