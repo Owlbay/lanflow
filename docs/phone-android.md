@@ -65,10 +65,16 @@ scripts/build-core-android.sh
 ```
 
 ```bash
+scripts/prepare-geo.sh android
+```
+
+```bash
 JAVA_HOME=<JDK 17> go tool mygo build -platform android/arm64
 ```
 
-两步合在 `scripts/build-android.sh` 里，产物为 `build/android/lanflow-<版本>-android-arm64.apk`，最后用 `apksigner` 打出签名证书。CI 的「Android build」每次用 runner 的调试密钥跑一遍这个脚本，发布时同一个脚本用发布密钥签名。
+`prepare-geo.sh` 把校验过的地理数据库放进 `resources/geo/`，随 APK 打包（约 11 MB，安装后由 MyGo 解压到应用目录，`MYGO_RESOURCES` 指向它）。没有它们时，规则用到 GEOIP/GEOSITE 的订阅要在首次启动前从 GitHub 下载数据，下载不到内核就启动不了。
+
+三步合在 `scripts/build-android.sh` 里，产物为 `build/android/lanflow-<版本>-android-arm64.apk`，最后用 `apksigner` 打出签名证书。CI 的「Android build」每次用 runner 的调试密钥跑一遍这个脚本，发布时同一个脚本用发布密钥签名。
 
 ## 发布
 
@@ -133,6 +139,5 @@ keytool -list -v -keystore lanflow-release.jks -alias lanflow
 
 - 只打 arm64-v8a。
 - 应用自身流量不经 VPN（见上）。
-- geodata 不在 APK 里时，用到 GEOIP/GEOSITE 的规则会让内核首次启动时自行下载。
 - "始终开启的 VPN"由系统拉起服务时，服务直接退出：内核只由应用启动。
 - 首次授权弹框若停留过久，服务层的启动时限会先到，需再点一次启动。
