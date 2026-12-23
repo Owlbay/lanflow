@@ -1,5 +1,5 @@
 # T25 收尾：清理、无障碍、文档
-指派：opus　　依赖：T01–T24、T26、T27
+指派：opus　　依赖：T01–T24、T26–T29
 
 背景：删掉过渡代码，跨页面检查一遍，文档与实现对齐。
 
@@ -19,7 +19,8 @@
 - 文档按 T18 更新：`docs/design.md` §5.6（分类多了「规则集」、状态菜单、列和隐藏顺序、删除可撤销）、§6.7、§6.8；`docs/phone-ui.md` 规则页的右上角按钮和两行布局。
 - 文档按 T23 更新：删除覆写可撤销；覆写编辑器的「取消」直接丢弃，Esc 或点外面且有改动时才问；内核「检查更新」的结果只在行里显示；安卓平板设置里有「分应用代理」。
 - 文档按 T20 更新：`docs/design.md`、`docs/phone-ui.md` 的统计页一节。
-- 删掉没人用的 `env.SizeOverviewSide`。
+- 文档按 T10 更新：`docs/phone-ui.md` 概览一节（单列卡片、顶栏按钮、安卓外观在 ⋯、出口图在概览里）。
+- 删掉没人用的 `env.SizeOverviewSide`、`env.SizeStatsChart`。
 - `internal/i18n/i18n.go`、`internal/view/env/controls_snapshot_test.go` 里还用已删的「%d 个活动连接」当样例，换掉。
 
 范围：
