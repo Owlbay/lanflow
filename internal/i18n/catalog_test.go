@@ -52,7 +52,7 @@ var keyTables = map[string]string{
 	"internal/view/conns/topology_graph.go": "columnTitles",
 	"internal/view/logs/page.go":            "levelNames",
 	"internal/view/netpage/sites.go":        "siteCols",
-	"internal/view/probe/page.go":           "regionCols unlockCols",
+	"internal/view/probe/page.go":           "unlockCols",
 	"internal/view/rules/page.go":           "columns",
 	"internal/view/stats/page.go":           "columns dimLabels rangeLabels",
 	"internal/view/subs/dialogs.go":         "autoLabels",
@@ -72,6 +72,7 @@ var keyTables = map[string]string{
 	"internal/view/settings/search.go": "searchSections",
 	// The checks' names, which the 检测 page shows through T.
 	"internal/app/unlock.go": "unlockChecks",
+	"internal/app/reach.go":  "reachChecks",
 	// The chain notes, which app/chains.go shows through Tf.
 	"internal/profile/chain_notes.go": "chainFormats",
 	// The aggregate editor's region and module names, shown through T.

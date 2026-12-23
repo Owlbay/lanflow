@@ -451,6 +451,16 @@ func init() {
 			"国际版":                         "International edition",
 			"连接失败":                        "Connection failed",
 
+			// internal/app/reach.go
+			"Google 接口":  "Google APIs",
+			"Apple 联网检查": "Apple connectivity check",
+			"疑似地区受限":     "Possibly restricted in this region",
+			"需要验证":       "Verification required",
+			"因法律原因不可用":   "Unavailable for legal reasons",
+			"拒绝访问，原因不明":  "Access refused, reason unknown",
+			"限流":         "Rate limited",
+			"响应内容不符":     "Unexpected response content",
+
 			// internal/app/watch.go
 			"系统唤醒后发现内核已退出":                   "The core was found stopped after wake",
 			"内核无响应，正在重新启动":                   "The core is not responding; restarting",

@@ -36,13 +36,15 @@ type unlockReq struct {
 	NoRedirect bool // stop at the first response (read Location yourself)
 }
 
-// unlockResp is what a request got back; Err set means no response.
+// unlockResp is what a request got back; Err set means no response, BodyErr
+// that the body broke off and Body is what came before.
 type unlockResp struct {
 	Status   int
 	Header   http.Header
 	Body     string
 	FinalURL string // after redirects (the request URL with NoRedirect)
 	Err      error
+	BodyErr  error
 }
 
 // unlockCheck is one service: the requests, made in order, and the judge.
@@ -401,12 +403,12 @@ func doUnlockReq(ctx context.Context, client *http.Client, r unlockReq) unlockRe
 		return unlockResp{Err: err, FinalURL: r.URL}
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, unlockBodyMax))
+	data, bodyErr := io.ReadAll(io.LimitReader(resp.Body, unlockBodyMax))
 	final := r.URL
 	if resp.Request != nil && resp.Request.URL != nil {
 		final = resp.Request.URL.String()
 	}
-	return unlockResp{Status: resp.StatusCode, Header: resp.Header, Body: string(data), FinalURL: final}
+	return unlockResp{Status: resp.StatusCode, Header: resp.Header, Body: string(data), FinalURL: final, BodyErr: bodyErr}
 }
 
 // runUnlockChecks runs checks concurrently through client and returns the
