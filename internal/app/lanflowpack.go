@@ -195,7 +195,7 @@ func (s *Service) ImportLanflowPackApply(planID string, choices map[string]strin
 	if err := s.applyPackLocal(a); err != nil {
 		return a.res, err
 	}
-	if _, err := s.importSettingsBytes(syncfile.FileName, rec.yaml); err != nil {
+	if _, err := s.mergeSettings(syncfile.FileName, rec.yaml, true); err != nil {
 		a.res.Errors = append(a.res.Errors, err.Error())
 	}
 	return a.res, nil

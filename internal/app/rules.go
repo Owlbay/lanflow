@@ -6,6 +6,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"sort"
@@ -226,7 +227,12 @@ func ruleProvidersEqual(a, b []model.RuleProvider) bool {
 	})
 }
 
-// validateCustomRule checks a rule the user typed.
+// validateCustomRule checks a rule from the configuration another device
+// synced, from a data pack or from a file about to be imported. It refuses only what the core
+// could not load and leaves the content as it is written (a single IP gets
+// the prefix length the core needs): other devices have the same text, and a
+// rule an earlier version saved must not stop the whole configuration. What
+// the user saves goes through NormalizeCustomRule.
 func validateCustomRule(r model.CustomRule) (model.CustomRule, error) {
 	r.Type = strings.ToUpper(strings.TrimSpace(r.Type))
 	r.Payload = strings.TrimSpace(r.Payload)
@@ -260,9 +266,10 @@ func validateCustomRule(r model.CustomRule) (model.CustomRule, error) {
 }
 
 // SaveCustomRule adds (empty ID, placed first) or updates a custom rule,
-// then recomposes and reloads. On failure the previous rules are restored.
+// then recomposes and reloads. The content is stored as NormalizeCustomRule
+// writes it. On failure the previous rules are restored.
 func (s *Service) SaveCustomRule(r model.CustomRule) (model.CustomRule, error) {
-	r, err := validateCustomRule(r)
+	r, err := NormalizeCustomRule(r)
 	if err != nil {
 		return r, err
 	}
@@ -309,6 +316,23 @@ func (s *Service) applyCustomRules(old, rules []model.CustomRule) ([]model.Custo
 		return nil, fmt.Errorf(i18n.T("规则已撤销：%v"), err)
 	}
 	return saved, nil
+}
+
+// RestoreCustomRules puts back a list of rules that was in force before, with
+// the IDs, the order and the content it had: nothing is checked or rewritten,
+// or taking a write back would change rules it did not touch. It does nothing
+// when the rules are the same already. It is for undo (internal/rpc) and not
+// part of API: no client can store unchecked rules with it. On failure the
+// present rules stay.
+func (s *Service) RestoreCustomRules(rules []model.CustomRule) error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	old := s.d.store.CustomRules()
+	if slices.Equal(old, rules) {
+		return nil
+	}
+	_, err := s.applyCustomRules(old, rules)
+	return err
 }
 
 // DeleteCustomRule removes a custom rule.
@@ -463,20 +487,26 @@ func (s *Service) UpdateAllRuleProviders() error {
 	return nil
 }
 
-// testTarget splits user input into the host to match and a URL to request.
+// testTarget splits user input into the host to match, as canonicalHost
+// writes it, and a URL to request.
 func testTarget(input string) (host, reqURL string, err error) {
 	in := strings.TrimSpace(input)
 	if in == "" {
 		return "", "", errors.New(i18n.T("请输入域名或 IP 地址。"))
 	}
+	if a, err := netip.ParseAddr(trimBrackets(in)); err == nil && a.Is6() && a.Zone() == "" {
+		in = "[" + a.String() + "]" // the brackets are optional
+	}
 	if !strings.Contains(in, "://") {
 		in = "https://" + in
 	}
 	u, err := url.Parse(in)
-	if err != nil || u.Hostname() == "" {
+	if err == nil {
+		host, err = canonicalHost(u.Hostname())
+	}
+	if err != nil {
 		return "", "", errors.New(i18n.T("地址格式不正确，例如 www.google.com 或 1.1.1.1。"))
 	}
-	host = u.Hostname()
 	port := u.Port()
 	if port == "" {
 		if u.Scheme == "http" {
@@ -562,10 +592,11 @@ func (s *Service) TestRule(input string) (model.RuleMatch, error) {
 
 // pickTestConnState returns the newest connection to host started after
 // since, among the open connections (open = true) or else the closed ring.
+// host is a canonicalHost; the core reports the hosts as they were requested.
 // Call with mu held; the result points into state.
 func pickTestConnState(conns []model.Connection, closed *ring[model.Connection], host string, since time.Time) (best *model.Connection, open bool) {
 	match := func(c *model.Connection) bool {
-		return (connHost(c.Host) == host || c.DstIP == host) && !c.Start.Before(since.Add(-time.Second))
+		return !c.Start.Before(since.Add(-time.Second)) && (hostKey(connHost(c.Host)) == host || hostKey(c.DstIP) == host)
 	}
 	for i := range conns {
 		if c := &conns[i]; match(c) && (best == nil || c.Start.After(best.Start)) {

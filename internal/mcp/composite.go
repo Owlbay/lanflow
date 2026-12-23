@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"lanflow/internal/app"
 	"lanflow/internal/app/remote"
 	"lanflow/internal/ctl"
 	"lanflow/internal/model"
@@ -112,6 +113,13 @@ func routeDomain(ctx context.Context, c *remote.Client, a map[string]json.RawMes
 	if typ != "DOMAIN-SUFFIX" && typ != "DOMAIN" && typ != "DOMAIN-KEYWORD" {
 		return nil, fmt.Errorf("rule_type must be DOMAIN-SUFFIX, DOMAIN or DOMAIN-KEYWORD")
 	}
+	// The rule as saving it stores it; the domain is tested in that form too
+	// (*.example.com is no host).
+	rule, err := app.NormalizeCustomRule(model.CustomRule{Type: typ, Payload: domain, Target: target})
+	if err != nil {
+		return nil, err
+	}
+	domain = rule.Payload
 	// 1. The target must exist.
 	// Reads go through ctl.ReadContext: the client's LastError may be the
 	// error of an earlier tool call of this session.
@@ -125,6 +133,7 @@ func routeDomain(ctx context.Context, c *remote.Client, a map[string]json.RawMes
 	} else if _, ok := px.Proxies[target]; !ok {
 		return nil, fmt.Errorf("no node or group named %q; call proxies to see the names", target)
 	}
+	rule.Target = target
 	// 2. Where it goes now.
 	before, err := c.TestRule(domain)
 	if err != nil {
@@ -133,25 +142,27 @@ func routeDomain(ctx context.Context, c *remote.Client, a map[string]json.RawMes
 	res := RouteResult{Before: before}
 	// 3. The rule: update an existing custom rule for the same domain
 	// rather than stacking a second one.
-	rule := model.CustomRule{Type: typ, Payload: domain, Target: target}
 	var cur []model.CustomRule
 	if err := ctl.ReadContext(ctx, c, "CustomRules", &cur); err != nil {
 		return nil, err
 	}
 	rest := cur
-	for i, r := range cur {
-		if r.Type == typ && strings.EqualFold(r.Payload, domain) {
-			if r.Target == target {
-				res.Notes = append(res.Notes, "an identical custom rule already exists; nothing to change")
-				res.Rule, res.Verified = r, before.CustomID == r.ID && before.Policy == target
-				res.After = &before
-				return res, nil
-			}
-			rule.ID = r.ID
-			res.Notes = append(res.Notes, fmt.Sprintf("updating the existing custom rule (was → %s)", r.Target))
-			rest = append(append([]model.CustomRule(nil), cur[:i]...), cur[i+1:]...)
-			res.Diff = []string{"- " + r.Type + "," + r.Payload + "," + r.Target}
+	if i, live := findDomainRule(cur, rule); i >= 0 {
+		r := cur[i]
+		if live && r.Target == target {
+			res.Notes = append(res.Notes, "an identical custom rule already exists; nothing to change")
+			res.Rule, res.Verified = r, before.CustomID == r.ID && before.Policy == target
+			res.After = &before
+			return res, nil
 		}
+		rule.ID = r.ID
+		if live {
+			res.Notes = append(res.Notes, fmt.Sprintf("updating the existing custom rule (was → %s)", r.Target))
+		} else {
+			res.Notes = append(res.Notes, fmt.Sprintf("updating the existing custom rule %s,%s (was → %s), which never matched as written", r.Type, r.Payload, r.Target))
+		}
+		rest = append(append([]model.CustomRule(nil), cur[:i]...), cur[i+1:]...)
+		res.Diff = []string{"- " + r.Type + "," + r.Payload + "," + r.Target}
 	}
 	res.Rule = rule
 	res.Diff = append(res.Diff, ctl.DiffText(ctl.RulesDiff(rest, rule))...)
@@ -201,6 +212,29 @@ func routeDomain(ctx context.Context, c *remote.Client, a map[string]json.RawMes
 	}
 	res.Notes = append(res.Notes, "call undo to revert this rule")
 	return res, nil
+}
+
+// findDomainRule finds the custom rule for the same domain as rule (as
+// app.NormalizeCustomRule returns it), however it is written, -1 for none.
+// live is false when the core never matches it in that spelling
+// (*.example.com, saved by an earlier version); the first live one is
+// preferred, being the one in effect.
+func findDomainRule(cur []model.CustomRule, rule model.CustomRule) (at int, live bool) {
+	at = -1
+	for i, r := range cur {
+		if r.Type != rule.Type {
+			continue
+		}
+		if app.CoreRulePayload(r) == rule.Payload {
+			return i, true
+		}
+		if at < 0 {
+			if n, err := app.NormalizeCustomRule(r); err == nil && n.Payload == rule.Payload {
+				at = i
+			}
+		}
+	}
+	return at, false
 }
 
 // SwitchResult is the result of switch_node.

@@ -67,8 +67,17 @@ func init() {
 			"IP 段格式不正确，例如 192.168.0.0/16（单个 IP 可写成 1.2.3.4/32）": "Invalid IP range; for example 192.168.0.0/16 (a single IP is 1.2.3.4/32)",
 			"域名格式不正确，例如 example.com（不含协议、端口和路径）":                "Invalid domain; for example example.com (no scheme, port or path)",
 			"关键字不能包含空格或逗号":                                      "The keyword cannot contain spaces or commas",
-			"进程名不能包含逗号":                                         "The process name cannot contain commas",
-			"不支持的规则类型":                                          "Unsupported rule type",
+			"进程名不能包含空格或逗号":                                      "The process name cannot contain spaces or commas",
+
+			// internal/app/settingsio.go
+			"第 %d 条自定义规则「%s」（%s）": "custom rule %d “%s” (%s)",
+
+			// internal/app/rulecontent.go
+			"域名后缀已包含所有子域名，不支持通配符 * 和 +，请只写域名，例如 example.com":              "A domain suffix already covers every subdomain and takes no * or + wildcards; enter only the domain, for example example.com",
+			"完整域名不支持通配符。要匹配它的所有子域名，请把类型改为「域名后缀」，内容写 %s":                   "A full domain takes no wildcards. To match all its subdomains, change the type to “Domain suffix” and enter %s",
+			"完整域名不支持通配符 * 和 +。请写完整的域名，或把类型改为「域名后缀」，内容写 example.com 这样的域名": "A full domain takes no * or + wildcards. Enter the complete domain, or change the type to “Domain suffix” and enter a domain such as example.com",
+			"关键字含有中文等非英文字符时不会命中任何域名，请改用英文关键字；中文域名请把类型改为「域名后缀」":            "A keyword with non-English characters never matches a domain; use an English keyword, or for an internationalized domain change the type to “Domain suffix”",
+			"IPv4 映射地址的前缀长度不能小于 96，请直接写 IPv4 段，例如 %s/32":                  "The prefix length of an IPv4-mapped address cannot be below 96; enter the IPv4 range instead, for example %s/32",
 		}
 	})
 }
