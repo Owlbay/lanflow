@@ -78,7 +78,7 @@ func sampleReach(target string, state ReachSample) model.UnlockReport {
 	case ReachNoExit:
 		rep.Results = pendingReach()
 		for i := range rep.Results {
-			rep.Results[i].Status, rep.Results[i].Note = model.UnlockError, i18n.T("出口不可用")
+			rep.Results[i].Status, rep.Results[i].Note = model.UnlockError, i18n.T("连接失败")
 		}
 	default:
 		rep.Done = len(rep.Results)

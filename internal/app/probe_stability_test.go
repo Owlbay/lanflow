@@ -340,7 +340,7 @@ func TestProbeReach(t *testing.T) {
 		t.Errorf("mixed with the unlock table: %+v", unlock)
 	}
 
-	// Without an address they are not asked.
+	// Without an address they are asked all the same.
 	st.set(func(st *sites) {
 		for _, host := range addressHosts {
 			st.fail[host] = timeoutErr{}
@@ -349,9 +349,10 @@ func TestProbeReach(t *testing.T) {
 	})
 	probeAll(t, h, node)
 	rep := h.s.Probe().Reach[node]
-	if rep.Running || rep.Results[0].Status != model.UnlockError || rep.Results[0].Note != "出口不可用" || len(st.asked(false, reachHosts()...)) != 0 {
-		t.Errorf("without an exit: %+v", rep)
+	if rep.Running {
+		t.Errorf("still running: %+v", rep)
 	}
+	want(rep)
 }
 
 func TestProbeReachStop(t *testing.T) {

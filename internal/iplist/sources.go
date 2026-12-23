@@ -51,7 +51,12 @@ type list struct {
 	// Guarded by Store.mu.
 	running *run   // the update in progress, nil when none
 	err     string // status of the last failed update
-	gen     int    // counts the removals: an update begun before one must not write
+	// failures counts the updates that failed since the last good one, the
+	// last at failedAt: Due leaves the list alone for retryIn after it.
+	failures int
+	failedAt time.Time
+	retryIn  time.Duration
+	gen      int // counts the removals: an update begun before one must not write
 }
 
 // newLists is the table of spec §8, the big Apple file last.

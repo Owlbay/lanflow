@@ -58,10 +58,9 @@ func (s *Service) sourceFact(source, status string) model.SourceFact {
 	return f
 }
 
-// probeAddress asks the sources, publishes each answer with the conclusions
-// so far, and reports whether any of them saw an address. It closes the
-// report when there is nothing to look further into.
-func (s *Service) probeAddress(r *probeRun, client *http.Client) bool {
+// probeAddress asks the sources and publishes each answer with the
+// conclusions so far.
+func (s *Service) probeAddress(r *probeRun, client *http.Client) {
 	start := s.d.now()
 	begin := time.Now()
 	trace, _ := s.ask(r, client, model.SourceCloudflare, s.traceURL(), echoTimeout)
@@ -86,10 +85,6 @@ func (s *Service) probeAddress(r *probeRun, client *http.Client) bool {
 		}
 		wg.Wait()
 	}
-	if found := len(r.addresses()) > 0; found && r.online {
-		return true
-	}
-	return s.finishIP(r)
 }
 
 // traceURL is Cloudflare's trace.

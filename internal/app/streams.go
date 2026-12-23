@@ -886,10 +886,11 @@ func (s *Service) CloseAllConnections() error {
 	}
 	ctx, cancel := s.svcCtx(ctrlTimeout)
 	defer cancel()
-	s.endProbeRuns()
+	cut := func() { s.endProbeRunsIf(endedByCut, func(*probeRun) bool { return true }) }
+	cut()
 	err := s.d.ctrl.CloseAllConnections(ctx)
 	if err == nil {
-		s.endProbeRuns()
+		cut()
 	}
 	return err
 }

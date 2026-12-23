@@ -191,7 +191,7 @@ func sampleUnlock(target string, state ProbeSample) model.UnlockReport {
 		rep.Done = 4
 	case ProbeSourcesFailed:
 		for i := range rep.Results {
-			rep.Results[i] = model.UnlockResult{Service: rep.Results[i].Service, Status: model.UnlockError, Note: i18n.T("出口不可用")}
+			rep.Results[i] = model.UnlockResult{Service: rep.Results[i].Service, Status: model.UnlockError, Note: i18n.T("连接失败")}
 		}
 	default:
 		rep.Done = len(rep.Results)

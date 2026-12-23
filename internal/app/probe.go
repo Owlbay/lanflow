@@ -16,7 +16,6 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/ipquality"
 	"lanflow/internal/model"
-	"lanflow/internal/probehist"
 )
 
 // 检测 page (docs/design.md §5.7): what an exit looks like from the
@@ -41,9 +40,9 @@ import (
 //
 // A run ends early when the user stops it and when something happens that
 // may move the exit (endProbeRuns) or takes its node away
-// (endLostProbeRuns). Ending only voids and cancels it, and waits for
-// nothing: whatever still arrives is dropped, since every write first checks
-// that its run is live.
+// (endLostProbeRuns); what it leaves unfinished then says which it was.
+// Ending only voids and cancels it, and waits for nothing: whatever still
+// arrives is dropped, since every write first checks that its run is live.
 //
 // Locks: mu guards the state, the set of live runs and the fields marked
 // so, and is never held across a request, a database lookup or an emit (a
@@ -64,6 +63,37 @@ var (
 	errProbeNoNode  = i18n.Error("请选择要检测的出口。")
 )
 
+// ending is what ended a run (endProbe).
+type ending int
+
+const (
+	endedByUser    ending = iota
+	endedByChange         // of the network or the settings, when the caller does not say more
+	endedByNetwork        // the network changed, or the machine woke up
+	endedByReload         // the core was restarted or read its config again
+	endedByStop           // the core stopped
+	endedByLoss           // the core no longer has the node
+	endedByCut            // the user closed all connections, the run's among them
+)
+
+func (e ending) text() string {
+	switch e {
+	case endedByChange:
+		return i18n.T("网络或设置已变化，请重新检测")
+	case endedByNetwork:
+		return i18n.T("网络已变化，请重新检测")
+	case endedByReload:
+		return i18n.T("内核已重启或重新加载，请重新检测")
+	case endedByStop:
+		return i18n.T("内核已停止，请重新检测")
+	case endedByCut:
+		return i18n.T("所有连接已被关闭，请重新检测")
+	case endedByLoss:
+		return i18n.T("节点已不存在，请重新选择出口")
+	}
+	return i18n.T("已停止")
+}
+
 // probeState is the 检测 page's part of Service.state (guarded by mu).
 type probeState struct {
 	ip     map[string]model.IPReport
@@ -76,7 +106,10 @@ type probeState struct {
 	// first. Unlike the reports they stay while an exit is checked again. The
 	// direct one goes when the network changes (forgetDirect).
 	addrs map[string][]string
-	lists listState // probe_lists.go
+	// planned are the lists the primary address of each report is to be
+	// compared with (plannedLists).
+	planned map[string][]string
+	lists   listState // probe_lists.go
 }
 
 // probeRun is one run. Its identity is its number: a run missing from
@@ -88,7 +121,7 @@ type probeRun struct {
 	stability               bool // it is a ProbeStability and has no parts
 	online                  bool // the 出口 IP part also asks the third parties
 	set                     model.ProbeSettings
-	history                 probehist.Token // probe_history.go
+	history                 historyMark // probe_history.go
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -121,6 +154,7 @@ func (s *Service) Probe() model.ProbeState {
 		v.Addresses = append([]model.ExitAddress(nil), v.Addresses...)
 		v.Sources = append([]model.SourceFact(nil), v.Sources...)
 		p.compare(&v)
+		v.ListsPending = p.pendingLists(v)
 		out.IP[k] = v
 	}
 	for k, v := range p.stable {
@@ -132,6 +166,20 @@ func (s *Service) Probe() model.ProbeState {
 	}
 	if p.main != nil {
 		out.Run = model.ProbeRun{Target: p.main.target, Running: true}
+	}
+	return out
+}
+
+// pendingLists are the lists that rep's primary address has not been compared
+// with and that are being downloaded: it will be when they arrive.
+func (p *probeState) pendingLists(rep model.IPReport) (out []string) {
+	if len(rep.Addresses) == 0 {
+		return nil
+	}
+	for _, id := range p.planned[rep.Target] {
+		if p.lists.updates[id] != nil && !slices.Contains(rep.Addresses[0].ListsChecked, id) {
+			out = append(out, id)
+		}
 	}
 	return out
 }
@@ -219,16 +267,21 @@ func (s *Service) checkTarget(target string) error {
 func (s *Service) ProbeAll(target, leakDomain string) error {
 	err := s.startProbe(&probeRun{target: target, main: true, leak: true, ip: true, unlock: true, online: true}, leakDomain)
 	if err == nil {
-		s.refreshLists()
+		s.refreshLists(s.lists.Due)
 	}
 	return err
 }
 
 // ProbeIP measures target's exit in the background: Cloudflare and the
-// local databases; with online the same as ProbeAll's 出口 IP. Progress and
-// the result land in Probe().IP.
+// local databases; with online the same as ProbeAll's 出口 IP, and the network
+// lists that were never obtained are downloaded meanwhile. Progress and the
+// result land in Probe().IP.
 func (s *Service) ProbeIP(target string, online bool) error {
-	return s.startProbe(&probeRun{target: target, ip: true, online: online}, "")
+	err := s.startProbe(&probeRun{target: target, ip: true, online: online}, "")
+	if err == nil && online {
+		s.refreshLists(s.lists.Missing)
+	}
+	return err
 }
 
 // ProbeUnlock runs the unlock table through target in the background;
@@ -332,7 +385,7 @@ func (s *Service) StopProbe() error {
 	r := s.state.probe.main
 	s.mu.Unlock()
 	if r != nil {
-		s.endProbe(r)
+		s.endProbe(r, endedByUser)
 	}
 	return nil
 }
@@ -341,7 +394,16 @@ func (s *Service) StopProbe() error {
 // would still arrive may be about another exit. It neither waits nor needs
 // opMu; call it without mu.
 func (s *Service) endProbeRuns() {
-	s.endProbeRunsIf(func(*probeRun) bool { return true })
+	s.endProbeRunsIf(endedByChange, func(*probeRun) bool { return true })
+}
+
+// endProbeRunsFor is endProbeRuns when the network changed or the core was
+// stopped or loaded anew, which why says. The leak check
+// goes too, whoever started it, and its last result is out of date. After
+// other changes that follows from the settings (leakBasis).
+func (s *Service) endProbeRunsFor(why ending) {
+	s.staleLeak(why.text())
+	s.endProbeRunsIf(why, func(*probeRun) bool { return true })
 }
 
 // endLostProbeRuns ends the runs whose node the core no longer has: the
@@ -349,7 +411,7 @@ func (s *Service) endProbeRuns() {
 // the sources. Call it without mu, once both the proxies and their providers
 // were read again.
 func (s *Service) endLostProbeRuns() {
-	s.endProbeRunsIf(func(r *probeRun) bool {
+	s.endProbeRunsIf(endedByLoss, func(r *probeRun) bool {
 		snap, complete := s.probeNodesLocked()
 		_, ok := snap.Proxies[r.target]
 		return complete && !ok && r.target != model.ProbeDirect
@@ -357,7 +419,7 @@ func (s *Service) endLostProbeRuns() {
 }
 
 // endProbeRunsIf ends the runs that cond, called with mu held, picks.
-func (s *Service) endProbeRunsIf(cond func(r *probeRun) bool) {
+func (s *Service) endProbeRunsIf(why ending, cond func(r *probeRun) bool) {
 	s.mu.Lock()
 	var runs []*probeRun
 	for r := range s.state.probe.runs {
@@ -367,19 +429,38 @@ func (s *Service) endProbeRunsIf(cond func(r *probeRun) bool) {
 	}
 	s.mu.Unlock()
 	for _, r := range runs {
-		s.endProbe(r)
+		s.endProbe(r, why)
 	}
 }
 
-// forgetDirect drops the direct exit's address: it was another network's.
-// Call it after endProbeRuns, or a run from before could write it again.
+// forgetDirect drops the direct exit's address, which was another network's,
+// and marks what was found about that exit as out of date. Call it after
+// endProbeRuns, or a run from before could write it again.
 func (s *Service) forgetDirect() {
+	const target = model.ProbeDirect
+	why := endedByNetwork.text()
 	s.mu.Lock()
-	addrs := s.state.probe.addrs
-	_, known := addrs[model.ProbeDirect]
-	delete(addrs, model.ProbeDirect)
+	p := &s.state.probe
+	_, changed := p.addrs[target]
+	delete(p.addrs, target)
+	// A run that is going on began in the new network, and one that this
+	// change has ended without a result says so already.
+	if rep, ok := p.ip[target]; ok && !rep.Running && rep.Error != why {
+		rep.Stale = why
+		p.ip[target], changed = rep, true
+	}
+	for _, reports := range []map[string]model.UnlockReport{p.unlock, p.reach} {
+		if rep, ok := reports[target]; ok && !rep.Running {
+			rep.Stale = why
+			reports[target], changed = rep, true
+		}
+	}
+	if rep, ok := p.stable[target]; ok && !rep.Running && rep.Error != why {
+		rep.Stale = why
+		p.stable[target], changed = rep, true
+	}
 	s.mu.Unlock()
-	if known {
+	if changed {
 		s.em.emit(TopicProbe)
 	}
 }
@@ -387,7 +468,11 @@ func (s *Service) forgetDirect() {
 // endProbe voids r, settles what it leaves unfinished and cancels its
 // requests. It also closes a run that is complete, with nothing left to
 // settle. The second call does nothing.
-func (s *Service) endProbe(r *probeRun) {
+func (s *Service) endProbe(r *probeRun, why ending) {
+	note, detail := why.text(), ""
+	if why != endedByUser {
+		detail = note
+	}
 	s.mu.Lock()
 	p := &s.state.probe
 	if !p.runs[r] {
@@ -402,14 +487,14 @@ func (s *Service) endProbe(r *probeRun) {
 	if rep, ok := p.ip[r.target]; ok && r.ip && rep.Running {
 		for i := range rep.Sources {
 			if rep.Sources[i].Status == model.SourcePending {
-				rep.Sources[i].Status = model.SourceCanceled
+				rep.Sources[i].Status, rep.Sources[i].Detail = model.SourceCanceled, detail
 			}
 		}
 		for i := range rep.Addresses {
 			rep.Addresses[i].Registry = canceledRegistry(rep.Addresses[i].Registry)
 		}
 		if len(rep.Addresses) == 0 {
-			rep.Error = i18n.T("已停止")
+			rep.Error = note
 			rep.LastKnown, rep.LastKnownAt = r.last, r.lastAt
 		}
 		rep.Running, rep.CheckedAt = false, now
@@ -417,12 +502,12 @@ func (s *Service) endProbe(r *probeRun) {
 	}
 	for _, reports := range p.services(r) {
 		if rep, ok := reports[r.target]; ok && rep.Running {
-			failPending(rep.Results, i18n.T("已停止"))
+			failPending(rep.Results, note)
 			rep.Running, rep.CheckedAt = false, now
 			reports[r.target] = rep
 		}
 	}
-	p.stopStability(r, now)
+	p.stopStability(r, note, now)
 	leak := s.endLeakLocked(r.leakGen)
 	s.mu.Unlock()
 	r.cancel()
@@ -435,7 +520,7 @@ func (s *Service) endProbe(r *probeRun) {
 // ---- the run ----
 
 func (s *Service) runProbe(r *probeRun, leakDomain string) {
-	defer s.endProbe(r)
+	defer s.endProbe(r, endedByUser)
 	if r.stability {
 		s.runStability(r)
 		return
@@ -458,8 +543,9 @@ func (s *Service) runProbe(r *probeRun, leakDomain string) {
 }
 
 // runProbeExit is the part of r that goes through the exit. ok reports that
-// it came to its end, with an address or without, and that the result
-// stands; network is where the direct exit was measured (directNetwork).
+// it asked and came to its end, with an address or without, and that the
+// result stands; network is where the direct exit was measured
+// (directNetwork).
 func (s *Service) runProbeExit(r *probeRun) (network string, ok bool) {
 	if r.ip {
 		s.readLocal(r)
@@ -472,7 +558,7 @@ func (s *Service) runProbeExit(r *probeRun) (network string, ok bool) {
 			return "", false
 		}
 		s.failProbe(r, errProbeGroupBusy)
-		return "", true
+		return "", false
 	}
 	defer s.probeExitMu.Unlock()
 	if r.ctx.Err() != nil {
@@ -481,30 +567,37 @@ func (s *Service) runProbeExit(r *probeRun) (network string, ok bool) {
 	client, err := s.probeClient(r.ctx, r.target)
 	if err != nil {
 		s.failProbe(r, err)
-		return "", true
+		return "", false
 	}
 	defer client.CloseIdleConnections()
+	client, seen := watchTraffic(client)
 	network = s.directNetwork(r)
 
-	found := true
 	if r.ip {
-		found = s.probeAddress(r, client)
+		s.probeAddress(r, client)
 	}
+	// Without an address the services are asked all the same: most sources of
+	// it are Cloudflare's and fail together, which says nothing about others.
 	var wg sync.WaitGroup
-	if r.ip && r.online && found && r.ctx.Err() == nil {
+	if r.ip && r.ctx.Err() == nil {
 		wg.Go(func() {
-			s.probeDepth(r, client)
+			if r.online {
+				s.probeDepth(r, client)
+			}
 			s.finishIP(r)
 		})
 	}
 	if r.unlock {
-		wg.Go(func() { s.probeServices(r, client, found, runUnlockChecks, unlockChecks, unlockReports) })
+		wg.Go(func() { s.probeServices(r, client, runUnlockChecks, unlockChecks, unlockReports) })
 	}
 	if r.reach {
-		wg.Go(func() { s.probeServices(r, client, found, runReachChecks, reachChecks, reachReports) })
+		wg.Go(func() { s.probeServices(r, client, runReachChecks, reachChecks, reachReports) })
 	}
 	wg.Wait()
 	s.settleSources(r)
+	if r.ip && r.unlock && seen.sent.Load() && !seen.answered.Load() {
+		s.reportDead(r)
+	}
 	if err := s.directLost(r.target); err != nil {
 		s.retractProbe(r, err)
 		return "", false
@@ -512,7 +605,34 @@ func (s *Service) runProbeExit(r *probeRun) (network string, ok bool) {
 	if s.directNetwork(r) != network {
 		network = "" // it changed meanwhile: there is no telling which one this was
 	}
-	return network, r.ctx.Err() == nil
+	return network, seen.sent.Load() && r.ctx.Err() == nil
+}
+
+// traffic notes whether the requests of a client were sent and whether any
+// of them was answered at all.
+type traffic struct {
+	base           http.RoundTripper
+	sent, answered atomic.Bool
+}
+
+// watchTraffic returns client with its traffic noted.
+func watchTraffic(client *http.Client) (*http.Client, *traffic) {
+	t := &traffic{base: client.Transport}
+	if t.base == nil {
+		t.base = http.DefaultTransport
+	}
+	c := *client
+	c.Transport = t
+	return &c, t
+}
+
+func (t *traffic) RoundTrip(r *http.Request) (*http.Response, error) {
+	t.sent.Store(true)
+	resp, err := t.base.RoundTrip(r)
+	if err == nil {
+		t.answered.Store(true)
+	}
+	return resp, err
 }
 
 // probeClient chooses the path to target for a whole run. The caller holds
@@ -571,26 +691,20 @@ func (p *probeState) services(r *probeRun) (out []map[string]model.UnlockReport)
 // runChecks is runUnlockChecks or runReachChecks.
 type runChecks func(ctx context.Context, client *http.Client, checks []unlockCheck, onResult func(i int, r model.UnlockResult)) []model.UnlockResult
 
-// probeServices runs a table of services, or says of each that the exit is
-// down when no address was found.
-func (s *Service) probeServices(r *probeRun, client *http.Client, found bool, run runChecks, checks []unlockCheck, to serviceReports) {
+// probeServices runs a table of services.
+func (s *Service) probeServices(r *probeRun, client *http.Client, run runChecks, checks []unlockCheck, to serviceReports) {
 	if r.ctx.Err() != nil {
 		return
 	}
-	if found {
-		ctx, cancel := context.WithTimeout(r.ctx, probeUnlockTimeout)
-		defer cancel()
-		run(ctx, client, checks, func(i int, res model.UnlockResult) {
-			s.updateServices(r, to, func(rep *model.UnlockReport) {
-				rep.Results[i] = res
-				rep.Done++
-			})
+	ctx, cancel := context.WithTimeout(r.ctx, probeUnlockTimeout)
+	defer cancel()
+	run(ctx, client, checks, func(i int, res model.UnlockResult) {
+		s.updateServices(r, to, func(rep *model.UnlockReport) {
+			rep.Results[i] = res
+			rep.Done++
 		})
-	}
+	})
 	s.updateServices(r, to, func(rep *model.UnlockReport) {
-		if !found {
-			failPending(rep.Results, i18n.T("出口不可用"))
-		}
 		rep.Running, rep.CheckedAt = false, s.d.now()
 	})
 }

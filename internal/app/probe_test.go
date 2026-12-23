@@ -635,16 +635,18 @@ func TestProbeAllStop(t *testing.T) {
 	}
 }
 
-// A run that ends while its path is being chosen stays 已停止: the canceled
-// choice is not a failure of the exit.
+// A run that ends while its path is being chosen says what ended it: the
+// canceled choice is not a failure of the exit.
 func TestProbeEndWhileChoosingPath(t *testing.T) {
 	for _, target := range []string{node, model.ProbeDirect} {
 		for _, c := range []struct {
 			name string
 			end  func(s *Service)
+			note string
 		}{
-			{"stop", func(s *Service) { _ = s.StopProbe() }},
-			{"change", func(s *Service) { s.endProbeRuns() }},
+			{"stop", func(s *Service) { _ = s.StopProbe() }, "已停止"},
+			{"change", func(s *Service) { s.endProbeRuns() }, "网络或设置已变化，请重新检测"},
+			{"network", func(s *Service) { s.endProbeRunsFor(endedByNetwork) }, "网络已变化，请重新检测"},
 		} {
 			t.Run(target+"/"+c.name, func(t *testing.T) {
 				h := probeHarness(t, newSites())
@@ -672,16 +674,16 @@ func TestProbeEndWhileChoosingPath(t *testing.T) {
 				c.end(h.s)
 				p := waitRuns(t, h)
 				rep, unlock := p.IP[target], p.Unlock[target]
-				if rep.Error != "已停止" || unlock.Error != "" || rep.Running || unlock.Running {
+				if rep.Error != c.note || unlock.Error != "" || rep.Running || unlock.Running {
 					t.Errorf("errors = %q, %q", rep.Error, unlock.Error)
 				}
 				for _, f := range rep.Sources {
-					if f.Status != model.SourceCanceled {
-						t.Errorf("%s = %q", f.Source, f.Status)
+					if f.Status != model.SourceCanceled || (f.Detail == c.note) != (c.name != "stop") {
+						t.Errorf("%s = %q, %q", f.Source, f.Status, f.Detail)
 					}
 				}
 				for _, r := range unlock.Results {
-					if r.Status != model.UnlockError || r.Note != "已停止" {
+					if r.Status != model.UnlockError || r.Note != c.note {
 						t.Errorf("%+v", r)
 					}
 				}
@@ -718,9 +720,14 @@ func TestProbeStopKeepsResults(t *testing.T) {
 	}
 }
 
-// Everything that may move the exit ends the run at once; Lanflow's own DNS
-// change does not.
+// Everything that may move the exit ends the run at once and is what the run
+// says of itself; Lanflow's own DNS change does not.
 func TestProbeEndsOnChange(t *testing.T) {
+	why := map[string]ending{
+		"stop": endedByStop, "restart": endedByReload, "start while running": endedByReload, "crash": endedByStop, "external stop": endedByStop,
+		"another core": endedByReload, "hot reload": endedByReload, "mode": endedByChange, "mode in the settings": endedByChange,
+		"network": endedByNetwork, "close all connections": endedByCut, "wake": endedByNetwork,
+	}
 	for _, c := range []struct {
 		name string
 		do   func(t *testing.T, n *netHarness)
@@ -806,6 +813,15 @@ func TestProbeEndsOnChange(t *testing.T) {
 			state := n.s.Probe()
 			if state.Run.Running != c.live || state.IP[node].Running != c.live {
 				t.Fatalf("live = %v, want %v: %+v", state.Run.Running, c.live, state)
+			}
+			want := why[c.name].text()
+			if !c.live && state.IP[node].Error != want {
+				t.Errorf("error = %q, want %q", state.IP[node].Error, want)
+			}
+			for _, r := range state.Unlock[node].Results {
+				if !c.live && r.Note != want {
+					t.Errorf("%s: %q, want %q", r.Service, r.Note, want)
+				}
 			}
 			release()
 			waitRuns(t, n.harness)
@@ -906,6 +922,9 @@ func TestProbeEndsWhenNodeIsGone(t *testing.T) {
 			}
 			if ip := mainIP(p.IP[node]); ip != "" {
 				t.Errorf("address %q for a node that is gone", ip)
+			}
+			if got := p.IP[node].Error + p.Stability[node].Error; got != "节点已不存在，请重新选择出口" {
+				t.Errorf("error = %q", got)
 			}
 			if got := st.asked(false); !slices.Equal(got, []string{hostCF, hostCF}) {
 				t.Errorf("asked after the update: %q, want the two other exits' only", got)
@@ -1226,8 +1245,8 @@ func TestSourcePause(t *testing.T) {
 	}
 }
 
-// Nothing answers: the address measured last is shown with what this
-// machine knows about it, and the services are not asked.
+// No source answers: the address measured last is shown with what this
+// machine knows about it.
 func TestProbeLastKnown(t *testing.T) {
 	st := newSites()
 	for _, host := range addressHosts {
@@ -1240,7 +1259,7 @@ func TestProbeLastKnown(t *testing.T) {
 	h.s.mu.Lock()
 	h.s.state.exits[node] = model.ExitInfo{Node: node, Source: model.LocateProbe, Exit: model.EndpointInfo{IP: ipA, Place: &jp}, Place: &jp, MeasuredAt: at}
 	h.s.mu.Unlock()
-	rep, unlock := probeAll(t, h, node)
+	rep, _ := probeAll(t, h, node)
 	if rep.Error == "" || len(rep.Addresses) != 0 || rep.LastKnown == nil || !rep.LastKnownAt.Equal(at) {
 		t.Fatalf("report = %+v", rep)
 	}
@@ -1259,19 +1278,163 @@ func TestProbeLastKnown(t *testing.T) {
 			t.Errorf("%s has a score", f.Source)
 		}
 	}
-	for _, r := range unlock.Results {
-		if r.Status != model.UnlockError || r.Note != "出口不可用" {
-			t.Errorf("%+v", r)
-		}
-	}
-	for _, host := range st.asked(false) {
-		if !slices.Contains(addressHosts, host) {
-			t.Errorf("asked %s without an exit", host)
-		}
-	}
 	// A node that was never measured has nothing to show.
 	if rep, _ := probeAll(t, h, "香港 01"); rep.LastKnown != nil || !rep.LastKnownAt.IsZero() || rep.Error == "" {
 		t.Errorf("never measured: %+v", rep)
+	}
+}
+
+// Without an address the services are asked all the same and each says how
+// it went; only when nothing at all is answered is it the exit.
+func TestProbeWithoutAddress(t *testing.T) {
+	allOf := func(st *sites, err any) {
+		for _, host := range append([]string{"1.1.1.1", "2606:4700:4700::1111", "[2606:4700:4700::1111]"}, addressHosts...) {
+			st.fail[host] = err
+		}
+	}
+	start := func(t *testing.T, st *sites) *harness {
+		h := probeHarness(t, st)
+		p := h.s.Settings().Probe
+		p.MoreServices = true
+		setProbe(t, h, p)
+		startCore(t, h)
+		return h
+	}
+	const dead = "经该出口的请求全部失败"
+
+	t.Run("sources refuse", func(t *testing.T) {
+		st := newSites()
+		allOf(st, 403)
+		h := start(t, st)
+		rep, unlock := probeAll(t, h, node)
+		reach := h.s.Probe().Reach[node]
+		if len(rep.Addresses) != 0 || !strings.HasPrefix(rep.Error, "没有取得出口地址：") || unlock.Error != "" || reach.Error != "" {
+			t.Errorf("report = %+v\nunlock = %+v\nreach = %+v", rep, unlock, reach)
+		}
+		if unlock.Done != len(unlockChecks) || reach.Done != len(reachChecks) || len(st.asked(false, reachHosts()...)) < len(reachChecks) {
+			t.Errorf("not all services were asked: %d, %d", unlock.Done, reach.Done)
+		}
+		for _, r := range append(unlock.Results, reach.Results...) {
+			if r.Status == model.UnlockPending || r.Status == model.UnlockError {
+				t.Errorf("answered, but %+v", r)
+			}
+		}
+		for _, f := range rep.Sources {
+			want := model.SourceRefused
+			if f.Source == model.SourceRegistry || f.Source == model.SourceRIPEstat || f.Source == model.SourcePTR {
+				want = model.SourceSkipped // there is no address to ask about
+			}
+			if f.Status != want {
+				t.Errorf("%s = %q, want %q", f.Source, f.Status, want)
+			}
+		}
+	})
+	t.Run("sources time out", func(t *testing.T) {
+		st := newSites()
+		allOf(st, timeoutErr{})
+		h := start(t, st)
+		rep, unlock := probeAll(t, h, node)
+		if strings.Contains(rep.Error, dead) || unlock.Error != "" {
+			t.Errorf("the services were answered: %q, %q", rep.Error, unlock.Error)
+		}
+	})
+	t.Run("nothing answers", func(t *testing.T) {
+		st := newSites()
+		h := start(t, st)
+		st.set(func(st *sites) { st.answer = nil })
+		h.s.d.httpVia = func(int, time.Duration) *http.Client { return failingClient() }
+		rep, unlock := probeAll(t, h, node)
+		if !strings.HasPrefix(rep.Error, dead+"：") || !strings.Contains(rep.Error, "Cloudflare") || unlock.Error != dead || h.s.Probe().Reach[node].Error != dead {
+			t.Errorf("errors: %q, %q", rep.Error, unlock.Error)
+		}
+		for _, r := range unlock.Results {
+			if r.Status != model.UnlockError || r.Note == "" || r.Note == dead {
+				t.Errorf("%+v", r)
+			}
+		}
+		// A part of the check alone does not tell.
+		probeIP(t, h, node, true)
+		if rep := h.s.Probe().IP[node]; strings.Contains(rep.Error, dead) {
+			t.Errorf("after ProbeIP alone: %q", rep.Error)
+		}
+	})
+	t.Run("found over one family", func(t *testing.T) {
+		st := newSites()
+		withRegistry(st)
+		for _, host := range addressHosts {
+			st.fail[host] = 403
+		}
+		h := start(t, st)
+		rep, _ := probeAll(t, h, node)
+		if len(rep.Addresses) == 0 || rep.Error != "" || rep.Addresses[0].Registry == nil {
+			t.Errorf("report = %+v", rep)
+		}
+	})
+	t.Run("not asked", func(t *testing.T) {
+		st := newSites()
+		h := start(t, st)
+		h.s.mu.Lock()
+		h.s.state.probePort = 0
+		h.s.mu.Unlock()
+		rep, unlock := probeAll(t, h, node)
+		if rep.Error != errProbePort.Error() || unlock.Error != rep.Error {
+			t.Errorf("errors: %q, %q", rep.Error, unlock.Error)
+		}
+		for _, r := range append(unlock.Results, h.s.Probe().Reach[node].Results...) {
+			if r.Status != model.UnlockError || r.Note != "未检测：探测端口不可用" {
+				t.Errorf("%+v", r)
+			}
+		}
+		if got := st.asked(false, reachHosts()...); len(got) != 0 {
+			t.Errorf("asked %q", got)
+		}
+	})
+}
+
+// What was found about the direct exit is out of date once the network has
+// changed, until it is checked again; a node's results are not touched.
+func TestProbeDirectStale(t *testing.T) {
+	st := newSites()
+	h := probeHarness(t, st)
+	h.s.probeRoundGap = time.Millisecond
+	h.s.d.directProbe = directSites(st)
+	startCore(t, h)
+	for _, target := range []string{node, model.ProbeDirect} {
+		probeAll(t, h, target)
+		probeStability(t, h, target)
+		if err := h.s.ProbeReach(target); err != nil {
+			t.Fatal(err)
+		}
+		waitRuns(t, h)
+	}
+	stale := func(target string) []string {
+		p := h.s.Probe()
+		return []string{p.IP[target].Stale, p.Unlock[target].Stale, p.Reach[target].Stale, p.Stability[target].Stale}
+	}
+	none, all := []string{"", "", "", ""}, slices.Repeat([]string{"网络已变化，请重新检测"}, 4)
+	if got := stale(model.ProbeDirect); !slices.Equal(got, none) {
+		t.Fatalf("before: %q", got)
+	}
+	h.s.forgetDirect()
+	if got := stale(model.ProbeDirect); !slices.Equal(got, all) {
+		t.Errorf("the direct exit: %q", got)
+	}
+	if got := stale(node); !slices.Equal(got, none) {
+		t.Errorf("a node: %q", got)
+	}
+	if rep := h.s.Probe().IP[model.ProbeDirect]; mainIP(rep) != ipA {
+		t.Errorf("the result is gone: %+v", rep)
+	}
+	if err := h.s.ProbeUnlock(model.ProbeDirect); err != nil {
+		t.Fatal(err)
+	}
+	waitRuns(t, h)
+	if got := stale(model.ProbeDirect); got[0] == "" || got[1] != "" {
+		t.Errorf("after checking the services again: %q", got)
+	}
+	probeAll(t, h, model.ProbeDirect)
+	if got := stale(model.ProbeDirect); got[0] != "" {
+		t.Errorf("after checking again: %q", got)
 	}
 }
 

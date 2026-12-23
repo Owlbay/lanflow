@@ -18,8 +18,8 @@ import (
 	"lanflow/internal/model"
 )
 
-// What a run looks into once it has the exit's address, side by side with
-// the services: which address the exit has over IPv4 and over IPv6, and what
+// What a run looks into after it asked for the exit's address, side by side
+// with the services: which address the exit has over IPv4 and over IPv6, and what
 // the registry, the routing and the reverse DNS say about it. All requests
 // take the run's one path: asked past the exit, a registry would see this
 // machine's address together with the one it is asked about. The same goes
@@ -106,7 +106,10 @@ type lookup struct {
 func (s *Service) probeRegistry(ctx context.Context, r *probeRun, client *http.Client, families <-chan struct{}) {
 	ips := r.addresses()
 	if len(ips) == 0 {
-		return
+		<-families // may find what the other sources did not
+		if ips = r.addresses(); len(ips) == 0 {
+			return
+		}
 	}
 	first, err := netip.ParseAddr(ips[0])
 	if err != nil {

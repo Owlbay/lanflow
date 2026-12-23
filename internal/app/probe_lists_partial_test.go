@@ -43,15 +43,15 @@ func TestProbeListsPartialAfterRestart(t *testing.T) {
 	h.s.lists = iplist.New(iplist.Options{Dir: filepath.Join(h.dir, ipIntelDir), Now: h.s.d.now})
 	h.s.listsChanged()
 	pub.asked()
-	probeIP(t, h, node, true)
+	probeIP(t, h, node, false)
 	check("restarted", "", true)
 	if asked := pub.asked(); len(asked) != 0 {
-		t.Errorf("checking the exit alone asked for %q", asked)
+		t.Errorf("checking without the online sources asked for %q", asked)
 	}
 
 	pub.set(func() { clear(pub.fail) })
-	probeAll(t, h, node)
-	refreshed(t, h, pub, 1)
+	probeIP(t, h, node, true)
+	refreshed(t, h, pub, 5)
 	check("checked", "", false)
 	asked := pub.asked()
 	for _, u := range missing {

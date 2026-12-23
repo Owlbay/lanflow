@@ -826,6 +826,7 @@ func TestListLookupPartial(t *testing.T) {
 	p.update(model.SourceFailed, Cloudflare)
 	p.lookup("104.16.0.1", []string{Cloudflare}, []string{Cloudflare}, "cloudflare 104.16.0.0/13")
 	p.lookup("2606:4700::1111", []string{Cloudflare}, nil)
+	p.pass(retrySteps[0])
 	if due := p.s.Due([]string{Cloudflare}); len(due) != 1 {
 		t.Error("half a list is not due")
 	}

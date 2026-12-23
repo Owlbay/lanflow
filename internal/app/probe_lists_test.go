@@ -51,6 +51,7 @@ type publishers struct {
 	body map[string]string
 	fail map[string]error                 // by "via" or "direct": the whole client; by URL: that file
 	hold func(url string) <-chan struct{} // the answer waits for it, nil = at once
+	code map[string]int                   // by URL: answered with this status
 }
 
 func fill(n int, line func(i int) string) string {
@@ -102,7 +103,7 @@ func (l line) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	body, ok := l.p.body[url]
 	err := errors.Join(l.p.fail[l.name], l.p.fail[url])
-	hold := l.p.hold
+	hold, code := l.p.hold, l.p.code[url]
 	l.p.mu.Unlock()
 	if hold != nil {
 		if gate := hold(url); gate != nil {
@@ -120,6 +121,9 @@ func (l line) RoundTrip(r *http.Request) (*http.Response, error) {
 	tag := fmt.Sprintf(`"%08x"`, crc32.ChecksumIEEE([]byte(body)))
 	resp.Header.Set("ETag", tag)
 	switch {
+	case code != 0:
+		resp.StatusCode = code
+		resp.Header.Set("Retry-After", "1800")
 	case !ok:
 		resp.StatusCode = http.StatusNotFound
 	case r.Header.Get("If-None-Match") == tag:
@@ -506,8 +510,10 @@ func TestProbeListsUpdateFails(t *testing.T) {
 		t.Errorf("%+v", lists)
 	}
 
-	// The next check that can brings them up to date.
+	// The next check that can brings them up to date, once they were left
+	// alone long enough: Tor's has failed twice, the others once.
 	pub.set(func() { clear(pub.fail) })
+	clock.Add(int64(time.Hour))
 	pub.asked()
 	probeAll(t, h, node)
 	lists = refreshed(t, h, pub, 6)
@@ -694,6 +700,194 @@ func TestProbeListsInBackground(t *testing.T) {
 	}
 }
 
+// A list that cannot be downloaded is not asked for again with every check,
+// only once a while has passed or when the user asks for it.
+func TestProbeListsBackOff(t *testing.T) {
+	pub := newPublishers()
+	h, clock := listHarness(t, newSites(), pub)
+	startCore(t, h)
+	pub.set(func() { pub.fail["via"], pub.fail["direct"] = errors.New("refused"), errors.New("refused") })
+	changeProbe(t, h, func(set *model.ProbeSettings) { set.NetworkLists, set.SpamhausDROP, set.AppleRelay = true, true, true })
+	waitLists(t, h)
+	if got := pub.asked(); len(got) != 20 {
+		t.Fatalf("%d requests for 10 files, two ways each: %q", len(got), got)
+	}
+	quiet := func(when string) {
+		t.Helper()
+		for range 3 {
+			probeAll(t, h, node)
+			probeIP(t, h, node, true)
+		}
+		time.Sleep(20 * time.Millisecond)
+		waitLists(t, h)
+		if got := pub.asked(); len(got) != 0 {
+			t.Errorf("%s: asked %q", when, got)
+		}
+	}
+	quiet("at once")
+	if err := h.s.UpdateProbeLists(nil); err != nil {
+		t.Fatal(err)
+	}
+	waitLists(t, h)
+	if got := pub.asked(); len(got) != 20 {
+		t.Errorf("on request: %d requests", len(got))
+	}
+	clock.Add(int64(59 * time.Minute)) // the second failure in a row
+	quiet("within the hour")
+	clock.Add(int64(time.Minute))
+	probeAll(t, h, node)
+	refreshed(t, h, pub, 20)
+	pub.asked()
+	quiet("after the third")
+}
+
+// A publisher that limits the requests is not asked the other way; one that
+// refuses is.
+func TestProbeListsLimited(t *testing.T) {
+	pub := newPublishers()
+	h, clock := listHarness(t, newSites(), pub)
+	startCore(t, h)
+	tor, aws := listURLs[iplist.Tor][0], listURLs[iplist.AWS][0]
+	pub.set(func() { pub.code = map[string]int{tor: 429, aws: 403} })
+	changeProbe(t, h, network)
+	lists := waitLists(t, h)
+	if lists[iplist.Tor].Error != model.SourceLimited || lists[iplist.AWS].Error != model.SourceRefused {
+		t.Errorf("%+v", lists)
+	}
+	got := pub.asked()
+	if slices.Contains(got, "direct "+tor) || !slices.Contains(got, "via "+tor) || !slices.Contains(got, "direct "+aws) {
+		t.Errorf("asked %q", got)
+	}
+	// It said for how long: half an hour, not the ten minutes of the other.
+	clock.Store(int64(11 * time.Minute))
+	probeAll(t, h, node)
+	refreshed(t, h, pub, 2)
+	if got := pub.asked(); !slices.Equal(got, []string{"direct " + aws, "via " + aws}) {
+		t.Errorf("after 11 minutes: asked %q", got)
+	}
+	clock.Store(int64(31 * time.Minute))
+	probeAll(t, h, node)
+	refreshed(t, h, pub, 1)
+	if got := pub.asked(); !slices.Equal(got, []string{"via " + tor}) {
+		t.Errorf("after 31 minutes: asked %q", got)
+	}
+}
+
+// Three lists at a time, and Apple's when the others are over: one that
+// takes long does not keep the others.
+func TestProbeListsSideBySide(t *testing.T) {
+	pub := newPublishers()
+	h, _ := listHarness(t, newSites(), pub)
+	gate := make(chan struct{})
+	var mu sync.Mutex
+	now, most := 0, 0
+	tor, apple := listURLs[iplist.Tor][0], listURLs[iplist.Apple][0]
+	pub.set(func() {
+		pub.hold = func(url string) <-chan struct{} {
+			mu.Lock()
+			now++
+			most = max(most, now)
+			mu.Unlock()
+			if url != tor {
+				time.Sleep(5 * time.Millisecond)
+			} else {
+				<-gate
+			}
+			mu.Lock()
+			now--
+			mu.Unlock()
+			return nil
+		}
+	})
+	changeProbe(t, h, func(set *model.ProbeSettings) { set.NetworkLists, set.SpamhausDROP, set.AppleRelay = true, true, true })
+	left := func() (out []string) {
+		for _, l := range h.s.ProbeLists() {
+			if l.Updating {
+				out = append(out, l.ID)
+			}
+		}
+		return out
+	}
+	if !waitFor(func() bool { return slices.Equal(left(), []string{iplist.Tor, iplist.Apple}) }) {
+		t.Fatalf("still on their way: %q", left())
+	}
+	if got := pub.asked(); slices.Contains(got, "direct "+apple) {
+		t.Error("Apple's did not wait for the others")
+	}
+	close(gate)
+	waitLists(t, h)
+	if got := pub.asked(); !slices.Equal(got, []string{"direct " + apple}) {
+		t.Errorf("last asked for %q", got)
+	}
+	if mu.Lock(); most != listParallel {
+		t.Errorf("%d at a time, want %d", most, listParallel)
+	}
+	mu.Unlock()
+}
+
+// While a list is on its way the report says that it is still to come, not
+// for one that failed or does not apply.
+func TestProbeListsPending(t *testing.T) {
+	pub := newPublishers()
+	h, _ := listHarness(t, newSites(), pub)
+	startCore(t, h)
+	gate := make(chan struct{})
+	aws, tor := listURLs[iplist.AWS][0], listURLs[iplist.Tor][0]
+	pub.set(func() {
+		pub.fail[tor] = errors.New("refused")
+		pub.hold = func(url string) <-chan struct{} {
+			if url == aws {
+				return gate
+			}
+			return nil
+		}
+	})
+	h.s.mu.Lock()
+	h.s.state.settings.Probe.NetworkLists = true // as on a new installation: nothing is downloaded yet
+	h.s.mu.Unlock()
+	probeAll(t, h, node)
+	if !waitFor(func() bool { return slices.Equal(h.s.Probe().IP[node].ListsPending, []string{iplist.AWS}) }) {
+		t.Fatalf("pending %q", h.s.Probe().IP[node].ListsPending)
+	}
+	if rep := h.s.Probe().IP[node]; rep.Running || len(rep.Addresses[0].Lists) != 0 {
+		t.Errorf("report = %+v", rep)
+	}
+	close(gate)
+	waitLists(t, h)
+	rep := h.s.Probe().IP[node]
+	if len(rep.ListsPending) != 0 || !slices.Equal(hitLists(rep.Addresses[0]), []string{iplist.AWS}) {
+		t.Errorf("when it is there: %+v", rep)
+	}
+	// An update of a list the address was compared with changes nothing.
+	pub.set(func() { pub.hold = func(string) <-chan struct{} { return make(chan struct{}) } })
+	if err := h.s.UpdateProbeLists([]string{iplist.AWS}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.s.Probe().IP[node].ListsPending; len(got) != 0 {
+		t.Errorf("pending %q", got)
+	}
+}
+
+// Checking the exit alone downloads the lists there are none of, and leaves
+// the refresh of the others to a whole check.
+func TestProbeListsWithProbeIP(t *testing.T) {
+	pub := newPublishers()
+	h, clock := listHarness(t, newSites(), pub)
+	startCore(t, h)
+	changeProbe(t, h, network)
+	waitLists(t, h)
+	pub.asked()
+	if err := h.s.lists.Remove([]string{iplist.Oracle}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Store(int64(25 * time.Hour)) // all are due
+	probeIP(t, h, node, true)
+	refreshed(t, h, pub, 1)
+	if got := pub.asked(); !slices.Equal(got, []string{"via " + listURLs[iplist.Oracle][0]}) {
+		t.Errorf("asked %q", got)
+	}
+}
+
 // Turning the lists off ends the download: nothing more is asked for or
 // kept. Turned on again they are downloaded anew.
 func TestProbeListsOffDuringDownload(t *testing.T) {
@@ -701,7 +895,7 @@ func TestProbeListsOffDuringDownload(t *testing.T) {
 	h, _ := listHarness(t, newSites(), pub)
 	pub.set(func() { pub.hold = func(string) <-chan struct{} { return make(chan struct{}) } })
 	changeProbe(t, h, network)
-	if !waitFor(func() bool { pub.mu.Lock(); defer pub.mu.Unlock(); return len(pub.seen) == 1 }) {
+	if !waitFor(func() bool { pub.mu.Lock(); defer pub.mu.Unlock(); return len(pub.seen) == listParallel }) {
 		t.Fatal("no request")
 	}
 	changeProbe(t, h, func(set *model.ProbeSettings) { set.NetworkLists = false })
@@ -713,7 +907,7 @@ func TestProbeListsOffDuringDownload(t *testing.T) {
 	pub.set(func() { pub.hold = nil })
 	h.s.updateLists(networkIDs) // by a check that found them due just before
 	time.Sleep(20 * time.Millisecond)
-	if got := pub.asked(); len(got) != 1 {
+	if got := pub.asked(); len(got) != listParallel {
 		t.Errorf("asked %q", got)
 	}
 	if got := listFiles(t, h); len(got) != 0 {
@@ -761,7 +955,7 @@ func TestProbeListsCleanCaches(t *testing.T) {
 	if err := h.s.UpdateProbeLists(nil); err != nil {
 		t.Fatal(err)
 	}
-	if !waitFor(func() bool { pub.mu.Lock(); defer pub.mu.Unlock(); return len(pub.seen) == 1 }) {
+	if !waitFor(func() bool { pub.mu.Lock(); defer pub.mu.Unlock(); return len(pub.seen) == listParallel }) {
 		t.Fatal("no request")
 	}
 	freed, err := h.s.CleanCaches()
@@ -775,7 +969,7 @@ func TestProbeListsCleanCaches(t *testing.T) {
 		}
 	}
 	time.Sleep(20 * time.Millisecond)
-	if files, got := listFiles(t, h), pub.asked(); len(files) != 0 || len(got) != 1 || used().Bytes != 0 {
+	if files, got := listFiles(t, h), pub.asked(); len(files) != 0 || len(got) != listParallel || used().Bytes != 0 {
 		t.Errorf("files %q, asked %q", files, got)
 	}
 	rep := h.s.Probe().IP[node]

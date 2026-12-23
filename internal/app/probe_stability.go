@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"lanflow/internal/i18n"
 	"lanflow/internal/ipquality"
 	"lanflow/internal/model"
 )
@@ -34,7 +33,7 @@ type round struct {
 	facts   []model.SourceFact
 	network string // where the direct exit was measured (directNetwork)
 	err     error  // why there is no address
-	void    bool   // the path was lost: what was found says nothing about the exit
+	void    bool   // nothing was asked, or not through the exit: no record of it
 }
 
 // runStability runs the rounds of r.
@@ -92,12 +91,12 @@ func (s *Service) stabilityRound(r *probeRun) round {
 	locked := s.lockProbeExit(ctx)
 	cancel()
 	if !locked {
-		return round{err: errProbeGroupBusy}
+		return round{err: errProbeGroupBusy, void: true}
 	}
 	defer s.probeExitMu.Unlock()
 	client, err := s.probeClient(r.ctx, r.target)
 	if err != nil {
-		return round{err: err}
+		return round{err: err, void: true}
 	}
 	defer client.CloseIdleConnections()
 	rd := round{network: s.directNetwork(r), facts: s.askAddress(r, client)}
@@ -140,10 +139,10 @@ func (s *Service) updateStability(r *probeRun, fn func(rep *model.StabilityRepor
 }
 
 // stopStability closes the report of r that was ended before its last
-// round; call with mu held.
-func (p *probeState) stopStability(r *probeRun, now time.Time) {
+// round, with why; call with mu held.
+func (p *probeState) stopStability(r *probeRun, why string, now time.Time) {
 	if rep, ok := p.stable[r.target]; ok && r.stability && rep.Running {
-		rep.Error = i18n.T("已停止")
+		rep.Error = why
 		rep.Running, rep.CheckedAt = false, now
 		p.stable[r.target] = rep
 	}

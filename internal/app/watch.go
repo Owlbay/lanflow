@@ -499,7 +499,7 @@ func (s *Service) recheckFor(triggers []string) {
 		return
 	}
 
-	s.endProbeRuns() // the network may lead elsewhere now
+	s.endProbeRunsFor(endedByNetwork) // the network may lead elsewhere now
 	s.forgetDirect()
 	netChanged := !known || len(changes) > 0 || infoErr != nil
 	if netChanged {
@@ -689,7 +689,7 @@ func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged, wak
 				s.alog.Debugf("network recheck: close stale connections failed: %v", err)
 			} else {
 				res.healed = append(res.healed, "closed stale connections")
-				s.endProbeRuns() // those that began since: their requests were cut
+				s.endProbeRunsFor(endedByNetwork) // those that began since: their requests were cut
 			}
 		}
 	}
