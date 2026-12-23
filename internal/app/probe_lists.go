@@ -15,10 +15,11 @@ import (
 )
 
 // The published network lists of the 检测 page (package iplist): clouds, CDN
-// and Tor, iCloud Private Relay, Spamhaus DROP. Each group is off until the
-// user turns it on in 检测设置, which downloads it at once; later the lists
-// that are due are refreshed when a check starts (ProbeAll) or on request.
-// Turning a group off deletes its files.
+// and Tor, iCloud Private Relay, Spamhaus DROP. Each group is on unless the
+// user turns it off in 检测设置. A list that was never obtained is downloaded
+// when a check starts (ProbeAll), never before; later the lists that are due
+// are refreshed then, or on request. Turning a group off deletes its files,
+// and turning it on again downloads it at once.
 //
 // A download is no part of a run: it does not use the probe group, holds up
 // nothing, and goes on when the run is stopped. When a list has changed, the

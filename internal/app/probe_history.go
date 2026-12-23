@@ -15,8 +15,8 @@ import (
 	"lanflow/internal/probehist"
 )
 
-// The history of the 检测 page (package probehist): off until the user turns
-// it on, and then one record for each ProbeAll, each ProbeIP that asks the
+// The history of the 检测 page (package probehist): unless the user turns it
+// off, one record for each ProbeAll, each ProbeIP that asks the
 // online sources and each round of ProbeStability. It is written once the
 // result is final; a run that was stopped or taken back leaves none.
 //

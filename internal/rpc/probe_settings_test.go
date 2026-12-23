@@ -18,10 +18,13 @@ import (
 // the test of the same name in package app.)
 func TestProbeSettingsLocalOnly(t *testing.T) {
 	h := start(t, func(context.Context, rpc.Consent) (rpc.Answer, error) { return rpc.AnswerAlways, nil })
-	before := h.fake.Settings().Probe
-	if before != (model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true}) {
-		t.Fatalf("defaults of the fake: %+v", before)
+	// Some on and some off, so that a change in either direction shows.
+	set := h.fake.Settings()
+	set.Probe = model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true}
+	if err := h.fake.SaveSettings(set); err != nil {
+		t.Fatal(err)
 	}
+	before := h.fake.Settings().Probe
 	sync := filepath.Join(h.dir, "sync")
 	if err := os.MkdirAll(sync, 0o700); err != nil {
 		t.Fatal(err)

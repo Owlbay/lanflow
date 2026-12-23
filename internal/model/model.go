@@ -656,14 +656,16 @@ type Settings struct {
 // and agents may not change them. No field is omitempty: a source turned
 // off must be stored as false, or the default (true) would come back.
 type ProbeSettings struct {
-	// Online sources, on by default. One that is off is not asked in the
-	// next run (SourceOff).
+	// Every choice is on by default.
+
+	// Online sources. One that is off is not asked in the next run
+	// (SourceOff).
 	IPQuery   bool // risk facts from IPQuery
 	IPPure    bool // the score of IPPure
 	Registry  bool // RDAP and RIPEstat: registration and routing
 	DualStack bool // Cloudflare's literal IPv4 and IPv6 addresses
 
-	// Downloaded lists, off by default.
+	// Downloaded lists. None is downloaded before the first check.
 	NetworkLists bool // published ranges of clouds and CDNs, Tor exits
 	AppleRelay   bool // iCloud Private Relay ranges (a large file)
 	SpamhausDROP bool

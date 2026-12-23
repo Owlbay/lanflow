@@ -67,6 +67,11 @@ func TestProbeRunWindowOnly(t *testing.T) {
 // The window sees the lists change with the settings and with an update.
 func TestProbeListsWindow(t *testing.T) {
 	ui := start(t, nil).dial(t, "ui", false)
+	off := ui.Settings()
+	off.Probe.NetworkLists, off.Probe.AppleRelay, off.Probe.SpamhausDROP = false, false, false
+	if err := ui.SaveSettings(off); err != nil {
+		t.Fatal(err)
+	}
 	if lists := ui.ProbeLists(); len(lists) != 7 || lists[0].Enabled {
 		t.Fatalf("lists = %+v", lists)
 	}
@@ -96,6 +101,11 @@ func TestProbeListsWindow(t *testing.T) {
 func TestProbeHistoryWindow(t *testing.T) {
 	h := start(t, nil)
 	ui := h.dial(t, "ui", false)
+	off := ui.Settings()
+	off.Probe.History = false
+	if err := ui.SaveSettings(off); err != nil {
+		t.Fatal(err)
+	}
 	if got := ui.ProbeHistory(model.ProbeDirect); got.Enabled || got.Samples != 0 {
 		t.Fatalf("history = %+v", got)
 	}

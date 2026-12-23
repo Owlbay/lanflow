@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -130,12 +131,30 @@ func (s *sites) client() *http.Client { return &http.Client{Transport: s} }
 
 var addressHosts = []string{hostCF, hostIpify, hostQuery, hostIPPure}
 
+// sourcesOnly is a settings file with the lists, more services and history
+// turned off, for the tests that turn on what they look at.
+const sourcesOnly = `{"Probe": {"NetworkLists": false, "AppleRelay": false, "SpamhausDROP": false, "MoreServices": false, "History": false}}`
+
 // probeHarness is a harness whose exits all lead to st: the probe listener's
 // client only; any other client fails, and the leak check stays on the
-// machine.
+// machine. Its settings are sourcesOnly.
 func probeHarness(t *testing.T, st *sites) *harness {
 	t.Helper()
-	h := newHarness(t, nil)
+	return probeHarnessFrom(t, st, sourcesOnly)
+}
+
+// probeHarnessFrom is probeHarness with the given settings file; "" for a
+// fresh installation.
+func probeHarnessFrom(t *testing.T, st *sites, settings string) *harness {
+	t.Helper()
+	h := newHarness(t, func(h *harness) {
+		if settings == "" {
+			return
+		}
+		if err := os.WriteFile(filepath.Join(h.dir, settingsFile), []byte(settings), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
 	h.s.d.httpVia = func(port int, _ time.Duration) *http.Client {
 		if port == 40000 {
 			return st.client()

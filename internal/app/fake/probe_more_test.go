@@ -36,6 +36,7 @@ func TestShowReach(t *testing.T) {
 	}
 
 	// A run has them only when they are on.
+	f.set.Probe.MoreServices = false
 	if err := f.ProbeAll(node, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +111,7 @@ func TestProbeStability(t *testing.T) {
 
 func TestShowHistory(t *testing.T) {
 	f := NewInstant()
+	f.set.Probe.History = false
 	type sum struct{ samples, valid, ip4, ip6, ipChanges, asnChanges, kindChanges, networks, compared, unknown int }
 	for _, c := range []struct {
 		target string

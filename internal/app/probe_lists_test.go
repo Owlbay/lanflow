@@ -153,6 +153,11 @@ func (p *publishers) askedDirectly(ids ...string) bool {
 func listHarness(t *testing.T, st *sites, pub *publishers) (h *harness, clock *atomic.Int64) {
 	t.Helper()
 	h = probeHarness(t, st)
+	return h, wireLists(h, st, pub)
+}
+
+// wireLists leads the downloads of h to pub.
+func wireLists(h *harness, st *sites, pub *publishers) (clock *atomic.Int64) {
 	clock = new(atomic.Int64)
 	h.s.d.now = func() time.Time { return time.Now().Add(time.Duration(clock.Load())) }
 	probe := h.s.d.httpVia
@@ -164,7 +169,7 @@ func listHarness(t *testing.T, st *sites, pub *publishers) (h *harness, clock *a
 	}
 	h.s.d.httpDirect = func(time.Duration) *http.Client { return &http.Client{Transport: line{pub, "direct"}} }
 	h.s.d.directProbe = directSites(st)
-	return h, clock
+	return clock
 }
 
 func changeProbe(t *testing.T, h *harness, fn func(set *model.ProbeSettings)) {
@@ -240,8 +245,8 @@ func hitLists(a model.ExitAddress) (out []string) {
 	return out
 }
 
-// By default no check asks for a list or compares with one.
-func TestProbeListsOffByDefault(t *testing.T) {
+// With the lists off no check asks for one or compares with one.
+func TestProbeListsOff(t *testing.T) {
 	st, pub := newSites(), newPublishers()
 	h, _ := listHarness(t, st, pub)
 	startCore(t, h)

@@ -122,6 +122,7 @@ func TestProbeAll(t *testing.T) {
 // in a result.
 func TestProbeLists(t *testing.T) {
 	f := NewInstant()
+	f.set.Probe = model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true}
 	if err := f.UpdateProbeLists(nil); err == nil {
 		t.Error("updated with every list off")
 	}

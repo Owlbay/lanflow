@@ -298,13 +298,13 @@ func TestProbeReach(t *testing.T) {
 	h := probeHarness(t, st)
 	startCore(t, h)
 
-	// Off by default: no run but ProbeReach itself goes there.
+	// Turned off: no run but ProbeReach itself goes there.
 	probeAll(t, h, node)
 	if p := h.s.Probe(); len(p.Reach) != 0 {
-		t.Errorf("by default: %+v", p.Reach)
+		t.Errorf("turned off: %+v", p.Reach)
 	}
 	if got := st.asked(true, reachHosts()...); len(got) != 0 {
-		t.Errorf("asked by default: %q", got)
+		t.Errorf("asked although turned off: %q", got)
 	}
 
 	if err := h.s.ProbeReach(node); err != nil {
