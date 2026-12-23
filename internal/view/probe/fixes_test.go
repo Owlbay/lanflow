@@ -46,7 +46,7 @@ func TestKeepsExitOfRun(t *testing.T) {
 		for _, press := range []string{"开始检测", "只重新检测 出口 IP · " + node, "只重新检测 服务解锁 · " + node} {
 			api := &calls{Fake: fake.NewInstant()}
 			e, _ := testEnv(api.Fake)
-			e.API, e.Phone = api, phone
+			e.API, e.Phone, e.Mobile, e.Touch = api, phone, phone, phone
 			p := New(e)
 			tt := ui.NewTester(p.View, 1180, 2400)
 
@@ -285,7 +285,7 @@ func TestConclusionReadable(t *testing.T) {
 	for _, phone := range []bool{false, true} {
 		api := fake.NewInstant()
 		e, _ := testEnv(api)
-		e.Phone = phone
+		e.Phone, e.Mobile, e.Touch = phone, phone, phone
 		tt := ui.NewTester(New(e).View, 600, 1400)
 		api.ShowProbe(node, fake.ProbeOneAddress)
 		tt.Frame()
@@ -348,7 +348,7 @@ func TestLeavesRemovedExit(t *testing.T) {
 		for _, gone := range []string{node, chosen} {
 			api := &calls{Fake: fake.NewInstant()}
 			e, _ := testEnv(api.Fake)
-			e.API, e.Phone = api, phone
+			e.API, e.Phone, e.Mobile, e.Touch = api, phone, phone, phone
 			p := New(e)
 			tt := ui.NewTester(p.View, 1180, 2400)
 			if gone == chosen {

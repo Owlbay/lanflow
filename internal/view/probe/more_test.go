@@ -52,7 +52,7 @@ func TestOpeningAsksNothing(t *testing.T) {
 	for _, phone := range []bool{false, true} {
 		for _, results := range []bool{false, true} {
 			api, p, r, tt := open(t, 1180, 6000)
-			p.e.Phone = phone
+			p.e.Phone, p.e.Mobile, p.e.Touch = phone, phone, phone
 			save(t, api.Fake, everything)
 			if results {
 				api.ShowProbe(node, fake.ProbeTwoAddresses)
@@ -103,7 +103,7 @@ func TestSettingsSwitches(t *testing.T) {
 			{"记录检测历史", func(s *model.ProbeSettings) *bool { return &s.History }},
 		} {
 			api, p, r, tt := open(t, 1180, 1600)
-			p.e.Phone = phone
+			p.e.Phone, p.e.Mobile, p.e.Touch = phone, phone, phone
 			p.openSettings()
 			settle(tt)
 			set := api.Settings() // changed elsewhere, not drawn yet
@@ -180,7 +180,7 @@ func TestSettingsNotSaved(t *testing.T) {
 func TestTurnOnInPlace(t *testing.T) {
 	for _, phone := range []bool{false, true} {
 		api, p, _, tt := open(t, 1180, 3000)
-		p.e.Phone = phone
+		p.e.Phone, p.e.Mobile, p.e.Touch = phone, phone, phone
 		tt.Frame()
 		before := api.Settings().Probe
 		if r := find(t, p, "ip:lists"); !strings.Contains(r.text, "3.3 MB 官方网段：Tor、AWS、Google、Oracle、Cloudflare") {

@@ -430,7 +430,7 @@ func TestPausedHighlightUnreadAndPhoneAtom(t *testing.T) {
 	}
 
 	// PhoneActions pause toggle must keep pausedAtom in sync.
-	e.Phone = true
+	e.SetForm(env.FormPhone)
 	phoneTester := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Gap(8).Children(func() { p.PhoneActions(c) })
 	}, 400, 120)

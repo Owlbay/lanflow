@@ -58,10 +58,10 @@ func (p *Page) exportDialog(c *ui.Context, t *ui.Theme) {
 			}
 			ui.Row(c).Gap(8).Children(func() {
 				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Clicked() {
 					p.export.open = false
 				}
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("选择位置并导出…")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("选择位置并导出…")), p.e.Touch).Clicked() {
 					include := p.export.subs
 					p.export.open = false
 					go p.exportSettings(include)

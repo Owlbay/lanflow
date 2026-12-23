@@ -163,10 +163,10 @@ func (p *Page) addDialog(c *ui.Context, t *ui.Theme) {
 				ui.Text(c, p.addErr).FontSize(12).TextColor(t.Danger)
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Clicked() {
 					p.addOpen = false
 				}
-				env.DialogButton(ui.PrimaryButton(c, i18n.T("添加")), p.e.Phone).OnClick(p.addSite)
+				env.DialogButton(ui.PrimaryButton(c, i18n.T("添加")), p.e.Touch).OnClick(p.addSite)
 			})
 		})
 	})

@@ -39,7 +39,7 @@ func openAt(t *testing.T, phone bool, main string) (*calls, *Page, *rec, *ui.Tes
 		t.Fatal(err)
 	}
 	e, r := testEnv(api.Fake)
-	e.API, e.Phone = api, phone
+	e.API, e.Phone, e.Mobile, e.Touch = api, phone, phone, phone
 	p := New(e)
 	return api, p, r, ui.NewTester(p.View, 1180, 2400)
 }

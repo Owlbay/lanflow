@@ -1220,7 +1220,7 @@ func (p *Page) providerRows(c *ui.Context, t *ui.Theme, provs []model.RuleProvid
 						e.Run(func() error { return e.API.UpdateRuleProvider(pr.Name) }, i18n.Tf("规则集「%s」已更新", pr.Name))
 					})
 				}
-				if e.Phone { // no pointer to show a frameless button by
+				if e.Touch { // no pointer to show a frameless button by
 					update()
 				} else {
 					env.Actions(c, update)
@@ -1264,7 +1264,7 @@ func (p *Page) testDialog(c *ui.Context, t *ui.Theme) {
 			ui.Text(c, i18n.T("测试规则")).FontSize(15).FontWeight(600)
 			ui.Row(c).Gap(8).Children(func() {
 				in := ui.TextInput(c.Key("host"), &p.testHost).Placeholder(i18n.T("域名或 IP，例如 www.google.com")).Font("monospace").Grow(1).AutoFocus().Label(i18n.T("域名或 IP"))
-				if p.e.Phone {
+				if p.e.Touch {
 					in.MinHeight(env.TouchSize) // as high as the button beside it
 				}
 				if in.Submitted() {
@@ -1274,7 +1274,7 @@ func (p *Page) testDialog(c *ui.Context, t *ui.Theme) {
 				if testing {
 					label = i18n.T("测试中…")
 				}
-				env.DialogButton(ui.PrimaryButton(c, label), p.e.Phone).Disabled(testing || strings.TrimSpace(p.testHost) == "").OnClick(p.runTest)
+				env.DialogButton(ui.PrimaryButton(c, label), p.e.Touch).Disabled(testing || strings.TrimSpace(p.testHost) == "").OnClick(p.runTest)
 			})
 			switch {
 			case errText != "":
@@ -1286,7 +1286,7 @@ func (p *Page) testDialog(c *ui.Context, t *ui.Theme) {
 			}
 			ui.Text(c, i18n.T("测试会经内核实际访问一次该地址，再读取命中的规则。")).FontSize(11).TextColor(t.TextMuted)
 			ui.Row(c).Justify(ui.End).Children(func() {
-				if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Touch).Clicked() {
 					p.testOpen = false
 				}
 			})
@@ -1349,7 +1349,7 @@ func (p *Page) testQuickAddRow(c *ui.Context, r model.RuleMatch) {
 		return
 	}
 	ui.Row(c).Gap(8).Padding(4, 0, 0, 0).Children(func() {
-		env.DialogButton(ui.Button(c.Key("quick-add-rule"), i18n.T("添加自定义规则")).FontSize(12).Padding(4, 10), p.e.Phone).OnClick(func() {
+		env.DialogButton(ui.Button(c.Key("quick-add-rule"), i18n.T("添加自定义规则")).FontSize(12).Padding(4, 10), p.e.Touch).OnClick(func() {
 			p.testOpen = false
 			p.form.Open(p.quickAddRuleFromMatch(r))
 		})

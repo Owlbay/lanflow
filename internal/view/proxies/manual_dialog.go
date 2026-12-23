@@ -415,7 +415,7 @@ func (p *Page) manualDialogView(c *ui.Context) {
 		if d.id != "" {
 			id := d.id
 			name := d.name
-			if env.DialogButton(ui.Button(c, i18n.T("删除")), p.e.Phone).TextColor(t.Danger).Disabled(d.saving).Clicked() {
+			if env.DialogButton(ui.Button(c, i18n.T("删除")), p.e.Touch).TextColor(t.Danger).Disabled(d.saving).Clicked() {
 				p.e.Confirm(i18n.Tf("删除节点「%s」？", name), i18n.T("删除后会重新生成配置。"), i18n.T("删除"), true, func() {
 					d.open = false
 					p.e.Run(func() error { return p.e.API.DeleteManualNode(id) }, i18n.T("节点已删除"))
@@ -423,14 +423,14 @@ func (p *Page) manualDialogView(c *ui.Context) {
 			}
 		}
 		ui.Spacer(c)
-		if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(d.saving).Clicked() {
+		if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Disabled(d.saving).Clicked() {
 			d.open = false
 		}
 		label := i18n.T("保存")
 		if d.saving {
 			label = i18n.T("保存中…")
 		}
-		if env.DialogButton(ui.PrimaryButton(c, label), p.e.Phone).Disabled(d.saving).Clicked() {
+		if env.DialogButton(ui.PrimaryButton(c, label), p.e.Touch).Disabled(d.saving).Clicked() {
 			p.saveManualNode()
 		}
 	})

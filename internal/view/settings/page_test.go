@@ -675,7 +675,7 @@ func TestUpdateInfoNotes(t *testing.T) {
 	mobile.SetLook(mobile.Material)
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
 	pe, _ := testEnv(f)
-	pe.Phone = true
+	pe.SetForm(env.FormPhone)
 	p4 := New(pe)
 	p4.SetUpdater(&fakeUpdater{enabled: true, up: &fakeUpdate{version: "0.4.0"}}, nil)
 	phoneShown := 0

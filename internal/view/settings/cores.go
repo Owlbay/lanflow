@@ -365,9 +365,9 @@ func (p *Page) installDialog(c *ui.Context, t *ui.Theme) {
 				if loading {
 					label = i18n.T("读取中…")
 				}
-				env.DialogButton(ui.Button(c, label), p.e.Phone).Disabled(loading || dl.Active).OnClick(func() { p.loadReleases(channel, true) })
+				env.DialogButton(ui.Button(c, label), p.e.Touch).Disabled(loading || dl.Active).OnClick(func() { p.loadReleases(channel, true) })
 				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Touch).Clicked() {
 					cu.installOpen = false
 				}
 			})

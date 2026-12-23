@@ -45,7 +45,7 @@ func (s *Shell) CheckUpdatesAtLaunch() {
 		// Called with the page's lock held: no reading of its state here.
 		s.recordUpdateFound(version)
 		detail := i18n.T("点击查看更新内容，或稍后点侧栏顶部的 NEW")
-		if s.env.Phone {
+		if s.phoneForm.Load() { // no sidebar
 			detail = i18n.T("点击查看更新内容，或稍后在设置里查看")
 		}
 		s.toast(env.Note{Level: env.News, Title: i18n.Tf("澜流有新版本 %s", version), Detail: detail, Action: i18n.T("查看更新内容"),

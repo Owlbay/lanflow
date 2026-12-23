@@ -84,11 +84,12 @@ type Options struct {
 	// global shortcut there.
 	Remote      bool
 	SetShortcut func(action, acc string) error
-	// Phone: the app runs on a phone (iOS or Android), one screen in the
-	// system VPN's place of the system proxy and TUN (main_phone.go): the
-	// shell draws a top bar and a bar of tabs (shell_phone.go) and the
-	// pages lay out in one column (env.Env.Phone, docs/phone-ui.md).
-	Phone bool
+	// Mobile: the app runs on iOS or Android, with the system VPN in place
+	// of the system proxy and TUN (main_phone.go). The window's size then
+	// picks the layout at every frame (env.FormFor): on a phone a top bar
+	// and a bar of tabs (shell_phone.go) around pages of one column
+	// (env.Env.Phone, docs/phone-ui.md), on a tablet the desktop's pages.
+	Mobile bool
 }
 
 // pageView is what every page package exports.
@@ -107,8 +108,9 @@ var (
 	phoneShellTopics = []app.Topic{app.TopicStatus, app.TopicNotice, app.TopicSettings}
 )
 
+// baseTopics follows the layout shown; safe from any goroutine.
 func (s *Shell) baseTopics() []app.Topic {
-	if s.opts.Phone {
+	if s.phoneForm.Load() {
 		return phoneShellTopics
 	}
 	return shellTopics
@@ -131,10 +133,17 @@ type Shell struct {
 	pagesMu sync.RWMutex
 	pages   map[env.Page]pageView
 
-	// topics are the topics that rebuild each page (nil: all), populated
-	// lazily as pages are created; shown is the page shown, for onChange.
+	// topics are the topics each page reads (nil: all), populated lazily
+	// as pages are created; the shell's own (baseTopics) come on top.
+	// shown is the page shown, for onChange.
 	topics map[env.Page]map[app.Topic]bool
 	shown  atomic.Value // env.Page
+
+	// form and nav are the layout of the last frame (setForm). UI thread;
+	// phoneForm says form is a phone's, for other goroutines.
+	form      env.Form
+	nav       env.Nav
+	phoneForm atomic.Bool
 
 	mu      sync.Mutex
 	pending []func()
@@ -243,13 +252,14 @@ func New(api app.API, opts Options) *Shell {
 		Windows:    opts.Windows,
 		Linux:      opts.Linux,
 		Elevated:   opts.Elevated,
-		Phone:      opts.Phone,
-		Kit:        newKit(opts.Phone),
 
 		SetGlobalShortcut: s.SetGlobalShortcut,
 		OpenFeedback:      func() { s.OpenFeedback("") },
 	}
-	if env.PhoneUI && opts.Phone {
+	// The first frame knows the window's size; until then a mobile window is
+	// a phone's, the more frequent.
+	s.setForm(env.FormFor(opts.Mobile, 0, 0))
+	if env.PhoneUI && opts.Mobile {
 		s.env.PhoneScroll = s.phoneScroll
 	}
 	if !opts.Sync {
@@ -347,11 +357,7 @@ func (s *Shell) getPage(id env.Page) pageView {
 	}
 	var topicSet map[app.Topic]bool
 	if tp, ok := created.(topicPage); ok {
-		base := s.baseTopics()
-		topicSet = make(map[app.Topic]bool, len(base)+len(tp.Topics()))
-		for _, t := range base {
-			topicSet[t] = true
-		}
+		topicSet = make(map[app.Topic]bool, len(tp.Topics()))
 		for _, t := range tp.Topics() {
 			topicSet[t] = true
 		}
@@ -475,9 +481,9 @@ func (s *Shell) Redraw() {
 // each frame builds the whole page. The first change after a quiet spell
 // draws at once; the rest of the window waits for the next slot.
 const (
-	redrawActive      = 250 * time.Millisecond
-	redrawActivePhone = 500 * time.Millisecond
-	redrawIdle        = time.Second
+	redrawActive       = 250 * time.Millisecond
+	redrawActiveMobile = 500 * time.Millisecond // on a battery
+	redrawIdle         = time.Second
 )
 
 // redrawData asks for a frame for a change of the service's data, rate
@@ -487,8 +493,8 @@ func (s *Shell) redrawData() {
 		return
 	}
 	gap := redrawActive
-	if s.opts.Phone {
-		gap = redrawActivePhone
+	if s.opts.Mobile {
+		gap = redrawActiveMobile
 	}
 	if !s.active.Load() {
 		gap = redrawIdle
@@ -599,13 +605,13 @@ func (s *Shell) wants(t app.Topic) bool {
 	set, ok := s.topics[page]
 	pv := s.pages[page]
 	s.pagesMu.RUnlock()
-	if !ok {
+	if !ok || slices.Contains(s.baseTopics(), t) {
 		return true
 	}
 	if !set[t] {
 		return false
 	}
-	if g, ok := pv.(topicGate); ok && !slices.Contains(s.baseTopics(), t) {
+	if g, ok := pv.(topicGate); ok {
 		return g.Wants(t)
 	}
 	return true
@@ -706,7 +712,7 @@ func (s *Shell) navigate(p env.Page, arg string) {
 	_ = s.getPage(p)
 	s.page = p
 	s.shown.Store(p)
-	if env.PhoneUI && s.opts.Phone {
+	if env.PhoneUI && s.opts.Mobile { // on a tablet too: it may turn into a phone
 		s.phoneNavigate(p)
 	}
 	if arg != "" {
@@ -843,14 +849,31 @@ func ApplyOpenAtLogin(open bool) {
 
 // ---- the view ----
 
-// View draws the whole window.
+// setForm lays the window out as form, with its navigation as nav says. The
+// pages, their state and the dialogs open stay as they are.
+func (s *Shell) setForm(form env.Form, nav env.Nav) {
+	if s.env.Kit != nil && form == s.form && nav == s.nav {
+		return
+	}
+	s.form, s.nav = form, nav
+	s.env.SetForm(form)
+	s.env.Kit = newKit(s.env.Phone)
+	s.phoneForm.Store(s.env.Phone)
+	// A phone's 活动 › 地图 shows 概览's map over the page behind it.
+	s.shown.Store(s.page)
+}
+
+// View draws the whole window, laid out for its size now: a tablet turned,
+// a split view narrowed or a phone unfolded changes the layout, not what is
+// shown.
 func (s *Shell) View(c *ui.Context) {
-	if env.PhoneUI && s.opts.Phone {
-		env.ApplyTheme(c, env.FormPhone)
+	w, h := c.Size()
+	s.setForm(env.FormFor(s.opts.Mobile, w, h))
+	env.ApplyTheme(c, s.form)
+	if env.PhoneUI && s.env.Phone {
 		s.phoneView(c)
 		return
 	}
-	env.ApplyTheme(c, env.FormDesktop)
 	t := c.Theme()
 	s.drain(c)
 	st := s.api.Status()
@@ -874,7 +897,7 @@ func (s *Shell) View(c *ui.Context) {
 			// line of its own above the search field.
 			newVer := s.newVersion()
 			strip := ui.Row(c).Height(10).Shrink(0)
-			if bar.Height > 0 {
+			if bar.Height > 0 && !s.opts.Mobile { // a tablet's window is not dragged
 				strip.Height(max(bar.Height, 52)).DragWindow().Label(i18n.T("标题栏")).Justify(ui.End).AlignItems(ui.Start)
 				if newVer != "" {
 					strip.Children(func() {
@@ -893,7 +916,13 @@ func (s *Shell) View(c *ui.Context) {
 			s.statusBar(c, st)
 		})
 		ui.Box(c).Width(1).Background(t.Border).Shrink(0)
-		ui.Column(c).Grow(1).Background(t.Background).Clip().Children(func() {
+		content := ui.Column
+		if s.opts.Mobile {
+			// Keyed as the phone's page is (phoneView): a page keeps its
+			// scroll positions and focus as the layout changes.
+			content = func(c *ui.Context) ui.Element { return ui.Column(c.Key("phone:" + string(s.page))) }
+		}
+		content(c).Grow(1).Background(t.Background).Clip().Children(func() {
 			if p := s.getPage(s.page); p != nil {
 				p.View(c)
 			}
@@ -906,9 +935,32 @@ func (s *Shell) View(c *ui.Context) {
 		s.dropOverlay(c)
 	}
 	s.shortcuts(c)
+	// Android's back, as on a phone (phoneView): on 概览 it is left to the
+	// system, which leaves the app.
+	if s.opts.Mobile && s.page != env.Overview && c.Shortcut(0, ui.KeyBack) {
+		s.tabletBack()
+	}
 	s.dialogs(c, st)
 	s.paletteDialog(c)
 	s.toastView(c)
+}
+
+// tabletBack goes back one step on a tablet: from what the page opened over
+// its list, then to 概览.
+func (s *Shell) tabletBack() {
+	switch s.page {
+	case env.Conns, env.Aggregate:
+		// A connection's detail and the editor show on a tablet as well; what
+		// other pages push shows on a phone only.
+		if st, ok := s.getPage(s.page).(env.PhoneStack); ok {
+			if _, _, open := st.PhoneSub(); open {
+				st.PhonePop()
+				s.Redraw()
+				return
+			}
+		}
+	}
+	s.navigate(env.Overview, "")
 }
 
 // drain runs what other goroutines queued: pending functions, toasts and
@@ -929,8 +981,8 @@ func (s *Shell) drain(c *ui.Context) {
 	}
 	if !s.recoveryHit {
 		s.recoveryHit = true
-		// A phone has no system proxy left to recover (docs/phone-ui.md).
-		if !s.opts.Phone && s.api.Status().PendingRecovery {
+		// iOS and Android have no system proxy to recover (docs/phone-ui.md).
+		if !s.opts.Mobile && s.api.Status().PendingRecovery {
 			s.recovery = true
 		}
 	}
@@ -974,7 +1026,7 @@ func (s *Shell) handleNotice(c *ui.Context, n app.Notice) {
 		nn := n
 		s.invalid, s.invalidOpen = &nn, true
 	case "recovery":
-		s.recovery = !s.opts.Phone
+		s.recovery = !s.opts.Mobile
 	case "crash-report":
 		s.crashNotice()
 	case "error":

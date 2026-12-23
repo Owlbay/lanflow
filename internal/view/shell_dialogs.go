@@ -99,10 +99,10 @@ func (s *Shell) confirmDialog(c *ui.Context) {
 
 // askConfirm draws cf's dialog and reports its OK clicked. A dangerous
 // action is red and never the default, so that Enter cancels
-// (docs/design.md §6.4). On a phone the app draws the dialog itself, for
-// buttons of a finger's size.
+// (docs/design.md §6.4). On a phone or a tablet the app draws the dialog
+// itself, for buttons of a finger's size.
 func (s *Shell) askConfirm(c *ui.Context, cf *confirmReq) (ok bool) {
-	if !env.PhoneUI || !s.opts.Phone {
+	if !env.PhoneUI || !s.env.Touch {
 		return ui.AlertDialogWith(c, &s.confirmOpen, cf.title, cf.body,
 			ui.AlertButton{Label: i18n.T("取消")}, ui.AlertButton{Label: cf.ok, Destructive: cf.danger}) == 1
 	}
@@ -181,7 +181,7 @@ func splitError(msg string) (short, full string) {
 // too narrow for them (three English labels at 360 pt) wraps, where they
 // ran off the dialog.
 func (s *Shell) dialogFooter(c *ui.Context, buttons func()) {
-	if !env.PhoneUI || !s.opts.Phone {
+	if !env.PhoneUI || !s.env.Phone {
 		buttons()
 		return
 	}
@@ -210,11 +210,11 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 		}, func() {
 			env.LongText(c, d.text, false).Grow(1)
 		}, func() {
-			if env.DialogButton(ui.Button(c, i18n.T("复制")), s.opts.Phone).Clicked() {
+			if env.DialogButton(ui.Button(c, i18n.T("复制")), s.env.Touch).Clicked() {
 				c.WriteClipboard(d.text)
 				s.toast(env.Note{Title: i18n.T("已复制")})
 			}
-			if env.DialogButton(ui.PrimaryButton(c, i18n.T("好")), s.opts.Phone).Clicked() {
+			if env.DialogButton(ui.PrimaryButton(c, i18n.T("好")), s.env.Touch).Clicked() {
 				s.detailOpen = false
 			}
 		})
@@ -235,11 +235,11 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 				env.LongText(c, n.Detail, true).Grow(1)
 			}
 		}, func() {
-			if n.Detail != "" && env.DialogButton(ui.Button(c, i18n.T("复制错误")), s.opts.Phone).Clicked() {
+			if n.Detail != "" && env.DialogButton(ui.Button(c, i18n.T("复制错误")), s.env.Touch).Clicked() {
 				c.WriteClipboard(n.Detail)
 				s.toast(env.Note{Title: i18n.T("已复制")})
 			}
-			if env.DialogButton(ui.PrimaryButton(c, i18n.T("好")), s.opts.Phone).Clicked() {
+			if env.DialogButton(ui.PrimaryButton(c, i18n.T("好")), s.env.Touch).Clicked() {
 				s.invalidOpen = false
 			}
 		})
@@ -256,8 +256,8 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 	// goes when it was answered elsewhere (ctl, a new service process
 	// that took over the core). It hides while an answer is applied.
 	if !s.recoveryBusy {
-		// A phone has no system proxy left to recover (docs/phone-ui.md).
-		s.recovery = st.PendingRecovery && !s.opts.Phone
+		// iOS and Android have no system proxy to recover (docs/phone-ui.md).
+		s.recovery = st.PendingRecovery && !s.opts.Mobile
 	}
 	if s.recovery {
 		resolve := func(off bool, ok string) {
@@ -283,10 +283,10 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 				}
 				ui.Text(c, i18n.Tf("上次澜流未正常退出，系统代理仍指向 127.0.0.1:%d。如果不处理，部分应用可能无法联网。", port)).FontSize(13)
 				ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-					if env.DialogButton(ui.Button(c, i18n.T("保持开启并启动内核")), s.opts.Phone).Clicked() {
+					if env.DialogButton(ui.Button(c, i18n.T("保持开启并启动内核")), s.env.Touch).Clicked() {
 						resolve(false, "")
 					}
-					if env.DialogButton(ui.PrimaryButton(c, i18n.T("恢复为关闭")), s.opts.Phone).Clicked() {
+					if env.DialogButton(ui.PrimaryButton(c, i18n.T("恢复为关闭")), s.env.Touch).Clicked() {
 						resolve(true, i18n.T("系统代理已关闭"))
 					}
 				})

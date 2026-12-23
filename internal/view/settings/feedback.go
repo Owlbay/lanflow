@@ -68,7 +68,6 @@ func (p *Page) feedbackRows(c *ui.Context, t *ui.Theme, s model.Settings) {
 			p.fbk.open, p.fbk.endpointErr = true, ""
 		}
 	})
-	p.feedbackConfigDialog(c, t, s, info)
 }
 
 // phoneFeedback is 反馈问题 and 反馈上报 on a phone: 反馈问题 as a row,
@@ -186,6 +185,19 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 	if !f.open {
 		return
 	}
+	saveEndpoint := func() {
+		v := strings.TrimRight(strings.TrimSpace(f.endpoint.text), "/")
+		switch {
+		case v != "" && !validEndpoint(v):
+			f.endpointErr = i18n.T("上报地址须是以 https:// 开头的完整地址")
+		case v != s.Feedback.Endpoint:
+			s.Feedback.Endpoint = v
+			if v == "" {
+				s.Feedback.AutoReport = false
+			}
+			p.save(s, "", nil)
+		}
+	}
 	env.Modal(c, &f.open, func() {
 		ui.Column(c.Key("feedback-config")).Width(env.DialogWidth(c, 520)).Gap(12).Children(func() {
 			ui.Text(c, i18n.T("反馈上报")).FontSize(15).FontWeight(600)
@@ -205,17 +217,7 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 							f.endpointErr = ""
 						}
 						if f.endpoint.commit(in) {
-							v := strings.TrimRight(strings.TrimSpace(f.endpoint.text), "/")
-							switch {
-							case v != "" && !validEndpoint(v):
-								f.endpointErr = i18n.T("上报地址须是以 https:// 开头的完整地址")
-							case v != s.Feedback.Endpoint:
-								s.Feedback.Endpoint = v
-								if v == "" {
-									s.Feedback.AutoReport = false
-								}
-								p.save(s, "", nil)
-							}
+							saveEndpoint()
 						}
 						if f.endpointErr != "" {
 							ui.Text(c, f.endpointErr).FontSize(11).TextColor(t.Danger)
@@ -231,6 +233,9 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 					if info.TokenSet {
 						tokDesc = i18n.T("已设置；保存在系统凭据管理器中")
 					}
+				}
+				if e.Mobile { // the field's dots say that one is set
+					tokDesc = i18n.T("可选；以 Authorization: Bearer 发送，保存在本机的安全存储中")
 				}
 				e.Kit.Row(c, i18n.T("访问令牌"), tokDesc, func() {
 					ui.Row(c.Key("fb-token-" + strconv.Itoa(f.tokenSession))).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -269,7 +274,10 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 			})
 			ui.Row(c).Gap(8).Children(func() {
 				ui.Spacer(c)
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Touch).Clicked() {
+					if f.endpoint.take() {
+						saveEndpoint()
+					}
 					f.open = false
 				}
 			})

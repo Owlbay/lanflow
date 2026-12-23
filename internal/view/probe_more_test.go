@@ -217,9 +217,13 @@ func allOn(stability fake.StabilityState, history fake.HistorySample) moreSample
 func TestCheckSettingsClear(t *testing.T) {
 	for _, phone := range []bool{false, true} {
 		api := fake.NewInstant()
-		s := New(api, Options{Mac: !phone, Phone: phone, Sync: true})
+		s := New(api, Options{Mac: !phone, Mobile: phone, Sync: true})
 		t.Cleanup(s.Close)
-		tt := ui.NewTester(s.View, DefaultWidth, 1600)
+		width := DefaultWidth
+		if phone {
+			width = 390 // wider is a tablet's
+		}
+		tt := ui.NewTester(s.View, width, 1600)
 		s.navigate(env.Probe, "")
 		tt.Frame()
 		api.ShowHistory(probeNode, fake.HistorySteady)

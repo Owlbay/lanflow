@@ -353,10 +353,10 @@ func (p *Page) hostsDialog(c *ui.Context, t *ui.Theme) {
 			ui.Text(c, i18n.T("每行一条：域名，空格，IP 或另一个域名。例如 router.lan 192.168.1.1")).FontSize(12).TextColor(t.TextMuted)
 			ui.TextArea(c.Key("hosts"), &p.hosts.text).Font("monospace").FontSize(12).Height(min(env.DialogMaxHeight(c, 160), 280)).Label(i18n.T("自定义 hosts"))
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Clicked() {
 					p.hosts.open = false
 				}
-				env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Phone).OnClick(func() {
+				env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Touch).OnClick(func() {
 					var kvs []model.KV
 					for _, l := range lines(p.hosts.text) {
 						fs := strings.Fields(l)

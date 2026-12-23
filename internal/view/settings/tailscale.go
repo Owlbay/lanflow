@@ -143,10 +143,10 @@ func (p *Page) tailscaleDialog(c *ui.Context, t *ui.Theme, s model.Settings) {
 			})
 			ui.Row(c).Gap(8).Children(func() {
 				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Clicked() {
 					d.open = false
 				}
-				env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Phone).Disabled(len(errs) > 0 || p.saving).OnClick(func() {
+				env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Touch).Disabled(len(errs) > 0 || p.saving).OnClick(func() {
 					s.Tailscale = cfg
 					d.open = false
 					p.save(s, i18n.T("Tailscale 兼容配置已保存"), nil)

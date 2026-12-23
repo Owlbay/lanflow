@@ -48,8 +48,12 @@ type phoneState struct {
 func (p *Page) PhoneLargeTitle() bool { return true }
 
 // takeArg takes what another page asked of this one: a group to choose
-// (首页's current node card), or the global search.
+// (首页's current node card), or the global search. A search typed into a
+// tablet's header shows its field here too, once the window is narrow.
 func (p *Page) takeArg() {
+	if p.query != "" {
+		p.phone.searching = true
+	}
 	arg := p.e.Arg(env.Proxies)
 	if arg == "" {
 		return

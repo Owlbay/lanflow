@@ -128,17 +128,17 @@ func (s *Shell) consentDialog(c *ui.Context) {
 		}
 	}, func() {
 		s.dialogFooter(c, func() {
-			if env.DialogButton(ui.Button(c, i18n.T("拒绝")), s.opts.Phone).Clicked() {
+			if env.DialogButton(ui.Button(c, i18n.T("拒绝")), s.env.Touch).Clicked() {
 				reply("deny")
 			}
 			if consentRemembers(r.AgentConsent) {
-				if env.DialogButton(ui.Button(c, i18n.T("仅本次")), s.opts.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("仅本次")), s.env.Touch).Clicked() {
 					reply("once")
 				}
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("始终允许")), s.opts.Phone).Clicked() {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("始终允许")), s.env.Touch).Clicked() {
 					reply("always")
 				}
-			} else if env.DialogButton(ui.PrimaryButton(c, i18n.T("允许")), s.opts.Phone).Clicked() {
+			} else if env.DialogButton(ui.PrimaryButton(c, i18n.T("允许")), s.env.Touch).Clicked() {
 				reply("once")
 			}
 		})

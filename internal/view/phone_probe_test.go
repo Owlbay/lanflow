@@ -38,7 +38,7 @@ func phoneLooksLangs(t *testing.T, fn func(t *testing.T)) {
 func newPhoneProbe(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) {
 	t.Helper()
 	api := fake.NewInstant()
-	s := New(api, Options{Phone: true, Sync: true})
+	s := New(api, Options{Mobile: true, Sync: true})
 	t.Cleanup(s.Close)
 	tt := ui.NewTester(s.View, 360, 780)
 	tt.SetInsets(24, 0, 0, 0)

@@ -29,9 +29,9 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 	// on the left, data, backup and about on the right.
 	env.Columns(c, 24, func() {
 		e.Kit.Section(c, i18n.T("常规"), "", func() {
-			if e.Phone {
-				// A phone has no login item, window, tray or system
-				// proxy: only the look and the language.
+			if e.Mobile {
+				// iOS and Android have no login item, window, tray or
+				// system proxy: only the look and the language.
 				p.lookRows(c, s)
 				return
 			}
@@ -81,21 +81,25 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 			p.selectRow(c, i18n.T("关闭窗口时"), "", closeVal, closeOpts, func(v string) { s.CloseToTray = v == closeOpts[0]; p.save(s, "", nil) })
 			p.lookRows(c, s)
 		})
-		e.Kit.Section(c, i18n.T("功能"), "", func() {
-			p.switchRow(c, i18n.T("抓包（HTTPS 解密）"), i18n.T("显示「抓包」页，可按域名或程序解密 HTTPS 请求；关闭时同时停止解密"), s.CaptureEnabled, func(on bool) {
-				s.CaptureEnabled = on
-				p.save(s, "", nil)
+		if env.PhoneUI && e.Mobile && env.Material() { // no 抓包 on Android; the VPN's notification and the battery instead
+			p.phoneAndroidNotifyBattery(c, s)
+		} else {
+			e.Kit.Section(c, i18n.T("功能"), "", func() {
+				p.switchRow(c, i18n.T("抓包（HTTPS 解密）"), i18n.T("显示「抓包」页，可按域名或程序解密 HTTPS 请求；关闭时同时停止解密"), s.CaptureEnabled, func(on bool) {
+					s.CaptureEnabled = on
+					p.save(s, "", nil)
+				})
 			})
-		})
+		}
 		if e.Mac {
 			p.menuBarSection(c, t, s)
 		}
-		if !e.Phone { // no global shortcuts on a phone
+		if !e.Mobile { // no global shortcuts on iOS and Android
 			e.Kit.Section(c, i18n.T("全局快捷键"), i18n.T("在任何应用中按下即可触发；留空即关闭"), func() { p.shortcutRows(c, t, s) })
 		}
 	}, func() {
 		e.Kit.Section(c, i18n.T("数据"), "", func() {
-			if !e.Phone { // a phone's app keeps its folder to itself
+			if !e.Mobile { // the system keeps the app's folder to itself
 				e.Kit.Row(c, i18n.T("配置文件夹"), e.API.ConfigDir(), func() {
 					ui.Button(c, revealLabel(e)).OnClick(func() { env.RevealInFolder(e.API.ConfigDir()) })
 				})
@@ -116,7 +120,6 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 				}
 			})
 			p.cacheRow(c)
-			p.exportDialog(c, t)
 		})
 		e.Kit.Section(c, i18n.T("关于"), "", func() {
 			ui.Row(c).Gap(12).MinHeight(56).PaddingX(12).Children(func() {
@@ -133,8 +136,11 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 					})
 				})
 			})
-			if !e.Phone { // a phone's store updates the app
+			switch {
+			case !e.Mobile:
 				p.updateRows(c, t, s)
+			case env.PhoneUI && env.Material() && p.upd.Enabled(): // iOS: the store updates the app
+				p.phoneUpdateRows(c, t, s)
 			}
 			p.starRow(c)
 			p.feedbackRows(c, t, s)

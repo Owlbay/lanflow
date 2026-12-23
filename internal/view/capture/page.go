@@ -145,9 +145,6 @@ func New(e *env.Env) *Page {
 	p.list.Sort = &p.sort
 	p.list.Selected = &p.selected
 	p.list.KeepOffset = true
-	if !e.Phone {
-		p.list.RowHeight = 28 // DESIGN.md §4.3
-	}
 	return p
 }
 
@@ -270,8 +267,9 @@ func (p *Page) View(c *ui.Context) {
 		st = e.API.CaptureStatus()
 	}
 	padX := float32(24)
+	p.list.RowHeight = 28 // DESIGN.md §4.3
 	if e.Phone {
-		padX = env.PhoneGap
+		padX, p.list.RowHeight = env.PhoneGap, 0
 	}
 	page := ui.Column(c).Fill()
 	page.Children(func() {

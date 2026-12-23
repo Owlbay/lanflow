@@ -533,10 +533,10 @@ func (p *Page) dataPlanDialogView(c *ui.Context, t *ui.Theme, st model.ConfigSyn
 					ui.Spinner(c).Label(i18n.T("正在处理")).Size(14, 14)
 				}
 				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(pd.busy).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Disabled(pd.busy).Clicked() {
 					pd.open = false
 				}
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("确认并应用")), p.e.Phone).Disabled(pd.busy || unresolved > 0).Clicked() {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("确认并应用")), p.e.Touch).Disabled(pd.busy || unresolved > 0).Clicked() {
 					p.applyDataPlan(pd)
 				}
 			})
@@ -600,10 +600,10 @@ func (p *Page) dataExportDialogView(c *ui.Context, t *ui.Theme, x *dataExportDia
 			}
 			ui.Row(c).Gap(8).Children(func() {
 				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Clicked() {
 					x.open = false
 				}
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("导出…")), p.e.Phone).Clicked() || submitted {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("导出…")), p.e.Touch).Clicked() || submitted {
 					p.submitExport(x)
 				}
 			})
@@ -626,10 +626,10 @@ func (p *Page) dataImportPassView(c *ui.Context, t *ui.Theme, ip *dataImportPass
 					ui.Spinner(c).Label(i18n.T("正在处理")).Size(14, 14)
 				}
 				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(ip.busy).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Disabled(ip.busy).Clicked() {
 					ip.open = false
 				}
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("打开")), p.e.Phone).Disabled(ip.busy || ip.pass == "").Clicked() || submitted {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("打开")), p.e.Touch).Disabled(ip.busy || ip.pass == "").Clicked() || submitted {
 					p.planLanflowImport(ip.path, ip.pass)
 				}
 			})

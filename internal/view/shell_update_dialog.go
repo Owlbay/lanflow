@@ -125,11 +125,11 @@ func (s *Shell) updateDialog(c *ui.Context) {
 	}, func() {
 		s.dialogFooter(c, func() {
 			release := settings.ReleasePageURL(info.Version)
-			if env.DialogButton(ui.Button(c, i18n.T("前往发布页")), s.opts.Phone).Tooltip(release).Clicked() {
+			if env.DialogButton(ui.Button(c, i18n.T("前往发布页")), s.env.Touch).Tooltip(release).Clicked() {
 				s.openExternal(release)
 			}
 			ui.Spacer(c)
-			if env.DialogButton(ui.Button(c, i18n.T("稍后")), s.opts.Phone).Clicked() {
+			if env.DialogButton(ui.Button(c, i18n.T("稍后")), s.env.Touch).Clicked() {
 				s.updOpen = false
 			}
 			switch {
@@ -141,22 +141,22 @@ func (s *Shell) updateDialog(c *ui.Context) {
 				}
 				ui.Progress(c, v).Width(120).Label(i18n.T("下载更新"))
 				ui.Text(c, label).FontSize(12).FontFeatures("tnum").SingleLine()
-			case info.Installed && s.env.Phone:
+			case info.Installed && s.env.Mobile:
 				// Android: hand the downloaded APK to the system installer
 				// again, as 关于's 点击安装 does.
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("点击安装")), s.opts.Phone).Clicked() {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("点击安装")), s.env.Touch).Clicked() {
 					page.InstallAppUpdate()
 				}
 			case info.Installed:
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("重新启动")), s.opts.Phone).Clicked() {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("重新启动")), s.env.Touch).Clicked() {
 					page.RelaunchForUpdate()
 				}
 			default:
 				label := i18n.T("下载并重启")
-				if s.env.Phone {
+				if s.env.Mobile {
 					label = i18n.T("下载并安装")
 				}
-				if env.DialogButton(ui.PrimaryButton(c, label), s.opts.Phone).Clicked() {
+				if env.DialogButton(ui.PrimaryButton(c, label), s.env.Touch).Clicked() {
 					page.InstallAppUpdate()
 				}
 			}

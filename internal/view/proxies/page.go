@@ -390,7 +390,7 @@ func (p *Page) noSubscriptions(c *ui.Context) {
 		add := ui.MenuButton(c, i18n.T("手动添加节点"), func(m *ui.Menu) {
 			p.addNodeMenu(c, m)
 		}).Label(i18n.T("手动添加节点"))
-		if p.e.Phone { // a finger's size
+		if p.e.Touch { // a finger's size
 			url.MinHeight(env.TouchSize)
 			add.MinHeight(env.TouchSize)
 		}
@@ -408,7 +408,7 @@ func (p *Page) coreStopped(c *ui.Context, st model.Status) {
 			return
 		}
 		start := ui.PrimaryButton(c, i18n.T("启动内核"))
-		if p.e.Phone { // a finger's size
+		if p.e.Touch { // a finger's size
 			start.MinHeight(env.TouchSize)
 		}
 		if start.Clicked() {

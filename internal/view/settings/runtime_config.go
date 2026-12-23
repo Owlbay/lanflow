@@ -102,7 +102,7 @@ func (p *Page) runtimeDialog(c *ui.Context, t *ui.Theme) {
 				}).Grow(1).Basis(0).MinHeight(120).Padding(8, 0).Radius(6).Background(t.Surface).Border(1, t.Border).Selectable().KeepScrollbars(true).Label(i18n.T("运行时配置"))
 			}
 			ui.Row(c).Gap(8).Children(func() {
-				env.DialogButton(ui.Button(c, i18n.T("复制")), p.e.Phone).Disabled(len(d.lines) == 0).OnClick(func() {
+				env.DialogButton(ui.Button(c, i18n.T("复制")), p.e.Touch).Disabled(len(d.lines) == 0).OnClick(func() {
 					var b strings.Builder
 					for _, l := range d.lines {
 						b.WriteString(l.Text + "\n")
@@ -111,7 +111,7 @@ func (p *Page) runtimeDialog(c *ui.Context, t *ui.Theme) {
 					e.Toast(i18n.T("已复制"), false)
 				})
 				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Touch).Clicked() {
 					d.open = false
 				}
 			})

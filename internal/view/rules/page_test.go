@@ -578,7 +578,7 @@ func TestPerFrameCachingDesktopAndPhone(t *testing.T) {
 			api := &countingAPI{Fake: f}
 			e, _ := testEnv(f)
 			e.API = api
-			e.Phone = phone
+			e.Phone, e.Mobile, e.Touch = phone, phone, phone
 			p := New(e)
 
 			viewFn := p.View
@@ -889,7 +889,7 @@ func TestQuickFilterUIAndBatchRestore(t *testing.T) {
 				t.Fatal(err)
 			}
 			e, rec := testEnv(f)
-			e.Phone = phone
+			e.Phone, e.Mobile, e.Touch = phone, phone, phone
 			p := New(e)
 			viewFn := p.View
 			w, h := 1000, 800
@@ -1175,7 +1175,7 @@ func TestCustomRuleMoveUpDown(t *testing.T) {
 			}
 			firstID, secondID := orig[0].ID, orig[1].ID
 			e, _ := testEnv(f)
-			e.Phone = phone
+			e.Phone, e.Mobile, e.Touch = phone, phone, phone
 			p := New(e)
 			viewFn := p.View
 			w, h := 1000, 800
@@ -1236,7 +1236,7 @@ func TestRuleTypeShownAndSearched(t *testing.T) {
 	}}
 	for _, phone := range []bool{false, true} {
 		e, _ := testEnv(f)
-		e.API, e.Phone = api, phone
+		e.API, e.Phone, e.Mobile, e.Touch = api, phone, phone, phone
 		p := New(e)
 		tt := ui.NewTester(p.View, 1000, 800)
 		if phone {

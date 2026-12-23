@@ -66,7 +66,7 @@ func (p *Page) drawIdentity(c *ui.Context, t *ui.Theme, v verdict) {
 		case family(v.title) == "IPv6": // four times as long
 			size = 15
 		}
-		if flag := env.FlagPrefixFor(p.e.Mac || p.e.Phone, v.country); v.address && flag != "" {
+		if flag := env.FlagPrefixFor(p.e.Mac || p.e.Mobile, v.country); v.address && flag != "" {
 			ui.Text(c, flag).FontSize(size).SingleLine().Shrink(0)
 		}
 		if v.busy {

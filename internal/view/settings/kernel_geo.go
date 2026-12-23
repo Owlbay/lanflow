@@ -25,7 +25,7 @@ func (p *Page) kernel(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 	}
 	// Two columns at ≥1100 pt: 内核 on the left, the resources on the right.
 	env.Columns(c, 24, func() {
-		if !e.Phone { // a phone's core comes with the app, in its VPN
+		if !e.Mobile { // the core comes with the app, in the system VPN
 			p.coreVersionSection(c, t, s, st) // 内核版本 + installed list (cores.go)
 			p.coreUpdateSection(c, s)         // 自动检查 / 更新通道 / 自动安装 (cores.go)
 		}
@@ -41,12 +41,12 @@ func (p *Page) kernel(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 				fileDesc = i18n.T("未找到内核文件")
 			}
 			dl := e.API.CoreDownload()
-			if e.Phone {
+			if e.Mobile {
 				e.Kit.Row(c, i18n.T("内核版本"), "", func() {
 					ui.Text(c, env.Dash(st.CoreVersion)).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
 				})
 			}
-			if !e.Phone {
+			if !e.Mobile {
 				e.Kit.Row(c, i18n.T("内核文件"), fileDesc, func() {
 					ui.Row(c).Gap(10).Children(func() {
 						color := t.TextMuted
@@ -70,6 +70,9 @@ func (p *Page) kernel(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 				s.LogLevel = mapValue(v, lvlOpts, lvlVals)
 				p.save(s, "", nil)
 			})
+			if e.Mobile && env.Material() {
+				return // Android starts and stops the core with the VPN switch only
+			}
 			e.Kit.Row(c, "", "", func() {
 				ui.Button(c, i18n.T("重启内核")).Disabled(st.Core == model.CoreMissing || st.Core == model.CoreStarting).OnClick(func() {
 					e.Run(e.API.RestartCore, i18n.T("内核已重启"))

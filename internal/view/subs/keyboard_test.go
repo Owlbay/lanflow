@@ -48,7 +48,7 @@ func TestDialogsAboveKeyboard(t *testing.T) {
 		} {
 			t.Run(fmt.Sprintf("%s/%s", sc.name, d.name), func(t *testing.T) {
 				e, _ := testEnv(fake.NewInstant())
-				e.Phone = true
+				e.SetForm(env.FormPhone)
 				p := New(e)
 				d.open(p)
 				tt := ui.NewTester(p.View, sc.w, sc.h)
@@ -94,7 +94,7 @@ func TestDialogErrorShows(t *testing.T) {
 		t.Skip("no phone interface in this build")
 	}
 	e, _ := testEnv(fake.NewInstant())
-	e.Phone = true
+	e.SetForm(env.FormPhone)
 	p := New(e)
 	p.imp = importDialog{open: true, advanced: true, url: "example.com"}
 	tt := ui.NewTester(p.View, 375, 667)
@@ -138,7 +138,7 @@ func TestDialogTapKeepsKeyboard(t *testing.T) {
 	} {
 		t.Run(d.name, func(t *testing.T) {
 			e, _ := testEnv(fake.NewInstant())
-			e.Phone = true
+			e.SetForm(env.FormPhone)
 			p := New(e)
 			open := d.open(p)
 			tt := ui.NewTester(p.View, w, h)

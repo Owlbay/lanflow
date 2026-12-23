@@ -446,7 +446,7 @@ func (p *Page) tools(c *ui.Context, all []model.LogEntry, vis []int) {
 			p.wrap = !p.wrap
 			p.persist()
 		}
-		if m.Item(reveal).Chosen() {
+		if !e.Mobile && m.Item(reveal).Chosen() { // no file manager to show it in
 			name := logFileName
 			if p.isApp() {
 				name = appLogFileName

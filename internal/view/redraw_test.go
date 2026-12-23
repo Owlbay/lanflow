@@ -84,7 +84,7 @@ func TestPageTopics(t *testing.T) {
 
 func TestPhoneShellTopicsAndBackground(t *testing.T) {
 	api := fake.NewInstant()
-	s := New(api, Options{Phone: true, Sync: true})
+	s := New(api, Options{Mobile: true, Sync: true})
 	defer s.Close()
 
 	var frames int

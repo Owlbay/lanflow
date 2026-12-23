@@ -7,6 +7,7 @@ package settings
 
 import (
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -195,9 +196,14 @@ func (p *Page) View(c *ui.Context) {
 		// the shell's top bar shows: no tabs here.
 		if !e.Phone {
 			e.Kit.Header(c, i18n.T("设置"), "", func() {
-				tab := p.tab
-				if ui.Segmented(c.Key("tabs"), &tab, i18n.Options(tabNames...)...).Label(i18n.T("设置分栏")).Changed() {
-					p.requestTab(tab)
+				tabs := p.tabsShown()
+				names := make([]string, len(tabs))
+				for i, tab := range tabs {
+					names[i] = i18n.T(tabNames[tab])
+				}
+				sel := slices.Index(tabs, p.tab)
+				if ui.Segmented(c.Key("tabs"), &sel, names...).Label(i18n.T("设置分栏")).Changed() {
+					p.requestTab(tabs[sel])
 				}
 			})
 		}
@@ -259,6 +265,27 @@ func (p *Page) View(c *ui.Context) {
 	p.overrideEditor(c, t)
 	p.runtimeDialog(c, t)
 	p.overrideListDialogs(c, t)
+	p.sectionDialogs(c, t, s)
+}
+
+// sectionDialogs draws the dialogs of the section shown. A phone pushes a
+// page in the place of each, but draws one that was open as a tablet's window
+// was narrowed; drawn here in every layout, it keeps its focus and what was
+// typed in it.
+func (p *Page) sectionDialogs(c *ui.Context, t *ui.Theme, s model.Settings) {
+	switch p.tab {
+	case tabGeneral:
+		p.exportDialog(c, t)
+		p.feedbackConfigDialog(c, t, s, p.e.API.FeedbackInfo())
+	case tabSync:
+		p.passphraseDialog(c, t)
+		p.syncDiffDialog(c, t)
+		p.dataBundleDialogs(c, t, p.e.API.ConfigSyncStatus())
+		info := p.e.API.WebDAVInfo()
+		busy := p.f2.davBusy != "" || info.Busy
+		p.backupConfigDialog(c, t, s, info, busy)
+		p.backupListDialog(c, t, busy)
+	}
 }
 
 func (p *Page) handleArg(a string) {
@@ -291,10 +318,22 @@ func (p *Page) handleArg(a string) {
 	}
 }
 
+// tabsShown are the tabs of this device: iOS and Android have no TUN (the
+// system VPN is theirs) and no Agent (no local API).
+func (p *Page) tabsShown() []int {
+	tabs := make([]int, 0, len(tabKeys))
+	for i := range tabKeys {
+		if !p.e.Mobile || i != tabTUN && i != tabAgent {
+			tabs = append(tabs, i)
+		}
+	}
+	return tabs
+}
+
 // requestTab switches tabs, asking first when the current tab has
-// unapplied changes.
+// unapplied changes. A tab this device has not is not opened.
 func (p *Page) requestTab(tab int) {
-	if tab == p.tab {
+	if tab == p.tab || !slices.Contains(p.tabsShown(), tab) {
 		return
 	}
 	dirty := (p.tab == tabDNS && p.dnsDirty()) || (p.tab == tabSniffer && p.snfDirty()) || (p.tab == tabAdvanced && p.advDirty())
@@ -425,17 +464,45 @@ func (p *Page) pumpSaves() {
 	req := p.saveQ[0]
 	p.e.Then(func() error { return p.e.API.UpdateSettings(req.base, req.s) }, func(err error) {
 		p.saveBusy = false
+		done := p.saveQ[0].done // not req's: afterSaves may have added to it
 		p.saveQ = p.saveQ[1:]
 		if len(p.saveQ) == 0 {
 			p.saveQ, p.draft = nil, nil
 		} else if err != nil {
 			p.redraft()
 		}
-		if req.done != nil {
-			req.done(err)
+		if done != nil {
+			done(err)
 		}
 		p.pumpSaves()
 	})
+}
+
+// afterSaves calls then on the UI thread once every save queued now is
+// done, at once when there is none, with the first error of them: what
+// reads the stored settings must wait for the change just made. The save
+// itself reports its error.
+func (p *Page) afterSaves(then func(err error)) {
+	left := len(p.saveQ)
+	if left == 0 {
+		then(nil)
+		return
+	}
+	var first error
+	for i := range p.saveQ {
+		done := p.saveQ[i].done
+		p.saveQ[i].done = func(err error) {
+			if done != nil {
+				done(err)
+			}
+			if first == nil {
+				first = err
+			}
+			if left--; left == 0 {
+				then(first)
+			}
+		}
+	}
 }
 
 // loadForms fills the DNS and sniffer forms from the saved settings when
@@ -496,6 +563,12 @@ func (p *Page) selectRow(c *ui.Context, label, desc, value string, options []str
 		}
 		return
 	}
+	p.menuRow(c, label, desc, value, options, set)
+}
+
+// menuRow is selectRow with the choices in a menu in every layout: for a
+// dialog, which a phone's pushed list would open behind.
+func (p *Page) menuRow(c *ui.Context, label, desc, value string, options []string, set func(string)) {
 	p.e.Kit.Row(c, label, desc, func() {
 		v := value
 		if ui.Select(c.Key(label), &v, options).Label(label).Changed() {
@@ -574,6 +647,15 @@ func (f *field) commit(in ui.Element) bool {
 		return true
 	}
 	return false
+}
+
+// take is commit for a button that leaves the focus in the input
+// (env.DialogButton on a phone or tablet): it reports an edit that the input
+// has not committed.
+func (f *field) take() bool {
+	was := f.editing
+	f.editing = false
+	return was
 }
 
 // revealLabel names the button that shows a file in the system's file

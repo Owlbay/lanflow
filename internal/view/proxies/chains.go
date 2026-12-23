@@ -237,11 +237,11 @@ func (p *Page) chainsDialogView(c *ui.Context, px model.ProxySnapshot) {
 			k.Icon(c, "plus", 13)
 			ui.Text(c, i18n.T("新建链路")).SingleLine()
 		})
-		if env.DialogButton(add, p.e.Phone).Clicked() {
+		if env.DialogButton(add, p.e.Touch).Clicked() {
 			p.newChain("", "")
 		}
 		ui.Spacer(c)
-		if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Phone).Clicked() {
+		if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Touch).Clicked() {
 			d.open = false
 		}
 	})
@@ -374,7 +374,7 @@ func (p *Page) chainEditor(c *ui.Context, d *chainsDialog, chains []model.ProxyC
 		if !inForce {
 			test.Tooltip(i18n.T("保存并生效后才能测试延迟"))
 		}
-		if env.DialogButton(test, p.e.Phone).Clicked() {
+		if env.DialogButton(test, p.e.Touch).Clicked() {
 			name := dr.name
 			p.e.Run(func() error { return p.e.API.TestGroupDelay(name) }, "")
 		}
@@ -470,14 +470,14 @@ func (p *Page) chainEditor(c *ui.Context, d *chainsDialog, chains []model.ProxyC
 			testing()
 		}
 		ui.Spacer(c)
-		if env.DialogButton(ui.Button(c, i18n.T("返回")), p.e.Phone).Disabled(d.saving).Clicked() {
+		if env.DialogButton(ui.Button(c, i18n.T("返回")), p.e.Touch).Disabled(d.saving).Clicked() {
 			d.editing, d.err = false, ""
 		}
 		label := i18n.T("保存")
 		if d.saving {
 			label = i18n.T("保存中…")
 		}
-		if env.DialogButton(ui.PrimaryButton(c, label), p.e.Phone).Disabled(d.saving).Clicked() {
+		if env.DialogButton(ui.PrimaryButton(c, label), p.e.Touch).Disabled(d.saving).Clicked() {
 			p.saveChain(chains)
 		}
 	})

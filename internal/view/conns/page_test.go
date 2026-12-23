@@ -140,7 +140,7 @@ func TestStoppedOffersStart(t *testing.T) {
 			t.Fatal(err)
 		}
 		e, r := testEnv(f)
-		e.Phone = phone
+		e.Phone, e.Mobile, e.Touch = phone, phone, phone
 		tt := ui.NewTester(New(e).View, 1000, 700)
 		if err := tt.Click("启动内核"); err != nil {
 			t.Fatalf("phone %v: %v", phone, err)

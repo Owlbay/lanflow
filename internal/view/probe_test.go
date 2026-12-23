@@ -118,9 +118,13 @@ func textWidth(t *testing.T, s string) float32 {
 func TestProbeLeavesRun(t *testing.T) {
 	start := func(phone bool) (*fake.Fake, *Shell, *ui.Tester) {
 		api := fake.NewInstant()
-		s := New(api, Options{Mac: !phone, Phone: phone, Sync: true})
+		s := New(api, Options{Mac: !phone, Mobile: phone, Sync: true})
 		t.Cleanup(s.Close)
-		tt := ui.NewTester(s.View, DefaultWidth, 1600)
+		width := DefaultWidth
+		if phone {
+			width = 390 // wider is a tablet's
+		}
+		tt := ui.NewTester(s.View, width, 1600)
 		s.navigate(env.Probe, "")
 		tt.Frame()
 		return api, s, tt

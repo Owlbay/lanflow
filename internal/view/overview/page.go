@@ -112,7 +112,9 @@ func (p *Page) View(c *ui.Context) {
 						p.speedCard(c, st)
 					})
 				})
-				p.terminalRow(c, st)
+				if !p.e.Mobile { // no terminal there
+					p.terminalRow(c, st)
+				}
 			})
 		})
 	})
@@ -167,6 +169,9 @@ func (p *Page) headerTools(c *ui.Context, st model.Status) {
 		}
 	}
 
+	if p.e.Mobile && env.Material() {
+		return // Android starts and stops the core with the VPN switch only
+	}
 	restartBtn := ui.Button(c.Key("quick-restart"), "").Label(i18n.T("重启内核")).Tooltip(i18n.T("重启内核")).Disabled(!running || restarting)
 	restartBtn.Children(func() {
 		if restarting {
@@ -278,7 +283,7 @@ func (p *Page) emptyState(c *ui.Context, st model.Status) {
 	ui.Column(c).Grow(1).Center().Gap(20).Children(func() {
 		k.Empty(c, "subs", i18n.T("还没有订阅"), i18n.T("导入机场提供的订阅链接或 YAML 配置文件后即可开始使用。"), func() {
 			url, file := ui.PrimaryButton(c, i18n.T("导入订阅")), ui.Button(c, i18n.T("从文件导入"))
-			if p.e.Phone { // a finger's size
+			if p.e.Touch { // a finger's size
 				url.MinHeight(env.TouchSize)
 				file.MinHeight(env.TouchSize)
 			}
@@ -326,7 +331,14 @@ func (p *Page) coreRows(c *ui.Context, st model.Status, pc, pp *bool, busy bool)
 		if pc != nil {
 			coreOn = *pc
 		}
-		row(c, i18n.T("内核"), func() {
+		label, action := i18n.T("内核"), i18n.T("内核开关")
+		if p.e.Mobile { // the core runs in the system VPN: its switch is the VPN's
+			label, action = "VPN", i18n.T("连接 VPN")
+			if coreOn {
+				action = i18n.T("断开 VPN")
+			}
+		}
+		row(c, label, func() {
 			switch st.Core {
 			case model.CoreRunning:
 				k.Dot(c, "green")
@@ -359,7 +371,7 @@ func (p *Page) coreRows(c *ui.Context, st model.Status, pc, pp *bool, busy bool)
 			}
 		}, func() {
 			on := coreOn
-			ui.Switch(c, &on).Label(i18n.T("内核开关")).Disabled(busy).OnChange(func() {
+			ui.Switch(c, &on).Label(action).Disabled(busy).OnChange(func() {
 				p.setPending(&p.pendingCore, on)
 				if on {
 					p.run(func() error { return p.e.API.StartCore() }, i18n.T("内核已启动"), &p.pendingCore)
@@ -369,6 +381,9 @@ func (p *Page) coreRows(c *ui.Context, st model.Status, pc, pp *bool, busy bool)
 			})
 		})
 		p.coreBanners(c, st)
+		if p.e.Mobile {
+			return // no system proxy on iOS and Android
+		}
 
 		// 系统代理
 		proxyOn := st.Core == model.CoreRunning && st.SystemProxy
@@ -418,21 +433,24 @@ func (p *Page) modeRows(c *ui.Context, st model.Status, pm *model.Mode, busy boo
 	{
 		// TUN: next to the system proxy so it can be switched without a trip
 		// to 设置 › 代理 (the first time it guides through the helper install).
-		row(c, i18n.T("TUN 模式"), func() {
-			desc := i18n.T("接管所有应用的流量")
-			switch {
-			case st.HelperReinstall:
-				desc = i18n.T("需要重新安装权限组件")
-			case !st.TUNAvailable && env.NoTUNHelper(p.e):
-				desc = i18n.T("Linux 版暂不支持")
-			case !st.TUNAvailable:
-				desc = i18n.T("首次开启需安装权限组件")
-			}
-			ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).Tooltip(desc)
-		}, func() {
-			on := st.TUN
-			ui.Switch(c, &on).Label(i18n.T("TUN 模式开关")).Disabled(busy || (!st.TUN && !st.TUNAvailable && env.NoTUNHelper(p.e))).OnChange(func() { env.SetTUN(p.e, on) })
-		})
+		// On iOS and Android the system VPN is the TUN.
+		if !p.e.Mobile {
+			row(c, i18n.T("TUN 模式"), func() {
+				desc := i18n.T("接管所有应用的流量")
+				switch {
+				case st.HelperReinstall:
+					desc = i18n.T("需要重新安装权限组件")
+				case !st.TUNAvailable && env.NoTUNHelper(p.e):
+					desc = i18n.T("Linux 版暂不支持")
+				case !st.TUNAvailable:
+					desc = i18n.T("首次开启需安装权限组件")
+				}
+				ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).Tooltip(desc)
+			}, func() {
+				on := st.TUN
+				ui.Switch(c, &on).Label(i18n.T("TUN 模式开关")).Disabled(busy || (!st.TUN && !st.TUNAvailable && env.NoTUNHelper(p.e))).OnChange(func() { env.SetTUN(p.e, on) })
+			})
+		}
 
 		mode := st.Mode
 		if pm != nil {
@@ -452,7 +470,7 @@ func (p *Page) coreBanners(c *ui.Context, st model.Status) {
 			if st.CoreError != "" {
 				msg = i18n.Tf("Mihomo 内核意外退出：%s。系统代理已自动关闭，避免断网。", st.CoreError)
 			}
-			if p.e.Phone { // no system proxy: the VPN went down with the core
+			if p.e.Mobile { // no system proxy: the VPN went down with the core
 				msg = i18n.T("Mihomo 内核意外退出，自动重启也失败了，VPN 已断开。")
 				if st.CoreError != "" {
 					msg = i18n.Tf("Mihomo 内核意外退出：%s。VPN 已断开。", st.CoreError)

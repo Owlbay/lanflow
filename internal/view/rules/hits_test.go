@@ -118,7 +118,7 @@ func eachLayout(t *testing.T, fn func(t *testing.T, api *coreAPI, p *Page, tt *u
 		t.Run(fmt.Sprintf("phone=%v", phone), func(t *testing.T) {
 			api := newCoreAPI()
 			e, _ := testEnv(api.Fake)
-			e.API, e.Phone = api, phone
+			e.API, e.Phone, e.Mobile, e.Touch = api, phone, phone, phone
 			p := New(e)
 			w, h := 1000, 800
 			if phone {
@@ -154,7 +154,7 @@ func TestHitsRefreshWhileShown(t *testing.T) {
 			api := newCoreAPI()
 			api.grow = map[int]int64{3: 1000, 4: 10}
 			e, _ := testEnv(api.Fake)
-			e.API, e.Phone = api, phone
+			e.API, e.Phone, e.Mobile, e.Touch = api, phone, phone, phone
 			p := New(e)
 			shown := true
 			w, h := 1000, 800

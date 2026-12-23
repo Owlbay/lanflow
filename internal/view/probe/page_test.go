@@ -700,21 +700,25 @@ func TestLeakFixLinks(t *testing.T) {
 func TestLeakFix(t *testing.T) {
 	warn := func(name string) model.LeakItem { return model.LeakItem{Name: name, Status: model.LeakWarn} }
 	for _, c := range []struct {
-		it   model.LeakItem
-		tun  bool
-		want string
+		it          model.LeakItem
+		tun, mobile bool
+		want        string
 	}{
-		{warn("DNS"), false, "tun"},
-		{model.LeakItem{Name: model.LeakItemDNSCmp, Status: model.LeakFail}, true, "tun"},
-		{warn("IPv6"), false, "tun"},
-		{model.LeakItem{Name: "IPv6", Status: model.LeakFail}, true, "advanced"},
-		{warn(model.LeakItemWebRTC), false, ""},
-		{warn(model.LeakItemIPType), false, ""},
-		{model.LeakItem{Name: "DNS", Status: model.LeakOK}, false, ""},
-		{model.LeakItem{Name: "DNS", Status: model.LeakSkipped}, false, ""},
+		{warn("DNS"), false, false, "tun"},
+		{model.LeakItem{Name: model.LeakItemDNSCmp, Status: model.LeakFail}, true, false, "tun"},
+		{warn("IPv6"), false, false, "tun"},
+		{model.LeakItem{Name: "IPv6", Status: model.LeakFail}, true, false, "advanced"},
+		{warn("DNS"), true, true, ""},
+		{model.LeakItem{Name: model.LeakItemDNSCmp, Status: model.LeakFail}, false, true, ""},
+		{warn("IPv6"), false, true, ""},
+		{warn("IPv6"), true, true, "advanced"},
+		{warn(model.LeakItemWebRTC), false, false, ""},
+		{warn(model.LeakItemIPType), false, false, ""},
+		{model.LeakItem{Name: "DNS", Status: model.LeakOK}, false, false, ""},
+		{model.LeakItem{Name: "DNS", Status: model.LeakSkipped}, false, false, ""},
 	} {
-		if got := leakFix(c.it, c.tun); got != c.want {
-			t.Errorf("leakFix(%s %v, tun=%v) = %q, want %q", c.it.Name, c.it.Status, c.tun, got, c.want)
+		if got := leakFix(c.it, c.tun, c.mobile); got != c.want {
+			t.Errorf("leakFix(%s %v, tun=%v, mobile=%v) = %q, want %q", c.it.Name, c.it.Status, c.tun, c.mobile, got, c.want)
 		}
 	}
 }
@@ -736,7 +740,7 @@ func TestDeepLinkArgs(t *testing.T) {
 			api := &calls{Fake: fake.NewInstant()}
 			e, _ := testEnv(api.Fake)
 			arg := c.arg
-			e.API, e.Phone = api, phone
+			e.API, e.Phone, e.Mobile, e.Touch = api, phone, phone, phone
 			e.Arg = func(env.Page) string { a := arg; arg = ""; return a }
 			p := New(e)
 			tt := ui.NewTester(p.View, 1180, 800)
@@ -766,7 +770,7 @@ func TestDeepLinkArgs(t *testing.T) {
 // Hidden may be called while the page is drawn (go test -race).
 func TestHiddenRace(t *testing.T) {
 	_, p, _, tt := open(t, 360, 700)
-	p.e.Phone = true
+	p.e.SetForm(env.FormPhone)
 	p.choosing.Store(true)
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -805,7 +809,8 @@ func TestPhoneLeakFix(t *testing.T) {
 	f := fake.NewInstant()
 	e, r := testEnv(f)
 	api := &leakAPI{Fake: f}
-	e.API, e.Phone = api, true
+	e.API = api
+	e.SetForm(env.FormPhone)
 	tt := ui.NewTester(New(e).View, 360, 2400)
 	if tt.HasText("前往设置 › TUN") {
 		t.Fatalf("a link to 设置 › TUN on a phone: %q", tt.Texts())

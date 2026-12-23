@@ -227,17 +227,17 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, t *ui.Theme, s model.Settin
 			})
 			ui.Row(c).Gap(8).Children(func() {
 				if s.TailscaleBuiltin.Enabled || b.LoginName != "" {
-					env.DialogButton(ui.Button(c, i18n.T("退出登录…")), p.e.Phone).OnClick(func() {
+					env.DialogButton(ui.Button(c, i18n.T("退出登录…")), p.e.Touch).OnClick(func() {
 						e.Confirm(i18n.T("退出内置 Tailscale 的登录？"), i18n.T("内置节点会换用新的状态目录、重新登录（或使用 auth key）；原来的设备仍留在 tailnet 管理后台中，可以在那里删除。"), i18n.T("退出登录"), true, func() {
 							e.Run(e.API.LogoutTailscale, i18n.T("已退出内置 Tailscale 的登录"))
 						})
 					})
 				}
 				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Clicked() {
 					d.open = false
 				}
-				env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Phone).Disabled(len(errs) > 0 || p.saving).OnClick(func() {
+				env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Touch).Disabled(len(errs) > 0 || p.saving).OnClick(func() {
 					s.TailscaleBuiltin = next
 					d.open = false
 					p.save(s, i18n.T("内置 Tailscale 配置已保存"), nil)

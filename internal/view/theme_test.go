@@ -67,7 +67,7 @@ func TestPhoneTheme(t *testing.T) {
 	for _, look := range []mobile.Look{mobile.Cupertino, mobile.Material} {
 		mobile.SetLook(look)
 		for _, dark := range []bool{false, true} {
-			s := New(fake.NewInstant(), Options{Phone: true, Sync: true})
+			s := New(fake.NewInstant(), Options{Mobile: true, Sync: true})
 			t.Cleanup(s.Close)
 			var k env.TokenSet
 			var form env.Form

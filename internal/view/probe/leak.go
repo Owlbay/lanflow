@@ -61,7 +61,7 @@ func (s state) leakGroup() group {
 			if it.Detail != "" {
 				r.notes = []string{it.Detail}
 			}
-			if key := leakFix(it, s.st.TUN); key != "" {
+			if key := leakFix(it, s.st.TUN, s.mobile); key != "" {
 				place := env.SettingsPlace(key)
 				r.fix = &link{text: i18n.Tf("前往%s", place), short: leakFixShort(key), label: i18n.Tf("%s：前往%s", r.name, place), page: env.Settings, arg: key}
 			}
@@ -136,17 +136,17 @@ func leakFixShort(key string) string {
 // The DNS items' advice is TUN or 自动设置系统 DNS (both in 设置 › TUN);
 // IPv6 needs TUN turned on (TUN), or with TUN already on, its IPv6 and
 // route settings (高级). WebRTC is a browser matter beyond TUN: no link.
-func leakFix(it model.LeakItem, tun bool) string {
+// iOS and Android have no 设置 › TUN: their VPN always carries all traffic.
+func leakFix(it model.LeakItem, tun, mobile bool) string {
 	if it.Status != model.LeakWarn && it.Status != model.LeakFail {
 		return ""
 	}
-	switch it.Name {
-	case "DNS", model.LeakItemDNSCmp:
-		return "tun"
-	case "IPv6":
-		if tun {
-			return "advanced"
-		}
+	switch {
+	case it.Name == "IPv6" && tun:
+		return "advanced"
+	case mobile:
+		return ""
+	case it.Name == "IPv6", it.Name == "DNS", it.Name == model.LeakItemDNSCmp:
 		return "tun"
 	}
 	return ""

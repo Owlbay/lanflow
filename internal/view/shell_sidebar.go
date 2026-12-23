@@ -61,11 +61,21 @@ func (s *Shell) searchButton(c *ui.Context) {
 	}
 }
 
+// captureShown reports whether the sidebar has 抓包: once it is turned on in
+// 设置 › 常规, or while it runs. Android has no such page, though a synced
+// configuration may turn it on (phoneToolsShown).
+func (s *Shell) captureShown() bool {
+	if s.opts.Mobile && env.Material() {
+		return false
+	}
+	return s.sbCapOn || s.sbCap.Enabled
+}
+
 // sidebarVisibleOrder returns the main sidebar's destinations in their
 // displayed order, omitting 抓包 while it is hidden.
 func (s *Shell) sidebarVisibleOrder() []env.Page {
 	s.sidebarState()
-	capVisible := s.sbCapOn || s.sbCap.Enabled
+	capVisible := s.captureShown()
 	out := make([]env.Page, 0, 11)
 	for _, group := range sidebarGroups {
 		for _, p := range group {
@@ -125,8 +135,7 @@ func (s *Shell) sidebar(c *ui.Context, st model.Status, vib bool) {
 				divider(0)
 			}
 			for _, p := range group {
-				// 抓包 shows once it is turned on in 设置 › 常规 (or runs).
-				if p == env.Capture && !s.sbCapOn && !s.sbCap.Enabled {
+				if p == env.Capture && !s.captureShown() {
 					continue
 				}
 				item(p)
@@ -187,7 +196,7 @@ func (s *Shell) statusBar(c *ui.Context, st model.Status) {
 			})
 		}
 		if st.Core == model.CoreRunning {
-			if st.SystemProxy {
+			if st.SystemProxy && !s.opts.Mobile { // the system VPN in its place there
 				ui.Text(c, i18n.T("系统代理已开启")).FontSize(11).TextColor(t.TextMuted).Margin(0, 0, 0, 12)
 			}
 			// The active core on one line; a long custom build string is

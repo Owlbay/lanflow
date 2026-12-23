@@ -69,7 +69,7 @@ func newPhoneTest(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) {
 	t.Helper()
 	api := fake.NewInstant()
 	sa := &statusAPI{Fake: api}
-	s := New(sa, Options{Phone: true, Sync: true})
+	s := New(sa, Options{Mobile: true, Sync: true})
 	phoneStatus[s] = sa
 	t.Cleanup(func() { delete(phoneStatus, s) })
 	t.Cleanup(s.Close)
@@ -1115,7 +1115,7 @@ func TestPhoneNoDesktopSwitches(t *testing.T) {
 	banned := []string{"恢复为关闭", "系统代理", "系统代理开关", "终端代理", "复制终端代理命令", "TUN 模式", "TUN 模式开关", "权限组件", "打开以让系统流量走代理", "内核开关"}
 	api := fake.NewInstant()
 	api.SetPendingRecovery(true) // no system proxy to recover on a phone: no prompt
-	s := New(api, Options{Phone: true, Sync: true})
+	s := New(api, Options{Mobile: true, Sync: true})
 	t.Cleanup(s.Close)
 	tt := ui.NewTester(s.View, 390, 844)
 	tt.SetInsets(47, 0, 34, 0)
@@ -1695,7 +1695,7 @@ func TestAndroidPhoneNoOverflowAndDayNight(t *testing.T) {
 	const width = 360
 	api := fake.NewInstant()
 	sa := &statusAPI{Fake: api}
-	s := New(sa, Options{Phone: true, Sync: true})
+	s := New(sa, Options{Mobile: true, Sync: true})
 	phoneStatus[s] = sa
 	t.Cleanup(func() { delete(phoneStatus, s) })
 	t.Cleanup(s.Close)

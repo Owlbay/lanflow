@@ -361,14 +361,14 @@ func (p *Page) overrideListDialogs(c *ui.Context, t *ui.Theme) {
 					save()
 				}
 				ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-					if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
+					if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Clicked() {
 						d.open = false
 					}
 					label := i18n.T("创建")
 					if d.id != "" {
 						label = i18n.T("保存")
 					}
-					env.DialogButton(ui.PrimaryButton(c, label), p.e.Phone).Disabled(strings.TrimSpace(d.text) == "").OnClick(save)
+					env.DialogButton(ui.PrimaryButton(c, label), p.e.Touch).Disabled(strings.TrimSpace(d.text) == "").OnClick(save)
 				})
 			})
 		})
@@ -384,12 +384,12 @@ func (p *Page) overrideListDialogs(c *ui.Context, t *ui.Theme) {
 					ui.Text(c, d.err).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
 				}
 				ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-					env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(d.busy).OnClick(func() { d.open = false })
+					env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Disabled(d.busy).OnClick(func() { d.open = false })
 					label := i18n.T("导入")
 					if d.busy {
 						label = i18n.T("正在下载…")
 					}
-					env.DialogButton(ui.PrimaryButton(c, label), p.e.Phone).Disabled(d.busy).OnClick(p.importOverrideLink)
+					env.DialogButton(ui.PrimaryButton(c, label), p.e.Touch).Disabled(d.busy).OnClick(p.importOverrideLink)
 				})
 			})
 		})
@@ -419,10 +419,10 @@ func (p *Page) overrideListDialogs(c *ui.Context, t *ui.Theme) {
 					}
 				}
 				ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-					if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
+					if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Clicked() {
 						d.open = false
 					}
-					env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Phone).OnClick(func() {
+					env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Touch).OnClick(func() {
 						var ids []string
 						for _, o := range list {
 							if !o.Global && d.chosen[o.ID] {

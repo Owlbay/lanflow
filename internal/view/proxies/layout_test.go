@@ -56,7 +56,7 @@ func TestPhoneButtons(t *testing.T) {
 			t.Fatal(err)
 		}
 		e, _ := testEnv(api)
-		e.Phone = true
+		e.SetForm(env.FormPhone)
 		i18n.SetLang(lang)
 		p := New(e)
 		tt := ui.NewTester(p.View, w, 700)

@@ -174,6 +174,7 @@ type state struct {
 	st      model.Status
 	target  string
 	missing bool // the core has no such node
+	mobile  bool // Env.Mobile
 	run     model.ProbeRun
 	set     model.ProbeSettings
 
@@ -200,7 +201,7 @@ func (p *Page) read() state {
 
 func (p *Page) readFor(target string, st model.Status) state {
 	probe := p.e.API.Probe()
-	s := state{st: st, target: target, run: probe.Run, set: p.e.API.Settings().Probe, leak: p.e.API.LeakCheck(),
+	s := state{st: st, target: target, mobile: p.e.Mobile, run: probe.Run, set: p.e.API.Settings().Probe, leak: p.e.API.LeakCheck(),
 		stable: probe.Stability[target], history: p.e.API.ProbeHistory(target), lists: p.e.API.ProbeLists()}
 	s.ip, s.hasIP = probe.IP[target]
 	s.unlock, s.hasUnlock = probe.Unlock[target]
@@ -322,6 +323,7 @@ func (p *Page) View(c *ui.Context) {
 	s := p.read()
 	if env.PhoneUI && e.Phone {
 		p.phoneView(c, t, s)
+		p.settingsDialog(c, t) // a tablet's, open as its window was narrowed
 		return
 	}
 	p.acted, p.acting = p.acting, ""

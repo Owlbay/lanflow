@@ -30,7 +30,7 @@ func TestSwipeColorReadable(t *testing.T) {
 func TestPhoneDialogButtons(t *testing.T) {
 	api := fake.NewInstant()
 	e, _ := testEnv(api)
-	e.Phone = true
+	e.SetForm(env.FormPhone)
 	p := New(e)
 	tt := ui.NewTester(p.View, 390, 844)
 	check := func(names ...string) {
@@ -72,7 +72,7 @@ func TestPhoneDialogButtons(t *testing.T) {
 func TestPhonePullRefresh(t *testing.T) {
 	api := fake.NewInstant()
 	e, toasts := testEnv(api)
-	e.Phone = true
+	e.SetForm(env.FormPhone)
 	var pending []func()
 	run := e.Run
 	e.Run = func(job func() error, ok string) {

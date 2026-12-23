@@ -299,7 +299,7 @@ func (p *Page) startCore(c *ui.Context, st model.Status) {
 		return
 	}
 	b := ui.PrimaryButton(c, i18n.T("启动内核")).OnClick(func() { e.Run(e.API.StartCore, i18n.T("内核已启动")) })
-	if env.PhoneUI && e.Phone {
+	if e.Touch {
 		b.MinHeight(env.TouchSize)
 	}
 }

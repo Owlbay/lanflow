@@ -153,10 +153,10 @@ func (s *Shell) feedbackDialogs(c *ui.Context) {
 			ui.Text(c, i18n.T("澜流上次运行时意外退出。反馈时会附上崩溃记录，发送前可以查看全部内容。")).FontSize(13).Shrink(0)
 			env.LongText(c, cr.Message, true)
 		}, func() {
-			if env.DialogButton(ui.Button(c, i18n.T("不用了")), s.opts.Phone).Clicked() {
+			if env.DialogButton(ui.Button(c, i18n.T("不用了")), s.env.Touch).Clicked() {
 				f.crashOpen = false
 			}
-			if env.DialogButton(ui.PrimaryButton(c, i18n.T("反馈…")), s.opts.Phone).Clicked() {
+			if env.DialogButton(ui.PrimaryButton(c, i18n.T("反馈…")), s.env.Touch).Clicked() {
 				f.crashOpen = false
 				s.OpenFeedback(i18n.Tf("上次澜流意外退出（%s）。", cr.Time.Local().Format("2006-01-02 15:04")))
 			}
@@ -230,11 +230,11 @@ func (s *Shell) feedbackComposeButtons(c *ui.Context, info model.FeedbackInfo) {
 		ui.Spinner(c).Label(i18n.T("正在生成报告")).Size(14, 14)
 	}
 	ui.Spacer(c)
-	if env.DialogButton(ui.Button(c, i18n.T("取消")), s.opts.Phone).Clicked() {
+	if env.DialogButton(ui.Button(c, i18n.T("取消")), s.env.Touch).Clicked() {
 		f.open = false
 	}
 	empty := strings.TrimSpace(f.desc) == ""
-	if env.DialogButton(ui.PrimaryButton(c, i18n.T("预览将要发送的内容")), s.opts.Phone).Disabled(busy || empty).Clicked() {
+	if env.DialogButton(ui.PrimaryButton(c, i18n.T("预览将要发送的内容")), s.env.Touch).Disabled(busy || empty).Clicked() {
 		opts := model.FeedbackOptions{Description: f.desc, Contact: f.contact, IncludeDiagnostics: f.withDiag, IncludeLog: f.withLog}
 		var rep model.FeedbackReport
 		s.fbJob("build", func() (err error) {
@@ -293,7 +293,7 @@ func (s *Shell) feedbackPreviewButtons(c *ui.Context, info model.FeedbackInfo) {
 	case "save":
 		ui.Spinner(c).Label(i18n.T("正在保存")).Size(14, 14)
 	}
-	if env.DialogButton(ui.Button(c, i18n.T("返回修改")), s.opts.Phone).Disabled(busy).Clicked() {
+	if env.DialogButton(ui.Button(c, i18n.T("返回修改")), s.env.Touch).Disabled(busy).Clicked() {
 		f.report, f.preview, f.err = nil, "", ""
 	}
 	ui.Spacer(c)
@@ -303,14 +303,14 @@ func (s *Shell) feedbackPreviewButtons(c *ui.Context, info model.FeedbackInfo) {
 	if info.Endpoint == "" {
 		save = ui.PrimaryButton
 	}
-	if env.DialogButton(save(c, i18n.T("保存到文件…")), s.opts.Phone).Disabled(busy).Clicked() {
+	if env.DialogButton(save(c, i18n.T("保存到文件…")), s.env.Touch).Disabled(busy).Clicked() {
 		id := rep.ID
 		go s.saveFeedback(id)
 	}
 	if info.Endpoint == "" {
 		return
 	}
-	if env.DialogButton(ui.PrimaryButton(c, i18n.T("发送")), s.opts.Phone).Disabled(busy).Clicked() {
+	if env.DialogButton(ui.PrimaryButton(c, i18n.T("发送")), s.env.Touch).Disabled(busy).Clicked() {
 		id := rep.ID
 		var sent model.FeedbackSent
 		s.fbJob("send", func() (err error) {

@@ -77,7 +77,7 @@ func TestPhoneTabsStayPut(t *testing.T) {
 	for _, look := range phoneLooks {
 		t.Run(look.name, func(t *testing.T) {
 			mobile.SetLook(look.look)
-			s := New(badgeAPI{fake.NewInstant()}, Options{Phone: true, Sync: true})
+			s := New(badgeAPI{fake.NewInstant()}, Options{Mobile: true, Sync: true})
 			t.Cleanup(s.Close)
 			tt := ui.NewTester(s.View, 390, 844)
 			tt.SetInsets(47, 0, 34, 0)

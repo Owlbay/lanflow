@@ -429,9 +429,9 @@ func (p *Page) aggRowFill(t *ui.Theme) ui.Color {
 	return t.Background
 }
 
-// touch makes a control of the editor a finger's size on a phone.
+// touch makes a control of the editor a finger's size where one taps it.
 func (p *Page) touch(el ui.Element) ui.Element {
-	if env.PhoneUI && p.e.Phone {
+	if p.e.Touch {
 		el.MinHeight(env.TouchSize).MinWidth(env.TouchSize)
 	}
 	return el

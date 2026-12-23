@@ -24,10 +24,13 @@ func (p *Page) proxy(c *ui.Context, t *ui.Theme, s model.Settings, st model.Stat
 			// Android's VPN routes through tun0 alone, with no local
 			// HTTP/SOCKS5 port to set; iOS keeps its port.
 			switch {
-			case !env.PhoneUI || !e.Phone:
+			case !env.PhoneUI || !e.Mobile:
 				p.portRow(c, t, s)
-			case !env.Material():
+			case env.Material():
+			case e.Phone:
 				p.phonePortRow(c, s)
+			default:
+				p.portRow(c, t, s)
 			}
 			lanDesc := i18n.T("仅本机可以使用代理")
 			if s.AllowLAN {
@@ -37,9 +40,9 @@ func (p *Page) proxy(c *ui.Context, t *ui.Theme, s model.Settings, st model.Stat
 				}
 				lanDesc = i18n.Tf("其他设备可通过 %s:%d 使用代理", addr, s.MixedPort)
 			}
-			// A phone shares no proxy with the network and has no
+			// iOS and Android share no proxy with the network and have no
 			// system proxy whose exceptions to edit.
-			if !e.Phone {
+			if !e.Mobile {
 				p.switchRow(c, i18n.T("允许局域网连接"), lanDesc, s.AllowLAN, func(on bool) { s.AllowLAN = on; p.save(s, "", nil) })
 				if s.AllowLAN && len(s.Advanced.Authentication) == 0 {
 					p.sectionBanner(c, "warn", i18n.T("没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), func() {
@@ -127,14 +130,14 @@ func (p *Page) bypassDialog(c *ui.Context, t *ui.Theme, s model.Settings) {
 			ui.Text(c, i18n.T("每行一个：域名、IP 或网段。系统代理开启时，这些地址直接连接。")).FontSize(12).TextColor(t.TextMuted)
 			ui.TextArea(c.Key("bypass"), &p.bypass.text).Font("monospace").FontSize(12).Height(min(env.DialogMaxHeight(c, 160), 280)).Label(i18n.T("不走代理的地址"))
 			ui.Row(c).Gap(8).Children(func() {
-				if env.DialogButton(ui.Button(c, i18n.T("恢复默认")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("恢复默认")), p.e.Touch).Clicked() {
 					p.bypass.text = strings.Join(defaultBypass, "\n")
 				}
 				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Clicked() {
 					p.bypass.open = false
 				}
-				env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Phone).OnClick(func() {
+				env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Touch).OnClick(func() {
 					s.Bypass = lines(p.bypass.text)
 					p.bypass.open = false
 					p.save(s, i18n.T("已更新不走代理的地址"), nil)

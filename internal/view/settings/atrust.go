@@ -205,25 +205,25 @@ func (p *Page) atrustDialog(c *ui.Context, t *ui.Theme, s model.Settings) {
 			// the room left (English is wider).
 			ui.Row(c).Gap(8).AlignItems(ui.End).Children(func() {
 				ui.Row(c).Gap(8).Wrap().Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					if env.DialogButton(ui.Button(c, i18n.T("导入…")), p.e.Phone).Tooltip(i18n.T("读取澜流的 YAML/JSON 或 JavaScript 覆写脚本（如 atrust-coexist.js），填入表单后再保存")).Clicked() {
+					if env.DialogButton(ui.Button(c, i18n.T("导入…")), p.e.Touch).Tooltip(i18n.T("读取澜流的 YAML/JSON 或 JavaScript 覆写脚本（如 atrust-coexist.js），填入表单后再保存")).Clicked() {
 						go p.importATrust()
 					}
-					if env.DialogButton(ui.Button(c, i18n.T("导出…")), p.e.Phone).Clicked() {
+					if env.DialogButton(ui.Button(c, i18n.T("导出…")), p.e.Touch).Clicked() {
 						go p.exportATrust()
 					}
-					if env.DialogButton(ui.Button(c, i18n.T("复制参考配置")), p.e.Phone).Clicked() {
+					if env.DialogButton(ui.Button(c, i18n.T("复制参考配置")), p.e.Touch).Clicked() {
 						c.WriteClipboard(e.API.ATrustReference())
 						e.Toast(i18n.T("参考配置已复制，粘贴到文本编辑器即可查看每一项的说明"), false)
 					}
-					if env.DialogButton(ui.Button(c, i18n.T("导出参考配置…")), p.e.Phone).Clicked() {
+					if env.DialogButton(ui.Button(c, i18n.T("导出参考配置…")), p.e.Touch).Clicked() {
 						go p.exportATrustReference()
 					}
 				})
 				ui.Row(c).Gap(8).Shrink(0).Children(func() {
-					if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
+					if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Clicked() {
 						d.open = false
 					}
-					env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Phone).Disabled(len(errs) > 0 || p.saving).OnClick(func() {
+					env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Touch).Disabled(len(errs) > 0 || p.saving).OnClick(func() {
 						s.ATrust = cfg
 						d.open = false
 						p.save(s, i18n.T("aTrust 兼容配置已保存"), nil)

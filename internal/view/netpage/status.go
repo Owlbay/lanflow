@@ -52,7 +52,7 @@ func (p *Page) effective() {
 func (p *Page) proxySection(c *ui.Context, t *ui.Theme, st model.Status) {
 	e := p.e
 	p.effective()
-	if e.Phone {
+	if e.Mobile {
 		p.phoneProxySection(c, t, st)
 		return
 	}
@@ -108,14 +108,17 @@ func (p *Page) proxySection(c *ui.Context, t *ui.Theme, st model.Status) {
 	})
 }
 
-// phoneProxySection is 代理状态 on a phone: the system VPN in place of the
-// system proxy and TUN, which a phone has not, and no control socket or
-// aTrust; the values wrap.
+// phoneProxySection is 代理状态 on iOS and Android: the system VPN in place
+// of the system proxy and TUN, which they have not, and no control socket
+// or aTrust; the values wrap.
 func (p *Page) phoneProxySection(c *ui.Context, t *ui.Theme, st model.Status) {
 	e := p.e
 	p.panel(c, t, i18n.T("代理状态"), func() {
-		// No gap between the lines: each is a finger high already.
-		ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1), ui.FitContent()).GapX(8).AlignItems(ui.Center).Children(func() {
+		grid := ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1), ui.FitContent()).GapX(8).AlignItems(ui.Center)
+		if !e.Phone { // on a phone each line is a finger high already
+			grid.GapY(6)
+		}
+		grid.Children(func() {
 			p.statusLine(c, t, "VPN", func() {
 				if st.Core == model.CoreRunning {
 					e.Kit.Dot(c, "green")

@@ -35,7 +35,7 @@ func (p *Page) delaySection(c *ui.Context, t *ui.Theme, s model.Settings) {
 	if !e.Mac {
 		delayDesc = i18n.T("代理页、代理组和托盘菜单的测速都用这里的地址和超时")
 	}
-	if e.Phone { // no tray, no menu bar
+	if e.Mobile { // no tray, no menu bar
 		delayDesc = i18n.T("代理页和代理组的测速都用这里的地址和超时")
 	}
 	e.Kit.Section(c, i18n.T("延迟测试"), delayDesc, func() {

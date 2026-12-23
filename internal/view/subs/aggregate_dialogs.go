@@ -111,10 +111,10 @@ func (p *Page) aggDialogs(c *ui.Context, subs []model.Subscription) {
 // dialogButtons draws a dialog's right-aligned buttons.
 func (p *Page) dialogButtons(c *ui.Context, cancel string, ok string, onCancel, onOK func()) {
 	ui.Row(c).Gap(8).Justify(ui.End).Margin(6, 0, 0, 0).Shrink(0).Children(func() {
-		if cancel != "" && env.DialogButton(ui.Button(c, cancel), p.e.Phone).Clicked() {
+		if cancel != "" && env.DialogButton(ui.Button(c, cancel), p.e.Touch).Clicked() {
 			onCancel()
 		}
-		if ok != "" && env.DialogButton(ui.PrimaryButton(c, ok), p.e.Phone).Clicked() {
+		if ok != "" && env.DialogButton(ui.PrimaryButton(c, ok), p.e.Touch).Clicked() {
 			onOK()
 		}
 	})
@@ -174,7 +174,7 @@ func (p *Page) aggSourceDialog(c *ui.Context, subs []model.Subscription) {
 	}, func() {
 		p.touch(ui.Checkbox(c.Key("enabled"), &f.enabled, i18n.T("启用这个来源")))
 		ui.Spacer(c)
-		if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Phone).Clicked() {
+		if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Touch).Clicked() {
 			g.srcOpen = false
 		}
 	})

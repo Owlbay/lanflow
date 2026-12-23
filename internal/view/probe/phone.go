@@ -262,9 +262,7 @@ func (p *Page) phoneRow(c *ui.Context, t *ui.Theme, r row) {
 				}
 			})
 		}
-		// A phone has no TUN section in Settings: its VPN always carries
-		// all traffic.
-		if f := r.fix; f != nil && f.arg != "tun" {
+		if f := r.fix; f != nil {
 			if env.ActionRow(c, f.text, false, false).Label(f.label).Clicked() {
 				f.follow(p)
 			}

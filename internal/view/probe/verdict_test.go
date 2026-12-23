@@ -571,7 +571,7 @@ func TestServiceReasonsShown(t *testing.T) {
 		checks.MoreServices = true
 		setChecks(t, api, checks)
 		e, _ := testEnv(api)
-		e.Phone = phone
+		e.Phone, e.Mobile, e.Touch = phone, phone, phone
 		w := 980
 		if phone {
 			w = 360

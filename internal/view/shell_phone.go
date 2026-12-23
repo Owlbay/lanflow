@@ -2,7 +2,8 @@
 // its actions, the page in one column under it, and a bar of five tabs
 // along the bottom — 首页, 代理, 订阅, 活动 (连接 / 地图 / 日志) and 设置,
 // whose list pushes the settings' sections and the tools. The desktop
-// shell (Shell.View) is untouched; Options.Phone chooses this one.
+// shell (Shell.View) is untouched; a mobile window of a phone's size
+// (env.FormFor) gets this one.
 
 package view
 

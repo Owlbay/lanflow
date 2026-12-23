@@ -93,7 +93,7 @@ func eachSlowWindow(t *testing.T, hung bool, fn func(t *testing.T, w *slowWindow
 		t.Run(fmt.Sprintf("phone=%v", phone), func(t *testing.T) {
 			w := &slowWindow{api: &slowAPI{coreAPI: newCoreAPI(), hung: hung}}
 			e, _ := testEnv(w.api.Fake)
-			e.API, e.Phone = w.api, phone
+			e.API, e.Phone, e.Mobile, e.Touch = w.api, phone, phone, phone
 			off := func(job func() error) error {
 				was := w.api.onUI
 				w.api.onUI = false

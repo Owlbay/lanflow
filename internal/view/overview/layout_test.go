@@ -116,7 +116,8 @@ func (f firstRun) Status() model.Status {
 func TestPhoneFirstRunButtons(t *testing.T) {
 	f := fake.NewInstant()
 	e, _ := testEnv(f)
-	e.API, e.Phone = firstRun{f}, true
+	e.API = firstRun{f}
+	e.SetForm(env.FormPhone)
 	tt := ui.NewTester(New(e).View, 390, 700)
 	tt.Frame()
 	for _, label := range []string{"导入订阅", "从文件导入"} {

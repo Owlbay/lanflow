@@ -534,7 +534,7 @@ func TestLoadProxiesCaching(t *testing.T) {
 	apiPhone := &proxyCountAPI{Fake: fake.NewInstant()}
 	ePhone, _ := testEnv(apiPhone.Fake)
 	ePhone.API = apiPhone
-	ePhone.Phone = true
+	ePhone.SetForm(env.FormPhone)
 	pPhone := New(ePhone)
 	ttPhone := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() {
@@ -1004,7 +1004,7 @@ func TestFixAndUnfixAutoGroup(t *testing.T) {
 	// 手机端视图（当编译启用 PhoneUI 时同步验证）。
 	if env.PhoneUI {
 		pe, _ := testEnv(api)
-		pe.Phone = true
+		pe.SetForm(env.FormPhone)
 		pp := New(pe)
 		pp.phone.group = "自动选择"
 		ptt := ui.NewTester(pp.View, 390, 760)

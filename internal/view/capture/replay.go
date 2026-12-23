@@ -280,12 +280,12 @@ func (p *Page) replayModal(c *ui.Context, t *ui.Theme) {
 			p.replayResult(c, t)
 		})
 	}, func() {
-		if env.DialogButton(ui.Button(c, i18n.T("复制为 cURL")), e.Phone).Clicked() {
+		if env.DialogButton(ui.Button(c, i18n.T("复制为 cURL")), e.Touch).Clicked() {
 			c.WriteClipboard(r.curl())
 			e.Toast(i18n.T("已复制（包含未打码的凭据）"), false)
 		}
 		ui.Spacer(c)
-		if env.DialogButton(ui.Button(c, i18n.T("关闭")), e.Phone).Clicked() {
+		if env.DialogButton(ui.Button(c, i18n.T("关闭")), e.Touch).Clicked() {
 			r.open = false
 		}
 	})

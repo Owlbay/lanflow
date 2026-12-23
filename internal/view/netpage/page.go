@@ -142,7 +142,7 @@ func (p *Page) View(c *ui.Context) {
 					e.Kit.Icon(c, "refresh", 13)
 					ui.Text(c, i18n.T("重新测试"))
 				}).OnClick(p.retest)
-				if env.PhoneUI && e.Phone {
+				if e.Touch {
 					retest.MinHeight(env.TouchSize)
 				}
 			})

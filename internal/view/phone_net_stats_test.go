@@ -299,7 +299,7 @@ func TestPhoneStatsChosenBarFits(t *testing.T) {
 				t.Run(fmt.Sprintf("%v-%s-%d", look, lang, w), func(t *testing.T) {
 					mobile.SetLook(look)
 					i18n.SetLang(lang)
-					s := New(manyRoutesAPI{fake.NewInstant()}, Options{Phone: true, Sync: true})
+					s := New(manyRoutesAPI{fake.NewInstant()}, Options{Mobile: true, Sync: true})
 					t.Cleanup(s.Close)
 					tt := ui.NewTester(s.View, w, 2400)
 					s.navigate(env.Stats, "")

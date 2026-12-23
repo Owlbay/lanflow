@@ -45,6 +45,7 @@ type syncDiff struct {
 	loading bool
 	err     string
 	res     model.ConfigApplyResult
+	paged   bool // opened as a phone's page (phoneSyncDiff)
 }
 
 func (p *Page) configSyncSection(c *ui.Context, t *ui.Theme) {
@@ -77,6 +78,9 @@ func (p *Page) configSyncSection(c *ui.Context, t *ui.Theme) {
 		links := i18n.T("订阅链接留在钥匙串中")
 		if !e.Mac {
 			links = i18n.T("订阅链接留在凭据管理器中")
+		}
+		if e.Mobile {
+			links = i18n.T("订阅链接留在本机的安全存储中")
 		}
 		e.Kit.Row(c, i18n.T("同步位置"), desc+"\n"+links, func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -151,7 +155,9 @@ func (p *Page) configSyncSection(c *ui.Context, t *ui.Theme) {
 						go p.pickSyncFolder()
 					}
 				}
-				ui.Button(c, revealLabel(e)).OnClick(func() { env.RevealInFolder(st.Path) })
+				if !e.Mobile { // no file manager to show it in
+					ui.Button(c, revealLabel(e)).OnClick(func() { env.RevealInFolder(st.Path) })
+				}
 			})
 		})
 		p.syncPassphraseRows(c, st, busy)
@@ -159,9 +165,6 @@ func (p *Page) configSyncSection(c *ui.Context, t *ui.Theme) {
 		p.dataBundleRows(c, st, busy)
 	})
 	p.syncChoiceDialog(c, t, st)
-	p.passphraseDialog(c, t)
-	p.syncDiffDialog(c, t)
-	p.dataBundleDialogs(c, t, st)
 }
 
 // phoneConfigSync is 配置同步 on a phone: where the file lives as a
@@ -334,11 +337,11 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 	}
 	// secrets picks the wording of where secrets live: the keychain on
 	// macOS, the credential manager elsewhere, the device's secure
-	// storage on a phone.
-	secrets := func(mac, other, phone string) string {
+	// storage on iOS and Android.
+	secrets := func(mac, other, mobile string) string {
 		switch {
-		case e.Phone:
-			return phone
+		case e.Mobile:
+			return mobile
 		case e.Mac:
 			return mac
 		}
@@ -349,9 +352,11 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 		if st.ErrorLine > 0 && !strings.Contains(st.Error, i18n.Tf("第 %d 行", st.ErrorLine)) {
 			msg = i18n.Tf("同步文件第 %d 行的修改没有加载，配置保持不变：%s", st.ErrorLine, st.Error)
 		}
-		banner("error", "error", msg, func() {
-			ui.Button(c, revealLabel(e)).OnClick(func() { env.RevealInFolder(st.Path) })
-		}, nil) // a phone has no file manager to show it in
+		var show func()
+		if !e.Mobile { // no file manager to show it in
+			show = func() { ui.Button(c, revealLabel(e)).OnClick(func() { env.RevealInFolder(st.Path) }) }
+		}
+		banner("error", "error", msg, show, nil)
 	}
 	if pd := st.Pending; pd != nil {
 		msg := pd.Detail
@@ -622,15 +627,15 @@ func (p *Page) syncChoiceDialog(c *ui.Context, t *ui.Theme, st model.ConfigSyncS
 			ui.Text(c, i18n.T("· 用本机配置覆盖文件：原文件先备份到数据目录的 sync-backups 文件夹，再写入本机配置。")).FontSize(12)
 			ui.Row(c).Gap(8).Children(func() {
 				if choiceDir != "" {
-					if env.DialogButton(ui.Button(c, i18n.T("预览差异")), p.e.Phone).Clicked() {
+					if env.DialogButton(ui.Button(c, i18n.T("预览差异")), p.e.Touch).Clicked() {
 						p.openSyncDiff("lanflow.yaml", filepath.Join(choiceDir, "lanflow.yaml"))
 					}
 				}
 				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Clicked() {
 					ch.open = false
 				}
-				if env.DialogButton(ui.Button(c, i18n.T("用本机配置覆盖文件")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("用本机配置覆盖文件")), p.e.Touch).Clicked() {
 					ch.open = false
 					if ch.manual {
 						p.syncNow(model.SyncDirPush)
@@ -638,7 +643,7 @@ func (p *Page) syncChoiceDialog(c *ui.Context, t *ui.Theme, st model.ConfigSyncS
 						p.setSync(ch.mode, ch.dir, model.SyncUseLocal)
 					}
 				}
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("使用文件中的配置")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("使用文件中的配置")), p.e.Touch).Clicked() {
 					ch.open = false
 					if ch.manual {
 						p.syncNow(model.SyncDirPull)
@@ -676,6 +681,7 @@ func (p *Page) openSyncDiff(title, path string) *syncDiff {
 // phoneSyncDiff is openSyncDiff on a phone: the diff is a pushed page.
 func (p *Page) phoneSyncDiff(title, path string) {
 	d := p.openSyncDiff(title, path)
+	d.paged = true
 	p.pushPage(i18n.Tf("配置差异 · %s", title), func(c *ui.Context) {
 		p.mu.Lock()
 		loading, errText, res := d.loading, d.err, d.res
@@ -699,7 +705,7 @@ func (p *Page) syncDiffDialog(c *ui.Context, t *ui.Theme) {
 		title, loading, errText, res = d.title, d.loading, d.err, d.res
 	}
 	p.mu.Unlock()
-	if d == nil {
+	if d == nil || p.e.Phone && d.paged { // phoneSyncDiff's page shows it
 		return
 	}
 	env.Modal(c, &d.open, func() {
@@ -708,7 +714,7 @@ func (p *Page) syncDiffDialog(c *ui.Context, t *ui.Theme) {
 			syncDiffBody(c, t, loading, errText, res)
 			ui.Row(c).Children(func() {
 				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Touch).Clicked() {
 					d.open = false
 				}
 			})

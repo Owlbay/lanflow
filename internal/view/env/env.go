@@ -180,15 +180,24 @@ type Env struct {
 	Linux bool
 	// Elevated is true when the current process runs elevated on Windows.
 	Elevated bool
-	// Phone is true on iOS and Android (docs/phone-ui.md): one narrow
-	// column under the shell's top bar, above its bar of tabs; the system
-	// VPN in place of the system proxy and TUN, and no tray, global
-	// shortcuts, login item, helper or core versions. Pages lay out for
-	// it and leave out what a phone has not.
+	// Phone, Mobile and Touch say what the window is (SetForm): all false
+	// on a desktop, Mobile and Touch on a tablet, all three on a phone.
+	// On iOS and Android the shell sets them again whenever the window's
+	// size asks for another layout (FormFor), so a page reads them as it
+	// draws, on the UI thread, and keeps nothing made from Phone.
+	//
+	// Phone is the narrow layout: one column under the shell's top bar,
+	// above its bar of tabs (docs/phone-ui.md). Look at it for layout only.
 	Phone bool
+	// Mobile is iOS and Android: the system VPN in place of the system
+	// proxy and TUN, and no tray, global shortcuts, login item, helper or
+	// core versions. What a page offers or leaves out follows it.
+	Mobile bool
+	// Touch makes controls a finger's size (TouchSize).
+	Touch bool
 	// PhoneScroll returns the scroll state of page p's main scroll
 	// container on a phone, which the shell reads to swap the large title
-	// for the small one (Env.Scroll); nil off a phone.
+	// for the small one (Env.Scroll); nil on a desktop.
 	PhoneScroll func(p Page) *ui.ScrollState
 
 	// SetGlobalShortcut makes acc (a MyGo accelerator, "" = none) the

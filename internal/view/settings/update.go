@@ -218,7 +218,7 @@ func (p *Page) CheckAppUpdate(quiet bool, found func(version string)) {
 			if found != nil {
 				found(up.Version())
 			}
-		} else if e.Phone {
+		} else if e.Mobile {
 			p.toast = i18n.Tf("有新版本 %s，点击「下载并安装」更新", up.Version())
 		} else {
 			p.toast = i18n.Tf("有新版本 %s，点击「下载并重启」安装", up.Version())

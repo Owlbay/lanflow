@@ -147,12 +147,12 @@ func (p *Page) rawView(c *ui.Context) {
 			body.Height(edH)
 		}
 	}, func() {
-		env.DialogButton(ui.Button(c, i18n.T("复制")).Disabled(d.text == ""), p.e.Phone).OnClick(func() {
+		env.DialogButton(ui.Button(c, i18n.T("复制")).Disabled(d.text == ""), p.e.Touch).OnClick(func() {
 			c.WriteClipboard(d.text)
 			p.e.Toast(i18n.T("已复制"), false)
 		})
 		ui.Spacer(c)
-		if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Phone).Clicked() {
+		if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Touch).Clicked() {
 			d.open = false
 		}
 	})
@@ -283,10 +283,10 @@ func (p *Page) importView(c *ui.Context) {
 			ui.Row(c).Gap(8).Justify(ui.End).Margin(6, 0, 0, 0).Shrink(0).Children(func() {
 				// The download cannot be stopped once started: 取消 would
 				// only hide a dialog whose import still lands.
-				if env.DialogButton(ui.Button(c, i18n.T("取消")).Disabled(loading), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")).Disabled(loading), p.e.Touch).Clicked() {
 					d.open = false
 				}
-				b := env.DialogButton(ui.PrimaryButton(c, "").Label(i18n.T("开始导入")).Disabled(loading), p.e.Phone)
+				b := env.DialogButton(ui.PrimaryButton(c, "").Label(i18n.T("开始导入")).Disabled(loading), p.e.Touch)
 				b.Children(func() {
 					if loading {
 						ui.Spinner(c).Size(12, 12)
@@ -429,10 +429,10 @@ func (p *Page) editView(c *ui.Context) {
 				env.DialogError(c, d.err, &d.errShown)
 			})
 			ui.Row(c).Gap(8).Justify(ui.End).Margin(6, 0, 0, 0).Shrink(0).Children(func() {
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Clicked() {
 					d.open = false
 				}
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")).Disabled(d.saving), p.e.Phone).Clicked() || c.Shortcut(0, ui.KeyEnter) {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")).Disabled(d.saving), p.e.Touch).Clicked() || c.Shortcut(0, ui.KeyEnter) {
 					p.saveEdit()
 				}
 			})
@@ -440,11 +440,11 @@ func (p *Page) editView(c *ui.Context) {
 	})
 }
 
-// dialogCheckbox is a checkbox among a dialog's fields: on a phone a tap on it
+// dialogCheckbox is a checkbox among a dialog's fields: a finger's tap on it
 // leaves the keyboard up, as on env.DialogButton.
 func (p *Page) dialogCheckbox(c *ui.Context, on *bool, label string) ui.Element {
 	box := ui.Checkbox(c, on, label)
-	if p.e.Phone {
+	if p.e.Touch {
 		box.KeepFocus()
 	}
 	return box

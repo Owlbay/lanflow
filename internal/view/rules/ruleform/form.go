@@ -94,7 +94,10 @@ func (f *Form) View(c *ui.Context, e *env.Env) {
 	width, minH := float32(420), float32(0)
 	if e.Phone {
 		// Within the narrow screen (the desktop keeps its fixed width).
-		width, minH = env.DialogWidth(c, 420), env.TouchSize
+		width = env.DialogWidth(c, 420)
+	}
+	if e.Touch {
+		minH = env.TouchSize
 	}
 	env.Modal(c, &f.open, func() {
 		ui.Column(c.Key(f.session)).Width(width).Gap(12).MinHeight(0).Shrink(1).Children(func() {
@@ -140,7 +143,7 @@ func (f *Form) View(c *ui.Context, e *env.Env) {
 			ui.Row(c).Gap(8).Shrink(0).Children(func() {
 				if f.rule.ID != "" {
 					id := f.rule.ID
-					env.DialogButton(ui.Button(c, i18n.T("删除")), e.Phone).TextColor(t.Danger).Disabled(f.saving).OnClick(func() {
+					env.DialogButton(ui.Button(c, i18n.T("删除")), e.Touch).TextColor(t.Danger).Disabled(f.saving).OnClick(func() {
 						e.Confirm(i18n.T("删除这条规则？"), i18n.T("删除后会重新生成配置并让内核重新加载。"), i18n.T("删除"), true, func() {
 							f.open = false
 							e.Run(func() error { return e.API.DeleteCustomRule(id) }, i18n.T("规则已删除"))
@@ -148,14 +151,14 @@ func (f *Form) View(c *ui.Context, e *env.Env) {
 					})
 				}
 				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), e.Phone).Disabled(f.saving).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), e.Touch).Disabled(f.saving).Clicked() {
 					f.open = false
 				}
 				label := i18n.T("保存")
 				if f.saving {
 					label = i18n.T("保存中…")
 				}
-				env.DialogButton(ui.PrimaryButton(c, label), e.Phone).Disabled(f.saving).OnClick(func() { f.save(e) })
+				env.DialogButton(ui.PrimaryButton(c, label), e.Touch).Disabled(f.saving).OnClick(func() { f.save(e) })
 			})
 		})
 	})

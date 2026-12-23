@@ -348,7 +348,7 @@ func (p *Page) mapBox(c *ui.Context, rs []route, dests map[string][]dest, you *m
 func (p *Page) zoomButton(c *ui.Context, icon, glyph, label string, fn func()) {
 	t := c.Theme()
 	size := float32(26)
-	if p.e.Phone {
+	if p.e.Touch {
 		size = 34 // a fingertip
 	}
 	b := ui.Button(c.Key("zoom:"+label), "").Label(label).Tooltip(label).Size(size, size).Padding(0).Radius(size/2).
@@ -405,9 +405,9 @@ func (p *Page) drawMap(c *ui.Context, box ui.Element, rs []route, dests map[stri
 	// skips it when not focused): there the routes, their widths and
 	// their speeds show what moves, redrawn with each data frame.
 	focused := c.WindowActive()
-	// On a phone the battery matters more than the decoration: no idle
+	// On iOS and Android the battery matters more than the decoration: no idle
 	// motion, and the requests travel at 30 fps (docs/phone-ui.md).
-	ambient := focused && !reduce && live && p.anyLive(rs) && !p.e.Phone
+	ambient := focused && !reduce && live && p.anyLive(rs) && !p.e.Mobile
 	p.view.paused = !ambient
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		p.hits = p.hits[:0]
@@ -474,7 +474,7 @@ func (p *Page) drawMap(c *ui.Context, box ui.Element, rs []route, dests map[stri
 		})
 		animating = animating || fr.animating
 		switch {
-		case animating && focused && !p.e.Phone:
+		case animating && focused && !p.e.Mobile:
 			// Requests travel and markers glide smoothly at 60 fps; the
 			// display's own rate (120 on ProMotion) adds nothing visible.
 			pt.AnimationFrameRate(60)

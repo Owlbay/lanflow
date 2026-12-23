@@ -58,7 +58,7 @@ func (p *Page) settingsDialog(c *ui.Context, t *ui.Theme) {
 			ui.Column(c).Gap(24).Children(func() { p.settingsBody(c, t) })
 		})
 	}, func() {
-		if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), false).Clicked() {
+		if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Touch).Clicked() {
 			p.settings = false
 		}
 	})

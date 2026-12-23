@@ -172,7 +172,7 @@ func (p *Page) overrideEditor(c *ui.Context, t *ui.Theme) {
 			ui.Row(c).Gap(8).Children(func() {
 				switch {
 				case d.showDiff:
-					if env.DialogButton(ui.Button(c, i18n.T("返回编辑")), p.e.Phone).Clicked() {
+					if env.DialogButton(ui.Button(c, i18n.T("返回编辑")), p.e.Touch).Clicked() {
 						d.showDiff = false
 					}
 				case d.previewing:
@@ -181,15 +181,15 @@ func (p *Page) overrideEditor(c *ui.Context, t *ui.Theme) {
 						ui.Text(c, i18n.T("生成差异…")).TextColor(t.TextMuted)
 					})
 				default:
-					env.DialogButton(ui.Button(c, i18n.T("预览差异")), p.e.Phone).Disabled(d.saving).OnClick(p.previewOverride)
+					env.DialogButton(ui.Button(c, i18n.T("预览差异")), p.e.Touch).Disabled(d.saving).OnClick(p.previewOverride)
 				}
 				ui.Spacer(c)
-				env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(d.saving).OnClick(func() { p.closeOverride(modified) })
+				env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Disabled(d.saving).OnClick(func() { p.closeOverride(modified) })
 				label := i18n.T("保存")
 				if d.saving {
 					label = i18n.T("校验中…")
 				}
-				env.DialogButton(ui.PrimaryButton(c, label), p.e.Phone).Disabled(d.saving || d.previewing).OnClick(p.saveOverride)
+				env.DialogButton(ui.PrimaryButton(c, label), p.e.Touch).Disabled(d.saving || d.previewing).OnClick(p.saveOverride)
 			})
 		})
 	})

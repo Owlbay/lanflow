@@ -65,8 +65,6 @@ func (p *Page) backupSection(c *ui.Context, t *ui.Theme, s model.Settings) {
 				})
 			})
 		})
-		p.backupConfigDialog(c, t, s, info, busy)
-		p.backupListDialog(c, t, busy)
 	})
 }
 
@@ -83,8 +81,8 @@ func (p *Page) phoneBackup(c *ui.Context, s model.Settings) {
 		if p.navRow(c, i18n.T("服务器地址"), "", valueOr(w.URL, i18n.T("未配置"))) {
 			p.pushEdit(i18n.T("服务器地址"), i18n.T("WebDAV 地址，例如 https://dav.jianguoyun.com/dav/"), w.URL, func(v string) error {
 				v = strings.TrimSpace(v)
-				if v != "" && !httpURL(v) {
-					return errors.New(i18n.T("WebDAV 地址须是以 http:// 或 https:// 开头的完整地址"))
+				if msg := davURLError(v); msg != "" {
+					return errors.New(msg)
 				}
 				if s := p.current(); v != s.WebDAV.URL {
 					s.WebDAV.URL = v
@@ -159,7 +157,7 @@ func (p *Page) phoneBackup(c *ui.Context, s model.Settings) {
 			p.davListJob("backup", e.API.BackupNow, i18n.T("已备份到 WebDAV"))
 		}
 		if env.ActionRow(c, i18n.T("测试连接"), false, busy).Clicked() {
-			p.davJob("test", func() error { return e.API.TestWebDAV() }, i18n.T("连接成功，远程目录可用"))
+			p.davTest()
 		}
 		if p.navRow(c, i18n.T("服务器上的备份"), "", "") {
 			p.pushPage(i18n.T("服务器上的备份"), p.phoneBackupList)
@@ -170,16 +168,21 @@ func (p *Page) phoneBackup(c *ui.Context, s model.Settings) {
 	})
 }
 
+// mobilePasswordStore says where iOS and Android keep the WebDAV password.
+func mobilePasswordStore(info model.WebDAVInfo) string {
+	if info.PasswordStore == model.PasswordStoreFile {
+		return i18n.T("本机没有可用的安全存储：密码经混淆后保存在应用的数据目录，并非加密")
+	}
+	return i18n.T("保存在本机的安全存储中")
+}
+
 // phoneDavPassword is the WebDAV password's page on a phone: a new one
 // to type and 保存, 清除 when one is set.
 func (p *Page) phoneDavPassword(c *ui.Context) {
 	e := p.e
 	f := &p.f2
 	info := e.API.WebDAVInfo()
-	desc := i18n.T("保存在本机的安全存储中")
-	if info.PasswordStore == model.PasswordStoreFile {
-		desc = i18n.T("本机没有可用的安全存储：密码经混淆后保存在应用的数据目录，并非加密")
-	}
+	desc := mobilePasswordStore(info)
 	ph := i18n.T("输入新密码")
 	if info.HasPassword {
 		ph = "••••••••"
@@ -301,16 +304,18 @@ func (p *Page) backupConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings, 
 		ui.Column(c.Key("dav-config")).Width(env.DialogWidth(c, 520)).Gap(12).Children(func() {
 			ui.Text(c, i18n.T("WebDAV 网盘|标题")).FontSize(15).FontWeight(600)
 			ui.Text(c, i18n.T("填写网盘的 WebDAV 地址和账号；每一项在离开输入框时保存。")).FontSize(12).TextColor(t.TextMuted)
+			var saveURL, saveUser, saveDir func()
+			saveRest := func() { saveURL(); saveUser(); saveDir() }
 			ui.Column(c).Radius(8).Border(1, t.Border).Clip().Dividers(1, t.Border).Children(func() {
-				p.davField(c, t, i18n.T("服务器地址"), i18n.T("WebDAV 地址，例如 https://dav.jianguoyun.com/dav/"), "dav-url", &f.davURL, w.URL, 0, func(v string) {
-					if v != "" && !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
-						f.davErr = i18n.T("WebDAV 地址须是以 http:// 或 https:// 开头的完整地址")
+				saveURL = p.davField(c, t, i18n.T("服务器地址"), i18n.T("WebDAV 地址，例如 https://dav.jianguoyun.com/dav/"), "dav-url", &f.davURL, w.URL, 0, func(v string) {
+					if msg := davURLError(v); msg != "" {
+						f.davErr = msg
 						return
 					}
 					s.WebDAV.URL = v
 					p.save(s, "", nil)
 				})
-				p.davField(c, t, i18n.T("用户名"), "", "dav-user", &f.davUser, w.User, 200, func(v string) { s.WebDAV.User = v; p.save(s, "", nil) })
+				saveUser = p.davField(c, t, i18n.T("用户名"), "", "dav-user", &f.davUser, w.User, 200, func(v string) { s.WebDAV.User = v; p.save(s, "", nil) })
 				pwDesc := i18n.T("保存在系统钥匙串中")
 				if !e.Mac {
 					pwDesc = i18n.T("保存在系统凭据管理器中")
@@ -320,6 +325,9 @@ func (p *Page) backupConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings, 
 					if !e.Mac {
 						pwDesc = i18n.T("本机没有可用的凭据管理器：密码经混淆后保存在设置目录（仅当前用户可读），并非加密")
 					}
+				}
+				if e.Mobile {
+					pwDesc = mobilePasswordStore(info)
 				}
 				if !info.HasPassword {
 					pwDesc = i18n.Tf("未设置；%s", pwDesc)
@@ -351,7 +359,7 @@ func (p *Page) backupConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings, 
 						}
 					})
 				})
-				p.davField(c, t, i18n.T("远程目录"), i18n.Tf("留空为 %s", model.WebDAVDefaultDir), "dav-dir", &f.davDir, w.Dir, 200, func(v string) {
+				saveDir = p.davField(c, t, i18n.T("远程目录"), i18n.Tf("留空为 %s", model.WebDAVDefaultDir), "dav-dir", &f.davDir, w.Dir, 200, func(v string) {
 					s.WebDAV.Dir = strings.Trim(v, "/")
 					p.save(s, "", nil)
 				})
@@ -363,7 +371,7 @@ func (p *Page) backupConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings, 
 						keepCur = keepOpts[i]
 					}
 				}
-				p.selectRow(c, i18n.T("保留份数"), i18n.T("备份成功后删除更早的备份"), keepCur, keepOpts, func(v string) {
+				p.menuRow(c, i18n.T("保留份数"), i18n.T("备份成功后删除更早的备份"), keepCur, keepOpts, func(v string) {
 					for i, o := range keepOpts {
 						if o == v {
 							s.WebDAV.Keep = keepVals[i]
@@ -373,7 +381,7 @@ func (p *Page) backupConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings, 
 				})
 				autoOpts := []string{i18n.T("关闭|开关"), i18n.T("每天"), i18n.T("每周")}
 				autoVals := []string{"", model.WebDAVDaily, model.WebDAVWeekly}
-				p.selectRow(c, i18n.T("自动备份"), i18n.T("澜流运行时按间隔自动备份"), mapName(w.AutoBackup, autoVals, autoOpts), autoOpts, func(v string) {
+				p.menuRow(c, i18n.T("自动备份"), i18n.T("澜流运行时按间隔自动备份"), mapName(w.AutoBackup, autoVals, autoOpts), autoOpts, func(v string) {
 					s.WebDAV.AutoBackup = mapValue(v, autoOpts, autoVals)
 					p.save(s, "", nil)
 				})
@@ -385,11 +393,17 @@ func (p *Page) backupConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings, 
 				if busy {
 					ui.Spinner(c).Label(i18n.T("正在处理")).Size(14, 14)
 				}
-				env.DialogButton(ui.Button(c, i18n.T("测试连接")), p.e.Phone).Disabled(busy).OnClick(func() {
-					p.davJob("test", func() error { return e.API.TestWebDAV() }, i18n.T("连接成功，远程目录可用"))
+				env.DialogButton(ui.Button(c, i18n.T("测试连接")), p.e.Touch).Disabled(busy).OnClick(func() {
+					saveRest()
+					// The address in the field, not davErr: that may be the
+					// last test's, which must not stop the next.
+					if f.davErr = davURLError(strings.TrimSpace(f.davURL.text)); f.davErr == "" {
+						p.davTest()
+					}
 				})
 				ui.Spacer(c)
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Touch).Clicked() {
+					saveRest()
 					f.davOpen = false
 				}
 			})
@@ -435,7 +449,7 @@ func (p *Page) backupListDialog(c *ui.Context, t *ui.Theme, busy bool) {
 			}
 			ui.Row(c).Children(func() {
 				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Phone).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Touch).Clicked() {
 					f.davListOpen = false
 				}
 			})
@@ -475,7 +489,18 @@ func (p *Page) backupRow(c *ui.Context, b model.WebDAVBackup, busy bool) {
 // A width of 0 stacks the input under the label and takes the row's width
 // (stackedRow): a URL beside its description squeezed the description
 // into a narrow column, the more so in English or a wide font.
-func (p *Page) davField(c *ui.Context, t *ui.Theme, label, desc, key string, f *field, current string, width float32, set func(string)) {
+// The function it returns saves an edit still in the field.
+func (p *Page) davField(c *ui.Context, t *ui.Theme, label, desc, key string, f *field, current string, width float32, set func(string)) func() {
+	save := func() {
+		if v := strings.TrimSpace(f.text); v != current {
+			set(v)
+		}
+	}
+	rest := func() {
+		if f.take() {
+			save()
+		}
+	}
 	control := func() {
 		if p.f2.davErr == "" || key != "dav-url" {
 			f.show(current)
@@ -490,17 +515,36 @@ func (p *Page) davField(c *ui.Context, t *ui.Theme, label, desc, key string, f *
 			p.f2.davErr = ""
 		}
 		if f.commit(in) {
-			v := strings.TrimSpace(f.text)
-			if v != current {
-				set(v)
-			}
+			save()
 		}
 	}
 	if width <= 0 {
 		stackedRow(c, t, label, desc, control)
-		return
+		return rest
 	}
 	p.e.Kit.Row(c, label, desc, control)
+	return rest
+}
+
+// davURLError says what is wrong with v as the server's address, "" when
+// nothing is; an empty one is none.
+func davURLError(v string) string {
+	if v != "" && !httpURL(v) {
+		return i18n.T("WebDAV 地址须是以 http:// 或 https:// 开头的完整地址")
+	}
+	return ""
+}
+
+// davTest is 测试连接. The service tests what is stored, so the changes
+// still being saved come first; when one fails there is nothing to test.
+func (p *Page) davTest() {
+	p.f2.davBusy = "test"
+	p.afterSaves(func(err error) {
+		p.f2.davBusy = ""
+		if err == nil {
+			p.davJob("test", p.e.API.TestWebDAV, i18n.T("连接成功，远程目录可用"))
+		}
+	})
 }
 
 // davJob runs one remote operation, marking the section busy meanwhile;

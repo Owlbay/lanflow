@@ -38,7 +38,8 @@ type passDialog struct {
 	importPath    string // file path for passImport ("" = iCloud Drive)
 	err           string // shown in the dialog: a wrong passphrase keeps it open
 	busy          bool
-	session       int // bumps the inputs' keys so they start empty
+	session       int  // bumps the inputs' keys so they start empty
+	paged         bool // opened as a phone's page (phonePassPage)
 }
 
 func (p *Page) openPassDialog(mode passMode) {
@@ -57,6 +58,7 @@ func (p *Page) openPassDialogWithPath(mode passMode, importPath string) {
 	d := &passDialog{mode: mode, open: true, importPath: importPath, session: n}
 	p.sync.pass = d
 	if env.PhoneUI && p.e.Phone { // a page in place of the dialog; back closes it
+		d.paged = true
 		title, _, _ := p.passTexts(mode)
 		p.pushPage(title, p.phonePassPage)
 		p.sub.back = func() { d.open = false }
@@ -73,7 +75,7 @@ func (p *Page) passTexts(mode passMode) (title, intro, okLabel string) {
 	case passUnlock:
 		title = i18n.T("输入同步口令")
 		switch {
-		case p.e.Phone:
+		case p.e.Mobile:
 			intro = i18n.T("输入在其他设备上设置的同步口令，以解锁同步文件中的订阅链接。口令正确后，链接存入本机的安全存储，之后启动无需再次输入。")
 		case p.e.Mac:
 			intro = i18n.T("输入在其他设备上设置的同步口令，以解锁同步文件中的订阅链接。口令正确后，链接存入本机钥匙串，之后启动无需再次输入。")
@@ -165,7 +167,7 @@ func (p *Page) syncPassphraseRows(c *ui.Context, st model.ConfigSyncStatus, busy
 				confirmBody = i18n.T("同步文件改回只写凭据引用，加密的链接和 WebDAV 密码从文件中移除，本机凭据管理器里的派生密钥也会删除。其他设备之后需要自己的凭据存储里有链接，否则要重新输入。")
 				doneMsg = i18n.T("已关闭口令加密；同步文件改回凭据引用")
 			}
-			if e.Phone {
+			if e.Mobile {
 				confirmBody = i18n.T("同步文件改回只写凭据引用，加密的链接和 WebDAV 密码从文件中移除，本机安全存储里的派生密钥也会删除。其他设备之后需要自己的凭据存储里有链接，否则要重新输入。")
 			}
 			e.Confirm(i18n.T("关闭口令加密？"),
@@ -187,7 +189,7 @@ func (p *Page) syncPassphraseRows(c *ui.Context, st model.ConfigSyncStatus, busy
 		if !e.Mac {
 			forgetBody = i18n.T("本机凭据管理器中由口令派生的密钥会被删除。本机已有的订阅链接保留；之后同步文件中新增或修改的链接，需要重新输入口令才能取回。")
 		}
-		if e.Phone {
+		if e.Mobile {
 			forgetBody = i18n.T("本机安全存储中由口令派生的密钥会被删除。本机已有的订阅链接保留；之后同步文件中新增或修改的链接，需要重新输入口令才能取回。")
 		}
 		e.Confirm(i18n.T("在本机忘记同步口令？"),
@@ -330,7 +332,7 @@ func (p *Page) passphraseDialog(c *ui.Context, t *ui.Theme) {
 	if d == nil {
 		return
 	}
-	if p.e.Phone { // a page there (phonePassPage)
+	if p.e.Phone && d.paged { // phonePassPage shows it
 		return
 	}
 	busy, errText, session := d.busy, d.err, d.session
@@ -357,10 +359,10 @@ func (p *Page) passphraseDialog(c *ui.Context, t *ui.Theme) {
 					ui.Spinner(c).Label(i18n.T("正在处理")).Size(14, 14)
 				}
 				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(busy).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Touch).Disabled(busy).Clicked() {
 					d.open = false
 				}
-				if env.DialogButton(ui.PrimaryButton(c, okLabel), p.e.Phone).Disabled(busy || d.pass == "").Clicked() || submitted {
+				if env.DialogButton(ui.PrimaryButton(c, okLabel), p.e.Touch).Disabled(busy || d.pass == "").Clicked() || submitted {
 					p.submitPass() // the work runs in e.Run, off the UI thread
 				}
 			})
