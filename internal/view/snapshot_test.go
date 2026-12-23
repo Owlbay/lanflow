@@ -99,8 +99,8 @@ var snapshots = []snapshot{
 	{name: "stats", page: env.Stats},
 	{name: "stats-domain", page: env.Stats, prep: clickOnly("域名")},
 	{name: "stats-process", page: env.Stats, prep: clickOnly("进程")},
-	{name: "stats-rule", page: env.Stats, prep: clickOnly("规则")},
-	{name: "stats-proxy", page: env.Stats, prep: clickOnly("代理|统计")},
+	{name: "stats-rule", page: env.Stats, prep: clickSegment("规则")},
+	{name: "stats-proxy", page: env.Stats, prep: clickSegment("代理|统计")},
 	{name: "stats-country", page: env.Stats, prep: clickOnly("地区")},
 	{name: "stats-inbound", page: env.Stats, prep: clickOnly("入站")},
 	{name: "stats-today", page: env.Stats, prep: clickOnly("今天")},
@@ -128,12 +128,6 @@ var snapshots = []snapshot{
 		click(t, tt, i18n.T("解锁检测"))
 		tt.Frame()
 		click(t, tt, i18n.T("开始检测"))
-	}},
-	{name: "probe-region", page: env.Probe, prep: clickOnly("地区探查")},
-	{name: "probe-region-result", page: env.Probe, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		click(t, tt, i18n.T("地区探查"))
-		tt.Frame()
-		click(t, tt, i18n.T("开始探查"))
 	}},
 	{name: "settings-general", page: env.Settings, arg: "general"},
 	{name: "settings-proxy", page: env.Settings, arg: "proxy"},
@@ -212,8 +206,8 @@ var snapshots = []snapshot{
 	{name: "dialog-quit", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
 		s.AskQuit(func() {})
 	}},
-	{name: "dialog-recovery", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
-		s.recovery = true
+	{name: "dialog-recovery", page: env.Overview, prep: func(_ *testing.T, api *fake.Fake, _ *Shell, _ *ui.Tester) {
+		api.SetPendingRecovery(true)
 	}},
 	// The shell's own dialogs with long content: they must grow with the
 	// window and scroll rather than run off it.
@@ -322,6 +316,20 @@ func settleToast(tt *ui.Tester) {
 
 func clickOnly(key string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
 	return func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) { click(t, tt, i18n.T(key)) }
+}
+
+// clickSegment clicks a segmented control's segment, not the sidebar's page
+// of the same name.
+func clickSegment(key string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
+	return func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+		t.Helper()
+		label := i18n.T(key)
+		info, ok := tt.AccessByRole(ui.RoleRadio, label)
+		if !ok {
+			t.Fatalf("no segment %q: %q", label, tt.Texts())
+		}
+		tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	}
 }
 
 // clickScrolled scrolls the content area until text is inside the window,

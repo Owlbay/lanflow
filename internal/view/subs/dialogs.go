@@ -23,7 +23,6 @@ const (
 
 // importDialog is the state of 从链接导入 (docs/design.md §6.1).
 type importDialog struct {
-	room     env.KeyboardRoom
 	open     bool
 	url      string
 	name     string
@@ -34,6 +33,7 @@ type importDialog struct {
 	phase    int
 	step     int // 0 下载, 1 校验, 2 完成
 	err      string
+	errShown string // the err drawn last (env.DialogError)
 	result   string // the imported subscription's name
 	doneAt   time.Time
 	// session numbers the import this dialog started (Page.impSeq), so
@@ -44,7 +44,6 @@ type importDialog struct {
 
 // editDialog is the state of 编辑订阅 (docs/design.md §6.2).
 type editDialog struct {
-	room     env.KeyboardRoom
 	open     bool
 	id       string
 	name     string
@@ -55,6 +54,7 @@ type editDialog struct {
 	viaProxy bool
 	timeout  string // download timeout in seconds, "" = default
 	err      string
+	errShown string // the err drawn last (env.DialogError)
 	saving   bool
 }
 
@@ -101,7 +101,7 @@ func (p *Page) openRaw(s model.Subscription) {
 		buf := editor.NewBuffer(text)
 		buf.SetLanguage(yamlLang)
 		p.raw.text = text
-		p.raw.state = &editor.State{Buffer: buf, ReadOnly: true, SoftWrap: true, NoActiveLine: true, KeepScrollbars: true, Label: i18n.T("订阅配置")}
+		p.raw.state = &editor.State{Buffer: buf, ReadOnly: true, SoftWrap: true, NoActiveLine: true, KeepScrollbars: true, NoScrollPastEnd: true, Label: i18n.T("订阅配置")}
 		return nil
 	}, "")
 }
@@ -135,7 +135,11 @@ func (p *Page) rawView(c *ui.Context) {
 		case d.err != "":
 			body = env.LongText(c, d.err, false).TextColor(t.Danger).Role(ui.RoleAlert)
 		default:
-			body = editor.View(c.Key("raw-yaml"), d.state).FillWidth().Radius(6).Border(1, t.Border).AutoFocus()
+			// The editor paints its background over its own border, so the
+			// box around it draws the border.
+			body = ui.Column(c).FillWidth().Radius(6).Border(1, t.Border).Clip().Children(func() {
+				editor.View(c.Key("raw-yaml"), d.state).Grow(1).Basis(0).MinHeight(0).FillWidth().AutoFocus()
+			})
 		}
 		if big {
 			body.Grow(1).MinHeight(0)
@@ -143,12 +147,12 @@ func (p *Page) rawView(c *ui.Context) {
 			body.Height(edH)
 		}
 	}, func() {
-		ui.Button(c, i18n.T("复制")).Disabled(d.text == "").OnClick(func() {
+		env.DialogButton(ui.Button(c, i18n.T("复制")).Disabled(d.text == ""), p.e.Phone).OnClick(func() {
 			c.WriteClipboard(d.text)
 			p.e.Toast(i18n.T("已复制"), false)
 		})
 		ui.Spacer(c)
-		if ui.PrimaryButton(c, i18n.T("关闭")).Clicked() {
+		if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Phone).Clicked() {
 			d.open = false
 		}
 	})
@@ -187,9 +191,11 @@ func autoIndex(hours int) int {
 }
 
 // openImport opens the URL import dialog, prefilled from the clipboard
-// when it holds a link.
+// when it holds a link. 导入后立即使用 starts off, so an import does not
+// replace the subscription in use; only the first one, which the service
+// always switches to, starts with it on.
 func (p *Page) openImport(c *ui.Context) {
-	p.imp = importDialog{open: true, use: true}
+	p.imp = importDialog{open: true, use: !p.e.API.Status().HasSubscriptions}
 	if clip := strings.TrimSpace(c.ReadClipboard()); isURL(clip) {
 		p.imp.url = clip
 	}
@@ -229,10 +235,10 @@ func (p *Page) importView(c *ui.Context) {
 	t := c.Theme()
 	d := &p.imp
 	loading := d.phase == phaseLoading || d.phase == phaseDone
-	md := ui.Modal(c, &d.open, func() {
+	md := env.Modal(c, &d.open, func() {
 		ui.Column(c).Width(env.DialogWidth(c, 420)).Gap(10).MinHeight(0).Shrink(1).Children(func() {
-			ui.Text(c, i18n.T("从链接导入订阅")).FontSize(15).FontWeight(600).Shrink(0)
-			env.DialogFields(c, p.e.Phone, 10, func() {
+			ui.Text(c, i18n.T("从链接导入订阅")).FontSize(15).FontWeight(600)
+			env.DialogFields(c, 10, func() {
 				field(c, i18n.T("订阅链接"), func() {
 					in := ui.TextInput(c.Key("url"), &d.url).Placeholder("https://").Label(i18n.T("订阅链接")).AutoFocus().ReadOnly(loading).Invalid(d.phase == phaseError)
 					if in.Submitted() {
@@ -268,17 +274,19 @@ func (p *Page) importView(c *ui.Context) {
 						}
 					})
 				}
-				if d.phase == phaseError && d.err != "" {
-					ui.Text(c, d.err).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
+				err := d.err
+				if d.phase != phaseError {
+					err = ""
 				}
+				env.DialogError(c, err, &d.errShown)
 			})
 			ui.Row(c).Gap(8).Justify(ui.End).Margin(6, 0, 0, 0).Shrink(0).Children(func() {
 				// The download cannot be stopped once started: 取消 would
 				// only hide a dialog whose import still lands.
-				if ui.Button(c, i18n.T("取消")).Disabled(loading).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")).Disabled(loading), p.e.Phone).Clicked() {
 					d.open = false
 				}
-				b := ui.PrimaryButton(c, "").Label(i18n.T("开始导入")).Disabled(loading)
+				b := env.DialogButton(ui.PrimaryButton(c, "").Label(i18n.T("开始导入")).Disabled(loading), p.e.Phone)
 				b.Children(func() {
 					if loading {
 						ui.Spinner(c).Size(12, 12)
@@ -293,7 +301,6 @@ func (p *Page) importView(c *ui.Context) {
 			})
 		})
 	})
-	env.AboveKeyboard(c, md, &d.room)
 	if md.Dismissed() && loading {
 		d.open = true // stay open while the import runs
 	}
@@ -328,8 +335,12 @@ func (p *Page) doImport() {
 	p.async(func() {
 		sub, err := p.e.API.ImportSubscriptionURL(url, name, ua, viaProxy, use)
 		var startErr error
-		if err == nil && first {
-			startErr = startImported(p.e.API, before.Core)
+		if err == nil {
+			if first {
+				startErr = startFirst(p.e.API, before)
+			} else {
+				startErr = coreNotStarted(p.e.API, before, sub.ID)
+			}
 		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -380,7 +391,7 @@ func (p *Page) applyImport(c *ui.Context, r *importResult) {
 	}
 	switch {
 	case r.startErr != nil:
-		p.e.Toast(importedNotStarted(r.sub.Name, r.startErr), true)
+		p.e.Toast(i18n.Tf("已导入 %s，但内核启动失败：%s", r.sub.Name, r.startErr.Error()), true)
 	case r.first:
 		p.e.Toast(i18n.T("已导入并启动"), false)
 	case r.use:
@@ -391,12 +402,11 @@ func (p *Page) applyImport(c *ui.Context, r *importResult) {
 }
 
 func (p *Page) editView(c *ui.Context) {
-	t := c.Theme()
 	d := &p.edit
-	md := ui.Modal(c, &d.open, func() {
+	env.Modal(c, &d.open, func() {
 		ui.Column(c).Width(env.DialogWidth(c, 420)).Gap(10).MinHeight(0).Shrink(1).Children(func() {
-			ui.Text(c, i18n.T("编辑订阅")).FontSize(15).FontWeight(600).Shrink(0)
-			env.DialogFields(c, p.e.Phone, 10, func() {
+			ui.Text(c, i18n.T("编辑订阅")).FontSize(15).FontWeight(600)
+			env.DialogFields(c, 10, func() {
 				field(c, i18n.T("名称"), func() {
 					ui.TextInput(c.Key("name"), &d.name).Label(i18n.T("名称")).AutoFocus().Invalid(d.err != "" && strings.TrimSpace(d.name) == "")
 				})
@@ -405,7 +415,7 @@ func (p *Page) editView(c *ui.Context) {
 						ui.TextInput(c.Key("url"), &d.url).Label(i18n.T("链接")).Invalid(d.err != "" && !isURL(d.url))
 					})
 					field(c, i18n.T("自动更新"), func() {
-						ui.Segmented(c, &d.auto, i18n.Options(autoLabels...)...).Label(i18n.T("自动更新"))
+						p.autoChoice(c, &d.auto)
 					})
 					field(c, "User-Agent", func() {
 						ui.TextInput(c.Key("ua"), &d.ua).Placeholder(i18n.T("留空使用默认 User-Agent")).Label("User-Agent")
@@ -416,21 +426,33 @@ func (p *Page) editView(c *ui.Context) {
 							Label(i18n.T("下载超时（秒）")).Invalid(d.err != "" && !validTimeout(d.timeout))
 					})
 				}
-				if d.err != "" {
-					ui.Text(c, d.err).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
-				}
+				env.DialogError(c, d.err, &d.errShown)
 			})
 			ui.Row(c).Gap(8).Justify(ui.End).Margin(6, 0, 0, 0).Shrink(0).Children(func() {
-				if ui.Button(c, i18n.T("取消")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
 					d.open = false
 				}
-				if ui.PrimaryButton(c, i18n.T("保存")).Disabled(d.saving).Clicked() || c.Shortcut(0, ui.KeyEnter) {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")).Disabled(d.saving), p.e.Phone).Clicked() || c.Shortcut(0, ui.KeyEnter) {
 					p.saveEdit()
 				}
 			})
 		})
 	})
-	env.AboveKeyboard(c, md, &d.room)
+}
+
+// autoChoice is the 自动更新 control of the edit dialog: segments as wide
+// as their labels, or on a phone, where they run past the dialog, the
+// select the aggregate editor has.
+func (p *Page) autoChoice(c *ui.Context, auto *int) {
+	opts := i18n.Options(autoLabels...)
+	if env.PhoneUI && p.e.Phone {
+		sel := opts[min(max(*auto, 0), len(opts)-1)]
+		if ui.Select(c.Key("auto"), &sel, opts).Label(i18n.T("自动更新")).MinHeight(env.TouchSize).Changed() {
+			*auto = max(indexOf(opts, sel), 0)
+		}
+		return
+	}
+	ui.Segmented(c, auto, opts...).AlignSelf(ui.Start).Label(i18n.T("自动更新"))
 }
 
 // saveEdit validates and saves the edited subscription.

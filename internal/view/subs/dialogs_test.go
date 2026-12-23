@@ -1,14 +1,12 @@
 package subs
 
 import (
-	"errors"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
-	"lanflow/internal/model"
 )
 
 // A stored interval the server chose (e.g. 8 h) shows as the nearest
@@ -68,54 +66,5 @@ func TestImportCancelAndLateResult(t *testing.T) {
 	tt.Frame()
 	if p.imp.phase != phaseDone {
 		t.Fatalf("own import: phase %d", p.imp.phase)
-	}
-}
-
-// startFailAPI is a service whose import starts the core, which fails.
-type startFailAPI struct {
-	*fake.Fake
-	imported bool
-	starts   int
-}
-
-func (a *startFailAPI) Status() model.Status {
-	st := a.Fake.Status()
-	st.HasSubscriptions, st.Core, st.CoreError = a.imported, model.CoreStopped, ""
-	if a.imported {
-		st.Core, st.CoreError = model.CoreError, "内核启动失败：没有权限。可在「日志」中查看详情，或重新启动。"
-	}
-	return st
-}
-
-func (a *startFailAPI) ImportSubscriptionURL(url, name, ua string, viaProxy, use bool) (model.Subscription, error) {
-	s, err := a.Fake.ImportSubscriptionURL(url, name, ua, viaProxy, use)
-	a.imported = err == nil
-	return s, err
-}
-
-func (a *startFailAPI) StartCore() error { a.starts++; return errors.New("started again") }
-
-// TestImportKeptWhenCoreDoesNotStart: the dialog closes as after any import
-// and a toast says the core is down; the core is not started a second time.
-func TestImportKeptWhenCoreDoesNotStart(t *testing.T) {
-	api := &startFailAPI{Fake: fake.NewInstant()}
-	e, toasts := testEnv(api)
-	p := New(e)
-	p.SetAsync(func(fn func()) { fn() }, nil)
-	tt := ui.NewTester(p.View, 800, 600)
-	p.imp = importDialog{open: true, use: true, url: "https://example.com/sub", name: "机场 A"}
-	tt.Frame()
-	p.doImport()
-	tt.Frame()
-	tt.Advance(time.Second)
-	if p.imp.open || p.imp.phase == phaseError {
-		t.Fatalf("dialog open %v, phase %d, error %q", p.imp.open, p.imp.phase, p.imp.err)
-	}
-	want := "已导入 机场 A，但内核启动失败：没有权限。可在「日志」中查看详情，或重新启动。"
-	if len(*toasts) != 1 || (*toasts)[0] != want {
-		t.Fatalf("toasts %q, want %q", *toasts, want)
-	}
-	if api.starts != 0 {
-		t.Fatalf("the core was started %d more times", api.starts)
 	}
 }

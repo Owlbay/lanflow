@@ -24,7 +24,7 @@ func (p *Page) kernel(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 		return
 	}
 	// Two columns at ≥1100 pt: 内核 on the left, the resources on the right.
-	env.Columns(c, 20, func() {
+	env.Columns(c, 24, func() {
 		if !e.Phone { // a phone's core comes with the app, in its VPN
 			p.coreVersionSection(c, t, s, st) // 内核版本 + installed list (cores.go)
 			p.coreUpdateSection(c, s)         // 自动检查 / 更新通道 / 自动安装 (cores.go)
@@ -235,9 +235,12 @@ func (p *Page) geoSection(c *ui.Context, t *ui.Theme, s model.Settings, running 
 // geoUpdatedText is the 外部资源 · 上次更新 value (docs/design.md:526): read
 // from the database files themselves, so the core's own scheduled update
 // counts too; the shipped copies say so instead of showing a date. The
-// time of the last manual 立即更新 is the fallback when no file is found.
+// time of the last manual 立即更新 counts when it is later than the files or
+// no file is found: on iOS the core updates its own copy, out of sight here.
 func geoUpdatedText(info model.GeoDataInfo, manual time.Time) string {
 	switch {
+	case info.Files > 0 && manual.After(info.UpdatedAt):
+		return env.FmtDateTime(manual.Local())
 	case info.Files > 0 && info.Bundled:
 		return i18n.T("随应用附带")
 	case !info.UpdatedAt.IsZero():

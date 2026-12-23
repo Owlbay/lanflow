@@ -104,7 +104,7 @@ rules:
 1. 订阅 → 各覆写层 → 澜流设置（DNS / 嗅探 / IPv6 拒绝）→ `addCustomRules` → 托管字段 → 探测 listener（现状）。
 2. `applyCapture(c, in.Capture)`：先 `removeNamed` 删除同名 proxy / listener / rule-provider，再写入 §3.2 各项。
 3. `applyAdvanced`、`applyCoexist`，然后 `hoistCaptureRules` 把抓包规则移到 coexist 的域名 / 网段 DIRECT 规则之前（VPN 自身进程的规则仍在最前）。最终规则顺序：VPN 进程 → 抓包 → coexist 域名/网段 → 自定义 → `ipv6RejectRule` → 订阅。选中的企业域名先进入解密层，回流连接（`lanflow-mitm-up`，抓包规则不匹配）再命中 coexist DIRECT，出站方式不变。
-4. **引用清理** `scrubCaptureRefs`：扫描全部非澜流层节点（`c.nodeSrc` 判来源），删除 `rules`、`sub-rules`、`proxy-groups[].proxies`、`listeners[].proxy`、`tunnels[].proxy` 中引用 `LANFLOW-MITM*` / `lanflow-mitm-*` 的项，每删一项记一条告警。
+4. **引用清理** `scrubCaptureRefs`：扫描全部不是抓包层自己写入的节点（按 `c.own` 判断，不看层名：覆写条目的名字由用户起，可能与层名相同），删除 `rules`、`sub-rules`、`proxy-groups[].proxies`、`listeners[].proxy`、`tunnels[].proxy` 中引用 `LANFLOW-MITM*` / `lanflow-mitm-*` 的项，每删一项记一条告警。
 5. 所有带 `include-all`、`include-all-proxies` 或 `filter` 的组（含 `LANFLOW-PROBE`）**追加** `exclude-filter`：Mihomo 用反引号分隔多个正则，不能覆盖原值。**已验证** `exclude-filter: "^LANFLOW-MITM$"` 能把出站从 `include-all` 组中排除。
 6. `strippedKeys` 清理 → `applyAdvancedPorts` → `resolveDanglingAliases`（现状）。
 
@@ -258,11 +258,13 @@ GLOBAL 组无法排除（**已验证**：`all` 总含解密出站，`exclude-fil
 - **入口**：连接页行菜单（`internal/view/conns/page.go` `rowMenu`，在「此域名始终走…」之后）加「解密此主机…」（M1）、「解密此程序…」（M2，`cn.Process == ""` 时禁用）。弹窗显示将生成的选择项、是否同时开启总开关；CA 未信任时先引导安装。
 - **默认看得到所有请求（参考 Surge「最近请求」）**：抓包页无论解密开关如何都列出内核看到的全部连接（主机、程序、规则、链路、流量，标「未解密」），不需要根证书；在行菜单或详情里点「解密此主机 / 解密此程序」加入选择（首次使用先看说明），之后该主机/程序的新请求以完整记录出现。解密两段腿（到 `LANFLOW-MITM-*` 的连接、`lanflow-mitm-up` 回流）由 `Connection.CaptureLeg` 标记并隐藏，由解密记录代替。「只看已解密」只显示记录。明文 HTTP 不额外解析（不改变未选中流量的路径）。
 - **抓包页** `internal/view/capture`：列表 + 右侧详情，交互同连接页（`list.CellMenu` / `HeaderMenu`）。列：时间、程序（`procicon`）、方法、状态、主机、路径、大小、耗时、标记。
-- **详情页签**：概要（URL、状态、归属与置信度、选择项、回流节点链路、TLS 版本/套件/ALPN/上游证书链指纹、ECH）｜请求头｜请求体｜响应头｜响应体｜时间线（accept、ClientHello、上游 dial、上游 TLS、下游 TLS、TTFB、结束）｜WebSocket（M3）。
+- **详情页签**：概要（URL、状态、归属与置信度、选择项、回流节点链路、TLS 版本/套件/ALPN/上游证书链指纹、ECH）｜请求头｜请求体｜响应头｜响应体｜时间线（accept、ClientHello、上游 dial、上游 TLS、下游 TLS、TTFB、结束）｜WebSocket（M3）。面板放得下全部页签时用分段控件，放不下时（如英文）改为下拉框。标题右侧是图标按钮：重新发送（打开编辑窗口）、放大、关闭。
 - **正文查看器**：M1 文本与 JSON；M2 表单、multipart、图片、十六进制。按 `Content-Encoding` 解压副本展示，超过 256 KiB 先渲染前段。
 - **筛选**：程序、主机（通配）、状态段、方法、内容类型、仅解密 / 含透传、URL+头全文搜索；正文搜索为显式操作，后台执行。
 - **指示**：状态条「解密中 · N 个主机 · M 个程序 · 剩余 mm:ss」，可「延长 30 分钟」；托盘图标角标与「HTTPS 解密：开/关」；窗口标题加「· 解密中」；非规则模式显示「暂停」。睡眠唤醒后已超时立即关闭。首次开启须阅读说明页并勾选确认。
 
+- **编辑选择**：页头「选择…」打开编辑页，保存入口只有页头的「完成」（此时为主按钮，「开启解密」降为普通按钮）；编辑页底部不另设「保存」。
+- **窄窗口**（宽度 < 1100）：页头的「搜正文」收进「⋯」菜单，让状态文字完整。
 - **暂停记录**：工具栏「暂停记录 / 继续记录」（`CaptureSettings.NoRecord`，`SetCaptureRecording`，写级）。暂停时抓包页不再订阅连接流（页面实现 `Wants` 门控，见 `internal/view/shell.go` `topicGate`），服务不再轮询 agent，agent 对新连接只做回环检查后原样转发（不终止 TLS、不查进程、不存记录）；解密开关与规则不变，继续后立即恢复。
 - **程序列**：记录的程序名来自内核 `/connections` 元数据。Mihomo 默认 `find-process-mode: strict` 只在规则需要时才查进程，纯域名选择的记录因此没有程序名；解密开启期间 compose 把未设置或 `strict` 改为 `always`（`captureFindProcess`），用户显式设为 `off` 时保持并在页面提示。
 
@@ -281,7 +283,7 @@ GLOBAL 组无法排除（**已验证**：`all` 总含解密出站，`exclude-fil
 
 ### 7.5 重新发送
 
-记录详情标题栏「重新发送…」与行菜单「重新发送 / 编辑并重新发送…」打开编辑器：方法、网址、请求头（每行「名称: 值」）、请求体，选项「直接连接（不经内核）」「跟随重定向」，下方显示响应（状态、协议、耗时、大小、经内核/直连、响应体与响应头），可「复制为 cURL」。
+记录详情标题栏的「重新发送…」（铅笔图标）与行菜单「重新发送 / 编辑并重新发送…」打开编辑器：方法、网址、请求头（每行「名称: 值」）、请求体，选项「直接连接（不经内核）」「跟随重定向」，下方显示响应（状态、协议、耗时、大小、经内核/直连、响应体与响应头），可「复制为 cURL」。
 
 - 请求由服务进程用 Go `net/http` 发出：默认经内核 mixed 端口（与原请求同路由；主机在选择中时会再被解密并出现在列表里），内核未运行或勾选直连时直接发出。
 - 按所写发送：不补 `User-Agent` / `Accept-Encoding`，不自动解压（`DisableCompression`），默认不跟随重定向；丢弃 HTTP/2 伪头与逐跳头（`Connection`、`Content-Length`、`Transfer-Encoding` 等，由传输层重算），`Host` 作为请求主机名。头名按规范大小写发送。

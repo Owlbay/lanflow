@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"lanflow/internal/controller"
 	"lanflow/internal/core"
 	"lanflow/internal/fsx"
 	"lanflow/internal/i18n"
@@ -170,7 +171,8 @@ func substituteOverride(list []model.Override, o *model.Override) []model.Overri
 // prepared is a composed and validated config waiting to be committed.
 type prepared struct {
 	out profile.Output
-	tmp string // a uniquely named temp file next to runtime.yaml
+	ids ruleIDs // where the custom rules are in out (rulemap.go)
+	tmp string  // a uniquely named temp file next to runtime.yaml
 }
 
 // discard removes a prepared file that will not be committed.
@@ -213,7 +215,7 @@ func (s *Service) prepare(a composeArgs) (prepared, error) {
 	if err != nil {
 		return prepared{}, fmt.Errorf(i18n.T("写入运行时配置失败：%v"), err)
 	}
-	p := prepared{out: out, tmp: f.Name()}
+	p := prepared{out: out, ids: composedRuleIDs(in.CustomRules, out), tmp: f.Name()}
 	_, werr := f.Write(out.YAML)
 	if werr == nil {
 		werr = f.Sync() // commit is then a bare rename
@@ -236,10 +238,16 @@ func (s *Service) prepare(a composeArgs) (prepared, error) {
 
 // commit moves the prepared file over runtime.yaml in one rename, keeping a
 // copy of the previous one as runtime.yaml.bak, and records the composed
-// lines. runtime.yaml exists at every moment.
+// lines. runtime.yaml exists at every moment. The core has not taken the
+// config yet: state.ruleIDs stays until it has (setRunningRules). opMu must
+// be held.
 func (s *Service) commit(p prepared) error {
 	bak := s.runtime + ".bak"
+	kept := ruleMaps{}
 	if old, err := os.ReadFile(s.runtime); err == nil {
+		if ids, ok := s.loadRuleMapsLocked()[configKey(old)]; ok {
+			kept[configKey(old)] = ids
+		}
 		if err := fsx.WriteFile(bak, old, 0o600); err != nil {
 			p.discard()
 			return fmt.Errorf(i18n.T("备份运行时配置失败：%v"), err)
@@ -250,6 +258,8 @@ func (s *Service) commit(p prepared) error {
 	} else {
 		os.Remove(bak) // no previous config: nothing to roll back to
 	}
+	kept[configKey(p.out.YAML)] = p.ids
+	s.saveRuleMapsLocked(kept)
 	if err := fsx.Rename(p.tmp, s.runtime); err != nil {
 		p.discard()
 		return fmt.Errorf(i18n.T("写入运行时配置失败：%v"), err)
@@ -403,6 +413,7 @@ func (s *Service) startLocked() (err error) {
 	prevIcons := s.state.groupIcons
 	prevDialers := s.state.dialers
 	s.mu.Unlock()
+	prevMaps := s.loadRuleMapsLocked()
 	if err := s.commit(p); err != nil {
 		return fail(err, model.CoreError)
 	}
@@ -422,6 +433,7 @@ func (s *Service) startLocked() (err error) {
 		s.alog.Errorf("start core: rollback runtime config: %v", rerr)
 		return launchErr
 	}
+	s.restoreRuleMapsLocked(prevMaps)
 	if prevHas {
 		s.mu.Lock()
 		s.state.runtimeHash, s.state.hasRuntime, s.state.runtimeLines = prevHash, prevHas, nil
@@ -499,8 +511,10 @@ func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, pr
 	vctx, vcancel := s.svcCtx(ctrlTimeout)
 	version, _ := s.d.ctrl.Version(vctx)
 	vcancel()
+	ids := s.runtimeRuleIDsLocked()
 
 	s.mu.Lock()
+	s.setRunningRulesLocked(ids)
 	st := &s.state.st
 	st.Core = model.CoreRunning
 	st.CoreError = ""
@@ -879,6 +893,14 @@ func (s *Service) reloadPrepared(p prepared) error {
 // without failing the reload request. A failed check reloads the restored
 // config as well as restoring it on disk. restoring tells check to verify
 // the previous runtime after rollback instead of the requested change.
+//
+// A core that did not answer (reloadRefused) may have taken the config all
+// the same: Mihomo switches the rules first and then downloads what is
+// missing, which may outlast the request. Which rules are the custom ones is
+// then not known until the next load. Without check it is not told to load
+// the restored config: what was patched into the core since that file was
+// written (mode, ports, LAN access, log level) is not in it, so the core
+// would go back to an old port the system proxy no longer points at.
 func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Context, restoring bool) error) (err error) {
 	if !s.running() {
 		p.discard()
@@ -891,15 +913,26 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 	prevDNS := s.state.runtimeDNS
 	prevIcons := s.state.groupIcons
 	prevDialers := s.state.dialers
+	prevIDs := s.state.ruleIDs
 	s.mu.Unlock()
+	prevMaps := s.loadRuleMapsLocked()
 	if err := s.commit(p); err != nil {
 		return err
 	}
+	s.mu.Lock()
+	s.holdRuleFetchesLocked()
+	s.mu.Unlock()
+	ids := prevIDs // of what the core runs when this fails; nil: not known
 	ctx, cancel := s.svcCtx(ctrlTimeout * 2)
 	path, err := s.reloadPath(ctx)
-	attempted := err == nil
+	attempted, refused := err == nil, false
 	if err == nil {
-		err = s.d.ctrl.ReloadConfig(ctx, path)
+		if err = s.d.ctrl.ReloadConfig(ctx, path); err == nil {
+			ids = p.ids
+			s.setRunningRules(p.ids)
+		} else if refused = reloadRefused(err); !refused {
+			ids = nil
+		}
 	}
 	if err == nil && check != nil {
 		err = check(ctx, false)
@@ -907,7 +940,14 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 	cancel()
 	if err != nil {
 		var restoreErr error
-		if rerr := s.rollback(); rerr != nil {
+		s.mu.Lock()
+		s.holdRuleFetchesLocked()
+		s.mu.Unlock()
+		rerr := s.rollback()
+		if rerr == nil {
+			s.restoreRuleMapsLocked(prevMaps)
+		}
+		if rerr != nil {
 			restoreErr = rerr
 			s.alog.Errorf("reload config: %v", rerr)
 		} else if (path != "" && path != s.runtime) || (check != nil && attempted) {
@@ -921,8 +961,14 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 				s.alog.Warnf("reload config: restore the helper's copy: %v", serr)
 			} else if check != nil && attempted {
 				restoreErr = s.d.ctrl.ReloadConfig(rctx, restored)
-				if restoreErr == nil {
+				switch {
+				case restoreErr == nil:
+					if ids = prevIDs; ids == nil { // not known since an earlier failure
+						ids = s.runtimeRuleIDsLocked()
+					}
 					restoreErr = check(rctx, true)
+				case !refused && !reloadRefused(restoreErr):
+					ids = nil // either config
 				}
 			}
 			rcancel()
@@ -931,6 +977,7 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 		s.state.runtimeHash, s.state.hasRuntime, s.state.runtimeLines = prevHash, prevHas, nil
 		s.state.runtimeDNS, s.state.groupIcons = prevDNS, prevIcons
 		s.state.dialers = prevDialers
+		s.setRunningRulesLocked(ids)
 		s.mu.Unlock()
 		if restoreErr != nil {
 			return fmt.Errorf(i18n.T("内核重新加载配置失败：%v；恢复运行配置也失败：%v。请重新启动内核。"), err, restoreErr)
@@ -948,6 +995,14 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 	s.syncDNS()
 	s.afterConfigChange()
 	return nil
+}
+
+// reloadRefused reports whether err is the core's own answer to a reload, a
+// refusal: it goes on with the config it had. After any other failure (no
+// answer in time, a broken connection) which config it runs is not known.
+func reloadRefused(err error) bool {
+	var ce *controller.Error
+	return errors.As(err, &ce) && ce.Status != 0
 }
 
 // afterConfigChange refreshes everything the controller reports after a

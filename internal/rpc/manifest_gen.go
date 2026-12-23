@@ -24,7 +24,7 @@ var apiMethods = []Method{
 	{Name: "ClosedConnectionsSince", Params: []Param{{Name: "since", Type: "uint64"}, {Name: "limit", Type: "int"}}, Results: []string{"model.ConnPage"}, Level: LevelSensitive},
 	{Name: "LogsSince", Params: []Param{{Name: "since", Type: "uint64"}, {Name: "limit", Type: "int"}}, Results: []string{"model.LogPage"}, Level: LevelSensitive},
 	{Name: "AppLogsSince", Params: []Param{{Name: "since", Type: "uint64"}, {Name: "limit", Type: "int"}}, Results: []string{"model.LogPage"}, Level: LevelRead},
-	{Name: "Rules", Results: []string{"[]model.Rule"}, Level: LevelRead, Doc: "runtime rules incl. custom ones first"},
+	{Name: "Rules", Results: []string{"[]model.Rule"}, Level: LevelRead, Doc: "runtime rules, in the core's order and spelling; custom ones carry CustomID"},
 	{Name: "CustomRules", Results: []string{"[]model.CustomRule"}, Level: LevelRead},
 	{Name: "RuleProviders", Results: []string{"[]model.RuleProvider"}, Level: LevelRead},
 	{Name: "ExitRoutes", Results: []string{"[]model.ExitRoute"}, Level: LevelRead, Doc: "main group first"},
@@ -61,7 +61,7 @@ var apiMethods = []Method{
 	{Name: "UIState", Results: []string{"model.UIState"}, Level: LevelUI, Doc: "remembered presentation state (cheap read)"},
 	{Name: "SaveUIState", Params: []Param{{Name: "u", Type: "model.UIState"}}, Error: true, Level: LevelUI, Doc: "persists it; never touches the core"},
 	{Name: "UpdateUIState", Params: []Param{{Name: "fn", Type: "func(*model.UIState)"}}, Error: true, Level: LevelUI, Doc: "UpdateUIState changes the remembered state under the settings lock (fn gets a private copy) and persists it: the race-free form of UIState + edit + SaveUIState. fn must not block or call the API."},
-	{Name: "ImportSubscriptionURL", Params: []Param{{Name: "url", Type: "string"}, {Name: "name", Type: "string"}, {Name: "userAgent", Type: "string"}, {Name: "viaProxy", Type: "bool"}, {Name: "use", Type: "bool"}}, Results: []string{"model.Subscription"}, Error: true, Level: LevelWrite},
+	{Name: "ImportSubscriptionURL", Params: []Param{{Name: "url", Type: "string"}, {Name: "name", Type: "string"}, {Name: "userAgent", Type: "string"}, {Name: "viaProxy", Type: "bool"}, {Name: "use", Type: "bool"}}, Results: []string{"model.Subscription"}, Error: true, Level: LevelWrite, Doc: "ImportSubscriptionURL downloads a subscription, checks and stores it; use switches to it. The first one is always used and starts the core: when that does not start, the subscription is imported all the same and Status has the core's error."},
 	{Name: "ImportSubscriptionFile", Params: []Param{{Name: "path", Type: "string"}, {Name: "use", Type: "bool"}}, Results: []string{"model.Subscription"}, Error: true, Level: LevelWrite},
 	{Name: "UpdateSubscription", Params: []Param{{Name: "id", Type: "string"}}, Error: true, Level: LevelWrite},
 	{Name: "UpdateAllSubscriptions", Error: true, Level: LevelWrite},
@@ -87,6 +87,7 @@ var apiMethods = []Method{
 	{Name: "TrafficStats", Params: []Param{{Name: "rangeKey", Type: "string"}}, Results: []string{"model.TrafficStats"}, Level: LevelRead, Doc: "TrafficStats is a cheap read of the statistics of one range (model.StatsToday, StatsWeek, StatsMonth or StatsAll): totals, a time series and the buckets of every dimension (TopicStats)."},
 	{Name: "ExportTrafficStats", Params: []Param{{Name: "rangeKey", Type: "string"}, {Name: "format", Type: "string"}}, Results: []string{"[]byte"}, Error: true, Level: LevelRead, Doc: "ExportTrafficStats exports traffic statistics for rangeKey as CSV or JSON."},
 	{Name: "ResetTrafficStats", Error: true, Level: LevelDanger, Doc: "ResetTrafficStats forgets every statistic, on disk too."},
+	{Name: "RefreshRules", Level: LevelRead, Doc: "RefreshRules asks for the current hit counts: the service fetches the rules from the core in the background, once at a time, and TopicRules or TopicRuleHits fires when something changed. The rules page calls it while it is shown; it does nothing while the core is stopped."},
 	{Name: "SaveCustomRule", Params: []Param{{Name: "r", Type: "model.CustomRule"}}, Results: []string{"model.CustomRule"}, Error: true, Level: LevelWrite, Doc: "empty ID = new, placed first"},
 	{Name: "DeleteCustomRule", Params: []Param{{Name: "id", Type: "string"}}, Error: true, Level: LevelWrite},
 	{Name: "MoveCustomRule", Params: []Param{{Name: "id", Type: "string"}, {Name: "delta", Type: "int"}}, Error: true, Level: LevelWrite, Doc: "-1 = up"},
@@ -105,11 +106,9 @@ var apiMethods = []Method{
 	{Name: "LeakCheck", Results: []string{"model.LeakResult"}, Level: LevelRead, Doc: "LeakCheck is a cheap read of the 泄漏检查 state: the items of the last RunLeakCheck and whether one is running (TopicNet)."},
 	{Name: "RunLeakCheck", Error: true, Level: LevelRead, Doc: "RunLeakCheck tests whether DNS requests and IPv6 traffic bypass the proxy (docs/design.md §5.7 泄漏检查), on demand only; results land in LeakCheck(). Needs the running core."},
 	{Name: "RunLeakCheckWith", Params: []Param{{Name: "domain", Type: "string"}}, Error: true, Level: LevelRead, Doc: "RunLeakCheckWith is RunLeakCheck with a domain of the user's choice added to the DNS comparison (\"\" = the test host only)."},
-	{Name: "Probe", Results: []string{"model.ProbeState"}, Level: LevelRead, Doc: "Probe is a cheap read of the 检测 page state: the IP 纯净度 and 解锁检测 reports by target (a node name or model.ProbeDirect) and the last 地区探查 (TopicProbe)."},
-	{Name: "ProbeRegions", Results: []string{"[]model.ProbeRegion"}, Level: LevelRead, Doc: "ProbeRegions groups the current nodes by the country their names suggest, most nodes first. Cheap read (cached per node)."},
+	{Name: "Probe", Results: []string{"model.ProbeState"}, Level: LevelRead, Doc: "Probe is a cheap read of the 检测 page state: the IP 纯净度 and 解锁检测 reports by target (a node name or model.ProbeDirect) (TopicProbe)."},
 	{Name: "ProbeIP", Params: []Param{{Name: "target", Type: "string"}, {Name: "online", Type: "bool"}}, Error: true, Level: LevelRead, Doc: "ProbeIP measures target's exit in the background (Cloudflare trace + bundled databases); with online it also asks the free, keyless ip-api.com and ippure.com through the same exit. Returns at once; the report lands in Probe().IP[target]."},
 	{Name: "ProbeUnlock", Params: []Param{{Name: "target", Type: "string"}}, Error: true, Level: LevelRead, Doc: "ProbeUnlock runs the service unlock checks through target in the background; results arrive one by one in Probe().Unlock[target]."},
-	{Name: "ProbeRegion", Params: []Param{{Name: "country", Type: "string"}, {Name: "withUnlock", Type: "bool"}}, Error: true, Level: LevelRead, Doc: "ProbeRegion tests every node of country (ProbeRegions): delay, exit and, with withUnlock, the unlock checks; Probe().Region follows along."},
 	{Name: "EffectiveDNS", Results: []string{"model.EffectiveDNS"}, Level: LevelRead, Doc: "EffectiveDNS returns the DNS configuration in force: Settings().DNS when it takes over, else the current subscription's dns section after the overrides (docs/design.md §5.8 跟随订阅). Cheap read (TopicSettings, TopicSubs)."},
 	{Name: "EffectiveSniffer", Results: []string{"model.EffectiveSniffer"}, Level: LevelRead, Doc: "EffectiveSniffer is EffectiveDNS for the sniffer section."},
 	{Name: "GeoDataInfo", Results: []string{"model.GeoDataInfo"}, Level: LevelRead, Doc: "GeoDataInfo reports when the geo database files in the core's work directory last changed, picking up the core's own scheduled updates (docs/design.md:526 外部资源 · 上次更新). Cheap read."},
@@ -443,6 +442,9 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{r0}, err
 	case "ResetTrafficStats":
 		return []any{}, api.ResetTrafficStats()
+	case "RefreshRules":
+		api.RefreshRules()
+		return []any{}, nil
 	case "SaveCustomRule":
 		r0, err := api.SaveCustomRule(args[0].Interface().(model.CustomRule))
 		return []any{r0}, err
@@ -487,15 +489,10 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 	case "Probe":
 		r0 := api.Probe()
 		return []any{r0}, nil
-	case "ProbeRegions":
-		r0 := api.ProbeRegions()
-		return []any{r0}, nil
 	case "ProbeIP":
 		return []any{}, api.ProbeIP(args[0].Interface().(string), args[1].Interface().(bool))
 	case "ProbeUnlock":
 		return []any{}, api.ProbeUnlock(args[0].Interface().(string))
-	case "ProbeRegion":
-		return []any{}, api.ProbeRegion(args[0].Interface().(string), args[1].Interface().(bool))
 	case "EffectiveDNS":
 		r0 := api.EffectiveDNS()
 		return []any{r0}, nil

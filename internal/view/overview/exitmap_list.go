@@ -13,6 +13,9 @@ import (
 	"lanflow/internal/view/env"
 )
 
+// routesMinH shows 当前出口 whole and the name of one of 其他路由.
+const routesMinH = 152
+
 // routeCard is the list of routes beside the globe: 当前出口, then 其他路由.
 func (p *Page) routeCard(c *ui.Context, st model.Status, rs []route) {
 	t := c.Theme()
@@ -21,8 +24,18 @@ func (p *Page) routeCard(c *ui.Context, st model.Status, rs []route) {
 	p.mu.Lock()
 	probing := p.probing
 	p.mu.Unlock()
-	ui.Scroll(c).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Grow(1).Shrink(1).MinHeight(96).Children(func() {
-		ui.Column(c).Padding(10, 12).Gap(2).Children(func() {
+	// Basis 0: the card takes the height the cards under it leave and
+	// scrolls in itself, rather than pushing them out of a short window. It
+	// keeps room for 当前出口 and one of 其他路由; below that the column
+	// scrolls (side-cards).
+	sc := ui.Scroll(c.Key("routes")).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Grow(1).Shrink(1).Basis(0).MinHeight(routesMinH)
+	h := sc.Bounds().H
+	sc.Children(func() {
+		col := ui.Column(c).Padding(10, 6).Gap(2)
+		if h > 0 && (!run || direct || len(rs) == 0) {
+			col.MinHeight(h - 2).Justify(ui.Center) // within the border
+		}
+		col.Children(func() {
 			p.routeList(c, st, rs, run, direct, probing)
 		})
 	})
@@ -56,16 +69,16 @@ func (p *Page) routeList(c *ui.Context, st model.Status, rs []route, run, direct
 	k := p.e.Kit
 	switch {
 	case !run:
-		ui.Text(c, i18n.T("内核未启动")).FontSize(12).TextColor(t.TextMuted).Padding(20, 0).TextAlign(ui.Center)
+		ui.Text(c, i18n.T("内核未启动")).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
 		return
 	case direct:
-		ui.Column(c).Gap(4).Padding(20, 0).Children(func() {
+		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c, i18n.T("直连模式")).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
 			ui.Text(c, i18n.T("流量不经过节点，无出口可显示")).FontSize(11).TextColor(t.TextMuted).TextAlign(ui.Center)
 		})
 		return
 	case len(rs) == 0:
-		ui.Text(c, i18n.T("暂无路由")).FontSize(12).TextColor(t.TextMuted).Padding(20, 0).TextAlign(ui.Center)
+		ui.Text(c, i18n.T("暂无路由")).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
 		return
 	}
 	px := p.e.API.Proxies()

@@ -233,7 +233,8 @@ type Rule struct {
 	Disabled bool
 	HitCount int64
 	HitAt    time.Time
-	Custom   bool // came from Lanflow's custom rules
+	Custom   bool   // came from Lanflow's custom rules (CustomID != "")
+	CustomID string // the CustomRule it came from, "" for any other rule
 }
 
 // CustomRule is a user rule kept by Lanflow and placed before subscription rules.
@@ -282,7 +283,7 @@ type UIState struct {
 	ProxyProvidersOpen bool     // the 代理 page's 代理集合 section is expanded
 	PinnedProxies      []string `json:"pinnedProxies,omitempty"` // favorite/pinned proxy names
 	// NetTab is the 网络 page's tab: "overview", "connectivity" or "dns";
-	// ProbeTab the 检测 page's: "leak", "ip", "unlock" or "region".
+	// ProbeTab the 检测 page's: "leak", "ip" or "unlock".
 	// "" or an unknown key = the first tab.
 	NetTab    string
 	ProbeTab  string
@@ -300,7 +301,8 @@ type RuleMatch struct {
 	Host      string
 	RuleIndex int    // index in runtime rules, -1 if MATCH fallback not reported
 	Rule      string // e.g. "DOMAIN-SUFFIX,openai.com"
-	Custom    bool
+	Custom    bool   // the rule is a custom one (CustomID != "")
+	CustomID  string // the CustomRule that matched, "" for any other rule
 	Policy    string // first hop policy (group or DIRECT/REJECT)
 	Chain     []string
 }

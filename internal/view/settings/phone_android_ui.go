@@ -68,9 +68,9 @@ type androidAppsUI struct {
 func AppProxySummary(a model.AndroidSettings) string {
 	switch a.AppProxyMode {
 	case model.AndroidAppProxyAllowlist:
-		return i18n.Tf("仅 %d 个应用", len(a.AppProxyPackages))
+		return i18n.Tn(len(a.AppProxyPackages), "仅 %d 个应用", len(a.AppProxyPackages))
 	case model.AndroidAppProxyBlocklist:
-		return i18n.Tf("绕过 %d 个应用", len(a.AppProxyPackages))
+		return i18n.Tn(len(a.AppProxyPackages), "绕过 %d 个应用", len(a.AppProxyPackages))
 	default:
 		return i18n.T("全部应用")
 	}

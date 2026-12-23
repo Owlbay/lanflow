@@ -138,11 +138,6 @@ var phoneSnapshots = []snapshot{
 		tt.Frame()
 		click(t, tt, i18n.T("开始检测"))
 	}},
-	{name: "probe-region-result", page: env.Probe, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		click(t, tt, i18n.T("地区探查"))
-		tt.Frame()
-		click(t, tt, i18n.T("开始探查"))
-	}},
 	{name: "aggregate", page: env.Aggregate},
 	{name: "capture", page: env.Capture},
 	{name: "settings-general", page: env.Settings, arg: "general"},

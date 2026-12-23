@@ -101,6 +101,7 @@ var methodLevels = map[string]Level{
 	"ResetTrafficStats":  LevelDanger,
 
 	// ---- rules ----
+	"RefreshRules":       LevelRead,
 	"SaveCustomRule":     LevelWrite,
 	"DeleteCustomRule":   LevelWrite,
 	"MoveCustomRule":     LevelWrite,
@@ -124,10 +125,8 @@ var methodLevels = map[string]Level{
 
 	// ---- 检测 page ----
 	"Probe":        LevelRead,
-	"ProbeRegions": LevelRead,
 	"ProbeIP":      LevelRead,
 	"ProbeUnlock":  LevelRead,
-	"ProbeRegion":  LevelRead,
 
 	// ---- settings ----
 	"EffectiveDNS":     LevelRead,

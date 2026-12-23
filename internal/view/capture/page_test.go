@@ -117,6 +117,93 @@ func TestSwitchAndAddHost(t *testing.T) {
 	}
 }
 
+// The figures of a row fit their columns (padded 10 on each side), and all
+// the columns the minimum window (1000 less the sidebar's 200).
+func TestColumnsFitFigures(t *testing.T) {
+	texts := map[string]string{"time": "20:08:58", "method": "DELETE", "size": "1011.3 KB", "dur": "850 ms"}
+	var sum float32
+	view := func(c *ui.Context) {
+		sum = 0
+		for _, col := range fitColumns(c) {
+			sum += max(col.Width, col.MinWidth)
+			if s := texts[col.ID]; s != "" {
+				if w, _ := c.MeasureText(0, ui.Span{Text: s}); w > col.Width-20 {
+					t.Errorf("%s: %q takes %v of %v", col.ID, s, w, col.Width-20)
+				}
+			}
+		}
+	}
+	ui.NewTester(view, 1000, 600)
+	if sum > 800 {
+		t.Errorf("columns take %v of 800", sum)
+	}
+}
+
+// The detail's tabs are a drop-down where their titles do not fit the
+// panel, as in English, so that each can be reached.
+func TestDetailTabsReachable(t *testing.T) {
+	defer i18n.SetLang(i18n.Lang())
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		i18n.SetLang(lang)
+		arg := ""
+		e, _ := testEnv(fake.NewInstant(), &arg)
+		p := New(e)
+		tt := ui.NewTester(p.View, 1180, 780)
+		if err := tt.Click("login.example.com/oauth/token"); err != nil {
+			t.Fatal(err)
+		}
+		waitDetail(t, p, tt)
+		last := i18n.T("响应体")
+		if lang == i18n.ZH {
+			r, ok := tt.Find(last)
+			if !ok || r.X+r.W > 1180 {
+				t.Errorf("zh: last tab at %+v (%v)", r, ok)
+			}
+			continue
+		}
+		if r, ok := tt.Find(last); ok {
+			t.Errorf("en: tabs still in a row, the last at %+v", r)
+		}
+		if err := tt.Click(i18n.T("详情页签")); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.Click(last); err != nil {
+			t.Fatal(err)
+		}
+		if p.tab != 4 {
+			t.Errorf("en: tab %d after choosing %q", p.tab, last)
+		}
+	}
+}
+
+// noteKit keeps the notes of the sections drawn, which env.Basic drops.
+type noteKit struct {
+	env.Kit
+	notes string
+}
+
+func (k *noteKit) Section(c *ui.Context, title, note string, body func()) {
+	k.notes += note + "\n"
+	k.Kit.Section(c, title, note, body)
+}
+
+// Only macOS has .app bundles to speak of.
+func TestAppNoteByPlatform(t *testing.T) {
+	for _, mac := range []bool{true, false} {
+		arg := ""
+		e, _ := testEnv(fake.NewInstant(), &arg)
+		kit := &noteKit{Kit: e.Kit}
+		e.Mac, e.Kit = mac, kit
+		tt := ui.NewTester(New(e).View, 1180, 1400)
+		if err := tt.Click("选择…"); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(kit.notes, ".app"); got != mac {
+			t.Errorf("mac %v: note names .app: %v", mac, got)
+		}
+	}
+}
+
 func TestStatusText(t *testing.T) {
 	st := model.CaptureStatus{Enabled: true, Domains: 2, Apps: 1, Until: time.Now().Add(90 * time.Second)}
 	if got := StatusText(st); !strings.HasPrefix(got, "解密中 · 2 个主机 · 1 个程序 · 剩余 01:") {

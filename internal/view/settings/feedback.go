@@ -186,9 +186,9 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 	if !f.open {
 		return
 	}
-	ui.Modal(c, &f.open, func() {
+	env.Modal(c, &f.open, func() {
 		ui.Column(c.Key("feedback-config")).Width(env.DialogWidth(c, 520)).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("反馈上报")).FontSize(15).Bold()
+			ui.Text(c, i18n.T("反馈上报")).FontSize(15).FontWeight(600)
 			ui.RichText(c).FontSize(12).TextColor(t.TextMuted).Children(func() {
 				ui.Text(c, i18n.T("反馈会以 POST {上报地址}/v1/reports 发送到你自己部署的服务（例如 Cloudflare Worker）；接口约定见 "))
 				ui.Link(c, "docs/feedback-api.md", feedbackDocURL)
@@ -225,6 +225,12 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 				tokDesc := i18n.T("可选；以 Authorization: Bearer 发送，保存在系统钥匙串中")
 				if info.TokenSet {
 					tokDesc = i18n.T("已设置；保存在系统钥匙串中")
+				}
+				if !e.Mac {
+					tokDesc = i18n.T("可选；以 Authorization: Bearer 发送，保存在系统凭据管理器中")
+					if info.TokenSet {
+						tokDesc = i18n.T("已设置；保存在系统凭据管理器中")
+					}
 				}
 				e.Kit.Row(c, i18n.T("访问令牌"), tokDesc, func() {
 					ui.Row(c.Key("fb-token-" + strconv.Itoa(f.tokenSession))).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -263,7 +269,7 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 			})
 			ui.Row(c).Gap(8).Children(func() {
 				ui.Spacer(c)
-				if ui.PrimaryButton(c, i18n.T("完成")).Clicked() {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Phone).Clicked() {
 					f.open = false
 				}
 			})

@@ -48,6 +48,7 @@ func init() {
 
 			// internal/view/subs/aggregate.go, page.go
 			"聚合订阅":    "Aggregate subscription",
+			"聚合订阅|页":  "Aggregates",
 			"新建聚合订阅":  "New Aggregate Subscription",
 			"新建聚合订阅…": "New Aggregate Subscription…",
 			"编辑聚合订阅":  "Edit Aggregate Subscription",

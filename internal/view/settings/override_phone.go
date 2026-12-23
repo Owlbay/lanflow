@@ -20,7 +20,7 @@ func (p *Page) overridePhone(c *ui.Context, t *ui.Theme, list []model.Override, 
 	e := p.e
 	material := env.Material()
 	intro := func() {
-		ui.Text(c, i18n.T("覆写用 YAML 或 JavaScript 修改订阅配置，订阅更新后依然有效。")+i18n.T("列表中的覆写按顺序应用：全局的作用于所有订阅，其余由各订阅自行选择。")).FontSize(13).TextColor(t.TextMuted)
+		ui.Text(c, i18n.T("覆写用 YAML 或 JavaScript 修改订阅配置，订阅更新后依然有效。列表中的覆写按顺序应用：全局的作用于所有订阅，其余由各订阅自行选择。")).FontSize(13).TextColor(t.TextMuted)
 		ui.RichText(c,
 			ui.Span{Text: i18n.T("写法："), Color: t.TextMuted, Size: 12},
 			ui.Span{Text: "key", Font: "monospace", Size: 12},

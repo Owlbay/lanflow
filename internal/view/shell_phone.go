@@ -106,6 +106,14 @@ func (s *Shell) phoneSub() (env.PhoneStack, bool) {
 	return st, true
 }
 
+// phoneSubBar is an env.PhoneStack whose pushed page has actions of its own
+// in the top bar's trailing end: it is asked while the pushed page shows, as
+// env.PhoneBar is for the page itself. The top bar of a page without it stays
+// empty there.
+type phoneSubBar interface {
+	PhoneSubActions(c *ui.Context)
+}
+
 // phoneTitle is the page's title, as the top bar shows it.
 func (s *Shell) phoneTitle() string {
 	if sub, ok := s.phoneSub(); ok {
@@ -229,7 +237,11 @@ func (s *Shell) phoneNavigate(p env.Page) {
 func (s *Shell) phoneView(c *ui.Context) {
 	s.drain(c)
 	if env.Material() {
-		ui.Themed(c, env.MaterialPhoneTheme(c.Theme())).Fill().Children(func() {
+		t := env.MaterialPhoneTheme(c.Theme())
+		// The strips under the system's bars are the root's, outside what
+		// is themed below: the page's color reaches the screen's edges.
+		c.Root().Background(t.Background)
+		ui.Themed(c, t).Fill().Children(func() {
 			s.phoneViewBody(c)
 		})
 		return
@@ -251,9 +263,13 @@ func (s *Shell) phoneViewBody(c *ui.Context) {
 		if s.phonePushed() {
 			top.Leading = func() { s.phoneBackButton(c) }
 		}
-		_, sub := s.phoneSub()
+		pushed, sub := s.phoneSub()
 		switch {
-		case s.phoneHub || sub:
+		case s.phoneHub:
+		case sub:
+			if b, ok := pushed.(phoneSubBar); ok {
+				top.Trailing = func() { b.PhoneSubActions(c) }
+			}
 		case tab == tabActivity && s.actSeg == segMap:
 			if ov, ok := s.getPage(env.Overview).(*overview.Page); ok {
 				top.Trailing = func() { ov.PhoneMapActions(c) }
@@ -285,7 +301,7 @@ func (s *Shell) phoneViewBody(c *ui.Context) {
 			}
 		})
 		sel := tab
-		bar := mobile.BottomBar(c, &sel, s.phoneButtons(st)...).Label(i18n.T("页面"))
+		bar := phoneBottomBar(c, &sel, s.phoneButtons(st)...).Label(i18n.T("页面"))
 		if bar.Changed() {
 			switch sel {
 			case tabSettings:
@@ -508,6 +524,54 @@ func settingsColor(t *ui.Theme, key string) ui.Color {
 		return t.Success
 	}
 	return t.Warning
+}
+
+// phoneBottomBar is mobile.BottomBar, except that on Material every tab's
+// icon has the room of the chosen one's pill: there choosing a tab would
+// move its label down and its badge aside.
+func phoneBottomBar(c *ui.Context, selected *int, buttons ...mobile.BarButton) ui.Element {
+	if !env.Material() {
+		return mobile.BottomBar(c, selected, buttons...)
+	}
+	t := c.Theme()
+	_, _, bottom, _ := c.SafeArea()
+	bar := ui.Row(c).FillWidth().Background(t.Surface).Padding(0, 0, bottom, 0).Margin(0, 0, -bottom, 0).Shrink(0).Role(ui.RoleTabList)
+	if bottom > 120 { // the keyboard, which covers it: the system's bars are far less tall
+		return bar.Hidden(true)
+	}
+	bar.Children(func() {
+		for i, b := range buttons {
+			on := i == *selected
+			color := t.TextMuted
+			if on {
+				color = t.Accent
+			}
+			item := ui.Column(c.Key(i)).Grow(1).Basis(0).Height(80).AlignItems(ui.Center).Justify(ui.Center).Gap(2).
+				Role(ui.RoleTab).Label(b.Label).Checked(on)
+			item.Children(func() {
+				icon := ui.Box(c).Size(56, 32).Radius(16)
+				if on {
+					icon.Background(t.Accent.Alpha(0.18))
+				}
+				icon.Draw(func(p *ui.Painter, r ui.Rect) {
+					const size = 24
+					b.Icon(p, ui.Rect{X: r.X + (r.W-size)/2, Y: r.Y + (r.H-size)/2, W: size, H: size}, color)
+				})
+				if b.Badge != "" {
+					icon.Children(func() {
+						ui.Text(c, b.Badge).Absolute().Top(0).Right(6).FontSize(10).PaddingX(4).Radius(8).
+							Background(t.Danger).TextColor(ui.RGB(255, 255, 255))
+					})
+				}
+				ui.Text(c, b.Label).FontSize(12).TextColor(color).NoWrap()
+			})
+			if item.Clicked() && !on {
+				*selected = i
+				bar.SetChanged()
+			}
+		}
+	})
+	return bar
 }
 
 // phoneTopBar is the top bar: 44 pt with the title centered on iOS, 56 pt

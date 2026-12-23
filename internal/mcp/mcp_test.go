@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"lanflow/internal/app/remote"
+	"lanflow/internal/model"
 	"lanflow/internal/rpc"
 	"lanflow/internal/rpc/rpctest"
 )
@@ -201,6 +202,51 @@ func TestRouteDomainEndToEnd(t *testing.T) {
 	// Dangerous methods are not tools, and calling them by name fails.
 	if text, isErr = s.tool("status", nil); isErr || !strings.Contains(text, "Core") {
 		t.Fatalf("status: %s", text)
+	}
+}
+
+// TestRouteDomainVerifiedByID: verified means the domain hits this very
+// rule, not just some custom rule that also goes to the target.
+func TestRouteDomainVerifiedByID(t *testing.T) {
+	srv := rpctest.Start(t, func(context.Context, rpc.Consent) (rpc.Answer, error) {
+		return rpc.AnswerAlways, nil
+	})
+	s := newSession(t, srv)
+	s.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "clientInfo": map[string]any{"name": "claude-code"}})
+	add := func(payload, target string) {
+		t.Helper()
+		if _, err := srv.Fake.SaveCustomRule(model.CustomRule{Type: "DOMAIN-SUFFIX", Payload: payload, Target: target}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	route := func(domain string) RouteResult {
+		t.Helper()
+		text, isErr := s.tool("route_domain", map[string]any{"domain": domain, "target": "香港 01"})
+		if isErr {
+			t.Fatal(text)
+		}
+		var res RouteResult
+		if err := json.Unmarshal([]byte(text), &res); err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	// New custom rules go first: example.ai ends up before both others.
+	add("chat.example.ai", "香港 01")
+	add("api.example.ai", "DIRECT")
+	add("example.ai", "香港 01")
+
+	// The rule exists already, but the one before it takes the domain.
+	if res := route("chat.example.ai"); res.Applied || res.Verified {
+		t.Errorf("shadowed identical rule: %+v", res)
+	}
+	// Updated in place, still behind the same rule.
+	if res := route("api.example.ai"); !res.Applied || res.Verified {
+		t.Errorf("shadowed updated rule: %+v", res)
+	}
+	// The rule that takes it is verified.
+	if res := route("example.ai"); res.Applied || !res.Verified {
+		t.Errorf("identical rule that is hit: %+v", res)
 	}
 }
 

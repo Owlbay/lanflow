@@ -5,6 +5,7 @@ package ctl
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -520,9 +521,16 @@ func (r *runner) subCmd(sub string) (any, error) {
 				return nil, errors.New("标准输入里没有订阅链接")
 			}
 		}
+		before := r.c.Status()
 		s, err := r.c.ImportSubscriptionURL(link, r.o.name, "", false, r.o.use)
 		if err != nil {
 			return nil, err
+		}
+		// The first subscription starts the core. It is added even when the
+		// core does not start: say so without failing, or a script adds it
+		// again.
+		if st := r.c.Status(); before.CurrentSubscription == "" && st.CurrentSubscription == s.ID && (st.Core == model.CoreError || st.Core == model.CoreMissing) {
+			fmt.Fprintf(r.env.Stderr, "lanflow ctl: 订阅已添加，但内核没有启动：%s\n", cmp.Or(st.CoreError, "未找到内核文件"))
 		}
 		s.URL = ""
 		return s, nil
@@ -601,6 +609,11 @@ func (r *runner) ruleCmd(sub string) (any, error) {
 		}
 		rule := model.CustomRule{Type: typ, Payload: r.arg(3), Target: r.arg(4)}
 		if r.o.dryRun {
+			// as saving it stores or refuses it
+			rule, err := app.NormalizeCustomRule(rule)
+			if err != nil {
+				return nil, err
+			}
 			cur := r.c.CustomRules()
 			if err := r.read(); err != nil {
 				return nil, err

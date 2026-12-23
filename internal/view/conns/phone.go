@@ -34,7 +34,7 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool, active, close
 	}
 	p.phoneTools(c, t, subtitle)
 	if !running {
-		e.Kit.Empty(c, "conns", i18n.T("内核未启动"), i18n.T("启动内核后这里会实时显示经过澜流的连接。"), nil)
+		e.Kit.Empty(c, "conns", i18n.T("内核未启动"), i18n.T("启动内核后这里会实时显示经过澜流的连接。"), func() { p.startCore(c, e.API.Status()) })
 		return
 	}
 	p.phoneList(c, t, active, closed)

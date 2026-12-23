@@ -101,6 +101,8 @@ scripts/build-app.sh darwin arm64             # build/darwin-arm64/Lanflow.app �
 
 `prepare-resources.sh` 同时生成 `resources/<平台>/licenses/`（由 `scripts/collect-licenses.sh` 完成），随应用一起打包：Mihomo 的 GPL-3.0 许可证全文（`fetch-core.sh` 从 Mihomo 仓库的对应 tag 下载并校验）、指向该版本源代码的说明、地理数据库的来源与署名，以及编入程序的每个 Go 模块的许可证文件（从本机 Go module cache 复制）。清单见 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)。
 
+手机版的内核随各自的隧道构建，只需要地理数据库：`scripts/build-ios.sh` 和 `scripts/build-android.sh` 会调用 `scripts/prepare-geo.sh <ios|android>`，把它们下载校验后放进 `resources/geo/`，并写好来源与署名；离线时用 `SKIP_GEO=1` 沿用 `bin/geo/` 里已有的文件。
+
 没有设置 `MYGO_UPDATER_PRIVATE_KEY` 时，构建只产出应用和安装包，不产出更新包与更新清单（见下文「应用自动更新」）。
 
 ## 发布
@@ -121,7 +123,7 @@ scripts/build-app.sh darwin arm64             # build/darwin-arm64/Lanflow.app �
 
 GitHub Actions（`.github/workflows/release.yml`）随后：
 
-- **校验**（validate）：tag 与上述版本号一致；tag 指向的提交在 main 上；更新签名密钥 `MYGO_UPDATER_PRIVATE_KEY` 已配置；权限组件版本检查通过。地理数据库上游只有每天滚动更新的 `latest`，所以在这里只下载一次，两个平台的构建作业使用同一份并按 SHA-256 核对；三个文件的 SHA-256 写进 Release 说明和各平台的构建信息。
+- **校验**（validate）：tag 与上述版本号一致；tag 指向的提交在 main 上；更新签名密钥 `MYGO_UPDATER_PRIVATE_KEY` 已配置；权限组件版本检查通过。地理数据库上游只有每天滚动更新的 `latest`，所以在这里只下载一次，各平台的构建作业使用同一份并按 SHA-256 核对；三个文件的 SHA-256 写进 Release 说明和各平台的构建信息。
 - **等待 CI**（wait-ci，与构建并行）：该提交要有一次成功的 CI 运行（推送到 main 或在 tag 上手动触发的才算，PR 的不算）；还在运行就等待，最多 45 分钟；没有或失败则终止，可以在 tag 上手动触发 CI 后重跑。vet、竞态检测、staticcheck、govulncheck、交叉编译和完整的单元 / 界面测试都依赖这次 CI 的结果，构建作业里不再重复。
 - **构建**（macOS、Windows、Linux）：准备资源后，只对用到真实内核和地理数据的包（`internal/core`、`controller`、`locate`、`profile`、`capture/agent`、`app`）运行测试，确保它们针对将要发布的内核与数据通过；再用 `scripts/build-app.sh` 构建 macOS arm64 / amd64 的 `.dmg`、Windows 安装程序、Linux amd64 / arm64 的 `.deb`、`.rpm` 和安装脚本用的归档（见 [linux.md](linux.md)），以及签名的更新包、增量包和更新清单；最后核对包内的权限组件摘要、地理数据库和许可证材料。
 - **构建**（Android）：仓库有发布密钥（`ANDROID_KEYSTORE_BASE64` 等，见 [phone-android.md](phone-android.md#发布)）时，用 `scripts/build-android.sh` 构建并签名 `lanflow-<版本>-android-arm64.apk`，Release 说明里加一段安卓说明；没有密钥时跳过并在运行页给出警告，Release 不带 APK。

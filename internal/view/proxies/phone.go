@@ -24,6 +24,17 @@ const phoneCols = 2
 // phoneCardH is a node card's least height.
 const phoneCardH = 64
 
+// materialCardRadius and materialCardBorder are the corner and the hairline
+// of the page's cards on Material: the nodes' and 代理集合.
+const materialCardRadius = 14
+
+func materialCardBorder(t *ui.Theme) ui.Color {
+	if t.Dark {
+		return t.Border.Alpha(0.75)
+	}
+	return t.Border.Alpha(0.45)
+}
+
 // phoneState is what the phone's layout keeps between builds.
 type phoneState struct {
 	group      string // the chosen group's name; "" is the main group
@@ -233,7 +244,8 @@ func (p *Page) phoneView(c *ui.Context, st model.Status, px model.ProxySnapshot)
 					p.phoneCard(c, g, name, now, fixed, selectable, px, names)
 				}
 				for range phoneCols - len(row) {
-					ui.Box(c).Grow(1).Basis(0)
+					// The cards' side padding, so that it is as wide as one.
+					ui.Box(c).Grow(1).Basis(0).Padding(0, 12)
 				}
 			})
 		default:
@@ -265,12 +277,10 @@ func (p *Page) phoneHead(c *ui.Context, st model.Status, px model.ProxySnapshot,
 				sRow.FillWidth()
 			}
 			sRow.Children(func() {
-				sf := ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索节点")).Label(i18n.T("搜索节点")).
-					Grow(1).Height(36).Bind(&p.search)
+				env.SearchBar(c, "search", &p.query, i18n.T("搜索节点"), i18n.T("搜索节点")).Bind(&p.search)
 				cancel := ui.ButtonBase(c.Key("search-cancel")).Height(env.TouchSize).PaddingX(4).Center().
 					Label(i18n.T("取消")).TextColor(t.Accent).Cursor(ui.CursorPointer)
 				if env.Material() {
-					sf.Shrink(1).MinWidth(0)
 					cancel.Shrink(0)
 				}
 				cancel.Children(func() { ui.Text(c, i18n.T("取消")).FontSize(15).TextColor(t.Accent).SingleLine() })
@@ -430,11 +440,20 @@ func (p *Page) phoneCard(c *ui.Context, g model.ProxyGroup, n, now, fixed string
 	} else {
 		card = ui.Column(c.Key("card:" + n)).Label(n)
 	}
-	card.Column().Grow(1).Basis(0).Shrink(1).MinWidth(0).MinHeight(phoneCardH).Padding(10, 12).Gap(6).
+	// The border's width comes off the padding: the current card, whose
+	// border is wider, is as large as the others.
+	border := float32(0)
+	switch {
+	case cur:
+		border = 1.5
+	case env.Material() && !(selectable && card.Pressed()):
+		border = 1
+	}
+	card.Column().Grow(1).Basis(0).Shrink(1).MinWidth(0).MinHeight(phoneCardH).Padding(10-border, 12-border).Gap(6).
 		Radius(env.PhoneRadius).Background(t.Surface).AlignItems(ui.Stretch).
 		ContextMenu(func(m *ui.Menu) { p.phoneCardMenu(c, m, g, n, fixed, builtin, isGroup, px, names) })
 	if env.Material() {
-		card.Clip().Radius(14)
+		card.Clip().Radius(materialCardRadius)
 	}
 	pressed := selectable && card.Pressed()
 	card.Children(func() {
@@ -486,11 +505,7 @@ func (p *Page) phoneCard(c *ui.Context, g model.ProxyGroup, n, now, fixed string
 		card.Background(t.SurfaceHover)
 	default:
 		if env.Material() {
-			alpha := float32(0.45)
-			if t.Dark {
-				alpha = 0.75
-			}
-			card.Border(1, t.Border.Alpha(alpha))
+			card.Border(1, materialCardBorder(t))
 		}
 	}
 	if reveal, tint := p.locating(c, g.Name, cur); tint {

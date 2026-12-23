@@ -2,6 +2,7 @@ package subs
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -114,6 +115,29 @@ func (p *Page) swipeState(id string) *mobile.SwipeState {
 	return st
 }
 
+// swipeColor is col, darkened as far as the white label SwipeRow draws on
+// an action needs to be read (4.5:1): the dark theme's colors, and a light
+// system accent, are too bright under it.
+func swipeColor(col ui.Color) ui.Color {
+	out := col
+	for f := float32(0.05); f < 1 && whiteContrast(out) < 4.5; f += 0.05 {
+		out = col.Mix(ui.RGB(0, 0, 0), f)
+	}
+	return out
+}
+
+// whiteContrast is the contrast ratio (WCAG) of white on col.
+func whiteContrast(col ui.Color) float64 {
+	lin := func(v uint8) float64 {
+		x := float64(v) / 255
+		if x <= 0.04045 {
+			return x / 12.92
+		}
+		return math.Pow((x+0.055)/1.055, 2.4)
+	}
+	return 1.05 / (0.2126*lin(col.R) + 0.7152*lin(col.G) + 0.0722*lin(col.B) + 0.05)
+}
+
 // phoneCard is one subscription: a card that a tap uses, a swipe left
 // shows 编辑 and 删除 (not for the current one) behind, and a long press
 // opens the row's menu.
@@ -131,6 +155,14 @@ func (p *Page) phoneCard(c *ui.Context, s model.Subscription, switching string) 
 		bg := t.Background
 		for i := range actions {
 			actions[i].Color = &bg
+		}
+	} else {
+		edit, del := swipeColor(t.Accent), swipeColor(t.Danger)
+		for i := range actions {
+			actions[i].Color = &edit
+			if actions[i].Destructive {
+				actions[i].Color = &del
+			}
 		}
 	}
 	swipeRadius := float32(env.PhoneRadius)
@@ -199,18 +231,18 @@ func (p *Page) phoneCardBody(c *ui.Context, s model.Subscription, switching stri
 	case switching == s.ID:
 		parts = append(parts, part{i18n.T("切换中…"), t.TextMuted})
 	case s.NeedsURL:
-		parts = append(parts, part{i18n.T("需要重新输入链接"), t.Warning})
+		parts = append(parts, part{i18n.T("需要重新输入链接"), env.StatusText(t, t.Warning)})
 	case s.LastError != "":
-		parts = append(parts, part{i18n.T("更新失败"), t.Warning})
+		parts = append(parts, part{i18n.T("更新失败"), env.StatusText(t, t.Warning)})
 	case !s.UpdatedAt.IsZero():
 		parts = append(parts, part{i18n.Tf("更新于 %s", env.FmtAgo(s.UpdatedAt)), t.TextMuted})
 	}
 	if !s.Expire.IsZero() {
 		switch {
 		case s.Expire.Before(time.Now()):
-			parts = append(parts, part{i18n.T("已过期"), t.Danger})
+			parts = append(parts, part{i18n.T("已过期"), env.StatusText(t, t.Danger)})
 		case time.Until(s.Expire) < 7*24*time.Hour:
-			parts = append(parts, part{i18n.Tf("到期 %s", env.FmtDate(s.Expire)), t.Warning})
+			parts = append(parts, part{i18n.Tf("到期 %s", env.FmtDate(s.Expire)), env.StatusText(t, t.Warning)})
 		default:
 			parts = append(parts, part{i18n.Tf("到期 %s", env.FmtDate(s.Expire)), t.TextMuted})
 		}
@@ -331,7 +363,7 @@ func (p *Page) phoneAggCard(c *ui.Context, s model.Subscription, switching strin
 					ui.Text(c, strings.Join(parts, " · ")).FontSize(13).TextColor(t.TextMuted).FontFeatures("tnum")
 				}
 				if s.LastError != "" {
-					ui.Text(c, i18n.T("更新失败")).FontSize(13).TextColor(t.Warning)
+					ui.Text(c, i18n.T("更新失败")).FontSize(13).TextColor(env.StatusText(t, t.Warning))
 				}
 			})
 			if s.Updating || switching == s.ID {

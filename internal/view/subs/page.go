@@ -298,7 +298,7 @@ func (p *Page) cell(c *ui.Context, s model.Subscription, col string, switching s
 	k := p.e.Kit
 	switch col {
 	case "name":
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 0).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 0).MinHeight(32).Children(func() {
 			if s.Current {
 				k.Dot(c, "accent")
 			} else {
@@ -342,7 +342,7 @@ func (p *Page) cell(c *ui.Context, s model.Subscription, col string, switching s
 		case s.Expire.Before(time.Now()):
 			ui.Text(c, i18n.T("已过期")).FontSize(12).TextColor(t.Danger)
 		case time.Until(s.Expire) < 7*24*time.Hour:
-			ui.Text(c, env.FmtDate(s.Expire)).FontSize(12).TextColor(t.Warning).FontFeatures("tnum")
+			ui.Text(c, env.FmtDate(s.Expire)).FontSize(12).TextColor(env.StatusText(t, t.Warning)).FontFeatures("tnum")
 		default:
 			ui.Text(c, env.FmtDate(s.Expire)).FontSize(12).FontFeatures("tnum")
 		}
@@ -362,7 +362,7 @@ func (p *Page) cell(c *ui.Context, s model.Subscription, col string, switching s
 				if !p.e.Mac {
 					tip = i18n.T("这个订阅来自配置同步，本机凭据管理器里没有它的链接。请在「编辑」中重新输入订阅链接。")
 				}
-				ui.Text(c, i18n.T("需要重新输入链接")).FontSize(12).TextColor(t.Warning).
+				ui.Text(c, i18n.T("需要重新输入链接")).FontSize(12).TextColor(env.StatusText(t, t.Warning)).
 					Tooltip(tip)
 			default:
 				ui.Text(c, env.FmtAgo(s.UpdatedAt)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
@@ -552,45 +552,48 @@ func (p *Page) importFile() {
 // start, the import is kept and the error says so. The shell's drag and
 // drop uses it too.
 func ImportFile(api app.API, path string, first bool) error {
-	before := api.Status().Core
+	before := api.Status()
 	sub, err := api.ImportSubscriptionFile(path, first)
 	if err != nil {
 		return err
 	}
 	if first {
-		if err := startImported(api, before); err != nil {
-			return errors.New(importedNotStarted(sub.Name, err))
+		if err := startFirst(api, before); err != nil {
+			return fmt.Errorf(i18n.T("已导入 %s，但内核启动失败：%s"), sub.Name, err)
 		}
+	} else if err := coreNotStarted(api, before, sub.ID); err != nil {
+		return fmt.Errorf(i18n.T("已导入 %s，但内核启动失败：%s"), sub.Name, err)
 	}
 	return nil
 }
 
-// startImported starts the core after the first import, unless the import
-// started it already. before is the core's state from before the import: when
-// the import's own start failed, its error is returned rather than the core
-// started again, which would only fail once more (and on an iPhone ask for
-// the VPN permission just refused).
-func startImported(api app.API, before model.CoreState) error {
-	if err := importStartError(api, before); err != nil {
-		return err
+// coreNotStarted is the error of the core that the service started with the
+// subscription id, just saved, because there was none in use before (manual
+// nodes only, or a first aggregate); nil when it runs or was left alone.
+// The service reports no error then: the subscription is saved and in use.
+func coreNotStarted(api app.API, before model.Status, id string) error {
+	st := api.Status()
+	if before.CurrentSubscription != "" || st.CurrentSubscription != id {
+		return nil
 	}
-	return api.StartCore()
+	switch st.Core {
+	case model.CoreError:
+		return errors.New(st.CoreError)
+	case model.CoreMissing:
+		return errors.New(i18n.T("未找到内核文件"))
+	}
+	return nil
 }
 
-// importStartError returns why the core an import started did not start; nil
-// when it did, or when the import started none.
-func importStartError(api app.API, before model.CoreState) error {
-	if st := api.Status(); before != model.CoreError && st.Core == model.CoreError {
+// startFirst starts the core for the first subscription, just imported;
+// before is the status before the import. The import may have tried to
+// start it already: when that failed it is not tried again, which on a
+// phone would ask for the VPN's permission a second time.
+func startFirst(api app.API, before model.Status) error {
+	if st := api.Status(); st.Core == model.CoreError && before.Core != model.CoreError {
 		return errors.New(st.CoreError)
 	}
-	return nil
-}
-
-// importedNotStarted says that the subscription is in but the core is down.
-func importedNotStarted(name string, err error) string {
-	// The service's error starts with the same words: say them once.
-	words, _, _ := strings.Cut(i18n.T("内核启动失败：%v。可在「日志」中查看详情，或重新启动。"), "%v")
-	return i18n.Tf("已导入 %s，但内核启动失败：%s", name, strings.TrimPrefix(err.Error(), words))
+	return api.StartCore()
 }
 
 // ImportToast is the success message of ImportFile: 「已导入并启动」 for the

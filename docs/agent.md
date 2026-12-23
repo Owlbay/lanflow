@@ -15,12 +15,12 @@
   }
   ```
 
-  工具由接口的方法清单生成，另有组合工具 `route_domain`（让域名走某个节点或代理组：规则测试 → 生成规则 → 预览 → 应用 → 验证）、`diagnose_site`、`diagnose`、`switch_node`，以及与窗口里全局搜索（⌘K）对应的 `search`（一次查找节点、代理组、订阅、规则、覆写、设置字段和工具本身）。仓库里的 [`skills/lanflow/SKILL.md`](../skills/lanflow/SKILL.md) 是配套的 Claude skill（标准流程、常见请求、禁区）。
+  工具由接口的方法清单生成，另有组合工具 `route_domain`（让域名走某个节点或代理组：规则测试 → 生成规则 → 预览 → 应用 → 验证）、`diagnose_site`、`diagnose`、`switch_node`，以及与窗口里全局搜索（⌘K）对应的 `search`（一次查找节点、代理组、订阅、规则、覆写、设置字段和工具本身）。`search` 里运行中的规则按配置写法命名（`DOMAIN-SUFFIX`），用内核写法（`DomainSuffix`）也能搜到；`route_domain` 遇到同一域名已生效的自定义规则时在原位置更新，否则在最前面新增一条；内核不会命中的旧写法（如旧版保存的 `*.example.com`）保留不动，并在 `notes` 里说明可以删除；预览差异按规则实际所在的位置列出，规则内容的报错用澜流设置的语言。`verified` 表示域名命中的正是这次添加或已有的那条自定义规则。仓库里的 [`skills/lanflow/SKILL.md`](../skills/lanflow/SKILL.md) 是配套的 Claude skill（标准流程、常见请求、禁区）。
 - **`lanflow ctl <命令>`**：命令行，默认输出 JSON，`--format table` 给人看：`status`、`proxies list|select|test`、`mode set`、`sub list|add|use|update`、`rule add|test`、`config get|set|apply`（`--dry-run` 输出差异）、`config sync status|apply`、`diag`、`undo`、`audit`，以及 `methods`（本机接口的方法清单与权限级别）和 `call <方法> [JSON 参数...]`（直接调用其中一个方法）。macOS 上可以 `ln -s /Applications/Lanflow.app/Contents/MacOS/Lanflow /usr/local/bin/lanflow`。澜流没运行时以退出码 3 报错。
 
 权限分级（[service-split.md](service-split.md) §4）：
 
-- 读取状态、节点、规则、设置随时可用；返回的设置和订阅都经过与诊断导出相同的脱敏，订阅链接不会出现。
+- 读取状态、节点、规则、设置随时可用（规则的命中数超过 10 秒会先向内核更新一次）；返回的设置和订阅都经过与诊断导出相同的脱敏，订阅链接不会出现。
 - 连接明细、日志原文、订阅原文、运行时配置属于敏感读取：MCP 每次会话需在澜流里确认；ctl 需加 `--reveal` 并确认。
 - 修改配置时，每个 MCP 客户端第一次写入会在澜流里弹窗（同时发系统通知）请你选择「仅本次 / 始终允许 / 拒绝」，结果可在「设置 › Agent」撤销。ctl 由你本人在终端执行，不再询问。
 - 安装权限组件、切换内核、删除订阅、导出/恢复备份等危险操作不向 MCP 开放；ctl 每次都要在澜流里确认。

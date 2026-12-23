@@ -27,17 +27,18 @@ var topicReads = map[app.Topic][]string{
 	app.TopicStatus:       {"Status", "TUNHelperInstalled", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet", "AndroidBatteryStatus"},
 	app.TopicTraffic:      {"Status", "TrafficHistory"},
 	app.TopicMetrics:      {"Status"},
-	app.TopicProxies:      {"Proxies", "ProxyProviders", "ProbeRegions", "Status", "ManualNodes", "ProxyChains"},
-	app.TopicSubs:         {"Subscriptions", "EffectiveDNS", "EffectiveSniffer", "ProbeRegions", "Status", "Proxies", "IconData", "OverrideList", "Overrides", "ManualNodes", "ProxyChains"},
+	app.TopicProxies:      {"Proxies", "ProxyProviders", "Status", "ManualNodes", "ProxyChains"},
+	app.TopicSubs:         {"Subscriptions", "EffectiveDNS", "EffectiveSniffer", "Status", "Proxies", "IconData", "OverrideList", "Overrides", "ManualNodes", "ProxyChains"},
 	app.TopicConns:        {"Connections", "ClosedConnections", "Status"},
 	app.TopicLogs:         {"Logs", "AppLogs"},
 	app.TopicRules:        {"Rules", "CustomRules", "RuleProviders", "Status"},
+	app.TopicRuleHits:     {"Rules"},
 	app.TopicExits:        {"ExitRoutes", "You"},
 	app.TopicNet:          {"NetInfo", "Sites", "LeakCheck"},
 	app.TopicSettings:     {"Settings", "Overrides", "OverrideList", "EffectiveDNS", "EffectiveSniffer", "WebDAVInfo", "HasWebDAVBackupPassphrase", "ConfigSyncStatus", "FeedbackInfo", "UIState", "GeoDataInfo", "Status", "Proxies", "IconData", "CacheUsage", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet", "AndroidBatteryStatus"},
 	app.TopicCoreDownload: {"CoreDownload"},
 	app.TopicCores:        {"InstalledCores", "Status"},
-	app.TopicProbe:        {"Probe", "ProbeRegions"},
+	app.TopicProbe:        {"Probe"},
 	app.TopicStats:        {"TrafficStats"},
 	app.TopicProcIcons:    {"ProcessIcon"},
 	app.TopicCapture:      {"CaptureStatus", "CaptureFlows"},
@@ -46,8 +47,10 @@ var topicReads = map[app.Topic][]string{
 var staticReads = map[string]bool{"ConfigDir": true, "LogDir": true, "ATrustReference": true, "LookupIP": true, "AppIcon": true}
 
 // uncachedReads are reads with effects or that block (CaptureLeftoverRoots
-// rescans the trust store and may emit TopicCapture).
-var uncachedReads = map[string]bool{"TakeNotices": true, "TestMirrors": true, "CheckCaptureTarget": true, "CaptureLeftoverRoots": true}
+// rescans the trust store and may emit TopicCapture). RefreshRules only asks
+// the service to fetch: what changed arrives as an event, so it always
+// reaches the service and leaves the cache alone.
+var uncachedReads = map[string]bool{"RefreshRules": true, "TakeNotices": true, "TestMirrors": true, "CheckCaptureTarget": true, "CaptureLeftoverRoots": true}
 
 var listedReads = func() map[string]bool {
 	m := map[string]bool{}
@@ -257,7 +260,6 @@ var actionTopics = map[string][]app.Topic{
 	"ProbeExit":            {app.TopicExits, app.TopicProbe},
 	"ProbeIP":              {app.TopicProbe},
 	"ProbeUnlock":          {app.TopicProbe},
-	"ProbeRegion":          {app.TopicProbe, app.TopicProxies},
 	"UpdateGeoData":        {app.TopicSettings},
 	"ResetTrafficStats":    {app.TopicStats},
 	"SaveCustomRule":       {app.TopicRules, app.TopicStatus},

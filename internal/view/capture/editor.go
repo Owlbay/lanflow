@@ -68,25 +68,29 @@ func (p *Page) editor(c *ui.Context, t *ui.Theme, st model.CaptureStatus) {
 		return
 	}
 	e.Kit.Section(c, i18n.T("要解密的域名"), i18n.T("每行一个：example.com 只匹配它自己，*.example.com 只匹配子域名，+.example.com 匹配它和全部子域名"), func() {
-		ui.Column(c).Padding(10).Children(func() {
+		ui.Column(c).Padding(12).Children(func() {
 			ui.TextArea(c.Key("domains"), &p.domains).Font("monospace").FontSize(12).Lines(3, 10).Label(i18n.T("要解密的域名"))
 		})
 	})
 	e.Kit.Section(c, i18n.T("允许内网地址"), i18n.T("每行一个，写法与上面的域名相同且必须已在上面选中：这些目标解析到内网地址（10.x、172.16-31.x、192.168.x 等）或是 .local/.lan/.corp 时仍然抓包，回流后照常按企业直连出站"), func() {
-		ui.Column(c).Padding(10).Children(func() {
+		ui.Column(c).Padding(12).Children(func() {
 			ui.TextArea(c.Key("lanok"), &p.lanOK).Font("monospace").FontSize(12).Lines(2, 6).Label(i18n.T("允许内网地址"))
 		})
 	})
 	p.checker(c, t)
-	e.Kit.Section(c, i18n.T("要解密的程序"), i18n.T("在「连接」页右键一行选择「解密此程序…」添加；macOS 上会匹配整个 .app，包括其辅助进程"), func() {
-		ui.Column(c).Padding(10).Gap(6).Children(func() {
+	appNote := i18n.T("在「连接」页右键一行选择「解密此程序…」添加")
+	if e.Mac {
+		appNote = i18n.T("在「连接」页右键一行选择「解密此程序…」添加；会匹配整个 .app，包括其辅助进程")
+	}
+	e.Kit.Section(c, i18n.T("要解密的程序"), appNote, func() {
+		ui.Column(c).Padding(12).Gap(6).Children(func() {
 			if len(p.apps) == 0 {
 				ui.Text(c, i18n.T("暂无")).FontSize(12).TextColor(t.TextMuted)
 			}
 			for i, a := range p.apps {
 				i := i
 				ui.Row(c.Key(fmt.Sprintf("app%d", i))).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, a.Name).Bold().FontSize(12)
+					ui.Text(c, a.Name).FontWeight(600).FontSize(12)
 					ui.Text(c, a.Match).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1)
 					ui.Spacer(c)
 					ui.Button(c, i18n.T("移除")).OnClick(func() { p.apps = append(p.apps[:i:i], p.apps[i+1:]...) })
@@ -96,31 +100,33 @@ func (p *Page) editor(c *ui.Context, t *ui.Theme, st model.CaptureStatus) {
 		})
 	})
 	e.Kit.Section(c, i18n.T("跳过"), i18n.T("这些主机从不解密；内置条目可逐条停用"), func() {
-		ui.Column(c).Padding(10).Gap(8).Children(func() {
+		ui.Column(c).Padding(12).Gap(8).Children(func() {
 			ui.TextArea(c.Key("bypass"), &p.bypass).Font("monospace").FontSize(12).Lines(2, 8).Label(i18n.T("自定义跳过"))
-			ui.Button(c, i18n.Tf("内置跳过列表（%d 条，停用 %d 条）", len(model.CaptureBuiltinBypass), len(p.off))).Menu(func(m *ui.Menu) {
-				for _, b := range model.CaptureBuiltinBypass {
-					b := b
-					on := true
-					for _, o := range p.off {
-						if o == b {
-							on = false
-						}
-					}
-					if m.Item(b).Checked(on).Chosen() {
-						if on {
-							p.off = append(p.off, b)
-						} else {
-							var keep []string
-							for _, o := range p.off {
-								if o != b {
-									keep = append(keep, o)
-								}
+			ui.Row(c).Children(func() {
+				ui.MenuButton(c, i18n.Tf("内置跳过列表（%d 条，停用 %d 条）", len(model.CaptureBuiltinBypass), len(p.off)), func(m *ui.Menu) {
+					for _, b := range model.CaptureBuiltinBypass {
+						b := b
+						on := true
+						for _, o := range p.off {
+							if o == b {
+								on = false
 							}
-							p.off = keep
+						}
+						if m.Item(b).Checked(on).Chosen() {
+							if on {
+								p.off = append(p.off, b)
+							} else {
+								var keep []string
+								for _, o := range p.off {
+									if o != b {
+										keep = append(keep, o)
+									}
+								}
+								p.off = keep
+							}
 						}
 					}
-				}
+				})
 			})
 		})
 	})
@@ -132,17 +138,13 @@ func (p *Page) editor(c *ui.Context, t *ui.Theme, st model.CaptureStatus) {
 			ui.TextInput(c.Key("ports"), &p.ports).Width(160).Placeholder(model.CaptureDefaultPorts).Label(i18n.T("端口"))
 		})
 	})
-	ui.Row(c).Gap(8).Children(func() {
-		ui.Spacer(c)
-		ui.PrimaryButton(c, i18n.T("保存")).OnClick(func() { p.save(st.Settings) })
-	})
 }
 
 // checker runs CheckCaptureTarget and lists its stages.
 func (p *Page) checker(c *ui.Context, t *ui.Theme) {
 	e := p.e
 	e.Kit.Section(c, i18n.T("检查目标"), i18n.T("输入域名、域名:端口或网址，逐项说明为什么能或不能抓包（检查的是已保存的选择）"), func() {
-		ui.Column(c).Padding(10).Gap(6).Children(func() {
+		ui.Column(c).Padding(12).Gap(6).Children(func() {
 			p.chk.Lock()
 			running, res := p.chk.running, p.chk.res
 			p.chk.Unlock()
@@ -172,7 +174,7 @@ func (p *Page) checker(c *ui.Context, t *ui.Theme) {
 			if res.Reason != model.CaptureOK {
 				col = t.Danger
 			}
-			ui.Text(c, fmt.Sprintf("%s:%d · %s (%s)", res.Host, res.Port, res.Summary, res.Reason)).Bold().FontSize(12).TextColor(col)
+			ui.Text(c, fmt.Sprintf("%s:%d · %s (%s)", res.Host, res.Port, res.Summary, res.Reason)).FontWeight(600).FontSize(12).TextColor(col)
 			if res.Advice != "" {
 				ui.Text(c, res.Advice).FontSize(12).TextColor(t.Text)
 			}
@@ -186,7 +188,7 @@ func (p *Page) checker(c *ui.Context, t *ui.Theme) {
 				}
 				ui.Row(c.Key(fmt.Sprintf("chk%d", i))).Gap(8).Children(func() {
 					ui.Text(c, mark).FontSize(12).TextColor(mc).Shrink(0)
-					ui.Text(c, st.Stage).FontSize(12).Bold().Shrink(0)
+					ui.Text(c, st.Stage).FontSize(12).FontWeight(600).Shrink(0)
 					ui.Text(c, st.Detail).FontSize(12).TextColor(t.TextMuted).Shrink(1)
 				})
 			}

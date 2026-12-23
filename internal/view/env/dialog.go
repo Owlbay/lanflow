@@ -18,6 +18,70 @@ import (
 // window's edges, on each side.
 const dialogMargin = 20
 
+// dialogRoom is what ui.Modal's margins and Modal's panel (20 of padding
+// and 1 of border on each side) take of the window, in each direction.
+const dialogRoom = 2*dialogMargin + 40 + 2
+
+// Modal is ui.Modal with a 1 px border around the panel: in dark mode the
+// panel is nearly the color of the dimmed page, and only the border shows
+// where it ends. Every dialog of the app uses it.
+//
+// ui.Modal centers its panel in the whole window. On a phone the panel
+// goes in the middle of what the system's bars and the keyboard leave, and
+// is no higher than that.
+func Modal(c *ui.Context, open *bool, fn func()) ui.Element {
+	panel := ui.Modal(c, open, fn).Border(1, c.Theme().Border)
+	if top, right, bottom, left := c.SafeArea(); top+right+bottom+left > 0 {
+		w, h := DialogArea(c)
+		panel.Margin(top, right, bottom, left).MaxWidth(max(w-2*dialogMargin, 0)).MaxHeight(max(h-2*dialogMargin, 0))
+	}
+	return panel
+}
+
+// DialogArea is the part of the window a dialog has: on a phone without
+// the system's bars and the keyboard.
+func DialogArea(c *ui.Context) (width, height float32) {
+	w, h := c.Size()
+	top, right, bottom, left := c.SafeArea()
+	return w - left - right, h - top - bottom
+}
+
+// DialogFields lays out the fields of a dialog above its buttons: a column
+// that scrolls when the window, or what a phone's keyboard leaves of it, is
+// too low for all of them, so that the buttons under it stay in sight. The
+// column it is in needs MinHeight(0) and Shrink(1).
+func DialogFields(c *ui.Context, gap float32, fn func()) {
+	ui.Scroll(c.Key("fields")).MinHeight(0).Shrink(1).Children(func() {
+		ui.Column(c).Gap(gap).Shrink(0).Children(fn)
+	})
+}
+
+// DialogError draws a dialog's error err ("" for none) under its fields,
+// and scrolls DialogFields to it when it is new. shown is the error drawn
+// last, which the dialog keeps.
+func DialogError(c *ui.Context, err string, shown *string) {
+	if err != "" {
+		e := ui.Text(c, err).FontSize(12).TextColor(c.Theme().Danger).Role(ui.RoleAlert)
+		if err != *shown {
+			e.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
+		}
+	}
+	*shown = err
+}
+
+// DialogButton fits b, a button of a dialog's bottom row, to its row: as
+// high as the buttons beside it (a primary button has no border and is 2
+// lower by itself), and on a phone at least TouchSize high.
+//
+//	if env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), e.Phone).Clicked() { … }
+func DialogButton(b ui.Element, phone bool) ui.Element {
+	b.AlignSelf(ui.Stretch)
+	if PhoneUI && phone {
+		b.MinHeight(TouchSize).MinWidth(72).Justify(ui.Center)
+	}
+	return b
+}
+
 // DialogWidth returns the width of a dialog whose width at the minimum
 // window size is base: it grows in proportion with the window, up to
 // 1.75 × base, and never goes past the room ui.Modal allows. Content-heavy
@@ -25,8 +89,8 @@ const dialogMargin = 20
 //
 //	ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(12).Children(...)
 func DialogWidth(c *ui.Context, base float32) float32 {
-	w, _ := c.Size()
-	room := w - 2*dialogMargin - 40 // the panel's own padding
+	w, _ := DialogArea(c)
+	room := w - dialogRoom
 	if w <= 0 {
 		return base
 	}
@@ -42,56 +106,8 @@ func DialogWidth(c *ui.Context, base float32) float32 {
 // below 120. Use it in place of a fixed MaxHeight on a dialog's Scroll so
 // that it shows more on a tall window.
 func DialogMaxHeight(c *ui.Context, reserve float32) float32 {
-	_, h := c.Size()
-	return max(h-2*dialogMargin-40-reserve, 120)
-}
-
-// keyboardInset is the least of the bottom inset that means a phone's
-// keyboard is up: the home indicator and the system's bars take less.
-const keyboardInset = 100
-
-// KeyboardRoom is what a dialog remembers of the keyboard while it is open
-// (AboveKeyboard); its zero value is a dialog that has not seen one.
-type KeyboardRoom struct{ inset, height float32 }
-
-// AboveKeyboard moves panel, what ui.Modal returned, into the room a phone's
-// keyboard leaves, and caps its height to it: ui.Modal centers its panel in
-// the whole window, where the keyboard would cover the buttons. Without a
-// keyboard on the screen it changes nothing. Dialogs with text fields call
-// it, and put the fields in DialogFields, so that what no longer fits
-// scrolls and the buttons stay in view.
-//
-// Once moved, the panel stays there until the dialog closes (r lives in the
-// dialog's state): a finger coming down on a button takes the focus from the
-// field and so the keyboard away, and a panel moving back at that moment
-// would take the button from under the finger, losing the tap.
-func AboveKeyboard(c *ui.Context, panel ui.Element, r *KeyboardRoom) {
-	top, _, bottom, _ := c.SafeArea()
-	_, h := c.Size()
-	if r.height != h { // turned: the keyboard is another
-		*r = KeyboardRoom{height: h}
-	}
-	if bottom >= keyboardInset {
-		r.inset = max(r.inset, bottom)
-	}
-	if r.inset == 0 {
-		return
-	}
-	panel.Margin(top, 0, r.inset, 0).MaxHeight(max(h-top-r.inset-2*dialogMargin, 0))
-}
-
-// DialogFields draws a dialog's fields, gap apart, between its title and its
-// buttons (which take Shrink(0)). On a phone they scroll once the dialog is
-// lower than they are (AboveKeyboard); the dialog's own column then needs
-// MinHeight(0) and Shrink(1).
-func DialogFields(c *ui.Context, phone bool, gap float32, fields func()) {
-	if !PhoneUI || !phone {
-		ui.Column(c).Gap(gap).Children(fields)
-		return
-	}
-	ui.Scroll(c).MinHeight(0).Shrink(1).Children(func() {
-		ui.Column(c).Gap(gap).Children(fields)
-	})
+	_, h := DialogArea(c)
+	return max(h-dialogRoom-reserve, 120)
 }
 
 // DialogOptions configure Dialog.
@@ -134,13 +150,12 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 		base = 460
 	}
 	big := o.Expanded != nil && *o.Expanded
-	w, h := c.Size()
-	panel := ui.Modal(c, open, func() {
+	w, h := DialogArea(c)
+	panel := Modal(c, open, func() {
 		col := ui.Column(c).Gap(12).MinHeight(0).Shrink(1)
 		if big {
-			// The panel's padding is 20 on each side; it is as big as
-			// ui.Modal lets it be.
-			col.Width(max(w-2*dialogMargin-40, 0)).Height(max(h-2*dialogMargin-40, 0))
+			// As big as ui.Modal lets it be.
+			col.Width(max(w-dialogRoom, 0)).Height(max(h-dialogRoom, 0))
 		} else {
 			col.Width(DialogWidth(c, base))
 		}

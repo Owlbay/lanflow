@@ -20,6 +20,7 @@ const (
 	TopicConns    Topic = "conns"    // Connections()/ClosedConnections() changed (≈ every second)
 	TopicLogs     Topic = "logs"     // new log entries
 	TopicRules    Topic = "rules"    // Rules()/CustomRules()/RuleProviders() changed
+	TopicRuleHits Topic = "rulehits" // only the hit counts and times in Rules() changed
 	TopicExits    Topic = "exits"    // ExitRoutes()/You() changed
 	TopicNet      Topic = "net"      // NetInfo()/Sites()/Direct() changed
 	TopicSettings Topic = "settings" // Settings()/Overrides() changed
@@ -27,7 +28,7 @@ const (
 
 	TopicCoreDownload Topic = "coredl"    // CoreDownload() changed (progress of DownloadCore / InstallCore / UseCore)
 	TopicCores        Topic = "cores"     // InstalledCores() changed (a version installed, removed or switched to)
-	TopicProbe        Topic = "probe"     // Probe() changed (检测 page: IP 纯净度 / 解锁检测 / 地区探查 progress)
+	TopicProbe        Topic = "probe"     // Probe() changed (检测 page: IP 纯净度 / 解锁检测 progress)
 	TopicStats        Topic = "stats"     // TrafficStats() changed (new bytes accounted, or a reset)
 	TopicProcIcons    Topic = "procicons" // ProcessIcon() has an icon it did not have before
 )
@@ -70,7 +71,7 @@ type API interface {
 	ClosedConnectionsSince(since uint64, limit int) model.ConnPage
 	LogsSince(since uint64, limit int) model.LogPage
 	AppLogsSince(since uint64, limit int) model.LogPage
-	Rules() []model.Rule // runtime rules incl. custom ones first
+	Rules() []model.Rule // runtime rules, in the core's order and spelling; custom ones carry CustomID
 	CustomRules() []model.CustomRule
 	RuleProviders() []model.RuleProvider
 	ExitRoutes() []model.ExitRoute // main group first
@@ -126,6 +127,10 @@ type API interface {
 	UpdateUIState(fn func(*model.UIState)) error
 
 	// ---- subscriptions ----
+	// ImportSubscriptionURL downloads a subscription, checks and stores it;
+	// use switches to it. The first one is always used and starts the core:
+	// when that does not start, the subscription is imported all the same
+	// and Status has the core's error.
 	ImportSubscriptionURL(url, name, userAgent string, viaProxy, use bool) (model.Subscription, error)
 	ImportSubscriptionFile(path string, use bool) (model.Subscription, error)
 	UpdateSubscription(id string) error
@@ -191,6 +196,11 @@ type API interface {
 	ResetTrafficStats() error
 
 	// ---- rules ----
+	// RefreshRules asks for the current hit counts: the service fetches the
+	// rules from the core in the background, once at a time, and TopicRules
+	// or TopicRuleHits fires when something changed. The rules page calls it
+	// while it is shown; it does nothing while the core is stopped.
+	RefreshRules()
 	SaveCustomRule(r model.CustomRule) (model.CustomRule, error) // empty ID = new, placed first
 	DeleteCustomRule(id string) error
 	MoveCustomRule(id string, delta int) error // -1 = up
@@ -227,12 +237,9 @@ type API interface {
 
 	// ---- 检测 page (probe.go) ----
 	// Probe is a cheap read of the 检测 page state: the IP 纯净度 and
-	// 解锁检测 reports by target (a node name or model.ProbeDirect) and the
-	// last 地区探查 (TopicProbe).
+	// 解锁检测 reports by target (a node name or model.ProbeDirect)
+	// (TopicProbe).
 	Probe() model.ProbeState
-	// ProbeRegions groups the current nodes by the country their names
-	// suggest, most nodes first. Cheap read (cached per node).
-	ProbeRegions() []model.ProbeRegion
 	// ProbeIP measures target's exit in the background (Cloudflare trace +
 	// bundled databases); with online it also asks the free, keyless
 	// ip-api.com and ippure.com through the same exit. Returns at once; the
@@ -241,9 +248,6 @@ type API interface {
 	// ProbeUnlock runs the service unlock checks through target in the
 	// background; results arrive one by one in Probe().Unlock[target].
 	ProbeUnlock(target string) error
-	// ProbeRegion tests every node of country (ProbeRegions): delay, exit
-	// and, with withUnlock, the unlock checks; Probe().Region follows along.
-	ProbeRegion(country string, withUnlock bool) error
 
 	// ---- settings ----
 	// EffectiveDNS returns the DNS configuration in force: Settings().DNS

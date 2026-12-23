@@ -225,7 +225,7 @@ func TestTestDialogAndMenu(t *testing.T) {
 	}
 
 	// The ⋯ menu of a custom rule edits and deletes it.
-	if err := tt.Click("⋯"); err != nil {
+	if err := tt.Click("规则操作"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("编辑…"); err != nil {
@@ -489,7 +489,7 @@ func TestHitsSigAndCustomHitsGatedByRulesGen(t *testing.T) {
 	if customIdx < 0 || subIdx < 0 {
 		t.Fatalf("expected both custom and sub rules in fake, got customIdx=%d subIdx=%d", customIdx, subIdx)
 	}
-	origCustomHit := customHits[ruleKey{typ: rules[customIdx].Type, payload: rules[customIdx].Payload}].HitCount
+	origCustomHit := customHits[rules[customIdx].CustomID].HitCount
 
 	// Mutate p.rules in place without advancing rulesGen: neither hitsSig nor
 	// customHits should rescan.
@@ -502,7 +502,7 @@ func TestHitsSigAndCustomHitsGatedByRulesGen(t *testing.T) {
 			p.sub.hits, origHitsSig, pos2[0], origFirst)
 	}
 	customHits2 := p.loadCustomHits(p.rules)
-	if got := customHits2[ruleKey{typ: rules[customIdx].Type, payload: rules[customIdx].Payload}].HitCount; got != origCustomHit {
+	if got := customHits2[rules[customIdx].CustomID].HitCount; got != origCustomHit {
 		t.Fatalf("loadCustomHits rescanned without rulesGen change: got %d want %d", got, origCustomHit)
 	}
 
@@ -531,7 +531,7 @@ func TestHitsSigAndCustomHitsGatedByRulesGen(t *testing.T) {
 	if p.customHitsGen != 2 {
 		t.Fatalf("customHitsGen=%d want 2", p.customHitsGen)
 	}
-	if got := customHits3[ruleKey{typ: rules[customIdx].Type, payload: rules[customIdx].Payload}].HitCount; got != origCustomHit+555 {
+	if got := customHits3[rules[customIdx].CustomID].HitCount; got != origCustomHit+555 {
 		t.Fatalf("customHits not refreshed: got %d want %d", got, origCustomHit+555)
 	}
 }
@@ -859,9 +859,9 @@ func TestSubRowsHitAndDisabledFilters(t *testing.T) {
 	_, _ = p.subRows(p.rules)
 	if allocs := testing.AllocsPerRun(100, func() {
 		_, _ = p.subRows(p.rules)
-		_ = p.countDisabledSubRules(p.rules)
+		_ = p.countDisabledRules(p.rules)
 	}); allocs != 0 {
-		t.Fatalf("steady-state filtered subRows + countDisabledSubRules allocated %.1f times, want 0", allocs)
+		t.Fatalf("steady-state filtered subRows + countDisabledRules allocated %.1f times, want 0", allocs)
 	}
 }
 
@@ -987,13 +987,13 @@ func TestArgTestAndUpdateAllProviders(t *testing.T) {
 
 func TestJumpToRuleLocatesAndClearsFilters(t *testing.T) {
 	rules := []model.Rule{
-		{Index: 0, Type: "DOMAIN-SUFFIX", Payload: "openai.com", Proxy: "节点选择", Custom: true},
-		{Index: 1, Type: "DOMAIN-SUFFIX", Payload: "google.com", Proxy: "节点选择", HitCount: 0, Disabled: false},
-		{Index: 2, Type: "DOMAIN-SUFFIX", Payload: "github.com", Proxy: "节点选择", HitCount: 3, Disabled: true},
-		{Index: 3, Type: "MATCH", Payload: "", Proxy: "DIRECT", HitCount: 10},
+		{Index: 0, Type: "DomainSuffix", Payload: "openai.com", Proxy: "节点选择", Custom: true, CustomID: "c1"},
+		{Index: 1, Type: "DomainSuffix", Payload: "google.com", Proxy: "节点选择", HitCount: 0, Disabled: false},
+		{Index: 2, Type: "DomainSuffix", Payload: "github.com", Proxy: "节点选择", HitCount: 3, Disabled: true},
+		{Index: 3, Type: "Match", Payload: "", Proxy: "DIRECT", HitCount: 10},
 	}
 	custom := []model.CustomRule{
-		{ID: "c1", Type: "DOMAIN-SUFFIX", Payload: "openai.com", Target: "节点选择"},
+		{ID: "c1", Type: "DOMAIN-SUFFIX", Payload: "OpenAI.com", Target: "节点选择"},
 	}
 
 	selected := -1
@@ -1014,7 +1014,7 @@ func TestJumpToRuleLocatesAndClearsFilters(t *testing.T) {
 	rowIdx, ok := p.jumpToRuleIn(rules, custom, model.RuleMatch{
 		Host:      "www.google.com",
 		RuleIndex: 1,
-		Custom:    false,
+		Rule:      "DomainSuffix,google.com",
 		Policy:    "节点选择",
 	})
 	if !ok || rowIdx != 0 {
@@ -1037,7 +1037,7 @@ func TestJumpToRuleLocatesAndClearsFilters(t *testing.T) {
 	rowIdx, ok = p.jumpToRuleIn(rules, custom, model.RuleMatch{
 		Host:      "example.org",
 		RuleIndex: 3,
-		Custom:    false,
+		Rule:      "Match",
 		Policy:    "DIRECT",
 	})
 	if !ok || rowIdx != 1 || !p.onlyHit || p.selectedRow != 1 {
@@ -1052,7 +1052,9 @@ func TestJumpToRuleLocatesAndClearsFilters(t *testing.T) {
 	cIdx, ok := p.jumpToRuleIn(rules, custom, model.RuleMatch{
 		Host:      "api.openai.com",
 		RuleIndex: 0,
+		Rule:      "DomainSuffix,openai.com",
 		Custom:    true,
+		CustomID:  "c1",
 		Policy:    "节点选择",
 	})
 	if !ok || cIdx != 0 || p.filter != 0 || p.query != "" || !p.isCustomHighlighted("c1") {
@@ -1212,5 +1214,45 @@ func TestCustomRuleMoveUpDown(t *testing.T) {
 				t.Fatalf("after 上移: got [%s, %s], want [%s, %s]", afterUp[0].ID, afterUp[1].ID, firstID, secondID)
 			}
 		})
+	}
+}
+
+// typedAPI serves the rules as the core spells their types.
+type typedAPI struct {
+	*fake.Fake
+	rules []model.Rule
+}
+
+func (a *typedAPI) Rules() []model.Rule { return a.rules }
+
+// TestRuleTypeShownAndSearched: the core's rule types are shown as the
+// config spells them, on the desktop and the phone, and both spellings find
+// them.
+func TestRuleTypeShownAndSearched(t *testing.T) {
+	f := fake.NewInstant()
+	api := &typedAPI{Fake: f, rules: []model.Rule{
+		{Index: 0, Type: "GeoSite", Payload: "youtube", Proxy: "DIRECT", Size: -1},
+		{Index: 1, Type: "DomainSuffix", Payload: "example.org", Proxy: "DIRECT", Size: -1},
+	}}
+	for _, phone := range []bool{false, true} {
+		e, _ := testEnv(f)
+		e.API, e.Phone = api, phone
+		p := New(e)
+		tt := ui.NewTester(p.View, 1000, 800)
+		if phone {
+			tt = ui.NewTester(p.View, 360, 780)
+		}
+		for _, q := range []string{"geosite", "GeoSite", "DomainSuffix", "domain-suffix"} {
+			p.query = q
+			if pos, _ := p.subRows(p.loadRules()); len(pos) != 1 {
+				t.Errorf("search %q: %d rules, want 1", q, len(pos))
+			}
+		}
+		p.query = ""
+		tt.Frame()
+		texts := strings.Join(tt.Texts(), "\n")
+		if !strings.Contains(texts, "GEOSITE") || strings.Contains(texts, "GeoSite") {
+			t.Errorf("phone=%v: type shown as %q", phone, texts)
+		}
 	}
 }

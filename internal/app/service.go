@@ -59,6 +59,8 @@ type Service struct {
 	// write (persistSettings); taken before mu, never while mu is held.
 	settingsMu sync.Mutex
 
+	ruleMaps ruleMaps // rule positions of runtime.yaml and its backup (rulemap.go); guarded by opMu, nil until read
+
 	mu    sync.RWMutex
 	state state
 	em    *emitter
@@ -172,9 +174,14 @@ type state struct {
 	innerUp, innerDown             int64
 	innerClosedUp, innerClosedDown int64
 
+	// Every GET /rules takes the next rulesSeq; an answer to one numbered
+	// rulesFloor or lower is dropped (refreshRules).
+	rulesSeq, rulesFloor uint64
+
 	rules        []model.Rule
-	rulesAt      time.Time // when rules were fetched (refreshed on demand, rules.go)
-	rulesBusy    bool      // a refreshRules runs
+	rulesAt      time.Time     // when rules were fetched (refreshed on demand, rules.go)
+	rulesBusy    chan struct{} // an on-demand refresh runs; closed when it ends
+	ruleIDs      ruleIDs       // where the custom rules are in the config the core runs (rulemap.go)
 	custom       []model.CustomRule
 	manualNodes  []model.ManualNode
 	chains       []model.ProxyChain
@@ -859,7 +866,8 @@ func isLoopback(host string) bool {
 }
 
 // copyBundledGeo copies the bundled geodata files into the work dir when
-// they are missing, so the first start needs no download.
+// they are missing or cannot be used, under the names the core knows, so the
+// first start needs no download.
 func copyBundledGeo(src, dst string) {
 	entries, err := os.ReadDir(src)
 	if err != nil {
@@ -869,8 +877,12 @@ func copyBundledGeo(src, dst string) {
 		if e.IsDir() {
 			continue
 		}
-		target := filepath.Join(dst, e.Name())
-		if _, err := os.Stat(target); err == nil {
+		target := filepath.Join(dst, coreGeoName(e.Name()))
+		if usableGeo(target) {
+			continue
+		}
+		// Earlier versions copied the ASN database under the bundle's name.
+		if old := filepath.Join(dst, e.Name()); old != target && usableGeo(old) && os.Rename(old, target) == nil {
 			continue
 		}
 		in, err := os.Open(filepath.Join(src, e.Name()))
@@ -1080,7 +1092,7 @@ func (s *Service) Logs() []model.LogEntry {
 func (s *Service) Rules() []model.Rule {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.refreshRulesIfStaleLocked() // the fresh list arrives with TopicRules
+	s.refreshRulesIfStaleLocked() // the fresh list arrives with TopicRules / TopicRuleHits
 	return append([]model.Rule(nil), s.state.rules...)
 }
 

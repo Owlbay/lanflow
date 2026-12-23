@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"lanflow/internal/app"
-	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
@@ -14,21 +13,11 @@ import (
 // delay with plausible results, so the page can be worked on and tested
 // without a core.
 
-// fakeRegionOf is the country a sample node's name suggests.
-func fakeRegionOf(node string) string {
-	for prefix, cc := range map[string]string{"香港": "HK", "东京": "JP", "新加坡": "SG", "台湾": "TW", "美国": "US", "英国": "GB"} {
-		if strings.HasPrefix(node, prefix) {
-			return cc
-		}
-	}
-	return ""
-}
-
 // Probe returns the sample state (copied).
 func (f *Fake) Probe() model.ProbeState {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := model.ProbeState{IP: map[string]model.IPReport{}, Unlock: map[string]model.UnlockReport{}, Region: f.probe.Region}
+	out := model.ProbeState{IP: map[string]model.IPReport{}, Unlock: map[string]model.UnlockReport{}}
 	for k, v := range f.probe.IP {
 		v.Risk = append([]model.RiskInfo(nil), v.Risk...)
 		v.Sources = append([]string(nil), v.Sources...)
@@ -37,27 +26,6 @@ func (f *Fake) Probe() model.ProbeState {
 	for k, v := range f.probe.Unlock {
 		v.Results = append([]model.UnlockResult(nil), v.Results...)
 		out.Unlock[k] = v
-	}
-	out.Region.Nodes = append([]model.RegionNode(nil), f.probe.Region.Nodes...)
-	return out
-}
-
-// ProbeRegions groups the sample nodes by name.
-func (f *Fake) ProbeRegions() []model.ProbeRegion {
-	var out []model.ProbeRegion
-	idx := map[string]int{}
-	for _, n := range nodes {
-		cc := fakeRegionOf(n)
-		if cc == "" {
-			continue
-		}
-		i, ok := idx[cc]
-		if !ok {
-			i = len(out)
-			idx[cc] = i
-			out = append(out, model.ProbeRegion{Country: cc, Name: geo.CountryName(cc)})
-		}
-		out[i].Nodes = append(out[i].Nodes, n)
 	}
 	return out
 }
@@ -179,66 +147,6 @@ func (f *Fake) ProbeUnlock(target string) error {
 	f.wait()
 	f.mu.Lock()
 	f.probe.Unlock[target] = model.UnlockReport{Target: target, Results: results, Done: len(results), CheckedAt: time.Now()}
-	f.mu.Unlock()
-	f.emit(app.TopicProbe)
-	return nil
-}
-
-// ProbeRegion fills sample rows for every node of country.
-func (f *Fake) ProbeRegion(country string, withUnlock bool) error {
-	f.mu.Lock()
-	running := f.st.Core == model.CoreRunning
-	direct := f.st.Mode == model.ModeDirect
-	busy := f.probe.Region.Running
-	f.mu.Unlock()
-	if !running {
-		return i18n.Error("内核未启动。请先启动内核。")
-	}
-	if direct {
-		return i18n.Error("直连模式下流量不经过节点，没有出口可以检测。")
-	}
-	if busy {
-		return i18n.Error("地区探查正在进行中，请稍候。")
-	}
-	var names []string
-	for _, r := range f.ProbeRegions() {
-		if r.Country == country {
-			names = r.Nodes
-		}
-	}
-	if len(names) == 0 {
-		return i18n.Error("这个地区没有节点。")
-	}
-	rep := model.RegionReport{Country: country, Running: true, WithUnlock: withUnlock}
-	for _, n := range names {
-		rep.Nodes = append(rep.Nodes, model.RegionNode{Node: n, Testing: true})
-	}
-	f.mu.Lock()
-	f.probe.Region = rep
-	f.mu.Unlock()
-	f.emit(app.TopicProbe)
-	f.wait()
-	f.mu.Lock()
-	for i, n := range names {
-		x := exitOf(n)
-		row := model.RegionNode{Node: n, Delay: f.px.Proxies[n].Delay, Probed: x.Place != nil, Exit: x.Exit}
-		if x.Place != nil {
-			p := *x.Place
-			row.Exit.Place = &p
-			if withUnlock {
-				row.Unlock = fakeUnlock(p.Country)
-			}
-		} else {
-			row.Error = i18n.T("超时")
-		}
-		if row.Delay == 0 {
-			row.Delay = 95 + i*31
-		}
-		f.probe.Region.Nodes[i] = row
-		f.probe.Region.Done = i + 1
-	}
-	f.probe.Region.Running = false
-	f.probe.Region.CheckedAt = time.Now()
 	f.mu.Unlock()
 	f.emit(app.TopicProbe)
 	return nil

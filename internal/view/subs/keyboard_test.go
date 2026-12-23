@@ -1,0 +1,118 @@
+package subs
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"lanflow/internal/app/fake"
+	"lanflow/internal/model"
+	"lanflow/internal/view/env"
+)
+
+// TestDialogsAboveKeyboard: on a phone the import and edit dialogs stay
+// between the status bar and the keyboard, their buttons in full, however
+// much the dialog holds.
+func TestDialogsAboveKeyboard(t *testing.T) {
+	if !env.PhoneUI {
+		t.Skip("no phone interface in this build")
+	}
+	long := strings.Repeat("内核启动失败：无法启动系统 VPN。", 12)
+	for _, sc := range []struct {
+		name            string
+		w, h            int
+		top, keys, home float32
+	}{
+		{"iPhone", 402, 874, 62, 336, 34},
+		{"iPhone SE", 375, 667, 20, 260, 0},
+		{"Android", 360, 780, 24, 330, 24},
+	} {
+		for _, d := range []struct {
+			name, submit string
+			open         func(p *Page)
+		}{
+			{"import", "开始导入", func(p *Page) { p.imp = importDialog{open: true} }},
+			{"import advanced", "开始导入", func(p *Page) { p.imp = importDialog{open: true, advanced: true} }},
+			{"import failed", "开始导入", func(p *Page) {
+				p.imp = importDialog{open: true, advanced: true, phase: phaseError, err: long}
+			}},
+			{"aggregate patterns", "保存", func(p *Page) { p.openAggregate(nil); p.agg.dlg.auto = true }},
+			{"aggregate renames", "完成", func(p *Page) {
+				p.openAggregate(nil)
+				p.agg.dlg.batch, p.agg.dlg.renames = true, make([]model.RenameRule, 8)
+			}},
+			{"aggregate group", "保存", func(p *Page) { p.openAggregate(nil); p.agg.dlg.openGroup(p.agg.spec, -1) }},
+			{"edit", "保存", func(p *Page) { p.edit = editDialog{open: true, isURL: true, name: "A", url: "https://a", err: long} }},
+		} {
+			t.Run(fmt.Sprintf("%s/%s", sc.name, d.name), func(t *testing.T) {
+				e, _ := testEnv(fake.NewInstant())
+				e.Phone = true
+				p := New(e)
+				d.open(p)
+				tt := ui.NewTester(p.View, sc.w, sc.h)
+				check := func(bottom float32) {
+					t.Helper()
+					tt.SetInsets(sc.top, 0, bottom, 0)
+					for range 3 {
+						tt.Frame()
+					}
+					inside := func(what string, b ui.Rect) {
+						t.Helper()
+						if b.Y < sc.top || b.Y+b.H > float32(sc.h)-bottom {
+							t.Errorf("%s: %+v, outside %v–%v", what, b, sc.top, float32(sc.h)-bottom)
+						}
+					}
+					for _, a := range tt.AccessAll() {
+						if a.Role == ui.RoleDialog {
+							inside("dialog", a.Bounds)
+						}
+					}
+					for _, name := range []string{"取消", d.submit} {
+						b, ok := tt.AccessByRole(ui.RoleButton, name)
+						if !ok {
+							t.Fatalf("no button %s", name)
+						}
+						inside(name, b.Bounds)
+						if b.Bounds.H < env.TouchSize-0.5 {
+							t.Errorf("%s is %v high", name, b.Bounds.H)
+						}
+					}
+				}
+				check(sc.home)
+				check(sc.keys)
+			})
+		}
+	}
+}
+
+// TestDialogErrorShows: an error under the fields scrolls into sight when it
+// comes up, on a screen too low for the whole dialog.
+func TestDialogErrorShows(t *testing.T) {
+	if !env.PhoneUI {
+		t.Skip("no phone interface in this build")
+	}
+	e, _ := testEnv(fake.NewInstant())
+	e.Phone = true
+	p := New(e)
+	p.imp = importDialog{open: true, advanced: true, url: "example.com"}
+	tt := ui.NewTester(p.View, 375, 667)
+	tt.SetInsets(20, 0, 260, 0)
+	tt.Frame()
+	if err := tt.Click("开始导入"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		tt.Frame()
+	}
+	msg, ok := tt.Find(p.imp.err)
+	ok2 := false
+	var button ui.Rect
+	if a, found := tt.AccessByRole(ui.RoleButton, "开始导入"); found {
+		button, ok2 = a.Bounds, true
+	}
+	if p.imp.err == "" || !ok || !ok2 || msg.Y+msg.H > button.Y {
+		t.Fatalf("error %q at %+v (%v), the buttons at %+v", p.imp.err, msg, ok, button)
+	}
+}
