@@ -1,5 +1,5 @@
 # T27 公共层补漏
-指派：opus　　依赖：T09、T10、T11、T13、T14、T15、T16、T17、T18、T19、T22、T23
+指派：opus　　依赖：T09、T10、T11、T13、T14、T15、T16、T17、T18、T19、T20、T22、T23
 
 背景：前面各卡发现、但不在它们范围里的公共层小问题，集中在这里改。
 
@@ -24,9 +24,11 @@
 - 规则测试结果的英文读不通（「www.google.com Hits … Rule #7」）：这里的「命中」是动词，改用带语境的键，英文写 hit（`rules/testdialog.go`、`en_view_rules.go`）。
 - 安卓平板的「分应用代理」对话框不在 `sectionDialogs` 里：在 `settings/page.go` 的 `tabProxy` 分支调用 `p.appProxyDialog(c)`，从 `phone_android_ui.go` 的 `phoneAndroidAppProxy` 去掉。
 - 内核镜像测速失败的原因最宽 120，平板没有悬停，看不到全文：移动端把原因放到镜像名下面单独一行（`settings/mirror.go`）。
+- 当前出口不在统计数据里时，两个节点可能同色：`env/routecolor.go` 的颜色用完一轮再从头取时，先取图里没出现过的（补测试）。
+- 360 宽手机、统计页选「按上传排序」或「按最近活动排序」时，「进程」每行的数字掉到第三行靠左：换行时靠右，或放进路径那一行（`stats/list.go`）。
 
 范围：
-- 改：`internal/view/settings/phone_android_ui.go`、`mirror.go`；`internal/view/shell_toast.go`；`internal/view/rules/testdialog.go`、`internal/i18n/en_view_rules.go`；`internal/view/capture/phone.go`；`internal/view/subs/aggregate_left.go`、`aggregate_right.go`；`internal/view/netpage/sites.go`、`phone.go`；`internal/view/env/tun.go`、`internal/view/host.go`、`internal/view/settings/proxy_tun.go`、`internal/view/settings/page.go`、`internal/view/overview/tiles.go`、`internal/view/overview/page.go`（只改 TUN 进行中状态）；`internal/view/conns/page.go`；`internal/view/env/controls*.go`、`dialog.go`、`sheet.go`、`menu.go`、`phone.go`；`internal/view/subs/page.go`、`phone.go`；`internal/view/proxies/page.go`、`phone.go`、`group.go`、`locate.go`；`internal/view/palette.go`、`shell_sidebar.go`、`shell_phone.go`；`internal/view/logs/clear.go`；以上对应的测试，以及为缩短 `-race` 时间要动的 `internal/view/*_test.go`
+- 改：`internal/view/env/routecolor.go`、`internal/view/stats/list.go`；`internal/view/settings/phone_android_ui.go`、`mirror.go`；`internal/view/shell_toast.go`；`internal/view/rules/testdialog.go`、`internal/i18n/en_view_rules.go`；`internal/view/capture/phone.go`；`internal/view/subs/aggregate_left.go`、`aggregate_right.go`；`internal/view/netpage/sites.go`、`phone.go`；`internal/view/env/tun.go`、`internal/view/host.go`、`internal/view/settings/proxy_tun.go`、`internal/view/settings/page.go`、`internal/view/overview/tiles.go`、`internal/view/overview/page.go`（只改 TUN 进行中状态）；`internal/view/conns/page.go`；`internal/view/env/controls*.go`、`dialog.go`、`sheet.go`、`menu.go`、`phone.go`；`internal/view/subs/page.go`、`phone.go`；`internal/view/proxies/page.go`、`phone.go`、`group.go`、`locate.go`；`internal/view/palette.go`、`shell_sidebar.go`、`shell_phone.go`；`internal/view/logs/clear.go`；以上对应的测试，以及为缩短 `-race` 时间要动的 `internal/view/*_test.go`
 - 不许碰：`internal/app`；其余页面
 
 完成标准（另见 [spec.md](../spec.md) §12）：
