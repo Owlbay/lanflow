@@ -74,37 +74,6 @@ func PhoneCard(c *ui.Context) ui.Element {
 	return col.Radius(PhoneRadius)
 }
 
-// MaterialPhoneTheme adapts the Material 3 theme palette for Android light
-// and dark appearances, keeping card surfaces and contrast distinct in both.
-func MaterialPhoneTheme(base *ui.Theme) *ui.Theme {
-	if base == nil {
-		base = ui.LightTheme()
-	}
-	u := *base
-	if u.Dark {
-		u.Background = ui.Hex("#111318")
-		u.Surface = ui.Hex("#1c1f26")
-		u.SurfaceHover = ui.Hex("#262a34")
-		u.SurfacePressed = ui.Hex("#303542")
-		u.Border = ui.Hex("#2e3340")
-		u.Text = ui.Hex("#f1f5f9")
-		u.TextMuted = ui.Hex("#94a3b8")
-		lum := (int(u.Accent.R)*299 + int(u.Accent.G)*587 + int(u.Accent.B)*114) / 1000
-		if lum < 135 {
-			u = *u.WithAccent(u.Accent.Mix(ui.RGB(255, 255, 255), 0.35))
-		}
-	} else {
-		u.Background = ui.Hex("#f4f6fa")
-		u.Surface = ui.Hex("#ffffff")
-		u.SurfaceHover = ui.Hex("#eef2f7")
-		u.SurfacePressed = ui.Hex("#e2e8f0")
-		u.Border = ui.Hex("#e2e6ef")
-		u.Text = ui.Hex("#111827")
-		u.TextMuted = ui.Hex("#64748b")
-	}
-	return &u
-}
-
 // MaterialChip draws a compact rounded tonal badge used on Android Material 3 views.
 func MaterialChip(c *ui.Context, text string, col ui.Color) ui.Element {
 	t := c.Theme()

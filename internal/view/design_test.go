@@ -9,17 +9,18 @@ import (
 	"testing"
 )
 
-// The scales of DESIGN.md: a desktop page's font sizes, corner
-// radii, gaps and paddings take only these values, so that the pages stay
-// of one family. A value outside them fails TestDesignScales; a line that
-// truly needs another says why in a "design-ok:" comment.
+// The scales the packages not yet moved to env's tokens and controls keep
+// to: the former ones and those of DESIGN.md. A package with a design_test.go
+// of its own is checked there, by envtest.CheckDesign, and no longer here. A
+// value outside the scales fails TestDesignScales; a line that truly needs
+// another says why in a "design-ok:" comment.
 var (
-	fontScale   = scale(10, 11, 12, 13, 15, 17, 20, 22)
-	radiusScale = scale(2, 4, 6, 8, 10, 12, 999)
-	gapScale    = scale(0, 1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 32)
-	padScale    = scale(0, 1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64)
-	weightScale = scale(500, 600)
-	borderScale = scale(0, 1, 1.5)
+	fontScale   = scale(10, 11, 12, 13, 14, 15, 17, 20, 22, 24, 26, 28, 30, 32)
+	radiusScale = scale(2, 4, 6, 8, 9, 10, 12, 14, 16, 18, 20, 22, 24, 30, 34, 999)
+	gapScale    = scale(0, 1, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32)
+	padScale    = scale(0, 1, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32, 40, 48, 64)
+	weightScale = scale(400, 500, 600, 700)
+	borderScale = scale(0, 1, 1.5, 2, 3)
 )
 
 func scale(vs ...float64) map[float64]bool {
@@ -40,13 +41,21 @@ var (
 	reColor  = regexp.MustCompile(`ui\.(?:RGB|RGBA|Hex)\(`)
 )
 
-// designScoped reports whether DESIGN.md's scales hold for path: the
-// desktop pages. The phone's pages follow docs/phone-ui.md (Material 3 and
-// iOS sizes), and the tray icon art is drawn, not laid out.
+// designScoped reports whether the scales hold for path: the desktop's
+// files. The phone's follow docs/phone-ui.md until their package is moved,
+// the tray icon art is drawn, not laid out, and env/tokens.go is where the
+// numbers belong.
 func designScoped(path string) bool {
-	base := filepath.Base(path)
-	return strings.HasSuffix(base, ".go") && !strings.HasSuffix(base, "_test.go") &&
-		!strings.Contains(base, "phone") && !strings.Contains(filepath.ToSlash(path), "/trayart/")
+	base, dir := filepath.Base(path), filepath.Dir(path)
+	if !strings.HasSuffix(base, ".go") || strings.HasSuffix(base, "_test.go") || strings.Contains(base, "phone") ||
+		filepath.ToSlash(path) == "env/tokens.go" || filepath.Base(dir) == "trayart" {
+		return false
+	}
+	if dir == "." {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(dir, "design_test.go"))
+	return err != nil
 }
 
 func TestDesignScales(t *testing.T) {
@@ -81,7 +90,7 @@ func TestDesignScales(t *testing.T) {
 			check(reWeight, weightScale, "font weight")
 			check(reBorder, borderScale, "border width")
 			if reColor.MatchString(line) {
-				bad = append(bad, at+": a fixed color (use the theme's, or env.RouteColors)")
+				bad = append(bad, at+": a fixed color (use env.Tokens)")
 			}
 		}
 		return nil
@@ -90,6 +99,6 @@ func TestDesignScales(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(bad) > 0 {
-		t.Errorf("off the scales of DESIGN.md (or say why in a design-ok: comment):\n%s", strings.Join(bad, "\n"))
+		t.Errorf("off the scales (or say why in a design-ok: comment):\n%s", strings.Join(bad, "\n"))
 	}
 }

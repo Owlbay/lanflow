@@ -38,7 +38,7 @@ func TestBuildRoutePaletteColorsAndCap(t *testing.T) {
 	if pal.entries[0].key != "Node-1" || pal.entries[0].color != theme.Accent {
 		t.Fatalf("entry 0 = %+v, want Node-1 with Accent", pal.entries[0])
 	}
-	for i := 1; i < maxNamedProxyRoutes; i++ {
+	for i := 1; i < env.MaxNamedRoutes; i++ {
 		wantCol := env.RouteColors[i-1]
 		if pal.entries[i].color != wantCol {
 			t.Fatalf("entry %d color = %+v, want %+v", i, pal.entries[i].color, wantCol)
@@ -47,7 +47,7 @@ func TestBuildRoutePaletteColorsAndCap(t *testing.T) {
 	if !pal.entries[5].isOther || pal.entries[5].down != 400+300 {
 		t.Fatalf("entry 5 (folded tail) = %+v", pal.entries[5])
 	}
-	if pal.entries[6].key != "DIRECT" || pal.entries[6].color != theme.Success {
+	if pal.entries[6].key != "DIRECT" || pal.entries[6].color != ui.Hex("#B4B4BD") {
 		t.Fatalf("DIRECT entry = %+v", pal.entries[6])
 	}
 	if pal.entries[7].key != "REJECT" || pal.entries[7].color != theme.Danger {

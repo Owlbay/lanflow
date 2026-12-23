@@ -187,6 +187,7 @@ func (tr *tray) invalidatePanel() {
 
 // View builds the tray popover panel UI.
 func (p *trayPanel) View(c *ui.Context) {
+	env.ApplyTheme(c, env.FormDesktop)
 	t := c.Theme()
 	api := p.h.hostAPI()
 	st := api.Status()

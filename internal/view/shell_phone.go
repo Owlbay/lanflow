@@ -236,20 +236,6 @@ func (s *Shell) phoneNavigate(p env.Page) {
 // phoneView draws the window on a phone.
 func (s *Shell) phoneView(c *ui.Context) {
 	s.drain(c)
-	if env.Material() {
-		t := env.MaterialPhoneTheme(c.Theme())
-		// The strips under the system's bars are the root's, outside what
-		// is themed below: the page's color reaches the screen's edges.
-		c.Root().Background(t.Background)
-		ui.Themed(c, t).Fill().Children(func() {
-			s.phoneViewBody(c)
-		})
-		return
-	}
-	s.phoneViewBody(c)
-}
-
-func (s *Shell) phoneViewBody(c *ui.Context) {
 	t := c.Theme()
 	st := s.api.Status()
 	s.sidebarState()

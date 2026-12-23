@@ -846,15 +846,11 @@ func ApplyOpenAtLogin(open bool) {
 // View draws the whole window.
 func (s *Shell) View(c *ui.Context) {
 	if env.PhoneUI && s.opts.Phone {
+		env.ApplyTheme(c, env.FormPhone)
 		s.phoneView(c)
 		return
 	}
-	if th := *c.Theme(); !th.Dark {
-		// Small secondary text on a group's surface: 4.4:1 as the theme
-		// has it, 4.8:1 so.
-		th.TextMuted = th.TextMuted.Mix(th.Text, 0.08)
-		c.SetTheme(&th)
-	}
+	env.ApplyTheme(c, env.FormDesktop)
 	t := c.Theme()
 	s.drain(c)
 	st := s.api.Status()

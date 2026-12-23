@@ -1692,15 +1692,6 @@ func TestAndroidPhoneNoOverflowAndDayNight(t *testing.T) {
 	mobile.SetLook(mobile.Material)
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
 
-	lightTheme := env.MaterialPhoneTheme(ui.LightTheme())
-	darkTheme := env.MaterialPhoneTheme(ui.DarkTheme())
-	if lightTheme.Dark || !darkTheme.Dark {
-		t.Fatalf("unexpected dark flags: light=%v dark=%v", lightTheme.Dark, darkTheme.Dark)
-	}
-	if lightTheme.Background == darkTheme.Background || lightTheme.Surface == darkTheme.Surface {
-		t.Fatalf("day/night Material themes do not differ: light=%+v dark=%+v", lightTheme, darkTheme)
-	}
-
 	const width = 360
 	api := fake.NewInstant()
 	sa := &statusAPI{Fake: api}

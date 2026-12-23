@@ -12,25 +12,20 @@ import (
 	"lanflow/internal/view/env"
 )
 
-const maxNamedProxyRoutes = 5 // #1 uses t.Accent, #2..#5 use env.RouteColors
-
 type routeEntry struct {
-	key        string
-	label      string
-	color      ui.Color
-	up         int64
-	down       int64
-	req        int64
-	seriesVal  int64
-	bucketVal  int64
-	isSpecial  bool
-	isOther    bool
+	key       string
+	label     string
+	color     ui.Color
+	up        int64
+	down      int64
+	req       int64
+	seriesVal int64
+	isOther   bool
 }
 
 type routePalette struct {
-	entries  []routeEntry
-	byKey    map[string]int
-	otherIdx int
+	env.RoutePalette
+	entries []routeEntry
 }
 
 type routeSegment struct {
@@ -47,137 +42,16 @@ func (pal *routePalette) hasRoutes() bool {
 	return len(pal.entries) > 0
 }
 
-func canonicalRouteKey(raw string) (key, label string, special bool) {
-	switch raw {
-	case "DIRECT":
-		return "DIRECT", "DIRECT", true
-	case "REJECT", "REJECT-DROP":
-		return "REJECT", "REJECT", true
-	case "", model.StatsOtherKey:
-		return model.StatsOtherKey, i18n.T("其他节点"), true
-	default:
-		return raw, raw, false
-	}
-}
-
-func routeMetricVal(r model.StatsRouteTraffic, byReq bool) int64 {
-	if byReq {
-		return r.Requests
-	}
-	return r.Upload + r.Download
-}
-
+// buildRoutePalette is env.NewRoutePalette for the page.
 func buildRoutePalette(st model.TrafficStats, activeDim model.StatsDimension, t *ui.Theme, byReq bool) routePalette {
-	acc := map[string]*routeEntry{}
-	ensure := func(raw string) *routeEntry {
-		key, label, special := canonicalRouteKey(raw)
-		if e, ok := acc[key]; ok {
-			return e
-		}
-		e := &routeEntry{
-			key:       key,
-			label:     label,
-			isSpecial: special,
-			isOther:   key == model.StatsOtherKey,
-		}
-		acc[key] = e
-		return e
+	pal := routePalette{RoutePalette: env.NewRoutePalette(t, st, activeDim, byReq, nil)}
+	for _, e := range pal.Entries {
+		pal.entries = append(pal.entries, routeEntry{
+			key: e.Key, label: e.Label, color: e.Color, up: e.Upload, down: e.Download, req: e.Reqs,
+			seriesVal: e.Series, isOther: e.Other,
+		})
 	}
-
-	for _, pt := range st.Series {
-		for _, r := range pt.Routes {
-			e := ensure(r.Route)
-			e.up += r.Upload
-			e.down += r.Download
-			e.req += r.Requests
-			e.seriesVal += routeMetricVal(r, byReq)
-		}
-	}
-	for _, b := range st.Buckets[activeDim] {
-		for _, r := range b.Routes {
-			e := ensure(r.Route)
-			e.bucketVal += routeMetricVal(r, byReq)
-		}
-	}
-
-	if len(acc) == 0 {
-		return routePalette{otherIdx: -1}
-	}
-
-	var proxies []*routeEntry
-	var other, direct, reject *routeEntry
-	for _, e := range acc {
-		switch e.key {
-		case model.StatsOtherKey:
-			other = e
-		case "DIRECT":
-			direct = e
-		case "REJECT":
-			reject = e
-		default:
-			proxies = append(proxies, e)
-		}
-	}
-
-	sort.Slice(proxies, func(i, j int) bool {
-		a, b := proxies[i], proxies[j]
-		if a.seriesVal != b.seriesVal {
-			return a.seriesVal > b.seriesVal
-		}
-		if a.bucketVal != b.bucketVal {
-			return a.bucketVal > b.bucketVal
-		}
-		return a.key < b.key
-	})
-
-	if len(proxies) > maxNamedProxyRoutes {
-		if other == nil {
-			other = &routeEntry{
-				key:       model.StatsOtherKey,
-				label:     i18n.T("其他节点"),
-				isSpecial: true,
-				isOther:   true,
-			}
-		}
-		for _, e := range proxies[maxNamedProxyRoutes:] {
-			other.up += e.up
-			other.down += e.down
-			other.req += e.req
-			other.seriesVal += e.seriesVal
-			other.bucketVal += e.bucketVal
-		}
-		proxies = proxies[:maxNamedProxyRoutes]
-	}
-
-	entries := make([]routeEntry, 0, len(proxies)+3)
-	for i, e := range proxies {
-		if i == 0 {
-			e.color = t.Accent
-		} else {
-			e.color = env.RouteColors[(i-1)%len(env.RouteColors)]
-		}
-		entries = append(entries, *e)
-	}
-	otherIdx := -1
-	if other != nil {
-		other.color = t.TextMuted.Alpha(0.55)
-		otherIdx = len(entries)
-		entries = append(entries, *other)
-	}
-	if direct != nil {
-		direct.color = t.Success
-		entries = append(entries, *direct)
-	}
-	if reject != nil {
-		reject.color = t.Danger
-		entries = append(entries, *reject)
-	}
-
-	byKey := make(map[string]int, len(entries))
-	for i, e := range entries {
-		byKey[e.key] = i
-	}
-	return routePalette{entries: entries, byKey: byKey, otherIdx: otherIdx}
+	return pal
 }
 
 func (pal *routePalette) segments(routes []model.StatsRouteTraffic, total int64, valOf func(model.StatsRouteTraffic) int64, t *ui.Theme) []routeSegment {
@@ -196,12 +70,7 @@ func (pal *routePalette) segments(routes []model.StatsRouteTraffic, total int64,
 			continue
 		}
 		segSum += v
-		key, _, _ := canonicalRouteKey(r.Route)
-		idx, ok := pal.byKey[key]
-		if !ok {
-			idx = pal.otherIdx
-		}
-		if idx >= 0 {
+		if idx := pal.Slot(r.Route); idx >= 0 {
 			slots[idx].val += v
 			slots[idx].up += r.Upload
 			slots[idx].down += r.Download
@@ -209,7 +78,7 @@ func (pal *routePalette) segments(routes []model.StatsRouteTraffic, total int64,
 		} else {
 			extraOther.key = model.StatsOtherKey
 			extraOther.label = i18n.T("其他节点")
-			extraOther.color = t.TextMuted.Alpha(0.55)
+			extraOther.color = env.RouteOther(t)
 			extraOther.val += v
 			extraOther.up += r.Upload
 			extraOther.down += r.Download
@@ -232,7 +101,7 @@ func (pal *routePalette) segments(routes []model.StatsRouteTraffic, total int64,
 		out = append(out, routeSegment{
 			key:   model.StatsOtherKey,
 			label: i18n.T("其他"),
-			color: t.TextMuted.Alpha(0.55),
+			color: env.RouteOther(t),
 			val:   total - segSum,
 		})
 	}
