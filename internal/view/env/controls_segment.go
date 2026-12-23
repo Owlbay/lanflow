@@ -1,7 +1,7 @@
 package env
 
 import (
-	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -20,6 +20,8 @@ type segmentMotion struct {
 	// room is what the segments had to share in the frame painted last, if
 	// that is less than their texts take; else 0.
 	room float32
+	// scroll is where one stands that scrolls for want of room.
+	scroll ui.ScrollState
 }
 
 type span struct{ x, w float32 }
@@ -30,27 +32,47 @@ func (m *segmentMotion) mid(v float32) span {
 
 // segmentWidths returns the least width of each item's segment, as wide as its
 // text needs, and what they need together. In a room less than that (0 is
-// enough) the longest are cut to one width.
-func segmentWidths(c *ui.Context, items []string, room float32) (least []float32, need float32) {
+// enough) the longest are cut to one width, though enlarged ones, which wrap
+// there, never to less than their longest word: ok is false where that is
+// more than the room.
+func segmentWidths(c *ui.Context, items []string, room float32) (least []float32, need float32, ok bool) {
 	size, weight := TextStyle(c, TextSegment)
-	for _, item := range items {
-		w, _ := c.MeasureText(0, ui.Span{Text: item, Size: size, Weight: weight})
-		least = append(least, w+2*segmentPad)
-		need += w + 2*segmentPad
+	width := func(s string) float32 {
+		w, _ := c.MeasureText(0, ui.Span{Text: s, Size: size, Weight: weight})
+		return w + 2*segmentPad
 	}
-	if room == 0 {
-		return least, need
-	}
-	for i, w := range slices.Sorted(slices.Values(least)) {
-		if share := room / float32(len(items)-i); w > share {
-			for j := range least {
-				least[j] = min(least[j], share)
+	words, wordsNeed := make([]float32, len(items)), float32(0)
+	for i, item := range items {
+		w := width(item)
+		least = append(least, w)
+		need += w
+		if TextScale(c) > 1 {
+			for _, word := range strings.Fields(item) {
+				words[i] = max(words[i], width(word))
 			}
-			break
+			wordsNeed += words[i]
 		}
-		room -= w
 	}
-	return least, need
+	if room == 0 || wordsNeed > room {
+		return least, need, room == 0
+	}
+	// The widest that all of them have room at.
+	share, over := float32(0), room
+	for range 20 {
+		mid, sum := (share+over)/2, float32(0)
+		for i, w := range least {
+			sum += max(words[i], min(w, mid))
+		}
+		if sum > room {
+			over = mid
+		} else {
+			share = mid
+		}
+	}
+	for i, w := range least {
+		least[i] = max(words[i], min(w, share))
+	}
+	return least, need, true
 }
 
 // Segment is a segmented control showing items, of which sel is chosen: a
@@ -58,12 +80,27 @@ func segmentWidths(c *ui.Context, items []string, room float32) (least []float32
 // with the arrows; the slider goes once the next build's sel says so. Name
 // it with Label. It is as wide as its items, or as FillWidth says, which
 // they then share equally, but for one whose text needs more. Where there is
-// no room for all their texts, the longest are cut, or wrap if enlarged.
+// no room for all their texts, the longest are cut; enlarged, they wrap, and
+// where even their words have no room, it scrolls sideways as a SegmentStrip.
 func Segment(c *ui.Context, items []string, sel int, onPick func(int)) ui.Element {
+	return segments(c, items, sel, onPick, nil)
+}
+
+// SegmentStrip is a Segment as wide as what it is in that cuts and wraps
+// nothing: it scrolls sideways where its items do not fit. A newly chosen one
+// (or any, once the width changes) is scrolled into view; the finger may
+// scroll it away afterwards. A side with more to scroll to fades into the
+// track under a small chevron. Changed reports a new choice in *i.
+func SegmentStrip(c *ui.Context, key string, i *int, scroll *ui.ScrollState, labels ...string) ui.Element {
+	return segments(c.Key("segstrip:"+key), labels, *i, func(n int) { *i = n }, scroll).FillWidth()
+}
+
+// segments is Segment, or, with a scroll, SegmentStrip.
+func segments(c *ui.Context, items []string, sel int, onPick func(int), scroll *ui.ScrollState) ui.Element {
 	k, s := Tokens(c), Sizes(c)
 	picked := sel
 	parts := ui.SegmentedBase(c, &picked, len(items))
-	track := parts.Track.Radius(RadiusFull).Background(k.Track).PaddingX(segmentInset).AlignItems(ui.Stretch).
+	track := parts.Track.Radius(RadiusFull).Background(k.Track).AlignItems(ui.Stretch).
 		Shrink(1).MinWidth(0).MaxWidthPercent(100)
 	if k.OutlineWidth > 0 {
 		track.Border(k.OutlineWidth, k.Outline)
@@ -76,9 +113,18 @@ func Segment(c *ui.Context, items []string, sel int, onPick func(int)) ui.Elemen
 			m.way.set(c)
 		}
 	}
-	least, need := segmentWidths(c, items, m.room)
+	room := m.room
+	if scroll != nil {
+		room = 0 // each as wide as it needs
+	}
+	least, need, fits := segmentWidths(c, items, room)
+	strip := scroll != nil || !fits
+	if scroll == nil {
+		scroll = &m.scroll
+	}
+
 	var chosen ui.Element
-	track.Children(func() {
+	build := func() {
 		for i, item := range items {
 			seg := parts.Segment(i).MinHeight(s.Control).Padding(4, segmentPad).Grow(1).Shrink(1).MinWidth(least[i]).
 				Radius(RadiusFull).FocusRingOffset(-segmentInset).Cursor(ui.CursorPointer)
@@ -87,19 +133,15 @@ func Segment(c *ui.Context, items []string, sel int, onPick func(int)) ui.Elemen
 				chosen, fg = seg, k.Text
 			}
 			seg.Children(func() {
-				OneLine(c, Text(c, TextSegment, item)).Shrink(1).MinWidth(0).TextAlign(ui.Center).TextColor(fg)
+				text := Text(c, TextSegment, item)
+				if strip {
+					text.SingleLine()
+				}
+				OneLine(c, text).Shrink(1).MinWidth(0).TextAlign(ui.Center).TextColor(fg)
 			})
 		}
-	})
-	track.Draw(func(p *ui.Painter, r ui.Rect) {
-		room := max(r.W-2*segmentInset, 1)
-		if room > need-0.5 {
-			room = 0
-		}
-		if room != m.room {
-			m.room = room
-			c.Invalidate() // fit the segments to it
-		}
+	}
+	slider := func(p *ui.Painter, r ui.Rect) {
 		if sel < 0 || sel >= len(items) {
 			return
 		}
@@ -121,6 +163,39 @@ func Segment(c *ui.Context, items []string, sel int, onPick func(int)) ui.Elemen
 		if k.OutlineWidth > 0 {
 			p.Stroke(thumb, k.Outline, thumb.H/2, k.OutlineWidth)
 		}
+	}
+	if strip {
+		track.Children(func() {
+			view := ui.ScrollHorizontal(c.Key("scroll")).Scrollbars(false).Grow(1).MinWidth(0).Radius(RadiusFull)
+			left, right := fadeStrip(c, view, scroll)
+			HorizontalWheel(view, scroll).Children(func() {
+				ui.Row(c).Shrink(0).MinWidthPercent(100).PaddingX(segmentInset).AlignItems(ui.Stretch).Children(build).Draw(slider)
+			})
+			if chosen.Valid() {
+				revealSegment(c, view, chosen, sel, scroll)
+			}
+			if left {
+				stripArrow(c, "left", chevronLeft).Left(stripArrowSide)
+			}
+			if right {
+				stripArrow(c, "right", chevronRight).Right(stripArrowSide)
+			}
+		})
+	} else {
+		track.PaddingX(segmentInset).Children(build)
+	}
+	track.Draw(func(p *ui.Painter, r ui.Rect) {
+		room := max(r.W-2*segmentInset, 1)
+		if room > need-0.5 {
+			room = 0
+		}
+		if room != m.room {
+			m.room = room
+			c.Invalidate() // fit the segments to it
+		}
+		if !strip {
+			slider(p, r)
+		}
 	})
 	if track.Changed() && picked != sel {
 		Haptic(HapticSelect)
@@ -129,4 +204,91 @@ func Segment(c *ui.Context, items []string, sel int, onPick func(int)) ui.Elemen
 		}
 	}
 	return track
+}
+
+// stripFade is how wide a strip's fading edge is, the chevron's room
+// included; stripArrowSize is the chevron's, stripArrowSide in from the
+// track's end, and no label shows through it.
+const (
+	stripFade      = 36
+	stripArrowSize = 12
+	stripArrowSide = 4
+)
+
+var (
+	chevronLeft  = dialogSVG(`<path d="M10 3.5L5.5 8 10 12.5"/>`)
+	chevronRight = dialogSVG(`<path d="M6 3.5L10.5 8 6 12.5"/>`)
+)
+
+// fadeStrip fades a side of a strip that has more to scroll to, and reports
+// which sides do. A mask on the content shows the track's own color through,
+// and leaves the taps alone. It hides the chevron's room and fades in from there.
+func fadeStrip(c *ui.Context, view ui.Element, scroll *ui.ScrollState) (left, right bool) {
+	w := view.LayoutBounds().W
+	left, right = scroll.X > 0.5, scroll.X < scroll.MaxX-0.5
+	if w <= 0 || !left && !right {
+		return false, false
+	}
+	full := Tokens(c).Text // any opaque color
+	from, to := full, full
+	if left {
+		from = ui.Transparent
+	}
+	if right {
+		to = ui.Transparent
+	}
+	f := min(stripFade/w, 0.5)
+	a := min((stripArrowSide+stripArrowSize)/w, f)
+	view.MaskLinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+		{Color: from, At: 0}, {Color: from, At: a}, {Color: full, At: f},
+		{Color: full, At: 1 - f}, {Color: to, At: 1 - a}, {Color: to, At: 1},
+	}})
+	return left, right
+}
+
+// stripArrow is the chevron over a fading edge, for where the fade covers
+// only the space around a label and would not show. It takes no taps, which
+// reach the segment under it, and screen readers skip it. The caller puts it
+// at a side of the track.
+func stripArrow(c *ui.Context, key string, icon *ui.SVG) ui.Element {
+	a := ui.Row(c.Key(key)).Absolute().Top(0).Bottom(0).AlignItems(ui.Center).
+		IgnoreInput(true).AccessHidden(true).TextColor(Tokens(c).Muted)
+	a.Children(func() { ui.Icon(c, icon).Size(stripArrowSize, stripArrowSize).Shrink(0) })
+	return a
+}
+
+// revealSegment scrolls a strip sideways to show its chosen segment clear of
+// the fading edges, once for each choice and each width of the strip.
+// ScrollIntoView would also scroll the page around the strip. It reads the
+// previous frame's boxes, so it waits for a frame that drew the segment as
+// chosen.
+func revealSegment(c *ui.Context, view, seg ui.Element, n int, scroll *ui.ScrollState) {
+	type shown struct {
+		n     int
+		w     float32
+		drawn bool
+	}
+	last := ui.Local(view, "shown", func() shown { return shown{n: -1} })
+	v, r := view.LayoutBounds(), seg.LayoutBounds()
+	if last.n == n && last.w == v.W && last.drawn {
+		return
+	}
+	if last.n != n || last.w != v.W {
+		*last = shown{n: n, w: v.W}
+		c.AnimationFrame()
+		return
+	}
+	if v.W == 0 || r.W == 0 {
+		c.AnimationFrame()
+		return
+	}
+	last.drawn = true
+	// The container keeps X within the content, where an end has no fade.
+	if d := r.X + r.W - (v.X + v.W - stripFade); d > 0 {
+		scroll.X += d
+		c.AnimationFrame()
+	} else if d := v.X + stripFade - r.X; d > 0 && scroll.X > 0 {
+		scroll.X = max(0, scroll.X-d)
+		c.AnimationFrame()
+	}
 }

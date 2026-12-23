@@ -47,7 +47,8 @@ func touchable(t *testing.T, tt *ui.Tester, where string) {
 			fields = append(fields, a)
 			continue
 		}
-		if a.Bounds.H < env.TouchSize-0.5 || a.Bounds.W < env.TouchSize-0.5 {
+		partly := a.Role == ui.RoleRadio && inStrip(a.Name) // scrolled out
+		if a.Bounds.H < env.TouchSize-0.5 || a.Bounds.W < env.TouchSize-0.5 && !partly {
 			t.Errorf("%s: %v %q is %+v", where, a.Role, a.Name, a.Bounds)
 		}
 	}

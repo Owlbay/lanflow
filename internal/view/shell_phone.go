@@ -221,18 +221,26 @@ func (s *Shell) phoneTopBar(c *ui.Context) {
 		if pushed {
 			s.phoneBackButton(c)
 		}
-		ui.Row(c).Grow(1).Basis(0).MinWidth(0).MinHeight(z.Control).AlignItems(ui.Center).Clip().Children(func() {
-			title := s.phoneTitle()
-			var tx ui.Element
-			switch {
-			case scrolled >= env.LargeTitleHeight:
-				tx = env.Text(c, env.TextSection, title)
-			case pushed:
-				tx = env.Text(c, env.TextTitle, title).FontSize(phonePushedTitle*env.TextScale(c)).Translate(0, -scrolled)
-			default:
-				tx = env.Text(c, env.TextTitle, title).Translate(0, -scrolled)
+		box := ui.Row(c.Key("title")).Grow(1).Basis(0).MinWidth(0).MinHeight(z.Control).AlignItems(ui.Center).Clip()
+		room := ui.Local(box, "room", func() float32 { w, _ := c.Size(); return w - 2*z.PagePad })
+		box.Draw(func(_ *ui.Painter, r ui.Rect) {
+			if r.W != *room { // beside this page's actions
+				*room = r.W
+				c.Invalidate()
 			}
-			env.OneLine(c, tx).Shrink(1).MinWidth(0).Role(ui.RoleHeading).Level(1)
+		})
+		box.Children(func() {
+			level := env.TextTitle
+			if scrolled >= env.LargeTitleHeight {
+				level, scrolled = env.TextSection, 0
+			}
+			size, weight := env.TextStyle(c, level)
+			if pushed && level == env.TextTitle {
+				size = phonePushedTitle * env.TextScale(c)
+			}
+			title := s.phoneTitle()
+			env.Text(c, level, title).FontSize(fitLine(c, title, size, weight, *room)).SingleLine().Translate(0, -scrolled).
+				Shrink(1).MinWidth(0).Role(ui.RoleHeading).Level(1)
 		})
 		var page any // what shows has the bar's actions
 		if !s.phoneHub {
@@ -257,6 +265,21 @@ func (s *Shell) phoneTopBar(c *ui.Context) {
 			}
 		}
 	})
+}
+
+// fitLine is the size at which text, asked for at size, is one line room wide:
+// smaller where the system enlarges text, though never under the usual size.
+func fitLine(c *ui.Context, text string, size float32, weight int, room float32) float32 {
+	usual := size / env.TextScale(c)
+	// Again, as the letters of a smaller font are not narrower in proportion.
+	for range 3 {
+		w, _ := c.MeasureText(0, ui.Span{Text: text, Size: size, Weight: weight})
+		if w <= room || size <= usual {
+			break
+		}
+		size = max(usual, size*(room-0.5)/w)
+	}
+	return size
 }
 
 // phoneBackButton is the top bar's back button.
@@ -338,10 +361,11 @@ func (s *Shell) phoneBottomBar(c *ui.Context) {
 		return
 	}
 	k := env.Tokens(c)
-	_, _, bottom, _ := c.SafeArea()
+	_, right, bottom, left := c.SafeArea()
 	bar := ui.Row(c.Key("phone:tabs")).Background(k.Card).AlignItems(ui.Center).Role(ui.RoleTabList).Label(i18n.T("页面"))
 	if env.Material() {
-		env.Elevate(c, bar, env.ElevCard).FillWidth().Shrink(0).Padding(8, 8, 8+bottom, 8).Margin(0, 0, -bottom, 0)
+		// Its ground covers the screen's edges, on its side too, its tabs do not.
+		env.Elevate(c, bar, env.ElevCard).Shrink(0).Padding(8, 8+right, 8+bottom, 8+left).Margin(0, -right, -bottom, -left)
 	} else {
 		env.Elevate(c, bar, env.ElevPopup).Absolute().Left(phoneBarSide).Right(phoneBarSide).Bottom(phoneBarBottom - bottom).
 			Height(phoneBarHigh).PaddingX(4).Radius(env.RadiusFull)

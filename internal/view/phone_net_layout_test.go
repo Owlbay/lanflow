@@ -16,8 +16,7 @@ import (
 
 // TestPhoneTouchTargetsNet: everything a finger taps on 网络 › DNS is at
 // least env.TouchSize each way, on a 360 wide screen, in both looks and
-// languages. The segments of a segmented control are the one exception
-// (docs/phone-ui.md): 32 to 34 high in a track of 38 or 40.
+// languages.
 func TestPhoneTouchTargetsNet(t *testing.T) {
 	t.Cleanup(func() {
 		mobile.SetLook(mobile.Automatic)

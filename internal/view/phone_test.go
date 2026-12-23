@@ -174,27 +174,14 @@ var touchRoles = map[ui.Role]bool{
 }
 
 // checkTouchTargets fails for what shows that a finger taps and is under
-// env.TouchSize high, or a button under it wide. Only the segments of
-// env.Segmented are let off, whose height is theirs everywhere. The window
-// must be tall enough for all of the page: what a scroll container clips
-// counts as it shows.
+// env.TouchSize high, or a button under it wide. The window must be tall
+// enough for all of the page: what a scroll container clips counts as it
+// shows.
 func checkTouchTargets(t *testing.T, tt *ui.Tester, where string) {
 	t.Helper()
-	segments := map[ui.Rect]bool{}
-	all := tt.AccessAll()
-	for _, l := range all {
-		if l.Role != ui.RoleTabList || l.Bounds.H < 37.9 || l.Bounds.H > 40.1 {
-			continue
-		}
-		for _, a := range all {
-			if a.Role == ui.RoleTab && a.Bounds.Y >= l.Bounds.Y-0.1 && a.Bounds.Y+a.Bounds.H <= l.Bounds.Y+l.Bounds.H+0.1 {
-				segments[a.Bounds] = true
-			}
-		}
-	}
 	n := 0
-	for _, a := range all {
-		if !touchRoles[a.Role] || a.Bounds.W <= 0 || a.Bounds.H <= 0 || segments[a.Bounds] {
+	for _, a := range tt.AccessAll() {
+		if !touchRoles[a.Role] || a.Bounds.W <= 0 || a.Bounds.H <= 0 {
 			continue
 		}
 		n++

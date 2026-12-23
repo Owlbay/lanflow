@@ -15,8 +15,7 @@ import (
 
 // TestPhoneTouchTargetsStats: everything a finger taps on 统计 is at least
 // env.TouchSize each way, on a 360 wide screen, in both looks and
-// languages. The segments of a segmented control are the one exception
-// (docs/phone-ui.md): 32 to 34 high in a track of 38 or 40.
+// languages.
 func TestPhoneTouchTargetsStats(t *testing.T) {
 	t.Cleanup(func() {
 		mobile.SetLook(mobile.Automatic)
@@ -130,7 +129,7 @@ func TestPhoneStatsChosenBarFits(t *testing.T) {
 						t.Fatalf("today not chosen: %q", tt.Texts())
 					}
 					p = chart()
-					dim, ok := tt.AccessByRole(ui.RoleTabList, i18n.T("统计维度"))
+					dim, ok := tt.AccessByRole(ui.RoleRadioGroup, i18n.T("统计维度"))
 					if !ok {
 						t.Fatal("no dimensions")
 					}

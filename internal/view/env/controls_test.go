@@ -348,7 +348,8 @@ func TestSegmentNarrow(t *testing.T) {
 }
 
 // In a settings row of a phone, a segmented control too wide for the card
-// stays inside it, with every item to be seen and picked.
+// stays inside it, with every item to be seen and picked: enlarged, after
+// scrolling to it where it takes too much room.
 func TestSegmentInRow(t *testing.T) {
 	kit := view.NewKit()
 	const window = 390
@@ -375,6 +376,14 @@ func TestSegmentInRow(t *testing.T) {
 			left, right := pad+20+3, window-pad-16-3
 			for i, item := range items {
 				seg, ok := tt.AccessByRole(ui.RoleRadio, item)
+				for range 20 {
+					if scale == 1 || ok && seg.Bounds.W > 44 && seg.Bounds.X+seg.Bounds.W < right-1 {
+						break
+					}
+					tt.Scroll((left+right)/2, seg.Bounds.Y+22, 20, 0)
+					tt.Frame()
+					seg, ok = tt.AccessByRole(ui.RoleRadio, item)
+				}
 				b := seg.Bounds
 				if !ok || b.X < left-0.1 || b.X+b.W > right+0.1 {
 					t.Errorf("%s: %q is at %+v, not in %v to %v", name, item, b, left, right)

@@ -25,6 +25,48 @@ const (
 	keyboardMin = 120 // the system's own bars are far less tall than its keyboard
 )
 
+// phoneDialog is where the dialog on top of a phone's page is, for NoteRoom.
+type phoneDialog struct {
+	panel   ui.Rect // as the last frame had it; empty for no dialog
+	buttons float32 // where its bottom buttons begin; 0 for none
+}
+
+func phoneDialogOf(c *ui.Context) *phoneDialog {
+	type key struct{}
+	return ui.Local(c.Root(), key{}, func() phoneDialog { return phoneDialog{} })
+}
+
+// NoteRoom returns the function that places a phone's notifications: given how
+// far above the window's end they would end, room, and how high they are
+// together, it returns how far they do. Over a dialog they go above it, or,
+// where it is too tall for that, above its bottom buttons, which must take
+// their taps. Call NoteRoom in every build, after the dialogs.
+func NoteRoom(c *ui.Context) func(room, high float32) float32 {
+	const gap = 12
+	at := phoneDialogOf(c)
+	d := *at
+	*at = phoneDialog{}
+	_, window := c.Size()
+	top, _, _, _ := c.SafeArea()
+	return func(room, high float32) float32 {
+		switch {
+		case d.panel.H == 0, window-room <= d.panel.Y, window-room-high >= d.panel.Y+d.panel.H:
+			return room
+		case d.panel.Y-gap-high >= top:
+			return window - d.panel.Y + gap
+		case d.buttons > 0:
+			return max(room, window-d.buttons+gap)
+		}
+		return room
+	}
+}
+
+// dialogButtons tells NoteRoom that row holds the buttons at a dialog's end.
+func dialogButtons(c *ui.Context, row ui.Element) ui.Element {
+	phoneDialogOf(c).buttons = row.LayoutBounds().Y
+	return row
+}
+
 // panelKey is the key of the dialog over a scrim.
 type panelKey struct{ scrim uint64 }
 
@@ -50,6 +92,7 @@ func panel(c *ui.Context, open *bool, sheet bool, fn func(panel ui.Element)) ui.
 			Transition(ui.ElementTransition{Duration: in.Duration, ExitDuration: out.Duration, Enter: &ui.Motion{}, Exit: &ui.Motion{}})
 	})
 	return ui.DialogBase(c.Key(key), open, func(back, p ui.Element) {
+		*phoneDialogOf(c) = phoneDialog{panel: p.LayoutBounds()}
 		move := ui.ElementTransition{
 			Duration: in.Duration, Ease: ui.EaseOut, ExitDuration: out.Duration, Position: true,
 			Enter: &ui.Motion{Scale: DialogScale}, Exit: &ui.Motion{Scale: DialogScale},
@@ -253,11 +296,11 @@ func Alert(c *ui.Context, open *bool, o AlertOptions) (ok bool) {
 		ui.Column(c).Width(max(0, min(width, w-dialogRoom))).Gap(8).MinHeight(0).Shrink(1).Children(func() {
 			dialogTitle(c, o.Title, o.Icon)
 			if o.Body != "" {
-				ui.Scroll(c).MinHeight(0).Shrink(1).Children(func() {
+				dialogScroll(c).Children(func() {
 					Text(c, TextBody, o.Body).TextColor(Tokens(c).Muted)
 				})
 			}
-			ui.Row(c).Gap(8).Wrap().Justify(ui.End).Margin(12, 0, 0, 0).Shrink(0).Children(func() {
+			dialogButtons(c, ui.Row(c)).Gap(8).Wrap().Justify(ui.End).Margin(12, 0, 0, 0).Shrink(0).Children(func() {
 				label, kind := o.Cancel, Primary
 				if label == "" {
 					label = i18n.T("取消")

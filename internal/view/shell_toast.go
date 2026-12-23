@@ -20,6 +20,11 @@ const (
 // bounds it too.
 const toastWidth = 480
 
+const (
+	toastGap = 8  // between two of them
+	toastPad = 12 // above and below a toast's button, together
+)
+
 // noteLook is what a toast needs beyond ui.Toast (its Data): how many times
 // the notification came while showing.
 type noteLook struct{ count int }
@@ -36,7 +41,7 @@ func toastTitle(tt ui.Toast) string {
 // toastView builds the window's toasts (docs/notifications.md), dark in both
 // appearances: in the bottom left corner of the page on a computer, at the
 // bottom center on a tablet, and across a phone's screen above its bar of
-// tabs, where the thumb reaches 撤销.
+// tabs, where the thumb reaches 撤销, or above the dialog that shows.
 func (s *Shell) toastView(c *ui.Context) {
 	phone := env.PhoneUI && s.env.Phone
 	touch := env.PhoneUI && s.env.Touch
@@ -44,17 +49,31 @@ func (s *Shell) toastView(c *ui.Context) {
 	if s.env.CanUndo() && !c.FocusTakesText() && c.Shortcut(ui.Cmd, ui.KeyZ) {
 		s.env.UndoLast()
 	}
+	place := env.NoteRoom(c)
 	var shown []ui.Toast
 	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
 		shown = slices.Clone(toasts)
 		_, _, bottom, _ := c.SafeArea()
-		viewport.Justify(ui.End).Gap(8)
+		viewport.Justify(ui.End).Gap(toastGap)
+		high := float32(-toastGap) // of all of them
+		for _, tt := range toasts {
+			box := s.toastBox(c, tt, touch)
+			if !phone {
+				box.MaxWidth(toastWidth)
+			}
+			h := box.LayoutBounds().H
+			if phone && h == 0 { // new
+				h = env.Sizes(c).Control + toastPad
+				c.Invalidate()
+			}
+			high += h + toastGap
+		}
 		switch {
 		case phone:
 			if bottom <= 120 { // or the keyboard is up, and covers the bar
 				bottom += phoneBarHeight(bottom)
 			}
-			viewport.AlignItems(ui.Stretch).Padding(0, 12, bottom+12, 12)
+			viewport.AlignItems(ui.Stretch).Padding(0, 12, place(bottom+12, high), 12)
 		case touch:
 			viewport.AlignItems(ui.Center).Padding(0, 24, bottom+24, 24)
 		default:
@@ -63,12 +82,6 @@ func (s *Shell) toastView(c *ui.Context) {
 			// controls are at its top right, the tables' last columns at the
 			// bottom right, 「回到底部」 at the bottom center of 日志.
 			viewport.AlignItems(ui.Start).Padding(0, 24, 20, SidebarWidth+1+24)
-		}
-		for _, tt := range toasts {
-			box := s.toastBox(c, tt, touch)
-			if !phone {
-				box.MaxWidth(toastWidth)
-			}
 		}
 	})
 	s.closeToasts(c, shown)
@@ -109,7 +122,7 @@ func (s *Shell) toastBox(c *ui.Context, tt ui.Toast, touch bool) ui.Element {
 	k, z := env.Tokens(c), env.Sizes(c)
 	p := ui.ToastBase(c, tt)
 	box := env.Elevate(c, p.Root, env.ElevPopup).Row().AlignItems(ui.Center).Gap(10).Padding(6, 6, 6, 14).
-		Radius(z.NodeRadius).MinHeight(z.Control + 12).Background(k.Toast).TextColor(k.OnFill).
+		Radius(z.NodeRadius).MinHeight(z.Control + toastPad).Background(k.Toast).TextColor(k.OnFill).
 		Transition(ui.ElementTransition{
 			Duration: env.MotionToast.Duration, Ease: ui.EaseOut, Position: true,
 			Enter: &ui.Motion{Y: 16}, Exit: &ui.Motion{Y: 8},

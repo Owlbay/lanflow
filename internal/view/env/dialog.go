@@ -48,9 +48,17 @@ func DialogArea(c *ui.Context) (width, height float32) {
 // too low for all of them, so that the buttons under it stay in sight. The
 // column it is in needs MinHeight(0) and Shrink(1).
 func DialogFields(c *ui.Context, gap float32, fn func()) {
-	ui.Scroll(c.Key("fields")).MinHeight(0).Shrink(1).Children(func() {
+	dialogScroll(c.Key("fields")).Children(func() {
 		ui.Column(c).Gap(gap).Shrink(0).Children(fn)
 	})
+}
+
+// dialogScroll is the part of a dialog that scrolls. It reaches a little into
+// the space around it, for the focus ring of what lies at its edge to be
+// whole; what it holds stays in line with the rest of the dialog.
+func dialogScroll(c *ui.Context) ui.Element {
+	ring := focusRingGap + Tokens(c).RingWidth
+	return ui.Scroll(c).MinHeight(0).Shrink(1).Padding(ring).Margin(-ring)
 }
 
 // DialogError draws a dialog's error err ("" for none) under its fields,
@@ -226,11 +234,11 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 			row := ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.End).Shrink(0)
 			switch {
 			case o.OK == nil && footer != nil:
-				row.Children(footer)
+				dialogButtons(c, row).Children(footer)
 			case o.OK == nil || sheet && footer == nil:
 				row.Hidden(true)
 			default:
-				row.Children(func() {
+				dialogButtons(c, row).Children(func() {
 					if footer != nil {
 						footer()
 					}
