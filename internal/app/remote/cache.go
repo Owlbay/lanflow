@@ -49,8 +49,9 @@ var staticReads = map[string]bool{"ConfigDir": true, "LogDir": true, "ATrustRefe
 // uncachedReads are reads with effects or that block (CaptureLeftoverRoots
 // rescans the trust store and may emit TopicCapture). RefreshRules only asks
 // the service to fetch: what changed arrives as an event, so it always
-// reaches the service and leaves the cache alone.
-var uncachedReads = map[string]bool{"RefreshRules": true, "TakeNotices": true, "TestMirrors": true, "CheckCaptureTarget": true, "CaptureLeftoverRoots": true}
+// reaches the service and leaves the cache alone. SuggestPort looks at the
+// ports of this moment.
+var uncachedReads = map[string]bool{"RefreshRules": true, "TakeNotices": true, "TestMirrors": true, "CheckCaptureTarget": true, "CaptureLeftoverRoots": true, "SuggestPort": true}
 
 var listedReads = func() map[string]bool {
 	m := map[string]bool{}
@@ -239,6 +240,7 @@ var actionTopics = map[string][]app.Topic{
 	"TestDelay":            {app.TopicProxies},
 	"TestGroupDelays":      {app.TopicProxies},
 	"TestAllDelays":        {app.TopicProxies},
+	"CancelDelayTests":     {app.TopicProxies},
 	"UpdateProxyProvider":     {app.TopicProxies},
 	"UpdateAllProxyProviders": {app.TopicProxies},
 	"HealthCheckProvider":  {app.TopicProxies},

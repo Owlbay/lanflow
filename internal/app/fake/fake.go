@@ -81,6 +81,11 @@ type Fake struct {
 	syncTest           *SyncTest             // configuration sync answers (configsync.go)
 	dataTest           *DataBundleTest       // data bundle answers (databundle.go)
 	battery            model.AndroidBatteryStatus
+
+	startCancel         chan struct{} // closed by CancelStart; nil without a start since
+	testCancel          chan struct{} // closed by CancelDelayTests; nil without a delay test
+	testRuns            int           // delay tests in progress, which testDone / testTotal count together
+	testDone, testTotal int
 }
 
 var _ app.API = (*Fake)(nil)
@@ -369,6 +374,7 @@ func (f *Fake) Proxies() model.ProxySnapshot {
 	for k, v := range f.px.Proxies {
 		s.Proxies[k] = v
 	}
+	s.TestDone, s.TestTotal = f.testDone, f.testTotal
 	s.ApplyGroupDelays()
 	return s
 }
@@ -776,24 +782,75 @@ func (f *Fake) do(fn func() error, ts ...app.Topic) error {
 	return err
 }
 
-func (f *Fake) StartCore() error {
+// startScope returns the channel that CancelStart closes for a start
+// requested now.
+func (f *Fake) startScope() chan struct{} {
 	f.mu.Lock()
-	f.st.Core = model.CoreStarting
+	defer f.mu.Unlock()
+	if f.startCancel == nil {
+		f.startCancel = make(chan struct{})
+	}
+	return f.startCancel
+}
+
+// ended reports whether c is closed.
+func ended(c chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
+func (f *Fake) StartCore() error { return f.startCore(f.startScope()) }
+func (f *Fake) startCore(cancel chan struct{}) error {
+	f.mu.Lock()
+	f.st.Core, f.st.CoreError, f.st.CoreErrorKind = model.CoreStarting, "", ""
 	f.mu.Unlock()
 	f.emit(app.TopicStatus)
+	select {
+	case <-time.After(f.Delay):
+	case <-cancel:
+	}
+	f.mu.Lock()
+	if ended(cancel) {
+		f.st.Core, f.st.SystemProxy, f.st.TUN = model.CoreStopped, false, false
+	} else {
+		f.st.Core, f.st.StartedAt = model.CoreRunning, time.Now()
+	}
+	f.mu.Unlock()
+	f.emit(app.TopicExits, app.TopicConns, app.TopicStatus)
+	return nil
+}
+func (f *Fake) CancelStart() error {
+	f.mu.Lock()
+	if f.startCancel != nil {
+		close(f.startCancel)
+		f.startCancel = nil
+	}
+	f.mu.Unlock()
+	return nil
+}
+func (f *Fake) StopCore() error {
 	return f.do(func() error {
-		f.st.Core, f.st.StartedAt, f.st.CoreError = model.CoreRunning, time.Now(), ""
+		f.st.Core, f.st.SystemProxy, f.st.TUN = model.CoreStopped, false, false
+		f.st.CoreError, f.st.CoreErrorKind = "", ""
 		return nil
 	}, app.TopicExits, app.TopicConns)
 }
-func (f *Fake) StopCore() error {
-	return f.do(func() error { f.st.Core, f.st.SystemProxy, f.st.TUN = model.CoreStopped, false, false; return nil }, app.TopicExits, app.TopicConns)
+func (f *Fake) RestartCore() error {
+	cancel := f.startScope()
+	_ = f.StopCore()
+	return f.startCore(cancel)
 }
-func (f *Fake) RestartCore() error { _ = f.StopCore(); return f.StartCore() }
 func (f *Fake) SetSystemProxy(on bool) error {
 	if on && f.Status().Core != model.CoreRunning {
 		if err := f.StartCore(); err != nil {
 			return err
+		}
+		if f.Status().Core != model.CoreRunning {
+			return nil // CancelStart
 		}
 	}
 	return f.do(func() error { f.st.SystemProxy = on; return nil })
@@ -867,7 +924,56 @@ func (f *Fake) UnfixProxy(group string) error {
 		return fmt.Errorf(i18n.T("找不到代理组「%s」"), group)
 	}, app.TopicProxies, app.TopicExits, app.TopicConns)
 }
-func (f *Fake) testNames(names []string) error {
+
+// testDelays is testNames for a delay test, which CancelDelayTests ends and
+// Proxies() counts.
+func (f *Fake) testDelays(names []string) error {
+	f.mu.Lock()
+	if f.testCancel == nil {
+		f.testCancel = make(chan struct{})
+	}
+	cancel := f.testCancel
+	f.testRuns++
+	f.testTotal += len(names)
+	f.mu.Unlock()
+	err := f.testNames(names, cancel)
+	f.mu.Lock()
+	if f.testCancel == cancel { // else CancelDelayTests has reset the counts
+		if f.testRuns--; f.testRuns == 0 {
+			f.testCancel, f.testDone, f.testTotal = nil, 0, 0
+		}
+	}
+	f.mu.Unlock()
+	f.emit(app.TopicProxies)
+	return err
+}
+
+func (f *Fake) CancelDelayTests() error {
+	f.mu.Lock()
+	if f.testCancel != nil {
+		close(f.testCancel)
+		f.testCancel, f.testRuns, f.testDone, f.testTotal = nil, 0, 0, 0
+		for n, p := range f.px.Proxies {
+			p.Testing = false
+			f.px.Proxies[n] = p
+		}
+	}
+	f.mu.Unlock()
+	f.emit(app.TopicProxies)
+	return nil
+}
+
+func (f *Fake) SuggestPort() (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.set.MixedPort >= 65535 {
+		return 1024, nil // as the real service
+	}
+	return f.set.MixedPort + 1, nil
+}
+
+// testNames tests names one by one; cancel, nil for a health check, ends it.
+func (f *Fake) testNames(names []string, cancel chan struct{}) error {
 	f.mu.Lock()
 	for _, n := range names {
 		if p, ok := f.px.Proxies[n]; ok && p.Type != "Selector" {
@@ -879,8 +985,18 @@ func (f *Fake) testNames(names []string) error {
 	f.emit(app.TopicProxies)
 	// Results arrive one by one, as the real service reports them.
 	for _, n := range names {
-		time.Sleep(f.Delay / 3)
+		select {
+		case <-time.After(f.Delay / 3):
+		case <-cancel:
+		}
 		f.mu.Lock()
+		if cancel != nil {
+			if ended(cancel) {
+				f.mu.Unlock()
+				return nil
+			}
+			f.testDone++
+		}
 		p, ok := f.px.Proxies[n]
 		if !ok || !p.Testing {
 			f.mu.Unlock()
@@ -903,12 +1019,12 @@ func (f *Fake) testNames(names []string) error {
 	return nil
 }
 func (f *Fake) TestGroupDelay(group string) error {
-	return f.testNames(f.Proxies().GroupNodes(group))
+	return f.testDelays(f.Proxies().GroupNodes(group))
 }
 func (f *Fake) TestProxyDelay(name string) error {
-	return f.testNames(f.Proxies().GroupNodes(name))
+	return f.testDelays(f.Proxies().GroupNodes(name))
 }
-func (f *Fake) TestAllDelays() error { return f.testNames(nodes) }
+func (f *Fake) TestAllDelays() error { return f.testDelays(nodes) }
 func (f *Fake) pprov(name string) *model.ProxyProvider {
 	for i := range f.pprovs {
 		if f.pprovs[i].Name == name {
@@ -963,7 +1079,7 @@ func (f *Fake) HealthCheckProvider(name string) error {
 	members := append([]string(nil), p.Proxies...)
 	f.mu.Unlock()
 	f.emit(app.TopicProxies)
-	err := f.testNames(members)
+	err := f.testNames(members, nil)
 	f.mu.Lock()
 	if p := f.pprov(name); p != nil {
 		p.Checking = false

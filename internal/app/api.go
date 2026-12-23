@@ -92,6 +92,12 @@ type API interface {
 	StartCore() error
 	StopCore() error // also turns the system proxy off if Lanflow set it
 	RestartCore() error
+	// CancelStart gives up the start or restart of the core in progress and
+	// returns at once; without one it does nothing. The StartCore or
+	// RestartCore given up returns nil once everything it did is undone:
+	// Status() says CoreStopped with no error, and the system proxy Lanflow
+	// set is off. A StartCore called after CancelStart is not affected.
+	CancelStart() error
 	SetSystemProxy(on bool) error // on starts the core first if needed
 	SetTUN(on bool) error         // requires the helper; returns ErrHelperRequired if missing
 	TUNHelperInstalled() bool
@@ -106,6 +112,14 @@ type API interface {
 	TestGroupDelay(group string) error // returns when done; Proxies() shows Testing meanwhile
 	TestProxyDelay(name string) error
 	TestAllDelays() error
+	// CancelDelayTests ends every delay test in progress (the three above;
+	// their calls return nil). Results that arrived stay; the other nodes
+	// keep the delay they had, not a timeout.
+	CancelDelayTests() error
+	// SuggestPort returns a mixed port that is free now and is none of the
+	// other ports set, searching upwards from the current one plus one. It
+	// changes nothing (Status().CoreErrorKind == model.CoreErrorPort).
+	SuggestPort() (int, error)
 	SetMainGroup(group string) error
 	ProxyProviders() []model.ProxyProvider // proxy-providers (代理集合), by name; changes emit TopicProxies
 	UpdateProxyProvider(name string) error // re-downloads the provider; ProxyProviders() shows Updating meanwhile

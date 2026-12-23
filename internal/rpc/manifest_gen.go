@@ -40,6 +40,7 @@ var apiMethods = []Method{
 	{Name: "StartCore", Error: true, Level: LevelWrite},
 	{Name: "StopCore", Error: true, Level: LevelWrite, Doc: "also turns the system proxy off if Lanflow set it"},
 	{Name: "RestartCore", Error: true, Level: LevelWrite},
+	{Name: "CancelStart", Error: true, Level: LevelWrite, Doc: "CancelStart gives up the start or restart of the core in progress and returns at once; without one it does nothing. The StartCore or RestartCore given up returns nil once everything it did is undone: Status() says CoreStopped with no error, and the system proxy Lanflow set is off. A StartCore called after CancelStart is not affected."},
 	{Name: "SetSystemProxy", Params: []Param{{Name: "on", Type: "bool"}}, Error: true, Level: LevelWrite, Doc: "on starts the core first if needed"},
 	{Name: "SetTUN", Params: []Param{{Name: "on", Type: "bool"}}, Error: true, Level: LevelWrite, Doc: "requires the helper; returns ErrHelperRequired if missing"},
 	{Name: "TUNHelperInstalled", Results: []string{"bool"}, Level: LevelRead},
@@ -52,6 +53,8 @@ var apiMethods = []Method{
 	{Name: "TestGroupDelay", Params: []Param{{Name: "group", Type: "string"}}, Error: true, Level: LevelRead, Doc: "returns when done; Proxies() shows Testing meanwhile"},
 	{Name: "TestProxyDelay", Params: []Param{{Name: "name", Type: "string"}}, Error: true, Level: LevelRead},
 	{Name: "TestAllDelays", Error: true, Level: LevelRead},
+	{Name: "CancelDelayTests", Error: true, Level: LevelRead, Doc: "CancelDelayTests ends every delay test in progress (the three above; their calls return nil). Results that arrived stay; the other nodes keep the delay they had, not a timeout."},
+	{Name: "SuggestPort", Results: []string{"int"}, Error: true, Level: LevelRead, Doc: "SuggestPort returns a mixed port that is free now and is none of the other ports set, searching upwards from the current one plus one. It changes nothing (Status().CoreErrorKind == model.CoreErrorPort)."},
 	{Name: "SetMainGroup", Params: []Param{{Name: "group", Type: "string"}}, Error: true, Level: LevelWrite},
 	{Name: "ProxyProviders", Results: []string{"[]model.ProxyProvider"}, Level: LevelRead, Doc: "proxy-providers (代理集合), by name; changes emit TopicProxies"},
 	{Name: "UpdateProxyProvider", Params: []Param{{Name: "name", Type: "string"}}, Error: true, Level: LevelWrite, Doc: "re-downloads the provider; ProxyProviders() shows Updating meanwhile"},
@@ -339,6 +342,8 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{}, api.StopCore()
 	case "RestartCore":
 		return []any{}, api.RestartCore()
+	case "CancelStart":
+		return []any{}, api.CancelStart()
 	case "SetSystemProxy":
 		return []any{}, api.SetSystemProxy(args[0].Interface().(bool))
 	case "SetTUN":
@@ -364,6 +369,11 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{}, api.TestProxyDelay(args[0].Interface().(string))
 	case "TestAllDelays":
 		return []any{}, api.TestAllDelays()
+	case "CancelDelayTests":
+		return []any{}, api.CancelDelayTests()
+	case "SuggestPort":
+		r0, err := api.SuggestPort()
+		return []any{r0}, err
 	case "SetMainGroup":
 		return []any{}, api.SetMainGroup(args[0].Interface().(string))
 	case "ProxyProviders":

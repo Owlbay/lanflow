@@ -38,7 +38,12 @@ import (
 // UpdateProbeLists, ProbeHistory and ClearProbeHistory. The 检测 page does
 // all of this with nothing else, so like 2 the window must not stay on a
 // service without them.
-const ProtocolVersion = 4
+//
+// 5: CancelStart, CancelDelayTests and SuggestPort, with Status.CoreErrorKind
+// and the test progress of ProxySnapshot. The window offers to cancel a start
+// and a delay test with nothing else, so like 2 it must not stay on a service
+// without them.
+const ProtocolVersion = 5
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).
 type Level string

@@ -141,6 +141,11 @@ func (cl *Client) RestartCore() (err error) {
 	return
 }
 
+func (cl *Client) CancelStart() (err error) {
+	err = cl.call("CancelStart", nil)
+	return
+}
+
 func (cl *Client) SetSystemProxy(on bool) (err error) {
 	err = cl.call("SetSystemProxy", []any{on})
 	return
@@ -198,6 +203,16 @@ func (cl *Client) TestProxyDelay(name string) (err error) {
 
 func (cl *Client) TestAllDelays() (err error) {
 	err = cl.call("TestAllDelays", nil)
+	return
+}
+
+func (cl *Client) CancelDelayTests() (err error) {
+	err = cl.call("CancelDelayTests", nil)
+	return
+}
+
+func (cl *Client) SuggestPort() (res0 int, err error) {
+	err = cl.call("SuggestPort", nil, &res0)
 	return
 }
 

@@ -274,6 +274,7 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 		return
 	}
 	s.mu.Lock()
+	s.dropCancelledDelaysLocked(raw)
 	s.state.rawProxy = raw
 	snap := buildSnapshot(raw, s.state.testing, s.state.settings.MainGroup)
 	changed := !proxySnapshotEqual(snap, s.state.proxies)
@@ -437,33 +438,238 @@ const delayConcurrency = 8
 // usual URL and timeout, recording each result the moment it arrives so
 // Proxies() fills in progressively (docs/design.md §5.2 组内测速: 结果逐个出现).
 // Emissions are coalesced by the emitter, so a burst of results costs the UI
-// at most one redraw per coalesceWindow. It returns when every node is done.
+// at most one redraw per coalesceWindow. It returns when every node is done,
+// or CancelDelayTests ended the test.
 func (s *Service) testNodes(names []string) {
 	if len(names) == 0 {
 		return
 	}
-	s.setTesting(names, true)
+	t := s.beginDelayTest(names)
+	s.em.emit(TopicProxies)
 	delayURL, delayTimeout := s.delayParams()
 	sem := make(chan struct{}, delayConcurrency)
 	var wg sync.WaitGroup
 	for _, n := range names {
+		select {
+		case sem <- struct{}{}:
+		case <-t.ctx.Done():
+		}
+		if !s.delayTestStarts(t, n, delayTimeout) {
+			break
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(n string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			ctx, cancel := s.svcCtx(delayTimeout + 5*time.Second)
+			ctx, cancel := s.ctrlCtx(t.ctx, delayTimeout+5*time.Second)
 			d, err := s.d.ctrl.ProxyDelay(ctx, n, delayURL, delayTimeout)
 			cancel()
 			if err != nil || d <= 0 {
 				d = 0 // Mihomo records a failed test as delay 0; buildSnapshot shows it as 超时
 			}
-			s.finishDelay(n, d)
+			if s.delayTestDone(t, n, d) {
+				s.finishDelay(n, d)
+			}
 		}(n)
 	}
 	wg.Wait()
+	s.endDelayTest(t)
 	s.flushSnapshot() // the last results, before the refresh below confirms them
 	s.refreshProxies()
+}
+
+// delayTests is the delay tests that overlap in time: they share one
+// progress (ProxySnapshot.TestDone / TestTotal) and one cancel. Its fields
+// but ctx and cancel are guarded by Service.mu.
+type delayTests struct {
+	ctx         context.Context // ends with CancelDelayTests and Shutdown
+	cancel      context.CancelFunc
+	runs        int // testNodes calls that have not returned
+	done, total int
+	left        map[string]int      // nodes without a result → how many tests wait for it
+	asked       map[string]delayAsk // nodes the core is testing now
+}
+
+// delayAsk is what the core is asked for one node.
+type delayAsk struct {
+	from, to time.Time // when it may record a result nobody has got yet
+	pending  int       // requests without an answer (overlapping tests)
+}
+
+// cancelledDelay is a node's test cancelled under way: whatever the core
+// records for the node in (from, to] is left out, until a later test asks
+// for it again. From then on that test's results count, and only a timeout
+// it did not report itself is taken for the cancelled one's.
+type cancelledDelay struct {
+	from, to time.Time
+	retested time.Time // zero: not asked again
+	failed   bool      // the last answer since was a timeout
+}
+
+// covers reports whether h is left out.
+func (c cancelledDelay) covers(h controller.DelayHistory) bool {
+	if !h.Time.After(c.from) || h.Time.After(c.to) {
+		return false
+	}
+	if c.retested.IsZero() || h.Time.Before(c.retested) {
+		return true
+	}
+	return h.Delay <= 0 && !c.failed
+}
+
+// delayRecordSlack is how long after its timeout a test may still be
+// recorded by the core.
+const delayRecordSlack = 2 * time.Second
+
+// beginDelayTest counts a test of names in and marks them as being tested,
+// under one lock: a CancelDelayTests in between would clear marks that are
+// not set yet, and nothing would clear them later. The caller emits.
+func (s *Service) beginDelayTest(names []string) *delayTests {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.state.delayTests
+	if t == nil {
+		t = &delayTests{left: map[string]int{}, asked: map[string]delayAsk{}}
+		t.ctx, t.cancel = context.WithCancel(s.rootCtx)
+		s.state.delayTests = t
+	}
+	t.runs++
+	t.total += len(names)
+	for _, n := range names {
+		t.left[n]++
+		s.state.testing[n] = true
+	}
+	s.state.proxies = buildSnapshot(s.state.rawProxy, s.state.testing, s.state.settings.MainGroup)
+	return t
+}
+
+// delayTestStarts notes that the core is asked to test name now; false when
+// the test is over.
+func (s *Service) delayTestStarts(t *delayTests, name string, timeout time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t.ctx.Err() != nil {
+		return false
+	}
+	now := s.d.now()
+	a := t.asked[name]
+	if a.pending == 0 {
+		a.from = now
+	}
+	a.to = now.Add(timeout + delayRecordSlack)
+	a.pending++
+	t.asked[name] = a
+	for i := range s.state.cancelledDelays[name] {
+		if c := &s.state.cancelledDelays[name][i]; c.retested.IsZero() {
+			c.retested = now
+		}
+	}
+	return true
+}
+
+// delayTestDone counts the answer for name (0 = a timeout); false when it
+// came after the test was cancelled.
+func (s *Service) delayTestDone(t *delayTests, name string, delay int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t.ctx.Err() != nil {
+		return false
+	}
+	t.done++
+	if a := t.asked[name]; a.pending > 1 {
+		a.pending--
+		a.from = s.d.now() // what the core recorded so far counts
+		t.asked[name] = a
+	} else {
+		delete(t.asked, name)
+	}
+	for i := range s.state.cancelledDelays[name] {
+		s.state.cancelledDelays[name][i].failed = delay <= 0
+	}
+	if t.left[name]--; t.left[name] <= 0 {
+		delete(t.left, name)
+	}
+	return true
+}
+
+// endDelayTest counts a test out; the progress is gone with the last one.
+func (s *Service) endDelayTest(t *delayTests) {
+	s.mu.Lock()
+	if t.runs--; t.runs == 0 {
+		t.cancel()
+		if s.state.delayTests == t {
+			s.state.delayTests = nil
+		}
+	}
+	s.mu.Unlock()
+	s.em.emit(TopicProxies)
+}
+
+// CancelDelayTests ends every delay test in progress. The core cannot be
+// told to stop: it finishes the nodes it is testing and records them, which
+// dropCancelledDelaysLocked leaves out.
+func (s *Service) CancelDelayTests() error {
+	s.mu.Lock()
+	t := s.state.delayTests
+	if t == nil {
+		s.mu.Unlock()
+		return nil
+	}
+	s.state.delayTests = nil
+	t.cancel()
+	for n := range t.left {
+		delete(s.state.testing, n)
+	}
+	if s.state.cancelledDelays == nil {
+		s.state.cancelledDelays = map[string][]cancelledDelay{}
+	}
+	for n, a := range t.asked {
+		s.state.cancelledDelays[n] = append(s.state.cancelledDelays[n], cancelledDelay{from: a.from, to: a.to})
+	}
+	s.state.proxies = buildSnapshot(s.state.rawProxy, s.state.testing, s.state.settings.MainGroup)
+	s.mu.Unlock()
+	s.em.emit(TopicProxies)
+	return nil
+}
+
+// dropCancelledDelaysLocked takes out of raw, a fresh GET /proxies, what the
+// core recorded for tests cancelled under way, so that their nodes keep the
+// delay from before instead of turning into 超时 seconds later. mu must be
+// held.
+func (s *Service) dropCancelledDelaysLocked(raw map[string]controller.Proxy) {
+	now := s.d.now()
+	for name, cancelled := range s.state.cancelledDelays {
+		p := raw[name]
+		kept := make([]controller.DelayHistory, 0, len(p.History))
+		used := make([]bool, len(cancelled))
+		for _, h := range p.History {
+			drop := false
+			for i, c := range cancelled {
+				if c.covers(h) {
+					used[i], drop = true, true
+				}
+			}
+			if !drop {
+				kept = append(kept, h)
+			}
+		}
+		if len(kept) < len(p.History) {
+			p.History = kept
+			raw[name] = p
+		}
+		var open []cancelledDelay
+		for i, c := range cancelled {
+			// Over when it recorded nothing, or long out of the core's history.
+			if used[i] || !now.After(c.to) {
+				open = append(open, c)
+			}
+		}
+		if len(open) == 0 {
+			delete(s.state.cancelledDelays, name)
+		} else {
+			s.state.cancelledDelays[name] = open
+		}
+	}
 }
 
 // finishDelay records one node's result: appends it to the cached history
