@@ -1,0 +1,57 @@
+package view
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
+	"lanflow/internal/view/env"
+)
+
+// settingsSnapshots are those of 设置 and its dialogs.
+var settingsSnapshots = []snapshot{
+	{name: "settings-general", page: env.Settings, arg: "general"},
+	{name: "settings-proxy", page: env.Settings, arg: "proxy"},
+	{name: "settings-dns", page: env.Settings, arg: "dns"},
+	{name: "settings-sniffer", page: env.Settings, arg: "sniffer"},
+	{name: "settings-override", page: env.Settings, arg: "override"},
+	{name: "settings-kernel", page: env.Settings, arg: "kernel"},
+	{name: "settings-advanced", page: env.Settings, arg: "advanced"},
+	{name: "settings-sync", page: env.Settings, arg: "sync"},
+	{name: "dialog-override-editor", page: env.Settings, arg: "override:global"},
+	{name: "dialog-runtime-config", page: env.Settings, arg: "override", prep: clickOnly("查看…")},
+	{name: "dialog-atrust", page: env.Settings, desktop: true, arg: "tun", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+		clickScrolled(t, tt, i18n.T("配置…"))
+	}},
+	{name: "dialog-bypass", page: env.Settings, desktop: true, arg: "proxy", prep: clickOnly("编辑…")},
+	{name: "dialog-tun-helper", page: env.Settings, desktop: true, arg: "tun", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+		clickSwitch(t, tt, i18n.T("TUN 模式（增强模式）"))
+	}},
+	{name: "dialog-core-install", page: env.Settings, desktop: true, arg: "kernel", prep: clickOnly("安装其他版本…")},
+	{name: "dialog-export", page: env.Settings, arg: "general", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+		clickScrolled(t, tt, i18n.T("导出…"))
+	}},
+	{name: "dialog-webdav", page: env.Settings, arg: "sync", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+		clickScrolled(t, tt, i18n.T("配置…"))
+	}},
+	{name: "dialog-webdav-list", page: env.Settings, arg: "sync", prep: func(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+		if err := api.SetWebDAVPassword("secret"); err != nil {
+			t.Fatal(err)
+		}
+		set := api.Settings()
+		set.WebDAV.URL = "https://dav.example.com/lanflow"
+		set.WebDAV.User = "me"
+		if err := api.SaveSettings(set); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		clickScrolled(t, tt, i18n.T("管理备份…"))
+	}},
+	{name: "dialog-hosts", page: env.Settings, arg: "dns", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+		if err := tt.Click(i18n.T("编辑…")); err != nil {
+			t.Logf("hosts: %v", err)
+		}
+	}},
+}

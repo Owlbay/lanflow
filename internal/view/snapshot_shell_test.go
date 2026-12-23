@@ -1,0 +1,115 @@
+package view
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"lanflow/internal/app"
+	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
+	"lanflow/internal/model"
+	"lanflow/internal/view/env"
+)
+
+// shellSnapshots are those of the shell's own: its dialogs, the toasts, the global search and the navigation's states.
+var shellSnapshots = []snapshot{
+	{name: "dialog-quit", page: env.Overview, desktop: true, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
+		s.AskQuit(func() {})
+	}},
+	{name: "dialog-recovery", page: env.Overview, desktop: true, prep: func(_ *testing.T, api *fake.Fake, _ *Shell, _ *ui.Tester) {
+		api.SetPendingRecovery(true)
+	}},
+	// The shell's own dialogs with long content: they must grow with the
+	// window and scroll rather than run off it.
+	{name: "dialog-error-detail-long", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
+		s.showDetail(longText("订阅更新失败：Get \"https://sub.example.com/api/v1/client/subscribe?token=***\": dial tcp 203.0.113.7:443: i/o timeout", 60))
+	}},
+	{name: "dialog-invalid-long", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
+		s.handleNotice(nil, app.Notice{Kind: "invalid-config", Title: "配置无法使用", Detail: longText("line 42: proxy-groups[1]: proxy 'xx' not found; rules[17]: unknown rule type RULE-SET-XYZ", 40)})
+	}},
+	{name: "dialog-crash", page: env.Overview, prep: func(_ *testing.T, api *fake.Fake, s *Shell, _ *ui.Tester) {
+		api.SimulateCrash()
+		s.handleNotice(nil, app.Notice{Kind: "crash-report"})
+	}},
+	{name: "dialog-consent-long", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
+		s.AskAgentConsent(AgentConsent{Client: "mcp:claude", Agent: "Claude", Kind: "write", Summary: longText(`rules.add {"type":"DOMAIN-SUFFIX","value":"example.com","target":"节点选择"}`, 30)}, func(string) {})
+	}},
+	{name: "dialog-invalid-expanded", page: env.Overview, prep: func(t *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		s.handleNotice(nil, app.Notice{Kind: "invalid-config", Title: "配置无法使用", Detail: longText("line 42: proxy-groups[1]: proxy 'xx' not found", 12)})
+		tt.Frame()
+		click(t, tt, i18n.T("放大窗口"))
+	}},
+	{name: "dialog-feedback", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
+		s.OpenFeedback("开启 TUN 后部分网站打不开")
+	}},
+	{name: "dialog-feedback-preview", page: env.Overview, prep: func(t *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		s.OpenFeedback("开启 TUN 后部分网站打不开")
+		tt.Frame()
+		click(t, tt, i18n.T("预览将要发送的内容"))
+	}},
+	{name: "toast-ok", page: env.Overview, desktop: true, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		s.ToggleSystemProxy()
+		settleToast(tt)
+	}},
+	{name: "toast-error", page: env.Subs, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		s.run(func() error {
+			return errors.New(i18n.T("订阅更新失败：连接超时。仍在使用上次的配置。"))
+		}, "")
+		settleToast(tt)
+	}},
+	{name: "toast-error-detail", page: env.Subs, prep: func(t *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		s.run(func() error {
+			return errors.New(i18n.T("订阅更新失败：连接超时。仍在使用上次的配置。"))
+		}, "")
+		tt.Frame()
+		click(t, tt, i18n.T("查看详情"))
+	}},
+	{name: "toast-core-crash", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		s.hiddenOnce, s.hiddenFlag = false, ""
+		queueNotice(s, app.Notice{Kind: "core-crash", Detail: "exit status 1"})
+		settleToast(tt)
+	}},
+
+	// The global search, and what was typed in it.
+	{name: "palette", page: env.Overview, prep: openPalette("")},
+	{name: "palette-search", page: env.Overview, prep: openPalette("dns")},
+	{name: "palette-none", page: env.Overview, prep: openPalette("zzzz")},
+
+	// The navigation: what the status at its end says, 解密中 and NEW.
+	{name: "nav-conns", page: env.Conns, prep: func(_ *testing.T, api *fake.Fake, _ *Shell, _ *ui.Tester) { api.Tick() }},
+	{name: "nav-stopped", page: env.Logs, prep: stopCore},
+	{name: "nav-idle", page: env.Logs, desktop: true, prep: func(t *testing.T, api *fake.Fake, _ *Shell, _ *ui.Tester) {
+		if err := api.SetSystemProxy(false); err != nil {
+			t.Fatal(err)
+		}
+	}},
+	{name: "nav-error", page: env.Logs, prep: func(_ *testing.T, api *fake.Fake, s *Shell, _ *ui.Tester) {
+		failed := model.CoreError
+		s.api = &statusAPI{Fake: api, core: &failed, err: "端口 7890 被占用"}
+		s.onChange(app.TopicStatus)
+	}},
+	{name: "nav-decrypting", page: env.Logs, prep: decrypting},
+	{name: "nav-new", page: env.Logs, prep: func(_ *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
+		withUpdate(s, &fakeAppUpdate{version: "9.9.9"}, nil).CheckAppUpdate(true, nil)
+	}},
+}
+
+// openPalette opens the global search and types query.
+func openPalette(query string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
+	return func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		s.OpenSearch()
+		tt.Frame()
+		tt.Type(query)
+	}
+}
+
+// decrypting turns 抓包's decryption on.
+func decrypting(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+	t.Helper()
+	if err := api.SetCapture(true); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+}
