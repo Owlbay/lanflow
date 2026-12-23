@@ -2,8 +2,8 @@ package locate
 
 import "strings"
 
-// orgAlias maps a case-insensitive substring of an ASN organisation name to
-// the short name shown in the UI. Earlier rows win.
+// orgAlias maps a word (hasWord), in lower case, of an ASN organisation name
+// to the short name shown in the UI. Earlier rows win.
 var orgAlias = []struct{ match, short string }{
 	{"chinanet", "中国电信"},
 	{"china telecom", "中国电信"},
@@ -14,6 +14,7 @@ var orgAlias = []struct{ match, short string }{
 	{"china mobile", "中国移动"},
 	{"cmnet", "中国移动"},
 	{"cernet", "中国教育网"},
+	{"cernet2", "中国教育网"},
 	{"china education", "中国教育网"},
 	{"alibaba", "阿里云"},
 	{"aliyun", "阿里云"},
@@ -52,7 +53,7 @@ var orgAlias = []struct{ match, short string }{
 	{"cloudflare", "Cloudflare"},
 	{"google", "Google"},
 	{"amazon", "Amazon AWS"},
-	{"aws ", "Amazon AWS"},
+	{"aws", "Amazon AWS"},
 	{"microsoft", "Microsoft Azure"},
 	{"oracle", "Oracle Cloud"},
 	{"digitalocean", "DigitalOcean"},
@@ -86,7 +87,7 @@ var orgAlias = []struct{ match, short string }{
 	{"hurricane electric", "Hurricane Electric"},
 	{"level 3", "Lumen (Level 3)"},
 	{"lumen", "Lumen"},
-	{"gtt ", "GTT"},
+	{"gtt", "GTT"},
 	{"telia", "Arelion (Telia)"},
 	{"arelion", "Arelion"},
 	{"m247", "M247"},
@@ -107,9 +108,9 @@ func shortenOrg(org string) string {
 	if org == "" {
 		return ""
 	}
-	lower := strings.ToLower(org) + " "
+	lower := strings.ToLower(org)
 	for _, a := range orgAlias {
-		if strings.Contains(lower, a.match) {
+		if hasWord(lower, []string{a.match}) {
 			return a.short
 		}
 	}
