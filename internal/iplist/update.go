@@ -25,29 +25,32 @@ var errTooLarge = errors.New("too large")
 // model.Source* status for each list.
 //
 // A list is only updated once at a time: a second call waits for the first
-// and returns its result. Clear cancels the whole call. The time limit is
-// that of ctx and the clients.
+// and returns its result. Remove cancels the lists it names, whether their
+// turn has come or not. The time limit is that of ctx and the clients.
 func (s *Store) Update(ctx context.Context, clients []*http.Client, ids []string) map[string]string {
 	s.mu.Lock()
-	gen := s.gen
+	gens := make([]int, len(s.lists))
+	for i, l := range s.lists {
+		gens[i] = l.gen
+	}
 	s.mu.Unlock()
 	res := map[string]string{}
-	for _, l := range s.lists {
+	for i, l := range s.lists {
 		if slices.Contains(ids, l.id) {
-			res[l.id] = s.updateList(ctx, clients, l, gen)
+			res[l.id] = s.updateList(ctx, clients, l, gens[i])
 		}
 	}
 	return res
 }
 
-// updateList updates l unless Clear was called since gen.
+// updateList updates l unless it was removed since gen.
 func (s *Store) updateList(ctx context.Context, clients []*http.Client, l *list, gen int) (status string) {
 	for {
 		if ctx.Err() != nil {
 			return netStatus(ctx, ctx.Err())
 		}
 		s.mu.Lock()
-		if s.gen != gen {
+		if l.gen != gen {
 			s.mu.Unlock()
 			return model.SourceCanceled
 		}
@@ -75,7 +78,7 @@ func (s *Store) updateList(ctx context.Context, clients []*http.Client, l *list,
 	defer func() {
 		s.mu.Lock()
 		l.running = nil
-		if s.gen != gen { // cleared, perhaps right after the last file
+		if l.gen != gen { // removed, perhaps right after the last file
 			status = model.SourceCanceled
 		}
 		r.status = status
@@ -152,7 +155,7 @@ func (s *Store) fetch(ctx context.Context, client *http.Client, l *list, p *part
 
 	switch code := resp.StatusCode; {
 	case code == http.StatusNotModified && old != nil && (old.ETag != "" || old.LastModified != ""):
-		return s.confirm(ctx, p, old, gen)
+		return s.confirm(ctx, l, p, old, gen)
 	case code == http.StatusTooManyRequests:
 		return model.SourceLimited
 	case code == http.StatusUnauthorized, code == http.StatusForbidden:
@@ -200,7 +203,7 @@ func (s *Store) fetch(ctx context.Context, client *http.Client, l *list, p *part
 	if !plausible(h, old, p.min) {
 		return model.SourceInvalid
 	}
-	return installStatus(ctx, s.install(p, gen, h, true, b.writeBody))
+	return installStatus(ctx, s.install(l, p, gen, h, true, b.writeBody))
 }
 
 // plausible decides whether a well-formed new version may replace old: it
@@ -221,7 +224,7 @@ func plausible(h, old *header, minEntries int) bool {
 }
 
 // confirm records that old is still the publisher's version.
-func (s *Store) confirm(ctx context.Context, p *part, old *header, gen int) string {
+func (s *Store) confirm(ctx context.Context, l *list, p *part, old *header, gen int) string {
 	h := *old
 	h.Checked = s.now()
 	p.mu.Lock()
@@ -230,7 +233,7 @@ func (s *Store) confirm(ctx context.Context, p *part, old *header, gen int) stri
 		src = s.prevPath(p)
 	}
 	p.mu.Unlock()
-	return installStatus(ctx, s.install(p, gen, &h, false, func(w io.Writer) error {
+	return installStatus(ctx, s.install(l, p, gen, &h, false, func(w io.Writer) error {
 		// Closed again before install replaces the file: Windows does not
 		// rename over an open one.
 		f, have, _, err := openFile(src)

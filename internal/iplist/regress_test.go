@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -88,19 +91,19 @@ func TestListUpdateClearedRest(t *testing.T) {
 // and fail: it is either canceled or writes after the clear.
 func TestListUpdateDuringClear(t *testing.T) {
 	p := newPublisher(t)
-	first, google := p.s.lists[0].parts[0], p.s.lists[2].parts[0]
+	first, google := p.s.lists[0].parts[0], p.s.lists[2]
 	first.mu.Lock() // stops Clear before the first file
 	cleared := make(chan error, 1)
 	go func() { cleared <- p.s.Clear() }()
 	time.Sleep(20 * time.Millisecond)
 	p.s.mu.Lock()
-	gen := p.s.gen
+	gen := google.gen
 	p.s.mu.Unlock()
 
 	h := &header{}
 	b := newBuilder()
 	b.finish(h)
-	err := p.s.install(google, gen, h, true, func(w io.Writer) error {
+	err := p.s.install(google, google.parts[0], gen, h, true, func(w io.Writer) error {
 		first.mu.Unlock()
 		if err := <-cleared; err != nil {
 			t.Error(err)
@@ -238,4 +241,66 @@ func TestListUpdateAfterExpiry(t *testing.T) {
 	if h := p.s.lists[5].parts[1].h; !h.Published.Equal(time.Unix(dropAt, 0)) {
 		t.Errorf("drop-v6, not expired, went back to %v", h.Published)
 	}
+}
+
+// Remove ends and deletes the lists it names, in the middle of an Update
+// call too, and leaves the others alone.
+func TestListUpdateRemoved(t *testing.T) {
+	p := newPublisher(t)
+	p.update(model.SourceOK, Tor, Google, DROP)
+	gate := make(chan struct{})
+	a := p.files["tor"]
+	a.header, a.wait = nil, gate
+	p.set("tor", a)
+	results := make(chan map[string]string, 1)
+	go func() { results <- p.s.Update(t.Context(), p.clients(), []string{Tor, Google, DROP}) }()
+	for len(p.requests("tor")) < 2 {
+		time.Sleep(time.Millisecond)
+	}
+	google := len(p.requests("google"))
+	if err := p.s.Remove([]string{Tor, Google}); err != nil {
+		t.Fatal(err)
+	}
+	close(gate)
+	want := map[string]string{Tor: model.SourceCanceled, Google: model.SourceCanceled, DROP: model.SourceOK}
+	if got := <-results; !maps.Equal(got, want) {
+		t.Errorf("the update in progress: %v", got)
+	}
+	if n := len(p.requests("google")); n != google {
+		t.Error("asked for a list removed before its turn")
+	}
+	p.lookup("45.9.1.1", []string{Tor, Google, DROP}, []string{DROP}, "drop 45.9.0.0/16 SBL2,SBL3", "drop 45.8.0.0/14 SBL1")
+	if st := p.status(Google); st != (model.ProbeList{ID: Google, Group: GroupNetwork}) {
+		t.Errorf("status of a removed list: %+v", st)
+	}
+	entries, _ := os.ReadDir(p.dir)
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), "drop-") {
+			t.Errorf("left: %s", e.Name())
+		}
+	}
+	if len(entries) < 3 {
+		t.Errorf("only %d files of DROP are left", len(entries))
+	}
+}
+
+// Covering leaves out only what is known not to have the address's family.
+func TestListLookupCovering(t *testing.T) {
+	p := newPublisher(t)
+	ids := []string{Tor, Oracle, Cloudflare}
+	covering := func(ip string, want ...string) {
+		t.Helper()
+		if got := p.s.Covering(netip.MustParseAddr(ip), ids); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", ip, got, want)
+		}
+	}
+	covering("2606:4700::1", ids...) // nothing is known yet
+	p.set("cloudflare-v6", answer{status: 500})
+	p.update(model.SourceOK, Tor, Oracle)
+	p.update(model.SourceFailed, Cloudflare)
+	covering("2606:4700::1", Cloudflare) // its IPv6 file is missing
+	covering("::ffff:104.16.0.1", ids...)
+	p.pass(30 * 24 * time.Hour) // all expired
+	covering("104.16.0.1", ids...)
+	covering("2606:4700::1", Cloudflare)
 }

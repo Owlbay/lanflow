@@ -45,8 +45,7 @@ type Store struct {
 	url   func(string) string
 	lists []*list
 
-	mu  sync.Mutex // taken after part.mu, never before
-	gen int        // counts Clear calls: an update begun before one must not write
+	mu sync.Mutex // guards the state of the lists; taken after part.mu, never before
 }
 
 // part is one source and the stored version of it.
@@ -266,20 +265,57 @@ func (s *Store) Due(ids []string) []string {
 	return due
 }
 
-// Clear stops the updates in progress, with all lists still to come in
-// them, and removes everything stored.
-func (s *Store) Clear() error {
-	// All parts stay locked until the files are gone. An update begun
-	// after the clear then only starts writing when it is over.
+// Covering returns those of ids that apply to addr: all but the lists whose
+// files are known to have no blocks of its family. Expired lists are among
+// them, and so are those not obtained yet: what they cover is not known.
+func (s *Store) Covering(addr netip.Addr, ids []string) []string {
+	addr = addr.Unmap()
+	var out []string
 	for _, l := range s.lists {
+		if !slices.Contains(ids, l.id) {
+			continue
+		}
+		if slices.ContainsFunc(l.parts, func(p *part) bool {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			return !s.load(p, false) || addr.Is4() && p.h.V4 > 0 || addr.Is6() && p.h.V6 > 0
+		}) {
+			out = append(out, l.id)
+		}
+	}
+	return out
+}
+
+// Clear is Remove for every list.
+func (s *Store) Clear() error {
+	var ids []string
+	for _, l := range s.lists {
+		ids = append(ids, l.id)
+	}
+	return s.Remove(ids)
+}
+
+// Remove stops the updates of the lists named in ids, those still to come
+// in an Update call among them, and removes everything stored of them. The
+// other lists are not affected.
+func (s *Store) Remove(ids []string) error {
+	var lists []*list
+	for _, l := range s.lists {
+		if slices.Contains(ids, l.id) {
+			lists = append(lists, l)
+		}
+	}
+	// All their parts stay locked until the files are gone. An update begun
+	// after the removal then only starts writing when it is over.
+	for _, l := range lists {
 		for _, p := range l.parts {
 			p.mu.Lock()
 			defer p.mu.Unlock()
 		}
 	}
 	s.mu.Lock()
-	s.gen++
-	for _, l := range s.lists {
+	for _, l := range lists {
+		l.gen++
 		if l.running != nil {
 			l.running.cancel()
 		}
@@ -287,7 +323,7 @@ func (s *Store) Clear() error {
 	}
 	s.mu.Unlock()
 	var firstErr error
-	for _, l := range s.lists {
+	for _, l := range lists {
 		for _, p := range l.parts {
 			p.h, p.ix, p.size, p.fromPrev = nil, nil, 0, false
 			for _, path := range []string{s.path(p), s.prevPath(p)} {
@@ -306,10 +342,10 @@ func (s *Store) Clear() error {
 	return firstErr
 }
 
-// install writes a new version of p and puts it into use, unless Clear was
-// called since gen. With rotate set the version in use becomes the
+// install writes a new version of p, a file of l, and puts it into use,
+// unless l was removed since gen. With rotate set the version in use becomes the
 // previous one.
-func (s *Store) install(p *part, gen int, h *header, rotate bool, body func(io.Writer) error) error {
+func (s *Store) install(l *list, p *part, gen int, h *header, rotate bool, body func(io.Writer) error) error {
 	path := s.path(p)
 	f, err := fsx.CreateTemp(path, 0o600)
 	if err != nil {
@@ -334,9 +370,9 @@ func (s *Store) install(p *part, gen int, h *header, rotate bool, body func(io.W
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s.mu.Lock()
-	cleared := s.gen != gen
+	removed := l.gen != gen
 	s.mu.Unlock()
-	if cleared {
+	if removed {
 		return drop(context.Canceled)
 	}
 	// Only a current file that could be read is worth keeping: a damaged

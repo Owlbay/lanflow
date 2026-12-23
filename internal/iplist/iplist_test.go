@@ -652,8 +652,8 @@ func TestListUpdateCleared(t *testing.T) {
 	h := &header{}
 	b := newBuilder()
 	b.finish(h)
-	part := p.s.lists[2].parts[0]
-	if err := p.s.install(part, 0, h, true, b.writeBody); err == nil {
+	google := p.s.lists[2]
+	if err := p.s.install(google, google.parts[0], 0, h, true, b.writeBody); err == nil {
 		t.Error("an update begun before the clear was stored")
 	}
 	entries, _ := os.ReadDir(p.dir)
