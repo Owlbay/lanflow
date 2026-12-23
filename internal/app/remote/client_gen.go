@@ -479,6 +479,16 @@ func (cl *Client) StopProbe() (err error) {
 	return
 }
 
+func (cl *Client) ProbeStability(target string) (err error) {
+	err = cl.call("ProbeStability", []any{target})
+	return
+}
+
+func (cl *Client) ProbeReach(target string) (err error) {
+	err = cl.call("ProbeReach", []any{target})
+	return
+}
+
 func (cl *Client) ProbeIP(target string, online bool) (err error) {
 	err = cl.call("ProbeIP", []any{target, online})
 	return
@@ -496,6 +506,16 @@ func (cl *Client) ProbeLists() (res0 []model.ProbeList) {
 
 func (cl *Client) UpdateProbeLists(ids []string) (err error) {
 	err = cl.call("UpdateProbeLists", []any{ids})
+	return
+}
+
+func (cl *Client) ProbeHistory(target string) (res0 model.ProbeHistory) {
+	_ = cl.call("ProbeHistory", []any{target}, &res0)
+	return
+}
+
+func (cl *Client) ClearProbeHistory() (err error) {
+	err = cl.call("ClearProbeHistory", nil)
 	return
 }
 

@@ -71,7 +71,8 @@ type Fake struct {
 	leak               model.LeakResult      // 泄漏检查 result (RunLeakCheck)
 	probe              model.ProbeState      // 检测 page state (probe.go)
 	listsAt            map[string]time.Time  // when UpdateProbeLists got each list; zero = under way
-	probeGen           int                   // of the ProbeAll in progress; another number ends it
+	probeGen           int                   // of the ProbeAll or ProbeStability in progress; another number ends it
+	probeHist          map[string][]histItem // what ProbeHistory sums up, by target (probe_more.go)
 	statsReset         bool                  // ResetTrafficStats was called: TrafficStats is empty
 	f2                 *feat2                // WebDAV backup and mirror state (feat2.go), allocated on first use
 	cores              []model.InstalledCore // installed Mihomo versions (CoreReleases / InstalledCores / UseCore…)

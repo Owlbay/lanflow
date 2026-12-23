@@ -12,7 +12,10 @@ type Options struct {
 	LogDir      string // core log
 	CacheDir    string // exit probe cache
 	ResourceDir string // bundled geodata (geo/) and helper binary
-	Mac         bool   // running on macOS (labels and helper binary name)
+	// NoBackupDir is, on a phone, the directory for what the system's backup
+	// must leave out (probe_history.go); "" elsewhere: DataDir will do.
+	NoBackupDir string
+	Mac         bool // running on macOS (labels and helper binary name)
 	// Language is the language of a first run, "zh" or "en" (docs/design.md
 	// §5.8), when no settings file exists yet; "" keeps the default (zh).
 	// main derives it from the system's preferred languages.
@@ -43,11 +46,14 @@ func DefaultOptions(appName string) Options {
 		o.DataDir = filepath.Join(home, "Library", "Application Support", appName)
 		o.LogDir = filepath.Join(home, "Library", "Logs", appName)
 		o.CacheDir = filepath.Join(home, "Library", "Caches", appName)
+		o.NoBackupDir = filepath.Join(o.DataDir, "no-backup") // marked by excludeFromBackup
 	case "android":
 		// HOME is the app's private files directory (MyGo's host sets it).
 		o.DataDir = filepath.Join(home, appName)
 		o.LogDir = filepath.Join(home, appName, "logs")
 		o.CacheDir = filepath.Join(home, appName, "cache")
+		// Context.getNoBackupFilesDir, beside the files directory.
+		o.NoBackupDir = filepath.Join(filepath.Dir(home), "no_backup", appName)
 	case "windows":
 		roaming := os.Getenv("APPDATA")
 		if roaming == "" {

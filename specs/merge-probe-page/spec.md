@@ -236,14 +236,15 @@ type ProbeList struct {
 }
 type ProbeHistory struct {
     Enabled bool
-    Samples, Valid, DistinctIPs, IPChanges, ASNChanges, KindChanges int
-    Networks int // 仅直连：记录涉及几个网络环境；大于 1 时界面要写明，不能只写「地址未变」
+    Samples, Valid, DistinctIPv4, DistinctIPv6, IPChanges, ASNChanges, KindChanges int
+    Networks int // 仅直连：记录涉及几个网络环境；大于 1 时界面要写明，不能只写「地址未变」；两个 Distinct 都不超过 1 且 Networks 不超过 1 才算未变
     First, Last time.Time
     Recent []HistoryPoint // 最近 20 条，新的在前
 }
 type HistoryPoint struct {
     At time.Time; OK bool
     Addr int // 同一地址同一编号，从 1 开始；不含地址本身
+    Family int // 4 或 6，0 = 没有取得地址
     ASN, Country, Kind string
     IPPure, IPQuery *int
 }
@@ -377,12 +378,12 @@ type ProbeSettings struct {
 都不跟随跳转，用澜流自己的 User-Agent，不带凭据，不重试。`cf-mitigated: challenge` 写「需要验证」，451 写「因法律原因不可用」，403 写「拒绝访问，原因不明」，429 写「限流」。403 不推断为地区限制。不填判定地区。
 
 ### 11. 稳定性与历史
-- 三轮复测：每轮新建连接，请求 Trace（失败时 ipify）。轮与轮之间释放探测组，每轮重新选定节点。结果写有效轮数、不同地址数、变化次数和耗时范围；失败的轮不算换过地址。只写观察到的事实，例如「3 轮有效，地址未变」，不写「固定 IP」。
+- 三轮复测：每轮新建连接，请求 Trace（失败时 ipify）。轮与轮之间释放探测组，每轮重新选定节点。结果写有效轮数、不同地址数、变化次数和耗时范围；失败的轮不算换过地址。地址只与同一地址族的上一次比较：ipify 只返回 IPv4，双栈出口一次回显 IPv6、一次回显 IPv4 不是出口变了，历史同理。只写观察到的事实，例如「3 轮有效，地址未变」，不写「固定 IP」。
 - 历史默认关闭。启用后，`ProbeAll`、`ProbeIP(…, true)` 和每轮复测各记一条。
-- 存 `DataDir/probe-history.json`，0600，原子写。每条只有：时间、是否成功、出口名与地址的摘要、网络环境摘要（只用于直连，由网卡与网关算出）、ASN、国家、网络类型、两个评分。不存地址原文、节点名、主机名或第三方响应。
+- 存 `DataDir/probe-history.json`（安卓 `<应用目录>/no_backup/<应用名>/`，iOS `DataDir/no-backup/`，不备份标记打在目录上），0600，原子写。每条只有：时间、是否成功、出口名与地址的摘要、地址族、网络环境摘要（只用于直连，由网卡与网关算出）、ASN、国家、网络类型及判定它的来源、两个评分。不存地址原文、节点名、主机名或第三方响应。
 - 摘要是 HMAC-SHA256，密钥由安装密钥经 HKDF 派生，用独立的用途标识。
 - 保留 30 天，最多 5000 条。关闭后不再追加，已有记录保留到清除或到期。清除后，清除前开始的检测不得再写入。
-- 直连的变化只在同一网络环境内比较。历史行写「22 天内 36 次有效观测，地址未变」这样的事实。
+- 直连的变化只在同一网络环境内比较。网络类型只在判定来源相同的记录之间比较：某个来源超时或被关闭时类型会退到较弱的证据，那不是出口变了。判定来源包括所有参与判断的证据：风险来源、实际比对过的云厂商与 CDN 名单（未命中也算）、本地 ASN 库是否认得这个地址；只存来源的固定标识。历史行写「22 天内 36 次有效观测，地址未变」这样的事实。
 - 不进入同步、备份、数据包、诊断包和反馈，也不进入手机的系统备份：安卓放到系统规定的 `no_backup` 目录；iOS 标记为不备份，做不到时写进 `docs/limitations.md`。
 
 ### 12. 入口与报告

@@ -197,8 +197,12 @@ type deps struct {
 	// caller must not fall back to httpDirect, which would measure the
 	// proxy's exit.
 	directProbe func(ctx context.Context, timeout time.Duration) (*http.Client, error)
-	freePort    func() (int, error)
-	portInUse   func(port int, lan bool) bool
+	// directNet identifies the network directProbe's requests leave through,
+	// by its adapter and gateway: "" when either is not known (nil = never
+	// known). For comparing only.
+	directNet func(ctx context.Context) string
+	freePort  func() (int, error)
+	portInUse func(port int, lan bool) bool
 	// waitPortFree waits up to timeout for closed TCP sockets that still
 	// prevent binding after a privileged core exits. nil = report a busy
 	// port immediately.
@@ -342,6 +346,15 @@ func physicalProbe(ctx context.Context, timeout time.Duration) (*http.Client, er
 	return c, nil
 }
 
+// physicalNetwork is deps.directNet on a desktop.
+func physicalNetwork(ctx context.Context) string {
+	ifc, err := netinfo.PhysicalInterface(ctx)
+	if err != nil || ifc.Name == "" || !ifc.Gateway.IsValid() {
+		return ""
+	}
+	return ifc.Name + "|" + ifc.Gateway.String()
+}
+
 // freeTCPPort asks the kernel for an unused loopback port.
 // tcpPortInUse reports whether another program already listens on port
 // (on 127.0.0.1, and on all interfaces when lan is set). Mihomo does not
@@ -388,6 +401,7 @@ func realDeps(ctrl *controller.Client, mgr *core.Manager, store *profile.Store, 
 		httpDirect:    netx.Direct,
 		httpVia:       netx.ViaPort,
 		directProbe:   physicalProbe,
+		directNet:     physicalNetwork,
 		freePort:      freeTCPPort,
 		portInUse:     tcpPortInUse,
 		waitPortFree:  waitTCPPortFree,

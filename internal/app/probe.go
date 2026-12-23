@@ -15,6 +15,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/ipquality"
 	"lanflow/internal/model"
+	"lanflow/internal/probehist"
 )
 
 // 检测 page (docs/design.md §5.7): what an exit looks like from the
@@ -22,8 +23,10 @@ import (
 //
 // One press is one run (probeRun): this machine's leaks (leak.go), the
 // 出口 IP (probe_sources.go asks, package ipquality concludes, and
-// probe_depth.go looks further into the address) and the services of
-// unlock.go. ProbeIP and ProbeUnlock are runs of one part.
+// probe_depth.go looks further into the address), the services of unlock.go
+// and, when turned on, those of reach.go. ProbeIP, ProbeUnlock and
+// ProbeReach are runs of one part. ProbeStability (probe_stability.go) is a
+// run of its own that measures the exit three times.
 // Results land in state.probe as they come (probe_publish.go), announced
 // by TopicProbe.
 //
@@ -32,7 +35,8 @@ import (
 // core's probe listener; the direct exit has a client of its own
 // (deps.directProbe). When the path cannot be had the run says so; it never
 // takes another. The run holds probeExitMu from choosing the node until its
-// last request is over, so that nothing switches the group under it.
+// last request is over, so that nothing switches the group under it
+// (ProbeStability: for each round).
 //
 // A run ends early when the user stops it and when something happens that
 // may move the exit (endProbeRuns). Ending only voids and cancels it, and
@@ -45,9 +49,10 @@ import (
 
 const (
 	probeLockWait      = 20 * time.Second // for another probe to leave the probe group
-	probeUnlockTimeout = 30 * time.Second // all services, once the exit is ours
+	probeUnlockTimeout = 30 * time.Second // each table of services, once the exit is ours
 	probeDepthTimeout  = 30 * time.Second // all of probe_depth.go, beside the services
 	probeClientTimeout = 10 * time.Second // the longest single request of a run
+	directNetTimeout   = 5 * time.Second  // to learn which network this machine is in
 )
 
 var (
@@ -61,8 +66,10 @@ var (
 type probeState struct {
 	ip     map[string]model.IPReport
 	unlock map[string]model.UnlockReport
+	reach  map[string]model.UnlockReport // 更多服务
+	stable map[string]model.StabilityReport
 	runs   map[*probeRun]bool // the live ones
-	main   *probeRun          // the live ProbeAll, nil = none
+	main   *probeRun          // the live ProbeAll or ProbeStability, nil = none
 	// addrs are the addresses each exit was last seen from, the primary one
 	// first. Unlike the reports they stay while an exit is checked again. The
 	// direct one goes when the network changes (forgetDirect).
@@ -73,11 +80,13 @@ type probeState struct {
 // probeRun is one run. Its identity is its number: a run missing from
 // probeState.runs has ended and may publish nothing any more.
 type probeRun struct {
-	target           string
-	main             bool // ProbeAll
-	leak, ip, unlock bool // the parts it runs
-	online           bool // the 出口 IP part also asks the third parties
-	set              model.ProbeSettings
+	target                  string
+	main                    bool // ProbeAll or ProbeStability: one at a time
+	leak, ip, unlock, reach bool // the parts it runs
+	stability               bool // it is a ProbeStability and has no parts
+	online                  bool // the 出口 IP part also asks the third parties
+	set                     model.ProbeSettings
+	history                 probehist.Token // probe_history.go
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -101,7 +110,10 @@ func (s *Service) Probe() model.ProbeState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.state.probe
-	out := model.ProbeState{IP: make(map[string]model.IPReport, len(p.ip)), Unlock: make(map[string]model.UnlockReport, len(p.unlock))}
+	out := model.ProbeState{
+		IP: make(map[string]model.IPReport, len(p.ip)), Unlock: copyServices(p.unlock), Reach: copyServices(p.reach),
+		Stability: make(map[string]model.StabilityReport, len(p.stable)),
+	}
 	for k, v := range p.ip {
 		// What the elements point to is never changed once published.
 		v.Addresses = append([]model.ExitAddress(nil), v.Addresses...)
@@ -111,12 +123,24 @@ func (s *Service) Probe() model.ProbeState {
 		p.compare(&v)
 		out.IP[k] = v
 	}
-	for k, v := range p.unlock {
-		v.Results = append([]model.UnlockResult(nil), v.Results...)
-		out.Unlock[k] = v
+	for k, v := range p.stable {
+		v.Samples = slices.Clone(v.Samples)
+		for i := range v.Samples {
+			v.Samples[i].IPs = slices.Clone(v.Samples[i].IPs)
+		}
+		out.Stability[k] = v
 	}
 	if p.main != nil {
 		out.Run = model.ProbeRun{Target: p.main.target, Running: true}
+	}
+	return out
+}
+
+func copyServices(in map[string]model.UnlockReport) map[string]model.UnlockReport {
+	out := make(map[string]model.UnlockReport, len(in))
+	for k, v := range in {
+		v.Results = append([]model.UnlockResult(nil), v.Results...)
+		out[k] = v
 	}
 	return out
 }
@@ -168,8 +192,8 @@ func (s *Service) checkTarget(target string) error {
 
 // ProbeAll runs the three groups of the 检测 page in the background: the
 // leak check (when the core runs and none is going), the 出口 IP of target
-// and the services through it. One at a time. Network lists that are due
-// are refreshed meanwhile.
+// and the services through it, 更多服务 only when the settings say so. One at
+// a time. Network lists that are due are refreshed meanwhile.
 func (s *Service) ProbeAll(target, leakDomain string) error {
 	err := s.startProbe(&probeRun{target: target, main: true, leak: true, ip: true, unlock: true, online: true}, leakDomain)
 	if err == nil {
@@ -191,18 +215,31 @@ func (s *Service) ProbeUnlock(target string) error {
 	return s.startProbe(&probeRun{target: target, unlock: true}, "")
 }
 
+// ProbeReach runs the table of 更多服务 through target in the background,
+// whether ProbeAll includes it or not; results arrive one by one in
+// Probe().Reach[target].
+func (s *Service) ProbeReach(target string) error {
+	return s.startProbe(&probeRun{target: target, reach: true}, "")
+}
+
 func (s *Service) startProbe(r *probeRun, leakDomain string) error {
 	if err := s.checkTarget(r.target); err != nil {
 		return err
 	}
+	if r.recorded() {
+		r.history = s.beginHistory()
+	}
 	r.ctx, r.cancel = context.WithCancel(s.rootCtx)
 	s.mu.Lock()
-	if err := s.probeBusyLocked(r); err != nil {
+	r.set = s.state.settings.Probe
+	if r.main && !r.stability {
+		r.reach = r.set.MoreServices
+	}
+	if err := s.probeBusyLocked(r); err != nil { // needs all parts of r
 		s.mu.Unlock()
 		r.cancel()
 		return err
 	}
-	r.set = s.state.settings.Probe
 	r.leak = r.leak && s.state.st.Core == model.CoreRunning && !s.state.leak.Checking
 	p := &s.state.probe
 	if p.runs == nil {
@@ -223,11 +260,19 @@ func (s *Service) startProbe(r *probeRun, leakDomain string) error {
 		if p.unlock == nil {
 			p.unlock = map[string]model.UnlockReport{}
 		}
-		rep := model.UnlockReport{Target: r.target, Running: true, Results: make([]model.UnlockResult, len(unlockChecks))}
-		for i, ck := range unlockChecks {
-			rep.Results[i] = model.UnlockResult{Service: ck.Name, Status: model.UnlockPending}
+		p.unlock[r.target] = pendingServices(r.target, unlockChecks)
+	}
+	if r.reach {
+		if p.reach == nil {
+			p.reach = map[string]model.UnlockReport{}
 		}
-		p.unlock[r.target] = rep
+		p.reach[r.target] = pendingServices(r.target, reachChecks)
+	}
+	if r.stability {
+		if p.stable == nil {
+			p.stable = map[string]model.StabilityReport{}
+		}
+		p.stable[r.target] = model.StabilityReport{Target: r.target, Running: true}
 	}
 	s.mu.Unlock()
 	s.em.emit(TopicProbe)
@@ -235,21 +280,31 @@ func (s *Service) startProbe(r *probeRun, leakDomain string) error {
 	return nil
 }
 
-// probeBusyLocked refuses a second ProbeAll, and a run of a part of an exit
-// that a live run covers; call with mu held.
+// pendingServices is the report of checks as they start.
+func pendingServices(target string, checks []unlockCheck) model.UnlockReport {
+	rep := model.UnlockReport{Target: target, Running: true, Results: make([]model.UnlockResult, len(checks))}
+	for i, ck := range checks {
+		rep.Results[i] = model.UnlockResult{Service: ck.Name, Status: model.UnlockPending}
+	}
+	return rep
+}
+
+// probeBusyLocked refuses a ProbeAll or ProbeStability beside another, and a
+// run of a part of an exit that a live run covers; call with mu held.
 func (s *Service) probeBusyLocked(r *probeRun) error {
 	if r.main && s.state.probe.main != nil {
 		return errProbeRunning
 	}
 	for o := range s.state.probe.runs {
-		if o.target == r.target && (o.ip && r.ip || o.unlock && r.unlock) {
+		if o.target == r.target && (o.ip && r.ip || o.unlock && r.unlock || o.reach && r.reach) {
 			return errProbeBusy
 		}
 	}
 	return nil
 }
 
-// StopProbe ends the current ProbeAll. What it has found stays.
+// StopProbe ends the current ProbeAll or ProbeStability. What it has found
+// stays.
 func (s *Service) StopProbe() error {
 	s.mu.Lock()
 	r := s.state.probe.main
@@ -319,11 +374,14 @@ func (s *Service) endProbe(r *probeRun) {
 		rep.Running, rep.CheckedAt = false, now
 		p.ip[r.target] = rep
 	}
-	if rep, ok := p.unlock[r.target]; ok && r.unlock && rep.Running {
-		failPending(rep.Results, i18n.T("已停止"))
-		rep.Running, rep.CheckedAt = false, now
-		p.unlock[r.target] = rep
+	for _, reports := range p.services(r) {
+		if rep, ok := reports[r.target]; ok && rep.Running {
+			failPending(rep.Results, i18n.T("已停止"))
+			rep.Running, rep.CheckedAt = false, now
+			reports[r.target] = rep
+		}
 	}
+	p.stopStability(r, now)
 	leak := s.endLeakLocked(r.leakGen)
 	s.mu.Unlock()
 	r.cancel()
@@ -337,6 +395,10 @@ func (s *Service) endProbe(r *probeRun) {
 
 func (s *Service) runProbe(r *probeRun, leakDomain string) {
 	defer s.endProbe(r)
+	if r.stability {
+		s.runStability(r)
+		return
+	}
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	if r.leak {
@@ -349,11 +411,15 @@ func (s *Service) runProbe(r *probeRun, leakDomain string) {
 			_ = s.leakCheck(ctx, leakDomain, r) // busy: the other check's result will do
 		}()
 	}
-	s.runProbeExit(r)
+	if network, ok := s.runProbeExit(r); ok && r.recorded() {
+		s.recordRun(r, network)
+	}
 }
 
-// runProbeExit is the part of r that goes through the exit.
-func (s *Service) runProbeExit(r *probeRun) {
+// runProbeExit is the part of r that goes through the exit. ok reports that
+// it came to its end, with an address or without, and that the result
+// stands; network is where the direct exit was measured (directNetwork).
+func (s *Service) runProbeExit(r *probeRun) (network string, ok bool) {
 	if r.ip {
 		s.readLocal(r)
 	}
@@ -361,48 +427,51 @@ func (s *Service) runProbeExit(r *probeRun) {
 	locked := s.lockProbeExit(ctx)
 	cancel()
 	if !locked {
-		if r.ctx.Err() == nil {
-			s.failProbe(r, errProbeGroupBusy)
+		if r.ctx.Err() != nil {
+			return "", false
 		}
-		return
+		s.failProbe(r, errProbeGroupBusy)
+		return "", true
 	}
 	defer s.probeExitMu.Unlock()
 	if r.ctx.Err() != nil {
-		return
+		return "", false
 	}
 	client, err := s.probeClient(r.ctx, r.target)
 	if err != nil {
 		s.failProbe(r, err)
-		return
+		return "", true
 	}
 	defer client.CloseIdleConnections()
+	network = s.directNetwork(r)
 
 	found := true
 	if r.ip {
 		found = s.probeAddress(r, client)
 	}
-	var depth sync.WaitGroup
+	var wg sync.WaitGroup
 	if r.ip && r.online && found && r.ctx.Err() == nil {
-		depth.Go(func() {
+		wg.Go(func() {
 			s.probeDepth(r, client)
 			s.finishIP(r)
 		})
 	}
-	if r.unlock && r.ctx.Err() == nil {
-		if found {
-			s.probeServices(r, client)
-		} else {
-			s.updateUnlock(r, func(rep *model.UnlockReport) {
-				failPending(rep.Results, i18n.T("出口不可用"))
-				rep.Running, rep.CheckedAt = false, s.d.now()
-			})
-		}
+	if r.unlock {
+		wg.Go(func() { s.probeServices(r, client, found, runUnlockChecks, unlockChecks, unlockReports) })
 	}
-	depth.Wait()
+	if r.reach {
+		wg.Go(func() { s.probeServices(r, client, found, runReachChecks, reachChecks, reachReports) })
+	}
+	wg.Wait()
 	s.settleSources(r)
 	if err := s.directLost(r.target); err != nil {
 		s.retractProbe(r, err)
+		return "", false
 	}
+	if s.directNetwork(r) != network {
+		network = "" // it changed meanwhile: there is no telling which one this was
+	}
+	return network, r.ctx.Err() == nil
 }
 
 // probeClient chooses the path to target for a whole run. The caller holds
@@ -440,17 +509,49 @@ func (s *Service) directLost(target string) error {
 	return err
 }
 
-// probeServices runs the unlock table.
-func (s *Service) probeServices(r *probeRun, client *http.Client) {
-	ctx, cancel := context.WithTimeout(r.ctx, probeUnlockTimeout)
-	defer cancel()
-	runUnlockChecks(ctx, client, unlockChecks, func(i int, res model.UnlockResult) {
-		s.updateUnlock(r, func(rep *model.UnlockReport) {
-			rep.Results[i] = res
-			rep.Done++
+// serviceReports picks a table's reports from the state: unlockReports or
+// reachReports.
+type serviceReports func(p *probeState) map[string]model.UnlockReport
+
+func unlockReports(p *probeState) map[string]model.UnlockReport { return p.unlock }
+func reachReports(p *probeState) map[string]model.UnlockReport  { return p.reach }
+
+// services are the reports of the tables r runs.
+func (p *probeState) services(r *probeRun) (out []map[string]model.UnlockReport) {
+	if r.unlock {
+		out = append(out, p.unlock)
+	}
+	if r.reach {
+		out = append(out, p.reach)
+	}
+	return out
+}
+
+// runChecks is runUnlockChecks or runReachChecks.
+type runChecks func(ctx context.Context, client *http.Client, checks []unlockCheck, onResult func(i int, r model.UnlockResult)) []model.UnlockResult
+
+// probeServices runs a table of services, or says of each that the exit is
+// down when no address was found.
+func (s *Service) probeServices(r *probeRun, client *http.Client, found bool, run runChecks, checks []unlockCheck, to serviceReports) {
+	if r.ctx.Err() != nil {
+		return
+	}
+	if found {
+		ctx, cancel := context.WithTimeout(r.ctx, probeUnlockTimeout)
+		defer cancel()
+		run(ctx, client, checks, func(i int, res model.UnlockResult) {
+			s.updateServices(r, to, func(rep *model.UnlockReport) {
+				rep.Results[i] = res
+				rep.Done++
+			})
 		})
+	}
+	s.updateServices(r, to, func(rep *model.UnlockReport) {
+		if !found {
+			failPending(rep.Results, i18n.T("出口不可用"))
+		}
+		rep.Running, rep.CheckedAt = false, s.d.now()
 	})
-	s.updateUnlock(r, func(rep *model.UnlockReport) { rep.Running, rep.CheckedAt = false, s.d.now() })
 }
 
 // readLocal reads what this machine knows before anything is asked: the

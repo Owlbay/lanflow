@@ -337,6 +337,7 @@ func (s *Service) watchSystem() {
 			}
 			w.tick()
 			s.feat2Tick() // Wi-Fi subscription rules, automatic WebDAV backup (feat2state.go)
+			s.pruneHistory()
 			ticks++
 			if ticks%12 == 0 || onAndroid() {
 				s.releaseIdleData(2 * time.Minute)

@@ -45,6 +45,7 @@ func phoneDeps(d deps, t tunnel.Tunnel) deps {
 	d.tsDetect = nil
 	d.fileIcon = nil
 	d.directProbe = phoneProbe(t)
+	d.directNet = nil // the gateway is not known
 	if ah, ok := t.(tunnel.AndroidHost); ok {
 		d.android = ah
 	}

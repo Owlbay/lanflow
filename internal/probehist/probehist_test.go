@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"lanflow/internal/ipquality"
 	"lanflow/internal/model"
 )
 
@@ -91,7 +92,7 @@ func TestProbeHistorySummary(t *testing.T) {
 	record1(t, s, Sample{Exit: "other", IP: "198.51.100.1"})
 
 	h := s.Summary("东京 03")
-	if h.Samples != 5 || h.Valid != 4 || h.DistinctIPs != 2 || h.IPChanges != 2 || h.ASNChanges != 1 || h.KindChanges != 1 {
+	if h.Samples != 5 || h.Valid != 4 || h.DistinctIPv4 != 2 || h.DistinctIPv6 != 0 || h.IPChanges != 2 || h.ASNChanges != 1 || h.KindChanges != 1 {
 		t.Errorf("summary = %+v", h)
 	}
 	if !h.Enabled || !h.First.Equal(first) || !h.Last.Equal(first.Add(4*time.Hour)) {
@@ -169,19 +170,106 @@ func TestProbeHistoryDirectNetwork(t *testing.T) {
 	}
 }
 
+// An address, its ASN and its type are compared within one family.
+func TestProbeHistoryFamily(t *testing.T) {
+	const a4, b4, a6, b6 = "203.0.113.1", "203.0.113.2", "2001:db8::1", "2001:db8::2"
+	for _, exit := range []string{"n", model.ProbeDirect} {
+		s, c := newStore(t)
+		add := func(network, ip, asn, kind string) {
+			record1(t, s, Sample{Exit: exit, Network: network, IP: ip, ASN: asn, Kind: kind})
+		}
+		add("home", a6, "AS64500", model.IPKindISP)
+		add("home", a4, "AS64501", model.IPKindDatacenter)
+		add("home", a6, "AS64500", model.IPKindISP)
+		add("home", "::ffff:"+a4, "AS64501", model.IPKindDatacenter)
+		h := s.Summary(exit)
+		if h.Valid != 4 || h.DistinctIPv4 != 1 || h.DistinctIPv6 != 1 || h.IPChanges != 0 || h.ASNChanges != 0 || h.KindChanges != 0 {
+			t.Errorf("%s: one address of each family: %+v", exit, h)
+		}
+		if p := h.Recent; p[0].Family != 4 || p[1].Family != 6 || p[0].Addr != 2 || p[1].Addr != 1 {
+			t.Errorf("%s: recent = %+v", exit, p)
+		}
+		add("home", b6, "AS64502", model.IPKindMobile)
+		add("home", a4, "AS64501", model.IPKindDatacenter)
+		record1(t, s, Sample{Exit: exit, Network: "home"}) // failed: of no family
+		h = reopen(t, s.path, c).Summary(exit)
+		if h.DistinctIPv4 != 1 || h.DistinctIPv6 != 2 || h.IPChanges != 1 || h.ASNChanges != 1 || h.KindChanges != 1 || h.Recent[0].Family != 0 {
+			t.Errorf("%s: another IPv6 address: %+v", exit, h)
+		}
+		add("office", b6, "AS64500", "")
+		add("office", b4, "AS64500", "")
+		want := 2
+		if exit == model.ProbeDirect {
+			want = 1 // nothing to compare the new network with
+		}
+		if h := s.Summary(exit); h.IPChanges != want || h.DistinctIPv4 != 2 || h.DistinctIPv6 != 2 {
+			t.Errorf("%s: another network: %+v", exit, h)
+		}
+	}
+}
+
+// Types are compared when the same sources had a say in them, and one change
+// is counted once however many sets of sources saw it.
+func TestProbeHistoryKindSources(t *testing.T) {
+	const m, r, d = model.IPKindMobile, model.IPKindResidential, model.IPKindDatacenter
+	var (
+		both  = []string{model.SourceIPQuery, model.SourceIPPure}
+		pure  = []string{model.SourceIPPure}
+		query = []string{model.SourceIPQuery}
+		lists = []string{model.SourceIPQuery, model.SourceIPPure, "aws", "google", "oracle", "cloudflare"}
+		asn   = []string{model.SourceIPQuery, model.SourceIPPure, ipquality.FromASN}
+	)
+	type check struct {
+		kind string
+		from []string
+	}
+	for name, c := range map[string]struct {
+		in   []check
+		want int
+	}{
+		"one missing for a while":       {[]check{{m, both}, {r, pure}, {r, pure}, {m, both}, {"", nil}, {m, both}}, 0},
+		"order of the names":            {[]check{{m, both}, {m, []string{model.SourceIPPure, model.SourceIPQuery}}, {r, both}}, 1},
+		"changed":                       {[]check{{m, both}, {r, both}}, 1},
+		"changed while one was missing": {[]check{{m, both}, {r, pure}, {d, both}}, 1},
+		"changed among the fewer":       {[]check{{m, both}, {r, pure}, {d, pure}, {m, query}}, 1},
+		"one change seen by both sets":  {[]check{{r, both}, {r, pure}, {d, pure}, {d, both}}, 1},
+		"and the other way round":       {[]check{{r, pure}, {r, both}, {d, both}, {d, pure}}, 1},
+		"back again":                    {[]check{{r, both}, {r, pure}, {d, pure}, {d, both}, {r, both}, {r, pure}}, 2},
+		"no risk source":                {[]check{{d, nil}, {m, both}, {d, nil}, {r, nil}}, 1},
+		"lists on for a while":          {[]check{{r, both}, {model.IPKindConflict, lists}, {r, both}, {model.IPKindConflict, lists}}, 0},
+		"one list expired":              {[]check{{model.IPKindConflict, lists}, {r, lists[:5]}, {model.IPKindConflict, lists}}, 0},
+		"changed with the lists on":     {[]check{{r, both}, {model.IPKindConflict, lists}, {d, lists}, {d, both}}, 1},
+		"known to the ASN database":     {[]check{{r, both}, {model.IPKindConflict, asn}, {r, both}}, 0},
+		"unknown between":               {[]check{{r, both}, {model.IPKindUnknown, both}, {r, both}}, 0},
+	} {
+		s, clk := newStore(t)
+		for _, v := range c.in {
+			record1(t, s, Sample{Exit: "n", IP: "203.0.113.1", Kind: v.kind, KindSources: v.from})
+		}
+		for _, s := range []*Store{s, reopen(t, s.path, clk)} {
+			if h := s.Summary("n"); h.KindChanges != c.want {
+				t.Errorf("%s: %d changes, want %d", name, h.KindChanges, c.want)
+			}
+		}
+	}
+}
+
 func TestProbeHistoryNoPlainText(t *testing.T) {
 	s, _ := newStore(t)
 	record1(t, s, Sample{
 		Exit: "机场 Tokyo-03", IP: "203.0.113.10", ASN: "AS64500 Example Cloud",
-		Country: "<html>", Kind: "whatever", IPPure: intp(101), IPQuery: intp(-1),
+		Country: "<html>", Kind: "whatever", KindSources: []string{model.SourceIPQuery}, IPPure: intp(101), IPQuery: intp(-1),
 	})
-	record1(t, s, Sample{Exit: model.ProbeDirect, Network: "en0|192.0.2.1", IP: "2001:db8::1234"})
+	record1(t, s, Sample{Exit: model.ProbeDirect, Network: "en0|192.0.2.1", IP: "2001:db8::1234", Kind: model.IPKindISP, KindSources: []string{"somebody", "tor", "203.0.113.10", model.SourceIPPure, "aws"}})
 	b, err := os.ReadFile(s.path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !bytes.Contains(b, []byte(`"ks":["IPPure","aws"]`)) {
+		t.Errorf("the known names are not kept: %s", b)
+	}
 	for _, plain := range []string{
-		"203.0.113.10", "2001:db8", "机场", "Tokyo", "DIRECT", "en0", "192.0.2.1", "Example", "html", "whatever", "101", "-1",
+		"203.0.113.10", "2001:db8", "机场", "Tokyo", "DIRECT", "en0", "192.0.2.1", "Example", "html", "whatever", "101", "-1", "IPQuery", "somebody", "tor",
 	} {
 		if bytes.Contains(b, []byte(plain)) {
 			t.Errorf("the file contains %q: %s", plain, b)

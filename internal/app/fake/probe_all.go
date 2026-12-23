@@ -24,7 +24,8 @@ const (
 )
 
 // ShowProbe puts the results of target, and the leak check, into state
-// without a run. ProbeInProgress stays until StopProbe.
+// without a run, 更多服务 included when they are on. ProbeInProgress stays
+// until StopProbe. (ShowReach, ShowStability, ShowHistory: probe_more.go.)
 func (f *Fake) ShowProbe(target string, state ProbeSample) {
 	f.mu.Lock()
 	f.probeMapsLocked()
@@ -32,10 +33,16 @@ func (f *Fake) ShowProbe(target string, state ProbeSample) {
 	f.probe.Run = model.ProbeRun{}
 	delete(f.probe.IP, target)
 	delete(f.probe.Unlock, target)
+	delete(f.probe.Reach, target)
 	f.leak = model.LeakResult{}
 	if state != ProbeNotRun {
 		f.probe.IP[target] = sampleReport(target, state, f.set.Probe, true)
 		f.probe.Unlock[target] = sampleUnlock(target, state)
+		if f.set.Probe.MoreServices {
+			f.probe.Reach[target] = sampleReach(target, map[ProbeSample]ReachSample{
+				ProbeInProgress: ReachInProgress, ProbeOneAddress: ReachOK, ProbeTwoAddresses: ReachMixed, ProbeSourcesFailed: ReachNoExit,
+			}[state])
+		}
 		f.leak = model.LeakResult{Items: fakeLeakItems(f.st.TUN, ""), CheckedAt: time.Now()}
 	}
 	if state == ProbeInProgress {
@@ -65,6 +72,9 @@ func (f *Fake) ProbeAll(target, leakDomain string) error {
 	f.probe.Run = model.ProbeRun{Target: target, Running: true}
 	f.probe.IP[target] = model.IPReport{Target: target, Running: true, Sources: pendingFacts(set)}
 	f.probe.Unlock[target] = model.UnlockReport{Target: target, Running: true, Results: pendingUnlock()}
+	if set.MoreServices {
+		f.probe.Reach[target] = model.UnlockReport{Target: target, Running: true, Results: pendingReach()}
+	}
 	if leak {
 		f.leak.Checking = true
 	}
@@ -93,6 +103,10 @@ func (f *Fake) ProbeAll(target, leakDomain string) error {
 		}) {
 			step(func() {
 				f.probe.Unlock[target] = sampleUnlock(target, ProbeOneAddress)
+				if set.MoreServices {
+					f.probe.Reach[target] = sampleReach(target, ReachOK)
+				}
+				f.recordLocked(target, true)
 				f.probe.Run = model.ProbeRun{}
 			})
 		}
@@ -130,15 +144,21 @@ func (f *Fake) StopProbe() error {
 		rep.Running, rep.CheckedAt = false, time.Now()
 		f.probe.IP[target] = rep
 	}
-	if rep := f.probe.Unlock[target]; rep.Running {
-		rep.Results = slices.Clone(rep.Results)
-		for i := range rep.Results {
-			if rep.Results[i].Status == model.UnlockPending {
-				rep.Results[i].Status, rep.Results[i].Note = model.UnlockError, i18n.T("已停止")
+	for _, reports := range []map[string]model.UnlockReport{f.probe.Unlock, f.probe.Reach} {
+		if rep := reports[target]; rep.Running {
+			rep.Results = slices.Clone(rep.Results)
+			for i := range rep.Results {
+				if rep.Results[i].Status == model.UnlockPending {
+					rep.Results[i].Status, rep.Results[i].Note = model.UnlockError, i18n.T("已停止")
+				}
 			}
+			rep.Running, rep.CheckedAt = false, time.Now()
+			reports[target] = rep
 		}
-		rep.Running, rep.CheckedAt = false, time.Now()
-		f.probe.Unlock[target] = rep
+	}
+	if rep := f.probe.Stability[target]; rep.Running {
+		rep.Running, rep.CheckedAt, rep.Error = false, time.Now(), i18n.T("已停止")
+		f.probe.Stability[target] = rep
 	}
 	f.mu.Unlock()
 	f.emit(app.TopicProbe, app.TopicNet)

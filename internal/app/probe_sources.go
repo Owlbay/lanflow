@@ -62,13 +62,9 @@ func (s *Service) sourceFact(source, status string) model.SourceFact {
 // so far, and reports whether any of them saw an address. It closes the
 // report when there is nothing to look further into.
 func (s *Service) probeAddress(r *probeRun, client *http.Client) bool {
-	url := s.d.traceURL
-	if url == "" {
-		url = locate.TraceURL
-	}
 	start := s.d.now()
 	begin := time.Now()
-	trace, _ := s.ask(r, client, model.SourceCloudflare, url, echoTimeout)
+	trace, _ := s.ask(r, client, model.SourceCloudflare, s.traceURL(), echoTimeout)
 	if trace.Status == model.SourceOK {
 		s.recordProbedExit(r, locate.TraceResult{IP: trace.IP, Loc: trace.Country, Colo: trace.Colo}, start, time.Since(begin))
 	}
@@ -96,23 +92,34 @@ func (s *Service) probeAddress(r *probeRun, client *http.Client) bool {
 	return s.finishIP(r)
 }
 
-// askSource asks source unless it is paused, once more after a timeout or a
-// 5xx when it may retry and the retry is not spent, and adds the outcome.
-func (s *Service) askSource(r *probeRun, client *http.Client, source, url string, timeout time.Duration, mayRetry bool) {
-	if r.ctx.Err() != nil {
-		return
+// traceURL is Cloudflare's trace.
+func (s *Service) traceURL() string {
+	if s.d.traceURL != "" {
+		return s.d.traceURL
 	}
+	return locate.TraceURL
+}
+
+// askSource asks source and adds the outcome.
+func (s *Service) askSource(r *probeRun, client *http.Client, source, url string, timeout time.Duration, mayRetry bool) {
+	if r.ctx.Err() == nil {
+		s.addFact(r, s.askUnpaused(r, client, source, url, timeout, mayRetry))
+	}
+}
+
+// askUnpaused asks source unless it is paused, once more after a timeout or
+// a 5xx when it may retry and the retry is not spent.
+func (s *Service) askUnpaused(r *probeRun, client *http.Client, source, url string, timeout time.Duration, mayRetry bool) model.SourceFact {
 	if until, paused := s.pauses.Paused(source); paused {
 		f := s.sourceFact(source, model.SourcePaused)
 		f.RetryAt = until
-		s.addFact(r, f)
-		return
+		return f
 	}
 	f, again := s.ask(r, client, source, url, timeout)
 	if again && mayRetry && r.ctx.Err() == nil && r.retried.CompareAndSwap(false, true) {
 		f, _ = s.ask(r, client, source, url, timeout)
 	}
-	s.addFact(r, f)
+	return f
 }
 
 // ask makes one request and notes it for the pauses; again reports whether
@@ -163,8 +170,9 @@ func (s *Service) fetchSource(ctx context.Context, client *http.Client, url, acc
 	return done(ipquality.Response{Code: resp.StatusCode, Header: resp.Header, Body: body, Err: err})
 }
 
-// settleSources hands every request of r to the pauses, all at once: only
-// the whole run tells whether a source failed or the exit was down. The
+// settleSources hands every request of r (of a round, for ProbeStability) to
+// the pauses, all at once: only the whole run tells whether a source failed
+// or the exit was down. The
 // report's success counts then include this run.
 func (s *Service) settleSources(r *probeRun) {
 	r.work.Lock()

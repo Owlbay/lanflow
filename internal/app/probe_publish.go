@@ -10,8 +10,8 @@ import (
 	"lanflow/internal/model"
 )
 
-// Publishing what a run found: every write goes through updateIP or
-// updateUnlock, which drop it once the run has ended.
+// Publishing what a run found: every write goes through updateIP,
+// updateServices or updateStability, which drop it once the run has ended.
 
 const srcGeoDB = "GeoLite2-ASN / GeoIP" // IPReport.SourceNames
 
@@ -38,14 +38,15 @@ func (s *Service) updateIP(r *probeRun, fn func(rep *model.IPReport)) {
 	}
 }
 
-// updateUnlock is updateIP for the services.
-func (s *Service) updateUnlock(r *probeRun, fn func(rep *model.UnlockReport)) {
+// updateServices is updateIP for a table of services.
+func (s *Service) updateServices(r *probeRun, of serviceReports, fn func(rep *model.UnlockReport)) {
 	s.mu.Lock()
-	rep, ok := s.state.probe.unlock[r.target]
+	reports := of(&s.state.probe)
+	rep, ok := reports[r.target]
 	ok = ok && s.state.probe.runs[r]
 	if ok {
 		fn(&rep)
-		s.state.probe.unlock[r.target] = rep
+		reports[r.target] = rep
 	}
 	s.mu.Unlock()
 	if ok {
@@ -173,13 +174,17 @@ func (s *Service) writeFailure(r *probeRun, err error, ended bool) {
 		}
 		p.ip[r.target] = out
 	}
-	if rep, ok := p.unlock[r.target]; ok && r.unlock && (live || !rep.Running) {
+	for _, reports := range p.services(r) {
+		rep, ok := reports[r.target]
+		if !ok || !live && rep.Running {
+			continue
+		}
 		out := model.UnlockReport{Target: r.target, Error: err.Error(), CheckedAt: now}
 		for _, res := range rep.Results {
 			out.Results = append(out.Results, model.UnlockResult{Service: res.Service, Status: model.UnlockPending})
 		}
 		failPending(out.Results, i18n.T("出口不可用"))
-		p.unlock[r.target] = out
+		reports[r.target] = out
 	}
 	s.mu.Unlock()
 	s.em.emit(TopicProbe)

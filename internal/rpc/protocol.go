@@ -34,9 +34,10 @@ import (
 // would be refused as a parameter count mismatch instead of the handshake
 // failing and the stale service being replaced).
 //
-// 4: ProbeAll and StopProbe, ProbeLists and UpdateProbeLists. The 检测 page
-// starts and ends a check with nothing else, so like 2 the window must not
-// stay on a service without them.
+// 4: ProbeAll, StopProbe, ProbeStability and ProbeReach, ProbeLists and
+// UpdateProbeLists, ProbeHistory and ClearProbeHistory. The 检测 page does
+// all of this with nothing else, so like 2 the window must not stay on a
+// service without them.
 const ProtocolVersion = 4
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).

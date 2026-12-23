@@ -89,7 +89,10 @@ func (s *Service) saveSettingsWith(edit func(cur model.Settings) model.Settings,
 	running := s.state.st.Core == model.CoreRunning
 	ours := s.state.weSetProxy
 	s.mu.Unlock()
-	defer func() { s.followLists(old.Probe) }() // whatever was stored in the end
+	defer func() { // whatever was stored in the end
+		s.followLists(old.Probe)
+		s.followHistory()
+	}()
 
 	in := normalizeSettings(edit(copySettings(old)))
 	if err := s.checkSettingsChange(old, in); err != nil {

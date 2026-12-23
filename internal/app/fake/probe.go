@@ -19,7 +19,7 @@ import (
 func (f *Fake) Probe() model.ProbeState {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := model.ProbeState{IP: map[string]model.IPReport{}, Unlock: map[string]model.UnlockReport{}}
+	out := model.ProbeState{IP: map[string]model.IPReport{}, Unlock: map[string]model.UnlockReport{}, Reach: map[string]model.UnlockReport{}, Stability: map[string]model.StabilityReport{}}
 	for k, v := range f.probe.IP {
 		v.Addresses = append([]model.ExitAddress(nil), v.Addresses...)
 		v.Sources = append([]model.SourceFact(nil), v.Sources...)
@@ -31,6 +31,14 @@ func (f *Fake) Probe() model.ProbeState {
 	for k, v := range f.probe.Unlock {
 		v.Results = append([]model.UnlockResult(nil), v.Results...)
 		out.Unlock[k] = v
+	}
+	for k, v := range f.probe.Reach {
+		v.Results = slices.Clone(v.Results)
+		out.Reach[k] = v
+	}
+	for k, v := range f.probe.Stability {
+		v.Samples = slices.Clone(v.Samples)
+		out.Stability[k] = v
 	}
 	out.Run = f.probe.Run
 	return out
@@ -53,6 +61,8 @@ func (f *Fake) probeMapsLocked() {
 	if f.probe.IP == nil {
 		f.probe.IP = map[string]model.IPReport{}
 		f.probe.Unlock = map[string]model.UnlockReport{}
+		f.probe.Reach = map[string]model.UnlockReport{}
+		f.probe.Stability = map[string]model.StabilityReport{}
 	}
 }
 
@@ -69,6 +79,9 @@ func (f *Fake) ProbeIP(target string, online bool) error {
 	f.wait()
 	f.mu.Lock()
 	f.probe.IP[target] = sampleReport(target, ProbeOneAddress, f.set.Probe, online)
+	if online {
+		f.recordLocked(target, true)
+	}
 	f.mu.Unlock()
 	f.emit(app.TopicProbe)
 	return nil

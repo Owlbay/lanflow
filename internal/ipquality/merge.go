@@ -15,11 +15,6 @@ const (
 	FromASN   = "ASN"
 )
 
-// hostingLists are the lists (ProbeList.ID) of cloud and CDN networks: a
-// hit is evidence of a datacenter. The others (Tor, Apple, Spamhaus) say
-// nothing about the kind of network.
-var hostingLists = []string{"aws", "google", "oracle", "cloudflare"}
-
 // Evidence is what is known locally about one address.
 type Evidence struct {
 	// Info must come from the local databases alone. A Place filled in
@@ -152,56 +147,143 @@ func place(facts []model.SourceFact, ev Evidence) (*model.Place, string) {
 	return nil, ""
 }
 
+// kindSource is something kind goes by.
+type kindSource struct {
+	name string // as in KindFrom
+	// say is what it says about an address: the kinds it speaks for, none
+	// when it only says what the address is not. asked reports that it said
+	// anything, partial that it left something out.
+	say func(facts []model.SourceFact, ev Evidence) (kinds []string, asked, partial bool)
+}
+
+// kindSources is everything kind goes by, in the order of KindFrom. kind and
+// KindSources see no other evidence, and package probehist keeps only these
+// names: what is to have a say in the kind is added here and nowhere else.
+var kindSources = []kindSource{
+	hostingList("aws"),
+	hostingList("google"),
+	hostingList("oracle"),
+	hostingList("cloudflare"),
+	riskSource(model.SourceIPQuery, func(f model.SourceFact) []flag {
+		return []flag{{f.Datacenter, model.IPKindDatacenter}, {f.Mobile, model.IPKindMobile}}
+	}),
+	riskSource(model.SourceIPPure, func(f model.SourceFact) []flag {
+		return []flag{{f.Residential, model.IPKindResidential}}
+	}),
+	{FromASN, func(_ []model.SourceFact, ev Evidence) (kinds []string, asked, _ bool) {
+		switch ev.ASNKind {
+		case model.IPKindDatacenter:
+			return []string{model.IPKindDatacenter}, true, false
+		case model.IPKindISP, model.IPKindResidential:
+			// A name cannot prove a home connection.
+			return []string{model.IPKindISP}, true, false
+		}
+		return nil, ev.Info.ASN != "" || ev.Info.ISP != "", false
+	}},
+}
+
+// hostingList is a list (ProbeList.ID) of cloud and CDN networks: a hit is
+// evidence of a datacenter. The others (Tor, Apple, Spamhaus) say nothing
+// about the kind of network.
+func hostingList(id string) kindSource {
+	return kindSource{id, func(_ []model.SourceFact, ev Evidence) (kinds []string, asked, _ bool) {
+		if slices.ContainsFunc(ev.Lists, func(h model.ListHit) bool { return h.List == id }) {
+			return []string{model.IPKindDatacenter}, true, false
+		}
+		return nil, slices.Contains(ev.ListsChecked, id), false
+	}}
+}
+
+// flag is a yes or no of a risk source, nil = not reported, and the kind a
+// yes speaks for.
+type flag struct {
+	set  *bool
+	kind string
+}
+
+func riskSource(name string, flags func(model.SourceFact) []flag) kindSource {
+	return kindSource{name, func(facts []model.SourceFact, _ Evidence) (kinds []string, asked, partial bool) {
+		for _, f := range facts {
+			if f.Source != name {
+				continue
+			}
+			for _, v := range flags(f) {
+				if v.set == nil {
+					partial = true
+					continue
+				}
+				asked = true
+				if *v.set {
+					kinds = append(kinds, v.kind)
+				}
+			}
+		}
+		return kinds, asked, asked && partial
+	}}
+}
+
 // kind weighs the positive evidence: "no" and missing fields take no part.
 func kind(facts []model.SourceFact, ev Evidence) (string, []string) {
-	var hosting, mobile, residential, isp []string
-	add := func(to *[]string, source string) {
-		if !slices.Contains(*to, source) {
-			*to = append(*to, source)
+	from := map[string][]string{} // by the kind they speak for
+	for _, s := range kindSources {
+		kinds, _, _ := s.say(facts, ev)
+		for _, k := range kinds {
+			from[k] = append(from[k], s.name)
 		}
 	}
-	for _, h := range ev.Lists {
-		if slices.Contains(hostingLists, h.List) {
-			add(&hosting, h.List)
+	hosting := from[model.IPKindDatacenter]
+	access := []string{model.IPKindMobile, model.IPKindResidential, model.IPKindISP} // the strongest first
+	if len(hosting) > 0 {
+		all := hosting
+		for _, k := range access {
+			for _, name := range from[k] {
+				if !slices.Contains(all, name) {
+					all = append(all, name)
+				}
+			}
 		}
-	}
-	for _, f := range facts {
-		if isTrue(f.Datacenter) {
-			add(&hosting, f.Source)
+		if len(from) > 1 {
+			return model.IPKindConflict, all
 		}
-		if isTrue(f.Mobile) {
-			add(&mobile, f.Source)
-		}
-		if isTrue(f.Residential) {
-			add(&residential, f.Source)
-		}
-	}
-	switch ev.ASNKind {
-	case model.IPKindDatacenter:
-		add(&hosting, FromASN)
-	case model.IPKindISP, model.IPKindResidential:
-		// A name cannot prove a home connection.
-		add(&isp, FromASN)
-	}
-
-	access := slices.Concat(mobile, residential, isp)
-	switch {
-	case len(hosting) > 0 && len(access) > 0:
-		from := hosting
-		for _, s := range access {
-			add(&from, s)
-		}
-		return model.IPKindConflict, from
-	case len(hosting) > 0:
 		return model.IPKindDatacenter, hosting
-	case len(mobile) > 0:
-		return model.IPKindMobile, mobile
-	case len(residential) > 0:
-		return model.IPKindResidential, residential
-	case len(isp) > 0:
-		return model.IPKindISP, isp
+	}
+	for _, k := range access {
+		if len(from[k]) > 0 {
+			return k, from[k]
+		}
 	}
 	return model.IPKindUnknown, nil
+}
+
+// KindSources names what had a say in a.Kind, whatever it said: a list a was
+// compared with counts without a hit. a and facts are of one report. Two
+// kinds of one exit can be compared only when the names are the same: with
+// others kind goes by weaker or stronger evidence. partial reports that a
+// source left out some of what is asked of it, so that the names do not tell
+// what the kind was judged from.
+func KindSources(a model.ExitAddress, facts []model.SourceFact) (names []string, partial bool) {
+	_, by := group(facts)
+	// ASNKind is derived from Info, which is enough to tell whether the
+	// database knows the address.
+	ev := Evidence{Info: a.Local, Lists: a.Lists, ListsChecked: a.ListsChecked}
+	for _, s := range kindSources {
+		switch _, asked, part := s.say(by[a.IP], ev); {
+		case part:
+			partial = true
+		case asked:
+			names = append(names, s.name)
+		}
+	}
+	return names, partial
+}
+
+// KindSourceNames are all names KindSources can return.
+func KindSourceNames() []string {
+	var names []string
+	for _, s := range kindSources {
+		names = append(names, s.name)
+	}
+	return names
 }
 
 // region compares the independent pieces of evidence for the country: the
@@ -233,5 +315,3 @@ func region(facts []model.SourceFact, ev Evidence) string {
 	}
 	return model.RegionMatch
 }
-
-func isTrue(b *bool) bool { return b != nil && *b }

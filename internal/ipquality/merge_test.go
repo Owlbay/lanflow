@@ -3,6 +3,7 @@ package ipquality
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"lanflow/internal/model"
@@ -277,5 +278,66 @@ func TestCompleteness(t *testing.T) {
 		if v, p := Completeness(c.plan, c.facts, c.addrs); v != c.valid || p != c.planned {
 			t.Errorf("%s: %d / %d, want %d / %d", c.name, v, p, c.valid, c.planned)
 		}
+	}
+}
+
+func TestKindSources(t *testing.T) {
+	no := new(false)
+	echo := ok(model.SourceCloudflare, ipA, "JP")
+	query := ok(model.SourceIPQuery, ipA, "")
+	query.Mobile, query.Datacenter = no, no
+	pure := ok(model.SourceIPPure, ipA, "")
+	pure.Residential = no
+	with := func(f model.SourceFact, fn func(f *model.SourceFact)) model.SourceFact { fn(&f); return f }
+	lists := func(hits []string, checked ...string) Evidence {
+		ev := Evidence{ListsChecked: checked}
+		for _, id := range hits {
+			ev.Lists = append(ev.Lists, model.ListHit{List: id})
+		}
+		return ev
+	}
+	db := func(asn, org, kind string) Evidence {
+		return Evidence{Info: model.EndpointInfo{ASN: asn, ISP: org}, ASNKind: kind}
+	}
+	for name, c := range map[string]struct {
+		facts   []model.SourceFact
+		ev      Evidence
+		names   string
+		partial bool
+	}{
+		"both":            {[]model.SourceFact{pure, query}, Evidence{}, "IPQuery,IPPure", false},
+		"failed":          {[]model.SourceFact{with(query, func(f *model.SourceFact) { f.Status = model.SourceTimeout }), pure}, Evidence{}, "IPPure", false},
+		"another address": {[]model.SourceFact{query, with(pure, func(f *model.SourceFact) { f.IP = ipB })}, Evidence{}, "IPQuery", false},
+		"left out":        {[]model.SourceFact{query, with(pure, func(f *model.SourceFact) { f.Residential = nil })}, Evidence{}, "IPQuery", false},
+		"in part":         {[]model.SourceFact{with(query, func(f *model.SourceFact) { f.Datacenter = nil }), pure}, Evidence{}, "IPPure", true},
+		"none":            {nil, Evidence{}, "", false},
+
+		"lists without a hit":      {nil, lists(nil, "aws", "oracle"), "aws,oracle", false},
+		"lists with a hit":         {nil, lists([]string{"aws"}, "oracle", "aws"), "aws,oracle", false},
+		"lists that do not matter": {nil, lists([]string{"tor"}, "tor", "apple", "drop"), "", false},
+		"known hosting":            {nil, db("AS64500", "Example Cloud", model.IPKindDatacenter), "ASN", false},
+		"known, kind unknown":      {nil, db("AS64500", "Example", model.IPKindUnknown), "ASN", false},
+		"known by name":            {nil, db("", "Example", model.IPKindUnknown), "ASN", false},
+		"not known":                {nil, db("", "", model.IPKindUnknown), "", false},
+		"country only":             {nil, Evidence{Info: geoIP("JP")}, "", false},
+	} {
+		facts := append([]model.SourceFact{echo}, c.facts...)
+		names, partial := KindSources(Merge(facts, map[string]Evidence{ipA: c.ev})[0], facts)
+		if strings.Join(names, ",") != c.names || partial != c.partial {
+			t.Errorf("%s: %q, %v", name, names, partial)
+		}
+	}
+
+	// Whatever backs a kind is among them, and all can be there at once.
+	yes := new(true)
+	facts := []model.SourceFact{echo, query, pure}
+	facts[1].Mobile, facts[1].Datacenter, facts[2].Residential = yes, yes, yes
+	ev := db("AS64500", "Example Telecom", model.IPKindISP)
+	ev.Lists = lists([]string{"tor", "aws", "google", "oracle", "cloudflare", "apple", "drop"}).Lists
+	a := Merge(facts, map[string]Evidence{ipA: ev})[0]
+	names, _ := KindSources(a, facts)
+	if want := []string{"aws", "google", "oracle", "cloudflare", "IPQuery", "IPPure", "ASN"}; a.Kind != model.IPKindConflict ||
+		!slices.Equal(a.KindFrom, want) || !slices.Equal(names, want) || !slices.Equal(KindSourceNames(), want) {
+		t.Errorf("%s from %q, sources %q of %q", a.Kind, a.KindFrom, names, KindSourceNames())
 	}
 }

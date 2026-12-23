@@ -109,6 +109,7 @@ type Service struct {
 	registry    *ipregistry.Client       // registration and routing of the 检测 page (probe_depth.go), with its cache
 	lists       *iplist.Store            // published network lists of the 检测 page (probe_lists.go); its own locks
 	listWork    sync.Mutex               // one relist at a time (probe_lists.go); taken before a run's work lock
+	hist        historyState             // records of the 检测 page (probe_history.go); its own lock
 	probePublic func(ip netip.Addr) bool // tests let documentation addresses pass for public ones; nil = ipquality.IsPublic
 
 	f2    feat2State                    // Wi-Fi rules and WebDAV backup (feat2state.go); its own lock
@@ -146,6 +147,7 @@ type Service struct {
 	drainWait         time.Duration
 	drainPoll         time.Duration
 	drainCloseTimeout time.Duration
+	probeRoundGap     time.Duration // between two rounds of ProbeStability
 }
 
 // state is everything the reads return. Every slice/map handed out is copied.
@@ -1311,6 +1313,7 @@ func (s *Service) Shutdown() {
 		s.closing = true
 		s.bgMu.Unlock()
 		s.wg.Wait()
+		s.closeHistory()
 		s.alog.Infof("Lanflow exited cleanly (system proxy restored: %v)", ours)
 		s.alog.Close()
 		s.em.close()

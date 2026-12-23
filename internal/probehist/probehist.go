@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"lanflow/internal/fsx"
+	"lanflow/internal/ipquality"
 	"lanflow/internal/model"
 )
 
@@ -64,10 +65,11 @@ type Sample struct {
 	IP      string // the primary address; "" = the check got none
 	// The rest is dropped when there is no IP. Values of an unexpected
 	// form are kept as unknown.
-	ASN             string // "AS64500"
-	Country         string // ISO code
-	Kind            string // model.IPKind*
-	IPPure, IPQuery *int   // scores 0–100, nil = not obtained
+	ASN             string   // "AS64500"
+	Country         string   // ISO code
+	Kind            string   // model.IPKind*
+	KindSources     []string // what had a say in Kind (ipquality.KindSources), in any order
+	IPPure, IPQuery *int     // scores 0–100, nil = not obtained
 }
 
 // Token stands for a check in progress (Store.Begin). The zero Token is
@@ -99,12 +101,16 @@ type record struct {
 	At      int64  `json:"t"` // Unix seconds
 	Exit    string `json:"x"`
 	Addr    string `json:"a,omitempty"` // "" = the check failed
+	Family  int    `json:"f,omitempty"` // of Addr, 4 or 6
 	Network string `json:"n,omitempty"` // direct connection only
 	ASN     string `json:"as,omitempty"`
 	Country string `json:"c,omitempty"`
 	Kind    string `json:"k,omitempty"`
-	IPPure  *int   `json:"pure,omitempty"`
-	IPQuery *int   `json:"query,omitempty"`
+	// KindSources are sorted names of ipquality.KindSourceNames; none when
+	// Kind is unknown.
+	KindSources []string `json:"ks,omitempty"`
+	IPPure      *int     `json:"pure,omitempty"`
+	IPQuery     *int     `json:"query,omitempty"`
 }
 
 type file struct {
@@ -208,10 +214,13 @@ func (s *Store) accepts(t Token) bool {
 // Summary sums up the records of one exit (node name or model.ProbeDirect).
 //
 // Changes are counted between successive successful checks; a failed check
-// or a value that was not obtained is not a change. For the direct
-// connection only records of the same network are compared, and those of an
-// unknown network with nothing. Networks counts the networks of the
-// successful checks, all unknown ones as one.
+// or a value that was not obtained is not a change. Only records of the same
+// address family are compared: which one the primary address is of depends
+// on the source that answered. For the direct connection they must be of the
+// same network too, and those of an unknown network are compared with
+// nothing. Kinds are compared when the same sources had a say in them.
+// Networks counts the networks of the successful checks, all unknown ones as
+// one.
 func (s *Store) Summary(exit string) model.ProbeHistory {
 	id := s.digest("exit", exit)
 	direct := exit == model.ProbeDirect
@@ -220,8 +229,16 @@ func (s *Store) Summary(exit string) model.ProbeHistory {
 	defer s.mu.Unlock()
 	s.pruneLocked()
 	h := model.ProbeHistory{Enabled: s.enabled}
-	type seen struct{ addr, asn, kind string }
-	last := map[string]*seen{} // by network; nodes all use ""
+	type group struct {
+		network string // nodes all use ""
+		family  int
+	}
+	type seen struct {
+		addr, asn string
+		kinds     map[string]string // by KindSources
+	}
+	last := map[group]*seen{}
+	distinct := map[int]int{} // by family
 	networks := map[string]bool{}
 	addrs := map[string]int{}
 	var points []model.HistoryPoint
@@ -240,9 +257,10 @@ func (s *Store) Summary(exit string) model.ProbeHistory {
 			h.Valid++
 			if addrs[r.Addr] == 0 {
 				addrs[r.Addr] = len(addrs) + 1
+				distinct[r.Family]++
 			}
 			p = model.HistoryPoint{
-				At: at, OK: true, Addr: addrs[r.Addr],
+				At: at, OK: true, Addr: addrs[r.Addr], Family: r.Family,
 				ASN: r.ASN, Country: r.Country, Kind: r.Kind,
 				IPPure: clone(r.IPPure), IPQuery: clone(r.IPQuery),
 			}
@@ -250,19 +268,28 @@ func (s *Store) Summary(exit string) model.ProbeHistory {
 				networks[r.Network] = true
 			}
 			if !direct || r.Network != "" {
-				l := last[r.Network]
+				g := group{r.Network, r.Family}
+				l := last[g]
 				if l == nil {
-					l = &seen{}
-					last[r.Network] = l
+					l = &seen{kinds: map[string]string{}}
+					last[g] = l
 				}
 				h.IPChanges += changed(&l.addr, r.Addr)
 				h.ASNChanges += changed(&l.asn, r.ASN)
-				h.KindChanges += changed(&l.kind, r.Kind)
+				from := strings.Join(r.KindSources, ",")
+				kind := l.kinds[from]
+				if n := changed(&kind, r.Kind); n > 0 {
+					h.KindChanges += n
+					// What other sources led to was before this change: they
+					// would only see the same one again.
+					clear(l.kinds)
+				}
+				l.kinds[from] = kind
 			}
 		}
 		points = append(points, p)
 	}
-	h.DistinctIPs, h.Networks = len(addrs), len(networks)
+	h.DistinctIPv4, h.DistinctIPv6, h.Networks = distinct[4], distinct[6], len(networks)
 	points = points[max(0, len(points)-recentCount):]
 	slices.Reverse(points)
 	h.Recent = points
@@ -458,7 +485,11 @@ func (s *Store) newRecord(sm Sample) record {
 	if err != nil {
 		return r
 	}
-	r.Addr = s.digest("addr", ip.Unmap().WithZone("").String())
+	ip = ip.Unmap().WithZone("")
+	r.Addr, r.Family = s.digest("addr", ip.String()), 6
+	if ip.Is4() {
+		r.Family = 4
+	}
 	// These come from third parties: keep only the expected forms, so
 	// that no other text ends up in the file.
 	if isASN(sm.ASN) {
@@ -470,6 +501,12 @@ func (s *Store) newRecord(sm Sample) record {
 	switch sm.Kind {
 	case model.IPKindDatacenter, model.IPKindResidential, model.IPKindMobile, model.IPKindISP, model.IPKindConflict:
 		r.Kind = sm.Kind
+		for _, name := range ipquality.KindSourceNames() {
+			if slices.Contains(sm.KindSources, name) {
+				r.KindSources = append(r.KindSources, name)
+			}
+		}
+		slices.Sort(r.KindSources)
 	}
 	r.IPPure, r.IPQuery = score(sm.IPPure), score(sm.IPQuery)
 	return r

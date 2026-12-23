@@ -298,8 +298,15 @@ type ProbeList struct {
 // ProbeHistory sums up the history of one exit (API.ProbeHistory). It
 // holds no addresses.
 type ProbeHistory struct {
-	Enabled                            bool // recording is on; records may exist even when it is off
-	Samples, Valid, DistinctIPs        int
+	Enabled        bool // recording is on; records may exist even when it is off
+	Samples, Valid int
+	// DistinctIPv4 and DistinctIPv6 count the addresses seen. An exit with
+	// one of each has not changed: a check records the primary address only,
+	// which can be of either family.
+	DistinctIPv4, DistinctIPv6 int
+	// Changes are counted within one address family, and the type's only
+	// between records whose type was judged from the same sources, those on
+	// this machine included.
 	IPChanges, ASNChanges, KindChanges int
 	// Networks is how many network environments the records of the direct
 	// connection come from (changes are only counted within one); 0 for a
@@ -314,6 +321,8 @@ type HistoryPoint struct {
 	At   time.Time
 	OK   bool
 	Addr int // the same address gets the same number, from 1; 0 = none. The address itself is not kept
+	// Family is the address's, 4 or 6; 0 = none.
+	Family int
 	// ASN, Country and Kind are "" when unknown.
 	ASN, Country, Kind string
 	IPPure, IPQuery    *int // scores, nil = not obtained

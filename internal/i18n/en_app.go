@@ -468,6 +468,9 @@ func init() {
 			"国际版":                         "International edition",
 			"连接失败":                        "Connection failed",
 
+			// internal/app/probe_history.go
+			"清除检测历史失败：%v": "Could not clear the check history: %v",
+
 			// internal/app/reach.go
 			"Google 接口":  "Google APIs",
 			"Apple 联网检查": "Apple connectivity check",
