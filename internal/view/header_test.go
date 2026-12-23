@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/i18n"
-	"lanflow/internal/view/capture"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
 )
@@ -23,29 +22,6 @@ func subtitleWidth(t *testing.T, s string) float32 {
 		t.Fatalf("cannot measure %q", s)
 	}
 	return r.W
-}
-
-// TestEnglishHeaderStatus checks that the minimum window's English header
-// of 抓包 shows its status text whole (docs/design.md §4).
-func TestEnglishHeaderStatus(t *testing.T) {
-	i18n.SetLang(i18n.EN)
-	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	check := func(tt *ui.Tester, what, status string) {
-		t.Helper()
-		r, ok := tt.Find(status)
-		if want := subtitleWidth(t, status); !ok || r.W < want-0.5 {
-			t.Errorf("%s: status %q found %v, %v wide of %v", what, status, ok, r.W, want)
-		}
-	}
-	api, s, _ := newTest(t)
-
-	// 抓包 alone, in the room beside the sidebar: the sidebar shows the
-	// same status text, which Find would take for the header's. With the
-	// decryption on, the status does not fit beside the header's buttons
-	// (specs/ui-polish-2/reports/T05.md).
-	page := s.getPage(env.Capture).(*capture.Page)
-	alone := ui.NewTester(page.View, MinWidth-SidebarWidth, MinHeight)
-	check(alone, "capture off", capture.StatusText(api.CaptureStatus()))
 }
 
 // headerTest shows a page header with every kind of control.

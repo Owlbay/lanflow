@@ -220,122 +220,141 @@ func (r *replayState) curlFor(goos string) string {
 	return strings.Join(parts, " ")
 }
 
-func (p *Page) replayModal(c *ui.Context, t *ui.Theme) {
+func (p *Page) replayModal(c *ui.Context) {
 	r := &p.rp
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.open {
 		return
 	}
-	e := p.e
+	e, k := p.e, env.Tokens(c)
 	// Lines of the header and body editors: more in the enlarged dialog.
 	minL, maxL := 6, 12
 	if r.big {
 		minL, maxL = 12, 40
 	}
+	method := func() { env.Select(c.Key("rp-method"), i18n.T("方法"), &r.method, replayMethods).Shrink(0) }
+	address := func() {
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+			env.Input(c.Key("rp-url"), &r.url, "").Label(i18n.T("网址"))
+		})
+	}
+	send := func() {
+		if env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("发送"), Busy: r.busy, Disabled: r.busy || strings.TrimSpace(r.url) == ""}).
+			Shrink(0).Clicked() {
+			go p.sendReplay()
+		}
+	}
 	env.Dialog(c.Key(fmt.Sprint("replay-", r.session)), &r.open, env.DialogOptions{Title: i18n.T("重新发送请求"), Width: 780, Expanded: &r.big}, func() {
 		if r.loading {
-			ui.Spinner(c).Size(14, 14).Label(i18n.T("加载中"))
+			env.Spinner(c, env.Sizes(c).IconInline, i18n.T("加载中"))
 			return
 		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Select(c.Key("rp-method"), &r.method, replayMethods).Label(i18n.T("方法")).Width(110)
-			ui.TextInput(c.Key("rp-url"), &r.url).Font("monospace").FontSize(12).Label(i18n.T("网址")).Grow(1)
-			if ui.PrimaryButton(c, i18n.T("发送")).Disabled(r.busy || strings.TrimSpace(r.url) == "").Clicked() {
-				go p.sendReplay()
-			}
-		})
+		row := func(fn func()) { ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(fn) }
+		if p.phone() {
+			row(func() {
+				method()
+				ui.Spacer(c)
+				send()
+			})
+			row(address)
+		} else {
+			row(func() {
+				method()
+				address()
+				send()
+			})
+		}
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
-			ui.Segmented(c.Key("rp-tab"), &r.tab, i18n.T("请求头"), i18n.T("请求体")).Label(i18n.T("请求页签"))
+			env.Segment(c.Key("rp-tab"), []string{i18n.T("请求头"), i18n.T("请求体")}, r.tab, func(i int) { r.tab = i }).Label(i18n.T("请求页签"))
 			ui.Spacer(c)
-			ui.Checkbox(c.Key("rp-direct"), &r.direct, i18n.T("直接连接（不经内核）"))
-			ui.Checkbox(c.Key("rp-follow"), &r.follow, i18n.T("跟随重定向"))
+			checkbox(c, "rp-direct", &r.direct, i18n.T("直接连接（不经内核）"))
+			checkbox(c, "rp-follow", &r.follow, i18n.T("跟随重定向"))
 		})
 		// The editors and the answer scroll together when the window is
 		// too short for them, keeping the buttons in view.
 		ui.Scroll(c.Key("rp-scroll")).Grow(1).Shrink(1).MinHeight(0).Gap(10).Children(func() {
 			switch r.tab {
 			case 0:
-				ui.TextArea(c.Key("rp-headers"), &r.headers).Font("monospace").FontSize(12).Lines(minL, maxL).
-					Placeholder("Content-Type: application/json").Label(i18n.T("请求头"))
-				ui.Text(c, i18n.T("每行一个「名称: 值」；Host 会作为请求的主机名，Content-Length 等由发送时自动计算。")).FontSize(11).TextColor(t.TextMuted)
+				area(c, "rp-headers", i18n.T("请求头"), &r.headers, minL, maxL).Placeholder("Content-Type: application/json")
+				note(c, i18n.T("每行一个「名称: 值」；Host 会作为请求的主机名，Content-Length 等由发送时自动计算。"))
 			case 1:
 				if r.binary != nil {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, i18n.Tf("二进制请求体（%s），按原样发送，不能编辑。", env.FmtBytes(int64(len(r.binary))))).FontSize(12).TextColor(t.TextMuted).Grow(1)
-						if ui.Button(c, i18n.T("清空")).Clicked() {
+						note(c, i18n.Tf("二进制请求体（%s），按原样发送，不能编辑。", env.FmtBytes(int64(len(r.binary))))).Grow(1).Basis(0).MinWidth(0)
+						if env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("清空")}).Clicked() {
 							r.binary = nil
 						}
 					})
 				} else {
-					ui.TextArea(c.Key("rp-body"), &r.body).Font("monospace").FontSize(12).Lines(minL, maxL).Label(i18n.T("请求体"))
+					area(c, "rp-body", i18n.T("请求体"), &r.body, minL, maxL)
 				}
 			}
 			if r.note != "" {
-				ui.Text(c, r.note).FontSize(11).TextColor(t.Warning)
+				env.Text(c, env.TextCaption, r.note).TextColor(k.WarnText)
 			}
 			if r.err != "" {
-				ui.Text(c, r.err).FontSize(12).TextColor(t.Danger).Selectable()
+				env.Text(c, env.TextCaption, r.err).TextColor(k.BadText).Role(ui.RoleAlert).Selectable()
 			}
-			p.replayResult(c, t)
+			p.replayResult(c)
 		})
 	}, func() {
-		if env.DialogButton(ui.Button(c, i18n.T("复制为 cURL")), e.Touch).Clicked() {
+		if env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("复制为 cURL")}).Clicked() {
 			c.WriteClipboard(r.curl())
 			e.Toast(i18n.T("已复制（包含未打码的凭据）"), false)
 		}
 		ui.Spacer(c)
-		if env.DialogButton(ui.Button(c, i18n.T("关闭")), e.Touch).Clicked() {
+		if env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("关闭")}).Clicked() {
 			r.open = false
 		}
 	})
 }
 
 // replayResult shows the answer. Call with mu held.
-func (p *Page) replayResult(c *ui.Context, t *ui.Theme) {
-	r := &p.rp
+func (p *Page) replayResult(c *ui.Context) {
+	r, k, z := &p.rp, env.Tokens(c), env.Sizes(c)
 	switch {
 	case r.busy:
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Spinner(c).Size(14, 14).Label(i18n.T("发送中"))
-			ui.Text(c, i18n.T("发送中…")).FontSize(12).TextColor(t.TextMuted)
+			env.Spinner(c, z.IconInline, i18n.T("发送中"))
+			note(c, i18n.T("发送中…"))
 		})
 		return
 	case r.res == nil:
 		return
 	}
 	res := r.res
-	ui.Column(c).Gap(6).Padding(10).Radius(6).Background(t.Surface).Border(1, t.Border).Children(func() {
+	ui.Column(c).Gap(8).Padding(12).Radius(z.FieldRadius).Border(1, k.Line).Children(func() {
 		if res.Error != "" && res.Status == 0 {
-			ui.Text(c, i18n.Tf("请求失败（%d ms）：%s", res.DurationMs, res.Error)).FontSize(12).TextColor(t.Danger).Selectable()
+			env.Text(c, env.TextCaption, i18n.Tf("请求失败（%d ms）：%s", res.DurationMs, res.Error)).TextColor(k.BadText).Role(ui.RoleAlert).Selectable()
 			return
 		}
 		via := i18n.T("经内核")
 		if res.Via == "direct" {
 			via = i18n.T("直接连接")
 		}
-		col := t.Text
+		col := k.Text
 		if res.Status >= 400 {
-			col = t.Danger
+			col = k.BadText
 		}
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, strconv.Itoa(res.Status)+" "+res.StatusText).FontWeight(600).FontSize(13).TextColor(col)
-			ui.Text(c, fmt.Sprintf("%s · %s · %s · %s", res.Proto, fmtDur(res.DurationMs), env.FmtBytes(res.BodySize), via)).FontSize(11).TextColor(t.TextMuted)
+		ui.Row(c).Gap(10).GapY(8).Wrap().AlignItems(ui.Center).Children(func() {
+			env.Num(c, env.TextBodyStrong, strconv.Itoa(res.Status)+" "+res.StatusText).TextColor(col)
+			env.Num(c, env.TextCaption, fmt.Sprintf("%s · %s · %s · %s", res.Proto, fmtDur(res.DurationMs), env.FmtBytes(res.BodySize), via)).TextColor(k.Muted)
 			ui.Spacer(c)
-			ui.Segmented(c.Key("rp-restab"), &r.resTab, i18n.T("响应体"), i18n.T("响应头")).Label(i18n.T("响应页签"))
+			env.Segment(c.Key("rp-restab"), []string{i18n.T("响应体"), i18n.T("响应头")}, r.resTab, func(i int) { r.resTab = i }).Label(i18n.T("响应页签"))
 		})
 		if res.Truncated {
-			ui.Text(c, i18n.Tf("响应体超过 %s，只显示前面部分。", env.FmtBytes(4<<20))).FontSize(11).TextColor(t.TextMuted)
+			note(c, i18n.Tf("响应体超过 %s，只显示前面部分。", env.FmtBytes(4<<20)))
 		}
 		// The answer takes the window's height left by the editors (about
 		// 420 DIPs), all of it in the enlarged dialog.
 		ui.Scroll(c).MaxHeight(env.DialogMaxHeight(c, 420)).Selectable().Children(func() {
 			if r.resTab == 1 {
-				p.headers(c, t, res.Header)
+				p.headers(c, res.Header)
 				return
 			}
 			// already decoded by the service
-			p.showBody(c, t, &r.bodies, bodyKey{resp: true, reveal: p.reveal}, res.Body, res.BodySize, dropHeader(res.Header, "content-encoding"))
+			p.showBody(c, &r.bodies, bodyKey{resp: true, reveal: p.reveal}, res.Body, res.BodySize, dropHeader(res.Header, "content-encoding"))
 		})
 	})
 }

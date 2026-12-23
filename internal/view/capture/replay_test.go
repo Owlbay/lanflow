@@ -33,7 +33,7 @@ func TestReplayEditor(t *testing.T) {
 	arg := ""
 	e, _ := testEnv(api, &arg)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1300, 900)
+	tt := newTester(p.View, 1300, 900)
 	p.openReplay(3, false)
 	waitFor(t, tt, func() bool { p.rp.mu.Lock(); defer p.rp.mu.Unlock(); return !p.rp.loading })
 	p.rp.mu.Lock()
@@ -88,18 +88,18 @@ func TestPauseRecording(t *testing.T) {
 	arg := ""
 	e, _ := testEnv(api, &arg)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1300, 800)
-	if err := tt.Click("暂停记录"); err != nil {
+	tt := newTester(p.View, 1300, 800)
+	if err := tt.Click("暂停"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !api.CaptureStatus().Settings.NoRecord || !tt.HasText("继续记录") {
+	if !api.CaptureStatus().Settings.NoRecord || !tt.HasText("继续") {
 		t.Fatalf("not paused: %q", tt.Texts())
 	}
 	if p.Wants("conns") {
 		t.Fatal("still wants connections")
 	}
-	if err := tt.Click("继续记录"); err != nil {
+	if err := tt.Click("继续"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
