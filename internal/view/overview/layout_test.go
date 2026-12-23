@@ -63,7 +63,7 @@ func TestMinWindowShowsSpeedCard(t *testing.T) {
 		}
 		// The second route's name shows, not just its heading.
 		sub, _ := tt.Find(i18n.T("当前订阅"))
-		if r, ok := tt.Find("🇭🇰 香港 01"); !ok || r.Y+r.H > sub.Y {
+		if r, ok := tt.Find("香港 01"); !ok || r.Y+r.H > sub.Y {
 			t.Errorf("%s: the second route %+v (%v) is under 当前订阅 %+v", lang, r, ok, sub)
 		}
 	}
@@ -92,7 +92,7 @@ func TestDirectNoteCentered(t *testing.T) {
 	tt := ui.NewTester(New(e).View, 979, 780)
 	tt.Frame()
 	tt.Frame()
-	note, ok := tt.Find("直连模式")
+	note, ok := tt.Find("流量不经过节点")
 	sub, ok2 := tt.Find("当前订阅")
 	top, ok3 := tt.Find("出口地图")
 	if !ok || !ok2 || !ok3 {

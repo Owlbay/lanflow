@@ -9,41 +9,42 @@ import (
 	"lanflow/internal/model"
 )
 
-// The 出口地图 is an orthographic globe (docs/design.md §5.1 「出口地图规则」):
-// the land is a set of unit vectors computed once per dot spacing, and a
-// frame only rotates and projects them. This file holds the geometry (unit
-// vectors, great circles, the projection), the land cache, the framing of
-// 「你」 and the exits, and the view state the user rotates.
+// The 出口地图 is an orthographic globe seen as from a low orbit
+// (docs/design.md §5.1 「出口地图规则」): its upper edge is the map's horizon,
+// near the top of the box, and most of it lies below the box. This file holds
+// the geometry (unit vectors, great circles, the projection), the coastlines,
+// the framing of 「你」 and the exits, and the view state the user rotates.
 const (
-	// maxLat is how far the view's centre may tilt toward a pole.
+	// maxLat is how far toward a pole the ground in the middle of the map
+	// may turn.
 	maxLat = 72.0
-	// At 1× the whole sphere shows: its radius is half the smaller side of
-	// the box less globeMargin for the atmosphere. The framing zooms in
-	// on 「你」 and the exits so that their box, with room for labels
-	// (fitLabelW × fitLabelH), fills fitFill of the map; the wheel, a
-	// pinch and the buttons zoom between 1× and maxUserZoom, and a double
-	// click or the reset button brings the framing back.
-	globeMargin = 6.0
-	maxUserZoom = 4.0
-	buttonZoom  = 1.35
-	fitFill     = 0.6
-	fitLabelW   = 90.0
-	fitLabelH   = 34.0
-	fitLabelPad = 10.0
+	// globeMargin is how far the horizon keeps from the top of the box, room
+	// for the rim around the globe. At a zoom of 1 the whole sphere shows,
+	// as far from the smaller side of the box.
+	globeMargin = 8.0
+	// focusY is where the view's point stands, down the height of the box:
+	// low enough for the horizon and the arcs over it.
+	focusY = 0.6
+	// maxTilt keeps the ground in the middle of the map off the horizon.
+	maxTilt = 0.95
+	// The framing brings 「你」 and the exits as close as they fit fitW of
+	// the box's width and fitH of its height, and no closer than fitNear
+	// (fitNearH) times its width (height).
+	fitW, fitH        = 0.64, 0.42
+	fitNear, fitNearH = 1.5, 4.0
+	// fitStep is the step of the search for that radius.
+	fitStep = 0.96
+	// fitFront is how far a framed place keeps from the horizon, 0 to 1.
+	fitFront = 0.1
+	// The wheel, a pinch and the buttons zoom between the whole sphere and a
+	// radius maxRadius times the box's width, where the coastlines' corners
+	// begin to show; a double click or the reset button brings the framing
+	// back.
+	maxRadius  = 2.5
+	buttonZoom = 1.35
 	// wheelZoom is how much a notch of the wheel, or a DIP of a touchpad's
 	// scroll, zooms.
 	wheelZoom = 0.0025
-	// dotPx is the spacing of the land dots at the centre of the globe.
-	dotPx = 2.8
-	// Idle motion: after autoDelay without input the globe sways swayAmp
-	// degrees to each side of where it is, once every swayPeriod, so that
-	// the flows stay in view (docs/exit-map.md §4).
-	autoDelay  = 4 * time.Second
-	swayAmp    = 12.0
-	swayPeriod = 36 * time.Second
-	// swayStep is the step of the sway, in degrees: under a pixel at the
-	// globe's usual size.
-	swayStep = 0.25
 	// Inertia after a fling: the angular speed halves about every
 	// inertiaTau and stops under inertiaStop degrees a second.
 	inertiaTau  = 450 * time.Millisecond
@@ -132,14 +133,13 @@ func (g globeProj) rotate(v vec3) (x, y, z float64) {
 // project returns where v (a unit vector, or one lifted above the surface)
 // lands on the screen and how visible it is: 0 behind the globe, rising
 // to 1 as it turns to face the viewer, so that what nears the limb fades.
+// What is lifted past the limb stands against the sky, in plain sight.
 func (g globeProj) project(v vec3) (sx, sy, vis float32) {
 	x, y, z := g.rotate(v)
 	sx, sy = g.cx+float32(x)*g.R, g.cy-float32(y)*g.R
 	rho2 := x*x + y*y
 	if rho2 >= 1 {
-		// Off the disc: a lifted point arching over the limb; it fades
-		// as it goes behind.
-		return sx, sy, float32(clamp((z+0.25)/0.25, 0, 1))
+		return sx, sy, 1
 	}
 	if z < math.Sqrt(1-rho2)-1e-6 {
 		return sx, sy, 0 // behind the front surface
@@ -168,65 +168,91 @@ func (g globeProj) unproject(sx, sy float32) (vec3, bool) {
 
 // ---- land ----
 
-// landCache keeps the land dots as unit vectors for one dot spacing; the
-// spacing follows the zoom so that the dots stay about dotPx apart.
-type landCache struct {
-	step float64
-	vecs []vec3
-}
+// landCache keeps the coastlines as rings of unit vectors.
+type landCache struct{ rings [][]vec3 }
 
-// landStep is the angular spacing of the land dots for a globe of radius
-// R, in whole quarter degrees so that zoom glides rarely rebuild them.
-func landStep(R float32) float64 {
-	if R <= 0 {
-		return 4
-	}
-	px := dotPx + clamp((float64(R)-70)/90, 0, 1)*0.7
-	step := px / (float64(R) * math.Pi / 180)
-	return clamp(math.Round(step*4)/4, 1, 6)
-}
-
-// points returns the land dots for the spacing, rebuilt when it changes:
-// rows of cells step degrees tall, each row's cells about as wide on the
-// ground (fewer toward the poles), a dot at each cell centre on land.
-func (lc *landCache) points(step float64) []vec3 {
-	if lc.step == step && lc.vecs != nil {
-		return lc.vecs
-	}
-	lc.step = step
-	lc.vecs = lc.vecs[:0]
-	for lat := -90 + step/2; lat < 90; lat += step {
-		n := int(math.Round(360 * math.Cos(lat*math.Pi/180) / step))
-		if n < 1 {
-			n = 1
-		}
-		for i := 0; i < n; i++ {
-			lon := -180 + (float64(i)+0.5)*360/float64(n)
-			if geo.OnLand(lat, lon) {
-				lc.vecs = append(lc.vecs, unitVec(lat, lon))
+// outline returns the coastlines, decoded once.
+func (lc *landCache) outline() [][]vec3 {
+	if lc.rings == nil {
+		for _, ring := range geo.LandOutline() {
+			vs := make([]vec3, len(ring))
+			for i, p := range ring {
+				vs[i] = unitVec(p.Lat, p.Lon)
 			}
+			lc.rings = append(lc.rings, vs)
 		}
 	}
-	return lc.vecs
+	return lc.rings
+}
+
+// Two points of the open sea, at least one of them far from any point and
+// from its antipode.
+var seaA, seaB = unitVec(0, -140), unitVec(-30, 80)
+
+// onLand reports whether v lies on land by rings, to the last digit: by how
+// many edges the great circle from the open sea to v crosses.
+func onLand(rings [][]vec3, v vec3) bool {
+	from := seaA
+	if math.Abs(from.dot(v)) > 0.9 {
+		from = seaB
+	}
+	n := from.cross(v)
+	odd := false
+	for _, ring := range rings {
+		a := ring[len(ring)-1]
+		da := n.dot(a)
+		for _, b := range ring {
+			db := n.dot(b)
+			if (da >= 0) != (db >= 0) {
+				// Where the edge meets the plane of the great circle.
+				x := a.scale(math.Abs(db)).add(b.scale(math.Abs(da)))
+				if from.cross(x).dot(n) > 0 && x.cross(v).dot(n) > 0 {
+					odd = !odd
+				}
+			}
+			a, da = b, db
+		}
+	}
+	return odd
 }
 
 // ---- framing ----
 
-// globeFit is a framing of the globe: the point facing the viewer, the
-// radius of the whole sphere and the zoom to start at, for a box of W×H.
+// globeFit is a framing of the globe in a box of W×H: the ground at the
+// view's point (focusY down the middle of the box), the radius of the whole
+// sphere and the zoom to start at.
 type globeFit struct {
 	lat, lon, R float64
 	W, H        float32
 	zoom        float64
 }
 
+// seat returns how the globe stands in a box of W×H at a radius of R: how far
+// down its centre is, and how far the view's point is above the middle of the
+// disc, as a sine. The horizon stays at the top while the globe grows past
+// the bottom of the box.
+func seat(W, H float32, R float64) (cy, tilt float64) {
+	cy = math.Max(globeMargin+R, float64(H)/2)
+	return cy, clamp((cy-focusY*float64(H))/R, -maxTilt, maxTilt)
+}
+
+// proj is the projection of the framing at a radius of R, in a box whose
+// upper left corner is at (x, y).
+func (f globeFit) proj(x, y float32, R float64) globeProj {
+	cy, tilt := seat(f.W, f.H, R)
+	return newGlobeProj(f.lat-math.Asin(tilt)*180/math.Pi, f.lon, x+f.W/2, y+float32(cy), float32(R))
+}
+
+// maxZoom is the closest zoom.
+func (f globeFit) maxZoom() float64 { return math.Max(maxRadius*float64(f.W)/f.R, 1) }
+
 // fitKey is a framing rounded to what shows: a tenth of a degree, a
 // whole DIP.
-type fitKey struct{ lat, lon, R, W, H int64 }
+type fitKey struct{ lat, lon, R, W, H, radius int64 }
 
 func (f globeFit) key() fitKey {
 	r := func(x float64, by float64) int64 { return int64(math.Round(x * by)) }
-	return fitKey{r(f.lat, 10), r(f.lon, 10), r(f.R, 1), r(float64(f.W), 1), r(float64(f.H), 1)}
+	return fitKey{r(f.lat, 10), r(f.lon, 10), r(f.R, 1), r(float64(f.W), 1), r(float64(f.H), 1), r(f.R*f.zoom, 1)}
 }
 
 // fitMemo keeps the last fitGlobe, which only changes with its inputs:
@@ -256,58 +282,72 @@ func globeRadius(W, H float32) float64 {
 	return math.Max(float64(min(W, H))/2-globeMargin, 10)
 }
 
-// fitGlobe frames 「你」 and the exits: the view turns to their spherical
-// mean (you counting double, the destination countries half, so that the
-// globe leans their way) and zooms in so that their box on the screen,
-// with room for their labels, fills fitFill of the map, up to
-// maxUserZoom: close exits, as 上海 → 东京/香港, show large while their
-// requests flow. With no exit, or one behind the globe, the whole sphere
-// shows. Destinations never drive the zoom: one may lie behind the globe,
-// its dashed line still points the way, and a drag brings it round.
+// fitGlobe frames 「你」 and the exits: as close as all of them fit their part
+// of the map, the horizon above them. With no exit 「你」 stands at the view's
+// point. Places too far apart to be seen from one side, as antipodes, show on
+// the whole sphere, turned to their spherical mean (you counting double).
+// Destination countries never drive the framing: one may lie behind the
+// globe, its dashed line still points the way, and a drag brings it round.
 func fitGlobe(you model.Place, exits, dests []model.Place, W, H float32) globeFit {
-	sum := placeVec(you).scale(2)
+	yv := placeVec(you)
+	pts := []vec3{yv}
+	sum := yv.scale(2)
 	for _, p := range exits {
-		sum = sum.add(placeVec(p))
+		v := placeVec(p)
+		pts = append(pts, v)
+		sum = sum.add(v)
 	}
 	lat, lon := sum.unit().latLon()
-	lat = clamp(lat, -maxLat, maxLat)
 	R := globeRadius(W, H)
-	f := globeFit{lat: lat, lon: lon, R: R, W: W, H: H, zoom: 1}
+	f := globeFit{lat: clamp(lat, -maxLat, maxLat), lon: lon, R: R, W: W, H: H, zoom: 1}
+	near := math.Max(math.Min(fitNear*float64(W), fitNearH*float64(H)), R)
 	if len(exits) == 0 {
-		return f.leaning(dests)
+		f.zoom = near / R
+		return f
 	}
-	// Frame you and the exits: zoom so that their box on the screen,
-	// with room for their labels, fills fitFill of the map, and turn so
-	// that the box's centre is the map's. The zoom changes where things
-	// land, so go round a few times.
-	pts := append([]model.Place{you}, exits...)
-	z := 1.0
-	for i := 0; i < 4; i++ {
-		g := newGlobeProj(lat, lon, 0, 0, float32(R*z))
+	for r := near; r > R; r *= fitStep {
+		if g, ok := f.framing(pts, r); ok {
+			return g
+		}
+	}
+	return f.leaning(dests)
+}
+
+// framing turns f so that the middle of pts, 「你」 first, is at the view's
+// point at a radius of r, and reports whether they, and the arcs to them, fit.
+func (f globeFit) framing(pts []vec3, r float64) (globeFit, bool) {
+	f.zoom = r / f.R
+	W, H := float64(f.W), float64(f.H)
+	for i := 0; ; i++ {
+		g := f.proj(0, 0, r)
 		x0, x1, y0, y1 := math.Inf(1), math.Inf(-1), math.Inf(1), math.Inf(-1)
-		for _, p := range pts {
-			x, y, vis := g.project(placeVec(p))
-			if vis <= 0 {
-				return f.leaning(dests)
+		for _, v := range pts {
+			if _, _, z := g.rotate(v); z < fitFront {
+				return f, false
 			}
+			x, y, _ := g.project(v)
 			x0, x1 = math.Min(x0, float64(x)), math.Max(x1, float64(x))
 			y0, y1 = math.Min(y0, float64(y)), math.Max(y1, float64(y))
 		}
-		x0, x1 = x0-fitLabelPad, x1+fitLabelW
-		y0, y1 = y0-fitLabelH/2, y1+fitLabelH/2
-		next := math.Min(fitFill*float64(W)/(x1-x0), fitFill*float64(H)/(y1-y0)) * z
-		next = clamp(next, 1, maxUserZoom)
-		if v, ok := g.unproject(float32((x0+x1)/2), float32((y0+y1)/2)); ok {
-			lat, lon = v.latLon()
-			lat = clamp(lat, -maxLat, maxLat)
+		if x1-x0 > fitW*W || y1-y0 > fitH*H {
+			return f, false
 		}
-		z = next
+		if i == 6 {
+			for _, v := range pts[1:] {
+				x, y, _ := g.project(arcPoint(pts[0], v, arcLift(pts[0], v, 0), 0.5))
+				if x < 0 || float64(x) > W || y < 2 {
+					return f, false
+				}
+			}
+			return f, true
+		}
+		mid, ok := g.unproject(float32((x0+x1)/2), float32((y0+y1)/2))
+		if !ok {
+			return f, false
+		}
+		lat, lon := mid.latLon()
+		f.lat, f.lon = clamp(lat, -maxLat, maxLat), lon
 	}
-	if z <= 1 {
-		return f.leaning(dests)
-	}
-	f.lat, f.lon, f.zoom = lat, lon, z
-	return f
 }
 
 // leaning turns a whole-sphere framing a little toward the destination
@@ -335,50 +375,46 @@ func lerpFit(a, b globeFit, k float64) globeFit {
 
 // viewState is where the globe is turned to. The framing glides when the
 // set of places changes (fit), the user drags it round (drag, fling),
-// zooms with the wheel (zoomBy) and double-clicks to come back
-// (recenter), and left alone it sways slowly (shown), never under reduced
-// motion.
+// zooms with the wheel (zoomBy) and double-clicks to come back (recenter).
 type viewState struct {
 	target   globeFit // the last framing asked for
-	cur      globeFit // where the globe is, sway aside
+	cur      globeFit // where the globe is
 	from, to globeFit // the glide in progress
 	start    time.Time
 	has      bool
 
-	zoom      float64   // the user's zoom, 1 (the whole sphere) to maxUserZoom
-	held      bool      // the pointer presses the globe
-	dragDist  float32   // how far the press moved
-	lastInput time.Time // the last drag, fling or recentre
-	swayOff   float64   // the sway's offset of the last frame, degrees
-	paused    bool      // the window is inactive: no sway (set by the page before shown)
-	swayHeld  bool      // the sway was paused (inactive window or reduced motion) in the last frame
-	vLat      float64   // inertia, degrees a second
-	vLon      float64
-	tick      time.Time // the last inertia step
+	zoom     float64 // the user's zoom, 1 (the whole sphere) to maxZoom
+	dragDist float32 // how far the press moved
+	vLat     float64 // inertia, degrees a second
+	vLon     float64
+	tick     time.Time // the last inertia step
+
+	runs flowRuns // when the dots last left 「你」
+	lit  string   // the route whose row the pointer or a finger is on, "" for none
 
 	buf globeBuffers // per-frame scratch, reused
 }
 
 // fit takes the framing of this frame's places and returns the view to
 // draw and whether it is gliding. The first framing and size changes
-// jump; a new framing glides from where the globe is, interrupting a
+// jump, a new size keeping how far the user zoomed from the framing; a new
+// framing glides from where the globe is, interrupting a
 // drag's inertia; the same framing leaves a user's rotation alone.
 func (v *viewState) fit(target globeFit, now time.Time, reduce bool) (globeFit, bool) {
 	if !v.has || v.cur.W != target.W || v.cur.H != target.H {
-		if !v.has {
+		if v.has {
+			v.zoom = clamp(v.zoomFactor()/v.target.zoom*target.zoom, 1, target.maxZoom())
+		} else {
 			v.zoom = target.zoom
 		}
 		v.target, v.cur, v.to, v.has = target, target, target, true
-		v.start, v.swayOff, v.vLat, v.vLon = time.Time{}, 0, 0, 0
-		v.lastInput = now
+		v.start, v.vLat, v.vLon = time.Time{}, 0, 0
 		return v.cur, false
 	}
 	if target.key() != v.target.key() {
 		// New routes: frame them afresh, zoom included.
 		v.target = target
-		v.bake()
 		v.vLat, v.vLon = 0, 0
-		v.lastInput = now
 		if reduce {
 			v.cur, v.zoom, v.start = target, target.zoom, time.Time{}
 			return v.cur, false
@@ -405,13 +441,6 @@ func (v *viewState) glide(now time.Time) (globeFit, bool) {
 	return v.cur, true
 }
 
-// bake folds the sway's offset into the view so that nothing jumps when
-// the sway stops.
-func (v *viewState) bake() {
-	v.cur.lon = normLon(v.cur.lon + v.swayOff)
-	v.swayOff = 0
-}
-
 // radius is the radius drawn: the whole sphere's, zoomed by the user.
 func (v *viewState) radius() float64 {
 	return v.cur.R * v.zoomFactor()
@@ -424,38 +453,36 @@ func (v *viewState) zoomFactor() float64 {
 	return v.zoom
 }
 
-// zoomBy zooms by a factor about the centre, within 1 and maxUserZoom;
+// proj is the projection of where the globe is, in a box at (x, y).
+func (v *viewState) proj(x, y float32) globeProj { return v.cur.proj(x, y, v.radius()) }
+
+// zoomBy zooms by a factor about the view's point, within 1 and maxZoom;
 // the user's zoom stays until a reset or new routes.
-func (v *viewState) zoomBy(factor float64, now time.Time) {
+func (v *viewState) zoomBy(factor float64) {
 	if !v.has || factor <= 0 || math.IsNaN(factor) || math.IsInf(factor, 0) {
 		return
 	}
-	v.zoomTo(v.zoomFactor()*factor, now)
+	v.zoomTo(v.zoomFactor() * factor)
 }
 
-// zoomTo sets the zoom, within 1 and maxUserZoom, ending any glide.
-func (v *viewState) zoomTo(zoom float64, now time.Time) {
+// zoomTo sets the zoom, within 1 and maxZoom, ending any glide.
+func (v *viewState) zoomTo(zoom float64) {
 	if !v.has || math.IsNaN(zoom) {
 		return
 	}
-	v.bake()
-	v.zoom = clamp(zoom, 1, maxUserZoom)
+	v.zoom = clamp(zoom, 1, v.cur.maxZoom())
 	v.start, v.vLat, v.vLon = time.Time{}, 0, 0
-	v.lastInput = now
 }
 
 // zoomAt zooms by a factor about the point (px, py) of the box, so that
 // the ground under the pointer stays under it: the globe turns as it
-// grows. Off the disc it zooms about the centre.
-func (v *viewState) zoomAt(factor float64, px, py float32, now time.Time) {
+// grows. Off the disc it zooms about the view's point.
+func (v *viewState) zoomAt(factor float64, px, py float32) {
 	if !v.has {
 		return
 	}
-	v.bake()
-	cx, cy := v.cur.W/2, v.cur.H/2
-	before := newGlobeProj(v.cur.lat, v.cur.lon, cx, cy, float32(v.radius()))
-	under, on := before.unproject(px, py)
-	v.zoomBy(factor, now)
+	under, on := v.proj(0, 0).unproject(px, py)
+	v.zoomBy(factor)
 	if !on {
 		return
 	}
@@ -463,9 +490,8 @@ func (v *viewState) zoomAt(factor float64, px, py float32, now time.Time) {
 	// moving the centre by the two points' difference is close, and a
 	// few rounds make it exact.
 	lat0, lon0 := under.latLon()
-	for i := 0; i < 4; i++ {
-		after := newGlobeProj(v.cur.lat, v.cur.lon, cx, cy, float32(v.radius()))
-		there, ok := after.unproject(px, py)
+	for i := 0; i < 8; i++ {
+		there, ok := v.proj(0, 0).unproject(px, py)
 		if !ok {
 			break
 		}
@@ -473,46 +499,47 @@ func (v *viewState) zoomAt(factor float64, px, py float32, now time.Time) {
 		v.cur.lat = clamp(v.cur.lat+lat0-lat1, -maxLat, maxLat)
 		v.cur.lon = normLon(v.cur.lon + unwrap(lon0, lon1) - lon1)
 	}
-	v.start, v.vLat, v.vLon = time.Time{}, 0, 0
 }
 
-// drag turns the globe under a pointer that moved dx, dy DIPs: the ground
-// under the pointer follows it.
-func (v *viewState) drag(dx, dy float32, now time.Time) {
+// turnRate is how many degrees a DIP of the pointer turns the globe, down and
+// across, for the ground at the view's point to follow it.
+func (v *viewState) turnRate() (lat, lon float64) {
+	R := math.Max(v.radius(), 1)
+	_, tilt := seat(v.cur.W, v.cur.H, R)
+	k := 180 / math.Pi / R
+	return k / math.Sqrt(1-tilt*tilt), k / math.Cos(v.cur.lat*math.Pi/180)
+}
+
+// drag turns the globe under a pointer that moved dx, dy DIPs.
+func (v *viewState) drag(dx, dy float32) {
 	if !v.has {
 		return
 	}
-	v.bake()
 	v.start, v.vLat, v.vLon = time.Time{}, 0, 0
-	v.lastInput = now
 	v.dragDist += float32(math.Abs(float64(dx)) + math.Abs(float64(dy)))
-	k := 180 / math.Pi / math.Max(v.radius(), 1)
-	v.cur.lon = normLon(v.cur.lon - float64(dx)*k)
-	v.cur.lat = clamp(v.cur.lat+float64(dy)*k, -maxLat, maxLat)
+	kLat, kLon := v.turnRate()
+	v.cur.lon = normLon(v.cur.lon - float64(dx)*kLon)
+	v.cur.lat = clamp(v.cur.lat+float64(dy)*kLat, -maxLat, maxLat)
 }
 
 // fling keeps the globe turning after the pointer let go at vx, vy DIPs a
 // second, slowing down; reduced motion stops it at once.
 func (v *viewState) fling(vx, vy float32, now time.Time, reduce bool) {
-	v.lastInput = now
 	if reduce || !v.has {
 		return
 	}
-	k := 180 / math.Pi / math.Max(v.radius(), 1)
-	v.vLon = clamp(-float64(vx)*k, -inertiaMax, inertiaMax)
-	v.vLat = clamp(float64(vy)*k, -inertiaMax, inertiaMax)
+	kLat, kLon := v.turnRate()
+	v.vLon = clamp(-float64(vx)*kLon, -inertiaMax, inertiaMax)
+	v.vLat = clamp(float64(vy)*kLat, -inertiaMax, inertiaMax)
 	v.tick = now
 }
 
-// recenter glides back to the framing of the places, the whole sphere in
-// view again.
+// recenter glides back to the framing of the places.
 func (v *viewState) recenter(now time.Time, reduce bool) {
 	if !v.has {
 		return
 	}
-	v.bake()
 	v.vLat, v.vLon = 0, 0
-	v.lastInput = now
 	if reduce {
 		v.cur, v.zoom, v.start = v.target, v.target.zoom, time.Time{}
 		return
@@ -521,46 +548,22 @@ func (v *viewState) recenter(now time.Time, reduce bool) {
 	v.from.zoom = v.zoomFactor()
 }
 
-// shown returns the view to draw this frame, after the frame's fit: the
-// inertia of a fling, then the idle sway once nothing has happened for
-// autoDelay, and whether the globe is moving on its own.
-func (v *viewState) shown(now time.Time, reduce bool) (globeFit, bool) {
-	moving := false
-	if v.vLat != 0 || v.vLon != 0 {
-		dt := now.Sub(v.tick).Seconds()
-		v.tick = now
-		if dt > 0 {
-			v.cur.lat = clamp(v.cur.lat+v.vLat*dt, -maxLat, maxLat)
-			v.cur.lon = normLon(v.cur.lon + v.vLon*dt)
-			decay := math.Exp(-dt / inertiaTau.Seconds())
-			v.vLat, v.vLon = v.vLat*decay, v.vLon*decay
-			if math.Hypot(v.vLat, v.vLon) < inertiaStop {
-				v.vLat, v.vLon = 0, 0
-			}
-		}
-		v.lastInput = now
-		moving = true
+// coast turns the globe on after a fling, following the frame's fit, and
+// reports whether it still turns.
+func (v *viewState) coast(now time.Time) bool {
+	if v.vLat == 0 && v.vLon == 0 {
+		return false
 	}
-	// The sway pauses with the window inactive: where it stopped is kept
-	// (nothing jumps), and it starts again autoDelay after the window is
-	// active, from there, as after an input.
-	if held := reduce || v.paused; held != v.swayHeld {
-		v.swayHeld = held
-		v.bake()
-		v.lastInput = now
-	}
-	v.swayOff = 0
-	if !v.swayHeld && !v.held && v.start.IsZero() && !v.lastInput.IsZero() {
-		if idle := now.Sub(v.lastInput) - autoDelay; idle > 0 {
-			// In steps of swayStep: the ground's canvas is drawn again
-			// only when the globe turned a step, not every frame of a
-			// motion of two degrees a second.
-			off := swayAmp * math.Sin(2*math.Pi*idle.Seconds()/swayPeriod.Seconds())
-			v.swayOff = math.Round(off/swayStep) * swayStep
-			moving = true
+	dt := now.Sub(v.tick).Seconds()
+	v.tick = now
+	if dt > 0 {
+		v.cur.lat = clamp(v.cur.lat+v.vLat*dt, -maxLat, maxLat)
+		v.cur.lon = normLon(v.cur.lon + v.vLon*dt)
+		decay := math.Exp(-dt / inertiaTau.Seconds())
+		v.vLat, v.vLon = v.vLat*decay, v.vLon*decay
+		if math.Hypot(v.vLat, v.vLon) < inertiaStop {
+			v.vLat, v.vLon = 0, 0
 		}
 	}
-	out := v.cur
-	out.lon = normLon(out.lon + v.swayOff)
-	return out, moving
+	return true
 }

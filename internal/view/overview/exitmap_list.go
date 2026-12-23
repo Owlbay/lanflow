@@ -1,4 +1,4 @@
-// The list of routes beside the globe: 当前出口, then 其他路由.
+// The rows of the routes: under the map in the 出口 card, or beside it.
 
 package overview
 
@@ -13,30 +13,20 @@ import (
 	"lanflow/internal/view/env"
 )
 
-// routesMinH shows 当前出口 whole and the name of one of 其他路由.
-const routesMinH = 152
+// routesMinH shows two routes.
+const routesMinH = 136
 
-// routeCard is the list of routes beside the globe: 当前出口, then 其他路由.
+// routeCard is the list of routes beside the globe, for the overview until
+// its cards are laid out anew with exitsCard.
 func (p *Page) routeCard(c *ui.Context, st model.Status, rs []route) {
-	t := c.Theme()
-	run := st.Core == model.CoreRunning
-	direct := st.Mode == model.ModeDirect
-	p.mu.Lock()
-	probing := p.probing
-	p.mu.Unlock()
 	// Basis 0: the card takes the height the cards under it leave and
 	// scrolls in itself, rather than pushing them out of a short window. It
-	// keeps room for 当前出口 and one of 其他路由; below that the column
-	// scrolls (side-cards).
-	sc := ui.Scroll(c.Key("routes")).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Grow(1).Shrink(1).Basis(0).MinHeight(routesMinH)
-	h := sc.Bounds().H
-	sc.Children(func() {
-		col := ui.Column(c).Padding(10, 6).Gap(2)
-		if h > 0 && (!run || direct || len(rs) == 0) {
-			col.MinHeight(h - 2).Justify(ui.Center) // within the border
-		}
-		col.Children(func() {
-			p.routeList(c, st, rs, run, direct, probing)
+	// keeps room for two routes; below that the column scrolls (side-cards).
+	env.Card(c).Clip().Grow(1).Shrink(1).Basis(0).MinHeight(routesMinH).Children(func() {
+		sc := ui.Scroll(c.Key("routes")).Fill()
+		h := sc.Bounds().H
+		sc.Children(func() {
+			ui.Column(c).MinHeight(h).Justify(ui.Center).Children(func() { p.routeRows(c, st, rs, false) })
 		})
 	})
 }
@@ -63,87 +53,87 @@ func pathNote(ex model.ExitInfo, t *ui.Theme) (string, ui.Color) {
 	}
 }
 
-// routeList is the right-hand list: 当前出口, then 其他路由.
-func (p *Page) routeList(c *ui.Context, st model.Status, rs []route, run, direct, probing bool) {
-	t := c.Theme()
-	k := p.e.Kit
+// routeRows are the routes, the main one first, or one line that says why
+// there are none; with the core stopped the switch above says it. Pointing at
+// a row, or holding a finger on it, dims the other lines of the map. Under the
+// map a line sets them off.
+func (p *Page) routeRows(c *ui.Context, st model.Status, rs []route, underMap bool) {
+	k, s := env.Tokens(c), env.Sizes(c)
+	note := ""
 	switch {
-	case !run:
-		ui.Text(c, i18n.T("内核未启动")).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
+	case st.Core != model.CoreRunning:
 		return
-	case direct:
-		ui.Column(c).Gap(4).Children(func() {
-			ui.Text(c, i18n.T("直连模式")).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
-			ui.Text(c, i18n.T("流量不经过节点，无出口可显示")).FontSize(11).TextColor(t.TextMuted).TextAlign(ui.Center)
-		})
-		return
+	case st.Mode == model.ModeDirect:
+		note = i18n.T("流量不经过节点")
 	case len(rs) == 0:
-		ui.Text(c, i18n.T("暂无路由")).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
+		note = i18n.T("暂无路由")
+	}
+	if note != "" {
+		env.Text(c, env.TextCaption, note).TextColor(k.Muted).TextAlign(ui.Center).Padding(16, s.CardPadWide)
 		return
 	}
-	px := p.e.API.Proxies()
-	chains := p.e.API.ProxyChains()
-	for i, r := range rs {
-		if i == 0 {
-			ui.Text(c, i18n.T("当前出口")).FontSize(11).TextColor(t.TextMuted).Padding(0, 6, 2, 6)
-		} else if i == 1 {
-			ui.Text(c, i18n.T("其他路由")).FontSize(11).TextColor(t.TextMuted).Padding(10, 6, 2, 6)
+	px, chains := p.e.API.Proxies(), p.e.API.ProxyChains()
+	ui.Column(c).Shrink(0).Padding(0, s.CardPadWide, 6, s.CardPadWide).Children(func() {
+		if underMap {
+			ui.Box(c).Height(1).Background(k.Hair)
 		}
-		rt := r
-		col := routeColor(rt, t)
-		groups := strings.Join(rt.Groups, " · ")
-		item := env.ClickableColumn(c.Key("route:"+rt.Group), i18n.Tf("%s：%s，在代理页查看", groups, rt.Node)).Padding(6).Gap(4).Radius(6)
-		if item.Hovered() {
-			item.Background(t.SurfaceHover)
-		}
-		item.Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(10, 10).Radius(2).Background(col).Shrink(0)
-				name := profile.DisplayName(rt.Node, chains) // a chain's exit node by the node it clones
-				if rt.place != nil {
-					name = env.FlagPrefixFor(p.e.Mac, rt.place.Country) + name
-				}
-				size := float32(13)
-				if i > 0 {
-					size = 12
-				}
-				ui.Text(c, name).FontSize(size).FontWeight(600).SingleLine().Grow(1).Shrink(1).Tooltip(rt.Node)
-				pr := px.Proxies[rt.Node]
-				k.Delay(c, pr.Delay, pr.Testing)
-			})
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				city := i18n.T("位置未知")
-				if rt.place != nil {
-					city = rt.place.City
-				}
-				// One group: 「🚀 节点选择 · 洛杉矶」. Groups merged into
-				// this exit: the city with their count here, the groups
-				// on the line below, wrapping.
-				sub := rt.Group + " · " + city
-				if rt.merged() {
-					sub = i18n.Tf("%s · %d 个分组", city, len(rt.Groups))
-				}
-				ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).SingleLine().Grow(1).Shrink(1).Tooltip(sub)
-				switch {
-				case rt.place == nil:
-				case probing:
-					k.Tag(c, i18n.T("实测中…"), "gray")
-				case rt.Exit.Source == model.LocateProbe:
-					k.Tag(c, i18n.T("实测"), "green")
-				default:
-					k.Tag(c, i18n.T("推测"), "gray")
-				}
-			})
-			if rt.merged() {
-				ui.Text(c, groups).FontSize(11).TextColor(t.TextMuted)
+		ui.Column(c).Dividers(1, k.Hair).Children(func() {
+			for _, rt := range rs {
+				p.routeRow(c, rt, px.Proxies[rt.Node], profile.DisplayName(rt.Node, chains))
 			}
-			if note, col := pathNote(rt.Exit, t); note != "" {
-				ui.Text(c, note).FontSize(11).TextColor(col)
-			}
-			ui.Text(c, i18n.Tf("%s · %d 个连接", env.FmtSpeed(rt.Speed), rt.Connections)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
 		})
-		if item.Clicked() {
-			p.e.Navigate(env.Proxies, rt.Group)
-		}
+	})
+}
+
+// routeRow is one route: its region, node, groups and connections, what is
+// unusual about its exit, and its latency. A click opens its group in 代理.
+func (p *Page) routeRow(c *ui.Context, rt route, node model.Proxy, name string) {
+	t, k := c.Theme(), env.Tokens(c)
+	groups := strings.Join(rt.Groups, " · ")
+	row := env.ClickableRow(c.Key("route:"+rt.Group), i18n.Tf("%s：%s，在代理页查看", groups, rt.Node)).
+		MinHeight(env.Sizes(c).TableRow).Padding(8, 0).Gap(12).AlignItems(ui.Center)
+	if row.Hovered() || row.Pressed() {
+		p.view.lit = rt.Group
+		row.Draw(func(pt *ui.Painter, r ui.Rect) {
+			pt.Fill(ui.Rect{X: r.X - 8, Y: r.Y + 1, W: r.W + 16, H: r.H - 2}, k.Hover, 10)
+		})
+	}
+	_, _, special := env.CanonicalRoute(rt.Node)
+	code, sub := "–", groups
+	switch {
+	case rt.place != nil:
+		code = rt.place.Country
+	case !special:
+		sub += " · " + i18n.T("位置未知")
+	}
+	if rt.Connections > 0 {
+		sub = i18n.Tf("%s · %d 个连接", sub, rt.Connections)
+	}
+	if rt.Speed > 0 {
+		sub += " · " + env.FmtSpeed(rt.Speed)
+	}
+	row.Children(func() {
+		env.Tile(c, code)
+		ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				title := env.OneLine(c, env.Text(c, env.TextBodyStrong, name)).Shrink(1)
+				if name != rt.Node || title.Truncated() {
+					title.Tooltip(rt.Node)
+				}
+				ui.Box(c).Size(6, 6).Shrink(0).Radius(env.RadiusFull).Background(routeColor(rt, t))
+				// A measured place is as it should be, and says nothing.
+				if rt.place != nil && rt.Exit.Source != model.LocateProbe {
+					env.Tag(c, i18n.T("推测"), "gray")
+				}
+			})
+			env.Num(c, env.TextCaption, sub).TextColor(k.Muted)
+			if note, col := pathNote(rt.Exit, t); note != "" {
+				env.Text(c, env.TextCaption, note).TextColor(env.StatusText(t, col))
+			}
+		})
+		env.Delay(c, node.Delay, node.Testing)
+	})
+	if row.Clicked() {
+		p.e.Navigate(env.Proxies, rt.Group)
 	}
 }

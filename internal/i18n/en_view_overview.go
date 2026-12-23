@@ -10,9 +10,7 @@ func init() {
 			"经各出口访问 Cloudflare trace，测出真实出口位置": "Reach Cloudflare trace through each exit to find its real location",
 			"实测中…":       "Measuring…",
 			"查看经 %s 的连接": "Show connections via %s",
-			"已更新出口位置":    "Exit locations updated",
-			"你 · %s":     "You · %s",
-			"你 · %s（推测）": "You · %s (guessed)",
+			"%s（推测）":     "%s (guessed)",
 			"。拖动可旋转地球，滚轮缩放，双击复位": ". Drag to turn the globe, scroll to zoom, double-click to reset.",
 			"放大":   "Zoom in",
 			"缩小":   "Zoom out",
@@ -20,15 +18,13 @@ func init() {
 			"地球全景": "Whole globe",
 
 			// internal/view/overview/exitmap_list.go
-			"直连模式": "Direct Mode",
-			"流量不经过节点，无出口可显示": "Traffic bypasses the nodes; no exits to show",
+			"流量不经过节点":      "Traffic bypasses the nodes",
 			"暂无路由":         "No Routes",
 			"当前出口":         "Current Exit",
 			"其他路由":         "Other Routes",
 			"%s：%s，在代理页查看": "%s: %s, see Proxies",
 			"位置未知":         "Unknown location",
 			"%s · %d 个连接":  "%s · %d connections",
-			"%s · %d 个分组":  "%s · %d groups",
 			"经中转 · %s":     "Via relay · %s",
 
 			// internal/view/overview/exitmap_routes.go
@@ -50,8 +46,8 @@ func init() {
 			"实时速度":             "Live Speed",
 			"终端代理":             "Terminal Proxy",
 			"复制到剪贴板":           "Copy to clipboard",
-			"未能经物理网卡实测你的位置，地图上的「你」按系统时区推测": "Your location was not measured over the physical network interface; “You” on the map is a guess from the system time zone",
-			"你的位置：未知": "Your location: unknown",
+			"地图上的「你」按系统时区推测": "“You” on the map is a guess from the system time zone",
+			"你的位置：未知":        "Your location: unknown",
 
 			// internal/view/overview/divider.go
 			"调整出口地图与右侧栏宽度":                 "Resize the exit map and the side column",

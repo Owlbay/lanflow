@@ -1,10 +1,9 @@
-// The exit map's data: the routes with their places, colours and eased
-// speeds, where 「你」 is, and the destination countries of each route.
+// The exit map's data: the routes with their places and colours, where 「你」
+// is, and the destination countries of each route.
 
 package overview
 
 import (
-	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -69,7 +68,24 @@ type route struct {
 	model.ExitRoute
 	Groups []string
 	place  *model.Place
-	color  ui.Color
+	colors *routeColors
+}
+
+// routeColors are the colours of the exits in use (env.RouteColorsFor), the
+// same as on the other pages. All routes of a build share one: it is worked
+// out once per theme, not for every row and line.
+type routeColors struct {
+	exits []model.ExitRoute
+	theme *ui.Theme
+	by    map[string]ui.Color
+}
+
+func (rc *routeColors) of(t *ui.Theme, node string) ui.Color {
+	if rc.theme != t {
+		rc.theme, rc.by = t, env.RouteColorsFor(t, rc.exits)
+	}
+	key, _, _ := env.CanonicalRoute(node)
+	return rc.by[key]
 }
 
 // merged reports whether the route stands for more than one group.
@@ -161,52 +177,28 @@ var localPlace = sync.OnceValue(func() *model.Place {
 	return nil
 })
 
-// routes collects the exit routes with their places and colors, and
-// eases the smoothed speeds towards the measured ones by the time since
-// the last call (k = 1 − e^(−dt/τ)), so the easing does not depend on
-// how often the page is built.
-func (p *Page) routes(now time.Time) []route {
-	out := mergeRoutes(p.e.API.ExitRoutes())
-	k := 0
+// routes collects the exit routes with their places and colours. The time is
+// not used: the pages that call it still pass one.
+func (p *Page) routes(time.Time) []route {
+	exits := p.e.API.ExitRoutes()
+	out := mergeRoutes(exits)
+	colors := &routeColors{exits: exits}
 	seen := map[string]bool{}
 	for i := range out {
 		r := &out[i]
-		if i == 0 || r.Main {
-			r.color = ui.Color{}
-		} else {
-			r.color = env.RouteColors[k%len(env.RouteColors)]
-			k++
-		}
+		r.colors = colors
 		seen[r.Group] = true
-		f := p.flows[r.Group]
-		if f == nil {
-			f = &flow{speed: float64(r.Speed), eased: now}
-			p.flows[r.Group] = f
+		if p.flows[r.Group] == nil {
+			p.flows[r.Group] = &flow{}
 		}
-		f.ease(float64(r.Speed), now)
 	}
 	for g := range p.flows {
 		if !seen[g] {
 			delete(p.flows, g)
 		}
 	}
+	p.view.runs.keep(exits)
 	return out
-}
-
-// ease moves the shown speed towards target by the time since the last
-// easing; a flow drawn before it had a speed (eased zero) takes it at once.
-func (f *flow) ease(target float64, now time.Time) {
-	if f.eased.IsZero() {
-		f.speed, f.eased = target, now
-		return
-	}
-	dt := now.Sub(f.eased)
-	if dt <= 0 {
-		return
-	}
-	f.eased = now
-	k := 1 - math.Exp(-float64(dt)/float64(speedTau))
-	f.speed += (target - f.speed) * k
 }
 
 // destinations returns the destination countries of each route's live
@@ -408,9 +400,5 @@ func mapDescription(you *model.Place, rs []route, dests map[string][]dest) strin
 	return b.String()
 }
 
-func routeColor(r route, t *ui.Theme) ui.Color {
-	if r.color == (ui.Color{}) {
-		return t.Accent
-	}
-	return r.color
-}
+// routeColor is the colour of a route's line, exit and row.
+func routeColor(r route, t *ui.Theme) ui.Color { return r.colors.of(t, r.Node) }

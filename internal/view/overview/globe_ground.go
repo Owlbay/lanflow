@@ -2,39 +2,43 @@ package overview
 
 import (
 	"math"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"lanflow/internal/view/env"
 )
 
-// The ground of the globe, the graticule and the land dots, is the bulk
-// of what a frame of the map paints (a few thousand dots, hundreds of
-// line segments) and changes only when the globe turns, the box resizes
-// or the theme changes. It is drawn into a canvas, a texture where the
-// window draws on the GPU, and every other frame shows it for the price
-// of an image: the request animation, the pulse and the labels over a
-// still globe then cost almost nothing, and a frame that turns the globe
-// redraws the canvas.
+// The ground of the globe, its sea, graticule, land and rim, is the bulk of
+// what a frame of the map paints and changes only when the globe turns, the
+// box resizes or the theme changes. It is drawn into a canvas, a texture
+// where the window draws on the GPU, and every other frame shows it for the
+// price of an image: the dots and the labels over a still globe then cost
+// almost nothing, and a frame that turns the globe redraws the canvas.
 //
-// The graticule is stroked opaque, in its colour blended over the disc's
-// beforehand, which the GPU draws as plain segments: stroked translucent,
-// a polyline is rasterized on the CPU as one mask the size of the disc,
-// which was the most expensive drawing of the whole app. The blend is
-// exact over the disc's flat tint and off by a hundredth of the colour's
-// contrast where the limb darkens, under the 10 % the lines show at.
+// The land is one path, a mask no larger than the box, and the graticule
+// opaque lines, which the GPU draws as plain segments.
 
-// gratAlpha is how faint the graticule shows.
-const gratAlpha = 0.1
+const (
+	// rimWidth is the band of light around the globe, rimAlpha how much of
+	// its color shows.
+	rimWidth = 5.0
+	rimAlpha = 0.45
+	gridLine = 0.75
+	// The ground fades into the card from fadeFrom to fadeTo down the box.
+	fadeFrom, fadeTo = 0.55, 0.96
+	// nudge, in degrees, is far below a pixel and far above rounding errors.
+	nudge = 1e-9
+)
 
 // groundKey is what the canvas was drawn for.
 type groundKey struct {
-	lat, lon, R float64
-	cx, cy      float32 // the globe's centre within the box, DIPs
-	w, h        int     // canvas pixels
-	scale       float32
-	step        float64
-	dotR        float32
-	land, grat  ui.Color
-	accent      ui.Color
+	lat, lon float64
+	R        float32
+	cx, cy   float32 // the globe's centre within the box, DIPs
+	w, h     int     // canvas pixels
+	scale    float32
+	colors   *env.TokenSet
 }
 
 // ground holds the canvas of the globe's ground.
@@ -42,40 +46,47 @@ type ground struct {
 	cv    *ui.Canvas
 	key   groundKey
 	valid bool
+	at    time.Time // the frame it was drawn in
 }
 
-// draw shows the ground of the globe g in the box r (including the disc,
-// radial limb shading, atmosphere glow, limb outline, graticule and land dots),
-// redrawing the canvas only when the view, size, scale or theme colours changed.
-func (gr *ground) draw(pt *ui.Painter, b *globeBuffers, r ui.Rect, g globeProj, land []vec3, step float64, dotR float32, landCol, grat, accent ui.Color) {
+// draw shows the ground of the globe g in the box r, redrawing the canvas only
+// when the view, the size, the scale or the theme changed; and when the frame
+// it was drawn in is painted once more: the toolkit does so when its atlas had
+// no room for a mask, as of the land, which the canvas then lacks.
+func (gr *ground) draw(pt *ui.Painter, b *globeBuffers, r ui.Rect, g globeProj, land [][]vec3, k *env.TokenSet) {
 	s := pt.Scale()
 	if s <= 0 {
 		s = 1
 	}
-	w, h := int(math.Ceil(float64(r.W*s))), int(math.Ceil(float64(r.H*s)))
+	// On whole pixels of the window, so that the canvas shows pixel by pixel
+	// rather than resampled, which blurs its lines. r's clip cuts the rest.
+	x0, y0 := math.Floor(float64(r.X*s)), math.Floor(float64(r.Y*s))
+	w, h := int(math.Ceil(float64((r.X+r.W)*s))-x0), int(math.Ceil(float64((r.Y+r.H)*s))-y0)
 	if w <= 0 || h <= 0 {
 		return
 	}
-	key := groundKey{lat: g.lat0, lon: g.lon0, R: float64(g.R), cx: g.cx - r.X, cy: g.cy - r.Y, w: w, h: h, scale: s, step: step, dotR: dotR, land: landCol, grat: grat, accent: accent}
+	r = ui.Rect{X: float32(x0) / s, Y: float32(y0) / s, W: float32(w) / s, H: float32(h) / s}
+	key := groundKey{lat: g.lat0, lon: g.lon0, R: g.R, cx: g.cx - r.X, cy: g.cy - r.Y, w: w, h: h, scale: s, colors: k}
 	if gr.cv == nil || gr.key.w != w || gr.key.h != h {
 		gr.cv = ui.NewCanvas(w, h)
 		gr.valid = false
 	}
-	if !gr.valid || gr.key != key {
-		gr.key, gr.valid = key, true
+	if now := pt.Now(); !gr.valid || gr.key != key || gr.at.Equal(now) {
+		gr.key, gr.valid, gr.at = key, true, now
 		// The same projection in the canvas's pixels.
 		gp := newGlobeProj(g.lat0, g.lon0, key.cx*s, key.cy*s, g.R*s)
-		cr := ui.Rect{X: 0, Y: 0, W: float32(w), H: float32(h)}
+		cr := ui.Rect{W: float32(w), H: float32(h)}
 		gr.cv.Draw(pt, func(cp *ui.Painter) {
-			disc := circle(gp.cx, gp.cy, gp.R)
-			cp.Fill(disc, landCol.Alpha(0.07), gp.R)
-			cp.FillRadialGradient(disc, ui.RadialGradient{Radius: gp.R, Stops: []ui.GradientStop{
-				{Color: landCol.Alpha(0), At: 0.72}, {Color: landCol.Alpha(0.16), At: 1},
-			}}, gp.R)
-			cp.StrokePath(visibleCircle(&b.path, gp.cx, gp.cy, gp.R+3*s, cr, clipMargin*s), 6*s, accent.Alpha(0.08))
-			cp.StrokePath(visibleCircle(&b.path, gp.cx, gp.cy, gp.R+0.5*s, cr, clipMargin*s), 1*s, landCol.Alpha(0.3))
-			graticule(cp, b, gp, grat, 0.75*s)
-			landDots(cp, gp, land, dotR*s, landCol, float32(w), float32(h))
+			cp.Fill(circle(gp.cx, gp.cy, gp.R), k.Sea, gp.R)
+			graticule(cp, b, gp, cr, k.Grid, gridLine*s)
+			cp.FillPath(landPath(&b.path, b, gp, land, cr), k.Land)
+			cp.StrokePath(visibleCircle(&b.path, gp.cx, gp.cy, gp.R+rimWidth*s/2, cr, clipMargin*s), rimWidth*s, k.Rim.Alpha(rimAlpha))
+			// Only a globe that goes on below the box fades.
+			if below := (gp.cy + gp.R - cr.H) / cr.H; below > 0 {
+				cp.FillGradient(cr, ui.LinearGradient{
+					From: k.Card.Alpha(0), To: k.Card.Alpha(min(1, 4*below)), Angle: 180, Start: fadeFrom, End: fadeTo,
+				}, 0)
+			}
 		})
 	}
 	pt.Image(gr.cv.Bitmap(), r, ui.FillBox)
@@ -94,19 +105,131 @@ func over(dst, src ui.Color) ui.Color {
 	return ui.Color{R: mix(dst.R, src.R), G: mix(dst.G, src.G), B: mix(dst.B, src.B), A: 255}
 }
 
-// landDots paints the front half of the land dots, fainter toward the
-// limb, within w×h pixels of the projection gp.
-func landDots(pt *ui.Painter, gp globeProj, land []vec3, dotR float32, col ui.Color, w, h float32) {
-	for _, v := range land {
-		x, y, z := gp.rotate(v)
-		if z <= 0 {
+// landPath sets p to the land on the front of the globe g, within view.
+//
+// What lies behind the horizon is moved straight out onto it. A coast that
+// goes behind and comes back so follows the horizon in between, never a line
+// across the globe, and the winding of a ring around any point of the disc
+// stays what it is on the sphere without the point farthest from the viewer,
+// where the horizon would tear. If that point is on land, land and sea come
+// out swapped, and a circle around the disc swaps them back: the path fills
+// by the even-odd rule.
+//
+// Which side of a coast that point is on must be clear, and it is not when the
+// point is on the coast: seen from a longitude of 180°, that is where the land
+// is cut in two, along the meridian. The land is therefore drawn as seen from
+// nudge beside the view, too little to show.
+func landPath(p *ui.Path, b *globeBuffers, g globeProj, rings [][]vec3, view ui.Rect) *ui.Path {
+	p.Reset().FillRule(ui.EvenOdd)
+	g = newGlobeProj(g.lat0+nudge, g.lon0+nudge, g.cx, g.cy, g.R)
+	swapped := onLand(rings, vec3{-g.cl * g.cn, -g.cl * g.sn, -g.sl})
+	// The horizon is followed in steps this wide, a fraction of a pixel off.
+	step := 2 * math.Sqrt(0.5/math.Max(float64(g.R), 1))
+	at := func(x, y float64) [2]float32 { return [2]float32{g.cx + float32(x)*g.R, g.cy - float32(y)*g.R} }
+	for _, ring := range rings {
+		line := b.line[:0]
+		front, turned := false, 0.0
+		// along follows the horizon from the direction a to b, the short way:
+		// a great circle's piece behind the globe turns less than half round.
+		along := func(ax, ay, bx, by float64) {
+			d := math.Atan2(ax*by-ay*bx, ax*bx+ay*by)
+			turned += d
+			if n := int(math.Abs(d) / step); n > 0 {
+				from := math.Atan2(ay, ax)
+				for i := 1; i <= n; i++ {
+					sin, cos := math.Sincos(from + d*float64(i)/float64(n+1))
+					line = append(line, at(cos, sin))
+				}
+			}
+		}
+		x0, y0, z0 := g.rotate(ring[len(ring)-1])
+		for _, v := range ring {
+			x1, y1, z1 := g.rotate(v)
+			// Where the edge crosses the horizon, on its great circle.
+			hx, hy := outward(x0*math.Abs(z1)+x1*math.Abs(z0), y0*math.Abs(z1)+y1*math.Abs(z0))
+			ox0, oy0 := outward(x0, y0)
+			ox1, oy1 := outward(x1, y1)
+			switch {
+			case z0 > 0 && z1 > 0:
+				line = append(line, at(x1, y1))
+			case z0 > 0:
+				line = append(line, at(hx, hy))
+				along(hx, hy, ox1, oy1)
+				line = append(line, at(ox1, oy1))
+			case z1 > 0:
+				along(ox0, oy0, hx, hy)
+				line = append(line, at(hx, hy), at(x1, y1))
+			default:
+				along(ox0, oy0, ox1, oy1)
+				line = append(line, at(ox1, oy1))
+			}
+			front = front || z1 > 0
+			x0, y0, z0 = x1, y1, z1
+		}
+		b.line = line
+		if !front {
+			// All of it is behind: it goes round the disc, or nowhere.
+			if math.Abs(turned) > math.Pi {
+				swapped = !swapped
+			}
 			continue
 		}
-		sx, sy := gp.cx+float32(x)*gp.R, gp.cy-float32(y)*gp.R
-		if sx < -2 || sx > w+2 || sy < -2 || sy > h+2 {
-			continue
-		}
-		a := 0.22 + 0.3*float32(math.Min(1, z/0.45))
-		pt.Fill(ui.Rect{X: sx - dotR, Y: sy - dotR, W: 2 * dotR, H: 2 * dotR}, col.Alpha(a), dotR)
+		b.addClosed(p, view)
 	}
+	if swapped {
+		b.line = b.line[:0]
+		for a := 0.0; a < 2*math.Pi; a += step {
+			sin, cos := math.Sincos(a)
+			b.line = append(b.line, at(cos, sin))
+		}
+		b.addClosed(p, view)
+	}
+	return p
+}
+
+// outward is the point of the horizon straight out from the middle of the disc
+// through (x, y); any one will do for the middle itself.
+func outward(x, y float64) (ox, oy float64) {
+	r := math.Hypot(x, y)
+	if r == 0 {
+		return 1, 0
+	}
+	return x / r, y / r
+}
+
+// addClosed adds the closed line b.line to p, cut to view: the mask of a path
+// covers its bounds, and a globe zoomed in is many times larger than the box.
+func (b *globeBuffers) addClosed(p *ui.Path, view ui.Rect) {
+	for side := range 4 {
+		axis, sign, limit := side%2, float32(1), [...]float32{view.X, view.Y, -view.X - view.W, -view.Y - view.H}[side]
+		if side >= 2 {
+			sign = -1
+		}
+		b.cut = b.cut[:0]
+		if len(b.line) == 0 {
+			return
+		}
+		prev := b.line[len(b.line)-1]
+		dp := prev[axis]*sign - limit
+		for _, q := range b.line {
+			dq := q[axis]*sign - limit
+			if (dp >= 0) != (dq >= 0) {
+				t := dp / (dp - dq)
+				b.cut = append(b.cut, [2]float32{prev[0] + (q[0]-prev[0])*t, prev[1] + (q[1]-prev[1])*t})
+			}
+			if dq >= 0 {
+				b.cut = append(b.cut, q)
+			}
+			prev, dp = q, dq
+		}
+		b.line, b.cut = b.cut, b.line
+	}
+	if len(b.line) < 3 {
+		return
+	}
+	p.MoveTo(b.line[0][0], b.line[0][1])
+	for _, q := range b.line[1:] {
+		p.LineTo(q[0], q[1])
+	}
+	p.Close()
 }

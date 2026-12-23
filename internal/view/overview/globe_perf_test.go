@@ -171,7 +171,7 @@ func TestGeoIPTwoGenerationRotationAndPromotion(t *testing.T) {
 
 // TestHiddenReleasesTransientCachesAndRerenders verifies that Hidden() drops
 // transient caches (ground canvas, prev GeoIP generation, hits, scratch buffers)
-// while keeping static land vectors, and subsequent View() frames render cleanly.
+// while keeping the coastlines, and subsequent View() frames render cleanly.
 func TestHiddenReleasesTransientCachesAndRerenders(t *testing.T) {
 	f := fake.NewInstant()
 	e, _ := testEnv(f)
@@ -181,9 +181,9 @@ func TestHiddenReleasesTransientCachesAndRerenders(t *testing.T) {
 
 	// Populate prev generation as well so we can verify Hidden clears it.
 	p.dests.prev = map[string]*model.Place{"1.1.1.1": {Country: "US", City: "美国"}}
-	landLen := len(p.land.vecs)
+	landLen := len(p.land.rings)
 	if landLen == 0 {
-		t.Fatal("expected land vectors to be populated after first frame")
+		t.Fatal("expected the coastlines to be decoded after first frame")
 	}
 	if len(p.hits) == 0 || p.ground.cv == nil {
 		t.Fatalf("expected hits (%d) and ground canvas (%v) after first frame", len(p.hits), p.ground.cv != nil)
@@ -204,8 +204,8 @@ func TestHiddenReleasesTransientCachesAndRerenders(t *testing.T) {
 	if b.destArcs != nil || b.line != nil || b.labels != nil || b.labelSizes != nil || b.seen != nil {
 		t.Fatal("Hidden must release transient globeBuffers slices and maps")
 	}
-	if len(p.land.vecs) != landLen {
-		t.Fatalf("Hidden must preserve static land vectors: %d vs %d", len(p.land.vecs), landLen)
+	if len(p.land.rings) != landLen {
+		t.Fatalf("Hidden must preserve the coastlines: %d vs %d", len(p.land.rings), landLen)
 	}
 
 	// Next View() frames must rebuild everything cleanly without panicking.
@@ -249,38 +249,19 @@ func TestAddHitSkipsCopyWhenArcUnchanged(t *testing.T) {
 	}
 }
 
-// TestLabelAndDescriptionCaches verifies speedText, exitLabel, youLabel,
-// and mapDescCache return identical output and invalidate on changes.
+// TestLabelAndDescriptionCaches verifies youLabel and mapDescCache return identical output and invalidate on changes.
 func TestLabelAndDescriptionCaches(t *testing.T) {
 	origLang := i18n.Lang()
 	t.Cleanup(func() { i18n.SetLang(origLang) })
 	i18n.SetLang(i18n.ZH)
-
-	f := &flow{speed: 1024 * 1024}
-	s1 := f.formattedSpeed()
-	f.speed = 1024*1024 + 0.7 // same int64 truncation
-	if s2 := f.formattedSpeed(); s2 != s1 {
-		t.Fatalf("speedText changed for same int64: %q vs %q", s1, s2)
-	}
-	f.speed = 2 * 1024 * 1024
-	if s3 := f.formattedSpeed(); s3 == s1 {
-		t.Fatalf("speedText did not update on new speed: %q", s3)
-	}
-
-	l1 := f.exitLabel(true, "JP", "东京", "")
-	if l2 := f.exitLabel(true, "JP", "东京", ""); l2 != l1 {
-		t.Fatalf("exitLabel mismatch: %q vs %q", l1, l2)
-	}
-	if l3 := f.exitLabel(true, "JP", "东京", s1); l3 == l1 {
-		t.Fatalf("exitLabel should update when speed suffix changes: %q", l3)
-	}
 
 	var buf globeBuffers
 	y1 := buf.formatYouLabel("上海", false)
 	if y2 := buf.formatYouLabel("上海", false); y2 != y1 {
 		t.Fatalf("youLabel mismatch: %q vs %q", y1, y2)
 	}
-	if y3 := buf.formatYouLabel("上海", true); y3 == y1 {
+	y3 := buf.formatYouLabel("上海", true)
+	if y3 == y1 {
 		t.Fatalf("youLabel should update when guessed changes: %q", y3)
 	}
 
@@ -301,7 +282,7 @@ func TestLabelAndDescriptionCaches(t *testing.T) {
 	if dEN := mc.get(you, rs, dests); dEN == d1 {
 		t.Fatalf("mapDescCache should invalidate on language switch: %q", dEN)
 	}
-	if yEN := buf.formatYouLabel("上海", false); yEN == y1 {
+	if yEN := buf.formatYouLabel("上海", true); yEN == y3 {
 		t.Fatalf("youLabel should invalidate on language switch: %q", yEN)
 	}
 }

@@ -10,39 +10,6 @@ import (
 	"lanflow/internal/model"
 )
 
-func TestFlowTimings(t *testing.T) {
-	if g := flowGap(800e3); g != 120*time.Millisecond {
-		t.Errorf("gap at 800 KB/s = %v", g)
-	}
-	if g := flowGap(200e3); g != 320*time.Millisecond {
-		t.Errorf("gap at 200 KB/s = %v", g)
-	}
-	if g := flowGap(10); g != 700*time.Millisecond {
-		t.Errorf("gap at 10 B/s = %v", g)
-	}
-	if flowDots(800e3) != 3 || flowDots(200e3) != 2 || flowDots(10) != 1 {
-		t.Errorf("dots %d %d %d", flowDots(800e3), flowDots(200e3), flowDots(10))
-	}
-	if active(100) || !active(2048) {
-		t.Error("a route is active from 512 B/s")
-	}
-	if d := flowDur(10); d != 900*time.Millisecond {
-		t.Errorf("short arc dur %v", d)
-	}
-	if d := flowDur(1000); d != 1600*time.Millisecond {
-		t.Errorf("long arc dur %v", d)
-	}
-	if w := arcWidth(0); w < 1.99 || w > 2.01 {
-		t.Errorf("width at rest %v", w)
-	}
-	if w := arcWidth(1e9); w > 10.01 {
-		t.Errorf("width capped %v", w)
-	}
-	if w := arcWidth(500e3); w < 5 || w > 10 {
-		t.Errorf("width under load %v", w)
-	}
-}
-
 // TestProxyCommand: bash/zsh on macOS and Linux (a Linux user got the
 // PowerShell line before), PowerShell on Windows.
 func TestProxyCommand(t *testing.T) {
@@ -136,26 +103,6 @@ func TestPathNoteStyling(t *testing.T) {
 	}
 	if note, _ = pathNote(model.ExitInfo{Source: model.LocateProbe, Path: model.PathDirect}, th); note != "" {
 		t.Errorf("empty note shown: %q", note)
-	}
-}
-
-// TestSpeedEaseByTime: the shown speed follows the measured one by time,
-// not by how many builds there were.
-func TestSpeedEaseByTime(t *testing.T) {
-	t0 := time.Unix(1000, 0)
-	a := &flow{}
-	a.ease(0, t0)
-	a.ease(1000, t0.Add(time.Second))
-	b := &flow{}
-	b.ease(0, t0)
-	for i := 1; i <= 10; i++ {
-		b.ease(1000, t0.Add(time.Duration(i)*100*time.Millisecond))
-	}
-	if math.Abs(a.speed-b.speed) > 1e-6 {
-		t.Fatalf("one step %v, ten steps %v", a.speed, b.speed)
-	}
-	if want := 1000 * (1 - math.Exp(-1)); math.Abs(a.speed-want) > 1e-6 {
-		t.Fatalf("speed %v, want %v", a.speed, want)
 	}
 }
 

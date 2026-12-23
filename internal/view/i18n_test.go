@@ -388,7 +388,7 @@ func TestLanguageSettingAppliesAtOnce(t *testing.T) {
 	}
 	s.navigate(env.Overview, "")
 	tt.Frame()
-	if !tt.HasText("Overview") || !tt.HasText("Current Exit") {
+	if !tt.HasText("Overview") || !tt.HasText("Exit") {
 		t.Fatalf("overview not in English: %q", tt.Texts())
 	}
 	// The selector names each language in itself.

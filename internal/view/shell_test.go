@@ -142,7 +142,7 @@ func TestModeChange(t *testing.T) {
 	if api.Status().Mode != model.ModeDirect {
 		t.Fatalf("mode %s after clicking 直连", api.Status().Mode)
 	}
-	if !tt.HasText("直连模式") {
+	if !tt.HasText("流量不经过节点") {
 		t.Errorf("direct-mode note missing on the map list: %q", tt.Texts())
 	}
 	click(t, tt, "代理")
