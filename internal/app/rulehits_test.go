@@ -45,6 +45,7 @@ type ruleCore struct {
 	reject   func(config string) error // when set, decides each load
 	onReload func()                    // called while a reload runs, before it is loaded
 	answer   func() error              // when set, what a reload returns once it is loaded
+	reloads  []string                  // the config of each reload
 	patience []time.Duration           // how long each reload was given
 	rulesErr error                     // when set, what Rules returns
 	hold     chan struct{}             // when set, Rules answers only once it is closed ...
@@ -91,6 +92,8 @@ func (c *ruleCore) load(path string) error {
 func (c *ruleCore) ReloadConfig(ctx context.Context, path string) error {
 	c.mu.Lock()
 	during := c.onReload
+	y, _ := os.ReadFile(path)
+	c.reloads = append(c.reloads, string(y))
 	end, _ := ctx.Deadline()
 	c.patience = append(c.patience, time.Until(end))
 	c.mu.Unlock()
@@ -146,6 +149,28 @@ func (c *ruleCore) Rules(ctx context.Context) ([]controller.Rule, error) {
 		}
 	}
 	return out, nil
+}
+
+// script sets how the next reloads end, nil for well, and all after them do:
+// what is refused is not loaded, what fails otherwise is. It forgets the
+// reloads so far.
+func (c *ruleCore) script(errs ...error) {
+	next := func() (err error) {
+		if len(errs) > 0 {
+			err, errs = errs[0], errs[1:]
+		}
+		return err
+	}
+	c.set(func() {
+		c.reloads, c.patience = nil, nil
+		c.reject = func(string) error {
+			if len(errs) > 0 && errs[0] == errRefused {
+				return next()
+			}
+			return nil
+		}
+		c.answer = next
+	})
 }
 
 func (c *ruleCore) set(fn func()) { c.mu.Lock(); fn(); c.mu.Unlock() }
@@ -362,20 +387,19 @@ func TestRuleMarksFollowRestoredConfig(t *testing.T) {
 	}
 }
 
-// A reload the core did not answer may have been taken: the old config is
-// loaded again, and the marks are those of the config the core runs, or none
-// when that is not known.
+// A reload the core did not answer may have been taken: the change is taken
+// back without another load, and no rule is marked until the core has taken
+// a config again. A refusal does not tell which one it runs.
 func TestRuleMarksAfterUnansweredReload(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		name    string
-		answer  error // of the reload
-		restore error // of loading the old config again
+		name   string
+		answer error
+		taken  bool
 	}{
-		{"restored", errUnanswered, nil},
-		{"restored after a bare timeout", context.DeadlineExceeded, nil},
-		{"restore unanswered", errUnanswered, errUnanswered},
-		{"restore refused", errUnanswered, errRefused},
+		{"taken", errUnanswered, true},
+		{"taken, a bare timeout", context.DeadlineExceeded, true},
+		{"not taken", errUnanswered, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -384,73 +408,169 @@ func TestRuleMarksAfterUnansweredReload(t *testing.T) {
 				t.Fatal(err)
 			}
 			a := addRule(t, h, "DOMAIN-SUFFIX", "a.com", "DIRECT")
-			la := "DomainSuffix,a.com,DIRECT"
+			const la = "DomainSuffix,a.com,DIRECT"
 			before, err := os.ReadFile(h.s.runtime)
 			if err != nil {
 				t.Fatal(err)
-			}
-			script := func(errs ...error) {
-				rc.set(func() {
-					rc.patience = nil
-					rc.reject = func(string) error {
-						if len(errs) > 0 && errs[0] == errRefused {
-							errs = errs[1:]
-							return errRefused
-						}
-						return nil
-					}
-					rc.answer = func() error {
-						if len(errs) == 0 {
-							return nil
-						}
-						err := errs[0]
-						errs = errs[1:]
-						return err
-					}
-				})
 			}
 			save := func() error {
 				_, err := h.s.SaveCustomRule(model.CustomRule{Type: "DOMAIN", Payload: "b.com", Target: "REJECT"})
 				return err
 			}
-
-			script(c.answer, c.restore)
-			err = save()
-			if want := map[bool]string{true: "仍在使用之前的配置", false: "恢复运行配置也失败"}[c.restore == nil]; err == nil || !strings.Contains(err.Error(), want) {
-				t.Fatalf("err = %v, want %q", err, want)
-			}
-			if b, _ := os.ReadFile(h.s.runtime); string(b) != string(before) || len(h.s.CustomRules()) != 1 {
-				t.Fatal("the change was not taken back")
-			}
-			// The core loads one config at a time, and the load given up on
-			// still runs.
-			if len(rc.patience) != 2 || rc.patience[1] < 30*time.Second {
-				t.Fatalf("the reloads were given %v", rc.patience)
-			}
-			h.s.refreshRules()
-			switch c.restore {
-			case nil:
-				wantListed(t, h.s, lineVPN, la+" ="+a.ID, lineOrg, lineMatch)
-				return
-			case errRefused:
-				wantListed(t, h.s, lineVPN, "Domain,b.com,REJECT", la, lineOrg, lineMatch)
-			default:
-				wantListed(t, h.s, lineVPN, la, lineOrg, lineMatch)
+			takenBack := func() {
+				t.Helper()
+				if b, _ := os.ReadFile(h.s.runtime); string(b) != string(before) || len(h.s.CustomRules()) != 1 {
+					t.Fatal("the change was not taken back")
+				}
+				if len(rc.reloads) != 1 {
+					t.Fatalf("the core was given %d configs", len(rc.reloads))
+				}
 			}
 
-			// They are back once the core is known to run the old config ...
-			script(errUnanswered)
+			rc.script(c.answer)
+			if !c.taken {
+				rc.set(func() { rc.reject = func(string) error { return c.answer } })
+			}
 			if err := save(); err == nil {
 				t.Fatal("an unanswered reload succeeded")
 			}
+			takenBack()
 			h.s.refreshRules()
-			wantListed(t, h.s, lineVPN, la+" ="+a.ID, lineOrg, lineMatch)
-			// ... or a new one.
-			script()
+			want := []string{lineVPN, la, lineOrg, lineMatch}
+			if c.taken {
+				want = slices.Insert(want, 1, "Domain,b.com,REJECT")
+			}
+			wantListed(t, h.s, want...)
+
+			rc.script(errRefused)
+			if err := save(); err == nil {
+				t.Fatal("a refused reload succeeded")
+			}
+			takenBack()
+			h.s.refreshRules()
+			wantListed(t, h.s, want...)
+
+			rc.script()
 			if err := save(); err != nil {
 				t.Fatal(err)
 			}
 			wantListed(t, h.s, lineVPN, "Domain,b.com,REJECT ="+h.s.CustomRules()[0].ID, la+" ="+a.ID, lineOrg, lineMatch)
+		})
+	}
+}
+
+// The mode and the port are patched into the core and are not in
+// runtime.yaml until the next reload: one that is not answered must not make
+// the core load that file again.
+func TestUnansweredReloadKeepsHotSettings(t *testing.T) {
+	t.Parallel()
+	h, rc := newRuleHarness(t)
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	type hot struct {
+		Port int    `yaml:"mixed-port"`
+		Mode string `yaml:"mode"`
+	}
+	read := func(y string) (c hot) {
+		if err := yaml.Unmarshal([]byte(y), &c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if err := h.s.SetMode(model.ModeGlobal); err != nil {
+		t.Fatal(err)
+	}
+	set := h.s.Settings()
+	oldPort := set.MixedPort
+	set.MixedPort = 7899
+	if err := h.s.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	y, err := os.ReadFile(h.s.runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := read(string(y)); c != (hot{oldPort, "rule"}) || len(rc.reloads) != 0 {
+		t.Fatalf("not patched: runtime.yaml has %+v, %d reloads", c, len(rc.reloads))
+	}
+	rc.script(errUnanswered)
+	if _, err := h.s.SaveCustomRule(model.CustomRule{Type: "DOMAIN", Payload: "b.com", Target: "DIRECT"}); err == nil {
+		t.Fatal("an unanswered reload succeeded")
+	}
+	if len(rc.reloads) == 0 {
+		t.Fatal("no reload")
+	}
+	for i, y := range rc.reloads {
+		if c := read(y); c != (hot{7899, "global"}) {
+			t.Errorf("reload %d gave the core %+v", i+1, c)
+		}
+	}
+	if st := h.s.Status(); st.MixedPort != 7899 || st.Mode != model.ModeGlobal {
+		t.Errorf("status = %+v", st)
+	}
+}
+
+// With a check the old config is loaded again: the marks are known when the
+// core took it, or when it never left the config they belong to.
+func TestRuleMarksAfterUnansweredCheckedReload(t *testing.T) {
+	t.Parallel()
+	const (
+		marked = iota // the old rules, marked
+		plain         // the old rules, not marked
+		other         // the new rules, not marked
+	)
+	for _, c := range []struct {
+		name            string
+		known           bool // the marks, before
+		reload, restore error
+		want            int
+	}{
+		{"unanswered, restored", true, errUnanswered, nil, marked},
+		{"unanswered, restore unanswered", true, errUnanswered, errUnanswered, plain},
+		{"unanswered, restore refused", true, errUnanswered, errRefused, other},
+		{"refused, restore unanswered", true, errRefused, errUnanswered, marked},
+		{"unknown, unanswered, restored", false, errUnanswered, nil, marked},
+		{"unknown, refused, restored", false, errRefused, nil, marked},
+		{"unknown, refused, restore refused", false, errRefused, errRefused, plain},
+		{"unknown, refused, restore unanswered", false, errRefused, errUnanswered, plain},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h, rc := newRuleHarness(t, "vpn")
+			if err := h.s.StartCore(); err != nil {
+				t.Fatal(err)
+			}
+			a := addRule(t, h, "DOMAIN-SUFFIX", "a.com", "DIRECT")
+			if !c.known {
+				h.s.setRunningRules(nil)
+			}
+			h.s.opMu.Lock()
+			defer h.s.opMu.Unlock()
+			if _, err := h.store.SetCustomRules([]model.CustomRule{{ID: "b", Type: "DOMAIN", Payload: "b.com", Target: "REJECT"}, a}); err != nil {
+				t.Fatal(err)
+			}
+			p, err := h.s.prepare(composeArgs{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rc.script(c.reload, c.restore)
+			if err := h.s.reloadPreparedChecked(p, func(context.Context, bool) error { return nil }); err == nil {
+				t.Fatal("the reload failed")
+			}
+			if len(rc.reloads) != 2 || rc.patience[1] > ctrlTimeout {
+				t.Fatalf("%d reloads, given %v", len(rc.reloads), rc.patience)
+			}
+			h.s.refreshRules()
+			const la = "DomainSuffix,a.com,DIRECT"
+			switch c.want {
+			case marked:
+				wantListed(t, h.s, lineVPN, la+" ="+a.ID, lineOrg, lineMatch)
+			case plain:
+				wantListed(t, h.s, lineVPN, la, lineOrg, lineMatch)
+			case other:
+				wantListed(t, h.s, lineVPN, "Domain,b.com,REJECT", la, lineOrg, lineMatch)
+			}
 		})
 	}
 }

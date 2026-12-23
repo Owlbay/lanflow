@@ -25,9 +25,6 @@ const (
 	startTimeout    = 40 * time.Second
 	validateTimeout = 20 * time.Second
 	ctrlTimeout     = 10 * time.Second
-	// The core loads one config at a time: loading the previous one again
-	// waits until a load that was given up on has ended.
-	reloadRestoreTimeout = 60 * time.Second
 
 	// Crash recovery exponential backoff & circuit breaker defaults (P1-1A).
 	crashBackoffBase  = 1 * time.Second
@@ -899,8 +896,11 @@ func (s *Service) reloadPrepared(p prepared) error {
 //
 // A core that did not answer (reloadRefused) may have taken the config all
 // the same: Mihomo switches the rules first and then downloads what is
-// missing, which may outlast the request. It is told to load the restored
-// config too, so that it runs what the user is told it runs.
+// missing, which may outlast the request. Which rules are the custom ones is
+// then not known until the next load. Without check it is not told to load
+// the restored config: what was patched into the core since that file was
+// written (mode, ports, LAN access, log level) is not in it, so the core
+// would go back to an old port the system proxy no longer points at.
 func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Context, restoring bool) error) (err error) {
 	if !s.running() {
 		p.discard()
@@ -950,29 +950,23 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 		if rerr != nil {
 			restoreErr = rerr
 			s.alog.Errorf("reload config: %v", rerr)
-		} else if load := attempted && (check != nil || !refused); load || (path != "" && path != s.runtime) {
+		} else if (path != "" && path != s.runtime) || (check != nil && attempted) {
 			// The helper's copy is now the config the core refused, and it
 			// is the file that core reads when it is told to reload its own
 			// config: stage the restored one again.
-			wait := ctrlTimeout
-			if load {
-				wait = reloadRestoreTimeout
-			}
-			rctx, rcancel := s.svcCtx(wait)
+			rctx, rcancel := s.svcCtx(ctrlTimeout)
 			restored, serr := s.reloadPath(rctx)
 			if serr != nil {
 				restoreErr = serr
 				s.alog.Warnf("reload config: restore the helper's copy: %v", serr)
-			} else if load {
+			} else if check != nil && attempted {
 				restoreErr = s.d.ctrl.ReloadConfig(rctx, restored)
 				switch {
 				case restoreErr == nil:
 					if ids = prevIDs; ids == nil { // not known since an earlier failure
 						ids = s.runtimeRuleIDsLocked()
 					}
-					if check != nil {
-						restoreErr = check(rctx, true)
-					}
+					restoreErr = check(rctx, true)
 				case !refused && !reloadRefused(restoreErr):
 					ids = nil // either config
 				}
