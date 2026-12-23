@@ -141,6 +141,7 @@ webdavPassword: enc:v1:Zt3m…
 | `settings.geo.updatedAt`、`settings.webDAV.lastBackupAt` | 运行记录 |
 | `settings.agentGrants` | 本机对 agent 的授权；放进同步文件等于让能写文件的程序给自己授权 |
 | `settings.feedback.autoReport` | 「出错时自动上报」是在这台机器上给出的同意，不随文件带到别的设备；上报地址会同步，token 在钥匙串里不同步 |
+| `settings.probe` | 检测设置（问哪些在线来源、用哪些名单、是否检测更多服务和记录历史）是在这台机器上做的选择，不随文件带到别的设备 |
 | `settings.sync` | 同步方式本身 |
 | `settings.advanced.tunDevice`、`tunIncludeInterface`、`tunExcludeInterface`、`interfaceName` | 本机网卡名 |
 

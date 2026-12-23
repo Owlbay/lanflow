@@ -179,7 +179,8 @@ func build() *Fake {
 		Sniffer: model.SnifferSettings{Enable: true, HTTP: true, TLS: true, HTTPPorts: "80, 8080-8880", TLSPorts: "443, 8443", QUICPorts: "443, 8443", OverrideDestination: true},
 		Geo:     model.GeoSettings{GeoIP: geoURL + "geoip.dat", GeoSite: geoURL + "geosite.dat", MMDB: geoURL + "geoip.metadb", ASN: geoURL + "GeoLite2-ASN.mmdb", Mode: "db", IntervalHours: 24, UpdatedAt: now.Add(-7 * 24 * time.Hour)},
 		Sites:   []model.Site{{Name: "Google", URL: "https://www.google.com"}, {Name: "YouTube", URL: "https://www.youtube.com"}, {Name: "GitHub", URL: "https://github.com"}, {Name: "OpenAI", URL: "https://api.openai.com"}, {Name: "Cloudflare", URL: "https://www.cloudflare.com"}, {Name: "Apple", URL: "https://www.apple.com"}, {Name: "百度", URL: "https://www.baidu.com"}},
-		Android: model.AndroidSettings{AppProxyMode: model.AndroidAppProxyAll, NotifySpeed: true, BatteryMode: model.AndroidBatteryBalanced}}
+		Android: model.AndroidSettings{AppProxyMode: model.AndroidAppProxyAll, NotifySpeed: true, BatteryMode: model.AndroidBatteryBalanced},
+		Probe:   model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true}}
 	f.set.DelayURL, f.set.DelayTimeoutMs = "https://www.gstatic.com/generate_204", 5000
 	f.ovl = []model.Override{
 		{ID: "global", Name: "全局覆写", Enabled: true, Global: true, Source: model.OverrideLocal, Text: "# 在订阅规则前插入\n+rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT\n\nlog-level: warning\n", UpdatedAt: now.Add(-3 * 24 * time.Hour)},

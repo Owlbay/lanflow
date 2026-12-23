@@ -647,6 +647,29 @@ type Settings struct {
 	Feedback FeedbackSettings `json:",omitempty"`
 	// Android holds device-local Android VPN, notification and battery settings.
 	Android AndroidSettings `json:",omitempty"`
+	// Probe is what the 检测 page may ask and keep; machine-local.
+	Probe ProbeSettings
+}
+
+// ProbeSettings are the choices of 检测设置. They hold on this machine only:
+// they are never in the synced file, backups or exports (syncfile.Excluded),
+// and agents may not change them. No field is omitempty: a source turned
+// off must be stored as false, or the default (true) would come back.
+type ProbeSettings struct {
+	// Online sources, on by default. One that is off is not asked in the
+	// next run (SourceOff).
+	IPQuery   bool // risk facts from IPQuery
+	IPPure    bool // the score of IPPure
+	Registry  bool // RDAP and RIPEstat: registration and routing
+	DualStack bool // Cloudflare's literal IPv4 and IPv6 addresses
+
+	// Downloaded lists, off by default.
+	NetworkLists bool // published ranges of clouds and CDNs, Tor exits
+	AppleRelay   bool // iCloud Private Relay ranges (a large file)
+	SpamhausDROP bool
+
+	MoreServices bool // also check the services judged by reachability only
+	History      bool // keep results on this machine
 }
 
 // AgentGrant is the standing answer for one agent: Allow lets its writes
