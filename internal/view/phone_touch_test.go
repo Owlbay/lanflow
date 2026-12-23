@@ -1,0 +1,66 @@
+package view
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"lanflow/internal/i18n"
+	"lanflow/internal/view/env"
+)
+
+// inStrip: the 统计 dimensions scroll sideways.
+func inStrip(s string) bool {
+	for _, l := range []string{"设备", "域名", "进程", "规则", "代理|统计", "地区", "入站"} {
+		if s == i18n.T(l) || strings.HasPrefix(l, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func settleFrames(tt *ui.Tester) {
+	tt.Advance(time.Second)
+	for range 4 {
+		tt.Frame()
+	}
+}
+
+// touchable reports the elements a finger taps that are under
+// env.TouchSize. A search field's box, not the input inside it, takes the
+// tap: it is checked by tapping 21 above and below its middle.
+func touchable(t *testing.T, tt *ui.Tester, where string) {
+	t.Helper()
+	var fields []ui.AccessInfo
+	for _, a := range tt.AccessAll() {
+		switch a.Role {
+		case ui.RoleButton, ui.RoleLink, ui.RoleCheckBox, ui.RoleSwitch, ui.RoleRadio, ui.RoleComboBox, ui.RolePopUpButton, ui.RoleMenuButton, ui.RoleTextField, ui.RoleSearch:
+		default:
+			continue
+		}
+		if a.Bounds.W == 0 || a.Bounds.H == 0 {
+			continue
+		}
+		if a.Search {
+			fields = append(fields, a)
+			continue
+		}
+		if a.Bounds.H < env.TouchSize-0.5 || a.Bounds.W < env.TouchSize-0.5 {
+			t.Errorf("%s: %v %q is %+v", where, a.Role, a.Name, a.Bounds)
+		}
+	}
+	for _, f := range fields {
+		for _, dy := range []float32{-21, 21} {
+			tt.ClickAt(f.Bounds.X+f.Bounds.W/2, f.Bounds.Y+f.Bounds.H/2+dy)
+			tt.Frame()
+			now, _ := tt.AccessByRole(f.Role, f.Name)
+			if !now.Focused {
+				t.Errorf("%s: %q does not take a tap %v from its middle", where, f.Name, dy)
+			}
+			tt.ClickAt(180, f.Bounds.Y-60)
+			tt.Frame()
+		}
+	}
+}
