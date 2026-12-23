@@ -455,6 +455,29 @@ func TestEnglishCountryNotRepeated(t *testing.T) {
 	}
 }
 
+// TestColumnsFitFigures: the traffic figures are whole (padded 10 on each
+// side), and all the columns fit the smallest window's table.
+func TestColumnsFitFigures(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		i18n.SetLang(lang)
+		ui.NewTester(func(c *ui.Context) {
+			var sum float32
+			for _, col := range fitColumns(c) {
+				sum += max(col.Width, col.MinWidth)
+				if s := widestFigures[col.ID]; s != "" {
+					if w, _ := c.MeasureText(0, ui.Span{Text: s, Features: "tnum"}); w > col.Width-20 {
+						t.Errorf("%s: %s: %q takes %v of %v", lang, col.ID, s, w, col.Width-20)
+					}
+				}
+			}
+			if sum > 750 {
+				t.Errorf("%s: columns take %v of 750", lang, sum)
+			}
+		}, 750, 600)
+	}
+}
+
 // TestSearchFitsBesideHostsSwitch: in English at the smallest window the
 // search beside 完整主机名 narrows instead of running off the page.
 func TestSearchFitsBesideHostsSwitch(t *testing.T) {

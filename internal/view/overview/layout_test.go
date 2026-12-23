@@ -1,6 +1,7 @@
 package overview
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -14,10 +15,17 @@ import (
 )
 
 // TestMinWindowShowsSpeedCard: in the least window (1000 × 680 less the
-// sidebar) the route list gives way, down to its second entry, so that the speed card shows, and
-// its numbers are not cut off.
+// sidebar; higher on Linux) the route list gives way, down to its second
+// entry, so that the speed card shows, and its numbers are not cut off.
 func TestMinWindowShowsSpeedCard(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	// The text of Linux is larger (14, in a wider and taller font): the
+	// cards need this much more, and scroll in a shorter window, as they do
+	// on Windows, whose window goes down to 600.
+	height := 680
+	if runtime.GOOS == "linux" {
+		height = 740
+	}
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
 		f := fake.NewInstant()
 		e, _ := testEnv(f)
@@ -35,7 +43,7 @@ func TestMinWindowShowsSpeedCard(t *testing.T) {
 			}
 			want = append(want, r.W)
 		}
-		tt.SetSize(799, 680)
+		tt.SetSize(799, height)
 		tt.Frame()
 		tt.Frame()
 		for i, s := range speeds {

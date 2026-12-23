@@ -115,6 +115,16 @@ func TestColumnsFitMinimumWindow(t *testing.T) {
 		if got := colsWidth(p.cols); got > 1000-sidebarWidth {
 			t.Errorf("%s: columns take %v, the page has %v", lang, got, 1000-sidebarWidth)
 		}
+		// The figures are whole all the same (padded 10 on each side).
+		ui.NewTester(func(c *ui.Context) {
+			for _, col := range p.cols {
+				if s := widestFigures[col.ID]; s != "" {
+					if w, _ := c.MeasureText(0, ui.Span{Text: s, Features: "tnum"}); w > col.Width-20 {
+						t.Errorf("%s: %s: %q takes %v of %v", lang, col.ID, s, w, col.Width-20)
+					}
+				}
+			}
+		}, 1000, 600)
 		tt.SetSize(1400, 800)
 		tt.Frame()
 		if got, want := p.cols[3].Width, allColumns[3].Width; got != want {
