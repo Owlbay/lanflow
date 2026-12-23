@@ -1,0 +1,285 @@
+package env_test
+
+import (
+	"image"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
+)
+
+// menuTest is a window of a button with a menu, at its top or its bottom, on
+// red, so that what covers it shows by its green.
+type menuTest struct {
+	tt     *ui.Tester
+	more   ui.Handle
+	picked string
+	focus  bool // whether the button has the focus
+}
+
+func newMenuTest(form env.Form, dark, low bool, p ui.Preferences) *menuTest {
+	m := &menuTest{}
+	m.tt = ui.NewTesterWith(envtest.Themed(form, func(c *ui.Context) {
+		page := ui.Column(c).Fill().Padding(20).AlignItems(ui.Start).Background(ui.RGB(255, 0, 0))
+		if low {
+			page.Justify(ui.End)
+		}
+		page.Children(func() {
+			b := env.Button(c, env.Btn{Kind: env.Secondary, Icon: "more", IconOnly: true, Label: "更多"}).Bind(&m.more)
+			env.Menu(c, b, func(menu *ui.Menu) {
+				for _, s := range []string{"编辑…", "复制链接", "停用"} {
+					if menu.Item(s).Disabled(s == "停用").Chosen() {
+						m.picked = s
+					}
+				}
+				if env.DeleteItem(menu, "删除").Chosen() {
+					m.picked = "删除"
+				}
+			})
+			m.focus = m.more.Focused(c)
+		})
+	}), 400, 400, ui.TesterOptions{Dark: dark, Preferences: p})
+	return m
+}
+
+func (m *menuTest) bounds(t *testing.T, r ui.Role, name string) ui.Rect {
+	t.Helper()
+	a, ok := m.tt.AccessByRole(r, name)
+	if !ok {
+		t.Fatalf("no %v %q: %+v", r, name, m.tt.AccessAll())
+	}
+	return a.Bounds
+}
+
+func (m *menuTest) menu() (ui.Rect, bool) {
+	for _, a := range m.tt.AccessAll() {
+		if a.Role == ui.RoleMenu {
+			return a.Bounds, true
+		}
+	}
+	return ui.Rect{}, false
+}
+
+// covered returns the first and last rows of im that something covers at x.
+func covered(im *image.RGBA, x, y0, y1 int) (top, bottom int) {
+	top = -1
+	for y := y0; y < y1; y++ {
+		if im.RGBAAt(x, y).G > 20 {
+			if top < 0 {
+				top = y
+			}
+			bottom = y
+		}
+	}
+	return top, bottom
+}
+
+func TestMenuKeyboard(t *testing.T) {
+	m := newMenuTest(env.FormDesktop, false, false, ui.Preferences{})
+	tt := m.tt
+	tt.Key(0, ui.KeyTab)
+	if !m.focus {
+		t.Fatal("Tab does not reach the button")
+	}
+	open := func() {
+		t.Helper()
+		m.picked = ""
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		if got := tt.Menu(); !slices.Equal(got, []string{"编辑…", "复制链接", "停用", "-", "删除"}) {
+			t.Fatalf("Enter on the button shows %q", got)
+		}
+		if m.focus {
+			t.Fatal("the menu leaves the focus on the button")
+		}
+	}
+	// Opened by the keyboard it starts on its first item; ↓ passes over the
+	// disabled one, and round.
+	for _, tc := range []struct {
+		keys []ui.Key
+		want string
+	}{
+		{nil, "编辑…"},
+		{[]ui.Key{ui.KeyDown}, "复制链接"},
+		{[]ui.Key{ui.KeyDown, ui.KeyDown}, "删除"},
+		{[]ui.Key{ui.KeyDown, ui.KeyDown, ui.KeyDown}, "编辑…"},
+		{[]ui.Key{ui.KeyUp}, "删除"},
+		{[]ui.Key{ui.KeyUp, ui.KeyUp}, "复制链接"},
+	} {
+		open()
+		for _, k := range tc.keys {
+			tt.Key(0, k)
+		}
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		if m.picked != tc.want {
+			t.Errorf("after %v Enter chose %q, want %q", tc.keys, m.picked, tc.want)
+		}
+		if tt.Menu() != nil || !m.focus {
+			t.Errorf("after choosing: menu %q, focus on the button %v", tt.Menu(), m.focus)
+		}
+	}
+	open()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if m.picked != "" || tt.Menu() != nil || !m.focus {
+		t.Errorf("after Esc: chose %q, menu %q, focus on the button %v", m.picked, tt.Menu(), m.focus)
+	}
+}
+
+func TestMenuPlace(t *testing.T) {
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		for _, low := range []bool{false, true} {
+			m := newMenuTest(form, false, low, ui.Preferences{})
+			if err := m.tt.Click("更多"); err != nil {
+				t.Fatal(err)
+			}
+			m.tt.Advance(time.Second)
+			menu, ok := m.menu()
+			b := m.bounds(t, ui.RoleMenuButton, "更多")
+			if !ok || low != (menu.Y+menu.H <= b.Y) || !low != (menu.Y >= b.Y+b.H) || menu.Y < 0 || menu.Y+menu.H > 400 {
+				t.Errorf("form %d, low %v: the menu is at %+v, the button at %+v", form, low, menu, b)
+			}
+			want := map[env.Form]float32{env.FormDesktop: 34, env.FormTablet: 44, env.FormPhone: 44}[form]
+			if it := m.bounds(t, ui.RoleMenuItem, "编辑…"); it.H != want {
+				t.Errorf("form %d: an item is %v high, want %v", form, it.H, want)
+			}
+		}
+	}
+}
+
+// A menu grows out of its button: the edge next to it stays while the far
+// one moves out, and the other way round where it opens upward.
+func TestMenuGrows(t *testing.T) {
+	for _, low := range []bool{false, true} {
+		m := newMenuTest(env.FormDesktop, false, low, ui.Preferences{})
+		if err := m.tt.Click("更多"); err != nil {
+			t.Fatal(err)
+		}
+		menu, _ := m.menu()
+		b := m.bounds(t, ui.RoleMenuButton, "更多")
+		y0, y1 := int(b.Y+b.H)+2, 400
+		if low {
+			y0, y1 = 0, int(b.Y)-2
+		}
+		x := int(menu.X) + 30
+		m.tt.Advance(30 * time.Millisecond)
+		top, bottom := covered(m.tt.Image(), x, y0, y1)
+		m.tt.Advance(time.Second)
+		endTop, endBottom := covered(m.tt.Image(), x, y0, y1)
+		near, far := top-endTop, endBottom-bottom
+		if low {
+			near, far = far, near
+		}
+		if near < -1 || near > 1 || far < 3 {
+			t.Errorf("low %v: 30 ms in it covers rows %d to %d, in the end %d to %d", low, top, bottom, endTop, endBottom)
+		}
+	}
+}
+
+func TestMenuReduceMotion(t *testing.T) {
+	m := newMenuTest(env.FormDesktop, false, false, ui.Preferences{ReduceMotion: true})
+	if err := m.tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	menu, _ := m.menu()
+	b := m.bounds(t, ui.RoleMenuButton, "更多")
+	at := func() (int, int) { return covered(m.tt.Image(), int(menu.X)+30, int(b.Y+b.H)+2, 400) }
+	m.tt.Advance(40 * time.Millisecond) // it fades in where it belongs
+	top, bottom := at()
+	m.tt.Advance(time.Second)
+	if endTop, endBottom := at(); top != endTop || bottom != endBottom {
+		t.Errorf("the menu moves from %d–%d to %d–%d", top, bottom, endTop, endBottom)
+	}
+}
+
+// The parts of a menu MyGo colors by itself stay legible on the item pointed
+// at, and the theme is as it was after a menu.
+func TestMenuColors(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		var before, after ui.Theme
+		value := "按延迟"
+		tt := frame(env.FormDesktop, dark, ui.Preferences{}, func(c *ui.Context) {
+			before = *c.Theme()
+			env.Select(c, "排序", &value, []string{"按配置顺序", "按延迟"})
+			after = *c.Theme()
+		})
+		if err := tt.Click("排序"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Key(0, ui.KeyDown)
+		tt.Key(0, ui.KeyDown)
+		tt.Advance(time.Second)
+		if before != after {
+			t.Error("the menu left its colors in the theme")
+		}
+		a, ok := tt.AccessByRole(ui.RoleMenuItemCheckBox, "按延迟")
+		if !ok || !a.Checked {
+			t.Fatalf("the choice is not ticked: %+v", tt.AccessAll())
+		}
+		b := a.Bounds
+		im := tt.Image()
+		ground := im.RGBAAt(int(b.X+b.W)-6, int(b.Y+b.H/2))
+		best := 0
+		for y := int(b.Y) + 4; y < int(b.Y+b.H)-4; y++ {
+			for x := int(b.X) + 12; x < int(b.X)+28; x++ { // the tick
+				best = max(best, abs(int(im.RGBAAt(x, y).R)-int(ground.R)))
+			}
+		}
+		if best < 120 {
+			t.Errorf("dark %v: the tick differs from the item's ground by %d", dark, best)
+		}
+	}
+}
+
+func abs(v int) int { return max(v, -v) }
+
+func TestSelect(t *testing.T) {
+	value, changes := "按配置顺序", 0
+	tt := frame(env.FormPhone, false, ui.Preferences{}, func(c *ui.Context) {
+		if env.Select(c, "排序", &value, []string{"按配置顺序", "按延迟", "按名称"}).Changed() {
+			changes++
+		}
+	})
+	for _, want := range []struct {
+		pick    string
+		changes int
+	}{{"按延迟", 1}, {"按延迟", 1}, {"按名称", 2}} {
+		if err := tt.Click("排序"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.ChooseMenuItem(want.pick); err != nil {
+			t.Fatal(err)
+		}
+		if value != want.pick || changes != want.changes || !tt.HasText(want.pick) {
+			t.Errorf("chose %q: value %q, %d changes, texts %q", want.pick, value, changes, tt.Texts())
+		}
+	}
+}
+
+func TestContextMenu(t *testing.T) {
+	picked := ""
+	tt := frame(env.FormPhone, false, ui.Preferences{}, func(c *ui.Context) {
+		row := ui.Row(c).Padding(20).Children(func() { ui.Text(c, "机场") })
+		env.ContextMenu(c, row, func(m *ui.Menu) {
+			if m.Item("编辑…").Chosen() {
+				picked = "编辑…"
+			}
+		})
+	})
+	pos, _ := tt.Find("机场")
+	x, y := pos.X+5, pos.Y+5
+	tt.FingerDown(x, y)
+	tt.Advance(time.Second)
+	tt.FingerUp(x, y)
+	if err := tt.ChooseMenuItem("编辑…"); err != nil || picked != "编辑…" {
+		t.Errorf("a long press: %v, chose %q", err, picked)
+	}
+	if err := tt.RightClick("机场"); err != nil || len(tt.Menu()) != 1 {
+		t.Errorf("a secondary click: %v, menu %q", err, tt.Menu())
+	}
+}

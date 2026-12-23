@@ -72,7 +72,7 @@ type headerState struct {
 
 // PageHeader is Kit.Header: title, a status after it, and the controls of
 // tools at the end: HeaderTools, or plain controls in a toolbar (Actions).
-// It stays put while the page scrolls, and drags the window. On a phone the
+// It stays put while the page scrolls, and drags a computer's window. On a phone the
 // shell's top bar shows the title.
 func PageHeader(c *ui.Context, title, status string, tools func()) {
 	k, s := Tokens(c), Sizes(c)
@@ -97,7 +97,10 @@ func PageHeader(c *ui.Context, title, status string, tools func()) {
 		if phone {
 			row.Padding(10, s.PagePad, 8, s.PagePad).Wrap()
 		} else {
-			row.Padding(20, s.PagePad, 16, s.PagePad).DragWindow()
+			row.Padding(20, s.PagePad, 16, s.PagePad)
+			if FormOf(c) == FormDesktop {
+				row.DragWindow()
+			}
 		}
 		var t *Tools
 		row.Children(func() {
@@ -295,7 +298,7 @@ func drawTools(c *ui.Context, t *Tools, fit toolsFit, searching *bool) (field ui
 		if t.More == nil && fit.folded == 0 {
 			return
 		}
-		Button(c.Key("more"), Btn{Kind: kind, Icon: "more", IconOnly: true, Label: i18n.T("更多")}).Menu(func(m *ui.Menu) {
+		Menu(c, Button(c.Key("more"), Btn{Kind: kind, Icon: "more", IconOnly: true, Label: i18n.T("更多")}), func(m *ui.Menu) {
 			for _, b := range t.Buttons[:fit.folded] {
 				if m.Item(b.Label).Disabled(b.Disabled).Chosen() && b.OnClick != nil {
 					b.OnClick()
@@ -307,7 +310,7 @@ func drawTools(c *ui.Context, t *Tools, fit toolsFit, searching *bool) (field ui
 				}
 				t.More(m)
 			}
-		})
+		}, MenuOptions{End: true})
 	}
 	if phone && (t.Search != nil || len(t.Buttons) > 0 || t.More != nil) {
 		IconGroup(c, controls)
