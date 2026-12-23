@@ -421,10 +421,13 @@ func TestSourcesFailed(t *testing.T) {
 		}
 	}
 	src := find(t, p, "ip:sources")
-	for _, s := range []string{"Cloudflare 超时", "ipify 连接失败", "IPQuery 限流", "IPPure 多次失败，暂停中"} {
+	for _, s := range []string{"Cloudflare 超时", "ipify 连接失败", "IPQuery 限流（", "IPPure 暂停中（"} {
 		if !strings.Contains(src.text, s) {
 			t.Errorf("sources lack %q: %q", s, src.text)
 		}
+	}
+	if strings.Contains(strings.Join(tt.Texts(), "|"), "多次失败") { // it may have been limited just once
+		t.Errorf("says why a source is paused: %q", tt.Texts())
 	}
 	if !strings.Contains(detail(src, "IPQuery"), "后再试") || !strings.Contains(detail(src, "IPQuery"), "近期 5 / 6 次成功") {
 		t.Errorf("IPQuery: %q", detail(src, "IPQuery"))

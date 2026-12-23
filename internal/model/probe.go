@@ -48,7 +48,7 @@ const (
 	SourceOff      = "off"      // the user turned the source off
 	SourceSkipped  = "skipped"  // not applicable this run, e.g. no address to ask about
 	SourceMismatch = "mismatch" // the returned block does not contain the queried address: rejected
-	SourcePaused   = "paused"   // failed repeatedly, not asked until RetryAt
+	SourcePaused   = "paused"   // limited, or failed repeatedly: not asked until RetryAt
 )
 
 // Whether the evidence agrees on the country of an address

@@ -218,7 +218,8 @@ func failureText(f model.SourceFact) string {
 	case model.SourceInvalid:
 		return i18n.T("返回的内容无效")
 	case model.SourcePaused:
-		return i18n.T("多次失败，暂停中")
+		// Not why: once limited is enough, as is failing several times.
+		return i18n.T("暂停中") + i18n.Tf("（%s 后再试）", f.RetryAt.Format("15:04"))
 	case model.SourceFailed:
 		if f.Detail != "" {
 			return f.Detail

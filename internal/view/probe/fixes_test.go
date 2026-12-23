@@ -193,6 +193,19 @@ func TestRegistryDot(t *testing.T) {
 	}
 }
 
+// The second address of a run is not asked about once the source answered
+// 429: it is paused then, whatever the reason, until the source's time.
+func TestRegistryPaused(t *testing.T) {
+	at := time.Date(2026, 12, 23, 19, 29, 0, 0, time.Local)
+	x := exit{rep: model.IPReport{Sources: []model.SourceFact{{Source: model.SourceRIPEstat, Status: model.SourceLimited, RetryAt: at}}}}
+	for status, want := range map[string]string{model.SourceLimited: "限流（19:29 后再试）", model.SourcePaused: "暂停中（19:29 后再试）"} {
+		r := x.registry(model.ExitAddress{Registry: &model.Registry{RDAPStatus: model.SourceOK, RoutingStatus: status, RPKIStatus: model.SourceSkipped, Range: "203.0.113.0/24"}})
+		if r.text != "203.0.113.0/24 · RIPEstat "+want || detail(r, "路由查询") != want {
+			t.Errorf("%s: %q, %q", status, r.text, detail(r, "路由查询"))
+		}
+	}
+}
+
 // With the core stopped the results of 本机泄漏 are said to be the last
 // ones, in no color, with their time.
 func TestLeakAfterStop(t *testing.T) {

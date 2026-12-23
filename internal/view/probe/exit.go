@@ -666,7 +666,7 @@ func (x exit) registry(a model.ExitAddress) row {
 		if status == model.SourceOK || status == "" {
 			return
 		}
-		v := sourceState(model.SourceFact{Source: source, Status: status})
+		v := x.lookupState(source, status)
 		if f, ok := x.fact(source); ok && f.Status == status && f.Detail != "" {
 			v += " · " + f.Detail
 		}
@@ -707,7 +707,7 @@ func (x exit) registry(a model.ExitAddress) row {
 	}
 	// What was not answered is no "fine": the row turns green only once
 	// both lookups, and the validation of every origin, are there.
-	late, bad := registryGaps(g)
+	late, bad := x.registryGaps(g)
 	switch {
 	case len(parts) == 0 && late:
 		w := waitingRow(rowRegistry, name, what)
@@ -740,16 +740,28 @@ func (x exit) registry(a model.ExitAddress) row {
 	return r
 }
 
+// lookupState says how asking source about one address went. Until when it is
+// left alone is known of the source, not of the address.
+func (x exit) lookupState(source, status string) string {
+	f := model.SourceFact{Source: source, Status: status}
+	if status == model.SourceLimited || status == model.SourcePaused {
+		if s, ok := x.fact(source); ok {
+			f.RetryAt = s.RetryAt
+		}
+	}
+	return sourceState(f)
+}
+
 // registryGaps reports what is missing of g: whether an answer is awaited,
 // and the lookups that failed.
-func registryGaps(g *model.Registry) (late bool, bad []string) {
+func (x exit) registryGaps(g *model.Registry) (late bool, bad []string) {
 	missing := func(source, status string) {
 		switch status {
 		case model.SourceOK, "":
 		case model.SourcePending:
 			late = true
 		default:
-			bad = append(bad, source+" "+sourceState(model.SourceFact{Source: source, Status: status}))
+			bad = append(bad, source+" "+x.lookupState(source, status))
 		}
 	}
 	missing(model.SourceRegistry, g.RDAPStatus)
@@ -912,7 +924,7 @@ func sourceState(f model.SourceFact) string {
 	case model.SourceMismatch:
 		s = i18n.T("返回的网段不含所查地址，没有采用")
 	case model.SourcePaused:
-		s = i18n.T("多次失败，暂停中")
+		s = i18n.T("暂停中")
 	default:
 		s = i18n.T("连接失败")
 	}

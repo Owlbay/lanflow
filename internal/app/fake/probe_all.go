@@ -335,7 +335,7 @@ func sampleReport(target string, state ProbeSample, set model.ProbeSettings, onl
 	if state == ProbeSourcesFailed {
 		last := ipquality.LocalOnly(x.IP, local)
 		rep = model.IPReport{Target: target, GeoAt: rep.GeoAt, ASNAt: rep.ASNAt, CheckedAt: now, LastKnown: &last, LastKnownAt: now.Add(-3 * time.Hour),
-			Error: i18n.Tf("没有取得出口地址：%s", "Cloudflare: "+i18n.T("超时")+"; ipify: "+i18n.T("连接失败")+"; IPQuery: "+i18n.T("限流")+"; IPPure: "+i18n.T("多次失败，暂停中"))}
+			Error: i18n.Tf("没有取得出口地址：%s", "Cloudflare: "+i18n.T("超时")+"; ipify: "+i18n.T("连接失败")+"; IPQuery: "+i18n.T("限流")+"; IPPure: "+i18n.T("暂停中")+i18n.Tf("（%s 后再试）", pure.RetryAt.Format("15:04")))}
 	}
 	rep.Sources = facts
 	rep.Addresses = ipquality.Merge(facts, ev)
