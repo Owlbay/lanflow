@@ -14,6 +14,11 @@
 - 不许碰：`internal/view/proxies/chains.go`、`manual_dialog.go`（T12）
 - 参考图：`Proxies`、`PadProxies`、`PadProxiesPortrait`、`PhoneProxies`
 
+T12 交接（T12 不许碰这些文件，留给本卡）：
+- `node.go` 的 `askDeleteManualNode` 仍弹确认框（调用处在 `node.go`、`page.go`、`phone.go`）：改为 `p.deleteManualNode(mn.ID, mn.Name)`（T12 在 `manual_dialog.go` 里写好了，走撤销）；删掉文字「删除节点「%s」？」「删除后会重新生成配置。」「节点已删除」。`manual_dialog_test.go` 里 `TestManualNodeDialogAllProtocolsAndCRUD` 调了它，随之改（本卡可改这一处）。
+- 撤销等待期间页面上不能再看到被删的项：列节点时跳过 `p.e.Undoing(manualUndoKey(id))`（组成员、内核停止时的手动节点列表），列组时跳过 `p.e.Undoing(chainUndoKey(id))` 的链路组。
+- `proxies` 建 `design_test.go` 时，`chains.go`、`manual_dialog.go` 已能通过。
+
 完成标准（另见 [spec.md](../spec.md) §12）：
 - [ ] `go test ./internal/view/proxies ./internal/view -run "Prox|Node|Group|Locate" -count=1` 通过
 - [ ] 新测试 `TestSpeedTestCancel`：按钮文字「停止 n/N」、再点取消、组标题旁的结果文字
