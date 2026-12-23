@@ -1,5 +1,5 @@
 # T27 公共层补漏
-指派：opus　　依赖：T09、T11、T13、T14、T15、T22、T23
+指派：opus　　依赖：T09、T11、T13、T14、T15、T19、T22、T23
 
 背景：前面各卡发现、但不在它们范围里的公共层小问题，集中在这里改。
 
@@ -15,9 +15,11 @@
   - 没选过组的用户点一次「定位当前节点」再改排序，页面就固定在当时的主代理组：`locate.go` 的 `locateNow` 在组名和当前显示的组相同时不写 `p.sel`。
 - TUN 的「正在开启…」现在由设置页和概览页各记各的：在一页点了马上切到另一页，那边不显示进行中，还能再点一次；托盘和快捷键同样。把进行中的状态放到一处共用。
 - 连接页平板横屏 1180 宽时仍显示「规则」列，把主机和进程挤到只剩几个字。主机列放不到 `hostWidth` 时先隐藏规则（`conns/page.go` 的 `visibleColumns`，条件加上 `spare >= hostWidth-130`），`TestColumnsFitNarrowPage` 加这个宽度。
+- 网络页连通性在 360 宽手机、默认字号下：较长的网址被截断，英文两个结果只隔约 5。`netpage/sites.go` 的 `resultW` 在手机上去掉 76 的下限，两个结果之间留 8–12。
+- 手机文字放大 2 倍时，页头分段控件的英文在单词中间断行（「Overvi / ew」）：`env.Segment` 放不下时可以横向滚动或换行到单词边界，不断词。
 
 范围：
-- 改：`internal/view/env/tun.go`、`internal/view/host.go`、`internal/view/settings/proxy_tun.go`、`internal/view/settings/page.go`、`internal/view/overview/tiles.go`、`internal/view/overview/page.go`（只改 TUN 进行中状态）；`internal/view/conns/page.go`；`internal/view/env/controls*.go`、`dialog.go`、`sheet.go`、`menu.go`、`phone.go`；`internal/view/subs/page.go`、`phone.go`；`internal/view/proxies/page.go`、`phone.go`、`group.go`、`locate.go`；`internal/view/palette.go`、`shell_sidebar.go`、`shell_phone.go`；`internal/view/logs/clear.go`；以上对应的测试，以及为缩短 `-race` 时间要动的 `internal/view/*_test.go`
+- 改：`internal/view/netpage/sites.go`、`phone.go`；`internal/view/env/tun.go`、`internal/view/host.go`、`internal/view/settings/proxy_tun.go`、`internal/view/settings/page.go`、`internal/view/overview/tiles.go`、`internal/view/overview/page.go`（只改 TUN 进行中状态）；`internal/view/conns/page.go`；`internal/view/env/controls*.go`、`dialog.go`、`sheet.go`、`menu.go`、`phone.go`；`internal/view/subs/page.go`、`phone.go`；`internal/view/proxies/page.go`、`phone.go`、`group.go`、`locate.go`；`internal/view/palette.go`、`shell_sidebar.go`、`shell_phone.go`；`internal/view/logs/clear.go`；以上对应的测试，以及为缩短 `-race` 时间要动的 `internal/view/*_test.go`
 - 不许碰：`internal/app`；其余页面
 
 完成标准（另见 [spec.md](../spec.md) §12）：
