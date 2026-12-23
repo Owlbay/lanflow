@@ -104,7 +104,7 @@ rules:
 1. 订阅 → 各覆写层 → 澜流设置（DNS / 嗅探 / IPv6 拒绝）→ `addCustomRules` → 托管字段 → 探测 listener（现状）。
 2. `applyCapture(c, in.Capture)`：先 `removeNamed` 删除同名 proxy / listener / rule-provider，再写入 §3.2 各项。
 3. `applyAdvanced`、`applyCoexist`，然后 `hoistCaptureRules` 把抓包规则移到 coexist 的域名 / 网段 DIRECT 规则之前（VPN 自身进程的规则仍在最前）。最终规则顺序：VPN 进程 → 抓包 → coexist 域名/网段 → 自定义 → `ipv6RejectRule` → 订阅。选中的企业域名先进入解密层，回流连接（`lanflow-mitm-up`，抓包规则不匹配）再命中 coexist DIRECT，出站方式不变。
-4. **引用清理** `scrubCaptureRefs`：扫描全部非澜流层节点（`c.nodeSrc` 判来源），删除 `rules`、`sub-rules`、`proxy-groups[].proxies`、`listeners[].proxy`、`tunnels[].proxy` 中引用 `LANFLOW-MITM*` / `lanflow-mitm-*` 的项，每删一项记一条告警。
+4. **引用清理** `scrubCaptureRefs`：扫描全部不是抓包层自己写入的节点（按 `c.own` 判断，不看层名：覆写条目的名字由用户起，可能与层名相同），删除 `rules`、`sub-rules`、`proxy-groups[].proxies`、`listeners[].proxy`、`tunnels[].proxy` 中引用 `LANFLOW-MITM*` / `lanflow-mitm-*` 的项，每删一项记一条告警。
 5. 所有带 `include-all`、`include-all-proxies` 或 `filter` 的组（含 `LANFLOW-PROBE`）**追加** `exclude-filter`：Mihomo 用反引号分隔多个正则，不能覆盖原值。**已验证** `exclude-filter: "^LANFLOW-MITM$"` 能把出站从 `include-all` 组中排除。
 6. `strippedKeys` 清理 → `applyAdvancedPorts` → `resolveDanglingAliases`（现状）。
 

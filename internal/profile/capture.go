@@ -283,7 +283,7 @@ func hoistCaptureRules(c *composer) {
 	}
 	var capt, rest []*yaml.Node
 	for _, n := range rs.Content {
-		if c.nodeSrc[n] == layerCapture {
+		if c.own[n] == layerCapture {
 			capt = append(capt, n)
 		} else {
 			rest = append(rest, n)
@@ -293,7 +293,7 @@ func hoistCaptureRules(c *composer) {
 		return
 	}
 	at := 0
-	for at < len(rest) && c.nodeSrc[rest[at]] == layerCoexist && strings.HasPrefix(rest[at].Value, "PROCESS-NAME,") {
+	for at < len(rest) && c.own[rest[at]] == layerCoexist && strings.HasPrefix(rest[at].Value, "PROCESS-NAME,") {
 		at++
 	}
 	out := make([]*yaml.Node, 0, len(rs.Content))
@@ -309,7 +309,7 @@ func hoistCaptureRules(c *composer) {
 // removal.
 func scrubCaptureRefs(c *composer) []string {
 	var warns []string
-	ours := func(n *yaml.Node) bool { return c.nodeSrc[n] == layerCapture }
+	ours := func(n *yaml.Node) bool { return c.own[n] == layerCapture }
 	mentions := func(s string) bool {
 		u := strings.ToUpper(s)
 		return strings.Contains(u, CaptureOutboundPrefix)

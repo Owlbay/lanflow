@@ -66,10 +66,18 @@ type composer struct {
 	// logScript receives what a script prints (Input.ScriptLog), nil when
 	// nobody wants it.
 	logScript func(layer, line string)
-	keySrc    map[string]string     // top-level key -> layer that last set it
-	nodeSrc   map[*yaml.Node]string // rule item nodes -> layer
+	keySrc    map[string]string // top-level key -> layer that last set it
+	// nodeSrc is the layer of the nodes the overrides and Lanflow brought in,
+	// for display; the subscription's own are not in it.
+	nodeSrc map[*yaml.Node]string
+	// own is the layer of the items Lanflow added itself (mark). The layers
+	// find their own items by it (scrubCaptureRefs, hoistCaptureRules,
+	// excludeChainClones), never by nodeSrc: an override entry is named by
+	// the user and may be called like one of the layers. It is needed for
+	// the config itself, so with SkipLines too.
+	own map[*yaml.Node]string
 	// customNodes are the nodes addCustomRules made, one per custom rule
-	// in order. They are kept with SkipLines too, when nodeSrc is nil.
+	// in order.
 	customNodes []*yaml.Node
 }
 
@@ -112,11 +120,10 @@ func (c *composer) seq(key string) *yaml.Node {
 	return v
 }
 
-// mark attributes n and its descendants to the current layer.
+// mark attributes n, which the current layer adds, and its descendants to it.
 func (c *composer) mark(n *yaml.Node) *yaml.Node {
-	if !c.skipLines {
-		walk(n, func(x *yaml.Node) { c.nodeSrc[x] = c.layer })
-	}
+	c.own[n] = c.layer
+	walk(n, func(x *yaml.Node) { c.nodeSrc[x] = c.layer })
 	return n
 }
 
@@ -134,9 +141,7 @@ func (c *composer) applyOverrideLayer(l Layer) error {
 		return nil
 	}
 	c.layer = l.Name
-	if !c.skipLines {
-		walk(over, func(n *yaml.Node) { c.nodeSrc[n] = l.Name })
-	}
+	walk(over, func(n *yaml.Node) { c.nodeSrc[n] = l.Name })
 	if err := mergeOverride(c.root, over, c); err != nil {
 		return fmt.Errorf("%s%s", l.Name, err.Error())
 	}
@@ -471,10 +476,8 @@ func compose(in Input) (Output, error) {
 		}
 	}
 	c := &composer{root: root, layer: layerSub, skipLines: in.SkipLines, profileName: in.SubName,
-		logScript: in.ScriptLog, keySrc: map[string]string{}}
-	if !in.SkipLines {
-		c.nodeSrc = map[*yaml.Node]string{}
-	}
+		logScript: in.ScriptLog, keySrc: map[string]string{},
+		nodeSrc: map[*yaml.Node]string{}, own: map[*yaml.Node]string{}}
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		c.keySrc[root.Content[i].Value] = layerSub
 	}

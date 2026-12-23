@@ -509,10 +509,12 @@ func newRig(t *testing.T, o rigOpts) *rig {
 
 func (r *rig) outbound() string { return r.in.Capture.Domain.Outbound }
 
-// compose returns the config with or without the capture layer.
+// compose returns the config with or without the capture layer, as the
+// service composes it for the core (SkipLines).
 func (r *rig) compose(capture bool) []byte {
 	r.t.Helper()
 	in := r.in
+	in.SkipLines = true
 	if !capture {
 		in.Capture = profile.Capture{}
 	}
