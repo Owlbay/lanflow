@@ -5,13 +5,16 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"lanflow/internal/model"
 	"lanflow/internal/netx"
+	"lanflow/internal/platform/netinfo"
 	"lanflow/internal/platform/sysdns"
 )
 
@@ -66,6 +69,28 @@ func itemByName(items []model.LeakItem, name string) model.LeakItem {
 	return model.LeakItem{}
 }
 
+// takeTUN turns Lanflow's TUN on, as far as the leak check can see: it has
+// the default routes, and the system's DNS servers are reached through it.
+func takeTUN(t *testing.T, h *harness) {
+	t.Helper()
+	dev := h.s.leakRuntime().device
+	stubIfaces(t, dev)
+	h.s.d.routeTo = func(context.Context, netip.Addr) (netinfo.Route, error) {
+		return netinfo.Route{Interface: dev, TUN: true}, nil
+	}
+	h.s.mu.Lock()
+	h.s.state.st.TUN = true
+	h.s.mu.Unlock()
+}
+
+// stubIfaces makes names the interfaces the system has.
+func stubIfaces(t *testing.T, names ...string) {
+	t.Helper()
+	old := ifaceExists
+	ifaceExists = func(name string) bool { return slices.Contains(names, name) }
+	t.Cleanup(func() { ifaceExists = old })
+}
+
 // The leak check needs the running core, runs both probes and publishes
 // the result; with TUN on, Fake-IP answers from the system resolver and
 // an IPv6 request that leaves through the proxy exit both pass.
@@ -85,15 +110,25 @@ func TestLeakCheckTUNAllClear(t *testing.T) {
 		t.Errorf("unexpected resolver %q", server)
 		return nil, errors.New("unexpected")
 	}
-	h.s.d.stun = func(context.Context) (string, error) { return "2606:4700::1", nil }
+	h.s.d.physicalDNS = func(ctx context.Context, server, name string) ([]string, error) {
+		return h.s.d.appDNS(ctx, server, name, "A")
+	}
+	h.s.d.stun = func(context.Context) (string, error) { return "", netx.ErrSTUNUnreachable }
+	h.s.d.stun6 = func(context.Context) (string, error) { return "2606:4700::1", nil }
 	if err := h.s.RunLeakCheck(); err == nil {
 		t.Fatal("leak check must need the running core")
 	}
 	if err := h.s.StartCore(); err != nil {
 		t.Fatal(err)
 	}
+	if !waitFor(func() bool { return h.s.You() != nil }) {
+		t.Fatal("You() not fetched")
+	}
+	takeTUN(t, h)
+	h.s.d.v6Route = func(context.Context) netinfo.V6Route {
+		return netinfo.V6Route{Known: true, ViaTUN: true, TUN: h.s.leakRuntime().device}
+	}
 	h.s.mu.Lock()
-	h.s.state.st.TUN = true
 	h.s.state.net.DNS = []string{"223.5.5.5"}
 	h.s.state.runtimeDNS = parseRuntimeDNS([]byte("dns:\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.18.0.1/16\n"))
 	h.s.mu.Unlock()
@@ -151,10 +186,17 @@ func TestLeakCheckTUNLeaks(t *testing.T) {
 	if !waitFor(func() bool { return h.s.You() != nil }) {
 		t.Fatal("You() not fetched")
 	}
+	takeTUN(t, h)
+	h.s.d.v6Route = func(context.Context) netinfo.V6Route { return netinfo.V6Route{Known: true, Interface: "en0"} }
+	h.s.d.localAddrs = func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("2001:db8::1")} }
+	h.s.d.physicalDNS = func(ctx context.Context, server, name string) ([]string, error) {
+		return h.s.d.appDNS(ctx, server, name, "A")
+	}
+	h.ctrl.mu.Lock()
+	h.ctrl.dnsAnswers = []string{"104.16.132.229"}
+	h.ctrl.mu.Unlock()
 	h.s.mu.Lock()
-	h.s.state.st.TUN = true
 	h.s.state.net.DNS = []string{"192.168.1.1"}
-	h.s.state.net.IPv6 = "2001:db8::10"
 	h.s.state.runtimeDNS = parseRuntimeDNS([]byte("dns:\n  enhanced-mode: fake-ip\n"))
 	h.s.mu.Unlock()
 	if err := h.s.RunLeakCheckWith("https://Example.com/path"); err != nil {
@@ -178,9 +220,9 @@ func TestLeakCheckTUNLeaks(t *testing.T) {
 	if rtc.Status != model.LeakFail || !strings.Contains(rtc.Summary, "1.2.3.4") || !strings.Contains(rtc.Detail, "udp: false") {
 		t.Fatalf("WebRTC item = %+v", rtc)
 	}
-	// The test host's system answer matches neither the core (fake ctrl
-	// answers nothing) nor the public resolver: flagged; the user's
-	// domain, cleaned to its host, agrees everywhere and is listed too.
+	// The test host's system answer matches neither the core nor the public
+	// resolver: flagged; the user's domain, cleaned to its host, agrees with
+	// the public one and is listed too.
 	cmp := itemByName(lk.Items, model.LeakItemDNSCmp)
 	if cmp.Status != model.LeakWarn || !strings.Contains(cmp.Summary, leakTestHost) || strings.Contains(cmp.Summary, "example.com") || len(cmp.Rows) != 6 {
 		t.Fatalf("DNS 对比 item = %+v", cmp)
@@ -202,6 +244,7 @@ func TestLeakCheckSystemProxyPartial(t *testing.T) {
 		return []string{"104.16.123.96"}, nil
 	}
 	h.s.d.stun = func(context.Context) (string, error) { return "", netx.ErrSTUNUnreachable }
+	h.s.d.v6Route = func(context.Context) netinfo.V6Route { return netinfo.V6Route{Known: true} }
 	if err := h.s.SetSystemProxy(true); err != nil {
 		t.Fatal(err)
 	}
@@ -218,8 +261,8 @@ func TestLeakCheckSystemProxyPartial(t *testing.T) {
 	if v6 := itemByName(lk.Items, "IPv6"); v6.Status != model.LeakOK {
 		t.Fatalf("IPv6 item = %+v", v6)
 	}
-	// No STUN answer: UDP is blocked, so WebRTC cannot reveal anything.
-	if rtc := itemByName(lk.Items, model.LeakItemWebRTC); rtc.Status != model.LeakOK || !strings.Contains(rtc.Summary, "STUN") {
+	// No STUN answer: nothing was measured, so it is not called fine.
+	if rtc := itemByName(lk.Items, model.LeakItemWebRTC); rtc.Status != model.LeakUnknown || !strings.Contains(rtc.Summary, "STUN") {
 		t.Fatalf("WebRTC item = %+v", rtc)
 	}
 	// The exit came from the proxied trace; the fake locator knows no ASN.
@@ -245,62 +288,116 @@ func TestLeakCheckSystemProxyPartial(t *testing.T) {
 }
 
 // The WebRTC judgement table.
-func TestWebRTCJudgements(t *testing.T) {
-	cases := []struct {
-		name string
-		p    webrtcProbe
-		want string
-	}{
-		{"udp blocked", webrtcProbe{sysProxy: true, mappedErr: errors.New("timeout")}, model.LeakOK},
-		{"mapped is the exit", webrtcProbe{tun: true, mapped: "203.0.113.9", exit: "203.0.113.9", direct: "1.2.3.4"}, model.LeakOK},
-		{"real ip under tun", webrtcProbe{tun: true, mapped: "1.2.3.4", exit: "203.0.113.9", direct: "1.2.3.4"}, model.LeakFail},
-		{"real ip under system proxy", webrtcProbe{sysProxy: true, mapped: "1.2.3.4", exit: "203.0.113.9", direct: "1.2.3.4"}, model.LeakWarn},
-		{"nothing to compare with", webrtcProbe{sysProxy: true, mapped: "1.2.3.4"}, model.LeakWarn},
-		{"some third address", webrtcProbe{tun: true, mapped: "9.9.9.9", exit: "203.0.113.9", direct: "1.2.3.4"}, model.LeakWarn},
-		{"own ipv6 under system proxy", webrtcProbe{sysProxy: true, mapped: "2001:db8::10", exit: "203.0.113.9", direct: "1.2.3.4", local6: "2001:db8::10"}, model.LeakWarn},
-	}
-	for _, c := range cases {
-		got := webrtcLeakItem(c.p)
-		if got.Status != c.want || got.Summary == "" || got.Detail == "" || len(got.Rows) != 3 {
-			t.Errorf("%s: %+v", c.name, got)
+func TestLeakJudgementsWebRTC(t *testing.T) {
+	addr := netip.MustParseAddr
+	addrs := func(in ...string) (out []netip.Addr) {
+		for _, a := range in {
+			out = append(out, addr(a))
 		}
-		if c.want != model.LeakOK && c.p.exit != "" && !strings.Contains(got.Detail, "TUN") {
-			t.Errorf("%s: detail must say what to do: %q", c.name, got.Detail)
+		return out
+	}
+	own := ownAddrs{public: addr("1.2.3.4"), ifaces: addrs("2001:db8:1:2::1")}
+	exit := leakExit{addrs: addrs("203.0.113.9")}
+	old := leakExit{err: errors.New("timeout"), old: addr("203.0.113.9")}
+	other := leakPath{v4: routeOther, v6: routeOther, other: "utun5"}
+	both := oursV6
+	both.v4, both.other = routeOther, "utun5"
+	unsure := oursV6
+	unsure.v4 = routeUnknown
+	const ok, warn, fail, unknown = model.LeakOK, model.LeakWarn, model.LeakFail, model.LeakUnknown
+	for _, c := range []struct {
+		name    string
+		p       webrtcProbe
+		want    string
+		summary string
+		detail  string
+	}{
+		{"udp blocked", webrtcProbe{path: plainV6, own: own, exit: exit, err: errors.New("timeout")}, unknown, "没有得到响应", ""},
+		{"through the tun", webrtcProbe{path: oursV6, own: own, exit: exit, seen: addrs("203.0.113.9")}, ok, "经过澜流，出口 203.0.113.9", ""},
+		{"real ip under tun", webrtcProbe{path: oursV6, own: own, exit: exit, seen: addrs("1.2.3.4")}, fail, "1.2.3.4", "TUN"},
+		{"real ip under system proxy", webrtcProbe{path: plainV6, own: own, exit: exit, seen: addrs("1.2.3.4")}, warn, "1.2.3.4", "开启 TUN"},
+		{"the test host goes direct by a rule, tun", webrtcProbe{path: oursV6, own: own, exit: leakExit{addrs: addrs("1.2.3.4")}, seen: addrs("1.2.3.4")}, fail, "暴露了真实 IP", ""},
+		{"the test host goes direct by a rule, no tun", webrtcProbe{path: plainV6, own: own, exit: leakExit{addrs: addrs("1.2.3.4")}, seen: addrs("1.2.3.4")}, warn, "暴露真实 IP", ""},
+		{"like the exit, our address unknown", webrtcProbe{path: oursV6, exit: exit, seen: addrs("203.0.113.9")}, unknown, "不知道本机公网地址", "按规则直连"},
+		{"another tun, the same node", webrtcProbe{path: other, own: own, exit: exit, seen: addrs("203.0.113.9")}, unknown, "不是澜流接管的", "utun5"},
+		{"another tun over ours, the same node", webrtcProbe{path: both, own: own, exit: exit, seen: addrs("203.0.113.9")}, unknown, "不是澜流接管的", "utun5"},
+		{"another tun, the real ip", webrtcProbe{path: other, own: own, exit: exit, seen: addrs("1.2.3.4")}, warn, "暴露真实 IP", "utun5"},
+		{"no tun, a router with the same node", webrtcProbe{path: plainV6, own: own, exit: exit, seen: addrs("203.0.113.9")}, warn, "不是澜流接管的", "路由器"},
+		{"the default route is not known", webrtcProbe{path: unsure, own: own, exit: exit, seen: addrs("203.0.113.9")}, unknown, "无法确认由澜流接管", ""},
+		{"some third address", webrtcProbe{path: oursV6, own: own, exit: exit, seen: addrs("9.9.9.9")}, unknown, "不是代理出口", ""},
+		{"nothing to compare with", webrtcProbe{path: plainV6, seen: addrs("9.9.9.9")}, unknown, "没有取得代理出口", ""},
+		{"own ipv6", webrtcProbe{path: plainV6, own: own, exit: exit, seen: addrs("2001:db8:1:2::1")}, warn, "暴露真实 IP", ""},
+		{"a temporary ipv6 address of the same /64", webrtcProbe{path: plainV6, own: own, exit: exit, seen: addrs("2001:db8:1:2:aaaa::9")}, warn, "暴露真实 IP", ""},
+		{"ipv6 against an ipv4 exit", webrtcProbe{path: oursV6, own: own, exit: exit, seen: addrs("2606:4700::9")}, unknown, "地址类型不同", "203.0.113.9"},
+		{"ipv4 against an ipv6 exit", webrtcProbe{path: oursV6, own: own, exit: leakExit{addrs: addrs("2606:4700::9")}, seen: addrs("203.0.113.9")}, unknown, "地址类型不同", ""},
+		{"each family against its own", webrtcProbe{path: oursV6, own: own, exit: leakExit{addrs: addrs("2606:4700::9", "203.0.113.9")}, seen: addrs("203.0.113.9", "2606:4700::9")}, ok, "经过澜流", ""},
+		{"the worse family counts", webrtcProbe{path: oursV6, own: own, exit: exit, seen: addrs("203.0.113.9", "2001:db8:1:2::1")}, fail, "2001:db8:1:2::1", ""},
+		{"like the exit of before", webrtcProbe{path: oursV6, own: own, exit: old, seen: addrs("203.0.113.9")}, ok, "上次测得的代理出口一致", "本次没有取得"},
+		{"like the exit of before, our address unknown", webrtcProbe{path: oursV6, exit: old, seen: addrs("203.0.113.9")}, unknown, "不知道本机公网地址", ""},
+		{"like the exit of before, our address too", webrtcProbe{path: oursV6, own: ownAddrs{public: addr("203.0.113.9")}, exit: old, seen: addrs("203.0.113.9")}, fail, "暴露了真实 IP", ""},
+		{"unlike the exit of before", webrtcProbe{path: oursV6, own: own, exit: old, seen: addrs("9.9.9.9")}, unknown, "没有取得代理出口", ""},
+	} {
+		got := webrtcLeakItem(c.p)
+		if got.Status != c.want || !strings.Contains(got.Summary, c.summary) || got.Detail == "" || !strings.Contains(got.Detail, c.detail) || len(got.Rows) != 3 {
+			t.Errorf("%s: want %s, got %+v", c.name, c.want, got)
+		}
+		if c.p.exit.old.IsValid() && !strings.Contains(got.Rows[1].Value, "上次测得 203.0.113.9") {
+			t.Errorf("%s: the exit's row must say it is an old one: %q", c.name, got.Rows[1].Value)
 		}
 	}
 }
 
 // The DNS comparison judgement table.
-func TestDNSCompareJudgements(t *testing.T) {
-	agree := dnsAnswers{name: "a.example", core: []string{"1.1.1.1"}, sys: []string{"1.1.1.1"}, pub: []string{"2.2.2.2"}}
-	pubAgree := dnsAnswers{name: "b.example", core: []string{"1.1.1.1"}, sys: []string{"2.2.2.2"}, pub: []string{"2.2.2.2"}}
-	hijack := dnsAnswers{name: "c.example", core: []string{"1.1.1.1"}, sys: []string{"9.9.9.9"}, pub: []string{"2.2.2.2"}}
-	fake := dnsAnswers{name: "d.example", core: []string{"1.1.1.1"}, sys: []string{"198.18.0.5"}, pub: []string{"2.2.2.2"}}
-	timeout := dnsAnswers{name: "e.example", core: []string{"1.1.1.1"}, sys: []string{"1.1.1.1"}, pubErr: errors.New("i/o timeout")}
+func TestLeakJudgementsDNSCompare(t *testing.T) {
+	a := func(name string, core, sys, pub []string, direct bool) dnsAnswers {
+		return dnsAnswers{name: name, core: core, sys: sys, pub: pub, pubDirect: direct}
+	}
+	one, two, nine := []string{"1.1.1.1"}, []string{"2.2.2.2"}, []string{"9.9.9.9"}
+	fakeIP := []string{"198.18.0.5"}
+	off := dnsProbe{path: plainV6}
+	real := dnsProbe{path: oursV6, intoTUN: true}
+	fake := dnsProbe{path: oursV6, intoTUN: true, fakeIP: true, sysAnswers: fakeIP}
+	foreign := dnsProbe{path: plainV6, fakeIP: true, sysAnswers: fakeIP}
+	agree := a("a.example", one, one, two, true)
+	hijack := a("c.example", one, nine, two, true)
 	cases := []struct {
-		name string
-		p    dnsCompareProbe
-		want string
-		rows int
+		name    string
+		p       dnsCompareProbe
+		want    string
+		summary string
 	}{
-		{"agrees with core", dnsCompareProbe{names: []dnsAnswers{agree}}, model.LeakOK, 3},
-		{"agrees with public", dnsCompareProbe{names: []dnsAnswers{pubAgree}}, model.LeakOK, 3},
-		{"hijacked", dnsCompareProbe{names: []dnsAnswers{agree, hijack}}, model.LeakWarn, 6},
-		{"fake-ip is the core's answer", dnsCompareProbe{names: []dnsAnswers{fake}}, model.LeakOK, 3},
-		{"system dns is the core listener", dnsCompareProbe{listen: "127.0.0.1:1053", sysDNS: []string{"127.0.0.1"}, names: []dnsAnswers{hijack}}, model.LeakOK, 3},
-		{"public resolver timed out but system agrees", dnsCompareProbe{names: []dnsAnswers{timeout}}, model.LeakOK, 3},
-		{"nothing resolved", dnsCompareProbe{names: []dnsAnswers{{name: "f.example", sysErr: errors.New("timeout")}}}, model.LeakWarn, 3},
+		{"agrees with core", dnsCompareProbe{off, []dnsAnswers{agree}}, model.LeakOK, "一致"},
+		{"agrees with public", dnsCompareProbe{off, []dnsAnswers{a("b.example", one, two, two, true)}}, model.LeakOK, "一致"},
+		{"hijacked", dnsCompareProbe{off, []dnsAnswers{agree, hijack}}, model.LeakWarn, "c.example"},
+		{"our fake-ip", dnsCompareProbe{fake, []dnsAnswers{a("d.example", one, fakeIP, two, true)}}, model.LeakOK, "由澜流解析，无需对比"},
+		{"another's fake-ip", dnsCompareProbe{foreign, []dnsAnswers{a("d.example", one, fakeIP, two, true)}}, model.LeakUnknown, "Fake-IP"},
+		{"another's fake-ip, nothing else answered", dnsCompareProbe{foreign, []dnsAnswers{a("d.example", nil, fakeIP, nil, true)}}, model.LeakUnknown, "Fake-IP"},
+		{"system dns is the core listener", dnsCompareProbe{dnsProbe{path: plainV6, listen: "127.0.0.1:53", sysDNS: []string{"127.0.0.1"}}, []dnsAnswers{hijack}}, model.LeakOK, "由澜流解析"},
+		{"public resolver timed out but system agrees with core", dnsCompareProbe{off, []dnsAnswers{a("e.example", one, one, nil, true)}}, model.LeakOK, "一致"},
+		{"nothing resolved", dnsCompareProbe{off, []dnsAnswers{{name: "f.example", sysErr: errors.New("timeout")}}}, model.LeakUnknown, "f.example"},
+		{"only the system answered", dnsCompareProbe{off, []dnsAnswers{a("g.example", nil, one, nil, true)}}, model.LeakUnknown, "g.example"},
+		{"tun: like the core only, which may have answered", dnsCompareProbe{real, []dnsAnswers{agree}}, model.LeakUnknown, "独立"},
+		{"tun: like the public one asked past it", dnsCompareProbe{real, []dnsAnswers{a("h.example", one, one, one, true)}}, model.LeakOK, "一致"},
+		{"tun: the public query was taken too", dnsCompareProbe{real, []dnsAnswers{a("h.example", one, one, one, false)}}, model.LeakUnknown, "独立"},
+		{"tun: unlike a public query that was taken", dnsCompareProbe{real, []dnsAnswers{a("h.example", one, nine, two, false)}}, model.LeakUnknown, "独立"},
 	}
 	for _, c := range cases {
 		got := dnsCompareItem(c.p)
-		if got.Status != c.want || got.Summary == "" || len(got.Rows) != c.rows {
-			t.Errorf("%s: %+v", c.name, got)
+		if got.Status != c.want || !strings.Contains(got.Summary, c.summary) || got.Detail == "" || len(got.Rows) != 3*len(c.p.names) {
+			t.Errorf("%s: want %s, got %+v", c.name, c.want, got)
+		}
+		if strings.Contains(got.Detail, "相互印证") {
+			t.Errorf("%s: %q", c.name, got.Detail)
+		}
+		if marked := strings.Contains(got.Rows[2].Value, "不作独立对比"); marked != (len(c.p.names[0].pub) > 0 && !c.p.names[0].pubDirect) {
+			t.Errorf("%s: public row %q", c.name, got.Rows[2].Value)
 		}
 	}
-	if got := dnsCompareItem(dnsCompareProbe{names: []dnsAnswers{agree, hijack}}); !strings.Contains(got.Summary, "c.example") || strings.Contains(got.Summary, "a.example") {
-		t.Errorf("hijacked name must be named: %q", got.Summary)
+	if got := dnsCompareItem(cases[2].p); strings.Contains(got.Summary, "a.example") {
+		t.Errorf("only the hijacked name is named: %q", got.Summary)
 	}
-	if got := dnsCompareItem(dnsCompareProbe{names: []dnsAnswers{timeout}}); !strings.Contains(got.Rows[2].Value, "timeout") {
+	timeout := dnsCompareProbe{off, []dnsAnswers{{name: "e.example", core: one, sys: one, pubErr: errors.New("i/o timeout")}}}
+	if got := dnsCompareItem(timeout); !strings.Contains(got.Rows[2].Value, "timeout") {
 		t.Errorf("failed lookups show the reason: %+v", got.Rows)
 	}
 }
@@ -308,16 +405,21 @@ func TestDNSCompareJudgements(t *testing.T) {
 // IP 类型 words the exit's kind and lists both endpoints.
 func TestIPTypeItem(t *testing.T) {
 	dc := ipTypeItem(ipTypeProbe{exit: model.EndpointInfo{IP: "45.76.211.38", ASN: "AS20473", ISP: "Vultr"}, direct: model.EndpointInfo{IP: "116.227.38.12", ASN: "AS4812", ISP: "中国电信"}})
-	if dc.Status != model.LeakOK || dc.Summary != "出口 45.76.211.38 · AS20473 Vultr · 机房 IP" || !strings.Contains(dc.Detail, "机房") || len(dc.Rows) != 2 || !strings.Contains(dc.Rows[1].Value, "家宽") {
+	if dc.Status != model.LeakOK || dc.Summary != "出口 45.76.211.38 · AS20473 Vultr · 机房 IP" || !strings.Contains(dc.Detail, "机房") || len(dc.Rows) != 2 || !strings.Contains(dc.Rows[1].Value, "运营商网络") {
 		t.Fatalf("datacenter exit = %+v", dc)
 	}
 	home := ipTypeItem(ipTypeProbe{exit: model.EndpointInfo{IP: "1.2.3.4", ASN: "AS7922", ISP: "Comcast"}})
-	if home.Status != model.LeakOK || !strings.Contains(home.Detail, "不易被识别") || home.Rows[1].Value != "—" {
+	if home.Status != model.LeakOK || !strings.Contains(home.Detail, "运营商网络") || !strings.Contains(home.Summary, "运营商网络") || home.Rows[1].Value != "—" {
 		t.Fatalf("residential exit = %+v", home)
 	}
 	none := ipTypeItem(ipTypeProbe{exitErr: errors.New("Get \"https://x\": dial tcp: connection refused")})
-	if none.Status != model.LeakWarn || !strings.Contains(none.Detail, "connection refused") {
+	if none.Status != model.LeakUnknown || !strings.Contains(none.Detail, "connection refused") {
 		t.Fatalf("no exit = %+v", none)
+	}
+	// The exit of before is only shown, and an HTTP error is not the node's.
+	old := ipTypeItem(ipTypeProbe{exitErr: answeredError{"HTTP 503"}, old: model.EndpointInfo{IP: "1.2.3.4"}})
+	if old.Status != model.LeakUnknown || !strings.Contains(old.Rows[0].Value, "上次测得 1.2.3.4") || !strings.Contains(old.Detail, "HTTP 503") || strings.Contains(old.Detail, "节点") {
+		t.Fatalf("exit of before = %+v", old)
 	}
 }
 
@@ -333,32 +435,40 @@ func TestLeakDomain(t *testing.T) {
 	}
 }
 
-// The judgement table: what each observation means.
-func TestLeakJudgements(t *testing.T) {
+// The DNS judgement table: what each observation means.
+func TestLeakJudgementsDNS(t *testing.T) {
+	fake := []string{"198.18.0.9"}
+	one := []string{"1.2.3.4"}
+	other := leakPath{v4: routeOther, other: "utun5"}
+	both := oursV6
+	both.v4, both.other = routeOther, "utun5"
 	cases := []struct {
-		name string
-		p    dnsProbe
-		want string
+		name    string
+		p       dnsProbe
+		want    string
+		summary string
 	}{
-		{"system DNS points at the listener", dnsProbe{tun: true, listen: "127.0.0.1:1053", sysDNS: []string{"127.0.0.1"}, sysAnswers: []string{"1.2.3.4"}}, model.LeakOK},
-		{"redir-host answers agree", dnsProbe{tun: true, sysAnswers: []string{"1.2.3.4", "5.6.7.8"}, coreAnswers: []string{"5.6.7.8"}}, model.LeakOK},
-		{"redir-host answers differ", dnsProbe{tun: true, sysAnswers: []string{"1.2.3.4"}, coreAnswers: []string{"5.6.7.8"}}, model.LeakWarn},
-		{"resolver failed", dnsProbe{tun: true, sysErr: errors.New("timeout")}, model.LeakWarn},
-		{"nothing on", dnsProbe{sysAnswers: []string{"1.2.3.4"}}, model.LeakWarn},
-		{"fake-ip under tun", dnsProbe{tun: true, fakeIP: true, sysAnswers: []string{"198.18.0.9"}}, model.LeakOK},
-		{"fake-ip from upstream, no path to the core", dnsProbe{sysProxy: true, fakeIP: true, sysDNS: []string{"114.114.114.114"}, sysAnswers: []string{"198.18.0.9"}}, model.LeakWarn},
+		{"system DNS points at the listener", dnsProbe{path: oursV6, listen: "127.0.0.1:53", sysDNS: []string{"127.0.0.1"}, sysAnswers: one}, model.LeakOK, "指向澜流"},
+		{"something else is on port 53", dnsProbe{path: plainV6, sysProxy: true, listen: "127.0.0.1:1053", sysDNS: []string{"127.0.0.1"}, sysAnswers: one}, model.LeakWarn, "系统代理"},
+		{"real-ip answers agree", dnsProbe{path: oursV6, intoTUN: true, sysAnswers: []string{"1.2.3.4", "5.6.7.8"}, coreAnswers: []string{"5.6.7.8"}}, model.LeakUnknown, "无法确认"},
+		{"real-ip answers differ", dnsProbe{path: oursV6, intoTUN: true, sysAnswers: one, coreAnswers: []string{"5.6.7.8"}}, model.LeakUnknown, "无法确认"},
+		{"resolver failed", dnsProbe{path: oursV6, sysErr: errors.New("timeout")}, model.LeakUnknown, "无法解析"},
+		{"nothing on", dnsProbe{path: plainV6, sysAnswers: one}, model.LeakWarn, "都未开启"},
+		{"fake-ip, DNS servers inside the tun", dnsProbe{path: oursV6, intoTUN: true, fakeIP: true, sysAnswers: fake}, model.LeakOK, "经过澜流"},
+		{"fake-ip, the listener gives the same", dnsProbe{path: oursV6, fakeIP: true, sysAnswers: fake, listenAnswers: fake}, model.LeakOK, "经过澜流"},
+		{"fake-ip, the listener gives another", dnsProbe{path: oursV6, intoTUN: true, fakeIP: true, sysAnswers: fake, listenAnswers: []string{"198.18.0.44"}}, model.LeakUnknown, "无法确认"},
+		{"fake-ip of a router on the local network", dnsProbe{path: oursV6, fakeIP: true, sysAnswers: fake}, model.LeakUnknown, "无法确认"},
+		{"fake-ip while ours are real addresses", dnsProbe{path: oursV6, intoTUN: true, sysAnswers: fake}, model.LeakUnknown, "无法确认"},
+		{"fake-ip, no tun", dnsProbe{path: plainV6, sysProxy: true, fakeIP: true, sysDNS: []string{"114.114.114.114"}, sysAnswers: fake}, model.LeakWarn, "不是澜流分配的"},
+		{"fake-ip of another tun", dnsProbe{path: other, fakeIP: true, sysAnswers: fake}, model.LeakUnknown, "无法确认"},
+		{"fake-ip, another tun over ours", dnsProbe{path: both, intoTUN: true, fakeIP: true, sysAnswers: fake}, model.LeakUnknown, "无法确认"},
+		{"real addresses in fake-ip mode", dnsProbe{path: oursV6, fakeIP: true, sysAnswers: one}, model.LeakFail, "未经过澜流"},
+		{"the core gives a real address for the name too", dnsProbe{path: oursV6, fakeIP: true, sysAnswers: one, listenAnswers: one}, model.LeakUnknown, "无法确认"},
 	}
 	for _, c := range cases {
-		if got := dnsLeakItem(c.p); got.Status != c.want || got.Summary == "" || got.Detail == "" {
-			t.Errorf("%s: %+v", c.name, got)
+		if got := dnsLeakItem(c.p); got.Status != c.want || !strings.Contains(got.Summary, c.summary) || got.Detail == "" {
+			t.Errorf("%s: want %s, got %+v", c.name, c.want, got)
 		}
-	}
-	v6 := ipv6LeakItem(ipv6Probe{localV6: "2001:db8::1", direct6Err: errors.New("no route")})
-	if v6.Status != model.LeakWarn || !strings.Contains(v6.Summary, "2001:db8::1") {
-		t.Errorf("ipv6 with address but no route: %+v", v6)
-	}
-	if got := ipv6LeakItem(ipv6Probe{sysProxy: true, direct6: "2001:db8::1", via: "2606::1"}); got.Status != model.LeakWarn {
-		t.Errorf("ipv6 under system proxy: %+v", got)
 	}
 }
 
@@ -366,12 +476,12 @@ func TestLeakJudgements(t *testing.T) {
 func TestFetchTraceIP(t *testing.T) {
 	ok := traceServer(t, "203.0.113.9")
 	ip, err := fetchTraceIP(context.Background(), ok.Client(), ok.URL)
-	if err != nil || ip != "203.0.113.9" {
+	if err != nil || ip.String() != "203.0.113.9" {
 		t.Fatalf("ip = %q, %v", ip, err)
 	}
 	bad := traceServer(t, "")
-	if _, err := fetchTraceIP(context.Background(), bad.Client(), bad.URL); err == nil {
-		t.Fatal("HTTP 503 must fail")
+	if _, err := fetchTraceIP(context.Background(), bad.Client(), bad.URL); !gotAnswer(err) || !strings.Contains(err.Error(), "503") {
+		t.Fatal("HTTP 503 is an answer without an address")
 	}
 	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("fl=1\n")) }))
 	defer empty.Close()

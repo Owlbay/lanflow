@@ -28,6 +28,22 @@ This product includes GeoLite2 Data created by MaxMind, available from <https://
 
 每个版本实际打包的三个文件的 SHA-256 记录在该版本的 Release 说明、Release 附件 `lanflow-<tag>-geodata.sha256` 和包内 `licenses/geodata/NOTICE.txt` 中。
 
+## 网络名单（不随包分发，首次检测时下载）
+
+检测页可以把出口地址与下列公开名单比对。名单不在安装包里，默认开启：用户第一次点「开始检测」时，澜流直接从发布方下载到本机的缓存目录；在检测设置里关闭后删除。数据归各发布方所有，适用其各自的条款。
+
+| 名单 | 发布方 | 下载地址 |
+| --- | --- | --- |
+| Tor 出口 | The Tor Project | <https://check.torproject.org/torbulkexitlist> |
+| AWS 网段 | Amazon Web Services | <https://ip-ranges.amazonaws.com/ip-ranges.json> |
+| Google Cloud 网段 | Google | <https://www.gstatic.com/ipranges/cloud.json> |
+| Oracle Cloud 网段 | Oracle | <https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json> |
+| Cloudflare 网段 | Cloudflare | <https://www.cloudflare.com/ips-v4>、<https://www.cloudflare.com/ips-v6> |
+| iCloud 专用代理出口网段 | Apple | <https://mask-api.icloud.com/egress-ip-ranges.csv> |
+| DROP、ASN-DROP | The Spamhaus Project | <https://www.spamhaus.org/drop/drop_v4.json>、<https://www.spamhaus.org/drop/drop_v6.json>、<https://www.spamhaus.org/drop/asndrop.json> |
+
+These network lists are not part of the packages. They are on by default: Lanflow downloads them from their publishers to this machine when the user first runs a check, and deletes them when they are turned off in the check settings. The data belongs to its publishers and is subject to their terms.
+
 ## 地图数据（编入程序）
 
 陆地点阵由 [Natural Earth](https://www.naturalearthdata.com) 1:110m 陆地多边形生成（公有领域）。Made with Natural Earth.

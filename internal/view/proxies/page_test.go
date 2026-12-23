@@ -47,8 +47,9 @@ func TestFilterAndSort(t *testing.T) {
 	p.query, p.sort = "", sortDelay
 	n := p.filterNodes(g, px)
 	// The group 自动选择 shows (and sorts by) its fastest node, 东京 03;
-	// the untested 英国 01 sorts last.
-	if px.Proxies["自动选择"].Delay != px.Proxies["东京 03"].Delay || n[0] != "自动选择" || n[1] != "东京 03" || n[len(n)-1] != "英国 01" {
+	// the untested ones sort last: 英国 01 and those of the proxy providers,
+	// of which the core tells no delay.
+	if px.Proxies["自动选择"].Delay != px.Proxies["东京 03"].Delay || n[0] != "自动选择" || n[1] != "东京 03" || !slices.Equal(n[len(n)-4:], []string{"英国 01", "日本 11", "韩国 02", "自建 01"}) {
 		t.Errorf("sort by delay: %v", n)
 	}
 	p.hideTimeout = true
@@ -179,10 +180,8 @@ func TestProvidersSection(t *testing.T) {
 	if err := tt.Click("健康检查 自建节点"); err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range api.ProxyProviders()[1].Proxies {
-		if pr := api.Proxies().Proxies[n]; pr.Testing || pr.Delay == 0 {
-			t.Fatalf("health check left %s as %+v", n, pr)
-		}
+	if got := api.ProxyProviders()[1]; got.Checking || len(*toasts) != 1 {
+		t.Fatalf("health check left %+v, toasts %v", got, *toasts)
 	}
 	p.query = "香港"
 	tt.Frame()
@@ -848,7 +847,7 @@ func TestNodeContextMenuAndDelaySparkline(t *testing.T) {
 	copyIdx := slices.Index(menu, "复制节点名")
 	testIdx := slices.Index(menu, "测速")
 	probeIdx := slices.Index(menu, "探测该节点")
-	chainIdx := slices.Index(menu, "以所在代理组为入口新建链路…")
+	chainIdx := slices.Index(menu, "以此为落地新建链路…")
 	if pinIdx < 0 || copyIdx < 0 || testIdx < 0 || probeIdx < 0 || chainIdx < 0 {
 		t.Fatalf("missing menu items in %q", menu)
 	}

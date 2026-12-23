@@ -435,7 +435,7 @@ func TestComposeProbe(t *testing.T) {
 	if last["name"] != "LANFLOW-PROBE" || last["type"] != "select" || last["include-all"] != true || last["hidden"] != true {
 		t.Errorf("probe group wrong: %v", last)
 	}
-	if ps, _ := last["proxies"].([]any); len(ps) != 1 || ps[0] != "DIRECT" {
+	if ps, _ := last["proxies"].([]any); len(ps) != 1 || ps[0] != "REJECT" { // the core falls back to it when the selected node is gone
 		t.Errorf("probe group proxies wrong: %v", last["proxies"])
 	}
 	for _, g := range out.Groups {

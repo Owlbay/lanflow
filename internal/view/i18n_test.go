@@ -2,6 +2,7 @@ package view
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
+	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
@@ -237,13 +239,56 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 	click(t, tt, "www.google.com:443")
 	c.frame("connection detail", tt)
 
-	// 检测: the leak results with their fix link, and the IP 纯净度 tab.
+	// 检测: before a check, then each state with every line opened.
 	s.navigate(env.Probe, "")
 	tt.Frame()
-	click(t, tt, i18n.T("开始检查"))
-	c.frame("leak check results", tt)
-	click(t, tt, i18n.T("IP 纯净度"))
-	c.frame("probe IP tab", tt)
+	c.frame("probe", tt)
+	c.data = append(c.data, "只能看到自制剧", "网络已变化，请重新检测", "另一个 TUN（utun4）正在接管本机流量。请先关闭那个软件的 TUN 再检测。", "由另一个 TUN 接管，未判断") // the sample's; the service's texts have their English
+	for _, state := range []fake.ProbeSample{fake.ProbeInProgress, fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed, fake.ProbeMixed, fake.ProbeStale, fake.ProbeLeakNotice, fake.ProbeListsPending} {
+		api.ShowProbe("东京 03", state)
+		// The sample's WebRTC advice is shorter than the service's, whose
+		// texts have their English.
+		for _, it := range api.LeakCheck().Items {
+			if it.Name == model.LeakItemWebRTC {
+				c.data = append(c.data, it.Detail)
+			}
+		}
+		tt.Frame()
+		for _, a := range tt.AccessAll() {
+			if a.Role == ui.RoleDisclosure && !a.Expanded {
+				_ = tt.Click(a.Name)
+			}
+		}
+		untilStill(tt, 30, func() {
+			tt.Advance(time.Second)
+			tt.Frame()
+		})
+		c.frame(fmt.Sprintf("probe state %d", state), tt)
+	}
+	click(t, tt, i18n.T("报告"))
+	for _, item := range tt.Menu() {
+		c.text("probe report menu", item)
+	}
+	tt.CloseMenu()
+	tt.Frame()
+	for _, m := range []moreSample{
+		allOn(fake.StabilityInProgress, fake.HistoryEmpty), allOn(fake.StabilityChanged, fake.HistoryChanged),
+		{on: true, probe: fake.ProbeTwoAddresses, reach: fake.ReachNoExit, stability: fake.StabilityFailed, history: fake.HistoryTwoNetworks},
+		{on: true, probe: fake.ProbeOneAddress, reach: fake.ReachInProgress, stability: fake.StabilityStopped, history: fake.HistoryFamilies, lists: listsOld},
+		{on: true, stability: fake.StabilityOneFailed, history: fake.HistorySteady, lists: listsNever},
+	} {
+		m.show(t, api, s)
+		untilStill(tt, 30, func() {
+			tt.Advance(time.Second)
+			tt.Frame()
+		})
+		c.frame(fmt.Sprintf("probe more %+v", m), tt)
+		openCheckSettings(t, s, tt)
+		c.frame(fmt.Sprintf("check settings %+v", m), tt)
+		click(t, tt, i18n.T("完成"))
+		tt.Frame()
+		s.env.API = api
+	}
 
 	// Network: the DNS tab and the add-site dialog on 连通性.
 	s.navigate(env.Net, "")

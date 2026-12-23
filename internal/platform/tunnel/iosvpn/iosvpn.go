@@ -50,6 +50,10 @@ const (
 // bytes on Darwin, with the NUL).
 const maxSocketPath = 103
 
+// confirmedDown reports whether a status of the system means that no
+// traffic can go through the VPN: it is disconnected, or there is none.
+func confirmedDown(status string) bool { return status == "disconnected" || status == "invalid" }
+
 // Paths are where the core's files live in the App Group container.
 type Paths struct {
 	Home       string // Mihomo's home directory

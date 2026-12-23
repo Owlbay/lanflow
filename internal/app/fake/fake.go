@@ -71,6 +71,9 @@ type Fake struct {
 	coreDL             model.CoreDownload
 	leak               model.LeakResult      // 泄漏检查 result (RunLeakCheck)
 	probe              model.ProbeState      // 检测 page state (probe.go)
+	listsAt            map[string]time.Time  // when UpdateProbeLists got each list; zero = under way
+	probeGen           int                   // of the ProbeAll or ProbeStability in progress; another number ends it
+	probeHist          map[string][]histItem // what ProbeHistory sums up, by target (probe_more.go)
 	statsReset         bool                  // ResetTrafficStats was called: TrafficStats is empty
 	f2                 *feat2                // WebDAV backup and mirror state (feat2.go), allocated on first use
 	cores              []model.InstalledCore // installed Mihomo versions (CoreReleases / InstalledCores / UseCore…)
@@ -83,6 +86,10 @@ type Fake struct {
 var _ app.API = (*Fake)(nil)
 
 var nodes = []string{"香港 01", "香港 02", "东京 03", "东京 04", "新加坡 02", "台湾 01", "美国 05", "美国 06", "英国 01"}
+
+// The nodes of the proxy providers. As with the core, Proxies lists them only
+// as members of groups and ProxyProviders by name.
+var airportNodes, ownNodes = []string{"日本 11", "韩国 02"}, []string{"自建 01"}
 
 // New returns a running fake with a ticking simulation.
 func New() *Fake { f := build(); f.Delay = 600 * time.Millisecond; go f.loop(); return f }
@@ -109,7 +116,7 @@ func build() *Fake {
 		pm[n] = model.Proxy{Name: n, Type: types[i], UDP: true, Delay: delays[i]}
 	}
 	groups := []model.ProxyGroup{
-		{Name: "节点选择", Type: model.GroupSelect, Now: "东京 03", All: append([]string{"自动选择"}, nodes...)},
+		{Name: "节点选择", Type: model.GroupSelect, Now: "东京 03", All: slices.Concat([]string{"自动选择"}, nodes, airportNodes, ownNodes)},
 		{Name: "自动选择", Type: model.GroupURLTest, Now: "香港 01", All: nodes[:6]},
 		{Name: "故障转移", Type: model.GroupFallback, Now: "东京 03", All: []string{"东京 03", "香港 01", "新加坡 02"}},
 		{Name: "流媒体", Type: model.GroupSelect, Now: "香港 01", All: []string{"节点选择", "香港 01", "东京 03", "新加坡 02", "台湾 01"}},
@@ -120,16 +127,9 @@ func build() *Fake {
 	}
 	f.px = model.ProxySnapshot{Groups: groups, Proxies: pm, MainGroup: "节点选择"}
 	f.pprovs = []model.ProxyProvider{
-		{Name: "机场节点", VehicleType: "HTTP", Proxies: append([]string(nil), nodes[:6]...), TestURL: "https://www.gstatic.com/generate_204",
+		{Name: "机场节点", VehicleType: "HTTP", Proxies: airportNodes, TestURL: "https://www.gstatic.com/generate_204",
 			UpdatedAt: now.Add(-3 * time.Hour), Upload: 512 << 20, Download: 32 << 30, Total: 200 << 30, Expire: time.Date(2027, 3, 1, 0, 0, 0, 0, time.Local)},
-		{Name: "自建节点", VehicleType: "File", Proxies: append([]string(nil), nodes[6:]...), TestURL: "https://www.gstatic.com/generate_204", UpdatedAt: now.Add(-2 * 24 * time.Hour)},
-	}
-	for _, pp := range f.pprovs {
-		for _, n := range pp.Proxies {
-			p := pm[n]
-			p.Provider = pp.Name
-			pm[n] = p
-		}
+		{Name: "自建节点", VehicleType: "File", Proxies: ownNodes, TestURL: "https://www.gstatic.com/generate_204", UpdatedAt: now.Add(-2 * 24 * time.Hour)},
 	}
 	f.subs = []model.Subscription{
 		{ID: "s1", Name: "我的机场", Source: "url", URL: "https://sub.example.com/api/v1/client/subscribe?token=a1b2c3", Current: true, Download: 32 << 30, Upload: 512 << 20, Total: 200 << 30, Expire: time.Date(2027, 3, 1, 0, 0, 0, 0, time.Local), UpdatedAt: now.Add(-10 * time.Minute), AutoUpdateHours: 12},
@@ -182,7 +182,9 @@ func build() *Fake {
 		Sniffer: model.SnifferSettings{Enable: true, HTTP: true, TLS: true, HTTPPorts: "80, 8080-8880", TLSPorts: "443, 8443", QUICPorts: "443, 8443", OverrideDestination: true},
 		Geo:     model.GeoSettings{GeoIP: geoURL + "geoip.dat", GeoSite: geoURL + "geosite.dat", MMDB: geoURL + "geoip.metadb", ASN: geoURL + "GeoLite2-ASN.mmdb", Mode: "db", IntervalHours: 24, UpdatedAt: now.Add(-7 * 24 * time.Hour)},
 		Sites:   []model.Site{{Name: "Google", URL: "https://www.google.com"}, {Name: "YouTube", URL: "https://www.youtube.com"}, {Name: "GitHub", URL: "https://github.com"}, {Name: "OpenAI", URL: "https://api.openai.com"}, {Name: "Cloudflare", URL: "https://www.cloudflare.com"}, {Name: "Apple", URL: "https://www.apple.com"}, {Name: "百度", URL: "https://www.baidu.com"}},
-		Android: model.AndroidSettings{AppProxyMode: model.AndroidAppProxyAll, NotifySpeed: true, BatteryMode: model.AndroidBatteryBalanced}}
+		Android: model.AndroidSettings{AppProxyMode: model.AndroidAppProxyAll, NotifySpeed: true, BatteryMode: model.AndroidBatteryBalanced},
+		Probe: model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true,
+			NetworkLists: true, AppleRelay: true, SpamhausDROP: true, MoreServices: true, History: true}}
 	f.set.DelayURL, f.set.DelayTimeoutMs = "https://www.gstatic.com/generate_204", 5000
 	f.ovl = []model.Override{
 		{ID: "global", Name: "全局覆写", Enabled: true, Global: true, Source: model.OverrideLocal, Text: "# 在订阅规则前插入\n+rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT\n\nlog-level: warning\n", UpdatedAt: now.Add(-3 * 24 * time.Hour)},
@@ -498,7 +500,7 @@ func (f *Fake) UpdateUIState(fn func(*model.UIState)) error {
 func (f *Fake) DataStrings() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := append([]string(nil), nodes...)
+	out := slices.Concat(nodes, airportNodes, ownNodes)
 	for _, g := range f.px.Groups {
 		out = append(out, g.Name)
 	}
@@ -529,7 +531,7 @@ var places = map[string]model.Place{
 }
 
 func exitOf(node string) model.ExitInfo {
-	city := map[string]string{"香港 01": "香港", "香港 02": "香港", "东京 03": "东京", "东京 04": "东京", "新加坡 02": "新加坡", "台湾 01": "香港", "美国 05": "洛杉矶", "美国 06": "圣何塞", "英国 01": "伦敦"}[node]
+	city := map[string]string{"香港 01": "香港", "香港 02": "香港", "东京 03": "东京", "东京 04": "东京", "新加坡 02": "新加坡", "台湾 01": "香港", "美国 05": "洛杉矶", "美国 06": "圣何塞", "英国 01": "伦敦", "日本 11": "东京"}[node]
 	p, ok := places[city]
 	if !ok {
 		return model.ExitInfo{Node: node, Source: model.LocateUnknown}
@@ -1528,6 +1530,14 @@ func (f *Fake) RunLeakCheckWith(domain string) error {
 	f.mu.Unlock()
 	f.emit(app.TopicNet)
 	f.wait()
+	f.mu.Lock()
+	f.leak = model.LeakResult{Items: fakeLeakItems(tun, domain), CheckedAt: time.Now()}
+	f.mu.Unlock()
+	f.emit(app.TopicNet)
+	return nil
+}
+
+func fakeLeakItems(tun bool, domain string) []model.LeakItem {
 	var items []model.LeakItem
 	if tun {
 		items = []model.LeakItem{
@@ -1546,11 +1556,12 @@ func (f *Fake) RunLeakCheckWith(domain string) error {
 			fakeLeakDNSCmp(domain, "104.16.123.96"),
 		}
 	}
-	f.mu.Lock()
-	f.leak = model.LeakResult{Items: items, CheckedAt: time.Now()}
-	f.mu.Unlock()
-	f.emit(app.TopicNet)
-	return nil
+	nat64 := i18n.T("没有发现")
+	if tun {
+		nat64 = i18n.T("由澜流接管，未判断")
+	}
+	items[1].Rows = []model.LeakRow{{Label: "NAT64 / DNS64", Value: nat64}}
+	return items
 }
 
 // fakeLeakRTCRows are the WebRTC item's rows with the STUN-mapped address.
@@ -1561,7 +1572,7 @@ func fakeLeakRTCRows(mapped string) []model.LeakRow {
 // fakeLeakIPType is the sample IP 类型 item: a Vultr exit, a carrier at home.
 func fakeLeakIPType() model.LeakItem {
 	exit := "45.76.211.38 · AS20473 Vultr · " + i18n.T("机房 IP")
-	direct := "116.227.38.12 · AS4812 中国电信 · " + i18n.T("家宽 / 运营商 IP")
+	direct := "116.227.38.12 · AS4812 中国电信 · " + i18n.T("运营商网络")
 	return model.LeakItem{Name: model.LeakItemIPType, Title: i18n.T("IP 类型"), Status: model.LeakOK, Summary: i18n.Tf("出口 %s", exit),
 		Detail: i18n.T("出口属于云服务 / 机房网络，流媒体和风控系统容易把它识别为代理；需要更「纯净」的出口时可换用家宽或原生 IP 节点。"),
 		Rows:   []model.LeakRow{{Label: i18n.T("代理出口"), Value: exit}, {Label: i18n.T("本机公网"), Value: direct}}}
@@ -1574,7 +1585,7 @@ func fakeLeakDNSCmp(domain, sysAnswer string) model.LeakItem {
 		return []model.LeakRow{{Label: i18n.T("内核"), Value: prefix + core}, {Label: i18n.T("系统解析器"), Value: prefix + sys}, {Label: i18n.Tf("公共 DNS %s", "223.5.5.5"), Value: prefix + pub}}
 	}
 	item := model.LeakItem{Name: model.LeakItemDNSCmp, Title: i18n.T("DNS 对比"), Status: model.LeakOK, Summary: i18n.T("系统解析器的结果与内核或公共 DNS 一致"),
-		Detail: i18n.T("三路解析相互印证，未发现劫持或污染。内核与公共 DNS 的结果不同属正常现象（内核可能经代理在境外解析）。")}
+		Detail: i18n.T("系统解析器与至少一路独立查询返回了相同的地址，没有发现劫持或污染的迹象。内核与公共 DNS 的结果不同属正常现象（内核可能经代理在境外解析）。")}
 	if domain == "" {
 		item.Rows = rows("", "104.16.123.96, 104.16.124.96", sysAnswer, "104.16.124.96, 104.16.123.96")
 		return item

@@ -138,6 +138,34 @@ func TestMachineLocalItemsStayOut(t *testing.T) {
 	}
 }
 
+// TestProbeSettingsLocalOnly: the probe settings are never written, a file
+// that has them is read without them, and this machine's are kept.
+func TestProbeSettingsLocalOnly(t *testing.T) {
+	t.Parallel()
+	def := model.Settings{Probe: model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true}}
+	doc := sampleDoc()
+	doc.Settings.Probe = model.ProbeSettings{NetworkLists: true, AppleRelay: true, SpamhausDROP: true, MoreServices: true, History: true}
+	data := string(Encode(doc))
+	if strings.Contains(data, "probe:") {
+		t.Fatalf("probe settings written:\n%s", data)
+	}
+	if strings.Contains(string(Schema()), `"probe"`) {
+		t.Fatal("probe settings in the schema")
+	}
+	in := strings.Replace(data, "settings:\n", "settings:\n  probe:\n    ipQuery: false\n    history: true\n", 1)
+	got, warn, err := DecodeWarn([]byte(in), def)
+	if err != nil || len(warn) != 0 {
+		t.Fatalf("Decode: %v, warnings %v", err, warn)
+	}
+	if got.Settings.Probe != def.Probe {
+		t.Fatalf("probe settings read from the file: %+v", got.Settings.Probe)
+	}
+	local := model.Settings{Probe: model.ProbeSettings{Registry: true, History: true}}
+	if m := KeepLocal(got.Settings, local); m.Probe != local.Probe || !m.Advanced.IPv6 {
+		t.Fatalf("KeepLocal: %+v", m)
+	}
+}
+
 func TestDefaultsForMissingKeys(t *testing.T) {
 	t.Parallel()
 	def := model.Settings{MixedPort: 7890, CloseToTray: true, Mode: model.ModeRule}

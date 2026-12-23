@@ -1,106 +1,97 @@
-// Package probe is the 检测 page (docs/design.md §5.9): whether this
-// machine's traffic bypasses the proxy (泄漏检查), what the chosen exit
-// looks like from the outside (IP 纯净度) and which services it unlocks
-// (解锁检测). Every check runs only when the user presses its button;
-// third-party sources are named next to their results.
+// Package probe is the 检测 page (docs/design.md §5.9): one list of groups,
+// whether this machine's traffic bypasses the proxy (本机泄漏), what the
+// chosen exit looks like from the outside (出口 IP), which services it
+// unlocks (服务解锁) or reaches (更多服务), and whether it stays the same
+// (稳定性与历史). Every line says its conclusion first and opens its details.
+// What is turned off keeps its line, which turns it on.
+//
+// Nothing is asked before the user presses a button: opening the page or
+// 检测设置, choosing another exit and opening details only read what is there.
+//
+// leak.go, exit.go, lists.go, unlock.go and more.go turn the service's
+// results into lines (rows.go); this file and phone.go draw them, report.go
+// writes them down. settings.go is 检测设置.
 package probe
 
 import (
-	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
-	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
-	"lanflow/internal/view/colwidth"
 	"lanflow/internal/view/env"
 )
-
-// ippureURL is the third-party IP risk-score site the IP 纯净度 tab opens
-// in the browser; the app itself requests only its free API, and only on
-// 在线检测.
-const ippureURL = "https://ippure.com/"
-
-// Tabs of the page.
-const (
-	tabLeak = iota
-	tabIP
-	tabUnlock
-)
-
-// tabKeys are the stored names of the tabs (model.UIState.ProbeTab), by tab.
-var tabKeys = []string{"leak", "ip", "unlock"}
-
-// tabFromKey is the tab stored as k; the first one for "" or a key it
-// does not know.
-func tabFromKey(k string) int {
-	for i, v := range tabKeys {
-		if v == k {
-			return i
-		}
-	}
-	return tabLeak
-}
 
 // Page holds page-local UI state.
 type Page struct {
 	e *env.Env
 
-	tab         int
-	loaded      bool   // tab restored from API.UIState
-	target      string // node name or model.ProbeDirect; "" = follow the main group
+	target      string // the exit chosen: node name or model.ProbeDirect; "" = none was
 	targetLabel string // the Select's current label
+	// kept is the exit of the last run started here, nil once the page was
+	// left: the page stays with it while the main group goes on to another
+	// node. Atomic because Hidden clears it from other goroutines.
+	kept atomic.Pointer[string]
 
-	unlockList ui.ListState
-	unlockCols colwidth.FittedCols
+	leakDomain string           // optional domain for DNS 对比
+	open       map[string]*bool // the lines whose details are open, by row.id
 
-	leakDomain string                                  // optional domain for the DNS comparison of 泄漏检查
-	leakOpen   map[string]*bool                        // 泄漏检查 items whose details are expanded, by name
-	async      func(fn func())                         // runs report export off the UI thread; tests make it synchronous
-	saveFile   func(defaultName string) (string, bool) // opens save dialog for exporting report; tests replace it
+	async    func(fn func())                         // runs report export off the UI thread; tests make it synchronous
+	saveFile func(defaultName string) (string, bool) // opens save dialog for exporting report; tests replace it
 
-	// Phones (phone.go).
-	tabsScroll ui.ScrollState // the tabs' sideways scroll
-	choosing   bool           // the list of exits is pushed
-	exitList   ui.ListState   // its place
+	// acting is the line or group (row.id, group.id) whose button has the
+	// keyboard's focus in this frame, acted the one that had it in the
+	// last: see passFocus.
+	acting, acted string
+
+	uneven bool // the two columns end at different heights: see drawCards
+
+	settings bool // the dialog 检测设置 is open
+	saving   bool // a change of 检测设置 is being saved
+
+	// Phones (phone.go). choosing: the list of exits is pushed,
+	// phoneSettings: 检测设置 is; atomic because Hidden clears them from
+	// other goroutines.
+	choosing, phoneSettings atomic.Bool
+	exitList                ui.ListState   // the place in the list of exits
+	scroll                  ui.ScrollState // that of the page under it
 }
 
 // New returns the page.
 func New(e *env.Env) *Page {
 	return &Page{
 		e:        e,
-		leakOpen: map[string]*bool{},
+		open:     map[string]*bool{},
 		async:    func(fn func()) { go fn() },
 		saveFile: defaultSaveFile,
 	}
 }
 
-// restore loads the remembered tab once.
-func (p *Page) restore() {
-	if p.loaded {
-		return
+// nodes is what the core lists: the proxies, those that only its proxy
+// providers have included. gone reports of a name that it is not there; it
+// does not while that cannot be told, as with the core not running or a list
+// not read yet (the core has a provider of its own in any case).
+func (p *Page) nodes(st model.Status) (snap model.ProxySnapshot, gone func(name string) bool) {
+	proxies, provs := p.e.API.Proxies(), p.e.API.ProxyProviders()
+	complete := st.Core == model.CoreRunning && len(proxies.Proxies) > 0 && len(provs) > 0
+	snap = proxies.WithProviderNodes(provs)
+	return snap, func(name string) bool {
+		_, listed := snap.Proxies[name]
+		return complete && !listed && name != model.ProbeDirect
 	}
-	p.loaded = true
-	p.tab = tabFromKey(p.e.API.UIState().ProbeTab)
 }
 
-// persist remembers the tab across restarts.
-func (p *Page) persist() {
-	key := tabKeys[p.tab]
-	p.e.SaveUIState("probe", func(u *model.UIState) { u.ProbeTab = key })
+// exits lists the exits the user can choose.
+func (p *Page) exits() []string {
+	snap, _ := p.nodes(p.e.API.Status())
+	return targets(snap)
 }
 
-// targetTab reports whether tab probes the exit chosen in the header:
-// 泄漏检查 is about this machine.
-func targetTab(tab int) bool { return tab == tabIP || tab == tabUnlock }
-
-// targets lists the exits the user can choose: the direct connection and
-// every node (not groups).
+// targets lists the direct connection and every node (not groups) of snap.
 func targets(snap model.ProxySnapshot) []string {
 	groups := map[string]bool{}
 	for _, g := range snap.Groups {
@@ -108,7 +99,7 @@ func targets(snap model.ProxySnapshot) []string {
 	}
 	var names []string
 	for name, px := range snap.Proxies {
-		if groups[name] || name == "DIRECT" || name == "REJECT" || name == "GLOBAL" || name == "LANFLOW-PROBE" || px.Type == "Selector" || px.Type == "URLTest" || px.Type == "Fallback" || px.Type == "LoadBalance" || px.Type == "Relay" {
+		if groups[name] || model.BuiltinProxy(name) || name == "GLOBAL" || name == "LANFLOW-PROBE" || px.Type == "Selector" || px.Type == "URLTest" || px.Type == "Fallback" || px.Type == "LoadBalance" || px.Type == "Relay" {
 			continue
 		}
 		names = append(names, name)
@@ -117,7 +108,8 @@ func targets(snap model.ProxySnapshot) []string {
 	return append([]string{model.ProbeDirect}, names...)
 }
 
-// mainNode resolves the main group's current node, "" when none.
+// mainNode resolves the main group's current node, "" when none: the group
+// is not known, or on one of the core's own outbounds.
 func mainNode(snap model.ProxySnapshot, st model.Status) string {
 	name := snap.MainGroup
 	if st.Mode == model.ModeGlobal {
@@ -131,29 +123,36 @@ func mainNode(snap model.ProxySnapshot, st model.Status) string {
 				break
 			}
 		}
+		if !found && i == 0 {
+			return "" // the groups are not read yet: name is a group's
+		}
 		if !found {
 			break
 		}
 	}
-	if name == "" || name == "DIRECT" || name == "REJECT" {
-		return ""
-	}
-	if _, ok := snap.Proxies[name]; !ok {
+	if model.BuiltinProxy(name) {
 		return ""
 	}
 	return name
 }
 
-// current is the exit the page probes: the user's choice, else the main
-// group's node, else the direct connection.
-func (p *Page) current(snap model.ProxySnapshot, st model.Status) string {
+// choose makes target the user's choice.
+func (p *Page) choose(target string) {
+	p.target = target
+	p.kept.Store(nil)
+}
+
+// current is the exit the page probes: the user's choice, else that of the
+// last run started here, else the main group's node, else the direct
+// connection. The last run's exit is passed over once it is gone. The other
+// two are not (state.missing): the page would check this machine's
+// connection in place of the node.
+func (p *Page) current(snap model.ProxySnapshot, gone func(string) bool, st model.Status) string {
 	if p.target != "" {
-		if p.target == model.ProbeDirect {
-			return p.target
-		}
-		if _, ok := snap.Proxies[p.target]; ok {
-			return p.target
-		}
+		return p.target
+	}
+	if kept := p.kept.Load(); kept != nil && !gone(*kept) {
+		return *kept
 	}
 	if st.Core == model.CoreRunning && st.Mode != model.ModeDirect {
 		if n := mainNode(snap, st); n != "" {
@@ -170,14 +169,126 @@ func targetLabel(t string) string {
 	return t
 }
 
-// consumeArg handles deep-link navigation arguments for the 检测 page:
-//   - "leak" -> switch to 泄漏检查
-//   - "ip" / "ip:<node>" -> switch to IP 纯净度, optionally select node and trigger offline IP probe
-//   - "unlock" / "unlock:<node>" -> switch to 解锁检测, optionally select node and trigger unlock check
-//
-// Always call p.restore() before consumeArg so a persisted ProbeTab never
-// overwrites the deep-link destination.
-func (p *Page) consumeArg(st model.Status, snap model.ProxySnapshot) {
+// state is what one frame (or one report) is drawn from.
+type state struct {
+	st      model.Status
+	target  string
+	missing bool // the core has no such node
+	run     model.ProbeRun
+	set     model.ProbeSettings
+
+	leak      model.LeakResult
+	ip        model.IPReport
+	hasIP     bool
+	unlock    model.UnlockReport
+	hasUnlock bool
+	reach     model.UnlockReport // 更多服务
+	hasReach  bool
+	stable    model.StabilityReport
+	history   model.ProbeHistory
+	lists     []model.ProbeList
+}
+
+// read takes the state of the exit chosen.
+func (p *Page) read() state {
+	st := p.e.API.Status()
+	snap, gone := p.nodes(st)
+	s := p.readFor(p.current(snap, gone, st), st)
+	s.missing = gone(s.target)
+	return s
+}
+
+func (p *Page) readFor(target string, st model.Status) state {
+	probe := p.e.API.Probe()
+	s := state{st: st, target: target, run: probe.Run, set: p.e.API.Settings().Probe, leak: p.e.API.LeakCheck(),
+		stable: probe.Stability[target], history: p.e.API.ProbeHistory(target), lists: p.e.API.ProbeLists()}
+	s.ip, s.hasIP = probe.IP[target]
+	s.unlock, s.hasUnlock = probe.Unlock[target]
+	s.reach, s.hasReach = probe.Reach[target]
+	return s
+}
+
+func (s state) coreRunning() bool { return s.st.Core == model.CoreRunning }
+
+// reachable: a node needs the core to run and to have it, the direct
+// connection does not.
+func (s state) reachable() bool {
+	return s.coreRunning() && !s.missing || s.target == model.ProbeDirect
+}
+
+// unreachable says why the exit is not reachable.
+func (s state) unreachable() string {
+	if s.missing {
+		return i18n.Tf("找不到节点「%s」，它可能已从订阅或代理集合中移除。请选择其他出口。", s.target)
+	}
+	return i18n.T("内核未启动：只能检测直连出口。")
+}
+
+// busy: something of this exit, or a run of another, is going on.
+func (s state) busy() bool {
+	return s.run.Running || s.ip.Running || s.unlock.Running || s.reach.Running
+}
+
+// groups are the page's groups, in order.
+func (s state) groups() []group {
+	return []group{s.leakGroup(), s.exitGroup(), s.unlockGroup(), s.reachGroup(), s.moreGroup()}
+}
+
+// ---- actions ----
+
+// probeAll runs the groups, 更多服务 when it is on.
+func (p *Page) probeAll(target string) {
+	p.kept.Store(&target)
+	domain := strings.TrimSpace(p.leakDomain)
+	p.e.Run(func() error { return p.e.API.ProbeAll(target, domain) }, "")
+}
+
+// probeStability runs 三轮复测. Its results are about target, as a run's.
+func (p *Page) probeStability(target string) {
+	p.kept.Store(&target)
+	p.e.Run(func() error { return p.e.API.ProbeStability(target) }, "")
+}
+
+func (p *Page) stop() { p.e.Run(p.e.API.StopProbe, "") }
+
+// runGroup runs one group again. 本机泄漏 is about no exit, so it leaves
+// the page's as it is.
+func (p *Page) runGroup(id, target string) {
+	if id != groupLeak {
+		p.kept.Store(&target)
+	}
+	switch id {
+	case groupLeak:
+		domain := strings.TrimSpace(p.leakDomain)
+		p.e.Run(func() error { return p.e.API.RunLeakCheckWith(domain) }, "")
+	case groupExit:
+		p.e.Run(func() error { return p.e.API.ProbeIP(target, true) }, "")
+	case groupUnlock:
+		p.e.Run(func() error { return p.e.API.ProbeUnlock(target) }, "")
+	case groupReach:
+		p.e.Run(func() error { return p.e.API.ProbeReach(target) }, "")
+	}
+}
+
+// primary is the page's one main button: its label, whether it is
+// disabled and what it does.
+func (p *Page) primary(s state) (label string, disabled bool, run func()) {
+	if s.run.Running {
+		return i18n.T("停止"), false, p.stop
+	}
+	label = i18n.T("开始检测")
+	if s.hasIP || s.hasUnlock || s.hasReach || len(s.leak.Items) > 0 {
+		label = i18n.T("重新检测")
+	}
+	// A group of this exit running by itself: the service would refuse.
+	busy := s.ip.Running || s.unlock.Running || s.reach.Running && s.set.MoreServices
+	return label, busy || !s.reachable(), func() { p.probeAll(s.target) }
+}
+
+// consumeArg handles the navigation arguments:
+//   - "leak" runs the 本机泄漏 group alone (the global search);
+//   - "ip:<node>" chooses the node and runs everything (代理's 探测该节点).
+func (p *Page) consumeArg() {
 	if p.e.Arg == nil {
 		return
 	}
@@ -185,475 +296,116 @@ func (p *Page) consumeArg(st model.Status, snap model.ProxySnapshot) {
 	if arg == "" {
 		return
 	}
-	p.choosing = false
-	kind, val, hasVal := strings.Cut(arg, ":")
-	val = strings.TrimSpace(val)
-	running := st.Core == model.CoreRunning
-	switch kind {
-	case "leak":
-		p.tab = tabLeak
-		p.persist()
-	case "ip":
-		p.tab = tabIP
-		if hasVal && val != "" {
-			p.target = val
+	p.choosing.Store(false)
+	kind, node, _ := strings.Cut(arg, ":")
+	node = strings.TrimSpace(node)
+	switch {
+	case kind == "leak":
+		if s := p.read(); s.coreRunning() && !s.leak.Checking {
+			p.runGroup(groupLeak, "")
 		}
-		p.persist()
-		if hasVal && val != "" {
-			target := p.current(snap, st)
-			if target == val && (running || target == model.ProbeDirect) {
-				if rep := p.e.API.Probe().IP[target]; !rep.Running {
-					p.e.Run(func() error { return p.e.API.ProbeIP(target, false) }, "")
-				}
-			}
-		}
-	case "unlock":
-		p.tab = tabUnlock
-		if hasVal && val != "" {
-			p.target = val
-		}
-		p.persist()
-		if hasVal && val != "" {
-			target := p.current(snap, st)
-			if target == val && (running || target == model.ProbeDirect) {
-				if rep := p.e.API.Probe().Unlock[target]; !rep.Running {
-					p.e.Run(func() error { return p.e.API.ProbeUnlock(target) }, "")
-				}
-			}
+	case kind == "ip" && node != "":
+		p.choose(node)
+		s := p.read()
+		if s.reachable() && !(s.run.Running && s.run.Target == node) {
+			p.probeAll(node)
 		}
 	}
 }
+
+// ---- the desktop page ----
 
 // View draws the whole content area including the header.
 func (p *Page) View(c *ui.Context) {
 	e, t := p.e, c.Theme()
-	p.restore()
-	st := e.API.Status()
-	snap := e.API.Proxies()
-	p.consumeArg(st, snap)
-	running := st.Core == model.CoreRunning
-	target := p.current(snap, st)
-	hasRep := p.hasReport(snap, target)
+	p.consumeArg()
+	s := p.read()
 	if env.PhoneUI && e.Phone {
-		p.phoneView(c, t, st, snap, target)
+		p.phoneView(c, t, s)
 		return
 	}
+	p.acted, p.acting = p.acting, ""
 	ui.Column(c).Fill().Children(func() {
 		e.Kit.Header(c, i18n.T("检测"), "", func() {
-			if targetTab(p.tab) {
-				ui.Text(c, i18n.T("出口")).FontSize(12).TextColor(t.TextMuted)
-				opts := targets(snap)
-				labels := make([]string, len(opts))
-				for i, o := range opts {
-					labels[i] = targetLabel(o)
-				}
-				p.targetLabel = targetLabel(target)
-				if ui.Select(c.Key("target"), &p.targetLabel, labels).Label(i18n.T("出口")).Changed() {
-					for i, l := range labels {
-						if l == p.targetLabel {
-							p.target = opts[i]
-						}
-					}
-				}
+			ui.Text(c, i18n.T("出口")).FontSize(12).TextColor(t.TextMuted)
+			p.exitSelect(c, s.target)
+			p.reportMenu(c, s)
+			name := i18n.T("检测设置")
+			tune := ui.Button(c.Key("settings"), "").PaddingX(0).Width(28).Justify(ui.Center).Label(name).Tooltip(name).Shrink(0)
+			tune.Children(func() { e.Kit.Icon(c, "settings", 14) })
+			if tune.Clicked() {
+				p.openSettings()
 			}
-			p.reportTools(c, target, hasRep)
+			label, disabled, run := p.primary(s)
+			ui.PrimaryButton(c.Key("run"), label).Disabled(disabled).Shrink(0).OnClick(run)
 		})
-		ui.Column(c).Grow(1).Padding(0, 24, 16, 24).Gap(12).Children(func() {
-			tabs := ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测")).Label(i18n.T("检测项目")).AlignSelf(ui.Start)
-			if tabs.Changed() {
-				p.persist()
-			}
-			if targetTab(p.tab) && !running && target != model.ProbeDirect {
-				e.Kit.Banner(c, "warn", i18n.T("内核未启动：只能检测直连出口。"), nil)
-			}
-			switch p.tab {
-			case tabIP:
-				p.ipTab(c, t, target)
-			case tabUnlock:
-				p.unlockTab(c, t, target)
-			default:
-				p.leakTab(c, t, st)
-			}
-		})
-	})
-}
-
-// ---- IP 纯净度 ----
-
-// kv is a wrapping key-value line of the reports (env.KV), its key column
-// as wide as the longest key: the English ones are longer.
-func kv(c *ui.Context, k, v string, extra func()) {
-	w := float32(64)
-	if i18n.Lang() == i18n.EN {
-		w = 88
-	}
-	env.KV(c, k, v, w, false, extra)
-}
-
-// probeIP checks the exit target; online asks the third-party sources too.
-func (p *Page) probeIP(target string, online bool) {
-	p.e.Run(func() error { return p.e.API.ProbeIP(target, online) }, "")
-}
-
-func (p *Page) ipTab(c *ui.Context, t *ui.Theme, target string) {
-	e := p.e
-	rep, has := e.API.Probe().IP[target]
-	ui.Column(c).Grow(1).Gap(12).Children(func() {
-		// The two cards scroll together when a long report (an error, many
-		// online sources) is taller than the window.
-		ui.Scroll(c.Key("ipcards")).Shrink(1).Gap(12).Children(func() {
-			info := func() {
-				env.InfoCard(c, i18n.T("出口信息")+" · "+targetLabel(target), func() {
-					if rep.Running {
-						ui.Spinner(c).Size(12, 12).Label(i18n.T("检测中…"))
-						ui.Text(c, i18n.T("检测中…")).FontSize(11).TextColor(t.TextMuted)
-						return
-					}
-					if !has {
-						return // the empty state below has the button
-					}
-					ui.Button(c, i18n.T("重新检测")).Tooltip(i18n.T("经所选出口请求 Cloudflare trace，并用本地数据库解析；不访问第三方站点")).OnClick(func() { p.probeIP(target, false) })
-				}, func() { p.ipInfo(c, t, rep, has) })
-			}
-			risk := func() {
-				env.InfoCard(c, i18n.T("风险评估"), func() {
-					// The finer score in the browser: handed to it, never
-					// requested by the app.
-					link := env.LinkText(c, i18n.T("在浏览器中检查 IP 纯净度"), "").FontSize(11).Tooltip(i18n.T("在浏览器中打开 ippure.com，查看更细的 IP 风险评分"))
-					if link.Clicked() {
-						_ = mygo.Shell.OpenExternal(ippureURL)
-					}
-					if rep.Running || !has {
-						return
-					}
-					ui.Button(c, i18n.T("在线检测")).Disabled(rep.Error != "").
-						Tooltip(i18n.T("经所选出口各请求一次 ip-api.com 和 ippure.com 的免费接口（无需密钥）")).
-						OnClick(func() { p.probeIP(target, true) })
-				}, func() { p.ipRisk(c, t, rep, has) })
-			}
-			ui.Row(c).Gap(16).AlignItems(ui.Stretch).Shrink(0).Children(func() {
-				info()
-				risk()
-			})
-		})
-		if !has && !rep.Running {
-			// First view: what the tabs do and that nothing runs on its
-			// own, with the one primary action of the page.
-			e.Kit.Empty(c, "probe", i18n.T("按需检测，不会自动运行"),
-				i18n.T("读取所选出口的地址、位置、运营商和风险评分，只在按下按钮时发出请求。"),
-				func() {
-					ui.PrimaryButton(c, i18n.T("检测出口")).OnClick(func() { p.probeIP(target, false) })
-				})
-		}
-	})
-}
-
-// ipInfo is the body of the 出口信息 card.
-func (p *Page) ipInfo(c *ui.Context, t *ui.Theme, rep model.IPReport, has bool) {
-	e := p.e
-	switch {
-	case !has:
-		ui.Text(c, "—").FontSize(20).TextColor(t.TextMuted)
-		ui.Text(c, i18n.T("尚未检测。按「检测出口」读取这个出口的地址、位置、ASN 和类型。")).FontSize(11).TextColor(t.TextMuted)
-	case rep.Error != "":
-		ui.Text(c, "—").FontSize(20).TextColor(t.TextMuted)
-		ui.Text(c, rep.Error).FontSize(11).TextColor(t.Danger).Selectable()
-	case rep.Running && rep.IP == "":
-		ui.Text(c, "—").FontSize(20).TextColor(t.TextMuted)
-	default:
-		ui.Text(c, rep.IP).FontSize(20).FontFeatures("tnum").Selectable()
-		ui.Column(c).Gap(6).Children(func() {
-			kv(c, i18n.T("位置"), placeText(e.Mac, rep.Place), nil)
-			kv(c, i18n.T("运营商"), orgText(rep.ASN, rep.Org), nil)
-			kv(c, i18n.T("IP 类型"), "", func() { e.Kit.Tag(c, kindText(rep.Kind), kindTagKind(rep.Kind)) })
-			kv(c, i18n.T("原生 IP"), "", func() {
-				switch rep.Native {
-				case model.NativeYes:
-					e.Kit.Tag(c, i18n.T("原生"), "green")
-				case model.NativeBroadcast:
-					e.Kit.Tag(c, i18n.T("广播"), "orange")
-				default:
-					e.Kit.Tag(c, i18n.T("未知"), "gray")
+		// The header stays, all below it scrolls (docs/design.md §4).
+		ui.Scroll(c.Key("results")).Grow(1).Basis(0).MinHeight(0).Children(func() {
+			ui.Column(c).Padding(0, 24, 16, 24).Gap(8).Role(ui.RoleGroup).Label(i18n.T("检测结果")).Children(func() {
+				if !s.reachable() {
+					e.Kit.Banner(c, "warn", s.unreachable(), nil)
 				}
-				if rep.NativeWhy != "" {
-					ui.Text(c, rep.NativeWhy).FontSize(11).TextColor(t.TextMuted)
-				}
-			})
-			if rep.Colo != "" {
-				kv(c, i18n.T("CF 机房"), rep.Colo, nil)
-			}
-			kv(c, i18n.T("来源"), strings.Join(rep.Sources, " · "), nil)
-			if !rep.CheckedAt.IsZero() {
-				kv(c, i18n.T("时间"), rep.CheckedAt.Format("15:04:05"), nil)
-			}
-		})
-	}
-}
-
-// ipRisk is the body of the 风险评估 card.
-func (p *Page) ipRisk(c *ui.Context, t *ui.Theme, rep model.IPReport, has bool) {
-	e := p.e
-	switch {
-	case !has || rep.Error != "":
-		ui.Text(c, i18n.T("先检测出口信息，再按「在线检测」读取公开的风险评分。")).FontSize(11).TextColor(t.TextMuted)
-	case len(rep.Risk) == 0 && rep.RiskError == "":
-		ui.Text(c, i18n.T("「在线检测」会经所选出口各向 ip-api.com（代理 / 机房 / 移动网络标记）和 ippure.com（风险分、住宅、广播）发送一次请求。只在你按下按钮时发送。")).FontSize(11).TextColor(t.TextMuted)
-	default:
-		ui.Column(c).Gap(16).Children(func() {
-			for _, r := range rep.Risk {
-				p.riskRows(c, t, r)
-			}
-			if rep.RiskError != "" {
-				ui.Column(c).Gap(8).Children(func() {
-					ui.Text(c, i18n.Tf("在线来源读取失败：%s", rep.RiskError)).FontSize(11).TextColor(t.Warning).Selectable()
-					if !(env.PhoneUI && e.Phone) { // a phone's row under the card opens it
-						ui.Button(c, i18n.T("在 ippure.com 查看")).OnClick(func() { _ = mygo.Shell.OpenExternal(ippureURL) })
+				p.drawVerdict(c, t, s.verdict())
+				p.drawCards(c, t, s)
+				ui.Row(c).Gap(6).AlignItems(ui.End).Children(func() {
+					ui.Text(c, s.footnote()).FontSize(11).TextColor(t.TextMuted).Shrink(1).MinWidth(0)
+					if env.LinkText(c, i18n.T("检测设置"), "").FontSize(11).Shrink(0).Clicked() {
+						p.openSettings()
 					}
 				})
-			}
+			})
 		})
-	}
-}
-
-// riskRows draws one online source's verdicts with the source named.
-func (p *Page) riskRows(c *ui.Context, t *ui.Theme, r model.RiskInfo) {
-	e := p.e
-	yesNo := func(v bool) (string, string) {
-		if v {
-			return i18n.T("是"), "orange"
-		}
-		return i18n.T("否"), "green"
-	}
-	ui.Column(c).Gap(6).Children(func() {
-		ui.Text(c, i18n.Tf("来源 %s", r.Source)).FontSize(11).FontWeight(600).TextColor(t.TextMuted)
-		if r.HasScore {
-			kv(c, i18n.T("风险分"), "", func() {
-				kind := "green"
-				switch {
-				case r.Score >= 70:
-					kind = "red"
-				case r.Score >= 35:
-					kind = "orange"
-				}
-				e.Kit.Tag(c, fmt.Sprintf("%d / 100", r.Score), kind)
-				ui.Text(c, i18n.T("越低越纯净")).FontSize(11).TextColor(t.TextMuted)
-			})
-			kv(c, i18n.T("住宅 IP"), "", func() {
-				if r.Residential {
-					e.Kit.Tag(c, i18n.T("是"), "green")
-				} else {
-					e.Kit.Tag(c, i18n.T("否"), "gray")
-				}
-			})
-			if r.HasBroadcast {
-				kv(c, i18n.T("广播 IP"), "", func() {
-					w, k := yesNo(r.Broadcast)
-					e.Kit.Tag(c, w, k)
-				})
-			}
-		}
-		if r.HasFlags {
-			kv(c, i18n.T("代理 / VPN"), "", func() { w, k := yesNo(r.Proxy); e.Kit.Tag(c, w, k) })
-			kv(c, i18n.T("机房"), "", func() { w, k := yesNo(r.Hosting); e.Kit.Tag(c, w, k) })
-			kv(c, i18n.T("移动网络"), "", func() {
-				if r.Mobile {
-					e.Kit.Tag(c, i18n.T("是"), "accent")
-				} else {
-					e.Kit.Tag(c, i18n.T("否"), "gray")
-				}
-			})
-		}
-		if r.RegionOfBlock != "" {
-			kv(c, i18n.T("判定地区"), countryText(r.RegionOfBlock), nil)
-		}
 	})
+	p.settingsDialog(c, t)
 }
 
-// ---- 解锁检测 ----
+// exitWidth is the most the list of exits takes of the header, so that a
+// long name leaves the buttons their room at the smallest window.
+const exitWidth = 220
 
-var unlockCols = []ui.TableColumn{
-	{Title: "服务", ID: "service", Width: 140},
-	{Title: "结果", ID: "status", Width: 110},
-	{Title: "地区", ID: "region", Width: 90},
-	{Title: "说明", ID: "note", MinWidth: 160},
-	{Title: "耗时", ID: "ms", Width: 70, Align: ui.End, Fixed: true},
-}
-
-// probeUnlock checks the services through the exit target.
-func (p *Page) probeUnlock(target string) {
-	p.e.Run(func() error { return p.e.API.ProbeUnlock(target) }, "")
-}
-
-// unlockEmpty is 解锁检测 before its first check.
-func (p *Page) unlockEmpty(c *ui.Context) {
-	p.e.Kit.Empty(c, "probe", i18n.T("尚未检测"), i18n.T("检测 ChatGPT、Claude、Gemini、Netflix、YouTube Premium、Disney+、TikTok、Spotify、Google 搜索和 Bing 在这个出口的可用性与判定地区。"), nil)
-}
-
-func (p *Page) unlockTab(c *ui.Context, t *ui.Theme, target string) {
-	e := p.e
-	rep, has := e.API.Probe().Unlock[target]
-	ui.Column(c).Grow(1).Gap(8).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, i18n.T("解锁检测")+" · "+targetLabel(target)).FontWeight(600)
-			ui.Text(c, i18n.T("经所选出口各访问一次，不登录账号")).FontSize(11).TextColor(t.TextMuted)
-			ui.Spacer(c)
-			switch {
-			case rep.Running:
-				ui.Spinner(c).Size(12, 12).Label(i18n.T("检测中…"))
-				ui.Text(c, i18n.Tf("%d / %d", rep.Done, len(rep.Results))).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
-			default:
-				if has && !rep.CheckedAt.IsZero() {
-					ui.Text(c, i18n.Tf("上次检测 %s", rep.CheckedAt.Format("15:04:05"))).FontSize(11).TextColor(t.TextMuted)
-				}
-				label := i18n.T("开始检测")
-				if has {
-					label = i18n.T("重新检测")
-				}
-				ui.PrimaryButton(c, label).OnClick(func() { p.probeUnlock(target) })
+func (p *Page) exitSelect(c *ui.Context, target string) {
+	opts := p.exits()
+	labels := make([]string, len(opts))
+	for i, o := range opts {
+		labels[i] = targetLabel(o)
+	}
+	p.targetLabel = targetLabel(target)
+	sel := ui.Select(c.Key("target"), &p.targetLabel, labels).Label(i18n.T("出口")).Tooltip(p.targetLabel).MaxWidth(exitWidth).Shrink(1)
+	if sel.Changed() {
+		for i, l := range labels {
+			if l == p.targetLabel {
+				p.choose(opts[i])
 			}
-		})
-		if rep.Error != "" {
-			e.Kit.Banner(c, "error", rep.Error, nil)
 		}
-		if !has {
-			p.unlockEmpty(c)
-			return
-		}
-		rows := rep.Results
-		p.unlockList.RowHeight = 28 // DESIGN.md §4.3
-		p.unlockList.Key = func(i int) any { return rows[i].Service }
-		cols := p.unlockCols.Get(c, func() []ui.TableColumn { return env.I18nColumns(unlockCols) })
-		ui.Table(c.Key("unlock"), &p.unlockList, cols, len(rows), func(row, col int) {
-			r := rows[row]
-			switch unlockCols[col].ID {
-			case "service":
-				// The checks' names are the app's own (app.unlockChecks):
-				// most are brand names, the others have an English entry.
-				ui.Text(c, i18n.T(r.Service)).SingleLine().Tooltip(i18n.T(r.Service))
-			case "status":
-				p.statusCell(c, t, r)
-			case "region":
-				ui.Text(c, countryText(r.Region)).SingleLine()
-			case "note":
-				note := unlockNote(r)
-				ui.Text(c, env.Dash(note)).TextColor(t.TextMuted).SingleLine().Tooltip(note)
-			case "ms":
-				if r.Millis > 0 {
-					ui.Text(c, fmt.Sprintf("%d ms", r.Millis)).FontFeatures("tnum").TextColor(t.TextMuted)
-				} else {
-					ui.Text(c, "—").TextColor(t.TextMuted)
-				}
-			}
-		}).FillWidth().Radius(8).Border(1, t.Border).Label(i18n.T("解锁检测"))
-	})
-}
-
-// statusCell draws an unlock verdict as a colored word.
-func (p *Page) statusCell(c *ui.Context, t *ui.Theme, r model.UnlockResult) {
-	e := p.e
-	switch r.Status {
-	case model.UnlockYes:
-		e.Kit.Tag(c, i18n.T("可用"), "green")
-	case model.UnlockNo:
-		e.Kit.Tag(c, i18n.T("不可用"), "red")
-	case model.UnlockPartial:
-		e.Kit.Tag(c, i18n.T("仅自制剧"), "orange")
-	case model.UnlockError:
-		e.Kit.Tag(c, i18n.T("失败"), "gray")
-	default:
-		ui.Spinner(c).Size(12, 12).Label(i18n.T("检测中…"))
 	}
 }
 
-// unlockText names an unlock verdict, as statusCell's tags do.
-func unlockText(status string) string {
-	switch status {
-	case model.UnlockYes:
-		return i18n.T("可用")
-	case model.UnlockNo:
-		return i18n.T("不可用")
-	case model.UnlockPartial:
-		return i18n.T("仅自制剧")
-	case model.UnlockError:
-		return i18n.T("失败")
+// footnote says whom a run contacts, without the sources turned off.
+func (s state) footnote() string {
+	names := []string{i18n.Tf("%s（无回应时改问 %s）", model.SourceCloudflare, model.SourceIpify)}
+	if s.set.IPQuery {
+		names = append(names, model.SourceIPQuery)
 	}
-	return i18n.T("检测中…")
-}
-
-// unlockNote is r's note, "" when it only repeats the verdict (Netflix's
-// 仅自制剧 is both).
-func unlockNote(r model.UnlockResult) string {
-	if r.Note == unlockText(r.Status) {
-		return ""
+	if s.set.IPPure {
+		names = append(names, model.SourceIPPure)
 	}
-	return r.Note
-}
-
-// ---- helpers ----
-
-// countryText names a country for the UI: the Chinese name in Chinese,
-// the ISO code in English (the geo tables carry no English names).
-func countryText(cc string) string {
-	if cc == "" {
-		return "—"
+	if s.set.Registry {
+		names = append(names, i18n.T("登记机构|来源"), model.SourceRIPEstat)
 	}
-	if i18n.Lang() == i18n.EN {
-		return cc
+	out := i18n.Tf("检测会经所选出口访问 %s 和上列服务，不登录账号。", list(names))
+	if mb := firstDownload(s.lists); mb >= 1 {
+		out += i18n.Tf("首次检测会下载约 %.0f MB 名单。", mb)
 	}
-	if n := geo.CountryName(cc); n != "" {
-		return n
+	if s.set.NetworkLists || s.set.AppleRelay || s.set.SpamhausDROP {
+		out += i18n.T("已启用的名单到期时会从发布方更新。")
 	}
-	return cc
-}
-
-func placeText(mac bool, pl *model.Place) string {
-	if pl == nil {
-		return i18n.T("未知")
-	}
-	name := pl.City
-	if name == "" {
-		name = countryText(pl.Country)
-	}
-	return env.FlagPrefixFor(mac, pl.Country) + name
-}
-
-func orgText(asn, org string) string {
-	switch {
-	case asn == "" && org == "":
-		return "—"
-	case org == "":
-		return asn
-	case asn == "":
-		return org
-	}
-	return org + " " + asn
-}
-
-func kindText(kind string) string {
-	switch kind {
-	case model.IPKindDatacenter:
-		return i18n.T("机房")
-	case model.IPKindResidential:
-		return i18n.T("住宅 / 运营商")
-	case model.IPKindMobile:
-		return i18n.T("移动网络")
-	}
-	return i18n.T("未知")
-}
-
-func kindTagKind(kind string) string {
-	switch kind {
-	case model.IPKindDatacenter:
-		return "orange"
-	case model.IPKindResidential, model.IPKindMobile:
-		return "green"
-	}
-	return "gray"
+	return out + i18n.T("结果只反映当前出口，不代表账号一定可用。") + leakAsks()
 }
 
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own). TopicNet carries the
-// 泄漏检查 results (API.LeakCheck).
+// 本机泄漏 results (API.LeakCheck), TopicSettings what is on; the lists and
+// the history come with TopicProbe.
 func (p *Page) Topics() []app.Topic {
-	return []app.Topic{app.TopicStatus, app.TopicProbe, app.TopicProxies, app.TopicNet}
+	return []app.Topic{app.TopicStatus, app.TopicProbe, app.TopicProxies, app.TopicNet, app.TopicSettings}
 }

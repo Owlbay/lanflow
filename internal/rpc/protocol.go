@@ -33,7 +33,12 @@ import (
 // its text, so an older window or phone cannot call them (its two arguments
 // would be refused as a parameter count mismatch instead of the handshake
 // failing and the stale service being replaced).
-const ProtocolVersion = 3
+//
+// 4: ProbeAll, StopProbe, ProbeStability and ProbeReach, ProbeLists and
+// UpdateProbeLists, ProbeHistory and ClearProbeHistory. The 检测 page does
+// all of this with nothing else, so like 2 the window must not stay on a
+// service without them.
+const ProtocolVersion = 4
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).
 type Level string

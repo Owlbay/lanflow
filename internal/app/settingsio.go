@@ -13,7 +13,6 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
-	"lanflow/internal/syncfile"
 )
 
 // Settings export / import (docs/design.md:485, P2). The file is
@@ -123,12 +122,10 @@ func (s *Service) mergeSettings(name string, data []byte, rulesAsIs bool) (summa
 	skipped = append(skipped, notes...)
 
 	if ex.Settings != nil {
-		cur := s.Settings()
-		// machine-local choices stay as they are
-		in := syncfile.KeepLocal(copySettings(*ex.Settings), cur)
-		// from a file, not made here: a WebDAV server it brings waits for
-		// a confirmation before automatic backups go to it
-		if err := s.saveSettingsFrom(in, true); err != nil {
+		// from a file, not made here: machine-local choices stay as they
+		// are, and a WebDAV server it brings waits for a confirmation
+		// before automatic backups go to it
+		if err := s.saveLoadedSettings(copySettings(*ex.Settings)); err != nil {
 			skipped = append(skipped, i18n.Tf("设置（%s）", err.Error()))
 		} else {
 			done = append(done, i18n.T("设置|项"))

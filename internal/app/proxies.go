@@ -290,6 +290,7 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 	}
 	// 先刷新权威代理集合成员清单，再判断节点是暂时缺失还是已从订阅中消失。
 	providersReady := s.refreshProxyProvidersCtx(parent)
+	s.endLostProbeRuns() // an updated proxy provider may have dropped a node
 	s.mu.Lock()
 	fallbackNotices := s.collectFixedFallbackNoticesLocked(s.state.proxies, s.state.rawProxy, providersReady)
 	s.mu.Unlock()
@@ -668,6 +669,9 @@ func (s *Service) refreshProxyProvidersCtx(parent context.Context) bool {
 	raw, err := s.d.ctrl.ProxyProviders(ctx)
 	cancel()
 	if err != nil {
+		s.mu.Lock()
+		s.state.pprovsOK = false
+		s.mu.Unlock()
 		return false
 	}
 	provs := make([]model.ProxyProvider, 0, len(raw))
@@ -687,7 +691,7 @@ func (s *Service) refreshProxyProvidersCtx(parent context.Context) bool {
 	sort.Slice(provs, func(i, j int) bool { return provs[i].Name < provs[j].Name })
 	s.mu.Lock()
 	changed := !proxyProvidersEqual(provs, s.state.pprovs)
-	s.state.pprovs = provs
+	s.state.pprovs, s.state.pprovsOK = provs, true
 	s.mu.Unlock()
 	if changed {
 		s.em.emit(TopicProxies)

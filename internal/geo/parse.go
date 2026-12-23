@@ -433,6 +433,30 @@ func countryName(code string) string {
 	return ""
 }
 
+func alpha2(code string) string {
+	ensureIndex()
+	code = strings.ToUpper(strings.TrimSpace(code))
+	if cc, ok := alpha3Only[code]; ok {
+		return cc
+	}
+	if n := len(code); n != 2 && n != 3 || strings.Trim(code, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
+		return ""
+	}
+	for _, a := range tokenAliases[strings.ToLower(code)] { // UK and the alpha-3 codes among them
+		if a.kind == kindCountry && len(a.tokens) == 1 {
+			return countries[a.idx].Code
+		}
+	}
+	switch code {
+	case "XX", "ZZ", "AP", "EU": // unknown, and regions
+		return ""
+	}
+	if len(code) == 2 {
+		return code
+	}
+	return ""
+}
+
 func flag(code string) string {
 	code = strings.ToUpper(strings.TrimSpace(code))
 	if len(code) != 2 || code[0] < 'A' || code[0] > 'Z' || code[1] < 'A' || code[1] > 'Z' {

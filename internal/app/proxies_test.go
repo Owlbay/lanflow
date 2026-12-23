@@ -128,6 +128,9 @@ func TestProxyProviders(t *testing.T) {
 				SubscriptionInfo: &controller.SubscriptionInfo{Upload: 1, Download: 2, Total: 10, Expire: 1800000000}},
 			"自建": {Name: "自建", Type: "Proxy", VehicleType: "File", Proxies: []controller.Proxy{{Name: "美国 05"}}},
 		}
+		for _, n := range []string{"香港 01", "东京 03", "美国 05"} {
+			delete(h.ctrl.proxies, n) // GET /proxies does not list them
+		}
 	})
 	if h.s.ProxyProviders() != nil && len(h.s.ProxyProviders()) != 0 {
 		t.Fatal("providers before start")
@@ -475,14 +478,8 @@ func TestStaleFixedGuardsAndHiddenFallbackNotice(t *testing.T) {
 		h.ctrl.proxies["GLOBAL"] = g
 	}
 	// 代理集合成员清单仍包含固定目标时，说明组成员快照可能暂缺该节点，不应过早提醒。
-	h.ctrl.pprovs = map[string]controller.ProxyProvider{
-		"机场订阅": {
-			Name:        "机场订阅",
-			VehicleType: "HTTP",
-			Proxies:     []controller.Proxy{{Name: "香港 01"}, {Name: "东京 03"}},
-		},
-	}
 	h.ctrl.mu.Unlock()
+	h.ctrl.provide("机场订阅", "香港 01", "东京 03")
 
 	if err := h.s.StartCore(); err != nil {
 		t.Fatal(err)
@@ -632,14 +629,8 @@ func TestRefreshNotifiesWhenFixedNodeDisappearsFromProvider(t *testing.T) {
 	group.Fixed = "已删除节点"
 	group.All = []string{"东京 03"}
 	h.ctrl.proxies["自动选择"] = group
-	h.ctrl.pprovs = map[string]controller.ProxyProvider{
-		"机场订阅": {
-			Name:        "机场订阅",
-			VehicleType: "HTTP",
-			Proxies:     []controller.Proxy{{Name: "东京 03"}},
-		},
-	}
 	h.ctrl.mu.Unlock()
+	h.ctrl.provide("机场订阅", "东京 03")
 	h.s.setProviderBusy("机场订阅", "update")
 
 	if err := h.s.StartCore(); err != nil {

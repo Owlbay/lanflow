@@ -405,8 +405,9 @@ func (s *Service) routeFillsLocked(routes []model.ExitRoute, conns []model.Conne
 func (s *Service) pruneExits() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	nodes := s.state.proxies.Proxies
-	if len(nodes) == 0 {
+	snap, complete := s.probeNodesLocked()
+	nodes := snap.Proxies
+	if len(s.state.proxies.Proxies) == 0 || !complete {
 		return // no snapshot (the refresh failed): keep everything
 	}
 	for n := range s.state.exits {
@@ -428,9 +429,21 @@ func (s *Service) pruneExits() {
 			delete(pr.ip, n)
 		}
 	}
-	for n, rep := range pr.unlock {
+	for n := range pr.addrs {
+		if _, ok := nodes[n]; !ok && n != model.ProbeDirect && !pr.ip[n].Running {
+			delete(pr.addrs, n)
+		}
+	}
+	for _, services := range []map[string]model.UnlockReport{pr.unlock, pr.reach} {
+		for n, rep := range services {
+			if _, ok := nodes[n]; !ok && n != model.ProbeDirect && !rep.Running {
+				delete(services, n)
+			}
+		}
+	}
+	for n, rep := range pr.stable {
 		if _, ok := nodes[n]; !ok && n != model.ProbeDirect && !rep.Running {
-			delete(pr.unlock, n)
+			delete(pr.stable, n)
 		}
 	}
 }
@@ -627,6 +640,21 @@ func (s *Service) refreshYou() {
 	s.state.youDone = true
 	s.mu.Unlock()
 	s.goBackground(s.fetchYouLoop)
+}
+
+// forgetYou drops the direct public endpoint: it was another network's. A
+// lookup still going must not write it again. Call it when the network
+// changes, before refreshYou looks the new one up.
+func (s *Service) forgetYou() {
+	s.mu.Lock()
+	s.state.youGen++
+	s.state.youBusy = false
+	known := s.state.you != nil
+	s.state.you = nil
+	s.mu.Unlock()
+	if known {
+		s.em.emit(TopicExits)
+	}
 }
 
 // fetchYouLoop tries the lookup until it succeeds, the service shuts down

@@ -253,6 +253,7 @@ var Excluded = []ExcludedItem{
 	{"settings.advanced.interfaceName", "an interface name of this machine"},
 	{"settings.tailscaleBuiltin", "this machine's own tailnet device"},
 	{"settings.android", "Android device-specific VPN, notification and battery settings"},
+	{"settings.probe", "which third parties the exit checks may ask and what they keep, chosen on this machine"},
 }
 
 func isExcluded(path string) bool {

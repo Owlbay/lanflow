@@ -39,6 +39,17 @@ func (l *Locator) Probe(ctx context.Context, sel SelectFunc, probePort int, node
 	return l.l.probe(ctx, sel, probePort, node)
 }
 
+// Record is the second half of Probe, for a caller that took the trace
+// itself (Trace): it looks tr.IP up, caches the result for node as
+// measured at measuredAt, with rtt, how long the trace took (Analyze
+// checks it against the distance), and returns it. An error means only
+// that the cache file was not written: the returned info is valid all the
+// same. Its places are filled in from one another (Exit.Place from the
+// trace, Place from the database), so do not compare them as evidence.
+func (l *Locator) Record(node string, tr TraceResult, measuredAt time.Time, rtt time.Duration) (model.ExitInfo, error) {
+	return l.l.record(node, tr, measuredAt, rtt)
+}
+
 // Direct fetches TraceURL over the physical interface (netx.PhysicalDirect,
 // so a TUN cannot capture it) and returns the user's public endpoint with
 // BoundIface set. It fails, never falling back to an unbound request, when

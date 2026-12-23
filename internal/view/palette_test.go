@@ -288,7 +288,7 @@ func TestPaletteResetTrafficStats(t *testing.T) {
 }
 
 func TestPaletteRuleTestAndLeakCheckArgs(t *testing.T) {
-	_, s, tt := newTest(t)
+	api, s, tt := newTest(t)
 	items := s.palItems(ui.Services{})
 	find := func(title string) palItem {
 		t.Helper()
@@ -308,6 +308,10 @@ func TestPaletteRuleTestAndLeakCheckArgs(t *testing.T) {
 	find("运行泄漏检查").run()
 	if s.Page() != env.Probe || s.args[env.Probe] != "leak" {
 		t.Fatalf("运行泄漏检查 navigated to %s with arg %q, want probe/leak", s.Page(), s.args[env.Probe])
+	}
+	tt.Frame() // the page runs 本机泄漏, and nothing else
+	if len(api.LeakCheck().Items) == 0 || len(api.Probe().IP) != 0 || len(api.Probe().Unlock) != 0 {
+		t.Fatalf("运行泄漏检查 ran: %+v, %+v", api.LeakCheck(), api.Probe())
 	}
 
 	// End-to-end through the palette UI.

@@ -95,6 +95,9 @@ func defaultSettings() model.Settings {
 			NotifySpeed:  true,
 			BatteryMode:  model.AndroidBatteryBalanced,
 		},
+		// all on; nothing is downloaded or recorded before the first check
+		Probe: model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true,
+			NetworkLists: true, AppleRelay: true, SpamhausDROP: true, MoreServices: true, History: true},
 	}
 }
 

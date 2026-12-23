@@ -39,6 +39,15 @@ func Direct(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: directTransport}
 }
 
+// DirectFresh is Direct opening a new connection for each request, as
+// ViaPort and BoundDirect do: what a request measures is then the path of
+// now, not of a connection kept from before a network change.
+func DirectFresh(timeout time.Duration) *http.Client {
+	t := transport(nil)
+	t.DisableKeepAlives = true
+	return &http.Client{Timeout: timeout, Transport: t}
+}
+
 // ViaPort returns a client whose requests go through the HTTP proxy at
 // 127.0.0.1:port (the core's mixed port or a probe listener).
 func ViaPort(port int, timeout time.Duration) *http.Client {

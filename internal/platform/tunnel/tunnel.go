@@ -54,6 +54,14 @@ type Tunnel interface {
 	ControllerAddress() string
 }
 
+// SystemStatus is implemented by a tunnel that may be up without its Runner
+// having started it: iOS lets the user turn the VPN on in its settings.
+type SystemStatus interface {
+	// Up asks the system whether the VPN is up or on its way up or down;
+	// false means that it is certainly down.
+	Up(ctx context.Context) (bool, error)
+}
+
 // AppProxyOption configures Android per-app VPN routing and WakeLock behavior.
 type AppProxyOption struct {
 	Mode             string

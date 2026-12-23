@@ -17,9 +17,10 @@ type LeakRow struct {
 	Value string
 }
 
-// IP kinds (classifyIP in internal/app): what an address's network looks like.
+// IP kinds (locate.Kind and the probe's online sources): what an address's
+// network looks like. More of them are in probe.go.
 const (
 	IPKindDatacenter  = "datacenter"  // cloud / hosting / CDN: easy to spot as a proxy
-	IPKindResidential = "residential" // a consumer ISP or mobile carrier
+	IPKindResidential = "residential" // IPPure explicitly reports it residential; never from a name
 	IPKindUnknown     = "unknown"     // no ASN data, or neither list matched
 )

@@ -52,7 +52,7 @@ var keyTables = map[string]string{
 	"internal/view/conns/topology_graph.go": "columnTitles",
 	"internal/view/logs/page.go":            "levelNames",
 	"internal/view/netpage/sites.go":        "siteCols",
-	"internal/view/probe/page.go":           "regionCols unlockCols",
+	"internal/view/probe/page.go":           "unlockCols",
 	"internal/view/rules/page.go":           "columns",
 	"internal/view/stats/page.go":           "columns dimLabels rangeLabels",
 	"internal/view/subs/dialogs.go":         "autoLabels",
@@ -72,6 +72,7 @@ var keyTables = map[string]string{
 	"internal/view/settings/search.go": "searchSections",
 	// The checks' names, which the 检测 page shows through T.
 	"internal/app/unlock.go": "unlockChecks",
+	"internal/app/reach.go":  "reachChecks",
 	// The chain notes, which app/chains.go shows through Tf.
 	"internal/profile/chain_notes.go": "chainFormats",
 	// The aggregate editor's region and module names, shown through T.
@@ -89,8 +90,6 @@ var pendingUnwrapped = map[string]string{
 	"与澜流后台服务的连接已断开，正在重新连接": "internal/app/remote/client.go",
 	// fmt.Sprintf with the Chinese text, written into the exported YAML.
 	"(%d 项，已隐藏)": "internal/app/capture.go",
-	// The separator of a list inside a translated sentence.
-	"、": "internal/app/leak.go",
 }
 
 // literal is a Chinese string literal of the sources.

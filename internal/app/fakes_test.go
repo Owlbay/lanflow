@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -26,20 +28,39 @@ import (
 	"lanflow/internal/profile"
 )
 
+// The harness's clients (newHarness) are plain ones: what a test does not
+// expect to be asked for, such as a network list, must not reach the network.
+func init() {
+	tr := http.DefaultTransport.(*http.Transport)
+	dial := tr.DialContext
+	tr.Proxy = nil
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, _ := net.SplitHostPort(addr)
+		if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			return nil, fmt.Errorf("a test dials %s", addr)
+		}
+		return dial(ctx, network, addr)
+	}
+}
+
 // ---- controller ----
 
 type fakeCtrl struct {
-	mu         sync.Mutex
-	proxies    map[string]controller.Proxy
-	conns      controller.Connections
-	rules      []controller.Rule
-	provs      map[string]controller.RuleProvider
-	patches    []controller.ConfigPatch
-	selected   [][2]string
-	unfixed    []string
-	unfixErr   error
-	reloads    int
-	reloadFn   func(path string) error
+	mu       sync.Mutex
+	proxies  map[string]controller.Proxy
+	conns    controller.Connections
+	rules    []controller.Rule
+	provs    map[string]controller.RuleProvider
+	patches  []controller.ConfigPatch
+	selected [][2]string
+	unfixed  []string
+	unfixErr error
+	reloads  int
+	reloadFn func(path string) error
+	// Set through hook; each runs in the middle of its call.
+	selectFn   func(ctx context.Context, group string) error
+	patchFn    func() error
+	closeAllFn func() error
 	version    string
 	configs    controller.Configs
 	configsErr error
@@ -52,10 +73,14 @@ type fakeCtrl struct {
 	// the most that were ever open at once (one, when replacements wait).
 	connActive, connMaxActive int
 
-	// proxy providers
+	// proxy providers. As with the core, their nodes are not in proxies: a
+	// name in both is a node of the configuration besides (provide).
 	pprovs   map[string]controller.ProxyProvider
+	pprovErr error    // of ProxyProviders
 	pupdated []string // UpdateProxyProvider calls
 	pchecked []string // HealthCheckProvider calls
+	// pupdateFn, when set, runs at the start of every UpdateProxyProvider.
+	pupdateFn func()
 	// delayFn, when set, answers ProxyDelay (default: 100 ms for every node).
 	delayFn func(name string) (int, error)
 	// dnsAnswers, when set, is what DNSQuery returns (default one fake-ip).
@@ -79,6 +104,9 @@ func newFakeCtrl() *fakeCtrl {
 	}
 }
 
+// hook sets the hooks of f while the service runs.
+func (f *fakeCtrl) hook(fn func(f *fakeCtrl)) { f.mu.Lock(); fn(f); f.mu.Unlock() }
+
 func (f *fakeCtrl) Version(context.Context) (string, error) { return f.version, nil }
 func (f *fakeCtrl) Configs(context.Context) (controller.Configs, error) {
 	f.mu.Lock()
@@ -87,8 +115,12 @@ func (f *fakeCtrl) Configs(context.Context) (controller.Configs, error) {
 }
 func (f *fakeCtrl) PatchConfigs(_ context.Context, p controller.ConfigPatch) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.patches = append(f.patches, p)
+	fn := f.patchFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn()
+	}
 	return nil
 }
 func (f *fakeCtrl) ReloadConfig(_ context.Context, path string) error {
@@ -135,7 +167,15 @@ func (f *fakeCtrl) Proxies(context.Context) (map[string]controller.Proxy, error)
 	}
 	return out, nil
 }
-func (f *fakeCtrl) SelectProxy(_ context.Context, group, name string) error {
+func (f *fakeCtrl) SelectProxy(ctx context.Context, group, name string) error {
+	f.mu.Lock()
+	fn := f.selectFn
+	f.mu.Unlock()
+	if fn != nil {
+		if err := fn(ctx, group); err != nil {
+			return err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.selected = append(f.selected, [2]string{group, name})
@@ -201,9 +241,31 @@ func (f *fakeCtrl) UpdateRuleProvider(context.Context, string) error { return ni
 func (f *fakeCtrl) ProxyProviders(context.Context) (map[string]controller.ProxyProvider, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.pprovs, nil
+	return maps.Clone(f.pprovs), f.pprovErr
+}
+
+// provide makes nodes those of the provider name alone, as the core lists
+// them: GET /proxies has them only as members of groups.
+func (f *fakeCtrl) provide(name string, nodes ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := controller.ProxyProvider{Name: name, Type: "Proxy", VehicleType: "HTTP"}
+	for _, n := range nodes {
+		delete(f.proxies, n)
+		p.Proxies = append(p.Proxies, controller.Proxy{Name: n, Type: "Shadowsocks", Provider: name})
+	}
+	if f.pprovs == nil {
+		f.pprovs = map[string]controller.ProxyProvider{}
+	}
+	f.pprovs[name] = p
 }
 func (f *fakeCtrl) UpdateProxyProvider(_ context.Context, name string) error {
+	f.mu.Lock()
+	fn := f.pupdateFn
+	f.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pupdated = append(f.pupdated, name)
@@ -230,7 +292,15 @@ func (f *fakeCtrl) CloseConnection(_ context.Context, id string) error {
 	f.closedIDs = append(f.closedIDs, id)
 	return nil
 }
-func (f *fakeCtrl) CloseAllConnections(context.Context) error { return nil }
+func (f *fakeCtrl) CloseAllConnections(context.Context) error {
+	f.mu.Lock()
+	fn := f.closeAllFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn()
+	}
+	return nil
+}
 func (f *fakeCtrl) DNSQuery(context.Context, string, string) (controller.DNSResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -577,10 +647,15 @@ func (h *fakeHelper) Uninstall(context.Context) error {
 // ---- locator ----
 
 type fakeLoc struct {
-	mu     sync.Mutex
-	probed []string
+	mu       sync.Mutex
+	probed   []string
+	recorded []string // nodes passed to Record
 	// directErr, when set, decides whether Direct fails (public IP retry tests).
 	directErr func() error
+	// known is what Lookup answers by address; recordErr is Record's.
+	known     map[string]model.EndpointInfo
+	recordErr error
+	note      string // the PathNote of Analyze
 }
 
 func (l *fakeLoc) Guess(node string) model.ExitInfo {
@@ -600,6 +675,12 @@ func (l *fakeLoc) Probe(ctx context.Context, sel locate.SelectFunc, _ int, node 
 	p := model.Place{Country: "HK", City: "香港"}
 	return model.ExitInfo{Node: node, Place: &p, Source: model.LocateProbe, Colo: "HKG"}, nil
 }
+func (l *fakeLoc) Record(node string, tr locate.TraceResult, measuredAt time.Time, _ time.Duration) (model.ExitInfo, error) {
+	l.mu.Lock()
+	l.recorded = append(l.recorded, node)
+	l.mu.Unlock()
+	return model.ExitInfo{Node: node, Source: model.LocateProbe, Exit: model.EndpointInfo{IP: tr.IP}, Colo: tr.Colo, MeasuredAt: measuredAt}, l.recordErr
+}
 func (l *fakeLoc) Direct(context.Context) (model.EndpointInfo, error) {
 	if l.directErr != nil {
 		if err := l.directErr(); err != nil {
@@ -611,9 +692,15 @@ func (l *fakeLoc) Direct(context.Context) (model.EndpointInfo, error) {
 func (l *fakeLoc) Analyze(info *model.ExitInfo, entryIP string, hops int) {
 	info.Entry = &model.EndpointInfo{IP: entryIP}
 	info.ChainHops = hops
-	info.Path = model.PathDirect
+	info.Path, info.PathNote = model.PathDirect, l.note
 }
-func (l *fakeLoc) Lookup(ip string) model.EndpointInfo { return model.EndpointInfo{IP: ip} }
+func (l *fakeLoc) Lookup(ip string) model.EndpointInfo {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	info := l.known[ip]
+	info.IP = ip
+	return info
+}
 
 // ---- profile store ----
 
@@ -1075,12 +1162,16 @@ func newHarness(t testingT, prepare func(h *harness)) *harness {
 		netinfo:    func(context.Context) (model.NetInfo, error) { return model.NetInfo{LANIP: "192.168.1.23"}, nil },
 		httpDirect: func(time.Duration) *http.Client { return &http.Client{} },
 		httpVia:    func(int, time.Duration) *http.Client { return &http.Client{} },
-		freePort:   func() (int, error) { return 40000, nil },
-		portInUse:  func(p int, _ bool) bool { return h.taken[p] },
-		otherTUN:   func(context.Context) (string, bool) { return h.tunOf, h.tunOf != "" },
-		vpnDetect:  h.vpn.detect,
-		tsDetect:   h.ts.detect,
-		stray:      h.stray,
+		// The direct exit is checked with whatever httpDirect the test set.
+		directProbe: func(_ context.Context, timeout time.Duration) (*http.Client, error) {
+			return h.s.d.httpDirect(timeout), nil
+		},
+		freePort:  func() (int, error) { return 40000, nil },
+		portInUse: func(p int, _ bool) bool { return h.taken[p] },
+		otherTUN:  func(context.Context) (string, bool) { return h.tunOf, h.tunOf != "" },
+		vpnDetect: h.vpn.detect,
+		tsDetect:  h.ts.detect,
+		stray:     h.stray,
 		diagCommands: func(context.Context) map[string]string {
 			return map[string]string{"routes.txt": "default 192.168.1.1 en0\nfetched https://sub.example.com/link/abc?token=zzz9"}
 		},

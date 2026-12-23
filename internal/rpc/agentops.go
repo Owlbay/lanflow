@@ -186,13 +186,14 @@ type PatchResult struct {
 //   - where data leaves this machine to: the backup server (WebDAV), the
 //     report service (Feedback: reports go there with the user's token)
 //     and the sync folder (Sync, which SetConfigSync, a dangerous
-//     operation, sets after its checks);
+//     operation, sets after its checks), and which third parties the exit
+//     checks ask, what they download and whether they keep a history (Probe);
 //   - the built-in Tailscale node's state directory (LogoutTailscale
 //     moves it).
 var patchLocked = []string{
 	"UI", "AgentGrants", "ConnHiddenColumns", "RunAsAdmin",
 	"CorePath", "CoreVersion", "DownloadMirror", "CoreChannel", "CoreAutoInstall",
-	"WebDAV", "Feedback", "Sync", "Android",
+	"WebDAV", "Feedback", "Sync", "Android", "Probe",
 	"TailscaleBuiltin.StateGen",
 }
 

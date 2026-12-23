@@ -26,6 +26,13 @@ var caseSensitiveCodes = map[string]bool{
 	"GE": true, "SE": true, "ES": true,
 }
 
+// alpha3Only are ISO 3166-1 alpha-3 codes that are no alias of their country
+// below, because in node names the same letters may mean something else (FRA
+// = Frankfurt, MEX = Mexico City). For alpha2.
+var alpha3Only = map[string]string{
+	"BLR": "BY", "FRA": "FR", "GUM": "GU", "LUX": "LU", "MEX": "MX", "TUN": "TN",
+}
+
 // countries is written from public knowledge (ISO 3166, common Chinese
 // usage in proxy node names). Order matters only for "earliest wins" ties
 // between identical spans, which cannot happen across countries.

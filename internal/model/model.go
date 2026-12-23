@@ -282,11 +282,9 @@ type UIState struct {
 	ProxyHideTimeout   bool     // the 代理 page hides timed-out nodes
 	ProxyProvidersOpen bool     // the 代理 page's 代理集合 section is expanded
 	PinnedProxies      []string `json:"pinnedProxies,omitempty"` // favorite/pinned proxy names
-	// NetTab is the 网络 page's tab: "overview", "connectivity" or "dns";
-	// ProbeTab the 检测 page's: "leak", "ip" or "unlock".
+	// NetTab is the 网络 page's tab: "overview", "connectivity" or "dns".
 	// "" or an unknown key = the first tab.
 	NetTab    string
-	ProbeTab  string
 	LogLevel  string // the 日志 page's lowest level shown ("debug"…"error"); "" = default
 	LogSource string // the 日志 page's source: "core" or "app"; "" = default
 	LogWrap   bool   // the 日志 page breaks long lines instead of cutting them
@@ -493,15 +491,16 @@ type EffectiveSniffer struct {
 // Leak-check item states (LeakItem.Status).
 const (
 	LeakOK      = "ok"      // nothing bypasses the proxy
-	LeakWarn    = "warn"    // partly covered, or could not be confirmed
+	LeakWarn    = "warn"    // partly covered
 	LeakFail    = "fail"    // traffic bypasses the proxy
 	LeakSkipped = "skipped" // not applicable (e.g. direct mode)
+	LeakUnknown = "unknown" // 未确认: this run could not tell either way
 )
 
 // LeakItem is one line of the 泄漏检查 result.
 type LeakItem struct {
 	Name    string // "DNS" or "IPv6"
-	Status  string // LeakOK, LeakWarn, LeakFail or LeakSkipped
+	Status  string // LeakOK, LeakWarn, LeakFail, LeakSkipped or LeakUnknown
 	Summary string // one sentence: what was found
 	Detail  string // what it means and what to do, "" when nothing to add
 	// Title is the displayed name when it differs from Name (translated);
@@ -518,6 +517,13 @@ type LeakResult struct {
 	Items     []LeakItem
 	CheckedAt time.Time // zero before the first run
 	Error     string    // why the last run could not finish, "" when it did
+	// Notice concerns all items and is shown above them: another program's
+	// TUN takes this machine's traffic. "" = nothing to say.
+	Notice string
+	// Stale says why Items are out of date: the network, the mode, the
+	// system proxy or TUN changed since, or the core was restarted. They are
+	// then only to look at, no longer to conclude from. "" = up to date.
+	Stale string
 }
 
 // Site is a connectivity-check target.
@@ -648,6 +654,31 @@ type Settings struct {
 	Feedback FeedbackSettings `json:",omitempty"`
 	// Android holds device-local Android VPN, notification and battery settings.
 	Android AndroidSettings `json:",omitempty"`
+	// Probe is what the 检测 page may ask and keep; machine-local.
+	Probe ProbeSettings
+}
+
+// ProbeSettings are the choices of 检测设置. They hold on this machine only:
+// they are never in the synced file, backups or exports (syncfile.Excluded),
+// and agents may not change them. No field is omitempty: a source turned
+// off must be stored as false, or the default (true) would come back.
+type ProbeSettings struct {
+	// Every choice is on by default.
+
+	// Online sources. One that is off is not asked in the next run
+	// (SourceOff).
+	IPQuery   bool // risk facts from IPQuery
+	IPPure    bool // the score of IPPure
+	Registry  bool // RDAP and RIPEstat: registration and routing
+	DualStack bool // Cloudflare's literal IPv4 and IPv6 addresses
+
+	// Downloaded lists. None is downloaded before the first check.
+	NetworkLists bool // published ranges of clouds and CDNs, Tor exits
+	AppleRelay   bool // iCloud Private Relay ranges (a large file)
+	SpamhausDROP bool
+
+	MoreServices bool // also check the services judged by reachability only
+	History      bool // keep results on this machine
 }
 
 // AgentGrant is the standing answer for one agent: Allow lets its writes

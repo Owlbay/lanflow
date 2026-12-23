@@ -17,8 +17,8 @@ func ipKindText(kind string) string {
 	switch kind {
 	case model.IPKindDatacenter:
 		return i18n.T("机房 IP")
-	case model.IPKindResidential:
-		return i18n.T("家宽 / 运营商 IP")
+	case model.IPKindISP:
+		return i18n.T("运营商网络")
 	}
 	return i18n.T("类型未知")
 }

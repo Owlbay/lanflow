@@ -247,6 +247,35 @@ func (kit) Dot(c *ui.Context, kind string) {
 	ui.Box(c).Size(8, 8).Radius(999).Background(statusColor(c.Theme(), kind)).Shrink(0)
 }
 
+// Mark draws the outcome of a check in a box of env.MarkSize.
+func (kit) Mark(c *ui.Context, kind string) {
+	t := c.Theme()
+	box := ui.Box(c).Size(env.MarkSize, env.MarkSize).Shrink(0).Center()
+	if kind == "" {
+		box.Children(func() { ui.Spinner(c).Size(12, 12) })
+		return
+	}
+	col, on := statusColor(t, kind), t.Background
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		x, y := r.X+r.W/2, r.Y+r.H/2
+		disc := func(d float32) ui.Rect { return ui.Rect{X: x - d/2, Y: y - d/2, W: d, H: d} }
+		switch kind {
+		case "green":
+			p.StrokePolyline([][2]float32{{x - 4, y + 0.5}, {x - 1.25, y + 3.25}, {x + 4, y - 3}}, 1.5, col)
+		case "orange":
+			p.Fill(disc(14), col, 7)
+			p.Fill(ui.Rect{X: x - 0.875, Y: y - 4, W: 1.75, H: 5}, on, 0.875)
+			p.Fill(ui.Rect{X: x - 1, Y: y + 2, W: 2, H: 2}, on, 1)
+		case "red":
+			p.Fill(disc(14), col, 7)
+			p.StrokePolyline([][2]float32{{x - 2.25, y - 2.25}, {x + 2.25, y + 2.25}}, 1.5, on)
+			p.StrokePolyline([][2]float32{{x + 2.25, y - 2.25}, {x - 2.25, y + 2.25}}, 1.5, on)
+		default:
+			p.Stroke(disc(12), col.Alpha(0.7), 6, 1)
+		}
+	})
+}
+
 // Icon draws a monochrome line icon by name, in the text color.
 func (kit) Icon(c *ui.Context, name string, size float32) {
 	s := Icon(name)

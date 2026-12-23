@@ -236,18 +236,68 @@ type API interface {
 	RunLeakCheckWith(domain string) error
 
 	// ---- 检测 page (probe.go) ----
-	// Probe is a cheap read of the 检测 page state: the IP 纯净度 and
-	// 解锁检测 reports by target (a node name or model.ProbeDirect)
-	// (TopicProbe).
+	// Probe is a cheap read of the 检测 page state: the 出口 IP, 服务解锁,
+	// 更多服务 and 三轮复测 reports by target (a node name or
+	// model.ProbeDirect) and the run in progress (TopicProbe).
 	Probe() model.ProbeState
-	// ProbeIP measures target's exit in the background (Cloudflare trace +
-	// bundled databases); with online it also asks the free, keyless
-	// ip-api.com and ippure.com through the same exit. Returns at once; the
-	// report lands in Probe().IP[target].
+	// ProbeAll runs the leak check, the 出口 IP and the 服务解锁 of target in
+	// one go and returns at once; one at a time. leakDomain may be "" (see
+	// RunLeakCheckWith); the leak check is left out while the core is
+	// stopped, 更多服务 unless Settings().Probe.MoreServices. Results land in
+	// Probe() and LeakCheck().
+	ProbeAll(target, leakDomain string) error
+	// StopProbe ends the ProbeAll or ProbeStability in progress, keeping what
+	// it has found; without one it does nothing.
+	StopProbe() error
+	// ProbeStability measures target's exit three times, 15 seconds apart, in
+	// the background; not beside ProbeAll. Each round lands in
+	// Probe().Stability[target] when it is over, with one that failed kept as
+	// such; ipquality.SumStability counts what they saw. The report's Error is
+	// set when no round got an address, and when the test was ended early:
+	// the rounds it had stay.
+	ProbeStability(target string) error
+	// ProbeReach checks in the background whether the services of 更多服务 can
+	// be reached through target, whatever Settings().Probe.MoreServices says;
+	// results arrive one by one in Probe().Reach[target].
+	ProbeReach(target string) error
+	// ProbeIP measures target's exit in the background and returns at once;
+	// the report lands in Probe().IP[target]. Without online it asks only
+	// Cloudflare, through the exit, and the local databases. With online more
+	// third parties are asked through the same exit: ipify when Cloudflare
+	// does not answer; IPQuery and IPPure for their risk scores; Cloudflare
+	// over IPv4 and IPv6; and, about the addresses found, the regional
+	// internet registries (RDAP; IANA for the list of them), RIPEstat (which
+	// is told the network prefix and ASN too) and Cloudflare's DNS (the
+	// reverse name). Settings().Probe turns off IPQuery, IPPure, DualStack,
+	// and with Registry the registries, RIPEstat and the reverse name. With
+	// online the result is also added to the local history when
+	// Settings().Probe.History is on.
 	ProbeIP(target string, online bool) error
 	// ProbeUnlock runs the service unlock checks through target in the
 	// background; results arrive one by one in Probe().Unlock[target].
 	ProbeUnlock(target string) error
+	// ProbeLists is a cheap read of the state of the network lists the exits
+	// are compared with, those turned off included (Settings().Probe;
+	// TopicProbe).
+	ProbeLists() []model.ProbeList
+	// UpdateProbeLists downloads the lists named in ids, or all of them when
+	// it is empty, in the background; those turned off are left out, and it
+	// is an error when none remains. Progress shows in ProbeLists(); once a
+	// list has changed, the results in Probe() are compared with it again.
+	// Turning a list on downloads it without this call, and ProbeAll
+	// refreshes the lists that are due.
+	UpdateProbeLists(ids []string) error
+	// ProbeHistory is a cheap read of what was recorded of target
+	// (TopicProbe; Settings().Probe.History turns recording on). Records stay
+	// after it is turned off, for 30 days or until ClearProbeHistory. The
+	// address never changed only when Compared is above 0 and DistinctIPv4,
+	// DistinctIPv6 and Networks are each at most 1: IPChanges does not count
+	// between two networks, nor between IPv4 and IPv6, nor in a network that
+	// is unknown.
+	ProbeHistory(target string) model.ProbeHistory
+	// ClearProbeHistory deletes the records of every exit; a check in
+	// progress is not recorded any more.
+	ClearProbeHistory() error
 
 	// ---- settings ----
 	// EffectiveDNS returns the DNS configuration in force: Settings().DNS

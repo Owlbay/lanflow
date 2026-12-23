@@ -1,15 +1,23 @@
 package app
 
 import (
+	"compress/gzip"
 	"context"
+	"errors"
+	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
+	"lanflow/internal/geo"
 	"lanflow/internal/model"
 )
 
@@ -25,7 +33,11 @@ func (r hostRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	req2 := req.Clone(req.Context())
 	req2.Header.Set("X-Orig-Host", req.URL.Host)
 	req2.URL.Scheme, req2.URL.Host = u.Scheme, u.Host
-	return http.DefaultTransport.RoundTrip(req2)
+	resp, err := http.DefaultTransport.RoundTrip(req2)
+	if resp != nil {
+		resp.Request = req
+	}
+	return resp, err
 }
 
 // siteServer plays the sites: handler gets the original host and path.
@@ -38,187 +50,710 @@ func siteServer(t *testing.T, handler func(w http.ResponseWriter, host, path str
 	return &http.Client{Transport: hostRT{target: srv.URL}, Timeout: 5 * time.Second}
 }
 
-func byName(results []model.UnlockResult, name string) model.UnlockResult {
-	for _, r := range results {
-		if r.Service == name {
-			return r
-		}
-	}
-	return model.UnlockResult{}
+// ---- the sites ----
+
+// page is one answer; broken ends the connection before the body is
+// complete.
+type page struct {
+	status int // 0 = 200
+	head   http.Header
+	body   string
+	broken bool
 }
 
-// A Hong Kong exit that every service accepts: the verdicts and regions
-// come from the status codes, redirects and page markers.
-func TestUnlockChecksAllOpen(t *testing.T) {
-	client := siteServer(t, func(w http.ResponseWriter, host, path string, r *http.Request) {
-		switch {
-		case host == "api.openai.com":
-			_, _ = w.Write([]byte(`{"cookie_requirements":"none"}`))
-		case host == "ios.chat.openai.com":
-			_, _ = w.Write([]byte("ok"))
-		case strings.HasSuffix(path, "/cdn-cgi/trace"):
-			_, _ = w.Write([]byte("ip=1.2.3.4\nloc=HK\ncolo=HKG\n"))
-		case host == "claude.ai":
-			_, _ = w.Write([]byte("<html>Claude</html>"))
-		case host == "gemini.google.com":
-			_, _ = w.Write([]byte(`stuff ,2,1,200,"HKG" more`))
-		case host == "www.netflix.com":
-			w.Header().Set("X-Originating-URL", "https://www.netflix.com/hk-en"+path)
-			_, _ = w.Write([]byte("title"))
-		case host == "www.youtube.com":
-			_, _ = w.Write([]byte(`YouTube Premium "countryCode":"HK" ad-free`))
-		case host == "www.disneyplus.com" && path == "/":
-			http.Redirect(w, r, "/en-hk/", http.StatusFound)
-		case host == "www.disneyplus.com":
-			_, _ = w.Write([]byte("Disney+"))
-		case host == "www.tiktok.com":
-			_, _ = w.Write([]byte(`{"region":"HK"}`))
-		case host == "www.spotify.com" && path == "/":
-			http.Redirect(w, r, "/hk-en/", http.StatusFound)
-		case host == "www.spotify.com":
-			_, _ = w.Write([]byte("Spotify"))
-		case host == "www.google.com":
-			_, _ = w.Write([]byte("results"))
-		case host == "www.bing.com":
-			w.Header().Add("Set-Cookie", "_EDGE_S=F=1&SID=abc&mkt=zh-hk; path=/")
-			_, _ = w.Write([]byte("bing"))
-		default:
-			http.NotFound(w, r)
+// pages are answers by host and path; anything else is a 404.
+type pages map[string]page
+
+func (p pages) serve(w http.ResponseWriter, host, path string, _ *http.Request) {
+	a, ok := p[host+path]
+	if !ok {
+		a.status = http.StatusNotFound
+	}
+	a.write(w)
+}
+
+func (a page) write(w http.ResponseWriter) {
+	for k, v := range a.head {
+		w.Header()[http.CanonicalHeaderKey(k)] = v
+	}
+	if a.broken {
+		w.Header().Set("Content-Length", strconv.Itoa(len(a.body)+100))
+	}
+	if a.status != 0 {
+		w.WriteHeader(a.status)
+	}
+	_, _ = io.WriteString(w, a.body)
+}
+
+// with is p with the answers of o in place of its own.
+func (p pages) with(o pages) pages {
+	out := pages{}
+	for _, m := range []pages{p, o} {
+		for k, v := range m {
+			out[k] = v
 		}
+	}
+	return out
+}
+
+func body(s string) page { return page{body: s} }
+func to(loc string) page {
+	return page{status: http.StatusFound, head: http.Header{"Location": {loc}}}
+}
+func pad(n int) string { return strings.Repeat("<i></i>\n", n/8) }
+
+// The addresses asked.
+const (
+	openaiAPI    = "api.openai.com/v1/models"
+	chatgptWeb   = "chatgpt.com/"
+	chatgptTrace = "chatgpt.com/cdn-cgi/trace"
+	chatgptApp   = "ios.chat.openai.com/"
+	claudeAPI    = "api.anthropic.com/v1/models"
+	claudeWeb    = "claude.ai/"
+	claudeTrace  = "claude.ai/cdn-cgi/trace"
+	geminiWeb    = "gemini.google.com/"
+	netflix1     = "www.netflix.com/title/" + netflixLicensed1
+	netflix2     = "www.netflix.com/title/" + netflixLicensed2
+	netflix3     = "www.netflix.com/title/" + netflixOriginal
+	youtubeWeb   = "www.youtube.com/premium"
+	disneyWeb    = "www.disneyplus.com/"
+	tiktokWeb    = "www.tiktok.com/explore"
+	spotifyAPI   = "spclient.wg.spotify.com/signup/public/v1/account"
+	googleWeb    = "www.google.com/search"
+	bingWeb      = "www.bing.com/"
+)
+
+// The pages have the shape of the real ones, shortened, with what decides
+// about where it is found there.
+
+func geminiPageOf(region, flag string) page {
+	mark := ""
+	if region != "" {
+		mark = `"",2,1,200,"` + region + `",null,null,"1"`
+	}
+	return body(`<html><script>window.WIZ_global_data = {` + flag + `"cfb2h":"boq_gemini-web-uiserver_20260101.00_p0"};` + pad(830<<10) + mark + `</script></html>`)
+}
+
+func netflixPage(available, country, head, middle string) page {
+	s := `<html><head><title>Title</title>` + head + `</head>` + pad(340<<10) + middle + pad(330<<10)
+	if country != "" {
+		s += `"requestCountry":{"supportedLocales":["en","ja"],"id":"` + country + `","countryName":"X"}`
+	}
+	if available != "" {
+		s += pad(40<<10) + `"metaData":{"isIndexable":true,"isAvailable":` + available + `,"isOriginal":false},"isAvailable":true`
+	}
+	return body(s + `</html>`)
+}
+
+func youtubePage(region, end string) page {
+	return body(`<html><script>{"INNERTUBE_CONTEXT_GL":"` + region + `","description":"ad-free","premiumText":"/month"}` + pad(880<<10) +
+		`<title>YouTube Premium</title>var ytInitialData = {"components":["premiumPurchaseButtonRenderer","lpOfferCardViewModel"],` + end + `}</script></html>`)
+}
+
+func disneyPage(location string) string {
+	return `<html><head><title data-next-head="">Disney+ | Stream Movies | U.S. Site</title></head>` + pad(4<<10) +
+		`<script>window.langRegionRedirectProps = {"availableLocales":["en-us"],"countriesConfig":{` +
+		`"AF":{"group":"APAC"},"JP":{"group":"JAPAN","marketing":{"name":"Japan & more","lang":"ja-jp"},"featureConfig":{}}` + strings.Repeat(" ", 24<<10) +
+		`},"urlLanguage":"en","urlRegion":"us","location":"` + location + `","pathname":"/"};</script>` + pad(100<<10)
+}
+
+func tiktokPage(region string) page {
+	return body(`<html><title>TikTok - Make Your Day</title><script>{"mssdk":{"region":"ttp2"},"store":{"region":"SG"}}</script>` + pad(110<<10) +
+		`<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">{"__DEFAULT_SCOPE__":{"webapp.app-context":{"language":"en","region":"` + region + `","appId":1}}}</script></html>`)
+}
+
+func spotifyPage(fields string) page {
+	return body(`{` + fields + `"can_accept_licenses_in_one_step":false}`)
+}
+
+func bingPage(object string) page {
+	return body(`<html><title>Search - Microsoft Bing</title>` + pad(120<<10) + `<script>window._G={` + object + `RTL:false};</script></html>`)
+}
+
+func apiErr(status int, typ, code string) page {
+	return page{status: status, body: `{"type":"error","error":{"type":"` + typ + `","message":"m","code":"` + code + `"}}`}
+}
+
+var (
+	challengePage = page{status: http.StatusForbidden, head: http.Header{"Cf-Mitigated": {"challenge"}}, body: "<html><head><title>Just a moment...</title>"}
+	claudeRefusal = apiErr(http.StatusForbidden, "forbidden", "")
+	// The scripts of a good page know the way to the human check.
+	googleShellPage = body(`<html lang="en"><head><title>Google Search</title><meta content="0;url=/httpservice/retry/enablejs?sei=x" http-equiv="refresh">` +
+		`<script>var a="/sorry/index",b="captcha-form";</script>` + pad(90<<10))
+)
+
+func trace(loc string) page { return body("ip=192.0.2.1\nloc=" + loc + "\ncolo=NRT\n") }
+
+// openSites is an exit in Japan that every service accepts.
+var openSites = pages{
+	openaiAPI:    {status: http.StatusUnauthorized, body: `{"error":{"message":"Missing bearer","type":"invalid_request_error","param":null,"code":null}}`},
+	chatgptWeb:   body(`<html><head><title>ChatGPT</title></head>` + pad(100<<10)),
+	chatgptTrace: trace("JP"),
+	chatgptApp:   {status: http.StatusForbidden, body: `{"cf_details":"Request is not allowed. Please try again later.", "type":"dc"}`},
+	claudeAPI:    apiErr(http.StatusUnauthorized, "authentication_error", ""),
+	claudeWeb:    challengePage,
+	claudeTrace:  trace("JP"),
+	geminiWeb:    geminiPageOf("JPN", ""),
+	netflix1:     netflixPage("true", "JP", "", ""),
+	netflix2:     netflixPage("true", "JP", "", ""),
+	netflix3:     netflixPage("true", "JP", "", ""),
+	youtubeWeb:   youtubePage("JP", `"primaryButton":{"premiumPurchaseButtonRenderer":{"key":"x"}}`),
+	disneyWeb:    {head: http.Header{"Physical-Location": {"JP"}, "Region": {"us"}}, body: disneyPage("US")},
+	tiktokWeb:    tiktokPage("JP"),
+	spotifyAPI:   spotifyPage(`"status":1,"country":"JP","is_country_launched":true,`),
+	googleWeb:    googleShellPage,
+	bingWeb:      bingPage(`Region:"US",Lang:"en-US",ST:(typeof si_ST!=='undefined'?si_ST:new Date),RevIpCC:"jp",`),
+}
+
+func checkOf(t *testing.T, name string) []unlockCheck {
+	t.Helper()
+	for _, ck := range append(append([]unlockCheck(nil), unlockChecks...), reachChecks...) {
+		if ck.Name == name {
+			return []unlockCheck{ck}
+		}
+	}
+	t.Fatalf("no service %q", name)
+	return nil
+}
+
+// pageKey is r's key in pages.
+func pageKey(r unlockReq) string {
+	u := parseURL(r.URL)
+	return u.Host + u.Path
+}
+
+func wantResult(t *testing.T, got model.UnlockResult, status, region, note string) {
+	t.Helper()
+	if got.Status != status || got.Region != region || got.Note != note {
+		t.Errorf("%s = %s %q %q, want %s %q %q", got.Service, got.Status, got.Region, got.Note, status, region, note)
+	}
+}
+
+// ---- the judges ----
+
+func TestUnlockJudges(t *testing.T) {
+	const (
+		yes, no, partial   = model.UnlockYes, model.UnlockNo, model.UnlockPartial
+		challenge, limited = model.UnlockChallenge, model.UnlockLimited
+		unknown, failure   = model.UnlockUnknown, model.UnlockError
+		reachable          = model.UnlockReachable
+
+		human      = "网站要求人机验证"
+		tooMany    = "请求过于频繁，稍后再试"
+		refused    = "拒绝访问，原因不明"
+		unexpected = "页面内容不符，可能已改版"
+		noRegion   = "所在地区不支持"
+		notOpen    = "所在地区尚未开通"
+		webRefuses = "接口可用，网页拒绝访问（HTTP 403）"
+		webRegion  = "接口可用，但网页出口的地区不受支持"
+		apiRegion  = "网页能打开，但接口提示所在地区不支持"
+		unasked    = "网页对检测程序要求人机验证，未确认能否打开"
+		licensed   = "可看授权片，不只是自制剧"
+		incomplete = "只有部分影片有结果，不足以下结论"
+		consent    = "停在 Cookie 同意页，没看到网站内容"
+	)
+	status := func(code int) page { return page{status: code, body: "<html>no</html>"} }
+	unplayable := netflixPage("false", "JP", "", "")
+	unlaunched := page{head: http.Header{"Physical-Location": {"AF"}}, body: disneyPage("AF")}
+	openaiRefusal := apiErr(403, "request_forbidden", "unsupported_country_region_territory")
+	claudeHome := body("<title>Claude</title>")
+	cutOff := page{broken: true}
+
+	for _, c := range []struct {
+		service, name        string
+		site                 pages
+		status, region, note string
+	}{
+		{"ChatGPT", "usable", nil, yes, "JP", ""},
+		{"ChatGPT", "unsupported", pages{openaiAPI: openaiRefusal, chatgptWeb: status(403)}, no, "JP", noRegion},
+		{"ChatGPT", "unsupported, website asks", pages{openaiAPI: openaiRefusal, chatgptWeb: challengePage}, no, "JP", noRegion},
+		{"ChatGPT", "unsupported, website opens there", pages{openaiAPI: openaiRefusal, chatgptTrace: trace("HK")}, no, "HK", noRegion},
+		{"ChatGPT", "unsupported, website's region unknown", pages{openaiAPI: openaiRefusal, chatgptTrace: status(403)}, no, "", noRegion},
+		{"ChatGPT", "unsupported, website's region XX", pages{openaiAPI: openaiRefusal, chatgptTrace: trace("XX")}, no, "", noRegion},
+		{"ChatGPT", "unsupported, website through Tor", pages{openaiAPI: openaiRefusal, chatgptTrace: trace("T1")}, no, "", noRegion},
+		{"ChatGPT", "only the website, elsewhere", pages{openaiAPI: openaiRefusal}, partial, "JP", apiRegion},
+		{"ChatGPT", "only the API, website elsewhere", pages{chatgptTrace: trace("HK")}, partial, "HK", webRegion},
+		{"ChatGPT", "only the API", pages{chatgptWeb: status(403)}, partial, "JP", webRefuses},
+		{"ChatGPT", "not the app", pages{chatgptApp: {status: 403, body: `{"cf_details":"You may be connected to a disallowed ISP. If you are using VPN, try disabling it.","type":"isp"}`}}, yes, "JP", "手机 App 可能拒绝这个 IP"},
+		{"ChatGPT", "website asks", pages{chatgptWeb: challengePage}, challenge, "JP", human},
+		{"ChatGPT", "website 429", pages{chatgptWeb: status(429)}, limited, "JP", tooMany},
+		{"ChatGPT", "website 503", pages{chatgptWeb: status(503)}, unknown, "JP", "服务器错误（HTTP 503）"},
+		{"ChatGPT", "website of another", pages{chatgptWeb: body("<title>Welcome</title>")}, unknown, "JP", unexpected},
+		{"ChatGPT", "API 403 of another kind", pages{openaiAPI: status(403)}, unknown, "JP", refused},
+		{"ChatGPT", "API 503, website 429", pages{openaiAPI: status(503), chatgptWeb: status(429)}, unknown, "JP", "服务器错误（HTTP 503）"},
+		{"ChatGPT", "no region", pages{chatgptTrace: status(403)}, yes, "", ""},
+
+		{"Claude", "usable, website asks", nil, yes, "JP", unasked},
+		{"Claude", "usable", pages{claudeWeb: claudeHome}, yes, "JP", ""},
+		{"Claude", "usable, asked to sign in", pages{claudeWeb: to("/login?returnTo=%2F")}, yes, "JP", ""},
+		{"Claude", "website's region unknown", pages{claudeWeb: claudeHome, claudeTrace: status(503)}, yes, "", ""},
+		{"Claude", "website asks, region unknown", pages{claudeTrace: status(503)}, challenge, "", human},
+		{"Claude", "website asks, region XX", pages{claudeTrace: trace("XX")}, challenge, "", human},
+		{"Claude", "website asks, through Tor", pages{claudeTrace: trace("T1")}, challenge, "", human},
+		{"Claude", "website elsewhere", pages{claudeTrace: trace("HK")}, partial, "HK", webRegion},
+		{"Claude", "website sends away, API works", pages{claudeWeb: to("https://www.anthropic.com/app-unavailable-in-region")}, partial, "JP", webRegion},
+		{"Claude", "website sends away", pages{claudeWeb: to("https://claude.com/app-unavailable-in-region"), claudeAPI: status(403)}, no, "JP", noRegion},
+		{"Claude", "API refuses twice", pages{claudeAPI: claudeRefusal}, no, "JP", "接口拒绝了这个出口，可能是地区或 IP 不受支持"},
+		{"Claude", "API refuses twice, in Hong Kong", pages{claudeAPI: claudeRefusal, claudeTrace: trace("HK")}, no, "HK", noRegion},
+		{"Claude", "only the API", pages{claudeWeb: status(403)}, partial, "JP", webRefuses},
+		{"Claude", "API 403 of another kind", pages{claudeAPI: status(403)}, unknown, "JP", refused},
+		{"Claude", "API 503", pages{claudeAPI: status(503)}, unknown, "JP", "服务器错误（HTTP 503）"},
+		{"Claude", "API failed, website asks", pages{claudeAPI: to("/v1/models")}, challenge, "JP", human},
+		{"Claude", "name in an address", pages{claudeWeb: to("https://portal.example/login?next=app-unavailable-in-region")}, unknown, "JP", unexpected},
+
+		{"Gemini", "usable", nil, yes, "JP", ""},
+		{"Gemini", "usable, flag on", pages{geminiWeb: geminiPageOf("JPN", `"f":"{\"45631641\":true}",`)}, yes, "JP", ""},
+		{"Gemini", "Hong Kong", pages{geminiWeb: geminiPageOf("HKG", "")}, yes, "HK", ""},
+		{"Gemini", "Mali", pages{geminiWeb: geminiPageOf("MLI", "")}, yes, "ML", ""},
+		{"Gemini", "excluded", pages{geminiWeb: geminiPageOf("AFG", "")}, no, "AF", "所在地区可能不受支持"},
+		{"Gemini", "excluded, flag on", pages{geminiWeb: geminiPageOf("PRK", `"f":[45631641,null,true],`)}, no, "KP", "所在地区可能不受支持"},
+		{"Gemini", "China", pages{geminiWeb: geminiPageOf("CHN", "")}, no, "CN", "中国大陆仅 Workspace 账号可用"},
+		{"Gemini", "flag off", pages{geminiWeb: geminiPageOf("JPN", `"f":"{\"45631641\":false}",`)}, unknown, "JP", "地区在支持名单内，但页面标记显示可能受限"},
+		{"Gemini", "sent away", pages{geminiWeb: to("/unsupported"), geminiWeb + "unsupported": body("no")}, no, "", noRegion},
+		{"Gemini", "on no list", pages{geminiWeb: geminiPageOf("QQQ", "")}, unknown, "", "地区 QQQ 不在已知名单中"},
+		{"Gemini", "flag without region", pages{geminiWeb: geminiPageOf("", `"f":"{\"45631641\":true}",`)}, unknown, "", unexpected},
+		{"Gemini", "cookie notice", pages{geminiWeb: to("https://consent.google.com/m?gl=DE"), "consent.google.com/m": body("Before you continue")}, unknown, "DE", consent},
+		{"Gemini", "asked by Google", pages{geminiWeb: to("https://www.google.com/sorry/index?continue=x"), "www.google.com/sorry/index": status(429)}, challenge, "", human},
+
+		{"Netflix", "usable", nil, yes, "JP", licensed},
+		{"Netflix", "one licensed title", pages{netflix1: unplayable, netflix3: status(503)}, yes, "JP", "两部测试授权片里能看到一部"},
+		{"Netflix", "one licensed title, others asked", pages{netflix1: challengePage, netflix3: status(429)}, yes, "JP", "两部测试授权片里能看到一部"},
+		{"Netflix", "originals", pages{netflix1: unplayable, netflix2: unplayable}, partial, "JP", "只能看到自制剧"},
+		{"Netflix", "nothing", pages{netflix1: unplayable, netflix2: netflixPage("", "JP", "", `<div data-uia="locally-unavailable">`), netflix3: unplayable}, no, "JP", "三部测试影片在这个地区都看不到"},
+		{"Netflix", "country without Netflix", pages{netflix1: netflixPage("", "CN", "", ""), netflix2: status(404), netflix3: status(404)}, no, "CN", "Netflix 未在这个地区开通"},
+		{"Netflix", "trailers are no evidence", pages{netflix1: netflixPage("", "JP", `<meta property="og:video" content="x"/>`, ""), netflix2: netflixPage("", "JP", `<meta property="og:video" content="x"/>`, "")}, unknown, "JP", unexpected},
+		{"Netflix", "one licensed title failed", pages{netflix1: unplayable, netflix2: cutOff}, unknown, "JP", incomplete},
+		{"Netflix", "one licensed title limited", pages{netflix1: unplayable, netflix2: status(429)}, limited, "JP", tooMany},
+		{"Netflix", "no such title", pages{netflix1: status(404), netflix2: status(404), netflix3: status(404)}, unknown, "", unexpected},
+		{"Netflix", "no country", pages{netflix1: netflixPage("true", "", "", ""), netflix2: netflixPage("true", "", "", ""), netflix3: status(404)}, yes, "", licensed},
+		{"Netflix", "two countries", pages{netflix1: netflixPage("true", "US", "", "")}, yes, "", licensed},
+
+		{"YouTube Premium", "usable", nil, yes, "JP", ""},
+		{"YouTube Premium", "usable by the cards", pages{youtubeWeb: youtubePage("JP", `"offerCards":[{"lpOfferCardViewModel":{"title":"Individual"}}]`)}, yes, "JP", ""},
+		{"YouTube Premium", "not offered", pages{youtubeWeb: youtubePage("KP", `"text":"Premium is not available in your country"`)}, no, "KP", "所在地区没有 Premium"},
+		{"YouTube Premium", "both", pages{youtubeWeb: youtubePage("JP", `"text":"Premium is not available in your country",{"lpOfferCardViewModel":{}}`)}, unknown, "JP", "页面同时有购买入口和不可用提示"},
+		{"YouTube Premium", "China, nothing to buy", pages{youtubeWeb: youtubePage("CN", "")}, no, "CN", "所在地区没有 Premium"},
+		{"YouTube Premium", "China, broken off", pages{youtubeWeb: {body: youtubePage("CN", "").body, broken: true}}, failure, "CN", "连接失败"},
+		{"YouTube Premium", "google.cn", pages{youtubeWeb: to("https://www.google.cn/"), "www.google.cn/": body("Google")}, no, "CN", "跳转到了 google.cn"},
+		{"YouTube Premium", "cookie notice", pages{youtubeWeb: to("https://consent.youtube.com/m?gl=DE"), "consent.youtube.com/m": body("Before you continue")}, unknown, "DE", consent},
+		{"YouTube Premium", "asked by Google", pages{youtubeWeb: to("https://www.google.com/sorry/index"), "www.google.com/sorry/index": status(429)}, challenge, "", human},
+		{"YouTube Premium", "names only", pages{youtubeWeb: youtubePage("JP", "")}, unknown, "JP", unexpected},
+
+		{"Disney+", "usable", nil, yes, "JP", "地区已开通，是否拦截这个 IP 测不出来"},
+		{"Disney+", "usable, region from the page", pages{disneyWeb: body(disneyPage("JP"))}, yes, "JP", "地区已开通，是否拦截这个 IP 测不出来"},
+		{"Disney+", "sent away", pages{disneyWeb: to("/en-gb/welcome/unavailable"), disneyWeb + "en-gb/welcome/unavailable": {head: http.Header{"Physical-Location": {"AF"}}, body: "Disney+"}}, no, "AF", notOpen},
+		{"Disney+", "says so", pages{disneyWeb: body("<title>Disney+ is not available in your region</title>")}, no, "", notOpen},
+		{"Disney+", "region not listed", pages{disneyWeb: unlaunched}, unknown, "AF", "网站没有列出这个地区"},
+		{"Disney+", "another site", pages{disneyWeb: to("https://www.hotstar.com/in"), "www.hotstar.com/in": body("Hotstar")}, unknown, "", "跳转到 www.hotstar.com"},
+
+		{"TikTok", "usable", nil, yes, "JP", ""},
+		{"TikTok", "Hong Kong", pages{tiktokWeb: to("/hk/notfound"), "www.tiktok.com/hk/notfound": body("<html>")}, no, "HK", "TikTok 不在香港提供服务"},
+		{"TikTok", "Hong Kong by the page", pages{tiktokWeb: body(`{"region":"ttp2"}<div class="hknotfound-page">`)}, no, "HK", "TikTok 不在香港提供服务"},
+		{"TikTok", "Hong Kong by the region", pages{tiktokWeb: tiktokPage("HK")}, no, "HK", "TikTok 不在香港提供服务"},
+		{"TikTok", "notice", pages{tiktokWeb: to("/about"), "www.tiktok.com/about": tiktokPage("JP")}, unknown, "JP", "转到了说明页，所在地区可能不提供服务"},
+		{"TikTok", "landing page", pages{tiktokWeb: to("/landing/x"), "www.tiktok.com/landing/x": body("<html>")}, unknown, "", "转到了说明页，所在地区可能不提供服务"},
+		{"TikTok", "India", pages{tiktokWeb: tiktokPage("IN")}, unknown, "IN", "网页能打开，但印度的封禁可能仍有效"},
+		{"TikTok", "waiting page", pages{tiktokWeb: body("<html>Please wait...</html>")}, challenge, "", human},
+		{"TikTok", "another region only", pages{tiktokWeb: body(`{"region":"US"}`)}, unknown, "", unexpected},
+		{"TikTok", "UK", pages{tiktokWeb: tiktokPage("UK")}, yes, "GB", ""},
+
+		{"Spotify", "usable", nil, yes, "JP", ""},
+		{"Spotify", "not launched", pages{spotifyAPI: spotifyPage(`"status":1,"country":"CN","is_country_launched":false,`)}, no, "CN", notOpen},
+		{"Spotify", "proxy", pages{spotifyAPI: spotifyPage(`"status":320,"country":"JP","is_country_launched":true,`)}, unknown, "JP", "注册接口返回状态 320，可能限制代理注册"},
+		{"Spotify", "other status", pages{spotifyAPI: spotifyPage(`"status":311,"country":"JP","is_country_launched":true,`)}, unknown, "JP", "注册接口返回状态 311"},
+		{"Spotify", "no status", pages{spotifyAPI: spotifyPage(`"country":"JP","is_country_launched":true,`)}, unknown, "JP", unexpected},
+		{"Spotify", "field missing", pages{spotifyAPI: spotifyPage(`"status":1,"country":"JP",`)}, unknown, "JP", unexpected},
+
+		{"Google 搜索", "page for browsers", nil, reachable, "", "搜索页能打开，没有当场要求验证"},
+		{"Google 搜索", "results", pages{googleWeb: body(`<title>lanflow - Google Search</title><script>"/sorry/"</script><div id="rso">`)}, yes, "", "能返回搜索结果"},
+		{"Google 搜索", "title only", pages{googleWeb: body(`<title>Google Search</title>`)}, unknown, "", unexpected},
+		{"Google 搜索", "cookie notice", pages{googleWeb: to("https://consent.google.de/ml?continue=x&gl=DE&hl=en")}, reachable, "DE", "要先处理 Cookie 提示"},
+		{"Google 搜索", "cookie notice, no country", pages{googleWeb: to("https://consent.google.com/ml")}, reachable, "", "要先处理 Cookie 提示"},
+		{"Google 搜索", "another country's", pages{googleWeb: to("https://www.google.com.hk/search?q=lanflow")}, reachable, "", "跳转到 www.google.com.hk"},
+		{"Google 搜索", "google.cn", pages{googleWeb: to("https://www.google.cn/search?q=lanflow")}, unknown, "", "跳转到了 google.cn"},
+		{"Google 搜索", "sorry", pages{googleWeb: to("https://www.google.com/sorry/index?continue=x")}, challenge, "", human},
+		{"Google 搜索", "unusual traffic", pages{googleWeb: {status: 429, body: `Our systems have detected unusual traffic from your computer network.`}}, challenge, "", human},
+		{"Google 搜索", "elsewhere", pages{googleWeb: to("https://portal.example/search?u=consent.google.com/sorry/google.cn")}, unknown, "", unexpected},
+
+		{"Bing", "usable", nil, yes, "JP", "国际版"},
+		{"Bing", "usable by the market", pages{bingWeb: bingPage(`Region:"JP",`)}, yes, "JP", "国际版"},
+		{"Bing", "no region", pages{bingWeb: bingPage("")}, yes, "", "首页能打开"},
+		{"Bing", "China", pages{bingWeb: to("https://cn.bing.com:443/"), "cn.bing.com:443/": body("bing")}, partial, "CN", "跳转到国内版 cn.bing.com"},
+		{"Bing", "China by the address", pages{bingWeb: bingPage(`Region:"US",RevIpCC:"cn",`)}, partial, "CN", "国内版"},
+		{"Bing", "China by the market", pages{bingWeb: bingPage(`Region:"CN",RevIpCC:"us",`)}, partial, "CN", "国内版"},
+		{"Bing", "elsewhere", pages{bingWeb: to("https://portal.example/"), "portal.example/": body("login")}, unknown, "", unexpected},
+	} {
+		t.Run(c.service+"/"+c.name, func(t *testing.T) {
+			t.Parallel()
+			client := siteServer(t, openSites.with(c.site).serve)
+			got := runUnlockChecks(context.Background(), client, checkOf(t, c.service), nil)
+			wantResult(t, got[0], c.status, c.region, c.note)
+		})
+	}
+
+	// What says nothing about a service, from every address it asks.
+	cut := map[string]string{ // just before what decides
+		"Gemini": `,2,1,200`, "Netflix": `"metaData"`, "YouTube Premium": `"primaryButton"`, "Disney+": `},"urlLanguage"`,
+		"TikTok": `"webapp.app-context"`, "Bing": `RevIpCC`,
+	}
+	for _, ck := range unlockChecks {
+		beforeMark := func(p page, end string, broken bool) page {
+			at := len(p.body) / 2
+			if mark := cut[ck.Name]; mark != "" {
+				at = strings.Index(p.body, mark)
+			}
+			if ck.Name == "Bing" {
+				p.body = strings.Replace(p.body, "Region:", "Other:", 1)
+			}
+			if p.head.Get("Cf-Mitigated") != "" { // claude.ai
+				p = page{body: "<html><head>"}
+				at = len(p.body)
+			}
+			return page{status: p.status, head: p.head, body: p.body[:at] + end, broken: broken}
+		}
+		for _, c := range []struct {
+			name         string
+			answer       func(p page) page
+			status, note string
+		}{
+			{"challenge", func(page) page { return challengePage }, challenge, human},
+			{"429", func(page) page { return status(429) }, limited, tooMany},
+			{"403", func(page) page { return status(403) }, unknown, refused},
+			{"503", func(page) page { return status(503) }, unknown, "服务器错误（HTTP 503）"},
+			{"451", func(page) page { return status(451) }, no, "因法律原因不可用"},
+			{"login page", func(page) page { return body("<html><title>Welcome</title>Success OK</html>") }, unknown, unexpected},
+			{"broken off", func(p page) page { return beforeMark(p, "", true) }, failure, "连接失败"},
+			{"too long", func(p page) page { return beforeMark(p, pad(2200<<10), false) }, unknown, "页面过长，没有读到判断依据"},
+		} {
+			t.Run(ck.Name+"/"+c.name, func(t *testing.T) {
+				t.Parallel()
+				site := pages{}
+				for _, r := range ck.Reqs {
+					addr := pageKey(r)
+					site[addr] = openSites[addr]
+					if !strings.HasSuffix(addr, "/trace") && addr != chatgptApp {
+						site[addr] = c.answer(openSites[addr])
+					}
+				}
+				client := siteServer(t, site.serve)
+				got := runUnlockChecks(context.Background(), client, []unlockCheck{ck}, nil)[0]
+				if got.Status != c.status || got.Note != c.note {
+					t.Errorf("%+v, want %s %q", got, c.status, c.note)
+				}
+			})
+		}
+	}
+}
+
+// A single refusal by Claude's API is not one: it is asked again.
+func TestUnlockRetry(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		service       string
+		addr          string
+		answers       []page // in turn, the last one from then on
+		asked         int
+		status, noted string
+	}{
+		{"Claude refuses once", "Claude", claudeAPI, []page{claudeRefusal, openSites[claudeAPI]}, 2, model.UnlockYes, "网页对检测程序要求人机验证，未确认能否打开"},
+		{"Claude fails, then refuses", "Claude", claudeAPI, []page{{status: 503}, claudeRefusal}, 2, model.UnlockUnknown, "拒绝访问，原因不明"},
+		{"5xx once", "Bing", bingWeb, []page{{status: 502}, openSites[bingWeb]}, 2, model.UnlockYes, "国际版"},
+		{"5xx", "Bing", bingWeb, []page{{status: 502}}, 2, model.UnlockUnknown, "服务器错误（HTTP 502）"},
+		{"429", "Bing", bingWeb, []page{{status: 429}}, 1, model.UnlockLimited, "请求过于频繁，稍后再试"},
+		{"403", "Bing", bingWeb, []page{{status: 403}}, 1, model.UnlockUnknown, "拒绝访问，原因不明"},
+		{"Google", "Google 搜索", googleWeb, []page{{status: 503}}, 1, model.UnlockUnknown, "服务器错误（HTTP 503）"},
+		{"npm", "npm", "registry.npmjs.org/-/ping", []page{{status: 503}}, 1, model.UnlockUnknown, "服务器错误（HTTP 503）"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			asked := 0
+			client := siteServer(t, func(w http.ResponseWriter, host, path string, r *http.Request) {
+				if host+path != c.addr {
+					openSites.serve(w, host, path, r)
+					return
+				}
+				mu.Lock()
+				a := c.answers[min(asked, len(c.answers)-1)]
+				asked++
+				mu.Unlock()
+				a.write(w)
+			})
+			got := runUnlockChecks(context.Background(), client, checkOf(t, c.service), nil)[0]
+			if got.Status != c.status || got.Note != c.noted {
+				t.Errorf("%+v", got)
+			}
+			if mu.Lock(); asked != c.asked {
+				t.Errorf("asked %d times, want %d", asked, c.asked)
+			}
+			mu.Unlock()
+		})
+	}
+}
+
+// A site that sends its visitors around in circles did answer. Bing's
+// redirects may need the cookie they set; nobody else gets one back.
+func TestUnlockRedirects(t *testing.T) {
+	for _, ck := range unlockChecks {
+		for _, req := range ck.Reqs {
+			if req.NoRedirect || strings.HasSuffix(req.URL, "/trace") || pageKey(req) == chatgptApp {
+				continue
+			}
+			t.Run(ck.Name+"/"+pageKey(req), func(t *testing.T) {
+				t.Parallel()
+				site := pages{}
+				for _, r := range ck.Reqs {
+					if site[pageKey(r)] = openSites[pageKey(r)]; !strings.HasSuffix(r.URL, "/trace") && !r.NoRedirect {
+						site[pageKey(r)] = to(parseURL(r.URL).Path)
+					}
+				}
+				if ck.Name == "Claude" {
+					site[claudeWeb] = page{status: 403}
+				}
+				client := siteServer(t, site.serve)
+				got := runUnlockChecks(context.Background(), client, []unlockCheck{ck}, nil)[0]
+				if got.Status != model.UnlockUnknown || got.Note != "反复跳转" {
+					t.Errorf("%+v", got)
+				}
+			})
+		}
+	}
+
+	var sent []string
+	client := siteServer(t, func(w http.ResponseWriter, host, path string, r *http.Request) {
+		if c, err := r.Cookie("seen"); err == nil {
+			sent = append(sent, c.Value)
+			openSites.serve(w, host, path, r)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "seen", Value: "1", Path: "/"})
+		to("https://www.bing.com/").write(w)
 	})
+	for range 2 {
+		wantResult(t, runUnlockChecks(context.Background(), client, checkOf(t, "Bing"), nil)[0], model.UnlockYes, "JP", "国际版")
+	}
+	if len(sent) != 2 || client.Jar != nil {
+		t.Errorf("cookies sent: %q", sent)
+	}
+}
+
+// What decides is far into these pages. It is read, and nothing after it:
+// the server sees the connection close while it still has more to send.
+func TestUnlockReadsUpToMark(t *testing.T) {
+	for service, mark := range map[string]string{
+		"Gemini": `"JPN"`, "Netflix": `"isAvailable":true`, "YouTube Premium": `"premiumPurchaseButtonRenderer":{`,
+	} {
+		t.Run(service, func(t *testing.T) {
+			t.Parallel()
+			ck := checkOf(t, service)
+			closed := make(chan bool, len(ck[0].Reqs))
+			client := siteServer(t, func(w http.ResponseWriter, host, path string, r *http.Request) {
+				p := openSites[host+path].body
+				end := strings.Index(p, mark) + len(mark)
+				if end < 256<<10 {
+					t.Errorf("the mark ends at %d", end)
+				}
+				w.Header().Set("Content-Encoding", "gzip")
+				zw := gzip.NewWriter(w)
+				_, _ = io.WriteString(zw, p[:end])
+				_ = zw.Flush()
+				_ = http.NewResponseController(w).Flush()
+				select {
+				case <-r.Context().Done():
+					closed <- true
+				case <-time.After(5 * time.Second):
+					closed <- false
+				}
+			})
+			got := runUnlockChecks(context.Background(), client, ck, nil)[0]
+			if got.Status != model.UnlockYes || got.Region != "JP" {
+				t.Errorf("%+v", got)
+			}
+			for range ck[0].Reqs {
+				if !<-closed {
+					t.Error("the connection stayed open after the mark")
+				}
+			}
+		})
+	}
+}
+
+func TestReadUntil(t *testing.T) {
+	a, b := regexp.MustCompile(`"a":(\d)`), regexp.MustCompile(`"b":(\d)`)
+	broken := errors.New("broken")
+	for _, c := range []struct {
+		name      string
+		body      io.Reader
+		limit     int
+		marks     []*regexp.Regexp
+		want      int // bytes read
+		truncated bool
+		err       error
+	}{
+		{"mark across reads", iotest.OneByteReader(strings.NewReader(`xx"a":1yy`)), 100, marks(a), 7, false, nil},
+		{"both marks, in any order", iotest.OneByteReader(strings.NewReader(`"b":1xx"a":1yy`)), 100, marks(a, b), 12, false, nil},
+		{"one mark missing", strings.NewReader(`"a":1yy`), 100, marks(a, b), 7, false, nil},
+		{"no marks", strings.NewReader("12345"), 5, nil, 5, false, nil},
+		{"too long", strings.NewReader("123456"), 5, nil, 5, true, nil},
+		{"mark past the limit", strings.NewReader(`1234"a":1`), 8, marks(a), 8, true, nil},
+		{"broken off", io.MultiReader(strings.NewReader("123"), iotest.ErrReader(broken)), 5, marks(a), 3, false, broken},
+		{"broken off after the mark", io.MultiReader(strings.NewReader(`"a":1`), iotest.ErrReader(broken)), 9, marks(a), 5, false, nil},
+	} {
+		text, truncated, err := readUntil(c.body, c.limit, c.marks)
+		if len(text) != c.want || truncated != c.truncated || err != c.err {
+			t.Errorf("%s: %q %v %v", c.name, text, truncated, err)
+		}
+	}
+}
+
+// The marks are found although a page delivers them byte by byte, and match
+// no more than readUntil looks back for.
+func TestUnlockMarkLength(t *testing.T) {
+	for _, ck := range unlockChecks {
+		for _, r := range ck.Reqs {
+			for _, m := range r.Marks {
+				p := openSites[pageKey(r)].body
+				absent := ck.Name == "Google 搜索" // the usual page has no results
+				if ck.Name == "Claude" {
+					p = "<title>Claude</title>"
+				}
+				if found := m.FindString(p); len(found) > unlockMarkMax || (found == "") != absent {
+					t.Errorf("%s: %s matches %d bytes", ck.Name, m, len(found))
+				}
+			}
+		}
+	}
+}
+
+// ---- running them ----
+
+func TestUnlockChecksOrder(t *testing.T) {
+	client := siteServer(t, openSites.serve)
 	var mu sync.Mutex
-	arrived := 0
-	results := runUnlockChecks(context.Background(), client, unlockChecks, func(int, model.UnlockResult) {
+	arrived := map[int]model.UnlockResult{}
+	results := runUnlockChecks(context.Background(), client, unlockChecks, func(i int, r model.UnlockResult) {
 		mu.Lock()
-		arrived++
+		arrived[i] = r
 		mu.Unlock()
 	})
-	if len(results) != len(unlockChecks) || arrived != len(unlockChecks) {
-		t.Fatalf("%d results, %d callbacks", len(results), arrived)
+	if len(results) != len(unlockChecks) || len(arrived) != len(unlockChecks) {
+		t.Fatalf("%d results, %d callbacks", len(results), len(arrived))
 	}
 	for i, r := range results {
-		if r.Service != unlockChecks[i].Name {
-			t.Errorf("result %d is %s, want %s (table order)", i, r.Service, unlockChecks[i].Name)
+		status := model.UnlockYes
+		if r.Service == "Google 搜索" {
+			status = model.UnlockReachable
 		}
-		if r.Status != model.UnlockYes {
-			t.Errorf("%s: %+v", r.Service, r)
+		if r.Service != unlockChecks[i].Name || r.Status != status || r.Millis <= 0 || arrived[i] != r {
+			t.Errorf("result %d = %+v, callback %+v", i, r, arrived[i])
 		}
-		if r.Millis <= 0 {
-			t.Errorf("%s: no timing", r.Service)
-		}
-	}
-	for name, region := range map[string]string{"ChatGPT": "HK", "Claude": "HK", "Gemini": "HKG", "Netflix": "HK", "YouTube Premium": "HK", "Disney+": "HK", "TikTok": "HK", "Spotify": "HK", "Bing": "HK", "Google 搜索": ""} {
-		if got := byName(results, name).Region; got != region {
-			t.Errorf("%s region = %q, want %q", name, got, region)
-		}
-	}
-	if byName(results, "Netflix").Note != "完整解锁" {
-		t.Errorf("Netflix note = %q", byName(results, "Netflix").Note)
 	}
 }
 
-// A blocked exit: every refusal the sites use maps to 不可用 with a reason;
-// Netflix with only the original playable is 仅自制剧.
-func TestUnlockChecksBlocked(t *testing.T) {
-	client := siteServer(t, func(w http.ResponseWriter, host, path string, r *http.Request) {
-		switch {
-		case host == "api.openai.com":
-			_, _ = w.Write([]byte(`{"error":"unsupported_country"}`))
-		case strings.HasSuffix(path, "/cdn-cgi/trace"):
-			_, _ = w.Write([]byte("ip=1.2.3.4\nloc=CN\n"))
-		case host == "claude.ai":
-			w.WriteHeader(http.StatusForbidden)
-		case host == "gemini.google.com" && path == "/":
-			http.Redirect(w, r, "https://gemini.google.com/unsupported", http.StatusFound)
-		case host == "www.netflix.com" && path == "/title/81280792":
-			_, _ = w.Write([]byte("original"))
-		case host == "www.netflix.com":
-			http.NotFound(w, r)
-		case host == "www.youtube.com":
-			_, _ = w.Write([]byte(`Premium is not available in your country "countryCode":"CN"`))
-		case host == "www.disneyplus.com" && path == "/":
-			http.Redirect(w, r, "https://www.disneyplus.com/unavailable", http.StatusFound)
-		case host == "www.disneyplus.com":
-			_, _ = w.Write([]byte("Disney+ is not available"))
-		case host == "www.tiktok.com":
-			w.WriteHeader(http.StatusForbidden)
-		case host == "www.spotify.com" && path == "/":
-			http.Redirect(w, r, "/int/", http.StatusFound)
-		case host == "www.spotify.com":
-			_, _ = w.Write([]byte("Spotify"))
-		case host == "www.google.com":
-			w.Header().Set("Location", "https://www.google.com/sorry/index?continue=x")
-			w.WriteHeader(http.StatusFound)
-		case host == "www.bing.com":
-			w.Header().Set("Location", "https://cn.bing.com/")
-			w.WriteHeader(http.StatusFound)
-		case host == "gemini.google.com":
-			_, _ = w.Write([]byte("unsupported"))
-		default:
-			http.NotFound(w, r)
-		}
-	})
-	results := runUnlockChecks(context.Background(), client, unlockChecks, nil)
-	want := map[string]string{
-		"ChatGPT": model.UnlockNo, "Claude": model.UnlockNo, "Gemini": model.UnlockNo, "Netflix": model.UnlockPartial,
-		"YouTube Premium": model.UnlockNo, "Disney+": model.UnlockNo, "TikTok": model.UnlockNo, "Spotify": model.UnlockNo,
-		"Google 搜索": model.UnlockNo, "Bing": model.UnlockYes,
-	}
-	for name, status := range want {
-		if r := byName(results, name); r.Status != status {
-			t.Errorf("%s = %+v, want %s", name, r, status)
+// The requests of a service are made at the same time, those of too many
+// services are not, and neither table sends the client's cookies.
+func TestUnlockParallel(t *testing.T) {
+	jar, _ := cookiejar.New(nil)
+	for _, ck := range append(append([]unlockCheck(nil), unlockChecks...), reachChecks...) {
+		for _, r := range ck.Reqs {
+			jar.SetCookies(parseURL(r.URL), []*http.Cookie{{Name: "seen", Value: "1"}})
 		}
 	}
-	if r := byName(results, "ChatGPT"); r.Region != "CN" || r.Note != "所在地区不支持" {
-		t.Errorf("ChatGPT = %+v", r)
+	services, requests := map[string]string{}, map[string]int{}
+	for _, ck := range unlockChecks {
+		requests[ck.Name] = len(ck.Reqs)
+		for _, r := range ck.Reqs {
+			services[r.URL] = ck.Name
+		}
 	}
-	if r := byName(results, "Netflix"); r.Note != "仅自制剧" || r.Region != "US" {
-		t.Errorf("Netflix = %+v", r)
-	}
-	if r := byName(results, "Google 搜索"); !strings.Contains(r.Note, "人机验证") {
-		t.Errorf("Google = %+v", r)
-	}
-	if r := byName(results, "Bing"); r.Region != "CN" {
-		t.Errorf("Bing = %+v", r)
-	}
-}
-
-// A dead exit: the checks report 失败 rather than hanging, within the
-// per-check timeout.
-func TestUnlockChecksUnreachable(t *testing.T) {
-	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	var mu sync.Mutex
+	running, most, mostServices := map[string]int{}, map[string]int{}, 0
+	client := &http.Client{Jar: jar, Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.Header.Get("Cookie"), "seen") {
+			t.Errorf("%s: sent %q", r.URL, r.Header.Get("Cookie"))
+		}
+		if d, ok := r.Context().Deadline(); !ok || time.Until(d) > unlockTimeout {
+			t.Errorf("%s: no %s deadline", r.URL, unlockTimeout)
+		}
+		name := services[r.URL.String()]
+		mu.Lock()
+		running[name]++
+		most[name] = max(most[name], running[name])
+		mostServices = max(mostServices, len(running))
+		// Hold the request until all that may come beside it have.
+		for wait := 0; wait < 1000 && name != "" && (most[name] < requests[name] || mostServices < unlockParallel); wait++ {
+			mu.Unlock()
+			time.Sleep(2 * time.Millisecond)
+			mu.Lock()
+		}
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond) // and any that may not
+		mu.Lock()
+		if running[name]--; running[name] == 0 {
+			delete(running, name)
+		}
+		mu.Unlock()
 		return nil, context.DeadlineExceeded
 	})}
-	results := runUnlockChecks(context.Background(), client, unlockChecks, nil)
+	for _, r := range runUnlockChecks(context.Background(), client, unlockChecks, nil) {
+		wantResult(t, r, model.UnlockError, "", "超时")
+	}
+	if mostServices != unlockParallel {
+		t.Errorf("%d services at once, want %d", mostServices, unlockParallel)
+	}
+	for _, ck := range unlockChecks {
+		if most[ck.Name] != len(ck.Reqs) {
+			t.Errorf("%s: %d requests at once, want %d", ck.Name, most[ck.Name], len(ck.Reqs))
+		}
+	}
+	runReachChecks(context.Background(), client, reachChecks, nil)
+}
+
+// Stopping does not wait for the services whose turn has not come, nor for
+// a retry.
+func TestUnlockStop(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		cancel()
+		return &http.Response{StatusCode: 503, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+	})}
+	start := time.Now()
+	results := runUnlockChecks(ctx, client, unlockChecks, nil)
+	if len(results) != len(unlockChecks) || time.Since(start) > unlockRetryWait/2 {
+		t.Errorf("%d results after %s", len(results), time.Since(start))
+	}
 	for _, r := range results {
-		if r.Status != model.UnlockError || r.Note != "超时" {
-			t.Errorf("%s = %+v", r.Service, r)
+		if r.Status != model.UnlockError && r.Status != model.UnlockUnknown {
+			t.Errorf("%+v", r)
 		}
 	}
 }
 
-func TestPathHelpers(t *testing.T) {
-	for in, want := range map[string]string{
-		"https://www.spotify.com/hk-en/": "HK", "https://www.spotify.com/us/": "US", "https://www.spotify.com/int/": "",
+func TestTraceLoc(t *testing.T) {
+	for body, want := range map[string]string{
+		"fl=1\nip=192.0.2.1\r\nloc=JP\r\n": "JP", "loc=\n": "", "loc=XX\n": "", "loc=T1\n": "", "<html>": "",
 	} {
-		if got := pathRegion(in, true); got != want {
-			t.Errorf("pathRegion(%q) = %q, want %q", in, got, want)
+		if got := traceLoc(unlockResp{Status: 200, Body: body}); got != want {
+			t.Errorf("traceLoc(%q) = %q, want %q", body, got, want)
 		}
 	}
-	for in, want := range map[string]string{
-		"https://www.disneyplus.com/en-gb/": "GB", "https://www.disneyplus.com/zh-hant-tw/": "TW", "https://www.disneyplus.com/": "",
-	} {
-		if got := pathRegion(in, false); got != want {
-			t.Errorf("pathRegion(%q) = %q, want %q", in, got, want)
+}
+
+func TestGeminiRegions(t *testing.T) {
+	for _, list := range []map[string]string{geminiRegions, geminiExcluded} {
+		for alpha3, alpha2 := range list {
+			if len(alpha3) != 3 || len(alpha2) != 2 || geo.Alpha2(alpha2) != alpha2 {
+				t.Errorf("%s: %q", alpha3, alpha2)
+			}
+			// Where the country table knows the code, both agree.
+			if known := geo.Alpha2(alpha3); known != "" && known != alpha2 {
+				t.Errorf("%s is %s, not %s", alpha3, known, alpha2)
+			}
 		}
 	}
-	if got := netflixRegion(unlockResp{Status: 200, FinalURL: "https://www.netflix.com/title/81280792"}); got != "US" {
-		t.Errorf("netflix US = %q", got)
-	}
-	if got := netflixRegion(unlockResp{Status: 200, FinalURL: "https://www.netflix.com/jp-en/title/81280792"}); got != "JP" {
-		t.Errorf("netflix JP = %q", got)
-	}
-	if got := traceLoc(unlockResp{Status: 200, Body: "fl=1\nip=1.1.1.1\nloc=jp\n"}); got != "JP" {
-		t.Errorf("traceLoc = %q", got)
+	for code := range geminiExcluded {
+		if geminiRegions[code] != "" {
+			t.Errorf("%s is on both lists", code)
+		}
 	}
 }

@@ -31,6 +31,12 @@ func Country(code string) (model.Place, bool) { return country(code) }
 // CountryName returns the Chinese name of an ISO country code ("" if unknown).
 func CountryName(code string) string { return countryName(code) }
 
+// Alpha2 returns the ISO 3166-1 alpha-2 form, in upper case, of a country
+// code as sites write them: two letters stay, UK becomes GB, and the
+// three-letter codes of the countries this package knows are converted. ""
+// when code names no country, or none it knows.
+func Alpha2(code string) string { return alpha2(code) }
+
 // Flag returns the flag emoji for an ISO country code ("" if invalid).
 func Flag(code string) string { return flag(code) }
 

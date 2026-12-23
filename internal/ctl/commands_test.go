@@ -288,6 +288,20 @@ func TestConfigApplyFromStdin(t *testing.T) {
 	}
 }
 
+// A leak item that could not be confirmed is a finding, a passed or
+// skipped one is not.
+func TestFindingsLeakUnknown(t *testing.T) {
+	rep := DiagReport{Leak: model.LeakResult{Items: []model.LeakItem{
+		{Name: model.LeakItemWebRTC, Status: model.LeakUnknown, Summary: "STUN 请求没有得到响应"},
+		{Name: "DNS", Status: model.LeakOK, Summary: "dns-ok"},
+		{Name: "IPv6", Status: model.LeakSkipped, Summary: "v6-skipped"},
+	}}}
+	got := strings.Join(findings(model.Status{Core: model.CoreRunning, TUN: true, HasSubscriptions: true}, rep), "\n")
+	if got != "泄漏检查 WebRTC：STUN 请求没有得到响应" {
+		t.Fatalf("findings = %q", got)
+	}
+}
+
 // TestDiagnoseSiteFindings: the findings follow the state.
 func TestDiagnoseSiteFindings(t *testing.T) {
 	s := rpctest.Start(t, nil)

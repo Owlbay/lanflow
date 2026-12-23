@@ -1072,7 +1072,7 @@ func TestPhoneNetStatsProbe(t *testing.T) {
 	}
 	s.navigate(env.Probe, "")
 	tt.Frame()
-	onScreen(i18n.T("开始检查"))
+	onScreen(i18n.T("开始检测"))
 	s.navigate(env.Stats, "")
 	tt.Frame()
 	onScreen(i18n.T("重置统计"))
@@ -1813,7 +1813,7 @@ func TestAndroidPhoneNoOverflowAndDayNight(t *testing.T) {
 				s.phoneHub = false
 				s.navigate(p, "")
 				tt.Frame()
-				checkBounds(prefix+"/"+string(p), p == env.Probe)
+				checkBounds(prefix+"/"+string(p), false)
 			}
 		}
 	}

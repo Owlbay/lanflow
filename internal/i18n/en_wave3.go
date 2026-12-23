@@ -101,22 +101,17 @@ func init() {
 			"在规则页查看":     "View in Rules",
 
 			// Overview, Probe & Subs Progress (Wave 3D)
-			"%d 秒前":         "%d s ago",
-			"打开订阅页":         "Open Subscriptions",
-			"更新「%s」":        "Update “%s”",
-			"更新当前订阅":        "Update Current Subscription",
-			"更新订阅":          "Update Subscription",
-			"IP 纯净度报告 · %s": "IP Purity Report · %s",
-			"复制当前检测报告到剪贴板":  "Copy the current check report to clipboard",
-			"复制报告":          "Copy Report",
-			"导出报告":          "Export Report",
-			"导出检测报告":        "Export Check Report",
-			"将当前检测报告保存为文件":  "Save the current check report to a file",
-			"文本文件":          "Text File",
-			"检查时间":          "Checked at",
-			"泄漏检查报告":        "Leak Check Report",
-			"解锁检测报告 · %s":   "Unlock Check Report · %s",
-			"更新中 (%d/%d)…":  "Updating (%d/%d)…",
+			"%d 秒前":        "%d s ago",
+			"打开订阅页":        "Open Subscriptions",
+			"更新「%s」":       "Update “%s”",
+			"更新当前订阅":       "Update Current Subscription",
+			"更新订阅":         "Update Subscription",
+			"复制报告":         "Copy Report",
+			"导出报告":         "Export Report",
+			"导出检测报告":       "Export Check Report",
+			"文本文件":         "Text File",
+			"检查时间":         "Checked at",
+			"更新中 (%d/%d)…": "Updating (%d/%d)…",
 		}
 	})
 }

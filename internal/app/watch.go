@@ -337,14 +337,22 @@ func (s *Service) watchSystem() {
 			}
 			w.tick()
 			s.feat2Tick() // Wi-Fi subscription rules, automatic WebDAV backup (feat2state.go)
+			s.pruneHistory()
 			ticks++
 			if ticks%12 == 0 || onAndroid() {
-				if r, ok := s.d.loc.(interface{ ReleaseIdle(time.Duration) }); ok {
-					r.ReleaseIdle(2 * time.Minute)
-				}
+				s.releaseIdleData(2 * time.Minute)
 			}
 		}
 	}
+}
+
+// releaseIdleData frees the memory of the geo databases and network lists
+// not used for maxIdle; they are read again when needed.
+func (s *Service) releaseIdleData(maxIdle time.Duration) {
+	if r, ok := s.d.loc.(interface{ ReleaseIdle(time.Duration) }); ok {
+		r.ReleaseIdle(maxIdle)
+	}
+	s.lists.ReleaseIdle(maxIdle)
 }
 
 // Resumed tells the service the system woke up (main.go wires the OS event).
@@ -491,7 +499,13 @@ func (s *Service) recheckFor(triggers []string) {
 		return
 	}
 
-	res := s.recheckWith(info, infoErr, !known || len(changes) > 0 || infoErr != nil, wake, changes)
+	s.endProbeRunsFor(endedByNetwork) // the network may lead elsewhere now
+	s.forgetDirect()
+	netChanged := !known || len(changes) > 0 || infoErr != nil
+	if netChanged {
+		s.forgetYou() // recheckWith looks it up again
+	}
+	res := s.recheckWith(info, infoErr, netChanged, wake, changes)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "network recheck after %s", trig)
@@ -675,6 +689,7 @@ func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged, wak
 				s.alog.Debugf("network recheck: close stale connections failed: %v", err)
 			} else {
 				res.healed = append(res.healed, "closed stale connections")
+				s.endProbeRunsFor(endedByNetwork) // those that began since: their requests were cut
 			}
 		}
 	}

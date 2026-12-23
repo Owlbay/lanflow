@@ -19,7 +19,13 @@ final class LanflowTunnelPlugin: MyGoPlugin {
     func call(_ method: String, _ args: [String: Any], _ reply: @escaping PluginReply) {
         switch method {
         case "status":
-            load(create: false) { manager, _ in
+            // A failed query is an error, not "invalid": that would say that
+            // there is no VPN.
+            load(create: false) { manager, error in
+                if let error {
+                    reply(.failure(PluginFailure("Config", error.localizedDescription)))
+                    return
+                }
                 reply(.success(["status": Self.name(manager?.connection.status ?? .invalid)]))
             }
         case "start":
@@ -150,7 +156,7 @@ final class LanflowTunnelPlugin: MyGoPlugin {
         case .connected: return "connected"
         case .reasserting: return "reasserting"
         case .disconnecting: return "disconnecting"
-        @unknown default: return "invalid"
+        @unknown default: return "unknown"
         }
     }
 }

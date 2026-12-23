@@ -7,6 +7,7 @@ func init() {
 		return map[string]string{
 			"此版本没有可用的系统 VPN":       "This build has no system VPN",
 			"手机上没有系统代理，请使用 VPN 模式": "Phones have no system proxy; use VPN mode",
+			"隧道运行时无法检测直连出口":        "The direct exit cannot be checked while the tunnel is running",
 
 			// iOS: the packet tunnel extension (internal/platform/tunnel/iosvpn).
 			"系统 VPN 已断开":               "The system VPN disconnected",
