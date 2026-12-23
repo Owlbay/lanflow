@@ -1,11 +1,13 @@
 package fake
 
 import (
+	"slices"
 	"strings"
 	"time"
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
+	"lanflow/internal/iplist"
 	"lanflow/internal/model"
 )
 
@@ -134,6 +136,79 @@ func fakeUnlock(cc string) []model.UnlockResult {
 		out[0] = model.UnlockResult{Service: "ChatGPT", Status: model.UnlockNo, Region: cc, Note: i18n.T("所在地区不支持"), Millis: 300}
 	}
 	return out
+}
+
+// sampleLists are the network lists as they are when turned on.
+var sampleLists = []model.ProbeList{
+	{ID: iplist.Tor, Group: iplist.GroupNetwork, Entries: 1353, Size: 12 << 10},
+	{ID: iplist.AWS, Group: iplist.GroupNetwork, Entries: 17993, Size: 265 << 10},
+	{ID: iplist.Google, Group: iplist.GroupNetwork, Entries: 1169, Size: 13 << 10},
+	{ID: iplist.Oracle, Group: iplist.GroupNetwork, Entries: 1345, Size: 20 << 10},
+	{ID: iplist.Cloudflare, Group: iplist.GroupNetwork, Entries: 22, Size: 1 << 10},
+	{ID: iplist.DROP, Group: iplist.GroupDROP, Entries: 2367, Size: 46 << 10, Copyright: "(c) 2026 The Spamhaus Project SLU"},
+	{ID: iplist.Apple, Group: iplist.GroupRelay, Entries: 285229, Size: 5734 << 10},
+}
+
+// ProbeLists returns the sample lists; those that are on were updated five
+// hours ago, or by UpdateProbeLists.
+func (f *Fake) ProbeLists() []model.ProbeList {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	on := app.ProbeListIDs(f.set.Probe)
+	out := slices.Clone(sampleLists)
+	for i, l := range out {
+		if !slices.Contains(on, l.ID) {
+			out[i] = model.ProbeList{ID: l.ID, Group: l.Group}
+			continue
+		}
+		at, asked := f.listsAt[l.ID]
+		out[i].Enabled, out[i].Updating = true, asked && at.IsZero()
+		if at.IsZero() {
+			at = time.Now().Add(-5 * time.Hour)
+		}
+		out[i].UpdatedAt = at
+		if l.ID != iplist.Cloudflare && l.ID != iplist.Apple { // these do not say
+			out[i].PublishedAt = at.Add(-2 * time.Hour)
+		}
+	}
+	return out
+}
+
+// UpdateProbeLists makes the lists that are on up to date after the usual
+// delay.
+func (f *Fake) UpdateProbeLists(ids []string) error {
+	f.mu.Lock()
+	on := app.ProbeListIDs(f.set.Probe)
+	if len(ids) > 0 {
+		on = slices.DeleteFunc(on, func(id string) bool { return !slices.Contains(ids, id) })
+	}
+	if len(on) == 0 {
+		f.mu.Unlock()
+		return i18n.Error("没有已启用的名单可以更新。")
+	}
+	if f.listsAt == nil {
+		f.listsAt = map[string]time.Time{}
+	}
+	for _, id := range on {
+		f.listsAt[id] = time.Time{}
+	}
+	f.mu.Unlock()
+	f.emit(app.TopicProbe)
+	run := func() {
+		f.wait()
+		f.mu.Lock()
+		for _, id := range on {
+			f.listsAt[id] = time.Now()
+		}
+		f.mu.Unlock()
+		f.emit(app.TopicProbe)
+	}
+	if f.Delay == 0 {
+		run()
+	} else {
+		go run()
+	}
+	return nil
 }
 
 // ProbeUnlock fills the sample verdicts for target.

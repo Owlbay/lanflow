@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -25,6 +26,21 @@ import (
 	"lanflow/internal/platform/tailscale"
 	"lanflow/internal/profile"
 )
+
+// The harness's clients (newHarness) are plain ones: what a test does not
+// expect to be asked for, such as a network list, must not reach the network.
+func init() {
+	tr := http.DefaultTransport.(*http.Transport)
+	dial := tr.DialContext
+	tr.Proxy = nil
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, _ := net.SplitHostPort(addr)
+		if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			return nil, fmt.Errorf("a test dials %s", addr)
+		}
+		return dial(ctx, network, addr)
+	}
+}
 
 // ---- controller ----
 

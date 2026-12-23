@@ -67,6 +67,7 @@ type probeState struct {
 	// first. Unlike the reports they stay while an exit is checked again. The
 	// direct one goes when the network changes (forgetDirect).
 	addrs map[string][]string
+	lists listState // probe_lists.go
 }
 
 // probeRun is one run. Its identity is its number: a run missing from
@@ -167,9 +168,14 @@ func (s *Service) checkTarget(target string) error {
 
 // ProbeAll runs the three groups of the 检测 page in the background: the
 // leak check (when the core runs and none is going), the 出口 IP of target
-// and the services through it. One at a time.
+// and the services through it. One at a time. Network lists that are due
+// are refreshed meanwhile.
 func (s *Service) ProbeAll(target, leakDomain string) error {
-	return s.startProbe(&probeRun{target: target, main: true, leak: true, ip: true, unlock: true, online: true}, leakDomain)
+	err := s.startProbe(&probeRun{target: target, main: true, leak: true, ip: true, unlock: true, online: true}, leakDomain)
+	if err == nil {
+		s.refreshLists()
+	}
+	return err
 }
 
 // ProbeIP measures target's exit in the background: Cloudflare and the
@@ -457,6 +463,8 @@ func (s *Service) readLocal(r *probeRun) {
 	if at := fileTime(filepath.Join(s.workDir, "ASN.mmdb")); at.After(asnAt) {
 		asnAt = at
 	}
+	r.work.Lock() // relist must not miss last
+	defer r.work.Unlock()
 	last, lastAt := s.lastKnownExit(r.target)
 	s.updateIP(r, func(rep *model.IPReport) {
 		rep.GeoAt, rep.ASNAt = geoAt, asnAt

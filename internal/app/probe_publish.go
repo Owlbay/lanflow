@@ -80,7 +80,11 @@ func (s *Service) addFact(r *probeRun, f model.SourceFact) {
 // the facts; call with r.work held.
 func (s *Service) conclude(r *probeRun) {
 	addrs := ipquality.Merge(r.facts, r.evidence)
-	valid, planned := ipquality.Completeness(ipquality.Plan{Registry: r.online && r.set.Registry}, r.facts, addrs)
+	plan := ipquality.Plan{Registry: r.online && r.set.Registry}
+	if len(addrs) > 0 {
+		plan.Lists = s.plannedLists(addrs[0].IP)
+	}
+	valid, planned := ipquality.Completeness(plan, r.facts, addrs)
 	s.updateIP(r, func(rep *model.IPReport) {
 		rep.Sources = slices.Clone(r.facts)
 		rep.Addresses = addrs
@@ -109,11 +113,14 @@ func (r *probeRun) addresses() []string {
 	return ipquality.Addresses(r.facts)
 }
 
-// localEvidence is what the local databases say about ip. It must not come
-// from an exit info, whose places are filled in from the trace.
+// localEvidence is what the local databases and the network lists say about
+// ip. It must not come from an exit info, whose places are filled in from the
+// trace.
 func (s *Service) localEvidence(ip string) ipquality.Evidence {
 	info := s.d.loc.Lookup(ip)
-	return ipquality.Evidence{Info: info, ASNKind: locate.Kind(info.ASN, info.ISP)}
+	ev := ipquality.Evidence{Info: info, ASNKind: locate.Kind(info.ASN, info.ISP)}
+	ev.Lists, ev.ListsChecked = s.matchLists(ip, info.ASN)
+	return ev
 }
 
 // finishIP closes the 出口 IP report and reports whether it has an address.

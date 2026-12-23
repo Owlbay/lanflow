@@ -21,6 +21,7 @@ import (
 	"lanflow/internal/controller"
 	"lanflow/internal/core"
 	"lanflow/internal/i18n"
+	"lanflow/internal/iplist"
 	"lanflow/internal/ipquality"
 	"lanflow/internal/ipregistry"
 	"lanflow/internal/locate"
@@ -104,6 +105,8 @@ type Service struct {
 	probeExitMu probeGate                // one 检测 probe uses the probe group at a time (probe.go)
 	pauses      *ipquality.Pauses        // sources of the 检测 page that keep failing (probe_sources.go); its own lock
 	registry    *ipregistry.Client       // registration and routing of the 检测 page (probe_depth.go), with its cache
+	lists       *iplist.Store            // published network lists of the 检测 page (probe_lists.go); its own locks
+	listWork    sync.Mutex               // one relist at a time (probe_lists.go); taken before a run's work lock
 	probePublic func(ip netip.Addr) bool // tests let documentation addresses pass for public ones; nil = ipquality.IsPublic
 
 	f2    feat2State                    // Wi-Fi rules and WebDAV backup (feat2state.go); its own lock
@@ -369,6 +372,7 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 		Now:    func() time.Time { return s.d.now() },
 		Public: s.publicAddr,
 	})
+	s.lists = iplist.New(iplist.Options{Dir: filepath.Join(o.CacheDir, ipIntelDir), Now: func() time.Time { return s.d.now() }})
 	s.vault.Store(vault)
 	nw.clock = func() time.Time { return s.d.now() }
 	s.alog, _ = applog.Open(o.LogDir) // a failure keeps the log in memory only

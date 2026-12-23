@@ -117,3 +117,40 @@ func TestProbeAll(t *testing.T) {
 		t.Errorf("sources off: %+v", rep)
 	}
 }
+
+// Only lists that are turned on have contents, can be updated and take part
+// in a result.
+func TestProbeLists(t *testing.T) {
+	f := NewInstant()
+	if err := f.UpdateProbeLists(nil); err == nil {
+		t.Error("updated with every list off")
+	}
+	set := f.Settings()
+	set.Probe.SpamhausDROP = true
+	if err := f.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range f.ProbeLists() {
+		if on := l.ID == "drop"; l.Enabled != on || (l.Entries > 0) != on || (l.Copyright != "") != on || l.UpdatedAt.IsZero() == on {
+			t.Errorf("%+v", l)
+		}
+	}
+	f.ShowProbe(node, ProbeOneAddress)
+	if a := f.Probe().IP[node].Addresses[0]; !slices.Equal(a.ListsChecked, []string{"drop"}) || len(a.Lists) != 0 {
+		t.Errorf("address = %+v", a)
+	}
+
+	f.Delay = time.Second
+	synctest.Test(t, func(t *testing.T) {
+		if err := f.UpdateProbeLists(nil); err != nil {
+			t.Fatal(err)
+		}
+		if l := f.ProbeLists()[5]; l.ID != "drop" || !l.Updating {
+			t.Errorf("during the update: %+v", l)
+		}
+		time.Sleep(2 * time.Second)
+		if l := f.ProbeLists()[5]; l.Updating {
+			t.Errorf("after the update: %+v", l)
+		}
+	})
+}

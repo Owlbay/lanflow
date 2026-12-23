@@ -247,6 +247,17 @@ type API interface {
 	// ProbeUnlock runs the service unlock checks through target in the
 	// background; results arrive one by one in Probe().Unlock[target].
 	ProbeUnlock(target string) error
+	// ProbeLists is a cheap read of the state of the network lists the exits
+	// are compared with, those turned off included (Settings().Probe;
+	// TopicProbe).
+	ProbeLists() []model.ProbeList
+	// UpdateProbeLists downloads the lists named in ids, or all of them when
+	// it is empty, in the background; those turned off are left out, and it
+	// is an error when none remains. Progress shows in ProbeLists(); once a
+	// list has changed, the results in Probe() are compared with it again.
+	// Turning a list on downloads it without this call, and ProbeAll
+	// refreshes the lists that are due.
+	UpdateProbeLists(ids []string) error
 
 	// ---- settings ----
 	// EffectiveDNS returns the DNS configuration in force: Settings().DNS

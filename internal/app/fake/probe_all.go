@@ -253,8 +253,12 @@ func sampleReport(target string, state ProbeSample, set model.ProbeSettings, onl
 		pure.Score = new(8)
 	}
 	rdap, routing, ptr := ok(model.SourceRegistry, "", 402), ok(model.SourceRIPEstat, "", 1730), model.SourceFact{Source: model.SourcePTR, Status: model.SourceOK, Millis: 34, RecentOK: 6, RecentTotal: 6}
-	ev := map[string]ipquality.Evidence{x.IP: {Info: x, ASNKind: locate.Kind(x.ASN, x.ISP), Registry: sampleRegistry(direct, now)}}
-	plan := ipquality.Plan{Registry: set.Registry}
+	lists := app.ProbeListIDs(set) // all cover the address, and it is in none
+	local := ipquality.Evidence{Info: x, ASNKind: locate.Kind(x.ASN, x.ISP), ListsChecked: lists}
+	looked := local
+	looked.Registry = sampleRegistry(direct, now)
+	ev := map[string]ipquality.Evidence{x.IP: looked}
+	plan := ipquality.Plan{Lists: lists, Registry: set.Registry}
 
 	switch state {
 	case ProbeInProgress:
@@ -304,13 +308,13 @@ func sampleReport(target string, state ProbeSample, set model.ProbeSettings, onl
 	}
 	if !online {
 		facts, plan.Registry = facts[:1], false
-		ev[x.IP] = ipquality.Evidence{Info: x, ASNKind: locate.Kind(x.ASN, x.ISP)}
+		ev[x.IP] = local
 	}
 
 	rep := legacyReport(target, online)
 	rep.GeoAt, rep.ASNAt = now.Add(-3*24*time.Hour), now.Add(-9*24*time.Hour)
 	if state == ProbeSourcesFailed {
-		last := ipquality.LocalOnly(x.IP, ipquality.Evidence{Info: x, ASNKind: locate.Kind(x.ASN, x.ISP)})
+		last := ipquality.LocalOnly(x.IP, local)
 		rep = model.IPReport{Target: target, GeoAt: rep.GeoAt, ASNAt: rep.ASNAt, CheckedAt: now, LastKnown: &last, LastKnownAt: now.Add(-3 * time.Hour),
 			Error: i18n.Tf("没有取得出口地址：%s", "Cloudflare: "+i18n.T("超时")+"; ipify: "+i18n.T("连接失败")+"; IPQuery: "+i18n.T("限流")+"; IPPure: "+i18n.T("多次失败，暂停中"))}
 	}

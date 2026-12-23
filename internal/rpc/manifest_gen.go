@@ -110,6 +110,8 @@ var apiMethods = []Method{
 	{Name: "StopProbe", Error: true, Level: LevelUI, Doc: "StopProbe ends the ProbeAll in progress, keeping what it has found; without one it does nothing."},
 	{Name: "ProbeIP", Params: []Param{{Name: "target", Type: "string"}, {Name: "online", Type: "bool"}}, Error: true, Level: LevelRead, Doc: "ProbeIP measures target's exit in the background (Cloudflare trace + bundled databases); with online it also asks IPQuery and IPPure through the same exit, except those turned off in Settings().Probe, and ipify when Cloudflare does not answer. Returns at once; the report lands in Probe().IP[target]."},
 	{Name: "ProbeUnlock", Params: []Param{{Name: "target", Type: "string"}}, Error: true, Level: LevelRead, Doc: "ProbeUnlock runs the service unlock checks through target in the background; results arrive one by one in Probe().Unlock[target]."},
+	{Name: "ProbeLists", Results: []string{"[]model.ProbeList"}, Level: LevelUI, Doc: "ProbeLists is a cheap read of the state of the network lists the exits are compared with, those turned off included (Settings().Probe; TopicProbe)."},
+	{Name: "UpdateProbeLists", Params: []Param{{Name: "ids", Type: "[]string"}}, Error: true, Level: LevelUI, Doc: "UpdateProbeLists downloads the lists named in ids, or all of them when it is empty, in the background; those turned off are left out, and it is an error when none remains. Progress shows in ProbeLists(); once a list has changed, the results in Probe() are compared with it again. Turning a list on downloads it without this call, and ProbeAll refreshes the lists that are due."},
 	{Name: "EffectiveDNS", Results: []string{"model.EffectiveDNS"}, Level: LevelRead, Doc: "EffectiveDNS returns the DNS configuration in force: Settings().DNS when it takes over, else the current subscription's dns section after the overrides (docs/design.md §5.8 跟随订阅). Cheap read (TopicSettings, TopicSubs)."},
 	{Name: "EffectiveSniffer", Results: []string{"model.EffectiveSniffer"}, Level: LevelRead, Doc: "EffectiveSniffer is EffectiveDNS for the sniffer section."},
 	{Name: "GeoDataInfo", Results: []string{"model.GeoDataInfo"}, Level: LevelRead, Doc: "GeoDataInfo reports when the geo database files in the core's work directory last changed, picking up the core's own scheduled updates (docs/design.md:526 外部资源 · 上次更新). Cheap read."},
@@ -209,6 +211,7 @@ var apiMethods = []Method{
 
 var apiParamType = map[string]reflect.Type{
 	"[]model.ProxyChain":      reflect.TypeFor[[]model.ProxyChain](),
+	"[]string":                reflect.TypeFor[[]string](),
 	"bool":                    reflect.TypeFor[bool](),
 	"int":                     reflect.TypeFor[int](),
 	"int64":                   reflect.TypeFor[int64](),
@@ -495,6 +498,11 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{}, api.ProbeIP(args[0].Interface().(string), args[1].Interface().(bool))
 	case "ProbeUnlock":
 		return []any{}, api.ProbeUnlock(args[0].Interface().(string))
+	case "ProbeLists":
+		r0 := api.ProbeLists()
+		return []any{r0}, nil
+	case "UpdateProbeLists":
+		return []any{}, api.UpdateProbeLists(args[0].Interface().([]string))
 	case "EffectiveDNS":
 		r0 := api.EffectiveDNS()
 		return []any{r0}, nil

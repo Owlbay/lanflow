@@ -307,7 +307,7 @@ func (s *Service) SetBackground(background bool) {
 	// window shown and hidden quickly must not pile them up (each holds an
 	// OS thread on Windows).
 	if background && s.trimming.CompareAndSwap(false, true) {
-		// Release rebuildable caches, idle off-heap MMDBs, and unused OS pages
+		// Release rebuildable caches, idle databases and lists, and unused OS pages
 		// when no window is visible so the 24/7 tray service stays tiny.
 		s.goBackground(func() {
 			defer s.trimming.Store(false)
@@ -328,9 +328,7 @@ func (s *Service) SetBackground(background bool) {
 			if s.stats != nil {
 				s.stats.trimCaches()
 			}
-			if r, ok := s.d.loc.(interface{ ReleaseIdle(time.Duration) }); ok {
-				r.ReleaseIdle(0)
-			}
+			s.releaseIdleData(0)
 			trimProcessMemory()
 		})
 	} else if !background {

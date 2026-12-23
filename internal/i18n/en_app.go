@@ -19,11 +19,12 @@ func init() {
 			"自动备份到 WebDAV 失败":            "Automatic backup to WebDAV failed",
 
 			// internal/app/caches.go
-			"图标":        "Icons",
-			"内核版本列表":    "Core release lists",
-			"内核缓存":      "Core cache",
-			"旧日志":       "Rotated logs",
-			"清理缓存失败：%v": "Failed to clean the caches: %v",
+			"网络名单与登记机构目录": "Network lists and registry directory",
+			"图标":          "Icons",
+			"内核版本列表":      "Core release lists",
+			"内核缓存":        "Core cache",
+			"旧日志":         "Rotated logs",
+			"清理缓存失败：%v":   "Failed to clean the caches: %v",
 
 			// internal/app/coexist.go
 			"aTrust 兼容设置未能生效":    "aTrust compatibility could not be applied",
@@ -322,6 +323,9 @@ func init() {
 			"跳转次数过多或目标不被允许":         "Too many redirects, or one that is not allowed",
 			"没有取得登记机构目录":            "The directory of registries was not obtained",
 			"不是公网地址，没有查询":           "Not a public address; nothing was sent",
+
+			// internal/app/probe_lists.go
+			"没有已启用的名单可以更新。": "No list that is turned on to update.",
 
 			// internal/app/proxies.go
 			"内核未启动。请先启动内核。":              "The core is not running. Start it first.",

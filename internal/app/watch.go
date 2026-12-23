@@ -339,12 +339,19 @@ func (s *Service) watchSystem() {
 			s.feat2Tick() // Wi-Fi subscription rules, automatic WebDAV backup (feat2state.go)
 			ticks++
 			if ticks%12 == 0 || onAndroid() {
-				if r, ok := s.d.loc.(interface{ ReleaseIdle(time.Duration) }); ok {
-					r.ReleaseIdle(2 * time.Minute)
-				}
+				s.releaseIdleData(2 * time.Minute)
 			}
 		}
 	}
+}
+
+// releaseIdleData frees the memory of the geo databases and network lists
+// not used for maxIdle; they are read again when needed.
+func (s *Service) releaseIdleData(maxIdle time.Duration) {
+	if r, ok := s.d.loc.(interface{ ReleaseIdle(time.Duration) }); ok {
+		r.ReleaseIdle(maxIdle)
+	}
+	s.lists.ReleaseIdle(maxIdle)
 }
 
 // Resumed tells the service the system woke up (main.go wires the OS event).

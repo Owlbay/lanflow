@@ -69,6 +69,7 @@ type Fake struct {
 	coreDL             model.CoreDownload
 	leak               model.LeakResult      // 泄漏检查 result (RunLeakCheck)
 	probe              model.ProbeState      // 检测 page state (probe.go)
+	listsAt            map[string]time.Time  // when UpdateProbeLists got each list; zero = under way
 	probeGen           int                   // of the ProbeAll in progress; another number ends it
 	statsReset         bool                  // ResetTrafficStats was called: TrafficStats is empty
 	f2                 *feat2                // WebDAV backup and mirror state (feat2.go), allocated on first use

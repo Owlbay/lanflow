@@ -38,7 +38,8 @@ const (
 	dnsURL    = "https://1.1.1.1/dns-query"
 
 	// ipIntelDir, in the cache directory, holds what is downloaded about
-	// networks: here the registries' bootstrap tables.
+	// networks: the registries' bootstrap tables, the lists of
+	// probe_lists.go.
 	ipIntelDir = "ipintel"
 
 	dnsTypeCNAME  = 5

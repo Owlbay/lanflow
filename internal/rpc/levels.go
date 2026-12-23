@@ -123,11 +123,13 @@ var methodLevels = map[string]Level{
 	"RunLeakCheckWith": LevelRead,
 
 	// ---- 检测 page ----
-	"Probe":        LevelRead,
-	"ProbeIP":      LevelRead,
-	"ProbeUnlock":  LevelRead,
-	"ProbeAll":     LevelUI,
-	"StopProbe":    LevelUI,
+	"Probe":            LevelRead,
+	"ProbeIP":          LevelRead,
+	"ProbeUnlock":      LevelRead,
+	"ProbeAll":         LevelUI,
+	"StopProbe":        LevelUI,
+	"ProbeLists":       LevelUI,
+	"UpdateProbeLists": LevelUI,
 
 	// ---- settings ----
 	"EffectiveDNS":     LevelRead,

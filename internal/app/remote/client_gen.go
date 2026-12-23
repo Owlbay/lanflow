@@ -485,6 +485,16 @@ func (cl *Client) ProbeUnlock(target string) (err error) {
 	return
 }
 
+func (cl *Client) ProbeLists() (res0 []model.ProbeList) {
+	_ = cl.call("ProbeLists", nil, &res0)
+	return
+}
+
+func (cl *Client) UpdateProbeLists(ids []string) (err error) {
+	err = cl.call("UpdateProbeLists", []any{ids})
+	return
+}
+
 func (cl *Client) EffectiveDNS() (res0 model.EffectiveDNS) {
 	_ = cl.call("EffectiveDNS", nil, &res0)
 	return
