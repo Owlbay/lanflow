@@ -1,5 +1,5 @@
 # T27 公共层补漏
-指派：opus　　依赖：T09、T11、T13、T14、T15、T19、T22、T23
+指派：opus　　依赖：T09、T11、T13、T14、T15、T16、T17、T19、T22、T23
 
 背景：前面各卡发现、但不在它们范围里的公共层小问题，集中在这里改。
 
@@ -17,15 +17,19 @@
 - 连接页平板横屏 1180 宽时仍显示「规则」列，把主机和进程挤到只剩几个字。主机列放不到 `hostWidth` 时先隐藏规则（`conns/page.go` 的 `visibleColumns`，条件加上 `spare >= hostWidth-130`），`TestColumnsFitNarrowPage` 加这个宽度。
 - 网络页连通性在 360 宽手机、默认字号下：较长的网址被截断，英文两个结果只隔约 5。`netpage/sites.go` 的 `resultW` 在手机上去掉 76 的下限，两个结果之间留 8–12。
 - 手机文字放大 2 倍时，页头分段控件的英文在单词中间断行（「Overvi / ew」）：`env.Segment` 放不下时可以横向滚动或换行到单词边界，不断词。
+- 抓包手机列表行尾的「更多操作」读屏读不到，因为整行是一个带名称的按钮：照 `conns/phone.go` 的 `phoneRow`，把打开详情和 ⋯ 做成并列的两个按钮（`capture/phone.go`）。
+- 日志页连续清空两次时，第一次还没执行完就到的新行会丢：等待撤销期间也显示 `held` 里晚于第二次清空的行，第二次清空时保留它们（`logs/clear.go`）。
+- 聚合编辑器两栏布局时，保存失败的横幅在左栏滚动区里，滚下去就看不到：移到滚动区外（`subs/aggregate_left.go`、`aggregate_right.go`）。`subs/phone.go` 的 `phoneAggregates` 非空分支没人调用了，删掉。
 
 范围：
-- 改：`internal/view/netpage/sites.go`、`phone.go`；`internal/view/env/tun.go`、`internal/view/host.go`、`internal/view/settings/proxy_tun.go`、`internal/view/settings/page.go`、`internal/view/overview/tiles.go`、`internal/view/overview/page.go`（只改 TUN 进行中状态）；`internal/view/conns/page.go`；`internal/view/env/controls*.go`、`dialog.go`、`sheet.go`、`menu.go`、`phone.go`；`internal/view/subs/page.go`、`phone.go`；`internal/view/proxies/page.go`、`phone.go`、`group.go`、`locate.go`；`internal/view/palette.go`、`shell_sidebar.go`、`shell_phone.go`；`internal/view/logs/clear.go`；以上对应的测试，以及为缩短 `-race` 时间要动的 `internal/view/*_test.go`
+- 改：`internal/view/capture/phone.go`；`internal/view/subs/aggregate_left.go`、`aggregate_right.go`；`internal/view/netpage/sites.go`、`phone.go`；`internal/view/env/tun.go`、`internal/view/host.go`、`internal/view/settings/proxy_tun.go`、`internal/view/settings/page.go`、`internal/view/overview/tiles.go`、`internal/view/overview/page.go`（只改 TUN 进行中状态）；`internal/view/conns/page.go`；`internal/view/env/controls*.go`、`dialog.go`、`sheet.go`、`menu.go`、`phone.go`；`internal/view/subs/page.go`、`phone.go`；`internal/view/proxies/page.go`、`phone.go`、`group.go`、`locate.go`；`internal/view/palette.go`、`shell_sidebar.go`、`shell_phone.go`；`internal/view/logs/clear.go`；以上对应的测试，以及为缩短 `-race` 时间要动的 `internal/view/*_test.go`
 - 不许碰：`internal/app`；其余页面
 
 完成标准（另见 [spec.md](../spec.md) §12）：
 - [ ] 新测试 `TestButtonMenu`：点开、再点关、Esc 关后立刻回车能再打开；读屏角色和提示正确
 - [ ] 新测试：滚动区里贴右边的开关，焦点环完整
 - [ ] 新测试：从 ⌘K 清空日志后可以撤销
+- [ ] 新测试：抓包手机列表能读到「更多操作」；连续清空两次日志不丢新行；聚合两栏布局滚到底部时保存失败，原因可见
 - [ ] 新测试：TUN 切换没结束时，设置页和概览页都显示进行中，再点、用快捷键都不会启动第二次
 - [ ] `grep -rnE 'importAnchor|addMenuAnchor' internal/view` 没有结果
 - [ ] `go test -race ./internal/view -count=1` 的用时写进报告，不超过 12 分钟；减少的组合逐条列出，说明为什么没有少查内容
