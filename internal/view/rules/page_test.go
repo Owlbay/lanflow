@@ -178,7 +178,10 @@ func TestSortAndDisable(t *testing.T) {
 	rules := f.Rules()
 	pos := p.subRows(p.loadRules())
 	first := rules[pos[0]]
-	choose(t, tt, "更多 "+first.Payload, "停用")
+	// The hit counts are random: MATCH, which has no payload, may be first.
+	// Its button is then named as the page names the row, by the type.
+	more := "更多 " + p.subRow(first).name()
+	choose(t, tt, more, "停用")
 	disabled := 0
 	for _, r := range f.Rules() {
 		if r.Disabled {
@@ -188,7 +191,7 @@ func TestSortAndDisable(t *testing.T) {
 	if disabled != 1 || !f.Rules()[first.Index].Disabled || !tt.HasText("已临时停用") || !tt.HasText("停用的规则在重新加载配置后恢复；要长期停用，请用自定义规则或覆写。") {
 		t.Fatalf("disable: %d disabled, texts %q", disabled, tt.Texts())
 	}
-	choose(t, tt, "更多 "+first.Payload, "恢复")
+	choose(t, tt, more, "恢复")
 	for _, r := range f.Rules() {
 		if r.Disabled {
 			t.Fatal("rule still disabled after 恢复")
