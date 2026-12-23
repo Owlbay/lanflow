@@ -641,7 +641,7 @@ func (s *Service) applyPlanSettings(p *applyPlan) (warn, err error) {
 	}
 	reloaded := false
 	if settingsChanged {
-		if err := s.saveSettingsFrom(p.next.set, true); err != nil {
+		if err := s.saveLoadedSettings(p.next.set); err != nil {
 			var w *settingsWarning
 			if !errors.As(err, &w) {
 				// refused or reverted (SaveSettings restores the previous
@@ -677,11 +677,10 @@ func (s *Service) applyPlanSettings(p *applyPlan) (warn, err error) {
 // made the load fail is the one reported.
 func (s *Service) undoPlanSettings(p *applyPlan) {
 	cur := s.Settings()
-	back := syncfile.KeepLocal(copySettings(p.cur.set), cur) // machine-local items as they are now
-	if reflect.DeepEqual(copySettings(cur), back) {
+	if reflect.DeepEqual(copySettings(cur), syncfile.KeepLocal(copySettings(p.cur.set), cur)) {
 		return // SaveSettings refused the change, or already reverted it
 	}
-	if err := s.saveSettingsFrom(back, true); err != nil {
+	if err := s.saveLoadedSettings(copySettings(p.cur.set)); err != nil {
 		s.alog.Warnf("config load: restore the previous settings: %v", err)
 	}
 }

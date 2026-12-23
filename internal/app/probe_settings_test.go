@@ -1,10 +1,12 @@
 package app
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"lanflow/internal/model"
 	"lanflow/internal/syncfile"
@@ -214,5 +216,104 @@ func TestProbeSettingsLocalOnly(t *testing.T) {
 		if got := h.s.Settings(); got.LogLevel != "warning" || got.Probe != (model.ProbeSettings{History: true}) {
 			t.Fatalf("after loading the file: log level %q, probe %+v", got.LogLevel, got.Probe)
 		}
+	})
+}
+
+// hookedCore calls during, once, while the core checks a config.
+type hookedCore struct {
+	coreTools
+	during func()
+}
+
+func (c *hookedCore) Validate(ctx context.Context, bin, dir, config string) error {
+	if fn := c.during; fn != nil {
+		c.during = nil
+		fn()
+	}
+	return c.coreTools.Validate(ctx, bin, dir, config)
+}
+
+// TestProbeSettingsChangedWhileLoading: what the user turns off while a file
+// is being loaded stays off. The file's settings are written with this
+// machine's own items as they are then, not as they were when loading began.
+func TestProbeSettingsChangedWhileLoading(t *testing.T) {
+	before := model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, History: true}
+	want := model.ProbeSettings{Registry: true}
+	check := func(t *testing.T, h *harness, level string) {
+		t.Helper()
+		if got := h.s.Settings(); got.Probe != want || got.Feedback.AutoReport || got.LogLevel != level {
+			t.Errorf("probe %+v, auto report %v, log level %q; want %+v, false, %q", got.Probe, got.Feedback.AutoReport, got.LogLevel, want, level)
+		}
+	}
+	setUp := func(t *testing.T, h *harness) {
+		t.Helper()
+		set := h.s.Settings()
+		set.Probe, set.Feedback.AutoReport = before, true
+		if err := h.s.SaveSettings(set); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turnOff := func(set *model.Settings) { set.Probe, set.Feedback.AutoReport = want, false }
+
+	t.Run("a configuration file", func(t *testing.T) {
+		h, _, dir := syncHarness(t)
+		setUp(t, h)
+		doc := buildDoc(h.s.snapshotLocal(), linksPlain)
+		doc.Settings.LogLevel = "warning"
+		path := filepath.Join(dir, "edited.yaml")
+		if err := os.WriteFile(path, syncfile.Encode(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		hooked := false
+		h.s.d.core = &hookedCore{coreTools: h.s.d.core, during: func() {
+			hooked = true
+			base := h.s.Settings()
+			next := h.s.Settings()
+			turnOff(&next)
+			if err := h.s.UpdateSettings(base, next); err != nil {
+				t.Error(err)
+			}
+		}}
+		if res, err := h.s.ApplyConfigFile(path, false); err != nil || !res.Applied || !hooked {
+			t.Fatalf("applied %v, checked %v: %v", res.Applied, hooked, err)
+		}
+		check(t, h, "warning")
+	})
+
+	// whileWaiting runs fn, which stops at opMu, and changes the settings
+	// before it gets on.
+	whileWaiting := func(t *testing.T, h *harness, fn func()) {
+		t.Helper()
+		h.s.opMu.Lock()
+		done := make(chan struct{})
+		go func() { defer close(done); fn() }()
+		time.Sleep(100 * time.Millisecond)
+		err := h.s.updateSettings(turnOff)
+		h.s.opMu.Unlock()
+		<-done
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("an import", func(t *testing.T) {
+		h, _, _ := syncHarness(t)
+		setUp(t, h)
+		whileWaiting(t, h, func() {
+			if _, err := h.s.importSettingsBytes("x.json", []byte(`{"app":"lanflow","format":1,"settings":{"LogLevel":"warning"}}`)); err != nil {
+				t.Error(err)
+			}
+		})
+		check(t, h, "warning")
+	})
+	t.Run("going back after a failed load", func(t *testing.T) {
+		h, _, _ := syncHarness(t)
+		setUp(t, h)
+		p := &applyPlan{cur: h.s.snapshotLocal()}
+		level := p.cur.set.LogLevel
+		if err := h.s.updateSettings(func(set *model.Settings) { set.LogLevel = "debug" }); err != nil {
+			t.Fatal(err)
+		}
+		whileWaiting(t, h, func() { h.s.undoPlanSettings(p) })
+		check(t, h, level)
 	})
 }

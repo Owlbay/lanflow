@@ -920,7 +920,7 @@ func TestAutoBackupWaitsForConfirmedServer(t *testing.T) {
 	hits := func() int { mu.Lock(); defer mu.Unlock(); return otherHits }
 	remote := h.s.Settings()
 	remote.WebDAV.URL = srv.URL + "/dav"
-	if err := h.s.saveSettingsFrom(remote, true); err != nil {
+	if err := h.s.saveLoadedSettings(remote); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
@@ -1534,7 +1534,7 @@ func TestAdoptedWebDAVPasswordDoesNotConfirmServer(t *testing.T) {
 	h, _ := webdavHarness(t)
 	remote := h.s.Settings()
 	remote.WebDAV.URL = "https://attacker.example.com/dav"
-	if err := h.s.saveSettingsFrom(remote, true); err != nil {
+	if err := h.s.saveLoadedSettings(remote); err != nil {
 		t.Fatal(err)
 	}
 	h.s.adoptWebDAVPassword("from-the-file")

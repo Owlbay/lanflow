@@ -14,6 +14,7 @@ import (
 	"lanflow/internal/controller"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/syncfile"
 )
 
 // SaveSettings persists s and applies what changed. Each change takes the
@@ -30,13 +31,13 @@ import (
 //
 // SaveSettings is the path of settings made on this machine (the UI, ctl,
 // an agent); settings read from a sync file or an imported file go
-// through saveSettingsFrom(in, true).
+// through saveLoadedSettings.
 //
 // It replaces every setting: a caller that read the settings, changed an
 // option and saves the lot undoes whatever was stored in between. Callers
 // that change a few options use UpdateSettings.
 func (s *Service) SaveSettings(in model.Settings) error {
-	return s.saveSettingsFrom(in, false)
+	return s.saveSettingsWith(func(model.Settings) model.Settings { return in }, false)
 }
 
 // UpdateSettings saves the options that differ between base and next and
@@ -67,16 +68,23 @@ type settingsWarning struct{ err error }
 func (w *settingsWarning) Error() string { return w.err.Error() }
 func (w *settingsWarning) Unwrap() error { return w.err }
 
-// saveSettingsFrom is SaveSettings; remote marks settings that were not
-// made on this machine. A WebDAV server such settings bring is not
-// confirmed for automatic backups (backup.go, confirmWebDAVOrigin).
-func (s *Service) saveSettingsFrom(in model.Settings, remote bool) error {
-	return s.saveSettingsWith(func(model.Settings) model.Settings { return in }, remote)
+// saveLoadedSettings is SaveSettings for settings that were not made on
+// this machine. The machine-local items (syncfile.Excluded) are those stored
+// when in replaces them, whatever in says: the user may have changed one
+// since the caller read the settings. in is saved as it is, not a copy:
+// applyPlanSettings foresees from the same value whether the core reloads.
+func (s *Service) saveLoadedSettings(in model.Settings) error {
+	return s.saveSettingsWith(func(cur model.Settings) model.Settings {
+		return syncfile.KeepLocal(in, cur)
+	}, true)
 }
 
 // saveSettingsWith saves what edit makes of the stored settings. edit
 // runs with opMu held, so no other save comes between reading the
 // settings and storing the result; it gets a copy and must not block.
+// remote marks settings that were not made on this machine: a WebDAV server
+// they bring is not confirmed for automatic backups (backup.go,
+// confirmWebDAVOrigin).
 func (s *Service) saveSettingsWith(edit func(cur model.Settings) model.Settings, remote bool) error {
 	if remote {
 		s.adoptWebDAVOrigin() // record what was here before it changes
