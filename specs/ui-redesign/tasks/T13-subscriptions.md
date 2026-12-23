@@ -10,6 +10,8 @@
 - `subs/page.go`「需要重新输入链接」的提示在移动端写「本机的安全存储」，不写「凭据管理器」。
 - 手机外壳已经画大标题（T07）：删掉本页的 `env.LargeTitle` 调用和 `PhoneLargeTitle` 方法。有主按钮的页实现 `env.PhonePrimary`，外壳把它画在胶囊右边。
 - 手机列表加 `.TrackScroll(e.PhoneScroll(<页面>))`，最后一行之后留 `env.BarRoom(c)`，内容才不会被底栏挡住。
+- 744 宽的平板快照里标了 `wide` 而跳过的场景（按钮放不下），做完后去掉标记，让它们也出图。
+- 给 T09 的欢迎页导出首次导入要用的函数（导入一条链接或一个文件，返回订阅名和失败原因；导入后的启动沿用 `startFirst` 现有逻辑，结果能让调用方知道是否已启动、没启动的原因）。只整理现有逻辑，不改变导入后的行为。
 
 范围：
 - 改：`internal/view/subs/page.go`、`dialogs.go`、`phone.go` 及测试（不含 `aggregate*`；`keyboard_test.go` 归本卡，T14 可改其中聚合的三项）；`internal/view/importlink.go`；`internal/view/snapshot_subs_test.go`、`internal/view/phone_subs_test.go`、`internal/view/phone_snapshot_subs_test.go`；`internal/i18n/en_view_subs.go`、`en_view_phone_subs.go`

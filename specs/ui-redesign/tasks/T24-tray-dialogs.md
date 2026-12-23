@@ -5,6 +5,7 @@
 
 要做到：
 - `internal/view/background.go` 的退出确认改成「内核也会停止。」，和窗口里的一致，并删掉 `internal/i18n/en_view_shell.go` 里的旧条目（这个文件加进范围）；`tray_panel_controls.go` 的「系统代理已关闭」提示删掉。托盘面板是另一个窗口，要自己接上自绘菜单。
+- 连接状态统一用 `env.ConnStateOf(st, mobile)`（`.Label()` 是文字，`.Kind()` 给 `env.ToneOf`）、`env.ConnReason(st)`、`env.CanCancelStart(st, api.CoreDownload())`（T06），不另写判断。
 
 不能丢的功能：速度；agent 授权；三个开关块；解密行；模式；节点浏览、搜索、固定；订阅菜单；页脚；更新说明弹窗的各阶段。
 

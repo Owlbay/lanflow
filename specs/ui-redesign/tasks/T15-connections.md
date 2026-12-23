@@ -9,6 +9,7 @@
 - 路由颜色用 `env.RouteColorsFor`，和概览、统计一致。
 - 页头换成 `env.HeaderTools`，不再用 `env.SearchFit`（T15、T16 都换完后由 T25 删掉它）。加测试：英文界面最小窗口下，搜索框不窄于 160 或已收成图标。
 - 手机列表加 `.TrackScroll(e.PhoneScroll(<页面>))`，最后一行之后留 `env.BarRoom(c)`，内容才不会被底栏挡住。再点「连接」标签要滚到顶：把 `env.Title(env.Conns)` 加进 `internal/view/phone_test.go` 的 `TestPhoneTabReselect`（这个文件只许改这一处）。
+- `conns/page.go` 自己写的 `sidebarWidth = 200` 改用 `env.NavWidth(c)`，否则最小窗口下表格宽出 12。
 
 范围：
 - 改：`internal/view/conns/*.go`；`internal/view/colwidth/colwidth.go`；新建 `internal/view/conns/design_test.go`；`internal/view/snapshot_conns_test.go`、`internal/view/phone_conns_test.go`、`internal/view/phone_snapshot_conns_test.go`；`internal/i18n/en_view_conns.go`、`en_view_phone_conns.go`
