@@ -785,12 +785,14 @@ func aggPanel(c *ui.Context, key string, grow float32, header, body, footer func
 	t := c.Theme()
 	ui.Column(c.Key(key)).Grow(grow).Basis(0).Shrink(1).MinWidth(0).Radius(12).Background(t.Surface).
 		Border(1, t.Border.Alpha(0.65)).Clip().Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(12, 16).MinHeight(52).Shrink(0).Children(header)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(12).MinHeight(52).Shrink(0).Children(header)
 		ui.Scroll(c.Key(key + "-scroll")).Grow(1).Shrink(1).Basis(0).Children(func() {
-			ui.Column(c).Gap(10).Padding(0, 12, 12, 12).Children(body)
+			ui.Column(c).Gap(8).Padding(0, 12, 12, 12).Children(body)
 		})
 		if footer != nil {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Padding(10, 12).Shrink(0).
+			// The same height whatever its buttons are: a primary one, with
+			// no border, is lower, and the two panels' lines would not meet.
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Padding(10, 12).MinHeight(52).Shrink(0).
 				BorderWidth(1, 0, 0, 0).BorderColor(t.Border.Alpha(0.5)).Children(footer)
 		}
 	})

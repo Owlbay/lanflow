@@ -101,12 +101,12 @@ func (p *Page) aggDialogs(c *ui.Context, subs []model.Subscription) {
 }
 
 // dialogButtons draws a dialog's right-aligned buttons.
-func dialogButtons(c *ui.Context, cancel string, ok string, onCancel, onOK func()) {
+func (p *Page) dialogButtons(c *ui.Context, cancel string, ok string, onCancel, onOK func()) {
 	ui.Row(c).Gap(8).Justify(ui.End).Margin(6, 0, 0, 0).Children(func() {
-		if cancel != "" && ui.Button(c, cancel).Clicked() {
+		if cancel != "" && env.DialogButton(ui.Button(c, cancel), p.e.Phone).Clicked() {
 			onCancel()
 		}
-		if ok != "" && ui.PrimaryButton(c, ok).Clicked() {
+		if ok != "" && env.DialogButton(ui.PrimaryButton(c, ok), p.e.Phone).Clicked() {
 			onOK()
 		}
 	})
@@ -170,7 +170,7 @@ func (p *Page) aggSourceDialog(c *ui.Context, subs []model.Subscription) {
 	}, func() {
 		ui.Checkbox(c.Key("enabled"), &f.enabled, i18n.T("启用这个来源"))
 		ui.Spacer(c)
-		if ui.PrimaryButton(c, i18n.T("完成")).Clicked() {
+		if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Phone).Clicked() {
 			g.srcOpen = false
 		}
 	})
@@ -193,7 +193,7 @@ func (p *Page) aggAutoDialog(c *ui.Context) {
 				g.autoExc = profile.DefaultAggregateExclude
 			}
 			ui.Text(c, i18n.T("默认排除剩余流量、到期时间等信息条目。")).FontSize(12).TextColor(t.TextMuted)
-			dialogButtons(c, i18n.T("取消"), i18n.T("保存"), func() { g.auto = false }, func() {
+			p.dialogButtons(c, i18n.T("取消"), i18n.T("保存"), func() { g.auto = false }, func() {
 				probe := d.spec.Clone()
 				probe.Version = model.AggregateSpecVersion
 				probe.Include, probe.Exclude = strings.TrimSpace(g.autoInc), strings.TrimSpace(g.autoExc)
@@ -261,7 +261,7 @@ func (p *Page) aggBatchDialog(c *ui.Context) {
 					}
 				})
 			}
-			dialogButtons(c, i18n.T("取消"), i18n.T("完成"), func() { g.batch = false }, func() {
+			p.dialogButtons(c, i18n.T("取消"), i18n.T("完成"), func() { g.batch = false }, func() {
 				var out []model.RenameRule
 				for i, r := range g.renames {
 					if strings.TrimSpace(r.Pattern) == "" && r.Replace == "" {
@@ -346,7 +346,7 @@ func (p *Page) aggGroupDialog(c *ui.Context) {
 			if g.gErr != "" {
 				ui.Text(c, g.gErr).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
 			}
-			dialogButtons(c, i18n.T("取消"), i18n.T("保存"), func() { g.group = false }, func() { g.gErr = p.saveGroup() })
+			p.dialogButtons(c, i18n.T("取消"), i18n.T("保存"), func() { g.group = false }, func() { g.gErr = p.saveGroup() })
 		})
 	})
 }
@@ -460,7 +460,7 @@ func (p *Page) aggLibDialog(c *ui.Context) {
 					}
 				})
 			})
-			dialogButtons(c, "", i18n.T("完成"), nil, func() { g.lib = false })
+			p.dialogButtons(c, "", i18n.T("完成"), nil, func() { g.lib = false })
 		})
 	})
 }
@@ -478,7 +478,7 @@ func (p *Page) aggBulkDialog(c *ui.Context) {
 			if g.bulkMsg != "" {
 				ui.Text(c, g.bulkMsg).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
 			}
-			dialogButtons(c, i18n.T("取消"), i18n.T("导入"), func() { g.bulk = false }, func() {
+			p.dialogButtons(c, i18n.T("取消"), i18n.T("导入"), func() { g.bulk = false }, func() {
 				added := 0
 				var bad []string
 				for i, line := range strings.Split(g.bulkText, "\n") {
@@ -537,7 +537,7 @@ func (p *Page) aggSaveTplDialog(c *ui.Context) {
 			if g.tplErr != "" {
 				ui.Text(c, g.tplErr).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
 			}
-			dialogButtons(c, i18n.T("取消"), i18n.T("保存"), func() { g.saveTpl = false }, func() {
+			p.dialogButtons(c, i18n.T("取消"), i18n.T("保存"), func() { g.saveTpl = false }, func() {
 				if g.tplSaving {
 					return
 				}
@@ -618,7 +618,7 @@ func (p *Page) aggMyTplDialog(c *ui.Context) {
 					})
 				})
 			}
-			dialogButtons(c, "", i18n.T("关闭"), nil, func() { g.myTpl = false })
+			p.dialogButtons(c, "", i18n.T("关闭"), nil, func() { g.myTpl = false })
 		})
 	})
 }

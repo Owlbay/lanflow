@@ -298,7 +298,7 @@ func (p *Page) cell(c *ui.Context, s model.Subscription, col string, switching s
 	k := p.e.Kit
 	switch col {
 	case "name":
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 0).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 0).MinHeight(32).Children(func() {
 			if s.Current {
 				k.Dot(c, "accent")
 			} else {
@@ -342,7 +342,7 @@ func (p *Page) cell(c *ui.Context, s model.Subscription, col string, switching s
 		case s.Expire.Before(time.Now()):
 			ui.Text(c, i18n.T("已过期")).FontSize(12).TextColor(t.Danger)
 		case time.Until(s.Expire) < 7*24*time.Hour:
-			ui.Text(c, env.FmtDate(s.Expire)).FontSize(12).TextColor(t.Warning).FontFeatures("tnum")
+			ui.Text(c, env.FmtDate(s.Expire)).FontSize(12).TextColor(env.StatusText(t, t.Warning)).FontFeatures("tnum")
 		default:
 			ui.Text(c, env.FmtDate(s.Expire)).FontSize(12).FontFeatures("tnum")
 		}
@@ -362,7 +362,7 @@ func (p *Page) cell(c *ui.Context, s model.Subscription, col string, switching s
 				if !p.e.Mac {
 					tip = i18n.T("这个订阅来自配置同步，本机凭据管理器里没有它的链接。请在「编辑」中重新输入订阅链接。")
 				}
-				ui.Text(c, i18n.T("需要重新输入链接")).FontSize(12).TextColor(t.Warning).
+				ui.Text(c, i18n.T("需要重新输入链接")).FontSize(12).TextColor(env.StatusText(t, t.Warning)).
 					Tooltip(tip)
 			default:
 				ui.Text(c, env.FmtAgo(s.UpdatedAt)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")

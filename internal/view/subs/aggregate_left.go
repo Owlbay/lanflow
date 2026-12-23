@@ -135,7 +135,7 @@ func (p *Page) aggSourceCards(c *ui.Context, subs []model.Subscription) {
 	remove, swap := -1, -1
 	for i := range d.sources {
 		f := &d.sources[i]
-		ui.Column(c.Key(fmt.Sprintf("src-%d", f.uid))).Gap(6).Padding(8, 10).Radius(10).Background(t.Background).
+		ui.Column(c.Key(fmt.Sprintf("src-%d", f.uid))).Gap(6).Padding(10, 12).Radius(10).Background(t.Background).
 			Border(1, t.Border.Alpha(0.6)).Opacity(map[bool]float32{true: 1, false: 0.6}[f.enabled]).Children(func() {
 			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
 				for ki, icon := range aggKindIcons {
@@ -150,11 +150,19 @@ func (p *Page) aggSourceCards(c *ui.Context, subs []model.Subscription) {
 						f.kind = ki
 					}
 				}
-				title := aggKindLabel(f.kind) + " #" + strconv.Itoa(i+1)
+				// The number is a text of its own, so that a narrow card cuts
+				// the kind short and never what tells the cards apart.
+				title, num := aggKindLabel(f.kind), "#"+strconv.Itoa(i+1)
 				if strings.TrimSpace(f.name) != "" {
-					title = f.name
+					title, num = f.name, ""
 				}
-				ui.Text(c, title).FontSize(13).FontWeight(500).SingleLine().Shrink(1).MinWidth(56).Margin(0, 0, 0, 4)
+				tx := ui.Text(c, title).FontSize(13).FontWeight(500).SingleLine().Shrink(1).Tooltip(title)
+				if num == "" {
+					tx.MinWidth(56).Margin(0, 4, 0, 4)
+				} else {
+					tx.MinWidth(40).Margin(0, 0, 0, 4)
+					ui.Text(c, num).FontSize(13).FontWeight(500).SingleLine().Shrink(0).Margin(0, 4, 0, 2)
+				}
 				if r := d.sourceReport(f.id); r != nil {
 					if r.Error != "" {
 						ui.Text(c, "✕ "+i18n.T("失败")).FontSize(11).Padding(1, 6).Radius(999).Background(t.Danger.Alpha(0.14)).
@@ -305,7 +313,7 @@ func (p *Page) aggTemplatePicker(c *ui.Context) {
 	card := func(key string, selected bool, title, desc string, right func(), onClick func()) {
 		b := ui.Button(c.Key(key), "").Label(title).FillWidth().Padding(10, 12).Radius(10).Justify(ui.Start).Selected(selected)
 		if selected {
-			b.Background(t.Accent.Alpha(0.12)).Border(1.5, t.Accent)
+			b.Background(t.Accent.Alpha(0.12)).Border(1, t.Accent)
 		} else {
 			b.Background(t.Background).Border(1, t.Border.Alpha(0.6))
 		}
@@ -411,7 +419,7 @@ func (p *Page) aggNodes(c *ui.Context) {
 			ui.Row(c.Key("node-"+n.Name)).Gap(8).AlignItems(ui.Center).Padding(4, 8).Radius(8).Background(t.Background).
 				Opacity(map[bool]float32{true: 0.45, false: 1}[n.Hidden]).Children(func() {
 				ui.Text(c, strings.ToUpper(n.Type)).FontSize(10).FontWeight(600).Padding(1, 6).Radius(4).
-					Background(t.Danger.Alpha(0.14)).TextColor(t.Danger).SingleLine().Shrink(0)
+					Background(t.TextMuted.Alpha(0.14)).TextColor(t.TextMuted.Mix(t.Text, 0.35)).SingleLine().Shrink(0)
 				ui.Text(c, n.Name).FontSize(13).SingleLine().Shrink(1).Grow(1).MinWidth(0).Selectable().Tooltip(n.Name)
 				if n.Relay != "" {
 					k.Tag(c, "⇢ "+n.Relay, "accent")

@@ -38,10 +38,8 @@ func (p *Page) aggRight(c *ui.Context, subs []model.Subscription) {
 			if d.previewErr != "" {
 				k.Banner(c, "error", d.previewErr, nil)
 			}
-			ui.Column(c).Gap(10).AlignItems(ui.Center).Padding(64, 16).TextColor(t.TextMuted).Children(func() {
-				k.Icon(c, "graph", 40)
-				ui.Text(c, i18n.T("添加节点后显示可视化关系图")).FontSize(13).TextAlign(ui.Center)
-				ui.Text(c, i18n.T("在左侧填好来源，点「生成配置」下载来源并生成，不会保存。")).FontSize(12).TextAlign(ui.Center).MaxWidth(320)
+			ui.Column(c).Padding(48, 0).Children(func() {
+				k.Empty(c, "graph", i18n.T("添加节点后显示可视化关系图"), i18n.T("在左侧填好来源，点「生成配置」查看结果。\n预览不会保存。"), nil)
 			})
 			return
 		}
@@ -126,21 +124,21 @@ func (p *Page) aggGraph(c *ui.Context) {
 		}
 	}
 	ui.Row(c).Gap(8).Children(func() {
-		stat := func(n int, label string, col ui.Color) {
+		stat := func(n int, label string) {
 			ui.Column(c).Gap(2).Grow(1).Basis(0).AlignItems(ui.Center).Padding(10, 6).Radius(10).Background(t.Background).Children(func() {
-				ui.Text(c, strconv.Itoa(n)).FontSize(20).FontWeight(600).TextColor(col).FontFeatures("tnum")
+				ui.Text(c, strconv.Itoa(n)).FontSize(20).FontWeight(600).FontFeatures("tnum")
 				ui.Text(c, label).FontSize(12).TextColor(t.TextMuted).SingleLine()
 			})
 		}
-		stat(visible, i18n.T("节点"), t.Accent)
-		stat(len(pv.Groups), i18n.T("代理组"), t.Success)
-		stat(pv.RuleSets, i18n.T("规则集"), t.Warning)
+		stat(visible, i18n.T("节点|计数"))
+		stat(len(pv.Groups), i18n.T("代理组"))
+		stat(pv.RuleSets, i18n.T("规则集"))
 	})
 	for i := range pv.GroupViews {
 		g := &pv.GroupViews[i]
 		open := d.groupOpen[g.Name]
 		cb := ui.CollapsibleBase(c.Key("gv-"+g.Name), &open)
-		cb.Trigger.Gap(8).AlignItems(ui.Center).Padding(8, 10).Radius(10).Background(t.Background).Border(1, t.Accent.Alpha(0.25)).Label(g.Name).Children(func() {
+		cb.Trigger.Gap(8).AlignItems(ui.Center).Padding(10, 12).Radius(10).Background(t.Background).Border(1, t.Border.Alpha(0.6)).Label(g.Name).Children(func() {
 			ui.Box(c).TextColor(t.TextMuted).Rotate(90 * cb.Progress()).Children(func() { k.Icon(c, "chevron", 11) })
 			ui.Text(c, g.Name).FontSize(13).FontWeight(500).SingleLine().Shrink(1).MinWidth(0).Tooltip(g.Name)
 			ui.Spacer(c)
@@ -181,10 +179,9 @@ func (p *Page) aggGraph(c *ui.Context) {
 			}
 			shown++
 			ui.Row(c.Key("gn-"+n.Name)).Gap(8).AlignItems(ui.Center).Padding(4, 10).Radius(8).Background(t.Background).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(999).Background(t.Danger.Alpha(0.8)).Shrink(0)
 				ui.Text(c, n.Name).FontSize(12).SingleLine().Shrink(1).Grow(1).Selectable()
 				ui.Text(c, strings.ToUpper(n.Type)).FontSize(10).FontWeight(600).Padding(1, 6).Radius(4).
-					Background(t.Danger.Alpha(0.14)).TextColor(t.Danger).SingleLine().Shrink(0)
+					Background(t.TextMuted.Alpha(0.14)).TextColor(t.TextMuted.Mix(t.Text, 0.35)).SingleLine().Shrink(0)
 			})
 		}
 	})

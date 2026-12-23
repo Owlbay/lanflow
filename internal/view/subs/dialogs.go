@@ -99,7 +99,7 @@ func (p *Page) openRaw(s model.Subscription) {
 		buf := editor.NewBuffer(text)
 		buf.SetLanguage(yamlLang)
 		p.raw.text = text
-		p.raw.state = &editor.State{Buffer: buf, ReadOnly: true, SoftWrap: true, NoActiveLine: true, KeepScrollbars: true, Label: i18n.T("订阅配置")}
+		p.raw.state = &editor.State{Buffer: buf, ReadOnly: true, SoftWrap: true, NoActiveLine: true, KeepScrollbars: true, NoScrollPastEnd: true, Label: i18n.T("订阅配置")}
 		return nil
 	}, "")
 }
@@ -133,7 +133,11 @@ func (p *Page) rawView(c *ui.Context) {
 		case d.err != "":
 			body = env.LongText(c, d.err, false).TextColor(t.Danger).Role(ui.RoleAlert)
 		default:
-			body = editor.View(c.Key("raw-yaml"), d.state).FillWidth().Radius(6).Border(1, t.Border).AutoFocus()
+			// The editor paints its background over its own border, so the
+			// box around it draws the border.
+			body = ui.Column(c).FillWidth().Radius(6).Border(1, t.Border).Clip().Children(func() {
+				editor.View(c.Key("raw-yaml"), d.state).Grow(1).Basis(0).MinHeight(0).FillWidth().AutoFocus()
+			})
 		}
 		if big {
 			body.Grow(1).MinHeight(0)
@@ -141,12 +145,12 @@ func (p *Page) rawView(c *ui.Context) {
 			body.Height(edH)
 		}
 	}, func() {
-		ui.Button(c, i18n.T("复制")).Disabled(d.text == "").OnClick(func() {
+		env.DialogButton(ui.Button(c, i18n.T("复制")).Disabled(d.text == ""), p.e.Phone).OnClick(func() {
 			c.WriteClipboard(d.text)
 			p.e.Toast(i18n.T("已复制"), false)
 		})
 		ui.Spacer(c)
-		if ui.PrimaryButton(c, i18n.T("关闭")).Clicked() {
+		if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Phone).Clicked() {
 			d.open = false
 		}
 	})
@@ -271,10 +275,10 @@ func (p *Page) importView(c *ui.Context) {
 			ui.Row(c).Gap(8).Justify(ui.End).Margin(6, 0, 0, 0).Children(func() {
 				// The download cannot be stopped once started: 取消 would
 				// only hide a dialog whose import still lands.
-				if ui.Button(c, i18n.T("取消")).Disabled(loading).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")).Disabled(loading), p.e.Phone).Clicked() {
 					d.open = false
 				}
-				b := ui.PrimaryButton(c, "").Label(i18n.T("开始导入")).Disabled(loading)
+				b := env.DialogButton(ui.PrimaryButton(c, "").Label(i18n.T("开始导入")).Disabled(loading), p.e.Phone)
 				b.Children(func() {
 					if loading {
 						ui.Spinner(c).Size(12, 12)
@@ -398,7 +402,7 @@ func (p *Page) editView(c *ui.Context) {
 					ui.TextInput(c.Key("url"), &d.url).Label(i18n.T("链接")).Invalid(d.err != "" && !isURL(d.url))
 				})
 				field(c, i18n.T("自动更新"), func() {
-					ui.Segmented(c, &d.auto, i18n.Options(autoLabels...)...).Label(i18n.T("自动更新"))
+					p.autoChoice(c, &d.auto)
 				})
 				field(c, "User-Agent", func() {
 					ui.TextInput(c.Key("ua"), &d.ua).Placeholder(i18n.T("留空使用默认 User-Agent")).Label("User-Agent")
@@ -413,15 +417,30 @@ func (p *Page) editView(c *ui.Context) {
 				ui.Text(c, d.err).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Margin(6, 0, 0, 0).Children(func() {
-				if ui.Button(c, i18n.T("取消")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
 					d.open = false
 				}
-				if ui.PrimaryButton(c, i18n.T("保存")).Disabled(d.saving).Clicked() || c.Shortcut(0, ui.KeyEnter) {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")).Disabled(d.saving), p.e.Phone).Clicked() || c.Shortcut(0, ui.KeyEnter) {
 					p.saveEdit()
 				}
 			})
 		})
 	})
+}
+
+// autoChoice is the 自动更新 control of the edit dialog: segments as wide
+// as their labels, or on a phone, where they run past the dialog, the
+// select the aggregate editor has.
+func (p *Page) autoChoice(c *ui.Context, auto *int) {
+	opts := i18n.Options(autoLabels...)
+	if env.PhoneUI && p.e.Phone {
+		sel := opts[min(max(*auto, 0), len(opts)-1)]
+		if ui.Select(c.Key("auto"), &sel, opts).Label(i18n.T("自动更新")).MinHeight(env.TouchSize).Changed() {
+			*auto = max(indexOf(opts, sel), 0)
+		}
+		return
+	}
+	ui.Segmented(c, auto, opts...).AlignSelf(ui.Start).Label(i18n.T("自动更新"))
 }
 
 // saveEdit validates and saves the edited subscription.
