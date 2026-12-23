@@ -2,6 +2,7 @@ package view
 
 import (
 	"image/color"
+	"math"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -35,15 +36,24 @@ func box(tt *ui.Tester, r ui.Rect, in func(c color.RGBA) bool) ui.Rect {
 	return ui.Rect{X: float32(l) / s, Y: float32(t) / s, W: float32(rr-l) / s, H: float32(b-t) / s}
 }
 
-// ground is a pixel filter: those unlike the one at x, y.
-func ground(tt *ui.Tester, x, y float32) func(c color.RGBA) bool {
+// middle is the center of mass of what is drawn in r on the color at x, y:
+// where a text stands, whatever its color. Its edges would not do: how far
+// a thin stroke's antialiased pixels are from the ground depends on the
+// text's color, which the choice changes, and on the system's font.
+func middle(tt *ui.Tester, r ui.Rect, x, y float32) ui.Point {
 	img := tt.Image()
 	s := float32(img.Bounds().Dx()) / 390
 	bg := img.RGBAAt(int(x*s), int(y*s))
-	return func(c color.RGBA) bool {
-		d := func(a, b uint8) int { return max(int(a)-int(b), int(b)-int(a)) }
-		return d(c.R, bg.R)+d(c.G, bg.G)+d(c.B, bg.B) > 150
+	d := func(a, b uint8) float64 { return math.Abs(float64(a) - float64(b)) }
+	var sum, sx, sy float64
+	for y := int(r.Y * s); y < int((r.Y+r.H)*s); y++ {
+		for x := int(r.X * s); x < int((r.X+r.W)*s); x++ {
+			c := img.RGBAAt(x, y)
+			w := d(c.R, bg.R) + d(c.G, bg.G) + d(c.B, bg.B)
+			sum, sx, sy = sum+w, sx+w*float64(x), sy+w*float64(y)
+		}
 	}
+	return ui.Point{X: float32(sx/sum) / s, Y: float32(sy/sum) / s}
 }
 
 func red(c color.RGBA) bool { return c.R > 180 && c.G < 100 && c.B < 100 }
@@ -73,16 +83,14 @@ func TestPhoneTabsStayPut(t *testing.T) {
 			tt.SetInsets(47, 0, 34, 0)
 			tt.Frame()
 			tabs := []string{i18n.T("首页"), env.Title(env.Proxies), env.Title(env.Subs), i18n.T("活动|标签页"), i18n.T("设置")}
-			// The label's bottom and left, the badge's top and right.
-			at := func(tab string) (label, badge ui.Rect) {
+			at := func(tab string) (label ui.Point, badge ui.Rect) {
 				info, ok := tt.AccessByRole(ui.RoleTab, tab)
 				if !ok {
 					t.Fatalf("no tab %q", tab)
 				}
 				r := info.Bounds
-				ink := ground(tt, r.X+3, r.Y+3)
-				all := box(tt, r, ink)
-				label = box(tt, ui.Rect{X: r.X, Y: all.Y + all.H - 8, W: r.W, H: 8}, ink)
+				// Under the icon and its pill.
+				label = middle(tt, ui.Rect{X: r.X, Y: r.Y + 0.6*r.H, W: r.W, H: 0.4 * r.H}, r.X+3, r.Y+3)
 				return label, box(tt, r, red)
 			}
 			for i, tab := range tabs {
@@ -92,8 +100,8 @@ func TestPhoneTabsStayPut(t *testing.T) {
 				tapTab(t, tt, tabs[(i+1)%len(tabs)])
 				tt.Frame()
 				label0, badge0 := at(tab)
-				if !near(label.Y+label.H, label0.Y+label0.H) || !near(label.X, label0.X) {
-					t.Errorf("%s: the label ends at %v chosen, at %v else", tab, label.Y+label.H, label0.Y+label0.H)
+				if !near(label.X, label0.X) || !near(label.Y, label0.Y) {
+					t.Errorf("%s: the label is at %v chosen, at %v else", tab, label, label0)
 				}
 				if badge0.W > 0 && (!near(badge.X, badge0.X) || !near(badge.Y, badge0.Y)) {
 					t.Errorf("%s: the badge is at %v,%v chosen, at %v,%v else", tab, badge.X, badge.Y, badge0.X, badge0.Y)
@@ -117,16 +125,19 @@ func TestPhoneCurrentCardKeepsSize(t *testing.T) {
 			s.navigate(env.Proxies, "")
 			tt.Frame()
 			tt.Frame()
-			measure := func(name string) (card, title ui.Rect) {
+			measure := func(name string) (card ui.Rect, title ui.Point) {
 				info, ok := tt.AccessByRole(ui.RoleButton, name)
 				if !ok {
 					t.Fatalf("no card %q: %q", name, tt.Texts())
 				}
 				r := info.Bounds
-				return r, box(tt, ui.Rect{X: r.X + 9, Y: r.Y + 9, W: r.W / 2, H: 22}, ground(tt, r.X+6, r.Y+r.H/2))
+				return r, middle(tt, ui.Rect{X: r.X + 9, Y: r.Y + 9, W: r.W / 2, H: 22}, r.X+6, r.Y+r.H/2)
 			}
 			names := []string{"东京 03", "香港 02", "新加坡 02"} // the current one, beside it, under it
-			type at struct{ card, title ui.Rect }
+			type at struct {
+				card  ui.Rect
+				title ui.Point
+			}
 			before := map[string]at{}
 			for _, n := range names {
 				c, ti := measure(n)
