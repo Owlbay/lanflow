@@ -138,7 +138,8 @@ func Switch(c *ui.Context, size SwitchSize, st SwitchState, label string, onTap 
 			i := d * 0.5
 			p.Icon(Icon("power"), ui.Rect{X: cx - i/2, Y: cy - i/2, W: i, H: i}, col)
 		}
-		if el.FocusVisible() {
+		// What is leaving, as a dialog closing, is drawn after it was built.
+		if el.Valid() && el.FocusVisible() {
 			p.FocusRing(r, [4]float32{r.H / 2, r.H / 2, r.H / 2, r.H / 2})
 		}
 	})
