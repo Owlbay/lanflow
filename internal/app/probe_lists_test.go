@@ -320,6 +320,41 @@ func TestProbeListsGroups(t *testing.T) {
 	}
 }
 
+// Whoever sees that a download is over sees what it brought: never the state
+// from before it as if nothing were on its way.
+func TestProbeListsOverMeansNew(t *testing.T) {
+	h, clock := listHarness(t, newSites(), newPublishers())
+	changeProbe(t, h, network)
+	waitLists(t, h)
+	for range 200 {
+		clock.Add(int64(time.Minute)) // later than all that was read or stored
+		asked := h.s.d.now().Add(-time.Second)
+		if err := h.s.UpdateProbeLists([]string{iplist.Tor}); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				for end := time.Now().Add(5 * time.Second); time.Now().Before(end); {
+					lists := h.s.ProbeLists()
+					l := lists[slices.IndexFunc(lists, func(l model.ProbeList) bool { return l.ID == iplist.Tor })]
+					if l.Updating {
+						continue
+					}
+					if l.UpdatedAt.Before(asked) {
+						t.Errorf("over, but still of %v, asked for at %v", l.UpdatedAt, asked)
+					}
+					return
+				}
+				t.Error("still updating")
+			})
+		}
+		if wg.Wait(); t.Failed() {
+			return
+		}
+	}
+}
+
 // With the core running its proxy comes first.
 func TestProbeListsThroughProxy(t *testing.T) {
 	pub := newPublishers()

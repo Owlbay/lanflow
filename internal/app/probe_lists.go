@@ -79,11 +79,15 @@ func (s *Service) enabledLists() []string {
 	return ProbeListIDs(set)
 }
 
-// ProbeLists returns the state of every network list.
+// ProbeLists returns the state of every network list. A list is Updating
+// also when its download has ended since the call began: the files may have
+// been read before that, and their state must not pass for what the download
+// brought. The change that follows (TopicProbe) shows it.
 func (s *Service) ProbeLists() []model.ProbeList {
 	now := s.d.now()
 	s.mu.Lock()
 	l := s.state.probe.lists
+	was := maps.Clone(l.updates)
 	s.mu.Unlock()
 	if age := now.Sub(l.infoAt); l.info == nil || age < 0 || age >= listInfoTTL {
 		l.info = s.lists.Status()
@@ -99,7 +103,7 @@ func (s *Service) ProbeLists() []model.ProbeList {
 	on := ProbeListIDs(s.state.settings.Probe)
 	for i := range out {
 		out[i].Enabled = slices.Contains(on, out[i].ID)
-		out[i].Updating = s.state.probe.lists.updates[out[i].ID] != nil
+		out[i].Updating = was[out[i].ID] != nil || s.state.probe.lists.updates[out[i].ID] != nil
 	}
 	return out
 }
@@ -107,11 +111,15 @@ func (s *Service) ProbeLists() []model.ProbeList {
 // listsChanged makes ProbeLists look again.
 func (s *Service) listsChanged() {
 	s.mu.Lock()
-	l := &s.state.probe.lists
-	l.gen++
-	l.info = nil
+	s.state.probe.lists.outdated()
 	s.mu.Unlock()
 	s.em.emit(TopicProbe)
+}
+
+// outdated drops what was read of the lists. The caller holds Service.mu.
+func (l *listState) outdated() {
+	l.gen++
+	l.info = nil
 }
 
 // ---- downloading and deleting ----
@@ -188,11 +196,13 @@ func (s *Service) updateList(u *listUpdate) {
 		s.relist()
 	}
 	s.mu.Lock()
-	if l := &s.state.probe.lists; l.updates[u.id] == u {
+	l := &s.state.probe.lists
+	if l.updates[u.id] == u {
 		delete(l.updates, u.id)
 	}
+	l.outdated() // with the end, or the old state would show as the new one
 	s.mu.Unlock()
-	s.listsChanged()
+	s.em.emit(TopicProbe)
 }
 
 // dropLists stops the downloads of ids and deletes the lists, in memory and
