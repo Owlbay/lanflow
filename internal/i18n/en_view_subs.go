@@ -44,7 +44,6 @@ func init() {
 			"到期":    "Expires",
 			"更新于":   "Updated",
 			// 概览 still says these (T10).
-			"更新（重新读取文件）":     "Update (Re-read File)",
 			"已重新读取「%s」":      "Re-read “%s”",
 			"订阅已更新":          "Subscription updated",
 			"切换中":            "Switching",

@@ -29,8 +29,6 @@ func init() {
 			"VPN 已连接":    "VPN connected",
 			"VPN 已断开":    "VPN disconnected",
 			"当前节点，打开代理页": "Current node, open Proxies",
-			"Mihomo 内核意外退出，自动重启也失败了，VPN 已断开。": "The Mihomo core quit unexpectedly and could not be restarted. The VPN is off.",
-			"Mihomo 内核意外退出：%s。VPN 已断开。":       "The Mihomo core quit unexpectedly: %s. The VPN is off.",
 		}
 	})
 }

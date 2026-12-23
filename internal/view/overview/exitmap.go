@@ -188,13 +188,6 @@ func easeInOut(t float32) float32 {
 
 // ---- the card ----
 
-// exitCard is the map without its routes, which routeCard lists beside it.
-func (p *Page) exitCard(c *ui.Context, st model.Status, rs []route, grow float32) {
-	env.Card(c).Clip().Grow(grow).Basis(0).MinWidth(mapMinWidth).Children(func() {
-		p.exitMap(c, st, rs)
-	})
-}
-
 // exitsCard is the 出口 card: the map, fading into the routes under it. A row
 // the pointer or a finger is on dims the other lines.
 func (p *Page) exitsCard(c *ui.Context, st model.Status, rs []route) ui.Element {

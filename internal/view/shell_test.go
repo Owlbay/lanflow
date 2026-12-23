@@ -114,7 +114,7 @@ func TestOverviewSwitches(t *testing.T) {
 	if st := api.Status(); st.Core != model.CoreStopped || st.SystemProxy {
 		t.Fatalf("after turning the core off: %+v", st)
 	}
-	if !tt.HasText("未启动") || !tt.HasText("内核已停止") {
+	if !tt.HasText("未连接") || tt.HasText("内核已停止") {
 		t.Errorf("stopped state not shown: %q", tt.Texts())
 	}
 	// Turning the system proxy on starts the core first.
@@ -122,8 +122,8 @@ func TestOverviewSwitches(t *testing.T) {
 	if st := api.Status(); st.Core != model.CoreRunning || !st.SystemProxy {
 		t.Fatalf("after turning the system proxy on: %+v", st)
 	}
-	if !tt.HasText("系统代理已开启") {
-		t.Errorf("toast missing: %q", tt.Texts())
+	if !tt.HasText("已连接") || tt.HasText("系统代理已开启") {
+		t.Errorf("connected state not shown, or a toast: %q", tt.Texts())
 	}
 	// The overview switch area has 内核 / 系统代理 / TUN / 模式
 	// (docs/design.md §5.1).
@@ -140,8 +140,8 @@ func TestModeChange(t *testing.T) {
 	if api.Status().Mode != model.ModeGlobal {
 		t.Fatalf("mode %s after clicking 全局", api.Status().Mode)
 	}
-	if !tt.HasText("已切换到全局模式") {
-		t.Errorf("mode toast missing: %q", tt.Texts())
+	if tt.HasText("已切换到全局模式") {
+		t.Errorf("a toast for what the control shows: %q", tt.Texts())
 	}
 	click(t, tt, "直连")
 	if api.Status().Mode != model.ModeDirect {

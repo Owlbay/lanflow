@@ -1,7 +1,9 @@
 package overview
 
 import (
-	"runtime"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 type rec struct {
@@ -97,132 +100,160 @@ func (n noTotal) Subscriptions() []model.Subscription {
 	return subs
 }
 
-// TestSubscriptionExpiryWithoutTotal: the expiry shows even when the
-// total traffic is unknown (docs/design.md §5.1 当前订阅).
-func TestSubscriptionExpiryWithoutTotal(t *testing.T) {
-	f := fake.NewInstant()
-	e, _ := testEnv(f)
-	e.API = noTotal{f}
-	p := New(e)
-	tt := ui.NewTester(p.View, 960, 640)
-	tt.Frame()
-	if !tt.HasText("到期 2027-03-01") {
-		t.Errorf("expiry missing without a total: %q", tt.Texts())
-	}
-	if tt.HasText("已用流量") {
-		t.Errorf("progress bar should not show without a total")
-	}
+// expiring is noTotal with the subscription in use ending at a time.
+type expiring struct {
+	noTotal
+	at time.Time
 }
 
-// TestSideDividerResizes: dragging the gap between the map and the side
-// column moves room between them, within bounds, and a double click puts
-// the default back.
-func TestSideDividerResizes(t *testing.T) {
-	f := fake.NewInstant()
-	e, _ := testEnv(f)
-	p := New(e)
-	tt := ui.NewTester(p.View, 1200, 720)
-	tt.Frame()
-	tt.Frame()
-	r, ok := tt.Find("调整出口地图与右侧栏宽度")
-	if !ok {
-		t.Fatalf("no divider; texts: %q", tt.Texts())
+func (e expiring) Subscriptions() []model.Subscription {
+	subs := e.noTotal.Subscriptions()
+	for i := range subs {
+		subs[i].Expire = e.at
 	}
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
-	tt.Frame()
-	tt.Move(x-200, y)
-	tt.Frame()
-	tt.Release(x-200, y)
-	tt.Frame()
-	if p.sideShare() <= sideDefault {
-		t.Fatalf("side share %v after dragging left, want > %v", p.sideShare(), sideDefault)
-	}
-	p.setSide(1000)
-	if p.sideShare() != sideMax {
-		t.Fatalf("side share %v, want clamped to %v", p.sideShare(), sideMax)
-	}
+	return subs
 }
 
-type coreErrorAPI struct{ app.API }
-
-func (c coreErrorAPI) Status() model.Status {
-	st := c.API.Status()
-	st.Core = model.CoreError
-	st.CoreError = "unexpected exit"
-	return st
-}
-
-func TestTerminalRowVisibleOnResize(t *testing.T) {
+// TestSubscriptionExpiry: the day a subscription ends shows in the last week
+// before it and after, also when the total traffic is unknown.
+func TestSubscriptionExpiry(t *testing.T) {
+	soon := time.Now().Add(3 * 24 * time.Hour)
 	for _, tc := range []struct {
-		name string
-		w, h float32
-		side float32
-		mac  bool
-		err  bool
+		at   time.Time
+		want string
 	}{
-		{"default", 980, 780, 0, false, false},
-		{"min-680", 800, 680, 0, false, false},
-		{"min-640", 800, 640, 0, false, false},
-		{"min-600", 800, 600, 0, false, false},
-		{"short-540", 800, 540, 0, false, false},
-		{"min-600-narrow-side", 800, 600, sideMin, false, false},
-		{"min-600-wide-side", 800, 600, sideMax, false, false},
-		{"min-600-mac", 800, 600, 0, true, false},
-		{"min-680-core-error-banner", 800, 680, 0, false, true},
-		{"min-600-core-error-banner", 800, 600, 0, false, true},
+		{time.Now().Add(30 * 24 * time.Hour), ""},
+		{soon, "到期 " + env.FmtDate(soon)},
+		{time.Now().Add(-time.Hour), "已过期"},
+		{time.Time{}, ""},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := fake.NewInstant()
-			e, r := testEnv(f)
-			if tc.err {
-				e.API = coreErrorAPI{f}
+		f := fake.NewInstant()
+		e, _ := testEnv(f)
+		e.API = expiring{noTotal{f}, tc.at}
+		tt := ui.NewTester(New(e).View, 960, 640)
+		tt.Frame()
+		got := ""
+		for _, s := range tt.Texts() {
+			if strings.HasPrefix(s, "到期") || s == "已过期" {
+				got = s
 			}
-			e.Mac = tc.mac
-			p := New(e)
-			if tc.side > 0 {
-				p.setSide(tc.side)
-			}
-			tt := ui.NewTester(p.View, int(tc.w), int(tc.h))
-			tt.Frame()
-			tt.Frame()
-			lbl, okLbl := tt.Find("终端代理")
-			btn, okBtn := tt.Find("复制终端代理命令")
-			goos := runtime.GOOS
-			if tc.mac {
-				goos = "darwin"
-			}
-			cmd := ProxyCommand(f.Status().MixedPort, goos)
-			cmdR, okCmd := tt.Find(cmd)
-			if !okLbl || !okBtn || !okCmd {
-				t.Fatalf("missing element: lbl=%v cmd=%v btn=%v", okLbl, okCmd, okBtn)
-			}
-			for _, item := range []struct {
-				name string
-				r    ui.Rect
-			}{
-				{"label", lbl},
-				{"cmd", cmdR},
-				{"copy", btn},
-			} {
-				if item.r.W <= 0 || item.r.H <= 0 {
-					t.Errorf("%s clipped to empty rect: %+v", item.name, item.r)
-				}
-				if item.r.Y < 0 || item.r.Y+item.r.H > tc.h {
-					t.Errorf("%s overflows vertically (h=%.0f): %+v", item.name, tc.h, item.r)
-				}
-				if item.r.X < 0 || item.r.X+item.r.W > tc.w {
-					t.Errorf("%s overflows horizontally (w=%.0f): %+v", item.name, tc.w, item.r)
-				}
-			}
-			// Verify the copy button is actually clickable at this size.
-			if err := tt.Click("复制终端代理命令"); err != nil {
-				t.Fatalf("click copy button: %v", err)
-			}
-			if len(r.toasts) == 0 || r.toasts[len(r.toasts)-1] != "已复制" {
-				t.Errorf("expected copy toast, got %v", r.toasts)
-			}
-		})
+		}
+		if got != tc.want {
+			t.Errorf("ends %v: %q, want %q", tc.at, got, tc.want)
+		}
+		if tt.HasText("已用流量") {
+			t.Errorf("a bar without a total")
+		}
+	}
+}
+
+// failedSub is the fake API whose subscriptions failed to update.
+type failedSub struct{ app.API }
+
+func (a failedSub) Subscriptions() []model.Subscription {
+	subs := a.API.Subscriptions()
+	for i := range subs {
+		subs[i].LastError = "timeout"
+	}
+	return subs
+}
+
+// TestExpiredAndFailed: an ended subscription fails to update as well, and
+// the card says both.
+func TestExpiredAndFailed(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	e.API = failedSub{expiring{noTotal{f}, time.Now().Add(-24 * time.Hour)}}
+	tt := ui.NewTester(New(e).View, 960, 640)
+	tt.Frame()
+	for _, s := range []string{"更新失败", "已过期"} {
+		if !tt.HasText(s) {
+			t.Errorf("no %q: %q", s, tt.Texts())
+		}
+	}
+}
+
+// oneWay is the fake API with only the connections through a node, or only
+// the direct ones.
+type oneWay struct {
+	app.API
+	direct bool
+}
+
+func (a oneWay) Connections() []model.Connection {
+	return slices.DeleteFunc(slices.Clone(a.API.Connections()), func(cn model.Connection) bool {
+		return slices.Contains(cn.Chains, "DIRECT") != a.direct
+	})
+}
+
+// TestNoZeroConnections: a kind of connection there is none of is not named.
+func TestNoZeroConnections(t *testing.T) {
+	for _, tc := range []struct {
+		direct     bool
+		want, gone string
+	}{{true, "直连 4", "走代理 0"}, {false, "走代理 10", "直连 0"}} {
+		f := fake.NewInstant()
+		e, _ := testEnv(f)
+		e.API = oneWay{f, tc.direct}
+		tt := ui.NewTester(New(e).View, 968, 780)
+		tt.Frame()
+		if !tt.HasText(tc.want) || tt.HasText(tc.gone) {
+			t.Errorf("want %q, no %q: %q", tc.want, tc.gone, tt.Texts())
+		}
+	}
+}
+
+// TestCardsOpenPages: the cards of the subscription and the connections open
+// their pages anywhere, the title of the day's traffic 统计, 切换节点 the main
+// group in 代理.
+func TestCardsOpenPages(t *testing.T) {
+	f := fake.NewInstant()
+	e, r := testEnv(f)
+	e.API = failedSub{f}
+	tt := ui.NewTester(New(e).View, 968, 780)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("更新失败") {
+		t.Errorf("no word of the failed update: %q", tt.Texts())
+	}
+	for _, name := range []string{"当前订阅，打开订阅页", "14 个连接，打开连接页", "今天的流量，打开统计页", "切换节点"} {
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []string{"subs:", "conns:", "stats:", "proxies:节点选择"}; !slices.Equal(r.nav, want) {
+		t.Errorf("went to %q, want %q", r.nav, want)
+	}
+}
+
+// TestCopyTerminalCommand: the command is under ⋯, on a computer only.
+func TestCopyTerminalCommand(t *testing.T) {
+	f := fake.NewInstant()
+	e, r := testEnv(f)
+	tt := ui.NewTester(New(e).View, 968, 780)
+	tt.Frame()
+	for _, name := range []string{"更多", "复制终端代理命令"} {
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	if want := ProxyCommand(f.Status().MixedPort, "darwin"); tt.Clipboard() != want {
+		t.Errorf("copied %q, want %q", tt.Clipboard(), want)
+	}
+	if len(r.toasts) != 1 || r.toasts[0] != "已复制" {
+		t.Errorf("toasts %q", r.toasts)
+	}
+	e, _ = testEnv(f)
+	e.SetForm(env.FormTablet)
+	tt = ui.NewTester(envtest.Themed(env.FormTablet, New(e).View), 966, 780)
+	tt.Frame()
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("复制终端代理命令") || !tt.HasText("重启内核") {
+		t.Errorf("a tablet's ⋯: %q", tt.Texts())
 	}
 }
 
@@ -254,63 +285,88 @@ func (a *quickActionAPI) Subscriptions() []model.Subscription {
 	return subs
 }
 
-func TestHeaderQuickActionsAndSubInlineRefresh(t *testing.T) {
+func TestHeaderActions(t *testing.T) {
 	api := &quickActionAPI{Fake: fake.NewInstant()}
 	e, r := testEnv(api.Fake)
 	e.API = api
-	p := New(e)
-	tt := ui.NewTester(p.View, 1100, 760)
+	tt := ui.NewTester(New(e).View, 1100, 760)
 	tt.Frame()
-
-	// Header quick actions: 全部测速, 更新订阅, 重启内核.
-	if err := tt.Click("全部测速"); err != nil {
-		t.Fatalf("click 全部测速: %v", err)
+	for _, name := range []string{"全部测速", "更新订阅", "更多", "重启内核"} {
+		if err := tt.Click(name); err != nil {
+			t.Fatalf("click %s: %v", name, err)
+		}
+		tt.Frame()
 	}
-	if api.testedAll != 1 {
-		t.Fatalf("TestAllDelays calls = %d, want 1", api.testedAll)
+	if api.testedAll != 1 || !slices.Equal(api.updatedIDs, []string{"s1"}) || api.restarted != 1 {
+		t.Fatalf("tested %d, updated %q, restarted %d", api.testedAll, api.updatedIDs, api.restarted)
 	}
-	if err := tt.Click("更新订阅"); err != nil {
-		t.Fatalf("click 更新订阅: %v", err)
-	}
-	if len(api.updatedIDs) != 1 || api.updatedIDs[0] != "s1" {
-		t.Fatalf("updatedIDs = %v, want [s1]", api.updatedIDs)
-	}
-	if err := tt.Click("重启内核"); err != nil {
-		t.Fatalf("click 重启内核: %v", err)
-	}
-	if api.restarted != 1 {
-		t.Fatalf("RestartCore calls = %d, want 1", api.restarted)
+	// How many nodes answered: this page has no other place for it.
+	if !slices.Contains(r.toasts, "7 个可用，1 个超时") {
+		t.Errorf("no result of the test: %q", r.toasts)
 	}
 
-	// Inline refresh button on subscription card triggers UpdateSubscription
-	// without navigating to Subs.
-	if err := tt.Click("更新当前订阅"); err != nil {
-		t.Fatalf("click 更新当前订阅: %v", err)
-	}
-	if len(api.updatedIDs) != 2 || api.updatedIDs[1] != "s1" {
-		t.Fatalf("inline refresh updatedIDs = %v, want [s1 s1]", api.updatedIDs)
-	}
-	if len(r.nav) != 0 {
-		t.Fatalf("inline refresh must not navigate, got %v", r.nav)
-	}
-
-	// Clicking the sibling card body navigates to Subs.
-	if err := tt.Click("当前订阅，打开订阅页"); err != nil {
-		t.Fatalf("click subscription card body: %v", err)
-	}
-	if len(r.nav) != 1 || r.nav[0] != "subs:" {
-		t.Fatalf("nav = %v, want [subs:]", r.nav)
-	}
-
-	// While cur.Updating is true, inline refresh shows spinner and ignores clicks.
+	// An update under way takes no click.
 	api.subUpdating = true
 	tt.Frame()
-	if !tt.HasText("更新中") {
-		t.Fatalf("expected updating spinner label while cur.Updating=true; texts: %q", tt.Texts())
+	_ = tt.Click("更新订阅")
+	if len(api.updatedIDs) != 1 {
+		t.Fatalf("updated again: %q", api.updatedIDs)
 	}
-	_ = tt.Click("更新当前订阅")
-	if len(api.updatedIDs) != 2 {
-		t.Fatalf("disabled refresh button should not trigger update, got %v", api.updatedIDs)
+}
+
+// TestTally: groups, whose delay is that of a node in them, DIRECT, REJECT
+// and nodes not tested count neither way.
+func TestTally(t *testing.T) {
+	px := model.ProxySnapshot{
+		Groups: []model.ProxyGroup{{Name: "节点选择"}, {Name: "自动选择"}},
+		Proxies: map[string]model.Proxy{
+			"节点选择": {Delay: 80}, "自动选择": {Delay: -1}, "DIRECT": {Delay: 5}, "REJECT": {Delay: -1},
+			"a": {Delay: 80}, "b": {Delay: 900}, "c": {Delay: 1}, "d": {Delay: -1}, "e": {}, "f": {Testing: true},
+		},
+	}
+	if ok, timeout := tally(px); ok != 3 || timeout != 1 {
+		t.Errorf("%d answered and %d did not, want 3 and 1", ok, timeout)
+	}
+}
+
+// slowTests is the fake API with a delay test that goes on until cancelled.
+type slowTests struct {
+	*fake.Fake
+	stop chan struct{}
+}
+
+func (a *slowTests) TestAllDelays() error { <-a.stop; return nil }
+func (a *slowTests) CancelDelayTests() error {
+	close(a.stop)
+	return nil
+}
+func (a *slowTests) Proxies() model.ProxySnapshot {
+	px := a.Fake.Proxies()
+	select {
+	case <-a.stop:
+	default:
+		px.TestDone, px.TestTotal = 3, 9
+	}
+	return px
+}
+
+// TestStopDelayTests: while the nodes are tested the button counts and stops
+// that, which gets no notification.
+func TestStopDelayTests(t *testing.T) {
+	api := &slowTests{Fake: fake.NewInstant(), stop: make(chan struct{})}
+	e, r := testEnv(api.Fake)
+	e.API = api
+	a := envtest.NewAsync(e)
+	p := New(e)
+	tt := ui.NewTester(a.View(p.View), 1100, 760)
+	p.testAllDelays()
+	tt.Frame()
+	if err := tt.Click("停止 3/9"); err != nil {
+		t.Fatalf("%v: %q", err, tt.Texts())
+	}
+	a.Settle(tt.Frame)
+	if !tt.HasText("全部测速") || len(r.toasts) != 0 {
+		t.Errorf("after stopping: toasts %q, texts %q", r.toasts, tt.Texts())
 	}
 }
 
@@ -360,60 +416,170 @@ func TestSpeedChartHoverAndPeakScale(t *testing.T) {
 		t.Fatalf("mid sample = %+v, ok=%v", sMid, ok)
 	}
 
-	// UI hover integration: moving pointer over speed-chart renders inline readout
-	// and moving away restores the axis labels.
+}
+
+// TestSpeedCards: pointing at a speed's card reads the sample there, and
+// moving away brings the speed of now back.
+func TestSpeedCards(t *testing.T) {
 	f := fake.NewInstant()
 	e, _ := testEnv(f)
-	p := New(e)
-	tt := ui.NewTester(p.View, 1100, 760)
+	tt := ui.NewTester(New(e).View, 968, 780)
 	tt.Frame()
 	tt.Frame()
-	axisRect, ok := tt.Find("60 秒前")
-	if !ok {
-		t.Fatalf("speed chart axis label not found in %q", tt.Texts())
+	st := f.Status()
+	now, _ := splitUnit(env.FmtSpeed(st.Down))
+	total := "本次 " + env.FmtBytes(st.TotalDown)
+	r, ok := tt.Find("下载，最近 60 秒")
+	if !ok || !tt.HasText(now) || !tt.HasText(total) {
+		t.Fatalf("missing: %q", tt.Texts())
 	}
-	// The 48pt chart canvas sits directly above the axis row.
-	tt.Move(axisRect.X+60, axisRect.Y-24)
+	_, down := f.TrafficHistory()
+	at := len(down) / 2
+	tt.Move(r.X+r.W*float32(at)/float32(len(down)-1), r.Y+r.H/2)
 	tt.Frame()
-	if tt.HasText("60 秒前") {
-		t.Fatalf("expected hover readout to replace 60 秒前; texts: %q", tt.Texts())
-	}
-	foundReadout := false
-	for _, txt := range tt.Texts() {
-		if len(txt) > 0 && (txt[0] >= '0' && txt[0] <= '9') {
-			// Check for our "N 秒前 · ↓ ... · ↑ ..." format.
-			if idx := len(txt); idx > 0 {
-				if containsAll(txt, "秒前", "↓", "↑") {
-					foundReadout = true
-					break
-				}
-			}
-		}
-	}
-	if !foundReadout {
-		t.Fatalf("expected inline hover readout while hovering speed chart; texts: %q", tt.Texts())
+	want, _ := splitUnit(env.FmtSpeed(down[at]))
+	if ago := fmt.Sprintf("%d 秒前", len(down)-1-at); !tt.HasText(want) || !tt.HasText(ago) || tt.HasText(total) {
+		t.Errorf("want %s, %s: %q", want, ago, tt.Texts())
 	}
 	tt.Move(0, 0)
 	tt.Frame()
-	if !tt.HasText("60 秒前") || !tt.HasText("现在") {
-		t.Fatalf("expected axis labels restored after hover leave; texts: %q", tt.Texts())
+	if !tt.HasText(now) || !tt.HasText(total) {
+		t.Errorf("not back to now: %q", tt.Texts())
 	}
 }
 
-func containsAll(s string, subs ...string) bool {
-	for _, sub := range subs {
-		found := false
-		for i := 0; i+len(sub) <= len(s); i++ {
-			if s[i:i+len(sub)] == sub {
-				found = true
-				break
-			}
+// TestCurveGoesFlat: once the core stopped the curve goes flat in half a
+// second, or at once where the system asks for less motion.
+func TestCurveGoesFlat(t *testing.T) {
+	for _, reduce := range []bool{false, true} {
+		f := fake.NewInstant()
+		e, _ := testEnv(f)
+		p := New(e)
+		tt := ui.NewTester(p.View, 968, 780)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: reduce})
+		tt.Frame()
+		if err := f.StopCore(); err != nil {
+			t.Fatal(err)
 		}
-		if !found {
-			return false
+		height := -1.0
+		view := p.View
+		tt = ui.NewTester(func(c *ui.Context) {
+			view(c)
+			ui.Box(c).Size(1, 1).Draw(func(pt *ui.Painter, _ ui.Rect) { height = float64(p.downCurve.height(pt)) })
+		}, 968, 780)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: reduce})
+		tt.Frame()
+		if reduce != (height == 0) {
+			t.Errorf("reduced motion %v: height %v at first", reduce, height)
+		}
+		tt.Advance(env.MotionFlatten.Duration + 50*time.Millisecond)
+		tt.Frame()
+		if height != 0 {
+			t.Errorf("reduced motion %v: height %v at the end", reduce, height)
 		}
 	}
-	return true
+}
+
+// today is the fake API with known traffic at 13 o'clock and before.
+type today struct{ *fake.Fake }
+
+func (today) TrafficStats(string) model.TrafficStats {
+	now := time.Now()
+	st := model.TrafficStats{Range: model.StatsToday}
+	for h := range 24 {
+		pt := model.StatsPoint{Time: time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, now.Location())}
+		switch h {
+		case 0:
+			pt.Upload, pt.Download = 1<<20, 2<<20
+			pt.Routes = []model.StatsRouteTraffic{{Route: "东京 03", Upload: 1 << 20, Download: 2 << 20}}
+		case 13:
+			pt.Upload, pt.Download = 5<<20, 40<<20
+			pt.Routes = []model.StatsRouteTraffic{{Route: "东京 03", Download: 30 << 20}, {Route: "DIRECT", Upload: 5 << 20, Download: 10 << 20}}
+		}
+		st.Series = append(st.Series, pt)
+	}
+	return st
+}
+
+// TestTodayTraffic: pointing at the bar of 13 o'clock reads that hour, and
+// moving away brings the day back.
+func TestTodayTraffic(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	e.API = today{f}
+	p := New(e)
+	p.clock = func() time.Time {
+		now := time.Now()
+		return time.Date(now.Year(), now.Month(), now.Day(), 20, 30, 0, 0, now.Location())
+	}
+	tt := ui.NewTester(p.View, 968, 780)
+	tt.Frame()
+	tt.Frame()
+	day := []string{"48.0", "↓ 42.0 MB", "↑ 6.0 MB", "33.0 MB", "15.0 MB"}
+	hour := []string{"45.0", "MB · 13:00 – 14:00", "↓ 40.0 MB", "↑ 5.0 MB", "30.0 MB", "15.0 MB"}
+	check := func(when string, want []string) {
+		t.Helper()
+		for _, s := range want {
+			if !tt.HasText(s) {
+				t.Errorf("%s: no %q: %q", when, s, tt.Texts())
+			}
+		}
+	}
+	check("at first", day)
+	bars, ok := tt.Access("今天的流量")
+	if !ok {
+		t.Fatalf("no chart: %q", tt.Texts())
+	}
+	tt.Move(bars.Bounds.X+bars.Bounds.W*13.5/24, bars.Bounds.Y+bars.Bounds.H/2)
+	tt.Frame()
+	check("at 13", hour)
+	tt.Move(bars.Bounds.X+bars.Bounds.W*22.5/24, bars.Bounds.Y+bars.Bounds.H/2)
+	tt.Frame()
+	check("at an hour to come", day)
+	tt.Move(0, 0)
+	tt.Frame()
+	check("away", day)
+}
+
+// TestFadedBarHasNoSeam: while an hour is pointed at, the bars of the others
+// fade without a darker line where two exits meet.
+func TestFadedBarHasNoSeam(t *testing.T) {
+	const scale = 2
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	e.API = today{f}
+	p := New(e)
+	p.clock = func() time.Time {
+		now := time.Now()
+		return time.Date(now.Year(), now.Month(), now.Day(), 20, 30, 0, 0, now.Location())
+	}
+	// Several heights, for the parts to meet at different places in a pixel.
+	for h := 780; h < 790; h++ {
+		tt := ui.NewTester(envtest.Themed(env.FormDesktop, p.View), 968, h)
+		tt.SetScale(scale)
+		tt.Frame()
+		tt.Frame()
+		bars, ok := tt.Access("今天的流量")
+		if !ok {
+			t.Fatalf("no chart: %q", tt.Texts())
+		}
+		r := bars.Bounds
+		tt.Move(r.X+r.W*0.5/24, r.Y+r.H/2)
+		tt.Frame()
+		img := tt.Image()
+		x := int((r.X + r.W*13.5/24) * scale)
+		top, bottom := int((r.Y+8)*scale), int((r.Y+r.H-8)*scale)
+		a, b := img.RGBAAt(x, top), img.RGBAAt(x, bottom)
+		if a == b {
+			t.Fatalf("height %d: one color %v in the bar of two exits", h, a)
+		}
+		between := func(v, a, b uint8) bool { return v+1 >= min(a, b) && v <= max(a, b)+1 }
+		for y := top; y <= bottom; y++ {
+			if c := img.RGBAAt(x, y); !between(c.R, a.R, b.R) || !between(c.G, a.G, b.G) || !between(c.B, a.B, b.B) {
+				t.Errorf("height %d: %v at %d between %v and %v", h, c, y, a, b)
+			}
+		}
+	}
 }
 
 // TestSyncPendingBanner: a sync change waiting for confirmation shows a
@@ -426,7 +592,7 @@ func TestSyncPendingBanner(t *testing.T) {
 	p := New(e)
 	tt := ui.NewTester(p.View, 960, 640)
 	tt.Frame()
-	if !tt.HasText("同步文件有待确认的改动；输入同步口令后可验证并加载，也可以查看后手动确认。") {
+	if !tt.HasText("同步文件有待确认的改动，输入同步口令后可验证") {
 		t.Fatalf("pending line missing: %q", tt.Texts())
 	}
 	if err := tt.Click("查看"); err != nil {

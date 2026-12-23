@@ -2,10 +2,13 @@ package view
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
@@ -20,7 +23,69 @@ var overviewSnapshots = []snapshot{
 		}
 	}},
 	{name: "empty-overview-stopped", page: env.Overview, prep: stopCore},
+	{name: "overview-connecting", page: env.Overview, prep: connectSlowly},
+	{name: "overview-idle", page: env.Overview, desktop: true, prep: func(t *testing.T, api *fake.Fake, _ *Shell, _ *ui.Tester) {
+		if err := api.SetSystemProxy(false); err != nil {
+			t.Fatal(err)
+		}
+	}},
+	{name: "overview-port-taken", page: env.Overview, prep: withStatus(func(st *model.Status) {
+		const why = "代理端口 %d 已被其他程序占用（可能是另一款代理软件）。请在「设置 › 代理」中换一个端口，或先退出占用它的程序"
+		st.Core, st.CoreError, st.CoreErrorKind = model.CoreError, i18n.Tf(why, st.MixedPort), model.CoreErrorPort
+	})},
+	{name: "overview-error", page: env.Overview, prep: withStatus(func(st *model.Status) {
+		st.Core, st.CoreError = model.CoreError, "Parse config error: proxy 3: missing server"
+	})},
+	{name: "overview-core-missing", page: env.Overview, desktop: true, prep: withStatus(func(st *model.Status) { st.Core = model.CoreMissing })},
+	{name: "overview-hour", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+		tt.Frame()
+		if bars, ok := tt.Access(i18n.T("今天的流量")); ok {
+			tt.Move(bars.Bounds.X+bars.Bounds.W/48, bars.Bounds.Y+bars.Bounds.H/2)
+		}
+	}},
 	{name: "empty-overview-first-run", page: env.Overview, prep: snapFirstRun},
 	{name: "mode-direct-overview", page: env.Overview, prep: setMode(model.ModeDirect)},
 	{name: "mode-global-overview", page: env.Overview, prep: setMode(model.ModeGlobal)},
+}
+
+// connectSlowly leaves the core starting.
+func connectSlowly(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+	stopCore(t, api, nil, nil)
+	api.Delay = time.Hour
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = api.StartCore()
+	}()
+	for api.Status().Core != model.CoreStarting {
+		time.Sleep(time.Millisecond)
+	}
+	t.Cleanup(func() {
+		_ = api.CancelStart()
+		<-done
+		api.Delay = 0
+	})
+	tt.Frame()
+}
+
+// coreStateAPI is the fake API in a state of the core it does not get into.
+type coreStateAPI struct {
+	app.API
+	edit func(st *model.Status)
+}
+
+func (a coreStateAPI) Status() model.Status {
+	st := a.API.Status()
+	a.edit(&st)
+	return st
+}
+
+// withStatus has the window show the status as edit changes it, of a core
+// that does not run.
+func withStatus(edit func(st *model.Status)) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
+	return func(t *testing.T, api *fake.Fake, s *Shell, _ *ui.Tester) {
+		stopCore(t, api, nil, nil)
+		s.api = coreStateAPI{api, edit}
+		s.env.API = s.api
+	}
 }

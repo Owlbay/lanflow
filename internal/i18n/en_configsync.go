@@ -111,9 +111,7 @@ func init() {
 			"输入同步口令…":      "Enter sync passphrase…",
 			"用本机配置覆盖同步文件？": "Overwrite the sync file with this machine's configuration?",
 			"同步文件中待确认的改动不会被加载；原文件先备份到数据目录的 sync-backups 文件夹，再写入本机配置。": "The change waiting in the sync file will not be loaded; the file is first backed up to the sync-backups folder in the data directory, then this machine's configuration is written.",
-			"覆盖文件": "Overwrite file",
-			"同步文件有待确认的改动，请查看后加载或用本机配置覆盖。":           "The sync file has a change to confirm. Look at it, then load it or overwrite it with this machine's configuration.",
-			"同步文件有待确认的改动；输入同步口令后可验证并加载，也可以查看后手动确认。": "The sync file has a change to confirm. Enter the sync passphrase to verify and load it, or look at it and confirm by hand.",
+			"覆盖文件":       "Overwrite file",
 			"数据包清单未验证":   "Data bundle manifest not verified",
 			"%s查看计划并确认。": "%s Review the plan and confirm.",
 

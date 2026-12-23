@@ -1,4 +1,4 @@
-// The rows of the routes: under the map in the 出口 card, or beside it.
+// The rows of the routes, under the map in the 出口 card.
 
 package overview
 
@@ -12,24 +12,6 @@ import (
 	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
 )
-
-// routesMinH shows two routes.
-const routesMinH = 136
-
-// routeCard is the list of routes beside the globe, for the overview until
-// its cards are laid out anew with exitsCard.
-func (p *Page) routeCard(c *ui.Context, st model.Status, rs []route) {
-	// Basis 0: the card takes the height the cards under it leave and
-	// scrolls in itself, rather than pushing them out of a short window. It
-	// keeps room for two routes; below that the column scrolls (side-cards).
-	env.Card(c).Clip().Grow(1).Shrink(1).Basis(0).MinHeight(routesMinH).Children(func() {
-		sc := ui.Scroll(c.Key("routes")).Fill()
-		h := sc.Bounds().H
-		sc.Children(func() {
-			ui.Column(c).MinHeight(h).Justify(ui.Center).Children(func() { p.routeRows(c, st, rs, false) })
-		})
-	})
-}
 
 // pathNote is the line under a route about its path, and its colour. Only
 // a contradiction (PathSuspicious: 「名称为台湾，实测出口在香港」) is a warning

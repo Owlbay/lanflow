@@ -96,9 +96,6 @@ func init() {
 
 			// Overview, Probe & Subs Progress (Wave 3D)
 			"%d 秒前":        "%d s ago",
-			"打开订阅页":        "Open Subscriptions",
-			"更新「%s」":       "Update “%s”",
-			"更新当前订阅":       "Update Current Subscription",
 			"更新订阅":         "Update Subscription",
 			"复制报告":         "Copy Report",
 			"导出报告":         "Export Report",

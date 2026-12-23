@@ -1,6 +1,7 @@
-// Package overview is the 概览 page (docs/design.md §5.1): the switches,
-// the exit map with its route list, the subscription and live-speed
-// cards and the terminal proxy command.
+// Package overview is the 概览 page (specs/ui-redesign §9.2): cards with the
+// connection (hero.go), the speeds, the mode, the switches, the subscription
+// and the connections (tiles.go), the exit map with its routes (exitmap.go)
+// and the traffic of the day (traffic.go).
 package overview
 
 import (
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,31 +28,43 @@ type Page struct {
 	e *env.Env
 
 	mu            sync.Mutex
-	pendingCore   *bool // optimistic switch states while an action runs
-	pendingProxy  *bool
+	pendingCore   *bool // the phone's connect button while its action runs
 	pendingMode   *model.Mode
 	probing       bool
-	testingAll    bool   // header 全部测速 running
+	testingAll    bool   // 全部测速 was started here and goes on
+	testsStopped  bool   // and was stopped here
 	updatingSub   bool   // header 更新订阅 (all) running
-	updatingSubID string // subscription ID currently updating inline/header
-	restarting    bool   // header 重启内核 running
-	side          float32 // the side column's share in percent, 0 = sideDefault (divider.go), remembered in the UI state
+	updatingSubID string // subscription ID the header updates
+	restarting    bool   // 重启内核 running
+
+	link    connecting                 // hero.go
+	turning map[string]env.SwitchState // the slow switches on their way, by switchTile.key; UI thread only
+
+	stats      model.TrafficStats // today's, read again when statsStale or on another day
+	statsStale *env.Stale
+	statsDay   int
+	exits      []model.ExitRoute // the last ones in use, for the colors of stats
+	clock      func() time.Time  // time.Now but in tests
 
 	flows     map[string]*flow // exit map animation state by route group
 	land      landCache
-	ground    ground     // the graticule and land dots, drawn once per view (globe_ground.go)
-	view      viewState  // projection glide
+	ground    ground       // the graticule and the land, drawn once per view (globe_ground.go)
+	view      viewState    // projection glide
 	dests     destState    // destination countries by route
 	desc      mapDescCache // cached map accessibility description
 	hits      []hitArc     // arcs of the last frame, for click testing
-	hitOrigin [2]float32 // map box origin of the last frame
-	chartLine ui.Path    // reused paths for speedChart
+	hitOrigin [2]float32   // map box origin of the last frame
+	downCurve curve        // the cards of the speeds
+	upCurve   curve
+	chartLine ui.Path // reused paths for speedChart
 	chartArea ui.Path
 	chartUp   ui.Path
 }
 
 // New returns the page.
-func New(e *env.Env) *Page { return &Page{e: e, flows: map[string]*flow{}} }
+func New(e *env.Env) *Page {
+	return &Page{e: e, flows: map[string]*flow{}, statsStale: env.Watch(e.API, app.TopicStats), clock: time.Now}
+}
 
 // ProxyCommand is the shell command that points a terminal at the proxy,
 // for the usual shell of the system goos names (a runtime.GOOS value):
@@ -62,128 +76,194 @@ func ProxyCommand(port int, goos string) string { return env.ShellCommandFor(por
 func (p *Page) View(c *ui.Context) {
 	k := p.e.Kit
 	st := p.e.API.Status()
+	phone := env.PhoneUI && p.e.Phone
 	var tools func()
-	if st.HasSubscriptions && !(env.PhoneUI && p.e.Phone) {
-		tools = func() { p.headerTools(c, st) }
+	if st.HasSubscriptions && !phone {
+		tools = func() { env.HeaderTools(c, p.tools(c, st)) }
 	}
 	k.Header(c, i18n.T("概览"), "", tools)
-	if !st.HasSubscriptions {
+	switch {
+	case !st.HasSubscriptions:
 		p.emptyState(c, st)
-		return
-	}
-	if env.PhoneUI && p.e.Phone {
+	case phone:
 		p.phoneView(c, st)
-		return
+	default:
+		p.cards(c, st)
 	}
-	// The whole page fits the window without scrolling (docs/design.md
-	// §4): under the switches, the exit globe takes the left two thirds
-	// and all the height; the routes, the subscription, the speed and the
-	// terminal command stack on the right, the routes taking what the
-	// others leave.
-	// The routes are read, and their speeds eased, once per build for
-	// both the map and the list.
+}
+
+// The width of the page, its margins included, from which the cards go in
+// four columns with the exits on the left; a finger's sizes need more. Below,
+// the exits go across. Below roomyWidth a column is too narrow for a card: the
+// small ones go in pairs.
+const (
+	wideDesktop = 760
+	wideTouch   = 860
+	roomyWidth  = 730
+)
+
+// The least heights of the 出口 card, across the page and beside the others,
+// with two routes; the page scrolls where there is no room for them.
+const (
+	exitsMinHeight = 340
+	exitsAcross    = 360
+)
+
+// cards lays the page out. What does not fit the window scrolls; what room
+// is left goes to the exits and the traffic of the day.
+func (p *Page) cards(c *ui.Context, st model.Status) {
+	z := env.Sizes(c)
+	// The routes are read, and their speeds eased, once per build for both
+	// the map and the list.
 	rs := p.routes(time.Now())
-	p.e.PaneSize(env.SizeOverviewSide, &p.side)
-	side := p.sideShare()
-	ui.Column(c).Grow(1).Padding(0, 24, 20, 24).Gap(16).Clip().Children(func() {
-		p.switches(c, st)
-		// The divider between the map and the side column drags (or,
-		// focused, takes the arrows) to give either more room: long node
-		// names and merged groups in the route list, or a bigger globe.
-		main := ui.Row(c.Key("main")).Grow(1).Shrink(1).MinHeight(0).AlignItems(ui.Stretch)
-		total := main.Bounds().W
-		main.Children(func() {
-			p.exitCard(c, st, rs, 100-side)
-			p.sideDivider(c, total)
-			ui.Column(c).Grow(side).Basis(0).MinWidth(sideMinWidth).MinHeight(0).Gap(8).Children(func() {
-				// In a short window (or when a banner opens under the
-				// switches) the cards above scroll rather than pushing
-				// the terminal proxy row past the clipped page bottom.
-				cards := ui.Scroll(c.Key("side-cards")).Grow(1).Shrink(1).MinHeight(0)
-				cardsH := cards.Bounds().H
-				cards.Children(func() {
-					col := ui.Column(c).Gap(8)
-					if cardsH > 0 {
-						col.MinHeight(cardsH)
-					}
-					col.Children(func() {
-						p.routeCard(c, st, rs)
-						p.subscriptionCard(c, st)
-						p.speedCard(c, st)
+	up, down := p.e.API.TrafficHistory()
+
+	sc := ui.Scroll(c.Key("cards")).Grow(1).Shrink(1).MinHeight(0)
+	room := sc.Bounds()
+	if room.W == 0 { // the first frame
+		room.W, _ = c.Size()
+		c.Invalidate()
+	}
+	wide := room.W >= wideDesktop
+	if p.e.Touch {
+		wide = room.W >= wideTouch
+	}
+	hero := func() { p.heroCard(c, st, rs).Grow(1) }
+	exits := func() ui.Element { return p.exitsCard(c, st, rs) }
+	speeds := []func(){
+		func() { p.speedCard(c, st, false, down) },
+		func() { p.speedCard(c, st, true, up) },
+	}
+	mode := func() { p.modeCard(c, st) }
+	switches := []func(){
+		func() { p.proxyCard(c, st) },
+		func() { p.tunCard(c, st) },
+	}
+	switch {
+	case p.e.Mobile && env.Material(): // no 抓包 there
+		switches = []func(){func() { p.snifferCard(c) }}
+	case p.e.Mobile:
+		switches = []func(){func() { p.snifferCard(c) }, func() { p.captureCard(c) }}
+	}
+	counts := []func(){
+		func() { p.subscriptionCard(c) },
+		func() { p.connectionsCard(c) },
+	}
+
+	sc.Children(func() {
+		page := ui.Column(c).MinHeight(room.H).Padding(4, z.PagePad, z.PagePad, z.PagePad).Gap(z.CardGap)
+		page.Children(func() {
+			p.coreBanners(c, st)
+			if env.TextScale(c) >= 1.5 { // enlarged text: no small cards side by side
+				p.heroCard(c, st, rs)
+				for _, card := range slices.Concat([]func(){mode}, switches, speeds, counts) {
+					card()
+				}
+				exits().MinHeight(exitsAcross)
+				p.trafficCard(c)
+				return
+			}
+			modeSpan := columns - len(switches)
+			if wide {
+				row(c, []int{2, 1, 1}, slices.Concat([]func(){hero}, speeds)...)
+				row(c, []int{modeSpan, 1, 1}, slices.Concat([]func(){mode}, switches)...)
+				ui.Row(c).Gap(z.CardGap).Grow(1).AlignItems(ui.Stretch).Children(func() {
+					exits().Grow(1).Basis(0).MinWidth(0).MinHeight(exitsMinHeight)
+					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(z.CardGap).Children(func() {
+						row(c, []int{2, 2}, counts...)
+						p.trafficCard(c).Grow(1)
 					})
 				})
-				if !p.e.Mobile { // no terminal there
-					p.terminalRow(c, st)
-				}
-			})
+				return
+			}
+			p.heroCard(c, st, rs)
+			roomy := room.W >= roomyWidth
+			if roomy {
+				row(c, []int{modeSpan, 1, 1}, slices.Concat([]func(){mode}, switches)...)
+			} else {
+				ui.Row(c).Gap(z.CardGap).AlignItems(ui.Stretch).Children(func() {
+					ui.Column(c).Grow(3).Basis(0).MinWidth(0).Children(mode)
+					for _, s := range switches {
+						ui.Column(c).Grow(2).Basis(0).MinWidth(0).Children(s)
+					}
+				})
+			}
+			exits().Grow(1).MinHeight(exitsAcross)
+			if roomy {
+				row(c, []int{1, 1, 1, 1}, slices.Concat(speeds, counts)...)
+			} else {
+				row(c, []int{2, 2}, speeds...)
+				row(c, []int{2, 2}, counts...)
+			}
+			p.trafficCard(c)
 		})
 	})
 }
 
-// headerTools draws high-frequency quick actions in the desktop overview header:
-// 全部测速, 更新订阅 and 重启内核.
-func (p *Page) headerTools(c *ui.Context, st model.Status) {
-	k := p.e.Kit
+// columns is how many equal columns the cards are laid out in.
+const columns = 4
+
+// row lays cards out side by side, each spanning so many of the columns.
+func row(c *ui.Context, spans []int, cards ...func()) {
+	ui.Grid(c).Columns(columns).Gap(env.Sizes(c).CardGap).Children(func() {
+		for i, card := range cards {
+			ui.Column(c).ColumnSpan(spans[i]).MinWidth(0).Children(card)
+		}
+	})
+}
+
+// tools are the header's: 全部测速, 更新订阅 and, under ⋯, 重启内核 and 复制终端代理命令.
+func (p *Page) tools(c *ui.Context, st model.Status) env.Tools {
 	p.mu.Lock()
-	testingAll, updatingSub, updatingSubID, restarting := p.testingAll, p.updatingSub, p.updatingSubID, p.restarting
+	updatingSub, updatingSubID, restarting := p.updatingSub, p.updatingSubID, p.restarting
 	p.mu.Unlock()
 	running := st.Core == model.CoreRunning
 	cur := p.currentSub()
 	subBusy := updatingSub || st.SubsUpdatingTotal > 0 || (cur != nil && (cur.Updating || updatingSubID == cur.ID))
-
-	testBtn := ui.Button(c.Key("quick-test"), "").Label(i18n.T("全部测速")).Tooltip(i18n.T("测试全部节点延迟")).Disabled(!running || testingAll)
-	testBtn.Children(func() {
-		if testingAll {
-			ui.Spinner(c).Size(12, 12)
-		} else {
-			k.Icon(c, "bolt", 13)
-		}
-		ui.Text(c, i18n.T("全部测速")).SingleLine()
-	})
-	if testBtn.Clicked() {
-		p.testAllDelays()
-	}
-
-	subTip := i18n.T("更新全部订阅")
-	if cur != nil {
-		if cur.Source == "file" {
-			subTip = i18n.T("更新（重新读取文件）")
-		} else {
-			subTip = i18n.Tf("更新「%s」", cur.Name)
-		}
-	}
-	subBtn := ui.Button(c.Key("quick-sub"), "").Label(i18n.T("更新订阅")).Tooltip(subTip).Disabled(!st.HasSubscriptions || subBusy)
-	subBtn.Children(func() {
-		if subBusy {
-			ui.Spinner(c).Size(12, 12)
-		} else {
-			k.Icon(c, "refresh", 13)
-		}
-		ui.Text(c, i18n.T("更新订阅")).SingleLine()
-	})
-	if subBtn.Clicked() {
-		if cur != nil {
-			p.updateSub(*cur)
-		} else {
-			p.updateAllSubs()
-		}
-	}
-
+	t := env.Tools{Buttons: []env.Btn{
+		p.testAllButton(running),
+		{Icon: "refresh", Label: i18n.T("更新订阅"), Busy: subBusy, Disabled: subBusy, OnClick: func() {
+			if cur != nil {
+				p.updateSub(*cur)
+			} else {
+				p.updateAllSubs()
+			}
+		}},
+	}}
 	if p.e.Mobile && env.Material() {
-		return // Android starts and stops the core with the VPN switch only
+		return t // Android starts and stops the core with the VPN switch only
 	}
-	restartBtn := ui.Button(c.Key("quick-restart"), "").Label(i18n.T("重启内核")).Tooltip(i18n.T("重启内核")).Disabled(!running || restarting)
-	restartBtn.Children(func() {
-		if restarting {
-			ui.Spinner(c).Size(12, 12)
-		} else {
-			k.Icon(c, "power", 13)
+	t.More = func(m *ui.Menu) {
+		if m.Item(i18n.T("重启内核")).Disabled(!running || restarting).Chosen() {
+			p.restartCore()
 		}
-		ui.Text(c, i18n.T("重启内核")).SingleLine()
-	})
-	if restartBtn.Clicked() {
-		p.restartCore()
+		if !p.e.Mobile && m.Item(i18n.T("复制终端代理命令")).Chosen() { // no terminal there
+			goos := runtime.GOOS
+			if p.e.Mac {
+				goos = "darwin"
+			}
+			c.WriteClipboard(ProxyCommand(st.MixedPort, goos))
+			p.e.Toast(i18n.T("已复制"), false)
+		}
 	}
+	return t
+}
+
+// testAllButton tests all nodes, and stops the tests under way, wherever they
+// were started.
+func (p *Page) testAllButton(running bool) env.Btn {
+	p.mu.Lock()
+	testing := p.testingAll
+	p.mu.Unlock()
+	px := p.e.API.Proxies()
+	if !testing && px.TestTotal == 0 {
+		return env.Btn{Icon: "bolt", Label: i18n.T("全部测速"), Disabled: !running, OnClick: p.testAllDelays}
+	}
+	b := env.Btn{Icon: "bolt", Busy: true, Label: i18n.T("停止"), OnClick: p.cancelTests}
+	if px.TestTotal > 0 {
+		b.Label = i18n.Tf("停止 %d/%d", px.TestDone, px.TestTotal)
+	}
+	return b
 }
 
 // currentSub returns a copy of the active subscription, or nil if none is selected.
@@ -197,21 +277,57 @@ func (p *Page) currentSub() *model.Subscription {
 	return nil
 }
 
+// testAllDelays tests all nodes and, as this page shows no node, notifies how
+// many answered.
 func (p *Page) testAllDelays() {
 	p.mu.Lock()
 	if p.testingAll {
 		p.mu.Unlock()
 		return
 	}
-	p.testingAll = true
+	p.testingAll, p.testsStopped = true, false
 	p.mu.Unlock()
 	p.e.Run(func() error {
 		err := p.e.API.TestAllDelays()
 		p.mu.Lock()
 		p.testingAll = false
+		stopped := p.testsStopped
 		p.mu.Unlock()
-		return err
-	}, i18n.T("测速完成"))
+		if err != nil || stopped {
+			return err
+		}
+		if ok, timeout := tally(p.e.API.Proxies()); ok+timeout > 0 {
+			p.e.Toast(i18n.Tf("%d 个可用，%d 个超时", ok, timeout), false)
+		}
+		return nil
+	}, "")
+}
+
+// cancelTests ends the tests under way. The results that came stay.
+func (p *Page) cancelTests() {
+	p.mu.Lock()
+	p.testsStopped = true
+	p.mu.Unlock()
+	p.e.Run(p.e.API.CancelDelayTests, "")
+}
+
+// tally counts the nodes that answered their last test, and those that did
+// not.
+func tally(px model.ProxySnapshot) (ok, timeout int) {
+	groups := map[string]bool{"DIRECT": true, "REJECT": true}
+	for _, g := range px.Groups {
+		groups[g.Name] = true
+	}
+	for name, n := range px.Proxies {
+		switch {
+		case groups[name]:
+		case n.Delay > 0:
+			ok++
+		case n.Delay < 0:
+			timeout++
+		}
+	}
+	return ok, timeout
 }
 
 func (p *Page) updateSub(s model.Subscription) {
@@ -281,18 +397,9 @@ func (p *Page) restartCore() {
 func (p *Page) emptyState(c *ui.Context, st model.Status) {
 	k := p.e.Kit
 	ui.Column(c).Grow(1).Center().Gap(20).Children(func() {
-		k.Empty(c, "subs", i18n.T("还没有订阅"), i18n.T("导入机场提供的订阅链接或 YAML 配置文件后即可开始使用。"), func() {
-			url, file := ui.PrimaryButton(c, i18n.T("导入订阅")), ui.Button(c, i18n.T("从文件导入"))
-			if p.e.Touch { // a finger's size
-				url.MinHeight(env.TouchSize)
-				file.MinHeight(env.TouchSize)
-			}
-			if url.Clicked() {
-				p.e.Navigate(env.Subs, "import-url")
-			}
-			if file.Clicked() {
-				p.e.Navigate(env.Subs, "import-file")
-			}
+		k.Empty(c, "subs", i18n.T("还没有订阅"), "", func() {
+			env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("导入订阅"), OnClick: func() { p.e.Navigate(env.Subs, "import-url") }})
+			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("从文件导入"), OnClick: func() { p.e.Navigate(env.Subs, "import-file") }})
 		})
 		if st.Core == model.CoreMissing {
 			ui.Box(c).MaxWidth(520).Children(func() { p.missingBanner(c, st) })
@@ -300,228 +407,29 @@ func (p *Page) emptyState(c *ui.Context, st model.Status) {
 	})
 }
 
-// ---- switches ----
-
-func (p *Page) switches(c *ui.Context, st model.Status) {
-	t := c.Theme()
-	k := p.e.Kit
-	p.mu.Lock()
-	pc, pp, pm := p.pendingCore, p.pendingProxy, p.pendingMode
-	p.mu.Unlock()
-	busy := st.Core == model.CoreStarting || st.Core == model.CoreMissing
-
-	// Two columns of two rows (内核 / 系统代理 beside TUN / 模式): the
-	// group stays 80 pt high, leaving the room to the exit map.
-	k.Section(c, "", "", func() {
-		ui.Row(c).AlignItems(ui.Stretch).Children(func() {
-			ui.Column(c).Grow(1).Basis(0).Dividers(1, t.Border).Children(func() { p.coreRows(c, st, pc, pp, busy) })
-			ui.Box(c).Width(1).Background(t.Border).Shrink(0)
-			ui.Column(c).Grow(1).Basis(0).Dividers(1, t.Border).Children(func() { p.modeRows(c, st, pm, busy) })
-		})
-	})
-}
-
-// coreRows are the 内核 and 系统代理 rows of the switch group.
-func (p *Page) coreRows(c *ui.Context, st model.Status, pc, pp *bool, busy bool) {
-	t := c.Theme()
-	k := p.e.Kit
-	{
-		// 内核
-		coreOn := st.Core == model.CoreRunning || st.Core == model.CoreStarting
-		if pc != nil {
-			coreOn = *pc
-		}
-		label, action := i18n.T("内核"), i18n.T("内核开关")
-		if p.e.Mobile { // the core runs in the system VPN: its switch is the VPN's
-			label, action = "VPN", i18n.T("连接 VPN")
-			if coreOn {
-				action = i18n.T("断开 VPN")
-			}
-		}
-		row(c, label, func() {
-			switch st.Core {
-			case model.CoreRunning:
-				k.Dot(c, "green")
-				ui.Text(c, i18n.T("运行中")).FontSize(13).SingleLine().Shrink(0)
-				// The time first: a narrow window cuts the end off, and the
-				// version also shows at the foot of the sidebar.
-				meta := ""
-				if !st.StartedAt.IsZero() {
-					meta = strings.TrimSpace(i18n.Tf(" · 已运行 %s", env.FmtUptime(time.Since(st.StartedAt))))
-				}
-				if st.CoreVersion != "" {
-					if meta != "" {
-						meta += " "
-					}
-					meta += "· " + st.CoreVersion
-				}
-				ui.Text(c, meta).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Tooltip(strings.TrimPrefix(meta, "· "))
-			case model.CoreStarting:
-				ui.Spinner(c).Size(12, 12).Label(i18n.T("启动中"))
-				ui.Text(c, i18n.T("启动中…")).FontSize(13)
-			case model.CoreError:
-				k.Dot(c, "red")
-				ui.Text(c, i18n.T("内核异常")).FontSize(13).TextColor(t.Danger)
-			case model.CoreMissing:
-				k.Dot(c, "red")
-				ui.Text(c, i18n.T("未找到内核")).FontSize(13).TextColor(t.Danger)
-			default:
-				k.Dot(c, "gray")
-				ui.Text(c, i18n.T("未启动")).FontSize(13).TextColor(t.TextMuted)
-			}
-		}, func() {
-			on := coreOn
-			ui.Switch(c, &on).Label(action).Disabled(busy).OnChange(func() {
-				p.setPending(&p.pendingCore, on)
-				if on {
-					p.run(func() error { return p.e.API.StartCore() }, i18n.T("内核已启动"), &p.pendingCore)
-				} else {
-					p.run(func() error { return p.e.API.StopCore() }, i18n.T("内核已停止"), &p.pendingCore)
-				}
-			})
-		})
-		p.coreBanners(c, st)
-		if p.e.Mobile {
-			return // no system proxy on iOS and Android
-		}
-
-		// 系统代理
-		proxyOn := st.Core == model.CoreRunning && st.SystemProxy
-		if pp != nil {
-			proxyOn = *pp
-		}
-		port := st.MixedPort
-		if port == 0 {
-			port = 7890
-		}
-		row(c, i18n.T("系统代理"), func() {
-			ui.Text(c, fmt.Sprintf("127.0.0.1:%d", port)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
-		}, func() {
-			on := proxyOn
-			if st.ShowProxyHint && !on {
-				// First-run bubble after the first import + start (docs/design.md §8.1).
-				tip := env.ClickableRow(c, i18n.T("打开以让系统流量走代理，点击关闭提示")).Gap(6).AlignItems(ui.Center).Padding(4, 10).Radius(8).Background(t.Accent).Shrink(1)
-				tip.Children(func() {
-					// Shrinks and cuts the text in a narrow column rather
-					// than running over the 模式 row beside it.
-					hint := i18n.T("打开以让系统流量走代理")
-					ui.Text(c, hint).FontSize(12).TextColor(t.AccentText).SingleLine().Shrink(1).Tooltip(hint)
-					ui.Box(c).TextColor(t.AccentText.Alpha(0.8)).Children(func() { k.Icon(c, "close", 11) })
-				})
-				if tip.Clicked() {
-					p.e.Run(p.e.API.DismissProxyHint, "")
-				}
-				ui.Box(c).Width(0).Height(0).Margin(0, -3, 0, 0).Children(func() {
-					ui.Box(c).Width(6).Height(6).Background(t.Accent).Rotate(45).Margin(0, 0, 0, -3)
-				})
-			}
-			ui.Switch(c, &on).Label(i18n.T("系统代理开关")).Disabled(busy).OnChange(func() {
-				p.setPending(&p.pendingProxy, on)
-				msg := i18n.T("系统代理已关闭")
-				if on {
-					msg = i18n.T("系统代理已开启")
-				}
-				p.run(func() error { return p.e.API.SetSystemProxy(on) }, msg, &p.pendingProxy)
-			})
-		})
+// coreBanners is the banner about the config sync, when it needs the user
+// (docs/config-sync.md): a refused change, conflict copies, or sealed links
+// waiting for the passphrase. The details are in 设置 › 同步. What is wrong
+// with the core the connection card says, and missingBanner on a phone.
+func (p *Page) coreBanners(c *ui.Context, _ model.Status) {
+	cs := p.e.API.ConfigSyncStatus()
+	msg, kind := "", "warn"
+	switch {
+	case cs.Error != "":
+		msg, kind = i18n.Tf("同步文件的修改没有加载，配置保持不变：%s", cs.Error), "error"
+	case cs.Pending != nil && cs.Pending.Reason == model.SyncUnverifiedLocked:
+		msg = i18n.T("同步文件有待确认的改动，输入同步口令后可验证")
+	case cs.Pending != nil:
+		msg = i18n.T("同步文件有待确认的改动")
+	case len(cs.Conflicts) > 0:
+		msg = i18n.Tf("同步文件有冲突副本（%s），请选择保留哪一个。", strings.Join(cs.Conflicts, i18n.T("、")))
+	case cs.Locked:
+		msg, kind = i18n.T("输入同步口令以解锁订阅链接。"), "info"
+	default:
+		return
 	}
-}
-
-// modeRows are the TUN 模式 and 模式 rows of the switch group.
-func (p *Page) modeRows(c *ui.Context, st model.Status, pm *model.Mode, busy bool) {
-	t := c.Theme()
-	{
-		// TUN: next to the system proxy so it can be switched without a trip
-		// to 设置 › 代理 (the first time it guides through the helper install).
-		// On iOS and Android the system VPN is the TUN.
-		if !p.e.Mobile {
-			row(c, i18n.T("TUN 模式"), func() {
-				desc := i18n.T("接管所有应用的流量")
-				switch {
-				case st.HelperReinstall:
-					desc = i18n.T("需要重新安装权限组件")
-				case !st.TUNAvailable && env.NoTUNHelper(p.e):
-					desc = i18n.T("Linux 版暂不支持")
-				case !st.TUNAvailable:
-					desc = i18n.T("首次开启需安装权限组件")
-				}
-				ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).Tooltip(desc)
-			}, func() {
-				on := st.TUN
-				ui.Switch(c, &on).Label(i18n.T("TUN 模式开关")).Disabled(busy || (!st.TUN && !st.TUNAvailable && env.NoTUNHelper(p.e))).OnChange(func() { env.SetTUN(p.e, on) })
-			})
-		}
-
-		mode := st.Mode
-		if pm != nil {
-			mode = *pm
-		}
-		row(c, i18n.T("模式"), nil, func() { p.modeControl(c, mode) })
-	}
-}
-
-// coreBanners are the banners under the core's switch that need the
-// user: the core crashed, is missing, or the config sync waits.
-func (p *Page) coreBanners(c *ui.Context, st model.Status) {
-	k := p.e.Kit
-	if st.Core == model.CoreError {
-		ui.Box(c).Padding(0, 12, 10, 12).Children(func() {
-			msg := i18n.T("Mihomo 内核意外退出，自动重启也失败了。系统代理已自动关闭，避免断网。")
-			if st.CoreError != "" {
-				msg = i18n.Tf("Mihomo 内核意外退出：%s。系统代理已自动关闭，避免断网。", st.CoreError)
-			}
-			if p.e.Mobile { // no system proxy: the VPN went down with the core
-				msg = i18n.T("Mihomo 内核意外退出，自动重启也失败了，VPN 已断开。")
-				if st.CoreError != "" {
-					msg = i18n.Tf("Mihomo 内核意外退出：%s。VPN 已断开。", st.CoreError)
-				}
-			}
-			k.Banner(c, "error", msg, func() {
-				if ui.Button(c, i18n.T("查看日志")).Clicked() {
-					p.e.Navigate(env.Logs, "")
-				}
-				if ui.PrimaryButton(c, i18n.T("重新启动")).Clicked() {
-					p.run(func() error { return p.e.API.RestartCore() }, i18n.T("内核已重启"), nil)
-				}
-			})
-		})
-	}
-	if st.Core == model.CoreMissing {
-		ui.Box(c).Padding(0, 12, 10, 12).Children(func() { p.missingBanner(c, st) })
-	}
-	// 配置同步 (docs/config-sync.md): a refused change, conflict
-	// copies or sealed links waiting for the passphrase need the user;
-	// the details are in 设置 › 同步.
-	if cs := p.e.API.ConfigSyncStatus(); cs.Error != "" || len(cs.Conflicts) > 0 || cs.Locked || cs.Pending != nil {
-		ui.Box(c).Padding(0, 12, 10, 12).Children(func() {
-			msg := i18n.Tf("同步文件有冲突副本（%s），请选择保留哪一个。", strings.Join(cs.Conflicts, i18n.T("、")))
-			kind := "warn"
-			if len(cs.Conflicts) == 0 {
-				msg, kind = i18n.T("输入同步口令以解锁订阅链接。"), "info"
-			}
-			if cs.Pending != nil {
-				msg, kind = i18n.T("同步文件有待确认的改动，请查看后加载或用本机配置覆盖。"), "warn"
-				if cs.Pending.Reason == model.SyncUnverifiedLocked {
-					msg = i18n.T("同步文件有待确认的改动；输入同步口令后可验证并加载，也可以查看后手动确认。")
-				}
-			}
-			if cs.Error != "" {
-				msg, kind = i18n.Tf("同步文件的修改没有加载，配置保持不变：%s", cs.Error), "error"
-			}
-			k.Banner(c, kind, msg, func() {
-				if ui.Button(c, i18n.T("查看")).Clicked() {
-					p.e.Navigate(env.Settings, "sync")
-				}
-			})
-		})
-	}
-}
-
-// modeControl is the 规则 / 全局 / 直连 segmented control.
-func (p *Page) modeControl(c *ui.Context, mode model.Mode) ui.Element {
-	idx := modeIndex(mode)
-	return ui.Segmented(c, &idx, i18n.T("规则"), i18n.T("全局"), i18n.T("直连")).Label(i18n.T("模式")).OnChange(func() {
-		p.setMode(modes[idx])
+	p.e.Kit.Banner(c, kind, msg, func() {
+		env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("查看"), OnClick: func() { p.e.Navigate(env.Settings, "sync") }})
 	})
 }
 
@@ -537,7 +445,7 @@ func (p *Page) setMode(m model.Mode) {
 		p.pendingMode = nil
 		p.mu.Unlock()
 		return err
-	}, i18n.Tf("已切换到%s模式", env.ModeName(m)))
+	}, "")
 }
 
 var modes = []model.Mode{model.ModeRule, model.ModeGlobal, model.ModeDirect}
@@ -551,21 +459,7 @@ func modeIndex(m model.Mode) int {
 	return 0
 }
 
-// row is a settings row with a fixed-width label, middle content and a
-// right-aligned control.
-func row(c *ui.Context, label string, middle func(), control func()) {
-	ui.Row(c).MinHeight(40).Padding(6, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(13).MinWidth(84).Shrink(0).SingleLine()
-		if middle != nil {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(1).Children(middle)
-		}
-		ui.Spacer(c)
-		if control != nil {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(1).Children(control)
-		}
-	})
-}
-
+// setPending shows a switch as v until run is done with its job.
 func (p *Page) setPending(field **bool, v bool) {
 	p.mu.Lock()
 	b := v
@@ -592,25 +486,19 @@ func (p *Page) missingBanner(c *ui.Context, st model.Status) {
 	dl := p.e.API.CoreDownload()
 	if dl.Active {
 		p.e.Kit.Banner(c, "info", env.CoreDownloadText(dl), func() {
-			ui.Spinner(c).Label(i18n.T("正在下载内核")).Size(14, 14)
+			env.Spinner(c, env.Sizes(c).IconInline, i18n.T("正在下载内核"))
 		})
 		return
 	}
-	msg := i18n.T("未找到 Mihomo 内核：内核文件不存在或无法执行。可下载官方内核，或选择本机已有的内核文件。")
-	if st.CoreError != "" {
-		msg = i18n.Tf("未找到 Mihomo 内核：%s", st.CoreError)
-	}
-	if dl.Error != "" {
-		msg = dl.Error
-	}
-	p.e.Kit.Banner(c, "error", msg, func() {
-		if ui.Button(c, i18n.T("选择内核文件")).Clicked() {
-			go p.pickCore()
-		}
-		if ui.PrimaryButton(c, i18n.T("下载内核")).Clicked() {
-			p.e.Run(func() error { return p.e.API.DownloadCore("") }, i18n.T("Mihomo 内核已下载完成"))
-		}
-	})
+	p.e.Kit.Banner(c, "error", missingReason(st, dl), func() { p.coreButtons(c) })
+}
+
+// coreButtons get a core where there is none.
+func (p *Page) coreButtons(c *ui.Context) {
+	env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("选择内核文件"), OnClick: func() { go p.pickCore() }})
+	env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("下载内核"), OnClick: func() {
+		p.e.Run(func() error { return p.e.API.DownloadCore("") }, i18n.T("Mihomo 内核已下载完成"))
+	}})
 }
 
 // pickCore lets the user choose a core binary and saves it in settings.
@@ -629,109 +517,6 @@ func (p *Page) pickCore() {
 	}, i18n.T("已选择内核文件"))
 }
 
-// ---- cards ----
-
-// card is a rounded surface the overview's panels share.
-func card(c *ui.Context) ui.Element {
-	t := c.Theme()
-	return ui.Column(c).Radius(10).Background(t.Surface).Border(1, t.Border).Padding(12, 12).Gap(8)
-}
-
-func cardTitle(c *ui.Context, title string, right func()) {
-	ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(24).Children(func() {
-		ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine()
-		ui.Spacer(c)
-		if right != nil {
-			right()
-		}
-	})
-}
-
-func (p *Page) subscriptionCard(c *ui.Context, st model.Status) {
-	t := c.Theme()
-	cur := p.currentSub()
-	p.mu.Lock()
-	updatingID := p.updatingSubID
-	p.mu.Unlock()
-
-	card(c).Shrink(0).Children(func() {
-		// Title row with sibling inline refresh button and chevron link so no
-		// interactive control is nested inside env.Clickable.
-		ui.Row(c).Gap(6).AlignItems(ui.Center).MinHeight(24).Children(func() {
-			ui.Text(c, i18n.T("当前订阅")).FontSize(13).FontWeight(600).SingleLine()
-			ui.Spacer(c)
-			env.Actions(c, func() {
-				if cur != nil {
-					sub := *cur
-					busy := sub.Updating || updatingID == sub.ID
-					tip := i18n.Tf("更新「%s」", sub.Name)
-					if sub.Source == "file" {
-						tip = i18n.T("更新（重新读取文件）")
-					}
-					ref := ui.Button(c.Key("sub-refresh"), "").Label(i18n.T("更新当前订阅")).Tooltip(tip).Padding(4, 6).Disabled(busy).Shrink(0)
-					ref.Children(func() {
-						if busy {
-							ui.Spinner(c).Size(12, 12).Label(i18n.T("更新中"))
-						} else {
-							p.e.Kit.Icon(c, "refresh", 13)
-						}
-					})
-					if ref.Clicked() {
-						p.updateSub(sub)
-					}
-				}
-				chev := ui.Button(c.Key("sub-open"), "").Label(i18n.T("打开订阅页")).Tooltip(i18n.T("打开订阅页")).Padding(4, 6).Shrink(0)
-				chev.Children(func() { p.e.Kit.Icon(c, "chevron", 13) })
-				if chev.Clicked() {
-					p.e.Navigate(env.Subs, "")
-				}
-			})
-		})
-
-		body := env.ClickableColumn(c, i18n.T("当前订阅，打开订阅页")).Gap(8)
-		body.Children(func() {
-			name := "—"
-			if cur != nil {
-				name = cur.Name
-			}
-			ui.Text(c, name).FontSize(17).FontWeight(600).SingleLine().Tooltip(name)
-			if cur == nil {
-				ui.Text(c, i18n.T("尚未选择订阅")).FontSize(12).TextColor(t.TextMuted)
-				return
-			}
-			// Traffic on the left, the expiry on the right: the expiry shows
-			// even when the total traffic is unknown (docs/design.md §5.1 当前订阅).
-			used := cur.Upload + cur.Download
-			// Wraps rather than truncates: in a narrow side column the expiry
-			// goes under the traffic.
-			ui.Row(c).Gap(8).Wrap().Justify(ui.SpaceBetween).Children(func() {
-				traffic := i18n.T("无流量信息")
-				switch {
-				case cur.Total > 0:
-					traffic = i18n.Tf("已用 %s / %s GB", env.FmtGB(used), env.FmtGB(cur.Total))
-				case cur.Source == "file":
-					traffic = i18n.T("本地文件 · 无流量信息")
-				}
-				ui.Text(c, traffic).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Tooltip(traffic)
-				if !cur.Expire.IsZero() {
-					txt, col := expiryText(cur.Expire, time.Now(), t)
-					ui.Text(c, txt).FontSize(12).TextColor(col).FontFeatures("tnum").SingleLine()
-				}
-			})
-			if cur.Total > 0 {
-				frac := float64(used) / float64(cur.Total)
-				bar := ui.Progress(c, min(1, frac)).Label(i18n.T("已用流量"))
-				if frac > 0.85 {
-					bar.TextColor(t.Warning)
-				}
-			}
-		})
-		if body.Clicked() {
-			p.e.Navigate(env.Subs, "")
-		}
-	})
-}
-
 // expiryText is the subscription's expiry label and colour: red once
 // expired, orange within a week, muted otherwise.
 func expiryText(expire, now time.Time, t *ui.Theme) (string, ui.Color) {
@@ -745,78 +530,7 @@ func expiryText(expire, now time.Time, t *ui.Theme) (string, ui.Color) {
 	}
 }
 
-func (p *Page) speedCard(c *ui.Context, st model.Status) {
-	t := c.Theme()
-	run := st.Core == model.CoreRunning
-	up, down := p.e.API.TrafficHistory()
-	cd := card(c).Shrink(0).Gap(6)
-	cd.Children(func() {
-		cardTitle(c, i18n.T("实时速度"), func() {
-			if !run {
-				ui.Text(c, i18n.T("内核未启动")).FontSize(11).TextColor(t.TextMuted).Padding(1, 6).Radius(999).Background(t.TextMuted.Alpha(0.12))
-				return
-			}
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				legend(c, i18n.T("下行"), t.Accent, false)
-				legend(c, i18n.T("上行"), t.TextMuted, true)
-			})
-		})
-		body := ui.Column(c).Gap(4)
-		if !run {
-			body.Opacity(0.5)
-		}
-		body.Children(func() {
-			// In a narrow side column 下行 goes under 上行 rather than both
-			// being cut off.
-			ui.Row(c).Gap(16).GapY(0).Wrap().AlignItems(ui.Baseline).Children(func() {
-				bigNumber(c, "↑", st.Up, run)
-				bigNumber(c, "↓", st.Down, run)
-			})
-			p.speedChart(c, up, down, run)
-			ui.Row(c).Gap(4).GapY(0).Wrap().Children(func() {
-				foot := "—"
-				if run {
-					foot = i18n.Tf("本次 ↑ %s ↓ %s · 连接 %d · 内存 %s", env.FmtBytes(st.TotalUp), env.FmtBytes(st.TotalDown), st.Connections, env.FmtBytes(st.Memory))
-				}
-				// Wraps in a narrow side column instead of cutting off 内存,
-				// at the dots only, never within a figure.
-				for i, part := range strings.Split(foot, " · ") {
-					if i > 0 {
-						part = "· " + part
-					}
-					ui.Text(c, part).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-			})
-		})
-	})
-}
-
-func legend(c *ui.Context, label string, col ui.Color, dashed bool) {
-	t := c.Theme()
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(12, 2).Draw(func(p *ui.Painter, r ui.Rect) {
-			if dashed {
-				p.Line(r.X, r.Y+1, r.X+4, r.Y+1, 1.5, col)
-				p.Line(r.X+7, r.Y+1, r.X+11, r.Y+1, 1.5, col)
-			} else {
-				p.Line(r.X, r.Y+1, r.X+r.W, r.Y+1, 1.5, col)
-			}
-		})
-		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)
-	})
-}
-
-func bigNumber(c *ui.Context, arrow string, v int64, run bool) {
-	t := c.Theme()
-	ui.Row(c).Gap(4).AlignItems(ui.Baseline).Shrink(0).Children(func() {
-		ui.Text(c, arrow).FontSize(13).TextColor(t.TextMuted)
-		txt := "—"
-		if run {
-			txt = env.FmtSpeed(v)
-		}
-		ui.Text(c, txt).FontSize(22).FontFeatures("tnum").SingleLine()
-	})
-}
+// ---- the speeds of the last minute ----
 
 // chartSample describes a single hovered sample on the live speed chart.
 type chartSample struct {
@@ -977,40 +691,17 @@ func (pg *Page) speedChart(c *ui.Context, up, down []int64, run bool) {
 	})
 	ui.Row(c).Children(func() {
 		if hasHover {
-			ui.Text(c, formatHoverReadout(hovered)).FontSize(10).TextColor(t.Text).FontFeatures("tnum").SingleLine()
+			env.Num(c, env.TextMini, formatHoverReadout(hovered)).SingleLine()
 			return
 		}
-		ui.Text(c, i18n.T("60 秒前")).FontSize(10).TextColor(t.TextMuted)
+		env.Text(c, env.TextMini, i18n.T("60 秒前")).TextColor(t.TextMuted)
 		ui.Spacer(c)
-		ui.Text(c, i18n.T("现在")).FontSize(10).TextColor(t.TextMuted)
-	})
-}
-
-// terminalRow shows the shell command with a copy button.
-func (p *Page) terminalRow(c *ui.Context, st model.Status) {
-	t := c.Theme()
-	goos := runtime.GOOS
-	if p.e.Mac {
-		goos = "darwin"
-	}
-	cmd := ProxyCommand(st.MixedPort, goos)
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Text(c, i18n.T("终端代理")).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
-		ui.Text(c, cmd).Font("monospace").FontSize(11).SingleLine().Grow(1).Shrink(1).Basis(0).Padding(6, 8).Radius(6).
-			Background(t.Surface).Border(1, t.Border).Selectable().Tooltip(cmd)
-		b := ui.Button(c, "").Label(i18n.T("复制终端代理命令")).Tooltip(i18n.T("复制到剪贴板")).Shrink(0).Children(func() {
-			p.e.Kit.Icon(c, "copy", 13)
-			ui.Text(c, i18n.T("复制")).SingleLine()
-		})
-		if b.Clicked() {
-			c.WriteClipboard(cmd)
-			p.e.Toast(i18n.T("已复制"), false)
-		}
+		env.Text(c, env.TextMini, i18n.T("现在")).TextColor(t.TextMuted)
 	})
 }
 
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own).
 func (p *Page) Topics() []app.Topic {
-	return []app.Topic{app.TopicStatus, app.TopicTraffic, app.TopicMetrics, app.TopicProxies, app.TopicSubs, app.TopicConns, app.TopicExits, app.TopicSettings, app.TopicCoreDownload}
+	return []app.Topic{app.TopicStatus, app.TopicTraffic, app.TopicMetrics, app.TopicProxies, app.TopicSubs, app.TopicConns, app.TopicExits, app.TopicSettings, app.TopicCoreDownload, app.TopicStats}
 }
