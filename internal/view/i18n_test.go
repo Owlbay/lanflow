@@ -243,8 +243,8 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 	s.navigate(env.Probe, "")
 	tt.Frame()
 	c.frame("probe", tt)
-	c.data = append(c.data, "只能看到自制剧") // the sample's; the service's texts have their English
-	for _, state := range []fake.ProbeSample{fake.ProbeInProgress, fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed, fake.ProbeMixed} {
+	c.data = append(c.data, "只能看到自制剧", "网络已变化，请重新检测", "另一个 TUN（utun4）正在接管本机流量。请先关闭那个软件的 TUN 再检测。", "由另一个 TUN 接管，未判断") // the sample's; the service's texts have their English
+	for _, state := range []fake.ProbeSample{fake.ProbeInProgress, fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed, fake.ProbeMixed, fake.ProbeStale, fake.ProbeLeakNotice, fake.ProbeListsPending} {
 		api.ShowProbe("东京 03", state)
 		// The sample's WebRTC advice is shorter than the service's, whose
 		// texts have their English.

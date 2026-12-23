@@ -295,6 +295,9 @@ func init() {
 			"下载中：%s":     "Downloading: %s",
 			"更新失败：%s":    "Update failed: %s",
 			"已过期：%s":     "Expired: %s",
+			"项未确认":       "unconfirmed",
+			"。|句间":       ". ",
+			"已过期：%s|结果":  "Out of date: %s",
 			"下载不完整":      "Incomplete download",
 			"下载不完整：%s":   "Incomplete: %s",
 			"只比对了已下载的部分": "only what was downloaded was compared",
@@ -339,7 +342,7 @@ func init() {
 			"检测时一并访问 GitHub、GitHub Copilot、Docker Hub、npm、PyPI、Google 和 Apple，只看能否连上，不登录账号。它们会看到出口 IP。": "Each check also contacts GitHub, GitHub Copilot, Docker Hub, npm, PyPI, Google and Apple, only to see whether they connect, without signing in. They see the exit IP.",
 			"检测更多服务":       "Check more services",
 			"检测设置":         "Check Settings",
-			"每次检测和复测后各记一条": "One record after each check and re-test",
+			"每次检测和复测后各记一条": "Each check adds one",
 			"没有取得出口地址":     "no exit address obtained",
 			"没有比对":         "Not compared",
 			"清除历史":         "Clear history",
@@ -359,7 +362,7 @@ func init() {
 			"软件源能否连上":  "Whether the registry connects",
 			"重测":       "Again",
 			"镜像仓库能否连上": "Whether the image registry connects",
-			"每 15 秒一轮，看出口是否变化": "3 rounds, 15 s apart: any change?",
+			"每 15 秒一轮，看出口是否变化": "3 rounds, 15 s apart",
 
 			// Whom a check contacts, and what a source or a list left out.
 			"%s（无回应时改问 %s）":      "%s (or %s if it does not answer)",

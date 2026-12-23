@@ -79,7 +79,7 @@ func TestPhoneProbeLayout(t *testing.T) {
 		api, _, tt := newPhoneProbe(t)
 		setChecks(t, api, allChecks)
 		tt.SetSize(360, 6000) // all in view at once
-		for _, state := range []fake.ProbeSample{fake.ProbeNotRun, fake.ProbeInProgress, fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed, fake.ProbeMixed} {
+		for _, state := range []fake.ProbeSample{fake.ProbeNotRun, fake.ProbeInProgress, fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed, fake.ProbeMixed, fake.ProbeStale, fake.ProbeLeakNotice} {
 			api.ShowProbe(probeNode, state)
 			settlePhone(tt)
 			run := i18n.T("重新检测")

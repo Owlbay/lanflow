@@ -21,6 +21,7 @@ type verdict struct {
 	busy    bool   // the address is awaited
 	tags    []tag
 	partial string // more is to come by itself, "" when not
+	stale   string // the address is from before: why it is out of date, "" when it is not
 	cells   []cell // 本机泄漏, IP 风险, 服务解锁, 连接耗时
 }
 
@@ -33,6 +34,7 @@ type cell struct {
 	kind              string // "orange" or "red" when it needs attention
 	note              string // who says so, what else there is, or why there is no figure
 	busy              bool   // the figure is awaited
+	more              bool   // the note has a remark on all of it: a line more
 }
 
 // label is the accessible name of the cell.
@@ -68,11 +70,16 @@ func (s state) identity() verdict {
 	name := targetLabel(s.target)
 	if len(s.ip.Addresses) > 0 {
 		a := s.ip.Addresses[0]
-		v := verdict{title: a.IP, address: true, sub: join(placeText(a.Place), orgText(a.Local.ASN, a.Local.ISP)), tags: s.tags()}
+		v := verdict{title: a.IP, address: true, sub: join(placeText(a.Place), orgText(a.Local.ASN, a.Local.ISP))}
 		if a.Place != nil {
 			v.country = a.Place.Country
 		}
-		if x := (exit{rep: s.ip, set: s.set, lists: s.lists}); slices.ContainsFunc(s.ip.Addresses, x.listsComing) {
+		if why := s.exitStale(); why != "" {
+			v.stale = staleText(why)
+			return v
+		}
+		v.tags = s.tags()
+		if len(s.ip.ListsPending) > 0 {
 			v.partial = i18n.T("初步结论，名单下载后自动补全")
 		}
 		return v
@@ -86,7 +93,11 @@ func (s state) identity() verdict {
 		if last := s.ip.LastKnown; last != nil {
 			why = i18n.Tf("上次测到 %s（%s），本轮未确认", last.IP, clock(s.ip.LastKnownAt))
 		}
-		return verdict{title: i18n.T("本轮没有取得出口地址"), sub: why}
+		v := verdict{title: i18n.T("本轮没有取得出口地址"), sub: why}
+		if why := s.exitStale(); why != "" {
+			v.stale = staleText(why)
+		}
+		return v
 	}
 	v := verdict{title: i18n.Tf("还没有检测 %s", name)}
 	if s.hasUnlock || s.hasReach { // those were, by themselves
@@ -191,11 +202,28 @@ func (s state) leakCell() cell {
 		return noCell(name, i18n.T("需要内核运行"))
 	case s.leak.Checking:
 		return busyCell(name, "")
+	case s.leak.Stale != "" && len(s.leak.Items) > 0:
+		return noCell(name, s.leak.Stale)
 	case s.leak.Error != "":
 		return noCell(name, s.leak.Error)
 	case n == leakTally{}:
 		return noCell(name, i18n.T("未检测"))
 	}
+	l := n.cell(name)
+	if s.leak.Notice != "" {
+		l.note, l.more = join(firstSentence(s.leak.Notice), l.note), true
+	}
+	return l
+}
+
+// firstSentence is what there is room for of a notice that is shown whole
+// elsewhere.
+func firstSentence(s string) string {
+	s, _, _ = strings.Cut(s, i18n.T("。|句间"))
+	return strings.TrimSuffix(s, i18n.T("。"))
+}
+
+func (n leakTally) cell(name string) cell {
 	open := unconfirmed(n.open)
 	if bad := n.warn + n.fail; bad > 0 {
 		l := cell{name: name, value: fmt.Sprint(bad), unit: i18n.T("项需注意"), kind: "orange", note: open}
@@ -210,7 +238,11 @@ func (s state) leakCell() cell {
 	if n.ok == 0 {
 		return noCell(name, open)
 	}
-	return cell{name: name, value: i18n.T("正常"), note: join(i18n.Tf("%d 项正常", n.ok), open)}
+	fine := i18n.Tf("%d 项正常", n.ok)
+	if n.open > 0 { // the rest being fine is not the news
+		return cell{name: name, value: fmt.Sprint(n.open), unit: i18n.T("项未确认"), note: fine}
+	}
+	return cell{name: name, value: i18n.T("正常"), note: fine}
 }
 
 // riskCell shows the highest score any source gave, never one made of
@@ -220,6 +252,8 @@ func (s state) riskCell() cell {
 	switch {
 	case !s.hasIP:
 		return noCell(name, i18n.T("未检测"))
+	case s.exitStale() != "":
+		return noCell(name, s.exitStale())
 	case len(s.ip.Addresses) == 0 && !s.ip.Running:
 		return noCell(name, i18n.T("没有出口地址"))
 	}
@@ -299,6 +333,8 @@ func (s state) unlockCell() cell {
 	name := i18n.T("服务解锁")
 	n := tally(s.unlock)
 	switch {
+	case s.hasUnlock && !s.unlock.Running && s.unlock.Stale != "":
+		return noCell(name, s.unlock.Stale)
 	case s.unlock.Error != "":
 		return noCell(name, s.unlock.Error)
 	case s.unlock.Running && n.all > 0:
@@ -331,6 +367,9 @@ func (s state) unlockCell() cell {
 
 func (s state) timingCell() cell {
 	name := i18n.T("连接耗时")
+	if why := s.exitStale(); why != "" {
+		return noCell(name, why)
+	}
 	for _, f := range (exit{rep: s.ip}).main() { // Cloudflare's comes first
 		if f.Status == model.SourceOK && f.Timing != nil && f.Timing.Setup > 0 {
 			return cell{name: name, value: fmt.Sprint(f.Timing.Setup), unit: "ms", note: i18n.Tf("首字节 %d ms", f.Timing.FirstByte)}

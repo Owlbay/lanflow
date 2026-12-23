@@ -65,7 +65,7 @@ func (s state) leakGroup() group {
 				place := env.SettingsPlace(key)
 				r.fix = &link{text: i18n.Tf("前往%s", place), short: leakFixShort(key), label: i18n.Tf("%s：前往%s", r.name, place), page: env.Settings, arg: key}
 			}
-			if !s.coreRunning() { // it was so while the core ran
+			if !s.coreRunning() || lk.Stale != "" { // it was so then
 				r.dot, r.word, r.hint, r.quiet = "gray", i18n.Tf("上次：%s", r.word), true, false
 			}
 		}
@@ -82,6 +82,14 @@ func (s state) leakGroup() group {
 		g.summary = ""
 	case g.checked: // how many are fine is in the verdict
 		g.summary = join(unconfirmed(s.leakTally().open), clock(lk.CheckedAt))
+	}
+	if !lk.Checking && g.checked {
+		g.notice = lk.Notice
+	}
+	if s.coreRunning() {
+		g.outdate(staleWhy(lk.Stale, lk.Checking))
+	} else { // that the core must run comes first
+		g.stale = staleWhy(lk.Stale, lk.Checking)
 	}
 	return g
 }

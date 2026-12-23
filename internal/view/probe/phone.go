@@ -154,7 +154,10 @@ func (p *Page) phoneDrawGroup(c *ui.Context, t *ui.Theme, s state, g group) {
 				ui.Text(c, g.name).FontSize(15).FontWeight(600).SingleLine().MinWidth(0)
 				if text := g.aside(); text != "" {
 					aside := ui.Text(c, text).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
-					if g.failed {
+					switch {
+					case g.warn:
+						aside.TextColor(env.StatusText(t, t.Warning))
+					case g.failed:
 						aside.TextColor(env.StatusText(t, t.Danger))
 					}
 				}
@@ -183,6 +186,9 @@ func (p *Page) phoneDrawGroup(c *ui.Context, t *ui.Theme, s state, g group) {
 				p.phoneTiles(c, t, g)
 				return
 			}
+			if g.notice != "" {
+				ui.Row(c.Key("notice")).FillWidth().MinHeight(env.TouchSize).Padding(10, 14).Gap(10).AlignItems(ui.Center).Children(func() { p.drawNotice(c, t, g) })
+			}
 			for _, r := range g.rows {
 				p.phoneRow(c, t, r)
 			}
@@ -190,8 +196,8 @@ func (p *Page) phoneDrawGroup(c *ui.Context, t *ui.Theme, s state, g group) {
 	})
 }
 
-// phoneTiles are the services, two in a row, and under them why those that
-// are not fine are not, and what else is said of those that are.
+// phoneTiles are the services, two in a row, and under them what is to be
+// said of them (reasons).
 func (p *Page) phoneTiles(c *ui.Context, t *ui.Theme, g group) {
 	line := t.Border
 	if env.Material() {
@@ -202,18 +208,12 @@ func (p *Page) phoneTiles(c *ui.Context, t *ui.Theme, g group) {
 			Role(ui.RoleGroup).Label(r.label()).Children(func() {
 			p.e.Kit.Mark(c, r.dot)
 			ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-				ui.Text(c, r.name).FontSize(14).FontWeight(500)
+				ui.Text(c, r.name).FontSize(14).FontWeight(500).TextColor(r.color(t))
 				ui.Text(c, r.tileText()).FontSize(12).TextColor(r.tileColor(t))
 			})
 		})
 	})
-	why := reasons(g.rows)
-	for _, r := range g.rows {
-		if r.dot == "green" && r.text != "" && !r.noteShort() {
-			why = append(why, reason{names: []string{r.name}, why: r.text})
-		}
-	}
-	if len(why) > 0 {
+	if why := reasons(g.rows); len(why) > 0 {
 		ui.Column(c).FillWidth().MinWidth(0).Gap(6).Padding(10, 14).Children(func() {
 			for _, w := range why {
 				drawReason(c, t, w, len(g.rows))
@@ -231,7 +231,7 @@ func (p *Page) phoneRow(c *ui.Context, t *ui.Theme, r row) {
 		}
 		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-				name := ui.Text(c, r.name).FontSize(15).Shrink(1).MinWidth(0)
+				name := ui.Text(c, r.name).FontSize(15).TextColor(r.color(t)).Shrink(1).MinWidth(0)
 				if r.block {
 					name.FontSize(14).FontWeight(600).FontFeatures("tnum")
 					return

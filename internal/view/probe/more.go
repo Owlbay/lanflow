@@ -18,9 +18,14 @@ const stabilityRounds = 3
 
 func (s state) moreGroup() group {
 	name := i18n.T("稳定性与历史")
-	return group{id: groupMore, title: name + " · " + targetLabel(s.target), name: name, single: true,
+	g := group{id: groupMore, title: name + " · " + targetLabel(s.target), name: name, single: true,
 		checked: len(s.stable.Samples) > 0 || s.stable.Error != "" || s.history.Samples > 0,
 		rows:    []row{s.stabilityRow(), s.historyRow()}}
+	// 历史 is of the past anyway: only the line itself is out of date.
+	if g.rows[0].old {
+		g.summary, g.warn = s.stable.Stale, true
+	}
+	return g
 }
 
 // sameness says whether an address stayed the same, as far as was observed.
@@ -141,6 +146,10 @@ func (s state) stabilityRow() row {
 		default:
 			r.dot, r.word, r.text, r.hint = "gray", i18n.T("未知"), rep.Error, true
 		}
+	}
+	if why := staleWhy(rep.Stale, rep.Running); why != "" && (len(rep.Samples) > 0 || rep.Error != "") {
+		r.outdate()
+		r.notes = append([]string{staleText(why)}, r.notes...)
 	}
 	r.act = act
 	return r

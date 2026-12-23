@@ -50,7 +50,7 @@ func serviceLine(name, what string) row {
 func (s state) unlockGroup() group {
 	g := s.services(groupUnlock, i18n.T("服务解锁"), s.unlock, s.hasUnlock, unlockLines())
 	exit := ""
-	if len(s.ip.Addresses) > 0 && s.ip.Addresses[0].Place != nil {
+	if s.exitStale() == "" && len(s.ip.Addresses) > 0 && s.ip.Addresses[0].Place != nil {
 		exit = s.ip.Addresses[0].Place.Country
 	}
 	elsewhere := 0
@@ -64,6 +64,7 @@ func (s state) unlockGroup() group {
 		g.hint = i18n.Tn(elsewhere, "%d 项的判定地区与出口地区不同", elsewhere)
 		g.summary = join(g.summary, g.hint)
 	}
+	g.outdate(staleWhy(s.unlock.Stale, s.unlock.Running))
 	return g
 }
 
@@ -80,6 +81,7 @@ func (s state) reachGroup() group {
 		g.hint = i18n.T("只看能否连上")
 		g.about = g.hint
 	}
+	g.outdate(staleWhy(s.reach.Stale, s.reach.Running))
 	return g
 }
 
@@ -113,6 +115,7 @@ func (s state) services(id, name string, rep model.UnlockReport, has bool, lines
 			r.region = countryText(res.Region)
 		}
 		r.dot, r.word = unlockState(res.Status)
+		r.fine = r.dot == "green"
 		if res.Note != r.word { // the note may say no more than the verdict
 			r.text = res.Note
 		}
@@ -199,10 +202,12 @@ func unlockWhy(status string) string {
 	return i18n.T("回应里没有能下结论的内容")
 }
 
-// reason is why the services named are not 可用.
+// reason is why the services named are not 可用, or with aside what else is
+// said of those that are.
 type reason struct {
 	names []string
 	why   string
+	aside bool
 }
 
 // who names the services; all is how many the group has.
@@ -213,19 +218,28 @@ func (r reason) who(all int) string {
 	return list(r.names)
 }
 
-// reasons are those of the services in rows that are not fine, in order; the
-// services with the same one share it.
+// reasons are those of the services in rows that are not fine, in order, then
+// what else is said of those that are, where their tiles do not hold it. The
+// services with the same one share it. What is out of date is all aside.
 func reasons(rows []row) (out []reason) {
-	for _, r := range rows {
-		if !r.service || r.hint || r.dot == "" || r.dot == "green" {
-			continue
-		}
-		at := slices.IndexFunc(out, func(o reason) bool { return o.why == r.why })
+	add := func(r row, aside bool) {
+		at := slices.IndexFunc(out, func(o reason) bool { return o.why == r.why && o.aside == aside })
 		if at < 0 {
-			out = append(out, reason{why: r.why})
+			out = append(out, reason{why: r.why, aside: aside})
 			at = len(out) - 1
 		}
 		out[at].names = append(out[at].names, r.name)
+	}
+	said := func(r row) bool { return r.service && !r.hint && r.why != "" }
+	for _, r := range rows {
+		if said(r) && !r.fine {
+			add(r, r.old)
+		}
+	}
+	for _, r := range rows {
+		if said(r) && r.fine && !r.noteShort() {
+			add(r, true)
+		}
 	}
 	return out
 }

@@ -31,15 +31,23 @@ func (o oddLists) ProbeLists() []model.ProbeList {
 	return out
 }
 
-// Probe leaves the lists too old to count out of what was compared, as the
-// service does.
+// Probe leaves the lists too old to count out of what was compared, and names
+// those on their way, as the service does.
 func (o oddLists) Probe() model.ProbeState {
 	out := o.Fake.Probe()
 	old := map[string]bool{}
+	var coming []string
 	for _, l := range o.ProbeLists() {
 		old[l.ID] = l.Expired || l.Entries == 0 || l.Partial && l.ID == "drop" // its ASNs are missing
+		if old[l.ID] && l.Updating {
+			coming = append(coming, l.ID)
+		}
 	}
-	for _, rep := range out.IP {
+	for target, rep := range out.IP {
+		if len(rep.Addresses) > 0 {
+			rep.ListsPending = coming
+			out.IP[target] = rep
+		}
 		for i, a := range rep.Addresses {
 			rep.Addresses[i].ListsChecked = slices.DeleteFunc(slices.Clone(a.ListsChecked), func(id string) bool { return old[id] })
 		}

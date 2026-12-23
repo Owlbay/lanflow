@@ -261,7 +261,7 @@ func TestListStates(t *testing.T) {
 		{"incomplete, hit", []model.ProbeList{noASN}, v4, []string{"drop"}, []model.ListHit{{List: "drop", Prefix: "203.0.113.0/24"}}, "red", "", "命中 Spamhaus DROP", ""},
 		{"incomplete and expired", []model.ProbeList{both("aws"), partOld}, v4, []string{"aws"}, nil, "gray", "", "未命中 AWS · 已过期：Cloudflare", "已过期 · 更新于 2026-12-01 · 下载不完整 · 没有比对"},
 		{"covers it, not compared", []model.ProbeList{have("tor"), both("aws")}, v4, []string{"tor"}, nil, "gray", "", "未命中 Tor · 没有比对：AWS", "没有比对"},
-		{"none yet", []model.ProbeList{loading}, v4, nil, nil, "", "", "正在下载，完成后自动比对", "下载中…"},
+		{"none yet", []model.ProbeList{loading}, v4, nil, nil, "", "", "下载中：AWS", "下载中…"},
 		{"old copy", []model.ProbeList{stale}, v4, []string{"tor"}, nil, "green", "", "未命中 Tor", "更新失败（超时） · 仍在使用 2026-12-01 的版本"},
 		{"hit while loading", []model.ProbeList{have("tor"), loading}, v4, []string{"tor"}, []model.ListHit{{List: "tor"}}, "red", "", "命中 Tor · 下载中：AWS", "下载中…"},
 	} {

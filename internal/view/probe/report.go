@@ -84,8 +84,14 @@ func writeGroup(b *strings.Builder, g group, full bool) {
 	if g.at != "" {
 		fmt.Fprintf(b, "- %s: %s\n", i18n.T("检查时间"), g.at)
 	}
+	if g.stale != "" {
+		fmt.Fprintf(b, "- %s\n", staleText(g.stale))
+	}
 	if g.hint != "" {
 		fmt.Fprintf(b, "- %s\n", g.hint)
+	}
+	if g.notice != "" {
+		fmt.Fprintf(b, "\n> %s\n", g.notice)
 	}
 	if g.id == groupUnlock || g.id == groupReach {
 		writeServices(b, g.rows)

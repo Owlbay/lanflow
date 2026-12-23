@@ -207,7 +207,7 @@ func TestVerdictMissing(t *testing.T) {
 // it is not all, and the line does not say that the address is on none.
 func TestVerdictListsLoading(t *testing.T) {
 	a := model.ExitAddress{IP: "203.0.113.10"}
-	s := state{hasIP: true, ip: model.IPReport{Addresses: []model.ExitAddress{a}}, lists: []model.ProbeList{
+	s := state{hasIP: true, ip: model.IPReport{Addresses: []model.ExitAddress{a}, ListsPending: []string{"tor"}}, lists: []model.ProbeList{
 		{ID: "tor", Group: "network", Enabled: true, Updating: true}, {ID: "drop", Group: "drop", Enabled: true, Error: model.SourceTimeout}}}
 	x := exit{rep: s.ip, lists: s.lists}
 	if r := x.listed(a); r.dot != "" || r.text != "正在下载，完成后自动比对 · 更新失败：Spamhaus DROP" {
@@ -216,10 +216,233 @@ func TestVerdictListsLoading(t *testing.T) {
 	if v := s.verdict(); v.partial != "初步结论，名单下载后自动补全" {
 		t.Errorf("%+v", v)
 	}
-	// An update of a list that was compared adds nothing.
-	s.ip.Addresses[0].ListsChecked = []string{"tor"}
+	// The download failed, or updates a list nothing waits for: nothing is
+	// said to come.
+	s.ip.ListsPending = nil
+	s.lists[0].Updating, s.lists[0].Error = false, model.SourceTimeout
 	if v := s.verdict(); v.partial != "" {
 		t.Errorf("%+v", v)
+	}
+	if r := (exit{rep: s.ip, lists: s.lists}).listed(a); r.dot != "gray" || r.text != "更新失败：Tor、Spamhaus DROP" || len(r.notes) > 0 {
+		t.Errorf("%+v", r)
+	}
+	v := verdictOf(t, func(api *fake.Fake, _ *Page) {
+		setChecks(t, api, model.ProbeSettings{NetworkLists: true})
+		api.ShowProbe(node, fake.ProbeListsPending)
+	})
+	if v.partial == "" || len(v.tags) == 0 {
+		t.Errorf("%+v", v)
+	}
+}
+
+// Results that are out of date can be read, and are no verdict.
+func TestStale(t *testing.T) {
+	const why = "网络已变化，请重新检测"
+	api, p, _, tt := open(t, 980, 780)
+	setChecks(t, api.Fake, model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true, NetworkLists: true, AppleRelay: true, SpamhausDROP: true, MoreServices: true, History: true})
+	api.ShowStability(node, fake.StabilitySteady)
+	api.ShowProbe(node, fake.ProbeOneAddress)
+	was := p.read()
+	api.ShowProbe(node, fake.ProbeStale)
+	settle(tt)
+	s := p.read()
+
+	v := s.verdict()
+	if v.title != "45.76.211.38" || v.stale != "已过期："+why || len(v.tags) > 0 || v.partial != "" {
+		t.Errorf("%+v", v)
+	}
+	for _, name := range []string{"IP 风险", "服务解锁", "连接耗时"} {
+		if l := v.cell(name); l.value != "—" || l.note != why || l.kind != "" {
+			t.Errorf("%+v", l)
+		}
+	}
+	if l := v.cell("本机泄漏"); l.value != "2" { // that one is not
+		t.Errorf("%+v", l)
+	}
+	before := was.groups()
+	for i, g := range s.groups() {
+		switch g.id {
+		case groupLeak:
+			if g.warn || g.stale != "" {
+				t.Errorf("%s: %q", g.id, g.stale)
+			}
+			continue
+		case groupMore:
+			if r := g.rows[0]; g.aside() != why || !r.old || r.dot != "gray" || r.act == nil || r.text != before[i].rows[0].text || g.rows[1].old {
+				t.Errorf("%+v", g)
+			}
+			continue
+		}
+		if g.aside() != why || !g.warn {
+			t.Errorf("%s: %q", g.id, g.aside())
+		}
+		for j, r := range g.rows {
+			if r.dot != "gray" || !r.old || r.text != before[i].rows[j].text || !strings.Contains(r.label(), "已过期") {
+				t.Errorf("%+v", r)
+			}
+		}
+	}
+	want(t, tt, why, "已过期："+why, "部分可用 · 日本")
+
+	rep := s.report(true)
+	if n := strings.Count(rep, "已过期："+why); n != 4 { // 出口 IP, both of services, 三轮复测
+		t.Errorf("said %d times:\n%s", n, rep)
+	}
+	if strings.Contains(was.report(true), "已过期") {
+		t.Error("said of results that are not")
+	}
+
+	// The next run is under way: nothing is said of the last.
+	s.ip.Running, s.unlock.Running, s.reach.Running, s.stable.Running = true, true, true, true
+	for _, g := range s.groups() {
+		if g.warn || g.stale != "" {
+			t.Errorf("%s: %q", g.id, g.stale)
+		}
+	}
+	if v := s.verdict(); v.stale != "" || v.cell("服务解锁").note == why {
+		t.Errorf("%+v", v)
+	}
+}
+
+func TestLeakStale(t *testing.T) {
+	const why = "网络或设置已变化，请重新检测"
+	api, p, _, tt := open(t, 980, 780)
+	api.ShowProbe(node, fake.ProbeLeakStale)
+	settle(tt)
+	s := p.read()
+	if l := s.leakCell(); l.value != "—" || l.note != why || l.kind != "" {
+		t.Errorf("%+v", l)
+	}
+	g := s.leakGroup()
+	if g.aside() != why {
+		t.Errorf("%q", g.aside())
+	}
+	for _, r := range g.rows {
+		if r.dot != "gray" || r.fix != nil || !strings.HasPrefix(r.word, "上次：") || r.text == "" {
+			t.Errorf("%+v", r)
+		}
+	}
+	want(t, tt, why)
+	if tt.HasText("TUN 设置") {
+		t.Error("offers to fix what may be fine by now")
+	}
+	if rep := s.report(true); !strings.Contains(rep, "- 已过期："+why) {
+		t.Error(rep)
+	}
+	s.leak.Checking = true
+	if g := s.leakGroup(); g.warn || g.stale != "" || !s.leakCell().busy {
+		t.Errorf("%+v", g)
+	}
+	// Without the core that it must run comes first; the report says both.
+	s.leak.Checking, s.st.Core = false, model.CoreStopped
+	if g := s.leakGroup(); g.warn || !strings.HasPrefix(g.aside(), "需要内核运行") || g.stale != why {
+		t.Errorf("%+v", g)
+	}
+}
+
+func TestLeakNotice(t *testing.T) {
+	const notice = "另一个 TUN（utun4）正在接管本机流量。请先关闭那个软件的 TUN 再检测。"
+	api, p, _, tt := open(t, 980, 780)
+	api.ShowProbe(node, fake.ProbeLeakNotice)
+	settle(tt)
+	s := p.read()
+	if l := s.leakCell(); l.value != "2" || l.unit != "项未确认" || l.note != "另一个 TUN（utun4）正在接管本机流量 · 2 项正常" {
+		t.Errorf("%+v", l)
+	}
+	want(t, tt, notice)
+	at, _ := tt.Find(notice)
+	title, _ := tt.Find("与所选出口无关 · 2 项未确认 · " + clock(s.leak.CheckedAt))
+	first, _ := tt.Find("由另一个 TUN 接管，未判断")
+	if first.Y == 0 {
+		first, _ = tt.Find("未确认 · 由另一个 TUN 接管，未判断")
+	}
+	if !(title.Y < at.Y && at.Y < first.Y) {
+		t.Errorf("title %v, notice %v, first line %v", title, at, first)
+	}
+	if rep := s.report(true); !strings.Contains(rep, "> "+notice) {
+		t.Error(rep)
+	}
+	// With something to look at that is the figure, and the notice under it.
+	s.leak.Items[0].Status = model.LeakWarn
+	if l := s.leakCell(); l.value != "1" || l.kind != "orange" || !strings.HasPrefix(l.note, "另一个 TUN（utun4）正在接管本机流量 · ") {
+		t.Errorf("%+v", l)
+	}
+	s.leak.Checking = true
+	if g := s.leakGroup(); g.notice != "" {
+		t.Errorf("%q", g.notice)
+	}
+	defer i18n.SetLang(i18n.ZH)
+	i18n.SetLang(i18n.EN)
+	if got := firstSentence("Another TUN (utun4) is on. Turn it off."); got != "Another TUN (utun4) is on" {
+		t.Errorf("%q", got)
+	}
+	if got := firstSentence("Version 1.2 is on."); got != "Version 1.2 is on" {
+		t.Errorf("%q", got)
+	}
+}
+
+// The columns end together when that costs a line at most, else each where
+// its lines do.
+func TestColumns(t *testing.T) {
+	for _, w := range []int{800, 980} {
+		api, p, _, tt := open(t, w, 780)
+		end := func(name string) float32 {
+			t.Helper()
+			for _, a := range tt.AccessAll() {
+				if a.Role == ui.RoleGroup && strings.HasPrefix(a.Name, name) {
+					return a.Bounds.Y + a.Bounds.H
+				}
+			}
+			t.Fatalf("no card %q", name)
+			return 0
+		}
+		tt.SetSize(w, 4000) // all in view: the bounds are not clipped
+		for _, c := range []struct {
+			state  fake.ProbeSample
+			uneven bool
+		}{{fake.ProbeOneAddress, false}, {fake.ProbeTwoAddresses, true}, {fake.ProbeSourcesFailed, false}, {fake.ProbeLeakNotice, false}} {
+			api.ShowProbe(node, c.state)
+			settle(tt)
+			left, right := end("出口 IP"), end("稳定性与历史")
+			if p.uneven != c.uneven || !c.uneven && left != right || c.uneven && left-right <= tallHeight {
+				t.Errorf("%d, state %d: the columns end at %v and %v", w, c.state, left, right)
+			}
+		}
+		// Long details open on the right: the left is as before.
+		api.ShowProbe(node, fake.ProbeOneAddress)
+		settle(tt)
+		before := end("出口 IP")
+		*p.opened("leak:" + model.LeakItemDNSCmp) = true
+		settle(tt)
+		if left, right := end("出口 IP"), end("稳定性与历史"); !p.uneven || right-left <= tallHeight || left > before {
+			t.Errorf("%d, open: %v and %v, was %v", w, left, right, before)
+		}
+	}
+}
+
+// What is said of a service that is fine stands under the tiles too, after
+// the reasons of the others, unless its tile holds it.
+func TestServiceNotes(t *testing.T) {
+	s := state{hasUnlock: true, unlock: model.UnlockReport{Results: []model.UnlockResult{
+		{Service: "Claude", Status: model.UnlockYes, Note: "网页对检测程序要求人机验证，未确认能否打开"},
+		{Service: "Netflix", Status: model.UnlockPartial, Note: "只能看到自制剧"},
+		{Service: "Google 搜索", Status: model.UnlockReachable, Note: "搜索页能打开，没有当场要求验证"},
+		{Service: "Bing", Status: model.UnlockYes, Note: "国际版"},
+		{Service: "TikTok", Status: model.UnlockYes},
+	}}}
+	why := reasons(s.unlockGroup().rows)
+	var got []string
+	for _, w := range why {
+		got = append(got, w.who(5))
+	}
+	if !slices.Equal(got, []string{"Netflix", "Claude", "Google 搜索"}) || why[0].aside || !why[1].aside || !why[2].aside {
+		t.Errorf("%+v", why)
+	}
+	api, _, _, tt := open(t, 980, 780)
+	api.ShowProbe(node, fake.ProbeMixed)
+	settle(tt)
+	for _, r := range reasons(state{hasUnlock: true, unlock: api.Probe().Unlock[node]}.unlockGroup().rows) {
+		want(t, tt, r.who(10)+"："+r.why)
 	}
 }
 
@@ -257,7 +480,7 @@ func TestVerdictLeak(t *testing.T) {
 		want cell
 	}{
 		{leak(ok, ok, ok, ok), cell{value: "正常", note: "4 项正常"}},
-		{leak(ok, ok, ok, skip), cell{value: "正常", note: "3 项正常 · 1 项未确认"}},
+		{leak(ok, ok, ok, skip), cell{value: "1", unit: "项未确认", note: "3 项正常"}},
 		{leak(skip, skip, skip, skip), cell{value: "—", note: "4 项未确认"}},
 		{leak(warn, ok, ok, skip), cell{value: "1", unit: "项需注意", kind: "orange", note: "2 项正常 · 1 项未确认"}},
 		{leak(warn, fail, ok, ok), cell{value: "2", unit: "项需注意", kind: "red", note: "2 项正常"}},
@@ -371,7 +594,7 @@ func TestServiceReasonsShown(t *testing.T) {
 		// One reason for all of them is said once.
 		api.ShowProbe(node, fake.ProbeSourcesFailed)
 		settle(tt)
-		want(t, tt, "全部 10 项服务：出口不可用", "全部 8 项服务：出口不可用")
+		want(t, tt, "全部 10 项服务：连接失败", "全部 8 项服务：连接失败")
 	}
 }
 

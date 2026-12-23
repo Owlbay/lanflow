@@ -45,7 +45,13 @@ func (p *Page) drawVerdict(c *ui.Context, t *ui.Theme, v verdict) {
 	card(ui.Row(c.Key("verdict")), t).Shrink(0).MinHeight(96).AlignItems(ui.Stretch).Dividers(1, t.Border).Role(ui.RoleGroup).Label(i18n.T("结论")).Children(func() {
 		ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Padding(cardPad).Gap(6).Justify(ui.Center).Children(func() { p.drawIdentity(c, t, v) })
 		for _, l := range v.cells {
-			ui.Column(c.Key(l.name)).Width(cellWidth).Shrink(0).Padding(cardPad).Children(func() { drawCell(c, t, l, 3) })
+			ui.Column(c.Key(l.name)).Width(cellWidth).Shrink(0).Padding(cardPad).Children(func() {
+				lines := 3
+				if l.more {
+					lines = 4
+				}
+				drawCell(c, t, l, lines)
+			})
 		}
 	})
 }
@@ -69,12 +75,18 @@ func (p *Page) drawIdentity(c *ui.Context, t *ui.Theme, v verdict) {
 		title := ui.Text(c, v.title).FontSize(size).FontWeight(600).FontFeatures("tnum").Shrink(1).MinWidth(0).MaxLines(2)
 		if v.address {
 			title.Selectable()
+			if v.stale != "" {
+				title.TextColor(t.TextMuted)
+			}
 		} else {
 			title.Tooltip(v.title)
 		}
 	})
 	if v.sub != "" {
 		ui.Text(c, v.sub).FontSize(13).TextColor(t.TextMuted).FontFeatures("tnum").MaxLines(3).Tooltip(v.sub)
+	}
+	if v.stale != "" {
+		ui.Text(c, v.stale).FontSize(12).TextColor(env.StatusText(t, t.Warning)).MaxLines(3).Tooltip(v.stale)
 	}
 	if len(v.tags) > 0 || v.partial != "" {
 		ui.Row(c).Gap(6).GapY(4).Wrap().AlignItems(ui.Center).Children(func() {
@@ -120,18 +132,36 @@ func drawCell(c *ui.Context, t *ui.Theme, l cell, lines int) {
 // ---- the cards ----
 
 // drawCards draws the groups: 出口 IP beside 本机泄漏 and 稳定性与历史, the
-// services under them the page's width.
+// services under them the page's width. The two columns end at one height
+// when a line at most would be missing to it, else each where its lines do:
+// no card is mostly empty.
 func (p *Page) drawCards(c *ui.Context, t *ui.Theme, s state) {
 	by := map[string]group{}
 	for _, g := range s.groups() {
 		by[g.id] = g
 	}
-	ui.Row(c).Gap(8).AlignItems(ui.Stretch).Shrink(0).Children(func() {
-		ui.Column(c).Grow(59).Shrink(1).Basis(0).MinWidth(0).Children(func() { p.drawGroup(c, t, s, by[groupExit]).Grow(1) })
-		ui.Column(c).Grow(41).Shrink(1).Basis(0).MinWidth(0).Gap(8).Children(func() {
-			p.drawGroup(c, t, s, by[groupLeak])
-			p.drawGroup(c, t, s, by[groupMore]).Grow(1)
+	align := ui.Stretch
+	if p.uneven {
+		align = ui.Start
+	}
+	ui.Row(c).Gap(8).AlignItems(align).Shrink(0).Children(func() {
+		var left, leak, more float32 // as high as their lines, in the last frame
+		ui.Column(c).Grow(59).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+			box, h := p.drawGroup(c, t, s, by[groupExit])
+			box.Grow(1)
+			left = h
 		})
+		ui.Column(c).Grow(41).Shrink(1).Basis(0).MinWidth(0).Gap(8).Children(func() {
+			_, leak = p.drawGroup(c, t, s, by[groupLeak])
+			box, h := p.drawGroup(c, t, s, by[groupMore])
+			box.Grow(1)
+			more = h
+		})
+		gap := left - (leak + 8 + more)
+		if uneven := max(gap, -gap) > tallHeight; left > 0 && uneven != p.uneven {
+			p.uneven = uneven
+			c.Invalidate()
+		}
 	})
 	p.drawGroup(c, t, s, by[groupUnlock])
 	p.drawGroup(c, t, s, by[groupReach])
@@ -158,26 +188,47 @@ func (p *Page) passFocus(g group) string {
 	return g.id
 }
 
-func (p *Page) drawGroup(c *ui.Context, t *ui.Theme, s state, g group) ui.Element {
+// drawGroup draws g as a card and tells how high its lines were in the last
+// frame, however high the card was.
+func (p *Page) drawGroup(c *ui.Context, t *ui.Theme, s state, g group) (box ui.Element, height float32) {
 	focus := p.passFocus(g)
-	box := card(ui.Column(c.Key(g.id)), t).Shrink(0).Dividers(1, t.Border).Role(ui.RoleGroup).Label(g.title)
+	box = card(ui.Column(c.Key(g.id)), t).Shrink(0).Role(ui.RoleGroup).Label(g.title)
 	box.Children(func() {
-		p.drawTitle(c, t, s, g, focus == g.id)
-		switch g.id {
-		case groupUnlock, groupReach:
-			p.drawTiles(c, t, g)
-		case groupExit:
-			nameW := exitNameWidth(c, g)
-			for _, r := range g.rows {
-				p.drawRow(c, t, r, rowHeight, focus == r.id, func() bool { return p.exitLine(c, t, r, nameW) })
-			}
-		default:
-			for _, r := range g.rows {
-				p.drawRow(c, t, r, tallHeight, focus == r.id, func() bool { return p.tallLine(c, t, r) })
-			}
-		}
+		lines := ui.Column(c).Shrink(0).Dividers(1, t.Border)
+		height = lines.LayoutBounds().H + 2 // the card's border
+		lines.Children(func() { p.drawLines(c, t, s, g, focus) })
 	})
-	return box
+	return box, height
+}
+
+func (p *Page) drawLines(c *ui.Context, t *ui.Theme, s state, g group, focus string) {
+	p.drawTitle(c, t, s, g, focus == g.id)
+	if g.notice != "" {
+		ui.Row(c.Key("notice")).MinHeight(rowHeight).Padding(8, cardPad).Gap(markGap).AlignItems(ui.Center).Children(func() { p.drawNotice(c, t, g) })
+	}
+	switch g.id {
+	case groupUnlock, groupReach:
+		p.drawTiles(c, t, g)
+	case groupExit:
+		nameW := exitNameWidth(c, g)
+		for _, r := range g.rows {
+			p.drawRow(c, t, r, rowHeight, focus == r.id, func() bool { return p.exitLine(c, t, r, nameW) })
+		}
+	default:
+		for _, r := range g.rows {
+			p.drawRow(c, t, r, tallHeight, focus == r.id, func() bool { return p.tallLine(c, t, r) })
+		}
+	}
+}
+
+// drawNotice draws what concerns all lines of g, over them.
+func (p *Page) drawNotice(c *ui.Context, t *ui.Theme, g group) {
+	color, text := t.Warning, t.Text
+	if g.stale != "" { // it was so then
+		color, text = t.TextMuted, t.TextMuted
+	}
+	ui.Box(c).Width(env.MarkSize).Center().Shrink(0).TextColor(color).Children(func() { p.e.Kit.Icon(c, "warn", 14) })
+	ui.Text(c, g.notice).FontSize(12).TextColor(text).Grow(1).Shrink(1).Basis(0).MinWidth(0).Role(ui.RoleStatus).Selectable()
 }
 
 // drawTitle draws the title line of a card. focus gives the title the
@@ -195,7 +246,10 @@ func (p *Page) drawTitle(c *ui.Context, t *ui.Theme, s state, g group, focus boo
 		} else if aside.Truncated() {
 			aside.Tooltip(g.aside())
 		}
-		if g.failed {
+		switch {
+		case g.warn: // a sentence: smaller, on two lines where one is too short
+			aside.FontSize(11).MaxLines(2).TextColor(env.StatusText(t, t.Warning)).Tooltip(g.aside())
+		case g.failed:
 			aside.TextColor(env.StatusText(t, t.Danger)).Tooltip(g.hint)
 		}
 		switch {
@@ -270,28 +324,35 @@ func exitNameWidth(c *ui.Context, g group) float32 {
 // reports whether the conclusion is cut short.
 func (p *Page) exitLine(c *ui.Context, t *ui.Theme, r row, nameW float32) bool {
 	if r.block {
-		ui.Text(c, r.name).FontSize(13).FontWeight(600).FontFeatures("tnum").SingleLine().Shrink(0)
+		ui.Text(c, r.name).FontSize(13).FontWeight(600).TextColor(r.color(t)).FontFeatures("tnum").SingleLine().Shrink(0)
 		return ui.Text(c, r.text).FontSize(12).TextColor(t.TextMuted).Grow(1).Shrink(1).MinWidth(0).SingleLine().Tooltip(r.text).Truncated()
 	}
 	p.e.Kit.Mark(c, r.dot)
 	ui.Text(c, r.name).FontSize(12).TextColor(t.TextMuted).SingleLine().Width(nameW).Shrink(0)
 	tx := ui.Text(c, r.line()).FontSize(13).FontFeatures("tnum").Grow(1).Shrink(1).MinWidth(0).SingleLine().Tooltip(join(r.word, r.text))
-	if r.hint { // may be a sentence: smaller, on two lines where one is too short
+	switch {
+	case r.hint: // may be a sentence: smaller, on two lines where one is too short
 		tx.FontSize(12).TextColor(t.TextMuted).MaxLines(2)
+	case r.old:
+		tx.TextColor(t.TextMuted)
 	}
 	return tx.Truncated()
+}
+
+// color is that of the row's name.
+func (r row) color(t *ui.Theme) ui.Color {
+	if r.old {
+		return t.TextMuted
+	}
+	return t.Text
 }
 
 // tallLine is exitLine of the narrow column: the name over the conclusion.
 func (p *Page) tallLine(c *ui.Context, t *ui.Theme, r row) (cut bool) {
 	p.e.Kit.Mark(c, r.dot)
 	ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-		ui.Text(c, r.name).FontSize(13).FontWeight(500).SingleLine()
-		lines := 1
-		if r.hint {
-			lines = 2
-		}
-		cut = ui.Text(c, r.line()).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").MaxLines(lines).Tooltip(join(r.word, r.text)).Truncated()
+		ui.Text(c, r.name).FontSize(13).FontWeight(500).TextColor(r.color(t)).SingleLine()
+		cut = ui.Text(c, r.line()).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Tooltip(join(r.word, r.text)).Truncated()
 	})
 	return cut
 }
@@ -405,7 +466,7 @@ func drawDetail(c *ui.Context, t *ui.Theme, r row, keyW float32) {
 // ---- services ----
 
 // drawTiles draws the services in rows of the same number, and under them
-// why those that are not fine are not.
+// what is to be said of them (reasons).
 func (p *Page) drawTiles(c *ui.Context, t *ui.Theme, g group) {
 	columns := 5
 	if g.id == groupReach {
@@ -437,7 +498,11 @@ func (p *Page) drawTileRows(c *ui.Context, rows []row, columns int, line float32
 }
 
 func drawReason(c *ui.Context, t *ui.Theme, w reason, all int) {
-	ui.RichText(c, ui.Span{Text: w.who(all), Weight: 500, Color: t.Text}, ui.Span{Text: i18n.T("：") + w.why, Color: t.TextMuted}).
+	who := t.Text
+	if w.aside {
+		who = t.TextMuted
+	}
+	ui.RichText(c, ui.Span{Text: w.who(all), Weight: 500, Color: who}, ui.Span{Text: i18n.T("：") + w.why, Color: t.TextMuted}).
 		FontSize(12).Shrink(1).MinWidth(0).Selectable()
 }
 
@@ -458,7 +523,7 @@ func (p *Page) drawTile(c *ui.Context, t *ui.Theme, r row) {
 		Role(ui.RoleGroup).Label(r.label()).Tooltip(tip).Children(func() {
 		p.e.Kit.Mark(c, r.dot)
 		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-			ui.Text(c, r.name).FontSize(13).FontWeight(500).SingleLine()
+			ui.Text(c, r.name).FontSize(13).FontWeight(500).TextColor(r.color(t)).SingleLine()
 			ui.Text(c, r.tileText()).FontSize(12).TextColor(r.tileColor(t)).SingleLine()
 		})
 	})
@@ -489,7 +554,7 @@ func (r row) tileText() string {
 }
 
 // noteShort reports whether the note of a service that is fine fits into its
-// tile. A longer one is in the tooltip, on a phone under the tiles.
+// tile. A longer one is under the tiles.
 func (r row) noteShort() bool {
-	return r.dot == "green" && len([]rune(r.text)) <= int(byLang(4, 14))
+	return r.fine && len([]rune(r.text)) <= int(byLang(4, 14))
 }

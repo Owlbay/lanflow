@@ -184,8 +184,8 @@ type IPReport struct {
 	ListsPending []string
 	// Stale says why the report no longer describes the exit, translated, ""
 	// = it does. Set for the direct connection when the network changes.
-	Stale string
-	CheckedAt      time.Time
+	Stale     string
+	CheckedAt time.Time
 }
 
 // Unlock statuses (UnlockResult.Status).

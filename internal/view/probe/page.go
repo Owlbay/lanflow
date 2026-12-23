@@ -48,6 +48,8 @@ type Page struct {
 	// last: see passFocus.
 	acting, acted string
 
+	uneven bool // the two columns end at different heights: see drawCards
+
 	settings bool // the dialog 检测设置 is open
 	saving   bool // a change of 检测设置 is being saved
 

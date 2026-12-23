@@ -212,9 +212,8 @@ func (x exit) listsReady() row {
 			r.detail = append(r.detail, kv{k: listName(l.ID), v: gapDetail(l, "")})
 		}
 	}
-	if hasGap(on, "", gapLoading) {
-		r.dot, r.word, r.text = "", "", loadingText(on, "")
-		r.notes = []string{i18n.T("下载完成后自动比对，不必重新检测。")}
+	if hasGap(on, "", gapLoading) { // with the next check there will be something to compare
+		r.dot, r.word = "", ""
 	}
 	r.links = listLinks(hasGap(on, "", updatable...))
 	return r
@@ -225,14 +224,6 @@ func (x exit) listsReady() row {
 func loadingText(ls []model.ProbeList, family string) string {
 	rest := slices.DeleteFunc(slices.Clone(ls), func(l model.ProbeList) bool { return gapOf(l, family) == gapLoading })
 	return join(append([]string{i18n.T("正在下载，完成后自动比对")}, gapTexts(rest, family)...)...)
-}
-
-// listsComing reports whether lists that a was not compared with are being
-// downloaded: what is said of a is not all there will be.
-func (x exit) listsComing(a model.ExitAddress) bool {
-	return slices.ContainsFunc(x.enabledLists(), func(l model.ProbeList) bool {
-		return l.Updating && !slices.Contains(a.ListsChecked, l.ID) && !slices.ContainsFunc(a.Lists, func(h model.ListHit) bool { return h.List == l.ID })
-	})
 }
 
 // firstDownload is about how much the first check downloads, in MB: the
@@ -346,7 +337,11 @@ func (x exit) listed(a model.ExitAddress) row {
 	if half != "" {
 		parts = append(parts, half)
 	}
-	if len(parts) == 0 && hasGap(missed, fam, gapLoading) {
+	coming := hasGap(missed, fam, gapLoading) && len(x.rep.ListsPending) > 0
+	if coming {
+		r.notes = append(r.notes, i18n.T("下载完成后自动比对，不必重新检测。"))
+	}
+	if len(parts) == 0 && coming {
 		r.text = loadingText(missed, fam)
 	} else {
 		r.text = strings.Join(append(parts, gapTexts(missed, fam)...), " · ")

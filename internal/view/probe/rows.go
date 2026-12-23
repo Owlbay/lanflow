@@ -34,23 +34,54 @@ type group struct {
 	about       string // beside the name, on the page only: what the group is about
 	asks        string // the name's tooltip: whom it contacts, other than through the exit
 	summary     string // after about
+	stale       string // why its results are out of date, for the report; "" = they are not
+	warn        bool   // summary says so, in place of the figures
 	running     bool
 	blocked     bool // the group cannot be run now
 	checked     bool // there is something to report
 	off         bool // turned off in 检测设置: act turns it on
 	single      bool // its lines are run one by one: no ↻
 	at          string
-	act         *link // at the end of the title line, in place of ↻
+	act         *link  // at the end of the title line, in place of ↻
+	notice      string // concerns all rows, over them
 	rows        []row
 }
 
 // aside is what stands beside the name: what went wrong, or else what the
 // group is about and how it stands.
 func (g group) aside() string {
-	if g.failed {
+	if g.failed && !g.warn {
 		return g.hint
 	}
 	return join(g.about, g.summary)
+}
+
+// staleWhy is why a result is out of date, "" when it is not or when the next
+// one is on its way.
+func staleWhy(stale string, running bool) string {
+	if running {
+		return ""
+	}
+	return stale
+}
+
+func staleText(why string) string { return i18n.Tf("已过期：%s|结果", why) }
+
+// outdate marks g as out of date because of why, "" = it is not.
+func (g *group) outdate(why string) {
+	if why == "" || !g.checked {
+		return
+	}
+	g.stale, g.about, g.summary, g.warn = why, "", why, true
+	for i := range g.rows {
+		g.rows[i].outdate()
+	}
+}
+
+// outdate leaves what r says and takes away that it is a verdict: the mark,
+// and the way to put right what may no longer be wrong.
+func (r *row) outdate() {
+	r.dot, r.old, r.fix = "gray", true, nil
 }
 
 // row is a line of the list, made the same way for the desktop, the phone
@@ -68,6 +99,7 @@ type row struct {
 	quiet bool
 	brief string
 	unrun bool // the check did not ask: no result, and none was missed
+	old   bool // out of date: still to be read, but no longer a verdict
 
 	block   bool // the title of an exit address, over the rows about it
 	nested  bool // one of the rows under a block
@@ -75,7 +107,8 @@ type row struct {
 	service bool // a service of 服务解锁: a tile, no details
 	region  string
 	millis  int
-	why     string // of a service that is not fine: the reason, under the tiles
+	fine    bool   // of a service: 可用 or 可达
+	why     string // of a service: the reason, or what else is said of it, under the tiles
 
 	detail []kv
 	notes  []string
@@ -127,14 +160,18 @@ func (r row) opens() bool {
 // label is the accessible name of a row's line: it stands for the texts in
 // the line, so it says all of them, and of a service the reason.
 func (r row) label() string {
+	old := ""
+	if r.old {
+		old = i18n.T("已过期")
+	}
 	if !r.service || r.hint {
-		return join(r.name, r.word, r.text)
+		return join(r.name, old, r.word, r.text)
 	}
 	text := r.text
 	if text == "" {
 		text = r.why
 	}
-	return join(r.name, r.word, r.place(), text)
+	return join(r.name, old, r.word, r.place(), text)
 }
 
 // line is the conclusion as the page shows it.

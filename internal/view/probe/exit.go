@@ -97,8 +97,12 @@ func (s state) exitGroup() group {
 	for i := range g.rows {
 		g.rows[i].id = groupExit + ":" + g.rows[i].id
 	}
+	g.outdate(s.exitStale())
 	return g
 }
+
+// exitStale is why the report on the exit is out of date, "" when it is not.
+func (s state) exitStale() string { return staleWhy(s.ip.Stale, s.ip.Running) }
 
 // exit makes the rows of one report.
 type exit struct {

@@ -22,6 +22,10 @@ const (
 	ProbeTwoAddresses                     // 两个地址: IPPure was reached over IPv6; both kinds of list hits
 	ProbeSourcesFailed                    // 来源失败: no address, the one measured last is shown
 	ProbeMixed                            // as ProbeOneAddress, and every verdict there is of a service
+	ProbeLeakStale                        // as ProbeOneAddress, and the leak check is out of date
+	ProbeStale                            // as ProbeOneAddress, and all about the exit is out of date
+	ProbeLeakNotice                       // as ProbeOneAddress, and another program's TUN takes the traffic
+	ProbeListsPending                     // as ProbeOneAddress, and the lists are still being downloaded
 )
 
 // ShowProbe puts the results of target, and the leak check, into state
@@ -32,6 +36,9 @@ func (f *Fake) ShowProbe(target string, state ProbeSample) {
 	f.probeMapsLocked()
 	f.probeGen++
 	f.probe.Run = model.ProbeRun{}
+	if len(f.probe.IP[target].ListsPending) > 0 { // ProbeListsPending before
+		f.listsAt = nil
+	}
 	delete(f.probe.IP, target)
 	delete(f.probe.Unlock, target)
 	delete(f.probe.Reach, target)
@@ -42,16 +49,58 @@ func (f *Fake) ShowProbe(target string, state ProbeSample) {
 		if f.set.Probe.MoreServices {
 			f.probe.Reach[target] = sampleReach(target, map[ProbeSample]ReachSample{
 				ProbeInProgress: ReachInProgress, ProbeOneAddress: ReachOK, ProbeTwoAddresses: ReachMixed, ProbeSourcesFailed: ReachNoExit, ProbeMixed: ReachMixed,
+				ProbeLeakStale: ReachOK, ProbeStale: ReachOK, ProbeLeakNotice: ReachOK, ProbeListsPending: ReachOK,
 			}[state])
 		}
 		f.leak = model.LeakResult{Items: fakeLeakItems(f.st.TUN, ""), CheckedAt: time.Now()}
 	}
-	if state == ProbeInProgress {
+	switch state {
+	case ProbeInProgress:
 		f.probe.Run = model.ProbeRun{Target: target, Running: true}
 		f.leak = model.LeakResult{Checking: true}
+	case ProbeLeakStale:
+		f.leak.Stale = i18n.T("网络或设置已变化，请重新检测")
+	case ProbeStale:
+		f.outdateLocked(target, i18n.T("网络已变化，请重新检测"))
+	case ProbeLeakNotice:
+		f.leak.Notice = i18n.Tf("另一个 TUN（%s）正在接管本机流量。请先关闭那个软件的 TUN 再检测。", "utun4")
+		for i := range f.leak.Items {
+			it := &f.leak.Items[i]
+			if it.Name == "DNS" || it.Name == model.LeakItemWebRTC {
+				it.Status, it.Summary, it.Detail = model.LeakUnknown, i18n.T("由另一个 TUN 接管，未判断"), ""
+			}
+		}
+	case ProbeListsPending:
+		f.listsAt = map[string]time.Time{}
+		rep := f.probe.IP[target]
+		for _, id := range app.ProbeListIDs(f.set.Probe) {
+			f.listsAt[id] = time.Time{}
+			rep.ListsPending = append(rep.ListsPending, id)
+		}
+		for i := range rep.Addresses {
+			rep.Addresses[i].Lists, rep.Addresses[i].ListsChecked = nil, nil
+		}
+		f.probe.IP[target] = rep
 	}
 	f.mu.Unlock()
 	f.emit(app.TopicProbe, app.TopicNet)
+}
+
+// outdateLocked marks all there is about target as out of date.
+func (f *Fake) outdateLocked(target, why string) {
+	ip := f.probe.IP[target]
+	ip.Stale = why
+	f.probe.IP[target] = ip
+	for _, m := range []map[string]model.UnlockReport{f.probe.Unlock, f.probe.Reach} {
+		if rep, ok := m[target]; ok {
+			rep.Stale = why
+			m[target] = rep
+		}
+	}
+	if rep, ok := f.probe.Stability[target]; ok {
+		rep.Stale = why
+		f.probe.Stability[target] = rep
+	}
 }
 
 // ProbeAll shows a run in progress and, after the usual delays, its result
@@ -192,7 +241,7 @@ func sampleUnlock(target string, state ProbeSample) model.UnlockReport {
 		rep.Done = 4
 	case ProbeSourcesFailed:
 		for i := range rep.Results {
-			rep.Results[i] = model.UnlockResult{Service: rep.Results[i].Service, Status: model.UnlockError, Note: i18n.T("出口不可用")}
+			rep.Results[i] = model.UnlockResult{Service: rep.Results[i].Service, Status: model.UnlockError, Note: i18n.T("连接失败")}
 		}
 	default:
 		rep.Done = len(rep.Results)

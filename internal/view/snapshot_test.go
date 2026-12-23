@@ -116,6 +116,11 @@ var snapshots = []snapshot{
 	{name: "probe-one-end", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "", "")},
 	{name: "probe-mixed", page: env.Probe, prep: showProbe(fake.ProbeMixed)},
 	{name: "probe-mixed-end", page: env.Probe, prep: showProbe(fake.ProbeMixed, "", "")},
+	{name: "probe-leak-stale", page: env.Probe, prep: showProbe(fake.ProbeLeakStale)},
+	{name: "probe-stale", page: env.Probe, prep: showStale()},
+	{name: "probe-stale-end", page: env.Probe, prep: showStale("", "")},
+	{name: "probe-leak-notice", page: env.Probe, prep: showProbe(fake.ProbeLeakNotice)},
+	{name: "probe-lists-pending", page: env.Probe, prep: showProbe(fake.ProbeListsPending)},
 	{name: "probe-one-open", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "DNS 对比", "网络类型", "风险")},
 	{name: "probe-one-open-more", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "数据来源", "登记与路由", "")},
 	{name: "probe-two", page: env.Probe, prep: showProbe(fake.ProbeTwoAddresses)},
@@ -365,6 +370,15 @@ func showProbe(state fake.ProbeSample, lines ...string) func(*testing.T, *fake.F
 		api.ShowProbe("东京 03", state)
 		tt.Frame()
 		openLines(t, tt, lines...)
+	}
+}
+
+// showStale is showProbe with all about the exit out of date, 三轮复测 too.
+func showStale(lines ...string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
+	show := showProbe(fake.ProbeStale, lines...)
+	return func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
+		api.ShowStability("东京 03", fake.StabilitySteady)
+		show(t, api, s, tt)
 	}
 }
 
