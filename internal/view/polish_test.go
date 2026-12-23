@@ -231,6 +231,11 @@ func TestPhoneSegmentStripFades(t *testing.T) {
 			}
 
 			arrows(tt, strip, "at the start", false, true)
+			// No label shows through the chevron's room, looked at beside
+			// the chevron itself.
+			if v := ink(tt, strip, right-10, 3); v > 8 {
+				t.Errorf("%v dark %v: a label under the right chevron: %d", look, dark, v)
+			}
 
 			tt.ClickAt(right-4, strip.Y+strip.H/2)
 			for range 5 {
@@ -251,6 +256,9 @@ func TestPhoneSegmentStripFades(t *testing.T) {
 				t.Errorf("%v dark %v: no fade at the left: %d inside, %d at the edge", look, dark, in, edge)
 			}
 			arrows(tt, strip, "at the end", true, false)
+			if v := ink(tt, strip, left+7, 3); v > 8 {
+				t.Errorf("%v dark %v: a label under the left chevron: %d", look, dark, v)
+			}
 			tt.ClickAt(left+4, strip.Y+strip.H/2)
 			for range 5 {
 				tt.Frame()
