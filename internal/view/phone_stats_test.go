@@ -1,9 +1,15 @@
 package view
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
+	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
 
@@ -11,15 +17,258 @@ import (
 // phone's screen.
 func TestPhoneStatsProbeOnScreen(t *testing.T) {
 	_, s, tt := newPhoneTest(t)
-	for p, text := range map[env.Page]string{env.Probe: "开始检测", env.Stats: "重置统计"} {
+	for p, texts := range map[env.Page][]string{env.Probe: {"开始检测"}, env.Stats: {"导出…", "更多"}} {
 		s.navigate(p, "")
 		tt.Frame()
-		r, ok := tt.Find(i18n.T(text))
-		if !ok {
-			t.Fatalf("no %q; texts %q", text, tt.Texts())
+		for _, text := range texts {
+			r, ok := tt.Find(i18n.T(text))
+			if a, found := tt.AccessByRole(ui.RoleMenuButton, i18n.T(text)); found {
+				r, ok = a.Bounds, true
+			}
+			if !ok {
+				t.Fatalf("no %q; texts %q", text, tt.Texts())
+			}
+			if r.X < 0 || r.X+r.W > 390 {
+				t.Errorf("%q runs off the screen: %+v", text, r)
+			}
 		}
-		if r.X < 0 || r.X+r.W > 390 {
-			t.Errorf("%q runs off the screen: %+v", text, r)
+	}
+}
+
+// TestPhoneStatsLargeText: at twice the text size the ranges keep their
+// words whole and the page does not run off the screen.
+func TestPhoneStatsLargeText(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		for _, w := range []int{360, 390} {
+			t.Run(fmt.Sprintf("%s-%d", lang, w), func(t *testing.T) {
+				i18n.SetLang(lang)
+				_, s, tt := newPhoneTest(t)
+				tt.SetSize(w, 2400)
+				tt.SetPreferences(ui.Preferences{TextScale: 2})
+				s.navigate(env.Stats, "")
+				settleFrames(tt)
+				one, ok := tt.Find(i18n.T("今天"))
+				if !ok {
+					t.Fatalf("no range: %q", tt.Texts())
+				}
+				// The ranges scroll sideways: every one is found, shown or not.
+				for _, k := range []string{"本周|短", "本月|短", "全部"} {
+					if r, ok := tt.Find(i18n.T(k)); !ok {
+						t.Errorf("no range %q: %q", i18n.T(k), tt.Texts())
+					} else if r.H > one.H+0.5 {
+						t.Errorf("%q wraps: %+v beside %+v", i18n.T(k), r, one)
+					}
+				}
+				for _, k := range []string{"下载", "上传", "请求", "设备|数量"} {
+					if r, ok := tt.Find(i18n.T(k)); !ok || r.X+r.W > float32(w) {
+						t.Errorf("card %q: %v %+v", i18n.T(k), ok, r)
+					}
+				}
+			})
 		}
+	}
+}
+
+// TestPhoneStatsLargeTextRows: with enlarged text a row's name and detail
+// have the width of the row, not a column of one letter, and the legend's
+// shares are whole beside long names.
+func TestPhoneStatsLargeTextRows(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		for _, scale := range []float32{1.3, 1.5, 2} {
+			t.Run(fmt.Sprintf("%s-%v", lang, scale), func(t *testing.T) {
+				i18n.SetLang(lang)
+				s := New(manyRoutesAPI{fake.NewInstant()}, Options{Mobile: true, Sync: true})
+				t.Cleanup(s.Close)
+				tt := ui.NewTester(s.View, 390, 3200)
+				tt.SetPreferences(ui.Preferences{TextScale: scale})
+				s.navigate(env.Stats, "")
+				settleFrames(tt)
+				// A line is under 1.6 of the caption's 13 points.
+				line := 13 * 1.6 * scale
+				whole := func(text string, lines float32) {
+					t.Helper()
+					r, ok := tt.Find(text)
+					if !ok || r.W < 60 || r.H < 1 || r.H > lines*line {
+						t.Errorf("%q: %v %+v", text, ok, r)
+					}
+				}
+				whole("127.0.0.1", 1.5)
+				click(t, tt, i18n.T("进程"))
+				settleFrames(tt)
+				whole("/Applications/Google Chrome.app", 4)
+				shares := 0
+				for _, x := range tt.Texts() {
+					if x == "14%" || x == "16%" || x == "18%" {
+						r, _ := tt.Find(x)
+						// Room for 100%, never cut to "1…".
+						if r.W < 13*scale*3-0.5 && r.X < 390 {
+							t.Errorf("share %q is cut: %+v", x, r)
+						}
+						shares++
+					}
+				}
+				if shares == 0 {
+					t.Fatalf("no shares: %q", tt.Texts())
+				}
+			})
+		}
+	}
+}
+
+// TestPhoneStatsProcessNames: a program's name is never cut for its path,
+// and enlarged text keeps its icon beside it.
+func TestPhoneStatsProcessNames(t *testing.T) {
+	for _, w := range []int{360, 390} {
+		for _, scale := range []float32{1, 1.3, 2} {
+			t.Run(fmt.Sprintf("%d-%v", w, scale), func(t *testing.T) {
+				_, s, tt := newPhoneTest(t)
+				tt.SetSize(w, 3200)
+				tt.SetPreferences(ui.Preferences{TextScale: scale})
+				s.navigate(env.Stats, "")
+				settleFrames(tt)
+				click(t, tt, i18n.T("进程"))
+				settleFrames(tt)
+				for _, name := range []string{"Google Chrome", "Safari", "Spotify", "Telegram"} {
+					var full float32
+					ui.NewTester(func(c *ui.Context) {
+						full, _ = c.MeasureText(0, ui.Span{Text: name, Size: 17 * scale, Weight: 500})
+					}, 100, 100).Frame()
+					// Find would find the row, labeled the same.
+					text, ok := tt.AccessByRole(ui.RoleText, name)
+					r := text.Bounds
+					if !ok || r.W < full-0.5 {
+						t.Errorf("%q: %v %+v, want %v wide", name, ok, r, full)
+					}
+					row, ok := tt.AccessByRole(ui.RoleGroup, name)
+					if !ok {
+						t.Fatalf("no row %q", name)
+					}
+					// The row's padding, then the icon and its gap.
+					if dx, dy := r.X-row.Bounds.X, r.Y-row.Bounds.Y; dx < 16+16+10-0.5 || dy > 12+4 {
+						t.Errorf("%q is not beside its icon: %+v in %+v", name, r, row.Bounds)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestPhoneStatsClearBesideToday: the cross that lets go of today's bar is
+// on the line of 按小时查看今天, however large the text.
+func TestPhoneStatsClearBesideToday(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		for _, w := range []int{360, 390} {
+			for _, scale := range []float32{1, 1.3, 1.5, 2} {
+				t.Run(fmt.Sprintf("%s-%d-%v", lang, w, scale), func(t *testing.T) {
+					i18n.SetLang(lang)
+					_, s, tt := newPhoneTest(t)
+					tt.SetSize(w, 3200)
+					tt.SetPreferences(ui.Preferences{TextScale: scale})
+					s.navigate(env.Stats, "")
+					settleFrames(tt)
+					click(t, tt, i18n.T("本月|短"))
+					settleFrames(tt)
+					p, ok := tt.AccessByRole(ui.RoleGroup, i18n.T("最近 30 天"))
+					if !ok {
+						t.Fatalf("no chart: %q", tt.Texts())
+					}
+					tapAt(tt, ui.Rect{X: p.Bounds.X + p.Bounds.W - 4, Y: p.Bounds.Y, W: 2, H: p.Bounds.H})
+					settleFrames(tt)
+					today, ok1 := tt.Access(i18n.T("按小时查看今天"))
+					cross, ok2 := tt.Access(i18n.T("清除选择"))
+					if !ok1 || !ok2 {
+						t.Fatalf("today not chosen: %q", tt.Texts())
+					}
+					a, b := today.Bounds, cross.Bounds
+					if d := a.Y + a.H/2 - b.Y - b.H/2; d > 1 || d < -1 || b.X < a.X+a.W || b.X+b.W > float32(w) {
+						t.Errorf("the cross %+v is not beside %+v", b, a)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestPhoneStatsChartStaysPut: holding or tapping a bar, an empty one too,
+// does not move the bars from under the finger.
+func TestPhoneStatsChartStaysPut(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		for _, scale := range []float32{1, 2} {
+			t.Run(fmt.Sprintf("%s-%v", lang, scale), func(t *testing.T) {
+				i18n.SetLang(lang)
+				s := New(manyRoutesAPI{fake.NewInstant()}, Options{Mobile: true, Sync: true})
+				t.Cleanup(s.Close)
+				tt := ui.NewTester(s.View, 390, 3200)
+				tt.SetPreferences(ui.Preferences{TextScale: scale})
+				s.navigate(env.Stats, "")
+				settleFrames(tt)
+				click(t, tt, i18n.T("本月|短"))
+				settleFrames(tt)
+				chart := func() ui.Rect {
+					a, ok := tt.AccessByRole(ui.RoleGroup, i18n.T("最近 30 天"))
+					if !ok {
+						t.Fatalf("no chart: %q", tt.Texts())
+					}
+					return a.Bounds
+				}
+				// The readings laid out, the one holding the place included.
+				readings := func() (n int) {
+					for _, x := range tt.Texts() {
+						if strings.Contains(x, "↓") {
+							n++
+						}
+					}
+					return n
+				}
+				p, none := chart(), readings()
+				for _, x := range []float32{p.X + 2, p.X + p.W - 2} {
+					for _, y := range []float32{p.Y + 3, p.Y + p.H - 3} {
+						tt.FingerDown(x, y)
+						settleFrames(tt)
+						if readings() != none+1 {
+							t.Errorf("holding %v,%v reads nothing: %q", x, y, tt.Texts())
+						}
+						if now := chart(); now != p {
+							t.Errorf("holding %v,%v moved the bars from %+v to %+v", x, y, p, now)
+						}
+						tt.FingerUp(x, y)
+						settleFrames(tt)
+						if now := chart(); now != p {
+							t.Errorf("tapping %v,%v moved the bars from %+v to %+v", x, y, p, now)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestStatsResetAsksWithCancel: 重置统计 asks first, and Enter there is
+// 取消.
+func TestStatsResetAsksWithCancel(t *testing.T) {
+	api := fake.NewInstant()
+	s := New(api, Options{Sync: true})
+	t.Cleanup(s.Close)
+	tt := ui.NewTester(s.View, DefaultWidth, DefaultHeight)
+	s.navigate(env.Stats, "")
+	settleFrames(tt)
+	click(t, tt, i18n.T("更多"))
+	settleFrames(tt)
+	click(t, tt, i18n.T("重置统计"))
+	settleFrames(tt)
+	if !tt.HasText(i18n.T("重置统计？")) {
+		t.Fatalf("no confirmation: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEnter)
+	settleFrames(tt)
+	if tt.HasText(i18n.T("重置统计？")) {
+		t.Fatal("Enter left the confirmation open")
+	}
+	if tot := api.TrafficStats(model.StatsToday).Totals; tot.Upload+tot.Download == 0 {
+		t.Error("Enter reset the statistics")
 	}
 }

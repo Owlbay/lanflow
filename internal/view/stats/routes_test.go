@@ -30,7 +30,7 @@ func TestBuildRoutePaletteColorsAndCap(t *testing.T) {
 	st := model.TrafficStats{
 		Series: []model.StatsPoint{{Download: 4500, Requests: 40, Routes: routes}},
 	}
-	pal := buildRoutePalette(st, model.StatsDevice, theme, false)
+	pal := buildRoutePalette(st, model.StatsDevice, theme, false, nil)
 	// Top 5 proxy nodes + 其他节点 + DIRECT + REJECT = 8 entries.
 	if len(pal.entries) != 8 {
 		t.Fatalf("palette entries = %d, want 8: %+v", len(pal.entries), pal.entries)
@@ -66,7 +66,7 @@ func TestRouteSegmentsAndLegacyFallback(t *testing.T) {
 			},
 		}},
 	}
-	pal := buildRoutePalette(st, model.StatsDomain, theme, false)
+	pal := buildRoutePalette(st, model.StatsDomain, theme, false, nil)
 	valOf := func(r model.StatsRouteTraffic) int64 { return r.Download }
 
 	if segs := pal.segments(nil, 1000, valOf, theme); segs != nil {
@@ -87,16 +87,14 @@ func TestPageRendersRouteLegendsAndLegacyStats(t *testing.T) {
 	p := New(e)
 	tt := ui.NewTester(p.View, 1200, 760)
 	tt.Frame()
-	for _, want := range []string{"香港 01", "东京 03", "DIRECT"} {
+	for _, want := range []string{"香港 01", "东京 03", "直连"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing route legend %q in traffic mode: %q", want, tt.Texts())
 		}
 	}
-	if err := tt.Click("按请求数"); err != nil {
-		t.Fatal(err)
-	}
+	p.metric = metricRequests
 	tt.Frame()
-	for _, want := range []string{"香港 01", "东京 03", "DIRECT"} {
+	for _, want := range []string{"香港 01", "东京 03", "直连"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing route legend %q in requests mode: %q", want, tt.Texts())
 		}

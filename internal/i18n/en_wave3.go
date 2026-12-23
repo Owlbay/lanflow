@@ -84,7 +84,6 @@ func init() {
 			"JSON 文件":                 "JSON File",
 			"按流量":                     "Traffic",
 			"按请求数":                    "Requests",
-			"统计指标":                    "Metric",
 			"%s · %d 次请求 · ↓ %s ↑ %s": "%s · %d requests · ↓ %s ↑ %s",
 			"%s · %d 次请求 · ↓ %s ↑ %s|one": "%s · %d request · ↓ %s ↑ %s",
 			"%d 次请求":     "%d requests",

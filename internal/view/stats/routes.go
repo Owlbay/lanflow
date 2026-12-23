@@ -43,8 +43,8 @@ func (pal *routePalette) hasRoutes() bool {
 }
 
 // buildRoutePalette is env.NewRoutePalette for the page.
-func buildRoutePalette(st model.TrafficStats, activeDim model.StatsDimension, t *ui.Theme, byReq bool) routePalette {
-	pal := routePalette{RoutePalette: env.NewRoutePalette(t, st, activeDim, byReq, nil)}
+func buildRoutePalette(st model.TrafficStats, activeDim model.StatsDimension, t *ui.Theme, byReq bool, exits []model.ExitRoute) routePalette {
+	pal := routePalette{RoutePalette: env.NewRoutePalette(t, st, activeDim, byReq, exits)}
 	for _, e := range pal.Entries {
 		pal.entries = append(pal.entries, routeEntry{
 			key: e.Key, label: e.Label, color: e.Color, up: e.Upload, down: e.Download, req: e.Reqs,
@@ -108,67 +108,6 @@ func (pal *routePalette) segments(routes []model.StatsRouteTraffic, total int64,
 	return out
 }
 
-func drawVerticalSegments(pt *ui.Painter, rect ui.Rect, segs []routeSegment, total int64, alpha float32) {
-	if len(segs) == 0 || rect.W <= 0 || rect.H <= 0 {
-		return
-	}
-	var sum int64
-	for _, s := range segs {
-		if s.val > 0 {
-			sum += s.val
-		}
-	}
-	denom := max(total, sum)
-	if denom <= 0 {
-		return
-	}
-	bottom := rect.Y + rect.H
-	prevY := bottom
-	var acc int64
-	for _, s := range segs {
-		if s.val <= 0 {
-			continue
-		}
-		acc += s.val
-		nextY := bottom - rect.H*float32(acc)/float32(denom)
-		h := prevY - nextY
-		if h > 0 {
-			pt.Fill(ui.Rect{X: rect.X, Y: nextY, W: rect.W, H: h}, s.color.Alpha(alpha), 0)
-		}
-		prevY = nextY
-	}
-}
-
-func drawHorizontalSegments(pt *ui.Painter, rect ui.Rect, segs []routeSegment, total int64) {
-	if len(segs) == 0 || rect.W <= 0 || rect.H <= 0 {
-		return
-	}
-	var sum int64
-	for _, s := range segs {
-		if s.val > 0 {
-			sum += s.val
-		}
-	}
-	denom := max(total, sum)
-	if denom <= 0 {
-		return
-	}
-	prevX := rect.X
-	var acc int64
-	for _, s := range segs {
-		if s.val <= 0 {
-			continue
-		}
-		acc += s.val
-		nextX := rect.X + rect.W*float32(acc)/float32(denom)
-		w := nextX - prevX
-		if w > 0 {
-			pt.Fill(ui.Rect{X: prevX, Y: rect.Y, W: w, H: rect.H}, s.color, 0)
-		}
-		prevX = nextX
-	}
-}
-
 func sortedSegmentsDesc(segs []routeSegment) []routeSegment {
 	if len(segs) <= 1 {
 		return segs
@@ -181,53 +120,7 @@ func sortedSegmentsDesc(segs []routeSegment) []routeSegment {
 	return out
 }
 
-type routeTooltipLine struct {
-	color ui.Color
-	text  string
-}
-
-func barRouteTooltipLines(segs []routeSegment, total int64, byReq bool) []routeTooltipLine {
-	if len(segs) == 0 || total <= 0 {
-		return nil
-	}
-	sorted := sortedSegmentsDesc(segs)
-	lines := make([]routeTooltipLine, 0, len(sorted))
-	for _, s := range sorted {
-		if s.val <= 0 {
-			continue
-		}
-		pct := float64(s.val) * 100 / float64(total)
-		var txt string
-		if byReq {
-			txt = i18n.Tn(int(s.val), "%s · %d 次请求（%.1f%%）", s.label, s.val, pct)
-		} else {
-			txt = fmt.Sprintf("%s · %s (%.1f%%)", s.label, env.FmtBytes(s.val), pct)
-		}
-		lines = append(lines, routeTooltipLine{color: s.color, text: txt})
-	}
-	return lines
-}
-
-func barRouteBrief(segs []routeSegment, total int64) string {
-	if len(segs) == 0 || total <= 0 {
-		return ""
-	}
-	sorted := sortedSegmentsDesc(segs)
-	parts := make([]string, 0, min(3, len(sorted)))
-	for i, s := range sorted {
-		if s.val <= 0 {
-			continue
-		}
-		if i >= 3 {
-			parts = append(parts, fmt.Sprintf("+%d", len(sorted)-3))
-			break
-		}
-		pct := float64(s.val) * 100 / float64(total)
-		parts = append(parts, fmt.Sprintf("%s %.0f%%", s.label, pct))
-	}
-	return strings.Join(parts, " · ")
-}
-
+// shareTooltip is what a row's share is made of.
 func shareTooltip(r row, segs []routeSegment, rowTotal int64, byReq bool) string {
 	var totalStr string
 	if byReq {
@@ -247,9 +140,9 @@ func shareTooltip(r row, segs []routeSegment, rowTotal int64, byReq bool) string
 		}
 		pct := float64(s.val) * 100 / float64(rowTotal)
 		if byReq {
-			lines = append(lines, i18n.Tn(int(s.val), "%s · %d 次请求（%.1f%%）", s.label, s.val, pct))
+			lines = append(lines, i18n.Tn(int(s.val), "%s · %d 次请求（%.1f%%）", env.TargetName(s.label), s.val, pct))
 		} else {
-			lines = append(lines, fmt.Sprintf("%s · %s (%.1f%%)", s.label, env.FmtBytes(s.val), pct))
+			lines = append(lines, fmt.Sprintf("%s · %s (%.1f%%)", env.TargetName(s.label), env.FmtBytes(s.val), pct))
 		}
 	}
 	return strings.Join(lines, "\n")

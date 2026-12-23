@@ -37,12 +37,9 @@ func TestPhoneTouchTargetsStats(t *testing.T) {
 				s.navigate(env.Stats, "")
 				settleFrames(tt)
 				touchable(t, tt, "stats")
-				// The metric is under the chart's title.
-				title, ok1 := tt.Find(i18n.T("今天（按小时）"))
-				metric, ok2 := tt.Access(i18n.T("统计指标"))
-				if !ok1 || !ok2 || metric.Bounds.Y < title.Y+title.H {
-					t.Errorf("metric not under the title: %+v %+v", title, metric.Bounds)
-				}
+				// The metric and the reset are in the top bar's ⋯.
+				click(t, tt, i18n.T("更多"))
+				settleFrames(tt)
 				click(t, tt, i18n.T("按请求数"))
 				settleFrames(tt)
 				// The 域名 dimension adds the 完整主机名 check box.
@@ -53,7 +50,7 @@ func TestPhoneTouchTargetsStats(t *testing.T) {
 				}
 				touchable(t, tt, "stats domain")
 				// A chosen bar of the month adds its line, with its buttons.
-				click(t, tt, i18n.T("本月"))
+				click(t, tt, i18n.T("本月|短"))
 				settleFrames(tt)
 				plot, ok := tt.AccessByRole(ui.RoleGroup, i18n.T("最近 30 天"))
 				if !ok {
@@ -117,7 +114,7 @@ func TestPhoneStatsChosenBarFits(t *testing.T) {
 					tt := ui.NewTester(s.View, w, 2400)
 					s.navigate(env.Stats, "")
 					settleFrames(tt)
-					click(t, tt, i18n.T("本月"))
+					click(t, tt, i18n.T("本月|短"))
 					settleFrames(tt)
 					chart := func() ui.Rect {
 						a, ok := tt.AccessByRole(ui.RoleGroup, i18n.T("最近 30 天"))

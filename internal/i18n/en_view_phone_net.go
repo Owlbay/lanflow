@@ -7,10 +7,6 @@ func init() {
 		return map[string]string{
 			// internal/view/netpage/page.go
 			"「%s」的操作": "Actions for “%s”",
-
-			// internal/view/stats/phone.go
-			"另有 %d 项未列出，搜索可以找到":     "%d more not listed; search to find them",
-			"另有 %d 项未列出，搜索可以找到|one": "%d more not listed; search to find it",
 		}
 	})
 }
