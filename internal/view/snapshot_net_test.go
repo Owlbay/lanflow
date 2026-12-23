@@ -15,7 +15,7 @@ var netSnapshots = []snapshot{
 	{name: "net", page: env.Net},
 	{name: "net-connectivity", page: env.Net, prep: clickOnly("连通性")},
 	{name: "net-dns", page: env.Net, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		click(t, tt, "DNS")
+		click(t, tt, i18n.T("DNS 查询"))
 		tt.Frame()
 		click(t, tt, i18n.T("查询"))
 	}},

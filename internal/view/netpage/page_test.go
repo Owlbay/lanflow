@@ -1,13 +1,17 @@
 package netpage
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 type rec struct{ toasts, nav []string }
@@ -31,19 +35,24 @@ func testEnv(f *fake.Fake) (*env.Env, *rec) {
 	return e, r
 }
 
-// 概况 shows the exit cards, the local network and the proxy status; the
+// open shows p in a tall desktop window with the app's theme.
+func open(p *Page, h int) *ui.Tester {
+	return ui.NewTester(envtest.Themed(env.FormDesktop, p.View), 1000, h)
+}
+
+// 概况 shows the chain, the exit cards, the local network and the proxy status; the
 // other tabs hold the sites and the DNS tool, and 泄漏检查 is on 检测.
 func TestCardsAndSites(t *testing.T) {
 	f := fake.NewInstant()
 	e, r := testEnv(f)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 1400)
-	for _, s := range []string{"概况", "连通性", "直连 · 本机公网", "116.227.38.12", "中国电信 AS4812", "代理出口 · 节点选择", "45.76.211.38", "东京 03", "Vultr AS20473", "NRT", "经中转", "入口 上海 · 中国电信（101.89.12.40） → 落地 东京", "本机网络", "Home-5G", "代理状态", "指向澜流 127.0.0.1:7890"} {
+	tt := open(p, 1400)
+	for _, s := range []string{"概况", "连通性", "本机", "路由器", "互联网", "直连出口", "116.227.38.12", "中国电信 AS4812", "代理出口 · 节点选择", "45.76.211.38", "东京 03", "Vultr AS20473", "经中转", "入口 上海 · 中国电信（101.89.12.40） → 落地 东京", "本机网络", "Home-5G", "代理状态", "已开启", "7890（HTTP + SOCKS5）"} {
 		if !tt.HasText(s) {
 			t.Errorf("missing %q", s)
 		}
 	}
-	for _, s := range []string{"网站连通性", "DNS 查询", "泄漏检查"} {
+	for _, s := range []string{"＋ 添加网站", "清除 DNS 缓存", "泄漏检查", "控制接口", "实测"} {
 		if tt.HasText(s) {
 			t.Errorf("%q shown on 概况", s)
 		}
@@ -57,7 +66,7 @@ func TestCardsAndSites(t *testing.T) {
 	if err := tt.Click("连通性"); err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"网站连通性", "Google", "www.google.com", "＋ 添加网站"} {
+	for _, s := range []string{"经代理", "Google", "www.google.com", "＋ 添加网站"} {
 		if !tt.HasText(s) {
 			t.Errorf("missing %q on 连通性", s)
 		}
@@ -70,7 +79,7 @@ func TestCardsAndSites(t *testing.T) {
 			t.Fatalf("sites not retested: %+v", s)
 		}
 	}
-	if err := tt.Click("DNS"); err != nil {
+	if err := tt.Click("DNS 查询"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("清除 DNS 缓存"); err != nil {
@@ -85,8 +94,8 @@ func TestDNSQuery(t *testing.T) {
 	f := fake.NewInstant()
 	e, _ := testEnv(f)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 1400)
-	if err := tt.Click("DNS"); err != nil {
+	tt := open(p, 1400)
+	if err := tt.Click("DNS 查询"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("查询"); err != nil {
@@ -109,7 +118,7 @@ func TestAddSite(t *testing.T) {
 	f := fake.NewInstant()
 	e, r := testEnv(f)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 1400)
+	tt := open(p, 1400)
 	if err := tt.Click("连通性"); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +146,7 @@ func TestAddSite(t *testing.T) {
 	if p.addOpen || len(sites) != 8 || sites[7] != (model.Site{Name: "Netflix", URL: "https://www.netflix.com"}) {
 		t.Fatalf("sites after add: open=%v %+v", p.addOpen, sites)
 	}
-	if len(r.toasts) == 0 || r.toasts[len(r.toasts)-1] != "已添加「Netflix」" {
+	if len(r.toasts) != 0 { // the list shows it
 		t.Fatalf("toasts: %q", r.toasts)
 	}
 }
@@ -149,7 +158,7 @@ func TestStoppedAndDirectMode(t *testing.T) {
 	if err := f.SetMode(model.ModeDirect); err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(p.View, 1000, 1400)
+	tt := open(p, 1400)
 	if !tt.HasText("直连模式下流量不经过代理") || tt.HasText("45.76.211.38") {
 		t.Fatalf("direct mode: %q", tt.Texts())
 	}
@@ -160,7 +169,7 @@ func TestStoppedAndDirectMode(t *testing.T) {
 	if !tt.HasText("内核未启动") {
 		t.Fatalf("stopped: %q", tt.Texts())
 	}
-	if err := tt.Click("DNS"); err != nil {
+	if err := tt.Click("DNS 查询"); err != nil {
 		t.Fatal(err)
 	}
 	_ = tt.Click("查询")
@@ -185,7 +194,7 @@ func TestEffectiveDNSCached(t *testing.T) {
 	e, _ := testEnv(f)
 	e.API = api
 	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 1400)
+	tt := open(p, 1400)
 	tt.Frame()
 	tt.Frame()
 	if api.n != 1 {
@@ -205,7 +214,7 @@ func TestProxyStatusReportsEffectiveDNS(t *testing.T) {
 	f := fake.NewInstant()
 	e, _ := testEnv(f)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 1600)
+	tt := open(p, 1600)
 	if !tt.HasText("跟随订阅 · Fake-IP") || !tt.HasText("已开启 · 跟随订阅") {
 		t.Fatalf("follow mode: %q", tt.Texts())
 	}
@@ -219,7 +228,7 @@ func TestProxyStatusReportsEffectiveDNS(t *testing.T) {
 	if !tt.HasText("由澜流接管 · 真实 IP") || !tt.HasText("已开启 · 由澜流接管") {
 		t.Fatalf("take-over: %q", tt.Texts())
 	}
-	if got := dnsStatusText(model.EffectiveDNS{Source: model.EffectiveDefault}); got != "跟随订阅（订阅未设置，使用内核默认值）" {
+	if got := dnsStatusText(model.EffectiveDNS{Source: model.EffectiveDefault}); got != "内核默认值（订阅未设置）" {
 		t.Errorf("default = %q", got)
 	}
 	if got := dnsStatusText(model.EffectiveDNS{Source: model.EffectiveSubscription, Settings: model.DNSSettings{EnhancedMode: "fake-ip"}}); got != "跟随订阅 · 内置 DNS 未启用" {
@@ -244,7 +253,7 @@ func TestProxyStatusLinks(t *testing.T) {
 	e, r := testEnv(f)
 	e.API = atrustRunning{f}
 	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 1400)
+	tt := open(p, 1400)
 	for _, c := range []struct{ label, nav string }{
 		{"更改系统代理", "settings:proxy"},
 		{"更改监听端口", "settings:proxy"},
@@ -265,7 +274,7 @@ func TestProxyStatusLinks(t *testing.T) {
 		t.Error("控制接口 is not configurable")
 	}
 	// The DNS tab's line on the DNS in effect links to Settings › DNS.
-	if err := tt.Click("DNS"); err != nil {
+	if err := tt.Click("DNS 查询"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("当前 DNS") || !tt.HasText("跟随订阅 · Fake-IP") {
@@ -285,25 +294,25 @@ func TestProxyStatusLinks(t *testing.T) {
 func TestTabPersists(t *testing.T) {
 	f := fake.NewInstant()
 	e, _ := testEnv(f)
-	tt := ui.NewTester(New(e).View, 1000, 1400)
+	tt := open(New(e), 1400)
 	if err := tt.Click("连通性"); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.UIState().NetTab; got != "connectivity" {
 		t.Fatalf("NetTab = %q", got)
 	}
-	tt = ui.NewTester(New(e).View, 1000, 1400)
-	if !tt.HasText("网站连通性") || tt.HasText("本机网络") {
+	tt = open(New(e), 1400)
+	if !tt.HasText("＋ 添加网站") || tt.HasText("本机网络") {
 		t.Fatalf("connectivity not restored: %q", tt.Texts())
 	}
-	if err := tt.Click("DNS"); err != nil {
+	if err := tt.Click("DNS 查询"); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.UIState().NetTab; got != "dns" {
 		t.Fatalf("NetTab = %q", got)
 	}
-	tt = ui.NewTester(New(e).View, 1000, 1400)
-	if !tt.HasText("DNS 查询") {
+	tt = open(New(e), 1400)
+	if !tt.HasText("当前 DNS") {
 		t.Fatalf("dns not restored: %q", tt.Texts())
 	}
 	u := f.UIState()
@@ -311,7 +320,7 @@ func TestTabPersists(t *testing.T) {
 	if err := f.SaveUIState(u); err != nil {
 		t.Fatal(err)
 	}
-	tt = ui.NewTester(New(e).View, 1000, 1400)
+	tt = open(New(e), 1400)
 	if !tt.HasText("本机网络") {
 		t.Fatalf("unknown key should open 概况: %q", tt.Texts())
 	}
@@ -331,15 +340,20 @@ func TestSiteEditsKeepOtherSettings(t *testing.T) {
 
 	p.addName, p.addURL = "Example", "https://example.org"
 	p.addSite()
-	p.removeSite(f.Settings().Sites[0].URL)
-	if len(jobs) != 2 {
-		t.Fatalf("%d jobs, want 2", len(jobs))
+	first := f.Settings().Sites[0]
+	p.removeSite(first.URL, first.Name)
+	if len(jobs) != 1 {
+		t.Fatalf("%d jobs, want 1: a removal waits for 撤销", len(jobs))
 	}
 	// Another writer, before the jobs run.
 	other := f.Settings()
 	other.Mode, other.LogLevel = model.ModeGlobal, "debug"
 	if err := f.SaveSettings(other); err != nil {
 		t.Fatal(err)
+	}
+	e.FlushUndo()
+	if !e.WaitUndo(5 * time.Second) {
+		t.Fatal("the removal was not committed")
 	}
 	for _, job := range jobs {
 		if err := job(); err != nil {
@@ -352,5 +366,256 @@ func TestSiteEditsKeepOtherSettings(t *testing.T) {
 	}
 	if got.Mode != model.ModeGlobal || got.LogLevel != "debug" {
 		t.Fatalf("editing the sites undid another writer: mode %s, log level %q", got.Mode, got.LogLevel)
+	}
+}
+
+// quietAPI has measured no delay yet: no node's and no site's.
+type quietAPI struct {
+	*fake.Fake
+	node, via, direct int
+}
+
+func (a quietAPI) Proxies() model.ProxySnapshot {
+	s := a.Fake.Proxies()
+	for name, p := range s.Proxies {
+		p.Delay = a.node
+		s.Proxies[name] = p
+	}
+	return s
+}
+
+func (a quietAPI) Sites() []model.SiteCheck {
+	s := a.Fake.Sites()
+	for i := range s {
+		s[i].ViaProxy, s[i].Direct = a.via, a.direct
+	}
+	return s
+}
+
+// A stretch of the chain without data shows no number, not a 0; what was
+// measured shows on its stretch, a timeout as such.
+func TestChainShowsOnlyWhatItHas(t *testing.T) {
+	numbers := func(tt *ui.Tester) (out []string) {
+		for _, s := range tt.Texts() {
+			if _, after, ok := strings.Cut(s, "："); ok {
+				s = after // a latency reads with what was measured
+			}
+			if strings.HasSuffix(s, " ms") || s == "0" || s == "—" || s == "超时" || s == "无法访问" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name              string
+		node, via, direct int
+		mode              model.Mode
+		want              string
+	}{
+		{name: "nothing measured", mode: model.ModeRule},
+		{name: "testing", via: -2, direct: -2, mode: model.ModeRule},
+		{name: "node only", node: 86, mode: model.ModeRule, want: "86 ms"},
+		{name: "node and site", node: 86, via: 141, direct: 12, mode: model.ModeRule, want: "86 ms,141 ms"},
+		{name: "node does not answer", node: -1, via: 141, mode: model.ModeRule, want: "无法访问,141 ms"},
+		// One site down is not the internet down.
+		{name: "site does not answer", node: 86, via: -1, mode: model.ModeRule, want: "86 ms"},
+		{name: "direct mode, site does not answer", direct: -1, mode: model.ModeDirect},
+		{name: "direct mode", node: 86, via: 141, direct: 12, mode: model.ModeDirect, want: "12 ms"},
+		{name: "direct mode, nothing", node: 86, via: 141, mode: model.ModeDirect},
+	} {
+		f := fake.NewInstant()
+		if err := f.SetMode(c.mode); err != nil {
+			t.Fatal(err)
+		}
+		e, _ := testEnv(f)
+		e.API = quietAPI{f, c.node, c.via, c.direct}
+		p := New(e)
+		tt := ui.NewTester(envtest.Themed(env.FormDesktop, func(cx *ui.Context) {
+			p.chain(cx, e.API.Status(), p.mainRoute())
+		}), 700, 200)
+		if got := strings.Join(numbers(tt), ","); got != c.want {
+			t.Errorf("%s: %q, want %q (%q)", c.name, got, c.want, tt.Texts())
+		}
+		if node := tt.HasText("东京 03"); node != (c.mode != model.ModeDirect) {
+			t.Errorf("%s: node shown %v", c.name, node)
+		}
+	}
+}
+
+// Removing a site takes it off the list at once and saves nothing until the
+// undo is over; taken back, it stays. Adding a site again that waits to be
+// removed removes it first.
+func TestRemoveSiteUndo(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	p := New(e)
+	tt := open(p, 1400)
+	if err := tt.Click("连通性"); err != nil {
+		t.Fatal(err)
+	}
+	all := len(f.Settings().Sites)
+	first := f.Settings().Sites[0]
+	remove := func() {
+		if err := tt.Click("「" + first.Name + "」的操作"); err != nil {
+			t.Fatalf("%v: %q", err, tt.Texts())
+		}
+		if err := tt.Click("删除「" + first.Name + "」"); err != nil {
+			t.Fatalf("%v: %q", err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	remove()
+	if tt.HasText(hostOf(first.URL)) || len(f.Settings().Sites) != all {
+		t.Fatalf("after 删除: %d sites saved, %q", len(f.Settings().Sites), tt.Texts())
+	}
+	e.UndoLast()
+	tt.Frame()
+	if !tt.HasText(hostOf(first.URL)) || len(f.Settings().Sites) != all {
+		t.Fatalf("after 撤销: %d sites saved, %q", len(f.Settings().Sites), tt.Texts())
+	}
+	remove()
+	p.addName, p.addURL = first.Name, first.URL
+	p.addSite()
+	if p.addErr != "" {
+		t.Fatal(p.addErr)
+	}
+	if !e.WaitUndo(5 * time.Second) {
+		t.Fatal("the removal was not committed")
+	}
+	sites := f.Settings().Sites
+	if len(sites) != all || sites[len(sites)-1] != first {
+		t.Fatalf("after adding it again: %+v", sites)
+	}
+}
+
+// iOS and Android have no TUN switch and do not speak of it: neither the
+// direct card nor an answer the system's DNS gave.
+func TestMobileSaysNothingOfTUN(t *testing.T) {
+	for _, mobile := range []bool{false, true} {
+		f := fake.NewInstant()
+		e, _ := testEnv(f)
+		e.Mobile = mobile
+		p := New(e)
+		p.dnsRes = &model.DNSResult{Name: "a.example", Type: "A", Answers: []string{"192.0.2.1"},
+			AppAnswers: []string{"192.0.2.2"}, AppSource: "system"}
+		tt := open(p, 1400)
+		said := func() bool {
+			for _, a := range tt.AccessAll() {
+				if strings.Contains(a.Name+a.Description, "经过 TUN") {
+					return true
+				}
+			}
+			for _, x := range tt.Texts() {
+				if strings.Contains(x, "TUN") {
+					return true
+				}
+			}
+			return false
+		}
+		ip, ok := tt.Find("116.227.38.12")
+		if !ok {
+			t.Fatalf("no direct address: %q", tt.Texts())
+		}
+		tt.Move(ip.X+ip.W/2, ip.Y+ip.H/2)
+		tt.Advance(2 * time.Second)
+		if got := said(); got == mobile {
+			t.Errorf("mobile %v, 概况: TUN said %v: %q", mobile, got, tt.Texts())
+		}
+		if err := tt.Click("DNS 查询"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if got := said(); got == mobile || !tt.HasText("192.0.2.2") {
+			t.Errorf("mobile %v, DNS 查询: TUN said %v: %q", mobile, got, tt.Texts())
+		}
+	}
+}
+
+// exitAPI changes the main route's exit.
+type exitAPI struct {
+	*fake.Fake
+	edit func(*model.ExitInfo)
+}
+
+func (a exitAPI) ExitRoutes() []model.ExitRoute {
+	r := a.Fake.ExitRoutes()
+	for i := range r {
+		a.edit(&r[i].Exit)
+	}
+	return r
+}
+
+func openExit(edit func(*model.ExitInfo)) *ui.Tester {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	e.API = exitAPI{f, edit}
+	return open(New(e), 1400)
+}
+
+// The exit card names the Cloudflare data centre only when it is in another
+// city than the exit (copy.md).
+func TestColoOnlyWhenElsewhere(t *testing.T) {
+	for _, c := range []struct{ colo, want string }{
+		{colo: "NRT"}, {colo: "HND"}, {colo: ""}, {colo: "ZZZ"}, {colo: "KIX", want: "大阪"},
+	} {
+		tt := openExit(func(x *model.ExitInfo) { x.Colo = c.colo })
+		if got := tt.HasText("CF 机房"); got != (c.want != "") || c.want != "" && !tt.HasText(c.want) {
+			t.Errorf("colo %q: line shown %v, want %q (%q)", c.colo, got, c.want, tt.Texts())
+		}
+	}
+}
+
+// The exit card says how old a measurement is from a minute on (copy.md), in
+// words that read as one phrase in both languages.
+func TestExitAge(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	i18n.SetLang(i18n.ZH)
+	tt := openExit(func(x *model.ExitInfo) { x.MeasuredAt = time.Now().Add(-10 * time.Second) })
+	for _, s := range tt.Texts() {
+		if strings.HasSuffix(s, "测试") && s != "重新测试" {
+			t.Errorf("just measured: %q", s)
+		}
+	}
+	tt = openExit(func(x *model.ExitInfo) { x.MeasuredAt = time.Now().Add(-5*time.Minute - time.Second) })
+	if !tt.HasText("5 分钟前测试") {
+		t.Errorf("5 minutes ago: %q", tt.Texts())
+	}
+
+	now := time.Date(2026, 11, 20, 15, 0, 0, 0, time.Local)
+	for _, c := range []struct {
+		at     time.Time
+		zh, en string
+	}{
+		{now.Add(-5 * time.Minute), "5 分钟前测试", "Tested 5 min ago"},
+		{now.Add(-150 * time.Minute), "今天 12:30 测试", "Tested today 12:30"},
+		{now.AddDate(0, 0, -1), "昨天测试", "Tested yesterday"},
+		{now.AddDate(0, 0, -9), "2026-11-11 测试", "Tested Nov 11, 2026"},
+	} {
+		for lang, want := range map[string]string{i18n.ZH: c.zh, i18n.EN: c.en} {
+			i18n.SetLang(lang)
+			if got := testedText(c.at, now); got != want {
+				t.Errorf("%v in %s: %q, want %q", c.at, lang, got, want)
+			}
+		}
+	}
+}
+
+// A site that cannot be reached says so, whatever went wrong; one being
+// tested shows no result yet.
+func TestSiteResults(t *testing.T) {
+	for _, c := range []struct {
+		ms   int
+		want bool
+	}{{ms: -1, want: true}, {ms: -2}, {ms: 41}} {
+		f := fake.NewInstant()
+		e, _ := testEnv(f)
+		e.API = quietAPI{f, 0, c.ms, c.ms}
+		tt := open(New(e), 1400)
+		if err := tt.Click("连通性"); err != nil {
+			t.Fatal(err)
+		}
+		if got := tt.HasText("无法访问"); got != c.want || tt.HasText("超时") {
+			t.Errorf("result %d: %q", c.ms, tt.Texts())
+		}
 	}
 }

@@ -12,25 +12,26 @@ import (
 
 // ---- local network & proxy status ----
 
-func (p *Page) localSection(c *ui.Context, t *ui.Theme, n model.NetInfo) {
-	p.panel(c, t, i18n.T("本机网络"), func() {
-		ipv6 := n.IPv6
-		if ipv6 == "" {
-			ipv6 = i18n.T("未分配公网地址")
-		}
-		// One pair per line, the value wrapping: two pairs a line cut the
-		// values short.
-		ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1)).GapX(12).GapY(6).AlignItems(ui.Start).Children(func() {
-			line := func(k, v string) {
-				ui.Text(c, k).FontSize(12).TextColor(t.TextMuted).SingleLine()
-				ui.Text(c, v).FontSize(12).FontFeatures("tnum").Selectable()
+func (p *Page) localSection(c *ui.Context, n model.NetInfo) {
+	ipv6 := n.IPv6
+	if ipv6 == "" {
+		ipv6 = i18n.T("无公网地址")
+	}
+	iface := n.Interface
+	if n.SSID != "" {
+		iface = strings.TrimPrefix(iface+" · "+n.SSID, " · ")
+	}
+	card(c, i18n.T("本机网络"), nil, func() {
+		lines(c, func() {
+			for _, kv := range [][2]string{
+				{i18n.T("网络接口"), env.Dash(iface)},
+				{i18n.T("局域网 IP"), env.Dash(n.LANIP)},
+				{i18n.T("网关"), env.Dash(n.Gateway)},
+				{i18n.T("系统 DNS"), env.Dash(strings.Join(n.DNS, ", "))},
+				{"IPv6", ipv6},
+			} {
+				line(c, kv[0], func() { value(c, kv[1]) })
 			}
-			line(i18n.T("网络接口"), env.Dash(n.Interface))
-			line(i18n.T("Wi-Fi 名称"), env.Dash(n.SSID))
-			line(i18n.T("局域网 IP"), env.Dash(n.LANIP))
-			line(i18n.T("网关"), env.Dash(n.Gateway))
-			line(i18n.T("系统 DNS"), env.Dash(strings.Join(n.DNS, ", ")))
-			line("IPv6", ipv6)
 		})
 	})
 }
@@ -49,133 +50,79 @@ func (p *Page) effective() {
 	}
 }
 
-func (p *Page) proxySection(c *ui.Context, t *ui.Theme, st model.Status) {
+// proxySection is 代理状态: each line links to where it is configured. iOS
+// and Android show the system VPN in place of the system proxy and TUN,
+// which they have not, and no aTrust.
+func (p *Page) proxySection(c *ui.Context, st model.Status) {
 	e := p.e
 	p.effective()
-	if e.Mobile {
-		p.phoneProxySection(c, t, st)
-		return
-	}
-	p.panel(c, t, i18n.T("代理状态"), func() {
-		// Label, value and a link to where it is configured, one line each.
-		ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1), ui.FitContent()).GapX(8).GapY(6).AlignItems(ui.Center).Children(func() {
-			p.statusLine(c, t, i18n.T("系统代理"), func() {
-				if st.SystemProxy {
-					e.Kit.Dot(c, "green")
-					statusText(c, i18n.Tf("指向澜流 127.0.0.1:%d", st.MixedPort))
-				} else {
-					e.Kit.Dot(c, "gray")
-					ui.Text(c, i18n.T("未开启")).FontSize(12).TextColor(t.TextMuted)
-				}
-			}, env.Settings, "proxy")
+	card(c, i18n.T("代理状态"), nil, func() {
+		lines(c, func() {
+			if e.Mobile {
+				p.statusLine(c, "VPN", dotOf(st.Core == model.CoreRunning), onOff(st.Core == model.CoreRunning), "", "")
+			} else {
+				p.statusLine(c, i18n.T("系统代理"), dotOf(st.SystemProxy), onOff(st.SystemProxy), env.Settings, "proxy")
+			}
 			port := i18n.Tf("%d（HTTP + SOCKS5）", st.MixedPort)
 			if st.AllowLAN {
 				port += " · " + i18n.T("允许局域网连接")
 			}
-			p.statusLine(c, t, i18n.T("监听端口"), func() { statusText(c, port) }, env.Settings, "proxy")
-			p.statusLine(c, t, i18n.T("TUN 模式"), func() {
-				if st.TUN {
-					e.Kit.Dot(c, "green")
-					statusText(c, i18n.T("已开启"))
-				} else {
-					e.Kit.Dot(c, "gray")
-					ui.Text(c, i18n.T("未开启")).FontSize(12).TextColor(t.TextMuted)
-				}
-			}, env.Settings, "tun")
+			p.statusLine(c, i18n.T("监听端口"), "", port, env.Settings, "proxy")
+			if !e.Mobile {
+				p.statusLine(c, i18n.T("TUN 模式"), dotOf(st.TUN), onOff(st.TUN), env.Settings, "tun")
+			}
 			// 嗅探 and DNS report the effective config (docs/design.md §5.7): the
 			// subscription's sections in 跟随订阅 mode, Lanflow's when taken over.
-			snf := i18n.T("未开启")
+			snf := onOff(p.snifferOn)
 			if p.snifferOn {
-				snf = i18n.T("已开启") + " · " + sourceName(p.effSniffer.Source)
+				snf += " · " + sourceName(p.effSniffer.Source)
 			}
-			p.statusLine(c, t, i18n.T("嗅探"), func() { statusText(c, snf) }, env.Settings, "sniffer")
-			p.statusLine(c, t, "DNS", func() { statusText(c, dnsStatusText(p.effDNS)) }, env.Settings, "dns")
-			ctrlDesc := i18n.T("本机套接字，仅澜流可访问")
-			if e.Windows {
-				ctrlDesc = i18n.T("本机命名管道，仅澜流可访问")
-			}
-			p.statusLine(c, t, i18n.T("控制接口"), func() { statusText(c, ctrlDesc) }, "", "")
-			if a := st.ATrust; a.Running {
-				p.statusLine(c, t, i18n.T("aTrust 兼容"), func() {
-					e.Kit.Dot(c, "green")
-					ui.Column(c).Gap(2).Shrink(1).Children(func() {
-						statusText(c, atrustSummary(a))
-						ui.Text(c, atrustDetail(a)).FontSize(11).TextColor(t.TextMuted).Selectable()
-					})
-				}, env.Settings, "tun")
+			p.statusLine(c, i18n.T("嗅探"), dotOf(p.snifferOn), snf, env.Settings, "sniffer")
+			off := p.effDNS.Source == model.EffectiveSubscription && !p.effDNS.Enabled
+			p.statusLine(c, "DNS", dotOf(!off), dnsStatusText(p.effDNS), env.Settings, "dns")
+			if a := st.ATrust; a.Running && !e.Mobile {
+				p.statusLine(c, i18n.T("aTrust 兼容"), dotOf(true), i18n.T("已开启"), env.Settings, "tun")
+				env.Text(c, env.TextCaption, atrustDetail(a)).TextColor(env.Tokens(c).Muted).Padding(6, 0).Selectable()
 			}
 		})
 	})
 }
 
-// phoneProxySection is 代理状态 on iOS and Android: the system VPN in place
-// of the system proxy and TUN, which they have not, and no control socket
-// or aTrust; the values wrap.
-func (p *Page) phoneProxySection(c *ui.Context, t *ui.Theme, st model.Status) {
-	e := p.e
-	p.panel(c, t, i18n.T("代理状态"), func() {
-		grid := ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1), ui.FitContent()).GapX(8).AlignItems(ui.Center)
-		if !e.Phone { // on a phone each line is a finger high already
-			grid.GapY(6)
+func dotOf(on bool) string {
+	if on {
+		return "green"
+	}
+	return "gray"
+}
+
+func onOff(on bool) string {
+	if on {
+		return i18n.T("已开启")
+	}
+	return i18n.T("未开启")
+}
+
+// statusLine is one 代理状态 line: the label, a dot of the kind dot ("" for
+// none), the value and the link to page (with arg) where it is configured;
+// no link when page is "".
+func (p *Page) statusLine(c *ui.Context, k, dot, v string, page env.Page, arg string) {
+	row := line(c, k, func() {
+		if dot != "" {
+			p.e.Kit.Dot(c, dot)
 		}
-		grid.Children(func() {
-			p.statusLine(c, t, "VPN", func() {
-				if st.Core == model.CoreRunning {
-					e.Kit.Dot(c, "green")
-					p.wrapText(c, i18n.T("已连接，本机流量经澜流"))
-				} else {
-					e.Kit.Dot(c, "gray")
-					ui.Text(c, i18n.T("未连接")).FontSize(12).TextColor(t.TextMuted)
-				}
-			}, "", "")
-			port := i18n.Tf("%d（HTTP + SOCKS5）", st.MixedPort)
-			if st.AllowLAN {
-				port += " · " + i18n.T("允许局域网连接")
+		value(c, v)
+		if page != "" {
+			l := p.e.GoLink(c, i18n.T("更改"), i18n.Tf("更改%s", k), page, arg)
+			if p.e.Touch {
+				// A finger's height, and as much to each side as the
+				// margins give back: the word ends where the values do.
+				l.Padding(16, 6).Margin(-6, -6, -6, 0)
 			}
-			p.statusLine(c, t, i18n.T("监听端口"), func() { p.wrapText(c, port) }, env.Settings, "proxy")
-			snf := i18n.T("未开启")
-			if p.snifferOn {
-				snf = i18n.T("已开启") + " · " + sourceName(p.effSniffer.Source)
-			}
-			p.statusLine(c, t, i18n.T("嗅探"), func() { p.wrapText(c, snf) }, env.Settings, "sniffer")
-			p.statusLine(c, t, "DNS", func() { p.wrapText(c, dnsStatusText(p.effDNS)) }, env.Settings, "dns")
-		})
+		}
 	})
-}
-
-// wrapText is a 代理状态 value on a phone, wrapping.
-func (p *Page) wrapText(c *ui.Context, s string) {
-	ui.Text(c, s).FontSize(12).FontFeatures("tnum").Shrink(1)
-}
-
-// statusLine is one 代理状态 line as three grid cells: the label, the
-// value value draws and the link to page (with arg) where it is
-// configured; no link when page is "".
-func (p *Page) statusLine(c *ui.Context, t *ui.Theme, k string, value func(), page env.Page, arg string) {
-	ui.Text(c, k).FontSize(12).TextColor(t.TextMuted).SingleLine()
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(value)
-	if page == "" {
-		none := ui.Box(c)
-		if p.e.Phone {
-			none.Height(env.TouchSize) // as high as the lines with a link
-		}
-		return
+	if p.e.Touch {
+		row.MinHeight(env.TouchSize + 12) // with a link or without
 	}
-	l := p.e.GoLink(c, i18n.T("更改"), i18n.Tf("更改%s", k), page, arg)
-	if p.e.Phone {
-		// A finger's height.
-		l.Padding(16, 6)
-	}
-}
-
-// statusText is a 代理状态 value.
-func statusText(c *ui.Context, s string) {
-	ui.Text(c, s).FontSize(12).FontFeatures("tnum").SingleLine().Shrink(1).Tooltip(s)
-}
-
-// atrustSummary is the 代理状态 line for a detected aTrust.
-func atrustSummary(a model.ATrustState) string {
-	return i18n.Tf("已启用 · 内网网段 %d 个 · 内网域名 %d 个", len(a.CIDRs), len(a.Domains))
 }
 
 // atrustDetail lists what aTrust 兼容 keeps out of Lanflow.
@@ -202,7 +149,7 @@ func sourceName(src string) string {
 	case model.EffectiveLanflow:
 		return i18n.T("由澜流接管")
 	case model.EffectiveDefault:
-		return i18n.T("跟随订阅（订阅未设置，使用内核默认值）")
+		return i18n.T("内核默认值（订阅未设置）")
 	}
 	return i18n.T("跟随订阅")
 }

@@ -37,7 +37,7 @@ func TestPhoneTouchTargetsNet(t *testing.T) {
 
 				s.navigate(env.Net, "")
 				tt.Frame()
-				click(t, tt, "DNS")
+				click(t, tt, i18n.T("DNS 查询"))
 				tt.Frame()
 				click(t, tt, i18n.T("查询"))
 				settleFrames(tt)
@@ -70,11 +70,12 @@ func TestLocalNetworkOnePairALine(t *testing.T) {
 	i18n.SetLang(i18n.EN)
 	s := New(longIPv6API{fake.NewInstant()}, Options{Mac: true, Sync: true})
 	t.Cleanup(s.Close)
-	tt := ui.NewTester(s.View, MinWidth, MinHeight)
+	// Tall enough that no scroll container cuts an element.
+	tt := ui.NewTester(s.View, MinWidth, 2*MinHeight)
 	s.navigate(env.Net, "")
 	tt.Frame()
 	y := map[float32]string{}
-	for _, k := range []string{"网络接口", "Wi-Fi 名称", "局域网 IP", "网关", "系统 DNS", "IPv6"} {
+	for _, k := range []string{"网络接口", "局域网 IP", "网关", "系统 DNS", "IPv6"} {
 		r, ok := tt.Find(i18n.T(k))
 		if !ok {
 			t.Fatalf("no %q: %q", k, tt.Texts())
@@ -118,7 +119,7 @@ func TestPhoneDNSWithKeyboard(t *testing.T) {
 				tt.SetInsets(sc.top, 0, 0, 0)
 				s.navigate(env.Net, "")
 				tt.Frame()
-				click(t, tt, "DNS")
+				click(t, tt, i18n.T("DNS 查询"))
 				tt.Frame()
 				in, ok := tt.AccessByRole(ui.RoleTextField, i18n.T("域名或 Fake-IP"))
 				if !ok {

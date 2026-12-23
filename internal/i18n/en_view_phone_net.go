@@ -6,9 +6,7 @@ func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{
 			// internal/view/netpage/page.go
-			"分别经代理和直连访问一次": "Each reached once via the proxy and once directly",
-			"「%s」的操作":      "Actions for “%s”",
-			"已连接，本机流量经澜流":  "Connected; this device's traffic goes through Lanflow",
+			"「%s」的操作": "Actions for “%s”",
 
 			// internal/view/stats/phone.go
 			"另有 %d 项未列出，搜索可以找到":     "%d more not listed; search to find them",
