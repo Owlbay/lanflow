@@ -235,6 +235,11 @@ type Output struct {
 	// Warnings lists what composition removed on its own, e.g. a
 	// subscription's references to the decrypting outbound (capture.go).
 	Warnings []string
+	// CustomIndex is the position of each Input.CustomRules entry in the
+	// final rules (what the core reports as the rule's index), -1 for one
+	// that is not there. Other layers put rules in front of the custom ones,
+	// so their number says nothing about where they are.
+	CustomIndex []int
 	// ChainNotes are the chain warnings (also in Warnings, in Chinese)
 	// for the interface to translate.
 	ChainNotes []ChainNote

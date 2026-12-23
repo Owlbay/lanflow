@@ -348,10 +348,35 @@ func sameRule(a, b model.CustomRule) bool {
 	return a.Type == b.Type && a.Payload == b.Payload && a.Target == b.Target
 }
 
-// restoreRules turns the custom rules back into old with the API's own
-// operations: delete what is new, re-add or re-save what changed, then
-// move rules into the old order.
+// rulesRestorer is the optional write of a service that can put back a list
+// of custom rules as it was (app.Service.RestoreCustomRules).
+type rulesRestorer interface {
+	RestoreCustomRules(rules []model.CustomRule) error
+}
+
+// findRulesRestorer finds it in api or in the API it wraps.
+func findRulesRestorer(api app.API) (rulesRestorer, bool) {
+	for api != nil {
+		if r, ok := api.(rulesRestorer); ok {
+			return r, true
+		}
+		w, ok := api.(interface{ Unwrap() app.API })
+		if !ok {
+			break
+		}
+		api = w.Unwrap()
+	}
+	return nil, false
+}
+
+// restoreRules turns the custom rules back into old: at once and verbatim
+// when the service can, else with the API's own operations, which check and
+// rewrite the rules as saving them does: delete what is new, re-add or
+// re-save what changed, then move rules into the old order.
 func restoreRules(api app.API, old []model.CustomRule) error {
+	if r, ok := findRulesRestorer(api); ok {
+		return r.RestoreCustomRules(old)
+	}
 	keep := map[string]bool{}
 	for _, r := range old {
 		keep[r.ID] = true

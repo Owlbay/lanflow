@@ -1,8 +1,10 @@
 package subs
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
 )
@@ -77,7 +80,7 @@ func TestAggregateEditorCreatePreviewSave(t *testing.T) {
 	if aggKinds[p.agg.sources[3].kind] != model.AggSourceLinks {
 		t.Fatalf("kind = %d", p.agg.sources[3].kind)
 	}
-	if spec := p.agg.fullSpec(nil); len(spec.Sources) != 2 {
+	if spec := p.agg.fullSpec(); len(spec.Sources) != 2 {
 		t.Fatalf("empty cards in the spec: %+v", spec.Sources)
 	}
 	if err := tt.Click("精简版"); err != nil {
@@ -105,8 +108,8 @@ func TestAggregateEditorCreatePreviewSave(t *testing.T) {
 	}
 	// Nothing changed since: no stale note.
 	tt.Frame()
-	if p.agg.previewStale(nil) || tt.HasText("设置改过了，预览可能已过时。") {
-		t.Fatalf("stale right after the preview: %+v / %+v", p.agg.previewOf.Sources, p.agg.fullSpec(nil).Sources)
+	if p.agg.previewStale() || tt.HasText("设置改过了，预览可能已过时。") {
+		t.Fatalf("stale right after the preview: %+v / %+v", p.agg.previewOf.Sources, p.agg.fullSpec().Sources)
 	}
 	if err := tt.Click("YAML"); err != nil {
 		t.Fatal(err)
@@ -186,7 +189,7 @@ func TestAggregateEditorCreatePreviewSave(t *testing.T) {
 	// A source reading another subscription: the choice defaults to the first one.
 	d.addSource(model.AggSourceSub)
 	tt.Frame()
-	spec := d.fullSpec(api.Subscriptions())
+	spec := d.fullSpec()
 	if got := spec.Sources[2].SubID; got != "s1" {
 		t.Fatalf("sub source = %q", got)
 	}
@@ -280,6 +283,182 @@ func TestSubChoicesSkipSelfAndAggregates(t *testing.T) {
 	got := subChoices(subs, "d")
 	if len(got) != 2 || got[0].label != "机场 (a)" || got[1].label != "机场 (b)" {
 		t.Fatalf("choices = %+v", got)
+	}
+	// A name that looks like the label of another.
+	got = subChoices(append(subs, model.Subscription{ID: "e", Name: "机场 (b)"}), "d")
+	if len(got) != 3 || got[1].label != "机场 (b)" || got[2].label != "机场 (b) (e)" {
+		t.Fatalf("choices = %+v", got)
+	}
+}
+
+// goneAPI is the fake with the app's answer to a source whose subscription
+// was deleted, which the fake does not know: the source fails, and saving
+// when no other gives nodes.
+type goneAPI struct{ *fake.Fake }
+
+func (a goneAPI) SaveAggregate(in model.Subscription, spec model.AggregateSpec, use bool) (model.Subscription, error) {
+	var inputs []profile.AggregateInput
+	for _, src := range spec.Sources {
+		if src.Kind != model.AggSourceSub || slices.ContainsFunc(a.Subscriptions(), func(s model.Subscription) bool { return s.ID == src.SubID }) {
+			return a.Fake.SaveAggregate(in, spec, use)
+		}
+		inputs = append(inputs, profile.AggregateInput{Source: src, Err: errors.New("引用的订阅已被删除")})
+	}
+	_, _, err := profile.BuildAggregate(spec, inputs, i18n.Tf)
+	return model.Subscription{}, err
+}
+
+// A source keeps the subscription it was stored with, by its ID, when that
+// one is deleted or renamed or another gets its name, before the editor
+// opens or under it: nothing counts as changed, and saving neither puts
+// another in its place nor drops the source.
+func TestAggregateSubSourceKeepsID(t *testing.T) {
+	const gone = "引用的订阅已被删除"
+	links := model.AggregateSource{Kind: model.AggSourceLinks, Links: "trojan://pw@tw.example.com:443#台湾 09"}
+	ref := model.AggregateSource{Kind: model.AggSourceSub, SubID: "s2", Prefix: "B · "}
+	for _, tc := range []struct {
+		name    string
+		sources []model.AggregateSource
+		change  func(api *fake.Fake) error
+		label   string // what the select shows after it
+		fails   bool   // saving does
+	}{
+		{"deleted", []model.AggregateSource{ref}, func(api *fake.Fake) error { return api.DeleteSubscription("s2") }, "请选择", true},
+		{"deleted beside another", []model.AggregateSource{links, ref}, func(api *fake.Fake) error { return api.DeleteSubscription("s2") }, "请选择", false},
+		{"renamed", []model.AggregateSource{links, ref}, func(api *fake.Fake) error {
+			for _, s := range api.Subscriptions() {
+				if s.ID == "s2" {
+					s.Name = "换了名字"
+					return api.EditSubscription(s)
+				}
+			}
+			return errors.New("no s2")
+		}, "换了名字", false},
+		{"same name", []model.AggregateSource{links, ref}, func(api *fake.Fake) error {
+			_, err := api.ImportSubscriptionURL("https://other.example.com/sub", "备用机场", "", false, false)
+			return err
+		}, "备用机场 (s2)", false},
+	} {
+		for _, under := range []bool{false, true} { // the open editor
+			t.Run(fmt.Sprintf("%s/open=%v", tc.name, under), func(t *testing.T) {
+				api := fake.NewInstant()
+				e, _ := testEnv(goneAPI{api})
+				p := NewAggregates(e)
+				tt := ui.NewTester(p.View, 1200, 1600)
+				spec := profile.DefaultAggregateSpec()
+				spec.Sources = tc.sources
+				sub, err := api.SaveAggregate(model.Subscription{Name: "全部节点"}, spec, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d := &p.agg
+				if under {
+					p.openAggregate(&sub)
+					tt.Frame()
+					if v := access(t, tt, ui.RolePopUpButton, "订阅", 0).Value; v != "备用机场" {
+						t.Fatalf("select shows %q", v)
+					}
+				}
+				if err := tc.change(api); err != nil {
+					t.Fatal(err)
+				}
+				if !under {
+					p.openAggregate(&sub)
+				}
+				shows := func(where string) {
+					t.Helper()
+					tt.Frame()
+					tt.Frame()
+					if d.contents() != d.opened {
+						t.Fatalf("%s: counts as changed:\n%s\n%s", where, d.opened, d.contents())
+					}
+					if v := access(t, tt, ui.RolePopUpButton, "订阅", 0).Value; v != tc.label {
+						t.Fatalf("%s: select shows %q, want %q", where, v, tc.label)
+					}
+					if deleted := strings.HasPrefix(tc.name, "deleted"); tt.HasText(gone) != deleted {
+						t.Fatalf("%s: says it is deleted: %v", where, !deleted)
+					}
+				}
+				shows("card")
+				d.openSource(len(d.sources) - 1)
+				shows("展开编辑")
+				d.dlg.srcOpen = false
+				tt.Frame()
+
+				if err := tt.Click("保存到澜流"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Frame()
+				if tc.fails {
+					if !d.open || d.err == "" || len(d.sources) != 1 || d.sources[0].sub != "s2" {
+						t.Fatalf("saved: open %v, error %q, sources %+v", d.open, d.err, d.sources)
+					}
+					shows("after saving")
+				} else if d.open || d.err != "" {
+					t.Fatalf("not saved: %q", d.err)
+				}
+				stored, err := api.AggregateSpec(sub.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n := len(stored.Sources); n != len(tc.sources) || stored.Sources[n-1].SubID != "s2" || stored.Sources[n-1].Prefix != "B · " {
+					t.Fatalf("stored sources = %+v", stored.Sources)
+				}
+			})
+		}
+	}
+}
+
+// Choosing a subscription takes the one clicked, of two with one name too;
+// the one a new source starts with is saved but is no change by itself.
+func TestAggregateSubSourceChoose(t *testing.T) {
+	api := fake.NewInstant()
+	other, err := api.ImportSubscriptionURL("https://other.example.com/sub", "备用机场", "", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _ := testEnv(api)
+	p := NewAggregates(e)
+	tt := ui.NewTester(p.View, 1200, 1600)
+	p.openAggregate(nil)
+	d := &p.agg
+	d.addSource(model.AggSourceSub)
+	tt.Frame()
+	src := &d.sources[3]
+	if src.sub != "s1" || d.fullSpec().Sources[0].SubID != "s1" || d.contents() != d.opened {
+		t.Fatalf("a new source: %q, changed %v", src.sub, d.contents() != d.opened)
+	}
+	src.prefix = "B · "
+	if d.contents() == d.opened {
+		t.Fatal("a typed prefix is no change")
+	}
+	src.prefix = ""
+	choose := func(label, id string) {
+		t.Helper()
+		clickAccess(t, tt, ui.RolePopUpButton, "订阅", 0)
+		tt.Advance(time.Second)
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("%v: %q", err, tt.Texts())
+		}
+		tt.Frame()
+		if src.sub != id || d.contents() == d.opened {
+			t.Fatalf("chose %q: %q, changed %v", label, src.sub, d.contents() != d.opened)
+		}
+	}
+	choose(fmt.Sprintf("备用机场 (%s)", other.ID), other.ID)
+	choose("备用机场 (s2)", "s2")
+
+	// The chosen one gone, another can be chosen instead.
+	if err := api.DeleteSubscription("s2"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if src.sub != "s2" || !tt.HasText("引用的订阅已被删除") {
+		t.Fatalf("deleted: %q %q", src.sub, tt.Texts())
+	}
+	choose("备用机场", other.ID)
+	if tt.HasText("引用的订阅已被删除") {
+		t.Fatal("still says it is deleted")
 	}
 }
 
@@ -429,7 +608,7 @@ func TestAggregateGraphMembers(t *testing.T) {
 	d := &p.agg
 	d.sources[1].yaml = nodesYAML(2)
 	d.applyTemplate("lite")
-	p.previewAggregate(nil)
+	p.previewAggregate()
 	tt.Frame()
 	tt.Frame()
 	if d.preview == nil {
@@ -477,7 +656,7 @@ func TestAggregateGraphMembers(t *testing.T) {
 			gv = v
 		}
 	}
-	if gv.Default != "节点 01" || gv.Members != 4 || d.previewStale(nil) {
+	if gv.Default != "节点 01" || gv.Members != 4 || d.previewStale() {
 		t.Fatalf("rebuilt: %+v", gv)
 	}
 	clickAccess(t, tt, ui.RoleButton, "恢复成员", 0)
@@ -507,7 +686,7 @@ func TestAggregateGraphMembers(t *testing.T) {
 	// Saved and opened again, the choice is still there.
 	d.name = "带成员设置"
 	d.setDefaultMember(&d.preview.GroupViews[0], "DIRECT")
-	p.saveAggregate(nil)
+	p.saveAggregate()
 	tt.Frame()
 	for _, s := range api.Subscriptions() {
 		if s.Source == model.SourceAggregate {
@@ -531,7 +710,7 @@ func TestAggregateGraphMembersReadOnly(t *testing.T) {
 	d := &p.agg
 	d.sources[1].yaml = nodesYAML(20)
 	d.spec.Relays = []model.AggregateRelay{{Name: "🔗 中转", Relay: "节点 0", Landing: "节点 1"}}
-	p.previewAggregate(nil)
+	p.previewAggregate()
 	tt.Frame()
 	tt.Frame()
 	d.groupOpen["🔗 中转"] = true

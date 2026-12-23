@@ -137,10 +137,6 @@ func (p *Page) aggSourceDialog(c *ui.Context, subs []model.Subscription) {
 		return
 	}
 	f := &d.sources[g.src]
-	var subLabels []string
-	for _, l := range subChoices(subs, d.id) {
-		subLabels = append(subLabels, l.label)
-	}
 	// The editor takes the height the window leaves the rest of the dialog.
 	text := aggKinds[f.kind] == model.AggSourceYAML || aggKinds[f.kind] == model.AggSourceLinks
 	opt := env.DialogOptions{Title: aggKindLabel(f.kind) + " #" + fmt.Sprint(g.src+1), Width: 760}
@@ -172,7 +168,7 @@ func (p *Page) aggSourceDialog(c *ui.Context, subs []model.Subscription) {
 					ui.Column(c).Grow(1).Basis(0).Children(prefix)
 				})
 			}
-			p.aggSourceBody(c, f, subLabels, true)
+			p.aggSourceBody(c, f, subChoices(subs, d.id), true)
 		})
 	}, func() {
 		p.touch(ui.Checkbox(c.Key("enabled"), &f.enabled, i18n.T("启用这个来源")))
@@ -558,7 +554,7 @@ func (p *Page) aggSaveTplDialog(c *ui.Context) {
 				if g.tplSaving {
 					return
 				}
-				spec := d.fullSpec(nil)
+				spec := d.fullSpec()
 				g.tplSaving, g.tplErr = true, ""
 				session := d.session
 				var saved model.AggregateTemplate

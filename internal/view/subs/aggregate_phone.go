@@ -63,7 +63,7 @@ func (p *Page) PhonePop() {
 	case d.phone.choice != nil:
 		d.phone.choice = nil
 	case d.saving:
-	case d.loading || d.contents(p.e.API.Subscriptions()) == d.opened:
+	case d.loading || d.contents() == d.opened:
 		d.open = false
 	default:
 		session := d.session
@@ -115,14 +115,14 @@ func (p *Page) phoneAggregateView(c *ui.Context) {
 				p.phoneAggConfig(c, subs)
 			})
 		})
-		p.phoneAggFooter(c, subs)
+		p.phoneAggFooter(c)
 	})
 	p.aggDialogs(c, subs)
 }
 
 // phoneAggFooter is the fixed bottom: what keeps the form from being built
 // or saved, above the two buttons that say so.
-func (p *Page) phoneAggFooter(c *ui.Context, subs []model.Subscription) {
+func (p *Page) phoneAggFooter(c *ui.Context) {
 	t := c.Theme()
 	d := &p.agg
 	button := func(b ui.Element, label string, busy bool) ui.Element {
@@ -140,14 +140,14 @@ func (p *Page) phoneAggFooter(c *ui.Context, subs []model.Subscription) {
 		}
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
 			if button(ui.Button(c.Key("gen"), "").Disabled(d.previewing || d.saving), i18n.T("生成配置"), d.previewing).Clicked() {
-				p.previewAggregate(subs)
+				p.previewAggregate()
 			}
 			label := i18n.T("导入澜流")
 			if d.id != "" {
 				label = i18n.T("保存到澜流")
 			}
 			if button(ui.PrimaryButton(c.Key("save"), "").Disabled(d.saving), label, d.saving).Clicked() {
-				p.saveAggregate(subs)
+				p.saveAggregate()
 			}
 		})
 	})
@@ -367,13 +367,10 @@ func (p *Page) phoneAggChoice(c *ui.Context) {
 
 func (p *Page) phoneSources(c *ui.Context, subs []model.Subscription) {
 	d := &p.agg
-	var subLabels []string
-	for _, l := range subChoices(subs, d.id) {
-		subLabels = append(subLabels, l.label)
-	}
+	choices := subChoices(subs, d.id)
 	var act func() // after the loop: it changes what is looped over
 	for i := range d.sources {
-		p.phoneSource(c, i, subs, subLabels, &act)
+		p.phoneSource(c, i, choices, &act)
 	}
 	if act != nil {
 		act()
@@ -385,7 +382,7 @@ func (p *Page) phoneSources(c *ui.Context, subs []model.Subscription) {
 
 // phoneSource is the card of the source at i: its name and state with the
 // ⋯, its kind, its input.
-func (p *Page) phoneSource(c *ui.Context, i int, subs []model.Subscription, subLabels []string, act *func()) {
+func (p *Page) phoneSource(c *ui.Context, i int, choices []subChoice, act *func()) {
 	t := c.Theme()
 	k := p.e.Kit
 	d := &p.agg
@@ -396,7 +393,7 @@ func (p *Page) phoneSource(c *ui.Context, i int, subs []model.Subscription, subL
 	}
 	menu := func(m *ui.Menu) {
 		if m.Item(i18n.T("解析并预览")).Disabled(d.previewing).Chosen() {
-			*act = func() { p.previewAggregate(subs) }
+			*act = func() { p.previewAggregate() }
 		}
 		if m.Item(i18n.T("展开编辑")).Chosen() {
 			*act = func() { d.openSource(i) }
@@ -449,6 +446,7 @@ func (p *Page) phoneSource(c *ui.Context, i int, subs []model.Subscription, subL
 				}
 			}
 			p.phoneChoiceRow(c, i18n.T("类型"), kinds[f.kind], kinds, func(n int) { pick(func(f *aggSrcForm) { f.kind = n }) })
+			gone := false // the subscription it reads from
 			ui.Column(c).FillWidth().Gap(6).PaddingX(side).Children(func() {
 				area := func(key string, text *string, lines int, placeholder string) {
 					ui.TextArea(c.Key(key), text).Font("monospace").FontSize(13).Lines(lines, lines).Placeholder(placeholder).Label(kinds[f.kind]).FillWidth()
@@ -462,19 +460,28 @@ func (p *Page) phoneSource(c *ui.Context, i int, subs []model.Subscription, subL
 					area("links", &f.links, 6, aggLinksExample)
 					ui.Text(c, aggLinksNote()).FontSize(12).TextColor(t.TextMuted)
 				case model.AggSourceSub:
-					if len(subLabels) == 0 {
+					if f.subIndex(choices) < 0 && f.sub != "" {
+						gone = true
+						ui.Text(c, aggSubGone()).FontSize(13).TextColor(env.StatusText(t, t.Danger))
+					}
+					if len(choices) == 0 {
 						ui.Text(c, i18n.T("还没有其他订阅可选。")).FontSize(13).TextColor(t.TextMuted)
 					}
 				}
 			})
-			if aggKinds[f.kind] == model.AggSourceSub && len(subLabels) > 0 {
-				if f.sub == "" {
-					f.sub = subLabels[0]
+			if aggKinds[f.kind] == model.AggSourceSub && len(choices) > 0 {
+				labels, sel := subLabels(choices), i18n.T("请选择")
+				if at := f.subIndex(choices); at >= 0 {
+					sel = labels[at]
 				}
-				p.phoneChoiceRow(c, i18n.T("订阅"), f.sub, subLabels, func(n int) { pick(func(f *aggSrcForm) { f.sub = subLabels[n] }) })
-				ui.Text(c, aggSubNote()).FontSize(12).TextColor(t.TextMuted).PaddingX(side)
+				p.phoneChoiceRow(c, i18n.T("订阅"), sel, labels, func(n int) {
+					pick(func(f *aggSrcForm) { f.sub, f.subAuto = choices[n].id, false })
+				})
+				if !gone {
+					ui.Text(c, aggSubNote()).FontSize(12).TextColor(t.TextMuted).PaddingX(side)
+				}
 			}
-			if r := d.sourceReport(f.id); r != nil && r.Error != "" {
+			if r := d.sourceReport(f.id); r != nil && r.Error != "" && !(gone && r.Error == aggSubGone()) {
 				// No pointer to hover the tag with: the reason shows.
 				ui.Text(c, r.Error).FontSize(12).TextColor(env.StatusText(t, t.Danger)).Padding(6, side, 0, side)
 			}

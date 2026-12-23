@@ -54,10 +54,10 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool) {
 			})
 			return
 		}
-		rules := p.loadRules()
+		rules := p.liveRules(c)
 		q := strings.TrimSpace(p.query)
 		lq := p.lowerQuery()
-		disabledCount := p.countDisabledSubRules(rules)
+		disabledCount := p.countDisabledRules(rules)
 
 		if p.filter != 1 {
 			ui.Row(c).Gap(6).Padding(4, 16, 4, 16).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
@@ -112,7 +112,7 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool) {
 
 		// The custom rules shown, and their hit counts in the core.
 		var all, custom []model.CustomRule
-		var hits map[ruleKey]model.Rule
+		var hits map[string]model.Rule
 		if p.filter != 2 {
 			all = p.loadCustomRules()
 			if len(all) > 0 {
@@ -165,7 +165,7 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool) {
 				add(phoneItem{kind: phoneMsg, title: msg, key: "m:sub"})
 			}
 			group(phoneSub, len(subPos), func(i int) any { return rules[subPos[i]].Index })
-			add(phoneItem{kind: phoneMsg, title: i18n.T("命中次数自本次内核启动起统计。「停用」只在本次运行有效，重新加载配置后恢复；要长期修改，请使用自定义规则或覆写。"), key: "m:sub-note"})
+			add(phoneItem{kind: phoneMsg, title: i18n.T("命中次数自上次加载配置起统计。「停用」只在本次运行有效，重新加载配置后恢复；要长期修改，请使用自定义规则或覆写。"), key: "m:sub-note"})
 			if len(provs) > 0 {
 				add(phoneItem{kind: phoneHead, title: i18n.T("规则集"), note: i18n.T("订阅引用的 rule-providers，可单独更新"), key: "h:providers"})
 				group(phoneProvider, len(provs), func(i int) any { return "p:" + provs[i].Name })
@@ -326,17 +326,21 @@ func (p *Page) phoneTools(c *ui.Context, running bool) {
 
 // phoneCustomRow is a custom rule in two lines: its type and content,
 // then where it goes and its hits; ⋯ opens its menu.
-func (p *Page) phoneCustomRow(c *ui.Context, t *ui.Theme, list []model.CustomRule, i int, all []model.CustomRule, hits map[ruleKey]model.Rule, q string) {
+func (p *Page) phoneCustomRow(c *ui.Context, t *ui.Theme, list []model.CustomRule, i int, all []model.CustomRule, hits map[string]model.Rule, q string) {
 	e := p.e
 	rule := list[i]
 	first, last := customRuleBounds(rule, all)
-	h, hasHit := hits[ruleKey{typ: rule.Type, payload: rule.Payload}]
+	h, hasHit := hits[rule.ID]
 	row := ui.Row(c.Key(rule.ID)).Gap(8).AlignItems(ui.Center).MinHeight(env.TouchSize+12).Padding(6, 4, 6, 14)
 	if p.isCustomHighlighted(rule.ID) {
 		row.Background(t.Accent.Alpha(0.12))
 	}
 	row.Children(func() {
-		ui.Column(c).Gap(4).Grow(1).Basis(0).MinWidth(0).Children(func() {
+		col := ui.Column(c).Gap(4).Grow(1).Basis(0).MinWidth(0)
+		if h.Disabled {
+			col.Opacity(0.5)
+		}
+		col.Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				e.Kit.Tag(c, env.RuleTypeName(rule.Type), "gray")
 				env.Highlight(c, rule.Payload, q, t.Text).Font("monospace").Grow(1).Basis(0).MinWidth(0)
@@ -350,6 +354,9 @@ func (p *Page) phoneCustomRow(c *ui.Context, t *ui.Theme, list []model.CustomRul
 			}
 			ui.Text(c, "→ "+env.TargetName(rule.Target)+"  ·  "+hitText).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 		})
+		if h.Disabled {
+			ui.Box(c).Shrink(0).Children(func() { e.Kit.Tag(c, i18n.T("已临时停用"), "orange") })
+		}
 		more := ui.ButtonBase(c).Label(i18n.T("规则操作")).Size(env.TouchSize, env.TouchSize).Radius(10).
 			AlignItems(ui.Center).Justify(ui.Center).Shrink(0).TextColor(t.TextMuted)
 		if more.Pressed() {
@@ -360,6 +367,7 @@ func (p *Page) phoneCustomRow(c *ui.Context, t *ui.Theme, list []model.CustomRul
 			if m.Item(i18n.T("编辑…")).Chosen() {
 				p.form.Open(rule)
 			}
+			p.restoreItem(m, h)
 			if m.Item(i18n.T("上移")).Disabled(first).Chosen() {
 				e.Run(func() error { return e.API.MoveCustomRule(rule.ID, -1) }, "")
 			}

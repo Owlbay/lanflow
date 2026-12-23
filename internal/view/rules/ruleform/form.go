@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"regexp"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
@@ -164,10 +164,9 @@ func (f *Form) save(e *env.Env) {
 	if f.saving {
 		return
 	}
-	r := f.rule
-	r.Payload = strings.TrimSpace(r.Payload)
-	if msg := Validate(r); msg != "" {
-		f.err = msg
+	r, err := app.NormalizeCustomRule(f.rule)
+	if err != nil {
+		f.err = err.Error()
 		return
 	}
 	f.err, f.saving = "", true
@@ -182,40 +181,11 @@ func (f *Form) save(e *env.Env) {
 	}, "")
 }
 
-var domainRe = regexp.MustCompile(`^[A-Za-z0-9*+]([A-Za-z0-9*+_-]*\.)*[A-Za-z0-9*+_-]+$`)
-
-// Validate checks a rule and returns the user-facing problem, or "".
+// Validate checks a rule as saving it does and returns the user-facing
+// problem, or "".
 func Validate(r model.CustomRule) string {
-	p := strings.TrimSpace(r.Payload)
-	if p == "" {
-		return i18n.T("请填写规则内容")
-	}
-	if r.Target == "" {
-		return i18n.T("请选择走向")
-	}
-	switch r.Type {
-	case "IP-CIDR":
-		if strings.Contains(p, "/") {
-			if _, err := netip.ParsePrefix(p); err != nil {
-				return i18n.T("IP 段格式不正确，例如 192.168.0.0/16 或 2001:db8::/32")
-			}
-		} else if net.ParseIP(p) == nil {
-			return i18n.T("IP 段格式不正确，例如 192.168.0.0/16（单个 IP 可写成 1.2.3.4/32）")
-		}
-	case "DOMAIN", "DOMAIN-SUFFIX":
-		if strings.ContainsAny(p, " \t/:") || !domainRe.MatchString(p) {
-			return i18n.T("域名格式不正确，例如 example.com（不含协议、端口和路径）")
-		}
-	case "DOMAIN-KEYWORD":
-		if strings.ContainsAny(p, " \t,") {
-			return i18n.T("关键字不能包含空格或逗号")
-		}
-	case "PROCESS-NAME":
-		if strings.ContainsAny(p, ",") {
-			return i18n.T("进程名不能包含逗号")
-		}
-	default:
-		return i18n.T("不支持的规则类型")
+	if _, err := app.NormalizeCustomRule(r); err != nil {
+		return err.Error()
 	}
 	return ""
 }

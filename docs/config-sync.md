@@ -70,7 +70,7 @@ overrides:           # 覆写列表，按应用顺序
         config.mode = "global";
         return config;
       }
-customRules:         # 自定义规则，按匹配顺序，位于订阅规则之前
+customRules:         # 自定义规则，按匹配顺序，位于订阅规则之前；同步时 payload 不改写，写法见 docs/design.md §6.7
   - type: DOMAIN-SUFFIX
     payload: openai.com
     target: 节点选择

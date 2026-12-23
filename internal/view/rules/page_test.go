@@ -489,7 +489,7 @@ func TestHitsSigAndCustomHitsGatedByRulesGen(t *testing.T) {
 	if customIdx < 0 || subIdx < 0 {
 		t.Fatalf("expected both custom and sub rules in fake, got customIdx=%d subIdx=%d", customIdx, subIdx)
 	}
-	origCustomHit := customHits[ruleKey{typ: rules[customIdx].Type, payload: rules[customIdx].Payload}].HitCount
+	origCustomHit := customHits[rules[customIdx].CustomID].HitCount
 
 	// Mutate p.rules in place without advancing rulesGen: neither hitsSig nor
 	// customHits should rescan.
@@ -502,7 +502,7 @@ func TestHitsSigAndCustomHitsGatedByRulesGen(t *testing.T) {
 			p.sub.hits, origHitsSig, pos2[0], origFirst)
 	}
 	customHits2 := p.loadCustomHits(p.rules)
-	if got := customHits2[ruleKey{typ: rules[customIdx].Type, payload: rules[customIdx].Payload}].HitCount; got != origCustomHit {
+	if got := customHits2[rules[customIdx].CustomID].HitCount; got != origCustomHit {
 		t.Fatalf("loadCustomHits rescanned without rulesGen change: got %d want %d", got, origCustomHit)
 	}
 
@@ -531,7 +531,7 @@ func TestHitsSigAndCustomHitsGatedByRulesGen(t *testing.T) {
 	if p.customHitsGen != 2 {
 		t.Fatalf("customHitsGen=%d want 2", p.customHitsGen)
 	}
-	if got := customHits3[ruleKey{typ: rules[customIdx].Type, payload: rules[customIdx].Payload}].HitCount; got != origCustomHit+555 {
+	if got := customHits3[rules[customIdx].CustomID].HitCount; got != origCustomHit+555 {
 		t.Fatalf("customHits not refreshed: got %d want %d", got, origCustomHit+555)
 	}
 }
@@ -859,9 +859,9 @@ func TestSubRowsHitAndDisabledFilters(t *testing.T) {
 	_, _ = p.subRows(p.rules)
 	if allocs := testing.AllocsPerRun(100, func() {
 		_, _ = p.subRows(p.rules)
-		_ = p.countDisabledSubRules(p.rules)
+		_ = p.countDisabledRules(p.rules)
 	}); allocs != 0 {
-		t.Fatalf("steady-state filtered subRows + countDisabledSubRules allocated %.1f times, want 0", allocs)
+		t.Fatalf("steady-state filtered subRows + countDisabledRules allocated %.1f times, want 0", allocs)
 	}
 }
 
@@ -987,13 +987,13 @@ func TestArgTestAndUpdateAllProviders(t *testing.T) {
 
 func TestJumpToRuleLocatesAndClearsFilters(t *testing.T) {
 	rules := []model.Rule{
-		{Index: 0, Type: "DOMAIN-SUFFIX", Payload: "openai.com", Proxy: "节点选择", Custom: true},
-		{Index: 1, Type: "DOMAIN-SUFFIX", Payload: "google.com", Proxy: "节点选择", HitCount: 0, Disabled: false},
-		{Index: 2, Type: "DOMAIN-SUFFIX", Payload: "github.com", Proxy: "节点选择", HitCount: 3, Disabled: true},
-		{Index: 3, Type: "MATCH", Payload: "", Proxy: "DIRECT", HitCount: 10},
+		{Index: 0, Type: "DomainSuffix", Payload: "openai.com", Proxy: "节点选择", Custom: true, CustomID: "c1"},
+		{Index: 1, Type: "DomainSuffix", Payload: "google.com", Proxy: "节点选择", HitCount: 0, Disabled: false},
+		{Index: 2, Type: "DomainSuffix", Payload: "github.com", Proxy: "节点选择", HitCount: 3, Disabled: true},
+		{Index: 3, Type: "Match", Payload: "", Proxy: "DIRECT", HitCount: 10},
 	}
 	custom := []model.CustomRule{
-		{ID: "c1", Type: "DOMAIN-SUFFIX", Payload: "openai.com", Target: "节点选择"},
+		{ID: "c1", Type: "DOMAIN-SUFFIX", Payload: "OpenAI.com", Target: "节点选择"},
 	}
 
 	selected := -1
@@ -1014,7 +1014,7 @@ func TestJumpToRuleLocatesAndClearsFilters(t *testing.T) {
 	rowIdx, ok := p.jumpToRuleIn(rules, custom, model.RuleMatch{
 		Host:      "www.google.com",
 		RuleIndex: 1,
-		Custom:    false,
+		Rule:      "DomainSuffix,google.com",
 		Policy:    "节点选择",
 	})
 	if !ok || rowIdx != 0 {
@@ -1037,7 +1037,7 @@ func TestJumpToRuleLocatesAndClearsFilters(t *testing.T) {
 	rowIdx, ok = p.jumpToRuleIn(rules, custom, model.RuleMatch{
 		Host:      "example.org",
 		RuleIndex: 3,
-		Custom:    false,
+		Rule:      "Match",
 		Policy:    "DIRECT",
 	})
 	if !ok || rowIdx != 1 || !p.onlyHit || p.selectedRow != 1 {
@@ -1052,7 +1052,9 @@ func TestJumpToRuleLocatesAndClearsFilters(t *testing.T) {
 	cIdx, ok := p.jumpToRuleIn(rules, custom, model.RuleMatch{
 		Host:      "api.openai.com",
 		RuleIndex: 0,
+		Rule:      "DomainSuffix,openai.com",
 		Custom:    true,
+		CustomID:  "c1",
 		Policy:    "节点选择",
 	})
 	if !ok || cIdx != 0 || p.filter != 0 || p.query != "" || !p.isCustomHighlighted("c1") {

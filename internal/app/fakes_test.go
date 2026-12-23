@@ -1007,7 +1007,11 @@ func (p *fakeProf) Compose(in profile.Input) (profile.Output, error) {
 	for _, l := range strings.Split(strings.TrimSuffix(y, "\n"), "\n") {
 		lines = append(lines, model.RuntimeLine{Text: l, Source: "订阅"})
 	}
-	return profile.Output{YAML: []byte(y), Lines: lines}, nil
+	out := profile.Output{YAML: []byte(y), Lines: lines}
+	for i := range in.CustomRules { // nothing in front of them
+		out.CustomIndex = append(out.CustomIndex, i)
+	}
+	return out, nil
 }
 func (p *fakeProf) Diff(a, b []byte) []model.DiffLine {
 	return []model.DiffLine{{Op: '-', Text: string(a)}, {Op: '+', Text: string(b)}}

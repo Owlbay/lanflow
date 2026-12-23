@@ -1,7 +1,9 @@
 package view
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +35,24 @@ func (a *statusAPI) Status() model.Status {
 		st.Core, st.CoreError = *a.core, a.err
 	}
 	return st
+}
+
+// SaveAggregate answers as the app when every source reads a subscription
+// that was deleted, which the fake does not know: an error.
+func (a *statusAPI) SaveAggregate(in model.Subscription, spec model.AggregateSpec, use bool) (model.Subscription, error) {
+	have := map[string]bool{}
+	for _, s := range a.Subscriptions() {
+		have[s.ID] = true
+	}
+	var inputs []profile.AggregateInput
+	for _, src := range spec.Sources {
+		if src.Kind != model.AggSourceSub || have[src.SubID] {
+			return a.Fake.SaveAggregate(in, spec, use)
+		}
+		inputs = append(inputs, profile.AggregateInput{Source: src, Err: errors.New(i18n.T("引用的订阅已被删除"))})
+	}
+	_, _, err := profile.BuildAggregate(spec, inputs, i18n.Tf)
+	return model.Subscription{}, err
 }
 
 // phoneStatus is the statusAPI of the phone tests' shells, by the shell.
@@ -646,6 +666,110 @@ func TestPhoneAggregateMenu(t *testing.T) {
 	settle()
 	if tt.HasText(i18n.T("保存到澜流")) || kinds() != want {
 		t.Fatalf("放弃: stored %s, shows %q", kinds(), tt.Texts())
+	}
+}
+
+// TestPhoneAggregateSubSource: a source whose subscription is deleted or
+// renamed, or shares its name with a new one, stays the source it was: back
+// does not ask, and saving stores the same subscription or says why not.
+func TestPhoneAggregateSubSource(t *testing.T) {
+	gone := i18n.T("引用的订阅已被删除")
+	for _, tc := range []struct {
+		name   string
+		change func(api *fake.Fake) error
+		label  string // of the subscription, after it
+	}{
+		{"deleted", func(api *fake.Fake) error { return api.DeleteSubscription("s2") }, i18n.T("请选择")},
+		{"renamed", func(api *fake.Fake) error {
+			for _, s := range api.Subscriptions() {
+				if s.ID == "s2" {
+					s.Name = "换了名字"
+					return api.EditSubscription(s)
+				}
+			}
+			return errors.New("no s2")
+		}, "换了名字"},
+		{"same name", func(api *fake.Fake) error {
+			_, err := api.ImportSubscriptionURL("https://other.example.com/sub", "备用机场", "", false, false)
+			return err
+		}, "备用机场 (s2)"},
+	} {
+		for _, under := range []bool{false, true} { // the open editor
+			t.Run(fmt.Sprintf("%s/open=%v", tc.name, under), func(t *testing.T) {
+				api, s, tt := newPhoneTest(t)
+				spec := profile.DefaultAggregateSpec()
+				spec.Sources = []model.AggregateSource{{Kind: model.AggSourceSub, SubID: "s2", Prefix: "B · "}}
+				sub, err := api.SaveAggregate(model.Subscription{Name: "全部节点"}, spec, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				settle := func() {
+					tt.Advance(time.Second)
+					tt.Frame()
+				}
+				save := i18n.T("保存到澜流")
+				open := func() {
+					t.Helper()
+					s.navigate(env.Aggregate, sub.ID)
+					settle()
+					if !tt.HasText(save) {
+						t.Fatalf("no editor: %q", tt.Texts())
+					}
+				}
+				if under {
+					open()
+				}
+				if err := tc.change(api); err != nil {
+					t.Fatal(err)
+				}
+				if !under {
+					open()
+				}
+				settle()
+				if !tt.HasText(tc.label) || tt.HasText(gone) != (tc.name == "deleted") {
+					t.Fatalf("the source shows %q", tt.Texts())
+				}
+				click(t, tt, i18n.T("返回"))
+				settle()
+				if tt.HasText(i18n.T("放弃修改？")) || tt.HasText(save) {
+					t.Fatalf("back from an unchanged editor: %q", tt.Texts())
+				}
+
+				open()
+				click(t, tt, save)
+				settle()
+				if stays := tt.HasText(save); stays != (tc.name == "deleted") {
+					t.Fatalf("保存: the editor stays: %v, %q", stays, tt.Texts())
+				}
+				stored, err := api.AggregateSpec(sub.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(stored.Sources) != 1 || stored.Sources[0].SubID != "s2" || stored.Sources[0].Prefix != "B · " {
+					t.Fatalf("stored sources = %+v", stored.Sources)
+				}
+				if tc.name != "deleted" {
+					return
+				}
+				// Still unchanged, and another can be chosen in its place.
+				if !tt.HasText(gone) {
+					t.Fatalf("after 保存: %q", tt.Texts())
+				}
+				click(t, tt, i18n.T("订阅"))
+				settle()
+				click(t, tt, "我的机场")
+				settle()
+				// 保存's own error may still show: the card's text is all of it.
+				if slices.Contains(tt.Texts(), gone) || !tt.HasText("我的机场") {
+					t.Fatalf("after choosing: %q", tt.Texts())
+				}
+				click(t, tt, i18n.T("返回"))
+				settle()
+				if !tt.HasText(i18n.T("放弃修改？")) {
+					t.Fatalf("back after choosing did not ask: %q", tt.Texts())
+				}
+			})
+		}
 	}
 }
 

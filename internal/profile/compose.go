@@ -68,6 +68,9 @@ type composer struct {
 	logScript func(layer, line string)
 	keySrc    map[string]string     // top-level key -> layer that last set it
 	nodeSrc   map[*yaml.Node]string // rule item nodes -> layer
+	// customNodes are the nodes addCustomRules made, one per custom rule
+	// in order. They are kept with SkipLines too, when nodeSrc is nil.
+	customNodes []*yaml.Node
 }
 
 func (c *composer) touched(key string, replaced bool) {
@@ -639,7 +642,7 @@ func compose(in Input) (Output, error) {
 		return Output{}, err
 	}
 
-	out := Output{Groups: groupNames(root, true), Warnings: warns, ChainNotes: chainNotes}
+	out := Output{Groups: groupNames(root, true), Warnings: warns, ChainNotes: chainNotes, CustomIndex: c.customIndex()}
 	if ownGlobal {
 		// GLOBAL written out only to leave the chain clones out of it
 		// (chains.go): not a group of the configuration's own
@@ -872,9 +875,60 @@ func (c *composer) addCustomRules(rules []model.CustomRule) error {
 		}
 		items = append(items, c.mark(strNode(typ+","+payload+","+target)))
 	}
+	c.customNodes = items
 	rs := c.seq("rules")
-	rs.Content = append(items, rs.Content...)
+	rs.Content = append(slices.Clone(items), rs.Content...)
 	return nil
+}
+
+// customIndex returns where each custom rule ended up in the final rules,
+// -1 for one that is not there. Call it once nothing changes the rules any
+// more: the layers after the custom rules put theirs in front, move and
+// drop lines. A custom rule dropped because another layer has the very same
+// line stands for the line that stayed; a line belongs to one custom rule
+// only, the first (the core never gets to an identical one behind it).
+func (c *composer) customIndex() []int {
+	if len(c.customNodes) == 0 {
+		return nil
+	}
+	out := make([]int, len(c.customNodes))
+	at := make(map[*yaml.Node]int, len(c.customNodes)) // node -> custom rule
+	for i, n := range c.customNodes {
+		out[i] = -1
+		at[n] = i
+	}
+	rs := deref(mapGet(c.root, "rules"))
+	if rs == nil || rs.Kind != yaml.SequenceNode {
+		return out
+	}
+	missing := len(out)
+	taken := make(map[int]bool, len(out))
+	for idx, n := range rs.Content {
+		if i, ok := at[n]; ok {
+			out[i], taken[idx] = idx, true
+			missing--
+		}
+	}
+	if missing == 0 {
+		return out
+	}
+	lost := map[string][]int{} // text -> custom rules without a line, in order
+	for i, n := range c.customNodes {
+		if out[i] < 0 {
+			lost[n.Value] = append(lost[n.Value], i)
+		}
+	}
+	for idx, n := range rs.Content {
+		n = deref(n)
+		if taken[idx] || n == nil || n.Kind != yaml.ScalarNode {
+			continue
+		}
+		if l := lost[n.Value]; len(l) > 0 {
+			out[l[0]] = idx
+			lost[n.Value] = l[1:]
+		}
+	}
+	return out
 }
 
 // removeNamed deletes mapping items whose `name` equals name from seq.

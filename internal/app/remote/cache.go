@@ -32,6 +32,7 @@ var topicReads = map[app.Topic][]string{
 	app.TopicConns:        {"Connections", "ClosedConnections", "Status"},
 	app.TopicLogs:         {"Logs", "AppLogs"},
 	app.TopicRules:        {"Rules", "CustomRules", "RuleProviders", "Status"},
+	app.TopicRuleHits:     {"Rules"},
 	app.TopicExits:        {"ExitRoutes", "You"},
 	app.TopicNet:          {"NetInfo", "Sites", "LeakCheck"},
 	app.TopicSettings:     {"Settings", "Overrides", "OverrideList", "EffectiveDNS", "EffectiveSniffer", "WebDAVInfo", "HasWebDAVBackupPassphrase", "ConfigSyncStatus", "FeedbackInfo", "UIState", "GeoDataInfo", "ProbeLists", "Status", "Proxies", "IconData", "CacheUsage", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet", "AndroidBatteryStatus"},
@@ -46,8 +47,10 @@ var topicReads = map[app.Topic][]string{
 var staticReads = map[string]bool{"ConfigDir": true, "LogDir": true, "ATrustReference": true, "LookupIP": true, "AppIcon": true}
 
 // uncachedReads are reads with effects or that block (CaptureLeftoverRoots
-// rescans the trust store and may emit TopicCapture).
-var uncachedReads = map[string]bool{"TakeNotices": true, "TestMirrors": true, "CheckCaptureTarget": true, "CaptureLeftoverRoots": true}
+// rescans the trust store and may emit TopicCapture). RefreshRules only asks
+// the service to fetch: what changed arrives as an event, so it always
+// reaches the service and leaves the cache alone.
+var uncachedReads = map[string]bool{"RefreshRules": true, "TakeNotices": true, "TestMirrors": true, "CheckCaptureTarget": true, "CaptureLeftoverRoots": true}
 
 var listedReads = func() map[string]bool {
 	m := map[string]bool{}

@@ -95,7 +95,9 @@ func (s *Service) adoptedLocked(set model.Settings, privileged bool) {
 		tun = cfg.Tun.Enable
 	}
 	vcancel()
+	ids := s.runtimeRuleIDsLocked()
 	s.mu.Lock()
+	s.setRunningRulesLocked(ids)
 	st := &s.state.st
 	st.Core = model.CoreRunning
 	st.CoreError = ""
