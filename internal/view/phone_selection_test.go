@@ -7,6 +7,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
+	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
 
@@ -43,8 +46,65 @@ func ground(tt *ui.Tester, x, y float32) func(c color.RGBA) bool {
 	}
 }
 
+func red(c color.RGBA) bool { return c.R > 180 && c.G < 100 && c.B < 100 }
+
 // near allows for antialiasing: a pixel at scale 2.
 func near(a, b float32) bool { return a-b < 0.6 && b-a < 0.6 }
+
+// badgeAPI has open connections from the first frame, so 活动 has its badge.
+type badgeAPI struct{ *fake.Fake }
+
+func (a badgeAPI) Status() model.Status {
+	st := a.Fake.Status()
+	st.Connections = 14
+	return st
+}
+
+// TestPhoneTabsStayPut: choosing a tab of the bottom bar moves neither its
+// label nor its badge.
+func TestPhoneTabsStayPut(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	for _, look := range phoneLooks {
+		t.Run(look.name, func(t *testing.T) {
+			mobile.SetLook(look.look)
+			s := New(badgeAPI{fake.NewInstant()}, Options{Phone: true, Sync: true})
+			t.Cleanup(s.Close)
+			tt := ui.NewTester(s.View, 390, 844)
+			tt.SetInsets(47, 0, 34, 0)
+			tt.Frame()
+			tabs := []string{i18n.T("首页"), env.Title(env.Proxies), env.Title(env.Subs), i18n.T("活动|标签页"), i18n.T("设置")}
+			// The label's bottom and left, the badge's top and right.
+			at := func(tab string) (label, badge ui.Rect) {
+				info, ok := tt.AccessByRole(ui.RoleTab, tab)
+				if !ok {
+					t.Fatalf("no tab %q", tab)
+				}
+				r := info.Bounds
+				ink := ground(tt, r.X+3, r.Y+3)
+				all := box(tt, r, ink)
+				label = box(tt, ui.Rect{X: r.X, Y: all.Y + all.H - 8, W: r.W, H: 8}, ink)
+				return label, box(tt, r, red)
+			}
+			for i, tab := range tabs {
+				tapTab(t, tt, tab)
+				tt.Frame()
+				label, badge := at(tab)
+				tapTab(t, tt, tabs[(i+1)%len(tabs)])
+				tt.Frame()
+				label0, badge0 := at(tab)
+				if !near(label.Y+label.H, label0.Y+label0.H) || !near(label.X, label0.X) {
+					t.Errorf("%s: the label ends at %v chosen, at %v else", tab, label.Y+label.H, label0.Y+label0.H)
+				}
+				if badge0.W > 0 && (!near(badge.X, badge0.X) || !near(badge.Y, badge0.Y)) {
+					t.Errorf("%s: the badge is at %v,%v chosen, at %v,%v else", tab, badge.X, badge.Y, badge0.X, badge0.Y)
+				}
+				if tab == tabs[3] && badge0.W <= 0 {
+					t.Errorf("%s has no badge", tab)
+				}
+			}
+		})
+	}
+}
 
 // TestPhoneCurrentCardKeepsSize: a node's card has the same size, and its
 // name the same place, as the current one and as another.
