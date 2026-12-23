@@ -225,7 +225,7 @@ func TestTestDialogAndMenu(t *testing.T) {
 	}
 
 	// The ⋯ menu of a custom rule edits and deletes it.
-	if err := tt.Click("⋯"); err != nil {
+	if err := tt.Click("规则操作"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("编辑…"); err != nil {

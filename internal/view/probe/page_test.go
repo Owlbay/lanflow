@@ -472,3 +472,49 @@ func TestCopyAndExportReport(t *testing.T) {
 		t.Fatalf("toasts = %v, want 已导出到 probe-report.md", r.toasts)
 	}
 }
+
+// Before a check the empty state has the one 检测出口 button; the cards
+// get theirs, 重新检测 and 在线检测, with the first result.
+func TestIPTabOneButtonBeforeCheck(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	tt := ui.NewTester(New(e).View, 1200, 800)
+	clickTab(t, tt, "IP 纯净度")
+	count := func(label string) (n int) {
+		for _, a := range tt.AccessAll() {
+			if a.Role == ui.RoleButton && a.Name == label {
+				n++
+			}
+		}
+		return n
+	}
+	if a, b := count("检测出口"), count("在线检测"); a != 1 || b != 0 {
+		t.Fatalf("before: %d 检测出口, %d 在线检测; want 1, 0", a, b)
+	}
+	if err := tt.Click("检测出口"); err != nil {
+		t.Fatal(err)
+	}
+	if a, b, d := count("检测出口"), count("重新检测"), count("在线检测"); a != 0 || b != 1 || d != 1 {
+		t.Fatalf("after: %d 检测出口, %d 重新检测, %d 在线检测; want 0, 1, 1", a, b, d)
+	}
+}
+
+// A note that only repeats the verdict is not shown beside it.
+func TestUnlockNoteNotRepeated(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	tt := ui.NewTester(New(e).View, 1200, 800)
+	clickTab(t, tt, "解锁检测")
+	if err := tt.Click("开始检测"); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, s := range tt.Texts() {
+		if s == "仅自制剧" {
+			n++
+		}
+	}
+	if n != 1 || !tt.HasText("国际版") {
+		t.Fatalf("仅自制剧 shown %d times, want 1: %q", n, tt.Texts())
+	}
+}

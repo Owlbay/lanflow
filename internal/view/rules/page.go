@@ -86,18 +86,18 @@ type Page struct {
 	subGen           uint64
 	disabledCount    int
 	disabledCountGen uint64
-	customHits     map[ruleKey]model.Rule
-	customHitsGen  uint64
-	customRules    []model.CustomRule
-	customOK       bool
-	customGen      uint64
-	customFiltered customFilterCache
-	provs          []model.RuleProvider
-	provsOK        bool
-	subName        string
-	subNameOK      bool
-	fittedCols     []ui.TableColumn
-	fittedColsKey  colsKey
+	customHits       map[ruleKey]model.Rule
+	customHitsGen    uint64
+	customRules      []model.CustomRule
+	customOK         bool
+	customGen        uint64
+	customFiltered   customFilterCache
+	provs            []model.RuleProvider
+	provsOK          bool
+	subName          string
+	subNameOK        bool
+	fittedCols       []ui.TableColumn
+	fittedColsKey    colsKey
 	// customList is the virtual list of a long custom rule list.
 	customList ui.ListState
 	// phoneList is the one list of the page on a phone (phone.go).
@@ -262,6 +262,11 @@ func (p *Page) tableColumns(c *ui.Context, t *ui.Theme) []ui.TableColumn {
 	return p.fittedCols
 }
 
+// smallActions is the height of an env.Actions with a small button (12 pt)
+// in a table row or a title row: by itself it is as high as a toolbar's
+// full-size button and would make the row higher.
+const smallActions = 20
+
 var columns = []ui.TableColumn{
 	{Title: "#", ID: "#", Width: 44, Align: ui.End, Sortable: true},
 	{Title: "类型", ID: "type", Width: 130},
@@ -269,7 +274,7 @@ var columns = []ui.TableColumn{
 	{Title: "策略", ID: "policy", Width: 110},
 	{Title: "命中", ID: "hits", Width: 70, Align: ui.End, Sortable: true},
 	{Title: "最近命中", ID: "at", Width: 90},
-	{Title: "", ID: "action", Width: 72, Fixed: true},
+	{Title: "", ID: "action", Width: 84, Align: ui.End, Fixed: true},
 }
 
 // View draws the whole content area including the header.
@@ -293,7 +298,7 @@ func (p *Page) View(c *ui.Context) {
 		return
 	}
 	ui.Column(c).Fill().Children(func() {
-		e.Kit.Header(c, i18n.T("规则"), "", func() { p.tools(c, running) })
+		e.Kit.Header(c, i18n.T("规则|页"), "", func() { p.tools(c, running) })
 		if c.Shortcut(ui.Cmd, ui.KeyF) {
 			p.search.Focus(c)
 		}
@@ -324,7 +329,7 @@ func (p *Page) View(c *ui.Context) {
 func (p *Page) tools(c *ui.Context, running bool) {
 	e := p.e
 	ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索规则")).Label(i18n.T("搜索规则")).Width(170).Bind(&p.search)
-	ui.Segmented(c.Key("filter"), &p.filter, i18n.T("全部"), i18n.T("自定义"), i18n.T("订阅")).Label(i18n.T("规则来源"))
+	ui.Segmented(c.Key("filter"), &p.filter, i18n.T("全部"), i18n.T("自定义"), i18n.T("订阅")).Label(i18n.T("规则来源")).MarginStart(6)
 	ui.Button(c, i18n.T("测试…")).Disabled(!running).Tooltip(i18n.T("输入域名或 IP，查看会命中哪条规则")).OnClick(func() {
 		p.testOpen = true
 	})
@@ -538,23 +543,25 @@ func (p *Page) customRow(c *ui.Context, t *ui.Theme, list []model.CustomRule, i 
 			}
 		}
 		ui.Text(c, hitText).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").Width(130).TextAlign(ui.End)
-		ui.Button(c, "⋯").Label(i18n.T("规则操作")).Tooltip(i18n.T("更多")).PopoverMenuButton(func(m *ui.Menu) {
-			if m.Item(i18n.T("编辑…")).Chosen() {
-				p.form.Open(rule)
-			}
-			if m.Item(i18n.T("上移")).Disabled(first).Chosen() {
-				e.Run(func() error { return e.API.MoveCustomRule(rule.ID, -1) }, "")
-			}
-			if m.Item(i18n.T("下移")).Disabled(last).Chosen() {
-				e.Run(func() error { return e.API.MoveCustomRule(rule.ID, +1) }, "")
-			}
-			m.Separator()
-			if m.Item(i18n.T("删除…")).Danger().Chosen() {
-				e.Confirm(i18n.Tf("删除规则「%s」？", ruleform.Describe(rule)), i18n.T("删除后会重新生成配置并让内核重新加载。"), i18n.T("删除"), true, func() {
-					e.Run(func() error { return e.API.DeleteCustomRule(rule.ID) }, i18n.T("规则已删除"))
-				})
-			}
-		}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
+		env.Actions(c, func() {
+			ui.Button(c, "").Label(i18n.T("规则操作")).Tooltip(i18n.T("更多")).Children(func() { e.Kit.Icon(c, "more", 14) }).PopoverMenuButton(func(m *ui.Menu) {
+				if m.Item(i18n.T("编辑…")).Chosen() {
+					p.form.Open(rule)
+				}
+				if m.Item(i18n.T("上移")).Disabled(first).Chosen() {
+					e.Run(func() error { return e.API.MoveCustomRule(rule.ID, -1) }, "")
+				}
+				if m.Item(i18n.T("下移")).Disabled(last).Chosen() {
+					e.Run(func() error { return e.API.MoveCustomRule(rule.ID, +1) }, "")
+				}
+				m.Separator()
+				if m.Item(i18n.T("删除…")).Danger().Chosen() {
+					e.Confirm(i18n.Tf("删除规则「%s」？", ruleform.Describe(rule)), i18n.T("删除后会重新生成配置并让内核重新加载。"), i18n.T("删除"), true, func() {
+						e.Run(func() error { return e.API.DeleteCustomRule(rule.ID) }, i18n.T("规则已删除"))
+					})
+				}
+			}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
+		})
 	})
 }
 
@@ -902,9 +909,9 @@ func (p *Page) subSection(c *ui.Context, t *ui.Theme, rules []model.Rule) {
 	}
 	q := strings.TrimSpace(p.query)
 	ui.Column(c).Gap(8).Grow(1).Basis(0).MinHeight(200).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, i18n.T("订阅规则")).Bold().SingleLine().Shrink(0)
-			ui.Text(c, "· "+note).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 4).Children(func() {
+			ui.Text(c, i18n.T("订阅规则")).FontWeight(600).SingleLine().Shrink(0)
+			ui.Text(c, note).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1)
 			ui.Spacer(c)
 			ui.Toggle(c.Key("only-hit"), &p.onlyHit, i18n.T("已命中")).FontSize(12).Padding(2, 8).Shrink(0)
 			ui.Toggle(c.Key("only-disabled"), &p.onlyDisabled, i18n.T("已停用")).FontSize(12).Padding(2, 8).Shrink(0)
@@ -926,6 +933,7 @@ func (p *Page) subSection(c *ui.Context, t *ui.Theme, rules []model.Rule) {
 			p.table.KeepAccent = p.isSubHighlightActive()
 			p.table.Key = func(i int) any { return at(i).Index }
 			p.table.Label = func(i int) string { return at(i).Type + " " + at(i).Payload }
+			p.table.RowHeight = 28 // DESIGN.md §4.3
 			ui.Table(c.Key("table"), &p.table, p.tableColumns(c, t), len(rows), func(row, col int) {
 				p.cell(c, t, at(row), col, q)
 			}).FillWidth().Grow(1).Radius(8).Border(1, t.Border).Label(i18n.T("订阅规则"))
@@ -983,9 +991,11 @@ func (p *Page) cell(c *ui.Context, t *ui.Theme, r model.Rule, col int, q string)
 			label = i18n.T("恢复")
 		}
 		idx, dis := r.Index, !r.Disabled
-		ui.Button(c, label).FontSize(12).Padding(2, 8).Tooltip(i18n.T("仅本次运行有效，重新加载配置后恢复")).OnClick(func() {
-			e.Run(func() error { return e.API.SetRuleDisabled(idx, dis) }, "")
-		})
+		env.Actions(c, func() {
+			ui.Button(c, label).FontSize(12).Padding(2, 8).Tooltip(i18n.T("仅本次运行有效，重新加载配置后恢复")).OnClick(func() {
+				e.Run(func() error { return e.API.SetRuleDisabled(idx, dis) }, "")
+			})
+		}).Height(smallActions)
 	}
 }
 
@@ -1030,9 +1040,11 @@ func (p *Page) providers(c *ui.Context, t *ui.Theme) {
 	var right func()
 	if hasUpdatable {
 		right = func() {
-			ui.Button(c.Key("update-all-providers"), i18n.T("更新全部规则集")).FontSize(12).Padding(2, 8).Disabled(anyUpdating).Shrink(0).OnClick(func() {
-				p.e.Run(p.e.API.UpdateAllRuleProviders, i18n.T("全部规则集已更新"))
-			})
+			env.Actions(c, func() {
+				ui.Button(c.Key("update-all-providers"), i18n.T("更新全部规则集")).FontSize(12).Padding(2, 8).Disabled(anyUpdating).Shrink(0).OnClick(func() {
+					p.e.Run(p.e.API.UpdateAllRuleProviders, i18n.T("全部规则集已更新"))
+				})
+			}).Height(smallActions)
 		}
 	}
 	// A long list of rule sets scrolls in its own box, up to a share of
@@ -1059,9 +1071,16 @@ func (p *Page) providerRows(c *ui.Context, t *ui.Theme, provs []model.RuleProvid
 					})
 					return
 				}
-				ui.Button(c, i18n.T("更新")).Disabled(pr.VehicleType != "HTTP").OnClick(func() {
-					e.Run(func() error { return e.API.UpdateRuleProvider(pr.Name) }, i18n.Tf("规则集「%s」已更新", pr.Name))
-				})
+				update := func() {
+					ui.Button(c, i18n.T("更新")).Disabled(pr.VehicleType != "HTTP").OnClick(func() {
+						e.Run(func() error { return e.API.UpdateRuleProvider(pr.Name) }, i18n.Tf("规则集「%s」已更新", pr.Name))
+					})
+				}
+				if e.Phone { // no pointer to show a frameless button by
+					update()
+				} else {
+					env.Actions(c, update)
+				}
 			})
 		}
 	}
@@ -1088,11 +1107,19 @@ func (p *Page) testDialog(c *ui.Context, t *ui.Theme) {
 	p.mu.Lock()
 	res, errText, testing := p.testResult, p.testErr, p.testing
 	p.mu.Unlock()
+	width := float32(520)
+	if p.e.Phone {
+		// Within the narrow screen (the desktop keeps its fixed width).
+		width = env.DialogWidth(c, 520)
+	}
 	env.Modal(c, &p.testOpen, func() {
-		ui.Column(c.Key("test")).Width(520).MaxWidthPercent(90).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("测试规则")).FontSize(15).Bold()
+		ui.Column(c.Key("test")).Width(width).Gap(12).Children(func() {
+			ui.Text(c, i18n.T("测试规则")).FontSize(15).FontWeight(600)
 			ui.Row(c).Gap(8).Children(func() {
 				in := ui.TextInput(c.Key("host"), &p.testHost).Placeholder(i18n.T("域名或 IP，例如 www.google.com")).Font("monospace").Grow(1).AutoFocus().Label(i18n.T("域名或 IP"))
+				if p.e.Phone {
+					in.MinHeight(env.TouchSize) // as high as the button beside it
+				}
 				if in.Submitted() {
 					p.runTest()
 				}
@@ -1100,7 +1127,7 @@ func (p *Page) testDialog(c *ui.Context, t *ui.Theme) {
 				if testing {
 					label = i18n.T("测试中…")
 				}
-				ui.PrimaryButton(c, label).Disabled(testing || strings.TrimSpace(p.testHost) == "").OnClick(p.runTest)
+				env.DialogButton(ui.PrimaryButton(c, label), p.e.Phone).Disabled(testing || strings.TrimSpace(p.testHost) == "").OnClick(p.runTest)
 			})
 			switch {
 			case errText != "":
@@ -1110,7 +1137,7 @@ func (p *Page) testDialog(c *ui.Context, t *ui.Theme) {
 			}
 			ui.Text(c, i18n.T("测试会经内核实际访问一次该地址，再读取命中的规则。")).FontSize(11).TextColor(t.TextMuted)
 			ui.Row(c).Justify(ui.End).Children(func() {
-				if ui.Button(c, i18n.T("关闭")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Phone).Clicked() {
 					p.testOpen = false
 				}
 			})
@@ -1122,7 +1149,7 @@ func (p *Page) testResultView(c *ui.Context, t *ui.Theme, r model.RuleMatch) {
 	e := p.e
 	ui.Column(c).Gap(6).Padding(12).Radius(8).Background(t.Surface).Border(1, t.Border).Children(func() {
 		if r.RuleIndex < 0 && r.Rule == "" {
-			ui.Text(c, i18n.Tf("%s 未命中任何规则", r.Host)).Bold().Selectable()
+			ui.Text(c, i18n.Tf("%s 未命中任何规则", r.Host)).FontWeight(500).Selectable()
 			ui.Text(c, i18n.T("内核没有报告命中的规则，可能是该地址无法访问。")).FontSize(12).TextColor(t.TextMuted).Selectable()
 			p.testQuickAddRow(c, r)
 			return
@@ -1132,7 +1159,7 @@ func (p *Page) testResultView(c *ui.Context, t *ui.Theme, r model.RuleMatch) {
 			src = i18n.T("自定义")
 		}
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, r.Host).Bold().Font("monospace").SingleLine().Shrink(1).Tooltip(r.Host).Selectable()
+			ui.Text(c, r.Host).FontWeight(500).Font("monospace").SingleLine().Shrink(1).Tooltip(r.Host).Selectable()
 			ui.Text(c, i18n.T("命中")).TextColor(t.TextMuted).SingleLine().Shrink(0)
 			ui.Box(c).Shrink(0).Children(func() { e.Kit.Tag(c, src, "gray") })
 			if r.RuleIndex >= 0 {
@@ -1167,7 +1194,7 @@ func (p *Page) testQuickAddRow(c *ui.Context, r model.RuleMatch) {
 		return
 	}
 	ui.Row(c).Gap(8).Padding(4, 0, 0, 0).Children(func() {
-		ui.Button(c.Key("quick-add-rule"), i18n.T("添加自定义规则")).FontSize(12).Padding(4, 10).OnClick(func() {
+		env.DialogButton(ui.Button(c.Key("quick-add-rule"), i18n.T("添加自定义规则")).FontSize(12).Padding(4, 10), p.e.Phone).OnClick(func() {
 			p.testOpen = false
 			p.form.Open(p.quickAddRuleFromMatch(r))
 		})

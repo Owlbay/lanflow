@@ -27,7 +27,7 @@ func (p *Page) leakTab(c *ui.Context, t *ui.Theme, st model.Status) {
 	}
 	ui.Column(c).Grow(1).Gap(8).Children(func() {
 		title := func() {
-			ui.Text(c, i18n.T("泄漏检查")).Bold().SingleLine().Shrink(0)
+			ui.Text(c, i18n.T("泄漏检查")).FontWeight(600).SingleLine().Shrink(0)
 			ui.Text(c, note).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1)
 		}
 		domain := func() ui.Element {
@@ -151,7 +151,7 @@ func (p *Page) leakRow(c *ui.Context, t *ui.Theme, it model.LeakItem, tun bool) 
 					e.Kit.Dot(c, dot)
 					ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
 						ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-							ui.Text(c, name).Bold().FontSize(13).SingleLine().Shrink(0)
+							ui.Text(c, name).FontWeight(500).FontSize(13).SingleLine().Shrink(0)
 							ui.Text(c, word).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
 						})
 						if parts.Progress() < 1 { // the open panel repeats it in full
@@ -163,7 +163,7 @@ func (p *Page) leakRow(c *ui.Context, t *ui.Theme, it model.LeakItem, tun bool) 
 				parts.Trigger.Grow(1).Gap(8).PaddingX(12).MinHeight(34).AlignItems(ui.Center).Label(name + " · " + word).Children(func() {
 					ui.Box(c).TextColor(t.TextMuted).Children(func() { e.Kit.Icon(c, "chevron", 12) }).Rotate(90 * parts.Progress())
 					e.Kit.Dot(c, dot)
-					ui.Text(c, name).Bold().FontSize(13).SingleLine().Shrink(0)
+					ui.Text(c, name).FontWeight(500).FontSize(13).SingleLine().Shrink(0)
 					ui.Text(c, word).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
 					ui.Text(c, it.Summary).FontSize(12).Grow(1).Shrink(1).SingleLine().Tooltip(it.Summary)
 				})

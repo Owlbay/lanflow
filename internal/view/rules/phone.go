@@ -229,7 +229,7 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool) {
 			case phoneProvider:
 				p.phoneGroupRow(c, t, it, func() { p.providerRows(c, t, provs[it.at:it.at+1]) })
 			}
-		}).Grow(1).Basis(0).FillWidth().Label(i18n.T("规则"))
+		}).Grow(1).Basis(0).FillWidth().Label(i18n.T("规则|页"))
 	})
 }
 
@@ -320,7 +320,7 @@ func (p *Page) phoneTools(c *ui.Context, running bool) {
 				p.form.Open(model.CustomRule{Target: e.API.Proxies().MainGroup})
 			})
 		})
-		ui.Segmented(c.Key("filter"), &p.filter, i18n.T("全部"), i18n.T("自定义"), i18n.T("订阅")).Label(i18n.T("规则来源")).FillWidth()
+		env.Segmented(c, "rules-filter", &p.filter, i18n.T("全部"), i18n.T("自定义"), i18n.T("订阅")).Label(i18n.T("规则来源"))
 	})
 }
 

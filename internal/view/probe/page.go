@@ -59,9 +59,9 @@ type Page struct {
 	unlockList ui.ListState
 	unlockCols colwidth.FittedCols
 
-	leakDomain string           // optional domain for the DNS comparison of 泄漏检查
-	leakOpen   map[string]*bool // 泄漏检查 items whose details are expanded, by name
-	async      func(fn func())                          // runs report export off the UI thread; tests make it synchronous
+	leakDomain string                                  // optional domain for the DNS comparison of 泄漏检查
+	leakOpen   map[string]*bool                        // 泄漏检查 items whose details are expanded, by name
+	async      func(fn func())                         // runs report export off the UI thread; tests make it synchronous
 	saveFile   func(defaultName string) (string, bool) // opens save dialog for exporting report; tests replace it
 	tabsScroll ui.ScrollState                          // horizontal scroll state for probe tabs on phones
 }
@@ -69,10 +69,10 @@ type Page struct {
 // New returns the page.
 func New(e *env.Env) *Page {
 	return &Page{
-		e:          e,
-		leakOpen:   map[string]*bool{},
-		async:      func(fn func()) { go fn() },
-		saveFile:   defaultSaveFile,
+		e:        e,
+		leakOpen: map[string]*bool{},
+		async:    func(fn func()) { go fn() },
+		saveFile: defaultSaveFile,
 	}
 }
 
@@ -274,8 +274,14 @@ func (p *Page) View(c *ui.Context) {
 						p.persist()
 					}
 				})
-			} else if ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测")).Label(i18n.T("检测项目")).Changed() {
-				p.persist()
+			} else {
+				tabs := ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测")).Label(i18n.T("检测项目"))
+				if !e.Phone {
+					tabs.AlignSelf(ui.Start)
+				}
+				if tabs.Changed() {
+					p.persist()
+				}
 			}
 			if targetTab(p.tab) && !running && target != model.ProbeDirect {
 				e.Kit.Banner(c, "warn", i18n.T("内核未启动：只能检测直连出口。"), nil)
@@ -294,8 +300,15 @@ func (p *Page) View(c *ui.Context) {
 
 // ---- IP 纯净度 ----
 
-// kv is a wrapping key-value line of the reports (env.KV).
-func kv(c *ui.Context, k, v string, extra func()) { env.KV(c, k, v, 64, false, extra) }
+// kv is a wrapping key-value line of the reports (env.KV), its key column
+// as wide as the longest key: the English ones are longer.
+func kv(c *ui.Context, k, v string, extra func()) {
+	w := float32(64)
+	if i18n.Lang() == i18n.EN {
+		w = 88
+	}
+	env.KV(c, k, v, w, false, extra)
+}
 
 func (p *Page) ipTab(c *ui.Context, t *ui.Theme, target string) {
 	e := p.e
@@ -314,11 +327,10 @@ func (p *Page) ipTab(c *ui.Context, t *ui.Theme, target string) {
 						ui.Text(c, i18n.T("检测中…")).FontSize(11).TextColor(t.TextMuted)
 						return
 					}
-					label := i18n.T("检测出口")
-					if has {
-						label = i18n.T("重新检测")
+					if !has {
+						return // the empty state below has the button
 					}
-					ui.Button(c, label).Tooltip(i18n.T("经所选出口请求 Cloudflare trace，并用本地数据库解析；不访问第三方站点")).OnClick(func() { start(false) })
+					ui.Button(c, i18n.T("重新检测")).Tooltip(i18n.T("经所选出口请求 Cloudflare trace，并用本地数据库解析；不访问第三方站点")).OnClick(func() { start(false) })
 				}, func() {
 					switch {
 					case !has:
@@ -367,10 +379,10 @@ func (p *Page) ipTab(c *ui.Context, t *ui.Theme, target string) {
 					if link.Clicked() {
 						_ = mygo.Shell.OpenExternal(ippureURL)
 					}
-					if rep.Running {
+					if rep.Running || !has {
 						return
 					}
-					ui.Button(c, i18n.T("在线检测")).Disabled(!has || rep.Error != "").
+					ui.Button(c, i18n.T("在线检测")).Disabled(rep.Error != "").
 						Tooltip(i18n.T("经所选出口各请求一次 ip-api.com 和 ippure.com 的免费接口（无需密钥）")).
 						OnClick(func() { start(true) })
 				}, func() {
@@ -380,13 +392,15 @@ func (p *Page) ipTab(c *ui.Context, t *ui.Theme, target string) {
 					case len(rep.Risk) == 0 && rep.RiskError == "":
 						ui.Text(c, i18n.T("「在线检测」会经所选出口各向 ip-api.com（代理 / 机房 / 移动网络标记）和 ippure.com（风险分、住宅、广播）发送一次请求。只在你按下按钮时发送。")).FontSize(11).TextColor(t.TextMuted)
 					default:
-						ui.Column(c).Gap(6).Children(func() {
+						ui.Column(c).Gap(16).Children(func() {
 							for _, r := range rep.Risk {
 								p.riskRows(c, t, r)
 							}
 							if rep.RiskError != "" {
-								ui.Text(c, i18n.Tf("在线来源读取失败：%s", rep.RiskError)).FontSize(11).TextColor(t.Warning).Selectable()
-								ui.Button(c, i18n.T("在 ippure.com 查看")).OnClick(func() { _ = mygo.Shell.OpenExternal(ippureURL) })
+								ui.Column(c).Gap(8).Children(func() {
+									ui.Text(c, i18n.Tf("在线来源读取失败：%s", rep.RiskError)).FontSize(11).TextColor(t.Warning).Selectable()
+									ui.Button(c, i18n.T("在 ippure.com 查看")).OnClick(func() { _ = mygo.Shell.OpenExternal(ippureURL) })
+								})
 							}
 						})
 					}
@@ -408,7 +422,7 @@ func (p *Page) ipTab(c *ui.Context, t *ui.Theme, target string) {
 			// First view: what the tabs do and that nothing runs on its
 			// own, with the one primary action of the page.
 			e.Kit.Empty(c, "probe", i18n.T("按需检测，不会自动运行"),
-				i18n.T("读取所选出口的地址、位置、运营商和风险评分。只在你按下按钮时发出请求。"),
+				i18n.T("读取所选出口的地址、位置、运营商和风险评分，只在按下按钮时发出请求。"),
 				func() {
 					ui.PrimaryButton(c, i18n.T("检测出口")).OnClick(func() { start(false) })
 				})
@@ -425,7 +439,7 @@ func (p *Page) riskRows(c *ui.Context, t *ui.Theme, r model.RiskInfo) {
 		}
 		return i18n.T("否"), "green"
 	}
-	ui.Column(c).Gap(4).Children(func() {
+	ui.Column(c).Gap(6).Children(func() {
 		ui.Text(c, i18n.Tf("来源 %s", r.Source)).FontSize(11).FontWeight(600).TextColor(t.TextMuted)
 		if r.HasScore {
 			kv(c, i18n.T("风险分"), "", func() {
@@ -474,10 +488,10 @@ func (p *Page) riskRows(c *ui.Context, t *ui.Theme, r model.RiskInfo) {
 
 var unlockCols = []ui.TableColumn{
 	{Title: "服务", ID: "service", Width: 140},
-	{Title: "结果", ID: "status", Width: 90},
+	{Title: "结果", ID: "status", Width: 110},
 	{Title: "地区", ID: "region", Width: 90},
 	{Title: "说明", ID: "note", MinWidth: 160},
-	{Title: "耗时", ID: "ms", Width: 70, Align: ui.End},
+	{Title: "耗时", ID: "ms", Width: 70, Align: ui.End, Fixed: true},
 }
 
 func (p *Page) unlockTab(c *ui.Context, t *ui.Theme, target string) {
@@ -489,8 +503,8 @@ func (p *Page) unlockTab(c *ui.Context, t *ui.Theme, target string) {
 			head.Wrap().Shrink(0)
 		}
 		head.Children(func() {
-			ui.Text(c, i18n.T("解锁检测")+" · "+targetLabel(target)).Bold()
-			ui.Text(c, i18n.T("· 经所选出口各访问一次，不登录账号")).FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, i18n.T("解锁检测")+" · "+targetLabel(target)).FontWeight(600)
+			ui.Text(c, i18n.T("经所选出口各访问一次，不登录账号")).FontSize(11).TextColor(t.TextMuted)
 			ui.Spacer(c)
 			switch {
 			case rep.Running:
@@ -521,6 +535,7 @@ func (p *Page) unlockTab(c *ui.Context, t *ui.Theme, target string) {
 			p.phoneUnlock(c, t, rows)
 			return
 		}
+		p.unlockList.RowHeight = 28 // DESIGN.md §4.3
 		p.unlockList.Key = func(i int) any { return rows[i].Service }
 		cols := p.unlockCols.Get(c, func() []ui.TableColumn { return env.I18nColumns(unlockCols) })
 		ui.Table(c.Key("unlock"), &p.unlockList, cols, len(rows), func(row, col int) {
@@ -535,7 +550,8 @@ func (p *Page) unlockTab(c *ui.Context, t *ui.Theme, target string) {
 			case "region":
 				ui.Text(c, countryText(r.Region)).SingleLine()
 			case "note":
-				ui.Text(c, env.Dash(r.Note)).TextColor(t.TextMuted).SingleLine().Tooltip(r.Note)
+				note := unlockNote(r)
+				ui.Text(c, env.Dash(note)).TextColor(t.TextMuted).SingleLine().Tooltip(note)
 			case "ms":
 				if r.Millis > 0 {
 					ui.Text(c, fmt.Sprintf("%d ms", r.Millis)).FontFeatures("tnum").TextColor(t.TextMuted)
@@ -577,6 +593,15 @@ func unlockText(status string) string {
 		return i18n.T("失败")
 	}
 	return i18n.T("检测中…")
+}
+
+// unlockNote is r's note, "" when it only repeats the verdict (Netflix's
+// 仅自制剧 is both).
+func unlockNote(r model.UnlockResult) string {
+	if r.Note == unlockText(r.Status) {
+		return ""
+	}
+	return r.Note
 }
 
 // ---- helpers ----

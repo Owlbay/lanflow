@@ -41,8 +41,8 @@ func (p *Page) phoneUnlock(c *ui.Context, t *ui.Theme, rows []model.UnlockResult
 				if r.Millis > 0 {
 					sub += " · " + fmt.Sprintf("%d ms", r.Millis)
 				}
-				if r.Note != "" {
-					sub += " · " + r.Note
+				if note := unlockNote(r); note != "" {
+					sub += " · " + note
 				}
 				ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).Selectable()
 			})

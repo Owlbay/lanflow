@@ -108,11 +108,12 @@ func (p *Page) proxySection(c *ui.Context, t *ui.Theme, st model.Status) {
 func (p *Page) phoneProxySection(c *ui.Context, t *ui.Theme, st model.Status) {
 	e := p.e
 	p.panel(c, t, i18n.T("代理状态"), func() {
-		ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1), ui.FitContent()).GapX(8).GapY(6).AlignItems(ui.Center).Children(func() {
+		// No gap between the lines: each is a finger high already.
+		ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1), ui.FitContent()).GapX(8).AlignItems(ui.Center).Children(func() {
 			p.statusLine(c, t, "VPN", func() {
 				if st.Core == model.CoreRunning {
 					e.Kit.Dot(c, "green")
-					statusText(c, i18n.T("已连接，本机流量经澜流"))
+					p.wrapText(c, i18n.T("已连接，本机流量经澜流"))
 				} else {
 					e.Kit.Dot(c, "gray")
 					ui.Text(c, i18n.T("未连接")).FontSize(12).TextColor(t.TextMuted)
@@ -145,7 +146,10 @@ func (p *Page) statusLine(c *ui.Context, t *ui.Theme, k string, value func(), pa
 	ui.Text(c, k).FontSize(12).TextColor(t.TextMuted).SingleLine()
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(value)
 	if page == "" {
-		ui.Box(c)
+		none := ui.Box(c)
+		if p.e.Phone {
+			none.Height(env.TouchSize) // as high as the lines with a link
+		}
 		return
 	}
 	l := p.e.GoLink(c, i18n.T("更改"), i18n.Tf("更改%s", k), page, arg)
