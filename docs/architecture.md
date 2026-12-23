@@ -29,6 +29,10 @@ Mihomo 子进程：代理协议、路由规则、DNS
 | internal/platform | 分平台系统代理、开机启动、权限助手 |
 | internal/autostart | 开机启动服务进程的登录项：macOS LaunchAgent、Windows 当前用户 Run 键、Linux 及其他 Unix 桌面的 XDG autostart（`xdg.go`：`$XDG_CONFIG_HOME/autostart/lanflow.service.desktop`，未设置时在 `~/.config` 下） |
 | internal/view | MyGo 页面与组件 |
+| internal/ipquality | 「检测」页的出口 IP：来源响应解析、按地址归并、完整度、来源暂停、多轮汇总；纯函数为主，不创建网络客户端 |
+| internal/ipregistry | 登记与路由查询（RDAP、RIPEstat），结果只缓存在内存，引导表缓存 7 天 |
+| internal/iplist | 网段名单（Tor、云厂商与 CDN、Apple、Spamhaus DROP）的下载、校验、原子替换与本机比对 |
+| internal/probehist | 检测历史：只存摘要（HMAC）与归类结果，0600，保留 30 天 |
 | resources | 图标与打包资源 |
 | bin（忽略） | `scripts/fetch-core.sh` 下载并校验过的内核（`bin/<goos>-<goarch>/`，宿主平台另有 `bin/mihomo` 供测试用）、地理数据（`bin/geo/`）和压缩包缓存 |
 | runtime（忽略） | 仅供开发的运行数据 |
@@ -65,6 +69,14 @@ Mihomo 子进程：代理协议、路由规则、DNS
 - 先接 GET /version、GET /proxies 和 PUT /proxies/{name}；再接 /configs、/traffic、/logs、/connections。按官方 API 文档确认方法和请求字段。
 - UI 线程不运行阻塞请求；后台请求通过明确的状态更新刷新 UI。退出时取消请求并回收自身子进程。页面自己的状态只在 UI 线程读写：后台任务经 `Env.RunThen`（或方法 `Env.Then`，`internal/view/env`）执行，任务本身只计算，结果由 `done` 回调在 UI 线程、下一次构建之前写回，视图读取时不需要锁；`Env.OnUI` 供任意 goroutine 把一段代码排到 UI 线程。设置按补丁保存：页面调用 `API.UpdateSettings(base, next)`（`base` 是它读到的设置，`next` 是改过的；`app.EditSettings(api, func(*Settings))` 是读、改、提交的简写），服务在持有操作锁时只把两者不同的设置项合并进当前存储的设置（`model.MergeSettings`：由导出字段组成的结构体逐字段比较，列表、时间各算一项），再走与 `SaveSettings` 相同的校验、落盘和应用路径。因此两个页面、界面与 `lanflow ctl`／MCP、界面与配置同步同时各改各的设置项不会互相覆盖；同一个列表（如连通性网站）被两方同时修改时仍是后写的生效。`SaveSettings` 是整份替换，只留给确实要替换全部设置的场景（导入设置、加载配置文件，服务内部经 `saveSettingsFrom`）。设置页的保存仍在视图层排队逐个执行（`internal/view/settings/page.go` `saveThen`），保证同一设置项的先后两次修改按顺序落地；排队期间控件显示并基于草稿继续修改，某次保存失败时草稿按存储的设置加上仍在排队的修改重算。
 - 本地配置默认权限 0600，运行目录 0700；正式应用使用系统用户数据目录，避免把订阅和凭据存进代码仓库。
+
+## 检测页
+
+界面在 `internal/view/probe`，编排在 `internal/app/probe*.go`：走哪条网络路径只由应用服务决定，上表的几个包用传入的客户端或结果工作。一轮检测（`ProbeAll`）并行做两件事：本机泄漏查系统路径；出口 IP 与服务占住隐藏组 `LANFLOW-PROBE`（`probeExitMu`），全部请求走同一个出口，直连则用绑定物理网卡的客户端（安卓用普通直连客户端，iOS 仅在 VPN 确认断开时检测）。进度经 `TopicProbe`（本机泄漏经 `TopicNet`）推给界面。停止、内核停止或重启、热重载、切换模式、换网与唤醒、断开全部连接都会结束当前一轮，之后到达的结果丢弃。
+
+设置在 `Settings.Probe`，只在本机生效。名单和登记机构引导表放 `CacheDir/ipintel/`（可由「清理缓存」删除）；历史是 `probe-history.json`，桌面在数据目录，手机在不进系统备份的目录（`Options.NoBackupDir`）。
+
+`app.API` 为此新增 `ProbeAll`、`StopProbe`、`ProbeStability`、`ProbeReach`、`ProbeLists`、`UpdateProbeLists`、`ProbeHistory`、`ClearProbeHistory`，权限级别都是「仅界面」。
 
 ## 分阶段验收
 
