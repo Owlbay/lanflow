@@ -128,7 +128,8 @@ func (x exit) pending(sources ...string) bool {
 func (x exit) off(id string) (row, bool) {
 	name, what := exitRow(id)
 	var sources []string
-	on, turn := false, func(*model.ProbeSettings) {}
+	on := false
+	var turn func(*model.ProbeSettings)
 	switch id {
 	case rowRisk:
 		sources, on = []string{model.SourceIPQuery, model.SourceIPPure}, x.set.IPQuery || x.set.IPPure
