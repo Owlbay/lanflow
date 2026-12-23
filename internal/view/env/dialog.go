@@ -32,15 +32,15 @@ const dialogRoom = 2*dialogMargin + 40 + 2
 func Modal(c *ui.Context, open *bool, fn func()) ui.Element {
 	panel := ui.Modal(c, open, fn).Border(1, c.Theme().Border)
 	if top, right, bottom, left := c.SafeArea(); top+right+bottom+left > 0 {
-		w, h := dialogArea(c)
+		w, h := DialogArea(c)
 		panel.Margin(top, right, bottom, left).MaxWidth(max(w-2*dialogMargin, 0)).MaxHeight(max(h-2*dialogMargin, 0))
 	}
 	return panel
 }
 
-// dialogArea is the part of the window a dialog has: on a phone without
+// DialogArea is the part of the window a dialog has: on a phone without
 // the system's bars and the keyboard.
-func dialogArea(c *ui.Context) (width, height float32) {
+func DialogArea(c *ui.Context) (width, height float32) {
 	w, h := c.Size()
 	top, right, bottom, left := c.SafeArea()
 	return w - left - right, h - top - bottom
@@ -89,7 +89,7 @@ func DialogButton(b ui.Element, phone bool) ui.Element {
 //
 //	ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(12).Children(...)
 func DialogWidth(c *ui.Context, base float32) float32 {
-	w, _ := dialogArea(c)
+	w, _ := DialogArea(c)
 	room := w - dialogRoom
 	if w <= 0 {
 		return base
@@ -106,7 +106,7 @@ func DialogWidth(c *ui.Context, base float32) float32 {
 // below 120. Use it in place of a fixed MaxHeight on a dialog's Scroll so
 // that it shows more on a tall window.
 func DialogMaxHeight(c *ui.Context, reserve float32) float32 {
-	_, h := dialogArea(c)
+	_, h := DialogArea(c)
 	return max(h-dialogRoom-reserve, 120)
 }
 
@@ -150,7 +150,7 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 		base = 460
 	}
 	big := o.Expanded != nil && *o.Expanded
-	w, h := dialogArea(c)
+	w, h := DialogArea(c)
 	panel := Modal(c, open, func() {
 		col := ui.Column(c).Gap(12).MinHeight(0).Shrink(1)
 		if big {

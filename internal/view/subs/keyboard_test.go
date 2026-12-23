@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
+	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
 
@@ -37,6 +38,12 @@ func TestDialogsAboveKeyboard(t *testing.T) {
 			{"import failed", "开始导入", func(p *Page) {
 				p.imp = importDialog{open: true, advanced: true, phase: phaseError, err: long}
 			}},
+			{"aggregate patterns", "保存", func(p *Page) { p.openAggregate(nil); p.agg.dlg.auto = true }},
+			{"aggregate renames", "完成", func(p *Page) {
+				p.openAggregate(nil)
+				p.agg.dlg.batch, p.agg.dlg.renames = true, make([]model.RenameRule, 8)
+			}},
+			{"aggregate group", "保存", func(p *Page) { p.openAggregate(nil); p.agg.dlg.openGroup(p.agg.spec, -1) }},
 			{"edit", "保存", func(p *Page) { p.edit = editDialog{open: true, isURL: true, name: "A", url: "https://a", err: long} }},
 		} {
 			t.Run(fmt.Sprintf("%s/%s", sc.name, d.name), func(t *testing.T) {
