@@ -2,11 +2,15 @@ package proxies
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 func TestManualNodeDialogAllProtocolsAndCRUD(t *testing.T) {
@@ -59,8 +63,9 @@ func TestManualNodeDialogAllProtocolsAndCRUD(t *testing.T) {
 	if len(nodes) != 1 || nodes[0].Name != "manual-ss-hk" {
 		t.Fatalf("ManualNodes = %+v", nodes)
 	}
-	if len(*toasts) == 0 {
-		t.Fatal("expected save toast")
+	// the saved node shows on the page: nothing else is said
+	if len(*toasts) != 0 {
+		t.Fatalf("toasts after save: %v", *toasts)
 	}
 
 	// Open edit dialog and update port.
@@ -166,5 +171,225 @@ func TestManualNodeImportFromClipboard(t *testing.T) {
 	tt.Frame()
 	if p.manual.open || len(api.ManualNodes()) != 2 {
 		t.Fatalf("expected 2 saved nodes, open=%v err=%q nodes=%+v", p.manual.open, p.manual.err, api.ManualNodes())
+	}
+}
+
+// TestManualNodeDialogDelete: 删除 in the dialog asks nothing, and the node is
+// gone for good only once the undo is over.
+func TestManualNodeDialogDelete(t *testing.T) {
+	api := fake.NewInstant()
+	node, err := api.SaveManualNode(model.ManualNode{Name: "东京 VPS", Type: model.ProxyTypeSOCKS5, Server: "1.2.3.4", Port: 1080})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _ := testEnv(api)
+	e.Confirm = func(title, _, _ string, _ bool, _ func()) { t.Errorf("asked %q", title) }
+	p := New(e)
+	tt := ui.NewTester(envtest.Themed(env.FormDesktop, p.View), 900, 720)
+	for _, back := range []bool{true, false} {
+		p.openManualNode(node)
+		tt.Frame()
+		tt.Advance(time.Second)
+		if err := tt.Click("删除"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if p.manual.open || !e.Undoing(manualUndoKey(node.ID)) || len(api.ManualNodes()) != 1 {
+			t.Fatalf("after 删除: open=%v nodes=%v", p.manual.open, api.ManualNodes())
+		}
+		if back {
+			e.UndoLast()
+		}
+		e.FlushUndo()
+		if n := len(api.ManualNodes()); back && n != 1 || !back && n != 0 {
+			t.Fatalf("undone=%v: %d nodes", back, n)
+		}
+	}
+}
+
+// TestManualNodeDialogUnsaved: a press outside an edited form asks before it
+// loses what was typed.
+func TestManualNodeDialogUnsaved(t *testing.T) {
+	e, _ := testEnv(fake.NewInstant())
+	p := New(e)
+	tt := ui.NewTester(envtest.Themed(env.FormDesktop, p.View), 900, 720)
+	p.openAddManualNodeOfType(model.ProxyTypeSS)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.ClickAt(5, 5)
+	tt.Advance(time.Second)
+	if p.manual.open {
+		t.Fatal("an untouched form stays")
+	}
+	p.openAddManualNodeOfType(model.ProxyTypeSS)
+	tt.Frame()
+	tt.Advance(time.Second)
+	p.manual.server = "example.com"
+	tt.Frame()
+	tt.ClickAt(5, 5)
+	tt.Advance(time.Second)
+	if !p.manual.open || !tt.HasText("放弃修改？") {
+		t.Fatalf("open=%v texts=%q", p.manual.open, tt.Texts())
+	}
+}
+
+// TestManualNodeDialogPhoneScroll: on a phone with the keyboard up, every
+// protocol's form scrolls to its end, and 保存 stays in sight.
+func TestManualNodeDialogPhoneScroll(t *testing.T) {
+	const w, h, keyboard, top = 390, 844, 336, 47
+	e, _ := testEnv(fake.NewInstant())
+	e.SetForm(env.FormPhone)
+	p := New(e)
+	for _, o := range protoOptions {
+		tt := ui.NewTester(envtest.Themed(env.FormPhone, p.View), w, h)
+		tt.SetInsets(top, 0, keyboard, 0)
+		p.openAddManualNodeOfType(o.typ)
+		p.manual.advanced = true
+		p.manual.network = "ws"
+		p.manual.tls = true
+		p.manual.ssOptsEnabled = true
+		tt.Frame()
+		tt.Advance(time.Second)
+		inSight := func(r ui.Rect) bool {
+			return r.X >= 0 && r.X+r.W <= w && r.Y >= top && r.Y+r.H <= h-keyboard+0.5
+		}
+		for range 20 {
+			tt.Scroll(w/2, 350, 0, 600)
+			tt.Advance(time.Second)
+		}
+		var last ui.AccessInfo
+		for _, a := range tt.AccessAll() {
+			if (a.Role == ui.RoleCheckBox || a.Role == ui.RoleTextField) && a.Bounds.Y+a.Bounds.H > last.Bounds.Y+last.Bounds.H {
+				last = a
+			}
+		}
+		if !inSight(last.Bounds) {
+			t.Errorf("%s: the last field %q is at %+v", o.label, last.Name, last.Bounds)
+		}
+		if a, ok := tt.AccessByRole(ui.RoleButton, "保存"); !ok || !inSight(a.Bounds) || a.Bounds.H < env.TouchSize {
+			t.Errorf("%s: 保存 at %+v (%v)", o.label, a.Bounds, ok)
+		}
+		p.manual.open = false
+	}
+}
+
+// TestManualNodeDialogFieldErrors: an error one input answers for shows on it,
+// which gets the focus, and goes with the next thing typed there.
+func TestManualNodeDialogFieldErrors(t *testing.T) {
+	api := fake.NewInstant()
+	if _, err := api.SaveManualNode(model.ManualNode{Name: "东京", Type: model.ProxyTypeSOCKS5, Server: "1.2.3.4", Port: 1080}); err != nil {
+		t.Fatal(err)
+	}
+	for _, form := range []env.Form{env.FormDesktop, env.FormPhone} {
+		e, _ := testEnv(api)
+		e.SetForm(form)
+		p := New(e)
+		tt := ui.NewTester(envtest.Themed(form, p.View), 390, 700)
+		p.openAddManualNodeOfType(model.ProxyTypeTrojanGo)
+		tt.Frame()
+		tt.Advance(time.Second)
+		d := &p.manual
+		d.name, d.server, d.password, d.ssOptsPassword = "n", "example.com", "pw", "pw"
+		d.ssOptsEnabled = true
+		check := func(label, msg string, break_, mend func()) {
+			t.Helper()
+			break_()
+			tt.Frame()
+			if err := tt.Click("保存"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(time.Second)
+			a, ok := tt.AccessByRole(ui.RoleTextField, label)
+			if !ok || !a.Invalid || !a.Focused || d.err != "" || !tt.HasText(msg) {
+				t.Fatalf("form %d, %s: %+v (%v), form error %q", form, label, a, ok, d.err)
+			}
+			if r, ok := tt.Find(msg); !ok || r.Y < a.Bounds.Y+a.Bounds.H || r.Y+r.H > 700 || r.Y > a.Bounds.Y+a.Bounds.H+20 {
+				t.Errorf("form %d, %s: the message is at %+v, the field at %+v", form, label, r, a.Bounds)
+			}
+			tt.Type("1")
+			tt.Frame()
+			if a, _ := tt.AccessByRole(ui.RoleTextField, label); a.Invalid || tt.HasText(msg) {
+				t.Errorf("form %d, %s: the error stays after typing", form, label)
+			}
+			mend()
+		}
+		check("节点端口", "填 1–65535", func() { d.port = "abc" }, func() { d.port = "443" })
+		check("节点端口", "填 1–65535", func() { d.port = "70000" }, func() { d.port = "443" })
+		check("节点名称", "请填写「节点名称」。", func() { d.name = " " }, func() { d.name = "n" })
+		check("节点名称", "已存在名为「东京」的手动节点，请换一个名称。", func() { d.name = "东京" }, func() { d.name = "n" })
+		check("服务器", "请填写「服务器」。", func() { d.server = "" }, func() { d.server = "example.com" })
+		check("密码", "请填写「密码」。", func() { d.password = "" }, func() { d.password = "pw" })
+		check("SS 密码", "请填写「SS 密码」。", func() { d.ssOptsPassword = "" }, func() { d.ssOptsPassword = "pw" })
+		if len(api.ManualNodes()) != 1 {
+			t.Fatalf("saved: %+v", api.ManualNodes())
+		}
+		d.open = false
+	}
+}
+
+// TestManualOptionSize: a yes or no is set in the body text of its device.
+func TestManualOptionSize(t *testing.T) {
+	var last float32
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		e, _ := testEnv(fake.NewInstant())
+		e.SetForm(form)
+		p := New(e)
+		tt := ui.NewTester(envtest.Themed(form, p.View), 900, 900)
+		p.openAddManualNodeOfType(model.ProxyTypeSS)
+		tt.Frame()
+		tt.Advance(time.Second)
+		r, ok := tt.Find("启用 UDP")
+		if !ok || r.H <= last {
+			t.Errorf("form %d: %+v (%v), want taller than %v", form, r, ok, last)
+		}
+		last = r.H
+	}
+}
+
+// TestDeletedNodeStaysOut: while a deletion can be taken back the node does
+// not open to be saved again.
+func TestDeletedNodeStaysOut(t *testing.T) {
+	api := fake.NewInstant()
+	node, err := api.SaveManualNode(model.ManualNode{Name: "东京", Type: model.ProxyTypeSOCKS5, Server: "1.2.3.4", Port: 1080})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _ := testEnv(api)
+	p := New(e)
+	p.deleteManualNode(node.ID, node.Name)
+	p.openManualNode(node)
+	if p.manual.open {
+		t.Fatal("the deleted node opens")
+	}
+	e.UndoLast()
+	p.openManualNode(node)
+	if !p.manual.open {
+		t.Fatal("not after the undo")
+	}
+}
+
+// TestManualPortErrorFits: what is wrong with the port takes one line in its
+// narrow column, in both languages.
+func TestManualPortErrorFits(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, lang := range i18n.Languages {
+		i18n.SetLang(lang)
+		for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+			e, _ := testEnv(fake.NewInstant())
+			e.SetForm(form)
+			p := New(e)
+			tt := ui.NewTester(envtest.Themed(form, p.View), 390, 844)
+			p.openAddManualNodeOfType(model.ProxyTypeSOCKS5)
+			p.manual.name, p.manual.server, p.manual.port = "n", "example.com", "abc"
+			tt.Frame()
+			p.saveManualNode()
+			tt.Frame()
+			tt.Advance(time.Second)
+			r, ok := tt.Find(p.manual.bad.msg)
+			line, ok2 := tt.Find(i18n.T("节点端口")) // one line of the same size
+			if !ok || !ok2 || r.H > line.H*1.5 {
+				t.Errorf("%v, form %d: %+v (%v), a line is %+v (%v)", lang, form, r, ok, line, ok2)
+			}
+		}
 	}
 }
