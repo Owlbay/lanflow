@@ -777,18 +777,30 @@ func TestShellSelectedCount(t *testing.T) {
 }
 
 // inkAtEdge returns the column on the left or the right edge of r that is not
-// of one color, the corners aside; -1 for none.
+// of one color, the corners aside, whose curve goes on faintly; -1 for none.
 func inkAtEdge(img *image.RGBA, r ui.Rect) int {
 	for _, x := range []int{int(math.Ceil(float64(r.X))), int(r.X+r.W) - 1} {
 		top := int(r.Y) + 12
 		ground := img.RGBAAt(x, top)
 		for y := top; y < int(r.Y+r.H)-12; y++ {
-			if img.RGBAAt(x, y) != ground {
+			if at := img.RGBAAt(x, y); max(at.G, ground.G)-min(at.G, ground.G) > 20 {
 				return x
 			}
 		}
 	}
 	return -1
+}
+
+// sameInk reports whether a and b show the same in r.
+func sameInk(a, b *image.RGBA, r ui.Rect) bool {
+	for y := int(r.Y); y < int(r.Y+r.H); y++ {
+		for x := int(r.X); x < int(r.X+r.W); x++ {
+			if a.RGBAAt(x, y) != b.RGBAAt(x, y) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // TestShellNamesWhole: no name of a page, no number of connections and no state
@@ -844,16 +856,16 @@ func TestShellNamesWhole(t *testing.T) {
 					}
 
 					s.api = &manyConns{Fake: api, n: 1234}
-					// Tester finds the items, not the names drawn in them: one that
-					// runs out of its item has ink on the edge.
-					for _, page := range []env.Page{env.Logs, env.Overview} {
+					// One that runs out of its item has ink on the edge; the chosen
+					// one is bold.
+					for _, page := range []env.Page{env.Logs, env.Overview, env.Conns} {
 						s.navigate(page, "")
 						settlePhone(tt)
 						img := tt.Image()
 						for _, n := range navNames() {
 							it, ok := tt.AccessByRole(ui.RoleLink, n)
-							if r := it.Bounds; !ok || r.H < 30 || n == env.Title(page) {
-								continue // scrolled out: TestTabletRailScrolls; or on a ground of its own
+							if r := it.Bounds; !ok || r.H < 30 {
+								continue // scrolled out: TestTabletRailScrolls
 							} else if x := inkAtEdge(img, r); x >= 0 {
 								t.Errorf("%q is cut at x %d of %+v", n, x, r)
 							}
@@ -861,6 +873,16 @@ func TestShellNamesWhole(t *testing.T) {
 					}
 					if it, _ := tt.AccessByRole(ui.RoleLink, i18n.T("连接")); !rail {
 						whole("1234", nav.status, 400, it.Bounds)
+						// The chosen one's name is drawn as beside a short number.
+						long, n := tt.Image(), it.Bounds
+						number, _ := tt.Find("1234")
+						s.api = &manyConns{Fake: api, n: 1}
+						s.onChange(app.TopicStatus)
+						settlePhone(tt)
+						it, _ = tt.AccessByRole(ui.RoleLink, i18n.T("连接"))
+						if beside := number.Y < n.Y+n.H/2; beside && !sameInk(long, tt.Image(), ui.Rect{X: n.X + 4, Y: n.Y, W: number.X - n.X - 5, H: n.H}) {
+							t.Errorf("连接 is cut beside 1234 in %+v", n)
+						}
 					}
 					// The rail's texts are of one size: the one asked for, in
 					// English as much smaller as the longest name needs.

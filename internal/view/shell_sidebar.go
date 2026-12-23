@@ -225,22 +225,14 @@ func (s *Shell) sidebarVisibleOrder() []env.Page {
 	return out
 }
 
-// shortcutLabel formats a page shortcut key for the current OS (⌘N vs Ctrl+N).
-func (s *Shell) shortcutLabel(key string) string {
-	if s.opts.Mac {
-		return "⌘" + key
-	}
-	return "Ctrl+" + key
-}
-
 // navItems draws the pages, in groups set apart by the space between them,
 // and 设置 under them. Where the window is too low for all of them, the
 // groups scroll.
 func (s *Shell) navItems(c *ui.Context, st model.Status) {
 	visible := s.sidebarVisibleOrder()
-	hints := map[env.Page]string{env.Settings: s.shortcutLabel(",")}
+	hints := map[env.Page]string{env.Settings: s.env.KeyTip(",")}
 	for i, p := range visible[:min(len(visible), 9)] {
-		hints[p] = s.shortcutLabel(strconv.Itoa(i + 1))
+		hints[p] = s.env.KeyTip(strconv.Itoa(i + 1))
 	}
 	between, inset := float32(16), s.navInset()
 	if s.form == env.FormTablet {
@@ -322,12 +314,15 @@ func (s *Shell) navItem(c *ui.Context, p env.Page, st model.Status, hint string,
 	item.Children(func() {
 		if !rail {
 			s.env.Kit.Icon(c, icon, sz.Icon)
-			row := ui.Row(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).AlignItems(ui.Center).GapX(s.navInset())
-			if env.TextScale(c) > 1 { // what does not fit beside the name goes under it
-				row.Wrap()
-			}
+			row := ui.Row(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).AlignItems(ui.Center).GapX(6)
 			row.Children(func() {
-				env.OneLine(c, env.Text(c, level, name)).FontSize(size).Grow(1).Shrink(1)
+				label := env.OneLine(c, env.Text(c, level, name)).FontSize(size).Grow(1).Shrink(1)
+				if env.TextScale(c) > 1 { // what does not fit beside the name goes under it
+					_, weight := env.TextStyle(c, level)
+					w, _ := c.MeasureText(0, ui.Span{Text: name, Size: size, Weight: weight})
+					label.Basis(w + 0.5)
+					row.Wrap()
+				}
 				switch {
 				case decrypting:
 					env.Tag(c, i18n.T("解密中"), "orange")

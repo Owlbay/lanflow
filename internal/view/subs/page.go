@@ -39,10 +39,6 @@ type Page struct {
 
 	// impSeq numbers the imports started (importDialog.session).
 	impSeq int
-	// importOpen shows the menu of the 导入 button (importAnchor), which last
-	// went at importShut; drawnAt is when the page was drawn last.
-	importOpen          bool
-	importShut, drawnAt time.Time
 	// shown: the page is on the screen, where an import's outcome shows
 	// without a notification.
 	shown bool
@@ -159,7 +155,6 @@ func (p *Page) View(c *ui.Context) {
 		}
 		env.HeaderTools(c, tools)
 	})
-	p.importAnchor(c)
 	if len(subs) == 0 {
 		p.empty(c)
 	} else {
@@ -211,33 +206,18 @@ func (p *Page) updateButton() env.Btn {
 	busy := p.updating || st.SubsUpdatingTotal > 0
 	p.mu.Unlock()
 	b := env.Btn{Icon: "refresh", Label: i18n.T("全部更新"), Busy: busy, Disabled: busy || !st.HasSubscriptions, OnClick: p.updateAll}
+	if !b.Disabled {
+		b.Tip = p.e.KeyTip("R")
+	}
 	if st.SubsUpdatingTotal > 1 {
 		b.Label = i18n.Tf("更新中 (%d/%d)…", st.SubsUpdatingDone, st.SubsUpdatingTotal)
 	}
 	return b
 }
 
-// importButton opens the 导入 menu, which hangs from importAnchor: the
-// header, and the phone's top bar, draw the button themselves.
+// importButton opens the 导入 menu.
 func (p *Page) importButton() env.Btn {
-	return env.Btn{Icon: "plus", Label: i18n.T("导入"), OnClick: func() {
-		// A press on the button, being outside the menu, has closed it.
-		p.importOpen = p.drawnAt.Sub(p.importShut) > 500*time.Millisecond
-	}}
-}
-
-// importAnchor is a point under the 导入 button that holds its menu.
-func (p *Page) importAnchor(c *ui.Context) {
-	was := p.importOpen
-	ui.Box(c).FillWidth().Shrink(0).Children(func() {
-		at := ui.Box(c.Key("import-anchor")).Absolute().Top(0).Right(env.Sizes(c).PagePad)
-		env.Menu(c, at, func(m *ui.Menu) { p.importMenu(c, m) }, env.MenuOptions{End: true, Open: &p.importOpen}).
-			TabStop(false).AccessHidden(true)
-	})
-	p.drawnAt = c.Now()
-	if was && !p.importOpen {
-		p.importShut = p.drawnAt
-	}
+	return env.Btn{Icon: "plus", Label: i18n.T("导入"), Menu: p.importMenu}
 }
 
 // empty is the page without subscriptions: the ways to get one.

@@ -24,13 +24,40 @@ type Btn struct {
 	Kind     ButtonKind
 	Icon     string // a name Icon knows
 	Label    string // an icon button needs it too: screen readers read it, and a computer shows it as a tip
+	Tip      string // a computer shows it as a tip, after an icon button's Label: the shortcut (Env.KeyTip)
 	IconOnly bool
 	OnCard   bool // a Secondary on a card; it is white, with a shadow, on the page itself
 	Chevron  bool // it opens a list to choose from; give it a menu
 	Busy     bool // a spinner in the icon's place; still clicked, for what the caller makes of it
 	Disabled bool
 	OnClick  func()
+	// Menu, when set, fills the menu a click opens in OnClick's place. It
+	// lines up with the button's end; Menu, the function, has more options.
+	Menu func(c *ui.Context, m *ui.Menu)
 }
+
+// KeyTip is a tip's text for the shortcut of key with ⌘, or Ctrl.
+func (e *Env) KeyTip(key string) string {
+	if e.Mac {
+		return "⌘" + key
+	}
+	return "Ctrl+" + key
+}
+
+// tip is what a computer shows as the pointer rests on b.
+func (b *Btn) tip() string {
+	switch {
+	case !b.IconOnly:
+		return b.Tip
+	case b.Tip != "":
+		return b.Label + " (" + b.Tip + ")"
+	}
+	return b.Label
+}
+
+// focusRingGap is the gap between a control and the ring around it that has
+// the focus.
+const focusRingGap = 2
 
 // iconGap is the gap between a control's icon and its text.
 const iconGap = 6
@@ -38,7 +65,7 @@ const iconGap = 6
 // Button draws b. The element's Clicked reports a click as OnClick does.
 func Button(c *ui.Context, b Btn) ui.Element {
 	k, s := Tokens(c), Sizes(c)
-	el := ui.ButtonBase(c).MinHeight(s.Control).Gap(iconGap).Radius(RadiusFull).FocusRingOffset(2).
+	el := ui.ButtonBase(c).MinHeight(s.Control).Gap(iconGap).Radius(RadiusFull).FocusRingOffset(focusRingGap).
 		Cursor(ui.CursorPointer).Disabled(b.Disabled).Busy(b.Busy)
 	fg, face := k.Text, ui.Transparent
 	switch b.Kind {
@@ -62,7 +89,7 @@ func Button(c *ui.Context, b Btn) ui.Element {
 	if face != ui.Transparent {
 		el.Background(face)
 	}
-	if b.OnClick != nil {
+	if b.OnClick != nil && b.Menu == nil {
 		el.OnClick(b.OnClick)
 	}
 	pressable(c, el)
@@ -76,13 +103,13 @@ func Button(c *ui.Context, b Btn) ui.Element {
 	if b.IconOnly {
 		icon = s.Icon
 		el.Width(s.Control).Label(b.Label)
-		if FormOf(c) == FormDesktop {
-			el.Tooltip(b.Label)
-		}
 	} else {
 		el.Padding(4, s.ButtonPad)
 	}
-	return el.Children(func() {
+	if tip := b.tip(); tip != "" && FormOf(c) == FormDesktop {
+		el.Tooltip(tip)
+	}
+	el.Children(func() {
 		switch {
 		case b.Busy:
 			ui.Box(c).Size(icon, icon).Shrink(0).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {
@@ -98,6 +125,10 @@ func Button(c *ui.Context, b Btn) ui.Element {
 			drawChevron(c)
 		}
 	})
+	if b.Menu != nil {
+		Menu(c, el, func(m *ui.Menu) { b.Menu(c, m) }, MenuOptions{End: true})
+	}
+	return el
 }
 
 // chevronSize is the arrow of a button that opens a list.

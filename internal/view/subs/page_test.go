@@ -49,7 +49,7 @@ func press(t *testing.T, tt *ui.Tester, label string) {
 	}
 	var at *ui.Rect
 	for _, a := range tt.AccessAll() {
-		if a.Role == ui.RoleButton && a.Name == label {
+		if (a.Role == ui.RoleButton || a.Role == ui.RoleMenuButton) && a.Name == label {
 			at = &a.Bounds
 		}
 	}

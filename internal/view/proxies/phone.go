@@ -62,10 +62,6 @@ func (p *Page) endSearch() { p.phone.searching, p.query = false, "" }
 
 // phoneView draws the page on a phone.
 func (p *Page) phoneView(c *ui.Context, st model.Status, px model.ProxySnapshot, manualNodes []model.ManualNode) {
-	s := env.Sizes(c)
-	if st.HasSubscriptions {
-		p.addMenuAnchor(c).Top(0).Right(s.PagePad).Size(s.Control, 0) // under the top bar's end
-	}
 	if !st.HasSubscriptions || st.Core != model.CoreRunning {
 		p.e.Scroll(c, env.Proxies).Grow(1).FillWidth().Children(func() {
 			ui.Column(c).Padding(48, 0, env.PhoneGap, 0).Gap(32).Children(func() {

@@ -300,6 +300,10 @@ func drawTools(c *ui.Context, t *Tools, fit toolsFit, searching *bool) (field ui
 		}
 		Menu(c, Button(c.Key("more"), Btn{Kind: kind, Icon: "more", IconOnly: true, Label: i18n.T("更多")}), func(m *ui.Menu) {
 			for _, b := range t.Buttons[:fit.folded] {
+				if b.Menu != nil {
+					m.Submenu(b.Label, func(m *ui.Menu) { b.Menu(c, m) }).Disabled(b.Disabled)
+					continue
+				}
 				if m.Item(b.Label).Disabled(b.Disabled).Chosen() && b.OnClick != nil {
 					b.OnClick()
 				}

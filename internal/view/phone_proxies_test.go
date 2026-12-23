@@ -19,8 +19,8 @@ func TestPhoneProxiesV2(t *testing.T) {
 	api, s, tt := newPhoneTest(t)
 	s.navigate(env.Proxies, "")
 	tt.Frame()
-	for _, l := range []string{"搜索", "全部测速", "添加节点"} {
-		if a, ok := tt.AccessByRole(ui.RoleButton, i18n.T(l)); !ok || a.Bounds.W < env.TouchSize || a.Bounds.H < env.TouchSize {
+	for l, role := range map[string]ui.Role{"搜索": ui.RoleButton, "全部测速": ui.RoleButton, "添加节点": ui.RoleMenuButton} {
+		if a, ok := tt.AccessByRole(role, i18n.T(l)); !ok || a.Bounds.W < env.TouchSize || a.Bounds.H < env.TouchSize {
 			t.Errorf("%s in the top bar: %+v (%v)", l, a.Bounds, ok)
 		}
 	}
@@ -87,7 +87,7 @@ func TestPhoneProxiesV2(t *testing.T) {
 	}
 
 	// 添加节点 opens the menu of protocols, ⋯ the rest.
-	tap(ui.RoleButton, i18n.T("添加节点"))
+	tap(ui.RoleMenuButton, i18n.T("添加节点"))
 	if !slices.Contains(tt.Menu(), i18n.T("导入剪贴板")) {
 		t.Fatalf("添加节点's menu: %q", tt.Menu())
 	}
@@ -139,7 +139,7 @@ func TestTabletProxiesHeader(t *testing.T) {
 				t.Errorf("%s: %s at %+v (%v)", lang, l, b, ok)
 			}
 		}
-		if a, _ := tt.AccessByRole(ui.RoleButton, i18n.T("添加节点")); lang == i18n.ZH && a.Bounds.W < 100 {
+		if a, _ := tt.AccessByRole(ui.RoleMenuButton, i18n.T("添加节点")); lang == i18n.ZH && a.Bounds.W < 100 {
 			t.Errorf("添加节点 is %v wide: no text", a.Bounds.W)
 		}
 	}

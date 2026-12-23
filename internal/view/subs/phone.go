@@ -67,7 +67,6 @@ func (p *Page) phoneView(c *ui.Context, subs []model.Subscription, switching str
 		p.empty(c)
 		return
 	}
-	p.importAnchor(c)
 	sc := p.e.Scroll(c, env.Subs).Grow(1).Basis(0).MinHeight(0)
 	if sc.PullToRefresh(&p.refresh) {
 		p.updateAll()
@@ -203,23 +202,10 @@ func phoneUpdated(s model.Subscription) string {
 	return i18n.Tf("更新于 %s", env.FmtAgo(s.UpdatedAt))
 }
 
-// phoneAggregates draws 聚合订阅's list on a phone: cards a tap edits,
-// with ⋯, and a long press, for the rest; the + of the top bar adds one.
-func (p *Page) phoneAggregates(c *ui.Context, subs []model.Subscription) {
-	subs = p.kept(subs)
-	if len(subs) == 0 {
-		p.e.Kit.Empty(c, "layers", i18n.T("还没有聚合订阅"), i18n.T("把多个订阅和节点合成一个，自己决定节点、代理组和分流规则。"), func() {
-			env.Button(c, env.Btn{Label: i18n.T("新建聚合订阅"), OnClick: func() { p.openAggregate(nil) }})
-		})
-		return
-	}
-	switching := p.switchingTo()
-	p.e.Scroll(c, env.Aggregate).Grow(1).Basis(0).MinHeight(0).Children(func() {
-		phoneCards(c, func() {
-			for _, s := range subs {
-				p.phoneAggCard(c, s, switching)
-			}
-		})
+// phoneAggregates is 聚合订阅 on a phone without any.
+func (p *Page) phoneAggregates(c *ui.Context, _ []model.Subscription) {
+	p.e.Kit.Empty(c, "layers", i18n.T("还没有聚合订阅"), i18n.T("把多个订阅和节点合成一个，自己决定节点、代理组和分流规则。"), func() {
+		env.Button(c, env.Btn{Label: i18n.T("新建聚合订阅"), OnClick: func() { p.openAggregate(nil) }})
 	})
 }
 

@@ -1752,14 +1752,14 @@ func TestAddNodeMenu(t *testing.T) {
 	p := New(e)
 	tt := open(p, 1000, 700)
 	for _, want := range []bool{true, false} { // and closes it again
-		clickIn(t, tt, ui.RoleButton, "添加节点")
+		clickIn(t, tt, ui.RoleMenuButton, "添加节点")
 		tt.Frame()
 		if got := len(tt.Menu()) > 0; got != want {
 			t.Fatalf("the menu shows: %v, want %v", got, want)
 		}
 	}
 	// A press elsewhere closes it too, and the button opens it again.
-	clickIn(t, tt, ui.RoleButton, "添加节点")
+	clickIn(t, tt, ui.RoleMenuButton, "添加节点")
 	tt.Frame()
 	tt.ClickAt(300, 650)
 	tt.Frame()

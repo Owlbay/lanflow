@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -48,8 +47,6 @@ type Page struct {
 	pinGen        uint64           // incremented on each pin/unpin to invalidate filterCache
 	loaded        bool             // the above restored from API.UIState
 	provOpen      bool             // 代理集合 section expanded
-	addMenu       bool             // the 添加节点 menu shows
-	addShut       time.Time        // when a press closed it (addMenuAnchor)
 	locate        locateState      // 定位当前节点 (locate.go)
 	manual        manualNodeDialog // 添加 / 编辑手动节点 (manual_dialog.go)
 	manualNodes   []model.ManualNode
@@ -254,13 +251,7 @@ func (p *Page) View(c *ui.Context) {
 	groups := p.matching(p.visibleGroups(px, st), px)
 	g, have := p.chosen(groups, px)
 
-	ui.Column(c.Key("header")).Shrink(0).Children(func() {
-		p.header(c, st, px, g, have)
-		if st.HasSubscriptions {
-			// Where PageHeader puts the primary button, the last of its first row.
-			p.addMenuAnchor(c).Top(20).Right(s.PagePad).Size(s.Control, s.Control)
-		}
-	})
+	p.header(c, st, px, g, have)
 	if run && st.HasSubscriptions && c.Shortcut(ui.Cmd, ui.KeyR) {
 		p.testAll()
 	}
@@ -322,25 +313,7 @@ func (p *Page) header(c *ui.Context, st model.Status, px model.ProxySnapshot, g 
 
 // addButton is the page's primary button, which opens addNodeMenu.
 func (p *Page) addButton() *env.Btn {
-	return &env.Btn{Icon: "plus", Label: i18n.T("添加节点"), OnClick: func() { p.addMenu, p.addShut = p.addShut.IsZero(), time.Time{} }}
-}
-
-// addMenuAnchor is an unseen box that the menu of addButton opens under:
-// neither a header's primary button nor a phone's takes a menu of its own.
-// The caller puts it over the button.
-//
-// A press on that button is outside the menu and closes it, so the click that
-// follows must not open it again: addShut tells, until the click or, for a
-// press elsewhere, a second later.
-func (p *Page) addMenuAnchor(c *ui.Context) ui.Element {
-	b := ui.ButtonBase(c.Key("add-menu")).Absolute().TabStop(false).IgnoreInput(true).AccessHidden(true)
-	if b.PressedOutside() && p.addMenu {
-		p.addShut = c.Now()
-		c.After(time.Second)
-	} else if c.Now().Sub(p.addShut) >= time.Second {
-		p.addShut = time.Time{}
-	}
-	return env.Menu(c, b, func(m *ui.Menu) { p.addNodeMenu(c, m) }, env.MenuOptions{End: true, Open: &p.addMenu})
+	return &env.Btn{Icon: "plus", Label: i18n.T("添加节点"), Menu: p.addNodeMenu}
 }
 
 // moreMenu fills the header's ⋯: g is the group shown.
@@ -360,7 +333,7 @@ func (p *Page) moreMenu(c *ui.Context, m *ui.Menu, g model.ProxyGroup, have bool
 // it was started.
 func (p *Page) testAllButton(px model.ProxySnapshot) env.Btn {
 	if !p.testingAll() {
-		return env.Btn{Icon: "bolt", Label: i18n.T("全部测速"), OnClick: p.testAll}
+		return env.Btn{Icon: "bolt", Label: i18n.T("全部测速"), Tip: p.e.KeyTip("R"), OnClick: p.testAll}
 	}
 	b := env.Btn{Icon: "bolt", Busy: true, Label: i18n.T("停止"), OnClick: p.cancelTests}
 	if px.TestTotal > 0 {
