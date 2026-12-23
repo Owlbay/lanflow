@@ -256,11 +256,18 @@ type API interface {
 	// be reached through target, whatever Settings().Probe.MoreServices says;
 	// results arrive one by one in Probe().Reach[target].
 	ProbeReach(target string) error
-	// ProbeIP measures target's exit in the background (Cloudflare trace +
-	// bundled databases); with online it also asks IPQuery and IPPure through
-	// the same exit, except those turned off in Settings().Probe, and ipify
-	// when Cloudflare does not answer. Returns at once; the report lands in
-	// Probe().IP[target].
+	// ProbeIP measures target's exit in the background and returns at once;
+	// the report lands in Probe().IP[target]. Without online it asks only
+	// Cloudflare, through the exit, and the local databases. With online more
+	// third parties are asked through the same exit: ipify when Cloudflare
+	// does not answer; IPQuery and IPPure for their risk scores; Cloudflare
+	// over IPv4 and IPv6; and, about the addresses found, the regional
+	// internet registries (RDAP; IANA for the list of them), RIPEstat (which
+	// is told the network prefix and ASN too) and Cloudflare's DNS (the
+	// reverse name). Settings().Probe turns off IPQuery, IPPure, DualStack,
+	// and with Registry the registries, RIPEstat and the reverse name. With
+	// online the result is also added to the local history when
+	// Settings().Probe.History is on.
 	ProbeIP(target string, online bool) error
 	// ProbeUnlock runs the service unlock checks through target in the
 	// background; results arrive one by one in Probe().Unlock[target].
