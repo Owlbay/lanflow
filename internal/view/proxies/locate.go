@@ -203,10 +203,13 @@ func decodeIcon(data []byte) ui.ImageSource {
 }
 
 // locateNow asks the page to reveal the current member of group, the one
-// shown: its list scrolls there, and it stays tinted for a moment.
+// shown: its list scrolls there, and it stays tinted for a moment. That
+// chooses no group, unless only the search had this one shown.
 func (p *Page) locateNow(c *ui.Context, group string) {
 	p.query = "" // the node may not match
-	p.sel = group
+	if g, ok := p.chosen(p.visibleGroups(p.px, p.e.API.Status()), p.px); !ok || g.Name != group {
+		p.sel = group
+	}
 	p.locate = locateState{group: group, until: c.Now().Add(highlightFor)}
 }
 

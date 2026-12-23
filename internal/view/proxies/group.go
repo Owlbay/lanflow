@@ -297,14 +297,27 @@ func (p *Page) filterNodes(g model.ProxyGroup, px model.ProxySnapshot) []string 
 type tally struct{ ok, timeout int }
 
 // tallyOf counts the nodes of group and of the groups in it. Those the core
-// told no delay of, as a proxy provider's, are neither. Cached until the
-// snapshot changes.
+// told no delay of, as a proxy provider's, are neither, and nor are those
+// being deleted. Cached until the snapshot changes, but not while something is
+// being deleted, which 撤销 may bring back.
 func (p *Page) tallyOf(group string, px model.ProxySnapshot) tally {
-	if t, ok := p.tallies[group]; ok && p.pxOK {
+	cached := p.pxOK && len(p.gone) == 0
+	if t, ok := p.tallies[group]; ok && cached {
 		return t
+	}
+	clones := map[string]bool{} // the nodes made of chains being deleted
+	for _, g := range px.Groups {
+		if p.gone[g.Name] {
+			for _, n := range g.All {
+				clones[n] = profile.IsChainClone(n)
+			}
+		}
 	}
 	var t tally
 	for _, n := range px.GroupNodes(group) {
+		if p.gone[n] || clones[n] {
+			continue
+		}
 		switch d := px.Proxies[n].Delay; {
 		case d > 0:
 			t.ok++
@@ -312,7 +325,7 @@ func (p *Page) tallyOf(group string, px model.ProxySnapshot) tally {
 			t.timeout++
 		}
 	}
-	if p.pxOK {
+	if cached {
 		p.tallies[group] = t
 	}
 	return t

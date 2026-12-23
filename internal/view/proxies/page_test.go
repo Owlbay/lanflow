@@ -1773,3 +1773,52 @@ func TestAddNodeMenu(t *testing.T) {
 		t.Fatalf("no form: %q", tt.Texts())
 	}
 }
+
+// TestTallyWithoutGone: a node that is being deleted, or one made of a chain
+// that is, does not count in the result of a test, until 撤销 brings it back.
+func TestTallyWithoutGone(t *testing.T) {
+	clone := profile.ChainCloneName("c1", 2)
+	px := model.ProxySnapshot{Groups: []model.ProxyGroup{
+		{Name: "组", Type: model.GroupSelect, All: []string{"a", "b", "c", "链"}},
+		{Name: "链", Type: model.GroupSelect, All: []string{clone}},
+	}, Proxies: map[string]model.Proxy{"a": {Delay: 30}, "b": {Delay: 40}, "c": {Delay: -1}, clone: {Delay: 90}}}
+	e, _ := testEnv(fake.NewInstant())
+	p := New(e)
+	p.pxOK = true // the result is kept
+	for _, x := range []struct {
+		gone map[string]bool
+		want tally
+	}{
+		{nil, tally{ok: 3, timeout: 1}},
+		{map[string]bool{"a": true}, tally{ok: 2, timeout: 1}},
+		{map[string]bool{"a": true, "c": true, "链": true}, tally{ok: 1}},
+		{nil, tally{ok: 3, timeout: 1}},
+	} {
+		p.gone = x.gone
+		if got := p.tallyOf("组", px); got != x.want {
+			t.Errorf("without %v: %+v, want %+v", x.gone, got, x.want)
+		}
+	}
+}
+
+// TestLocateChoosesNoGroup: 定位当前节点 in the main group, which shows as none
+// was chosen, leaves it so: what is saved after it still follows the main
+// group. In a group only the search had shown it chooses that one.
+func TestLocateChoosesNoGroup(t *testing.T) {
+	api := fake.NewInstant()
+	e, _ := testEnv(api)
+	p := New(e)
+	tt := open(p, 1000, 800)
+	chooseIn(t, tt, "更多", "定位当前节点")
+	if p.locate.group != api.Proxies().MainGroup || p.sel != "" {
+		t.Fatalf("located in %q, chose %q", p.locate.group, p.sel)
+	}
+	p.persist()
+	if got := api.UIState().ProxyGroupSel; got != followMain {
+		t.Errorf("saved %q", got)
+	}
+	ui.NewTester(func(c *ui.Context) { p.locateNow(c, "流媒体") }, 100, 100).Frame()
+	if p.sel != "流媒体" {
+		t.Errorf("located in 流媒体, which goes with the search: chose %q", p.sel)
+	}
+}
