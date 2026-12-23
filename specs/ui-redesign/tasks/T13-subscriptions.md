@@ -5,7 +5,9 @@
 
 不能丢的功能：更新进度 n/N；链接 / 文件 / 新建聚合三种导入；桌面拖入 YAML；深链预填；剪贴板预填；表头排序；双击启用；行菜单全部项；User-Agent、通过代理下载等高级项；到期、过期、更新失败的提示；手机左滑和下拉刷新；导入首个订阅后内核没起来时的提示；⌘R。
 
-要做到：首次导入触发的启动被用户取消（T04 的 `CancelStart`）后，`startFirst` 不再调用 `StartCore`，也不提示启动失败。
+要做到：
+- 首次导入触发的启动被用户取消（T04 的 `CancelStart`）后，`startFirst` 不再调用 `StartCore`，也不提示启动失败。
+- `subs/page.go`「需要重新输入链接」的提示在移动端写「本机的安全存储」，不写「凭据管理器」。
 
 范围：
 - 改：`internal/view/subs/page.go`、`dialogs.go`、`phone.go` 及测试（不含 `aggregate*`；`keyboard_test.go` 归本卡，T14 可改其中聚合的三项）；`internal/view/importlink.go`；`internal/view/snapshot_subs_test.go`、`internal/view/phone_subs_test.go`、`internal/view/phone_snapshot_subs_test.go`；`internal/i18n/en_view_subs.go`、`en_view_phone_subs.go`

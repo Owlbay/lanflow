@@ -8,6 +8,7 @@
 - `env.Material()` 只留给底栏形式和返回按钮用。`env/phone.go` 里其余 Material 部件先保留，等页面卡都不用了由 T25 删。
 - 拆分快照时只引用、不搬动也不重复定义 T06 负责的共用函数（见 T06），不改 `probe_more_test.go`，`moreSnapshots` 继续接上。
 - 「更多」行尾只写需要处理的事（错误数、异常），取现有快照数据，不新发请求。
+- 页面容器的 key 和 `Shell.View` 保持一致（`"phone:"+页面`），否则切换形态会丢滚动位置。
 
 不能丢的功能：返回顺序和安卓返回键；深链跳转；抓包「•」与「NEW」角标（移到「更多」标签，抓包优先）；iOS 上滑、安卓侧滑收起提示条；`PhoneBar`、`PhoneStack`、`PhoneSubActions` 协议。
 

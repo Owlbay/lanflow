@@ -9,6 +9,8 @@
 - `env/connstate.go`：由 `model.Status` 和形态得出 spec §8.1 五种状态的纯函数，侧栏底部先用，T09、T10、T24 共用。切换内核版本期间的启动不能取消（走 `internal/app/cores_switch.go`），那时不显示「再点一次可取消」；从现有状态判断不出来就停下这一点并报告。
 - ⌘K 结果里设置项只写所在分栏，如「外观　常规」；页面不加附注。
 - 侧栏选中行的连接数用 `Text`：`Muted` 放在浅色 `Selected` 上不到 4.5:1。
+- `Shell.nav == env.NavRail` 时画图标栏；保留 `tabletBack`（系统返回键）和 `captureShown`。
+- 移动端的 ⌘K 是「全部分组和操作」的例外：`Mobile` 时去掉开关系统代理、开关 TUN、复制终端代理命令，安卓再去掉开关抓包；设置结果去掉移动端没有的条目（`internal/view/settings/search.go`：TUN、Agent 分栏，开机启动、全局快捷键、内核版本等，允许改这个文件）。`TestTabletHidesDesktopOnly` 要打开搜索面板检查一次。
 
 不能丢的功能：「NEW」标记；抓包项的显示条件和「解密中」徽标；连接数徽标；状态条点击回概览；窗口拖动；拖放导入；⌘K 的全部分组和操作；⌘1–⌘9、⌘,、⌘F、⌘R；macOS 侧栏毛玻璃改为纯色 Bg（设计如此）。
 

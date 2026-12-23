@@ -9,6 +9,7 @@
 - 提交时机要覆盖：退出（`shell` 的退出流程等提交完成，最多 3 秒）、窗口隐藏、`Shell.SetBackground(true)`。
 - 同一个 `Key` 重复删除只算一次。
 - `DialogArea`、`DialogFields`、`DialogError`、`DialogButton`、`DialogWidth`、`DialogMaxHeight` 的签名和行为保留（PR #158）：弹层避开键盘、按钮常在、新错误滚到可见处，弹层里的按钮、标题栏按钮和复选框不抢输入框焦点（`KeepFocus`）。
+- `env/dialog.go` 注释示例里的 `e.Phone` 改为 `e.Touch`；平板提示条现在暂用桌面位置，改到底部居中（spec §7）。
 
 范围：
 - 改：`internal/view/env/dialog.go`、`internal/view/env/notify.go`；新建 `internal/view/env/menu.go`、`internal/view/env/sheet.go`、`internal/view/env/undo.go`；`internal/view/env/env.go` 里撤销需要的字段；`internal/view/shell_toast.go`、`internal/view/shell_dialogs.go`；`internal/view/notify_test.go`、`internal/view/shell_dialogs_test.go`、`internal/view/polish_test.go`；`docs/notifications.md`；`internal/i18n/en_view_env.go`
