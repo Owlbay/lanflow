@@ -2,6 +2,7 @@ package env
 
 import (
 	"errors"
+	"sync"
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
@@ -12,16 +13,70 @@ import (
 // systemd service.
 func NoTUNHelper(e *Env) bool { return e.Linux }
 
-// SetTUN turns TUN mode on or off from any page or the tray. The first time
-// it is turned on without the privileged helper, it asks before installing
-// the helper (administrator prompt) and then turns TUN on.
-func SetTUN(e *Env, on bool) {
+// tunJobs holds, for each window that is switching TUN or installing its
+// helper, where that takes the switch. An entry goes with its job.
+var tunJobs = struct {
+	sync.Mutex
+	way map[*Env]SwitchState
+}{way: map[*Env]SwitchState{}}
+
+// TUNTurning reports whether TUN is being switched or its helper installed,
+// asked for on whatever page, by a shortcut or in the tray, and where that
+// takes the switch: SwitchOff when it leaves TUN as it is. Safe from any
+// goroutine.
+func (e *Env) TUNTurning() (way SwitchState, busy bool) {
+	tunJobs.Lock()
+	defer tunJobs.Unlock()
+	way, busy = tunJobs.way[e]
+	return way, busy
+}
+
+// runTUN runs a job of TUN unless one is under way, which cannot be called
+// off. done has its outcome on the UI thread; without one a notification
+// tells it, okMsg for a success.
+func (e *Env) runTUN(way SwitchState, job func() error, okMsg string, done func(err error)) {
+	tunJobs.Lock()
+	_, busy := tunJobs.way[e]
+	if !busy {
+		tunJobs.way[e] = way
+	}
+	tunJobs.Unlock()
+	if busy {
+		return
+	}
+	e.redraw()
+	e.Then(job, func(err error) {
+		tunJobs.Lock()
+		delete(tunJobs.way, e)
+		tunJobs.Unlock()
+		switch {
+		case done != nil:
+			done(err)
+		case err != nil:
+			e.Toast(err.Error(), true)
+		default:
+			e.Toast(okMsg, false)
+		}
+	})
+}
+
+// SetTUN turns TUN mode on or off from any page, a shortcut or the tray. The
+// first time it is turned on without the privileged helper, it asks before
+// installing the helper (administrator prompt) and then turns TUN on. While
+// a job of TUN is under way (TUNTurning) it does nothing.
+//
+// done is told the outcome on the UI thread, by a page that shows it itself;
+// nil has it notified.
+func SetTUN(e *Env, on bool, done func(err error)) {
+	if _, busy := e.TUNTurning(); busy {
+		return // nor ask about the helper
+	}
 	if !on {
-		e.Run(func() error { return e.API.SetTUN(false) }, i18n.T("TUN 模式已关闭"))
+		e.runTUN(SwitchTurningOff, func() error { return e.API.SetTUN(false) }, i18n.T("TUN 模式已关闭"), done)
 		return
 	}
 	if e.API.TUNHelperInstalled() {
-		e.Run(func() error { return e.API.SetTUN(true) }, i18n.T("TUN 模式已开启"))
+		e.runTUN(SwitchTurningOn, func() error { return e.API.SetTUN(true) }, i18n.T("TUN 模式已开启"), done)
 		return
 	}
 	if NoTUNHelper(e) {
@@ -30,36 +85,35 @@ func SetTUN(e *Env, on bool) {
 		return
 	}
 	e.Confirm(i18n.T("安装权限组件"), i18n.T("TUN 模式需要一个随系统运行的权限组件来创建虚拟网卡。安装时会请求管理员权限，只需一次。"), i18n.T("安装并开启"), false, func() {
-		e.Run(func() error {
-			if err := e.API.InstallTUNHelper(); err != nil {
-				return err
-			}
-			err := e.API.SetTUN(true)
-			if err == app.ErrHelperRequired {
-				return errors.New(i18n.T("权限组件已安装，但暂时无法连接。请稍后再试一次"))
-			}
-			return err
-		}, i18n.T("权限组件已安装，TUN 模式已开启"))
+		e.runTUN(SwitchTurningOn, func() error { return installTUN(e, true) }, i18n.T("权限组件已安装，TUN 模式已开启"), done)
 	})
 }
 
 // ReinstallHelper replaces a helper left over from another Lanflow release
 // (administrator prompt). When TUN is saved on it is then switched on again,
-// which restarts the core through the new helper.
-func ReinstallHelper(e *Env, tunWanted bool) {
+// which restarts the core through the new helper. done is as SetTUN's, and
+// so is what a job under way does.
+func ReinstallHelper(e *Env, tunWanted bool, done func(err error)) {
+	if _, busy := e.TUNTurning(); busy {
+		return
+	}
+	way := SwitchOff
+	if tunWanted {
+		way = SwitchTurningOn
+	}
 	e.Confirm(i18n.T("重新安装权限组件"), i18n.T("已安装的权限组件来自另一个版本的澜流，需要换成这个版本自带的权限组件后才能使用 TUN 模式。安装时会请求管理员权限。"), i18n.T("重新安装"), false, func() {
-		e.Run(func() error {
-			if err := e.API.InstallTUNHelper(); err != nil {
-				return err
-			}
-			if !tunWanted {
-				return nil
-			}
-			err := e.API.SetTUN(true)
-			if err == app.ErrHelperRequired {
-				return errors.New(i18n.T("权限组件已安装，但暂时无法连接。请稍后再试一次"))
-			}
-			return err
-		}, i18n.T("权限组件已重新安装"))
+		e.runTUN(way, func() error { return installTUN(e, tunWanted) }, i18n.T("权限组件已重新安装"), done)
 	})
+}
+
+// installTUN installs the helper and, with on, turns TUN on through it.
+func installTUN(e *Env, on bool) error {
+	if err := e.API.InstallTUNHelper(); err != nil || !on {
+		return err
+	}
+	err := e.API.SetTUN(true)
+	if err == app.ErrHelperRequired {
+		return errors.New(i18n.T("权限组件已安装，但暂时无法连接。请稍后再试一次"))
+	}
+	return err
 }

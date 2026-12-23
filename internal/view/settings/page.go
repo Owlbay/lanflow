@@ -79,11 +79,6 @@ type Page struct {
 	caches    cacheState     // 缓存 row of 数据 (caches.go)
 	menuBar   menuBarPreview // 菜单栏 preview (menubar.go)
 
-	// tunBusy is a job of the TUN switch or its helper running, tunTurning
-	// where that takes the switch, SwitchOff for nowhere (proxy_tun.go).
-	tunBusy    bool
-	tunTurning env.SwitchState
-
 	// formsStale gates loadForms so 1 Hz / 60 fps frames do not run form
 	// dirty/equality checks unless TopicSettings actually fired.
 	formsStale *env.Stale

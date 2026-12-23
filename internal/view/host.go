@@ -70,7 +70,7 @@ func (s *Shell) setTUN(on bool) {
 	if on && !s.api.TUNHelperInstalled() {
 		s.ShowWindow() // the helper install asks in the window first
 	}
-	env.SetTUN(s.env, on)
+	env.SetTUN(s.env, on, nil)
 }
 
 // ToggleWindow is the window shortcut: hide (Remote: close) the window
@@ -101,7 +101,7 @@ func (s *Shell) Open(arg string) {
 	case OpenFeedback:
 		s.OpenFeedback("")
 	case OpenTUN:
-		s.post(func() { env.SetTUN(s.env, true) })
+		s.post(func() { env.SetTUN(s.env, true, nil) })
 	case OpenLogs:
 		s.post(func() { s.navigate(env.Logs, "") })
 	case OpenCapture:

@@ -229,16 +229,17 @@ func (p *Page) modeCard(c *ui.Context, st model.Status) {
 	})
 }
 
-// switchTile is a card with a switch that takes a while. key finds what it is
-// doing in p.turning; label is its accessible name.
+// switchTile is a card with a switch that takes a while. state is where it is
+// on its way to, SwitchOff for nowhere; label is its accessible name.
 type switchTile struct {
 	key, title, label, note string
+	state                   env.SwitchState
 	on, disabled            bool
 	set                     func(on bool)
 }
 
 func (p *Page) switchCard(c *ui.Context, s switchTile) {
-	state := p.turning[s.key]
+	state := s.state
 	turning := state != env.SwitchOff
 	switch state {
 	case env.SwitchTurningOn:
@@ -297,7 +298,7 @@ func busyCore(st model.Status) bool {
 
 func (p *Page) proxyCard(c *ui.Context, st model.Status) {
 	p.switchCard(c, switchTile{
-		key: "proxy", title: i18n.T("系统代理"), label: i18n.T("系统代理开关"),
+		key: "proxy", title: i18n.T("系统代理"), label: i18n.T("系统代理开关"), state: p.turning["proxy"],
 		on: st.Core == model.CoreRunning && st.SystemProxy, disabled: busyCore(st), set: p.setProxy,
 	})
 }
@@ -318,35 +319,26 @@ func (p *Page) tunCard(c *ui.Context, st model.Status) {
 	if st.Core != model.CoreRunning { // it comes up with the core
 		on = st.TUNAvailable && p.e.API.Settings().TUN
 	}
+	way, busy := p.e.TUNTurning()
 	p.switchCard(c, switchTile{
-		key: "tun", title: i18n.T("TUN 模式"), label: i18n.T("TUN 模式开关"), note: note,
-		on: on, disabled: busyCore(st) || none && !on, set: func(on bool) { p.setTUN(st, on) },
+		key: "tun", title: i18n.T("TUN 模式"), label: i18n.T("TUN 模式开关"), note: note, state: way,
+		on: on, disabled: busy || busyCore(st) || none && !on, set: func(on bool) { p.setTUN(st, on) },
 	})
 }
 
-// setTUN is env.SetTUN, or env.ReinstallHelper where that is needed first,
-// with the switch on its way while the job runs. The switch says how it went.
+// setTUN is env.SetTUN, or env.ReinstallHelper where that is needed first.
+// The switch says how it went.
 func (p *Page) setTUN(st model.Status, on bool) {
-	e := &env.Env{
-		API: p.e.API, Toast: p.e.Toast, Confirm: p.e.Confirm, Redraw: p.e.Redraw, Linux: p.e.Linux,
-		Run: func(job func() error, _ string) {
-			settle := p.turn("tun", on)
-			p.e.Then(job, func(err error) {
-				settle()
-				p.failed(err)
-			})
-		},
-	}
 	if on && st.HelperReinstall {
-		env.ReinstallHelper(e, true)
+		env.ReinstallHelper(p.e, true, p.failed)
 		return
 	}
-	env.SetTUN(e, on)
+	env.SetTUN(p.e, on, p.failed)
 }
 
 func (p *Page) snifferCard(c *ui.Context) {
 	p.switchCard(c, switchTile{
-		key: "sniffer", title: i18n.T("嗅探"), label: i18n.T("嗅探"), note: i18n.T("读出域名"),
+		key: "sniffer", title: i18n.T("嗅探"), label: i18n.T("嗅探"), note: i18n.T("读出域名"), state: p.turning["sniffer"],
 		on: p.e.API.Settings().Sniffer.Enable, set: func(on bool) {
 			settle := p.turn("sniffer", on)
 			p.e.Then(func() error {
@@ -366,7 +358,7 @@ func (p *Page) captureCard(c *ui.Context) {
 	st := p.e.API.CaptureStatus()
 	ready := p.e.API.Settings().CaptureEnabled && st.Settings.Acknowledged && st.CA == model.CATrusted && st.Domains+st.Apps > 0
 	p.switchCard(c, switchTile{
-		key: "capture", title: i18n.T("抓包"), label: i18n.T("抓包"), note: i18n.T("解密 HTTPS"),
+		key: "capture", title: i18n.T("抓包"), label: i18n.T("抓包"), note: i18n.T("解密 HTTPS"), state: p.turning["capture"],
 		on: st.Enabled, set: func(on bool) {
 			if on && !ready {
 				p.e.Navigate(env.Capture, "")

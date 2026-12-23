@@ -27,7 +27,6 @@ type Page struct {
 	e *env.Env
 
 	mu            sync.Mutex
-	pendingCore   *bool // the phone's connect button while its action runs
 	pendingMode   *model.Mode
 	probing       bool
 	testingAll    bool   // 全部测速 was started here and goes on
@@ -453,28 +452,6 @@ func modeIndex(m model.Mode) int {
 		}
 	}
 	return 0
-}
-
-// setPending shows a switch as v until run is done with its job.
-func (p *Page) setPending(field **bool, v bool) {
-	p.mu.Lock()
-	b := v
-	*field = &b
-	p.mu.Unlock()
-}
-
-// run runs job through Env.Run and clears the optimistic switch state
-// once it is done.
-func (p *Page) run(job func() error, ok string, field **bool) {
-	p.e.Run(func() error {
-		err := job()
-		if field != nil {
-			p.mu.Lock()
-			*field = nil
-			p.mu.Unlock()
-		}
-		return err
-	}, ok)
 }
 
 // missingBanner tells that the core binary was not found.

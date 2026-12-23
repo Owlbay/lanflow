@@ -82,8 +82,9 @@ func (p *Page) tunTab(c *ui.Context, s model.Settings, st model.Status) {
 		}
 		p.tunRow(c, tunDesc, st)
 		if st.HelperReinstall {
+			_, installing := e.TUNTurning()
 			p.sectionBanner(c, "warn", i18n.T("已安装的权限组件来自另一个版本的澜流，TUN 模式暂不可用，需要重新安装权限组件。"), func() {
-				env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("重新安装…"), Disabled: p.tunBusy, OnClick: func() { p.reinstallHelper(s.TUN) }})
+				env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("重新安装…"), Disabled: installing, OnClick: func() { env.ReinstallHelper(e, s.TUN, p.tunDone) }})
 			})
 		}
 		if st.TUNAvailable || st.TUN {
@@ -116,10 +117,12 @@ func (p *Page) tunTab(c *ui.Context, s model.Settings, st model.Status) {
 	})
 }
 
-// tunRow is the switch of TUN. While it is on its way it says so in place of
-// desc and takes no click: it cannot be called off.
+// tunRow is the switch of TUN. While it is on its way, whatever asked for
+// that, it says so in place of desc and takes no click: it cannot be called
+// off.
 func (p *Page) tunRow(c *ui.Context, desc string, st model.Status) {
-	state := p.tunTurning
+	state, busy := p.e.TUNTurning()
+	turning := state != env.SwitchOff
 	switch state {
 	case env.SwitchTurningOn:
 		desc = i18n.T("正在开启…")
@@ -128,58 +131,21 @@ func (p *Page) tunRow(c *ui.Context, desc string, st model.Status) {
 	default:
 		state = env.SwitchOf(st.TUN)
 	}
-	turning := p.tunTurning != env.SwitchOff
 	label := i18n.T("TUN 模式（增强模式）")
 	p.e.Kit.Row(c, label, desc, func() {
 		sw := env.Switch(c.Key(label), env.SwitchRow, state, label, func() {
-			if !p.tunBusy {
-				p.setTUN(!st.TUN)
-			}
-		}).Disabled(!turning && (p.saving || p.tunBusy))
+			env.SetTUN(p.e, !st.TUN, p.tunDone)
+		}).Disabled(!turning && (p.saving || busy))
 		if turning {
 			sw.Value(desc)
 		}
 	})
 }
 
-// setTUN is env.SetTUN with the switch on its way while the job runs, which
-// is after the user agreed to install the helper.
-func (p *Page) setTUN(on bool) {
-	way := env.SwitchTurningOff
-	if on {
-		way = env.SwitchTurningOn
-	}
-	env.SetTUN(p.tunEnv(way), on)
-}
-
-// reinstallHelper is env.ReinstallHelper. The switch is on its way only where
-// TUN is turned on again with the new helper.
-func (p *Page) reinstallHelper(tunWanted bool) {
-	way := env.SwitchOff
-	if tunWanted {
-		way = env.SwitchTurningOn
-	}
-	env.ReinstallHelper(p.tunEnv(way), tunWanted)
-}
-
-// tunEnv is the Env for env.SetTUN and env.ReinstallHelper. Its Run runs one
-// job at a time, with the switch at way meanwhile, and tells only of a
-// failure: the page shows the rest.
-func (p *Page) tunEnv(way env.SwitchState) *env.Env {
-	return &env.Env{
-		API: p.e.API, Toast: p.e.Toast, Confirm: p.e.Confirm, Redraw: p.e.Redraw, Linux: p.e.Linux,
-		Run: func(job func() error, _ string) {
-			if p.tunBusy {
-				return
-			}
-			p.tunBusy, p.tunTurning = true, way
-			p.e.Then(job, func(err error) {
-				p.tunBusy, p.tunTurning = false, env.SwitchOff
-				if err != nil {
-					p.e.Toast(err.Error(), true)
-				}
-			})
-		},
+// tunDone tells only of a failure: the page shows the rest.
+func (p *Page) tunDone(err error) {
+	if err != nil {
+		p.e.Toast(err.Error(), true)
 	}
 }
 
