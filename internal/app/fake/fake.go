@@ -50,6 +50,7 @@ type Fake struct {
 	subRules           [][3]string // the subscription's rules: type, payload, policy
 	manualNodes        []model.ManualNode
 	manualSeq          int
+	ruleSeq            int // numbers the custom rules added
 	chains             []model.ProxyChain
 	aggs               map[string]model.AggregateSpec // aggregate subscriptions' specs (aggregate.go)
 	aggTpls            []model.AggregateTemplate      // aggregate templates of the user's own
@@ -1224,7 +1225,9 @@ func (f *Fake) SaveCustomRule(r model.CustomRule) (model.CustomRule, error) {
 			return errors.New(i18n.T("请填写规则内容"))
 		}
 		if r.ID == "" {
-			r.ID = fmt.Sprintf("r%d", time.Now().UnixNano())
+			// The clock of Windows gives rules added in a row one time.
+			f.ruleSeq++
+			r.ID = fmt.Sprintf("r%d-%d", time.Now().UnixNano(), f.ruleSeq)
 			f.custom = append([]model.CustomRule{r}, f.custom...)
 		} else {
 			for i := range f.custom {
