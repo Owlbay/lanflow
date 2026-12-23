@@ -35,9 +35,9 @@ var phoneSizes = []struct {
 var phoneSnapshots = slices.Concat(phoneShellSnapshots, phoneOverviewSnapshots, phoneProxiesSnapshots, phoneSubsSnapshots, phoneAggregateSnapshots, phoneConnsSnapshots, phoneCaptureSnapshots,
 	phoneLogsSnapshots, phoneRulesSnapshots, phoneNetSnapshots, phoneStatsSnapshots, phoneProbeSnapshots, phoneSettingsSnapshots)
 
-// phoneShellSnapshots are 更多, 设置's list and the notifications.
+// phoneShellSnapshots are 更多, 设置 opened from it and the notifications.
 var phoneShellSnapshots = []snapshot{
-	// 更多, at its start and its end, a search, 设置's list pushed over it.
+	// 更多, at its start and its end, a search, 设置 pushed over it.
 	{name: "more", page: env.Overview, prep: openMore()},
 	{name: "more-scrolled", page: env.Overview, prep: func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 		openMore()(t, api, s, tt)

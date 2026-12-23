@@ -59,7 +59,7 @@ func TestATrustFormParse(t *testing.T) {
 
 func TestATrustRowDesc(t *testing.T) {
 	d := atrustRowDesc(model.ATrustState{}, model.ATrustConfig{})
-	if !strings.Contains(d, "检测到深信服 aTrust 时") {
+	if !strings.Contains(d, "检测到 aTrust 时") {
 		t.Errorf("idle desc = %q", d)
 	}
 	d = atrustRowDesc(model.ATrustState{Running: true, CIDRs: []string{"10.20.0.0/16"}, Domains: []string{"corp.example.com"}, Gateways: []string{"203.0.113.10"}},

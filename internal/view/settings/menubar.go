@@ -7,6 +7,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 	"lanflow/internal/view/trayart"
 )
 
@@ -22,7 +23,7 @@ type menuBarPreview struct {
 // the icon, with a preview drawn like the real thing.
 func (p *Page) menuBarSection(c *ui.Context, t *ui.Theme, s model.Settings) {
 	e := p.e
-	e.Kit.Section(c, i18n.T("菜单栏显示"), i18n.T("图标旁显示的内容；全部关闭时只显示图标"), func() {
+	e.Kit.Section(c, i18n.T("菜单栏显示"), "", func() {
 		p.menuBarPreview(c, t, s)
 		speedOpts := []string{i18n.T("上下行"), i18n.T("仅下行"), i18n.T("不显示")}
 		speedVals := []string{model.TraySpeedBoth, model.TraySpeedDown, model.TraySpeedOff}
@@ -31,8 +32,8 @@ func (p *Page) menuBarSection(c *ui.Context, t *ui.Theme, s model.Settings) {
 			s.HideTraySpeed = s.TraySpeed == model.TraySpeedOff
 			p.save(s, "", nil)
 		})
-		p.switchRow(c, i18n.T("流量图"), i18n.T("图标旁显示最近 8 秒的流量"), s.TrayGraph, func(on bool) { s.TrayGraph = on; p.save(s, "", nil) })
-		p.switchRow(c, i18n.T("当前节点"), i18n.T("主策略组正在使用的节点"), s.TrayNode, func(on bool) { s.TrayNode = on; p.save(s, "", nil) })
+		p.switchRow(c, i18n.T("流量图"), i18n.T("最近 8 秒的流量"), s.TrayGraph, func(on bool) { s.TrayGraph = on; p.save(s, "", nil) })
+		p.switchRow(c, i18n.T("当前节点"), i18n.T("主代理组的节点"), s.TrayNode, func(on bool) { s.TrayNode = on; p.save(s, "", nil) })
 		p.switchRow(c, i18n.T("代理模式"), i18n.T("处于全局或直连模式时显示"), s.TrayMode, func(on bool) { s.TrayMode = on; p.save(s, "", nil) })
 	})
 }
@@ -83,13 +84,14 @@ func (p *Page) menuBarPreview(c *ui.Context, t *ui.Theme, s model.Settings) {
 	if t.Dark {
 		bar, ink = ui.RGB(40, 40, 42), ui.RGB(255, 255, 255) // design-ok: 预览系统菜单栏的固定配色
 	}
-	ui.Row(c).Padding(10, 12).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(4, 10).Radius(6).Background(bar).Children(func() {
+	z := env.Sizes(c)
+	ui.Row(c).Padding(12, 16, 12, 20).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(4, 10).Radius(z.FieldRadius).Background(bar).Children(func() {
 			if src != nil {
 				ui.Image(c, src).Width(w).Height(18)
 			}
 			if title != "" {
-				ui.Text(c, title).FontSize(13).TextColor(ink).FontFeatures("tnum").SingleLine()
+				env.Num(c, env.TextBody, title).TextColor(ink).SingleLine()
 			}
 		})
 	})

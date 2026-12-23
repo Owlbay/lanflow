@@ -14,12 +14,16 @@ import (
 var settingsSnapshots = []snapshot{
 	{name: "settings-general", page: env.Settings, arg: "general"},
 	{name: "settings-proxy", page: env.Settings, arg: "proxy"},
+	{name: "settings-tun", page: env.Settings, desktop: true, arg: "tun"},
 	{name: "settings-dns", page: env.Settings, arg: "dns"},
 	{name: "settings-sniffer", page: env.Settings, arg: "sniffer"},
 	{name: "settings-override", page: env.Settings, arg: "override"},
 	{name: "settings-kernel", page: env.Settings, arg: "kernel"},
 	{name: "settings-advanced", page: env.Settings, arg: "advanced"},
 	{name: "settings-sync", page: env.Settings, arg: "sync"},
+	{name: "settings-agent", page: env.Settings, desktop: true, arg: "agent"},
+	{name: "settings-search", page: env.Settings, prep: searchSettings("dns")},
+	{name: "settings-search-none", page: env.Settings, prep: searchSettings("zzz")},
 	{name: "dialog-override-editor", page: env.Settings, arg: "override:global"},
 	{name: "dialog-runtime-config", page: env.Settings, arg: "override", prep: clickOnly("查看…")},
 	{name: "dialog-atrust", page: env.Settings, desktop: true, arg: "tun", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {

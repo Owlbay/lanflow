@@ -343,7 +343,7 @@ func TestTabletForms(t *testing.T) {
 			_, s, tt := newTabletTest(t, 1180, 820)
 			s.navigate(env.Settings, "advanced")
 			settlePhone(tt)
-			first := i18n.T("这些选项对应 Mihomo 配置里的同名字段，留空即使用内核默认值；应用后会重新生成配置，大多数需要内核重新加载。")
+			first := i18n.T("留空即使用内核默认值。")
 			if r, ok := tt.Find(first); !ok || r.H == 0 {
 				t.Fatalf("does not start at the top: %+v, %v", r, ok)
 			}
@@ -703,9 +703,9 @@ func TestTabletBack(t *testing.T) {
 			// A page pushed on a phone does not show here: back does not
 			// stop at it.
 			resize(tt, 390, 844)
-			s.navigate(env.Settings, "general")
+			s.navigate(env.Settings, "kernel")
 			settlePhone(tt)
-			click(t, tt, i18n.T("外观"))
+			click(t, tt, i18n.T("日志级别"))
 			settlePhone(tt)
 			if _, ok := s.phoneSub(); !ok {
 				t.Fatalf("no page of the choices: %q", tt.Texts())
@@ -792,7 +792,7 @@ func TestTabletHidesDesktopOnly(t *testing.T) {
 			}
 		}
 		pages := []env.Page{env.Overview, env.Proxies, env.Subs, env.Conns, env.Logs, env.Rules, env.Net, env.Stats, env.Probe, env.Capture, env.Aggregate}
-		shown := map[string]string{"general": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "sniffer": "嗅探", "override": "覆写列表", "kernel": "日志级别", "advanced": "IPv6", "sync": "同步位置"}
+		shown := map[string]string{"general": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "sniffer": "启用嗅探", "override": "覆写列表", "kernel": "日志级别", "advanced": "IPv6", "sync": "同步位置"}
 		if env.Material() { // Android has no 抓包: nothing leads there
 			pages = slices.DeleteFunc(slices.Clone(pages), func(p env.Page) bool { return p == env.Capture })
 		}
@@ -948,6 +948,27 @@ func TestTabletSearchLeadsToSettings(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestTabletSourceFits: whose DNS and sniffing settings are used is chosen
+// within the card's padding, in English and on the narrowest tablet too.
+func TestTabletSourceFits(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		_, s, tt := newTabletTest(t, 744, 1133)
+		i18n.SetLang(lang)
+		for tab, label := range map[string]string{"dns": "DNS 设置来源", "sniffer": "嗅探设置来源"} {
+			s.navigate(env.Settings, tab)
+			for _, w := range []int{744, 768, 800, 801, 820, 999, 1000, 1180} {
+				resize(tt, w, 1133)
+				seg, ok := tt.AccessByRole(ui.RoleRadioGroup, i18n.T(label))
+				edge := float32(w) - 24 - 16 // the page's and the card's padding
+				if !ok || seg.Bounds.W < 100 || seg.Bounds.X+seg.Bounds.W > edge+0.5 {
+					t.Errorf("%v, %s, %d wide: the choice is at %+v (%v), past %v", lang, tab, w, seg.Bounds, ok, edge)
+				}
+			}
+		}
+	}
 }
 
 // TestTabletRail: held upright a tablet has the rail: every page and 设置

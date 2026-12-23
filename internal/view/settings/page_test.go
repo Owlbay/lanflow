@@ -21,11 +21,14 @@ type rec struct {
 	confirmAccept    bool
 }
 
-// testKit is the basic kit with row descriptions shown, as the shell's kit shows them.
+// testKit is the basic kit with row descriptions shown and rows brought into
+// view, as the shell's kit does.
 type testKit struct{ env.Kit }
 
 func (k testKit) Row(c *ui.Context, label, desc string, control func()) {
-	ui.Row(c).Gap(10).Children(func() {
+	row := ui.Row(c).Gap(10)
+	env.Reveal(row, label)
+	row.Children(func() {
 		ui.Column(c).Children(func() {
 			ui.Text(c, label)
 			if desc != "" {
@@ -215,30 +218,190 @@ func TestTUNHelperFlow(t *testing.T) {
 	if !f.TUNHelperInstalled() || !f.Status().TUN {
 		t.Fatalf("helper installed=%v TUN=%v", f.TUNHelperInstalled(), f.Status().TUN)
 	}
-	if len(r.toasts) == 0 || !strings.Contains(r.toasts[len(r.toasts)-1], "TUN 模式已开启") {
-		t.Fatalf("toasts: %q", r.toasts)
-	}
 	clickRole(t, tt, ui.RoleSwitch, "TUN 模式（增强模式）")
 	if f.Status().TUN {
 		t.Fatal("TUN should be off")
+	}
+	if len(r.toasts) != 0 { // the switch shows it
+		t.Fatalf("toasts: %q", r.toasts)
+	}
+}
+
+// tunAPI is a Fake with another version's helper installed while reinstall is
+// true, whose SetTUN fails with err.
+type tunAPI struct {
+	*fake.Fake
+	reinstall bool
+	err       error
+}
+
+func (a *tunAPI) Status() model.Status {
+	st := a.Fake.Status()
+	if a.reinstall {
+		st.HelperReinstall, st.TUNAvailable = true, false
+	}
+	return st
+}
+
+func (a *tunAPI) TUNHelperInstalled() bool { return !a.reinstall && a.Fake.TUNHelperInstalled() }
+
+func (a *tunAPI) InstallTUNHelper() error {
+	a.reinstall = false
+	return a.Fake.InstallTUNHelper()
+}
+
+func (a *tunAPI) SetTUN(on bool) error {
+	if a.err != nil {
+		return a.err
+	}
+	return a.Fake.SetTUN(on)
+}
+
+// newTUN is 设置 › TUN with its jobs held back until finish runs them.
+func newTUN(t *testing.T, api *tunAPI) (r *rec, tt *ui.Tester, started *int, finish func()) {
+	t.Helper()
+	e, r := testEnv(api.Fake)
+	e.API = api
+	var jobs []func()
+	started = new(int)
+	e.RunThen = func(job func() error, done func(error)) {
+		if job == nil {
+			done(nil)
+			return
+		}
+		*started++
+		jobs = append(jobs, func() { done(job()) })
+	}
+	tt = ui.NewTester(New(e).View, 1000, 800)
+	if err := tt.Click("TUN"); err != nil {
+		t.Fatal(err)
+	}
+	finish = func() {
+		held := jobs
+		jobs = nil
+		for _, job := range held {
+			job()
+		}
+		tt.Frame()
+	}
+	finish() // what opening the page started
+	*started = 0
+	return r, tt, started, finish
+}
+
+// TestTUNOnItsWay: until the outcome is there the switch of TUN is in its
+// middle, says what it does and takes no click.
+func TestTUNOnItsWay(t *testing.T) {
+	const label, desc = "TUN 模式（增强模式）", "接管所有应用的流量"
+	api := &tunAPI{Fake: fake.NewInstant()}
+	if err := api.Fake.InstallTUNHelper(); err != nil {
+		t.Fatal(err)
+	}
+	r, tt, started, finish := newTUN(t, api)
+	turn := func(note string) {
+		t.Helper()
+		*started = 0
+		was := api.Status().TUN
+		for range 3 {
+			clickRole(t, tt, ui.RoleSwitch, label)
+		}
+		if *started != 1 || api.Status().TUN != was {
+			t.Fatalf("three clicks started %d jobs, TUN %v", *started, api.Status().TUN)
+		}
+		if info, _ := tt.AccessByRole(ui.RoleSwitch, label); info.Value != note || info.Disabled {
+			t.Errorf("the switch on its way: %+v", info)
+		}
+		if !tt.HasText(note) || tt.HasText(desc) {
+			t.Errorf("no %q in place of the description: %q", note, tt.Texts())
+		}
+		finish()
+		if tt.HasText(note) || !tt.HasText(desc) {
+			t.Errorf("after the outcome: %q", tt.Texts())
+		}
+	}
+	turn("正在开启…")
+	if !api.Status().TUN || len(r.toasts) != 0 {
+		t.Fatalf("TUN %v, toasts %q", api.Status().TUN, r.toasts)
+	}
+	turn("正在关闭…")
+	if api.Status().TUN || len(r.toasts) != 0 {
+		t.Fatalf("TUN %v, toasts %q", api.Status().TUN, r.toasts)
+	}
+
+	// A failure gives its reason, and the switch can be tried again.
+	api.err = errors.New("另一个 TUN 正在运行")
+	turn("正在开启…")
+	if api.Status().TUN || len(r.toasts) != 1 || r.toasts[0] != api.err.Error() {
+		t.Fatalf("TUN %v, toasts %q", api.Status().TUN, r.toasts)
+	}
+	api.err = nil
+	turn("正在开启…")
+	if !api.Status().TUN {
+		t.Fatal("TUN not on after another try")
+	}
+}
+
+// TestTUNInstallOnItsWay: while it is asked whether to install the helper the
+// switch stays off, and a refusal leaves it so.
+func TestTUNInstallOnItsWay(t *testing.T) {
+	api := &tunAPI{Fake: fake.NewInstant()}
+	r, tt, started, finish := newTUN(t, api)
+	r.confirmAccept = false
+	clickRole(t, tt, ui.RoleSwitch, "TUN 模式（增强模式）")
+	if len(r.confirms) != 1 || *started != 0 || tt.HasText("正在开启…") {
+		t.Fatalf("refused: confirms %q, %d jobs: %q", r.confirms, *started, tt.Texts())
+	}
+	r.confirmAccept = true
+	clickRole(t, tt, ui.RoleSwitch, "TUN 模式（增强模式）")
+	if *started != 1 || !tt.HasText("正在开启…") {
+		t.Fatalf("installing: %d jobs: %q", *started, tt.Texts())
+	}
+	finish()
+	if !api.Status().TUN || tt.HasText("正在开启…") {
+		t.Fatalf("installed: TUN %v: %q", api.Status().TUN, tt.Texts())
+	}
+}
+
+// TestTUNReinstallOnItsWay: 重新安装… runs once. The switch is on its way
+// with it only where TUN is turned on again.
+func TestTUNReinstallOnItsWay(t *testing.T) {
+	for _, wanted := range []bool{false, true} {
+		api := &tunAPI{Fake: fake.NewInstant(), reinstall: true}
+		set := api.Settings()
+		set.TUN = wanted
+		if err := api.SaveSettings(set); err != nil {
+			t.Fatal(err)
+		}
+		r, tt, started, finish := newTUN(t, api)
+		for range 2 {
+			clickRole(t, tt, ui.RoleButton, "重新安装…")
+		}
+		clickRole(t, tt, ui.RoleSwitch, "TUN 模式（增强模式）")
+		if len(r.confirms) != 1 || *started != 1 || tt.HasText("正在开启…") != wanted {
+			t.Fatalf("wanted %v: confirms %q, %d jobs: %q", wanted, r.confirms, *started, tt.Texts())
+		}
+		finish()
+		if api.Status().TUN != wanted || tt.HasText("重新安装…") || tt.HasText("正在开启…") || len(r.toasts) != 0 {
+			t.Fatalf("wanted %v: TUN %v, toasts %q: %q", wanted, api.Status().TUN, r.toasts, tt.Texts())
+		}
 	}
 }
 
 func TestDNSFollowTakeOverApply(t *testing.T) {
 	f := fake.NewInstant()
-	e, r := testEnv(f)
+	e, _ := testEnv(f)
 	p := New(e)
 	tt := ui.NewTester(p.View, 1000, 900)
 	if err := tt.Click("DNS"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("正在使用订阅「我的机场」中的 DNS 设置") || tt.HasText("有未应用的更改") {
+	if !tt.HasText("以下内容只读，来自订阅「我的机场」。") || tt.HasText("有未应用的更改") {
 		t.Fatalf("follow state: %q", tt.Texts())
 	}
 	if err := tt.Click("由澜流接管"); err != nil {
 		t.Fatal(err)
 	}
-	if tt.HasText("正在使用订阅") || !tt.HasText("使用推荐设置") || !tt.HasText("有未应用的更改") {
+	if tt.HasText("以下内容只读，来自订阅「我的机场」。") || !tt.HasText("使用推荐设置") || !tt.HasText("有未应用的更改") {
 		t.Fatalf("take-over state: %q", tt.Texts())
 	}
 	if err := tt.Click("使用推荐设置"); err != nil {
@@ -257,9 +420,6 @@ func TestDNSFollowTakeOverApply(t *testing.T) {
 	tt.Frame()
 	if tt.HasText("有未应用的更改") || p.dnsDirty() {
 		t.Fatal("apply bar should go after applying")
-	}
-	if len(r.toasts) == 0 || r.toasts[len(r.toasts)-1] != "DNS 设置已应用" {
-		t.Fatalf("toasts: %q", r.toasts)
 	}
 
 	// 放弃 reverts edits.
@@ -527,7 +687,7 @@ func TestGlobalShortcutRecorder(t *testing.T) {
 	if len(registered) != 1 || registered[0] != "CmdOrCtrl+Alt+P" {
 		t.Fatalf("registered = %q", registered)
 	}
-	if len(r.toasts) == 0 || !strings.Contains(r.toasts[len(r.toasts)-1], "⌥⌘P") {
+	if len(r.toasts) != 0 { // the row shows it
 		t.Fatalf("toasts = %q", r.toasts)
 	}
 	// Shift alone is refused before anything is registered.

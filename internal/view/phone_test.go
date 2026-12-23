@@ -125,9 +125,9 @@ func TestPhoneTabs(t *testing.T) {
 	// Android's back: out of what a page pushed, to 更多, from there and any
 	// other tab to 概览, and on 概览 the system's (it leaves the app).
 	phoneClick(t, tt, i18n.T("设置"))
-	phoneClick(t, tt, settingsTitle("proxy"))
+	phonePickSection(t, tt, "proxy")
 	phoneClick(t, tt, i18n.T("测速超时"))
-	for i, want := range []string{settingsTitle("proxy"), i18n.T("设置"), more, env.Title(env.Overview)} {
+	for i, want := range []string{i18n.T("设置"), more, env.Title(env.Overview)} {
 		tt.Key(0, ui.KeyBack)
 		tt.Frame()
 		if got := s.phoneTitle(); got != want {
@@ -373,10 +373,8 @@ func TestPhoneEnglishUIHasNoChinese(t *testing.T) {
 			s.navigate(p, "")
 			c.frame("phone page "+string(p), tt)
 		}
-		s.phoneShowHub(false)
+		s.phoneShowHub()
 		c.frame("phone 更多", tt)
-		s.phoneShowHub(true)
-		c.frame("phone 设置", tt)
 		for _, key := range phoneSettingsTabs {
 			s.phoneHub = false
 			s.navigate(env.Settings, key)
@@ -453,9 +451,9 @@ func TestPhoneNoDesktopSwitches(t *testing.T) {
 			s.navigate(p, "")
 			check(fmt.Sprintf("%s (running %v)", p, running))
 		}
-		s.phoneShowHub(false)
+		s.phoneShowHub()
 		check(fmt.Sprintf("更多 (running %v)", running))
-		s.phoneShowHub(true)
+		s.navigate(env.Settings, "")
 		check(fmt.Sprintf("设置 (running %v)", running))
 	}
 }
@@ -559,12 +557,9 @@ func TestAndroidPhoneNoOverflowAndDayNight(t *testing.T) {
 			tt.Frame()
 			checkBounds(prefix+"/logs", false)
 
-			s.phoneShowHub(false)
+			s.phoneShowHub()
 			tt.Frame()
 			checkBounds(prefix+"/more", false)
-			s.phoneShowHub(true)
-			tt.Frame()
-			checkBounds(prefix+"/settings-hub", false)
 
 			for _, sec := range []string{"general", "proxy", "proxy:app-proxy", "dns", "sniffer", "override", "kernel", "advanced", "sync"} {
 				s.phoneHub = false
@@ -606,17 +601,11 @@ func TestIOSUnaffectedByAndroidChanges(t *testing.T) {
 		t.Fatalf("iOS Overview showed Android cards: %q", tt.Texts())
 	}
 
-	s.phoneShowHub(false)
+	s.phoneShowHub()
 	tt.Frame()
 	if tt.HasText(i18n.T("分应用代理")) || tt.HasText(i18n.T("电池")) {
 		t.Fatalf("iOS 更多 shows Android's rows: %q", tt.Texts())
 	}
-	s.phoneShowHub(true)
-	tt.Frame()
-	if tt.HasText(i18n.T("全部应用")) || tt.HasText(i18n.T("均衡")) {
-		t.Fatalf("iOS Settings hub showed Android summaries: %q", tt.Texts())
-	}
-
 	s.phoneHub = false
 	s.navigate(env.Settings, "general")
 	tt.Frame()
@@ -740,7 +729,7 @@ func TestPhoneBarCoversNothing(t *testing.T) {
 		arg  string
 	}
 	const detail = "detail" // of the first connection
-	places := []place{{phoneMorePage, ""}, {phoneSettingsPage, ""}, {env.Aggregate, "new"}, {env.Conns, detail}}
+	places := []place{{phoneMorePage, ""}, {env.Aggregate, "new"}, {env.Conns, detail}}
 	for _, p := range phonePages {
 		places = append(places, place{p, ""})
 	}
@@ -756,8 +745,8 @@ func TestPhoneBarCoversNothing(t *testing.T) {
 			_, s, tt := newPhoneTest(t)
 			open := func() {
 				switch {
-				case p.page == phoneMorePage || p.page == phoneSettingsPage:
-					s.phoneShowHub(p.page == phoneSettingsPage)
+				case p.page == phoneMorePage:
+					s.phoneShowHub()
 				case p.arg == detail:
 					s.navigate(p.page, "")
 					tt.Frame()
@@ -868,7 +857,7 @@ func TestPhoneTitle(t *testing.T) {
 		}
 		for _, p := range []env.Page{env.Overview, env.Proxies, env.Subs, env.Conns, phoneMorePage} {
 			if p == phoneMorePage {
-				s.phoneShowHub(false)
+				s.phoneShowHub()
 			} else {
 				s.navigate(p, "")
 			}
@@ -914,7 +903,7 @@ func TestPhoneCapsule(t *testing.T) {
 		}
 		// Nothing but the page's ground at the end of the bar: 更多 has no
 		// actions, and an iPhone's 概览 draws none.
-		empty := []func(){func() { s.phoneShowHub(false) }}
+		empty := []func(){func() { s.phoneShowHub() }}
 		if !env.Material() {
 			empty = append(empty, func() { s.navigate(env.Overview, "") })
 		}

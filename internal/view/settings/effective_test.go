@@ -23,7 +23,7 @@ func TestFollowModeShowsSubscriptionSections(t *testing.T) {
 		t.Fatal(err)
 	}
 	sub := f.EffectiveDNS().Settings
-	if !tt.HasText("正在使用订阅「我的机场」中的 DNS 设置") {
+	if !tt.HasText("以下内容只读，来自订阅「我的机场」。") {
 		t.Fatalf("banner missing: %q", tt.Texts())
 	}
 	// The subscription's upstream servers are shown; Lanflow's stored ones are not.
@@ -56,7 +56,7 @@ func TestFollowModeShowsSubscriptionSections(t *testing.T) {
 	if err := tt.Click("嗅探"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("正在使用订阅「我的机场」中的嗅探设置") || value("跳过嗅探的域名") != "Mijia Cloud" || value("TLS 端口") != "443" {
+	if !tt.HasText("以下内容只读，来自订阅「我的机场」。") || value("跳过嗅探的域名") != "Mijia Cloud" || value("TLS 端口") != "443" {
 		t.Fatalf("sniffer follow mode: %q", tt.Texts())
 	}
 	if p.snfDirty() {

@@ -12,26 +12,16 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
-	"lanflow/internal/view/settings"
 )
 
-// What 更多 shows that is no env.Page: its own list, and the list of 设置's
-// sections. Their names are the keys of their scroll states and containers.
-const (
-	phoneMorePage     env.Page = "phone-more"
-	phoneSettingsPage env.Page = "phone-settings"
-)
-
-// phoneSettingsTabs are the settings sections 设置 lists: TUN (the VPN is
-// the phone's TUN) and Agent (no local API on a phone) are left out.
-var phoneSettingsTabs = []string{"general", "proxy", "dns", "sniffer", "override", "kernel", "advanced", "sync"}
+// phoneMorePage is 更多's list, which is no env.Page: the name is the key of
+// its scroll state and its container.
+const phoneMorePage env.Page = "phone-more"
 
 // phoneMore is 更多. The shell keeps it among its pages (Shell.more).
 type phoneMore struct {
 	s     *Shell
 	query string
-	// settings: the list of 设置's sections shows, pushed over 更多's.
-	settings bool
 	// direct: the page shown lies deeper in 设置, and a row opened it at once.
 	// Back leads here, past the levels between.
 	direct bool
@@ -48,7 +38,6 @@ func (s *Shell) more() *phoneMore {
 	defer s.pagesMu.Unlock()
 	s.pages[phoneMorePage] = m
 	s.topics[phoneMorePage] = map[app.Topic]bool{app.TopicLogs: true, app.TopicSubs: true, app.TopicNet: true, app.TopicCapture: true}
-	s.topics[phoneSettingsPage] = map[app.Topic]bool{}
 	return m
 }
 
@@ -73,8 +62,6 @@ func (m *phoneMore) groups() [][]moreRow {
 			m.direct = true
 		}
 	}
-	set := page(env.Settings)
-	set.open = func() { s.phoneShowHub(true) }
 	activity := []moreRow{page(env.Capture), page(env.Logs), page(env.Rules)}
 	if !s.captureShown() {
 		activity = activity[1:]
@@ -95,7 +82,7 @@ func (m *phoneMore) groups() [][]moreRow {
 			battery,
 		})
 	}
-	return append(groups, []moreRow{set})
+	return append(groups, []moreRow{page(env.Settings)})
 }
 
 // alert is what needs the user on page p, from what the service already
@@ -140,8 +127,9 @@ func (m *phoneMore) alert(p env.Page) string {
 
 // View draws 更多's list, or what of it the search leaves.
 func (m *phoneMore) View(c *ui.Context) {
+	z := env.Sizes(c)
 	query := strings.ToLower(strings.TrimSpace(m.query))
-	m.list(c, phoneMorePage, func() {
+	body := func() {
 		env.SearchBox(c.Key("search"), &m.query, i18n.T("搜索页面")).FillWidth()
 		found := false
 		for i, rows := range m.groups() {
@@ -159,29 +147,8 @@ func (m *phoneMore) View(c *ui.Context) {
 		if !found {
 			env.Text(c, env.TextBody, i18n.T("没有匹配的页面")).TextColor(env.Tokens(c).Muted).TextAlign(ui.Center).Padding(24, 0)
 		}
-	})
-}
-
-// sections draws the list of 设置's sections.
-func (m *phoneMore) sections(c *ui.Context) {
-	rows := make([]moreRow, len(phoneSettingsTabs))
-	for i, key := range phoneSettingsTabs {
-		rows[i] = moreRow{key: key, icon: settingsIcons[key], title: settings.TabTitleOf(key),
-			open: func() { m.s.navigate(env.Settings, key) }}
 	}
-	m.list(c, phoneSettingsPage, func() { m.card(c, rows) })
-}
-
-// settingsIcons are the icons of 设置's sections.
-var settingsIcons = map[string]string{
-	"general": "settings", "proxy": "proxies", "dns": "net", "sniffer": "search",
-	"override": "doc", "kernel": "power", "advanced": "bolt", "sync": "refresh",
-}
-
-// list is the scrolling column both lists are in.
-func (m *phoneMore) list(c *ui.Context, key env.Page, body func()) {
-	z := env.Sizes(c)
-	m.s.env.Scroll(c, key).Fill().Children(func() {
+	m.s.env.Scroll(c, phoneMorePage).Fill().Children(func() {
 		ui.Column(c).FillWidth().Gap(z.CardGap).Padding(11, z.PagePad, 12, z.PagePad).Children(body)
 	})
 }

@@ -6,10 +6,8 @@ func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{
 			// 抓包 switch (settings 常规, the page while it is off)
-			"功能":           "Features",
 			"抓包（HTTPS 解密）": "Capture (HTTPS decryption)",
-			"显示「抓包」页，可按域名或程序解密 HTTPS 请求；关闭时同时停止解密": "Shows the Capture page, which decrypts HTTPS requests by domain or program; turning it off also stops decryption",
-			"抓包未启用": "Capture is off",
+			"抓包未启用":        "Capture is off",
 			"开启后可按域名或程序解密 HTTPS 请求，查看请求与响应的完整内容。": "Turn it on to decrypt HTTPS requests by domain or program and see the full requests and responses.",
 			"启用抓包":  "Turn on Capture",
 			"已启用抓包": "Capture turned on",
@@ -203,6 +201,8 @@ func init() {
 			"正文搜索失败：%s":     "Body search failed: %s",
 			"正文搜索“%s”：命中 %d 条记录（同时保留地址匹配项）。": "Body search “%s”: %d matches (address matches are also kept).",
 			"清除正文搜索": "Clear Body Search",
+			"正在关闭…":  "Turning off…",
+			"正在开启…":  "Turning on…",
 		}
 	})
 }

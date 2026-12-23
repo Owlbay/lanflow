@@ -14,14 +14,57 @@ import (
 	"lanflow/internal/view/settings"
 )
 
-// TestPhoneSettingsSections opens the settings' sections from 更多 › 设置: the
-// top bar names each, and what a phone has not is left out.
+// phoneSettingsTabs are the settings sections of a phone: TUN (the VPN is
+// the phone's TUN) and Agent (no local API on a phone) are left out.
+var phoneSettingsTabs = []string{"general", "proxy", "dns", "sniffer", "override", "kernel", "advanced", "sync"}
+
+// sectionChips are the sections in the strip under 设置's title, by name.
+func sectionChips(tt *ui.Tester) map[string]ui.AccessInfo {
+	chips := map[string]ui.AccessInfo{}
+	strip, _ := tt.AccessByRole(ui.RoleTabList, i18n.T("设置分栏"))
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleTab && strip.Bounds.H > 0 && a.Bounds.Y >= strip.Bounds.Y && a.Bounds.Y < strip.Bounds.Y+strip.Bounds.H {
+			chips[a.Name] = a
+		}
+	}
+	return chips
+}
+
+// phonePickSection taps a section's chip, which it scrolls into sight.
+func phonePickSection(t *testing.T, tt *ui.Tester, key string) {
+	t.Helper()
+	settlePhone(tt)
+	name := settings.TabTitleOf(key)
+	for range 8 {
+		chip, ok := sectionChips(tt)[name]
+		if !ok {
+			t.Fatalf("no section %q: %q", name, tt.Texts())
+		}
+		mid := chip.Bounds.X + chip.Bounds.W/2
+		if mid > 20 && mid < 370 {
+			tapAt(tt, chip.Bounds)
+			settlePhone(tt)
+			return
+		}
+		dx := float32(150)
+		if mid <= 20 {
+			dx = -dx
+		}
+		tt.Scroll(195, chip.Bounds.Y+chip.Bounds.H/2, dx, 0)
+		settlePhone(tt)
+	}
+	t.Fatalf("section %q does not scroll into sight", name)
+}
+
+// TestPhoneSettingsSections: 更多 › 设置 opens the section shown last, under a
+// strip of all of them; what a phone has not is left out.
 func TestPhoneSettingsSections(t *testing.T) {
 	_, s, tt := newPhoneTest(t)
 	tapTab(t, tt, i18n.T("更多"))
 	phoneClick(t, tt, i18n.T("设置"))
-	if tt.HasText("TUN") || tt.HasText("Agent") {
-		t.Fatalf("设置 lists TUN or Agent: %q", tt.Texts())
+	settlePhone(tt)
+	if chips := sectionChips(tt); len(chips) != len(phoneSettingsTabs) {
+		t.Fatalf("设置 has the sections %v", chips)
 	}
 	hidden := map[string][]string{
 		"general": {"开机时启动", "启动后自动开启系统代理", "启动时不显示窗口", "关闭窗口时", "全局快捷键", "配置文件夹", "应用更新"},
@@ -42,15 +85,17 @@ func TestPhoneSettingsSections(t *testing.T) {
 		}
 	}
 	for _, key := range phoneSettingsTabs {
-		s.phoneShowHub(true)
-		tt.Frame()
-		title := settingsTitle(key)
-		phoneClick(t, tt, title)
-		if s.Page() != env.Settings || s.phoneTitle() != title {
-			t.Fatalf("%s: page %s title %q", key, s.Page(), s.phoneTitle())
+		phonePickSection(t, tt, key)
+		page := s.getPage(env.Settings).(*settings.Page)
+		if s.Page() != env.Settings || page.Tab() != key || s.phoneTitle() != i18n.T("设置") {
+			t.Fatalf("%s: page %s, section %s, title %q", key, s.Page(), page.Tab(), s.phoneTitle())
 		}
-		if tt.HasText(i18n.T("设置分栏")) {
-			t.Fatalf("%s: the desktop's tabs show", key)
+		// The chip is in sight, and still chosen on the way back from 更多.
+		tapTab(t, tt, i18n.T("更多"))
+		phoneClick(t, tt, i18n.T("设置"))
+		settlePhone(tt)
+		if chip := sectionChips(tt)[settings.TabTitleOf(key)]; !chip.Selected || chip.Bounds.X < 0 || chip.Bounds.X+chip.Bounds.W > 390 {
+			t.Fatalf("%s opened again: its chip is %+v", key, chip)
 		}
 		shown := map[string]string{"general": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "kernel": "日志级别", "advanced": "IPv6", "sync": "同步位置"}
 		if want, ok := shown[key]; ok && !tt.HasText(i18n.T(want)) {
@@ -71,8 +116,97 @@ func TestPhoneSettingsSections(t *testing.T) {
 	}
 }
 
-// settingsTitle is the name of a settings section, as 设置 lists it.
-func settingsTitle(key string) string { return settings.TabTitleOf(key) }
+// TestHapticsOffFromStart: 触感反馈 turned off in 设置 stays off in the next
+// start, before 设置 is opened; on, it plays.
+func TestHapticsOffFromStart(t *testing.T) {
+	ticks := 0
+	t.Cleanup(env.CatchHaptics(func(env.HapticKind) { ticks++ }))
+	t.Cleanup(func() { env.SetHaptics(true) })
+	api, s, tt := newPhoneTest(t)
+	flip := func() {
+		t.Helper()
+		s.navigate(env.Settings, "general")
+		settlePhone(tt)
+		sw, ok := tt.AccessByRole(ui.RoleSwitch, i18n.T("触感反馈"))
+		if !ok {
+			t.Fatalf("no 触感反馈: %q", tt.Texts())
+		}
+		tapAt(tt, sw.Bounds)
+		settlePhone(tt)
+	}
+	for _, off := range []bool{true, false} {
+		flip()
+		env.SetHaptics(off) // the new process knows nothing of it
+		next := New(api, Options{Mobile: true, Sync: true})
+		t.Cleanup(next.Close)
+		ticks = 0
+		env.Haptic(env.HapticSelect)
+		if next.pageIfCreated(env.Settings) != nil || (ticks == 0) != off {
+			t.Fatalf("turned off %v, started again: %d ticks", off, ticks)
+		}
+	}
+}
+
+// TestPhoneSettingsSearchLeft: 设置 left while searching opens next on the
+// section shown last, not on what was searched for; turned to a tablet's
+// layout, it keeps the search.
+func TestPhoneSettingsSearchLeft(t *testing.T) {
+	_, s, tt := newPhoneTest(t)
+	s.navigate(env.Settings, "dns")
+	settlePhone(tt)
+	search := func() {
+		t.Helper()
+		b, ok := tt.AccessByRole(ui.RoleButton, i18n.T("搜索设置"))
+		if !ok {
+			t.Fatalf("no search button: %q", tt.Texts())
+		}
+		tapAt(tt, b.Bounds)
+		settlePhone(tt)
+		tt.Type("ipv6")
+		settlePhone(tt)
+		if len(sectionChips(tt)) != 0 || !tt.HasText("IPv6") {
+			t.Fatalf("not searching: %q", tt.Texts())
+		}
+	}
+	search()
+	tt.Key(0, ui.KeyBack)
+	settlePhone(tt)
+	if s.phoneTitle() != i18n.T("更多") {
+		t.Fatalf("back leads to %q", s.phoneTitle())
+	}
+	phoneClick(t, tt, i18n.T("设置"))
+	settlePhone(tt)
+	if chip := sectionChips(tt)["DNS"]; !chip.Selected {
+		t.Fatalf("opened again, it does not show DNS: %q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleTextField, i18n.T("搜索设置")); ok {
+		t.Fatal("opened again, the search is still there")
+	}
+
+	search()
+	resize(tt, 1180, 820)
+	if f, ok := tt.AccessByRole(ui.RoleTextField, i18n.T("搜索设置")); !ok || f.Value != "ipv6" {
+		t.Fatalf("a tablet's layout searches for %q", f.Value)
+	}
+}
+
+// TestPhoneDelayURLWhole: 测速地址 shows the whole address, under its label.
+func TestPhoneDelayURLWhole(t *testing.T) {
+	api, s, tt := newPhoneTest(t)
+	s.navigate(env.Settings, "proxy")
+	for _, w := range []int{360, 390} {
+		resize(tt, w, 844)
+		row, ok := tt.Find(i18n.T("测速地址"))
+		url, ok2 := tt.Find(api.Settings().DelayURL)
+		if !ok || !ok2 || url.X != row.X+20 || url.W <= 150 { // from the row's start, more than a value takes
+			t.Fatalf("%d wide: 测速地址 at %+v (%v), its address at %+v (%v)", w, row, ok, url, ok2)
+		}
+	}
+	phoneClick(t, tt, i18n.T("测速地址"))
+	if s.phoneTitle() != i18n.T("测速地址") {
+		t.Fatalf("测速地址 pushed %q", s.phoneTitle())
+	}
+}
 
 // TestPhoneSettingsForms: on a phone DNS, 嗅探, 覆写 and 高级 are list
 // rows — no text field, pop-up menu or segmented control on a section —
@@ -115,7 +249,7 @@ func TestPhoneSettingsForms(t *testing.T) {
 		}
 		tt.Frame()
 	}
-	applyBar := i18n.T("有未应用的更改。应用时会重新生成配置、校验，并让内核重新加载。")
+	applyBar := i18n.T("有未应用的更改，应用时内核会重新加载。")
 	typeInto := func(label, text string) {
 		t.Helper()
 		in, ok := tt.AccessByRole(ui.RoleTextField, i18n.T(label))
@@ -137,7 +271,7 @@ func TestPhoneSettingsForms(t *testing.T) {
 	phoneClick(t, tt, i18n.T("DNS 设置来源"))
 	pushed("DNS 设置来源")
 	phoneClick(t, tt, i18n.T("由澜流接管"))
-	if s.phoneTitle() != settingsTitle("dns") || !tt.HasText(applyBar) {
+	if s.phoneTitle() != i18n.T("设置") || !tt.HasText(applyBar) {
 		t.Fatalf("choosing 由澜流接管: title %q, no 应用 bar: %q", s.phoneTitle(), tt.Texts())
 	}
 	noForms("dns (taken over)")
@@ -159,7 +293,7 @@ func TestPhoneSettingsForms(t *testing.T) {
 	}
 	phoneClick(t, tt, "+.example.com")
 	phoneClick(t, tt, i18n.T("删除此项"))
-	if s.phoneTitle() != settingsTitle("dns") || tt.HasText("+.example.com") {
+	if s.phoneTitle() != i18n.T("设置") || tt.HasText("+.example.com") {
 		t.Fatalf("删除此项 left %q: %q", s.phoneTitle(), tt.Texts())
 	}
 
@@ -211,8 +345,7 @@ func TestPhoneSettingsForms(t *testing.T) {
 }
 
 // TestPhoneSettingsGeneralKernel: 常规 and 内核 on a phone are list rows —
-// no text field, pop-up menu or segmented control on the lists, a row per
-// action — and a row pushes its editor (saved on 完成, kept open on a bad
+// no text field on the lists, and no menu but 语言's — and a row pushes its editor (saved on 完成, kept open on a bad
 // value) or its choices.
 func TestPhoneSettingsGeneralKernel(t *testing.T) {
 	api, s, tt := newPhoneTest(t)
@@ -226,7 +359,7 @@ func TestPhoneSettingsGeneralKernel(t *testing.T) {
 		key  string
 		want []string
 	}{
-		{"general", []string{"外观", "导出设置…", "导入设置…", "导出诊断信息…", "清理缓存", "上报地址", "访问令牌"}},
+		{"general", []string{"外观", "语言", "触感反馈", "设置文件", "诊断信息", "缓存", "上报地址", "访问令牌"}},
 		{"sync", []string{"同步位置", "服务器地址", "保留份数", "立即备份", "测试连接", "服务器上的备份"}},
 		{"kernel", []string{"内核版本", "日志级别", "GeoIP 数据库", "GEOIP 规则使用", "自动更新", "更新地理数据库", "GitHub 镜像", "镜像测速"}},
 	} {
@@ -237,11 +370,11 @@ func TestPhoneSettingsGeneralKernel(t *testing.T) {
 				seen[txt] = true
 			}
 			for _, a := range tt.AccessAll() {
-				if a.Role == ui.RoleTabList && a.Name == i18n.T("页面") {
-					continue // the shell's bottom bar
+				if a.Name == i18n.T("语言") {
+					continue
 				}
 				switch a.Role {
-				case ui.RoleTextField, ui.RoleComboBox, ui.RolePopUpButton, ui.RoleTabList:
+				case ui.RoleTextField, ui.RoleComboBox, ui.RolePopUpButton:
 					t.Errorf("%s: a desktop control on a phone: %v %q", sec.key, a.Role, a.Name)
 				}
 			}
@@ -278,7 +411,7 @@ func TestPhoneSettingsGeneralKernel(t *testing.T) {
 	if got := api.Settings().WebDAV.User; got != "alice" {
 		t.Fatalf("用户名 saved %q", got)
 	}
-	if got := s.phoneTitle(); got != i18n.T("同步") {
+	if got := s.phoneTitle(); got != i18n.T("设置") {
 		t.Fatalf("完成 left %q open", got)
 	}
 
@@ -430,7 +563,7 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	// Top bar title on Material pushed pages sits beside the back button (no 88pt iOS gap).
-	if hdr, ok := tt.Find(i18n.T("高级")); !ok || hdr.X > 80 || hdr.Y >= 105 {
+	if hdr, ok := tt.Find(i18n.T("设置")); !ok || hdr.X > 80 || hdr.Y >= 105 {
 		t.Fatalf("expected Material pushed title near back button (X <= 80, Y < 105), got ok=%v bounds=%+v", ok, hdr)
 	}
 	s.navigate(env.Settings, "general")
@@ -445,11 +578,11 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 	tt.Frame()
 	for range 15 {
 		for _, a := range tt.AccessAll() {
-			if a.Role == ui.RoleTabList && a.Name == i18n.T("页面") {
+			if a.Name == i18n.T("语言") {
 				continue
 			}
 			switch a.Role {
-			case ui.RoleTextField, ui.RoleComboBox, ui.RolePopUpButton, ui.RoleTabList:
+			case ui.RoleTextField, ui.RoleComboBox, ui.RolePopUpButton:
 				t.Errorf("Material general: desktop control %v %q on phone", a.Role, a.Name)
 			}
 		}
@@ -460,26 +593,7 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 
 	s.navigate(env.Settings, "general")
 	tt.Frame()
-	// Verify MaterialSwitchRow is full-row tappable (scroll back into view, then tap on left label area).
-	var swNotify ui.AccessInfo
-	var swOK bool
-	for range 16 {
-		swNotify, swOK = tt.AccessByRole(ui.RoleSwitch, i18n.T("通知栏实时速度"))
-		if swOK && swNotify.Bounds.W > 0 && swNotify.Bounds.H > 0 && swNotify.Bounds.Y >= 110 {
-			break
-		}
-		tt.Scroll(195, 400, 0, -250)
-		tt.Advance(time.Second)
-		tt.Frame()
-	}
-	if !swOK || swNotify.Bounds.W < 250 {
-		t.Fatalf("expected full-width MaterialSwitchRow for 通知栏实时速度, got ok=%v bounds=%+v", swOK, swNotify.Bounds)
-	}
-	tt.FingerDown(swNotify.Bounds.X+24, swNotify.Bounds.Y+swNotify.Bounds.H/2)
-	tt.FingerUp(swNotify.Bounds.X+24, swNotify.Bounds.Y+swNotify.Bounds.H/2)
-	tt.Frame()
-	time.Sleep(30 * time.Millisecond)
-	tt.Frame()
+	clickSwitch(i18n.T("通知栏实时速度"))
 	s.navigate(env.Settings, "general")
 	tt.Frame()
 	clickSwitch(i18n.T("保持后台唤醒锁"))
@@ -515,10 +629,8 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 			s.navigate(p, "")
 			c.frame("material "+string(p), tt)
 		}
-		s.phoneShowHub(false)
+		s.phoneShowHub()
 		c.frame("material 更多", tt)
-		s.phoneShowHub(true)
-		c.frame("material settings hub", tt)
 		for _, key := range []string{"general", "proxy", "proxy:app-proxy"} {
 			s.phoneHub = false
 			s.navigate(env.Settings, key)

@@ -11,6 +11,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 )
 
 // Agent 接入 (docs/service-split.md §4–§5), the Agent tab of the settings:
@@ -19,21 +20,19 @@ import (
 
 func (p *Page) agentSection(c *ui.Context, s model.Settings) {
 	e := p.e
-	e.Kit.Section(c, i18n.T("Agent 接入"), i18n.T("Claude 等 agent 可以通过 lanflow mcp 或 lanflow ctl 查看和管理澜流；修改配置前会先请你授权，并记入审计日志"), func() {
-		e.Kit.Row(c, i18n.T("MCP 配置"), i18n.T("复制后粘贴到 Claude Desktop 的 claude_desktop_config.json 或项目的 .mcp.json；也可以复制 claude mcp add 命令在终端运行"), func() {
-			ui.Row(c).Gap(8).Children(func() {
-				if ui.Button(c.Key("mcp-copy-cmd"), i18n.T("复制命令")).Clicked() {
-					c.WriteClipboard(MCPCommand(executable()))
+	e.Kit.Section(c, i18n.T("Agent 接入"), i18n.T("接入后 agent 可以查看状态和设置；修改前会先请你授权，并记入审计日志"), func() {
+		e.Kit.Row(c, i18n.T("MCP 配置"), i18n.T("粘贴到 Claude Desktop 的 claude_desktop_config.json 或项目的 .mcp.json"), func() {
+			copied := func(text string) func() {
+				return func() {
+					c.WriteClipboard(text)
 					e.Toast(i18n.T("已复制"), false)
 				}
-				if ui.PrimaryButton(c.Key("mcp-copy-json"), i18n.T("复制 MCP 配置")).Clicked() {
-					c.WriteClipboard(MCPConfig(executable()))
-					e.Toast(i18n.T("已复制"), false)
-				}
-			})
+			}
+			env.Button(c.Key("mcp-copy-cmd"), env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("复制命令"), OnClick: copied(MCPCommand(executable()))})
+			env.Button(c.Key("mcp-copy-json"), env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("复制 MCP 配置"), OnClick: copied(MCPConfig(executable()))})
 		})
 		if len(s.AgentGrants) == 0 {
-			e.Kit.Row(c, i18n.T("已授权的 agent"), i18n.T("还没有 agent 请求过修改配置"), func() {})
+			e.Kit.Row(c, i18n.T("已授权的 agent"), "", func() { valueText(c, i18n.T("无")) })
 			return
 		}
 		for _, g := range s.AgentGrants {
@@ -42,9 +41,7 @@ func (p *Page) agentSection(c *ui.Context, s model.Settings) {
 				desc = i18n.Tf("已拒绝修改配置 · %s", g.At.Local().Format("2006-01-02 15:04"))
 			}
 			e.Kit.Row(c, g.Agent, desc, func() {
-				if ui.Button(c.Key("agent-revoke-"+g.Agent), i18n.T("撤销")).Clicked() {
-					p.revokeAgent(g.Agent)
-				}
+				env.Button(c.Key("agent-revoke-"+g.Agent), env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("撤销"), OnClick: func() { p.revokeAgent(g.Agent) }})
 			})
 		}
 	})
@@ -60,7 +57,7 @@ func (p *Page) revokeAgent(agent string) {
 		}
 	}
 	s.AgentGrants = kept
-	p.save(s, i18n.Tf("已撤销「%s」的授权", agent), nil)
+	p.save(s, "", nil)
 }
 
 // executable is the installed app's executable, which `lanflow mcp` runs

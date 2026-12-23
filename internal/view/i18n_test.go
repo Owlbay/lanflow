@@ -132,7 +132,7 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 	click(t, tt, i18n.T("关闭"))
 	s.navigate(env.Settings, "general")
 	tt.Frame()
-	click(t, tt, i18n.T("导出…"))
+	clickScrolled(t, tt, i18n.T("导出…"))
 	c.frame("export dialog", tt)
 	click(t, tt, i18n.T("取消"))
 	s.navigate(env.Settings, "tun")

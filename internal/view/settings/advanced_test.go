@@ -61,8 +61,8 @@ func TestAdvancedTabApplies(t *testing.T) {
 	f := fake.NewInstant()
 	e, r := testEnv(f)
 	p := New(e)
-	// Two columns (≥1100 pt) keep every control of the tab within reach.
-	tt := ui.NewTester(p.View, 1400, 900)
+	// Tall enough for every control of the tab to be within reach.
+	tt := ui.NewTester(p.View, 1000, 4000)
 	if err := tt.Click("高级"); err != nil {
 		t.Fatal(err)
 	}
@@ -105,9 +105,6 @@ func TestAdvancedTabApplies(t *testing.T) {
 	tt.Frame()
 	if p.advDirty() || tt.HasText("有未应用的更改") {
 		t.Fatal("apply bar should go after applying")
-	}
-	if r.toasts[len(r.toasts)-1] != "高级设置已应用" {
-		t.Fatalf("toasts: %q", r.toasts)
 	}
 
 	// 放弃 reverts, switching tabs with edits asks first.

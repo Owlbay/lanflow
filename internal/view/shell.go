@@ -263,6 +263,9 @@ func New(api app.API, opts Options) *Shell {
 	// The first frame knows the window's size; until then a mobile window is
 	// a phone's, the more frequent.
 	s.setForm(env.FormFor(opts.Mobile, 0, 0))
+	if opts.Mobile {
+		env.SetHaptics(!api.UIState().HapticsOff) // 设置 › 常规 › 触感反馈
+	}
 	if env.PhoneUI && opts.Mobile {
 		s.env.PhoneScroll = s.phoneScroll
 	}

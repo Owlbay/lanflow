@@ -10,16 +10,24 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 	"lanflow/internal/view/hotkey"
 )
 
 // chooseOption opens the select named label and picks option.
 func chooseOption(t *testing.T, tt *ui.Tester, label, option string) {
 	t.Helper()
-	clickRole(t, tt, ui.RolePopUpButton, label)
-	tt.Frame()
-	if err := tt.Click(option); err != nil {
-		t.Fatalf("option %q: %v (%q)", option, err, tt.Texts())
+	if _, ok := tt.AccessByRole(ui.RolePopUpButton, label); ok { // ui.Select
+		clickRole(t, tt, ui.RolePopUpButton, label)
+		tt.Frame()
+		if err := tt.Click(option); err != nil {
+			t.Fatalf("option %q: %v (%q)", option, err, tt.Texts())
+		}
+	} else { // env.Select
+		clickRole(t, tt, ui.RoleMenuButton, label)
+		if err := tt.ChooseMenuItem(option); err != nil {
+			t.Fatalf("option %q: %v (%q)", option, err, tt.Menu())
+		}
 	}
 	tt.Frame()
 }
@@ -66,7 +74,7 @@ func TestShortcutActionsListAndConflict(t *testing.T) {
 	if !tt.HasText("⇧⌘S 已用于「开关系统代理」，请换一个组合键。") || f.Settings().ShortcutOf(model.ShortcutTUN) != "" {
 		t.Fatalf("conflict not refused: %q %q", f.Settings().ShortcutOf(model.ShortcutTUN), tt.Texts())
 	}
-	// ⌥⌘T is free: registered, saved, toasted; the proxy keeps its keys.
+	// ⌥⌘T is free: registered, saved, shown; the proxy keeps its keys.
 	tt.Key(ui.Super|ui.Alt, ui.KeyT)
 	tt.Frame()
 	set := f.Settings()
@@ -76,7 +84,7 @@ func TestShortcutActionsListAndConflict(t *testing.T) {
 	if len(registered) != 1 || registered[0] != "tun=CmdOrCtrl+Alt+T" {
 		t.Fatalf("registered = %q", registered)
 	}
-	if len(r.toasts) == 0 || !strings.Contains(r.toasts[len(r.toasts)-1], "⌥⌘T") || !strings.Contains(r.toasts[len(r.toasts)-1], "开关 TUN 模式") {
+	if len(r.toasts) != 0 { // the row shows it
 		t.Fatalf("toasts = %q", r.toasts)
 	}
 	if tt.HasText("⇧⌘S 已用于") {
@@ -159,7 +167,7 @@ func TestWiFiRulesSection(t *testing.T) {
 	if len(set.SSIDRules) != 1 || set.SSIDRules[0].SSID != "Home-5G" || set.SSIDRules[0].SubscriptionID != "s2" {
 		t.Fatalf("rule = %+v", set.SSIDRules)
 	}
-	if len(r.toasts) == 0 || !strings.Contains(r.toasts[len(r.toasts)-1], "备用机场") {
+	if len(r.toasts) != 0 { // the list shows it
 		t.Fatalf("toasts = %q", r.toasts)
 	}
 	// The same network again is refused.
@@ -176,6 +184,8 @@ func TestWiFiRulesSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	e.FlushUndo()
+	e.WaitUndo(0)
 	if len(f.Settings().SSIDRules) != 0 {
 		t.Fatalf("rule not deleted: %+v", f.Settings().SSIDRules)
 	}
@@ -192,7 +202,7 @@ func TestWiFiSectionWithoutSSID(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if tt.HasText("使用当前 Wi-Fi") || !tt.HasText("当前 Wi-Fi 名称不可用：macOS 需要定位权限才能读取 Wi-Fi 名称（系统设置 › 隐私与安全性 › 定位服务）") {
+	if tt.HasText("使用当前 Wi-Fi") || !tt.HasText("读取当前 Wi-Fi 名称需要定位权限（系统设置 › 隐私与安全性 › 定位服务）") {
 		t.Fatalf("empty SSID: %q", tt.Texts())
 	}
 }
@@ -354,5 +364,52 @@ func TestBackupSection(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("2 份备份") {
 		t.Fatalf("deleted without confirmation: %q", tt.Texts())
+	}
+}
+
+// A deleted rule is gone from the list at once, and from the settings only
+// when 撤销 can no longer bring it back; a change to the others meanwhile
+// makes it final.
+func TestWiFiRuleDeleteUndo(t *testing.T) {
+	f := fake.NewInstant()
+	set := f.Settings()
+	set.SSIDRules = []model.SSIDRule{{SSID: "Cafe", SubscriptionID: "s1"}, {SSID: "Office", SubscriptionID: "s2"}}
+	if err := f.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := testEnv(f)
+	var notes []env.Note
+	e.Notify = func(n env.Note) { notes = append(notes, n) }
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 900)
+	if err := tt.Click("代理"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	del := func() {
+		t.Helper()
+		if err := tt.Click("删除"); err != nil { // the first rule's
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if tt.HasText("Cafe") || !tt.HasText("Office") || len(f.Settings().SSIDRules) != 2 {
+			t.Fatalf("deleted: %+v, %q", f.Settings().SSIDRules, tt.Texts())
+		}
+	}
+	del()
+	if len(notes) != 1 || notes[0].Title != "已删除「Cafe」" || notes[0].OnAction == nil {
+		t.Fatalf("notes = %+v", notes)
+	}
+	notes[0].OnAction()
+	tt.Frame()
+	if !tt.HasText("Cafe") || len(f.Settings().SSIDRules) != 2 {
+		t.Fatalf("撤销 left %+v, %q", f.Settings().SSIDRules, tt.Texts())
+	}
+
+	del()
+	p.setWiFiRule(f.Settings(), "Office", "s1")
+	e.WaitUndo(0)
+	if got := f.Settings().SSIDRules; len(got) != 1 || got[0] != (model.SSIDRule{SSID: "Office", SubscriptionID: "s1"}) {
+		t.Fatalf("another rule changed after a deletion: %+v", got)
 	}
 }

@@ -216,12 +216,11 @@ func (p *Page) applyAdvanced() {
 			return
 		}
 		p.advLoaded = a
-		e.Toast(i18n.T("高级设置已应用"), false)
 	})
 }
 
-// advancedTab draws the tab: two columns at ≥1100 pt, inbound / system
-// proxy / TUN on the left, core behaviour / DNS / sniffer on the right.
+// advancedTab draws the tab: inbound, the system proxy and TUN, then the
+// core's behaviour, DNS and the sniffer.
 func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st model.Status) {
 	e := p.e
 	f := &p.adv
@@ -229,95 +228,90 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 	// matching, outbound interface or DNS listener to set there. iOS keeps
 	// them, as before.
 	android := e.Mobile && env.Material()
-	ui.Column(c.Key(p.advSession)).Gap(24).Children(func() {
-		e.Kit.Banner(c, "info", i18n.T("这些选项对应 Mihomo 配置里的同名字段，留空即使用内核默认值；应用后会重新生成配置，大多数需要内核重新加载。"), nil)
-		env.Columns(c, 24, func() {
+	ui.Column(c.Key(p.advSession)).Gap(env.Sizes(c).CardGap).Children(func() {
+		e.Kit.Banner(c, "info", i18n.T("留空即使用内核默认值。"), nil)
+		if !android {
+			e.Kit.Section(c, i18n.T("端口与局域网"), "", func() {
+				p.advInput(c, i18n.T("HTTP 端口"), i18n.T("留空则只用代理端口"), "adv-http", &f.httpPort, 84, "")
+				p.advInput(c, i18n.T("SOCKS 端口"), "", "adv-socks", &f.socksPort, 84, "")
+				if !e.Mobile { // iOS and Android share no proxy with the network
+					p.textRow(c, t, i18n.T("允许的局域网地址"), i18n.T("只有这些网段可以使用代理，每行一个"), "adv-lan-allow", &f.lanAllowed, 2, false)
+					p.textRow(c, t, i18n.T("禁止的局域网地址"), i18n.T("每行一个网段"), "adv-lan-deny", &f.lanDisallowed, 2, false)
+				}
+				p.textRow(c, t, i18n.T("代理认证"), i18n.T("每行一个 用户名:密码"), "adv-auth", &f.auth, 2, false)
+				p.textRow(c, t, i18n.T("免认证的地址"), i18n.T("每行一个网段，例如 127.0.0.1/32"), "adv-skip-auth", &f.skipAuth, 2, false)
+				if !e.Mobile && s.AllowLAN && len(lines(f.auth)) == 0 { // iOS and Android share no proxy with the network
+					p.sectionBanner(c, "warn", i18n.T("已允许局域网连接但没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), nil)
+				}
+			})
+		}
+		if !e.Mobile { // no system proxy, PAC or TUN of its own on iOS and Android: the system VPN
+			p.advSystemProxy(c)
+			p.advTUN(c, t, s, st)
+		}
+		e.Kit.Section(c, i18n.T("内核行为"), "", func() {
+			p.boundSwitchRow(c, "adv-ipv6", "IPv6", "", &f.ipv6, false)
+			p.boundSwitchRow(c, "adv-unified", i18n.T("统一延迟"), i18n.T("测速结果扣除握手时间，不同协议的节点更可比"), &f.unifiedDelay, false)
+			p.boundSwitchRow(c, "adv-tcpc", i18n.T("TCP 并发"), i18n.T("同时连接多个地址，用最快的"), &f.tcpConcurrent, false)
 			if !android {
-				e.Kit.Section(c, i18n.T("端口与局域网"), "", func() {
-					p.advInput(c, i18n.T("HTTP 端口"), i18n.T("额外的纯 HTTP 代理端口（port）；留空则只用代理端口"), "adv-http", &f.httpPort, 84, "")
-					p.advInput(c, i18n.T("SOCKS 端口"), i18n.T("额外的纯 SOCKS5 代理端口（socks-port）"), "adv-socks", &f.socksPort, 84, "")
-					if !e.Mobile { // iOS and Android share no proxy with the network
-						p.textRow(c, t, i18n.T("允许的局域网地址"), i18n.T("允许局域网连接时，只有这些网段可以使用代理，每行一个（lan-allowed-ips）"), "adv-lan-allow", &f.lanAllowed, 2, false)
-						p.textRow(c, t, i18n.T("禁止的局域网地址"), i18n.T("这些网段不能使用代理，每行一个（lan-disallowed-ips）"), "adv-lan-deny", &f.lanDisallowed, 2, false)
-					}
-					p.textRow(c, t, i18n.T("代理认证"), i18n.T("每行一个 用户名:密码；设置后 HTTP 和 SOCKS5 入口都要求登录（authentication）"), "adv-auth", &f.auth, 2, false)
-					p.textRow(c, t, i18n.T("免认证的地址"), i18n.T("来自这些网段的连接不需要认证，例如 127.0.0.1/32（skip-auth-prefixes）"), "adv-skip-auth", &f.skipAuth, 2, false)
-					if !e.Mobile && s.AllowLAN && len(lines(f.auth)) == 0 { // iOS and Android share no proxy with the network
-						p.sectionBanner(c, "warn", i18n.T("已允许局域网连接但没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), nil)
-					}
+				fpOpts := []string{i18n.T("默认"), i18n.T("关闭|开关"), i18n.T("严格"), i18n.T("总是")}
+				fpVals := []string{"", "off", "strict", "always"}
+				p.selectRow(c, i18n.T("进程匹配"), i18n.T("供进程规则和连接页使用；关闭可省资源"), mapName(f.findProcess, fpVals, fpOpts), fpOpts, func(v string) {
+					f.findProcess = mapValue(v, fpOpts, fpVals)
 				})
 			}
-			if !e.Mobile { // no system proxy, PAC or TUN of its own on iOS and Android: the system VPN
-				p.advSystemProxy(c, t, s, st)
-				p.advTUN(c, t, s)
+			p.advInput(c, i18n.T("TCP 保活间隔"), i18n.T("秒"), "adv-ka-int", &f.keepAliveInterval, 84, "")
+			p.advInput(c, i18n.T("TCP 保活空闲"), i18n.T("秒；空闲多久后开始发送保活"), "adv-ka-idle", &f.keepAliveIdle, 84, "")
+			p.boundSwitchRow(c, "adv-ka-off", i18n.T("禁用 TCP 保活"), i18n.T("部分网络下可减少无效流量"), &f.disableKeepAlive, false)
+			if !android {
+				ifaceDesc := i18n.T("例如 en0；留空自动选择")
+				switch {
+				case e.Mobile: // no interface name a phone's user would know
+					ifaceDesc = i18n.T("留空自动选择")
+				case e.Linux:
+					ifaceDesc = i18n.T("例如 eth0 或 wlan0；留空自动选择")
+				case !e.Mac:
+					ifaceDesc = i18n.T("例如 WLAN；留空自动选择")
+				}
+				p.advInput(c, i18n.T("出站网卡"), ifaceDesc, "adv-iface", &f.ifaceName, 160, "")
 			}
-		}, func() {
-			e.Kit.Section(c, i18n.T("内核行为"), "", func() {
-				p.boundSwitchRow(c, "adv-ipv6", "IPv6", i18n.T("解析 AAAA 记录并允许经 IPv6 连接（ipv6）"), &f.ipv6, false)
-				p.boundSwitchRow(c, "adv-unified", i18n.T("统一延迟"), i18n.T("测速结果扣除握手时间，不同协议的节点更可比（unified-delay）"), &f.unifiedDelay, false)
-				p.boundSwitchRow(c, "adv-tcpc", i18n.T("TCP 并发"), i18n.T("域名有多个 IP 时同时尝试，用最快的一个（tcp-concurrent）"), &f.tcpConcurrent, false)
-				if !android {
-					fpOpts := []string{i18n.T("默认"), i18n.T("关闭|开关"), i18n.T("严格"), i18n.T("总是")}
-					fpVals := []string{"", "off", "strict", "always"}
-					p.selectRow(c, i18n.T("进程匹配"), i18n.T("查找连接所属的进程，供 PROCESS 规则和连接页使用；关闭可省资源（find-process-mode）"), mapName(f.findProcess, fpVals, fpOpts), fpOpts, func(v string) {
-						f.findProcess = mapValue(v, fpOpts, fpVals)
-					})
+			glOpts := []string{i18n.T("默认"), i18n.T("省内存"), i18n.T("标准")}
+			glVals := []string{"", "memconservative", "standard"}
+			p.selectRow(c, i18n.T("地理数据加载"), i18n.T("省内存模式启动更快、占用更少"), mapName(f.geodataLoader, glVals, glOpts), glOpts, func(v string) {
+				f.geodataLoader = mapValue(v, glOpts, glVals)
+			})
+			p.boundSwitchRow(c, "adv-etag", i18n.T("禁用 ETag"), i18n.T("下载规则集和地理数据库时不带 ETag 校验"), &f.disableETag, false)
+			p.boundSwitchRow(c, "adv-store-fakeip", i18n.T("保存 Fake-IP 映射"), i18n.T("重启后 Fake-IP 与域名的对应关系不变"), &f.storeFakeIP, false)
+			p.advInput(c, i18n.T("下载 User-Agent"), i18n.T("用于下载规则集和地理数据库"), "adv-ua", &f.globalUA, 200, "clash.meta")
+		})
+		e.Kit.Section(c, i18n.T("DNS 高级"), i18n.T("跟随订阅时也生效"), func() {
+			if !android {
+				p.advInput(c, i18n.T("本机 DNS 监听"), i18n.T("在本机提供 DNS 服务，例如 127.0.0.1:1053"), "adv-dns-listen", &f.dnsListen, 160, "")
+			}
+			p.boundSwitchRow(c, "adv-dns-h3", i18n.T("优先 HTTP/3"), i18n.T("DoH 服务器支持时用 HTTP/3 查询"), &f.dnsPreferH3, false)
+			caOpts := []string{i18n.T("默认"), "LRU", "ARC"}
+			caVals := []string{"", "lru", "arc"}
+			p.selectRow(c, i18n.T("缓存算法"), i18n.T("ARC 命中率更高，占用稍多"), mapName(f.dnsCache, caVals, caOpts), caOpts, func(v string) {
+				f.dnsCache = mapValue(v, caOpts, caVals)
+			})
+			p.textRow(c, t, i18n.T("引导服务器"), i18n.T("用来解析其他 DNS 服务器的域名；每行一个，地址里只能用 IP，不能用域名"), "adv-dns-default", &f.dnsDefaultNS, 2, false)
+			p.textRow(c, t, i18n.T("备用服务器"), i18n.T("与上游同时查询，命中下面的过滤条件时采用；每行一个"), "adv-dns-fallback", &f.dnsFallback, 2, false)
+			if env.PhoneUI && e.Phone { // the switch, and the country's row pushing its editor
+				p.phoneSwitchRow(c, "adv-ff-geoip", i18n.T("备用服务器 · 按 GeoIP 过滤"), i18n.T("上游返回的 IP 不属于所填国家时改用备用结果"), &f.ffGeoIP, false)
+				if f.ffGeoIP {
+					p.advInput(c, i18n.T("GeoIP 国家代码"), i18n.T("两个字母的国家代码，例如 CN"), "adv-ff-code", &f.ffCode, 160, "CN")
 				}
-				p.advInput(c, i18n.T("TCP 保活间隔"), i18n.T("秒；留空用内核默认值（keep-alive-interval）"), "adv-ka-int", &f.keepAliveInterval, 84, "")
-				p.advInput(c, i18n.T("TCP 保活空闲"), i18n.T("秒；空闲多久后开始发送保活（keep-alive-idle）"), "adv-ka-idle", &f.keepAliveIdle, 84, "")
-				p.boundSwitchRow(c, "adv-ka-off", i18n.T("禁用 TCP 保活"), i18n.T("部分网络下可减少无效流量（disable-keep-alive）"), &f.disableKeepAlive, false)
-				if !android {
-					ifaceDesc := i18n.T("内核的出站流量绑定到这个网卡，例如 en0；留空自动选择（interface-name）")
-					switch {
-					case e.Mobile: // no interface name a phone's user would know
-						ifaceDesc = i18n.T("内核的出站流量绑定到这个网卡；留空自动选择（interface-name）")
-					case e.Linux:
-						ifaceDesc = i18n.T("内核的出站流量绑定到这个网卡，例如 eth0 或 wlan0；留空自动选择（interface-name）")
-					case !e.Mac:
-						ifaceDesc = i18n.T("内核的出站流量绑定到这个网卡，例如 WLAN；留空自动选择（interface-name）")
-					}
-					p.advInput(c, i18n.T("出站网卡"), ifaceDesc, "adv-iface", &f.ifaceName, 160, "")
-				}
-				glOpts := []string{i18n.T("默认"), i18n.T("省内存"), i18n.T("标准")}
-				glVals := []string{"", "memconservative", "standard"}
-				p.selectRow(c, i18n.T("地理数据加载"), i18n.T("省内存模式启动更快、占用更少（geodata-loader）"), mapName(f.geodataLoader, glVals, glOpts), glOpts, func(v string) {
-					f.geodataLoader = mapValue(v, glOpts, glVals)
+			} else {
+				e.Kit.Row(c, i18n.T("备用服务器 · 按 GeoIP 过滤"), i18n.T("上游返回的 IP 不属于所填国家时改用备用结果"), func() {
+					rowInput(c, "adv-ff-code", &f.ffCode, 72, "").Font("monospace").Placeholder("CN").Label(i18n.T("GeoIP 国家代码")).Disabled(!f.ffGeoIP)
+					flip(c, "adv-ff-geoip", i18n.T("备用服务器 · 按 GeoIP 过滤"), &f.ffGeoIP, false)
 				})
-				p.boundSwitchRow(c, "adv-etag", i18n.T("禁用 ETag"), i18n.T("下载规则集和地理数据库时不带 ETag 校验（etag-support）"), &f.disableETag, false)
-				p.boundSwitchRow(c, "adv-store-fakeip", i18n.T("保存 Fake-IP 映射"), i18n.T("重启后 Fake-IP 与域名的对应关系不变（profile.store-fake-ip）"), &f.storeFakeIP, false)
-				p.advInput(c, i18n.T("下载 User-Agent"), i18n.T("内核下载规则集、地理数据库时使用的 UA（global-ua）"), "adv-ua", &f.globalUA, 200, "clash.meta")
-			})
-			e.Kit.Section(c, i18n.T("DNS 高级"), i18n.T("作用于当前生效的 DNS 设置，无论跟随订阅还是由澜流接管"), func() {
-				if !android {
-					p.advInput(c, i18n.T("本机 DNS 监听"), i18n.T("让内核在本机提供 DNS 服务，例如 127.0.0.1:1053（listen）"), "adv-dns-listen", &f.dnsListen, 160, "")
-				}
-				p.boundSwitchRow(c, "adv-dns-h3", i18n.T("优先 HTTP/3"), i18n.T("DoH 服务器支持时用 HTTP/3 查询（prefer-h3）"), &f.dnsPreferH3, false)
-				caOpts := []string{i18n.T("默认"), "LRU", "ARC"}
-				caVals := []string{"", "lru", "arc"}
-				p.selectRow(c, i18n.T("缓存算法"), i18n.T("ARC 命中率更高，占用稍多（cache-algorithm）"), mapName(f.dnsCache, caVals, caOpts), caOpts, func(v string) {
-					f.dnsCache = mapValue(v, caOpts, caVals)
-				})
-				p.textRow(c, t, i18n.T("引导服务器"), i18n.T("用来解析其他 DNS 服务器域名的纯 IP 服务器，每行一个（default-nameserver）"), "adv-dns-default", &f.dnsDefaultNS, 2, false)
-				p.textRow(c, t, i18n.T("备用服务器"), i18n.T("与上游并发查询，命中下面的过滤条件时采用备用结果，每行一个（fallback）"), "adv-dns-fallback", &f.dnsFallback, 2, false)
-				if env.PhoneUI && e.Phone { // the switch, and the country's row pushing its editor
-					p.phoneSwitchRow(c, "adv-ff-geoip", i18n.T("备用服务器 · 按 GeoIP 过滤"), i18n.T("上游返回的 IP 不属于下方国家时改用备用结果（fallback-filter.geoip）"), &f.ffGeoIP, false)
-					if f.ffGeoIP {
-						p.advInput(c, i18n.T("GeoIP 国家代码"), i18n.T("两个字母的国家代码，例如 CN"), "adv-ff-code", &f.ffCode, 160, "CN")
-					}
-				} else {
-					e.Kit.Row(c, i18n.T("备用服务器 · 按 GeoIP 过滤"), i18n.T("上游返回的 IP 不属于下方国家时改用备用结果（fallback-filter.geoip）"), func() {
-						ui.Row(c).Gap(10).Children(func() {
-							ui.TextInput(c.Key("adv-ff-code"), &f.ffCode).Width(60).Font("monospace").FontSize(12).Placeholder("CN").Label(i18n.T("GeoIP 国家代码")).Disabled(!f.ffGeoIP)
-							ui.Switch(c.Key("adv-ff-geoip"), &f.ffGeoIP).Label(i18n.T("备用服务器 · 按 GeoIP 过滤"))
-						})
-					})
-				}
-				p.textRow(c, t, i18n.T("备用服务器 · 直连网段"), i18n.T("上游结果落在这些网段时改用备用结果，每行一个（fallback-filter.ipcidr）"), "adv-ff-cidr", &f.ffCIDR, 2, false)
-				p.textRow(c, t, i18n.T("备用服务器 · 域名"), i18n.T("这些域名总是采用备用结果，每行一个（fallback-filter.domain）"), "adv-ff-domain", &f.ffDomain, 2, false)
-			})
-			e.Kit.Section(c, i18n.T("嗅探高级"), "", func() {
-				p.boundSwitchRow(c, "adv-snf-fdm", i18n.T("不强制 DNS 映射"), i18n.T("默认对 Fake-IP 或 DNS 映射到的连接总是嗅探；关闭后只按端口列表嗅探（force-dns-mapping）"), &f.snfNoForceMapping, false)
-			})
+			}
+			p.textRow(c, t, i18n.T("备用服务器 · 直连网段"), i18n.T("上游结果落在这些网段时改用备用结果，每行一个"), "adv-ff-cidr", &f.ffCIDR, 2, false)
+			p.textRow(c, t, i18n.T("备用服务器 · 域名"), i18n.T("这些域名总是采用备用结果，每行一个"), "adv-ff-domain", &f.ffDomain, 2, false)
+		})
+		e.Kit.Section(c, i18n.T("嗅探高级"), "", func() {
+			p.boundSwitchRow(c, "adv-snf-fdm", i18n.T("不强制 DNS 映射"), i18n.T("开启后只按端口列表嗅探，不再总是嗅探 Fake-IP 和 DNS 映射到的连接"), &f.snfNoForceMapping, false)
 		})
 	})
 }
@@ -335,7 +329,7 @@ func (p *Page) advInput(c *ui.Context, label, desc, key string, text *string, wi
 		return
 	}
 	p.e.Kit.Row(c, label, desc, func() {
-		in := ui.TextInput(c.Key(key), text).Width(width).Font("monospace").FontSize(12).Label(label)
+		in := rowInput(c, key, text, width, "").Font("monospace").Label(label)
 		if width <= 100 {
 			in.TextAlign(ui.End).FontFeatures("tnum")
 		}
@@ -346,39 +340,35 @@ func (p *Page) advInput(c *ui.Context, label, desc, key string, text *string, wi
 }
 
 // advSystemProxy is the 系统代理 section of 高级: PAC.
-func (p *Page) advSystemProxy(c *ui.Context, t *ui.Theme, s model.Settings, st model.Status) {
+func (p *Page) advSystemProxy(c *ui.Context) {
 	e, f := p.e, &p.adv
 	e.Kit.Section(c, i18n.T("系统代理"), "", func() {
-		e.Kit.Row(c, i18n.T("PAC 模式"), i18n.T("系统代理改为自动配置脚本：澜流在本机提供 PAC 文件，「不走代理的地址」由应用自行直连，其余经代理"), func() {
-			ui.Switch(c.Key("adv-pac"), &f.pacMode).Label(i18n.T("PAC 模式"))
-		})
-		e.Kit.Row(c, i18n.T("国内域名直连"), i18n.T("PAC 中把 .cn 和常见国内网站设为直连，不经过内核"), func() {
-			ui.Switch(c.Key("adv-pac-cn"), &f.pacDirectCN).Label(i18n.T("国内域名直连")).Disabled(!f.pacMode)
-		})
+		p.boundSwitchRow(c, "adv-pac", i18n.T("PAC 模式"), i18n.T("系统代理改用自动配置脚本"), &f.pacMode, false)
+		p.boundSwitchRow(c, "adv-pac-cn", i18n.T("国内域名直连"), i18n.T(".cn 和常见国内网站不经过内核"), &f.pacDirectCN, !f.pacMode)
 		p.advInput(c, i18n.T("PAC 端口"), i18n.Tf("PAC 文件的本机端口，留空为 %d", model.PACDefaultPort), "adv-pac-port", &f.pacPort, 84, "")
-		if st.SystemProxy && (f.pacMode != s.Advanced.PACMode) {
-			p.sectionBanner(c, "info", i18n.T("应用后系统代理会立即切换到新的方式。"), nil)
-		}
 	})
 }
 
 // advTUN is the TUN section of 高级.
-func (p *Page) advTUN(c *ui.Context, t *ui.Theme, s model.Settings) {
+func (p *Page) advTUN(c *ui.Context, t *ui.Theme, s model.Settings, st model.Status) {
 	e, f := p.e, &p.adv
-	e.Kit.Section(c, "TUN", i18n.T("仅在 TUN 模式下生效"), func() {
-		e.Kit.Row(c, i18n.T("严格路由"), i18n.T("阻止绕过 TUN 的流量，防止泄漏；个别局域网设备可能无法访问（strict-route）"), func() {
-			ui.Switch(c.Key("adv-tun-strict"), &f.tunStrict).Label(i18n.T("严格路由"))
-		})
-		p.advInput(c, "MTU", i18n.T("TUN 网卡的最大传输单元，576–65535；留空用内核默认值"), "adv-tun-mtu", &f.tunMTU, 84, "")
-		e.Kit.Row(c, i18n.T("端点无关 NAT"), i18n.T("UDP 使用对端无关的映射，改善游戏和 P2P 的 NAT 类型（endpoint-independent-nat）"), func() {
-			ui.Switch(c.Key("adv-tun-ein"), &f.tunEIN).Label(i18n.T("端点无关 NAT"))
-		})
-		p.textRow(c, t, i18n.T("只接管这些网段"), i18n.T("设置后只有这些网段进入 TUN，每行一个（route-address）"), "adv-tun-route", &f.tunRoute, 2, false)
-		p.textRow(c, t, i18n.T("不接管的网段"), i18n.T("这些网段绕过 TUN，每行一个；与 aTrust 兼容加入的网段合并（route-exclude-address）"), "adv-tun-exclude", &f.tunExclude, 2, false)
-		p.textRow(c, t, i18n.T("DNS 劫持"), i18n.T("截获到这些地址的 DNS 查询，每行一个；留空为 any:53 和 tcp://any:53（dns-hijack）"), "adv-tun-hijack", &f.tunHijack, 2, false)
+	note := ""
+	if !st.TUN {
+		note = i18n.T("仅在 TUN 模式下生效")
+	}
+	e.Kit.Section(c, "TUN", note, func() {
+		p.boundSwitchRow(c, "adv-tun-strict", i18n.T("严格路由"), i18n.T("阻止绕过 TUN 的流量；个别局域网设备可能无法访问"), &f.tunStrict, false)
+		p.advInput(c, "MTU", i18n.T("最大传输单元，576–65535"), "adv-tun-mtu", &f.tunMTU, 84, "")
+		p.boundSwitchRow(c, "adv-tun-ein", i18n.T("端点无关 NAT"), i18n.T("改善游戏和 P2P 的 NAT 类型"), &f.tunEIN, false)
+		p.textRow(c, t, i18n.T("只接管这些网段"), i18n.T("每行一个网段"), "adv-tun-route", &f.tunRoute, 2, false)
+		p.textRow(c, t, i18n.T("不接管的网段"), i18n.T("每行一个；与 aTrust 兼容加入的网段合并"), "adv-tun-exclude", &f.tunExclude, 2, false)
+		p.textRow(c, t, i18n.T("DNS 劫持"), i18n.T("截获发往这些地址的 DNS 查询，每行一个；留空为 any:53 和 tcp://any:53"), "adv-tun-hijack", &f.tunHijack, 2, false)
 		dmOpts := []string{i18n.T("自动"), i18n.T("不接管|DNS 模式"), "Native", "Hijack"}
 		dmVals := []string{"", "disabled", "native", "hijack"}
-		dmDesc := i18n.T("自动：Windows 同 hijack，macOS 同不接管；native 由内核把系统 DNS 指向 TUN；hijack 在此基础上，开启严格路由时还会拦截发往其他 DNS 的查询（仅 Windows）（dns-mode）")
+		dmDesc := i18n.T("自动即不接管。Native 把系统 DNS 指向 TUN")
+		if !e.Mac {
+			dmDesc = i18n.T("自动即 Hijack。Native 把系统 DNS 指向 TUN；Hijack 在开启严格路由时还会拦截发往其他 DNS 的查询")
+		}
 		p.selectRow(c, i18n.T("DNS 模式"), dmDesc, mapName(f.tunDNSMode, dmVals, dmOpts), dmOpts, func(v string) {
 			f.tunDNSMode = mapValue(v, dmOpts, dmVals)
 		})
@@ -397,10 +387,10 @@ func (p *Page) advTUN(c *ui.Context, t *ui.Theme, s model.Settings) {
 		if !e.Mac {
 			tunDevicePH = "Lanflow"
 		}
-		p.advInput(c, i18n.T("网卡名称"), i18n.T("TUN 网卡的名称；留空用澜流固定的名称（device）"), "adv-tun-device", &f.tunDevice, 160, tunDevicePH)
-		p.textRow(c, t, i18n.T("只在这些网卡上接管"), i18n.T("每行一个网卡名（include-interface）"), "adv-tun-include", &f.tunInclude, 2, false)
-		p.textRow(c, t, i18n.T("不在这些网卡上接管"), i18n.T("每行一个网卡名（exclude-interface）"), "adv-tun-exclif", &f.tunExclIf, 2, false)
-		p.textRow(c, t, i18n.T("不接管的进程"), i18n.T("每行一个进程名或完整路径（例如 WeChat.exe），这些应用的流量将直接连接，绕过代理（PROCESS-NAME / PROCESS-PATH）"), "adv-tun-exclproc", &f.tunExclProc, 2, false)
+		p.advInput(c, i18n.T("网卡名称"), "", "adv-tun-device", &f.tunDevice, 160, tunDevicePH)
+		p.textRow(c, t, i18n.T("只在这些网卡上接管"), i18n.T("每行一个网卡名"), "adv-tun-include", &f.tunInclude, 2, false)
+		p.textRow(c, t, i18n.T("不在这些网卡上接管"), i18n.T("每行一个网卡名"), "adv-tun-exclif", &f.tunExclIf, 2, false)
+		p.textRow(c, t, i18n.T("不接管的进程"), i18n.T("每行一个进程名或完整路径，例如 WeChat.exe；流量直接连接"), "adv-tun-exclproc", &f.tunExclProc, 2, false)
 		if len(lines(f.tunExclProc)) > 0 && f.findProcess == "off" {
 			p.sectionBanner(c, "warn", i18n.T("进程匹配当前已关闭，「不接管的进程」需要开启进程匹配才能生效。"), nil)
 		}

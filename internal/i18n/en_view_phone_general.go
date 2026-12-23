@@ -16,8 +16,6 @@ func init() {
 			"同步文件改回只写凭据引用，加密的链接和 WebDAV 密码从文件中移除，本机安全存储里的派生密钥也会删除。其他设备之后需要自己的凭据存储里有链接，否则要重新输入。": "The sync file goes back to credential references only: the encrypted links and WebDAV password are removed from it, and the derived key in this device's secure storage is deleted. Other devices then need the links in their own credential store, or must enter them again.",
 			"地址须以 http:// 或 https:// 开头": "The address must start with http:// or https://",
 			"基于 Mihomo（GPL-3.0）":         "Based on Mihomo (GPL-3.0)",
-			"导入设置…":                      "Import Settings…",
-			"导出设置…":                      "Export Settings…",
 			"已设置":                        "Set",
 			"把设置、覆写、自定义规则和订阅保存为 lanflow.yaml，放进会同步的文件夹，在多台设备间保持一致；订阅链接留在本机的安全存储中": "Saves settings, overrides, custom rules and subscriptions as lanflow.yaml in a synced folder to keep devices in step; subscription links stay in this device's secure storage",
 			"更改文件夹…":         "Change Folder…",

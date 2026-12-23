@@ -145,21 +145,21 @@ func TestPhoneMoreDirect(t *testing.T) {
 
 	phoneClick(t, tt, i18n.T("电池"))
 	settlePhone(tt)
-	shows(settingsTitle("general"))
+	shows(i18n.T("设置"))
 	// What the section pushes goes back to it first.
 	phoneClick(t, tt, i18n.T("电池策略"))
 	shows(i18n.T("电池策略"))
-	back(settingsTitle("general"), more, env.Title(env.Overview))
+	back(i18n.T("设置"), more, env.Title(env.Overview))
 
 	// The rows leave nothing behind for the way through 设置.
 	tapTab(t, tt, more)
 	phoneClick(t, tt, apps)
 	tapTab(t, tt, more)
 	phoneClick(t, tt, i18n.T("设置"))
-	phoneClick(t, tt, settingsTitle("proxy"))
+	phonePickSection(t, tt, "proxy")
 	phoneClick(t, tt, i18n.T("分应用代理规则"))
 	shows(apps)
-	back(settingsTitle("proxy"), i18n.T("设置"), more)
+	back(i18n.T("设置"), more)
 }
 
 // troubleAPI has something to see to on every page that can.

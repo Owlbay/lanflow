@@ -58,7 +58,7 @@ func TestSecretStoreWording(t *testing.T) {
 		tt := ui.NewTester(func(c *ui.Context) {
 			s := e.API.Settings()
 			p.feedbackConfigDialog(c, c.Theme(), s, e.API.FeedbackInfo())
-			p.tailscaleBuiltinDialog(c, c.Theme(), s, e.API.Status())
+			p.tailscaleBuiltinDialog(c, s, e.API.Status())
 		}, 1180, 780)
 		want, not := "保存在系统钥匙串中", "保存在系统凭据管理器中"
 		if !mac {

@@ -3,15 +3,17 @@ package settings
 import (
 	"strings"
 
+	"github.com/egoist/mygo/ui"
+
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/hotkey"
 )
 
-// The settings part of the global search (⌘K, view/palette.go): every
-// section and row of the eight tabs, by tab. Choosing one opens its tab
-// and brings it into view (handleArg's "tab#label", env.Reveal).
+// The search of 设置, and the settings part of the global one (⌘K,
+// view/palette.go): every section and row, by tab. Choosing one opens its
+// tab and brings it into view (handleArg's "tab#label", env.Reveal).
 //
 // Labels and sections are the i18n keys the tabs draw; keywords are
 // extra words to match, mostly the config keys the rows set, in neither
@@ -26,8 +28,8 @@ type SearchEntry struct {
 	Label    string // shown, as the tab draws it
 	Match    string // what a query is matched against: both languages and keywords
 	Sections bool   // the entry is a section heading
-	// Reveal is what the jump brings into view: the label, or the
-	// section of a row the tab draws only in some states.
+	// Reveal is what the jump brings into view: the label, or for a row the
+	// tab draws only in some states its section, or what stands for it.
 	Reveal string
 }
 
@@ -37,7 +39,7 @@ func (e SearchEntry) Arg() string { return e.Tab + "#" + e.Reveal }
 type searchRow struct {
 	label    string // i18n key
 	keywords string
-	cond     bool // drawn only in some states: the jump reveals the section
+	cond     bool // drawn only in some states: the jump reveals the section, or its first row
 	on       platforms
 }
 
@@ -48,6 +50,7 @@ type platforms uint8
 const (
 	everywhere platforms = iota
 	desktopOnly
+	mobileOnly
 	notAndroid // a computer and iOS
 	notIOS     // a computer and Android
 )
@@ -57,6 +60,8 @@ func (p platforms) here(mobile bool) bool {
 	switch p {
 	case desktopOnly:
 		return !mobile
+	case mobileOnly:
+		return mobile
 	case notAndroid:
 		return !mobile || !env.Material()
 	case notIOS:
@@ -72,9 +77,20 @@ type searchSection struct {
 	on    platforms // of the section and all its rows
 }
 
+// first is the first row that is always there, translated: it stands for a
+// section without a title.
+func (s searchSection) first(mobile bool) string {
+	for _, row := range s.rows {
+		if row.label != "" && !row.cond && row.on.here(mobile) {
+			return i18n.T(row.label)
+		}
+	}
+	return ""
+}
+
 var searchSections = []searchSection{
 	// 常规
-	{tabGeneral, "常规", []searchRow{
+	{tabGeneral, "", []searchRow{
 		{label: "开机时启动", keywords: "login autostart", on: desktopOnly},
 		{label: "默认使用管理员启动", keywords: "admin administrator uac elevate windows", cond: true, on: desktopOnly},
 		{label: "启动后自动开启系统代理", keywords: "system proxy", on: desktopOnly},
@@ -82,8 +98,9 @@ var searchSections = []searchSection{
 		{label: "关闭窗口时", keywords: "close tray", on: desktopOnly},
 		{label: "外观", keywords: "dark light theme"},
 		{label: "语言", keywords: "language english"},
+		{label: "触感反馈", keywords: "haptic vibration", on: mobileOnly},
 	}, everywhere},
-	{tabGeneral, "功能", []searchRow{
+	{tabGeneral, "", []searchRow{
 		{label: "抓包（HTTPS 解密）", keywords: "capture mitm https"},
 	}, notAndroid},
 	{tabGeneral, "菜单栏显示", []searchRow{
@@ -97,7 +114,7 @@ var searchSections = []searchSection{
 	}, desktopOnly},
 	{tabGeneral, "数据", []searchRow{
 		{label: "配置文件夹", keywords: "config folder directory", on: desktopOnly},
-		{label: "导出 / 导入设置", keywords: "export import lanflow.yaml"},
+		{label: "设置文件", keywords: "export import lanflow.yaml"},
 		{label: "诊断信息", keywords: "diagnostics zip"},
 		{label: "缓存", keywords: "cache"},
 	}, everywhere},
@@ -128,7 +145,7 @@ var searchSections = []searchSection{
 		{label: "自动备份", keywords: "backup auto", cond: true},
 	}, everywhere},
 	// 代理
-	{tabProxy, "代理|设置", []searchRow{
+	{tabProxy, "", []searchRow{
 		{label: "代理端口", keywords: "mixed-port port http socks", on: notAndroid},
 		{label: "允许局域网连接", keywords: "allow-lan lan", on: desktopOnly},
 		{label: "不走代理的地址", keywords: "bypass skip-proxy", on: desktopOnly},
@@ -143,18 +160,19 @@ var searchSections = []searchSection{
 		{label: "其他网络", keywords: "wifi ssid subscription"},
 	}, everywhere},
 	// TUN
-	{tabTUN, "TUN 模式", []searchRow{
+	{tabTUN, "", []searchRow{
 		{label: "TUN 模式（增强模式）", keywords: "tun enhanced"},
 		{label: "TUN 协议栈", keywords: "tun stack gvisor system mixed", cond: true},
 		{label: "自动设置系统 DNS", keywords: "tun dns", cond: true},
 		{label: "aTrust 兼容", keywords: "atrust vpn"},
 		{label: "Tailscale 兼容", keywords: "tailscale tailnet magicdns"},
+		{label: "内置 Tailscale", keywords: "tailscale tailnet builtin"},
 	}, desktopOnly},
-	{tabTUN, "进阶 TUN 参数", []searchRow{
+	{tabTUN, "", []searchRow{
 		{label: "MTU、严格路由与排除网段", keywords: "mtu strict-route"},
 	}, desktopOnly},
 	// DNS
-	{tabDNS, "DNS", []searchRow{
+	{tabDNS, "", []searchRow{
 		{label: "DNS 设置来源", keywords: "dns"},
 	}, everywhere},
 	{tabDNS, "解析", []searchRow{
@@ -173,7 +191,7 @@ var searchSections = []searchSection{
 		{label: "自定义 hosts", keywords: "hosts"},
 	}, everywhere},
 	// 嗅探
-	{tabSniffer, "嗅探", []searchRow{
+	{tabSniffer, "", []searchRow{
 		{label: "嗅探设置来源", keywords: "sniffer"},
 		{label: "启用嗅探", keywords: "sniffer sniff"},
 	}, everywhere},
@@ -240,6 +258,7 @@ var searchSections = []searchSection{
 		{label: "不接管的进程", keywords: "process bypass exclude app"},
 	}, desktopOnly},
 	{tabAdvanced, "内核行为", []searchRow{
+		{label: "IPv6", keywords: "ipv6 aaaa"},
 		{label: "统一延迟", keywords: "unified-delay"},
 		{label: "TCP 并发", keywords: "tcp-concurrent"},
 		{label: "进程匹配", keywords: "find-process-mode", on: notAndroid},
@@ -285,7 +304,7 @@ func SearchIndexFor(mobile bool) []SearchEntry {
 		if !s.on.here(mobile) {
 			continue
 		}
-		title := ""
+		title, stands := "", s.first(mobile)
 		if s.title != "" {
 			// A row without a label only adds words to its section.
 			extra := ""
@@ -295,7 +314,11 @@ func SearchIndexFor(mobile bool) []SearchEntry {
 				}
 			}
 			title = i18n.T(s.title)
+			stands = title
 			add(s.tab, "", title, title, i18n.Both(s.title)+extra, true)
+		} else if len(out) == 0 || out[len(out)-1].Tab != tabKeys[s.tab] {
+			// The tab starts without a title: its own name leads to its start.
+			add(s.tab, "", tabs[s.tab], stands, "", true)
 		}
 		for _, row := range s.rows {
 			if row.label == "" || !row.on.here(mobile) {
@@ -304,8 +327,8 @@ func SearchIndexFor(mobile bool) []SearchEntry {
 			label := i18n.T(row.label)
 			reveal := label
 			// Android has the updates' rows only in a build that updates itself.
-			if (row.cond || mobile && row.on == notIOS) && title != "" {
-				reveal = title
+			if (row.cond || mobile && row.on == notIOS) && stands != "" {
+				reveal = stands
 			}
 			add(s.tab, title, label, reveal, i18n.Both(row.label)+" "+row.keywords, false)
 		}
@@ -323,20 +346,63 @@ func SearchIndexFor(mobile bool) []SearchEntry {
 }
 
 // openEntry handles "tab#label": the tab, and the label brought into
-// view once the tab draws it.
-func (p *Page) openEntry(a string) bool {
+// view once the tab draws it. opened runs as the tab opens, which it does not
+// when the user stays with unapplied changes.
+func (p *Page) openEntry(a string, opened func()) bool {
 	tab, label, ok := strings.Cut(a, "#")
 	if !ok {
 		return false
 	}
 	for i, k := range tabKeys {
 		if k == tab {
-			p.requestTab(i)
-			if label != "" {
-				env.RequestReveal(label)
-			}
+			p.requestTabThen(i, func() {
+				opened()
+				if label != "" {
+					env.RequestReveal(label)
+				}
+			})
 			return true
 		}
 	}
 	return false
+}
+
+// finding reports whether what the search finds shows in place of a section.
+func (p *Page) finding() bool { return strings.TrimSpace(p.query) != "" }
+
+// searchResults lists the settings whose name, in either language, or
+// keywords have what is typed, by tab. A row opens its tab at the setting.
+func (p *Page) searchResults(c *ui.Context) {
+	query := strings.ToLower(strings.TrimSpace(p.query))
+	var tabs []string // as found, each with its entries
+	found := map[string][]SearchEntry{}
+	for _, en := range SearchIndexFor(p.e.Mobile) {
+		if !strings.Contains(en.Match, query) {
+			continue
+		}
+		if len(found[en.Tab]) == 0 {
+			tabs = append(tabs, en.Tab)
+		}
+		found[en.Tab] = append(found[en.Tab], en)
+	}
+	if len(tabs) == 0 {
+		env.Text(c, env.TextBody, i18n.T("没有匹配的设置")).TextColor(env.Tokens(c).Muted).TextAlign(ui.Center).Padding(24, 0)
+		return
+	}
+	var chosen *SearchEntry
+	for _, tab := range tabs {
+		p.e.Kit.Section(c, TabTitleOf(tab), "", func() {
+			for i, en := range found[tab] {
+				if p.navRow(c.Key(i), en.Label, en.Section, "") {
+					chosen = &en
+				}
+			}
+		})
+	}
+	if chosen != nil {
+		// Not before all rows are drawn: the next row of that name takes the
+		// jump, and it must be the tab's.
+		p.openEntry(chosen.Arg(), func() { p.query, p.searching = "", false })
+		c.Invalidate()
+	}
 }

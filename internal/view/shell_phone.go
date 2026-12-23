@@ -7,13 +7,10 @@
 package view
 
 import (
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/view/env"
-	"lanflow/internal/view/settings"
 )
 
 // phoneTabs are the bottom bar's tabs; phoneMorePage is 更多.
@@ -37,7 +34,7 @@ func (s *Shell) phoneTab() env.Page { return phoneTabOf(s.page) }
 // and so has a back button.
 func (s *Shell) phonePushed() bool {
 	if s.phoneHub {
-		return s.more().settings
+		return false
 	}
 	if _, ok := s.phoneSub(); ok {
 		return true
@@ -67,26 +64,12 @@ func (s *Shell) phoneTitle() string {
 		return title
 	}
 	switch {
-	case s.phoneHub && s.more().settings:
-		return i18n.T("设置")
 	case s.phoneHub:
 		return i18n.T("更多")
-	case s.page == env.Settings:
-		// A section asked for and not yet shown (the page takes its arg
-		// as it builds, after the bar).
-		if a := s.args[env.Settings]; a != "" {
-			if a == "proxy:app-proxy" {
-				return i18n.T("分应用代理")
-			}
-			key, _, _ := strings.Cut(a, ":")
-			key, _, _ = strings.Cut(key, "#")
-			if title := settings.TabTitleOf(key); title != "" {
-				return title
-			}
-		}
-		if sp, ok := s.getPage(env.Settings).(*settings.Page); ok {
-			return sp.TabTitle()
-		}
+	case s.page == env.Settings && s.args[env.Settings] == "proxy:app-proxy":
+		// Asked for and not yet shown: the page takes its arg as it builds,
+		// after the bar.
+		return i18n.T("分应用代理")
 	}
 	return env.Title(s.page)
 }
@@ -94,10 +77,7 @@ func (s *Shell) phoneTitle() string {
 // phoneKey names what shows, for its scroll state and its container's key:
 // each keeps its own scroll position and focus.
 func (s *Shell) phoneKey() env.Page {
-	switch {
-	case s.phoneHub && s.more().settings:
-		return phoneSettingsPage
-	case s.phoneHub:
+	if s.phoneHub {
 		return phoneMorePage
 	}
 	return s.page
@@ -118,23 +98,22 @@ func (s *Shell) phoneScroll(p env.Page) *ui.ScrollState {
 }
 
 // phoneBack goes back one step: out of what the page pushed, from a pushed
-// page to 更多 (from 设置's sections by way of their list, unless a row of
-// 更多 opened the section itself), from there and the other tabs to 概览. It
-// reports false on 概览, where the system's back leaves the app.
+// page to 更多, from there and the other tabs to 概览. It reports false on
+// 概览, where the system's back leaves the app.
 func (s *Shell) phoneBack() bool {
 	if sub, ok := s.phoneSub(); ok {
 		title, _, _ := sub.PhoneSub()
 		sub.PhonePop()
 		// 分应用代理 opened from 更多: 代理, which it lies in, was never shown.
 		if _, still := s.phoneSub(); !still && s.more().direct && title == i18n.T("分应用代理") {
-			s.phoneShowHub(false)
+			s.phoneShowHub()
 		}
 		s.Redraw()
 		return true
 	}
 	switch {
 	case s.phonePushed():
-		s.phoneShowHub(!s.phoneHub && s.page == env.Settings && !s.more().direct)
+		s.phoneShowHub()
 	case s.page != env.Overview:
 		s.navigate(env.Overview, "")
 	default:
@@ -143,18 +122,20 @@ func (s *Shell) phoneBack() bool {
 	return true
 }
 
-// phoneShowHub shows 更多's list, or the list of 设置's sections it pushes.
-// The page under it stays the shell's page when it is one of 更多's, but
-// frees what it keeps for drawing.
-func (s *Shell) phoneShowHub(settings bool) {
+// phoneShowHub shows 更多's list. The page under it stays the shell's page when
+// it is one of 更多's, but frees what it keeps for drawing.
+func (s *Shell) phoneShowHub() {
+	// 设置 opens on its sections, not on what a row of 更多 pushed at once.
+	if sub, ok := s.phoneSub(); ok && s.more().direct {
+		sub.PhonePop()
+	}
 	if h, ok := s.pageIfCreated(s.page).(interface{ Hidden() }); ok {
 		h.Hidden()
 	}
 	if phoneTabOf(s.page) != phoneMorePage {
 		s.page = env.Settings
 	}
-	m := s.more()
-	s.phoneHub, m.settings, m.direct = true, settings, false
+	s.phoneHub, s.more().direct = true, false
 	s.Redraw()
 }
 
@@ -167,7 +148,7 @@ func (s *Shell) phoneNavigate(env.Page) { s.phoneHub, s.more().direct = false, f
 func (s *Shell) phonePick(tab env.Page) {
 	again := tab == s.phoneTab()
 	if tab == phoneMorePage {
-		s.phoneShowHub(false)
+		s.phoneShowHub()
 	} else if !again {
 		s.navigate(tab, "")
 	}
@@ -200,15 +181,10 @@ func (s *Shell) phoneView(c *ui.Context) {
 		}
 		content.Children(func() {
 			under := env.PhoneContent(c, room, func() {
-				switch {
-				case key == phoneSettingsPage:
-					s.more().sections(c)
-				case s.phoneHub:
+				if s.phoneHub {
 					s.more().View(c)
-				default:
-					if p := s.getPage(s.page); p != nil {
-						p.View(c)
-					}
+				} else if p := s.getPage(s.page); p != nil {
+					p.View(c)
 				}
 			})
 			if !under {
