@@ -1,15 +1,16 @@
 package view
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/hotkey"
 	"lanflow/internal/view/settings"
 )
 
@@ -132,54 +133,112 @@ func TestPaletteGroupUsesLocalizedTypeName(t *testing.T) {
 	}
 }
 
-func TestPalettePageShortcutsFollowSidebarOrder(t *testing.T) {
+// TestPalettePages: the pages come in the sidebar's order, 抓包 only while the
+// sidebar has it, and with nothing beside their names.
+func TestPalettePages(t *testing.T) {
 	api, s, tt := newTest(t)
-	s.OpenSearch()
-	tt.Frame()
-
-	pageSubs := func(items []palItem) map[string]string {
-		got := map[string]string{}
-		for _, it := range items {
-			if it.group == palPages {
-				got[it.title] = it.sub
+	check := func(want ...string) {
+		t.Helper()
+		s.OpenSearch()
+		tt.Frame()
+		var got []string
+		for _, it := range s.pal.items {
+			if it.group != palPages {
+				continue
+			}
+			got = append(got, it.title)
+			if it.sub != "" {
+				t.Errorf("%s has a note: %q", it.title, it.sub)
 			}
 		}
-		return got
+		if !slices.Equal(got, want) {
+			t.Errorf("pages %q, want %q", got, want)
+		}
+		s.pal.open = false
+		tt.Frame()
 	}
-
-	// fake.NewInstant starts with CaptureEnabled=true: 抓包 takes ⌘6.
-	subsOn := pageSubs(s.pal.items)
-	if subsOn["聚合订阅"] != "⌘4" || subsOn["连接"] != "⌘5" || subsOn["抓包"] != "⌘6" ||
-		subsOn["日志"] != "⌘7" || subsOn["网络"] != "⌘9" || subsOn["统计"] != "" || subsOn["检测"] != "" || subsOn["设置"] != "⌘," {
-		t.Fatalf("capture on page shortcuts = %#v", subsOn)
-	}
-
-	// Disable Capture and reopen palette: 抓包 disappears, shifting 日志–统计.
+	// fake.NewInstant starts with CaptureEnabled=true.
+	check("概览", "代理", "订阅", "聚合订阅", "连接", "抓包", "日志", "规则", "网络", "统计", "检测", "设置")
 	set := api.Settings()
 	set.CaptureEnabled = false
 	if err := api.SaveSettings(set); err != nil {
 		t.Fatal(err)
 	}
-	s.pal.open = false
-	tt.Frame()
+	check("概览", "代理", "订阅", "聚合订阅", "连接", "日志", "规则", "网络", "统计", "检测", "设置")
+}
+
+// TestPaletteSettingsShowTheirTab: a setting shows only the tab it is on,
+// also when its section is what was searched for.
+func TestPaletteSettingsShowTheirTab(t *testing.T) {
+	_, s, tt := newTest(t)
 	s.OpenSearch()
 	tt.Frame()
-	subsOff := pageSubs(s.pal.items)
-	if subsOff["聚合订阅"] != "⌘4" || subsOff["连接"] != "⌘5" || subsOff["日志"] != "⌘6" ||
-		subsOff["统计"] != "⌘9" || subsOff["检测"] != "" || subsOff["设置"] != "⌘," {
-		t.Fatalf("capture off page shortcuts = %#v", subsOff)
+	subs := map[string]string{}
+	for _, it := range s.pal.items {
+		if it.group == palSettings {
+			subs[it.title] = it.sub
+			if strings.Contains(it.sub, "›") {
+				t.Errorf("%s: %q", it.title, it.sub)
+			}
+		}
 	}
-	if _, has := subsOff["抓包"]; has {
-		t.Fatalf("capture should be omitted when off: %#v", subsOff)
+	for title, want := range map[string]string{"外观": "常规", "Fake-IP 排除": "DNS", "备份": "同步", "常规": ""} {
+		if got, ok := subs[title]; !ok || got != want {
+			t.Errorf("%s shows %q (%v), want %q", title, got, ok, want)
+		}
 	}
+	tt.Type("延迟测试")
+	if !tt.HasText("测速超时") {
+		t.Errorf("a section's name does not find its rows: %q", tt.Texts())
+	}
+}
 
-	// Non-Mac uses Ctrl+ prefix.
-	winShell := New(fake.NewInstant(), Options{Windows: true, Sync: true})
-	t.Cleanup(winShell.Close)
-	winItems := winShell.palItems(ui.Services{})
-	winSubs := pageSubs(winItems)
-	if winSubs["概览"] != "Ctrl+1" || winSubs["设置"] != "Ctrl+," {
-		t.Fatalf("windows page shortcuts = %#v", winSubs)
+// TestPaletteActionNotes: what the settings of the global shortcuts say of an
+// action is about pressing its keys, and no note in the search; the order in
+// which the modes take turns is one.
+func TestPaletteActionNotes(t *testing.T) {
+	check := func(t *testing.T, s *Shell) {
+		t.Helper()
+		notes := map[string]string{}
+		for _, it := range s.palItems(ui.Services{}) {
+			if it.group == palActions {
+				notes[it.title] = it.sub
+			}
+		}
+		for _, a := range model.ShortcutActions {
+			want := ""
+			if a == model.ShortcutCycleMode {
+				want = "规则 → 全局 → 直连 → 规则"
+			}
+			if got := notes[hotkey.ActionName(a)]; got != want {
+				t.Errorf("%s: note %q, want %q", hotkey.ActionName(a), got, want)
+			}
+		}
+	}
+	_, s, _ := newTest(t)
+	check(t, s)
+	mobileLooks(t, func(t *testing.T) {
+		_, s, _ := newTabletTest(t, 1180, 820)
+		check(t, s)
+	})
+}
+
+// TestPaletteCoreQuiet: starting and stopping the core from the search show
+// in the sidebar's status, without a toast.
+func TestPaletteCoreQuiet(t *testing.T) {
+	api, s, tt := newTest(t)
+	for _, step := range []struct{ action, state string }{{"停止内核", "未连接"}, {"启动内核", "没有应用走代理"}} {
+		s.OpenSearch()
+		tt.Frame()
+		tt.Type(step.action)
+		tt.Key(0, ui.KeyEnter)
+		settleToast(tt)
+		if !hasExact(tt, step.state) {
+			t.Errorf("after %s (%s): %q", step.action, api.Status().Core, tt.Texts())
+		}
+		if tt.HasText("内核已停止") || tt.HasText("内核已启动") {
+			t.Errorf("%s shows a toast: %q", step.action, tt.Texts())
+		}
 	}
 }
 

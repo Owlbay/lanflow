@@ -67,7 +67,7 @@ var keyTables = map[string]string{
 	"internal/app/atrustcfg.go": "atrustReference",
 	// The global search (⌘K): group names and page titles looked up with
 	// T and Both, the actions' keys handed to job, which translates them,
-	// and the settings' search index (SearchIndex translates it).
+	// and the settings' search index (SearchIndexFor translates it).
 	"internal/view/palette.go":         "palGroupNames palItems() pageTitleKeys",
 	"internal/view/settings/search.go": "searchSections",
 	// The checks' names, which the 检测 page shows through T.

@@ -17,7 +17,7 @@ func TestSearchIndexMatchesTabs(t *testing.T) {
 	p := New(e)
 	tt := ui.NewTester(p.View, 1000, 4000)
 	byTab := map[string][]SearchEntry{}
-	for _, en := range SearchIndex() {
+	for _, en := range SearchIndexFor(false) {
 		byTab[en.Tab] = append(byTab[en.Tab], en)
 	}
 	for _, tab := range tabKeys {

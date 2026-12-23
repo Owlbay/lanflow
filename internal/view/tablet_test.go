@@ -3,6 +3,7 @@ package view
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -108,8 +109,8 @@ func TestTabletForms(t *testing.T) {
 				if e := s.env; e.Phone != phone || !e.Mobile || !e.Touch {
 					t.Errorf("%s: Phone %v, Mobile %v, Touch %v", where, e.Phone, e.Mobile, e.Touch)
 				}
-				// The bar of tabs has a 首页, the sidebar a 概览.
-				if tt.HasText(i18n.T("首页")) != phone || tt.HasText(i18n.T("概览")) == phone {
+				// The status is the sidebar's and the rail's, not the bar's.
+				if tt.HasText(i18n.T("状态：回到概览")) == phone {
 					t.Errorf("%s: wrong navigation: %q", where, tt.Texts())
 				}
 				check(where)
@@ -816,6 +817,20 @@ func TestTabletHidesDesktopOnly(t *testing.T) {
 					t.Errorf("设置 %s does not show %q: %q", tab, shown[tab], tt.Texts())
 				}
 			}
+			// Nor does the global search have them, whatever is typed.
+			for _, query := range []string{"", "tun", "proxy", "hotkey", "core", "capture", "port", "update", "mcp"} {
+				s.OpenSearch()
+				tt.Frame()
+				tt.Type(query)
+				check("全局搜索 " + query)
+				for _, it := range s.pal.items {
+					if slices.ContainsFunc(banned, func(b string) bool { return it.title == i18n.T(b) }) || strings.Contains(it.sub, "TUN") {
+						t.Errorf("全局搜索 has %q %q", it.title, it.sub)
+					}
+				}
+				s.pal.open = false
+				tt.Frame()
+			}
 			// The sections it has not are not opened either.
 			for _, tab := range []string{"tun", "agent", "tun#" + i18n.T("TUN 协议栈")} {
 				s.navigate(env.Settings, tab)
@@ -878,4 +893,187 @@ func TestTabletLeakHasNoTUNLink(t *testing.T) {
 			t.Errorf("a link to TUN: %q", texts)
 		}
 	})
+}
+
+// TestTabletSearchLeadsToSettings: each setting the global search has on a
+// tablet is on its tab, also those that show only in some states.
+func TestTabletSearchLeadsToSettings(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		api, s, tt := newTabletTest(t, 1180, 4000) // all of a tab
+		withUpdate(s, &fakeAppUpdate{version: "9.9.9"}, nil)
+		index := settings.SearchIndexFor(true)
+		seen := map[settings.SearchEntry]bool{}
+		look := func() {
+			settlePhone(tt)
+			for _, e := range index {
+				if e.Tab == s.getPage(env.Settings).(*settings.Page).Tab() && tt.HasText(e.Label) {
+					seen[e] = true
+				}
+			}
+		}
+		tabs := map[string]bool{}
+		for _, e := range index {
+			if !tabs[e.Tab] {
+				tabs[e.Tab] = true
+				s.navigate(env.Settings, e.Tab)
+				look()
+			}
+			if !tt.HasText(e.Reveal) {
+				t.Errorf("%s has no %q (%s)", e.TabName, e.Reveal, e.Label)
+			}
+		}
+		if len(tabs) != len(phoneSettingsTabs) {
+			t.Errorf("tabs %v", tabs)
+		}
+
+		// Everything set up, and the dialogs that have some of the rows.
+		set := api.Settings()
+		set.WebDAV.URL, set.Feedback.Endpoint = "https://dav.example.com/", "https://feedback.example.com"
+		if err := api.SaveSettings(set); err != nil {
+			t.Fatal(err)
+		}
+		api.Sync().Status = &model.ConfigSyncStatus{Mode: model.SyncFolder, Path: "/d/lanflow.yaml", AutoSync: true, Encrypted: true}
+		s.onChange(app.TopicSettings)
+		for _, tab := range []string{"general", "sync"} {
+			s.navigate(env.Settings, tab)
+			look()
+			click(t, tt, i18n.T("配置…"))
+			look()
+			click(t, tt, i18n.T("完成"))
+			settlePhone(tt)
+		}
+		for _, e := range index {
+			if !seen[e] {
+				t.Errorf("%s never shows %q", e.TabName, e.Label)
+			}
+		}
+	})
+}
+
+// TestTabletRail: held upright a tablet has the rail: every page and 设置
+// under their names, the search, the status and NEW, all a finger's size.
+func TestTabletRail(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		names := navNames()
+		if env.Material() {
+			names = slices.DeleteFunc(names, func(n string) bool { return n == "抓包" })
+		}
+		for _, sz := range [][2]int{{820, 1180}, {744, 1133}} {
+			api, s, tt := newTabletTest(t, sz[0], sz[1])
+			api.Tick()
+			withUpdate(s, &fakeAppUpdate{version: "9.9.9"}, nil).CheckAppUpdate(true, nil)
+			tt.Frame()
+			if s.nav != env.NavRail {
+				t.Fatalf("%v: nav %v", sz, s.nav)
+			}
+			for i, r := range navLinks(t, tt, float32(sz[1]), names...) {
+				if r.X < 0 || r.X+r.W > env.RailWidth || r.W < env.TouchSize || r.H < env.TouchSize {
+					t.Errorf("%v: %s is at %+v", sz, names[i], r)
+				}
+			}
+			for _, label := range []string{"全局搜索", "状态：回到概览"} {
+				b, ok := tt.AccessByRole(ui.RoleButton, label)
+				if r := b.Bounds; !ok || r.W < env.TouchSize || r.H < env.TouchSize || r.X+r.W > env.RailWidth {
+					t.Errorf("%v: %s (%v) is at %+v", sz, label, ok, r)
+				}
+			}
+			for _, txt := range []string{"NEW", "已连接", "规则模式", strconv.Itoa(api.Status().Connections)} {
+				if !hasExact(tt, txt) {
+					t.Errorf("%v: no %q: %q", sz, txt, tt.Texts())
+				}
+			}
+			for _, name := range names {
+				it, _ := tt.AccessByRole(ui.RoleLink, name)
+				tt.ClickAt(it.Bounds.X+it.Bounds.W/2, it.Bounds.Y+it.Bounds.H/2)
+				tt.Frame()
+				if got := env.Title(s.Page()); got != name {
+					t.Errorf("%v: %s opens %s", sz, name, got)
+				}
+			}
+			click(t, tt, "已连接")
+			if s.Page() != env.Overview {
+				t.Errorf("%v: the status opens %s", sz, s.Page())
+			}
+		}
+	})
+}
+
+// manyConns is the fake with n connections.
+type manyConns struct {
+	*fake.Fake
+	n int
+}
+
+func (a *manyConns) Status() model.Status {
+	st := a.Fake.Status()
+	st.Connections = a.n
+	return st
+}
+
+// TestTabletRailCount: however many connections there are, their number is
+// whole beside the icon and inside the item, and said in full.
+func TestTabletRailCount(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 2} {
+		for _, tc := range []struct {
+			n     int
+			shown string
+		}{{7, "7"}, {99, "99"}, {128, "99+"}, {1234, "99+"}} {
+			api, s, tt := newTabletTest(t, 820, 1180)
+			s.api = &manyConns{Fake: api, n: tc.n}
+			tt.SetPreferences(ui.Preferences{TextScale: scale})
+			settlePhone(tt)
+			it, ok := tt.AccessByRole(ui.RoleLink, "连接")
+			if !ok || it.Description != strconv.Itoa(tc.n) {
+				t.Errorf("%d connections: the item says %q", tc.n, it.Description)
+			}
+			// At least of the usual size (env.TextMini).
+			r, ok := tt.Find(tc.shown)
+			if need := lineWidth(t, tc.shown, 11, 500); !ok || r.W < need-0.5 || r.X+r.W > it.Bounds.X+it.Bounds.W {
+				t.Errorf("%d connections, text ×%v: %q is at %+v (%v), needs %v within %+v", tc.n, scale, tc.shown, r, ok, need, it.Bounds)
+			}
+		}
+	}
+}
+
+// TestTabletRailScrolls: where the rail is too low for all pages they
+// scroll, and 设置 and the status stay.
+func TestTabletRailScrolls(t *testing.T) {
+	_, s, tt := newTabletTest(t, 744, 600)
+	tt.Frame()
+	navLinks(t, tt, 600, "概览", "设置")
+	if !hasExact(tt, "已连接") {
+		t.Errorf("no status: %q", tt.Texts())
+	}
+	for range 5 {
+		tt.Scroll(44, 300, 0, 200)
+		settlePhone(tt)
+	}
+	navLinks(t, tt, 600, "检测", "设置")
+	it, _ := tt.AccessByRole(ui.RoleLink, "检测")
+	tt.ClickAt(it.Bounds.X+it.Bounds.W/2, it.Bounds.Y+it.Bounds.H/2)
+	if s.Page() != env.Probe {
+		t.Errorf("检测 opens %s", s.Page())
+	}
+}
+
+// TestTabletNavWidths: the page starts where the sidebar or the rail ends.
+func TestTabletNavWidths(t *testing.T) {
+	for _, c := range []struct {
+		w, h int
+		want float32
+	}{{1180, 820, env.SidebarWidthTablet}, {820, 1180, env.RailWidth}, {744, 1133, env.RailWidth}} {
+		_, s, tt := newTabletTest(t, c.w, c.h)
+		tt.Frame()
+		it, ok := tt.AccessByRole(ui.RoleNavigation, "页面")
+		if !ok {
+			t.Fatalf("%v: no navigation", c)
+		}
+		end := float32(sidebarEnd)
+		if s.nav == env.NavRail {
+			end = railEnd
+		}
+		if got := it.Bounds.X + it.Bounds.W + end; got != c.want {
+			t.Errorf("%d×%d: the navigation is %v wide, want %v", c.w, c.h, got, c.want)
+		}
+	}
 }

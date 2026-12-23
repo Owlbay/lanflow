@@ -287,7 +287,7 @@ func init() {
 			"列出最近 20 条，记录保留 30 天。不存 IP 地址，编号相同就是同一个地址。变化只在同一地址族、同一网络内比较。":             "The last 20 records are listed; records are kept for 30 days. No IP address is stored: the same number means the same address. Changes are only counted within one address family and one network.",
 			"删除全部出口的检测记录": "Deletes the check records of every exit",
 			"历史":          "History",
-			"只记在本机，可随时清除": "Kept here; clear any time",
+			"只记在本机，可随时清除": "Kept here; clearable",
 			"只存在本机，保留 30 天；不存 IP 地址和节点名，不进入同步、备份和诊断包。关闭后不再记录，已有记录保留。": "Kept on this device only, for 30 days, without IP addresses or node names; never part of sync, backups or diagnostics. Turning it off stops recording and keeps what is there.",
 			"只看能否连上 GitHub、npm、Docker Hub 等 8 项服务":                    "Only whether 8 services such as GitHub, npm and Docker Hub connect",
 			"只看能否连上": "Connectivity only",

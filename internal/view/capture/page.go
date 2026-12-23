@@ -196,11 +196,11 @@ var columns = []ui.TableColumn{
 }
 
 // fitColumns returns the columns wide enough for their figures and, for the
-// minimum window (1000 less the sidebar's 200), narrow enough together.
+// minimum window (1000 less the sidebar), narrow enough together.
 func fitColumns(c *ui.Context) []ui.TableColumn {
 	cols := colwidth.Fit(c, env.I18nColumns(columns))
 	colwidth.Figures(c, cols, map[string]string{"time": "20:08:58", "method": "DELETE", "size": "1011.3 KB", "dur": "850 ms"})
-	return colwidth.Shrink(c, cols, 800, "process", "host", "path")
+	return colwidth.Shrink(c, cols, 1000-env.SidebarWidth, "process", "host", "path")
 }
 
 // Remaining formats the time left before the automatic turn-off.

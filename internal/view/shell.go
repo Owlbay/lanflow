@@ -48,7 +48,7 @@ const (
 	// 1080p display leaves about 670, and without the traffic lights the
 	// sidebar fits in less.
 	MinHeightWindows = 600
-	SidebarWidth     = 200
+	SidebarWidth     = env.SidebarWidth
 )
 
 // FitWorkArea returns the default window size clamped to the work area
@@ -804,7 +804,7 @@ func (s *Shell) HiddenToTray() {
 		where = i18n.T("菜单栏")
 	}
 	if s.notify != nil {
-		s.notify(i18n.Tf("澜流仍在%s运行", where), i18n.Tf("点击%s图标可以打开窗口或退出澜流。", where), nil)
+		s.notify(i18n.Tf("澜流仍在%s运行", where), i18n.T("点击图标可打开窗口或退出"), nil)
 	}
 }
 
@@ -911,55 +911,19 @@ func (s *Shell) View(c *ui.Context) {
 		s.phoneView(c)
 		return
 	}
-	t := c.Theme()
+	k := env.Tokens(c)
 	s.drain(c)
 	st := s.api.Status()
-	vib := c.Vibrancy()
-	if vib {
-		c.Root().Background(ui.Transparent)
-	}
-	bar := c.TitleBar()
-	root := ui.Row(c).Fill().AlignItems(ui.Stretch)
+	root := ui.Row(c).Fill().AlignItems(ui.Stretch).Background(k.Bg)
 	root.Children(func() {
-		side := ui.Column(c).Width(SidebarWidth).Shrink(0)
-		if !vib {
-			side.Background(t.Surface)
-		}
-		side.Children(func() {
-			// The strip around the window controls drags the window, as a
-			// title bar does (double-click zooms or minimizes per the system).
-			// A newer version found shows NEW at its end, level with the
-			// controls; the badge takes its own clicks (updateBadge). Without
-			// a drawn title bar the strip is a 10 pt gap, and NEW goes on a
-			// line of its own above the search field.
-			newVer := s.newVersion()
-			strip := ui.Row(c).Height(10).Shrink(0)
-			if bar.Height > 0 && !s.opts.Mobile { // a tablet's window is not dragged
-				strip.Height(max(bar.Height, 52)).DragWindow().Label(i18n.T("标题栏")).Justify(ui.End).AlignItems(ui.Start)
-				if newVer != "" {
-					strip.Children(func() {
-						ui.Row(c).Height(bar.Height).AlignItems(ui.Center).Padding(0, 12, 0, 0).Children(func() {
-							s.updateBadge(c, newVer)
-						})
-					})
-				}
-			} else if newVer != "" {
-				ui.Row(c).Shrink(0).Justify(ui.End).Padding(0, 10, 6, 10).Children(func() {
-					s.updateBadge(c, newVer)
-				})
-			}
-			s.searchButton(c)
-			s.sidebar(c, st, vib)
-			s.statusBar(c, st)
-		})
-		ui.Box(c).Width(1).Background(t.Border).Shrink(0)
+		s.sideNav(c, st)
 		content := ui.Column
 		if s.opts.Mobile {
 			// Keyed as the phone's page is (phoneView): a page keeps its
 			// scroll positions and focus as the layout changes.
 			content = func(c *ui.Context) ui.Element { return ui.Column(c.Key("phone:" + string(s.page))) }
 		}
-		content(c).Grow(1).Background(t.Background).Clip().Children(func() {
+		content(c).Grow(1).Background(k.Bg).Clip().Children(func() {
 			if p := s.getPage(s.page); p != nil {
 				p.View(c)
 			}

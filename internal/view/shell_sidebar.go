@@ -1,10 +1,13 @@
-// The sidebar: the search button, the page groups, the status bar under
-// them and the page shortcuts.
+// The navigation beside the page: the sidebar, on a tablet held upright the
+// rail in its place — the search button, the page groups, the status under
+// them — and the page shortcuts.
 
 package view
 
 import (
-	"fmt"
+	"strconv"
+	"strings"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
 
@@ -14,9 +17,9 @@ import (
 	"lanflow/internal/view/env"
 )
 
-// sidebarGroups are the sidebar's groups of destinations (docs/design.md
-// §4): daily use, what the core is doing, and diagnosis; 设置 sits apart
-// at the bottom.
+// sidebarGroups are the sidebar's groups of destinations
+// (specs/ui-redesign §9.1): daily use, what the core is doing, and
+// diagnosis; 设置 sits apart at the bottom.
 var sidebarGroups = [][]env.Page{
 	{env.Overview, env.Proxies, env.Subs, env.Aggregate},
 	{env.Conns, env.Capture, env.Logs, env.Rules},
@@ -35,30 +38,164 @@ func (s *Shell) sidebarState() {
 	}
 }
 
-// searchButton opens the global search (⌘K), drawn as a search field at
-// the top of the sidebar.
-func (s *Shell) searchButton(c *ui.Context) {
-	t := c.Theme()
-	k := s.env.Kit
-	hint, tip := "⌘K", i18n.T("全局搜索 (⌘K)")
-	if !s.opts.Mac {
-		hint, tip = "Ctrl+K", i18n.T("全局搜索 (Ctrl+K)")
+// What the items keep from the window's edge, and the sidebar's and the
+// rail's from the page.
+const (
+	navStart   = 14
+	sidebarEnd = 12
+	// Narrow, for the longest name ("Subscriptions") to be whole.
+	railStart = 9
+	railEnd   = 3
+	// The room for the text in one of the rail's items, and beside its icon.
+	railText  = env.RailWidth - railStart - railEnd - 4
+	railCount = 22
+)
+
+// navFit is the size of texts at level l in lines room wide: the one the
+// system asks for, or as much smaller, though never under the usual one, as
+// the longest word needs. The navigation keeps its width when text is
+// enlarged, and a word that does not fit into a line would be cut on both
+// sides. Chinese breaks anywhere.
+func navFit(c *ui.Context, l env.TextLevel, room float32, texts ...string) float32 {
+	size, weight := env.TextStyle(c, l)
+	usual := size / env.TextScale(c)
+	// Again, as the letters of a smaller font are not narrower in proportion.
+	for range 3 {
+		if size <= usual {
+			break
+		}
+		widest := float32(0)
+		for _, text := range texts {
+			for _, word := range strings.Fields(text) {
+				if strings.ContainsFunc(word, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
+					continue
+				}
+				w, _ := c.MeasureText(0, ui.Span{Text: word, Size: size, Weight: weight, Features: "tnum"})
+				widest = max(widest, w)
+			}
+		}
+		if widest <= room {
+			break
+		}
+		size = max(usual, size*(room-0.5)/widest)
 	}
-	btn := ui.ButtonBase(c.Key("sb:search")).Row().Height(28).Margin(0, 10, 6, 10).Padding(0, 8).Gap(6).
-		Radius(8).AlignItems(ui.Center).Shrink(0).
-		Label(i18n.T("全局搜索")).Tooltip(tip).Cursor(ui.CursorPointer).
-		Background(t.Background.Alpha(0.6)).Border(1, t.Border.Alpha(0.6)).TextColor(t.TextMuted)
-	if btn.Hovered() {
-		btn.Background(t.SurfaceHover)
+	return size
+}
+
+// navTitles are the names of all the pages the navigation may have.
+func navTitles() []string {
+	out := []string{env.Title(env.Settings)}
+	for _, group := range sidebarGroups {
+		for _, p := range group {
+			out = append(out, env.Title(p))
+		}
 	}
-	btn.Children(func() {
-		k.Icon(c, "search", 14)
-		ui.Text(c, i18n.T("搜索")).FontSize(13).TextColor(t.TextMuted).Grow(1).SingleLine()
-		ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum")
+	return out
+}
+
+// sideNav draws the navigation beside the page: the sidebar, or the rail
+// (env.NavRail).
+func (s *Shell) sideNav(c *ui.Context, st model.Status) {
+	rail, tablet := s.nav == env.NavRail, s.form == env.FormTablet
+	start, end := float32(navStart), float32(sidebarEnd)
+	if rail {
+		start, end = railStart, railEnd
+	}
+	ui.Column(c.Key("sb")).Width(env.NavWidth(c)).Shrink(0).Children(func() {
+		s.navTop(c, tablet)
+		ui.Column(c).Grow(1).Basis(0).MinHeight(0).PaddingStart(start).PaddingEnd(end).Children(func() {
+			s.searchButton(c, rail)
+			// One stop of Tab, in which the arrows move the focus.
+			ui.Column(c).Grow(1).Basis(0).MinHeight(0).Gap(8).PaddingTop(12).Role(ui.RoleNavigation).Label(i18n.T("页面")).
+				FocusGroup(ui.Vertical).Children(func() { s.navItems(c, st) })
+			s.statusBar(c, st, rail)
+		})
 	})
-	if btn.Clicked() {
-		s.OpenSearch()
+}
+
+// navTop is what lies above the search button. The strip around the window's
+// controls drags the window, as a title bar does (double-click zooms or
+// minimizes per the system), and has NEW, once a newer version was found, at
+// its end, level with the controls; the badge takes its own clicks. In a
+// window without a title bar of its own drawn there it is a gap, and NEW a
+// line under it.
+func (s *Shell) navTop(c *ui.Context, tablet bool) {
+	bar, version := c.TitleBar(), s.newVersion()
+	switch {
+	case tablet:
+		// Level with the page's header.
+		top := ui.Row(c).MinHeight(20).Shrink(0).Justify(ui.End).AlignItems(ui.Center)
+		if version == "" {
+			return
+		}
+		if s.nav == env.NavRail {
+			top.Justify(ui.Center)
+		}
+		top.Children(func() {
+			ui.Row(c).Size(56, env.TouchSize).Center().Children(func() {
+				s.updateBadge(c, version)
+				// A finger's target around the small badge.
+				hit := ui.ButtonBase(c.Key("new")).Absolute().Left(0).Top(0).Right(0).Bottom(0).AccessHidden(true).TabStop(false)
+				if hit.Clicked() {
+					s.showUpdateNotes()
+				}
+			})
+		})
+	case bar.Height > 0:
+		strip := ui.Row(c).Height(max(bar.Height, 48)).Shrink(0).DragWindow().Label(i18n.T("标题栏")).Justify(ui.End).AlignItems(ui.Start)
+		if version != "" {
+			strip.Children(func() {
+				ui.Row(c).Height(bar.Height).AlignItems(ui.Center).PaddingEnd(sidebarEnd).Children(func() { s.updateBadge(c, version) })
+			})
+		}
+	default:
+		ui.Box(c).Height(10).Shrink(0)
+		if version != "" {
+			ui.Row(c).Shrink(0).Justify(ui.End).Padding(0, sidebarEnd, 6, 0).Children(func() { s.updateBadge(c, version) })
+		}
 	}
+}
+
+// searchButton opens the global search (⌘K): drawn as a search field at the
+// top of the sidebar, an icon on the rail.
+func (s *Shell) searchButton(c *ui.Context, rail bool) {
+	k, sz := env.Tokens(c), env.Sizes(c)
+	if rail {
+		ui.Row(c).Shrink(0).Justify(ui.Center).Children(func() {
+			env.Button(c.Key("sb:search"), env.Btn{Kind: env.Plain, Icon: "search", IconOnly: true, Label: i18n.T("全局搜索"), OnClick: s.OpenSearch})
+		})
+		return
+	}
+	btn := ui.ButtonBase(c.Key("sb:search")).Row().MinHeight(sz.Control).Padding(4, 12).Gap(8).
+		Radius(env.RadiusFull).AlignItems(ui.Center).Shrink(0).Label(i18n.T("全局搜索")).Cursor(ui.CursorPointer).
+		Background(k.Track).TextColor(k.Muted).OnClick(s.OpenSearch)
+	hoverGround(c, btn, env.RadiusFull)
+	btn.Children(func() {
+		s.env.Kit.Icon(c, "search", sz.IconInline)
+		env.OneLine(c, env.Text(c, env.TextBody, i18n.T("搜索"))).Grow(1)
+		if s.opts.Mobile {
+			return
+		}
+		hint, tip := "⌘K", i18n.T("全局搜索 (⌘K)")
+		if !s.opts.Mac {
+			hint, tip = "Ctrl+K", i18n.T("全局搜索 (Ctrl+K)")
+		}
+		btn.Tooltip(tip)
+		if env.TextScale(c) < 1.5 { // no room for both
+			env.Text(c, env.TextMini, hint).SingleLine().Shrink(0)
+		}
+	})
+}
+
+// hoverGround lays Hover over el, whose corners are radius, while the
+// pointer is on it.
+func hoverGround(c *ui.Context, el ui.Element, radius float32) {
+	hover := env.Tokens(c).Hover
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		if el.Valid() && el.Hovered() {
+			p.Fill(r, hover, min(radius, r.H/2))
+		}
+	})
 }
 
 // captureShown reports whether the sidebar has 抓包: once it is turned on in
@@ -96,121 +233,222 @@ func (s *Shell) shortcutLabel(key string) string {
 	return "Ctrl+" + key
 }
 
-// sidebar draws the groups of destinations.
-func (s *Shell) sidebar(c *ui.Context, st model.Status, vib bool) {
-	t := c.Theme()
+// navItems draws the pages, in groups set apart by the space between them,
+// and 设置 under them. Where the window is too low for all of them, the
+// groups scroll.
+func (s *Shell) navItems(c *ui.Context, st model.Status) {
 	visible := s.sidebarVisibleOrder()
-	hints := make(map[env.Page]string, 10)
-	for i, p := range visible {
-		if i >= 9 {
-			break
-		}
-		hints[p] = s.shortcutLabel(fmt.Sprint(i + 1))
+	hints := map[env.Page]string{env.Settings: s.shortcutLabel(",")}
+	for i, p := range visible[:min(len(visible), 9)] {
+		hints[p] = s.shortcutLabel(strconv.Itoa(i + 1))
 	}
-	hints[env.Settings] = s.shortcutLabel(",")
-	page := string(s.page)
-	item := func(p env.Page) ui.Element {
-		e := ui.SidebarItem(c, string(p), Icon(pageIcons[string(p)]), env.Title(p))
-		if h := hints[p]; h != "" {
-			e.Tooltip(env.Title(p) + " (" + h + ")")
-		}
-		if p == env.Conns && st.Connections > 0 && st.Core == model.CoreRunning {
-			e.Children(func() {
-				ui.Badge(c, fmt.Sprint(st.Connections)).FontFeatures("tnum")
+	between, inset := float32(16), s.navInset()
+	if s.form == env.FormTablet {
+		between = 12
+	}
+	level, room := env.TextBodyStrong, env.NavWidth(c)-navStart-sidebarEnd-3*inset-env.Sizes(c).Icon
+	if s.nav == env.NavRail {
+		level, room = env.TextMini, railText
+	}
+	size := navFit(c, level, room, navTitles()...)
+	ui.Scroll(c.Key("sb:pages")).Grow(1).Basis(0).MinHeight(0).Gap(between).Children(func() {
+		for _, group := range sidebarGroups {
+			ui.Column(c).Gap(2).Shrink(0).Children(func() {
+				for _, p := range group {
+					if p != env.Capture || s.captureShown() {
+						s.navItem(c, p, st, hints[p], size)
+					}
+				}
 			})
 		}
-		if p == env.Capture && s.sbCap.Enabled {
-			e.Children(func() { ui.Badge(c, i18n.T("解密中")) }) // docs/capture.md §7.2 指示
+	})
+	s.navItem(c, env.Settings, st, hints[env.Settings], size)
+}
+
+// navInset is a sidebar's item's padding, and the gaps between its parts.
+func (s *Shell) navInset() float32 {
+	if s.form == env.FormTablet {
+		return 12
+	}
+	return 10
+}
+
+// navItem is page p's item: a row of the sidebar, on the rail its icon over
+// its name, which is of the given size.
+func (s *Shell) navItem(c *ui.Context, p env.Page, st model.Status, hint string, size float32) {
+	k, sz := env.Tokens(c), env.Sizes(c)
+	rail, on := s.nav == env.NavRail, p == s.page
+	name, icon := env.Title(p), pageIcons[string(p)]
+	fg, note, level := k.Nav, k.Muted, env.TextBody
+	if on {
+		// Muted is too faint on Selected.
+		fg, note, level = k.Text, k.Text, env.TextBodyStrong
+	}
+	count := ""
+	if p == env.Conns && st.Connections > 0 && st.Core == model.CoreRunning {
+		count = strconv.Itoa(st.Connections)
+	}
+	decrypting := p == env.Capture && s.sbCap.Enabled // docs/capture.md §7.2 指示
+
+	item, radius := ui.Row(c.Key("sb:"+string(p))), float32(10)
+	switch {
+	case rail:
+		radius = 16
+		item.Column().Center().MinHeight(56).Padding(4, 0).Gap(4)
+	case s.form == env.FormTablet:
+		radius = 14
+		item.AlignItems(ui.Center).MinHeight(env.TouchSize).Padding(4, s.navInset()).Gap(s.navInset())
+	default:
+		item.AlignItems(ui.Center).MinHeight(sz.Control).Padding(4, s.navInset()).Gap(s.navInset())
+	}
+	// The count and 解密中 are said after the name, not as part of it.
+	more := count
+	if decrypting {
+		more = i18n.T("解密中")
+	}
+	item.Label(name).Description(more)
+	item.Shrink(0).Radius(radius).TextColor(fg).Focusable().FocusRingOffset(-2).Role(ui.RoleLink).Cursor(ui.CursorPointer)
+	hoverGround(c, item, radius)
+	if on {
+		item.Background(k.Selected).Current(ui.CurrentPage)
+	}
+	if !s.opts.Mobile {
+		tip := name
+		if hint != "" {
+			tip += " (" + hint + ")"
 		}
-		return e
+		item.Tooltip(tip)
 	}
-	// Every line spans what the items' selection does, 10 from the edges:
-	// ui.Sidebar has that padding itself, its siblings do not.
-	divider := func(side float32) {
-		ui.Box(c).Height(1).Background(t.Border).Margin(6, side).Shrink(0)
-	}
-	main := ui.Sidebar(c, &page, func() {
-		for i, group := range sidebarGroups {
-			if i > 0 {
-				divider(0)
+	item.Children(func() {
+		if !rail {
+			s.env.Kit.Icon(c, icon, sz.Icon)
+			row := ui.Row(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).AlignItems(ui.Center).GapX(s.navInset())
+			if env.TextScale(c) > 1 { // what does not fit beside the name goes under it
+				row.Wrap()
 			}
-			for _, p := range group {
-				if p == env.Capture && !s.captureShown() {
-					continue
+			row.Children(func() {
+				env.OneLine(c, env.Text(c, level, name)).FontSize(size).Grow(1).Shrink(1)
+				switch {
+				case decrypting:
+					env.Tag(c, i18n.T("解密中"), "orange")
+				case count != "":
+					caption, _ := env.TextStyle(c, env.TextCaption)
+					env.Num(c, env.TextCaption, count).FontSize(min(caption, size)).TextColor(note).SingleLine().Shrink(0)
 				}
-				item(p)
-			}
+			})
+			return
 		}
-	}).Grow(1).Label(i18n.T("页面"))
-	if vib {
-		main.Background(ui.Transparent)
-	}
-	if main.Changed() {
-		s.navigate(env.Page(page), "")
-	}
-	divider(10)
-	bottom := ui.Sidebar(c, &page, func() { item(env.Settings) }).Shrink(0).Label(i18n.T("更多"))
-	if vib {
-		bottom.Background(ui.Transparent)
-	}
-	if bottom.Changed() {
-		s.navigate(env.Page(page), "")
+		ui.Row(c).Shrink(0).Children(func() {
+			s.env.Kit.Icon(c, icon, sz.Icon)
+			switch {
+			case decrypting: // the status under the pages says it in words
+				ui.Row(c).Absolute().Top(-2).Left(20).Children(func() { env.StatusDot(c, k.Warn, false) })
+			case count != "":
+				// A width of its own: the icon's, which it would have, cuts it.
+				if st.Connections > 99 {
+					count = "99+"
+				}
+				env.Num(c, env.TextMini, count).FontSize(navFit(c, env.TextMini, railCount, "99+")).TextColor(note).
+					SingleLine().Width(railCount).Absolute().Top(-4).Left(24)
+			}
+		})
+		env.Text(c, env.TextMini, name).FontSize(size).MaxLines(2).TextAlign(ui.Center)
+	})
+	if item.Clicked() {
+		s.navigate(p, "")
 	}
 }
 
-// statusBar is the sidebar's bottom status (docs/design.md §4 table).
-func (s *Shell) statusBar(c *ui.Context, st model.Status) {
-	t := c.Theme()
-	k := s.env.Kit
-	bar := env.ClickableColumn(c, i18n.T("状态：回到概览")).Padding(10, 16, 12, 16).Gap(4).Shrink(0)
-	bar.Children(func() {
-		ui.Box(c).Height(1).Background(t.Border).Margin(0, -6, 8, -6)
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			switch st.Core {
-			case model.CoreRunning:
-				k.Dot(c, "green")
-				ui.Text(c, i18n.Tf("运行中 · %s", env.ModeName(st.Mode))).FontSize(12).SingleLine()
-			case model.CoreStarting:
-				ui.Spinner(c).Size(12, 12).Label(i18n.T("启动中"))
-				ui.Text(c, i18n.T("启动中…")).FontSize(12)
-			case model.CoreError:
-				k.Dot(c, "red")
-				ui.Text(c, i18n.T("内核异常")).FontSize(12).TextColor(t.Danger)
-			case model.CoreMissing:
-				k.Dot(c, "red")
-				ui.Text(c, i18n.T("未找到内核")).FontSize(12).TextColor(t.Danger)
-			default:
-				k.Dot(c, "gray")
-				ui.Text(c, i18n.T("未启动")).FontSize(12).TextColor(t.TextMuted)
+// statusBar is the last line of the navigation: how the connection is
+// (env.ConnState), and the mode. A click goes to 概览.
+func (s *Shell) statusBar(c *ui.Context, st model.Status, rail bool) {
+	k := env.Tokens(c)
+	conn := env.ConnStateOf(st, s.opts.Mobile)
+	text, color, why := conn.Label(), k.Text, ""
+	mode := i18n.Tf("%s模式", env.ModeName(st.Mode))
+	if conn == env.ConnError {
+		// What went wrong has the line to itself.
+		color, why, mode = k.BadText, env.ConnReason(st), ""
+		if !rail {
+			text = why
+		}
+	}
+	capText := ""
+	if s.sbCap.Enabled {
+		// HTTPS decryption on: impossible to miss (docs/capture.md §7.2)
+		capText = capture.StatusText(s.sbCap)
+	}
+	var said []string
+	for _, x := range []string{text, why, mode, capText} {
+		if x != "" && (len(said) == 0 || said[len(said)-1] != x) {
+			said = append(said, x)
+		}
+	}
+	bar := env.ClickableColumn(c.Key("sb:status"), i18n.T("状态：回到概览")).Description(strings.Join(said, " · ")).
+		Shrink(0).Justify(ui.Center).Gap(4).FocusRingOffset(-2)
+	radius := float32(10)
+	if s.opts.Mobile {
+		radius = 14
+		bar.MinHeight(env.TouchSize)
+	}
+	bar.Radius(radius)
+	hoverGround(c, bar, radius)
+	bar.OnClick(func() { s.navigate(env.Overview, "") })
+	dot := env.ToneOf(c, conn.Kind()).Dot
+	if rail {
+		// As large as the names above.
+		size := navFit(c, env.TextMini, railText, append(navTitles(), text, mode, i18n.T("解密中"))...)
+		bar.Padding(8, 2).MarginBottom(8).AlignItems(ui.Center).Children(func() {
+			line := func(s string, col ui.Color) {
+				env.Text(c, env.TextMini, s).FontSize(size).TextColor(col).MaxLines(2).TextAlign(ui.Center)
+			}
+			env.StatusDot(c, dot, conn == env.ConnStarting)
+			line(text, color)
+			if mode != "" {
+				line(mode, k.Muted)
+			}
+			if capText != "" {
+				line(i18n.T("解密中"), k.WarnText)
 			}
 		})
-		if cs := s.sbCap; cs.Enabled {
-			// HTTPS decryption on: impossible to miss (docs/capture.md §7.2)
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				k.Dot(c, "orange")
+		return
+	}
+	// A reason, or the state in English, may take a second line; enlarged,
+	// more, with the mode under it.
+	large, lines := env.TextScale(c) > 1, 2
+	if large {
+		lines = 4
+	}
+	bar.Padding(6, 10).MarginBottom(8).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			env.StatusDot(c, dot, conn == env.ConnStarting)
+			texts := ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).Basis(0).MinWidth(0)
+			if large {
+				texts.Column().Gap(2).AlignItems(ui.Stretch)
+			}
+			texts.Children(func() {
+				label := env.Text(c, env.TextCaption, text).TextColor(color).MaxLines(lines)
+				if !large {
+					label.Grow(1).Shrink(1).Basis(0).MinWidth(0)
+				}
+				if why != "" {
+					label.Tooltip(st.CoreError)
+				}
+				if mode != "" {
+					env.OneLine(c, env.Text(c, env.TextCaption, mode)).TextColor(k.Muted).Shrink(0)
+				}
+			})
+		})
+		if capText != "" {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				env.StatusDot(c, k.Warn, false)
 				// Paused with a reason, hosts, apps and time left run past
-				// the 200 pt sidebar (more so in English): two lines, and
-				// the whole text on hover.
-				txt := capture.StatusText(cs)
-				ui.Text(c, txt).FontSize(11).TextColor(t.Warning).MaxLines(2).Shrink(1).Tooltip(txt)
+				// the sidebar (more so in English): two lines, and the whole
+				// text on hover.
+				env.Text(c, env.TextMini, capText).TextColor(k.WarnText).MaxLines(lines).Shrink(1).Tooltip(capText)
 			})
 		}
-		if st.Core == model.CoreRunning {
-			if st.SystemProxy && !s.opts.Mobile { // the system VPN in its place there
-				ui.Text(c, i18n.T("系统代理已开启")).FontSize(11).TextColor(t.TextMuted).Margin(0, 0, 0, 12)
-			}
-			// The active core on one line; a long custom build string is
-			// cut there, its whole text on hover.
-			if v := st.CoreVersion; v != "" {
-				ui.Text(c, "Mihomo "+v).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Margin(0, 0, 0, 12).Tooltip("Mihomo " + v)
-			}
-			ui.Text(c, "↑ "+env.FmtSpeed(st.Up)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").Margin(0, 0, 0, 12)
-			ui.Text(c, "↓ "+env.FmtSpeed(st.Down)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").Margin(0, 0, 0, 12)
-		}
 	})
-	if bar.Clicked() {
-		s.navigate(env.Overview, "")
-	}
 }
 
 // shortcuts are ⌘1–⌘9 for the first nine visible sidebar pages, ⌘, for

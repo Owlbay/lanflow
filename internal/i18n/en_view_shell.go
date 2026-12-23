@@ -13,10 +13,10 @@ func init() {
 			"测速中": "Testing latency",
 
 			// internal/view/shell.go
-			"澜流仍在%s运行":           "Lanflow keeps running in %s",
-			"点击%s图标可以打开窗口或退出澜流。": "Click the icon in %s to open the window or quit Lanflow.",
-			"全局快捷键保持关闭。":         "The global shortcut stays off.",
-			"仍使用原来的快捷键 %s。":      "The previous shortcut %s stays in use.",
+			"澜流仍在%s运行":      "Lanflow keeps running in %s",
+			"点击图标可打开窗口或退出":  "Click the icon to open the window or quit.",
+			"全局快捷键保持关闭。":    "The global shortcut stays off.",
+			"仍使用原来的快捷键 %s。": "The previous shortcut %s stays in use.",
 			"无法注册快捷键 %s：可能已被其他应用占用。%s可以换一个组合键再试。": "Could not register the shortcut %s: another app may hold it. %s Try another combination.",
 			"标题栏": "Title bar",
 
@@ -38,7 +38,10 @@ func init() {
 			"「%s」的配置未通过校验，当前配置保持不变。":      "The config of “%s” failed validation; the current config is unchanged.",
 			"配置未通过校验，当前配置保持不变。":           "The config failed validation; the current config is unchanged.",
 
-			// internal/view/shell_sidebar.go
+			// internal/view/shell_sidebar.go, internal/view/env/connstate.go
+			"没有应用走代理": "No apps using proxy",
+			"%s模式":    "%s mode",
+			"状态：回到概览": "Status: back to Overview",
 
 			// internal/view/shell_update.go
 			"澜流有新版本 %s": "Lanflow %s is available",
@@ -58,8 +61,6 @@ func init() {
 			"无":            "None",
 			"订阅：%s":        "Subscription: %s",
 			"打开澜流":         "Open Lanflow",
-			"状态：回到概览":      "Status: back to Overview",
-			"运行中 · %s":     "Running · %s",
 		}
 	})
 }

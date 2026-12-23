@@ -517,7 +517,7 @@ func (p *Page) drawTile(c *ui.Context, t *ui.Theme, r row) {
 	}
 	pad, gap := float32(cardPad), float32(markGap)
 	if !env.TwoColumns(c) { // the longest name whole in a fifth of the smallest window
-		pad, gap = 8, 6
+		pad, gap = 7, 6
 	}
 	ui.Row(c.Key(r.id)).Grow(1).Shrink(1).Basis(0).MinWidth(0).Height(tallHeight).PaddingX(pad).Gap(gap).AlignItems(ui.Center).
 		Role(ui.RoleGroup).Label(r.label()).Tooltip(tip).Children(func() {

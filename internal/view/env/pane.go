@@ -22,8 +22,28 @@ const (
 	MinListWidth   = 320
 )
 
-// sidebarWidth is the shell's sidebar, which the page content never gets.
-const sidebarWidth = 200
+// The width of the shell's navigation beside the page, which the page's
+// content never gets: a computer's sidebar, a tablet's, and the rail of a
+// tablet held upright.
+const (
+	SidebarWidth       = 212
+	SidebarWidthTablet = 214
+	RailWidth          = 88
+)
+
+// NavWidth is how wide the navigation beside the page is in this window: 0
+// on a phone, whose bar is under it.
+func NavWidth(c *ui.Context) float32 {
+	switch w, _ := c.Size(); {
+	case FormOf(c) == FormPhone:
+		return 0
+	case FormOf(c) == FormDesktop:
+		return SidebarWidth
+	case w < NavSidebarWidth:
+		return RailWidth
+	}
+	return SidebarWidthTablet
+}
 
 // PaneSize keeps *v, a resizable pane's size, in the remembered UI state
 // under key: the first call for key loads the stored size into *v (a
@@ -98,6 +118,6 @@ func DetailEdge(c *ui.Context, w *float32, def float32) float32 {
 // leaves the list MinListWidth in the window.
 func ClampDetail(c *ui.Context, w float32) float32 {
 	win, _ := c.Size()
-	hi := max(win-sidebarWidth-MinListWidth, MinDetailWidth)
+	hi := max(win-NavWidth(c)-MinListWidth, MinDetailWidth)
 	return min(max(w, MinDetailWidth), hi)
 }

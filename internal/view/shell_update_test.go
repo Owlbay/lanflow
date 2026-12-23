@@ -439,7 +439,7 @@ func TestUpdateToastOpensDialog(t *testing.T) {
 	withUpdate(s, &fakeAppUpdate{version: "0.2.0", notes: "- 新增"}, nil)
 	s.CheckUpdatesAtLaunch()
 	tt.Frame()
-	if !tt.HasText("澜流有新版本 0.2.0") || !tt.HasText("点击查看更新内容，或稍后点侧栏顶部的 NEW") {
+	if !tt.HasText("澜流有新版本 0.2.0") || !tt.HasText("稍后可点侧栏顶部的 NEW 查看") {
 		t.Fatalf("toast: %q", tt.Texts())
 	}
 	if tt.HasText("前往设置") {
