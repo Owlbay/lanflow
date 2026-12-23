@@ -84,14 +84,14 @@ func (s *Shell) desktopToasts(c *ui.Context) {
 		// In the bottom left corner of the page area, the one place pages
 		// keep free: the top of every page is its header (title, 代理's
 		// search field, tools) and then the controls toasts mostly answer
-		// (概览's switches); the map's controls are at the bottom center,
+		// (概览's switches); the map's controls are at the map's top right,
 		// 「复制」 of 终端代理 and the tables' last columns at the bottom
 		// right, 「回到底部」 at the bottom center of 日志.
-		viewport.Justify(ui.End).AlignItems(ui.Start).Gap(8).Padding(0, 16, 16, SidebarWidth+1+16)
+		viewport.Justify(ui.End).AlignItems(ui.Start).Gap(8).Padding(0, 24, 20, SidebarWidth+1+24)
 		for _, tt := range toasts {
 			p := ui.ToastBase(c, tt)
 			opacity, dy := toastFade(c, tt, p.Left())
-			box := p.Root.Row().AlignItems(ui.Center).Gap(10).Padding(8, 8, 8, 12).Radius(10).MaxWidth(toastWidth).
+			box := p.Root.Row().AlignItems(ui.Center).Gap(10).Padding(8, 8, 8, 12).Radius(12).MaxWidth(toastWidth).
 				Background(fill).Border(1, t.Border).TextColor(t.Text).
 				Shadow(0, 8, 24, 0, shadow).Opacity(opacity).Translate(0, dy)
 			box.Children(func() {

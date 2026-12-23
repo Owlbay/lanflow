@@ -179,7 +179,7 @@ func (k kit) Empty(c *ui.Context, icon, title, desc string, actions func()) {
 			ui.Text(c, desc).FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(440)
 		}
 		if actions != nil {
-			ar := ui.Row(c).Gap(8).Margin(10, 0, 0, 0).AlignItems(ui.Center)
+			ar := ui.Row(c).Gap(8).Margin(10, 0, 0, 0).AlignItems(ui.Stretch)
 			if k.phone && env.Material() {
 				ar.Wrap().Justify(ui.Center)
 			}
@@ -226,8 +226,9 @@ func (k kit) Banner(c *ui.Context, kind, msg string, actions func()) {
 
 // Tag draws a small pill; kind is "accent", "gray", "green", "orange", "red".
 func (kit) Tag(c *ui.Context, text, kind string) {
-	col := statusColor(c.Theme(), kind)
-	ui.Text(c, text).FontSize(11).Padding(1, 6).Radius(999).Background(col.Alpha(0.14)).TextColor(col).SingleLine().Shrink(0)
+	t := c.Theme()
+	col := statusColor(t, kind)
+	ui.Text(c, text).FontSize(12).Padding(1, 6).Radius(999).Background(col.Alpha(0.14)).TextColor(env.StatusText(t, col)).SingleLine().Shrink(0)
 }
 
 // Delay draws a latency label colored by env.DelayKind, a spinner while testing.
@@ -236,7 +237,8 @@ func (kit) Delay(c *ui.Context, ms int, testing bool) {
 		ui.Spinner(c).Label(i18n.T("测速中")).Size(14, 14)
 		return
 	}
-	col := statusColor(c.Theme(), env.DelayKind(ms))
+	t := c.Theme()
+	col := env.StatusText(t, statusColor(t, env.DelayKind(ms)))
 	ui.Text(c, env.FmtDelay(ms, false)).FontSize(12).TextColor(col).FontFeatures("tnum").SingleLine().Shrink(0)
 }
 

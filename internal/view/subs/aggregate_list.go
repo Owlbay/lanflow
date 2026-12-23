@@ -65,7 +65,7 @@ func (p *Page) aggregatesView(c *ui.Context) {
 		return
 	}
 
-	k.Header(c, i18n.T("聚合订阅"), i18n.T("多个来源合成一个订阅，在本机编辑维护"), func() {
+	k.Header(c, i18n.T("聚合订阅|页"), i18n.T("多个来源合成一个订阅，在本机编辑维护"), func() {
 		if len(subs) > 1 {
 			if ui.Button(c, i18n.T("全部更新")).Disabled(p.updatingAny(subs)).Clicked() {
 				for _, s := range subs {

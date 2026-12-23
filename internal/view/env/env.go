@@ -101,7 +101,7 @@ func Title(p Page) string {
 	case Capture:
 		return i18n.T("抓包")
 	case Aggregate:
-		return i18n.T("聚合订阅")
+		return i18n.T("聚合订阅|页")
 	case Settings:
 		return i18n.T("设置")
 	}
