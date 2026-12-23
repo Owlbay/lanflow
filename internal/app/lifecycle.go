@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"lanflow/internal/controller"
 	"lanflow/internal/core"
 	"lanflow/internal/fsx"
 	"lanflow/internal/i18n"
@@ -24,6 +25,9 @@ const (
 	startTimeout    = 40 * time.Second
 	validateTimeout = 20 * time.Second
 	ctrlTimeout     = 10 * time.Second
+	// The core loads one config at a time: loading the previous one again
+	// waits until a load that was given up on has ended.
+	reloadRestoreTimeout = 60 * time.Second
 
 	// Crash recovery exponential backoff & circuit breaker defaults (P1-1A).
 	crashBackoffBase  = 1 * time.Second
@@ -892,6 +896,11 @@ func (s *Service) reloadPrepared(p prepared) error {
 // without failing the reload request. A failed check reloads the restored
 // config as well as restoring it on disk. restoring tells check to verify
 // the previous runtime after rollback instead of the requested change.
+//
+// A core that did not answer (reloadRefused) may have taken the config all
+// the same: Mihomo switches the rules first and then downloads what is
+// missing, which may outlast the request. It is told to load the restored
+// config too, so that it runs what the user is told it runs.
 func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Context, restoring bool) error) (err error) {
 	if !s.running() {
 		p.discard()
@@ -913,12 +922,16 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 	s.mu.Lock()
 	s.holdRuleFetchesLocked()
 	s.mu.Unlock()
+	ids := prevIDs // of what the core runs when this fails; nil: not known
 	ctx, cancel := s.svcCtx(ctrlTimeout * 2)
 	path, err := s.reloadPath(ctx)
-	attempted := err == nil
+	attempted, refused := err == nil, false
 	if err == nil {
 		if err = s.d.ctrl.ReloadConfig(ctx, path); err == nil {
+			ids = p.ids
 			s.setRunningRules(p.ids)
+		} else if refused = reloadRefused(err); !refused {
+			ids = nil
 		}
 	}
 	if err == nil && check != nil {
@@ -937,20 +950,31 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 		if rerr != nil {
 			restoreErr = rerr
 			s.alog.Errorf("reload config: %v", rerr)
-		} else if (path != "" && path != s.runtime) || (check != nil && attempted) {
+		} else if load := attempted && (check != nil || !refused); load || (path != "" && path != s.runtime) {
 			// The helper's copy is now the config the core refused, and it
 			// is the file that core reads when it is told to reload its own
 			// config: stage the restored one again.
-			rctx, rcancel := s.svcCtx(ctrlTimeout)
+			wait := ctrlTimeout
+			if load {
+				wait = reloadRestoreTimeout
+			}
+			rctx, rcancel := s.svcCtx(wait)
 			restored, serr := s.reloadPath(rctx)
 			if serr != nil {
 				restoreErr = serr
 				s.alog.Warnf("reload config: restore the helper's copy: %v", serr)
-			} else if check != nil && attempted {
+			} else if load {
 				restoreErr = s.d.ctrl.ReloadConfig(rctx, restored)
-				if restoreErr == nil {
-					s.setRunningRules(prevIDs) // else the core still runs p
-					restoreErr = check(rctx, true)
+				switch {
+				case restoreErr == nil:
+					if ids = prevIDs; ids == nil { // not known since an earlier failure
+						ids = s.runtimeRuleIDsLocked()
+					}
+					if check != nil {
+						restoreErr = check(rctx, true)
+					}
+				case !refused && !reloadRefused(restoreErr):
+					ids = nil // either config
 				}
 			}
 			rcancel()
@@ -959,7 +983,7 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 		s.state.runtimeHash, s.state.hasRuntime, s.state.runtimeLines = prevHash, prevHas, nil
 		s.state.runtimeDNS, s.state.groupIcons = prevDNS, prevIcons
 		s.state.dialers = prevDialers
-		s.dropRuleFetchesLocked()
+		s.setRunningRulesLocked(ids)
 		s.mu.Unlock()
 		if restoreErr != nil {
 			return fmt.Errorf(i18n.T("内核重新加载配置失败：%v；恢复运行配置也失败：%v。请重新启动内核。"), err, restoreErr)
@@ -977,6 +1001,14 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 	s.syncDNS()
 	s.afterConfigChange()
 	return nil
+}
+
+// reloadRefused reports whether err is the core's own answer to a reload, a
+// refusal: it goes on with the config it had. After any other failure (no
+// answer in time, a broken connection) which config it runs is not known.
+func reloadRefused(err error) bool {
+	var ce *controller.Error
+	return errors.As(err, &ce) && ce.Status != 0
 }
 
 // afterConfigChange refreshes everything the controller reports after a

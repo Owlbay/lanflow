@@ -387,7 +387,7 @@ func TestReloadKeepsOldRuntimeOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(h.s.runtime)
-	h.ctrl.reloadFn = func(string) error { return errors.New("boom") }
+	h.ctrl.reloadFn = func(string) error { return errRefused }
 	set := h.s.Settings()
 	set.DNS.TakeOver = true
 	if err := h.s.SaveSettings(set); err == nil {

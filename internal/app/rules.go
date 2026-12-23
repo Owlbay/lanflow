@@ -103,13 +103,16 @@ func (s *Service) refreshRules() {
 
 // holdRuleFetchesLocked discards the answers to every GET /rules, those sent
 // from now on too, while the core is given another config: which one answers
-// is not known. dropRuleFetchesLocked ends it. Call with mu held.
+// is not known. Only setRunningRulesLocked ends it. Call with mu held.
 func (s *Service) holdRuleFetchesLocked() { s.state.rulesFloor = math.MaxUint64 }
 
 // dropRuleFetchesLocked discards the answers to every GET /rules sent so far
-// and makes the list due for a refresh; call with mu held.
+// and makes the list due for a refresh. It leaves holdRuleFetchesLocked in
+// force, as a rule may be disabled while the core loads. Call with mu held.
 func (s *Service) dropRuleFetchesLocked() {
-	s.state.rulesFloor = s.state.rulesSeq
+	if s.state.rulesFloor != math.MaxUint64 {
+		s.state.rulesFloor = s.state.rulesSeq
+	}
 	s.state.rulesAt = time.Time{}
 }
 

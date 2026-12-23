@@ -108,9 +108,10 @@ func (s *Service) runtimeRuleIDsLocked() ruleIDs {
 }
 
 // setRunningRulesLocked records that the core now runs the config whose
-// custom rules are at ids; call with mu held.
+// custom rules are at ids, and ends holdRuleFetchesLocked; call with mu held.
 func (s *Service) setRunningRulesLocked(ids ruleIDs) {
 	s.state.ruleIDs = ids
+	s.state.rulesFloor = s.state.rulesSeq
 	s.dropRuleFetchesLocked()
 }
 

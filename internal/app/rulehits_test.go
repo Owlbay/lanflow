@@ -44,6 +44,9 @@ type ruleCore struct {
 	rules    []controller.Rule
 	reject   func(config string) error // when set, decides each load
 	onReload func()                    // called while a reload runs, before it is loaded
+	answer   func() error              // when set, what a reload returns once it is loaded
+	patience []time.Duration           // how long each reload was given
+	rulesErr error                     // when set, what Rules returns
 	hold     chan struct{}             // when set, Rules answers only once it is closed ...
 	held     chan struct{}             // ... after sending here that it has its answer
 	calls    atomic.Int32
@@ -85,21 +88,55 @@ func (c *ruleCore) load(path string) error {
 	return nil
 }
 
-func (c *ruleCore) ReloadConfig(_ context.Context, path string) error {
+func (c *ruleCore) ReloadConfig(ctx context.Context, path string) error {
 	c.mu.Lock()
 	during := c.onReload
+	end, _ := ctx.Deadline()
+	c.patience = append(c.patience, time.Until(end))
 	c.mu.Unlock()
 	if during != nil {
 		during()
 	}
-	return c.load(path)
+	if err := c.load(path); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	answer := c.answer
+	c.mu.Unlock()
+	if answer != nil {
+		return answer()
+	}
+	return nil
 }
+
+func (c *ruleCore) DisableRules(_ context.Context, rules map[int]bool) error {
+	c.set(func() {
+		c.rules = slices.Clone(c.rules)
+		for i, off := range rules {
+			n := int64(0)
+			if x := c.rules[i].Extra; x != nil {
+				n = int64(x.HitCount)
+			}
+			c.rules[i] = withExtra(c.rules[i], n, off)
+		}
+	})
+	return nil
+}
+
+// The two ways a reload fails: the core says no, or does not say.
+var (
+	errRefused    = &controller.Error{Op: "reload", Status: http.StatusBadRequest, Message: "refused"}
+	errUnanswered = &controller.Error{Op: "reload", Message: "timeout"}
+)
 
 func (c *ruleCore) Rules(ctx context.Context) ([]controller.Rule, error) {
 	c.calls.Add(1)
 	c.mu.Lock()
-	out, hold, held := slices.Clone(c.rules), c.hold, c.held
+	out, hold, held, err := slices.Clone(c.rules), c.hold, c.held, c.rulesErr
 	c.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	if hold != nil {
 		held <- struct{}{}
 		select {
@@ -236,7 +273,7 @@ func TestRuleMarksAfterFailedReload(t *testing.T) {
 	rc.set(func() {
 		rc.reject = func(y string) error {
 			if strings.Contains(y, "bad.com") {
-				return errors.New("refused")
+				return errRefused
 			}
 			return nil
 		}
@@ -256,7 +293,7 @@ func TestRuleMarksAfterFailedReload(t *testing.T) {
 		t.Fatalf("positions kept for the config in force = %v", ids)
 	}
 	// The same text under another ID is the same config to the file.
-	rc.set(func() { rc.reject = func(string) error { return errors.New("refused") } })
+	rc.set(func() { rc.reject = func(string) error { return errRefused } })
 	h.s.opMu.Lock()
 	twin := a
 	twin.ID = "twin"
@@ -308,7 +345,7 @@ func TestRuleMarksFollowRestoredConfig(t *testing.T) {
 				h.s.refreshRules()
 				wantListed(t, h.s, lineVPN, lb, la, lineOrg, lineMatch) // it runs the new config now
 				if restoreFails {
-					rc.set(func() { rc.reject = func(string) error { return errors.New("gone") } })
+					rc.set(func() { rc.reject = func(string) error { return errRefused } })
 				}
 				return errors.New("check failed")
 			})
@@ -320,6 +357,170 @@ func TestRuleMarksFollowRestoredConfig(t *testing.T) {
 				wantListed(t, h.s, lineVPN, lb, la, lineOrg, lineMatch)
 			} else {
 				wantListed(t, h.s, lineVPN, la, lineOrg, lineMatch)
+			}
+		})
+	}
+}
+
+// A reload the core did not answer may have been taken: the old config is
+// loaded again, and the marks are those of the config the core runs, or none
+// when that is not known.
+func TestRuleMarksAfterUnansweredReload(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		answer  error // of the reload
+		restore error // of loading the old config again
+	}{
+		{"restored", errUnanswered, nil},
+		{"restored after a bare timeout", context.DeadlineExceeded, nil},
+		{"restore unanswered", errUnanswered, errUnanswered},
+		{"restore refused", errUnanswered, errRefused},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h, rc := newRuleHarness(t, "vpn")
+			if err := h.s.StartCore(); err != nil {
+				t.Fatal(err)
+			}
+			a := addRule(t, h, "DOMAIN-SUFFIX", "a.com", "DIRECT")
+			la := "DomainSuffix,a.com,DIRECT"
+			before, err := os.ReadFile(h.s.runtime)
+			if err != nil {
+				t.Fatal(err)
+			}
+			script := func(errs ...error) {
+				rc.set(func() {
+					rc.patience = nil
+					rc.reject = func(string) error {
+						if len(errs) > 0 && errs[0] == errRefused {
+							errs = errs[1:]
+							return errRefused
+						}
+						return nil
+					}
+					rc.answer = func() error {
+						if len(errs) == 0 {
+							return nil
+						}
+						err := errs[0]
+						errs = errs[1:]
+						return err
+					}
+				})
+			}
+			save := func() error {
+				_, err := h.s.SaveCustomRule(model.CustomRule{Type: "DOMAIN", Payload: "b.com", Target: "REJECT"})
+				return err
+			}
+
+			script(c.answer, c.restore)
+			err = save()
+			if want := map[bool]string{true: "仍在使用之前的配置", false: "恢复运行配置也失败"}[c.restore == nil]; err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("err = %v, want %q", err, want)
+			}
+			if b, _ := os.ReadFile(h.s.runtime); string(b) != string(before) || len(h.s.CustomRules()) != 1 {
+				t.Fatal("the change was not taken back")
+			}
+			// The core loads one config at a time, and the load given up on
+			// still runs.
+			if len(rc.patience) != 2 || rc.patience[1] < 30*time.Second {
+				t.Fatalf("the reloads were given %v", rc.patience)
+			}
+			h.s.refreshRules()
+			switch c.restore {
+			case nil:
+				wantListed(t, h.s, lineVPN, la+" ="+a.ID, lineOrg, lineMatch)
+				return
+			case errRefused:
+				wantListed(t, h.s, lineVPN, "Domain,b.com,REJECT", la, lineOrg, lineMatch)
+			default:
+				wantListed(t, h.s, lineVPN, la, lineOrg, lineMatch)
+			}
+
+			// They are back once the core is known to run the old config ...
+			script(errUnanswered)
+			if err := save(); err == nil {
+				t.Fatal("an unanswered reload succeeded")
+			}
+			h.s.refreshRules()
+			wantListed(t, h.s, lineVPN, la+" ="+a.ID, lineOrg, lineMatch)
+			// ... or a new one.
+			script()
+			if err := save(); err != nil {
+				t.Fatal(err)
+			}
+			wantListed(t, h.s, lineVPN, "Domain,b.com,REJECT ="+h.s.CustomRules()[0].ID, la+" ="+a.ID, lineOrg, lineMatch)
+		})
+	}
+}
+
+// Disabling a rule while the core loads does not let the new rules in under
+// the old positions.
+func TestDisableRuleDuringReload(t *testing.T) {
+	t.Parallel()
+	h, rc := newRuleHarness(t, "vpn")
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	a := addRule(t, h, "DOMAIN-SUFFIX", "a.com", "DIRECT")
+	old := listed(h.s)
+	rc.set(func() {
+		rc.answer = func() error { // the rules are switched, providers still load
+			for _, off := range []bool{true, false} {
+				if err := h.s.SetRuleDisabled(4, off); err != nil {
+					t.Error(err)
+				}
+				if got := listed(h.s); !slices.Equal(got, old) {
+					t.Errorf("disabled=%v: list changed while the core loads: %v", off, got)
+				}
+			}
+			return nil
+		}
+	})
+	b := addRule(t, h, "DOMAIN", "b.com", "REJECT")
+	wantListed(t, h.s, lineVPN, "Domain,b.com,REJECT ="+b.ID, "DomainSuffix,a.com,DIRECT ="+a.ID, lineOrg, lineMatch)
+}
+
+// A disabled rule is listed as such when the call returns, and an answer
+// asked for before it does not come through, not even when the core did not
+// give a newer one.
+func TestDisabledRuleListedAtOnce(t *testing.T) {
+	t.Parallel()
+	for _, fails := range []bool{false, true} {
+		t.Run(fmt.Sprintf("refreshFails=%v", fails), func(t *testing.T) {
+			t.Parallel()
+			h, rc := newRuleHarness(t)
+			if err := h.s.StartCore(); err != nil {
+				t.Fatal(err)
+			}
+			rc.hit(0, 7)
+			held, release := rc.block()
+			late := make(chan struct{})
+			go func() { defer close(late); h.s.refreshRules() }()
+			<-held // it has the rule enabled, with 7 hits
+			rc.set(func() {
+				rc.hold = nil
+				if fails {
+					rc.rulesErr = errUnanswered
+				}
+			})
+			if err := h.s.SetRuleDisabled(0, true); err != nil {
+				t.Fatal(err)
+			}
+			first := func() model.Rule {
+				h.s.mu.RLock()
+				defer h.s.mu.RUnlock()
+				return h.s.state.rules[0]
+			}
+			if r := h.s.Rules()[0]; r.Disabled == fails {
+				t.Fatalf("after SetRuleDisabled: %+v", r)
+			}
+			want := first()
+			release()
+			<-late
+			if r := first(); r != want {
+				t.Fatalf("the late answer was taken: %+v, want %+v", r, want)
 			}
 		})
 	}
@@ -519,6 +720,31 @@ func TestRuleHitsTopic(t *testing.T) {
 	}
 	if _, local := flags(); !local {
 		t.Fatal("TopicRules is watched by the config sync") // else the check above proves nothing
+	}
+}
+
+// Two custom rules of the same content that changed places: only the marks
+// tell the list from the one before, and it is another list.
+func TestCustomIDChangeIsRulesTopic(t *testing.T) {
+	t.Parallel()
+	h, _ := newRuleHarness(t)
+	twins := []model.CustomRule{{ID: "x", Type: "DOMAIN", Payload: "a.com", Target: "DIRECT"}, {ID: "y", Type: "DOMAIN", Payload: "a.com", Target: "DIRECT"}}
+	if _, err := h.store.SetCustomRules(twins); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	const twin = "Domain,a.com,DIRECT ="
+	wantListed(t, h.s, twin+"x", twin+"y", lineOrg, lineMatch)
+	waitEmitterIdle(t, h.s.em)
+	log := logTopics(t, h.s)
+	h.s.setRunningRules(ruleIDs{0: "y", 1: "x"}) // as the reload after moving y up does
+	h.s.refreshRules()
+	waitEmitterIdle(t, h.s.em)
+	wantListed(t, h.s, twin+"y", twin+"x", lineOrg, lineMatch)
+	if log.count(TopicRules) != 1 || log.count(TopicRuleHits) != 0 || log.count(TopicStatus) != 0 {
+		t.Fatalf("events: %v", log.n)
 	}
 }
 
