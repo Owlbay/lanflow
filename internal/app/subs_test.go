@@ -122,3 +122,37 @@ func TestFailedImportInUseLeavesNothing(t *testing.T) {
 		t.Fatalf("%d subscriptions, current %q", len(h.store.List()), cur.ID)
 	}
 }
+
+// manualNodeOnly is a service whose core runs on a manual node, with no
+// subscription.
+func manualNodeOnly(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t, nil)
+	cur, _ := h.store.Current()
+	_ = h.store.SetCurrent("")
+	_ = h.store.Delete(cur.ID)
+	h.s.refreshStore(TopicSubs)
+	if _, err := h.s.SaveManualNode(model.ManualNode{
+		Name: "solo", Type: model.ProxyTypeSS, Server: "9.9.9.9", Port: 8388, Cipher: "aes-128-gcm", Password: "pw",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if st := h.s.Status(); st.Core != model.CoreRunning || st.CurrentSubscription != "" {
+		t.Fatalf("core %v, current %q", st.Core, st.CurrentSubscription)
+	}
+	return h
+}
+
+// A core that runs on manual nodes and refuses the first subscription goes on
+// with them: that import failed, and nothing of it stays.
+func TestFirstImportRefusedByRunningCore(t *testing.T) {
+	h := manualNodeOnly(t)
+	h.prof.fetched = profile.Fetched{Data: []byte("proxies: [a]\n"), Name: "机场 B"}
+	h.ctrl.reloadFn = func(string) error { return errors.New("refused") }
+	if _, err := h.s.ImportSubscriptionURL("https://example.com/b", "", "", false, true); err == nil {
+		t.Fatal("the refused configuration counts as imported")
+	}
+	if st := h.s.Status(); len(h.store.List()) != 0 || st.CurrentSubscription != "" || st.Core != model.CoreRunning {
+		t.Fatalf("%d subscriptions, current %q, core %v", len(h.store.List()), st.CurrentSubscription, st.Core)
+	}
+}

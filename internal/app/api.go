@@ -127,6 +127,10 @@ type API interface {
 	UpdateUIState(fn func(*model.UIState)) error
 
 	// ---- subscriptions ----
+	// ImportSubscriptionURL downloads a subscription, checks and stores it;
+	// use switches to it. The first one is always used and starts the core:
+	// when that does not start, the subscription is imported all the same
+	// and Status has the core's error.
 	ImportSubscriptionURL(url, name, userAgent string, viaProxy, use bool) (model.Subscription, error)
 	ImportSubscriptionFile(path string, use bool) (model.Subscription, error)
 	UpdateSubscription(id string) error

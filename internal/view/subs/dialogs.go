@@ -335,8 +335,12 @@ func (p *Page) doImport() {
 	p.async(func() {
 		sub, err := p.e.API.ImportSubscriptionURL(url, name, ua, viaProxy, use)
 		var startErr error
-		if err == nil && first {
-			startErr = startFirst(p.e.API, before)
+		if err == nil {
+			if first {
+				startErr = startFirst(p.e.API, before)
+			} else {
+				startErr = coreNotStarted(p.e.API, before, sub.ID)
+			}
 		}
 		p.mu.Lock()
 		defer p.mu.Unlock()

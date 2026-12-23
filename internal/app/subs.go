@@ -382,12 +382,10 @@ func (s *Service) finishImport(sub model.Subscription, use bool) (model.Subscrip
 		use = true
 	}
 	if use {
-		if err := s.UseSubscription(sub.ID); err != nil {
-			if cur, ok := s.d.store.Current(); !ok || cur.ID != sub.ID {
-				_ = s.d.store.Delete(sub.ID)
-				s.refreshStore(TopicSubs)
-				return model.Subscription{}, err
-			}
+		if switched, err := s.useSubscription(sub.ID); err != nil && !switched {
+			_ = s.d.store.Delete(sub.ID)
+			s.refreshStore(TopicSubs)
+			return model.Subscription{}, err
 		}
 	} else if err := s.validateStored(sub.ID); err != nil {
 		_ = s.d.store.Delete(sub.ID)
@@ -420,18 +418,26 @@ func (s *Service) validateStored(id string) error {
 // UseSubscription validates the composed config with the subscription and
 // switches to it; the core is reloaded (or started when this is the first
 // subscription). On failure the current subscription stays.
-func (s *Service) UseSubscription(id string) (err error) {
+func (s *Service) UseSubscription(id string) error {
+	_, err := s.useSubscription(id)
+	return err
+}
+
+// useSubscription is UseSubscription; switched is whether id is the current
+// subscription now. With an error that is so when the first subscription is
+// in use but the core did not start with it.
+func (s *Service) useSubscription(id string) (switched bool, err error) {
 	label := s.subLabel(id)
 	defer func() { s.logOp("use subscription "+label, err) }()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	sub, ok := s.d.store.Get(id)
 	if !ok {
-		return errors.New(i18n.T("订阅不存在，可能已被删除。"))
+		return false, errors.New(i18n.T("订阅不存在，可能已被删除。"))
 	}
 	prev, hadPrev := s.d.store.Current()
 	if hadPrev && prev.ID == id {
-		return nil
+		return true, nil
 	}
 	s.mu.Lock()
 	bin := s.state.coreBin
@@ -446,21 +452,21 @@ func (s *Service) UseSubscription(id string) (err error) {
 				msg += fmt.Sprintf(i18n.T("，已继续使用「%s」"), prev.Name)
 			}
 			s.notify(Notice{Kind: "invalid-config", Title: i18n.T("配置无法使用"), Detail: msg + i18n.T("。") + "\n" + detail, Subject: id})
-			return fmt.Errorf(i18n.T("%s：%s"), msg, detail)
+			return false, fmt.Errorf(i18n.T("%s：%s"), msg, detail)
 		}
 	}
 	if err := s.d.store.SetCurrent(id); err != nil {
 		p.discard()
-		return fmt.Errorf(i18n.T("切换订阅失败：%v"), err)
+		return false, fmt.Errorf(i18n.T("切换订阅失败：%v"), err)
 	}
 	s.refreshStore(TopicSubs)
 	if !running {
 		p.discard() // a stopped core composes afresh when it starts
 		if !hadPrev && !onAndroid() {
 			// first subscription: start the core; the system proxy stays off
-			return s.startLocked()
+			return true, s.startLocked()
 		}
-		return nil
+		return true, nil
 	}
 	if p.tmp != "" {
 		// p composes exactly the now-current subscription: reload it
@@ -470,14 +476,13 @@ func (s *Service) UseSubscription(id string) (err error) {
 		err = s.reloadLocked()
 	}
 	if err != nil {
-		if hadPrev {
-			_ = s.d.store.SetCurrent(prev.ID)
-			s.refreshStore(TopicSubs)
-		}
+		// Back to the one before, or to none (the core ran on manual nodes).
+		_ = s.d.store.SetCurrent(prev.ID)
+		s.refreshStore(TopicSubs)
 		s.notify(Notice{Kind: "invalid-config", Title: i18n.T("配置无法使用"), Detail: err.Error(), Subject: id})
-		return err
+		return false, err
 	}
-	return nil
+	return true, nil
 }
 
 // UpdateSubscription re-downloads one subscription. If another update for id

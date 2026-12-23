@@ -561,6 +561,26 @@ func ImportFile(api app.API, path string, first bool) error {
 		if err := startFirst(api, before); err != nil {
 			return fmt.Errorf(i18n.T("已导入 %s，但内核启动失败：%s"), sub.Name, err)
 		}
+	} else if err := coreNotStarted(api, before, sub.ID); err != nil {
+		return fmt.Errorf(i18n.T("已导入 %s，但内核启动失败：%s"), sub.Name, err)
+	}
+	return nil
+}
+
+// coreNotStarted is the error of the core that the service started with the
+// subscription id, just saved, because there was none in use before (manual
+// nodes only, or a first aggregate); nil when it runs or was left alone.
+// The service reports no error then: the subscription is saved and in use.
+func coreNotStarted(api app.API, before model.Status, id string) error {
+	st := api.Status()
+	if before.CurrentSubscription != "" || st.CurrentSubscription != id {
+		return nil
+	}
+	switch st.Core {
+	case model.CoreError:
+		return errors.New(st.CoreError)
+	case model.CoreMissing:
+		return errors.New(i18n.T("未找到内核文件"))
 	}
 	return nil
 }

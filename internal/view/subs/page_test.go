@@ -428,6 +428,77 @@ func TestImportFirstCoreDoesNotStart(t *testing.T) {
 	}
 }
 
+// noCoreAPI has a manual node and no subscription in use; the core fails to
+// start with the first one saved.
+type noCoreAPI struct {
+	app.API
+	saved string
+}
+
+func (f *noCoreAPI) Status() model.Status {
+	st := f.API.Status()
+	st.HasSubscriptions, st.CurrentSubscription, st.Core = true, f.saved, model.CoreStopped
+	if f.saved != "" {
+		st.Core, st.CoreError = model.CoreError, "permission denied"
+	}
+	return st
+}
+
+func (f *noCoreAPI) ImportSubscriptionURL(url, name, ua string, viaProxy, use bool) (model.Subscription, error) {
+	s, err := f.API.ImportSubscriptionURL(url, name, ua, viaProxy, use)
+	f.saved = s.ID
+	return s, err
+}
+
+func (f *noCoreAPI) ImportSubscriptionFile(path string, use bool) (model.Subscription, error) {
+	s, err := f.API.ImportSubscriptionFile(path, use)
+	f.saved = s.ID
+	return s, err
+}
+
+func (f *noCoreAPI) SaveAggregate(in model.Subscription, spec model.AggregateSpec, use bool) (model.Subscription, error) {
+	s, err := f.API.SaveAggregate(in, spec, use)
+	f.saved = s.ID
+	return s, err
+}
+
+// TestSavedButCoreDoesNotStart: every way to the first subscription says that
+// the core did not start with it, also when manual nodes were there before.
+func TestSavedButCoreDoesNotStart(t *testing.T) {
+	const want = "，但内核启动失败：permission denied"
+	setup := func() (*Page, *[]string) {
+		e, toasts := testEnv(&noCoreAPI{API: fake.NewInstant()})
+		p := New(e)
+		p.SetAsync(func(fn func()) { fn() }, func() (string, bool) { return "/tmp/a.yaml", true })
+		return p, toasts
+	}
+	check := func(name string, toasts []string) {
+		t.Helper()
+		if len(toasts) != 1 || !strings.HasSuffix(toasts[0], want) {
+			t.Errorf("%s: toasts %q", name, toasts)
+		}
+	}
+	p, toasts := setup()
+	p.imp = importDialog{open: true, url: "https://example.com/sub", name: "新机场"}
+	p.doImport()
+	ui.NewTester(p.View, 800, 600).Frame()
+	check("link", *toasts)
+
+	p, toasts = setup()
+	p.importFile()
+	check("file", *toasts)
+
+	p, toasts = setup()
+	p.openAggregate(nil)
+	p.agg.name = "聚合"
+	p.agg.sources[0].url = "https://example.com/sub"
+	p.saveAggregate()
+	if p.agg.open {
+		t.Errorf("the editor stays open: %s", p.agg.err)
+	}
+	check("aggregate", *toasts)
+}
+
 func TestRevealInFolderForURLAndFileSubscriptions(t *testing.T) {
 	api := fake.NewInstant()
 	e, _ := testEnv(api)

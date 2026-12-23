@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/app/remote"
 	"lanflow/internal/rpc"
@@ -25,6 +26,12 @@ type Server struct {
 // Start serves fake.NewInstant() in a fresh directory; prompt may be nil.
 func Start(t testing.TB, prompt rpc.PromptFunc) *Server {
 	t.Helper()
+	return StartAPI(t, prompt, func(f *fake.Fake) app.API { return f })
+}
+
+// StartAPI is Start with wrap's API, made of the fake one, being served.
+func StartAPI(t testing.TB, prompt rpc.PromptFunc, wrap func(*fake.Fake) app.API) *Server {
+	t.Helper()
 	base := ""
 	if runtime.GOOS != "windows" {
 		base = "/tmp" // unix socket paths are limited to ~104 bytes
@@ -38,7 +45,7 @@ func Start(t testing.TB, prompt rpc.PromptFunc) *Server {
 		t.Setenv("LANFLOW_SOCKET", `\\.\pipe\lanflow-test-`+filepath.Base(dir))
 	}
 	s := &Server{Dir: dir, Fake: fake.NewInstant()}
-	srv, err := rpc.Start(dir, rpc.Options{API: s.Fake, Version: "test", AuditDir: filepath.Join(dir, "logs"), Prompt: prompt})
+	srv, err := rpc.Start(dir, rpc.Options{API: wrap(s.Fake), Version: "test", AuditDir: filepath.Join(dir, "logs"), Prompt: prompt})
 	if err != nil {
 		t.Fatal(err)
 	}
