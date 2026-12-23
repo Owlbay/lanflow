@@ -144,6 +144,9 @@ func New(e *env.Env) *Page {
 	p.list.Sort = &p.sort
 	p.list.Selected = &p.selected
 	p.list.KeepOffset = true
+	if !e.Phone {
+		p.list.RowHeight = 28 // DESIGN.md §4.3
+	}
 	return p
 }
 
@@ -183,15 +186,15 @@ func (p *Page) Hidden() {
 }
 
 var columns = []ui.TableColumn{
-	{Title: "时间", ID: "time", Width: 76, Sortable: true},
+	{Title: "时间", ID: "time", Width: 80, Sortable: true},
 	{Title: "程序", ID: "process", Width: 96, Sortable: true},
-	{Title: "方法", ID: "method", Width: 52, Sortable: true},
-	{Title: "状态", ID: "status", Width: 48, Align: ui.End, Sortable: true},
+	{Title: "方法", ID: "method", Width: 70, Sortable: true},
+	{Title: "状态", ID: "status", Width: 62, Align: ui.End, Sortable: true},
 	{Title: "主机", ID: "host", MinWidth: 110, Sortable: true},
 	{Title: "路径", ID: "path", MinWidth: 90, Sortable: true},
-	{Title: "大小", ID: "size", Width: 64, Align: ui.End, Sortable: true},
-	{Title: "耗时", ID: "dur", Width: 56, Align: ui.End, Sortable: true},
-	{Title: "标记", ID: "flags", Width: 116},
+	{Title: "大小", ID: "size", Width: 86, Align: ui.End, Sortable: true},
+	{Title: "耗时", ID: "dur", Width: 68, Align: ui.End, Sortable: true},
+	{Title: "标记", ID: "flags", Width: 130},
 }
 
 // Remaining formats the time left before the automatic turn-off.
@@ -257,11 +260,15 @@ func (p *Page) View(c *ui.Context) {
 		}
 		st = e.API.CaptureStatus()
 	}
+	padX := float32(24)
+	if e.Phone {
+		padX = env.PhoneGap
+	}
 	ui.Column(c).Fill().Children(func() {
 		e.Kit.Header(c, i18n.T("抓包"), StatusText(st), func() { p.tools(c, st) })
-		ui.Column(c).Padding(0, 16).Gap(8).Shrink(0).Children(func() { p.banners(c, st) })
+		ui.Column(c).Padding(0, padX).Gap(8).Shrink(0).Children(func() { p.banners(c, st) })
 		if p.editing {
-			ui.Scroll(c).Grow(1).Padding(8, 16, 16, 16).Gap(12).Children(func() {
+			ui.Scroll(c).Grow(1).Padding(8, padX, 24, padX).Gap(24).Children(func() {
 				if !st.Settings.Acknowledged {
 					p.intro(c, t, st)
 				}
@@ -649,7 +656,8 @@ func flowURL(f model.CaptureFlow, masked bool) string {
 
 func (p *Page) cell(c *ui.Context, t *ui.Theme, f model.CaptureFlow, col string) {
 	muted := t.TextMuted
-	if f.ID == p.sel && p.list.Emphasized(c) {
+	on := f.ID == p.sel && p.list.Emphasized(c)
+	if on {
 		// Muted grey is unreadable on the chosen row's accent. Without the
 		// focus the row is gray and the text keeps its own color.
 		muted = t.AccentText
@@ -669,15 +677,21 @@ func (p *Page) cell(c *ui.Context, t *ui.Theme, f model.CaptureFlow, col string)
 			ui.Text(c, name).TextColor(muted).SingleLine().Shrink(1)
 		})
 	case "method":
-		ui.Text(c, env.Dash(f.Method)).SingleLine()
+		m := ui.Text(c, env.Dash(f.Method)).SingleLine()
+		if f.Method != "" {
+			m.Tooltip(f.Method) // OPTIONS and CONNECT are cut
+		}
 	case "status":
 		s := "—"
 		col := muted
 		if f.Status > 0 {
 			s = strconv.Itoa(f.Status)
-			col = t.Text
-			if f.Status >= 400 {
-				col = t.Danger
+			switch {
+			case on: // red and dark text are unreadable on the accent
+			case f.Status >= 400:
+				col = env.StatusText(t, t.Danger)
+			default:
+				col = t.Text
 			}
 		}
 		ui.Text(c, s).FontFeatures("tnum").TextColor(col)
@@ -705,6 +719,11 @@ func (p *Page) cell(c *ui.Context, t *ui.Theme, f model.CaptureFlow, col string)
 			row.Tooltip(strings.Join(tips, " · "))
 		}
 		row.Children(func() {
+			if on {
+				// The tags' own colors are unreadable on the accent.
+				ui.Text(c, strings.Join(tips, " · ")).FontSize(12).TextColor(muted).SingleLine()
+				return
+			}
 			for _, fl := range f.Flags {
 				if txt, kind := flagText(fl); txt != "" {
 					p.e.Kit.Tag(c, txt, kind)

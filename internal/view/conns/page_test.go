@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/rules/ruleform"
@@ -96,6 +97,47 @@ func TestColumnChooser(t *testing.T) {
 	}
 	if len(r.toasts) != 0 {
 		t.Fatalf("unexpected toasts: %q", r.toasts)
+	}
+}
+
+// At the minimum window size every column fits beside the sidebar, in both
+// languages; a wide window gives them their full widths.
+func TestColumnsFitMinimumWindow(t *testing.T) {
+	defer i18n.SetLang(i18n.Lang())
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		i18n.SetLang(lang)
+		e, _ := testEnv(fake.NewInstant())
+		p := New(e)
+		tt := ui.NewTester(p.View, 1000, 600)
+		if len(p.cols) != len(allColumns) {
+			t.Fatalf("%s: %d columns shown", lang, len(p.cols))
+		}
+		if got := colsWidth(p.cols); got > 1000-sidebarWidth {
+			t.Errorf("%s: columns take %v, the page has %v", lang, got, 1000-sidebarWidth)
+		}
+		tt.SetSize(1400, 800)
+		tt.Frame()
+		if got, want := p.cols[3].Width, allColumns[3].Width; got != want {
+			t.Errorf("%s: chain column %v in a wide window, want %v", lang, got, want)
+		}
+	}
+}
+
+func TestStoppedOffersStart(t *testing.T) {
+	for _, phone := range []bool{false, true} {
+		f := fake.NewInstant()
+		if err := f.StopCore(); err != nil {
+			t.Fatal(err)
+		}
+		e, r := testEnv(f)
+		e.Phone = phone
+		tt := ui.NewTester(New(e).View, 1000, 700)
+		if err := tt.Click("启动内核"); err != nil {
+			t.Fatalf("phone %v: %v", phone, err)
+		}
+		if f.Status().Core != model.CoreRunning || len(r.toasts) != 1 || r.toasts[0] != "内核已启动" {
+			t.Fatalf("phone %v: core %v, toasts %q", phone, f.Status().Core, r.toasts)
+		}
 	}
 }
 

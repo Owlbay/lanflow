@@ -32,14 +32,6 @@ func (p *Page) detailBody(c *ui.Context, t *ui.Theme, cn model.Connection, activ
 		sc.Basis(0).MinHeight(0).Padding(12, 16, 24, 16).Gap(12)
 	}
 	sc.Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Start).Children(func() {
-			ui.Text(c, cn.Host).Bold().Grow(1).Selectable()
-			if !phone {
-				ui.Button(c, "").Label(i18n.T("关闭详情")).Tooltip(i18n.T("关闭")).Padding(0, 4).Children(func() {
-					ui.Text(c, "✕").FontSize(11)
-				}).OnClick(func() { p.sel = "" })
-			}
-		})
 		meta := strings.ToUpper(cn.Network)
 		if cn.Type != "" {
 			meta += " · " + cn.Type
@@ -47,7 +39,19 @@ func (p *Page) detailBody(c *ui.Context, t *ui.Theme, cn model.Connection, activ
 		if !cn.ClosedAt.IsZero() {
 			meta += i18n.Tf(" · 已关闭 %s", env.FmtAgo(cn.ClosedAt))
 		}
-		ui.Text(c, meta).FontSize(11).TextColor(t.TextMuted)
+		ui.Row(c).Gap(6).AlignItems(ui.Start).Children(func() {
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, cn.Host).FontWeight(600).Selectable()
+				ui.Text(c, meta).FontSize(11).TextColor(t.TextMuted)
+			})
+			if !phone {
+				env.Actions(c, func() {
+					ui.Button(c, "").Label(i18n.T("关闭详情")).Tooltip(i18n.T("关闭")).Children(func() {
+						e.Kit.Icon(c, "close", 13)
+					}).OnClick(func() { p.sel = "" })
+				})
+			}
+		})
 		ui.Column(c).Gap(6).Selectable().Children(func() {
 			kv := func(k, v string) { p.kv(c, t, k, v, "") }
 			src := cn.SourceIP
@@ -92,7 +96,7 @@ func (p *Page) detailBody(c *ui.Context, t *ui.Theme, cn model.Connection, activ
 
 func (p *Page) kv(c *ui.Context, t *ui.Theme, k, v, sub string) {
 	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, k).Width(64).FontSize(12).TextColor(t.TextMuted).Unselectable()
+		ui.Text(c, k).Width(84).Shrink(0).FontSize(12).TextColor(t.TextMuted).Unselectable()
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 			ui.Text(c, v).FontSize(12).FontFeatures("tnum")
 			if sub != "" {
