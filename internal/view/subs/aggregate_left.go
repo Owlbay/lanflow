@@ -20,6 +20,9 @@ const aggNodeRows = 300
 
 // aggIconButton draws a small borderless icon button.
 func (p *Page) aggIconButton(c *ui.Context, icon, label string, disabled bool) bool {
+	if env.PhoneUI && p.e.Phone {
+		return env.IconButton(c, p.e.Kit, icon, label).TextColor(c.Theme().TextMuted).Disabled(disabled).Shrink(0).Clicked()
+	}
 	return ui.Button(c, "").Label(label).Tooltip(label).Disabled(disabled).Padding(4, 4).MinHeight(24).Background(ui.Color{}).
 		Border(0, ui.Color{}).Children(func() { p.e.Kit.Icon(c, icon, 14) }).Clicked()
 }
@@ -87,7 +90,7 @@ func (p *Page) aggLeft(c *ui.Context, subs []model.Subscription) {
 			ui.Text(c, i18n.T("保存为模板")).SingleLine()
 		})
 		if tpl.Clicked() {
-			d.dlg.saveTpl, d.dlg.tplName, d.dlg.tplErr = true, d.name, ""
+			d.dlg.openSaveTpl(d.name)
 		}
 	})
 }
@@ -132,7 +135,7 @@ func (p *Page) aggSourceCards(c *ui.Context, subs []model.Subscription) {
 	for _, l := range labels {
 		subLabels = append(subLabels, l.label)
 	}
-	remove, swap := -1, -1
+	remove, move, dir := -1, -1, 0
 	for i := range d.sources {
 		f := &d.sources[i]
 		ui.Column(c.Key(fmt.Sprintf("src-%d", f.uid))).Gap(6).Padding(10, 12).Radius(10).Background(t.Background).
@@ -177,14 +180,14 @@ func (p *Page) aggSourceCards(c *ui.Context, subs []model.Subscription) {
 				ui.Spacer(c)
 				ui.Column(c).Gap(0).Shrink(0).Children(func() {
 					if p.aggTinyButton(c, "up", i18n.T("上移"), i == 0) {
-						swap = i - 1
+						move, dir = i, -1
 					}
 					if p.aggTinyButton(c, "down", i18n.T("下移"), i == len(d.sources)-1) {
-						swap = i
+						move, dir = i, 1
 					}
 				})
 				if p.aggIconButton(c, "expand", i18n.T("展开编辑"), false) {
-					d.dlg.src, d.dlg.srcOpen = i, true
+					d.openSource(i)
 				}
 				if p.aggIconButton(c, "check", i18n.T("解析并预览"), d.previewing) {
 					p.previewAggregate(subs)
@@ -197,10 +200,10 @@ func (p *Page) aggSourceCards(c *ui.Context, subs []model.Subscription) {
 		})
 	}
 	if remove >= 0 {
-		d.sources = append(d.sources[:remove:remove], d.sources[remove+1:]...)
+		d.removeSource(remove)
 	}
-	if swap >= 0 && swap+1 < len(d.sources) {
-		d.sources[swap], d.sources[swap+1] = d.sources[swap+1], d.sources[swap]
+	if move >= 0 {
+		d.moveSource(move, dir)
 	}
 	add := ui.Button(c, "").Label(i18n.T("添加订阅/节点源")).Disabled(len(d.sources) >= profile.AggMaxSources).FillWidth().
 		Background(ui.Color{}).Border(1, t.Border).BorderStyle(ui.BorderDashed).Radius(10).MinHeight(32)
@@ -230,6 +233,9 @@ func (p *Page) aggSourceArea(c *ui.Context, key string, value *string, f *aggSrc
 		reserve := float32(190)
 		if w, _ := c.Size(); w > 0 && w < 640 {
 			reserve = 290
+		}
+		if env.PhoneUI && p.e.Phone {
+			reserve = 340 // its inputs are higher
 		}
 		area.AutoFocus().MinHeight(0).Shrink(1)
 		if p.agg.dlg.srcBig {
@@ -275,21 +281,37 @@ func (p *Page) aggSourceArea(c *ui.Context, key string, value *string, f *aggSrc
 	}
 }
 
+// What the inputs of a source show while empty, and the notes under them.
+
+const aggLinksExample = "ss://...\nssr://...\nvmess://...\nvless://...\ntrojan://...\nanytls://...\nhysteria2://... / hy2://...\ntuic://...\n(socks5://... / http://...)"
+
+func aggYAMLExample() string {
+	return "proxies:\n  - name: " + i18n.T("节点名称") + "\n    type: vmess\n    ..."
+}
+
+func aggLinksNote() string {
+	return i18n.T("每行一条分享链接，也可以粘贴 Clash YAML 格式的节点（单个、列表或带 proxies 的配置），两种可以混在一起。")
+}
+
+func aggSubNote() string {
+	return i18n.T("使用这个订阅上次下载的内容；先更新它，再更新聚合订阅即可拿到新节点。")
+}
+
 // aggSourceBody draws the input of a source for its kind, in its card or
 // in the large editor (展开编辑).
 func (p *Page) aggSourceBody(c *ui.Context, f *aggSrcForm, subLabels []string, large bool) {
 	t := c.Theme()
 	switch aggKinds[f.kind] {
 	case model.AggSourceURL:
-		ui.TextInput(c.Key("url"), &f.url).Placeholder("https://example.com/sub?token=xxx").Label(i18n.T("订阅链接")).FillWidth()
+		p.touch(ui.TextInput(c.Key("url"), &f.url).Placeholder("https://example.com/sub?token=xxx").Label(i18n.T("订阅链接")).FillWidth())
 	case model.AggSourceYAML:
 		p.aggSourceArea(c, "yaml", &f.yaml, f, large, 6, i18n.T("YAML 配置"),
-			"proxies:\n  - name: "+i18n.T("节点名称")+"\n    type: vmess\n    ...")
+			aggYAMLExample())
 	case model.AggSourceLinks:
 		// Tall enough for the example of every scheme.
 		p.aggSourceArea(c, "links", &f.links, f, large, 10, i18n.T("节点链接"),
-			"ss://...\nssr://...\nvmess://...\nvless://...\ntrojan://...\nanytls://...\nhysteria2://... / hy2://...\ntuic://...\n(socks5://... / http://...)")
-		ui.Text(c, i18n.T("每行一条分享链接，也可以粘贴 Clash YAML 格式的节点（单个、列表或带 proxies 的配置），两种可以混在一起。")).FontSize(11).TextColor(t.TextMuted)
+			aggLinksExample)
+		ui.Text(c, aggLinksNote()).FontSize(11).TextColor(t.TextMuted)
 	case model.AggSourceSub:
 		if len(subLabels) == 0 {
 			ui.Text(c, i18n.T("还没有其他订阅可选。")).FontSize(12).TextColor(t.TextMuted)
@@ -298,8 +320,8 @@ func (p *Page) aggSourceBody(c *ui.Context, f *aggSrcForm, subLabels []string, l
 		if f.sub == "" {
 			f.sub = subLabels[0]
 		}
-		ui.Select(c.Key("sub"), &f.sub, subLabels).Label(i18n.T("订阅"))
-		ui.Text(c, i18n.T("使用这个订阅上次下载的内容；先更新它，再更新聚合订阅即可拿到新节点。")).FontSize(11).TextColor(t.TextMuted)
+		p.touch(ui.Select(c.Key("sub"), &f.sub, subLabels).Label(i18n.T("订阅")))
+		ui.Text(c, aggSubNote()).FontSize(11).TextColor(t.TextMuted)
 	}
 }
 
@@ -315,7 +337,7 @@ func (p *Page) aggTemplatePicker(c *ui.Context) {
 		if selected {
 			b.Background(t.Accent.Alpha(0.12)).Border(1, t.Accent)
 		} else {
-			b.Background(t.Background).Border(1, t.Border.Alpha(0.6))
+			p.aggCardLook(c, b)
 		}
 		b.TextColor(t.Text) // a selected button would take the accent's text color
 		b.Children(func() {
@@ -330,6 +352,11 @@ func (p *Page) aggTemplatePicker(c *ui.Context) {
 					}
 				})
 				ui.Column(c).Gap(2).Grow(1).Shrink(1).AlignItems(ui.Start).Children(func() {
+					if env.PhoneUI && p.e.Phone {
+						ui.Text(c, title).FontSize(15).FontWeight(600)
+						ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Start)
+						return
+					}
 					ui.Text(c, title).FontSize(13).FontWeight(600).SingleLine()
 					ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted).SingleLine()
 				})
@@ -367,6 +394,36 @@ func (p *Page) aggTemplatePicker(c *ui.Context) {
 	if d.spec.Template == "" {
 		ui.Text(c, i18n.T("当前使用自定义的代理组，可在高级模式中查看和修改。")).FontSize(12).TextColor(t.TextMuted).Margin(0, 2)
 	}
+}
+
+// aggCardLook gives a card of the editor its fill and border: the page's
+// color framed in the desktop's panel, a phone's card on a phone.
+func (p *Page) aggCardLook(c *ui.Context, card ui.Element) ui.Element {
+	t := c.Theme()
+	if env.PhoneUI && p.e.Phone {
+		card.Background(t.Surface).Border(0, ui.Transparent)
+		if env.Material() {
+			card.Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark)))
+		}
+		return card
+	}
+	return card.Background(t.Background).Border(1, t.Border.Alpha(0.6))
+}
+
+// aggRowFill is the fill of the editor's rows.
+func (p *Page) aggRowFill(t *ui.Theme) ui.Color {
+	if env.PhoneUI && p.e.Phone {
+		return t.Surface
+	}
+	return t.Background
+}
+
+// touch makes a control of the editor a finger's size on a phone.
+func (p *Page) touch(el ui.Element) ui.Element {
+	if env.PhoneUI && p.e.Phone {
+		el.MinHeight(env.TouchSize).MinWidth(env.TouchSize)
+	}
+	return el
 }
 
 // ---- advanced: nodes ----
@@ -484,19 +541,9 @@ func (p *Page) aggRelays(c *ui.Context) {
 		})
 	}
 	if remove >= 0 {
-		d.spec.Relays = append(d.spec.Relays[:remove:remove], d.spec.Relays[remove+1:]...)
+		d.removeRelay(remove)
 	}
-	ui.MenuButton(c.Key("relay-add"), i18n.T("添加中转组"), func(m *ui.Menu) {
-		for _, preset := range profile.AggRelayPresets {
-			if m.Item(preset.Name).Chosen() {
-				d.spec.Relays = append(d.spec.Relays, preset)
-			}
-		}
-		m.Separator()
-		if m.Item(i18n.T("自定义名称")).Chosen() {
-			d.spec.Relays = append(d.spec.Relays, model.AggregateRelay{Name: "🔗 " + i18n.T("中转")})
-		}
-	}).Disabled(len(d.spec.Relays) >= profile.AggMaxRelays)
+	ui.MenuButton(c.Key("relay-add"), i18n.T("添加中转组"), d.relayMenu).Disabled(len(d.spec.Relays) >= profile.AggMaxRelays)
 	_ = k
 }
 
@@ -563,9 +610,7 @@ func (p *Page) aggGroups(c *ui.Context) {
 					d.dlg.openGroup(d.spec, i)
 				}
 				if p.aggIconButton(c, "trash", i18n.T("删除分组"), false) {
-					d.spec.Groups = append(d.spec.Groups[:i:i], d.spec.Groups[i+1:]...)
-					d.dropTargets(g.ID)
-					d.spec.Template = ""
+					d.removeGroup(i)
 				}
 			})
 		}
@@ -655,7 +700,7 @@ func (p *Page) aggCustomRules(c *ui.Context) {
 			ui.Text(c, i18n.Tf("从 %d 个规则集中搜索并添加", profile.RuleSetCount()))
 		})
 		if lib.Clicked() {
-			d.dlg.lib, d.dlg.libQ, d.dlg.libMsg = true, "", ""
+			d.dlg.openLib()
 		}
 	})
 	labels, ids := d.targetChoices()
@@ -667,7 +712,7 @@ func (p *Page) aggCustomRules(c *ui.Context) {
 			ui.Text(c, i18n.T("方法二：手动添加规则")).FontSize(13).FontWeight(600)
 			ui.Spacer(c)
 			if ui.Button(c, i18n.T("批量导入")).Clicked() {
-				d.dlg.bulk, d.dlg.bulkText, d.dlg.bulkMsg = true, "", ""
+				d.dlg.openBulk()
 			}
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
@@ -685,12 +730,7 @@ func (p *Page) aggCustomRules(c *ui.Context) {
 				ui.Text(c, i18n.T("添加规则"))
 			})
 			if add.Clicked() {
-				r := model.AggregateRule{Type: d.ruleType, Value: d.ruleValue, Target: ids[indexOf(labels, d.ruleTarget)], NoResolve: d.ruleNoRes}
-				if msg := d.addRule(r); msg != "" {
-					p.e.Toast(msg, true)
-				} else {
-					d.ruleValue = ""
-				}
+				p.addManualRule(labels, ids)
 			}
 		})
 	})
@@ -715,7 +755,7 @@ func (p *Page) aggCustomRules(c *ui.Context) {
 		}
 	})
 	if remove >= 0 {
-		d.spec.Rules = append(d.spec.Rules[:remove:remove], d.spec.Rules[remove+1:]...)
+		d.removeRule(remove)
 	}
 }
 

@@ -1,6 +1,7 @@
 package subs
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"reflect"
@@ -20,7 +21,7 @@ import (
 // with source cards and templates, an advanced mode with every section),
 // on the right the 预览 of the generated profile (a visualisation or the
 // YAML). aggregate_left.go, aggregate_right.go and aggregate_dialogs.go
-// draw the parts.
+// draw the parts; aggregate_phone.go draws the same editor on a phone.
 
 // Source kinds, in the order of a card's kind icons.
 var aggKinds = []string{model.AggSourceURL, model.AggSourceYAML, model.AggSourceLinks, model.AggSourceSub}
@@ -103,6 +104,11 @@ type aggEditor struct {
 	view       int // aggViewYAML / aggViewGraph
 	groupOpen  map[string]bool
 	memberQ    map[string]string // the search in an opened group's members, by group
+
+	// opened is what the form held when it was filled (contents), to tell
+	// unsaved changes; phone is what only the phone's drawing keeps.
+	opened string
+	phone  aggPhone
 }
 
 // openAggregate opens the editor: a new aggregate subscription when sub
@@ -121,6 +127,7 @@ func (p *Page) openAggregate(sub *model.Subscription) {
 		d.addSource(model.AggSourceURL)
 		d.addSource(model.AggSourceYAML)
 		d.addSource(model.AggSourceLinks)
+		d.opened = d.contents(nil)
 		return
 	}
 	s := *sub
@@ -141,7 +148,9 @@ func (p *Page) openAggregate(sub *model.Subscription) {
 			p.e.Toast(err.Error(), true)
 			return
 		}
-		p.agg.fillSpec(spec, p.e.API.Subscriptions())
+		subs := p.e.API.Subscriptions()
+		p.agg.fillSpec(spec, subs)
+		p.agg.opened = p.agg.contents(subs)
 		// A stored subscription opens on the advanced mode when it uses
 		// more than a template gives.
 		if p.agg.spec.Template == "" || len(p.agg.spec.Rules) > 0 || len(p.agg.spec.Relays) > 0 {
@@ -206,6 +215,22 @@ func (d *aggEditor) addSource(kind string) {
 		}
 	}
 	d.sources = append(d.sources, f)
+}
+
+// moveSource moves the source at i one place up (dir -1) or down (+1).
+func (d *aggEditor) moveSource(i, dir int) {
+	if j := i + dir; i >= 0 && i < len(d.sources) && j >= 0 && j < len(d.sources) {
+		d.sources[i], d.sources[j] = d.sources[j], d.sources[i]
+	}
+}
+
+func (d *aggEditor) removeSource(i int) {
+	d.sources = append(d.sources[:i:i], d.sources[i+1:]...)
+}
+
+// openSource opens the source at i in the large editor (展开编辑).
+func (d *aggEditor) openSource(i int) {
+	d.dlg.src, d.dlg.srcOpen = i, true
 }
 
 // subChoice is a subscription a source can read from.
@@ -273,6 +298,22 @@ func (d *aggEditor) fullSpec(subs []model.Subscription) model.AggregateSpec {
 		spec.ListenBase, _ = strconv.Atoi(strings.TrimSpace(d.listen))
 	}
 	return spec
+}
+
+// contents is what saving the form would store, as text to compare: the
+// sources' IDs, which a preview gives them, are left out.
+func (d *aggEditor) contents(subs []model.Subscription) string {
+	spec := d.fullSpec(subs)
+	for i := range spec.Sources {
+		spec.Sources[i].ID = ""
+	}
+	// The texts the record and the spec keep only when they are valid.
+	listen := ""
+	if d.listenOn {
+		listen = d.listen
+	}
+	b, _ := json.Marshal([]any{d.record(), spec, d.timeout, listen})
+	return string(b)
 }
 
 // nameSources gives the cards without one an ID, so a preview's reports
@@ -429,6 +470,11 @@ func (d *aggEditor) toggleMember(gv *model.AggregateGroupView, ref string) {
 	})
 }
 
+// resetMembers undoes the changes to the group's members (恢复成员).
+func (d *aggEditor) resetMembers(gv *model.AggregateGroupView) {
+	d.editMembers(gv, func(g *model.AggregateGroup) { g.Default, g.Excluded = "", nil })
+}
+
 // withoutItem is list without s, nil when nothing is left.
 func withoutItem(list []string, s string) []string {
 	var out []string
@@ -447,6 +493,31 @@ func (d *aggEditor) dropTargets(id string) {
 		if d.spec.Rules[i].Target == id {
 			d.spec.Rules[i].Target = profile.AggModSelect
 		}
+	}
+}
+
+// removeGroup removes the custom group at i.
+func (d *aggEditor) removeGroup(i int) {
+	id := d.spec.Groups[i].ID
+	d.spec.Groups = append(d.spec.Groups[:i:i], d.spec.Groups[i+1:]...)
+	d.dropTargets(id)
+	d.spec.Template = ""
+}
+
+func (d *aggEditor) removeRelay(i int) {
+	d.spec.Relays = append(d.spec.Relays[:i:i], d.spec.Relays[i+1:]...)
+}
+
+// relayMenu fills the menu of 添加中转组.
+func (d *aggEditor) relayMenu(m *ui.Menu) {
+	for _, preset := range profile.AggRelayPresets {
+		if m.Item(preset.Name).Chosen() {
+			d.spec.Relays = append(d.spec.Relays, preset)
+		}
+	}
+	m.Separator()
+	if m.Item(i18n.T("自定义名称")).Chosen() {
+		d.spec.Relays = append(d.spec.Relays, model.AggregateRelay{Name: "🔗 " + i18n.T("中转")})
 	}
 }
 
@@ -630,6 +701,22 @@ func (d *aggEditor) addRule(r model.AggregateRule) string {
 	return ""
 }
 
+func (d *aggEditor) removeRule(i int) {
+	d.spec.Rules = append(d.spec.Rules[:i:i], d.spec.Rules[i+1:]...)
+}
+
+// addManualRule adds the rule of the form 方法二, labels and ids being
+// targetChoices'.
+func (p *Page) addManualRule(labels, ids []string) {
+	d := &p.agg
+	r := model.AggregateRule{Type: d.ruleType, Value: d.ruleValue, Target: ids[indexOf(labels, d.ruleTarget)], NoResolve: d.ruleNoRes}
+	if msg := d.addRule(r); msg != "" {
+		p.e.Toast(msg, true)
+		return
+	}
+	d.ruleValue = ""
+}
+
 // ---- preview and save ----
 
 // previewStale reports whether the form changed since the preview.
@@ -736,6 +823,10 @@ func (p *Page) saveAggregate(subs []model.Subscription) {
 
 // aggregateView draws the editor in place of the table.
 func (p *Page) aggregateView(c *ui.Context) {
+	if env.PhoneUI && p.e.Phone {
+		p.phoneAggregateView(c)
+		return
+	}
 	k := p.e.Kit
 	d := &p.agg
 	subs := p.e.API.Subscriptions()
@@ -749,11 +840,7 @@ func (p *Page) aggregateView(c *ui.Context) {
 		if !two {
 			ui.Segmented(c.Key("agg-narrow"), &d.narrow, i18n.T("配置"), i18n.T("预览")).Label(i18n.T("显示"))
 		}
-		cancel := ui.Button(c, i18n.T("取消")).Disabled(d.saving)
-		if p.e.Phone {
-			cancel.MinHeight(env.TouchSize)
-		}
-		if cancel.Clicked() {
+		if ui.Button(c, i18n.T("取消")).Disabled(d.saving).Clicked() {
 			d.open = false
 		}
 	})
@@ -763,12 +850,7 @@ func (p *Page) aggregateView(c *ui.Context) {
 		})
 		return
 	}
-	body := ui.Row(c.Key(d.session)).Grow(1).Shrink(1).Basis(0).Padding(0, 24, 16, 24).Gap(16).AlignItems(ui.Stretch)
-	if p.e.Phone {
-		// One panel at a time on the narrow screen: give it the width.
-		body.Padding(0, 10, 10, 10)
-	}
-	body.Children(func() {
+	ui.Row(c.Key(d.session)).Grow(1).Shrink(1).Basis(0).Padding(0, 24, 16, 24).Gap(16).AlignItems(ui.Stretch).Children(func() {
 		if two || d.narrow == 0 {
 			p.aggLeft(c, subs)
 		}

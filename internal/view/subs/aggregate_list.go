@@ -36,6 +36,7 @@ func (p *Page) aggregatesView(c *ui.Context) {
 	t := c.Theme()
 	k := p.e.Kit
 	all := p.e.API.Subscriptions()
+	wasOpen := p.agg.open
 	switch arg := p.e.Arg(env.Aggregate); arg {
 	case "":
 	case "new":
@@ -48,6 +49,9 @@ func (p *Page) aggregatesView(c *ui.Context) {
 		}
 	}
 	if p.agg.open {
+		if env.PhoneUI && p.e.Phone && !wasOpen {
+			c.AnimationFrame() // the shell drew its top bar before the editor opened
+		}
 		p.aggregateView(c)
 		p.dialogs(c)
 		return
