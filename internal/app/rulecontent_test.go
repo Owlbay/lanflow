@@ -38,7 +38,11 @@ func TestNormalizeCustomRule(t *testing.T) {
 		{"DOMAIN", "Bücher.example", "xn--bcher-kva.example"},
 		{"DOMAIN", "r3---sn-i3b7kn7s.googlevideo.com", "r3---sn-i3b7kn7s.googlevideo.com"},
 		{"DOMAIN", "_dmarc.my_host.example", "_dmarc.my_host.example"},
+		{"DOMAIN-SUFFIX", "1.2.3", "1.2.3"}, // no address
+		{"DOMAIN", "1.2.3.4.nip.io", "1.2.3.4.nip.io"},
 		{"DOMAIN-KEYWORD", "GooGle", "google"},
+		{"DOMAIN-KEYWORD", "google.", "google."},
+		{"DOMAIN-KEYWORD", "-cdn_2.a", "-cdn_2.a"},
 		{"IP-CIDR", "192.168.1.5/24", "192.168.1.5/24"},
 		{"IP-CIDR", "10.0.0.1", "10.0.0.1/32"},
 		{"IP-CIDR", "2001:DB8:0:0::1/32", "2001:db8::1/32"},
@@ -80,6 +84,20 @@ func TestNormalizeCustomRule(t *testing.T) {
 		{"DOMAIN-KEYWORD", "谷歌", "请把类型改为「域名后缀」"},
 		{"DOMAIN-KEYWORD", "a b", "关键字不能包含空格"},
 		{"DOMAIN-KEYWORD", "a,b", "关键字不能包含空格"},
+		{"DOMAIN-KEYWORD", "*google*", "请只写关键字"},
+		{"DOMAIN-KEYWORD", "+.google.com", "请只写关键字"},
+		{"DOMAIN-KEYWORD", "https://google.com", "请只写关键字"},
+		{"DOMAIN-KEYWORD", "google.com:443", "请只写关键字"},
+		{"DOMAIN-KEYWORD", "google/a", "请只写关键字"},
+		{"DOMAIN-SUFFIX", "1.2.3.4", "请把类型改为「IP 段」，内容写 1.2.3.4/32"},
+		{"DOMAIN-SUFFIX", "*.1.2.3.4.", "内容写 1.2.3.4/32"},
+		{"DOMAIN-SUFFIX", "10.0.0.0/8", "内容写 10.0.0.0/8"},
+		{"DOMAIN-SUFFIX", "2001:DB8::1", "内容写 2001:db8::1/128"},
+		{"DOMAIN", "1.2.3.4", "内容写 1.2.3.4/32"},
+		{"DOMAIN", "１.2。3.4", "内容写 1.2.3.4/32"},
+		{"DOMAIN", "*.1.2.3.4", "内容写 1.2.3.4/32"},
+		{"DOMAIN", "[::1]", "内容写 ::1/128"},
+		{"DOMAIN", "::ffff:1.2.3.4", "内容写 1.2.3.4/32"},
 		{"IP-CIDR", "10.0.0", "IP 段格式不正确"},
 		{"IP-CIDR", "1.2.3.4/33", "IP 段格式不正确"},
 		{"IP-CIDR", "1.2.3.0/08", "IP 段格式不正确"}, // net.ParseCIDR takes it, the core does not
@@ -184,6 +202,60 @@ func TestImportNormalizesRules(t *testing.T) {
 	}
 	if s := strings.Join(got, " "); s != "*.dead.com Live.com new.com dead.com" {
 		t.Fatalf("rules = %s", s)
+	}
+}
+
+// A rule that would only match once its content is rewritten is left out when
+// a rule with that content works already, in the file (before or after it) or
+// here: the traffic keeps going where it went.
+func TestImportLeavesRevivedRulesOut(t *testing.T) {
+	t.Parallel()
+	rule := func(typ, payload, target string) model.CustomRule {
+		return model.CustomRule{Type: typ, Payload: payload, Target: target}
+	}
+	dead, works := rule("DOMAIN-SUFFIX", "*.Google.com", "DIRECT"), rule("DOMAIN-SUFFIX", "Google.com", "REJECT")
+	const left = "第 1 条自定义规则「*.Google.com」"
+	for _, c := range []struct {
+		name      string
+		local, in []model.CustomRule
+		want      string // "payload>target" of the rules afterwards
+		skipped   string
+	}{
+		{"works after it", nil, []model.CustomRule{dead, works}, "google.com>REJECT", left},
+		{"works before it", nil, []model.CustomRule{works, dead}, "google.com>REJECT", "第 2 条自定义规则「*.Google.com」"},
+		{"same target", nil, []model.CustomRule{dead, rule("DOMAIN", "x.com", "REJECT"), rule("DOMAIN-SUFFIX", "google.com", "DIRECT")}, "x.com>REJECT google.com>DIRECT", left},
+		{"works here", []model.CustomRule{works}, []model.CustomRule{dead, rule("DOMAIN", "x.com", "DIRECT")}, "Google.com>REJECT x.com>DIRECT", left},
+		{"dead here too", []model.CustomRule{rule("DOMAIN-SUFFIX", "+.google.com", "REJECT")}, []model.CustomRule{dead}, "+.google.com>REJECT google.com>DIRECT", ""},
+		{"here already", []model.CustomRule{rule("DOMAIN-SUFFIX", "google.com", "DIRECT")}, []model.CustomRule{dead, rule("DOMAIN", "x.com", "DIRECT")}, "google.com>DIRECT x.com>DIRECT", ""},
+		{"another type", nil, []model.CustomRule{dead, rule("DOMAIN", "google.com", "REJECT")}, "google.com>DIRECT google.com>REJECT", ""},
+		{"addresses", nil, []model.CustomRule{rule("IP-CIDR", "::ffff:1.2.3.4/128", "DIRECT"), rule("IP-CIDR", "1.2.3.4", "REJECT")}, "1.2.3.4/32>REJECT", "第 1 条自定义规则「::ffff:1.2.3.4/128」"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, nil)
+			if _, err := h.s.d.store.SetCustomRules(c.local); err != nil {
+				t.Fatal(err)
+			}
+			data, err := json.Marshal(model.SettingsExport{App: exportApp, Format: exportFormat, CustomRules: c.in})
+			if err != nil {
+				t.Fatal(err)
+			}
+			summary, err := h.s.importSettingsBytes("old.json", data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.skipped == "" && strings.Contains(summary, "未导入") ||
+				c.skipped != "" && (!strings.Contains(summary, c.skipped) || !strings.Contains(summary, "与另一条生效的规则内容相同") || strings.Count(summary, "第 ") != 1) {
+				t.Errorf("summary = %q", summary)
+			}
+			var got []string
+			for _, r := range h.s.CustomRules() {
+				got = append(got, r.Payload+">"+r.Target)
+			}
+			if s := strings.Join(got, " "); s != c.want {
+				t.Errorf("rules = %s, want %s", s, c.want)
+			}
+		})
 	}
 }
 

@@ -71,12 +71,15 @@ func init() {
 
 			// internal/app/settingsio.go
 			"第 %d 条自定义规则「%s」（%s）": "custom rule %d “%s” (%s)",
+			"这种写法原来不会命中，改写成 %s 后与另一条生效的规则内容相同，为保持原来的走向而跳过": "as written it never matched, and rewritten to %s it has the content of another rule that works; skipped to keep the traffic going where it did",
 
 			// internal/app/rulecontent.go
 			"域名后缀已包含所有子域名，不支持通配符 * 和 +，请只写域名，例如 example.com":              "A domain suffix already covers every subdomain and takes no * or + wildcards; enter only the domain, for example example.com",
 			"完整域名不支持通配符。要匹配它的所有子域名，请把类型改为「域名后缀」，内容写 %s":                   "A full domain takes no wildcards. To match all its subdomains, change the type to “Domain suffix” and enter %s",
 			"完整域名不支持通配符 * 和 +。请写完整的域名，或把类型改为「域名后缀」，内容写 example.com 这样的域名": "A full domain takes no * or + wildcards. Enter the complete domain, or change the type to “Domain suffix” and enter a domain such as example.com",
 			"关键字含有中文等非英文字符时不会命中任何域名，请改用英文关键字；中文域名请把类型改为「域名后缀」":            "A keyword with non-English characters never matches a domain; use an English keyword, or for an internationalized domain change the type to “Domain suffix”",
+			"关键字只能包含字母、数字、点、连字符和下划线，请只写关键字，不要带通配符、协议、端口或路径，例如 google":     "A keyword takes only letters, digits, dots, hyphens and underscores; enter just the keyword, without wildcards, scheme, port or path, for example google",
+			"域名规则不会命中 IP 地址，请把类型改为「IP 段」，内容写 %s":                          "A domain rule never matches an IP address; change the type to “IP range” and enter %s",
 			"IPv4 映射地址的前缀长度不能小于 96，请直接写 IPv4 段，例如 %s/32":                  "The prefix length of an IPv4-mapped address cannot be below 96; enter the IPv4 range instead, for example %s/32",
 		}
 	})

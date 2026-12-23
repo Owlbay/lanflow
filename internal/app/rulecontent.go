@@ -114,6 +114,9 @@ func domainContent(p string) (string, error) {
 	d := foldWidth(p)
 	if strings.ContainsAny(d, "*+") {
 		if base, err := asciiDomain(trimWildcard(d)); err == nil {
+			if err := notIP(base); err != nil {
+				return "", err
+			}
 			return "", errors.New(i18n.Tf("完整域名不支持通配符。要匹配它的所有子域名，请把类型改为「域名后缀」，内容写 %s", base))
 		}
 		return "", errors.New(i18n.T("完整域名不支持通配符 * 和 +。请写完整的域名，或把类型改为「域名后缀」，内容写 example.com 这样的域名"))
@@ -122,11 +125,24 @@ func domainContent(p string) (string, error) {
 }
 
 func ruleDomain(d string) (string, error) {
-	d, err := asciiDomain(d)
+	a, err := asciiDomain(d)
 	if err != nil {
+		if err := notIP(d); err != nil { // IPv6, or a range
+			return "", err
+		}
 		return "", errors.New(i18n.T("域名格式不正确，例如 example.com（不含协议、端口和路径）"))
 	}
-	return d, nil
+	return a, notIP(a)
+}
+
+// notIP refuses an IP address or range as the content of a domain rule: a
+// connection to an address has no domain to compare.
+func notIP(d string) error {
+	p, err := cidrContent(trimBrackets(d))
+	if err != nil {
+		return nil
+	}
+	return errors.New(i18n.Tf("域名规则不会命中 IP 地址，请把类型改为「IP 段」，内容写 %s", p))
 }
 
 func keywordContent(p string) (string, error) {
@@ -136,7 +152,18 @@ func keywordContent(p string) (string, error) {
 	if !isASCII(p) {
 		return "", errors.New(i18n.T("关键字含有中文等非英文字符时不会命中任何域名，请改用英文关键字；中文域名请把类型改为「域名后缀」"))
 	}
-	return strings.ToLower(p), nil
+	p = strings.ToLower(p)
+	for _, c := range []byte(p) {
+		if !hostByte(c) && c != '.' {
+			return "", errors.New(i18n.T("关键字只能包含字母、数字、点、连字符和下划线，请只写关键字，不要带通配符、协议、端口或路径，例如 google"))
+		}
+	}
+	return p, nil
+}
+
+// hostByte reports whether c may be in a label of a lowercase host name.
+func hostByte(c byte) bool {
+	return 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_'
 }
 
 // cidrContent keeps the host bits (192.168.1.5/24): the core does, and
@@ -191,7 +218,7 @@ func asciiDomain(d string) (string, error) {
 			return "", errDomain
 		}
 		for _, c := range []byte(l) {
-			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+			if !hostByte(c) {
 				return "", errDomain
 			}
 		}
