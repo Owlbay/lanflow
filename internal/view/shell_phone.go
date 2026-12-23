@@ -229,7 +229,11 @@ func (s *Shell) phoneNavigate(p env.Page) {
 func (s *Shell) phoneView(c *ui.Context) {
 	s.drain(c)
 	if env.Material() {
-		ui.Themed(c, env.MaterialPhoneTheme(c.Theme())).Fill().Children(func() {
+		t := env.MaterialPhoneTheme(c.Theme())
+		// The strips under the system's bars are the root's, outside what
+		// is themed below: the page's color reaches the screen's edges.
+		c.Root().Background(t.Background)
+		ui.Themed(c, t).Fill().Children(func() {
 			s.phoneViewBody(c)
 		})
 		return

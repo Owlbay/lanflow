@@ -233,7 +233,8 @@ func (p *Page) phoneView(c *ui.Context, st model.Status, px model.ProxySnapshot)
 					p.phoneCard(c, g, name, now, fixed, selectable, px, names)
 				}
 				for range phoneCols - len(row) {
-					ui.Box(c).Grow(1).Basis(0)
+					// The cards' side padding, so that it is as wide as one.
+					ui.Box(c).Grow(1).Basis(0).Padding(0, 12)
 				}
 			})
 		default:

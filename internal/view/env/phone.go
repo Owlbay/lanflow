@@ -153,7 +153,7 @@ func Segmented(c *ui.Context, key string, i *int, labels ...string) ui.Element {
 		h, outerR, innerR = 40, 20, 17
 		trackBg = t.Surface
 	}
-	box := ui.Row(c.Key("seg:" + key)).FillWidth().Height(h).Padding(3).Gap(3).Radius(outerR).Background(trackBg).Role(ui.RoleTabList)
+	box := ui.Row(c.Key("seg:" + key)).FillWidth().Height(h).Padding(3).Gap(3).Radius(outerR).Background(trackBg).AlignItems(ui.Stretch).Role(ui.RoleTabList)
 	if material {
 		alpha := float32(0.55)
 		if t.Dark {
