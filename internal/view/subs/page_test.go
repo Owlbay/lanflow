@@ -66,6 +66,34 @@ func TestImportValidationAndSuccess(t *testing.T) {
 	}
 }
 
+// TestImportUseDefault: 导入后立即使用 starts off, except for the first
+// subscription, which is always used.
+func TestImportUseDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		api  app.API
+		want bool
+	}{
+		{"with subscriptions", fake.NewInstant(), false},
+		{"first subscription", &firstRun{API: fake.NewInstant()}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _ := testEnv(tc.api)
+			p := New(e)
+			tt := ui.NewTester(func(c *ui.Context) {
+				if !p.imp.open {
+					p.openImport(c)
+				}
+				p.View(c)
+			}, 800, 600)
+			tt.Frame()
+			if !tt.HasText("导入后立即使用") || p.imp.use != tc.want {
+				t.Fatalf("use %v, want %v; texts %q", p.imp.use, tc.want, tt.Texts())
+			}
+		})
+	}
+}
+
 func TestDeleteRefusesCurrent(t *testing.T) {
 	api := fake.NewInstant()
 	e, toasts := testEnv(api)
