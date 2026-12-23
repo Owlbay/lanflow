@@ -1,0 +1,561 @@
+package probehist
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"lanflow/internal/model"
+)
+
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *clock) add(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+var testKey = bytes.Repeat([]byte{7}, keySize)
+
+// newStore opens an enabled store in a new directory.
+func newStore(t *testing.T) (*Store, *clock) {
+	t.Helper()
+	c := &clock{t: time.Date(2026, 12, 23, 15, 0, 0, 0, time.UTC)}
+	return reopen(t, filepath.Join(t.TempDir(), "probe-history.json"), c), c
+}
+
+func reopen(t *testing.T, path string, c *clock) *Store {
+	t.Helper()
+	s, err := Open(Options{Path: path, Key: testKey, Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetEnabled(true)
+	return s
+}
+
+func record1(t *testing.T, s *Store, sm Sample) {
+	t.Helper()
+	if err := s.Record(s.Begin(), sm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func intp(n int) *int { return &n }
+
+func dirNames(t *testing.T, s *Store) []string {
+	t.Helper()
+	es, err := os.ReadDir(filepath.Dir(s.path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range es {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func TestProbeHistorySummary(t *testing.T) {
+	s, c := newStore(t)
+	first := c.now()
+	for _, sm := range []Sample{
+		{IP: "203.0.113.10", ASN: "AS64500", Country: "JP", Kind: model.IPKindDatacenter, IPPure: intp(18), IPQuery: intp(0)},
+		{}, // failed: neither a change nor an address
+		{IP: "::ffff:203.0.113.10", Kind: model.IPKindUnknown},
+		{IP: "203.0.113.12", ASN: "AS64501", Country: "JP", Kind: model.IPKindISP},
+		{IP: "203.0.113.10", ASN: "AS64501", Country: "JP", Kind: model.IPKindISP},
+	} {
+		sm.Exit = "东京 03"
+		record1(t, s, sm)
+		c.add(time.Hour)
+	}
+	record1(t, s, Sample{Exit: "other", IP: "198.51.100.1"})
+
+	h := s.Summary("东京 03")
+	if h.Samples != 5 || h.Valid != 4 || h.DistinctIPs != 2 || h.IPChanges != 2 || h.ASNChanges != 1 || h.KindChanges != 1 {
+		t.Errorf("summary = %+v", h)
+	}
+	if !h.Enabled || !h.First.Equal(first) || !h.Last.Equal(first.Add(4*time.Hour)) {
+		t.Errorf("enabled %v, first %v, last %v", h.Enabled, h.First, h.Last)
+	}
+	var addrs []int
+	for _, p := range h.Recent {
+		addrs = append(addrs, p.Addr)
+	}
+	if fmt.Sprint(addrs) != "[1 2 1 0 1]" {
+		t.Errorf("addresses, newest first = %v", addrs)
+	}
+	if p := h.Recent[4]; !p.OK || p.ASN != "AS64500" || p.Country != "JP" || p.Kind != model.IPKindDatacenter ||
+		p.IPPure == nil || *p.IPPure != 18 || p.IPQuery == nil || *p.IPQuery != 0 {
+		t.Errorf("oldest = %+v", p)
+	}
+	if p := h.Recent[2]; p.IPPure != nil || p.IPQuery != nil || p.Kind != "" {
+		t.Errorf("values that were not obtained = %+v", p)
+	}
+	if h.Recent[3].OK {
+		t.Error("the failed check is OK")
+	}
+	if h := s.Summary("never checked"); h.Samples != 0 || !h.First.IsZero() || h.Recent != nil {
+		t.Errorf("no records = %+v", h)
+	}
+
+	// The same after a restart.
+	want, _ := json.Marshal(h)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(reopen(t, s.path, c).Summary("东京 03"))
+	if string(got) != string(want) {
+		t.Errorf("after reopening:\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestProbeHistoryRecentLimit(t *testing.T) {
+	s, c := newStore(t)
+	for i := range recentCount + 5 {
+		record1(t, s, Sample{Exit: "n", IP: "203.0.113.1", IPPure: intp(i)})
+		c.add(time.Minute)
+	}
+	h := s.Summary("n")
+	if h.Samples != recentCount+5 || len(h.Recent) != recentCount || *h.Recent[0].IPPure != recentCount+4 {
+		t.Errorf("samples %d, recent %d, newest %d", h.Samples, len(h.Recent), *h.Recent[0].IPPure)
+	}
+}
+
+func TestProbeHistoryDirectNetwork(t *testing.T) {
+	s, _ := newStore(t)
+	for _, v := range [][2]string{ // network, address
+		{"en0|192.0.2.1", "203.0.113.1"},
+		{"en0|192.0.2.254", "198.51.100.1"}, // another network: not a change
+		{"", "198.51.100.77"},               // unknown network: compared with nothing
+		{"en0|192.0.2.1", "203.0.113.1"},
+		{"", "198.51.100.78"},
+		{"en0|192.0.2.1", "203.0.113.2"}, // the only change
+	} {
+		record1(t, s, Sample{Exit: model.ProbeDirect, Network: v[0], IP: v[1]})
+	}
+	record1(t, s, Sample{Exit: model.ProbeDirect, Network: "en0|192.0.2.99"}) // failed: does not count
+	if h := s.Summary(model.ProbeDirect); h.Valid != 6 || h.IPChanges != 1 || h.Networks != 3 {
+		t.Errorf("direct = %+v", h)
+	}
+
+	// A node does not depend on the network, and it is not stored.
+	record1(t, s, Sample{Exit: "n", Network: "a", IP: "203.0.113.1"})
+	record1(t, s, Sample{Exit: "n", Network: "b", IP: "203.0.113.2"})
+	if h := s.Summary("n"); h.IPChanges != 1 || h.Networks != 0 {
+		t.Errorf("node = %+v", h)
+	}
+	if n := s.records[len(s.records)-1].Network; n != "" {
+		t.Errorf("a node's record has the network %q", n)
+	}
+}
+
+func TestProbeHistoryNoPlainText(t *testing.T) {
+	s, _ := newStore(t)
+	record1(t, s, Sample{
+		Exit: "机场 Tokyo-03", IP: "203.0.113.10", ASN: "AS64500 Example Cloud",
+		Country: "<html>", Kind: "whatever", IPPure: intp(101), IPQuery: intp(-1),
+	})
+	record1(t, s, Sample{Exit: model.ProbeDirect, Network: "en0|192.0.2.1", IP: "2001:db8::1234"})
+	b, err := os.ReadFile(s.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, plain := range []string{
+		"203.0.113.10", "2001:db8", "机场", "Tokyo", "DIRECT", "en0", "192.0.2.1", "Example", "html", "whatever", "101", "-1",
+	} {
+		if bytes.Contains(b, []byte(plain)) {
+			t.Errorf("the file contains %q: %s", plain, b)
+		}
+	}
+	// The key handed in is not the one the digests use.
+	raw := &Store{key: testKey}
+	if bytes.Contains(b, []byte(raw.digest("addr", "203.0.113.10"))) {
+		t.Error("the digests use the key as handed in")
+	}
+	if !bytes.Contains(b, []byte(s.digest("addr", "203.0.113.10"))) {
+		t.Error("the address's digest is missing")
+	}
+	if d, err := base64.RawStdEncoding.DecodeString(s.digest("addr", "x")); err != nil || len(d) != 32 {
+		t.Errorf("digest of %d bytes, %v", len(d), err)
+	}
+	if fi, err := os.Stat(s.path); err != nil {
+		t.Error(err)
+	} else if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", fi.Mode())
+	}
+}
+
+func TestProbeHistoryDisabled(t *testing.T) {
+	s, _ := newStore(t)
+	s.SetEnabled(false)
+	record1(t, s, Sample{Exit: "n", IP: "203.0.113.1"})
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if n := dirNames(t, s); len(n) != 0 {
+		t.Errorf("files while disabled: %v", n)
+	}
+
+	s, _ = newStore(t)
+	record1(t, s, Sample{Exit: "n", IP: "203.0.113.1"})
+	tok := s.Begin()
+	s.SetEnabled(false)
+	if err := s.Record(tok, Sample{Exit: "n", IP: "203.0.113.2"}); err != nil {
+		t.Fatal(err)
+	}
+	if h := s.Summary("n"); h.Enabled || h.Samples != 1 {
+		t.Errorf("after turning it off = %+v", h)
+	}
+}
+
+func TestProbeHistoryClear(t *testing.T) {
+	s, c := newStore(t)
+	record1(t, s, Sample{Exit: "n", IP: "203.0.113.1"})
+	for _, n := range []string{"probe-history.json.bad", ".probe-history.json.tmp-1", "other.json"} {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(s.path), n), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	late := s.Begin()
+	if err := s.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if n := dirNames(t, s); len(n) != 1 || n[0] != "other.json" {
+		t.Errorf("files after Clear: %v", n)
+	}
+	for _, tok := range []Token{late, {}} {
+		if err := s.Record(tok, Sample{Exit: "n", IP: "203.0.113.1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h := s.Summary("n"); h.Samples != 0 {
+		t.Errorf("a check from before Clear was recorded: %+v", h)
+	}
+	record1(t, s, Sample{Exit: "n", IP: "203.0.113.2"})
+	if h := reopen(t, s.path, c).Summary("n"); h.Samples != 1 {
+		t.Errorf("a check from after Clear = %+v", h)
+	}
+}
+
+// Checks finishing while the history is cleared: none of them may be left,
+// in memory or in the file.
+func TestProbeHistoryClearConcurrent(t *testing.T) {
+	s, c := newStore(t)
+	var wg sync.WaitGroup
+	for range 20 {
+		tok := s.Begin()
+		wg.Go(func() {
+			if err := s.Record(tok, Sample{Exit: "n", IP: "203.0.113.1"}); err != nil {
+				t.Error(err)
+			}
+			s.Summary("n")
+		})
+	}
+	if err := s.Clear(); err != nil {
+		t.Error(err)
+	}
+	wg.Wait()
+	if h := s.Summary("n"); h.Samples != 0 {
+		t.Errorf("in memory: %+v", h)
+	}
+	if h := reopen(t, s.path, c).Summary("n"); h.Samples != 0 {
+		t.Errorf("in the file: %+v", h)
+	}
+}
+
+func TestProbeHistoryRetention(t *testing.T) {
+	s, c := newStore(t)
+	record1(t, s, Sample{Exit: "old", IP: "203.0.113.1"})
+	c.add(20 * 24 * time.Hour)
+	record1(t, s, Sample{Exit: "new", IP: "203.0.113.2"})
+	old := s.digest("exit", "old")
+	c.add(11 * 24 * time.Hour)
+
+	if s.Summary("old").Samples != 0 || s.Summary("new").Samples != 1 {
+		t.Error("a record past 30 days is still summed up, or a newer one is gone")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(s.path)
+	if err != nil || bytes.Contains(b, []byte(old)) {
+		t.Errorf("Close kept the expired record in the file (%v)", err)
+	}
+
+	// Opening is enough, without recording or closing; the last record
+	// takes the file with it.
+	c.add(20 * 24 * time.Hour)
+	reopen(t, s.path, c)
+	if n := dirNames(t, s); len(n) != 0 {
+		t.Errorf("files when everything has expired: %v", n)
+	}
+}
+
+// The clock is set back between checks: they stay in the order they ran in,
+// and none is later than now.
+func TestProbeHistoryClockSetBack(t *testing.T) {
+	s, c := newStore(t)
+	record1(t, s, Sample{Exit: "n", IP: "203.0.113.1", IPPure: intp(1)})
+	c.add(time.Hour)
+	record1(t, s, Sample{Exit: "n", IP: "203.0.113.1", IPPure: intp(2)})
+	c.add(-30 * time.Minute)
+	record1(t, s, Sample{Exit: "n", IP: "203.0.113.2", IPPure: intp(3)})
+	for _, s := range []*Store{s, reopen(t, s.path, c)} {
+		h := s.Summary("n")
+		if h.IPChanges != 1 || !h.Last.Equal(c.now()) || h.First.After(h.Last) {
+			t.Errorf("changes %d, first %v, last %v, now %v", h.IPChanges, h.First, h.Last, c.now())
+		}
+		var order []int
+		for _, p := range h.Recent {
+			order = append(order, *p.IPPure)
+			if p.At.After(c.now()) {
+				t.Errorf("a check in the future: %v", p.At)
+			}
+		}
+		if fmt.Sprint(order) != "[3 2 1]" {
+			t.Errorf("newest first = %v", order)
+		}
+	}
+}
+
+// Checks and leftover files dated by a clock that was a year ahead expire
+// 30 days after it was put right.
+func TestProbeHistoryClockWasAhead(t *testing.T) {
+	s, c := newStore(t)
+	const ahead = 365 * 24 * time.Hour
+	c.add(ahead)
+	record1(t, s, Sample{Exit: "n", IP: "203.0.113.1"})
+	bad := s.path + badSuffix
+	if err := os.WriteFile(bad, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(bad, c.now(), c.now()); err != nil {
+		t.Fatal(err)
+	}
+	c.add(-ahead)
+	if err := s.Prune(); err != nil {
+		t.Fatal(err)
+	}
+	if h := s.Summary("n"); h.Samples != 1 || !h.Last.Equal(c.now()) {
+		t.Errorf("once the clock is right: %+v", h)
+	}
+	c.add(retention + time.Hour)
+	reopen(t, s.path, c)
+	if n := dirNames(t, s); len(n) != 0 {
+		t.Errorf("files past 30 days: %v", n)
+	}
+}
+
+// Some machines start with the clock years back, until it is synchronized.
+// That must not make the history look expired afterwards.
+func TestProbeHistoryClockReset(t *testing.T) {
+	s, c := newStore(t)
+	record1(t, s, Sample{Exit: "n", IP: "203.0.113.1"})
+	at := c.now()
+	c.add(-at.Sub(time.Unix(0, 0)))
+	s = reopen(t, s.path, c)
+	record1(t, s, Sample{Exit: "n", IP: "203.0.113.1"})
+	c.add(at.Sub(c.now()) + time.Hour)
+	if err := s.Prune(); err != nil {
+		t.Fatal(err)
+	}
+	if h := reopen(t, s.path, c).Summary("n"); h.Samples != 1 || !h.Last.Equal(at) {
+		t.Errorf("after the clock was synchronized: %+v", h)
+	}
+}
+
+// Expired records leave the disk while the program keeps running, whether
+// recording is on or off.
+func TestProbeHistoryPrune(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		t.Run(fmt.Sprintf("enabled=%v", on), func(t *testing.T) {
+			s, c := newStore(t)
+			record1(t, s, Sample{Exit: "old", IP: "203.0.113.1"})
+			c.add(20 * 24 * time.Hour)
+			record1(t, s, Sample{Exit: "new", IP: "203.0.113.2"})
+			for _, n := range []string{s.path + badSuffix, filepath.Join(filepath.Dir(s.path), ".probe-history.json.tmp-1")} {
+				if err := os.WriteFile(n, []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(n, c.now(), c.now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.SetEnabled(on)
+
+			c.add(11 * 24 * time.Hour)
+			s.Summary("old") // drops it in memory only
+			if err := s.Prune(); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(s.path)
+			if err != nil || bytes.Contains(b, []byte(s.digest("exit", "old"))) || !bytes.Contains(b, []byte(s.digest("exit", "new"))) {
+				t.Errorf("the file after 31 days: %s, %v", b, err)
+			}
+			if n := dirNames(t, s); len(n) != 3 {
+				t.Errorf("files not expired yet: %v", n)
+			}
+
+			c.add(20 * 24 * time.Hour)
+			if err := s.Prune(); err != nil {
+				t.Fatal(err)
+			}
+			if n := dirNames(t, s); len(n) != 0 {
+				t.Errorf("files when everything has expired: %v", n)
+			}
+		})
+	}
+}
+
+func TestProbeHistoryCap(t *testing.T) {
+	s, c := newStore(t)
+	f := file{Version: fileVersion}
+	for i := range maxRecords + 10 {
+		f.Records = append(f.Records, record{At: c.now().Unix() + int64(i), Exit: s.digest("exit", "n"), IPPure: intp(1)})
+	}
+	b, _ := json.Marshal(f)
+	if err := os.WriteFile(s.path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first := c.now()
+	c.add(3 * time.Hour)
+	s = reopen(t, s.path, c)
+	if h := s.Summary("n"); h.Samples != maxRecords || !h.First.Equal(first.Add(10*time.Second)) {
+		t.Errorf("samples %d, first %v", h.Samples, h.First)
+	}
+	record1(t, s, Sample{Exit: "n", IP: "203.0.113.1"})
+	if h := s.Summary("n"); h.Samples != maxRecords || h.Valid != 1 {
+		t.Errorf("after one more: samples %d, valid %d", h.Samples, h.Valid)
+	}
+
+	// Not even records from the future push out a new one.
+	c.add(-4 * time.Hour)
+	s = reopen(t, s.path, c)
+	record1(t, s, Sample{Exit: "n", IP: "203.0.113.2"})
+	if h := s.Summary("n"); h.Samples != maxRecords || h.Valid != 2 || !h.Recent[0].OK {
+		t.Errorf("after the clock was set back: samples %d, valid %d, newest %+v", h.Samples, h.Valid, h.Recent[0])
+	}
+}
+
+func TestProbeHistoryDamagedFile(t *testing.T) {
+	for name, content := range map[string]string{
+		"truncated": `{"version":1,"records":[{"t":17`,
+		"empty":     "",
+		"null":      "null",
+		"version":   `{"version":99,"records":[]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, c := newStore(t)
+			if err := os.WriteFile(s.path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(s.path, c.now(), c.now()); err != nil {
+				t.Fatal(err)
+			}
+			s = reopen(t, s.path, c)
+			if b, err := os.ReadFile(s.path + badSuffix); err != nil || string(b) != content {
+				t.Errorf("set aside: %q, %v", b, err)
+			}
+			record1(t, s, Sample{Exit: "n", IP: "203.0.113.1"})
+			if h := reopen(t, s.path, c).Summary("n"); h.Samples != 1 {
+				t.Errorf("new history = %+v", h)
+			}
+			// It expires like the records in it.
+			c.add(31 * 24 * time.Hour)
+			reopen(t, s.path, c)
+			if n := dirNames(t, s); len(n) != 0 {
+				t.Errorf("files past 30 days: %v", n)
+			}
+		})
+	}
+}
+
+// A file that cannot be read is neither replaced nor given up.
+func TestProbeHistoryUnreadableFile(t *testing.T) {
+	c := &clock{t: time.Date(2026, 12, 23, 15, 0, 0, 0, time.UTC)}
+	path := filepath.Join(t.TempDir(), "probe-history.json")
+	if err := os.Mkdir(path, 0o700); err != nil { // reading a directory fails everywhere
+		t.Fatal(err)
+	}
+	s := reopen(t, path, c)
+	if h := s.Summary("n"); h.Samples != 0 {
+		t.Errorf("summary = %+v", h)
+	}
+	err := s.Record(s.Begin(), Sample{Exit: "node-a", IP: "203.0.113.1"})
+	if err == nil {
+		t.Fatal("no error")
+	}
+	if strings.Contains(err.Error(), "node-a") || strings.Contains(err.Error(), "203.0.113.1") {
+		t.Errorf("the error tells the node or the address: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Error(err)
+	}
+	if fi, err := os.Stat(path); err != nil || !fi.IsDir() {
+		t.Error("the unreadable file was replaced")
+	}
+
+	s = reopen(t, path, c)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	record1(t, s, Sample{Exit: "n", IP: "203.0.113.1"})
+	if h := s.Summary("n"); h.Samples != 1 {
+		t.Errorf("once readable again = %+v", h)
+	}
+}
+
+// A record that could not be saved is saved by Close; nothing is recorded
+// after it.
+func TestProbeHistoryClose(t *testing.T) {
+	s, c := newStore(t)
+	if err := os.Mkdir(s.path, 0o700); err != nil { // the rename over it fails
+		t.Fatal(err)
+	}
+	if err := s.Record(s.Begin(), Sample{Exit: "n", IP: "203.0.113.1"}); err == nil {
+		t.Fatal("saving over a directory succeeded")
+	}
+	if h := s.Summary("n"); h.Samples != 1 {
+		t.Errorf("not saved = %+v", h)
+	}
+	if err := os.Remove(s.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	record1(t, s, Sample{Exit: "n", IP: "203.0.113.1"})
+	if h := reopen(t, s.path, c).Summary("n"); h.Samples != 1 {
+		t.Errorf("after Close = %+v", h)
+	}
+}
+
+func TestProbeHistoryOptions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "h.json")
+	if _, err := Open(Options{Path: path, Key: testKey[:16]}); err == nil {
+		t.Error("a short key was accepted")
+	}
+	if _, err := Open(Options{Key: testKey}); err == nil {
+		t.Error("an empty path was accepted")
+	}
+}
