@@ -227,7 +227,7 @@ func (p *Page) importView(c *ui.Context) {
 	t := c.Theme()
 	d := &p.imp
 	loading := d.phase == phaseLoading || d.phase == phaseDone
-	md := ui.Modal(c, &d.open, func() {
+	md := env.Modal(c, &d.open, func() {
 		ui.Column(c).Width(env.DialogWidth(c, 420)).Gap(10).Children(func() {
 			ui.Text(c, i18n.T("从链接导入订阅")).FontSize(15).FontWeight(600)
 			field(c, i18n.T("订阅链接"), func() {
@@ -387,7 +387,7 @@ func (p *Page) applyImport(c *ui.Context, r *importResult) {
 func (p *Page) editView(c *ui.Context) {
 	t := c.Theme()
 	d := &p.edit
-	ui.Modal(c, &d.open, func() {
+	env.Modal(c, &d.open, func() {
 		ui.Column(c).Width(env.DialogWidth(c, 420)).Gap(10).Children(func() {
 			ui.Text(c, i18n.T("编辑订阅")).FontSize(15).FontWeight(600)
 			field(c, i18n.T("名称"), func() {

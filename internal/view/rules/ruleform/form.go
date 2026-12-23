@@ -95,7 +95,7 @@ func (f *Form) View(c *ui.Context, e *env.Env) {
 		// Within the narrow screen (the desktop keeps its fixed width).
 		width = env.DialogWidth(c, 420)
 	}
-	ui.Modal(c, &f.open, func() {
+	env.Modal(c, &f.open, func() {
 		ui.Column(c.Key(f.session)).Width(width).Gap(12).Children(func() {
 			ui.Text(c, title).FontSize(15).Bold()
 			ui.Form(c, func() {

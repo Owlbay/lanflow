@@ -121,7 +121,7 @@ func (p *Page) bypassDialog(c *ui.Context, t *ui.Theme, s model.Settings) {
 	if !p.bypass.open {
 		return
 	}
-	ui.Modal(c, &p.bypass.open, func() {
+	env.Modal(c, &p.bypass.open, func() {
 		ui.Column(c.Key(p.bypass.session)).Width(env.DialogWidth(c, 460)).Gap(12).Children(func() {
 			ui.Text(c, i18n.T("不走代理的地址")).FontSize(15).Bold()
 			ui.Text(c, i18n.T("每行一个：域名、IP 或网段。系统代理开启时，这些地址直接连接。")).FontSize(12).TextColor(t.TextMuted)

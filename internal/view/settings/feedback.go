@@ -186,7 +186,7 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 	if !f.open {
 		return
 	}
-	ui.Modal(c, &f.open, func() {
+	env.Modal(c, &f.open, func() {
 		ui.Column(c.Key("feedback-config")).Width(env.DialogWidth(c, 520)).Gap(12).Children(func() {
 			ui.Text(c, i18n.T("反馈上报")).FontSize(15).Bold()
 			ui.RichText(c).FontSize(12).TextColor(t.TextMuted).Children(func() {

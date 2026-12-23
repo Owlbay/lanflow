@@ -48,7 +48,7 @@ func (p *Page) exportDialog(c *ui.Context, t *ui.Theme) {
 	if !p.export.open {
 		return
 	}
-	ui.Modal(c, &p.export.open, func() {
+	env.Modal(c, &p.export.open, func() {
 		ui.Column(c).Width(env.DialogWidth(c, 420)).Gap(12).Children(func() {
 			ui.Text(c, i18n.T("导出设置")).FontSize(15).Bold()
 			ui.Text(c, i18n.T("导出常规、代理、DNS、嗅探与内核设置，以及覆写、链式代理和自定义规则。内核文件路径不会导出。")).FontSize(12).TextColor(t.TextMuted)

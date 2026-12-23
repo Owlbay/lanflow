@@ -1088,7 +1088,7 @@ func (p *Page) testDialog(c *ui.Context, t *ui.Theme) {
 	p.mu.Lock()
 	res, errText, testing := p.testResult, p.testErr, p.testing
 	p.mu.Unlock()
-	ui.Modal(c, &p.testOpen, func() {
+	env.Modal(c, &p.testOpen, func() {
 		ui.Column(c.Key("test")).Width(520).MaxWidthPercent(90).Gap(12).Children(func() {
 			ui.Text(c, i18n.T("测试规则")).FontSize(15).Bold()
 			ui.Row(c).Gap(8).Children(func() {

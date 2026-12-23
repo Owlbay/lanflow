@@ -180,7 +180,7 @@ func (p *Page) aggAutoDialog(c *ui.Context) {
 	t := c.Theme()
 	d := &p.agg
 	g := &d.dlg
-	ui.Modal(c, &g.auto, func() {
+	env.Modal(c, &g.auto, func() {
 		ui.Column(c).Width(env.DialogWidth(c, 480)).Gap(10).Children(func() {
 			dialogTitle(c, i18n.T("自动处理"), i18n.T("按节点的原始名称筛选，每行一条正则表达式。"))
 			field(c, i18n.T("保留正则（匹配任意一条即保留，留空保留全部）"), func() {
@@ -214,7 +214,7 @@ func (p *Page) aggBatchDialog(c *ui.Context) {
 	k := p.e.Kit
 	d := &p.agg
 	g := &d.dlg
-	ui.Modal(c, &g.batch, func() {
+	env.Modal(c, &g.batch, func() {
 		ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(10).Children(func() {
 			dialogTitle(c, i18n.T("批量编辑"), i18n.T("按顺序把节点名称中匹配的部分替换掉，替换内容可用 $1 引用分组；之后再加来源的名称前缀，重名的节点自动编号。"))
 			remove := -1
@@ -294,7 +294,7 @@ func (p *Page) aggGroupDialog(c *ui.Context) {
 	for _, ty := range types {
 		typeLabels = append(typeLabels, typeLabel(ty))
 	}
-	ui.Modal(c, &g.group, func() {
+	env.Modal(c, &g.group, func() {
 		ui.Column(c).Width(env.DialogWidth(c, 480)).Gap(10).Children(func() {
 			title := i18n.T("编辑分组")
 			if g.gIdx < 0 {
@@ -409,7 +409,7 @@ func (p *Page) aggLibDialog(c *ui.Context) {
 	if g.libTarget == "" || indexOf(labels, g.libTarget) < 0 {
 		g.libTarget = labels[0]
 	}
-	ui.Modal(c, &g.lib, func() {
+	env.Modal(c, &g.lib, func() {
 		ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(10).Children(func() {
 			dialogTitle(c, i18n.T("规则库"), i18n.Tf("共 %d 个规则集：GeoSite 分类与 GeoIP 国家 / 服务。选好目标代理组，点规则集即可添加。", profile.RuleSetCount()))
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -470,7 +470,7 @@ func (p *Page) aggBulkDialog(c *ui.Context) {
 	d := &p.agg
 	g := &d.dlg
 	labels, ids := d.targetChoices()
-	ui.Modal(c, &g.bulk, func() {
+	env.Modal(c, &g.bulk, func() {
 		ui.Column(c).Width(env.DialogWidth(c, 520)).Gap(10).Children(func() {
 			dialogTitle(c, i18n.T("批量导入规则"), i18n.T("每行一条：类型,值[,目标代理组]。目标可写代理组名称、DIRECT 或 REJECT，省略时用节点选择。"))
 			ui.TextArea(c.Key("bulk"), &g.bulkText).Font("monospace").FontSize(12).Lines(8, 18).
@@ -528,7 +528,7 @@ func (p *Page) aggSaveTplDialog(c *ui.Context) {
 	t := c.Theme()
 	d := &p.agg
 	g := &d.dlg
-	md := ui.Modal(c, &g.saveTpl, func() {
+	md := env.Modal(c, &g.saveTpl, func() {
 		ui.Column(c).Width(env.DialogWidth(c, 420)).Gap(10).Children(func() {
 			dialogTitle(c, i18n.T("保存为模板"), i18n.T("保存代理组、规则、节点处理与基础配置，不含来源。之后可在快捷模式「我的模板」里套用。"))
 			field(c, i18n.T("模板名称"), func() {
@@ -575,7 +575,7 @@ func (p *Page) aggMyTplDialog(c *ui.Context) {
 	t := c.Theme()
 	d := &p.agg
 	g := &d.dlg
-	ui.Modal(c, &g.myTpl, func() {
+	env.Modal(c, &g.myTpl, func() {
 		ui.Column(c).Width(env.DialogWidth(c, 480)).Gap(10).Children(func() {
 			dialogTitle(c, i18n.T("我的模板"), i18n.T("套用模板会替换代理组、规则、节点处理与基础配置，来源保持不变。"))
 			if d.tplErr != "" {

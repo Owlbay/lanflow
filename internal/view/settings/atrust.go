@@ -175,7 +175,7 @@ func (p *Page) atrustDialog(c *ui.Context, t *ui.Theme, s model.Settings) {
 	}
 	p.mu.Unlock()
 	cfg, errs := d.form.parse()
-	ui.Modal(c, &d.open, func() {
+	env.Modal(c, &d.open, func() {
 		ui.Column(c.Key(d.session)).Width(env.DialogWidth(c, 640)).Gap(10).Children(func() {
 			ui.Text(c, i18n.T("aTrust 兼容配置")).FontSize(15).Bold()
 			ui.Text(c, i18n.T("每行一项。这些列表叠加在自动检测的结果之上；澜流不内置任何公司的地址，留空即不生效。「复制参考配置」里有每一项的说明。")).FontSize(12).TextColor(t.TextMuted)

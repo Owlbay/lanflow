@@ -330,7 +330,7 @@ func (p *Page) openSelection(s model.Subscription, list []model.Override) {
 func (p *Page) overrideListDialogs(c *ui.Context, t *ui.Theme) {
 	e := p.e
 	if d := &p.ovl.name; d.open {
-		ui.Modal(c, &d.open, func() {
+		env.Modal(c, &d.open, func() {
 			ui.Column(c.Key(d.session)).Width(env.DialogWidth(c, 380)).Gap(10).Children(func() {
 				title := i18n.T("新建覆写")
 				if d.id != "" {
@@ -372,7 +372,7 @@ func (p *Page) overrideListDialogs(c *ui.Context, t *ui.Theme) {
 		})
 	}
 	if d := &p.ovl.link; d.open {
-		md := ui.Modal(c, &d.open, func() {
+		md := env.Modal(c, &d.open, func() {
 			ui.Column(c.Key("ov-link")).Width(env.DialogWidth(c, 420)).Gap(10).Children(func() {
 				ui.Text(c, i18n.T("从链接导入覆写")).FontSize(15).Bold()
 				ui.Text(c, i18n.T("下载链接指向的 YAML 或脚本作为一条覆写；之后可在它的菜单中「更新」。")).FontSize(12).TextColor(t.TextMuted)
@@ -397,7 +397,7 @@ func (p *Page) overrideListDialogs(c *ui.Context, t *ui.Theme) {
 	}
 	if d := &p.ovl.sel; d.open {
 		list := e.API.OverrideList()
-		ui.Modal(c, &d.open, func() {
+		env.Modal(c, &d.open, func() {
 			ui.Column(c.Key("ov-sel-" + d.subID)).Width(env.DialogWidth(c, 420)).Gap(10).Children(func() {
 				ui.Text(c, i18n.Tf("选择覆写 · %s", d.subName)).FontSize(15).Bold()
 				ui.Text(c, i18n.T("勾选的覆写按列表顺序应用于这个订阅；全局覆写始终应用。")).FontSize(12).TextColor(t.TextMuted)

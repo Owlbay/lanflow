@@ -52,7 +52,7 @@ func (p *Page) runtimeDialog(c *ui.Context, t *ui.Theme) {
 		}
 		return
 	}
-	ui.Modal(c, &d.open, func() {
+	env.Modal(c, &d.open, func() {
 		w, h := dialogSize(c, 620, 480, p.dlgFull)
 		ui.Column(c.Key("runtime")).Width(w).Height(h).Gap(10).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {

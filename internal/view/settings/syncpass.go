@@ -335,7 +335,7 @@ func (p *Page) passphraseDialog(c *ui.Context, t *ui.Theme) {
 	}
 	busy, errText, session := d.busy, d.err, d.session
 	title, intro, okLabel := p.passTexts(d.mode)
-	ui.Modal(c, &d.open, func() {
+	env.Modal(c, &d.open, func() {
 		ui.Column(c.Key("sync-pass")).Width(env.DialogWidth(c, 440)).Gap(12).Children(func() {
 			ui.Text(c, title).FontSize(15).Bold()
 			ui.Text(c, intro).FontSize(12).TextColor(t.TextMuted)

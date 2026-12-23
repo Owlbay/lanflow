@@ -346,7 +346,7 @@ func (p *Page) hostsDialog(c *ui.Context, t *ui.Theme) {
 	if !p.hosts.open {
 		return
 	}
-	ui.Modal(c, &p.hosts.open, func() {
+	env.Modal(c, &p.hosts.open, func() {
 		ui.Column(c.Key(p.hosts.session)).Width(env.DialogWidth(c, 460)).Gap(12).Children(func() {
 			ui.Text(c, i18n.T("自定义 hosts")).FontSize(15).Bold()
 			ui.Text(c, i18n.T("每行一条：域名，空格，IP 或另一个域名。例如 router.lan 192.168.1.1")).FontSize(12).TextColor(t.TextMuted)

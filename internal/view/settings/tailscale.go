@@ -126,7 +126,7 @@ func (p *Page) tailscaleDialog(c *ui.Context, t *ui.Theme, s model.Settings) {
 		return
 	}
 	cfg, errs := d.form.parse()
-	ui.Modal(c, &d.open, func() {
+	env.Modal(c, &d.open, func() {
 		ui.Column(c.Key(d.session)).Width(env.DialogWidth(c, 640)).Gap(10).Children(func() {
 			ui.Text(c, i18n.T("Tailscale 兼容配置")).FontSize(15).Bold()
 			ui.Text(c, i18n.T("每行一项，叠加在自动检测的结果之上。tailnet 网段（100.64.0.0/10、fd7a:115c:a1e0::/48）和 MagicDNS 无需填写；这里只补充检测不到的拆分 DNS 域名和子网路由。")).FontSize(12).TextColor(t.TextMuted)

@@ -204,12 +204,16 @@ func (p *Page) phoneConfigSync(c *ui.Context) {
 			})
 		}
 		if st.Path == "" {
+			importLabel := i18n.T("从 iCloud / 文件导入…")
+			if env.Material() {
+				importLabel = i18n.T("从文件导入…")
+			}
 			if st.ICloudAvailable && st.ICloudHasFile {
 				if env.ActionRow(c, i18n.T("从 iCloud 导入"), false, busy).Clicked() {
 					p.importSyncFile("")
 				}
 			}
-			if env.ActionRow(c, i18n.T("从 iCloud / 文件导入…"), false, busy).Clicked() {
+			if env.ActionRow(c, importLabel, false, busy).Clicked() {
 				go p.pickSyncImportFile()
 			}
 			return
@@ -610,7 +614,7 @@ func (p *Page) syncChoiceDialog(c *ui.Context, t *ui.Theme, st model.ConfigSyncS
 	if ch.mode == model.SyncICloud {
 		choiceDir = st.ICloudDir
 	}
-	ui.Modal(c, &ch.open, func() {
+	env.Modal(c, &ch.open, func() {
 		ui.Column(c.Key("sync-choice")).Width(env.DialogWidth(c, 460)).Gap(12).Children(func() {
 			ui.Text(c, i18n.T("同步文件夹中已有配置")).FontSize(15).Bold()
 			ui.Text(c, i18n.T("文件夹里的 lanflow.yaml 与本机配置不同，可能来自另一台设备。请选择保留哪一份：")).FontSize(12).TextColor(t.TextMuted)
@@ -698,7 +702,7 @@ func (p *Page) syncDiffDialog(c *ui.Context, t *ui.Theme) {
 	if d == nil {
 		return
 	}
-	ui.Modal(c, &d.open, func() {
+	env.Modal(c, &d.open, func() {
 		ui.Column(c.Key("sync-diff")).Width(env.DialogWidth(c, 640)).Gap(12).Children(func() {
 			ui.Text(c, i18n.Tf("配置差异 · %s", title)).FontSize(15).Bold()
 			syncDiffBody(c, t, loading, errText, res)

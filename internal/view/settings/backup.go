@@ -292,7 +292,7 @@ func (p *Page) backupConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings, 
 		return
 	}
 	w := s.WebDAV
-	ui.Modal(c, &f.davOpen, func() {
+	env.Modal(c, &f.davOpen, func() {
 		ui.Column(c.Key("dav-config")).Width(env.DialogWidth(c, 520)).Gap(12).Children(func() {
 			ui.Text(c, i18n.T("WebDAV 网盘")).FontSize(15).Bold()
 			ui.Text(c, i18n.T("填写网盘的 WebDAV 地址和账号；每一项在离开输入框时保存。")).FontSize(12).TextColor(t.TextMuted)
@@ -398,7 +398,7 @@ func (p *Page) backupListDialog(c *ui.Context, t *ui.Theme, busy bool) {
 	if !f.davListOpen {
 		return
 	}
-	ui.Modal(c, &f.davListOpen, func() {
+	env.Modal(c, &f.davListOpen, func() {
 		ui.Column(c.Key("dav-list")).Width(env.DialogWidth(c, 520)).Gap(12).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, i18n.T("服务器上的备份")).FontSize(15).Bold()

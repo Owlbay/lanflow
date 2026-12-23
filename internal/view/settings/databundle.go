@@ -498,7 +498,7 @@ func (p *Page) dataPlanDialogView(c *ui.Context, t *ui.Theme, st model.ConfigSyn
 	}
 	groups := groupDataPlan(pd.plan.Items)
 	unresolved := pd.unresolved()
-	ui.Modal(c, &pd.open, func() {
+	env.Modal(c, &pd.open, func() {
 		ui.Column(c.Key("data-plan")).Width(env.DialogWidth(c, 640)).Gap(12).Children(func() {
 			ui.Text(c, title).FontSize(15).Bold()
 			ui.Text(c, i18n.T("确认之前不会写入任何东西。会被覆盖的内容先备份到数据目录的 sync-backups 文件夹。")).FontSize(12).TextColor(t.TextMuted)
@@ -581,7 +581,7 @@ func (p *Page) dataGroupView(c *ui.Context, t *ui.Theme, pd *dataPlanDialog, g d
 }
 
 func (p *Page) dataExportDialogView(c *ui.Context, t *ui.Theme, x *dataExportDialog) {
-	ui.Modal(c, &x.open, func() {
+	env.Modal(c, &x.open, func() {
 		ui.Column(c.Key("data-export")).Width(env.DialogWidth(c, 460)).Gap(12).Children(func() {
 			ui.Text(c, i18n.T("导出 .lanflow")).FontSize(15).Bold()
 			ui.Text(c, i18n.T("把全部配置、本地文件订阅、聚合订阅和聚合模板打包成一个文件，可以在任意平台导入。导出口令只用于这个文件，与同步口令无关；口令不会保存，丢失后文件无法打开。")).FontSize(12).TextColor(t.TextMuted)
@@ -612,7 +612,7 @@ func (p *Page) dataExportDialogView(c *ui.Context, t *ui.Theme, x *dataExportDia
 }
 
 func (p *Page) dataImportPassView(c *ui.Context, t *ui.Theme, ip *dataImportPass) {
-	ui.Modal(c, &ip.open, func() {
+	env.Modal(c, &ip.open, func() {
 		ui.Column(c.Key("data-import-pass")).Width(env.DialogWidth(c, 440)).Gap(12).Children(func() {
 			ui.Text(c, i18n.T("输入导出口令")).FontSize(15).Bold()
 			ui.Text(c, i18n.T("这个 .lanflow 文件已加密。输入导出时设置的口令即可打开。")).FontSize(12).TextColor(t.TextMuted)

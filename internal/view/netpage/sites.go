@@ -140,7 +140,7 @@ func (p *Page) addDialog(c *ui.Context, t *ui.Theme) {
 	if !p.addOpen {
 		return
 	}
-	ui.Modal(c, &p.addOpen, func() {
+	env.Modal(c, &p.addOpen, func() {
 		ui.Column(c.Key(p.addSession)).Width(380).Gap(12).Children(func() {
 			ui.Text(c, i18n.T("添加网站")).FontSize(15).Bold()
 			ui.Form(c, func() {

@@ -316,7 +316,7 @@ func (p *Page) installDialog(c *ui.Context, t *ui.Theme) {
 		return
 	}
 	dl := e.API.CoreDownload()
-	ui.Modal(c, &cu.installOpen, func() {
+	env.Modal(c, &cu.installOpen, func() {
 		ui.Column(c.Key("install-core")).Width(env.DialogWidth(c, 560)).Gap(12).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, i18n.T("安装其他版本")).FontSize(15).Bold()

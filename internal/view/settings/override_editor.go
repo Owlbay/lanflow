@@ -120,7 +120,7 @@ func (p *Page) overrideEditor(c *ui.Context, t *ui.Theme) {
 		return
 	}
 	modified := d.state.Buffer.String() != d.saved || d.typ != d.savedType
-	dlg := ui.Modal(c, &d.open, func() {
+	dlg := env.Modal(c, &d.open, func() {
 		w, h := dialogSize(c, 580, 460, p.dlgFull)
 		ui.Column(c.Key("ov-" + d.key)).Width(w).Height(h).Gap(10).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
