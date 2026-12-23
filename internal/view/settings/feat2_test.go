@@ -266,13 +266,12 @@ func TestBackupSection(t *testing.T) {
 	if !tt.HasText("备份与同步") || !tt.HasText("未配置") || !tt.HasText("还没有备份过") {
 		t.Fatalf("section missing: %q", tt.Texts())
 	}
-	// Backing up without a server fails with the service's message.
-	if err := tt.Click("立即备份"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if len(r.toasts) == 0 || r.toasts[len(r.toasts)-1] != "请先填写 WebDAV 服务器地址。" {
-		t.Fatalf("toasts = %q", r.toasts)
+	// Without a server there is nothing to back up to or to list: both
+	// buttons are off.
+	for _, name := range []string{"立即备份", "管理备份…"} {
+		if b, ok := tt.AccessByRole(ui.RoleButton, name); !ok || !b.Disabled {
+			t.Fatalf("%s without a server: %+v (%v)", name, b, ok)
+		}
 	}
 	if err := tt.Click("配置…"); err != nil {
 		t.Fatal(err)

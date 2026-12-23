@@ -36,6 +36,7 @@ func (p *Page) aggregatesView(c *ui.Context) {
 	t := c.Theme()
 	k := p.e.Kit
 	all := p.e.API.Subscriptions()
+	wasOpen := p.agg.open
 	switch arg := p.e.Arg(env.Aggregate); arg {
 	case "":
 	case "new":
@@ -48,6 +49,9 @@ func (p *Page) aggregatesView(c *ui.Context) {
 		}
 	}
 	if p.agg.open {
+		if env.PhoneUI && p.e.Phone && !wasOpen {
+			c.AnimationFrame() // the shell drew its top bar before the editor opened
+		}
 		p.aggregateView(c)
 		p.dialogs(c)
 		return
@@ -65,21 +69,33 @@ func (p *Page) aggregatesView(c *ui.Context) {
 		return
 	}
 
-	k.Header(c, i18n.T("聚合订阅"), i18n.T("多个来源合成一个订阅，在本机编辑维护"), func() {
+	k.Header(c, i18n.T("聚合订阅|页"), i18n.T("多个来源合成一个订阅，在本机编辑维护"), func() {
 		if len(subs) > 1 {
-			if ui.Button(c, i18n.T("全部更新")).Disabled(p.updatingAny(subs)).Clicked() {
+			busy := p.updatingAny(subs)
+			up := ui.Button(c, "").Label(i18n.T("全部更新")).Disabled(busy)
+			up.Children(func() {
+				if busy {
+					ui.Spinner(c).Size(12, 12)
+				} else {
+					k.Icon(c, "refresh", 13)
+				}
+				ui.Text(c, i18n.T("全部更新")).SingleLine()
+			})
+			if up.Clicked() {
 				for _, s := range subs {
 					p.update(s)
 				}
 			}
 		}
-		b := ui.PrimaryButton(c, "").Label(i18n.T("新建聚合订阅"))
-		b.Children(func() {
-			k.Icon(c, "plus", 13)
-			ui.Text(c, i18n.T("新建聚合订阅")).SingleLine()
-		})
-		if b.Clicked() {
-			p.openAggregate(nil)
+		if len(subs) > 0 { // the empty state has its own
+			b := ui.PrimaryButton(c, "").Label(i18n.T("新建聚合订阅"))
+			b.Children(func() {
+				k.Icon(c, "plus", 13)
+				ui.Text(c, i18n.T("新建聚合订阅")).SingleLine()
+			})
+			if b.Clicked() {
+				p.openAggregate(nil)
+			}
 		}
 	})
 	if len(subs) == 0 {
@@ -95,7 +111,7 @@ func (p *Page) aggregatesView(c *ui.Context) {
 	switching := p.switching
 	p.mu.Unlock()
 	ui.Scroll(c.Key("agg-list")).Grow(1).Shrink(1).Basis(0).Children(func() {
-		ui.Column(c).Gap(10).Padding(0, 24, 16, 24).Children(func() {
+		ui.Column(c).Gap(8).Padding(0, 24, 16, 24).Children(func() {
 			for _, s := range subs {
 				p.aggCard(c, s, switching)
 			}
@@ -114,7 +130,7 @@ func (p *Page) aggCard(c *ui.Context, s model.Subscription, switching string) {
 	card := ui.Row(c.Key("agg-card-"+s.ID)).Gap(12).AlignItems(ui.Center).Padding(12, 16).Radius(12).
 		Background(t.Surface).Border(1, t.Border.Alpha(0.65))
 	if s.Current {
-		card.Border(1.5, t.Accent.Alpha(0.8))
+		card.Border(1, t.Accent)
 	}
 	card.Children(func() {
 		ui.Box(c).Size(40, 40).Radius(10).Background(t.Accent.Alpha(0.12)).TextColor(t.Accent).

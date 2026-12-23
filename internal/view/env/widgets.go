@@ -94,13 +94,19 @@ func Highlight(c *ui.Context, text, q string, color ui.Color) ui.Element {
 	return ui.RichText(c, spans...)
 }
 
+// StatusText returns col, a status color (Success, Warning, Danger, Accent,
+// TextMuted), as small text takes it: mixed with the text's color, since by
+// itself it stays under a contrast of 4.5:1 on the page and more so on a
+// tag's tint of the same color. Dots, icons and fills keep col.
+func StatusText(t *ui.Theme, col ui.Color) ui.Color { return col.Mix(t.Text, 0.35) }
+
 // InfoCard is a rounded card sharing its row with others: a bold title
 // with right (tags, a spinner, a link) at its end, then body.
 func InfoCard(c *ui.Context, title string, right func(), body func()) {
 	t := c.Theme()
 	ui.Column(c).Grow(1).Basis(0).Padding(12).Gap(10).Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).Bold().FontSize(13).Grow(1)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(20).Children(func() {
+			ui.Text(c, title).FontWeight(600).FontSize(13).Grow(1)
 			if right != nil {
 				right()
 			}

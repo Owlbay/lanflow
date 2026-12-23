@@ -16,7 +16,7 @@ import (
 const phoneRows = 200
 
 // phoneChartH is the chart's height on a phone.
-const phoneChartH = 184
+const phoneChartH = 220
 
 // phoneView is the page on a phone (env.Env.Phone): one column that
 // scrolls, the totals three a line, the chart, the dimensions in a strip
@@ -26,17 +26,12 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, st model.TrafficStats, subt
 	e := p.e
 	material := env.Material()
 	ui.Column(c).Fill().Children(func() {
-		if !material {
-			e.Kit.Header(c, i18n.T("统计"), subtitle, func() { p.tools(c, hasData) })
-		}
-		padTop := float32(0)
+		padTop := float32(10)
 		if material {
 			padTop = 4
 		}
 		ui.Scroll(c.Key("phone")).Grow(1).Padding(padTop, 16, 16, 16).Gap(12).Children(func() {
-			if material {
-				p.phoneMaterialTools(c, t, subtitle, hasData)
-			}
+			p.phoneTools(c, t, subtitle, hasData)
 			p.cards(c, t, st)
 			if !hasData {
 				e.Kit.Empty(c, "stats", i18n.T("暂无统计数据"), i18n.T("内核运行时，经过澜流的流量会按设备、域名、进程等在这里汇总。"), nil)
@@ -44,7 +39,7 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, st model.TrafficStats, subt
 			}
 			ch := float32(phoneChartH)
 			if p.selectedBar >= 0 {
-				ch += 34
+				ch += 52
 			}
 			ui.Column(c).Height(ch).Shrink(0).Children(func() { p.chart(c, t, st) })
 			p.phoneList(c, t, st)
@@ -52,7 +47,9 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, st model.TrafficStats, subt
 	})
 }
 
-func (p *Page) phoneMaterialTools(c *ui.Context, t *ui.Theme, subtitle string, hasData bool) {
+// phoneTools is the subtitle, the time range and the export and reset
+// buttons at the top of the page, in both looks.
+func (p *Page) phoneTools(c *ui.Context, t *ui.Theme, subtitle string, hasData bool) {
 	e := p.e
 	if subtitle != "" {
 		ui.Text(c, subtitle).FontSize(12).TextColor(t.TextMuted).Padding(0, 4).FontFeatures("tnum")
@@ -60,10 +57,14 @@ func (p *Page) phoneMaterialTools(c *ui.Context, t *ui.Theme, subtitle string, h
 	if env.Segmented(c, "stats-range", &p.rng, i18n.Options(rangeLabels...)...).Label(i18n.T("时间范围")).Changed() {
 		p.selectedBar = -1
 	}
+	radius, border := float32(10), ui.Transparent
+	if env.Material() {
+		radius, border = 12, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark))
+	}
 	ui.Row(c).FillWidth().Gap(8).Children(func() {
-		exp := ui.ButtonBase(c.Key("phone-stats-export")).Grow(1).Basis(0).MinWidth(0).MinHeight(40).PaddingX(14).Radius(12).Center().
+		exp := ui.ButtonBase(c.Key("phone-stats-export")).Grow(1).Basis(0).MinWidth(0).MinHeight(env.TouchSize).PaddingX(14).Radius(radius).Center().
 			Label(i18n.T("导出")).Disabled(!hasData).Background(t.Surface).
-			Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark))).Cursor(ui.CursorPointer)
+			Border(1, border).Cursor(ui.CursorPointer)
 		if exp.Pressed() && hasData {
 			exp.Background(t.SurfaceHover)
 		}
@@ -82,9 +83,9 @@ func (p *Page) phoneMaterialTools(c *ui.Context, t *ui.Theme, subtitle string, h
 			}
 		}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd, Open: &p.exportMenuOpen})
 
-		rst := ui.ButtonBase(c.Key("phone-stats-reset")).Grow(1).Basis(0).MinWidth(0).MinHeight(40).PaddingX(14).Radius(12).Center().
+		rst := ui.ButtonBase(c.Key("phone-stats-reset")).Grow(1).Basis(0).MinWidth(0).MinHeight(env.TouchSize).PaddingX(14).Radius(radius).Center().
 			Label(i18n.T("重置统计")).Background(t.Surface).
-			Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark))).Cursor(ui.CursorPointer)
+			Border(1, border).Cursor(ui.CursorPointer)
 		if rst.Pressed() {
 			rst.Background(t.SurfaceHover)
 		}
@@ -104,19 +105,11 @@ func (p *Page) phoneMaterialTools(c *ui.Context, t *ui.Theme, subtitle string, h
 func (p *Page) phoneList(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	e := p.e
 	material := env.Material()
-	// The cut-off last dimension shows that the strip scrolls; a bar
-	// would cover the segments.
-	env.HorizontalWheel(ui.ScrollHorizontal(c.Key("dims")).Shrink(0).Scrollbars(false), &p.dimsScroll).Children(func() {
-		ui.Segmented(c.Key("dim"), &p.dim, i18n.Options(dimLabels...)...).Label(i18n.T("统计维度")).Shrink(0)
-	})
+	env.SegmentStrip(c, "dim", &p.dim, &p.dimsScroll, i18n.Options(dimLabels...)...).Label(i18n.T("统计维度")).Shrink(0)
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-		if material {
-			env.SearchBar(c, "search", &p.query, i18n.T("搜索"), i18n.T("搜索统计")).Bind(&p.search)
-		} else {
-			ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索统计")).Grow(1).Bind(&p.search)
-		}
+		env.SearchBar(c, "search", &p.query, i18n.T("搜索"), i18n.T("搜索统计")).Height(env.TouchSize).Bind(&p.search)
 		if dims[p.dim] == model.StatsDomain {
-			ui.Checkbox(c, &p.hosts, i18n.T("完整主机名")).Shrink(0)
+			ui.Checkbox(c, &p.hosts, i18n.T("完整主机名")).MinHeight(env.TouchSize).Shrink(0)
 		}
 	})
 	rows := p.rows(st)

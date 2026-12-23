@@ -6,6 +6,7 @@ func init() {
 		return map[string]string{
 			// internal/view/proxies/page.go
 			"搜索节点":   "Search nodes",
+			"代理组|类型": "Group",
 			"网格":     "Grid",
 			"排序":     "Sort",
 			"默认顺序":   "Default Order",

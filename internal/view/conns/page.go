@@ -4,6 +4,7 @@
 package conns
 
 import (
+	"math"
 	"strings"
 	"sync/atomic"
 
@@ -17,6 +18,9 @@ import (
 	"lanflow/internal/view/procicon"
 	"lanflow/internal/view/rules/ruleform"
 )
+
+// sidebarWidth is the shell's sidebar (view.SidebarWidth), beside the page.
+const sidebarWidth = 200
 
 // Page holds page-local UI state.
 type Page struct {
@@ -73,6 +77,8 @@ type Page struct {
 	cols      []ui.TableColumn
 	colsStale *env.Stale
 	colsCache colwidth.FittedCols
+	colsRoom  float32 // the page's width cols were chosen for
+	searchW   float32 // the header search field's width (fitSearch)
 
 	// hay caches each connection's search text, lowercased, by ID
 	// (haystack); kept only while a query is typed.
@@ -91,6 +97,7 @@ func New(e *env.Env) *Page {
 	p.list.Sort = &p.sort
 	p.list.Selected = &p.selected
 	p.list.KeepOffset = true
+	p.list.RowHeight = 28 // DESIGN.md §4.3
 	p.list.HeaderMenu = p.headerMenu
 	return p
 }
@@ -118,21 +125,32 @@ func (p *Page) Hidden() {
 // chooses which show by right-clicking the header. 主机 always shows.
 var allColumns = []ui.TableColumn{
 	{Title: "主机", ID: "host", MinWidth: 150, Sortable: true},
-	{Title: "进程", ID: "process", Width: 120, Sortable: true},
+	{Title: "进程", ID: "process", Width: 112, Sortable: true},
 	{Title: "规则", ID: "rule", Width: 132, Sortable: true},
-	{Title: "链路", ID: "chain", Width: 150, Sortable: true},
-	{Title: "↓ 速度", ID: "down", Width: 84, Align: ui.End, Sortable: true},
-	{Title: "↑ 速度", ID: "up", Width: 84, Align: ui.End, Sortable: true},
-	{Title: "↓ 总计", ID: "total", Width: 92, Align: ui.End, Sortable: true},
-	{Title: "时长", ID: "dur", Width: 68, Align: ui.End, Sortable: true},
+	{Title: "链路", ID: "chain", Width: 138, Sortable: true},
+	{Title: "↓ 速度", ID: "down", Width: 100, Align: ui.End, Sortable: true},
+	{Title: "↑ 速度", ID: "up", Width: 100, Align: ui.End, Sortable: true},
+	{Title: "↓ 总计", ID: "total", Width: 88, Align: ui.End, Sortable: true},
+	{Title: "时长", ID: "dur", Width: 78, Align: ui.End, Sortable: true},
 	{Title: "", ID: "close", Width: 30, Fixed: true},
 }
 
+// compactWidths are the columns' widths where allColumns' do not fit, as
+// at the minimum window size: every column then shows without scrolling
+// sideways, the texts cut (their cells have tooltips) and the figures not.
+var compactWidths = map[string]float32{
+	"host": 130, "process": 84, "rule": 82, "chain": 118, "down": 96, "up": 96, "total": 86,
+}
+
 // visibleColumns returns allColumns without the hidden ones, each wide
-// enough for its title in the language shown (colwidth.Fit); read again
-// only after a change of the settings, language, or theme.
+// enough for its title in the language shown (colwidth.Fit), narrower
+// where they do not fit the page (compactWidths); read again only after a
+// change of the settings, language, theme, or window width.
 func (p *Page) visibleColumns(c *ui.Context) []ui.TableColumn {
-	if p.colsStale.Take() {
+	w, _ := c.Size()
+	room := float32(w) - sidebarWidth
+	if p.colsStale.Take() || room != p.colsRoom {
+		p.colsRoom = room
 		p.colsCache.Invalidate()
 	}
 	return p.colsCache.Get(c, func() []ui.TableColumn {
@@ -148,8 +166,28 @@ func (p *Page) visibleColumns(c *ui.Context) []ui.TableColumn {
 				cols = append(cols, col)
 			}
 		}
+		if colsWidth(colwidth.Fit(c, cols)) > room {
+			for i := range cols {
+				if w, ok := compactWidths[cols[i].ID]; !ok {
+					continue
+				} else if cols[i].Width > 0 {
+					cols[i].Width = w
+				} else {
+					cols[i].MinWidth = w
+				}
+			}
+		}
 		return cols
 	})
+}
+
+// colsWidth is the least width of a table of cols.
+func colsWidth(cols []ui.TableColumn) float32 {
+	var sum float32
+	for _, col := range cols {
+		sum += max(col.Width, col.MinWidth)
+	}
+	return sum
 }
 
 // headerMenu is the header's context menu: a check item per column.
@@ -221,14 +259,15 @@ func (p *Page) View(c *ui.Context) {
 		p.form.View(c, e)
 		return
 	}
-	ui.Column(c).Fill().Children(func() {
-		e.Kit.Header(c, i18n.T("连接"), subtitle, func() { p.tools(c, running, nActive) })
+	page := ui.Column(c).Fill()
+	page.Children(func() {
+		e.Kit.Header(c, i18n.T("连接"), subtitle, func() { p.tools(c, page, subtitle, running, nActive) })
 		if c.Shortcut(ui.Cmd, ui.KeyF) {
 			p.search.Focus(c)
 		}
 		switch {
 		case !running:
-			e.Kit.Empty(c, "conns", i18n.T("内核未启动"), i18n.T("启动内核后这里会实时显示经过澜流的连接。"), nil)
+			e.Kit.Empty(c, "conns", i18n.T("内核未启动"), i18n.T("启动内核后这里会实时显示经过澜流的连接。"), func() { p.startCore(c, st) })
 		case p.view == 1:
 			p.topology(c, t, active, closed)
 		default:
@@ -236,6 +275,20 @@ func (p *Page) View(c *ui.Context) {
 		}
 	})
 	p.form.View(c, e)
+}
+
+// startCore is the stopped state's way on: 启动内核, or a spinner while
+// the core starts.
+func (p *Page) startCore(c *ui.Context, st model.Status) {
+	e := p.e
+	if st.Core == model.CoreStarting {
+		ui.Spinner(c).Label(i18n.T("启动中"))
+		return
+	}
+	b := ui.PrimaryButton(c, i18n.T("启动内核")).OnClick(func() { e.Run(e.API.StartCore, i18n.T("内核已启动")) })
+	if env.PhoneUI && e.Phone {
+		b.MinHeight(env.TouchSize)
+	}
 }
 
 // lists returns the connection lists this view shows, reading only those
@@ -273,15 +326,27 @@ func (p *Page) lists(st model.Status) (active, closed []model.Connection, nActiv
 	return active, closed, nActive
 }
 
-func (p *Page) tools(c *ui.Context, running bool, n int) {
+func (p *Page) tools(c *ui.Context, page ui.Element, subtitle string, running bool, n int) {
 	e := p.e
-	// The toolbar must fit beside the title at the minimum window width
-	// (docs/design.md §4), with the topology's extra controls too.
-	searchWidth := float32(130)
-	if env.TwoColumns(c) {
-		searchWidth = 180
+	// A narrow window keeps 全部断开 in the view's 「⋯」 menu, so that the
+	// header's status text shows whole (docs/design.md §4).
+	wide := env.TwoColumns(c)
+	closeAll := func() {
+		e.Confirm(i18n.Tn(n, "断开全部 %d 个连接？", n), i18n.T("应用会自动重新建立需要的连接。"), i18n.T("断开"), false, func() {
+			p.sel = ""
+			e.Run(e.API.CloseAllConnections, i18n.T("已断开全部连接"))
+		})
 	}
-	ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索连接")).Width(searchWidth).Bind(&p.search)
+	closeAllItem := func(m *ui.Menu) {
+		if wide {
+			return
+		}
+		m.Separator()
+		if m.Item(i18n.T("全部断开")).Disabled(!running || n == 0).Chosen() {
+			closeAll()
+		}
+	}
+	search := ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索连接")).MinWidth(searchMinWidth).Shrink(0).Bind(&p.search)
 	pauseLabel, icon := i18n.T("暂停"), "pause"
 	if p.paused {
 		pauseLabel, icon = i18n.T("继续"), "play"
@@ -303,6 +368,7 @@ func (p *Page) tools(c *ui.Context, running bool, n int) {
 			if m.Item(i18n.T("分端口")).Checked(p.topo.byPort).Chosen() {
 				p.topo.byPort = !p.topo.byPort
 			}
+			closeAllItem(m)
 		})
 	} else {
 		ui.Segmented(c.Key("tab"), &p.tab, i18n.T("活动"), i18n.T("已关闭")).Label(i18n.T("连接列表"))
@@ -349,15 +415,54 @@ func (p *Page) tools(c *ui.Context, running bool, n int) {
 				snapshot := append([]model.Connection(nil), p.sorted.rows...)
 				p.exportCSV(snapshot)
 			}
+			closeAllItem(m)
 		})
 	}
-	ui.Segmented(c.Key("view"), &p.view, i18n.T("列表"), i18n.T("拓扑")).Label(i18n.T("连接视图"))
-	ui.Button(c, i18n.T("全部断开")).Disabled(!running || n == 0).OnClick(func() {
-		e.Confirm(i18n.Tn(n, "断开全部 %d 个连接？", n), i18n.T("应用会自动重新建立需要的连接。"), i18n.T("断开"), false, func() {
-			p.sel = ""
-			e.Run(e.API.CloseAllConnections, i18n.T("已断开全部连接"))
-		})
-	})
+	last := ui.Segmented(c.Key("view"), &p.view, i18n.T("列表"), i18n.T("拓扑")).Label(i18n.T("连接视图"))
+	if wide {
+		last = ui.Button(c, i18n.T("全部断开")).Disabled(!running || n == 0).OnClick(closeAll)
+	}
+	widest := float32(130)
+	if wide {
+		widest = 180
+	}
+	p.fitSearch(c, page, subtitle, search, last, widest)
+}
+
+// The narrowest the header's search field gets: searchMinWidth while it
+// is empty, searchTypedWidth with a query, below which its input (never
+// under 60 wide) pushes the clear button over the next control.
+const (
+	searchMinWidth   = 76
+	searchTypedWidth = 121
+)
+
+// fitSearch makes the search field widest, or as much narrower as the
+// header needs to show its status text whole, down to its minimum
+// (docs/design.md §4): only then is the status cut. The toolbar does not
+// shrink its controls (those that do not fit go to its menu), so the room
+// is worked out here, from the texts and the controls of the last frame.
+func (p *Page) fitSearch(c *ui.Context, page ui.Element, subtitle string, search, last ui.Element, widest float32) {
+	// kit.Header: 24 of padding on each side, a gap of 8 after the title
+	// and around the spacer, 4 before the status; and 1 for rounding.
+	const chrome = 2*24 + 3*8 + 4 + 1
+	width, narrowest := widest, float32(searchMinWidth)
+	if p.query != "" {
+		narrowest = searchTypedWidth
+	}
+	// What follows the field; unknown on the first frame.
+	end, from := last.Bounds(), search.Bounds()
+	if rest := end.X + end.W - (from.X + from.W); from.W > 0 && rest > 0 {
+		title, _ := c.MeasureText(0, ui.Span{Text: i18n.T("连接"), Size: 20, Weight: 600})
+		status, _ := c.MeasureText(0, ui.Span{Text: subtitle, Size: 13, Features: "tnum"})
+		room := page.Bounds().W - chrome - title - status - rest
+		width = min(widest, max(narrowest, float32(math.Floor(float64(room)))))
+	}
+	search.Width(width)
+	if width != p.searchW {
+		p.searchW = width
+		c.Invalidate() // the controls move: fit again with their new places
+	}
 }
 
 func (p *Page) body(c *ui.Context, t *ui.Theme, active, closed []model.Connection) {
@@ -411,11 +516,11 @@ func (p *Page) body(c *ui.Context, t *ui.Theme, active, closed []model.Connectio
 // cell builds one cell for column col.
 func (p *Page) cell(c *ui.Context, t *ui.Theme, cn model.Connection, row int, col ui.TableColumn) {
 	q := strings.TrimSpace(p.query)
-	muted := t.TextMuted
+	text, muted := t.Text, t.TextMuted
 	if row == p.selected && p.list.Emphasized(c) {
-		// Muted grey is unreadable on the chosen row's accent. Without the
-		// focus the row is gray and the text keeps its own color.
-		muted = t.AccentText
+		// Dark and muted text are unreadable on the chosen row's accent.
+		// Without the focus the row is gray and the text keeps its color.
+		text, muted = t.AccentText, t.AccentText
 	}
 	box := ui.Row(c).FillWidth()
 	if col.Align == ui.End {
@@ -427,7 +532,7 @@ func (p *Page) cell(c *ui.Context, t *ui.Theme, cn model.Connection, row int, co
 	box.Children(func() {
 		switch col.ID {
 		case "host":
-			env.Highlight(c, cn.Host, q, t.Text).SingleLine().Tooltip(cn.Host)
+			env.Highlight(c, cn.Host, q, text).SingleLine().Tooltip(cn.Host)
 		case "process":
 			name := processDisplayName(cn)
 			ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
@@ -440,7 +545,7 @@ func (p *Page) cell(c *ui.Context, t *ui.Theme, cn model.Connection, row int, co
 			env.Highlight(c, ruleName(cn), q, muted).SingleLine().Tooltip(ruleTip(cn))
 		case "chain":
 			ch := chain(cn)
-			env.Highlight(c, ch, q, t.Text).SingleLine().Tooltip(ch)
+			env.Highlight(c, ch, q, text).SingleLine().Tooltip(ch)
 		case "down":
 			speed(c, muted, cn.DownSpeed)
 		case "up":

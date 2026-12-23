@@ -128,7 +128,7 @@ func TestPauseClearAndCopy(t *testing.T) {
 	if !tt.HasText("NEW LINE") {
 		t.Fatal("resumed list should show new lines")
 	}
-	if err := tt.Click("⋯"); err != nil {
+	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("复制全部"); err != nil {
@@ -200,7 +200,7 @@ func TestCopyAllIgnoresFilter(t *testing.T) {
 	if tt.HasText("[TCP]") || tt.HasText("#7") {
 		t.Fatalf("filter not applied: %q", tt.Texts())
 	}
-	if err := tt.Click("⋯"); err != nil {
+	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("复制全部"); err != nil {
@@ -219,7 +219,7 @@ func TestCopyAllIgnoresFilter(t *testing.T) {
 // column included; other lines keep the default colour with a muted time.
 func TestLineColors(t *testing.T) {
 	th := ui.LightTheme()
-	if text, tm := lineColors("warning", th); text != th.Warning || tm != th.Warning {
+	if text, tm := lineColors("warning", th); text != env.StatusText(th, th.Warning) || tm != text {
 		t.Errorf("warning colours %v %v", text, tm)
 	}
 	if text, tm := lineColors("error", th); text != th.Danger || tm != th.Danger {
@@ -344,7 +344,7 @@ func TestCopyFilteredAndLevelCountBadges(t *testing.T) {
 	// Narrow further with search, then copy filtered results only.
 	p.query = "#17"
 	tt.Frame()
-	if err := tt.Click("⋯"); err != nil {
+	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("复制筛选结果"); err != nil {
@@ -362,7 +362,7 @@ func TestCopyFilteredAndLevelCountBadges(t *testing.T) {
 	}
 
 	// Copy All still copies every entry (all 21 lines, ignoring filter).
-	if err := tt.Click("⋯"); err != nil {
+	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("复制全部"); err != nil {
@@ -445,5 +445,28 @@ func TestPausedHighlightUnreadAndPhoneAtom(t *testing.T) {
 	}
 	if p.paused || p.pausedAtom.Load() || !p.Wants(app.TopicLogs) {
 		t.Fatalf("phone resume did not sync pausedAtom: paused=%v atom=%v", p.paused, p.pausedAtom.Load())
+	}
+}
+
+// TestLastLineClearsSidewaysBar: at the end of the log the last line keeps
+// clear of the sideways scroll bar, which lies over the list's bottom.
+func TestLastLineClearsSidewaysBar(t *testing.T) {
+	logs := entries(100)
+	last := "LAST " + strings.Repeat("wide ", 80)
+	logs = append(logs, model.LogEntry{Time: time.Now(), Level: "info", Payload: last})
+	e, _ := testEnv(&logAPI{Fake: fake.NewInstant(), logs: logs})
+	p := New(e)
+	const h = 600
+	tt := ui.NewTester(p.View, 1000, h)
+	tt.Frame()
+	r, ok := tt.Find(last)
+	if !ok {
+		t.Fatalf("last line not shown: %q", tt.Texts())
+	}
+	if !p.list.AtEnd() {
+		t.Error("the list should follow the end")
+	}
+	if bottom := r.Y + r.H; bottom > h-10 {
+		t.Errorf("the last line ends at %.1f of %d, under the scroll bar", bottom, h)
 	}
 }

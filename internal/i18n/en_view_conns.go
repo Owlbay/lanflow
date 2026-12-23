@@ -54,8 +54,8 @@ func init() {
 			// internal/view/conns/topology.go
 			"网络拓扑":                          "Network topology",
 			" · 点击在列表中查看":                   " · Click to show in the list",
-			"%d 个连接 · %s":                   "%d connections · %s",
-			"%d 个连接 · %s|one":               "%d connection · %s",
+			"%d 个连接 · %s":                   "%d conns · %s",
+			"%d 个连接 · %s|one":               "%d conn · %s",
 			"%d 个连接 · ↓ %s ↑ %s · 共 %s":     "%d connections · ↓ %s ↑ %s · %s total",
 			"%d 个连接 · ↓ %s ↑ %s · 共 %s|one": "%d connection · ↓ %s ↑ %s · %s total",
 			"%d 个连接的流向，从来源经进程、规则、代理组、节点到目标。|one": "Where %d connection flows, from source through process, rule, proxy group and node to destination.",

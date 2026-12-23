@@ -17,7 +17,7 @@ var siteCols = []ui.TableColumn{
 	{Title: "网站", ID: "name", Width: 100},
 	{Title: "地址", ID: "url", MinWidth: 120},
 	{Title: "经代理", ID: "proxy", Width: 76, Align: ui.End},
-	{Title: "直连", ID: "direct", Width: 76, Align: ui.End},
+	{Title: "直连", ID: "direct", Width: 76, Align: ui.End, Fixed: true},
 }
 
 // openAdd opens the 添加网站 dialog.
@@ -85,7 +85,7 @@ func (p *Page) sitesSection(c *ui.Context, t *ui.Theme, sites []model.SiteCheck,
 	}
 	// The table takes the height left in its column and scrolls inside.
 	ui.Column(c).Gap(6).Grow(1).Basis(0).MinHeight(120).Children(func() {
-		sectionTitle(c, t, i18n.T("网站连通性"), i18n.T("· 分别经代理和直连访问一次"), func() {
+		sectionTitle(c, t, i18n.T("网站连通性"), i18n.T("分别经代理和直连访问一次"), func() {
 			add := env.LinkText(c, i18n.T("＋ 添加网站"), "")
 			if add.Clicked() {
 				p.openAdd()
@@ -99,6 +99,7 @@ func (p *Page) sitesSection(c *ui.Context, t *ui.Theme, sites []model.SiteCheck,
 			}
 		}
 		cols := p.sitesCols.Get(c, func() []ui.TableColumn { return env.I18nColumns(siteCols) })
+		p.sites.RowHeight = 28 // DESIGN.md §4.3
 		ui.Table(c.Key("sites"), &p.sites, cols, len(sites), func(row, col int) {
 			s := sites[row]
 			switch siteCols[col].ID {
@@ -140,15 +141,20 @@ func (p *Page) addDialog(c *ui.Context, t *ui.Theme) {
 	if !p.addOpen {
 		return
 	}
-	ui.Modal(c, &p.addOpen, func() {
-		ui.Column(c.Key(p.addSession)).Width(380).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("添加网站")).FontSize(15).Bold()
+	width := float32(380)
+	if p.e.Phone {
+		// Within the narrow screen (the desktop keeps its fixed width).
+		width = env.DialogWidth(c, 380)
+	}
+	env.Modal(c, &p.addOpen, func() {
+		ui.Column(c.Key(p.addSession)).Width(width).Gap(12).Children(func() {
+			ui.Text(c, i18n.T("添加网站")).FontSize(15).FontWeight(600)
 			ui.Form(c, func() {
 				ui.Field(c, i18n.T("名称"), func() {
-					ui.TextInput(c.Key("name"), &p.addName).Placeholder(i18n.T("例如 Netflix")).Width(240).AutoFocus()
+					ui.TextInput(c.Key("name"), &p.addName).Placeholder(i18n.T("例如 Netflix")).FillWidth().AutoFocus()
 				})
 				ui.Field(c, i18n.T("地址"), func() {
-					if ui.TextInput(c.Key("url"), &p.addURL).Placeholder("https://www.netflix.com").Font("monospace").Width(240).Invalid(p.addErr != "").Submitted() {
+					if ui.TextInput(c.Key("url"), &p.addURL).Placeholder("https://www.netflix.com").Font("monospace").FillWidth().Invalid(p.addErr != "").Submitted() {
 						p.addSite()
 					}
 				})
@@ -157,10 +163,10 @@ func (p *Page) addDialog(c *ui.Context, t *ui.Theme) {
 				ui.Text(c, p.addErr).FontSize(12).TextColor(t.Danger)
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, i18n.T("取消")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
 					p.addOpen = false
 				}
-				ui.PrimaryButton(c, i18n.T("添加")).OnClick(p.addSite)
+				env.DialogButton(ui.PrimaryButton(c, i18n.T("添加")), p.e.Phone).OnClick(p.addSite)
 			})
 		})
 	})

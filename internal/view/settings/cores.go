@@ -188,15 +188,15 @@ func (p *Page) installedRow(c *ui.Context, t *ui.Theme, ic model.InstalledCore, 
 	}
 	busy := p.cores.busy != "" || downloading
 	e.Kit.Row(c.Key("core-"+ic.Version+boolKey(ic.Bundled)), name, desc, func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if ic.Active {
-				e.Kit.Tag(c, i18n.T("使用中"), "green")
-				return
-			}
-			version := ic.Version
-			if ic.Bundled {
-				version = ""
-			}
+		if ic.Active {
+			e.Kit.Tag(c, i18n.T("使用中"), "green")
+			return
+		}
+		version := ic.Version
+		if ic.Bundled {
+			version = ""
+		}
+		env.Actions(c, func() {
 			ui.Button(c, i18n.T("使用")).Disabled(busy).OnClick(func() { p.useCore(version) })
 			if !ic.Bundled {
 				ui.Button(c, i18n.T("删除")).Disabled(busy).OnClick(func() {
@@ -316,10 +316,10 @@ func (p *Page) installDialog(c *ui.Context, t *ui.Theme) {
 		return
 	}
 	dl := e.API.CoreDownload()
-	ui.Modal(c, &cu.installOpen, func() {
+	env.Modal(c, &cu.installOpen, func() {
 		ui.Column(c.Key("install-core")).Width(env.DialogWidth(c, 560)).Gap(12).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, i18n.T("安装其他版本")).FontSize(15).Bold()
+				ui.Text(c, i18n.T("安装其他版本")).FontSize(15).FontWeight(600)
 				ui.Spacer(c)
 				ch := cu.channel
 				if ui.Segmented(c.Key("core-channel"), &ch, i18n.Options(channelNames...)...).Label(i18n.T("更新通道")).Changed() {
@@ -365,9 +365,9 @@ func (p *Page) installDialog(c *ui.Context, t *ui.Theme) {
 				if loading {
 					label = i18n.T("读取中…")
 				}
-				ui.Button(c, label).Disabled(loading || dl.Active).OnClick(func() { p.loadReleases(channel, true) })
+				env.DialogButton(ui.Button(c, label), p.e.Phone).Disabled(loading || dl.Active).OnClick(func() { p.loadReleases(channel, true) })
 				ui.Spacer(c)
-				if ui.Button(c, i18n.T("关闭")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("关闭")), p.e.Phone).Clicked() {
 					cu.installOpen = false
 				}
 			})
@@ -381,7 +381,7 @@ func (p *Page) releaseRow(c *ui.Context, t *ui.Theme, r model.CoreRelease, downl
 	ui.Row(c.Key("rel-"+r.Version)).Gap(12).Padding(10, 12).AlignItems(ui.Start).Children(func() {
 		ui.Column(c).Gap(4).Grow(1).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, r.Version).FontSize(13).Bold().FontFeatures("tnum")
+				ui.Text(c, r.Version).FontSize(13).FontWeight(600).FontFeatures("tnum")
 				if !r.PublishedAt.IsZero() {
 					ui.Text(c, env.FmtDate(r.PublishedAt.Local())).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum")
 				}
@@ -397,29 +397,31 @@ func (p *Page) releaseRow(c *ui.Context, t *ui.Theme, r model.CoreRelease, downl
 		case r.Installed:
 			e.Kit.Tag(c, i18n.T("已安装"), "green")
 		default:
-			ui.Button(c, i18n.T("安装")).Disabled(downloading).OnClick(func() {
-				var list []model.CoreRelease
-				listed := false
-				e.Then(func() error {
-					if err := e.API.InstallCore(r.Channel, r.Version); err != nil {
-						return err
-					}
-					// re-read the list so the row shows 已安装 (the service
-					// answers from its cache; no network)
-					if l, err := e.API.CoreReleases(r.Channel, false); err == nil {
-						list, listed = l, true
-					}
-					return nil
-				}, func(err error) {
-					p.installedStale().Mark()
-					if err != nil {
-						e.Toast(err.Error(), true)
-						return
-					}
-					if listed {
-						p.cores.releases[r.Channel] = list
-					}
-					e.Toast(i18n.Tf("内核 %s 已安装，可在列表中点「使用」切换", r.Version), false)
+			env.Actions(c, func() {
+				ui.Button(c, i18n.T("安装")).Disabled(downloading).OnClick(func() {
+					var list []model.CoreRelease
+					listed := false
+					e.Then(func() error {
+						if err := e.API.InstallCore(r.Channel, r.Version); err != nil {
+							return err
+						}
+						// re-read the list so the row shows 已安装 (the service
+						// answers from its cache; no network)
+						if l, err := e.API.CoreReleases(r.Channel, false); err == nil {
+							list, listed = l, true
+						}
+						return nil
+					}, func(err error) {
+						p.installedStale().Mark()
+						if err != nil {
+							e.Toast(err.Error(), true)
+							return
+						}
+						if listed {
+							p.cores.releases[r.Channel] = list
+						}
+						e.Toast(i18n.Tf("内核 %s 已安装，可在列表中点「使用」切换", r.Version), false)
+					})
 				})
 			})
 		}

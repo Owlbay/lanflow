@@ -320,7 +320,7 @@ func captureOn(api app.API) bool { return api.Settings().CaptureEnabled || api.C
 // pageTitleKeys are the i18n keys of env.Title, for matching the page
 // names in both languages.
 var pageTitleKeys = map[env.Page]string{env.Overview: "概览", env.Proxies: "代理", env.Subs: "订阅", env.Conns: "连接",
-	env.Logs: "日志", env.Rules: "规则|页", env.Net: "网络", env.Stats: "统计", env.Probe: "检测", env.Capture: "抓包", env.Aggregate: "聚合订阅", env.Settings: "设置"}
+	env.Logs: "日志", env.Rules: "规则|页", env.Net: "网络", env.Stats: "统计", env.Probe: "检测", env.Capture: "抓包", env.Aggregate: "聚合订阅|页", env.Settings: "设置"}
 
 // searchInItems are the "在…中搜索" items for query: the pages that have
 // a search field, opened filtered by it.
@@ -436,7 +436,7 @@ func (s *Shell) paletteDialog(c *ui.Context) {
 		s.pal.sel = max(len(shown)-1, 0)
 	}
 
-	ui.Modal(c, &s.pal.open, func() {
+	env.Modal(c, &s.pal.open, func() {
 		ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(8).MinHeight(0).Shrink(1).Children(func() {
 			field := ui.SearchField(c.Key("pal-q"), &s.pal.query).
 				Placeholder(i18n.T("搜索页面、操作、设置、节点、订阅…")).Label(i18n.T("全局搜索")).AutoFocus()

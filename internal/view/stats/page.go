@@ -87,7 +87,7 @@ type Page struct {
 
 // defaultChartH is the chart pane's height before the user drags it: the
 // card with the route legend and a ~104 DIP plot.
-const defaultChartH = 176
+const defaultChartH = 170
 
 var rangeKeys = []string{model.StatsToday, model.StatsWeek, model.StatsMonth, model.StatsAll}
 
@@ -107,7 +107,7 @@ var columns = []ui.TableColumn{
 	{Title: "下载", ID: "down", Width: 86, Align: ui.End, Sortable: true},
 	{Title: "总计", ID: "total", Width: 86, Align: ui.End, Sortable: true},
 	{Title: "占比", ID: "share", Width: 140, Sortable: true},
-	{Title: "最近活动", ID: "last", Width: 100, Align: ui.End, Sortable: true},
+	{Title: "最近活动", ID: "last", Width: 100, Align: ui.End, Sortable: true, Fixed: true},
 }
 
 // New returns the page.
@@ -178,7 +178,7 @@ func (p *Page) View(c *ui.Context) {
 		if c.Shortcut(ui.Cmd, ui.KeyF) {
 			p.search.Focus(c)
 		}
-		ui.Column(c).Grow(1).Padding(0, 24, 16, 24).Gap(12).Children(func() {
+		ui.Column(c).Grow(1).Padding(0, 24, 16, 24).Gap(16).Children(func() {
 			p.cards(c, t, st)
 			if !hasData {
 				e.Kit.Empty(c, "stats", i18n.T("暂无统计数据"), i18n.T("内核运行时，经过澜流的流量会按设备、域名、进程等在这里汇总。"), nil)
@@ -188,10 +188,10 @@ func (p *Page) View(c *ui.Context) {
 			// user drags: a taller chart on a large window, or more rows.
 			e.PaneSize(env.SizeStatsChart, &p.chartH)
 			ui.SplitVertical(c.Key("split"), &p.chartH, func() {
-				ui.Column(c).Fill().Padding(0, 0, 6, 0).Children(func() { p.chart(c, t, st) })
+				ui.Column(c).Fill().Children(func() { p.chart(c, t, st) })
 			}, func() {
-				ui.Column(c).Fill().Padding(6, 0, 0, 0).Gap(12).Children(func() { p.table(c, t, st) })
-			}).Grow(1).SplitReset(defaultChartH)
+				ui.Column(c).Fill().Gap(12).Children(func() { p.table(c, t, st) })
+			}).Grow(1).SplitReset(defaultChartH).SplitGap(16)
 		})
 	})
 	p.form.View(c, e)
@@ -281,9 +281,10 @@ func (p *Page) cards(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 			}
 		}
 		col.Children(func() {
-			lbl := ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).SingleLine()
-			v := ui.Text(c, value).FontSize(20).FontWeight(600).FontFeatures("tnum").SingleLine()
+			lbl := ui.Text(c, label).FontSize(12).TextColor(t.TextMuted).SingleLine()
+			v := ui.Text(c, value).FontSize(22).FontWeight(600).FontFeatures("tnum").SingleLine().Tooltip(value)
 			if phone {
+				lbl.FontSize(11)
 				v.FontSize(15)
 				if materialPhone {
 					lbl.MinWidth(0)
@@ -297,7 +298,7 @@ func (p *Page) cards(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 		// Three a line on a phone's narrow screen.
 		row = ui.Grid(c).ColumnTracks(ui.Fr(1), ui.Fr(1), ui.Fr(1)).GapX(8).GapY(8).Shrink(0)
 	} else {
-		row = ui.Row(c).Gap(10).Shrink(0)
+		row = ui.Row(c).Gap(8).Shrink(0)
 	}
 	row.Children(func() {
 		card(i18n.T("上传"), env.FmtBytes(st.Totals.Upload))
@@ -332,18 +333,8 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	}
 	chartCol.Children(func() {
 		materialPhone := p.e.Phone && env.Material()
-		hdr := ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap()
-		if materialPhone {
-			hdr.GapY(4)
-		}
-		hdr.Children(func() {
-			tTxt := ui.Text(c, title).FontSize(12).FontWeight(600).SingleLine()
-			if materialPhone {
-				tTxt.Shrink(1).MinWidth(0)
-			}
-			if ui.Segmented(c.Key("metric"), &p.metric, i18n.T("按流量"), i18n.T("按请求数")).Label(i18n.T("统计指标")).Changed() {
-				p.syncMetricSort()
-			}
+		// The legend and the peak end the title's line.
+		key := func() {
 			ui.Spacer(c)
 			var pTxt ui.Element
 			if byReq {
@@ -365,7 +356,24 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 			if materialPhone {
 				pTxt.Shrink(0)
 			}
-		})
+		}
+		if env.PhoneUI && p.e.Phone {
+			// The title, the metric across the width, then the legend: a
+			// finger does not fit beside the title.
+			ui.Text(c, title).FontSize(12).FontWeight(600).SingleLine()
+			if env.Segmented(c, "stats-metric", &p.metric, i18n.T("按流量"), i18n.T("按请求数")).Label(i18n.T("统计指标")).Shrink(0).Changed() {
+				p.syncMetricSort()
+			}
+			ui.Row(c).Gap(10).GapY(4).AlignItems(ui.Center).Wrap().Children(key)
+		} else {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(c, title).FontSize(12).FontWeight(600).SingleLine()
+				if ui.Segmented(c.Key("metric"), &p.metric, i18n.T("按流量"), i18n.T("按请求数")).Label(i18n.T("统计指标")).Changed() {
+					p.syncMetricSort()
+				}
+				key()
+			})
+		}
 		if pal.hasRoutes() {
 			rRow := ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap()
 			if materialPhone {
@@ -408,18 +416,33 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 			if brief := barRouteBrief(pal.segments(sel.Routes, selTotal, selValOf, t), selTotal); brief != "" {
 				summary += " · " + brief
 			}
-			ui.Row(c).Gap(8).Padding(4, 10).Radius(8).Background(t.Accent.Alpha(0.10)).Border(1, t.Accent.Alpha(0.30)).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, summary).FontSize(11).FontWeight(600).TextColor(t.Accent).FontFeatures("tnum").SingleLine().Shrink(1).Tooltip(summary)
+			phone := env.PhoneUI && p.e.Phone
+			selRow := ui.Row(c).Gap(8).Padding(4, 10).Radius(8).Background(t.Accent.Alpha(0.10)).Border(1, t.Accent.Alpha(0.30)).AlignItems(ui.Center).Shrink(0)
+			if phone {
+				selRow.Padding(0, 0, 0, 10) // the finger-high buttons make the height
+			}
+			selRow.Children(func() {
+				sum := ui.Text(c, summary).FontSize(11).FontWeight(600).TextColor(t.Accent).FontFeatures("tnum").Shrink(1).Tooltip(summary)
+				if !phone {
+					sum.SingleLine() // a phone has no hover: it wraps
+				}
 				ui.Spacer(c)
 				if isToday {
-					if env.LinkText(c, i18n.T("按小时查看今天"), "").FontSize(11).Clicked() {
+					l := env.LinkText(c, i18n.T("按小时查看今天"), "").FontSize(11)
+					if phone {
+						l.Padding(16, 4).Shrink(0)
+					}
+					if l.Clicked() {
 						p.rng = 0
 						p.selectedBar = -1
 					}
 				}
-				ui.Button(c, "").Label(i18n.T("清除选择")).Tooltip(i18n.T("清除选择")).Padding(0, 4).Children(func() {
+				clear := ui.Button(c, "").Label(i18n.T("清除选择")).Tooltip(i18n.T("清除选择")).Padding(0, 4).Children(func() {
 					ui.Text(c, "✕").FontSize(10)
 				}).OnClick(func() { p.selectedBar = -1 })
+				if phone {
+					clear.Size(env.TouchSize, env.TouchSize).Shrink(0)
+				}
 			})
 		}
 		box := ui.Box(c.Key("plot")).Grow(1).MinHeight(40).FillWidth().Label(title).Cursor(ui.CursorPointer)
@@ -507,7 +530,9 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 					}
 				}
 				if lab := axisLabel(i, n, s.Time, st.Hourly); lab != "" {
-					pt.Text(plot.X+slot*float32(i), plot.Y+plot.H+3, lab, 10, t.TextMuted)
+					// The last label ends at the plot's edge on a narrow chart.
+					lw, _ := pt.MeasureText(0, ui.Span{Text: lab, Size: 10})
+					pt.Text(min(plot.X+slot*float32(i), plot.X+plot.W-lw), plot.Y+plot.H+3, lab, 10, t.TextMuted)
 				}
 			}
 			if hover >= 0 {
@@ -653,7 +678,7 @@ func (p *Page) table(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 			ui.Checkbox(c, &p.hosts, i18n.T("完整主机名"))
 		}
 		ui.Spacer(c)
-		ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索统计")).Width(200).Bind(&p.search)
+		ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索统计")).Width(200).Shrink(1).MinWidth(100).Bind(&p.search)
 	})
 	rows := p.rows(st)
 	q := strings.TrimSpace(p.query)
@@ -666,6 +691,7 @@ func (p *Page) table(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 		return
 	}
 	pal := buildRoutePalette(st, p.activeDim(), t, p.metric == metricRequests)
+	p.list.RowHeight = 28 // DESIGN.md §4.3
 	p.list.Key = func(i int) any { return rows[i].Key }
 	p.list.Label = func(i int) string { return rows[i].name }
 	p.list.CellMenu = func(m *ui.Menu, r, _ int) {
@@ -674,23 +700,31 @@ func (p *Page) table(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	cols := p.cols.Get(c, func() []ui.TableColumn { return env.I18nColumns(columns) })
 	ui.Column(c).Grow(1).Radius(10).Border(1, t.Border).Clip().Children(func() {
 		ui.Table(c.Key("table"), &p.list, cols, len(rows), func(r, col int) {
-			p.cell(c, t, &pal, rows[r], cols[col].ID, q)
+			p.cell(c, t, &pal, rows[r], cols[col].ID, q, r == p.selected && p.list.Emphasized(c))
 		}).Grow(1).FillHeight().Label(i18n.T("统计"))
 	})
 }
 
-// cell builds one cell; col is the column's ID.
-func (p *Page) cell(c *ui.Context, t *ui.Theme, pal *routePalette, r row, col, q string) {
+// cell builds one cell; col is the column's ID. on is the chosen row shown
+// in the accent, whose texts take the accent's text color.
+func (p *Page) cell(c *ui.Context, t *ui.Theme, pal *routePalette, r row, col, q string, on bool) {
+	text, muted := t.Text, t.TextMuted
+	if on {
+		text, muted = t.AccentText, t.AccentText
+	}
 	switch col {
 	case "name":
-		withIcon := dims[p.dim] == model.StatsProcess && r.Key != "" && r.Key != model.StatsOtherKey
+		proc := dims[p.dim] == model.StatsProcess
+		withIcon := proc && r.Key != "" && r.Key != model.StatsOtherKey
 		align := ui.Baseline
-		if withIcon {
+		if proc {
 			align = ui.Center // an icon has no baseline
 		}
 		ui.Row(c).Gap(6).AlignItems(align).FillWidth().Children(func() {
 			if withIcon {
 				p.icons.Draw(c, t, r.Detail, procicon.Size)
+			} else if proc {
+				ui.Box(c).Size(procicon.Size, procicon.Size).Shrink(0) // the names line up
 			}
 			// The name keeps its room; the detail (a path, a domain)
 			// gives way first. Both show in full on hover.
@@ -698,15 +732,15 @@ func (p *Page) cell(c *ui.Context, t *ui.Theme, pal *routePalette, r row, col, q
 			if r.detail != "" && r.detail != r.name {
 				tip += "\n" + r.detail
 			}
-			env.Highlight(c, r.name, q, t.Text).SingleLine().Shrink(0).MaxWidthPercent(80).Tooltip(tip)
+			env.Highlight(c, r.name, q, text).SingleLine().Shrink(0).MaxWidthPercent(80).Tooltip(tip)
 			if r.detail != "" && r.detail != r.name {
-				env.Highlight(c, r.detail, q, t.TextMuted).FontSize(11).SingleLine().Shrink(1).MinWidth(0).Tooltip(tip)
+				env.Highlight(c, r.detail, q, muted).FontSize(11).SingleLine().Shrink(1).MinWidth(0).Tooltip(tip)
 			}
 		})
 	case "req":
 		ui.Text(c, env.FmtInt(r.Requests)).FontFeatures("tnum").SingleLine()
 	case "up":
-		ui.Text(c, env.FmtBytes(r.Upload)).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+		ui.Text(c, env.FmtBytes(r.Upload)).FontFeatures("tnum").TextColor(muted).SingleLine()
 	case "down":
 		ui.Text(c, env.FmtBytes(r.Download)).FontFeatures("tnum").SingleLine()
 	case "total":
@@ -722,9 +756,18 @@ func (p *Page) cell(c *ui.Context, t *ui.Theme, pal *routePalette, r row, col, q
 		}
 		segs := pal.segments(r.Routes, rowTotal, valOf, t)
 		tip := shareTooltip(r, segs, rowTotal, byReq)
+		track, fill := t.Border, t.Accent
+		if on { // the accent itself would not show on the chosen row
+			track, fill = t.AccentText.Alpha(0.30), t.AccentText
+			for i := range segs {
+				if segs[i].color == t.Accent {
+					segs[i].color = fill
+				}
+			}
+		}
 		ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Tooltip(tip).Children(func() {
 			ui.Box(c).Height(6).Grow(1).Draw(func(pt *ui.Painter, b ui.Rect) {
-				pt.Fill(b, t.Border, 3)
+				pt.Fill(b, track, 3)
 				if share > 0 {
 					fillRect := ui.Rect{X: b.X, Y: b.Y, W: min(b.W, max(2, b.W*share)), H: b.H}
 					if len(segs) > 0 && rowTotal > 0 {
@@ -732,14 +775,14 @@ func (p *Page) cell(c *ui.Context, t *ui.Theme, pal *routePalette, r row, col, q
 							drawHorizontalSegments(pt, fillRect, segs, rowTotal)
 						})
 					} else {
-						pt.Fill(fillRect, t.Accent, 3)
+						pt.Fill(fillRect, fill, 3)
 					}
 				}
 			})
-			ui.Text(c, fmt.Sprintf("%.1f%%", r.share*100)).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).Width(44).TextAlign(ui.End).SingleLine()
+			ui.Text(c, fmt.Sprintf("%.1f%%", r.share*100)).FontSize(11).FontFeatures("tnum").TextColor(muted).Width(44).TextAlign(ui.End).SingleLine()
 		})
 	case "last":
-		ui.Text(c, env.FmtAgo(r.LastSeen)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine()
+		ui.Text(c, env.FmtAgo(r.LastSeen)).FontSize(12).TextColor(muted).FontFeatures("tnum").SingleLine()
 	}
 }
 
@@ -906,7 +949,7 @@ func (p *Page) label(dim model.StatsDimension, b model.StatsBucket, lan string) 
 		if rule == "" {
 			rule = i18n.T("未知")
 		}
-		return rule, payload
+		return env.RuleTypeLabel(rule), payload
 	case model.StatsProxy:
 		group, node, _ := strings.Cut(b.Key, "/")
 		if group == "" {
@@ -923,10 +966,14 @@ func (p *Page) label(dim model.StatsDimension, b model.StatsBucket, lan string) 
 				name = cn
 			}
 		}
+		detail := b.Key
+		if name == b.Key {
+			detail = "" // English shows the code itself
+		}
 		if f := env.FlagPrefixFor(p.e.Mac, b.Key); f != "" {
 			name = f + name
 		}
-		return name, b.Key
+		return name, detail
 	case model.StatsHost:
 		return b.Key, b.Detail
 	}

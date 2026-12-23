@@ -21,7 +21,7 @@ func init() {
 			"标题栏": "Title bar",
 
 			// internal/view/shell_dialogs.go
-			"退出后将关闭系统代理。":              "Quitting turns off the system proxy.",
+			"退出后将关闭系统代理":              "Quitting turns off the system proxy",
 			"由澜流开启的系统代理会恢复为关闭，内核也会停止。": "The system proxy Lanflow turned on is turned off again, and the core stops.",
 			"退出":      "Quit",
 			"查看详情":    "Details",

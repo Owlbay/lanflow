@@ -435,3 +435,83 @@ func TestRowNavTargetAcrossDimensionsAndOtherGuard(t *testing.T) {
 		}
 	}
 }
+
+// TestEnglishCountryNotRepeated: English names a region by its code, which
+// is then no detail to repeat, with the flag before it or without.
+func TestEnglishCountryNotRepeated(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	e, _ := testEnv(fake.NewInstant())
+	p := New(e)
+	for _, mac := range []bool{true, false} {
+		e.Mac = mac
+		i18n.SetLang(i18n.EN)
+		if name, detail := p.label(model.StatsCountry, model.StatsBucket{Key: "US"}, ""); !strings.HasSuffix(name, "US") || detail != "" {
+			t.Errorf("mac=%v English: %q %q", mac, name, detail)
+		}
+		i18n.SetLang(i18n.ZH)
+		if name, detail := p.label(model.StatsCountry, model.StatsBucket{Key: "US"}, ""); !strings.HasSuffix(name, "美国") || detail != "US" {
+			t.Errorf("mac=%v Chinese: %q %q", mac, name, detail)
+		}
+	}
+}
+
+// TestSearchFitsBesideHostsSwitch: in English at the smallest window the
+// search beside 完整主机名 narrows instead of running off the page.
+func TestSearchFitsBesideHostsSwitch(t *testing.T) {
+	i18n.SetLang(i18n.EN)
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	e, _ := testEnv(fake.NewInstant())
+	p := New(e)
+	p.dim = indexOf(dimLabels, "域名")
+	const w = 800 // the smallest window's 1000 less the sidebar
+	tt := ui.NewTester(p.View, w, 680)
+	tt.Frame()
+	r, ok := tt.Find("Search statistics")
+	in, ok2 := tt.Access("Search statistics")
+	if !ok || !ok2 {
+		t.Fatalf("no search field: %q", tt.Texts())
+	}
+	// Bounds are as clipped by the pane: a field cut at the page's edge
+	// ends with its input, without the padding and the border after it.
+	if pad := r.X + r.W - (in.Bounds.X + in.Bounds.W); r.X+r.W > w-24+0.5 || pad < 4 {
+		t.Errorf("search field %+v, its input %+v: cut off at the page's edge", r, in.Bounds)
+	}
+}
+
+// TestChosenRowTextOnAccent: the chosen row's muted texts take the accent's
+// text color; the page's gray would vanish on the accent.
+func TestChosenRowTextOnAccent(t *testing.T) {
+	e, _ := testEnv(fake.NewInstant())
+	p := New(e)
+	tt := ui.NewTester(p.View, 1200, 760)
+	tt.Frame()
+	if err := tt.Click("192.168.1.8"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Move(5, 5)
+	tt.Frame()
+	if p.selected < 0 {
+		t.Fatal("the click chose no row")
+	}
+	r, _ := tt.Find("192.168.1.8")
+	img := tt.Image()
+	white := 0
+	for y := int(r.Y); y < int(r.Y+r.H); y++ {
+		for x := 1200 - 24 - 100; x < 1200-24; x++ { // the 最近活动 column
+			if c := img.RGBAAt(x, y); c.R > 230 && c.G > 230 && c.B > 230 {
+				white++
+			}
+		}
+	}
+	if white == 0 {
+		t.Error("最近活动 is not in the accent's text color on the chosen row")
+	}
+}
+
+// TestRuleBucketLabel: a rule bucket is named as the config spells its type.
+func TestRuleBucketLabel(t *testing.T) {
+	name, detail := (&Page{}).label(model.StatsRule, model.StatsBucket{Key: "GeoSite,youtube"}, "")
+	if name != "GEOSITE" || detail != "youtube" {
+		t.Errorf("label = %q, %q", name, detail)
+	}
+}

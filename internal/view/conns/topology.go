@@ -24,6 +24,7 @@ import (
 
 const (
 	topoPad      = 12.0
+	topoPadX     = 24.0 // the page's margin, as its title (DESIGN.md §4.2)
 	topoHeaderH  = 20.0
 	topoNodeW    = 8.0
 	topoGap      = 6.0
@@ -333,8 +334,8 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, g *Graph, nodeW
 	// The last column's labels sit to the right of its bars.
 	lastLabelW := float32(math.Min(150, float64(r.W)*0.17))
 	lo := LayoutOptions{
-		X: r.X + topoPad, Y: r.Y + topoPad + topoHeaderH,
-		W: r.W - 2*topoPad - lastLabelW, H: r.H - 2*topoPad - topoHeaderH,
+		X: r.X + topoPadX, Y: r.Y + topoPad + topoHeaderH,
+		W: r.W - 2*topoPadX - lastLabelW, H: r.H - 2*topoPad - topoHeaderH,
 		NodeW: topoNodeW, Gap: topoGap, MinH: topoMinH,
 		NodeWeights: nodeW, LinkWeights: linkW,
 	}
@@ -376,10 +377,11 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, g *Graph, nodeW
 		if n.Other {
 			col = t.TextMuted.Alpha(0.6)
 		}
-		textCol := t.Text
-		if hovering && !lit[b.Node] {
+		textCol, subCol := t.Text, t.TextMuted
+		dim := hovering && !lit[b.Node]
+		if dim {
 			col = col.Alpha(0.3)
-			textCol = t.TextMuted.Alpha(0.6)
+			textCol, subCol = t.TextMuted.Alpha(0.6), t.TextMuted.Alpha(0.45)
 		} else if lit[b.Node] && b.Node == tp.hover.node {
 			pt.Fill(ui.Rect{X: b.X - 2, Y: b.Y - 2, W: b.W + 4, H: b.H + 4}, col.Alpha(0.35), 4)
 		}
@@ -410,7 +412,7 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, g *Graph, nodeW
 		var sw, sh float32
 		var subSpan ui.Span
 		if sub != "" {
-			subSpan = ui.Span{Text: tp.elided(pt, sub, maxW, 10, 400), Size: 10, Color: t.TextMuted}
+			subSpan = ui.Span{Text: tp.elided(pt, sub, maxW, 10, 400), Size: 10, Color: subCol}
 			sw, sh = pt.MeasureText(0, subSpan)
 			y = b.Y + (b.H-lh-sh)/2
 		}
@@ -428,6 +430,9 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, g *Graph, nodeW
 		}
 		if icon {
 			tp.icons.Paint(pt, n.Path, ui.Rect{X: x, Y: y + (lh-topoIconSize)/2, W: topoIconSize, H: topoIconSize})
+			if dim {
+				pt.Fill(ui.Rect{X: x, Y: y + (lh-topoIconSize)/2, W: topoIconSize, H: topoIconSize}, t.Background.Alpha(0.5), 0)
+			}
 			x += topoIconSize + topoLabelGap
 		}
 		pt.RichText(x, y, 0, label)

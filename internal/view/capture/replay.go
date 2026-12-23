@@ -280,12 +280,12 @@ func (p *Page) replayModal(c *ui.Context, t *ui.Theme) {
 			p.replayResult(c, t)
 		})
 	}, func() {
-		if ui.Button(c, i18n.T("复制为 cURL")).Clicked() {
+		if env.DialogButton(ui.Button(c, i18n.T("复制为 cURL")), e.Phone).Clicked() {
 			c.WriteClipboard(r.curl())
 			e.Toast(i18n.T("已复制（包含未打码的凭据）"), false)
 		}
 		ui.Spacer(c)
-		if ui.Button(c, i18n.T("关闭")).Clicked() {
+		if env.DialogButton(ui.Button(c, i18n.T("关闭")), e.Phone).Clicked() {
 			r.open = false
 		}
 	})
@@ -319,7 +319,7 @@ func (p *Page) replayResult(c *ui.Context, t *ui.Theme) {
 			col = t.Danger
 		}
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, strconv.Itoa(res.Status)+" "+res.StatusText).Bold().FontSize(13).TextColor(col)
+			ui.Text(c, strconv.Itoa(res.Status)+" "+res.StatusText).FontWeight(600).FontSize(13).TextColor(col)
 			ui.Text(c, fmt.Sprintf("%s · %s · %s · %s", res.Proto, fmtDur(res.DurationMs), env.FmtBytes(res.BodySize), via)).FontSize(11).TextColor(t.TextMuted)
 			ui.Spacer(c)
 			ui.Segmented(c.Key("rp-restab"), &r.resTab, i18n.T("响应体"), i18n.T("响应头")).Label(i18n.T("响应页签"))

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/rules/ruleform"
@@ -96,6 +97,47 @@ func TestColumnChooser(t *testing.T) {
 	}
 	if len(r.toasts) != 0 {
 		t.Fatalf("unexpected toasts: %q", r.toasts)
+	}
+}
+
+// At the minimum window size every column fits beside the sidebar, in both
+// languages; a wide window gives them their full widths.
+func TestColumnsFitMinimumWindow(t *testing.T) {
+	defer i18n.SetLang(i18n.Lang())
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		i18n.SetLang(lang)
+		e, _ := testEnv(fake.NewInstant())
+		p := New(e)
+		tt := ui.NewTester(p.View, 1000, 600)
+		if len(p.cols) != len(allColumns) {
+			t.Fatalf("%s: %d columns shown", lang, len(p.cols))
+		}
+		if got := colsWidth(p.cols); got > 1000-sidebarWidth {
+			t.Errorf("%s: columns take %v, the page has %v", lang, got, 1000-sidebarWidth)
+		}
+		tt.SetSize(1400, 800)
+		tt.Frame()
+		if got, want := p.cols[3].Width, allColumns[3].Width; got != want {
+			t.Errorf("%s: chain column %v in a wide window, want %v", lang, got, want)
+		}
+	}
+}
+
+func TestStoppedOffersStart(t *testing.T) {
+	for _, phone := range []bool{false, true} {
+		f := fake.NewInstant()
+		if err := f.StopCore(); err != nil {
+			t.Fatal(err)
+		}
+		e, r := testEnv(f)
+		e.Phone = phone
+		tt := ui.NewTester(New(e).View, 1000, 700)
+		if err := tt.Click("启动内核"); err != nil {
+			t.Fatalf("phone %v: %v", phone, err)
+		}
+		if f.Status().Core != model.CoreRunning || len(r.toasts) != 1 || r.toasts[0] != "内核已启动" {
+			t.Fatalf("phone %v: core %v, toasts %q", phone, f.Status().Core, r.toasts)
+		}
 	}
 }
 
@@ -279,7 +321,8 @@ func TestCloseAllAsks(t *testing.T) {
 	f := fake.NewInstant()
 	e, r := testEnv(f)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 700)
+	// A wide window has the button in the header.
+	tt := ui.NewTester(p.View, 1200, 700)
 	if err := tt.Click("全部断开"); err != nil {
 		t.Fatal(err)
 	}
@@ -291,6 +334,33 @@ func TestCloseAllAsks(t *testing.T) {
 	}
 	if len(r.toasts) != 1 || r.toasts[0] != "已断开全部连接" {
 		t.Fatalf("toasts: %q", r.toasts)
+	}
+}
+
+// TestCloseAllInNarrowMenu: a narrow window keeps 全部断开 in the view's
+// 「⋯」 menu, of the list and of the topology, and it still asks.
+func TestCloseAllInNarrowMenu(t *testing.T) {
+	for _, tc := range []struct {
+		view int
+		menu string
+	}{{0, "筛选与导出"}, {1, "拓扑选项"}} {
+		f := fake.NewInstant()
+		e, r := testEnv(f)
+		p := New(e)
+		p.view = tc.view
+		tt := ui.NewTester(p.View, 1000, 700)
+		if tt.HasText("全部断开") {
+			t.Fatalf("view %d: 全部断开 still in the narrow header", tc.view)
+		}
+		if err := tt.Click(tc.menu); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.ChooseMenuItem("全部断开"); err != nil {
+			t.Fatalf("view %d: %v (menu %q)", tc.view, err, tt.Menu())
+		}
+		if len(r.confirms) != 1 || len(f.Connections()) != 0 {
+			t.Fatalf("view %d: confirms %q, %d active", tc.view, r.confirms, len(f.Connections()))
+		}
 	}
 }
 
@@ -311,7 +381,7 @@ func TestSuffixOf(t *testing.T) {
 	if got := ruleName(model.Connection{Rule: "DomainSuffix"}); got != "DOMAIN-SUFFIX" {
 		t.Errorf("ruleName = %q", got)
 	}
-	if got := ruleName(model.Connection{Rule: "IPCIDR"}); got != "IPCIDR" {
+	if got := ruleName(model.Connection{Rule: "IPCIDR"}); got != "IP-CIDR" {
 		t.Errorf("ruleName(IPCIDR) = %q", got)
 	}
 }

@@ -59,20 +59,24 @@ type Page struct {
 	unlockList ui.ListState
 	unlockCols colwidth.FittedCols
 
-	leakDomain string           // optional domain for the DNS comparison of 泄漏检查
-	leakOpen   map[string]*bool // 泄漏检查 items whose details are expanded, by name
-	async      func(fn func())                          // runs report export off the UI thread; tests make it synchronous
+	leakDomain string                                  // optional domain for the DNS comparison of 泄漏检查
+	leakOpen   map[string]*bool                        // 泄漏检查 items whose details are expanded, by name
+	async      func(fn func())                         // runs report export off the UI thread; tests make it synchronous
 	saveFile   func(defaultName string) (string, bool) // opens save dialog for exporting report; tests replace it
-	tabsScroll ui.ScrollState                          // horizontal scroll state for probe tabs on phones
+
+	// Phones (phone.go).
+	tabsScroll ui.ScrollState // the tabs' sideways scroll
+	choosing   bool           // the list of exits is pushed
+	exitList   ui.ListState   // its place
 }
 
 // New returns the page.
 func New(e *env.Env) *Page {
 	return &Page{
-		e:          e,
-		leakOpen:   map[string]*bool{},
-		async:      func(fn func()) { go fn() },
-		saveFile:   defaultSaveFile,
+		e:        e,
+		leakOpen: map[string]*bool{},
+		async:    func(fn func()) { go fn() },
+		saveFile: defaultSaveFile,
 	}
 }
 
@@ -181,6 +185,7 @@ func (p *Page) consumeArg(st model.Status, snap model.ProxySnapshot) {
 	if arg == "" {
 		return
 	}
+	p.choosing = false
 	kind, val, hasVal := strings.Cut(arg, ":")
 	val = strings.TrimSpace(val)
 	running := st.Core == model.CoreRunning
@@ -229,9 +234,12 @@ func (p *Page) View(c *ui.Context) {
 	running := st.Core == model.CoreRunning
 	target := p.current(snap, st)
 	hasRep := p.hasReport(snap, target)
-	var headerTools func()
-	if !e.Phone || targetTab(p.tab) || hasRep {
-		headerTools = func() {
+	if env.PhoneUI && e.Phone {
+		p.phoneView(c, t, st, snap, target)
+		return
+	}
+	ui.Column(c).Fill().Children(func() {
+		e.Kit.Header(c, i18n.T("检测"), "", func() {
 			if targetTab(p.tab) {
 				ui.Text(c, i18n.T("出口")).FontSize(12).TextColor(t.TextMuted)
 				opts := targets(snap)
@@ -240,15 +248,7 @@ func (p *Page) View(c *ui.Context) {
 					labels[i] = targetLabel(o)
 				}
 				p.targetLabel = targetLabel(target)
-				sel := ui.Select(c.Key("target"), &p.targetLabel, labels).Label(i18n.T("出口"))
-				if e.Phone {
-					// A long node name gives way on a narrow screen.
-					sel.Shrink(1).MaxWidth(260)
-					if env.Material() {
-						sel.MinWidth(0).MaxWidth(220)
-					}
-				}
-				if sel.Changed() {
+				if ui.Select(c.Key("target"), &p.targetLabel, labels).Label(i18n.T("出口")).Changed() {
 					for i, l := range labels {
 						if l == p.targetLabel {
 							p.target = opts[i]
@@ -256,25 +256,11 @@ func (p *Page) View(c *ui.Context) {
 					}
 				}
 			}
-			if !e.Phone || hasRep {
-				p.reportTools(c, target, hasRep)
-			}
-		}
-	}
-	ui.Column(c).Fill().Children(func() {
-		e.Kit.Header(c, i18n.T("检测"), "", headerTools)
-		body := ui.Column(c).Grow(1).Padding(0, 24, 16, 24).Gap(12)
-		if e.Phone {
-			body.Padding(0, 16, 16, 16)
-		}
-		body.Children(func() {
-			if e.Phone && env.Material() {
-				env.HorizontalWheel(ui.ScrollHorizontal(c.Key("probe-tabs-scroll")).Scrollbars(false).FillWidth().Shrink(0), &p.tabsScroll).Children(func() {
-					if ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测")).Label(i18n.T("检测项目")).Shrink(0).Changed() {
-						p.persist()
-					}
-				})
-			} else if ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测")).Label(i18n.T("检测项目")).Changed() {
+			p.reportTools(c, target, hasRep)
+		})
+		ui.Column(c).Grow(1).Padding(0, 24, 16, 24).Gap(12).Children(func() {
+			tabs := ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测")).Label(i18n.T("检测项目")).AlignSelf(ui.Start)
+			if tabs.Changed() {
 				p.persist()
 			}
 			if targetTab(p.tab) && !running && target != model.ProbeDirect {
@@ -294,15 +280,24 @@ func (p *Page) View(c *ui.Context) {
 
 // ---- IP 纯净度 ----
 
-// kv is a wrapping key-value line of the reports (env.KV).
-func kv(c *ui.Context, k, v string, extra func()) { env.KV(c, k, v, 64, false, extra) }
+// kv is a wrapping key-value line of the reports (env.KV), its key column
+// as wide as the longest key: the English ones are longer.
+func kv(c *ui.Context, k, v string, extra func()) {
+	w := float32(64)
+	if i18n.Lang() == i18n.EN {
+		w = 88
+	}
+	env.KV(c, k, v, w, false, extra)
+}
+
+// probeIP checks the exit target; online asks the third-party sources too.
+func (p *Page) probeIP(target string, online bool) {
+	p.e.Run(func() error { return p.e.API.ProbeIP(target, online) }, "")
+}
 
 func (p *Page) ipTab(c *ui.Context, t *ui.Theme, target string) {
 	e := p.e
 	rep, has := e.API.Probe().IP[target]
-	start := func(online bool) {
-		e.Run(func() error { return e.API.ProbeIP(target, online) }, "")
-	}
 	ui.Column(c).Grow(1).Gap(12).Children(func() {
 		// The two cards scroll together when a long report (an error, many
 		// online sources) is taller than the window.
@@ -314,50 +309,11 @@ func (p *Page) ipTab(c *ui.Context, t *ui.Theme, target string) {
 						ui.Text(c, i18n.T("检测中…")).FontSize(11).TextColor(t.TextMuted)
 						return
 					}
-					label := i18n.T("检测出口")
-					if has {
-						label = i18n.T("重新检测")
+					if !has {
+						return // the empty state below has the button
 					}
-					ui.Button(c, label).Tooltip(i18n.T("经所选出口请求 Cloudflare trace，并用本地数据库解析；不访问第三方站点")).OnClick(func() { start(false) })
-				}, func() {
-					switch {
-					case !has:
-						ui.Text(c, "—").FontSize(20).TextColor(t.TextMuted)
-						ui.Text(c, i18n.T("尚未检测。按「检测出口」读取这个出口的地址、位置、ASN 和类型。")).FontSize(11).TextColor(t.TextMuted)
-					case rep.Error != "":
-						ui.Text(c, "—").FontSize(20).TextColor(t.TextMuted)
-						ui.Text(c, rep.Error).FontSize(11).TextColor(t.Danger).Selectable()
-					case rep.Running && rep.IP == "":
-						ui.Text(c, "—").FontSize(20).TextColor(t.TextMuted)
-					default:
-						ui.Text(c, rep.IP).FontSize(20).FontFeatures("tnum").Selectable()
-						ui.Column(c).Gap(6).Children(func() {
-							kv(c, i18n.T("位置"), placeText(e.Mac, rep.Place), nil)
-							kv(c, i18n.T("运营商"), orgText(rep.ASN, rep.Org), nil)
-							kv(c, i18n.T("IP 类型"), "", func() { e.Kit.Tag(c, kindText(rep.Kind), kindTagKind(rep.Kind)) })
-							kv(c, i18n.T("原生 IP"), "", func() {
-								switch rep.Native {
-								case model.NativeYes:
-									e.Kit.Tag(c, i18n.T("原生"), "green")
-								case model.NativeBroadcast:
-									e.Kit.Tag(c, i18n.T("广播"), "orange")
-								default:
-									e.Kit.Tag(c, i18n.T("未知"), "gray")
-								}
-								if rep.NativeWhy != "" {
-									ui.Text(c, rep.NativeWhy).FontSize(11).TextColor(t.TextMuted)
-								}
-							})
-							if rep.Colo != "" {
-								kv(c, i18n.T("CF 机房"), rep.Colo, nil)
-							}
-							kv(c, i18n.T("来源"), strings.Join(rep.Sources, " · "), nil)
-							if !rep.CheckedAt.IsZero() {
-								kv(c, i18n.T("时间"), rep.CheckedAt.Format("15:04:05"), nil)
-							}
-						})
-					}
-				})
+					ui.Button(c, i18n.T("重新检测")).Tooltip(i18n.T("经所选出口请求 Cloudflare trace，并用本地数据库解析；不访问第三方站点")).OnClick(func() { p.probeIP(target, false) })
+				}, func() { p.ipInfo(c, t, rep, has) })
 			}
 			risk := func() {
 				env.InfoCard(c, i18n.T("风险评估"), func() {
@@ -367,37 +323,13 @@ func (p *Page) ipTab(c *ui.Context, t *ui.Theme, target string) {
 					if link.Clicked() {
 						_ = mygo.Shell.OpenExternal(ippureURL)
 					}
-					if rep.Running {
+					if rep.Running || !has {
 						return
 					}
-					ui.Button(c, i18n.T("在线检测")).Disabled(!has || rep.Error != "").
+					ui.Button(c, i18n.T("在线检测")).Disabled(rep.Error != "").
 						Tooltip(i18n.T("经所选出口各请求一次 ip-api.com 和 ippure.com 的免费接口（无需密钥）")).
-						OnClick(func() { start(true) })
-				}, func() {
-					switch {
-					case !has || rep.Error != "":
-						ui.Text(c, i18n.T("先检测出口信息，再按「在线检测」读取公开的风险评分。")).FontSize(11).TextColor(t.TextMuted)
-					case len(rep.Risk) == 0 && rep.RiskError == "":
-						ui.Text(c, i18n.T("「在线检测」会经所选出口各向 ip-api.com（代理 / 机房 / 移动网络标记）和 ippure.com（风险分、住宅、广播）发送一次请求。只在你按下按钮时发送。")).FontSize(11).TextColor(t.TextMuted)
-					default:
-						ui.Column(c).Gap(6).Children(func() {
-							for _, r := range rep.Risk {
-								p.riskRows(c, t, r)
-							}
-							if rep.RiskError != "" {
-								ui.Text(c, i18n.Tf("在线来源读取失败：%s", rep.RiskError)).FontSize(11).TextColor(t.Warning).Selectable()
-								ui.Button(c, i18n.T("在 ippure.com 查看")).OnClick(func() { _ = mygo.Shell.OpenExternal(ippureURL) })
-							}
-						})
-					}
-				})
-			}
-			if e.Phone {
-				// One under the other; in a row a card's basis is its
-				// width, its height follows its content.
-				ui.Row(c).AlignItems(ui.Stretch).Shrink(0).Children(info)
-				ui.Row(c).AlignItems(ui.Stretch).Shrink(0).Children(risk)
-				return
+						OnClick(func() { p.probeIP(target, true) })
+				}, func() { p.ipRisk(c, t, rep, has) })
 			}
 			ui.Row(c).Gap(16).AlignItems(ui.Stretch).Shrink(0).Children(func() {
 				info()
@@ -408,12 +340,79 @@ func (p *Page) ipTab(c *ui.Context, t *ui.Theme, target string) {
 			// First view: what the tabs do and that nothing runs on its
 			// own, with the one primary action of the page.
 			e.Kit.Empty(c, "probe", i18n.T("按需检测，不会自动运行"),
-				i18n.T("读取所选出口的地址、位置、运营商和风险评分。只在你按下按钮时发出请求。"),
+				i18n.T("读取所选出口的地址、位置、运营商和风险评分，只在按下按钮时发出请求。"),
 				func() {
-					ui.PrimaryButton(c, i18n.T("检测出口")).OnClick(func() { start(false) })
+					ui.PrimaryButton(c, i18n.T("检测出口")).OnClick(func() { p.probeIP(target, false) })
 				})
 		}
 	})
+}
+
+// ipInfo is the body of the 出口信息 card.
+func (p *Page) ipInfo(c *ui.Context, t *ui.Theme, rep model.IPReport, has bool) {
+	e := p.e
+	switch {
+	case !has:
+		ui.Text(c, "—").FontSize(20).TextColor(t.TextMuted)
+		ui.Text(c, i18n.T("尚未检测。按「检测出口」读取这个出口的地址、位置、ASN 和类型。")).FontSize(11).TextColor(t.TextMuted)
+	case rep.Error != "":
+		ui.Text(c, "—").FontSize(20).TextColor(t.TextMuted)
+		ui.Text(c, rep.Error).FontSize(11).TextColor(t.Danger).Selectable()
+	case rep.Running && rep.IP == "":
+		ui.Text(c, "—").FontSize(20).TextColor(t.TextMuted)
+	default:
+		ui.Text(c, rep.IP).FontSize(20).FontFeatures("tnum").Selectable()
+		ui.Column(c).Gap(6).Children(func() {
+			kv(c, i18n.T("位置"), placeText(e.Mac, rep.Place), nil)
+			kv(c, i18n.T("运营商"), orgText(rep.ASN, rep.Org), nil)
+			kv(c, i18n.T("IP 类型"), "", func() { e.Kit.Tag(c, kindText(rep.Kind), kindTagKind(rep.Kind)) })
+			kv(c, i18n.T("原生 IP"), "", func() {
+				switch rep.Native {
+				case model.NativeYes:
+					e.Kit.Tag(c, i18n.T("原生"), "green")
+				case model.NativeBroadcast:
+					e.Kit.Tag(c, i18n.T("广播"), "orange")
+				default:
+					e.Kit.Tag(c, i18n.T("未知"), "gray")
+				}
+				if rep.NativeWhy != "" {
+					ui.Text(c, rep.NativeWhy).FontSize(11).TextColor(t.TextMuted)
+				}
+			})
+			if rep.Colo != "" {
+				kv(c, i18n.T("CF 机房"), rep.Colo, nil)
+			}
+			kv(c, i18n.T("来源"), strings.Join(rep.Sources, " · "), nil)
+			if !rep.CheckedAt.IsZero() {
+				kv(c, i18n.T("时间"), rep.CheckedAt.Format("15:04:05"), nil)
+			}
+		})
+	}
+}
+
+// ipRisk is the body of the 风险评估 card.
+func (p *Page) ipRisk(c *ui.Context, t *ui.Theme, rep model.IPReport, has bool) {
+	e := p.e
+	switch {
+	case !has || rep.Error != "":
+		ui.Text(c, i18n.T("先检测出口信息，再按「在线检测」读取公开的风险评分。")).FontSize(11).TextColor(t.TextMuted)
+	case len(rep.Risk) == 0 && rep.RiskError == "":
+		ui.Text(c, i18n.T("「在线检测」会经所选出口各向 ip-api.com（代理 / 机房 / 移动网络标记）和 ippure.com（风险分、住宅、广播）发送一次请求。只在你按下按钮时发送。")).FontSize(11).TextColor(t.TextMuted)
+	default:
+		ui.Column(c).Gap(16).Children(func() {
+			for _, r := range rep.Risk {
+				p.riskRows(c, t, r)
+			}
+			if rep.RiskError != "" {
+				ui.Column(c).Gap(8).Children(func() {
+					ui.Text(c, i18n.Tf("在线来源读取失败：%s", rep.RiskError)).FontSize(11).TextColor(t.Warning).Selectable()
+					if !(env.PhoneUI && e.Phone) { // a phone's row under the card opens it
+						ui.Button(c, i18n.T("在 ippure.com 查看")).OnClick(func() { _ = mygo.Shell.OpenExternal(ippureURL) })
+					}
+				})
+			}
+		})
+	}
 }
 
 // riskRows draws one online source's verdicts with the source named.
@@ -425,7 +424,7 @@ func (p *Page) riskRows(c *ui.Context, t *ui.Theme, r model.RiskInfo) {
 		}
 		return i18n.T("否"), "green"
 	}
-	ui.Column(c).Gap(4).Children(func() {
+	ui.Column(c).Gap(6).Children(func() {
 		ui.Text(c, i18n.Tf("来源 %s", r.Source)).FontSize(11).FontWeight(600).TextColor(t.TextMuted)
 		if r.HasScore {
 			kv(c, i18n.T("风险分"), "", func() {
@@ -474,23 +473,29 @@ func (p *Page) riskRows(c *ui.Context, t *ui.Theme, r model.RiskInfo) {
 
 var unlockCols = []ui.TableColumn{
 	{Title: "服务", ID: "service", Width: 140},
-	{Title: "结果", ID: "status", Width: 90},
+	{Title: "结果", ID: "status", Width: 110},
 	{Title: "地区", ID: "region", Width: 90},
 	{Title: "说明", ID: "note", MinWidth: 160},
-	{Title: "耗时", ID: "ms", Width: 70, Align: ui.End},
+	{Title: "耗时", ID: "ms", Width: 70, Align: ui.End, Fixed: true},
+}
+
+// probeUnlock checks the services through the exit target.
+func (p *Page) probeUnlock(target string) {
+	p.e.Run(func() error { return p.e.API.ProbeUnlock(target) }, "")
+}
+
+// unlockEmpty is 解锁检测 before its first check.
+func (p *Page) unlockEmpty(c *ui.Context) {
+	p.e.Kit.Empty(c, "probe", i18n.T("尚未检测"), i18n.T("检测 ChatGPT、Claude、Gemini、Netflix、YouTube Premium、Disney+、TikTok、Spotify、Google 搜索和 Bing 在这个出口的可用性与判定地区。"), nil)
 }
 
 func (p *Page) unlockTab(c *ui.Context, t *ui.Theme, target string) {
 	e := p.e
 	rep, has := e.API.Probe().Unlock[target]
 	ui.Column(c).Grow(1).Gap(8).Children(func() {
-		head := ui.Row(c).Gap(8).AlignItems(ui.Center)
-		if e.Phone {
-			head.Wrap().Shrink(0)
-		}
-		head.Children(func() {
-			ui.Text(c, i18n.T("解锁检测")+" · "+targetLabel(target)).Bold()
-			ui.Text(c, i18n.T("· 经所选出口各访问一次，不登录账号")).FontSize(11).TextColor(t.TextMuted)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, i18n.T("解锁检测")+" · "+targetLabel(target)).FontWeight(600)
+			ui.Text(c, i18n.T("经所选出口各访问一次，不登录账号")).FontSize(11).TextColor(t.TextMuted)
 			ui.Spacer(c)
 			switch {
 			case rep.Running:
@@ -504,23 +509,18 @@ func (p *Page) unlockTab(c *ui.Context, t *ui.Theme, target string) {
 				if has {
 					label = i18n.T("重新检测")
 				}
-				ui.PrimaryButton(c, label).OnClick(func() {
-					e.Run(func() error { return e.API.ProbeUnlock(target) }, "")
-				})
+				ui.PrimaryButton(c, label).OnClick(func() { p.probeUnlock(target) })
 			}
 		})
 		if rep.Error != "" {
 			e.Kit.Banner(c, "error", rep.Error, nil)
 		}
 		if !has {
-			e.Kit.Empty(c, "probe", i18n.T("尚未检测"), i18n.T("检测 ChatGPT、Claude、Gemini、Netflix、YouTube Premium、Disney+、TikTok、Spotify、Google 搜索和 Bing 在这个出口的可用性与判定地区。"), nil)
+			p.unlockEmpty(c)
 			return
 		}
 		rows := rep.Results
-		if env.PhoneUI && e.Phone {
-			p.phoneUnlock(c, t, rows)
-			return
-		}
+		p.unlockList.RowHeight = 28 // DESIGN.md §4.3
 		p.unlockList.Key = func(i int) any { return rows[i].Service }
 		cols := p.unlockCols.Get(c, func() []ui.TableColumn { return env.I18nColumns(unlockCols) })
 		ui.Table(c.Key("unlock"), &p.unlockList, cols, len(rows), func(row, col int) {
@@ -535,7 +535,8 @@ func (p *Page) unlockTab(c *ui.Context, t *ui.Theme, target string) {
 			case "region":
 				ui.Text(c, countryText(r.Region)).SingleLine()
 			case "note":
-				ui.Text(c, env.Dash(r.Note)).TextColor(t.TextMuted).SingleLine().Tooltip(r.Note)
+				note := unlockNote(r)
+				ui.Text(c, env.Dash(note)).TextColor(t.TextMuted).SingleLine().Tooltip(note)
 			case "ms":
 				if r.Millis > 0 {
 					ui.Text(c, fmt.Sprintf("%d ms", r.Millis)).FontFeatures("tnum").TextColor(t.TextMuted)
@@ -577,6 +578,15 @@ func unlockText(status string) string {
 		return i18n.T("失败")
 	}
 	return i18n.T("检测中…")
+}
+
+// unlockNote is r's note, "" when it only repeats the verdict (Netflix's
+// 仅自制剧 is both).
+func unlockNote(r model.UnlockResult) string {
+	if r.Note == unlockText(r.Status) {
+		return ""
+	}
+	return r.Note
 }
 
 // ---- helpers ----

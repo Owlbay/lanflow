@@ -78,7 +78,7 @@ func TestConfirmationsQueue(t *testing.T) {
 	s.AskQuit(func() { got = append(got, "quit") })
 	s.AskQuit(func() { got = append(got, "quit again") }) // 退出 chosen twice: one question
 	tt.Frame()
-	if !tt.HasText("放弃修改？") || tt.HasText(i18n.T("退出后将关闭系统代理。")) {
+	if !tt.HasText("放弃修改？") || tt.HasText(i18n.T("退出后将关闭系统代理")) {
 		t.Fatalf("the first confirmation should still show: %q", tt.Texts())
 	}
 	click(t, tt, "放弃")
@@ -86,7 +86,7 @@ func TestConfirmationsQueue(t *testing.T) {
 	if len(got) != 1 || got[0] != "discard" {
 		t.Fatalf("answers %q, want the first confirmation's", got)
 	}
-	if !tt.HasText(i18n.T("退出后将关闭系统代理。")) {
+	if !tt.HasText(i18n.T("退出后将关闭系统代理")) {
 		t.Fatalf("the queued confirmation did not come up: %q", tt.Texts())
 	}
 	click(t, tt, "取消")
@@ -95,7 +95,7 @@ func TestConfirmationsQueue(t *testing.T) {
 	if len(got) != 1 || s.confirm != nil || len(s.confirms) != 0 {
 		t.Fatalf("after cancelling: answers %q, %d waiting", got, len(s.confirms))
 	}
-	if tt.HasText(i18n.T("退出后将关闭系统代理。")) {
+	if tt.HasText(i18n.T("退出后将关闭系统代理")) {
 		t.Fatalf("the duplicate question was asked again: %q", tt.Texts())
 	}
 }
@@ -117,7 +117,7 @@ func TestAskFromAnotherGoroutine(t *testing.T) {
 	}
 	wg.Wait()
 	tt.Frame()
-	if !tt.HasText(i18n.T("退出后将关闭系统代理。")) {
+	if !tt.HasText(i18n.T("退出后将关闭系统代理")) {
 		t.Fatalf("quit confirmation not shown: %q", tt.Texts())
 	}
 	click(t, tt, "退出")
@@ -178,7 +178,7 @@ func TestAskQuitBeforeFirstFrame(t *testing.T) {
 	quit := false
 	s.AskQuit(func() { quit = true })
 	tt.Frame()
-	if !tt.HasText(i18n.T("退出后将关闭系统代理。")) {
+	if !tt.HasText(i18n.T("退出后将关闭系统代理")) {
 		t.Fatalf("quit confirmation missing on first frame: %q", tt.Texts())
 	}
 	click(t, tt, "退出")

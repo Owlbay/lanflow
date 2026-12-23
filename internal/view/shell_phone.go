@@ -106,6 +106,14 @@ func (s *Shell) phoneSub() (env.PhoneStack, bool) {
 	return st, true
 }
 
+// phoneSubBar is an env.PhoneStack whose pushed page has actions of its own
+// in the top bar's trailing end: it is asked while the pushed page shows, as
+// env.PhoneBar is for the page itself. The top bar of a page without it stays
+// empty there.
+type phoneSubBar interface {
+	PhoneSubActions(c *ui.Context)
+}
+
 // phoneTitle is the page's title, as the top bar shows it.
 func (s *Shell) phoneTitle() string {
 	if sub, ok := s.phoneSub(); ok {
@@ -229,7 +237,11 @@ func (s *Shell) phoneNavigate(p env.Page) {
 func (s *Shell) phoneView(c *ui.Context) {
 	s.drain(c)
 	if env.Material() {
-		ui.Themed(c, env.MaterialPhoneTheme(c.Theme())).Fill().Children(func() {
+		t := env.MaterialPhoneTheme(c.Theme())
+		// The strips under the system's bars are the root's, outside what
+		// is themed below: the page's color reaches the screen's edges.
+		c.Root().Background(t.Background)
+		ui.Themed(c, t).Fill().Children(func() {
 			s.phoneViewBody(c)
 		})
 		return
@@ -251,9 +263,13 @@ func (s *Shell) phoneViewBody(c *ui.Context) {
 		if s.phonePushed() {
 			top.Leading = func() { s.phoneBackButton(c) }
 		}
-		_, sub := s.phoneSub()
+		pushed, sub := s.phoneSub()
 		switch {
-		case s.phoneHub || sub:
+		case s.phoneHub:
+		case sub:
+			if b, ok := pushed.(phoneSubBar); ok {
+				top.Trailing = func() { b.PhoneSubActions(c) }
+			}
 		case tab == tabActivity && s.actSeg == segMap:
 			if ov, ok := s.getPage(env.Overview).(*overview.Page); ok {
 				top.Trailing = func() { ov.PhoneMapActions(c) }

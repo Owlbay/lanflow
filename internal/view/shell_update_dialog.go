@@ -123,41 +123,43 @@ func (s *Shell) updateDialog(c *ui.Context) {
 			ui.Text(c, info.Err).FontSize(12).TextColor(t.Danger).Shrink(0)
 		}
 	}, func() {
-		release := settings.ReleasePageURL(info.Version)
-		if ui.Button(c, i18n.T("前往发布页")).Tooltip(release).Clicked() {
-			s.openExternal(release)
-		}
-		ui.Spacer(c)
-		if ui.Button(c, i18n.T("稍后")).Clicked() {
-			s.updOpen = false
-		}
-		switch {
-		case info.Installing:
-			v, label := -1.0, i18n.T("正在下载…")
-			if info.Total > 0 {
-				v = float64(info.Done) / float64(info.Total)
-				label = i18n.Tf("正在下载 %d%%", info.Done*100/info.Total)
+		s.dialogFooter(c, func() {
+			release := settings.ReleasePageURL(info.Version)
+			if env.DialogButton(ui.Button(c, i18n.T("前往发布页")), s.opts.Phone).Tooltip(release).Clicked() {
+				s.openExternal(release)
 			}
-			ui.Progress(c, v).Width(120).Label(i18n.T("下载更新"))
-			ui.Text(c, label).FontSize(12).FontFeatures("tnum").SingleLine()
-		case info.Installed && s.env.Phone:
-			// Android: hand the downloaded APK to the system installer
-			// again, as 关于's 点击安装 does.
-			if ui.PrimaryButton(c, i18n.T("点击安装")).Clicked() {
-				page.InstallAppUpdate()
+			ui.Spacer(c)
+			if env.DialogButton(ui.Button(c, i18n.T("稍后")), s.opts.Phone).Clicked() {
+				s.updOpen = false
 			}
-		case info.Installed:
-			if ui.PrimaryButton(c, i18n.T("重新启动")).Clicked() {
-				page.RelaunchForUpdate()
+			switch {
+			case info.Installing:
+				v, label := -1.0, i18n.T("正在下载…")
+				if info.Total > 0 {
+					v = float64(info.Done) / float64(info.Total)
+					label = i18n.Tf("正在下载 %d%%", info.Done*100/info.Total)
+				}
+				ui.Progress(c, v).Width(120).Label(i18n.T("下载更新"))
+				ui.Text(c, label).FontSize(12).FontFeatures("tnum").SingleLine()
+			case info.Installed && s.env.Phone:
+				// Android: hand the downloaded APK to the system installer
+				// again, as 关于's 点击安装 does.
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("点击安装")), s.opts.Phone).Clicked() {
+					page.InstallAppUpdate()
+				}
+			case info.Installed:
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("重新启动")), s.opts.Phone).Clicked() {
+					page.RelaunchForUpdate()
+				}
+			default:
+				label := i18n.T("下载并重启")
+				if s.env.Phone {
+					label = i18n.T("下载并安装")
+				}
+				if env.DialogButton(ui.PrimaryButton(c, label), s.opts.Phone).Clicked() {
+					page.InstallAppUpdate()
+				}
 			}
-		default:
-			label := i18n.T("下载并重启")
-			if s.env.Phone {
-				label = i18n.T("下载并安装")
-			}
-			if ui.PrimaryButton(c, label).Clicked() {
-				page.InstallAppUpdate()
-			}
-		}
+		})
 	})
 }

@@ -23,11 +23,21 @@ func TestAggregateEditorCreatePreviewSave(t *testing.T) {
 	if !tt.HasText("还没有聚合订阅") {
 		t.Fatalf("empty list: %q", tt.Texts())
 	}
+	// One 新建聚合订阅, the empty state's: none in the title row above it.
+	adds := 0
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleButton && a.Name == "新建聚合订阅" {
+			adds++
+		}
+	}
+	if adds != 1 {
+		t.Fatalf("%d 新建聚合订阅 buttons in the empty state", adds)
+	}
 	if err := tt.Click("新建聚合订阅"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !p.agg.open || !tt.HasText("新建聚合订阅") || !tt.HasText("订阅链接 #1") || !tt.HasText("标准版") {
+	if !p.agg.open || !tt.HasText("新建聚合订阅") || !tt.HasText("订阅链接") || !tt.HasText("#1") || !tt.HasText("标准版") {
 		t.Fatalf("editor not open: %q", tt.Texts())
 	}
 

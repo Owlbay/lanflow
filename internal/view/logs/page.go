@@ -290,7 +290,7 @@ func (p *Page) View(c *ui.Context) {
 				case p.isApp():
 					e.Kit.Empty(c, "logs", i18n.T("暂无日志"), i18n.T("澜流自身的操作和错误会记录在这里。"), nil)
 				default:
-					e.Kit.Empty(c, "logs", i18n.T("暂无日志"), i18n.T("内核运行时，连接、DNS 和错误记录会实时显示在这里；可用「级别」缩小范围。"), nil)
+					e.Kit.Empty(c, "logs", i18n.T("暂无日志"), i18n.T("内核运行时，连接、DNS 和错误记录会实时显示在这里。"), nil)
 				}
 				return
 			}
@@ -314,11 +314,12 @@ func (p *Page) View(c *ui.Context) {
 				}).Fill().Font("monospace").FontSize(12).Selectable().KeepScrollbars(true).Label(i18n.T("日志"))
 			} else {
 				hs := ui.ScrollHorizontal(c.Key("hscroll")).Fill().KeepScrollbars(true)
+				// The bottom padding keeps the last line clear of the sideways bar.
 				listW := max(hs.Bounds().W, p.contentWidth(c, all, vis, levelW))
 				hs.Children(func() {
 					ui.List(c.Key("list"), &p.list, len(vis), func(i int) {
 						p.line(c, t, all[vis[i]], levelW)
-					}).Width(listW).FillHeight().Font("monospace").FontSize(12).Selectable().KeepScrollbars(true).Label(i18n.T("日志"))
+					}).Width(listW).FillHeight().Padding(0, 0, 12, 0).Font("monospace").FontSize(12).Selectable().KeepScrollbars(true).Label(i18n.T("日志"))
 				})
 			}
 			atEnd := p.list.AtEnd() || len(vis) == 0
@@ -387,10 +388,10 @@ func (p *Page) tools(c *ui.Context, all []model.LogEntry, vis []int) {
 		p.list.ScrollToEnd()
 		p.persist()
 	}
-	ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索日志")).Width(180).Bind(&p.search)
+	ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索日志")).Width(180).MinWidth(120).Shrink(1).Margin(0, 0, 0, 6).Bind(&p.search)
 	opts := levelOptions()
 	cur := opts[min(p.level, len(opts)-1)]
-	if ui.Select(c.Key("level"), &cur, opts).Label(i18n.T("级别")).Changed() {
+	if ui.Select(c.Key("level"), &cur, opts).MinWidth(0).Label(i18n.T("级别")).Changed() {
 		for i, o := range opts {
 			if o == cur {
 				p.level = i
@@ -398,7 +399,7 @@ func (p *Page) tools(c *ui.Context, all []model.LogEntry, vis []int) {
 		}
 		p.persist()
 	}
-	p.levelBadges(c, t)
+	p.levelBadges(c, t, 4)
 	pauseLabel, icon := i18n.T("暂停"), "pause"
 	if p.paused {
 		pauseLabel, icon = i18n.T("继续"), "play"
@@ -424,7 +425,7 @@ func (p *Page) tools(c *ui.Context, all []model.LogEntry, vis []int) {
 	case e.Linux:
 		reveal = i18n.T("在文件管理器中显示日志文件")
 	}
-	ui.Button(c, "⋯").Label(i18n.T("更多")).Tooltip(i18n.T("更多")).PopoverMenuButton(func(m *ui.Menu) {
+	ui.Button(c, "").Label(i18n.T("更多")).Tooltip(i18n.T("更多")).Children(func() { e.Kit.Icon(c, "more", 14) }).PopoverMenuButton(func(m *ui.Menu) {
 		// 复制全部 copies every line held, whatever the level filter and
 		// the search show (docs/design.md §5.5 ⋯ 菜单).
 		if m.Item(i18n.T("复制全部")).Disabled(len(all) == 0).Chosen() {
@@ -460,8 +461,8 @@ func (p *Page) tools(c *ui.Context, all []model.LogEntry, vis []int) {
 }
 
 // levelBadges shows compact warning and error counts when present so errors
-// and warnings stand out immediately; clicking jumps to that level (or back to info).
-func (p *Page) levelBadges(c *ui.Context, t *ui.Theme) {
+// and warnings stand out immediately, gap apart; clicking jumps to that level (or back to info).
+func (p *Page) levelBadges(c *ui.Context, t *ui.Theme, gap float32) {
 	warn := p.vis.counts[levelRank["warning"]]
 	errs := p.vis.counts[levelRank["error"]]
 	if warn == 0 && errs == 0 {
@@ -477,7 +478,7 @@ func (p *Page) levelBadges(c *ui.Context, t *ui.Theme) {
 		el := env.Clickable(
 			ui.Text(c.Key(key), label).FontSize(11).FontWeight(600).FontFeatures("tnum").
 				Padding(2, 7).Radius(999).Background(bg).Border(1, border).
-				TextColor(col).SingleLine().Shrink(0),
+				TextColor(env.StatusText(t, col)).SingleLine().Shrink(0),
 			label,
 		).Tooltip(tip)
 		if el.Clicked() {
@@ -489,12 +490,14 @@ func (p *Page) levelBadges(c *ui.Context, t *ui.Theme) {
 			p.persist()
 		}
 	}
-	if warn > 0 {
-		badge("warn-badge", fmt.Sprintf("%s %d", i18n.T("警告"), warn), i18n.T("仅查看警告及以上"), t.Warning, levelRank["warning"])
-	}
-	if errs > 0 {
-		badge("err-badge", fmt.Sprintf("%s %d", i18n.T("错误"), errs), i18n.T("仅查看错误"), t.Danger, levelRank["error"])
-	}
+	ui.Row(c).Gap(gap).AlignItems(ui.Center).Shrink(0).Children(func() {
+		if warn > 0 {
+			badge("warn-badge", fmt.Sprintf("%s %d", i18n.T("警告"), warn), i18n.T("仅查看警告及以上"), t.Warning, levelRank["warning"])
+		}
+		if errs > 0 {
+			badge("err-badge", fmt.Sprintf("%s %d", i18n.T("错误"), errs), i18n.T("仅查看错误"), t.Danger, levelRank["error"])
+		}
+	})
 }
 
 // pausedBanner highlights the paused state with the count of unread new logs
@@ -724,7 +727,8 @@ func levelName(l string) string {
 func lineColors(level string, t *ui.Theme) (text, time ui.Color) {
 	switch level {
 	case "warning":
-		return t.Warning, t.Warning
+		w := env.StatusText(t, t.Warning)
+		return w, w
 	case "error":
 		return t.Danger, t.Danger
 	}

@@ -52,7 +52,7 @@ func TestBuildGraphColumns(t *testing.T) {
 	if got := labels(g, ColProcess); !eq(got, []string{"Safari", "Google Chrome", "未知进程"}) {
 		t.Errorf("processes %q", got)
 	}
-	if got := labels(g, ColRule); !eq(got, []string{"DOMAIN-SUFFIX google.com", "GEO-SITE youtube", "IPCIDR 192.168.0.0/16", "MATCH"}) {
+	if got := labels(g, ColRule); !eq(got, []string{"DOMAIN-SUFFIX google.com", "GEOSITE youtube", "IP-CIDR 192.168.0.0/16", "MATCH"}) {
 		t.Errorf("rules %q", got)
 	}
 	if got := labels(g, ColGroup); !eq(got, []string{"节点选择 › 自动选择", "流媒体", "DIRECT", "REJECT"}) {

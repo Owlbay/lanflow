@@ -1,6 +1,7 @@
 package conns
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -84,7 +85,7 @@ func TestSortRows(t *testing.T) {
 	}{
 		{"host", false, "bacd"}, {"host", true, "dcab"},
 		{"process", false, "dacb"},
-		{"rule", false, "acbd"},  // DOMAIN-SUFFIX, GEO-IP, MATCH, —
+		{"rule", false, "acbd"},  // DOMAIN-SUFFIX, GEOIP, MATCH, —
 		{"chain", false, "bacd"}, // n1, n2 › g, then none: newest first
 		{"down", true, "cbad"},   // a and b are equal: b is newer
 		{"down", false, "dbac"},
@@ -186,5 +187,25 @@ func TestPluralActiveConnections(t *testing.T) {
 	i18n.SetLang(i18n.ZH)
 	if got := i18n.Tn(1, "%d 个活动连接", 1); got != "1 个活动连接" {
 		t.Errorf("Chinese: %q", got)
+	}
+}
+
+// TestRuleTypeSearch: a rule is found by the core's spelling and by the one
+// shown.
+func TestRuleTypeSearch(t *testing.T) {
+	for _, c := range []struct {
+		rule  string
+		words []string
+	}{
+		{"GeoSite", []string{"GeoSite", "geosite", "GEOSITE youtube"}},
+		{"DomainSuffix", []string{"DomainSuffix", "DOMAIN-SUFFIX youtube"}},
+		{"IPCIDR", []string{"IPCIDR", "ip-cidr"}},
+	} {
+		h := strings.ToLower(haystack(model.Connection{Rule: c.rule, RulePayload: "youtube"}))
+		for _, w := range c.words {
+			if !strings.Contains(h, strings.ToLower(w)) {
+				t.Errorf("%s: %q not found in %q", c.rule, w, h)
+			}
+		}
 	}
 }

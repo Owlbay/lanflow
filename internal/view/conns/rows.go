@@ -17,6 +17,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
+	"lanflow/internal/view/env"
 )
 
 // rows returns src filtered by the search and in the table's order. The
@@ -173,14 +174,15 @@ func processDisplayName(cn model.Connection) string {
 }
 
 // haystack is the text the search matches: host, process (and its path /
-// owning .app bundle), rule with its payload, chain, destination IP and
-// source, so a topology node's label (topology_graph.go) finds its connections.
+// owning .app bundle), rule (as the core and as the config spell it) with
+// its payload, chain, destination IP and source, so a topology node's label
+// (topology_graph.go) finds its connections.
 func haystack(cn model.Connection) string {
 	src := cn.SourceIP
 	if cn.SourcePort != "" {
 		src += ":" + cn.SourcePort
 	}
-	return cn.Host + " " + cn.Process + " " + cn.ProcessPath + " " + ruleName(cn) + " " + cn.RulePayload + " " + chain(cn) + " " + cn.DstIP + " " + src
+	return cn.Host + " " + cn.Process + " " + cn.ProcessPath + " " + cn.Rule + " " + ruleName(cn) + " " + cn.RulePayload + " " + chain(cn) + " " + cn.DstIP + " " + src
 }
 
 // sortRows returns rows in the order s asks for, newest first among
@@ -259,51 +261,10 @@ func durationAt(cn model.Connection, now time.Time) time.Duration {
 
 // ruleName shows the rule as Mihomo's config spells it (DomainSuffix → DOMAIN-SUFFIX).
 func ruleName(cn model.Connection) string {
-	switch cn.Rule {
-	case "":
+	if cn.Rule == "" {
 		return "—"
-	case "Match":
-		return "MATCH"
-	case "Domain":
-		return "DOMAIN"
-	case "DomainSuffix":
-		return "DOMAIN-SUFFIX"
-	case "DomainKeyword":
-		return "DOMAIN-KEYWORD"
-	case "DomainRegex":
-		return "DOMAIN-REGEX"
-	case "GeoSite":
-		return "GEO-SITE"
-	case "GeoIP":
-		return "GEO-IP"
-	case "IPCIDR":
-		return "IPCIDR"
-	case "IPCIDR6":
-		return "IPCIDR6"
-	case "RuleSet":
-		return "RULE-SET"
-	case "ProcessName":
-		return "PROCESS-NAME"
-	case "ProcessPath":
-		return "PROCESS-PATH"
-	case "DstPort":
-		return "DST-PORT"
-	case "SrcPort":
-		return "SRC-PORT"
-	case "SrcIPCIDR":
-		return "SRC-IPCIDR"
 	}
-	var b strings.Builder
-	for i, r := range cn.Rule {
-		if i > 0 && r >= 'A' && r <= 'Z' {
-			prev := rune(cn.Rule[i-1])
-			if prev < 'A' || prev > 'Z' {
-				b.WriteByte('-')
-			}
-		}
-		b.WriteRune(r)
-	}
-	return strings.ToUpper(b.String())
+	return env.RuleTypeLabel(cn.Rule)
 }
 
 // foldCaptureConns drops the return legs of HTTPS decryption

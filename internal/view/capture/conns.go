@@ -152,9 +152,10 @@ func (p *Page) afterAdd(st model.CaptureStatus) {
 	}
 }
 
+// closeButton closes the detail; put it in env.Actions.
 func (p *Page) closeButton(c *ui.Context) {
-	ui.Button(c, "").Label(i18n.T("关闭详情")).Tooltip(i18n.T("关闭")).Padding(0, 4).Children(func() {
-		ui.Text(c, "✕").FontSize(11)
+	ui.Button(c, "").Label(i18n.T("关闭详情")).Tooltip(i18n.T("关闭")).Children(func() {
+		p.e.Kit.Icon(c, "close", 13)
 	}).OnClick(func() { p.sel = 0 })
 }
 
@@ -166,14 +167,14 @@ func (p *Page) connDetail(c *ui.Context, t *ui.Theme, f model.CaptureFlow, st mo
 	p.panel(c, t, "cdetail", func() {
 		ui.Row(c).Padding(12, 12, 6, 12).Gap(6).AlignItems(ui.Start).Children(func() {
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
-				ui.Text(c, f.Host).Bold().FontSize(12).Selectable()
+				ui.Text(c, f.Host).FontWeight(600).FontSize(12).Selectable()
 				state := i18n.T("进行中")
 				if f.Done {
 					state = i18n.T("已结束")
 				}
 				ui.Text(c, strings.ToUpper(f.Proto)+" · "+strconv.Itoa(f.Port)+" · "+state).FontSize(11).TextColor(t.TextMuted)
 			})
-			p.closeButton(c)
+			env.Actions(c, func() { p.closeButton(c) })
 		})
 		ui.Scroll(c).Grow(1).Padding(6, 12, 12, 12).Gap(8).Selectable().Children(func() {
 			p.decryptCard(c, t, f, st)

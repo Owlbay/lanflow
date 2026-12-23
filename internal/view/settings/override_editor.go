@@ -120,11 +120,11 @@ func (p *Page) overrideEditor(c *ui.Context, t *ui.Theme) {
 		return
 	}
 	modified := d.state.Buffer.String() != d.saved || d.typ != d.savedType
-	dlg := ui.Modal(c, &d.open, func() {
+	dlg := env.Modal(c, &d.open, func() {
 		w, h := dialogSize(c, 580, 460, p.dlgFull)
 		ui.Column(c.Key("ov-" + d.key)).Width(w).Height(h).Gap(10).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, d.title).FontSize(15).Bold().SingleLine().Shrink(1)
+				ui.Text(c, d.title).FontSize(15).FontWeight(600).SingleLine().Shrink(1)
 				ui.Spacer(c)
 				env.ExpandButton(c, &p.dlgFull)
 			})
@@ -156,7 +156,11 @@ func (p *Page) overrideEditor(c *ui.Context, t *ui.Theme) {
 				editor.DiffView(c, d.diff).Grow(1).Basis(0).MinHeight(120).FillWidth().Radius(6).Border(1, t.Border)
 			} else {
 				d.state.ReadOnly = d.saving
-				editor.View(c, d.state).Grow(1).Basis(0).MinHeight(120).FillWidth().Radius(6).Border(1, t.Border)
+				// The editor paints its background over its own border, so
+				// the box around it draws the border.
+				ui.Column(c).Grow(1).Basis(0).MinHeight(120).FillWidth().Radius(6).Border(1, t.Border).Clip().Children(func() {
+					editor.View(c, d.state).Grow(1).Basis(0).MinHeight(0).FillWidth()
+				})
 			}
 			if d.err != "" {
 				// a long validation error scrolls instead of pushing the
@@ -168,7 +172,7 @@ func (p *Page) overrideEditor(c *ui.Context, t *ui.Theme) {
 			ui.Row(c).Gap(8).Children(func() {
 				switch {
 				case d.showDiff:
-					if ui.Button(c, i18n.T("返回编辑")).Clicked() {
+					if env.DialogButton(ui.Button(c, i18n.T("返回编辑")), p.e.Phone).Clicked() {
 						d.showDiff = false
 					}
 				case d.previewing:
@@ -177,15 +181,15 @@ func (p *Page) overrideEditor(c *ui.Context, t *ui.Theme) {
 						ui.Text(c, i18n.T("生成差异…")).TextColor(t.TextMuted)
 					})
 				default:
-					ui.Button(c, i18n.T("预览差异")).Disabled(d.saving).OnClick(p.previewOverride)
+					env.DialogButton(ui.Button(c, i18n.T("预览差异")), p.e.Phone).Disabled(d.saving).OnClick(p.previewOverride)
 				}
 				ui.Spacer(c)
-				ui.Button(c, i18n.T("取消")).Disabled(d.saving).OnClick(func() { p.closeOverride(modified) })
+				env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(d.saving).OnClick(func() { p.closeOverride(modified) })
 				label := i18n.T("保存")
 				if d.saving {
 					label = i18n.T("校验中…")
 				}
-				ui.PrimaryButton(c, label).Disabled(d.saving || d.previewing).OnClick(p.saveOverride)
+				env.DialogButton(ui.PrimaryButton(c, label), p.e.Phone).Disabled(d.saving || d.previewing).OnClick(p.saveOverride)
 			})
 		})
 	})

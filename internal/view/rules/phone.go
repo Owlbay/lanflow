@@ -229,7 +229,7 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool) {
 			case phoneProvider:
 				p.phoneGroupRow(c, t, it, func() { p.providerRows(c, t, provs[it.at:it.at+1]) })
 			}
-		}).Grow(1).Basis(0).FillWidth().Label(i18n.T("规则"))
+		}).Grow(1).Basis(0).FillWidth().Label(i18n.T("规则|页"))
 	})
 }
 
@@ -320,7 +320,7 @@ func (p *Page) phoneTools(c *ui.Context, running bool) {
 				p.form.Open(model.CustomRule{Target: e.API.Proxies().MainGroup})
 			})
 		})
-		ui.Segmented(c.Key("filter"), &p.filter, i18n.T("全部"), i18n.T("自定义"), i18n.T("订阅")).Label(i18n.T("规则来源")).FillWidth()
+		env.Segmented(c, "rules-filter", &p.filter, i18n.T("全部"), i18n.T("自定义"), i18n.T("订阅")).Label(i18n.T("规则来源"))
 	})
 }
 
@@ -394,7 +394,7 @@ func (p *Page) phoneSubRow(c *ui.Context, t *ui.Theme, r model.Rule, q string) {
 		col.Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 				if r.Payload == "" {
-					env.Highlight(c, r.Type, q, t.Text).Font("monospace")
+					env.Highlight(c, env.RuleTypeLabel(r.Type), q, t.Text).Font("monospace")
 				} else {
 					env.Highlight(c, r.Payload, q, t.Text).Font("monospace").Shrink(1).MinWidth(0)
 				}
@@ -404,7 +404,7 @@ func (p *Page) phoneSubRow(c *ui.Context, t *ui.Theme, r model.Rule, q string) {
 			})
 			line := fmt.Sprintf("#%d", r.Index+1)
 			if r.Payload != "" {
-				line += " · " + r.Type
+				line += " · " + env.RuleTypeLabel(r.Type)
 			}
 			line += " → " + env.TargetName(r.Proxy) + "  ·  " + i18n.Tn(int(r.HitCount), "命中 %s", env.FmtInt(r.HitCount))
 			if r.HitCount > 0 {
