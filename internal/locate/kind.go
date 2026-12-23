@@ -8,12 +8,13 @@ import (
 
 // IP kind (the 网络 page's IP 类型 check): does an address belong to a
 // cloud / hosting network, which streaming sites and risk engines flag as
-// a proxy, or to a consumer ISP / mobile carrier? Decided offline from
+// a proxy, or to a network operator (ISP / mobile carrier)? Decided offline from
 // the ASN and organisation the bundled GeoLite2-ASN database gives
 // (Lookup): a short list of well-known hosting ASNs first, then keywords
 // of the organisation name (the full name or the short one shortenOrg
 // produces, so the Chinese aliases of org.go are listed too). Nothing is
-// looked up online.
+// looked up online. A name cannot prove a line is residential, so a carrier
+// is model.IPKindISP and never model.IPKindResidential.
 
 // datacenterASNs are well-known cloud, hosting and CDN networks.
 var datacenterASNs = map[string]bool{
@@ -101,7 +102,7 @@ func Kind(asn, org string) string {
 	}
 	for _, w := range ispWords {
 		if strings.Contains(low, w) {
-			return model.IPKindResidential
+			return model.IPKindISP
 		}
 	}
 	for _, w := range datacenterWords {

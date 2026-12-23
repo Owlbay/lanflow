@@ -123,6 +123,8 @@ func leakState(status string) (dot, word string) {
 		dot = "orange"
 	case model.LeakFail:
 		dot = "red"
+	case model.LeakUnknown:
+		dot = "gray"
 	default:
 		dot = "gray"
 	}

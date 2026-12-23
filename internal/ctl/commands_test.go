@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"lanflow/internal/app/remote"
+	"lanflow/internal/model"
 	"lanflow/internal/rpc"
 	"lanflow/internal/rpc/rpctest"
 )
@@ -282,6 +283,20 @@ func TestConfigApplyFromStdin(t *testing.T) {
 	}
 	if _, errs, code = run(t, s, "config", "get", "Nope"); code != ExitError || !strings.Contains(errs, "没有设置项") {
 		t.Fatalf("config get of an unknown field: %d %s", code, errs)
+	}
+}
+
+// A leak item that could not be confirmed is a finding, a passed or
+// skipped one is not.
+func TestFindingsLeakUnknown(t *testing.T) {
+	rep := DiagReport{Leak: model.LeakResult{Items: []model.LeakItem{
+		{Name: model.LeakItemWebRTC, Status: model.LeakUnknown, Summary: "STUN 请求没有得到响应"},
+		{Name: "DNS", Status: model.LeakOK, Summary: "dns-ok"},
+		{Name: "IPv6", Status: model.LeakSkipped, Summary: "v6-skipped"},
+	}}}
+	got := strings.Join(findings(model.Status{Core: model.CoreRunning, TUN: true, HasSubscriptions: true}, rep), "\n")
+	if got != "泄漏检查 WebRTC：STUN 请求没有得到响应" {
+		t.Fatalf("findings = %q", got)
 	}
 }
 

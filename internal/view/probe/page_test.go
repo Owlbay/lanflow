@@ -204,7 +204,7 @@ func TestLeakCheckTab(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, s := range []string{"请开启 TUN 模式", "STUN 看到", "家宽 / 运营商 IP", "系统解析器", "公共 DNS 223.5.5.5", "104.16.124.96, 104.16.123.96"} {
+	for _, s := range []string{"请开启 TUN 模式", "STUN 看到", "运营商网络", "系统解析器", "公共 DNS 223.5.5.5", "104.16.124.96, 104.16.123.96"} {
 		if !tt.HasText(s) {
 			t.Errorf("missing %q after opening", s)
 		}

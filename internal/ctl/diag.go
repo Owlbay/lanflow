@@ -120,7 +120,7 @@ func findings(st model.Status, rep DiagReport) []string {
 		out = append(out, "所有测试网站直连都无法访问：本机网络可能断开")
 	}
 	for _, it := range rep.Leak.Items {
-		if it.Status == model.LeakFail || it.Status == model.LeakWarn {
+		if it.Status == model.LeakFail || it.Status == model.LeakWarn || it.Status == model.LeakUnknown {
 			out = append(out, fmt.Sprintf("泄漏检查 %s：%s", it.Name, it.Summary))
 		}
 	}

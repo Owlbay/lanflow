@@ -218,8 +218,8 @@ func TestLeakCheckSystemProxyPartial(t *testing.T) {
 	if v6 := itemByName(lk.Items, "IPv6"); v6.Status != model.LeakOK {
 		t.Fatalf("IPv6 item = %+v", v6)
 	}
-	// No STUN answer: UDP is blocked, so WebRTC cannot reveal anything.
-	if rtc := itemByName(lk.Items, model.LeakItemWebRTC); rtc.Status != model.LeakOK || !strings.Contains(rtc.Summary, "STUN") {
+	// No STUN answer: nothing was measured, so it is not called fine.
+	if rtc := itemByName(lk.Items, model.LeakItemWebRTC); rtc.Status != model.LeakUnknown || !strings.Contains(rtc.Summary, "STUN") {
 		t.Fatalf("WebRTC item = %+v", rtc)
 	}
 	// The exit came from the proxied trace; the fake locator knows no ASN.
@@ -251,7 +251,7 @@ func TestWebRTCJudgements(t *testing.T) {
 		p    webrtcProbe
 		want string
 	}{
-		{"udp blocked", webrtcProbe{sysProxy: true, mappedErr: errors.New("timeout")}, model.LeakOK},
+		{"udp blocked", webrtcProbe{sysProxy: true, mappedErr: errors.New("timeout")}, model.LeakUnknown},
 		{"mapped is the exit", webrtcProbe{tun: true, mapped: "203.0.113.9", exit: "203.0.113.9", direct: "1.2.3.4"}, model.LeakOK},
 		{"real ip under tun", webrtcProbe{tun: true, mapped: "1.2.3.4", exit: "203.0.113.9", direct: "1.2.3.4"}, model.LeakFail},
 		{"real ip under system proxy", webrtcProbe{sysProxy: true, mapped: "1.2.3.4", exit: "203.0.113.9", direct: "1.2.3.4"}, model.LeakWarn},
@@ -308,11 +308,11 @@ func TestDNSCompareJudgements(t *testing.T) {
 // IP 类型 words the exit's kind and lists both endpoints.
 func TestIPTypeItem(t *testing.T) {
 	dc := ipTypeItem(ipTypeProbe{exit: model.EndpointInfo{IP: "45.76.211.38", ASN: "AS20473", ISP: "Vultr"}, direct: model.EndpointInfo{IP: "116.227.38.12", ASN: "AS4812", ISP: "中国电信"}})
-	if dc.Status != model.LeakOK || dc.Summary != "出口 45.76.211.38 · AS20473 Vultr · 机房 IP" || !strings.Contains(dc.Detail, "机房") || len(dc.Rows) != 2 || !strings.Contains(dc.Rows[1].Value, "家宽") {
+	if dc.Status != model.LeakOK || dc.Summary != "出口 45.76.211.38 · AS20473 Vultr · 机房 IP" || !strings.Contains(dc.Detail, "机房") || len(dc.Rows) != 2 || !strings.Contains(dc.Rows[1].Value, "运营商网络") {
 		t.Fatalf("datacenter exit = %+v", dc)
 	}
 	home := ipTypeItem(ipTypeProbe{exit: model.EndpointInfo{IP: "1.2.3.4", ASN: "AS7922", ISP: "Comcast"}})
-	if home.Status != model.LeakOK || !strings.Contains(home.Detail, "不易被识别") || home.Rows[1].Value != "—" {
+	if home.Status != model.LeakOK || !strings.Contains(home.Detail, "运营商网络") || !strings.Contains(home.Summary, "运营商网络") || home.Rows[1].Value != "—" {
 		t.Fatalf("residential exit = %+v", home)
 	}
 	none := ipTypeItem(ipTypeProbe{exitErr: errors.New("Get \"https://x\": dial tcp: connection refused")})

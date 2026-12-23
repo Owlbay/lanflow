@@ -1161,7 +1161,7 @@ func TestLiveLeaks(t *testing.T) {
 		// exit" and "real address" are one and the same: undecidable here.
 		e2eReport(t, "leak/sysproxy/leakcheck-webrtc-matches-capture", "INFO", "inconclusive in this environment (fleet egress == VM egress "+mapped+"): "+rtcEv)
 	} else {
-		e2eCheck(t, "leak/sysproxy/leakcheck-webrtc-matches-capture", (stunBypass && stunAnswered && rtc == model.LeakWarn) || (!stunAnswered && rtc == model.LeakOK), rtcEv)
+		e2eCheck(t, "leak/sysproxy/leakcheck-webrtc-matches-capture", (stunBypass && stunAnswered && rtc == model.LeakWarn) || (!stunAnswered && rtc == model.LeakUnknown), rtcEv)
 	}
 	dnsItem := leakStatus(s, "DNS")
 	e2eCheck(t, "leak/sysproxy/leakcheck-dns-matches-capture", dnsBypass && dnsItem != model.LeakOK, fmt.Sprintf("capture: app DNS bypassing=%v; leak check DNS=%s (%s)", dnsBypass, dnsItem, leakSummary(s, "DNS")))

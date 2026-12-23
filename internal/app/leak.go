@@ -37,7 +37,7 @@ import (
 //     WebRTC stack does (it ignores the system proxy), and compare the
 //     address the STUN server saw with the proxied exit and the real IP.
 //   - IP 类型: the ASN / organisation of the proxied exit and of the real
-//     IP, and whether each looks like a data centre or a consumer ISP.
+//     IP, and whether each looks like a data centre or a network operator.
 //   - DNS 对比: the answers of the core, the system resolver and a public
 //     resolver side by side, flagging a system answer that matches neither
 //     (hijack / pollution).
@@ -465,9 +465,10 @@ func webrtcLeakItem(p webrtcProbe) model.LeakItem {
 	browserFix := i18n.T("要堵住这个口子，请开启 TUN 模式让 UDP 也经过澜流；或在浏览器中限制 WebRTC：Chrome/Edge 可安装 WebRTC 控制类扩展（或 uBlock Origin 的「阻止 WebRTC 泄漏本地 IP」），Firefox 可在 about:config 中把 media.peerconnection.enabled 设为 false。")
 	switch {
 	case p.mappedErr != nil:
-		item.Status = model.LeakOK
+		// No answer only says nothing was measured this time.
+		item.Status = model.LeakUnknown
 		item.Summary = i18n.T("STUN 请求没有得到响应")
-		item.Detail = i18n.T("直接发出的 UDP 探测没有收到任何公共 STUN 服务器的回应：UDP 被网络拦截或 STUN 服务不可达。浏览器的 WebRTC 此时同样拿不到公网地址，不会借此暴露真实 IP。")
+		item.Detail = i18n.T("直接发出的 UDP 探测没有收到任何公共 STUN 服务器的回应：UDP 被网络拦截或 STUN 服务不可达。本次没有测到，无法确认浏览器的 WebRTC 是否会暴露真实 IP。")
 		item.Rows = rows()
 	case p.exit != "" && p.mapped == p.exit:
 		item.Status = model.LeakOK
@@ -546,14 +547,13 @@ func ipTypeItem(p ipTypeProbe) model.LeakItem {
 		switch locate.Kind(p.exit.ASN, p.exit.ISP) {
 		case model.IPKindDatacenter:
 			item.Detail = i18n.T("出口属于云服务 / 机房网络，流媒体和风控系统容易把它识别为代理；需要更「纯净」的出口时可换用家宽或原生 IP 节点。")
-		case model.IPKindResidential:
-			item.Detail = i18n.T("出口属于运营商 / 家宽网络，通常不易被识别为代理。")
+		case model.IPKindISP:
+			item.Detail = i18n.T("出口属于运营商网络。名称只能说明网络归属，证明不了它是住宅线路。")
 		default:
 			item.Detail = i18n.T("ASN 数据库中没有这个地址的归属信息，无法判断类型；更新地理数据库后可再试。")
 		}
 	}
 	item.Rows = []model.LeakRow{{Label: i18n.T("代理出口"), Value: orDash(endpointLineOrEmpty(p.exit))}, {Label: i18n.T("本机公网"), Value: orDash(endpointLineOrEmpty(p.direct))}}
-	item.Detail += " " + i18n.T("「在浏览器中检查 IP 纯净度」会打开第三方网站做更细的风险评分，澜流本身不访问这些网站。")
 	return item
 }
 

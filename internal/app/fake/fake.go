@@ -1512,7 +1512,7 @@ func fakeLeakRTCRows(mapped string) []model.LeakRow {
 // fakeLeakIPType is the sample IP 类型 item: a Vultr exit, a carrier at home.
 func fakeLeakIPType() model.LeakItem {
 	exit := "45.76.211.38 · AS20473 Vultr · " + i18n.T("机房 IP")
-	direct := "116.227.38.12 · AS4812 中国电信 · " + i18n.T("家宽 / 运营商 IP")
+	direct := "116.227.38.12 · AS4812 中国电信 · " + i18n.T("运营商网络")
 	return model.LeakItem{Name: model.LeakItemIPType, Title: i18n.T("IP 类型"), Status: model.LeakOK, Summary: i18n.Tf("出口 %s", exit),
 		Detail: i18n.T("出口属于云服务 / 机房网络，流媒体和风控系统容易把它识别为代理；需要更「纯净」的出口时可换用家宽或原生 IP 节点。"),
 		Rows:   []model.LeakRow{{Label: i18n.T("代理出口"), Value: exit}, {Label: i18n.T("本机公网"), Value: direct}}}

@@ -118,9 +118,9 @@ func init() {
 			"实测「%s」失败：%v": "Measuring “%s” failed: %v",
 
 			// internal/app/iptype.go
-			"机房 IP":       "data-centre IP",
-			"家宽 / 运营商 IP": "residential / ISP IP",
-			"类型未知":        "type unknown",
+			"机房 IP": "data-centre IP",
+			"运营商网络": "carrier network",
+			"类型未知":  "type unknown",
 
 			// internal/app/leak.go
 			"泄漏检查正在进行中，请稍候。": "A leak check is already running. Please wait.",
@@ -164,7 +164,7 @@ func init() {
 			"无结果":           "no answer",
 			"出口 %s":         "Exit %s",
 			"STUN 请求没有得到响应": "No STUN server answered",
-			"直接发出的 UDP 探测没有收到任何公共 STUN 服务器的回应：UDP 被网络拦截或 STUN 服务不可达。浏览器的 WebRTC 此时同样拿不到公网地址，不会借此暴露真实 IP。": "A UDP probe sent directly got no reply from any public STUN server: the network blocks UDP, or the STUN servers are unreachable. A browser's WebRTC cannot learn the public address this way either, so it does not reveal the real IP.",
+			"直接发出的 UDP 探测没有收到任何公共 STUN 服务器的回应：UDP 被网络拦截或 STUN 服务不可达。本次没有测到，无法确认浏览器的 WebRTC 是否会暴露真实 IP。": "A UDP probe sent directly got no reply from any public STUN server: the network blocks UDP, or the STUN servers are unreachable. Nothing was measured this time, so whether a browser's WebRTC reveals the real IP cannot be confirmed.",
 			"WebRTC（UDP）流量经过澜流，出口 %s": "WebRTC (UDP) traffic goes through Lanflow, exit %s",
 			"STUN 服务器看到的是代理出口地址，说明直接发出的 UDP 已被接管；浏览器的 WebRTC 不会暴露真实 IP。": "The STUN server saw the proxy's exit address, so directly sent UDP is captured; a browser's WebRTC does not reveal the real IP.",
 			"WebRTC 暴露了真实 IP（%s）": "WebRTC reveals the real IP (%s)",
@@ -179,9 +179,8 @@ func init() {
 			"无法获取代理出口地址": "Could not determine the proxy exit address",
 			"经代理请求 Cloudflare 失败（%v）。请确认当前节点可用后重新检查。":                     "Requesting Cloudflare through the proxy failed (%v). Make sure the current node works, then check again.",
 			"出口属于云服务 / 机房网络，流媒体和风控系统容易把它识别为代理；需要更「纯净」的出口时可换用家宽或原生 IP 节点。": "The exit is in a cloud / hosting network, which streaming sites and risk engines readily flag as a proxy; for a “cleaner” exit, use a residential or native-IP node.",
-			"出口属于运营商 / 家宽网络，通常不易被识别为代理。":                                  "The exit is in an ISP / residential network and is usually not flagged as a proxy.",
+			"出口属于运营商网络。名称只能说明网络归属，证明不了它是住宅线路。":                            "The exit is in a carrier network. The name only says who runs the network; it does not prove the line is residential.",
 			"ASN 数据库中没有这个地址的归属信息，无法判断类型；更新地理数据库后可再试。":                     "The ASN database has no record for this address, so its type cannot be judged; try again after updating the geo databases.",
-			"「在浏览器中检查 IP 纯净度」会打开第三方网站做更细的风险评分，澜流本身不访问这些网站。":               "“Check in Browser” on the IP Purity tab opens a third-party site for a finer risk score; Lanflow itself never contacts such sites.",
 			"系统解析器对 %s 的结果与内核和公共 DNS 都不同":                                 "The system resolver's answer for %s matches neither the core nor public DNS",
 			"系统 DNS 返回的地址既不是内核解析到的，也不是公共 DNS 解析到的，可能被运营商劫持或污染。CDN 域名在不同地区本来就会返回不同地址，若该域名使用 CDN，这可能是正常现象；若是普通域名，建议开启 TUN 或「自动设置系统 DNS」让查询经过澜流。": "The address from system DNS is neither what the core nor what public DNS resolved: it may be hijacked or polluted by the carrier. CDN domains legitimately answer differently per region, so for a CDN domain this can be normal; for an ordinary domain, turn on TUN or “Set System DNS Automatically” so queries go through Lanflow.",
 			"系统 DNS 返回的地址既不是内核解析到的，也不是公共 DNS 解析到的，可能被运营商劫持或污染。CDN 域名在不同地区本来就会返回不同地址，若该域名使用 CDN，这可能是正常现象；若是普通域名，建议开启 TUN 让查询经过澜流。":              "The address from system DNS is neither what the core nor what public DNS resolved: it may be hijacked or polluted by the carrier. CDN domains legitimately answer differently per region, so for a CDN domain this can be normal; for an ordinary domain, turn on TUN so queries go through Lanflow.",

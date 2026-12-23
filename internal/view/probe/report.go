@@ -152,6 +152,8 @@ func leakStatusText(status string) string {
 		return i18n.T("泄漏")
 	case model.LeakSkipped:
 		return i18n.T("跳过")
+	case model.LeakUnknown:
+		return i18n.T("未确认")
 	default:
 		return i18n.T("未检查")
 	}

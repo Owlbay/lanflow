@@ -635,6 +635,8 @@ func kindText(kind string) string {
 		return i18n.T("机房")
 	case model.IPKindResidential:
 		return i18n.T("住宅 / 运营商")
+	case model.IPKindISP:
+		return i18n.T("运营商网络")
 	case model.IPKindMobile:
 		return i18n.T("移动网络")
 	}
@@ -645,7 +647,7 @@ func kindTagKind(kind string) string {
 	switch kind {
 	case model.IPKindDatacenter:
 		return "orange"
-	case model.IPKindResidential, model.IPKindMobile:
+	case model.IPKindResidential, model.IPKindMobile, model.IPKindISP:
 		return "green"
 	}
 	return "gray"
