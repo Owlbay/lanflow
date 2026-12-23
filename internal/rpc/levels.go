@@ -101,6 +101,7 @@ var methodLevels = map[string]Level{
 	"ResetTrafficStats":  LevelDanger,
 
 	// ---- rules ----
+	"RefreshRules":       LevelRead,
 	"SaveCustomRule":     LevelWrite,
 	"DeleteCustomRule":   LevelWrite,
 	"MoveCustomRule":     LevelWrite,

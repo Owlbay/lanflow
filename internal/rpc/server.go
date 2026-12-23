@@ -563,6 +563,36 @@ func (s *Server) invoke(name string, args []reflect.Value) ([]any, error) {
 	return invokeAPI(s.o.API, name, args)
 }
 
+// readForAgent is invoke for a client that asks once and does not wait for
+// the event that brings newer data, as the window does.
+func (s *Server) readForAgent(name string, args []reflect.Value) ([]any, error) {
+	if name == "Rules" {
+		if f, ok := freshRules(s.o.API); ok {
+			return []any{f.FreshRules()}, nil
+		}
+	}
+	return s.invoke(name, args)
+}
+
+// rulesFresher is the optional read of a service that can fetch the rules'
+// hit counts before it answers (app.Service.FreshRules).
+type rulesFresher interface{ FreshRules() []model.Rule }
+
+// freshRules finds it in api or in the API it wraps.
+func freshRules(api app.API) (rulesFresher, bool) {
+	for api != nil {
+		if f, ok := api.(rulesFresher); ok {
+			return f, true
+		}
+		w, ok := api.(interface{ Unwrap() app.API })
+		if !ok {
+			break
+		}
+		api = w.Unwrap()
+	}
+	return nil, false
+}
+
 // agentRefused lists the API methods agents reach another way: the full
 // settings structs they would write back hold redacted values.
 var agentRefused = map[string]string{
@@ -623,7 +653,7 @@ func (s *Server) callAPI(ss *session, m Method, params json.RawMessage) (any, er
 		args[0] = reflect.ValueOf(kept)
 	}
 	if m.Level == LevelRead || m.Level == LevelSensitive {
-		res, err := s.invoke(m.Name, args)
+		res, err := s.readForAgent(m.Name, args)
 		if m.Level == LevelSensitive {
 			s.audit.addRead(ss, m.Name, args, err)
 		}

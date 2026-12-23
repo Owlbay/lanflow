@@ -814,7 +814,7 @@ func TestRulesMappingAndCustomRules(t *testing.T) {
 	if cr = h.s.CustomRules(); len(cr) != 1 {
 		t.Fatalf("delete failed: %+v", cr)
 	}
-	m := matchFrom("DomainSuffix", "openai.com", []string{"节点选择", "东京 03"}, "api.openai.com", rules, 1)
+	m := matchFrom("DomainSuffix", "openai.com", []string{"节点选择", "东京 03"}, "api.openai.com", rules)
 	if m.RuleIndex != 0 || !m.Custom || m.Policy != "节点选择" || m.Rule != "DomainSuffix,openai.com" {
 		t.Fatalf("match = %+v", m)
 	}

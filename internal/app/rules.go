@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -27,15 +28,16 @@ var customRuleTypes = map[string]bool{
 	"DOMAIN-SUFFIX": true, "DOMAIN": true, "DOMAIN-KEYWORD": true, "IP-CIDR": true, "PROCESS-NAME": true,
 }
 
-// mapRules converts GET /rules; the first customCount entries are Lanflow's.
-func mapRules(raw []controller.Rule, customCount int) []model.Rule {
+// mapRules converts GET /rules; ids says which positions hold custom rules.
+func mapRules(raw []controller.Rule, ids ruleIDs) []model.Rule {
 	out := make([]model.Rule, 0, len(raw))
 	for i, r := range raw {
 		idx := r.Index
 		if idx == 0 && i > 0 {
 			idx = i // older cores do not report index
 		}
-		m := model.Rule{Index: idx, Type: r.Type, Payload: r.Payload, Proxy: r.Proxy, Size: r.Size, Custom: idx < customCount}
+		id := ids[idx]
+		m := model.Rule{Index: idx, Type: r.Type, Payload: r.Payload, Proxy: r.Proxy, Size: r.Size, Custom: id != "", CustomID: id}
 		if r.Size == 0 {
 			m.Size = -1
 		}
@@ -49,54 +51,129 @@ func mapRules(raw []controller.Rule, customCount int) []model.Rule {
 	return out
 }
 
-// refreshRules reloads GET /rules, emitting only when they changed. It
-// runs after every config change and on demand (Rules, when the list is
-// older than refreshInterval): a long rule list is not worth fetching
-// every 10 s while nobody looks at it.
+// rulesSyncWait bounds how long FreshRules waits for the core.
+const rulesSyncWait = 3 * time.Second
+
+// refreshRules reloads GET /rules: TopicRules when the rules changed,
+// TopicRuleHits when only their hit counts did. It runs after every config
+// change and on demand (Rules, RefreshRules, FreshRules): a long rule list is
+// not worth fetching every 10 s while nobody looks at it.
+//
+// An answer is dropped when a newer one is there already, or when the core
+// was given another config since it was asked (holdRuleFetchesLocked): it
+// would put the old list back, or mark the new one with the old positions.
 func (s *Service) refreshRules() {
-	if !s.running() {
+	s.mu.Lock()
+	if s.state.st.Core != model.CoreRunning {
+		s.mu.Unlock()
 		return
 	}
+	s.state.rulesSeq++
+	seq, ids := s.state.rulesSeq, s.state.ruleIDs
+	s.mu.Unlock()
 	ctx, cancel := s.svcCtx(ctrlTimeout)
 	raw, err := s.d.ctrl.Rules(ctx)
 	cancel()
 	if err != nil {
-		s.mu.Lock()
-		s.state.rulesBusy = false
+		return
+	}
+	rules := mapRules(raw, ids)
+	s.mu.Lock()
+	if seq <= s.state.rulesFloor || s.state.st.Core != model.CoreRunning {
 		s.mu.Unlock()
 		return
 	}
-	s.mu.Lock()
-	customLen := len(s.state.custom)
-	s.mu.Unlock()
-	rules := mapRules(raw, customLen)
-	s.mu.Lock()
-	s.state.rulesBusy = false
-	if len(s.state.custom) != customLen {
-		rules = mapRules(raw, len(s.state.custom))
-	}
+	s.state.rulesFloor = seq
 	changed := !runtimeRulesEqual(rules, s.state.rules)
+	hits := !changed && !runtimeHitsEqual(rules, s.state.rules)
 	countChanged := len(rules) != len(s.state.rules)
 	s.state.rules = rules
 	s.state.rulesAt = s.d.now()
 	s.mu.Unlock()
-	if changed {
-		if countChanged {
-			s.em.emit(TopicRules, TopicStatus)
-		} else {
-			s.em.emit(TopicRules)
-		}
+	switch {
+	case countChanged:
+		s.em.emit(TopicRules, TopicStatus)
+	case changed:
+		s.em.emit(TopicRules)
+	case hits:
+		s.em.emit(TopicRuleHits)
 	}
 }
 
+// holdRuleFetchesLocked discards the answers to every GET /rules, those sent
+// from now on too, while the core is given another config: which one answers
+// is not known. dropRuleFetchesLocked ends it. Call with mu held.
+func (s *Service) holdRuleFetchesLocked() { s.state.rulesFloor = math.MaxUint64 }
+
+// dropRuleFetchesLocked discards the answers to every GET /rules sent so far
+// and makes the list due for a refresh; call with mu held.
+func (s *Service) dropRuleFetchesLocked() {
+	s.state.rulesFloor = s.state.rulesSeq
+	s.state.rulesAt = time.Time{}
+}
+
 // refreshRulesIfStaleLocked starts a background refreshRules when the
-// rules (hit counts) are older than refreshInterval; call with mu held.
-func (s *Service) refreshRulesIfStaleLocked() {
-	if s.state.st.Core != model.CoreRunning || s.state.rulesBusy || s.d.now().Sub(s.state.rulesAt) < refreshInterval {
-		return
+// rules (hit counts) are older than refreshInterval; call with mu held. The
+// channel is closed when the refresh ends, nil when none is needed.
+func (s *Service) refreshRulesIfStaleLocked() <-chan struct{} {
+	if s.d.now().Sub(s.state.rulesAt) < refreshInterval {
+		return nil
 	}
-	s.state.rulesBusy = true
-	s.goBackground(s.refreshRules)
+	return s.startRulesRefreshLocked()
+}
+
+// startRulesRefreshLocked starts a background refreshRules, or joins the one
+// that runs; nil when the core does not run. Call with mu held.
+func (s *Service) startRulesRefreshLocked() <-chan struct{} {
+	if s.state.st.Core != model.CoreRunning {
+		return nil
+	}
+	if s.state.rulesBusy != nil {
+		return s.state.rulesBusy
+	}
+	done := make(chan struct{})
+	s.state.rulesBusy = done
+	s.goBackground(func() {
+		defer func() {
+			s.mu.Lock()
+			s.state.rulesBusy = nil
+			s.mu.Unlock()
+			close(done)
+		}()
+		s.refreshRules()
+	})
+	return done
+}
+
+// RefreshRules fetches the rules' hit counts in the background, once however
+// often it is called meanwhile; the changes arrive as TopicRules /
+// TopicRuleHits. The rules page calls it while it is shown.
+func (s *Service) RefreshRules() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.startRulesRefreshLocked()
+}
+
+// FreshRules is Rules for a caller that reads once and does not wait for
+// events (the local interface, for agents and the command line): a list
+// older than refreshInterval is fetched first. When the core does not answer
+// in time the list is the one at hand.
+func (s *Service) FreshRules() []model.Rule {
+	s.mu.Lock()
+	done := s.refreshRulesIfStaleLocked()
+	s.mu.Unlock()
+	if done != nil {
+		t := time.NewTimer(rulesSyncWait)
+		select {
+		case <-done:
+		case <-t.C:
+		case <-s.rootCtx.Done():
+		}
+		t.Stop()
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]model.Rule(nil), s.state.rules...)
 }
 
 // refreshProviders reloads GET /providers/rules.
@@ -124,11 +201,20 @@ func (s *Service) refreshProviders() {
 	}
 }
 
+// runtimeRulesEqual reports whether a and b are the same rules, disabled
+// alike; the hit counts are runtimeHitsEqual's.
 func runtimeRulesEqual(a, b []model.Rule) bool {
 	return slices.EqualFunc(a, b, func(x, y model.Rule) bool {
 		return x.Index == y.Index && x.Type == y.Type && x.Payload == y.Payload &&
 			x.Proxy == y.Proxy && x.Size == y.Size && x.Disabled == y.Disabled &&
-			x.HitCount == y.HitCount && x.Custom == y.Custom && x.HitAt.Equal(y.HitAt)
+			x.CustomID == y.CustomID
+	})
+}
+
+// runtimeHitsEqual compares the hit counts of two lists of the same rules.
+func runtimeHitsEqual(a, b []model.Rule) bool {
+	return slices.EqualFunc(a, b, func(x, y model.Rule) bool {
+		return x.HitCount == y.HitCount && x.HitAt.Equal(y.HitAt)
 	})
 }
 
@@ -286,6 +372,9 @@ func (s *Service) SetRuleDisabled(index int, disabled bool) error {
 	if err != nil {
 		return fmt.Errorf(i18n.T("停用规则失败：%v"), err)
 	}
+	s.mu.Lock()
+	s.dropRuleFetchesLocked() // they may still say the rule is as before
+	s.mu.Unlock()
 	s.refreshRules()
 	return nil
 }
@@ -405,7 +494,8 @@ func testTarget(input string) (host, reqURL string, err error) {
 }
 
 // TestRule sends one request for host through the core and reads back
-// which rule the resulting connection matched.
+// which rule the resulting connection matched. The core counted the request
+// either way, so the rules are fetched again afterwards.
 func (s *Service) TestRule(input string) (model.RuleMatch, error) {
 	host, reqURL, err := testTarget(input)
 	if err != nil {
@@ -414,12 +504,11 @@ func (s *Service) TestRule(input string) (model.RuleMatch, error) {
 	s.mu.Lock()
 	running := s.state.st.Core == model.CoreRunning
 	port := s.state.settings.MixedPort
-	rules := append([]model.Rule(nil), s.state.rules...)
-	customCount := len(s.state.custom)
 	s.mu.Unlock()
 	if !running {
 		return model.RuleMatch{}, errCoreNotRunning
 	}
+	defer s.goBackground(s.refreshRules)
 	started := s.d.now()
 	wait := testRuleWait
 	if iv := 2*s.connInterval() + time.Second; iv > wait {
@@ -448,9 +537,11 @@ func (s *Service) TestRule(input string) (model.RuleMatch, error) {
 		s.mu.Lock()
 		found, open := pickTestConnState(s.state.conns, &s.state.closed, host, started)
 		var m model.Connection
+		var rules []model.Rule // replaced as a whole, never changed in place
 		if found != nil {
 			m = *found
 			m.Chains = append([]string(nil), found.Chains...)
+			rules = s.state.rules
 		}
 		s.mu.Unlock()
 		if found == nil {
@@ -462,7 +553,7 @@ func (s *Service) TestRule(input string) (model.RuleMatch, error) {
 			_ = s.d.ctrl.CloseConnection(ctx, m.ID)
 			cancel()
 		}
-		return matchFrom(m.Rule, m.RulePayload, m.Chains, host, rules, customCount), nil
+		return matchFrom(m.Rule, m.RulePayload, m.Chains, host, rules), nil
 	}
 	reqCancel()
 	<-done
@@ -501,7 +592,11 @@ func connHost(hostPort string) string {
 }
 
 // matchFrom builds the RuleMatch from a connection's rule fields and chain.
-func matchFrom(ruleType, payload string, chains []string, host string, rules []model.Rule, customCount int) model.RuleMatch {
+// The core names the rule by type and content only, and several rules may
+// have the same: a disabled one cannot have matched, and one whose policy is
+// the outermost of the chain is the likelier (the first may have been passed
+// over, e.g. for no-resolve); see pickRule.
+func matchFrom(ruleType, payload string, chains []string, host string, rules []model.Rule) model.RuleMatch {
 	m := model.RuleMatch{Host: host, RuleIndex: -1, Chain: append([]string(nil), chains...)}
 	if len(chains) > 0 {
 		m.Policy = chains[0]
@@ -511,16 +606,43 @@ func matchFrom(ruleType, payload string, chains []string, host string, rules []m
 	} else {
 		m.Rule = ruleType
 	}
-	for _, r := range rules {
-		if strings.EqualFold(r.Type, ruleType) && r.Payload == payload {
-			m.RuleIndex = r.Index
-			m.Custom = r.Index < customCount
-			m.Rule = r.Type + "," + r.Payload
-			if r.Payload == "" {
-				m.Rule = r.Type
-			}
-			break
+	if r := pickRule(ruleType, payload, m.Policy, rules); r != nil {
+		m.RuleIndex = r.Index
+		m.Custom, m.CustomID = r.Custom, r.CustomID
+		m.Rule = r.Type + "," + r.Payload
+		if r.Payload == "" {
+			m.Rule = r.Type
 		}
 	}
 	return m
+}
+
+// pickRule finds the rule of that type and content that matched: the first
+// enabled one going to policy, else the first enabled one (a sub-rule's
+// policy is not in the chain), else the first (the list may be older than
+// the request); nil when there is none.
+func pickRule(ruleType, payload, policy string, rules []model.Rule) *model.Rule {
+	var enabled, first *model.Rule
+	for i := range rules {
+		r := &rules[i]
+		if !strings.EqualFold(r.Type, ruleType) || r.Payload != payload {
+			continue
+		}
+		if first == nil {
+			first = r
+		}
+		if r.Disabled {
+			continue
+		}
+		if policy != "" && r.Proxy == policy {
+			return r
+		}
+		if enabled == nil {
+			enabled = r
+		}
+	}
+	if enabled != nil {
+		return enabled
+	}
+	return first
 }
