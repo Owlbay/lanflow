@@ -70,9 +70,9 @@
   - 风险格写各来源里最高的一个分数，下面写明是哪个来源、其他来源各给多少。它不是综合分；没有分数时写「—」和原因。任一来源标记 VPN、代理、Tor 时，小字优先写这个标记。
   - 标签只用于影响使用的事实：网络类型、地区不一致、命中 Tor 或 DROP、VPN / 代理标记、「N 个出口地址」、与直连地址相同。没有就不放，不为凑数放「正常」标签。
   - 未检测：左边写「还没有检测 <出口>」和一句说明，四格写「—」「未检测」。检测中：已得到的先显示，其余转圈。没有取得地址：写原因；有上次地址时写「上次测到 …，本轮未确认」，四格不拿旧数据当本轮结论。
-- **两栏**：左「出口 IP」占约六成，右「本机泄漏」和「稳定性与历史」上下排列，两栏底边对齐。明细仍是点开看，在卡片内展开。
+- **两栏**：左「出口 IP」占约六成，右「本机泄漏」和「稳定性与历史」上下排列。两栏高度相差不超过一行时底边对齐，否则各按内容高度，不留大块空白。明细仍是点开看，在卡片内展开。
 - **出口 IP 行**高 40，之间有发丝线；行首是状态标记，行末是展开箭头。多个地址时按地址分块的规则不变（见下）。**右栏的行**高 52：第一行名称，第二行结论，写不下时截断、悬停和展开看全文；修复入口（「TUN 设置」等）在行末。
-- **服务格**高 52：状态标记、名称、「结论 · 地区」。不是「可用」「可达」的项，在格子下面逐条写「<服务>：<原因>」，不用悬停就能看到原因。耗时放在悬停提示和报告里。
+- **服务格**高 52：状态标记、名称、「结论 · 地区」。不是「可用」「可达」的项，在格子下面逐条写「<服务>：<原因>」，不用悬停就能看到原因；带说明的「可用」「可达」项排在后面，用弱化文字，格子里已写全的不重复。耗时放在悬停提示和报告里。
 - **状态标记**用形状和颜色一起区分，不再每行一个彩色圆点：正常是细的绿色对勾，需注意是实心橙底叹号，有问题是实心红底叉，未检测 / 未知是空心灰圈，进行中是转圈。需注意的项因此比正常项醒目。做成 `Kit` 组件，桌面和手机共用。
 - **初始状态就画出全部内容**：未检测的行写这一行查什么。用户不点按钮也能看到页面包含哪些内容。
 - **滚动**：标题栏固定，下面整块滚动。默认窗口 1180 × 780 下，结论卡、两栏和「服务解锁」不滚动就能看到（单地址、明细未展开）；1000 × 680 下没有截断或重叠。
@@ -432,7 +432,7 @@ type ProbeSettings struct {
 | Netflix | 两部授权片 `title/81280792`、`title/70143836` 和自制剧 `title/80057281`（各读到标记为止，上限 1.5 MB） | 任一授权片可看：「可看授权片，不只是自制剧」；只有一部时写明 | 两部授权片都明确不可看而自制剧可看：「只能看到自制剧」 | 三部都明确不可看；或没有影片可看且地区是官方未开通的 CN、KP、RU、SY | 可看 = `metaData` 的 `isAvailable:true`；不可看 = `isAvailable:false` 或 `data-uia="locally-unavailable"`；`og:video` 不作证据。地区取 `requestCountry.id` |
 | YouTube Premium | `www.youtube.com/premium?hl=en`（`Cookie: SOCS=CAI`，上限 2 MB） | 出现购买组件 `"premiumPurchaseButtonRenderer":{` 或 `"lpOfferCardViewModel":{` | — | 正文含 `Premium is not available in your country`；跳到 `www.google.cn`；或正文读完整、没有购买组件且地区为 CN | 停在同意页、两种标记同时出现 → 无法判断。地区取 `INNERTUBE_CONTEXT_GL` |
 | Disney+ | `www.disneyplus.com/`（前 64 KB） | 200，地区在页面 `countriesConfig` 中有 `marketing`（说明「是否拦截这个 IP 测不出来」） | — | 最终路径为 `/welcome/unavailable`，或标题含 `not available in your region` | 地区没有 `marketing` → 无法判断（也门、利比亚等已开通也没有该字段）。跳到别的网站（如 Hotstar）→ 无法判断并写主机。地区取响应头 `physical-location`，不用网址、标题或响应头 `region` |
-| TikTok | `www.tiktok.com/explore`（读到标记为止） | 200 且 `webapp.app-context` 里有两位 `region` | — | 最终路径 `/hk/notfound`，或正文含 `hknotfound-page` | 「Please wait...」页 → 需要验证。转到 `/about`、`/status`、landing 说明页，或地区为 IN（封禁可能仍有效）→ 无法判断。地区只取 `webapp.app-context` |
+| TikTok | `www.tiktok.com/explore`（读到标记为止） | 200 且 `webapp.app-context` 里有两位 `region` | — | 最终路径 `/hk/notfound`、正文含 `hknotfound-page`，或地区为 HK | 「Please wait...」页 → 需要验证。转到 `/about`、`/status`、landing 说明页，或地区为 IN（封禁可能仍有效）→ 无法判断。地区只取 `webapp.app-context` |
 | Spotify | `spclient.wg.spotify.com/signup/public/v1/account?validate=1`（只读注册配置，不提交资料） | `is_country_launched:true` 且 `status:1` | — | `is_country_launched:false`（字段必须存在） | `status` 不是 1 → 无法判断并写出数值，320 / 120 补一句「可能限制代理注册」。地区取 `country` |
 | Google 搜索 | `www.google.com/search?q=lanflow`（不跟随跳转，不重试） | 200 且正文含 `id="rso"`（有搜索结果） | — | — | 平常返回的是要浏览器运行脚本的外壳页（标题 Google Search、含 `enablejs`）→ **可达**「搜索页能打开，没有当场要求验证」；跳到 `consent.google.*` 或其他国家的 `google.*/search` 也是可达。`/sorry/` 或 429 的异常流量页 → 需要验证；不在 200 的正文里搜 captcha 字样。跳到 `google.cn` → 无法判断。地区只在同意页地址有 `gl` 时取 |
 | Bing | `www.bing.com/`（读到标记为止） | 200 且能取到 `window._G`：「国际版」；标题含 Microsoft Bing 但没有地区时只写「首页能打开」 | 最终主机 `cn.bing.com`，或 `RevIpCC`、`Region` 任一为 CN：「国内版」 | — | 地区取 `RevIpCC`，其次 `Region`。跟随跳转时用本次检测专用的临时 Cookie |
