@@ -381,7 +381,7 @@ func TestSuffixOf(t *testing.T) {
 	if got := ruleName(model.Connection{Rule: "DomainSuffix"}); got != "DOMAIN-SUFFIX" {
 		t.Errorf("ruleName = %q", got)
 	}
-	if got := ruleName(model.Connection{Rule: "IPCIDR"}); got != "IPCIDR" {
+	if got := ruleName(model.Connection{Rule: "IPCIDR"}); got != "IP-CIDR" {
 		t.Errorf("ruleName(IPCIDR) = %q", got)
 	}
 }

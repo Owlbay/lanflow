@@ -237,7 +237,7 @@ func (p *Page) filteredCustomRules(all []model.CustomRule, lq string) []model.Cu
 	} else {
 		buf := cf.buf[:0]
 		for _, r := range all {
-			if containsFold(r.Type, lq) || containsFold(r.Payload, lq) || containsFold(r.Target, lq) ||
+			if containsFold(r.Type, lq) || containsFold(env.RuleTypeLabel(r.Type), lq) || containsFold(r.Payload, lq) || containsFold(r.Target, lq) ||
 				containsFold(env.RuleTypeName(r.Type), lq) || containsFold(env.TargetName(r.Target), lq) {
 				buf = append(buf, r)
 			}
@@ -787,7 +787,7 @@ func (p *Page) subRows(rules []model.Rule) (pos []int, total int) {
 			if p.onlyDisabled && !r.Disabled {
 				continue
 			}
-			if lq == "" || containsFold(r.Type, lq) || containsFold(r.Payload, lq) ||
+			if lq == "" || containsFold(r.Type, lq) || containsFold(env.RuleTypeLabel(r.Type), lq) || containsFold(r.Payload, lq) ||
 				containsFold(r.Proxy, lq) || containsFold(env.TargetName(r.Proxy), lq) {
 				if len(sc.match) > 0 && r.Index <= prevIdx {
 					sc.indexOrdered = false
@@ -932,7 +932,7 @@ func (p *Page) subSection(c *ui.Context, t *ui.Theme, rules []model.Rule) {
 		} else {
 			p.table.KeepAccent = p.isSubHighlightActive()
 			p.table.Key = func(i int) any { return at(i).Index }
-			p.table.Label = func(i int) string { return at(i).Type + " " + at(i).Payload }
+			p.table.Label = func(i int) string { return env.RuleTypeLabel(at(i).Type) + " " + at(i).Payload }
 			p.table.RowHeight = 28 // DESIGN.md §4.3
 			ui.Table(c.Key("table"), &p.table, p.tableColumns(c, t), len(rows), func(row, col int) {
 				p.cell(c, t, at(row), col, q)
@@ -956,7 +956,8 @@ func (p *Page) cell(c *ui.Context, t *ui.Theme, r model.Rule, col int, q string)
 	case "#":
 		fade(ui.Text(c, fmt.Sprint(r.Index+1)).TextColor(muted).FontFeatures("tnum"))
 	case "type":
-		fade(env.Highlight(c, r.Type, q, muted).SingleLine().Tooltip(r.Type))
+		typ := env.RuleTypeLabel(r.Type)
+		fade(env.Highlight(c, typ, q, muted).SingleLine().Tooltip(typ))
 	case "payload":
 		ui.Row(c).Gap(6).Children(func() {
 			if r.Payload == "" {
@@ -1176,7 +1177,13 @@ func (p *Page) testResultView(c *ui.Context, t *ui.Theme, r model.RuleMatch) {
 				})
 			}
 		})
-		ui.Text(c, r.Rule).Font("monospace").FontSize(12).Selectable()
+		// r.Rule is the type, then "," and the payload if there is one.
+		typ, payload, hasPayload := strings.Cut(r.Rule, ",")
+		rule := env.RuleTypeLabel(typ)
+		if hasPayload {
+			rule += "," + payload
+		}
+		ui.Text(c, rule).Font("monospace").FontSize(12).Selectable()
 		chain := []string{env.TargetName(r.Policy)}
 		for i, hop := range r.Chain {
 			if i == 0 && hop == r.Policy {

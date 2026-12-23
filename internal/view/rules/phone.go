@@ -394,7 +394,7 @@ func (p *Page) phoneSubRow(c *ui.Context, t *ui.Theme, r model.Rule, q string) {
 		col.Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 				if r.Payload == "" {
-					env.Highlight(c, r.Type, q, t.Text).Font("monospace")
+					env.Highlight(c, env.RuleTypeLabel(r.Type), q, t.Text).Font("monospace")
 				} else {
 					env.Highlight(c, r.Payload, q, t.Text).Font("monospace").Shrink(1).MinWidth(0)
 				}
@@ -404,7 +404,7 @@ func (p *Page) phoneSubRow(c *ui.Context, t *ui.Theme, r model.Rule, q string) {
 			})
 			line := fmt.Sprintf("#%d", r.Index+1)
 			if r.Payload != "" {
-				line += " · " + r.Type
+				line += " · " + env.RuleTypeLabel(r.Type)
 			}
 			line += " → " + env.TargetName(r.Proxy) + "  ·  " + i18n.Tn(int(r.HitCount), "命中 %s", env.FmtInt(r.HitCount))
 			if r.HitCount > 0 {

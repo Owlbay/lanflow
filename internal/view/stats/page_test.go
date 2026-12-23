@@ -507,3 +507,11 @@ func TestChosenRowTextOnAccent(t *testing.T) {
 		t.Error("最近活动 is not in the accent's text color on the chosen row")
 	}
 }
+
+// TestRuleBucketLabel: a rule bucket is named as the config spells its type.
+func TestRuleBucketLabel(t *testing.T) {
+	name, detail := (&Page{}).label(model.StatsRule, model.StatsBucket{Key: "GeoSite,youtube"}, "")
+	if name != "GEOSITE" || detail != "youtube" {
+		t.Errorf("label = %q, %q", name, detail)
+	}
+}

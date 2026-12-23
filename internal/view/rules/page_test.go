@@ -1214,3 +1214,43 @@ func TestCustomRuleMoveUpDown(t *testing.T) {
 		})
 	}
 }
+
+// typedAPI serves the rules as the core spells their types.
+type typedAPI struct {
+	*fake.Fake
+	rules []model.Rule
+}
+
+func (a *typedAPI) Rules() []model.Rule { return a.rules }
+
+// TestRuleTypeShownAndSearched: the core's rule types are shown as the
+// config spells them, on the desktop and the phone, and both spellings find
+// them.
+func TestRuleTypeShownAndSearched(t *testing.T) {
+	f := fake.NewInstant()
+	api := &typedAPI{Fake: f, rules: []model.Rule{
+		{Index: 0, Type: "GeoSite", Payload: "youtube", Proxy: "DIRECT", Size: -1},
+		{Index: 1, Type: "DomainSuffix", Payload: "example.org", Proxy: "DIRECT", Size: -1},
+	}}
+	for _, phone := range []bool{false, true} {
+		e, _ := testEnv(f)
+		e.API, e.Phone = api, phone
+		p := New(e)
+		tt := ui.NewTester(p.View, 1000, 800)
+		if phone {
+			tt = ui.NewTester(p.View, 360, 780)
+		}
+		for _, q := range []string{"geosite", "GeoSite", "DomainSuffix", "domain-suffix"} {
+			p.query = q
+			if pos, _ := p.subRows(p.loadRules()); len(pos) != 1 {
+				t.Errorf("search %q: %d rules, want 1", q, len(pos))
+			}
+		}
+		p.query = ""
+		tt.Frame()
+		texts := strings.Join(tt.Texts(), "\n")
+		if !strings.Contains(texts, "GEOSITE") || strings.Contains(texts, "GeoSite") {
+			t.Errorf("phone=%v: type shown as %q", phone, texts)
+		}
+	}
+}

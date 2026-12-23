@@ -949,7 +949,7 @@ func (p *Page) label(dim model.StatsDimension, b model.StatsBucket, lan string) 
 		if rule == "" {
 			rule = i18n.T("未知")
 		}
-		return rule, payload
+		return env.RuleTypeLabel(rule), payload
 	case model.StatsProxy:
 		group, node, _ := strings.Cut(b.Key, "/")
 		if group == "" {

@@ -135,3 +135,18 @@ func TestFmtDateByLanguage(t *testing.T) {
 		t.Errorf("en %q %q", got, gotT)
 	}
 }
+
+// TestRuleTypeLabel: the core's rule types are shown as the config spells
+// them; a config spelling and an unknown type stay as they are.
+func TestRuleTypeLabel(t *testing.T) {
+	for in, want := range map[string]string{
+		"GeoSite": "GEOSITE", "GeoIP": "GEOIP", "DomainSuffix": "DOMAIN-SUFFIX",
+		"IPCIDR": "IP-CIDR", "IPCIDR6": "IP-CIDR6", "Match": "MATCH", "RuleSet": "RULE-SET",
+		"RULE-SET": "RULE-SET", "GEOSITE": "GEOSITE", "IP-CIDR": "IP-CIDR",
+		"SomethingNew": "SomethingNew", "": "",
+	} {
+		if got := RuleTypeLabel(in); got != want {
+			t.Errorf("RuleTypeLabel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
