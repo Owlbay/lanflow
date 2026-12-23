@@ -15,6 +15,8 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
+	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 func TestAggregateEditorCreatePreviewSave(t *testing.T) {
@@ -65,17 +67,10 @@ func TestAggregateEditorCreatePreviewSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	// the new card's 节点链接 kind button
-	var kinds []ui.AccessInfo
-	for _, a := range tt.AccessAll() {
-		if a.Role == ui.RoleButton && a.Name == "节点链接" {
-			kinds = append(kinds, a)
-		}
-	}
-	if len(kinds) != 4 {
-		t.Fatalf("kind buttons: %d", len(kinds))
-	}
-	tt.ClickAt(kinds[3].Bounds.X+kinds[3].Bounds.W/2, kinds[3].Bounds.Y+kinds[3].Bounds.H/2)
+	// the new card's choice of kind
+	clickAccess(t, tt, ui.RoleMenuButton, "类型", 3)
+	tt.Advance(time.Second)
+	clickAccess(t, tt, ui.RoleMenuItemCheckBox, "节点链接", 0)
 	tt.Frame()
 	if aggKinds[p.agg.sources[3].kind] != model.AggSourceLinks {
 		t.Fatalf("kind = %d", p.agg.sources[3].kind)
@@ -167,15 +162,19 @@ func TestAggregateEditorCreatePreviewSave(t *testing.T) {
 	if sub.Name != "全部节点" || sub.Total == 0 {
 		t.Fatalf("saved = %+v", sub)
 	}
-	if got := (*toasts)[len(*toasts)-1]; got != "已导入澜流：「全部节点」" {
-		t.Fatalf("toast %q", got)
+	// The list the editor goes back to shows it: no notification says so too.
+	if len(*toasts) != 0 {
+		t.Fatalf("toasts %q", *toasts)
 	}
 
 	// The list shows it, with what its spec holds.
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("全部节点") || !tt.HasText("2 个来源 · 高级配置 · 更新于 刚刚") {
-		t.Fatalf("list: %q", tt.Texts())
+	// its card, and the picture from its sources to its proxy groups.
+	for _, want := range []string{"5 个节点 · 7 个代理组", "air.example.com、节点链接", "刚刚", "来源", "处理", "排除正则", "加前缀", "代理组", "🚀 节点选择", "延迟最低"} {
+		if !strings.Contains(strings.Join(tt.Texts(), "\n"), want) {
+			t.Fatalf("list without %q: %q", want, tt.Texts())
+		}
 	}
 
 	// Editing loads the stored spec, on the advanced mode (it has rules).
@@ -204,7 +203,7 @@ func TestAggregateEditorCreatePreviewSave(t *testing.T) {
 
 func TestAggregateTemplates(t *testing.T) {
 	api := fake.NewInstant()
-	e, _ := testEnv(api)
+	e, toasts := testEnv(api)
 	p := New(e)
 	tt := ui.NewTester(p.View, 1200, 1600)
 	tt.Frame()
@@ -230,6 +229,7 @@ func TestAggregateTemplates(t *testing.T) {
 	}
 	d.applyTemplate("full")
 	d.spec.Rules = nil
+	said := len(*toasts)
 	if err := tt.Click("我的模板"); err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +240,119 @@ func TestAggregateTemplates(t *testing.T) {
 	tt.Frame()
 	if len(d.spec.Rules) != 1 || d.spec.Template != "my:"+list[0].ID || len(d.sources) != 3 {
 		t.Fatalf("applied: %+v", d.spec)
+	}
+	// The picker names the template in use: applying it says nothing more.
+	tt.Frame()
+	if len(*toasts) != said || !tt.HasText("当前：我的分流") {
+		t.Fatalf("toasts %q, texts %q", (*toasts)[said:], tt.Texts())
+	}
+
+	// A template deleted just now is gone for good before another is saved:
+	// it would still count toward the most there can be.
+	p.deleteTemplate(list[0])
+	tt.Frame()
+	if err := tt.Click("保存为模板"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	d.dlg.tplName = "另一个"
+	press(t, tt, "保存")
+	list, _ = api.AggregateTemplates()
+	if len(list) != 1 || list[0].Name != "另一个" {
+		t.Fatalf("templates = %+v", list)
+	}
+}
+
+// failingAPI is the fake whose saving of an aggregate subscription fails.
+type failingAPI struct{ *fake.Fake }
+
+func (failingAPI) SaveAggregate(model.Subscription, model.AggregateSpec, bool) (model.Subscription, error) {
+	return model.Subscription{}, errors.New("写入配置失败")
+}
+
+// A tablet held upright shows one column of the editor at a time, and what
+// keeps the form from being saved where it is saved from.
+func TestAggregateEditorNarrow(t *testing.T) {
+	const w, h = 744, 1100
+	e, _ := testEnv(failingAPI{fake.NewInstant()})
+	e.SetForm(env.FormTablet)
+	p := NewAggregates(e)
+	tt := ui.NewTester(envtest.Themed(env.FormTablet, p.View), w, h)
+	p.openAggregate(nil)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		tt.Frame()
+	}
+	shown := func(text string) {
+		t.Helper()
+		r, ok := tt.Find(text)
+		if !ok || r.W <= 0 || r.X < 0 || r.X+r.W > w || r.Y < 0 || r.Y+r.H > h {
+			t.Fatalf("%q not in the window (%v %+v): %q", text, ok, r, tt.Texts())
+		}
+	}
+	tt.Frame()
+	tt.Frame()
+	shown("配置生成器")
+	if tt.HasText("还没有预览") {
+		t.Fatalf("both columns: %q", tt.Texts())
+	}
+	click("预览")
+	shown("还没有预览")
+	shown("在「配置」里填好来源，点「生成配置」预览，不会保存。")
+	if tt.HasText("配置生成器") {
+		t.Fatalf("both columns: %q", tt.Texts())
+	}
+	// A form that does not pass the check, then one the service turns down.
+	click("导入澜流")
+	if p.agg.err == "" {
+		t.Fatal("saved an empty form")
+	}
+	shown(p.agg.err)
+	click("配置")
+	shown("配置生成器")
+	p.agg.sources[2].links = "trojan://pw@tw.example.com:443#台湾"
+	click("预览")
+	click("导入澜流")
+	if !p.agg.open || p.agg.err != "写入配置失败" {
+		t.Fatalf("open %v, err %q", p.agg.open, p.agg.err)
+	}
+	shown("写入配置失败")
+	// A finger has no grip to drag: ⋯ has 展开编辑.
+	click("配置")
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleSplitter {
+			t.Fatalf("a grip on a touch window: %+v", a)
+		}
+	}
+}
+
+// The columns of the picture are headed in English by what they hold, not
+// by what another page means with the same Chinese word.
+func TestAggregateGraphEnglishHeadings(t *testing.T) {
+	i18n.SetLang(i18n.EN)
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	api := fake.NewInstant()
+	e, _ := testEnv(api)
+	spec := profile.DefaultAggregateSpec()
+	spec.Sources = []model.AggregateSource{{ID: "a", Kind: model.AggSourceLinks, Links: "trojan://pw@tw.example.com:443#台湾"}}
+	spec.Exclude = "x"
+	if _, err := api.SaveAggregate(model.Subscription{Name: "all"}, spec, false); err != nil {
+		t.Fatal(err)
+	}
+	p := NewAggregates(e)
+	tt := ui.NewTester(p.View, 1200, 900)
+	for range 3 {
+		tt.Frame()
+	}
+	texts := tt.Texts()
+	for _, want := range []string{"Sources", "Processing", "Proxy Groups"} {
+		if !slices.Contains(texts, want) {
+			t.Fatalf("no %q: %q", want, texts)
+		}
 	}
 }
 
@@ -355,7 +468,7 @@ func TestAggregateSubSourceKeepsID(t *testing.T) {
 				if under {
 					p.openAggregate(&sub)
 					tt.Frame()
-					if v := access(t, tt, ui.RolePopUpButton, "订阅", 0).Value; v != "备用机场" {
+					if v := access(t, tt, ui.RoleMenuButton, "订阅", 0).Value; v != "备用机场" {
 						t.Fatalf("select shows %q", v)
 					}
 				}
@@ -372,7 +485,7 @@ func TestAggregateSubSourceKeepsID(t *testing.T) {
 					if d.contents() != d.opened {
 						t.Fatalf("%s: counts as changed:\n%s\n%s", where, d.opened, d.contents())
 					}
-					if v := access(t, tt, ui.RolePopUpButton, "订阅", 0).Value; v != tc.label {
+					if v := access(t, tt, ui.RoleMenuButton, "订阅", 0).Value; v != tc.label {
 						t.Fatalf("%s: select shows %q, want %q", where, v, tc.label)
 					}
 					if deleted := strings.HasPrefix(tc.name, "deleted"); tt.HasText(gone) != deleted {
@@ -435,7 +548,7 @@ func TestAggregateSubSourceChoose(t *testing.T) {
 	src.prefix = ""
 	choose := func(label, id string) {
 		t.Helper()
-		clickAccess(t, tt, ui.RolePopUpButton, "订阅", 0)
+		clickAccess(t, tt, ui.RoleMenuButton, "订阅", 0)
 		tt.Advance(time.Second)
 		if err := tt.Click(label); err != nil {
 			t.Fatalf("%v: %q", err, tt.Texts())
@@ -559,7 +672,11 @@ func TestAggregateSourceLargeEditor(t *testing.T) {
 	d := &p.agg
 	tt.Frame()
 	card := access(t, tt, ui.RoleTextField, "YAML 配置", 0).Bounds
-	clickAccess(t, tt, ui.RoleButton, "展开编辑", 1) // the YAML card
+	clickAccess(t, tt, ui.RoleMenuButton, "更多 YAML 配置 #2", 0) // the YAML card's ⋯
+	tt.Advance(time.Second)
+	if err := tt.Click("展开编辑"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	if !d.dlg.srcOpen || d.dlg.src != 1 {
 		t.Fatalf("large editor not open: %+v", d.dlg)
@@ -768,4 +885,108 @@ func TestAggregateModuleMeta(t *testing.T) {
 	i18n.SetLang(i18n.EN)
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	check("netflix")
+}
+
+// 取消 asks before it throws away unsaved changes, and not without any.
+func TestAggregateEditorCancel(t *testing.T) {
+	api := fake.NewInstant()
+	e, _ := testEnv(api)
+	asked := 0
+	var ok func()
+	e.Confirm = func(title, _, _ string, _ bool, fn func()) {
+		if title != "放弃修改？" {
+			t.Fatalf("asked %q", title)
+		}
+		asked, ok = asked+1, fn
+	}
+	p := NewAggregates(e)
+	tt := ui.NewTester(p.View, 1200, 900)
+	cancel := func() {
+		t.Helper()
+		if err := tt.Click("取消"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	p.openAggregate(nil)
+	tt.Frame()
+	cancel()
+	if p.agg.open || asked != 0 {
+		t.Fatalf("unchanged: open %v, asked %d", p.agg.open, asked)
+	}
+	p.openAggregate(nil)
+	p.agg.name = "改过"
+	tt.Frame()
+	cancel()
+	if !p.agg.open || asked != 1 {
+		t.Fatalf("changed: open %v, asked %d", p.agg.open, asked)
+	}
+	ok()
+	if p.agg.open {
+		t.Fatal("still open after 放弃")
+	}
+}
+
+// Deleting an aggregate subscription from its card can be taken back: the
+// card goes at once, the subscription when the time for 撤销 is over.
+func TestAggregateDeleteUndo(t *testing.T) {
+	api := fake.NewInstant()
+	e, _ := testEnv(api)
+	p := NewAggregates(e)
+	spec := profile.DefaultAggregateSpec()
+	spec.Sources = []model.AggregateSource{{ID: "a", Kind: model.AggSourceLinks, Links: "trojan://pw@tw.example.com:443#台湾"}}
+	sub, err := api.SaveAggregate(model.Subscription{Name: "要删的"}, spec, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl, err := api.SaveAggregateTemplate(model.AggregateTemplate{Name: "旧模板", Spec: profile.DefaultAggregateSpec()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := func() bool {
+		for _, s := range api.Subscriptions() {
+			if s.ID == sub.ID {
+				return true
+			}
+		}
+		return false
+	}
+	tt := ui.NewTester(p.View, 1200, 900)
+	tt.Frame()
+	clickAccess(t, tt, ui.RoleMenuButton, "更多 要删的", 0)
+	tt.Advance(time.Second)
+	if err := tt.Click("删除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("要删的") || !has() {
+		t.Fatalf("pending: shown %v, stored %v", tt.HasText("要删的"), has())
+	}
+	e.FlushUndo()
+	if has() {
+		t.Fatal("not deleted")
+	}
+
+	p.openAggregate(nil)
+	tt.Frame()
+	tt.Frame()
+	if n := len(p.myTemplates()); n != 1 {
+		t.Fatalf("templates: %d", n)
+	}
+	p.deleteTemplate(tpl)
+	stored := func() int {
+		list, err := api.AggregateTemplates()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(list)
+	}
+	if len(p.myTemplates()) != 0 || stored() != 1 {
+		t.Fatalf("pending: listed %d, stored %d", len(p.myTemplates()), stored())
+	}
+	e.FlushUndo()
+	if len(p.myTemplates()) != 0 || stored() != 0 {
+		t.Fatalf("done: listed %d, stored %d", len(p.myTemplates()), stored())
+	}
 }

@@ -217,6 +217,8 @@
 | 在左侧填好来源，点「生成配置」查看结果。\n预览不会保存。 | 在左侧填好来源，点「生成配置」预览，不会保存。 | subs/aggregate_right.go:66（桌面空状态说明） |
 | 在「配置」里填好来源，点「生成配置」查看结果。\n预览不会保存。 | 在「配置」里填好来源，点「生成配置」预览，不会保存。 | subs/aggregate_right.go:68（手机空状态说明） |
 | 共 %d 个 | 删 | subs/aggregate_right.go:179（「节点列表」标题右侧） |
+| 已导入澜流：「%s」 | 删（保存后回到列表，看得见；内核没启动的提示保留） | subs/aggregate.go saveAggregate |
+| 已套用模板「%s」 | 删（快捷模式里写「当前：%s」） | subs/aggregate_dialogs.go 我的模板 |
 | 聚合订阅已修改但尚未保存。 | 删 | subs/aggregate_phone.go:70（放弃修改确认框正文） |
 | i18n.T("中转组名称"), &r.Name, i18n.T("中转组名称") | i18n.T("中转组名称"), &r.Name, "" | subs/aggregate_phone.go:589 的最后一个参数（占位文字）；582 的标签和 589 的无障碍名称保留，桌面 aggregate_left.go:539 没有可见标签也保留 |
 | 规则值，例如 example.com | 例如 example.com | subs/aggregate_phone.go:727（占位文字；桌面 aggregate_left.go:731 没有可见标签，不改） |

@@ -135,7 +135,7 @@ func TestPhoneAggregateMenu(t *testing.T) {
 	if got := kinds(); got != stored {
 		t.Fatalf("stored sources %s", got)
 	}
-	ask := i18n.T("聚合订阅已修改但尚未保存。")
+	ask := i18n.T("放弃修改？")
 	settle := func() {
 		tt.Advance(time.Second)
 		tt.Frame()
