@@ -3,6 +3,7 @@ package view
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +51,24 @@ func settlePhone(tt *ui.Tester) {
 	tt.Advance(time.Second)
 	for range 4 {
 		tt.Frame()
+	}
+}
+
+// untilStill calls step until it no longer changes what is on the screen,
+// twice in a row, or max times. Frames are slow under the race detector:
+// a test that scrolls to the end or waits for lines to open need not draw
+// the rest of a fixed number of them.
+func untilStill(tt *ui.Tester, max int, step func()) {
+	was, still := tt.AccessAll(), 0
+	for i := 0; i < max && still < 2; i++ {
+		step()
+		now := tt.AccessAll()
+		if reflect.DeepEqual(was, now) {
+			still++
+		} else {
+			still = 0
+		}
+		was = now
 	}
 }
 
@@ -106,7 +125,7 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 				name string
 			}
 			seen := map[key]ui.Rect{}
-			for range 40 {
+			look := func() {
 				for _, a := range tt.AccessAll() {
 					if a.Role != ui.RoleButton && a.Role != ui.RoleRadio && a.Role != ui.RoleLink && a.Role != ui.RoleTab && a.Role != ui.RoleTextField && a.Role != ui.RoleSwitch && !a.Focusable {
 						continue
@@ -115,9 +134,12 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 					r := seen[k]
 					seen[k] = ui.Rect{W: max(r.W, a.Bounds.W), H: max(r.H, a.Bounds.H)}
 				}
-				tt.Scroll(180, 500, 0, 150)
-				settlePhone(tt)
 			}
+			look()
+			untilStill(tt, 60, func() {
+				tt.Scroll(180, 500, 0, 250)
+				look()
+			})
 			names := map[string]bool{}
 			for k, r := range seen {
 				names[k.name] = true
@@ -148,16 +170,15 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 		}
 		check("results", i18n.T("重新检测"), dns+i18n.T("正常")+" · "+i18n.T("系统解析器的结果与内核或公共 DNS 一致"))
 		// Every line opened, with the links in the details.
-		for range 24 {
+		untilStill(tt, 40, func() {
 			for _, a := range tt.AccessAll() {
 				if a.Role == ui.RoleDisclosure && !a.Expanded && a.Bounds.H >= env.TouchSize {
 					_ = tt.Click(a.Name)
-					settlePhone(tt)
+					tt.Advance(time.Second)
 				}
 			}
 			tt.Scroll(180, 500, 0, 150)
-			settlePhone(tt)
-		}
+		})
 		tt.Scroll(180, 500, 0, -5000)
 		settlePhone(tt)
 		check("details", i18n.T("在浏览器中检查 IP 纯净度"))

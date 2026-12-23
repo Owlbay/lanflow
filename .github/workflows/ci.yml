@@ -259,11 +259,14 @@ jobs:
       # Windows. -shuffle=on runs the tests of each package in a random
       # order, so one that depends on what an earlier test left behind shows
       # up; a failure prints the seed (-shuffle=<seed> repeats the order).
+      # The interface tests of internal/view take most of go test's default of
+      # 10 minutes per package on a slow macOS runner: drawing is some 20 times
+      # slower under the race detector.
       - name: go test
         run: |
           set -o pipefail
           mkdir -p ci-diagnostics
-          go test ${{ matrix.test_flags }} ./... 2>&1 | tee ci-diagnostics/go-test.log
+          go test -timeout 20m ${{ matrix.test_flags }} ./... 2>&1 | tee ci-diagnostics/go-test.log
 
       # mobile/ios/tunnelcore (Mihomo as a library for the iOS packet tunnel)
       # is a module of its own, which ./... above leaves out: test it, and
