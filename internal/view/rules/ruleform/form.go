@@ -3,9 +3,9 @@
 package ruleform
 
 import (
-	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -29,14 +29,22 @@ var placeholders = map[string]string{
 
 // Form is the dialog's state; keep one per page.
 type Form struct {
+	// Shown reports whether the page lists the rule just saved, which then
+	// needs no toast. Without it there always is one.
+	Shown func(model.CustomRule) bool
+	// OnDelete deletes the rule being edited, with a way back. Without it
+	// the dialog has no 删除.
+	OnDelete func(model.CustomRule)
+
 	open     bool
 	rule     model.CustomRule
-	typ      string // Chinese type name bound to the select
-	target   string // Chinese target name bound to the select
+	orig     model.CustomRule // as the dialog opened
+	typ      string           // Chinese type name bound to the select
+	target   string           // Chinese target name bound to the select
 	err      string
+	errField bool   // err is of 内容, and shows under it
 	errShown string // the err drawn last (env.DialogError)
 	saving   bool
-	saved    bool // set by the save job; View turns it into a toast
 	session  int
 }
 
@@ -46,7 +54,7 @@ func (f *Form) Open(r model.CustomRule) {
 	if r.Type == "" {
 		r.Type = Types[0]
 	}
-	f.rule = r
+	f.rule, f.orig = r, r
 	f.typ = env.RuleTypeName(r.Type)
 	f.target = env.TargetName(r.Target)
 	f.err, f.saving, f.open = "", false, true
@@ -64,103 +72,85 @@ func (f *Form) Error() string { return f.err }
 
 // View draws the dialog while it is open. Call it once per build.
 func (f *Form) View(c *ui.Context, e *env.Env) {
-	if f.saved {
-		f.saved = false
-		e.Toast(i18n.T("规则已保存"), false)
-	}
 	if !f.open {
 		return
 	}
-	t := c.Theme()
 	typeNames := make([]string, len(Types))
 	for i, ty := range Types {
 		typeNames[i] = env.RuleTypeName(ty)
 	}
 	targets, targetNames := targetOptions(e)
 	f.typ = env.RuleTypeName(f.rule.Type)
-	if i := indexOf(targets, f.rule.Target); i >= 0 {
+	if i := slices.Index(targets, f.rule.Target); i >= 0 {
 		f.target = targetNames[i]
 	}
-	if f.target == "" || !contains(targetNames, f.target) {
+	if f.target == "" || !slices.Contains(targetNames, f.target) {
 		f.target = targetNames[0]
 	}
 	if f.rule.Target == "" {
-		f.rule.Target = targets[0]
+		f.rule.Target, f.orig.Target = targets[0], targets[0]
 	}
 	title := i18n.T("添加规则")
+	var footer func()
 	if f.rule.ID != "" {
 		title = i18n.T("编辑规则")
-	}
-	width, minH := float32(420), float32(0)
-	if e.Phone {
-		// Within the narrow screen (the desktop keeps its fixed width).
-		width = env.DialogWidth(c, 420)
-	}
-	if e.Touch {
-		minH = env.TouchSize
-	}
-	env.Modal(c, &f.open, func() {
-		ui.Column(c.Key(f.session)).Width(width).Gap(12).MinHeight(0).Shrink(1).Children(func() {
-			ui.Text(c, title).FontSize(15).FontWeight(600)
-			env.DialogFields(c, 12, func() {
-				ui.Form(c, func() {
-					ui.Field(c, i18n.T("类型"), func() {
-						if ui.Select(c, &f.typ, typeNames).MinHeight(minH).Changed() {
-							for i, n := range typeNames {
-								if n == f.typ {
-									f.rule.Type = Types[i]
-								}
-							}
-							f.err = ""
-						}
-					})
-					ui.Field(c, i18n.T("内容"), func() {
-						in := ui.TextInput(c.Key("payload"), &f.rule.Payload).Placeholder(placeholders[f.rule.Type]).
-							Font("monospace").FillWidth().MinHeight(minH).Invalid(f.err != "")
-						if f.rule.ID == "" {
-							in.AutoFocus()
-						}
-						if in.Submitted() {
-							f.save(e)
-						}
-						if in.Changed() {
-							f.err = ""
-						}
-					})
-					ui.Field(c, i18n.T("走向"), func() {
-						if ui.Select(c, &f.target, targetNames).MinHeight(minH).Changed() {
-							for i, n := range targetNames {
-								if n == f.target {
-									f.rule.Target = targets[i]
-								}
-							}
-						}
-					})
-				})
-				ui.Text(c, i18n.T("自定义规则排在订阅规则之前，保存后会重新生成配置并让内核重新加载。")).FontSize(11).TextColor(t.TextMuted)
-				env.DialogError(c, f.err, &f.errShown)
-			})
-			ui.Row(c).Gap(8).Shrink(0).Children(func() {
-				if f.rule.ID != "" {
-					id := f.rule.ID
-					env.DialogButton(ui.Button(c, i18n.T("删除")), e.Touch).TextColor(t.Danger).Disabled(f.saving).OnClick(func() {
-						e.Confirm(i18n.T("删除这条规则？"), i18n.T("删除后会重新生成配置并让内核重新加载。"), i18n.T("删除"), true, func() {
-							f.open = false
-							e.Run(func() error { return e.API.DeleteCustomRule(id) }, i18n.T("规则已删除"))
-						})
-					})
-				}
-				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), e.Touch).Disabled(f.saving).Clicked() {
+		if f.OnDelete != nil {
+			footer = func() {
+				del := env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("删除"), Disabled: f.saving})
+				if del.TextColor(env.Tokens(c).BadText).Clicked() {
 					f.open = false
+					f.OnDelete(f.orig)
 				}
-				label := i18n.T("保存")
-				if f.saving {
-					label = i18n.T("保存中…")
+			}
+		}
+	}
+	env.Dialog(c, &f.open, env.DialogOptions{
+		Title: title, Width: 420,
+		OK:      &env.Btn{Label: i18n.T("保存"), Busy: f.saving, OnClick: func() { f.save(e) }},
+		Unsaved: f.rule != f.orig,
+	}, func() {
+		ui.Column(c.Key(f.session)).Gap(12).Children(func() {
+			field(c, i18n.T("类型"), func() {
+				if env.Select(c.Key("type"), i18n.T("类型"), &f.typ, typeNames).Disabled(f.saving).Changed() {
+					f.rule.Type = Types[slices.Index(typeNames, f.typ)]
+					f.err = ""
 				}
-				env.DialogButton(ui.PrimaryButton(c, label), e.Touch).Disabled(f.saving).OnClick(func() { f.save(e) })
 			})
+			field(c, i18n.T("内容"), func() {
+				err := ""
+				if f.errField {
+					err = f.err
+				}
+				in := env.Input(c.Key("payload"), &f.rule.Payload, err).Label(i18n.T("内容")).
+					Placeholder(placeholders[f.rule.Type]).ReadOnly(f.saving)
+				if f.rule.ID == "" {
+					in.AutoFocus()
+				}
+				if in.Submitted() {
+					f.save(e)
+				}
+				if in.Changed() {
+					f.err = ""
+				}
+			})
+			field(c, i18n.T("走向"), func() {
+				if env.Select(c.Key("target"), i18n.T("走向"), &f.target, targetNames).Disabled(f.saving).Changed() {
+					f.rule.Target = targets[slices.Index(targetNames, f.target)]
+				}
+			})
+			env.Text(c, env.TextCaption, i18n.T("优先于订阅规则")).TextColor(env.Tokens(c).Muted)
+			if !f.errField {
+				env.DialogError(c, f.err, &f.errShown)
+			}
 		})
+	}, footer)
+}
+
+// field is a labelled field of the dialog.
+func field(c *ui.Context, label string, fn func()) {
+	ui.Column(c.Key(label)).Gap(6).AlignItems(ui.Start).FillWidth().Children(func() {
+		env.Text(c, env.TextCaption, label).TextColor(env.Tokens(c).Muted)
+		fn()
 	})
 }
 
@@ -170,19 +160,28 @@ func (f *Form) save(e *env.Env) {
 	}
 	r, err := app.NormalizeCustomRule(f.rule)
 	if err != nil {
-		f.err = err.Error()
+		f.err, f.errField = err.Error(), true
 		return
 	}
-	f.err, f.saving = "", true
-	e.Run(func() error {
-		_, err := e.API.SaveCustomRule(r)
-		if err != nil {
-			f.saving, f.err = false, err.Error()
-			return nil // shown inline; the dialog stays open
+	f.err, f.errField, f.saving = "", false, true
+	// A rule deleted that can still be taken back goes first.
+	e.FlushUndo()
+	e.Then(func() error {
+		var err error
+		r, err = e.API.SaveCustomRule(r)
+		return err
+	}, func(err error) {
+		f.saving = false
+		switch {
+		case err != nil:
+			f.err = err.Error() // the dialog stays
+		default:
+			f.open = false
+			if f.Shown == nil || !f.Shown(r) {
+				e.Toast(i18n.T("规则已保存"), false)
+			}
 		}
-		f.saving, f.open, f.saved = false, false, true
-		return nil
-	}, "")
+	})
 }
 
 // Validate checks a rule as saving it does and returns the user-facing
@@ -254,27 +253,4 @@ func targetOptions(e *env.Env) (values, names []string) {
 	values = append(values, "DIRECT", "REJECT")
 	names = append(names, env.TargetName("DIRECT"), env.TargetName("REJECT"))
 	return values, names
-}
-
-func indexOf(xs []string, s string) int {
-	for i, x := range xs {
-		if x == s {
-			return i
-		}
-	}
-	return -1
-}
-
-func contains(xs []string, s string) bool {
-	for _, x := range xs {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
-
-// Describe returns "域名后缀 openai.com → 节点选择" for toasts and lists.
-func Describe(r model.CustomRule) string {
-	return fmt.Sprintf("%s %s → %s", env.RuleTypeName(r.Type), r.Payload, env.TargetName(r.Target))
 }
