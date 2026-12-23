@@ -121,7 +121,7 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 			names := map[string]bool{}
 			for k, r := range seen {
 				names[k.name] = true
-				if r.W < env.TouchSize || r.H < env.TouchSize {
+				if r.W < env.TouchSize-0.01 || r.H < env.TouchSize-0.01 { // 43.999985 is 44
 					t.Errorf("%s: %v %q is %v × %v", where, k.role, k.name, r.W, r.H)
 				}
 			}
