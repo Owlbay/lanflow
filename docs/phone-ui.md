@@ -72,7 +72,7 @@
   - 「在线检测」「在浏览器中检查 IP 纯净度」是风险评估卡片下的动作行；泄漏项的修复入口是该项下面的动作行。
   - 顶部栏 ⋯：复制报告、导出报告，没有报告时禁用。
 
-通用：内容左右边距 16（`env.PhoneGap`），圆角 12（`env.PhoneRadius`），卡片用表面色叠在背景上、不加边框（`env.PhoneCard`），分段控件全宽等分（`env.Segmented`，iOS 选中段浮起，Material 选中段着色）；超过三段或英文放不下时改用外观相同、可横向滑动的 `env.SegmentStrip`（每段按文字宽度、最小 64，选中项自动滚到可见处），可点区域 ≥ 44pt（`env.TouchSize`）。外观由 `mobile.Current()` 决定：iOS 为 Cupertino，Android 为 Material。
+通用：内容左右边距 16（`env.PhoneGap`），圆角 12（`env.PhoneRadius`），卡片用表面色叠在背景上、不加边框（`env.PhoneCard`），分段控件全宽等分（`env.Segmented`，iOS 选中段浮起，Material 选中段着色）；超过三段或英文放不下时改用外观相同、可横向滑动的 `env.SegmentStrip`（每段按文字宽度、最小 64，选中项自动滚到可见处；某一侧还能滑时，那一侧边缘渐隐并显示小箭头），可点区域 ≥ 44pt（`env.TouchSize`）。外观由 `mobile.Current()` 决定：iOS 为 Cupertino，Android 为 Material。
 
 ## 开关：只有一个 VPN
 

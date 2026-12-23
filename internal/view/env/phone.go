@@ -161,7 +161,8 @@ func Segmented(c *ui.Context, key string, i *int, labels ...string) ui.Element {
 // segments do not fit: Segmented's height, corners and colors, each segment
 // as wide as its label, 64 at least. A newly chosen segment (or any, once
 // the width changes) is scrolled into view; the finger may scroll it away
-// afterwards. Changed reports a new choice in *i.
+// afterwards. A side with more to scroll to fades into the track under a
+// small chevron. Changed reports a new choice in *i.
 func SegmentStrip(c *ui.Context, key string, i *int, scroll *ui.ScrollState, labels ...string) ui.Element {
 	_, _, innerR, _ := segmentLook(c)
 	// Padding 2, not Segmented's 3, leaves segments 34 high in a track of
@@ -170,6 +171,7 @@ func SegmentStrip(c *ui.Context, key string, i *int, scroll *ui.ScrollState, lab
 	box.Children(func() {
 		view := ui.ScrollHorizontal(c.Key("scroll")).Scrollbars(false).Row().Gap(3).AlignItems(ui.Stretch).
 			Grow(1).MinWidth(0).Radius(innerR)
+		left, right := fadeStrip(view, scroll)
 		HorizontalWheel(view, scroll).Children(func() {
 			for n, l := range labels {
 				seg := segment(c, box, n, i, l).Shrink(0).MinWidth(64).PaddingX(12)
@@ -178,14 +180,65 @@ func SegmentStrip(c *ui.Context, key string, i *int, scroll *ui.ScrollState, lab
 				}
 			}
 		})
+		if left {
+			stripArrow(c, "left", chevronLeft).Left(0)
+		}
+		if right {
+			stripArrow(c, "right", chevronRight).Right(0)
+		}
 	})
 	return box
 }
 
-// revealSegment scrolls a strip sideways to show its chosen segment, once
-// for each choice and each width of the strip. ScrollIntoView would also
-// scroll the page around the strip. It reads the previous frame's boxes, so
-// it waits for a frame that drew the segment as chosen (bold, so wider).
+// stripFade is how wide a strip's fading edge is.
+const stripFade = 32
+
+var (
+	chevronLeft  = dialogSVG(`<path d="M10 3.5L5.5 8 10 12.5"/>`)
+	chevronRight = dialogSVG(`<path d="M6 3.5L10.5 8 6 12.5"/>`)
+)
+
+// fadeStrip fades a side of a strip that has more to scroll to, and reports
+// which sides do. A mask on the content, inside the track's border and
+// corners, shows the track's own color through, translucent on iOS, and
+// leaves the taps alone.
+func fadeStrip(view ui.Element, scroll *ui.ScrollState) (left, right bool) {
+	w := view.LayoutBounds().W
+	left, right = scroll.X > 0.5, scroll.X < scroll.MaxX-0.5
+	if w <= 0 || !left && !right {
+		return false, false
+	}
+	full := ui.RGB(0, 0, 0)
+	from, to := full, full
+	if left {
+		from = ui.Transparent
+	}
+	if right {
+		to = ui.Transparent
+	}
+	f := min(stripFade/w, 0.5)
+	view.MaskLinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+		{Color: from, At: 0}, {Color: full, At: f}, {Color: full, At: 1 - f}, {Color: to, At: 1},
+	}})
+	return left, right
+}
+
+// stripArrow is the chevron over a fading edge, for where the fade covers
+// only the space around a label and would not show. It takes no taps, which
+// reach the segment under it, and screen readers skip it. The caller puts it
+// at a side of the track.
+func stripArrow(c *ui.Context, key string, icon *ui.SVG) ui.Element {
+	a := ui.Row(c.Key(key)).Absolute().Top(0).Bottom(0).AlignItems(ui.Center).
+		IgnoreInput(true).AccessHidden(true).TextColor(c.Theme().TextMuted)
+	a.Children(func() { ui.Icon(c, icon).Size(12, 12).Shrink(0) })
+	return a
+}
+
+// revealSegment scrolls a strip sideways to show its chosen segment clear of
+// the fading edges, once for each choice and each width of the strip.
+// ScrollIntoView would also scroll the page around the strip. It reads the
+// previous frame's boxes, so it waits for a frame that drew the segment as
+// chosen (bold, so wider).
 func revealSegment(c *ui.Context, view, seg ui.Element, n int, scroll *ui.ScrollState) {
 	type shown struct {
 		n     int
@@ -207,11 +260,11 @@ func revealSegment(c *ui.Context, view, seg ui.Element, n int, scroll *ui.Scroll
 		return
 	}
 	last.drawn = true
-	if d := r.X + r.W - (v.X + v.W); d > 0 {
+	// The container keeps X within the content, where an end has no fade.
+	if d := r.X + r.W - (v.X + v.W - stripFade); d > 0 {
 		scroll.X += d
 		c.AnimationFrame()
-	}
-	if d := v.X - r.X; d > 0 {
+	} else if d := v.X + stripFade - r.X; d > 0 && scroll.X > 0 {
 		scroll.X = max(0, scroll.X-d)
 		c.AnimationFrame()
 	}

@@ -2,6 +2,7 @@ package view
 
 import (
 	"image/color"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -114,6 +115,11 @@ func TestPhoneSegmentStrip(t *testing.T) {
 			if !ok || a.Bounds.H < 34 || a.Bounds.W < full[labels[n]]-0.5 {
 				t.Errorf("%v: segment %q out of view: found %v, %+v, %v wide", look, labels[n], ok, a.Bounds, full[labels[n]])
 			}
+			// Clear of the fading edges (32 wide, inside a padding of 3 at
+			// most), but where the strip is at its end.
+			if sc.X > 0.5 && a.Bounds.X < strip.X+32 || sc.X < sc.MaxX-0.5 && a.Bounds.X+a.Bounds.W > strip.X+strip.W-32 {
+				t.Errorf("%v: segment %q under a fade: %+v in %+v, at %v of %v", look, labels[n], a.Bounds, strip, sc.X, sc.MaxX)
+			}
 		}
 		settle()
 		if strip.H == 0 || strip.H != plain.H {
@@ -137,6 +143,142 @@ func TestPhoneSegmentStrip(t *testing.T) {
 			t.Errorf("%v: tapping chose %d", look, i)
 		}
 		visible(last)
+	}
+}
+
+// TestPhoneSegmentStripFades checks that a side of a strip with more to
+// scroll to fades out under a chevron, that the others do not, and that a
+// tap on a chevron chooses the segment under it.
+func TestPhoneSegmentStripFades(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	// Dashes join into a line, so every column of a label has ink.
+	long := strings.Repeat("—", 10)
+	labels := []string{long + "一", long + "二", long + "三", long + "四"}
+	for _, look := range []mobile.Look{mobile.Cupertino, mobile.Material} {
+		for _, dark := range []bool{false, true} {
+			mobile.SetLook(look)
+			inset := float32(2) // the track's padding, and Material's border
+			if look == mobile.Material {
+				inset = 3
+			}
+			render := func(width int, i *int, sc *ui.ScrollState, labels []string) (*ui.Tester, *ui.Rect) {
+				strip := new(ui.Rect)
+				tt := ui.NewTester(func(c *ui.Context) {
+					*strip = env.SegmentStrip(c, "s", i, sc, labels...).LayoutBounds()
+				}, width, 60)
+				tt.SetDark(dark)
+				for range 5 {
+					tt.Frame()
+				}
+				return tt, strip
+			}
+			const plain = 80
+			// ink is how much the pixels differ in the columns from x to
+			// x+w of the strip's labels.
+			ink := func(tt *ui.Tester, strip *ui.Rect, x, w float32) int {
+				img := tt.Image()
+				k := float32(img.Bounds().Dx()) / (strip.X*2 + strip.W)
+				lo, hi := 1<<20, 0
+				for px := int(x * k); px < int((x+w)*k); px++ {
+					for py := int((strip.Y + 8) * k); py < int((strip.Y+strip.H-8)*k); py++ {
+						c := img.RGBAAt(px, py)
+						v := int(c.R) + int(c.G) + int(c.B)
+						lo, hi = min(lo, v), max(hi, v)
+					}
+				}
+				return hi - lo
+			}
+			// arrow is the ink just above the labels' lines in the columns
+			// where the chevron of a side would be, 4 to 8 in from the
+			// inner side of the track's border.
+			arrow := func(tt *ui.Tester, strip *ui.Rect, right bool) int {
+				img := tt.Image()
+				k := float32(img.Bounds().Dx()) / (strip.X*2 + strip.W)
+				x := strip.X + inset - 2 + 4
+				if right {
+					x = strip.X + strip.W - (inset - 2) - 8
+				}
+				mid := strip.Y + strip.H/2
+				lo, hi := 1<<20, 0
+				for px := int(x * k); px < int((x+4)*k); px++ {
+					for py := int((mid - 4) * k); py < int((mid-2)*k); py++ {
+						c := img.RGBAAt(px, py)
+						v := int(c.R) + int(c.G) + int(c.B)
+						lo, hi = min(lo, v), max(hi, v)
+					}
+				}
+				return hi - lo
+			}
+			arrows := func(tt *ui.Tester, strip *ui.Rect, at string, left, right bool) {
+				t.Helper()
+				l, r := arrow(tt, strip, false), arrow(tt, strip, true)
+				if (l >= plain) != left || (r >= plain) != right {
+					t.Errorf("%v dark %v: chevrons %s: %d left, %d right", look, dark, at, l, r)
+				}
+			}
+
+			i := 0
+			var sc ui.ScrollState
+			tt, strip := render(300, &i, &sc, labels)
+			left, right := strip.X+inset, strip.X+strip.W-inset
+			// The first segment's line starts 12 in; the second is cut off
+			// at the right.
+			if v := ink(tt, strip, left+13, 3); v < plain {
+				t.Errorf("%v dark %v: faded at the left of the start: %d", look, dark, v)
+			}
+			if in, edge := ink(tt, strip, right-30, 3), ink(tt, strip, right-1.5, 1.5); in < plain || edge > in/4 {
+				t.Errorf("%v dark %v: no fade at the right: %d inside, %d at the edge", look, dark, in, edge)
+			}
+
+			arrows(tt, strip, "at the start", false, true)
+
+			tt.ClickAt(right-4, strip.Y+strip.H/2)
+			for range 5 {
+				tt.Frame()
+			}
+			if i != 1 {
+				t.Errorf("%v dark %v: tapping the right chevron chose %d", look, dark, i)
+			}
+
+			sc.X = sc.MaxX
+			for range 3 {
+				tt.Frame()
+			}
+			if v := ink(tt, strip, right-16, 3); v < plain {
+				t.Errorf("%v dark %v: faded at the right of the end: %d", look, dark, v)
+			}
+			if in, edge := ink(tt, strip, left+28, 3), ink(tt, strip, left, 1.5); in < plain || edge > in/4 {
+				t.Errorf("%v dark %v: no fade at the left: %d inside, %d at the edge", look, dark, in, edge)
+			}
+			arrows(tt, strip, "at the end", true, false)
+			tt.ClickAt(left+4, strip.Y+strip.H/2)
+			for range 5 {
+				tt.Frame()
+			}
+			if i != 2 {
+				t.Errorf("%v dark %v: tapping the left chevron chose %d", look, dark, i)
+			}
+
+			// Just wide enough for three: the lines end 12 from the edges.
+			short := []string{long, "二", long}
+			chosen := 1
+			wide, _ := render(1000, &chosen, new(ui.ScrollState), short)
+			var w float32
+			for _, l := range short {
+				a, _ := wide.AccessByRole(ui.RoleTab, l)
+				w += a.Bounds.W
+			}
+			var fit ui.ScrollState
+			tt, strip = render(int(w+2*3+2*inset+0.999), &chosen, &fit, short)
+			left, right = strip.X+inset, strip.X+strip.W-inset
+			if fit.MaxX > 0 {
+				t.Fatalf("%v dark %v: three segments do not fit: %v", look, dark, fit.MaxX)
+			}
+			if a, b := ink(tt, strip, left+13, 3), ink(tt, strip, right-16, 3); a < plain || b < plain {
+				t.Errorf("%v dark %v: faded though all fits: %d, %d", look, dark, a, b)
+			}
+			arrows(tt, strip, "though all fits", false, false)
+		}
 	}
 }
 
