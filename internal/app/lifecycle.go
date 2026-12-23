@@ -950,6 +950,7 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 	st.TUN = set.TUN && s.state.helperOK && s.state.tunRunner
 	s.state.runningTUN = st.TUN
 	s.mu.Unlock()
+	s.endProbeRuns() // those that began since the reload: they read the old mode
 	s.em.emit(TopicStatus)
 	s.syncDNS()
 	s.afterConfigChange()

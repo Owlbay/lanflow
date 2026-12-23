@@ -733,6 +733,19 @@ func TestProbeEndsOnChange(t *testing.T) {
 			n.s.NetworkChanged()
 			n.s.runPendingRecheck()
 		}, false},
+		{"close all connections", func(t *testing.T, n *netHarness) {
+			n.ctrl.hook(func(f *fakeCtrl) {
+				f.closeAllFn = func() error {
+					if n.s.Probe().Run.Running {
+						t.Error("the run's requests are cut while it is live: they count as failures")
+					}
+					return nil
+				}
+			})
+			if err := n.s.CloseAllConnections(); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
 		{"wake", func(t *testing.T, n *netHarness) { n.s.Resumed(); n.s.runPendingRecheck() }, false},
 		{"our DNS", func(t *testing.T, n *netHarness) {
 			if err := n.s.d.dns.Set(nil, []string{"223.5.5.5"}); err != nil {
@@ -831,6 +844,55 @@ func TestProbeEndsWhenModeSwitched(t *testing.T) {
 			}
 			if p.Run.Running != c.live {
 				t.Fatalf("live = %v, want %v: %+v", p.Run.Running, c.live, p)
+			}
+		})
+	}
+}
+
+// The same for a run that starts after the reload, before Status has the new
+// mode, and for one that starts while the user closes all connections.
+func TestProbeEndsWhenBegunMeanwhile(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		do   func(h *harness, begin func() error) error
+		live bool
+	}{
+		{"reload", func(h *harness, begin func() error) error {
+			h.s.opMu.Lock()
+			defer h.s.opMu.Unlock()
+			p, err := h.s.prepare(composeArgs{})
+			if err != nil {
+				return err
+			}
+			return h.s.reloadPreparedChecked(p, func(context.Context, bool) error { return begin() })
+		}, false},
+		{"close all", func(h *harness, begin func() error) error {
+			h.ctrl.hook(func(f *fakeCtrl) { f.closeAllFn = begin })
+			return h.s.CloseAllConnections()
+		}, false},
+		{"close all failed", func(h *harness, begin func() error) error {
+			h.ctrl.hook(func(f *fakeCtrl) {
+				f.closeAllFn = func() error { return errors.Join(begin(), errors.New("no answer")) }
+			})
+			_ = h.s.CloseAllConnections()
+			return nil
+		}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st := newSites()
+			h := probeHarness(t, st)
+			startCore(t, h)
+			_, release := holdSites(st, false)
+			defer release()
+			if err := c.do(h, func() error { return h.s.ProbeAll(node, "") }); err != nil {
+				t.Fatal(err)
+			}
+			p := h.s.Probe()
+			if _, ok := p.IP[node]; !ok {
+				t.Fatal("no run began")
+			}
+			if p.Run.Running != c.live {
+				t.Errorf("live = %v, want %v", p.Run.Running, c.live)
 			}
 		})
 	}

@@ -879,12 +879,19 @@ func (s *Service) CloseConnection(id string) error {
 	return nil
 }
 
-// CloseAllConnections closes every connection in the core.
+// CloseAllConnections closes every connection in the core. Those of a 检测
+// run are among them, so it ends the runs: before, or the cut requests would
+// count as failures of the sources, and again those that began meanwhile.
 func (s *Service) CloseAllConnections() error {
 	if !s.running() {
 		return errCoreNotRunning
 	}
 	ctx, cancel := s.svcCtx(ctrlTimeout)
 	defer cancel()
-	return s.d.ctrl.CloseAllConnections(ctx)
+	s.endProbeRuns()
+	err := s.d.ctrl.CloseAllConnections(ctx)
+	if err == nil {
+		s.endProbeRuns()
+	}
+	return err
 }
