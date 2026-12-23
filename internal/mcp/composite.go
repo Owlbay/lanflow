@@ -11,6 +11,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/app/remote"
 	"lanflow/internal/ctl"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
 
@@ -34,7 +35,7 @@ func boolean(desc string) map[string]any {
 func compositeTools() []tool {
 	return []tool{
 		{Tool: Tool{Name: "route_domain", Title: "Route a domain through a node or group",
-			Description: "Make a domain go through a proxy node, a proxy group, DIRECT or REJECT: tests which rule it hits now, adds (or updates) a custom rule placed first, previews the rule list diff, applies it unless dry_run, then verifies with a rule test and a delay test of the exit node. [write: the first write asks the user in Lanflow; revert with undo]",
+			Description: "Make a domain go through a proxy node, a proxy group, DIRECT or REJECT: tests which rule it hits now, adds a custom rule placed first (or updates, in its place, the one in effect for the same domain), previews the rule list diff, applies it unless dry_run, then verifies with a rule test and a delay test of the exit node. [write: the first write asks the user in Lanflow; revert with undo]",
 			InputSchema: obj(map[string]any{
 				"domain":    str("Domain (or URL) to route, e.g. openai.com"),
 				"target":    str("Name of a proxy node or proxy group (see proxies), or DIRECT / REJECT"),
@@ -113,6 +114,7 @@ func routeDomain(ctx context.Context, c *remote.Client, a map[string]json.RawMes
 	if typ != "DOMAIN-SUFFIX" && typ != "DOMAIN" && typ != "DOMAIN-KEYWORD" {
 		return nil, fmt.Errorf("rule_type must be DOMAIN-SUFFIX, DOMAIN or DOMAIN-KEYWORD")
 	}
+	useServiceLanguage(ctx, c)
 	// The rule as saving it stores it; the domain is tested in that form too
 	// (*.example.com is no host).
 	rule, err := app.NormalizeCustomRule(model.CustomRule{Type: typ, Payload: domain, Target: target})
@@ -140,32 +142,35 @@ func routeDomain(ctx context.Context, c *remote.Client, a map[string]json.RawMes
 		return nil, err
 	}
 	res := RouteResult{Before: before}
-	// 3. The rule: update an existing custom rule for the same domain
-	// rather than stacking a second one.
+	// 3. The rule: update the custom rule in effect for the same domain where
+	// it is rather than stacking a second one. One that never matched stays as
+	// it is and the new rule goes first: in the old one's place an earlier rule
+	// could take the domain, and adding is one write, undone at once.
 	var cur []model.CustomRule
 	if err := ctl.ReadContext(ctx, c, "CustomRules", &cur); err != nil {
 		return nil, err
 	}
-	rest := cur
-	if i, live := findDomainRule(cur, rule); i >= 0 {
+	i, live := findDomainRule(cur, rule)
+	switch {
+	case i >= 0 && live:
 		r := cur[i]
-		if live && r.Target == target {
+		if r.Target == target {
 			res.Notes = append(res.Notes, "an identical custom rule already exists; nothing to change")
 			res.Rule, res.Verified = r, before.CustomID == r.ID && before.Policy == target
 			res.After = &before
 			return res, nil
 		}
 		rule.ID = r.ID
-		if live {
-			res.Notes = append(res.Notes, fmt.Sprintf("updating the existing custom rule (was → %s)", r.Target))
-		} else {
-			res.Notes = append(res.Notes, fmt.Sprintf("updating the existing custom rule %s,%s (was → %s), which never matched as written", r.Type, r.Payload, r.Target))
+		res.Notes = append(res.Notes, fmt.Sprintf("updating the existing custom rule (was → %s)", r.Target))
+		res.Diff = updateDiff(cur, i, rule)
+	default:
+		if i >= 0 {
+			r := cur[i]
+			res.Notes = append(res.Notes, fmt.Sprintf("the existing custom rule %s,%s → %s (id %s) never matches as written; it is left as it is and can be deleted", r.Type, r.Payload, r.Target, r.ID))
 		}
-		rest = append(append([]model.CustomRule(nil), cur[:i]...), cur[i+1:]...)
-		res.Diff = []string{"- " + r.Type + "," + r.Payload + "," + r.Target}
+		res.Diff = ctl.DiffText(ctl.RulesDiff(cur, rule))
 	}
 	res.Rule = rule
-	res.Diff = append(res.Diff, ctl.DiffText(ctl.RulesDiff(rest, rule))...)
 	if argBool(a, "dry_run") {
 		return res, nil
 	}
@@ -212,6 +217,32 @@ func routeDomain(ctx context.Context, c *remote.Client, a map[string]json.RawMes
 	}
 	res.Notes = append(res.Notes, "call undo to revert this rule")
 	return res, nil
+}
+
+// useServiceLanguage makes this process say what it checks itself
+// (app.NormalizeCustomRule) in the language set in Lanflow, as the service
+// does. It is read for each call: the user may change it during a session.
+// When it cannot be read the language stays as it is.
+func useServiceLanguage(ctx context.Context, c *remote.Client) {
+	var set struct{ Language string }
+	if err := ctl.ReadContext(ctx, c, "Settings", &set); err == nil {
+		i18n.SetLang(set.Language)
+	}
+}
+
+// updateDiff is the custom rule list with the rule at i replaced by r in its
+// place, as ctl.DiffText renders it.
+func updateDiff(cur []model.CustomRule, i int, r model.CustomRule) []string {
+	text := func(r model.CustomRule) string { return r.Type + "," + r.Payload + "," + r.Target }
+	out := make([]string, 0, len(cur)+1)
+	for j, c := range cur {
+		if j == i {
+			out = append(out, "- "+text(c), "+ "+text(r))
+		} else {
+			out = append(out, "  "+text(c))
+		}
+	}
+	return out
 }
 
 // findDomainRule finds the custom rule for the same domain as rule (as
