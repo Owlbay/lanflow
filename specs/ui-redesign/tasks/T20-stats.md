@@ -7,6 +7,7 @@
 
 要做到：
 - 给 `env.NewRoutePalette` 传 `API.ExitRoutes()`，让同一出口在各页颜色相同；图例里「下载 / 上传」不能再用灰色深浅表示，会和「其他节点」混淆。
+- 手机上时间范围的英文要短，2 倍文字时不能在词中间断行。
 
 范围：
 - 改：`internal/view/stats/*.go`；新建 `internal/view/stats/design_test.go`；`internal/view/snapshot_stats_test.go`、`internal/view/phone_stats_test.go`；`internal/i18n/en_view_stats.go`

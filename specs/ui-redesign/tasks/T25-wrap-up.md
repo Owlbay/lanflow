@@ -5,6 +5,7 @@
 
 要做到：
 - `docs/design.md` §1 的「不做品牌化视觉」与新规范矛盾，改掉。
+- 删掉 `env.SearchFit`；`env/env.go` 里 `Kit` 接口的注释还是旧字号，改掉。
 
 范围：
 - 改：`internal/view/design_test.go`（删旧检查）、`internal/view/env/phone.go`（删没人用的 Material 部件）、各处不再使用的旧控件；新建 `internal/view/a11y_test.go`；`docs/design.md` §4–§11（§10 界面用语写入 spec §7.1 的原则和表）、`docs/phone-ui.md`、`docs/features.md`、`docs/limitations.md`、`README.md` 里的界面说明；`docs/prototype/`（标注已过时）

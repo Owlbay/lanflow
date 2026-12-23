@@ -10,6 +10,8 @@
 - 同一个 `Key` 重复删除只算一次。
 - `DialogArea`、`DialogFields`、`DialogError`、`DialogButton`、`DialogWidth`、`DialogMaxHeight` 的签名和行为保留（PR #158）：弹层避开键盘、按钮常在、新错误滚到可见处，弹层里的按钮、标题栏按钮和复选框不抢输入框焦点（`KeepFocus`）。
 - `env/dialog.go` 注释示例里的 `e.Phone` 改为 `e.Touch`；平板提示条现在暂用桌面位置，改到底部居中（spec §7）。
+- T02 留下的两处小修，允许改对应的文件：`env/controls_header.go` 的页头只在桌面可以拖动窗口（`DragWindow`）；`kit.go` 里 `Banner` 的 actions 容器和 `Row` 的 control 容器放两个按钮时，手机上第二个会伸出卡片，改成放不下就换行，并补测试。
+- `Btn.Chevron` 只画箭头，菜单现在由调用方用 `el.Menu(…)` 挂上，换成自绘菜单。
 
 范围：
 - 改：`internal/view/env/dialog.go`、`internal/view/env/notify.go`；新建 `internal/view/env/menu.go`、`internal/view/env/sheet.go`、`internal/view/env/undo.go`；`internal/view/env/env.go` 里撤销需要的字段；`internal/view/shell_toast.go`、`internal/view/shell_dialogs.go`；`internal/view/notify_test.go`、`internal/view/shell_dialogs_test.go`、`internal/view/polish_test.go`；`docs/notifications.md`；`internal/i18n/en_view_env.go`
