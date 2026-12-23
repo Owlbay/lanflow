@@ -101,7 +101,7 @@ func refused(format string, args ...any) error {
 var highImpact = map[string]bool{
 	"ImportSubscriptionURL": true, "ImportSubscriptionFile": true, "UseSubscription": true,
 	"SaveOverride": true, "SaveOverrideEntry": true, "DeleteOverrideEntry": true,
-	"StartCore": true, "StopCore": true, "RestartCore": true,
+	"StartCore": true, "StopCore": true, "RestartCore": true, "CancelStart": true,
 	"SetSystemProxy": true, "SetTUN": true,
 	"ApplyConfigFile": true,
 }
