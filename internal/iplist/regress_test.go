@@ -47,7 +47,7 @@ func (c *waitCtx) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
-// Clear ends the whole Update call, not only the list being downloaded,
+// Remove ends the whole Update call, not only the list being downloaded,
 // and also the calls waiting for that list.
 func TestListUpdateClearedRest(t *testing.T) {
 	p := newPublisher(t)
@@ -65,7 +65,7 @@ func TestListUpdateClearedRest(t *testing.T) {
 	second := &waitCtx{Context: t.Context(), waiting: make(chan struct{})}
 	go func() { results <- p.s.Update(second, p.clients(), []string{Tor, Google}) }()
 	<-second.waiting
-	if err := p.s.Clear(); err != nil {
+	if err := p.clear(); err != nil {
 		t.Fatal(err)
 	}
 	close(gate)
@@ -88,14 +88,14 @@ func TestListUpdateClearedRest(t *testing.T) {
 	p.update(model.SourceOK, ids...)
 }
 
-// An update begun while Clear is at work must not lose its temp file to it
+// An update begun while Remove is at work must not lose its temp file to it
 // and fail: it is either canceled or writes after the clear.
 func TestListUpdateDuringClear(t *testing.T) {
 	p := newPublisher(t)
 	first, google := p.s.lists[0].parts[0], p.s.lists[2]
-	first.mu.Lock() // stops Clear before the first file
+	first.mu.Lock() // stops Remove before the first file
 	cleared := make(chan error, 1)
-	go func() { cleared <- p.s.Clear() }()
+	go func() { cleared <- p.clear() }()
 	time.Sleep(20 * time.Millisecond)
 	p.s.mu.Lock()
 	gen := google.gen

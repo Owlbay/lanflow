@@ -292,15 +292,6 @@ func (s *Store) Covering(addr netip.Addr, ids []string) []string {
 	return out
 }
 
-// Clear is Remove for every list.
-func (s *Store) Clear() error {
-	var ids []string
-	for _, l := range s.lists {
-		ids = append(ids, l.id)
-	}
-	return s.Remove(ids)
-}
-
 // Remove stops the updates of the lists named in ids, those still to come
 // in an Update call among them, and removes everything stored of them. The
 // other lists are not affected.

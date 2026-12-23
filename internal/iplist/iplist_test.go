@@ -148,6 +148,11 @@ type publisher struct {
 	asked map[string][]http.Header // by file
 }
 
+// clear removes every list, as 清理缓存 does.
+func (p *publisher) clear() error {
+	return p.s.Remove(IDs(GroupNetwork, GroupRelay, GroupDROP))
+}
+
 func tag(etag string) http.Header { return http.Header{"Etag": {etag}} }
 
 func newPublisher(t *testing.T) *publisher {
@@ -641,7 +646,7 @@ func TestListUpdateCleared(t *testing.T) {
 	for len(p.requests("google")) < 2 {
 		time.Sleep(time.Millisecond)
 	}
-	if err := p.s.Clear(); err != nil {
+	if err := p.clear(); err != nil {
 		t.Fatal(err)
 	}
 	close(gate)
@@ -693,7 +698,7 @@ func TestListUpdateConcurrent(t *testing.T) {
 					p.s.Due(ids)
 				case 5:
 					if j%7 == 6 {
-						if err := p.s.Clear(); err != nil {
+						if err := p.clear(); err != nil {
 							t.Error(err)
 						}
 					}
