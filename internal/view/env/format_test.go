@@ -143,6 +143,7 @@ func TestRuleTypeLabel(t *testing.T) {
 		"GeoSite": "GEOSITE", "GeoIP": "GEOIP", "DomainSuffix": "DOMAIN-SUFFIX",
 		"IPCIDR": "IP-CIDR", "IPCIDR6": "IP-CIDR6", "Match": "MATCH", "RuleSet": "RULE-SET",
 		"RULE-SET": "RULE-SET", "GEOSITE": "GEOSITE", "IP-CIDR": "IP-CIDR",
+		"RematchName":  "REMATCH-NAME",
 		"SomethingNew": "SomethingNew", "": "",
 	} {
 		if got := RuleTypeLabel(in); got != want {

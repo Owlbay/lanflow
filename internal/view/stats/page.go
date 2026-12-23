@@ -106,7 +106,7 @@ var columns = []ui.TableColumn{
 	{Title: "上传", ID: "up", Width: 86, Align: ui.End, Sortable: true},
 	{Title: "下载", ID: "down", Width: 86, Align: ui.End, Sortable: true},
 	{Title: "总计", ID: "total", Width: 86, Align: ui.End, Sortable: true},
-	{Title: "占比", ID: "share", Width: 140, Sortable: true},
+	{Title: "占比", ID: "share", Width: 120, Sortable: true},
 	{Title: "最近活动", ID: "last", Width: 100, Align: ui.End, Sortable: true, Fixed: true},
 }
 
@@ -446,6 +446,9 @@ func (p *Page) chart(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 			})
 		}
 		box := ui.Box(c.Key("plot")).Grow(1).MinHeight(40).FillWidth().Label(title).Cursor(ui.CursorPointer)
+		if env.PhoneUI && p.e.Phone {
+			box.MinHeight(phonePlotH).Shrink(0)
+		}
 		px, _, hovering := box.PointerPosition()
 		if box.Clicked() && len(series) > 0 {
 			if idx := barIndexAt(px, box.Bounds().W, len(series)); idx >= 0 {

@@ -190,8 +190,12 @@ func SegmentStrip(c *ui.Context, key string, i *int, scroll *ui.ScrollState, lab
 	return box
 }
 
-// stripFade is how wide a strip's fading edge is.
-const stripFade = 32
+// stripFade is how wide a strip's fading edge is, the chevron's room
+// included; stripArrowSize is the chevron's, which no label shows through.
+const (
+	stripFade      = 32
+	stripArrowSize = 12
+)
 
 var (
 	chevronLeft  = dialogSVG(`<path d="M10 3.5L5.5 8 10 12.5"/>`)
@@ -201,7 +205,7 @@ var (
 // fadeStrip fades a side of a strip that has more to scroll to, and reports
 // which sides do. A mask on the content, inside the track's border and
 // corners, shows the track's own color through, translucent on iOS, and
-// leaves the taps alone.
+// leaves the taps alone. It hides the chevron's room and fades in from there.
 func fadeStrip(view ui.Element, scroll *ui.ScrollState) (left, right bool) {
 	w := view.LayoutBounds().W
 	left, right = scroll.X > 0.5, scroll.X < scroll.MaxX-0.5
@@ -217,8 +221,10 @@ func fadeStrip(view ui.Element, scroll *ui.ScrollState) (left, right bool) {
 		to = ui.Transparent
 	}
 	f := min(stripFade/w, 0.5)
+	a := min(stripArrowSize/w, f)
 	view.MaskLinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
-		{Color: from, At: 0}, {Color: full, At: f}, {Color: full, At: 1 - f}, {Color: to, At: 1},
+		{Color: from, At: 0}, {Color: from, At: a}, {Color: full, At: f},
+		{Color: full, At: 1 - f}, {Color: to, At: 1 - a}, {Color: to, At: 1},
 	}})
 	return left, right
 }
@@ -230,7 +236,7 @@ func fadeStrip(view ui.Element, scroll *ui.ScrollState) (left, right bool) {
 func stripArrow(c *ui.Context, key string, icon *ui.SVG) ui.Element {
 	a := ui.Row(c.Key(key)).Absolute().Top(0).Bottom(0).AlignItems(ui.Center).
 		IgnoreInput(true).AccessHidden(true).TextColor(c.Theme().TextMuted)
-	a.Children(func() { ui.Icon(c, icon).Size(12, 12).Shrink(0) })
+	a.Children(func() { ui.Icon(c, icon).Size(stripArrowSize, stripArrowSize).Shrink(0) })
 	return a
 }
 

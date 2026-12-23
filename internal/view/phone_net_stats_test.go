@@ -1,6 +1,7 @@
 package view
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -183,4 +184,152 @@ func TestLocalNetworkOnePairALine(t *testing.T) {
 		t.Fatalf("IPv6 %+v (%v): %q", info.Bounds, ok, tt.Texts())
 	}
 	t.Logf("IPv6 %+v", info.Bounds)
+}
+
+// TestPhoneDNSWithKeyboard: with the keyboard up, the name, the record
+// type and 查询 keep their height, and return shows the result above the
+// keyboard.
+func TestPhoneDNSWithKeyboard(t *testing.T) {
+	t.Cleanup(func() {
+		mobile.SetLook(mobile.Automatic)
+		i18n.SetLang(i18n.ZH)
+	})
+	for _, sc := range []struct {
+		look      mobile.Look
+		w, h      int
+		top, keys float32
+	}{
+		{mobile.Cupertino, 390, 844, 47, 336},
+		{mobile.Material, 360, 780, 24, 300},
+		{mobile.Material, 360, 780, 24, 330},
+	} {
+		for _, lang := range []string{i18n.ZH, i18n.EN} {
+			t.Run(fmt.Sprintf("%d-%v-%s", sc.w, sc.keys, lang), func(t *testing.T) {
+				mobile.SetLook(sc.look)
+				i18n.SetLang(lang)
+				_, s, tt := newPhoneTest(t)
+				tt.SetSize(sc.w, sc.h)
+				tt.SetInsets(sc.top, 0, 0, 0)
+				s.navigate(env.Net, "")
+				tt.Frame()
+				click(t, tt, "DNS")
+				tt.Frame()
+				in, ok := tt.AccessByRole(ui.RoleTextField, i18n.T("域名或 Fake-IP"))
+				if !ok {
+					t.Fatalf("no input: %q", tt.Texts())
+				}
+				tapAt(tt, in.Bounds)
+				tt.SetInsets(sc.top, 0, sc.keys, 0)
+				settleFrames(tt)
+				tt.Key(0, ui.KeyEnter)
+				settleFrames(tt)
+				shown := float32(sc.h) - sc.keys
+				inside := func(what string, b ui.Rect, high float32) {
+					t.Helper()
+					if b.H < high-0.5 || b.Y+b.H > shown+0.5 {
+						t.Errorf("%s: %+v, the keyboard starts at %v", what, b, shown)
+					}
+				}
+				for _, e := range []struct {
+					role ui.Role
+					name string
+				}{{ui.RoleTextField, "域名或 Fake-IP"}, {ui.RolePopUpButton, "记录类型"}, {ui.RoleButton, "查询"}} {
+					a, ok := tt.AccessByRole(e.role, i18n.T(e.name))
+					if !ok {
+						a, ok = tt.Access(i18n.T(e.name))
+					}
+					if !ok {
+						t.Fatalf("no %s", e.name)
+					}
+					inside(e.name, a.Bounds, env.TouchSize)
+				}
+				head := ""
+				for _, txt := range tt.Texts() {
+					if strings.Contains(txt, "NOERROR") {
+						head = txt
+					}
+				}
+				if head == "" {
+					t.Fatalf("no result: %q", tt.Texts())
+				}
+				a, _ := tt.Access(head)
+				inside("result head", a.Bounds, 12)
+				a, ok = tt.Access("142.250.196.68")
+				if !ok {
+					t.Fatalf("no answer: %q", tt.Texts())
+				}
+				inside("answer", a.Bounds, 12)
+			})
+		}
+	}
+}
+
+// manyRoutesAPI is the fake whose traffic went through long-named nodes,
+// DIRECT and REJECT.
+type manyRoutesAPI struct{ *fake.Fake }
+
+func (a manyRoutesAPI) TrafficStats(rangeKey string) model.TrafficStats {
+	st := a.Fake.TrafficStats(rangeKey)
+	var routes []model.StatsRouteTraffic
+	for i, n := range []string{
+		"🇭🇰 香港 IEPL 专线 01 · 流媒体解锁 x2.0", "🇯🇵 Japan Tokyo Premium BGP 03",
+		"🇸🇬 新加坡 原生住宅 IP 02（高速）", "🇺🇸 United States Los Angeles GIA 05",
+		"🇹🇼 台湾 家宽 动态 04", "DIRECT", "REJECT",
+	} {
+		v := int64(10-i) << 24
+		routes = append(routes, model.StatsRouteTraffic{Route: n, Upload: v / 8, Download: v, Requests: int64(1000 - i)})
+	}
+	for i := range st.Series {
+		st.Series[i].Routes = routes
+	}
+	return st
+}
+
+// TestPhoneStatsChosenBarFits: the chart's card grows with the legend and
+// the chosen bar's summary, and the bars stay inside it, above the
+// dimensions.
+func TestPhoneStatsChosenBarFits(t *testing.T) {
+	t.Cleanup(func() {
+		mobile.SetLook(mobile.Automatic)
+		i18n.SetLang(i18n.ZH)
+	})
+	for _, look := range []mobile.Look{mobile.Cupertino, mobile.Material} {
+		for _, lang := range []string{i18n.ZH, i18n.EN} {
+			for _, w := range []int{360, 390} {
+				t.Run(fmt.Sprintf("%v-%s-%d", look, lang, w), func(t *testing.T) {
+					mobile.SetLook(look)
+					i18n.SetLang(lang)
+					s := New(manyRoutesAPI{fake.NewInstant()}, Options{Phone: true, Sync: true})
+					t.Cleanup(s.Close)
+					tt := ui.NewTester(s.View, w, 2400)
+					s.navigate(env.Stats, "")
+					settleFrames(tt)
+					click(t, tt, i18n.T("本月"))
+					settleFrames(tt)
+					chart := func() ui.Rect {
+						a, ok := tt.AccessByRole(ui.RoleGroup, i18n.T("最近 30 天"))
+						if !ok {
+							t.Fatalf("no chart: %q", tt.Texts())
+						}
+						return a.Bounds
+					}
+					p := chart()
+					tapAt(tt, ui.Rect{X: p.X + p.W - 4, Y: p.Y, W: 2, H: p.H})
+					settleFrames(tt)
+					if _, ok := tt.Access(i18n.T("按小时查看今天")); !ok {
+						t.Fatalf("today not chosen: %q", tt.Texts())
+					}
+					p = chart()
+					dim, ok := tt.AccessByRole(ui.RoleTabList, i18n.T("统计维度"))
+					if !ok {
+						t.Fatal("no dimensions")
+					}
+					// The card's padding and the gap to the dimensions.
+					if p.H < 96-0.5 || p.Y+p.H > dim.Bounds.Y-env.PhoneGap/2 {
+						t.Errorf("plot %+v, dimensions %+v", p, dim.Bounds)
+					}
+				})
+			}
+		}
+	}
 }

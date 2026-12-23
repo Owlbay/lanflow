@@ -53,12 +53,14 @@ func (p *Page) dnsSection(c *ui.Context, t *ui.Theme, running bool) {
 
 // phoneDNSSection is DNS 查询 on a phone: the name on its own line, the
 // record type and 查询 sharing the next one, and the two cache flushes as
-// rows under the result.
+// rows under the result. The whole of it scrolls: with the keyboard up,
+// the query and its result keep their height and the flush rows leave the
+// screen.
 func (p *Page) phoneDNSSection(c *ui.Context, t *ui.Theme, running bool, res *model.DNSResult, errText string) {
 	e := p.e
-	ui.Column(c).Gap(6).Shrink(1).MinHeight(0).Children(func() {
+	ui.Scroll(c.Key("dnsphone")).Grow(1).Basis(0).MinHeight(0).Gap(6).Children(func() {
 		sectionTitle(c, t, i18n.T("DNS 查询"), i18n.T("经内核的解析器"), nil)
-		p.dnsGroup(c, t).Children(func() {
+		p.dnsGroup(c, t).Shrink(0).Children(func() {
 			ui.Column(c).Gap(8).Padding(8, 12).Shrink(0).Children(func() {
 				p.dnsNameInput(c).Grow(0).MinHeight(env.TouchSize)
 				ui.Row(c).Gap(8).Children(func() {
@@ -66,7 +68,13 @@ func (p *Page) phoneDNSSection(c *ui.Context, t *ui.Theme, running bool, res *mo
 					p.dnsButton(c, running).Grow(1).Basis(0).MinWidth(0).MinHeight(env.TouchSize)
 				})
 			})
-			p.dnsOutcome(c, t, res, errText)
+			// No scroll of its own: the section's scrolls.
+			switch {
+			case errText != "":
+				p.dnsError(c, t, errText)
+			case res != nil:
+				p.dnsResult(c, t, *res)
+			}
 		})
 		p.dnsGroup(c, t).Shrink(0).MarginTop(6).Children(func() {
 			flush := func(label string, job func() error, ok string) {
@@ -111,10 +119,14 @@ func (p *Page) dnsButton(c *ui.Context, running bool) ui.Element {
 func (p *Page) dnsOutcome(c *ui.Context, t *ui.Theme, res *model.DNSResult, errText string) {
 	switch {
 	case errText != "":
-		ui.Text(c, errText).FontSize(12).TextColor(t.Danger).Padding(6, 12)
+		p.dnsError(c, t, errText)
 	case res != nil:
 		ui.Scroll(c.Key("dnsres")).Shrink(1).Children(func() { p.dnsResult(c, t, *res) })
 	}
+}
+
+func (p *Page) dnsError(c *ui.Context, t *ui.Theme, errText string) {
+	ui.Text(c, errText).FontSize(12).TextColor(t.Danger).Padding(6, 12)
 }
 
 func (p *Page) dnsResult(c *ui.Context, t *ui.Theme, r model.DNSResult) {
