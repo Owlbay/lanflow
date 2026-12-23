@@ -25,6 +25,7 @@
 - 安卓平板的「分应用代理」对话框不在 `sectionDialogs` 里：在 `settings/page.go` 的 `tabProxy` 分支调用 `p.appProxyDialog(c)`，从 `phone_android_ui.go` 的 `phoneAndroidAppProxy` 去掉。
 - 内核镜像测速失败的原因最宽 120，平板没有悬停，看不到全文：移动端把原因放到镜像名下面单独一行（`settings/mirror.go`）。
 - 当前出口不在统计数据里时，两个节点可能同色：`env/routecolor.go` 的颜色用完一轮再从头取时，先取图里没出现过的（补测试）。
+- 可横滑的分段条 `env.SegmentStrip`（手机统计页的「设备 / 域名 / …」等）还是旧样式，深色下选中项比底色更深，和 `env.Segment` 相反：底色、选中滑块、圆角、高度和字号都改成和 `env.Segment` 一致，所有用到它的页一起核对截图。`env.Segmented` 同样处理，没人用就删。
 - 360 宽手机、统计页选「按上传排序」或「按最近活动排序」时，「进程」每行的数字掉到第三行靠左：换行时靠右，或放进路径那一行（`stats/list.go`）。
 
 范围：
