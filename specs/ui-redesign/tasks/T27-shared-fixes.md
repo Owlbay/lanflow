@@ -1,5 +1,5 @@
 # T27 公共层补漏
-指派：opus　　依赖：T11、T13、T14、T22
+指派：opus　　依赖：T09、T11、T13、T14、T15、T22、T23
 
 背景：前面各卡发现、但不在它们范围里的公共层小问题，集中在这里改。
 
@@ -13,14 +13,17 @@
 - 代理页两处小问题：
   - `group.go` 的 `tallyOf` 在撤销等待期间仍把被删的节点算进「N 个可用」，要跳过 `p.gone` 里的节点，缓存随之失效。
   - 没选过组的用户点一次「定位当前节点」再改排序，页面就固定在当时的主代理组：`locate.go` 的 `locateNow` 在组名和当前显示的组相同时不写 `p.sel`。
+- TUN 的「正在开启…」现在由设置页和概览页各记各的：在一页点了马上切到另一页，那边不显示进行中，还能再点一次；托盘和快捷键同样。把进行中的状态放到一处共用。
+- 连接页平板横屏 1180 宽时仍显示「规则」列，把主机和进程挤到只剩几个字。主机列放不到 `hostWidth` 时先隐藏规则（`conns/page.go` 的 `visibleColumns`，条件加上 `spare >= hostWidth-130`），`TestColumnsFitNarrowPage` 加这个宽度。
 
 范围：
-- 改：`internal/view/env/controls*.go`、`dialog.go`、`sheet.go`、`menu.go`、`phone.go`；`internal/view/subs/page.go`、`phone.go`；`internal/view/proxies/page.go`、`phone.go`、`group.go`、`locate.go`；`internal/view/palette.go`、`shell_sidebar.go`、`shell_phone.go`；`internal/view/logs/clear.go`；以上对应的测试，以及为缩短 `-race` 时间要动的 `internal/view/*_test.go`
+- 改：`internal/view/env/tun.go`、`internal/view/host.go`、`internal/view/settings/proxy_tun.go`、`internal/view/settings/page.go`、`internal/view/overview/tiles.go`、`internal/view/overview/page.go`（只改 TUN 进行中状态）；`internal/view/conns/page.go`；`internal/view/env/controls*.go`、`dialog.go`、`sheet.go`、`menu.go`、`phone.go`；`internal/view/subs/page.go`、`phone.go`；`internal/view/proxies/page.go`、`phone.go`、`group.go`、`locate.go`；`internal/view/palette.go`、`shell_sidebar.go`、`shell_phone.go`；`internal/view/logs/clear.go`；以上对应的测试，以及为缩短 `-race` 时间要动的 `internal/view/*_test.go`
 - 不许碰：`internal/app`；其余页面
 
 完成标准（另见 [spec.md](../spec.md) §12）：
 - [ ] 新测试 `TestButtonMenu`：点开、再点关、Esc 关后立刻回车能再打开；读屏角色和提示正确
 - [ ] 新测试：滚动区里贴右边的开关，焦点环完整
 - [ ] 新测试：从 ⌘K 清空日志后可以撤销
+- [ ] 新测试：TUN 切换没结束时，设置页和概览页都显示进行中，再点、用快捷键都不会启动第二次
 - [ ] `grep -rnE 'importAnchor|addMenuAnchor' internal/view` 没有结果
 - [ ] `go test -race ./internal/view -count=1` 的用时写进报告，不超过 12 分钟；减少的组合逐条列出，说明为什么没有少查内容

@@ -13,6 +13,8 @@
 - 文档按 T06 更新：侧栏 212、平板 214、图标栏 88，无分隔线和毛玻璃，底部只有连接状态和模式；侧栏方向键只移动焦点，回车才打开；⌘K 的变化；放大文字时的导航字号和「99+」。涉及 `docs/design.md` §4、§9、§11，`docs/features.md`、`docs/phone-ui.md`、`docs/capture.md` §7.2。
 - `docs/design.md` §5.5、`docs/phone-ui.md` 日志页按 T17 更新：级别分段与「显示调试日志」、清空可撤销并移入 ⋯、警告和错误只用标签、类型列、手机搜索按钮。
 - 文档按 T13 更新：`docs/design.md` 写删除订阅可撤销、可删当前订阅（先切换，失败则不删）、唯一的不能删，取消首次启动后不再自动启动，订阅表没有来源列，哪些成功不再提示，导入弹层的步骤和报错位置；`docs/phone-ui.md` 写右上角 ⟳ 和 ＋、卡片带 ⋯、左滑删除可撤销。
+- 文档按 T22 更新：`docs/design.md` 写设置页的左侧分栏、单列卡片和页内搜索，应用栏文字，移动端「触感反馈」，TUN 切换时的「正在开启…」；`docs/phone-ui.md` 写标题下的横滑分栏（没有设置列表了）、返回直接到「更多」并清空搜索、安卓的开关行不再整行可点。
+- `internal/i18n/i18n.go`、`internal/view/env/controls_snapshot_test.go` 里还用已删的「%d 个活动连接」当样例，换掉。
 
 范围：
 - 改：`internal/view/design_test.go`（删旧检查）、`internal/view/env/phone.go`（删没人用的 Material 部件）、各处不再使用的旧控件；新建 `internal/view/a11y_test.go`；`docs/design.md` §4–§11（§10 界面用语写入 spec §7.1 的原则和表）、`docs/phone-ui.md`、`docs/features.md`、`docs/limitations.md`、`README.md` 里的界面说明；`docs/prototype/`（标注已过时）
