@@ -15,8 +15,11 @@ import (
 // and the search finds the rest.
 const phoneRows = 200
 
-// phoneChartH is the chart's height on a phone.
+// phoneChartH is the least height of the chart's card on a phone.
 const phoneChartH = 220
+
+// phonePlotH is the least height of the bars in it.
+const phonePlotH = 96
 
 // phoneView is the page on a phone (env.Env.Phone): one column that
 // scrolls, the totals three a line, the chart, the dimensions in a strip
@@ -41,7 +44,9 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, st model.TrafficStats, subt
 			if p.selectedBar >= 0 {
 				ch += 52
 			}
-			ui.Column(c).Height(ch).Shrink(0).Children(func() { p.chart(c, t, st) })
+			// At least this high: a long legend or a chosen bar's summary,
+			// wrapped, grow the card rather than spill out of it.
+			ui.Column(c).MinHeight(ch).Shrink(0).Children(func() { p.chart(c, t, st) })
 			p.phoneList(c, t, st)
 		})
 	})
