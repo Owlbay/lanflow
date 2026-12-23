@@ -20,7 +20,7 @@ func (f *Fake) Probe() model.ProbeState {
 	out := model.ProbeState{IP: map[string]model.IPReport{}, Unlock: map[string]model.UnlockReport{}}
 	for k, v := range f.probe.IP {
 		v.Risk = append([]model.RiskInfo(nil), v.Risk...)
-		v.Sources = append([]string(nil), v.Sources...)
+		v.SourceNames = append([]string(nil), v.SourceNames...)
 		out.IP[k] = v
 	}
 	for k, v := range f.probe.Unlock {
@@ -57,7 +57,7 @@ func (f *Fake) ProbeIP(target string, online bool) error {
 	f.mu.Unlock()
 	f.emit(app.TopicProbe)
 	f.wait()
-	rep := model.IPReport{Target: target, Sources: []string{"Cloudflare trace", "GeoLite2-ASN / GeoIP"}, CheckedAt: time.Now()}
+	rep := model.IPReport{Target: target, SourceNames: []string{"Cloudflare trace", "GeoLite2-ASN / GeoIP"}, CheckedAt: time.Now()}
 	if target == model.ProbeDirect {
 		you := f.You()
 		rep.IP, rep.Place, rep.ASN, rep.Org = you.IP, you.Place, you.ASN, you.ISP
@@ -88,7 +88,7 @@ func (f *Fake) ProbeIP(target string, online bool) error {
 	}
 	if online {
 		for _, r := range rep.Risk {
-			rep.Sources = append(rep.Sources, r.Source)
+			rep.SourceNames = append(rep.SourceNames, r.Source)
 		}
 	}
 	f.mu.Lock()

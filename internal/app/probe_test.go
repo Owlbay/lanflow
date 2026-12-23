@@ -83,8 +83,8 @@ func TestProbeIPNodeOnline(t *testing.T) {
 	if rep.Kind != model.IPKindDatacenter || rep.Native != model.NativeBroadcast || !strings.Contains(rep.NativeWhy, "ippure.com") {
 		t.Errorf("kind/native = %q %q %q", rep.Kind, rep.Native, rep.NativeWhy)
 	}
-	if strings.Join(rep.Sources, ",") != strings.Join([]string{srcTrace, srcIPAPI, srcIppure}, ",") {
-		t.Errorf("sources = %q", rep.Sources)
+	if strings.Join(rep.SourceNames, ",") != strings.Join([]string{srcTrace, srcIPAPI, srcIppure}, ",") {
+		t.Errorf("sources = %q", rep.SourceNames)
 	}
 	if len(seen) != 2 {
 		t.Errorf("online requests = %q, want one per source", seen)
@@ -156,8 +156,8 @@ func TestIPReportOfflineNative(t *testing.T) {
 	if rep.Native != model.NativeYes || rep.Kind != model.IPKindUnknown {
 		t.Errorf("native report = %+v", rep)
 	}
-	if len(rep.Sources) != 2 || rep.Sources[0] != srcTrace {
-		t.Errorf("sources = %q", rep.Sources)
+	if len(rep.SourceNames) != 2 || rep.SourceNames[0] != srcTrace {
+		t.Errorf("sources = %q", rep.SourceNames)
 	}
 }
 

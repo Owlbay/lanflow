@@ -494,12 +494,13 @@ const (
 	LeakWarn    = "warn"    // partly covered, or could not be confirmed
 	LeakFail    = "fail"    // traffic bypasses the proxy
 	LeakSkipped = "skipped" // not applicable (e.g. direct mode)
+	LeakUnknown = "unknown" // 未确认: this run could not tell either way
 )
 
 // LeakItem is one line of the 泄漏检查 result.
 type LeakItem struct {
 	Name    string // "DNS" or "IPv6"
-	Status  string // LeakOK, LeakWarn, LeakFail or LeakSkipped
+	Status  string // LeakOK, LeakWarn, LeakFail, LeakSkipped or LeakUnknown
 	Summary string // one sentence: what was found
 	Detail  string // what it means and what to do, "" when nothing to add
 	// Title is the displayed name when it differs from Name (translated);

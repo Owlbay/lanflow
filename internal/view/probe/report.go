@@ -234,8 +234,8 @@ func formatIPReport(target string, rep model.IPReport) string {
 	if rep.Colo != "" {
 		fmt.Fprintf(&b, "- %s: %s\n", i18n.T("CF 机房"), rep.Colo)
 	}
-	if len(rep.Sources) > 0 {
-		fmt.Fprintf(&b, "- %s: %s\n", i18n.T("来源"), strings.Join(rep.Sources, " · "))
+	if len(rep.SourceNames) > 0 {
+		fmt.Fprintf(&b, "- %s: %s\n", i18n.T("来源"), strings.Join(rep.SourceNames, " · "))
 	}
 	if len(rep.Risk) > 0 || rep.RiskError != "" {
 		fmt.Fprintf(&b, "\n## %s\n", i18n.T("风险评估"))

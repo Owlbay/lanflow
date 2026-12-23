@@ -382,7 +382,7 @@ func (p *Page) ipInfo(c *ui.Context, t *ui.Theme, rep model.IPReport, has bool) 
 			if rep.Colo != "" {
 				kv(c, i18n.T("CF 机房"), rep.Colo, nil)
 			}
-			kv(c, i18n.T("来源"), strings.Join(rep.Sources, " · "), nil)
+			kv(c, i18n.T("来源"), strings.Join(rep.SourceNames, " · "), nil)
 			if !rep.CheckedAt.IsZero() {
 				kv(c, i18n.T("时间"), rep.CheckedAt.Format("15:04:05"), nil)
 			}

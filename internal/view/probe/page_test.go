@@ -384,17 +384,17 @@ func TestFormatReports(t *testing.T) {
 	}
 
 	ipRep := formatIPReport("东京 03", model.IPReport{
-		Target:    "东京 03",
-		IP:        "45.76.211.38",
-		Place:     &model.Place{Country: "JP", City: "东京"},
-		ASN:       "AS20473",
-		Org:       "Vultr",
-		Kind:      model.IPKindDatacenter,
-		Native:    model.NativeBroadcast,
-		NativeWhy: "注册地 US",
-		Colo:      "NRT",
-		Sources:   []string{"Cloudflare trace", "GeoLite2-ASN"},
-		CheckedAt: ts,
+		Target:      "东京 03",
+		IP:          "45.76.211.38",
+		Place:       &model.Place{Country: "JP", City: "东京"},
+		ASN:         "AS20473",
+		Org:         "Vultr",
+		Kind:        model.IPKindDatacenter,
+		Native:      model.NativeBroadcast,
+		NativeWhy:   "注册地 US",
+		Colo:        "NRT",
+		SourceNames: []string{"Cloudflare trace", "GeoLite2-ASN"},
+		CheckedAt:   ts,
 		Risk: []model.RiskInfo{{
 			Source:       "ippure.com",
 			HasScore:     true,

@@ -68,7 +68,7 @@ func (s *Service) Probe() model.ProbeState {
 	out := model.ProbeState{IP: make(map[string]model.IPReport, len(p.ip)), Unlock: make(map[string]model.UnlockReport, len(p.unlock))}
 	for k, v := range p.ip {
 		v.Risk = append([]model.RiskInfo(nil), v.Risk...)
-		v.Sources = append([]string(nil), v.Sources...)
+		v.SourceNames = append([]string(nil), v.SourceNames...)
 		out.IP[k] = v
 	}
 	for k, v := range p.unlock {
@@ -203,7 +203,7 @@ func (s *Service) probeIP(target string, online bool) {
 			} else {
 				rep.Risk, rep.RiskError = fetchRisk(ctx, client)
 				for _, r := range rep.Risk {
-					rep.Sources = append(rep.Sources, r.Source)
+					rep.SourceNames = append(rep.SourceNames, r.Source)
 				}
 				applyRisk(&rep)
 			}
@@ -218,7 +218,7 @@ func (s *Service) probeIP(target string, online bool) {
 
 // ipReportFrom builds the offline part of a report from a measured exit.
 func ipReportFrom(target string, info model.ExitInfo) model.IPReport {
-	rep := model.IPReport{Target: target, IP: info.Exit.IP, ASN: info.Exit.ASN, Org: info.Exit.ISP, Colo: info.Colo, Sources: []string{srcTrace}}
+	rep := model.IPReport{Target: target, IP: info.Exit.IP, ASN: info.Exit.ASN, Org: info.Exit.ISP, Colo: info.Colo, SourceNames: []string{srcTrace}}
 	if info.Place != nil {
 		p := *info.Place
 		rep.Place = &p
@@ -227,7 +227,7 @@ func ipReportFrom(target string, info model.ExitInfo) model.IPReport {
 		rep.DBCountry = info.Exit.Place.Country
 	}
 	if rep.ASN != "" || rep.Org != "" || rep.DBCountry != "" {
-		rep.Sources = append(rep.Sources, srcGeoDB)
+		rep.SourceNames = append(rep.SourceNames, srcGeoDB)
 	}
 	rep.Kind = locate.Kind(rep.ASN, rep.Org)
 	// Native vs broadcast, offline: the database's country for the block
