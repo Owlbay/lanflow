@@ -299,8 +299,8 @@ func (p *Page) chainRow(c *ui.Context, ch model.ProxyChain, px model.ProxySnapsh
 			path := strings.Join(ch.Hops, " → ")
 			env.OneLine(c, env.Text(c, env.TextCaption, path)).TextColor(k.Muted).Tooltip(path)
 		})
-		if on, changed := chainSwitch(c, ch.Enabled, i18n.Tf("启用 %s", ch.Name), d.saving); changed {
-			id := ch.ID
+		env.Switch(c.Key("on"), env.SwitchRow, env.SwitchOf(ch.Enabled), i18n.Tf("启用 %s", ch.Name), func() {
+			id, on := ch.ID, !ch.Enabled
 			p.applyChains(func(next []model.ProxyChain) []model.ProxyChain {
 				for i := range next {
 					if next[i].ID == id {
@@ -309,42 +309,12 @@ func (p *Page) chainRow(c *ui.Context, ch model.ProxyChain, px model.ProxySnapsh
 				}
 				return next
 			}, false)
-		}
+		}).Disabled(d.saving).Shrink(0)
 		if env.Button(c, env.Btn{Kind: env.Plain, Label: i18n.T("编辑"), Disabled: d.saving}).Clicked() {
 			p.editChain(ch)
 		}
 		env.Menu(c, env.Button(c, env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: i18n.Tf("更多 %s", ch.Name)}), menu, env.MenuOptions{End: true})
 	})
-}
-
-// chainSwitch is a chain's on/off and reports a flip. It stands in for
-// env.Switch, which panics while the dialog that holds it closes, and looks
-// and moves as that does (spec §3.1, §3.4).
-func chainSwitch(c *ui.Context, on bool, label string, disabled bool) (bool, bool) {
-	k := env.Tokens(c)
-	w, h, gap, hit := float32(38), float32(23), float32(2), float32(23)
-	if env.FormOf(c) != env.FormDesktop {
-		w, h, gap, hit = 52, 32, 3, env.TouchSize
-	}
-	sw := ui.SwitchBase(c.Key("on"), &on).Label(label).Disabled(disabled).Size(w, hit).Shrink(0).Cursor(ui.CursorPointer)
-	to := float32(0)
-	if on {
-		to = 1
-	}
-	at := sw.AnimateTo("knob", to, env.MotionSwitch)
-	d := h - 2*gap
-	// an overshoot stays inside the switch
-	x := max(1, min(gap+at*(w-2*gap-d), w-d-1))
-	sw.Children(func() {
-		face := ui.Box(c).Absolute().Left(0).Top((hit-h)/2).Size(w, h).Radius(env.RadiusFull).
-			Background(k.Off.Mix(k.Accent, max(0, min(at, 1))))
-		if k.SwitchOutlineWidth > 0 {
-			face.Border(k.SwitchOutlineWidth, k.SwitchOutline)
-		}
-		knob := ui.Box(c).Absolute().Left(x).Top((hit-h)/2+gap).Size(d, d).Radius(env.RadiusFull).Background(k.OnFill)
-		env.Elevate(c, knob, env.ElevButton)
-	})
-	return on, sw.Changed()
 }
 
 // deleteChain deletes a chain once its notification is gone.

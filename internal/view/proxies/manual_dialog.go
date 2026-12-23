@@ -503,7 +503,7 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 				})
 			})
 		})
-		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
+		ui.Column(c).Gap(8).Children(func() {
 			manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
 			manualOption(c, &d.tls, i18n.T("启用 TLS"), d.saving)
 			if d.tls {
@@ -524,7 +524,7 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 				})
 			})
 		})
-		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
+		ui.Column(c).Gap(8).Children(func() {
 			manualOption(c, &d.tls, i18n.T("HTTPS（TLS）"), d.saving)
 			if d.tls {
 				manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
@@ -584,7 +584,7 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 				})
 			})
 		}, "cipher")
-		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
+		ui.Column(c).Gap(8).Children(func() {
 			manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
 			manualOption(c, &d.tls, i18n.T("启用 TLS"), d.saving)
 			if d.tls {
@@ -624,7 +624,7 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 				})
 			})
 		})
-		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
+		ui.Column(c).Gap(8).Children(func() {
 			manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
 			manualOption(c, &d.tls, i18n.T("启用 TLS"), d.saving)
 			manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
@@ -661,7 +661,7 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 		manualField(c, i18n.T("密码"), func() {
 			d.bad.input(c, "pass", &d.password).Label(i18n.T("密码")).Password().ReadOnly(d.saving)
 		})
-		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
+		ui.Column(c).Gap(8).Children(func() {
 			manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
 			manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
 		})
@@ -822,7 +822,7 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 				})
 			})
 		})
-		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
+		ui.Column(c).Gap(8).Children(func() {
 			manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
 			manualOption(c, &d.reduceRTT, "Reduce RTT", d.saving)
 			manualOption(c, &d.disableSNI, i18n.T("禁用 SNI"), d.saving)
@@ -844,7 +844,7 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 				})
 			})
 		})
-		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
+		ui.Column(c).Gap(8).Children(func() {
 			manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
 			manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
 		})
@@ -925,14 +925,17 @@ func manualCell(c *ui.Context, width float32, fn func()) {
 	col.Children(fn)
 }
 
-// manualOption is a form's yes or no. MyGo's check box, not env.Switch, which
-// panics while the dialog that holds it closes.
+// manualOption is a form's yes or no: what it is on the left and its switch on
+// the right. A press on the words flips it too.
 func manualOption(c *ui.Context, on *bool, label string, disabled bool) {
-	size, _ := env.TextStyle(c, env.TextBody)
-	box := ui.Checkbox(c, on, label).Disabled(disabled).FontSize(size)
-	if env.FormOf(c) != env.FormDesktop {
-		box.MinHeight(env.TouchSize)
-	}
+	ui.Row(c.Key(label)).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
+		flip := func() { *on = !*on }
+		// the switch says the label to screen readers
+		words := ui.Column(c).Grow(1).Shrink(1).MinWidth(0).AlignSelf(ui.Stretch).Justify(ui.Center).
+			AccessHidden(true).Disabled(disabled).Cursor(ui.CursorPointer).KeepFocus().OnClick(flip)
+		words.Children(func() { env.Text(c, env.TextBody, label) })
+		env.Switch(c, env.SwitchRow, env.SwitchOf(*on), label, flip).Disabled(disabled).Shrink(0)
+	})
 }
 
 // manualAdvanced shows fn's fields under a title that opens and closes them.

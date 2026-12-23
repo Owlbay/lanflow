@@ -259,7 +259,7 @@ func TestManualNodeDialogPhoneScroll(t *testing.T) {
 		}
 		var last ui.AccessInfo
 		for _, a := range tt.AccessAll() {
-			if (a.Role == ui.RoleCheckBox || a.Role == ui.RoleTextField) && a.Bounds.Y+a.Bounds.H > last.Bounds.Y+last.Bounds.H {
+			if (a.Role == ui.RoleSwitch || a.Role == ui.RoleTextField) && a.Bounds.Y+a.Bounds.H > last.Bounds.Y+last.Bounds.H {
 				last = a
 			}
 		}
@@ -343,6 +343,68 @@ func TestManualOptionSize(t *testing.T) {
 			t.Errorf("form %d: %+v (%v), want taller than %v", form, r, ok, last)
 		}
 		last = r.H
+	}
+}
+
+// TestOptionSwitches: a form's yes or no is a switch that says its state, which
+// a press on it or on its words flips, and Space; none of it while saving. The
+// dialog that holds it closes.
+func TestOptionSwitches(t *testing.T) {
+	for _, form := range []env.Form{env.FormDesktop, env.FormPhone} {
+		e, _ := testEnv(fake.NewInstant())
+		e.SetForm(form)
+		p := New(e)
+		tt := ui.NewTester(envtest.Themed(form, p.View), 390, 844)
+		for _, x := range []struct {
+			label string
+			open  func()
+			on    func() bool
+			save  func(bool)
+			shut  func()
+		}{
+			{"启用 UDP", func() { p.openAddManualNodeOfType(model.ProxyTypeSS) },
+				func() bool { return p.manual.udp }, func(v bool) { p.manual.saving = v }, func() { p.manual.open = false }},
+			{"启用这条链路", func() { p.newChain("", "") },
+				func() bool { return p.chains.draft.enabled }, func(v bool) { p.chains.saving = v }, func() { p.chains.open = false }},
+		} {
+			x.open()
+			tt.Frame()
+			tt.Advance(time.Second)
+			start := x.on()
+			check := func(how string, want bool) {
+				t.Helper()
+				tt.Frame()
+				a, ok := tt.AccessByRole(ui.RoleSwitch, x.label)
+				if !ok || a.Checked != want || x.on() != want {
+					t.Fatalf("form %d, %s, %s: %+v (%v), value %v, want %v", form, x.label, how, a, ok, x.on(), want)
+				}
+			}
+			check("open", start)
+			a, _ := tt.AccessByRole(ui.RoleSwitch, x.label)
+			words, ok := tt.Find(x.label)
+			if !ok || words.X+words.W > a.Bounds.X {
+				t.Fatalf("form %d, %s: the words at %+v, the switch at %+v", form, x.label, words, a.Bounds)
+			}
+			tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+			check("the switch", !start)
+			tt.ClickAt(words.X+2, words.Y+words.H/2)
+			check("the words", start)
+			// the press on the switch left the focus on it
+			tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+			check("the switch again", !start)
+			tt.Key(0, ui.KeySpace)
+			check("Space", start)
+			x.save(true)
+			tt.Frame()
+			tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+			check("the switch while saving", start)
+			tt.ClickAt(words.X+2, words.Y+words.H/2)
+			check("the words while saving", start)
+			x.save(false)
+			x.shut()
+			tt.Frame()
+			tt.Advance(time.Second)
+		}
 	}
 }
 
