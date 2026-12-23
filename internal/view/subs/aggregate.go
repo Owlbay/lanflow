@@ -716,9 +716,13 @@ func (p *Page) saveAggregate(subs []model.Subscription) {
 	}
 	d.err, d.saving = "", true
 	rec, use, session := d.record(), d.use && d.id == "", d.session
+	before := p.e.API.Status().Core
 	var saved model.Subscription
+	var startErr error
 	p.e.Then(func() (err error) {
-		saved, err = p.e.API.SaveAggregate(rec, spec, use)
+		if saved, err = p.e.API.SaveAggregate(rec, spec, use); err == nil && rec.ID == "" {
+			startErr = importStartError(p.e.API, before)
+		}
 		return err
 	}, func(err error) {
 		if p.agg.session != session {
@@ -730,6 +734,10 @@ func (p *Page) saveAggregate(subs []model.Subscription) {
 			return
 		}
 		p.agg.open = false
+		if startErr != nil {
+			p.e.Toast(importedNotStarted(saved.Name, startErr), true)
+			return
+		}
 		p.e.Toast(i18n.Tf("已导入澜流：「%s」", saved.Name), false)
 	})
 }

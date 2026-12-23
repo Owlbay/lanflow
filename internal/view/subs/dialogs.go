@@ -318,12 +318,13 @@ func (p *Page) doImport() {
 	d.session = p.impSeq
 	session := d.session
 	name, ua, viaProxy, use := strings.TrimSpace(d.name), strings.TrimSpace(d.ua), d.viaProxy, d.use
-	first := !p.e.API.Status().HasSubscriptions
+	before := p.e.API.Status()
+	first := !before.HasSubscriptions
 	p.async(func() {
 		sub, err := p.e.API.ImportSubscriptionURL(url, name, ua, viaProxy, use)
 		var startErr error
 		if err == nil && first {
-			startErr = p.e.API.StartCore()
+			startErr = startImported(p.e.API, before.Core)
 		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -374,7 +375,7 @@ func (p *Page) applyImport(c *ui.Context, r *importResult) {
 	}
 	switch {
 	case r.startErr != nil:
-		p.e.Toast(i18n.Tf("已导入 %s，但内核启动失败：%s", r.sub.Name, r.startErr.Error()), true)
+		p.e.Toast(importedNotStarted(r.sub.Name, r.startErr), true)
 	case r.first:
 		p.e.Toast(i18n.T("已导入并启动"), false)
 	case r.use:

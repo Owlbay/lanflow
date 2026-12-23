@@ -369,8 +369,11 @@ func (s *Service) ImportSubscriptionFile(path string, use bool) (sub model.Subsc
 // finishImport refreshes the caches and switches to the new subscription
 // when asked. The first subscription is always used: without one the core
 // cannot start. A subscription imported without switching is still checked
-// with the core (mihomo -t) and dropped when it fails, so the dialog's 校验
-// step means the same either way.
+// with the core (mihomo -t); either way one that fails is dropped, so an
+// import that returns an error leaves nothing behind that importing again
+// would add twice. The core failing to start on the first subscription fails
+// no import: the subscription is in and in use, and Status says why the core
+// is down (Core, CoreError).
 func (s *Service) finishImport(sub model.Subscription, use bool) (model.Subscription, error) {
 	s.refreshStore(TopicSubs)
 	if _, hasCurrent := s.d.store.Current(); !hasCurrent {
@@ -378,7 +381,12 @@ func (s *Service) finishImport(sub model.Subscription, use bool) (model.Subscrip
 	}
 	if use {
 		if err := s.UseSubscription(sub.ID); err != nil {
-			return sub, err
+			if cur, ok := s.d.store.Current(); !ok || cur.ID != sub.ID {
+				_ = s.d.store.Delete(sub.ID)
+				s.refreshStore(TopicSubs)
+				return model.Subscription{}, err
+			}
+			s.alog.Warnf("import subscription: imported, but the core did not start: %v", err)
 		}
 	} else if err := s.validateStored(sub.ID); err != nil {
 		_ = s.d.store.Delete(sub.ID)

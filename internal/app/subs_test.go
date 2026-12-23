@@ -2,8 +2,10 @@ package app
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
+	"lanflow/internal/model"
 	"lanflow/internal/profile"
 )
 
@@ -76,5 +78,47 @@ func TestImportWithoutSwitchingValidates(t *testing.T) {
 	h.prof.fetched = profile.Fetched{Data: []byte("<html>")}
 	if _, err := h.s.ImportSubscriptionURL("https://example.com/c", "", "", false, false); err == nil || len(h.store.List()) != 2 {
 		t.Fatalf("err = %v, %d subscriptions", err, len(h.store.List()))
+	}
+}
+
+// The first import starts the core. When only that start fails, the
+// subscription is in and in use: the import succeeds, and the status says why
+// the core is down. An error here would have the user import it again.
+func TestFirstImportKeptWhenCoreFailsToStart(t *testing.T) {
+	h := newHarness(t, func(h *harness) {
+		for _, s := range h.store.List() {
+			_ = h.store.Delete(s.ID)
+		}
+	})
+	setStartErr(h, errors.New("boom"))
+	h.prof.fetched = profile.Fetched{Data: []byte("proxies: [a]\n"), Name: "机场 A"}
+	sub, err := h.s.ImportSubscriptionURL("https://example.com/a", "", "", false, true)
+	if err != nil {
+		t.Fatalf("import failed for the core's error: %v", err)
+	}
+	cur, ok := h.store.Current()
+	if !ok || cur.ID != sub.ID || len(h.store.List()) != 1 {
+		t.Fatalf("sub %+v, current %+v (%v), %d subscriptions", sub, cur, ok, len(h.store.List()))
+	}
+	if st := h.s.Status(); st.Core != model.CoreError || !strings.Contains(st.CoreError, "boom") {
+		t.Fatalf("status %v %q", st.Core, st.CoreError)
+	}
+}
+
+// An import that asks to switch is dropped when its config is invalid, as one
+// that does not is: a failed import leaves nothing behind to import twice.
+func TestImportSwitchingDropsInvalidConfig(t *testing.T) {
+	h := newHarness(t, nil)
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	prev, _ := h.store.Current()
+	h.prof.fetched = profile.Fetched{Data: []byte("proxies: [a]\n"), Name: "机场 B"}
+	h.core.validateErr = errors.New("bad")
+	if _, err := h.s.ImportSubscriptionURL("https://example.com/b", "", "", false, true); err == nil {
+		t.Fatal("invalid config must be rejected")
+	}
+	if cur, _ := h.store.Current(); cur.ID != prev.ID || len(h.store.List()) != 1 {
+		t.Fatalf("current %+v, %d subscriptions", cur, len(h.store.List()))
 	}
 }

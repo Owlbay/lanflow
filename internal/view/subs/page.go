@@ -552,16 +552,45 @@ func (p *Page) importFile() {
 // start, the import is kept and the error says so. The shell's drag and
 // drop uses it too.
 func ImportFile(api app.API, path string, first bool) error {
+	before := api.Status().Core
 	sub, err := api.ImportSubscriptionFile(path, first)
 	if err != nil {
 		return err
 	}
 	if first {
-		if err := api.StartCore(); err != nil {
-			return fmt.Errorf(i18n.T("已导入 %s，但内核启动失败：%s"), sub.Name, err)
+		if err := startImported(api, before); err != nil {
+			return errors.New(importedNotStarted(sub.Name, err))
 		}
 	}
 	return nil
+}
+
+// startImported starts the core after the first import, unless the import
+// started it already. before is the core's state from before the import: when
+// the import's own start failed, its error is returned rather than the core
+// started again, which would only fail once more (and on an iPhone ask for
+// the VPN permission just refused).
+func startImported(api app.API, before model.CoreState) error {
+	if err := importStartError(api, before); err != nil {
+		return err
+	}
+	return api.StartCore()
+}
+
+// importStartError returns why the core an import started did not start; nil
+// when it did, or when the import started none.
+func importStartError(api app.API, before model.CoreState) error {
+	if st := api.Status(); before != model.CoreError && st.Core == model.CoreError {
+		return errors.New(st.CoreError)
+	}
+	return nil
+}
+
+// importedNotStarted says that the subscription is in but the core is down.
+func importedNotStarted(name string, err error) string {
+	// The service's error starts with the same words: say them once.
+	words, _, _ := strings.Cut(i18n.T("内核启动失败：%v。可在「日志」中查看详情，或重新启动。"), "%v")
+	return i18n.Tf("已导入 %s，但内核启动失败：%s", name, strings.TrimPrefix(err.Error(), words))
 }
 
 // ImportToast is the success message of ImportFile: 「已导入并启动」 for the
