@@ -122,6 +122,13 @@ func TestUndoClearLogs(t *testing.T) {
 		click(i18n.T("清空"))
 	}
 
+	// emptied is how many times the log was emptied, once what 清空 has under
+	// way off the UI thread is done.
+	emptied := func() int {
+		s.Env().WaitUndo(0)
+		return api.times()
+	}
+
 	clearAll()
 	shows("cleared")
 	api.add("new-1")
@@ -129,7 +136,7 @@ func TestUndoClearLogs(t *testing.T) {
 	click(i18n.T("撤销|删除"))
 	shows("taken back", "old-1", "old-2", "old-3", "new-1")
 	tt.Advance(10 * time.Second)
-	if api.times() != 0 {
+	if emptied() != 0 {
 		t.Fatal("taken back, the log was emptied all the same")
 	}
 
@@ -137,12 +144,12 @@ func TestUndoClearLogs(t *testing.T) {
 	clearAll()
 	api.add("new-2")
 	tt.Advance(4 * time.Second)
-	if api.times() != 0 {
+	if emptied() != 0 {
 		t.Fatal("emptied before the 6 seconds were over")
 	}
 	tt.Advance(3 * time.Second)
-	if api.times() != 1 {
-		t.Fatalf("emptied %d times after 6 seconds", api.times())
+	if n := emptied(); n != 1 {
+		t.Fatalf("emptied %d times after 6 seconds", n)
 	}
 	shows("emptied", "new-2")
 	api.add("new-3")
@@ -152,31 +159,31 @@ func TestUndoClearLogs(t *testing.T) {
 	clearAll()
 	api.add("old-1")
 	clearAll()
-	if api.times() < 2 {
-		t.Fatalf("the first of two was not carried out: %d", api.times())
+	if n := emptied(); n < 2 {
+		t.Fatalf("the first of two was not carried out: %d", n)
 	}
 	click(i18n.T("撤销|删除"))
 	shows("the second taken back", "old-1")
 }
 
 // clearPage is the 日志 page in the shell over a log of old-1 and old-2.
-func clearPage(t *testing.T) (api *ringAPI, tt *ui.Tester, click func(string)) {
+func clearPage(t *testing.T) (api *ringAPI, s *view.Shell, tt *ui.Tester, click func(string)) {
 	t.Helper()
 	api = newRingAPI()
 	api.add("old-1", "old-2")
-	tt, click = openLogs(t, api)
-	return api, tt, click
+	s, tt, click = openLogs(t, api)
+	return api, s, tt, click
 }
 
 // openLogs is the 日志 page in the shell over api.
-func openLogs(t *testing.T, api app.API) (tt *ui.Tester, click func(string)) {
+func openLogs(t *testing.T, api app.API) (s *view.Shell, tt *ui.Tester, click func(string)) {
 	t.Helper()
-	s := view.New(api, view.Options{})
+	s = view.New(api, view.Options{})
 	t.Cleanup(s.Close)
 	tt = ui.NewTester(s.View, 1180, 780)
 	s.Env().Navigate(env.Logs, "")
 	tt.Frame()
-	return tt, func(text string) {
+	return s, tt, func(text string) {
 		t.Helper()
 		if err := tt.Click(text); err != nil {
 			t.Fatalf("click %q: %v\n%q", text, err, tt.Texts())
@@ -185,12 +192,14 @@ func openLogs(t *testing.T, api app.API) (tt *ui.Tester, click func(string)) {
 	}
 }
 
-// commit lets the 6 seconds of 撤销 pass.
-func commit(t *testing.T, api *ringAPI, tt *ui.Tester) {
+// commit lets the 6 seconds of 撤销 pass and waits for the log to be emptied,
+// which happens on a goroutine the Tester's clock knows nothing of.
+func commit(t *testing.T, api *ringAPI, s *view.Shell, tt *ui.Tester) {
 	t.Helper()
 	n := api.times()
 	tt.Move(600, 300) // off the notification, whose time it stops
 	tt.Advance(8 * time.Second)
+	s.Env().WaitUndo(0)
 	tt.Frame()
 	if api.times() != n+1 {
 		t.Fatalf("emptied %d times, want %d", api.times(), n+1)
@@ -200,11 +209,11 @@ func commit(t *testing.T, api *ringAPI, tt *ui.Tester) {
 // The lines the page holds itself go when the log is cleared elsewhere (⌘K,
 // another window).
 func TestClearElsewhere(t *testing.T) {
-	api, tt, click := clearPage(t)
+	api, s, tt, click := clearPage(t)
 	click(i18n.T("更多"))
 	click(i18n.T("清空"))
 	api.add("new-1")
-	commit(t, api, tt)
+	commit(t, api, s, tt)
 	api.add("new-2")
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -222,7 +231,7 @@ func TestClearElsewhere(t *testing.T) {
 // Emptying the log adds no unread line to a paused page, and 撤销 on a paused
 // page brings the old lines back.
 func TestClearPaused(t *testing.T) {
-	api, tt, click := clearPage(t)
+	api, s, tt, click := clearPage(t)
 	click(i18n.T("暂停"))
 	click(i18n.T("更多"))
 	click(i18n.T("清空"))
@@ -233,7 +242,7 @@ func TestClearPaused(t *testing.T) {
 	tt.Move(600, 300)
 	click(i18n.T("更多"))
 	click(i18n.T("清空"))
-	commit(t, api, tt)
+	commit(t, api, s, tt)
 	tt.Advance(time.Second)
 	tt.Frame()
 	for _, s := range tt.Texts() {
@@ -252,7 +261,7 @@ func TestClearPaused(t *testing.T) {
 
 // A clock set back does not hide the lines that come after 清空.
 func TestClearClockSetBack(t *testing.T) {
-	api, tt, click := clearPage(t)
+	api, s, tt, click := clearPage(t)
 	click(i18n.T("更多"))
 	click(i18n.T("清空"))
 	api.setBack(time.Hour)
@@ -262,7 +271,7 @@ func TestClearClockSetBack(t *testing.T) {
 	if !tt.HasText("new-1") || tt.HasText("old-1") {
 		t.Fatalf("while 撤销 waits: %q", tt.Texts())
 	}
-	commit(t, api, tt)
+	commit(t, api, s, tt)
 	api.setBack(time.Hour)
 	api.add("new-2")
 	tt.Advance(time.Second)
@@ -275,7 +284,7 @@ func TestClearClockSetBack(t *testing.T) {
 // 清空 on a paused page drops the copy it shows also when the log was cleared
 // elsewhere meanwhile.
 func TestClearPausedElsewhere(t *testing.T) {
-	api, tt, click := clearPage(t)
+	api, _, tt, click := clearPage(t)
 	click(i18n.T("暂停"))
 	api.ClearLogs()
 	tt.Advance(time.Second)
@@ -305,7 +314,7 @@ func TestClearKeepsLatest(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Close() })
-	tt, click := openLogs(t, c)
+	s, tt, click := openLogs(t, c)
 	click(i18n.T("更多"))
 	click(i18n.T("清空"))
 	if tt.HasText("old-1") {
@@ -316,7 +325,7 @@ func TestClearKeepsLatest(t *testing.T) {
 	if tt.HasText("new-1") {
 		t.Fatal("the window heard of the line: the test shows nothing")
 	}
-	commit(t, api, tt)
+	commit(t, api, s, tt)
 	tt.Advance(time.Second)
 	tt.Frame()
 	if !tt.HasText("new-1") || tt.HasText("old-1") {
