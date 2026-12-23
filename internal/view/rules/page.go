@@ -80,15 +80,18 @@ type Page struct {
 
 	// sub caches which subscription rules match the query, in the order
 	// shown; see subRows. stale is set when TopicRules fires, hitsStale
-	// when TopicRuleHits does (only Rules() changed), subsStale when
-	// TopicSubs does.
+	// when TopicRuleHits does (only Rules() changed: it is read again in
+	// the background, see rereadRules), subsStale when TopicSubs does.
 	sub              subCache
 	stale            *env.Stale
 	hitsStale        *env.Stale
 	subsStale        *env.Stale
 	rules            []model.Rule
 	rulesOK          bool
-	rulesEmpty       bool // the last read was empty: read again soon
+	rulesEmpty       bool   // the last read was empty: read again soon
+	rereadDue        bool   // read the rules again in the background
+	rereading        bool   // such a read is on its way
+	readSeq          uint64 // tells a background read that its result is out of date
 	rulesGen         uint64
 	sig              uint64    // rulesSig(rules), kept while hidden
 	refreshAt        time.Time // when to fetch the hit counts next, zero = now
@@ -160,13 +163,14 @@ func (p *Page) Hidden() {
 // forgetRules drops the runtime rules, for a page that is hidden or a core
 // that stopped; the next liveRules reads and fetches them at once.
 func (p *Page) forgetRules() {
-	p.rules, p.rulesOK, p.rulesEmpty = nil, false, false
+	p.rules, p.rulesOK, p.rulesEmpty, p.rereadDue = nil, false, false, false
+	p.readSeq++
 	p.refreshAt = time.Time{}
 }
 
 func (p *Page) checkRulesStale() {
 	if p.hitsStale != nil && p.hitsStale.Take() {
-		p.rulesOK = false
+		p.rereadDue = true
 	}
 	if p.stale == nil || p.stale.Take() {
 		p.rulesOK = false
@@ -175,24 +179,31 @@ func (p *Page) checkRulesStale() {
 	}
 }
 
+// loadRules returns the runtime rules, read here and now when the page has
+// none yet or TopicRules fired.
 func (p *Page) loadRules() []model.Rule {
 	p.checkRulesStale()
 	if !p.rulesOK {
-		p.rulesOK = true
-		rules := p.e.API.Rules()
-		// A running core has rules: an empty list is a read that failed or
-		// came before the first fetch. The last list stays until liveRules
-		// reads again.
-		p.rulesEmpty = len(rules) == 0
-		if !p.rulesEmpty || len(p.rules) == 0 {
-			p.rules = rules
-			p.rulesGen++
-			if !p.rulesEmpty {
-				p.sig = rulesSig(rules)
-			}
-		}
+		p.rulesOK, p.rereadDue = true, false
+		p.readSeq++
+		p.setRules(p.e.API.Rules())
 	}
 	return p.rules
+}
+
+// setRules takes over a list that was read. A running core has rules: an
+// empty list is a read that failed or came before the first fetch. The last
+// list stays until liveRules has it read again.
+func (p *Page) setRules(rules []model.Rule) {
+	p.rulesEmpty = len(rules) == 0
+	if p.rulesEmpty && len(p.rules) > 0 {
+		return
+	}
+	p.rules = rules
+	p.rulesGen++
+	if !p.rulesEmpty {
+		p.sig = rulesSig(rules)
+	}
 }
 
 // liveRules is loadRules for the page on screen: it keeps the hit counts
@@ -204,17 +215,53 @@ func (p *Page) liveRules(c *ui.Context) []model.Rule {
 	now := c.Now()
 	if !now.Before(p.refreshAt) {
 		p.refreshAt = now.Add(refreshEvery)
-		if p.rulesEmpty {
-			p.rulesOK = false
+		if p.rulesEmpty && !p.rereading {
+			p.rereadDue = true
 		}
 		p.fetchHits()
 	}
-	rules := p.loadRules()
+	p.loadRules()
+	p.rereadRules()
 	if p.rulesEmpty && p.refreshAt.Sub(now) > emptyRetry {
 		p.refreshAt = now.Add(emptyRetry)
 	}
 	c.After(p.refreshAt.Sub(now))
-	return rules
+	return p.rules
+}
+
+// rereadRules reads the rules again, when that is due, off the UI thread:
+// the page does so on its own again and again, and in a window of its own
+// process each read waits for the service, up to a timeout when it does not
+// answer. The last list shows meanwhile. A result that comes after a newer
+// read, or after the page was left, is dropped.
+func (p *Page) rereadRules() {
+	if !p.rereadDue || p.rereading {
+		return
+	}
+	p.rereadDue, p.rereading = false, true
+	api, seq, retry := p.e.API, p.readSeq, p.rulesEmpty
+	var rules []model.Rule
+	p.e.Then(func() error {
+		rules = api.Rules()
+		if retry && len(rules) > 0 {
+			// What the page read beside the empty list may have failed
+			// with it. Reading it here fills the window's cache, so that
+			// the UI thread need not wait for it below.
+			api.CustomRules()
+			api.RuleProviders()
+			api.Subscriptions()
+		}
+		return nil
+	}, func(error) {
+		p.rereading = false
+		if seq != p.readSeq {
+			return
+		}
+		p.setRules(rules)
+		if retry && !p.rulesEmpty {
+			p.customOK, p.provsOK, p.subNameOK = false, false, false
+		}
+	})
 }
 
 // fetchHits asks the service for the hit counts, off the UI thread: in a
@@ -307,7 +354,8 @@ func (p *Page) filteredCustomRules(all []model.CustomRule, lq string) []model.Cu
 		buf := cf.buf[:0]
 		for _, r := range all {
 			if containsFold(r.Type, lq) || containsFold(env.RuleTypeLabel(r.Type), lq) || containsFold(r.Payload, lq) || containsFold(r.Target, lq) ||
-				containsFold(env.RuleTypeName(r.Type), lq) || containsFold(env.TargetName(r.Target), lq) {
+				containsFold(env.RuleTypeName(r.Type), lq) || containsFold(env.TargetName(r.Target), lq) ||
+				containsFold(app.CoreRulePayload(r), lq) { // as the statistics show it
 				buf = append(buf, r)
 			}
 		}
@@ -608,10 +656,19 @@ func (p *Page) customRow(c *ui.Context, t *ui.Theme, list []model.CustomRule, i 
 		row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
 	}
 	row.Children(func() {
-		e.Kit.Tag(c, env.RuleTypeName(rule.Type), "gray")
-		env.Highlight(c, rule.Payload, q, t.Text).Font("monospace").Grow(1).Shrink(1).SingleLine().Tooltip(rule.Payload)
+		fade := func(el ui.Element) ui.Element {
+			if h.Disabled {
+				el.Opacity(0.5)
+			}
+			return el
+		}
+		fade(ui.Box(c).Shrink(0)).Children(func() { e.Kit.Tag(c, env.RuleTypeName(rule.Type), "gray") })
+		fade(env.Highlight(c, rule.Payload, q, t.Text)).Font("monospace").Grow(1).Shrink(1).SingleLine().Tooltip(rule.Payload)
+		if h.Disabled {
+			ui.Box(c).Shrink(0).Children(func() { e.Kit.Tag(c, i18n.T("已临时停用"), "orange") })
+		}
 		target := "→ " + env.TargetName(rule.Target)
-		ui.Text(c, target).TextColor(t.TextMuted).SingleLine().Shrink(1).MaxWidth(220).Tooltip(target)
+		fade(ui.Text(c, target)).TextColor(t.TextMuted).SingleLine().Shrink(1).MaxWidth(220).Tooltip(target)
 		hitText := i18n.T("命中 0")
 		if hasHit {
 			hitText = i18n.Tn(int(h.HitCount), "命中 %s", env.FmtInt(h.HitCount))
@@ -619,12 +676,13 @@ func (p *Page) customRow(c *ui.Context, t *ui.Theme, list []model.CustomRule, i 
 				hitText += " · " + env.FmtAgo(h.HitAt)
 			}
 		}
-		ui.Text(c, hitText).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").Width(130).TextAlign(ui.End)
+		fade(ui.Text(c, hitText)).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").Width(130).TextAlign(ui.End)
 		env.Actions(c, func() {
 			ui.Button(c, "").Label(i18n.T("规则操作")).Tooltip(i18n.T("更多")).Children(func() { e.Kit.Icon(c, "more", 14) }).PopoverMenuButton(func(m *ui.Menu) {
 				if m.Item(i18n.T("编辑…")).Chosen() {
 					p.form.Open(rule)
 				}
+				p.restoreItem(m, h)
 				if m.Item(i18n.T("上移")).Disabled(first).Chosen() {
 					e.Run(func() error { return e.API.MoveCustomRule(rule.ID, -1) }, "")
 				}
@@ -640,6 +698,15 @@ func (p *Page) customRow(c *ui.Context, t *ui.Theme, list []model.CustomRule, i 
 			}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
 		})
 	})
+}
+
+// restoreItem is the menu item that turns on a custom rule again which the
+// AI assistant or the command line disabled; the page itself does not disable
+// custom rules.
+func (p *Page) restoreItem(m *ui.Menu, r model.Rule) {
+	if r.Disabled && m.Item(i18n.T("恢复")).Chosen() {
+		p.e.Run(func() error { return p.e.API.SetRuleDisabled(r.Index, false) }, "")
+	}
 }
 
 // ---- subscription rules ----
@@ -730,16 +797,16 @@ func disMaskSig(rules []model.Rule) uint64 {
 	return h
 }
 
-// countDisabledSubRules returns the number of temporarily disabled subscription
-// rules, cached per rulesGen to avoid scanning on every frame.
-func (p *Page) countDisabledSubRules(rules []model.Rule) int {
+// countDisabledRules returns the number of temporarily disabled rules, custom
+// ones included, cached per rulesGen to avoid scanning on every frame.
+func (p *Page) countDisabledRules(rules []model.Rule) int {
 	fromCache := p.rulesGen != 0 && sameRuleSlice(rules, p.rules)
 	if fromCache && p.disabledCountGen == p.rulesGen {
 		return p.disabledCount
 	}
 	n := 0
 	for i := range rules {
-		if !rules[i].Custom && rules[i].Disabled {
+		if rules[i].Disabled {
 			n++
 		}
 	}
@@ -752,13 +819,14 @@ func (p *Page) countDisabledSubRules(rules []model.Rule) int {
 	return n
 }
 
-// restoreAllDisabled re-enables every temporarily disabled subscription rule.
+// restoreAllDisabled re-enables every temporarily disabled rule, custom ones
+// included.
 func (p *Page) restoreAllDisabled() {
 	e := p.e
 	rules := p.loadRules()
 	var indices []int
 	for i := range rules {
-		if !rules[i].Custom && rules[i].Disabled {
+		if rules[i].Disabled {
 			indices = append(indices, rules[i].Index)
 		}
 	}
@@ -975,7 +1043,7 @@ func (p *Page) sortSubRows(rules []model.Rule, sc *subCache) {
 
 func (p *Page) subSection(c *ui.Context, t *ui.Theme, rules []model.Rule) {
 	rows, total := p.subRows(rules)
-	disabledCount := p.countDisabledSubRules(rules)
+	disabledCount := p.countDisabledRules(rules)
 	at := func(i int) model.Rule { return rules[rows[i]] }
 	subName := p.loadSubName()
 	note := i18n.Tf("共 %d 条", total)

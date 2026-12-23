@@ -859,9 +859,9 @@ func TestSubRowsHitAndDisabledFilters(t *testing.T) {
 	_, _ = p.subRows(p.rules)
 	if allocs := testing.AllocsPerRun(100, func() {
 		_, _ = p.subRows(p.rules)
-		_ = p.countDisabledSubRules(p.rules)
+		_ = p.countDisabledRules(p.rules)
 	}); allocs != 0 {
-		t.Fatalf("steady-state filtered subRows + countDisabledSubRules allocated %.1f times, want 0", allocs)
+		t.Fatalf("steady-state filtered subRows + countDisabledRules allocated %.1f times, want 0", allocs)
 	}
 }
 

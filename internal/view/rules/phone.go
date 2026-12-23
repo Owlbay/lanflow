@@ -57,7 +57,7 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool) {
 		rules := p.liveRules(c)
 		q := strings.TrimSpace(p.query)
 		lq := p.lowerQuery()
-		disabledCount := p.countDisabledSubRules(rules)
+		disabledCount := p.countDisabledRules(rules)
 
 		if p.filter != 1 {
 			ui.Row(c).Gap(6).Padding(4, 16, 4, 16).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
@@ -336,7 +336,11 @@ func (p *Page) phoneCustomRow(c *ui.Context, t *ui.Theme, list []model.CustomRul
 		row.Background(t.Accent.Alpha(0.12))
 	}
 	row.Children(func() {
-		ui.Column(c).Gap(4).Grow(1).Basis(0).MinWidth(0).Children(func() {
+		col := ui.Column(c).Gap(4).Grow(1).Basis(0).MinWidth(0)
+		if h.Disabled {
+			col.Opacity(0.5)
+		}
+		col.Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				e.Kit.Tag(c, env.RuleTypeName(rule.Type), "gray")
 				env.Highlight(c, rule.Payload, q, t.Text).Font("monospace").Grow(1).Basis(0).MinWidth(0)
@@ -350,6 +354,9 @@ func (p *Page) phoneCustomRow(c *ui.Context, t *ui.Theme, list []model.CustomRul
 			}
 			ui.Text(c, "→ "+env.TargetName(rule.Target)+"  ·  "+hitText).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
 		})
+		if h.Disabled {
+			ui.Box(c).Shrink(0).Children(func() { e.Kit.Tag(c, i18n.T("已临时停用"), "orange") })
+		}
 		more := ui.ButtonBase(c).Label(i18n.T("规则操作")).Size(env.TouchSize, env.TouchSize).Radius(10).
 			AlignItems(ui.Center).Justify(ui.Center).Shrink(0).TextColor(t.TextMuted)
 		if more.Pressed() {
@@ -360,6 +367,7 @@ func (p *Page) phoneCustomRow(c *ui.Context, t *ui.Theme, list []model.CustomRul
 			if m.Item(i18n.T("编辑…")).Chosen() {
 				p.form.Open(rule)
 			}
+			p.restoreItem(m, h)
 			if m.Item(i18n.T("上移")).Disabled(first).Chosen() {
 				e.Run(func() error { return e.API.MoveCustomRule(rule.ID, -1) }, "")
 			}
