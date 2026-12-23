@@ -160,14 +160,19 @@ type ListHit struct {
 // address. Empty fields mean "not given" (or the query did not succeed,
 // see the statuses); nothing is inferred to fill them.
 type Registry struct {
-	RDAPStatus, RoutingStatus, PTRStatus string // Source* statuses
-	RIR, Name, Handle, Org               string
-	Country                              string // the registered country, often missing; not evidence of location
-	Range                                string
-	Registered, Updated                  time.Time // zero when not given
-	Prefix                               string    // announced prefix
-	Origins                              []Origin  // each origin ASN validated on its own
-	PTR                                  []string
+	// Source* statuses. RoutingStatus is of the prefix and its origins,
+	// RPKIStatus of the validation of the origins.
+	RDAPStatus, RoutingStatus, RPKIStatus, PTRStatus string
+	// When the registry and the routing were really asked: before this run
+	// when the answer came from the cache; zero when never answered.
+	RDAPAt, RoutingAt      time.Time
+	RIR, Name, Handle, Org string
+	Country                string // the registered country, often missing; not evidence of location
+	Range                  string
+	Registered, Updated    time.Time // zero when not given
+	Prefix                 string    // announced prefix
+	Origins                []Origin  // each origin ASN validated on its own
+	PTR                    []string
 }
 
 // Origin is one ASN announcing the prefix.
@@ -296,8 +301,12 @@ type ProbeHistory struct {
 	Enabled                            bool // recording is on; records may exist even when it is off
 	Samples, Valid, DistinctIPs        int
 	IPChanges, ASNChanges, KindChanges int
-	First, Last                        time.Time      // zero when there are no samples
-	Recent                             []HistoryPoint // at most 20, newest first
+	// Networks is how many network environments the records of the direct
+	// connection come from (changes are only counted within one); 0 for a
+	// node.
+	Networks    int
+	First, Last time.Time      // zero when there are no samples
+	Recent      []HistoryPoint // at most 20, newest first
 }
 
 // HistoryPoint is one recorded check.
