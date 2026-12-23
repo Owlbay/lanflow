@@ -236,3 +236,31 @@ func TestPhoneCaptureTouch(t *testing.T) {
 	settlePhone(tt)
 	checkTouchTargets(t, tt, "selection")
 }
+
+// TestPhoneCaptureRowButtons: a row has two buttons side by side, one that
+// opens the detail and its ⋯: a screen reader does not look inside a button.
+func TestPhoneCaptureRowButtons(t *testing.T) {
+	_, tt := phoneCapture(t)
+	const row = "login.example.com/oauth/token"
+	open, ok := tt.AccessByRole(ui.RoleButton, row)
+	if !ok {
+		t.Fatalf("no row: %q", tt.Texts())
+	}
+	for _, a := range tt.AccessAll() {
+		if a.Name != i18n.T("更多操作") || a.Bounds.Y+a.Bounds.H/2 < open.Bounds.Y || a.Bounds.Y+a.Bounds.H/2 > open.Bounds.Y+open.Bounds.H {
+			continue
+		}
+		if a.Bounds.X < open.Bounds.X+open.Bounds.W {
+			t.Errorf("⋯ at %+v is inside the row's button %+v", a.Bounds, open.Bounds)
+		}
+		if a.Bounds.W < env.TouchSize || a.Bounds.H < env.TouchSize || open.Bounds.H < env.TouchSize {
+			t.Errorf("too small for a finger: %+v, %+v", a.Bounds, open.Bounds)
+		}
+		tapAt(tt, a.Bounds)
+		if menu := tt.Menu(); len(menu) == 0 || menu[0] != i18n.T("重新发送") {
+			t.Errorf("⋯ has %q", menu)
+		}
+		return
+	}
+	t.Fatalf("the row's ⋯ is not read: %q", tt.Texts())
+}

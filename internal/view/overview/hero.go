@@ -283,7 +283,9 @@ func (p *Page) heroNode(c *ui.Context, st model.Status, rs []route) {
 	}
 	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Row(c).Center().Size(heroTile, heroTile).Shrink(0).Radius(z.MenuRadius).Background(k.Track).AccessHidden(true).Children(func() {
-			env.Text(c, env.TextBodyStrong, code).TextColor(k.Nav).SingleLine()
+			// The tile keeps its size, and so does what is in it.
+			size, _ := env.TextStyle(c, env.TextBodyStrong)
+			env.Text(c, env.TextBodyStrong, code).FontSize(size / env.TextScale(c)).TextColor(k.Nav).SingleLine()
 		})
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
 			t := env.OneLine(c, env.Text(c, env.TextHero, name))

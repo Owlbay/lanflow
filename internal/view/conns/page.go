@@ -172,8 +172,8 @@ var widestFigures = map[string]string{"down": "1011.3 KB/s", "up": "1011.3 KB/s"
 // enough for its title in the language shown (colwidth.Fit) and for its
 // figures, the texts as wide as there is room for, and, while the user has
 // chosen none, without the first of autoHidden that do not fit at their
-// narrowest. It is read again only
-// after a change of the settings, language, theme, text size or room.
+// narrowest, or, for 规则, leave 主机 less than hostWidth. It is read again
+// only after a change of the settings, language, theme, text size or room.
 func (p *Page) visibleColumns(c *ui.Context, room float32) []ui.TableColumn {
 	t := c.Theme()
 	// Measured at the size the cells are drawn at, which a tablet's is not
@@ -216,11 +216,15 @@ func (p *Page) visibleColumns(c *ui.Context, room float32) []ui.TableColumn {
 				}
 			}
 			colwidth.Figures(c, colwidth.Fit(c, cols), widestFigures)
-			if spare := room - colsWidth(cols); spare >= 0 {
+			spare := room - colsWidth(cols)
+			chosen := len(set) > 0
+			// 规则 goes as soon as 主机 cannot have what it wants beside it.
+			tight := !chosen && drop == 0 && spare < hostWidth-compactWidths["host"]
+			if spare >= 0 && !tight {
 				widen(cols, spare)
 				return cols
 			}
-			if len(set) > 0 || drop == len(autoHidden) {
+			if chosen || drop == len(autoHidden) {
 				colwidth.Shrink(c, cols, room, "host", "process", "rule", "chain")
 				return cols
 			}

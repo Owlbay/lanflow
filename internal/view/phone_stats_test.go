@@ -272,3 +272,38 @@ func TestStatsResetAsksWithCancel(t *testing.T) {
 		t.Error("Enter reset the statistics")
 	}
 }
+
+// TestPhoneStatsRowFigures: on a 360 wide phone the figures of a row of 进程
+// that has no room for them beside its name end at the row's end.
+func TestPhoneStatsRowFigures(t *testing.T) {
+	for _, order := range []string{"按上传排序", "按最近活动排序"} {
+		_, s, tt := newPhoneTest(t)
+		tt.SetSize(360, 2400)
+		s.navigate(env.Stats, "")
+		settleFrames(tt)
+		click(t, tt, i18n.T("更多"))
+		settleFrames(tt)
+		click(t, tt, i18n.T(order))
+		settleFrames(tt)
+		click(t, tt, i18n.T("进程"))
+		settleFrames(tt)
+		rows, list := 0, float32(0)
+		for _, r := range tt.AccessAll() { // the legend over the list has shares too
+			if r.Role == ui.RoleGroup && r.Name == "Google Chrome" {
+				list = r.Bounds.Y
+			}
+		}
+		for _, a := range tt.AccessAll() {
+			if !strings.HasSuffix(a.Name, "%") || a.Bounds.H == 0 || a.Bounds.Y < list {
+				continue
+			}
+			rows++
+			if end := a.Bounds.X + a.Bounds.W; end < 360-16-20-1 || end > 360-16-16+1 {
+				t.Errorf("%s: %q ends at %v: %+v", order, a.Name, end, a.Bounds)
+			}
+		}
+		if rows < 3 {
+			t.Fatalf("%s: %d shares: %q", order, rows, tt.Texts())
+		}
+	}
+}

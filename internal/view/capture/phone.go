@@ -216,10 +216,10 @@ func (p *Page) phoneList(c *ui.Context, rows []model.CaptureFlow, st model.Captu
 }
 
 // phoneRow is a request: its host over how it came out, its size and its
-// time. A tap opens the detail.
+// time. A tap opens the detail; the ⋯ beside is a button of its own, which a
+// screen reader would not find inside another.
 func (p *Page) phoneRow(c *ui.Context, f model.CaptureFlow, first, last bool, st model.CaptureStatus) {
 	k, z := env.Tokens(c), env.Sizes(c)
-	menu := func(m *ui.Menu) { p.rowMenu(c, m, f, st) }
 	var top, bottom float32
 	if first {
 		top = z.CardRadius
@@ -227,32 +227,36 @@ func (p *Page) phoneRow(c *ui.Context, f model.CaptureFlow, first, last bool, st
 	if last {
 		bottom = z.CardRadius
 	}
-	row := ui.ButtonBase(c).Row().FillWidth().MinHeight(z.TableRow).Padding(10, 4, 10, z.CardPad).Gap(12).
-		AlignItems(ui.Center).Justify(ui.Start).Label(rowLabel(f)).Background(k.Card).Radius(top, top, bottom, bottom)
-	if row.Pressed() {
-		row.Background(k.Hover.Over(k.Card))
-	}
+	row := ui.Row(c).FillWidth().MinHeight(z.TableRow).PaddingX(4).AlignItems(ui.Center).
+		Background(k.Card).Radius(top, top, bottom, bottom)
 	if !last {
 		row.Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, k.Hair, 0)
 		})
 	}
-	env.ContextMenu(c, row, menu)
+	env.ContextMenu(c, row, func(m *ui.Menu) { p.rowMenu(c, m, f, st) })
 	row.Children(func() {
-		p.appIcon(c, f)
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
-			env.OneLine(c, env.Text(c, env.TextBodyStrong, f.Host)).MinWidth(0)
-			ui.Row(c).Gap(6).GapY(2).AlignItems(ui.Center).Wrap().Children(func() {
-				p.result(c, f, st)
-				env.Num(c, env.TextCaption, phoneFigures(f)).TextColor(k.Muted).SingleLine()
+		open := ui.ButtonBase(c.Key("open")).Row().Grow(1).Shrink(1).Basis(0).MinWidth(0).MinHeight(env.TouchSize).
+			Padding(10, 12, 10, z.CardPad-4).Gap(12).AlignItems(ui.Center).Justify(ui.Start).Label(rowLabel(f))
+		if open.Pressed() {
+			row.Background(k.Hover.Over(k.Card))
+		}
+		open.Children(func() {
+			p.appIcon(c, f)
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
+				env.OneLine(c, env.Text(c, env.TextBodyStrong, f.Host)).MinWidth(0)
+				ui.Row(c).Gap(6).GapY(2).AlignItems(ui.Center).Wrap().Children(func() {
+					p.result(c, f, st)
+					env.Num(c, env.TextCaption, phoneFigures(f)).TextColor(k.Muted).SingleLine()
+				})
 			})
 		})
+		if open.Clicked() {
+			p.sel, p.selTitle = f.ID, f.Host
+			c.Invalidate() // the bar above still shows the list's title
+		}
 		p.rowButton(c, f, st)
 	})
-	if row.Clicked() {
-		p.sel, p.selTitle = f.ID, f.Host
-		c.Invalidate() // the bar above still shows the list's title
-	}
 }
 
 // phoneFigures are a row's size and how long it took, or, undecrypted, when

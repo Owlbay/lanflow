@@ -201,3 +201,29 @@ func TestSiteResultsWhole(t *testing.T) {
 		}
 	}
 }
+
+// TestPhoneSitesRoom: on a 360 wide phone 连通性 has the whole address of each
+// site beside the results, which stand 8 to 12 apart. In English, whose
+// results are wider, the longer addresses still end in "…".
+func TestPhoneSitesRoom(t *testing.T) {
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		a := longNodeAPI{fake.NewInstant(), 86, -1, -1}
+		tt := netOn(t, a, 360, 1600, lang, 1)
+		click(t, tt, i18n.T("连通性"))
+		settleFrames(tt)
+		for _, s := range a.Sites() {
+			host := strings.TrimPrefix(s.URL, "https://")
+			host, _, _ = strings.Cut(host, "/")
+			if lang == i18n.ZH {
+				whole(t, tt, host, 13, 400, 1, 360)
+			}
+		}
+		at := whole(t, tt, i18n.T("无法访问"), 13, 400, 1, 360)
+		if len(at) < 2 || at[0].Y != at[1].Y {
+			t.Fatalf("%s: no two results side by side: %+v", lang, at)
+		}
+		if gap := at[1].X - (at[0].X + at[0].W); gap < 7.9 || gap > 12 {
+			t.Errorf("%s: the results are %v apart", lang, gap)
+		}
+	}
+}

@@ -213,8 +213,10 @@ func (p *Page) row(c *ui.Context, pal *routePalette, r row, first, last bool) {
 				}
 			})
 			figures := ui.Row(c).Gap(10).GapY(2).AlignItems(ui.Baseline).Shrink(0)
-			if env.TextScale(c) > 1 {
+			if large {
 				figures.Wrap().Shrink(1).MinWidth(0)
+			} else {
+				figures.MarginStart(ui.Auto) // at the end also where they wrap to a line of their own
 			}
 			figures.Children(func() {
 				muted := func(x string) { env.Num(c, env.TextCaption, x).TextColor(k.Muted).SingleLine() }

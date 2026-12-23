@@ -577,9 +577,12 @@ func TestIOSUnaffectedByAndroidChanges(t *testing.T) {
 
 	s.navigate(env.Overview, "")
 	tt.Frame()
-	if _, ok := tt.Access(i18n.T("切换外观")); ok {
-		t.Fatalf("iOS Overview should not show Android appearance menu")
+	click(t, tt, i18n.T("更多"))
+	if menu := tt.Menu(); !slices.Contains(menu, i18n.T("重启内核")) || slices.Contains(menu, i18n.T("跟随系统")) {
+		t.Fatalf("iOS Overview's ⋯ should have the core's restart, not Android's appearance: %q", menu)
 	}
+	tt.Key(0, ui.KeyEscape)
+	settleFrames(tt)
 	if envtestHasScrolled(tt, i18n.T("分应用代理")) || envtestHasScrolled(tt, i18n.T("电池策略")) {
 		t.Fatalf("iOS Overview showed Android cards: %q", tt.Texts())
 	}

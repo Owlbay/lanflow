@@ -84,7 +84,7 @@ func (p *Page) siteRow(c *ui.Context, s model.SiteCheck, running, under bool) {
 			name()
 			via, direct := results()
 			via.Width(width).Shrink(0)
-			direct.Width(width).Shrink(0)
+			direct.Width(width).Shrink(0).Margin(0, 0, 0, 4) // with the row's gap, 8 between the two
 			p.siteMore(c, s)
 		})
 		return

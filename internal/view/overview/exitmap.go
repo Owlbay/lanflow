@@ -235,8 +235,8 @@ func (p *Page) exitMap(c *ui.Context, st model.Status, rs []route) {
 
 // mapBox is the globe itself: it turns under a drag, zooms with the wheel
 // or a pinch, and a click on a route opens its connections. The card
-// (exitMap) and the phone's 地图 (PhoneMap) draw it, before the rows of the
-// routes (routeRows), which say which line to bring out.
+// (exitMap) draws it before the rows of the routes (routeRows), which say
+// which line to bring out.
 func (p *Page) mapBox(c *ui.Context, rs []route, dests map[string][]dest, you *model.Place, guessed, run, direct bool) ui.Element {
 	m := ui.Box(c).Grow(1).Label(i18n.T("出口地图")).Description(p.desc.get(you, rs, dests))
 	p.view.lit = "" // until the rows, built next, say otherwise

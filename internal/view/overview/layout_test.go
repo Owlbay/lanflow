@@ -159,3 +159,26 @@ func TestPhoneFirstRunButtons(t *testing.T) {
 		}
 	}
 }
+
+// TestRegionCodeKeepsSize: the region's code beside the node is in a tile that
+// does not grow with the text, and so does not either.
+func TestRegionCodeKeepsSize(t *testing.T) {
+	size := func(scale float32) ui.Rect {
+		t.Helper()
+		e, _ := testEnv(fake.NewInstant())
+		tt := ui.NewTester(envtest.Themed(env.FormPhone, func(c *ui.Context) {
+			p := New(e)
+			p.heroNode(c, e.API.Status(), nil)
+		}), 390, 400)
+		tt.SetPreferences(ui.Preferences{TextScale: scale})
+		tt.Frame()
+		r, ok := tt.Find("JP")
+		if !ok || r.H == 0 {
+			t.Fatalf("no code: %q", tt.Texts())
+		}
+		return r
+	}
+	if one, two := size(1), size(2); one.W != two.W || one.H != two.H {
+		t.Errorf("the code grows from %+v to %+v", one, two)
+	}
+}
