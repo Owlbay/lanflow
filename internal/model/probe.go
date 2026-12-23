@@ -185,12 +185,16 @@ const (
 	UnlockPending = "pending" // not checked yet / running
 	UnlockYes     = "yes"     // 可用
 	UnlockNo      = "no"      // 不可用
-	UnlockPartial = "partial" // Netflix: 仅自制剧
+	UnlockPartial = "partial" // 部分可用: Note says what is not
 	UnlockError   = "error"   // the check itself failed (timeout…)
+	// Neither usable nor not: the service answered, but not with what
+	// tells which.
+	UnlockChallenge = "challenge" // 需要验证: a check that only a person passes
+	UnlockLimited   = "limited"   // 限流
+	UnlockUnknown   = "unknown"   // 无法判断
 	// Only for 更多服务 (ProbeState.Reach), which asks no more than
 	// whether a service can be reached.
 	UnlockReachable = "reachable" // 可达
-	UnlockChallenge = "challenge" // 需要验证
 )
 
 // UnlockResult is one service's verdict through an exit.
