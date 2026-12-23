@@ -23,6 +23,7 @@ const (
 
 // importDialog is the state of 从链接导入 (docs/design.md §6.1).
 type importDialog struct {
+	room     env.KeyboardRoom
 	open     bool
 	url      string
 	name     string
@@ -43,6 +44,7 @@ type importDialog struct {
 
 // editDialog is the state of 编辑订阅 (docs/design.md §6.2).
 type editDialog struct {
+	room     env.KeyboardRoom
 	open     bool
 	id       string
 	name     string
@@ -228,47 +230,49 @@ func (p *Page) importView(c *ui.Context) {
 	d := &p.imp
 	loading := d.phase == phaseLoading || d.phase == phaseDone
 	md := ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(env.DialogWidth(c, 420)).Gap(10).Children(func() {
-			ui.Text(c, i18n.T("从链接导入订阅")).FontSize(15).FontWeight(600)
-			field(c, i18n.T("订阅链接"), func() {
-				in := ui.TextInput(c.Key("url"), &d.url).Placeholder("https://").Label(i18n.T("订阅链接")).AutoFocus().ReadOnly(loading).Invalid(d.phase == phaseError)
-				if in.Submitted() {
-					p.doImport()
-				}
-			})
-			field(c, i18n.T("名称（可选）"), func() {
-				ui.TextInput(c.Key("name"), &d.name).Placeholder(i18n.T("留空则使用订阅提供的名称")).Label(i18n.T("订阅名称")).ReadOnly(loading)
-			})
-			ui.Checkbox(c, &d.use, i18n.T("导入后立即使用")).Disabled(loading)
-			ui.Collapsible(c, i18n.T("高级：User-Agent、通过代理下载"), &d.advanced, func() {
-				ui.Column(c).Gap(8).Padding(4, 0, 0, 0).Children(func() {
-					field(c, "User-Agent", func() {
-						ui.TextInput(c.Key("ua"), &d.ua).Placeholder(i18n.T("留空使用默认 User-Agent")).Label("User-Agent").ReadOnly(loading)
-					})
-					ui.Checkbox(c, &d.viaProxy, i18n.T("通过代理下载")).Disabled(loading)
-				})
-			})
-			if loading {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					for i, s := range []string{i18n.T("下载"), i18n.T("校验"), i18n.T("完成")} {
-						if i > 0 {
-							ui.Text(c, "→").FontSize(12).TextColor(t.TextMuted)
-						}
-						txt, col := s, t.TextMuted
-						switch {
-						case i < d.step:
-							txt, col = "✓ "+s, t.Success
-						case i == d.step:
-							col = t.Text
-						}
-						ui.Text(c, txt).FontSize(12).TextColor(col)
+		ui.Column(c).Width(env.DialogWidth(c, 420)).Gap(10).MinHeight(0).Shrink(1).Children(func() {
+			ui.Text(c, i18n.T("从链接导入订阅")).FontSize(15).FontWeight(600).Shrink(0)
+			env.DialogFields(c, p.e.Phone, 10, func() {
+				field(c, i18n.T("订阅链接"), func() {
+					in := ui.TextInput(c.Key("url"), &d.url).Placeholder("https://").Label(i18n.T("订阅链接")).AutoFocus().ReadOnly(loading).Invalid(d.phase == phaseError)
+					if in.Submitted() {
+						p.doImport()
 					}
 				})
-			}
-			if d.phase == phaseError && d.err != "" {
-				ui.Text(c, d.err).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Margin(6, 0, 0, 0).Children(func() {
+				field(c, i18n.T("名称（可选）"), func() {
+					ui.TextInput(c.Key("name"), &d.name).Placeholder(i18n.T("留空则使用订阅提供的名称")).Label(i18n.T("订阅名称")).ReadOnly(loading)
+				})
+				ui.Checkbox(c, &d.use, i18n.T("导入后立即使用")).Disabled(loading)
+				ui.Collapsible(c, i18n.T("高级：User-Agent、通过代理下载"), &d.advanced, func() {
+					ui.Column(c).Gap(8).Padding(4, 0, 0, 0).Children(func() {
+						field(c, "User-Agent", func() {
+							ui.TextInput(c.Key("ua"), &d.ua).Placeholder(i18n.T("留空使用默认 User-Agent")).Label("User-Agent").ReadOnly(loading)
+						})
+						ui.Checkbox(c, &d.viaProxy, i18n.T("通过代理下载")).Disabled(loading)
+					})
+				})
+				if loading {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						for i, s := range []string{i18n.T("下载"), i18n.T("校验"), i18n.T("完成")} {
+							if i > 0 {
+								ui.Text(c, "→").FontSize(12).TextColor(t.TextMuted)
+							}
+							txt, col := s, t.TextMuted
+							switch {
+							case i < d.step:
+								txt, col = "✓ "+s, t.Success
+							case i == d.step:
+								col = t.Text
+							}
+							ui.Text(c, txt).FontSize(12).TextColor(col)
+						}
+					})
+				}
+				if d.phase == phaseError && d.err != "" {
+					ui.Text(c, d.err).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
+				}
+			})
+			ui.Row(c).Gap(8).Justify(ui.End).Margin(6, 0, 0, 0).Shrink(0).Children(func() {
 				// The download cannot be stopped once started: 取消 would
 				// only hide a dialog whose import still lands.
 				if ui.Button(c, i18n.T("取消")).Disabled(loading).Clicked() {
@@ -289,6 +293,7 @@ func (p *Page) importView(c *ui.Context) {
 			})
 		})
 	})
+	env.AboveKeyboard(c, md, &d.room)
 	if md.Dismissed() && loading {
 		d.open = true // stay open while the import runs
 	}
@@ -388,32 +393,34 @@ func (p *Page) applyImport(c *ui.Context, r *importResult) {
 func (p *Page) editView(c *ui.Context) {
 	t := c.Theme()
 	d := &p.edit
-	ui.Modal(c, &d.open, func() {
-		ui.Column(c).Width(env.DialogWidth(c, 420)).Gap(10).Children(func() {
-			ui.Text(c, i18n.T("编辑订阅")).FontSize(15).FontWeight(600)
-			field(c, i18n.T("名称"), func() {
-				ui.TextInput(c.Key("name"), &d.name).Label(i18n.T("名称")).AutoFocus().Invalid(d.err != "" && strings.TrimSpace(d.name) == "")
+	md := ui.Modal(c, &d.open, func() {
+		ui.Column(c).Width(env.DialogWidth(c, 420)).Gap(10).MinHeight(0).Shrink(1).Children(func() {
+			ui.Text(c, i18n.T("编辑订阅")).FontSize(15).FontWeight(600).Shrink(0)
+			env.DialogFields(c, p.e.Phone, 10, func() {
+				field(c, i18n.T("名称"), func() {
+					ui.TextInput(c.Key("name"), &d.name).Label(i18n.T("名称")).AutoFocus().Invalid(d.err != "" && strings.TrimSpace(d.name) == "")
+				})
+				if d.isURL {
+					field(c, i18n.T("链接"), func() {
+						ui.TextInput(c.Key("url"), &d.url).Label(i18n.T("链接")).Invalid(d.err != "" && !isURL(d.url))
+					})
+					field(c, i18n.T("自动更新"), func() {
+						ui.Segmented(c, &d.auto, i18n.Options(autoLabels...)...).Label(i18n.T("自动更新"))
+					})
+					field(c, "User-Agent", func() {
+						ui.TextInput(c.Key("ua"), &d.ua).Placeholder(i18n.T("留空使用默认 User-Agent")).Label("User-Agent")
+					})
+					ui.Checkbox(c, &d.viaProxy, i18n.T("通过代理更新"))
+					field(c, i18n.T("下载超时（秒）"), func() {
+						ui.TextInput(c.Key("timeout"), &d.timeout).Placeholder(i18n.Tf("留空为 %d 秒", defaultTimeoutSec)).Width(120).FontFeatures("tnum").
+							Label(i18n.T("下载超时（秒）")).Invalid(d.err != "" && !validTimeout(d.timeout))
+					})
+				}
+				if d.err != "" {
+					ui.Text(c, d.err).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
+				}
 			})
-			if d.isURL {
-				field(c, i18n.T("链接"), func() {
-					ui.TextInput(c.Key("url"), &d.url).Label(i18n.T("链接")).Invalid(d.err != "" && !isURL(d.url))
-				})
-				field(c, i18n.T("自动更新"), func() {
-					ui.Segmented(c, &d.auto, i18n.Options(autoLabels...)...).Label(i18n.T("自动更新"))
-				})
-				field(c, "User-Agent", func() {
-					ui.TextInput(c.Key("ua"), &d.ua).Placeholder(i18n.T("留空使用默认 User-Agent")).Label("User-Agent")
-				})
-				ui.Checkbox(c, &d.viaProxy, i18n.T("通过代理更新"))
-				field(c, i18n.T("下载超时（秒）"), func() {
-					ui.TextInput(c.Key("timeout"), &d.timeout).Placeholder(i18n.Tf("留空为 %d 秒", defaultTimeoutSec)).Width(120).FontFeatures("tnum").
-						Label(i18n.T("下载超时（秒）")).Invalid(d.err != "" && !validTimeout(d.timeout))
-				})
-			}
-			if d.err != "" {
-				ui.Text(c, d.err).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Margin(6, 0, 0, 0).Children(func() {
+			ui.Row(c).Gap(8).Justify(ui.End).Margin(6, 0, 0, 0).Shrink(0).Children(func() {
 				if ui.Button(c, i18n.T("取消")).Clicked() {
 					d.open = false
 				}
@@ -423,6 +430,7 @@ func (p *Page) editView(c *ui.Context) {
 			})
 		})
 	})
+	env.AboveKeyboard(c, md, &d.room)
 }
 
 // saveEdit validates and saves the edited subscription.

@@ -46,6 +46,54 @@ func DialogMaxHeight(c *ui.Context, reserve float32) float32 {
 	return max(h-2*dialogMargin-40-reserve, 120)
 }
 
+// keyboardInset is the least of the bottom inset that means a phone's
+// keyboard is up: the home indicator and the system's bars take less.
+const keyboardInset = 100
+
+// KeyboardRoom is what a dialog remembers of the keyboard while it is open
+// (AboveKeyboard); its zero value is a dialog that has not seen one.
+type KeyboardRoom struct{ inset, height float32 }
+
+// AboveKeyboard moves panel, what ui.Modal returned, into the room a phone's
+// keyboard leaves, and caps its height to it: ui.Modal centers its panel in
+// the whole window, where the keyboard would cover the buttons. Without a
+// keyboard on the screen it changes nothing. Dialogs with text fields call
+// it, and put the fields in DialogFields, so that what no longer fits
+// scrolls and the buttons stay in view.
+//
+// Once moved, the panel stays there until the dialog closes (r lives in the
+// dialog's state): a finger coming down on a button takes the focus from the
+// field and so the keyboard away, and a panel moving back at that moment
+// would take the button from under the finger, losing the tap.
+func AboveKeyboard(c *ui.Context, panel ui.Element, r *KeyboardRoom) {
+	top, _, bottom, _ := c.SafeArea()
+	_, h := c.Size()
+	if r.height != h { // turned: the keyboard is another
+		*r = KeyboardRoom{height: h}
+	}
+	if bottom >= keyboardInset {
+		r.inset = max(r.inset, bottom)
+	}
+	if r.inset == 0 {
+		return
+	}
+	panel.Margin(top, 0, r.inset, 0).MaxHeight(max(h-top-r.inset-2*dialogMargin, 0))
+}
+
+// DialogFields draws a dialog's fields, gap apart, between its title and its
+// buttons (which take Shrink(0)). On a phone they scroll once the dialog is
+// lower than they are (AboveKeyboard); the dialog's own column then needs
+// MinHeight(0) and Shrink(1).
+func DialogFields(c *ui.Context, phone bool, gap float32, fields func()) {
+	if !PhoneUI || !phone {
+		ui.Column(c).Gap(gap).Children(fields)
+		return
+	}
+	ui.Scroll(c).MinHeight(0).Shrink(1).Children(func() {
+		ui.Column(c).Gap(gap).Children(fields)
+	})
+}
+
 // DialogOptions configure Dialog.
 type DialogOptions struct {
 	// Title is the bold heading; Icon, when set, draws before it (a
