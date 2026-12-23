@@ -440,7 +440,16 @@ func (p *Page) phoneCard(c *ui.Context, g model.ProxyGroup, n, now, fixed string
 	} else {
 		card = ui.Column(c.Key("card:" + n)).Label(n)
 	}
-	card.Column().Grow(1).Basis(0).Shrink(1).MinWidth(0).MinHeight(phoneCardH).Padding(10, 12).Gap(6).
+	// The border's width comes off the padding: the current card, whose
+	// border is wider, is as large as the others.
+	border := float32(0)
+	switch {
+	case cur:
+		border = 1.5
+	case env.Material() && !(selectable && card.Pressed()):
+		border = 1
+	}
+	card.Column().Grow(1).Basis(0).Shrink(1).MinWidth(0).MinHeight(phoneCardH).Padding(10-border, 12-border).Gap(6).
 		Radius(env.PhoneRadius).Background(t.Surface).AlignItems(ui.Stretch).
 		ContextMenu(func(m *ui.Menu) { p.phoneCardMenu(c, m, g, n, fixed, builtin, isGroup, px, names) })
 	if env.Material() {
