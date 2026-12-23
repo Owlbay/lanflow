@@ -1,0 +1,15 @@
+# T10 概览（手机）与首次使用
+指派：sonnet　　依赖：T07、T09
+
+背景：照 T09 的部件排成单列，两种平台同一布局。
+
+不能丢的功能：VPN 授权和拒绝后的提示；连接时长；错误文字和「查看日志」；缺内核、同步横幅；安卓的外观菜单（收进 ⋯）；直连 / 代理分流速率。安卓「分应用代理」「电池」卡移到「更多」（T07）。
+
+范围：
+- 改：`internal/view/overview/phone.go`；新建 `internal/view/overview/design_test.go`；`internal/view/phone_overview_test.go`、`internal/view/phone_snapshot_overview_test.go`；`internal/i18n/en_view_phone.go` 里概览的词条
+- 不许碰：T09 新建的文件（缺参数时停下报告）
+- 参考图：`PhoneHome`、`PhoneHomeOff`、`PhoneHomeError`、`PhoneHomeLarge`、`PhoneWelcome`、`AndroidHome`
+
+完成标准（另见 [spec.md](../spec.md) §12）：
+- [ ] `go test ./internal/view ./internal/view/overview -run "Phone|Android" -count=1` 通过
+- [ ] 360 宽、中英文、浅色深色没有横向溢出；文字 2 倍时小卡为单列

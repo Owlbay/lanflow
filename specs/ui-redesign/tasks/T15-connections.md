@@ -1,0 +1,16 @@
+# T15 连接页
+指派：sonnet　　依赖：T06、T07
+
+背景：宽表格换成卡片里的表格，手机两行列表。
+
+不能丢的功能：搜索、暂停、活动 / 已关闭、拓扑、按路由筛选、断开筛选结果 / 全部（确认）、CSV 导出、列显隐与列宽、按列排序、详情面板与宽度、行菜单、从连接添加规则、程序图标、每秒刷新、1000 行的性能。
+
+范围：
+- 改：`internal/view/conns/*.go`；`internal/view/colwidth/colwidth.go`；新建 `internal/view/conns/design_test.go`；`internal/view/snapshot_conns_test.go`、`internal/view/phone_conns_test.go`、`internal/view/phone_snapshot_conns_test.go`；`internal/i18n/en_view_conns.go`、`en_view_phone_conns.go`
+- 不许碰：`internal/app`；拓扑图的布局算法（只换颜色和线宽）
+- 参考图：`Conns`、`PadConns`、`PhoneConns`
+
+完成标准（另见 [spec.md](../spec.md) §12）：
+- [ ] `go test ./internal/view/conns ./internal/view/colwidth -count=1` 通过
+- [ ] 内容区 656 宽：依次隐藏规则、进程、时长；用户自己选过列时以用户的为准
+- [ ] 断开单个连接：行消失，没有提示条

@@ -1,0 +1,16 @@
+# T16 抓包页
+指派：opus　　依赖：T06、T07
+
+背景：桌面换样式；手机现在还是桌面表格，要做成两行列表加推入的详情。
+
+不能丢的功能：未启用时的说明；倒计时与延长；选择项编辑；HAR 两种导出；证书安装 / 导出 / 重建 / 移除 / 清理（保留确认）；各横幅；重放、编辑重放、复制为 cURL；正文搜索；证书固定标签；安卓不显示本页。
+
+范围：
+- 改：`internal/view/capture/*.go`；新建 `internal/view/capture/phone.go`、`internal/view/capture/design_test.go`；`internal/view/snapshot_capture_test.go`、`internal/view/phone_capture_test.go`；`internal/i18n/en_capture.go`
+- 不许碰：`internal/capture`；证书处理逻辑
+- 参考图：`Capture`、`PadCapture`、`PhoneCapture`；手机推入页参照 `internal/view/conns/phone.go`
+
+完成标准（另见 [spec.md](../spec.md) §12）：
+- [ ] `go test ./internal/view/capture -count=1` 通过
+- [ ] 新测试：手机点一行推入详情，返回后滚动位置不变；清空后撤销，记录还在
+- [ ] 开启解密走中间态，失败时开关回到关并显示原因

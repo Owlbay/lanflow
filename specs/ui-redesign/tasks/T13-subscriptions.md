@@ -1,0 +1,17 @@
+# T13 订阅与导入
+指派：opus　　依赖：T06、T07
+
+背景：删除当前订阅、撤销和导入弹层都在这里，是撤销机制的样板。
+
+不能丢的功能：更新进度 n/N；链接 / 文件 / 新建聚合三种导入；桌面拖入 YAML；深链预填；剪贴板预填；表头排序；双击启用；行菜单全部项；User-Agent、通过代理下载等高级项；到期、过期、更新失败的提示；手机左滑和下拉刷新；导入首个订阅后内核没起来时的提示；⌘R。
+
+范围：
+- 改：`internal/view/subs/page.go`、`dialogs.go`、`phone.go` 及测试（不含 `aggregate*`）；`internal/view/importlink.go`；`internal/view/snapshot_subs_test.go`、`internal/view/phone_subs_test.go`、`internal/view/phone_snapshot_subs_test.go`；`internal/i18n/en_view_subs.go`、`en_view_phone_subs.go`
+- 不许碰：`internal/view/subs/aggregate*.go`（T14）；`internal/app`
+- 参考图：`Subs`、`PadSubs`、`PhoneSubs`、`Import`、`PhoneImport`
+
+完成标准（另见 [spec.md](../spec.md) §12）：
+- [ ] `go test ./internal/view/subs ./internal/view -run "Sub|Import" -count=1` 通过
+- [ ] 新测试 `TestUndoDeleteSubscription`（spec 验收标准）
+- [ ] 新测试 `TestDeleteCurrentSubscription`：先切换再删；切换失败则不删；撤销后切回；唯一的订阅置灰
+- [ ] 新测试 `TestImportErrors`：空、`abc`、下载失败时弹层不关、原因在输入框下面

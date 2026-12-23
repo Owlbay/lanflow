@@ -1,0 +1,15 @@
+# T25 收尾：清理、无障碍、文档
+指派：opus　　依赖：T01–T24
+
+背景：删掉过渡代码，跨页面检查一遍，文档与实现对齐。
+
+范围：
+- 改：`internal/view/design_test.go`（删旧检查）、`internal/view/env/phone.go`（删没人用的 Material 部件）、各处不再使用的旧控件；新建 `internal/view/a11y_test.go`；`docs/design.md` §4–§11（§10 界面用语写入 spec §7.1 的原则和表）、`docs/phone-ui.md`、`docs/features.md`、`docs/limitations.md`、`README.md` 里的界面说明；`docs/prototype/`（标注已过时）
+- 不许碰：行为；发现行为问题时开列清单交主会话派回对应的卡
+- 参照：各卡报告的「文档」一栏
+
+完成标准（另见 [spec.md](../spec.md) §12）：
+- [ ] spec「验收标准」全部条目，逐条附命令输出或截图路径
+- [ ] 新测试 `TestLargeText`、`TestTouchTargets`（所有形态可点元素 ≥44，桌面除外）、`TestAllPagesHighContrast`
+- [ ] `go tool staticcheck` 或 CI 用的 staticcheck v0.8.2 没有未使用代码
+- [ ] 真机没验证的项写进 `docs/limitations.md`

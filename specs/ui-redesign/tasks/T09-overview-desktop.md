@@ -1,0 +1,24 @@
+# T09 概览（桌面、平板）与首次使用
+指派：opus　　依赖：T04、T06、T08
+
+背景：最重要的一页：连接状态、取消、错误处理都在这里。
+
+要做到：
+- 按 spec §8、§9.2。连接状态用 T06 的 `env/connstate.go`。
+- 今天的流量用 `TrafficStats(StatsToday)`，页面要订阅 `TopicStats`；按最终出口分色，配色用 T01 移到 env 的函数。
+- 平板用「嗅探」「抓包」两个开关代替系统代理和 TUN；安卓平板没有抓包，模式卡加宽。
+
+不能丢的功能：全部测速、更新订阅、重启内核；内核缺失（下载进度）、同步冲突横幅；系统代理、TUN（含权限组件引导与重装提示）；模式切换（内核停止时也能切）；实测出口；订阅用量、到期（剩余不足 7 天或已过期才显示）、更新失败；60 秒曲线及指向读数；本次累计、内存；复制终端代理命令（收进 ⋯）；直连模式说明。可拖动分隔条随新布局取消。
+
+范围：
+- 改：`internal/view/overview/page.go`、`divider.go`（删除）；新建 `internal/view/overview/hero.go`、`tiles.go`、`traffic.go`、`welcome.go`；`internal/view/overview/page_test.go`、`layout_test.go`；`internal/view/snapshot_overview_test.go`；`internal/i18n/en_view_overview.go`
+- 不许碰：`internal/view/overview/globe*.go`、`exitmap*.go`（T08）、`phone.go`（T10）；`internal/view/stats`
+- 参考图：`Main`、`PadHome`、`PadHomePortrait`、`Welcome`、`PadWelcome`
+
+完成标准（另见 [spec.md](../spec.md) §12）：
+- [ ] 新测试 `TestConnectStates`：spec §8.1 五种状态的文字、圆点、开关位置；ing 时点击调用 `CancelStart`
+- [ ] 新测试 `TestConnectOnlyStartsCore`：系统代理和 TUN 都关着时打开大开关，只调用了 `StartCore`，状态为 `idle`；点「打开系统代理」后变为「已连接」；关闭大开关后系统代理也关闭
+- [ ] 新测试 `TestPortConflict`：点「换端口」后用新端口启动成功
+- [ ] 新测试 `TestWelcome`：剪贴板有链接、没有链接、导入失败、导入成功后「开始连接」
+- [ ] 新测试 `TestTodayTraffic`：指到 13 点的柱子显示该小时数值，移开恢复总量
+- [ ] 内容区 656、788、968 三种宽度下没有截断
