@@ -9,6 +9,7 @@
 - `tailscale_builtin.go` 的 Auth key 说明在移动端写「本机的安全存储」。
 - 手机上是推入页、平板上是对话框的编辑界面，继续放在 `sectionDialogs`，否则窗口变窄时会消失；靠失去焦点保存的输入框，在「完成」里用 `field.take` 补存。
 - 启动时和改设置时调用 `env.SetHaptics(!ui.HapticsOff)`。
+- 手机顶部的横滑分栏做好后，去掉设置列表这一层：`phone_more.go` 的 `sections`、`settings`、`phoneSettingsPage`、`settingsIcons` 和「更多」里设置行的 `open`，`shell_phone.go` 随之改（这两个文件加进范围，只为此事）。保留 `phoneMore.direct`，否则「分应用代理」返回会先到「代理」。
 
 不能丢的功能：全部现有设置项；深链 `tab#label`、`override:<id>` 和定位高亮；DNS / 嗅探 / 高级的「应用、放弃」与离开时的确认；端口占用时的行内错误；手机推入的编辑页与选择页；安卓独有项；Wi-Fi 切订阅（删除改撤销）。
 

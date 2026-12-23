@@ -8,6 +8,8 @@
 要做到：
 - 首次导入触发的启动被用户取消（T04 的 `CancelStart`）后，`startFirst` 不再调用 `StartCore`，也不提示启动失败。
 - `subs/page.go`「需要重新输入链接」的提示在移动端写「本机的安全存储」，不写「凭据管理器」。
+- 手机外壳已经画大标题（T07）：删掉本页的 `env.LargeTitle` 调用和 `PhoneLargeTitle` 方法。有主按钮的页实现 `env.PhonePrimary`，外壳把它画在胶囊右边。
+- 手机列表加 `.TrackScroll(e.PhoneScroll(<页面>))`，最后一行之后留 `env.BarRoom(c)`，内容才不会被底栏挡住。
 
 范围：
 - 改：`internal/view/subs/page.go`、`dialogs.go`、`phone.go` 及测试（不含 `aggregate*`；`keyboard_test.go` 归本卡，T14 可改其中聚合的三项）；`internal/view/importlink.go`；`internal/view/snapshot_subs_test.go`、`internal/view/phone_subs_test.go`、`internal/view/phone_snapshot_subs_test.go`；`internal/i18n/en_view_subs.go`、`en_view_phone_subs.go`

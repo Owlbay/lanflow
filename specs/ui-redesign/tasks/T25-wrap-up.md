@@ -9,6 +9,8 @@
 - `docs/design.md` §5.1、`docs/architecture.md`、`docs/development.md`、`docs/exit-map.md`（22 行、§3.1、§5）、`docs/phone-ui.md:103` 仍写着陆地点阵、闲置摆动和循环动画，按 T08 的新画法改。
 - 检查手机上没有直接用 `env.Modal` 的表单，各处没有残留 `.Menu`、`.ContextMenu`、`ui.MenuButton`、`ui.Select`。`docs/design.md` §6.4 写明确认框默认「取消」；`docs/phone-ui.md` 第 33 行的提示条位置改为底栏上方。
 - 对话框滚动区（`env/dialog.go`、`env/sheet.go` 的 `ui.Scroll`）会把贴右边的控件的焦点环裁掉一截：滚动区左右各留约 4 的内边距，再用等量负外边距抵消，两个文件加进范围，补一个测试。
+- 安卓手机横屏且左右有安全区时，底栏底色没有铺满整屏：`shell_phone.go` 的 `phoneBottomBar` 用安全区左右值加负外边距和等量内边距，标签位置不变。
+- 删掉 `shell.go` 没人用的 `actSeg` 和 `env/phone.go` 的 `LargeTitle`；`docs/phone-ui.md` 的「各页」「测试」两节按新的标签、层级和拆分后的测试文件更新。
 
 范围：
 - 改：`internal/view/design_test.go`（删旧检查）、`internal/view/env/phone.go`（删没人用的 Material 部件）、各处不再使用的旧控件；新建 `internal/view/a11y_test.go`；`docs/design.md` §4–§11（§10 界面用语写入 spec §7.1 的原则和表）、`docs/phone-ui.md`、`docs/features.md`、`docs/limitations.md`、`README.md` 里的界面说明；`docs/prototype/`（标注已过时）

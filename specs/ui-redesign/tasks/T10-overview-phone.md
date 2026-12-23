@@ -6,6 +6,8 @@
 要做到：
 - `exitmap_routes.go` 的 `routes(time.Time)` 参数已经没用，允许删掉它并同步 `page.go`、`phone.go` 的调用。
 - 大开关的启动、停止和取消同 T09，不经过 `e.Run`。
+- 手机外壳已经画大标题（T07）：删掉本页的 `env.LargeTitle` 调用和 `PhoneLargeTitle` 方法。有主按钮的页实现 `env.PhonePrimary`，外壳把它画在胶囊右边。
+- 出口地图放进概览后（现在手机上暂时没有入口），删掉 `overview/phone.go` 里没人调用的 `PhoneMap`、`PhoneMapActions`。
 
 不能丢的功能：VPN 授权和拒绝后的提示；连接时长；错误文字和「查看日志」；缺内核、同步横幅；安卓的外观菜单（收进 ⋯）；直连 / 代理分流速率。安卓「分应用代理」「电池」卡移到「更多」（T07）。
 
