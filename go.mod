@@ -7,13 +7,13 @@ tool github.com/egoist/mygo/cmd/mygo
 require (
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/andybalholm/brotli v1.3.0
-	github.com/coder/websocket v1.8.16
-	github.com/dlclark/regexp2/v2 v2.14.0
-	github.com/dop251/goja v0.0.0-20261203221755-2444fb574d84
+	github.com/coder/websocket v1.8.17
+	github.com/dlclark/regexp2/v2 v2.16.0
+	github.com/dop251/goja v0.0.0-20261220122146-9812e7653544
 	github.com/egoist/mygo v0.11.1
-	github.com/klauspost/compress v1.20.5
-	github.com/oschwald/maxminddb-golang/v2 v2.9.1
-	golang.org/x/crypto v0.61.0
+	github.com/klauspost/compress v1.21.0
+	github.com/oschwald/maxminddb-golang/v2 v2.10.1
+	golang.org/x/crypto v0.62.0
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0

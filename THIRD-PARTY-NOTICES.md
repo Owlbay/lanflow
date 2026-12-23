@@ -91,7 +91,6 @@ On iOS, Mihomo v1.19.35 is linked as a library into the packet tunnel extension 
 | github.com/fsnotify/fsnotify | BSD-3-Clause |
 | github.com/gaukas/godicttls | BSD-3-Clause |
 | github.com/gobwas/httphead | MIT |
-| github.com/gobwas/pool | MIT |
 | github.com/gobwas/ws | MIT |
 | github.com/gofrs/uuid/v5 | MIT |
 | github.com/golang/snappy | BSD-3-Clause |
