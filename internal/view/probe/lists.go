@@ -153,6 +153,17 @@ func gapDetail(l model.ProbeList, family string) string {
 	return strings.Join(append(out, i18n.T("没有比对")), " · ")
 }
 
+// networksOnly reports whether of l, which does not count as compared with a,
+// the networks were: DROP lists ASNs too, and the local database has none
+// for a.
+func networksOnly(l model.ProbeList, a model.ExitAddress) bool {
+	if l.ID != "drop" || a.Local.ASN != "" || l.Entries == 0 {
+		return false
+	}
+	g := gapOf(l, family(a.IP))
+	return g == gapOther || g == gapFailed // failed: the copy from before was compared
+}
+
 // spamhausNote credits the data of DROP as its publisher asks, "" unless l
 // says what to credit.
 func spamhausNote(ls []model.ProbeList) string {
@@ -265,9 +276,18 @@ func (x exit) listed(a model.ExitAddress) row {
 
 	fam := family(a.IP)
 	var missed []model.ProbeList
-	stale := false
+	stale, half := false, ""
 	for _, l := range on {
 		switch {
+		case !hit[l.ID] && networksOnly(l, a):
+			why := i18n.T("本地库没有它的 ASN，只比对了网段")
+			half = i18n.Tf("%s：%s", listName(l.ID), why)
+			v := i18n.T("网段不在名单中") + " · " + why
+			if l.Error != "" {
+				stale = true
+				v += " · " + failedText(l) + " · " + i18n.Tf("仍在使用 %s 的版本", env.FmtDate(l.UpdatedAt))
+			}
+			r.detail = append(r.detail, kv{k: listName(l.ID), v: v})
 		case !hit[l.ID] && !slices.Contains(a.ListsChecked, l.ID):
 			missed = append(missed, l)
 			r.detail = append(r.detail, kv{k: listName(l.ID), v: gapDetail(l, fam)})
@@ -295,6 +315,9 @@ func (x exit) listed(a model.ExitAddress) row {
 	case len(clear) > 0:
 		parts = append(parts, i18n.Tf("未命中 %s", list(clear)))
 	}
+	if half != "" {
+		parts = append(parts, half)
+	}
 	r.text = strings.Join(append(parts, gapTexts(missed, fam)...), " · ")
 	if len(hits) > 0 {
 		return r
@@ -303,10 +326,10 @@ func (x exit) listed(a model.ExitAddress) row {
 	switch {
 	case hasGap(missed, fam, gapLoading):
 		r.dot = ""
-	case bad || len(clear) == 0 || hasGap(missed, fam, gapOther):
+	case bad || len(clear) == 0 || half != "" || hasGap(missed, fam, gapOther):
 		r.dot = "gray"
 	}
-	if len(clear) == 0 {
+	if len(clear) == 0 && half == "" {
 		r.hint = true
 		if r.dot != "" {
 			r.word = i18n.T("没有比对")

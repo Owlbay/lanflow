@@ -249,11 +249,12 @@ func (s *Service) matchLists(ip, asn string) (hits []model.ListHit, checked []st
 		return nil, nil
 	}
 	hits, checked = s.lists.Lookup(addr, ids)
-	if asn == "" || !slices.Contains(ids, iplist.DROP) {
+	if !slices.Contains(ids, iplist.DROP) {
 		return hits, checked
 	}
 	// The addresses and the networks are one list to the user: it is only
-	// clear of the exit when both were compared.
+	// clear of the exit when both were compared, which without an ASN the
+	// networks were not.
 	hit, compared := s.lists.LookupASN(asn)
 	if hit != nil {
 		hits = append(hits, *hit)

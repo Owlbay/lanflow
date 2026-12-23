@@ -317,6 +317,8 @@ func init() {
 
 			// Whom a check contacts, and what a source or a list left out.
 			"起源 ASN": "Origin ASN",
+			"本地库没有它的 ASN，只比对了网段": "ASN not known locally, only ranges compared",
+			"网段不在名单中":            "no range on the list",
 		}
 	})
 }

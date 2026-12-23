@@ -294,6 +294,39 @@ func TestListStates(t *testing.T) {
 	}
 }
 
+// Without the ASN of an address only the networks of DROP are compared with
+// it: the line says so, and is no "fine".
+func TestDropWithoutASN(t *testing.T) {
+	at := time.Date(2026, 12, 1, 8, 0, 0, 0, time.Local)
+	drop := model.ProbeList{ID: "drop", Enabled: true, Entries: 10, IPv4: 8, IPv6: 2, UpdatedAt: at}
+	tor := model.ProbeList{ID: "tor", Enabled: true, Entries: 10, IPv4: 10, UpdatedAt: at}
+	old, never := drop, model.ProbeList{ID: "drop", Enabled: true, Error: model.SourceTimeout}
+	old.Error = model.SourceTimeout
+	part := drop
+	part.Partial = true
+	const why = "本地库没有它的 ASN，只比对了网段"
+	for _, c := range []struct {
+		what, asn  string
+		lists      []model.ProbeList
+		checked    []string
+		word, text string
+		detail     string
+	}{
+		{"alone", "", []model.ProbeList{drop}, nil, "", "Spamhaus DROP：" + why, "网段不在名单中 · " + why},
+		{"with others", "", []model.ProbeList{tor, drop}, []string{"tor"}, "", "未命中 Tor · Spamhaus DROP：" + why, "网段不在名单中 · " + why},
+		{"old copy", "", []model.ProbeList{old}, nil, "", "Spamhaus DROP：" + why, "网段不在名单中 · " + why + " · 更新失败（超时） · 仍在使用 2026-12-01 的版本"},
+		{"never downloaded", "", []model.ProbeList{never}, nil, "没有比对", "更新失败：Spamhaus DROP", "更新失败（超时） · 没有比对"},
+		{"incomplete", "", []model.ProbeList{part}, nil, "没有比对", "下载不完整：Spamhaus DROP", "下载不完整 · 没有比对"},
+		{"known", "AS64500", []model.ProbeList{drop}, nil, "没有比对", "没有比对：Spamhaus DROP", "没有比对"},
+	} {
+		a := model.ExitAddress{IP: "203.0.113.10", Local: model.EndpointInfo{ASN: c.asn}, ListsChecked: c.checked}
+		r := exit{set: model.ProbeSettings{SpamhausDROP: true}, lists: c.lists}.listed(a)
+		if r.dot != "gray" || r.word != c.word || r.text != c.text || detail(r, "Spamhaus DROP") != c.detail {
+			t.Errorf("%s: %q %q %q, %q", c.what, r.dot, r.word, r.text, detail(r, "Spamhaus DROP"))
+		}
+	}
+}
+
 // A hit of DROP credits its publisher, with the copyright as published.
 func TestSpamhausCredit(t *testing.T) {
 	const credit = "数据：The Spamhaus Project · 2026-12-01 · (c) 2026 The Spamhaus Project SLU"

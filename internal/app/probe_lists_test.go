@@ -855,7 +855,8 @@ func TestProbeListsChecked(t *testing.T) {
 	all := append(slices.Clone(networkIDs), iplist.DROP)
 	// Without ASN-DROP a network is not clear of Spamhaus, a hit is one.
 	match("9.9.9.9", "AS64500", nil, networkIDs, all)
-	match("9.9.9.9", "", nil, all, all)
+	match("9.9.9.9", "", nil, networkIDs, all)
+	match(ipA, "", []string{iplist.AWS, iplist.DROP}, all, all)
 	match(ipA, "AS64500", []string{iplist.AWS, iplist.DROP}, all, all)
 	pub.set(func() { clear(pub.fail) })
 	if err := h.s.UpdateProbeLists([]string{iplist.DROP}); err != nil {
@@ -863,6 +864,8 @@ func TestProbeListsChecked(t *testing.T) {
 	}
 	waitLists(t, h)
 	match("9.9.9.9", "AS64500", nil, all, all)
+	// Nor is an address whose network the local database does not know.
+	match("9.9.9.9", "", nil, networkIDs, all)
 	match("9.9.9.9", "AS400000", []string{iplist.DROP}, all, all)
 	// Tor, AWS and Oracle have no IPv6 here: they do not apply.
 	v6 := []string{iplist.Google, iplist.Cloudflare, iplist.DROP}
