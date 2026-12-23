@@ -12,6 +12,7 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
@@ -425,6 +426,21 @@ func TestImportFirstCoreDoesNotStart(t *testing.T) {
 	}
 	if len(*toasts) != 1 || (*toasts)[0] != "已导入 新机场，但内核启动失败：permission denied" {
 		t.Errorf("toasts %v", *toasts)
+	}
+}
+
+// The service's error starts as the end of the sentence does, in each language.
+func TestImportedNotStartedSaysItOnce(t *testing.T) {
+	defer i18n.SetLang(i18n.Lang())
+	for lang, want := range map[string]string{
+		"zh": "已导入 A，但内核启动失败：boom。可在「日志」中查看详情，或重新启动。",
+		"en": "Imported A, but the core failed to start: boom. See Logs for details, or start it again.",
+	} {
+		i18n.SetLang(lang)
+		err := fmt.Errorf(i18n.T("内核启动失败：%v。可在「日志」中查看详情，或重新启动。"), "boom")
+		if got := importedNotStarted("A", err); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
 	}
 }
 

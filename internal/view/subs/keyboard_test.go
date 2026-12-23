@@ -116,3 +116,75 @@ func TestDialogErrorShows(t *testing.T) {
 		t.Fatalf("error %q at %+v (%v), the buttons at %+v", p.imp.err, msg, ok, button)
 	}
 }
+
+// TestDialogTapKeepsKeyboard: a tap on a dialog's button counts while the
+// keyboard is up. Were the button to take the focus from the field, the
+// keyboard would go as the finger comes down, and the dialog move the button
+// from under it.
+func TestDialogTapKeepsKeyboard(t *testing.T) {
+	if !env.PhoneUI {
+		t.Skip("no phone interface in this build")
+	}
+	const w, h, top, keys, home = 402, 874, 62, 336, 34
+	for _, d := range []struct {
+		name string
+		open func(p *Page) *bool
+	}{
+		{"import", func(p *Page) *bool { p.imp = importDialog{open: true}; return &p.imp.open }},
+		{"edit", func(p *Page) *bool {
+			p.edit = editDialog{open: true, isURL: true, name: "A", url: "https://a"}
+			return &p.edit.open
+		}},
+	} {
+		t.Run(d.name, func(t *testing.T) {
+			e, _ := testEnv(fake.NewInstant())
+			e.Phone = true
+			p := New(e)
+			open := d.open(p)
+			tt := ui.NewTester(p.View, w, h)
+			// The keyboard is up while a field takes text.
+			follow := func() bool {
+				up, _ := tt.TextInputActive()
+				if up {
+					tt.SetInsets(top, 0, keys, 0)
+				} else {
+					tt.SetInsets(top, 0, home, 0)
+				}
+				tt.Frame()
+				return up
+			}
+			tt.Frame()
+			if !follow() {
+				t.Fatal("no field takes text")
+			}
+			tap := func(role ui.Role, name string) {
+				t.Helper()
+				b, ok := tt.AccessByRole(role, name)
+				if !ok {
+					t.Fatalf("no %s", name)
+				}
+				x, y := b.Bounds.X+b.Bounds.W/2, b.Bounds.Y+b.Bounds.H/2
+				tt.FingerDown(x, y)
+				follow()
+				if now, _ := tt.AccessByRole(role, name); now.Bounds.Y != b.Bounds.Y {
+					t.Errorf("%s went from %v to %v under the finger", name, b.Bounds.Y, now.Bounds.Y)
+				}
+				tt.FingerUp(x, y)
+				tt.Frame()
+			}
+			if d.name == "import" {
+				tap(ui.RoleCheckBox, "导入后立即使用")
+				if !p.imp.use {
+					t.Error("the tap on the checkbox was lost")
+				}
+			}
+			tap(ui.RoleButton, "取消")
+			if *open {
+				t.Fatal("the tap on 取消 was lost")
+			}
+			if follow() {
+				t.Error("the keyboard stays without the dialog")
+			}
+		})
+	}
+}
