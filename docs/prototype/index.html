@@ -1054,7 +1054,7 @@ function pageRules(){
         <td>${esc(targetText(r.target))}</td><td class="r num">${r.hits||'<span class="t3">0</span>'}</td><td class="t2">${r.hits?r.at:'—'}</td>
         <td style="width:64px;text-align:right"><button class="btn sm" data-act="rule-off" data-v="${r.i}" title="仅本次运行有效，重新加载配置后恢复">${r.off?'恢复':'停用'}</button></td></tr>`).join('')
       :`<tr><td colspan="7" class="t2" style="text-align:center;height:60px">没有匹配“${esc(S.ruleQ)}”的规则</td></tr>`}</tbody></table></div>
-      <div class="foot-hint">命中次数自本次内核启动起统计。「停用」只在本次运行有效，重新加载配置后恢复；要长期修改，请使用自定义规则或覆写。</div>
+      <div class="foot-hint">命中次数自上次加载配置起统计。「停用」只在本次运行有效，重新加载配置后恢复；要长期修改，请使用自定义规则或覆写。</div>
       <div class="ghead">规则集 <span class="tag gray">P2</span></div><div class="group">
         <div class="row"><div class="lbl">anti-ad<div class="desc">域名 · 82,341 条 · 更新于昨天</div></div><button class="btn" disabled>更新</button></div>
         <div class="row"><div class="lbl">telegram-cidr<div class="desc">IP 段 · 18 条 · 更新于 3 天前</div></div><button class="btn" disabled>更新</button></div></div>`;

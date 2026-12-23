@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -26,12 +27,13 @@ import (
 // jumpHighlightDuration is how long a jumped-to rule stays highlighted.
 const jumpHighlightDuration = 2 * time.Second
 
-// ruleKey identifies a runtime rule by type and payload without allocating
-// a concatenated string key on lookup.
-type ruleKey struct {
-	typ     string
-	payload string
-}
+// While the page is shown and the core runs, the hit counts are fetched
+// every refreshEvery (env.API.RefreshRules); a list read as empty is read
+// again after emptyRetry.
+const (
+	refreshEvery = 10 * time.Second
+	emptyRetry   = 3 * time.Second
+)
 
 // colsKey keys the cached fitted table columns by language and theme font metrics.
 type colsKey struct {
@@ -69,24 +71,32 @@ type Page struct {
 	highlightCustomID  string
 	highlightUntil     time.Time
 	pendingPhoneJump   int
+	pendingCustomJump  string // ID of the row to scroll to in a short custom list
 
 	// 测试… dialog
 	testOpen bool
 	testHost string
+	testSig  uint64 // sig when the test began, 0 = no list was read yet
 
 	// sub caches which subscription rules match the query, in the order
-	// shown; see subRows. stale is set when TopicRules fires; subsStale
-	// is set when TopicSubs fires.
+	// shown; see subRows. stale is set when TopicRules fires, hitsStale
+	// when TopicRuleHits does (only Rules() changed), subsStale when
+	// TopicSubs does.
 	sub              subCache
 	stale            *env.Stale
+	hitsStale        *env.Stale
 	subsStale        *env.Stale
 	rules            []model.Rule
 	rulesOK          bool
+	rulesEmpty       bool // the last read was empty: read again soon
 	rulesGen         uint64
+	sig              uint64    // rulesSig(rules), kept while hidden
+	refreshAt        time.Time // when to fetch the hit counts next, zero = now
+	refreshing       atomic.Bool
 	subGen           uint64
 	disabledCount    int
 	disabledCountGen uint64
-	customHits       map[ruleKey]model.Rule
+	customHits       map[string]model.Rule // by CustomID
 	customHitsGen    uint64
 	customRules      []model.CustomRule
 	customOK         bool
@@ -107,6 +117,7 @@ type Page struct {
 	testing    bool
 	testResult *model.RuleMatch
 	testErr    string
+	testStale  bool // the result was dropped: the rules changed since
 }
 
 // New returns the page.
@@ -118,6 +129,7 @@ func New(e *env.Env) *Page {
 		highlightRuleIndex: -1,
 		pendingPhoneJump:   -1,
 		stale:              env.Watch(e.API, app.TopicRules),
+		hitsStale:          env.Watch(e.API, app.TopicRuleHits),
 		subsStale:          env.Watch(e.API, app.TopicSubs),
 	}
 	p.table.Sort = &p.sort
@@ -131,8 +143,9 @@ func New(e *env.Env) *Page {
 }
 
 // Hidden releases cached runtime rules and filtered index slices when hidden.
+// The hit counts are fetched again as soon as the page shows.
 func (p *Page) Hidden() {
-	p.rules, p.rulesOK = nil, false
+	p.forgetRules()
 	p.disabledCount, p.disabledCountGen = 0, 0
 	p.customHits, p.customHitsGen = nil, 0
 	p.customRules, p.customOK = nil, false
@@ -141,10 +154,20 @@ func (p *Page) Hidden() {
 	p.subName, p.subNameOK = "", false
 	p.sub = subCache{}
 	p.highlightRuleIndex, p.highlightCustomID, p.highlightUntil = -1, "", time.Time{}
-	p.pendingPhoneJump = -1
+	p.pendingPhoneJump, p.pendingCustomJump = -1, ""
+}
+
+// forgetRules drops the runtime rules, for a page that is hidden or a core
+// that stopped; the next liveRules reads and fetches them at once.
+func (p *Page) forgetRules() {
+	p.rules, p.rulesOK, p.rulesEmpty = nil, false, false
+	p.refreshAt = time.Time{}
 }
 
 func (p *Page) checkRulesStale() {
+	if p.hitsStale != nil && p.hitsStale.Take() {
+		p.rulesOK = false
+	}
 	if p.stale == nil || p.stale.Take() {
 		p.rulesOK = false
 		p.customOK = false
@@ -155,11 +178,57 @@ func (p *Page) checkRulesStale() {
 func (p *Page) loadRules() []model.Rule {
 	p.checkRulesStale()
 	if !p.rulesOK {
-		p.rules = p.e.API.Rules()
 		p.rulesOK = true
-		p.rulesGen++
+		rules := p.e.API.Rules()
+		// A running core has rules: an empty list is a read that failed or
+		// came before the first fetch. The last list stays until liveRules
+		// reads again.
+		p.rulesEmpty = len(rules) == 0
+		if !p.rulesEmpty || len(p.rules) == 0 {
+			p.rules = rules
+			p.rulesGen++
+			if !p.rulesEmpty {
+				p.sig = rulesSig(rules)
+			}
+		}
 	}
 	return p.rules
+}
+
+// liveRules is loadRules for the page on screen: it keeps the hit counts
+// coming while the view is built. The frame it asks for also moves the
+// relative times on (「刚刚」, 「1 分钟前」), which on a phone nothing else
+// would. No frame is built while the page or the window is out of sight, so
+// the fetches stop with it.
+func (p *Page) liveRules(c *ui.Context) []model.Rule {
+	now := c.Now()
+	if !now.Before(p.refreshAt) {
+		p.refreshAt = now.Add(refreshEvery)
+		if p.rulesEmpty {
+			p.rulesOK = false
+		}
+		p.fetchHits()
+	}
+	rules := p.loadRules()
+	if p.rulesEmpty && p.refreshAt.Sub(now) > emptyRetry {
+		p.refreshAt = now.Add(emptyRetry)
+	}
+	c.After(p.refreshAt.Sub(now))
+	return rules
+}
+
+// fetchHits asks the service for the hit counts, off the UI thread: in a
+// window of its own process it is a call to the service. What changed comes
+// back as TopicRuleHits or TopicRules.
+func (p *Page) fetchHits() {
+	if !p.refreshing.CompareAndSwap(false, true) {
+		return
+	}
+	p.e.Run(func() error {
+		defer p.refreshing.Store(false)
+		p.e.API.RefreshRules()
+		return nil
+	}, "")
 }
 
 func (p *Page) loadCustomRules() []model.CustomRule {
@@ -200,9 +269,9 @@ func sameRuleSlice(a, b []model.Rule) bool {
 	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
-// loadCustomHits builds and caches a lookup map of custom runtime rules keyed
-// by ruleKey, rebuilt only when p.rulesGen changes.
-func (p *Page) loadCustomHits(rules []model.Rule) map[ruleKey]model.Rule {
+// loadCustomHits builds and caches a lookup map of the runtime rules made from
+// custom rules, keyed by CustomID, rebuilt only when p.rulesGen changes.
+func (p *Page) loadCustomHits(rules []model.Rule) map[string]model.Rule {
 	fromCache := p.rulesGen != 0 && sameRuleSlice(rules, p.rules)
 	if fromCache && p.customHitsGen == p.rulesGen {
 		return p.customHits
@@ -211,11 +280,11 @@ func (p *Page) loadCustomHits(rules []model.Rule) map[ruleKey]model.Rule {
 		clear(p.customHits)
 	}
 	for i := range rules {
-		if rules[i].Custom {
+		if id := rules[i].CustomID; id != "" {
 			if p.customHits == nil {
-				p.customHits = make(map[ruleKey]model.Rule)
+				p.customHits = make(map[string]model.Rule)
 			}
-			p.customHits[ruleKey{typ: rules[i].Type, payload: rules[i].Payload}] = rules[i]
+			p.customHits[id] = rules[i]
 		}
 	}
 	if fromCache {
@@ -287,9 +356,13 @@ func (p *Page) View(c *ui.Context) {
 			if running {
 				p.testOpen = true
 			}
-		} else if q, ok := env.TakeQuery(a); ok { // the global search
-			p.query = q
+		} else if q, ok := env.TakeQuery(a); ok { // the global search, the statistics
+			// The rule asked for must not be hidden by a filter left on.
+			p.query, p.filter, p.onlyHit, p.onlyDisabled = q, 0, false, false
 		}
+	}
+	if !running {
+		p.forgetRules()
 	}
 	if env.PhoneUI && e.Phone {
 		p.phoneView(c, t, running)
@@ -311,7 +384,7 @@ func (p *Page) View(c *ui.Context) {
 		// No page scrolling (docs/design.md §4): the subscription rules
 		// table takes the height left and scrolls inside; a long list
 		// of custom rules scrolls in its own box.
-		rules := p.loadRules()
+		rules := p.liveRules(c)
 		ui.Column(c).Grow(1).Padding(4, 24, 20, 24).Gap(20).Clip().Children(func() {
 			if p.filter != 2 {
 				p.customSection(c, t, rules)
@@ -436,7 +509,7 @@ const bigCustom = 50
 
 func (p *Page) customSection(c *ui.Context, t *ui.Theme, runtime []model.Rule) {
 	all := p.loadCustomRules()
-	var hits map[ruleKey]model.Rule
+	var hits map[string]model.Rule
 	if len(all) > 0 {
 		hits = p.loadCustomHits(runtime)
 	}
@@ -513,22 +586,26 @@ func customRuleBounds(rule model.CustomRule, all []model.CustomRule) (first, las
 }
 
 // customRows draws the custom rules as rows.
-func (p *Page) customRows(c *ui.Context, t *ui.Theme, list, all []model.CustomRule, hits map[ruleKey]model.Rule, q string) {
+func (p *Page) customRows(c *ui.Context, t *ui.Theme, list, all []model.CustomRule, hits map[string]model.Rule, q string) {
 	for i := range list {
 		p.customRow(c, t, list, i, all, hits, q)
 	}
 }
 
 // customRow draws the custom rule list[i].
-func (p *Page) customRow(c *ui.Context, t *ui.Theme, list []model.CustomRule, i int, all []model.CustomRule, hits map[ruleKey]model.Rule, q string) {
+func (p *Page) customRow(c *ui.Context, t *ui.Theme, list []model.CustomRule, i int, all []model.CustomRule, hits map[string]model.Rule, q string) {
 	e := p.e
 	r := list[i]
 	rule := r
 	first, last := customRuleBounds(rule, all)
-	h, hasHit := hits[ruleKey{typ: r.Type, payload: r.Payload}]
+	h, hasHit := hits[r.ID]
 	row := ui.Row(c.Key(r.ID)).Gap(10).MinHeight(40).PaddingX(12)
 	if p.isCustomHighlighted(rule.ID) {
 		row.Background(t.Accent.Alpha(0.12))
+	}
+	if p.pendingCustomJump != "" && p.pendingCustomJump == rule.ID {
+		p.pendingCustomJump = ""
+		row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
 	}
 	row.Children(func() {
 		e.Kit.Tag(c, env.RuleTypeName(rule.Type), "gray")
@@ -613,11 +690,7 @@ func rulesSig(rules []model.Rule) uint64 {
 	for i := range rules {
 		r := &rules[i]
 		h = (h ^ uint64(r.Index)) * fnvPrime64
-		if r.Custom {
-			h = (h ^ 1) * fnvPrime64
-		} else {
-			h *= fnvPrime64
-		}
+		h = fnvWriteString(h, r.CustomID)
 		h = fnvWriteString(h, r.Type)
 		h = fnvWriteString(h, r.Payload)
 		h = fnvWriteString(h, r.Proxy)
@@ -715,7 +788,9 @@ func (p *Page) subRows(rules []model.Rule) (pos []int, total int) {
 	// the fingerprint over every rule's strings is not taken per build.
 	sig := sc.sig
 	if sc.match == nil || sc.n != len(rules) || p.subGen != p.rulesGen {
-		sig = rulesSig(rules)
+		if sig = p.sig; !fromCache || sig == 0 {
+			sig = rulesSig(rules)
+		}
 		p.subGen = p.rulesGen
 	}
 	hitMask := sc.hitMask
@@ -938,7 +1013,7 @@ func (p *Page) subSection(c *ui.Context, t *ui.Theme, rules []model.Rule) {
 				p.cell(c, t, at(row), col, q)
 			}).FillWidth().Grow(1).Radius(8).Border(1, t.Border).Label(i18n.T("订阅规则"))
 		}
-		ui.Text(c, i18n.T("命中次数自本次内核启动起统计。「停用」只在本次运行有效，重新加载配置后恢复；要长期修改，请使用自定义规则或覆写。")).
+		ui.Text(c, i18n.T("命中次数自上次加载配置起统计。「停用」只在本次运行有效，重新加载配置后恢复；要长期修改，请使用自定义规则或覆写。")).
 			FontSize(11).TextColor(t.TextMuted)
 	})
 }
@@ -1105,8 +1180,11 @@ func (p *Page) testDialog(c *ui.Context, t *ui.Theme) {
 	if !p.testOpen {
 		return
 	}
+	if p.testOutdated() {
+		p.dropTestResult()
+	}
 	p.mu.Lock()
-	res, errText, testing := p.testResult, p.testErr, p.testing
+	res, errText, testing, stale := p.testResult, p.testErr, p.testing, p.testStale
 	p.mu.Unlock()
 	width := float32(520)
 	if p.e.Phone {
@@ -1135,6 +1213,8 @@ func (p *Page) testDialog(c *ui.Context, t *ui.Theme) {
 				ui.Text(c, errText).FontSize(12).TextColor(t.Danger)
 			case res != nil:
 				p.testResultView(c, t, *res)
+			case stale:
+				ui.Text(c, i18n.T("规则已变化，请重新测试。")).FontSize(12).TextColor(t.TextMuted)
 			}
 			ui.Text(c, i18n.T("测试会经内核实际访问一次该地址，再读取命中的规则。")).FontSize(11).TextColor(t.TextMuted)
 			ui.Row(c).Justify(ui.End).Children(func() {
@@ -1227,67 +1307,94 @@ func (p *Page) quickAddRuleFromMatch(r model.RuleMatch) model.CustomRule {
 	}
 }
 
-func (p *Page) jumpToRule(r model.RuleMatch) (int, bool) {
-	var rules []model.Rule
-	var custom []model.CustomRule
-	if p.e != nil {
-		rules = p.loadRules()
-		if r.Custom {
-			custom = p.loadCustomRules()
+// testOutdated reports whether the rules are not those a test result was
+// read against: its numbers would point at other rules.
+func (p *Page) testOutdated() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.testResult != nil && p.testSig != 0 && p.testSig != p.sig
+}
+
+// dropTestResult clears a result that no longer fits the rules; the dialog
+// says so in its place.
+func (p *Page) dropTestResult() {
+	p.mu.Lock()
+	p.testResult, p.testStale = nil, true
+	p.mu.Unlock()
+}
+
+// testedRule finds the rule of a test result in rules: by its ID when it is
+// a custom one, else by its position. It is nil when the rule there is no
+// longer the one tested.
+func testedRule(rules []model.Rule, r model.RuleMatch) *model.Rule {
+	for i := range rules {
+		x := &rules[i]
+		if x.CustomID != r.CustomID || (r.CustomID == "" && x.Index != r.RuleIndex) {
+			continue
 		}
-	} else {
-		rules = p.rules
-		custom = p.customRules
+		text := x.Type
+		if x.Payload != "" {
+			text += "," + x.Payload
+		}
+		if text != r.Rule {
+			return nil
+		}
+		return x
+	}
+	return nil
+}
+
+func (p *Page) jumpToRule(r model.RuleMatch) (int, bool) {
+	rules := p.loadRules()
+	if p.testOutdated() {
+		p.dropTestResult()
+		return -1, false
+	}
+	var custom []model.CustomRule
+	if r.CustomID != "" {
+		custom = p.loadCustomRules()
 	}
 	return p.jumpToRuleIn(rules, custom, r)
 }
 
 // jumpToRuleIn closes the test dialog, clears any filters that would hide r,
-// scrolls the list/table to the matched rule, and marks it for brief highlight.
+// scrolls the list/table to the matched rule, and marks it for brief
+// highlight. When the rule is gone or another one took its place, the dialog
+// stays and asks for a new test.
 func (p *Page) jumpToRuleIn(rules []model.Rule, custom []model.CustomRule, r model.RuleMatch) (int, bool) {
-	p.testOpen = false
 	if r.RuleIndex < 0 {
+		p.testOpen = false
 		return -1, false
 	}
-	if r.Custom {
-		var targetRule *model.Rule
-		for i := range rules {
-			if rules[i].Index == r.RuleIndex {
-				targetRule = &rules[i]
-				break
-			}
-		}
+	target := testedRule(rules, r)
+	if target == nil || (r.CustomID != "" && !slices.ContainsFunc(custom, func(cr model.CustomRule) bool { return cr.ID == r.CustomID })) {
+		p.dropTestResult()
+		return -1, false
+	}
+	p.testOpen = false
+	if r.CustomID != "" {
 		if p.filter == 2 {
 			p.filter = 0
 		}
 		findCustom := func(list []model.CustomRule) int {
-			if targetRule == nil {
-				return -1
-			}
-			for i, cr := range list {
-				if cr.Type == targetRule.Type && cr.Payload == targetRule.Payload {
-					return i
-				}
-			}
-			return -1
+			return slices.IndexFunc(list, func(cr model.CustomRule) bool { return cr.ID == r.CustomID })
 		}
 		list := p.filteredCustomRules(custom, p.lowerQuery())
 		idx := findCustom(list)
-		if idx < 0 && p.query != "" {
+		if idx < 0 {
 			p.query = ""
 			list = p.filteredCustomRules(custom, "")
 			idx = findCustom(list)
 		}
-		if idx < 0 {
-			return -1, false
-		}
-		p.highlightRuleIndex = r.RuleIndex
-		p.highlightCustomID = list[idx].ID
+		p.highlightRuleIndex = target.Index
+		p.highlightCustomID = r.CustomID
 		p.highlightUntil = time.Now().Add(jumpHighlightDuration)
 		if len(list) > bigCustom {
 			p.customList.ScrollTo(idx, ui.Center)
+		} else {
+			p.pendingCustomJump = r.CustomID
 		}
-		p.pendingPhoneJump = r.RuleIndex
+		p.pendingPhoneJump = target.Index
 		return idx, true
 	}
 
@@ -1359,7 +1466,8 @@ func (p *Page) runTest() {
 		p.mu.Unlock()
 		return
 	}
-	p.testing, p.testErr, p.testResult = true, "", nil
+	p.testing, p.testErr, p.testResult, p.testStale = true, "", nil, false
+	p.testSig = p.sig
 	p.mu.Unlock()
 	e.Run(func() error {
 		res, err := e.API.TestRule(host)
@@ -1380,5 +1488,5 @@ func (p *Page) runTest() {
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own).
 func (p *Page) Topics() []app.Topic {
-	return []app.Topic{app.TopicStatus, app.TopicRules, app.TopicProxies, app.TopicSubs}
+	return []app.Topic{app.TopicStatus, app.TopicRules, app.TopicRuleHits, app.TopicProxies, app.TopicSubs}
 }
