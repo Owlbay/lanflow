@@ -1657,17 +1657,17 @@ func fakeLeakItems(tun bool, domain string) []model.LeakItem {
 	var items []model.LeakItem
 	if tun {
 		items = []model.LeakItem{
-			{Name: "DNS", Status: model.LeakOK, Summary: i18n.T("系统 DNS 请求经过澜流"), Detail: i18n.T("系统解析器返回的是澜流分配的 Fake-IP，说明应用的域名查询已由内核处理，不会直接发给运营商的 DNS。")},
-			{Name: "IPv6", Status: model.LeakOK, Summary: i18n.T("本机没有可用的公网 IPv6"), Detail: i18n.T("没有 IPv6 连接，也就不存在 IPv6 流量绕过代理的问题。")},
-			{Name: model.LeakItemWebRTC, Status: model.LeakOK, Summary: i18n.Tf("WebRTC（UDP）流量经过澜流，出口 %s", "45.76.211.38"), Detail: i18n.T("STUN 服务器看到的是代理出口地址，说明直接发出的 UDP 已被接管；浏览器的 WebRTC 不会暴露真实 IP。"), Rows: fakeLeakRTCRows("45.76.211.38")},
+			{Name: "DNS", Status: model.LeakOK, Summary: i18n.T("系统 DNS 请求经过澜流"), Detail: i18n.T("系统解析器返回的是澜流分配的 Fake-IP。")},
+			{Name: "IPv6", Status: model.LeakOK, Summary: i18n.T("本机没有可用的公网 IPv6")},
+			{Name: model.LeakItemWebRTC, Status: model.LeakOK, Summary: i18n.Tf("WebRTC（UDP）流量经过澜流，出口 %s", "45.76.211.38"), Detail: i18n.T("浏览器的 WebRTC 不会暴露真实 IP。"), Rows: fakeLeakRTCRows("45.76.211.38")},
 			fakeLeakIPType(),
 			fakeLeakDNSCmp(domain, "198.18.0.7"),
 		}
 	} else {
 		items = []model.LeakItem{
-			{Name: "DNS", Status: model.LeakWarn, Summary: i18n.T("仅遵守系统代理的应用由澜流解析域名"), Detail: i18n.Tf("系统代理模式下，浏览器等遵守系统代理的应用把域名交给澜流处理，不会泄漏；不遵守系统代理的程序直接使用系统 DNS（%s）。要让所有应用的 DNS 请求经过澜流，请开启 TUN 模式。", "192.168.1.1")},
-			{Name: "IPv6", Status: model.LeakOK, Summary: i18n.T("本机没有可用的公网 IPv6"), Detail: i18n.T("没有 IPv6 连接，也就不存在 IPv6 流量绕过代理的问题。")},
-			{Name: model.LeakItemWebRTC, Status: model.LeakWarn, Summary: i18n.Tf("浏览器的 WebRTC 会暴露真实 IP（%s）", "116.227.38.12"), Detail: i18n.T("系统代理模式只覆盖 TCP 的 HTTP/HTTPS 请求，而浏览器的 WebRTC 直接用 UDP 向 STUN 服务器询问公网地址，网站可借此拿到真实 IP。要堵住这个口子，请开启 TUN 模式让 UDP 也经过澜流；或在浏览器中限制 WebRTC。"), Rows: fakeLeakRTCRows("116.227.38.12")},
+			{Name: "DNS", Status: model.LeakWarn, Summary: i18n.T("仅遵守系统代理的应用由澜流解析域名"), Detail: i18n.Tf("不遵守系统代理的程序直接使用系统 DNS（%s）。要让所有应用的 DNS 请求经过澜流，请开启 TUN 模式。", "192.168.1.1")},
+			{Name: "IPv6", Status: model.LeakOK, Summary: i18n.T("本机没有可用的公网 IPv6")},
+			{Name: model.LeakItemWebRTC, Status: model.LeakWarn, Summary: i18n.Tf("浏览器的 WebRTC 会暴露真实 IP（%s）", "116.227.38.12"), Detail: i18n.T("系统代理只覆盖 HTTP/HTTPS 请求，浏览器的 WebRTC 用 UDP 直接询问公网地址，网站可借此拿到真实 IP。请开启 TUN 模式，让 UDP 也经过澜流；或在浏览器中限制 WebRTC。"), Rows: fakeLeakRTCRows("116.227.38.12")},
 			fakeLeakIPType(),
 			fakeLeakDNSCmp(domain, "104.16.123.96"),
 		}
@@ -1700,8 +1700,7 @@ func fakeLeakDNSCmp(domain, sysAnswer string) model.LeakItem {
 	rows := func(prefix, core, sys, pub string) []model.LeakRow {
 		return []model.LeakRow{{Label: i18n.T("内核"), Value: prefix + core}, {Label: i18n.T("系统解析器"), Value: prefix + sys}, {Label: i18n.Tf("公共 DNS %s", "223.5.5.5"), Value: prefix + pub}}
 	}
-	item := model.LeakItem{Name: model.LeakItemDNSCmp, Title: i18n.T("DNS 对比"), Status: model.LeakOK, Summary: i18n.T("系统解析器的结果与内核或公共 DNS 一致"),
-		Detail: i18n.T("系统解析器与至少一路独立查询返回了相同的地址，没有发现劫持或污染的迹象。内核与公共 DNS 的结果不同属正常现象（内核可能经代理在境外解析）。")}
+	item := model.LeakItem{Name: model.LeakItemDNSCmp, Title: i18n.T("DNS 对比"), Status: model.LeakOK, Summary: i18n.T("系统解析器的结果与内核或公共 DNS 一致")}
 	if domain == "" {
 		item.Rows = rows("", "104.16.123.96, 104.16.124.96", sysAnswer, "104.16.124.96, 104.16.123.96")
 		return item

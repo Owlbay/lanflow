@@ -672,11 +672,7 @@ func (p *Page) aggModuleRow(c *ui.Context, m profile.AggregateModule) {
 					d.dlg.openGroup(d.spec, i)
 				}
 			})
-			meta := i18n.T(m.Desc) + " · " + typeLabel(profile.AggGroupType(g))
-			if n := len(profile.AggGroupRules(g)); n > 0 {
-				meta += " · " + i18n.Tf("%d 规则集", n)
-			}
-			ui.Text(c, meta).FontSize(12).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, moduleMeta(m, g)).FontSize(12).TextColor(t.TextMuted).SingleLine()
 		})
 		v := on
 		sw := ui.Switch(c.Key("on"), &v).Label(groupLabel(g)).Disabled(m.Required)

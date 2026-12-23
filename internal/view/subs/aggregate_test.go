@@ -749,3 +749,23 @@ func TestAggregateGraphMembersReadOnly(t *testing.T) {
 		t.Fatalf("%d members after searching", n)
 	}
 }
+
+// An empty description, or one that only repeats the name, leaves no
+// separator behind.
+func TestAggregateModuleMeta(t *testing.T) {
+	check := func(id string) {
+		t.Helper()
+		m := *profile.AggModule(id)
+		g := model.AggregateGroup{ID: id}
+		if got := moduleMeta(m, g); !strings.HasPrefix(got, typeLabel(profile.AggGroupType(g))) {
+			t.Errorf("%s: %q", id, got)
+		}
+	}
+	check("auto")
+	if got := moduleMeta(*profile.AggModule("netflix"), model.AggregateGroup{ID: "netflix"}); !strings.HasPrefix(got, "Netflix · ") {
+		t.Errorf("Chinese netflix: %q", got)
+	}
+	i18n.SetLang(i18n.EN)
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	check("netflix")
+}

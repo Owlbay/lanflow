@@ -600,6 +600,25 @@ func groupLabel(g model.AggregateGroup) string {
 	return g.ID
 }
 
+// moduleMeta is the line under a module's name: what it covers, its group's
+// type and the number of rule sets. A description that is empty, or that says
+// no more than the name shown (Netflix in English), is left out.
+func moduleMeta(m profile.AggregateModule, g model.AggregateGroup) string {
+	var parts []string
+	name := g.Name
+	if name == "" {
+		name = i18n.T(m.Label)
+	}
+	if m.Desc != "" && i18n.T(m.Desc) != name {
+		parts = append(parts, i18n.T(m.Desc))
+	}
+	parts = append(parts, typeLabel(profile.AggGroupType(g)))
+	if n := len(profile.AggGroupRules(g)); n > 0 {
+		parts = append(parts, i18n.Tf("%d 规则集", n))
+	}
+	return strings.Join(parts, " · ")
+}
+
 // targetChoices are the targets a custom rule can have: the spec's groups,
 // DIRECT and REJECT, as labels and IDs.
 func (d *aggEditor) targetChoices() (labels, ids []string) {

@@ -681,10 +681,7 @@ func (p *Page) phoneModule(c *ui.Context, m profile.AggregateModule) {
 	if on {
 		g = d.spec.Groups[i]
 	}
-	meta := i18n.T(m.Desc) + " · " + typeLabel(profile.AggGroupType(g))
-	if n := len(profile.AggGroupRules(g)); n > 0 {
-		meta += " · " + i18n.Tf("%d 规则集", n)
-	}
+	meta := moduleMeta(m, g)
 	ui.Row(c.Key("mod-" + m.ID)).FillWidth().AlignItems(ui.Center).Children(func() {
 		v := on
 		ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {

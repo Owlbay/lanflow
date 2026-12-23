@@ -261,7 +261,7 @@ func judgeNetflix(rs []unlockResp) model.UnlockResult {
 	case len(open) == 0: // none can be played
 		res = model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("三部测试影片在这个地区都看不到")}
 	case original != titlePlayable && netflixClosed[region]:
-		res = model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("Netflix 未在这个地区开通")}
+		res = model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("所在地区尚未开通")}
 	default:
 		res = settle(open...)
 		if res.Status == model.UnlockError && len(open) < len(rs) {
@@ -388,7 +388,7 @@ func judgeTikTok(rs []unlockResp) model.UnlockResult {
 	ok := r.Status == http.StatusOK
 	switch {
 	case path == "/hk/notfound" || strings.Contains(r.Body, tiktokHongKong) || ok && region == "HK":
-		return model.UnlockResult{Status: model.UnlockNo, Region: "HK", Note: i18n.T("TikTok 不在香港提供服务")}
+		return model.UnlockResult{Status: model.UnlockNo, Region: "HK", Note: i18n.T("不在香港提供服务")}
 	case ok && (path == "/about" || path == "/status" || strings.Contains(path, "landing")):
 		return model.UnlockResult{Status: model.UnlockUnknown, Region: region, Note: i18n.T("转到了说明页，所在地区可能不提供服务")}
 	case ok && region == "IN":
@@ -442,7 +442,7 @@ func judgeGoogle(rs []unlockResp) model.UnlockResult {
 	page := answered(r, "google.com")
 	switch {
 	case page && reGoogleResults.MatchString(r.Body):
-		return model.UnlockResult{Status: model.UnlockYes, Note: i18n.T("能返回搜索结果")}
+		return model.UnlockResult{Status: model.UnlockYes}
 	case page && r.whole() && titleOf(r.Body) == "Google Search" && strings.Contains(r.Body, googleShell):
 		return model.UnlockResult{Status: model.UnlockReachable, Note: i18n.T("搜索页能打开，没有当场要求验证")}
 	case onConsent(to):
