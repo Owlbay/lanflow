@@ -25,6 +25,9 @@ func (s state) leakGroup() group {
 	lk := s.leak
 	g := group{id: groupLeak, title: i18n.T("本机泄漏"), hint: i18n.T("查本机，与所选出口无关"), summary: i18n.T("未检测"),
 		running: lk.Checking, blocked: !s.coreRunning(), checked: len(lk.Items) > 0}
+	// The hosts of the trace over IPv6, STUN (netx.STUNServers) and the DNS
+	// comparison (leakPublicDNS in package app).
+	g.asks = i18n.T("由本机直接访问 Cloudflare、Google STUN 和公共 DNS（223.5.5.5），对方可能看到本机公网 IP")
 	if lk.Error != "" {
 		g.hint, g.failed = lk.Error, true
 	}

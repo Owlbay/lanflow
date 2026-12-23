@@ -134,7 +134,7 @@ func TestSourceOff(t *testing.T) {
 	toggle(t, tt, "登记与路由")
 	click(t, tt, "完成")
 	settle(tt)
-	want(t, tt, "检测会经所选出口访问 Cloudflare、IPQuery、IPPure 和上列服务，不登录账号。")
+	want(t, tt, "检测会经所选出口访问 Cloudflare（无回应时改问 ipify）、IPQuery、IPPure 和上列服务，不登录账号。")
 	click(t, tt, "开始检测")
 	if r := find(t, p, "ip:registry"); r.word != "未启用" || r.act == nil {
 		t.Fatalf("%+v", r)

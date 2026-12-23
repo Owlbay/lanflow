@@ -363,7 +363,7 @@ func (p *Page) exitSelect(c *ui.Context, target string) {
 
 // footnote says whom a run contacts, without the sources turned off.
 func (s state) footnote() string {
-	names := []string{model.SourceCloudflare}
+	names := []string{i18n.Tf("%s（无回应时改问 %s）", model.SourceCloudflare, model.SourceIpify)}
 	if s.set.IPQuery {
 		names = append(names, model.SourceIPQuery)
 	}

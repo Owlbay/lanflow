@@ -396,6 +396,55 @@ func TestProbeLinesWhole(t *testing.T) {
 	}
 }
 
+// Beside the title of 本机泄漏 it says whom that contacts, not through the
+// exit chosen: whole, on more lines where one is too short, before a check and
+// after, and the title stays whole too. The page's foot names the sources.
+func TestProbeAsks(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	hosts := []string{"Cloudflare", "Google", "STUN", "223.5.5.5"} // app.leakPublicDNS, netx.STUNServers, locate.TraceURL
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		for _, w := range []int{MinWidth, DefaultWidth} {
+			i18n.SetLang(lang)
+			api := fake.NewInstant()
+			s := New(api, Options{Mac: true, Sync: true})
+			t.Cleanup(s.Close)
+			tt := ui.NewTester(s.View, w, MinHeight)
+			s.navigate(env.Probe, "")
+			for _, state := range []fake.ProbeSample{fake.ProbeNotRun, fake.ProbeOneAddress} {
+				api.ShowProbe(probeNode, state)
+				tt.Frame()
+				i := slices.IndexFunc(tt.Texts(), func(s string) bool {
+					return !slices.ContainsFunc(hosts, func(h string) bool { return !strings.Contains(s, h) })
+				})
+				if i < 0 {
+					t.Fatalf("%s at %d: whom 本机泄漏 contacts is not said: %q", lang, w, tt.Texts())
+				}
+				aside := tt.Texts()[i]
+				r, _ := tt.Find(aside)
+				var title ui.Rect // Find's is the group's, of the same name
+				if a, ok := tt.AccessByRole(ui.RoleText, i18n.T("本机泄漏")); ok {
+					title = a.Bounds
+				}
+				dns, _ := tt.Find("DNS")
+				// Each of its lines is some 13 high.
+				if lines := lineWidth(t, aside, 11, 400) / r.W; lines > 1.05 && r.H < 24 || lines > 2 && r.H < 36 || r.Y+r.H > dns.Y || r.X+r.W > float32(w)-24 {
+					t.Errorf("%s at %d: %q %+v, %.2f lines; the title %+v, the first line %+v", lang, w, aside, r, lines, title, dns)
+				}
+				if need := lineWidth(t, i18n.T("本机泄漏"), 13, 600); title.W < need-0.5 {
+					t.Errorf("%s at %d: the title is cut: %v wide, needs %v", lang, w, title.W, need)
+				}
+				foot := slices.IndexFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, "ipify") && strings.Contains(s, "RIPEstat") })
+				if foot < 0 {
+					t.Fatalf("%s at %d: the foot does not name ipify: %q", lang, w, tt.Texts())
+				}
+				if f, _ := tt.Find(tt.Texts()[foot]); f.Y+f.H > MinHeight || f.H == 0 {
+					t.Errorf("%s at %d: the foot is at %+v", lang, w, f)
+				}
+			}
+		}
+	}
+}
+
 const probeListsOff = "启用后下载约 3.3 MB 官方网段：Tor、AWS、Google、Oracle、Cloudflare"
 
 // A switch of 检测设置 is one control on a phone: what is written in it is

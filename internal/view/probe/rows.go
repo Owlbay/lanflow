@@ -29,6 +29,7 @@ const (
 type group struct {
 	id, title string
 	hint      string // beside the title
+	asks      string // after the hint, on the page only: whom it contacts, other than through the exit
 	failed    bool   // hint says why there is no result
 	summary   string // at the end of the title line
 	running   bool
@@ -39,6 +40,14 @@ type group struct {
 	at        string
 	act       *link // at the end of the title line, in place of ↻
 	rows      []row
+}
+
+// aside is what stands beside the title.
+func (g group) aside() string {
+	if g.asks == "" {
+		return g.hint
+	}
+	return g.hint + " · " + g.asks
 }
 
 // row is a line of the list, made the same way for the desktop, the phone
@@ -206,7 +215,7 @@ func (p *Page) drawGroup(c *ui.Context, t *ui.Theme, s state, g group, first boo
 		if !first {
 			line()
 		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Height(rowHeight).PaddingX(12).Background(t.Background).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(rowHeight).PaddingX(12).PaddingY(2).Background(t.Background).Children(func() {
 			title := ui.Text(c, g.title).FontSize(13).FontWeight(600).SingleLine().Shrink(1).TabStop(false)
 			if title.Truncated() { // not beside the title itself when it has the focus
 				title.Tooltip(g.title)
@@ -214,7 +223,13 @@ func (p *Page) drawGroup(c *ui.Context, t *ui.Theme, s state, g group, first boo
 			if focus == g.id {
 				title.Focus()
 			}
-			hint := ui.Text(c, g.hint).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1).Tooltip(g.hint)
+			hint := ui.Text(c, g.aside()).FontSize(11).TextColor(t.TextMuted).Shrink(1).Tooltip(g.aside())
+			if g.asks == "" {
+				hint.SingleLine()
+			} else { // must be read whole: it takes a second line, not the title's room
+				hint.MinWidth(0)
+				title.Shrink(0)
+			}
 			if g.failed {
 				hint.TextColor(env.StatusText(t, t.Danger))
 			}

@@ -95,6 +95,9 @@ func (c *calls) StopProbe() error {
 
 const node = "东京 03" // the main group's node in the sample data
 
+// leakAside is beside the title of 本机泄漏.
+const leakAside = "查本机，与所选出口无关 · 由本机直接访问 Cloudflare、Google STUN 和公共 DNS（223.5.5.5），对方可能看到本机公网 IP"
+
 // open shows the page over a recording service, w × h.
 func open(t *testing.T, w, h int) (*calls, *Page, *rec, *ui.Tester) {
 	t.Helper()
@@ -197,7 +200,7 @@ func TestProbePageAllRows(t *testing.T) {
 	if got := strings.Join(off, " "); got != "ip:lists more:history" {
 		t.Errorf("off: %s", got)
 	}
-	want(t, tt, "本机泄漏", "查本机，与所选出口无关", "出口 IP · "+node, "服务解锁 · "+node, "更多服务", "稳定性与历史 · "+node, "开始检测")
+	want(t, tt, "本机泄漏", leakAside, "出口 IP · "+node, "服务解锁 · "+node, "更多服务", "稳定性与历史 · "+node, "开始检测")
 	if n := count(tt, "未检测"); n != 4+8+10+1+3 { // the lines, and three titles
 		t.Errorf("未检测 shown %d times", n)
 	}
@@ -563,7 +566,7 @@ func TestProbePageFits(t *testing.T) {
 	if now, _ := tt.Find("重新检测"); now != head {
 		t.Fatalf("the page scrolled: %+v, was %+v", now, head)
 	}
-	if foot, ok := tt.Find("检测会经所选出口访问 Cloudflare、IPQuery、IPPure、登记机构、RIPEstat 和上列服务，不登录账号。"); !ok || foot.Y+foot.H > 680 {
+	if foot, ok := tt.Find("检测会经所选出口访问 Cloudflare（无回应时改问 ipify）、IPQuery、IPPure、登记机构、RIPEstat 和上列服务，不登录账号。"); !ok || foot.Y+foot.H > 680 {
 		t.Fatalf("the footnote: %v %+v", ok, foot)
 	}
 }
@@ -571,7 +574,7 @@ func TestProbePageFits(t *testing.T) {
 // The footnote names only the sources that are on.
 func TestFootnote(t *testing.T) {
 	s := state{set: model.ProbeSettings{IPPure: true}}
-	if got := s.footnote(); got != "检测会经所选出口访问 Cloudflare、IPPure 和上列服务，不登录账号。" {
+	if got := s.footnote(); got != "检测会经所选出口访问 Cloudflare（无回应时改问 ipify）、IPPure 和上列服务，不登录账号。" {
 		t.Fatal(got)
 	}
 }

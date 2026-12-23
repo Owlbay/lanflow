@@ -130,7 +130,7 @@ func (p *Page) phoneDrawGroup(c *ui.Context, t *ui.Theme, s state, g group) {
 			ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
 				ui.Text(c, g.title).FontSize(15).FontWeight(600).SingleLine().MinWidth(0)
 				if g.hint != "" {
-					hint := ui.Text(c, g.hint).FontSize(12).TextColor(t.TextMuted)
+					hint := ui.Text(c, g.aside()).FontSize(12).TextColor(t.TextMuted)
 					if g.failed {
 						hint.TextColor(env.StatusText(t, t.Danger))
 					}

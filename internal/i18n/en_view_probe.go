@@ -316,6 +316,8 @@ func init() {
 			"间隔 15 秒测三轮，看出口是否变化": "Three rounds 15 seconds apart, to see whether the exit changes",
 
 			// Whom a check contacts, and what a source or a list left out.
+			"%s（无回应时改问 %s）": "%s (or %s if it does not answer)",
+			"由本机直接访问 Cloudflare、Google STUN 和公共 DNS（223.5.5.5），对方可能看到本机公网 IP": "Directly contacts Cloudflare, Google STUN and public DNS 223.5.5.5, which may see its public IP",
 			"起源 ASN": "Origin ASN",
 			"本地库没有它的 ASN，只比对了网段": "ASN not known locally, only ranges compared",
 			"网段不在名单中":            "no range on the list",
