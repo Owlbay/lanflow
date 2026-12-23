@@ -405,8 +405,9 @@ func (s *Service) routeFillsLocked(routes []model.ExitRoute, conns []model.Conne
 func (s *Service) pruneExits() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	nodes := s.state.proxies.Proxies
-	if len(nodes) == 0 {
+	snap, complete := s.probeNodesLocked()
+	nodes := snap.Proxies
+	if len(s.state.proxies.Proxies) == 0 || !complete {
 		return // no snapshot (the refresh failed): keep everything
 	}
 	for n := range s.state.exits {

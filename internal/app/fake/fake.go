@@ -87,6 +87,10 @@ var _ app.API = (*Fake)(nil)
 
 var nodes = []string{"香港 01", "香港 02", "东京 03", "东京 04", "新加坡 02", "台湾 01", "美国 05", "美国 06", "英国 01"}
 
+// The nodes of the proxy providers. As with the core, Proxies lists them only
+// as members of groups and ProxyProviders by name.
+var airportNodes, ownNodes = []string{"日本 11", "韩国 02"}, []string{"自建 01"}
+
 // New returns a running fake with a ticking simulation.
 func New() *Fake { f := build(); f.Delay = 600 * time.Millisecond; go f.loop(); return f }
 
@@ -112,7 +116,7 @@ func build() *Fake {
 		pm[n] = model.Proxy{Name: n, Type: types[i], UDP: true, Delay: delays[i]}
 	}
 	groups := []model.ProxyGroup{
-		{Name: "节点选择", Type: model.GroupSelect, Now: "东京 03", All: append([]string{"自动选择"}, nodes...)},
+		{Name: "节点选择", Type: model.GroupSelect, Now: "东京 03", All: slices.Concat([]string{"自动选择"}, nodes, airportNodes, ownNodes)},
 		{Name: "自动选择", Type: model.GroupURLTest, Now: "香港 01", All: nodes[:6]},
 		{Name: "故障转移", Type: model.GroupFallback, Now: "东京 03", All: []string{"东京 03", "香港 01", "新加坡 02"}},
 		{Name: "流媒体", Type: model.GroupSelect, Now: "香港 01", All: []string{"节点选择", "香港 01", "东京 03", "新加坡 02", "台湾 01"}},
@@ -123,16 +127,9 @@ func build() *Fake {
 	}
 	f.px = model.ProxySnapshot{Groups: groups, Proxies: pm, MainGroup: "节点选择"}
 	f.pprovs = []model.ProxyProvider{
-		{Name: "机场节点", VehicleType: "HTTP", Proxies: append([]string(nil), nodes[:6]...), TestURL: "https://www.gstatic.com/generate_204",
+		{Name: "机场节点", VehicleType: "HTTP", Proxies: airportNodes, TestURL: "https://www.gstatic.com/generate_204",
 			UpdatedAt: now.Add(-3 * time.Hour), Upload: 512 << 20, Download: 32 << 30, Total: 200 << 30, Expire: time.Date(2027, 3, 1, 0, 0, 0, 0, time.Local)},
-		{Name: "自建节点", VehicleType: "File", Proxies: append([]string(nil), nodes[6:]...), TestURL: "https://www.gstatic.com/generate_204", UpdatedAt: now.Add(-2 * 24 * time.Hour)},
-	}
-	for _, pp := range f.pprovs {
-		for _, n := range pp.Proxies {
-			p := pm[n]
-			p.Provider = pp.Name
-			pm[n] = p
-		}
+		{Name: "自建节点", VehicleType: "File", Proxies: ownNodes, TestURL: "https://www.gstatic.com/generate_204", UpdatedAt: now.Add(-2 * 24 * time.Hour)},
 	}
 	f.subs = []model.Subscription{
 		{ID: "s1", Name: "我的机场", Source: "url", URL: "https://sub.example.com/api/v1/client/subscribe?token=a1b2c3", Current: true, Download: 32 << 30, Upload: 512 << 20, Total: 200 << 30, Expire: time.Date(2027, 3, 1, 0, 0, 0, 0, time.Local), UpdatedAt: now.Add(-10 * time.Minute), AutoUpdateHours: 12},
@@ -502,7 +499,7 @@ func (f *Fake) UpdateUIState(fn func(*model.UIState)) error {
 func (f *Fake) DataStrings() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := append([]string(nil), nodes...)
+	out := slices.Concat(nodes, airportNodes, ownNodes)
 	for _, g := range f.px.Groups {
 		out = append(out, g.Name)
 	}
@@ -533,7 +530,7 @@ var places = map[string]model.Place{
 }
 
 func exitOf(node string) model.ExitInfo {
-	city := map[string]string{"香港 01": "香港", "香港 02": "香港", "东京 03": "东京", "东京 04": "东京", "新加坡 02": "新加坡", "台湾 01": "香港", "美国 05": "洛杉矶", "美国 06": "圣何塞", "英国 01": "伦敦"}[node]
+	city := map[string]string{"香港 01": "香港", "香港 02": "香港", "东京 03": "东京", "东京 04": "东京", "新加坡 02": "新加坡", "台湾 01": "香港", "美国 05": "洛杉矶", "美国 06": "圣何塞", "英国 01": "伦敦", "日本 11": "东京"}[node]
 	p, ok := places[city]
 	if !ok {
 		return model.ExitInfo{Node: node, Source: model.LocateUnknown}

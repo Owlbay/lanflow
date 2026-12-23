@@ -235,9 +235,10 @@ func (s *Service) recordProbedExit(r *probeRun, tr locate.TraceResult, at time.T
 // enters the chain at and the number of hops; "" without one. Call with mu
 // held.
 func (s *Service) nodeEntryLocked(node string) (entry string, hops int) {
+	snap, _ := s.probeNodesLocked()
 	for _, c := range s.state.conns {
 		if len(c.Chains) > 0 && c.Chains[len(c.Chains)-1] == node && c.RemoteDestination != "" && !c.IsInner() {
-			entry, hops = c.RemoteDestination, chainHops(c.Chains, s.state.proxies, s.state.dialers)
+			entry, hops = c.RemoteDestination, chainHops(c.Chains, snap, s.state.dialers)
 		}
 	}
 	return entry, hops

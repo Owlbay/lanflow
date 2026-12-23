@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -72,8 +73,10 @@ type fakeCtrl struct {
 	// the most that were ever open at once (one, when replacements wait).
 	connActive, connMaxActive int
 
-	// proxy providers
+	// proxy providers. As with the core, their nodes are not in proxies: a
+	// name in both is a node of the configuration besides (provide).
 	pprovs   map[string]controller.ProxyProvider
+	pprovErr error    // of ProxyProviders
 	pupdated []string // UpdateProxyProvider calls
 	pchecked []string // HealthCheckProvider calls
 	// pupdateFn, when set, runs at the start of every UpdateProxyProvider.
@@ -238,7 +241,23 @@ func (f *fakeCtrl) UpdateRuleProvider(context.Context, string) error { return ni
 func (f *fakeCtrl) ProxyProviders(context.Context) (map[string]controller.ProxyProvider, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.pprovs, nil
+	return maps.Clone(f.pprovs), f.pprovErr
+}
+
+// provide makes nodes those of the provider name alone, as the core lists
+// them: GET /proxies has them only as members of groups.
+func (f *fakeCtrl) provide(name string, nodes ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := controller.ProxyProvider{Name: name, Type: "Proxy", VehicleType: "HTTP"}
+	for _, n := range nodes {
+		delete(f.proxies, n)
+		p.Proxies = append(p.Proxies, controller.Proxy{Name: n, Type: "Shadowsocks", Provider: name})
+	}
+	if f.pprovs == nil {
+		f.pprovs = map[string]controller.ProxyProvider{}
+	}
+	f.pprovs[name] = p
 }
 func (f *fakeCtrl) UpdateProxyProvider(_ context.Context, name string) error {
 	f.mu.Lock()

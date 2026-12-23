@@ -132,6 +132,7 @@ var phoneSnapshots = []snapshot{
 	{name: "probe-failed", page: env.Probe, prep: showProbe(fake.ProbeSourcesFailed, "")},
 	{name: "probe-stopped", page: env.Probe, prep: stopCore},
 	{name: "probe-one-stopped", page: env.Probe, prep: probeThenStop("WebRTC")},
+	{name: "probe-missing", page: env.Probe, prep: missingNode},
 	{name: "probe-exits", page: env.Probe, prep: clickOnly("出口")},
 	{name: "aggregate", page: env.Aggregate},
 	{name: "capture", page: env.Capture},

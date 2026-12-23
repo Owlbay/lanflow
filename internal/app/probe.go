@@ -179,11 +179,18 @@ func sameAsDirect(direct []string, ip string) *bool {
 	return nil
 }
 
+// probeNodesLocked is the snapshot with the nodes that only the proxy
+// providers have. complete reports that these could be read: otherwise a node
+// missing here may exist all the same. Call with mu held.
+func (s *Service) probeNodesLocked() (snap model.ProxySnapshot, complete bool) {
+	return s.state.proxies.WithProviderNodes(s.state.pprovs), s.state.pprovsOK
+}
+
 // checkTarget validates a probe target against the running core.
 func (s *Service) checkTarget(target string) error {
 	s.mu.Lock()
 	running := s.state.st.Core == model.CoreRunning
-	snap := s.state.proxies
+	snap, complete := s.probeNodesLocked()
 	s.mu.Unlock()
 	if target == "" {
 		return errProbeNoNode
@@ -194,7 +201,8 @@ func (s *Service) checkTarget(target string) error {
 	if !running {
 		return errCoreNotRunning
 	}
-	if p, ok := snap.Proxies[target]; !ok {
+	// While the nodes are not all known, the core says whether it has this one.
+	if p, ok := snap.Proxies[target]; !ok && complete || model.BuiltinProxy(target) {
 		return fmt.Errorf(i18n.T("找不到节点「%s」"), target)
 	} else if _, isGroup := groupTypes[p.Type]; isGroup {
 		return fmt.Errorf(i18n.T("「%s」是代理组，请选择具体节点"), target)
@@ -338,11 +346,13 @@ func (s *Service) endProbeRuns() {
 
 // endLostProbeRuns ends the runs whose node the core no longer has: the
 // probe group refuses their requests from then on, which says nothing about
-// the sources. Call it without mu.
+// the sources. Call it without mu, once both the proxies and their providers
+// were read again.
 func (s *Service) endLostProbeRuns() {
 	s.endProbeRunsIf(func(r *probeRun) bool {
-		_, ok := s.state.proxies.Proxies[r.target]
-		return !ok && r.target != model.ProbeDirect
+		snap, complete := s.probeNodesLocked()
+		_, ok := snap.Proxies[r.target]
+		return complete && !ok && r.target != model.ProbeDirect
 	})
 }
 

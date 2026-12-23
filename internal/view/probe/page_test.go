@@ -634,14 +634,15 @@ func TestLeakFix(t *testing.T) {
 }
 
 // The arguments pages navigate here with: "ip:<node>" chooses the node and
-// runs everything once, "leak" runs 本机泄漏 alone.
+// runs everything once, "leak" runs 本机泄漏 alone. A node that is not there is
+// chosen all the same, for the page to say so.
 func TestDeepLinkArgs(t *testing.T) {
 	for _, c := range []struct {
 		arg, target, want string
 	}{
 		{"ip:香港 01", "香港 01", "all 香港 01 "},
 		{"leak", node, "leak "},
-		{"ip:没有这个节点", node, ""},
+		{"ip:没有这个节点", "没有这个节点", ""},
 		{"ip", node, ""},
 		{"unlock:香港 01", node, ""},
 	} {

@@ -67,7 +67,7 @@ func (p *Page) Hidden() {
 // phoneView draws the page on a phone.
 func (p *Page) phoneView(c *ui.Context, t *ui.Theme, s state) {
 	if p.choosing.Load() {
-		p.phoneExits(c, t, targets(p.e.API.Proxies()), s.target)
+		p.phoneExits(c, t, p.exits(), s.target)
 		return
 	}
 	if p.phoneSettings.Load() {
@@ -80,14 +80,14 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, s state) {
 		ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Padding(4, env.PhoneGap, 24, env.PhoneGap).Gap(12).Children(func() {
 			phoneGroup(c, t, "", func() {
 				if env.NavRow(c, p.e.Kit, i18n.T("出口"), "", targetLabel(s.target)).Clicked() {
-					opts := targets(p.e.API.Proxies())
+					opts := p.exits()
 					p.exitList = ui.ListState{}
 					p.exitList.ScrollTo(slices.Index(opts, s.target), ui.Center)
 					p.choosing.Store(true)
 				}
 			})
 			if !s.reachable() {
-				p.e.Kit.Banner(c, "warn", i18n.T("内核未启动：只能检测直连出口。"), nil)
+				p.e.Kit.Banner(c, "warn", s.unreachable(), nil)
 			}
 			label, disabled, run := p.primary(s)
 			if phonePrimary(c, label, disabled).Clicked() {

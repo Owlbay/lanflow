@@ -7,7 +7,8 @@ func init() {
 			// internal/view/probe/page.go
 			"直连（本机）": "Direct (this machine)",
 			"出口":     "Exit",
-			"内核未启动：只能检测直连出口。": "The core is not running: only the direct exit can be checked.",
+			"内核未启动：只能检测直连出口。":                    "The core is not running: only the direct exit can be checked.",
+			"找不到节点「%s」，它可能已从订阅或代理集合中移除。请选择其他出口。": "Node \"%s\" not found; it may have been removed from the subscription or its proxy provider. Choose another exit.",
 			"检测中…":  "Checking…",
 			"重新检测":  "Check Again",
 			"时间":    "Time",

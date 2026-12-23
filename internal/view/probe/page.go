@@ -72,8 +72,27 @@ func New(e *env.Env) *Page {
 	}
 }
 
-// targets lists the exits the user can choose: the direct connection and
-// every node (not groups).
+// nodes is what the core lists: the proxies, those that only its proxy
+// providers have included. gone reports of a name that it is not there; it
+// does not while that cannot be told, as with the core not running or a list
+// not read yet (the core has a provider of its own in any case).
+func (p *Page) nodes(st model.Status) (snap model.ProxySnapshot, gone func(name string) bool) {
+	proxies, provs := p.e.API.Proxies(), p.e.API.ProxyProviders()
+	complete := st.Core == model.CoreRunning && len(proxies.Proxies) > 0 && len(provs) > 0
+	snap = proxies.WithProviderNodes(provs)
+	return snap, func(name string) bool {
+		_, listed := snap.Proxies[name]
+		return complete && !listed && name != model.ProbeDirect
+	}
+}
+
+// exits lists the exits the user can choose.
+func (p *Page) exits() []string {
+	snap, _ := p.nodes(p.e.API.Status())
+	return targets(snap)
+}
+
+// targets lists the direct connection and every node (not groups) of snap.
 func targets(snap model.ProxySnapshot) []string {
 	groups := map[string]bool{}
 	for _, g := range snap.Groups {
@@ -81,7 +100,7 @@ func targets(snap model.ProxySnapshot) []string {
 	}
 	var names []string
 	for name, px := range snap.Proxies {
-		if groups[name] || name == "DIRECT" || name == "REJECT" || name == "GLOBAL" || name == "LANFLOW-PROBE" || px.Type == "Selector" || px.Type == "URLTest" || px.Type == "Fallback" || px.Type == "LoadBalance" || px.Type == "Relay" {
+		if groups[name] || model.BuiltinProxy(name) || name == "GLOBAL" || name == "LANFLOW-PROBE" || px.Type == "Selector" || px.Type == "URLTest" || px.Type == "Fallback" || px.Type == "LoadBalance" || px.Type == "Relay" {
 			continue
 		}
 		names = append(names, name)
@@ -90,7 +109,8 @@ func targets(snap model.ProxySnapshot) []string {
 	return append([]string{model.ProbeDirect}, names...)
 }
 
-// mainNode resolves the main group's current node, "" when none.
+// mainNode resolves the main group's current node, "" when none: the group
+// is not known, or on one of the core's own outbounds.
 func mainNode(snap model.ProxySnapshot, st model.Status) string {
 	name := snap.MainGroup
 	if st.Mode == model.ModeGlobal {
@@ -104,14 +124,14 @@ func mainNode(snap model.ProxySnapshot, st model.Status) string {
 				break
 			}
 		}
+		if !found && i == 0 {
+			return "" // the groups are not read yet: name is a group's
+		}
 		if !found {
 			break
 		}
 	}
-	if name == "" || name == "DIRECT" || name == "REJECT" {
-		return ""
-	}
-	if _, ok := snap.Proxies[name]; !ok {
+	if model.BuiltinProxy(name) {
 		return ""
 	}
 	return name
@@ -125,22 +145,15 @@ func (p *Page) choose(target string) {
 
 // current is the exit the page probes: the user's choice, else that of the
 // last run started here, else the main group's node, else the direct
-// connection. A node that was removed is passed over; with the core not
-// running, or no node listed, the last run's exit cannot be told removed.
-func (p *Page) current(snap model.ProxySnapshot, st model.Status) string {
+// connection. The last run's exit is passed over once it is gone. The other
+// two are not (state.missing): the page would check this machine's
+// connection in place of the node.
+func (p *Page) current(snap model.ProxySnapshot, gone func(string) bool, st model.Status) string {
 	if p.target != "" {
-		if p.target == model.ProbeDirect {
-			return p.target
-		}
-		if _, ok := snap.Proxies[p.target]; ok {
-			return p.target
-		}
+		return p.target
 	}
-	if kept := p.kept.Load(); kept != nil {
-		_, listed := snap.Proxies[*kept]
-		if *kept == model.ProbeDirect || listed || st.Core != model.CoreRunning || len(snap.Proxies) == 0 {
-			return *kept
-		}
+	if kept := p.kept.Load(); kept != nil && !gone(*kept) {
+		return *kept
 	}
 	if st.Core == model.CoreRunning && st.Mode != model.ModeDirect {
 		if n := mainNode(snap, st); n != "" {
@@ -159,10 +172,11 @@ func targetLabel(t string) string {
 
 // state is what one frame (or one report) is drawn from.
 type state struct {
-	st     model.Status
-	target string
-	run    model.ProbeRun
-	set    model.ProbeSettings
+	st      model.Status
+	target  string
+	missing bool // the core has no such node
+	run     model.ProbeRun
+	set     model.ProbeSettings
 
 	leak      model.LeakResult
 	ip        model.IPReport
@@ -179,7 +193,10 @@ type state struct {
 // read takes the state of the exit chosen.
 func (p *Page) read() state {
 	st := p.e.API.Status()
-	return p.readFor(p.current(p.e.API.Proxies(), st), st)
+	snap, gone := p.nodes(st)
+	s := p.readFor(p.current(snap, gone, st), st)
+	s.missing = gone(s.target)
+	return s
 }
 
 func (p *Page) readFor(target string, st model.Status) state {
@@ -194,8 +211,19 @@ func (p *Page) readFor(target string, st model.Status) state {
 
 func (s state) coreRunning() bool { return s.st.Core == model.CoreRunning }
 
-// reachable: a node needs the core, the direct connection does not.
-func (s state) reachable() bool { return s.coreRunning() || s.target == model.ProbeDirect }
+// reachable: a node needs the core to run and to have it, the direct
+// connection does not.
+func (s state) reachable() bool {
+	return s.coreRunning() && !s.missing || s.target == model.ProbeDirect
+}
+
+// unreachable says why the exit is not reachable.
+func (s state) unreachable() string {
+	if s.missing {
+		return i18n.Tf("找不到节点「%s」，它可能已从订阅或代理集合中移除。请选择其他出口。", s.target)
+	}
+	return i18n.T("内核未启动：只能检测直连出口。")
+}
 
 // busy: something of this exit, or a run of another, is going on.
 func (s state) busy() bool {
@@ -280,7 +308,7 @@ func (p *Page) consumeArg() {
 	case kind == "ip" && node != "":
 		p.choose(node)
 		s := p.read()
-		if s.target == node && s.reachable() && !(s.run.Running && s.run.Target == node) {
+		if s.reachable() && !(s.run.Running && s.run.Target == node) {
 			p.probeAll(node)
 		}
 	}
@@ -317,7 +345,7 @@ func (p *Page) View(c *ui.Context) {
 		// Only the list scrolls (docs/design.md §4).
 		ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(0, 24, 16, 24).Gap(8).Children(func() {
 			if !s.reachable() {
-				e.Kit.Banner(c, "warn", i18n.T("内核未启动：只能检测直连出口。"), nil)
+				e.Kit.Banner(c, "warn", s.unreachable(), nil)
 			}
 			ui.Column(c).Shrink(1).MinHeight(0).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Role(ui.RoleGroup).Label(i18n.T("检测结果")).Children(func() {
 				ui.Scroll(c.Key("results")).Shrink(1).MinHeight(0).Children(func() {
@@ -345,7 +373,7 @@ func (p *Page) View(c *ui.Context) {
 const exitWidth = 220
 
 func (p *Page) exitSelect(c *ui.Context, target string) {
-	opts := targets(p.e.API.Proxies())
+	opts := p.exits()
 	labels := make([]string, len(opts))
 	for i, o := range opts {
 		labels[i] = targetLabel(o)

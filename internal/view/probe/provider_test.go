@@ -1,0 +1,188 @@
+package probe
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
+	"lanflow/internal/model"
+	"lanflow/internal/view/env"
+)
+
+// provided is a node that only a proxy provider has.
+const provided = "日本 11"
+
+// listed is the service with the lists as change leaves them.
+type listed struct {
+	*calls
+	change func(snap *model.ProxySnapshot, provs *[]model.ProxyProvider)
+}
+
+func (l listed) read() (model.ProxySnapshot, []model.ProxyProvider) {
+	snap, provs := l.calls.Proxies(), l.calls.ProxyProviders()
+	l.change(&snap, &provs)
+	return snap, provs
+}
+
+func (l listed) Proxies() model.ProxySnapshot          { snap, _ := l.read(); return snap }
+func (l listed) ProxyProviders() []model.ProxyProvider { _, provs := l.read(); return provs }
+
+// openAt is open on a phone too, with the main group on main.
+func openAt(t *testing.T, phone bool, main string) (*calls, *Page, *rec, *ui.Tester) {
+	t.Helper()
+	api := &calls{Fake: fake.NewInstant()}
+	if err := api.SelectProxy(api.Proxies().MainGroup, main); err != nil {
+		t.Fatal(err)
+	}
+	e, r := testEnv(api.Fake)
+	e.API, e.Phone = api, phone
+	p := New(e)
+	return api, p, r, ui.NewTester(p.View, 1180, 2400)
+}
+
+// The nodes of proxy providers are exits as the others are: the main group's
+// current one is the page's, it is checked, and it is in the list.
+func TestProbeProviderNode(t *testing.T) {
+	for _, phone := range []bool{false, true} {
+		api, p, _, tt := openAt(t, phone, provided)
+		want(t, tt, "出口 IP · "+provided)
+		click(t, tt, "开始检测")
+		if !slices.Equal(api.made, []string{"all " + provided + " "}) {
+			t.Errorf("phone %v: asked for %q", phone, api.made)
+		}
+		want(t, tt, "出口 IP · "+provided, "重新检测")
+		if s := p.read(); !s.hasIP || s.target != provided {
+			t.Errorf("phone %v: %+v", phone, s)
+		}
+	}
+	for _, phone := range []bool{false, true} { // 代理's 探测该节点
+		api, p, _, tt := openAt(t, phone, node)
+		arg := "ip:" + provided
+		p.e.Arg = func(env.Page) string { a := arg; arg = ""; return a }
+		tt.Frame()
+		if !slices.Equal(api.made, []string{"all " + provided + " "}) {
+			t.Errorf("phone %v: asked for %q", phone, api.made)
+		}
+		tt.Frame()
+		want(t, tt, "出口 IP · "+provided)
+	}
+}
+
+// The list has every node once, and neither placeholders nor groups.
+func TestProbeProviderNodeListed(t *testing.T) {
+	api, p, _, tt := openAt(t, false, node)
+	p.e.API = listed{api, func(snap *model.ProxySnapshot, provs *[]model.ProxyProvider) {
+		for _, n := range []string{"COMPATIBLE", "PASS", "PASS-RULE", "REJECT-DROP"} {
+			snap.Proxies[n] = model.Proxy{Name: n, Type: n}
+		}
+		*provs = append(*provs, model.ProxyProvider{Name: "default", VehicleType: "Compatible", Proxies: []string{"DIRECT", "节点选择", "LANFLOW-PROBE", node}},
+			model.ProxyProvider{Name: "same", VehicleType: "HTTP", Proxies: []string{node, provided}})
+	}}
+	tt.Frame()
+	sel, ok := tt.AccessByRole(ui.RolePopUpButton, "出口")
+	if !ok {
+		t.Fatal("no list of exits")
+	}
+	tt.ClickAt(sel.Bounds.X+sel.Bounds.W/2, sel.Bounds.Y+sel.Bounds.H/2)
+	settle(tt)
+	for _, n := range []string{"COMPATIBLE", "PASS", "PASS-RULE", "REJECT-DROP", "REJECT", "DIRECT", "LANFLOW-PROBE", "节点选择"} {
+		if count(tt, n) > 0 {
+			t.Errorf("%s is listed", n)
+		}
+	}
+	if count(tt, "韩国 02") != 1 || count(tt, provided) != 1 {
+		t.Errorf("%q", tt.Texts())
+	}
+	click(t, tt, provided)
+	settle(tt)
+	want(t, tt, "出口 IP · "+provided)
+}
+
+// An exit that is neither among the proxies nor in a provider is said not to
+// be found, whether the user chose it or the main group is on it: the page
+// does not go on to this machine's connection, and starts nothing.
+func TestProbeProviderNodeMissing(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	drop := func(_ *model.ProxySnapshot, provs *[]model.ProxyProvider) { (*provs)[0].Proxies = nil }
+	for _, phone := range []bool{false, true} {
+		for _, how := range []string{"main", "chosen", "arg"} {
+			on := node
+			if how == "main" {
+				on = provided
+			}
+			api, p, _, tt := openAt(t, phone, on)
+			p.e.API = listed{api, drop}
+			switch how {
+			case "chosen":
+				p.choose(provided)
+			case "arg":
+				arg := "ip:" + provided
+				p.e.Arg = func(env.Page) string { a := arg; arg = ""; return a }
+			}
+			tt.Frame()
+			tt.Frame()
+			want(t, tt, "出口 IP · "+provided, "找不到节点「"+provided+"」，它可能已从订阅或代理集合中移除。请选择其他出口。")
+			a, ok := tt.Access("开始检测")
+			if !ok || !a.Disabled {
+				t.Errorf("phone %v, %s: the button: %v %+v", phone, how, ok, a)
+			}
+			if len(api.made) != 0 {
+				t.Errorf("phone %v, %s: asked for %q", phone, how, api.made)
+			}
+			// The node is back.
+			p.e.API = api
+			tt.Frame()
+			if a, _ := tt.Access("开始检测"); a.Disabled || strings.Contains(strings.Join(tt.Texts(), "\n"), "找不到节点") {
+				t.Errorf("phone %v, %s: still missing: %q", phone, how, tt.Texts())
+			}
+		}
+	}
+}
+
+// Before the providers were read, or with the core stopped, a node is not
+// said to be missing, and the page stays with it.
+func TestProbeProviderNodeUnknown(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		api, p, _, tt := openAt(t, false, node)
+		p.choose(provided)
+		p.e.API = listed{api, func(_ *model.ProxySnapshot, provs *[]model.ProxyProvider) { *provs = nil }}
+		if stopped {
+			if err := api.StopCore(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		tt.Frame()
+		want(t, tt, "出口 IP · "+provided)
+		if strings.Contains(strings.Join(tt.Texts(), "\n"), "找不到节点") {
+			t.Errorf("stopped %v: %q", stopped, tt.Texts())
+		}
+		if a, ok := tt.Access("开始检测"); !ok || a.Disabled != stopped {
+			t.Errorf("stopped %v: the button: %v %+v", stopped, ok, a)
+		}
+	}
+}
+
+// Just after the core started the groups are not read yet. In global mode the
+// group's own name is not taken for an exit then, nor kept once they are.
+func TestProbeProviderNodeBeforeGroups(t *testing.T) {
+	api, p, _, tt := openAt(t, false, node)
+	if err := api.SetMode(model.ModeGlobal); err != nil {
+		t.Fatal(err)
+	}
+	p.e.API = listed{api, func(snap *model.ProxySnapshot, provs *[]model.ProxyProvider) {
+		*snap, *provs = model.ProxySnapshot{}, nil
+	}}
+	tt.Frame()
+	if s := p.read(); s.target != model.ProbeDirect {
+		t.Errorf("the exit is %q", s.target)
+	}
+	p.e.API = api
+	tt.Frame()
+	if s := p.read(); s.target == "GLOBAL" {
+		t.Error("the exit is the group GLOBAL")
+	}
+}

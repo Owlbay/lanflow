@@ -120,6 +120,7 @@ var snapshots = []snapshot{
 	{name: "probe-two-end", page: env.Probe, prep: showProbe(fake.ProbeTwoAddresses, "")},
 	{name: "probe-failed", page: env.Probe, prep: showProbe(fake.ProbeSourcesFailed)},
 	{name: "probe-one-stopped", page: env.Probe, prep: probeThenStop("WebRTC")},
+	{name: "probe-missing", page: env.Probe, prep: missingNode},
 	{name: "probe-export", page: env.Probe, prep: func(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
 		api.ShowProbe("东京 03", fake.ProbeOneAddress)
 		tt.Frame()
@@ -377,6 +378,15 @@ func openLines(t *testing.T, tt *ui.Tester, lines ...string) {
 			tt.Frame()
 		}
 	}
+}
+
+// missingNode puts the main group on a node that the core does not list.
+func missingNode(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+	t.Helper()
+	if err := api.SelectProxy(api.Proxies().MainGroup, "HK 99"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 }
 
 // probeThenStop is showProbe with one address and the core stopped after,

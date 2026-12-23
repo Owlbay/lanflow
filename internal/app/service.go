@@ -168,6 +168,7 @@ type state struct {
 	fixedFallbackLast map[string]fixedFallbackStamp
 
 	pprovs    []model.ProxyProvider // proxy-providers, sorted by name (proxies.go)
+	pprovsOK  bool                  // the last read of them succeeded
 	pprovBusy map[string]string     // provider → "update" | "check" while an action runs
 
 	subs         []model.Subscription

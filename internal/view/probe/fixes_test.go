@@ -340,8 +340,8 @@ func (p pruned) Probe() model.ProbeState {
 	return s
 }
 
-// The exit of the last run is left once its node is removed, chosen by the
-// user or not, as a run of it would only be refused.
+// The exit of the last run is left once its node is removed, as a run of it
+// would only be refused; one that the user chose stays, said to be missing.
 func TestLeavesRemovedExit(t *testing.T) {
 	const chosen = "香港 02"
 	for _, phone := range []bool{false, true} {
@@ -359,9 +359,13 @@ func TestLeavesRemovedExit(t *testing.T) {
 			switchMain(t, api.Fake, other)
 			e.API = pruned{api, func(name string) bool { return name == gone }}
 			tt.Frame()
-			want(t, tt, "出口 IP · "+other, "服务解锁 · "+other)
-			if got := p.read().target; got != other {
-				t.Errorf("phone %v, %s removed: the page is on %q", phone, gone, got)
+			on := other
+			if gone == chosen {
+				on = chosen
+			}
+			want(t, tt, "出口 IP · "+on, "服务解锁 · "+on)
+			if s := p.read(); s.target != on || s.missing != (gone == chosen) {
+				t.Errorf("phone %v, %s removed: the page is on %q, missing %v", phone, gone, s.target, s.missing)
 			}
 		}
 	}

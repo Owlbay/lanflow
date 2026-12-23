@@ -51,6 +51,14 @@ func TestChainCandidates(t *testing.T) {
 	}
 }
 
+// provided is a service whose snapshot says which provider a node is of. The
+// core's does not list those nodes.
+type provided struct{ *fake.Fake }
+
+func (p provided) Proxies() model.ProxySnapshot {
+	return p.Fake.Proxies().WithProviderNodes(p.ProxyProviders())
+}
+
 func TestChainGroupAndDialog(t *testing.T) {
 	api := fake.NewInstant()
 	if _, err := api.SaveManualNode(model.ManualNode{Name: "东京 VPS", Type: model.ProxyTypeSOCKS5, Server: "1.2.3.4", Port: 1080}); err != nil {
@@ -61,6 +69,7 @@ func TestChainGroupAndDialog(t *testing.T) {
 	}
 	_ = api.SaveUIState(model.UIState{OpenGroups: map[string]bool{"中转": true, "节点选择": true, profile.ManualGroupName: true}})
 	e, toasts := testEnv(api)
+	e.API = provided{api}
 	p := New(e)
 	tt := ui.NewTester(p.View, 900, 700)
 	if !tt.HasText("中转") || !tt.HasText(profile.ChainGroupName) || !tt.HasText("香港 01 → 东京 03") {
@@ -73,7 +82,8 @@ func TestChainGroupAndDialog(t *testing.T) {
 	}
 
 	// a provider's node enters through its group
-	if err := tt.RightClick("美国 05"); err != nil {
+	tt.SetSize(900, 1600)
+	if err := tt.RightClick("自建 01"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.ChooseMenuItem("以所在代理组为入口新建链路…"); err != nil {
@@ -86,7 +96,6 @@ func TestChainGroupAndDialog(t *testing.T) {
 	tt.Frame()
 
 	// a node of the configuration can be the exit
-	tt.SetSize(900, 1600)
 	if err := tt.RightClick("重新测速 东京 VPS"); err != nil {
 		t.Fatal(err)
 	}

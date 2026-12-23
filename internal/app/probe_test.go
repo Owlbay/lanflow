@@ -843,11 +843,10 @@ func TestProbeEndsWhenNodeIsGone(t *testing.T) {
 			st := newSites()
 			h := probeHarness(t, st)
 			h.s.d.directProbe = directSites(st)
-			h.ctrl.pprovs = map[string]controller.ProxyProvider{"airport": {VehicleType: "HTTP"}}
+			all := []string{node, "美国 05"}
+			h.ctrl.provide("airport", all...)
 			h.ctrl.pupdateFn = func() {
-				h.ctrl.mu.Lock()
-				defer h.ctrl.mu.Unlock()
-				delete(h.ctrl.proxies, c.gone)
+				h.ctrl.provide("airport", slices.DeleteFunc(slices.Clone(all), func(n string) bool { return n == c.gone })...)
 			}
 			startCore(t, h)
 			h.s.refreshProxies()
