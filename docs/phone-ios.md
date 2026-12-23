@@ -77,7 +77,10 @@ scripts/build-ios.sh simulator
 LANFLOW_IOS_EXT_PROFILE=/path/to/PacketTunnel.mobileprovision scripts/build-ios.sh device
 ```
 
-真机构建：MyGo 用主 App 的描述文件签出 `.ipa`，脚本解开后放入扩展，用扩展的描述文件签扩展，再用同一身份重签外层 App（Network Extension 权限收窄为 `packet-tunnel-provider`），重新打包 `.ipa`。
+真机构建：MyGo 用主 App 的描述文件签出 `.ipa`，脚本解开后放入扩展，用扩展的描述文件签扩展，再用同一身份重签外层 App，重新打包 `.ipa`。重签外层 App 时改写 MyGo 照搬自描述文件的几项权限（描述文件列出全部可选值，App Store Connect 只收 App 实际用到的）：
+
+- Network Extension 收窄为 `packet-tunnel-provider`；
+- `mygo.json` 的 `ios.infoPlist.NSUbiquitousContainers` 声明了 iCloud 容器时，先检查描述文件里有这些容器（没有就报错），再把 `icloud-container-environment` 定为单个值（开发描述文件为 `Development`，其余为 `Production`），把 `icloud-services` 定为 `CloudDocuments`，并去掉 App 不用的 `ubiquity-kvstore-identifier` 和 `icloud-container-development-container-identifiers`。
 
 检查签名：
 
@@ -93,12 +96,34 @@ codesign -dv --entitlements - build/ios-simulator/Lanflow.app
 
 包隧道需要付费的 Apple Developer Program 账号。在 developer.apple.com 上：
 
-1. 建 App Group `group.com.lanflow.app`。
-2. App ID `com.lanflow.app`：打开 Network Extensions 与 App Groups（选上面的组）。
-3. App ID `com.lanflow.app.PacketTunnel`：同样打开 Network Extensions 与 App Groups。
-4. 为两个 App ID 各做一个描述文件（开发用选 Development 并勾选测试设备；上架用 App Store），下载安装。
+1. 建 App Group `group.com.lanflow.app` 和 iCloud 容器 `iCloud.com.lanflow.app`。
+2. App ID `com.lanflow.app`：打开 Network Extensions、App Groups（选上面的组）和 iCloud（选 iCloud Documents，容器选上面的容器；iCloud 同步与数据包迁移要用）。
+3. App ID `com.lanflow.app.PacketTunnel`：打开 Network Extensions 与 App Groups，不需要 iCloud。
+4. 证书：开发用 Apple Development，TestFlight / App Store 用 Apple Distribution，装进钥匙串。为两个 App ID 各做一个描述文件（开发用选 Development 并勾选测试设备；TestFlight 与上架都用 App Store），下载安装（双击，或放进 `~/Library/Developer/Xcode/UserData/Provisioning Profiles`）。改了 App ID 的功能后，描述文件要重新生成。
 5. 在 `mygo.json` 的 `ios` 一节填 `team`（以及需要时的 `provisioningProfile`、`distribution`），然后用 `LANFLOW_IOS_EXT_PROFILE` 指向扩展的描述文件运行 `scripts/build-ios.sh device`。
 6. 用 Xcode 的 Devices 窗口或 `xcrun devicectl device install app` 安装 `.ipa`，首次连接时系统会请求允许添加 VPN 配置。
+
+### 上传到 TestFlight
+
+TestFlight 用的就是 App Store 包（`ios.distribution` 默认的 `app-store`），由 `go tool mygo publish` 经 `xcrun altool` 上传到 App Store Connect：
+
+1. 在 App Store Connect 新建 App，套装 ID 选 `com.lanflow.app`。
+2. 在「用户和访问 › 集成」建一个 App Store Connect API 密钥，下载 `.p8`（只能下载一次），记下密钥 ID 和 Issuer ID。
+3. `mygo.json` 的 `ios.buildNumber`：同一个 `version` 每次上传都要比上次大（不填时等于 `version`，只能传一次）。扩展的 build 号由脚本取同一个值。
+4. 用 App Store 描述文件出包（见上一节的 `scripts/build-ios.sh device`），再上传：
+
+```bash
+MYGO_ASC_KEY_ID=<密钥 ID> MYGO_ASC_ISSUER_ID=<Issuer ID> MYGO_ASC_KEY=/path/to/AuthKey_<密钥 ID>.p8 go tool mygo publish -platform ios
+```
+
+`publish` 默认上传 `build/ios-arm64/<slug>-<version>.ipa`，脚本重新打包的正是这个文件。App Store Connect 处理完（通常十几分钟到半小时）后，构建版本出现在 TestFlight：内部测试员（团队成员，最多 100 人）不用审核；外部测试要先过 Beta 版 App 审核。
+
+上传前留意：
+
+- MyGo 在 Info.plist 里默认写 `ITSAppUsesNonExemptEncryption = false`（不含非豁免加密）。这是出口合规声明，是否成立需要自己判断，不成立时在 `ios.infoPlist` 里改写。
+- 审核规则要求 VPN 类 App 由以组织身份注册的开发者账号提交，外部测试的审核同样适用；中国大陆的商店不提供 VPN 类 App。
+- MyGo 只为主 App 生成隐私清单；扩展里的 Go 代码同样调用 `stat` 等需要说明理由的 API。若 App Store Connect 来信提示缺少 API 声明（ITMS-91053），再给扩展补 `PrivacyInfo.xcprivacy`。
+- 许可证问题见下面「已知限制」。
 
 ## 已知限制
 
