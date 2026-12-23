@@ -92,7 +92,11 @@ func (kit) Row(c *ui.Context, label, desc string, control func()) {
 		ui.Spacer(c)
 		if control != nil {
 			// No wider than the row, for a segmented control to know its room.
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).MaxWidthPercent(100).Children(control)
+			end := ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).MaxWidthPercent(100)
+			if narrow {
+				end.Wrap()
+			}
+			end.Children(control)
 		}
 	})
 }
@@ -138,7 +142,11 @@ func (kt kit) Banner(c *ui.Context, kind, msg string, actions func()) {
 			text.Basis(labelWidth)
 		}
 		if actions != nil {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(actions)
+			end := ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0)
+			if phone {
+				end.Wrap().MaxWidthPercent(100)
+			}
+			end.Children(actions)
 		}
 	})
 }

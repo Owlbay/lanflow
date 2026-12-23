@@ -707,3 +707,45 @@ func TestHeaderToolsPlainKit(t *testing.T) {
 		t.Errorf("排序 clicked %d times", right)
 	}
 }
+
+// TestRowButtonsWrap: two buttons at the end of a settings row or of a
+// banner on a phone go under each other where they do not fit side by side.
+func TestRowButtonsWrap(t *testing.T) {
+	kit := view.NewKit()
+	labels := []string{"Copy Report", "Open Settings"}
+	buttons := func(c *ui.Context) {
+		for _, l := range labels {
+			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: l})
+		}
+	}
+	for _, scale := range []float32{1, 2} {
+		for _, window := range []int{360, 430} {
+			for _, in := range []string{"row", "banner"} {
+				var pad float32
+				tt := ui.NewTesterWith(envtest.Themed(env.FormPhone, func(c *ui.Context) {
+					pad = env.Sizes(c).PagePad
+					ui.Column(c).Padding(pad).Children(func() {
+						if in == "banner" {
+							kit.Banner(c, "warn", "The system proxy points elsewhere.", func() { buttons(c) })
+							return
+						}
+						kit.Section(c, "DNS", "", func() { kit.Row(c, "Diagnostics", "", func() { buttons(c) }) })
+					})
+				}), window, 700, ui.TesterOptions{Preferences: ui.Preferences{TextScale: scale}})
+				tt.Frame()
+				var last ui.Rect
+				for _, l := range labels {
+					a, ok := tt.AccessByRole(ui.RoleButton, l)
+					b := a.Bounds
+					if !ok || b.X < pad+13.9 || b.X+b.W > float32(window)-pad-13.9 {
+						t.Errorf("%s, %d wide, text ×%v: %q is at %+v (%v)", in, window, scale, l, b, ok)
+					}
+					if b.Y < last.Y+last.H && b.X < last.X+last.W {
+						t.Errorf("%s, %d wide, text ×%v: %q is over the other button", in, window, scale, l)
+					}
+					last = b
+				}
+			}
+		}
+	}
+}
