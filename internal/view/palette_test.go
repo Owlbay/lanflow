@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/hotkey"
@@ -410,5 +411,45 @@ func TestPaletteBatchUpdateProviders(t *testing.T) {
 	}
 	if !api.RuleProviders()[0].UpdatedAt.After(beforeRule) && time.Since(api.RuleProviders()[0].UpdatedAt) > time.Minute {
 		t.Fatalf("rule provider UpdatedAt not refreshed: %v", api.RuleProviders()[0].UpdatedAt)
+	}
+}
+
+// TestPaletteClearLogs: 清空日志 empties the core's log as its page does: the
+// lines go at once, 撤销 brings them back, and only after it is the log empty.
+func TestPaletteClearLogs(t *testing.T) {
+	api, s, tt := newTest(t)
+	n := len(api.Logs())
+	if n == 0 {
+		t.Fatal("no lines to clear")
+	}
+	clearLogs := func() {
+		t.Helper()
+		s.OpenSearch()
+		tt.Frame()
+		tt.Type("清空日志")
+		tt.Key(0, ui.KeyEnter)
+		settleToast(tt)
+	}
+	const undo = "撤销|删除"
+	clearLogs()
+	if !tt.HasText(i18n.T(undo)) || len(api.Logs()) != n {
+		t.Fatalf("%d lines of %d, no way back: %q", len(api.Logs()), n, tt.Texts())
+	}
+	s.navigate(env.Logs, "")
+	tt.Frame()
+	if !tt.HasText(i18n.T("暂无日志")) {
+		t.Fatalf("the page shows them still: %q", tt.Texts())
+	}
+	click(t, tt, i18n.T(undo))
+	tt.Frame()
+	if tt.HasText(i18n.T("暂无日志")) || len(api.Logs()) != n {
+		t.Fatalf("taken back: %d lines of %d: %q", len(api.Logs()), n, tt.Texts())
+	}
+	tt.Move(600, 300) // off the notification, whose time it stops
+	clearLogs()
+	tt.Advance(8 * time.Second)
+	tt.Frame()
+	if len(api.Logs()) != 0 {
+		t.Fatalf("%d lines are left", len(api.Logs()))
 	}
 }

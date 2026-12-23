@@ -30,6 +30,8 @@ type clearing struct {
 	// held are the lines that came in between 清空 and the emptying of the
 	// log, which took them with it.
 	held []model.LogEntry
+	// heldAt are the numbers of held.
+	heldAt []uint64
 	// mark is the number the service was at when the page emptied the log:
 	// once a read from there says Reset, held is of no use any more (the
 	// log was cleared elsewhere, or has dropped newer lines than these).
@@ -55,35 +57,59 @@ func (p *Page) since(source int, n uint64, limit int) model.LogPage {
 	return p.e.API.LogsSince(n, limit)
 }
 
-// entries returns the lines of the chosen source that are not cleared.
-func (p *Page) entries() []model.LogEntry {
-	s := &p.clears[p.source]
+// heldAfter returns where in held the lines after number n start, once those
+// of no use any more are dropped. Call it with s.mu held.
+func (p *Page) heldAfter(source int, n uint64) int {
+	s := &p.clears[source]
+	if len(s.held) > 0 && p.since(source, s.mark, 1).Reset {
+		s.held, s.heldAt = nil, nil
+	}
+	i, _ := slices.BinarySearch(s.heldAt, n+1)
+	return i
+}
+
+// entries returns the lines of the source shown that are not cleared.
+func (p *Page) entries() []model.LogEntry { return p.entriesOf(p.source) }
+
+func (p *Page) entriesOf(source int) []model.LogEntry {
+	s := &p.clears[source]
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var held, ring []model.LogEntry
 	if s.wait != nil {
-		return p.since(p.source, s.wait.at, 0).Entries
+		// The 清空 before may have emptied the log only after this one was
+		// asked for: it then holds lines that are newer than this one.
+		from := p.heldAfter(source, s.wait.at)
+		held, ring = s.held[from:], p.since(source, s.wait.at, 0).Entries
+	} else {
+		from := p.heldAfter(source, 0)
+		held, ring = s.held[from:], p.serviceLog(source)
 	}
-	if len(s.held) > 0 && p.since(p.source, s.mark, 1).Reset {
-		s.held = nil
-	}
-	ring := p.serviceLog(p.source)
-	if len(s.held) == 0 {
+	if len(held) == 0 {
 		return ring
 	}
-	out := slices.Concat(s.held, ring)
+	out := slices.Concat(held, ring)
 	return out[max(0, len(out)-logCap):]
 }
 
+// Clear empties the core's log, with 撤销, for the global search; the page
+// need not show.
+func (p *Page) Clear() { p.clearSource(0) }
+
 // clear empties the log shown, with 撤销.
-func (p *Page) clear() {
-	e, source := p.e, p.source
+func (p *Page) clear() { p.clearSource(p.source) }
+
+func (p *Page) clearSource(source int) {
+	e := p.e
 	e.FlushUndo()
-	// Paused, the copy is taken anew and nothing is unread, also when the log
-	// is empty by now: cleared elsewhere, the copy still has its lines.
-	p.frozen = nil
-	p.pausedUnread = 0
-	p.pausedTicks.Store(0)
-	if len(p.entries()) == 0 {
+	if source == p.source {
+		// Paused, the copy is taken anew and nothing is unread, also when the
+		// log is empty by now: cleared elsewhere, the copy still has its lines.
+		p.frozen = nil
+		p.pausedUnread = 0
+		p.pausedTicks.Store(0)
+	}
+	if len(p.entriesOf(source)) == 0 {
 		return
 	}
 	s := &p.clears[source]
@@ -119,6 +145,14 @@ func (p *Page) empty(source int, w *wipe) {
 	// moment late, and the lines of that moment would be lost. logCap is all
 	// the service holds.
 	rest := p.since(source, w.at, logCap)
+	// Another 清空, carried out since w was asked for, holds the lines of the
+	// time between.
+	from := p.heldAfter(source, w.at)
+	held, at := slices.Concat(s.held[from:], rest.Entries), slices.Clone(s.heldAt[from:])
+	for i := range rest.Entries {
+		at = append(at, rest.Cursor-uint64(len(rest.Entries)-1-i))
+	}
+	over := max(0, len(held)-logCap)
 	if source == 1 {
 		p.e.API.ClearAppLogs()
 	} else {
@@ -127,7 +161,7 @@ func (p *Page) empty(source int, w *wipe) {
 	// From before the emptying, this read starts over: what it gives came
 	// in since, and the number before it is where the log was emptied.
 	now := p.since(source, rest.Cursor, 0)
-	s.held, s.mark = rest.Entries, now.Cursor-uint64(len(now.Entries))
+	s.held, s.heldAt, s.mark = held[over:], at[over:], now.Cursor-uint64(len(now.Entries))
 	if s.wait == w { // not a newer 清空, which waits on
 		s.wait = nil
 	}

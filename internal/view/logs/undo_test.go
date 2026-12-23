@@ -20,6 +20,7 @@ import (
 	"lanflow/internal/seqring"
 	"lanflow/internal/view"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/logs"
 )
 
 // ringAPI is a core log the test writes and the page empties.
@@ -29,6 +30,8 @@ type ringAPI struct {
 	logs    seqring.Ring[model.LogEntry] // numbered as the service numbers it
 	emptied int
 	at      time.Time
+	// onEmptied, if not nil, runs right after the log was emptied.
+	onEmptied func()
 }
 
 func (a *ringAPI) Logs() []model.LogEntry {
@@ -50,6 +53,9 @@ func (a *ringAPI) ClearLogs() {
 	a.emptied++
 	a.mu.Unlock()
 	a.Fake.ClearLogs() // reports the change
+	if a.onEmptied != nil {
+		a.onEmptied()
+	}
 }
 
 func (a *ringAPI) add(lines ...string) {
@@ -330,5 +336,92 @@ func TestClearKeepsLatest(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("new-1") || tt.HasText("old-1") {
 		t.Fatalf("emptied: %q", tt.Texts())
+	}
+}
+
+// pagedLogs is the 日志 page alone over api, whose commits run as commits is
+// called: the service may be slow to empty a log.
+func pagedLogs(api app.API) (e *env.Env, p *logs.Page, tt *ui.Tester, commits func()) {
+	var held []func()
+	e = &env.Env{API: api, Kit: env.Basic(), Mac: true, Redraw: func() {},
+		Arg: func(env.Page) string { return "" }, Go: func(fn func()) { held = append(held, fn) }}
+	p = logs.New(e)
+	return e, p, ui.NewTester(p.View, 1000, 700), func() {
+		for len(held) > 0 {
+			fn := held[0]
+			held = held[1:]
+			fn()
+		}
+	}
+}
+
+// A second 清空 while the first is still being carried out loses no line that
+// came after it, whichever of the two emptied the log.
+func TestClearTwiceKeepsNewLines(t *testing.T) {
+	api := newRingAPI()
+	e, p, tt, commits := pagedLogs(api)
+	shows := func(what string, want ...string) {
+		t.Helper()
+		tt.Frame()
+		tt.Frame()
+		var got []string
+		for _, l := range []string{"old-1", "new-1", "new-2", "new-3", "between", "new-4"} {
+			if tt.HasText(l) {
+				got = append(got, l)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: %q, want %q", what, got, want)
+		}
+	}
+	api.add("old-1")
+	shows("at first", "old-1")
+	p.Clear()
+	api.add("new-1")
+	shows("cleared once", "new-1")
+	p.Clear() // the first is final, but not carried out yet
+	api.add("new-2")
+	shows("cleared twice", "new-2")
+	commits()
+	if api.times() != 1 {
+		t.Fatalf("emptied %d times", api.times())
+	}
+	shows("the first carried out", "new-2")
+	api.add("new-3")
+	shows("and on", "new-2", "new-3")
+
+	e.UndoLast()
+	shows("the second taken back", "new-1", "new-2", "new-3")
+	p.Clear()
+	e.FlushUndo()
+	commits()
+	api.add("new-4")
+	shows("cleared for good", "new-4")
+}
+
+// Three in a row: the second is carried out as the third waits, after a line
+// that came as the first emptied the log.
+func TestClearThriceKeepsNewLines(t *testing.T) {
+	api := newRingAPI()
+	_, p, tt, commits := pagedLogs(api)
+	api.add("old-1")
+	p.Clear()
+	api.add("new-1")
+	p.Clear()
+	api.add("new-2")
+	p.Clear()
+	api.add("new-3")
+	api.onEmptied = func() {
+		api.onEmptied = nil
+		api.add("between")
+	}
+	commits()
+	tt.Frame()
+	tt.Frame()
+	if api.times() != 2 {
+		t.Fatalf("emptied %d times", api.times())
+	}
+	if tt.HasText("new-1") || tt.HasText("new-2") || !tt.HasText("new-3") || !tt.HasText("between") {
+		t.Fatalf("shows %q", tt.Texts())
 	}
 }
