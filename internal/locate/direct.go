@@ -22,7 +22,7 @@ func (l *locator) direct(ctx context.Context) (model.EndpointInfo, error) {
 	if err != nil {
 		return model.EndpointInfo{}, fmt.Errorf(i18n.T("找不到物理网卡，无法实测本机出口：%v"), err)
 	}
-	tr, err := l.fetchTrace(ctx, client)
+	tr, err := Trace(ctx, client, l.traceURL)
 	if err != nil {
 		if errors.Is(err, netx.ErrBind) {
 			return model.EndpointInfo{}, fmt.Errorf(i18n.T("无法绑定物理网卡 %s，未实测本机出口：%v"), iface, err)

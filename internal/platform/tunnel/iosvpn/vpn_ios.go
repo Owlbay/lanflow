@@ -122,18 +122,36 @@ func (v *VPN) exitError(reason string) error {
 	return i18n.Error("系统 VPN 已断开")
 }
 
-// queryStatus asks the system for the VPN's status.
-func (v *VPN) queryStatus(ctx context.Context) (string, error) {
+// askStatus asks the system for the VPN's status.
+func (v *VPN) askStatus(ctx context.Context) (string, error) {
 	var r struct {
 		Status string `json:"status"`
 	}
-	if err := v.plugin.Call(ctx, "status", nil, &r); err != nil {
+	err := v.plugin.Call(ctx, "status", nil, &r)
+	return r.Status, err
+}
+
+// queryStatus asks the system for the VPN's status and keeps it.
+func (v *VPN) queryStatus(ctx context.Context) (string, error) {
+	st, err := v.askStatus(ctx)
+	if err != nil {
 		return "", err
 	}
 	v.mu.Lock()
-	v.status = r.Status
+	v.status = st
 	v.mu.Unlock()
-	return r.Status, nil
+	return st, nil
+}
+
+// Up asks the system whether the VPN is up, whoever started it; only a VPN
+// that is certainly down is not. It leaves the kept status alone: a late
+// answer must not hide a newer event from waitDown.
+func (v *VPN) Up(ctx context.Context) (bool, error) {
+	st, err := v.askStatus(ctx)
+	if err != nil {
+		return false, err
+	}
+	return !confirmedDown(st), nil
 }
 
 // waitDown waits until the system reports the VPN down.

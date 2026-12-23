@@ -134,3 +134,17 @@ func TestTail(t *testing.T) {
 		t.Error("tail of a missing file")
 	}
 }
+
+// Only the two states in which no traffic can go through the tunnel count
+// as down; an empty or unknown answer does not.
+func TestConfirmedDown(t *testing.T) {
+	for status, want := range map[string]bool{
+		"disconnected": true, "invalid": true,
+		"connecting": false, "connected": false, "reasserting": false, "disconnecting": false,
+		"unknown": false, "": false,
+	} {
+		if got := confirmedDown(status); got != want {
+			t.Errorf("confirmedDown(%q) = %v", status, got)
+		}
+	}
+}

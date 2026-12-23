@@ -9,6 +9,7 @@ import (
 
 	"lanflow/internal/controller"
 	"lanflow/internal/core"
+	"lanflow/internal/i18n"
 	"lanflow/internal/locate"
 	"lanflow/internal/model"
 	"lanflow/internal/netx"
@@ -118,6 +119,9 @@ type locator interface {
 	Direct(ctx context.Context) (model.EndpointInfo, error)
 	Analyze(info *model.ExitInfo, entryIP string, chainHops int)
 	Lookup(ip string) model.EndpointInfo
+	// Record caches an exit measured with locate.Trace; an error means only
+	// that the cache file was not written.
+	Record(node string, tr locate.TraceResult, measuredAt time.Time, rtt time.Duration) (model.ExitInfo, error)
 }
 
 // profileStore is the subset of *profile.Store the service uses.
@@ -187,8 +191,14 @@ type deps struct {
 	netinfo    func(ctx context.Context) (model.NetInfo, error)
 	httpDirect func(timeout time.Duration) *http.Client
 	httpVia    func(port int, timeout time.Duration) *http.Client
-	freePort   func() (int, error)
-	portInUse  func(port int, lan bool) bool
+	// directProbe returns the client that checks the direct exit: its
+	// requests leave from this machine's own public address even while a
+	// TUN holds the default route. When it cannot have one it says why; the
+	// caller must not fall back to httpDirect, which would measure the
+	// proxy's exit.
+	directProbe func(ctx context.Context, timeout time.Duration) (*http.Client, error)
+	freePort    func() (int, error)
+	portInUse   func(port int, lan bool) bool
 	// waitPortFree waits up to timeout for closed TCP sockets that still
 	// prevent binding after a privileged core exits. nil = report a busy
 	// port immediately.
@@ -322,6 +332,16 @@ func (realProfile) FetchRaw(ctx context.Context, client *http.Client, url, userA
 }
 func (realProfile) CheckYAML(data []byte) error { return profile.CheckYAML(data) }
 
+// physicalProbe is deps.directProbe on a desktop: a client bound to the
+// physical interface.
+func physicalProbe(ctx context.Context, timeout time.Duration) (*http.Client, error) {
+	c, _, err := netx.PhysicalDirect(ctx, timeout)
+	if err != nil {
+		return nil, fmt.Errorf(i18n.T("找不到物理网卡，无法实测本机出口：%v"), err)
+	}
+	return c, nil
+}
+
 // freeTCPPort asks the kernel for an unused loopback port.
 // tcpPortInUse reports whether another program already listens on port
 // (on 127.0.0.1, and on all interfaces when lan is set). Mihomo does not
@@ -367,6 +387,7 @@ func realDeps(ctrl *controller.Client, mgr *core.Manager, store *profile.Store, 
 		netinfo:       netinfo.Get,
 		httpDirect:    netx.Direct,
 		httpVia:       netx.ViaPort,
+		directProbe:   physicalProbe,
 		freePort:      freeTCPPort,
 		portInUse:     tcpPortInUse,
 		waitPortFree:  waitTCPPortFree,

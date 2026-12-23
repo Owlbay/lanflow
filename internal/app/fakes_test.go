@@ -577,8 +577,9 @@ func (h *fakeHelper) Uninstall(context.Context) error {
 // ---- locator ----
 
 type fakeLoc struct {
-	mu     sync.Mutex
-	probed []string
+	mu       sync.Mutex
+	probed   []string
+	recorded []string // nodes passed to Record
 	// directErr, when set, decides whether Direct fails (public IP retry tests).
 	directErr func() error
 }
@@ -599,6 +600,12 @@ func (l *fakeLoc) Probe(ctx context.Context, sel locate.SelectFunc, _ int, node 
 	}
 	p := model.Place{Country: "HK", City: "香港"}
 	return model.ExitInfo{Node: node, Place: &p, Source: model.LocateProbe, Colo: "HKG"}, nil
+}
+func (l *fakeLoc) Record(node string, tr locate.TraceResult, measuredAt time.Time, _ time.Duration) (model.ExitInfo, error) {
+	l.mu.Lock()
+	l.recorded = append(l.recorded, node)
+	l.mu.Unlock()
+	return model.ExitInfo{Node: node, Source: model.LocateProbe, Exit: model.EndpointInfo{IP: tr.IP}, Colo: tr.Colo, MeasuredAt: measuredAt}, nil
 }
 func (l *fakeLoc) Direct(context.Context) (model.EndpointInfo, error) {
 	if l.directErr != nil {
@@ -1071,12 +1078,16 @@ func newHarness(t testingT, prepare func(h *harness)) *harness {
 		netinfo:    func(context.Context) (model.NetInfo, error) { return model.NetInfo{LANIP: "192.168.1.23"}, nil },
 		httpDirect: func(time.Duration) *http.Client { return &http.Client{} },
 		httpVia:    func(int, time.Duration) *http.Client { return &http.Client{} },
-		freePort:   func() (int, error) { return 40000, nil },
-		portInUse:  func(p int, _ bool) bool { return h.taken[p] },
-		otherTUN:   func(context.Context) (string, bool) { return h.tunOf, h.tunOf != "" },
-		vpnDetect:  h.vpn.detect,
-		tsDetect:   h.ts.detect,
-		stray:      h.stray,
+		// The direct exit is checked with whatever httpDirect the test set.
+		directProbe: func(_ context.Context, timeout time.Duration) (*http.Client, error) {
+			return h.s.d.httpDirect(timeout), nil
+		},
+		freePort:  func() (int, error) { return 40000, nil },
+		portInUse: func(p int, _ bool) bool { return h.taken[p] },
+		otherTUN:  func(context.Context) (string, bool) { return h.tunOf, h.tunOf != "" },
+		vpnDetect: h.vpn.detect,
+		tsDetect:  h.ts.detect,
+		stray:     h.stray,
 		diagCommands: func(context.Context) map[string]string {
 			return map[string]string{"routes.txt": "default 192.168.1.1 en0\nfetched https://sub.example.com/link/abc?token=zzz9"}
 		},

@@ -2,10 +2,13 @@ package app
 
 import (
 	"context"
+	"net/http"
 	"runtime"
+	"time"
 
 	"lanflow/internal/core"
 	"lanflow/internal/i18n"
+	"lanflow/internal/netx"
 	"lanflow/internal/platform/helper"
 	"lanflow/internal/platform/sysproxy"
 	"lanflow/internal/platform/tunnel"
@@ -41,10 +44,51 @@ func phoneDeps(d deps, t tunnel.Tunnel) deps {
 	d.vpnDetect = nil
 	d.tsDetect = nil
 	d.fileIcon = nil
+	d.directProbe = phoneProbe(t)
 	if ah, ok := t.(tunnel.AndroidHost); ok {
 		d.android = ah
 	}
 	return d
+}
+
+// tunnelStatusTimeout bounds the question to the system whether the VPN is
+// up.
+const tunnelStatusTimeout = 3 * time.Second
+
+var errTunnelDirect = i18n.Error("隧道运行时无法检测直连出口")
+
+// phoneProbe is deps.directProbe on a phone. Android leaves the app out of
+// its own VPN, so a plain direct client is the direct exit. On iOS the
+// tunnel takes the app's connections too, and sockets cannot be bound past
+// it: only while it is down is there a direct exit to measure. The user can
+// turn the VPN on in the system's settings, which this run of the app does
+// not count as running, so the system is asked, and no answer counts as up.
+//
+// The answer holds for the moment of the call: the tunnel can come up while
+// the client is in use. Call it again after the last request, and drop the
+// results when it fails.
+func phoneProbe(t tunnel.Tunnel) func(context.Context, time.Duration) (*http.Client, error) {
+	return func(ctx context.Context, timeout time.Duration) (*http.Client, error) {
+		if !onAndroid() && t != nil && !tunnelDown(ctx, t) {
+			return nil, errTunnelDirect
+		}
+		return netx.DirectFresh(timeout), nil
+	}
+}
+
+// tunnelDown reports whether the system confirms that t is down.
+func tunnelDown(ctx context.Context, t tunnel.Tunnel) bool {
+	if t.Runner().Running() { // also while it starts, before the system says so
+		return false
+	}
+	sys, ok := t.(tunnel.SystemStatus)
+	if !ok {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, tunnelStatusTimeout)
+	defer cancel()
+	up, err := sys.Up(ctx)
+	return err == nil && !up
 }
 
 // phoneControllerAddress is the controller endpoint on a phone: the

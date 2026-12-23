@@ -14,12 +14,27 @@ import (
 	"lanflow/internal/model"
 )
 
-// trace is the parsed body of a Cloudflare /cdn-cgi/trace response.
-type trace struct {
+// maxTraceBody bounds a trace response; a longer one is no trace.
+const maxTraceBody = 64 << 10
+
+// TraceResult is what a Cloudflare /cdn-cgi/trace response said, as it
+// said it: nothing is filled in from the local databases, so an absent
+// field is "".
+type TraceResult struct {
 	IP   string
 	Loc  string // ISO country of the client IP, as seen by Cloudflare
 	Colo string // IATA code of the responding data centre
 }
+
+// TraceStatusError is a trace answered with an HTTP status other than 200.
+type TraceStatusError struct{ Code int }
+
+func (e *TraceStatusError) Error() string { return fmt.Sprintf("Cloudflare 返回 HTTP %d", e.Code) }
+
+// TraceBodyError is an HTTP 200 whose body is no trace.
+type TraceBodyError struct{ reason string }
+
+func (e *TraceBodyError) Error() string { return e.reason }
 
 // probe selects node in the probe group, requests the trace through the
 // probe port and caches the result. Probes are serialized.
@@ -35,19 +50,27 @@ func (l *locator) probe(ctx context.Context, sel SelectFunc, probePort int, node
 	}
 
 	start := l.now()
-	tr, err := l.fetchTrace(ctx, l.proxyClient(probePort, probeTimeout))
+	tr, err := Trace(ctx, l.proxyClient(probePort, probeTimeout), l.traceURL)
 	if err != nil {
 		return model.ExitInfo{}, fmt.Errorf("经节点「%s」探测出口失败：%w", node, err)
 	}
 	rtt := l.now().Sub(start)
 
+	return l.record(node, tr, start, rtt)
+}
+
+// record builds node's exit info from a trace taken at measuredAt and
+// caches it with the probe's duration. An empty field is filled in from
+// the other evidence: the place from the local database and the other way
+// round, so the result is for display and no independent evidence.
+func (l *locator) record(node string, tr TraceResult, measuredAt time.Time, rtt time.Duration) (model.ExitInfo, error) {
 	exit := l.resolve(tr.IP)
 	info := model.ExitInfo{
 		Node:       node,
 		Source:     model.LocateProbe,
 		Exit:       exit,
 		Colo:       tr.Colo,
-		MeasuredAt: start,
+		MeasuredAt: measuredAt,
 	}
 	if p, ok := geo.FromTrace(tr.Loc, tr.Colo); ok {
 		info.Place = &p
@@ -66,35 +89,40 @@ func (l *locator) probe(ctx context.Context, sel SelectFunc, probePort int, node
 	return info, nil
 }
 
-// fetchTrace GETs the trace URL with client and parses the key=value body.
-func (l *locator) fetchTrace(ctx context.Context, client *http.Client) (trace, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.traceURL, nil)
+// Trace GETs the trace at url with client and returns what it said, raw.
+// It neither caches nor looks anything up. Besides the client's own
+// errors it fails with a *TraceStatusError or a *TraceBodyError.
+func Trace(ctx context.Context, client *http.Client, url string) (TraceResult, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return trace{}, err
+		return TraceResult{}, err
 	}
 	req.Header.Set("User-Agent", "Lanflow/0.1 exit-probe")
 	resp, err := client.Do(req)
 	if err != nil {
-		return trace{}, err
+		return TraceResult{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return trace{}, fmt.Errorf("Cloudflare 返回 HTTP %d", resp.StatusCode)
+		return TraceResult{}, &TraceStatusError{resp.StatusCode}
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTraceBody+1))
 	if err != nil {
-		return trace{}, err
+		return TraceResult{}, err
+	}
+	if len(body) > maxTraceBody {
+		return TraceResult{}, &TraceBodyError{"响应超过 64 KB，可能被中间设备劫持"}
 	}
 	tr := parseTrace(string(body))
 	if tr.IP == "" {
-		return trace{}, errors.New("响应中没有 ip 字段，可能被中间设备劫持")
+		return TraceResult{}, &TraceBodyError{"响应中没有 ip 字段，可能被中间设备劫持"}
 	}
 	return tr, nil
 }
 
 // parseTrace reads "key=value" lines; unknown keys are ignored.
-func parseTrace(body string) trace {
-	var tr trace
+func parseTrace(body string) TraceResult {
+	var tr TraceResult
 	sc := bufio.NewScanner(strings.NewReader(body))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
