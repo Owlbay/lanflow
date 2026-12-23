@@ -210,7 +210,10 @@ type state struct {
 	sites   []model.SiteCheck
 	leak    model.LeakResult // 泄漏检查 (leak.go)
 	leakGen uint64           // of the leak check in progress; another number voids it
-	probe   probeState       // 检测 page (probe.go)
+	// leakBasis is what the leak result was measured under (leak_path.go).
+	leakBasis  leakBasis
+	leakCancel context.CancelFunc // ends the requests of the leak check in progress
+	probe      probeState         // 检测 page (probe.go)
 
 	// effective DNS / sniffer sections (effective.go): what the current
 	// subscription's config says after the overrides, refreshed with the

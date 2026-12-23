@@ -36,6 +36,9 @@ type Options struct {
 	// URL maps a list's address to the one to ask, for tests with a local
 	// server. nil = unchanged.
 	URL func(string) string
+	// Stall is how long a file may bring next to nothing before it is given
+	// up. 0 = 20 seconds.
+	Stall time.Duration
 }
 
 // Store holds the lists. All methods may be called at the same time.
@@ -43,6 +46,7 @@ type Store struct {
 	dir   string
 	now   func() time.Time
 	url   func(string) string
+	stall time.Duration
 	lists []*list
 
 	mu sync.Mutex // guards the state of the lists; taken after part.mu, never before
@@ -73,7 +77,10 @@ func New(o Options) *Store {
 	if now == nil {
 		now = time.Now
 	}
-	s := &Store{dir: o.Dir, url: o.URL, lists: newLists()}
+	s := &Store{dir: o.Dir, url: o.URL, stall: o.Stall, lists: newLists()}
+	if s.stall == 0 {
+		s.stall = stallTimeout
+	}
 	// Without the monotonic reading: that clock may stand still while the
 	// computer sleeps, and a list would look younger than it is.
 	s.now = func() time.Time { return now().Round(0) }
@@ -252,23 +259,41 @@ func oldest(a, b time.Time) time.Time {
 }
 
 // Due returns those of ids that should be downloaded: never obtained (or
-// only in part), or not confirmed for the list's refresh interval.
+// only in part), or not confirmed for the list's refresh interval. A list
+// whose last update failed is left out for a while (retrySteps).
 func (s *Store) Due(ids []string) []string {
 	now := s.now()
-	var due []string
+	return s.wanting(ids, func(l *list, p *part) bool {
+		return !s.load(p, false) || older(now, p.h.Checked, l.refresh)
+	})
+}
+
+// Missing is Due for the lists that were never obtained, or only in part.
+func (s *Store) Missing(ids []string) []string {
+	return s.wanting(ids, func(_ *list, p *part) bool { return !s.load(p, false) })
+}
+
+// wanting returns those of ids with a file that cond, called with its lock
+// held, picks, but for the lists that failed a short while ago.
+func (s *Store) wanting(ids []string, cond func(l *list, p *part) bool) []string {
+	now := s.now()
+	var out []string
 	for _, l := range s.lists {
 		if !slices.Contains(ids, l.id) {
 			continue
 		}
-		if slices.ContainsFunc(l.parts, func(p *part) bool {
+		s.mu.Lock()
+		wait := l.failures > 0 && !older(now, l.failedAt, l.retryIn)
+		s.mu.Unlock()
+		if !wait && slices.ContainsFunc(l.parts, func(p *part) bool {
 			p.mu.Lock()
 			defer p.mu.Unlock()
-			return !s.load(p, false) || older(now, p.h.Checked, l.refresh)
+			return cond(l, p)
 		}) {
-			due = append(due, l.id)
+			out = append(out, l.id)
 		}
 	}
-	return due
+	return out
 }
 
 // Covering returns those of ids that apply to addr: all but the lists whose
@@ -316,7 +341,7 @@ func (s *Store) Remove(ids []string) error {
 		if l.running != nil {
 			l.running.cancel()
 		}
-		l.err = ""
+		l.err, l.failures = "", 0
 	}
 	s.mu.Unlock()
 	var firstErr error

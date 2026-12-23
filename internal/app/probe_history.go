@@ -18,12 +18,13 @@ import (
 // The history of the 检测 page (package probehist): unless the user turns it
 // off, one record for each ProbeAll, each ProbeIP that asks the
 // online sources and each round of ProbeStability. It is written once the
-// result is final; a run that was stopped or taken back leaves none.
+// result is final; a run that was stopped or taken back leaves none, and
+// neither does one that sent no request: it says nothing about the exit.
 //
 // The file stays on this machine: nothing that is exported, synced, backed
 // up or reported reads it, and on a phone it is kept out of the system's
-// backup (Options.NoBackupDir). While recording is off and there is no file,
-// nothing is opened or created, the install key included.
+// backup (Options.NoBackupDir). The file, its directory there and the install
+// key are created by the first record: reading and pruning create nothing.
 
 const (
 	historyFile = "probe-history.json"
@@ -38,9 +39,17 @@ const (
 type historyState struct {
 	mu     sync.Mutex // taken before Service.mu
 	store  *probehist.Store
-	none   bool      // off, and there is no file
+	none   bool      // there is no file, and none was written since
 	failed time.Time // when it could not be opened, zero = it could
 	pruned time.Time
+	clears int // how often it was cleared
+}
+
+// historyMark is what a run knows of the history as it begins. The zero one
+// stands for a run that is not to be recorded.
+type historyMark struct {
+	on     bool
+	clears int
 }
 
 // historyDir is where the history file is.
@@ -57,17 +66,16 @@ func (s *Service) historyOn() bool {
 	return s.state.settings.Probe.History
 }
 
-// historyStore is the history, nil when there is none: recording is off and
-// nothing is left of an earlier time, or it cannot be opened.
-func (s *Service) historyStore() *probehist.Store {
+// historyStore is the history, nil when it cannot be opened. With create
+// unset it is also nil when there is none, or no key to read it with.
+func (s *Service) historyStore(create bool) *probehist.Store {
 	h := &s.hist
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	on := s.historyOn()
-	if h.store != nil || h.none && !on {
+	if h.store != nil || h.none && !create {
 		return h.store
 	}
-	if !on && !historyLeft(s.historyDir()) {
+	if !create && !historyLeft(s.historyDir()) {
 		h.none = true
 		return nil
 	}
@@ -75,13 +83,16 @@ func (s *Service) historyStore() *probehist.Store {
 	if age := now.Sub(h.failed); !h.failed.IsZero() && age >= 0 && age < historyRetry {
 		return nil
 	}
-	store, err := s.openHistory()
+	store, err := s.openHistory(create)
+	if !create && os.IsNotExist(err) {
+		return nil // no key: a record can still be written, with a new one
+	}
 	if err != nil {
 		h.failed = now
 		s.alog.Warnf("probe history not opened: %v", err)
 		return nil
 	}
-	store.SetEnabled(on)
+	store.SetEnabled(s.historyOn())
 	h.store, h.none, h.failed, h.pruned = store, false, time.Time{}, now
 	return store
 }
@@ -101,7 +112,9 @@ func historyLeft(dir string) bool {
 	return false
 }
 
-func (s *Service) openHistory() (*probehist.Store, error) {
+// openHistory opens the history, with create set also when that takes a new
+// directory or key.
+func (s *Service) openHistory(create bool) (*probehist.Store, error) {
 	dir := s.historyDir()
 	if s.opt.NoBackupDir != "" {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -111,7 +124,11 @@ func (s *Service) openHistory() (*probehist.Store, error) {
 			return nil, err // rather no history than one in the backup
 		}
 	}
-	key, err := loadOrCreateInstallKey(s.opt.DataDir)
+	load := readInstallKey
+	if create {
+		load = loadOrCreateInstallKey
+	}
+	key, err := load(s.opt.DataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +139,7 @@ func (s *Service) openHistory() (*probehist.Store, error) {
 // followHistory turns recording on or off as the settings say now. What is
 // recorded stays when it is turned off.
 func (s *Service) followHistory() {
-	store := s.historyStore()
+	store := s.historyStore(false)
 	if store == nil {
 		return
 	}
@@ -134,10 +151,6 @@ func (s *Service) followHistory() {
 // pruneHistory deletes expired records from the disk now and then, also
 // while recording is off.
 func (s *Service) pruneHistory() {
-	store := s.historyStore()
-	if store == nil {
-		return
-	}
 	now := s.d.now()
 	s.hist.mu.Lock()
 	age := now.Sub(s.hist.pruned)
@@ -149,9 +162,21 @@ func (s *Service) pruneHistory() {
 	if !due {
 		return
 	}
-	if err := store.Prune(); err != nil {
+	var err error
+	if store := s.historyStore(false); store != nil {
+		err = store.Prune()
+	} else if historyLeft(s.historyDir()) {
+		_, err = s.keylessHistory() // opening it prunes
+	}
+	if err != nil {
 		s.alog.Warnf("%v", err)
 	}
+}
+
+// keylessHistory is the history opened without its key, which neither
+// deleting nor pruning needs. Nothing can be read from it or recorded.
+func (s *Service) keylessHistory() (*probehist.Store, error) {
+	return probehist.Open(probehist.Options{Path: filepath.Join(s.historyDir(), historyFile), Key: make([]byte, installKeySize), Now: s.d.now})
 }
 
 // closeHistory saves what is not saved yet.
@@ -170,7 +195,7 @@ func (s *Service) closeHistory() {
 // ProbeHistory sums up what was recorded of target.
 func (s *Service) ProbeHistory(target string) model.ProbeHistory {
 	h := model.ProbeHistory{}
-	if store := s.historyStore(); store != nil {
+	if store := s.historyStore(false); store != nil {
 		h = store.Summary(target)
 	}
 	h.Enabled = s.historyOn()
@@ -180,12 +205,14 @@ func (s *Service) ProbeHistory(target string) model.ProbeHistory {
 // ClearProbeHistory deletes the whole history. A check that has begun
 // before is not recorded.
 func (s *Service) ClearProbeHistory() error {
-	store := s.historyStore()
+	s.hist.mu.Lock()
+	s.hist.clears++
+	s.hist.mu.Unlock()
+	store := s.historyStore(false)
 	var err error
-	if store == nil {
-		// None, or it cannot be opened: deleting needs no key.
+	if store == nil { // none, or it cannot be opened
 		s.hist.mu.Lock()
-		if store, err = probehist.Open(probehist.Options{Path: filepath.Join(s.historyDir(), historyFile), Key: make([]byte, installKeySize), Now: s.d.now}); err == nil {
+		if store, err = s.keylessHistory(); err == nil {
 			err = store.Clear()
 		}
 		s.hist.mu.Unlock()
@@ -205,19 +232,25 @@ func (s *Service) ClearProbeHistory() error {
 func (r *probeRun) recorded() bool { return r.stability || r.ip && r.online }
 
 // recording reports whether r began while the history was on.
-func (r *probeRun) recording() bool { return r.history != probehist.Token{} }
+func (r *probeRun) recording() bool { return r.history.on }
 
-// beginHistory is the token of a run that begins now, the zero one when
-// nothing is to be recorded.
-func (s *Service) beginHistory() probehist.Token {
-	if !s.historyOn() {
-		return probehist.Token{}
+// beginHistory is the mark of a run that begins now.
+func (s *Service) beginHistory() historyMark {
+	on := s.historyOn()
+	s.hist.mu.Lock()
+	defer s.hist.mu.Unlock()
+	return historyMark{on: on, clears: s.hist.clears}
+}
+
+// wanted reports whether what a run with this mark found is still to be
+// recorded: recording is on and the history was not cleared since.
+func (s *Service) wanted(m historyMark) bool {
+	if !m.on || !s.historyOn() {
+		return false
 	}
-	store := s.historyStore()
-	if store == nil {
-		return probehist.Token{}
-	}
-	return store.Begin()
+	s.hist.mu.Lock()
+	defer s.hist.mu.Unlock()
+	return s.hist.clears == m.clears
 }
 
 // directNetwork identifies the network a direct run that is recorded is
@@ -232,8 +265,8 @@ func (s *Service) directNetwork(r *probeRun) string {
 	return s.d.directNet(ctx)
 }
 
-// recordRun records the 出口 IP part of r. A run that found no address, or
-// could not ask, is a failed check.
+// recordRun records the 出口 IP part of r. A run that asked and found no
+// address is a failed check.
 func (s *Service) recordRun(r *probeRun, network string) {
 	s.mu.Lock()
 	rep := s.state.probe.ip[r.target]
@@ -261,11 +294,15 @@ func (s *Service) recordRound(r *probeRun, rd round) {
 
 // record adds a check that found addrs to the history, unless r has ended.
 func (s *Service) record(r *probeRun, network string, addrs []model.ExitAddress, facts []model.SourceFact) {
-	if !r.recording() || r.ctx.Err() != nil || !s.probeLive(r) {
+	if !s.wanted(r.history) || r.ctx.Err() != nil || !s.probeLive(r) {
 		return
 	}
-	store := s.historyStore()
+	store := s.historyStore(true)
 	if store == nil {
+		return
+	}
+	token := store.Begin()
+	if !s.wanted(r.history) { // cleared since: the token would not tell
 		return
 	}
 	sm := probehist.Sample{Exit: r.target, Network: network}
@@ -290,7 +327,7 @@ func (s *Service) record(r *probeRun, network string, addrs []model.ExitAddress,
 			}
 		}
 	}
-	if err := store.Record(r.history, sm); err != nil {
+	if err := store.Record(token, sm); err != nil {
 		s.alog.Warnf("%v", err)
 	}
 	s.em.emit(TopicProbe)

@@ -9,5 +9,7 @@ func ipv6Route(ctx context.Context) V6Route {
 	if err != nil {
 		return V6Route{}
 	}
-	return parseDarwinV6Routes(out)
+	r := parseDarwinV6Routes(out)
+	r.Known = true
+	return r
 }

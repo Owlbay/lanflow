@@ -85,7 +85,7 @@ func TestParseProcNetIPv6Route(t *testing.T) {
 	withTUN := physOnly +
 		"20000000000000000000000000000000 03 00000000000000000000000000000000 00 00000000000000000000000000000000 00000010 00000001 00000000 00000001 tun0\n"
 	got = parseProcNetIPv6Route(withTUN)
-	if got != (V6Route{Interface: "eth0", ViaTUN: true}) {
+	if got != (V6Route{Interface: "eth0", ViaTUN: true, TUN: "tun0"}) {
 		t.Fatalf("withTUN = %+v", got)
 	}
 }

@@ -100,6 +100,10 @@ func (s *Service) conclude(r *probeRun) {
 			p.addrs = map[string][]string{}
 		}
 		p.addrs[r.target] = seen
+		if p.planned == nil {
+			p.planned = map[string][]string{}
+		}
+		p.planned[r.target] = plan.Lists
 	})
 }
 
@@ -121,10 +125,10 @@ func (s *Service) localEvidence(ip string) ipquality.Evidence {
 	return ev
 }
 
-// finishIP closes the 出口 IP report and reports whether it has an address.
-func (s *Service) finishIP(r *probeRun) (found bool) {
+// finishIP closes the 出口 IP report.
+func (s *Service) finishIP(r *probeRun) {
 	s.updateIP(r, func(rep *model.IPReport) {
-		if found = len(rep.Addresses) > 0; !found {
+		if len(rep.Addresses) == 0 {
 			for i := range rep.Sources {
 				if rep.Sources[i].Status == model.SourcePending {
 					rep.Sources[i].Status = model.SourceSkipped // no address to ask about
@@ -135,7 +139,19 @@ func (s *Service) finishIP(r *probeRun) (found bool) {
 		}
 		rep.Running, rep.CheckedAt = false, s.d.now()
 	})
-	return found
+}
+
+// reportDead says of r, which asked the sources and the services, that not
+// one of them answered in any way.
+func (s *Service) reportDead(r *probeRun) {
+	s.updateIP(r, func(rep *model.IPReport) {
+		rep.Error = i18n.Tf("经该出口的请求全部失败：%s", failures(rep.Sources))
+	})
+	dead := func(rep *model.UnlockReport) { rep.Error = i18n.T("经该出口的请求全部失败") }
+	s.updateServices(r, unlockReports, dead)
+	if r.reach {
+		s.updateServices(r, reachReports, dead)
+	}
 }
 
 // failProbe publishes that r has no result because of err: nothing could
@@ -180,7 +196,7 @@ func (s *Service) writeFailure(r *probeRun, err error, ended bool) {
 		for _, res := range rep.Results {
 			out.Results = append(out.Results, model.UnlockResult{Service: res.Service, Status: model.UnlockPending})
 		}
-		failPending(out.Results, i18n.T("出口不可用"))
+		failPending(out.Results, i18n.Tf("未检测：%v", err))
 		reports[r.target] = out
 	}
 	s.mu.Unlock()

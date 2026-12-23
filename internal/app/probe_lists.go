@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
+	"sync"
 	"time"
 
 	"lanflow/internal/i18n"
@@ -17,9 +18,10 @@ import (
 // The published network lists of the 检测 page (package iplist): clouds, CDN
 // and Tor, iCloud Private Relay, Spamhaus DROP. Each group is on unless the
 // user turns it off in 检测设置. A list that was never obtained is downloaded
-// when a check starts (ProbeAll), never before; later the lists that are due
-// are refreshed then, or on request. Turning a group off deletes its files,
-// and turning it on again downloads it at once.
+// when a check starts (ProbeAll, an online ProbeIP), never before; later
+// ProbeAll refreshes the lists that are due, but for those that failed a
+// while ago (iplist.Store.Due), and UpdateProbeLists any on request. Turning
+// a group off deletes its files, and turning it on again downloads it at once.
 //
 // A download is no part of a run: it does not use the probe group, holds up
 // nothing, and goes on when the run is stopped. When a list has changed, the
@@ -32,8 +34,10 @@ import (
 const (
 	// listTimeout is for one file through one client, the body included: at
 	// 40 KB/s it is enough for Apple's 12 MB. A server that does not answer
-	// is given up much earlier (netx).
+	// is given up much earlier (netx), as is one that stops sending (iplist).
 	listTimeout = 5 * time.Minute
+	// listParallel is how many lists are downloaded at once.
+	listParallel = 3
 	// listInfoTTL bounds how often ProbeLists looks at the store: a list can
 	// expire without any event.
 	listInfoTTL = 5 * time.Second
@@ -44,6 +48,7 @@ var errNoLists = i18n.Error("没有已启用的名单可以更新。")
 // listState is the lists' part of probeState.
 type listState struct {
 	updates map[string]*listUpdate // by list: asked for and not over yet
+	slots   chan struct{}          // one taken by each download, listParallel at most
 
 	info   []model.ProbeList // what ProbeLists read last, nil = read again
 	infoAt time.Time
@@ -139,28 +144,32 @@ func (s *Service) UpdateProbeLists(ids []string) error {
 	return nil
 }
 
-// refreshLists downloads the enabled lists that are due, in the background.
-func (s *Service) refreshLists() {
+// refreshLists downloads those of the enabled lists that pick chooses, in the
+// background.
+func (s *Service) refreshLists(pick func(ids []string) []string) {
 	on := s.enabledLists()
 	if len(on) == 0 {
 		return
 	}
 	s.goBackground(func() {
-		if due := s.lists.Due(on); len(due) > 0 {
-			s.updateLists(due)
+		if ids := pick(on); len(ids) > 0 {
+			s.updateLists(ids)
 		}
 	})
 }
 
-// updateLists downloads ids one after the other in the background, except
-// those that are off or on their way already.
+// updateLists downloads ids in the background, except those that are off or on
+// their way already: some side by side, and Apple's big one when the others
+// are done.
 func (s *Service) updateLists(ids []string) {
 	var ups []*listUpdate
 	s.mu.Lock()
 	on, l := ProbeListIDs(s.state.settings.Probe), &s.state.probe.lists
 	if l.updates == nil {
 		l.updates = map[string]*listUpdate{}
+		l.slots = make(chan struct{}, listParallel)
 	}
+	slots := l.slots
 	for _, id := range ids {
 		if !slices.Contains(on, id) || l.updates[id] != nil {
 			continue
@@ -176,8 +185,18 @@ func (s *Service) updateLists(ids []string) {
 	}
 	s.em.emit(TopicProbe)
 	s.goBackground(func() {
+		var small sync.WaitGroup
+		defer small.Wait()
 		for _, u := range ups {
-			s.updateList(u)
+			if u.id == iplist.Apple {
+				small.Wait() // it is the last of ups
+			}
+			slots <- struct{}{}
+			small.Go(func() {
+				defer func() { <-slots }()
+				defer s.elog.CatchPanic("background")
+				s.updateList(u)
+			})
 		}
 	})
 }
@@ -327,6 +346,9 @@ func (s *Service) relist() {
 	for target, rep := range s.state.probe.ip {
 		if relistReport(&rep, found) {
 			s.state.probe.ip[target] = rep
+			if len(rep.Addresses) > 0 {
+				s.state.probe.planned[target] = found[rep.Addresses[0].IP].planned
+			}
 		}
 	}
 	s.mu.Unlock()

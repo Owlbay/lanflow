@@ -78,8 +78,12 @@ func TestAnalyzeWindowsV6Routes(t *testing.T) {
 		{ifIndex: 24, dst: netip.MustParsePrefix("::/1"), nextHop: netip.IPv6Unspecified()},
 		{ifIndex: 24, dst: netip.MustParsePrefix("8000::/1"), nextHop: netip.IPv6Unspecified()},
 	})
-	if r.Interface != "以太网" || !r.ViaTUN {
-		t.Fatalf("got %+v, want Interface=以太网 ViaTUN=true", r)
+	if !r.Known || r.Interface != "以太网" || !r.ViaTUN || r.TUN != "Lanflow" {
+		t.Fatalf("got %+v, want Interface=以太网 ViaTUN=true TUN=Lanflow", r)
+	}
+	// The default route of an adapter that was not listed: nobody knows.
+	if r := analyzeWindowsV6Routes([]adapter{phys}, []winRoute{{ifIndex: 30, dst: v6Default}}); r.Known {
+		t.Fatalf("unlisted adapter = %+v, want not known", r)
 	}
 
 	if r := parseWindowsV6Routes(" 12 281 ::/0 fe80::1\n 24 0 ::/0 在链路上\n"); r.Interface != "if#12" || !r.ViaTUN {

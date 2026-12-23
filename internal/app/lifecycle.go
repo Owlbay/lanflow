@@ -480,7 +480,7 @@ func (s *Service) failStart(err error, st model.CoreState) error {
 func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, prev model.CoreState) error {
 	fail := s.failStart
 	if prev == model.CoreRunning {
-		s.endProbeRuns()
+		s.endProbeRunsFor(endedByReload)
 		s.stopStreams()
 	}
 	useTUN := set.TUN && helperOK
@@ -564,7 +564,7 @@ func (s *Service) tunLogFile() string {
 // when a helper-run (root) core went away, so the next start waits long
 // enough for its TIME_WAIT sockets (portwait.go).
 func (s *Service) noteCoreStopped() {
-	s.endProbeRuns()
+	s.endProbeRunsFor(endedByStop)
 	s.mu.Lock()
 	helper := s.state.tunRunner
 	s.mu.Unlock()
@@ -663,7 +663,7 @@ func (s *Service) drainConnectionsLocked(ctx context.Context, waitForZero bool) 
 // stopLocked stops the core; opMu must be held.
 func (s *Service) stopLocked() (err error) {
 	defer func() { s.logOp("stop core", err) }()
-	s.endProbeRuns()
+	s.endProbeRunsFor(endedByStop)
 	s.stopStreams()
 	s.mu.Lock()
 	ours := s.state.weSetProxy
@@ -770,7 +770,7 @@ func (s *Service) ensureStarted() error {
 // pointing at a core that is not there; the error says so.
 func (s *Service) restartLocked() (err error) {
 	defer func() { s.logOp("restart core", err) }()
-	s.endProbeRuns()
+	s.endProbeRunsFor(endedByReload)
 	s.stopStreams()
 	drainCtx, drainCancel := context.WithTimeout(context.Background(), s.drainTotalTimeout(false))
 	s.drainConnectionsLocked(drainCtx, false)
@@ -997,7 +997,7 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 	st.TUN = set.TUN && s.state.helperOK && s.state.tunRunner
 	s.state.runningTUN = st.TUN
 	s.mu.Unlock()
-	s.endProbeRuns() // those that began since the reload: they read the old mode
+	s.endProbeRunsFor(endedByReload) // those that began since the reload: they read the old mode
 	s.em.emit(TopicStatus)
 	s.syncDNS()
 	s.afterConfigChange()
@@ -1008,8 +1008,8 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 // reload goes through it. A reload resets what the probe group selects, so
 // it ends the 检测 runs, and again those that began while it was going on.
 func (s *Service) reloadCore(ctx context.Context, path string) error {
-	s.endProbeRuns()
-	defer s.endProbeRuns()
+	s.endProbeRunsFor(endedByReload)
+	defer s.endProbeRunsFor(endedByReload)
 	return s.d.ctrl.ReloadConfig(ctx, path)
 }
 
@@ -1181,7 +1181,7 @@ func (s *Service) handleCrash(cause error) {
 		s.handleExternalStopLocked(cause)
 		return
 	}
-	s.endProbeRuns()
+	s.endProbeRunsFor(endedByStop)
 	s.stopStreams()
 	s.mu.Lock()
 	startedAt := s.state.st.StartedAt
@@ -1335,7 +1335,7 @@ func (s *Service) crashedCircuitOpenLocked(msg string, g coreGone) {
 // Quick Settings tile, or widget) or the system revoked VPN permission.
 // opMu must be held.
 func (s *Service) handleExternalStopLocked(cause error) {
-	s.endProbeRuns()
+	s.endProbeRunsFor(endedByStop)
 	s.stopStreams()
 	s.mu.Lock()
 	st := &s.state.st

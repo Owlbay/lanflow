@@ -26,8 +26,8 @@ fe80::%en0/64                           link#14                                 
 8000::/1                                fdfe:dcba:9876::1                       UGSc             utun1500
 fdfe:dcba:9876::/126                    fe80::1459:c4f3:cbf4:b80d%utun1500      Uc               utun1500
 `
-	if r := parseDarwinV6Routes(mihomo); r.Interface != "en0" || !r.ViaTUN {
-		t.Fatalf("mihomo = %+v, want en0 and via TUN", r)
+	if r := parseDarwinV6Routes(mihomo); r.Interface != "en0" || !r.ViaTUN || r.TUN != "utun1500" {
+		t.Fatalf("mihomo = %+v, want en0 and via utun1500", r)
 	}
 	// The ::/1 + 8000::/1 pair other clients use counts too; a utun's own
 	// scoped default (Tailscale, VPNs) does not.
@@ -37,6 +37,18 @@ fdfe:dcba:9876::/126                    fe80::1459:c4f3:cbf4:b80d%utun1500      
 `
 	if r := parseDarwinV6Routes(pair); r.Interface != "" || !r.ViaTUN {
 		t.Fatalf("pair = %+v, want via TUN and no physical default", r)
+	}
+	// Two TUNs: the narrower route gets the connections.
+	two := `default                                 fe80::1%utun5                           UGcg                utun5
+2000::/3                                fdfe:dcba:9876::1                       UGSc             utun1700
+::/1                                    link#30                                 UCS              utun1800
+`
+	if r := parseDarwinV6Routes(two); r.TUN != "utun1700" || r.Interface != "" {
+		t.Fatalf("two TUNs = %+v, want utun1700", r)
+	}
+	// A default route over a bridge is a way out too.
+	if r := parseDarwinV6Routes("default   fe80::1%bridge0   UGcg   bridge0\n"); r != (V6Route{Interface: "bridge0"}) {
+		t.Fatalf("bridge = %+v", r)
 	}
 	if r := parseDarwinV6Routes("default   fe80::%utun4   UGcIg   utun4\n"); r != (V6Route{}) {
 		t.Fatalf("scoped default = %+v, want nothing", r)

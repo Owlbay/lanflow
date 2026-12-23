@@ -118,7 +118,8 @@ func TestProbeHistoryRecords(t *testing.T) {
 		t.Errorf("score of another address: %+v", r)
 	}
 
-	// No address, and no path to ask through: failed checks.
+	// No address is a failed check. Without a path to ask through nothing was
+	// checked.
 	st.set(func(st *sites) {
 		for _, host := range addressHosts {
 			st.fail[host] = timeoutErr{}
@@ -129,7 +130,17 @@ func TestProbeHistoryRecords(t *testing.T) {
 		f.selectFn = func(context.Context, string) error { return context.DeadlineExceeded }
 	})
 	probeIP(t, h, node, true)
-	if got := wantHistory(t, h, node, 8, 6); got.IPChanges != 0 || got.Recent[0].OK {
+	probeStability(t, h, node)
+	h.s.mu.Lock()
+	port := h.s.state.probePort
+	h.s.state.probePort = 0
+	h.s.mu.Unlock()
+	probeAll(t, h, node)
+	probeStability(t, h, node)
+	h.s.mu.Lock()
+	h.s.state.probePort = port
+	h.s.mu.Unlock()
+	if got := wantHistory(t, h, node, 7, 6); got.IPChanges != 0 || got.Recent[0].OK {
 		t.Errorf("failed checks: %+v", got)
 	}
 	wantHistory(t, h, "香港 01", 0, 0)
@@ -152,7 +163,7 @@ func TestProbeHistoryRecords(t *testing.T) {
 	turnHistory(t, h, false)
 	h.ctrl.hook(func(f *fakeCtrl) { f.selectFn = nil })
 	probeAll(t, h, node)
-	if got := wantHistory(t, h, node, 8, 6); got.Enabled {
+	if got := wantHistory(t, h, node, 7, 6); got.Enabled {
 		t.Error("still on")
 	}
 	h.s.Shutdown()
@@ -161,7 +172,7 @@ func TestProbeHistoryRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s2.Shutdown)
-	if got := s2.ProbeHistory(node); got.Samples != 8 || got.Enabled {
+	if got := s2.ProbeHistory(node); got.Samples != 7 || got.Enabled {
 		t.Errorf("after a restart: %+v", got)
 	}
 }
@@ -466,6 +477,9 @@ func TestProbeHistorySavedOnShutdown(t *testing.T) {
 	}
 	h := probeHarness(t, newSites())
 	dir := filepath.Join(t.TempDir(), "no_backup")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	h.s.opt.NoBackupDir = dir
 	startCore(t, h)
 	turnHistory(t, h, true)
@@ -589,12 +603,61 @@ func TestProbeHistoryClearedWithoutKey(t *testing.T) {
 	}
 }
 
+// Reading, pruning and clearing create neither the key nor the file nor its
+// directory; the first record does. A file whose key is gone is still pruned.
+func TestProbeHistoryCreatesNothing(t *testing.T) {
+	h := probeHarness(t, newSites())
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	h.s.d.now = func() time.Time { return now }
+	h.s.opt.NoBackupDir = filepath.Join(h.dir, "no_backup")
+	turnHistory(t, h, true)
+	key := filepath.Join(h.dir, installKeyFile)
+	exists := func(path string) bool { _, err := os.Stat(path); return err == nil }
+
+	wantHistory(t, h, node, 0, 0)
+	h.s.pruneHistory()
+	if err := h.s.ClearProbeHistory(); err != nil {
+		t.Fatal(err)
+	}
+	if exists(key) || exists(h.s.opt.NoBackupDir) {
+		t.Error("created without a record")
+	}
+	startCore(t, h)
+	probeIP(t, h, node, true)
+	wantHistory(t, h, node, 1, 1)
+	if !exists(key) || !historyLeft(h.s.opt.NoBackupDir) {
+		t.Error("no key or no file after the first record")
+	}
+	h.s.Shutdown()
+
+	if err := os.Remove(key); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := newServiceWith(h.s.opt, h.s.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s2.Shutdown)
+	if got := s2.ProbeHistory(node); got.Samples != 0 {
+		t.Errorf("read without the key: %+v", got)
+	}
+	s2.pruneHistory()
+	if exists(key) || !historyLeft(h.s.opt.NoBackupDir) {
+		t.Error("a new key, or no file any more")
+	}
+	now = now.Add(31 * 24 * time.Hour)
+	s2.pruneHistory()
+	if exists(key) || historyLeft(h.s.opt.NoBackupDir) {
+		t.Error("an expired record without its key was not deleted")
+	}
+}
+
 // seedHistory turns the history on, records a check of node and returns the
 // digest that stands for it in the file.
 func seedHistory(t *testing.T, h *harness) string {
 	t.Helper()
 	turnHistory(t, h, true)
-	store := h.s.historyStore()
+	store := h.s.historyStore(true)
 	if store == nil {
 		t.Fatal("no history")
 	}

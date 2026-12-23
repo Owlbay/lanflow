@@ -341,6 +341,7 @@ func TestListStatusCoverage(t *testing.T) {
 		if st := p.status(Google); st.Partial || st.IPv4 == 0 || st.IPv4+st.IPv6 != st.Entries {
 			t.Errorf("%s: %+v", when, st)
 		}
+		p.pass(retrySteps[0])
 		if due := p.s.Due([]string{Tor, Cloudflare, DROP}); !slices.Equal(due, []string{Cloudflare, DROP}) {
 			t.Errorf("%s: due %q", when, due)
 		}

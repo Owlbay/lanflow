@@ -70,9 +70,9 @@
   - 风险格写各来源里最高的一个分数，下面写明是哪个来源、其他来源各给多少。它不是综合分；没有分数时写「—」和原因。任一来源标记 VPN、代理、Tor 时，小字优先写这个标记。
   - 标签只用于影响使用的事实：网络类型、地区不一致、命中 Tor 或 DROP、VPN / 代理标记、「N 个出口地址」、与直连地址相同。没有就不放，不为凑数放「正常」标签。
   - 未检测：左边写「还没有检测 <出口>」和一句说明，四格写「—」「未检测」。检测中：已得到的先显示，其余转圈。没有取得地址：写原因；有上次地址时写「上次测到 …，本轮未确认」，四格不拿旧数据当本轮结论。
-- **两栏**：左「出口 IP」占约六成，右「本机泄漏」和「稳定性与历史」上下排列，两栏底边对齐。明细仍是点开看，在卡片内展开。
+- **两栏**：左「出口 IP」占约六成，右「本机泄漏」和「稳定性与历史」上下排列。两栏高度相差不超过一行时底边对齐，否则各按内容高度，不留大块空白。明细仍是点开看，在卡片内展开。
 - **出口 IP 行**高 40，之间有发丝线；行首是状态标记，行末是展开箭头。多个地址时按地址分块的规则不变（见下）。**右栏的行**高 52：第一行名称，第二行结论，写不下时截断、悬停和展开看全文；修复入口（「TUN 设置」等）在行末。
-- **服务格**高 52：状态标记、名称、「结论 · 地区」。不是「可用」「可达」的项，在格子下面逐条写「<服务>：<原因>」，不用悬停就能看到原因。耗时放在悬停提示和报告里。
+- **服务格**高 52：状态标记、名称、「结论 · 地区」。不是「可用」「可达」的项，在格子下面逐条写「<服务>：<原因>」，不用悬停就能看到原因；带说明的「可用」「可达」项排在后面，用弱化文字，格子里已写全的不重复。耗时放在悬停提示和报告里。
 - **状态标记**用形状和颜色一起区分，不再每行一个彩色圆点：正常是细的绿色对勾，需注意是实心橙底叹号，有问题是实心红底叉，未检测 / 未知是空心灰圈，进行中是转圈。需注意的项因此比正常项醒目。做成 `Kit` 组件，桌面和手机共用。
 - **初始状态就画出全部内容**：未检测的行写这一行查什么。用户不点按钮也能看到页面包含哪些内容。
 - **滚动**：标题栏固定，下面整块滚动。默认窗口 1180 × 780 下，结论卡、两栏和「服务解锁」不滚动就能看到（单地址、明细未展开）；1000 × 680 下没有截断或重叠。
@@ -339,7 +339,7 @@ ProbeAll(东京 03)
 2. **WebRTC**：先看 STUN 看到的地址是不是本机真实地址（物理网卡取得的公网地址，IPv6 还包括本机全部接口地址及同一 /64），是就不给正常；再看是否等于代理出口。只有澜流的 TUN 开着才写「经过澜流」；没开而地址等于代理出口时写「UDP 从代理出口出去，但不是澜流接管的」。地址只与同一地址族比较，没有同族地址就写未确认。
 3. **DNS**：澜流的 TUN 没开时看到的 Fake-IP 不是澜流分配的，不能算通过。TUN 用真实 IP 模式时，「系统与内核结果相同」不能证明查询经过澜流，写未确认并说明。
 4. **DNS 对比**：系统结果是澜流的 Fake-IP 时写「由澜流解析，无需对比」；是别人的 Fake-IP 时写未确认并指向 DNS 行。至少有两路独立结果且一致才写「一致」。TUN 劫持 53 端口时，公共 DNS 的查询绑定物理网卡发出；做不到就不算独立的一路。
-5. **IPv6**：只有路由表确认没有 IPv6 默认路由，或系统明确报网络不可达时，才写「没有 IPv6」；收到任何 HTTP 响应都说明能连通。超时、证书错误、路由读不到写未确认。TUN 开着时结合路由判断：走 TUN 且不是本机地址为正常；走 TUN 但是本机地址写「已进入澜流，但按规则直连」；不走 TUN 且是本机地址为未通过。
+5. **IPv6**：只有路由表确认没有 IPv6 默认路由，或系统明确报网络不可达时，才写「没有 IPv6」；收到任何 HTTP 响应都说明能连通。超时、证书错误、路由读不到写未确认。TUN 开着时结合路由判断：走 TUN 且不是本机地址为正常；走 TUN 但是本机地址写「已进入澜流，但按规则直连」（需注意）；不走 TUN 且连得通为未通过，不走 TUN 但本次没连通为需注意。走 TUN 而没连通为正常，写明本次没有连通。
 6. **另一个 TUN**：默认路由属于别的 TUN 网卡时，组顶部写「另一个 TUN（<网卡名>）正在接管本机流量」，建议「先关闭那个软件的 TUN 再检测」，其余依赖路径的结论写未确认。只能给出网卡名，不说是哪个软件。
 7. **旧数据不当本次结果**：代理出口本次没取到时可以列出「上次测得」，但不据此下结论，唯一例外是 STUN 地址等于旧出口且已知本机公网地址与之不同。换网时立即清掉本机公网地址。收到非 200 响应时写「返回 HTTP N，没有取得地址」，不归因于节点。
 8. **结果过期**：记下检测时的 TUN、系统代理、模式和网络，任一变化后结果标「网络或设置已变化，请重新检测」，不再参与结论卡。单独点的泄漏检查同样会被换网、内核重载作废。
@@ -427,12 +427,12 @@ type ProbeSettings struct {
 | 服务 | 请求 | 可用 | 部分可用 | 不可用 | 其余要点与地区 |
 |---|---|---|---|---|---|
 | ChatGPT | `api.openai.com/v1/models`（无密钥，看地区）、`chatgpt.com/`（前 64 KB）、`chatgpt.com/cdn-cgi/trace`、`ios.chat.openai.com/`（只作补充） | 接口 401 且是 OpenAI 的 JSON 错误，网页 200 且标题为 ChatGPT | 接口通过而网页 403；接口通过而 trace 的地区在 OpenAI 未支持集合里；接口不支持，但网页正常且 trace 的地区已知、不在未支持集合里 | 接口 403 且 `error.code` 含 `unsupported_country` | 网页要求验证 → 需要验证。iOS 域名只用来补说明「手机 App 可能拒绝这个 IP」（正文含 `disallowed ISP` 时），不改变状态。地区取 trace |
-| Claude | `api.anthropic.com/v1/models`（无密钥，看地区）、`claude.ai/`（不跟随跳转，前 16 KB）、`claude.ai/cdn-cgi/trace` | 接口 401 `authentication_error`，且 trace 的地区已知、不在 Anthropic 未支持集合里，且网页 200 或只要求人机验证（说明「网页对检测程序要求人机验证，未确认能否打开」） | 接口通过而网页是不带验证标记的 403、网页提示地区不支持，或 trace 的地区在未支持集合里 | 接口没有通过，且网页跳到 `app-unavailable-in-region`；或接口两次（隔约 1 秒）都是 403 `forbidden` | 只凭 `claude.ai` 的 403 不下结论。网页要求验证，而 trace 没取到地区或接口连不上 → 需要验证。网页跳到自己的 `/login` 算能打开。地区取 trace |
+| Claude | `api.anthropic.com/v1/models`（无密钥，看地区）、`claude.ai/`（不跟随跳转，前 16 KB）、`claude.ai/cdn-cgi/trace` | 接口 401 `authentication_error`，trace 的地区不在 Anthropic 未支持集合里，且网页 200 或转到登录页；或 trace 的地区已知而网页只要求人机验证（说明「网页对检测程序要求人机验证，未确认能否打开」） | 接口通过而网页是不带验证标记的 403、网页提示地区不支持，或 trace 的地区在未支持集合里 | 接口没有通过，且网页跳到 `app-unavailable-in-region`；或接口两次（隔约 1 秒）都是 403 `forbidden` | 只凭 `claude.ai` 的 403 不下结论。网页要求验证，而 trace 没取到地区或接口连不上 → 需要验证。网页跳到自己的 `/login` 算能打开。地区取 trace |
 | Gemini | `gemini.google.com/`（读到地区标记为止，上限 2 MB） | 正文是 Gemini 页面，地区标记 `,2,1,200,"XXX"` 在官方支持名单内，且 `45631641` 不为 false | — | 最终路径 `/unsupported`；或地区标记是官方明确不支持的 | 标记在约 834 KB 处。带 `SOCS=CAI`。地区不在任一名单、没有地区标记、地区受支持而 `45631641` 为 false → 无法判断。三位代码直接用自带的表比较和换算，不经 `geo.Alpha2`（它不认识 AFG、PRK 等）。官方名单静态保存，不用 Gemini API 的名单 |
 | Netflix | 两部授权片 `title/81280792`、`title/70143836` 和自制剧 `title/80057281`（各读到标记为止，上限 1.5 MB） | 任一授权片可看：「可看授权片，不只是自制剧」；只有一部时写明 | 两部授权片都明确不可看而自制剧可看：「只能看到自制剧」 | 三部都明确不可看；或没有影片可看且地区是官方未开通的 CN、KP、RU、SY | 可看 = `metaData` 的 `isAvailable:true`；不可看 = `isAvailable:false` 或 `data-uia="locally-unavailable"`；`og:video` 不作证据。地区取 `requestCountry.id` |
 | YouTube Premium | `www.youtube.com/premium?hl=en`（`Cookie: SOCS=CAI`，上限 2 MB） | 出现购买组件 `"premiumPurchaseButtonRenderer":{` 或 `"lpOfferCardViewModel":{` | — | 正文含 `Premium is not available in your country`；跳到 `www.google.cn`；或正文读完整、没有购买组件且地区为 CN | 停在同意页、两种标记同时出现 → 无法判断。地区取 `INNERTUBE_CONTEXT_GL` |
 | Disney+ | `www.disneyplus.com/`（前 64 KB） | 200，地区在页面 `countriesConfig` 中有 `marketing`（说明「是否拦截这个 IP 测不出来」） | — | 最终路径为 `/welcome/unavailable`，或标题含 `not available in your region` | 地区没有 `marketing` → 无法判断（也门、利比亚等已开通也没有该字段）。跳到别的网站（如 Hotstar）→ 无法判断并写主机。地区取响应头 `physical-location`，不用网址、标题或响应头 `region` |
-| TikTok | `www.tiktok.com/explore`（读到标记为止） | 200 且 `webapp.app-context` 里有两位 `region` | — | 最终路径 `/hk/notfound`，或正文含 `hknotfound-page` | 「Please wait...」页 → 需要验证。转到 `/about`、`/status`、landing 说明页，或地区为 IN（封禁可能仍有效）→ 无法判断。地区只取 `webapp.app-context` |
+| TikTok | `www.tiktok.com/explore`（读到标记为止） | 200 且 `webapp.app-context` 里有两位 `region` | — | 最终路径 `/hk/notfound`、正文含 `hknotfound-page`，或地区为 HK | 「Please wait...」页 → 需要验证。转到 `/about`、`/status`、landing 说明页，或地区为 IN（封禁可能仍有效）→ 无法判断。地区只取 `webapp.app-context` |
 | Spotify | `spclient.wg.spotify.com/signup/public/v1/account?validate=1`（只读注册配置，不提交资料） | `is_country_launched:true` 且 `status:1` | — | `is_country_launched:false`（字段必须存在） | `status` 不是 1 → 无法判断并写出数值，320 / 120 补一句「可能限制代理注册」。地区取 `country` |
 | Google 搜索 | `www.google.com/search?q=lanflow`（不跟随跳转，不重试） | 200 且正文含 `id="rso"`（有搜索结果） | — | — | 平常返回的是要浏览器运行脚本的外壳页（标题 Google Search、含 `enablejs`）→ **可达**「搜索页能打开，没有当场要求验证」；跳到 `consent.google.*` 或其他国家的 `google.*/search` 也是可达。`/sorry/` 或 429 的异常流量页 → 需要验证；不在 200 的正文里搜 captcha 字样。跳到 `google.cn` → 无法判断。地区只在同意页地址有 `gl` 时取 |
 | Bing | `www.bing.com/`（读到标记为止） | 200 且能取到 `window._G`：「国际版」；标题含 Microsoft Bing 但没有地区时只写「首页能打开」 | 最终主机 `cn.bing.com`，或 `RevIpCC`、`Region` 任一为 CN：「国内版」 | — | 地区取 `RevIpCC`，其次 `Region`。跟随跳转时用本次检测专用的临时 Cookie |

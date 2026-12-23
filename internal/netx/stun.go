@@ -15,6 +15,8 @@ import (
 // directly the way a browser's WebRTC stack would (no proxy), and the
 // server's view of our address from the reply. Used by the 泄漏检查 to
 // see whether UDP leaves through the proxy (TUN) or from the real address.
+// It asks over IPv4 and over IPv6 separately: which one a dialer would pick
+// depends on the network, and an address compares only with its own family.
 
 // STUNServers are the public servers STUNPublicIP tries, in order.
 var STUNServers = []string{"stun.l.google.com:19302", "stun.cloudflare.com:3478"}
@@ -43,6 +45,12 @@ var ErrSTUNUnreachable = errors.New("no STUN server answered")
 // dialer that goes to a local fake. ErrSTUNUnreachable wraps the last
 // failure when every server timed out or refused.
 func STUNPublicIP(ctx context.Context, servers []string, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (netip.Addr, error) {
+	return STUNPublicIPOver(ctx, "udp", servers, dial)
+}
+
+// STUNPublicIPOver is STUNPublicIP over network: "udp4", "udp6", or "udp"
+// for whichever the dialer picks.
+func STUNPublicIPOver(ctx context.Context, network string, servers []string, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (netip.Addr, error) {
 	if len(servers) == 0 {
 		servers = STUNServers
 	}
@@ -54,9 +62,9 @@ func STUNPublicIP(ctx context.Context, servers []string, dial func(ctx context.C
 		if ctx.Err() != nil {
 			return netip.Addr{}, ctx.Err()
 		}
-		ap, err := stunBinding(ctx, sv, dial)
+		ap, err := stunBinding(ctx, network, sv, dial)
 		if err == nil {
-			return ap.Addr(), nil
+			return ap.Addr().Unmap(), nil
 		}
 		last = err
 	}
@@ -64,10 +72,10 @@ func STUNPublicIP(ctx context.Context, servers []string, dial func(ctx context.C
 }
 
 // stunBinding does one Binding exchange with server.
-func stunBinding(ctx context.Context, server string, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (netip.AddrPort, error) {
+func stunBinding(ctx context.Context, network, server string, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (netip.AddrPort, error) {
 	ctx, cancel := context.WithTimeout(ctx, stunTimeout)
 	defer cancel()
-	conn, err := dial(ctx, "udp", server)
+	conn, err := dial(ctx, network, server)
 	if err != nil {
 		return netip.AddrPort{}, err
 	}

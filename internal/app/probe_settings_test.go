@@ -116,6 +116,9 @@ func TestProbeDefaultsOn(t *testing.T) {
 			if historyLeft(h.dir) {
 				t.Error("history written before a check")
 			}
+			if _, err := os.Stat(filepath.Join(h.dir, installKeyFile)); !os.IsNotExist(err) {
+				t.Errorf("the key was created before a check: %v", err)
+			}
 			if files, _ := filepath.Glob(filepath.Join(h.dir, ipIntelDir, "*")); len(files) != 0 {
 				t.Errorf("files before a check: %q", files)
 			}

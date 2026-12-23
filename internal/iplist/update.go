@@ -11,9 +11,27 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
 
 	"lanflow/internal/model"
 )
+
+const (
+	// A file is given up when stallTimeout passes without stallBytes more of
+	// it: a server that sends a byte now and then would otherwise hold its
+	// place until the client's own time limit.
+	stallTimeout = 20 * time.Second
+	stallBytes   = 1 << 10
+	// maxRetryAfter bounds what a publisher can ask for with Retry-After.
+	maxRetryAfter = 24 * time.Hour
+)
+
+// retrySteps is how long Due leaves a list alone after its first, second and
+// every further failure in a row, unless the publisher says how long.
+var retrySteps = []time.Duration{10 * time.Minute, time.Hour, 6 * time.Hour}
 
 // errTooLarge ends a body over the size limit of its list.
 var errTooLarge = errors.New("too large")
@@ -21,7 +39,8 @@ var errTooLarge = errors.New("too large")
 // Update downloads the lists named in ids, one after the other, whether
 // they are due (Due) or not; one that did not change is not transferred
 // again. Every file is asked for through the clients in turn until one
-// delivers a version that passes the checks. The result has a
+// delivers a version that passes the checks; a publisher that limits the
+// requests (429) is not asked again through another. The result has a
 // model.Source* status for each list.
 //
 // A list is only updated once at a time: a second call waits for the first
@@ -75,6 +94,7 @@ func (s *Store) updateList(ctx context.Context, clients []*http.Client, l *list,
 	l.running = r
 	s.mu.Unlock()
 
+	var retryAfter time.Duration
 	defer func() {
 		s.mu.Lock()
 		l.running = nil
@@ -85,9 +105,15 @@ func (s *Store) updateList(ctx context.Context, clients []*http.Client, l *list,
 		switch status {
 		case model.SourceCanceled: // says nothing about the list
 		case model.SourceOK:
-			l.err = ""
+			l.err, l.failures = "", 0
 		default:
 			l.err = status
+			l.retryIn = retrySteps[min(l.failures, len(retrySteps)-1)]
+			if retryAfter > 0 {
+				l.retryIn = retryAfter
+			}
+			l.failures++
+			l.failedAt = s.now()
 		}
 		s.mu.Unlock()
 		close(r.done)
@@ -98,36 +124,43 @@ func (s *Store) updateList(ctx context.Context, clients []*http.Client, l *list,
 			status = worst(status, netStatus(ctx, ctx.Err()))
 			break
 		}
-		status = worst(status, s.updatePart(ctx, clients, l, p, gen))
-	}
-	return status
-}
-
-// updatePart asks for p, a file of l, through each client until one
-// succeeds.
-func (s *Store) updatePart(ctx context.Context, clients []*http.Client, l *list, p *part, gen int) string {
-	// Reading the data too makes sure that the version whose validators
-	// are sent can really be used. Only this update can change it.
-	p.mu.Lock()
-	s.load(p, true)
-	old := p.h
-	p.mu.Unlock()
-	status := model.SourceFailed
-	for _, c := range clients {
-		status = s.fetch(ctx, c, l, p, old, gen)
-		if status == model.SourceOK || ctx.Err() != nil {
+		got, wait := s.updatePart(ctx, clients, l, p, gen)
+		status, retryAfter = worst(status, got), max(retryAfter, wait)
+		if got == model.SourceLimited { // the other files are the same publisher's
 			break
 		}
 	}
 	return status
 }
 
+// updatePart asks for p, a file of l, through each client until one
+// succeeds or the publisher limits the requests; retryAfter is then what it
+// asks for, 0 = it does not say.
+func (s *Store) updatePart(ctx context.Context, clients []*http.Client, l *list, p *part, gen int) (status string, retryAfter time.Duration) {
+	// Reading the data too makes sure that the version whose validators
+	// are sent can really be used. Only this update can change it.
+	p.mu.Lock()
+	s.load(p, true)
+	old := p.h
+	p.mu.Unlock()
+	status = model.SourceFailed
+	for _, c := range clients {
+		status, retryAfter = s.fetch(ctx, c, l, p, old, gen)
+		if status == model.SourceOK || status == model.SourceLimited || ctx.Err() != nil {
+			break
+		}
+	}
+	return status, retryAfter
+}
+
 // fetch is one request for p and the replacement of old when the answer
-// is good.
-func (s *Store) fetch(ctx context.Context, client *http.Client, l *list, p *part, old *header, gen int) string {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url(p.url), nil)
+// is good. retryAfter is that of a 429.
+func (s *Store) fetch(ctx context.Context, client *http.Client, l *list, p *part, old *header, gen int) (status string, retryAfter time.Duration) {
+	reqCtx, cancel := context.WithCancel(ctx) // by the body when it stalls
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, s.url(p.url), nil)
 	if err != nil || req.URL.Scheme != "https" {
-		return model.SourceFailed
+		return model.SourceFailed, 0
 	}
 	req.Header.Set("User-Agent", "Lanflow")
 	if old != nil && old.ETag != "" {
@@ -146,22 +179,22 @@ func (s *Store) fetch(ctx context.Context, client *http.Client, l *list, p *part
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return netStatus(ctx, err)
+		return netStatus(ctx, err), 0
 	}
 	defer resp.Body.Close()
 	if !verified(resp.TLS) {
-		return model.SourceFailed
+		return model.SourceFailed, 0
 	}
 
 	switch code := resp.StatusCode; {
 	case code == http.StatusNotModified && old != nil && (old.ETag != "" || old.LastModified != ""):
-		return s.confirm(ctx, l, p, old, gen)
+		return s.confirm(ctx, l, p, old, gen), 0
 	case code == http.StatusTooManyRequests:
-		return model.SourceLimited
+		return model.SourceLimited, readRetryAfter(resp.Header.Get("Retry-After"), s.now())
 	case code == http.StatusUnauthorized, code == http.StatusForbidden:
-		return model.SourceRefused
+		return model.SourceRefused, 0
 	case code != http.StatusOK:
-		return model.SourceFailed
+		return model.SourceFailed, 0
 	}
 
 	// The old index is not needed to build the new one: without it in
@@ -170,19 +203,23 @@ func (s *Store) fetch(ctx context.Context, client *http.Client, l *list, p *part
 	p.ix = nil
 	p.mu.Unlock()
 
-	body := &bodyReader{r: resp.Body, left: p.max}
+	body := newBodyReader(resp.Body, p.max, s.stall, cancel)
+	defer body.stop()
 	if p.md5 != "" && resp.Header.Get(p.md5) != "" {
 		body.sum = md5.New()
 	}
 	b := newBuilder()
 	if err := p.parse(body, b); err != nil {
-		if body.err != nil && body.err != errTooLarge {
-			return netStatus(ctx, body.err)
+		if body.stalled.Load() && ctx.Err() == nil {
+			return model.SourceTimeout, 0
 		}
-		return model.SourceInvalid
+		if body.err != nil && body.err != errTooLarge {
+			return netStatus(ctx, body.err), 0
+		}
+		return model.SourceInvalid, 0
 	}
 	if body.sum != nil && base64.StdEncoding.EncodeToString(body.sum.Sum(nil)) != resp.Header.Get(p.md5) {
-		return model.SourceInvalid
+		return model.SourceInvalid, 0
 	}
 	modified, err := http.ParseTime(resp.Header.Get("Last-Modified"))
 	if p.modified && err == nil {
@@ -201,9 +238,9 @@ func (s *Store) fetch(ctx context.Context, client *http.Client, l *list, p *part
 		old = nil
 	}
 	if !plausible(h, old, p.min) {
-		return model.SourceInvalid
+		return model.SourceInvalid, 0
 	}
-	return installStatus(ctx, s.install(l, p, gen, h, true, b.writeBody))
+	return installStatus(ctx, s.install(l, p, gen, h, true, b.writeBody)), 0
 }
 
 // plausible decides whether a well-formed new version may replace old: it
@@ -257,6 +294,20 @@ func installStatus(ctx context.Context, err error) string {
 	return model.SourceFailed
 }
 
+// readRetryAfter reads a Retry-After header (seconds or an HTTP date) as a
+// duration from now; 0 without a usable one.
+func readRetryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if n, err := strconv.ParseUint(v, 10, 32); err == nil {
+		return min(time.Duration(n)*time.Second, maxRetryAfter)
+	}
+	at, err := http.ParseTime(v)
+	if err != nil {
+		return 0
+	}
+	return min(max(at.Sub(now), 0), maxRetryAfter)
+}
+
 // verified reports whether the certificate was checked, whatever the
 // client the caller handed over is set to.
 func verified(cs *tls.ConnectionState) bool {
@@ -284,13 +335,29 @@ func netStatus(ctx context.Context, err error) string {
 }
 
 // bodyReader limits a response body and remembers why it ended early,
-// which tells a broken connection from a broken file.
+// which tells a broken connection from a broken file. When next to nothing
+// arrives for a while it ends the request.
 type bodyReader struct {
 	r    io.Reader
 	left int64
 	sum  hash.Hash // nil = not needed
 	err  error     // other than io.EOF
+
+	wait    time.Duration
+	timer   *time.Timer // ends the request after wait
+	fresh   int         // bytes since the timer was set
+	stalled atomic.Bool
 }
+
+// newBodyReader reads at most limit bytes of r and calls cancel, which must
+// end its reads, when it stalls for wait. Call stop when done with it.
+func newBodyReader(r io.Reader, limit int64, wait time.Duration, cancel func()) *bodyReader {
+	b := &bodyReader{r: r, left: limit, wait: wait}
+	b.timer = time.AfterFunc(wait, func() { b.stalled.Store(true); cancel() })
+	return b
+}
+
+func (b *bodyReader) stop() { b.timer.Stop() }
 
 func (b *bodyReader) Read(p []byte) (int, error) {
 	if b.err != nil {
@@ -301,6 +368,10 @@ func (b *bodyReader) Read(p []byte) (int, error) {
 		p = p[:b.left+1]
 	}
 	n, err := b.r.Read(p)
+	if b.fresh += n; b.fresh >= stallBytes {
+		b.fresh = 0
+		b.timer.Reset(b.wait)
+	}
 	if b.left -= int64(n); b.left < 0 {
 		b.err = errTooLarge
 		return 0, b.err

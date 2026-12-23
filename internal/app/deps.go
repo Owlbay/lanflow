@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"lanflow/internal/controller"
@@ -219,6 +220,12 @@ type deps struct {
 	// v6Route reads where the IPv6 default route points (the IPv6 leak
 	// check, leak.go); nil = unknown.
 	v6Route func(ctx context.Context) netinfo.V6Route
+	// routeTo asks the routing table which interface leads to an address
+	// (the leak check); nil = unknown.
+	routeTo func(ctx context.Context, addr netip.Addr) (netinfo.Route, error)
+	// localAddrs lists the public addresses of this machine's interfaces
+	// (the leak check); nil = none known.
+	localAddrs func() []netip.Addr
 	// vpnDetect looks for Sangfor aTrust (coexist.go); nil = never found.
 	vpnDetect func(ctx context.Context, own func(iface string) bool) atrust.Info
 	// tsDetect looks for Tailscale (tailscale.go); nil = never found.
@@ -239,8 +246,13 @@ type deps struct {
 	traceURL    string
 	httpDirect6 func(timeout time.Duration) *http.Client
 	// stun returns the public address a STUN server sees for a direct UDP
-	// socket (the WebRTC check); nil = netx.STUNPublicIP on netx.STUNServers.
-	stun func(ctx context.Context) (string, error)
+	// socket over IPv4 (the WebRTC check); nil = netx.STUNPublicIPOver on
+	// netx.STUNServers. stun6 is the same over IPv6; nil = not asked.
+	stun  func(ctx context.Context) (string, error)
+	stun6 func(ctx context.Context) (string, error)
+	// physicalDNS resolves name's A records at server past any TUN, over
+	// the physical interface; nil = no such way.
+	physicalDNS func(ctx context.Context, server, name string) ([]string, error)
 
 	// coreDL holds the progress of DownloadCore (coredl.go). It is
 	// allocated lazily under Service.mu so no constructor needs changing.
@@ -410,6 +422,10 @@ func realDeps(ctrl *controller.Client, mgr *core.Manager, store *profile.Store, 
 		stray:         realStray{},
 		portOwner:     portOwner,
 		v6Route:       netinfo.IPv6Route,
+		routeTo:       netinfo.RouteTo,
+		localAddrs:    netinfo.PublicAddrs,
+		stun6:         func(ctx context.Context) (string, error) { return realSTUN(ctx, "udp6") },
+		physicalDNS:   netx.PhysicalLookup,
 		vpnDetect:     atrust.Detect,
 		tsDetect:      tailscale.Detect,
 		now:           time.Now,
