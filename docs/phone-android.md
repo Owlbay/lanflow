@@ -72,7 +72,7 @@ scripts/prepare-geo.sh android
 JAVA_HOME=<JDK 17> go tool mygo build -platform android/arm64
 ```
 
-`prepare-geo.sh` 把校验过的地理数据库放进 `resources/geo/`，随 APK 打包（约 11 MB，安装后由 MyGo 解压到应用目录，`MYGO_RESOURCES` 指向它）。没有它们时，规则用到 GEOIP/GEOSITE 的订阅要在首次启动前从 GitHub 下载数据，下载不到内核就启动不了。
+`prepare-geo.sh` 把校验过的地理数据库放进 `resources/geo/`，随 APK 打包（约 11 MB，安装后由 MyGo 解压到应用目录，`MYGO_RESOURCES` 指向它）。没有它们时，规则用到 GEOIP/GEOSITE/IP-ASN 的订阅要在首次启动前从 GitHub 下载数据，下载不到内核就启动不了。
 
 三步合在 `scripts/build-android.sh` 里，产物为 `build/android/lanflow-<版本>-android-arm64.apk`，最后用 `apksigner` 打出签名证书。CI 的「Android build」每次用 runner 的调试密钥跑一遍这个脚本，发布时同一个脚本用发布密钥签名。
 

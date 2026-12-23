@@ -121,7 +121,8 @@ func (d *database) refresh(now time.Time) {
 }
 
 // resolvePath chooses d.path, or a newer sibling ASN.mmdb when d.path names
-// GeoLite2-ASN.mmdb (Mihomo saves updated ASN databases as ASN.mmdb).
+// GeoLite2-ASN.mmdb: ASN.mmdb is the core's name for it, which the bundled
+// copy and the core's updates have.
 func (d *database) resolvePath() (string, os.FileInfo) {
 	st, err := os.Stat(d.path)
 	if strings.EqualFold(filepath.Base(d.path), "GeoLite2-ASN.mmdb") {

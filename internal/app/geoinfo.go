@@ -5,13 +5,51 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/oschwald/maxminddb-golang/v2"
+
 	"lanflow/internal/model"
 )
 
 // geoFiles are the database files Mihomo keeps in its work directory:
 // what geox-url downloads (geoip.metadb, ASN.mmdb, geosite.dat, geoip.dat)
-// plus the bundled ASN copy the exit locator reads.
-var geoFiles = []string{"geoip.metadb", "ASN.mmdb", "GeoLite2-ASN.mmdb", "geosite.dat", "geoip.dat"}
+// plus the name earlier versions gave the bundled ASN copy.
+var geoFiles = []string{"geoip.metadb", coreASN, bundledASN, "geosite.dat", "geoip.dat"}
+
+// The ASN database is published and bundled as GeoLite2-ASN.mmdb, but the
+// core opens ASN.mmdb only, and downloads it for the first IP-ASN rule when
+// it is not there. The exit locator reads either (internal/locate).
+const (
+	bundledASN = "GeoLite2-ASN.mmdb"
+	coreASN    = "ASN.mmdb"
+)
+
+// coreGeoName is the name in the core's work directory of the bundled geo
+// file name.
+func coreGeoName(name string) string {
+	if name == bundledASN {
+		return coreASN
+	}
+	return name
+}
+
+// usableGeo reports whether the core can use the geo file at path. The core
+// downloads straight to the final name, so a download cut off (a check that
+// ran out of time, a crash) leaves part of a file: the core would remove an
+// MMDB it cannot open and download it again. Of a .dat only the presence is
+// checked.
+func usableGeo(path string) bool {
+	switch filepath.Ext(path) {
+	case ".mmdb", ".metadb":
+		db, err := maxminddb.Open(path)
+		if err != nil {
+			return false
+		}
+		_ = db.Close()
+		return true
+	}
+	_, err := os.Stat(path)
+	return err == nil
+}
 
 // geoInfoTTL bounds how often GeoDataInfo stats the files; the settings
 // page asks on every frame.
@@ -51,6 +89,9 @@ func readGeoInfo(workDir, bundleDir string) model.GeoDataInfo {
 		info.Files++
 		if fi.ModTime().After(info.UpdatedAt) {
 			info.UpdatedAt = fi.ModTime()
+		}
+		if name == coreASN {
+			name = bundledASN
 		}
 		bfi, err := os.Stat(filepath.Join(bundleDir, name))
 		if err != nil || bfi.Size() != fi.Size() || !bfi.ModTime().Equal(fi.ModTime()) {
