@@ -51,9 +51,9 @@ import (
 
 const (
 	probeLockWait      = 20 * time.Second // for another probe to leave the probe group
-	probeUnlockTimeout = 30 * time.Second // each table of services, once the exit is ours
+	probeUnlockTimeout = 30 * time.Second // each table of services, once the exit is ours: two turns of unlockTimeout
 	probeDepthTimeout  = 30 * time.Second // all of probe_depth.go, beside the services
-	probeClientTimeout = 10 * time.Second // the longest single request of a run
+	probeClientTimeout = 10 * time.Second // the longest single request of a run, but for the services (unlockTimeout)
 	directNetTimeout   = 5 * time.Second  // to learn which network this machine is in
 )
 

@@ -289,7 +289,7 @@ func TestProbeReach(t *testing.T) {
 	st.answer = func(r *http.Request) string {
 		switch r.URL.Host {
 		case "captive.apple.com":
-			return "Success"
+			return "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"
 		case "api.githubcopilot.com":
 			return "OK"
 		}
@@ -317,7 +317,7 @@ func TestProbeReach(t *testing.T) {
 			t.Fatalf("report = %+v", rep)
 		}
 		for i, res := range rep.Results {
-			status := model.UnlockNo
+			status := model.UnlockUnknown // 403
 			if res.Service == "Apple 联网检查" || res.Service == "GitHub Copilot" {
 				status = model.UnlockReachable
 			}

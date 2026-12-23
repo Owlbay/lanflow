@@ -21,6 +21,7 @@ func reachSite(w http.ResponseWriter, host string) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="https://auth.docker.io/token",service="registry.docker.io"`)
 		w.WriteHeader(http.StatusUnauthorized)
 	case "registry.npmjs.org":
+		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{}`))
 	case "pypi.org":
 		_, _ = w.Write([]byte(`{"files":[],"name":"six"}`))
@@ -29,7 +30,7 @@ func reachSite(w http.ResponseWriter, host string) {
 	case "play.googleapis.com":
 		w.WriteHeader(http.StatusNoContent)
 	case "captive.apple.com":
-		_, _ = w.Write([]byte("<HTML><BODY>Success</BODY></HTML>"))
+		_, _ = w.Write([]byte("<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"))
 	}
 }
 
@@ -47,14 +48,26 @@ func TestReachJudges(t *testing.T) {
 		status, note string
 	}{
 		{"reachable", reachSite, model.UnlockReachable, ""},
-		{"403", refuse(http.StatusForbidden), model.UnlockNo, "拒绝访问，原因不明"},
-		{"429", refuse(http.StatusTooManyRequests), model.UnlockNo, "限流"},
+		{"403", refuse(http.StatusForbidden), model.UnlockUnknown, "拒绝访问，原因不明"},
+		{"429", refuse(http.StatusTooManyRequests), model.UnlockLimited, "请求过于频繁，稍后再试"},
 		{"451", refuse(http.StatusUnavailableForLegalReasons), model.UnlockNo, "因法律原因不可用"},
 		{"challenge", func(w http.ResponseWriter, _ string) {
 			w.Header().Set("Cf-Mitigated", "challenge")
 			w.WriteHeader(http.StatusForbidden)
-		}, model.UnlockChallenge, "需要验证"},
-		{"500", refuse(http.StatusInternalServerError), model.UnlockNo, "HTTP 500"},
+		}, model.UnlockChallenge, "网站要求人机验证"},
+		{"503", refuse(http.StatusServiceUnavailable), model.UnlockUnknown, "服务器错误（HTTP 503）"},
+		// The login page of a network, or a gateway.
+		{"other page", func(w http.ResponseWriter, _ string) {
+			_, _ = w.Write([]byte(`<html><script>onSuccess("OK")</script>Success</html>`))
+		}, model.UnlockUnknown, "页面内容不符，可能已改版"},
+		{"other JSON", func(w http.ResponseWriter, _ string) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"error":"blocked"}`))
+		}, model.UnlockUnknown, "页面内容不符，可能已改版"},
+		{"sent elsewhere", func(w http.ResponseWriter, _ string) {
+			w.Header().Set("Location", "https://portal.example/login")
+			w.WriteHeader(http.StatusFound)
+		}, model.UnlockUnknown, "页面内容不符，可能已改版"},
 	}
 	for _, tc := range cases {
 		client := siteServer(t, func(w http.ResponseWriter, host, _ string, r *http.Request) {
@@ -71,7 +84,11 @@ func TestReachJudges(t *testing.T) {
 			mu.Unlock()
 		})
 		for i, r := range results {
-			if r.Service != names[i] || r.Status != tc.status || r.Note != tc.note || r.Region != "" || r.Millis <= 0 {
+			note := tc.note
+			if r.Service == "Google AI Studio" && tc.status == model.UnlockReachable {
+				note = "未登录，不能确认地区是否支持"
+			}
+			if r.Service != names[i] || r.Status != tc.status || r.Note != note || r.Region != "" || r.Millis <= 0 {
 				t.Errorf("%s: %s = %+v", tc.name, names[i], r)
 			}
 			if arrived[i] != r {
@@ -84,7 +101,7 @@ func TestReachJudges(t *testing.T) {
 // An intercepting page that answers each service's expected status without
 // its marker is not the service.
 func TestReachNeedsMarker(t *testing.T) {
-	status := map[string]int{"registry-1.docker.io": http.StatusUnauthorized, "play.googleapis.com": http.StatusOK}
+	status := map[string]int{"registry-1.docker.io": http.StatusUnauthorized}
 	client := siteServer(t, func(w http.ResponseWriter, host, _ string, _ *http.Request) {
 		if s := status[host]; s != 0 {
 			w.WriteHeader(s)
@@ -92,34 +109,59 @@ func TestReachNeedsMarker(t *testing.T) {
 		_, _ = w.Write([]byte("<html>blocked</html>"))
 	})
 	for _, r := range runReachChecks(context.Background(), client, reachChecks, nil) {
-		want := "响应内容不符"
-		if r.Service == "Google 接口" {
-			want = "HTTP 200"
-		}
-		if r.Status != model.UnlockNo || r.Note != want {
-			t.Errorf("%s = %+v", r.Service, r)
-		}
+		wantResult(t, r, model.UnlockUnknown, "", "页面内容不符，可能已改版")
 	}
 }
 
-// AI Studio's redirects are read, not followed.
+func TestReachDockerExportControl(t *testing.T) {
+	for body, want := range map[string]model.UnlockResult{
+		"Since Docker is a US company, we must comply with US export control regulations.": {Status: model.UnlockNo, Note: "可能受美国出口管制限制"},
+		"Docker: blocked": {Status: model.UnlockUnknown, Note: "拒绝访问，原因不明"},
+	} {
+		client := siteServer(t, func(w http.ResponseWriter, _, _ string, _ *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(body))
+		})
+		got := runReachChecks(context.Background(), client, checkOf(t, "Docker Hub"), nil)[0]
+		wantResult(t, got, want.Status, "", want.Note)
+	}
+}
+
+// AI Studio's redirects are read, not followed. The page about the regions
+// is recognized before the site's own host, where it may be.
 func TestReachAIStudioRedirect(t *testing.T) {
-	for loc, want := range map[string]model.UnlockResult{
-		"/welcome":                            {Status: model.UnlockReachable},
-		"https://aistudio.google.com/welcome": {Status: model.UnlockReachable},
-		"https://ai.google.dev/gemini-api/docs/available-regions": {Status: model.UnlockNo, Note: "疑似地区受限"},
-		"https://blocked.example/":                                {Status: model.UnlockNo, Note: "HTTP 302"},
+	reachable := model.UnlockResult{Status: model.UnlockReachable, Note: "未登录，不能确认地区是否支持"}
+	restricted := model.UnlockResult{Status: model.UnlockNo, Note: "疑似地区受限"}
+	other := model.UnlockResult{Status: model.UnlockUnknown, Note: "页面内容不符，可能已改版"}
+	for _, c := range []struct {
+		status int
+		loc    string
+		want   model.UnlockResult
+	}{
+		{302, "/welcome", reachable},
+		{301, "/welcome", reachable},
+		{303, "/welcome", reachable},
+		{307, "https://aistudio.google.com/welcome", reachable},
+		{308, "/welcome", reachable},
+		{302, "https://accounts.google.com/ServiceLogin?continue=x", reachable},
+		{302, "https://ai.google.dev/gemini-api/docs/available-regions", restricted},
+		{302, "https://aistudio.google.com/docs/available-regions", restricted},
+		{302, "/docs/available-regions", restricted},
+		{302, "https://www.google.com/sorry/index", model.UnlockResult{Status: model.UnlockChallenge, Note: "网站要求人机验证"}},
+		{302, "https://blocked.example/available-regions", other},
+		{302, "https://blocked.example/?u=aistudio.google.com", other},
+		{302, "http://aistudio.google.com/welcome", other},
 	} {
 		client := siteServer(t, func(w http.ResponseWriter, host, path string, _ *http.Request) {
 			if host != "aistudio.google.com" || path != "/" {
 				t.Errorf("followed to %s%s", host, path)
 			}
-			w.Header().Set("Location", loc)
-			w.WriteHeader(http.StatusFound)
+			w.Header().Set("Location", c.loc)
+			w.WriteHeader(c.status)
 		})
-		got := runReachChecks(context.Background(), client, reachChecks[5:6], nil)[0]
-		if got.Status != want.Status || got.Note != want.Note {
-			t.Errorf("Location %s = %+v", loc, got)
+		got := runReachChecks(context.Background(), client, checkOf(t, "Google AI Studio"), nil)[0]
+		if got.Status != c.want.Status || got.Note != c.want.Note {
+			t.Errorf("Location %s = %+v", c.loc, got)
 		}
 	}
 }
@@ -184,8 +226,9 @@ func TestReachBodyCutOff(t *testing.T) {
 	}
 
 	client := siteServer(t, hang(nil))
-	client.Timeout = 200 * time.Millisecond
-	check("timeout", "超时", runReachChecks(context.Background(), client, reachChecks, nil))
+	short, done := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer done()
+	check("timeout", "超时", runServices(short, client, reachChecks, len(reachChecks), nil))
 
 	// The connection breaks in the middle of the body.
 	client = siteServer(t, func(w http.ResponseWriter, host, _ string, _ *http.Request) {
