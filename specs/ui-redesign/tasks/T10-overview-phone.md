@@ -9,6 +9,7 @@
 - 手机外壳已经画大标题（T07）：删掉本页的 `env.LargeTitle` 调用和 `PhoneLargeTitle` 方法。有主按钮的页实现 `env.PhonePrimary`，外壳把它画在胶囊右边。
 - 出口地图放进概览后（现在手机上暂时没有入口），删掉 `overview/phone.go` 里没人调用的 `PhoneMap`、`PhoneMapActions`。
 - 连接状态统一用 `env.ConnStateOf(st, mobile)`（`.Label()` 是文字，`.Kind()` 给 `env.ToneOf`）、`env.ConnReason(st)`、`env.CanCancelStart(st, api.CoreDownload())`（T06），不另写判断。
+- 概览页改完后，删掉 `internal/i18n/en_view_subs.go` 里注明 T10 的三条（该文件只许改这一处）。
 
 不能丢的功能：VPN 授权和拒绝后的提示；连接时长；错误文字和「查看日志」；缺内核、同步横幅；安卓的外观菜单（收进 ⋯）；直连 / 代理分流速率。安卓「分应用代理」「电池」卡移到「更多」（T07）。
 

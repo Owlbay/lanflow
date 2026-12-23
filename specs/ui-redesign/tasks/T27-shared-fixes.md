@@ -1,0 +1,23 @@
+# T27 公共层补漏
+指派：opus　　依赖：T11、T13、T14、T22
+
+背景：前面各卡发现、但不在它们范围里的公共层小问题，集中在这里改。
+
+要做到：
+- `env.Btn` 支持带菜单（点一下开、再点或 Esc 关，读屏角色是菜单按钮）和悬停提示（可带快捷键）。订阅页的 `importAnchor`、代理页的 `addMenuAnchor` 和 500 毫秒的时间判断删掉，改用它；补回「全部更新」的 ⌘R 提示。手机页头的 `PhonePrimary` 同样适用。
+- 对话框滚动区（`env/dialog.go`、`env/sheet.go` 的 `ui.Scroll`）会把贴右边的控件的焦点环裁掉一截：滚动区左右各留约 4 的内边距，再用等量负外边距抵消，两个文件加进范围，补一个测试。
+- 安卓手机横屏且左右有安全区时，底栏底色没有铺满整屏：`shell_phone.go` 的 `phoneBottomBar` 用安全区左右值加负外边距和等量内边距，标签位置不变。
+- `internal/view` 加 `-race` 跑一遍要约 17 分钟（当时电脑还在跑别的任务），CI 的上限是 20 分钟：测出最慢的测试，减少重复的尺寸和字号组合或拆包，降到 12 分钟以内，不减少检查的内容。
+- 平板侧栏的两处小问题：英文选中「连接」且有四位数连接时名称被省略；中文放大 2 倍时数量把两个字的名称挤成竖排。改 `shell_sidebar.go`，并让 `TestShellNamesWhole` 查选中项。
+- ⌘K 的「清空日志」（`palette.go`）现在立即清空、不能撤销，和 spec §6 不一致：改走日志页 `clear.go` 的撤销，成功提示「日志已清空」随之去掉。
+
+范围：
+- 改：`internal/view/env/controls*.go`、`dialog.go`、`sheet.go`、`menu.go`、`phone.go`；`internal/view/subs/page.go`、`phone.go`；`internal/view/proxies/page.go`、`phone.go`；`internal/view/palette.go`、`shell_sidebar.go`、`shell_phone.go`；`internal/view/logs/clear.go`；以上对应的测试，以及为缩短 `-race` 时间要动的 `internal/view/*_test.go`
+- 不许碰：`internal/app`；其余页面
+
+完成标准（另见 [spec.md](../spec.md) §12）：
+- [ ] 新测试 `TestButtonMenu`：点开、再点关、Esc 关后立刻回车能再打开；读屏角色和提示正确
+- [ ] 新测试：滚动区里贴右边的开关，焦点环完整
+- [ ] 新测试：从 ⌘K 清空日志后可以撤销
+- [ ] `grep -rnE 'importAnchor|addMenuAnchor' internal/view` 没有结果
+- [ ] `go test -race ./internal/view -count=1` 的用时写进报告，不超过 12 分钟；减少的组合逐条列出，说明为什么没有少查内容

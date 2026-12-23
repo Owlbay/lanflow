@@ -12,6 +12,7 @@
 - 出口卡用 T08 做好的 `p.exitsCard(c, st, rs)`，换掉 `exitCard` 加 `routeCard`；换完后可以在 `exitmap*.go` 里删掉不再使用的 `exitCard`、`routeCard`、`routesMinH`，以及 `divider.go` 的 `mapMinWidth`，其余地图代码不动。
 - 大开关的启动、停止和 `CancelStart` 都不经过 `e.Run` / `e.RunThen`（会被等待中的删除挡住）。成功提示「系统代理已关闭」删掉。
 - 连接状态统一用 `env.ConnStateOf(st, mobile)`（`.Label()` 是文字，`.Kind()` 给 `env.ToneOf`）、`env.ConnReason(st)`、`env.CanCancelStart(st, api.CoreDownload())`（T06），不另写判断。
+- 首次使用那一屏（`welcome.go`、`TestWelcome`）先不做，保留现在的空状态：导入后是否自动启动还在等用户决定。其余全部照做，报告里写「部分完成：欢迎页待定」。以后用 T13 导出的 `subs.ImportLink`、`ImportFile`、`CheckLink`、`PickFile`，不能在界面线程调用。
 
 不能丢的功能：全部测速、更新订阅、重启内核；内核缺失（下载进度）、同步冲突横幅；系统代理、TUN（含权限组件引导与重装提示）；模式切换（内核停止时也能切）；实测出口；订阅用量、到期（剩余不足 7 天或已过期才显示）、更新失败；60 秒曲线及指向读数；本次累计、内存；复制终端代理命令（收进 ⋯）；直连模式说明。可拖动分隔条随新布局取消。
 
