@@ -17,8 +17,8 @@ import (
 //
 // A judge calls a service usable, partly usable or unusable only on a mark
 // of the service's own, and leaves everything else to settle
-// (unlock_common.go), which never does. A status alone is no such mark: a
-// login page of the network answers 200, too.
+// (unlock_common.go), which does so for a refusal on legal grounds alone. A
+// status such as 200 is no mark: a login page of the network answers so, too.
 //
 //	unlock.go         the table: what is asked of whom
 //	unlock_judges.go  the marks and the judges
@@ -53,6 +53,9 @@ type unlockReq struct {
 	// found. A mark matches at most unlockMarkMax bytes.
 	Max   int
 	Marks []*regexp.Regexp
+	// Cookies keeps the cookies set on the way through the redirects of this
+	// one request, and only those.
+	Cookies bool
 	// Retry says of a response that the request is to be made once more; nil
 	// = never. The second response counts.
 	Retry func(r unlockResp) bool
@@ -85,6 +88,8 @@ type unlockCheck struct {
 var (
 	browser        = map[string]string{"User-Agent": unlockBrowserUA}
 	browserEnglish = map[string]string{"User-Agent": unlockBrowserUA, "Accept-Language": "en"}
+	// SOCS skips the cookie notice that the EU gets instead of Google's pages.
+	browserSOCS = map[string]string{"User-Agent": unlockBrowserUA, "Accept-Language": "en", "Cookie": "SOCS=CAI"}
 )
 
 // unlockChecks is the service table, in display order.
@@ -110,7 +115,7 @@ var unlockChecks = []unlockCheck{
 	},
 	{
 		Name:  "Gemini",
-		Reqs:  []unlockReq{{URL: "https://gemini.google.com/", Headers: browser, Max: 2 << 20, Marks: marks(reGeminiRegion), Retry: serverFailed}},
+		Reqs:  []unlockReq{{URL: "https://gemini.google.com/", Headers: browserSOCS, Max: 2 << 20, Marks: marks(reGeminiRegion), Retry: serverFailed}},
 		Judge: judgeGemini,
 	},
 	{
@@ -119,13 +124,8 @@ var unlockChecks = []unlockCheck{
 		Judge: judgeNetflix,
 	},
 	{
-		Name: "YouTube Premium",
-		Reqs: []unlockReq{{
-			URL: "https://www.youtube.com/premium?hl=en",
-			// SOCS skips the cookie notice that the EU gets instead of the page.
-			Headers: map[string]string{"User-Agent": unlockBrowserUA, "Accept-Language": "en", "Cookie": "SOCS=CAI"},
-			Max:     2 << 20, Marks: marks(reYouTubeOffer), Retry: serverFailed,
-		}},
+		Name:  "YouTube Premium",
+		Reqs:  []unlockReq{{URL: "https://www.youtube.com/premium?hl=en", Headers: browserSOCS, Max: 2 << 20, Marks: marks(reYouTubeOffer), Retry: serverFailed}},
 		Judge: judgeYouTube,
 	},
 	{
@@ -146,12 +146,12 @@ var unlockChecks = []unlockCheck{
 	{
 		// Not retried: asking again makes a check by Google more likely.
 		Name:  "Google 搜索",
-		Reqs:  []unlockReq{{URL: "https://www.google.com/search?q=lanflow", Headers: browserEnglish, NoRedirect: true}},
+		Reqs:  []unlockReq{{URL: "https://www.google.com/search?q=lanflow", Headers: browserEnglish, NoRedirect: true, Marks: marks(reGoogleResults)}},
 		Judge: judgeGoogle,
 	},
 	{
 		Name:  "Bing",
-		Reqs:  []unlockReq{{URL: "https://www.bing.com/", Headers: browser, Marks: marks(reBingIP), Retry: serverFailed}},
+		Reqs:  []unlockReq{{URL: "https://www.bing.com/", Headers: browser, Marks: marks(reBingIP), Cookies: true, Retry: serverFailed}},
 		Judge: judgeBing,
 	},
 }
@@ -161,6 +161,6 @@ func marks(res ...*regexp.Regexp) []*regexp.Regexp { return res }
 func netflixTitle(id string) unlockReq {
 	return unlockReq{
 		URL: "https://www.netflix.com/title/" + id, Headers: browserEnglish,
-		Max: 1536 << 10, Marks: marks(reNetflixDecided, reNetflixCountry), Retry: serverFailed,
+		Max: 1536 << 10, Marks: marks(reNetflixAvailable, reNetflixCountry), Retry: serverFailed,
 	}
 }

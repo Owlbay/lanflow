@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"regexp"
 	"sync"
 	"time"
@@ -16,6 +18,9 @@ import (
 // reads is found by looking that far back.
 const unlockMarkMax = 2 << 10
 
+// errRedirects ends a request that is sent around in circles.
+var errRedirects = errors.New("too many redirects")
+
 // runUnlockChecks is runServices for unlockChecks.
 func runUnlockChecks(ctx context.Context, client *http.Client, checks []unlockCheck, onResult func(i int, r model.UnlockResult)) []model.UnlockResult {
 	return runServices(ctx, client, checks, unlockParallel, onResult)
@@ -24,8 +29,8 @@ func runUnlockChecks(ctx context.Context, client *http.Client, checks []unlockCh
 // runServices runs checks through client, at most parallel at a time, and
 // returns the verdicts in table order; onResult, when set, is called as each
 // lands (from several goroutines). The requests are anonymous: cookies the
-// client holds are not sent. Each service has unlockTimeout, whatever the
-// client's own limit is.
+// client holds are not sent, nor those of an earlier check. Each service has
+// unlockTimeout, whatever the client's own limit is.
 func runServices(ctx context.Context, client *http.Client, checks []unlockCheck, parallel int, onResult func(i int, r model.UnlockResult)) []model.UnlockResult {
 	anonymous := *client
 	anonymous.Jar, anonymous.Timeout = nil, 0
@@ -89,8 +94,17 @@ func doUnlockReq(ctx context.Context, client *http.Client, r unlockReq) unlockRe
 		req.Header.Set(k, v)
 	}
 	c := *client
-	if r.NoRedirect {
-		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if r.Cookies {
+		c.Jar, _ = cookiejar.New(nil) // never fails
+	}
+	c.CheckRedirect = func(_ *http.Request, via []*http.Request) error {
+		switch {
+		case r.NoRedirect:
+			return http.ErrUseLastResponse
+		case len(via) >= 10:
+			return errRedirects
+		}
+		return nil
 	}
 	resp, err := c.Do(req)
 	if err != nil {

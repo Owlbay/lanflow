@@ -17,6 +17,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"lanflow/internal/geo"
 	"lanflow/internal/model"
 )
 
@@ -176,17 +177,22 @@ func apiErr(status int, typ, code string) page {
 var (
 	challengePage = page{status: http.StatusForbidden, head: http.Header{"Cf-Mitigated": {"challenge"}}, body: "<html><head><title>Just a moment...</title>"}
 	claudeRefusal = apiErr(http.StatusForbidden, "forbidden", "")
+	// The scripts of a good page know the way to the human check.
+	googleShellPage = body(`<html lang="en"><head><title>Google Search</title><meta content="0;url=/httpservice/retry/enablejs?sei=x" http-equiv="refresh">` +
+		`<script>var a="/sorry/index",b="captcha-form";</script>` + pad(90<<10))
 )
+
+func trace(loc string) page { return body("ip=192.0.2.1\nloc=" + loc + "\ncolo=NRT\n") }
 
 // openSites is an exit in Japan that every service accepts.
 var openSites = pages{
 	openaiAPI:    {status: http.StatusUnauthorized, body: `{"error":{"message":"Missing bearer","type":"invalid_request_error","param":null,"code":null}}`},
 	chatgptWeb:   body(`<html><head><title>ChatGPT</title></head>` + pad(100<<10)),
-	chatgptTrace: body("ip=192.0.2.1\nloc=JP\ncolo=NRT\n"),
+	chatgptTrace: trace("JP"),
 	chatgptApp:   {status: http.StatusForbidden, body: `{"cf_details":"Request is not allowed. Please try again later.", "type":"dc"}`},
 	claudeAPI:    apiErr(http.StatusUnauthorized, "authentication_error", ""),
 	claudeWeb:    challengePage,
-	claudeTrace:  body("ip=192.0.2.1\nloc=JP\n"),
+	claudeTrace:  trace("JP"),
 	geminiWeb:    geminiPageOf("JPN", ""),
 	netflix1:     netflixPage("true", "JP", "", ""),
 	netflix2:     netflixPage("true", "JP", "", ""),
@@ -195,7 +201,7 @@ var openSites = pages{
 	disneyWeb:    {head: http.Header{"Physical-Location": {"JP"}, "Region": {"us"}}, body: disneyPage("US")},
 	tiktokWeb:    tiktokPage("JP"),
 	spotifyAPI:   spotifyPage(`"status":1,"country":"JP","is_country_launched":true,`),
-	googleWeb:    body(`<html lang="en"><head><title>Google Search</title><meta content="0;url=/httpservice/retry/enablejs?sei=x" http-equiv="refresh">` + pad(90<<10)),
+	googleWeb:    googleShellPage,
 	bingWeb:      bingPage(`Region:"US",Lang:"en-US",ST:(typeof si_ST!=='undefined'?si_ST:new Date),RevIpCC:"jp",`),
 }
 
@@ -230,6 +236,7 @@ func TestUnlockJudges(t *testing.T) {
 		yes, no, partial   = model.UnlockYes, model.UnlockNo, model.UnlockPartial
 		challenge, limited = model.UnlockChallenge, model.UnlockLimited
 		unknown, failure   = model.UnlockUnknown, model.UnlockError
+		reachable          = model.UnlockReachable
 
 		human      = "网站要求人机验证"
 		tooMany    = "请求过于频繁，稍后再试"
@@ -238,10 +245,19 @@ func TestUnlockJudges(t *testing.T) {
 		noRegion   = "所在地区不支持"
 		notOpen    = "所在地区尚未开通"
 		webRefuses = "接口可用，网页拒绝访问（HTTP 403）"
+		webRegion  = "接口可用，但网页出口的地区不受支持"
+		apiRegion  = "网页能打开，但接口提示所在地区不支持"
+		unasked    = "网页对检测程序要求人机验证，未确认能否打开"
+		licensed   = "可看授权片，不只是自制剧"
+		incomplete = "只有部分影片有结果，不足以下结论"
+		consent    = "停在 Cookie 同意页，没看到网站内容"
 	)
 	status := func(code int) page { return page{status: code, body: "<html>no</html>"} }
-	playable, unplayable := netflixPage("true", "JP", "", ""), netflixPage("false", "JP", "", "")
+	unplayable := netflixPage("false", "JP", "", "")
 	unlaunched := page{head: http.Header{"Physical-Location": {"AF"}}, body: disneyPage("AF")}
+	openaiRefusal := apiErr(403, "request_forbidden", "unsupported_country_region_territory")
+	claudeHome := body("<title>Claude</title>")
+	cutOff := page{broken: true}
 
 	for _, c := range []struct {
 		service, name        string
@@ -249,92 +265,122 @@ func TestUnlockJudges(t *testing.T) {
 		status, region, note string
 	}{
 		{"ChatGPT", "usable", nil, yes, "JP", ""},
-		{"ChatGPT", "unsupported", pages{openaiAPI: apiErr(403, "request_forbidden", "unsupported_country_region_territory"), chatgptWeb: status(403)}, no, "JP", noRegion},
-		{"ChatGPT", "unsupported, asked by the website", pages{openaiAPI: apiErr(403, "request_forbidden", "unsupported_country_region_territory"), chatgptWeb: challengePage}, no, "JP", noRegion},
-		{"ChatGPT", "only the website", pages{openaiAPI: apiErr(403, "request_forbidden", "unsupported_country_region_territory")}, partial, "JP", "网页能打开，但接口提示所在地区不支持"},
+		{"ChatGPT", "unsupported", pages{openaiAPI: openaiRefusal, chatgptWeb: status(403)}, no, "JP", noRegion},
+		{"ChatGPT", "unsupported, website asks", pages{openaiAPI: openaiRefusal, chatgptWeb: challengePage}, no, "JP", noRegion},
+		{"ChatGPT", "unsupported, website opens there", pages{openaiAPI: openaiRefusal, chatgptTrace: trace("HK")}, no, "HK", noRegion},
+		{"ChatGPT", "unsupported, website's region unknown", pages{openaiAPI: openaiRefusal, chatgptTrace: status(403)}, no, "", noRegion},
+		{"ChatGPT", "unsupported, website's region XX", pages{openaiAPI: openaiRefusal, chatgptTrace: trace("XX")}, no, "", noRegion},
+		{"ChatGPT", "unsupported, website through Tor", pages{openaiAPI: openaiRefusal, chatgptTrace: trace("T1")}, no, "", noRegion},
+		{"ChatGPT", "only the website, elsewhere", pages{openaiAPI: openaiRefusal}, partial, "JP", apiRegion},
+		{"ChatGPT", "only the API, website elsewhere", pages{chatgptTrace: trace("HK")}, partial, "HK", webRegion},
 		{"ChatGPT", "only the API", pages{chatgptWeb: status(403)}, partial, "JP", webRefuses},
-		{"ChatGPT", "not the app", pages{chatgptApp: {status: 403, body: `{"cf_details":"You may be connected to a disallowed ISP. If you are using VPN, try disabling it.","type":"isp"}`}}, partial, "JP", "网页可用，手机 App 可能拒绝这个 IP"},
+		{"ChatGPT", "not the app", pages{chatgptApp: {status: 403, body: `{"cf_details":"You may be connected to a disallowed ISP. If you are using VPN, try disabling it.","type":"isp"}`}}, yes, "JP", "手机 App 可能拒绝这个 IP"},
 		{"ChatGPT", "website asks", pages{chatgptWeb: challengePage}, challenge, "JP", human},
 		{"ChatGPT", "website 429", pages{chatgptWeb: status(429)}, limited, "JP", tooMany},
 		{"ChatGPT", "website 503", pages{chatgptWeb: status(503)}, unknown, "JP", "服务器错误（HTTP 503）"},
 		{"ChatGPT", "website of another", pages{chatgptWeb: body("<title>Welcome</title>")}, unknown, "JP", unexpected},
 		{"ChatGPT", "API 403 of another kind", pages{openaiAPI: status(403)}, unknown, "JP", refused},
-		{"ChatGPT", "API 429", pages{openaiAPI: status(429)}, limited, "JP", tooMany},
+		{"ChatGPT", "API 503, website 429", pages{openaiAPI: status(503), chatgptWeb: status(429)}, unknown, "JP", "服务器错误（HTTP 503）"},
 		{"ChatGPT", "no region", pages{chatgptTrace: status(403)}, yes, "", ""},
 
-		{"Claude", "usable, website asks", nil, yes, "JP", "网页可能先做人机验证"},
-		{"Claude", "usable", pages{claudeWeb: body("<title>Claude</title>")}, yes, "JP", ""},
-		{"Claude", "website sends away", pages{claudeWeb: to("https://www.anthropic.com/app-unavailable-in-region")}, no, "JP", noRegion},
-		{"Claude", "website says so", pages{claudeWeb: body("<title>App unavailable in region | Claude</title>")}, no, "JP", noRegion},
+		{"Claude", "usable, website asks", nil, yes, "JP", unasked},
+		{"Claude", "usable", pages{claudeWeb: claudeHome}, yes, "JP", ""},
+		{"Claude", "usable, asked to sign in", pages{claudeWeb: to("/login?returnTo=%2F")}, yes, "JP", ""},
+		{"Claude", "website's region unknown", pages{claudeWeb: claudeHome, claudeTrace: status(503)}, yes, "", ""},
+		{"Claude", "website asks, region unknown", pages{claudeTrace: status(503)}, challenge, "", human},
+		{"Claude", "website asks, region XX", pages{claudeTrace: trace("XX")}, challenge, "", human},
+		{"Claude", "website asks, through Tor", pages{claudeTrace: trace("T1")}, challenge, "", human},
+		{"Claude", "website elsewhere", pages{claudeTrace: trace("HK")}, partial, "HK", webRegion},
+		{"Claude", "website sends away, API works", pages{claudeWeb: to("https://www.anthropic.com/app-unavailable-in-region")}, partial, "JP", webRegion},
+		{"Claude", "website sends away", pages{claudeWeb: to("https://claude.com/app-unavailable-in-region"), claudeAPI: status(403)}, no, "JP", noRegion},
 		{"Claude", "API refuses twice", pages{claudeAPI: claudeRefusal}, no, "JP", "接口拒绝了这个出口，可能是地区或 IP 不受支持"},
+		{"Claude", "API refuses twice, in Hong Kong", pages{claudeAPI: claudeRefusal, claudeTrace: trace("HK")}, no, "HK", noRegion},
 		{"Claude", "only the API", pages{claudeWeb: status(403)}, partial, "JP", webRefuses},
 		{"Claude", "API 403 of another kind", pages{claudeAPI: status(403)}, unknown, "JP", refused},
 		{"Claude", "API 503", pages{claudeAPI: status(503)}, unknown, "JP", "服务器错误（HTTP 503）"},
-		{"Claude", "name in an address", pages{claudeWeb: to("https://portal.example/?next=app-unavailable-in-region")}, unknown, "JP", unexpected},
+		{"Claude", "API failed, website asks", pages{claudeAPI: to("/v1/models")}, challenge, "JP", human},
+		{"Claude", "name in an address", pages{claudeWeb: to("https://portal.example/login?next=app-unavailable-in-region")}, unknown, "JP", unexpected},
 
 		{"Gemini", "usable", nil, yes, "JP", ""},
-		{"Gemini", "usable by the flag", pages{geminiWeb: geminiPageOf("", `"f":"{\"45631641\":true}",`)}, yes, "", ""},
-		{"Gemini", "usable by the old flag", pages{geminiWeb: geminiPageOf("", `"f":[45631641,null,true],`)}, yes, "", ""},
-		{"Gemini", "excluded", pages{geminiWeb: geminiPageOf("RUS", "")}, no, "RU", "所在地区可能不受支持"},
-		{"Gemini", "China", pages{geminiWeb: geminiPageOf("CHN", "")}, no, "CN", "中国大陆仅 Workspace 账号可用"},
+		{"Gemini", "usable, flag on", pages{geminiWeb: geminiPageOf("JPN", `"f":"{\"45631641\":true}",`)}, yes, "JP", ""},
 		{"Gemini", "Hong Kong", pages{geminiWeb: geminiPageOf("HKG", "")}, yes, "HK", ""},
-		{"Gemini", "flag off", pages{geminiWeb: geminiPageOf("JPN", `"f":"{\"45631641\":false}",`)}, no, "JP", "所在地区可能不受支持"},
+		{"Gemini", "Mali", pages{geminiWeb: geminiPageOf("MLI", "")}, yes, "ML", ""},
+		{"Gemini", "excluded", pages{geminiWeb: geminiPageOf("AFG", "")}, no, "AF", "所在地区可能不受支持"},
+		{"Gemini", "excluded, flag on", pages{geminiWeb: geminiPageOf("PRK", `"f":[45631641,null,true],`)}, no, "KP", "所在地区可能不受支持"},
+		{"Gemini", "China", pages{geminiWeb: geminiPageOf("CHN", "")}, no, "CN", "中国大陆仅 Workspace 账号可用"},
+		{"Gemini", "flag off", pages{geminiWeb: geminiPageOf("JPN", `"f":"{\"45631641\":false}",`)}, unknown, "JP", "地区在支持名单内，但页面标记显示可能受限"},
 		{"Gemini", "sent away", pages{geminiWeb: to("/unsupported"), geminiWeb + "unsupported": body("no")}, no, "", noRegion},
 		{"Gemini", "on no list", pages{geminiWeb: geminiPageOf("QQQ", "")}, unknown, "", "地区 QQQ 不在已知名单中"},
-		{"Gemini", "no mark", pages{geminiWeb: geminiPageOf("", "")}, unknown, "", unexpected},
+		{"Gemini", "flag without region", pages{geminiWeb: geminiPageOf("", `"f":"{\"45631641\":true}",`)}, unknown, "", unexpected},
+		{"Gemini", "cookie notice", pages{geminiWeb: to("https://consent.google.com/m?gl=DE"), "consent.google.com/m": body("Before you continue")}, unknown, "DE", consent},
 		{"Gemini", "asked by Google", pages{geminiWeb: to("https://www.google.com/sorry/index?continue=x"), "www.google.com/sorry/index": status(429)}, challenge, "", human},
 
-		{"Netflix", "usable", nil, yes, "JP", "可看授权片，不只是自制剧"},
-		{"Netflix", "one licensed title", pages{netflix1: unplayable, netflix3: status(503)}, yes, "JP", "可看授权片，不只是自制剧"},
-		{"Netflix", "a trailer", pages{netflix1: status(500), netflix2: netflixPage("", "JP", `<meta property="og:video" content="x"/>`, "")}, yes, "JP", "可看授权片，不只是自制剧"},
+		{"Netflix", "usable", nil, yes, "JP", licensed},
+		{"Netflix", "one licensed title", pages{netflix1: unplayable, netflix3: status(503)}, yes, "JP", "两部测试授权片里能看到一部"},
+		{"Netflix", "one licensed title, others asked", pages{netflix1: challengePage, netflix3: status(429)}, yes, "JP", "两部测试授权片里能看到一部"},
 		{"Netflix", "originals", pages{netflix1: unplayable, netflix2: unplayable}, partial, "JP", "只能看到自制剧"},
 		{"Netflix", "nothing", pages{netflix1: unplayable, netflix2: netflixPage("", "JP", "", `<div data-uia="locally-unavailable">`), netflix3: unplayable}, no, "JP", "三部测试影片在这个地区都看不到"},
-		{"Netflix", "no trailer is no evidence", pages{netflix1: netflixPage("", "JP", "", ""), netflix2: unplayable, netflix3: playable}, unknown, "JP", unexpected},
-		{"Netflix", "one licensed title failed", pages{netflix1: unplayable, netflix2: status(429)}, limited, "JP", tooMany},
+		{"Netflix", "country without Netflix", pages{netflix1: netflixPage("", "CN", "", ""), netflix2: status(404), netflix3: status(404)}, no, "CN", "Netflix 未在这个地区开通"},
+		{"Netflix", "trailers are no evidence", pages{netflix1: netflixPage("", "JP", `<meta property="og:video" content="x"/>`, ""), netflix2: netflixPage("", "JP", `<meta property="og:video" content="x"/>`, "")}, unknown, "JP", unexpected},
+		{"Netflix", "one licensed title failed", pages{netflix1: unplayable, netflix2: cutOff}, unknown, "JP", incomplete},
+		{"Netflix", "one licensed title limited", pages{netflix1: unplayable, netflix2: status(429)}, limited, "JP", tooMany},
 		{"Netflix", "no such title", pages{netflix1: status(404), netflix2: status(404), netflix3: status(404)}, unknown, "", unexpected},
-		{"Netflix", "no country", pages{netflix1: netflixPage("true", "", "", ""), netflix2: status(500), netflix3: status(500)}, yes, "", "可看授权片，不只是自制剧"},
-		{"Netflix", "two countries", pages{netflix1: netflixPage("true", "US", "", "")}, yes, "", "可看授权片，不只是自制剧"},
+		{"Netflix", "no country", pages{netflix1: netflixPage("true", "", "", ""), netflix2: netflixPage("true", "", "", ""), netflix3: status(404)}, yes, "", licensed},
+		{"Netflix", "two countries", pages{netflix1: netflixPage("true", "US", "", "")}, yes, "", licensed},
 
 		{"YouTube Premium", "usable", nil, yes, "JP", ""},
 		{"YouTube Premium", "usable by the cards", pages{youtubeWeb: youtubePage("JP", `"offerCards":[{"lpOfferCardViewModel":{"title":"Individual"}}]`)}, yes, "JP", ""},
 		{"YouTube Premium", "not offered", pages{youtubeWeb: youtubePage("KP", `"text":"Premium is not available in your country"`)}, no, "KP", "所在地区没有 Premium"},
+		{"YouTube Premium", "both", pages{youtubeWeb: youtubePage("JP", `"text":"Premium is not available in your country",{"lpOfferCardViewModel":{}}`)}, unknown, "JP", "页面同时有购买入口和不可用提示"},
+		{"YouTube Premium", "China, nothing to buy", pages{youtubeWeb: youtubePage("CN", "")}, no, "CN", "所在地区没有 Premium"},
+		{"YouTube Premium", "China, broken off", pages{youtubeWeb: {body: youtubePage("CN", "").body, broken: true}}, failure, "CN", "连接失败"},
 		{"YouTube Premium", "google.cn", pages{youtubeWeb: to("https://www.google.cn/"), "www.google.cn/": body("Google")}, no, "CN", "跳转到了 google.cn"},
-		{"YouTube Premium", "cookie notice", pages{youtubeWeb: to("https://consent.youtube.com/m?gl=DE"), "consent.youtube.com/m": body("Before you continue")}, unknown, "", "停在 Cookie 同意页，没看到 Premium 页面"},
+		{"YouTube Premium", "cookie notice", pages{youtubeWeb: to("https://consent.youtube.com/m?gl=DE"), "consent.youtube.com/m": body("Before you continue")}, unknown, "DE", consent},
+		{"YouTube Premium", "asked by Google", pages{youtubeWeb: to("https://www.google.com/sorry/index"), "www.google.com/sorry/index": status(429)}, challenge, "", human},
 		{"YouTube Premium", "names only", pages{youtubeWeb: youtubePage("JP", "")}, unknown, "JP", unexpected},
 
-		{"Disney+", "usable", nil, yes, "JP", ""},
-		{"Disney+", "usable, region from the page", pages{disneyWeb: body(disneyPage("JP"))}, yes, "JP", ""},
-		{"Disney+", "sent away", pages{disneyWeb: to("/welcome/unavailable"), disneyWeb + "welcome/unavailable": {head: http.Header{"Physical-Location": {"AF"}}, body: "Disney+"}}, no, "AF", notOpen},
+		{"Disney+", "usable", nil, yes, "JP", "地区已开通，是否拦截这个 IP 测不出来"},
+		{"Disney+", "usable, region from the page", pages{disneyWeb: body(disneyPage("JP"))}, yes, "JP", "地区已开通，是否拦截这个 IP 测不出来"},
+		{"Disney+", "sent away", pages{disneyWeb: to("/en-gb/welcome/unavailable"), disneyWeb + "en-gb/welcome/unavailable": {head: http.Header{"Physical-Location": {"AF"}}, body: "Disney+"}}, no, "AF", notOpen},
 		{"Disney+", "says so", pages{disneyWeb: body("<title>Disney+ is not available in your region</title>")}, no, "", notOpen},
-		{"Disney+", "region not offered", pages{disneyWeb: unlaunched}, unknown, "AF", "网站没有列出这个地区"},
+		{"Disney+", "region not listed", pages{disneyWeb: unlaunched}, unknown, "AF", "网站没有列出这个地区"},
+		{"Disney+", "another site", pages{disneyWeb: to("https://www.hotstar.com/in"), "www.hotstar.com/in": body("Hotstar")}, unknown, "", "跳转到 www.hotstar.com"},
 
 		{"TikTok", "usable", nil, yes, "JP", ""},
 		{"TikTok", "Hong Kong", pages{tiktokWeb: to("/hk/notfound"), "www.tiktok.com/hk/notfound": body("<html>")}, no, "HK", "TikTok 不在香港提供服务"},
+		{"TikTok", "Hong Kong by the page", pages{tiktokWeb: body(`{"region":"ttp2"}<div class="hknotfound-page">`)}, no, "HK", "TikTok 不在香港提供服务"},
 		{"TikTok", "Hong Kong by the region", pages{tiktokWeb: tiktokPage("HK")}, no, "HK", "TikTok 不在香港提供服务"},
-		{"TikTok", "notice", pages{tiktokWeb: to("/about"), "www.tiktok.com/about": body("<html>")}, no, "", "转到了停用说明页，所在地区可能不提供"},
+		{"TikTok", "notice", pages{tiktokWeb: to("/about"), "www.tiktok.com/about": tiktokPage("JP")}, unknown, "JP", "转到了说明页，所在地区可能不提供服务"},
+		{"TikTok", "landing page", pages{tiktokWeb: to("/landing/x"), "www.tiktok.com/landing/x": body("<html>")}, unknown, "", "转到了说明页，所在地区可能不提供服务"},
+		{"TikTok", "India", pages{tiktokWeb: tiktokPage("IN")}, unknown, "IN", "网页能打开，但印度的封禁可能仍有效"},
 		{"TikTok", "waiting page", pages{tiktokWeb: body("<html>Please wait...</html>")}, challenge, "", human},
 		{"TikTok", "another region only", pages{tiktokWeb: body(`{"region":"US"}`)}, unknown, "", unexpected},
 		{"TikTok", "UK", pages{tiktokWeb: tiktokPage("UK")}, yes, "GB", ""},
 
 		{"Spotify", "usable", nil, yes, "JP", ""},
 		{"Spotify", "not launched", pages{spotifyAPI: spotifyPage(`"status":1,"country":"CN","is_country_launched":false,`)}, no, "CN", notOpen},
-		{"Spotify", "proxy", pages{spotifyAPI: spotifyPage(`"status":320,"country":"JP","is_country_launched":true,`)}, unknown, "JP", "可能被识别为代理，注册会受限"},
+		{"Spotify", "proxy", pages{spotifyAPI: spotifyPage(`"status":320,"country":"JP","is_country_launched":true,`)}, unknown, "JP", "注册接口返回状态 320，可能限制代理注册"},
+		{"Spotify", "other status", pages{spotifyAPI: spotifyPage(`"status":311,"country":"JP","is_country_launched":true,`)}, unknown, "JP", "注册接口返回状态 311"},
+		{"Spotify", "no status", pages{spotifyAPI: spotifyPage(`"country":"JP","is_country_launched":true,`)}, unknown, "JP", unexpected},
 		{"Spotify", "field missing", pages{spotifyAPI: spotifyPage(`"status":1,"country":"JP",`)}, unknown, "JP", unexpected},
-		{"Spotify", "other status", pages{spotifyAPI: spotifyPage(`"status":311,"country":"JP","is_country_launched":true,`)}, unknown, "JP", unexpected},
 
-		{"Google 搜索", "usable", nil, yes, "", "没有要求人机验证"},
-		{"Google 搜索", "results", pages{googleWeb: body("<title>lanflow - Google Search</title>")}, yes, "", "没有要求人机验证"},
-		{"Google 搜索", "cookie notice", pages{googleWeb: to("https://consent.google.de/ml?continue=x&gl=DE&hl=en")}, yes, "DE", "要先处理 Cookie 提示"},
-		{"Google 搜索", "cookie notice, no country", pages{googleWeb: to("https://consent.google.com/ml")}, yes, "", "要先处理 Cookie 提示"},
-		{"Google 搜索", "google.cn", pages{googleWeb: to("https://www.google.cn/search?q=lanflow")}, partial, "CN", "跳转到了 google.cn"},
+		{"Google 搜索", "page for browsers", nil, reachable, "", "搜索页能打开，没有当场要求验证"},
+		{"Google 搜索", "results", pages{googleWeb: body(`<title>lanflow - Google Search</title><script>"/sorry/"</script><div id="rso">`)}, yes, "", "能返回搜索结果"},
+		{"Google 搜索", "title only", pages{googleWeb: body(`<title>Google Search</title>`)}, unknown, "", unexpected},
+		{"Google 搜索", "cookie notice", pages{googleWeb: to("https://consent.google.de/ml?continue=x&gl=DE&hl=en")}, reachable, "DE", "要先处理 Cookie 提示"},
+		{"Google 搜索", "cookie notice, no country", pages{googleWeb: to("https://consent.google.com/ml")}, reachable, "", "要先处理 Cookie 提示"},
+		{"Google 搜索", "another country's", pages{googleWeb: to("https://www.google.com.hk/search?q=lanflow")}, reachable, "", "跳转到 www.google.com.hk"},
+		{"Google 搜索", "google.cn", pages{googleWeb: to("https://www.google.cn/search?q=lanflow")}, unknown, "", "跳转到了 google.cn"},
 		{"Google 搜索", "sorry", pages{googleWeb: to("https://www.google.com/sorry/index?continue=x")}, challenge, "", human},
 		{"Google 搜索", "unusual traffic", pages{googleWeb: {status: 429, body: `Our systems have detected unusual traffic from your computer network.`}}, challenge, "", human},
-		{"Google 搜索", "elsewhere", pages{googleWeb: to("https://portal.example/?u=consent.google.com/sorry/google.cn")}, unknown, "", unexpected},
+		{"Google 搜索", "elsewhere", pages{googleWeb: to("https://portal.example/search?u=consent.google.com/sorry/google.cn")}, unknown, "", unexpected},
 
 		{"Bing", "usable", nil, yes, "JP", "国际版"},
 		{"Bing", "usable by the market", pages{bingWeb: bingPage(`Region:"JP",`)}, yes, "JP", "国际版"},
-		{"Bing", "China", pages{bingWeb: to("https://cn.bing.com/"), "cn.bing.com/": body("bing")}, partial, "CN", "跳转到国内版 cn.bing.com"},
-		{"Bing", "China by the region", pages{bingWeb: bingPage(`Region:"US",RevIpCC:"cn",`)}, partial, "CN", "国内版"},
+		{"Bing", "no region", pages{bingWeb: bingPage("")}, yes, "", "首页能打开"},
+		{"Bing", "China", pages{bingWeb: to("https://cn.bing.com:443/"), "cn.bing.com:443/": body("bing")}, partial, "CN", "跳转到国内版 cn.bing.com"},
+		{"Bing", "China by the address", pages{bingWeb: bingPage(`Region:"US",RevIpCC:"cn",`)}, partial, "CN", "国内版"},
+		{"Bing", "China by the market", pages{bingWeb: bingPage(`Region:"CN",RevIpCC:"us",`)}, partial, "CN", "国内版"},
 		{"Bing", "elsewhere", pages{bingWeb: to("https://portal.example/"), "portal.example/": body("login")}, unknown, "", unexpected},
 	} {
 		t.Run(c.service+"/"+c.name, func(t *testing.T) {
@@ -409,7 +455,7 @@ func TestUnlockRetry(t *testing.T) {
 		asked         int
 		status, noted string
 	}{
-		{"Claude refuses once", "Claude", claudeAPI, []page{claudeRefusal, openSites[claudeAPI]}, 2, model.UnlockYes, "网页可能先做人机验证"},
+		{"Claude refuses once", "Claude", claudeAPI, []page{claudeRefusal, openSites[claudeAPI]}, 2, model.UnlockYes, "网页对检测程序要求人机验证，未确认能否打开"},
 		{"Claude fails, then refuses", "Claude", claudeAPI, []page{{status: 503}, claudeRefusal}, 2, model.UnlockUnknown, "拒绝访问，原因不明"},
 		{"5xx once", "Bing", bingWeb, []page{{status: 502}, openSites[bingWeb]}, 2, model.UnlockYes, "国际版"},
 		{"5xx", "Bing", bingWeb, []page{{status: 502}}, 2, model.UnlockUnknown, "服务器错误（HTTP 502）"},
@@ -442,6 +488,52 @@ func TestUnlockRetry(t *testing.T) {
 			}
 			mu.Unlock()
 		})
+	}
+}
+
+// A site that sends its visitors around in circles did answer. Bing's
+// redirects may need the cookie they set; nobody else gets one back.
+func TestUnlockRedirects(t *testing.T) {
+	for _, ck := range unlockChecks {
+		for _, req := range ck.Reqs {
+			if req.NoRedirect || strings.HasSuffix(req.URL, "/trace") || pageKey(req) == chatgptApp {
+				continue
+			}
+			t.Run(ck.Name+"/"+pageKey(req), func(t *testing.T) {
+				t.Parallel()
+				site := pages{}
+				for _, r := range ck.Reqs {
+					if site[pageKey(r)] = openSites[pageKey(r)]; !strings.HasSuffix(r.URL, "/trace") && !r.NoRedirect {
+						site[pageKey(r)] = to(parseURL(r.URL).Path)
+					}
+				}
+				if ck.Name == "Claude" {
+					site[claudeWeb] = page{status: 403}
+				}
+				client := siteServer(t, site.serve)
+				got := runUnlockChecks(context.Background(), client, []unlockCheck{ck}, nil)[0]
+				if got.Status != model.UnlockUnknown || got.Note != "反复跳转" {
+					t.Errorf("%+v", got)
+				}
+			})
+		}
+	}
+
+	var sent []string
+	client := siteServer(t, func(w http.ResponseWriter, host, path string, r *http.Request) {
+		if c, err := r.Cookie("seen"); err == nil {
+			sent = append(sent, c.Value)
+			openSites.serve(w, host, path, r)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "seen", Value: "1", Path: "/"})
+		to("https://www.bing.com/").write(w)
+	})
+	for range 2 {
+		wantResult(t, runUnlockChecks(context.Background(), client, checkOf(t, "Bing"), nil)[0], model.UnlockYes, "JP", "国际版")
+	}
+	if len(sent) != 2 || client.Jar != nil {
+		t.Errorf("cookies sent: %q", sent)
 	}
 }
 
@@ -521,7 +613,11 @@ func TestUnlockMarkLength(t *testing.T) {
 		for _, r := range ck.Reqs {
 			for _, m := range r.Marks {
 				p := openSites[pageKey(r)].body
-				if found := m.FindString(p); len(found) > unlockMarkMax || found == "" && ck.Name != "Claude" {
+				absent := ck.Name == "Google 搜索" // the usual page has no results
+				if ck.Name == "Claude" {
+					p = "<title>Claude</title>"
+				}
+				if found := m.FindString(p); len(found) > unlockMarkMax || (found == "") != absent {
 					t.Errorf("%s: %s matches %d bytes", ck.Name, m, len(found))
 				}
 			}
@@ -544,7 +640,11 @@ func TestUnlockChecksOrder(t *testing.T) {
 		t.Fatalf("%d results, %d callbacks", len(results), len(arrived))
 	}
 	for i, r := range results {
-		if r.Service != unlockChecks[i].Name || r.Status != model.UnlockYes || r.Millis <= 0 || arrived[i] != r {
+		status := model.UnlockYes
+		if r.Service == "Google 搜索" {
+			status = model.UnlockReachable
+		}
+		if r.Service != unlockChecks[i].Name || r.Status != status || r.Millis <= 0 || arrived[i] != r {
 			t.Errorf("result %d = %+v, callback %+v", i, r, arrived[i])
 		}
 	}
@@ -630,7 +730,30 @@ func TestUnlockStop(t *testing.T) {
 }
 
 func TestTraceLoc(t *testing.T) {
-	if got := traceLoc(unlockResp{Status: 200, Body: "fl=1\nip=192.0.2.1\r\nloc=JP\r\n"}); got != "JP" {
-		t.Errorf("traceLoc = %q", got)
+	for body, want := range map[string]string{
+		"fl=1\nip=192.0.2.1\r\nloc=JP\r\n": "JP", "loc=\n": "", "loc=XX\n": "", "loc=T1\n": "", "<html>": "",
+	} {
+		if got := traceLoc(unlockResp{Status: 200, Body: body}); got != want {
+			t.Errorf("traceLoc(%q) = %q, want %q", body, got, want)
+		}
+	}
+}
+
+func TestGeminiRegions(t *testing.T) {
+	for _, list := range []map[string]string{geminiRegions, geminiExcluded} {
+		for alpha3, alpha2 := range list {
+			if len(alpha3) != 3 || len(alpha2) != 2 || geo.Alpha2(alpha2) != alpha2 {
+				t.Errorf("%s: %q", alpha3, alpha2)
+			}
+			// Where the country table knows the code, both agree.
+			if known := geo.Alpha2(alpha3); known != "" && known != alpha2 {
+				t.Errorf("%s is %s, not %s", alpha3, known, alpha2)
+			}
+		}
+	}
+	for code := range geminiExcluded {
+		if geminiRegions[code] != "" {
+			t.Errorf("%s is on both lists", code)
+		}
 	}
 }

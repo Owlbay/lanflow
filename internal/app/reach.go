@@ -98,7 +98,7 @@ func judgeDockerHub(rs []unlockResp) model.UnlockResult {
 	// The registry asks for a token first.
 	case r.Status == http.StatusUnauthorized && strings.Contains(r.Header.Get("WWW-Authenticate"), `realm="https://auth.docker.io/`):
 		return model.UnlockResult{Status: model.UnlockReachable}
-	case r.Status == http.StatusForbidden && strings.Contains(r.Body, "Docker") && strings.Contains(strings.ToLower(r.Body), "export control"):
+	case r.Status == http.StatusForbidden && strings.Contains(strings.ToLower(r.Body), "docker") && strings.Contains(strings.ToLower(r.Body), "export control"):
 		return model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("可能受美国出口管制限制")}
 	}
 	return settle(r)
@@ -113,7 +113,7 @@ func judgeAIStudio(rs []unlockResp) model.UnlockResult {
 	// First: the page about the regions can be on the site's own host.
 	case strings.Contains(to.Path, "available-regions") && (onDomain(to, "google.com") || onDomain(to, "google.dev")):
 		return model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("疑似地区受限")}
-	case to.Scheme == "https" && (to.Host == host || to.Host == "accounts.google.com"),
+	case to.Scheme == "https" && (to.Host == host || to.Host == "accounts.google.com" || onConsent(to)),
 		r.Status == http.StatusOK && strings.Contains(r.Body, "AI Studio"):
 		return model.UnlockResult{Status: model.UnlockReachable, Note: i18n.T("未登录，不能确认地区是否支持")}
 	}

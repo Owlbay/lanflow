@@ -144,6 +144,7 @@ func TestReachAIStudioRedirect(t *testing.T) {
 		{307, "https://aistudio.google.com/welcome", reachable},
 		{308, "/welcome", reachable},
 		{302, "https://accounts.google.com/ServiceLogin?continue=x", reachable},
+		{302, "https://consent.google.com/ml?gl=DE", reachable},
 		{302, "https://ai.google.dev/gemini-api/docs/available-regions", restricted},
 		{302, "https://aistudio.google.com/docs/available-regions", restricted},
 		{302, "/docs/available-regions", restricted},

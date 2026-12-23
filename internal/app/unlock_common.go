@@ -15,7 +15,7 @@ import (
 // settle is the verdict on responses that hold none of a service's marks: of
 // what they say in general, the most telling. It needs at least one.
 func settle(rs ...unlockResp) model.UnlockResult {
-	order := []string{model.UnlockChallenge, model.UnlockLimited, model.UnlockError, model.UnlockUnknown, model.UnlockNo}
+	order := []string{model.UnlockChallenge, model.UnlockLimited, model.UnlockUnknown, model.UnlockError, model.UnlockNo}
 	best := unmarked(rs[0])
 	for _, r := range rs[1:] {
 		if v := unmarked(r); slices.Index(order, v.Status) < slices.Index(order, best.Status) {
@@ -32,6 +32,8 @@ func unmarked(r unlockResp) model.UnlockResult {
 		return model.UnlockResult{Status: model.UnlockUnknown, Note: note}
 	}
 	switch {
+	case errors.Is(r.Err, errRedirects):
+		return unknown(i18n.T("反复跳转"))
 	case r.Err != nil:
 		return failed(r.Err)
 	case challenged(r):
@@ -63,15 +65,40 @@ func failed(err error) model.UnlockResult {
 }
 
 // challenged reports whether r is a check that only a person passes:
-// Cloudflare's, or the page Google sends unusual traffic to.
+// Cloudflare's, or the page Google sends unusual traffic to. The words of
+// the latter count with its status only: the scripts of good pages have
+// them, too.
 func challenged(r unlockResp) bool {
 	return r.Err == nil && (r.Header.Get("Cf-Mitigated") == "challenge" ||
 		googleSorry(r.final()) || googleSorry(r.location()) ||
-		strings.Contains(r.Body, "captcha-form") || strings.Contains(r.Body, "unusual traffic from your computer network"))
+		r.Status == http.StatusTooManyRequests && (strings.Contains(r.Body, "captcha-form") || strings.Contains(r.Body, "unusual traffic")))
 }
 
 func googleSorry(u *url.URL) bool {
 	return strings.Contains("."+u.Hostname(), ".google.") && strings.HasPrefix(u.Path, "/sorry/")
+}
+
+// onConsent reports whether u is the cookie notice Google puts before its
+// sites in the EU.
+func onConsent(u *url.URL) bool {
+	host := strings.ToLower(u.Hostname())
+	return host == "consent.youtube.com" || strings.HasPrefix(host, "consent.google.")
+}
+
+// consentRegion is the country in the address of that notice.
+func consentRegion(u *url.URL) string {
+	if gl := u.Query().Get("gl"); len(gl) == 2 {
+		return gl
+	}
+	return ""
+}
+
+// atConsent is the verdict when r ended at that notice; ok reports whether
+// it did.
+func atConsent(r unlockResp) (res model.UnlockResult, ok bool) {
+	at := r.final()
+	return model.UnlockResult{Status: model.UnlockUnknown, Region: consentRegion(at), Note: i18n.T("停在 Cookie 同意页，没看到网站内容")},
+		r.Err == nil && r.Status == http.StatusOK && onConsent(at)
 }
 
 // serverFailed reports whether the server failed to answer (5xx), which may

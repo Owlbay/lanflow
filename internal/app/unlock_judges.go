@@ -1,10 +1,10 @@
 package app
 
 import (
+	"cmp"
 	"encoding/json"
 	"html"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 
@@ -28,12 +28,11 @@ var (
 	// Netflix: whether the title can be played (about 725 KB) and where the
 	// visitor is (680 KB).
 	reNetflixAvailable = regexp.MustCompile(`"metaData":\{[^{}]{0,1000}?"isAvailable":(true|false)`)
-	reNetflixDecided   = regexp.MustCompile(reNetflixAvailable.String() + `|` + netflixUnavailable)
 	reNetflixCountry   = regexp.MustCompile(`"requestCountry":\{[^{}]{0,1000}?"id":"([A-Z]{2})"`)
 
 	// YouTube: something to buy, not just the names of the components (900
-	// KB), or the notice in its place; and the region (66 KB).
-	reYouTubeOffer  = regexp.MustCompile(`"premiumPurchaseButtonRenderer":\{|"lpOfferCardViewModel":\{|` + youtubeRefusal)
+	// KB), and the region (66 KB).
+	reYouTubeOffer  = regexp.MustCompile(`"premiumPurchaseButtonRenderer":\{|"lpOfferCardViewModel":\{`)
 	reYouTubeRegion = regexp.MustCompile(`"INNERTUBE_CONTEXT_GL":"([A-Z]{2})"`)
 
 	// Disney+: the table of regions ends right before the visitor's (31 KB).
@@ -43,6 +42,11 @@ var (
 	// data centres.
 	reTikTokRegion = regexp.MustCompile(`"webapp\.app-context":\{[^{}]{0,1000}?"region":"([A-Z]{2})"`)
 
+	// Google: the list of results. What this program gets is a page without
+	// one, which needs a browser to go on.
+	reGoogleResults = regexp.MustCompile(`id="rso"`)
+	reGoogleHost    = regexp.MustCompile(`^(?:www\.)?google(?:\.com?)?\.[a-z]{2}$`)
+
 	// Bing: the country of the address and the market shown (124 KB).
 	reBingIP     = regexp.MustCompile(`window\._G=\{[^{}]{0,1000}?\bRevIpCC:"([A-Za-z]{2})"`)
 	reBingMarket = regexp.MustCompile(`window\._G=\{[^{}]{0,1000}?\bRegion:"([A-Za-z]{2})"`)
@@ -51,9 +55,10 @@ var (
 const (
 	geminiPage         = "boq_gemini-web-uiserver"
 	netflixUnavailable = `data-uia="locally-unavailable"`
-	netflixVideo       = `property="og:video"`
 	youtubeRefusal     = `Premium is not available in your country`
 	disneyRegions      = `"countriesConfig":`
+	tiktokHongKong     = `hknotfound-page`
+	googleShell        = `/httpservice/retry/enablejs`
 )
 
 // found is what the group of re matched in body, "" when it did not match.
@@ -68,18 +73,24 @@ func titleOf(body string) string {
 	return strings.TrimSpace(html.UnescapeString(found(reTitle, body)))
 }
 
+// whole reports whether the body was read to its end, so that what is not in
+// it is not in the page either.
+func (r unlockResp) whole() bool { return !r.Truncated && r.BodyErr == nil }
+
 // answered reports whether r is a page (200) of domain.
 func answered(r unlockResp, domain string) bool {
 	return r.Err == nil && r.Status == http.StatusOK && onDomain(r.final(), domain)
 }
 
-// traceLoc reads the loc= line of a Cloudflare trace response.
+// traceLoc reads the loc= line of a Cloudflare trace response: a country, or
+// "" when it is not known, which XX and T1 (Tor) say in their own way.
 func traceLoc(r unlockResp) string {
 	if r.Err != nil || r.Status != http.StatusOK {
 		return ""
 	}
 	for line := range strings.Lines(r.Body) {
-		if loc, ok := strings.CutPrefix(strings.TrimSpace(line), "loc="); ok {
+		loc, ok := strings.CutPrefix(strings.TrimSpace(line), "loc=")
+		if ok && len(loc) == 2 && loc != "XX" && loc != "T1" {
 			return loc
 		}
 	}
@@ -102,82 +113,75 @@ func apiErrorOf(r unlockResp, status int) (e apiError, ok bool) {
 
 // ---- ChatGPT ----
 
+// The API and the website may leave through different exits, when the node
+// or its provider routes by domain. The region is the website's.
 func judgeChatGPT(rs []unlockResp) model.UnlockResult {
 	api, web, app := rs[0], rs[1], rs[3]
 	region := traceLoc(rs[2])
 	webOK := answered(web, "chatgpt.com") && titleOf(web.Body) == "ChatGPT"
-
-	if e, ok := apiErrorOf(api, http.StatusForbidden); ok && strings.Contains(e.Error.Code, "unsupported_country") {
-		if webOK {
-			return model.UnlockResult{Status: model.UnlockPartial, Region: region, Note: i18n.T("网页能打开，但接口提示所在地区不支持")}
-		}
-		return model.UnlockResult{Status: model.UnlockNo, Region: region, Note: i18n.T("所在地区不支持")}
-	}
+	refusal, refused := apiErrorOf(api, http.StatusForbidden)
+	refused = refused && strings.Contains(refusal.Error.Code, "unsupported_country")
 	// Without a key, the API gets as far as asking for one.
 	e, ok := apiErrorOf(api, http.StatusUnauthorized)
 	apiOK := ok && e.Error.Type == "invalid_request_error"
 	var res model.UnlockResult
 	switch {
-	case apiOK && webOK && chatGPTAppRefuses(app):
-		res = model.UnlockResult{Status: model.UnlockPartial, Note: i18n.T("网页可用，手机 App 可能拒绝这个 IP")}
+	case refused && webOK && region != "" && !openAIUnlisted[region]:
+		res = model.UnlockResult{Status: model.UnlockPartial, Note: i18n.T("网页能打开，但接口提示所在地区不支持")}
+	case refused:
+		res = model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("所在地区不支持")}
+	case apiOK && openAIUnlisted[region]:
+		res = model.UnlockResult{Status: model.UnlockPartial, Note: i18n.T("接口可用，但网页出口的地区不受支持")}
 	case apiOK && webOK:
 		res = model.UnlockResult{Status: model.UnlockYes}
+		if app.Err == nil && strings.Contains(app.Body, "disallowed ISP") {
+			res.Note = i18n.T("手机 App 可能拒绝这个 IP")
+		}
 	case apiOK && web.Status == http.StatusForbidden && !challenged(web):
 		res = model.UnlockResult{Status: model.UnlockPartial, Note: i18n.T("接口可用，网页拒绝访问（HTTP 403）")}
-	case apiOK:
+	case apiOK || challenged(web):
 		res = settle(web)
-	case webOK:
-		res = settle(api)
 	default:
-		res = settle(api, web)
+		res = settle(api)
 	}
 	res.Region = region
 	return res
 }
 
-// chatGPTAppRefuses reports whether the host of the phone app names the
-// exit's network as the reason to refuse it. Its other refusal, of type
-// "dc", is what this program gets everywhere.
-func chatGPTAppRefuses(r unlockResp) bool {
-	if r.Err != nil {
-		return false
-	}
-	var refusal struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal([]byte(r.Body), &refusal) == nil && refusal.Type == "dc" {
-		return false
-	}
-	return strings.Contains(r.Body, "disallowed ISP") || strings.Contains(r.Body, "VPN")
-}
-
 // ---- Claude ----
 
 // claude.ai asks this program for a human check from any exit, so its 403
-// says nothing about the region; the API does.
+// says nothing about the region; the API and the trace do.
 func judgeClaude(rs []unlockResp) model.UnlockResult {
 	api, web := rs[0], rs[1]
 	region := traceLoc(rs[2])
 	e, ok := apiErrorOf(api, http.StatusUnauthorized)
 	apiOK := ok && e.Error.Type == "authentication_error"
+	to := web.location()
+	webRefuses := strings.Contains(to.Path, "app-unavailable-in-region")
+	webOK := onDomain(to, "claude.ai") && to.Path == "/login" ||
+		answered(web, "claude.ai") && strings.Contains(titleOf(web.Body), "Claude")
 	var res model.UnlockResult
 	switch {
-	case claudeWebRefuses(web):
+	case apiOK && (webRefuses || anthropicUnlisted[region]):
+		res = model.UnlockResult{Status: model.UnlockPartial, Note: i18n.T("接口可用，但网页出口的地区不受支持")}
+	case webRefuses:
 		res = model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("所在地区不支持")}
 	case claudeForbids(api) && api.Prev != nil && claudeForbids(*api.Prev):
 		res = model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("接口拒绝了这个出口，可能是地区或 IP 不受支持")}
-	case apiOK && answered(web, "claude.ai") && strings.Contains(titleOf(web.Body), "Claude"):
+		if anthropicUnlisted[region] {
+			res.Note = i18n.T("所在地区不支持")
+		}
+	case apiOK && webOK:
 		res = model.UnlockResult{Status: model.UnlockYes}
-	case apiOK && challenged(web):
-		res = model.UnlockResult{Status: model.UnlockYes, Note: i18n.T("网页可能先做人机验证")}
-	case apiOK && web.Status == http.StatusForbidden:
+	case apiOK && challenged(web) && region != "":
+		res = model.UnlockResult{Status: model.UnlockYes, Note: i18n.T("网页对检测程序要求人机验证，未确认能否打开")}
+	case apiOK && web.Status == http.StatusForbidden && !challenged(web):
 		res = model.UnlockResult{Status: model.UnlockPartial, Note: i18n.T("接口可用，网页拒绝访问（HTTP 403）")}
-	case apiOK:
+	case apiOK || api.Err != nil && challenged(web):
 		res = settle(web)
-	case challenged(web) && api.Err == nil:
-		res = settle(api) // the check hides nothing then
 	default:
-		res = settle(api, web)
+		res = settle(api) // the website's check hides nothing then
 	}
 	res.Region = region
 	return res
@@ -190,82 +194,97 @@ func claudeForbids(r unlockResp) bool {
 	return ok && e.Error.Type == "forbidden"
 }
 
-func claudeWebRefuses(r unlockResp) bool {
-	const page = "app-unavailable-in-region"
-	if r.Err != nil || !onDomain(r.final(), "claude.ai") {
-		return false
-	}
-	to := r.location()
-	return strings.Contains(to.Path, page) && (onDomain(to, "claude.ai") || onDomain(to, "claude.com") || onDomain(to, "anthropic.com")) ||
-		strings.HasPrefix(strings.ReplaceAll(strings.ToLower(titleOf(r.Body)), " ", "-"), page)
-}
-
 // ---- Gemini ----
 
 func judgeGemini(rs []unlockResp) model.UnlockResult {
 	r := rs[0]
 	const domain = "gemini.google.com"
+	if res, ok := atConsent(r); ok {
+		return res
+	}
 	if r.Err == nil && onDomain(r.final(), domain) && strings.TrimSuffix(r.final().Path, "/") == "/unsupported" {
 		return model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("所在地区不支持")}
 	}
-	if !answered(r, domain) || !strings.Contains(r.Body, geminiPage) {
+	code := found(reGeminiRegion, r.Body)
+	if !answered(r, domain) || !strings.Contains(r.Body, geminiPage) || code == "" {
 		return settle(r)
 	}
-	region, served := found(reGeminiRegion, r.Body), found(reGeminiServed, r.Body)
-	switch {
-	case region == geminiChina:
-		return model.UnlockResult{Status: model.UnlockNo, Region: region, Note: i18n.T("中国大陆仅 Workspace 账号可用")}
-	case served == "false" || geminiExcluded[region]:
-		return model.UnlockResult{Status: model.UnlockNo, Region: region, Note: i18n.T("所在地区可能不受支持")}
-	case geminiRegions[region] || region == "" && served == "true":
-		return model.UnlockResult{Status: model.UnlockYes, Region: region}
-	case region != "":
-		return model.UnlockResult{Status: model.UnlockUnknown, Region: region, Note: i18n.Tf("地区 %s 不在已知名单中", region)}
+	if region := geminiExcluded[code]; region != "" {
+		note := i18n.T("所在地区可能不受支持")
+		if code == geminiChina {
+			note = i18n.T("中国大陆仅 Workspace 账号可用")
+		}
+		return model.UnlockResult{Status: model.UnlockNo, Region: region, Note: note}
 	}
-	return settle(r)
+	region := geminiRegions[code]
+	switch {
+	case region == "":
+		return model.UnlockResult{Status: model.UnlockUnknown, Note: i18n.Tf("地区 %s 不在已知名单中", code)}
+	case found(reGeminiServed, r.Body) == "false":
+		return model.UnlockResult{Status: model.UnlockUnknown, Region: region, Note: i18n.T("地区在支持名单内，但页面标记显示可能受限")}
+	}
+	return model.UnlockResult{Status: model.UnlockYes, Region: region}
 }
 
 // ---- Netflix ----
 
+type titleState int
+
+const (
+	titleUnknown titleState = iota
+	titlePlayable
+	titleUnplayable
+)
+
 func judgeNetflix(rs []unlockResp) model.UnlockResult {
-	const playable, unplayable = 1, 2
-	var titles [3]int // licensed, licensed, original; 0 = not known
+	var licensed [3]int // how many of the licensed titles are in each state
 	var open []unlockResp
 	for i, r := range rs {
-		if titles[i] = netflixTitleState(r, playable, unplayable); titles[i] == 0 {
+		state := netflixTitleState(r)
+		if i < 2 {
+			licensed[state]++
+		}
+		if state == titleUnknown {
 			open = append(open, r)
 		}
 	}
+	original := netflixTitleState(rs[2])
+	region := netflixRegion(rs)
 	var res model.UnlockResult
 	switch {
-	case titles[0] == playable || titles[1] == playable:
+	case licensed[titlePlayable] == 2:
 		res = model.UnlockResult{Status: model.UnlockYes, Note: i18n.T("可看授权片，不只是自制剧")}
-	case titles == [3]int{unplayable, unplayable, playable}:
+	case licensed[titlePlayable] == 1:
+		res = model.UnlockResult{Status: model.UnlockYes, Note: i18n.T("两部测试授权片里能看到一部")}
+	case licensed[titleUnplayable] == 2 && original == titlePlayable:
 		res = model.UnlockResult{Status: model.UnlockPartial, Note: i18n.T("只能看到自制剧")}
-	case titles == [3]int{unplayable, unplayable, unplayable}:
+	case len(open) == 0: // none can be played
 		res = model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("三部测试影片在这个地区都看不到")}
+	case original != titlePlayable && netflixClosed[region]:
+		res = model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("Netflix 未在这个地区开通")}
 	default:
 		res = settle(open...)
+		if res.Status == model.UnlockError && len(open) < len(rs) {
+			res = model.UnlockResult{Status: model.UnlockUnknown, Note: i18n.T("只有部分影片有结果，不足以下结论")}
+		}
 	}
-	res.Region = netflixRegion(rs)
+	res.Region = region
 	return res
 }
 
-// netflixTitleState is playable, unplayable, or 0 when r shows neither: a
-// title without a trailer lacks og:video, too.
-func netflixTitleState(r unlockResp, playable, unplayable int) int {
+// netflixTitleState says whether the title of r can be played. A trailer
+// (og:video), or none, does not tell.
+func netflixTitleState(r unlockResp) titleState {
 	if !answered(r, "netflix.com") {
-		return 0
+		return titleUnknown
 	}
 	switch available := found(reNetflixAvailable, r.Body); {
 	case available == "true":
-		return playable
+		return titlePlayable
 	case available == "false", strings.Contains(r.Body, netflixUnavailable):
-		return unplayable
-	case strings.Contains(r.Body, netflixVideo):
-		return playable
+		return titleUnplayable
 	}
-	return 0
+	return titleUnknown
 }
 
 // netflixRegion is the country the pages name, "" when they disagree.
@@ -286,23 +305,28 @@ func netflixRegion(rs []unlockResp) (region string) {
 
 func judgeYouTube(rs []unlockResp) model.UnlockResult {
 	r := rs[0]
-	at := r.final()
-	region := found(reYouTubeRegion, r.Body)
-	switch {
-	case r.Err != nil:
-		return settle(r)
-	case onDomain(at, "google.cn"):
-		return model.UnlockResult{Status: model.UnlockNo, Region: "CN", Note: i18n.T("跳转到了 google.cn")}
-	case r.Status == http.StatusOK && strings.HasPrefix(at.Hostname(), "consent."):
-		return model.UnlockResult{Status: model.UnlockUnknown, Note: i18n.T("停在 Cookie 同意页，没看到 Premium 页面")}
-	case !answered(r, "youtube.com"):
-		return settle(r)
-	case strings.Contains(r.Body, youtubeRefusal):
-		return model.UnlockResult{Status: model.UnlockNo, Region: region, Note: i18n.T("所在地区没有 Premium")}
-	case reYouTubeOffer.MatchString(r.Body):
-		return model.UnlockResult{Status: model.UnlockYes, Region: region}
+	if res, ok := atConsent(r); ok {
+		return res
 	}
-	res := settle(r)
+	if r.Err == nil && onDomain(r.final(), "google.cn") {
+		return model.UnlockResult{Status: model.UnlockNo, Region: "CN", Note: i18n.T("跳转到了 google.cn")}
+	}
+	if !answered(r, "youtube.com") {
+		return settle(r)
+	}
+	region := found(reYouTubeRegion, r.Body)
+	offered, refused := reYouTubeOffer.MatchString(r.Body), strings.Contains(r.Body, youtubeRefusal)
+	var res model.UnlockResult
+	switch {
+	case offered && refused:
+		res = model.UnlockResult{Status: model.UnlockUnknown, Note: i18n.T("页面同时有购买入口和不可用提示")}
+	case offered:
+		res = model.UnlockResult{Status: model.UnlockYes}
+	case refused, region == "CN" && r.whole():
+		res = model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("所在地区没有 Premium")}
+	default:
+		res = settle(r)
+	}
 	res.Region = region
 	return res
 }
@@ -311,8 +335,12 @@ func judgeYouTube(rs []unlockResp) model.UnlockResult {
 
 func judgeDisney(rs []unlockResp) model.UnlockResult {
 	r := rs[0]
-	if r.Err != nil || !onDomain(r.final(), "disneyplus.com") {
-		return settle(r)
+	if !onDomain(r.final(), "disneyplus.com") {
+		res := settle(r)
+		if res.Status == model.UnlockUnknown && r.Err == nil {
+			res.Note = i18n.Tf("跳转到 %s", r.final().Hostname())
+		}
+		return res
 	}
 	// Where the visitor is; the region header and the address name the
 	// edition shown.
@@ -320,14 +348,14 @@ func judgeDisney(rs []unlockResp) model.UnlockResult {
 	if region == "" {
 		region = strings.ToUpper(found(reDisneyLocation, r.Body))
 	}
-	if strings.Contains(r.final().Path, "/welcome/unavailable") || strings.Contains(strings.ToLower(titleOf(r.Body)), "not available in your region") {
+	if strings.HasSuffix(strings.TrimSuffix(r.final().Path, "/"), "/welcome/unavailable") || strings.Contains(strings.ToLower(titleOf(r.Body)), "not available in your region") {
 		return model.UnlockResult{Status: model.UnlockNo, Region: region, Note: i18n.T("所在地区尚未开通")}
 	}
 	res := settle(r)
 	if regions := disneyTable(r.Body); r.Status == http.StatusOK && region != "" && regions != nil {
 		if regions[region].Marketing != nil {
-			res = model.UnlockResult{Status: model.UnlockYes}
-		} else {
+			res = model.UnlockResult{Status: model.UnlockYes, Note: i18n.T("地区已开通，是否拦截这个 IP 测不出来")}
+		} else { // not a refusal: some regions that are served have no entry
 			res = model.UnlockResult{Status: model.UnlockUnknown, Note: i18n.T("网站没有列出这个地区")}
 		}
 	}
@@ -336,7 +364,7 @@ func judgeDisney(rs []unlockResp) model.UnlockResult {
 }
 
 type disneyRegion struct {
-	Marketing *struct{} `json:"marketing"` // nil = not launched
+	Marketing *struct{} `json:"marketing"`
 }
 
 // disneyTable is the page's table of regions, nil unless it is all there.
@@ -359,10 +387,12 @@ func judgeTikTok(rs []unlockResp) model.UnlockResult {
 	region := found(reTikTokRegion, r.Body)
 	ok := r.Status == http.StatusOK
 	switch {
-	case path == "/hk/notfound" || ok && (region == "HK" || strings.Contains(r.Body, "hknotfound-page") || strings.Contains(r.Body, "tiktok.com/hk/notfound")):
+	case path == "/hk/notfound" || strings.Contains(r.Body, tiktokHongKong) || ok && region == "HK":
 		return model.UnlockResult{Status: model.UnlockNo, Region: "HK", Note: i18n.T("TikTok 不在香港提供服务")}
-	case strings.HasSuffix(path, "/about") || strings.Contains(path, "/status") || strings.Contains(path, "landing"):
-		return model.UnlockResult{Status: model.UnlockNo, Region: region, Note: i18n.T("转到了停用说明页，所在地区可能不提供")}
+	case ok && (path == "/about" || path == "/status" || strings.Contains(path, "landing")):
+		return model.UnlockResult{Status: model.UnlockUnknown, Region: region, Note: i18n.T("转到了说明页，所在地区可能不提供服务")}
+	case ok && region == "IN":
+		return model.UnlockResult{Status: model.UnlockUnknown, Region: region, Note: i18n.T("网页能打开，但印度的封禁可能仍有效")}
 	case ok && region != "":
 		return model.UnlockResult{Status: model.UnlockYes, Region: region}
 	case ok && strings.Contains(r.Body, "Please wait..."):
@@ -383,18 +413,18 @@ func judgeSpotify(rs []unlockResp) model.UnlockResult {
 	if !answered(r, "spotify.com") || json.Unmarshal([]byte(r.Body), &signup) != nil {
 		return settle(r)
 	}
-	status := 0
-	if signup.Status != nil {
-		status = *signup.Status
-	}
 	var res model.UnlockResult
 	switch {
 	case signup.Launched != nil && !*signup.Launched:
 		res = model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("所在地区尚未开通")}
-	case signup.Launched != nil && status == 1:
+	case signup.Status == nil:
+		res = settle(r)
+	case *signup.Status == 320 || *signup.Status == 120:
+		res = model.UnlockResult{Status: model.UnlockUnknown, Note: i18n.Tf("注册接口返回状态 %d，可能限制代理注册", *signup.Status)}
+	case *signup.Status != 1:
+		res = model.UnlockResult{Status: model.UnlockUnknown, Note: i18n.Tf("注册接口返回状态 %d", *signup.Status)}
+	case signup.Launched != nil:
 		res = model.UnlockResult{Status: model.UnlockYes}
-	case status == 320 || status == 120:
-		res = model.UnlockResult{Status: model.UnlockUnknown, Note: i18n.T("可能被识别为代理，注册会受限")}
 	default:
 		res = settle(r)
 	}
@@ -404,31 +434,25 @@ func judgeSpotify(rs []unlockResp) model.UnlockResult {
 
 // ---- Google 搜索 ----
 
+// Without a browser, a search ends at a page that wants scripts to run. It
+// shows that the site lets the exit in, not that it would return results.
 func judgeGoogle(rs []unlockResp) model.UnlockResult {
 	r := rs[0]
 	to := r.location()
+	page := answered(r, "google.com")
 	switch {
-	case r.Err != nil || challenged(r):
-		return settle(r)
+	case page && reGoogleResults.MatchString(r.Body):
+		return model.UnlockResult{Status: model.UnlockYes, Note: i18n.T("能返回搜索结果")}
+	case page && r.whole() && titleOf(r.Body) == "Google Search" && strings.Contains(r.Body, googleShell):
+		return model.UnlockResult{Status: model.UnlockReachable, Note: i18n.T("搜索页能打开，没有当场要求验证")}
+	case onConsent(to):
+		return model.UnlockResult{Status: model.UnlockReachable, Region: consentRegion(to), Note: i18n.T("要先处理 Cookie 提示")}
 	case onDomain(to, "google.cn"):
-		return model.UnlockResult{Status: model.UnlockPartial, Region: "CN", Note: i18n.T("跳转到了 google.cn")}
-	case strings.HasPrefix(to.Hostname(), "consent.google."):
-		return model.UnlockResult{Status: model.UnlockYes, Region: consentRegion(to), Note: i18n.T("要先处理 Cookie 提示")}
-	case r.Truncated || r.BodyErr != nil || !answered(r, "google.com"): // the check could be further down
-		return settle(r)
-	}
-	if title := titleOf(r.Body); title == "Google Search" || strings.HasSuffix(title, "- Google Search") {
-		return model.UnlockResult{Status: model.UnlockYes, Note: i18n.T("没有要求人机验证")}
+		return model.UnlockResult{Status: model.UnlockUnknown, Note: i18n.T("跳转到了 google.cn")}
+	case reGoogleHost.MatchString(to.Hostname()) && to.Path == "/search":
+		return model.UnlockResult{Status: model.UnlockReachable, Note: i18n.Tf("跳转到 %s", to.Hostname())}
 	}
 	return settle(r)
-}
-
-// consentRegion is the country in the address of Google's cookie notice.
-func consentRegion(u *url.URL) string {
-	if gl := u.Query().Get("gl"); len(gl) == 2 {
-		return gl
-	}
-	return ""
 }
 
 // ---- Bing ----
@@ -438,16 +462,17 @@ func judgeBing(rs []unlockResp) model.UnlockResult {
 	if answered(r, "cn.bing.com") {
 		return model.UnlockResult{Status: model.UnlockPartial, Region: "CN", Note: i18n.T("跳转到国内版 cn.bing.com")}
 	}
-	region := found(reBingIP, r.Body)
-	if region == "" {
-		region = found(reBingMarket, r.Body)
-	}
-	region = strings.ToUpper(region)
-	switch {
-	case !answered(r, "bing.com") || region == "":
+	if !answered(r, "bing.com") {
 		return settle(r)
-	case region == "CN":
-		return model.UnlockResult{Status: model.UnlockPartial, Region: region, Note: i18n.T("国内版")}
 	}
-	return model.UnlockResult{Status: model.UnlockYes, Region: region, Note: i18n.T("国际版")}
+	ip, market := strings.ToUpper(found(reBingIP, r.Body)), strings.ToUpper(found(reBingMarket, r.Body))
+	switch {
+	case ip == "CN" || market == "CN":
+		return model.UnlockResult{Status: model.UnlockPartial, Region: "CN", Note: i18n.T("国内版")}
+	case ip != "" || market != "":
+		return model.UnlockResult{Status: model.UnlockYes, Region: cmp.Or(ip, market), Note: i18n.T("国际版")}
+	case r.whole() && strings.Contains(titleOf(r.Body), "Microsoft Bing"):
+		return model.UnlockResult{Status: model.UnlockYes, Note: i18n.T("首页能打开")}
+	}
+	return settle(r)
 }

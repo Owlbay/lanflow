@@ -14,38 +14,73 @@ const (
 	netflixOriginal  = "80057281" // Stranger Things
 )
 
-// geminiRegions are the regions where the Gemini web app is offered, in the
+// netflixClosed are the countries Netflix is not offered in:
+// https://help.netflix.com/en/node/14164 as of 2026-12-23. Crimea has no code.
+var netflixClosed = regionSet("CN KP RU SY")
+
+// openAIUnlisted and anthropicUnlisted are the regions that people check
+// exits for and that are missing from the lists of supported ones:
+// https://developers.openai.com/api/docs/supported-countries and
+// https://www.anthropic.com/legal/supported-regions, both as of 2026-12-23.
+// They differ. They only qualify what the services answer: neither company
+// says which regions it refuses, and a code that is on neither list may be a
+// territory that counts as its country.
+var (
+	openAIUnlisted    = regionSet("BY CN CU HK IR KP MO RU SY VE")
+	anthropicUnlisted = regionSet("AF BY CN CU HK IR KP MM MO RU SY VE YE")
+)
+
+// geminiRegions are the regions where the Gemini web app is offered, by the
 // alpha-3 codes its page uses: https://support.google.com/gemini/answer/13575153
-// as of 2026-12-23. The Gemini API has another list. Kosovo has no ISO code;
-// both that are in use are here.
-var geminiRegions = regionSet(`
-	ABW AGO AIA ALA ALB AND ARE ARG ARM ASM ATA ATF ATG AUS AUT AZE
-	BDI BEL BEN BES BFA BGD BGR BHR BHS BIH BLM BLZ BMU BOL BRA BRB BRN BTN BWA
-	CAF CAN CCK CHE CHL CIV CMR COD COG COK COL COM CPV CRI CUW CXR CYM CYP CZE
-	DEU DJI DMA DNK DOM DZA ECU EGY ERI ESH ESP EST ETH FIN FJI FLK FRA FRO FSM
-	GAB GBR GEO GGY GHA GIB GIN GLP GMB GNB GNQ GRC GRD GRL GTM GUF GUM GUY
-	HKG HMD HND HRV HTI HUN IDN IMN IND IOT IRL IRQ ISL ISR ITA
-	JAM JEY JOR JPN KAZ KEN KGZ KHM KIR KNA KOR KWT
-	LAO LBN LBR LBY LCA LIE LKA LSO LTU LUX LVA
-	MAC MAF MAR MCO MDA MDG MDV MEX MHL MKD MLI MLT MMR MNE MNG MNP MOZ MRT MSR MTQ MUS MWI MYS MYT
-	NAM NCL NER NFK NGA NIC NIU NLD NOR NPL NRU NZL OMN
-	PAK PAN PCN PER PHL PLW PNG POL PRI PRT PRY PSE PYF QAT REU ROU RWA
-	SAU SDN SEN SGP SGS SHN SJM SLB SLE SLV SMR SOM SPM SRB SSD STP SUR SVK SVN SWE SWZ SXM SYC
-	TCA TCD TGO THA TJK TKL TKM TLS TON TTO TUN TUR TUV TWN TZA
-	UGA UKR UMI URY USA UZB VAT VCT VEN VGB VIR VNM VUT WLF WSM YEM ZAF ZMB ZWE
-	XKK XKX`)
+// as of 2026-12-23. The Gemini API has another list. geo.Alpha2 does not
+// know all of these codes. Kosovo has no ISO code; both that are in use are
+// here.
+var geminiRegions = regionCodes(`
+	ABW:AW AGO:AO AIA:AI ALA:AX ALB:AL AND:AD ARE:AE ARG:AR ARM:AM ASM:AS ATA:AQ ATF:TF ATG:AG AUS:AU AUT:AT AZE:AZ
+	BDI:BI BEL:BE BEN:BJ BES:BQ BFA:BF BGD:BD BGR:BG BHR:BH BHS:BS BIH:BA BLM:BL BLZ:BZ BMU:BM BOL:BO BRA:BR BRB:BB
+	BRN:BN BTN:BT BWA:BW
+	CAF:CF CAN:CA CCK:CC CHE:CH CHL:CL CIV:CI CMR:CM COD:CD COG:CG COK:CK COL:CO COM:KM CPV:CV CRI:CR CUW:CW CXR:CX
+	CYM:KY CYP:CY CZE:CZ
+	DEU:DE DJI:DJ DMA:DM DNK:DK DOM:DO DZA:DZ ECU:EC EGY:EG ERI:ER ESH:EH ESP:ES EST:EE ETH:ET FIN:FI FJI:FJ FLK:FK
+	FRA:FR FRO:FO FSM:FM
+	GAB:GA GBR:GB GEO:GE GGY:GG GHA:GH GIB:GI GIN:GN GLP:GP GMB:GM GNB:GW GNQ:GQ GRC:GR GRD:GD GRL:GL GTM:GT GUF:GF
+	GUM:GU GUY:GY
+	HKG:HK HMD:HM HND:HN HRV:HR HTI:HT HUN:HU IDN:ID IMN:IM IND:IN IOT:IO IRL:IE IRQ:IQ ISL:IS ISR:IL ITA:IT
+	JAM:JM JEY:JE JOR:JO JPN:JP KAZ:KZ KEN:KE KGZ:KG KHM:KH KIR:KI KNA:KN KOR:KR KWT:KW
+	LAO:LA LBN:LB LBR:LR LBY:LY LCA:LC LIE:LI LKA:LK LSO:LS LTU:LT LUX:LU LVA:LV
+	MAC:MO MAF:MF MAR:MA MCO:MC MDA:MD MDG:MG MDV:MV MEX:MX MHL:MH MKD:MK MLI:ML MLT:MT MMR:MM MNE:ME MNG:MN MNP:MP
+	MOZ:MZ MRT:MR MSR:MS MTQ:MQ MUS:MU MWI:MW MYS:MY MYT:YT
+	NAM:NA NCL:NC NER:NE NFK:NF NGA:NG NIC:NI NIU:NU NLD:NL NOR:NO NPL:NP NRU:NR NZL:NZ OMN:OM
+	PAK:PK PAN:PA PCN:PN PER:PE PHL:PH PLW:PW PNG:PG POL:PL PRI:PR PRT:PT PRY:PY PSE:PS PYF:PF QAT:QA REU:RE ROU:RO
+	RWA:RW
+	SAU:SA SDN:SD SEN:SN SGP:SG SGS:GS SHN:SH SJM:SJ SLB:SB SLE:SL SLV:SV SMR:SM SOM:SO SPM:PM SRB:RS SSD:SS STP:ST
+	SUR:SR SVK:SK SVN:SI SWE:SE SWZ:SZ SXM:SX SYC:SC
+	TCA:TC TCD:TD TGO:TG THA:TH TJK:TJ TKL:TK TKM:TM TLS:TL TON:TO TTO:TT TUN:TN TUR:TR TUV:TV TWN:TW TZA:TZ
+	UGA:UG UKR:UA UMI:UM URY:UY USA:US UZB:UZ VAT:VA VCT:VC VEN:VE VGB:VG VIR:VI VNM:VN VUT:VU WLF:WF WSM:WS YEM:YE
+	ZAF:ZA ZMB:ZM ZWE:ZW
+	XKK:XK XKX:XK`)
 
 // geminiChina is on that list for Workspace accounts only.
 const geminiChina = "CHN"
 
-// geminiExcluded are the regions missing from that list. Any other code is
-// one that the list may merely not have yet.
-var geminiExcluded = regionSet("AFG BLR CUB IRN PRK RUS SYR")
+// geminiExcluded are the regions that list leaves out, and China. Any other
+// code is one that the list may merely not have yet.
+var geminiExcluded = regionCodes("AFG:AF BLR:BY CHN:CN CUB:CU IRN:IR PRK:KP RUS:RU SYR:SY")
 
 func regionSet(codes string) map[string]bool {
 	set := map[string]bool{}
-	for _, code := range strings.Fields(codes) {
+	for code := range strings.FieldsSeq(codes) {
 		set[code] = true
 	}
 	return set
+}
+
+// regionCodes maps the alpha-3 codes of pairs ("JPN:JP") to the alpha-2 ones.
+func regionCodes(pairs string) map[string]string {
+	codes := map[string]string{}
+	for pair := range strings.FieldsSeq(pairs) {
+		alpha3, alpha2, _ := strings.Cut(pair, ":")
+		codes[alpha3] = alpha2
+	}
+	return codes
 }
