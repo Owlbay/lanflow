@@ -386,5 +386,6 @@ var ruleTypeLabels = map[string]string{
 	"ProcessName": "PROCESS-NAME", "ProcessPath": "PROCESS-PATH",
 	"ProcessNameRegex": "PROCESS-NAME-REGEX", "ProcessPathRegex": "PROCESS-PATH-REGEX",
 	"ProcessNameWildcard": "PROCESS-NAME-WILDCARD", "ProcessPathWildcard": "PROCESS-PATH-WILDCARD",
-	"RuleSet": "RULE-SET", "Match": "MATCH", "Network": "NETWORK", "Uid": "UID", "SubRules": "SUB-RULE",
+	"RematchName": "REMATCH-NAME",
+	"RuleSet":     "RULE-SET", "Match": "MATCH", "Network": "NETWORK", "Uid": "UID", "SubRules": "SUB-RULE",
 }
