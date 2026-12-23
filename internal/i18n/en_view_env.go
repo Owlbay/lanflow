@@ -13,6 +13,10 @@ func init() {
 			"正在启动新内核…":        "Starting the new core…",
 			"正在处理 Mihomo %s…": "Processing Mihomo %s…",
 
+			// internal/view/env/switch.go
+			"正在连接": "Connecting",
+			"正在断开": "Disconnecting",
+
 			// internal/view/env/dialog.go
 			"放大窗口": "Enlarge",
 			"还原大小": "Restore size",

@@ -14,7 +14,9 @@ const (
 	searchTypedWidth = 121
 )
 
-// SearchFit sizes the search field of a page's header.
+// SearchFit sizes the search field of a page's header that lays its controls
+// out itself. HeaderTools does so for the others, and with it 160 at least;
+// this goes once 连接 and 抓包 use it.
 type SearchFit struct {
 	// Tight reports that the header's status text does not fit even beside
 	// the narrowest field: the controls after it give up spare (Fit).
@@ -29,9 +31,10 @@ type SearchFit struct {
 // from the texts and the controls of the last frame. last is the header's
 // last control; spare is how much narrower the controls are while Tight.
 func (f *SearchFit) Fit(c *ui.Context, page ui.Element, title, status, query string, search, last ui.Element, widest, spare float32) {
-	// kit.Header: 24 of padding on each side, a gap of 8 after the title
-	// and around the spacer, 4 before the status; and 1 for rounding.
-	const chrome = 2*24 + 3*8 + 4 + 1
+	// PageHeader's padding, a gap after the title and around the spacer; and 1
+	// for rounding.
+	chrome := 2*Sizes(c).PagePad + 3*headerGap + 1
+	widest = max(widest, SearchBoxMin)
 	width, narrowest, tight := widest, float32(SearchMinWidth), f.Tight
 	if query != "" {
 		narrowest = searchTypedWidth
@@ -39,8 +42,10 @@ func (f *SearchFit) Fit(c *ui.Context, page ui.Element, title, status, query str
 	// What follows the field; unknown on the first frame.
 	end, from := last.Bounds(), search.Bounds()
 	if rest := end.X + end.W - (from.X + from.W); from.W > 0 && rest > 0 {
-		tw, _ := c.MeasureText(0, ui.Span{Text: title, Size: 20, Weight: 600})
-		sw, _ := c.MeasureText(0, ui.Span{Text: status, Size: 13, Features: "tnum"})
+		size, weight := TextStyle(c, TextTitle)
+		tw, _ := c.MeasureText(0, ui.Span{Text: title, Size: size, Weight: weight, Features: "tnum"})
+		size, weight = TextStyle(c, TextCaption)
+		sw, _ := c.MeasureText(0, ui.Span{Text: status, Size: size, Weight: weight, Features: "tnum"})
 		room := page.Bounds().W - chrome - tw - sw - rest
 		if f.Tight {
 			room -= spare // as with the controls whole

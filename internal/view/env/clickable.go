@@ -25,5 +25,5 @@ func ClickableColumn(c *ui.Context, label string) ui.Element {
 
 // LinkText is a text in the accent colour that acts as a button.
 func LinkText(c *ui.Context, text, label string) ui.Element {
-	return Clickable(ui.Text(c, text).FontSize(12).TextColor(c.Theme().Accent).SingleLine(), label)
+	return Clickable(Text(c, TextCaption, text).TextColor(Tokens(c).AccentText).SingleLine(), label)
 }
