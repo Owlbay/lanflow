@@ -39,9 +39,10 @@ import (
 // (ProbeStability: for each round).
 //
 // A run ends early when the user stops it and when something happens that
-// may move the exit (endProbeRuns). Ending only voids and cancels it, and
-// waits for nothing: whatever still arrives is dropped, since every write
-// first checks that its run is live.
+// may move the exit (endProbeRuns) or takes its node away
+// (endLostProbeRuns). Ending only voids and cancels it, and waits for
+// nothing: whatever still arrives is dropped, since every write first checks
+// that its run is live.
 //
 // Locks: mu guards the state, the set of live runs and the fields marked
 // so, and is never held across a request, a database lookup or an emit (a
@@ -317,10 +318,27 @@ func (s *Service) StopProbe() error {
 // would still arrive may be about another exit. It neither waits nor needs
 // opMu; call it without mu.
 func (s *Service) endProbeRuns() {
+	s.endProbeRunsIf(func(*probeRun) bool { return true })
+}
+
+// endLostProbeRuns ends the runs whose node the core no longer has: the
+// probe group refuses their requests from then on, which says nothing about
+// the sources. Call it without mu.
+func (s *Service) endLostProbeRuns() {
+	s.endProbeRunsIf(func(r *probeRun) bool {
+		_, ok := s.state.proxies.Proxies[r.target]
+		return !ok && r.target != model.ProbeDirect
+	})
+}
+
+// endProbeRunsIf ends the runs that cond, called with mu held, picks.
+func (s *Service) endProbeRunsIf(cond func(r *probeRun) bool) {
 	s.mu.Lock()
-	runs := make([]*probeRun, 0, len(s.state.probe.runs))
+	var runs []*probeRun
 	for r := range s.state.probe.runs {
-		runs = append(runs, r)
+		if cond(r) {
+			runs = append(runs, r)
+		}
 	}
 	s.mu.Unlock()
 	for _, r := range runs {

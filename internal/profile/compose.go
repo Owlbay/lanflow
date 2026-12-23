@@ -612,10 +612,13 @@ func compose(in Input) (Output, error) {
 			"proxy", strNode(probeGroupName),
 		)))
 		gs := c.seq("proxy-groups")
+		// The core falls back to the first member when the selected node is
+		// gone (an updated proxy provider): with DIRECT there, the rest of a
+		// probe would leave from this machine under the node's name.
 		gs.Content = append(gs.Content, c.mark(mapNode(
 			"name", strNode(probeGroupName),
 			"type", strNode("select"),
-			"proxies", strSeq([]string{"DIRECT"}),
+			"proxies", strSeq([]string{"REJECT"}),
 			"include-all", boolNode(true),
 			"hidden", boolNode(true),
 		)))

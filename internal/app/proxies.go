@@ -281,6 +281,7 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 	s.state.proxies = snap
 	s.state.snapPending = false
 	s.mu.Unlock()
+	s.endLostProbeRuns() // an updated proxy provider may have dropped a node
 	if changed {
 		if countChanged {
 			s.em.emit(TopicProxies, TopicStatus)

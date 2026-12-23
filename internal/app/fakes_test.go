@@ -76,6 +76,8 @@ type fakeCtrl struct {
 	pprovs   map[string]controller.ProxyProvider
 	pupdated []string // UpdateProxyProvider calls
 	pchecked []string // HealthCheckProvider calls
+	// pupdateFn, when set, runs at the start of every UpdateProxyProvider.
+	pupdateFn func()
 	// delayFn, when set, answers ProxyDelay (default: 100 ms for every node).
 	delayFn func(name string) (int, error)
 	// dnsAnswers, when set, is what DNSQuery returns (default one fake-ip).
@@ -239,6 +241,12 @@ func (f *fakeCtrl) ProxyProviders(context.Context) (map[string]controller.ProxyP
 	return f.pprovs, nil
 }
 func (f *fakeCtrl) UpdateProxyProvider(_ context.Context, name string) error {
+	f.mu.Lock()
+	fn := f.pupdateFn
+	f.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pupdated = append(f.pupdated, name)

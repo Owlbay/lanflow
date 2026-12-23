@@ -72,7 +72,7 @@ Mihomo 子进程：代理协议、路由规则、DNS
 
 ## 检测页
 
-界面在 `internal/view/probe`，编排在 `internal/app/probe*.go`：走哪条网络路径只由应用服务决定，上表的几个包用传入的客户端或结果工作。一轮检测（`ProbeAll`）并行做两件事：本机泄漏查系统路径；出口 IP 与服务占住隐藏组 `LANFLOW-PROBE`（`probeExitMu`），全部请求走同一个出口，直连则用绑定物理网卡的客户端（安卓用普通直连客户端，iOS 仅在 VPN 确认断开时检测）。进度经 `TopicProbe`（本机泄漏经 `TopicNet`）推给界面。停止、内核停止或重启、热重载、切换模式、换网与唤醒、断开全部连接都会结束当前一轮，之后到达的结果丢弃。
+界面在 `internal/view/probe`，编排在 `internal/app/probe*.go`：走哪条网络路径只由应用服务决定，上表的几个包用传入的客户端或结果工作。一轮检测（`ProbeAll`）并行做两件事：本机泄漏查系统路径；出口 IP 与服务占住隐藏组 `LANFLOW-PROBE`（`probeExitMu`），全部请求走同一个出口，直连则用绑定物理网卡的客户端（安卓用普通直连客户端，iOS 仅在 VPN 确认断开时检测）。进度经 `TopicProbe`（本机泄漏经 `TopicNet`）推给界面。停止、内核停止或重启、热重载、切换模式、换网与唤醒、断开全部连接、更新代理集合后所测节点已不存在，都会结束当前一轮，之后到达的结果丢弃。
 
 设置在 `Settings.Probe`，只在本机生效。名单和登记机构引导表放 `CacheDir/ipintel/`（可由「清理缓存」删除）；历史是 `probe-history.json`，桌面在数据目录，手机在不进系统备份的目录（`Options.NoBackupDir`）。
 

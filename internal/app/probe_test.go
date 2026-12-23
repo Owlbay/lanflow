@@ -817,6 +817,85 @@ func TestProbeEndsWhenReloadFinishes(t *testing.T) {
 	}
 }
 
+// An update of the proxy providers that takes the node away ends its run,
+// and nothing more is asked through what the core falls back to. The runs of
+// other exits go on.
+func TestProbeEndsWhenNodeIsGone(t *testing.T) {
+	const other = "香港 01"
+	for _, c := range []struct {
+		name   string
+		start  func(s *Service) error
+		update func(s *Service) error
+		gone   string
+		live   bool
+	}{
+		{"one provider", func(s *Service) error { return s.ProbeAll(node, "") }, func(s *Service) error { return s.UpdateProxyProvider("airport") }, node, false},
+		{"all providers", func(s *Service) error { return s.ProbeAll(node, "") }, (*Service).UpdateAllProxyProviders, node, false},
+		{"found by a refresh", func(s *Service) error { return s.ProbeAll(node, "") }, func(s *Service) error {
+			s.d.ctrl.(*fakeCtrl).pupdateFn()
+			s.refreshProxies()
+			return nil
+		}, node, false},
+		{"stability", func(s *Service) error { return s.ProbeStability(node) }, func(s *Service) error { return s.UpdateProxyProvider("airport") }, node, false},
+		{"another node", func(s *Service) error { return s.ProbeAll(node, "") }, func(s *Service) error { return s.UpdateProxyProvider("airport") }, "美国 05", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st := newSites()
+			h := probeHarness(t, st)
+			h.s.d.directProbe = directSites(st)
+			h.ctrl.pprovs = map[string]controller.ProxyProvider{"airport": {VehicleType: "HTTP"}}
+			h.ctrl.pupdateFn = func() {
+				h.ctrl.mu.Lock()
+				defer h.ctrl.mu.Unlock()
+				delete(h.ctrl.proxies, c.gone)
+			}
+			startCore(t, h)
+			h.s.refreshProxies()
+			started, release := holdSites(st, false)
+			defer release()
+			if err := c.start(h.s); err != nil {
+				t.Fatal(err)
+			}
+			<-started
+			// These wait for the probe group meanwhile.
+			for _, target := range []string{other, model.ProbeDirect} {
+				if err := h.s.ProbeIP(target, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !c.live {
+				st.asked(true)
+			}
+			if err := c.update(h.s); err != nil {
+				t.Fatal(err)
+			}
+			p := h.s.Probe()
+			if p.Run.Running != c.live {
+				t.Fatalf("live = %v, want %v: %+v", p.Run.Running, c.live, p)
+			}
+			release()
+			p = waitRuns(t, h)
+			for _, target := range []string{other, model.ProbeDirect} {
+				if rep := p.IP[target]; mainIP(rep) != ipA || rep.Error != "" {
+					t.Errorf("%s = %+v", target, rep)
+				}
+			}
+			if c.live {
+				if rep := p.IP[node]; mainIP(rep) != ipA || rep.Error != "" {
+					t.Errorf("%s = %+v", node, rep)
+				}
+				return
+			}
+			if ip := mainIP(p.IP[node]); ip != "" {
+				t.Errorf("address %q for a node that is gone", ip)
+			}
+			if got := st.asked(false); !slices.Equal(got, []string{hostCF, hostCF}) {
+				t.Errorf("asked after the update: %q, want the two other exits' only", got)
+			}
+		})
+	}
+}
+
 // A run that starts while the mode is being switched is ended too: its leak
 // check reads the mode Lanflow is leaving.
 func TestProbeEndsWhenModeSwitched(t *testing.T) {

@@ -59,10 +59,10 @@ listeners:
 proxy-groups:
   - name: LANFLOW-PROBE
     type: select
-    proxies: [DIRECT, ...全部节点]
+    proxies: [REJECT, ...全部节点]
 ```
 
-这两项属于应用托管字段，不写入订阅原文；界面中隐藏 `LANFLOW-PROBE` 组。
+这两项属于应用托管字段，不写入订阅原文；界面中隐藏 `LANFLOW-PROBE` 组。首项是 `REJECT`：所选节点消失时（如代理集合更新后不再含它）内核退回首项，请求被拒绝，不会从本机直连发出后记在该节点名下。
 
 ### 3.3 识别策略
 
