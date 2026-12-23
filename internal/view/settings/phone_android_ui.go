@@ -325,7 +325,6 @@ func (p *Page) phoneAndroidAppProxy(c *ui.Context, s model.Settings) {
 			p.openAndroidAppProxy()
 		}
 	})
-	p.appProxyDialog(c)
 }
 
 func (p *Page) phoneAndroidNotifyBattery(c *ui.Context, s model.Settings) {

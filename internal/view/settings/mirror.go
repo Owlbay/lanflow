@@ -23,6 +23,9 @@ const (
 	mirrorCustom = "自定义…"
 )
 
+// mirrorErrorW is the most a reason takes beside the row's label on a tablet.
+const mirrorErrorW = 220
+
 func mirrorLabel(m string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(m, "https://"), "http://"), "/")
 }
@@ -107,14 +110,18 @@ func (p *Page) mirrorSection(c *ui.Context, s model.Settings) {
 					ui.Row(c.Key("mirror-result-" + strconv.Itoa(i))).Gap(8).AlignItems(ui.Center).Children(func() {
 						env.Text(c, env.TextCaption, mirrorLabel(r.URL)).TextColor(k.Muted)
 						e.Kit.Delay(c, r.Ms, false)
-						if r.Error != "" && r.Ms < 0 {
-							env.OneLine(c, errorText(c, r.Error)).MaxWidth(120).Tooltip(r.Error) // leaves the label room on a tablet
+						if r.Error != "" && r.Ms < 0 && !e.Mobile {
+							env.OneLine(c, errorText(c, r.Error)).MaxWidth(120).Tooltip(r.Error)
 						}
 						if r.Ms > 0 && r.URL != s.DownloadMirror {
 							env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("使用"), Disabled: p.saving,
 								OnClick: func() { p.setMirror(s, r.URL) }})
 						}
 					})
+					if r.Error != "" && r.Ms < 0 && e.Mobile {
+						// Nothing hovers there: the reason is whole, under the name.
+						errorText(c, r.Error).MaxWidth(mirrorErrorW).TextAlign(ui.End)
+					}
 				}
 			})
 		})
@@ -197,7 +204,7 @@ func phoneMirrorResult(c *ui.Context, kit env.Kit, r model.MirrorTest, inUse boo
 		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
 			env.Text(c, env.TextBodyStrong, name)
 			if r.Error != "" && r.Ms < 0 {
-				env.OneLine(c, errorText(c, r.Error))
+				errorText(c, r.Error)
 			}
 		})
 		kit.Delay(c, r.Ms, false)

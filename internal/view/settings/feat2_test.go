@@ -6,11 +6,13 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mobile"
 
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 	"lanflow/internal/view/hotkey"
 )
 
@@ -411,5 +413,76 @@ func TestWiFiRuleDeleteUndo(t *testing.T) {
 	e.WaitUndo(0)
 	if got := f.Settings().SSIDRules; len(got) != 1 || got[0] != (model.SSIDRule{SSID: "Office", SubscriptionID: "s1"}) {
 		t.Fatalf("another rule changed after a deletion: %+v", got)
+	}
+}
+
+// slowMirrorAPI has every mirror fail for reasons of a line or more.
+type slowMirrorAPI struct{ *fake.Fake }
+
+const mirrorWhy = `Head "https://gh-proxy.com/https://github.com/MetaCubeX/mihomo/releases": dial tcp 104.21.32.1:443: connect: connection refused`
+
+func (a slowMirrorAPI) TestMirrors() []model.MirrorTest {
+	out := a.Fake.TestMirrors()
+	for i := range out {
+		out[i].Ms, out[i].Error = -1, mirrorWhy
+	}
+	return out
+}
+
+// TestMirrorReasonWhole: where nothing hovers, why a mirror failed is there in
+// full, on lines of its own under its name.
+func TestMirrorReasonWhole(t *testing.T) {
+	for _, x := range []struct {
+		form env.Form
+		w    int
+	}{{env.FormTablet, 656}, {env.FormTablet, 966}, {env.FormPhone, 360}} {
+		f := fake.NewInstant()
+		e, _ := testEnv(f)
+		e.API = slowMirrorAPI{f}
+		e.SetForm(x.form)
+		p := New(e)
+		p.tab = tabKernel
+		tt := ui.NewTester(envtest.Themed(x.form, p.View), x.w, 4000)
+		p.testMirrors()
+		tt.Frame()
+		tt.Frame()
+		var one ui.Rect // a line of it
+		ui.NewTester(envtest.Themed(x.form, func(c *ui.Context) {
+			size, _ := env.TextStyle(c, env.TextCaption)
+			one.W, one.H = c.MeasureText(0, ui.Span{Text: mirrorWhy, Size: size})
+		}), 100, 100).Frame()
+		under, ok := tt.Find(mirrorLabel(p.f2.mirrorResults[0].URL))
+		why, ok2 := tt.Find(mirrorWhy)
+		if !ok || !ok2 {
+			t.Fatalf("form %v, %d wide: %q", x.form, x.w, tt.Texts())
+		}
+		if why.W*why.H < one.W*one.H || why.X < 0 || why.X+why.W > float32(x.w) {
+			t.Errorf("form %v, %d wide: %+v holds not the whole reason, %v x %v on a line", x.form, x.w, why, one.W, one.H)
+		}
+		if why.Y < under.Y+one.H { // on a phone the name's is the row it labels
+			t.Errorf("form %v, %d wide: the reason %+v is not under the name %+v", x.form, x.w, why, under)
+		}
+	}
+}
+
+// TestAppProxyDialogStays: 分应用代理's dialog on a tablet is drawn with the
+// section's others (sectionDialogs), not by the row that opens it, which goes
+// from the page as something is looked for.
+func TestAppProxyDialogStays(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	mobile.SetLook(mobile.Material)
+	e, _ := testEnv(fake.NewInstant())
+	e.SetForm(env.FormTablet)
+	p := New(e)
+	p.tab = tabProxy
+	tt := ui.NewTester(envtest.Themed(env.FormTablet, p.View), 966, 820)
+	p.openAndroidAppProxy()
+	for _, query := range []string{"", "端口"} {
+		p.query = query
+		tt.Frame()
+		tt.Frame()
+		if !tt.HasText("关闭") {
+			t.Errorf("looking for %q: no dialog: %q", query, tt.Texts())
+		}
 	}
 }
