@@ -131,6 +131,7 @@ type Page struct {
 	}
 
 	cols colwidth.FittedCols
+	fit  env.SearchFit
 }
 
 // New returns the page.
@@ -195,6 +196,14 @@ var columns = []ui.TableColumn{
 	{Title: "大小", ID: "size", Width: 86, Align: ui.End, Sortable: true},
 	{Title: "耗时", ID: "dur", Width: 68, Align: ui.End, Sortable: true},
 	{Title: "标记", ID: "flags", Width: 130},
+}
+
+// fitColumns returns the columns wide enough for their figures and, for the
+// minimum window (1000 less the sidebar's 200), narrow enough together.
+func fitColumns(c *ui.Context) []ui.TableColumn {
+	cols := colwidth.Fit(c, env.I18nColumns(columns))
+	colwidth.Figures(c, cols, map[string]string{"time": "20:08:58", "method": "DELETE", "size": "1011.3 KB", "dur": "850 ms"})
+	return colwidth.Shrink(c, cols, 800, "process", "host", "path")
 }
 
 // Remaining formats the time left before the automatic turn-off.
@@ -264,8 +273,9 @@ func (p *Page) View(c *ui.Context) {
 	if e.Phone {
 		padX = env.PhoneGap
 	}
-	ui.Column(c).Fill().Children(func() {
-		e.Kit.Header(c, i18n.T("抓包"), StatusText(st), func() { p.tools(c, st) })
+	page := ui.Column(c).Fill()
+	page.Children(func() {
+		e.Kit.Header(c, i18n.T("抓包"), StatusText(st), func() { p.tools(c, page, st) })
 		ui.Column(c).Padding(0, padX).Gap(8).Shrink(0).Children(func() { p.banners(c, st) })
 		if p.editing {
 			ui.Scroll(c).Grow(1).Padding(8, padX, 24, padX).Gap(24).Children(func() {
@@ -337,9 +347,9 @@ func (p *Page) startBodySearch(query string) {
 	})
 }
 
-func (p *Page) tools(c *ui.Context, st model.CaptureStatus) {
+func (p *Page) tools(c *ui.Context, page ui.Element, st model.CaptureStatus) {
 	e := p.e
-	ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索请求")).Width(150)
+	search := ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索请求")).MinWidth(env.SearchMinWidth).Shrink(0)
 	qNorm := strings.ToLower(strings.TrimSpace(p.query))
 	p.bodySearch.Lock()
 	bsRunning, bsActive, bsErr, bsQuery := p.bodySearch.running, p.bodySearch.active, p.bodySearch.err, p.bodySearch.query
@@ -404,7 +414,9 @@ func (p *Page) tools(c *ui.Context, st model.CaptureStatus) {
 			p.save(st.Settings)
 		}
 	})
-	ui.Button(c, "").Label(i18n.T("更多")).Tooltip(i18n.T("更多")).Children(func() { e.Kit.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
+	more := ui.Button(c, "").Label(i18n.T("更多")).Tooltip(i18n.T("更多")).Children(func() { e.Kit.Icon(c, "more", 14) })
+	p.fit.Fit(c, page, i18n.T("抓包"), StatusText(st), p.query, search, more, 150, 0)
+	more.Menu(func(m *ui.Menu) {
 		if !wide && m.Item(bsLabel).Disabled(!canSearchBody).Chosen() {
 			p.startBodySearch(p.query)
 		}
@@ -608,7 +620,7 @@ func (p *Page) body(c *ui.Context, t *ui.Theme, st model.CaptureStatus) {
 	p.list.Key = func(i int) any { return rows[i].ID }
 	p.list.Label = func(i int) string { return rows[i].Host + redact.Path(rows[i].Path) }
 	p.list.CellMenu = func(m *ui.Menu, row, col int) { p.rowMenu(c, m, rows[row], st) }
-	cols := p.cols.Get(c, func() []ui.TableColumn { return env.I18nColumns(columns) })
+	cols := p.cols.Get(c, func() []ui.TableColumn { return fitColumns(c) })
 	if p.wide && p.selected < 0 {
 		p.wide = false
 	}

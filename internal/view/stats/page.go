@@ -110,6 +110,16 @@ var columns = []ui.TableColumn{
 	{Title: "最近活动", ID: "last", Width: 100, Align: ui.End, Sortable: true, Fixed: true},
 }
 
+// widestFigures are the widest texts of the traffic's columns.
+var widestFigures = map[string]string{"up": "1011.3 MB", "down": "1011.3 MB", "total": "1011.3 MB"}
+
+// fitColumns returns the columns wide enough for their figures and, for the
+// minimum window's table (750), narrow enough together.
+func fitColumns(c *ui.Context) []ui.TableColumn {
+	cols := colwidth.Figures(c, colwidth.Fit(c, env.I18nColumns(columns)), widestFigures)
+	return colwidth.Shrink(c, cols, 750, "name")
+}
+
 // New returns the page.
 func New(e *env.Env) *Page {
 	icons := e.ProcIcons
@@ -675,13 +685,15 @@ func legendTip(c *ui.Context, t *ui.Theme, label string, col ui.Color, tip strin
 // table is the dimension switch, the search and the sortable rows.
 func (p *Page) table(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	e := p.e
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
+	// The search takes a line of its own where its narrowest does not fit,
+	// as in English with the wider font of Linux.
+	ui.Row(c).Gap(10).Wrap().AlignItems(ui.Center).Shrink(0).Children(func() {
 		ui.Segmented(c.Key("dim"), &p.dim, i18n.Options(dimLabels...)...).Label(i18n.T("统计维度"))
 		if dims[p.dim] == model.StatsDomain {
 			ui.Checkbox(c, &p.hosts, i18n.T("完整主机名"))
 		}
 		ui.Spacer(c)
-		ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索统计")).Width(200).Shrink(1).MinWidth(100).Bind(&p.search)
+		ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索统计")).Basis(100).Grow(1000).MaxWidth(200).Bind(&p.search)
 	})
 	rows := p.rows(st)
 	q := strings.TrimSpace(p.query)
@@ -700,7 +712,7 @@ func (p *Page) table(c *ui.Context, t *ui.Theme, st model.TrafficStats) {
 	p.list.CellMenu = func(m *ui.Menu, r, _ int) {
 		p.rowMenu(c, m, rows[r])
 	}
-	cols := p.cols.Get(c, func() []ui.TableColumn { return env.I18nColumns(columns) })
+	cols := p.cols.Get(c, func() []ui.TableColumn { return fitColumns(c) })
 	ui.Column(c).Grow(1).Radius(10).Border(1, t.Border).Clip().Children(func() {
 		ui.Table(c.Key("table"), &p.list, cols, len(rows), func(r, col int) {
 			p.cell(c, t, &pal, rows[r], cols[col].ID, q, r == p.selected && p.list.Emphasized(c))

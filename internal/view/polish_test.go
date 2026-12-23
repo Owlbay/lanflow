@@ -226,7 +226,8 @@ func TestPhoneSegmentStripFades(t *testing.T) {
 			if v := ink(tt, strip, left+13, 3); v < plain {
 				t.Errorf("%v dark %v: faded at the left of the start: %d", look, dark, v)
 			}
-			if in, edge := ink(tt, strip, right-30, 3), ink(tt, strip, right-1.5, 1.5); in < plain || edge > in/4 {
+			// Beside the chevron, whose tip is at the edge itself.
+			if in, edge := ink(tt, strip, right-30, 3), ink(tt, strip, right-13.5, 1.5); in < plain || edge > in/4 {
 				t.Errorf("%v dark %v: no fade at the right: %d inside, %d at the edge", look, dark, in, edge)
 			}
 
@@ -252,7 +253,7 @@ func TestPhoneSegmentStripFades(t *testing.T) {
 			if v := ink(tt, strip, right-16, 3); v < plain {
 				t.Errorf("%v dark %v: faded at the right of the end: %d", look, dark, v)
 			}
-			if in, edge := ink(tt, strip, left+28, 3), ink(tt, strip, left, 1.5); in < plain || edge > in/4 {
+			if in, edge := ink(tt, strip, left+28, 3), ink(tt, strip, left+12, 1.5); in < plain || edge > in/4 {
 				t.Errorf("%v dark %v: no fade at the left: %d inside, %d at the edge", look, dark, in, edge)
 			}
 			arrows(tt, strip, "at the end", true, false)

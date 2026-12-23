@@ -4,7 +4,6 @@
 package conns
 
 import (
-	"math"
 	"strings"
 	"sync/atomic"
 
@@ -77,8 +76,8 @@ type Page struct {
 	cols      []ui.TableColumn
 	colsStale *env.Stale
 	colsCache colwidth.FittedCols
-	colsRoom  float32 // the page's width cols were chosen for
-	searchW   float32 // the header search field's width (fitSearch)
+	colsRoom  float32       // the page's width cols were chosen for
+	fit       env.SearchFit // the header search field's width
 
 	// hay caches each connection's search text, lowercased, by ID
 	// (haystack); kept only while a query is typed.
@@ -142,6 +141,18 @@ var compactWidths = map[string]float32{
 	"host": 130, "process": 84, "rule": 82, "chain": 118, "down": 96, "up": 96, "total": 86,
 }
 
+// widestFigures are the widest texts of the figures' columns.
+var widestFigures = map[string]string{"down": "1011.3 KB/s", "up": "1011.3 KB/s", "total": "1011.3 KB", "dur": "11:59:59"}
+
+// The pause button: the gap between its icon and text and its padding on
+// each side, as the theme gives a button of a toolbar, and the padding of
+// the icon alone (env.SearchFit).
+const (
+	pauseGap      = 6
+	pausePad      = 10
+	pauseTightPad = 7
+)
+
 // visibleColumns returns allColumns without the hidden ones, each wide
 // enough for its title in the language shown (colwidth.Fit), narrower
 // where they do not fit the page (compactWidths); read again only after a
@@ -166,7 +177,7 @@ func (p *Page) visibleColumns(c *ui.Context) []ui.TableColumn {
 				cols = append(cols, col)
 			}
 		}
-		if colsWidth(colwidth.Fit(c, cols)) > room {
+		if colsWidth(colwidth.Figures(c, colwidth.Fit(c, cols), widestFigures)) > room {
 			for i := range cols {
 				if w, ok := compactWidths[cols[i].ID]; !ok {
 					continue
@@ -176,6 +187,8 @@ func (p *Page) visibleColumns(c *ui.Context) []ui.TableColumn {
 					cols[i].MinWidth = w
 				}
 			}
+			colwidth.Figures(c, colwidth.Fit(c, cols), widestFigures)
+			colwidth.Shrink(c, cols, room, "host", "process", "rule", "chain")
 		}
 		return cols
 	})
@@ -346,15 +359,21 @@ func (p *Page) tools(c *ui.Context, page ui.Element, subtitle string, running bo
 			closeAll()
 		}
 	}
-	search := ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索连接")).MinWidth(searchMinWidth).Shrink(0).Bind(&p.search)
+	search := ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索连接")).MinWidth(env.SearchMinWidth).Shrink(0).Bind(&p.search)
 	pauseLabel, icon := i18n.T("暂停"), "pause"
 	if p.paused {
 		pauseLabel, icon = i18n.T("继续"), "play"
 	}
-	ui.Button(c, "").Label(pauseLabel).Disabled(!running).Children(func() {
+	pause := ui.Button(c, "").Label(pauseLabel).Disabled(!running).OnClick(func() { p.paused = !p.paused })
+	if p.fit.Tight {
+		pause.Tooltip(pauseLabel).Padding(6, pauseTightPad)
+	}
+	pause.Children(func() {
 		e.Kit.Icon(c, icon, 13)
-		ui.Text(c, pauseLabel)
-	}).OnClick(func() { p.paused = !p.paused })
+		if !p.fit.Tight {
+			ui.Text(c, pauseLabel)
+		}
+	})
 	if p.view == 1 {
 		// The topology weighs its bands by speed or by total bytes, and
 		// may take the recently closed connections in (topology.go).
@@ -426,43 +445,10 @@ func (p *Page) tools(c *ui.Context, page ui.Element, subtitle string, running bo
 	if wide {
 		widest = 180
 	}
-	p.fitSearch(c, page, subtitle, search, last, widest)
-}
-
-// The narrowest the header's search field gets: searchMinWidth while it
-// is empty, searchTypedWidth with a query, below which its input (never
-// under 60 wide) pushes the clear button over the next control.
-const (
-	searchMinWidth   = 76
-	searchTypedWidth = 121
-)
-
-// fitSearch makes the search field widest, or as much narrower as the
-// header needs to show its status text whole, down to its minimum
-// (docs/design.md §4): only then is the status cut. The toolbar does not
-// shrink its controls (those that do not fit go to its menu), so the room
-// is worked out here, from the texts and the controls of the last frame.
-func (p *Page) fitSearch(c *ui.Context, page ui.Element, subtitle string, search, last ui.Element, widest float32) {
-	// kit.Header: 24 of padding on each side, a gap of 8 after the title
-	// and around the spacer, 4 before the status; and 1 for rounding.
-	const chrome = 2*24 + 3*8 + 4 + 1
-	width, narrowest := widest, float32(searchMinWidth)
-	if p.query != "" {
-		narrowest = searchTypedWidth
-	}
-	// What follows the field; unknown on the first frame.
-	end, from := last.Bounds(), search.Bounds()
-	if rest := end.X + end.W - (from.X + from.W); from.W > 0 && rest > 0 {
-		title, _ := c.MeasureText(0, ui.Span{Text: i18n.T("连接"), Size: 20, Weight: 600})
-		status, _ := c.MeasureText(0, ui.Span{Text: subtitle, Size: 13, Features: "tnum"})
-		room := page.Bounds().W - chrome - title - status - rest
-		width = min(widest, max(narrowest, float32(math.Floor(float64(room)))))
-	}
-	search.Width(width)
-	if width != p.searchW {
-		p.searchW = width
-		c.Invalidate() // the controls move: fit again with their new places
-	}
+	// Where the narrowest field is not enough, the pause button drops its
+	// text.
+	label, _ := c.MeasureText(0, ui.Span{Text: pauseLabel})
+	p.fit.Fit(c, page, i18n.T("连接"), subtitle, p.query, search, last, widest, label+pauseGap+2*(pausePad-pauseTightPad))
 }
 
 func (p *Page) body(c *ui.Context, t *ui.Theme, active, closed []model.Connection) {

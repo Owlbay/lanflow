@@ -5,6 +5,7 @@ package colwidth
 
 import (
 	"math"
+	"slices"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
@@ -18,6 +19,7 @@ type measureKey struct {
 	locale string
 	size   float32
 	weight int
+	tnum   bool
 }
 
 var (
@@ -27,7 +29,7 @@ var (
 
 const maxMeasureCache = 512
 
-func measureCached(c *ui.Context, text, font string, size float32, weight int) float32 {
+func measureCached(c *ui.Context, text, font string, size float32, weight int, tnum bool) float32 {
 	t := c.Theme()
 	rf, rs := font, size
 	if rf == "" {
@@ -36,7 +38,7 @@ func measureCached(c *ui.Context, text, font string, size float32, weight int) f
 	if rs == 0 {
 		rs = t.FontSize
 	}
-	k := measureKey{text: text, font: rf, locale: c.Locale(), size: rs, weight: weight}
+	k := measureKey{text: text, font: rf, locale: c.Locale(), size: rs, weight: weight, tnum: tnum}
 	measureMu.Lock()
 	if w, ok := measureCache[k]; ok {
 		measureMu.Unlock()
@@ -44,7 +46,11 @@ func measureCached(c *ui.Context, text, font string, size float32, weight int) f
 	}
 	measureMu.Unlock()
 
-	w, _ := c.MeasureText(0, ui.Span{Text: text, Font: font, Size: size, Weight: weight})
+	span := ui.Span{Text: text, Font: font, Size: size, Weight: weight}
+	if tnum {
+		span.Features = "tnum"
+	}
+	w, _ := c.MeasureText(0, span)
 	measureMu.Lock()
 	if len(measureCache) >= maxMeasureCache {
 		clear(measureCache)
@@ -62,20 +68,67 @@ func measureCached(c *ui.Context, text, font string, size float32, weight int) f
 // keeps its width, so the Chinese layout does not change. cols is changed
 // in place: pass a copy, as env.I18nColumns returns.
 func Fit(c *ui.Context, cols []ui.TableColumn) []ui.TableColumn {
-	t := c.Theme()
-	pad := 2*t.Space(2.5) + 1
 	for i := range cols {
 		col := &cols[i]
 		if col.Title == "" || (col.Width == 0 && col.MinWidth == 0) {
 			continue
 		}
-		w := measureCached(c, col.Title, "", t.FontSize, 600)
-		need := float32(math.Ceil(float64(w + pad)))
+		need := titleWidth(c, col.Title)
 		switch {
 		case col.Width > 0 && col.Width < need:
 			col.Width = need
 		case col.Width == 0 && col.MinWidth < need:
 			col.MinWidth = need
+		}
+	}
+	return cols
+}
+
+// titleWidth is what a column's title needs in the header.
+func titleWidth(c *ui.Context, title string) float32 {
+	t := c.Theme()
+	return float32(math.Ceil(float64(measureCached(c, title, "", t.FontSize, 600, false) + 2*t.Space(2.5) + 1)))
+}
+
+// Figures widens, in place, the fixed-width columns whose figures do not
+// fit: samples holds the widest text of a column by its ID. The widths are
+// chosen in the system font of macOS; that of Linux is larger and wider.
+func Figures(c *ui.Context, cols []ui.TableColumn, samples map[string]string) []ui.TableColumn {
+	t := c.Theme()
+	for i := range cols {
+		if s := samples[cols[i].ID]; s != "" && cols[i].Width > 0 {
+			w := measureCached(c, s, "", t.FontSize, 0, true) + 2*t.Space(2.5)
+			cols[i].Width = max(cols[i].Width, float32(math.Ceil(float64(w))))
+		}
+	}
+	return cols
+}
+
+// Shrink narrows, in place, the columns ids until cols take no more than
+// room, each in proportion to what it has beyond its title: for columns of
+// texts, which are cut with a tooltip rather than wrong as a cut figure is.
+func Shrink(c *ui.Context, cols []ui.TableColumn, room float32, ids ...string) []ui.TableColumn {
+	spare := make([]float32, len(cols))
+	var excess, total float32
+	for i, col := range cols {
+		w := max(col.Width, col.MinWidth)
+		excess += w
+		if slices.Contains(ids, col.ID) {
+			spare[i] = max(w-titleWidth(c, col.Title), 0)
+			total += spare[i]
+		}
+	}
+	excess -= room
+	if excess <= 0 || total <= 0 {
+		return cols
+	}
+	part := min(excess/total, 1)
+	for i := range cols {
+		cut := min(float32(math.Ceil(float64(spare[i]*part))), spare[i])
+		if cols[i].Width > 0 {
+			cols[i].Width -= cut
+		} else {
+			cols[i].MinWidth -= cut
 		}
 	}
 	return cols
@@ -87,7 +140,7 @@ func Fit(c *ui.Context, cols []ui.TableColumn) []ui.TableColumn {
 func Text(c *ui.Context, family string, size, pad float32, texts ...string) float32 {
 	var widest float32
 	for _, s := range texts {
-		if w := measureCached(c, s, family, size, 0); w > widest {
+		if w := measureCached(c, s, family, size, 0, false); w > widest {
 			widest = w
 		}
 	}

@@ -523,7 +523,7 @@ func excludeChainClones(c *composer) bool {
 		if name == "GLOBAL" {
 			hasGlobal = true
 		}
-		if c.nodeSrc[it] == layerChains {
+		if c.own[it] == layerChains {
 			if mem := groupMembers(m); len(mem) == 1 && IsChainClone(mem[0]) {
 				chainGroups = append(chainGroups, name)
 			}

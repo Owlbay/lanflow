@@ -124,7 +124,7 @@ func TestColumnsFitFigures(t *testing.T) {
 	var sum float32
 	view := func(c *ui.Context) {
 		sum = 0
-		for _, col := range columns {
+		for _, col := range fitColumns(c) {
 			sum += max(col.Width, col.MinWidth)
 			if s := texts[col.ID]; s != "" {
 				if w, _ := c.MeasureText(0, ui.Span{Text: s}); w > col.Width-20 {
