@@ -222,7 +222,7 @@ func waitUpdate(t *testing.T, page *settings.Page, ok func(settings.UpdateInfo) 
 	}
 }
 
-// TestUpdateBadgePhone: 设置's tab reads NEW once a newer version was
+// TestUpdateBadgePhone: 更多's tab reads NEW once a newer version was
 // found, and • while HTTPS decryption runs, a safety notice first.
 func TestUpdateBadgePhone(t *testing.T) {
 	api, s, tt := newPhoneTest(t)
@@ -230,7 +230,7 @@ func TestUpdateBadgePhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	badge := func() string { return s.phoneButtons(api.Status())[tabSettings].Badge }
+	badge := func() string { return s.phoneButtons()[len(phoneTabs)-1].Badge }
 	if b := badge(); b != "" {
 		t.Fatalf("badge %q before a check", b)
 	}

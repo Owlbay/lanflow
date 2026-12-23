@@ -8,9 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
-	"lanflow/internal/app/fake"
-	"lanflow/internal/i18n"
-	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
 
@@ -61,54 +58,59 @@ func red(c color.RGBA) bool { return c.R > 180 && c.G < 100 && c.B < 100 }
 // near allows for antialiasing: a pixel at scale 2.
 func near(a, b float32) bool { return a-b < 0.6 && b-a < 0.6 }
 
-// badgeAPI has open connections from the first frame, so 活动 has its badge.
-type badgeAPI struct{ *fake.Fake }
-
-func (a badgeAPI) Status() model.Status {
-	st := a.Fake.Status()
-	st.Connections = 14
-	return st
-}
-
 // TestPhoneTabsStayPut: choosing a tab of the bottom bar moves neither its
-// label nor its badge.
+// icon, its label nor its badge.
 func TestPhoneTabsStayPut(t *testing.T) {
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
 	for _, look := range phoneLooks {
 		t.Run(look.name, func(t *testing.T) {
 			mobile.SetLook(look.look)
-			s := New(badgeAPI{fake.NewInstant()}, Options{Mobile: true, Sync: true})
-			t.Cleanup(s.Close)
-			tt := ui.NewTester(s.View, 390, 844)
-			tt.SetInsets(47, 0, 34, 0)
+			api, s, tt := newPhoneTest(t)
+			if err := api.SetCapture(true); err != nil { // 更多 has its badge
+				t.Fatal(err)
+			}
 			tt.Frame()
-			tabs := []string{i18n.T("首页"), env.Title(env.Proxies), env.Title(env.Subs), i18n.T("活动|标签页"), i18n.T("设置")}
-			at := func(tab string) (label ui.Point, badge ui.Rect) {
-				info, ok := tt.AccessByRole(ui.RoleTab, tab)
+			tabs := s.phoneButtons()
+			type place struct {
+				icon, label ui.Point
+				badge       ui.Rect
+			}
+			at := func(tab phoneTabItem) (p place) {
+				info, ok := tt.AccessByRole(ui.RoleTab, tab.Label)
 				if !ok {
-					t.Fatalf("no tab %q", tab)
+					t.Fatalf("no tab %q", tab.Label)
 				}
+				// The icon and the label, each on the ground the choice gives
+				// the tab (at the middle of its lower edge).
 				r := info.Bounds
-				// Under the icon and its pill.
-				label = middle(tt, ui.Rect{X: r.X, Y: r.Y + 0.6*r.H, W: r.W, H: 0.4 * r.H}, r.X+3, r.Y+3)
-				return label, box(tt, r, red)
+				x, y := r.X+r.W/2, r.Y+r.H-3
+				p.icon = middle(tt, ui.Rect{X: x - env.TabIcon/2, Y: r.Y + 7, W: env.TabIcon, H: env.TabIcon}, x, y)
+				p.label = middle(tt, ui.Rect{X: x - 18, Y: r.Y + 34, W: 36, H: 16}, x, y)
+				p.badge = box(tt, r, red)
+				return p
 			}
 			for i, tab := range tabs {
-				tapTab(t, tt, tab)
-				tt.Frame()
-				label, badge := at(tab)
-				tapTab(t, tt, tabs[(i+1)%len(tabs)])
-				tt.Frame()
-				label0, badge0 := at(tab)
-				if !near(label.X, label0.X) || !near(label.Y, label0.Y) {
-					t.Errorf("%s: the label is at %v chosen, at %v else", tab, label, label0)
+				tapTab(t, tt, tab.Label)
+				settlePhone(tt)
+				on := at(tab)
+				tapTab(t, tt, tabs[(i+1)%len(tabs)].Label)
+				settlePhone(tt)
+				off := at(tab)
+				if !near(on.label.X, off.label.X) || !near(on.label.Y, off.label.Y) {
+					t.Errorf("%s: the label is at %v chosen, at %v else", tab.Label, on.label, off.label)
 				}
-				if badge0.W > 0 && (!near(badge.X, badge0.X) || !near(badge.Y, badge0.Y)) {
-					t.Errorf("%s: the badge is at %v,%v chosen, at %v,%v else", tab, badge.X, badge.Y, badge0.X, badge0.Y)
+				if tab.Badge == "" {
+					if !near(on.icon.X, off.icon.X) || !near(on.icon.Y, off.icon.Y) {
+						t.Errorf("%s: the icon is at %v chosen, at %v else", tab.Label, on.icon, off.icon)
+					}
+					continue
 				}
-				if tab == tabs[3] && badge0.W <= 0 {
-					t.Errorf("%s has no badge", tab)
+				if off.badge.W <= 0 || !near(on.badge.X, off.badge.X) || !near(on.badge.Y, off.badge.Y) {
+					t.Errorf("%s: the badge is at %v chosen, at %v else", tab.Label, on.badge, off.badge)
 				}
+			}
+			if tabs[len(tabs)-1].Badge == "" {
+				t.Error("更多 has no badge")
 			}
 		})
 	}

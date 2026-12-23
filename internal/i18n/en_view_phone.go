@@ -1,16 +1,20 @@
 package i18n
 
-// English of the phone's shell and 首页 (internal/view/shell_phone.go,
+// English of the phone's 更多 and 概览 (internal/view/phone_more.go,
 // internal/view/overview/phone.go; docs/phone-ui.md).
 func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{
-			// internal/view/shell_phone.go
-			"工具":     "Tools",
-			"首页":     "Home",
-			"活动|标签页": "Activity",
-			"地图":     "Map",
+			// internal/view/phone_more.go
+			"搜索页面":       "Search pages",
+			"没有匹配的页面":    "No matching pages",
+			"%d 个错误":     "%d errors",
+			"%d 个错误|one": "%d error",
+			"有新版本":       "New version",
+			"电池":         "Battery",
+			"受限":         "Restricted",
 			// internal/view/overview/phone.go, page.go
+			"首页":     "Home",
 			"已连接":    "Connected",
 			"未连接":    "Not connected",
 			"正在连接…":  "Connecting…",

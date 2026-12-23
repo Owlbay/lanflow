@@ -16,13 +16,12 @@ import (
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
-	"lanflow/internal/view/settings"
 	"lanflow/internal/view/subs"
 )
 
 // statusAPI is the fake with its core's state replaced while core is
 // set: states the instant fake passes through at once (starting) or
-// cannot reach (an error), for 首页's snapshots and tests.
+// cannot reach (an error), for 概览's snapshots and tests.
 type statusAPI struct {
 	*fake.Fake
 	core *model.CoreState
@@ -79,71 +78,11 @@ func newPhoneTest(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) {
 	return api, s, tt
 }
 
-// TestPhoneConns checks the 连接 page on a phone: a list in place of the
-// table without the topology, the detail in place of the list, and its
-// back button.
-func TestPhoneConns(t *testing.T) {
-	_, s, tt := newPhoneTest(t)
-	s.navigate(env.Conns, "")
-	tt.Frame()
-	if tt.HasText(i18n.T("拓扑")) || tt.HasText(i18n.T("规则载荷")) {
-		t.Fatalf("topology toggle or detail on the phone's list: %q", tt.Texts())
-	}
-	// The fake's connections come in no fixed order: the first row shown.
-	host := ""
-	for _, txt := range tt.Texts() {
-		if strings.HasSuffix(txt, ":443") {
-			host = txt
-			break
-		}
-	}
-	r, ok := tt.Find(host)
-	if !ok {
-		t.Fatalf("no connection rows: %q", tt.Texts())
-	}
-	tapAt(tt, r)
-	if !tt.HasText(i18n.T("规则载荷")) || s.phoneTitle() != host {
-		t.Fatalf("no detail after a tap (title %q): %q", s.phoneTitle(), tt.Texts())
-	}
-	if tt.HasText(i18n.T("搜索连接")) || tt.HasText(i18n.T("日志")) {
-		t.Fatalf("the list's search or 活动's segments show over the detail: %q", tt.Texts())
-	}
-	// The top bar's back closes it; the list's actions are in the top bar.
-	click(t, tt, i18n.T("返回"))
-	tt.Frame()
-	if tt.HasText(i18n.T("规则载荷")) || !tt.HasText(i18n.T("搜索连接")) {
-		t.Fatalf("back does not return to the list: %q", tt.Texts())
-	}
-	for _, a := range []string{"筛选连接", "暂停", "更多"} {
-		if _, ok := tt.Access(i18n.T(a)); !ok {
-			t.Errorf("no %s in the top bar", a)
-		}
-	}
-	// One segmented control: 连接 / 地图 / 日志, not 活动 / 已关闭 under it.
-	if tt.HasText(i18n.T("已关闭")) {
-		t.Fatalf("活动 / 已关闭 shows as a second segmented control: %q", tt.Texts())
-	}
-}
+// phonePages are the pages a phone shows.
+var phonePages = []env.Page{env.Overview, env.Proxies, env.Subs, env.Conns, env.Aggregate, env.Logs, env.Rules, env.Net, env.Stats, env.Probe}
 
-// TestPhoneLogs checks that the 日志 page on a phone wraps its lines
-// rather than scrolling sideways.
-func TestPhoneLogs(t *testing.T) {
-	_, s, tt := newPhoneTest(t)
-	s.navigate(env.Logs, "")
-	tt.Frame()
-	if !tt.HasText(i18n.T("搜索日志")) {
-		t.Fatalf("no toolbar: %q", tt.Texts())
-	}
-	for _, txt := range tt.Texts() {
-		if r, ok := tt.Find(txt); ok && r.X+r.W > 390+1 {
-			t.Fatalf("%q runs off the screen: %+v", txt, r)
-		}
-	}
-}
-
-// TestPhoneTabs walks the bottom bar: 首页, 代理, 订阅, 活动 (with its
-// segments) and 设置, whose list pushes a page with a back button, and
-// Android's back.
+// TestPhoneTabs walks the bottom bar: 概览, 代理, 订阅, 连接 and 更多, whose
+// list pushes a page with a back button, and Android's back.
 func TestPhoneTabs(t *testing.T) {
 	_, s, tt := newPhoneTest(t)
 	if s.Page() != env.Overview || !tt.HasText(i18n.T("已连接")) {
@@ -153,82 +92,56 @@ func TestPhoneTabs(t *testing.T) {
 	if tt.HasText(i18n.T("全局搜索")) || tt.HasText(i18n.T("系统代理")) {
 		t.Fatalf("desktop parts on the phone: %q", tt.Texts())
 	}
-	for _, tab := range []struct {
-		label string
-		page  env.Page
-	}{{"代理", env.Proxies}, {"订阅", env.Subs}, {"活动", env.Conns}, {"首页", env.Overview}} {
-		tapTab(t, tt, i18n.T(tab.label))
-		if s.Page() != tab.page {
-			t.Fatalf("tab %s shows %s", tab.label, s.Page())
+	back := func() bool {
+		_, ok := tt.AccessByRole(ui.RoleButton, i18n.T("返回"))
+		return ok
+	}
+	for _, p := range []env.Page{env.Proxies, env.Subs, env.Conns, env.Overview} {
+		tapTab(t, tt, env.Title(p))
+		if s.Page() != p || s.phoneTitle() != env.Title(p) || back() {
+			t.Fatalf("tab %s shows %s, title %q, back %v", env.Title(p), s.Page(), s.phoneTitle(), back())
 		}
 	}
 
-	// 活动: 连接, 地图 and 日志 under one segmented control.
-	tapTab(t, tt, i18n.T("活动|标签页"))
-	click(t, tt, i18n.T("日志"))
-	tt.Frame()
-	if s.Page() != env.Logs || !tt.HasText(i18n.T("搜索日志")) {
-		t.Fatalf("活动 › 日志: page %s, %q", s.Page(), tt.Texts())
-	}
-	click(t, tt, i18n.T("地图"))
-	tt.Frame()
-	if !tt.HasText(i18n.T("出口地图")) || s.actSeg != segMap {
-		t.Fatalf("活动 › 地图: %q", tt.Texts())
-	}
-	if tt.HasText(i18n.T("放大")) || tt.HasText("+") {
-		t.Fatal("the phone's map has zoom buttons")
-	}
-	// Leaving and coming back keeps the segment.
-	tapTab(t, tt, i18n.T("首页"))
-	tapTab(t, tt, i18n.T("活动|标签页"))
-	if s.actSeg != segMap {
-		t.Fatalf("活动 forgot its segment: %d", s.actSeg)
-	}
-	click(t, tt, i18n.T("连接"))
-	tt.Frame()
-	if s.Page() != env.Conns {
-		t.Fatalf("活动 › 连接: page %s", s.Page())
-	}
-
-	tapTab(t, tt, i18n.T("设置"))
-	if !s.phoneHub || !tt.HasText(i18n.T("工具")) || !tt.HasText(env.Title(env.Rules)) || !tt.HasText(settingsTitle("dns")) {
-		t.Fatalf("设置 shows no list: %q", tt.Texts())
-	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, i18n.T("返回")); ok {
-		t.Fatal("设置's list has a back button")
+	more := i18n.T("更多")
+	tapTab(t, tt, more)
+	if !s.phoneHub || s.phoneTitle() != more || !tt.HasText(env.Title(env.Rules)) || back() {
+		t.Fatalf("更多 shows no list: %q", tt.Texts())
 	}
 	phoneClick(t, tt, env.Title(env.Stats))
-	if s.Page() != env.Stats || s.phoneHub {
-		t.Fatalf("统计 from 设置: page %s hub %v", s.Page(), s.phoneHub)
+	if s.Page() != env.Stats || s.phoneHub || !back() {
+		t.Fatalf("统计 from 更多: page %s hub %v back %v", s.Page(), s.phoneHub, back())
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, i18n.T("返回")); !ok {
-		t.Fatalf("a pushed page has no back button: %q", tt.Texts())
-	}
-	// 设置 stays the chosen tab under a pushed page.
-	if info, ok := tt.AccessByRole(ui.RoleTab, i18n.T("设置")); !ok || !info.Selected {
-		t.Fatalf("设置 is not chosen under 统计: %+v", info)
+	// 更多 stays the chosen tab under a pushed page.
+	if info, ok := tt.AccessByRole(ui.RoleTab, more); !ok || !info.Selected {
+		t.Fatalf("更多 is not chosen under 统计: %+v", info)
 	}
 	click(t, tt, i18n.T("返回"))
 	tt.Frame()
-	if !s.phoneHub || !tt.HasText(i18n.T("工具")) {
-		t.Fatalf("back does not return to 设置: %q", tt.Texts())
+	if !s.phoneHub || s.phoneTitle() != more {
+		t.Fatalf("back does not return to 更多: %q", tt.Texts())
 	}
 
-	// Android's back: from a pushed page to 设置, from 设置 to 首页, and on
-	// 首页 the system's (it leaves the app).
-	phoneClick(t, tt, env.Title(env.Rules))
-	tt.Key(0, ui.KeyBack)
-	tt.Frame()
-	if !s.phoneHub {
-		t.Fatalf("back from 规则: page %s hub %v", s.Page(), s.phoneHub)
+	// Android's back: out of what a page pushed, to 更多, from there and any
+	// other tab to 概览, and on 概览 the system's (it leaves the app).
+	phoneClick(t, tt, i18n.T("设置"))
+	phoneClick(t, tt, settingsTitle("proxy"))
+	phoneClick(t, tt, i18n.T("测速超时"))
+	for i, want := range []string{settingsTitle("proxy"), i18n.T("设置"), more, env.Title(env.Overview)} {
+		tt.Key(0, ui.KeyBack)
+		tt.Frame()
+		if got := s.phoneTitle(); got != want {
+			t.Fatalf("back %d shows %q, want %q", i+1, got, want)
+		}
 	}
+	tapTab(t, tt, env.Title(env.Conns))
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
 	if s.phoneHub || s.Page() != env.Overview {
-		t.Fatalf("back from 设置: page %s hub %v", s.Page(), s.phoneHub)
+		t.Fatalf("back from 连接: page %s hub %v", s.Page(), s.phoneHub)
 	}
 	if s.phoneBack() {
-		t.Fatal("back on 首页 is taken by the app")
+		t.Fatal("back on 概览 is taken by the app")
 	}
 }
 
@@ -245,146 +158,12 @@ func tapTab(t *testing.T, tt *ui.Tester, label string) {
 	tt.Frame()
 }
 
-// TestPhoneSettingsSections opens the settings' sections from 设置: the
-// top bar names each, and what a phone has not is left out.
-func TestPhoneSettingsSections(t *testing.T) {
-	_, s, tt := newPhoneTest(t)
-	tapTab(t, tt, i18n.T("设置"))
-	if tt.HasText("TUN") || tt.HasText("Agent") {
-		t.Fatalf("设置 lists TUN or Agent: %q", tt.Texts())
-	}
-	hidden := map[string][]string{
-		"general": {"开机时启动", "启动后自动开启系统代理", "启动时不显示窗口", "关闭窗口时", "全局快捷键", "配置文件夹", "应用更新"},
-		"proxy":   {"允许局域网连接", "不走代理的地址"},
-		"kernel":  {"内核更新", "安装其他版本…", "内核文件"},
-	}
-	// Android's VPN has no local ports, capture or core restart of its
-	// own; iOS keeps them.
-	androidOnly := map[string][]string{
-		"general":  {"抓包（HTTPS 解密）"},
-		"proxy":    {"代理端口"},
-		"kernel":   {"重启内核"},
-		"advanced": {"HTTP 端口", "SOCKS 端口", "代理认证", "进程匹配", "出站网卡", "本机 DNS 监听"},
-	}
-	for key, txts := range androidOnly {
-		if env.Material() {
-			hidden[key] = append(hidden[key], txts...)
-		}
-	}
-	for _, key := range phoneSettingsTabs {
-		s.phoneShowHub()
-		tt.Frame()
-		title := settingsTitle(key)
-		phoneClick(t, tt, title)
-		if s.Page() != env.Settings || s.phoneTitle() != title {
-			t.Fatalf("%s: page %s title %q", key, s.Page(), s.phoneTitle())
-		}
-		if tt.HasText(i18n.T("设置分栏")) {
-			t.Fatalf("%s: the desktop's tabs show", key)
-		}
-		shown := map[string]string{"general": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "kernel": "日志级别", "advanced": "IPv6", "sync": "同步位置"}
-		if want, ok := shown[key]; ok && !tt.HasText(i18n.T(want)) {
-			t.Fatalf("%s does not show %q: %q", key, want, tt.Texts())
-		}
-		for _, txt := range hidden[key] {
-			if envtestHasScrolled(tt, i18n.T(txt)) {
-				t.Errorf("%s shows %q on a phone", key, txt)
-			}
-		}
-		if !env.Material() {
-			for _, txt := range androidOnly[key] {
-				if !envtestHasScrolled(tt, i18n.T(txt)) {
-					t.Errorf("%s does not show %q on iOS", key, txt)
-				}
-			}
-		}
-	}
-}
-
-// TestPhoneVPNSwitch taps 首页's connect button: on starts the core (it
-// runs only in the VPN), off stops it; the settings' TUN is left alone.
-func TestPhoneVPNSwitch(t *testing.T) {
-	api, _, tt := newPhoneTest(t)
-	if err := api.StopCore(); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !tt.HasText(i18n.T("未连接")) {
-		t.Fatalf("stopped core: %q", tt.Texts())
-	}
-	btn, ok := tt.AccessByRole(ui.RoleSwitch, i18n.T("连接 VPN"))
-	if !ok || btn.Bounds.W < 100 || btn.Bounds.H < 100 {
-		t.Fatalf("connect button: %+v %v", btn.Bounds, ok)
-	}
-	tapAt(tt, btn.Bounds)
-	tun := api.Settings().TUN
-	if st := api.Status(); st.Core != model.CoreRunning {
-		t.Fatalf("VPN on: core %v", st.Core)
-	}
-	if api.Settings().TUN != tun {
-		t.Fatal("the connect button changed the TUN setting")
-	}
-	tt.Advance(time.Second)
-	tt.Frame()
-	if !tt.HasText(i18n.T("已连接")) {
-		t.Fatalf("connected: %q", tt.Texts())
-	}
-	btn, ok = tt.AccessByRole(ui.RoleSwitch, i18n.T("断开 VPN"))
-	if !ok || !btn.Checked {
-		t.Fatalf("disconnect button: %+v %v", btn, ok)
-	}
-	tapAt(tt, btn.Bounds)
-	if st := api.Status(); st.Core != model.CoreStopped {
-		t.Fatalf("VPN off: core %v", st.Core)
-	}
-}
-
 // tapAt taps the middle of r with a finger.
 func tapAt(tt *ui.Tester, r ui.Rect) {
 	x, y := r.X+r.W/2, r.Y+r.H/2
 	tt.FingerDown(x, y)
 	tt.FingerUp(x, y)
 	tt.Frame()
-}
-
-// TestPhoneHomeCards: 首页's node card opens the main group in 代理, the
-// subscription card 订阅; the exit map is not on 首页.
-func TestPhoneHomeCards(t *testing.T) {
-	api, s, tt := newPhoneTest(t)
-	if tt.HasText(i18n.T("出口地图")) {
-		t.Fatal("the exit map is on 首页")
-	}
-	node, _ := overviewMainNode(api)
-	if !tt.HasText(node) {
-		t.Fatalf("no current node %q: %q", node, tt.Texts())
-	}
-	phoneClick(t, tt, i18n.T("当前节点"))
-	if s.Page() != env.Proxies {
-		t.Fatalf("node card opens %s", s.Page())
-	}
-	tapTab(t, tt, i18n.T("首页"))
-	phoneClick(t, tt, i18n.T("当前订阅"))
-	if s.Page() != env.Subs {
-		t.Fatalf("subscription card opens %s", s.Page())
-	}
-}
-
-// overviewMainNode is the node the main group uses, through its groups.
-func overviewMainNode(api *fake.Fake) (string, string) {
-	px := api.Proxies()
-	groups := map[string]string{}
-	for _, g := range px.Groups {
-		groups[g.Name] = g.Now
-	}
-	name := px.MainGroup
-	for range 8 {
-		now, ok := groups[name]
-		if !ok {
-			break
-		}
-		name = now
-	}
-	return name, px.MainGroup
 }
 
 // touchRoles are the roles of what a finger taps.
@@ -430,17 +209,16 @@ func checkTouchTargets(t *testing.T, tt *ui.Tester, where string) {
 }
 
 // TestPhoneTouchTargets checks that what a finger taps in the shell is at
-// least env.TouchSize high: the tabs and 设置's rows, and all of the
-// aggregate editor in both languages.
+// least env.TouchSize high: the tabs, 更多's rows and the top bar's buttons.
 func TestPhoneTouchTargets(t *testing.T) {
 	_, _, tt := newPhoneTest(t)
-	for _, label := range []string{"首页", "代理", "订阅", "活动", "设置"} {
+	for _, label := range []string{"概览", "代理", "订阅", "连接", "更多"} {
 		info, ok := tt.AccessByRole(ui.RoleTab, i18n.T(label))
 		if !ok || info.Bounds.H < env.TouchSize {
 			t.Errorf("tab %s: %+v", label, info.Bounds)
 		}
 	}
-	tapTab(t, tt, i18n.T("设置"))
+	tapTab(t, tt, i18n.T("更多"))
 	for _, p := range []env.Page{env.Rules, env.Net, env.Stats} {
 		var info ui.AccessInfo
 		var ok bool
@@ -455,320 +233,6 @@ func TestPhoneTouchTargets(t *testing.T) {
 		}
 		if !ok || info.Bounds.H < env.TouchSize {
 			t.Errorf("row %s: %+v (%v)", p, info.Bounds, ok)
-		}
-	}
-	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	for _, lang := range []string{i18n.ZH, i18n.EN} {
-		i18n.SetLang(lang)
-		aggregateTouchTargets(t, lang)
-	}
-}
-
-// aggregateTouchTargets goes through the aggregate editor on a narrow phone,
-// every section open, and its dialogs.
-func aggregateTouchTargets(t *testing.T, lang string) {
-	t.Helper()
-	const width = 360
-	api, s, tt := newPhoneTest(t)
-	aggregatePrep()(t, api, s, tt)
-	tt.SetSize(width, 9000) // all of the page at once
-	english := &englishChecker{t: t, data: append(api.DataStrings(), "自建", "台湾", "日本", "美国", i18n.Autonym(i18n.ZH)), seen: map[string]bool{}}
-	for _, m := range profile.AggregateModules {
-		english.data = append(english.data, m.Name())
-	}
-	check := func(where string) {
-		t.Helper()
-		where = "aggregate " + lang + ": " + where
-		tt.Advance(time.Second) // what still moves comes to rest first
-		tt.Frame()
-		checkTouchTargets(t, tt, where)
-		for _, a := range tt.AccessAll() {
-			if a.Bounds.X < -1 || a.Bounds.X+a.Bounds.W > width+1 {
-				t.Errorf("%s: %q runs off the screen: %+v", where, a.Name, a.Bounds)
-			}
-		}
-		if lang == i18n.EN {
-			english.frame(where, tt)
-		}
-	}
-	press := func(label string) {
-		t.Helper()
-		click(t, tt, label)
-		tt.Advance(time.Second)
-		tt.Frame()
-	}
-	check("quick")
-	press(i18n.T("模式"))
-	check("mode choices")
-	press(i18n.T("高级模式"))
-	press(i18n.T("生成配置"))
-	check("preview")
-	press("🚀 节点选择")
-	check("preview, a group open")
-	press("YAML")
-	check("preview, YAML")
-	press(i18n.T("配置"))
-	for _, title := range []string{"中转代理组", "自定义分流规则", "规则管理", "基础和 DNS 配置", "订阅设置", "自定义分组"} {
-		press(i18n.T(title))
-	}
-	press(i18n.T("添加中转组"))
-	if err := tt.ChooseMenuItem(i18n.T("自定义名称")); err != nil {
-		t.Fatal(err)
-	}
-	check("advanced")
-	for _, dlg := range []string{"批量编辑", "自动处理", "添加自定义分组", "批量导入"} {
-		press(i18n.T(dlg))
-		check(dlg)
-		press(i18n.T("取消"))
-	}
-	press(i18n.T("打开规则库"))
-	click(t, tt, i18n.T("搜索规则集"))
-	tt.Type("netflix") // few enough that the list cuts none
-	check("rule library")
-	press(i18n.T("完成"))
-	press(i18n.Tf("更多 %s", i18n.T("节点链接")+" #2"))
-	if err := tt.ChooseMenuItem(i18n.T("展开编辑")); err != nil {
-		t.Fatal(err)
-	}
-	check("large source editor")
-	press(i18n.T("完成"))
-	press(i18n.T("更多"))
-	if err := tt.ChooseMenuItem(i18n.T("保存为模板")); err != nil {
-		t.Fatal(err)
-	}
-	check("save as template")
-	press(i18n.T("保存"))
-	press(i18n.T("模式"))
-	press(i18n.T("快捷模式"))
-	press(i18n.T("我的模板"))
-	check("my templates")
-}
-
-// TestPhoneAggregateMenu: a source's ⋯ moves it, the saved order follows;
-// the ⋯ leaves out the moves its place has not; back asks before unsaved
-// changes are lost, and only then.
-func TestPhoneAggregateMenu(t *testing.T) {
-	api, s, tt := newPhoneTest(t)
-	aggregatePrep()(t, api, s, tt)
-	var id string
-	for _, sub := range api.Subscriptions() {
-		if sub.Source == model.SourceAggregate {
-			id = sub.ID
-		}
-	}
-	kinds := func() string {
-		t.Helper()
-		spec, err := api.AggregateSpec(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out []string
-		for _, src := range spec.Sources {
-			out = append(out, src.Kind)
-		}
-		return strings.Join(out, ",")
-	}
-	stored := strings.Join([]string{model.AggSourceURL, model.AggSourceLinks, model.AggSourceSub}, ",")
-	if got := kinds(); got != stored {
-		t.Fatalf("stored sources %s", got)
-	}
-	ask := i18n.T("聚合订阅已修改但尚未保存。")
-	settle := func() {
-		tt.Advance(time.Second)
-		tt.Frame()
-	}
-	menu := func(label string) string {
-		t.Helper()
-		click(t, tt, i18n.Tf("更多 %s", label))
-		return strings.Join(tt.Menu(), "|")
-	}
-	// Nothing changed, a preview built or not, stored or new: back leaves
-	// at once.
-	for _, open := range []struct {
-		arg   string
-		build bool
-	}{{id, false}, {id, true}, {"new", false}} {
-		s.navigate(env.Aggregate, open.arg)
-		settle()
-		if open.build {
-			click(t, tt, i18n.T("生成配置"))
-			settle()
-		}
-		if !tt.HasText(i18n.T("生成配置")) {
-			t.Fatalf("%+v: no editor: %q", open, tt.Texts())
-		}
-		click(t, tt, i18n.T("返回"))
-		settle()
-		if tt.HasText(ask) || tt.HasText(i18n.T("生成配置")) {
-			t.Fatalf("%+v: back from an unchanged editor: %q", open, tt.Texts())
-		}
-	}
-	s.navigate(env.Aggregate, id)
-	settle()
-
-	up, down := i18n.T("上移"), i18n.T("下移")
-	if m := menu(i18n.T("订阅链接") + " #1"); strings.Contains(m, up) || !strings.Contains(m, down) || !strings.Contains(m, i18n.T("删除来源")) {
-		t.Errorf("first source's menu: %s", m)
-	}
-	tt.CloseMenu()
-	tt.SetSize(390, 3000) // the last card, in the window
-	settle()
-	if m := menu(i18n.T("已有订阅") + " #3"); !strings.Contains(m, up) || strings.Contains(m, down) {
-		t.Errorf("last source's menu: %s", m)
-	}
-	tt.CloseMenu()
-	menu(i18n.T("节点链接") + " #2")
-	if err := tt.ChooseMenuItem(up); err != nil {
-		t.Fatal(err)
-	}
-	settle()
-	if !tt.HasText(i18n.T("节点链接") + " #1") {
-		t.Fatalf("not moved: %q", tt.Texts())
-	}
-
-	// Back, by the bar and by Android's key: it asks, 取消 stays.
-	for _, back := range []func(){
-		func() { click(t, tt, i18n.T("返回")) },
-		func() { tt.Key(0, ui.KeyBack) },
-	} {
-		back()
-		settle()
-		if !tt.HasText(ask) {
-			t.Fatalf("back with unsaved changes did not ask: %q", tt.Texts())
-		}
-		click(t, tt, i18n.T("取消"))
-		settle()
-		if tt.HasText(ask) || !tt.HasText(i18n.T("节点链接")+" #1") {
-			t.Fatalf("取消 did not keep the editor: %q", tt.Texts())
-		}
-	}
-	if got := kinds(); got != stored {
-		t.Fatalf("stored before 保存: %s", got)
-	}
-	click(t, tt, i18n.T("保存到澜流"))
-	settle()
-	want := strings.Join([]string{model.AggSourceLinks, model.AggSourceURL, model.AggSourceSub}, ",")
-	if got := kinds(); got != want {
-		t.Fatalf("saved sources %s, want %s", got, want)
-	}
-
-	// 放弃 leaves without storing.
-	s.navigate(env.Aggregate, id)
-	settle()
-	menu(i18n.T("订阅链接") + " #2")
-	if err := tt.ChooseMenuItem(up); err != nil {
-		t.Fatal(err)
-	}
-	settle()
-	click(t, tt, i18n.T("返回"))
-	settle()
-	click(t, tt, i18n.T("放弃"))
-	settle()
-	if tt.HasText(i18n.T("保存到澜流")) || kinds() != want {
-		t.Fatalf("放弃: stored %s, shows %q", kinds(), tt.Texts())
-	}
-}
-
-// TestPhoneAggregateSubSource: a source whose subscription is deleted or
-// renamed, or shares its name with a new one, stays the source it was: back
-// does not ask, and saving stores the same subscription or says why not.
-func TestPhoneAggregateSubSource(t *testing.T) {
-	gone := i18n.T("引用的订阅已被删除")
-	for _, tc := range []struct {
-		name   string
-		change func(api *fake.Fake) error
-		label  string // of the subscription, after it
-	}{
-		{"deleted", func(api *fake.Fake) error { return api.DeleteSubscription("s2") }, i18n.T("请选择")},
-		{"renamed", func(api *fake.Fake) error {
-			for _, s := range api.Subscriptions() {
-				if s.ID == "s2" {
-					s.Name = "换了名字"
-					return api.EditSubscription(s)
-				}
-			}
-			return errors.New("no s2")
-		}, "换了名字"},
-		{"same name", func(api *fake.Fake) error {
-			_, err := api.ImportSubscriptionURL("https://other.example.com/sub", "备用机场", "", false, false)
-			return err
-		}, "备用机场 (s2)"},
-	} {
-		for _, under := range []bool{false, true} { // the open editor
-			t.Run(fmt.Sprintf("%s/open=%v", tc.name, under), func(t *testing.T) {
-				api, s, tt := newPhoneTest(t)
-				spec := profile.DefaultAggregateSpec()
-				spec.Sources = []model.AggregateSource{{Kind: model.AggSourceSub, SubID: "s2", Prefix: "B · "}}
-				sub, err := api.SaveAggregate(model.Subscription{Name: "全部节点"}, spec, false)
-				if err != nil {
-					t.Fatal(err)
-				}
-				settle := func() {
-					tt.Advance(time.Second)
-					tt.Frame()
-				}
-				save := i18n.T("保存到澜流")
-				open := func() {
-					t.Helper()
-					s.navigate(env.Aggregate, sub.ID)
-					settle()
-					if !tt.HasText(save) {
-						t.Fatalf("no editor: %q", tt.Texts())
-					}
-				}
-				if under {
-					open()
-				}
-				if err := tc.change(api); err != nil {
-					t.Fatal(err)
-				}
-				if !under {
-					open()
-				}
-				settle()
-				if !tt.HasText(tc.label) || tt.HasText(gone) != (tc.name == "deleted") {
-					t.Fatalf("the source shows %q", tt.Texts())
-				}
-				click(t, tt, i18n.T("返回"))
-				settle()
-				if tt.HasText(i18n.T("放弃修改？")) || tt.HasText(save) {
-					t.Fatalf("back from an unchanged editor: %q", tt.Texts())
-				}
-
-				open()
-				click(t, tt, save)
-				settle()
-				if stays := tt.HasText(save); stays != (tc.name == "deleted") {
-					t.Fatalf("保存: the editor stays: %v, %q", stays, tt.Texts())
-				}
-				stored, err := api.AggregateSpec(sub.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(stored.Sources) != 1 || stored.Sources[0].SubID != "s2" || stored.Sources[0].Prefix != "B · " {
-					t.Fatalf("stored sources = %+v", stored.Sources)
-				}
-				if tc.name != "deleted" {
-					return
-				}
-				// Still unchanged, and another can be chosen in its place.
-				if !tt.HasText(gone) {
-					t.Fatalf("after 保存: %q", tt.Texts())
-				}
-				click(t, tt, i18n.T("订阅"))
-				settle()
-				click(t, tt, "我的机场")
-				settle()
-				// 保存's own error may still show: the card's text is all of it.
-				if slices.Contains(tt.Texts(), gone) || !tt.HasText("我的机场") {
-					t.Fatalf("after choosing: %q", tt.Texts())
-				}
-				click(t, tt, i18n.T("返回"))
-				settle()
-				if !tt.HasText(i18n.T("放弃修改？")) {
-					t.Fatalf("back after choosing did not ask: %q", tt.Texts())
-				}
-			})
 		}
 	}
 }
@@ -820,49 +284,11 @@ func TestPhonePushedBarActions(t *testing.T) {
 	}
 }
 
-// TestPhoneLargeTitle: on iOS, 设置's large title is the page's; the top
-// bar shows the small one once it scrolls away. Android has none.
-func TestPhoneLargeTitle(t *testing.T) {
-	_, s, tt := newPhoneTest(t)
-	tapTab(t, tt, i18n.T("设置"))
-	if env.Material() {
-		if _, ok := s.phoneLarge(); ok {
-			t.Fatal("a large title on Material")
-		}
-		return
-	}
-	if _, ok := s.phoneLarge(); !ok {
-		t.Fatal("设置 has no large title")
-	}
-	before := countText(tt, i18n.T("设置")) // the large title and the tab
-	tt.Scroll(195, 400, 0, 300)
-	tt.Advance(time.Second)
-	tt.Frame()
-	tt.Frame()
-	if s.phoneScroll(phoneSettingsPage).Y < env.LargeTitleHeight {
-		t.Fatalf("did not scroll: %v", s.phoneScroll(phoneSettingsPage).Y)
-	}
-	if after := countText(tt, i18n.T("设置")); after != before+1 {
-		t.Fatalf("the top bar shows no title once scrolled: %d then %d", before, after)
-	}
-}
-
-// countText counts the drawn texts equal to s.
-func countText(tt *ui.Tester, s string) int {
-	n := 0
-	for _, txt := range tt.Texts() {
-		if txt == s {
-			n++
-		}
-	}
-	return n
-}
-
 // TestDesktopHasNoTabs: the desktop shell stays as it was, without the
 // phone's bars.
 func TestDesktopHasNoTabs(t *testing.T) {
 	_, _, tt := newTest(t)
-	if _, ok := tt.AccessByRole(ui.RoleTab, i18n.T("活动|标签页")); ok {
+	if _, ok := tt.AccessByRole(ui.RoleTab, i18n.T("更多")); ok {
 		t.Fatal("the desktop shows the phone's bottom bar")
 	}
 	if !tt.HasText(i18n.T("系统代理")) || tt.HasText(i18n.T("连接 VPN")) {
@@ -883,16 +309,12 @@ func envtestHasScrolled(tt *ui.Tester, text string) bool {
 	return tt.HasText(text)
 }
 
-// settingsTitle is the name of a settings section, as 设置 lists it.
-func settingsTitle(key string) string { return settings.TabTitleOf(key) }
-
 // phoneClick scrolls the content until text is above the bottom bar, then
 // taps it with a finger.
 func phoneClick(t *testing.T, tt *ui.Tester, text string) {
 	t.Helper()
-	// The bar's top, as drawn: 49 pt on Cupertino, 80 on Material (the
-	// look follows the system the tests run on).
-	bar, ok := tt.AccessByRole(ui.RoleTab, i18n.T("设置"))
+	// The bar's top, as drawn: the look follows the system the tests run on.
+	bar, ok := tt.AccessByRole(ui.RoleTab, i18n.T("更多"))
 	if !ok {
 		t.Fatalf("no bottom bar: %q", tt.Texts())
 	}
@@ -931,8 +353,8 @@ func phoneClick(t *testing.T, tt *ui.Tester, text string) {
 	t.Fatalf("cannot scroll %q above the bottom bar", text)
 }
 
-// TestPhoneEnglishUIHasNoChinese renders the phone's pages, 设置 and the
-// settings' sections in English, core running and stopped, and fails on
+// TestPhoneEnglishUIHasNoChinese renders the phone's pages, 更多, 设置 and
+// its sections in English, core running and stopped, and fails on
 // Chinese left in the chrome, as TestEnglishUIHasNoChinese does for the
 // desktop.
 func TestPhoneEnglishUIHasNoChinese(t *testing.T) {
@@ -940,23 +362,20 @@ func TestPhoneEnglishUIHasNoChinese(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	api, s, tt := newPhoneTest(t)
 	c := &englishChecker{t: t, data: append(api.DataStrings(), i18n.Autonym(i18n.ZH)), seen: map[string]bool{}}
-	pages := append([]env.Page{env.Overview, env.Proxies, env.Subs, env.Conns, env.Logs}, phoneTools...)
 	for _, running := range []bool{true, false} {
 		if !running {
 			if err := api.StopCore(); err != nil {
 				t.Fatal(err)
 			}
 		}
-		for _, p := range pages {
+		for _, p := range phonePages {
 			s.phoneHub = false
 			s.navigate(p, "")
 			c.frame("phone page "+string(p), tt)
 		}
-		s.actSeg = segMap
-		s.navigate(env.Conns, "")
-		s.actSeg = segMap
-		c.frame("phone 活动 › 地图", tt)
-		s.phoneShowHub()
+		s.phoneShowHub(false)
+		c.frame("phone 更多", tt)
+		s.phoneShowHub(true)
 		c.frame("phone 设置", tt)
 		for _, key := range phoneSettingsTabs {
 			s.phoneHub = false
@@ -964,120 +383,6 @@ func TestPhoneEnglishUIHasNoChinese(t *testing.T) {
 			c.frame("phone settings "+key, tt)
 		}
 	}
-}
-
-// TestPhoneSubsCards: on a phone the 订阅 page shows borderless cards
-// without the desktop's buttons: a tap on one uses it, a swipe left shows
-// 编辑 and 删除, and the top bar's + opens the import menu.
-func TestPhoneSubsCards(t *testing.T) {
-	api, s, tt := newPhoneTest(t)
-	s.navigate(env.Subs, "")
-	tt.Frame()
-	for _, gone := range []string{i18n.T("双击切换订阅 · 可将 YAML 文件拖到此处导入"), i18n.T("全部更新"), i18n.Tf("更多 %s", "备用机场")} {
-		if _, ok := tt.Find(gone); ok {
-			t.Fatalf("%q shows on a phone: %q", gone, tt.Texts())
-		}
-	}
-	// (备用机场's config fails the fake's check: 本地测试's does not.)
-	click(t, tt, "本地测试")
-	tt.Frame()
-	for _, sub := range api.Subscriptions() {
-		if sub.Current && sub.Name != "本地测试" {
-			t.Fatalf("tapping a card did not use it: %s is current", sub.Name)
-		}
-	}
-	wait := func(d time.Duration) {
-		for range int(d / (16 * time.Millisecond)) {
-			tt.Advance(16 * time.Millisecond)
-		}
-	}
-	// A swipe left on 备用机场 shows 删除 at the card's end; a tap on it asks.
-	r, ok := tt.Find("备用机场")
-	if !ok {
-		t.Fatalf("no 备用机场: %q", tt.Texts())
-	}
-	y := r.Y + r.H/2
-	tt.FingerDown(350, y)
-	wait(50 * time.Millisecond)
-	for x := float32(330); x >= 150; x -= 20 {
-		tt.FingerMove(x, y)
-		tt.Frame()
-		tt.Advance(16 * time.Millisecond)
-	}
-	wait(200 * time.Millisecond)
-	tt.FingerUp(150, y)
-	wait(2 * time.Second)
-	tt.FingerDown(350, y)
-	tt.FingerUp(350, y)
-	tt.Frame()
-	tt.Frame()
-	if !tt.HasText(i18n.Tf("删除「%s」？", "备用机场")) {
-		t.Fatalf("swiped 备用机场, then tapped 删除: no confirmation: %q", tt.Texts())
-	}
-	click(t, tt, i18n.T("取消"))
-	tt.Frame()
-	// (The pull to refresh: subs.TestPhonePullRefresh; a desktop system's
-	// scroll views have no overscroll for a finger to pull.)
-	// The top bar's + is a finger's size and opens the imports.
-	plus, ok := tt.Find(i18n.T("导入"))
-	if !ok || plus.W < env.TouchSize || plus.H < env.TouchSize || plus.Y > 120 || plus.X+plus.W > 390 {
-		t.Fatalf("+ of the top bar: %v %v", plus, ok)
-	}
-	click(t, tt, i18n.T("导入"))
-	if menu := strings.Join(tt.Menu(), "|"); !strings.Contains(menu, i18n.T("从链接导入…")) || !strings.Contains(menu, i18n.T("新建聚合订阅…")) {
-		t.Fatalf("+ menu: %q", menu)
-	}
-}
-
-// TestPhoneRulesList: on a phone the 规则 page lists the rules in two
-// lines, and 添加规则 opens a dialog that fits the screen.
-func TestPhoneRulesList(t *testing.T) {
-	_, s, tt := newPhoneTest(t)
-	s.navigate(env.Rules, "")
-	tt.Frame()
-	for _, want := range []string{i18n.T("自定义规则"), i18n.T("订阅规则"), "openai.com", "google.com"} {
-		if !tt.HasText(want) {
-			t.Fatalf("no %q: %q", want, tt.Texts())
-		}
-	}
-	add, ok := tt.Find(i18n.T("添加规则"))
-	if !ok || add.H < env.TouchSize || add.X+add.W > 390 {
-		t.Fatalf("添加规则: %v %v", add, ok)
-	}
-	click(t, tt, i18n.T("添加规则"))
-	tt.Frame()
-	save, ok := tt.Find(i18n.T("保存"))
-	if !ok || save.X+save.W > 390 {
-		t.Fatalf("the add dialog's 保存 is off the screen: %v %v", save, ok)
-	}
-}
-
-// TestPhoneNetStatsProbe checks the phone layouts of 网络, 统计 and 检测:
-// 网络 shows the VPN in place of the system proxy and TUN, and the pages'
-// buttons stay on the screen.
-func TestPhoneNetStatsProbe(t *testing.T) {
-	_, s, tt := newPhoneTest(t)
-	s.navigate(env.Net, "")
-	tt.Frame()
-	if !tt.HasText("VPN") || tt.HasText(i18n.T("系统代理")) || tt.HasText(i18n.T("TUN 模式")) {
-		t.Errorf("网络 on a phone: want the VPN line and no system proxy or TUN; texts %q", tt.Texts())
-	}
-	onScreen := func(text string) {
-		t.Helper()
-		r, ok := tt.Find(text)
-		if !ok {
-			t.Fatalf("no %q; texts %q", text, tt.Texts())
-		}
-		if r.X < 0 || r.X+r.W > 390 {
-			t.Errorf("%q runs off the screen: %+v", text, r)
-		}
-	}
-	s.navigate(env.Probe, "")
-	tt.Frame()
-	onScreen(i18n.T("开始检测"))
-	s.navigate(env.Stats, "")
-	tt.Frame()
-	onScreen(i18n.T("重置统计"))
 }
 
 // TestPhoneLooks runs the shell's tests in both phone looks, whatever the
@@ -1094,6 +399,7 @@ func TestPhoneLooks(t *testing.T) {
 			t.Run("tabs", TestPhoneTabs)
 			t.Run("settings", TestPhoneSettingsSections)
 			t.Run("touch", TestPhoneTouchTargets)
+			t.Run("aggregate-touch", TestPhoneAggregateTouchTargets)
 			t.Run("vpn", TestPhoneVPNSwitch)
 			t.Run("conns", TestPhoneConns)
 			t.Run("logs", TestPhoneLogs)
@@ -1101,7 +407,8 @@ func TestPhoneLooks(t *testing.T) {
 			t.Run("rules", TestPhoneRulesList)
 			t.Run("aggregate-menu", TestPhoneAggregateMenu)
 			t.Run("pushed-bar", TestPhonePushedBarActions)
-			t.Run("net-stats-probe", TestPhoneNetStatsProbe)
+			t.Run("net", TestPhoneNet)
+			t.Run("onscreen-stats-probe", TestPhoneStatsProbeOnScreen)
 			t.Run("proxies-v2", TestPhoneProxiesV2)
 			t.Run("settings-forms", TestPhoneSettingsForms)
 			t.Run("settings-general-kernel", TestPhoneSettingsGeneralKernel)
@@ -1121,7 +428,6 @@ func TestPhoneNoDesktopSwitches(t *testing.T) {
 	t.Cleanup(s.Close)
 	tt := ui.NewTester(s.View, 390, 844)
 	tt.SetInsets(47, 0, 34, 0)
-	pages := append([]env.Page{env.Overview, env.Proxies, env.Subs, env.Conns, env.Logs}, phoneTools...)
 	check := func(where string) {
 		t.Helper()
 		tt.Frame()
@@ -1142,552 +448,16 @@ func TestPhoneNoDesktopSwitches(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, p := range pages {
+		for _, p := range phonePages {
 			s.phoneHub = false
 			s.navigate(p, "")
 			check(fmt.Sprintf("%s (running %v)", p, running))
 		}
-		s.phoneShowHub()
+		s.phoneShowHub(false)
+		check(fmt.Sprintf("更多 (running %v)", running))
+		s.phoneShowHub(true)
 		check(fmt.Sprintf("设置 (running %v)", running))
 	}
-}
-
-// TestPhoneHomeStates: 首页's button and its lines while connecting and
-// after an error, which shows the core's error text.
-func TestPhoneHomeStates(t *testing.T) {
-	_, s, tt := newPhoneTest(t)
-	setCore(s, model.CoreStarting, "")
-	tt.Frame()
-	if !tt.HasText(i18n.T("正在连接…")) {
-		t.Fatalf("starting: %q", tt.Texts())
-	}
-	setCore(s, model.CoreError, "start mihomo: permission denied")
-	tt.Frame()
-	if !tt.HasText(i18n.T("连接出错")) || !tt.HasText("start mihomo: permission denied") {
-		t.Fatalf("error: %q", tt.Texts())
-	}
-}
-
-// TestPhoneProxiesV2: on a phone the 代理 page shows the groups as pills
-// and the chosen group's members as cards; a tap on a pill chooses the
-// group, a tap on a card the node, and the top bar tests the group.
-func TestPhoneProxiesV2(t *testing.T) {
-	api, s, tt := newPhoneTest(t)
-	s.navigate(env.Proxies, "")
-	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleButton, i18n.T("测速当前组")); !ok {
-		t.Fatalf("no 测速当前组 in the top bar: %q", tt.Texts())
-	}
-	if !strings.Contains(strings.Join(tt.Texts(), "|"), "东京 03 · ") {
-		t.Fatalf("the main group is not chosen: %q", tt.Texts())
-	}
-	tap := func(label string) ui.AccessInfo {
-		t.Helper()
-		info, ok := tt.AccessByRole(ui.RoleButton, label)
-		if !ok {
-			t.Fatalf("no button %q: %q", label, tt.Texts())
-		}
-		if info.Bounds.H < env.TouchSize {
-			t.Errorf("%q is %v pt high, want at least %d", label, info.Bounds.H, env.TouchSize)
-		}
-		x, y := info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2
-		tt.FingerDown(x, y)
-		tt.FingerUp(x, y)
-		tt.Frame()
-		return info
-	}
-	tap("流媒体")
-	if !strings.Contains(strings.Join(tt.Texts(), "|"), "香港 01") || !tt.HasText("台湾 01") {
-		t.Fatalf("流媒体's cards do not show: %q", tt.Texts())
-	}
-	card := tap("新加坡 02")
-	if card.Bounds.W > 390/2 {
-		t.Errorf("a card is %v pt wide: not two to a row", card.Bounds.W)
-	}
-	tt.Frame()
-	now := ""
-	for _, g := range api.Proxies().Groups {
-		if g.Name == "流媒体" {
-			now = g.Now
-		}
-	}
-	if now != "新加坡 02" {
-		t.Fatalf("a tap on a card did not choose it: 流媒体 uses %q", now)
-	}
-	// Another page asks for a group: 首页's current node card.
-	s.navigate(env.Proxies, "自动选择")
-	tt.Frame()
-	if !tt.HasText(i18n.T("自动测速") + " · " + i18n.Tn(6, "当前 %s · %d 个节点", "香港 01", 6)) {
-		t.Fatalf("自动选择 is not chosen: %q", tt.Texts())
-	}
-}
-
-// TestPhoneSettingsForms: on a phone DNS, 嗅探, 覆写 and 高级 are list
-// rows — no text field, pop-up menu or segmented control on a section —
-// and a row pushes its editor or choices, whose edits bring the 应用 bar.
-func TestPhoneSettingsForms(t *testing.T) {
-	_, s, tt := newPhoneTest(t)
-	noForms := func(where string) {
-		t.Helper()
-		for _, a := range tt.AccessAll() {
-			switch a.Role {
-			case ui.RoleTextField, ui.RoleComboBox, ui.RolePopUpButton, ui.RoleRadioGroup:
-				t.Errorf("%s: a desktop control (role %v) %q on a phone", where, a.Role, a.Name)
-			}
-		}
-	}
-	open := func(key string, rows ...string) {
-		t.Helper()
-		s.navigate(env.Settings, key)
-		tt.Frame()
-		noForms(key)
-		for _, r := range rows {
-			if !envtestHasScrolled(tt, i18n.T(r)) {
-				t.Errorf("%s: no row %q: %q", key, r, tt.Texts())
-			}
-			noForms(key)
-		}
-		s.navigate(env.Settings, key) // back to the top
-		tt.Frame()
-	}
-	pushed := func(title string) {
-		t.Helper()
-		if got := s.phoneTitle(); got != i18n.T(title) {
-			t.Fatalf("pushed %q, want %q: %q", got, title, tt.Texts())
-		}
-	}
-	back := func() {
-		t.Helper()
-		if !s.phoneBack() {
-			t.Fatal("nothing to go back from")
-		}
-		tt.Frame()
-	}
-	applyBar := i18n.T("有未应用的更改。应用时会重新生成配置、校验，并让内核重新加载。")
-	typeInto := func(label, text string) {
-		t.Helper()
-		in, ok := tt.AccessByRole(ui.RoleTextField, i18n.T(label))
-		if !ok {
-			t.Fatalf("no field %q: %q", label, tt.Texts())
-		}
-		if in.Bounds.W < 300 {
-			t.Errorf("field %q is %v pt wide: not the screen's width", label, in.Bounds.W)
-		}
-		tapAt(tt, in.Bounds)
-		tt.Key(0, ui.KeyEnd)
-		tt.Type(text)
-		tt.Frame()
-	}
-
-	// DNS: the source and the mode are choices, the lists editors, the
-	// per-domain servers a row each with 添加 at the end.
-	open("dns", "DNS 设置来源", "模式", "上游服务器", "按域名指定服务器", "自定义 hosts")
-	phoneClick(t, tt, i18n.T("DNS 设置来源"))
-	pushed("DNS 设置来源")
-	phoneClick(t, tt, i18n.T("由澜流接管"))
-	if s.phoneTitle() != settingsTitle("dns") || !tt.HasText(applyBar) {
-		t.Fatalf("choosing 由澜流接管: title %q, no 应用 bar: %q", s.phoneTitle(), tt.Texts())
-	}
-	noForms("dns (taken over)")
-	phoneClick(t, tt, i18n.T("上游服务器"))
-	pushed("上游服务器")
-	back()
-	phoneClick(t, tt, "geosite:geolocation-!cn")
-	pushed("按域名指定服务器")
-	if !tt.HasText(i18n.T("删除此项")) {
-		t.Fatalf("a server's editor has no 删除此项: %q", tt.Texts())
-	}
-	back()
-	phoneClick(t, tt, i18n.T("添加服务器…"))
-	pushed("按域名指定服务器")
-	typeInto("域名或规则集", "+.example.com")
-	back()
-	if !envtestHasScrolled(tt, "+.example.com") {
-		t.Fatalf("the added server has no row: %q", tt.Texts())
-	}
-	phoneClick(t, tt, "+.example.com")
-	phoneClick(t, tt, i18n.T("删除此项"))
-	if s.phoneTitle() != settingsTitle("dns") || tt.HasText("+.example.com") {
-		t.Fatalf("删除此项 left %q: %q", s.phoneTitle(), tt.Texts())
-	}
-
-	phoneClick(t, tt, i18n.T("放弃")) // the 应用 bar's: no prompt on the way out
-
-	// 嗅探: each protocol's switch, its ports a row pushing their editor.
-	open("sniffer", "嗅探设置来源", "HTTP 端口", "QUIC 端口", "强制嗅探的域名")
-	phoneClick(t, tt, i18n.T("嗅探设置来源"))
-	phoneClick(t, tt, i18n.T("由澜流接管"))
-	phoneClick(t, tt, i18n.Tf("%s 端口", "HTTP"))
-	pushed(i18n.Tf("%s 端口", "HTTP"))
-	typeInto(i18n.Tf("%s 端口", "HTTP"), ", 81")
-	back()
-	if !envtestHasScrolled(tt, "80, 8080-8880, 81") || !tt.HasText(applyBar) {
-		t.Fatalf("the ports' edit does not show or bring the 应用 bar: %q", tt.Texts())
-	}
-
-	phoneClick(t, tt, i18n.T("放弃"))
-
-	// 覆写: an entry a row pushing its page, the ways to add action rows.
-	open("override", "去广告规则", "新建…", "从链接导入…", "订阅使用的覆写", "运行时配置")
-	phoneClick(t, tt, "去广告规则")
-	pushed("去广告规则")
-	for _, want := range []string{"编辑 YAML…", "更新", "复制链接", "删除覆写"} {
-		if !envtestHasScrolled(tt, i18n.T(want)) {
-			t.Errorf("an override's page has no %q: %q", want, tt.Texts())
-		}
-	}
-	back()
-	phoneClick(t, tt, i18n.T("从链接导入…"))
-	pushed("从链接导入覆写")
-	back()
-
-	// 高级: pop-up menus are choices, the fields editors.
-	open("advanced", "IPv6", "TCP 保活间隔", "地理数据加载", "缓存算法", "备用服务器 · 按 GeoIP 过滤")
-	phoneClick(t, tt, i18n.T("地理数据加载"))
-	pushed("地理数据加载")
-	phoneClick(t, tt, i18n.T("省内存"))
-	if !tt.HasText(applyBar) {
-		t.Fatalf("a choice does not bring the 应用 bar: %q", tt.Texts())
-	}
-	phoneClick(t, tt, i18n.T("TCP 保活间隔"))
-	pushed("TCP 保活间隔")
-	typeInto("TCP 保活间隔", "30")
-	back()
-	if !envtestHasScrolled(tt, "30") {
-		t.Fatalf("TCP 保活间隔 does not show 30: %q", tt.Texts())
-	}
-}
-
-// TestPhoneSettingsGeneralKernel: 常规 and 内核 on a phone are list rows —
-// no text field, pop-up menu or segmented control on the lists, a row per
-// action — and a row pushes its editor (saved on 完成, kept open on a bad
-// value) or its choices.
-func TestPhoneSettingsGeneralKernel(t *testing.T) {
-	api, s, tt := newPhoneTest(t)
-	open := func(key string) {
-		t.Helper()
-		s.phoneHub = false
-		s.navigate(env.Settings, key)
-		tt.Frame()
-	}
-	for _, sec := range []struct {
-		key  string
-		want []string
-	}{
-		{"general", []string{"外观", "导出设置…", "导入设置…", "导出诊断信息…", "清理缓存", "上报地址", "访问令牌"}},
-		{"sync", []string{"同步位置", "服务器地址", "保留份数", "立即备份", "测试连接", "服务器上的备份"}},
-		{"kernel", []string{"内核版本", "日志级别", "GeoIP 数据库", "GEOIP 规则使用", "自动更新", "更新地理数据库", "GitHub 镜像", "镜像测速"}},
-	} {
-		open(sec.key)
-		seen := map[string]bool{}
-		for range 15 {
-			for _, txt := range tt.Texts() {
-				seen[txt] = true
-			}
-			for _, a := range tt.AccessAll() {
-				if a.Role == ui.RoleTabList && a.Name == i18n.T("页面") {
-					continue // the shell's bottom bar
-				}
-				switch a.Role {
-				case ui.RoleTextField, ui.RoleComboBox, ui.RolePopUpButton, ui.RoleTabList:
-					t.Errorf("%s: a desktop control on a phone: %v %q", sec.key, a.Role, a.Name)
-				}
-			}
-			tt.Scroll(195, 400, 0, 300)
-			tt.Advance(time.Second)
-			tt.Frame()
-		}
-		for _, w := range sec.want {
-			if !seen[i18n.T(w)] {
-				t.Errorf("%s: no %q row", sec.key, w)
-			}
-		}
-		// Android trims capture and the core restart; iOS keeps them.
-		trimmed := map[string]string{"general": "抓包（HTTPS 解密）", "kernel": "重启内核"}
-		if txt, ok := trimmed[sec.key]; ok && seen[i18n.T(txt)] != !env.Material() {
-			t.Errorf("%s: %q shown = %v on look %v", sec.key, txt, seen[i18n.T(txt)], mobile.Current())
-		}
-	}
-
-	// An editor: 用户名 saves on 完成.
-	open("sync")
-	phoneClick(t, tt, i18n.T("用户名"))
-	if got := s.phoneTitle(); got != i18n.T("用户名") {
-		t.Fatalf("用户名 pushed %q", got)
-	}
-	in, ok := tt.AccessByRole(ui.RoleTextField, i18n.T("用户名"))
-	if !ok || in.Bounds.W < 300 {
-		t.Fatalf("no full-width input: %+v %v", in.Bounds, ok)
-	}
-	tt.ClickAt(in.Bounds.X+in.Bounds.W/2, in.Bounds.Y+in.Bounds.H/2)
-	tt.Type("alice")
-	tt.Frame()
-	phoneClick(t, tt, i18n.T("完成"))
-	if got := api.Settings().WebDAV.User; got != "alice" {
-		t.Fatalf("用户名 saved %q", got)
-	}
-	if got := s.phoneTitle(); got != i18n.T("同步") {
-		t.Fatalf("完成 left %q open", got)
-	}
-
-	// A bad address keeps the editor open with its error.
-	phoneClick(t, tt, i18n.T("服务器地址"))
-	in, _ = tt.AccessByRole(ui.RoleTextField, i18n.T("服务器地址"))
-	tt.ClickAt(in.Bounds.X+in.Bounds.W/2, in.Bounds.Y+in.Bounds.H/2)
-	tt.Type("ftp://nas")
-	tt.Frame()
-	phoneClick(t, tt, i18n.T("完成"))
-	if s.phoneTitle() != i18n.T("服务器地址") || !tt.HasText(i18n.T("WebDAV 地址须是以 http:// 或 https:// 开头的完整地址")) {
-		t.Fatalf("a bad address closed the editor: %q %q", s.phoneTitle(), tt.Texts())
-	}
-	if api.Settings().WebDAV.URL != "" {
-		t.Fatalf("a bad address was saved: %q", api.Settings().WebDAV.URL)
-	}
-
-	// A choice: 日志级别 › 调试.
-	open("kernel")
-	phoneClick(t, tt, i18n.T("日志级别"))
-	if got := s.phoneTitle(); got != i18n.T("日志级别") {
-		t.Fatalf("日志级别 pushed %q", got)
-	}
-	phoneClick(t, tt, i18n.T("调试"))
-	if got := api.Settings().LogLevel; got != "debug" {
-		t.Fatalf("日志级别 saved %q", got)
-	}
-}
-
-func TestAndroidMaterialUIAndFeatures(t *testing.T) {
-	mobile.SetLook(mobile.Material)
-	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
-
-	api, s, tt := newPhoneTest(t)
-	s.navigate(env.Overview, "")
-	tt.Frame()
-
-	// 1. FlClash-inspired Material 3 Bento Home dashboard.
-	sw, ok := tt.AccessByRole(ui.RoleSwitch, i18n.T("断开 VPN"))
-	if !ok {
-		sw, ok = tt.AccessByRole(ui.RoleSwitch, i18n.T("连接 VPN"))
-	}
-	if !ok || sw.Bounds.W < 100 || sw.Bounds.H < 100 {
-		t.Fatalf("missing large VPN hero switch: %+v %v", sw.Bounds, ok)
-	}
-	for _, want := range []string{"实时速度", "分流统计", "代理", "直连", "活动连接", "本次流量", "分应用代理", "电池策略"} {
-		if !envtestHasScrolled(tt, i18n.T(want)) {
-			t.Errorf("Material Home missing %q: %q", want, tt.Texts())
-		}
-	}
-
-	clickSwitch := func(label string) {
-		t.Helper()
-		bar, _ := tt.AccessByRole(ui.RoleTab, i18n.T("设置"))
-		barTop := bar.Bounds.Y
-		tt.Advance(time.Second)
-		tt.Frame()
-		for range 16 {
-			info, ok := tt.AccessByRole(ui.RoleSwitch, label)
-			if ok && info.Bounds.W > 0 && info.Bounds.H > 0 && info.Bounds.Y >= 100 && info.Bounds.Y+info.Bounds.H <= barTop-20 {
-				x, y := info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2
-				tt.FingerDown(x, y)
-				tt.FingerUp(x, y)
-				tt.Frame()
-				time.Sleep(30 * time.Millisecond)
-				tt.Frame()
-				return
-			}
-			dy := float32(200)
-			if ok && (info.Bounds.Y < 100 || (info.Bounds.H == 0 && info.Bounds.Y < barTop/2)) {
-				dy = -200
-			}
-			tt.Scroll(195, 400, 0, dy)
-			tt.Advance(time.Second)
-			tt.Frame()
-			tt.Frame()
-		}
-		t.Fatalf("switch %q not reachable: %q", label, tt.Texts())
-	}
-
-	// 2. Per-app proxy flow: smart auto-select presets (blocklist domestic + allowlist overseas) + icons + manual clear.
-	s.navigate(env.Overview, "")
-	tt.Frame()
-	phoneClick(t, tt, i18n.T("分应用代理"))
-	if got := s.phoneTitle(); got != i18n.T("分应用代理") {
-		t.Fatalf("expected pushed 分应用代理 page, got %q", got)
-	}
-	if png := api.AppIcon("com.android.chrome"); len(png) < 8 || string(png[:4]) != "\x89PNG" {
-		t.Fatalf("expected valid PNG from fake AppIcon, got %d bytes", len(png))
-	}
-	phoneClick(t, tt, i18n.T("自动绕过国内应用（推荐）"))
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		st := api.Settings().Android
-		if st.AppProxyMode == model.AndroidAppProxyBlocklist && st.BypassSystemApps && len(st.AppProxyPackages) == 2 && tt.HasText("Chrome") {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-		tt.Frame()
-	}
-	gotAutoBlock := api.Settings().Android
-	if gotAutoBlock.AppProxyMode != model.AndroidAppProxyBlocklist || !gotAutoBlock.BypassSystemApps ||
-		strings.Join(gotAutoBlock.AppProxyPackages, ",") != "com.eg.android.AlipayGphone,com.tencent.mm" {
-		t.Fatalf("smart auto-bypass preset failed: %+v", gotAutoBlock)
-	}
-
-	phoneClick(t, tt, i18n.T("仅代理已选应用"))
-	for range 15 {
-		if api.Settings().Android.AppProxyMode == model.AndroidAppProxyAllowlist {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-		tt.Frame()
-	}
-	phoneClick(t, tt, i18n.T("自动选取"))
-	for range 20 {
-		if len(api.Settings().Android.AppProxyPackages) == 4 {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-		tt.Frame()
-	}
-	gotAutoAllow := api.Settings().Android.AppProxyPackages
-	if strings.Join(gotAutoAllow, ",") != "com.android.chrome,com.google.android.youtube,com.twitter.android,org.telegram.messenger" {
-		t.Fatalf("allowlist auto-select = %v", gotAutoAllow)
-	}
-	clickSwitch(i18n.T("显示系统应用"))
-	if !envtestHasScrolled(tt, "Settings") {
-		t.Fatalf("system app Settings not shown after toggling 显示系统应用: %q", tt.Texts())
-	}
-	phoneClick(t, tt, i18n.T("清空"))
-	for range 15 {
-		if len(api.Settings().Android.AppProxyPackages) == 0 {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-		tt.Frame()
-	}
-	if got := api.Settings().Android.AppProxyPackages; len(got) != 0 {
-		t.Fatalf("expected AppProxyPackages cleared, got %v", got)
-	}
-	// Verify per-app proxy search + cache invalidation + draft toggle.
-	phoneClick(t, tt, i18n.T("搜索应用"))
-	tt.Type("YouTube")
-	tt.Frame()
-	if !tt.HasText("YouTube") || tt.HasText("Chrome") {
-		t.Fatalf("expected only YouTube filtered in app proxy search, got %q", tt.Texts())
-	}
-	phoneClick(t, tt, "com.google.android.youtube")
-	if !tt.HasText(i18n.Tf("应用更改（已选 %d）", 1)) {
-		t.Fatalf("expected draft apply button after selecting YouTube: %q", tt.Texts())
-	}
-	phoneClick(t, tt, i18n.T("放弃"))
-	// Clear search query to verify cached list restores Chrome.
-	phoneClick(t, tt, "Clear")
-	tt.Frame()
-	if !tt.HasText("Chrome") {
-		t.Fatalf("expected Chrome restored after clearing search query: %q", tt.Texts())
-	}
-
-	// 3. Notification & Battery controls in 设置 › 常规.
-	s.phoneHub = false
-	s.navigate(env.Settings, "advanced")
-	tt.Frame()
-	tt.Frame()
-	// Top bar title on Material pushed pages sits beside the back button (no 88pt iOS gap).
-	if hdr, ok := tt.Find(i18n.T("高级")); !ok || hdr.X > 80 || hdr.Y >= 105 {
-		t.Fatalf("expected Material pushed title near back button (X <= 80, Y < 105), got ok=%v bounds=%+v", ok, hdr)
-	}
-	s.navigate(env.Settings, "general")
-	tt.Frame()
-	for _, want := range []string{"通知栏实时速度", "电池策略", "保持后台唤醒锁", "系统电池优化", "请求忽略电池优化…"} {
-		if !envtestHasScrolled(tt, i18n.T(want)) {
-			t.Errorf("Material Settings general missing %q: %q", want, tt.Texts())
-		}
-	}
-	s.phoneHub = false
-	s.navigate(env.Settings, "general")
-	tt.Frame()
-	for range 15 {
-		for _, a := range tt.AccessAll() {
-			if a.Role == ui.RoleTabList && a.Name == i18n.T("页面") {
-				continue
-			}
-			switch a.Role {
-			case ui.RoleTextField, ui.RoleComboBox, ui.RolePopUpButton, ui.RoleTabList:
-				t.Errorf("Material general: desktop control %v %q on phone", a.Role, a.Name)
-			}
-		}
-		tt.Scroll(195, 400, 0, 300)
-		tt.Advance(200 * time.Millisecond)
-		tt.Frame()
-	}
-
-	s.navigate(env.Settings, "general")
-	tt.Frame()
-	// Verify MaterialSwitchRow is full-row tappable (scroll back into view, then tap on left label area).
-	var swNotify ui.AccessInfo
-	var swOK bool
-	for range 16 {
-		swNotify, swOK = tt.AccessByRole(ui.RoleSwitch, i18n.T("通知栏实时速度"))
-		if swOK && swNotify.Bounds.W > 0 && swNotify.Bounds.H > 0 && swNotify.Bounds.Y >= 110 {
-			break
-		}
-		tt.Scroll(195, 400, 0, -250)
-		tt.Advance(time.Second)
-		tt.Frame()
-	}
-	if !swOK || swNotify.Bounds.W < 250 {
-		t.Fatalf("expected full-width MaterialSwitchRow for 通知栏实时速度, got ok=%v bounds=%+v", swOK, swNotify.Bounds)
-	}
-	tt.FingerDown(swNotify.Bounds.X+24, swNotify.Bounds.Y+swNotify.Bounds.H/2)
-	tt.FingerUp(swNotify.Bounds.X+24, swNotify.Bounds.Y+swNotify.Bounds.H/2)
-	tt.Frame()
-	time.Sleep(30 * time.Millisecond)
-	tt.Frame()
-	s.navigate(env.Settings, "general")
-	tt.Frame()
-	clickSwitch(i18n.T("保持后台唤醒锁"))
-	s.navigate(env.Settings, "general")
-	tt.Frame()
-	phoneClick(t, tt, i18n.T("电池策略"))
-	phoneClick(t, tt, i18n.T("省电"))
-	phoneClick(t, tt, i18n.T("请求忽略电池优化…"))
-	for range 20 {
-		set := api.Settings().Android
-		bat := api.AndroidBatteryStatus()
-		if !set.NotifySpeed && set.WakeLock && set.BatteryMode == model.AndroidBatteryPowerSaver && bat.IgnoringOptimizations {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-		tt.Frame()
-	}
-	gotAndroid := api.Settings().Android
-	if gotAndroid.NotifySpeed || !gotAndroid.WakeLock || gotAndroid.BatteryMode != model.AndroidBatteryPowerSaver {
-		t.Fatalf("unexpected Android settings after UI updates: %+v", gotAndroid)
-	}
-	if !api.AndroidBatteryStatus().IgnoringOptimizations {
-		t.Fatal("expected battery optimization exemption after clicking request")
-	}
-
-	// 4. English Material 3 coverage across Bento Home, Settings, and pushed App-Proxy page.
-	t.Run("english-material", func(t *testing.T) {
-		i18n.SetLang(i18n.EN)
-		t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-		c := &englishChecker{t: t, data: append(api.DataStrings(), i18n.Autonym(i18n.ZH), "Chrome", "Telegram", "YouTube", "WeChat", "Alipay", "X", "Settings", "Android System WebView"), seen: map[string]bool{}}
-		for _, p := range []env.Page{env.Overview, env.Proxies, env.Subs} {
-			s.phoneHub = false
-			s.navigate(p, "")
-			c.frame("material "+string(p), tt)
-		}
-		s.phoneShowHub()
-		c.frame("material settings hub", tt)
-		for _, key := range []string{"general", "proxy", "proxy:app-proxy"} {
-			s.phoneHub = false
-			s.navigate(env.Settings, key)
-			tt.Frame()
-			time.Sleep(30 * time.Millisecond)
-			c.frame("material settings "+key, tt)
-		}
-	})
 }
 
 func TestAndroidPhoneNoOverflowAndDayNight(t *testing.T) {
@@ -1783,13 +553,16 @@ func TestAndroidPhoneNoOverflowAndDayNight(t *testing.T) {
 
 			s.navigate(env.Conns, "")
 			tt.Frame()
-			checkBounds(prefix+"/activity-conns", false)
+			checkBounds(prefix+"/conns", false)
 
 			s.navigate(env.Logs, "")
 			tt.Frame()
-			checkBounds(prefix+"/activity-logs", false)
+			checkBounds(prefix+"/logs", false)
 
-			s.phoneShowHub()
+			s.phoneShowHub(false)
+			tt.Frame()
+			checkBounds(prefix+"/more", false)
+			s.phoneShowHub(true)
 			tt.Frame()
 			checkBounds(prefix+"/settings-hub", false)
 
@@ -1833,7 +606,12 @@ func TestIOSUnaffectedByAndroidChanges(t *testing.T) {
 		t.Fatalf("iOS Overview showed Android cards: %q", tt.Texts())
 	}
 
-	s.phoneShowHub()
+	s.phoneShowHub(false)
+	tt.Frame()
+	if tt.HasText(i18n.T("分应用代理")) || tt.HasText(i18n.T("电池")) {
+		t.Fatalf("iOS 更多 shows Android's rows: %q", tt.Texts())
+	}
+	s.phoneShowHub(true)
 	tt.Frame()
 	if tt.HasText(i18n.T("全部应用")) || tt.HasText(i18n.T("均衡")) {
 		t.Fatalf("iOS Settings hub showed Android summaries: %q", tt.Texts())
@@ -1875,4 +653,352 @@ func TestIOSUnaffectedByAndroidChanges(t *testing.T) {
 			}
 		}
 	}
+}
+
+// barTop is where the bar of tabs starts.
+func barTop(t *testing.T, tt *ui.Tester) float32 {
+	t.Helper()
+	bar, ok := tt.AccessByRole(ui.RoleTabList, i18n.T("页面"))
+	if !ok {
+		t.Fatalf("no bar of tabs: %q", tt.Texts())
+	}
+	return bar.Bounds.Y
+}
+
+// scrollDown scrolls the page to its end.
+func scrollDown(tt *ui.Tester) {
+	untilStill(tt, 12, func() {
+		tt.Scroll(195, 400, 0, 1500)
+		tt.Advance(time.Second)
+		tt.Frame()
+		tt.Frame()
+	})
+}
+
+// openConn opens the first connection on 连接, which pushes its details.
+func openConn(t *testing.T, s *Shell, tt *ui.Tester) {
+	t.Helper()
+	for _, txt := range tt.Texts() {
+		if strings.HasSuffix(txt, ":443") {
+			r, _ := tt.Find(txt)
+			tapAt(tt, r)
+			break
+		}
+	}
+	if _, ok := s.phoneSub(); !ok {
+		t.Fatalf("no connection opened: %q", tt.Texts())
+	}
+}
+
+// TestPhoneTabReselect: a tap on the chosen tab goes back to its first level
+// and to its start.
+func TestPhoneTabReselect(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		_, s, tt := newPhoneTest(t)
+		tt.SetSize(390, 500) // every page is longer
+		more := i18n.T("更多")
+		for _, tab := range []string{env.Title(env.Overview), env.Title(env.Proxies), env.Title(env.Subs), more} {
+			tapTab(t, tt, tab)
+			settlePhone(tt)
+			start := tt.AccessAll()
+			tt.Scroll(195, 250, 0, 160)
+			settlePhone(tt)
+			if y := s.phoneScroll(s.phoneKey()).Y; y < env.LargeTitleHeight {
+				t.Fatalf("%s did not scroll: %v", tab, y)
+			}
+			tapTab(t, tt, tab)
+			settlePhone(tt)
+			if y := s.phoneScroll(s.phoneKey()).Y; y > 0.5 {
+				t.Errorf("%s stays at %v", tab, y)
+			}
+			if now := tt.AccessAll(); len(now) != len(start) {
+				t.Errorf("%s did not come back to its start", tab)
+			}
+		}
+		// Out of a pushed page to 更多, out of a connection to the list.
+		phoneClick(t, tt, env.Title(env.Rules))
+		tapTab(t, tt, more)
+		if !s.phoneHub || s.phoneTitle() != more {
+			t.Fatalf("更多 from 规则 shows %q", s.phoneTitle())
+		}
+		s.navigate(env.Conns, "")
+		tt.Frame()
+		openConn(t, s, tt)
+		tapTab(t, tt, env.Title(env.Conns))
+		if _, ok := s.phoneSub(); ok || s.Page() != env.Conns {
+			t.Fatalf("连接 again shows %q", s.phoneTitle())
+		}
+	})
+}
+
+// TestPhoneBarCoversNothing: a page scrolled to its end shows its last row
+// above the bar of tabs, on every page, in 设置's sections and on a page that
+// a page pushed.
+func TestPhoneBarCoversNothing(t *testing.T) {
+	type place struct {
+		page env.Page
+		arg  string
+	}
+	const detail = "detail" // of the first connection
+	places := []place{{phoneMorePage, ""}, {phoneSettingsPage, ""}, {env.Aggregate, "new"}, {env.Conns, detail}}
+	for _, p := range phonePages {
+		places = append(places, place{p, ""})
+	}
+	for _, key := range phoneSettingsTabs {
+		places = append(places, place{env.Settings, key})
+	}
+	mobileLooks(t, func(t *testing.T) {
+		places := places
+		if !env.Material() { // Android has no 抓包
+			places = append(slices.Clone(places), place{env.Capture, ""})
+		}
+		for _, p := range places {
+			_, s, tt := newPhoneTest(t)
+			open := func() {
+				switch {
+				case p.page == phoneMorePage || p.page == phoneSettingsPage:
+					s.phoneShowHub(p.page == phoneSettingsPage)
+				case p.arg == detail:
+					s.navigate(p.page, "")
+					tt.Frame()
+					openConn(t, s, tt)
+				default:
+					s.navigate(p.page, p.arg)
+				}
+				settlePhone(tt)
+			}
+			// The last line of the page, in a window that shows all of it.
+			lowest := func() (last string, at ui.Rect) {
+				top := barTop(t, tt)
+				tabs := map[string]bool{i18n.T("页面"): true}
+				for _, b := range s.phoneButtons() {
+					tabs[b.Label], tabs[b.Badge] = true, true
+				}
+				for _, txt := range tt.Texts() {
+					r, ok := tt.Find(txt)
+					if r.H > 400 { // the name of a table or a list, over all of it
+						continue
+					}
+					if ok && r.H > 0 && !(tabs[txt] && r.Y >= top) && r.Y+r.H > at.Y+at.H {
+						last, at = txt, r
+					}
+				}
+				return last, at
+			}
+			tt.SetSize(390, 6000)
+			open()
+			last, whole := lowest()
+			high := 844
+			if p.arg == detail { // short: it has to scroll
+				high = 600
+			}
+			tt.SetSize(390, high)
+			settlePhone(tt)
+			if p.arg == detail && whole.Y+whole.H <= barTop(t, tt) {
+				t.Errorf("%s %s: %q shows without scrolling", p.page, p.arg, last)
+			}
+			scrollDown(tt)
+			top := barTop(t, tt)
+			if got, at := lowest(); at.Y+at.H > top+0.5 {
+				t.Errorf("%s %s: %q ends at %v, the bar starts at %v", p.page, p.arg, got, at.Y+at.H, top)
+			}
+			if r, ok := tt.Find(last); !ok || r.H < whole.H-0.5 {
+				t.Errorf("%s %s: at the end %q is %+v, want it whole: %+v", p.page, p.arg, last, r, whole)
+			}
+		}
+	})
+}
+
+// TestPhoneKeyboardHidesBar: the bar of tabs is gone while the keyboard is
+// up, and leaves the page its room.
+func TestPhoneKeyboardHidesBar(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		_, s, tt := newPhoneTest(t)
+		s.navigate(env.Logs, "")
+		tt.Frame()
+		tt.SetInsets(47, 0, 336, 0)
+		settlePhone(tt)
+		if _, ok := tt.AccessByRole(ui.RoleTabList, i18n.T("页面")); ok {
+			t.Fatal("the bar of tabs shows over the keyboard")
+		}
+		tt.SetInsets(47, 0, 34, 0)
+		settlePhone(tt)
+		barTop(t, tt)
+	})
+}
+
+// TestPhoneBarPlace: a capsule off the screen's edges on an iPhone, the whole
+// width down to the screen's end on Android; and what lies under the bar
+// takes no tap that lands on it.
+func TestPhoneBarPlace(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		for _, inset := range []float32{34, 0} {
+			_, s, tt := newPhoneTest(t)
+			tt.SetInsets(47, 0, inset, 0)
+			tt.Frame()
+			bar, _ := tt.AccessByRole(ui.RoleTabList, i18n.T("页面"))
+			want := ui.Rect{X: 16, Y: 844 - 22 - 62, W: 390 - 32, H: 62}
+			if env.Material() {
+				want = ui.Rect{X: 0, Y: 844 - inset - 70, W: 390, H: 70 + inset}
+			}
+			if bar.Bounds != want {
+				t.Errorf("inset %v: the bar is at %+v, want %+v", inset, bar.Bounds, want)
+			}
+			// Between two tabs, over the page's cards.
+			tapAt(tt, ui.Rect{X: want.X + want.W/2, Y: want.Y + 1, W: 1, H: 1})
+			if s.Page() != env.Overview && s.Page() != env.Subs {
+				t.Errorf("a tap on the bar's edge shows %s", s.Page())
+			}
+		}
+	})
+}
+
+// TestPhoneTitle: every page has a large title, which gives way to a small
+// one in the top bar as the page scrolls, the same in both looks.
+func TestPhoneTitle(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		_, s, tt := newPhoneTest(t)
+		title := func() ui.AccessInfo {
+			t.Helper()
+			a, ok := tt.AccessByRole(ui.RoleHeading, s.phoneTitle())
+			if !ok {
+				t.Fatalf("no title %q: %q", s.phoneTitle(), tt.Texts())
+			}
+			return a
+		}
+		for _, p := range []env.Page{env.Overview, env.Proxies, env.Subs, env.Conns, phoneMorePage} {
+			if p == phoneMorePage {
+				s.phoneShowHub(false)
+			} else {
+				s.navigate(p, "")
+			}
+			tt.Frame()
+			if a := title(); a.Bounds.X != 16 || a.Bounds.H < 36 {
+				t.Errorf("%s: the title is %+v", p, a.Bounds)
+			}
+		}
+		tt.SetSize(390, 500)
+		settlePhone(tt)
+		tt.Scroll(195, 250, 0, 200)
+		settlePhone(tt)
+		if a := title(); a.Bounds.H > 30 || a.Bounds.Y < 47 {
+			t.Errorf("scrolled, the title is %+v", a.Bounds)
+		}
+		s.navigate(env.Rules, "")
+		tt.Frame()
+		if a := title(); a.Bounds.X < 60 || a.Bounds.X > 80 {
+			t.Errorf("a pushed page's title is %+v", a.Bounds)
+		}
+	})
+}
+
+// TestPhoneCapsule: the top bar's actions are TouchSize squares side by side
+// in one capsule, and a page without any has none.
+func TestPhoneCapsule(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		_, s, tt := newPhoneTest(t)
+		s.navigate(env.Conns, "")
+		tt.Frame()
+		x := float32(390 - 16 - 3*env.TouchSize)
+		for _, name := range []string{"筛选连接", "暂停", "更多"} {
+			var a ui.AccessInfo
+			for _, b := range tt.AccessAll() {
+				if b.Name == i18n.T(name) && b.Role != ui.RoleTab && b.Bounds.Y < 100 {
+					a = b
+				}
+			}
+			if a.Bounds.X != x || a.Bounds.W != env.TouchSize || a.Bounds.H != env.TouchSize {
+				t.Errorf("%s is at %+v, want x %v", name, a.Bounds, x)
+			}
+			x += env.TouchSize
+		}
+		// Nothing but the page's ground at the end of the bar: 更多 has no
+		// actions, and an iPhone's 概览 draws none.
+		empty := []func(){func() { s.phoneShowHub(false) }}
+		if !env.Material() {
+			empty = append(empty, func() { s.navigate(env.Overview, "") })
+		}
+		for _, open := range empty {
+			open()
+			settlePhone(tt)
+			img := tt.Image()
+			k := img.Bounds().Dx() / 390
+			ground := img.RGBAAt(200*k, 50*k)
+			for px := 200; px < 390; px++ {
+				for py := 48; py < 102; py++ {
+					if c := img.RGBAAt(px*k, py*k); c != ground {
+						t.Fatalf("%s's bar has %v at %d,%d", s.phoneTitle(), c, px, py)
+					}
+				}
+			}
+		}
+	})
+}
+
+// primaryPage is a page with a primary button (env.PhonePrimary).
+type primaryPage struct{ pageView }
+
+func (primaryPage) PhoneActions(c *ui.Context) { env.IconButton(c, nil, "more", i18n.T("更多")) }
+
+func (primaryPage) PhonePrimary() *env.Btn { return &env.Btn{Icon: "plus", Label: i18n.T("导入")} }
+
+// TestPhonePrimary: a page's primary button is the top bar's last, after the
+// capsule.
+func TestPhonePrimary(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		_, s, tt := newPhoneTest(t)
+		s.pages[env.Rules] = primaryPage{s.getPage(env.Rules)}
+		s.navigate(env.Rules, "")
+		tt.Frame()
+		b, ok := tt.AccessByRole(ui.RoleButton, i18n.T("导入"))
+		if !ok || b.Bounds.X+b.Bounds.W != 390-16 || b.Bounds.W != env.TouchSize || b.Bounds.H != env.TouchSize {
+			t.Fatalf("the primary button is %+v %v", b.Bounds, ok)
+		}
+		more, ok := tt.AccessByRole(ui.RoleButton, i18n.T("更多"))
+		if !ok || more.Bounds.X+more.Bounds.W != b.Bounds.X-12 {
+			t.Fatalf("the capsule's button is %+v %v", more.Bounds, ok)
+		}
+	})
+}
+
+// TestPhoneTabLabels: the bar gives every label its room, also English ones
+// on the narrowest screen.
+func TestPhoneTabLabels(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	i18n.SetLang(i18n.EN)
+	mobileLooks(t, func(t *testing.T) {
+		_, s, tt := newPhoneTest(t)
+		tt.SetSize(360, 780)
+		tt.Frame()
+		for _, b := range s.phoneButtons() {
+			a, ok := tt.AccessByRole(ui.RoleTab, b.Label)
+			// (A letter of 11 points is 6 wide or less, in the mean.)
+			if least := max(env.TouchSize, 6*float32(len(b.Label))); !ok || a.Bounds.W < least || a.Bounds.X+a.Bounds.W > 360 {
+				t.Errorf("%s has %+v, want %v wide", b.Label, a.Bounds, least)
+			}
+		}
+	})
+}
+
+// TestPhoneToastAboveBar: a notification shows above the bar of tabs, whatever
+// the system covers of the screen's end: nothing on an iPhone with a Home
+// button, 21 with the screen on its side, 34 upright.
+func TestPhoneToastAboveBar(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		for _, inset := range []float32{0, 21, 34} {
+			_, s, tt := newPhoneTest(t)
+			tt.SetInsets(47, 0, inset, 0)
+			tt.Frame()
+			s.env.Undoable(deletionOf("办公", nil).Undo)
+			settleToast(tt)
+			b, ok := tt.AccessByRole(ui.RoleButton, i18n.T("撤销|删除"))
+			if !ok {
+				t.Fatalf("no notification: %q", tt.Texts())
+			}
+			// The toast ends 6 under its button, and 12 above the bar.
+			if end, top := b.Bounds.Y+b.Bounds.H+6, barTop(t, tt); end < top-12.5 || end > top-11.5 {
+				t.Errorf("inset %v: the notification ends at %v, the bar starts at %v", inset, end, top)
+			}
+		}
+	})
 }

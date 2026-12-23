@@ -52,7 +52,7 @@ func (s *Shell) toastView(c *ui.Context) {
 		switch {
 		case phone:
 			if bottom <= 120 { // or the keyboard is up, and covers the bar
-				bottom += phoneBarHeight()
+				bottom += phoneBarHeight(bottom)
 			}
 			viewport.AlignItems(ui.Stretch).Padding(0, 12, bottom+12, 12)
 		case touch:
@@ -74,12 +74,13 @@ func (s *Shell) toastView(c *ui.Context) {
 	s.closeToasts(c, shown)
 }
 
-// phoneBarHeight is how high the bar of tabs is above the system's.
-func phoneBarHeight() float32 {
+// phoneBarHeight is how high the bar of tabs is above the system's, which is
+// bottom high.
+func phoneBarHeight(bottom float32) float32 {
 	if env.Material() {
-		return 80
+		return phoneTabHigh + 16
 	}
-	return 49
+	return phoneBarBottom + phoneBarHigh - bottom
 }
 
 // closeToasts closes the notifications of deletions that are over, and those

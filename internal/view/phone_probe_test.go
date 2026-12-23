@@ -225,7 +225,7 @@ func TestPhoneProbeLeavesExits(t *testing.T) {
 		if s.phoneTitle() != i18n.T("出口") {
 			t.Fatalf("title %q", s.phoneTitle())
 		}
-		tapTab(t, tt, i18n.T("首页"))
+		tapTab(t, tt, env.Title(env.Overview))
 		settlePhone(tt)
 		if s.Page() != env.Overview {
 			t.Fatalf("page %q", s.Page())
