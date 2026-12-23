@@ -11,9 +11,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/i18n"
-	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
+
+// reportTime is how a report writes when a group was checked.
+const reportTime = "2006-01-02 15:04:05"
 
 // defaultSaveFile opens the system save dialog for exporting a probe report.
 func defaultSaveFile(defaultName string) (string, bool) {
@@ -42,92 +44,178 @@ func (p *Page) SetReportIO(async func(fn func()), saveFile func(defaultName stri
 	}
 }
 
-// hasReport reports whether the current tab has result data ready to copy or export.
-func (p *Page) hasReport(snap model.ProxySnapshot, target string) bool {
-	switch p.tab {
-	case tabIP:
-		rep, has := p.e.API.Probe().IP[target]
-		return has && !rep.Running && (rep.IP != "" || rep.Error != "")
-	case tabUnlock:
-		rep, has := p.e.API.Probe().Unlock[target]
-		return has && len(rep.Results) > 0
-	default:
-		return len(p.e.API.LeakCheck().Items) > 0
+// hasReport reports whether a group has something to report.
+func (s state) hasReport() bool {
+	for _, g := range s.groups() {
+		if g.checked {
+			return true
+		}
+	}
+	return false
+}
+
+// report writes the groups down as Markdown. Unless full it is redacted.
+func (s state) report(full bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n", i18n.Tf("检测报告 · %s", targetLabel(s.target)))
+	for _, g := range s.groups() {
+		writeGroup(&b, g, full)
+	}
+	if full {
+		return b.String()
+	}
+	return redact(b.String(), s.secrets())
+}
+
+func writeGroup(b *strings.Builder, g group, full bool) {
+	fmt.Fprintf(b, "\n## %s\n\n", g.title)
+	if !g.checked {
+		if g.failed {
+			fmt.Fprintf(b, "%s: %s\n", i18n.T("未检测"), g.hint)
+		} else {
+			fmt.Fprintf(b, "%s\n", i18n.T("未检测"))
+		}
+		return
+	}
+	if g.at != "" {
+		fmt.Fprintf(b, "- %s: %s\n", i18n.T("检查时间"), g.at)
+	}
+	if g.hint != "" {
+		fmt.Fprintf(b, "- %s\n", g.hint)
+	}
+	if g.id == groupUnlock {
+		writeServices(b, g.rows)
+		return
+	}
+	for _, r := range g.rows {
+		head := "###"
+		if r.nested {
+			head = "####"
+		}
+		switch {
+		case r.word != "":
+			fmt.Fprintf(b, "\n%s %s — %s\n", head, r.name, r.word)
+		default:
+			fmt.Fprintf(b, "\n%s %s\n", head, r.name)
+		}
+		if r.text != "" && !(r.hint && r.dot == "") {
+			fmt.Fprintf(b, "%s\n", r.text)
+		}
+		if len(r.detail) > 0 {
+			b.WriteString("\n")
+		}
+		for _, d := range r.detail {
+			if full || !d.full {
+				fmt.Fprintf(b, "- %s: %s\n", d.k, d.v)
+			}
+		}
+		for _, n := range r.notes {
+			if n != r.text {
+				fmt.Fprintf(b, "\n> %s\n", n)
+			}
+		}
 	}
 }
 
-// formatReport formats the current tab's result as readable Markdown.
-func (p *Page) formatReport(target string) string {
-	switch p.tab {
-	case tabIP:
-		rep, has := p.e.API.Probe().IP[target]
-		if !has || (rep.IP == "" && rep.Error == "") {
-			return ""
-		}
-		return formatIPReport(target, rep)
-	case tabUnlock:
-		rep, has := p.e.API.Probe().Unlock[target]
-		if !has || len(rep.Results) == 0 {
-			return ""
-		}
-		return formatUnlockReport(target, rep)
-	default:
-		lk := p.e.API.LeakCheck()
-		if len(lk.Items) == 0 {
-			return ""
-		}
-		return formatLeakReport(lk)
+func writeServices(b *strings.Builder, rows []row) {
+	fmt.Fprintf(b, "\n| %s | %s | %s | %s | %s |\n",
+		i18n.T("服务"), i18n.T("结果"), i18n.T("地区"), i18n.T("说明"), i18n.T("耗时"))
+	b.WriteString("| --- | --- | --- | --- | --- |\n")
+	for _, r := range rows {
+		fmt.Fprintf(b, "| %s | %s | %s | %s | %s |\n", mdCell(r.name), mdCell(r.word), mdCell(r.region), mdCell(env.Dash(r.text)), millis(r.millis))
 	}
 }
 
-// reportFileName returns a suggested filename for exporting the current tab's report.
-func (p *Page) reportFileName() string {
-	stamp := time.Now().Format("20060102-1504")
-	return fmt.Sprintf("lanflow-%s-report-%s.md", tabKeys[p.tab], stamp)
+func mdCell(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "|", "\\|")
+	return s
+}
+
+// reportFileName returns a suggested filename for exporting the report.
+func reportFileName() string {
+	return fmt.Sprintf("lanflow-probe-report-%s.md", time.Now().Format("20060102-1504"))
 }
 
 // reportTools renders the 复制报告 and 导出报告 header buttons.
-func (p *Page) reportTools(c *ui.Context, target string, hasRep bool) {
-	e := p.e
-	copyBtn := ui.Button(c.Key("copy-report"), "").Label(i18n.T("复制报告")).Tooltip(i18n.T("复制当前检测报告到剪贴板")).Disabled(!hasRep)
+func (p *Page) reportTools(c *ui.Context, s state) {
+	e, has := p.e, s.hasReport()
+	copyBtn := ui.Button(c.Key("copy-report"), "").Label(i18n.T("复制报告")).Tooltip(i18n.T("复制打码后的检测报告")).Disabled(!has).Shrink(0)
 	copyBtn.Children(func() {
 		e.Kit.Icon(c, "copy", 13)
 		ui.Text(c, i18n.T("复制报告")).SingleLine()
 	})
 	if copyBtn.Clicked() {
-		p.copyReport(c, target)
+		p.copyReport(c, s.target)
 	}
 
-	exportBtn := ui.Button(c.Key("export-report"), "").Label(i18n.T("导出报告")).Tooltip(i18n.T("将当前检测报告保存为文件")).Disabled(!hasRep)
+	exportBtn := ui.Button(c.Key("export-report"), "").Label(i18n.T("导出报告")).Tooltip(i18n.T("将检测报告保存为文件")).Disabled(!has).Shrink(0)
 	exportBtn.Children(func() {
 		e.Kit.Icon(c, "down", 13)
 		ui.Text(c, i18n.T("导出报告")).SingleLine()
 	})
 	if exportBtn.Clicked() {
-		p.exportCurrent(target)
+		p.exporting = true
 	}
 }
 
-// copyReport copies the current tab's report, if any.
+// exportDialog offers the redacted report, and the complete one behind a
+// confirmation.
+func (p *Page) exportDialog(c *ui.Context, target string) {
+	env.Dialog(c, &p.exporting, env.DialogOptions{Title: i18n.T("导出检测报告"), Width: 460}, func() {
+		ui.Text(c, i18n.T("报告默认打码：公网 IPv4 只留前两段，IPv6 只留前 32 位，反向域名只留注册域，节点名写成「节点」。")).FontSize(13)
+	}, func() {
+		if env.DialogButton(ui.Button(c, i18n.T("导出完整报告…")), false).Clicked() {
+			p.exporting = false
+			p.confirmFullReport(target)
+		}
+		ui.Spacer(c)
+		if env.DialogButton(ui.Button(c, i18n.T("取消")), false).Clicked() {
+			p.exporting = false
+		}
+		if env.DialogButton(ui.PrimaryButton(c, i18n.T("导出")), false).Clicked() {
+			p.exporting = false
+			p.exportReport(target, false)
+		}
+	})
+}
+
+// confirmFullReport exports the complete report once the user has agreed to
+// what it holds; it is not even written before.
+func (p *Page) confirmFullReport(target string) {
+	p.e.Confirm(i18n.T("导出完整报告？"), i18n.T("完整报告含本机和出口的完整 IP 地址、反向域名与节点名，看到它的人都能认出你的线路。"), i18n.T("导出"), false, func() {
+		p.exportReport(target, true)
+	})
+}
+
+// reportOf is the report about target as things are now, "" without one.
+func (p *Page) reportOf(target string, full bool) string {
+	s := p.readFor(target, p.e.API.Status())
+	if !s.hasReport() {
+		return ""
+	}
+	return s.report(full)
+}
+
+// copyReport copies the redacted report, if any.
 func (p *Page) copyReport(c *ui.Context, target string) {
-	if txt := p.formatReport(target); txt != "" {
+	if txt := p.reportOf(target, false); txt != "" {
 		c.WriteClipboard(txt)
 		p.e.Toast(i18n.T("已复制"), false)
 	}
 }
 
-// exportCurrent exports the current tab's report, if any.
-func (p *Page) exportCurrent(target string) {
-	if txt := p.formatReport(target); txt != "" {
-		p.exportReport(txt, p.reportFileName())
-	}
-}
-
-// exportReport asks for a destination path and writes content off the UI thread.
-func (p *Page) exportReport(content, defaultName string) {
+// exportReport asks for a destination path and writes the report there off
+// the UI thread.
+func (p *Page) exportReport(target string, full bool) {
 	e := p.e
+	content := p.reportOf(target, full)
+	if content == "" {
+		return
+	}
 	p.async(func() {
-		path, ok := p.saveFile(defaultName)
+		path, ok := p.saveFile(reportFileName())
 		if !ok {
 			return
 		}
@@ -140,156 +228,4 @@ func (p *Page) exportReport(content, defaultName string) {
 		}
 		e.Toast(i18n.Tf("已导出到 %s", filepath.Base(path)), false)
 	})
-}
-
-func leakStatusText(status string) string {
-	switch status {
-	case model.LeakOK:
-		return i18n.T("正常")
-	case model.LeakWarn:
-		return i18n.T("部分")
-	case model.LeakFail:
-		return i18n.T("泄漏")
-	case model.LeakSkipped:
-		return i18n.T("跳过")
-	case model.LeakUnknown:
-		return i18n.T("未确认")
-	default:
-		return i18n.T("未检查")
-	}
-}
-
-func nativeText(native string) string {
-	switch native {
-	case model.NativeYes:
-		return i18n.T("原生")
-	case model.NativeBroadcast:
-		return i18n.T("广播")
-	default:
-		return i18n.T("未知")
-	}
-}
-
-func yesNoText(v bool) string {
-	if v {
-		return i18n.T("是")
-	}
-	return i18n.T("否")
-}
-
-func mdCell(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", " ")
-	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "|", "\\|")
-	return s
-}
-
-// formatLeakReport formats a 泄漏检查 result as readable Markdown.
-func formatLeakReport(lk model.LeakResult) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n", i18n.T("泄漏检查报告"))
-	if !lk.CheckedAt.IsZero() {
-		fmt.Fprintf(&b, "\n- %s: %s\n", i18n.T("检查时间"), lk.CheckedAt.Format("2006-01-02 15:04:05"))
-	}
-	if lk.Error != "" {
-		fmt.Fprintf(&b, "- %s: %s\n", i18n.T("错误"), lk.Error)
-	}
-	for _, it := range lk.Items {
-		name := it.Title
-		if name == "" {
-			name = it.Name
-		}
-		fmt.Fprintf(&b, "\n## %s — %s\n", name, leakStatusText(it.Status))
-		if it.Summary != "" {
-			fmt.Fprintf(&b, "%s\n", it.Summary)
-		}
-		for _, r := range it.Rows {
-			fmt.Fprintf(&b, "- %s: %s\n", r.Label, r.Value)
-		}
-		if it.Detail != "" {
-			fmt.Fprintf(&b, "\n> %s\n", it.Detail)
-		}
-	}
-	return b.String()
-}
-
-// formatIPReport formats an IP 纯净度 result as readable Markdown.
-func formatIPReport(target string, rep model.IPReport) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n", i18n.Tf("IP 纯净度报告 · %s", targetLabel(target)))
-	if !rep.CheckedAt.IsZero() {
-		fmt.Fprintf(&b, "\n- %s: %s\n", i18n.T("检查时间"), rep.CheckedAt.Format("2006-01-02 15:04:05"))
-	}
-	if rep.Error != "" {
-		fmt.Fprintf(&b, "- %s: %s\n", i18n.T("错误"), rep.Error)
-		return b.String()
-	}
-	fmt.Fprintf(&b, "- %s: %s\n", i18n.T("出口 IP"), env.Dash(rep.IP))
-	fmt.Fprintf(&b, "- %s: %s\n", i18n.T("位置"), placeText(false, rep.Place))
-	fmt.Fprintf(&b, "- %s: %s\n", i18n.T("运营商"), orgText(rep.ASN, rep.Org))
-	fmt.Fprintf(&b, "- %s: %s\n", i18n.T("IP 类型"), kindText(rep.Kind))
-	nat := nativeText(rep.Native)
-	if rep.NativeWhy != "" {
-		nat += " (" + rep.NativeWhy + ")"
-	}
-	fmt.Fprintf(&b, "- %s: %s\n", i18n.T("原生 IP"), nat)
-	if rep.Colo != "" {
-		fmt.Fprintf(&b, "- %s: %s\n", i18n.T("CF 机房"), rep.Colo)
-	}
-	if len(rep.SourceNames) > 0 {
-		fmt.Fprintf(&b, "- %s: %s\n", i18n.T("来源"), strings.Join(rep.SourceNames, " · "))
-	}
-	if len(rep.Risk) > 0 || rep.RiskError != "" {
-		fmt.Fprintf(&b, "\n## %s\n", i18n.T("风险评估"))
-		for _, r := range rep.Risk {
-			fmt.Fprintf(&b, "\n### %s\n", i18n.Tf("来源 %s", r.Source))
-			if r.HasScore {
-				fmt.Fprintf(&b, "- %s: %d / 100\n", i18n.T("风险分"), r.Score)
-				fmt.Fprintf(&b, "- %s: %s\n", i18n.T("住宅 IP"), yesNoText(r.Residential))
-				if r.HasBroadcast {
-					fmt.Fprintf(&b, "- %s: %s\n", i18n.T("广播 IP"), yesNoText(r.Broadcast))
-				}
-			}
-			if r.HasFlags {
-				fmt.Fprintf(&b, "- %s: %s\n", i18n.T("代理 / VPN"), yesNoText(r.Proxy))
-				fmt.Fprintf(&b, "- %s: %s\n", i18n.T("机房"), yesNoText(r.Hosting))
-				fmt.Fprintf(&b, "- %s: %s\n", i18n.T("移动网络"), yesNoText(r.Mobile))
-			}
-			if r.RegionOfBlock != "" {
-				fmt.Fprintf(&b, "- %s: %s\n", i18n.T("判定地区"), countryText(r.RegionOfBlock))
-			}
-		}
-		if rep.RiskError != "" {
-			fmt.Fprintf(&b, "\n- %s\n", i18n.Tf("在线来源读取失败：%s", rep.RiskError))
-		}
-	}
-	return b.String()
-}
-
-// formatUnlockReport formats an 解锁检测 result as a Markdown table.
-func formatUnlockReport(target string, rep model.UnlockReport) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n", i18n.Tf("解锁检测报告 · %s", targetLabel(target)))
-	if !rep.CheckedAt.IsZero() {
-		fmt.Fprintf(&b, "\n- %s: %s\n", i18n.T("检查时间"), rep.CheckedAt.Format("2006-01-02 15:04:05"))
-	}
-	if rep.Error != "" {
-		fmt.Fprintf(&b, "- %s: %s\n", i18n.T("错误"), rep.Error)
-	}
-	fmt.Fprintf(&b, "\n| %s | %s | %s | %s | %s |\n",
-		i18n.T("服务"), i18n.T("结果"), i18n.T("地区"), i18n.T("说明"), i18n.T("耗时"))
-	b.WriteString("| --- | --- | --- | --- | --- |\n")
-	for _, r := range rep.Results {
-		ms := "—"
-		if r.Millis > 0 {
-			ms = fmt.Sprintf("%d ms", r.Millis)
-		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n",
-			mdCell(i18n.T(r.Service)),
-			mdCell(unlockText(r.Status)),
-			mdCell(countryText(r.Region)),
-			mdCell(env.Dash(r.Note)),
-			ms)
-	}
-	return b.String()
 }

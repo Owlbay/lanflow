@@ -138,8 +138,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 			s.navigate(env.Rules, "test")
 		})
 		add(palActions, "probe", i18n.T("运行泄漏检查"), "", i18n.Both("运行泄漏检查")+" dns ipv6 webrtc leak", func() {
-			s.navigate(env.Probe, "leak")
-			s.run(api.RunLeakCheck, "")
+			s.navigate(env.Probe, "leak") // the page runs it
 		})
 		add(palActions, "net", i18n.T("检测网站连通性"), "", i18n.Both("检测网站连通性")+" sites connectivity", func() {
 			s.navigate(env.Net, "")

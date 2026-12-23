@@ -1,88 +1,85 @@
 package probe
 
 import (
-	"fmt"
 	"slices"
+	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/i18n"
-	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
 
-// The 检测 page on a phone (docs/phone-ui.md): the tabs stay on the first
-// line; under them, scrolling, the exit (a row that pushes the list of
-// exits), the check's button the screen's width and the results. The
-// report's actions are in the top bar's ⋯ (PhoneActions).
+// The 检测 page on a phone (docs/phone-ui.md): the exit (a row that pushes
+// the list of exits), the one button the screen's width, and the same
+// groups and lines as on the desktop, all scrolling. The report's actions
+// are in the top bar's ⋯ (PhoneActions).
 
-// PhoneActions are the top bar's: ⋯ with 复制报告 and 导出报告, disabled
-// until the tab has a report.
+// PhoneActions are the top bar's: ⋯ with the report's, disabled until there
+// is one.
 func (p *Page) PhoneActions(c *ui.Context) {
-	p.restore() // the bar is drawn before the page
-	e := p.e
-	snap := e.API.Proxies()
-	target := p.current(snap, e.API.Status())
-	has := p.hasReport(snap, target)
-	env.IconButton(c, e.Kit, "more", i18n.T("更多")).Menu(func(m *ui.Menu) {
+	s := p.read()
+	has := s.hasReport()
+	env.IconButton(c, p.e.Kit, "more", i18n.T("更多")).Menu(func(m *ui.Menu) {
 		if m.Item(i18n.T("复制报告")).Disabled(!has).Chosen() {
-			p.copyReport(c, target)
+			p.copyReport(c, s.target)
 		}
 		if m.Item(i18n.T("导出报告")).Disabled(!has).Chosen() {
-			p.exportCurrent(target)
+			p.exportReport(s.target, false)
+		}
+		if m.Item(i18n.T("导出完整报告…")).Disabled(!has).Chosen() {
+			p.confirmFullReport(s.target)
 		}
 	})
 }
 
 // PhoneSub is the pushed list of exits.
 func (p *Page) PhoneSub() (title, parent string, ok bool) {
-	if !p.choosing {
+	if !p.choosing.Load() {
 		return "", "", false
 	}
 	return i18n.T("出口"), i18n.T("检测"), true
 }
 
 // PhonePop closes the list of exits.
-func (p *Page) PhonePop() { p.choosing = false }
+func (p *Page) PhonePop() { p.choosing.Store(false) }
+
+// Hidden is called by the shell when the page goes out of sight: coming
+// back shows the page, not the list of exits it pushed, and follows the
+// main group again unless the user chose an exit. It may run on another
+// goroutine than the UI's (the app going to the background).
+func (p *Page) Hidden() {
+	p.choosing.Store(false)
+	p.kept.Store(nil)
+}
 
 // phoneView draws the page on a phone.
-func (p *Page) phoneView(c *ui.Context, t *ui.Theme, st model.Status, snap model.ProxySnapshot, target string) {
-	if p.choosing {
-		p.phoneExits(c, t, targets(snap), target)
+func (p *Page) phoneView(c *ui.Context, t *ui.Theme, s state) {
+	if p.choosing.Load() {
+		p.phoneExits(c, t, targets(p.e.API.Proxies()), s.target)
 		return
 	}
-	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).Padding(4, env.PhoneGap, 10, env.PhoneGap).Shrink(0).Children(func() {
-			tabs := env.SegmentStrip(c, "probe-tabs", &p.tab, &p.tabsScroll, i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测"))
-			if tabs.Label(i18n.T("检测项目")).Changed() {
-				p.persist()
-			}
-		})
-		// Keyed by the tab: each starts at its top.
-		ui.Scroll(c.Key("phone-probe:" + tabKeys[p.tab])).Grow(1).Basis(0).MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Padding(2, env.PhoneGap, 24, env.PhoneGap).Gap(12).Children(func() {
-				if targetTab(p.tab) {
-					phoneGroup(c, t, "", func() {
-						if env.NavRow(c, p.e.Kit, i18n.T("出口"), "", targetLabel(target)).Clicked() {
-							p.choosing = true
-							p.exitList = ui.ListState{}
-							p.exitList.ScrollTo(slices.Index(targets(snap), target), ui.Center)
-						}
-					})
-					if st.Core != model.CoreRunning && target != model.ProbeDirect {
-						p.e.Kit.Banner(c, "warn", i18n.T("内核未启动：只能检测直连出口。"), nil)
-					}
-				}
-				switch p.tab {
-				case tabIP:
-					p.phoneIP(c, t, target)
-				case tabUnlock:
-					p.phoneUnlock(c, t, target)
-				default:
-					p.phoneLeak(c, t, st)
+	ui.Scroll(c.Key("phone-probe")).Fill().Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Padding(4, env.PhoneGap, 24, env.PhoneGap).Gap(12).Children(func() {
+			phoneGroup(c, t, "", func() {
+				if env.NavRow(c, p.e.Kit, i18n.T("出口"), "", targetLabel(s.target)).Clicked() {
+					opts := targets(p.e.API.Proxies())
+					p.exitList = ui.ListState{}
+					p.exitList.ScrollTo(slices.Index(opts, s.target), ui.Center)
+					p.choosing.Store(true)
 				}
 			})
+			if !s.reachable() {
+				p.e.Kit.Banner(c, "warn", i18n.T("内核未启动：只能检测直连出口。"), nil)
+			}
+			label, disabled, run := p.primary(s)
+			if phonePrimary(c, label, disabled).Clicked() {
+				run()
+			}
+			for _, g := range s.groups() {
+				p.phoneDrawGroup(c, t, s, g)
+			}
+			ui.Text(c, s.footnote()).FontSize(12).TextColor(t.TextMuted).PaddingX(4)
 		})
 	})
 }
@@ -100,7 +97,7 @@ func phoneGroup(c *ui.Context, t *ui.Theme, label string, rows func()) {
 	col.Children(rows)
 }
 
-// phonePrimary is the tab's one button, the screen's width.
+// phonePrimary is the page's one button, the screen's width.
 func phonePrimary(c *ui.Context, label string, disabled bool) ui.Element {
 	if env.Material() {
 		return env.MaterialPrimaryButton(c, label, disabled)
@@ -109,9 +106,136 @@ func phonePrimary(c *ui.Context, label string, disabled bool) ui.Element {
 		Justify(ui.Center).FontSize(16).FontWeight(600)
 }
 
-// phoneNote is a muted line under the button.
-func phoneNote(c *ui.Context, t *ui.Theme, text string) {
-	ui.Text(c, text).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").PaddingX(4)
+// phoneDrawGroup is a group: its title, state and refresh over its rows.
+func (p *Page) phoneDrawGroup(c *ui.Context, t *ui.Theme, s state, g group) {
+	ui.Column(c.Key(g.id)).FillWidth().MinWidth(0).Shrink(0).Gap(6).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).PaddingStart(4).Children(func() {
+			ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+				ui.Text(c, g.title).FontSize(15).FontWeight(600).SingleLine().MinWidth(0)
+				if g.hint != "" {
+					hint := ui.Text(c, g.hint).FontSize(12).TextColor(t.TextMuted)
+					if g.failed {
+						hint.TextColor(env.StatusText(t, t.Danger))
+					}
+				}
+				if g.summary != "" {
+					ui.Text(c, g.summary).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
+				}
+			})
+			if g.running {
+				ui.Box(c).Size(env.TouchSize, env.TouchSize).Center().Shrink(0).Children(func() {
+					ui.Spinner(c).Size(16, 16).Label(i18n.T("检测中…"))
+				})
+				return
+			}
+			if env.IconButton(c, p.e.Kit, "refresh", i18n.Tf("只重新检测 %s", g.title)).Disabled(g.blocked || s.run.Running).Clicked() {
+				p.runGroup(g.id, s.target)
+			}
+		})
+		phoneGroup(c, t, g.title, func() {
+			for _, r := range g.rows {
+				p.phoneRow(c, t, r)
+			}
+		})
+	})
+}
+
+// phoneRow is a line on a phone: the name and state over the conclusion,
+// the details opening under them, and a row to the fix when there is one.
+func (p *Page) phoneRow(c *ui.Context, t *ui.Theme, r row) {
+	line := func() {
+		if !r.block {
+			p.drawState(c, r)
+		}
+		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
+				name := ui.Text(c, r.name).FontSize(15).Shrink(1).MinWidth(0)
+				if r.block {
+					name.FontSize(14).FontWeight(600).FontFeatures("tnum")
+					return
+				}
+				name.SingleLine()
+				if r.service && !r.hint {
+					ui.Spacer(c)
+				}
+				if r.word != "" {
+					ui.Text(c, r.word).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
+				}
+			})
+			if text := phoneText(r); text != "" {
+				ui.Text(c, text).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").MaxLines(3)
+			}
+		})
+	}
+	ui.Column(c.Key(r.id)).FillWidth().MinWidth(0).Children(func() {
+		if r.opens() {
+			p.phoneDetail(c, t, r, line)
+		} else {
+			ui.Row(c).FillWidth().Gap(10).Padding(10, 14).MinHeight(env.TouchSize).AlignItems(ui.Center).Children(line)
+		}
+		// A phone has no TUN section in Settings: its VPN always carries
+		// all traffic.
+		if f := r.fix; f != nil && f.arg != "tun" {
+			if env.ActionRow(c, f.text, false, false).Label(f.label).Clicked() {
+				f.follow(p.e)
+			}
+		}
+	})
+}
+
+// phoneDetail is the line of a row with details, opening them under it.
+func (p *Page) phoneDetail(c *ui.Context, t *ui.Theme, r row, line func()) {
+	parts := ui.CollapsibleBase(c.Key("coll"), p.opened(r.id))
+	tr := parts.Trigger.FillWidth().Gap(10).Padding(10, 14).MinHeight(env.TouchSize).AlignItems(ui.Center).Label(r.label())
+	if tr.Pressed() {
+		tr.Background(t.SurfaceHover)
+	}
+	tr.Children(func() {
+		line()
+		ui.Box(c).TextColor(t.TextMuted.Alpha(0.7)).Shrink(0).Children(func() { p.e.Kit.Icon(c, "chevron", 13) }).Rotate(90 * parts.Progress())
+	})
+	parts.Panel(func() {
+		ui.Column(c).Gap(8).FillWidth().MinWidth(0).Padding(0, 14, 12, 34).Children(func() {
+			drawConclusion(c, r)
+			if r.domain {
+				p.phoneDomain(c, t)
+			}
+			drawDetail(c, t, r, 92)
+		})
+		for _, l := range r.links {
+			if env.ActionRow(c, l.text, false, false).Clicked() {
+				l.follow(p.e)
+			}
+		}
+	})
+}
+
+// phoneText is the second line of a row: a service's columns in one.
+func phoneText(r row) string {
+	if !r.service || r.hint {
+		return r.text
+	}
+	var parts []string
+	if r.region != "—" {
+		parts = append(parts, r.region)
+	}
+	if r.millis > 0 {
+		parts = append(parts, millis(r.millis))
+	}
+	if r.text != "" {
+		parts = append(parts, r.text)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// phoneDomain is the field for the domain DNS 对比 adds.
+func (p *Page) phoneDomain(c *ui.Context, t *ui.Theme) {
+	in := ui.TextInput(c.Key("leakdomain"), &p.leakDomain).Placeholder(i18n.T("附加对比的域名（可选）")).Label(i18n.T("附加对比的域名（可选）")).
+		FillWidth().Height(env.TouchSize).PaddingX(12).Radius(8).FontSize(15).Background(t.Background).Border(0, ui.Transparent).
+		Keyboard(ui.KeyboardURL).Autocorrect(false).Capitalize(ui.CapitalizeNone)
+	if env.Material() {
+		in.Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark)))
+	}
 }
 
 // phoneExitRow is the height of a row of the list of exits, its hairline
@@ -148,9 +272,9 @@ func (p *Page) phoneExits(c *ui.Context, t *ui.Theme, opts []string, target stri
 						ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(border)
 					}
 					if p.phoneExit(c, t, targetLabel(o), o == target) {
-						p.choosing = false
+						p.choosing.Store(false)
 						if o != target {
-							p.target = o
+							p.choose(o)
 						}
 					}
 				})
@@ -176,152 +300,8 @@ func (p *Page) phoneExit(c *ui.Context, t *ui.Theme, label string, on bool) bool
 	return row.Clicked()
 }
 
-// phoneLeak is 泄漏检查: the domain to compare, the button, and the items,
-// each opening its details on a tap.
-func (p *Page) phoneLeak(c *ui.Context, t *ui.Theme, st model.Status) {
-	e := p.e
-	running := st.Core == model.CoreRunning
-	lk := e.API.LeakCheck()
-	in := ui.TextInput(c.Key("leakdomain"), &p.leakDomain).Placeholder(i18n.T("附加对比的域名（可选）")).Label(i18n.T("附加对比的域名（可选）")).
-		FillWidth().Height(env.TouchSize).PaddingX(14).Radius(env.PhoneRadius).FontSize(15).Background(t.Surface).Border(0, ui.Transparent).
-		Keyboard(ui.KeyboardURL).Autocorrect(false).Capitalize(ui.CapitalizeNone)
-	if env.Material() {
-		in.Border(1, t.Border.Alpha(env.MaterialCardBorderAlpha(t.Dark)))
-	}
-	label := leakButton(lk)
-	if lk.Checking {
-		label = i18n.T("检查中…")
-	}
-	if phonePrimary(c, label, !running || lk.Checking).Clicked() {
-		p.runLeakCheck()
-	}
-	if lk.Error != "" {
-		e.Kit.Banner(c, "error", lk.Error, nil)
-	}
-	phoneNote(c, t, leakNote(lk, running))
-	if len(lk.Items) == 0 {
-		p.leakEmpty(c, lk.Checking, running)
-		return
-	}
-	phoneGroup(c, t, i18n.T("泄漏检查"), func() {
-		for _, it := range lk.Items {
-			p.phoneLeakRow(c, t, it, st.TUN)
-		}
-	})
-}
-
-// phoneLeakRow is a leak item: the name and state over the summary, the
-// details opening under them, and a row to the fix when there is one.
-func (p *Page) phoneLeakRow(c *ui.Context, t *ui.Theme, it model.LeakItem, tun bool) {
-	e := p.e
-	dot, word := leakState(it.Status)
-	name := leakName(it)
-	ui.Column(c.Key(it.Name)).Children(func() {
-		parts := ui.CollapsibleBase(c.Key("coll"), p.leakOpened(it.Name))
-		parts.Trigger.FillWidth().Gap(10).Padding(10, 14).MinHeight(env.TouchSize).AlignItems(ui.Center).Label(name + " · " + word).Children(func() {
-			e.Kit.Dot(c, dot)
-			ui.Column(c).Gap(2).Grow(1).Basis(0).MinWidth(0).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-					ui.Text(c, name).FontSize(15).SingleLine().Shrink(1).MinWidth(0)
-					ui.Text(c, word).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
-				})
-				if parts.Progress() < 1 { // the open panel repeats it in full
-					ui.Text(c, it.Summary).FontSize(12).TextColor(t.TextMuted).MaxLines(2)
-				}
-			})
-			ui.Box(c).TextColor(t.TextMuted.Alpha(0.7)).Shrink(0).Children(func() { e.Kit.Icon(c, "chevron", 13) }).Rotate(90 * parts.Progress())
-		})
-		parts.Panel(func() {
-			ui.Column(c).Gap(4).Padding(0, 14, 12, 32).Children(func() { leakDetail(c, t, it, 88) })
-		})
-		// A phone has no TUN section in Settings: its VPN always carries
-		// all traffic.
-		if key := leakFix(it, tun); key != "" && key != "tun" {
-			place := env.SettingsPlace(key)
-			if env.ActionRow(c, i18n.Tf("前往%s", place), false, false).Label(i18n.Tf("%s：前往%s", name, place)).Clicked() {
-				e.Navigate(env.Settings, key)
-			}
-		}
-	})
-}
-
-// phoneIP is IP 纯净度: the button, the two cards one under the other, and
-// the rows that ask the online sources.
-func (p *Page) phoneIP(c *ui.Context, t *ui.Theme, target string) {
-	rep, has := p.e.API.Probe().IP[target]
-	label := i18n.T("检测出口")
-	switch {
-	case rep.Running:
-		label = i18n.T("检测中…")
-	case has:
-		label = i18n.T("重新检测")
-	}
-	if phonePrimary(c, label, rep.Running).Clicked() {
-		p.probeIP(target, false)
-	}
-	card := func(title string, body func()) {
-		env.PhoneCard(c).FillWidth().Shrink(0).Children(func() {
-			ui.Text(c, title).FontSize(13).FontWeight(600)
-			body()
-		})
-	}
-	card(i18n.T("出口信息")+" · "+targetLabel(target), func() { p.ipInfo(c, t, rep, has) })
-	card(i18n.T("风险评估"), func() { p.ipRisk(c, t, rep, has) })
-	phoneGroup(c, t, "", func() {
-		if env.ActionRow(c, i18n.T("在线检测"), false, !has || rep.Running || rep.Error != "").Clicked() {
-			p.probeIP(target, true)
-		}
-		// The finer score in the browser: handed to it, never requested
-		// by the app.
-		if env.ActionRow(c, i18n.T("在浏览器中检查 IP 纯净度"), false, false).Clicked() {
-			_ = mygo.Shell.OpenExternal(ippureURL)
-		}
-	})
-}
-
-// phoneUnlock is 解锁检测: the button and a row per service, its verdict at
-// the end, the region, time and note under its name.
-func (p *Page) phoneUnlock(c *ui.Context, t *ui.Theme, target string) {
-	rep, has := p.e.API.Probe().Unlock[target]
-	label := i18n.T("开始检测")
-	switch {
-	case rep.Running:
-		label = i18n.T("检测中…") + " " + i18n.Tf("%d / %d", rep.Done, len(rep.Results))
-	case has:
-		label = i18n.T("重新检测")
-	}
-	if phonePrimary(c, label, rep.Running).Clicked() {
-		p.probeUnlock(target)
-	}
-	if rep.Error != "" {
-		p.e.Kit.Banner(c, "error", rep.Error, nil)
-	}
-	note := i18n.T("经所选出口各访问一次，不登录账号")
-	if has && !rep.Running && !rep.CheckedAt.IsZero() {
-		note = i18n.Tf("上次检测 %s", rep.CheckedAt.Format("15:04:05"))
-	}
-	phoneNote(c, t, note)
-	if !has {
-		p.unlockEmpty(c)
-		return
-	}
-	phoneGroup(c, t, i18n.T("解锁检测"), func() {
-		for _, r := range rep.Results {
-			ui.Column(c.Key(r.Service)).Gap(2).MinHeight(env.TouchSize).Padding(10, 14).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, i18n.T(r.Service)).FontSize(15).SingleLine().Shrink(1)
-					ui.Spacer(c)
-					p.statusCell(c, t, r)
-				})
-				sub := countryText(r.Region)
-				if r.Millis > 0 {
-					sub += " · " + fmt.Sprintf("%d ms", r.Millis)
-				}
-				if note := unlockNote(r); note != "" {
-					sub += " · " + note
-				}
-				ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").Selectable()
-			})
-		}
-	})
-}
+var _ interface {
+	env.PhoneBar
+	env.PhoneStack
+	Hidden()
+} = (*Page)(nil)

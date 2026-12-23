@@ -281,11 +281,9 @@ type UIState struct {
 	ProxyHideTimeout   bool     // the 代理 page hides timed-out nodes
 	ProxyProvidersOpen bool     // the 代理 page's 代理集合 section is expanded
 	PinnedProxies      []string `json:"pinnedProxies,omitempty"` // favorite/pinned proxy names
-	// NetTab is the 网络 page's tab: "overview", "connectivity" or "dns";
-	// ProbeTab the 检测 page's: "leak", "ip" or "unlock".
+	// NetTab is the 网络 page's tab: "overview", "connectivity" or "dns".
 	// "" or an unknown key = the first tab.
 	NetTab    string
-	ProbeTab  string
 	LogLevel  string // the 日志 page's lowest level shown ("debug"…"error"); "" = default
 	LogSource string // the 日志 page's source: "core" or "app"; "" = default
 	LogWrap   bool   // the 日志 page breaks long lines instead of cutting them

@@ -31,7 +31,7 @@ type snapshot struct {
 }
 
 // snapshots lists every page plus the key states a design review needs:
-// dialogs, empty states, errors, toasts, the probe tabs with results, the
+// dialogs, empty states, errors, toasts, 检测 in each of its states, the
 // stats dimensions and the topology hover (docs/design.md §11).
 var snapshots = []snapshot{
 	// Pages as the fake starts them: core running, three subscriptions.
@@ -109,25 +109,20 @@ var snapshots = []snapshot{
 			t.Fatal(err)
 		}
 	}},
-	{name: "probe", page: env.Probe},
-	{name: "probe-leak-result", page: env.Probe, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		click(t, tt, i18n.T("开始检查"))
+	{name: "probe", page: env.Probe}, // 未检测
+	{name: "probe-running", page: env.Probe, prep: showProbe(fake.ProbeInProgress)},
+	{name: "probe-one", page: env.Probe, prep: showProbe(fake.ProbeOneAddress)},
+	{name: "probe-one-end", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "", "")},
+	{name: "probe-one-open", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "DNS 对比", "网络类型", "风险")},
+	{name: "probe-one-open-more", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "数据来源", "登记与路由", "")},
+	{name: "probe-two", page: env.Probe, prep: showProbe(fake.ProbeTwoAddresses)},
+	{name: "probe-two-end", page: env.Probe, prep: showProbe(fake.ProbeTwoAddresses, "")},
+	{name: "probe-failed", page: env.Probe, prep: showProbe(fake.ProbeSourcesFailed)},
+	{name: "probe-one-stopped", page: env.Probe, prep: probeThenStop("WebRTC")},
+	{name: "probe-export", page: env.Probe, prep: func(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+		api.ShowProbe("东京 03", fake.ProbeOneAddress)
 		tt.Frame()
-		_ = tt.Click(i18n.T("仅遵守系统代理的应用由澜流解析域名"))
-	}},
-	{name: "probe-ip", page: env.Probe, prep: clickOnly("IP 纯净度")},
-	{name: "probe-ip-result", page: env.Probe, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		click(t, tt, i18n.T("IP 纯净度"))
-		tt.Frame()
-		click(t, tt, i18n.T("检测出口"))
-		tt.Frame()
-		click(t, tt, i18n.T("在线检测"))
-	}},
-	{name: "probe-unlock", page: env.Probe, prep: clickOnly("解锁检测")},
-	{name: "probe-unlock-result", page: env.Probe, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		click(t, tt, i18n.T("解锁检测"))
-		tt.Frame()
-		click(t, tt, i18n.T("开始检测"))
+		click(t, tt, i18n.T("导出报告"))
 	}},
 	{name: "settings-general", page: env.Settings, arg: "general"},
 	{name: "settings-proxy", page: env.Settings, arg: "proxy"},
@@ -346,6 +341,43 @@ func clickSwitch(t *testing.T, tt *ui.Tester, label string) {
 		t.Fatalf("no switch %q: %q", label, tt.Texts())
 	}
 	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+}
+
+// showProbe shows 检测 with the results of state for the main group's node
+// and opens the lines named; each "" among them scrolls the list a screen
+// on.
+func showProbe(state fake.ProbeSample, lines ...string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
+	return func(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+		api.ShowProbe("东京 03", state)
+		tt.Frame()
+		openLines(t, tt, lines...)
+	}
+}
+
+func openLines(t *testing.T, tt *ui.Tester, lines ...string) {
+	t.Helper()
+	for _, line := range lines {
+		if line == "" {
+			tt.Scroll(300, 400, 0, 400)
+		} else {
+			click(t, tt, i18n.T(line))
+		}
+		for range 4 { // the details open one frame after another
+			tt.Advance(time.Second)
+			tt.Frame()
+		}
+	}
+}
+
+// probeThenStop is showProbe with one address and the core stopped after,
+// then the lines opened.
+func probeThenStop(lines ...string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
+	return func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
+		showProbe(fake.ProbeOneAddress)(t, api, s, tt)
+		stopCore(t, api, s, tt)
+		tt.Frame()
+		openLines(t, tt, lines...)
+	}
 }
 
 func stopCore(t *testing.T, api *fake.Fake, _ *Shell, _ *ui.Tester) {

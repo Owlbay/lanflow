@@ -120,24 +120,18 @@ var phoneSnapshots = []snapshot{
 			t.Fatal(err)
 		}
 	}},
-	{name: "probe", page: env.Probe},
-	{name: "probe-leak-result", page: env.Probe, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		click(t, tt, i18n.T("开始检查"))
-		tt.Frame()
-		_ = tt.Click(i18n.T("仅遵守系统代理的应用由澜流解析域名"))
-	}},
-	{name: "probe-ip-result", page: env.Probe, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		click(t, tt, i18n.T("IP 纯净度"))
-		tt.Frame()
-		click(t, tt, i18n.T("检测出口"))
-		tt.Frame()
-		click(t, tt, i18n.T("在线检测"))
-	}},
-	{name: "probe-unlock-result", page: env.Probe, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		click(t, tt, i18n.T("解锁检测"))
-		tt.Frame()
-		click(t, tt, i18n.T("开始检测"))
-	}},
+	{name: "probe", page: env.Probe}, // 未检测
+	{name: "probe-running", page: env.Probe, prep: showProbe(fake.ProbeInProgress)},
+	{name: "probe-one", page: env.Probe, prep: showProbe(fake.ProbeOneAddress)},
+	{name: "probe-one-scrolled", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "")},
+	{name: "probe-one-end", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "", "", "", "")},
+	{name: "probe-one-open", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "DNS 对比")},
+	{name: "probe-one-open-more", page: env.Probe, prep: showProbe(fake.ProbeOneAddress, "", "风险", "登记与路由", "")},
+	{name: "probe-two", page: env.Probe, prep: showProbe(fake.ProbeTwoAddresses, "")},
+	{name: "probe-failed", page: env.Probe, prep: showProbe(fake.ProbeSourcesFailed, "")},
+	{name: "probe-stopped", page: env.Probe, prep: stopCore},
+	{name: "probe-one-stopped", page: env.Probe, prep: probeThenStop("WebRTC")},
+	{name: "probe-exits", page: env.Probe, prep: clickOnly("出口")},
 	{name: "aggregate", page: env.Aggregate},
 	{name: "capture", page: env.Capture},
 	{name: "settings-general", page: env.Settings, arg: "general"},

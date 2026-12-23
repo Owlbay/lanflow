@@ -53,45 +53,50 @@ func settlePhone(tt *ui.Tester) {
 	}
 }
 
-// TestPhoneProbeTabsStay checks that 检测's tabs stay where they are,
-// the first line of the page, whichever is chosen, with results or not.
-func TestPhoneProbeTabsStay(t *testing.T) {
+// TestPhoneProbeLayout checks that the exit, the button and the groups stand
+// in this order in every state, and that no text runs off the screen.
+func TestPhoneProbeLayout(t *testing.T) {
 	phoneLooksLangs(t, func(t *testing.T) {
-		_, _, tt := newPhoneProbe(t)
-		tabs := []string{i18n.T("泄漏检查"), i18n.T("IP 纯净度"), i18n.T("解锁检测")}
-		run := []string{i18n.T("开始检查"), i18n.T("检测出口"), i18n.T("开始检测")}
-		first, ok := tt.AccessByRole(ui.RoleTab, tabs[0])
-		if !ok || first.Bounds.H == 0 {
-			t.Fatalf("no tab %q: %q", tabs[0], tt.Texts())
-		}
-		for _, results := range []bool{false, true} {
-			for i, tab := range tabs {
-				click(t, tt, tab)
-				settlePhone(tt)
-				if results {
-					click(t, tt, run[i])
-					settlePhone(tt)
-				}
-				a, ok := tt.AccessByRole(ui.RoleTab, tab)
-				if !ok || !a.Selected || a.Bounds.Y != first.Bounds.Y || a.Bounds.H != first.Bounds.H {
-					t.Errorf("tab %q (results %v): %v %+v, want y %v", tab, results, ok, a, first.Bounds.Y)
-				}
-				btn, ok := tt.AccessByRole(ui.RoleButton, i18n.T("出口"))
-				if ok != (i > 0) || ok && btn.Bounds.Y < a.Bounds.Y+a.Bounds.H {
-					t.Errorf("tab %q: 出口 shown %v at %+v", tab, ok, btn.Bounds)
-				}
+		api, _, tt := newPhoneProbe(t)
+		for _, state := range []fake.ProbeSample{fake.ProbeNotRun, fake.ProbeInProgress, fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed} {
+			api.ShowProbe(probeNode, state)
+			settlePhone(tt)
+			run := i18n.T("重新检测")
+			switch state {
+			case fake.ProbeNotRun:
+				run = i18n.T("开始检测")
+			case fake.ProbeInProgress:
+				run = i18n.T("停止")
 			}
+			exit, ok1 := tt.AccessByRole(ui.RoleButton, i18n.T("出口"))
+			btn, ok2 := tt.AccessByRole(ui.RoleButton, run)
+			leak, ok3 := tt.Find(i18n.T("本机泄漏"))
+			if !ok1 || !ok2 || !ok3 || exit.Bounds.Y >= btn.Bounds.Y || btn.Bounds.Y >= leak.Y {
+				t.Fatalf("state %d: 出口 %v %+v, %q %v %+v, 本机泄漏 %v %+v", state, ok1, exit.Bounds, run, ok2, btn.Bounds, ok3, leak)
+			}
+			if btn.Bounds.W < 360-3*env.PhoneGap {
+				t.Errorf("state %d: the button is %v wide", state, btn.Bounds.W)
+			}
+			for range 12 {
+				for _, text := range tt.Texts() {
+					if r, ok := tt.Find(text); ok && r.W > 0 && r.H > 0 && (r.X < -1 || r.X+r.W > 361) {
+						t.Errorf("state %d: %q runs off the screen: %+v", state, text, r)
+					}
+				}
+				tt.Scroll(180, 500, 0, 300)
+				settlePhone(tt)
+			}
+			tt.Scroll(180, 500, 0, -5000)
+			settlePhone(tt)
 		}
 	})
 }
 
 // TestPhoneTouchTargetsProbe checks that whatever a finger taps on 检测 is
-// at least env.TouchSize each way. The segments of the tabs are the one
-// exception: env.SegmentStrip's are about 34 high by design.
+// at least env.TouchSize each way.
 func TestPhoneTouchTargetsProbe(t *testing.T) {
 	phoneLooksLangs(t, func(t *testing.T) {
-		api, _, tt := newPhoneProbe(t)
-		segments := map[string]bool{i18n.T("泄漏检查"): true, i18n.T("IP 纯净度"): true, i18n.T("解锁检测"): true}
+		api, s, tt := newPhoneProbe(t)
 		check := func(where string, want ...string) {
 			t.Helper()
 			// A box is reported as its scroll container clips it: the most
@@ -101,12 +106,9 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 				name string
 			}
 			seen := map[key]ui.Rect{}
-			for range 12 {
+			for range 40 {
 				for _, a := range tt.AccessAll() {
 					if a.Role != ui.RoleButton && a.Role != ui.RoleRadio && a.Role != ui.RoleLink && a.Role != ui.RoleTab && a.Role != ui.RoleTextField && !a.Focusable {
-						continue
-					}
-					if a.Role == ui.RoleTab && segments[a.Name] {
 						continue
 					}
 					k := key{a.Role, a.Name}
@@ -128,49 +130,74 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 					t.Errorf("%s: %q not found among %v", where, w, names)
 				}
 			}
-			tt.Scroll(180, 500, 0, -3000)
+			tt.Scroll(180, 500, 0, -5000)
 			settlePhone(tt)
 		}
+		again := func(group string) string { return i18n.Tf("只重新检测 %s", group) }
+		exitGroup := i18n.T("出口 IP") + " · " + probeNode
 
-		more := i18n.T("更多")
-		check("leak", more, i18n.T("附加对比的域名（可选）"), i18n.T("开始检查"))
-		click(t, tt, i18n.T("开始检查"))
+		dns := i18n.T("DNS 对比") + " · "
+		click(t, tt, dns+i18n.T("未检测")+" · "+i18n.T("系统、内核与公共 DNS 的结果是否一致"))
 		settlePhone(tt)
-		check("leak results", i18n.T("重新检查"), "WebRTC · "+i18n.T("部分"))
-		click(t, tt, "WebRTC · "+i18n.T("部分"))
-		settlePhone(tt)
-		check("leak details")
-
-		click(t, tt, i18n.T("IP 纯净度"))
-		settlePhone(tt)
-		check("ip", i18n.T("出口"), i18n.T("检测出口"), i18n.T("在线检测"), i18n.T("在浏览器中检查 IP 纯净度"))
-		target := probeTarget(t, tt)
-		if err := api.ProbeIP(target, true); err != nil {
-			t.Fatal(err)
-		}
-		settlePhone(tt)
-		check("ip results", i18n.T("重新检测"))
-
-		click(t, tt, i18n.T("解锁检测"))
-		settlePhone(tt)
+		check("before", i18n.T("更多"), i18n.T("出口"), i18n.T("开始检测"), i18n.T("附加对比的域名（可选）"),
+			again(i18n.T("本机泄漏")), again(exitGroup), again(i18n.T("服务解锁")+" · "+probeNode))
 		click(t, tt, i18n.T("开始检测"))
 		settlePhone(tt)
-		check("unlock results", i18n.T("出口"), i18n.T("重新检测"))
+		if api.Probe().Run.Running || len(api.Probe().Unlock[probeNode].Results) == 0 {
+			t.Fatalf("the check did not run: %+v", api.Probe())
+		}
+		check("results", i18n.T("重新检测"), dns+i18n.T("正常")+" · "+i18n.T("系统解析器的结果与内核或公共 DNS 一致"))
+		// Every line opened, with the links in the details.
+		for range 24 {
+			for _, a := range tt.AccessAll() {
+				if a.Role == ui.RoleDisclosure && !a.Expanded && a.Bounds.H >= env.TouchSize {
+					_ = tt.Click(a.Name)
+					settlePhone(tt)
+				}
+			}
+			tt.Scroll(180, 500, 0, 150)
+			settlePhone(tt)
+		}
+		tt.Scroll(180, 500, 0, -5000)
+		settlePhone(tt)
+		check("details", i18n.T("在浏览器中检查 IP 纯净度"))
+		api.ShowProbe(probeNode, fake.ProbeInProgress)
+		settlePhone(tt)
+		check("running", i18n.T("停止"))
 
 		click(t, tt, i18n.T("出口"))
 		settlePhone(tt)
-		check("exits", i18n.T("返回"), target)
+		if s.phoneTitle() != i18n.T("出口") {
+			t.Fatalf("title %q", s.phoneTitle())
+		}
+		check("exits", i18n.T("返回"), probeNode)
 	})
 }
 
-// probeTarget is the exit 检测 checks: the main group's node.
-func probeTarget(t *testing.T, tt *ui.Tester) string {
-	t.Helper()
-	const node = "东京 03"
-	if !tt.HasText(node) {
-		t.Fatalf("no %q: %q", node, tt.Texts())
-	}
-	return node
+// probeNode is the exit 检测 checks: the main group's node.
+const probeNode = "东京 03"
+
+// TestPhoneProbeLeavesExits: leaving 检测 with the list of exits pushed and
+// coming back shows 检测 itself.
+func TestPhoneProbeLeavesExits(t *testing.T) {
+	phoneLooksLangs(t, func(t *testing.T) {
+		_, s, tt := newPhoneProbe(t)
+		click(t, tt, i18n.T("出口"))
+		settlePhone(tt)
+		if s.phoneTitle() != i18n.T("出口") {
+			t.Fatalf("title %q", s.phoneTitle())
+		}
+		tapTab(t, tt, i18n.T("首页"))
+		settlePhone(tt)
+		if s.Page() != env.Overview {
+			t.Fatalf("page %q", s.Page())
+		}
+		s.navigate(env.Probe, "")
+		settlePhone(tt)
+		if s.phoneTitle() != i18n.T("检测") || !tt.HasText(i18n.T("开始检测")) {
+			t.Fatalf("back on %q: %q", s.phoneTitle(), tt.Texts())
+		}
+	})
 }
 
 // TestPhoneProbeExit chooses an exit in the pushed list: the row shows it,
@@ -178,8 +205,6 @@ func probeTarget(t *testing.T, tt *ui.Tester) string {
 func TestPhoneProbeExit(t *testing.T) {
 	phoneLooksLangs(t, func(t *testing.T) {
 		api, s, tt := newPhoneProbe(t)
-		click(t, tt, i18n.T("IP 纯净度"))
-		settlePhone(tt)
 		open := func() {
 			t.Helper()
 			click(t, tt, i18n.T("出口"))
@@ -205,9 +230,9 @@ func TestPhoneProbeExit(t *testing.T) {
 		if s.phoneTitle() != i18n.T("检测") {
 			t.Fatalf("the choice did not go back: %q", s.phoneTitle())
 		}
-		click(t, tt, i18n.T("检测出口"))
+		click(t, tt, i18n.T("开始检测"))
 		settlePhone(tt)
-		if api.Probe().IP[model.ProbeDirect].IP == "" {
+		if len(api.Probe().IP[model.ProbeDirect].Addresses) == 0 {
 			t.Fatalf("the check did not use the choice: %+v", api.Probe().IP)
 		}
 	})
@@ -227,7 +252,7 @@ func TestPhoneProbeReport(t *testing.T) {
 				t.Fatalf("no ⋯: %q", tt.Texts())
 			}
 			tapAt(tt, a.Bounds)
-			if m := strings.Join(tt.Menu(), "|"); !strings.Contains(m, i18n.T("复制报告")) || !strings.Contains(m, i18n.T("导出报告")) {
+			if m := strings.Join(tt.Menu(), "|"); !strings.Contains(m, i18n.T("复制报告")) || !strings.Contains(m, i18n.T("导出报告")) || !strings.Contains(m, i18n.T("导出完整报告…")) {
 				t.Fatalf("menu %q", m)
 			}
 			err := tt.ChooseMenuItem(item)
@@ -239,12 +264,12 @@ func TestPhoneProbeReport(t *testing.T) {
 			}
 			return err
 		}
-		for _, item := range []string{i18n.T("复制报告"), i18n.T("导出报告")} {
+		for _, item := range []string{i18n.T("复制报告"), i18n.T("导出报告"), i18n.T("导出完整报告…")} {
 			if err := choose(item); err == nil {
 				t.Errorf("%q is enabled without a report", item)
 			}
 		}
-		click(t, tt, i18n.T("开始检查"))
+		click(t, tt, i18n.T("开始检测"))
 		settlePhone(tt)
 		if err := choose(i18n.T("复制报告")); err != nil {
 			t.Fatal(err)
@@ -255,8 +280,23 @@ func TestPhoneProbeReport(t *testing.T) {
 		if err := choose(i18n.T("导出报告")); err != nil {
 			t.Fatal(err)
 		}
-		if b, err := os.ReadFile(out); err != nil || !strings.Contains(string(b), "WebRTC") {
+		if b, err := os.ReadFile(out); err != nil || !strings.Contains(string(b), "WebRTC") || strings.Contains(string(b), "45.76.211.38") {
 			t.Errorf("exported %q, %v", b, err)
+		}
+		// The complete report asks first.
+		if err := os.Remove(out); err != nil {
+			t.Fatal(err)
+		}
+		if err := choose(i18n.T("导出完整报告…")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(out); err == nil {
+			t.Fatal("exported before the user agreed")
+		}
+		click(t, tt, i18n.T("导出"))
+		settlePhone(tt)
+		if b, err := os.ReadFile(out); err != nil || !strings.Contains(string(b), "45.76.211.38") {
+			t.Errorf("complete report %q, %v", b, err)
 		}
 	})
 }

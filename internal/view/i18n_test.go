@@ -2,6 +2,7 @@ package view
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
+	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
@@ -237,13 +239,35 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 	click(t, tt, "www.google.com:443")
 	c.frame("connection detail", tt)
 
-	// 检测: the leak results with their fix link, and the IP 纯净度 tab.
+	// 检测: before a check, then each state with every line opened.
 	s.navigate(env.Probe, "")
 	tt.Frame()
-	click(t, tt, i18n.T("开始检查"))
-	c.frame("leak check results", tt)
-	click(t, tt, i18n.T("IP 纯净度"))
-	c.frame("probe IP tab", tt)
+	c.frame("probe", tt)
+	for _, state := range []fake.ProbeSample{fake.ProbeInProgress, fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed} {
+		api.ShowProbe("东京 03", state)
+		// The sample's WebRTC advice is shorter than the service's, whose
+		// texts have their English.
+		for _, it := range api.LeakCheck().Items {
+			if it.Name == model.LeakItemWebRTC {
+				c.data = append(c.data, it.Detail)
+			}
+		}
+		tt.Frame()
+		for _, a := range tt.AccessAll() {
+			if a.Role == ui.RoleDisclosure && !a.Expanded {
+				_ = tt.Click(a.Name)
+			}
+		}
+		for range 30 {
+			tt.Advance(time.Second)
+			tt.Frame()
+		}
+		c.frame(fmt.Sprintf("probe state %d", state), tt)
+	}
+	click(t, tt, i18n.T("导出报告"))
+	c.frame("probe export", tt)
+	click(t, tt, i18n.T("取消"))
+	tt.Frame()
 
 	// Network: the DNS tab and the add-site dialog on 连通性.
 	s.navigate(env.Net, "")
