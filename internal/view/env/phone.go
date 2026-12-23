@@ -145,59 +145,139 @@ func (e *Env) Scroll(c *ui.Context, p Page) ui.Element {
 // segments TouchSize high less the frame's, the chosen one raised on
 // iOS and tinted on Material. Changed reports a new choice in *i.
 func Segmented(c *ui.Context, key string, i *int, labels ...string) ui.Element {
-	t := c.Theme()
-	material := Material()
-	h, outerR, innerR := float32(38), float32(10), float32(8)
-	trackBg := t.TextMuted.Alpha(0.12)
-	if material {
-		h, outerR, innerR = 40, 20, 17
-		trackBg = t.Surface
+	box := segmentTrack(c, "seg:"+key).Padding(3).Gap(3)
+	box.Children(func() {
+		for n, l := range labels {
+			seg := segment(c, box, n, i, l).Grow(1).Basis(0)
+			if Material() {
+				seg.MinWidth(0).Clip()
+			}
+		}
+	})
+	return box
+}
+
+// SegmentStrip is a segmented control that scrolls sideways when its
+// segments do not fit: Segmented's height, corners and colors, each segment
+// as wide as its label, 64 at least. A newly chosen segment (or any, once
+// the width changes) is scrolled into view; the finger may scroll it away
+// afterwards. Changed reports a new choice in *i.
+func SegmentStrip(c *ui.Context, key string, i *int, scroll *ui.ScrollState, labels ...string) ui.Element {
+	_, _, innerR, _ := segmentLook(c)
+	// Padding 2, not Segmented's 3, leaves segments 34 high in a track of
+	// the same height.
+	box := segmentTrack(c, "segstrip:"+key).Padding(2)
+	box.Children(func() {
+		view := ui.ScrollHorizontal(c.Key("scroll")).Scrollbars(false).Row().Gap(3).AlignItems(ui.Stretch).
+			Grow(1).MinWidth(0).Radius(innerR)
+		HorizontalWheel(view, scroll).Children(func() {
+			for n, l := range labels {
+				seg := segment(c, box, n, i, l).Shrink(0).MinWidth(64).PaddingX(12)
+				if n == *i {
+					revealSegment(c, view, seg, n, scroll)
+				}
+			}
+		})
+	})
+	return box
+}
+
+// revealSegment scrolls a strip sideways to show its chosen segment, once
+// for each choice and each width of the strip. ScrollIntoView would also
+// scroll the page around the strip. It reads the previous frame's boxes, so
+// it waits for a frame that drew the segment as chosen (bold, so wider).
+func revealSegment(c *ui.Context, view, seg ui.Element, n int, scroll *ui.ScrollState) {
+	type shown struct {
+		n     int
+		w     float32
+		drawn bool
 	}
-	box := ui.Row(c.Key("seg:" + key)).FillWidth().Height(h).Padding(3).Gap(3).Radius(outerR).Background(trackBg).AlignItems(ui.Stretch).Role(ui.RoleTabList)
-	if material {
+	last := ui.Local(view, "shown", func() shown { return shown{n: -1} })
+	v, r := view.LayoutBounds(), seg.LayoutBounds()
+	if last.n == n && last.w == v.W && last.drawn {
+		return
+	}
+	if last.n != n || last.w != v.W {
+		*last = shown{n: n, w: v.W}
+		c.AnimationFrame()
+		return
+	}
+	if v.W == 0 || r.W == 0 {
+		c.AnimationFrame()
+		return
+	}
+	last.drawn = true
+	if d := r.X + r.W - (v.X + v.W); d > 0 {
+		scroll.X += d
+		c.AnimationFrame()
+	}
+	if d := v.X - r.X; d > 0 {
+		scroll.X = max(0, scroll.X-d)
+		c.AnimationFrame()
+	}
+}
+
+// segmentLook is the height, corners and track color of a phone's
+// segmented controls.
+func segmentLook(c *ui.Context) (h, outerR, innerR float32, trackBg ui.Color) {
+	t := c.Theme()
+	if Material() {
+		return 40, 20, 17, t.Surface
+	}
+	return 38, 10, 8, t.TextMuted.Alpha(0.12)
+}
+
+// segmentTrack is the frame a segmented control's segments sit in.
+func segmentTrack(c *ui.Context, key string) ui.Element {
+	t := c.Theme()
+	h, outerR, _, trackBg := segmentLook(c)
+	box := ui.Row(c.Key(key)).FillWidth().Height(h).Radius(outerR).Background(trackBg).AlignItems(ui.Stretch).Role(ui.RoleTabList)
+	if Material() {
 		alpha := float32(0.55)
 		if t.Dark {
 			alpha = 0.8
 		}
 		box.MinWidth(0).Clip().Border(1, t.Border.Alpha(alpha))
 	}
-	box.Children(func() {
-		for n, l := range labels {
-			on := n == *i
-			seg := ui.ButtonBase(c.Key(n)).Grow(1).Basis(0).Radius(innerR).Center().Role(ui.RoleTab).Label(l).Selected(on).Cursor(ui.CursorPointer)
-			if material {
-				seg.MinWidth(0).Clip()
+	return box
+}
+
+// segment is one segment of a segmented control, chosen when n is *i. A tap
+// chooses it and marks box changed.
+func segment(c *ui.Context, box ui.Element, n int, i *int, label string) ui.Element {
+	t := c.Theme()
+	material := Material()
+	_, _, innerR, _ := segmentLook(c)
+	on := n == *i
+	seg := ui.ButtonBase(c.Key(n)).Radius(innerR).Center().Role(ui.RoleTab).Label(label).Selected(on).Cursor(ui.CursorPointer)
+	col := t.TextMuted
+	if on {
+		col = t.Text
+		if material {
+			alpha := float32(0.16)
+			if t.Dark {
+				alpha = 0.24
 			}
-			col := t.TextMuted
-			if on {
-				col = t.Text
-				if material {
-					alpha := float32(0.16)
-					if t.Dark {
-						alpha = 0.24
-					}
-					seg.Background(t.Accent.Alpha(alpha))
-					col = t.Accent
-				} else {
-					seg.Background(t.Background).Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.12))
-				}
-			}
-			seg.Children(func() {
-				txt := ui.Text(c, l).FontSize(14).TextColor(col).SingleLine()
-				if material {
-					txt.Shrink(1).MinWidth(0)
-				}
-				if on {
-					txt.FontWeight(600)
-				}
-			})
-			if seg.Clicked() && !on {
-				*i = n
-				box.SetChanged()
-			}
+			seg.Background(t.Accent.Alpha(alpha))
+			col = t.Accent
+		} else {
+			seg.Background(t.Background).Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.12))
+		}
+	}
+	seg.Children(func() {
+		txt := ui.Text(c, label).FontSize(14).TextColor(col).SingleLine()
+		if material {
+			txt.Shrink(1).MinWidth(0)
+		}
+		if on {
+			txt.FontWeight(600)
 		}
 	})
-	return box
+	if seg.Clicked() && !on {
+		*i = n
+		box.SetChanged()
+	}
+	return seg
 }
 
 // PhoneStack is a page that pushes pages of its own on a phone (a setting's

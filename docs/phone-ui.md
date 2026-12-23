@@ -64,7 +64,7 @@
   - 只对桌面成立的说明（托盘、菜单栏、访达、凭据管理器、网卡举例）在手机上换成不提它们的说法。
 - **规则、网络、统计、检测**：两行列表、单列。
 
-通用：内容左右边距 16（`env.PhoneGap`），圆角 12（`env.PhoneRadius`），卡片用表面色叠在背景上、不加边框（`env.PhoneCard`），分段控件全宽等分（`env.Segmented`，iOS 选中段浮起，Material 选中段着色），可点区域 ≥ 44pt（`env.TouchSize`）。外观由 `mobile.Current()` 决定：iOS 为 Cupertino，Android 为 Material。
+通用：内容左右边距 16（`env.PhoneGap`），圆角 12（`env.PhoneRadius`），卡片用表面色叠在背景上、不加边框（`env.PhoneCard`），分段控件全宽等分（`env.Segmented`，iOS 选中段浮起，Material 选中段着色）；超过三段或英文放不下时改用外观相同、可横向滑动的 `env.SegmentStrip`（每段按文字宽度、最小 64，选中项自动滚到可见处），可点区域 ≥ 44pt（`env.TouchSize`）。外观由 `mobile.Current()` 决定：iOS 为 Cupertino，Android 为 Material。
 
 ## 开关：只有一个 VPN
 

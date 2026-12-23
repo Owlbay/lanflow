@@ -73,6 +73,73 @@ func TestPhoneSegmentsFillTrack(t *testing.T) {
 	}
 }
 
+// TestPhoneSegmentStrip checks that a segment strip is as high as a
+// segmented control with segments of 34 at least, and that it scrolls to the
+// chosen one without taking the strip back from a finger that scrolls on.
+func TestPhoneSegmentStrip(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	labels := []string{"Domain", "Process", "Device", "Rule", "Outbound node", "Destination country"}
+	last := len(labels) - 1
+	for _, look := range []mobile.Look{mobile.Cupertino, mobile.Material} {
+		mobile.SetLook(look)
+		i := last
+		var sc ui.ScrollState
+		var strip, plain ui.Rect
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Children(func() {
+				strip = env.SegmentStrip(c, "s", &i, &sc, labels...).LayoutBounds()
+				plain = env.Segmented(c, "p", new(int), "一", "二").LayoutBounds()
+			})
+		}, 300, 200)
+		settle := func() {
+			for range 5 {
+				tt.Frame()
+			}
+		}
+		// A window wide enough for all of them gives the segments' widths:
+		// AccessByRole reports a box as the strip clips it.
+		full := map[string]float32{}
+		wide := ui.NewTester(func(c *ui.Context) { env.SegmentStrip(c, "w", new(int), new(ui.ScrollState), labels...) }, 1000, 100)
+		wide.Frame()
+		for _, l := range labels {
+			a, ok := wide.AccessByRole(ui.RoleTab, l)
+			if !ok || a.Bounds.H < 34 || a.Bounds.W < 64 {
+				t.Errorf("%v: segment %q: found %v, %+v", look, l, ok, a.Bounds)
+			}
+			full[l] = a.Bounds.W
+		}
+		visible := func(n int) {
+			t.Helper()
+			a, ok := tt.AccessByRole(ui.RoleTab, labels[n])
+			if !ok || a.Bounds.H < 34 || a.Bounds.W < full[labels[n]]-0.5 {
+				t.Errorf("%v: segment %q out of view: found %v, %+v, %v wide", look, labels[n], ok, a.Bounds, full[labels[n]])
+			}
+		}
+		settle()
+		if strip.H == 0 || strip.H != plain.H {
+			t.Errorf("%v: strip %v high, segmented %v", look, strip.H, plain.H)
+		}
+		if sc.MaxX <= 0 {
+			t.Fatalf("%v: the strip does not overflow", look)
+		}
+		visible(last)
+		i = 0
+		settle()
+		visible(0)
+		sc.X = sc.MaxX
+		settle()
+		if sc.X != sc.MaxX {
+			t.Errorf("%v: the strip scrolled back to %v of %v", look, sc.X, sc.MaxX)
+		}
+		click(t, tt, labels[last])
+		settle()
+		if i != last {
+			t.Errorf("%v: tapping chose %d", look, i)
+		}
+		visible(last)
+	}
+}
+
 // TestMaterialBackgroundReachesEdges checks that the strip under Android's
 // status bar has the page's color.
 func TestMaterialBackgroundReachesEdges(t *testing.T) {
