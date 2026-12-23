@@ -501,15 +501,11 @@ func TestAndroidPhoneNoOverflowAndDayNight(t *testing.T) {
 		}
 	}
 
-	// Verify top bar quick appearance toggle on Android Home.
+	// Verify the appearance under the top bar's ⋯ on Android Home.
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	s.navigate(env.Overview, "")
 	tt.Frame()
-	appBtn, ok := tt.Access(i18n.T("切换外观"))
-	if !ok {
-		t.Fatalf("missing top-bar appearance toggle on Android overview")
-	}
-	tapAt(tt, appBtn.Bounds)
+	openPhoneMore(t, tt)
 	if err := tt.ChooseMenuItem(i18n.T("深色")); err != nil {
 		t.Fatalf("ChooseMenuItem(深色) failed (menu=%v): %v", tt.Menu(), err)
 	}
@@ -902,11 +898,8 @@ func TestPhoneCapsule(t *testing.T) {
 			x += env.TouchSize
 		}
 		// Nothing but the page's ground at the end of the bar: 更多 has no
-		// actions, and an iPhone's 概览 draws none.
+		// actions.
 		empty := []func(){func() { s.phoneShowHub() }}
-		if !env.Material() {
-			empty = append(empty, func() { s.navigate(env.Overview, "") })
-		}
 		for _, open := range empty {
 			open()
 			settlePhone(tt)

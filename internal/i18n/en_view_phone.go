@@ -14,21 +14,14 @@ func init() {
 			"电池":         "Battery",
 			"受限":         "Restricted",
 			// internal/view/overview/phone.go, page.go
-			"首页":     "Home",
 			"已连接":    "Connected",
 			"未连接":    "Not connected",
 			"正在连接…":  "Connecting…",
 			"连接出错":   "Connection error",
-			"已运行 %s": "Up for %s",
 			"筛选连接":   "Filter connections",
 			"全部断开…":  "Disconnect All…",
-			"直连模式：流量不经过节点，无出口可显示": "Direct mode: traffic takes no node, so there is no exit to show",
-			"轻点按钮连接":     "Tap the button to connect",
-			"连接 VPN":     "Connect VPN",
-			"断开 VPN":     "Disconnect VPN",
-			"VPN 已连接":    "VPN connected",
-			"VPN 已断开":    "VPN disconnected",
-			"当前节点，打开代理页": "Current node, open Proxies",
+			"连接 VPN": "Connect VPN",
+			"断开 VPN": "Disconnect VPN",
 		}
 	})
 }

@@ -20,8 +20,6 @@ func init() {
 			// internal/view/overview/exitmap_list.go
 			"流量不经过节点":      "Traffic bypasses the nodes",
 			"暂无路由":         "No Routes",
-			"当前出口":         "Current Exit",
-			"其他路由":         "Other Routes",
 			"%s：%s，在代理页查看": "%s: %s, see Proxies",
 			"位置未知":         "Unknown location",
 			"%s · %d 个连接":  "%s · %d connections",
@@ -47,8 +45,6 @@ func init() {
 			"系统代理开关":      "System proxy switch",
 			"当前订阅，打开订阅页":  "Current subscription, opens Subscriptions",
 			"尚未选择订阅":      "No subscription selected",
-			"无流量信息":       "No traffic information",
-			"60 秒前":       "60 s ago",
 			"现在":          "now",
 			"TUN 模式开关":    "TUN mode switch",
 			"首次开启需安装权限组件": "Installs a helper on first use",

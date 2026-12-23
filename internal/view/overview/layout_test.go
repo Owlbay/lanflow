@@ -11,7 +11,6 @@ import (
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
-	"lanflow/internal/view/settings"
 )
 
 // TestNothingCutOff: in the narrowest pages, a computer's (788) and an iPad
@@ -157,25 +156,6 @@ func TestPhoneFirstRunButtons(t *testing.T) {
 	for _, label := range []string{"导入订阅", "从文件导入"} {
 		if a, ok := tt.AccessByRole(ui.RoleButton, label); !ok || a.Bounds.H < env.TouchSize {
 			t.Errorf("%s: %+v (%v)", label, a.Bounds, ok)
-		}
-	}
-}
-
-// TestAndroidLabelsMatchSettings: 首页 names the per-app proxy and the
-// battery strategy as 设置 does.
-func TestAndroidLabelsMatchSettings(t *testing.T) {
-	for _, m := range []string{"", model.AndroidBatteryPerformance, model.AndroidBatteryPowerSaver} {
-		if got, want := androidBatteryLabel(m), settings.BatteryModeSummary(m); got != want {
-			t.Errorf("battery %q: %q, settings say %q", m, got, want)
-		}
-	}
-	for _, a := range []model.AndroidSettings{
-		{BypassSystemApps: true},
-		{AppProxyMode: model.AndroidAppProxyAllowlist, AppProxyPackages: []string{"a"}},
-		{AppProxyMode: model.AndroidAppProxyBlocklist, AppProxyPackages: []string{"a", "b"}},
-	} {
-		if got, want := androidAppModeBadge(a), settings.AppProxySummary(a); got != want {
-			t.Errorf("%+v: %q, settings say %q", a, got, want)
 		}
 	}
 }

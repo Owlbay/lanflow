@@ -6,7 +6,6 @@ package overview
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"runtime"
 	"slices"
@@ -56,9 +55,6 @@ type Page struct {
 	hitOrigin [2]float32   // map box origin of the last frame
 	downCurve curve        // the cards of the speeds
 	upCurve   curve
-	chartLine ui.Path // reused paths for speedChart
-	chartArea ui.Path
-	chartUp   ui.Path
 }
 
 // New returns the page.
@@ -541,37 +537,6 @@ type chartSample struct {
 	X      float32 // normalized horizontal position in [0, 1]
 }
 
-// speedChartBounds returns the max download/upload rates and the Y-axis scale
-// denominators (sd for download, su for upload).
-func speedChartBounds(up, down []int64) (maxD, maxU int64, sd, su float32) {
-	maxD, maxU = 1, 1
-	for _, v := range down {
-		maxD = max(maxD, v)
-	}
-	for _, v := range up {
-		maxU = max(maxU, v)
-	}
-	return maxD, maxU, float32(maxD) * 1.15, float32(maxU) * 1.6
-}
-
-// peakSpeedScale returns the Y-axis top speed (matching sd = maxD*1.15) in
-// bytes/sec, or 0 when all download samples are zero.
-func peakSpeedScale(down []int64) int64 {
-	var rawMax int64
-	for _, v := range down {
-		rawMax = max(rawMax, v)
-	}
-	if rawMax <= 0 {
-		return 0
-	}
-	return max(rawMax, int64(math.Round(float64(rawMax)*1.15)))
-}
-
-// formatPeakScale formats the speed chart's Y-axis top label (e.g. "4.6 MB/s").
-func formatPeakScale(down []int64) string {
-	return env.FmtSpeed(peakSpeedScale(down))
-}
-
 // speedHoverSample maps a pointer X position px within a chart of width w to
 // the nearest sample in down (and the corresponding sample in up, right-aligned).
 func speedHoverSample(px, w float32, up, down []int64) (chartSample, bool) {
@@ -599,105 +564,6 @@ func speedHoverSample(px, w float32, up, down []int64) (chartSample, bool) {
 		Up:     u,
 		X:      float32(idx) / float32(n-1),
 	}, true
-}
-
-// formatHoverReadout formats a hovered speed chart sample for the inline readout.
-func formatHoverReadout(s chartSample) string {
-	when := i18n.T("现在")
-	if s.AgoSec > 0 {
-		when = i18n.Tf("%d 秒前", s.AgoSec)
-	}
-	return fmt.Sprintf("%s · ↓ %s · ↑ %s", when, env.FmtSpeed(s.Down), env.FmtSpeed(s.Up))
-}
-
-// speedChart draws the last 60 seconds: down as an area + line, up as a
-// dashed line scaled to half the height, with a subtle peak Y-axis scale label
-// and pointer hover crosshair + inline readout.
-func (pg *Page) speedChart(c *ui.Context, up, down []int64, run bool) {
-	t := c.Theme()
-	box := ui.Box(c.Key("speed-chart")).Height(48).FillWidth().Label(i18n.T("实时速度"))
-	px, _, over := box.PointerPosition()
-	hovering := run && len(down) >= 2 && (box.Hovered() || over)
-	var hovered chartSample
-	var hasHover bool
-	if hovering {
-		if w := box.Bounds().W; w > 0 {
-			hovered, hasHover = speedHoverSample(px, w, up, down)
-		}
-	}
-	peakLabel := ""
-	if run && len(down) >= 2 {
-		peakLabel = formatPeakScale(down)
-	}
-	box.Draw(func(p *ui.Painter, full ui.Rect) {
-		// The scale's label has a strip of its own over the plot, whose top
-		// line is the speed it names.
-		r := ui.Rect{X: full.X, Y: full.Y + 12, W: full.W, H: full.H - 12}
-		p.Line(r.X, r.Y, r.X+r.W, r.Y, 1, t.Border)
-		for _, f := range []float32{.25, .5, .75} {
-			p.Line(r.X, r.Y+r.H*f, r.X+r.W, r.Y+r.H*f, 1, t.Border)
-		}
-		if !run || len(down) < 2 {
-			return
-		}
-		_, _, sd, su := speedChartBounds(up, down)
-		line := pg.chartLine.Reset()
-		area := pg.chartArea.Reset()
-		n := len(down)
-		for i, v := range down {
-			x := r.X + r.W*float32(i)/float32(n-1)
-			y := r.Y + r.H - r.H*float32(v)/sd
-			if i == 0 {
-				line.MoveTo(x, y)
-				area.MoveTo(x, r.Y+r.H).LineTo(x, y)
-			} else {
-				line.LineTo(x, y)
-				area.LineTo(x, y)
-			}
-		}
-		area.LineTo(r.X+r.W, r.Y+r.H).Close()
-		p.FillPath(area, t.Accent.Alpha(0.12))
-		p.StrokePath(line, 1.6, t.Accent)
-		if len(up) >= 2 {
-			ul := pg.chartUp.Reset()
-			m := len(up)
-			for i, v := range up {
-				x := r.X + r.W*float32(i)/float32(m-1)
-				y := r.Y + r.H - r.H*0.5*float32(v)/su
-				if i == 0 {
-					ul.MoveTo(x, y)
-				} else {
-					ul.LineTo(x, y)
-				}
-			}
-			p.StrokePath(ul.Dash(0, 3, 3), 1.2, t.TextMuted)
-		}
-		if peakLabel != "" {
-			p.Text(full.X, full.Y, peakLabel, 10, t.TextMuted)
-		}
-		if hovering {
-			if s, ok := speedHoverSample(px, r.W, up, down); ok {
-				hx := r.X + r.W*s.X
-				p.Line(hx, r.Y, hx, r.Y+r.H, 1, t.TextMuted.Alpha(0.45))
-				if len(up) >= 2 {
-					hyU := r.Y + r.H - r.H*0.5*float32(s.Up)/su
-					p.Fill(ui.Rect{X: hx - 2.5, Y: hyU - 2.5, W: 5, H: 5}, t.TextMuted, 2.5)
-				}
-				hyD := r.Y + r.H - r.H*float32(s.Down)/sd
-				p.Fill(ui.Rect{X: hx - 4.5, Y: hyD - 4.5, W: 9, H: 9}, t.Surface, 4.5)
-				p.Fill(ui.Rect{X: hx - 3, Y: hyD - 3, W: 6, H: 6}, t.Accent, 3)
-			}
-		}
-	})
-	ui.Row(c).Children(func() {
-		if hasHover {
-			env.Num(c, env.TextMini, formatHoverReadout(hovered)).SingleLine()
-			return
-		}
-		env.Text(c, env.TextMini, i18n.T("60 秒前")).TextColor(t.TextMuted)
-		ui.Spacer(c)
-		env.Text(c, env.TextMini, i18n.T("现在")).TextColor(t.TextMuted)
-	})
 }
 
 // Topics are the service topics this page's view reads; the shell

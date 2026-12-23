@@ -61,7 +61,6 @@ func init() {
 			"已导出到 %s":        "Exported to %s",
 			"导出诊断信息…":        "Export Diagnostics…",
 			"测试中…":           "Testing…",
-			"实测":             "Measured",
 			"位置":             "Location",
 			"运营商":            "ISP",
 			"推测":             "Guessed",

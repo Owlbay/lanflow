@@ -79,7 +79,11 @@ func (p *Page) trafficCard(c *ui.Context) ui.Element {
 	}
 	summary := i18n.Tf("下载 %s，上传 %s", env.FmtBytes(shown.down), env.FmtBytes(shown.up))
 
-	return env.Card(c.Key("today")).Padding(14, z.CardPad+2).Gap(8).Children(func() {
+	top := float32(14)
+	if p.e.Touch {
+		top = 0 // the title's row, a finger high, has the room above it
+	}
+	return env.Card(c.Key("today")).Padding(top, z.CardPad+2, 14, z.CardPad+2).Gap(8).Children(func() {
 		head := ui.Row(c).Gap(12).GapY(2).Wrap().AlignItems(ui.Center)
 		number := ui.Row(c)
 		chart := ui.Box(c.Key("hours")).Grow(1).MinHeight(chartMinHeight).Label(i18n.T("今天的流量")).Description(summary)
@@ -93,6 +97,9 @@ func (p *Page) trafficCard(c *ui.Context) ui.Element {
 		}
 		head.Children(func() {
 			title := env.ClickableRow(c, i18n.T("今天的流量，打开统计页"))
+			if p.e.Touch {
+				title.MinHeight(env.TouchSize).MinWidth(env.TouchSize)
+			}
 			title.Children(func() { tileHead(c, i18n.T("今天的流量"), true, nil) })
 			if title.Clicked() {
 				p.e.Navigate(env.Stats, "")

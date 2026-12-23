@@ -370,19 +370,9 @@ func TestStopDelayTests(t *testing.T) {
 	}
 }
 
-func TestSpeedChartHoverAndPeakScale(t *testing.T) {
-	// Peak scale formatting.
-	if got := peakSpeedScale([]int64{0, 0, 0}); got != 0 {
-		t.Fatalf("zero traffic peakSpeedScale = %d, want 0", got)
-	}
-	if got := formatPeakScale([]int64{0, 0}); got != "0 B/s" {
-		t.Fatalf("zero traffic formatPeakScale = %q, want 0 B/s", got)
-	}
+func TestSpeedHoverSample(t *testing.T) {
 	down := []int64{100 << 10, 2 << 20, 4 << 20, 1 << 20}
 	up := []int64{50 << 10, 120 << 10, 200 << 10, 80 << 10}
-	if got := formatPeakScale(down); got != "4.6 MB/s" {
-		t.Fatalf("formatPeakScale = %q, want 4.6 MB/s", got)
-	}
 
 	// Hover sample calculation at edges, middle, and out-of-bounds.
 	if _, ok := speedHoverSample(-1, 200, up, down); ok {
@@ -399,23 +389,16 @@ func TestSpeedChartHoverAndPeakScale(t *testing.T) {
 	if !ok || s0.Index != 0 || s0.AgoSec != 3 || s0.Down != down[0] || s0.Up != up[0] {
 		t.Fatalf("left edge sample = %+v, ok=%v", s0, ok)
 	}
-	if got := formatHoverReadout(s0); got != "3 秒前 · ↓ 100.0 KB/s · ↑ 50.0 KB/s" {
-		t.Fatalf("left edge readout = %q", got)
-	}
 
 	sLast, ok := speedHoverSample(300, 300, up, down)
 	if !ok || sLast.Index != 3 || sLast.AgoSec != 0 || sLast.Down != down[3] || sLast.Up != up[3] {
 		t.Fatalf("right edge sample = %+v, ok=%v", sLast, ok)
-	}
-	if got := formatHoverReadout(sLast); got != "现在 · ↓ 1.0 MB/s · ↑ 80.0 KB/s" {
-		t.Fatalf("right edge readout = %q", got)
 	}
 
 	sMid, ok := speedHoverSample(200, 300, up, down)
 	if !ok || sMid.Index != 2 || sMid.AgoSec != 1 || sMid.Down != down[2] || sMid.Up != up[2] {
 		t.Fatalf("mid sample = %+v, ok=%v", sMid, ok)
 	}
-
 }
 
 // TestSpeedCards: pointing at a speed's card reads the sample there, and

@@ -42,7 +42,7 @@ func init() {
 			"从链接导入": "Import from Link",
 			"到期":    "Expires",
 			"更新于":   "Updated",
-			// 概览 still says these (T10).
+			// 概览's 更新订阅 says the first two, the subscriptions' page the third.
 			"已重新读取「%s」":      "Re-read “%s”",
 			"订阅已更新":          "Subscription updated",
 			"切换中":            "Switching",
