@@ -1,6 +1,7 @@
 package subs
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -376,6 +377,54 @@ func TestImportFileFirstStartsCore(t *testing.T) {
 	}
 	if ImportToast("/a/b.yaml", false) != "已导入 b.yaml" || ImportToast("/a/b.yaml", true) != "已导入并启动" {
 		t.Error("ImportToast")
+	}
+}
+
+// deniedVPN is the API of a first import whose core start fails, as when the
+// user denies the system VPN.
+type deniedVPN struct {
+	firstRun
+	starts int
+}
+
+func (f *deniedVPN) Status() model.Status {
+	st := f.firstRun.Status()
+	st.Core = model.CoreStopped
+	if f.starts > 0 {
+		st.Core, st.CoreError = model.CoreError, "permission denied"
+	}
+	return st
+}
+
+func (f *deniedVPN) ImportSubscriptionURL(url, name, ua string, viaProxy, use bool) (model.Subscription, error) {
+	f.starts++ // the service starts the core with the first subscription
+	f.imported = true
+	return f.API.ImportSubscriptionURL(url, name, ua, viaProxy, use)
+}
+
+func (f *deniedVPN) StartCore() error {
+	f.starts++
+	return errors.New("permission denied")
+}
+
+// TestImportFirstCoreDoesNotStart: the dialog closes, since the subscription
+// is there, a toast says the core did not start, and it is started once.
+func TestImportFirstCoreDoesNotStart(t *testing.T) {
+	api := &deniedVPN{firstRun: firstRun{API: fake.NewInstant()}}
+	e, toasts := testEnv(api)
+	p := New(e)
+	p.SetAsync(func(fn func()) { fn() }, nil)
+	p.imp = importDialog{open: true, url: "https://example.com/sub", name: "新机场", use: true}
+	tt := ui.NewTester(p.View, 800, 600)
+	if err := tt.Click("开始导入"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if p.imp.phase == phaseError || api.starts != 1 {
+		t.Errorf("phase %d (%s), %d starts", p.imp.phase, p.imp.err, api.starts)
+	}
+	if len(*toasts) != 1 || (*toasts)[0] != "已导入 新机场，但内核启动失败：permission denied" {
+		t.Errorf("toasts %v", *toasts)
 	}
 }
 

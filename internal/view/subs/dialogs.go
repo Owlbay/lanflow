@@ -324,12 +324,13 @@ func (p *Page) doImport() {
 	d.session = p.impSeq
 	session := d.session
 	name, ua, viaProxy, use := strings.TrimSpace(d.name), strings.TrimSpace(d.ua), d.viaProxy, d.use
-	first := !p.e.API.Status().HasSubscriptions
+	before := p.e.API.Status()
+	first := !before.HasSubscriptions
 	p.async(func() {
 		sub, err := p.e.API.ImportSubscriptionURL(url, name, ua, viaProxy, use)
 		var startErr error
 		if err == nil && first {
-			startErr = p.e.API.StartCore()
+			startErr = startFirst(p.e.API, before)
 		}
 		p.mu.Lock()
 		defer p.mu.Unlock()

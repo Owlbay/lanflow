@@ -2,8 +2,10 @@ package app
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
+	"lanflow/internal/model"
 	"lanflow/internal/profile"
 )
 
@@ -76,5 +78,47 @@ func TestImportWithoutSwitchingValidates(t *testing.T) {
 	h.prof.fetched = profile.Fetched{Data: []byte("<html>")}
 	if _, err := h.s.ImportSubscriptionURL("https://example.com/c", "", "", false, false); err == nil || len(h.store.List()) != 2 {
 		t.Fatalf("err = %v, %d subscriptions", err, len(h.store.List()))
+	}
+}
+
+// The first subscription is imported even when the core then does not start:
+// an error would have the user import it again, and store a second copy.
+func TestImportKeptWhenCoreDoesNotStart(t *testing.T) {
+	h := newHarness(t, nil)
+	cur, _ := h.store.Current()
+	_ = h.store.SetCurrent("")
+	_ = h.store.Delete(cur.ID)
+	h.s.refreshStore(TopicSubs)
+	h.prof.fetched = profile.Fetched{Data: []byte("proxies: [a]\n"), Name: "机场 B"}
+	h.mgr.startErr = errors.New("permission denied")
+	sub, err := h.s.ImportSubscriptionURL("https://example.com/b", "", "", false, true)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if list := h.store.List(); len(list) != 1 || !sub.Current || sub.Name != "机场 B" {
+		t.Fatalf("sub = %+v, %d subscriptions", sub, len(list))
+	}
+	if st := h.s.Status(); st.Core != model.CoreError || !strings.Contains(st.CoreError, "permission denied") {
+		t.Fatalf("core %v, error %q", st.Core, st.CoreError)
+	}
+}
+
+// An import the core refuses leaves nothing behind when it was to be used
+// either, so that importing again does not add a second copy.
+func TestFailedImportInUseLeavesNothing(t *testing.T) {
+	h := newHarness(t, nil)
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := h.store.Current()
+	h.prof.fetched = profile.Fetched{Data: []byte("proxies: [a]\n"), Name: "机场 B"}
+	h.core.validateErr = errors.New("bad")
+	for range 2 {
+		if _, err := h.s.ImportSubscriptionURL("https://example.com/b", "", "", false, true); err == nil {
+			t.Fatal("invalid config must be rejected")
+		}
+	}
+	if cur, _ := h.store.Current(); len(h.store.List()) != 1 || cur.ID != before.ID {
+		t.Fatalf("%d subscriptions, current %q", len(h.store.List()), cur.ID)
 	}
 }
