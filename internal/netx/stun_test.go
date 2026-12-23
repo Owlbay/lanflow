@@ -106,6 +106,21 @@ func TestSTUNFallbackAndUnreachable(t *testing.T) {
 	}
 }
 
+// Each family is asked by itself: a server without an address of the family
+// is not reached over the other one.
+func TestSTUNOver(t *testing.T) {
+	want := netip.MustParseAddrPort("203.0.113.9:40000")
+	srv := fakeSTUN(t, func(txid [12]byte) (uint16, []byte) {
+		return stunBindingResponse, attr(attrXORMappedAddr, EncodeSTUNAddress(want, true, txid))
+	})
+	if got, err := STUNPublicIPOver(context.Background(), "udp4", []string{srv}, nil); err != nil || got != want.Addr() {
+		t.Fatalf("udp4: %v, %v", got, err)
+	}
+	if got, err := STUNPublicIPOver(context.Background(), "udp6", []string{srv}, nil); !errors.Is(err, ErrSTUNUnreachable) {
+		t.Fatalf("udp6 to an IPv4 server: %v, %v", got, err)
+	}
+}
+
 // deadlineConn overrides the deadline stunBinding sets with a shorter one.
 type deadlineConn struct {
 	net.Conn

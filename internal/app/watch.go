@@ -501,7 +501,11 @@ func (s *Service) recheckFor(triggers []string) {
 
 	s.endProbeRuns() // the network may lead elsewhere now
 	s.forgetDirect()
-	res := s.recheckWith(info, infoErr, !known || len(changes) > 0 || infoErr != nil, wake, changes)
+	netChanged := !known || len(changes) > 0 || infoErr != nil
+	if netChanged {
+		s.forgetYou() // recheckWith looks it up again
+	}
+	res := s.recheckWith(info, infoErr, netChanged, wake, changes)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "network recheck after %s", trig)

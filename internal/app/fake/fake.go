@@ -1584,7 +1584,7 @@ func fakeLeakDNSCmp(domain, sysAnswer string) model.LeakItem {
 		return []model.LeakRow{{Label: i18n.T("内核"), Value: prefix + core}, {Label: i18n.T("系统解析器"), Value: prefix + sys}, {Label: i18n.Tf("公共 DNS %s", "223.5.5.5"), Value: prefix + pub}}
 	}
 	item := model.LeakItem{Name: model.LeakItemDNSCmp, Title: i18n.T("DNS 对比"), Status: model.LeakOK, Summary: i18n.T("系统解析器的结果与内核或公共 DNS 一致"),
-		Detail: i18n.T("三路解析相互印证，未发现劫持或污染。内核与公共 DNS 的结果不同属正常现象（内核可能经代理在境外解析）。")}
+		Detail: i18n.T("系统解析器与至少一路独立查询返回了相同的地址，没有发现劫持或污染的迹象。内核与公共 DNS 的结果不同属正常现象（内核可能经代理在境外解析）。")}
 	if domain == "" {
 		item.Rows = rows("", "104.16.123.96, 104.16.124.96", sysAnswer, "104.16.124.96, 104.16.123.96")
 		return item

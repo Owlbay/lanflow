@@ -41,6 +41,8 @@ func phoneDeps(d deps, t tunnel.Tunnel) deps {
 	d.otherTUN = nil
 	d.portOwner = nil
 	d.v6Route = nil
+	d.routeTo = nil     // the VPN is the way, see leakPath
+	d.physicalDNS = nil // no socket gets past the VPN
 	d.vpnDetect = nil
 	d.tsDetect = nil
 	d.fileIcon = nil

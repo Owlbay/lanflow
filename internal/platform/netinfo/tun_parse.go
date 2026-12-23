@@ -9,6 +9,12 @@ var splitDefaults = map[string]bool{
 	"8/5": true, "16/4": true, "32/3": true, "64/2": true,
 }
 
+// isDarwinTUNName reports whether name is a VPN's interface on macOS:
+// utunN, or ipsecN of the system's own IKEv2.
+func isDarwinTUNName(name string) bool {
+	return strings.HasPrefix(name, "utun") || strings.HasPrefix(name, "ipsec")
+}
+
 // parseDarwinTUNRoute finds a non-scoped split-default (or default) route
 // through a utun interface in `netstat -rn -f inet` output.
 func parseDarwinTUNRoute(out string) (string, bool) {

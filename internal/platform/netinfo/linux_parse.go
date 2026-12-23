@@ -185,9 +185,9 @@ func parseHexIPv6(s string) (netip.Addr, bool) {
 // split-default prefixes (::/1, 2000::/3, 8000::/1).
 func parseProcNetIPv6Route(data string) V6Route {
 	var (
-		res       V6Route
-		hasPhys   bool
-		bestMet   uint64
+		t       v6Table
+		hasPhys bool
+		bestMet uint64
 	)
 	for _, line := range strings.Split(data, "\n") {
 		f := strings.Fields(line)
@@ -218,10 +218,12 @@ func parseProcNetIPv6Route(data string) V6Route {
 			continue
 		}
 		if isLinuxTUNName(iface) {
-			res.ViaTUN = true
+			t.tun(iface, int(prefix))
 			continue
 		}
-		if isDefault && !isVirtualName(iface) {
+		if isDefault && isVirtualName(iface) {
+			t.other = iface
+		} else if isDefault {
 			metric, err := strconv.ParseUint(f[5], 16, 64)
 			if err != nil {
 				continue
@@ -229,11 +231,11 @@ func parseProcNetIPv6Route(data string) V6Route {
 			if !hasPhys || metric < bestMet {
 				hasPhys = true
 				bestMet = metric
-				res.Interface = iface
+				t.r.Interface = iface
 			}
 		}
 	}
-	return res
+	return t.route()
 }
 
 // parseResolvConf extracts deduplicated nameserver IPs from /etc/resolv.conf.

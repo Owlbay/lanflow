@@ -491,7 +491,7 @@ type EffectiveSniffer struct {
 // Leak-check item states (LeakItem.Status).
 const (
 	LeakOK      = "ok"      // nothing bypasses the proxy
-	LeakWarn    = "warn"    // partly covered, or could not be confirmed
+	LeakWarn    = "warn"    // partly covered
 	LeakFail    = "fail"    // traffic bypasses the proxy
 	LeakSkipped = "skipped" // not applicable (e.g. direct mode)
 	LeakUnknown = "unknown" // 未确认: this run could not tell either way
@@ -517,6 +517,13 @@ type LeakResult struct {
 	Items     []LeakItem
 	CheckedAt time.Time // zero before the first run
 	Error     string    // why the last run could not finish, "" when it did
+	// Notice concerns all items and is shown above them: another program's
+	// TUN takes this machine's traffic. "" = nothing to say.
+	Notice string
+	// Stale says why Items are out of date: the network, the mode, the
+	// system proxy or TUN changed since, or the core was restarted. They are
+	// then only to look at, no longer to conclude from. "" = up to date.
+	Stale string
 }
 
 // Site is a connectivity-check target.

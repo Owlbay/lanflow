@@ -14,5 +14,7 @@ func ipv6Route(context.Context) V6Route {
 	if err != nil {
 		return V6Route{}
 	}
-	return parseProcNetIPv6Route(string(data))
+	r := parseProcNetIPv6Route(string(data))
+	r.Known = true
+	return r
 }

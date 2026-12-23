@@ -642,6 +642,21 @@ func (s *Service) refreshYou() {
 	s.goBackground(s.fetchYouLoop)
 }
 
+// forgetYou drops the direct public endpoint: it was another network's. A
+// lookup still going must not write it again. Call it when the network
+// changes, before refreshYou looks the new one up.
+func (s *Service) forgetYou() {
+	s.mu.Lock()
+	s.state.youGen++
+	s.state.youBusy = false
+	known := s.state.you != nil
+	s.state.you = nil
+	s.mu.Unlock()
+	if known {
+		s.em.emit(TopicExits)
+	}
+}
+
 // fetchYouLoop tries the lookup until it succeeds, the service shuts down
 // or a newer loop supersedes it. NetInfo().PublicIPStatus follows along so
 // the 网络 page can show "fetching" / "failed" instead of waiting forever.

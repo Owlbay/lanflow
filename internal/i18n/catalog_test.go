@@ -90,8 +90,6 @@ var pendingUnwrapped = map[string]string{
 	"与澜流后台服务的连接已断开，正在重新连接": "internal/app/remote/client.go",
 	// fmt.Sprintf with the Chinese text, written into the exported YAML.
 	"(%d 项，已隐藏)": "internal/app/capture.go",
-	// The separator of a list inside a translated sentence.
-	"、": "internal/app/leak.go",
 }
 
 // literal is a Chinese string literal of the sources.
