@@ -43,6 +43,18 @@ func TestSearchTool(t *testing.T) {
 	if !has(res, "node", "香港 01") {
 		t.Errorf("node not found: %+v", res)
 	}
+	// The core reports types in its own spelling (DomainSuffix): either
+	// spelling finds a runtime rule, which is named as the config writes it.
+	for _, q := range []string{"DOMAIN-SUFFIX google", "DomainSuffix google"} {
+		res = find(map[string]any{"query": q, "kinds": []string{"rule"}})
+		if !has(res, "rule", "DOMAIN-SUFFIX,google.com,") {
+			t.Errorf("runtime rule not found by %q: %+v", q, res)
+		}
+	}
+	res = find(map[string]any{"query": "ip-cidr 192.168", "kinds": []string{"rule"}})
+	if !has(res, "rule", "IP-CIDR,192.168.") {
+		t.Errorf("runtime IP rule not found: %+v", res)
+	}
 	res = find(map[string]any{"query": "patch settings"})
 	if !has(res, "tool", "patch_settings") {
 		t.Errorf("tool not found: %+v", res)

@@ -41,10 +41,10 @@ Say what you are about to do before calling one of these, so the confirmation in
 - `undo` [`ctl undo`] — reverts the latest write (settings, custom rules, overrides, node selection, current subscription). A setting the user changed again after that write is left alone and named in the result. `audit_log` [`ctl audit`] lists recent writes.
 
 **Composite (prefer these)**
-- `route_domain` — make a domain go through a node, group, DIRECT or REJECT: rule test → rule → diff → apply → verify. Supports `dry_run`.
+- `route_domain` — make a domain go through a node, group, DIRECT or REJECT: rule test → rule → diff → apply → verify (`verified`: the domain hits that very custom rule and goes to the target). Supports `dry_run`.
 - `diagnose_site` — why one site does not load: rule, chain, DNS answer, exit node delay, findings.
 - `switch_node` — select a node in a group (or the fastest after testing) and measure it.
-- `search` — find where something lives before reading or changing it: one query over the tools, proxy groups and nodes, subscriptions, custom and runtime rules, rule providers, overrides and every settings field by its path (the names `patch_settings` takes). Each hit names the tool to use next. Use it when you do not know a node's exact name, which setting controls something, or which tool does a job.
+- `search` — find where something lives before reading or changing it: one query over the tools, proxy groups and nodes, subscriptions, custom and runtime rules, rule providers, overrides and every settings field by its path (the names `patch_settings` takes). Each hit names the tool to use next. Runtime rules are named as the config spells them (`DOMAIN-SUFFIX`); the core spelling (`DomainSuffix`) matches too. Use it when you do not know a node's exact name, which setting controls something, or which tool does a job.
 
 Sensitive reads (`connections`, `logs`, `subscription_raw`, `runtime_config`) need the user's approval in Lanflow for this session; ask only when the task really needs them.
 

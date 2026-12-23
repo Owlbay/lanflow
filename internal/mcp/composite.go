@@ -143,7 +143,7 @@ func routeDomain(ctx context.Context, c *remote.Client, a map[string]json.RawMes
 		if r.Type == typ && strings.EqualFold(r.Payload, domain) {
 			if r.Target == target {
 				res.Notes = append(res.Notes, "an identical custom rule already exists; nothing to change")
-				res.Rule, res.Verified = r, before.Custom && before.Policy == target
+				res.Rule, res.Verified = r, before.CustomID == r.ID && before.Policy == target
 				res.After = &before
 				return res, nil
 			}
@@ -175,7 +175,7 @@ func routeDomain(ctx context.Context, c *remote.Client, a map[string]json.RawMes
 	for _, h := range after.Chain {
 		inChain = inChain || h == target
 	}
-	res.Verified = after.Custom && inChain
+	res.Verified = after.CustomID == saved.ID && inChain
 	if !res.Verified {
 		res.Notes = append(res.Notes, "the domain does not hit the new rule yet: an earlier rule (or the core reload) may take precedence")
 	}
