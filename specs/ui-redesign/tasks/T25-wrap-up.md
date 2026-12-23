@@ -20,7 +20,9 @@
 - 文档按 T23 更新：删除覆写可撤销；覆写编辑器的「取消」直接丢弃，Esc 或点外面且有改动时才问；内核「检查更新」的结果只在行里显示；安卓平板设置里有「分应用代理」。
 - 文档按 T20 更新：`docs/design.md`、`docs/phone-ui.md` 的统计页一节。
 - 文档按 T10 更新：`docs/phone-ui.md` 概览一节（单列卡片、顶栏按钮、安卓外观在 ⋯、出口图在概览里）。
-- 删掉没人用的 `env.SizeOverviewSide`、`env.SizeStatsChart`。
+- 文档按 T24 更新：托盘面板顶部文字与窗口一致、启动中「再点一次可取消」、慢开关的中间态、反馈框的「放弃修改？」。
+- 托盘面板正在连接时，节点卡的标题仍写「内核未启动」，和顶部的「正在连接…」矛盾：改用连接状态的文字（`tray_panel_nodes.go` 约 37 行，是「不许碰行为」的例外，补一个测试）。
+- 删掉没人用的 `env.SizeOverviewSide`、`env.SizeStatsChart`，以及 `internal/view/kit.go` 的 `statusColor`。
 - `internal/i18n/i18n.go`、`internal/view/env/controls_snapshot_test.go` 里还用已删的「%d 个活动连接」当样例，换掉。
 
 范围：
