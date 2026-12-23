@@ -107,7 +107,7 @@ func TestUnlockChecksAllOpen(t *testing.T) {
 			t.Errorf("%s: no timing", r.Service)
 		}
 	}
-	for name, region := range map[string]string{"ChatGPT": "HK", "Claude": "HK", "Gemini": "HKG", "Netflix": "HK", "YouTube Premium": "HK", "Disney+": "HK", "TikTok": "HK", "Spotify": "HK", "Bing": "HK", "Google 搜索": ""} {
+	for name, region := range map[string]string{"ChatGPT": "HK", "Claude": "HK", "Gemini": "HK", "Netflix": "HK", "YouTube Premium": "HK", "Disney+": "HK", "TikTok": "HK", "Spotify": "HK", "Bing": "HK", "Google 搜索": ""} {
 		if got := byName(results, name).Region; got != region {
 			t.Errorf("%s region = %q, want %q", name, got, region)
 		}
@@ -180,6 +180,49 @@ func TestUnlockChecksBlocked(t *testing.T) {
 	}
 	if r := byName(results, "Bing"); r.Region != "CN" {
 		t.Errorf("Bing = %+v", r)
+	}
+}
+
+// The sites name countries their own way; the results carry ISO alpha-2
+// codes, so that they can be compared with the exit's. The verdict does not
+// depend on it.
+func TestUnlockRegionCodes(t *testing.T) {
+	for _, c := range []struct{ service, answer, want string }{
+		{"Gemini", `,2,1,200,"JPN"`, "JP"},
+		{"Gemini", `,2,1,200,"USA"`, "US"},
+		{"Gemini", `,2,1,200,"FRA"`, "FR"},
+		{"Gemini", `,2,1,200,"GBR"`, "GB"},
+		{"Gemini", `,2,1,200,"QQQ"`, ""},
+		{"Gemini", `no marker`, ""},
+		{"Spotify", "/uk/", "GB"},
+		{"Spotify", "/jp/", "JP"},
+		{"TikTok", `"region":"UK"`, "GB"},
+		{"TikTok", `"region":"VE"`, "VE"}, // not in the country table
+		{"ChatGPT", "loc=XX\n", ""},
+		{"Google 搜索", "https://consent.google.com/ml", "EU"},
+	} {
+		client := siteServer(t, func(w http.ResponseWriter, _, path string, r *http.Request) {
+			switch {
+			case c.service == "Spotify" && path == "/":
+				http.Redirect(w, r, c.answer, http.StatusFound)
+			case c.service == "Google 搜索":
+				w.Header().Set("Location", c.answer)
+				w.WriteHeader(http.StatusFound)
+			default:
+				_, _ = w.Write([]byte(c.answer))
+			}
+		})
+		var checks []unlockCheck
+		for _, ck := range unlockChecks {
+			if ck.Name == c.service {
+				checks = append(checks, ck)
+			}
+		}
+		var arrived model.UnlockResult
+		got := runUnlockChecks(context.Background(), client, checks, func(_ int, r model.UnlockResult) { arrived = r })
+		if len(got) != 1 || got[0].Region != c.want || got[0].Status != model.UnlockYes || arrived != got[0] {
+			t.Errorf("%s answering %q: %+v, want region %q", c.service, c.answer, got, c.want)
+		}
 	}
 }
 

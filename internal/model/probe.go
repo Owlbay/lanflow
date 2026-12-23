@@ -196,7 +196,7 @@ const (
 type UnlockResult struct {
 	Service string // "Netflix", "ChatGPT"…
 	Status  string // UnlockYes…
-	Region  string // ISO country the service places the exit in, "" when it did not say
+	Region  string // ISO 3166-1 alpha-2 country the service places the exit in, or "EU"; "" when it did not say
 	Note    string // short explanation, translated
 	Millis  int    // how long the check took, 0 when it did not run
 }

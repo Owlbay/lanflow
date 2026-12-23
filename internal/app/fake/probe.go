@@ -90,7 +90,7 @@ func fakeUnlock(cc string) []model.UnlockResult {
 		return model.UnlockResult{Service: name, Status: model.UnlockYes, Region: region, Millis: 180 + len(name)*17}
 	}
 	out := []model.UnlockResult{
-		yes("ChatGPT", cc), yes("Claude", cc), yes("Gemini", ""),
+		yes("ChatGPT", cc), yes("Claude", cc), yes("Gemini", cc),
 		{Service: "Netflix", Status: model.UnlockPartial, Region: cc, Note: i18n.T("仅自制剧"), Millis: 640},
 		yes("YouTube Premium", cc),
 		yes("Disney+", cc), yes("TikTok", cc), yes("Spotify", cc),

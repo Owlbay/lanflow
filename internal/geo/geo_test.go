@@ -233,6 +233,29 @@ func TestCountryAndName(t *testing.T) {
 	}
 }
 
+func TestAlpha2(t *testing.T) {
+	for in, want := range map[string]string{
+		"JP": "JP", "us": "US", "UK": "GB", "VE": "VE", // VE is not in the table
+		"JPN": "JP", "HKG": "HK", "USA": "US", "GBR": "GB", "MAC": "MO", "deu": "DE",
+		"FRA": "FR", "MEX": "MX", "LUX": "LU", "BLR": "BY", "TUN": "TN", "GUM": "GU", // airports or words in node names
+		"": "", "XX": "", "ZZ": "", "EU": "", "T1": "", "QQQ": "", "LAX": "", "J": "", "Japan": "", "日本": "", "日": "",
+	} {
+		if got := Alpha2(in); got != want {
+			t.Errorf("Alpha2(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for _, c := range countries {
+		if got := Alpha2(c.Code); got != c.Code {
+			t.Errorf("Alpha2(%q) = %q", c.Code, got)
+		}
+	}
+	for code, cc := range alpha3Only {
+		if _, ok := countryByISO[cc]; !ok {
+			t.Errorf("%s stands for %s, which is not in the table", code, cc)
+		}
+	}
+}
+
 func TestFlag(t *testing.T) {
 	cases := map[string]string{
 		"HK": "🇭🇰", "jp": "🇯🇵", "US": "🇺🇸", "CN": "🇨🇳", "TW": "🇹🇼",

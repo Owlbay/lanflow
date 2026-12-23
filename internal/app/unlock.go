@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
@@ -24,6 +25,7 @@ import (
 const (
 	unlockTimeout   = 10 * time.Second
 	unlockBodyMax   = 256 << 10
+	regionEU        = "EU" // no country, but all that Google's consent page tells
 	unlockBrowserUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 )
 
@@ -49,7 +51,8 @@ type unlockResp struct {
 
 // unlockCheck is one service: the requests, made in order, and the judge.
 // The judge sees one unlockResp per request and fills Status, Region and
-// Note; Service and Millis are added by runUnlockChecks.
+// Note; runUnlockChecks adds Service and Millis and turns the region, which
+// the judge takes as the site writes it (JPN, UK), into an ISO alpha-2 code.
 type unlockCheck struct {
 	Name  string
 	Reqs  []unlockReq
@@ -250,7 +253,7 @@ var unlockChecks = []unlockCheck{
 			case rs[0].Status == http.StatusTooManyRequests || strings.Contains(loc, "/sorry/"):
 				return model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("要求人机验证：这个 IP 的信誉偏低")}
 			case strings.Contains(loc, "consent.google.com"):
-				return model.UnlockResult{Status: model.UnlockYes, Region: "EU", Note: i18n.T("先要同意 Cookie 提示（欧盟地区）")}
+				return model.UnlockResult{Status: model.UnlockYes, Region: regionEU, Note: i18n.T("先要同意 Cookie 提示（欧盟地区）")}
 			case strings.Contains(loc, "google.cn"):
 				return model.UnlockResult{Status: model.UnlockNo, Region: "CN", Note: i18n.T("跳转到了 google.cn")}
 			case rs[0].Status == http.StatusOK:
@@ -430,6 +433,9 @@ func runUnlockChecks(ctx context.Context, client *http.Client, checks []unlockCh
 				rs[j] = doUnlockReq(cctx, client, r)
 			}
 			res := ck.Judge(rs)
+			if res.Region != regionEU {
+				res.Region = geo.Alpha2(res.Region)
+			}
 			res.Service = ck.Name
 			res.Millis = int(time.Since(start) / time.Millisecond)
 			if res.Millis == 0 {
