@@ -50,7 +50,7 @@ func (p *Page) exportDialog(c *ui.Context, t *ui.Theme) {
 	}
 	env.Modal(c, &p.export.open, func() {
 		ui.Column(c).Width(env.DialogWidth(c, 420)).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("导出设置")).FontSize(15).Bold()
+			ui.Text(c, i18n.T("导出设置")).FontSize(15).FontWeight(600)
 			ui.Text(c, i18n.T("导出常规、代理、DNS、嗅探与内核设置，以及覆写、链式代理和自定义规则。内核文件路径不会导出。")).FontSize(12).TextColor(t.TextMuted)
 			ui.Checkbox(c, &p.export.subs, i18n.T("包含订阅链接与手动节点"))
 			if p.export.subs {
@@ -58,10 +58,10 @@ func (p *Page) exportDialog(c *ui.Context, t *ui.Theme) {
 			}
 			ui.Row(c).Gap(8).Children(func() {
 				ui.Spacer(c)
-				if ui.Button(c, i18n.T("取消")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
 					p.export.open = false
 				}
-				if ui.PrimaryButton(c, i18n.T("选择位置并导出…")).Clicked() {
+				if env.DialogButton(ui.PrimaryButton(c, i18n.T("选择位置并导出…")), p.e.Phone).Clicked() {
 					include := p.export.subs
 					p.export.open = false
 					go p.exportSettings(include)

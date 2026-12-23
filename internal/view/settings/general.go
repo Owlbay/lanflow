@@ -27,7 +27,7 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 	}
 	// Two columns at ≥1100 pt (docs/design.md §5.8): 常规 and the shortcuts
 	// on the left, data, backup and about on the right.
-	env.Columns(c, 20, func() {
+	env.Columns(c, 24, func() {
 		e.Kit.Section(c, i18n.T("常规"), "", func() {
 			if e.Phone {
 				// A phone has no login item, window, tray or system
@@ -62,7 +62,7 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 					})
 				})
 				if s.RunAsAdmin && !e.Elevated && p.relaunchElevated != nil {
-					e.Kit.Banner(c, "info", i18n.T("当前以普通用户身份运行，以管理员身份重启后生效。"), func() {
+					p.sectionBanner(c, "info", i18n.T("当前以普通用户身份运行，以管理员身份重启后生效。"), func() {
 						ui.Button(c, i18n.T("以管理员身份重启")).OnClick(p.relaunchElevated)
 					})
 				}
@@ -122,7 +122,7 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 			ui.Row(c).Gap(12).MinHeight(56).PaddingX(12).Children(func() {
 				ui.Column(c).Gap(4).Grow(1).Children(func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Baseline).Children(func() {
-						ui.Text(c, i18n.T("澜流 Lanflow")).Bold()
+						ui.Text(c, i18n.T("澜流 Lanflow")).FontWeight(600)
 						ui.Text(c, AppVersion()).TextColor(t.TextMuted).FontFeatures("tnum")
 					})
 					ui.RichText(c).FontSize(12).TextColor(t.TextMuted).Children(func() {
@@ -151,7 +151,7 @@ func (p *Page) syncTab(c *ui.Context, t *ui.Theme, s model.Settings) {
 		p.phoneSync(c, s)
 		return
 	}
-	env.Columns(c, 20, func() {
+	env.Columns(c, 24, func() {
 		p.configSyncSection(c, t)
 	}, func() {
 		p.backupSection(c, t, s)

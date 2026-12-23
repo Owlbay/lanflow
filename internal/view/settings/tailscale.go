@@ -128,7 +128,7 @@ func (p *Page) tailscaleDialog(c *ui.Context, t *ui.Theme, s model.Settings) {
 	cfg, errs := d.form.parse()
 	env.Modal(c, &d.open, func() {
 		ui.Column(c.Key(d.session)).Width(env.DialogWidth(c, 640)).Gap(10).Children(func() {
-			ui.Text(c, i18n.T("Tailscale 兼容配置")).FontSize(15).Bold()
+			ui.Text(c, i18n.T("Tailscale 兼容配置")).FontSize(15).FontWeight(600)
 			ui.Text(c, i18n.T("每行一项，叠加在自动检测的结果之上。tailnet 网段（100.64.0.0/10、fd7a:115c:a1e0::/48）和 MagicDNS 无需填写；这里只补充检测不到的拆分 DNS 域名和子网路由。")).FontSize(12).TextColor(t.TextMuted)
 			ui.Scroll(c.Key("ts-lists")).MaxHeight(env.DialogMaxHeight(c, 200)).Shrink(1).Children(func() {
 				ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
@@ -141,12 +141,12 @@ func (p *Page) tailscaleDialog(c *ui.Context, t *ui.Theme, s model.Settings) {
 					})
 				})
 			})
-			ui.Row(c).Gap(8).Wrap().Children(func() {
+			ui.Row(c).Gap(8).Children(func() {
 				ui.Spacer(c)
-				if ui.Button(c, i18n.T("取消")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
 					d.open = false
 				}
-				ui.PrimaryButton(c, i18n.T("保存")).Disabled(len(errs) > 0 || p.saving).OnClick(func() {
+				env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Phone).Disabled(len(errs) > 0 || p.saving).OnClick(func() {
 					s.Tailscale = cfg
 					d.open = false
 					p.save(s, i18n.T("Tailscale 兼容配置已保存"), nil)

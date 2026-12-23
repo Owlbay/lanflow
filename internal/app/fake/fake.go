@@ -1702,9 +1702,9 @@ func (f *Fake) PreviewOverride(key, typ, text string) ([]model.DiffLine, error) 
 	return out, nil
 }
 func (f *Fake) RuntimeConfig() ([]model.RuntimeLine, error) {
-	return []model.RuntimeLine{{Text: "mixed-port: 7890", Source: i18n.T("澜流设置")}, {Text: "mode: rule", Source: i18n.T("澜流设置")}, {Text: "log-level: warning", Source: i18n.T("全局覆写")},
-		{Text: "dns:", Source: i18n.T("订阅")}, {Text: "  enhanced-mode: fake-ip", Source: ""}, {Text: "proxy-groups:", Source: i18n.T("订阅")}, {Text: "  - name: 节点选择", Source: ""},
-		{Text: "rules:", Source: ""}, {Text: "  - DOMAIN-SUFFIX,openai.com,节点选择", Source: i18n.T("自定义规则")}, {Text: "  - DOMAIN-SUFFIX,example.com,DIRECT", Source: i18n.T("全局覆写")}, {Text: "  - DOMAIN-SUFFIX,local,DIRECT", Source: i18n.T("订阅")}}, nil
+	return []model.RuntimeLine{{Text: "mixed-port: 7890", Source: "澜流设置"}, {Text: "mode: rule", Source: "澜流设置"}, {Text: "log-level: warning", Source: "全局覆写"},
+		{Text: "dns:", Source: "订阅"}, {Text: "  enhanced-mode: fake-ip", Source: ""}, {Text: "proxy-groups:", Source: "订阅"}, {Text: "  - name: 节点选择", Source: ""},
+		{Text: "rules:", Source: ""}, {Text: "  - DOMAIN-SUFFIX,openai.com,节点选择", Source: "自定义规则"}, {Text: "  - DOMAIN-SUFFIX,example.com,DIRECT", Source: "全局覆写"}, {Text: "  - DOMAIN-SUFFIX,local,DIRECT", Source: "订阅"}}, nil
 }
 func (f *Fake) UpdateGeoData() error {
 	return f.do(func() error {

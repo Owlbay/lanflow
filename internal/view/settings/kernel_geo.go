@@ -24,7 +24,7 @@ func (p *Page) kernel(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 		return
 	}
 	// Two columns at ≥1100 pt: 内核 on the left, the resources on the right.
-	env.Columns(c, 20, func() {
+	env.Columns(c, 24, func() {
 		if !e.Phone { // a phone's core comes with the app, in its VPN
 			p.coreVersionSection(c, t, s, st) // 内核版本 + installed list (cores.go)
 			p.coreUpdateSection(c, s)         // 自动检查 / 更新通道 / 自动安装 (cores.go)

@@ -16,11 +16,11 @@ import (
 func (p *Page) proxy(c *ui.Context, t *ui.Theme, s model.Settings, st model.Status) {
 	e := p.e
 	// Two columns at ≥1100 pt: 代理 on the left, the rest on the right.
-	env.Columns(c, 20, func() {
+	env.Columns(c, 24, func() {
 		if env.PhoneUI && e.Phone && env.Material() {
 			p.phoneAndroidAppProxy(c, s)
 		}
-		e.Kit.Section(c, i18n.T("代理"), "", func() {
+		e.Kit.Section(c, i18n.T("代理|设置"), "", func() {
 			// Android's VPN routes through tun0 alone, with no local
 			// HTTP/SOCKS5 port to set; iOS keeps its port.
 			switch {
@@ -42,7 +42,7 @@ func (p *Page) proxy(c *ui.Context, t *ui.Theme, s model.Settings, st model.Stat
 			if !e.Phone {
 				p.switchRow(c, i18n.T("允许局域网连接"), lanDesc, s.AllowLAN, func(on bool) { s.AllowLAN = on; p.save(s, "", nil) })
 				if s.AllowLAN && len(s.Advanced.Authentication) == 0 {
-					e.Kit.Banner(c, "warn", i18n.T("没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), func() {
+					p.sectionBanner(c, "warn", i18n.T("没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), func() {
 						ui.Button(c, i18n.T("设置认证…")).OnClick(func() { p.requestTab(tabAdvanced) })
 					})
 				}
@@ -83,7 +83,7 @@ func (p *Page) tunTab(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 		}
 		p.switchRow(c, i18n.T("TUN 模式（增强模式）"), tunDesc, st.TUN, p.setTUN)
 		if st.HelperReinstall {
-			e.Kit.Banner(c, "warn", i18n.T("已安装的权限组件来自另一个版本的澜流，TUN 模式暂不可用，需要重新安装权限组件。"), func() {
+			p.sectionBanner(c, "warn", i18n.T("已安装的权限组件来自另一个版本的澜流，TUN 模式暂不可用，需要重新安装权限组件。"), func() {
 				ui.Button(c, i18n.T("重新安装…")).OnClick(func() { env.ReinstallHelper(p.e, s.TUN) })
 			})
 		}
@@ -123,18 +123,18 @@ func (p *Page) bypassDialog(c *ui.Context, t *ui.Theme, s model.Settings) {
 	}
 	env.Modal(c, &p.bypass.open, func() {
 		ui.Column(c.Key(p.bypass.session)).Width(env.DialogWidth(c, 460)).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("不走代理的地址")).FontSize(15).Bold()
+			ui.Text(c, i18n.T("不走代理的地址|标题")).FontSize(15).FontWeight(600)
 			ui.Text(c, i18n.T("每行一个：域名、IP 或网段。系统代理开启时，这些地址直接连接。")).FontSize(12).TextColor(t.TextMuted)
-			ui.TextArea(c.Key("bypass"), &p.bypass.text).Font("monospace").FontSize(12).Height(min(env.DialogMaxHeight(c, 160), 520)).Label(i18n.T("不走代理的地址"))
+			ui.TextArea(c.Key("bypass"), &p.bypass.text).Font("monospace").FontSize(12).Height(min(env.DialogMaxHeight(c, 160), 280)).Label(i18n.T("不走代理的地址"))
 			ui.Row(c).Gap(8).Children(func() {
-				if ui.Button(c, i18n.T("恢复默认")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("恢复默认")), p.e.Phone).Clicked() {
 					p.bypass.text = strings.Join(defaultBypass, "\n")
 				}
 				ui.Spacer(c)
-				if ui.Button(c, i18n.T("取消")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
 					p.bypass.open = false
 				}
-				ui.PrimaryButton(c, i18n.T("保存")).OnClick(func() {
+				env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Phone).OnClick(func() {
 					s.Bypass = lines(p.bypass.text)
 					p.bypass.open = false
 					p.save(s, i18n.T("已更新不走代理的地址"), nil)

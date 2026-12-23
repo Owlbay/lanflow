@@ -81,7 +81,7 @@ func init() {
 			"域名":             "Domain",
 			"检查中…":           "Checking…",
 			"需要内核运行":         "Needs the core running",
-			"aTrust 兼容":      "aTrust compatibility",
+			"aTrust 兼容":      "aTrust Compatibility",
 			"TUN 模式":         "TUN Mode",
 			"还没有订阅":          "No Subscriptions Yet",
 			"导入订阅":           "Import Subscription",

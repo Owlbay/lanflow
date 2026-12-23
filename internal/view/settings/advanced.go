@@ -229,21 +229,21 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 	// matching, outbound interface or DNS listener to set there. iOS keeps
 	// them, as before.
 	android := e.Phone && env.Material()
-	ui.Column(c.Key(p.advSession)).Gap(20).Children(func() {
+	ui.Column(c.Key(p.advSession)).Gap(24).Children(func() {
 		e.Kit.Banner(c, "info", i18n.T("这些选项对应 Mihomo 配置里的同名字段，留空即使用内核默认值；应用后会重新生成配置，大多数需要内核重新加载。"), nil)
-		env.Columns(c, 20, func() {
+		env.Columns(c, 24, func() {
 			if !android {
 				e.Kit.Section(c, i18n.T("端口与局域网"), "", func() {
 					p.advInput(c, i18n.T("HTTP 端口"), i18n.T("额外的纯 HTTP 代理端口（port）；留空则只用代理端口"), "adv-http", &f.httpPort, 84, "")
 					p.advInput(c, i18n.T("SOCKS 端口"), i18n.T("额外的纯 SOCKS5 代理端口（socks-port）"), "adv-socks", &f.socksPort, 84, "")
 					if !e.Phone { // a phone shares no proxy with the network
-						p.textRow(c, t, i18n.T("允许的局域网地址"), i18n.T("允许局域网连接时，只有这些网段可以使用代理，每行一个（lan-allowed-ips）"), "adv-lan-allow", &f.lanAllowed, 1, false)
-						p.textRow(c, t, i18n.T("禁止的局域网地址"), i18n.T("这些网段不能使用代理，每行一个（lan-disallowed-ips）"), "adv-lan-deny", &f.lanDisallowed, 1, false)
+						p.textRow(c, t, i18n.T("允许的局域网地址"), i18n.T("允许局域网连接时，只有这些网段可以使用代理，每行一个（lan-allowed-ips）"), "adv-lan-allow", &f.lanAllowed, 2, false)
+						p.textRow(c, t, i18n.T("禁止的局域网地址"), i18n.T("这些网段不能使用代理，每行一个（lan-disallowed-ips）"), "adv-lan-deny", &f.lanDisallowed, 2, false)
 					}
-					p.textRow(c, t, i18n.T("代理认证"), i18n.T("每行一个 用户名:密码；设置后 HTTP 和 SOCKS5 入口都要求登录（authentication）"), "adv-auth", &f.auth, 1, false)
-					p.textRow(c, t, i18n.T("免认证的地址"), i18n.T("来自这些网段的连接不需要认证，例如 127.0.0.1/32（skip-auth-prefixes）"), "adv-skip-auth", &f.skipAuth, 1, false)
+					p.textRow(c, t, i18n.T("代理认证"), i18n.T("每行一个 用户名:密码；设置后 HTTP 和 SOCKS5 入口都要求登录（authentication）"), "adv-auth", &f.auth, 2, false)
+					p.textRow(c, t, i18n.T("免认证的地址"), i18n.T("来自这些网段的连接不需要认证，例如 127.0.0.1/32（skip-auth-prefixes）"), "adv-skip-auth", &f.skipAuth, 2, false)
 					if !e.Phone && s.AllowLAN && len(lines(f.auth)) == 0 { // a phone shares no proxy with the network
-						e.Kit.Banner(c, "warn", i18n.T("已允许局域网连接但没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), nil)
+						p.sectionBanner(c, "warn", i18n.T("已允许局域网连接但没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), nil)
 					}
 				})
 			}
@@ -297,8 +297,8 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 				p.selectRow(c, i18n.T("缓存算法"), i18n.T("ARC 命中率更高，占用稍多（cache-algorithm）"), mapName(f.dnsCache, caVals, caOpts), caOpts, func(v string) {
 					f.dnsCache = mapValue(v, caOpts, caVals)
 				})
-				p.textRow(c, t, i18n.T("引导服务器"), i18n.T("用来解析其他 DNS 服务器域名的纯 IP 服务器，每行一个（default-nameserver）"), "adv-dns-default", &f.dnsDefaultNS, 1, false)
-				p.textRow(c, t, i18n.T("备用服务器"), i18n.T("与上游并发查询，命中下面的过滤条件时采用备用结果，每行一个（fallback）"), "adv-dns-fallback", &f.dnsFallback, 1, false)
+				p.textRow(c, t, i18n.T("引导服务器"), i18n.T("用来解析其他 DNS 服务器域名的纯 IP 服务器，每行一个（default-nameserver）"), "adv-dns-default", &f.dnsDefaultNS, 2, false)
+				p.textRow(c, t, i18n.T("备用服务器"), i18n.T("与上游并发查询，命中下面的过滤条件时采用备用结果，每行一个（fallback）"), "adv-dns-fallback", &f.dnsFallback, 2, false)
 				if env.PhoneUI && e.Phone { // the switch, and the country's row pushing its editor
 					p.phoneSwitchRow(c, "adv-ff-geoip", i18n.T("备用服务器 · 按 GeoIP 过滤"), i18n.T("上游返回的 IP 不属于下方国家时改用备用结果（fallback-filter.geoip）"), &f.ffGeoIP, false)
 					if f.ffGeoIP {
@@ -312,8 +312,8 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 						})
 					})
 				}
-				p.textRow(c, t, i18n.T("备用服务器 · 直连网段"), i18n.T("上游结果落在这些网段时改用备用结果，每行一个（fallback-filter.ipcidr）"), "adv-ff-cidr", &f.ffCIDR, 1, false)
-				p.textRow(c, t, i18n.T("备用服务器 · 域名"), i18n.T("这些域名总是采用备用结果，每行一个（fallback-filter.domain）"), "adv-ff-domain", &f.ffDomain, 1, false)
+				p.textRow(c, t, i18n.T("备用服务器 · 直连网段"), i18n.T("上游结果落在这些网段时改用备用结果，每行一个（fallback-filter.ipcidr）"), "adv-ff-cidr", &f.ffCIDR, 2, false)
+				p.textRow(c, t, i18n.T("备用服务器 · 域名"), i18n.T("这些域名总是采用备用结果，每行一个（fallback-filter.domain）"), "adv-ff-domain", &f.ffDomain, 2, false)
 			})
 			e.Kit.Section(c, i18n.T("嗅探高级"), "", func() {
 				p.boundSwitchRow(c, "adv-snf-fdm", i18n.T("不强制 DNS 映射"), i18n.T("默认对 Fake-IP 或 DNS 映射到的连接总是嗅探；关闭后只按端口列表嗅探（force-dns-mapping）"), &f.snfNoForceMapping, false)
@@ -357,7 +357,7 @@ func (p *Page) advSystemProxy(c *ui.Context, t *ui.Theme, s model.Settings, st m
 		})
 		p.advInput(c, i18n.T("PAC 端口"), i18n.Tf("PAC 文件的本机端口，留空为 %d", model.PACDefaultPort), "adv-pac-port", &f.pacPort, 84, "")
 		if st.SystemProxy && (f.pacMode != s.Advanced.PACMode) {
-			e.Kit.Banner(c, "info", i18n.T("应用后系统代理会立即切换到新的方式。"), nil)
+			p.sectionBanner(c, "info", i18n.T("应用后系统代理会立即切换到新的方式。"), nil)
 		}
 	})
 }
@@ -373,9 +373,9 @@ func (p *Page) advTUN(c *ui.Context, t *ui.Theme, s model.Settings) {
 		e.Kit.Row(c, i18n.T("端点无关 NAT"), i18n.T("UDP 使用对端无关的映射，改善游戏和 P2P 的 NAT 类型（endpoint-independent-nat）"), func() {
 			ui.Switch(c.Key("adv-tun-ein"), &f.tunEIN).Label(i18n.T("端点无关 NAT"))
 		})
-		p.textRow(c, t, i18n.T("只接管这些网段"), i18n.T("设置后只有这些网段进入 TUN，每行一个（route-address）"), "adv-tun-route", &f.tunRoute, 1, false)
-		p.textRow(c, t, i18n.T("不接管的网段"), i18n.T("这些网段绕过 TUN，每行一个；与 aTrust 兼容加入的网段合并（route-exclude-address）"), "adv-tun-exclude", &f.tunExclude, 1, false)
-		p.textRow(c, t, i18n.T("DNS 劫持"), i18n.T("截获到这些地址的 DNS 查询，每行一个；留空为 any:53 和 tcp://any:53（dns-hijack）"), "adv-tun-hijack", &f.tunHijack, 1, false)
+		p.textRow(c, t, i18n.T("只接管这些网段"), i18n.T("设置后只有这些网段进入 TUN，每行一个（route-address）"), "adv-tun-route", &f.tunRoute, 2, false)
+		p.textRow(c, t, i18n.T("不接管的网段"), i18n.T("这些网段绕过 TUN，每行一个；与 aTrust 兼容加入的网段合并（route-exclude-address）"), "adv-tun-exclude", &f.tunExclude, 2, false)
+		p.textRow(c, t, i18n.T("DNS 劫持"), i18n.T("截获到这些地址的 DNS 查询，每行一个；留空为 any:53 和 tcp://any:53（dns-hijack）"), "adv-tun-hijack", &f.tunHijack, 2, false)
 		dmOpts := []string{i18n.T("自动"), i18n.T("不接管|DNS 模式"), "Native", "Hijack"}
 		dmVals := []string{"", "disabled", "native", "hijack"}
 		dmDesc := i18n.T("自动：Windows 同 hijack，macOS 同不接管；native 由内核把系统 DNS 指向 TUN；hijack 在此基础上，开启严格路由时还会拦截发往其他 DNS 的查询（仅 Windows）（dns-mode）")
@@ -384,25 +384,25 @@ func (p *Page) advTUN(c *ui.Context, t *ui.Theme, s model.Settings) {
 		})
 		switch {
 		case f.tunDNSMode == "hijack" && !e.Mac && !f.tunStrict:
-			e.Kit.Banner(c, "info", i18n.T("未开启严格路由时，hijack 与 native 效果相同。"), nil)
+			p.sectionBanner(c, "info", i18n.T("未开启严格路由时，hijack 与 native 效果相同。"), nil)
 		case f.tunDNSMode == "disabled" && !e.Mac:
-			e.Kit.Banner(c, "warn", i18n.T("不接管时 TUN 网卡没有 DNS，系统可能直接使用局域网里的 DNS，绕过澜流。"), nil)
+			p.sectionBanner(c, "warn", i18n.T("不接管时 TUN 网卡没有 DNS，系统可能直接使用局域网里的 DNS，绕过澜流。"), nil)
 		case f.tunDNSMode == "hijack" && e.Mac:
-			e.Kit.Banner(c, "info", i18n.T("macOS 上 hijack 与 native 效果相同。"), nil)
+			p.sectionBanner(c, "info", i18n.T("macOS 上 hijack 与 native 效果相同。"), nil)
 		}
 		if e.Mac && s.TUNSetDNS && (f.tunDNSMode == "native" || f.tunDNSMode == "hijack") {
-			e.Kit.Banner(c, "info", i18n.T("「自动设置系统 DNS」也已开启，两者都会把系统 DNS 引到澜流，保留一个即可。"), nil)
+			p.sectionBanner(c, "info", i18n.T("「自动设置系统 DNS」也已开启，两者都会把系统 DNS 引到澜流，保留一个即可。"), nil)
 		}
 		tunDevicePH := "utun1700"
 		if !e.Mac {
 			tunDevicePH = "Lanflow"
 		}
 		p.advInput(c, i18n.T("网卡名称"), i18n.T("TUN 网卡的名称；留空用澜流固定的名称（device）"), "adv-tun-device", &f.tunDevice, 160, tunDevicePH)
-		p.textRow(c, t, i18n.T("只在这些网卡上接管"), i18n.T("每行一个网卡名（include-interface）"), "adv-tun-include", &f.tunInclude, 1, false)
-		p.textRow(c, t, i18n.T("不在这些网卡上接管"), i18n.T("每行一个网卡名（exclude-interface）"), "adv-tun-exclif", &f.tunExclIf, 1, false)
-		p.textRow(c, t, i18n.T("不接管的进程"), i18n.T("每行一个进程名或完整路径（例如 WeChat.exe），这些应用的流量将直接连接，绕过代理（PROCESS-NAME / PROCESS-PATH）"), "adv-tun-exclproc", &f.tunExclProc, 1, false)
+		p.textRow(c, t, i18n.T("只在这些网卡上接管"), i18n.T("每行一个网卡名（include-interface）"), "adv-tun-include", &f.tunInclude, 2, false)
+		p.textRow(c, t, i18n.T("不在这些网卡上接管"), i18n.T("每行一个网卡名（exclude-interface）"), "adv-tun-exclif", &f.tunExclIf, 2, false)
+		p.textRow(c, t, i18n.T("不接管的进程"), i18n.T("每行一个进程名或完整路径（例如 WeChat.exe），这些应用的流量将直接连接，绕过代理（PROCESS-NAME / PROCESS-PATH）"), "adv-tun-exclproc", &f.tunExclProc, 2, false)
 		if len(lines(f.tunExclProc)) > 0 && f.findProcess == "off" {
-			e.Kit.Banner(c, "warn", i18n.T("进程匹配当前已关闭，「不接管的进程」需要开启进程匹配才能生效。"), nil)
+			p.sectionBanner(c, "warn", i18n.T("进程匹配当前已关闭，「不接管的进程」需要开启进程匹配才能生效。"), nil)
 		}
 	})
 }

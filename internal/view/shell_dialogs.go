@@ -139,7 +139,7 @@ func (s *Shell) askConfirm(c *ui.Context, cf *confirmReq) (ok bool) {
 // AskQuit shows the quit confirmation; quit runs on the UI thread if the
 // user agrees.
 func (s *Shell) AskQuit(quit func()) {
-	s.askReq(&confirmReq{title: i18n.T("退出后将关闭系统代理。"), body: i18n.T("由澜流开启的系统代理会恢复为关闭，内核也会停止。"), ok: i18n.T("退出"), onOK: quit, once: "quit"})
+	s.askReq(&confirmReq{title: i18n.T("退出后将关闭系统代理"), body: i18n.T("由澜流开启的系统代理会恢复为关闭，内核也会停止。"), ok: i18n.T("退出"), onOK: quit, once: "quit"})
 }
 
 // errorToast shows an error toast with a short first line and 「查看详情」
@@ -177,6 +177,17 @@ func splitError(msg string) (short, full string) {
 	return short, full
 }
 
+// dialogFooter draws a dialog's buttons at the right end. On a phone a row
+// too narrow for them (three English labels at 360 pt) wraps, where they
+// ran off the dialog.
+func (s *Shell) dialogFooter(c *ui.Context, buttons func()) {
+	if !env.PhoneUI || !s.opts.Phone {
+		buttons()
+		return
+	}
+	ui.Row(c).Gap(8).Wrap().Justify(ui.End).AlignItems(ui.Center).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(buttons)
+}
+
 // showDetail opens the detail dialog; safe from any goroutine.
 func (s *Shell) showDetail(text string) {
 	s.post(func() {
@@ -199,11 +210,11 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 		}, func() {
 			env.LongText(c, d.text, false).Grow(1)
 		}, func() {
-			if ui.Button(c, i18n.T("复制")).Clicked() {
+			if env.DialogButton(ui.Button(c, i18n.T("复制")), s.opts.Phone).Clicked() {
 				c.WriteClipboard(d.text)
 				s.toast(env.Note{Title: i18n.T("已复制")})
 			}
-			if ui.PrimaryButton(c, i18n.T("好")).Clicked() {
+			if env.DialogButton(ui.PrimaryButton(c, i18n.T("好")), s.opts.Phone).Clicked() {
 				s.detailOpen = false
 			}
 		})
@@ -224,11 +235,11 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 				env.LongText(c, n.Detail, true).Grow(1)
 			}
 		}, func() {
-			if n.Detail != "" && ui.Button(c, i18n.T("复制错误")).Clicked() {
+			if n.Detail != "" && env.DialogButton(ui.Button(c, i18n.T("复制错误")), s.opts.Phone).Clicked() {
 				c.WriteClipboard(n.Detail)
 				s.toast(env.Note{Title: i18n.T("已复制")})
 			}
-			if ui.PrimaryButton(c, i18n.T("好")).Clicked() {
+			if env.DialogButton(ui.PrimaryButton(c, i18n.T("好")), s.opts.Phone).Clicked() {
 				s.invalidOpen = false
 			}
 		})
@@ -272,10 +283,10 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 				}
 				ui.Text(c, i18n.Tf("上次澜流未正常退出，系统代理仍指向 127.0.0.1:%d。如果不处理，部分应用可能无法联网。", port)).FontSize(13)
 				ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-					if ui.Button(c, i18n.T("保持开启并启动内核")).Clicked() {
+					if env.DialogButton(ui.Button(c, i18n.T("保持开启并启动内核")), s.opts.Phone).Clicked() {
 						resolve(false, "")
 					}
-					if ui.PrimaryButton(c, i18n.T("恢复为关闭")).Clicked() {
+					if env.DialogButton(ui.PrimaryButton(c, i18n.T("恢复为关闭")), s.opts.Phone).Clicked() {
 						resolve(true, i18n.T("系统代理已关闭"))
 					}
 				})

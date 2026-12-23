@@ -21,6 +21,13 @@ type snfForm struct {
 	force, skip, skipAddr          string
 }
 
+// The ports' placeholders: what an empty field stands for (app's default
+// settings; profile/compose.go).
+const (
+	snfHTTPHint = "80, 8080-8880"
+	snfTLSHint  = "443, 8443" // TLS and QUIC
+)
+
 func snfFormFrom(s model.SnifferSettings) snfForm {
 	return snfForm{takeOver: s.TakeOver, http: s.HTTP, tls: s.TLS, quic: s.QUIC, httpPorts: s.HTTPPorts, tlsPorts: s.TLSPorts, quicPorts: s.QUICPorts,
 		override: s.OverrideDestination, pureIP: s.ParsePureIP, force: joinLines(s.ForceDomain), skip: joinLines(s.SkipDomain), skipAddr: joinLines(s.SkipDstAddress)}
@@ -110,7 +117,7 @@ func (p *Page) snifferTab(c *ui.Context, t *ui.Theme, s model.Settings) {
 	}
 	// Two columns at ≥1100 pt: the switch, source and protocols on the
 	// left, the behaviour on the right.
-	env.Columns(c, 20, func() {
+	env.Columns(c, 24, func() {
 		e.Kit.Section(c, i18n.T("嗅探"), "", func() {
 			p.switchRow(c, i18n.T("启用嗅探"), i18n.T("从 HTTP、TLS、QUIC 流量中读出真实域名，让按域名的规则对直接用 IP 连接的应用也生效。立即生效"), enabled, func(on bool) {
 				s.Sniffer.Enable = on
@@ -133,21 +140,21 @@ func (p *Page) snifferTab(c *ui.Context, t *ui.Theme, s model.Settings) {
 				if eff.Source == model.EffectiveDefault {
 					msg = i18n.Tf("订阅「%s」中没有嗅探设置，内核使用 Mihomo 的默认值（不嗅探任何协议）。以下内容只读。如需修改，请切换到「由澜流接管」。", currentSubName(e))
 				}
-				e.Kit.Banner(c, "info", msg, nil)
+				p.sectionBanner(c, "info", msg, nil)
 			}
 		})
 		e.Kit.Section(c, i18n.T("协议与端口"), "", func() {
-			proto := func(name, key string, portsText *string, on *bool) {
+			proto := func(name, key, hint string, portsText *string, on *bool) {
 				e.Kit.Row(c, name, "", func() {
 					ui.Row(c).Gap(10).Children(func() {
-						ui.TextInput(c.Key(key+"-ports"), portsText).Font("monospace").FontSize(12).Width(160).ReadOnly(ro).Label(i18n.Tf("%s 端口", name)).Placeholder("443")
+						ui.TextInput(c.Key(key+"-ports"), portsText).Font("monospace").FontSize(12).Width(160).ReadOnly(ro).Label(i18n.Tf("%s 端口", name)).Placeholder(hint)
 						ui.Switch(c.Key(key+"-on"), on).Label(name).Disabled(ro)
 					})
 				})
 			}
-			proto("HTTP", "snf-http", &view.httpPorts, &view.http)
-			proto("TLS", "snf-tls", &view.tlsPorts, &view.tls)
-			proto("QUIC", "snf-quic", &view.quicPorts, &view.quic)
+			proto("HTTP", "snf-http", snfHTTPHint, &view.httpPorts, &view.http)
+			proto("TLS", "snf-tls", snfTLSHint, &view.tlsPorts, &view.tls)
+			proto("QUIC", "snf-quic", snfTLSHint, &view.quicPorts, &view.quic)
 		})
 	}, func() {
 		e.Kit.Section(c, i18n.T("行为"), "", func() {
@@ -157,9 +164,9 @@ func (p *Page) snifferTab(c *ui.Context, t *ui.Theme, s model.Settings) {
 			e.Kit.Row(c, i18n.T("嗅探纯 IP 连接"), i18n.T("对没有域名的连接也尝试嗅探（parse-pure-ip）"), func() {
 				ui.Switch(c.Key("snf-pure"), &view.pureIP).Label(i18n.T("嗅探纯 IP 连接")).Disabled(ro)
 			})
-			p.textRow(c, t, i18n.T("强制嗅探的域名"), i18n.T("每行一个，+. 表示包含所有子域名（force-domain）"), "snf-force", &view.force, 1, ro)
-			p.textRow(c, t, i18n.T("跳过嗅探的域名"), i18n.T("每行一个（skip-domain）"), "snf-skip", &view.skip, 1, ro)
-			p.textRow(c, t, i18n.T("跳过嗅探的目标地址"), i18n.T("IP 或网段，每行一个（skip-dst-address）"), "snf-skipaddr", &view.skipAddr, 1, ro)
+			p.textRow(c, t, i18n.T("强制嗅探的域名"), i18n.T("每行一个，+. 表示包含所有子域名（force-domain）"), "snf-force", &view.force, 2, ro)
+			p.textRow(c, t, i18n.T("跳过嗅探的域名"), i18n.T("每行一个（skip-domain）"), "snf-skip", &view.skip, 2, ro)
+			p.textRow(c, t, i18n.T("跳过嗅探的目标地址"), i18n.T("IP 或网段，每行一个（skip-dst-address）"), "snf-skipaddr", &view.skipAddr, 2, ro)
 		})
 	})
 }
@@ -201,27 +208,27 @@ func (p *Page) snifferPhone(c *ui.Context, t *ui.Theme, s model.Settings) {
 		e.Kit.Banner(c, "info", msg, nil)
 	}
 	p.phoneSection(c, i18n.T("协议与端口"), i18n.T("端口用逗号分隔，可写范围，例如 80, 8080-8880"), func() {
-		proto := func(name, key string, portsText *string, on *bool) {
+		proto := func(name, key, hint string, portsText *string, on *bool) {
 			p.phoneSwitchRow(c, key+"-on", name, "", on, ro)
 			label := i18n.Tf("%s 端口", name)
 			value := valueOr(*portsText, i18n.T("未设置"))
 			if p.navRow(c, label, "", value) {
-				opts := []func(*phoneSub){mono, placeholderOpt("443")}
+				opts := []func(*phoneSub){mono, placeholderOpt(hint)}
 				if ro {
 					opts = append(opts, readOnly)
 				}
 				p.pushEdit(label, i18n.T("端口用逗号分隔，可写范围，例如 80, 8080-8880"), *portsText, func(v string) error { *portsText = v; return nil }, opts...)
 			}
 		}
-		proto("HTTP", "snf-http", &view.httpPorts, &view.http)
-		proto("TLS", "snf-tls", &view.tlsPorts, &view.tls)
-		proto("QUIC", "snf-quic", &view.quicPorts, &view.quic)
+		proto("HTTP", "snf-http", snfHTTPHint, &view.httpPorts, &view.http)
+		proto("TLS", "snf-tls", snfTLSHint, &view.tlsPorts, &view.tls)
+		proto("QUIC", "snf-quic", snfTLSHint, &view.quicPorts, &view.quic)
 	})
 	e.Kit.Section(c, i18n.T("行为"), "", func() {
 		p.phoneSwitchRow(c, "snf-override", i18n.T("用嗅探结果覆盖目标地址"), i18n.T("按嗅探到的域名重新解析并连接（override-destination）"), &view.override, ro)
 		p.phoneSwitchRow(c, "snf-pure", i18n.T("嗅探纯 IP 连接"), i18n.T("对没有域名的连接也尝试嗅探（parse-pure-ip）"), &view.pureIP, ro)
-		p.textRow(c, t, i18n.T("强制嗅探的域名"), i18n.T("每行一个，+. 表示包含所有子域名（force-domain）"), "snf-force", &view.force, 1, ro)
-		p.textRow(c, t, i18n.T("跳过嗅探的域名"), i18n.T("每行一个（skip-domain）"), "snf-skip", &view.skip, 1, ro)
-		p.textRow(c, t, i18n.T("跳过嗅探的目标地址"), i18n.T("IP 或网段，每行一个（skip-dst-address）"), "snf-skipaddr", &view.skipAddr, 1, ro)
+		p.textRow(c, t, i18n.T("强制嗅探的域名"), i18n.T("每行一个，+. 表示包含所有子域名（force-domain）"), "snf-force", &view.force, 2, ro)
+		p.textRow(c, t, i18n.T("跳过嗅探的域名"), i18n.T("每行一个（skip-domain）"), "snf-skip", &view.skip, 2, ro)
+		p.textRow(c, t, i18n.T("跳过嗅探的目标地址"), i18n.T("IP 或网段，每行一个（skip-dst-address）"), "snf-skipaddr", &view.skipAddr, 2, ro)
 	})
 }

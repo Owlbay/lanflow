@@ -151,8 +151,8 @@ func (p *Page) dnsTab(c *ui.Context, t *ui.Theme, s model.Settings) {
 	}
 	// Two columns at ≥1100 pt: the source and the resolvers on the left,
 	// the per-domain servers, Fake-IP and hosts on the right.
-	ui.Column(c.Key(p.dnsSession)).Gap(20).Children(func() {
-		env.Columns(c, 20, func() {
+	ui.Column(c.Key(p.dnsSession)).Gap(24).Children(func() {
+		env.Columns(c, 24, func() {
 			e.Kit.Section(c, "DNS", "", func() {
 				e.Kit.Row(c, i18n.T("DNS 设置来源"), "", func() {
 					src := 0
@@ -166,7 +166,7 @@ func (p *Page) dnsTab(c *ui.Context, t *ui.Theme, s model.Settings) {
 				if !take {
 					// docs/design.md:536: the banner names the subscription whose
 					// dns section the read-only fields show.
-					e.Kit.Banner(c, "info", dnsFollowMsg(eff, subName), nil)
+					p.sectionBanner(c, "info", dnsFollowMsg(eff, subName), nil)
 				} else {
 					e.Kit.Row(c, i18n.T("接管后，以下设置整体替换订阅中的 dns 段"), "", func() {
 						ui.Button(c, i18n.T("使用推荐设置")).OnClick(func() {
@@ -181,8 +181,8 @@ func (p *Page) dnsTab(c *ui.Context, t *ui.Theme, s model.Settings) {
 					ui.Segmented(c.Key("dns-mode"), &view.mode, "Fake-IP", i18n.T("真实 IP")).Label(i18n.T("模式")).Disabled(ro)
 				})
 				p.textRow(c, t, i18n.T("上游服务器"), i18n.T("每行一个，支持 DoH（https://）、DoT（tls://）和普通地址"), "dns-ns", &view.ns, 2, ro)
-				p.textRow(c, t, i18n.T("节点域名解析"), i18n.T("只用于解析节点服务器地址（proxy-server-nameserver）"), "dns-pns", &view.pns, 1, ro)
-				p.textRow(c, t, i18n.T("直连域名解析"), i18n.T("走直连的域名使用的服务器；system 表示系统 DNS（direct-nameserver）"), "dns-direct", &view.direct, 1, ro)
+				p.textRow(c, t, i18n.T("节点域名解析"), i18n.T("只用于解析节点服务器地址（proxy-server-nameserver）"), "dns-pns", &view.pns, 2, ro)
+				p.textRow(c, t, i18n.T("直连域名解析"), i18n.T("走直连的域名使用的服务器；system 表示系统 DNS（direct-nameserver）"), "dns-direct", &view.direct, 2, ro)
 				e.Kit.Row(c, i18n.T("遵循分流规则"), i18n.T("DNS 请求本身也按规则选择直连或代理（respect-rules）"), func() {
 					ui.Switch(c.Key("dns-respect"), &view.respect).Label(i18n.T("遵循分流规则")).Disabled(ro)
 				})
@@ -261,8 +261,8 @@ func (p *Page) dnsPhone(c *ui.Context, t *ui.Theme) {
 				}
 			})
 			p.textRow(c, t, i18n.T("上游服务器"), i18n.T("每行一个，支持 DoH（https://）、DoT（tls://）和普通地址"), "dns-ns", &view.ns, 2, ro)
-			p.textRow(c, t, i18n.T("节点域名解析"), i18n.T("只用于解析节点服务器地址（proxy-server-nameserver）"), "dns-pns", &view.pns, 1, ro)
-			p.textRow(c, t, i18n.T("直连域名解析"), i18n.T("走直连的域名使用的服务器；system 表示系统 DNS（direct-nameserver）"), "dns-direct", &view.direct, 1, ro)
+			p.textRow(c, t, i18n.T("节点域名解析"), i18n.T("只用于解析节点服务器地址（proxy-server-nameserver）"), "dns-pns", &view.pns, 2, ro)
+			p.textRow(c, t, i18n.T("直连域名解析"), i18n.T("走直连的域名使用的服务器；system 表示系统 DNS（direct-nameserver）"), "dns-direct", &view.direct, 2, ro)
 			p.phoneSwitchRow(c, "dns-respect", i18n.T("遵循分流规则"), i18n.T("DNS 请求本身也按规则选择直连或代理（respect-rules）"), &view.respect, ro)
 		})
 		p.phoneSection(c, i18n.T("按域名指定服务器"), i18n.T("域名或规则集 → 服务器（nameserver-policy）"), func() {
@@ -292,7 +292,8 @@ func (p *Page) dnsPhone(c *ui.Context, t *ui.Theme) {
 	})
 }
 
-// textRow is a multi-line list field.
+// textRow is a multi-line list field, minLines high at least: MyGo's own
+// minimum of 80 would make every empty one four lines high.
 func (p *Page) textRow(c *ui.Context, t *ui.Theme, label, desc, key string, text *string, minLines int, ro bool) {
 	if env.PhoneUI && p.e.Phone { // how many lines and ›, an editor of them behind it
 		if p.navRow(c, label, desc, linesValue(*text)) {
@@ -313,7 +314,7 @@ func (p *Page) textRow(c *ui.Context, t *ui.Theme, label, desc, key string, text
 		if desc != "" {
 			ui.Text(c, desc).FontSize(11).TextColor(t.TextMuted)
 		}
-		ui.TextArea(c.Key(key), text).Font("monospace").FontSize(12).Lines(minLines, 14).ReadOnly(ro).Label(label)
+		ui.TextArea(c.Key(key), text).Font("monospace").FontSize(12).Lines(minLines, 14).MinHeight(28).ReadOnly(ro).Label(label)
 	})
 }
 
@@ -348,14 +349,14 @@ func (p *Page) hostsDialog(c *ui.Context, t *ui.Theme) {
 	}
 	env.Modal(c, &p.hosts.open, func() {
 		ui.Column(c.Key(p.hosts.session)).Width(env.DialogWidth(c, 460)).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("自定义 hosts")).FontSize(15).Bold()
+			ui.Text(c, i18n.T("自定义 hosts")).FontSize(15).FontWeight(600)
 			ui.Text(c, i18n.T("每行一条：域名，空格，IP 或另一个域名。例如 router.lan 192.168.1.1")).FontSize(12).TextColor(t.TextMuted)
-			ui.TextArea(c.Key("hosts"), &p.hosts.text).Font("monospace").FontSize(12).Height(min(env.DialogMaxHeight(c, 160), 520)).Label(i18n.T("自定义 hosts"))
+			ui.TextArea(c.Key("hosts"), &p.hosts.text).Font("monospace").FontSize(12).Height(min(env.DialogMaxHeight(c, 160), 280)).Label(i18n.T("自定义 hosts"))
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, i18n.T("取消")).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
 					p.hosts.open = false
 				}
-				ui.PrimaryButton(c, i18n.T("完成")).OnClick(func() {
+				env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Phone).OnClick(func() {
 					var kvs []model.KV
 					for _, l := range lines(p.hosts.text) {
 						fs := strings.Fields(l)

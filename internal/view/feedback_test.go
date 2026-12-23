@@ -3,6 +3,8 @@ package view
 import (
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"lanflow/internal/app"
 )
 
@@ -23,11 +25,9 @@ func TestFeedbackDialog(t *testing.T) {
 	if !hasPrefix(tt, "system.txt · ") {
 		t.Fatalf("attachments not listed: %q", tt.Texts())
 	}
-	// no endpoint: 发送 does nothing
-	click(t, tt, "发送")
-	tt.Frame()
-	if !tt.HasText("报告内容") {
-		t.Fatal("sent without an endpoint")
+	// no endpoint: no 发送, only the file
+	if _, ok := tt.AccessByRole(ui.RoleButton, "发送"); ok {
+		t.Fatal("发送 without an endpoint")
 	}
 	set := api.Settings()
 	set.Feedback.Endpoint = "https://reports.example.com"

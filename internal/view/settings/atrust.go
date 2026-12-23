@@ -177,7 +177,7 @@ func (p *Page) atrustDialog(c *ui.Context, t *ui.Theme, s model.Settings) {
 	cfg, errs := d.form.parse()
 	env.Modal(c, &d.open, func() {
 		ui.Column(c.Key(d.session)).Width(env.DialogWidth(c, 640)).Gap(10).Children(func() {
-			ui.Text(c, i18n.T("aTrust 兼容配置")).FontSize(15).Bold()
+			ui.Text(c, i18n.T("aTrust 兼容配置")).FontSize(15).FontWeight(600)
 			ui.Text(c, i18n.T("每行一项。这些列表叠加在自动检测的结果之上；澜流不内置任何公司的地址，留空即不生效。「复制参考配置」里有每一项的说明。")).FontSize(12).TextColor(t.TextMuted)
 			// domains and DNS on the left, ranges on the right
 			// the lists grow with their text; past the window's room they scroll
@@ -201,28 +201,33 @@ func (p *Page) atrustDialog(c *ui.Context, t *ui.Theme, s model.Settings) {
 				})
 				ui.Switch(c.Key("always"), &d.form.always).Label(i18n.T("未运行 aTrust 时也应用"))
 			})
-			ui.Row(c).Gap(8).Wrap().Children(func() {
-				if ui.Button(c, i18n.T("导入…")).Tooltip(i18n.T("读取澜流的 YAML/JSON 或 JavaScript 覆写脚本（如 atrust-coexist.js），填入表单后再保存")).Clicked() {
-					go p.importATrust()
-				}
-				if ui.Button(c, i18n.T("导出…")).Clicked() {
-					go p.exportATrust()
-				}
-				if ui.Button(c, i18n.T("复制参考配置")).Clicked() {
-					c.WriteClipboard(e.API.ATrustReference())
-					e.Toast(i18n.T("参考配置已复制，粘贴到文本编辑器即可查看每一项的说明"), false)
-				}
-				if ui.Button(c, i18n.T("导出参考配置…")).Clicked() {
-					go p.exportATrustReference()
-				}
-				ui.Spacer(c)
-				if ui.Button(c, i18n.T("取消")).Clicked() {
-					d.open = false
-				}
-				ui.PrimaryButton(c, i18n.T("保存")).Disabled(len(errs) > 0 || p.saving).OnClick(func() {
-					s.ATrust = cfg
-					d.open = false
-					p.save(s, i18n.T("aTrust 兼容配置已保存"), nil)
+			// 取消 and 保存 stay together at the right end; the others wrap in
+			// the room left (English is wider).
+			ui.Row(c).Gap(8).AlignItems(ui.End).Children(func() {
+				ui.Row(c).Gap(8).Wrap().Grow(1).Shrink(1).MinWidth(0).Children(func() {
+					if env.DialogButton(ui.Button(c, i18n.T("导入…")), p.e.Phone).Tooltip(i18n.T("读取澜流的 YAML/JSON 或 JavaScript 覆写脚本（如 atrust-coexist.js），填入表单后再保存")).Clicked() {
+						go p.importATrust()
+					}
+					if env.DialogButton(ui.Button(c, i18n.T("导出…")), p.e.Phone).Clicked() {
+						go p.exportATrust()
+					}
+					if env.DialogButton(ui.Button(c, i18n.T("复制参考配置")), p.e.Phone).Clicked() {
+						c.WriteClipboard(e.API.ATrustReference())
+						e.Toast(i18n.T("参考配置已复制，粘贴到文本编辑器即可查看每一项的说明"), false)
+					}
+					if env.DialogButton(ui.Button(c, i18n.T("导出参考配置…")), p.e.Phone).Clicked() {
+						go p.exportATrustReference()
+					}
+				})
+				ui.Row(c).Gap(8).Shrink(0).Children(func() {
+					if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
+						d.open = false
+					}
+					env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Phone).Disabled(len(errs) > 0 || p.saving).OnClick(func() {
+						s.ATrust = cfg
+						d.open = false
+						p.save(s, i18n.T("aTrust 兼容配置已保存"), nil)
+					})
 				})
 			})
 		})

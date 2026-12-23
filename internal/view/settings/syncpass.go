@@ -13,7 +13,7 @@ import (
 	"lanflow/internal/view/env"
 )
 
-// 用口令加密链接 (docs/config-sync.md), in 设置 › 常规 › 配置同步: the
+// 用口令加密链接 (docs/config-sync.md), in 设置 › 同步 › 配置同步: the
 // switch that seals the sync file's links and WebDAV password with a
 // passphrase, changing it, forgetting it on this machine, and the dialog
 // that sets, changes or enters it. The passphrase is typed here only:
@@ -337,7 +337,7 @@ func (p *Page) passphraseDialog(c *ui.Context, t *ui.Theme) {
 	title, intro, okLabel := p.passTexts(d.mode)
 	env.Modal(c, &d.open, func() {
 		ui.Column(c.Key("sync-pass")).Width(env.DialogWidth(c, 440)).Gap(12).Children(func() {
-			ui.Text(c, title).FontSize(15).Bold()
+			ui.Text(c, title).FontSize(15).FontWeight(600)
 			ui.Text(c, intro).FontSize(12).TextColor(t.TextMuted)
 			if d.mode.needsConfirm() {
 				ui.Text(c, i18n.T("口令不会保存在任何地方，澜流也无法找回。口令丢失后，同步文件中的链接无法恢复，只能在各设备上重新输入。同步文件放在第三方云盘上，请使用足够长、不与其他服务共用的口令（至少 8 个字符）。")).FontSize(12).TextColor(t.Danger)
@@ -357,10 +357,10 @@ func (p *Page) passphraseDialog(c *ui.Context, t *ui.Theme) {
 					ui.Spinner(c).Label(i18n.T("正在处理")).Size(14, 14)
 				}
 				ui.Spacer(c)
-				if ui.Button(c, i18n.T("取消")).Disabled(busy).Clicked() {
+				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(busy).Clicked() {
 					d.open = false
 				}
-				if ui.PrimaryButton(c, okLabel).Disabled(busy || d.pass == "").Clicked() || submitted {
+				if env.DialogButton(ui.PrimaryButton(c, okLabel), p.e.Phone).Disabled(busy || d.pass == "").Clicked() || submitted {
 					p.submitPass() // the work runs in e.Run, off the UI thread
 				}
 			})
