@@ -428,12 +428,24 @@ func TestLookSwitchMatches(t *testing.T) {
 	}
 }
 
-// The menu and what dims the page take the new look with the page.
+// The menu, what dims the page and a mark that grows in take the new look with
+// the page.
 func TestLookNoColorTransitions(t *testing.T) {
 	lc := lookCases[0]
 	for name, prepare := range map[string]func(w *lookWin){
 		"menu":   func(w *lookWin) { w.general(); click(w.T, w.tt, i18n.Autonym(i18n.ZH)) },
 		"dialog": func(w *lookWin) { w.s.OpenSearch(); w.tt.Frame(); w.tt.SetFocused(false) },
+		"node": func(w *lookWin) {
+			if err := w.api.SelectProxy("自动选择", "香港 02"); err != nil {
+				t.Fatal(err)
+			}
+			w.s.navigate(env.Proxies, "自动选择")
+			w.tt.Frame()
+			w.tt.Frame()
+			if _, ok := w.tt.AccessByRole(ui.RoleImage, i18n.T("当前")); !ok {
+				t.Fatal("no mark on the node in use")
+			}
+		},
 	} {
 		w := newLook(t, lc, false)
 		prepare(w)

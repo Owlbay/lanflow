@@ -171,7 +171,7 @@ func (p *Page) checkMark(c *ui.Context) ui.Element {
 	k := env.Tokens(c)
 	return ui.Row(c.Key("check")).Center().Size(checkSize, checkSize).Shrink(0).Radius(env.RadiusFull).Background(k.Accent).TextColor(k.OnAccent).
 		IgnoreInput(true).Role(ui.RoleImage).Label(i18n.T("当前")).
-		Transition(ui.ElementTransition{Animation: &env.MotionCheck, Enter: &ui.Motion{Scale: 0.5}}).
+		Transition(ui.ElementTransition{Animation: &env.MotionCheck, Position: true, Enter: &ui.Motion{Scale: 0.5}}).
 		Children(func() { p.e.Kit.Icon(c, "check", 12) })
 }
 
