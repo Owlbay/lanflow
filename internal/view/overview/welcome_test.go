@@ -215,7 +215,7 @@ func TestWelcome(t *testing.T) {
 				_, _, r, tt := firstRunPage(api, form)
 				tt.SetClipboard("https://example.com/fail")
 				press(t, tt, "从剪贴板导入")
-				why := "下载失败：HTTP 403。链接可能已失效，请在机场后台重新复制订阅链接"
+				why := "下载订阅失败：HTTP 403"
 				if !tt.HasText(why) || !tt.HasText("从剪贴板导入") || len(r.toasts) != 0 {
 					t.Fatalf("toasts %q, texts %q", r.toasts, tt.Texts())
 				}
@@ -307,7 +307,7 @@ func TestWelcomeWhileImporting(t *testing.T) {
 		{name: "works", url: "https://example.com/sub"},
 		{name: "works away", url: "https://example.com/sub", away: true, toast: "已导入并启动"},
 		{name: "fails", url: "https://example.com/fail"},
-		{name: "fails away", url: "https://example.com/fail", away: true, toast: "下载失败：HTTP 403。链接可能已失效，请在机场后台重新复制订阅链接"},
+		{name: "fails away", url: "https://example.com/fail", away: true, toast: "下载订阅失败：HTTP 403"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := newFirstImport()
@@ -358,7 +358,7 @@ func TestWelcomeWhileImporting(t *testing.T) {
 			away = false
 			tt.Frame()
 			failed := strings.HasSuffix(tc.url, "fail")
-			if tt.HasText("从剪贴板导入") != failed || tt.HasText("下载失败：HTTP 403。链接可能已失效，请在机场后台重新复制订阅链接") != failed {
+			if tt.HasText("从剪贴板导入") != failed || tt.HasText("下载订阅失败：HTTP 403") != failed {
 				t.Errorf("after it: %q", tt.Texts())
 			}
 		})

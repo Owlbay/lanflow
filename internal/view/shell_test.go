@@ -214,7 +214,7 @@ func TestSubscriptionImportDialog(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("https://example.com/fail")
 	pressDialog(t, tt, "导入")
-	if !tt.HasText("下载失败：HTTP 403。链接可能已失效，请在机场后台重新复制订阅链接") {
+	if !tt.HasText("下载订阅失败：HTTP 403") {
 		t.Fatalf("download error missing: %q", tt.Texts())
 	}
 	// A good link imports and closes the dialog; 导入后立即使用 is off by

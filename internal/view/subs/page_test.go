@@ -68,7 +68,7 @@ func TestImportErrors(t *testing.T) {
 	for _, tc := range []struct{ url, want string }{
 		{"", notLink},
 		{"abc", notLink},
-		{"https://example.com/fail", "下载失败：HTTP 403。链接可能已失效，请在机场后台重新复制订阅链接"},
+		{"https://example.com/fail", "下载订阅失败：HTTP 403"},
 	} {
 		for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
 			t.Run(fmt.Sprintf("%q/%v", tc.url, form), func(t *testing.T) {

@@ -1131,10 +1131,10 @@ func (f *Fake) ImportSubscriptionURL(url, name, ua string, viaProxy, use bool) (
 	defer f.setImportPhase("")
 	err := f.do(func() error {
 		if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-			return errors.New(i18n.T("请输入以 http:// 或 https:// 开头的订阅链接"))
+			return errors.New(i18n.T("订阅链接无效。请输入以 http:// 或 https:// 开头的完整链接。"))
 		}
 		if strings.Contains(url, "fail") {
-			return errors.New(i18n.T("下载失败：HTTP 403。链接可能已失效，请在机场后台重新复制订阅链接"))
+			return errors.New(i18n.Tf("下载订阅失败：%v", "HTTP 403"))
 		}
 		return nil
 	})
@@ -1692,7 +1692,7 @@ func fakeLeakItems(tun bool, domain string) []model.LeakItem {
 		items = []model.LeakItem{
 			{Name: "DNS", Status: model.LeakWarn, Summary: i18n.T("仅遵守系统代理的应用由澜流解析域名"), Detail: i18n.Tf("不遵守系统代理的程序直接使用系统 DNS（%s）。要让所有应用的 DNS 请求经过澜流，请开启 TUN 模式。", "192.168.1.1")},
 			{Name: "IPv6", Status: model.LeakOK, Summary: i18n.T("本机没有可用的公网 IPv6")},
-			{Name: model.LeakItemWebRTC, Status: model.LeakWarn, Summary: i18n.Tf("浏览器的 WebRTC 会暴露真实 IP（%s）", "116.227.38.12"), Detail: i18n.T("系统代理只覆盖 HTTP/HTTPS 请求，浏览器的 WebRTC 用 UDP 直接询问公网地址，网站可借此拿到真实 IP。请开启 TUN 模式，让 UDP 也经过澜流；或在浏览器中限制 WebRTC。"), Rows: fakeLeakRTCRows("116.227.38.12")},
+			{Name: model.LeakItemWebRTC, Status: model.LeakWarn, Summary: i18n.Tf("浏览器的 WebRTC 会暴露真实 IP（%s）", "116.227.38.12"), Detail: i18n.T("系统代理只覆盖 HTTP/HTTPS 请求，浏览器的 WebRTC 用 UDP 直接询问公网地址，网站可借此拿到真实 IP。请开启 TUN 模式，让 UDP 也经过澜流。"), Rows: fakeLeakRTCRows("116.227.38.12")},
 			fakeLeakIPType(),
 			fakeLeakDNSCmp(domain, "104.16.123.96"),
 		}

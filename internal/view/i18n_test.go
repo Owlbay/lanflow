@@ -182,6 +182,19 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 	c.frame("invalid config dialog", tt)
 	click(t, tt, i18n.T("好"))
 
+	// What a failed import says.
+	for _, link := range []string{"https://example.com/fail", "example.com"} {
+		s.navigate(env.Subs, "import-url:"+link)
+		tt.Frame()
+		pressDialog(t, tt, i18n.T("导入"))
+		pass(tt, time.Second)
+		c.frame("import of "+link, tt)
+		if !importOpen(tt) {
+			t.Fatalf("the import of %s did not fail: %q", link, tt.Texts())
+		}
+		click(t, tt, i18n.T("取消"))
+		settleToast(tt)
+	}
 	// The aggregate subscription editor: both modes, the preview and the
 	// dialogs. The generated group and node names are profile data.
 	for _, m := range profile.AggregateModules {

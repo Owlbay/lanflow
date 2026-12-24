@@ -251,7 +251,7 @@ func TestWelcomeDialogImporting(t *testing.T) {
 			}
 			download()
 			settlePhone(tt)
-			if s.Page() != env.Subs || !importOpen(tt) || !tt.HasText("下载失败：HTTP 403。链接可能已失效，请在机场后台重新复制订阅链接") {
+			if s.Page() != env.Subs || !importOpen(tt) || !tt.HasText("下载订阅失败：HTTP 403") {
 				t.Fatalf("after it failed: on %s, %q", s.Page(), tt.Texts())
 			}
 			click(t, tt, "取消")
