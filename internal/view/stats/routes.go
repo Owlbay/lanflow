@@ -124,7 +124,7 @@ func sortedSegmentsDesc(segs []routeSegment) []routeSegment {
 func shareTooltip(r row, segs []routeSegment, rowTotal int64, byReq bool) string {
 	var totalStr string
 	if byReq {
-		totalStr = i18n.Tn(int(rowTotal), "%d 次请求", rowTotal)
+		totalStr = i18n.Tn(int(rowTotal), "%s 次请求", env.FmtInt(rowTotal))
 	} else {
 		totalStr = env.FmtBytes(rowTotal)
 	}
@@ -140,7 +140,7 @@ func shareTooltip(r row, segs []routeSegment, rowTotal int64, byReq bool) string
 		}
 		pct := float64(s.val) * 100 / float64(rowTotal)
 		if byReq {
-			lines = append(lines, i18n.Tn(int(s.val), "%s · %d 次请求（%.1f%%）", env.TargetName(s.label), s.val, pct))
+			lines = append(lines, i18n.Tn(int(s.val), "%s · %s 次请求（%.1f%%）", env.TargetName(s.label), env.FmtInt(s.val), pct))
 		} else {
 			lines = append(lines, fmt.Sprintf("%s · %s (%.1f%%)", env.TargetName(s.label), env.FmtBytes(s.val), pct))
 		}

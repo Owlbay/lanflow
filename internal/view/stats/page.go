@@ -124,6 +124,7 @@ func (p *Page) Hidden() {
 	p.stCache.st = model.TrafficStats{}
 	p.rowCache.ok = false
 	p.rowCache.rows = nil
+	p.figures = figureWidths{} // it holds on to the first of them
 	if p.icons != p.e.ProcIcons {
 		p.icons.Clear()
 	}
@@ -339,9 +340,9 @@ func barIndexAt(px, width float32, n int) int {
 
 func (p *Page) barSummary(s model.StatsPoint, hourly bool) string {
 	if p.metric == metricRequests {
-		return i18n.Tn(int(s.Requests), "%s · %d 次请求 · ↓ %s ↑ %s", tipTime(s.Time, hourly), s.Requests, env.FmtBytes(s.Download), env.FmtBytes(s.Upload))
+		return i18n.Tn(int(s.Requests), "%s · %s 次请求 · ↓ %s ↑ %s", tipTime(s.Time, hourly), env.FmtInt(s.Requests), env.FmtBytes(s.Download), env.FmtBytes(s.Upload))
 	}
-	return i18n.Tn(int(s.Requests), "%s · ↓ %s ↑ %s · %d 次请求", tipTime(s.Time, hourly), env.FmtBytes(s.Download), env.FmtBytes(s.Upload), s.Requests)
+	return i18n.Tn(int(s.Requests), "%s · ↓ %s ↑ %s · %s 次请求", tipTime(s.Time, hourly), env.FmtBytes(s.Download), env.FmtBytes(s.Upload), env.FmtInt(s.Requests))
 }
 
 // axisLabel names bar i of n days: the last, today, and every so many days

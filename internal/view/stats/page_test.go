@@ -555,6 +555,57 @@ func TestSearchFits(t *testing.T) {
 	if !ok || in.Bounds.X+in.Bounds.W > w-24+0.5 {
 		t.Errorf("search field %+v: cut off at the page's edge", in.Bounds)
 	}
+	// It is at the end of the line of the dimensions, as without the check box.
+	dim, _ := tt.AccessByRole(ui.RoleRadioGroup, "Dimension")
+	if mid := in.Bounds.Y + in.Bounds.H/2; mid < dim.Bounds.Y || mid > dim.Bounds.Y+dim.Bounds.H || in.Bounds.X+in.Bounds.W < w-24-14-0.5 {
+		t.Errorf("search field %+v, the dimensions %+v", in.Bounds, dim.Bounds)
+	}
+	p.dim = indexOf(dimLabels, "地区")
+	tt.Frame()
+	if in, _ := tt.Access("Search statistics"); in.Bounds.W != 149 { // of 200, without the glass and the sides
+		t.Errorf("search field %+v where there is room", in.Bounds)
+	}
+}
+
+// TestRequestCounts: the requests of a bar and of a row's exits have their
+// thousands apart, as elsewhere on the page.
+func TestRequestCounts(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	at := model.StatsPoint{Time: time.Date(2026, 1, 2, 0, 0, 0, 0, time.Local), Requests: 1310}
+	r := row{share: 1}
+	segs := []routeSegment{{label: "香港", val: 1310}}
+	for lang, want := range map[string]string{i18n.ZH: "1,310 次请求", i18n.EN: "1,310 requests"} {
+		i18n.SetLang(lang)
+		for name, got := range map[string]string{
+			"traffic":  (&Page{metric: metricTraffic}).barSummary(at, false),
+			"requests": (&Page{metric: metricRequests}).barSummary(at, false),
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("a bar by %s: %q", name, got)
+			}
+		}
+		if got := shareTooltip(r, segs, 1310, true); strings.Count(got, want) != 2 {
+			t.Errorf("exits: %q", got)
+		}
+	}
+	at.Requests = 1
+	if got := (&Page{}).barSummary(at, false); !strings.Contains(got, "1 request") || strings.Contains(got, "requests") {
+		t.Errorf("one: %q", got)
+	}
+}
+
+// TestHiddenReleases: out of sight the page holds on to no rows.
+func TestHiddenReleases(t *testing.T) {
+	e, _ := testEnv(fake.NewInstant())
+	p := New(e)
+	newTest(p, 1000, 1000)
+	if p.rowCache.rows == nil || p.figures.of.first == nil {
+		t.Fatal("no rows: nothing is tested")
+	}
+	p.Hidden()
+	if p.rowCache.rows != nil || p.figures.of.first != nil {
+		t.Errorf("held: %d rows, the first %v", len(p.rowCache.rows), p.figures.of.first)
+	}
 }
 
 // TestRuleBucketLabel: a rule bucket is named as the config spells its type.
