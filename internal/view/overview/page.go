@@ -217,16 +217,16 @@ func (p *Page) tools(c *ui.Context, st model.Status) env.Tools {
 	running := st.Core == model.CoreRunning
 	cur := p.currentSub()
 	subBusy := updatingSub || st.SubsUpdatingTotal > 0 || (cur != nil && (cur.Updating || updatingSubID == cur.ID))
-	t := env.Tools{Buttons: []env.Btn{
-		p.testAllButton(running),
-		{Icon: "refresh", Label: i18n.T("更新订阅"), Busy: subBusy, Disabled: subBusy, OnClick: func() {
+	t := env.Tools{Buttons: []env.Btn{p.testAllButton(running)}}
+	if cur == nil || p.e.CanUpdate(*cur) {
+		t.Buttons = append(t.Buttons, env.Btn{Icon: "refresh", Label: i18n.T("更新订阅"), Busy: subBusy, Disabled: subBusy, OnClick: func() {
 			if cur != nil {
 				p.updateSub(*cur)
 			} else {
 				p.updateAllSubs()
 			}
-		}},
-	}}
+		}})
+	}
 	if p.e.Mobile && env.Material() {
 		return t // Android starts and stops the core with the VPN switch only
 	}

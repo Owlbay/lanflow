@@ -98,7 +98,7 @@ func (p *Page) exportSettings(includeSubs bool) {
 // importSettings picks a file and applies it; the summary is toasted.
 func (p *Page) importSettings() {
 	e := p.e
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+	paths, err := e.Open(mygo.OpenDialogOptions{
 		Title:   i18n.T("导入澜流设置"),
 		Message: i18n.T("选择 lanflow.yaml 或旧版本导出的 JSON。其中的设置、覆写、手动节点、链式代理和自定义规则会应用到本机。"),
 		Filters: settingsFileFilter(),
@@ -107,6 +107,7 @@ func (p *Page) importSettings() {
 		return
 	}
 	e.Run(func() error {
+		defer e.DropTemp(paths[0])
 		summary, err := e.API.ImportSettings(paths[0])
 		if err != nil {
 			return err

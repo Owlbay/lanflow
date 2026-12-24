@@ -10,6 +10,7 @@ import (
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 // exportAPI writes the files the fake does not.
@@ -26,7 +27,9 @@ func (exportAPI) ExportLanflowPack(path, _ string, _ bool) error {
 // TestMobileExports: every export a phone or a tablet shows, tapped as a user
 // does, hands its file to the system and says its name.
 func TestMobileExports(t *testing.T) {
-	const noPhone = "-" // no 导出 CSV there, and a page of its own for the data pack (databundle_phone.go)
+	// Not there: a phone has no 导出 CSV, and a page of its own for the data
+	// pack (databundle_phone.go), which a tablet does not have.
+	const none = "-"
 	more := func(item string) func(*testing.T, *ui.Tester) {
 		return func(t *testing.T, tt *ui.Tester) {
 			a, ok := tt.Access("更多")
@@ -44,11 +47,11 @@ func TestMobileExports(t *testing.T) {
 		page       env.Page
 		arg        string
 		tap        func(*testing.T, *ui.Tester)
-		confirm    string // what a phone taps next, or noPhone
+		confirm    string // what a phone taps next, or none
 		tablet     string // what a tablet taps next
 	}{
 		{"settings", "lanflow.yaml", env.Settings, "general", func(t *testing.T, tt *ui.Tester) { click(t, tt, "导出…") }, "导出…", "选择位置并导出…"},
-		{"connections", "lanflow-connections.csv", env.Conns, "", more("导出 CSV…"), noPhone, ""},
+		{"connections", "lanflow-connections.csv", env.Conns, "", more("导出 CSV…"), none, ""},
 		{"HAR", "lanflow-capture.har", env.Capture, "", more("导出 HAR（不含正文）"), "", ""},
 		{"root", "lanflow-ca.pem", env.Capture, "", more("导出根证书…"), "", ""},
 		{"data pack", "lanflow-*.lanflow", env.Settings, "sync", func(t *testing.T, tt *ui.Tester) {
@@ -56,7 +59,12 @@ func TestMobileExports(t *testing.T) {
 				click(t, tt, b)
 				settlePhone(tt)
 			}
-		}, noPhone, "不加密导出"},
+		}, none, "不加密导出"},
+		{"data pack, phone's page", "lanflow.lanflow", env.Settings, "sync", func(t *testing.T, tt *ui.Tester) {
+			click(t, tt, "导出数据包…")
+			settlePhone(tt)
+			click(t, tt, "导出…")
+		}, "明文导出", none},
 		{"probe", "lanflow-probe-report-*.md", env.Probe, "", more("导出完整报告…"), "导出", "导出"},
 	} {
 		for _, d := range []struct {
@@ -64,10 +72,11 @@ func TestMobileExports(t *testing.T) {
 			w, h    int
 			confirm string
 		}{{"phone", 390, 844, x.confirm}, {"tablet", 1180, 820, x.tablet}} {
-			if d.confirm == noPhone {
+			if d.confirm == none {
 				continue
 			}
 			t.Run(x.name+" "+d.name, func(t *testing.T) {
+				envtest.Temp(t)
 				api := fake.NewInstant()
 				if err := api.SetCapture(true); err != nil {
 					t.Fatal(err)

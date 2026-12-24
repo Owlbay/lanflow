@@ -555,7 +555,7 @@ const (
 // ExportDiagnostics asks where to save the diagnostics zip and writes it.
 // The system dialog blocks, so call it on its own goroutine.
 func ExportDiagnostics(e *env.Env) {
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+	path, err := e.SaveToShow(mygo.SaveDialogOptions{
 		Title:       i18n.T("导出诊断信息"),
 		Message:     i18n.T("包含日志、运行时配置和网络状态；节点地址、密码和订阅令牌已去除。"),
 		DefaultPath: "lanflow-diagnostics-" + time.Now().Format("20060102-1504") + ".zip",
@@ -569,9 +569,10 @@ func ExportDiagnostics(e *env.Env) {
 	}
 	e.Run(func() error {
 		if err := e.API.ExportDiagnostics(path); err != nil {
+			e.DropTemp(path)
 			return err
 		}
-		env.RevealInFolder(path)
+		e.ShowSaved(path)
 		return nil
 	}, i18n.Tf("已导出到 %s", filepath.Base(path)))
 }
@@ -583,7 +584,7 @@ func exportFilteredLogs(e *env.Env, content string, source int) {
 	if source == 1 {
 		prefix = "lanflow-app-logs-"
 	}
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+	path, err := e.SaveToShow(mygo.SaveDialogOptions{
 		Title:       i18n.T("导出筛选结果"),
 		DefaultPath: prefix + time.Now().Format("20060102-1504") + ".log",
 		Filters:     []mygo.FileFilter{{Name: i18n.T("日志文件"), Extensions: []string{"log"}}},
@@ -596,9 +597,10 @@ func exportFilteredLogs(e *env.Env, content string, source int) {
 	}
 	e.Run(func() error {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			e.DropTemp(path)
 			return err
 		}
-		env.RevealInFolder(path)
+		e.ShowSaved(path)
 		return nil
 	}, i18n.Tf("已导出到 %s", filepath.Base(path)))
 }

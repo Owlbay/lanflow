@@ -19,6 +19,14 @@ type Export struct {
 	// Note is what a desktop says of the file saved at path; nil is
 	// 「已导出到」 and its name, which a phone always says.
 	Note func(path string) string
+	// Done, if set, runs once the export is over, whatever came of it.
+	Done func()
+}
+
+func (x Export) done() {
+	if x.Done != nil {
+		x.Done()
+	}
 }
 
 // Export has the user save x. A desktop asks for the place, then writes the
@@ -37,6 +45,7 @@ func (e *Env) Export(x Export) {
 	}
 	path, err := save(mygo.SaveDialogOptions{Title: x.Title, DefaultPath: x.Name, Filters: x.Filters})
 	if err != nil || path == "" {
+		x.done()
 		return
 	}
 	if filepath.Ext(path) == "" {
@@ -46,7 +55,10 @@ func (e *Env) Export(x Export) {
 	if x.Note != nil {
 		note = x.Note(path)
 	}
-	e.Run(func() error { return x.Write(path) }, note)
+	e.Run(func() error {
+		defer x.done()
+		return x.Write(path)
+	}, note)
 }
 
 func exportedTo(name string) string { return i18n.Tf("已导出到 %s", name) }
@@ -58,6 +70,7 @@ func (e *Env) exportCopy(x Export) {
 		saved, err = e.saveCopy(x)
 		return err
 	}, func(err error) {
+		defer x.done()
 		switch {
 		case err != nil:
 			e.Toast(err.Error(), true)

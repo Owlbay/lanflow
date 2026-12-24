@@ -44,7 +44,6 @@ func init() {
 			"将按所选处理 %d 项；会被覆盖的内容先备份到本机的 sync-backups 目录。": "%d items will be handled as chosen; what gets overwritten is backed up first to the sync-backups folder on this device.",
 			"批量处理 %d 项冲突":   "Handle %d conflicts at once",
 			"还有 %d 项冲突没有选择": "%d conflicts are still unchosen",
-			"数据包已导出":        "Data pack exported",
 		}
 	})
 }

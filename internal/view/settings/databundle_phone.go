@@ -9,8 +9,6 @@ package settings
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -178,7 +176,7 @@ func (p *Page) phoneDataBundle(c *ui.Context) {
 // page, which replaces it); true when it did.
 func (p *Page) dbpShow() bool {
 	p.mu.Lock()
-	show := p.dbp.show
+	show, pack := p.dbp.show, p.dbp.pack
 	p.dbp.show = ""
 	p.mu.Unlock()
 	switch show {
@@ -186,6 +184,7 @@ func (p *Page) dbpShow() bool {
 		p.pushPage(i18n.T("检查数据"), p.phoneDataPlan)
 	case "pass":
 		p.pushPage(i18n.T("输入口令"), p.phoneDataPass)
+		p.sub.back = func() { p.e.DropTemp(pack) }
 	case "result":
 		p.pushPage(i18n.T("数据已处理"), p.phoneDataResult)
 	default:
@@ -234,6 +233,7 @@ func (p *Page) dbpSyncPlan() {
 		return
 	}
 	defer p.dbpEnd()
+	p.dbpDropPack("")
 	p.mu.Lock()
 	include := p.sync.data.includeContent
 	p.mu.Unlock()
@@ -248,7 +248,7 @@ func (p *Page) dbpSyncPlan() {
 // dbpPickImport picks a .lanflow and plans its import; the passphrase is
 // asked for when the file needs one.
 func (p *Page) dbpPickImport() {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+	paths, err := p.e.Open(mygo.OpenDialogOptions{
 		Title:   i18n.T("导入数据包"),
 		Message: i18n.T("选择 .lanflow 文件，应用前会列出与本机的差异。"),
 		Filters: dbPackFilter(),
@@ -262,17 +262,30 @@ func (p *Page) dbpPickImport() {
 	p.dbpImportPlan(paths[0], "")
 }
 
+// dbpDropPack drops the file of an import left at its passphrase, once the
+// plan of another one, or of the sync folder (""), is made.
+func (p *Page) dbpDropPack(next string) {
+	p.mu.Lock()
+	left := p.dbp.pack
+	p.mu.Unlock()
+	if left != next {
+		p.e.DropTemp(left)
+	}
+}
+
 func (p *Page) dbpImportPlan(path, pass string) {
 	if !p.dbpBegin() {
+		p.e.DropTemp(path)
 		return
 	}
 	defer p.dbpEnd()
+	p.dbpDropPack(path)
 	plan, err := p.e.API.ImportLanflowPackPlan(path, pass)
 	if err != nil {
 		switch {
 		case isErr(err, syncfile.ErrBackupPassphraseRequired), isErr(err, syncfile.ErrBackupWrongPassphrase):
 			p.mu.Lock()
-			p.dbp.pack = path
+			p.dbp.pack = path // read again with the passphrase
 			p.dbp.passErr = ""
 			if pass != "" {
 				p.dbp.passErr = err.Error()
@@ -280,10 +293,12 @@ func (p *Page) dbpImportPlan(path, pass string) {
 			p.dbp.show = "pass"
 			p.mu.Unlock()
 		default:
+			p.e.DropTemp(path)
 			p.e.Toast(err.Error(), true)
 		}
 		return
 	}
+	p.e.DropTemp(path)
 	p.dbpSetPlan(plan, path)
 }
 
@@ -559,35 +574,17 @@ func (p *Page) dbpExportClick() {
 }
 
 func (p *Page) dbpExport(pass string, secrets bool) {
-	e := p.e
 	if !p.dbpBegin() {
 		return
-	}
-	defer p.dbpEnd()
-	// A phone's save dialog only gives a path in the app's temp folder:
-	// the file is made there, then handed to the system's picker (Files,
-	// the storage access framework) and removed, since a plain export
-	// holds credentials.
-	const name = "lanflow.lanflow"
-	saved, err := func() (string, error) {
-		dir, err := os.MkdirTemp("", "lanflow-pack")
-		if err != nil {
-			return "", err
-		}
-		defer os.RemoveAll(dir)
-		tmp := filepath.Join(dir, name)
-		if err := e.API.ExportLanflowPack(tmp, pass, secrets); err != nil {
-			return "", err
-		}
-		return mygo.Dialog.SaveCopy(tmp, name)
-	}()
-	switch {
-	case err != nil:
-		e.Toast(err.Error(), true)
-	case saved != "": // "" is a cancel
-		e.Toast(i18n.T("数据包已导出"), false)
 	}
 	p.mu.Lock()
 	p.dbp.exp.pass, p.dbp.exp.pass2 = "", ""
 	p.mu.Unlock()
+	p.e.Export(env.Export{
+		Title:   i18n.T("导出数据包"),
+		Name:    "lanflow.lanflow",
+		Filters: dbPackFilter(),
+		Write:   func(path string) error { return p.e.API.ExportLanflowPack(path, pass, secrets) },
+		Done:    p.dbpEnd,
+	})
 }

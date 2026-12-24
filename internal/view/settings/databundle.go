@@ -302,7 +302,7 @@ func newDataPlanDialog(plan model.DataPlan, pack bool) *dataPlanDialog {
 // pickLanflowPack asks for a .lanflow file (the system dialog blocks: own
 // goroutine) and plans its import.
 func (p *Page) pickLanflowPack() {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+	paths, err := p.e.Open(mygo.OpenDialogOptions{
 		Title:   i18n.T("选择 .lanflow 文件"),
 		Filters: []mygo.FileFilter{{Name: i18n.T("澜流数据包"), Extensions: []string{"lanflow"}}},
 	})
@@ -311,6 +311,12 @@ func (p *Page) pickLanflowPack() {
 	}
 	path := filepath.Clean(paths[0])
 	p.e.OnUI(func() { p.planLanflowImport(path, "") })
+}
+
+// needsPackPass reports whether err, of the plan of an import, asks for the
+// passphrase, with which the file is read again. The plan made, it is not.
+func needsPackPass(err error) bool {
+	return errors.Is(err, syncfile.ErrBackupPassphraseRequired) || errors.Is(err, syncfile.ErrBackupWrongPassphrase)
 }
 
 // planLanflowImport opens path (with pass for an encrypted file) and shows
@@ -326,6 +332,9 @@ func (p *Page) planLanflowImport(path, pass string) {
 	var plan model.DataPlan
 	e.Then(func() (err error) {
 		plan, err = e.API.ImportLanflowPackPlan(path, pass)
+		if !needsPackPass(err) {
+			e.DropTemp(path)
+		}
 		return err
 	}, func(err error) {
 		d.busy = false
@@ -333,7 +342,7 @@ func (p *Page) planLanflowImport(path, pass string) {
 			ip.busy = false
 		}
 		switch {
-		case errors.Is(err, syncfile.ErrBackupPassphraseRequired), errors.Is(err, syncfile.ErrBackupWrongPassphrase):
+		case needsPackPass(err):
 			n := 0
 			if ip != nil {
 				n = ip.session + 1
@@ -456,6 +465,9 @@ func (p *Page) dataBundleDialogs(c *ui.Context, _ *ui.Theme, _ model.ConfigSyncS
 		d.export = nil
 	}
 	if d.pass != nil && !d.pass.open {
+		if !d.pass.busy { // else the plan being made drops it
+			p.e.DropTemp(d.pass.path)
+		}
 		d.pass = nil
 	}
 	if d.plan != nil {

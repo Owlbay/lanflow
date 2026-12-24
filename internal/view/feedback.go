@@ -359,7 +359,7 @@ func (s *Shell) feedbackPreviewButtons(c *ui.Context, info model.FeedbackInfo) {
 
 // saveFeedback asks where to save the report and writes it there.
 func (s *Shell) saveFeedback(id string) {
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+	path, err := s.env.SaveToShow(mygo.SaveDialogOptions{
 		Title:       i18n.T("保存反馈报告"),
 		Message:     i18n.T("报告与预览中的内容相同，可以自行发送给开发者。"),
 		DefaultPath: "lanflow-feedback-" + time.Now().Format("20060102-1504") + ".zip",
@@ -374,9 +374,10 @@ func (s *Shell) saveFeedback(id string) {
 	s.post(func() {
 		s.fbJob("save", func() error { return s.api.SaveFeedback(id, path) }, func(err error) {
 			if err != nil {
+				s.env.DropTemp(path)
 				return
 			}
-			env.RevealInFolder(path)
+			s.env.ShowSaved(path)
 			s.toast(env.Note{Title: i18n.Tf("已保存到 %s", filepath.Base(path))})
 		})
 	})

@@ -10,6 +10,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/view"
+	"lanflow/internal/view/env"
 	"lanflow/internal/view/settings"
 )
 
@@ -33,6 +34,7 @@ func runPhone() {
 		defer c.CatchPanic("main")
 	}
 	setupLogging(api)
+	env.CleanTemp()
 	i18n.SetLang(api.Settings().Language)
 	view.ApplyLanguage(api.Settings().Language)
 	view.ApplyAppearance(api.Settings().Appearance)

@@ -15,6 +15,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 	"lanflow/internal/view/probe"
 )
 
@@ -291,6 +292,7 @@ func TestPhoneProbeExit(t *testing.T) {
 // TestPhoneProbeReport: the top bar's ⋯ has the report's actions, disabled
 // until there is one.
 func TestPhoneProbeReport(t *testing.T) {
+	envtest.Temp(t)
 	phoneLooksLangs(t, func(t *testing.T) {
 		_, s, tt := newPhoneProbe(t)
 		out := filepath.Join(t.TempDir(), "report.md")

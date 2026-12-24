@@ -595,7 +595,7 @@ func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, s model.Subscription) {
 	if env.Item(m, i18n.T("使用此订阅")).Disabled(sub.Current).Chosen() {
 		p.use(sub)
 	}
-	if env.Item(m, i18n.T("更新")).Disabled(sub.Updating).Chosen() {
+	if p.e.CanUpdate(sub) && env.Item(m, i18n.T("更新")).Disabled(sub.Updating).Chosen() {
 		p.update(sub)
 	}
 	if sub.Source == model.SourceAggregate {
@@ -781,6 +781,7 @@ func (p *Page) importFile() {
 		}
 		var r Imported
 		p.e.Then(func() (err error) {
+			defer p.e.DropTemp(path)
 			r, err = ImportFile(p.e.API, path, first)
 			return err
 		}, func(err error) { ToastFile(p.e, path, r, err, p.shown) })

@@ -31,6 +31,7 @@ func TestExportsSaved(t *testing.T) {
 		"aTrust reference": {Name: "atrust-reference.yaml", Has: []string{f.ATrustReference()}, Run: p.exportATrustReference},
 		"data pack": {Name: "lanflow-*.lanflow", Has: []string{"pack sealed with secret-pass"}, Run: func() { p.saveLanflowPack("secret-pass", true) },
 			Note: func(path string) string { return "已导出到 " + path }},
+		"data pack, phone": {Name: "lanflow.lanflow", Has: []string{"pack sealed with secret-pass"}, Run: func() { p.dbpExport("secret-pass", true) }},
 	} {
 		t.Run(name, func(t *testing.T) { envtest.CheckExport(t, e, x) })
 	}

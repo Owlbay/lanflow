@@ -326,7 +326,7 @@ func (p *Page) openName(id, name string) {
 // on its own goroutine.
 func (p *Page) importOverrideFile() {
 	e := p.e
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+	paths, err := e.Open(mygo.OpenDialogOptions{
 		Title:   i18n.T("从文件导入覆写"),
 		Filters: []mygo.FileFilter{{Name: i18n.T("YAML 配置或脚本"), Extensions: []string{"yaml", "yml", "js"}}},
 	})
@@ -336,6 +336,7 @@ func (p *Page) importOverrideFile() {
 	path := paths[0]
 	e.FlushUndo()
 	e.Run(func() error {
+		defer e.DropTemp(path)
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return i18n.Error(i18n.Tf("读取文件失败：%v", err))

@@ -222,10 +222,13 @@ type Env struct {
 	// settings page then accepts any shortcut.
 	SetGlobalShortcut func(acc string) error
 
-	// SaveDialog and SaveCopy are the system's dialogs of Export; nil is
-	// mygo.Dialog's own, tests set theirs.
+	// SaveDialog and SaveCopy are the system's dialogs of Export, OpenDialog
+	// that of Open, and ShowFile what ShowSaved calls; nil is MyGo's own,
+	// tests set theirs.
 	SaveDialog func(mygo.SaveDialogOptions) (string, error)
 	SaveCopy   func(path, name string) (string, error)
+	OpenDialog func(mygo.OpenDialogOptions) ([]string, error)
+	ShowFile   func(path string)
 
 	// OpenFeedback opens the 反馈问题 dialog (internal/view/feedback.go);
 	// nil in Env values without a shell (tests).
@@ -246,8 +249,9 @@ type Env struct {
 	// panes holds each PaneSize key's last loaded or saved size.
 	panes map[string]float32
 
-	undo  undos     // undo.go
-	looks lookStore // lookstore.go
+	undo   undos     // undo.go
+	looks  lookStore // lookstore.go
+	shared shared    // tempfile.go
 }
 
 // Then is RunThen: job off the UI thread, then done(err) on the UI

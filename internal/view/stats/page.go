@@ -286,7 +286,7 @@ func exportTrafficStats(e *env.Env, rangeKey, format string) {
 		ext = "json"
 		filterName = i18n.T("JSON 文件")
 	}
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+	path, err := e.SaveToShow(mygo.SaveDialogOptions{
 		Title:       i18n.T("导出流量统计"),
 		DefaultPath: fmt.Sprintf("lanflow-stats-%s-%s.%s", rangeKey, time.Now().Format("20060102-1504"), ext),
 		Filters:     []mygo.FileFilter{{Name: filterName, Extensions: []string{ext}}},
@@ -300,12 +300,14 @@ func exportTrafficStats(e *env.Env, rangeKey, format string) {
 	e.Run(func() error {
 		data, err := e.API.ExportTrafficStats(rangeKey, format)
 		if err != nil {
+			e.DropTemp(path)
 			return err
 		}
 		if err := os.WriteFile(path, data, 0o600); err != nil {
+			e.DropTemp(path)
 			return err
 		}
-		env.RevealInFolder(path)
+		e.ShowSaved(path)
 		return nil
 	}, i18n.Tf("已导出到 %s", filepath.Base(path)))
 }

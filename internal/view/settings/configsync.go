@@ -598,9 +598,10 @@ func (p *Page) importSyncFile(path string) {
 	p.syncJob(func() error {
 		res, err := e.API.ImportConfigFile(path, "")
 		if errors.Is(err, app.ErrSyncPassphraseRequired) {
-			e.OnUI(func() { p.openImportPassDialog(path) })
+			e.OnUI(func() { p.openImportPassDialog(path) }) // which reads the file again
 			return nil
 		}
+		e.DropTemp(path)
 		if err != nil {
 			return err
 		}
@@ -616,7 +617,7 @@ func (p *Page) importSyncFile(path string) {
 // pickSyncImportFile asks the user to pick a lanflow.yaml (on iOS/macOS the
 // system picker opens iCloud Drive natively) and imports it directly.
 func (p *Page) pickSyncImportFile() {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+	paths, err := p.e.Open(mygo.OpenDialogOptions{
 		Title:   i18n.T("选择同步配置文件"),
 		Message: i18n.T("选择 iCloud 云盘或其他同步盘中的 lanflow.yaml 文件。"),
 		Filters: []mygo.FileFilter{{Name: i18n.T("YAML 配置"), Extensions: []string{"yaml", "yml"}}},

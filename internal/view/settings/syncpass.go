@@ -52,8 +52,11 @@ func (p *Page) openImportPassDialog(path string) {
 
 func (p *Page) openPassDialogWithPath(mode passMode, importPath string) {
 	n := 0
-	if p.sync.pass != nil {
-		n = p.sync.pass.session + 1
+	if was := p.sync.pass; was != nil {
+		n = was.session + 1
+		if was.importPath != importPath {
+			p.e.DropTemp(was.importPath)
+		}
 	}
 	d := &passDialog{mode: mode, open: true, importPath: importPath, session: n}
 	p.sync.pass = d
@@ -246,6 +249,9 @@ func (p *Page) submitPass() {
 			return e.API.UnlockSync(pass)
 		case passImport:
 			res, err := e.API.ImportConfigFile(importPath, pass)
+			if err == nil {
+				e.DropTemp(importPath)
+			}
 			if err == nil && res.Summary != "" {
 				importSummary = res.Summary
 			}
@@ -285,6 +291,7 @@ func (p *Page) submitPass() {
 func (p *Page) passphraseDialog(c *ui.Context, _ *ui.Theme) {
 	d := p.sync.pass
 	if d != nil && !d.open && !d.busy {
+		p.e.DropTemp(d.importPath)
 		p.sync.pass = nil
 		d = nil
 	}

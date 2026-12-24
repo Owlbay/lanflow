@@ -197,6 +197,7 @@ func (p *Page) importFile() {
 			// Even while an import started elsewhere runs: the user has
 			// chosen the file.
 			p.importFirst(fromFile, func() (subs.Imported, error) {
+				defer p.e.DropTemp(path)
 				return subs.ImportFile(p.e.API, path, !p.e.API.Status().HasSubscriptions)
 			})
 		})
