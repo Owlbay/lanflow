@@ -56,6 +56,14 @@ var Order = []Page{Overview, Proxies, Subs, Conns, Logs, Rules, Net, Stats, Prob
 // followed by "\n" + name. The plain arg "import-url" opens it empty.
 const ImportURLPrefix = "import-url:"
 
+// The Subs args of 概览's first-run screen: the import-from-link dialog, which
+// goes back to 概览 with the subscription in. ImportNoLink says in it that the
+// clipboard, read already, has no link.
+const (
+	ImportFirst  = "import-first"
+	ImportNoLink = "import-no-link"
+)
+
 // ImportURLArg builds the Subs arg for ParseImportURL.
 func ImportURLArg(url, name string) string {
 	if name != "" {

@@ -114,6 +114,8 @@ func (p *Page) View(c *ui.Context) {
 	switch arg := p.e.Arg(env.Subs); {
 	case arg == "import-file":
 		p.importFile()
+	case arg == env.ImportFirst || arg == env.ImportNoLink:
+		p.openFirst(c, arg == env.ImportNoLink)
 	case arg == "aggregate":
 		// The editor lives on the 聚合订阅 page.
 		p.e.Navigate(env.Aggregate, "new")
@@ -867,13 +869,16 @@ func coreNotStarted(api app.API, before model.Status, id string) error {
 }
 
 // startFirst starts the core for the first subscription, just imported, and
-// reports whether it runs; before is the status before the import. The import
-// may have tried to start it already (tried): when that failed, or the user
-// cancelled it, it is not tried again, which on a phone would ask for the
-// VPN's permission a second time. A start cancelled is no error.
+// reports whether it runs; before is the status before the import. Except on
+// Android, the import has started it already: StartCore would then restart a
+// core that runs. When that start (tried) failed, or the user cancelled it, it
+// is not tried again, which on a phone would ask for the VPN's permission a
+// second time. A start cancelled is no error.
 func startFirst(api app.API, before model.Status, tried bool) (running bool, err error) {
 	switch st := api.Status(); {
-	case st.Core == model.CoreError && before.Core != model.CoreError:
+	case st.Core == model.CoreRunning:
+		return true, nil
+	case st.Core == model.CoreError && (tried || before.Core != model.CoreError):
 		return false, errors.New(st.CoreError)
 	case tried && st.Core == model.CoreStopped:
 		return false, nil

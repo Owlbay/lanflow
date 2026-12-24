@@ -23,6 +23,14 @@ var phoneOverviewSnapshots = []snapshot{
 		setCore(s, model.CoreError, "start mihomo: permission denied")
 	}},
 	{name: "home-first-run", page: env.Overview, prep: snapFirstRun},
+	{name: "home-first-run-downloading", page: env.Overview, prep: firstRunDownloading},
+	{name: "home-first-run-elsewhere", page: env.Overview, prep: firstRunElsewhere},
+	{name: "home-first-run-failed", page: env.Overview, prep: firstRunFailed},
+	{name: "home-first-run-no-link", page: env.Overview, prep: firstRunNoLink},
+	{name: "home-first-run-large", page: env.Overview, prep: func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
+		tt.SetPreferences(ui.Preferences{TextScale: 2})
+		firstRunFailed(t, api, s, tt)
+	}},
 	{name: "home-scrolled", page: env.Overview, prep: scrollHome(400)},
 	{name: "home-end", page: env.Overview, prep: scrollHome(5000)},
 	{name: "home-large", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {

@@ -22,7 +22,7 @@ import (
 func (p *Page) PhoneActions(c *ui.Context) {
 	st := p.e.API.Status()
 	var more func(*ui.Menu)
-	if st.HasSubscriptions {
+	if !p.welcoming(st) {
 		t := p.tools(c, st)
 		for i, b := range t.Buttons {
 			b.Kind, b.IconOnly = env.Plain, true

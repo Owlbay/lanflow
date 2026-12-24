@@ -79,6 +79,13 @@ func init() {
 			"今天的流量":       "Traffic Today",
 			"今天的流量，打开统计页": "Traffic today, opens Stats",
 			"下载 %s，上传 %s": "%s down, %s up",
+
+			// internal/view/overview/welcome.go
+			"先复制机场提供的订阅链接": "Copy the subscription link from your provider first",
+			"从剪贴板导入":       "Import from Clipboard",
+			"输入链接…":        "Enter Link…",
+			"选择文件…":        "Choose File…",
+			"剪贴板里没有订阅链接":   "No subscription link on the clipboard",
 		}
 	})
 }

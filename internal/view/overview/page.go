@@ -34,6 +34,7 @@ type Page struct {
 	updatingSubID string // subscription ID the header updates
 	restarting    bool   // 重启内核 running
 
+	welcome welcome                    // welcome.go
 	link    connecting                 // hero.go
 	turning map[string]env.SwitchState // the slow switches on their way, by switchTile.key; UI thread only
 
@@ -69,18 +70,20 @@ func ProxyCommand(port int, goos string) string { return env.ShellCommandFor(por
 func (p *Page) View(c *ui.Context) {
 	k := p.e.Kit
 	st := p.e.API.Status()
+	p.markSeen(c)
+	if p.welcoming(st) {
+		p.welcomeView(c, st)
+		return
+	}
 	phone := env.PhoneUI && p.e.Phone
 	var tools func()
-	if st.HasSubscriptions && !phone {
+	if !phone {
 		tools = func() { env.HeaderTools(c, p.tools(c, st)) }
 	}
 	k.Header(c, i18n.T("概览"), "", tools)
-	switch {
-	case !st.HasSubscriptions:
-		p.emptyState(c, st)
-	case phone:
+	if phone {
 		p.phoneView(c, st)
-	default:
+	} else {
 		p.cards(c, st)
 	}
 }
@@ -383,24 +386,10 @@ func (p *Page) restartCore() {
 	}, i18n.T("内核已重启"))
 }
 
-// emptyState is the first-run guide (no subscriptions yet).
-func (p *Page) emptyState(c *ui.Context, st model.Status) {
-	k := p.e.Kit
-	ui.Column(c).Grow(1).Center().Gap(20).Children(func() {
-		k.Empty(c, "subs", i18n.T("还没有订阅"), "", func() {
-			env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("导入订阅"), OnClick: func() { p.e.Navigate(env.Subs, "import-url") }})
-			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("从文件导入"), OnClick: func() { p.e.Navigate(env.Subs, "import-file") }})
-		})
-		if st.Core == model.CoreMissing {
-			ui.Box(c).MaxWidth(520).Children(func() { p.missingBanner(c, st) })
-		}
-	})
-}
-
 // coreBanners is the banner about the config sync, when it needs the user
 // (docs/config-sync.md): a refused change, conflict copies, or sealed links
 // waiting for the passphrase. The details are in 设置 › 同步. What is wrong
-// with the core the connection card says, and missingBanner on a phone.
+// with the core the connection card says.
 func (p *Page) coreBanners(c *ui.Context, _ model.Status) {
 	cs := p.e.API.ConfigSyncStatus()
 	msg, kind := "", "warn"
@@ -447,18 +436,6 @@ func modeIndex(m model.Mode) int {
 		}
 	}
 	return 0
-}
-
-// missingBanner tells that the core binary was not found.
-func (p *Page) missingBanner(c *ui.Context, st model.Status) {
-	dl := p.e.API.CoreDownload()
-	if dl.Active {
-		p.e.Kit.Banner(c, "info", env.CoreDownloadText(dl), func() {
-			env.Spinner(c, env.Sizes(c).IconInline, i18n.T("正在下载内核"))
-		})
-		return
-	}
-	p.e.Kit.Banner(c, "error", missingReason(st, dl), func() { p.coreButtons(c) })
 }
 
 // coreButtons get a core where there is none.

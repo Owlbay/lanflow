@@ -26,6 +26,7 @@ type importDialog struct {
 	name     string
 	use      bool
 	first    bool // there is no subscription yet: this one is used
+	home     bool // opened from 概览, which shows again after the import
 	advanced bool
 	ua       string
 	viaProxy bool
@@ -235,6 +236,19 @@ func (p *Page) openImport(c *ui.Context) {
 	p.imp.opened = p.imp.form()
 }
 
+// openFirst opens the dialog for the first-run screen of 概览. noLink: the
+// clipboard was read there and has no link, which the dialog says; it is not
+// read again, as iOS may ask for each time.
+func (p *Page) openFirst(c *ui.Context, noLink bool) {
+	if noLink {
+		p.imp = importDialog{open: true, use: true, first: true, phase: phaseError, err: i18n.T("剪贴板里没有订阅链接")}
+		p.imp.opened = p.imp.form()
+	} else {
+		p.openImport(c)
+	}
+	p.imp.home = true
+}
+
 // dialogs draws the import, edit and 查看配置 dialogs.
 func (p *Page) dialogs(c *ui.Context) {
 	if p.imp.open {
@@ -375,6 +389,10 @@ func (p *Page) imported(session int, use bool, r Imported, err error) {
 		return
 	case mine:
 		d.open = false
+		if d.home && p.shown { // 概览 says how the start of the core goes
+			p.e.Navigate(env.Overview, "")
+			return
+		}
 	}
 	switch {
 	case r.StartErr != nil:

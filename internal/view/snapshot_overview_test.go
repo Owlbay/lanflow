@@ -44,6 +44,10 @@ var overviewSnapshots = []snapshot{
 		}
 	}},
 	{name: "empty-overview-first-run", page: env.Overview, prep: snapFirstRun},
+	{name: "first-run-downloading", page: env.Overview, prep: firstRunDownloading},
+	{name: "first-run-elsewhere", page: env.Overview, prep: firstRunElsewhere},
+	{name: "first-run-failed", page: env.Overview, prep: firstRunFailed},
+	{name: "first-run-no-link", page: env.Overview, prep: firstRunNoLink},
 	{name: "mode-direct-overview", page: env.Overview, prep: setMode(model.ModeDirect)},
 	{name: "mode-global-overview", page: env.Overview, prep: setMode(model.ModeGlobal)},
 }
@@ -88,4 +92,44 @@ func withStatus(edit func(st *model.Status)) func(*testing.T, *fake.Fake, *Shell
 		s.api = coreStateAPI{api, edit}
 		s.env.API = s.api
 	}
+}
+
+// firstRunDownloading has the first-run screen download the link on the
+// clipboard.
+func firstRunDownloading(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
+	s.env.RunThen = func(job func() error, done func(err error)) { // and a job never ends
+		if job == nil {
+			done(nil)
+		}
+	}
+	pressClipboardImport(t, api, tt, "https://example.com/sub")
+	withStatus(func(st *model.Status) { st.ImportPhase = model.ImportDownloading })(t, api, s, tt)
+}
+
+// firstRunElsewhere has the first-run screen wait for a download started on
+// another page.
+func firstRunElsewhere(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
+	withStatus(func(st *model.Status) { st.ImportPhase = model.ImportDownloading })(t, api, s, tt)
+	api.ClearSubscriptions()
+}
+
+// firstRunFailed presses 从剪贴板导入 with a link there that cannot be
+// downloaded.
+func firstRunFailed(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+	pressClipboardImport(t, api, tt, "https://example.com/fail")
+}
+
+// firstRunNoLink presses 从剪贴板导入 without a link there.
+func firstRunNoLink(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+	pressClipboardImport(t, api, tt, "hello")
+	settleToast(tt)
+}
+
+func pressClipboardImport(t *testing.T, api *fake.Fake, tt *ui.Tester, clip string) {
+	t.Helper()
+	api.ClearSubscriptions()
+	tt.SetClipboard(clip)
+	tt.Frame()
+	click(t, tt, i18n.T("从剪贴板导入"))
+	tt.Frame()
 }

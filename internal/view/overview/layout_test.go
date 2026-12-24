@@ -5,7 +5,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
@@ -133,30 +132,6 @@ func TestDirectMode(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("流量不经过节点") || tt.HasText("出口 IP") || tt.HasText("86 ms") {
 		t.Errorf("direct: %q", tt.Texts())
-	}
-}
-
-// firstRun is the fake API before the first import.
-type firstRun struct{ app.API }
-
-func (f firstRun) Status() model.Status {
-	st := f.API.Status()
-	st.HasSubscriptions = false
-	return st
-}
-
-// TestPhoneFirstRunButtons: the first run's buttons are a finger's size.
-func TestPhoneFirstRunButtons(t *testing.T) {
-	f := fake.NewInstant()
-	e, _ := testEnv(f)
-	e.API = firstRun{f}
-	e.SetForm(env.FormPhone)
-	tt := ui.NewTester(envtest.Themed(env.FormPhone, New(e).View), 390, 700)
-	tt.Frame()
-	for _, label := range []string{"导入订阅", "从文件导入"} {
-		if a, ok := tt.AccessByRole(ui.RoleButton, label); !ok || a.Bounds.H < env.TouchSize {
-			t.Errorf("%s: %+v (%v)", label, a.Bounds, ok)
-		}
 	}
 }
 
