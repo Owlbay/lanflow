@@ -45,6 +45,8 @@ func FlagPrefixFor(mac bool, cc string) string {
 
 // RevealInFolder opens path's enclosing folder in the system file manager,
 // falling back to opening the parent directory when path itself does not exist.
+// On iOS and Android it is the share sheet: Dialog.Save gives a temporary path
+// there, and a file written to it gets to the user no other way.
 func RevealInFolder(path string) {
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		_ = mygo.Shell.OpenPath(filepath.Dir(path))

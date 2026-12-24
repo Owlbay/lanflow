@@ -72,8 +72,12 @@ func (p *Page) phoneView(c *ui.Context, subs []model.Subscription, switching str
 	p.settleRefresh()
 	sc.Children(func() {
 		phoneCards(c, func() {
-			for _, s := range subs {
-				p.phoneCard(c, s, switching)
+			show := p.toShow(subs)
+			for i, s := range subs {
+				card := p.phoneCard(c, s, switching)
+				if i == show { // in the middle, clear of the bars over the page's ends
+					card.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+				}
 			}
 		})
 	})
@@ -113,7 +117,7 @@ func (p *Page) swipeState(id string) *mobile.SwipeState {
 // phoneCard is one subscription: a card that a tap uses, with ⋯, and a long
 // press, for its menu; a swipe left shows 编辑 and 删除 (not for the only
 // one) behind it.
-func (p *Page) phoneCard(c *ui.Context, s model.Subscription, switching string) {
+func (p *Page) phoneCard(c *ui.Context, s model.Subscription, switching string) ui.Element {
 	k := env.Tokens(c)
 	st := p.swipeState(s.ID)
 	actions := []mobile.SwipeAction{{Label: i18n.T("编辑"), Color: &k.Accent, OnTap: func() { p.openEdit(s) }}}
@@ -142,7 +146,7 @@ func (p *Page) phoneCard(c *ui.Context, s model.Subscription, switching string) 
 			}
 		}
 	}).Radius(env.Sizes(c).CardRadius)
-	env.Elevate(c, row, env.ElevCard)
+	return env.Elevate(c, row, env.ElevCard)
 }
 
 // tapCard is a phone's card that a tap acts on, named label. Its shadow is up

@@ -389,6 +389,9 @@ func (p *Page) imported(session int, use bool, r Imported, err error) {
 			return
 		}
 	}
+	if p.shown {
+		p.show = r.Sub.ID
+	}
 	switch {
 	case r.StartErr != nil:
 		p.e.Toast(r.StartMessage(), true)

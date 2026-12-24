@@ -1,16 +1,20 @@
 package view
 
 import (
+	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
+	"lanflow/internal/view/subs"
 )
 
 // What a walk through the pages in the simulators found (T38).
@@ -144,6 +148,47 @@ func columnAt(tt *ui.Tester, title string) float32 {
 	return r.X
 }
 
+// TestTabletMenusAreNotDesktop: the menus on a tablet's pages speak of
+// nothing only a computer has.
+func TestTabletMenusAreNotDesktop(t *testing.T) {
+	banned := []string{"资源管理器", "访达", "文件管理器", "托盘", "菜单栏", "右键", "Ctrl", "⌘", "快捷键"}
+	mobileLooks(t, func(t *testing.T) {
+		_, s, tt := newTabletTest(t, 1180, 820)
+		check := func(where string) {
+			t.Helper()
+			for _, txt := range tt.Texts() {
+				if slices.ContainsFunc(banned, func(b string) bool { return strings.Contains(txt, b) }) {
+					t.Errorf("%s: %q", where, txt)
+				}
+			}
+		}
+		for _, p := range []env.Page{env.Overview, env.Proxies, env.Subs, env.Conns, env.Rules, env.Stats, env.Logs, env.Settings, env.Net, env.Probe} {
+			s.navigate(p, "")
+			tt.Frame()
+			pass(tt, time.Second)
+			check(string(p))
+			var menus []ui.Rect
+			for _, a := range tt.AccessAll() {
+				if strings.HasPrefix(a.Name, i18n.T("更多")) && a.Bounds.H > 0 && a.Bounds.Y < 800 {
+					menus = append(menus, a.Bounds)
+				}
+			}
+			for i, m := range menus[:min(len(menus), 3)] {
+				tt.ClickAt(m.X+m.W/2, m.Y+m.H/2)
+				tt.Frame()
+				pass(tt, time.Second)
+				check(fmt.Sprintf("%s, menu %d", p, i))
+				tt.Key(0, ui.KeyEscape)
+				tt.Frame()
+				pass(tt, time.Second)
+			}
+			if p == env.Subs && len(menus) == 0 {
+				t.Error("订阅 has no menus")
+			}
+		}
+	})
+}
+
 // TestTabletNetworkCards: the title of a card of 网络 is as far from the
 // card's top as from its side, and beside a button too, which has a finger's
 // size.
@@ -171,6 +216,76 @@ func TestTabletNetworkCards(t *testing.T) {
 	b, ok := tt.AccessByRole(ui.RoleButton, i18n.T("重新获取公网地址"))
 	if !ok || b.Bounds.H < env.TouchSize {
 		t.Errorf("the button is %v high (%v)", b.Bounds.H, ok)
+	}
+}
+
+// TestImportShowsRow: what was imported comes into view in a list longer than
+// the window, on a computer, a tablet and a phone, and no notification says
+// what the list does.
+func TestImportShowsRow(t *testing.T) {
+	for name, open := range map[string]func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester){
+		"desktop":         newTest,
+		"tablet":          func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletTest(t, 1180, 820) },
+		"tablet portrait": func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletTest(t, 744, 1133) },
+		"phone":           newPhoneTest,
+	} {
+		t.Run(name, func(t *testing.T) {
+			api, s, tt := open(t)
+			s.getPage(env.Subs).(*subs.Page).SetAsync(func(fn func()) { fn() }, nil)
+			for i := range 20 {
+				if _, err := api.ImportSubscriptionURL(fmt.Sprintf("https://many.example.com/%d", i), fmt.Sprintf("很多 %d", i), "", false, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settle := func() {
+				settlePhone(tt)
+				settlePhone(tt) // a phone's sheet comes up in the second
+			}
+			s.navigate(env.Subs, "")
+			settle()
+			img, bar := tt.Image().Bounds(), float32(20)
+			if name == "phone" {
+				bar = 90 // of tabs, over the end of the page
+			}
+			inView := func(name string) bool {
+				r, ok := tt.Find(name)
+				return ok && r.Y >= 60 && r.Y+r.H <= float32(img.Dy())-bar
+			}
+			if inView("很多 19") {
+				t.Fatal("the list fits in the window")
+			}
+			s.navigate(env.Subs, "import-url:https://new.example.com/sub\n新的订阅")
+			settle()
+			dialog, ok := tt.AccessByRole(ui.RoleDialog, i18n.T("从链接导入"))
+			if !ok {
+				t.Fatalf("no dialog: %q", tt.Texts())
+			}
+			for _, a := range tt.AccessAll() {
+				if in := a.Bounds; a.Role == ui.RoleButton && a.Name == i18n.T("导入") && in.X > dialog.Bounds.X && in.Y > dialog.Bounds.Y && in.Y+in.H < dialog.Bounds.Y+dialog.Bounds.H {
+					tt.ClickAt(in.X+in.W/2, in.Y+in.H/2)
+					break
+				}
+			}
+			settle()
+			if s, _ := tt.AccessByRole(ui.RoleDialog, i18n.T("从链接导入")); s.Bounds.H > 0 {
+				t.Fatalf("the dialog is still open: %+v %q", s, tt.Texts())
+			}
+			if !inView("新的订阅") {
+				t.Errorf("the one imported from a link is out of view: %q", tt.Texts())
+			}
+			tt.Scroll(float32(img.Dx())-100, float32(img.Dy())/2, 0, -9000)
+			settle()
+			if inView("新的订阅") {
+				t.Fatal("still in view at the top")
+			}
+			had := len(api.Subscriptions())
+			s.importFiles([]string{"/tmp/dropped.yaml"})
+			settle()
+			all := api.Subscriptions()
+			if len(all) != had+1 || !inView(all[had].Name) {
+				t.Errorf("the one from a file is out of view: %q", tt.Texts())
+			}
+		})
 	}
 }
 

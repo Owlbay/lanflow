@@ -5,6 +5,7 @@ package subs
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -66,6 +67,9 @@ type Page struct {
 	refresh ui.RefreshState
 	// swipes are the phone's cards' swipe states, by subscription ID.
 	swipes map[string]*mobile.SwipeState
+	// show is the subscription just imported, by its ID: its row comes into
+	// view once it is in the list.
+	show string
 }
 
 // New returns the page.
@@ -102,6 +106,23 @@ func (p *Page) SetAsync(async func(fn func()), pickFile func() (string, bool)) {
 	}
 }
 
+// showArg, before a subscription's ID, is the page's argument that brings its
+// row into view.
+const showArg = "show:"
+
+// toShow returns the place in subs of the subscription just imported, once: -1
+// when there is none, or it is not there yet.
+func (p *Page) toShow(subs []model.Subscription) int {
+	if p.show == "" {
+		return -1
+	}
+	i := slices.IndexFunc(subs, func(s model.Subscription) bool { return s.ID == p.show })
+	if i >= 0 {
+		p.show = ""
+	}
+	return i
+}
+
 // View draws the whole content area including the header.
 func (p *Page) View(c *ui.Context) {
 	if p.aggOnly {
@@ -123,6 +144,8 @@ func (p *Page) View(c *ui.Context) {
 		// "aggregate:<id>": the editor of that aggregate subscription
 		// ("aggregate" alone: a new one)
 		p.e.Navigate(env.Aggregate, strings.TrimPrefix(arg, "aggregate:"))
+	case strings.HasPrefix(arg, showArg):
+		p.show = strings.TrimPrefix(arg, showArg)
 	default:
 		// "import-url", or a deep link's "import-url:<url>[\n<name>]": the
 		// dialog opens prefilled; nothing imports by itself (docs/design.md §6.1).
@@ -169,7 +192,7 @@ func (p *Page) View(c *ui.Context) {
 }
 
 // Hidden tells the page that it is off the screen.
-func (p *Page) Hidden() { p.shown = false }
+func (p *Page) Hidden() { p.shown, p.show = false, "" }
 
 // listed returns the subscriptions the page shows, in its order: without
 // those deleted that 撤销 can still bring back.
@@ -282,6 +305,9 @@ func (p *Page) table(c *ui.Context, subs []model.Subscription, switching string)
 			return subs[i].Name
 		}
 		return ""
+	}
+	if i := p.toShow(subs); i >= 0 {
+		p.list.ScrollIntoView(i)
 	}
 	card := env.Card(c)
 	card.Height(head + 1 + float32(len(subs))*p.list.RowHeight).Shrink(1).MinHeight(0).Clip()
@@ -593,16 +619,18 @@ func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, s model.Subscription) {
 	if env.Item(m, i18n.T("打开官网")).Disabled(sub.HomePage == "").Tooltip(sub.HomePage).Chosen() {
 		_ = mygo.Shell.OpenExternal(sub.HomePage)
 	}
-	show := i18n.T("在资源管理器中显示")
-	switch {
-	case p.e.Mac:
-		show = i18n.T("在访达中显示")
-	case p.e.Linux:
-		show = i18n.T("在文件管理器中显示")
-	}
-	revealPath := subRevealPath(sub, p.e.API.ConfigDir())
-	if env.Item(m, show).Disabled(revealPath == "").Chosen() {
-		p.reveal(revealPath)
+	if !p.e.Mobile { // no file manager to show it in
+		show := i18n.T("在资源管理器中显示")
+		switch {
+		case p.e.Mac:
+			show = i18n.T("在访达中显示")
+		case p.e.Linux:
+			show = i18n.T("在文件管理器中显示")
+		}
+		revealPath := subRevealPath(sub, p.e.API.ConfigDir())
+		if env.Item(m, show).Disabled(revealPath == "").Chosen() {
+			p.reveal(revealPath)
+		}
 	}
 	p.deleteItem(m, sub)
 }
@@ -893,7 +921,7 @@ func startFirst(api app.API, before model.Status, tried bool) (running bool, err
 
 // ToastFile says what became of ImportFile: why it failed, 「已导入并启动」 for
 // the first subscription, else 「已导入 <file>」, unless shown: the 订阅 page is
-// on the screen, and its list shows that already.
+// on the screen, and its list shows that already, scrolled to the new row.
 func ToastFile(e *env.Env, path string, r Imported, err error, shown bool) {
 	switch {
 	case err != nil:
@@ -904,6 +932,9 @@ func ToastFile(e *env.Env, path string, r Imported, err error, shown bool) {
 		e.Toast(i18n.T("已导入并启动"), false)
 	case !shown:
 		e.Toast(i18n.Tf("已导入 %s", filepath.Base(path)), false)
+	}
+	if err == nil && shown {
+		e.Navigate(env.Subs, showArg+r.Sub.ID)
 	}
 }
 
