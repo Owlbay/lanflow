@@ -128,7 +128,7 @@ func (p *Page) row(c *ui.Context, pal *routePalette, r row, first, last bool) {
 		valOf = func(rt model.StatsRouteTraffic) int64 { return rt.Requests }
 	}
 	// Only a row of the exits is one exit's, in its color.
-	fill := k.Accent
+	fill := k.Main
 	if dims[p.dim] == model.StatsProxy {
 		if col, ok := exitColor(c.Theme(), pal, r.Key); ok {
 			fill = col

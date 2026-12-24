@@ -113,7 +113,7 @@ func toastIcon(k *env.TokenSet, typ string) (string, ui.Color) {
 	case "error":
 		return "warn", k.Bad
 	case toastInfo:
-		return "info", k.OnFill
+		return "info", k.OnToast
 	}
 	return "check", k.Ok
 }
@@ -122,7 +122,7 @@ func (s *Shell) toastBox(c *ui.Context, tt ui.Toast, touch bool) ui.Element {
 	k, z := env.Tokens(c), env.Sizes(c)
 	p := ui.ToastBase(c, tt)
 	box := env.Elevate(c, p.Root, env.ElevPopup).Row().AlignItems(ui.Center).Gap(10).Padding(6, 6, 6, 14).
-		Radius(z.NodeRadius).MinHeight(z.Control + toastPad).Background(k.Toast).TextColor(k.OnFill).
+		Radius(z.NodeRadius).MinHeight(z.Control + toastPad).Background(k.Toast).TextColor(k.OnToast).
 		Transition(ui.ElementTransition{
 			Duration: env.MotionToast.Duration, Ease: ui.EaseOut, Position: true,
 			Enter: &ui.Motion{Y: 16}, Exit: &ui.Motion{Y: 8},
@@ -163,9 +163,9 @@ func toastFace(b ui.Element, k *env.TokenSet) {
 	b.Cursor(ui.CursorPointer).Center()
 	switch {
 	case b.Pressed():
-		b.Background(k.OnFill.Alpha(0.24))
+		b.Background(k.OnToast.Alpha(0.24))
 	case b.Hovered():
-		b.Background(k.OnFill.Alpha(0.14))
+		b.Background(k.OnToast.Alpha(0.14))
 	}
 }
 

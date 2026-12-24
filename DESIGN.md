@@ -18,7 +18,9 @@
 
 ## 2. 颜色
 
-浅色、深色各一套固定值，不跟随系统强调色。页面从 `env.Tokens(c)` 取。
+浅色、深色各一套固定值，不跟随系统强调色。页面从 `env.Tokens(c)` 取；没有 `ui.Context` 的地方（托盘）用 `env.TokensFor(深色, 增强对比度)`。
+
+颜色分三组：**强调色**（`Accent`、`OnAccent`、`AccentText`、`AccentSoft`、`Ring`、`Focus`）随主题颜色变，取值在 `tokens.go` 的 `accents`，现在只有默认的蓝色；**底色**（页面、卡片、文字、分隔线、阴影、地图）和**固定色**（状态、路由、下载、上传）不随它变。
 
 | 名称 | 用途 | 浅色 | 深色 |
 | --- | --- | --- | --- |
@@ -30,40 +32,48 @@
 | `Text` | 正文 | #1B1B1F | #F3F3F5 |
 | `Muted` | 说明、表头、单位 | #66666E | #A0A0A9 |
 | `Nav` | 未选中的导航文字和图标 | #4B4B53 | #C2C2CA |
-| `Accent` | 主按钮、开关打开、选中环、下载、主路由 | #2B66F0 | #2F69F2 |
-| `AccentText` | 强调色文字、链接 | #1F55D6 | #8AB0FF |
+| `Accent` | 主按钮、开关打开、选中环（`Ring`） | #2B66F0 | #2F69F2 |
+| `AccentText` | 强调色文字、链接、键盘焦点环（`Focus`） | #1F55D6 | #8AB0FF |
 | `AccentSoft` | 强调浅底 | #E9F0FE | #1E2B4C |
-| `Up` | 上传、第二条路由 | #7A5AF0 | #A08BFF |
+| `Main` | 主路由、下载、用量条、占比条 | #2B66F0 | #5B8CFF |
+| `Up` | 上传、第二条路由 | #5F2E9E | #C9ADFF |
+| `Routes` | 第三、四、五条路由 | #CB45AB / #078577 / #A05A08 | #D8529F / #2FB8A6 / #E8A33C |
 | `Direct` | 直连 | #B4B4BD | #6B6B76 |
-| `Other` | 统计里合并的「其他节点」和未知出口 | #4B4B53 | #C2C2CA |
+| `Reject` | 拒绝 | #E0403F | #F0605E |
+| `Other` | 统计里合并的「其他节点」和未知出口 | #4B4B53 | #E4E4EA |
 | `Ok` / `OkText` / `OkSoft` | 正常：点 / 文字 / 标签底 | #2FAE5B / #1C7A3E / #E5F5EA | #3CC46E / #77DB9B / #18301F |
 | `Warn` / `WarnText` / `WarnSoft` | 注意 | #E5932A / #8A5109 / #FCF1DF | #F0A63E / #F2BF75 / #36291A |
 | `Bad` / `BadText` / `BadSoft` | 错误 | #E0403F / #B3282B / #FCEAEA | #F0605E / #F79C9A / #3B2122 |
 | `BadFill` | 危险按钮的底 | #D03434 | #CF3B3B |
 | `Off` | 开关关闭、空心点 | #D3D3DA | #45454C |
 | `Thumb` | 分段控件的滑块 | #FFFFFF | #46464D |
-| `Selected` | 侧栏选中项的底 | #E4E4E9 | #2A2A2E |
-| `Hover` | 悬停时叠加 | rgba(20,20,30,.045) | rgba(255,255,255,.06) |
+| `Selected` | 侧栏选中项的底 | #E4E4E9 | #34343A |
+| `Hover` | 悬停时叠加 | rgba(20,20,30,.045) | rgba(255,255,255,.035) |
+| `FillHover` | `Accent`、`BadFill` 悬停时叠加 | rgba(0,0,0,.10) | rgba(0,0,0,.10) |
 | `Scrim` | 对话框、弹层后面的压暗 | rgba(20,20,28,.32) | rgba(0,0,0,.55) |
 | `Toast` | 提示条底 | #232327 | #3A3A40 |
-| `OnFill` | `Accent`、`BadFill`、`Toast` 上的文字 | #FFFFFF | #FFFFFF |
+| `OnAccent` / `OnDanger` / `OnToast` | `Accent` / `BadFill` / `Toast` 上的文字 | #FFFFFF | #FFFFFF |
+| `Placeholder` | 输入框的占位文字 | #66666E | #A0A0A9 |
+| `Mark` / `MarkText` | 搜索命中：底 / 文字 | rgba(229,147,42,.35) / #1B1B1F | rgba(240,166,62,.35) / #F3F3F5 |
+| `ImageGround` | 图片预览的衬底 | #808087 | #808087 |
+| `Knob` / `KnobIcon` / `KnobMuted` | 开关的圆钮 / 上面的电源图标 / 转圈 | #FFFFFF / #4B4B53 / #66666E | #FFFFFF / #4B4B53 / #66666E |
 | `Sea` / `Grid` / `Land` / `Rim` | 出口图：海 / 经纬线 / 陆地 / 地球边缘 | #F3F5F9 / #E6EAF1 / #D8DEE9 / #D3DEF5 | #1A1C22 / #262932 / #30343F / #3A4358 |
 
 规则：
 
-- **文字用 `*Text`，点、图标和填充用原色，标签底用 `*Soft`**。小号文字的对比度不低于 4.5:1，由 `TestTokenContrast` 计算。
-- **`Selected` 上只放 `Text` 或 `Nav`**，滑块 `Thumb` 上只放 `Text`。浅色下有几种组合不到 4.5:1，不要这样放：
+- **文字用 `*Text`，点、图标和填充用原色，标签底用 `*Soft`**。小号文字的对比度不低于 4.5:1，由 `TestTokenContrast` 计算，每种主题颜色、悬停时、增强对比度下都算；路由颜色、选中环和焦点环不低于 3:1。
+- **`Selected` 上只放 `Text` 或 `Nav`**，滑块 `Thumb` 上只放 `Text`。有几种组合不到 4.5:1，不要这样放。浅色：
 
   | 文字 | `Selected` | `Track` 悬停时 | `Bg` 悬停时 |
   | --- | --- | --- | --- |
   | `Muted` | 4.49 | 4.45 | 4.65，可用 |
   | `OkText` | 4.25 | 4.20 | 4.40 |
 
-  其余文字与底色的组合，浅色、深色、悬停时都达标。
+  深色只有一种：`Muted` 放在选中且悬停的行上，4.29。其余文字与底色的组合，浅色、深色、悬停时都达标。`Placeholder` 只放在 `Card` 和 `Track` 上。
 - **延迟**：≤300 用 `OkText`，301–800 用 `WarnText`，>800 或「超时」用 `BadText`，「未测」用 `Muted`。
-- **路由配色**：主路由 `Accent`，第二条 `Up`，第三条起依次为粉 #FF2D55、青 #30B0C7、橙 #FF9500；直连永远用 `Direct`，「其他节点」用 `Other`：两者在图里相邻，不能都是相近的灰，由 `TestRouteOtherStandsApart` 检查。一律用 `env.RouteColorsFor(主题, API.ExitRoutes(), 其他节点…)` 取：传入同一份出口，同一个节点在概览、连接、统计里颜色才相同。
+- **路由配色**：主路由 `Main`，第二条 `Up`，第三条起依次用 `Routes`；直连永远用 `Direct`，拒绝用 `Reject`，「其他节点」用 `Other`：两者在图里相邻，不能都是相近的灰，由 `TestRouteOtherStandsApart` 检查；`TestRouteColorsApart` 两两比较，并模拟红绿色弱。一律用 `env.RouteColorsFor(主题, API.ExitRoutes(), 其他节点…)` 取：传入同一份出口，同一个节点在概览、连接、统计里颜色才相同。
 - **主题**：`c.Theme()` 的字段由令牌填好，MyGo 自带控件因此也是这套颜色。注意名称差别：`Theme.AccentText` 是强调底上的白字，`Tokens(c).AccentText` 是强调色的文字。
-- **增强对比度**：`Muted` 变为 `Text`；卡片、分段、菜单、对话框加 1px 描边（`Outline`、`OutlineWidth`）；开关加 1.5px 内描边（`SwitchOutline`）；选中环由 2px `Accent` 变为 3px `Text`（`Ring`、`RingWidth`）。宽度平时为 0，画之前不用另外判断。
+- **增强对比度**：`Muted` 变为 `Text`；卡片、分段、菜单、对话框加 1px 描边（`Outline`、`OutlineWidth`）；开关加 1.5px 内描边（`SwitchOutline`）；选中环由 2px `Accent` 变为 3px `Text`（`Ring`、`RingWidth`）；`Direct`、`Off`、`Line`、`Hair` 都变为 #888891（深色 #787881），浅色的 `Ok` 变为 #258F4C、`Warn` 变为 #B06F12。宽度平时为 0，画之前不用另外判断。
 
 **主题只在窗口的一处注入**：`env.ApplyTheme(c, 形态)`。外壳和托盘面板已经调用；单独构建页面的测试用 `envtest.Themed(形态, page.View)` 包一层。
 
@@ -243,7 +253,7 @@
    ```
 
    查这些：`ui.RGB` / `ui.RGBA` / `ui.Hex`；`.FontSize`、`.FontWeight`、`.Shadow`、`.InsetShadow`、`.Radius` 里的数字，写在 `min`、`max` 里也算；§5 列的 MyGo 控件；刻度外的间距。只查当前目录，子目录是另一个包，自己调用。
-2. **对比度**：`go test ./internal/view/env -run 'TestTokenContrast|TestHighContrast|TestRouteOtherStandsApart'`。改颜色后必跑。
+2. **对比度**：`go test ./internal/view/env -run 'TestTokenContrast|TestHighContrast|TestRouteOtherStandsApart|TestRouteColorsApart'`。改颜色后必跑。
 3. **快照**：离屏渲染每个页面，不用启动应用。改动界面后对照前后截图：
 
    ```bash

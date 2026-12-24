@@ -38,58 +38,106 @@ func frame(form env.Form, dark bool, p ui.Preferences, view func(c *ui.Context))
 	return ui.NewTesterWith(envtest.Themed(form, view), 400, 300, ui.TesterOptions{Dark: dark, Preferences: p})
 }
 
-// faintOn are the texts below 4.5:1 on a ground of the light appearance,
-// which are therefore not put there (DESIGN.md §2).
-var faintOn = map[string][]string{
-	"Muted":  {"Selected", "Selected+Hover", "Track+Hover"},
-	"OkText": {"Selected", "Selected+Hover", "Track+Hover", "Bg+Hover"},
+// faintOn are the texts below 4.5:1 on a ground, by appearance, which are
+// therefore not put there (DESIGN.md §2).
+var faintOn = map[bool]map[string][]string{
+	false: {
+		"Muted":  {"Selected", "Selected+Hover", "Track+Hover"},
+		"OkText": {"Selected", "Selected+Hover", "Track+Hover", "Bg+Hover"},
+	},
+	true: {"Muted": {"Selected+Hover"}},
 }
 
+// Every accent, in both appearances, with and without increased contrast:
+// texts at 4.5:1, under the pointer too, what is drawn at 3:1.
 func TestTokenContrast(t *testing.T) {
-	for _, dark := range []bool{false, true} {
-		for _, high := range []bool{false, true} {
-			var k env.TokenSet
-			var th ui.Theme
-			frame(env.FormDesktop, dark, ui.Preferences{HighContrast: high}, func(c *ui.Context) {
-				k, th = *env.Tokens(c), *c.Theme()
-			})
-			check := func(name string, text, on ui.Color) {
-				t.Helper()
-				if r := contrastOf(text, on); r < 4.5 {
-					t.Errorf("dark=%v high=%v: %s is %.2f:1, want 4.5:1", dark, high, name, r)
-				}
+	env.EachAccent(func(id string) {
+		for _, dark := range []bool{false, true} {
+			for _, high := range []bool{false, true} {
+				t.Run(fmt.Sprintf("accent=%q dark=%v high=%v", id, dark, high), func(t *testing.T) { tokenContrast(t, dark, high) })
 			}
-			grounds := map[string]ui.Color{"Bg": k.Bg, "Card": k.Card, "Track": k.Track, "Selected": k.Selected}
-			for bg, on := range maps.Clone(grounds) {
-				grounds[bg+"+Hover"] = k.Hover.Over(on)
-			}
-			for bg, on := range grounds {
-				for name, text := range map[string]ui.Color{
-					"Text": k.Text, "Muted": k.Muted, "Nav": k.Nav, "AccentText": k.AccentText,
-					"OkText": k.OkText, "WarnText": k.WarnText, "BadText": k.BadText,
-				} {
-					if dark || !slices.Contains(faintOn[name], bg) {
-						check(name+" on "+bg, text, on)
-					} else if r := contrastOf(text, on); !high && r >= 4.5 {
-						t.Errorf("%s on %s is %.2f:1 now: allow it here and in DESIGN.md", name, bg, r)
-					}
-				}
-			}
-			check("Text on Thumb", k.Text, k.Thumb)
-			check("AccentText on AccentSoft", k.AccentText, k.AccentSoft)
-			check("OkText on OkSoft", k.OkText, k.OkSoft)
-			check("WarnText on WarnSoft", k.WarnText, k.WarnSoft)
-			check("BadText on BadSoft", k.BadText, k.BadSoft)
-			check("OnFill on Accent", k.OnFill, k.Accent)
-			check("OnFill on BadFill", k.OnFill, k.BadFill)
-			check("OnFill on Toast", k.OnFill, k.Toast)
-			// The pages not yet on the tokens read the theme.
-			for name, col := range map[string]ui.Color{"Success": th.Success, "Warning": th.Warning, "Danger": th.Danger, "Accent": th.Accent, "TextMuted": th.TextMuted} {
-				check("StatusText("+name+") on Background", env.StatusText(&th, col), th.Background)
-				check("StatusText("+name+") on Surface", env.StatusText(&th, col), th.Surface)
-			}
-			check("theme AccentText on Accent", th.AccentText, th.Accent)
 		}
+	})
+}
+
+func tokenContrast(t *testing.T, dark, high bool) {
+	var k env.TokenSet
+	var th ui.Theme
+	frame(env.FormDesktop, dark, ui.Preferences{HighContrast: high}, func(c *ui.Context) {
+		k, th = *env.Tokens(c), *c.Theme()
+	})
+	least := func(want float64, name string, col, on ui.Color) {
+		t.Helper()
+		if r := contrastOf(col, on); r < want {
+			t.Errorf("%s is %.2f:1, want %v:1", name, r, want)
+		}
+	}
+	check := func(name string, text, on ui.Color) { t.Helper(); least(4.5, name, text, on) }
+
+	grounds := map[string]ui.Color{"Bg": k.Bg, "Card": k.Card, "Track": k.Track, "Selected": k.Selected}
+	for bg, on := range maps.Clone(grounds) {
+		grounds[bg+"+Hover"] = k.Hover.Over(on)
+	}
+	for bg, on := range grounds {
+		for name, text := range map[string]ui.Color{
+			"Text": k.Text, "Muted": k.Muted, "Nav": k.Nav, "AccentText": k.AccentText,
+			"OkText": k.OkText, "WarnText": k.WarnText, "BadText": k.BadText,
+		} {
+			if !slices.Contains(faintOn[dark][name], bg) {
+				check(name+" on "+bg, text, on)
+			} else if r := contrastOf(text, on); !high && r >= 4.5 {
+				t.Errorf("%s on %s is %.2f:1 now: allow it here and in DESIGN.md", name, bg, r)
+			}
+		}
+		check("MarkText on Mark on "+bg, k.MarkText, k.Mark.Over(on))
+		least(3, "Focus on "+bg, k.Focus, on)
+	}
+	check("Text on Thumb", k.Text, k.Thumb)
+	check("AccentText on AccentSoft", k.AccentText, k.AccentSoft)
+	check("OkText on OkSoft", k.OkText, k.OkSoft)
+	check("WarnText on WarnSoft", k.WarnText, k.WarnSoft)
+	check("BadText on BadSoft", k.BadText, k.BadSoft)
+	check("OnAccent on Accent", k.OnAccent, k.Accent)
+	check("OnAccent on Accent+FillHover", k.OnAccent, k.FillHover.Over(k.Accent))
+	check("OnDanger on BadFill", k.OnDanger, k.BadFill)
+	check("OnDanger on BadFill+FillHover", k.OnDanger, k.FillHover.Over(k.BadFill))
+	check("OnToast on Toast", k.OnToast, k.Toast)
+	check("Placeholder on Card", k.Placeholder, k.Card)
+	check("Placeholder on Track", k.Placeholder, k.Track)
+
+	// What is drawn.
+	drawn := map[string]ui.Color{"Main": k.Main, "Up": k.Up, "Reject": k.Reject, "Other": k.Other}
+	for i, col := range k.Routes {
+		drawn[fmt.Sprintf("Routes[%d]", i)] = col
+	}
+	for name, col := range drawn {
+		for bg, on := range map[string]ui.Color{"Card": k.Card, "Bg": k.Bg, "Track": k.Track, "Land": k.Land, "Sea": k.Sea} {
+			least(3, name+" on "+bg, col, on)
+		}
+	}
+	least(3, "Ring on Card", k.Ring, k.Card)
+	least(3, "Ring on Bg", k.Ring, k.Bg)
+	least(3, "Accent on Knob", k.Accent, k.Knob)
+	if high {
+		for name, col := range map[string]ui.Color{"Off": k.Off, "Line": k.Line, "Hair": k.Hair, "Direct": k.Direct, "Ok": k.Ok, "Warn": k.Warn} {
+			least(3, name+" on Card", col, k.Card)
+			least(3, name+" on Bg", col, k.Bg)
+		}
+		if k.Placeholder == k.Text {
+			t.Error("an empty field looks filled in")
+		}
+	}
+
+	// MyGo's own widgets and what has a theme alone.
+	for name, col := range map[string]ui.Color{"Success": th.Success, "Warning": th.Warning, "Danger": th.Danger, "Accent": th.Accent, "TextMuted": th.TextMuted} {
+		check("StatusText("+name+") on Background", env.StatusText(&th, col), th.Background)
+		check("StatusText("+name+") on Surface", env.StatusText(&th, col), th.Surface)
+	}
+	check("theme AccentText on Accent", th.AccentText, th.Accent)
+	check("theme AccentText on AccentHover", th.AccentText, th.AccentHover)
+	check("theme InverseText on Inverse", th.InverseText, th.Inverse)
+	if th.Focus != k.Focus || th.AccentText != k.OnAccent || th.InverseText != k.OnToast {
+		t.Errorf("the theme's Focus %v, AccentText %v and InverseText %v are not the tokens'", th.Focus, th.AccentText, th.InverseText)
 	}
 }
 
@@ -216,8 +264,8 @@ func TestRouteColorsFor(t *testing.T) {
 		exits := []model.ExitRoute{{Node: "B"}, {Node: "A", Main: true}, {Node: "DIRECT"}, {Node: "B"}, {Node: "C"}}
 		got := env.RouteColorsFor(&th, exits, "D", "A", "E", "F", "REJECT-DROP")
 		for node, want := range map[string]ui.Color{
-			"A": k.Accent, "B": k.Up, "C": ui.Hex("#FF2D55"), "D": ui.Hex("#30B0C7"), "E": ui.Hex("#FF9500"), "F": k.Up,
-			"DIRECT": k.Direct, "REJECT": k.Bad,
+			"A": k.Main, "B": k.Up, "C": k.Routes[0], "D": k.Routes[1], "E": k.Routes[2], "F": k.Up,
+			"DIRECT": k.Direct, "REJECT": k.Reject,
 		} {
 			if got[node] != want {
 				t.Errorf("dark=%v: %s is %v, want %v", dark, node, got[node], want)
@@ -236,7 +284,11 @@ func TestRouteColorsFor(t *testing.T) {
 // oklab returns c in the Oklab space, where the distance between two colors
 // is about how different they look: 0.02 is barely visible.
 func oklab(c ui.Color) [3]float64 {
-	r, g, b := linear(c.R), linear(c.G), linear(c.B)
+	return oklabOf([3]float64{linear(c.R), linear(c.G), linear(c.B)})
+}
+
+func oklabOf(rgb [3]float64) [3]float64 {
+	r, g, b := rgb[0], rgb[1], rgb[2]
 	l := math.Cbrt(0.4122214708*r + 0.5363325363*g + 0.0514459929*b)
 	m := math.Cbrt(0.2119034982*r + 0.6806995451*g + 0.1073969566*b)
 	s := math.Cbrt(0.0883024619*r + 0.2817188376*g + 0.6299787005*b)
@@ -277,4 +329,60 @@ func TestRouteOtherStandsApart(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Red-green color blindness as linear RGB (Machado et al. 2009, severity 1):
+// protanopia and deuteranopia.
+var blindness = map[string][3][3]float64{
+	"full sight": {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}},
+	"no red":     {{0.152286, 1.052583, -0.204868}, {0.114503, 0.786281, 0.099216}, {-0.003882, -0.048116, 1.051998}},
+	"no green":   {{0.367322, 0.860646, -0.227968}, {0.280085, 0.672501, 0.047413}, {-0.011820, 0.042940, 0.968881}},
+}
+
+func seen(c ui.Color, m [3][3]float64) [3]float64 {
+	in, out := [3]float64{linear(c.R), linear(c.G), linear(c.B)}, [3]float64{}
+	for i, row := range m {
+		out[i] = min(1, max(0, row[0]*in[0]+row[1]*in[1]+row[2]*in[2]))
+	}
+	return oklabOf(out)
+}
+
+// The routes' colors, those of direct, rejected and other traffic too, tell
+// from one another whatever the eye, under every accent.
+func TestRouteColorsApart(t *testing.T) {
+	type look struct{ dark, high bool }
+	// The least distance there was when the colors were chosen, rounded down.
+	// Increased contrast moves Direct, for 3:1 on a card, nearer to the routes.
+	least := map[look]map[string]float64{
+		{false, false}: {"full sight": 0.138, "no red": 0.045, "no green": 0.076},
+		{true, false}:  {"full sight": 0.117, "no red": 0.064, "no green": 0.061},
+		{false, true}:  {"full sight": 0.126, "no red": 0.045, "no green": 0.048},
+		{true, true}:   {"full sight": 0.117, "no red": 0.059, "no green": 0.061},
+	}
+	env.EachAccent(func(id string) {
+		for l, floors := range least {
+			k := env.TokensFor(l.dark, l.high)
+			names := []string{"Main", "Up", "Routes[0]", "Routes[1]", "Routes[2]", "Reject", "Direct", "Other"}
+			cols := []ui.Color{k.Main, k.Up, k.Routes[0], k.Routes[1], k.Routes[2], k.Reject, k.Direct, k.Other}
+			for eye, m := range blindness {
+				closest, pair := math.Inf(1), ""
+				for i := range cols {
+					for j := range i {
+						a, b := seen(cols[i], m), seen(cols[j], m)
+						d := math.Hypot(math.Hypot(a[0]-b[0], a[1]-b[1]), a[2]-b[2])
+						if d < closest {
+							closest, pair = d, names[j]+" and "+names[i]
+						}
+						if eye == "full sight" && names[i] == "Other" && d < 0.15 {
+							t.Errorf("accent=%q %+v: %s and Other are only %.3f apart, want 0.15", id, l, names[j], d)
+						}
+					}
+				}
+				t.Logf("accent=%q %+v, %s: %s are %.4f apart", id, l, eye, pair, closest)
+				if closest < floors[eye] {
+					t.Errorf("accent=%q %+v, %s: %s are only %.4f apart, want %.3f", id, l, eye, pair, closest, floors[eye])
+				}
+			}
+		}
+	})
 }

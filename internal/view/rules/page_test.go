@@ -1341,12 +1341,14 @@ func TestColumnsFitNarrowPage(t *testing.T) {
 	}
 }
 
-// TestRouteColors: a policy's dot has the color of the node it leads to now.
+// TestRouteColors: a policy's dot has the color of the node it leads to now,
+// and follows the contrast as it does the appearance.
 func TestRouteColors(t *testing.T) {
 	f := fake.NewInstant()
 	e, _ := testEnv(f)
 	p := New(e)
-	ui.NewTester(func(c *ui.Context) {
+	seen := map[ui.Color]bool{} // DIRECT, in each
+	tt := ui.NewTester(envtest.Themed(env.FormDesktop, func(c *ui.Context) {
 		var main string
 		for _, r := range f.ExitRoutes() {
 			if r.Main {
@@ -1354,12 +1356,22 @@ func TestRouteColors(t *testing.T) {
 			}
 		}
 		colors := env.RouteColorsFor(c.Theme(), f.ExitRoutes())
-		for policy, want := range map[string]ui.Color{main: c.Theme().Accent, "DIRECT": colors["DIRECT"], "REJECT": colors["REJECT"], "REJECT-DROP": colors["REJECT"]} {
+		for policy, want := range map[string]ui.Color{main: env.Tokens(c).Main, "DIRECT": colors["DIRECT"], "REJECT": colors["REJECT"], "REJECT-DROP": colors["REJECT"]} {
 			if got := p.routeColor(c, policy); got != want {
 				t.Errorf("%s is %v, want %v", policy, got, want)
 			}
 		}
-	}, 100, 100)
+		seen[p.routeColor(c, "DIRECT")] = true
+	}), 100, 100)
+	tt.SetPreferences(ui.Preferences{HighContrast: true})
+	tt.Frame()
+	tt.SetDark(true)
+	tt.Frame()
+	tt.SetPreferences(ui.Preferences{})
+	tt.Frame()
+	if len(seen) != 4 {
+		t.Errorf("DIRECT has had the colors %v, want 4", seen)
+	}
 }
 
 // A rule saved that the search or the filters leave out is said to be saved:

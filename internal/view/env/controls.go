@@ -67,12 +67,12 @@ func Button(c *ui.Context, b Btn) ui.Element {
 	k, s := Tokens(c), Sizes(c)
 	el := ui.ButtonBase(c).MinHeight(s.Control).Gap(iconGap).Radius(RadiusFull).FocusRingOffset(focusRingGap).
 		Cursor(ui.CursorPointer).Disabled(b.Disabled).Busy(b.Busy)
-	fg, face := k.Text, ui.Transparent
+	fg, face, hover := k.Text, ui.Transparent, k.Hover
 	switch b.Kind {
 	case Primary:
-		fg, face = k.OnFill, k.Accent
+		fg, face, hover = k.OnAccent, k.Accent, k.FillHover
 	case Danger:
-		fg, face = k.OnFill, k.BadFill
+		fg, face, hover = k.OnDanger, k.BadFill, k.FillHover
 	case Secondary:
 		face = k.Card
 		if b.OnCard {
@@ -96,7 +96,7 @@ func Button(c *ui.Context, b Btn) ui.Element {
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		// What is leaving, as a dialog closing, is drawn after it was built.
 		if el.Valid() && (el.Hovered() || el.Pressed()) {
-			p.Fill(r, k.Hover, r.H/2)
+			p.Fill(r, hover, r.H/2)
 		}
 	})
 	icon := s.IconInline
@@ -251,8 +251,8 @@ func IconTile(c *ui.Context, icon string) ui.Element {
 // Tone is a status's colors: of its dot, its text and the ground of its tag.
 type Tone struct{ Dot, Text, Soft ui.Color }
 
-// ToneOf returns the colors of kind: "green", "orange", "red", "accent", or
-// "gray" for any other.
+// ToneOf returns the colors of kind: "green", "orange", "red", "accent",
+// "nav" (connecting), or "gray" for any other.
 func ToneOf(c *ui.Context, kind string) Tone {
 	k := Tokens(c)
 	switch kind {
@@ -264,6 +264,8 @@ func ToneOf(c *ui.Context, kind string) Tone {
 		return Tone{k.Bad, k.BadText, k.BadSoft}
 	case "accent":
 		return Tone{k.Accent, k.AccentText, k.AccentSoft}
+	case "nav":
+		return Tone{k.Nav, k.Nav, k.Track}
 	}
 	return Tone{k.Muted, k.Muted, k.Track}
 }

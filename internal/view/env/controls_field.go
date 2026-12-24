@@ -27,13 +27,34 @@ func SearchBox(c *ui.Context, value *string, placeholder string) ui.Element {
 			}
 		})
 	}
-	return fieldRing(f, k, RadiusFull, false)
+	edge := fieldEdge(f, k, RadiusFull, false)
+	if k.Placeholder == k.Muted {
+		return f.DrawOver(edge)
+	}
+	// PlaceholderColor does not reach the input inside a SearchField, which
+	// paints its placeholder in the theme's TextMuted: that is another while
+	// the field is painted. The two callbacks must run in pairs: neither may
+	// ask to be painted again by itself (Painter.AnimationFrame).
+	var t *ui.Theme
+	var muted ui.Color
+	f.Draw(func(p *ui.Painter, _ ui.Rect) {
+		t = p.Theme()
+		muted, t.TextMuted = t.TextMuted, k.Placeholder
+	})
+	return f.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		t.TextMuted = muted
+		edge(p, r)
+	})
 }
 
 // fieldRing rings a field that has the focus, or, wrong, holds what cannot
 // be used.
 func fieldRing(f ui.Element, k *TokenSet, radius float32, wrong bool) ui.Element {
-	return f.DrawOver(func(p *ui.Painter, r ui.Rect) {
+	return f.DrawOver(fieldEdge(f, k, radius, wrong))
+}
+
+func fieldEdge(f ui.Element, k *TokenSet, radius float32, wrong bool) func(p *ui.Painter, r ui.Rect) {
+	return func(p *ui.Painter, r ui.Rect) {
 		radius := min(radius, r.H/2)
 		switch {
 		case wrong:
@@ -43,7 +64,7 @@ func fieldRing(f ui.Element, k *TokenSet, radius float32, wrong bool) ui.Element
 		case k.OutlineWidth > 0:
 			p.Stroke(r, k.Outline, radius, k.OutlineWidth)
 		}
-	})
+	}
 }
 
 // Input is a text field editing *value, as wide as what it is in; it returns
@@ -56,7 +77,7 @@ func Input(c *ui.Context, value *string, err string) ui.Element {
 	var in ui.Element
 	ui.Column(c).Gap(6).FillWidth().Children(func() {
 		in = ui.TextInput(c, value).FontSize(size).MinHeight(s.Field).Padding(4, 14).Radius(s.FieldRadius).
-			Border(0, ui.Transparent).Background(k.Track).Error(err)
+			Border(0, ui.Transparent).Background(k.Track).PlaceholderColor(k.Placeholder).Error(err)
 		fieldRing(in, k, s.FieldRadius, err != "")
 		if err != "" {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).TextColor(k.BadText).Children(func() {

@@ -58,13 +58,13 @@ func (s *Shell) openExternal(url string) {
 // MyGo gives a press to the innermost interactive element, and only a
 // press on the strip itself moves the window.
 func (s *Shell) updateBadge(c *ui.Context, version string) {
-	t, tk := c.Theme(), env.Tokens(c)
+	tk := env.Tokens(c)
 	tip := i18n.Tf("澜流有新版本 %s，点击查看更新内容", version)
 	btn := ui.ButtonBase(c.Key("sb:new")).Row().Height(18).Padding(0, 8).Radius(env.RadiusFull).AlignItems(ui.Center).Shrink(0).
 		Label(tip).Tooltip(tip).Cursor(ui.CursorPointer).
-		Background(tk.Accent).TextColor(tk.OnFill)
+		Background(tk.Accent).TextColor(tk.OnAccent)
 	if btn.Hovered() {
-		btn.Background(t.AccentHover)
+		btn.Background(tk.FillHover.Over(tk.Accent))
 	}
 	btn.Children(func() {
 		env.Text(c, env.TextCode, "NEW").SingleLine()

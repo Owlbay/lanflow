@@ -174,7 +174,7 @@ const checkSize = 18
 // checkMark shows that a node is the one in use; it grows in as one is chosen.
 func (p *Page) checkMark(c *ui.Context) ui.Element {
 	k := env.Tokens(c)
-	return ui.Row(c.Key("check")).Center().Size(checkSize, checkSize).Shrink(0).Radius(env.RadiusFull).Background(k.Accent).TextColor(k.OnFill).
+	return ui.Row(c.Key("check")).Center().Size(checkSize, checkSize).Shrink(0).Radius(env.RadiusFull).Background(k.Accent).TextColor(k.OnAccent).
 		IgnoreInput(true).Role(ui.RoleImage).Label(i18n.T("当前")).
 		Transition(ui.ElementTransition{Animation: &env.MotionCheck, Enter: &ui.Motion{Scale: 0.5}}).
 		Children(func() { p.e.Kit.Icon(c, "check", 12) })

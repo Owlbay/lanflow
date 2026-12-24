@@ -108,7 +108,7 @@ func TestConnectStates(t *testing.T) {
 			func(k *env.TokenSet) ui.Color { return k.Muted }, "off", "start"},
 		{"connecting", func(st *model.Status) { st.Core, st.SystemProxy = model.CoreStarting, false }, env.FormDesktop,
 			[]string{"正在连接…", "再点一次可取消"}, []string{"出口 IP", "已连接"},
-			func(k *env.TokenSet) ui.Color { return k.Accent }, "mixed", "cancel"},
+			func(k *env.TokenSet) ui.Color { return k.Nav }, "mixed", "cancel"},
 		{"on", nil, env.FormDesktop,
 			[]string{"已连接", "出口 IP", "45.76.211.38", "已运行", "内存"}, []string{"打开系统代理", "再点一次可取消"},
 			func(k *env.TokenSet) ui.Color { return k.Ok }, "on", "stop"},

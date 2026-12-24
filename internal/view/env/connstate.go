@@ -42,7 +42,7 @@ func ConnStateOf(st model.Status, mobile bool) ConnState {
 func (s ConnState) Kind() string {
 	switch s {
 	case ConnStarting:
-		return "accent"
+		return "nav" // not the accent: a green one would look like 已连接
 	case ConnOn:
 		return "green"
 	case ConnIdle:

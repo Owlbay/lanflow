@@ -511,7 +511,7 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 				})
 				box := ui.Box(c).Size(22, 22).Radius(env.RadiusFull).Center().Shrink(0)
 				if isSel {
-					box.Background(k.Accent).TextColor(k.OnFill).Children(func() { e.Kit.Icon(c, "check", z.IconInline) })
+					box.Background(k.Accent).TextColor(k.OnAccent).Children(func() { e.Kit.Icon(c, "check", z.IconInline) })
 				} else {
 					box.Border(1, k.Muted)
 				}

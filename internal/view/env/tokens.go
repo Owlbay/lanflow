@@ -31,10 +31,7 @@ type formKey struct{}
 // first thing in its view: the shell, the tray panel, and a test that
 // builds a page by itself (envtest.Themed).
 func ApplyTheme(c *ui.Context, form Form) {
-	if f := ui.Local(c.Root(), formKey{}, func() Form { return form }); f != nil {
-		*f = form
-	}
-	c.SetTheme(themeFor(c.Theme().Dark, c.Preferences()))
+	ApplyThemeAs(c, form, Look{Accent: palettes.Load().now.id, Dark: c.Theme().Dark})
 }
 
 // FormOf returns the form ApplyTheme was given, FormDesktop in a window it
@@ -46,17 +43,20 @@ func FormOf(c *ui.Context) Form {
 	return FormDesktop
 }
 
-// themeFor fills MyGo's theme from the tokens, for its own widgets and for
+// themeFor fills MyGo's theme from p's tokens, for MyGo's own widgets and for
 // what reads c.Theme().
-func themeFor(dark bool, p ui.Preferences) *ui.Theme {
+func themeFor(p *palette, dark bool, prefs ui.Preferences) *ui.Theme {
 	base := ui.LightTheme()
 	if dark {
 		base = ui.DarkTheme()
 	}
-	k := tokensFor(dark, p.HighContrast)
-	// WithAccent also sets the hover, pressed, selection and focus shades,
-	// and white as the text on the accent.
+	k := p.tokens(dark, prefs.HighContrast)
+	// WithAccent also sets the selection's shade, which tells made whose
+	// theme it is.
 	t := base.WithAccent(k.Accent)
+	t.AccentText, t.Focus = k.OnAccent, k.Focus
+	t.AccentHover = k.FillHover.Over(k.Accent)
+	t.AccentPressed = k.FillHover.Over(t.AccentHover)
 	t.Background = k.Bg
 	t.Surface = k.Card
 	t.SurfaceHover = k.Hover.Over(k.Card)
@@ -64,17 +64,28 @@ func themeFor(dark bool, p ui.Preferences) *ui.Theme {
 	t.Border = k.Line
 	t.Text, t.TextMuted = k.Text, k.Muted
 	t.Success, t.Warning, t.Danger = k.Ok, k.Warn, k.Bad
-	t.Inverse, t.InverseText = k.Toast, k.OnFill
+	t.Inverse, t.InverseText = k.Toast, k.OnToast
 	t.Radius = 10
-	p.Accent = ui.Color{} // or the system's accent would replace the tokens'
-	p.TextScale = textScale(p)
-	return t.WithPreferences(p)
+	prefs.Accent = ui.Color{} // or the system's accent would replace the tokens'
+	prefs.TextScale = textScale(prefs)
+	return t.WithPreferences(prefs)
 }
 
 // TokenSet is one appearance's colors and shadows (specs/ui-redesign §3.1,
-// §3.3). AccentText here is accent-colored text; the text on an accent fill
-// is OnFill (ui.Theme's AccentText).
+// §3.3), in three groups (specs/appearance §1): the accent's, which with
+// puts in, the grounds with their text, and the fixed ones, whose meaning no
+// accent changes. AccentText here is accent-colored text; the text on an
+// accent fill is OnAccent (ui.Theme's AccentText).
 type TokenSet struct {
+	// The accent.
+	Accent, OnAccent       ui.Color // a fill, and the text on it
+	AccentText, AccentSoft ui.Color // text, and a tint under it
+	Focus                  ui.Color // the ring around what has the keyboard's focus
+	// Ring goes around the chosen one of several cards.
+	Ring      ui.Color
+	RingWidth float32
+
+	// The grounds.
 	Bg       ui.Color // the page, the sidebar
 	Card     ui.Color // cards, a page header's secondary buttons
 	Track    ui.Color // grooves, secondary buttons in a card, inputs, icon tiles
@@ -88,23 +99,32 @@ type TokenSet struct {
 	Scrim    ui.Color // behind dialogs and sheets; translucent
 	Off      ui.Color // a switch that is off, a hollow dot
 	Thumb    ui.Color // the segmented control's slider
-	Toast    ui.Color // the toast, under OnFill text
-	OnFill   ui.Color // text on Accent, BadFill and Toast
+	Toast    ui.Color // the toast
+	OnToast  ui.Color // text on it
 
-	Accent, AccentText, AccentSoft ui.Color // fill, text, tint
-	Up                             ui.Color // upload, the second route
-	Direct                         ui.Color // the direct route
-	Other                          ui.Color // traffic whose node is folded or not known, next to Direct in a chart
-	Ok, OkText, OkSoft             ui.Color // dot, text, a tag's tint
-	Warn, WarnText, WarnSoft       ui.Color
-	Bad, BadText, BadSoft          ui.Color
-	BadFill                        ui.Color // a danger button
+	Placeholder ui.Color // what an empty field says
+	FillHover   ui.Color // laid over Accent and BadFill where the pointer is; translucent
+	ImageGround ui.Color // under a picture, whose black and white both show on it
+
+	Knob      ui.Color // a switch's
+	KnobIcon  ui.Color // the power icon on it, while off
+	KnobMuted ui.Color // the spinner on it
 
 	Sea, Grid, Land, Rim ui.Color // the exit map
 
-	// Ring goes around the chosen one of several cards.
-	Ring      ui.Color
-	RingWidth float32
+	// The fixed colors.
+	Main                     ui.Color    // the main route, download, bars of what is used or goes through a node
+	Up                       ui.Color    // upload, the second route
+	Routes                   [3]ui.Color // the third route and on, in turn
+	Direct                   ui.Color    // the direct route
+	Reject                   ui.Color    // rejected traffic
+	Other                    ui.Color    // traffic whose node is folded or not known, next to Direct in a chart
+	Ok, OkText, OkSoft       ui.Color    // dot, text, a tag's tint
+	Warn, WarnText, WarnSoft ui.Color
+	Bad, BadText, BadSoft    ui.Color
+	BadFill, OnDanger        ui.Color // a danger button, and the text on it
+	Mark, MarkText           ui.Color // what a search found: its ground, translucent, and its text
+
 	// Outline is drawn around cards, segmented controls, menus and dialogs,
 	// and SwitchOutline inside a switch's edge, under the system's increased
 	// contrast. Their widths are 0 otherwise.
@@ -113,8 +133,9 @@ type TokenSet struct {
 	SwitchOutline      ui.Color
 	SwitchOutlineWidth float32
 
-	shadows   [3][]shadow // by Elevation
-	popupLine ui.Color    // the popup's edge in the dark
+	shadows    [3][]shadow // by Elevation
+	knobShadow shadow      // under a switch's knob
+	popupLine  ui.Color    // the popup's edge in the dark
 }
 
 type shadow struct {
@@ -128,7 +149,32 @@ func (s shadow) paint(p *ui.Painter, r ui.Rect, radius float32) {
 	p.Shadow(r, radius, 0, s.y, s.blur, 0, s.color)
 }
 
-var lightTokens = TokenSet{
+// The accents (specs/appearance §1). A new one is an entry of accents and
+// nothing else; TestTokenContrast says whether its colors can be read.
+
+// accentSet is what an accent changes, for one appearance.
+type accentSet struct {
+	Fill   ui.Color // primary buttons, switches that are on, the ring around what is chosen
+	OnFill ui.Color // text on Fill
+	Text   ui.Color // links and other accent-colored text, the focus ring
+	Soft   ui.Color // a tint, under Text
+}
+
+type accent struct {
+	ID          string // "" is the default, blue
+	Light, Dark accentSet
+}
+
+var accents = []accent{
+	{
+		Light: accentSet{Fill: ui.Hex("#2B66F0"), OnFill: ui.Hex("#FFFFFF"), Text: ui.Hex("#1F55D6"), Soft: ui.Hex("#E9F0FE")},
+		Dark:  accentSet{Fill: ui.Hex("#2F69F2"), OnFill: ui.Hex("#FFFFFF"), Text: ui.Hex("#8AB0FF"), Soft: ui.Hex("#1E2B4C")},
+	},
+}
+
+// lightBase and darkBase are an appearance but for the accent.
+var lightBase = TokenSet{
+	// The grounds.
 	Bg:       ui.Hex("#F2F2F4"),
 	Card:     ui.Hex("#FFFFFF"),
 	Track:    ui.Hex("#EDEDF0"),
@@ -143,19 +189,27 @@ var lightTokens = TokenSet{
 	Off:      ui.Hex("#D3D3DA"),
 	Thumb:    ui.Hex("#FFFFFF"),
 	Toast:    ui.Hex("#232327"),
-	OnFill:   ui.Hex("#FFFFFF"),
+	OnToast:  ui.Hex("#FFFFFF"),
 
-	Accent: ui.Hex("#2B66F0"), AccentText: ui.Hex("#1F55D6"), AccentSoft: ui.Hex("#E9F0FE"),
-	Up:     ui.Hex("#7A5AF0"),
-	Direct: ui.Hex("#B4B4BD"), Other: ui.Hex("#4B4B53"),
-	Ok: ui.Hex("#2FAE5B"), OkText: ui.Hex("#1C7A3E"), OkSoft: ui.Hex("#E5F5EA"),
-	Warn: ui.Hex("#E5932A"), WarnText: ui.Hex("#8A5109"), WarnSoft: ui.Hex("#FCF1DF"),
-	Bad: ui.Hex("#E0403F"), BadText: ui.Hex("#B3282B"), BadSoft: ui.Hex("#FCEAEA"),
-	BadFill: ui.Hex("#D03434"),
+	Placeholder: ui.Hex("#66666E"),
+	FillHover:   ui.RGBA(0, 0, 0, 0.10),
+	ImageGround: ui.Hex("#808087"),
+
+	Knob: ui.Hex("#FFFFFF"), KnobIcon: ui.Hex("#4B4B53"), KnobMuted: ui.Hex("#66666E"),
+	knobShadow: shadow{y: 1, blur: 2, color: ui.RGBA(18, 18, 30, 0.07)},
 
 	Sea: ui.Hex("#F3F5F9"), Grid: ui.Hex("#E6EAF1"), Land: ui.Hex("#D8DEE9"), Rim: ui.Hex("#D3DEF5"),
 
-	Ring: ui.Hex("#2B66F0"), RingWidth: 2,
+	// The fixed colors.
+	Main:   ui.Hex("#2B66F0"),
+	Up:     ui.Hex("#5F2E9E"),
+	Routes: [3]ui.Color{ui.Hex("#CB45AB"), ui.Hex("#078577"), ui.Hex("#A05A08")},
+	Direct: ui.Hex("#B4B4BD"), Reject: ui.Hex("#E0403F"), Other: ui.Hex("#4B4B53"),
+	Ok: ui.Hex("#2FAE5B"), OkText: ui.Hex("#1C7A3E"), OkSoft: ui.Hex("#E5F5EA"),
+	Warn: ui.Hex("#E5932A"), WarnText: ui.Hex("#8A5109"), WarnSoft: ui.Hex("#FCF1DF"),
+	Bad: ui.Hex("#E0403F"), BadText: ui.Hex("#B3282B"), BadSoft: ui.Hex("#FCEAEA"),
+	BadFill: ui.Hex("#D03434"), OnDanger: ui.Hex("#FFFFFF"),
+	Mark: ui.RGBA(229, 147, 42, 0.35), MarkText: ui.Hex("#1B1B1F"),
 
 	shadows: [3][]shadow{
 		ElevCard: {
@@ -170,7 +224,8 @@ var lightTokens = TokenSet{
 	},
 }
 
-var darkTokens = TokenSet{
+var darkBase = TokenSet{
+	// The grounds.
 	Bg:       ui.Hex("#111113"),
 	Card:     ui.Hex("#1D1D20"),
 	Track:    ui.Hex("#2A2A2E"),
@@ -179,25 +234,33 @@ var darkTokens = TokenSet{
 	Text:     ui.Hex("#F3F3F5"),
 	Muted:    ui.Hex("#A0A0A9"),
 	Nav:      ui.Hex("#C2C2CA"),
-	Selected: ui.Hex("#2A2A2E"),
-	Hover:    ui.RGBA(255, 255, 255, 0.06),
+	Selected: ui.Hex("#34343A"),
+	Hover:    ui.RGBA(255, 255, 255, 0.035),
 	Scrim:    ui.RGBA(0, 0, 0, 0.55),
 	Off:      ui.Hex("#45454C"),
 	Thumb:    ui.Hex("#46464D"),
 	Toast:    ui.Hex("#3A3A40"),
-	OnFill:   ui.Hex("#FFFFFF"),
+	OnToast:  ui.Hex("#FFFFFF"),
 
-	Accent: ui.Hex("#2F69F2"), AccentText: ui.Hex("#8AB0FF"), AccentSoft: ui.Hex("#1E2B4C"),
-	Up:     ui.Hex("#A08BFF"),
-	Direct: ui.Hex("#6B6B76"), Other: ui.Hex("#C2C2CA"),
-	Ok: ui.Hex("#3CC46E"), OkText: ui.Hex("#77DB9B"), OkSoft: ui.Hex("#18301F"),
-	Warn: ui.Hex("#F0A63E"), WarnText: ui.Hex("#F2BF75"), WarnSoft: ui.Hex("#36291A"),
-	Bad: ui.Hex("#F0605E"), BadText: ui.Hex("#F79C9A"), BadSoft: ui.Hex("#3B2122"),
-	BadFill: ui.Hex("#CF3B3B"),
+	Placeholder: ui.Hex("#A0A0A9"),
+	FillHover:   ui.RGBA(0, 0, 0, 0.10),
+	ImageGround: ui.Hex("#808087"),
+
+	Knob: ui.Hex("#FFFFFF"), KnobIcon: ui.Hex("#4B4B53"), KnobMuted: ui.Hex("#66666E"),
+	knobShadow: shadow{y: 1, blur: 2, color: ui.RGBA(18, 18, 30, 0.07)},
 
 	Sea: ui.Hex("#1A1C22"), Grid: ui.Hex("#262932"), Land: ui.Hex("#30343F"), Rim: ui.Hex("#3A4358"),
 
-	Ring: ui.Hex("#2F69F2"), RingWidth: 2,
+	// The fixed colors.
+	Main:   ui.Hex("#5B8CFF"),
+	Up:     ui.Hex("#C9ADFF"),
+	Routes: [3]ui.Color{ui.Hex("#D8529F"), ui.Hex("#2FB8A6"), ui.Hex("#E8A33C")},
+	Direct: ui.Hex("#6B6B76"), Reject: ui.Hex("#F0605E"), Other: ui.Hex("#E4E4EA"),
+	Ok: ui.Hex("#3CC46E"), OkText: ui.Hex("#77DB9B"), OkSoft: ui.Hex("#18301F"),
+	Warn: ui.Hex("#F0A63E"), WarnText: ui.Hex("#F2BF75"), WarnSoft: ui.Hex("#36291A"),
+	Bad: ui.Hex("#F0605E"), BadText: ui.Hex("#F79C9A"), BadSoft: ui.Hex("#3B2122"),
+	BadFill: ui.Hex("#CF3B3B"), OnDanger: ui.Hex("#FFFFFF"),
+	Mark: ui.RGBA(240, 166, 62, 0.35), MarkText: ui.Hex("#F3F3F5"),
 
 	shadows: [3][]shadow{
 		ElevCard:   {{y: 1, color: ui.RGBA(255, 255, 255, 0.045), inset: true}},
@@ -207,40 +270,31 @@ var darkTokens = TokenSet{
 	popupLine: ui.RGBA(255, 255, 255, 0.08),
 }
 
-// routeHues color the third route and on, in turn, in both appearances: the
-// first two take Accent and Up.
-var routeHues = [...]ui.Color{ui.Hex("#FF2D55"), ui.Hex("#30B0C7"), ui.Hex("#FF9500")}
-
-var lightContrastTokens, darkContrastTokens = lightTokens.contrast(), darkTokens.contrast()
-
-// contrast is k under the system's increased contrast.
-func (k TokenSet) contrast() TokenSet {
+// contrast is k under the system's increased contrast: what only a difference
+// of ground set apart shows at 3:1 at least.
+func (k TokenSet) contrast(dark bool) TokenSet {
 	k.Outline, k.OutlineWidth = k.Muted, 1
 	k.Muted = k.Text
 	k.SwitchOutline, k.SwitchOutlineWidth = k.Text, 1.5
 	k.Ring, k.RingWidth = k.Text, 3
+	gray := ui.Hex("#787881")
+	if !dark {
+		gray = ui.Hex("#888891")
+		k.Ok, k.Warn = ui.Hex("#258F4C"), ui.Hex("#B06F12")
+	}
+	k.Direct, k.Off, k.Line, k.Hair = gray, gray, gray, gray
 	return k
 }
 
-func tokensFor(dark, contrast bool) *TokenSet {
-	switch {
-	case dark && contrast:
-		return &darkContrastTokens
-	case dark:
-		return &darkTokens
-	case contrast:
-		return &lightContrastTokens
-	}
-	return &lightTokens
-}
-
-// Tokens returns the colors of the theme around: read only, shared by all.
+// Tokens returns the colors of the theme around: read only, shared by all, so
+// that their address tells whether what was made of them is still right.
 func Tokens(c *ui.Context) *TokenSet {
-	return tokensFor(c.Theme().Dark, c.Preferences().HighContrast)
+	t := c.Theme()
+	return paletteOf(t).tokens(t.Dark, c.Preferences().HighContrast)
 }
 
 // tokensOf is Tokens for what only has a theme.
-func tokensOf(t *ui.Theme) *TokenSet { return tokensFor(t.Dark, t.TextMuted == t.Text) }
+func tokensOf(t *ui.Theme) *TokenSet { return paletteOf(t).tokens(t.Dark, t.TextMuted == t.Text) }
 
 // Elevation is how far above the page something lies.
 type Elevation uint8

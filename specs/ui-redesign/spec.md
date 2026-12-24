@@ -75,7 +75,7 @@ type Env struct {
 
 ### 3. 令牌（`env/tokens.go`）
 #### 3.1 颜色
-不再跟随系统强调色，浅色、深色各一套固定值。
+不再跟随系统强调色，浅色、深色各一套固定值。取值以 [appearance](../appearance/spec.md) §2 为准，下表已同步。
 
 | 名称 | 用途 | 浅色 | 深色 |
 |---|---|---|---|
@@ -87,28 +87,37 @@ type Env struct {
 | Text | 正文 | #1B1B1F | #F3F3F5 |
 | Muted | 说明、表头、单位 | #66666E | #A0A0A9 |
 | Nav | 未选中的导航文字和图标 | #4B4B53 | #C2C2CA |
-| Accent | 主按钮、开关打开、选中环、下载、主路由 | #2B66F0 | #2F69F2 |
-| AccentText | 强调色文字、链接 | #1F55D6 | #8AB0FF |
+| Accent | 主按钮、开关打开、选中环 | #2B66F0 | #2F69F2 |
+| AccentText | 强调色文字、链接、键盘焦点环 | #1F55D6 | #8AB0FF |
 | AccentSoft | 强调浅底 | #E9F0FE | #1E2B4C |
-| Up | 上传、第二条路由 | #7A5AF0 | #A08BFF |
+| Main | 主路由、下载、用量条、占比条 | #2B66F0 | #5B8CFF |
+| Up | 上传、第二条路由 | #5F2E9E | #C9ADFF |
+| Routes | 第三、四、五条路由 | #CB45AB / #078577 / #A05A08 | #D8529F / #2FB8A6 / #E8A33C |
 | Direct | 直连 | #B4B4BD | #6B6B76 |
+| Reject | 拒绝 | #E0403F | #F0605E |
+| Other | 统计里合并的「其他节点」和未知出口 | #4B4B53 | #E4E4EA |
 | Ok / OkText / OkSoft | 正常：点 / 文字 / 标签底 | #2FAE5B / #1C7A3E / #E5F5EA | #3CC46E / #77DB9B / #18301F |
 | Warn / WarnText / WarnSoft | 注意 | #E5932A / #8A5109 / #FCF1DF | #F0A63E / #F2BF75 / #36291A |
 | Bad / BadText / BadSoft | 错误 | #E0403F / #B3282B / #FCEAEA | #F0605E / #F79C9A / #3B2122 |
 | BadFill | 危险按钮的底 | #D03434 | #CF3B3B |
 | Off | 开关关闭、空心点 | #D3D3DA | #45454C |
 | Thumb | 分段控件的滑块 | #FFFFFF | #46464D |
-| Selected | 侧栏选中项的底 | #E4E4E9 | #2A2A2E |
-| Hover | 悬停时叠加 | rgba(20,20,30,.045) | rgba(255,255,255,.06) |
+| Selected | 侧栏选中项的底 | #E4E4E9 | #34343A |
+| Hover | 悬停时叠加 | rgba(20,20,30,.045) | rgba(255,255,255,.035) |
+| FillHover | Accent、BadFill 悬停时叠加 | rgba(0,0,0,.10) | rgba(0,0,0,.10) |
 | Scrim | 对话框、弹层后面的压暗 | rgba(20,20,28,.32) | rgba(0,0,0,.55) |
 | Toast | 提示条底（文字固定 #FFFFFF） | #232327 | #3A3A40 |
+| Placeholder | 输入框的占位文字 | #66666E | #A0A0A9 |
+| Mark / MarkText | 搜索命中：底 / 文字 | rgba(229,147,42,.35) / #1B1B1F | rgba(240,166,62,.35) / #F3F3F5 |
+| ImageGround | 图片预览的衬底 | #808087 | #808087 |
+| Knob / KnobIcon / KnobMuted | 开关的圆钮 / 上面的电源图标 / 转圈 | #FFFFFF / #4B4B53 / #66666E | #FFFFFF / #4B4B53 / #66666E |
 | Sea / Grid / Land / Rim | 出口图：海 / 经纬线 / 陆地 / 地球边缘 | #F3F5F9 / #E6EAF1 / #D8DEE9 / #D3DEF5 | #1A1C22 / #262932 / #30343F / #3A4358 |
 
 - `ui.Theme` 的字段由令牌填好（`Background=Bg`、`Surface=Card`、`SurfaceHover`/`SurfacePressed`=Card 叠加 Hover 一次/两次、`Border=Line`、`TextMuted=Muted`、`Accent`、`Success=Ok`、`Warning=Warn`、`Danger=Bad`、`Radius=10`），这样 MyGo 自带控件和还没改的页面也立即是新颜色。Theme 装不下的值从 `env.Tokens(c)` 取。
 - 主题在外壳的一处注入，托盘面板和单独构建页面的测试也经过它。注入时从 `LightTheme()` / `DarkTheme()` 派生并把系统强调色清零，否则 MyGo 会用系统强调色盖掉。`env.MaterialPhoneTheme` 删除，安卓用同一套颜色。
-- 多于两条路由时第三条起依次用粉 #FF2D55、青 #30B0C7、橙 #FF9500（沿用 `env.RouteColors` 的后三个）。「直连」永远用 Direct。同一个出口在概览、连接、统计里颜色相同：配色函数从 `stats/routes.go` 移到 env。
+- 多于两条路由时主路由用 Main，第二条用 Up，第三条起依次用 Routes。「直连」永远用 Direct，「拒绝」用 Reject。同一个出口在概览、连接、统计里颜色相同：配色函数从 `stats/routes.go` 移到 env。
 - 延迟：≤300 用 OkText，301–800 用 WarnText，>800 或「超时」用 BadText，「未测」用 Muted。沿用现有分级。
-- **增强对比度**（`c.Preferences().HighContrast`）：Muted 改取 Text；卡片、分段、菜单、对话框加 1px 的原 Muted 色描边；开关加 1.5px 的 Text 色内描边；选中环从 2px Accent 改为 3px Text。
+- **增强对比度**（`c.Preferences().HighContrast`）：Muted 改取 Text；卡片、分段、菜单、对话框加 1px 的原 Muted 色描边；开关加 1.5px 的 Text 色内描边；选中环从 2px Accent 改为 3px Text；Direct、Off、Line、Hair 改为 #888891（深色 #787881），浅色的 Ok 改为 #258F4C、Warn 改为 #B06F12。
 
 #### 3.2 字号
 页面只说「用哪一级」，不写数字：`env.Text(c, env.TextBody, s)`。
@@ -296,7 +305,7 @@ func (e *Env) FlushUndo()            // 立即提交所有等待中的
 | 状态 | 条件 | 圆点 | 文字 | 大开关 |
 |---|---|---|---|---|
 | off | 内核停止 | 灰 | 未连接 | 关 |
-| ing | 正在启动 | 强调色，呼吸 | 正在连接…，下面一行「再点一次可取消」 | 中间，转圈 |
+| ing | 正在启动 | Nav 色，呼吸 | 正在连接…，下面一行「再点一次可取消」 | 中间，转圈 |
 | on | 运行中，且系统代理或 TUN 已开；移动端运行中即是 | 绿 | 已连接 | 开 |
 | idle | 仅桌面：运行中，但系统代理和 TUN 都没开 | 橙 | 没有应用走代理，卡片里出现主按钮「打开系统代理」 | 开 |
 | err | 启动失败或意外退出 | 红 | 原因一行，加处理按钮 | 关 |

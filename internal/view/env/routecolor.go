@@ -30,19 +30,19 @@ func CanonicalRoute(raw string) (key, label string, special bool) {
 }
 
 // RouteColorsFor gives each route its color. exits, the API's ExitRoutes,
-// come first: the main one takes the accent, the others the next colors in
+// come first: the main one takes Main, the others the next colors in
 // their order, so that a node in use has one color on every page that passes
 // them. The nodes that are not among them follow in the order given; without
-// exits the first of these takes the accent. Once all colors are taken, a node
+// exits the first of these takes Main. Once all colors are taken, a node
 // takes one that none of nodes, which show together, has: that of an exit not
 // among them. Direct, rejected and unknown traffic have colors of their own
 // (RouteOther).
 func RouteColorsFor(t *ui.Theme, exits []model.ExitRoute, nodes ...string) map[string]ui.Color {
 	k := tokensOf(t)
-	out := map[string]ui.Color{routeDirect: k.Direct, routeReject: t.Danger, model.StatsOtherKey: RouteOther(t)}
-	turn := append([]ui.Color{t.Accent, k.Up}, routeHues[:]...)
+	out := map[string]ui.Color{routeDirect: k.Direct, routeReject: k.Reject, model.StatsOtherKey: k.Other}
+	turn := append([]ui.Color{k.Main, k.Up}, k.Routes[:]...)
 	n := 0
-	// free is a color no node of nodes has yet, the accent only for want of
+	// free is a color no node of nodes has yet, Main only for want of
 	// another.
 	free := func() (ui.Color, bool) {
 		used := map[ui.Color]bool{}

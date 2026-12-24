@@ -99,7 +99,7 @@ func (g aggGroupSum) note() string {
 // aggColumns are the columns of the picture of sm, the empty ones left out.
 func aggColumns(c *ui.Context, sm aggSummary, subs []model.Subscription) []aggColumn {
 	k := env.Tokens(c)
-	sources := aggColumn{title: i18n.T("来源|聚合"), dot: k.Accent}
+	sources := aggColumn{title: i18n.T("来源|聚合"), dot: k.Main}
 	for _, src := range sm.spec.Sources {
 		if src.Disabled {
 			continue

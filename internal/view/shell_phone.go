@@ -379,7 +379,7 @@ func (s *Shell) phoneBottomBar(c *ui.Context) {
 					if b.Badge != "" {
 						// From the icon's upper corner outward.
 						env.Text(c, env.TextCode, b.Badge).Absolute().Top(-4).Left(env.TabIcon - 6).PaddingX(4).Radius(env.RadiusFull).
-							Background(k.BadFill).TextColor(k.OnFill).NoWrap()
+							Background(k.BadFill).TextColor(k.OnDanger).NoWrap()
 					}
 				})
 				env.Text(c, env.TextTabBar, b.Label).NoWrap()

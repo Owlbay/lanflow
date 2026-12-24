@@ -126,7 +126,7 @@ func (p *Page) splitCard(c *ui.Context, st model.Status) {
 		})
 	}
 	env.Card(c.Key("split")).Padding(12, z.CardPad).Gap(8).Children(func() {
-		line(k.Accent, i18n.T("代理"), st.ProxyUp, st.ProxyDown)
+		line(k.Main, i18n.T("代理"), st.ProxyUp, st.ProxyDown)
 		line(k.Direct, i18n.T("直连"), st.DirectUp, st.DirectDown)
 	})
 }

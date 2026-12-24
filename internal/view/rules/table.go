@@ -377,14 +377,14 @@ func highlight(c *ui.Context, level env.TextLevel, text, q string, color ui.Colo
 type routes struct {
 	stale *env.Stale
 	ok    bool
-	dark  bool
 	to    map[string]string // a group's member in use
 	exits []model.ExitRoute
 	color map[string]ui.Color
+	look  *env.TokenSet // what color was made of
 }
 
 func (p *Page) routeColor(c *ui.Context, policy string) ui.Color {
-	t, r := c.Theme(), &p.routes
+	t, k, r := c.Theme(), env.Tokens(c), &p.routes
 	if r.stale == nil || r.stale.Take() {
 		r.ok = false
 	}
@@ -397,13 +397,13 @@ func (p *Page) routeColor(c *ui.Context, policy string) ui.Color {
 		r.exits, r.color = p.e.API.ExitRoutes(), nil
 		r.ok = true
 	}
-	if r.color == nil || r.dark != t.Dark {
+	if r.color == nil || r.look != k {
 		nodes := make([]string, 0, len(r.to))
 		for g := range r.to {
 			nodes = append(nodes, r.node(g))
 		}
 		slices.Sort(nodes) // the same colors every time
-		r.color, r.dark = env.RouteColorsFor(t, r.exits, nodes...), t.Dark
+		r.color, r.look = env.RouteColorsFor(t, r.exits, nodes...), k
 	}
 	key, _, _ := env.CanonicalRoute(r.node(policy))
 	if col, ok := r.color[key]; ok {

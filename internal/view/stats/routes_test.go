@@ -30,16 +30,16 @@ func TestBuildRoutePaletteColorsAndCap(t *testing.T) {
 	st := model.TrafficStats{
 		Series: []model.StatsPoint{{Download: 4500, Requests: 40, Routes: routes}},
 	}
-	pal := buildRoutePalette(st, model.StatsDevice, theme, false, nil)
+	pal, k := buildRoutePalette(st, model.StatsDevice, theme, false, nil), env.TokensFor(false, false)
 	// Top 5 proxy nodes + 其他节点 + DIRECT + REJECT = 8 entries.
 	if len(pal.entries) != 8 {
 		t.Fatalf("palette entries = %d, want 8: %+v", len(pal.entries), pal.entries)
 	}
-	if pal.entries[0].key != "Node-1" || pal.entries[0].color != theme.Accent {
-		t.Fatalf("entry 0 = %+v, want Node-1 with Accent", pal.entries[0])
+	if pal.entries[0].key != "Node-1" || pal.entries[0].color != k.Main {
+		t.Fatalf("entry 0 = %+v, want Node-1 with Main", pal.entries[0])
 	}
-	// specs/ui-redesign §3.1: the second is Up, then the hues in turn.
-	after := []ui.Color{ui.Hex("#7A5AF0"), ui.Hex("#FF2D55"), ui.Hex("#30B0C7"), ui.Hex("#FF9500")}
+	// The second is Up, then Routes in turn.
+	after := []ui.Color{k.Up, k.Routes[0], k.Routes[1], k.Routes[2]}
 	for i := 1; i < env.MaxNamedRoutes; i++ {
 		wantCol := after[i-1]
 		if pal.entries[i].color != wantCol {
@@ -49,10 +49,10 @@ func TestBuildRoutePaletteColorsAndCap(t *testing.T) {
 	if !pal.entries[5].isOther || pal.entries[5].down != 400+300 {
 		t.Fatalf("entry 5 (folded tail) = %+v", pal.entries[5])
 	}
-	if pal.entries[6].key != "DIRECT" || pal.entries[6].color != ui.Hex("#B4B4BD") {
+	if pal.entries[6].key != "DIRECT" || pal.entries[6].color != k.Direct {
 		t.Fatalf("DIRECT entry = %+v", pal.entries[6])
 	}
-	if pal.entries[7].key != "REJECT" || pal.entries[7].color != theme.Danger {
+	if pal.entries[7].key != "REJECT" || pal.entries[7].color != k.Reject {
 		t.Fatalf("REJECT entry = %+v", pal.entries[7])
 	}
 }

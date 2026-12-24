@@ -122,16 +122,14 @@ func Switch(c *ui.Context, size SwitchSize, st SwitchState, label string, onTap 
 		// An overshoot stays inside the switch.
 		x := max(1, min(shape.gap+look.knob*(r.W-2*shape.gap-d), r.W-d-1))
 		knob := ui.Rect{X: r.X + x, Y: r.Y + shape.gap, W: d, H: d}
-		for _, s := range lightTokens.shadows[ElevButton] {
-			s.paint(p, knob, d/2)
-		}
-		p.Fill(knob, k.OnFill, d/2)
+		k.knobShadow.paint(p, knob, d/2)
+		p.Fill(knob, k.Knob, d/2)
 		cx, cy := knob.X+d/2, knob.Y+d/2
 		switch {
 		case busy:
-			paintSpinner(p, cx, cy, d*0.5, lightTokens.Muted)
+			paintSpinner(p, cx, cy, d*0.5, k.KnobMuted)
 		case size == SwitchHero:
-			col := lightTokens.Nav
+			col := k.KnobIcon
 			if st == SwitchOn {
 				col = k.Accent
 			}

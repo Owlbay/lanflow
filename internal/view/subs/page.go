@@ -434,7 +434,7 @@ func (p *Page) currentMark(c *ui.Context, s model.Subscription, switching string
 	case switching == s.ID:
 		box.Children(func() { env.Spinner(c, env.Sizes(c).Icon, i18n.T("切换中")) })
 	case s.Current:
-		box.Radius(env.RadiusFull).Background(k.Accent).TextColor(k.OnFill).Label(i18n.T("当前")).
+		box.Radius(env.RadiusFull).Background(k.Accent).TextColor(k.OnAccent).Label(i18n.T("当前")).
 			Children(func() { p.e.Kit.Icon(c, "check", env.Sizes(c).IconInline) })
 	default:
 		box.Radius(env.RadiusFull).Border(1.5, k.Off).AccessHidden(true)
@@ -468,7 +468,7 @@ const (
 func usage(c *ui.Context, s model.Subscription) {
 	k := env.Tokens(c)
 	frac := min(1, usedFraction(s))
-	col := k.Accent
+	col := k.Main
 	switch {
 	case frac >= usageFull:
 		col = k.Bad

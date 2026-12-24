@@ -167,7 +167,7 @@ func (v *curve) draw(pt *ui.Painter, r ui.Rect, col, ground ui.Color, mark int) 
 func (p *Page) speedCard(c *ui.Context, st model.Status, up bool, samples []int64) {
 	k, z := env.Tokens(c), env.Sizes(c)
 	run := st.Core == model.CoreRunning
-	key, title, icon, col, v := "down", i18n.T("下载"), "down", k.Accent, &p.downCurve
+	key, title, icon, col, v := "down", i18n.T("下载"), "down", k.Main, &p.downCurve
 	now, total := st.Down, st.TotalDown
 	if up {
 		key, title, icon, col, v = "up", i18n.T("上传"), "up", k.Up, &p.upCurve
@@ -426,7 +426,7 @@ func (p *Page) subscriptionCard(c *ui.Context) {
 			})
 			if cur.Total > 0 {
 				frac := min(1, float64(cur.Upload+cur.Download)/float64(cur.Total))
-				col := k.Accent
+				col := k.Main
 				switch {
 				case frac >= usageFull:
 					col = k.Bad
@@ -485,7 +485,7 @@ func (p *Page) connectionsCard(c *ui.Context) {
 		ui.Column(c).Gap(6).Children(func() {
 			ui.Row(c).Gap(12).GapY(2).Wrap().Justify(ui.SpaceBetween).Children(func() {
 				if proxied > 0 {
-					legend(c, k.Accent, i18n.Tf("走代理 %d", proxied), "")
+					legend(c, k.Main, i18n.Tf("走代理 %d", proxied), "")
 				}
 				if direct > 0 {
 					legend(c, k.Direct, i18n.Tf("直连 %d", direct), "")
@@ -495,14 +495,14 @@ func (p *Page) connectionsCard(c *ui.Context) {
 				share := func(x, w float32, col ui.Color) { pt.Fill(ui.Rect{X: x, Y: r.Y, W: w, H: r.H}, col, r.H/2) }
 				switch {
 				case direct == 0:
-					share(r.X, r.W, k.Accent)
+					share(r.X, r.W, k.Main)
 				case proxied == 0:
 					share(r.X, r.W, k.Direct)
 				default:
 					const gap = 3
 					w := (r.W - gap) * float32(proxied) / float32(proxied+direct)
 					w = float32(math.Max(float64(r.H), math.Min(float64(w), float64(r.W-gap-r.H))))
-					share(r.X, w, k.Accent)
+					share(r.X, w, k.Main)
 					share(r.X+w+gap, r.W-gap-w, k.Direct)
 				}
 			})

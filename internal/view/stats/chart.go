@@ -76,10 +76,10 @@ func (p *Page) parts(c *ui.Context, pal *routePalette, s model.StatsPoint) []rou
 	case pal.hasRoutes():
 		return []routeSegment{{key: model.StatsOtherKey, label: i18n.T("其他节点"), color: k.Other, val: total}}
 	case byReq:
-		return []routeSegment{{key: "requests", label: i18n.T("请求"), color: k.Accent, val: total}}
+		return []routeSegment{{key: "requests", label: i18n.T("请求"), color: k.Main, val: total}}
 	}
 	return []routeSegment{
-		{key: "down", label: i18n.T("下载"), color: k.Accent, val: s.Download},
+		{key: "down", label: i18n.T("下载"), color: k.Main, val: s.Download},
 		{key: "up", label: i18n.T("上传"), color: k.Up, val: s.Upload},
 	}
 }
