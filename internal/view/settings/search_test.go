@@ -232,3 +232,34 @@ func TestHapticsSwitch(t *testing.T) {
 		}
 	}
 }
+
+// TestKernelGroupUntitled: the group with the core's file does not repeat the
+// name of its tab, and the search still opens on it.
+func TestKernelGroupUntitled(t *testing.T) {
+	e, r := testEnv(fake.NewInstant())
+	p := New(e)
+	tt := ui.NewTester(envtest.Themed(env.FormDesktop, p.View), 1000, 800)
+	r.arg = "kernel"
+	tt.Frame()
+	tt.Frame()
+	named := map[string]int{}
+	for _, text := range tt.Texts() {
+		named[text]++
+	}
+	if named["内核"] != named["高级"] { // only the tab, as for the other tabs
+		t.Errorf("内核 is written %d times: %q", named["内核"], tt.Texts())
+	}
+	for _, en := range SearchIndexFor(false) {
+		if en.Tab != "kernel" || en.Label != "日志级别" {
+			continue
+		}
+		r.arg = en.Arg()
+		tt.Frame()
+		tt.Frame()
+		if pend := env.RevealPending(); pend != "" {
+			t.Errorf("the search does not reach it: %q pending", pend)
+		}
+		return
+	}
+	t.Error("日志级别 is not in the search")
+}

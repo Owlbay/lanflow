@@ -27,7 +27,7 @@ func (p *Page) kernel(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 		p.coreVersionSection(c, s, st) // 内核版本 + installed list (cores.go)
 		p.coreUpdateSection(c, s)      // 自动检查 / 更新通道 / 自动安装 (cores.go)
 	}
-	e.Kit.Section(c, i18n.T("内核"), "", func() {
+	e.Kit.Section(c, "", "", func() { // the tab has its name
 		k := env.Tokens(c)
 		file, fileDesc := i18n.T("内置"), ""
 		if s.CorePath != "" {

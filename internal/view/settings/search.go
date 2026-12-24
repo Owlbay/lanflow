@@ -217,7 +217,7 @@ var searchSections = []searchSection{
 		{label: "更新通道", keywords: "alpha channel"},
 		{label: "自动安装更新", keywords: "core update"},
 	}, desktopOnly},
-	{tabKernel, "内核", []searchRow{
+	{tabKernel, "", []searchRow{
 		{label: "内核文件", keywords: "mihomo binary", on: desktopOnly},
 		{label: "日志级别", keywords: "log-level"},
 	}, everywhere},
