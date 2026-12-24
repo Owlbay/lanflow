@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -688,8 +689,10 @@ func TestCancelDelayTests(t *testing.T) {
 	t.Parallel()
 	h, names := delayNodes(t, 9)
 	fast := map[string]bool{names[0]: true, names[1]: true, names[2]: true}
+	var asked atomic.Int32
 	h.ctrl.hook(func(f *fakeCtrl) {
 		f.delayCtxFn = func(ctx context.Context, name string) (int, error) {
+			asked.Add(1)
 			if fast[name] {
 				record(h, name, 50)
 				return 50, nil
@@ -699,7 +702,8 @@ func TestCancelDelayTests(t *testing.T) {
 		}
 	})
 	test := run(h.s.TestAllDelays)
-	if !waitFor(func() bool { px := h.s.Proxies(); return px.TestDone == 3 && px.TestTotal == 9 }) {
+	// The core records nothing for a node it was not asked for yet.
+	if !waitFor(func() bool { px := h.s.Proxies(); return px.TestDone == 3 && px.TestTotal == 9 && asked.Load() == 9 }) {
 		px := h.s.Proxies()
 		t.Fatalf("progress = %d/%d, want 3/9", px.TestDone, px.TestTotal)
 	}
