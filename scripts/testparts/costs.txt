@@ -1,0 +1,79 @@
+# About how many seconds the tests take under the race detector (Apple M-series,
+# 6 packages at a time), for the parts to take about as long as one another. What
+# is not here counts as 5 for a package and 1 for a test. A package with tests
+# here is dealt out test by test, one without whole.
+
+154 lanflow/internal/view/overview
+119 lanflow/internal/view/proxies
+110 lanflow/internal/view/probe
+140 lanflow/internal/app # 104 without bin/mihomo
+98 lanflow/internal/view/subs
+85 lanflow/internal/view/settings
+82 lanflow/internal/view/rules
+76 lanflow/internal/view/env
+38 lanflow/internal/view/capture
+36 lanflow/internal/view/stats
+33 lanflow/internal/profile
+26 lanflow/internal/view/conns
+23 lanflow/internal/view/logs
+12 lanflow/internal/iplist
+7 lanflow/internal/split
+7 lanflow/internal/platform/helper/service
+6 lanflow/internal/syncfile
+
+28 lanflow/internal/view TestPhoneStatsReadingInTitle
+14 lanflow/internal/view TestPhoneStatsReadingTwoLines
+23 lanflow/internal/view TestShellNamesWhole
+21 lanflow/internal/view TestPhoneSnapshotSteps
+19 lanflow/internal/view TestTabletForms
+17 lanflow/internal/view TestPhoneAggregateTouchTargets
+15 lanflow/internal/view TestLookWhileSaving
+14 lanflow/internal/view TestAccentLeavesNothingBehind
+12 lanflow/internal/view TestPhoneJumpTitle
+12 lanflow/internal/view TestLookCircle
+11 lanflow/internal/view TestLookStartsWhereChosen
+11 lanflow/internal/view TestPhoneTouchTargetsProbe
+10 lanflow/internal/view TestTabletHidesDesktopOnly
+9 lanflow/internal/view TestLookInterrupted
+9 lanflow/internal/view TestProbeTurnOnKeepsFocus
+8 lanflow/internal/view TestPhoneCardFits
+8 lanflow/internal/view TestAllPagesHighContrast
+8 lanflow/internal/view TestEnglishUIHasNoChinese
+8 lanflow/internal/view TestPhoneSettingsSections
+8 lanflow/internal/view TestLookChosenIn
+8 lanflow/internal/view TestTabletBack
+7 lanflow/internal/view TestPhoneBarCoversNothing
+7 lanflow/internal/view TestTouchTargets
+7 lanflow/internal/view TestPaletteTapWhileComposing
+7 lanflow/internal/view TestLargeText
+7 lanflow/internal/view TestCodeFollowsLook
+6 lanflow/internal/view TestChainWholeOnPhone
+6 lanflow/internal/view TestAggregateRowsWhole
+6 lanflow/internal/view TestPhoneToastSwipeAway
+6 lanflow/internal/view TestWelcomeDialogClosed
+6 lanflow/internal/view TestFieldsLinesFocus
+6 lanflow/internal/view TestConnsDetailRoom
+5 lanflow/internal/view TestPaletteDragWithKeyboard
+5 lanflow/internal/view TestSiteResultsWhole
+5 lanflow/internal/view TestLeapShowsTheSame
+5 lanflow/internal/view TestTabletSettingsFit
+4 lanflow/internal/view TestPhoneAggregateValues
+4 lanflow/internal/view TestPhonePageTops
+4 lanflow/internal/view TestWelcomeFits
+4 lanflow/internal/view TestPhoneHomeFits
+4 lanflow/internal/view TestPhoneProbeReport
+4 lanflow/internal/view TestLookAtOnce
+4 lanflow/internal/view TestWidePageTops
+4 lanflow/internal/view TestTabletMenusAreNotDesktop
+3 lanflow/internal/view TestPaletteTapWithKeyboard
+3 lanflow/internal/view TestPhoneStatsClearBesideToday
+3 lanflow/internal/view TestPagesRunToTheEdge
+3 lanflow/internal/view TestLookKeepsState
+3 lanflow/internal/view TestPhoneChainWhole
+3 lanflow/internal/view TestHostsSnapshot
+3 lanflow/internal/view TestPhoneTouchTargetsStats
+3 lanflow/internal/view TestTabletRail
+3 lanflow/internal/view TestAndroidPhoneNoOverflowAndDayNight
+3 lanflow/internal/view TestPaletteStaysInPlace
+3 lanflow/internal/view TestTableHeadLine
+2 lanflow/internal/view TestLookNoColorTransitions

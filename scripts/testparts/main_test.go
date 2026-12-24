@@ -1,0 +1,153 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// some are packages as listTests has them: one of many tests, two of which
+// have one name (in the package and beside it), and others.
+func some() []pkgTests {
+	big := pkgTests{path: "m/view", tests: []string{"TestTwice", "TestTwice"}}
+	for i := range 40 {
+		big.tests = append(big.tests, fmt.Sprintf("Test%02d", i))
+	}
+	slices.Sort(big.tests)
+	return []pkgTests{{"m/app", []string{"TestA", "TestB"}}, {"m/core", []string{"TestA"}}, big}
+}
+
+// TestSplit: every test is in one part, whether costs.txt names it or not, and
+// the slow ones are apart.
+func TestSplit(t *testing.T) {
+	c := costs{"m/app": 60, "m/view Test03": 90, "m/view Test04": 80, "m/view TestGone": 70}
+	for n := 1; n <= 7; n++ {
+		var got []string
+		for i, p := range split(some(), c, n) {
+			got = append(got, p.tests()...)
+			if ts := p.tests(); n > 1 && slices.Contains(ts, "m/view Test03") && slices.Contains(ts, "m/view Test04") {
+				t.Errorf("part %d/%d has both slow tests", i+1, n)
+			}
+			for _, pkg := range p.whole {
+				if pkg.path == "m/view" {
+					t.Errorf("part %d/%d has all of m/view", i+1, n)
+				}
+			}
+		}
+		if err := diff(allTests(some()), got); err != nil {
+			t.Errorf("%d parts:\n%v", n, err)
+		}
+	}
+}
+
+// TestCheck: the records of all parts pass; without one test, one part, or
+// with a test too many they do not.
+func TestCheck(t *testing.T) {
+	recs := func() (out []record) {
+		for i, p := range split(some(), costs{"m/view Test03": 9}, 3) {
+			out = append(out, record{Part: i + 1, Of: 3, All: allTests(some()), Ran: p.tests()})
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name, want string
+		spoil      func(r []record) []record
+	}{
+		{"whole", "", func(r []record) []record { return r }},
+		{"a test left out", "did not run: m/", func(r []record) []record { r[1].Ran = r[1].Ran[1:]; return r }},
+		{"a test twice", "or twice: m/", func(r []record) []record { r[1].Ran = append(r[1].Ran, r[0].Ran[0]); return r }},
+		{"a part missing", "no record of part 3/3", func(r []record) []record { return r[:2] }},
+		{"a part twice", "part 1/3 is there twice", func(r []record) []record { return append(r, r[0]) }},
+		{"a part failed", "part 2/3 failed: no", func(r []record) []record { r[1].Error = "no"; return r }},
+		{"of other files", "not of the same tests", func(r []record) []record { r[2].All = r[2].All[1:]; return r }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for i, rec := range tc.spoil(recs()) {
+				b, err := json.Marshal(rec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				in := filepath.Join(dir, fmt.Sprint("tests-", i)) // as actions/download-artifact lays them out
+				if err := os.MkdirAll(in, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(in, fmt.Sprintf("part-%d-of-%d.json", rec.Part, rec.Of)), b, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := checkRecords(&strings.Builder{}, dir)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("%v, want %q", err, tc.want)
+			}
+		})
+	}
+	if err := checkRecords(&strings.Builder{}, t.TempDir()); err == nil {
+		t.Error("passes without any record")
+	}
+}
+
+func TestTestsIn(t *testing.T) {
+	got, err := testsIn("x_test.go", []byte(`package x
+import "testing"
+func TestA(t *testing.T) {}
+func Test(t *testing.T) {}
+func Test_b(tt *testing.T) {}
+func Testing(t *testing.T) {}
+func TestMain(m *testing.M) {}
+func TestHelper(t *testing.T, n int) {}
+func (s suite) TestMethod(t *testing.T) {}
+func BenchmarkA(b *testing.B) {}
+func FuzzA(f *testing.F) {}
+func ExampleRun() {
+	// Output: 1
+}
+func ExampleNot() {}
+`))
+	if want := []string{"TestA", "Test", "Test_b", "FuzzA", "ExampleRun"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("%q (%v), want %q", got, err, want)
+	}
+}
+
+// TestReport: a test that fails shows its output, one that passes does not;
+// both ran.
+func TestReport(t *testing.T) {
+	var out, log strings.Builder
+	r := newReport(&out, &log)
+	for _, e := range []event{
+		{Action: "output", Package: "m/a", Test: "TestGood", Output: "    a_test.go:1: fine\n"},
+		{Action: "pass", Package: "m/a", Test: "TestGood"},
+		{Action: "output", Package: "m/a", Test: "TestBad", Output: "=== RUN   TestBad\n"},
+		{Action: "output", Package: "m/a", Test: "TestBad/sub", Output: "    a_test.go:2: wrong\n"},
+		{Action: "fail", Package: "m/a", Test: "TestBad/sub"},
+		{Action: "fail", Package: "m/a", Test: "TestBad"},
+		{Action: "output", Package: "m/a", Test: "TestHangs", Output: "panic: test timed out\n"},
+		{Action: "output", Package: "m/a", Output: "FAIL\tm/a\t1s\n"},
+		{Action: "fail", Package: "m/a"},
+	} {
+		r.add(e)
+	}
+	if got, want := out.String(), "    a_test.go:2: wrong\npanic: test timed out\nFAIL\tm/a\t1s\n"; got != want {
+		t.Errorf("prints %q, want %q", got, want)
+	}
+	if want := []string{"m/a TestGood", "m/a TestBad"}; !slices.Equal(r.ran, want) {
+		t.Errorf("ran %q, want %q", r.ran, want)
+	}
+	if !strings.Contains(log.String(), "fine") {
+		t.Errorf("the log has %q", log.String())
+	}
+}
+
+// TestCosts: costs.txt is well formed.
+func TestCosts(t *testing.T) {
+	if _, err := parseCosts(costsFile); err != nil {
+		t.Error(err)
+	}
+	if _, err := parseCosts("TestX 3\n"); err == nil {
+		t.Error("takes a line the wrong way round")
+	}
+}
