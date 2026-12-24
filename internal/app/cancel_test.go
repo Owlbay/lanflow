@@ -676,12 +676,18 @@ func delayNodes(t *testing.T, n int) (*harness, []string) {
 	return h, names
 }
 
-// record is what the core does with a result: into the node's history.
+// record is what the core does with a result: into the node's history. An
+// answer takes time: it is later than the question also on Windows, whose clock
+// stands still for milliseconds.
 func record(h *harness, name string, delay int) {
+	at := time.Now()
+	for asked := at; !at.After(asked); at = time.Now() {
+		time.Sleep(time.Millisecond)
+	}
 	h.ctrl.mu.Lock()
 	defer h.ctrl.mu.Unlock()
 	p := h.ctrl.proxies[name]
-	p.History = append(append([]controller.DelayHistory(nil), p.History...), controller.DelayHistory{Time: time.Now(), Delay: delay})
+	p.History = append(append([]controller.DelayHistory(nil), p.History...), controller.DelayHistory{Time: at, Delay: delay})
 	h.ctrl.proxies[name] = p
 }
 
