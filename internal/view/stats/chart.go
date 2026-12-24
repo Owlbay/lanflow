@@ -234,6 +234,7 @@ const (
 	phoneTitleHigh = env.TouchSize - 24
 	readingAbove   = 8
 	readingBelow   = 4
+	readingMore    = 3 // at either end, where a font's lines are higher than macOS's
 )
 
 // phoneTitle is the chart's title on a phone, or in its place text, a bar's
@@ -267,7 +268,7 @@ func (p *Page) phoneTitle(c *ui.Context, titles func(), text, longest string, to
 			return c.MeasureText(0, ui.Span{Text: x, Size: size, Features: "tnum"})
 		}
 		_, line := measure(text)
-		high := max(phoneTitleHigh, line) + readingAbove + readingBelow
+		high := max(phoneTitleHigh, line) + readingAbove + readingBelow + 2*readingMore
 		// lay is x on one line, or two, the last part on the second with room
 		// for more after it.
 		lay := func(x string, more float32) (string, bool) {
@@ -295,7 +296,7 @@ func (p *Page) phoneTitle(c *ui.Context, titles func(), text, longest string, to
 				break
 			}
 		}
-		ui.Column(c).Absolute().Top(-readingAbove).Bottom(-readingBelow).Left(0).Right(0).Justify(ui.Center).Children(func() {
+		ui.Column(c).Absolute().Top(-readingAbove - readingMore).Bottom(-readingBelow - readingMore).Left(0).Right(0).Justify(ui.Center).Children(func() {
 			ui.Box(c).Children(func() {
 				env.Num(c, env.TextCaption, lines).Label(text).FontSize(size)
 				if !today {

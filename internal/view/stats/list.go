@@ -10,6 +10,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/colwidth"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/procicon"
 )
@@ -201,19 +202,37 @@ func (p *Page) phoneDims(c *ui.Context) {
 	}
 }
 
+// searchLeast is the narrowest a search field is drawn: the glass, a few
+// letters and the sides.
+const searchLeast = 111
+
 // listTools are the dimension switch, on a phone apart (phoneDims), 完整主机名
 // and the search.
 func (p *Page) listTools(c *ui.Context, phone bool) {
-	row := ui.Row(c).Gap(10).GapY(10).Wrap().AlignItems(ui.Center)
+	const gap = 10
+	row := ui.Row(c).Gap(gap).GapY(gap).Wrap().AlignItems(ui.Center)
 	row.Children(func() {
+		hosts := func() {
+			if dims[p.dim] == model.StatsDomain {
+				env.Checkbox(c, &p.hosts, i18n.T("完整主机名")).Shrink(0)
+			}
+		}
+		// Where a font wider than macOS's leaves the search no room after it in
+		// the smallest window, the check box goes under the dimensions: the
+		// search stays where it is without it.
+		under := false
 		if !phone {
-			env.Segment(c, i18n.Options(dimLabels...), p.dim, func(i int) {
+			dim := env.Segment(c, i18n.Options(dimLabels...), p.dim, func(i int) {
 				p.dim = i
 				c.Invalidate()
 			}).Label(i18n.T("统计维度"))
+			t := c.Theme()
+			check := colwidth.Text(c, "", t.FontSize, t.Space(4)+t.Space(2), i18n.T("完整主机名"))
+			room := row.LayoutBounds().W - dim.LayoutBounds().W - gap - searchLeast
+			under = env.FormOf(c) == env.FormDesktop && room >= 0 && room < check+gap
 		}
-		if dims[p.dim] == model.StatsDomain {
-			env.Checkbox(c, &p.hosts, i18n.T("完整主机名")).Shrink(0)
+		if !under {
+			hosts()
 		}
 		f := env.SearchBox(c.Key("search"), &p.query, i18n.T("搜索统计")).Bind(&p.search)
 		if phone {
@@ -226,6 +245,9 @@ func (p *Page) listTools(c *ui.Context, phone bool) {
 			// In English at the smallest window, beside 完整主机名, there is no room
 			// for a longer placeholder.
 			f.MinWidth(88).Basis(88).Grow(1).MaxWidth(200).MarginStart(ui.Auto).Placeholder(i18n.T("搜索"))
+		}
+		if under {
+			ui.Row(c).BasisPercent(100).Children(hosts)
 		}
 		if p.focusSearch {
 			p.focusSearch = false

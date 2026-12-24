@@ -361,7 +361,8 @@ func TestPhoneStatsReadingTwoLines(t *testing.T) {
 								t.Fatalf("bar %v: reading %v, the legend at %v, the bars at %v", bar, reading, legend, plot.Y)
 							}
 							r := reading.box
-							two := 2 * linesHeight(t, "0", reading.size, 3000)
+							// Its lines are as high as its own words are: Chinese may be higher than figures.
+							two := 2 * linesHeight(t, strings.ReplaceAll(reading.text, "\n", " "), reading.size, 3000)
 							if reading.cut || r.H > two+0.5 || r.Y+r.H > legend || r.X+r.W > plot.X+plot.W-env.TouchSize || reading.size < 11 {
 								t.Errorf("bar %v: %q, %v large, at %+v, two lines are %v high, the legend at %v", bar, reading.text, reading.size, r, two, legend)
 							}
