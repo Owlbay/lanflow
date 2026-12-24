@@ -228,6 +228,10 @@ private class AndroidVPN : VPN {
         }
     }
 
+    override suspend fun notify(title: String, body: String, onClick: () -> Unit) {
+        LanflowNotices.post(title, body, onClick)
+    }
+
     private fun archivePackageInfo(pm: PackageManager, path: String): PackageInfo? {
         return when {
             Build.VERSION.SDK_INT >= 33 -> pm.getPackageArchiveInfo(

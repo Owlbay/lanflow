@@ -813,6 +813,9 @@ func (s *Shell) HiddenToTray() {
 // the window up. Notifications need the running, packaged app, so failures
 // are only logged.
 func systemNotify(title, body string, onClick func()) {
+	if nativeNotify(title, body, onClick) {
+		return
+	}
 	n := mygo.NewNotification(mygo.NotificationOptions{Title: title, Body: body})
 	n.OnClick(func() {
 		if onClick != nil {
