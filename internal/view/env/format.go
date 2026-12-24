@@ -97,15 +97,6 @@ func FmtDuration(d time.Duration) string {
 	return fmt.Sprintf("%d:%02d", m, sec)
 }
 
-// FmtUptime formats "2 小时 13 分" / "5 分钟".
-func FmtUptime(d time.Duration) string {
-	h, m := int(d.Hours()), int(d.Minutes())%60
-	if h > 0 {
-		return i18n.Tf("%d 小时 %d 分", h, m)
-	}
-	return i18n.Tf("%d 分钟", m)
-}
-
 // FmtAgo formats a past time: "刚刚", "5 分钟前", "今天 10:21", "昨天", "2026-11-01"; "—" for zero.
 func FmtAgo(t time.Time) string {
 	if t.IsZero() {

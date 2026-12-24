@@ -502,8 +502,8 @@ func (s *Shell) paletteDialog(c *ui.Context) {
 func (s *Shell) palRow(c *ui.Context, i int, it palItem) {
 	k, sz := env.Tokens(c), env.Sizes(c)
 	row := env.ClickableRow(c.Key("pal:"+strconv.Itoa(it.group)+":"+it.title+"|"+it.sub), it.title).
-		Gap(10).Padding(4, 12).MinHeight(sz.MenuItem).Radius(10).AlignItems(ui.Center).FocusRingOffset(-2).Description(it.sub)
-	hoverGround(c, row, 10)
+		Gap(10).Padding(4, 12).MinHeight(sz.MenuItem).Radius(sz.FieldRadius).AlignItems(ui.Center).FocusRingOffset(-2).Description(it.sub)
+	hoverGround(c, row, sz.FieldRadius)
 	muted := k.Muted
 	if i == s.pal.sel {
 		// Muted is too faint on Selected.

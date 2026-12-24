@@ -38,8 +38,10 @@ func TestBuildRoutePaletteColorsAndCap(t *testing.T) {
 	if pal.entries[0].key != "Node-1" || pal.entries[0].color != theme.Accent {
 		t.Fatalf("entry 0 = %+v, want Node-1 with Accent", pal.entries[0])
 	}
+	// specs/ui-redesign §3.1: the second is Up, then the hues in turn.
+	after := []ui.Color{ui.Hex("#7A5AF0"), ui.Hex("#FF2D55"), ui.Hex("#30B0C7"), ui.Hex("#FF9500")}
 	for i := 1; i < env.MaxNamedRoutes; i++ {
-		wantCol := env.RouteColors[i-1]
+		wantCol := after[i-1]
 		if pal.entries[i].color != wantCol {
 			t.Fatalf("entry %d color = %+v, want %+v", i, pal.entries[i].color, wantCol)
 		}

@@ -57,8 +57,9 @@ var Order = []Page{Overview, Proxies, Subs, Conns, Logs, Rules, Net, Stats, Prob
 const ImportURLPrefix = "import-url:"
 
 // The Subs args of 概览's first-run screen: the import-from-link dialog, which
-// goes back to 概览 with the subscription in. ImportNoLink says in it that the
-// clipboard, read already, has no link.
+// goes back to 概览 with the subscription in, and also when it is closed
+// without one; 概览 then gets the same arg and focuses the button that opened
+// it. ImportNoLink says in it that the clipboard, read already, has no link.
 const (
 	ImportFirst  = "import-first"
 	ImportNoLink = "import-no-link"
@@ -277,23 +278,27 @@ func (e *Env) Progress() {
 // The shell provides the real implementation; Basic() is a plain fallback
 // used by tests.
 type Kit interface {
-	// Header draws the page title row (20 pt semibold title, optional muted
-	// subtitle after it, tools right-aligned).
+	// Header draws a page's title row: the title (TextTitle), the muted
+	// subtitle after it, if any, and tools, laid out by HeaderTools, at the end.
 	Header(c *ui.Context, title, subtitle string, tools func())
-	// Section draws a group heading (with optional muted note) and a rounded
-	// group box containing body (rows separated by hairlines).
+	// Section draws a group's heading (TextSection), with a muted note after
+	// it, if any, and body in a Card, its rows separated by hairlines. Without
+	// both it is the card alone.
 	Section(c *ui.Context, title, note string, body func())
-	// Row draws one settings-style row: label (+ muted desc below) on the
-	// left, control on the right.
+	// Row draws one settings-style row: label (TextBodyStrong), with desc
+	// muted below it (TextCaption), on the left, control on the right; on a
+	// phone, and with enlarged text, a wide control goes under the label.
 	Row(c *ui.Context, label, desc string, control func())
-	// Empty draws a centered empty state with icon name, title, description and actions.
+	// Empty draws a centered empty state: the icon of that name, the title
+	// (TextSection), the description and the actions.
 	Empty(c *ui.Context, icon, title, desc string, actions func())
 	// Banner draws an inline message bar; kind is "info", "warn" or "error".
 	Banner(c *ui.Context, kind, msg string, actions func())
-	// Tag draws a small pill; kind is "accent", "gray", "green", "orange", "red".
+	// Tag draws a small pill (TextMini); kind is "accent", "gray", "green", "orange", "red".
 	Tag(c *ui.Context, text, kind string)
-	// Delay draws a latency label: green ≤300, orange ≤800, red >800 or
-	// "超时" for -1, "—" for 0, a spinner when testing.
+	// Delay draws a latency label (TextCaption): green ≤300, orange ≤800, red
+	// above and "超时" for -1, "—" for 0. While testing, the old value
+	// breathes, or a spinner turns where there is none.
 	Delay(c *ui.Context, ms int, testing bool)
 	// Dot draws a status dot; kind is "green", "orange", "red", "gray", "accent".
 	Dot(c *ui.Context, kind string)
@@ -319,7 +324,7 @@ func Basic() Kit { return basic{} }
 
 func (basic) Header(c *ui.Context, title, subtitle string, tools func()) {
 	ui.Row(c).Gap(8).Padding(12).Children(func() {
-		ui.Text(c, title).FontSize(20).FontWeight(600)
+		Text(c, TextTitle, title)
 		if subtitle != "" {
 			ui.Text(c, subtitle).TextColor(c.Theme().TextMuted)
 		}
@@ -331,7 +336,7 @@ func (basic) Header(c *ui.Context, title, subtitle string, tools func()) {
 }
 func (basic) Section(c *ui.Context, title, note string, body func()) {
 	ui.Column(c).Gap(6).Children(func() {
-		ui.Text(c, title).FontWeight(600)
+		Text(c, TextSection, title)
 		if body != nil {
 			body()
 		}
@@ -348,7 +353,7 @@ func (basic) Row(c *ui.Context, label, desc string, control func()) {
 }
 func (basic) Empty(c *ui.Context, icon, title, desc string, actions func()) {
 	ui.Column(c).Fill().Center().Gap(8).Children(func() {
-		ui.Text(c, title).FontWeight(600)
+		Text(c, TextSection, title)
 		ui.Text(c, desc).TextColor(c.Theme().TextMuted)
 		if actions != nil {
 			ui.Row(c).Gap(8).Children(actions)

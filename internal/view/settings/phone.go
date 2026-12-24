@@ -264,53 +264,18 @@ func phoneGroup(c *ui.Context, rows func()) {
 	phoneGroupBox(c).Children(rows)
 }
 
-// navRow is a Kit.Row that goes somewhere: the value and a chevron at its
-// end. It reports a tap on any of it.
+// navRow is an env.NavRow; it reports a tap.
 func (p *Page) navRow(c *ui.Context, label, desc, value string) bool {
-	k, z := env.Tokens(c), env.Sizes(c)
-	about := desc
-	if value != "" {
-		about = value
-	}
-	row := ui.ButtonBase(c.Key("nav:" + label)).Column().AlignItems(ui.Stretch).Justify(ui.Center).FillWidth().MinWidth(0).
-		Label(label).Description(about).Cursor(ui.CursorPointer)
-	hoverGround(c, row, 0)
-	row.Children(func() {
-		p.e.Kit.Row(c, label, desc, func() {
-			if value != "" {
-				valueText(c, value)
-			}
-			ui.Box(c).TextColor(k.Muted).Shrink(0).Children(func() { p.e.Kit.Icon(c, "chevron", z.IconInline-6) })
-		})
-	})
-	return row.Clicked()
+	return env.NavRow(c, p.e.Kit, label, desc, value).Clicked()
 }
 
-// valueWidth is the most a value takes at a row's end: more, and an iPhone's
-// row has it under its label.
-const valueWidth = 128
-
-// valueText is a value at a row's end, cut where the label needs the room.
-func valueText(c *ui.Context, value string) ui.Element {
-	return env.OneLine(c, env.Num(c, env.TextBody, value)).TextColor(env.Tokens(c).Muted).Shrink(1).MaxWidth(valueWidth * env.TextScale(c))
-}
-
-// actionRow is a row that does something: its label in the accent color, red
-// when danger. Clicked reports a tap.
+// actionRow is an env.ActionRow, whose Clicked reports a tap.
 func actionRow(c *ui.Context, label string, danger, disabled bool) ui.Element {
-	k, z := env.Tokens(c), env.Sizes(c)
-	col := k.AccentText
-	switch {
-	case disabled:
-		col = k.Muted
-	case danger:
-		col = k.BadText
-	}
-	row := ui.ButtonBase(c.Key("act:"+label)).Row().FillWidth().MinWidth(0).MinHeight(z.SettingRow).Padding(8, 20).
-		AlignItems(ui.Center).Justify(ui.Start).Label(label).Disabled(disabled).Cursor(ui.CursorPointer)
-	hoverGround(c, row, 0)
-	return row.Children(func() { env.Text(c, env.TextBodyStrong, label).TextColor(col).Shrink(1).MinWidth(0) })
+	return env.ActionRow(c, label, danger, disabled)
 }
+
+// valueText is a value at a row's end.
+func valueText(c *ui.Context, value string) ui.Element { return env.RowValue(c, value) }
 
 // valueOr is a value as a row shows it: placeholder when empty.
 func valueOr(v, empty string) string {

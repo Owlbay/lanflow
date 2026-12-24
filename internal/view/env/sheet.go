@@ -134,7 +134,8 @@ func panel(c *ui.Context, open *bool, sheet bool, fn func(panel ui.Element)) ui.
 		if bottom >= keyboardMin {
 			over, bottom = bottom, 0
 		}
-		p.Padding(dialogPad, dialogPad+right, dialogPad+bottom, dialogPad+left).Radius(SheetRadius, SheetRadius, 0, 0).
+		p.Padding(dialogPad, dialogPad+right, dialogPad+bottom, dialogPad+left).
+			Radius(SheetRadius, SheetRadius, 0, 0). // design-ok: a sheet ends at the window's edge
 			Margin(0, 0, over, 0).MaxHeight(max(h+bottom-sheetPeek, 0))
 		m := ui.Local(p, "sheet", func() sheetMove { return sheetMove{} })
 		m.held = false

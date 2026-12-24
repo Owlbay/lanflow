@@ -263,9 +263,7 @@ func TestPhoneHomeFits(t *testing.T) {
 					for _, state := range states {
 						setCore(s, state.core, state.err)
 						tt.Frame()
-						if !tt.FramePending() { // else it moves, and Frame drew 20
-							tt.Frame()
-						}
+						tt.Frame()
 						where := fmt.Sprintf("look %v, %s, dark %v, ×%v, core %v", look, lang, dark, scale, state.core)
 						for _, text := range tt.Texts() {
 							if r, ok := tt.Find(text); ok && (r.X < 0 || r.X+r.W > 360.5) {

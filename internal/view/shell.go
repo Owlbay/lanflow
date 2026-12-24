@@ -214,10 +214,8 @@ type Shell struct {
 	sbCap      model.CaptureStatus
 
 	// On a phone (shell_phone.go): phoneHub shows 设置's list in place of
-	// the page, actSeg is 活动's segment, scrolls the pages' scroll states
-	// for the large titles.
+	// the page, scrolls holds the pages' scroll states for the large titles.
 	phoneHub bool
-	actSeg   int
 	scrolls  map[env.Page]*ui.ScrollState
 }
 

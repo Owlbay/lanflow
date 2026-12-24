@@ -123,7 +123,7 @@ func Switch(c *ui.Context, size SwitchSize, st SwitchState, label string, onTap 
 		x := max(1, min(shape.gap+look.knob*(r.W-2*shape.gap-d), r.W-d-1))
 		knob := ui.Rect{X: r.X + x, Y: r.Y + shape.gap, W: d, H: d}
 		for _, s := range lightTokens.shadows[ElevButton] {
-			p.Shadow(knob, d/2, 0, s.y, s.blur, 0, s.color)
+			s.paint(p, knob, d/2)
 		}
 		p.Fill(knob, k.OnFill, d/2)
 		cx, cy := knob.X+d/2, knob.Y+d/2

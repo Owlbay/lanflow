@@ -81,7 +81,7 @@ func (s *Shell) toastView(c *ui.Context) {
 			// header and the controls toasts mostly answer, the map's
 			// controls are at its top right, the tables' last columns at the
 			// bottom right, 「回到底部」 at the bottom center of 日志.
-			viewport.AlignItems(ui.Start).Padding(0, 24, 20, SidebarWidth+1+24)
+			viewport.AlignItems(ui.Start).Padding(0, 24, 20, SidebarWidth+24)
 		}
 	})
 	s.closeToasts(c, shown)

@@ -249,7 +249,7 @@ func (s *Shell) phoneTopBar(c *ui.Context) {
 				size = phonePushedTitle * env.TextScale(c)
 			}
 			title := s.phoneTitle()
-			env.Text(c, level, title).FontSize(fitLine(c, title, size, weight, *room)).SingleLine().Translate(0, -scrolled).
+			env.Text(c, level, title).FontSize(env.FitText(c, size, weight, *room, title)).SingleLine().Translate(0, -scrolled).
 				Shrink(1).MinWidth(0).Role(ui.RoleHeading).Level(1)
 		})
 		var actions func(*ui.Context)
@@ -271,21 +271,6 @@ func (s *Shell) phoneTopBar(c *ui.Context) {
 			}
 		}
 	})
-}
-
-// fitLine is the size at which text, asked for at size, is one line room wide:
-// smaller where the system enlarges text, though never under the usual size.
-func fitLine(c *ui.Context, text string, size float32, weight int, room float32) float32 {
-	usual := size / env.TextScale(c)
-	// Again, as the letters of a smaller font are not narrower in proportion.
-	for range 3 {
-		w, _ := c.MeasureText(0, ui.Span{Text: text, Size: size, Weight: weight})
-		if w <= room || size <= usual {
-			break
-		}
-		size = max(usual, size*(room-0.5)/w)
-	}
-	return size
 }
 
 // phoneBackButton is the top bar's back button.

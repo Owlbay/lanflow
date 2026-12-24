@@ -11,8 +11,6 @@ import (
 const (
 	SizeConnsDetail   = "conns.detail"   // 连接 detail panel width, DIPs
 	SizeCaptureDetail = "capture.detail" // 抓包 detail panel width, DIPs
-	SizeOverviewSide  = "overview.side"  // 概览 side column share, percent
-	SizeStatsChart    = "stats.chart"    // 统计 chart pane height, DIPs
 )
 
 // Detail panel bounds for DetailEdge: the narrowest the panel is dragged

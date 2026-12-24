@@ -66,7 +66,7 @@ func dialogScroll(c *ui.Context) ui.Element {
 // last, which the dialog keeps.
 func DialogError(c *ui.Context, err string, shown *string) {
 	if err != "" {
-		e := ui.Text(c, err).FontSize(12).TextColor(c.Theme().Danger).Role(ui.RoleAlert)
+		e := Text(c, TextCaption, err).TextColor(Tokens(c).BadText).Role(ui.RoleAlert)
 		if err != *shown {
 			e.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
 		}
@@ -82,7 +82,7 @@ func DialogError(c *ui.Context, err string, shown *string) {
 // it would send the keyboard away as the finger comes down, and the
 // dialog would move the button from under the finger, which loses the tap.
 //
-//	if env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), e.Touch).Clicked() { … }
+//	if env.DialogButton(env.Button(c, env.Btn{Label: i18n.T("保存")}), e.Touch).Clicked() { … }
 func DialogButton(b ui.Element, phone bool) ui.Element {
 	b.AlignSelf(ui.Stretch)
 	if PhoneUI && phone {
@@ -276,17 +276,17 @@ func dialogSVG(shapes string) *ui.SVG {
 // Dialog puts one in its title row; a page's own dialog or panel can use
 // it too.
 func ExpandButton(c *ui.Context, expanded *bool) bool {
-	t := c.Theme()
+	k := Tokens(c)
 	label, icon := i18n.T("放大窗口"), expandIcon
 	if *expanded {
 		label, icon = i18n.T("还原大小"), restoreIcon
 	}
-	b := ClickableRow(c, label).Padding(4).Radius(6).Shrink(0).TextColor(t.TextMuted).Tooltip(label).KeepFocus()
+	b := ClickableRow(c, label).Padding(4).Radius(RadiusFull).Shrink(0).TextColor(k.Muted).Tooltip(label).KeepFocus()
 	if FormOf(c) != FormDesktop {
-		b.Size(TouchSize, TouchSize).Radius(RadiusFull).Center()
+		b.Size(TouchSize, TouchSize).Center()
 	}
 	if b.Hovered() {
-		b.Background(t.Surface).TextColor(t.Text)
+		b.Background(k.Hover).TextColor(k.Text)
 	}
 	b.Children(func() { ui.Icon(c, icon).Size(14, 14).Shrink(0) })
 	if b.Clicked() {
@@ -297,20 +297,22 @@ func ExpandButton(c *ui.Context, expanded *bool) bool {
 }
 
 // LongText draws text the user may need to read in full and copy (an
-// error with its details, a log, a report, a config) in a bordered box:
-// selectable, wrapped, and scrolling once it is taller than the room its
-// parent leaves, as the box shrinks to fit (MinHeight 0). Chain
+// error with its details, a log, a report, a config) in a box sunk into the
+// dialog: selectable, wrapped, and scrolling once it is taller than the room
+// its parent leaves, as the box shrinks to fit (MinHeight 0). Chain
 // MaxHeight(DialogMaxHeight(...)) to cap it, or Grow(1) to fill an
 // expanded Dialog. mono sets it in the monospaced font, smaller.
 func LongText(c *ui.Context, text string, mono bool) ui.Element {
-	t := c.Theme()
-	box := ui.Scroll(c).MinHeight(0).Shrink(1).Radius(6).Background(t.Surface).Border(1, t.Border).Selectable()
+	k, line := Tokens(c), Tokens(c).Line
+	if k.OutlineWidth > 0 {
+		line = k.Outline
+	}
+	box := ui.Scroll(c).MinHeight(0).Shrink(1).Radius(Sizes(c).FieldRadius).Background(sunk(c.Theme().Dark, k)).Border(1, line).Selectable()
 	box.Children(func() {
-		tx := ui.Text(c, text).Padding(8, 10)
 		if mono {
-			tx.Font("monospace").FontSize(12)
+			Text(c, TextCaption, text).Font("monospace").Padding(8, 10)
 		} else {
-			tx.FontSize(13)
+			Text(c, TextBody, text).Padding(8, 10)
 		}
 	})
 	return box

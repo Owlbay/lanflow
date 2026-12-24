@@ -116,41 +116,6 @@ func StatusText(t *ui.Theme, col ui.Color) ui.Color {
 	return col.Mix(t.Text, 0.35)
 }
 
-// InfoCard is a card sharing its row with others: a title with right (tags,
-// a spinner, a link) at its end, then body.
-func InfoCard(c *ui.Context, title string, right func(), body func()) {
-	Card(c).Grow(1).Basis(0).Padding(Sizes(c).CardPad).Gap(10).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(20).Children(func() {
-			Text(c, TextSection, title).Grow(1)
-			if right != nil {
-				right()
-			}
-		})
-		body()
-	})
-}
-
-// KV is a key-value line: the key muted in a column labelW wide, the
-// value (if any) selectable, and extra after it. A oneLine value is cut
-// to one line; otherwise it wraps.
-func KV(c *ui.Context, k, v string, labelW float32, oneLine bool, extra func()) {
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		key := Text(c, TextCaption, k).Width(labelW).Shrink(0).TextColor(Tokens(c).Muted)
-		if oneLine {
-			key.SingleLine()
-		}
-		if v != "" {
-			val := Num(c, TextCaption, v).Selectable()
-			if oneLine {
-				val.SingleLine().Shrink(1)
-			}
-		}
-		if extra != nil {
-			extra()
-		}
-	})
-}
-
 // HorizontalWheel maps vertical mouse-wheel scrolling over a horizontal scroll
 // strip to horizontal offset changes when the strip overflows, while letting
 // vertical scroll pass through when there is no horizontal overflow.

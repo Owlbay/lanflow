@@ -150,7 +150,7 @@ const PluralOne = "|one"
 // connections"), which also says zero. Chinese has the one form, key. n is
 // only the count; args are the format's arguments as for Tf.
 //
-//	i18n.Tn(n, "%d 个活动连接", n)
+//	i18n.Tn(n, "%d 个连接", n)
 func Tn(n int, key string, args ...any) string {
 	if n == 1 && isEN.Load() {
 		if s, ok := enCatalog()[key+PluralOne]; ok {

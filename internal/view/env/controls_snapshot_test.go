@@ -18,13 +18,12 @@ import (
 func controlSheet(c *ui.Context) {
 	kit := view.NewKit()
 	k := env.Tokens(c)
-	narrow := env.FormOf(c) == env.FormPhone
 	row := func(fn func()) {
 		ui.Row(c).Gap(12).Wrap().AlignItems(ui.Center).Padding(16).Children(fn)
 	}
 	query, typed, link, wrong := "", "netflix", "https://example.com/sub", "example.com"
 	ui.Column(c).Fill().Background(k.Bg).Children(func() {
-		kit.Header(c, "控件", "14 个活动连接", func() {
+		kit.Header(c, "控件", "14 个连接", func() {
 			env.HeaderTools(c, env.Tools{
 				Search:  &env.HeaderSearch{Query: &query, Placeholder: "搜索"},
 				Buttons: []env.Btn{{Icon: "bolt", Label: "全部测速"}},
@@ -125,15 +124,6 @@ func controlSheet(c *ui.Context) {
 			env.Card(c).Height(190).Children(func() {
 				kit.Empty(c, "subs", "还没有订阅", "导入一个订阅链接后，节点会出现在这里。", func() { env.Button(c, env.Btn{Label: "导入"}) })
 			})
-			if !narrow {
-				ui.Row(c).Gap(12).AlignItems(ui.Stretch).Children(func() {
-					env.InfoCard(c, "出口", func() { kit.Tag(c, "使用中", "accent") }, func() {
-						env.KV(c, "地址", "203.0.113.7", 60, true, nil)
-						env.KV(c, "地区", "日本 东京", 60, true, nil)
-					})
-					env.InfoCard(c, "本机", nil, func() { env.KV(c, "地址", "192.0.2.4", 60, true, nil) })
-				})
-			}
 		})
 	})
 }

@@ -123,6 +123,11 @@ type shadow struct {
 	inset   bool
 }
 
+// paint draws s, an outer shadow, under r, which has corners of radius.
+func (s shadow) paint(p *ui.Painter, r ui.Rect, radius float32) {
+	p.Shadow(r, radius, 0, s.y, s.blur, 0, s.color)
+}
+
 var lightTokens = TokenSet{
 	Bg:       ui.Hex("#F2F2F4"),
 	Card:     ui.Hex("#FFFFFF"),
@@ -350,6 +355,27 @@ func OneLine(c *ui.Context, el ui.Element) ui.Element {
 		return el
 	}
 	return el.SingleLine()
+}
+
+// FitText is the size at which each of pieces, texts asked for at size, is one
+// line room wide: smaller where the system enlarges text, though never under
+// the usual size. A title on one line is one piece, one that wraps a piece a
+// word.
+func FitText(c *ui.Context, size float32, weight int, room float32, pieces ...string) float32 {
+	usual := size / TextScale(c)
+	// Again, as the letters of a smaller font are not narrower in proportion.
+	for range 3 {
+		var widest float32
+		for _, s := range pieces {
+			w, _ := c.MeasureText(0, ui.Span{Text: s, Size: size, Weight: weight})
+			widest = max(widest, w)
+		}
+		if widest <= room || size <= usual {
+			break
+		}
+		size = max(usual, size*(room-0.5)/widest)
+	}
+	return size
 }
 
 const (

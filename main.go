@@ -322,7 +322,6 @@ func newMainWindow(shell *view.Shell, hidden bool) *mygo.Window {
 	}
 	if runtime.GOOS == "darwin" {
 		opts.TitleBarStyle = mygo.TitleBarHiddenInset
-		opts.Vibrancy = mygo.VibrancySidebar
 	}
 	win := mygo.NewWindow(opts)
 	shell.Attach(win)

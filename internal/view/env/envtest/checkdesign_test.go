@@ -71,4 +71,7 @@ func TestDesignCheckFiles(t *testing.T) {
 	if len(got) != 2 || !strings.Contains(got[0], "page.go:5") || !strings.Contains(got[1], "phone.go:5") {
 		t.Errorf("got %q, want the page and its phone file", got)
 	}
+	if got, err = designProblems(dir, "page.go"); err != nil || len(got) != 1 || !strings.Contains(got[0], "phone.go:5") {
+		t.Errorf("without page.go: got %q (%v), want the phone file", got, err)
+	}
 }

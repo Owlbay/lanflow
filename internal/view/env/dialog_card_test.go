@@ -17,14 +17,14 @@ func TestCardInDialog(t *testing.T) {
 			for _, high := range []bool{false, true} {
 				open, form := true, form
 				var k env.TokenSet
-				var in, info, before, after ui.Handle
+				var in, before, after ui.Handle
 				place := map[string]ui.Rect{} // as drawn last
 				card := func(c *ui.Context, h *ui.Handle) {
 					env.Card(c).Size(120, 60).Bind(h)
 				}
 				tt := frame(form, dark, ui.Preferences{HighContrast: high, ReduceMotion: true}, func(c *ui.Context) {
 					k = *env.Tokens(c)
-					for name, h := range map[string]ui.Handle{"in": in, "info": info, "before": before, "after": after} {
+					for name, h := range map[string]ui.Handle{"in": in, "before": before, "after": after} {
 						if b := h.Bounds(c); b.W > 0 {
 							place[name] = b
 						}
@@ -33,9 +33,6 @@ func TestCardInDialog(t *testing.T) {
 						card(c.Key("before"), &before)
 						env.Dialog(c.Key("dialog"), &open, env.DialogOptions{Title: "对话框", Width: 300}, func() {
 							card(c, &in)
-							ui.Row(c).Children(func() {
-								env.InfoCard(c.Key("info"), "卡片", func() { ui.Box(c).Size(1, 1).Bind(&info) }, func() {})
-							})
 						}, nil)
 						card(c.Key("after"), &after)
 					})
@@ -55,9 +52,6 @@ func TestCardInDialog(t *testing.T) {
 				ground := at("in", 60, 30)
 				if ground == k.Card || ground == k.Track {
 					t.Errorf("form %d dark=%v high=%v: a card in a dialog is %v, as the dialog (%v) or its controls (%v)", form, dark, high, ground, k.Card, k.Track)
-				}
-				if got := at("info", -4, 0); got != ground {
-					t.Errorf("form %d dark=%v high=%v: an InfoCard in a dialog is %v, want %v", form, dark, high, got, ground)
 				}
 				// Flat: the dialog's own color right under it.
 				edge := at("in", 60, 61)

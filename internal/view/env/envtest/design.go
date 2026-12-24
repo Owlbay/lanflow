@@ -30,13 +30,13 @@ func Themed(form env.Form, view func(c *ui.Context)) func(c *ui.Context) {
 // below it aside) write what belongs to env's tokens and controls: a color,
 // a font size or weight, a radius or a shadow in numbers, a gap or a padding
 // off the scale, a plain MyGo control (DESIGN.md §8). A line that truly needs
-// it says why at its end, in a "design-ok:" comment. Each package of pages
-// calls it from its design_test.go:
+// it says why at its end, in a "design-ok:" comment. The files named in except
+// are left out. Each package of pages calls it from its design_test.go:
 //
 //	func TestDesign(t *testing.T) { envtest.CheckDesign(t, ".") }
-func CheckDesign(t testing.TB, dir string) {
+func CheckDesign(t testing.TB, dir string, except ...string) {
 	t.Helper()
-	bad, err := designProblems(dir)
+	bad, err := designProblems(dir, except...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ var (
 	designPads = []float64{40, 48, 64}
 )
 
-func designProblems(dir string) ([]string, error) {
+func designProblems(dir string, except ...string) ([]string, error) {
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		return nil, err
@@ -72,7 +72,7 @@ func designProblems(dir string) ([]string, error) {
 	var bad []string
 	checked := 0
 	for _, path := range files {
-		if strings.HasSuffix(path, "_test.go") {
+		if strings.HasSuffix(path, "_test.go") || slices.Contains(except, filepath.Base(path)) {
 			continue
 		}
 		src, err := os.ReadFile(path)

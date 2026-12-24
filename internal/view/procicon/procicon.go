@@ -214,7 +214,7 @@ func (c *Cache) Source(path string) ui.ImageSource {
 // its own icon, or Glyph in the muted text colour.
 func (c *Cache) Draw(ctx *ui.Context, t *ui.Theme, path string, size float32) {
 	if s := c.Source(path); s != nil {
-		ui.Image(ctx, s).Size(size, size).Shrink(0).Radius(4)
+		ui.Image(ctx, s).Size(size, size).Shrink(0).Radius(4) // design-ok: 图标自己的圆角，随图标大小，不是令牌
 		return
 	}
 	ui.Icon(ctx, Glyph).Size(size, size).Shrink(0).TextColor(t.TextMuted)

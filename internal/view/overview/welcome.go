@@ -122,7 +122,8 @@ func (p *Page) welcomeView(c *ui.Context, st model.Status, back string) {
 			ui.Row(c).Center().Size(welcomeTile, welcomeTile).Shrink(0).Radius(z.CardRadius).Background(k.AccentSoft).TextColor(k.AccentText).
 				AccessHidden(true).Children(func() { p.e.Kit.Icon(c, "subs", welcomeIcon) })
 			title := i18n.T("导入订阅")
-			env.Text(c, env.TextTitle, title).FontSize(titleSize(c, title, wide)).TextAlign(ui.Center).Margin(24, 0, 0, 0).Role(ui.RoleHeading).Level(2)
+			size, weight := env.TextStyle(c, env.TextTitle)
+			env.Text(c, env.TextTitle, title).FontSize(env.FitText(c, size, weight, wide, strings.Fields(title)...)).TextAlign(ui.Center).Margin(24, 0, 0, 0).Role(ui.RoleHeading).Level(2)
 			switch {
 			case w.from == notImporting && st.ImportPhase != "": // started elsewhere, by none of these buttons
 				env.Text(c, env.TextBody, stage).TextColor(k.Muted).TextAlign(ui.Center).MaxWidth(welcomeText).Margin(8, 0, 0, 0).
@@ -150,27 +151,6 @@ func (p *Page) welcomeView(c *ui.Context, st model.Status, back string) {
 		// There is no header to drag the window by.
 		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(z.Control + z.PagePad).DragWindow()
 	}
-}
-
-// titleSize is the size of the title in lines wide points long: smaller where
-// the system enlarges text and a word would not fit in one, though never under
-// the usual size.
-func titleSize(c *ui.Context, title string, wide float32) float32 {
-	size, weight := env.TextStyle(c, env.TextTitle)
-	usual := size / env.TextScale(c)
-	// Again, as the letters of a smaller font are not narrower in proportion.
-	for range 3 {
-		var widest float32
-		for word := range strings.FieldsSeq(title) {
-			w, _ := c.MeasureText(0, ui.Span{Text: word, Size: size, Weight: weight})
-			widest = max(widest, w)
-		}
-		if widest <= wide || size <= usual {
-			break
-		}
-		size = max(usual, size*(wide-0.5)/widest)
-	}
-	return size
 }
 
 // importClipboard imports the link on the clipboard. Without one there, the

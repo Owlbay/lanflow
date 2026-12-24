@@ -179,11 +179,11 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 		}, func() {
 			env.LongText(c, d.text, false).Grow(1)
 		}, func() {
-			if env.DialogButton(ui.Button(c, i18n.T("复制")), s.env.Touch).Clicked() {
+			if s.footButton(c, env.Btn{Kind: env.Secondary, Label: i18n.T("复制")}).Clicked() {
 				c.WriteClipboard(d.text)
 				s.toast(env.Note{Title: i18n.T("已复制")})
 			}
-			if env.DialogButton(ui.PrimaryButton(c, i18n.T("好")), s.env.Touch).Clicked() {
+			if s.footButton(c, env.Btn{Label: i18n.T("好")}).Clicked() {
 				s.detailOpen = false
 			}
 		})
@@ -197,18 +197,18 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 			Title: firstNonEmpty(n.Title, i18n.T("配置无法使用")), Width: 460, Expanded: &s.invalidBig,
 			Icon: func() { ui.Box(c).TextColor(t.Warning).Children(func() { k.Icon(c, "warn", 18) }) },
 		}, func() {
-			ui.Text(c, s.invalidBody(n)).FontSize(13).Shrink(0)
+			env.Text(c, env.TextBody, s.invalidBody(n)).Shrink(0)
 			if n.Detail != "" {
 				// A validation error can run to many lines (one per bad
 				// proxy or rule): it scrolls, the buttons stay in view.
 				env.LongText(c, n.Detail, true).Grow(1)
 			}
 		}, func() {
-			if n.Detail != "" && env.DialogButton(ui.Button(c, i18n.T("复制错误")), s.env.Touch).Clicked() {
+			if n.Detail != "" && s.footButton(c, env.Btn{Kind: env.Secondary, Label: i18n.T("复制错误")}).Clicked() {
 				c.WriteClipboard(n.Detail)
 				s.toast(env.Note{Title: i18n.T("已复制")})
 			}
-			if env.DialogButton(ui.PrimaryButton(c, i18n.T("好")), s.env.Touch).Clicked() {
+			if s.footButton(c, env.Btn{Label: i18n.T("好")}).Clicked() {
 				s.invalidOpen = false
 			}
 		})

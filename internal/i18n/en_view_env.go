@@ -25,17 +25,15 @@ func init() {
 			"还原大小": "Restore size",
 
 			// internal/view/env/format.go
-			"%d 小时 %d 分": "%d h %d min",
-			"%d 分钟":      "%d min",
-			"刚刚":         "just now",
-			"%d 分钟前":     "%d min ago",
-			"今天 %s":      "Today %s",
-			"昨天":         "Yesterday",
-			"域名后缀":       "Domain Suffix",
-			"完整域名":       "Domain",
-			"域名关键字":      "Domain Keyword",
-			"进程名":        "Process Name",
-			"拒绝":         "Reject",
+			"刚刚":     "just now",
+			"%d 分钟前": "%d min ago",
+			"今天 %s":  "Today %s",
+			"昨天":     "Yesterday",
+			"域名后缀":   "Domain Suffix",
+			"完整域名":   "Domain",
+			"域名关键字":  "Domain Keyword",
+			"进程名":    "Process Name",
+			"拒绝":     "Reject",
 
 			// internal/view/env/tun.go
 			"TUN 模式已关闭": "TUN Mode off",

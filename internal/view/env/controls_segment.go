@@ -156,7 +156,7 @@ func segments(c *ui.Context, items []string, sel int, onPick func(int), scroll *
 		thumb := ui.Rect{X: r.X + x0, Y: r.Y + segmentInset, W: x1 - x0, H: r.H - 2*segmentInset}
 		for _, sh := range k.shadows[ElevButton] {
 			if !sh.inset {
-				p.Shadow(thumb, thumb.H/2, 0, sh.y, sh.blur, 0, sh.color)
+				sh.paint(p, thumb, thumb.H/2)
 			}
 		}
 		p.Fill(thumb, k.Thumb, thumb.H/2)

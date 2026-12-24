@@ -35,7 +35,7 @@ func (e *Env) GoLink(c *ui.Context, text, label string, page Page, arg string) u
 	if page == Settings {
 		place = SettingsPlace(arg)
 	}
-	l := LinkText(c, text, label).FontSize(11).Shrink(0).Tooltip(i18n.Tf("前往%s", place))
+	l := LinkText(c, text, label).Shrink(0).Tooltip(i18n.Tf("前往%s", place))
 	if l.Clicked() {
 		e.Navigate(page, arg)
 	}
