@@ -88,7 +88,7 @@ func controlSheet(c *ui.Context) {
 						kit.Mark(c, kind)
 					}
 					for _, kind := range []string{"green", "orange", "red", "accent", "gray"} {
-						kit.Dot(c, kind)
+						env.StatusDot(c, env.ToneOf(c, kind).Dot, false)
 					}
 					env.StatusDot(c, k.Accent, true)
 				})

@@ -147,7 +147,6 @@ func (kit) Tag(c *ui.Context, text, kind string) { env.Tag(c, text, kind) }
 func (kit) Delay(c *ui.Context, ms int, testing bool) { env.Delay(c, ms, testing) }
 
 // Dot draws a status dot.
-func (kit) Dot(c *ui.Context, kind string) { env.StatusDot(c, env.ToneOf(c, kind).Dot, false) }
 
 // Mark draws the outcome of a check in a box of env.MarkSize.
 func (kit) Mark(c *ui.Context, kind string) {

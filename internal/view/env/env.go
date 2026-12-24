@@ -315,8 +315,6 @@ type Kit interface {
 	// above and "超时" for -1, "—" for 0. While testing, the old value
 	// breathes, or a spinner turns where there is none.
 	Delay(c *ui.Context, ms int, testing bool)
-	// Dot draws a status dot; kind is "green", "orange", "red", "gray", "accent".
-	Dot(c *ui.Context, kind string)
 	// Mark draws how a check came out, by shape and color: a thin check
 	// ("green"), a filled disc with an exclamation mark ("orange") or a cross
 	// ("red"), an empty ring for what is not known ("gray"), a spinner while it
@@ -385,7 +383,6 @@ func (basic) Banner(c *ui.Context, kind, msg string, actions func()) {
 }
 func (basic) Tag(c *ui.Context, text, kind string)          { ui.Badge(c, text) }
 func (basic) Delay(c *ui.Context, ms int, testing bool)     { ui.Text(c, FmtDelay(ms, testing)) }
-func (basic) Dot(c *ui.Context, kind string)                { ui.Text(c, "●") }
 func (basic) Mark(c *ui.Context, kind string)               { ui.Box(c).Size(MarkSize, MarkSize).Shrink(0) }
 func (basic) Icon(c *ui.Context, name string, size float32) {}
 
