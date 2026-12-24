@@ -2,6 +2,7 @@ package env
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 
 	"github.com/egoist/mygo"
@@ -74,8 +75,8 @@ func (e *Env) exportCopy(x Export) {
 		switch {
 		case err != nil:
 			e.Toast(err.Error(), true)
-		case filepath.IsAbs(saved): // iOS: the user may have renamed it
-			e.Toast(exportedTo(filepath.Base(saved)), false)
+		case path.IsAbs(saved): // iOS, a path with slashes: the user may have renamed it
+			e.Toast(exportedTo(path.Base(saved)), false)
 		case saved != "": // Android: a content URI; "" is a cancel
 			e.Toast(exportedTo(x.Name), false)
 		}
