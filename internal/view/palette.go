@@ -62,6 +62,7 @@ type palette struct {
 	shownQuery string
 	shownOK    bool
 	enter      bool
+	pressed    uint64 // the row under a finger; 0 for none
 }
 
 // OpenSearch opens the global search (the ⌘K shortcut, the sidebar's
@@ -485,7 +486,10 @@ func (s *Shell) paletteDialog(c *ui.Context) {
 						last = it.group
 						env.Text(c, env.TextMini, i18n.T(palGroupNames[it.group])).TextColor(k.Muted).Padding(8, 12, 4, 12)
 					}
-					s.palRow(c, i, it)
+					if s.palRow(c, i, it) {
+						// Not the row: other results may take its place.
+						list.Focus(ui.FocusOptions{PreventScroll: true}) // the keyboard goes
+					}
 				}
 			})
 		})
@@ -499,7 +503,9 @@ func (s *Shell) paletteDialog(c *ui.Context) {
 	}
 }
 
-func (s *Shell) palRow(c *ui.Context, i int, it palItem) {
+// palRow draws a result, and reports whether a finger's press on it ended
+// without choosing it, as one that turned into scrolling does.
+func (s *Shell) palRow(c *ui.Context, i int, it palItem) (gone bool) {
 	k, sz := env.Tokens(c), env.Sizes(c)
 	row := env.ClickableRow(c.Key("pal:"+strconv.Itoa(it.group)+":"+it.title+"|"+it.sub), it.title).
 		Gap(10).Padding(4, 12).MinHeight(sz.MenuItem).Radius(sz.FieldRadius).AlignItems(ui.Center).FocusRingOffset(-2).Description(it.sub)
@@ -522,9 +528,24 @@ func (s *Shell) palRow(c *ui.Context, i int, it palItem) {
 			env.Text(c, env.TextCaption, it.sub).TextColor(muted).SingleLine().Shrink(1).MinWidth(0).Tooltip(it.sub)
 		}
 	})
-	if row.Clicked() {
-		s.palRun(it)
+	// A finger's press leaves the focus in the field, else what an input method
+	// composes there would become its value, and other results take the place
+	// of the one pressed.
+	touch := env.FormOf(c) != env.FormDesktop
+	if touch {
+		row.KeepFocus()
 	}
+	_, down := row.PressedButton()
+	switch {
+	case row.Clicked():
+		s.palRun(it)
+	case down && touch:
+		s.pal.pressed = row.ID()
+	case s.pal.pressed == row.ID():
+		s.pal.pressed = 0
+		return true
+	}
+	return false
 }
 
 // palRun closes the search and runs it.

@@ -36,11 +36,12 @@ func Modal(c *ui.Context, open *bool, fn func()) ui.Element {
 func sheets(c *ui.Context) bool { return PhoneUI && FormOf(c) == FormPhone }
 
 // DialogArea is the part of the window a dialog has: on a phone without
-// the system's bars and the keyboard.
+// the system's bars and the keyboard. A keyboard that goes as the dialog is
+// pressed counts until the press ends (keepFoot).
 func DialogArea(c *ui.Context) (width, height float32) {
 	w, h := c.Size()
 	top, right, bottom, left := c.SafeArea()
-	return w - left - right, h - top - bottom
+	return w - left - right, h - top - max(bottom, *dialogFoot(c))
 }
 
 // DialogFields lays out the fields of a dialog above its buttons: a column
@@ -79,8 +80,7 @@ func DialogError(c *ui.Context, err string, shown *string) {
 // lower by itself), and on a phone at least TouchSize high.
 //
 // On a phone it also leaves the focus in the field the user types in: taking
-// it would send the keyboard away as the finger comes down, and the
-// dialog would move the button from under the finger, which loses the tap.
+// it would send the keyboard away as the finger comes down.
 //
 //	if env.DialogButton(env.Button(c, env.Btn{Label: i18n.T("保存")}), e.Touch).Clicked() { … }
 func DialogButton(b ui.Element, phone bool) ui.Element {

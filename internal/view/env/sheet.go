@@ -76,6 +76,43 @@ func dialogDepth(c *ui.Context) *int {
 // inDialog reports whether what is being built is in a dialog or a sheet.
 func inDialog(c *ui.Context) bool { return *dialogDepth(c) > 0 }
 
+// dialogFoot is how much of the window's end the dialog that is being built
+// leaves free, for DialogArea; 0 outside dialogs.
+func dialogFoot(c *ui.Context) *float32 {
+	type key struct{}
+	return ui.Local(c.Root(), key{}, func() float32 { return 0 })
+}
+
+// panelPress is the press on a dialog's panel. One that takes the focus from a
+// field sends the keyboard away. If the panel took its room at once, what is
+// pressed would move from under the finger, and the tap be lost.
+type panelPress struct {
+	on   bool
+	foot float32 // what the dialog leaves free of the window's end
+}
+
+// keepFoot returns how much of the window's end a dialog of panel p leaves
+// free: the system's bar or keyboard, bottom high, and while p is pressed no
+// less than when that began.
+func keepFoot(p ui.Element, bottom float32) float32 {
+	press := ui.Local(p, "press", func() panelPress { return panelPress{} })
+	p.ObserveInput(func(ev ui.InputEvent) {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			press.on = true
+		case ui.InputPointerUp:
+			press.on = false
+		}
+	})
+	// A finger that scrolls hovers no more, and its end is not observed.
+	press.on = press.on && p.Hovered()
+	if press.on {
+		bottom = max(bottom, press.foot)
+	}
+	press.foot = bottom
+	return bottom
+}
+
 // panelKey is the key of the dialog over a scrim.
 type panelKey struct{ scrim uint64 }
 
@@ -111,6 +148,10 @@ func panel(c *ui.Context, open *bool, sheet bool, fn func(panel ui.Element)) ui.
 		}
 		Elevate(c, p.Gap(12).Background(k.Card).TextColor(k.Text), ElevPopup)
 		top, right, bottom, left := c.SafeArea()
+		bottom = keepFoot(p, bottom)
+		foot := dialogFoot(c)
+		defer func(was float32) { *foot = was }(*foot)
+		*foot = bottom
 		w, h := DialogArea(c)
 		if !sheet {
 			back.Transition(move)
