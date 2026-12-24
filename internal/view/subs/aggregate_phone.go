@@ -121,18 +121,14 @@ func (p *Page) phoneAggFooter(c *ui.Context) {
 			ui.Scroll(c.Key("agg-err")).MaxHeight(140).Shrink(0).Children(func() { p.e.Kit.Banner(c, "error", d.err, nil) })
 		}
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
-			gen := env.Button(c.Key("gen"), env.Btn{Kind: env.Secondary, Label: i18n.T("生成配置"), Busy: d.previewing, Disabled: d.previewing || d.saving})
-			if gen.Grow(1).Basis(0).MinWidth(0).Clicked() {
-				p.previewAggregate()
-			}
+			env.SubmitButton(c.Key("gen"), env.Btn{Kind: env.Secondary, Label: i18n.T("生成配置"), Busy: d.previewing, Disabled: d.previewing || d.saving,
+				OnClick: p.previewAggregate}).Grow(1).Basis(0).MinWidth(0)
 			label := i18n.T("导入澜流")
 			if d.id != "" {
 				label = i18n.T("保存到澜流")
 			}
-			save := env.Button(c.Key("save"), env.Btn{Label: label, Busy: d.saving, Disabled: d.saving})
-			if save.Grow(1).Basis(0).MinWidth(0).Clicked() {
-				p.saveAggregate()
-			}
+			env.SubmitButton(c.Key("save"), env.Btn{Label: label, Busy: d.saving, Disabled: d.saving, OnClick: p.saveAggregate}).
+				Grow(1).Basis(0).MinWidth(0)
 		})
 	})
 }
@@ -240,6 +236,7 @@ func (p *Page) phoneInput(c *ui.Context, key, label string, text *string, placeh
 // whole height takes a finger.
 func (p *Page) phoneSearch(c *ui.Context, key string, text *string, placeholder, label string) {
 	p.phoneInput(c, key, label, text, placeholder)
+	env.DropComposed(text)
 }
 
 // phoneField is a group's row of an input under its label.

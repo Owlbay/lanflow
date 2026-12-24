@@ -98,12 +98,10 @@ func (p *Page) aggLeft(c *ui.Context, subs []model.Subscription) {
 		p.aggSection(c, "settings", "settings", i18n.T("订阅设置"), "", func() { p.aggSettings(c) })
 	}, func() {
 		p.aggError(c)
-		if aggButton(c, "bolt", i18n.T("生成配置"), d.previewing || d.saving, d.previewing).Clicked() {
-			p.previewAggregate()
-		}
-		if aggButton(c, "upload", i18n.T("保存为模板"), false, false).Clicked() {
-			d.dlg.openSaveTpl(d.name)
-		}
+		env.SubmitButton(c.Key("gen"), env.Btn{Kind: env.Secondary, OnCard: true, Icon: "bolt", Label: i18n.T("生成配置"),
+			Busy: d.previewing, Disabled: d.previewing || d.saving, OnClick: p.previewAggregate})
+		env.SubmitButton(c.Key("save-tpl"), env.Btn{Kind: env.Secondary, OnCard: true, Icon: "upload", Label: i18n.T("保存为模板"),
+			OnClick: func() { d.dlg.openSaveTpl(d.name) }})
 	})
 }
 

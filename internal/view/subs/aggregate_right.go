@@ -38,9 +38,7 @@ func (p *Page) aggRight(c *ui.Context, subs []model.Subscription, two bool) {
 		if d.id != "" {
 			label = i18n.T("保存到澜流")
 		}
-		if env.Button(c, env.Btn{Icon: "check", Label: label, Busy: d.saving, Disabled: d.saving}).Clicked() {
-			p.saveAggregate()
-		}
+		env.SubmitButton(c.Key("save"), env.Btn{Icon: "check", Label: label, Busy: d.saving, Disabled: d.saving, OnClick: p.saveAggregate})
 		if d.id == "" {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				env.Text(c, env.TextBody, i18n.T("立即使用")).AccessHidden(true)
@@ -286,6 +284,7 @@ func (p *Page) aggGroupMembers(c *ui.Context, g *model.AggregateGroupView) {
 	if len(g.List) > aggMemberSearch {
 		text := d.memberQ[g.Name]
 		aggInput(c, "mq", &text, i18n.T("搜索成员"), i18n.T("搜索成员"))
+		env.DropComposed(&text)
 		d.memberQ[g.Name] = text
 		q = strings.ToLower(strings.TrimSpace(text))
 	}

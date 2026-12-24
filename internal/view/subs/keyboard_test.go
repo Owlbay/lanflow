@@ -199,3 +199,145 @@ func TestDialogTapKeepsKeyboard(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateTapWithKeyboard: with the keyboard up the first tap on a button
+// at the end of the aggregate editor counts, though the keyboard then goes and
+// the button moves down, and it has what is still composed.
+func TestAggregateTapWithKeyboard(t *testing.T) {
+	if !env.PhoneUI {
+		t.Skip("no phone interface in this build")
+	}
+	for _, x := range []struct {
+		form env.Form
+		w, h int
+		keys float32
+	}{{env.FormPhone, 402, 874, 336}, {env.FormTablet, 1180, 820, 400}} {
+		for _, button := range []string{"生成配置", "导入澜流", "保存为模板"} {
+			if x.form == env.FormPhone && button == "保存为模板" {
+				continue // in the ⋯, which the keyboard does not move
+			}
+			for _, composed := range []string{"", "机场"} {
+				t.Run(fmt.Sprintf("%v/%s/%q", x.form, button, composed), func(t *testing.T) {
+					api := fake.NewInstant()
+					e, _ := testEnv(api)
+					e.SetForm(x.form)
+					p := NewAggregates(e)
+					p.openAggregate(nil)
+					d := &p.agg
+					const url = "https://air.example.com/"
+					d.sources[0].url = url
+					d.name = "我的"
+					tt := ui.NewTester(envtest.Themed(x.form, p.View), x.w, x.h)
+					// The keyboard is up while a field takes text.
+					follow := func() bool {
+						up := false
+						for range 3 {
+							if up, _ = tt.TextInputActive(); up {
+								tt.SetInsets(24, 0, x.keys, 0)
+							} else {
+								tt.SetInsets(24, 0, 20, 0)
+							}
+							tt.Frame()
+							tt.Advance(time.Second)
+						}
+						return up
+					}
+					follow()
+					f, ok := tt.AccessByRole(ui.RoleTextField, "订阅链接")
+					if !ok {
+						t.Fatalf("no field: %q", tt.Texts())
+					}
+					tt.ClickAt(f.Bounds.X+f.Bounds.W/2, f.Bounds.Y+f.Bounds.H/2)
+					if !follow() {
+						t.Fatal("no keyboard")
+					}
+					tt.Key(0, ui.KeyEnd)
+					tt.Type("A")
+					tt.Compose(composed, 2)
+					follow()
+					b, ok := tt.AccessByRole(ui.RoleButton, button)
+					if !ok || b.Bounds.Y+b.Bounds.H > float32(x.h)-x.keys {
+						t.Fatalf("button %+v", b)
+					}
+					bx, by := b.Bounds.X+b.Bounds.W/2, b.Bounds.Y+b.Bounds.H/2
+					tt.FingerDown(bx, by)
+					follow()
+					tt.FingerUp(bx, by)
+					up := follow()
+					want := url + "A" + composed
+					switch button {
+					case "生成配置":
+						if d.preview == nil || d.previewOf.Sources[0].URL != want {
+							t.Errorf("built %+v of %+v, error %q", d.preview, d.previewOf.Sources, d.err)
+						}
+					case "导入澜流":
+						if d.open || d.err != "" {
+							t.Fatalf("not saved: %q", d.err)
+						}
+						for _, s := range api.Subscriptions() {
+							if s.Source == model.SourceAggregate {
+								p.openAggregate(&s)
+							}
+						}
+						if got := p.agg.sources[0].url; got != want {
+							t.Errorf("saved with the link %q, want %q", got, want)
+						}
+					case "保存为模板":
+						if !d.dlg.saveTpl || !up || d.sources[0].url != want {
+							t.Fatalf("dialog %v, keyboard %v, link %q", d.dlg.saveTpl, up, d.sources[0].url)
+						}
+						tt.Type("模板") // into the dialog
+						tt.Frame()
+						if d.sources[0].url != want || d.dlg.tplName == d.dlg.tplFilled {
+							t.Errorf("typed into %q, the dialog has %q", d.sources[0].url, d.dlg.tplName)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestAggregateSearchLeftComposing: the editor's searches that are plain
+// fields drop the narrow spaces of Pinyin left as it was composed, as
+// env.SearchBox does.
+func TestAggregateSearchLeftComposing(t *testing.T) {
+	e, _ := testEnv(fake.NewInstant())
+	p := NewAggregates(e)
+	p.openAggregate(nil)
+	d := &p.agg
+	g := &model.AggregateGroupView{Name: "组"}
+	for i := range aggMemberSearch + 1 {
+		g.List = append(g.List, model.AggregateMember{Name: fmt.Sprint("节点", i), Ref: fmt.Sprint(i)})
+	}
+	for _, x := range []struct {
+		label string
+		draw  func(c *ui.Context)
+		query func() string
+	}{
+		{"搜索节点", func(c *ui.Context) { p.phoneSearch(c, "q", &d.nodeQ, "", "搜索节点") }, func() string { return d.nodeQ }},
+		{"搜索成员", func(c *ui.Context) { p.aggGroupMembers(c, g) }, func() string { return d.memberQ["组"] }},
+	} {
+		tt := ui.NewTester(envtest.Themed(env.FormTablet, func(c *ui.Context) {
+			ui.Column(c).Children(func() {
+				env.Input(c.Key("other"), new(string), "").Label("名称")
+				x.draw(c)
+			})
+		}), 600, 1200)
+		tt.Frame()
+		for _, label := range []string{x.label, "名称"} {
+			f, ok := tt.AccessByRole(ui.RoleTextField, label)
+			if !ok {
+				t.Fatalf("no field %s: %q", label, tt.Texts())
+			}
+			tt.ClickAt(f.Bounds.X+f.Bounds.W/2, f.Bounds.Y+f.Bounds.H/2)
+			if label == x.label {
+				tt.Compose("go\u2006o", 4)
+			}
+			tt.Frame()
+		}
+		if got := x.query(); got != "goo" {
+			t.Errorf("%s: left with %q", x.label, got)
+		}
+	}
+}
