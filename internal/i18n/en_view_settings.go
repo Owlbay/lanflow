@@ -46,7 +46,7 @@ func init() {
 			"不接管的进程":            "Bypassed processes",
 			"不接管的进程：「%s」不能包含逗号": "Bypassed processes: \"%s\" cannot contain a comma",
 			"进程匹配当前已关闭，「不接管的进程」需要开启进程匹配才能生效。": "Process matching is currently off; bypassed processes need process matching enabled to take effect.",
-			"内核行为":               "Core Behaviour",
+			"内核行为":               "Core Behavior",
 			"统一延迟":               "Unified delay",
 			"TCP 并发":             "TCP concurrent",
 			"进程匹配":               "Process matching",

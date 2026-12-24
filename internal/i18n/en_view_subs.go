@@ -12,7 +12,7 @@ func init() {
 			"原始内容，未应用覆写。%s 查找。":           "The original content, overrides not applied. %s to find.",
 			"正在读取…":                       "Loading…",
 			"订阅链接":                        "Subscription link",
-			"留空则使用订阅提供的名称":                "Leave empty to use the name the subscription provides",
+			"留空则使用订阅提供的名称":                "Leave empty for its own name",
 			"订阅名称":                        "Subscription name",
 			"导入后立即使用":                     "Use right after import",
 			"高级：User-Agent、通过代理下载":        "Advanced: User-Agent, download via proxy",
