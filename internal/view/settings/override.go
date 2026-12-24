@@ -403,7 +403,7 @@ func (p *Page) overrideListDialogs(c *ui.Context, _ *ui.Theme) {
 			OK:      &env.Btn{Label: label, Busy: d.busy, OnClick: p.importOverrideLink}},
 			func() {
 				dialogNote(c, i18n.T("支持 YAML 和 JavaScript 文件的链接。"))
-				if env.Input(c.Key("url"), &d.url, d.err).Placeholder("https://").Label(i18n.T("覆写链接")).AutoFocus().ReadOnly(d.busy).Changed() {
+				if env.AddressKeys(env.Input(c.Key("url"), &d.url, d.err)).Placeholder("https://").Label(i18n.T("覆写链接")).AutoFocus().ReadOnly(d.busy).Changed() {
 					d.err = ""
 				}
 				env.Input(c.Key("name"), &d.name, "").Placeholder(i18n.T("名称（留空则用文件名）")).Label(i18n.T("覆写名称")).ReadOnly(d.busy)

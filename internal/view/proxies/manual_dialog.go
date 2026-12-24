@@ -69,8 +69,6 @@ func (e *fieldError) input(c *ui.Context, key string, value *string) ui.Element 
 	if msg != "" && e.focus {
 		e.focus = false
 		in.Focus(ui.FocusOptions{PreventScroll: true})
-		// in the middle, so that the line under it shows too
-		in.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
 	}
 	if in.Changed() && e.field == key {
 		*e = fieldError{}
@@ -472,7 +470,7 @@ func (p *Page) manualDialogView(c *ui.Context) {
 				})
 				manualCell(c, 110, func() {
 					manualField(c, i18n.T("节点端口"), func() {
-						in := d.bad.input(c, "port", &d.port).Placeholder("443").
+						in := d.bad.input(c, "port", &d.port).Keyboard(ui.KeyboardNumber).Placeholder("443").
 							Label(i18n.T("节点端口")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
 						if in.Changed() {
 							d.err = ""
@@ -580,7 +578,7 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 			})
 			manualCell(c, 100, func() {
 				manualField(c, "AlterID", func() {
-					env.Input(c.Key("aid"), &d.alterID, "").Placeholder("0").Label("AlterID").Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
+					env.Input(c.Key("aid"), &d.alterID, "").Keyboard(ui.KeyboardNumber).Placeholder("0").Label("AlterID").Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
 				})
 			})
 		}, "cipher")
@@ -856,17 +854,17 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 				manualRow(c, func() {
 					manualCell(c, 0, func() {
 						manualField(c, i18n.T("检测间隔（秒）"), func() {
-							env.Input(c.Key("ichk"), &d.idleCheck, "").Placeholder("30").Label(i18n.T("检测间隔")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
+							env.Input(c.Key("ichk"), &d.idleCheck, "").Keyboard(ui.KeyboardNumber).Placeholder("30").Label(i18n.T("检测间隔")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
 						})
 					})
 					manualCell(c, 0, func() {
 						manualField(c, i18n.T("空闲超时（秒）"), func() {
-							env.Input(c.Key("ito"), &d.idleTimeout, "").Placeholder("30").Label(i18n.T("空闲超时")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
+							env.Input(c.Key("ito"), &d.idleTimeout, "").Keyboard(ui.KeyboardNumber).Placeholder("30").Label(i18n.T("空闲超时")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
 						})
 					})
 					manualCell(c, 0, func() {
 						manualField(c, i18n.T("最小空闲会话"), func() {
-							env.Input(c.Key("imin"), &d.minIdle, "").Placeholder("0").Label(i18n.T("最小空闲会话")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
+							env.Input(c.Key("imin"), &d.minIdle, "").Keyboard(ui.KeyboardNumber).Placeholder("0").Label(i18n.T("最小空闲会话")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
 						})
 					})
 				})

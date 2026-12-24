@@ -65,7 +65,7 @@ func (p *Page) mirrorSection(c *ui.Context, s model.Settings) {
 						if p.f2.mirrorErr == "" {
 							f.show(s.DownloadMirror)
 						}
-						in := rowInput(c, "mirror-custom", &f.text, 240, p.f2.mirrorErr).Font("monospace").
+						in := env.AddressKeys(rowInput(c, "mirror-custom", &f.text, 240, p.f2.mirrorErr)).Font("monospace").
 							Placeholder("https://ghfast.top/").Label(i18n.T("镜像地址"))
 						if in.Changed() {
 							p.f2.mirrorErr = ""
@@ -153,7 +153,7 @@ func (p *Page) phoneMirror(c *ui.Context, s model.Settings) {
 			}
 			p.setMirror(p.current(), v)
 			return phoneErr(p.f2.mirrorErr)
-		}, mono, placeholderOpt("https://ghfast.top/"))
+		}, address, placeholderOpt("https://ghfast.top/"))
 	}
 	phoneBlock(c, i18n.T("下载镜像"), mirrorNote(), func() {
 		p.selectRow(c, i18n.T("GitHub 镜像"), mirrorUse(), cur, opts, func(v string) {

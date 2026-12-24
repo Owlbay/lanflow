@@ -179,7 +179,7 @@ func (p *Page) phoneOverride(c *ui.Context, id string) {
 func (p *Page) phoneOverrideLink(c *ui.Context) {
 	e := p.e
 	d := &p.ovl.link
-	if phoneInput(c, "ov-url", i18n.T("覆写链接"), &d.url, "https://", true, d.busy).Changed() {
+	if env.AddressKeys(phoneInput(c, "ov-url", i18n.T("覆写链接"), &d.url, "https://", true, d.busy)).Changed() {
 		d.err = ""
 	}
 	phoneInput(c, "ov-link-name", i18n.T("覆写名称"), &d.name, i18n.T("名称（留空则用文件名）"), false, d.busy)

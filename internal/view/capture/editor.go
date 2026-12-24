@@ -91,7 +91,7 @@ func lines(s string) []string {
 func area(c *ui.Context, key, label string, text *string, least, most int) ui.Element {
 	k, z := env.Tokens(c), env.Sizes(c)
 	size, _ := env.TextStyle(c, env.TextCaption)
-	a := ui.TextArea(c.Key(key), text).Font("monospace").FontSize(size).Lines(least, most).Label(label).
+	a := env.Typed(c, ui.TextArea(c.Key(key), text)).Font("monospace").FontSize(size).Lines(least, most).Label(label).
 		Padding(10, 14).Radius(z.FieldRadius).Border(0, ui.Transparent).Background(k.Track)
 	return a.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if a.Valid() && a.FocusWithin() {
@@ -196,7 +196,7 @@ func (p *Page) checker(c *ui.Context, group func(title, note string, body func()
 		p.chk.Unlock()
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-				env.Input(c.Key("chktarget"), &p.chk.target, "").Placeholder("https://example.com").Label(i18n.T("检查目标"))
+				env.AddressKeys(env.Input(c.Key("chktarget"), &p.chk.target, "")).Placeholder("https://example.com").Label(i18n.T("检查目标"))
 			})
 			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("检查"), Busy: running,
 				Disabled: running || strings.TrimSpace(p.chk.target) == "", OnClick: func() {

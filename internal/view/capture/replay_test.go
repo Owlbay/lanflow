@@ -11,6 +11,8 @@ import (
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 func waitFor(t *testing.T, tt *ui.Tester, cond func() bool) {
@@ -66,6 +68,53 @@ func TestReplayEditor(t *testing.T) {
 		w, _ := os.Create(out)
 		png.Encode(w, tt.Image())
 		w.Close()
+	}
+}
+
+// TestReplaySendsWhatIsComposed: 发送 is usable with an address that an input
+// method still composes, sends to it, and leaves the keyboard up.
+func TestReplaySendsWhatIsComposed(t *testing.T) {
+	arg := ""
+	e, _ := testEnv(fake.NewInstant(), &arg)
+	p := New(e)
+	tt := ui.NewTester(envtest.Themed(env.FormTablet, p.View), 1180, 820)
+	p.openReplay(3, false)
+	waitFor(t, tt, func() bool { p.rp.mu.Lock(); defer p.rp.mu.Unlock(); return !p.rp.loading })
+	p.rp.mu.Lock()
+	p.rp.url = ""
+	p.rp.mu.Unlock()
+	tt.Frame()
+	tt.Advance(time.Second)
+	at := func(r ui.Role, name string) (x, y float32) {
+		t.Helper()
+		a, ok := tt.AccessByRole(r, name)
+		if !ok || a.Disabled {
+			t.Fatalf("%s: %+v", name, a)
+		}
+		return a.Bounds.X + a.Bounds.W/2, a.Bounds.Y + a.Bounds.H/2
+	}
+	step := func() {
+		t.Helper()
+		tt.Frame()
+		tt.Advance(time.Second)
+		if up, _ := tt.TextInputActive(); !up {
+			t.Error("the keyboard goes")
+		}
+	}
+	tt.ClickAt(at(ui.RoleTextField, "网址"))
+	step()
+	tt.Compose("https://example.com/new", 23)
+	step()
+	x, y := at(ui.RoleButton, "发送")
+	tt.FingerDown(x, y)
+	step()
+	tt.FingerUp(x, y)
+	step()
+	waitFor(t, tt, func() bool { return tt.HasText("200 OK") })
+	p.rp.mu.Lock()
+	defer p.rp.mu.Unlock()
+	if p.rp.url != "https://example.com/new" {
+		t.Errorf("sent to %q", p.rp.url)
 	}
 }
 

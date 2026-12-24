@@ -110,12 +110,12 @@ type phoneSub struct {
 	// The editor: text is edited in place and save gets it on 完成 and on
 	// back; an error it returns keeps the page open and shows under the
 	// input. multiline edits lines, mono shows monospace, numeric asks
-	// for the number keyboard, readOnly only shows it.
-	text                               string
-	note, placeholder                  string
-	multiline, mono, numeric, readOnly bool
-	save                               func(text string) error
-	err                                string
+	// for the number keyboard, address for a URL's, readOnly only shows it.
+	text                                        string
+	note, placeholder                           string
+	multiline, mono, numeric, address, readOnly bool
+	save                                        func(text string) error
+	err                                         string
 	// The choices: picking one calls choose and pops the page.
 	options []string
 	value   string
@@ -167,6 +167,7 @@ func (p *Page) pushEdit(title, note, text string, save func(string) error, opts 
 func multiline(s *phoneSub) { s.multiline, s.mono = true, true }
 func mono(s *phoneSub)      { s.mono = true }
 func numeric(s *phoneSub)   { s.numeric, s.mono = true, false }
+func address(s *phoneSub)   { s.address, s.mono = true, true }
 func readOnly(s *phoneSub)  { s.readOnly = true }
 func placeholderOpt(ph string) func(*phoneSub) {
 	return func(s *phoneSub) { s.placeholder = ph }
@@ -227,6 +228,9 @@ func (p *Page) phoneEditor(c *ui.Context, sub *phoneSub) {
 			}
 			if sub.numeric {
 				in.Keyboard(ui.KeyboardNumber).FontFeatures("tnum")
+			}
+			if sub.address {
+				env.AddressKeys(in)
 			}
 			if in.Changed() {
 				sub.err = ""
@@ -323,7 +327,7 @@ func (p *Page) phoneDelayRows(c *ui.Context, s model.Settings) {
 			p.delayURL.text, p.delayURLErr = v, ""
 			p.commitDelayURL(p.current())
 			return phoneErr(p.delayURLErr)
-		}, mono)
+		}, address)
 	}
 	ms := strconv.Itoa(s.DelayTimeoutMs)
 	if p.navRow(c, i18n.T("测速超时"), "", i18n.Tf("%s 毫秒", ms)) {

@@ -192,7 +192,7 @@ func (p *Page) addDialog(c *ui.Context) {
 				return in
 			}
 			field(i18n.T("名称"), "", &p.addName).Placeholder(i18n.T("留空则用域名")).AutoFocus()
-			field(i18n.T("地址"), p.addErr, &p.addURL).Placeholder("https://www.netflix.com").Font("monospace")
+			env.AddressKeys(field(i18n.T("地址"), p.addErr, &p.addURL)).Placeholder("https://www.netflix.com").Font("monospace")
 		})
 	}, nil)
 }

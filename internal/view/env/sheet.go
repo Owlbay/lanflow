@@ -252,7 +252,10 @@ func sheetHead(c *ui.Context, title string, icon func(), start, end barItem) ui.
 	w -= 2 * dialogPad
 	inBar := need+1 <= w-start.w-end.w-2*gap
 
-	head := ui.Column(c).Gap(6).Shrink(0).Margin(-dialogPad+8, 0, 0, 0).KeepFocus()
+	head := ui.Column(c).Gap(6).Shrink(0).Margin(-dialogPad+8, 0, 0, 0)
+	if !typingOf(c).composing { // else SubmitButton must get the focus
+		head.KeepFocus()
+	}
 	return head.Children(func() {
 		ui.Box(c).Size(36, 5).Radius(RadiusFull).Background(Tokens(c).Off).AlignSelf(ui.Center)
 		side := func(j ui.Align, it barItem) {

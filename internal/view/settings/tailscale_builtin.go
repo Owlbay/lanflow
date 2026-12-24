@@ -170,8 +170,9 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, s model.Settings, st model.
 			p.save(s, i18n.T("内置 Tailscale 配置已保存"), nil)
 		}
 	}
-	field := func(key string, text *string, label, hint, ph, errMsg string) {
-		labeled(c, label, hint, func() { env.Input(c.Key(key), text, errMsg).Placeholder(ph).Label(label) })
+	field := func(key string, text *string, label, hint, ph, errMsg string) (in ui.Element) {
+		labeled(c, label, hint, func() { in = env.Input(c.Key(key), text, errMsg).Placeholder(ph).Label(label) })
+		return in
 	}
 	env.Dialog(c.Key("tailscale-builtin"), &d.open, env.DialogOptions{Title: i18n.T("内置 Tailscale"), Width: 640,
 		Unsaved: typed != "" || d.form != tsBuiltinFormFrom(s.TailscaleBuiltin),
@@ -196,7 +197,7 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, s model.Settings, st model.
 				field("tsb-host", &d.form.hostname, i18n.T("设备名"), i18n.T("在 tailnet 中显示的名字；留空为「本机名-lanflow」"), b.Hostname, errs["host"])
 				field("tsb-exit", &d.form.exitNode, i18n.T("出口节点"), i18n.T("可选：tailnet IP、设备名或 auto:any；只用于自定义规则中指向 LANFLOW-TAILSCALE 的流量"), "", errs["exit"])
 			}, func() {
-				field("tsb-control", &d.form.controlURL, i18n.T("控制服务器"), i18n.T("可选：Headscale 等自建控制服务器的地址；留空使用 Tailscale 官方"), "https://controlplane.tailscale.com", errs["control"])
+				env.AddressKeys(field("tsb-control", &d.form.controlURL, i18n.T("控制服务器"), i18n.T("可选：Headscale 等自建控制服务器的地址；留空使用 Tailscale 官方"), "https://controlplane.tailscale.com", errs["control"]))
 				dialogSwitch(c, "tsb-routes", i18n.T("接受子网路由"), i18n.T("网段和拆分 DNS 域名在「Tailscale 兼容 › 配置…」中填写"), &d.form.acceptRoutes)
 			})
 			labeled(c, i18n.T("Auth key"), tsAuthKeyHint(e, keySet), func() {

@@ -665,7 +665,7 @@ func selectOf(c *ui.Context, key, label, value string, options []string, set fun
 func rowInput(c *ui.Context, key string, value *string, width float32, err string) ui.Element {
 	k, z := env.Tokens(c), env.Sizes(c)
 	size, _ := env.TextStyle(c, env.TextBody)
-	in := ui.TextInput(c.Key(key), value).Width(width*env.TextScale(c)).MaxWidthPercent(100).FontSize(size).MinHeight(z.Control).
+	in := env.Typed(c, ui.TextInput(c.Key(key), value)).Width(width*env.TextScale(c)).MaxWidthPercent(100).FontSize(size).MinHeight(z.Control).
 		Padding(4, 12).Radius(z.FieldRadius).Border(0, ui.Transparent).Background(k.Track).Error(err)
 	return ringed(in, k, z.FieldRadius, err != "")
 }
@@ -705,7 +705,7 @@ func errorText(c *ui.Context, msg string) ui.Element {
 func linesField(c *ui.Context, key, label string, text *string, err string, minLines, maxLines int) ui.Element {
 	k, z := env.Tokens(c), env.Sizes(c)
 	size, _ := env.TextStyle(c, env.TextCaption)
-	in := ui.TextArea(c.Key(key), text).Font("monospace").FontSize(size).Lines(minLines, maxLines).MinHeight(z.Control).Padding(8, 12).
+	in := env.Typed(c, ui.TextArea(c.Key(key), text)).Font("monospace").FontSize(size).Lines(minLines, maxLines).MinHeight(z.Control).Padding(8, 12).
 		FillWidth().Radius(z.FieldRadius).Border(0, ui.Transparent).Background(k.Track).Label(label).Error(err)
 	return ringed(in, k, z.FieldRadius, err != "")
 }

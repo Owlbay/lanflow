@@ -33,7 +33,6 @@ type importDialog struct {
 	opened   importForm // what it opened with
 	phase    int
 	err      string // what is wrong with the link
-	errShown string // the err scrolled to last
 	// session numbers the import this dialog started (Page.impSeq), so
 	// the result of an import started by an earlier dialog is not taken
 	// for this one's.
@@ -64,7 +63,6 @@ type editDialog struct {
 	opened   editForm // what it opened with
 	bad      editField
 	err      string // what is wrong with the field bad
-	errShown string // the err scrolled to last
 }
 
 // editField is a field of 编辑订阅 that can hold what it must not.
@@ -282,17 +280,16 @@ func (p *Page) importView(c *ui.Context) {
 	}
 	env.Dialog(c, &d.open, env.DialogOptions{Title: i18n.T("从链接导入"), OK: &ok, Unsaved: d.form() != d.opened}, func() {
 		field(c, i18n.T("订阅链接"), func() {
-			in := env.Input(c.Key("url"), &d.url, d.err).Placeholder("https://").Label(i18n.T("订阅链接")).AutoFocus().ReadOnly(loading)
+			in := env.AddressKeys(env.Input(c.Key("url"), &d.url, d.err)).Placeholder("https://").Label(i18n.T("订阅链接")).AutoFocus().ReadOnly(loading)
 			if in.Changed() && d.phase == phaseError {
 				d.phase, d.err = phaseIdle, ""
 				c.Invalidate() // drawn with the error already
 			}
-			p.submits(in, p.doImport)
-			toError(in, d.err, &d.errShown)
+			p.submits(c, in, p.doImport)
 		})
 		field(c, i18n.T("名称"), func() {
 			in := env.Input(c.Key("name"), &d.name, "").Placeholder(i18n.T("留空则使用订阅提供的名称")).Label(i18n.T("订阅名称")).ReadOnly(loading)
-			p.submits(in, p.doImport)
+			p.submits(c, in, p.doImport)
 		})
 		if !d.first {
 			option(c, &d.use, i18n.T("导入后立即使用"), loading)
@@ -300,7 +297,7 @@ func (p *Page) importView(c *ui.Context) {
 		advanced(c, i18n.T("高级：User-Agent、通过代理下载"), &d.advanced, func() {
 			field(c, "User-Agent", func() {
 				in := env.Input(c.Key("ua"), &d.ua, "").Placeholder(i18n.T("留空使用默认值")).Label("User-Agent").ReadOnly(loading)
-				p.submits(in, p.doImport)
+				p.submits(c, in, p.doImport)
 			})
 			option(c, &d.viaProxy, i18n.T("通过代理下载"), loading)
 		})
@@ -308,19 +305,11 @@ func (p *Page) importView(c *ui.Context) {
 }
 
 // submits has Enter in a dialog's field do what its button does.
-func (p *Page) submits(in ui.Element, do func()) {
+func (p *Page) submits(c *ui.Context, in ui.Element, do func()) {
 	if in.Submitted() {
+		env.ShowErrors(c)
 		do()
 	}
-}
-
-// toError scrolls to the field in when err, what is wrong with it, is new:
-// shown is the one before.
-func toError(in ui.Element, err string, shown *string) {
-	if err != "" && err != *shown {
-		in.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
-	}
-	*shown = err
 }
 
 // field is a dialog's field under its label.
@@ -363,7 +352,7 @@ func (p *Page) doImport() {
 		return
 	}
 	if err := CheckLink(d.url); err != nil {
-		d.phase, d.err, d.errShown = phaseError, err.Error(), ""
+		d.phase, d.err = phaseError, err.Error()
 		return
 	}
 	d.phase, d.err = phaseLoading, ""
@@ -387,7 +376,7 @@ func (p *Page) imported(session int, use bool, r Imported, err error) {
 	mine := d.open && d.phase == phaseLoading && d.session == session
 	switch {
 	case err != nil && mine:
-		d.phase, d.err, d.errShown = phaseError, err.Error(), ""
+		d.phase, d.err = phaseError, err.Error()
 		return
 	case err != nil:
 		p.e.Toast(err.Error(), true)
@@ -429,9 +418,8 @@ func (p *Page) editView(c *ui.Context) {
 				d.err = ""
 				c.Invalidate() // drawn with the error already
 			}
-			toError(in, d.err, &d.errShown)
 		}
-		p.submits(in, p.saveEdit)
+		p.submits(c, in, p.saveEdit)
 		return in
 	}
 	env.Dialog(c, &d.open, env.DialogOptions{Title: i18n.T("编辑订阅"), OK: &ok, Unsaved: d.form() != d.opened}, func() {
@@ -439,15 +427,15 @@ func (p *Page) editView(c *ui.Context) {
 		if !d.isURL {
 			return
 		}
-		field(c, i18n.T("链接"), func() { input(editURL, "url", i18n.T("链接"), &d.url) })
+		field(c, i18n.T("链接"), func() { env.AddressKeys(input(editURL, "url", i18n.T("链接"), &d.url)) })
 		field(c, i18n.T("自动更新"), func() { p.autoChoice(c, &d.auto) })
 		field(c, "User-Agent", func() {
-			p.submits(env.Input(c.Key("ua"), &d.ua, "").Placeholder(i18n.T("留空使用默认值")).Label("User-Agent"), p.saveEdit)
+			p.submits(c, env.Input(c.Key("ua"), &d.ua, "").Placeholder(i18n.T("留空使用默认值")).Label("User-Agent"), p.saveEdit)
 		})
 		option(c, &d.viaProxy, i18n.T("通过代理更新"), false)
 		field(c, i18n.T("下载超时（秒）"), func() {
 			input(editTimeout, "timeout", i18n.T("下载超时（秒）"), &d.timeout).
-				Placeholder(i18n.Tf("留空为 %d 秒", defaultTimeoutSec)).FontFeatures("tnum")
+				Placeholder(i18n.Tf("留空为 %d 秒", defaultTimeoutSec)).FontFeatures("tnum").Keyboard(ui.KeyboardNumber)
 		})
 	}, nil)
 }
@@ -472,7 +460,7 @@ func (p *Page) autoChoice(c *ui.Context, auto *int) {
 // saveEdit validates and saves the edited subscription.
 func (p *Page) saveEdit() {
 	d := &p.edit
-	d.err, d.errShown = "", ""
+	d.err = ""
 	if strings.TrimSpace(d.name) == "" {
 		d.bad, d.err = editName, i18n.T("请填写名称。")
 		return

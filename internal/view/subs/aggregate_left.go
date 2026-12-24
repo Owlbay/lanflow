@@ -42,7 +42,7 @@ func aggGrow(c *ui.Context, key string, basis float32, fn func()) {
 // aggArea gives a text area the look of a field.
 func aggArea(c *ui.Context, area ui.Element) ui.Element {
 	size, _ := env.TextStyle(c, env.TextCaption)
-	return area.FontSize(size).Background(env.Tokens(c).Track).Border(0, ui.Transparent).Radius(env.Sizes(c).FieldRadius)
+	return env.Typed(c, area).FontSize(size).Background(env.Tokens(c).Track).Border(0, ui.Transparent).Radius(env.Sizes(c).FieldRadius)
 }
 
 // aggNote is a line that explains, in the muted color.

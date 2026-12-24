@@ -140,7 +140,8 @@ type DialogOptions struct {
 	// buttons, 取消 and OK, in the bottom right corner, and in the title bar
 	// of a phone's sheet, which has no room for Expanded then; the body
 	// scrolls by itself, and footer adds what else goes at the bottom left.
-	// While OK is Busy the dialog stays.
+	// While OK is Busy the dialog stays. OK's OnClick finds in the values of
+	// the body's fields all that they show (SubmitButton).
 	OK *Btn
 	// Unsaved tells that the dialog holds changes: whatever closes it but
 	// 取消 asks 「放弃修改？」 first.
@@ -182,9 +183,8 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 		}
 		yes.Disabled = yes.Disabled || busy
 	}
-	button := func(b Btn) barItem {
-		return barItem{buttonWidth(c, b), func() { Button(c, b).KeepFocus() }}
-	}
+	cancel := barItem{buttonWidth(c, no), func() { Button(c, no).KeepFocus() }}
+	submit := barItem{buttonWidth(c, yes), func() { SubmitButton(c, yes) }}
 	p := panel(c, open, sheet, func(p ui.Element) {
 		p.Label(o.Title)
 		asking = ui.Local(p, "asking", func() bool { return false })
@@ -210,7 +210,7 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 			}
 			switch {
 			case sheet && o.OK != nil:
-				pulled = pullSheet(c, p, sheetHead(c, o.Title, o.Icon, button(no), button(yes)))
+				pulled = pullSheet(c, p, sheetHead(c, o.Title, o.Icon, cancel, submit))
 			case sheet:
 				pulled = pullSheet(c, p, sheetHead(c, o.Title, o.Icon, barItem{}, expand))
 			default:
@@ -244,8 +244,8 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 					}
 					ui.Spacer(c)
 					if !sheet {
-						button(no).draw()
-						button(yes).draw()
+						cancel.draw()
+						submit.draw()
 					}
 				})
 			}

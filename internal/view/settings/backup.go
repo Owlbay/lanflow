@@ -97,7 +97,7 @@ func (p *Page) phoneBackup(c *ui.Context, s model.Settings) {
 					p.save(s, "", nil)
 				}
 				return nil
-			}, mono, placeholderOpt("https://"))
+			}, address, placeholderOpt("https://"))
 		}
 		if p.navRow(c, i18n.T("用户名"), "", valueOr(w.User, i18n.T("未设置"))) {
 			p.pushEdit(i18n.T("用户名"), "", w.User, func(v string) error {
@@ -377,19 +377,19 @@ func (p *Page) backupConfigDialog(c *ui.Context, _ *ui.Theme, s model.Settings, 
 			if busy {
 				env.Spinner(c, 14, i18n.T("正在处理"))
 			}
-			cardButton(c, i18n.T("测试连接"), busy, func() {
+			env.SubmitButton(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("测试连接"), Disabled: busy, OnClick: func() {
 				saveRest()
 				// The address in the field, not davErr: that may be the
 				// last test's, which must not stop the next.
 				if f.davErr = davURLError(strings.TrimSpace(f.davURL.text)); f.davErr == "" {
 					p.davTest()
 				}
-			}).KeepFocus()
+			}})
 			ui.Spacer(c)
-			env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("完成"), OnClick: func() {
+			env.SubmitButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("完成"), OnClick: func() {
 				saveRest()
 				f.davOpen = false
-			}}).KeepFocus()
+			}})
 		})
 }
 
@@ -482,7 +482,7 @@ func (p *Page) davField(c *ui.Context, label, desc, key string, f *field, curren
 			in = rowInput(c, key, &f.text, width, "").Label(label)
 		} else {
 			// What is wrong with the address, or with the last job, is under it.
-			in = env.Input(c.Key(key), &f.text, p.f2.davErr).Label(label)
+			in = env.AddressKeys(env.Input(c.Key(key), &f.text, p.f2.davErr)).Label(label)
 		}
 		if in.Changed() && key == "dav-url" {
 			p.f2.davErr = ""

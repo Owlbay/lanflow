@@ -99,7 +99,7 @@ func (p *Page) phoneFeedback(c *ui.Context, t *ui.Theme, s model.Settings) {
 					p.save(s, "", nil)
 				}
 				return nil
-			}, mono, placeholderOpt("https://lanflow-feedback.example.workers.dev"))
+			}, address, placeholderOpt("https://lanflow-feedback.example.workers.dev"))
 		}
 		tok := i18n.T("未设置")
 		if info.TokenSet {
@@ -190,7 +190,7 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 						if f.endpointErr == "" {
 							f.endpoint.show(s.Feedback.Endpoint)
 						}
-						in := rowInput(c, "fb-endpoint", &f.endpoint.text, 280, f.endpointErr).Label(i18n.T("上报地址"))
+						in := env.AddressKeys(rowInput(c, "fb-endpoint", &f.endpoint.text, 280, f.endpointErr)).Label(i18n.T("上报地址"))
 						if in.Changed() {
 							f.endpointErr = ""
 						}
@@ -252,11 +252,11 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 			})
 		},
 		func() {
-			env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("完成"), OnClick: func() {
+			env.SubmitButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("完成"), OnClick: func() {
 				if f.endpoint.take() {
 					saveEndpoint()
 				}
 				f.open = false
-			}}).KeepFocus()
+			}})
 		})
 }

@@ -70,21 +70,46 @@ func fieldEdge(f ui.Element, k *TokenSet, radius float32, wrong bool) func(p *ui
 // Input is a text field editing *value, as wide as what it is in; it returns
 // the field, which takes Label, Placeholder and Password. err, when not "",
 // says under it why what it holds cannot be used, and the field's edge turns
-// red; the focus stays where it is.
+// red; the focus stays where it is. A new err comes into view with the
+// field, and before it where there is no room for both.
 func Input(c *ui.Context, value *string, err string) ui.Element {
 	k, s := Tokens(c), Sizes(c)
 	size, _ := TextStyle(c, TextBody)
-	var in ui.Element
-	ui.Column(c).Gap(6).FillWidth().Children(func() {
-		in = ui.TextInput(c, value).FontSize(size).MinHeight(s.Field).Padding(4, 14).Radius(s.FieldRadius).
+	var in, says ui.Element
+	col := ui.Column(c).Gap(6).FillWidth()
+	col.Children(func() {
+		in = Typed(c, ui.TextInput(c, value)).FontSize(size).MinHeight(s.Field).Padding(4, 14).Radius(s.FieldRadius).
 			Border(0, ui.Transparent).Background(k.Track).PlaceholderColor(k.Placeholder).Error(err)
 		fieldRing(in, k, s.FieldRadius, err != "")
 		if err != "" {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).TextColor(k.BadText).Children(func() {
+			says = ui.Row(c).Gap(6).AlignItems(ui.Center).TextColor(k.BadText).Children(func() {
 				drawIcon(c, "warn", s.IconInline)
 				Text(c, TextCaption, err).Shrink(1).Role(ui.RoleAlert)
 			})
 		}
 	})
+	type shown struct {
+		err   string
+		tries int
+	}
+	tries := typingOf(c).tries
+	was := ui.Local(col, "err", func() shown {
+		if inDialog(c) {
+			return shown{tries: tries}
+		}
+		return shown{err, tries} // a page opens at its top
+	})
+	if err != "" && *was != (shown{err, tries}) {
+		// One after the other: the last stays in view.
+		col.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
+		says.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
+	}
+	*was = shown{err, tries}
 	return in
+}
+
+// AddressKeys gives in, a field for a URL, the on-screen keyboard for one;
+// nothing corrects what is typed.
+func AddressKeys(in ui.Element) ui.Element {
+	return in.Keyboard(ui.KeyboardURL).Autocorrect(false).Capitalize(ui.CapitalizeNone)
 }

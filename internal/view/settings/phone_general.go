@@ -196,7 +196,7 @@ func (p *Page) phoneGeo(c *ui.Context, s model.Settings, running bool) {
 					*u.get(&s.Geo) = v
 					p.save(s, "", nil)
 					return nil
-				}, mono, placeholderOpt("https://"))
+				}, address, placeholderOpt("https://"))
 			}
 		}
 		modeOpts := []string{"MMDB", "DAT"}

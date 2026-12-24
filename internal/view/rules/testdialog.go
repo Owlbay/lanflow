@@ -41,7 +41,7 @@ func (p *Page) testDialog(c *ui.Context) {
 				if testing {
 					b.Label, b.Busy = i18n.T("测试中…"), true
 				}
-				env.Button(c.Key("test"), b).MinHeight(env.Sizes(c).Field).Shrink(0)
+				env.SubmitButton(c.Key("test"), b).MinHeight(env.Sizes(c).Field).Shrink(0)
 			})
 			switch {
 			case errText != "":

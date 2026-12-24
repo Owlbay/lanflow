@@ -167,7 +167,7 @@ func (p *Page) geoSection(c *ui.Context, s model.Settings, running bool) {
 			stackedRow(c, nil, u.label, u.desc, func() {
 				f := &p.geoURLs[i]
 				f.show(*u.get(&g))
-				in := env.Input(c.Key("geo-"+strconv.Itoa(i)), &f.text, "").Font("monospace").Label(u.label)
+				in := env.AddressKeys(env.Input(c.Key("geo-"+strconv.Itoa(i)), &f.text, "")).Font("monospace").Label(u.label)
 				if f.commit(in) {
 					v := strings.TrimSpace(f.text)
 					if v != *u.get(&g) && httpURL(v) {

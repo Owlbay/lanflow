@@ -51,7 +51,7 @@ func (p *Page) delayRows(c *ui.Context, s model.Settings) {
 		if p.delayURLErr == "" {
 			p.delayURL.show(s.DelayURL)
 		}
-		in := rowInput(c, "delay-url", &p.delayURL.text, 0, p.delayURLErr).FillWidth().Font("monospace").Label(i18n.T("测速地址"))
+		in := env.AddressKeys(rowInput(c, "delay-url", &p.delayURL.text, 0, p.delayURLErr)).FillWidth().Font("monospace").Label(i18n.T("测速地址"))
 		if in.Changed() {
 			p.delayURLErr = ""
 		}
@@ -67,7 +67,7 @@ func (p *Page) delayRows(c *ui.Context, s model.Settings) {
 			if p.delayMsErr == "" {
 				p.delayMs.show(strconv.Itoa(s.DelayTimeoutMs))
 			}
-			in := rowInput(c, "delay-ms", &p.delayMs.text, 84, p.delayMsErr).TextAlign(ui.End).FontFeatures("tnum").Label(i18n.T("测速超时"))
+			in := rowInput(c, "delay-ms", &p.delayMs.text, 84, p.delayMsErr).Keyboard(ui.KeyboardNumber).TextAlign(ui.End).FontFeatures("tnum").Label(i18n.T("测速超时"))
 			if in.Changed() {
 				p.delayMsErr = ""
 			}

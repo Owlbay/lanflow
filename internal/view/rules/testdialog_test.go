@@ -3,9 +3,14 @@ package rules
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
+	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 // TestTestResultEnglish: in the result of a test 命中 is a verb, not the title
@@ -25,5 +30,38 @@ func TestTestResultEnglish(t *testing.T) {
 		if !strings.Contains(line, "www.google.com "+verb+" ") {
 			t.Errorf("%s: %q", lang, tt.Texts())
 		}
+	}
+}
+
+// TestTestSubmitsWhatIsComposed: 测试 is usable with an address that an input
+// method still composes, tests it, and leaves the keyboard up.
+func TestTestSubmitsWhatIsComposed(t *testing.T) {
+	e, _ := testEnv(fake.NewInstant())
+	p := New(e)
+	p.testOpen = true
+	tt := ui.NewTester(envtest.Themed(env.FormTablet, p.View), 1180, 820)
+	step := func() {
+		t.Helper()
+		tt.Frame()
+		tt.Advance(time.Second)
+		if up, _ := tt.TextInputActive(); !up {
+			t.Error("the keyboard goes")
+		}
+	}
+	step()
+	tt.Compose("www.google.com", 14)
+	step()
+	b, ok := tt.AccessByRole(ui.RoleButton, i18n.T("测试"))
+	if !ok || b.Disabled {
+		t.Fatalf("the button: %+v", b)
+	}
+	x, y := b.Bounds.X+b.Bounds.W/2, b.Bounds.Y+b.Bounds.H/2
+	tt.FingerDown(x, y)
+	step()
+	tt.FingerUp(x, y)
+	step()
+	step()
+	if p.testHost != "www.google.com" || !tt.HasText("DOMAIN-SUFFIX,google.com") {
+		t.Errorf("tested %q: %q", p.testHost, tt.Texts())
 	}
 }

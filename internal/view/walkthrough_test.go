@@ -173,3 +173,21 @@ func TestTabletNetworkCards(t *testing.T) {
 		t.Errorf("the button is %v high (%v)", b.Bounds.H, ok)
 	}
 }
+
+// TestDoneSavesWhatIsComposed: 完成 of the settings' dialogs saves what an
+// input method still composes in a field, too.
+func TestDoneSavesWhatIsComposed(t *testing.T) {
+	api, s, tt := newTabletTest(t, 1180, 820)
+	s.navigate(env.Settings, "sync")
+	resize(tt, 1180, 4000)
+	click(t, tt, i18n.T("配置…"))
+	settlePhone(tt)
+	typeIn(t, tt, "用户名", "me")
+	tt.Compose("我", 1)
+	settlePhone(tt)
+	click(t, tt, i18n.T("完成"))
+	settlePhone(tt)
+	if got := api.Settings().WebDAV.User; got != "me我" {
+		t.Errorf("saved %q", got)
+	}
+}

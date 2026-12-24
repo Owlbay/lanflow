@@ -331,7 +331,7 @@ func (p *Page) advInput(c *ui.Context, label, desc, key string, text *string, wi
 	p.e.Kit.Row(c, label, desc, func() {
 		in := rowInput(c, key, text, width, "").Font("monospace").Label(label)
 		if width <= 100 {
-			in.TextAlign(ui.End).FontFeatures("tnum")
+			in.TextAlign(ui.End).FontFeatures("tnum").Keyboard(ui.KeyboardNumber)
 		}
 		if placeholder != "" {
 			in.Placeholder(placeholder)

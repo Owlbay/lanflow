@@ -236,14 +236,12 @@ func (p *Page) replayModal(c *ui.Context) {
 	method := func() { env.Select(c.Key("rp-method"), i18n.T("方法"), &r.method, replayMethods).Shrink(0) }
 	address := func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			env.Input(c.Key("rp-url"), &r.url, "").Label(i18n.T("网址"))
+			env.AddressKeys(env.Input(c.Key("rp-url"), &r.url, "")).Label(i18n.T("网址"))
 		})
 	}
 	send := func() {
-		if env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("发送"), Busy: r.busy, Disabled: r.busy || strings.TrimSpace(r.url) == ""}).
-			Shrink(0).Clicked() {
-			go p.sendReplay()
-		}
+		env.SubmitButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("发送"), Busy: r.busy, Disabled: r.busy || strings.TrimSpace(r.url) == "",
+			OnClick: func() { go p.sendReplay() }}).Shrink(0)
 	}
 	env.Dialog(c.Key(fmt.Sprint("replay-", r.session)), &r.open, env.DialogOptions{Title: i18n.T("重新发送请求"), Width: 780, Expanded: &r.big}, func() {
 		if r.loading {

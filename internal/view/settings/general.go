@@ -192,7 +192,7 @@ func (p *Page) portRow(c *ui.Context, s model.Settings) {
 			if p.portErr == "" {
 				p.port.show(strconv.Itoa(s.MixedPort))
 			}
-			in := rowInput(c, "port", &p.port.text, 84, p.portErr).TextAlign(ui.End).FontFeatures("tnum").Label(i18n.T("代理端口"))
+			in := rowInput(c, "port", &p.port.text, 84, p.portErr).Keyboard(ui.KeyboardNumber).TextAlign(ui.End).FontFeatures("tnum").Label(i18n.T("代理端口"))
 			if in.Changed() {
 				p.portErr = ""
 			}

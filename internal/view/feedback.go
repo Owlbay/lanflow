@@ -230,7 +230,7 @@ func (s *Shell) feedbackCompose(c *ui.Context, info model.FeedbackInfo) {
 		maxLines = 30 // enlarged: room for a long account
 	}
 	size, _ := env.TextStyle(c, env.TextBody)
-	desc := ui.TextArea(c.Key("fb-desc"), &f.desc).Lines(4, maxLines).Placeholder(i18n.T("例如：开启 TUN 后部分网站打不开，重启内核后恢复")).Label(i18n.T("问题描述")).ReadOnly(busy).
+	desc := env.Typed(c, ui.TextArea(c.Key("fb-desc"), &f.desc)).Lines(4, maxLines).Placeholder(i18n.T("例如：开启 TUN 后部分网站打不开，重启内核后恢复")).Label(i18n.T("问题描述")).ReadOnly(busy).
 		FontSize(size).Padding(8, 14).Radius(sz.FieldRadius).Border(0, ui.Transparent).Background(tk.Track)
 	// The edge of env.Input, which has one line.
 	desc.DrawOver(func(p *ui.Painter, r ui.Rect) {
