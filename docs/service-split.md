@@ -170,7 +170,10 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
 ### 与设计的差异
 
 - 设计中「托盘弹通知请用户允许」实现为通知 + 托盘菜单项 + 原生对话框；单进程模式保留窗口内的弹窗。
-- 版本不一致只在界面启动（握手）时检查一次，不做跨版本兼容。协议版本（`rpc.ProtocolVersion`）不一致时握手失败，错误里带服务的 PID（本版本起），界面结束旧服务（Unix SIGTERM，Windows `TerminateProcess`）后拉起自己的服务。协议版本现为 5：界面保存设置只用 `UpdateSettings`（2 加的），`SaveOverride` / `PreviewOverride` 多了 `typ` 参数（3 加的），「检测」页开始和停止检测、名单与历史只用 `ProbeAll`、`StopProbe`、`ProbeStability`、`ProbeReach`、`ProbeLists`、`UpdateProbeLists`、`ProbeHistory`、`ClearProbeHistory`（4 加的），取消启动、取消测速和换端口只用 `CancelStart`、`CancelDelayTests`、`SuggestPort`（5 加的）；同一版本号的两次构建靠版本比较发现不了，靠提升协议版本号让新界面拒绝旧服务并替换它。
+- 版本不一致只在界面启动（握手）时检查一次，不做跨版本兼容。协议版本（`rpc.ProtocolVersion`）不一致时握手失败，错误里带服务的 PID（本版本起），界面结束旧服务（Unix SIGTERM，Windows `TerminateProcess`）后拉起自己的服务。协议版本现为 5：界面保存设置只用 `UpdateSettings`（2 加的），`SaveOverride` / `PreviewOverride` 多了 `typ` 参数（3 加的），「检测」页开始和停止检测、名单与历史只用 `ProbeAll`、`StopProbe`、`ProbeStability`、`ProbeReach`、`ProbeLists`、`UpdateProbeLists`、`ProbeHistory`、`ClearProbeHistory`（4 加的），取消启动、取消测速和换端口只用 `CancelStart`、`CancelDelayTests`、`SuggestPort`，`ClearCaptureFlows` 多了 `through` 参数（只清 ID 不大于它的记录，0 为全部），`Status` 多了 `TUNChanging`（5 加的）；同一版本号的两次构建靠版本比较发现不了，靠提升协议版本号让新界面拒绝旧服务并替换它。
+- TUN 正在切换（`Status.TUNChanging`，`on` / `off`）由服务记录，只在内存里：窗口、托盘面板、托盘菜单、快捷键和命令行看到的是同一个，期间再调 `SetTUN` 立即返回 `ErrTUNChanging`，不排队。窗口和托盘收到它不提示，命令行和 agent 显示原因。只有 `SetTUN` 会设置它，启动内核、保存设置等顺带切换 TUN 的不设置；安装权限组件由窗口自己记录。
+- 抓包记录的 ID 在服务运行期间只增不减：解密关了再开或解密进程崩溃重启后，服务把已有的最大 ID 交给新进程（`agent.Config.LastID`）接着往下编，所以等待撤销的「清空」不会清到新记录。
+- `TestAllDelays` 被 `CancelDelayTests` 停止时返回 `ErrDelayTestsCancelled`（单组、单节点仍返回 nil）。这类界面要认的错误经 `rpc` 的 `errKinds` 传过进程，仍是同一个值。
 - 服务在运行却连不上时，界面带 `--fallback` 尝试单进程；拿不到单实例锁（服务还占着）就提示用户结束 Lanflow，服务也不会因此再拉起界面，避免循环。
 - 规则（`Rules`）仍整包传输：它只在 `TopicRules`（规则的组成、停用状态）和 `TopicRuleHits`（只有命中数、命中时间）时变化，读缓存已避免每帧传输。命令行和 MCP 只读一次、不等事件，服务在数据超过 10 秒时先向内核取一次再回答（至多等 3 秒，取不到就给手上的数据）。
 - `UpdateUIState` 仍按设计在客户端执行函数后 `PatchUIState` 整体提交。

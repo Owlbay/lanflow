@@ -73,6 +73,19 @@ func returnsNil(t *testing.T, ch <-chan error) {
 	}
 }
 
+// returnsCancelled waits for the TestAllDelays of run that was cancelled.
+func returnsCancelled(t *testing.T, ch <-chan error) {
+	t.Helper()
+	select {
+	case err := <-ch:
+		if err != ErrDelayTestsCancelled {
+			t.Fatalf("a cancelled TestAllDelays returned %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("still not back a second after the cancel")
+	}
+}
+
 func cancelStart(t *testing.T, h *harness) {
 	t.Helper()
 	from := time.Now()
@@ -710,7 +723,7 @@ func TestCancelDelayTests(t *testing.T) {
 		}
 	}
 	check("at once")
-	returnsNil(t, test)
+	returnsCancelled(t, test)
 	check("after the call")
 	// The core goes on with the nodes it was asked for and records timeouts.
 	for _, n := range names[3:] {
@@ -804,7 +817,7 @@ func TestCancelDelayTestsAnyTime(t *testing.T) {
 		}()
 	}
 	for range 100 {
-		if err := h.s.TestAllDelays(); err != nil {
+		if err := h.s.TestAllDelays(); err != nil && err != ErrDelayTestsCancelled {
 			t.Fatal(err)
 		}
 		px := h.s.Proxies()
@@ -864,7 +877,14 @@ func TestCancelOverlappingDelayTests(t *testing.T) {
 	if err := h.s.CancelDelayTests(); err != nil {
 		t.Fatal(err)
 	}
-	returnsNil(t, all)
+	select {
+	case err := <-all: // nil if the result was its own
+		if err != nil && err != ErrDelayTestsCancelled {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("still not back a second after the cancel")
+	}
 	returnsNil(t, group)
 	wantDelay(t, h, names[0], 60)
 	record(h, names[0], 0)
@@ -888,7 +908,7 @@ func TestDelayAgainAfterCancel(t *testing.T) {
 		if err := h.s.CancelDelayTests(); err != nil {
 			t.Fatal(err)
 		}
-		returnsNil(t, ch)
+		returnsCancelled(t, ch)
 	}
 	cancelled()
 	again := test()

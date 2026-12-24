@@ -266,8 +266,18 @@ func (c *Control) flow(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, d)
 }
 
+// Clear is POST /clear.
+type Clear struct {
+	Through int64 `json:"through"` // the newest ID forgotten; 0: all
+}
+
 func (c *Control) clear(w http.ResponseWriter, r *http.Request) {
-	c.a.Clear()
+	var q Clear
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&q); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	c.a.Clear(q.Through)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 

@@ -856,6 +856,25 @@ func (f *Fake) SetSystemProxy(on bool) error {
 	return f.do(func() error { f.st.SystemProxy = on; return nil })
 }
 func (f *Fake) SetTUN(on bool) error {
+	f.mu.Lock()
+	changing := f.st.TUNChanging != ""
+	if !changing {
+		f.st.TUNChanging = "off"
+		if on {
+			f.st.TUNChanging = "on"
+		}
+	}
+	f.mu.Unlock()
+	if changing {
+		return app.ErrTUNChanging
+	}
+	f.emit(app.TopicStatus)
+	defer func() {
+		f.mu.Lock()
+		f.st.TUNChanging = ""
+		f.mu.Unlock()
+		f.emit(app.TopicStatus)
+	}()
 	if on && !f.TUNHelperInstalled() {
 		return app.ErrHelperRequired
 	}
@@ -972,7 +991,8 @@ func (f *Fake) SuggestPort() (int, error) {
 	return f.set.MixedPort + 1, nil
 }
 
-// testNames tests names one by one; cancel, nil for a health check, ends it.
+// testNames tests names one by one; cancel, nil for a health check, ends it
+// with ErrDelayTestsCancelled.
 func (f *Fake) testNames(names []string, cancel chan struct{}) error {
 	f.mu.Lock()
 	for _, n := range names {
@@ -993,7 +1013,7 @@ func (f *Fake) testNames(names []string, cancel chan struct{}) error {
 		if cancel != nil {
 			if ended(cancel) {
 				f.mu.Unlock()
-				return nil
+				return app.ErrDelayTestsCancelled
 			}
 			f.testDone++
 		}
@@ -1018,11 +1038,16 @@ func (f *Fake) testNames(names []string, cancel chan struct{}) error {
 	f.emit(app.TopicProxies, app.TopicStatus)
 	return nil
 }
+
+// As the real service, only TestAllDelays tells that it was cancelled, the
+// one error there is.
 func (f *Fake) TestGroupDelay(group string) error {
-	return f.testDelays(f.Proxies().GroupNodes(group))
+	_ = f.testDelays(f.Proxies().GroupNodes(group))
+	return nil
 }
 func (f *Fake) TestProxyDelay(name string) error {
-	return f.testDelays(f.Proxies().GroupNodes(name))
+	_ = f.testDelays(f.Proxies().GroupNodes(name))
+	return nil
 }
 func (f *Fake) TestAllDelays() error { return f.testDelays(nodes) }
 func (f *Fake) pprov(name string) *model.ProxyProvider {

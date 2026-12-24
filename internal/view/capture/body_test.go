@@ -407,7 +407,7 @@ func TestRowsKeptBetweenChanges(t *testing.T) {
 	if api.reads != reads || p.shown.rows[0].Host > p.shown.rows[1].Host {
 		t.Fatalf("order: %d more reads", api.reads-reads)
 	}
-	if err := f.ClearCaptureFlows(); err != nil {
+	if err := f.ClearCaptureFlows(0); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

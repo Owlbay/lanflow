@@ -110,7 +110,9 @@ func init() {
 			"生成诊断信息失败：%v": "Couldn't create the diagnostics: %v",
 
 			// internal/app/errors.go
-			"TUN 模式需要先安装权限组件": "TUN Mode needs the helper installed first",
+			"TUN 模式需要先安装权限组件":  "TUN Mode needs the helper installed first",
+			"TUN 模式正在切换，请稍后再试": "TUN Mode is being switched. Try again in a moment",
+			"测速已停止":            "The latency test was stopped",
 
 			// internal/app/exits.go
 			"探测端口不可用": "The probe port is unavailable",

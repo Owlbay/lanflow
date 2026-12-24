@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"lanflow/internal/controller"
@@ -439,16 +440,18 @@ const delayConcurrency = 8
 // Proxies() fills in progressively (docs/design.md §5.2 组内测速: 结果逐个出现).
 // Emissions are coalesced by the emitter, so a burst of results costs the UI
 // at most one redraw per coalesceWindow. It returns when every node is done,
-// or CancelDelayTests ended the test.
-func (s *Service) testNodes(names []string) {
+// or CancelDelayTests (or Shutdown) ended the test: complete is false when
+// that left a node without a result.
+func (s *Service) testNodes(names []string) (complete bool) {
 	if len(names) == 0 {
-		return
+		return true
 	}
 	t := s.beginDelayTest(names)
 	s.em.emit(TopicProxies)
 	delayURL, delayTimeout := s.delayParams()
 	sem := make(chan struct{}, delayConcurrency)
 	var wg sync.WaitGroup
+	var results atomic.Int64
 	for _, n := range names {
 		select {
 		case sem <- struct{}{}:
@@ -468,6 +471,7 @@ func (s *Service) testNodes(names []string) {
 				d = 0 // Mihomo records a failed test as delay 0; buildSnapshot shows it as 超时
 			}
 			if s.delayTestDone(t, n, d) {
+				results.Add(1)
 				s.finishDelay(n, d)
 			}
 		}(n)
@@ -476,6 +480,7 @@ func (s *Service) testNodes(names []string) {
 	s.endDelayTest(t)
 	s.flushSnapshot() // the last results, before the refresh below confirms them
 	s.refreshProxies()
+	return results.Load() == int64(len(names))
 }
 
 // delayTests is the delay tests that overlap in time: they share one
@@ -844,7 +849,8 @@ func (s *Service) TestProxyDelay(name string) error {
 	return nil
 }
 
-// TestAllDelays tests every node, one by one, in snapshot order.
+// TestAllDelays tests every node, one by one, in snapshot order. It returns
+// ErrDelayTestsCancelled when the test ended before every node was done.
 func (s *Service) TestAllDelays() error {
 	if !s.running() {
 		return errCoreNotRunning
@@ -858,7 +864,9 @@ func (s *Service) TestAllDelays() error {
 	}
 	s.mu.Unlock()
 	sort.Strings(names)
-	s.testNodes(names)
+	if !s.testNodes(names) {
+		return ErrDelayTestsCancelled
+	}
 	return nil
 }
 

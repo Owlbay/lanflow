@@ -320,11 +320,40 @@ func (s *Service) TUNHelperInstalled() bool {
 // SetTUN turns TUN mode on or off. On requires the helper. Once the core
 // runs through it, TUN changes reload that core without releasing the
 // proxy listeners; stopping/restarting the core can change its runner.
+// Status().TUNChanging is set from here on, also while it waits for another
+// operation, and until there is an outcome; a second call meanwhile is
+// refused rather than queued.
 func (s *Service) SetTUN(on bool) (err error) {
+	if !s.beginTUNChange(on) {
+		return ErrTUNChanging
+	}
+	defer s.endTUNChange()
 	defer func() { s.logOp("TUN "+onOff(on), err) }()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	return s.setTUNLocked(on)
+}
+
+// beginTUNChange notes that SetTUN is under way; false when one is already.
+func (s *Service) beginTUNChange(on bool) bool {
+	s.mu.Lock()
+	changing := s.state.st.TUNChanging != ""
+	if !changing {
+		s.state.st.TUNChanging = onOff(on)
+	}
+	s.mu.Unlock()
+	if changing {
+		return false
+	}
+	s.em.emit(TopicStatus)
+	return true
+}
+
+func (s *Service) endTUNChange() {
+	s.mu.Lock()
+	s.state.st.TUNChanging = ""
+	s.mu.Unlock()
+	s.em.emit(TopicStatus)
 }
 
 func (s *Service) setTUNLocked(on bool) error {

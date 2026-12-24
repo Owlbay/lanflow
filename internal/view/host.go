@@ -1,6 +1,8 @@
 package view
 
 import (
+	"errors"
+
 	"github.com/egoist/mygo"
 
 	"lanflow/internal/app"
@@ -53,6 +55,15 @@ func toggleSystemProxy(h host) {
 		msg = i18n.T("系统代理已开启")
 	}
 	h.runJob(func() error { return api.SetSystemProxy(on) }, msg)
+}
+
+// switchTUN is API.SetTUN for the tray panel and for Background: that TUN is
+// being switched already is nothing to tell, the switches show it.
+func switchTUN(api app.API, on bool) error {
+	if err := api.SetTUN(on); !errors.Is(err, app.ErrTUNChanging) {
+		return err
+	}
+	return nil
 }
 
 // ---- the shell as host ----

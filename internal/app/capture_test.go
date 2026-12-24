@@ -193,6 +193,7 @@ func TestCaptureLifecycle(t *testing.T) {
 	// the agent dies: restarted on the same port
 	s.capst.mu.Lock()
 	r := s.capst.run
+	s.capst.lastID = 7
 	s.capst.mu.Unlock()
 	r.cmd.Process.Kill()
 	if !waitForLong(func() bool {
@@ -205,6 +206,15 @@ func TestCaptureLifecycle(t *testing.T) {
 	s.capst.mu.Lock()
 	nr := s.capst.run
 	s.capst.mu.Unlock()
+	// 清空 up to 7, asked for before, must not reach the new agent's records.
+	countsOn := func(when string, r *captureRun) {
+		t.Helper()
+		var resp agent.FlowsResp
+		if err := r.call("GET", "/flows", nil, &resp); err != nil || resp.MinID != 8 {
+			t.Fatalf("%s: the first record gets the ID %d (%v), want 8", when, resp.MinID, err)
+		}
+	}
+	countsOn("restarted", nr)
 	if nr.agentPort != r.agentPort || nr.outbound != r.outbound {
 		t.Fatalf("restart changed the port or outbound: %d→%d", r.agentPort, nr.agentPort)
 	}
@@ -239,6 +249,10 @@ func TestCaptureLifecycle(t *testing.T) {
 	if err := s.SetCapture(true); err != nil {
 		t.Fatal(err)
 	}
+	s.capst.mu.Lock()
+	nr = s.capst.run
+	s.capst.mu.Unlock()
+	countsOn("turned off and on", nr)
 	set0 := s.Settings()
 	set0.CaptureEnabled = false
 	if err := s.SaveSettings(set0); err != nil {

@@ -657,7 +657,7 @@ func TestHandleSkipsSourceCheckForObviousPassthrough(t *testing.T) {
 	} {
 		en := tc.enabled
 		a.Apply(Update{Enabled: &en})
-		a.Clear()
+		a.Clear(0)
 		ctrlCalls.Store(0)
 		d := send(tc.host, tc.payload)
 		if got := ctrlCalls.Load(); got != 0 {
@@ -671,7 +671,7 @@ func TestHandleSkipsSourceCheckForObviousPassthrough(t *testing.T) {
 	// Selected host still performs sourceCheck.
 	en := true
 	a.Apply(Update{Enabled: &en})
-	a.Clear()
+	a.Clear(0)
 	ctrlCalls.Store(0)
 	send("sel.test", selHello)
 	if got := ctrlCalls.Load(); got == 0 {

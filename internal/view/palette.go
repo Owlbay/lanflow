@@ -1,6 +1,7 @@
 package view
 
 import (
+	"errors"
 	"runtime"
 	"sort"
 	"strconv"
@@ -120,7 +121,16 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 			job("refresh", "重启内核", i18n.T("内核已重启"), "restart core mihomo", api.RestartCore)
 		}
 		job("power", "停止内核", "", "stop core mihomo", api.StopCore)
-		job("bolt", "测试全部节点延迟", i18n.T("测速完成"), "delay latency test all", api.TestAllDelays)
+		job("bolt", "测试全部节点延迟", "", "delay latency test all", func() error {
+			err := api.TestAllDelays()
+			if errors.Is(err, app.ErrDelayTestsCancelled) {
+				return nil // stopped, on a page that shows it
+			}
+			if err == nil {
+				s.toast(env.Note{Title: i18n.T("测速完成")})
+			}
+			return err
+		})
 		if hasUpdatableProxyProviders(api.ProxyProviders()) {
 			job("refresh", "批量更新代理集合", i18n.T("代理集合已更新"), i18n.Both("代理集合")+" update all proxy providers", api.UpdateAllProxyProviders)
 		}

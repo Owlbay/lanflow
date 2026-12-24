@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"lanflow/internal/app"
 	"lanflow/internal/model"
 	"lanflow/internal/rpc"
 )
@@ -38,12 +39,12 @@ func TestCancelOverTheSameConnection(t *testing.T) {
 			}
 		}
 	}
-	back := func(ch <-chan error) {
+	back := func(ch <-chan error, want error) {
 		t.Helper()
 		select {
 		case err := <-ch:
-			if err != nil {
-				t.Fatal(err)
+			if err != want {
+				t.Fatalf("returned %v, want %v", err, want)
 			}
 		case <-time.After(time.Second):
 			t.Fatal("not back a second after the cancel")
@@ -56,7 +57,7 @@ func TestCancelOverTheSameConnection(t *testing.T) {
 	if err := c.CancelStart(); err != nil {
 		t.Fatal(err)
 	}
-	back(done)
+	back(done, nil)
 	if st := c.Status(); st.Core != model.CoreStopped {
 		t.Fatalf("status = %+v", st)
 	}
@@ -69,7 +70,7 @@ func TestCancelOverTheSameConnection(t *testing.T) {
 	if err := c.CancelDelayTests(); err != nil {
 		t.Fatal(err)
 	}
-	back(done)
+	back(done, app.ErrDelayTestsCancelled)
 	px := c.Proxies()
 	if px.TestDone != 0 || px.TestTotal != 0 {
 		t.Fatalf("progress = %d/%d", px.TestDone, px.TestTotal)

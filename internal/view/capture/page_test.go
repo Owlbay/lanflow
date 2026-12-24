@@ -298,7 +298,7 @@ func hasCJK(s string) bool {
 // selection.
 func TestConnectionsListedAndDecryptFromRow(t *testing.T) {
 	api := fake.NewInstant()
-	api.ClearCaptureFlows()
+	api.ClearCaptureFlows(0)
 	arg := ""
 	e, _ := testEnv(api, &arg)
 	p := New(e)

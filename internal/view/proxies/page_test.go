@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
@@ -1708,7 +1709,7 @@ func TestSpeedTestElsewhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, "end of the test", func() bool { return tt.HasText("全部测速") })
-	if err := <-done; err != nil {
+	if err := <-done; err != app.ErrDelayTestsCancelled {
 		t.Fatal(err)
 	}
 

@@ -12,7 +12,7 @@ import (
 
 var trayModes = []model.Mode{model.ModeRule, model.ModeGlobal, model.ModeDirect}
 
-func (p *trayPanel) controlsCard(c *ui.Context, st model.Status, set model.Settings, capSt model.CaptureStatus, pc, pp, pt *bool, pm *model.Mode) {
+func (p *trayPanel) controlsCard(c *ui.Context, st model.Status, set model.Settings, capSt model.CaptureStatus, pc, pp *bool, pm *model.Mode) {
 	api := p.h.hostAPI()
 	run := st.Core == model.CoreRunning
 	busy := st.Core == model.CoreStarting || st.Core == model.CoreMissing
@@ -31,8 +31,9 @@ func (p *trayPanel) controlsCard(c *ui.Context, st model.Status, set model.Setti
 	}
 	tunOn := st.TUN
 	tunSw := env.SwitchOf(tunOn)
-	if pt != nil {
-		tunSw = turningTo(*pt)
+	tunTurning := st.TUNChanging != ""
+	if tunTurning {
+		tunSw = turningTo(st.TUNChanging == "on")
 	}
 	mode := st.Mode
 	if pm != nil {
@@ -88,8 +89,8 @@ func (p *trayPanel) controlsCard(c *ui.Context, st model.Status, set model.Setti
 			})
 
 			note = turningNote(tunSw)
-			p.toggleTile(c, "tun", "tun", i18n.T("TUN 模式"), cmp.Or(note, i18n.T("接管系统全部流量")), note, tunSw, busy && pt == nil, func() {
-				if pt != nil {
+			p.toggleTile(c, "tun", "tun", i18n.T("TUN 模式"), cmp.Or(note, i18n.T("接管系统全部流量")), note, tunSw, busy && !tunTurning, func() {
+				if tunTurning {
 					return
 				}
 				next := !tunOn
@@ -97,16 +98,7 @@ func (p *trayPanel) controlsCard(c *ui.Context, st model.Status, set model.Setti
 					p.openWindow(OpenTUN)
 					return
 				}
-				p.mu.Lock()
-				p.pendingTUN = &next
-				p.mu.Unlock()
-				p.runWithClear(func() error {
-					return api.SetTUN(next)
-				}, func() {
-					p.mu.Lock()
-					p.pendingTUN = nil
-					p.mu.Unlock()
-				})
+				p.runWithClear(func() error { return switchTUN(api, next) }, nil)
 			})
 		})
 

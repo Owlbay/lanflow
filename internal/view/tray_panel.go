@@ -61,7 +61,6 @@ type trayPanel struct {
 	coreCalls       int
 	pendingCapture  bool // HTTPS 解密 is being turned off
 	pendingProxy    *bool
-	pendingTUN      *bool
 	pendingMode     *model.Mode
 	pendingGroup    string
 	pendingNode     string
@@ -205,7 +204,7 @@ func (p *trayPanel) View(c *ui.Context) {
 	extra := p.h.extraItems()
 
 	p.mu.Lock()
-	pc, pp, pt, pm := p.pendingCore, p.pendingProxy, p.pendingTUN, p.pendingMode
+	pc, pp, pm := p.pendingCore, p.pendingProxy, p.pendingMode
 	pGroup, pNode := p.pendingGroup, p.pendingNode
 	pFixGroup, pFix := p.pendingFixGroup, p.pendingFix
 	p.mu.Unlock()
@@ -229,7 +228,7 @@ func (p *trayPanel) View(c *ui.Context) {
 		if len(extra) > 0 {
 			p.consentBanner(c, extra)
 		}
-		p.controlsCard(c, st, set, capSt, pc, pp, pt, pm)
+		p.controlsCard(c, st, set, capSt, pc, pp, pm)
 		p.nodesCard(c, st, conn, px, set.CaptureEnabled || capSt.Enabled, len(extra) > 0, pGroup, pNode, pFixGroup, pFix)
 		p.subscriptionCard(c, subs)
 		p.footer(c, st)

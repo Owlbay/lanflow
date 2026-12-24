@@ -44,7 +44,7 @@ func TestStoreIgnoresRecordsThatLeftTheRing(t *testing.T) {
 				s.add(model.CaptureFlow{})
 			}
 		}},
-		{"cleared", func(s *store) { s.clear() }},
+		{"cleared", func(s *store) { s.clear(0) }},
 	} {
 		s := newStore(3, 1<<10, 1<<20, "", 0)
 		r := s.add(model.CaptureFlow{Host: "stream.test"})
@@ -124,7 +124,7 @@ func TestStoreSpillSpaceIsReclaimed(t *testing.T) {
 	if last.dropped {
 		t.Fatal("the newest record's body was dropped")
 	}
-	s.clear()
+	s.clear(0)
 	if _, spillUsed, _ := s.stats(); spillUsed != 0 || len(spillFiles(t, dir)) != 0 {
 		t.Fatalf("after clear: %d bytes, files %v", spillUsed, spillFiles(t, dir))
 	}
@@ -225,7 +225,7 @@ func TestStoreAsyncSpillAndConcurrentDetail(t *testing.T) {
 		t.Fatalf("spillUsed %d exceeds limit %d", spillUsed, spillLimit)
 	}
 
-	s.clear()
+	s.clear(0)
 	if files := spillFiles(t, dir); len(files) != 0 {
 		t.Fatalf("spill files left after clear: %v", files)
 	}

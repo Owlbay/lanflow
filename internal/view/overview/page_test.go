@@ -325,7 +325,7 @@ type slowTests struct {
 	stop chan struct{}
 }
 
-func (a *slowTests) TestAllDelays() error { <-a.stop; return nil }
+func (a *slowTests) TestAllDelays() error { <-a.stop; return app.ErrDelayTestsCancelled }
 func (a *slowTests) CancelDelayTests() error {
 	close(a.stop)
 	return nil

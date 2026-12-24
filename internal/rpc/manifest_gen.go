@@ -42,7 +42,7 @@ var apiMethods = []Method{
 	{Name: "RestartCore", Error: true, Level: LevelWrite},
 	{Name: "CancelStart", Error: true, Level: LevelWrite, Doc: "CancelStart gives up the start or restart of the core in progress and returns at once; without one it does nothing. The StartCore or RestartCore given up returns nil once everything it did is undone: Status() says CoreStopped with no error, and the system proxy Lanflow set is off. A StartCore called after CancelStart is not affected."},
 	{Name: "SetSystemProxy", Params: []Param{{Name: "on", Type: "bool"}}, Error: true, Level: LevelWrite, Doc: "on starts the core first if needed"},
-	{Name: "SetTUN", Params: []Param{{Name: "on", Type: "bool"}}, Error: true, Level: LevelWrite, Doc: "requires the helper; returns ErrHelperRequired if missing"},
+	{Name: "SetTUN", Params: []Param{{Name: "on", Type: "bool"}}, Error: true, Level: LevelWrite, Doc: "SetTUN requires the helper and returns ErrHelperRequired without it. Until it returns, Status().TUNChanging says where it takes TUN, and another call returns ErrTUNChanging at once."},
 	{Name: "TUNHelperInstalled", Results: []string{"bool"}, Level: LevelRead},
 	{Name: "InstallTUNHelper", Error: true, Level: LevelDanger, Doc: "prompts for administrator rights"},
 	{Name: "UninstallTUNHelper", Error: true, Level: LevelDanger, Doc: "prompts for administrator rights"},
@@ -52,8 +52,8 @@ var apiMethods = []Method{
 	{Name: "UnfixProxy", Params: []Param{{Name: "group", Type: "string"}}, Error: true, Level: LevelWrite},
 	{Name: "TestGroupDelay", Params: []Param{{Name: "group", Type: "string"}}, Error: true, Level: LevelRead, Doc: "returns when done; Proxies() shows Testing meanwhile"},
 	{Name: "TestProxyDelay", Params: []Param{{Name: "name", Type: "string"}}, Error: true, Level: LevelRead},
-	{Name: "TestAllDelays", Error: true, Level: LevelRead},
-	{Name: "CancelDelayTests", Error: true, Level: LevelRead, Doc: "CancelDelayTests ends every delay test in progress (the three above; their calls return nil). Results that arrived stay; the other nodes keep the delay they had, not a timeout."},
+	{Name: "TestAllDelays", Error: true, Level: LevelRead, Doc: "TestAllDelays returns when every node is done, or ErrDelayTestsCancelled when CancelDelayTests ended it before that."},
+	{Name: "CancelDelayTests", Error: true, Level: LevelRead, Doc: "CancelDelayTests ends every delay test in progress (the three above; the calls of the first two return nil). Results that arrived stay; the other nodes keep the delay they had, not a timeout."},
 	{Name: "SuggestPort", Results: []string{"int"}, Error: true, Level: LevelRead, Doc: "SuggestPort returns a mixed port that is free now and is none of the other ports set, searching upwards from the current one plus one. It changes nothing (Status().CoreErrorKind == model.CoreErrorPort)."},
 	{Name: "SetMainGroup", Params: []Param{{Name: "group", Type: "string"}}, Error: true, Level: LevelWrite},
 	{Name: "ProxyProviders", Results: []string{"[]model.ProxyProvider"}, Level: LevelRead, Doc: "proxy-providers (代理集合), by name; changes emit TopicProxies"},
@@ -198,7 +198,7 @@ var apiMethods = []Method{
 	{Name: "SaveCaptureSettings", Params: []Param{{Name: "s", Type: "model.CaptureSettings"}}, Error: true, Level: LevelDanger, Doc: "SaveCaptureSettings stores the selection; a running capture follows."},
 	{Name: "AddCaptureDomain", Params: []Param{{Name: "host", Type: "string"}, {Name: "enable", Type: "bool"}}, Error: true, Level: LevelDanger, Doc: "AddCaptureDomain adds a host to the selection (and turns on)."},
 	{Name: "AddCaptureApp", Params: []Param{{Name: "processPath", Type: "string"}, {Name: "process", Type: "string"}, {Name: "enable", Type: "bool"}}, Error: true, Level: LevelDanger, Doc: "AddCaptureApp adds the program behind a connection (and turns on)."},
-	{Name: "ClearCaptureFlows", Error: true, Level: LevelWrite},
+	{Name: "ClearCaptureFlows", Params: []Param{{Name: "through", Type: "int64"}}, Error: true, Level: LevelWrite, Doc: "ClearCaptureFlows forgets the records with an ID up to through, for good: they do not come back when their connection goes on. Newer ones stay; 0 forgets all."},
 	{Name: "SearchCaptureBodies", Params: []Param{{Name: "query", Type: "string"}}, Results: []string{"[]int64"}, Error: true, Level: LevelUI, Doc: "SearchCaptureBodies searches captured request/response headers, decoded bodies, and WebSocket text frames on the agent, returning matching IDs."},
 	{Name: "SetCaptureRecording", Params: []Param{{Name: "on", Type: "bool"}}, Error: true, Level: LevelWrite, Doc: "SetCaptureRecording pauses (false) or resumes the request list; paused, decryption relays without decrypting or storing anything."},
 	{Name: "ReplayRequest", Params: []Param{{Name: "req", Type: "model.ReplayRequest"}}, Results: []string{"model.ReplayResult"}, Error: true, Level: LevelDanger, Doc: "ReplayRequest sends a recorded request again, edited or not, through the core's mixed port (or directly) and returns the response."},
@@ -728,7 +728,7 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 	case "AddCaptureApp":
 		return []any{}, api.AddCaptureApp(args[0].Interface().(string), args[1].Interface().(string), args[2].Interface().(bool))
 	case "ClearCaptureFlows":
-		return []any{}, api.ClearCaptureFlows()
+		return []any{}, api.ClearCaptureFlows(args[0].Interface().(int64))
 	case "SearchCaptureBodies":
 		r0, err := api.SearchCaptureBodies(args[0].Interface().(string))
 		return []any{r0}, err

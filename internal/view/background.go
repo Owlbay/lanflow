@@ -321,11 +321,14 @@ func (b *Background) quit() {
 }
 
 // setTUN turns TUN on or off; the helper's installation is confirmed in
-// the window first.
+// the window first. While TUN is being switched it does nothing.
 func (b *Background) setTUN(on bool) {
+	if b.api.Status().TUNChanging != "" {
+		return
+	}
 	if on && !b.api.TUNHelperInstalled() {
 		b.showWindow(OpenTUN)
 		return
 	}
-	b.runJob(func() error { return b.api.SetTUN(on) }, "")
+	b.runJob(func() error { return switchTUN(b.api, on) }, "")
 }

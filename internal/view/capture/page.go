@@ -431,10 +431,10 @@ func (p *Page) menu(m *ui.Menu, st model.CaptureStatus) {
 	}
 }
 
-// clearRecords empties the records, with 撤销 (specs/ui-redesign §6). The
-// service can only drop them all, so until the notification goes the page
-// leaves out those there were; the connections in the list are not records
-// and stay.
+// clearRecords empties the records, with 撤销 (specs/ui-redesign §6): the page
+// leaves out those there are now, and the service drops the same ones once
+// the notification goes. What comes meanwhile stays, and so do the
+// connections in the list, which are not records.
 func (p *Page) clearRecords() {
 	e := p.e
 	e.FlushUndo()
@@ -448,7 +448,7 @@ func (p *Page) clearRecords() {
 	p.clears++
 	p.clearKey, p.clearTop = fmt.Sprint("capture:records:", p.clears), top
 	p.clearBodySearch()
-	e.Undoable(env.Undo{Key: p.clearKey, Title: i18n.T("抓包记录已清空"), Commit: e.API.ClearCaptureFlows})
+	e.Undoable(env.Undo{Key: p.clearKey, Title: i18n.T("抓包记录已清空"), Commit: func() error { return e.API.ClearCaptureFlows(top) }})
 }
 
 // cut is the newest record 清空记录 leaves out while it can be taken back, 0

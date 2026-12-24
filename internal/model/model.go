@@ -41,6 +41,10 @@ type Status struct {
 
 	SystemProxy  bool // the system proxy currently points at Lanflow and Lanflow set it
 	TUN          bool // TUN is enabled in the running config
+	// TUNChanging is where API.SetTUN is taking TUN, from the call until it
+	// returns: "on" or "off", "" when none is under way. The other ways TUN
+	// comes or goes (a start of the core, saved settings) do not set it.
+	TUNChanging  string
 	TUNAvailable bool // the privileged helper is installed and reachable
 	// HelperReinstall: a helper is installed but of another version or
 	// protocol than this app ships, so TUN needs a reinstall.

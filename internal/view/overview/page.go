@@ -30,7 +30,6 @@ type Page struct {
 	pendingMode   *model.Mode
 	probing       bool
 	testingAll    bool   // 全部测速 was started here and goes on
-	testsStopped  bool   // and was stopped here
 	updatingSub   bool   // header 更新订阅 (all) running
 	updatingSubID string // subscription ID the header updates
 	restarting    bool   // 重启内核 running
@@ -272,22 +271,24 @@ func (p *Page) currentSub() *model.Subscription {
 }
 
 // testAllDelays tests all nodes and, as this page shows no node, notifies how
-// many answered.
+// many answered, unless the test was stopped.
 func (p *Page) testAllDelays() {
 	p.mu.Lock()
 	if p.testingAll {
 		p.mu.Unlock()
 		return
 	}
-	p.testingAll, p.testsStopped = true, false
+	p.testingAll = true
 	p.mu.Unlock()
 	p.e.Run(func() error {
 		err := p.e.API.TestAllDelays()
 		p.mu.Lock()
 		p.testingAll = false
-		stopped := p.testsStopped
 		p.mu.Unlock()
-		if err != nil || stopped {
+		if errors.Is(err, app.ErrDelayTestsCancelled) {
+			return nil // stopped, here or on another page: there is no outcome
+		}
+		if err != nil {
 			return err
 		}
 		if ok, timeout := tally(p.e.API.Proxies()); ok+timeout > 0 {
@@ -298,12 +299,7 @@ func (p *Page) testAllDelays() {
 }
 
 // cancelTests ends the tests under way. The results that came stay.
-func (p *Page) cancelTests() {
-	p.mu.Lock()
-	p.testsStopped = true
-	p.mu.Unlock()
-	p.e.Run(p.e.API.CancelDelayTests, "")
-}
+func (p *Page) cancelTests() { p.e.Run(p.e.API.CancelDelayTests, "") }
 
 // tally counts the nodes that answered their last test, and those that did
 // not.

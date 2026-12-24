@@ -26,11 +26,23 @@ import (
 type clearsAPI struct {
 	*fake.Fake
 	cleared atomic.Int32
+	through atomic.Int64 // the last one's
+
+	later atomic.Pointer[model.CaptureFlow] // a record that came since
 }
 
-func (a *clearsAPI) ClearCaptureFlows() error {
+func (a *clearsAPI) CaptureFlows() []model.CaptureFlow {
+	fs := a.Fake.CaptureFlows()
+	if f := a.later.Load(); f != nil {
+		fs = append(fs, *f)
+	}
+	return fs
+}
+
+func (a *clearsAPI) ClearCaptureFlows(through int64) error {
 	a.cleared.Add(1)
-	return a.Fake.ClearCaptureFlows()
+	a.through.Store(through)
+	return a.Fake.ClearCaptureFlows(through)
 }
 
 // newShell is the app's window on 抓包.
@@ -88,6 +100,36 @@ func TestClearUndo(t *testing.T) {
 	}
 	if n := api.cleared.Load(); n != 1 || len(api.CaptureFlows()) != 0 || tt.HasText(record) {
 		t.Fatalf("dropped %d times, %d left: %q", n, len(api.CaptureFlows()), tt.Texts())
+	}
+}
+
+// TestClearKeepsLaterRecords: 清空记录 is about the records there were at the
+// click; one that comes while it can be taken back shows, and is not dropped
+// with them.
+func TestClearKeepsLaterRecords(t *testing.T) {
+	const record, later = "login.example.com", "later.example.com"
+	api, tt := newShell(t, 1180, 780)
+	fs := api.CaptureFlows()
+	last := fs[len(fs)-1]
+	click(t, tt, "更多")
+	click(t, tt, "清空记录")
+	api.later.Store(&model.CaptureFlow{ID: last.ID + 1, Start: last.Start, Host: later, Port: 443, Proto: "tls", Done: true})
+	if err := api.SetCaptureRecording(true); err != nil { // an event of the records
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText(later) || tt.HasText(record) || api.cleared.Load() != 0 {
+		t.Fatalf("while it can be taken back: %q", tt.Texts())
+	}
+	for range 20 {
+		tt.Advance(time.Second)
+		tt.Frame()
+	}
+	if n, through := api.cleared.Load(), api.through.Load(); n != 1 || through != last.ID {
+		t.Errorf("dropped %d times, up to %d, want once up to %d", n, through, last.ID)
+	}
+	if !tt.HasText(later) || tt.HasText(record) {
+		t.Errorf("after it: %q", tt.Texts())
 	}
 }
 

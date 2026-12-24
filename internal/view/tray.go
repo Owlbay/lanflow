@@ -267,7 +267,7 @@ func (tr *tray) refreshMenuWith(force bool, st model.Status, px model.ProxySnaps
 	g, ok := mainGroup(px, st)
 	extra := tr.h.extraItems()
 	var sig strings.Builder
-	fmt.Fprintf(&sig, "%s|%v|%v|%s|%s|%s|%s|%v|%d|", st.Core, st.SystemProxy, st.TUN, st.Mode, st.CurrentSubscription, acc, i18n.Lang(), capOn, len(extra))
+	fmt.Fprintf(&sig, "%s|%v|%v|%s|%s|%s|%s|%s|%v|%d|", st.Core, st.SystemProxy, st.TUN, st.TUNChanging, st.Mode, st.CurrentSubscription, acc, i18n.Lang(), capOn, len(extra))
 	for _, it := range extra {
 		sig.WriteString(it.Label + ";")
 	}
@@ -490,7 +490,7 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 				}
 				h.runJob(func() error { return api.SetSystemProxy(on) }, msg)
 			}},
-		{ID: "tun", Label: i18n.T("TUN 模式"), Type: mygo.MenuItemCheckbox, Checked: st.TUN, Disabled: busy,
+		{ID: "tun", Label: i18n.T("TUN 模式"), Type: mygo.MenuItemCheckbox, Checked: st.TUN, Disabled: busy || st.TUNChanging != "",
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
 				h.setTUN(it.Checked)
 			}},

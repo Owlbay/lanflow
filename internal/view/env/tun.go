@@ -13,18 +13,26 @@ import (
 // systemd service.
 func NoTUNHelper(e *Env) bool { return e.Linux }
 
-// tunJobs holds, for each window that is switching TUN or installing its
-// helper, where that takes the switch. An entry goes with its job.
+// tunJobs holds, for each window that asked for TUN to be switched or its
+// helper installed, where that takes the switch: the service knows of the
+// former only once the call reaches it, and of the latter not at all. An
+// entry goes with its job.
 var tunJobs = struct {
 	sync.Mutex
 	way map[*Env]SwitchState
 }{way: map[*Env]SwitchState{}}
 
-// TUNTurning reports whether TUN is being switched or its helper installed,
-// asked for on whatever page, by a shortcut or in the tray, and where that
-// takes the switch: SwitchOff when it leaves TUN as it is. Safe from any
-// goroutine.
+// TUNTurning reports whether TUN is being switched, asked for on whatever
+// page, by a shortcut, in the tray or by another program (Status.TUNChanging),
+// or its helper installed from this window, and where that takes the switch:
+// SwitchOff when it leaves TUN as it is. Safe from any goroutine.
 func (e *Env) TUNTurning() (way SwitchState, busy bool) {
+	switch e.API.Status().TUNChanging {
+	case "on":
+		return SwitchTurningOn, true
+	case "off":
+		return SwitchTurningOff, true
+	}
 	tunJobs.Lock()
 	defer tunJobs.Unlock()
 	way, busy = tunJobs.way[e]
@@ -33,8 +41,12 @@ func (e *Env) TUNTurning() (way SwitchState, busy bool) {
 
 // runTUN runs a job of TUN unless one is under way, which cannot be called
 // off. done has its outcome on the UI thread; without one a notification
-// tells it, okMsg for a success.
+// tells it, okMsg for a success. Neither does when another program switched
+// TUN first: its switch shows by itself.
 func (e *Env) runTUN(way SwitchState, job func() error, okMsg string, done func(err error)) {
+	if _, busy := e.TUNTurning(); busy {
+		return
+	}
 	tunJobs.Lock()
 	_, busy := tunJobs.way[e]
 	if !busy {
@@ -50,6 +62,7 @@ func (e *Env) runTUN(way SwitchState, job func() error, okMsg string, done func(
 		delete(tunJobs.way, e)
 		tunJobs.Unlock()
 		switch {
+		case errors.Is(err, app.ErrTUNChanging):
 		case done != nil:
 			done(err)
 		case err != nil:

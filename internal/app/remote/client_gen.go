@@ -922,8 +922,8 @@ func (cl *Client) AddCaptureApp(processPath string, process string, enable bool)
 	return
 }
 
-func (cl *Client) ClearCaptureFlows() (err error) {
-	err = cl.call("ClearCaptureFlows", nil)
+func (cl *Client) ClearCaptureFlows(through int64) (err error) {
+	err = cl.call("ClearCaptureFlows", []any{through})
 	return
 }
 

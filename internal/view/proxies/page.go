@@ -5,6 +5,7 @@
 package proxies
 
 import (
+	"errors"
 	"image"
 	"maps"
 	"slices"
@@ -648,6 +649,9 @@ func (p *Page) test(what string, job func() error) {
 	p.mu.Unlock()
 	p.e.Run(func() error {
 		err := job()
+		if errors.Is(err, app.ErrDelayTestsCancelled) {
+			err = nil // the results that came show
+		}
 		p.testOver(func() {
 			delete(p.testing, what)
 			p.tested[what] = err == nil

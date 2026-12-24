@@ -3,6 +3,7 @@ package view
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -516,6 +517,7 @@ type traySlowAPI struct {
 	*fake.Fake
 	release                                           chan struct{}
 	starts, stops, cancels, captures, proxies, tunned chan struct{}
+	tunChanging                                       atomic.Value // Status.TUNChanging, a string
 }
 
 func newTraySlowAPI() *traySlowAPI {
@@ -535,8 +537,21 @@ func (a *traySlowAPI) StopCore() error           { return a.slow(a.stops) }
 func (a *traySlowAPI) CancelStart() error        { a.cancels <- struct{}{}; return nil }
 func (a *traySlowAPI) SetCapture(bool) error     { return a.slow(a.captures) }
 func (a *traySlowAPI) SetSystemProxy(bool) error { return a.slow(a.proxies) }
-func (a *traySlowAPI) SetTUN(bool) error         { return a.slow(a.tunned) }
-func (a *traySlowAPI) TUNHelperInstalled() bool  { return true }
+func (a *traySlowAPI) SetTUN(on bool) error {
+	if on {
+		a.tunChanging.Store("on")
+	} else {
+		a.tunChanging.Store("off")
+	}
+	defer a.tunChanging.Store("")
+	return a.slow(a.tunned)
+}
+func (a *traySlowAPI) Status() model.Status {
+	st := a.Fake.Status()
+	st.TUNChanging, _ = a.tunChanging.Load().(string)
+	return st
+}
+func (a *traySlowAPI) TUNHelperInstalled() bool { return true }
 
 func waitCall(t *testing.T, called chan struct{}, name string) {
 	t.Helper()
@@ -659,17 +674,25 @@ func TestTrayPanelSlowSwitchWhileCoreStarts(t *testing.T) {
 	on := true
 	for _, tc := range []struct {
 		label, tip string
-		pending    **bool
+		turn       func(turning bool)
 	}{
-		{"系统代理", "CmdOrCtrl+Shift+S", &p.pendingProxy},
-		{"TUN 模式", "接管系统全部流量", &p.pendingTUN},
+		{"系统代理", "CmdOrCtrl+Shift+S", func(turning bool) {
+			if p.pendingProxy = nil; turning {
+				p.pendingProxy = &on
+			}
+		}},
+		{"TUN 模式", "接管系统全部流量", func(turning bool) {
+			if api.st.TUNChanging = ""; turning {
+				api.st.TUNChanging = "on"
+			}
+		}},
 	} {
 		for _, turning := range []bool{false, true, false} {
 			tip := tc.tip
-			*tc.pending = nil
 			if turning {
-				*tc.pending, tip = &on, "正在开启…"
+				tip = "正在开启…"
 			}
+			tc.turn(turning)
 			tt.Frame()
 			info, ok := tt.AccessByRole(ui.RoleSwitch, tc.label)
 			if !ok || info.Disabled == turning || info.Mixed != turning || info.Description != tip {
