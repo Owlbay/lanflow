@@ -110,18 +110,34 @@ func (p *Page) phoneMode(c *ui.Context, st model.Status) {
 // splitCard is how much of the speed goes through nodes and how much direct.
 func (p *Page) splitCard(c *ui.Context, st model.Status) {
 	k, z := env.Tokens(c), env.Sizes(c)
-	line := func(col ui.Color, label string, up, down int64) {
+	// Each way's speeds are a column, as wide as the wider of the two; they
+	// wrap with enlarged text, and are none.
+	column := func(a, b string) (w float32) {
+		if env.TextScale(c) > 1 {
+			return 0
+		}
+		size, weight := env.TextStyle(c, env.TextCaption)
+		for _, s := range []string{a, b} {
+			own, _ := c.MeasureText(0, ui.Span{Text: s, Size: size, Weight: weight, Features: "tnum"})
+			w = max(w, own+1)
+		}
+		return w
+	}
+	down := func(b int64) string { return "↓ " + env.FmtSpeed(b) }
+	up := func(b int64) string { return "↑ " + env.FmtSpeed(b) }
+	downW, upW := column(down(st.ProxyDown), down(st.DirectDown)), column(up(st.ProxyUp), up(st.DirectUp))
+	line := func(col ui.Color, label, down, up string) {
 		ui.Row(c).Gap(12).GapY(2).Wrap().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 			legend(c, col, label, "")
 			ui.Row(c).Gap(12).GapY(2).Wrap().Children(func() {
-				env.Num(c, env.TextCaption, "↓ "+env.FmtSpeed(down)).SingleLine().Shrink(0)
-				env.Num(c, env.TextCaption, "↑ "+env.FmtSpeed(up)).TextColor(k.Muted).SingleLine().Shrink(0)
+				env.Num(c, env.TextCaption, down).SingleLine().Shrink(0).MinWidth(downW).TextAlign(ui.End)
+				env.Num(c, env.TextCaption, up).TextColor(k.Muted).SingleLine().Shrink(0).MinWidth(upW).TextAlign(ui.End)
 			})
 		})
 	}
 	env.Card(c.Key("split")).Padding(12, z.CardPad).Gap(8).Children(func() {
-		line(k.Main, i18n.T("代理"), st.ProxyUp, st.ProxyDown)
-		line(k.Direct, i18n.T("直连"), st.DirectUp, st.DirectDown)
+		line(k.Main, i18n.T("代理"), down(st.ProxyDown), up(st.ProxyUp))
+		line(k.Direct, i18n.T("直连"), down(st.DirectDown), up(st.DirectUp))
 	})
 }
 

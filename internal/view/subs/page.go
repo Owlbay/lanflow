@@ -477,7 +477,7 @@ func names(c *ui.Context, s model.Subscription) {
 		case "file":
 			from = i18n.T("本地文件")
 		case model.SourceAggregate:
-			from = i18n.T("聚合订阅")
+			from = i18n.T("聚合订阅|类型")
 		}
 		if from != "" {
 			env.OneLine(c, env.Text(c, env.TextCaption, from)).TextColor(env.Tokens(c).Muted)

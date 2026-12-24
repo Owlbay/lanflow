@@ -8,6 +8,7 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 // settingsSnapshots are those of 设置 and its dialogs.
@@ -54,8 +55,15 @@ var settingsSnapshots = []snapshot{
 		clickScrolled(t, tt, i18n.T("管理备份…"))
 	}},
 	{name: "dialog-hosts", page: env.Settings, arg: "dns", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		if err := tt.Click(i18n.T("编辑…")); err != nil {
-			t.Logf("hosts: %v", err)
+		clickScrolled(t, tt, i18n.T("由澜流接管")) // the subscription's are not edited
+		tt.Frame()
+		envtest.ScrollIntoView(t, tt, i18n.T("编辑…"))
+		tt.Scroll(600, 400, 0, 100) // from under the bar with 应用
+		tt.Frame()
+		clickScrolled(t, tt, i18n.T("编辑…"))
+		tt.Frame()
+		if _, ok := tt.AccessByRole(ui.RoleDialog, i18n.T("自定义 hosts")); !ok {
+			t.Fatalf("no dialog: %q", tt.Texts())
 		}
 	}},
 }

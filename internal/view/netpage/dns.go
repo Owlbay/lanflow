@@ -51,7 +51,7 @@ func (p *Page) currentDNS(c *ui.Context) {
 		env.Text(c, env.TextCaption, i18n.T("当前 DNS")).TextColor(env.Tokens(c).Muted).SingleLine().Shrink(0)
 		env.Text(c, env.TextCaption, dnsStatusText(p.effDNS)).Shrink(1)
 		if l := p.e.GoLink(c, i18n.T("更改"), i18n.Tf("更改%s", "DNS"), env.Settings, "dns"); p.e.Touch {
-			l.Padding(16, 12)
+			l.Padding(16, 12).Margin(0, 0, 0, -12) // its words start the line they wrap to
 		}
 	})
 }

@@ -211,7 +211,7 @@ func (p *Page) table(c *ui.Context, rows []model.CaptureFlow, st model.CaptureSt
 	})
 }
 
-// rowLabel names a row for screen readers.
+// rowLabel names a row for screen readers, and is the tip of its address.
 func rowLabel(f model.CaptureFlow) string { return f.Host + redact.Path(f.Path) }
 
 // widestFigures are the widest texts of the columns of figures.
@@ -407,9 +407,10 @@ func (p *Page) cell(c *ui.Context, f model.CaptureFlow, col ui.TableColumn, line
 		case "result":
 			p.result(c, f, st)
 		case "host":
-			env.Text(c, env.TextBodyStrong, f.Host).SingleLine().Shrink(0).MaxWidthPercent(100)
+			whole := rowLabel(f)
+			env.Text(c, env.TextBodyStrong, f.Host).SingleLine().Shrink(0).MaxWidthPercent(100).Tooltip(whole)
 			if path := redact.Path(f.Path); path != "" && (!p.e.Touch || p.pathFits(c, f.Host, path)) {
-				path := env.Text(c, env.TextCaption, path).TextColor(k.Muted).SingleLine().Shrink(1).MinWidth(0)
+				path := env.Text(c, env.TextCaption, path).TextColor(k.Muted).SingleLine().Shrink(1).MinWidth(0).Tooltip(whole)
 				if p.e.Touch { // no pointer shows the rest: its end tells more than its middle
 					path.TruncateMiddle()
 				}

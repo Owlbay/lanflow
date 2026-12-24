@@ -69,7 +69,14 @@ func (kit) Row(c *ui.Context, label, desc string, control func()) {
 	row.Children(func() {
 		lc := ui.Column(c).Gap(2).Shrink(1)
 		if narrow {
-			lc.Grow(1).Basis(labelWidth)
+			// A label alone that needs less leaves the rest to the control.
+			keep := float32(labelWidth)
+			if desc == "" && env.TextScale(c) == 1 {
+				size, weight := env.TextStyle(c, env.TextBodyStrong)
+				w, _ := c.MeasureText(0, ui.Span{Text: label, Size: size, Weight: weight})
+				keep = min(keep, w+1)
+			}
+			lc.Grow(1).Basis(keep)
 		}
 		lc.Children(func() {
 			env.Text(c, env.TextBodyStrong, label)
@@ -145,8 +152,6 @@ func (kit) Tag(c *ui.Context, text, kind string) { env.Tag(c, text, kind) }
 // Delay draws a latency label colored by env.DelayKind; while testing, the
 // old one breathes, or a spinner turns where there is none.
 func (kit) Delay(c *ui.Context, ms int, testing bool) { env.Delay(c, ms, testing) }
-
-// Dot draws a status dot.
 
 // Mark draws the outcome of a check in a box of env.MarkSize.
 func (kit) Mark(c *ui.Context, kind string) {

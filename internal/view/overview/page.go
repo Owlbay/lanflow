@@ -148,7 +148,7 @@ func (p *Page) cards(c *ui.Context, st model.Status) {
 	}
 
 	sc.Children(func() {
-		page := ui.Column(c).MinHeight(room.H).Padding(4, z.PagePad, z.PagePad, z.PagePad).Gap(z.CardGap)
+		page := ui.Column(c).MinHeight(room.H).Padding(0, z.PagePad, z.PagePad, z.PagePad).Gap(z.CardGap)
 		page.Children(func() {
 			p.coreBanners(c, st)
 			if env.TextScale(c) >= 1.5 { // enlarged text: no small cards side by side

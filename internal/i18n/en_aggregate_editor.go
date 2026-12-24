@@ -156,7 +156,7 @@ func init() {
 			"可视化":                "Visual",
 			"预览方式":               "Preview as",
 			"节点|计数":              "Nodes",
-			"导入澜流":               "Import",
+			"导入澜流":               "Save",
 			"保存到澜流":              "Save",
 			"订阅流量：已用 %s / %s GB": "Subscription traffic: %s / %s GB used",
 			"默认：%s":              "Default: %s",
