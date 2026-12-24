@@ -813,7 +813,6 @@ func sameInk(a, b *image.RGBA, r ui.Rect) bool {
 // enlarged by the system.
 func TestShellNamesWhole(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	perPoint := linesHeight(t, "Settings", 100, 1000) / 100 // of a line
 	for _, nav := range []struct {
 		name   string
 		w, h   int
@@ -899,10 +898,10 @@ func TestShellNamesWhole(t *testing.T) {
 					status := nav.status * scale
 					if rail && lang == i18n.EN {
 						r, _ := tt.Find("Rule mode")
-						if got := r.H / perPoint; got < nav.status-0.1 || got > status+0.1 {
-							t.Errorf("the rail's texts are of %v, usually %v, ×%v", got, nav.status, scale)
+						if low, high := linesHeight(t, "Rule mode", nav.status, 1000), linesHeight(t, "Rule mode", status, 1000); r.H < low-0.01 || r.H > high+0.01 {
+							t.Errorf("the rail's texts are %v high, usually %v, ×%v %v", r.H, low, scale, high)
 						} else {
-							status = got - 0.1 // rounding
+							status = leastSize(t, "Rule mode", r.H, nav.status, status, 1000)
 						}
 					}
 
@@ -922,9 +921,22 @@ func TestShellNamesWhole(t *testing.T) {
 								text = env.ConnReason(sa.Status())
 							}
 							bar, _ := tt.AccessByRole(ui.RoleButton, i18n.T("状态：回到概览"))
-							whole(text, status, 400, bar.Bounds)
+							mode := ""
 							if core == model.CoreRunning && conn != env.ConnError {
-								whole(i18n.Tf("%s模式", env.ModeName(sa.Status().Mode)), status, 400, bar.Bounds)
+								mode = i18n.Tf("%s模式", env.ModeName(sa.Status().Mode))
+							}
+							// A state is as much smaller too as its longest word needs.
+							size := status
+							if r, _ := tt.Find(text); !rail && lang == i18n.EN && conn != env.ConnError {
+								for _, word := range strings.Fields(text + " " + mode) {
+									for size > nav.status && lineWidth(t, word, size, 400) > r.W {
+										size = max(nav.status, size-0.25)
+									}
+								}
+							}
+							whole(text, size, 400, bar.Bounds)
+							if mode != "" {
+								whole(mode, size, 400, bar.Bounds)
 							}
 						}
 					}

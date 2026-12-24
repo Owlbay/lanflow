@@ -314,6 +314,7 @@ const (
 	cardHighTouch = 92
 	cardPad       = 14
 	cardPadY      = 12
+	cardGap       = 8  // between its two parts
 	tileHigh      = 28 // env.Tile's
 	// The space after the tile, and between the parts of the lower line.
 	tileGap      = 8
@@ -332,7 +333,10 @@ func (p *Page) nodeCard(c *ui.Context, v *groupView, n string, px model.ProxySna
 	if !roomy {
 		high, padY = cardHighTouch, 14
 	}
-	card := ui.Column(c.Key("cell:"+n)).Grow(1).Basis(0).MinWidth(0).MinHeight(high).Padding(cardPadY, cardPad).Gap(8).
+	if phone {
+		high = max(high, phoneCardHigh(c))
+	}
+	card := ui.Column(c.Key("cell:"+n)).Grow(1).Basis(0).MinWidth(0).MinHeight(high).Padding(cardPadY, cardPad).Gap(cardGap).
 		Radius(s.NodeRadius).Background(k.Card)
 	env.Elevate(c, card, env.ElevCard)
 	env.ContextMenu(c, card, func(m *ui.Menu) { p.nodeMenu(c, m, v, it, px) })
@@ -423,6 +427,19 @@ func (p *Page) phoneCardLow(c *ui.Context, card ui.Element, v *groupView, it nod
 		})
 		ui.Row(c).Shrink(0).MarginStart(ui.Auto).PassThrough().Children(func() { p.delayButton(c, it, cardPad, padY, false) })
 	})
+}
+
+// phoneCardHigh is the height of a phone's card with the delay under the
+// protocol (phoneCardLow), which every card has, for the one in use to be no
+// higher: more than cardHighTouch in a font with higher lines than macOS's.
+// Enlarged text makes cards of unlike heights anyway.
+func phoneCardHigh(c *ui.Context) float32 {
+	if env.TextScale(c) > 1 {
+		return 0
+	}
+	size, weight := env.TextStyle(c, env.TextCaption)
+	_, line := c.MeasureText(0, ui.Span{Text: "ms " + i18n.T("超时"), Size: size, Weight: weight}) // a protocol, or a delay
+	return 2*cardPadY + tileHigh + cardGap + 2*line
 }
 
 // shortKind are the protocols with a shorter name in use.

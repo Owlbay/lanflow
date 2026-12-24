@@ -124,11 +124,14 @@ func TestNetCardsLevel(t *testing.T) {
 
 // TestNarrowFactsWhole: where the lines under a name are short of room, the
 // traffic of an aggregate and the date of an override go to the next line, and
-// an aggregate's sources stand under its name.
+// none is cut; an aggregate's sources stand under its name.
 func TestNarrowFactsWhole(t *testing.T) {
 	defer i18n.SetLang(i18n.Lang())
 	under := func(t *testing.T, tt *ui.Tester, upper, lower string) {
 		t.Helper()
+		if one := shownText(tt, upper+" · "+lower); one != nil && !one.cut { // the font leaves room for both
+			return
+		}
 		u, ok := tt.Find(upper)
 		l, ok2 := tt.Find(lower)
 		if !ok || !ok2 || u.X != l.X || l.Y <= u.Y {
@@ -152,10 +155,10 @@ func TestNarrowFactsWhole(t *testing.T) {
 	s.navigate(env.Settings, "override")
 	settlePhone(tt)
 	dates := 0
-	for _, text := range tt.Texts() {
-		if strings.Contains(text, "更新于") {
-			if dates++; !strings.HasPrefix(text, "更新于") {
-				t.Errorf("744: %q on one line, which cuts it", text)
+	for _, e := range layoutOf(tt) {
+		if strings.Contains(e.text, "更新于") {
+			if dates++; e.cut || e.box.X+e.box.W > e.to+0.01 {
+				t.Errorf("744: %v is cut", e)
 			}
 		}
 	}
@@ -172,19 +175,37 @@ func TestCapturePathsTell(t *testing.T) {
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
 	mobile.SetLook(mobile.Cupertino)
 	const path = "/oauth/token"
+	// roomFor reports whether both ends of the path fit beside its host, as wide
+	// as the font has them: in a wide one the host fills the narrowest page's.
+	need := lineWidth(t, "login.example.com", 15, 500) + 8 + lineWidth(t, "/oa…en", 13, 400) // env.TextBodyStrong, TextCaption
+	roomFor := func(tt *ui.Tester) bool {
+		t.Helper()
+		host := shownText(tt, "login.example.com")
+		if host == nil {
+			t.Fatalf("no login.example.com: %q", tt.Texts())
+		}
+		return need <= host.to-host.box.X-10 // the end of the cell
+	}
 	for _, size := range [][2]int{{820, 1180}, {744, 1133}, {1180, 820}} {
 		_, s, tt := newTabletTest(t, size[0], size[1])
 		s.navigate(env.Capture, "")
 		settlePhone(tt)
-		if texts := tt.Texts(); !slices.Contains(texts, path) || slices.Contains(texts, "大小") != (size[0] == 1180) {
-			t.Errorf("%d×%d: %q", size[0], size[1], texts)
+		texts := tt.Texts()
+		if slices.Contains(texts, "大小") != (size[0] == 1180) {
+			t.Errorf("%d×%d: 大小 is not where there is room for it alone: %q", size[0], size[1], texts)
+		}
+		if shown, fits := slices.Contains(texts, path), roomFor(tt); shown != fits {
+			t.Errorf("%d×%d: the path shows: %v, has room: %v: %q", size[0], size[1], shown, fits, texts)
+		}
+		if !slices.Contains(texts, path) && (size[0] != 744 || need < 200) { // 193 in the font of a tablet
+			t.Errorf("%d×%d: no path, which needs %v: %q", size[0], size[1], need, texts)
 		}
 		if size[0] != 1180 {
 			continue
 		}
 		click(t, tt, "login.example.com"+path)
 		settlePhone(tt)
-		if texts := tt.Texts(); slices.Contains(texts, path) || !slices.Contains(texts, "/graphql") {
+		if texts := tt.Texts(); slices.Contains(texts, path) != roomFor(tt) || !slices.Contains(texts, "/graphql") {
 			t.Errorf("beside the detail: %q", texts)
 		}
 	}

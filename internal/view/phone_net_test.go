@@ -117,6 +117,12 @@ func netOn(t *testing.T, a longNodeAPI, w, h int, lang string, scale float32) *u
 // returns where they are. size is its unscaled font size.
 func whole(t *testing.T, tt *ui.Tester, text string, size float32, weight int, scale, right float32) []ui.Rect {
 	t.Helper()
+	return wholeIn(t, tt, text, lineWidth(t, text, size*scale, weight), scale, right)
+}
+
+// wholeIn is whole for a text that needs need, on one line.
+func wholeIn(t *testing.T, tt *ui.Tester, text string, need, scale, right float32) []ui.Rect {
+	t.Helper()
 	var at []ui.Rect
 	for _, a := range tt.AccessAll() {
 		// The chain's numbers are read with what was measured.
@@ -127,7 +133,6 @@ func whole(t *testing.T, tt *ui.Tester, text string, size float32, weight int, s
 	if len(at) == 0 {
 		t.Errorf("no %q in %q", text, tt.Texts())
 	}
-	need := lineWidth(t, text, size*scale, weight)
 	for _, r := range at {
 		if r.H == 0 { // scrolled out of sight
 			continue
@@ -138,6 +143,15 @@ func whole(t *testing.T, tt *ui.Tester, text string, size float32, weight int, s
 		}
 	}
 	return at
+}
+
+// wordWidth is the width s takes uncut on a line of env.Text, which has no
+// figures of one width as lineWidth's have.
+func wordWidth(s string, size float32, weight int) (w float32) {
+	ui.NewTester(func(c *ui.Context) {
+		w, _ = c.MeasureText(0, ui.Span{Text: s, Size: size, Weight: weight})
+	}, 100, 100).Frame()
+	return w
 }
 
 // The chain's numbers are whole on the narrowest phone, however long the
@@ -163,7 +177,9 @@ func TestPhoneChainWhole(t *testing.T) {
 					whole(t, tt, text, size, 500, scale, right)
 				}
 				for _, name := range []string{"路由器", "互联网"} { // a word in English
-					whole(t, tt, i18n.T(name), size, 500, scale, right)
+					// Drawn without the figures' features, which keep the letters of
+					// some fonts further apart.
+					wholeIn(t, tt, i18n.T(name), wordWidth(i18n.T(name), size*scale, 500), scale, right)
 				}
 			}
 		}
@@ -209,7 +225,8 @@ func TestSiteResultsWhole(t *testing.T) {
 }
 
 // TestPhoneSitesRoom: on a 360 wide phone 连通性 has the whole address of each
-// site beside the results, whatever they are, and those stand 8 to 12 apart.
+// site beside the results, whatever they are, and those stand 8 to 12 apart, or as much more as
+// a result is narrower than their column.
 func TestPhoneSitesRoom(t *testing.T) {
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
 		for _, ms := range []int{-1, 1048} {
@@ -233,8 +250,11 @@ func TestPhoneSitesRoom(t *testing.T) {
 			if lang == i18n.EN && ms < 0 {
 				continue // "Failed" is narrower than its column
 			}
-			if gap := at[1].X - (at[0].X + at[0].W); gap < 7.9 || gap > 12 {
-				t.Errorf("%s: %q are %v apart", lang, text, gap)
+			// The columns are as wide as 无法访问: a result narrower than that, as
+			// it is in some fonts, is as much further from the one before it.
+			most := max(12, 8+1+wordWidth(i18n.T("无法访问"), 13, 400)-at[1].W)
+			if gap := at[1].X - (at[0].X + at[0].W); gap < 7.9 || gap > most+0.01 {
+				t.Errorf("%s: %q are %v apart, %v at most", lang, text, gap, most)
 			}
 		}
 	}

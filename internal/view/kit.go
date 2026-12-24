@@ -76,7 +76,9 @@ func (kit) Row(c *ui.Context, label, desc string, control func()) {
 				w, _ := c.MeasureText(0, ui.Span{Text: label, Size: size, Weight: weight})
 				keep = min(keep, w+1)
 			}
-			lc.Grow(1).Basis(keep)
+			// No wider than the row: a long word, as a rule set's name,
+			// breaks where even a line of its own has no room.
+			lc.Grow(1).Basis(keep).MaxWidthPercent(100)
 		}
 		lc.Children(func() {
 			env.Text(c, env.TextBodyStrong, label)

@@ -86,6 +86,26 @@ func clickOnly(key string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
 	return func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) { click(t, tt, i18n.T(key)) }
 }
 
+// clickStrip clicks a segment of the strip called name, which may have to be
+// scrolled to it.
+func clickStrip(name, key string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
+	return func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+		t.Helper()
+		strip, ok := tt.AccessByRole(ui.RoleRadioGroup, i18n.T(name))
+		if !ok {
+			t.Fatalf("no strip %q: %q", i18n.T(name), tt.Texts())
+		}
+		for range 40 {
+			if tt.Click(i18n.T(key)) == nil {
+				return
+			}
+			tt.Scroll(strip.Bounds.X+strip.Bounds.W/2, strip.Bounds.Y+strip.Bounds.H/2, 20, 0)
+			tt.Frame()
+		}
+		click(t, tt, i18n.T(key))
+	}
+}
+
 // clickSegment clicks a segmented control's segment, not the sidebar's page
 // of the same name.
 func clickSegment(key string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {

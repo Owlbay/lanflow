@@ -112,8 +112,8 @@ func TestChainWholeOnPhone(t *testing.T) {
 					if !ok || !ok2 {
 						t.Fatalf("no delay or no 编辑: %q", tt.Texts())
 					}
-					d, e, last := delay.Bounds, edit.Bounds, ui.Rect{}
-					for _, h := range hops {
+					d, e, first, last := delay.Bounds, edit.Bounds, ui.Rect{}, ui.Rect{}
+					for i, h := range hops {
 						last = ui.Rect{}
 						for _, a := range tt.AccessAll() { // the groups' cards above say them too
 							if r := a.Bounds; a.Name == h && r.Y+r.H > d.Y-90 {
@@ -121,13 +121,22 @@ func TestChainWholeOnPhone(t *testing.T) {
 							}
 						}
 						uncut(t, h, last, 17, 400)
+						if i == 0 {
+							first = last
+						}
 					}
 					if e.X+e.W > w || d.Y+d.H/2 != e.Y+e.H/2 {
 						t.Errorf("the delay at %+v, 编辑 at %+v", d, e)
 					}
+					// Beside each other only where the names, 8 around each,
+					// and the arrows, 6 around each, have a line to themselves
+					// before the two buttons and a gap of 6.
+					names := lineWidth(t, strings.Join(hops, ""), 17, 400) + float32(len(hops))*16 +
+						float32(len(hops)-1)*(lineWidth(t, "→", 13, 400)+12)
+					room := d.X - 6 - (first.X - 8)
 					beside := d.Y < last.Y+last.H
-					if want := w == 390 && len(hops) == 2 && hops[0] == "香港 01"; lang == i18n.EN && beside != want {
-						t.Errorf("the delay at %+v, the last node at %+v", d, last)
+					if want := names <= room; lang == i18n.EN && beside != want {
+						t.Errorf("the delay at %+v, the last node at %+v, %v wide in %v", d, last, names, room)
 					}
 				})
 			})

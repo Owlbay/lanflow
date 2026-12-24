@@ -50,7 +50,11 @@ func TestNothingCutOff(t *testing.T) {
 			tt := ui.NewTester(envtest.Themed(tc.form, func(c *ui.Context) {
 				for i, x := range want {
 					size, weight := env.TextStyle(c, x.level)
-					natural[i], _ = c.MeasureText(0, ui.Span{Text: x.s, Size: size, Weight: weight, Features: "tnum"})
+					span := ui.Span{Text: x.s, Size: size, Weight: weight, Features: "tnum"}
+					if x.s == i18n.T("今天的流量") { // a title, drawn by env.Text: some fonts set its letters closer
+						span.Features = ""
+					}
+					natural[i], _ = c.MeasureText(0, span)
 				}
 				view(c)
 			}), tc.w, 2000)

@@ -192,8 +192,6 @@ func TestPhoneToastSideways(t *testing.T) {
 func TestPhonePageTops(t *testing.T) {
 	mobileLooks(t, func(t *testing.T) {
 		_, s, tt := newPhoneSketch(t)
-		// The status bar, and the bar with its own room above and below.
-		const want = 47 + 4 + 44 + 12
 		check := func(name string) {
 			t.Helper()
 			settlePhone(tt)
@@ -201,6 +199,13 @@ func TestPhonePageTops(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s: no title: %q", name, tt.Texts())
 			}
+			// The status bar, and the bar, as high as its buttons or a line of
+			// its title, with its own room above and below.
+			size := float32(32)
+			if s.phonePushed() {
+				size = phonePushedTitle
+			}
+			want := 47 + 4 + max(44, linesHeight(t, s.phoneTitle(), size, 1000)) + 12
 			first := &laidOut{box: ui.Rect{Y: 844}} // each has a ground of its own
 			for _, e := range layoutOf(tt) {
 				if e.box.Y < e.top-0.5 {

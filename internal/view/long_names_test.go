@@ -20,7 +20,7 @@ import (
 var longWays = map[string]string{
 	"zh":   "$1 高级专线 流媒体解锁 原生住宅 低延迟 游戏加速 三网优化 全平台通用 企业宽带 不限设备 $2",
 	"en":   "$1 Premium IEPL Dedicated Streaming Unlocked Residential Low Latency Unlimited Devices $2",
-	"flag": "🇸🇬 $1 高级 IEPL 专线 Netflix/ChatGPT 解锁 倍率 x3.0 | 原生住宅 三网优化 | Premium 👨‍👩‍👧 $2",
+	"flag": "🇸🇬 $1 高级 IEPL 专线 Netflix/ChatGPT 解锁 倍率 x3.0 | 原生住宅 三网优化 低延迟 游戏加速 | Premium 👨‍👩‍👧 $2",
 }
 
 var shortName = regexp.MustCompile(`(香港|东京|新加坡|台湾|美国|英国|日本) (\d+)`)

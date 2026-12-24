@@ -17,7 +17,7 @@ var phoneStatsSnapshots = []snapshot{
 	{name: "stats-bar-today", page: env.Stats, prep: chosenBar("本月|短", "最近 30 天")},
 	{name: "stats-domain", page: env.Stats, prep: clickOnly("域名")},
 	{name: "stats-process", page: env.Stats, prep: clickOnly("进程")},
-	{name: "stats-proxy", page: env.Stats, prep: clickOnly("出口")},
+	{name: "stats-proxy", page: env.Stats, prep: clickStrip("统计维度", "出口")},
 	{name: "stats-scrolled", page: env.Stats, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		tt.Scroll(195, 500, 0, 600)
 	}},

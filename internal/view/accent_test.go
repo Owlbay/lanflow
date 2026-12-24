@@ -123,7 +123,6 @@ func (plainAPI) ProcessIcon(string) []byte { return nil }
 // nothing on any page is in the one before.
 func TestAccentLeavesNothingBehind(t *testing.T) {
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
-	mobile.SetLook(mobile.Cupertino)
 	type place struct {
 		page env.Page
 		arg  string
@@ -135,7 +134,13 @@ func TestAccentLeavesNothingBehind(t *testing.T) {
 		name string
 		opts Options
 		w, h int
-	}{{"desktop", Options{Mac: true, Sync: true}, DefaultWidth, DefaultHeight}, {"phone", Options{Mobile: true, Sync: true}, 390, 844}} {
+		look mobile.Look
+	}{
+		{"desktop", Options{Mac: true, Sync: true}, DefaultWidth, DefaultHeight, mobile.Cupertino},
+		{"phone", Options{Mobile: true, Sync: true}, 390, 844, mobile.Cupertino},
+		{"android phone", Options{Mobile: true, Sync: true}, 390, 844, mobile.Material},
+	} {
+		mobile.SetLook(form.look)
 		for _, dark := range []bool{false, true} {
 			shown := false
 			for _, pl := range places {

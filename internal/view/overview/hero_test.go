@@ -95,7 +95,6 @@ func tapSwitch(t *testing.T, tt *ui.Tester, name string) {
 // tablet is an iPad (TestAndroidTabletHasNoCapture).
 func TestConnectStates(t *testing.T) {
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
-	mobile.SetLook(mobile.Cupertino)
 	for _, tc := range []struct {
 		name   string
 		status func(st *model.Status)
@@ -131,6 +130,10 @@ func TestConnectStates(t *testing.T) {
 			func(k *env.TokenSet) ui.Color { return k.Bad }, "off", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			mobile.SetLook(mobile.Automatic)
+			if tc.form == env.FormTablet {
+				mobile.SetLook(mobile.Cupertino)
+			}
 			api, _, r, p, _ := newConn(t, tc.form)
 			api.status = tc.status
 			var k *env.TokenSet

@@ -46,13 +46,23 @@ func TestNodeName(t *testing.T) {
 		},
 	} {
 		for _, scale := range []float32{1, 2} {
+			// Room for the start up to the letter that differs, and as much
+			// at the end, whatever the font: a flag alone may take half.
+			narrow := float32(160)
+			frame(env.FormPhone, false, ui.Preferences{TextScale: scale}, func(c *ui.Context) {
+				size, weight := env.TextStyle(c, env.TextBody)
+				start, _, _ := strings.Cut(name("S", "2"), "S")
+				w, _ := c.MeasureText(0, ui.Span{Text: start + "S", Size: size, Weight: weight})
+				mark, _ := c.MeasureText(0, ui.Span{Text: "…", Size: size, Weight: weight})
+				narrow = max(narrow, 2*w+mark+1)
+			})
 			cut := func(s string) drawn {
-				return draw(scale, 160, func(c *ui.Context) ui.Element {
+				return draw(scale, narrow, func(c *ui.Context) ui.Element {
 					return env.NodeName(c, env.Text(c, env.TextBody, s).SingleLine())
 				})
 			}
 			a := cut(name("S", "2"))
-			if !a.cut || a.box.W > 160.5 {
+			if !a.cut || a.box.W > narrow+0.5 {
 				t.Fatalf("%q at %v is not cut: %+v", name("S", "2"), scale, a.box)
 			}
 			if slices.Equal(a.pix, cut(name("S", "3")).pix) {
@@ -61,10 +71,10 @@ func TestNodeName(t *testing.T) {
 			if slices.Equal(a.pix, cut(name("M", "2")).pix) {
 				t.Errorf("%q at %v: its start does not show", name("S", "2"), scale)
 			}
-			for _, room := range []float32{160, 1390} {
+			for _, room := range []float32{narrow, 1390} {
 				named := draw(scale, room, func(c *ui.Context) ui.Element { return env.NodeName(c, env.Text(c, env.TextBody, name("S", "2"))) })
 				plain := draw(scale, room, func(c *ui.Context) ui.Element { return env.OneLine(c, env.Text(c, env.TextBody, name("S", "2"))) })
-				if room < 200 && scale == 1 {
+				if room == narrow && scale == 1 {
 					continue // cut above
 				}
 				if named.cut || !slices.Equal(named.pix, plain.pix) {

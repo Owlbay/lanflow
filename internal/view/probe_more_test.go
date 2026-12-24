@@ -286,17 +286,40 @@ func TestPhoneCheckSettingsScroll(t *testing.T) {
 	})
 }
 
-// lineWidth is the width s takes uncut in a line of 检测.
-func lineWidth(t *testing.T, s string, size float32, weight int) float32 {
+// lineWidth is the width s takes uncut in a line of 检测. style is what it has
+// but a size, a weight and figures of one width.
+func lineWidth(t *testing.T, s string, size float32, weight int, style ...func(ui.Element)) float32 {
 	t.Helper()
 	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Children(func() { ui.Text(c, s).FontSize(size).FontWeight(weight).FontFeatures("tnum").SingleLine() })
+		ui.Row(c).Children(func() {
+			el := ui.Text(c, s).FontSize(size).FontWeight(weight).FontFeatures("tnum").SingleLine()
+			for _, f := range style {
+				f(el)
+			}
+		})
 	}, 3000, 100)
 	r, ok := tt.Find(s)
 	if !ok {
 		t.Fatalf("cannot measure %q", s)
 	}
 	return r.W
+}
+
+// leastSize is the least size, lo to hi, at which s is as high as h in lines of
+// width: where lines are of whole pixels there are several.
+func leastSize(t *testing.T, s string, h, lo, hi, width float32) float32 {
+	t.Helper()
+	if linesHeight(t, s, lo, width) >= h-0.01 {
+		return lo
+	}
+	for range 12 {
+		if mid := (lo + hi) / 2; linesHeight(t, s, mid, width) < h-0.01 {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return hi
 }
 
 // linesHeight is the height s takes uncut in lines of width.

@@ -262,6 +262,15 @@ func textWidth(form env.Form, p ui.Preferences, s string) (w float32) {
 	return w
 }
 
+// lineHigh is how high s is, drawn on one line as in a segment.
+func lineHigh(form env.Form, p ui.Preferences, s string) float32 {
+	tt := frame(form, false, p, func(c *ui.Context) {
+		ui.Row(c).AlignItems(ui.Start).Children(func() { env.OneLine(c, env.Text(c, env.TextSegment, s)) })
+	})
+	r, _ := tt.Find(s)
+	return r.H
+}
+
 // Texts of unlike lengths show whole and on one line, in the control's own
 // width and in one that they share.
 func TestSegmentShowsTexts(t *testing.T) {
@@ -286,10 +295,10 @@ func TestSegmentShowsTexts(t *testing.T) {
 					for _, item := range items {
 						seg, _ := tt.AccessByRole(ui.RoleRadio, item)
 						r, _ := tt.Find(item)
-						want := textWidth(form, pref, item)
+						want, line := textWidth(form, pref, item), lineHigh(form, pref, item)
 						sum += want + 28
-						if r.W < want-0.1 || r.H > 40 || seg.Bounds.W < want+27.9 {
-							t.Errorf("%s: %q is %v × %v in a segment of %v, needs %v", name, item, r.W, r.H, seg.Bounds.W, want)
+						if r.W < want-0.1 || r.H > line+0.01 || seg.Bounds.W < want+27.9 {
+							t.Errorf("%s: %q is %v × %v in a segment of %v, needs %v × %v", name, item, r.W, r.H, seg.Bounds.W, want, line)
 						}
 						if share := float32(960-6) / float32(len(items)); fill && (seg.Bounds.W < share-0.1 || seg.Bounds.W > share+0.1) {
 							t.Errorf("%s: %q has %v, want an equal share, %v", name, item, seg.Bounds.W, share)

@@ -460,7 +460,7 @@ func (a sitesAPI) Sites() []model.SiteCheck {
 // TestPhoneResultsStay: the columns of 连通性 on a phone stay where they are
 // while the sites are tested again, and take less room once the page is left.
 func TestPhoneResultsStay(t *testing.T) {
-	results := []int{41, 1048, 86}
+	results := []int{41, 104857, 86} // wider than 无法访问 in any font
 	e, _ := testEnv(fake.NewInstant())
 	e.API = sitesAPI{e.API.(*fake.Fake), results}
 	p := New(e)

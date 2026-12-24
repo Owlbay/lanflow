@@ -239,7 +239,9 @@ func TestPhoneSegmentStripFades(t *testing.T) {
 				t.Errorf("%v dark %v: no fade at the left: %d inside, %d at the edge", look, dark, in, edge)
 			}
 			arrows(tt, strip, "at the end", true, false)
-			if v := ink(tt, strip, left+12.5, 2.5); v > 8 {
+			// The chevron's round end reaches 12.03 in, and so a little into
+			// the column at 12.
+			if v := ink(tt, strip, left+13, 3); v > 8 {
 				t.Errorf("%v dark %v: a label under the left chevron: %d", look, dark, v)
 			}
 			tt.ClickAt(left+10, strip.Y+strip.H/2)

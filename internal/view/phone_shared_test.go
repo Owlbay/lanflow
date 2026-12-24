@@ -43,17 +43,15 @@ func TestPhoneWordsWhole(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s: no title %q: %q", p, name, tt.Texts())
 			}
-			// At the size it is drawn at, one line is as high as it is.
-			line := linesHeight(t, name, 100, 3000) / 100
+			line := func(size float32) float32 { return linesHeight(t, name, size, 3000) }
 			// Without room for all of it at the usual size, smaller, but never
 			// than a pushed page's.
-			least := phonePushedTitle * line
 			if title.Bounds.W < lineWidth(t, name, size, 700)-0.5 {
 				size = phonePushedTitle
 			}
-			if title.Bounds.H > 2*size*line+0.5 || title.Bounds.H < least-0.5 {
+			if title.Bounds.H > line(2*size)+0.5 || title.Bounds.H < line(phonePushedTitle)-0.5 {
 				t.Errorf("%s: the title is %+v, not one line", p, title.Bounds)
-			} else if need := lineWidth(t, name, title.Bounds.H/line, 700); title.Bounds.W < 0.96*need && title.Bounds.H > size*line+0.5 {
+			} else if need := lineWidth(t, name, leastSize(t, name, title.Bounds.H, phonePushedTitle, 2*size, 3000), 700); title.Bounds.W < 0.96*need && title.Bounds.H > line(size)+0.5 { // at the size it is drawn at
 				t.Errorf("%s: the title is %+v, needs %v wide, and may be smaller", p, title.Bounds, need)
 			}
 
@@ -77,7 +75,7 @@ func TestPhoneWordsWhole(t *testing.T) {
 						drawn = i18n.T("订阅|分段")
 					}
 					for _, word := range strings.Fields(drawn) {
-						if need := lineWidth(t, word, 30, 500) + 28; b.W < need-0.5 {
+						if need := lineWidth(t, word, 30, 500, func(el ui.Element) { el.FontFeatures("") }) + 28; b.W < need-0.5 {
 							t.Errorf("%s: %q is %v wide, %q needs %v", p, a.Name, b.W, word, need)
 						}
 					}

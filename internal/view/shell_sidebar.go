@@ -51,6 +51,9 @@ const (
 	railCount = 24
 	// Between a sidebar's item's name and what is beside it.
 	navTagGap = 4
+	// Between the groups of pages, at least: more than between two pages.
+	navGroupGap = 8
+	statusDot   = 8 + 8 // the dot of the status (env.StatusDot), and the gap after it
 )
 
 // navFit is the size of texts at level l in lines room wide: the one the
@@ -229,7 +232,8 @@ func (s *Shell) sidebarVisibleOrder() []env.Page {
 
 // navItems draws the pages, in groups set apart by the space between them,
 // and 设置 under them. Where the window is too low for all of them, the
-// groups scroll.
+// groups come closer together (navGroupGap), and scroll where that is not
+// enough.
 func (s *Shell) navItems(c *ui.Context, st model.Status) {
 	visible := s.sidebarVisibleOrder()
 	hints := map[env.Page]string{env.Settings: s.env.KeyTip(",")}
@@ -245,16 +249,34 @@ func (s *Shell) navItems(c *ui.Context, st model.Status) {
 		level, room = env.TextMini, railText
 	}
 	size := navFit(c, level, room, navTitles()...)
-	ui.Scroll(c.Key("sb:pages")).Grow(1).Basis(0).MinHeight(0).Gap(between).Children(func() {
-		for _, group := range sidebarGroups {
-			ui.Column(c).Gap(2).Shrink(0).Children(func() {
-				for _, p := range group {
-					if p != env.Capture || s.captureShown() {
-						s.navItem(c, p, st, hints[p], size)
+	pages := ui.Scroll(c.Key("sb:pages")).Grow(1).Basis(0).MinHeight(0)
+	pages.Children(func() {
+		list := ui.Column(c).Shrink(0)
+		gap := ui.Local(list, "gap", func() float32 { return between })
+		list.Gap(*gap).Children(func() {
+			for _, group := range sidebarGroups {
+				ui.Column(c).Gap(2).Shrink(0).Children(func() {
+					for _, p := range group {
+						if p != env.Capture || s.captureShown() {
+							s.navItem(c, p, st, hints[p], size)
+						}
 					}
-				}
-			})
-		}
+				})
+			}
+		})
+		pages.Draw(func(_ *ui.Painter, r ui.Rect) {
+			if !list.Valid() {
+				return
+			}
+			n, fit := float32(len(sidebarGroups)-1), between
+			if over := list.LayoutBounds().H + n*(between-*gap) - r.H; over > 0 && over <= n*(between-navGroupGap) {
+				fit -= over / n
+			}
+			if d := fit - *gap; d > 0.01 || d < -0.01 { // less is rounding
+				*gap = fit
+				c.Invalidate()
+			}
+		})
 	})
 	s.navItem(c, env.Settings, st, hints[env.Settings], size)
 }
@@ -446,6 +468,11 @@ func (s *Shell) statusBar(c *ui.Context, st model.Status, rail bool) {
 	if large {
 		padX = 8
 	}
+	size, _ := env.TextStyle(c, env.TextCaption)
+	if why == "" { // a reason may hold a word of any length
+		room := env.NavWidth(c) - navStart - sidebarEnd - 2*padX - statusDot
+		size = navFit(c, env.TextCaption, room, text, mode)
+	}
 	bar.Padding(6, padX).MarginBottom(8).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			env.StatusDot(c, dot, conn == env.ConnStarting)
@@ -454,7 +481,7 @@ func (s *Shell) statusBar(c *ui.Context, st model.Status, rail bool) {
 				texts.Column().Gap(2).AlignItems(ui.Stretch)
 			}
 			texts.Children(func() {
-				label := env.Text(c, env.TextCaption, text).TextColor(color).MaxLines(lines)
+				label := env.Text(c, env.TextCaption, text).FontSize(size).TextColor(color).MaxLines(lines)
 				if !large {
 					label.Grow(1).Shrink(1).Basis(0).MinWidth(0)
 				}
@@ -462,7 +489,7 @@ func (s *Shell) statusBar(c *ui.Context, st model.Status, rail bool) {
 					label.Tooltip(st.CoreError)
 				}
 				if mode != "" {
-					env.OneLine(c, env.Text(c, env.TextCaption, mode)).TextColor(k.Muted).Shrink(0)
+					env.OneLine(c, env.Text(c, env.TextCaption, mode)).FontSize(size).TextColor(k.Muted).Shrink(0)
 				}
 			})
 		})

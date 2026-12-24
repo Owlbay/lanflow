@@ -234,7 +234,10 @@ func TestPhoneCardFits(t *testing.T) {
 							if d := mark.box.Y + mark.box.H/2 - kind.box.Y - kind.box.H/2; !list && (d < -1 || d > 1 || mark.box.X > kind.box.X) {
 								t.Errorf("the mark at %+v is not before the protocol at %+v", mark.box, kind.box)
 							}
-							if scale == 1 && !list && shown["Shadowsocks"] != (w == 390) {
+							// Whole at 390, and at 360 only in a font narrow
+							// enough for it, a little smaller, beside a delay.
+							room := (float32(w)-2*16-12)/2 - 2*14 - 6 - lineWidth(t, "5000 ms", 13, 400)
+							if fits := w == 390 || 0.9*lineWidth(t, "Shadowsocks", 13, 400) <= room; scale == 1 && !list && shown["Shadowsocks"] != fits {
 								t.Errorf("Shadowsocks at %d wide: %v", w, shown)
 							}
 							if list && !shown["Shadowsocks"] {

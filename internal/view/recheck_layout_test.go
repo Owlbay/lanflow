@@ -126,8 +126,15 @@ func TestWidePageTops(t *testing.T) {
 					top, end = min(top, e.box.Y), max(end, e.box.X+e.box.W)
 				}
 			}
-			if top != sz.top {
-				t.Errorf("%d×%d: %s starts at %v, want %v", sz.w, sz.h, p, top, sz.top)
+			// The header is as high as its controls, or as a line of its title
+			// in a font with higher lines.
+			control, title := float32(32), float32(24)
+			if sz.tablet {
+				control, title = 44, 28
+			}
+			want := sz.top + max(0, linesHeight(t, env.Title(p), title, 1000)-control)
+			if math.Abs(float64(top-want)) > 0.01 {
+				t.Errorf("%d×%d: %s starts at %v, want %v", sz.w, sz.h, p, top, want)
 			}
 			if sz.w > 1210 { // wider than a tablet of 11 inches, 设置 keeps a readable width
 				if p == env.Settings && end > 1210-24+1 {
@@ -200,11 +207,33 @@ func TestPhoneDNSLinkStartsLine(t *testing.T) {
 		settlePhone(tt)
 		click(t, tt, i18n.T("DNS 查询"))
 		settlePhone(tt)
-		head, link := shownText(tt, "Current DNS"), shownText(tt, "Change")
-		if head == nil || link == nil {
-			t.Fatalf("no line: %q", tt.Texts())
+		line := func() (head, link *laidOut, under bool) {
+			t.Helper()
+			head, link = shownText(tt, "Current DNS"), shownText(tt, "Change")
+			if head == nil || link == nil {
+				t.Fatalf("no line: %q", tt.Texts())
+			}
+			return head, link, link.box.Y > head.box.Y+head.box.H
 		}
-		if under := link.box.Y > head.box.Y+head.box.H; under != (w == 360) || under && link.box.X+12 != head.box.X { // 12: around it, for a finger
+		head, link, under := line()
+		if w == 390 {
+			if under {
+				t.Errorf("Current DNS at %v, Change at %v", head, link)
+			}
+			return
+		}
+		// At 360 it goes under, or in a narrower font where the screen is a
+		// little narrower still; until then it is whole beside the DNS.
+		for at := int(w); !under && at > 280; {
+			if link.cut || link.box.X+link.box.W-12 > float32(at)-16-4+0.01 {
+				t.Errorf("%d wide: Change at %v", at, link)
+			}
+			at -= 4
+			tt.SetSize(at, 780)
+			settlePhone(tt)
+			head, link, under = line()
+		}
+		if d := link.box.X + 12 - head.box.X; !under || d < -0.01 || d > 0.01 { // 12: around it, for a finger
 			t.Errorf("Current DNS at %v, Change at %v", head, link)
 		}
 	})
@@ -232,10 +261,16 @@ func TestHostsSnapshot(t *testing.T) {
 func TestPhoneJumpTitle(t *testing.T) {
 	mobileLooks(t, func(t *testing.T) {
 		between := func(y float32) bool { return y > 0 && y < env.LargeTitleHeight }
+		// The least height of a window that has all of the page in view.
+		_, s, tt := newPhoneSketch(t)
+		tt.SetSize(390, 820)
+		s.navigate(env.Settings, "kernel")
+		settlePhone(tt)
+		whole := 820 + int(s.phoneScroll(env.Settings).MaxY)
 		for _, x := range []struct {
 			keys     float32
 			from, to int // the window's heights
-		}{{0, 820, 920}, {500, 1160, 1250}} { // on the way there the end of the page comes near its start
+		}{{0, whole - 430, whole - 330}, {500, whole - 90, whole}} { // on the way there the end of the page comes near its start
 			met := 0
 			for h := x.from; h <= x.to; h += 10 {
 				_, s, tt := newPhoneSketch(t)
@@ -266,7 +301,7 @@ func TestPhoneJumpTitle(t *testing.T) {
 			}
 		}
 
-		_, s, tt := newPhoneSketch(t)
+		_, s, tt = newPhoneSketch(t)
 		tt.SetSize(390, 600)
 		s.navigate(env.Settings, "kernel#"+i18n.T("MMDB 数据库"))
 		tt.Frame()

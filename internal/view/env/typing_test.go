@@ -206,7 +206,8 @@ func TestComposingFieldGone(t *testing.T) {
 // is above what shows or below.
 func TestInputErrorShows(t *testing.T) {
 	const w, h, keys = 844, 390, 210
-	long := strings.Repeat("无法连接到服务器，请检查网络。", 16)
+	long := strings.Repeat("无法连接到服务器，请检查网络。", 14) // four lines in any font
+	const around = 24                             // the dialog's gap and padding about its fields
 	for _, text := range []string{"请填写名称。", long} {
 		// The window h high, with keys of it under the keyboard; settle draws it.
 		window := func(h int, keys float32) (tt *ui.Tester, settle func()) {
@@ -249,7 +250,7 @@ func TestInputErrorShows(t *testing.T) {
 
 		tt, settle := window(h, keys)
 		button, _ := tt.AccessByRole(ui.RoleButton, "保存")
-		room := h - keys - (button.Bounds.Y + button.Bounds.H)
+		room := h - keys - (button.Bounds.Y + button.Bounds.H) - around
 		if full.H == 0 || full.H > room || (field.Bounds.H+full.H <= room) != (text != long) {
 			t.Fatalf("%v of error and its field, %v, in %v", full.H, field.Bounds.H, room)
 		}

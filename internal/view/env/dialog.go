@@ -232,23 +232,28 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 				b.Children(body)
 			}
 			row := ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.End).Shrink(0)
+			if TextScale(c) > 1 {
+				row.Wrap()
+			}
 			switch {
 			case o.OK == nil && footer != nil:
-				if TextScale(c) > 1 {
-					row.Wrap()
-				}
 				dialogButtons(c, row).Children(footer)
 			case o.OK == nil || sheet && footer == nil:
 				row.Hidden(true)
 			default:
+				if sheet { // all of them at the left, on several lines too
+					row.Justify(ui.Start)
+				}
 				dialogButtons(c, row).Children(func() {
 					if footer != nil {
 						footer()
 					}
 					ui.Spacer(c)
-					if !sheet {
-						cancel.draw()
-						submit.draw()
+					if !sheet { // together, also where the row wraps
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+							cancel.draw()
+							submit.draw()
+						})
 					}
 				})
 			}

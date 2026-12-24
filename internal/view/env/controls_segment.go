@@ -138,10 +138,16 @@ func segments(c *ui.Context, items, names []string, sel int, onPick func(int), s
 	var chosen ui.Element
 	build := func() {
 		for i, item := range items {
-			pad := float32(segmentPad)
-			if over := least[i] - m.room; strip && m.room > 0 && over > 0 { // as wide as the control, if its text is no wider
+			pad, fit := float32(segmentPad), float32(0)
+			if over := least[i] - m.room; strip && m.room > 0 && over > 0 { // as wide as the control
 				pad = max(pad-over/2, segmentPad/2)
 				least[i] -= 2 * (segmentPad - pad)
+				if least[i] > m.room { // enlarged, its text is as much smaller as that needs
+					size, weight := TextStyle(c, TextSegment)
+					fit = FitText(c, size, weight, m.room-2*pad, item)
+					w, _ := c.MeasureText(0, ui.Span{Text: item, Size: fit, Weight: weight})
+					least[i] = w + 2*pad
+				}
 			}
 			seg := parts.Segment(i).MinHeight(s.Control).Padding(4, pad).Grow(1).Shrink(1).MinWidth(least[i]).
 				Radius(RadiusFull).FocusRingOffset(-segmentInset).Cursor(ui.CursorPointer)
@@ -156,6 +162,9 @@ func segments(c *ui.Context, items, names []string, sel int, onPick func(int), s
 				text := Text(c, TextSegment, item)
 				if strip {
 					text.SingleLine()
+				}
+				if fit > 0 {
+					text.FontSize(fit)
 				}
 				OneLine(c, text).Shrink(1).MinWidth(0).TextAlign(ui.Center).TextColor(fg)
 			})
