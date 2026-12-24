@@ -283,3 +283,78 @@ func TestContextMenu(t *testing.T) {
 		t.Errorf("a secondary click: %v, menu %q", err, tt.Menu())
 	}
 }
+
+// TestMenuMore: a menu longer than the window has room for shows half of its
+// next item or more, or fades its last whole one in sight, however the items
+// fall at its edge, until it is scrolled to its end. One that fits shows every item alike.
+func TestMenuMore(t *testing.T) {
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		for _, dark := range []bool{false, true} {
+			for _, h := range []int{200, 206, 214, 222, 230, 238, 390, 900} {
+				var more ui.Handle
+				tt := ui.NewTesterWith(envtest.Themed(form, func(c *ui.Context) {
+					ui.Column(c).Fill().Padding(8).AlignItems(ui.Start).Children(func() {
+						b := env.Button(c, env.Btn{Kind: env.Secondary, Icon: "more", IconOnly: true, Label: "更多"}).Bind(&more)
+						env.Menu(c, b, func(menu *ui.Menu) {
+							for i := range 12 {
+								env.Item(menu, "复制链接 "+string(rune('A'+i))).Chosen()
+							}
+						})
+					})
+				}), 400, h, ui.TesterOptions{Dark: dark})
+				if err := tt.Click("更多"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Advance(time.Second)
+				tt.Frame()
+				// ink is how far the text of the first and of the last whole item
+				// in sight stands out from the panel; next is how much shows below
+				// that one, of an item's height.
+				ink := func() (first, last int, next float32) {
+					t.Helper()
+					var panel ui.Rect
+					var items []ui.Rect
+					for _, a := range tt.AccessAll() {
+						switch a.Role {
+						case ui.RoleMenu:
+							panel = a.Bounds
+						case ui.RoleMenuItem:
+							if a.Bounds.H >= env.TouchSize-0.5 || form == env.FormDesktop && a.Bounds.H >= 33.5 {
+								items = append(items, a.Bounds)
+							}
+						}
+					}
+					if len(items) < 2 {
+						t.Fatalf("items %v in %v", items, panel)
+					}
+					im := tt.Image()
+					of := func(r ui.Rect) (far int) {
+						ground := int(im.RGBAAt(int(r.X)+3, int(r.Y+r.H/2)).G)
+						for y := int(r.Y) + 4; y < int(r.Y+r.H)-4; y++ {
+							for x := int(r.X) + 8; x < int(r.X)+90; x++ {
+								d := int(im.RGBAAt(x, y).G) - ground
+								far = max(far, d, -d)
+							}
+						}
+						return far
+					}
+					end := items[len(items)-1]
+					return of(items[0]), of(end), (panel.Y + panel.H - end.Y - end.H) / end.H
+				}
+				first, last, next := ink()
+				if fits := h == 900; !fits && last > first*8/10 && next < 0.5 || fits && last < first*95/100 {
+					t.Errorf("form %v, dark %v, %d high: the last item in sight stands out by %d, the first by %d, %v of the next shows", form, dark, h, last, first, next)
+				}
+				if h == 900 {
+					continue
+				}
+				tt.Scroll(60, float32(h)-60, 0, 2000)
+				tt.Advance(time.Second)
+				tt.Frame()
+				if first, last, _ := ink(); last < first*95/100 {
+					t.Errorf("form %v, dark %v, %d high, scrolled to the end: the last item stands out by %d, the first by %d", form, dark, h, last, first)
+				}
+			}
+		}
+	}
+}

@@ -97,9 +97,30 @@ func menuPanel(c *ui.Context, p ui.Element) {
 		p.MaxWidth(w - 2*menuEdge) // its items wrap
 	}
 	// Position alone: its colors change at once with the look.
+	menuMore(p, k, s)
 	p.AttachEdgeMargin(menuEdge).AttachedOrigin().Transition(ui.ElementTransition{
 		Duration: MotionMenu.Duration, Ease: ui.EaseOut, Position: true,
 		Enter: &ui.Motion{Scale: MenuScale}, Exit: &ui.Motion{Scale: MenuScale},
+	})
+}
+
+// menuMore fades the last item in sight into the panel while items lie below
+// it, out of the room the window has: whole at the edge, it would look like
+// the menu's end. It all fits, or is scrolled to its end: nothing fades.
+func menuMore(p ui.Element, k *TokenSet, s *SizeSet) {
+	at := ui.Local(p, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+	p.TrackScroll(at).DrawOver(func(pt *ui.Painter, r ui.Rect) {
+		if at.Y >= at.MaxY-0.5 {
+			return
+		}
+		line := max(k.OutlineWidth, 1) // around a panel under increased contrast, and in dark
+		in := ui.Rect{X: r.X + line, Y: r.Y + line, W: r.W - 2*line, H: r.H - 2*line}
+		fade := min(s.MenuItem*1.5, in.H/2)
+		pt.Clip(in, s.MenuRadius-line, func() {
+			pt.FillGradient(ui.Rect{X: in.X, Y: in.Y + in.H - fade, W: in.W, H: fade}, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+				{Color: k.Card.Alpha(0), At: 0}, {Color: k.Card, At: 1},
+			}}, 0)
+		})
 	})
 }
 
