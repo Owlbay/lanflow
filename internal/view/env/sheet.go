@@ -67,6 +67,15 @@ func dialogButtons(c *ui.Context, row ui.Element) ui.Element {
 	return row
 }
 
+// dialogDepth is how many dialogs what is being built is in.
+func dialogDepth(c *ui.Context) *int {
+	type key struct{}
+	return ui.Local(c.Root(), key{}, func() int { return 0 })
+}
+
+// inDialog reports whether what is being built is in a dialog or a sheet.
+func inDialog(c *ui.Context) bool { return *dialogDepth(c) > 0 }
+
 // panelKey is the key of the dialog over a scrim.
 type panelKey struct{ scrim uint64 }
 
@@ -92,6 +101,9 @@ func panel(c *ui.Context, open *bool, sheet bool, fn func(panel ui.Element)) ui.
 			Transition(ui.ElementTransition{Duration: in.Duration, ExitDuration: out.Duration, Enter: &ui.Motion{}, Exit: &ui.Motion{}})
 	})
 	return ui.DialogBase(c.Key(key), open, func(back, p ui.Element) {
+		depth := dialogDepth(c)
+		*depth++
+		defer func() { *depth-- }()
 		*phoneDialogOf(c) = phoneDialog{panel: p.LayoutBounds()}
 		move := ui.ElementTransition{
 			Duration: in.Duration, Ease: ui.EaseOut, ExitDuration: out.Duration, Position: true,

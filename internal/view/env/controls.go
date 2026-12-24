@@ -176,9 +176,30 @@ func IconGroup(c *ui.Context, fn func()) ui.Element {
 }
 
 // Card is a column on a card's ground, with its corners and its shadow. It
-// has no padding: CardPad for texts, none for rows (Dividers of Hair).
+// has no padding: CardPad for texts, none for rows (Dividers of Hair). In a
+// dialog or a sheet, whose ground is a card's already, it is sunk into it
+// instead: gray, and flat.
 func Card(c *ui.Context) ui.Element {
-	return Elevate(c, ui.Column(c).Background(Tokens(c).Card).Radius(Sizes(c).CardRadius), ElevCard)
+	k := Tokens(c)
+	el := ui.Column(c).Radius(Sizes(c).CardRadius)
+	if !inDialog(c) {
+		return Elevate(c, el.Background(k.Card), ElevCard)
+	}
+	el.Background(sunk(c.Theme().Dark, k))
+	if k.OutlineWidth > 0 {
+		el.Border(k.OutlineWidth, k.Outline)
+	}
+	return el
+}
+
+// sunk is the ground of a card in a dialog. In the light it is halfway to
+// Track, which the inputs, buttons and segmented controls on the card have:
+// they must stand out from it as it does from the dialog.
+func sunk(dark bool, k *TokenSet) ui.Color {
+	if dark {
+		return k.Bg
+	}
+	return k.Card.Mix(k.Track, 0.5)
 }
 
 // The square tile at the start of a row or a node's card.
