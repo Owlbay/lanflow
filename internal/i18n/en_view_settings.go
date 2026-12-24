@@ -520,7 +520,7 @@ func init() {
 			"订阅「%s」没有 DNS 设置，域名由系统解析。以下内容只读。": "The subscription “%s” has no DNS settings; the system resolves domains. Read-only.",
 			"订阅「%s」没有嗅探设置，不会嗅探任何协议。以下内容只读。":   "The subscription “%s” has no sniffing settings; no protocol is sniffed. Read-only.",
 			"设置文件": "Settings File",
-			"该订阅没有启用内置 DNS，域名由系统解析。":                    "It does not enable the built-in DNS; the system resolves domains.",
+			"该订阅没有启用内置 DNS，域名由系统解析。":                    " It does not enable the built-in DNS; the system resolves domains.",
 			"读取当前 Wi-Fi 名称需要定位权限（系统设置 › 隐私与安全性 › 定位服务）": "Reading the current Wi-Fi name needs Location permission (System Settings › Privacy & Security › Location Services)",
 			"跟随订阅时也生效":                        "Also in force while following the subscription",
 			"这些域名总是采用备用结果，每行一个":               "These domains always take the fallback answer, one per line",

@@ -247,7 +247,7 @@ func (p *Page) phoneConfigSync(c *ui.Context) {
 	cur, opts, pick := syncModes(st)
 	foot := i18n.T("同步设置、覆写、自定义规则和订阅。")
 	if !st.Encrypted {
-		foot += i18n.T("订阅链接留在本机的安全存储中")
+		foot = i18n.T("同步设置、覆写、自定义规则和订阅。订阅链接留在本机的安全存储中")
 	}
 	phoneBlock(c, i18n.T("配置同步"), foot, func() {
 		value := cur

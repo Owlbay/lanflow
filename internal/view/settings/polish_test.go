@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -8,6 +9,9 @@ import (
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
+	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 // TestRuntimeSource: the layer names of the runtime config are translated,
@@ -67,5 +71,39 @@ func TestSecretStoreWording(t *testing.T) {
 		if n := strings.Count(strings.Join(tt.Texts(), "\n"), want); n != 2 || tt.HasText(not) {
 			t.Errorf("mac %v: %q %d times in %q", mac, want, n, tt.Texts())
 		}
+	}
+}
+
+// TestEnglishSentencesApart: in English a space parts the sentences of a
+// setting's text, in every section, on a phone and on a computer.
+func TestEnglishSentencesApart(t *testing.T) {
+	i18n.SetLang(i18n.EN)
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	run := regexp.MustCompile(`[a-z)][.:;][A-Z][a-z]`)
+	check := func(where, text string) {
+		t.Helper()
+		if run.MatchString(text) {
+			t.Errorf("%s: %q", where, text)
+		}
+	}
+	for _, form := range []env.Form{env.FormDesktop, env.FormPhone} {
+		e, _ := testEnv(fake.NewInstant())
+		e.Mobile, e.Phone = form != env.FormDesktop, form == env.FormPhone
+		p := New(e)
+		tt := ui.NewTester(envtest.Themed(form, p.View), 1000, 3000)
+		for _, tab := range p.tabsShown() {
+			p.tab = tab
+			tt.Frame()
+			for _, s := range tt.Texts() {
+				check(tabKeys[tab], s)
+			}
+		}
+		if want := "subscriptions. Subscription links stay"; form == env.FormPhone && !strings.Contains(strings.Join(tt.Texts(), "\n"), want) {
+			t.Errorf("no %q in %q", want, tt.Texts())
+		}
+	}
+	msg := dnsFollowMsg(model.EffectiveDNS{Source: model.EffectiveSubscription}, "Home")
+	if check("dns", msg); !strings.Contains(msg, ". It does not enable") {
+		t.Errorf("dns: %q", msg)
 	}
 }
