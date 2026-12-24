@@ -9,15 +9,47 @@ import (
 	"lanflow/internal/geo"
 )
 
-// inland reports whether the ground at v is land, by the 1° bitmap that is
-// made from the same coastlines on its own; sure is false near a coast, where
-// a cell cannot tell.
-func inland(v vec3) (land, sure bool) {
+// landCells are cells of 1°×1°, from 90°S 180°W: whether their middle is land,
+// by the coastlines on a flat map in degrees, apart from landPath's globe.
+type landCells [180][360]bool
+
+func newLandCells() *landCells {
+	var cells landCells
+	for _, ring := range geo.LandOutline() {
+		a := ring[len(ring)-1]
+		for _, b := range ring {
+			lo, hi := math.Min(a.Lat, b.Lat), math.Max(a.Lat, b.Lat)
+			for y := max(0, int(lo+89)); y < 180 && float64(y)-89.5 < hi; y++ {
+				lat := float64(y) - 89.5
+				if (a.Lat > lat) == (b.Lat > lat) {
+					continue
+				}
+				// Each coast east of a middle turns it from sea to land or back.
+				at := a.Lon + (lat-a.Lat)/(b.Lat-a.Lat)*(b.Lon-a.Lon)
+				for x := 0; x < 360 && float64(x)-179.5 < at; x++ {
+					cells[y][x] = !cells[y][x]
+				}
+			}
+			a = b
+		}
+	}
+	return &cells
+}
+
+func (cells *landCells) at(lat, lon float64) bool {
+	y := min(179, int(clamp(lat, -90, 90)+90))
+	x := int(math.Mod(lon+540, 360))
+	return cells[y][x]
+}
+
+// inland reports whether the ground at v is land; sure is false near a coast,
+// where a cell cannot tell.
+func (cells *landCells) inland(v vec3) (land, sure bool) {
 	lat, lon := v.latLon()
-	land = geo.OnLand(lat, lon)
+	land = cells.at(lat, lon)
 	for dy := -1.0; dy <= 1; dy++ {
 		for dx := -1.0; dx <= 1; dx++ {
-			if geo.OnLand(clamp(lat+dy, -89.5, 89.5), lon+dx) != land {
+			if cells.at(clamp(lat+dy, -89.5, 89.5), lon+dx) != land {
 				return land, false
 			}
 		}
@@ -36,6 +68,7 @@ func TestLandPathMatchesGround(t *testing.T) {
 	}
 	const W, H = 460, 260
 	view := ui.Rect{W: W, H: H}
+	cells := newLandCells()
 	var b globeBuffers
 	checked := 0
 	// From -180° the far side of some of these views is right on the meridian
@@ -56,7 +89,7 @@ func TestLandPathMatchesGround(t *testing.T) {
 							}
 							continue
 						}
-						land, sure := inland(v)
+						land, sure := cells.inland(v)
 						if !sure {
 							continue
 						}
@@ -67,7 +100,7 @@ func TestLandPathMatchesGround(t *testing.T) {
 					}
 				}
 				checked += total
-				// The straits of the Canadian Arctic are finer than the bitmap.
+				// The straits of the Canadian Arctic are finer than a cell.
 				if wrong > 1+total/100 {
 					t.Errorf("%d of %d points on the wrong side, seen from %v,%v R=%v", wrong, total, lat, lon, R)
 				}

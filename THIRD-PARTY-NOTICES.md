@@ -46,7 +46,7 @@ These network lists are not part of the packages. They are on by default: Lanflo
 
 ## 地图数据（编入程序）
 
-陆地轮廓和 1° 陆地点阵由 [Natural Earth](https://www.naturalearthdata.com) 1:110m 陆地多边形生成（公有领域）。Made with Natural Earth.
+陆地轮廓由 [Natural Earth](https://www.naturalearthdata.com) 1:110m 陆地多边形生成（公有领域）。Made with Natural Earth.
 
 ## Go 模块（编入澜流与权限组件）
 

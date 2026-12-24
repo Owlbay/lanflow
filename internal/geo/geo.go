@@ -1,10 +1,10 @@
 // Package geo knows places: node-name parsing, country/city tables,
-// Cloudflare colo (IATA) → city, and a coarse land bitmap for the map.
+// Cloudflare colo (IATA) → city, and the coastlines for the map.
 //
 // Exported signatures are a stable contract. All data tables are our own
 // (written from public knowledge, cities' coordinates to two
-// decimals). The land bitmap must be generated from Natural Earth 1:110m
-// land (public domain) by tools/landgrid and committed as land_data.go.
+// decimals). The coastlines must be generated from Natural Earth 1:110m land
+// (public domain) by tools/landgrid and committed as land_outline_data.go.
 package geo
 
 import "lanflow/internal/model"
@@ -42,6 +42,3 @@ func Flag(code string) string { return flag(code) }
 
 // FromTimeZone guesses the user's city from an IANA zone (e.g. "Asia/Shanghai").
 func FromTimeZone(zone string) (model.Place, bool) { return fromTimeZone(zone) }
-
-// OnLand reports whether a 1°×1° cell containing (lat, lon) is land.
-func OnLand(lat, lon float64) bool { return onLand(lat, lon) }

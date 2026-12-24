@@ -43,7 +43,7 @@
 | `internal/geo` | 国家/城市表（代码、中英文名、别名、经纬度）、节点名解析、IATA 机场代码 → 城市 |
 | `internal/locate` | 探测：探测端口 + 探测组 → 请求 trace → 解析 → 缓存（JSON，24 小时） |
 | `internal/view/overview` | 地图画在概览页里：`globe.go` 投影和视角、`globe_ground.go` 海面和陆地、`globe_draw.go` 弧线和地名、`exitmap.go` 卡片和光点、`exitmap_routes.go` 路由、`exitmap_hit.go` 点选、`exitmap_list.go` 路由行 |
-| `tools/landgrid` | 从 Natural Earth 生成陆地轮廓和 1°×1° 的海陆位图（开发时运行） |
+| `tools/landgrid` | 从 Natural Earth 生成陆地轮廓（开发时运行） |
 
 数据来源全部自己整理：城市坐标使用 GeoNames（CC BY 4.0，需要注明出处）或手工整理常见的约 150 个城市；机场代码 → 城市使用 OurAirports（公有领域）。
 
