@@ -938,7 +938,8 @@ func TestFreshRules(t *testing.T) {
 	defer release()
 	start := time.Now()
 	r := h.s.FreshRules()
-	if d := time.Since(start); len(r) != 2 || r[0].HitCount != 5 || d < rulesSyncWait || d > 2*rulesSyncWait {
+	const tick = 20 * time.Millisecond // of Windows' clock
+	if d := time.Since(start); len(r) != 2 || r[0].HitCount != 5 || d < rulesSyncWait-tick || d > 2*rulesSyncWait {
 		t.Fatalf("with a silent core: %+v after %v", r, d)
 	}
 }
