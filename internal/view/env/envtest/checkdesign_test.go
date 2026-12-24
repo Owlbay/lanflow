@@ -117,6 +117,12 @@ func TestDesignCheckPackage(t *testing.T) {
 		{"another function of env", map[string]string{"a.go": "package env; " + imports + "func Note(c *ui.Context) { markdown.View(c, \"a\", nil) }"}, "markdown.View"},
 		{"TryAccent within env", map[string]string{"a.go": "package env; func Pick() { TryAccent() }"}, "TryAccent"},
 		{"a constant elsewhere", map[string]string{"a.go": "package page; const veil = 0.4", "b.go": "package page; func f(k T) { k.Card.Alpha(veil) }"}, "a.go:1: .Alpha(0.4)"},
+		{"a parameter of its name", map[string]string{"a.go": "package page; const veil = 0.4", "b.go": "package page; func f(k T, veil float32) { k.Card.Alpha(veil) }"}, ""},
+		{"a constant of one system", map[string]string{"a.go": "package page; const veil = 1", "b.go": "package page; const veil = 0.4",
+			"c.go": "package page; func f(k T) { k.Card.Alpha(veil) }"}, "b.go:1: .Alpha(0.4)"},
+		{"a variable in what was not read", map[string]string{"a.go": "package page; func f(k T, on bool) { a := 1.0; if on { a = 0.4 }; g(map[string]T{x.Y: k.Card.Alpha(a)}) }"}, ".Alpha(0.4)"},
+		{"a theme elsewhere", map[string]string{"a.go": "package page; " + imports + "var th *ui.Theme",
+			"b.go": "package page; func f() { use(th.Accent) }"}, "b.go:1: Accent of MyGo's theme"},
 		{"a theme in a struct elsewhere", map[string]string{"a.go": "package page; " + imports + "type frame struct{ t *ui.Theme }",
 			"b.go": "package page; func f(fr *frame) { use(fr.t.Accent) }"}, "b.go:1: Accent of MyGo's theme"},
 	} {

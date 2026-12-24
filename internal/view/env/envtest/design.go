@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"maps"
 	"os"
 	"path/filepath"
@@ -131,7 +132,8 @@ func designProblems(dir string, except ...string) ([]string, error) {
 func designProblemsIn(src map[string][]byte) ([]string, error) {
 	p := designPackage{
 		fset:  token.NewFileSet(),
-		given: map[*ast.Object][]ast.Expr{}, global: map[string]*ast.Object{}, themes: map[string]bool{},
+		names: types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}},
+		given: map[any][]ast.Expr{}, theme: map[any]bool{}, themes: map[string]bool{},
 	}
 	var files []*ast.File
 	for _, path := range slices.Sorted(maps.Keys(src)) {
@@ -140,6 +142,12 @@ func designProblemsIn(src map[string][]byte) ([]string, error) {
 			return nil, err
 		}
 		files = append(files, f)
+	}
+	// Only what the names stand for is asked of it. It says what is wrong with
+	// a package without its imports, and goes on.
+	conf := types.Config{Importer: noImports{}, Error: func(error) {}}
+	p.pkg, _ = conf.Check("page", p.fset, files, &p.names)
+	for _, f := range files {
 		p.collect(f)
 	}
 	for _, f := range files {
@@ -148,20 +156,40 @@ func designProblemsIn(src map[string][]byte) ([]string, error) {
 	return p.bad, nil
 }
 
+// noImports finds no package.
+type noImports struct{}
+
+func (noImports) Import(path string) (*types.Package, error) {
+	return nil, fmt.Errorf("%s is not read", path)
+}
+
 // designPackage is a package being checked.
 type designPackage struct {
 	fset   *token.FileSet
 	bad    []string
-	given  map[*ast.Object][]ast.Expr // the values variables and constants are given
-	global map[string]*ast.Object     // those of the package, which its other files name too
-	themes map[string]bool            // the fields of structs that hold a theme
+	pkg    *types.Package
+	names  types.Info
+	given  map[any][]ast.Expr // the values variables and constants are given, by key
+	theme  map[any]bool       // those declared as a theme, by key
+	themes map[string]bool    // the fields of structs that hold a theme
+}
+
+// key stands for the variable or constant id names: what is declared, or for
+// the package's own its name, as files for other systems may declare it again.
+func (p *designPackage) key(id *ast.Ident) any {
+	obj := p.names.ObjectOf(id)
+	if in := p.pkg.Scope().Innermost(id.Pos()); obj == nil && in != nil {
+		// Within something of a type that was not read.
+		_, obj = in.LookupParent(id.Name, id.Pos())
+	}
+	if obj == nil || obj.Parent() == p.pkg.Scope() {
+		return id.Name
+	}
+	return obj
 }
 
 // collect notes what f declares.
 func (p *designPackage) collect(f *ast.File) {
-	for name, obj := range f.Scope.Objects {
-		p.global[name] = obj
-	}
 	uiName := importName(f, uiPath)
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {
@@ -170,16 +198,25 @@ func (p *designPackage) collect(f *ast.File) {
 				break
 			}
 			for i, lhs := range n.Lhs {
-				if id, ok := lhs.(*ast.Ident); ok && id.Obj != nil {
-					p.given[id.Obj] = append(p.given[id.Obj], n.Rhs[i])
+				if id, ok := lhs.(*ast.Ident); ok {
+					p.given[p.key(id)] = append(p.given[p.key(id)], n.Rhs[i])
 				}
 			}
 		case *ast.ValueSpec:
 			for i, id := range n.Names {
-				if id.Obj != nil && len(n.Values) == len(n.Names) {
-					p.given[id.Obj] = append(p.given[id.Obj], n.Values[i])
+				if len(n.Values) == len(n.Names) {
+					p.given[p.key(id)] = append(p.given[p.key(id)], n.Values[i])
+				}
+				if isNamed(n.Type, uiName, "Theme") {
+					p.theme[p.key(id)] = true
 				}
 			}
+		case *ast.FuncType:
+			for _, list := range []*ast.FieldList{n.Params, n.Results} {
+				p.themesIn(list, uiName)
+			}
+		case *ast.FuncDecl:
+			p.themesIn(n.Recv, uiName)
 		case *ast.StructType:
 			for _, field := range n.Fields.List {
 				for _, id := range field.Names {
@@ -195,12 +232,20 @@ func (p *designPackage) collect(f *ast.File) {
 
 // values are what the variable or constant id is given, nil for what is not
 // told, as a parameter.
-func (p *designPackage) values(id *ast.Ident) []ast.Expr {
-	obj := id.Obj
-	if obj == nil {
-		obj = p.global[id.Name]
+func (p *designPackage) values(id *ast.Ident) []ast.Expr { return p.given[p.key(id)] }
+
+// themesIn notes which parameters or results in list are themes.
+func (p *designPackage) themesIn(list *ast.FieldList, uiName string) {
+	if list == nil {
+		return
 	}
-	return p.given[obj]
+	for _, field := range list.List {
+		for _, id := range field.Names {
+			if isNamed(field.Type, uiName, "Theme") {
+				p.theme[p.key(id)] = true
+			}
+		}
+	}
 }
 
 func (p *designPackage) check(f *ast.File) {
@@ -442,15 +487,8 @@ func (d *designDecl) isTheme(e ast.Expr, depth int) bool {
 	case *ast.UnaryExpr:
 		return d.isTheme(e.X, depth)
 	case *ast.Ident:
-		if e.Obj != nil {
-			switch decl := e.Obj.Decl.(type) {
-			case *ast.Field:
-				return isNamed(decl.Type, d.ui, "Theme")
-			case *ast.ValueSpec:
-				if isNamed(decl.Type, d.ui, "Theme") {
-					return true
-				}
-			}
+		if d.theme[d.key(e)] {
+			return true
 		}
 		if depth < designDepth {
 			for _, given := range d.values(e) {
