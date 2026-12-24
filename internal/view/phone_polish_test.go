@@ -104,6 +104,50 @@ func TestPhoneStatsSearch(t *testing.T) {
 	})
 }
 
+// TestPhoneStatsSearchLeftComposing: 统计's search, left while Pinyin is
+// composed in it, finds what was typed and stays where it is, though that is
+// when the rows get few.
+func TestPhoneStatsSearchLeftComposing(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		for _, x := range []struct{ typed, finds string }{{"go\u2006o", "google.com"}, {"zz\u2006z", i18n.Tf("没有匹配“%s”的项目", "zzz")}} {
+			_, s, tt := newPhoneSketch(t)
+			s.navigate(env.Stats, "")
+			settlePhone(tt)
+			click(t, tt, i18n.T("域名"))
+			settlePhone(tt)
+			field := func() (f ui.AccessInfo) {
+				t.Helper()
+				for _, a := range tt.AccessAll() {
+					if a.Search {
+						return a
+					}
+				}
+				t.Fatalf("no search: %q", tt.Texts())
+				return f
+			}
+			tapAt(tt, field().Bounds)
+			tt.SetInsets(47, 0, 336, 0)
+			settlePhone(tt)
+			top := field().Bounds.Y
+			tt.Compose(x.typed, 4)
+			settlePhone(tt)
+			if y := field().Bounds.Y; y != top || !field().Focused {
+				t.Fatalf("composing, the search went from %v to %v", top, y)
+			}
+			tt.FingerDown(200, 72) // the title bar
+			tt.SetInsets(47, 0, 34, 0)
+			tt.FingerUp(200, 72)
+			settlePhone(tt)
+			if f := field(); f.Focused || math.Abs(float64(f.Bounds.Y-top)) > 0.5 {
+				t.Errorf("%q: left, the search went from %v to %v", x.typed, top, f.Bounds.Y)
+			}
+			if r := shownText(tt, x.finds); r == nil || r.box.Y < top {
+				t.Errorf("%q: %q is at %v", x.typed, x.finds, r)
+			}
+		}
+	})
+}
+
 // TestPhoneToastSideways: on a phone on its side a notification lies between
 // the camera and the corners, as wide as the page's content and the bar.
 // Upright it stays 12 from the sides.

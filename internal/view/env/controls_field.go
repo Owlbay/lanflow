@@ -1,6 +1,10 @@
 package env
 
-import "github.com/egoist/mygo/ui"
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // SearchBoxMin is the narrowest a search field gets; a header with less room
 // than that shows its icon alone.
@@ -12,7 +16,9 @@ const SearchBoxMin = 160
 func SearchBox(c *ui.Context, value *string, placeholder string) ui.Element {
 	k, s := Tokens(c), Sizes(c)
 	size, _ := TextStyle(c, TextBody)
-	f := ui.SearchField(c, value).Placeholder(placeholder).Label(placeholder).FontSize(size).
+	f := ui.SearchField(c, value)
+	DropComposed(value)
+	f.Placeholder(placeholder).Label(placeholder).FontSize(size).
 		MinHeight(s.Control).MinWidth(SearchBoxMin).Padding(4, 14).Gap(8).Radius(RadiusFull).
 		Border(0, ui.Transparent).Background(k.Card)
 	Elevate(c, f, ElevButton)
@@ -47,6 +53,11 @@ func SearchBox(c *ui.Context, value *string, placeholder string) ui.Element {
 		edge(p, r)
 	})
 }
+
+// DropComposed takes out of *value, what a search field holds, the narrow
+// spaces an input method sets between syllables ("go o"): they stay in what is
+// left as it was composed. Call it once the field is built.
+func DropComposed(value *string) { *value = strings.ReplaceAll(*value, "\u2006", "") }
 
 // FieldRing draws the edge of f, a field with corners of FieldRadius: around
 // one that has the focus, or, wrong, holds what cannot be used, and under

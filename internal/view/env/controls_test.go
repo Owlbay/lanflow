@@ -636,6 +636,36 @@ func TestSearchBox(t *testing.T) {
 	}
 }
 
+// TestSearchBoxLeftComposing: Pinyin that is left as it was composed is
+// searched for without the narrow spaces between its syllables.
+func TestSearchBoxLeftComposing(t *testing.T) {
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		query, changes := "", 0
+		tt := frame(form, false, ui.Preferences{}, func(c *ui.Context) {
+			ui.Column(c).Padding(20).Gap(40).Children(func() {
+				if env.SearchBox(c, &query, "搜索主机").Changed() {
+					changes++
+				}
+				env.Input(c, new(string), "").Label("名称")
+			})
+		})
+		if err := tt.Click("搜索主机"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Compose("go\u2006o", 4)
+		if query != "" {
+			t.Fatalf("form %d: %q while composing", form, query)
+		}
+		if err := tt.Click("名称"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if f, _ := tt.Access("搜索主机"); query != "goo" || changes != 1 || f.Value != "goo" {
+			t.Errorf("form %d: left with %q, showing %q, in %d changes", form, query, f.Value, changes)
+		}
+	}
+}
+
 func TestInputError(t *testing.T) {
 	value, err := "abc", ""
 	tt := frame(env.FormDesktop, false, ui.Preferences{}, func(c *ui.Context) {

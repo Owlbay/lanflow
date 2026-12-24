@@ -29,6 +29,7 @@ const (
 type phoneFind struct {
 	focused bool // the field had the focus as it was built last
 	brought bool // and was brought to the top for it
+	left    bool // it just lost the focus, and with it what was composed came into the search
 	// below is the room after the rows that keeps it there, few as they are,
 	// and laid what the last frame had of it.
 	below, laid float32
@@ -49,10 +50,17 @@ func (f *phoneFind) bring(c *ui.Context, list *ui.ListState, n int, after float3
 	if n > 0 {
 		rows = float32(n) * (2*rowPad + line + rowGap + barHigh) // at least
 	}
-	need := max(0, f.end(c)-f.top-s.Control-s.CardGap-rows-after)
+	end := f.end(c)
+	if !f.focused {
+		end = f.bottom // the keyboard is about to go, if it did not yet
+	}
+	need := max(0, end-f.top-s.Control-s.CardGap-rows-after)
+	f.left = f.brought && !f.focused
 	switch {
-	case !f.focused:
+	case f.left:
 		f.brought = false
+		f.below = need
+	case !f.focused:
 		f.below = min(f.below, need)
 	case !f.brought:
 		f.brought = true
@@ -77,10 +85,10 @@ func (f *phoneFind) end(c *ui.Context) float32 {
 // had it.
 func (f *phoneFind) seen(c *ui.Context, last ui.Element, laid float32) {
 	b := last.LayoutBounds()
-	if b.H == 0 || f.focused {
+	if b.H == 0 || f.focused || f.left {
 		return
 	}
-	if below := max(0, f.end(c)-(b.Y+b.H-laid)); below < f.below {
+	if below := max(0, f.bottom-(b.Y+b.H-laid)); below < f.below {
 		f.below = below
 		c.Invalidate()
 	}
@@ -207,9 +215,6 @@ func (p *Page) listTools(c *ui.Context, phone bool) {
 		if dims[p.dim] == model.StatsDomain {
 			env.Checkbox(c, &p.hosts, i18n.T("完整主机名")).Shrink(0)
 		}
-		if !phone {
-			ui.Spacer(c)
-		}
 		f := env.SearchBox(c.Key("search"), &p.query, i18n.T("搜索统计")).Bind(&p.search)
 		if phone {
 			f.Grow(1)
@@ -218,7 +223,9 @@ func (p *Page) listTools(c *ui.Context, phone bool) {
 				c.Invalidate()
 			}
 		} else {
-			f.Basis(200).Shrink(1)
+			// In English at the smallest window, beside 完整主机名, there is no room
+			// for a longer placeholder.
+			f.MinWidth(100).Basis(100).Grow(1).MaxWidth(200).MarginStart(ui.Auto).Placeholder(i18n.T("搜索"))
 		}
 		if p.focusSearch {
 			p.focusSearch = false
