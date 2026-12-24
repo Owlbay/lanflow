@@ -19,7 +19,7 @@ type touchSearch struct {
 
 func newTouchSearch(t *testing.T, w, h int, query string) *touchSearch {
 	t.Helper()
-	_, s, tt := newTabletTest(t, w, h)
+	_, s, tt := newTabletSketch(t, w, h)
 	p := &touchSearch{s, tt, float32(h) / 2}
 	s.OpenSearch()
 	p.settle()
@@ -203,7 +203,7 @@ func TestPaletteStaysInPlace(t *testing.T) {
 		return heights
 	}
 	for _, size := range [][2]int{{MinWidth, MinHeight}, {DefaultWidth, DefaultHeight}, {1680, 1400}} {
-		_, s, tt := newTest(t)
+		_, s, tt := newSketch(t)
 		tt.SetTitleBar(ui.TitleBar{Height: 52})
 		tt.SetSize(size[0], size[1])
 		s.OpenSearch()

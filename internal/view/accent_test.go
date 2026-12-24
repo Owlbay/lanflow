@@ -81,6 +81,7 @@ func TestAccentLeavesNothingBehind(t *testing.T) {
 					t.Cleanup(s.Close)
 					s.navigate(pl.page, pl.arg)
 					tt := ui.NewTesterWith(s.View, form.w, form.h, ui.TesterOptions{Dark: dark})
+					leap(t, tt)
 					before, _ := show(tt)
 					shown = shown || before > 0
 					defer env.TryAccent("cyan", cyanAccent, cyanAccent)()

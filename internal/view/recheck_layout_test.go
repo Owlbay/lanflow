@@ -72,7 +72,7 @@ func TestEnglishTabletWhole(t *testing.T) {
 	inEnglish(t)
 	for _, sz := range []snapWindow{{"1180", 1180, 820}, {"820", 820, 1180}, {"744", 744, 1133}} {
 		t.Run(sz.name, func(t *testing.T) {
-			api, s, tt := newTabletTest(t, sz.w, sz.h)
+			api, s, tt := newTabletSketch(t, sz.w, sz.h)
 			speak(t, api, i18n.EN)
 			aggregateSaved(t, api, s, tt)
 			s.navigate(env.Subs, "")
@@ -112,10 +112,10 @@ func TestWidePageTops(t *testing.T) {
 		tablet bool
 		top    float32
 	}{{DefaultWidth, DefaultHeight, false, 68}, {MinWidth, MinHeight, false, 68}, {1376, 1032, true, 104}, {1210, 834, true, 104}, {1180, 820, true, 104}, {820, 1180, true, 104}, {744, 1133, true, 104}} {
-		_, s, tt := newTest(t)
+		_, s, tt := newSketch(t)
 		tt.SetSize(sz.w, sz.h)
 		if sz.tablet {
-			_, s, tt = newTabletTest(t, sz.w, sz.h)
+			_, s, tt = newTabletSketch(t, sz.w, sz.h)
 		}
 		for _, p := range []env.Page{env.Overview, env.Proxies, env.Subs, env.Conns, env.Rules, env.Net, env.Stats, env.Settings} {
 			s.navigate(p, "")

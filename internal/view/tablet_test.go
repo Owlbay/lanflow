@@ -640,7 +640,7 @@ func TestTabletKeepsDesktopAbilities(t *testing.T) {
 func TestTabletBack(t *testing.T) {
 	mobileLooks(t, func(t *testing.T) {
 		for _, size := range [][2]int{{1180, 820}, {820, 1180}} {
-			_, s, _ := newTabletTest(t, size[0], size[1])
+			_, s, _ := newTabletSketch(t, size[0], size[1])
 			left := 0 // the presses the shell does not take: the system's
 			tt := newSketchTester(t, func(c *ui.Context) {
 				s.View(c)

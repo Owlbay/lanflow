@@ -100,7 +100,7 @@ func eachLook(t *testing.T, f func(t *testing.T, dark bool, p ui.Preferences, k 
 // colors, also when the appearance changes under them, within an Edge.
 func TestCodeFollowsLook(t *testing.T) {
 	eachLook(t, func(t *testing.T, dark bool, p ui.Preferences, k env.TokenSet) {
-		_, s, tt := newTest(t)
+		_, s, tt := newSketch(t)
 		tt.SetSize(1180, 780)
 		tt.SetPreferences(p)
 		tt.SetDark(!dark)
@@ -118,7 +118,7 @@ func TestCodeFollowsLook(t *testing.T) {
 			if !ok {
 				t.Fatalf("no %q: %q", btn, tt.Texts())
 			}
-			img := tt.Image()
+			img := drawn(tt)
 			x, y := b.Bounds.X+300, b.Bounds.Y-60
 			want, line := k.Card, k.Line
 			if dark {
@@ -156,7 +156,7 @@ func TestTableHeadLine(t *testing.T) {
 			page env.Page
 			head string
 		}{{env.Rules, "类型"}, {env.Conns, "主机"}, {env.Subs, "名称"}} {
-			_, s, tt := newTest(t)
+			_, s, tt := newSketch(t)
 			tt.SetSize(1180, 780)
 			tt.SetPreferences(p)
 			tt.SetDark(dark)
@@ -172,7 +172,7 @@ func TestTableHeadLine(t *testing.T) {
 			if p.HighContrast {
 				want = k.Outline
 			}
-			found, img := false, tt.Image()
+			found, img := false, drawn(tt)
 			var got []ui.Color
 			for y := r.Y + r.H; y < r.Y+r.H+20; y++ {
 				px := pixel(img, r.X+2, y)
@@ -190,7 +190,7 @@ func TestTableHeadLine(t *testing.T) {
 // text color of the appearance shown, changed while the dialog is open.
 func TestUpdateNotesFollowLook(t *testing.T) {
 	eachLook(t, func(t *testing.T, dark bool, p ui.Preferences, k env.TokenSet) {
-		_, s, tt := newTest(t)
+		_, s, tt := newSketch(t)
 		p.TextScale = 2
 		tt.SetPreferences(p)
 		tt.SetDark(!dark)
@@ -206,7 +206,7 @@ func TestUpdateNotesFollowLook(t *testing.T) {
 		if !ok {
 			t.Fatalf("no link: %q", tt.Texts())
 		}
-		img := tt.Image()
+		img := drawn(tt)
 		for y := r.Y; y < r.Y+r.H; y++ {
 			for x := r.X; x < r.X+r.W; x++ {
 				if pixel(img, x, y) == k.AccentText {
@@ -259,7 +259,7 @@ func TestFieldsLinesFocus(t *testing.T) {
 		{"aggregate", "节点链接", "订阅链接", aggregatePrep()},
 	} {
 		eachLook(t, func(t *testing.T, dark bool, p ui.Preferences, _ env.TokenSet) {
-			api, s, tt := newTest(t)
+			api, s, tt := newSketch(t)
 			tt.SetSize(1180, 780)
 			tt.SetPreferences(p)
 			tt.SetDark(dark)
@@ -274,8 +274,9 @@ func TestFieldsLinesFocus(t *testing.T) {
 				if !ok || a.Bounds.Y < 2 || a.Bounds.Y > 770 {
 					t.Fatalf("%s: %q is not in the window: %v", at.name, name, a.Bounds)
 				}
+				img := drawn(tt)
 				for i := range out {
-					out[i] = pixel(tt.Image(), a.Bounds.X+a.Bounds.W/2, a.Bounds.Y-2+float32(i))
+					out[i] = pixel(img, a.Bounds.X+a.Bounds.W/2, a.Bounds.Y-2+float32(i))
 				}
 				return out
 			}

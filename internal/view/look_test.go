@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"image/png"
 	"math"
 	"os"
@@ -53,6 +54,28 @@ type lookWin struct {
 	posted  []func()
 	jobs    []func() // saves under way, with hold
 	do      func(c *ui.Context)
+	scale   float32 // pixels a DIP, of shot
+}
+
+// lookScale is the scale the windows draw at: under the race detector, where
+// pixels are what these tests spend their time on, a sixteenth of them. The
+// tests without it, as on Windows, see them all.
+func lookScale() float32 {
+	if raceEnabled {
+		return 0.25
+	}
+	return 1
+}
+
+// draws has w draw at a scale from now on.
+func (w *lookWin) draws(scale float32) {
+	w.scale = scale
+	w.tt.SetScale(scale)
+}
+
+// at is the color of m, a shot, at x, y in DIPs.
+func (w *lookWin) at(m *image.RGBA, x, y float32) color.RGBA {
+	return m.RGBAAt(int(x*w.scale), int(y*w.scale))
 }
 
 // lookAPI is an API whose saves of the settings go through saving first.
@@ -176,6 +199,7 @@ func newLookAt(t *testing.T, api app.API, lc lookCase, dark bool, now time.Time)
 			do(c)
 		}
 	}, lc.w, lc.h, ui.TesterOptions{Dark: dark, Now: now})
+	w.draws(lookScale())
 	w.tt.SetInsets(lc.in[0], lc.in[1], lc.in[2], lc.in[3])
 	w.tt.Frame()
 	return w
@@ -339,6 +363,7 @@ func TestLookCircle(t *testing.T) {
 	for _, lc := range lookCases {
 		t.Run(lc.name, func(t *testing.T) {
 			w := newLook(t, lc, false)
+			w.draws(1) // the edge of the circle is found to the pixel
 			w.general()
 			w.s.env.Go = func(fn func()) { w.jobs = append(w.jobs, fn) }
 			from := w.option("深色")
@@ -515,6 +540,7 @@ func TestLookAtOnce(t *testing.T) {
 	})
 	t.Run("too large", func(t *testing.T) {
 		w := newLook(t, lc, false)
+		w.draws(1)
 		w.tt.SetSize(8300, 400)
 		w.choose("dark", 300, 300)
 		w.changing(false)
@@ -569,7 +595,7 @@ func TestLookInterrupted(t *testing.T) {
 		w.choose("light", 100, 700)
 		w.changing(true)
 		// It starts over what the window shows: the circle there was.
-		if m := w.shot(); m.RGBAAt(300, 160).R > 100 || m.RGBAAt(5, 5).R < 100 || m.RGBAAt(395, 860).R < 100 {
+		if m := w.shot(); w.at(m, 300, 160).R > 100 || w.at(m, 5, 5).R < 100 || w.at(m, 395, 860).R < 100 {
 			saveShot(t, "again", m)
 			t.Error("the first circle jumps")
 		}
@@ -657,6 +683,7 @@ func TestLookWhileSaving(t *testing.T) {
 		w := &slow{api: &lookAPI{API: fake.NewInstant()}, entered: make(chan struct{}, 9), answer: make(chan error)}
 		_ = app.EditSettings(w.api.API, func(s *model.Settings) { s.Appearance = "light" })
 		w.lookWin = newLookAt(t, w.api, lc, false, time.Now())
+		w.draws(sketchScale)
 		w.api.saving = func() error { w.entered <- struct{}{}; return <-w.answer }
 		w.s.env.Go = func(fn func()) { go fn() }
 		return w
@@ -835,6 +862,7 @@ func TestLookWhileSaving(t *testing.T) {
 func TestLookNoService(t *testing.T) {
 	api := &lookAPI{API: fake.NewInstant()}
 	w := newLookAt(t, api, lookCases[0], true, time.Now()) // the system's is dark
+	w.draws(sketchScale)
 	_ = app.EditSettings(api.API, func(s *model.Settings) { s.Appearance = "light" })
 	w.settle()
 	api.gone = true
@@ -866,6 +894,7 @@ func TestLookNoService(t *testing.T) {
 // lands.
 func TestLookKeepsState(t *testing.T) {
 	w := newLookAt(t, &lookStill{API: fake.NewInstant()}, lookCases[0], false, time.Now())
+	w.draws(sketchScale)
 	w.s.navigate(env.Rules, "")
 	w.run(700 * time.Millisecond)
 	w.tt.Scroll(700, 600, 0, 240)
@@ -909,7 +938,7 @@ func TestLookKeepsState(t *testing.T) {
 // Android's menu are gone before the old look's picture is taken.
 func TestLookChosenIn(t *testing.T) {
 	// centre is where a look's first circles are.
-	near := func(m *image.RGBA, dark bool, x, y int) bool { return (m.RGBAAt(x, y).R < 100) == dark }
+	near := func(w *lookWin, m *image.RGBA, dark bool, x, y float32) bool { return (w.at(m, x, y).R < 100) == dark }
 	t.Run("search, a click", func(t *testing.T) {
 		w := newLook(t, lookCases[0], false)
 		_ = app.EditSettings(w.api, func(s *model.Settings) { s.Appearance = "light" })
@@ -929,7 +958,7 @@ func TestLookChosenIn(t *testing.T) {
 		w.changing(true)
 		m := w.shot()
 		saveShot(t, "mid", m)
-		if !near(m, true, int(at.X+at.W/2), int(at.Y+at.H/2)+20) || !near(m, false, DefaultWidth-3, 3) {
+		if !near(w, m, true, at.X+at.W/2, at.Y+at.H/2+20) || !near(w, m, false, DefaultWidth-3, 3) {
 			t.Error("does not start at the click")
 		}
 		w.run(time.Second)
@@ -948,7 +977,7 @@ func TestLookChosenIn(t *testing.T) {
 		w.tt.Key(0, ui.KeyEnter)
 		w.run(350 * time.Millisecond)
 		w.changing(true)
-		if m := w.shot(); !near(m, true, DefaultWidth-3, 3) || !near(m, false, 300, 600) {
+		if m := w.shot(); !near(w, m, true, DefaultWidth-3, 3) || !near(w, m, false, 300, 600) {
 			saveShot(t, "mid", m)
 			t.Error("does not start in the corner")
 		}
@@ -984,7 +1013,7 @@ func TestLookChosenIn(t *testing.T) {
 		w.changing(true)
 		m := w.shot()
 		saveShot(t, "mid", m)
-		if !near(m, true, int(at.X+at.W/2), int(at.Y+at.H/2)+20) || !near(m, false, 5, 830) {
+		if !near(w, m, true, at.X+at.W/2, at.Y+at.H/2+20) || !near(w, m, false, 5, 830) {
 			t.Error("does not start at the finger")
 		}
 		if got := w.api.Settings().Appearance; got != "dark" {
@@ -1022,7 +1051,7 @@ func TestLookStartsWhereChosen(t *testing.T) {
 			var here, there bool
 			for range 60 {
 				m := w.shot()
-				is := func(p ui.Point) bool { return (m.RGBAAt(int(p.X), int(p.Y)).R < 100) == st.dark }
+				is := func(p ui.Point) bool { return (w.at(m, p.X, p.Y).R < 100) == st.dark }
 				if here, there = is(at), is(other); here || there {
 					break
 				}

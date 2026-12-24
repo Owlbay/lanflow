@@ -153,7 +153,7 @@ func columnAt(tt *ui.Tester, title string) float32 {
 func TestTabletMenusAreNotDesktop(t *testing.T) {
 	banned := []string{"资源管理器", "访达", "文件管理器", "托盘", "菜单栏", "右键", "Ctrl", "⌘", "快捷键"}
 	mobileLooks(t, func(t *testing.T) {
-		_, s, tt := newTabletTest(t, 1180, 820)
+		_, s, tt := newTabletSketch(t, 1180, 820)
 		check := func(where string) {
 			t.Helper()
 			for _, txt := range tt.Texts() {
@@ -224,10 +224,10 @@ func TestTabletNetworkCards(t *testing.T) {
 // what the list does.
 func TestImportShowsRow(t *testing.T) {
 	for name, open := range map[string]func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester){
-		"desktop":         newTest,
-		"tablet":          func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletTest(t, 1180, 820) },
-		"tablet portrait": func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletTest(t, 744, 1133) },
-		"phone":           newPhoneTest,
+		"desktop":         newSketch,
+		"tablet":          func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletSketch(t, 1180, 820) },
+		"tablet portrait": func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletSketch(t, 744, 1133) },
+		"phone":           newPhoneSketch,
 	} {
 		t.Run(name, func(t *testing.T) {
 			api, s, tt := open(t)
@@ -243,13 +243,14 @@ func TestImportShowsRow(t *testing.T) {
 			}
 			s.navigate(env.Subs, "")
 			settle()
-			img, bar := tt.Image().Bounds(), float32(20)
+			w, h := windowSize(tt)
+			bar := float32(20)
 			if name == "phone" {
 				bar = 90 // of tabs, over the end of the page
 			}
 			inView := func(name string) bool {
 				r, ok := tt.Find(name)
-				return ok && r.Y >= 60 && r.Y+r.H <= float32(img.Dy())-bar
+				return ok && r.Y >= 60 && r.Y+r.H <= h-bar
 			}
 			if inView("很多 19") {
 				t.Fatal("the list fits in the window")
@@ -273,7 +274,7 @@ func TestImportShowsRow(t *testing.T) {
 			if !inView("新的订阅") {
 				t.Errorf("the one imported from a link is out of view: %q", tt.Texts())
 			}
-			tt.Scroll(float32(img.Dx())-100, float32(img.Dy())/2, 0, -9000)
+			tt.Scroll(w-100, h/2, 0, -9000)
 			settle()
 			if inView("新的订阅") {
 				t.Fatal("still in view at the top")
@@ -316,7 +317,7 @@ func TestDarkLinksReadable(t *testing.T) {
 // TestDoneSavesWhatIsComposed: 完成 of the settings' dialogs saves what an
 // input method still composes in a field, too.
 func TestDoneSavesWhatIsComposed(t *testing.T) {
-	api, s, tt := newTabletTest(t, 1180, 820)
+	api, s, tt := newTabletSketch(t, 1180, 820)
 	s.navigate(env.Settings, "sync")
 	resize(tt, 1180, 4000)
 	click(t, tt, i18n.T("配置…"))

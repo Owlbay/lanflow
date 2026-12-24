@@ -133,7 +133,9 @@ func inApp(e *env.Env, view func(c *ui.Context)) func(c *ui.Context) {
 
 // newTester is a window of the app, w × h, with nothing but p in it.
 func newTester(p *Page, w, h int) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) { inApp(p.e, p.View)(c) }, w, h)
+	tt := ui.NewTester(func(c *ui.Context) { inApp(p.e, p.View)(c) }, w, h)
+	tt.SetScale(0.1) // fewer pixels to fill, which is slow under the race detector; no test here looks at the Image
+	return tt
 }
 
 // open shows the page over a recording service in a window w × h, with the

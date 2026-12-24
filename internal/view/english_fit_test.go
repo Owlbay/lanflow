@@ -158,12 +158,13 @@ func TestEnglishCaptureWhole(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		lang string
+		size float32 // of the names, env.TextBody's
 		tag  bool
 		open func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester)
 	}{
-		{"desktop", i18n.EN, true, newTest},
-		{"tablet", i18n.EN, false, func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletTest(t, 1180, 820) }},
-		{"tablet in Chinese", i18n.ZH, true, func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletTest(t, 1180, 820) }},
+		{"desktop", i18n.EN, 13, true, newTest},
+		{"tablet", i18n.EN, 15, false, func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletTest(t, 1180, 820) }},
+		{"tablet in Chinese", i18n.ZH, 15, true, func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletTest(t, 1180, 820) }},
 	} {
 		for _, page := range []env.Page{env.Logs, env.Capture} {
 			t.Run(fmt.Sprintf("%s on %s", c.name, page), func(t *testing.T) {
@@ -180,7 +181,7 @@ func TestEnglishCaptureWhole(t *testing.T) {
 				decrypting(t, api, s, tt)
 				settlePhone(tt)
 				r := item.Bounds
-				name := lineWidth(t, i18n.T("抓包"), 15, 500)
+				name := lineWidth(t, i18n.T("抓包"), c.size, 500)
 				if !sameInk(before, tt.Image(), ui.Rect{X: r.X + 4, Y: r.Y + 4, W: 40 + name, H: r.H - 8}) {
 					t.Errorf("抓包 is cut in %+v", r)
 				}
@@ -255,7 +256,7 @@ func TestAggregateRowsWhole(t *testing.T) {
 
 func aggregateRowsWhole(t *testing.T, lang string) {
 	inLang(t, lang)
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	speak(t, api, lang)
 	tt.SetSize(MinWidth, MinHeight)
 	aggregateScrolled("常用服务", "规则管理")(t, api, s, tt)

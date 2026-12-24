@@ -1,6 +1,7 @@
 package view
 
 import (
+	"image"
 	"testing"
 	"time"
 
@@ -80,6 +81,12 @@ func drawnFull(tt *ui.Tester, fn func()) {
 	tt.SetScale(1)
 	defer tt.SetScale(sketchScale)
 	fn()
+}
+
+// drawn is what tt shows, a pixel per DIP.
+func drawn(tt *ui.Tester) (img *image.RGBA) {
+	drawnFull(tt, func() { img = tt.Image() })
+	return img
 }
 
 // windowSize is the size of tt's window.
