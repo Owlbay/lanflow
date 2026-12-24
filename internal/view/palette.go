@@ -49,6 +49,7 @@ type palItem struct {
 	sub   string // muted, after the title
 	match string // lower-case: what a query is matched against
 	run   func()
+	look  string // the appearance it changes to, in place of run
 	score int
 }
 
@@ -173,13 +174,10 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 				s.toast(env.Note{Title: i18n.T("已复制")})
 			})
 	}
-	nextApp, curTheme, nextThemeName := nextTheme(api.Settings().Appearance)
+	nextApp, curTheme, nextThemeName := nextTheme(s.env.Appearance())
 	add(palActions, "sliders", i18n.T("切换主题"), curTheme+" → "+nextThemeName,
-		i18n.Both("切换主题")+" "+i18n.Both("外观")+" theme appearance dark light system", func() {
-			s.run(func() error {
-				return app.EditSettings(api, func(set *model.Settings) { set.Appearance = nextApp })
-			}, i18n.Tf("已切换主题为%s", nextThemeName))
-		})
+		i18n.Both("切换主题")+" "+i18n.Both("外观")+" theme appearance dark light system", nil)
+	out[len(out)-1].look = nextApp
 	switch {
 	case android:
 	case api.CaptureStatus().Enabled:
@@ -498,7 +496,7 @@ func (s *Shell) paletteDialog(c *ui.Context) {
 	if s.pal.enter {
 		s.pal.enter = false
 		if s.pal.sel < len(shown) {
-			s.palRun(shown[s.pal.sel])
+			s.palRun(c, shown[s.pal.sel], env.LookFrom{Key: true})
 		}
 	}
 }
@@ -538,7 +536,7 @@ func (s *Shell) palRow(c *ui.Context, i int, it palItem) (gone bool) {
 	_, down := row.PressedButton()
 	switch {
 	case row.Clicked():
-		s.palRun(it)
+		s.palRun(c, it, env.LookFrom{On: row.Bounds(), Key: row.FocusVisible()})
 	case down && touch:
 		s.pal.pressed = row.ID()
 	case s.pal.pressed == row.ID():
@@ -548,10 +546,14 @@ func (s *Shell) palRow(c *ui.Context, i int, it palItem) (gone bool) {
 	return false
 }
 
-// palRun closes the search and runs it.
-func (s *Shell) palRun(it palItem) {
+// palRun closes the search and runs it, chosen as from says.
+func (s *Shell) palRun(c *ui.Context, it palItem, from env.LookFrom) {
 	s.pal.open = false
 	s.pal.query = ""
+	if it.look != "" {
+		from.Out = env.MotionDialogOut.Duration
+		s.env.ChangeLook(c, from, it.look)
+	}
 	if it.run != nil {
 		it.run()
 	}

@@ -231,6 +231,10 @@ type Env struct {
 	// nil in Env values without a shell (tests).
 	OpenFeedback func()
 
+	// Look changes the window between light and dark (ChangeLook); nil in
+	// Env values without a shell (tests).
+	Look *LookChange
+
 	// Kit draws shared components so all pages look alike.
 	Kit Kit
 
@@ -242,7 +246,8 @@ type Env struct {
 	// panes holds each PaneSize key's last loaded or saved size.
 	panes map[string]float32
 
-	undo undos // undo.go
+	undo  undos     // undo.go
+	looks lookStore // lookstore.go
 }
 
 // Then is RunThen: job off the UI thread, then done(err) on the UI

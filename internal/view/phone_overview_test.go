@@ -194,7 +194,7 @@ func TestAndroidHome(t *testing.T) {
 	if err := tt.Click(i18n.T("深色")); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
-	tt.Frame()
+	pass(tt, 300*time.Millisecond) // it waits for the menu to go
 	if got := api.Settings().Appearance; got != "dark" {
 		t.Errorf("appearance %q", got)
 	}

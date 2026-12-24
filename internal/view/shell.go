@@ -200,6 +200,10 @@ type Shell struct {
 	// kept across dialogs, as a user who wanted the room once will again.
 	detailBig, invalidBig, consentBig bool
 
+	// appearance gives the app an appearance ("system", "light", "dark"):
+	// ApplyAppearance from Attach on, replaced in tests.
+	appearance func(string)
+
 	// notify shows a system notification; mygo by default, replaced in tests.
 	notify func(title, body string, onClick func())
 
@@ -255,6 +259,11 @@ func New(api app.API, opts Options) *Shell {
 
 		SetGlobalShortcut: s.SetGlobalShortcut,
 		OpenFeedback:      func() { s.OpenFeedback("") },
+		Look: &env.LookChange{Post: s.onUI, Stored: func() { s.onUI(func() { s.followLook(true) }) }, Bars: s.holdBars, AtOnce: !opts.Mobile, Apply: func(appearance string) {
+			if s.appearance != nil {
+				s.appearance(appearance)
+			}
+		}},
 	}
 	// The first frame knows the window's size; until then a mobile window is
 	// a phone's, the more frequent.
@@ -392,6 +401,10 @@ func (s *Shell) Attach(win *mygo.Window) {
 	if s.notify == nil {
 		s.notify = systemNotify
 	}
+	if s.appearance == nil {
+		s.appearance = ApplyAppearance
+	}
+	s.env.StoredLook() // known from now on, should the service go
 	// Idle work follows the window: data frames come slower while it is
 	// not focused, and the service slows its streams while it is hidden
 	// or minimized (app.Service.SetBackground). Nothing draws at all
@@ -419,6 +432,9 @@ func (s *Shell) setBackground(hidden bool) {
 		// No one is there to take a deletion back, and a phone may end the
 		// app without a word.
 		s.env.FlushUndo()
+	}
+	if hidden && s.env != nil && s.env.Look.Busy() {
+		s.onUI(s.env.Look.Stop) // a phone's window does not say that it is hidden
 	}
 	wasHidden := s.hidden.Swap(hidden)
 	if b, ok := s.api.(interface{ SetBackground(bool) }); ok {
@@ -456,19 +472,26 @@ const uiStateDelay = 500 * time.Millisecond
 // A page's next job waits as long as they take. A variable for the tests.
 var undoWait = 3 * time.Second
 
-// CommitUndo commits the deletions still waiting and waits for them, undoWait
-// at most: for a quit that ends the service before the window closes. Not on
-// the UI thread.
-func (s *Shell) CommitUndo() {
+// CommitUndo commits the deletions still waiting, and an appearance just
+// chosen, and waits for them, undoWait at most: for a quit that ends the
+// service before the window closes. Not on the UI thread.
+func (s *Shell) CommitUndo() { s.commit()() }
+
+// commit begins to commit what CommitUndo tells; wait waits for it.
+func (s *Shell) commit() (wait func()) {
 	s.env.FlushUndo()
-	s.env.WaitUndo(undoWait)
+	s.env.FlushLook()
+	return func() {
+		end := time.Now().Add(undoWait)
+		s.env.WaitUndo(undoWait)
+		s.env.WaitLook(time.Until(end))
+	}
 }
 
 // Close unregisters the shell from the API, commits the deletions still
 // waiting and saves what the pages still had to remember.
 func (s *Shell) Close() {
-	s.env.FlushUndo()
-	defer s.env.WaitUndo(undoWait)
+	defer s.commit()()
 	if s.off != nil {
 		s.off()
 	}
@@ -586,11 +609,13 @@ func (s *Shell) onChange(t app.Topic) {
 			// on the next frame, the tray rebuilds below.
 			i18n.SetLang(lang)
 		}
-		if s.win != nil { // mygo's theme needs the running app; tests have none
-			appearance, language := set.Appearance, set.Language
+		if s.appearance != nil {
+			s.onUI(func() { s.followLook(false) })
+		}
+		if s.win != nil { // mygo's locale needs the running app; tests have none
+			language := set.Language
 			title := i18n.T("澜流 Lanflow")
 			s.onUI(func() {
-				ApplyAppearance(appearance)
 				ApplyLanguage(language)
 				if s.win != nil {
 					s.win.SetTitle(title)
@@ -846,6 +871,50 @@ func (s *Shell) systemNotice(n app.Notice) {
 	})
 }
 
+// followLook gives the app the appearance stored, unless the user chose
+// another that is still to be stored: until then the settings tell the old
+// one. Once it is, or could not be, they count, as another window may have
+// changed them meanwhile. Where they cannot be read, the window stays as it
+// is, but after a choice (chosen), which goes back to the one before.
+func (s *Shell) followLook(chosen bool) {
+	if s.appearance == nil || s.env.LookUnsaved() {
+		return
+	}
+	if a, read := s.env.StoredLook(); read || chosen && a != "" {
+		s.appearance(a)
+	}
+}
+
+// phoneBars are the system's bars on a phone. They follow ApplyAppearance, but
+// while a change of the look spreads (LookChange.Bars) the picture under them.
+var phoneBars struct {
+	sync.Mutex
+	held  bool
+	style mygo.BarStyle // ApplyAppearance's; empty follows the appearance
+}
+
+// holdBars is LookChange.Bars.
+func (s *Shell) holdBars(l *env.Look) {
+	if !s.opts.Mobile || s.win == nil {
+		return
+	}
+	phoneBars.Lock()
+	phoneBars.held = l != nil
+	style := phoneBars.style
+	phoneBars.Unlock()
+	switch {
+	case l == nil:
+		if style == "" {
+			style = mygo.BarStyleAuto
+		}
+	case l.Dark:
+		style = mygo.BarStyleLight
+	default:
+		style = mygo.BarStyleDark
+	}
+	mygo.SystemBars.SetStyle(style)
+}
+
 // ApplyAppearance applies the appearance setting ("system", "light", "dark").
 func ApplyAppearance(appearance string) {
 	var barStyle mygo.BarStyle
@@ -861,7 +930,13 @@ func ApplyAppearance(appearance string) {
 		barStyle = mygo.BarStyleAuto
 	}
 	if runtime.GOOS == "android" {
-		mygo.SystemBars.SetStyle(barStyle)
+		phoneBars.Lock()
+		phoneBars.style = barStyle
+		held := phoneBars.held
+		phoneBars.Unlock()
+		if !held {
+			mygo.SystemBars.SetStyle(barStyle)
+		}
 	}
 	keepAppearance(appearance)
 }
@@ -908,7 +983,7 @@ func (s *Shell) setForm(form env.Form, nav env.Nav) {
 func (s *Shell) View(c *ui.Context) {
 	w, h := c.Size()
 	s.setForm(env.FormFor(s.opts.Mobile, w, h))
-	env.ApplyTheme(c, s.form)
+	env.ApplyThemeAs(c, s.form, s.env.Look.Frame(c))
 	c.SetMenuPresentation(ui.PopoverMenus)
 	if env.PhoneUI && s.env.Phone {
 		s.phoneView(c)

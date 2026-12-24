@@ -10,7 +10,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
@@ -31,7 +30,7 @@ func (p *Page) PhoneActions(c *ui.Context) {
 		more = t.More
 	}
 	if env.Material() {
-		more = p.appearanceMenu
+		more = func(m *ui.Menu) { p.appearanceMenu(c, m) }
 	}
 	if more != nil {
 		b := env.Button(c.Key("more"), env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: i18n.T("更多")})
@@ -44,20 +43,15 @@ func (p *Page) PhoneActions(c *ui.Context) {
 func (p *Page) PhoneUntitled() bool { return p.welcoming(p.e.API.Status()) }
 
 // appearanceMenu picks light, dark or what the system says.
-func (p *Page) appearanceMenu(m *ui.Menu) {
-	cur := p.e.API.Settings().Appearance
-	if cur == "" {
-		cur = "system"
-	}
+func (p *Page) appearanceMenu(c *ui.Context, m *ui.Menu) {
+	cur := p.e.Appearance()
 	for _, o := range []struct{ val, label string }{
 		{"system", i18n.T("跟随系统")},
 		{"light", i18n.T("浅色")},
 		{"dark", i18n.T("深色")},
 	} {
 		if env.Item(m, o.label).Checked(cur == o.val).Chosen() && cur != o.val {
-			p.e.Run(func() error {
-				return app.EditSettings(p.e.API, func(s *model.Settings) { s.Appearance = o.val })
-			}, "")
+			p.e.ChangeLook(c, env.LookFrom{Out: env.MotionMenu.Duration}, o.val)
 		}
 	}
 }

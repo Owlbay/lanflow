@@ -34,7 +34,6 @@ func init() {
 
 			// Shell & Command Palette (Wave 3D)
 			"切换主题":     "Switch Theme",
-			"已切换主题为%s": "Theme switched to %s",
 			"开启抓包":     "Turn On Capture",
 			"已开启抓包":    "Capture turned on",
 			"关闭抓包":     "Turn Off Capture",

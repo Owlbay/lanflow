@@ -504,6 +504,9 @@ var (
 	MotionSheetOut  = ui.Animation{Duration: 220 * time.Millisecond}
 	MotionToast     = ui.Animation{Duration: 300 * time.Millisecond}
 	MotionFlatten   = ui.Animation{Duration: 500 * time.Millisecond} // the speed curves after disconnecting
+
+	// Light and dark, or another accent: the circle the new look comes in.
+	MotionLook = ui.Animation{Duration: 450 * time.Millisecond, Ease: ui.CubicBezier(0.4, 0, 0.3, 1)}
 )
 
 // The scales these start from, or go to.

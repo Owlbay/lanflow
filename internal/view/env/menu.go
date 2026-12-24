@@ -96,8 +96,9 @@ func menuPanel(c *ui.Context, p ui.Element) {
 	if w, _ := c.Size(); TextScale(c) > 1 {
 		p.MaxWidth(w - 2*menuEdge) // its items wrap
 	}
+	// Position alone: its colors change at once with the look.
 	p.AttachEdgeMargin(menuEdge).AttachedOrigin().Transition(ui.ElementTransition{
-		Duration: MotionMenu.Duration, Ease: ui.EaseOut,
+		Duration: MotionMenu.Duration, Ease: ui.EaseOut, Position: true,
 		Enter: &ui.Motion{Scale: MenuScale}, Exit: &ui.Motion{Scale: MenuScale},
 	})
 }

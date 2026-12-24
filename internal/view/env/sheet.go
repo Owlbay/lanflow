@@ -135,7 +135,7 @@ func panel(c *ui.Context, open *bool, sheet bool, fn func(panel ui.Element)) ui.
 		scrim := ui.Box(c)
 		key.scrim = scrim.ID()
 		scrim.Absolute().Left(0).Top(0).Right(0).Bottom(0).Background(k.Scrim).IgnoreInput(true).AccessHidden(true).
-			Transition(ui.ElementTransition{Duration: in.Duration, ExitDuration: out.Duration, Enter: &ui.Motion{}, Exit: &ui.Motion{}})
+			Transition(ui.ElementTransition{Duration: in.Duration, ExitDuration: out.Duration, Position: true, Enter: &ui.Motion{}, Exit: &ui.Motion{}})
 	})
 	return ui.DialogBase(c.Key(key), open, func(back, p ui.Element) {
 		depth := dialogDepth(c)

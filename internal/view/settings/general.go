@@ -207,16 +207,18 @@ func (p *Page) portRow(c *ui.Context, s model.Settings) {
 func (p *Page) lookRows(c *ui.Context, s model.Settings) {
 	appOpts := []string{i18n.T("跟随系统"), i18n.T("浅色"), i18n.T("深色")}
 	appVals := []string{"system", "light", "dark"}
-	look := max(slices.Index(appVals, s.Appearance), 0)
-	pick := func(i int) {
-		s.Appearance = appVals[i]
-		p.save(s, "", nil)
-	}
+	look := max(slices.Index(appVals, p.e.AppearanceShown()), 0)
+	picked := -1
+	pick := func(i int) { picked = i }
 	label := i18n.T("外观")
+	var seg ui.Element
 	if env.PhoneUI && p.e.Phone { // under its label, as wide as the card
-		stackedRow(c, nil, label, "", func() { env.Segment(c, appOpts, look, pick).Label(label).FillWidth() })
+		stackedRow(c, nil, label, "", func() { seg = env.Segment(c, appOpts, look, pick).Label(label).FillWidth() })
 	} else {
-		p.e.Kit.Row(c, label, "", func() { env.Segment(c, appOpts, look, pick).Label(label) })
+		p.e.Kit.Row(c, label, "", func() { seg = env.Segment(c, appOpts, look, pick).Label(label) })
+	}
+	if picked >= 0 {
+		p.e.ChangeLook(c, env.LookFrom{On: seg.Bounds(), Key: seg.FocusVisible()}, appVals[picked])
 	}
 	langOpts := []string{i18n.Autonym(i18n.ZH), i18n.Autonym(i18n.EN)}
 	langVals := []string{"zh", "en"}

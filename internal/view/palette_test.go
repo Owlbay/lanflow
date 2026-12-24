@@ -245,24 +245,16 @@ func TestPaletteCoreQuiet(t *testing.T) {
 
 func TestPaletteToggleTheme(t *testing.T) {
 	api, s, tt := newSketch(t)
-	want := []struct {
-		app   string
-		toast string
-	}{
-		{"light", "已切换主题为浅色"},
-		{"dark", "已切换主题为深色"},
-		{"system", "已切换主题为跟随系统"},
-	}
-	for _, tc := range want {
+	for _, want := range []string{"light", "dark", "system"} {
 		s.OpenSearch()
 		tt.Frame()
 		tt.Type("切换主题")
 		tt.Key(0, ui.KeyEnter)
-		if got := api.Settings().Appearance; got != tc.app {
-			t.Fatalf("appearance = %q, want %q", got, tc.app)
+		if got := api.Settings().Appearance; got != want {
+			t.Fatalf("appearance = %q, want %q", got, want)
 		}
-		if !tt.HasText(tc.toast) {
-			t.Fatalf("missing theme toast %q in %q", tc.toast, tt.Texts())
+		if tt.HasText("已切换主题") {
+			t.Fatalf("a toast for what the window shows: %q", tt.Texts())
 		}
 	}
 }
