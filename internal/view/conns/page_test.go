@@ -150,8 +150,13 @@ func TestColumnsFitNarrowPage(t *testing.T) {
 			if !ok {
 				t.Errorf("%s %v: columns %v, want %v", lang, tc.w, got, tc.want)
 			}
-			if host := p.cols[0]; tc.w == 1180 && host.MinWidth < hostWidth {
-				t.Errorf("%s %v: 主机 has %v", lang, tc.w, host.MinWidth)
+			// 主机 has all it wants, or what the others leave at their least in a
+			// font wider than macOS's.
+			if host := p.cols[0]; tc.w == 1180 {
+				wants := min(hostWidth, tc.room-othersLeast(p))
+				if host.MinWidth < wants-0.01 || host.MinWidth < hostLeast {
+					t.Errorf("%s %v: 主机 has %v, want %v", lang, tc.w, host.MinWidth, wants)
+				}
 			}
 			if host := p.cols[0]; tc.form == env.FormDesktop && host.MinWidth < hostLeast {
 				t.Errorf("%s %v: 主机 has %v, less than %v", lang, tc.w, host.MinWidth, hostLeast)
@@ -170,6 +175,25 @@ func TestColumnsFitNarrowPage(t *testing.T) {
 			}
 		}
 	}
+}
+
+// othersLeast is what the columns of p shown beside 主机 take on a tablet at
+// the least: 进程 with its name, 出口 with the groups.
+func othersLeast(p *Page) (sum float32) {
+	var process float32
+	ui.NewTester(envtest.Themed(env.FormTablet, func(c *ui.Context) { process = processWidth(c) }), 100, 100).Frame()
+	for _, col := range p.least {
+		switch col.ID {
+		case "host":
+		case "process":
+			sum += max(col.Width, process)
+		case "chain":
+			sum += max(col.Width, p.exitWant)
+		default:
+			sum += col.Width
+		}
+	}
+	return sum
 }
 
 // TestShowHiddenNarrowColumn: ticking a column a narrow page left out shows
@@ -906,8 +930,9 @@ func openForm(api app.API, f *fake.Fake, form env.Form, w int, scale float32) (*
 
 // TestExitGroupsWhole: 出口 shows a node's groups whole or not at all, and the
 // node whole but where enlarged text leaves a tablet no room. A tablet held
-// upright has room for them, with 主机 no narrower than hostLeast and the
-// widest speed whole; the columns do not follow the names listed.
+// upright has room for them, unless the font's figures are so wide that 主机
+// would be narrower than hostLeast, and the widest speed whole; the columns do
+// not follow the names listed.
 func TestExitGroupsWhole(t *testing.T) {
 	defer i18n.SetLang(i18n.Lang())
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
@@ -921,6 +946,15 @@ func TestExitGroupsWhole(t *testing.T) {
 				name := fmt.Sprintf("%s %d at %v", lang, tc.w, scale)
 				f := fake.NewInstant()
 				p, tt := openForm(f, f, tc.form, tc.w, scale)
+				groups := tc.groups
+				if tc.w == 820 && scale == 1 {
+					// 时长 goes for them, so it does not count.
+					need := hostLeast + othersLeast(p)
+					if i := slices.IndexFunc(p.least, isDuration); i >= 0 {
+						need -= p.least[i].Width
+					}
+					groups = need <= p.colsRoom
+				}
 				for text, level := range map[string]env.TextLevel{"东京 03": env.TextBodyStrong, "香港 01": env.TextBodyStrong, "节点选择": env.TextCaption, "流媒体": env.TextCaption} {
 					r, ok := tt.Find(text)
 					if level == env.TextBodyStrong && (tc.w == 744 && scale > 1 || tc.w == 820 && scale == 2) {
@@ -929,7 +963,7 @@ func TestExitGroupsWhole(t *testing.T) {
 					if want := width(tc.form, scale, level, text); ok && r.W < want-1 {
 						t.Errorf("%s: %q is %v wide of %v", name, text, r.W, want)
 					}
-					if level == env.TextBodyStrong && !ok || level == env.TextCaption && scale == 1 && ok != tc.groups {
+					if level == env.TextBodyStrong && !ok || level == env.TextCaption && scale == 1 && ok != groups {
 						t.Errorf("%s: %q shows: %v", name, text, ok)
 					}
 				}

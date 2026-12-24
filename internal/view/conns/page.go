@@ -226,6 +226,9 @@ func (p *Page) visibleColumns(c *ui.Context, room float32) []ui.TableColumn {
 				}
 			}
 			colwidth.Figures(c, colwidth.Fit(c, cols), widestFigures)
+			if i := slices.IndexFunc(cols, isExit); i >= 0 && env.FormOf(c) == env.FormDesktop {
+				cols[i].Width = max(cols[i].Width, nodeWidth(c)) // the text is enlarged
+			}
 			p.least = slices.Clone(cols)
 			p.exitWant = 0
 			if env.FormOf(c) == env.FormTablet {
@@ -250,6 +253,12 @@ func (p *Page) visibleColumns(c *ui.Context, room float32) []ui.TableColumn {
 			// On a computer 进程 and 时长 go too where 主机 has not hostLeast.
 			tight := !chosen && drop == 0 && spare < hostWidth-compactWidths["host"] ||
 				!chosen && drop < len(autoHidden) && env.FormOf(c) == env.FormDesktop && spare < hostLeast-compactWidths["host"]
+			// On a tablet 时长 goes, the last of them, where 出口 then has room
+			// for the groups and has none beside it.
+			if i := slices.IndexFunc(cols, isDuration); i >= 0 && !chosen && drop == len(autoHidden)-1 && p.exitWant > 0 {
+				none := func(spare float32) bool { return exitFirst(slices.Clone(cols), spare, p.exitWant) == spare }
+				tight = tight || none(spare) && !none(spare+cols[i].Width)
+			}
 			if spare >= 0 && !tight {
 				widen(cols, exitFirst(cols, spare, p.exitWant))
 				return cols
@@ -293,14 +302,18 @@ func (p *Page) columnsBeside(room float32) (cols []ui.TableColumn, ok bool) {
 	return cols, true
 }
 
-// exitWidth is 出口 with room for a node of two Chinese characters and a
-// number, as 东京 03, and a group of four, as 节点选择; a character is as wide
-// as its size. It does not follow the names listed: the columns would move as
-// they change.
-func exitWidth(c *ui.Context) float32 {
+// nodeWidth is 出口 with room for a node of two Chinese characters and a
+// number, as 东京 03; a character is as wide as its size.
+func nodeWidth(c *ui.Context) float32 {
 	node, _ := env.TextStyle(c, env.TextBodyStrong)
+	return dotSize + exitGap + 2*node + textWidth(c, env.TextBodyStrong, " 03") + 2*c.Theme().Space(2.5) + 1
+}
+
+// exitWidth is nodeWidth with a group of four after it, as 节点选择. It does
+// not follow the names listed: the columns would move as they change.
+func exitWidth(c *ui.Context) float32 {
 	group, _ := env.TextStyle(c, env.TextCaption)
-	return dotSize + 2*exitGap + 2*node + textWidth(c, env.TextBodyStrong, " 03") + 4*group + 2*c.Theme().Space(2.5) + 1
+	return nodeWidth(c) + exitGap + 4*group
 }
 
 // exitFirst widens 出口 to want where spare has room for that and for 主机 at
