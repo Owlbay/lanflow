@@ -47,7 +47,9 @@ const LargeTitleHeight = 28
 func (e *Env) Scroll(c *ui.Context, p Page) ui.Element {
 	sc := ui.Scroll(c.Key("phone-scroll:" + string(p)))
 	if e.PhoneScroll != nil {
-		sc.TrackScroll(e.PhoneScroll(p))
+		st := e.PhoneScroll(p)
+		sc.TrackScroll(st)
+		land(c, sc, st)
 	}
 	if room := BarRoom(c); room > 0 {
 		sc.Padding(0, 0, room, 0)

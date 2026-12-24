@@ -111,7 +111,7 @@ func TestWidePageTops(t *testing.T) {
 		w, h   int
 		tablet bool
 		top    float32
-	}{{DefaultWidth, DefaultHeight, false, 68}, {MinWidth, MinHeight, false, 68}, {1180, 820, true, 104}, {820, 1180, true, 104}, {744, 1133, true, 104}} {
+	}{{DefaultWidth, DefaultHeight, false, 68}, {MinWidth, MinHeight, false, 68}, {1376, 1032, true, 104}, {1210, 834, true, 104}, {1180, 820, true, 104}, {820, 1180, true, 104}, {744, 1133, true, 104}} {
 		_, s, tt := newTest(t)
 		tt.SetSize(sz.w, sz.h)
 		if sz.tablet {
@@ -128,6 +128,12 @@ func TestWidePageTops(t *testing.T) {
 			}
 			if top != sz.top {
 				t.Errorf("%d×%d: %s starts at %v, want %v", sz.w, sz.h, p, top, sz.top)
+			}
+			if sz.w > 1210 { // wider than a tablet of 11 inches, 设置 keeps a readable width
+				if p == env.Settings && end > 1210-24+1 {
+					t.Errorf("%d×%d: the cards of 设置 end at %v", sz.w, sz.h, end)
+				}
+				continue
 			}
 			if want := float32(sz.w - 24); p == env.Settings && sz.tablet && math.Abs(float64(end-want)) > 0.5 {
 				t.Errorf("%d×%d: the cards of 设置 end at %v, want %v", sz.w, sz.h, end, want)
@@ -218,4 +224,67 @@ func TestHostsSnapshot(t *testing.T) {
 		tt.Frame()
 		sh.prep(t, api, s, tt)
 	}
+}
+
+// TestPhoneJumpTitle: a jump from the search of 设置 ends where the title is
+// whole or the small one shows, with the keyboard going meanwhile or not; the
+// finger leaves the page wherever it likes, also on the way of the jump.
+func TestPhoneJumpTitle(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		between := func(y float32) bool { return y > 0 && y < env.LargeTitleHeight }
+		for _, x := range []struct {
+			keys     float32
+			from, to int // the window's heights
+		}{{0, 820, 920}, {500, 1160, 1250}} { // on the way there the end of the page comes near its start
+			met := 0
+			for h := x.from; h <= x.to; h += 10 {
+				_, s, tt := newPhoneSketch(t)
+				tt.SetSize(390, h)
+				s.navigate(env.Settings, "")
+				settlePhone(tt)
+				tt.SetInsets(47, 0, max(34, x.keys), 0)
+				settlePhone(tt)
+				s.navigate(env.Settings, "kernel#"+i18n.T("MMDB 数据库"))
+				tt.Frame()
+				pass(tt, 200*time.Millisecond)
+				tt.SetInsets(47, 0, 34, 0)
+				y := s.phoneScroll(env.Settings)
+				seen := false
+				for range 40 {
+					pass(tt, 50*time.Millisecond)
+					seen = seen || between(y.Y)
+				}
+				if seen {
+					met++
+				}
+				if between(y.Y) {
+					t.Errorf("%d high, keyboard %v: the page rests at %v of %v", h, x.keys, y.Y, y.MaxY)
+				}
+			}
+			if met == 0 {
+				t.Errorf("keyboard %v: no jump came past the title: nothing is tested", x.keys)
+			}
+		}
+
+		_, s, tt := newPhoneSketch(t)
+		tt.SetSize(390, 600)
+		s.navigate(env.Settings, "kernel#"+i18n.T("MMDB 数据库"))
+		tt.Frame()
+		pass(tt, 50*time.Millisecond)
+		tt.FingerDown(195, 300)
+		y := s.phoneScroll(env.Settings)
+		y.Y = 0
+		tt.Frame()
+		for _, to := range []float32{295, 290, 284, 280, 275} {
+			tt.FingerMove(195, to)
+			pass(tt, 100*time.Millisecond)
+		}
+		pass(tt, time.Second)
+		tt.FingerUp(195, 275)
+		settlePhone(tt)
+		settlePhone(tt)
+		if !between(y.Y) {
+			t.Errorf("scrolled by a finger, the page went on to %v", y.Y)
+		}
+	})
 }

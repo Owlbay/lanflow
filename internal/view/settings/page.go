@@ -277,8 +277,8 @@ func (p *Page) View(c *ui.Context) {
 }
 
 // pageWidth is the most a section's cards take of a wide window: all there is
-// on a tablet 1180 wide.
-const pageWidth = 722
+// on a tablet 1210 wide.
+const pageWidth = 752
 
 // sectionList is the list of sections beside the one shown.
 func (p *Page) sectionList(c *ui.Context) {
