@@ -2,7 +2,6 @@ package capture
 
 import (
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -318,9 +317,6 @@ func (p *Page) handleArg(a string, st model.CaptureStatus) {
 	}
 }
 
-// saveDialog asks where to save a file; tests replace it.
-var saveDialog = func(o mygo.SaveDialogOptions) (string, error) { return mygo.Dialog.Save(o) }
-
 // exportHAR and exportCA ask where to save, then export. They are called
 // from a menu item or a confirmation, while the view builds: the system
 // dialog blocks, so it runs on its own goroutine (as the 日志 page's
@@ -328,36 +324,24 @@ var saveDialog = func(o mygo.SaveDialogOptions) (string, error) { return mygo.Di
 func (p *Page) exportHAR(bodies bool) {
 	e, title := p.e, i18n.T("导出 HAR")
 	p.spawn(func() {
-		path, err := saveDialog(mygo.SaveDialogOptions{
-			Title:       title,
-			DefaultPath: "lanflow-capture.har",
-			Filters:     []mygo.FileFilter{{Name: "HAR", Extensions: []string{"har"}}},
+		e.Export(env.Export{
+			Title:   title,
+			Name:    "lanflow-capture.har",
+			Filters: []mygo.FileFilter{{Name: "HAR", Extensions: []string{"har"}}},
+			Write:   func(path string) error { return e.API.ExportHAR(path, bodies) },
 		})
-		if err != nil || path == "" {
-			return
-		}
-		if filepath.Ext(path) == "" {
-			path += ".har"
-		}
-		e.Run(func() error { return e.API.ExportHAR(path, bodies) }, i18n.Tf("已导出到 %s", filepath.Base(path)))
 	})
 }
 
 func (p *Page) exportCA() {
 	e, title := p.e, i18n.T("导出根证书")
 	p.spawn(func() {
-		path, err := saveDialog(mygo.SaveDialogOptions{
-			Title:       title,
-			DefaultPath: "lanflow-ca.pem",
-			Filters:     []mygo.FileFilter{{Name: "PEM / CRT", Extensions: []string{"pem", "crt"}}},
+		e.Export(env.Export{
+			Title:   title,
+			Name:    "lanflow-ca.pem",
+			Filters: []mygo.FileFilter{{Name: "PEM / CRT", Extensions: []string{"pem", "crt"}}},
+			Write:   e.API.ExportCACert,
 		})
-		if err != nil || path == "" {
-			return
-		}
-		if filepath.Ext(path) == "" {
-			path += ".pem"
-		}
-		e.Run(func() error { return e.API.ExportCACert(path) }, i18n.Tf("已导出到 %s", filepath.Base(path)))
 	})
 }
 

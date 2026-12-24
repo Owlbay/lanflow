@@ -3,7 +3,6 @@ package probe
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -17,32 +16,9 @@ import (
 // reportTime is how a report writes when a group was checked.
 const reportTime = "2006-01-02 15:04:05"
 
-// defaultSaveFile opens the system save dialog for exporting a probe report.
-func defaultSaveFile(defaultName string) (string, bool) {
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-		Title:       i18n.T("导出检测报告"),
-		DefaultPath: defaultName,
-		Filters: []mygo.FileFilter{
-			{Name: "Markdown", Extensions: []string{"md"}},
-			{Name: i18n.T("文本文件"), Extensions: []string{"txt"}},
-		},
-	})
-	if err != nil || path == "" {
-		return "", false
-	}
-	return path, true
-}
-
-// SetReportIO replaces how report export runs off the UI thread and how the
-// destination path is chosen (tests make export synchronous).
-func (p *Page) SetReportIO(async func(fn func()), saveFile func(defaultName string) (string, bool)) {
-	if async != nil {
-		p.async = async
-	}
-	if saveFile != nil {
-		p.saveFile = saveFile
-	}
-}
+// SetReportIO replaces how report export runs off the UI thread (tests make
+// it synchronous).
+func (p *Page) SetReportIO(async func(fn func())) { p.async = async }
 
 // hasReport reports whether a group has something to report.
 func (s state) hasReport() bool {
@@ -199,17 +175,14 @@ func (p *Page) exportReport(target string, full bool) {
 		return
 	}
 	p.async(func() {
-		path, ok := p.saveFile(reportFileName())
-		if !ok {
-			return
-		}
-		if filepath.Ext(path) == "" {
-			path += ".md"
-		}
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			e.Toast(err.Error(), true)
-			return
-		}
-		e.Toast(i18n.Tf("已导出到 %s", filepath.Base(path)), false)
+		e.Export(env.Export{
+			Title: i18n.T("导出检测报告"),
+			Name:  reportFileName(),
+			Filters: []mygo.FileFilter{
+				{Name: "Markdown", Extensions: []string{"md"}},
+				{Name: i18n.T("文本文件"), Extensions: []string{"txt"}},
+			},
+			Write: func(path string) error { return os.WriteFile(path, []byte(content), 0o600) },
+		})
 	})
 }

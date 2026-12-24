@@ -11,6 +11,7 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env/envtest"
 )
 
 // TestIsIP: only addresses are IPs; names made of hex letters are names.
@@ -202,4 +203,14 @@ func TestRuleTypeSearch(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestCSVSaved(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	rows := f.Connections()
+	last := rows[len(rows)-1]
+	envtest.CheckExport(t, e, envtest.ExportCheck{Name: "lanflow-connections.csv", Has: []string{"\ufeffID,Host,", rows[0].ID + ",", last.ID + ","},
+		Run:  func() { New(e).saveCSV(rows) },
+		Note: func(string) string { return i18n.Tn(len(rows), "已导出 %d 条连接", len(rows)) }})
 }

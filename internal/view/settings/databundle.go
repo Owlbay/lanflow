@@ -433,24 +433,16 @@ func (p *Page) submitExport(x *dataExportDialog) {
 // the pack.
 func (p *Page) saveLanflowPack(pass string, secrets bool) {
 	e := p.e
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-		Title:       i18n.T("导出 .lanflow"),
-		DefaultPath: "lanflow-" + time.Now().Format("20060102") + ".lanflow",
-		Filters:     []mygo.FileFilter{{Name: i18n.T("澜流数据包"), Extensions: []string{"lanflow"}}},
-	})
-	if err != nil || path == "" {
-		return
-	}
-	e.OnUI(func() {
-		p.sync.data.busy = true
-		e.Then(func() error { return e.API.ExportLanflowPack(path, pass, secrets) }, func(err error) {
-			p.sync.data.busy = false
-			if err != nil {
-				e.Toast(err.Error(), true)
-				return
-			}
-			e.Toast(i18n.Tf("已导出到 %s", path), false)
-		})
+	e.Export(env.Export{
+		Title:   i18n.T("导出 .lanflow"),
+		Name:    "lanflow-" + time.Now().Format("20060102") + ".lanflow",
+		Filters: []mygo.FileFilter{{Name: i18n.T("澜流数据包"), Extensions: []string{"lanflow"}}},
+		Write: func(path string) error {
+			e.OnUI(func() { p.sync.data.busy = true })
+			defer e.OnUI(func() { p.sync.data.busy = false })
+			return e.API.ExportLanflowPack(path, pass, secrets)
+		},
+		Note: func(path string) string { return i18n.Tf("已导出到 %s", path) },
 	})
 }
 

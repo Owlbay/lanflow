@@ -294,7 +294,14 @@ func TestPhoneProbeReport(t *testing.T) {
 	phoneLooksLangs(t, func(t *testing.T) {
 		_, s, tt := newPhoneProbe(t)
 		out := filepath.Join(t.TempDir(), "report.md")
-		s.getPage(env.Probe).(*probe.Page).SetReportIO(func(fn func()) { fn() }, func(string) (string, bool) { return out, true })
+		s.getPage(env.Probe).(*probe.Page).SetReportIO(func(fn func()) { fn() })
+		s.env.SaveCopy = func(path, name string) (string, error) {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return "", err
+			}
+			return name, os.WriteFile(out, b, 0o600)
+		}
 		choose := func(item string) error {
 			t.Helper()
 			a, ok := tt.Access(i18n.T("更多"))

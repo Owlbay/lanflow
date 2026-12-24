@@ -19,6 +19,7 @@ package env
 import (
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
@@ -220,6 +221,11 @@ type Env struct {
 	// another app). Nil in Env values without a shell (tests): the
 	// settings page then accepts any shortcut.
 	SetGlobalShortcut func(acc string) error
+
+	// SaveDialog and SaveCopy are the system's dialogs of Export; nil is
+	// mygo.Dialog's own, tests set theirs.
+	SaveDialog func(mygo.SaveDialogOptions) (string, error)
+	SaveCopy   func(path, name string) (string, error)
 
 	// OpenFeedback opens the 反馈问题 dialog (internal/view/feedback.go);
 	// nil in Env values without a shell (tests).

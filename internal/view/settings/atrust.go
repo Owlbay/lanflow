@@ -298,31 +298,16 @@ func (p *Page) importATrust() {
 
 // exportATrust writes the saved lists to a file of the user's choice.
 func (p *Page) exportATrust() {
-	e := p.e
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: i18n.T("导出 aTrust 配置"), DefaultPath: "lanflow-atrust.yaml", Filters: atrustFileFilter()})
-	if err != nil || path == "" {
-		return
-	}
-	if filepath.Ext(path) == "" {
-		path += ".yaml"
-	}
-	e.Run(func() error { return e.API.ExportATrustConfig(path) }, i18n.Tf("已导出到 %s", filepath.Base(path)))
+	p.e.Export(env.Export{Title: i18n.T("导出 aTrust 配置"), Name: "lanflow-atrust.yaml", Filters: atrustFileFilter(), Write: p.e.API.ExportATrustConfig})
 }
 
 // exportATrustReference saves the reference template.
 func (p *Page) exportATrustReference() {
 	e := p.e
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: i18n.T("导出 aTrust 参考配置"), DefaultPath: "atrust-reference.yaml", Filters: atrustFileFilter()})
-	if err != nil || path == "" {
-		return
-	}
-	if filepath.Ext(path) == "" {
-		path += ".yaml"
-	}
-	e.Run(func() error {
+	e.Export(env.Export{Title: i18n.T("导出 aTrust 参考配置"), Name: "atrust-reference.yaml", Filters: atrustFileFilter(), Write: func(path string) error {
 		if err := os.WriteFile(path, []byte(e.API.ATrustReference()), 0o600); err != nil {
 			return fmt.Errorf(i18n.T("写入 %s 失败：%v"), filepath.Base(path), err)
 		}
 		return nil
-	}, i18n.Tf("已导出到 %s", filepath.Base(path)))
+	}})
 }

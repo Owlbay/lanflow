@@ -7,8 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo"
+
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env/envtest"
 )
 
 // The default report tells nothing about whose exit it is; the complete
@@ -16,7 +19,8 @@ import (
 func TestReportRedaction(t *testing.T) {
 	api, p, r, tt := open(t, 1180, 1100)
 	out := filepath.Join(t.TempDir(), "report.md")
-	p.SetReportIO(func(fn func()) { fn() }, func(string) (string, bool) { return out, true })
+	p.SetReportIO(func(fn func()) { fn() })
+	p.e.SaveDialog = func(mygo.SaveDialogOptions) (string, error) { return out, nil }
 	var agree func()
 	p.e.Confirm = func(title, body, ok string, danger bool, onOK func()) {
 		if !strings.Contains(body, "完整 IP 地址") || !strings.Contains(body, "节点名") {
@@ -203,3 +207,14 @@ func TestReportGroups(t *testing.T) {
 var (
 	regexpName = regexp.MustCompile(`^lanflow-probe-report-\d{8}-\d{4}\.md$`)
 )
+
+func TestReportSaved(t *testing.T) {
+	api, p, _, tt := open(t, 1180, 1100)
+	p.SetReportIO(func(fn func()) { fn() })
+	api.ShowProbe(node, fake.ProbeTwoAddresses)
+	tt.Frame()
+	for _, full := range []bool{false, true} {
+		envtest.CheckExport(t, p.e, envtest.ExportCheck{Name: "lanflow-probe-report-*.md", Has: []string{p.reportOf(node, full)},
+			Run: func() { p.exportReport(node, full) }})
+	}
+}

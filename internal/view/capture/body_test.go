@@ -3,9 +3,11 @@ package capture
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,6 +21,7 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 func gz(t *testing.T, b []byte) []byte {
@@ -351,9 +354,7 @@ func TestExportsAskOffTheBuild(t *testing.T) {
 	var jobs []func()
 	p.async = func(fn func()) { jobs = append(jobs, fn) }
 	asked := 0
-	old := saveDialog
-	saveDialog = func(o mygo.SaveDialogOptions) (string, error) { asked++; return "/tmp/out", nil }
-	t.Cleanup(func() { saveDialog = old })
+	e.SaveDialog = func(o mygo.SaveDialogOptions) (string, error) { asked++; return "/tmp/out", nil }
 	p.exportHAR(false)
 	p.exportCA()
 	if asked != 0 || len(jobs) != 2 {
@@ -364,6 +365,31 @@ func TestExportsAskOffTheBuild(t *testing.T) {
 	}
 	if asked != 2 || len(*toasts) != 2 || !strings.Contains((*toasts)[0], "out.har") {
 		t.Fatalf("asked %d, toasts %q", asked, *toasts)
+	}
+}
+
+// files writes the files the fake does not.
+type files struct{ *fake.Fake }
+
+func (files) ExportHAR(path string, bodies bool) error {
+	return os.WriteFile(path, fmt.Appendf(nil, "har, bodies %v", bodies), 0o600)
+}
+
+func (files) ExportCACert(path string) error { return os.WriteFile(path, []byte("the root"), 0o600) }
+
+func TestExportsSaved(t *testing.T) {
+	api := fake.NewInstant()
+	arg := ""
+	e, _ := testEnv(api, &arg)
+	e.API = files{api}
+	p := New(e)
+	p.async = func(fn func()) { fn() }
+	for name, x := range map[string]envtest.ExportCheck{
+		"HAR":             {Name: "lanflow-capture.har", Has: []string{"har, bodies false"}, Run: func() { p.exportHAR(false) }},
+		"HAR with bodies": {Name: "lanflow-capture.har", Has: []string{"har, bodies true"}, Run: func() { p.exportHAR(true) }},
+		"root":            {Name: "lanflow-ca.pem", Has: []string{"the root"}, Run: p.exportCA},
+	} {
+		t.Run(name, func(t *testing.T) { envtest.CheckExport(t, e, x) })
 	}
 }
 

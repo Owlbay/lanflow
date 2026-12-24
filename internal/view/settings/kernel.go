@@ -1,8 +1,6 @@
 package settings
 
 import (
-	"path/filepath"
-
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
@@ -89,19 +87,12 @@ func (p *Page) phoneExport(c *ui.Context) {
 // exportSettings asks where to save and writes the file. The system
 // dialog blocks, so this runs on its own goroutine.
 func (p *Page) exportSettings(includeSubs bool) {
-	e := p.e
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-		Title:       i18n.T("导出澜流设置"),
-		DefaultPath: "lanflow.yaml",
-		Filters:     settingsFileFilter(),
+	p.e.Export(env.Export{
+		Title:   i18n.T("导出澜流设置"),
+		Name:    "lanflow.yaml",
+		Filters: settingsFileFilter(),
+		Write:   func(path string) error { return p.e.API.ExportSettings(path, includeSubs) },
 	})
-	if err != nil || path == "" {
-		return
-	}
-	if filepath.Ext(path) == "" {
-		path += ".yaml"
-	}
-	e.Run(func() error { return e.API.ExportSettings(path, includeSubs) }, i18n.Tf("已导出到 %s", filepath.Base(path)))
 }
 
 // importSettings picks a file and applies it; the summary is toasted.

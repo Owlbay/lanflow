@@ -39,8 +39,7 @@ type Page struct {
 	leakDomain string           // optional domain for DNS 对比
 	open       map[string]*bool // the lines whose details are open, by row.id
 
-	async    func(fn func())                         // runs report export off the UI thread; tests make it synchronous
-	saveFile func(defaultName string) (string, bool) // opens save dialog for exporting report; tests replace it
+	async func(fn func()) // runs report export off the UI thread; tests make it synchronous
 
 	// acting is the line or group (row.id, group.id) whose button has the
 	// keyboard's focus in this frame, acted the one that had it in the
@@ -61,10 +60,9 @@ type Page struct {
 // New returns the page.
 func New(e *env.Env) *Page {
 	return &Page{
-		e:        e,
-		open:     map[string]*bool{},
-		async:    func(fn func()) { go fn() },
-		saveFile: defaultSaveFile,
+		e:     e,
+		open:  map[string]*bool{},
+		async: func(fn func()) { go fn() },
 	}
 }
 
