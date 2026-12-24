@@ -11,6 +11,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
+	"lanflow/internal/view/colwidth"
 	"lanflow/internal/view/env"
 )
 
@@ -127,6 +128,7 @@ type nodeItem struct {
 	name string
 	model.Proxy
 	kind             string // its protocol, or what it is
+	short            string // what shows for kind where that has no room
 	isGroup, builtin bool
 	cur, fixed       bool
 }
@@ -155,12 +157,18 @@ func nodeTile(c *ui.Context, it nodeItem, px model.ProxySnapshot) {
 	env.Tile(c, code)
 }
 
-// nodeName is a node's name, after a star when it is pinned.
+// nodeName is a node's name, after a star when it is pinned. On a phone one
+// too long loses its middle, not the number at its end that tells it from the
+// others.
 func (p *Page) nodeName(c *ui.Context, it nodeItem) ui.Element {
 	if p.isPinned(it.name) {
 		env.Text(c, env.TextCaption, "★").TextColor(env.Tokens(c).WarnText).Label(i18n.T("已置顶")).Shrink(0)
 	}
-	return env.OneLine(c, env.Text(c, env.TextBodyStrong, it.name)).Shrink(1).MinWidth(0)
+	name := env.OneLine(c, env.Text(c, env.TextBodyStrong, it.name)).Shrink(1).MinWidth(0)
+	if env.FormOf(c) == env.FormPhone {
+		name.TruncateMiddle()
+	}
+	return name
 }
 
 // checkSize is the mark of the member in use.
@@ -312,17 +320,20 @@ const (
 	cardPad       = 14
 	cardPadY      = 12
 	tileHigh      = 28 // env.Tile's
+	// The space after the tile, and between the parts of the lower line.
+	tileGap      = 8
+	tileGapPhone = 6
+	kindGap      = 6
 )
 
 // nodeCard draws one member as a card of the grid: its region and name over
 // its protocol and delay. The current one has a ring and a check mark, on a
-// phone's narrow card with a pin at the protocol: the two in the corner left
-// the name a single letter.
+// phone's narrow card at the protocol: in the corner it took the name's room.
 func (p *Page) nodeCard(c *ui.Context, v *groupView, n string, px model.ProxySnapshot) {
 	k, s := env.Tokens(c), env.Sizes(c)
 	it := p.nodeItem(v, n, px)
 	high, padY := float32(cardHigh), float32(8)
-	roomy := env.FormOf(c) == env.FormDesktop
+	roomy, phone := env.FormOf(c) == env.FormDesktop, env.FormOf(c) == env.FormPhone
 	if !roomy {
 		high, padY = cardHighTouch, 14
 	}
@@ -346,18 +357,25 @@ func (p *Page) nodeCard(c *ui.Context, v *groupView, n string, px model.ProxySna
 		// the mark. A select group keeps the mark's room on every card, so
 		// that no name moves as one is chosen.
 		pin, inset := float32(0), (s.Control-s.Icon)/2 // the pin's icon lines up with the delay
+		gap := float32(tileGap)
 		if v.CanFix() {
 			pin = s.Control - inset
 			if !roomy {
 				pin = s.Icon + 6
 			}
 		}
-		low := v.CanFix() && env.FormOf(c) == env.FormPhone
+		if phone {
+			gap = tileGapPhone
+			if v.CanFix() {
+				// The pin's icon is narrower than its box.
+				pin, inset = s.Icon, inset+4
+			}
+		}
 		room := pin
-		if v.selectable() || it.cur && !low {
+		if !phone && (v.selectable() || it.cur) {
 			room += checkSize + 4
 		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(tileHigh).PaddingRight(room).IgnoreInput(true).Children(func() {
+		ui.Row(c).Gap(gap).AlignItems(ui.Center).MinHeight(tileHigh).PaddingRight(room).IgnoreInput(true).Children(func() {
 			nodeTile(c, it, px)
 			if p.nodeName(c, it).Truncated() {
 				sel.Tooltip(n)
@@ -368,25 +386,68 @@ func (p *Page) nodeCard(c *ui.Context, v *groupView, n string, px model.ProxySna
 			// background there, and the mark reaches over its empty part.
 			p.fixButton(c, v, it, roomy).Absolute().Top(cardPadY + (tileHigh-s.Control)/2).Right(cardPad - inset)
 		}
-		if it.cur && !low {
+		if it.cur && !phone {
 			p.checkMark(c).Absolute().Top(cardPadY + (tileHigh-checkSize)/2).Right(cardPad + pin)
+		}
+		if phone {
+			p.phoneCardLow(c, card, v, it, padY)
+			return
 		}
 		ui.Spacer(c).PassThrough()
 		ui.Row(c).Gap(6).AlignItems(ui.Center).PassThrough().Children(func() {
-			if it.cur && low {
-				p.checkMark(c)
-			}
 			p.nodeKind(c, v, it)
 			ui.Spacer(c).PassThrough()
-			p.delayButton(c, it, cardPad, padY, env.FormOf(c) != env.FormPhone)
+			p.delayButton(c, it, cardPad, padY, true)
 		})
 	})
+}
+
+// phoneCardLow is the lower part of a node's card on a phone: the mark, the
+// protocol and the delay. The protocol is never cut: it is shorter where the
+// card is too narrow (shortKind), and where even that does not fit the delay
+// goes under it, for which the card has the height.
+func (p *Page) phoneCardLow(c *ui.Context, card ui.Element, v *groupView, it nodeItem, padY float32) {
+	card.Justify(ui.SpaceBetween)
+	ui.Row(c).GapX(kindGap).Wrap().AlignItems(ui.Center).PassThrough().Children(func() {
+		room := phoneCardRoom(c) - kindGap - delayWidth(c)
+		if it.cur {
+			p.checkMark(c).MarginY(-1) // no higher than the text, for two lines to fit
+			room -= checkSize + kindGap
+		}
+		ui.Row(c).Shrink(0).MaxWidthPercent(100).PassThrough().Children(func() {
+			if size, weight := env.TextStyle(c, env.TextCaption); colwidth.Weighted(c, "", size, weight, 0, it.kind) > room {
+				it.short = shortKind[it.kind]
+			}
+			p.nodeKind(c, v, it)
+		})
+		ui.Row(c).Shrink(0).MarginStart(ui.Auto).PassThrough().Children(func() { p.delayButton(c, it, cardPad, padY, false) })
+	})
+}
+
+// shortKind are the protocols with a shorter name in use.
+var shortKind = map[string]string{"Shadowsocks": "SS", "ShadowsocksR": "SSR"}
+
+// phoneCardRoom is the width of the content of a card of a phone's grid.
+func phoneCardRoom(c *ui.Context) float32 {
+	w, _ := c.Size()
+	w -= 2 * env.Sizes(c).PagePad
+	cols := float32(min(gridColumnsFor(w, env.TextScale(c)), minGridColumns)) // as phoneList
+	return (w-(cols-1)*gridGap)/cols - 2*cardPad
+}
+
+// delayWidth is the room of any delay, so that a protocol's name does not
+// change with each test.
+func delayWidth(c *ui.Context) float32 {
+	size, weight := env.TextStyle(c, env.TextCaption)
+	return colwidth.Weighted(c, "", size, weight, 0, "5000 ms", i18n.T("超时"), i18n.T("未测"))
 }
 
 // nodeKind is a node's protocol; the fixed node that does not work says so.
 func (p *Page) nodeKind(c *ui.Context, v *groupView, it nodeItem) {
 	if it.fixed && v.fixedDown() {
 		env.Tag(c, i18n.T("固定不可用"), "orange").IgnoreInput(true)
+	} else if it.short != "" {
+		env.Text(c, env.TextCaption, it.short).Label(it.kind).TextColor(env.Tokens(c).Muted).SingleLine().Shrink(0).IgnoreInput(true)
 	} else if it.kind != "" {
 		env.OneLine(c, env.Text(c, env.TextCaption, it.kind)).TextColor(env.Tokens(c).Muted).Shrink(1).MinWidth(0).IgnoreInput(true)
 	}

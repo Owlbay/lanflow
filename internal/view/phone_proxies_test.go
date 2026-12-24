@@ -1,13 +1,18 @@
 package view
 
 import (
+	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
 
@@ -145,4 +150,172 @@ func TestTabletProxiesHeader(t *testing.T) {
 			t.Errorf("添加节点 is %v wide: no text", a.Bounds.W)
 		}
 	}
+}
+
+// longCards is the fake with names and protocols too long for a phone's card.
+type longCards struct{ *fake.Fake }
+
+func (a longCards) Proxies() model.ProxySnapshot {
+	px := a.Fake.Proxies()
+	px.Proxies = maps.Clone(px.Proxies)
+	px.Groups = slices.Clone(px.Groups)
+	var names []string
+	for i, kind := range []string{"Shadowsocks", "ShadowsocksR", "Hysteria2", "WireGuard", "TrustTunnel", "Vmess"} {
+		n := fmt.Sprintf("新加坡 高级专线 流媒体解锁 0%d", i+1)
+		px.Proxies[n] = model.Proxy{Name: n, Type: kind, Delay: 1024}
+		names = append(names, n)
+	}
+	for i := range px.Groups {
+		if g := &px.Groups[i]; g.Name == "节点选择" || g.Name == "自动选择" {
+			g.All = append(slices.Clone(names), g.All...)
+			g.Now = names[4]
+		}
+	}
+	return px
+}
+
+// TestPhoneCardFits: on a phone's narrow cards a name as 新加坡 02 is whole, the
+// mark of the node in use beside its protocol, not in the name's room; every
+// protocol is whole, shorter where it must be, and read out in full.
+func TestPhoneCardFits(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	kinds := []string{"Shadowsocks", "ShadowsocksR", "SS", "SSR", "Hysteria2", "WireGuard", "TrustTunnel", "Vmess", "Vless", "Trojan"}
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		for _, w := range []int{360, 390} {
+			for _, scale := range []float32{1, 1.3, 2} {
+				for _, group := range []string{"节点选择", "自动选择"} {
+					for _, list := range []bool{false, true} {
+						t.Run(fmt.Sprintf("%s-%d-%v-%s-%v", lang, w, scale, group, list), func(t *testing.T) {
+							i18n.SetLang(lang)
+							s := New(longCards{fake.NewInstant()}, Options{Mobile: true, Sync: true})
+							t.Cleanup(s.Close)
+							tt := newSketchTester(t, s.View, w, 3600)
+							tt.SetPreferences(ui.Preferences{TextScale: scale})
+							s.navigate(env.Proxies, group)
+							settleFrames(tt)
+							if list {
+								clickSegment("列表")(t, nil, s, tt)
+								settleFrames(tt)
+							}
+							all := layoutOf(tt)
+							var name, mark, kind *laidOut
+							shown := map[string]bool{}
+							for _, e := range all {
+								switch {
+								case e.text == "新加坡 02" && e.box.Y > 200:
+									name = e
+								case e.role == ui.RoleImage && e.label == i18n.T("当前"):
+									mark = e
+								case strings.HasSuffix(e.text, " ms") && !list:
+									// Within the card, whose padding is 14.
+									edge := (float32(w)-12)/2 - 14
+									if e.box.X > float32(w)/2 || scale == 2 {
+										edge = float32(w) - 16 - 14
+									}
+									if e.cut || e.box.X+e.box.W > edge+0.5 {
+										t.Errorf("%q at %+v leaves its card at %v", e.text, e.box, edge)
+									}
+								case slices.Contains(kinds, e.text):
+									shown[e.text] = true
+									if e.cut || e.box.X+e.box.W > float32(w) {
+										t.Errorf("%q is cut at %+v", e.text, e.box)
+									}
+									if e.text == "TrustTunnel" {
+										kind = e
+									}
+									if full := (map[string]string{"SS": "Shadowsocks", "SSR": "ShadowsocksR"})[e.text]; e.label != full {
+										t.Errorf("%q reads out %q", e.text, e.label)
+									}
+								}
+							}
+							if name == nil || name.cut || mark == nil || kind == nil {
+								t.Fatalf("新加坡 02 %v, mark %v, TrustTunnel %v", name, mark, kind)
+							}
+							if d := mark.box.Y + mark.box.H/2 - kind.box.Y - kind.box.H/2; !list && (d < -1 || d > 1 || mark.box.X > kind.box.X) {
+								t.Errorf("the mark at %+v is not before the protocol at %+v", mark.box, kind.box)
+							}
+							if scale == 1 && !list && shown["Shadowsocks"] != (w == 390) {
+								t.Errorf("Shadowsocks at %d wide: %v", w, shown)
+							}
+							if list && !shown["Shadowsocks"] {
+								t.Errorf("no Shadowsocks in a list: %v", shown)
+							}
+						})
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestPhoneCardKeepsHeight: the card of a long protocol with the mark, whose
+// delay goes to a line of its own, is no higher than the others.
+func TestPhoneCardKeepsHeight(t *testing.T) {
+	s := New(longCards{fake.NewInstant()}, Options{Mobile: true, Sync: true})
+	t.Cleanup(s.Close)
+	tt := newSketchTester(t, s.View, 360, 2400)
+	s.navigate(env.Proxies, "节点选择")
+	settleFrames(tt)
+	high := map[int]float32{}
+	for _, i := range []int{1, 5} { // of two rows
+		a, ok := tt.AccessByRole(ui.RoleButton, fmt.Sprintf("新加坡 高级专线 流媒体解锁 0%d", i))
+		if !ok {
+			t.Fatalf("no card %d", i)
+		}
+		high[i] = a.Bounds.H
+	}
+	if high[1] != high[5] {
+		t.Errorf("the card in use is %v high, another %v", high[5], high[1])
+	}
+}
+
+// TestPhoneLongNameKeepsNumber: names too long for a card or a row that differ
+// in their last figure alone do not look the same.
+func TestPhoneLongNameKeepsNumber(t *testing.T) {
+	const long = "新加坡 高级专线 流媒体解锁 原生住宅 低延迟 游戏加速 0"
+	for _, list := range []bool{false, true} {
+		look := func(name string) []uint8 {
+			api := renamed{fake.NewInstant(), name}
+			s := New(api, Options{Mobile: true, Sync: true})
+			t.Cleanup(s.Close)
+			tt := ui.NewTester(s.View, 360, 780)
+			s.navigate(env.Proxies, "节点选择")
+			tt.Frame()
+			if list {
+				clickSegment("列表")(t, nil, s, tt)
+			}
+			pass(tt, time.Second)
+			tt.Frame()
+			cut := false
+			for _, e := range layoutOf(tt) {
+				cut = cut || e.text == name && e.cut
+			}
+			if !cut {
+				t.Fatalf("%q is not cut: %q", name, tt.Texts())
+			}
+			return tt.Image().Pix
+		}
+		if slices.Equal(look(long+"2"), look(long+"3")) {
+			t.Errorf("list %v: 02 and 03 look the same", list)
+		}
+	}
+}
+
+// renamed is the fake whose 节点选择 begins with a node of that name.
+type renamed struct {
+	*fake.Fake
+	name string
+}
+
+func (a renamed) Proxies() model.ProxySnapshot {
+	px := a.Fake.Proxies()
+	px.Proxies = maps.Clone(px.Proxies)
+	px.Groups = slices.Clone(px.Groups)
+	px.Proxies[a.name] = model.Proxy{Name: a.name, Type: "Vmess", Delay: 100}
+	for i := range px.Groups {
+		if g := &px.Groups[i]; g.Name == "节点选择" {
+			g.All = append([]string{a.name}, g.All...)
+		}
+	}
+	return px
 }
