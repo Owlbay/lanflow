@@ -62,7 +62,7 @@ var phoneShellSnapshots = []snapshot{
 		showNote(s, tt, env.Note{Title: i18n.Tf("已切换到 %s", "东京 03")})
 	}},
 	{name: "toast-error", page: env.Subs, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
-		s.errorToast(i18n.T("订阅更新失败：连接超时。仍在使用上次的配置。"), "")
+		s.errorToast(i18n.Tf("聚合订阅更新失败：%v。仍在使用上次的配置。", i18n.T("超时")), "")
 		settleToast(tt)
 	}},
 	{name: "toast-merged", page: env.Proxies, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
@@ -118,7 +118,7 @@ func TestPhoneSnapshots(t *testing.T) {
 		t.Skip("set LANFLOW_SNAP_DIR to write snapshots")
 	}
 	only := os.Getenv("LANFLOW_SNAP_ONLY")
-	snapLang(t)
+	lang := snapLang(t)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +135,7 @@ func TestPhoneSnapshots(t *testing.T) {
 				}
 				mobile.SetLook(sz.look) // each system's bars, whatever runs the tests
 				api, s, tt := newPhoneTest(t)
+				speak(t, api, lang)
 				tt.SetDark(dark)
 				tt.SetSize(sz.w, sz.h)
 				tt.SetInsets(sz.insetTop, 0, sz.insetDown, 0)
@@ -146,6 +147,7 @@ func TestPhoneSnapshots(t *testing.T) {
 				}
 				pass(tt, time.Second) // a dialog or a menu is in place
 				tt.Frame()
+				onlyEnglish(t, tt, lang)
 				name := filepath.Join(dir, "phone-"+sh.name+"-"+sz.name+"-"+theme+".png")
 				f, err := os.Create(name)
 				if err != nil {

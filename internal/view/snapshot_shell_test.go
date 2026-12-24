@@ -24,10 +24,10 @@ var shellSnapshots = []snapshot{
 	// The shell's own dialogs with long content: they must grow with the
 	// window and scroll rather than run off it.
 	{name: "dialog-error-detail-long", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
-		s.showDetail(longText("订阅更新失败：Get \"https://sub.example.com/api/v1/client/subscribe?token=***\": dial tcp 203.0.113.7:443: i/o timeout", 60))
+		s.showDetail(longText(i18n.T("更新失败")+": Get \"https://sub.example.com/api/v1/client/subscribe?token=***\": dial tcp 203.0.113.7:443: i/o timeout", 60))
 	}},
 	{name: "dialog-invalid-long", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
-		s.handleNotice(nil, app.Notice{Kind: "invalid-config", Title: "配置无法使用", Detail: longText("line 42: proxy-groups[1]: proxy 'xx' not found; rules[17]: unknown rule type RULE-SET-XYZ", 40)})
+		s.handleNotice(nil, app.Notice{Kind: "invalid-config", Title: i18n.T("配置无法使用"), Detail: longText("line 42: proxy-groups[1]: proxy 'xx' not found; rules[17]: unknown rule type RULE-SET-XYZ", 40)})
 	}},
 	{name: "dialog-crash", page: env.Overview, prep: func(_ *testing.T, api *fake.Fake, s *Shell, _ *ui.Tester) {
 		api.SimulateCrash()
@@ -37,7 +37,7 @@ var shellSnapshots = []snapshot{
 		s.AskAgentConsent(AgentConsent{Client: "mcp:claude", Agent: "Claude", Kind: "write", Summary: longText(`rules.add {"type":"DOMAIN-SUFFIX","value":"example.com","target":"节点选择"}`, 30)}, func(string) {})
 	}},
 	{name: "dialog-invalid-expanded", page: env.Overview, prep: func(t *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
-		s.handleNotice(nil, app.Notice{Kind: "invalid-config", Title: "配置无法使用", Detail: longText("line 42: proxy-groups[1]: proxy 'xx' not found", 12)})
+		s.handleNotice(nil, app.Notice{Kind: "invalid-config", Title: i18n.T("配置无法使用"), Detail: longText("line 42: proxy-groups[1]: proxy 'xx' not found", 12)})
 		tt.Frame()
 		click(t, tt, i18n.T("放大窗口"))
 	}},
@@ -55,13 +55,13 @@ var shellSnapshots = []snapshot{
 	}},
 	{name: "toast-error", page: env.Subs, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
 		s.run(func() error {
-			return errors.New(i18n.T("订阅更新失败：连接超时。仍在使用上次的配置。"))
+			return errors.New(i18n.Tf("聚合订阅更新失败：%v。仍在使用上次的配置。", i18n.T("超时")))
 		}, "")
 		settleToast(tt)
 	}},
 	{name: "toast-error-detail", page: env.Subs, prep: func(t *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
 		s.run(func() error {
-			return errors.New(i18n.T("订阅更新失败：连接超时。仍在使用上次的配置。"))
+			return errors.New(i18n.Tf("聚合订阅更新失败：%v。仍在使用上次的配置。", i18n.T("超时")))
 		}, "")
 		tt.Frame()
 		click(t, tt, i18n.T("查看详情"))

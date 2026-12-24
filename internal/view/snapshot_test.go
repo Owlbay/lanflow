@@ -132,11 +132,26 @@ func setMode(m model.Mode) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
 	}
 }
 
-// snapLang has the snapshots in the language of LANFLOW_SNAP_LANG ("en").
-func snapLang(t *testing.T) {
-	if lang := os.Getenv("LANFLOW_SNAP_LANG"); lang != "" {
+// snapLang has the snapshots in the language of LANFLOW_SNAP_LANG ("en"), and
+// returns it, "" for the usual one.
+func snapLang(t *testing.T) string {
+	lang := os.Getenv("LANFLOW_SNAP_LANG")
+	if lang != "" {
 		i18n.SetLang(lang)
 		t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	}
+	return lang
+}
+
+// speak has api's settings say the snapshots' language, which each save of
+// them brings back.
+func speak(t *testing.T, api *fake.Fake, lang string) {
+	t.Helper()
+	if lang == "" {
+		return
+	}
+	if err := app.EditSettings(api, func(s *model.Settings) { s.Language = lang }); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -157,7 +172,7 @@ func writeSnapshots(t *testing.T, list []snapshot, sizes []snapWindow, open func
 		t.Skip("set LANFLOW_SNAP_DIR to write snapshots")
 	}
 	only := os.Getenv("LANFLOW_SNAP_ONLY")
-	snapLang(t)
+	lang := snapLang(t)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -169,6 +184,7 @@ func writeSnapshots(t *testing.T, list []snapshot, sizes []snapWindow, open func
 				}
 				t.Run(sh.name+"-"+sz.name+"-"+theme, func(t *testing.T) {
 					api, s, tt := open(sz)
+					speak(t, api, lang)
 					tt.SetDark(theme == "dark")
 					s.navigate(sh.page, sh.arg)
 					tt.Frame()
@@ -178,6 +194,7 @@ func writeSnapshots(t *testing.T, list []snapshot, sizes []snapWindow, open func
 					}
 					pass(tt, time.Second) // a dialog or a menu is in place
 					tt.Frame()
+					onlyEnglish(t, tt, lang)
 					f, err := os.Create(filepath.Join(dir, sh.name+"-"+sz.name+"-"+theme+".png"))
 					if err != nil {
 						t.Fatal(err)
