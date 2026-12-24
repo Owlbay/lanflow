@@ -24,7 +24,7 @@
 
 | 组 | 令牌 | 随主题颜色变 |
 | --- | --- | --- |
-| 强调色 | `Accent`、`OnAccent`、`AccentText`、`AccentSoft`、`Ring`、`Focus` | 是，取值在 `tokens.go` 的 `accents`，现在只有默认的蓝色 |
+| 强调色 | `Accent`、`OnAccent`、`AccentText`、`AccentSoft`、`Ring`、`Focus`、`Selection` | 是，取值在 `tokens.go` 的 `accents`，现在只有默认的蓝色 |
 | 底色 | 页面、卡片、文字、分隔线、阴影、地图 | 否 |
 | 固定色 | 状态、路由、下载、上传、直连、拒绝、搜索命中 | 否：颜色的含义不随喜好变 |
 
@@ -43,6 +43,7 @@
 | `Accent` | 主按钮、开关打开、选中环（`Ring`） | #2B66F0 | #2F69F2 |
 | `AccentText` | 强调色文字、链接、键盘焦点环（`Focus`） | #1F55D6 | #8AB0FF |
 | `AccentSoft` | 强调浅底 | #E9F0FE | #1E2B4C |
+| `Selection` | 选中文字时叠加 | rgba(43,102,240,.20) | rgba(47,105,242,.40) |
 | `Main` | 主路由、下载、用量条、占比条 | #2B66F0 | #5B8CFF |
 | `Up` | 上传、第二条路由 | #5F2E9E | #C9ADFF |
 | `Routes` | 第三、四、五条路由 | #CB45AB / #078577 / #A05A08 | #D8529F / #2FB8A6 / #E8A33C |
@@ -81,6 +82,14 @@
 - **延迟**：≤300 用 `OkText`，301–800 用 `WarnText`，>800 或「超时」用 `BadText`，「未测」用 `Muted`。
 - **路由配色**：主路由 `Main`，第二条 `Up`，第三条起依次用 `Routes`；直连永远用 `Direct`，拒绝用 `Reject`，「其他节点」用 `Other`：两者在图里相邻，不能都是相近的灰，由 `TestRouteOtherStandsApart` 检查；`TestRouteColorsApart` 两两比较，并模拟红绿色弱。一律用 `env.RouteColorsFor(主题, API.ExitRoutes(), 其他节点…)` 取：传入同一份出口，同一个节点在概览、连接、统计里颜色才相同。
 - **主题**：`c.Theme()` 的字段由令牌填好，MyGo 自带控件因此也是这套颜色。注意名称差别：`Theme.AccentText` 是强调底上的白字，`Tokens(c).AccentText` 是强调色的文字。
+- **选中文字**：`Selection` 是半透明的 `Accent`，输入框和可选中的文字直接叠加。代码编辑器和差异用 `env.CodeTheme`，选区是不透明的：
+
+  | 编辑器选区 | 浅色 | 深色 |
+  | --- | --- | --- |
+  | 有焦点 | #D5E0FC | #1D346C |
+  | 没有焦点，或查找栏的当前结果 | #DDE6FD | #1A2C56 |
+
+  不透明是为了盖住底下的增删高亮和搜索命中：叠在一起时语法颜色最低只有约 3:1。选区里每种语法颜色不低于 4.5:1，选区和底色也要一眼分得开，由 `TestTokenContrast` 和 `TestCodeSelected` 检查。
 - **颜色只露出一部分时**（垫在底下、变淡、叠在别的颜色上），比例用 `env.Fade*`，不在页面里写数字。
 - **增强对比度**：平时只靠底色差分开的东西，都要有看得见的线。`Muted` 变为 `Text`；卡片、分段、菜单、对话框、输入框，以及选中的行、分组、侧栏项加 1px 描边（`Outline`、`OutlineWidth`，表格的选中行用 `env.ChosenCell`）；出口图加海岸线；开关加 1.5px 内描边（`SwitchOutline`）；选中环由 2px `Accent` 变为 3px `Text`（`Ring`、`RingWidth`）；`Direct`、`Off`、`Line`、`Hair` 都变为 #888891（深色 #787881），浅色的 `Ok` 变为 #258F4C、`Warn` 变为 #B06F12。宽度平时为 0，画之前不用另外判断。
 - **按颜色缓存的东西**，缓存键用 `env.Tokens(c)` 的指针，不只看深浅：换主题颜色、开关增强对比度时它也变。
@@ -99,7 +108,7 @@
    },
    ```
 
-   `ID` 不能重复，空串是默认的蓝色。浅色、深色都要给；`Ring`、`Focus` 和增强对比度的四份颜色由代码算出。
+   `ID` 不能重复，空串是默认的蓝色。浅色、深色都要给；`Ring`、`Focus`、`Selection` 和增强对比度的四份颜色由代码算出。
 2. 跑 `go test ./internal/view/env`。看不清的组合会列出对比度和要求，照着调颜色，不改测试。
 3. 避开绿、橙、红、粉：和状态色、拒绝太像。
 

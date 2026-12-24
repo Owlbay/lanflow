@@ -51,10 +51,9 @@ func themeFor(p *palette, dark bool, prefs ui.Preferences) *ui.Theme {
 		base = ui.DarkTheme()
 	}
 	k := p.tokens(dark, prefs.HighContrast)
-	// WithAccent also sets the selection's shade, which tells made whose
-	// theme it is.
 	t := base.WithAccent(k.Accent)
-	t.AccentText, t.Focus = k.OnAccent, k.Focus
+	// The selection is a shade of the accent, which tells made whose theme it is.
+	t.AccentText, t.Focus, t.Selection = k.OnAccent, k.Focus, k.Selection
 	t.AccentHover = k.FillHover.Over(k.Accent)
 	t.AccentPressed = k.FillHover.Over(t.AccentHover)
 	t.Background = k.Bg
@@ -82,6 +81,7 @@ type TokenSet struct {
 	Accent, OnAccent       ui.Color // a fill, and the text on it
 	AccentText, AccentSoft ui.Color // text, and a tint under it
 	Focus                  ui.Color // the ring around what has the keyboard's focus
+	Selection              ui.Color // laid over the ground of selected text; translucent
 	// Ring goes around the chosen one of several cards.
 	Ring      ui.Color
 	RingWidth float32
@@ -137,6 +137,10 @@ type TokenSet struct {
 	shadows    [3][]shadow // by Elevation
 	knobShadow shadow      // under a switch's knob
 	popupLine  ui.Color    // the popup's edge in the dark
+
+	// How much of Accent Selection has, and what is selected in an editor
+	// without the focus.
+	selected, unfocused float32
 }
 
 type shadow struct {
@@ -212,6 +216,8 @@ var lightBase = TokenSet{
 	BadFill: ui.Hex("#D03434"), OnDanger: ui.Hex("#FFFFFF"),
 	Mark: ui.RGBA(229, 147, 42, 0.35), MarkText: ui.Hex("#1B1B1F"),
 
+	selected: 0.2, unfocused: 0.16,
+
 	shadows: [3][]shadow{
 		ElevCard: {
 			{y: 1, blur: 2, color: ui.RGBA(18, 18, 30, 0.04)},
@@ -262,6 +268,8 @@ var darkBase = TokenSet{
 	Bad: ui.Hex("#F0605E"), BadText: ui.Hex("#F79C9A"), BadSoft: ui.Hex("#3B2122"),
 	BadFill: ui.Hex("#CF3B3B"), OnDanger: ui.Hex("#FFFFFF"),
 	Mark: ui.RGBA(240, 166, 62, 0.35), MarkText: ui.Hex("#F3F3F5"),
+
+	selected: 0.4, unfocused: 0.3,
 
 	shadows: [3][]shadow{
 		ElevCard:   {{y: 1, color: ui.RGBA(255, 255, 255, 0.045), inset: true}},
@@ -548,12 +556,11 @@ const (
 	FadeIcon      = 0.5  // Card over an icon that is not lit
 
 	// Of env's own controls.
-	fadeTurning     = 0.75 // Accent, a switch on its way
-	fadeSunk        = 0.5  // Track in Card, a card in a dialog
-	fadeFound       = 0.7  // Mark under what the find bar finds
-	fadeComment     = 0.2  // Text in Nav, comments in the dark
-	fadeUnfocused   = 0.07 // Accent under what is chosen in an editor without the focus
-	fadeUnfocusedDk = 0.2  // and in the dark
+	fadeTurning  = 0.75 // Accent, a switch on its way
+	fadeSunk     = 0.5  // Track in Card, a card in a dialog
+	fadeFound    = 0.7  // Mark under what the find bar finds
+	fadeComment  = 0.2  // Text in Nav, comments in the dark
+	fadeInserted = 0.1  // Text in OkText, lines a patch adds, in the light
 )
 
 // The scales these start from, or go to.

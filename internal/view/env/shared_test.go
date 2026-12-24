@@ -334,6 +334,64 @@ func TestCodeFound(t *testing.T) {
 	})
 }
 
+// TestCodeSelected: selected code reads at 4.5:1 whatever is behind it, on the
+// words changed in a diff too, with the focus and without.
+func TestCodeSelected(t *testing.T) {
+	looks(t, func(t *testing.T, dark bool, p ui.Preferences) {
+		env.EachAccent(func(accent string) {
+			d := &editor.DiffState{Old: editor.NewBuffer("one 1111111111 two\n"), New: editor.NewBuffer("one 2222222222 two\n"), Layout: editor.DiffSplit}
+			var ct *editor.Theme
+			tt := frame(env.FormDesktop, dark, p, func(c *ui.Context) {
+				ct = env.CodeTheme(c)
+				d.Theme = ct
+				editor.DiffView(c, d).Fill()
+			})
+			tt.Frame()
+			// All colors wider than a stroke in the changed line of a side.
+			line := func(x0 float32) (out []ui.Color) {
+				img := tt.Image()
+				for y := float32(0); y < 60; y++ {
+					run := 0
+					for x := x0 + 1; x < x0+200; x++ {
+						col := colorAt(img, x, y)
+						if run++; col != colorAt(img, x-1, y) {
+							run = 0
+						}
+						if run == 6 && !slices.Contains(out, col) {
+							out = append(out, col)
+						}
+					}
+				}
+				return out
+			}
+			before := [2][]ui.Color{line(0), line(200)}
+			for i, x := range []float32{120, 320} {
+				tt.ClickAt(x, 10)
+				tt.Frame()
+				tt.Key(ui.Cmd, ui.KeyA)
+				tt.Frame()
+				tt.Advance(time.Second)
+				if got := line(float32(i) * 200); !slices.Contains(got, ct.Selection) {
+					t.Fatalf("accent %q: side %d shows %v, not the selection %v", accent, i, got, ct.Selection)
+				}
+			}
+			// The first side has lost the focus.
+			for i, want := range []ui.Color{ct.InactiveSelection, ct.Selection} {
+				got := line(float32(i) * 200)
+				if !slices.Contains(got, want) {
+					t.Errorf("accent %q: side %d shows %v, not the selection %v", accent, i, got, want)
+				}
+				for _, bg := range got {
+					if bg == want || slices.Contains(before[i], bg) {
+						continue
+					}
+					t.Errorf("accent %q: side %d: the selection is %v over something, want %v", accent, i, bg, want)
+				}
+			}
+		})
+	})
+}
+
 // apart is how far a is from b, over the channels.
 func apart(a, b ui.Color) (d int) {
 	for _, c := range [][2]uint8{{a.R, b.R}, {a.G, b.G}, {a.B, b.B}} {

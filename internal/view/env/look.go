@@ -10,6 +10,7 @@ import (
 func (k TokenSet) with(a accentSet) TokenSet {
 	k.Accent, k.OnAccent, k.AccentText, k.AccentSoft = a.Fill, a.OnFill, a.Text, a.Soft
 	k.Ring, k.RingWidth, k.Focus = a.Fill, 2, a.Text
+	k.Selection = a.Fill.Alpha(k.selected)
 	return k
 }
 

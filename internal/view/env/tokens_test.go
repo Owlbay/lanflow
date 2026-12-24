@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
@@ -63,8 +64,9 @@ func TestTokenContrast(t *testing.T) {
 func tokenContrast(t *testing.T, dark, high bool) {
 	var k env.TokenSet
 	var th ui.Theme
+	var ct editor.Theme
 	frame(env.FormDesktop, dark, ui.Preferences{HighContrast: high}, func(c *ui.Context) {
-		k, th = *env.Tokens(c), *c.Theme()
+		k, th, ct = *env.Tokens(c), *c.Theme(), *env.CodeTheme(c)
 	})
 	least := func(want float64, name string, col, on ui.Color) {
 		t.Helper()
@@ -104,6 +106,33 @@ func tokenContrast(t *testing.T, dark, high bool) {
 	check("OnToast on Toast", k.OnToast, k.Toast)
 	check("Placeholder on Card", k.Placeholder, k.Card)
 	check("Placeholder on Track", k.Placeholder, k.Track)
+
+	// What is selected: code in an editor with the focus and without, and
+	// what is typed in a field. The selection shows on its ground.
+	shows := func(name string, sel, on ui.Color) {
+		t.Helper()
+		a, b := oklab(sel.Over(on)), oklab(on)
+		if d := math.Hypot(math.Hypot(a[0]-b[0], a[1]-b[1]), a[2]-b[2]); d < 0.07 {
+			t.Errorf("%s is only %.3f from its ground, want 0.07", name, d)
+		}
+	}
+	for name, sel := range map[string]ui.Color{"Selection": ct.Selection, "InactiveSelection": ct.InactiveSelection} {
+		if sel.A != 255 {
+			t.Errorf("%s of code is translucent: %v", name, sel)
+		}
+		check("code on "+name, ct.Text, sel)
+		for kind, s := range ct.Tokens {
+			check(fmt.Sprintf("token %d on %s", kind, name), s.Color, sel)
+		}
+		shows(name+" of code", sel, ct.Background)
+	}
+	if th.Selection != k.Selection {
+		t.Errorf("the theme's Selection is %v, want the tokens' %v", th.Selection, k.Selection)
+	}
+	for bg, on := range map[string]ui.Color{"Bg": k.Bg, "Card": k.Card, "Track": k.Track} {
+		check("Text on Selection on "+bg, k.Text, k.Selection.Over(on))
+		shows("Selection on "+bg, k.Selection, on)
+	}
 
 	// What is drawn.
 	drawn := map[string]ui.Color{"Main": k.Main, "Up": k.Up, "Reject": k.Reject, "Other": k.Other}

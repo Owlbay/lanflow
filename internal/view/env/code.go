@@ -10,8 +10,8 @@ import (
 // an editor.State or an editor.DiffState, which takes it in every build, and
 // for code drawn otherwise. It is read only, and the same as long as the theme
 // is. Texts are at 4.5:1 on Background, on the tint of a line of a diff and on
-// what the find bar finds; comments, line numbers and the signs of a diff also
-// on the tint of the words changed in it.
+// what the find bar finds, and wherever they are selected; comments, line
+// numbers and the signs of a diff also on the tint of the words changed in it.
 func CodeTheme(c *ui.Context) *editor.Theme {
 	type key struct{}
 	type made struct {
@@ -27,7 +27,7 @@ func CodeTheme(c *ui.Context) *editor.Theme {
 }
 
 func codeTheme(k *TokenSet, dark bool) *editor.Theme {
-	comment, unfocused := k.Nav, float32(fadeUnfocused)
+	comment, inserted := k.Nav, k.OkText.Mix(k.Text, fadeInserted)
 	ct := &editor.Theme{
 		Background: k.Card, Text: k.Text,
 		LineNumber: k.Placeholder, ActiveLineNumber: k.Text, // the first is also an empty editor's text
@@ -37,13 +37,15 @@ func codeTheme(k *TokenSet, dark bool) *editor.Theme {
 	}
 	if dark {
 		// The tints of a diff are stronger in the dark.
-		ct.Background, comment, unfocused = k.Bg, comment.Mix(k.Text, fadeComment), fadeUnfocusedDk
+		ct.Background, comment, inserted = k.Bg, comment.Mix(k.Text, fadeComment), k.OkText
 	}
 	// What is found keeps its token's color, so the grounds are fainter than
-	// Mark, and opaque, over the active line. Over them come Occurrence and, on
-	// the current match while the find bar has the focus, InactiveSelection.
+	// Mark, and opaque, over the active line. Over them comes Occurrence.
 	ct.Match, ct.CurrentMatch = k.Mark.Alpha(fadeFound).Over(ct.Background), k.AccentSoft
-	ct.InactiveSelection = k.Accent.Alpha(unfocused)
+	// Opaque too: over the tint of a changed word or of what is found, a
+	// translucent one would leave too little contrast.
+	ct.Selection = k.Selection.Over(ct.Background)
+	ct.InactiveSelection = k.Accent.Alpha(k.unfocused).Over(ct.Background)
 	for kind := range ct.Tokens {
 		ct.Tokens[kind].Color = k.Text
 	}
@@ -56,7 +58,7 @@ func codeTheme(k *TokenSet, dark bool) *editor.Theme {
 	paint(k.AccentText, editor.TokenProperty, editor.TokenAttribute, editor.TokenTag, editor.TokenFunction, editor.TokenHeading, editor.TokenLink)
 	paint(k.Up, editor.TokenKeyword, editor.TokenConstant, editor.TokenNumber, editor.TokenEscape, editor.TokenMeta)
 	paint(k.WarnText, editor.TokenString, editor.TokenRegexp, editor.TokenCode, editor.TokenType)
-	paint(k.OkText, editor.TokenInserted)
+	paint(inserted, editor.TokenInserted)
 	paint(k.BadText, editor.TokenDeleted, editor.TokenInvalid)
 	ct.Tokens[editor.TokenEmphasis].Italic = true
 	ct.Tokens[editor.TokenHeading].Bold = true
