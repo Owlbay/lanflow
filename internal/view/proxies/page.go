@@ -126,9 +126,11 @@ func (p *Page) restore() {
 	if p.sel = u.ProxyGroupSel; p.sel == followMain {
 		p.sel = ""
 	}
-	// A phone had cards alone before it had 网格 / 列表: until something is
-	// stored on this page (persist), it keeps them.
-	if !u.ProxyGrid && !(p.onPhone() && u.ProxyGroupSel == "") {
+	// Cards, until a view is stored (persist, always with a group). Versions
+	// before that stored it with the groups open, but for a phone's, which
+	// had cards alone.
+	stored := u.ProxyGroupSel != "" || len(u.OpenGroups) > 0 && !p.onPhone()
+	if stored && !u.ProxyGrid {
 		p.view = viewList
 	}
 	p.sort = sortFromKey(u.ProxySort)

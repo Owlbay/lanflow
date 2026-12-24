@@ -15,7 +15,7 @@ import (
 // proxiesSnapshots are those of 代理.
 var proxiesSnapshots = []snapshot{
 	{name: "proxies", page: env.Proxies, prep: proxyGrid},
-	{name: "proxies-list", page: env.Proxies},
+	{name: "proxies-list", page: env.Proxies, prep: clickSegment("列表")},
 	{name: "proxies-auto", page: env.Proxies, arg: "自动选择", prep: fixedAuto},
 	{name: "proxies-testing", page: env.Proxies, prep: proxiesTesting},
 	{name: "proxies-providers", page: env.Proxies, prep: clickOnly("代理集合")},
@@ -30,7 +30,7 @@ var proxiesSnapshots = []snapshot{
 	{name: "mode-direct-proxies", page: env.Proxies, prep: setMode(model.ModeDirect)},
 }
 
-// proxyGrid shows 代理's nodes as cards, as they are on a phone at first.
+// proxyGrid shows 代理's nodes as cards, as they are at first.
 func proxyGrid(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 	if _, ok := tt.AccessByRole(ui.RoleRadio, i18n.T("网格")); ok {
 		clickSegment("网格")(t, api, s, tt)

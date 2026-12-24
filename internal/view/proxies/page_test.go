@@ -218,6 +218,39 @@ func TestGroupArg(t *testing.T) {
 	}
 }
 
+// TestViewAtFirst: the nodes show as cards until a view was stored, by this
+// version, with the group shown, or by one before it, with the groups open;
+// a phone stored none then, having cards alone.
+func TestViewAtFirst(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		ui    model.UIState
+		wide  int
+		phone int
+	}{
+		{"nothing stored", model.UIState{}, viewGrid, viewGrid},
+		{"another page's", model.UIState{LogLevel: "debug", NetTab: "dns"}, viewGrid, viewGrid},
+		{"list", model.UIState{ProxyGroupSel: followMain}, viewList, viewList},
+		{"cards", model.UIState{ProxyGroupSel: "流媒体", ProxyGrid: true}, viewGrid, viewGrid},
+		{"list, an older version's", model.UIState{OpenGroups: map[string]bool{"节点选择": true}}, viewList, viewGrid},
+		{"cards, an older version's", model.UIState{OpenGroups: map[string]bool{"节点选择": true}, ProxyGrid: true}, viewGrid, viewGrid},
+	} {
+		for form, want := range map[env.Form]int{env.FormDesktop: c.wide, env.FormTablet: c.wide, env.FormPhone: c.phone} {
+			api := fake.NewInstant()
+			if err := api.SaveUIState(c.ui); err != nil {
+				t.Fatal(err)
+			}
+			e, _ := testEnv(api)
+			e.SetForm(form)
+			p := New(e)
+			ui.NewTester(envtest.Themed(form, p.View), 1000, 700).Frame()
+			if p.view != want {
+				t.Errorf("%s, form %d: view %d, want %d", c.name, form, p.view, want)
+			}
+		}
+	}
+}
+
 // TestGridView checks the grid shows the same members, picks on click, and
 // that the choice of view is remembered.
 func TestGridView(t *testing.T) {
@@ -225,13 +258,15 @@ func TestGridView(t *testing.T) {
 	e, toasts := testEnv(api)
 	p := New(e)
 	tt := open(p, 1000, 700)
-	if err := tt.Click("网格"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	tt.Frame()
-	if p.view != viewGrid || !api.UIState().ProxyGrid {
-		t.Fatalf("grid not chosen/saved: view=%d ui=%+v", p.view, api.UIState())
+	for _, name := range []string{"列表", "网格"} {
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		tt.Frame()
+		if grid := name == "网格"; (p.view == viewGrid) != grid || api.UIState().ProxyGrid != grid {
+			t.Fatalf("%s: view=%d ui=%+v", name, p.view, api.UIState())
+		}
 	}
 	if !tt.HasText("新加坡 02") || !tt.HasText("Trojan") {
 		t.Fatalf("grid cells: %q", tt.Texts())
