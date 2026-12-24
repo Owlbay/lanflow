@@ -89,6 +89,19 @@ func withIDs(spec model.AggregateSpec) model.AggregateSpec {
 	return spec
 }
 
+// settleLang is the service's settleAggregateLang.
+func (f *Fake) settleLang(id string, spec model.AggregateSpec) model.AggregateSpec {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id == "" {
+		return profile.SettleAggregateLang(spec, nil)
+	}
+	if stored, ok := f.aggs[id]; ok {
+		return profile.SettleAggregateLang(spec, &stored)
+	}
+	return spec
+}
+
 func (f *Fake) AggregateSpec(id string) (model.AggregateSpec, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -143,7 +156,7 @@ func (f *Fake) DeleteAggregateTemplate(id string) error {
 }
 
 func (f *Fake) PreviewAggregate(in model.Subscription, spec model.AggregateSpec) (pv model.AggregatePreview, err error) {
-	spec = withIDs(spec)
+	spec = f.settleLang(in.ID, withIDs(spec))
 	inputs := f.aggInputs(spec, in.UserAgent)
 	err = f.do(func() error {
 		pv, _, err = profile.BuildAggregate(spec, inputs, i18n.Tf)
@@ -153,7 +166,7 @@ func (f *Fake) PreviewAggregate(in model.Subscription, spec model.AggregateSpec)
 }
 
 func (f *Fake) SaveAggregate(in model.Subscription, spec model.AggregateSpec, use bool) (sub model.Subscription, err error) {
-	spec = withIDs(spec)
+	spec = f.settleLang(in.ID, withIDs(spec))
 	inputs := f.aggInputs(spec, in.UserAgent)
 	err = f.do(func() error {
 		pv, data, err := profile.BuildAggregate(spec, inputs, i18n.Tf)

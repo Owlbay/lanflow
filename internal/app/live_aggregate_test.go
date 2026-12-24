@@ -100,7 +100,7 @@ func TestLiveAggregate(t *testing.T) {
 	if agg.Total != 100<<30 || agg.Upload != 1<<30 || agg.Download != 2<<30 || agg.Expire.Unix() != 1798761600 || agg.LastError != "" {
 		t.Fatalf("record = %+v", agg)
 	}
-	mod := func(id string) string { return profile.AggModule(id).Name() }
+	mod := func(id string) string { return profile.AggModule(id).Name("") }
 	sel := mod(profile.AggModSelect)
 	e2eWait(t, 30*time.Second, "aggregate groups loaded", func() bool { return groupNow(s, sel) != "" && groupNow(s, mod("github")) != "" })
 	for _, g := range []string{mod("auto"), mod("google"), mod("youtube"), mod("final"), mod("telegram"), mod("cn")} {

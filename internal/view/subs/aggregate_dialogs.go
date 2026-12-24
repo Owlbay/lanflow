@@ -104,7 +104,7 @@ func (g *aggDialogs) openGroup(spec model.AggregateSpec, i int) {
 		return
 	}
 	gr := spec.Groups[i]
-	g.gCustom, g.gName, g.gType, g.gFilter = gr.Custom, profile.AggGroupName(gr), profile.AggGroupType(gr), gr.Filter
+	g.gCustom, g.gName, g.gType, g.gFilter = gr.Custom, profile.AggGroupName(gr, spec.Lang), profile.AggGroupType(gr), gr.Filter
 	g.gRules = append([]string(nil), gr.Rules...)
 	g.gOpened = g.groupForm()
 }
@@ -391,7 +391,7 @@ func (p *Page) saveGroup() string {
 	} else {
 		m := profile.AggModule(gr.ID)
 		gr.Name, gr.Type = name, g.gType
-		if name == m.Name() {
+		if name == m.Name(d.spec.Lang) {
 			gr.Name = ""
 		}
 		if g.gType == m.Type {
@@ -520,7 +520,7 @@ func (p *Page) aggBulkDialog(c *ui.Context) {
 					r.Target = ids[indexOf(labels, x)]
 				case x != "":
 					for _, gr := range d.spec.Groups {
-						if profile.AggGroupName(gr) == x {
+						if groupLabel(gr) == x { // as the modules are listed
 							r.Target = gr.ID
 						}
 					}

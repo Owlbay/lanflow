@@ -15,7 +15,6 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
-	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
 )
 
@@ -196,10 +195,7 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 		settleToast(tt)
 	}
 	// The aggregate subscription editor: both modes, the preview and the
-	// dialogs. The generated group and node names are profile data.
-	for _, m := range profile.AggregateModules {
-		c.data = append(c.data, m.Name())
-	}
+	// dialogs. A new one's generated groups are in English too.
 	pass(tt, time.Minute) // the toast of the step above, over the editor's footer
 	tt.Frame()
 	click(t, tt, i18n.T("导入"))

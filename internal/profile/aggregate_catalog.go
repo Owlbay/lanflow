@@ -6,13 +6,14 @@ import (
 	"sort"
 	"strings"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
 
 // The catalog of an aggregate subscription's editor (docs/aggregate.md):
 // the proxy-group modules, the templates and the rule library. Group
-// names are part of the generated profile; the editor shows the Label
-// and Desc through i18n.T.
+// names are part of the generated profile, in the language of the spec
+// (AggregateSpec.Lang); the editor shows the Label and Desc through i18n.T.
 
 // Module categories, in the editor's order.
 const (
@@ -72,8 +73,33 @@ type AggregateModule struct {
 	Required bool
 }
 
-// Name is the group's name in the profile.
-func (m AggregateModule) Name() string { return m.Emoji + " " + m.Label }
+// Name is the group's name in a profile of the language lang
+// (AggregateSpec.Lang). Profiles are generated again on every update, so
+// changing a Label or its English renames groups people already use
+// (TestAggregateEnglishNames).
+func (m AggregateModule) Name(lang string) string { return m.Emoji + " " + i18n.In(lang, m.Label) }
+
+// aggNames are the other texts the generator writes into a profile, by
+// code; like the modules' names they are in the language of the spec.
+var aggNames = map[string]string{
+	"header": "澜流聚合订阅：由澜流根据聚合设置生成，请在订阅页「编辑聚合…」中修改",
+
+	"relay":    "中转",
+	"relay-hk": "香港中转",
+	"relay-jp": "日本中转",
+	"relay-sg": "新加坡中转",
+	"relay-us": "美国中转",
+	"relay-tw": "台湾中转",
+
+	"region-hk": "香港节点",
+	"region-tw": "台湾节点",
+	"region-jp": "日本节点",
+	"region-sg": "新加坡节点",
+	"region-us": "美国节点",
+	"region-kr": "韩国节点",
+	"region-gb": "英国节点",
+	"region-de": "德国节点",
+}
 
 // AggregateModules are the modules, in the order of the generated groups
 // (and, within a category, of the editor's list). The groups, their

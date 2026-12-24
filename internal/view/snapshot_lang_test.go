@@ -123,7 +123,6 @@ func TestStrayHan(t *testing.T) {
 var sampleTexts = strings.NewReplacer(
 	"端口 7890 被占用", "", "端口 7891 已被其他程序占用", "", "Mihomo 内核意外退出（exit status 1）", "",
 	"「备用机场」更新失败：连接超时", "", "更新失败：连接超时。仍在使用上次的配置。", "", "证书固定：此主机暂时跳过解密", "",
-	"AI 服务", "", // a group of an aggregate's config
 )
 
 var readSampleHan = sync.OnceValues(func() (map[string]bool, error) {
@@ -131,10 +130,6 @@ var readSampleHan = sync.OnceValues(func() (map[string]bool, error) {
 	for _, s := range []string{
 		// Names in the sample data that are in the catalog too.
 		"节点选择", "流媒体", "自动选择", "故障转移", "中转", "链式代理", "全局覆写",
-		// What an aggregate's config has in every language: the names of its
-		// groups and the comment it starts with.
-		"电报消息", "国内服务", "代码托管", "谷歌服务", "油管视频", "广告拦截", "苹果服务", "私有网络", "微软服务", "非中国", "漏网之鱼",
-		"澜流聚合订阅", "由澜流根据聚合设置生成", "请在订阅页", "编辑聚合", "中修改",
 	} {
 		seen[s] = true
 	}

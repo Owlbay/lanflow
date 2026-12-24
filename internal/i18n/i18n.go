@@ -135,6 +135,18 @@ func T(key string) string {
 	return key
 }
 
+// In is T in the language lang, whatever the process shows: for text that
+// is written once and kept, as the group names of a generated profile.
+func In(lang, key string) string {
+	if Normalize(lang) == EN {
+		if s, ok := enCatalog()[key]; ok {
+			return s
+		}
+	}
+	key, _, _ = strings.Cut(key, "|")
+	return key
+}
+
 // Tf is fmt.Sprintf(T(key), args...): the translated text is the format.
 func Tf(key string, args ...any) string {
 	return fmt.Sprintf(T(key), args...)

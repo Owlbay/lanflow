@@ -75,8 +75,9 @@ var keyTables = map[string]string{
 	"internal/app/reach.go":  "reachChecks",
 	// The chain notes, which app/chains.go shows through Tf.
 	"internal/profile/chain_notes.go": "chainFormats",
-	// The aggregate editor's region and module names, shown through T.
-	"internal/profile/aggregate_catalog.go": "AggregateCategories AggregateModules AggregateTemplates aggFormats",
+	// The aggregate editor's region and module names, shown through T, and
+	// what the generator writes into a profile through In.
+	"internal/profile/aggregate_catalog.go": "AggregateCategories AggregateModules AggregateTemplates aggFormats aggNames",
 }
 
 // pendingUnwrapped are Chinese literals known to be shown without going

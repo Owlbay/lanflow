@@ -1074,3 +1074,86 @@ func TestAggregateErrorStays(t *testing.T) {
 		t.Fatalf("%q shows %d times, at %+v", p.agg.err, shown, r)
 	}
 }
+
+// An aggregate subscription made in English keeps its English names while
+// the interface changes, and what the editor offers and writes refers to
+// the names in the profile.
+func TestAggregateEditorLanguage(t *testing.T) {
+	i18n.SetLang(i18n.EN)
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	api := fake.NewInstant()
+	e, _ := testEnv(api)
+	p := NewAggregates(e)
+	tt := ui.NewTester(p.View, 1200, 1600)
+	p.openAggregate(nil)
+	tt.Frame()
+	d := &p.agg
+	d.name = "All"
+	d.sources[2].links = "trojan://pw@hk.example.com:443#HK%20relay\ntrojan://pw@us.example.com:443#US"
+	preset := profile.AggRelayPresets(d.spec.Lang)[0]
+	preset.Relay, preset.Landing = "relay", "US"
+	d.spec.Relays = append(d.spec.Relays, preset)
+	// A template saved in Chinese brings its groups, not its language.
+	d.applyMyTemplate(model.AggregateTemplate{ID: "t", Spec: model.AggregateSpec{Version: model.AggregateSpecVersion,
+		Groups: profile.AggTemplate("full").Groups(), Relays: d.spec.Relays}})
+
+	i18n.SetLang(i18n.ZH) // the interface changes while the editor is open
+	check := func(when string) {
+		t.Helper()
+		p.previewAggregate()
+		tt.Frame()
+		if d.preview == nil {
+			t.Fatalf("%s: no preview: %q", when, d.previewErr)
+		}
+		if strings.ContainsFunc(d.preview.YAML, func(r rune) bool { return r >= 0x4E00 && r <= 0x9FFF }) {
+			t.Fatalf("%s: Chinese in\n%s", when, d.preview.YAML)
+		}
+		labels, _ := d.targetChoices()
+		for _, l := range labels {
+			if l != "DIRECT" && l != "REJECT" && !slices.Contains(d.preview.Groups, l) {
+				t.Errorf("%s: the target %q is no group of the profile: %q", when, l, d.preview.Groups)
+			}
+		}
+	}
+	check("new")
+
+	// Saving a group's dialog unchanged stores no name of its own.
+	i := d.groupIndex("telegram")
+	d.dlg.openGroup(d.spec, i)
+	if d.dlg.gName != "📲 Telegram" {
+		t.Fatalf("the dialog names the group %q", d.dlg.gName)
+	}
+	if msg := p.saveGroup(); msg != "" || d.spec.Groups[i].Name != "" {
+		t.Fatalf("%q, group %+v", msg, d.spec.Groups[i])
+	}
+	// A rule names its group as the profile does, or as the editor lists it.
+	d.dlg.openBulk()
+	d.dlg.bulkText = "DOMAIN,a.example.com,📲 Telegram\nDOMAIN,b.example.com,📲 电报消息"
+	tt.Frame()
+	if err := tt.Click("导入"); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.spec.Rules) != 2 || d.spec.Rules[0].Target != "telegram" || d.spec.Rules[1].Target != "telegram" {
+		t.Fatalf("rules %+v, %q", d.spec.Rules, d.dlg.bulkMsg)
+	}
+	check("edited")
+	previewed := d.preview.YAML
+
+	p.saveAggregate()
+	tt.Frame()
+	if d.open {
+		t.Fatalf("not saved: %q", d.err)
+	}
+	subs := api.Subscriptions()
+	sub := subs[len(subs)-1]
+	p.openAggregate(&sub)
+	tt.Frame()
+	tt.Frame()
+	if d.spec.Lang != i18n.EN {
+		t.Fatalf("stored language %q", d.spec.Lang)
+	}
+	check("reopened")
+	if d.preview.YAML != previewed {
+		t.Errorf("the saved profile is not the one previewed:\n%s", d.preview.YAML)
+	}
+}

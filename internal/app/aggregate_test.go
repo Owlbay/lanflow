@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
 )
@@ -76,7 +77,7 @@ func TestSaveAggregateCreatesAndUpdates(t *testing.T) {
 		}
 	}
 	raw, _ := h.s.SubscriptionRaw(sub.ID)
-	if !strings.Contains(raw, "A 香港 01") || !strings.Contains(raw, profile.AggModule(profile.AggModSelect).Name()) || strings.Contains(raw, "剩余流量") {
+	if !strings.Contains(raw, "A 香港 01") || !strings.Contains(raw, profile.AggModule(profile.AggModSelect).Name("")) || strings.Contains(raw, "剩余流量") {
 		t.Fatalf("content:\n%s", raw)
 	}
 	if cur, _ := h.store.Current(); cur.ID == sub.ID {
@@ -196,5 +197,75 @@ func TestUpdateAllIncludesAggregatesLast(t *testing.T) {
 	after, _ := h.store.Get(sub.ID)
 	if !after.UpdatedAt.After(before.UpdatedAt) {
 		t.Fatal("aggregate not updated by 全部更新")
+	}
+}
+
+// A new aggregate subscription takes the interface's language and keeps it,
+// whatever the interface shows, or an edit says, later.
+func TestAggregateKeepsLanguage(t *testing.T) {
+	h := aggHarness(t)
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	raw := func(id string) string {
+		t.Helper()
+		text, err := h.s.SubscriptionRaw(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	create := func() (model.Subscription, string) {
+		t.Helper()
+		spec := aggTestSpec()
+		pv, err := h.s.PreviewAggregate(model.Subscription{}, spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sub, err := h.s.SaveAggregate(model.Subscription{Name: "All"}, spec, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if raw(sub.ID) != pv.YAML {
+			t.Fatal("saved something else than previewed")
+		}
+		return sub, pv.YAML
+	}
+	zh, zhText := create()
+	i18n.SetLang(i18n.EN)
+	en, enText := create()
+	name := func(lang string) string { return profile.AggModule(profile.AggModSelect).Name(lang) }
+	if !strings.Contains(zhText, name("")) || !strings.Contains(enText, name(i18n.EN)) || strings.Contains(enText, name("")) {
+		t.Fatalf("Chinese:\n%s\nEnglish:\n%s", zhText, enText)
+	}
+	for _, ui := range []string{i18n.EN, i18n.ZH} {
+		i18n.SetLang(ui)
+		for _, c := range []struct {
+			sub  model.Subscription
+			text string
+			lang string
+		}{{zh, zhText, ""}, {en, enText, i18n.EN}} {
+			if err := h.s.UpdateSubscription(c.sub.ID); err != nil {
+				t.Fatal(err)
+			}
+			if raw(c.sub.ID) != c.text {
+				t.Errorf("%s: an update changed the %q profile", ui, c.lang)
+			}
+			spec, err := h.s.AggregateSpec(c.sub.ID)
+			if err != nil || spec.Lang != c.lang {
+				t.Fatalf("%s: language %q, want %q (%v)", ui, spec.Lang, c.lang, err)
+			}
+			for _, sent := range []string{"", i18n.ZH, i18n.EN} { // "": what an agent leaves out
+				spec.Lang = sent
+				pv, err := h.s.PreviewAggregate(c.sub, spec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := h.s.SaveAggregate(c.sub, spec, false); err != nil {
+					t.Fatal(err)
+				}
+				if pv.YAML != c.text || raw(c.sub.ID) != c.text {
+					t.Errorf("%s: an edit sent with %q changed the %q profile", ui, sent, c.lang)
+				}
+			}
+		}
 	}
 }

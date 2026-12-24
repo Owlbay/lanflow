@@ -14,6 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
 
@@ -55,17 +56,18 @@ var aggTelegramCIDRs = []string{
 
 // aggRegionGroups are the region groups of earlier catalogs (version
 // 1's regions, then region modules), which an upgrade turns into custom
-// groups keeping the nodes whose name matches. (Kept here: the catalog
-// file holds only texts the interface translates.)
-var aggRegionGroups = map[string]struct{ name, filter string }{
-	"hk": {"🇭🇰 香港节点", `(?i)港|香港|🇭🇰|\bHK\b|\bHKG\b|Hong ?Kong`},
-	"tw": {"🌏 台湾节点", `(?i)台|臺|🇹🇼|\bTW\b|\bTWN\b|Taiwan`},
-	"jp": {"🇯🇵 日本节点", `(?i)日本|东京|東京|大阪|🇯🇵|\bJP\b|\bJPN\b|Japan|Tokyo|Osaka`},
-	"sg": {"🇸🇬 新加坡节点", `(?i)新加坡|狮城|獅城|🇸🇬|\bSG\b|\bSGP\b|Singapore`},
-	"us": {"🇺🇸 美国节点", `(?i)美国|美國|洛杉矶|硅谷|西雅图|纽约|🇺🇸|\bUS\b|\bUSA\b|United States|America|Los Angeles|San Jose|Seattle`},
-	"kr": {"🇰🇷 韩国节点", `(?i)韩国|韓國|首尔|🇰🇷|\bKR\b|\bKOR\b|Korea|Seoul`},
-	"gb": {"🇬🇧 英国节点", `(?i)英国|英國|伦敦|🇬🇧|\bUK\b|\bGB\b|United Kingdom|London`},
-	"de": {"🇩🇪 德国节点", `(?i)德国|德國|法兰克福|🇩🇪|\bDE\b|Germany|Frankfurt`},
+// groups keeping the nodes whose name matches; their names are aggNames'
+// "region-…". (The filters are kept here: the catalog file holds only
+// texts that are translated.)
+var aggRegionGroups = map[string]struct{ emoji, filter string }{
+	"hk": {"🇭🇰", `(?i)港|香港|🇭🇰|\bHK\b|\bHKG\b|Hong ?Kong`},
+	"tw": {"🌏", `(?i)台|臺|🇹🇼|\bTW\b|\bTWN\b|Taiwan`},
+	"jp": {"🇯🇵", `(?i)日本|东京|東京|大阪|🇯🇵|\bJP\b|\bJPN\b|Japan|Tokyo|Osaka`},
+	"sg": {"🇸🇬", `(?i)新加坡|狮城|獅城|🇸🇬|\bSG\b|\bSGP\b|Singapore`},
+	"us": {"🇺🇸", `(?i)美国|美國|洛杉矶|硅谷|西雅图|纽约|🇺🇸|\bUS\b|\bUSA\b|United States|America|Los Angeles|San Jose|Seattle`},
+	"kr": {"🇰🇷", `(?i)韩国|韓國|首尔|🇰🇷|\bKR\b|\bKOR\b|Korea|Seoul`},
+	"gb": {"🇬🇧", `(?i)英国|英國|伦敦|🇬🇧|\bUK\b|\bGB\b|United Kingdom|London`},
+	"de": {"🇩🇪", `(?i)德国|德國|法兰克福|🇩🇪|\bDE\b|Germany|Frankfurt`},
 }
 
 // aggMovedModules are modules of earlier catalogs that an upgrade
@@ -92,7 +94,7 @@ func normalizeAggGroups(spec model.AggregateSpec) model.AggregateSpec {
 			changed = true
 			old := g.ID
 			if r, ok := aggRegionGroups[old]; ok {
-				name, typ := r.name, g.Type
+				name, typ := r.emoji+" "+i18n.In(spec.Lang, aggNames["region-"+old]), g.Type
 				if g.Name != "" {
 					name = g.Name
 				}
@@ -131,15 +133,30 @@ func normalizeAggGroups(spec model.AggregateSpec) model.AggregateSpec {
 	return spec
 }
 
-// AggRelayPresets are the relay groups 添加中转组 offers: a name and the
-// relay nodes of a region; the user fills in the landing nodes.
-var AggRelayPresets = []model.AggregateRelay{
-	{Name: "🔗 香港中转", Relay: "香港.*(中转|IPLC|IEPL)"},
-	{Name: "🔗 日本中转", Relay: "日本.*(中转|IPLC|IEPL)"},
-	{Name: "🔗 新加坡中转", Relay: "新加坡.*(中转|IPLC|IEPL)"},
-	{Name: "🔗 美国中转", Relay: "美国.*(中转|IPLC|IEPL)"},
-	{Name: "🔗 台湾中转", Relay: "台湾.*(中转|IPLC|IEPL)"},
+// aggRelayRegions are the regions of the relay presets: the code of their
+// name (aggNames) and the pattern of their relay nodes.
+var aggRelayRegions = []struct{ name, relay string }{
+	{"relay-hk", "香港.*(中转|IPLC|IEPL)"},
+	{"relay-jp", "日本.*(中转|IPLC|IEPL)"},
+	{"relay-sg", "新加坡.*(中转|IPLC|IEPL)"},
+	{"relay-us", "美国.*(中转|IPLC|IEPL)"},
+	{"relay-tw", "台湾.*(中转|IPLC|IEPL)"},
 }
+
+// AggRelayPresets are the relay groups 添加中转组 offers a spec of the
+// language lang: a name and the relay nodes of a region; the user fills
+// in the landing nodes.
+func AggRelayPresets(lang string) []model.AggregateRelay {
+	var out []model.AggregateRelay
+	for _, r := range aggRelayRegions {
+		out = append(out, model.AggregateRelay{Name: "🔗 " + i18n.In(lang, aggNames[r.name]), Relay: r.relay})
+	}
+	return out
+}
+
+// AggRelayName is the name a relay group of the user's own starts with in
+// a spec of the language lang.
+func AggRelayName(lang string) string { return "🔗 " + i18n.In(lang, aggNames["relay"]) }
 
 // aggReservedKeys are the top-level keys the generator writes; Base
 // cannot set them.
@@ -166,6 +183,30 @@ var aggV1Modules = map[string][]string{
 	"disney": {"disney"}, "spotify": {"western"}, "tiktok": {"social"}, "social": {"twitter", "meta"},
 	"github": {"github"}, "google": {"google"}, "microsoft": {"microsoft"}, "apple": {"apple"},
 	"games": {"steam", "pcgames"}, "global": {"global"}, "cn": {"cn"},
+}
+
+// SettleAggregateLang returns spec with the language its profile is
+// generated in, as previewing and saving it do. A stored subscription keeps
+// the one it was created with, whatever spec says; stored is its spec, nil
+// for a new subscription, which without a language gets the interface's.
+func SettleAggregateLang(spec model.AggregateSpec, stored *model.AggregateSpec) model.AggregateSpec {
+	switch {
+	case stored != nil:
+		spec.Lang = stored.Lang
+	case spec.Lang == "":
+		spec.Lang = i18n.Lang()
+	}
+	spec.Lang = storedLang(spec.Lang)
+	return spec
+}
+
+// storedLang is lang as a spec stores it: Chinese is "", as in the specs
+// from before Lang.
+func storedLang(lang string) string {
+	if i18n.Normalize(lang) == i18n.EN {
+		return i18n.EN
+	}
+	return ""
 }
 
 // UpgradeAggregateSpec returns spec in the current version: a version 1
@@ -241,13 +282,14 @@ type AggregateInput struct {
 	Err     error
 }
 
-// AggGroupName is the name group g has in the profile.
-func AggGroupName(g model.AggregateGroup) string {
+// AggGroupName is the name group g has in the profile of a spec of the
+// language lang (AggregateSpec.Lang).
+func AggGroupName(g model.AggregateGroup, lang string) string {
 	if g.Name != "" {
 		return g.Name
 	}
 	if m := AggModule(g.ID); m != nil {
-		return m.Name()
+		return m.Name(lang)
 	}
 	return g.ID
 }
@@ -455,7 +497,7 @@ func ValidateAggregateSpec(spec model.AggregateSpec, tr Translator) error {
 			return tr.err("dupGroup", g.ID)
 		}
 		seen[g.ID] = true
-		name := AggGroupName(g)
+		name := AggGroupName(g, spec.Lang)
 		if names[name] {
 			return tr.err("dupGroupName", name)
 		}
@@ -664,7 +706,7 @@ func BuildAggregate(spec model.AggregateSpec, inputs []AggregateInput, tr Transl
 	// a built-in policy or with each other get a number.
 	reserved := map[string]bool{"DIRECT": true, "REJECT": true, "REJECT-DROP": true, "PASS": true, "COMPATIBLE": true, "GLOBAL": true}
 	for _, g := range withRequired(spec.Groups) {
-		reserved[AggGroupName(g)] = true
+		reserved[AggGroupName(g, spec.Lang)] = true
 	}
 	for _, r := range spec.Relays {
 		reserved[strings.TrimSpace(r.Name)] = true
@@ -730,7 +772,7 @@ func BuildAggregate(spec model.AggregateSpec, inputs []AggregateInput, tr Transl
 		return pv, nil, err
 	}
 	data = unescapeAstral(data)
-	data = append([]byte("# 澜流聚合订阅：由澜流根据聚合设置生成，请在订阅页「编辑聚合…」中修改\n"), data...)
+	data = append([]byte("# "+i18n.In(spec.Lang, aggNames["header"])+"\n"), data...)
 	pv.YAML = string(data)
 	return pv, data, nil
 }
@@ -862,7 +904,7 @@ func (g *aggGen) profile() *yaml.Node {
 	plans := make([]aggGroupPlan, len(groups))
 	nameOf := map[string]string{}
 	for i, gr := range groups {
-		plans[i] = aggGroupPlan{g: gr, name: AggGroupName(gr), typ: AggGroupType(gr)}
+		plans[i] = aggGroupPlan{g: gr, name: AggGroupName(gr, spec.Lang), typ: AggGroupType(gr)}
 		nameOf[gr.ID] = plans[i].name
 	}
 	selectName := nameOf[AggModSelect]
@@ -1283,7 +1325,7 @@ func AggregateRuleViews(spec model.AggregateSpec, tr Translator) []model.Aggrega
 		gr.Filter = ""
 		if !gr.Custom {
 			if mod := AggModule(gr.ID); mod != nil && mod.Filter != "" {
-				gr = model.AggregateGroup{ID: gr.ID, Custom: true, Name: AggGroupName(gr), Type: AggGroupType(gr), Rules: AggGroupRules(gr)}
+				gr = model.AggregateGroup{ID: gr.ID, Custom: true, Name: AggGroupName(gr, spec.Lang), Type: AggGroupType(gr), Rules: AggGroupRules(gr)}
 			}
 		}
 		groups = append(groups, gr)

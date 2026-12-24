@@ -133,6 +133,7 @@ func (p *Page) openAggregate(sub *model.Subscription) {
 		d.name = i18n.T("聚合订阅")
 		d.auto = autoIndex(12)
 		d.fillSpec(profile.DefaultAggregateSpec())
+		d.spec.Lang = i18n.Lang() // from here on, though the interface's may change
 		// One card of each kind to fill in; the empty ones are left out.
 		d.addSource(model.AggSourceURL)
 		d.addSource(model.AggSourceYAML)
@@ -589,14 +590,14 @@ func (d *aggEditor) removeRelay(i int) {
 
 // relayMenu fills the menu of 添加中转组.
 func (d *aggEditor) relayMenu(m *ui.Menu) {
-	for _, preset := range profile.AggRelayPresets {
+	for _, preset := range profile.AggRelayPresets(d.spec.Lang) {
 		if env.Item(m, preset.Name).Chosen() {
 			d.spec.Relays = append(d.spec.Relays, preset)
 		}
 	}
 	m.Separator()
 	if env.Item(m, i18n.T("自定义名称")).Chosen() {
-		d.spec.Relays = append(d.spec.Relays, model.AggregateRelay{Name: "🔗 " + i18n.T("中转")})
+		d.spec.Relays = append(d.spec.Relays, model.AggregateRelay{Name: profile.AggRelayName(d.spec.Lang)})
 	}
 }
 
@@ -632,12 +633,12 @@ func (d *aggEditor) applyTemplate(id string) {
 	d.spec.Template = id
 }
 
-// applyMyTemplate replaces everything but the sources with a template of
-// the user's own.
+// applyMyTemplate replaces everything but the sources and the language
+// with a template of the user's own.
 func (d *aggEditor) applyMyTemplate(t model.AggregateTemplate) {
 	spec := profile.UpgradeAggregateSpec(t.Spec).Clone()
 	spec.Sources = nil
-	spec.Hidden, spec.NodeOrder = d.spec.Hidden, d.spec.NodeOrder
+	spec.Lang, spec.Hidden, spec.NodeOrder = d.spec.Lang, d.spec.Hidden, d.spec.NodeOrder
 	spec.Template = "my:" + t.ID
 	d.spec = spec
 	d.listenOn = spec.ListenBase > 0
@@ -646,7 +647,8 @@ func (d *aggEditor) applyMyTemplate(t model.AggregateTemplate) {
 	}
 }
 
-// groupLabel is how the editor names group g.
+// groupLabel is how the editor names group g among the modules, in the
+// interface's language; in the profile it is profile.AggGroupName.
 func groupLabel(g model.AggregateGroup) string {
 	if g.Name != "" {
 		return g.Name
@@ -677,10 +679,10 @@ func moduleMeta(m profile.AggregateModule, g model.AggregateGroup) string {
 }
 
 // targetChoices are the targets a custom rule can have: the spec's groups,
-// DIRECT and REJECT, as labels and IDs.
+// by the names the profile has, DIRECT and REJECT, as labels and IDs.
 func (d *aggEditor) targetChoices() (labels, ids []string) {
 	for _, g := range d.spec.Groups {
-		labels, ids = append(labels, groupLabel(g)), append(ids, g.ID)
+		labels, ids = append(labels, profile.AggGroupName(g, d.spec.Lang)), append(ids, g.ID)
 	}
 	return append(labels, "DIRECT", "REJECT"), append(ids, "DIRECT", "REJECT")
 }

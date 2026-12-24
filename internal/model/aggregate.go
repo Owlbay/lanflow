@@ -142,6 +142,13 @@ type AggregateSpec struct {
 	Version int               `json:"version,omitempty"`
 	Sources []AggregateSource `json:"sources"`
 
+	// Lang is the language ("en", "" = Chinese) of the names and texts the
+	// generator writes: the interface's when the subscription was created.
+	// It never changes afterwards: the profile is generated again on every
+	// update, and the choices, rules and overrides made since refer to its
+	// group names.
+	Lang string `json:"lang,omitempty"`
+
 	// Node management (节点管理). Include keeps only the nodes whose
 	// original name matches one of its lines (regexps, empty = all);
 	// Exclude then drops the ones matching one of its lines.

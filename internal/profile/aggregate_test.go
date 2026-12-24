@@ -111,7 +111,7 @@ func TestBuildAggregateMergesSources(t *testing.T) {
 		groups[g.Name] = g.Proxies
 		order = append(order, g.Name)
 	}
-	sel, auto, final := AggModule(AggModSelect).Name(), AggModule(AggModAuto).Name(), AggModule(AggModFinal).Name()
+	sel, auto, final := AggModule(AggModSelect).Name(""), AggModule(AggModAuto).Name(""), AggModule(AggModFinal).Name("")
 	if order[0] != sel || order[1] != auto {
 		t.Fatalf("group order = %q", order)
 	}
@@ -291,10 +291,10 @@ func TestValidateAggregateSpec(t *testing.T) {
 	// the catalog: unique IDs and names, filters compile, rule sets exist
 	seen := map[string]bool{}
 	for _, m := range AggregateModules {
-		if seen["m:"+m.ID] || seen[m.Name()] {
+		if seen["m:"+m.ID] || seen[m.Name("")] {
 			t.Errorf("module %s duplicated", m.ID)
 		}
-		seen["m:"+m.ID], seen[m.Name()] = true, true
+		seen["m:"+m.ID], seen[m.Name("")] = true, true
 		if _, err := regexp.Compile(m.Filter); err != nil {
 			t.Errorf("module %s: filter: %v", m.ID, err)
 		}

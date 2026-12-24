@@ -38,9 +38,6 @@ func aggregateTouchTargets(t *testing.T, lang string) {
 	aggregatePrep()(t, api, s, tt)
 	tt.SetSize(width, 9000) // all of the page at once
 	english := &englishChecker{t: t, data: append(api.DataStrings(), "自建", "台湾", "日本", "美国", i18n.Autonym(i18n.ZH)), seen: map[string]bool{}}
-	for _, m := range profile.AggregateModules {
-		english.data = append(english.data, m.Name())
-	}
 	check := func(where string) {
 		t.Helper()
 		where = "aggregate " + lang + ": " + where
@@ -68,7 +65,7 @@ func aggregateTouchTargets(t *testing.T, lang string) {
 	press(i18n.T("高级模式"))
 	press(i18n.T("生成配置"))
 	check("preview")
-	press("🚀 节点选择")
+	press(profile.AggModule(profile.AggModSelect).Name(lang))
 	check("preview, a group open")
 	press("YAML")
 	check("preview, YAML")

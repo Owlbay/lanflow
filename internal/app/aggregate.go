@@ -40,7 +40,7 @@ func (s *Service) AggregateSpec(id string) (model.AggregateSpec, error) {
 // saving anything; sub supplies the download options (User-Agent, via
 // proxy, timeout) and, for an existing subscription, its ID.
 func (s *Service) PreviewAggregate(sub model.Subscription, spec model.AggregateSpec) (model.AggregatePreview, error) {
-	spec = withSourceIDs(spec)
+	spec = s.settleAggregateLang(sub.ID, withSourceIDs(spec))
 	if err := profile.ValidateAggregateSpec(spec, i18n.Tf); err != nil {
 		return model.AggregatePreview{}, err
 	}
@@ -65,7 +65,7 @@ func (s *Service) SaveAggregate(in model.Subscription, spec model.AggregateSpec,
 	if in.TimeoutSec < 0 || time.Duration(in.TimeoutSec)*time.Second > maxSubTimeout {
 		return sub, fmt.Errorf(i18n.T("下载超时须为 1–%d 秒之间的数字。"), int(maxSubTimeout/time.Second))
 	}
-	spec = withSourceIDs(spec)
+	spec = s.settleAggregateLang(in.ID, withSourceIDs(spec))
 	if err := profile.ValidateAggregateSpec(spec, i18n.Tf); err != nil {
 		return sub, err
 	}
@@ -170,6 +170,7 @@ func (s *Service) SaveAggregateTemplate(t model.AggregateTemplate) (out model.Ag
 	}
 	spec := profile.UpgradeAggregateSpec(t.Spec).Clone()
 	spec.Sources, spec.Hidden, spec.NodeOrder, spec.Template = nil, nil, nil, ""
+	spec = profile.SettleAggregateLang(spec, &spec)
 	check := spec
 	check.Sources = []model.AggregateSource{{ID: "t", Kind: model.AggSourceLinks, Links: "ss://x"}}
 	if err := profile.ValidateAggregateSpec(check, i18n.Tf); err != nil {
@@ -330,6 +331,18 @@ func (s *Service) gatherAggregate(sub model.Subscription, spec model.AggregateSp
 	}
 	wg.Wait()
 	return out
+}
+
+// settleAggregateLang gives spec the language of the aggregate subscription
+// id, or of a new one when id is empty (profile.SettleAggregateLang).
+func (s *Service) settleAggregateLang(id string, spec model.AggregateSpec) model.AggregateSpec {
+	if id == "" {
+		return profile.SettleAggregateLang(spec, nil)
+	}
+	if stored, ok := s.d.store.AggregateSpec(id); ok {
+		return profile.SettleAggregateLang(spec, &stored)
+	}
+	return spec
 }
 
 // withSourceIDs gives every source without an ID one.
