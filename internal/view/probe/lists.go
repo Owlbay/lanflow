@@ -150,7 +150,10 @@ func gapDetail(l model.ProbeList, family string) string {
 			return i18n.T("已下载")
 		}
 	}
-	return strings.Join(append(out, i18n.T("没有比对")), " · ")
+	if family != "" { // before a check it is no news that nothing was
+		out = append(out, i18n.T("没有比对"))
+	}
+	return strings.Join(out, " · ")
 }
 
 // networksOnly reports whether of l, which does not count as compared with a,
@@ -287,7 +290,7 @@ func (x exit) listed(a model.ExitAddress) row {
 	}
 	if len(clear) > 0 {
 		r.detail = append(r.detail, kv{k: i18n.T("不在名单中"), v: list(clear)})
-		r.notes = append(r.notes, i18n.T("不在名单中只说明这些名单没有收录，不代表地址是住宅或安全。"))
+		r.notes = append(r.notes, i18n.T("不在名单中不代表地址是住宅或安全。"))
 	}
 	if hit["drop"] {
 		r.notes = append(r.notes, spamhausNote(x.lists))
@@ -338,9 +341,6 @@ func (x exit) listed(a model.ExitAddress) row {
 		parts = append(parts, half)
 	}
 	coming := hasGap(missed, fam, gapLoading) && len(x.rep.ListsPending) > 0
-	if coming {
-		r.notes = append(r.notes, i18n.T("下载完成后自动比对，不必重新检测。"))
-	}
 	if len(parts) == 0 && coming {
 		r.text = loadingText(missed, fam)
 	} else {

@@ -148,49 +148,49 @@ func (pc *previewCache) get(key bodyKey, body []byte, h []model.KV, redraw func(
 // bodyView is a body tab of the detail: d's request or response body, as
 // the reveal switch has it. The detail's fetch made the two previews of
 // the switch's state then; a flip of the switch makes the others.
-func (p *Page) bodyView(c *ui.Context, t *ui.Theme, d model.CaptureFlowDetail, resp bool) {
+func (p *Page) bodyView(c *ui.Context, d model.CaptureFlowDetail, resp bool) {
 	body, size, h := d.ReqBody, d.ReqBodySize, d.ReqHeader
 	if resp {
 		body, size, h = d.RespBody, d.RespBodySize, d.RespHeader
 	}
-	p.showBody(c, t, &p.bodies, bodyKey{resp: resp, reveal: p.reveal}, body, size, h)
+	p.showBody(c, &p.bodies, bodyKey{resp: resp, reveal: p.reveal}, body, size, h)
 }
 
 // showBody draws a body of size bytes, of which body was recorded, from
 // its preview in pc.
-func (p *Page) showBody(c *ui.Context, t *ui.Theme, pc *previewCache, key bodyKey, body []byte, size int64, h []model.KV) {
+func (p *Page) showBody(c *ui.Context, pc *previewCache, key bodyKey, body []byte, size int64, h []model.KV) {
 	if size == 0 && len(body) == 0 {
-		ui.Text(c, i18n.T("无正文")).FontSize(12).TextColor(t.TextMuted)
+		note(c, i18n.T("无正文"))
 		return
 	}
 	if size > int64(len(body)) {
-		ui.Text(c, i18n.Tf("已截断：记录了 %s，原大小 %s", env.FmtBytes(int64(len(body))), env.FmtBytes(size))).FontSize(11).TextColor(t.TextMuted)
+		note(c, i18n.Tf("已截断：记录了 %s，原大小 %s", env.FmtBytes(int64(len(body))), env.FmtBytes(size)))
 	}
 	pv := pc.get(key, body, h, p.e.Redraw)
 	switch {
 	case pv == nil:
-		ui.Spinner(c).Size(14, 14).Label(i18n.T("加载中"))
+		env.Spinner(c, env.Sizes(c).IconInline, i18n.T("加载中"))
 	case pv.failed:
-		ui.Text(c, i18n.Tf("正文以 %s 压缩，无法预览（%s）", pv.enc, env.FmtBytes(int64(len(body))))).FontSize(12).TextColor(t.TextMuted)
+		note(c, i18n.Tf("正文以 %s 压缩，无法预览（%s）", pv.enc, env.FmtBytes(int64(len(body)))))
 	case pv.kind == "image":
-		p.image(c, t, pv)
+		p.image(c, pv)
 	case pv.kind == "binary":
-		ui.Text(c, i18n.Tf("二进制内容（%s）", env.FmtBytes(int64(pv.size)))).FontSize(12).TextColor(t.TextMuted)
-		ui.Text(c, pv.hex).FontSize(11).Font("monospace")
+		note(c, i18n.Tf("二进制内容（%s）", env.FmtBytes(int64(pv.size))))
+		mono(c, pv.hex)
 	default:
 		if pv.clipped {
-			ui.Text(c, i18n.T("只显示前 256 KiB")).FontSize(11).TextColor(t.TextMuted)
+			note(c, i18n.T("只显示前 256 KiB"))
 		}
 		if pv.unmasked {
-			ui.Text(c, i18n.T("文本正文不做打码，可能包含凭据。")).FontSize(11).TextColor(t.TextMuted)
+			note(c, i18n.T("文本正文不做打码，可能包含凭据。"))
 		}
-		ui.Text(c, pv.text).FontSize(12).Font("monospace")
+		mono(c, pv.text)
 	}
 }
 
 // image shows a body that is a picture. Each body has its own preview, so
 // a request and a response that are both pictures show their own.
-func (p *Page) image(c *ui.Context, t *ui.Theme, pv *bodyPreview) {
+func (p *Page) image(c *ui.Context, pv *bodyPreview) {
 	if pv.src == nil && pv.img != nil {
 		// The picture was decoded and scaled off the UI thread; only the
 		// conversion to a bitmap is left for here.
@@ -199,13 +199,16 @@ func (p *Page) image(c *ui.Context, t *ui.Theme, pv *bodyPreview) {
 	switch {
 	case pv.src != nil:
 		// At its own size, scaled down to the panel's width, never up.
-		img := ui.Image(c, pv.src).MaxWidthPercent(100).Radius(4)
+		// On a ground on which both black and white show, with a line around.
+		k := env.Tokens(c)
+		img := ui.Image(c, pv.src).MaxWidthPercent(100).Radius(env.Sizes(c).FieldRadius).
+			Background(k.ImageGround).Border(1, k.Line)
 		if w, h := ui.ImageSize(pv.src); w > 0 && h > 0 {
 			img.AspectRatio(w / h)
 		}
 	case pv.tooLarge:
-		ui.Text(c, i18n.Tf("图片（%s）尺寸过大，不预览", env.FmtBytes(int64(pv.size)))).FontSize(12).TextColor(t.TextMuted)
+		note(c, i18n.Tf("图片（%s）尺寸过大，不预览", env.FmtBytes(int64(pv.size))))
 	default:
-		ui.Text(c, i18n.Tf("图片（%s），无法预览此格式", env.FmtBytes(int64(pv.size)))).FontSize(12).TextColor(t.TextMuted)
+		note(c, i18n.Tf("图片（%s），无法预览此格式", env.FmtBytes(int64(pv.size))))
 	}
 }

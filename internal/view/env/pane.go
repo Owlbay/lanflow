@@ -11,8 +11,6 @@ import (
 const (
 	SizeConnsDetail   = "conns.detail"   // 连接 detail panel width, DIPs
 	SizeCaptureDetail = "capture.detail" // 抓包 detail panel width, DIPs
-	SizeOverviewSide  = "overview.side"  // 概览 side column share, percent
-	SizeStatsChart    = "stats.chart"    // 统计 chart pane height, DIPs
 )
 
 // Detail panel bounds for DetailEdge: the narrowest the panel is dragged
@@ -22,8 +20,28 @@ const (
 	MinListWidth   = 320
 )
 
-// sidebarWidth is the shell's sidebar, which the page content never gets.
-const sidebarWidth = 200
+// The width of the shell's navigation beside the page, which the page's
+// content never gets: a computer's sidebar, a tablet's, and the rail of a
+// tablet held upright.
+const (
+	SidebarWidth       = 212
+	SidebarWidthTablet = 214
+	RailWidth          = 88
+)
+
+// NavWidth is how wide the navigation beside the page is in this window: 0
+// on a phone, whose bar is under it.
+func NavWidth(c *ui.Context) float32 {
+	switch w, _ := c.Size(); {
+	case FormOf(c) == FormPhone:
+		return 0
+	case FormOf(c) == FormDesktop:
+		return SidebarWidth
+	case w < NavSidebarWidth:
+		return RailWidth
+	}
+	return SidebarWidthTablet
+}
 
 // PaneSize keeps *v, a resizable pane's size, in the remembered UI state
 // under key: the first call for key loads the stored size into *v (a
@@ -66,7 +84,7 @@ func (e *Env) PaneSize(key string, v *float32) {
 // panel this frame, between MinDetailWidth and what leaves the list
 // MinListWidth in the window.
 func DetailEdge(c *ui.Context, w *float32, def float32) float32 {
-	t := c.Theme()
+	k := Tokens(c)
 	cur := *w
 	if cur <= 0 {
 		cur = def
@@ -85,7 +103,7 @@ func DetailEdge(c *ui.Context, w *float32, def float32) float32 {
 	hot := edge.Hovered() || edge.Pressed()
 	edge.Draw(func(p *ui.Painter, r ui.Rect) {
 		if hot {
-			p.Fill(ui.Rect{X: r.X + r.W/2 - 1, Y: r.Y, W: 2, H: r.H}, t.Accent, 0)
+			p.Fill(ui.Rect{X: r.X + r.W/2 - 1, Y: r.Y, W: 2, H: r.H}, k.Accent, 0)
 		}
 	})
 	if *w <= 0 {
@@ -98,6 +116,6 @@ func DetailEdge(c *ui.Context, w *float32, def float32) float32 {
 // leaves the list MinListWidth in the window.
 func ClampDetail(c *ui.Context, w float32) float32 {
 	win, _ := c.Size()
-	hi := max(win-sidebarWidth-MinListWidth, MinDetailWidth)
+	hi := max(win-NavWidth(c)-MinListWidth, MinDetailWidth)
 	return min(max(w, MinDetailWidth), hi)
 }

@@ -14,6 +14,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 // coreAPI is a service whose core reports the rules of a real one: in the
@@ -118,13 +119,13 @@ func eachLayout(t *testing.T, fn func(t *testing.T, api *coreAPI, p *Page, tt *u
 		t.Run(fmt.Sprintf("phone=%v", phone), func(t *testing.T) {
 			api := newCoreAPI()
 			e, _ := testEnv(api.Fake)
-			e.API, e.Phone = api, phone
+			e.API, e.Phone, e.Mobile, e.Touch = api, phone, phone, phone
 			p := New(e)
 			w, h := 1000, 800
 			if phone {
 				w, h = 390, 1400
 			}
-			fn(t, api, p, ui.NewTester(p.View, w, h))
+			fn(t, api, p, newTester(p, w, h))
 		})
 	}
 }
@@ -134,16 +135,34 @@ func hasPart(tt *ui.Tester, s string) bool {
 	return strings.Contains(strings.Join(tt.Texts(), "\n"), s)
 }
 
+// hasHits reports whether a rule shows n hits, "1,128": on the desktop in its
+// column, on a phone in a line, there with when the last was if ago is given.
+func hasHits(tt *ui.Tester, n string, ago ...string) bool {
+	texts := tt.Texts()
+	if len(ago) > 0 && hasPart(tt, "命中 "+n+" · "+ago[0]) {
+		return true
+	}
+	for i, s := range texts {
+		if len(ago) == 0 && strings.Contains(s, "命中 "+n) {
+			return true
+		}
+		if s == n && (len(ago) == 0 || i+1 < len(texts) && texts[i+1] == ago[0]) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestCustomHitsByID(t *testing.T) {
 	eachLayout(t, func(t *testing.T, api *coreAPI, p *Page, tt *ui.Tester) {
-		for _, want := range []string{"命中 91", "命中 42", "命中 128", "命中 0"} {
-			if !hasPart(tt, want) {
+		for _, want := range []string{"91", "42", "128", "0"} {
+			if !hasHits(tt, want) {
 				t.Errorf("no %q: %q", want, tt.Texts())
 			}
 		}
 		// The rule the app put first is shown with the subscription's.
-		if pos, total := p.subRows(p.rules); total != 3 || p.rules[pos[0]].Index != 0 || !hasPart(tt, "100.64.0.0/10") {
-			t.Errorf("subscription rules: %v of %d", pos, total)
+		if pos := p.subRows(p.rules); len(pos) != 3 || p.rules[pos[0]].Index != 0 || !hasPart(tt, "100.64.0.0/10") {
+			t.Errorf("subscription rules: %v", pos)
 		}
 	})
 }
@@ -154,7 +173,7 @@ func TestHitsRefreshWhileShown(t *testing.T) {
 			api := newCoreAPI()
 			api.grow = map[int]int64{3: 1000, 4: 10}
 			e, _ := testEnv(api.Fake)
-			e.API, e.Phone = api, phone
+			e.API, e.Phone, e.Mobile, e.Touch = api, phone, phone, phone
 			p := New(e)
 			shown := true
 			w, h := 1000, 800
@@ -171,7 +190,7 @@ func TestHitsRefreshWhileShown(t *testing.T) {
 				if n, _ := api.counts(); n != refreshes {
 					t.Fatalf("%d fetches, want %d", n, refreshes)
 				}
-				if hits != "" && !hasPart(tt, "命中 "+hits) {
+				if hits != "" && !hasHits(tt, hits) {
 					t.Fatalf("no 命中 %s: %q", hits, tt.Texts())
 				}
 			}
@@ -236,9 +255,9 @@ func TestHitsRefreshOffUIThread(t *testing.T) {
 		wg.Go(func() { _ = job() })
 	}
 	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 800)
+	tt := newTester(p, 1000, 800)
 	tt.Advance(35 * time.Second)
-	if !hasPart(tt, "命中 128") || started != 1 {
+	if !hasHits(tt, "128") || started != 1 {
 		t.Fatalf("%d fetches started, want 1; %q", started, tt.Texts())
 	}
 	close(api.block)
@@ -262,13 +281,13 @@ func TestEmptyRulesReadKeepsList(t *testing.T) {
 		if _, n := api.counts(); n != before+1 {
 			t.Fatalf("read %d times in 20 frames, want 1", n-before)
 		}
-		if !hasPart(tt, "命中 128") || !hasPart(tt, "google.com") {
+		if !hasHits(tt, "128") || !hasPart(tt, "google.com") {
 			t.Fatalf("the last list is gone: %q", tt.Texts())
 		}
 		full[3].HitCount = 129
 		api.set(full)
 		tt.Advance(emptyRetry + 50*time.Millisecond)
-		if !hasPart(tt, "命中 129") {
+		if !hasHits(tt, "129") {
 			t.Fatalf("not read again: %q", tt.Texts())
 		}
 		if _, n := api.counts(); n != before+2 {
@@ -285,12 +304,12 @@ func TestHitTimesMoveOn(t *testing.T) {
 		api.set(rules)
 		api.emit(app.TopicRules)
 		tt.Frame()
-		if !hasPart(tt, "命中 128 · 刚刚") {
+		if !hasHits(tt, "128", "刚刚") {
 			t.Fatalf("hit just now: %q", tt.Texts())
 		}
 		time.Sleep(time.Until(rules[3].HitAt.Add(time.Minute + 10*time.Millisecond)))
 		tt.Advance(time.Minute)
-		if !hasPart(tt, "命中 128 · 1 分钟前") {
+		if !hasHits(tt, "128", "1 分钟前") {
 			t.Fatalf("a minute later: %q", tt.Texts())
 		}
 	})
@@ -301,6 +320,8 @@ func openResult(t *testing.T, api *coreAPI, p *Page, tt *ui.Tester, m model.Rule
 	api.match = m
 	p.testOpen, p.testHost = true, m.Host
 	p.runTest()
+	tt.Frame()
+	tt.Advance(time.Second) // a phone's sheet is in place
 	tt.Frame()
 	if !tt.HasText(fmt.Sprintf("规则 #%d", m.RuleIndex+1)) {
 		t.Fatalf("no result: %q", tt.Texts())
@@ -330,8 +351,8 @@ func TestJumpToSecondOfSameContent(t *testing.T) {
 	})
 }
 
-// The rows of a list too short to be virtual scroll into view as well.
-func TestJumpScrollsShortCustomList(t *testing.T) {
+// The custom rule's row scrolls into view.
+func TestJumpScrollsCustomList(t *testing.T) {
 	eachLayout(t, func(t *testing.T, api *coreAPI, p *Page, tt *ui.Tester) {
 		tt.SetSize(int(map[bool]int{false: 1000, true: 390}[p.e.Phone]), 700)
 		api.custom, api.rules = nil, nil
@@ -347,8 +368,8 @@ func TestJumpScrollsShortCustomList(t *testing.T) {
 			r, ok := tt.Find("r25.com")
 			box, _ := tt.Find("自定义规则")
 			top, bottom := box.Y, float32(700)
-			if !p.e.Phone { // the section takes at most 30 % of the page
-				bottom = 350
+			if !p.e.Phone { // the section takes at most 40 % of the page
+				bottom = 420
 			}
 			return ok && r.Y > top && r.Y+r.H < bottom
 		}
@@ -423,7 +444,7 @@ func TestResultDroppedWhenRulesChange(t *testing.T) {
 		e, _ := testEnv(api.Fake)
 		e.API = api
 		p := New(e)
-		tt := ui.NewTester(p.View, 1000, 800)
+		tt := newTester(p, 1000, 800)
 		openResult(t, api, p, tt, google)
 		api.set(api.Rules()[1:])
 		api.emit(app.TopicRules)
@@ -464,14 +485,199 @@ func TestSearchArgClearsFilters(t *testing.T) {
 	})
 }
 
+// The 命中 header says since when it counts, and while a rule is disabled the
+// page says until when.
 func TestHitsNote(t *testing.T) {
 	defer i18n.SetLang(i18n.ZH)
-	for lang, want := range map[string]string{i18n.ZH: "命中次数自上次加载配置起统计。", i18n.EN: "Hit counts start over each time the config is loaded."} {
+	const since, until = "命中次数自上次加载配置起统计", "停用的规则在重新加载配置后恢复；要长期停用，请用自定义规则或覆写。"
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
 		i18n.SetLang(lang)
-		eachLayout(t, func(t *testing.T, _ *coreAPI, _ *Page, tt *ui.Tester) {
-			if !hasPart(tt, want) {
-				t.Errorf("no %q: %q", want, tt.Texts())
+		eachLayout(t, func(t *testing.T, api *coreAPI, p *Page, tt *ui.Tester) {
+			if !p.e.Phone {
+				h, ok := tt.AccessByRole(ui.RoleColumnHeader, i18n.T("命中"))
+				if !ok || h.Description != i18n.T(since) {
+					t.Errorf("the header %q: %+v", i18n.T(since), h)
+				}
+			}
+			if hasPart(tt, i18n.T(until)) {
+				t.Errorf("the note shows while no rule is disabled: %q", tt.Texts())
+			}
+			rules := api.Rules()
+			rules[4].Disabled = true
+			api.set(rules)
+			api.emit(app.TopicRules)
+			tt.Frame()
+			if !hasPart(tt, i18n.T(until)) {
+				t.Errorf("no note: %q", tt.Texts())
 			}
 		})
+	}
+}
+
+// The way to the rule a test hit is large enough for a finger, all of it,
+// and leaves the result its space at the top, also where it wraps to a line
+// of its own.
+func TestJumpLinkTouchSize(t *testing.T) {
+	first, wrapped := 0, 0
+	for _, size := range []struct {
+		form env.Form
+		w, h int
+	}{{env.FormPhone, 360, 800}, {env.FormPhone, 390, 844}, {env.FormTablet, 744, 1133}} {
+		for _, host := range []string{"openai.com", "raw.githubusercontent.com", "a-very-long-name.of-a-host.in-some-region.example.com"} {
+			t.Run(fmt.Sprintf("%d/%s", size.w, host), func(t *testing.T) {
+				api := newCoreAPI()
+				e, _ := testEnv(api.Fake)
+				e.API, e.Phone, e.Mobile, e.Touch = api, size.form == env.FormPhone, true, true
+				p := New(e)
+				tt := ui.NewTester(envtest.Themed(size.form, p.View), size.w, size.h)
+				hit := model.RuleMatch{Host: host, RuleIndex: 3, Rule: "DomainSuffix,openai.com", Custom: true, CustomID: "c", Policy: "节点选择"}
+				for i, at := range [][2]float32{{0.5, 0.5}, {0.5, 0.04}, {0.5, 0.96}, {0.04, 0.5}, {0.96, 0.5}} {
+					openResult(t, api, p, tt, hit)
+					info, ok := tt.AccessByRole(ui.RoleButton, "规则 #4")
+					b := info.Bounds
+					if !ok || b.W < env.TouchSize || b.H < env.TouchSize {
+						t.Fatalf("规则 #4 is %v × %v", b.W, b.H)
+					}
+					if i == 0 {
+						name := resultHost(t, tt, host)
+						if space := spaceAbove(tt, name); space < 11 { // 12, less a part of a pixel
+							t.Errorf("%v above the host", space)
+						}
+						if b.Y+b.H/2 > name.Y+name.H {
+							wrapped++
+						} else {
+							first++
+						}
+						// No more images: fewer pixels to fill, which is slow under
+						// the race detector. The layout is in DIPs.
+						tt.SetScale(0.1)
+					}
+					if tt.ClickAt(b.X+b.W*at[0], b.Y+b.H*at[1]); p.testOpen {
+						t.Errorf("no jump from a touch at %v of %v", at, b)
+					}
+					tt.Advance(time.Second)
+				}
+			})
+		}
+	}
+	if first == 0 || wrapped == 0 {
+		t.Errorf("the link is on the first line %d times and wrapped %d times", first, wrapped)
+	}
+}
+
+// resultHost is where the result of a test, not the field above it, names
+// the host.
+func resultHost(t *testing.T, tt *ui.Tester, host string) ui.Rect {
+	t.Helper()
+	var at ui.Rect
+	for _, a := range tt.AccessAll() {
+		if a.Name == host && a.Bounds.Y > at.Y {
+			at = a.Bounds
+		}
+	}
+	if at.W == 0 {
+		t.Fatalf("no %q in the result", host)
+	}
+	return at
+}
+
+// spaceAbove measures the plain background between r and what is above it.
+func spaceAbove(tt *ui.Tester, r ui.Rect) float32 {
+	img := tt.Image()
+	x, y := int(r.X+r.W/2), int(r.Y)-1
+	for bg := img.RGBAAt(int(r.X)-4, int(r.Y+r.H/2)); y >= 0 && img.RGBAAt(x, y) == bg; {
+		y--
+	}
+	return r.Y - float32(y+1)
+}
+
+// A list of rules that cannot be read is said to be, not passed over: the
+// user asked for something.
+func TestUnreadRulesReported(t *testing.T) {
+	eachLayout(t, func(t *testing.T, core *coreAPI, p *Page, tt *ui.Tester) {
+		p.e.API = ruleSwitchAPI{core}
+		var toasts []string
+		p.e.Toast = func(m string, bad bool) { toasts = append(toasts, m) }
+		p.e.Run = func(job func() error, _ string) {
+			if err := job(); err != nil {
+				p.e.Toast(err.Error(), true)
+			}
+		}
+		rules := core.Rules()
+		rules[0].Disabled = true
+		core.set(nil)
+		p.setDisabled(rules[4], true)
+		p.restoreAllDisabled()
+		if want := "没有读到规则，请重试。"; len(toasts) != 2 || toasts[0] != want || toasts[1] != want {
+			t.Fatalf("toasts %q", toasts)
+		}
+		toasts = nil
+		core.set(rules[:4])
+		if p.setDisabled(rules[4], true); len(toasts) != 1 || toasts[0] != "规则已变化，请重试。" {
+			t.Fatalf("toasts %q", toasts)
+		}
+	})
+}
+
+// A phone's row shows when the last hit was in full or not at all, and does
+// where there is room.
+func TestPhoneLineFits(t *testing.T) {
+	defer i18n.SetLang(i18n.Lang())
+	shown, left := 0, 0
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		i18n.SetLang(lang)
+		for _, size := range []struct{ w, side int }{{360, 0}, {390, 0}, {430, 0}, {430, 30}} {
+			api := newCoreAPI()
+			for i := range api.rules {
+				api.rules[i].HitAt = time.Now().Add(-27 * time.Minute)
+			}
+			api.rules[4].Proxy = "A policy with a very long name"
+			e, _ := testEnv(api.Fake)
+			e.API, e.Phone, e.Mobile, e.Touch = api, true, true, true
+			p := New(e)
+			lines := func(r model.Rule) (line, long string) {
+				line = typeName(r.Type) + " · " + i18n.Tn(int(r.HitCount), "命中 %s", env.FmtInt(r.HitCount))
+				return line, line + " · " + env.FmtAgo(r.HitAt)
+			}
+			width := map[string]float32{}
+			tt := ui.NewTester(envtest.Themed(env.FormPhone, func(c *ui.Context) {
+				size, weight := env.TextStyle(c, env.TextCaption)
+				for _, r := range api.rules {
+					line, long := lines(r)
+					for _, s := range []string{line, long} {
+						width[s], _ = c.MeasureText(0, ui.Span{Text: s, Size: size, Weight: weight, Features: "tnum"})
+					}
+				}
+				p.View(c)
+			}), size.w, 1400)
+			tt.SetInsets(0, float32(size.side), 0, float32(size.side))
+			tt.Frame()
+			for _, r := range api.rules {
+				if r.HitCount == 0 {
+					continue
+				}
+				line, long := lines(r)
+				if width[line] == 0 {
+					t.Fatalf("%q not measured", line)
+				}
+				if at, ok := tt.Find(long); ok {
+					shown++
+					if width[long] > at.W+0.5 {
+						t.Errorf("%s %v: %q takes %v of %v", lang, size, long, width[long], at.W)
+					}
+				} else if at, ok := tt.Find(line); ok {
+					left++
+					// Beside the longest policy a narrow row cuts even the hits.
+					if r.Index != 4 && width[line] > at.W+0.5 || width[long] < at.W-1 {
+						t.Errorf("%s %v: %q alone in %v, with the time %v", lang, size, line, at.W, width[long])
+					}
+				} else {
+					t.Errorf("%s %v: no %q: %q", lang, size, line, tt.Texts())
+				}
+			}
+		}
+	}
+	if shown == 0 || left == 0 {
+		t.Errorf("the time shows in %d rows and is left out in %d", shown, left)
 	}
 }

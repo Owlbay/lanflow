@@ -83,7 +83,8 @@ func (s *Shell) confirmDialog(c *ui.Context) {
 	if s.confirm != cf {
 		s.confirm, s.confirmOpen = cf, true // the next of the queue comes up
 	}
-	ok := s.askConfirm(c, cf)
+	// A dangerous action is red, and Enter is 取消 (docs/design.md §6.4).
+	ok := env.Alert(c, &s.confirmOpen, env.AlertOptions{Title: cf.title, Body: cf.body, OK: cf.ok, Danger: cf.danger})
 	if !ok && s.confirmOpen {
 		return
 	}
@@ -97,49 +98,17 @@ func (s *Shell) confirmDialog(c *ui.Context) {
 	}
 }
 
-// askConfirm draws cf's dialog and reports its OK clicked. A dangerous
-// action is red and never the default, so that Enter cancels
-// (docs/design.md §6.4). On a phone the app draws the dialog itself, for
-// buttons of a finger's size.
-func (s *Shell) askConfirm(c *ui.Context, cf *confirmReq) (ok bool) {
-	if !env.PhoneUI || !s.opts.Phone {
-		return ui.AlertDialogWith(c, &s.confirmOpen, cf.title, cf.body,
-			ui.AlertButton{Label: i18n.T("取消")}, ui.AlertButton{Label: cf.ok, Destructive: cf.danger}) == 1
-	}
-	t := c.Theme()
-	env.Modal(c, &s.confirmOpen, func() {
-		ui.Column(c).Width(env.DialogWidth(c, 320)).Gap(12).MinHeight(0).Shrink(1).Children(func() {
-			ui.Text(c, cf.title).FontSize(15).FontWeight(600).Shrink(0)
-			if cf.body != "" {
-				ui.Scroll(c).MinHeight(0).Shrink(1).Children(func() {
-					ui.Text(c, cf.body).FontSize(13).TextColor(t.TextMuted)
-				})
-			}
-			ui.Row(c).Gap(8).Wrap().Justify(ui.End).AlignItems(ui.Center).Margin(4, 0, 0, 0).Shrink(0).Children(func() {
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), true).Clicked() {
-					s.confirmOpen = false
-				}
-				b := ui.PrimaryButton
-				if cf.danger {
-					b = ui.Button
-				}
-				yes := env.DialogButton(b(c, cf.ok), true)
-				if cf.danger {
-					yes.TextColor(t.Danger)
-				}
-				if yes.Clicked() {
-					ok, s.confirmOpen = true, false
-				}
-			})
-		})
-	}).Role(ui.RoleAlertDialog).Label(cf.title)
-	return ok
-}
-
 // AskQuit shows the quit confirmation; quit runs on the UI thread if the
-// user agrees.
+// user agrees, once the deletions waiting are done, undoWait at most: the
+// service that carries them out may go before the window.
 func (s *Shell) AskQuit(quit func()) {
-	s.askReq(&confirmReq{title: i18n.T("退出后将关闭系统代理"), body: i18n.T("由澜流开启的系统代理会恢复为关闭，内核也会停止。"), ok: i18n.T("退出"), onOK: quit, once: "quit"})
+	s.askReq(&confirmReq{title: i18n.T("退出后将关闭系统代理"), body: i18n.T("内核也会停止。"), ok: i18n.T("退出"), once: "quit", onOK: func() {
+		s.env.FlushUndo()
+		s.goDo(func() {
+			s.env.WaitUndo(undoWait)
+			s.runThen(nil, func(error) { quit() })
+		})
+	}})
 }
 
 // errorToast shows an error toast with a short first line and 「查看详情」
@@ -181,7 +150,7 @@ func splitError(msg string) (short, full string) {
 // too narrow for them (three English labels at 360 pt) wraps, where they
 // ran off the dialog.
 func (s *Shell) dialogFooter(c *ui.Context, buttons func()) {
-	if !env.PhoneUI || !s.opts.Phone {
+	if !env.PhoneUI || !s.env.Phone {
 		buttons()
 		return
 	}
@@ -199,22 +168,21 @@ func (s *Shell) showDetail(text string) {
 // dialogs draws the confirmation, the invalid-config alert, the update
 // notes dialog and the recovery dialog.
 func (s *Shell) dialogs(c *ui.Context, st model.Status) {
-	t := c.Theme()
-	k := s.env.Kit
+	tk, k := env.Tokens(c), s.env.Kit
 	s.confirmDialog(c)
 	if s.detail != nil {
 		d := s.detail
 		env.Dialog(c, &s.detailOpen, env.DialogOptions{
 			Title: d.title, Width: 480, Expanded: &s.detailBig,
-			Icon: func() { ui.Box(c).TextColor(t.Danger).Children(func() { k.Icon(c, "warn", 18) }) },
+			Icon: func() { ui.Box(c).TextColor(tk.Bad).Children(func() { k.Icon(c, "warn", 18) }) },
 		}, func() {
 			env.LongText(c, d.text, false).Grow(1)
 		}, func() {
-			if env.DialogButton(ui.Button(c, i18n.T("复制")), s.opts.Phone).Clicked() {
+			if s.footButton(c, env.Btn{Kind: env.Secondary, Label: i18n.T("复制")}).Clicked() {
 				c.WriteClipboard(d.text)
 				s.toast(env.Note{Title: i18n.T("已复制")})
 			}
-			if env.DialogButton(ui.PrimaryButton(c, i18n.T("好")), s.opts.Phone).Clicked() {
+			if s.footButton(c, env.Btn{Label: i18n.T("好")}).Clicked() {
 				s.detailOpen = false
 			}
 		})
@@ -226,20 +194,20 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 		n := s.invalid
 		env.Dialog(c, &s.invalidOpen, env.DialogOptions{
 			Title: firstNonEmpty(n.Title, i18n.T("配置无法使用")), Width: 460, Expanded: &s.invalidBig,
-			Icon: func() { ui.Box(c).TextColor(t.Warning).Children(func() { k.Icon(c, "warn", 18) }) },
+			Icon: func() { ui.Box(c).TextColor(tk.Warn).Children(func() { k.Icon(c, "warn", 18) }) },
 		}, func() {
-			ui.Text(c, s.invalidBody(n)).FontSize(13).Shrink(0)
+			env.Text(c, env.TextBody, s.invalidBody(n)).Shrink(0)
 			if n.Detail != "" {
 				// A validation error can run to many lines (one per bad
 				// proxy or rule): it scrolls, the buttons stay in view.
 				env.LongText(c, n.Detail, true).Grow(1)
 			}
 		}, func() {
-			if n.Detail != "" && env.DialogButton(ui.Button(c, i18n.T("复制错误")), s.opts.Phone).Clicked() {
+			if n.Detail != "" && s.footButton(c, env.Btn{Kind: env.Secondary, Label: i18n.T("复制错误")}).Clicked() {
 				c.WriteClipboard(n.Detail)
 				s.toast(env.Note{Title: i18n.T("已复制")})
 			}
-			if env.DialogButton(ui.PrimaryButton(c, i18n.T("好")), s.opts.Phone).Clicked() {
+			if s.footButton(c, env.Btn{Label: i18n.T("好")}).Clicked() {
 				s.invalidOpen = false
 			}
 		})
@@ -256,43 +224,35 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 	// goes when it was answered elsewhere (ctl, a new service process
 	// that took over the core). It hides while an answer is applied.
 	if !s.recoveryBusy {
-		// A phone has no system proxy left to recover (docs/phone-ui.md).
-		s.recovery = st.PendingRecovery && !s.opts.Phone
+		// iOS and Android have no system proxy to recover (docs/phone-ui.md).
+		s.recovery = st.PendingRecovery && !s.opts.Mobile
 	}
 	if s.recovery {
-		resolve := func(off bool, ok string) {
+		answered := false
+		resolve := func(off bool) {
+			answered = true
 			s.recovery, s.recoveryBusy = false, true
 			s.runThen(func() error { return s.api.ResolveRecovery(off) }, func(err error) {
 				s.recoveryBusy = false
 				if err != nil {
 					s.errorToast(err.Error(), "")
-				} else if ok != "" {
-					s.toast(env.Note{Title: ok})
 				}
 			})
 		}
-		dlg := env.Modal(c, &s.recovery, func() {
-			ui.Column(c).Width(440).Gap(12).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).TextColor(t.Warning).Children(func() { k.Icon(c, "warn", 18) })
-					ui.Text(c, i18n.T("系统代理未恢复")).FontSize(15).FontWeight(600)
-				})
-				port := st.MixedPort
-				if port == 0 {
-					port = 7890
-				}
-				ui.Text(c, i18n.Tf("上次澜流未正常退出，系统代理仍指向 127.0.0.1:%d。如果不处理，部分应用可能无法联网。", port)).FontSize(13)
-				ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-					if env.DialogButton(ui.Button(c, i18n.T("保持开启并启动内核")), s.opts.Phone).Clicked() {
-						resolve(false, "")
-					}
-					if env.DialogButton(ui.PrimaryButton(c, i18n.T("恢复为关闭")), s.opts.Phone).Clicked() {
-						resolve(true, i18n.T("系统代理已关闭"))
-					}
-				})
-			})
-		})
-		if dlg.Dismissed() {
+		port := st.MixedPort
+		if port == 0 {
+			port = 7890
+		}
+		if env.Alert(c, &s.recovery, env.AlertOptions{
+			Title:  i18n.T("系统代理未恢复"),
+			Icon:   func() { ui.Box(c).TextColor(tk.Warn).Children(func() { k.Icon(c, "warn", 18) }) },
+			Body:   i18n.Tf("上次未正常退出，系统代理仍指向 127.0.0.1:%d，部分应用可能无法联网。", port),
+			OK:     i18n.T("恢复为关闭"),
+			Cancel: i18n.T("保持开启并启动内核"), OnCancel: func() { resolve(false) },
+		}) {
+			resolve(true)
+		}
+		if !answered {
 			// Escape or a click outside does not answer it: the system
 			// proxy would stay pointed at a port nothing listens on, with
 			// no other place in the window to fix it. It stays up until

@@ -4,17 +4,19 @@ import (
 	"bytes"
 	_ "image/jpeg" // group icons may be JPEG
 	_ "image/png"  // or PNG
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 	"lanflow/internal/view/procicon"
 )
 
 // Group icons (docs/design.md §5.2, the proxy-group `icon` field) and
-// 「定位当前节点」: scroll to the group's selected member and flash it.
+// 「定位当前节点」: scroll to the group's current member and tint it.
 
 // iconSize is the icon's edge in the group header, in DIPs.
 const iconSize = 16
@@ -22,12 +24,12 @@ const iconSize = 16
 // highlightFor is how long the located node stays tinted.
 const highlightFor = 1500 * time.Millisecond
 
-// locateState is the node being revealed: set by the header button,
-// consumed by the node row of that group's current member.
+// locateState is the node being revealed: set by the header's ⋯, consumed by
+// the list of that group's nodes and by its current member there.
 type locateState struct {
 	group string
 	until time.Time // highlight end; zero = nothing to show
-	shown bool      // the row scrolled into view once
+	shown bool      // the list was scrolled to it
 }
 
 // iconEdge is the longer edge a raster group icon is kept at, in pixels:
@@ -35,11 +37,13 @@ type locateState struct {
 const iconEdge = 3 * iconSize
 
 // groupIcon draws a group's icon at 16 pt, if the reference decodes to an
-// image the UI can draw (SVG, PNG, JPEG); nothing otherwise. Decoded
+// image the UI can draw (SVG, PNG, JPEG); nothing otherwise. One of a
+// single color that does not show on ground, what is behind it, is given a
+// rounded ground of the text's color. Decoded
 // images are cached by reference. The bytes come from the subscription:
 // a raster one is decoded off the UI thread, refused when its header
 // tells of a huge picture and kept scaled down (decodeIcon).
-func (p *Page) groupIcon(c *ui.Context, ref string) {
+func (p *Page) groupIcon(c *ui.Context, ref string, ground ui.Color) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" || p.iconFail[ref] {
 		return
@@ -51,7 +55,9 @@ func (p *Page) groupIcon(c *ui.Context, ref string) {
 			return // not loaded or decoded yet, or never
 		}
 	}
-	ui.Image(c, src).Size(iconSize, iconSize).Shrink(0).Radius(4)
+	procicon.OnGround(c, p.iconInk[ref], ground, env.Tokens(c).Text, iconSize, func() {
+		ui.Image(c, src).Size(iconSize, iconSize).Shrink(0).Radius(iconSize / 4) // design-ok: 订阅给的图标，圆角随图标大小
+	})
 }
 
 // loadIcon returns the icon of ref once it is decoded, nil until then: it
@@ -69,7 +75,8 @@ func (p *Page) loadIcon(ref string) ui.ImageSource {
 			return nil
 		}
 		src := ui.NewBitmap(img)
-		p.icons[ref] = src
+		ink := procicon.InkOf(img)
+		p.icons[ref], p.iconInk[ref] = src, [2]procicon.Ink{ink, ink}
 		return src
 	}
 	if busy {
@@ -87,6 +94,9 @@ func (p *Page) loadIcon(ref string) ui.ImageSource {
 			return nil
 		}
 		p.icons[ref] = src
+		if s, ok := src.(*ui.SVG); ok {
+			p.iconInk[ref] = procicon.SVGInk(s, iconEdge)
+		}
 		return src
 	}
 	p.mu.Lock()
@@ -128,6 +138,7 @@ func (p *Page) pruneIcons(px model.ProxySnapshot) {
 	for ref := range p.icons {
 		if _, ok := referenced[ref]; !ok {
 			delete(p.icons, ref)
+			delete(p.iconInk, ref)
 		}
 	}
 	for ref := range p.iconFail {
@@ -157,15 +168,19 @@ func (p *Page) Hidden() {
 	p.mu.Unlock()
 
 	clear(p.icons)
+	clear(p.iconInk)
 	clear(p.iconFail)
 
 	p.px = model.ProxySnapshot{}
 	p.pxOK = false
 	p.groupNameSet = nil
-	p.anyTestingVal = false
 	p.visGroups = nil
 	p.visGroupsOK = false
 	clear(p.filterCache)
+	clear(p.tallies)
+	p.mu.Lock()
+	clear(p.tested)
+	p.mu.Unlock()
 
 	p.listsLoaded = false
 	p.manualNodes = nil
@@ -198,28 +213,38 @@ func decodeIcon(data []byte) ui.ImageSource {
 	return ui.NewBitmap(img)
 }
 
-// locateNow asks the page to reveal group's current member: the group is
-// expanded, its row scrolls into view and stays tinted for a moment.
+// locateNow asks the page to reveal the current member of group, the one
+// shown: its list scrolls there, and it stays tinted for a moment. That
+// chooses no group, unless only the search had this one shown.
 func (p *Page) locateNow(c *ui.Context, group string) {
-	p.open[group] = true
-	p.openInit[group] = true
+	p.query = "" // the node may not match
+	if g, ok := p.chosen(p.visibleGroups(p.px, p.e.API.Status()), p.px); !ok || g.Name != group {
+		p.sel = group
+	}
 	p.locate = locateState{group: group, until: c.Now().Add(highlightFor)}
-	p.persist()
 }
 
-// locating reports whether the member row of group's current node should
-// be revealed and tinted now; it schedules the frame that ends the tint.
-func (p *Page) locating(c *ui.Context, group string, cur bool) (reveal, tint bool) {
+// locateIndex is where among v's nodes the one to scroll to is, once after
+// locateNow; -1 when there is nothing to scroll to.
+func (p *Page) locateIndex(v *groupView) int {
+	if l := &p.locate; l.group != v.Name || l.shown || l.until.IsZero() {
+		return -1
+	}
+	p.locate.shown = true
+	return slices.Index(v.nodes, v.now)
+}
+
+// located reports whether the current member of group is tinted now; it
+// schedules the frame that ends the tint.
+func (p *Page) located(c *ui.Context, group string) bool {
 	l := &p.locate
-	if !cur || l.group != group || l.until.IsZero() {
-		return false, false
+	if l.group != group || l.until.IsZero() {
+		return false
 	}
 	if !c.Now().Before(l.until) {
 		*l = locateState{}
-		return false, false
+		return false
 	}
 	c.After(l.until.Sub(c.Now()))
-	reveal = !l.shown
-	l.shown = true
-	return reveal, true
+	return true
 }

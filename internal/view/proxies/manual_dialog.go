@@ -2,6 +2,7 @@ package proxies
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -49,12 +50,50 @@ var (
 	ssOptsMethodChoice = []string{"aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305"}
 )
 
+// fieldError is what is wrong with one input of a form: it shows under that
+// input, which is scrolled to and given the focus, until something is typed
+// there. An error that no input answers for goes under the form instead.
+type fieldError struct {
+	field string // the input's key, "" for none
+	msg   string
+	focus bool // the focus has yet to go there
+}
+
+// input is env.Input for the input of key, with its error.
+func (e *fieldError) input(c *ui.Context, key string, value *string) ui.Element {
+	msg := ""
+	if e.field == key {
+		msg = e.msg
+	}
+	in := env.Input(c.Key(key), value, msg)
+	if msg != "" && e.focus {
+		e.focus = false
+		in.Focus(ui.FocusOptions{PreventScroll: true})
+	}
+	if in.Changed() && e.field == key {
+		*e = fieldError{}
+		c.Invalidate() // the field is drawn with its error already
+	}
+	return in
+}
+
+// row is manualRow for a row that holds the inputs of keys: with an error
+// under one of them, the fields line up by their tops.
+func (e *fieldError) row(c *ui.Context, fn func(), keys ...string) {
+	row := manualRow(c, fn)
+	if slices.Contains(keys, e.field) {
+		row.AlignItems(ui.Start)
+	}
+}
+
 type manualNodeDialog struct {
+	bad     fieldError
 	open    bool
 	session int
 	saving  bool
-	saved   bool
 	err     string
+	shown   string            // the error drawn last (env.DialogError)
+	orig    *manualNodeDialog // fields as the dialog opened
 
 	id         string
 	typ        string
@@ -184,18 +223,22 @@ func (p *Page) importManualNodeFromClipboard(c *ui.Context) {
 }
 
 func (p *Page) addNodeMenu(c *ui.Context, m *ui.Menu) {
-	if m.Item(i18n.T("导入剪贴板")).Chosen() {
+	if env.Item(m, i18n.T("导入剪贴板")).Chosen() {
 		p.importManualNodeFromClipboard(c)
 	}
 	m.Separator()
 	for _, opt := range protoOptions {
-		if m.Item(opt.label).Chosen() {
+		if env.Item(m, opt.label).Chosen() {
 			p.openAddManualNodeOfType(opt.typ)
 		}
 	}
 }
 
 func (p *Page) openManualNode(n model.ManualNode) {
+	// a node on its way out stays out: saving it would bring it back
+	if p.e.Undoing(manualUndoKey(n.ID)) {
+		return
+	}
 	if n.Type == "" {
 		n.Type = model.ProxyTypeSOCKS5
 	}
@@ -313,6 +356,30 @@ func (p *Page) openManualNode(n model.ManualNode) {
 		minIdle:           minIdle,
 		advanced:          advanced,
 	}
+	orig := p.manual.fields()
+	p.manual.orig = &orig
+}
+
+// fields is d without what is not the node's: what remains tells whether
+// the user changed anything.
+func (d manualNodeDialog) fields() manualNodeDialog {
+	d.open, d.saving, d.advanced = false, false, false
+	d.session, d.err, d.shown, d.orig = 0, "", "", nil
+	d.bad = fieldError{}
+	return d
+}
+
+// manualUndoKey names a manual node whose deletion can be taken back.
+func manualUndoKey(id string) string { return "node:" + id }
+
+// deleteManualNode deletes a node once its notification is gone. Until then
+// the page leaves out what Env.Undoing(manualUndoKey(id)) names.
+func (p *Page) deleteManualNode(id, name string) {
+	p.e.Undoable(env.Undo{
+		Key:    manualUndoKey(id),
+		Title:  i18n.Tf("已删除「%s」", name),
+		Commit: func() error { return p.e.API.DeleteManualNode(id) },
+	})
 }
 
 func (d *manualNodeDialog) applyProtoSwitch(opt protoOption) {
@@ -343,171 +410,154 @@ func (d *manualNodeDialog) applyProtoSwitch(opt protoOption) {
 	case model.ProxyTypeAnyTLS:
 		d.udp = true
 	}
-	d.err = ""
+	d.err, d.bad = "", fieldError{}
 }
 
 func (p *Page) manualDialogView(c *ui.Context) {
 	d := &p.manual
-	if d.saved {
-		d.saved = false
-		p.e.Toast(i18n.T("节点已保存"), false)
-	}
 	if !d.open {
 		return
 	}
-	t := c.Theme()
+	k := env.Tokens(c)
 	title := i18n.T("添加节点")
 	if d.id != "" {
 		title = i18n.T("编辑节点")
 	}
-
-	env.Dialog(c, &d.open, env.DialogOptions{Title: title, Width: 480}, func() {
-		ui.Scroll(c.Key(d.session)).MaxHeight(env.DialogMaxHeight(c, 150)).Children(func() {
-			ui.Column(c).Gap(10).Padding(0, 4, 4, 0).Children(func() {
-				manualField(c, i18n.T("协议"), func() {
-					if ui.Select(c.Key("proto"), &d.protoLabel, protoLabels).Label(i18n.T("协议")).Disabled(d.saving).Changed() {
-						d.applyProtoSwitch(protoOptionForLabel(d.protoLabel))
-					}
-				})
-				if d.typ == model.ProxyTypeTrojanGo {
-					ui.Text(c, i18n.T("Mihomo 通过 trojan 协议 + 传输层 + ss-opts 兼容 Trojan Go；不支持 Trojan Go 原生 mux。")).
-						FontSize(11).TextColor(t.TextMuted)
-				}
-				manualField(c, i18n.T("节点名称"), func() {
-					in := ui.TextInput(c.Key("name"), &d.name).Placeholder(i18n.T("例如：香港节点 01")).
-						Label(i18n.T("节点名称")).FillWidth().ReadOnly(d.saving)
-					if d.id == "" {
-						in.AutoFocus()
-					}
-					if in.Changed() {
-						d.err = ""
-					}
-				})
-				ui.Row(c).Gap(8).FillWidth().Children(func() {
-					ui.Column(c).Grow(1).Shrink(1).Children(func() {
-						manualField(c, i18n.T("服务器"), func() {
-							in := ui.TextInput(c.Key("server"), &d.server).Placeholder("example.com").
-								Label(i18n.T("服务器")).Font("monospace").FillWidth().ReadOnly(d.saving)
-							if in.Changed() {
-								d.err = ""
-							}
-						})
-					})
-					ui.Column(c).Width(110).Shrink(0).Children(func() {
-						manualField(c, i18n.T("节点端口"), func() {
-							in := ui.TextInput(c.Key("port"), &d.port).Placeholder("443").
-								Label(i18n.T("节点端口")).Font("monospace").FontFeatures("tnum").FillWidth().ReadOnly(d.saving)
-							if in.Changed() {
-								d.err = ""
-							}
-						})
-					})
-				})
-
-				p.manualProtocolFields(c, d)
-
-				if d.err != "" {
-					ui.Text(c, d.err).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
-				}
-			})
-		})
-	}, func() {
-		if d.id != "" {
-			id := d.id
-			name := d.name
-			if env.DialogButton(ui.Button(c, i18n.T("删除")), p.e.Phone).TextColor(t.Danger).Disabled(d.saving).Clicked() {
-				p.e.Confirm(i18n.Tf("删除节点「%s」？", name), i18n.T("删除后会重新生成配置。"), i18n.T("删除"), true, func() {
-					d.open = false
-					p.e.Run(func() error { return p.e.API.DeleteManualNode(id) }, i18n.T("节点已删除"))
-				})
+	var footer func()
+	if d.id != "" {
+		footer = func() {
+			del := env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("删除"), Disabled: d.saving})
+			if del.TextColor(k.BadText).Clicked() {
+				d.open = false
+				p.deleteManualNode(d.id, d.orig.name)
 			}
 		}
-		ui.Spacer(c)
-		if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(d.saving).Clicked() {
-			d.open = false
-		}
-		label := i18n.T("保存")
-		if d.saving {
-			label = i18n.T("保存中…")
-		}
-		if env.DialogButton(ui.PrimaryButton(c, label), p.e.Phone).Disabled(d.saving).Clicked() {
-			p.saveManualNode()
-		}
-	})
+	}
+
+	env.Dialog(c, &d.open, env.DialogOptions{
+		Title: title, Width: 480,
+		OK:      &env.Btn{Label: i18n.T("保存"), Busy: d.saving, OnClick: p.saveManualNode},
+		Unsaved: d.orig != nil && d.fields() != *d.orig,
+	}, func() {
+		ui.Column(c.Key(d.session)).Gap(12).Children(func() {
+			manualField(c, i18n.T("协议"), func() {
+				sel := env.Select(c.Key("proto"), i18n.T("协议"), &d.protoLabel, protoLabels).Disabled(d.saving)
+				if sel.Changed() {
+					d.applyProtoSwitch(protoOptionForLabel(d.protoLabel))
+				}
+			})
+			if d.typ == model.ProxyTypeTrojanGo {
+				env.Text(c, env.TextCaption, i18n.T("不支持 Trojan Go 原生 mux。")).TextColor(k.Muted)
+			}
+			manualField(c, i18n.T("节点名称"), func() {
+				in := d.bad.input(c, "name", &d.name).Label(i18n.T("节点名称")).ReadOnly(d.saving)
+				if d.id == "" {
+					in.AutoFocus()
+				}
+				if in.Changed() {
+					d.err = ""
+				}
+			})
+			d.bad.row(c, func() {
+				manualCell(c, 0, func() {
+					manualField(c, i18n.T("服务器"), func() {
+						in := d.bad.input(c, "server", &d.server).Placeholder("example.com").
+							Label(i18n.T("服务器")).Font("monospace").ReadOnly(d.saving)
+						if in.Changed() {
+							d.err = ""
+						}
+					})
+				})
+				manualCell(c, 116, func() {
+					manualField(c, i18n.T("节点端口"), func() {
+						in := d.bad.input(c, "port", &d.port).Keyboard(ui.KeyboardNumber).Placeholder("443").
+							Label(i18n.T("节点端口")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
+						if in.Changed() {
+							d.err = ""
+						}
+					})
+				})
+			}, "server", "port")
+
+			p.manualProtocolFields(c, d)
+
+			env.DialogError(c, d.err, &d.shown)
+		})
+	}, footer)
 }
 
 func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 	switch d.typ {
 	case model.ProxyTypeSOCKS5:
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
+		manualRow(c, func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("用户名（可选）"), func() {
-					ui.TextInput(c.Key("user"), &d.username).Label(i18n.T("用户名")).FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("user"), &d.username, "").Label(i18n.T("用户名")).ReadOnly(d.saving)
 				})
 			})
-			ui.Column(c).Grow(1).Children(func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("密码（可选）"), func() {
-					ui.TextInput(c.Key("pass"), &d.password).Label(i18n.T("密码")).Password().FillWidth().ReadOnly(d.saving)
+					d.bad.input(c, "pass", &d.password).Label(i18n.T("密码")).Password().ReadOnly(d.saving)
 				})
 			})
 		})
-		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
-			ui.Checkbox(c, &d.udp, i18n.T("启用 UDP")).Disabled(d.saving)
-			ui.Checkbox(c, &d.tls, i18n.T("启用 TLS")).Disabled(d.saving)
+		ui.Column(c).Gap(8).Children(func() {
+			manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
+			manualOption(c, &d.tls, i18n.T("启用 TLS"), d.saving)
 			if d.tls {
-				ui.Checkbox(c, &d.skipCertVerify, i18n.T("跳过证书验证")).Disabled(d.saving)
+				manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
 			}
 		})
 
 	case model.ProxyTypeHTTP:
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
+		manualRow(c, func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("用户名（可选）"), func() {
-					ui.TextInput(c.Key("user"), &d.username).Label(i18n.T("用户名")).FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("user"), &d.username, "").Label(i18n.T("用户名")).ReadOnly(d.saving)
 				})
 			})
-			ui.Column(c).Grow(1).Children(func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("密码（可选）"), func() {
-					ui.TextInput(c.Key("pass"), &d.password).Label(i18n.T("密码")).Password().FillWidth().ReadOnly(d.saving)
+					d.bad.input(c, "pass", &d.password).Label(i18n.T("密码")).Password().ReadOnly(d.saving)
 				})
 			})
 		})
-		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
-			ui.Checkbox(c, &d.tls, i18n.T("HTTPS（TLS）")).Disabled(d.saving)
+		ui.Column(c).Gap(8).Children(func() {
+			manualOption(c, &d.tls, i18n.T("HTTPS（TLS）"), d.saving)
 			if d.tls {
-				ui.Checkbox(c, &d.skipCertVerify, i18n.T("跳过证书验证")).Disabled(d.saving)
+				manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
 			}
 		})
 		if d.tls {
 			manualField(c, "SNI", func() {
-				ui.TextInput(c.Key("sni"), &d.sni).Placeholder("example.com").Label("SNI").Font("monospace").FillWidth().ReadOnly(d.saving)
+				env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
 			})
 		}
 
 	case model.ProxyTypeSS:
 		manualField(c, i18n.T("加密方式（Cipher）"), func() {
-			ui.TextInput(c.Key("cipher"), &d.cipher).Placeholder("aes-128-gcm / chacha20-ietf-poly1305").
-				Label(i18n.T("加密方式")).Font("monospace").FillWidth().ReadOnly(d.saving)
+			d.bad.input(c, "cipher", &d.cipher).Placeholder("aes-128-gcm / chacha20-ietf-poly1305").
+				Label(i18n.T("加密方式")).Font("monospace").ReadOnly(d.saving)
 		})
 		manualField(c, i18n.T("密码"), func() {
-			ui.TextInput(c.Key("pass"), &d.password).Label(i18n.T("密码")).Password().FillWidth().ReadOnly(d.saving)
+			d.bad.input(c, "pass", &d.password).Label(i18n.T("密码")).Password().ReadOnly(d.saving)
 		})
-		ui.Checkbox(c, &d.udp, i18n.T("启用 UDP")).Disabled(d.saving)
-		ui.Collapsible(c, i18n.T("高级：插件（obfs / v2ray-plugin）"), &d.advanced, func() {
-			ui.Column(c).Gap(8).Padding(4, 0, 0, 0).Children(func() {
+		manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
+		manualAdvanced(c, i18n.T("高级：插件（obfs / v2ray-plugin）"), &d.advanced, func() {
+			ui.Column(c).Gap(12).Children(func() {
 				manualField(c, i18n.T("插件名称（可选）"), func() {
-					ui.TextInput(c.Key("plugin"), &d.plugin).Placeholder("obfs").Label(i18n.T("插件名称")).Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("plugin"), &d.plugin, "").Placeholder("obfs").Label(i18n.T("插件名称")).Font("monospace").ReadOnly(d.saving)
 				})
 				if strings.TrimSpace(d.plugin) != "" {
-					ui.Row(c).Gap(8).FillWidth().Children(func() {
-						ui.Column(c).Grow(1).Children(func() {
+					manualRow(c, func() {
+						manualCell(c, 0, func() {
 							manualField(c, i18n.T("插件模式"), func() {
-								ui.TextInput(c.Key("pmode"), &d.pluginMode).Placeholder("tls / websocket").Label(i18n.T("插件模式")).Font("monospace").FillWidth().ReadOnly(d.saving)
+								env.Input(c.Key("pmode"), &d.pluginMode, "").Placeholder("tls / websocket").Label(i18n.T("插件模式")).Font("monospace").ReadOnly(d.saving)
 							})
 						})
-						ui.Column(c).Grow(1).Children(func() {
+						manualCell(c, 0, func() {
 							manualField(c, i18n.T("插件 Host"), func() {
-								ui.TextInput(c.Key("phost"), &d.pluginHost).Placeholder("example.com").Label(i18n.T("插件 Host")).Font("monospace").FillWidth().ReadOnly(d.saving)
+								env.Input(c.Key("phost"), &d.pluginHost, "").Placeholder("example.com").Label(i18n.T("插件 Host")).Font("monospace").ReadOnly(d.saving)
 							})
 						})
 					})
@@ -517,38 +567,38 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 
 	case model.ProxyTypeVMess:
 		manualField(c, "UUID", func() {
-			ui.TextInput(c.Key("uuid"), &d.uuid).Placeholder("00000000-0000-0000-0000-000000000000").
-				Label("UUID").Font("monospace").FillWidth().ReadOnly(d.saving)
+			d.bad.input(c, "uuid", &d.uuid).Placeholder("00000000-0000-0000-0000-000000000000").
+				Label("UUID").Font("monospace").ReadOnly(d.saving)
 		})
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
+		d.bad.row(c, func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("加密方式（Cipher）"), func() {
-					ui.TextInput(c.Key("cipher"), &d.cipher).Placeholder("auto").Label(i18n.T("加密方式")).Font("monospace").FillWidth().ReadOnly(d.saving)
+					d.bad.input(c, "cipher", &d.cipher).Placeholder("auto").Label(i18n.T("加密方式")).Font("monospace").ReadOnly(d.saving)
 				})
 			})
-			ui.Column(c).Width(100).Shrink(0).Children(func() {
+			manualCell(c, 100, func() {
 				manualField(c, "AlterID", func() {
-					ui.TextInput(c.Key("aid"), &d.alterID).Placeholder("0").Label("AlterID").Font("monospace").FontFeatures("tnum").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("aid"), &d.alterID, "").Keyboard(ui.KeyboardNumber).Placeholder("0").Label("AlterID").Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
 				})
 			})
-		})
-		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
-			ui.Checkbox(c, &d.udp, i18n.T("启用 UDP")).Disabled(d.saving)
-			ui.Checkbox(c, &d.tls, i18n.T("启用 TLS")).Disabled(d.saving)
+		}, "cipher")
+		ui.Column(c).Gap(8).Children(func() {
+			manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
+			manualOption(c, &d.tls, i18n.T("启用 TLS"), d.saving)
 			if d.tls {
-				ui.Checkbox(c, &d.skipCertVerify, i18n.T("跳过证书验证")).Disabled(d.saving)
+				manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
 			}
 		})
 		if d.tls {
-			ui.Row(c).Gap(8).FillWidth().Children(func() {
-				ui.Column(c).Grow(1).Children(func() {
+			manualRow(c, func() {
+				manualCell(c, 0, func() {
 					manualField(c, "SNI / ServerName", func() {
-						ui.TextInput(c.Key("sni"), &d.sni).Placeholder("example.com").Label("SNI").Font("monospace").FillWidth().ReadOnly(d.saving)
+						env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
 					})
 				})
-				ui.Column(c).Grow(1).Children(func() {
+				manualCell(c, 0, func() {
 					manualField(c, i18n.T("客户端指纹（可选）"), func() {
-						ui.TextInput(c.Key("fp"), &d.clientFingerprint).Placeholder("chrome").Label(i18n.T("客户端指纹")).Font("monospace").FillWidth().ReadOnly(d.saving)
+						env.Input(c.Key("fp"), &d.clientFingerprint, "").Placeholder("chrome").Label(i18n.T("客户端指纹")).Font("monospace").ReadOnly(d.saving)
 					})
 				})
 			})
@@ -557,49 +607,49 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 
 	case model.ProxyTypeVLESS:
 		manualField(c, "UUID", func() {
-			ui.TextInput(c.Key("uuid"), &d.uuid).Placeholder("00000000-0000-0000-0000-000000000000").
-				Label("UUID").Font("monospace").FillWidth().ReadOnly(d.saving)
+			d.bad.input(c, "uuid", &d.uuid).Placeholder("00000000-0000-0000-0000-000000000000").
+				Label("UUID").Font("monospace").ReadOnly(d.saving)
 		})
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
+		manualRow(c, func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("流控（Flow，可选）"), func() {
-					ui.TextInput(c.Key("flow"), &d.flow).Placeholder("xtls-rprx-vision").Label("Flow").Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("flow"), &d.flow, "").Placeholder("xtls-rprx-vision").Label("Flow").Font("monospace").ReadOnly(d.saving)
 				})
 			})
-			ui.Column(c).Grow(1).Children(func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("数据包编码（可选）"), func() {
-					ui.TextInput(c.Key("pkt"), &d.packetEncoding).Placeholder("xudp").Label(i18n.T("数据包编码")).Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("pkt"), &d.packetEncoding, "").Placeholder("xudp").Label(i18n.T("数据包编码")).Font("monospace").ReadOnly(d.saving)
 				})
 			})
 		})
-		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
-			ui.Checkbox(c, &d.udp, i18n.T("启用 UDP")).Disabled(d.saving)
-			ui.Checkbox(c, &d.tls, i18n.T("启用 TLS")).Disabled(d.saving)
-			ui.Checkbox(c, &d.skipCertVerify, i18n.T("跳过证书验证")).Disabled(d.saving)
+		ui.Column(c).Gap(8).Children(func() {
+			manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
+			manualOption(c, &d.tls, i18n.T("启用 TLS"), d.saving)
+			manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
 		})
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
+		manualRow(c, func() {
+			manualCell(c, 0, func() {
 				manualField(c, "SNI / ServerName", func() {
-					ui.TextInput(c.Key("sni"), &d.sni).Placeholder("example.com").Label("SNI").Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
 				})
 			})
-			ui.Column(c).Grow(1).Children(func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("客户端指纹（可选）"), func() {
-					ui.TextInput(c.Key("fp"), &d.clientFingerprint).Placeholder("chrome").Label(i18n.T("客户端指纹")).Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("fp"), &d.clientFingerprint, "").Placeholder("chrome").Label(i18n.T("客户端指纹")).Font("monospace").ReadOnly(d.saving)
 				})
 			})
 		})
 		manualTransportFields(c, d)
-		ui.Collapsible(c, i18n.T("高级：Reality"), &d.advanced, func() {
-			ui.Row(c).Gap(8).Padding(4, 0, 0, 0).FillWidth().Children(func() {
-				ui.Column(c).Grow(1).Children(func() {
+		manualAdvanced(c, i18n.T("高级：Reality"), &d.advanced, func() {
+			manualRow(c, func() {
+				manualCell(c, 0, func() {
 					manualField(c, "Public Key", func() {
-						ui.TextInput(c.Key("rpub"), &d.realityPublicKey).Label("Public Key").Font("monospace").FillWidth().ReadOnly(d.saving)
+						env.Input(c.Key("rpub"), &d.realityPublicKey, "").Label("Public Key").Font("monospace").ReadOnly(d.saving)
 					})
 				})
-				ui.Column(c).Width(140).Shrink(0).Children(func() {
+				manualCell(c, 140, func() {
 					manualField(c, "Short ID", func() {
-						ui.TextInput(c.Key("rsid"), &d.realityShortID).Label("Short ID").Font("monospace").FillWidth().ReadOnly(d.saving)
+						env.Input(c.Key("rsid"), &d.realityShortID, "").Label("Short ID").Font("monospace").ReadOnly(d.saving)
 					})
 				})
 			})
@@ -607,214 +657,214 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 
 	case model.ProxyTypeTrojan, model.ProxyTypeTrojanGo:
 		manualField(c, i18n.T("密码"), func() {
-			ui.TextInput(c.Key("pass"), &d.password).Label(i18n.T("密码")).Password().FillWidth().ReadOnly(d.saving)
+			d.bad.input(c, "pass", &d.password).Label(i18n.T("密码")).Password().ReadOnly(d.saving)
 		})
-		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
-			ui.Checkbox(c, &d.udp, i18n.T("启用 UDP")).Disabled(d.saving)
-			ui.Checkbox(c, &d.skipCertVerify, i18n.T("跳过证书验证")).Disabled(d.saving)
+		ui.Column(c).Gap(8).Children(func() {
+			manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
+			manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
 		})
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
+		manualRow(c, func() {
+			manualCell(c, 0, func() {
 				manualField(c, "SNI", func() {
-					ui.TextInput(c.Key("sni"), &d.sni).Placeholder("example.com").Label("SNI").Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
 				})
 			})
-			ui.Column(c).Grow(1).Children(func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("客户端指纹（可选）"), func() {
-					ui.TextInput(c.Key("fp"), &d.clientFingerprint).Placeholder("chrome").Label(i18n.T("客户端指纹")).Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("fp"), &d.clientFingerprint, "").Placeholder("chrome").Label(i18n.T("客户端指纹")).Font("monospace").ReadOnly(d.saving)
 				})
 			})
 		})
 		manualField(c, i18n.T("ALPN（逗号分隔，可选）"), func() {
-			ui.TextInput(c.Key("alpn"), &d.alpn).Placeholder("h2, http/1.1").Label("ALPN").Font("monospace").FillWidth().ReadOnly(d.saving)
+			env.Input(c.Key("alpn"), &d.alpn, "").Placeholder("h2, http/1.1").Label("ALPN").Font("monospace").ReadOnly(d.saving)
 		})
 		manualTransportFields(c, d)
 		if d.typ == model.ProxyTypeTrojanGo {
-			ui.Checkbox(c, &d.ssOptsEnabled, i18n.T("启用 Shadowsocks 二次加密（ss-opts）")).Disabled(d.saving)
+			manualOption(c, &d.ssOptsEnabled, i18n.T("启用 Shadowsocks 二次加密（ss-opts）"), d.saving)
 			if d.ssOptsEnabled {
-				ui.Row(c).Gap(8).FillWidth().Children(func() {
-					ui.Column(c).Grow(1).Children(func() {
+				d.bad.row(c, func() {
+					manualCell(c, 0, func() {
 						manualField(c, i18n.T("SS 加密方式"), func() {
-							ui.Select(c.Key("ssmethod"), &d.ssOptsMethod, ssOptsMethodChoice).Label(i18n.T("SS 加密方式")).Disabled(d.saving)
+							env.Select(c.Key("ssmethod"), i18n.T("SS 加密方式"), &d.ssOptsMethod, ssOptsMethodChoice).Disabled(d.saving)
 						})
 					})
-					ui.Column(c).Grow(1).Children(func() {
+					manualCell(c, 0, func() {
 						manualField(c, i18n.T("SS 密码"), func() {
-							ui.TextInput(c.Key("sspass"), &d.ssOptsPassword).Label(i18n.T("SS 密码")).Password().FillWidth().ReadOnly(d.saving)
+							d.bad.input(c, "sspass", &d.ssOptsPassword).Label(i18n.T("SS 密码")).Password().ReadOnly(d.saving)
 						})
 					})
-				})
+				}, "sspass")
 			}
 		}
 
 	case model.ProxyTypeHysteria:
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
+		d.bad.row(c, func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("上行带宽（必填）"), func() {
-					ui.TextInput(c.Key("up"), &d.up).Placeholder("50 Mbps").Label(i18n.T("上行带宽")).Font("monospace").FillWidth().ReadOnly(d.saving)
+					d.bad.input(c, "up", &d.up).Placeholder("50 Mbps").Label(i18n.T("上行带宽")).Font("monospace").ReadOnly(d.saving)
 				})
 			})
-			ui.Column(c).Grow(1).Children(func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("下行带宽（必填）"), func() {
-					ui.TextInput(c.Key("down"), &d.down).Placeholder("200 Mbps").Label(i18n.T("下行带宽")).Font("monospace").FillWidth().ReadOnly(d.saving)
+					d.bad.input(c, "down", &d.down).Placeholder("200 Mbps").Label(i18n.T("下行带宽")).Font("monospace").ReadOnly(d.saving)
 				})
 			})
-		})
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
+		}, "up", "down")
+		manualRow(c, func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("认证密钥（auth-str）"), func() {
-					ui.TextInput(c.Key("auth"), &d.authStr).Label(i18n.T("认证密钥")).Password().FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("auth"), &d.authStr, "").Label(i18n.T("认证密钥")).Password().ReadOnly(d.saving)
 				})
 			})
-			ui.Column(c).Width(150).Shrink(0).Children(func() {
+			manualCell(c, 150, func() {
 				manualField(c, i18n.T("传输协议"), func() {
-					ui.Select(c.Key("hyproto"), &d.hyProtocol, hysteriaProtoOpts).Label(i18n.T("传输协议")).Disabled(d.saving)
+					env.Select(c.Key("hyproto"), i18n.T("传输协议"), &d.hyProtocol, hysteriaProtoOpts).Disabled(d.saving)
 				})
 			})
 		})
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
+		manualRow(c, func() {
+			manualCell(c, 0, func() {
 				manualField(c, "SNI", func() {
-					ui.TextInput(c.Key("sni"), &d.sni).Placeholder("example.com").Label("SNI").Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
 				})
 			})
-			ui.Column(c).Grow(1).Children(func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("混淆密钥（obfs，可选）"), func() {
-					ui.TextInput(c.Key("obfs"), &d.obfs).Label(i18n.T("混淆密钥")).Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("obfs"), &d.obfs, "").Label(i18n.T("混淆密钥")).Font("monospace").ReadOnly(d.saving)
 				})
 			})
 		})
-		ui.Checkbox(c, &d.skipCertVerify, i18n.T("跳过证书验证")).Disabled(d.saving)
+		manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
 
 	case model.ProxyTypeHysteria2:
 		manualField(c, i18n.T("密码"), func() {
-			ui.TextInput(c.Key("pass"), &d.password).Label(i18n.T("密码")).Password().FillWidth().ReadOnly(d.saving)
+			d.bad.input(c, "pass", &d.password).Label(i18n.T("密码")).Password().ReadOnly(d.saving)
 		})
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
+		manualRow(c, func() {
+			manualCell(c, 0, func() {
 				manualField(c, "SNI", func() {
-					ui.TextInput(c.Key("sni"), &d.sni).Placeholder("example.com").Label("SNI").Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
 				})
 			})
-			ui.Column(c).Width(150).Shrink(0).Children(func() {
+			manualCell(c, 150, func() {
 				manualField(c, i18n.T("跳跃端口（可选）"), func() {
-					ui.TextInput(c.Key("ports"), &d.ports).Placeholder("443-8443").Label(i18n.T("跳跃端口")).Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("ports"), &d.ports, "").Placeholder("443-8443").Label(i18n.T("跳跃端口")).Font("monospace").ReadOnly(d.saving)
 				})
 			})
 		})
-		ui.Checkbox(c, &d.skipCertVerify, i18n.T("跳过证书验证")).Disabled(d.saving)
-		ui.Collapsible(c, i18n.T("高级：带宽限制、混淆（obfs）、ALPN"), &d.advanced, func() {
-			ui.Column(c).Gap(8).Padding(4, 0, 0, 0).Children(func() {
-				ui.Row(c).Gap(8).FillWidth().Children(func() {
-					ui.Column(c).Grow(1).Children(func() {
+		manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
+		manualAdvanced(c, i18n.T("高级：带宽限制、混淆（obfs）、ALPN"), &d.advanced, func() {
+			ui.Column(c).Gap(12).Children(func() {
+				manualRow(c, func() {
+					manualCell(c, 0, func() {
 						manualField(c, i18n.T("上行带宽（可选）"), func() {
-							ui.TextInput(c.Key("up"), &d.up).Placeholder("50 Mbps").Label(i18n.T("上行带宽")).Font("monospace").FillWidth().ReadOnly(d.saving)
+							d.bad.input(c, "up", &d.up).Placeholder("50 Mbps").Label(i18n.T("上行带宽")).Font("monospace").ReadOnly(d.saving)
 						})
 					})
-					ui.Column(c).Grow(1).Children(func() {
+					manualCell(c, 0, func() {
 						manualField(c, i18n.T("下行带宽（可选）"), func() {
-							ui.TextInput(c.Key("down"), &d.down).Placeholder("200 Mbps").Label(i18n.T("下行带宽")).Font("monospace").FillWidth().ReadOnly(d.saving)
+							d.bad.input(c, "down", &d.down).Placeholder("200 Mbps").Label(i18n.T("下行带宽")).Font("monospace").ReadOnly(d.saving)
 						})
 					})
 				})
-				ui.Row(c).Gap(8).FillWidth().Children(func() {
-					ui.Column(c).Grow(1).Children(func() {
+				manualRow(c, func() {
+					manualCell(c, 0, func() {
 						manualField(c, i18n.T("混淆类型（可选）"), func() {
-							ui.TextInput(c.Key("obfs"), &d.obfs).Placeholder("salamander").Label(i18n.T("混淆类型")).Font("monospace").FillWidth().ReadOnly(d.saving)
+							env.Input(c.Key("obfs"), &d.obfs, "").Placeholder("salamander").Label(i18n.T("混淆类型")).Font("monospace").ReadOnly(d.saving)
 						})
 					})
-					ui.Column(c).Grow(1).Children(func() {
+					manualCell(c, 0, func() {
 						manualField(c, i18n.T("混淆密码（可选）"), func() {
-							ui.TextInput(c.Key("obfspw"), &d.obfsPassword).Label(i18n.T("混淆密码")).Password().FillWidth().ReadOnly(d.saving)
+							env.Input(c.Key("obfspw"), &d.obfsPassword, "").Label(i18n.T("混淆密码")).Password().ReadOnly(d.saving)
 						})
 					})
 				})
 				manualField(c, i18n.T("ALPN（逗号分隔，可选）"), func() {
-					ui.TextInput(c.Key("alpn"), &d.alpn).Placeholder("h3").Label("ALPN").Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("alpn"), &d.alpn, "").Placeholder("h3").Label("ALPN").Font("monospace").ReadOnly(d.saving)
 				})
 			})
 		})
 
 	case model.ProxyTypeTUIC:
 		manualField(c, i18n.T("UUID（TUIC v5）"), func() {
-			ui.TextInput(c.Key("uuid"), &d.uuid).Placeholder("00000000-0000-0000-0000-000000000000").
-				Label("UUID").Font("monospace").FillWidth().ReadOnly(d.saving)
+			d.bad.input(c, "uuid", &d.uuid).Placeholder("00000000-0000-0000-0000-000000000000").
+				Label("UUID").Font("monospace").ReadOnly(d.saving)
 		})
 		manualField(c, i18n.T("密码（TUIC v5）"), func() {
-			ui.TextInput(c.Key("pass"), &d.password).Label(i18n.T("密码")).Password().FillWidth().ReadOnly(d.saving)
+			d.bad.input(c, "pass", &d.password).Label(i18n.T("密码")).Password().ReadOnly(d.saving)
 		})
 		manualField(c, i18n.T("Token（仅 TUIC v4，可选）"), func() {
-			ui.TextInput(c.Key("token"), &d.token).Label("Token").Password().FillWidth().ReadOnly(d.saving)
+			env.Input(c.Key("token"), &d.token, "").Label("Token").Password().ReadOnly(d.saving)
 		})
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
+		manualRow(c, func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("拥塞控制"), func() {
-					ui.Select(c.Key("cc"), &d.congestion, congestionOptions).Label(i18n.T("拥塞控制")).Disabled(d.saving)
+					env.Select(c.Key("cc"), i18n.T("拥塞控制"), &d.congestion, congestionOptions).Disabled(d.saving)
 				})
 			})
-			ui.Column(c).Grow(1).Children(func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("UDP 转发模式"), func() {
-					ui.Select(c.Key("udpmode"), &d.udpRelayMode, udpRelayOptions).Label(i18n.T("UDP 转发模式")).Disabled(d.saving)
+					env.Select(c.Key("udpmode"), i18n.T("UDP 转发模式"), &d.udpRelayMode, udpRelayOptions).Disabled(d.saving)
 				})
 			})
 		})
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
+		manualRow(c, func() {
+			manualCell(c, 0, func() {
 				manualField(c, "SNI", func() {
-					ui.TextInput(c.Key("sni"), &d.sni).Placeholder("example.com").Label("SNI").Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
 				})
 			})
-			ui.Column(c).Grow(1).Children(func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("ALPN（逗号分隔，可选）"), func() {
-					ui.TextInput(c.Key("alpn"), &d.alpn).Placeholder("h3").Label("ALPN").Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("alpn"), &d.alpn, "").Placeholder("h3").Label("ALPN").Font("monospace").ReadOnly(d.saving)
 				})
 			})
 		})
-		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
-			ui.Checkbox(c, &d.skipCertVerify, i18n.T("跳过证书验证")).Disabled(d.saving)
-			ui.Checkbox(c, &d.reduceRTT, "Reduce RTT").Disabled(d.saving)
-			ui.Checkbox(c, &d.disableSNI, i18n.T("禁用 SNI")).Disabled(d.saving)
+		ui.Column(c).Gap(8).Children(func() {
+			manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
+			manualOption(c, &d.reduceRTT, "Reduce RTT", d.saving)
+			manualOption(c, &d.disableSNI, i18n.T("禁用 SNI"), d.saving)
 		})
 
 	case model.ProxyTypeAnyTLS:
 		manualField(c, i18n.T("密码"), func() {
-			ui.TextInput(c.Key("pass"), &d.password).Label(i18n.T("密码")).Password().FillWidth().ReadOnly(d.saving)
+			d.bad.input(c, "pass", &d.password).Label(i18n.T("密码")).Password().ReadOnly(d.saving)
 		})
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
+		manualRow(c, func() {
+			manualCell(c, 0, func() {
 				manualField(c, "SNI", func() {
-					ui.TextInput(c.Key("sni"), &d.sni).Placeholder("example.com").Label("SNI").Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
 				})
 			})
-			ui.Column(c).Grow(1).Children(func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("客户端指纹（可选）"), func() {
-					ui.TextInput(c.Key("fp"), &d.clientFingerprint).Placeholder("chrome").Label(i18n.T("客户端指纹")).Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("fp"), &d.clientFingerprint, "").Placeholder("chrome").Label(i18n.T("客户端指纹")).Font("monospace").ReadOnly(d.saving)
 				})
 			})
 		})
-		ui.Row(c).Gap(16).GapY(8).Wrap().Children(func() {
-			ui.Checkbox(c, &d.udp, i18n.T("启用 UDP")).Disabled(d.saving)
-			ui.Checkbox(c, &d.skipCertVerify, i18n.T("跳过证书验证")).Disabled(d.saving)
+		ui.Column(c).Gap(8).Children(func() {
+			manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
+			manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
 		})
-		ui.Collapsible(c, i18n.T("高级：ALPN、会话保活"), &d.advanced, func() {
-			ui.Column(c).Gap(8).Padding(4, 0, 0, 0).Children(func() {
+		manualAdvanced(c, i18n.T("高级：ALPN、会话保活"), &d.advanced, func() {
+			ui.Column(c).Gap(12).Children(func() {
 				manualField(c, i18n.T("ALPN（逗号分隔，可选）"), func() {
-					ui.TextInput(c.Key("alpn"), &d.alpn).Placeholder("h2, http/1.1").Label("ALPN").Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("alpn"), &d.alpn, "").Placeholder("h2, http/1.1").Label("ALPN").Font("monospace").ReadOnly(d.saving)
 				})
-				ui.Row(c).Gap(8).FillWidth().Children(func() {
-					ui.Column(c).Grow(1).Children(func() {
+				manualRow(c, func() {
+					manualCell(c, 0, func() {
 						manualField(c, i18n.T("检测间隔（秒）"), func() {
-							ui.TextInput(c.Key("ichk"), &d.idleCheck).Placeholder("30").Label(i18n.T("检测间隔")).Font("monospace").FontFeatures("tnum").FillWidth().ReadOnly(d.saving)
+							env.Input(c.Key("ichk"), &d.idleCheck, "").Keyboard(ui.KeyboardNumber).Placeholder("30").Label(i18n.T("检测间隔")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
 						})
 					})
-					ui.Column(c).Grow(1).Children(func() {
+					manualCell(c, 0, func() {
 						manualField(c, i18n.T("空闲超时（秒）"), func() {
-							ui.TextInput(c.Key("ito"), &d.idleTimeout).Placeholder("30").Label(i18n.T("空闲超时")).Font("monospace").FontFeatures("tnum").FillWidth().ReadOnly(d.saving)
+							env.Input(c.Key("ito"), &d.idleTimeout, "").Keyboard(ui.KeyboardNumber).Placeholder("30").Label(i18n.T("空闲超时")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
 						})
 					})
-					ui.Column(c).Grow(1).Children(func() {
+					manualCell(c, 0, func() {
 						manualField(c, i18n.T("最小空闲会话"), func() {
-							ui.TextInput(c.Key("imin"), &d.minIdle).Placeholder("0").Label(i18n.T("最小空闲会话")).Font("monospace").FontFeatures("tnum").FillWidth().ReadOnly(d.saving)
+							env.Input(c.Key("imin"), &d.minIdle, "").Keyboard(ui.KeyboardNumber).Placeholder("0").Label(i18n.T("最小空闲会话")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
 						})
 					})
 				})
@@ -825,34 +875,79 @@ func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
 
 func manualTransportFields(c *ui.Context, d *manualNodeDialog) {
 	manualField(c, i18n.T("传输方式（Network）"), func() {
-		ui.Select(c.Key("net"), &d.network, networkOptions).Label(i18n.T("传输方式")).Disabled(d.saving)
+		env.Select(c.Key("net"), i18n.T("传输方式"), &d.network, networkOptions).Disabled(d.saving)
 	})
 	switch d.network {
 	case "ws":
-		ui.Row(c).Gap(8).FillWidth().Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
+		manualRow(c, func() {
+			manualCell(c, 0, func() {
 				manualField(c, i18n.T("WS 路径（可选）"), func() {
-					ui.TextInput(c.Key("wspath"), &d.wsPath).Placeholder("/ws").Label(i18n.T("WS 路径")).Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("wspath"), &d.wsPath, "").Placeholder("/ws").Label(i18n.T("WS 路径")).Font("monospace").ReadOnly(d.saving)
 				})
 			})
-			ui.Column(c).Grow(1).Children(func() {
+			manualCell(c, 0, func() {
 				manualField(c, "WS Host", func() {
-					ui.TextInput(c.Key("wshost"), &d.wsHost).Placeholder("example.com").Label("WS Host").Font("monospace").FillWidth().ReadOnly(d.saving)
+					env.Input(c.Key("wshost"), &d.wsHost, "").Placeholder("example.com").Label("WS Host").Font("monospace").ReadOnly(d.saving)
 				})
 			})
 		})
 	case "grpc":
 		manualField(c, "gRPC Service Name", func() {
-			ui.TextInput(c.Key("grpc"), &d.grpcServiceName).Placeholder("GunService").Label("gRPC Service Name").Font("monospace").FillWidth().ReadOnly(d.saving)
+			env.Input(c.Key("grpc"), &d.grpcServiceName, "").Placeholder("GunService").Label("gRPC Service Name").Font("monospace").ReadOnly(d.saving)
 		})
 	}
 }
 
 func manualField(c *ui.Context, label string, control func()) {
-	t := c.Theme()
 	ui.Column(c).Gap(4).Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(t.TextMuted)
+		env.Text(c, env.TextCaption, label).TextColor(env.Tokens(c).Muted)
 		control()
+	})
+}
+
+// manualRow sets fields side by side, their controls in one line whatever
+// the labels take.
+func manualRow(c *ui.Context, fn func()) ui.Element {
+	return ui.Row(c).Gap(8).FillWidth().AlignItems(ui.End).Children(fn)
+}
+
+// manualCell is a field's place in a manualRow: width wide, or, 0, a share
+// of what is left.
+func manualCell(c *ui.Context, width float32, fn func()) {
+	col := ui.Column(c)
+	if width > 0 {
+		col.Width(width).Shrink(0)
+	} else {
+		col.Grow(1).Shrink(1).Basis(0).MinWidth(0)
+	}
+	col.Children(fn)
+}
+
+// manualOption is a form's yes or no: what it is on the left and its switch on
+// the right. A press on the words flips it too.
+func manualOption(c *ui.Context, on *bool, label string, disabled bool) {
+	ui.Row(c.Key(label)).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
+		flip := func() { *on = !*on }
+		// the switch says the label to screen readers
+		words := ui.Column(c).Grow(1).Shrink(1).MinWidth(0).AlignSelf(ui.Stretch).Justify(ui.Center).
+			AccessHidden(true).Disabled(disabled).Cursor(ui.CursorPointer).KeepFocus().OnClick(flip)
+		words.Children(func() { env.Text(c, env.TextBody, label) })
+		env.Switch(c, env.SwitchRow, env.SwitchOf(*on), label, flip).Disabled(disabled).Shrink(0)
+	})
+}
+
+// manualAdvanced shows fn's fields under a title that opens and closes them.
+func manualAdvanced(c *ui.Context, title string, open *bool, fn func()) {
+	ui.Column(c.Key("advanced")).Gap(8).Children(func() {
+		parts := ui.CollapsibleBase(c, open)
+		parts.Trigger.Gap(6).MinHeight(env.Sizes(c).Control).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		parts.Trigger.Children(func() {
+			ui.Icon(c, env.Icon("chevron")).Size(10, 10).Rotate(90 * parts.Progress()).TextColor(env.Tokens(c).Muted)
+			env.Text(c, env.TextControl, title).Shrink(1)
+		})
+		parts.Panel(func() {
+			ui.Column(c).Gap(12).Children(fn)
+		})
 	})
 }
 
@@ -926,18 +1021,75 @@ func (d *manualNodeDialog) toModel() (model.ManualNode, error) {
 	}, nil
 }
 
+// checkManualNode finds the first input that profile.ValidateManualNode or
+// the service would refuse. What no one input answers for (TUIC's password
+// or token) is left to them.
+func (p *Page) checkManualNode(d *manualNodeDialog) fieldError {
+	bad := func(key, msg string) fieldError { return fieldError{field: key, msg: msg, focus: true} }
+	missing := func(key, value, label string) (fieldError, bool) {
+		if strings.TrimSpace(value) != "" {
+			return fieldError{}, false
+		}
+		return bad(key, i18n.Tf("请填写「%s」。", label)), true
+	}
+	if e, ok := missing("name", d.name, i18n.T("节点名称")); ok {
+		return e
+	}
+	name := strings.TrimSpace(d.name)
+	if slices.ContainsFunc(p.e.API.ManualNodes(), func(n model.ManualNode) bool {
+		return n.ID != d.id && n.Name == name && !p.e.Undoing(manualUndoKey(n.ID))
+	}) {
+		return bad("name", i18n.Tf("已存在名为「%s」的手动节点，请换一个名称。", name))
+	}
+	if e, ok := missing("server", d.server, i18n.T("服务器")); ok {
+		return e
+	}
+	if port, err := strconv.Atoi(strings.TrimSpace(d.port)); err != nil || port < 1 || port > 65535 {
+		return bad("port", i18n.T("填 1–65535"))
+	}
+	type need struct{ key, value, label string }
+	var needs []need
+	password := need{"pass", d.password, i18n.T("密码")}
+	uuid := need{"uuid", d.uuid, "UUID"}
+	switch d.typ {
+	case model.ProxyTypeSS:
+		needs = []need{{"cipher", d.cipher, i18n.T("加密方式")}, password}
+	case model.ProxyTypeVMess, model.ProxyTypeVLESS:
+		needs = []need{uuid}
+	case model.ProxyTypeTrojan, model.ProxyTypeHysteria2, model.ProxyTypeAnyTLS:
+		needs = []need{password}
+	case model.ProxyTypeTrojanGo:
+		needs = []need{password}
+		if d.ssOptsEnabled {
+			needs = append(needs, need{"sspass", d.ssOptsPassword, i18n.T("SS 密码")})
+		}
+	case model.ProxyTypeHysteria:
+		needs = []need{{"up", d.up, i18n.T("上行带宽")}, {"down", d.down, i18n.T("下行带宽")}}
+	}
+	for _, n := range needs {
+		if e, ok := missing(n.key, n.value, n.label); ok {
+			return e
+		}
+	}
+	return fieldError{}
+}
+
 func (p *Page) saveManualNode() {
 	d := &p.manual
 	if d.saving {
 		return
 	}
-	n, err := d.toModel()
-	if err != nil {
-		d.err = i18n.T("端口须为 1–65535 之间的数字。")
+	d.err, d.bad = "", p.checkManualNode(d)
+	if d.bad.field != "" {
 		return
 	}
-	d.err = ""
+	n, err := d.toModel()
+	if err != nil {
+		d.err = err.Error()
+		return
+	}
 	d.saving = true
+	p.e.FlushUndo()
 	p.e.Then(func() error {
 		_, err := p.e.API.SaveManualNode(n)
 		return err
@@ -948,6 +1100,5 @@ func (p *Page) saveManualNode() {
 			return
 		}
 		d.open = false
-		d.saved = true
 	})
 }

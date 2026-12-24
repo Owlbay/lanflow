@@ -1,9 +1,10 @@
 // Package netpage is the 网络 page (docs/design.md §5.7): the passive
-// state of this machine and its connection, in three tabs. 概况: where
-// the direct and the proxied traffic come out, the local network and the
-// proxy status, each status linking to where it is configured; 连通性:
-// site connectivity; DNS: the effective DNS and the query tool. It never
-// calls a third-party service; the on-demand checks are on 检测.
+// state of this machine and its connection, in three tabs. 概况: the way to
+// the internet, where the proxied and the direct traffic come out, the local
+// network and the proxy status, each status linking to where it is
+// configured; 连通性: site connectivity; DNS 查询: the effective DNS and the
+// query tool. It never calls a third-party service; the on-demand checks are
+// on 检测.
 package netpage
 
 import (
@@ -16,7 +17,6 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
-	"lanflow/internal/view/colwidth"
 	"lanflow/internal/view/env"
 )
 
@@ -57,8 +57,10 @@ type Page struct {
 	addName, addURL string
 	addErr          string
 	addSession      int
-	sites           ui.ListState
-	sitesCols       colwidth.FittedCols
+
+	// delayRoom is the widest latency 连通性 had on a phone since the page
+	// opened, its text delaySize large (phoneResultW).
+	delayRoom, delaySize float32
 
 	// The effective DNS and sniffer settings (the service parses the
 	// subscription's YAML for them) are read again only when the
@@ -71,7 +73,6 @@ type Page struct {
 	mu     sync.Mutex // guards the fields below, written by jobs
 	dnsRes *model.DNSResult
 	dnsErr string
-	toast  string
 }
 
 // New returns the page.
@@ -79,6 +80,9 @@ func New(e *env.Env) *Page {
 	return &Page{e: e, dnsName: "www.google.com", dnsType: "A",
 		effStale: env.Watch(e.API, app.TopicSettings, app.TopicStatus)}
 }
+
+// Hidden lets go of the room the latencies took, when leaving the page.
+func (p *Page) Hidden() { p.delayRoom = 0 }
 
 // restore loads the remembered tab once.
 func (p *Page) restore() {
@@ -95,234 +99,137 @@ func (p *Page) persist() {
 	p.e.SaveUIState("net", func(u *model.UIState) { u.NetTab = key })
 }
 
-// PhoneActions puts the retest icon button in the phone top bar on Android Material.
-func (p *Page) PhoneActions(c *ui.Context) {
-	e := p.e
-	if !e.Phone || !env.Material() {
-		return
-	}
-	for _, s := range e.API.Sites() {
+// testing reports whether a site check is running.
+func (p *Page) testing() bool {
+	for _, s := range p.e.API.Sites() {
 		if s.ViaProxy == -2 || s.Direct == -2 {
-			ui.Box(c).Size(env.TouchSize, env.TouchSize).Center().Children(func() {
-				ui.Spinner(c).Label(i18n.T("测试中…"))
-			})
-			return
+			return true
 		}
 	}
-	if env.IconButton(c, e.Kit, "refresh", i18n.T("重新测试")).Clicked() {
-		p.retest()
-	}
+	return false
 }
 
-// View draws the whole content area including the header.
+// View draws the whole content area including the header. On a phone the
+// shell's top bar is the header (PhoneActions).
 func (p *Page) View(c *ui.Context) {
-	e, t := p.e, c.Theme()
-	p.flushToast()
+	e := p.e
 	p.restore()
 	st := e.API.Status()
-	running := st.Core == model.CoreRunning
-	sites := e.API.Sites()
-	testing := false
-	for _, s := range sites {
-		if s.ViaProxy == -2 || s.Direct == -2 {
-			testing = true
-		}
-	}
 	ui.Column(c).Fill().Children(func() {
-		if !(e.Phone && env.Material()) {
-			e.Kit.Header(c, i18n.T("网络"), "", func() {
-				if testing {
-					ui.Row(c).Gap(6).Children(func() {
-						ui.Spinner(c)
-						ui.Text(c, i18n.T("测试中…")).TextColor(t.TextMuted)
-					})
-					return
-				}
-				retest := ui.Button(c, "").Label(i18n.T("重新测试")).Tooltip(i18n.T("重新读取本机网络、公网地址和网站连通性")).Children(func() {
-					e.Kit.Icon(c, "refresh", 13)
-					ui.Text(c, i18n.T("重新测试"))
-				}).OnClick(p.retest)
-				if env.PhoneUI && e.Phone {
-					retest.MinHeight(env.TouchSize)
-				}
+		if env.PhoneUI && e.Phone {
+			p.phoneView(c, st)
+			return
+		}
+		testing := p.testing()
+		e.Kit.Header(c, i18n.T("网络"), "", func() {
+			env.HeaderTools(c, env.Tools{
+				Primary: &env.Btn{Icon: "refresh", Label: i18n.T("重新测试"), Busy: testing, OnClick: func() {
+					if !testing {
+						p.retest()
+					}
+				}},
+				Left: func() { p.tabSegment(c) },
 			})
+		})
+		z := env.Sizes(c)
+		if p.tab == tabOverview {
+			p.overviewTab(c, st)
+			return
 		}
-		// Three tabs (docs/design.md §5.7). 概况: the exit cards on top,
-		// the local network and the proxy status side by side below;
-		// 连通性: the site table taking the whole height; DNS: the
-		// effective DNS and the query tool.
-		body := ui.Column(c).Grow(1).Padding(0, 24, 20, 24).Gap(12).Clip()
-		if e.Phone {
-			body.Padding(0, 16, 16, 16)
-			if env.Material() {
-				body.Padding(4, 16, 16, 16)
-			}
-		}
-		body.Children(func() {
-			if env.PhoneUI && e.Phone {
-				if env.Segmented(c, "net-tabs", &p.tab, i18n.T("概况"), i18n.T("连通性"), "DNS").Label(i18n.T("网络分栏")).Changed() {
-					p.persist()
-				}
+		ui.Column(c).Grow(1).Padding(0, z.PagePad, 20, z.PagePad).Clip().Children(func() {
+			if p.tab == tabConn {
+				p.sitesSection(c, st.Core == model.CoreRunning)
 			} else {
-				tabs := ui.Segmented(c.Key("tabs"), &p.tab, i18n.T("概况"), i18n.T("连通性"), "DNS").Label(i18n.T("网络分栏"))
-				if !e.Phone {
-					tabs.AlignSelf(ui.Start)
-				}
-				if tabs.Changed() {
-					p.persist()
-				}
-			}
-			switch p.tab {
-			case tabConn:
-				p.sitesSection(c, t, sites, running)
-			case tabDNS:
-				p.dnsTab(c, t, running)
-			default:
-				p.overviewTab(c, t, st)
+				p.dnsSection(c, st.Core == model.CoreRunning)
 			}
 		})
 	})
-	p.addDialog(c, t)
+	p.addDialog(c)
 }
 
-// overviewTab is 概况: the two exit cards, then 本机网络 and 代理状态
-// side by side. It scrolls when the window is too short for it.
-func (p *Page) overviewTab(c *ui.Context, t *ui.Theme, st model.Status) {
+// tabSegment switches the three tabs (docs/design.md §5.7). 概况: the
+// chain to the internet, the exit cards, the local network and the proxy
+// status; 连通性: the sites; DNS 查询: the effective DNS and the query tool.
+func (p *Page) tabSegment(c *ui.Context) {
+	items := []string{i18n.T("概况"), i18n.T("连通性"), i18n.T("DNS 查询")}
+	env.Segment(c.Key("tabs"), items, p.tab, func(i int) {
+		p.tab = i
+		p.persist()
+		c.Invalidate()
+	}).Label(i18n.T("网络分栏"))
+}
+
+// overviewTab is 概况 in a window that is not a phone's. It scrolls when
+// the window is too short for it.
+func (p *Page) overviewTab(c *ui.Context, st model.Status) {
 	net := p.e.API.NetInfo()
-	if p.e.Phone {
-		p.phoneOverview(c, t, st, net)
-		return
+	z := env.Sizes(c)
+	gap := z.CardGap
+	ui.Scroll(c.Key("overview")).Grow(1).Basis(0).MinHeight(0).Padding(0, z.PagePad, z.PagePad, z.PagePad).Gap(gap).Children(func() {
+		main := p.mainRoute()
+		p.chain(c, st, main)
+		ui.Row(c).Gap(gap).AlignItems(ui.Stretch).Shrink(0).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { p.exitCard(c, st, main) })
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { p.directCard(c, net) })
+		})
+		ui.Row(c).Gap(gap).AlignItems(ui.Stretch).Shrink(0).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { p.localSection(c, net) })
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { p.proxySection(c, st) })
+		})
+	})
+}
+
+// card is a card of the page: a muted title, right at its end, then body.
+func card(c *ui.Context, title string, right func(), body func()) {
+	k, z := env.Tokens(c), env.Sizes(c)
+	el := env.Card(c).Shrink(0).Padding(z.CardPad, z.CardPadWide).Gap(6)
+	if env.FormOf(c) != env.FormPhone {
+		el.Grow(1) // as tall as the card beside it
 	}
-	ui.Scroll(c.Key("overview")).Grow(1).Gap(16).Children(func() {
-		ui.Row(c).Gap(16).AlignItems(ui.Stretch).Shrink(0).Children(func() {
-			p.directCard(c, t, net)
-			p.exitCard(c, t, st)
-		})
-		ui.Row(c).Gap(16).AlignItems(ui.Stretch).Shrink(0).Children(func() {
-			ui.Column(c).Grow(1).Basis(0).Children(func() { p.localSection(c, t, net) })
-			ui.Column(c).Grow(1).Basis(0).Children(func() { p.proxySection(c, t, st) })
-		})
-	})
-}
-
-// phoneOverview is 概况 on a phone: the exit cards and the two groups in
-// one column that scrolls.
-func (p *Page) phoneOverview(c *ui.Context, t *ui.Theme, st model.Status, net model.NetInfo) {
-	ui.Scroll(c.Key("overview")).Grow(1).Gap(16).Children(func() {
-		// In a row a card's basis is its width; its height follows its
-		// content.
-		ui.Row(c).AlignItems(ui.Stretch).Shrink(0).Children(func() { p.directCard(c, t, net) })
-		ui.Row(c).AlignItems(ui.Stretch).Shrink(0).Children(func() { p.exitCard(c, t, st) })
-		ui.Column(c).Shrink(0).Children(func() { p.localSection(c, t, net) })
-		ui.Column(c).Shrink(0).Children(func() { p.proxySection(c, t, st) })
-	})
-}
-
-// dnsTab is the DNS tab: the DNS in effect, linking to Settings › DNS,
-// and the query tool.
-func (p *Page) dnsTab(c *ui.Context, t *ui.Theme, running bool) {
-	p.effective()
-	ui.Column(c).Grow(1).Gap(16).Children(func() {
-		cur := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 4).Shrink(0)
-		if p.e.Phone {
-			cur.Wrap()
+	el.Children(func() {
+		head := ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(z.Control)
+		if env.FormOf(c) == env.FormTablet {
+			// The title is as far from the card's edge as from its sides; the
+			// row, as high as a button in it, reaches into the space above.
+			size, weight := env.TextStyle(c, env.TextCaption)
+			_, high := c.MeasureText(0, ui.Span{Text: title, Size: size, Weight: weight})
+			head.Margin(-max(0, (z.Control-high)/2), 0, 0, 0)
 		}
-		cur.Children(func() {
-			ui.Text(c, i18n.T("当前 DNS")).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
-			val := ui.Text(c, dnsStatusText(p.effDNS)).FontSize(12).Shrink(1)
-			if !p.e.Phone {
-				val.SingleLine()
-			}
-			if l := p.e.GoLink(c, i18n.T("更改"), i18n.Tf("更改%s", "DNS"), env.Settings, "dns"); p.e.Phone {
-				l.Padding(16, 12)
+		head.Children(func() {
+			env.Text(c, env.TextCaption, title).TextColor(k.Muted).Grow(1).Shrink(1).MinWidth(0)
+			if right != nil {
+				right()
 			}
 		})
-		p.dnsSection(c, t, running)
+		body()
 	})
 }
 
-// sectionTitle is a group heading: bold title, muted note and, right
-// aligned, what tools builds.
-func sectionTitle(c *ui.Context, t *ui.Theme, title, note string, tools func()) {
-	ui.Row(c).Gap(6).AlignItems(ui.Baseline).Padding(0, 4).Shrink(0).Children(func() {
-		ui.Text(c, title).FontWeight(600).SingleLine().Shrink(0)
-		if note != "" {
-			ui.Text(c, note).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1)
-		}
-		ui.Spacer(c)
-		if tools != nil {
-			ui.Row(c).Gap(6).AlignItems(ui.Baseline).Shrink(0).Children(tools)
-		}
+// lines holds a card's key-value lines, a hairline between them.
+func lines(c *ui.Context, body func()) {
+	ui.Column(c).Dividers(1, env.Tokens(c).Hair).Children(body)
+}
+
+// lineHigh is the least height of a key-value line.
+const lineHigh = 40
+
+// line is a key-value line: the key, muted, at its start and what value
+// builds at its end.
+func line(c *ui.Context, key string, value func()) ui.Element {
+	row := ui.Row(c).Gap(12).MinHeight(lineHigh).Padding(6, 0).AlignItems(ui.Center)
+	row.Children(func() {
+		env.Text(c, env.TextCaption, key).TextColor(env.Tokens(c).Muted).Shrink(0)
+		ui.Row(c).Gap(8).Grow(1).Basis(0).MinWidth(0).Justify(ui.End).AlignItems(ui.Center).Children(value)
 	})
+	return row
 }
 
-// panel is a rounded surface holding compact key-value lines: the
-// 本机网络 and 代理状态 groups (docs/design.md §5.7 wireframe). It fills
-// the height of its column, so the two side by side end level.
-func (p *Page) panel(c *ui.Context, t *ui.Theme, title string, body func()) {
-	ui.Column(c).Gap(6).Grow(1).Children(func() {
-		sectionTitle(c, t, title, "", nil)
-		ui.Column(c).Grow(1).Padding(10, 12).Gap(6).Radius(10).Background(t.Surface).Border(1, t.Border).Children(body)
-	})
-}
-
-// kvGrid lays key-value pairs out two per line: the labels as wide as
-// their text, the values sharing the rest. body builds them with kvCell.
-func (p *Page) kvGrid(c *ui.Context, body func()) {
-	if p.e.Phone {
-		// One pair per line on a phone, the values wrapping.
-		ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1)).GapX(12).GapY(6).AlignItems(ui.Center).Children(body)
-		return
-	}
-	ui.Grid(c).ColumnTracks(ui.FitContent(), ui.Fr(1), ui.FitContent(), ui.Fr(1)).GapX(8).GapY(6).AlignItems(ui.Center).Children(body)
-}
-
-// kvCell is one pair of a kvGrid: the label and the value as two cells;
-// extra, if given, follows the value in its cell.
-func (p *Page) kvCell(c *ui.Context, t *ui.Theme, k, v string, extra func()) {
-	ui.Text(c, k).FontSize(12).TextColor(t.TextMuted).SingleLine()
-	if p.e.Phone {
-		ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, v).FontSize(12).FontFeatures("tnum").Selectable().Shrink(1)
-			if extra != nil {
-				extra()
-			}
-		})
-		return
-	}
-	cell := ui.Row(c).Gap(6).AlignItems(ui.Center)
-	if extra == nil {
-		// Off the next pair; a cell with an extra ends its line and needs
-		// the room (an English 实测 tag beside a city's name).
-		cell.MarginEnd(8)
-	}
-	cell.Children(func() {
-		ui.Text(c, v).FontSize(12).FontFeatures("tnum").Selectable().SingleLine().Shrink(1).Tooltip(v)
-		if extra != nil {
-			extra()
-		}
-	})
-}
-
-func (p *Page) flushToast() {
-	p.mu.Lock()
-	msg := p.toast
-	p.toast = ""
-	p.mu.Unlock()
-	if msg != "" {
-		p.e.Toast(msg, false)
-	}
+// value is the text of a key-value line, wrapping where it is too long.
+func value(c *ui.Context, s string) ui.Element {
+	return env.Num(c, env.TextCaption, s).Shrink(1).MinWidth(0).TextAlign(ui.End).Selectable()
 }
 
 // ---- helpers ----
-
-// flagOf is the flag of a place's country and a space, "" when unknown.
-func flagOf(mac bool, pl *model.Place) string {
-	if pl == nil {
-		return ""
-	}
-	return env.FlagPrefixFor(mac, pl.Country)
-}
 
 func placeName(pl *model.Place) string {
 	if pl == nil {
@@ -332,13 +239,6 @@ func placeName(pl *model.Place) string {
 		return pl.City
 	}
 	return pl.Country
-}
-
-func placeText(mac bool, pl *model.Place) string {
-	if pl == nil {
-		return i18n.T("未知")
-	}
-	return flagOf(mac, pl) + placeName(pl)
 }
 
 func ispText(ep model.EndpointInfo) string {

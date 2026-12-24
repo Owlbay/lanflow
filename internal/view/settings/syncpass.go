@@ -38,7 +38,8 @@ type passDialog struct {
 	importPath    string // file path for passImport ("" = iCloud Drive)
 	err           string // shown in the dialog: a wrong passphrase keeps it open
 	busy          bool
-	session       int // bumps the inputs' keys so they start empty
+	session       int  // bumps the inputs' keys so they start empty
+	paged         bool // opened as a phone's page (phonePassPage)
 }
 
 func (p *Page) openPassDialog(mode passMode) {
@@ -51,12 +52,16 @@ func (p *Page) openImportPassDialog(path string) {
 
 func (p *Page) openPassDialogWithPath(mode passMode, importPath string) {
 	n := 0
-	if p.sync.pass != nil {
-		n = p.sync.pass.session + 1
+	if was := p.sync.pass; was != nil {
+		n = was.session + 1
+		if was.importPath != importPath {
+			p.e.DropTemp(was.importPath)
+		}
 	}
 	d := &passDialog{mode: mode, open: true, importPath: importPath, session: n}
 	p.sync.pass = d
 	if env.PhoneUI && p.e.Phone { // a page in place of the dialog; back closes it
+		d.paged = true
 		title, _, _ := p.passTexts(mode)
 		p.pushPage(title, p.phonePassPage)
 		p.sub.back = func() { d.open = false }
@@ -66,27 +71,23 @@ func (p *Page) openPassDialogWithPath(mode passMode, importPath string) {
 // passTexts are the passphrase dialog's title, its note and its button
 // for mode.
 func (p *Page) passTexts(mode passMode) (title, intro, okLabel string) {
-	title, intro, okLabel = i18n.T("设置同步口令"), i18n.T("订阅链接和 WebDAV 密码会用这个口令加密后写进同步文件。其他设备开启同步后输入同一口令即可取回。"), i18n.T("加密")
+	title, intro, okLabel = i18n.T("设置同步口令"), i18n.T("其他设备开启同步后，输入同一口令即可取回订阅链接和 WebDAV 密码。"), i18n.T("加密")
 	switch mode {
 	case passChange:
-		title, intro, okLabel = i18n.T("修改同步口令"), i18n.T("所有链接会用新口令重新加密并写回同步文件；其他设备读到新文件后，需要输入新口令。"), i18n.T("修改口令")
+		title, intro, okLabel = i18n.T("修改同步口令"), i18n.T("修改后，其他设备需要输入新口令。"), i18n.T("修改口令")
 	case passUnlock:
-		title = i18n.T("输入同步口令")
-		switch {
-		case p.e.Phone:
-			intro = i18n.T("输入在其他设备上设置的同步口令，以解锁同步文件中的订阅链接。口令正确后，链接存入本机的安全存储，之后启动无需再次输入。")
-		case p.e.Mac:
-			intro = i18n.T("输入在其他设备上设置的同步口令，以解锁同步文件中的订阅链接。口令正确后，链接存入本机钥匙串，之后启动无需再次输入。")
-		default:
-			intro = i18n.T("输入在其他设备上设置的同步口令，以解锁同步文件中的订阅链接。口令正确后，链接存入本机凭据管理器，之后启动无需再次输入。")
-		}
-		okLabel = i18n.T("解锁")
+		title, okLabel = i18n.T("输入同步口令"), i18n.T("解锁")
+		intro = i18n.T("输入在其他设备上设置的口令，解锁同步文件中的订阅链接。只需输入一次。")
 	case passImport:
-		title = i18n.T("输入同步口令以导入")
-		intro = i18n.T("配置文件中的订阅链接或密码已用同步口令加密。输入同步口令即可解密并导入本机。")
-		okLabel = i18n.T("导入")
+		title, okLabel = i18n.T("输入同步口令以导入"), i18n.T("导入")
+		intro = i18n.T("文件中的订阅链接或密码已用同步口令加密。")
 	}
 	return title, intro, okLabel
+}
+
+// passDanger warns what a lost passphrase costs.
+func passDanger() string {
+	return i18n.T("口令丢失后无法找回，同步文件中的链接只能在各设备上重新输入。同步文件放在第三方云盘上，请使用足够长、不与其他服务共用的口令（至少 8 个字符）。")
 }
 
 func (m passMode) needsConfirm() bool {
@@ -105,7 +106,7 @@ func (p *Page) phonePassPage(c *ui.Context) {
 	_, intro, okLabel := p.passTexts(d.mode)
 	phoneFoot(c, intro)
 	if d.mode.needsConfirm() {
-		phoneDangerNote(c, i18n.T("口令不会保存在任何地方，澜流也无法找回。口令丢失后，同步文件中的链接无法恢复，只能在各设备上重新输入。同步文件放在第三方云盘上，请使用足够长、不与其他服务共用的口令（至少 8 个字符）。"))
+		phoneDangerNote(c, passDanger())
 	}
 	phoneSpacer(c)
 	submitted := false
@@ -119,59 +120,31 @@ func (p *Page) phonePassPage(c *ui.Context) {
 	if d.err != "" {
 		phoneDangerNote(c, d.err)
 	}
-	if env.Material() {
-		ui.Box(c).Margin(6, 0, 0, 0).FillWidth().Children(func() { // design-ok: Android Material 3 手机端规范
-			label := okLabel
-			if d.busy {
-				label = i18n.T("正在处理")
-			}
-			if env.MaterialPrimaryButton(c, label, d.busy || d.pass == "").Clicked() || submitted {
-				p.submitPass()
-			}
-		})
-		return
+	label := okLabel
+	if d.busy {
+		label = i18n.T("正在处理")
 	}
-	phoneSpacer(c)
-	phoneGroup(c, func() {
-		label := okLabel
-		if d.busy {
-			label = i18n.T("正在处理")
-		}
-		if env.ActionRow(c, label, false, d.busy || d.pass == "").Clicked() || submitted {
-			p.submitPass()
-		}
-	})
+	if wideButton(c, env.Btn{Kind: env.Primary, Label: label, Busy: d.busy, Disabled: d.busy || d.pass == ""}).Clicked() || submitted {
+		p.submitPass()
+	}
 }
 
 // syncPassphraseRows draws the 用口令加密链接 row and its actions.
 func (p *Page) syncPassphraseRows(c *ui.Context, st model.ConfigSyncStatus, busy bool) {
 	e := p.e
-	desc := i18n.T("把订阅链接和 WebDAV 密码用口令加密后写进同步文件，其他设备（包括 Windows）输入同一口令即可取回。口令本身不保存；丢失口令后，文件中的链接无法恢复，只能在各设备上重新输入。")
+	desc := i18n.T("其他设备输入同一口令即可取回订阅链接和 WebDAV 密码。口令丢失后无法恢复，只能在各设备上重新输入。")
 	if !st.Encrypted {
-		if e.Mac {
-			desc = i18n.T("关闭时同步文件只写钥匙串引用，另一台设备需要重新输入订阅链接。开启后，链接和 WebDAV 密码用口令加密写进文件；口令丢失后无法恢复这些链接。")
-		} else {
-			desc = i18n.T("关闭时同步文件只写凭据引用，另一台设备需要重新输入订阅链接。开启后，链接和 WebDAV 密码用口令加密写进文件；口令丢失后无法恢复这些链接。")
-		}
+		desc = i18n.T("把订阅链接和 WebDAV 密码加密写进同步文件，其他设备输入口令即可取回；口令丢失后无法恢复。")
 	}
 	on := st.Encrypted
 	if p.boundSwitchRow(c, "sync-seal", i18n.T("用口令加密链接"), desc, &on, busy) {
 		if on {
 			p.openPassDialog(passSet)
 		} else {
-			confirmBody := i18n.T("同步文件改回只写钥匙串引用，加密的链接和 WebDAV 密码从文件中移除，本机钥匙串里的派生密钥也会删除。其他设备之后需要自己的钥匙串里有链接，否则要重新输入。")
-			doneMsg := i18n.T("已关闭口令加密；同步文件改回钥匙串引用")
-			if !e.Mac {
-				confirmBody = i18n.T("同步文件改回只写凭据引用，加密的链接和 WebDAV 密码从文件中移除，本机凭据管理器里的派生密钥也会删除。其他设备之后需要自己的凭据存储里有链接，否则要重新输入。")
-				doneMsg = i18n.T("已关闭口令加密；同步文件改回凭据引用")
-			}
-			if e.Phone {
-				confirmBody = i18n.T("同步文件改回只写凭据引用，加密的链接和 WebDAV 密码从文件中移除，本机安全存储里的派生密钥也会删除。其他设备之后需要自己的凭据存储里有链接，否则要重新输入。")
-			}
 			e.Confirm(i18n.T("关闭口令加密？"),
-				confirmBody,
+				i18n.T("加密的链接和 WebDAV 密码会从同步文件中移除。还没有取回链接的设备，需要重新输入。"),
 				i18n.T("关闭加密"), true, func() {
-					p.syncJob(func() error { return e.API.SetSyncPassphrase("") }, doneMsg)
+					p.syncJob(func() error { return e.API.SetSyncPassphrase("") }, "")
 				})
 		}
 	}
@@ -183,34 +156,27 @@ func (p *Page) syncPassphraseRows(c *ui.Context, st model.ConfigSyncStatus, busy
 		return
 	}
 	forget := func() {
-		forgetBody := i18n.T("本机钥匙串中由口令派生的密钥会被删除。本机已有的订阅链接保留；之后同步文件中新增或修改的链接，需要重新输入口令才能取回。")
-		if !e.Mac {
-			forgetBody = i18n.T("本机凭据管理器中由口令派生的密钥会被删除。本机已有的订阅链接保留；之后同步文件中新增或修改的链接，需要重新输入口令才能取回。")
-		}
-		if e.Phone {
-			forgetBody = i18n.T("本机安全存储中由口令派生的密钥会被删除。本机已有的订阅链接保留；之后同步文件中新增或修改的链接，需要重新输入口令才能取回。")
-		}
 		e.Confirm(i18n.T("在本机忘记同步口令？"),
-			forgetBody,
+			i18n.T("本机已有的订阅链接保留；之后同步文件中新增或修改的链接，需要重新输入口令才能取回。"),
 			i18n.T("忘记口令"), false, func() {
 				p.syncJob(func() error { return e.API.ForgetSyncPassphrase() }, i18n.T("已在本机忘记同步口令"))
 			})
 	}
-	passDesc := i18n.T("已在本机保存由口令派生的密钥，启动时无需再次输入。修改口令后，其他设备需要输入新口令。")
+	passDesc := i18n.T("本机已解锁，启动时无需输入")
 	if env.PhoneUI && e.Phone { // the row says what is kept, each action is a row
 		infoRow(c, i18n.T("同步口令"), passDesc, "")
-		if env.ActionRow(c, i18n.T("修改口令…"), false, busy).Clicked() {
+		if actionRow(c, i18n.T("修改口令…"), false, busy).Clicked() {
 			p.openPassDialog(passChange)
 		}
-		if env.ActionRow(c, i18n.T("在本机忘记口令"), false, busy).Clicked() {
+		if actionRow(c, i18n.T("在本机忘记口令"), false, busy).Clicked() {
 			forget()
 		}
 		return
 	}
-	e.Kit.Row(c, i18n.T("同步口令"), passDesc, func() {
-		ui.Row(c).Gap(8).Children(func() {
-			ui.Button(c, i18n.T("修改口令…")).Disabled(busy).OnClick(func() { p.openPassDialog(passChange) })
-			ui.Button(c, i18n.T("在本机忘记口令")).Disabled(busy).OnClick(forget)
+	wrapRow(c, i18n.T("同步口令"), passDesc, func() {
+		ui.Row(c).Gap(8).Wrap().Children(func() {
+			cardButton(c, i18n.T("修改口令…"), busy, func() { p.openPassDialog(passChange) })
+			cardButton(c, i18n.T("在本机忘记口令"), busy, forget)
 		})
 	})
 }
@@ -219,21 +185,19 @@ func (p *Page) syncPassphraseRows(c *ui.Context, st model.ConfigSyncStatus, busy
 // sync file (a new computer, or the passphrase changed elsewhere): the
 // place to enter it, right under the switch that shows encryption is on.
 func (p *Page) syncLockedRow(c *ui.Context, st model.ConfigSyncStatus, busy bool) {
-	msg := i18n.Tf("输入同步口令以解锁订阅链接（同步文件中有 %d 项加密的链接或密码，本机还不能读取）。", st.LockedSecrets)
+	msg := i18n.Tf("同步文件中有 %d 项加密的链接或密码，本机还不能读取", st.LockedSecrets)
 	if st.PassphraseChanged {
-		msg = i18n.T("同步口令已在另一台设备上修改。输入新口令以解锁订阅链接；在此之前，本机已有的链接照常使用。")
+		msg = i18n.T("口令已在另一台设备上修改；输入新口令前，本机已有的链接照常使用")
 	}
 	if env.PhoneUI && p.e.Phone {
 		infoRow(c, i18n.T("同步口令"), msg, "")
-		if env.ActionRow(c, i18n.T("输入口令…"), false, busy).Clicked() {
+		if actionRow(c, i18n.T("输入口令…"), false, busy).Clicked() {
 			p.openPassDialog(passUnlock)
 		}
 		return
 	}
 	p.e.Kit.Row(c, i18n.T("同步口令"), msg, func() {
-		if ui.PrimaryButton(c, i18n.T("输入口令…")).Disabled(busy).Clicked() {
-			p.openPassDialog(passUnlock)
-		}
+		env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("输入口令…"), Disabled: busy, OnClick: func() { p.openPassDialog(passUnlock) }})
 	})
 }
 
@@ -285,6 +249,9 @@ func (p *Page) submitPass() {
 			return e.API.UnlockSync(pass)
 		case passImport:
 			res, err := e.API.ImportConfigFile(importPath, pass)
+			if err == nil {
+				e.DropTemp(importPath)
+			}
 			if err == nil && res.Summary != "" {
 				importSummary = res.Summary
 			}
@@ -321,49 +288,41 @@ func (p *Page) submitPass() {
 
 // passphraseDialog draws the dialog that sets, changes or enters the
 // sync passphrase.
-func (p *Page) passphraseDialog(c *ui.Context, t *ui.Theme) {
+func (p *Page) passphraseDialog(c *ui.Context, _ *ui.Theme) {
 	d := p.sync.pass
 	if d != nil && !d.open && !d.busy {
+		p.e.DropTemp(d.importPath)
 		p.sync.pass = nil
 		d = nil
 	}
 	if d == nil {
 		return
 	}
-	if p.e.Phone { // a page there (phonePassPage)
+	if p.e.Phone && d.paged { // phonePassPage shows it
 		return
 	}
-	busy, errText, session := d.busy, d.err, d.session
 	title, intro, okLabel := p.passTexts(d.mode)
-	env.Modal(c, &d.open, func() {
-		ui.Column(c.Key("sync-pass")).Width(env.DialogWidth(c, 440)).Gap(12).Children(func() {
-			ui.Text(c, title).FontSize(15).FontWeight(600)
-			ui.Text(c, intro).FontSize(12).TextColor(t.TextMuted)
+	env.Dialog(c.Key("sync-pass"), &d.open, env.DialogOptions{Title: title, Width: 440, Unsaved: d.pass != "" || d.confirm != "",
+		OK: &env.Btn{Label: okLabel, Busy: d.busy, Disabled: d.pass == "", OnClick: p.submitPass}}, // the work runs off the UI thread
+		func() {
+			dialogNote(c, intro)
 			if d.mode.needsConfirm() {
-				ui.Text(c, i18n.T("口令不会保存在任何地方，澜流也无法找回。口令丢失后，同步文件中的链接无法恢复，只能在各设备上重新输入。同步文件放在第三方云盘上，请使用足够长、不与其他服务共用的口令（至少 8 个字符）。")).FontSize(12).TextColor(t.Danger)
+				env.Text(c, env.TextCaption, passDanger()).TextColor(env.Tokens(c).BadText)
 			}
-			key := func(k string) *ui.Context { return c.Key(k + "-" + strconv.Itoa(session)) }
-			in := ui.TextInput(key("sync-pass-1"), &d.pass).Password().Disabled(busy).Placeholder(i18n.T("同步口令")).Label(i18n.T("同步口令"))
-			submitted := in.Submitted()
+			input := func(key, label string, value *string, err string) bool {
+				in := env.Input(c.Key(key+"-"+strconv.Itoa(d.session)), value, err)
+				return in.Password().Disabled(d.busy).Placeholder(label).Label(label).Submitted()
+			}
+			err := d.err
 			if d.mode.needsConfirm() {
-				in2 := ui.TextInput(key("sync-pass-2"), &d.confirm).Password().Disabled(busy).Placeholder(i18n.T("再次输入口令")).Label(i18n.T("再次输入口令"))
-				submitted = submitted || in2.Submitted()
+				err = ""
 			}
-			if errText != "" {
-				ui.Text(c, errText).FontSize(12).TextColor(t.Danger)
+			submitted := input("sync-pass-1", i18n.T("同步口令"), &d.pass, err)
+			if d.mode.needsConfirm() {
+				submitted = input("sync-pass-2", i18n.T("再次输入口令"), &d.confirm, d.err) || submitted
 			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if busy {
-					ui.Spinner(c).Label(i18n.T("正在处理")).Size(14, 14)
-				}
-				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(busy).Clicked() {
-					d.open = false
-				}
-				if env.DialogButton(ui.PrimaryButton(c, okLabel), p.e.Phone).Disabled(busy || d.pass == "").Clicked() || submitted {
-					p.submitPass() // the work runs in e.Run, off the UI thread
-				}
-			})
-		})
-	})
+			if submitted {
+				p.submitPass()
+			}
+		}, nil)
 }

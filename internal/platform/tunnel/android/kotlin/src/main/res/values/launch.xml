@@ -1,0 +1,7 @@
+<!-- The launch screen's color, the token Bg (internal/view/env/tokens.go):
+     TestLaunchBackground keeps them equal. mygo.json's android.splash makes
+     the theme that shows it and writes this light value again into the app;
+     the dark one, which mygo.json has no key for, is in values-night. -->
+<resources>
+    <color name="mygo_splash">#F2F2F4</color>
+</resources>

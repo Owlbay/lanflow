@@ -8,7 +8,6 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
-	"lanflow/internal/view/procicon"
 )
 
 // The 连接 page on a phone (docs/phone-ui.md): a list of two-line rows in
@@ -18,7 +17,7 @@ import (
 // phoneView draws the content area on a phone; the shell's top bar shows
 // the title and the actions (PhoneActions), and its back button closes
 // the detail (PhoneSub, PhonePop).
-func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool, active, closed []model.Connection, nActive int, subtitle string) {
+func (p *Page) phoneView(c *ui.Context, running bool, active, closed []model.Connection) {
 	e := p.e
 	if running && p.sel != "" {
 		src := active
@@ -27,17 +26,17 @@ func (p *Page) phoneView(c *ui.Context, t *ui.Theme, running bool, active, close
 		}
 		if cn, ok := find(src, p.sel); ok {
 			p.selHost = cn.Host
-			p.phoneDetail(c, t, cn, p.tab == 0)
+			p.phoneDetail(c, cn, p.tab == 0)
 			return
 		}
 		p.sel = ""
 	}
-	p.phoneTools(c, t, subtitle)
+	p.phoneTools(c, len(active), len(closed))
 	if !running {
-		e.Kit.Empty(c, "conns", i18n.T("内核未启动"), i18n.T("启动内核后这里会实时显示经过澜流的连接。"), func() { p.startCore(c, e.API.Status()) })
+		e.Kit.Empty(c, "conns", i18n.T("内核未启动"), "", func() { p.startCore(c, e.API.Status()) })
 		return
 	}
-	p.phoneList(c, t, active, closed)
+	p.phoneList(c, active, closed)
 }
 
 // PhoneSub is env.PhoneStack: the detail is a page pushed over the list.
@@ -51,155 +50,223 @@ func (p *Page) PhoneSub() (string, string, bool) {
 // PhonePop closes the detail.
 func (p *Page) PhonePop() { p.sel = "" }
 
-// PhoneActions are the top bar's: the filter (活动 / 已关闭), 暂停 and ⋯
-// with 全部断开.
+// PhoneActions are the top bar's: the search, 暂停 and ⋯ with 全部断开.
 func (p *Page) PhoneActions(c *ui.Context) {
 	e := p.e
 	st := e.API.Status()
 	running := st.Core == model.CoreRunning
-	env.IconButton(c, e.Kit, "filter", i18n.T("筛选连接")).Menu(func(m *ui.Menu) {
-		if m.Item(i18n.T("活动")).Radio(p.tab == 0).Chosen() {
-			p.tab, p.sel = 0, ""
-		}
-		if m.Item(i18n.T("已关闭")).Radio(p.tab == 1).Chosen() {
-			p.tab, p.sel = 1, ""
-		}
-	})
+	if env.IconButton(c, e.Kit, "search", i18n.T("筛选连接")).Expanded(p.searching).Clicked() {
+		// A field with a query stays: it is why rows are missing.
+		p.searching = !p.searching
+		p.focusSearch = p.searching
+		c.Invalidate()
+	}
 	pauseLabel, icon := i18n.T("暂停"), "pause"
 	if p.paused {
 		pauseLabel, icon = i18n.T("继续"), "play"
 	}
 	if env.IconButton(c, e.Kit, icon, pauseLabel).Disabled(!running).Clicked() {
 		p.paused = !p.paused
+		c.Invalidate()
 	}
 	n := st.Connections
-	env.IconButton(c, e.Kit, "more", i18n.T("更多")).Menu(func(m *ui.Menu) {
-		if m.Item(i18n.T("全部断开…")).Disabled(!running || n == 0).Danger().Chosen() {
-			e.Confirm(i18n.Tn(n, "断开全部 %d 个连接？", n), i18n.T("应用会自动重新建立需要的连接。"), i18n.T("断开"), false, func() {
-				p.sel = ""
-				e.Run(e.API.CloseAllConnections, i18n.T("已断开全部连接"))
-			})
+	env.Menu(c, env.IconButton(c, e.Kit, "more", i18n.T("更多")), func(m *ui.Menu) {
+		if env.Item(m, i18n.T("全部断开…")).Disabled(!running || n == 0).Danger().Chosen() {
+			p.closeAll(n)
 		}
+	}, env.MenuOptions{End: true})
+}
+
+// phoneTools are under the title: the search field when asked for, and
+// 活动 / 已关闭.
+func (p *Page) phoneTools(c *ui.Context, nActive, nClosed int) {
+	if c.Shortcut(ui.Cmd, ui.KeyF) {
+		p.searching, p.focusSearch = true, true
+		c.Invalidate()
+	}
+	pad := env.Sizes(c).PagePad
+	ui.Column(c).Gap(8).Padding(0, pad, 12, pad).Shrink(0).Children(func() {
+		if p.searching || p.query != "" {
+			f := env.SearchBox(c.Key("search"), &p.query, i18n.T("搜索连接")).Bind(&p.search)
+			if p.focusSearch {
+				p.focusSearch = false
+				p.search.Focus(c)
+				f.ScrollIntoView()
+			}
+		}
+		env.Segment(c.Key("tab"), []string{i18n.Tf("活动 %d", nActive), i18n.Tf("已关闭 %d", nClosed)}, p.tab, func(i int) {
+			p.tab = i
+			c.Invalidate()
+		}).FillWidth().Label(i18n.T("连接列表"))
+		p.protoChip(c)
 	})
 }
 
-// phoneTools is the search bar, and under it what the list shows: the
-// active connections' count, or 已关闭.
-func (p *Page) phoneTools(c *ui.Context, t *ui.Theme, subtitle string) {
-	ui.Column(c).Gap(6).Padding(0, 16, 4, 16).Shrink(0).Children(func() {
-		env.SearchBar(c, "search", &p.query, i18n.T("搜索"), i18n.T("搜索连接")).Bind(&p.search)
-		line := subtitle
-		if p.tab == 1 {
-			line = i18n.T("已关闭")
-		}
-		if line != "" {
-			ui.Text(c, line).FontSize(13).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().Padding(4, 4, 0, 4)
-		}
-	})
-}
-
-// phoneList is the list of connections: a row each, the host above the
-// process, rule, chain and speed; a tap opens the detail.
-func (p *Page) phoneList(c *ui.Context, t *ui.Theme, active, closed []model.Connection) {
+// phoneList is the list of connections, one card of two-line rows; a tap
+// opens the detail.
+func (p *Page) phoneList(c *ui.Context, active, closed []model.Connection) {
 	src := active
 	if p.tab == 1 {
 		src = closed
 	}
 	rows := p.rows(src)
 	if len(rows) == 0 {
-		switch {
-		case strings.TrimSpace(p.query) != "":
-			p.e.Kit.Empty(c, "search", i18n.Tf("没有匹配“%s”的连接", strings.TrimSpace(p.query)), "", nil)
-		case p.tab == 1:
-			p.e.Kit.Empty(c, "conns", i18n.T("暂无已关闭连接"), i18n.T("断开的连接会在这里保留最近 500 条，仅保存在内存中。"), nil)
-		default:
-			p.e.Kit.Empty(c, "conns", i18n.T("暂无活动连接"), "", nil)
-		}
+		p.empty(c)
 		return
 	}
 	p.plist.Key = func(i int) any { return rows[i].ID }
-	p.plist.Label = func(i int) string { return rows[i].Host }
 	p.plist.KeepOffset = true
-	ui.List(c.Key("phone-list"), &p.plist, len(rows), func(i int) {
-		p.phoneRow(c, t, rows[i])
+	room := env.BarRoom(c) // the list runs on under the bar of tabs
+	list := ui.List(c.Key("phone-list"), &p.plist, len(rows), func(i int) {
+		p.phoneRow(c, rows[i], i == 0, i == len(rows)-1, room)
 	}).Grow(1).Basis(0).MinHeight(0).FillWidth().Label(i18n.T("连接"))
+	if p.e.PhoneScroll != nil {
+		list.TrackScroll(p.e.PhoneScroll(env.Conns))
+	}
 }
 
-// phoneRow is one connection of the list.
-func (p *Page) phoneRow(c *ui.Context, t *ui.Theme, cn model.Connection) {
+// phoneRow is one connection of the list: a part of its card, rounded at
+// the card's ends, and after the last the room the bar of tabs takes.
+func (p *Page) phoneRow(c *ui.Context, cn model.Connection, first, last bool, room float32) {
 	q := strings.TrimSpace(p.query)
 	active := p.tab == 0
-	row := ui.ButtonBase(c).Row().MinHeight(56).Padding(8, 16).Gap(10).AlignItems(ui.Center).FillWidth().Label(cn.Host)
-	if row.Pressed() {
-		row.Background(t.Text.Alpha(0.06))
+	k, s := env.Tokens(c), env.Sizes(c)
+	below := float32(0)
+	if last {
+		below = room + 12
 	}
-	row.ContextMenu(func(m *ui.Menu) { p.rowMenu(c, m, cn, active) })
-	row.Children(func() {
-		if cn.Process != "" {
-			p.icons.Draw(c, t, cn.ProcessPath, procicon.Size)
-		} else {
-			ui.Box(c).Width(procicon.Size).Shrink(0)
+	ui.Column(c).FillWidth().Padding(0, s.PagePad, below, s.PagePad).Children(func() {
+		box := ui.Row(c).FillWidth().MinHeight(s.TableRow).AlignItems(ui.Center).PaddingX(4).Background(k.Card)
+		env.CardPart(c, box, first, last)
+		if !first {
+			box.Draw(func(pt *ui.Painter, r ui.Rect) {
+				pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 1}, k.Hair, 0)
+			})
 		}
-		col := ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2)
-		if env.Material() {
-			col.Basis(0)
-		}
-		col.Children(func() {
-			h1 := env.Highlight(c, cn.Host, q, t.Text).FontSize(14).SingleLine()
-			h2 := env.Highlight(c, phoneSubtitle(cn), q, t.TextMuted).FontSize(12).SingleLine().FontFeatures("tnum")
-			if env.Material() {
-				h1.MinWidth(0)
-				h2.MinWidth(0)
+		env.ContextMenu(c, box, func(m *ui.Menu) { p.rowMenu(c, m, cn, active) })
+		box.Children(func() {
+			open := ui.ButtonBase(c.Key("open")).Row().Grow(1).Shrink(1).Basis(0).MinWidth(0).MinHeight(env.TouchSize).
+				Padding(10, phoneRowEnd, 10, 12).Gap(12).AlignItems(ui.Center).Label(cn.Host)
+			if open.Pressed() {
+				box.Background(k.Hover.Over(k.Card))
 			}
+			open.Children(func() {
+				p.processTile(c, cn)
+				ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+					env.OneLine(c, highlight(c, env.TextBodyStrong, cn.Host, q, k.Text)).MinWidth(0)
+					node, _ := exitParts(cn)
+					line, exit := ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0), float32(0)
+					process, figures, whole := phoneSubtitle(c, cn, nodeName(node, cn), node != "")
+					if env.TextScale(c) > 1 {
+						line.Wrap().GapY(0) // the rest goes under the node
+						exit = 1
+					}
+					line.Children(func() {
+						cut := exit
+						if !whole {
+							cut = 1
+						}
+						ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(cut).Children(func() {
+							if node != "" {
+								p.dot(c, node)
+							}
+							env.NodeName(c, highlight(c, env.TextCaption, nodeName(node, cn), q, k.Text)).Shrink(cut).MinWidth(0)
+						})
+						if exit > 0 {
+							highlight(c, env.TextCaption, process+figures, q, k.Muted).FontFeatures("tnum").Shrink(1).MinWidth(0)
+							return
+						}
+						rest := ui.Row(c).MinWidth(0).Shrink(1)
+						if process == "" {
+							rest.Shrink(0) // the node gives way
+						}
+						rest.Children(func() {
+							if process != "" {
+								highlight(c, env.TextCaption, process, q, k.Muted).SingleLine().Shrink(1).MinWidth(0)
+							}
+							highlight(c, env.TextCaption, figures, q, k.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
+						})
+					})
+				})
+			})
+			if open.Clicked() {
+				p.sel = cn.ID
+				c.Invalidate()
+			}
+			p.rowButton(c, cn, active)
 		})
-		p.e.Kit.Icon(c, "chevron", 12)
 	})
-	if row.Clicked() {
-		p.sel = cn.ID
-	}
 }
 
-// phoneSubtitle is a row's second line: process · rule · chain · speed.
-func phoneSubtitle(cn model.Connection) string {
-	parts := []string{processDisplayName(cn), ruleName(cn), chain(cn)}
-	if cn.DownSpeed > 0 || cn.UpSpeed > 0 {
-		parts = append(parts, "↓ "+env.FmtSpeed(cn.DownSpeed)+" ↑ "+env.FmtSpeed(cn.UpSpeed))
+// phoneRowEnd is the room between a row's texts and the ⋯, whose icon is
+// narrower than its box.
+const phoneRowEnd = 6
+
+// processMin is the narrowest a process's name is cut to on a row's second
+// line, a few letters of it.
+const processMin = 44
+
+// phoneSubtitle follows the node, whose name is exit, on a row's second line:
+// the process, cut where there is no room for all, and after it " · traffic ·
+// duration", which show whole or not at all. Without room for even the start
+// of the process the duration goes, then the process; whole is false where
+// the traffic alone leaves the node too little.
+func phoneSubtitle(c *ui.Context, cn model.Connection, exit string, dot bool) (process, figures string, whole bool) {
+	const sep = " · "
+	process = processDisplayName(cn)
+	down := env.FmtBytes(cn.Download)
+	figures = sep + down + sep + env.FmtDuration(duration(cn))
+	if env.TextScale(c) > 1 {
+		return process, figures, true // it wraps
 	}
-	return strings.Join(parts, " · ")
+	// What phoneRow leaves the line beside the tile and the ⋯.
+	s := env.Sizes(c)
+	w, _ := c.Size()
+	_, right, _, left := c.SafeArea()
+	room := w - left - right - 2*s.PagePad - 2*4 - 12 - phoneRowEnd - tileSize - 12 - s.Control
+	size, weight := env.TextStyle(c, env.TextCaption)
+	width := func(text string) float32 {
+		w, _ := c.MeasureText(0, ui.Span{Text: text, Size: size, Weight: weight, Features: "tnum"})
+		return w
+	}
+	room -= width(exit) + 6
+	if dot {
+		room -= dotSize + 6
+	}
+	least := min(width(process), processMin)
+	if least+width(figures) <= room {
+		return process, figures, true
+	}
+	if figures = sep + down; least+width(figures) <= room {
+		return process, figures, true
+	}
+	return "", down, width(down) <= room
 }
 
 // phoneDetail shows one connection in place of the list; the shell's back
 // button (and Android's back) goes back to it.
-func (p *Page) phoneDetail(c *ui.Context, t *ui.Theme, cn model.Connection, active bool) {
+func (p *Page) phoneDetail(c *ui.Context, cn model.Connection, active bool) {
 	ui.Column(c.Key("phone-detail")).Grow(1).Basis(0).MinHeight(0).FillWidth().Children(func() {
-		p.detailBody(c, t, cn, active, true)
+		p.detailBody(c, cn, active, true)
 	})
 }
 
-// phoneActions are the detail's actions on a phone: rows of an inset group,
-// in the accent color, 断开此连接 in red, each a finger's height.
+// phoneActions are the detail's actions on a phone: rows of a card, 断开此
+// 连接 in red.
 func (p *Page) phoneActions(c *ui.Context, cn model.Connection, active bool) {
-	t := c.Theme()
-	row := func(key, label string, col ui.Color, disabled bool, do func()) {
-		r := ui.ButtonBase(c.Key(key)).Row().MinHeight(env.TouchSize).PaddingX(16).AlignItems(ui.Center).FillWidth().
-			Label(label).Disabled(disabled).Cursor(ui.CursorPointer)
-		if r.Pressed() {
-			r.Background(t.SurfaceHover)
+	k := env.Tokens(c)
+	env.Card(c).FillWidth().Shrink(0).Clip().Dividers(1, k.Hair).Children(func() {
+		if env.ActionRow(c, i18n.T("此域名始终走…"), false, false).Clicked() {
+			p.addRuleForHost(cn)
 		}
-		if disabled {
-			col = t.TextMuted
+		if env.ActionRow(c, i18n.T("此程序始终走…"), false, cn.Process == "").Clicked() {
+			p.addRuleForProcess(cn)
 		}
-		r.Children(func() { ui.Text(c, label).FontSize(16).TextColor(col) })
-		if r.Clicked() {
-			do()
-		}
-	}
-	ui.Column(c).FillWidth().Radius(env.PhoneRadius).Background(t.Surface).Clip().Dividers(0.5, t.Border).Children(func() {
-		row("rule-host", i18n.T("此域名始终走…"), t.Accent, false, func() { p.addRuleForHost(cn) })
-		row("rule-proc", i18n.T("此程序始终走…"), t.Accent, cn.Process == "", func() { p.addRuleForProcess(cn) })
 		if active && cn.ClosedAt.IsZero() {
 			id := cn.ID
-			row("close", i18n.T("断开此连接"), t.Danger, false, func() { p.closeConn(id) })
+			if env.ActionRow(c, i18n.T("断开此连接"), true, false).Clicked() {
+				p.closeConn(id)
+			}
 		}
 	})
 }

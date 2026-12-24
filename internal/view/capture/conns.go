@@ -135,11 +135,11 @@ func canDecryptHost(f model.CaptureFlow) bool {
 // decryptItems are the row menu's 解密此主机 / 解密此程序.
 func (p *Page) decryptItems(m *ui.Menu, f model.CaptureFlow, st model.CaptureStatus) {
 	hostSel := selectedHost(st.Settings, f.Host)
-	if m.Item(i18n.T("解密此主机")).Checked(hostSel).Disabled(hostSel || !canDecryptHost(f)).Chosen() {
+	if env.Item(m, i18n.T("解密此主机")).Checked(hostSel).Disabled(hostSel || !canDecryptHost(f)).Chosen() {
 		p.handleArg("add-host:"+f.Host, st)
 	}
 	appSel := selectedApp(st.Settings, f.ProcessPath, f.Process)
-	if m.Item(i18n.T("解密此程序")).Checked(appSel).Disabled(appSel || f.Process == "").Chosen() {
+	if env.Item(m, i18n.T("解密此程序")).Checked(appSel).Disabled(appSel || f.Process == "").Chosen() {
 		p.handleArg("add-app:"+f.ProcessPath+"\n"+f.Process, st)
 	}
 }
@@ -152,87 +152,84 @@ func (p *Page) afterAdd(st model.CaptureStatus) {
 	}
 }
 
-// closeButton closes the detail; put it in env.Actions.
-func (p *Page) closeButton(c *ui.Context) {
-	ui.Button(c, "").Label(i18n.T("关闭详情")).Tooltip(i18n.T("关闭")).Children(func() {
-		p.e.Kit.Icon(c, "close", 13)
-	}).OnClick(func() { p.sel = 0 })
-}
-
-// connDetail is the panel for an undecrypted connection: what the core
-// saw, and the way to decrypt it.
-func (p *Page) connDetail(c *ui.Context, t *ui.Theme, f model.CaptureFlow, st model.CaptureStatus) {
+// connDetail is the detail of an undecrypted connection: what the core saw,
+// and the way to decrypt it.
+func (p *Page) connDetail(c *ui.Context, f model.CaptureFlow, st model.CaptureStatus) {
 	cn := p.conns[f.ID]
-	p.wide = false // nothing here needs the room
-	p.panel(c, t, "cdetail", func() {
-		ui.Row(c).Padding(12, 12, 6, 12).Gap(6).AlignItems(ui.Start).Children(func() {
-			ui.Column(c).Grow(1).Gap(2).Children(func() {
-				ui.Text(c, f.Host).FontWeight(600).FontSize(12).Selectable()
-				state := i18n.T("进行中")
-				if f.Done {
-					state = i18n.T("已结束")
-				}
-				ui.Text(c, strings.ToUpper(f.Proto)+" · "+strconv.Itoa(f.Port)+" · "+state).FontSize(11).TextColor(t.TextMuted)
-			})
-			env.Actions(c, func() { p.closeButton(c) })
-		})
-		ui.Scroll(c).Grow(1).Padding(6, 12, 12, 12).Gap(8).Selectable().Children(func() {
-			p.decryptCard(c, t, f, st)
-			kv(c, t, i18n.T("程序"), env.Dash(cn.Process))
-			if cn.ProcessPath != "" {
-				kv(c, t, i18n.T("路径"), cn.ProcessPath)
-			}
-			kv(c, t, i18n.T("目标"), cn.Host)
-			if cn.DstIP != "" && cn.DstIP != f.Host {
-				kv(c, t, i18n.T("目标 IP"), cn.DstIP)
-			}
-			kv(c, t, i18n.T("入站"), env.Dash(cn.Type))
-			rule := cn.Rule
-			if cn.RulePayload != "" {
-				rule += " " + cn.RulePayload
-			}
-			kv(c, t, i18n.T("规则"), env.Dash(rule))
-			kv(c, t, i18n.T("链路"), env.Dash(strings.Join(cn.Chains, " → ")))
-			kv(c, t, i18n.T("上传"), env.FmtBytes(cn.Upload))
-			kv(c, t, i18n.T("下载"), env.FmtBytes(cn.Download))
-			kv(c, t, i18n.T("开始"), cn.Start.Format("15:04:05"))
-			if f.Done {
-				kv(c, t, i18n.T("时长"), env.FmtDuration(time.Duration(f.DurationMs)*time.Millisecond))
-			}
-		})
+	state := i18n.T("进行中")
+	if f.Done {
+		state = i18n.T("已结束")
+	}
+	title := f.Host
+	if p.phone() {
+		title = "" // the bar above has it
+	}
+	p.detailHead(c, title, strings.ToUpper(f.Proto)+" · "+strconv.Itoa(f.Port)+" · "+state, nil)
+	p.detailScroll(c).Children(func() {
+		p.decryptCard(c, f, st)
+		if cn.Process != "" {
+			kv(c, i18n.T("程序"), cn.Process)
+		}
+		if cn.ProcessPath != "" {
+			kv(c, i18n.T("路径"), cn.ProcessPath)
+		}
+		if cn.DstIP != "" && cn.DstIP != f.Host {
+			kv(c, i18n.T("目标 IP"), cn.DstIP)
+		}
+		if cn.Type != "" {
+			kv(c, i18n.T("入站"), cn.Type)
+		}
+		rule := cn.Rule
+		if cn.RulePayload != "" {
+			rule += " " + cn.RulePayload
+		}
+		if rule != "" {
+			kv(c, i18n.T("规则"), rule)
+		}
+		if len(cn.Chains) > 0 {
+			kv(c, i18n.T("链路"), strings.Join(cn.Chains, " → "))
+		}
+		kv(c, i18n.T("上传"), env.FmtBytes(cn.Upload))
+		kv(c, i18n.T("下载"), env.FmtBytes(cn.Download))
+		kv(c, i18n.T("开始"), cn.Start.Format("15:04:05"))
+		if f.Done {
+			kv(c, i18n.T("时长"), env.FmtDuration(time.Duration(f.DurationMs)*time.Millisecond))
+		}
 	})
 }
 
 // decryptCard explains why only metadata is shown and offers decryption.
-func (p *Page) decryptCard(c *ui.Context, t *ui.Theme, f model.CaptureFlow, st model.CaptureStatus) {
+func (p *Page) decryptCard(c *ui.Context, f model.CaptureFlow, st model.CaptureStatus) {
 	hostSel := selectedHost(st.Settings, f.Host)
 	appSel := selectedApp(st.Settings, f.ProcessPath, f.Process)
 	var msg string
 	switch {
 	case (hostSel || appSel) && st.Enabled && !st.Paused:
-		msg = i18n.T("已在解密选择中：这条连接建立于解密生效之前，之后的新请求会显示完整内容。")
+		msg = i18n.T("这条连接建立于解密生效之前，新请求会显示完整内容。")
 	case hostSel || appSel:
-		msg = i18n.T("已在解密选择中，开启解密后新的请求会显示完整内容。")
+		msg = i18n.T("已选择解密，开启 HTTPS 解密后，新请求会显示完整内容。")
 	case f.Proto != "tcp":
 		msg = i18n.T("这是一条 UDP 连接，只能看到目标和流量。")
 	default:
-		msg = i18n.T("未解密：只能看到主机名、程序和流量。解密这个主机或程序后，之后的请求会显示方法、路径、头和正文。")
+		msg = i18n.T("解密后，新请求会显示方法、路径、头和正文。")
 	}
-	ui.Column(c).Padding(10).Gap(8).Radius(8).Background(t.SurfaceHover).Margin(0, 0, 4, 0).Children(func() {
-		ui.Text(c, msg).FontSize(12)
-		if hostSel && appSel {
+	k := env.Tokens(c)
+	ui.Column(c).Padding(12).Gap(10).Radius(env.Sizes(c).FieldRadius).Background(k.AccentSoft).Margin(0, 0, 4, 0).Shrink(0).Children(func() {
+		env.Text(c, env.TextBody, msg)
+		host, app := !hostSel && f.Proto == "tcp", !appSel
+		if !host && !app {
 			return
 		}
 		ui.Row(c).Gap(8).Wrap().Children(func() {
-			if !hostSel {
-				ui.PrimaryButton(c, i18n.T("解密此主机")).Disabled(!canDecryptHost(f)).OnClick(func() {
+			if host {
+				env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("解密此主机"), Disabled: !canDecryptHost(f), OnClick: func() {
 					p.handleArg("add-host:"+f.Host, st)
-				})
+				}})
 			}
-			if !appSel {
-				ui.Button(c, i18n.T("解密此程序")).Disabled(f.Process == "").OnClick(func() {
+			if app {
+				env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("解密此程序"), Disabled: f.Process == "", OnClick: func() {
 					p.handleArg("add-app:"+f.ProcessPath+"\n"+f.Process, st)
-				})
+				}})
 			}
 		})
 	})

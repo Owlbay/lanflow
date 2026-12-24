@@ -11,6 +11,8 @@ import (
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 func waitFor(t *testing.T, tt *ui.Tester, cond func() bool) {
@@ -33,7 +35,7 @@ func TestReplayEditor(t *testing.T) {
 	arg := ""
 	e, _ := testEnv(api, &arg)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1300, 900)
+	tt := newTester(p.View, 1300, 900)
 	p.openReplay(3, false)
 	waitFor(t, tt, func() bool { p.rp.mu.Lock(); defer p.rp.mu.Unlock(); return !p.rp.loading })
 	p.rp.mu.Lock()
@@ -69,6 +71,53 @@ func TestReplayEditor(t *testing.T) {
 	}
 }
 
+// TestReplaySendsWhatIsComposed: 发送 is usable with an address that an input
+// method still composes, sends to it, and leaves the keyboard up.
+func TestReplaySendsWhatIsComposed(t *testing.T) {
+	arg := ""
+	e, _ := testEnv(fake.NewInstant(), &arg)
+	p := New(e)
+	tt := ui.NewTester(envtest.Themed(env.FormTablet, p.View), 1180, 820)
+	p.openReplay(3, false)
+	waitFor(t, tt, func() bool { p.rp.mu.Lock(); defer p.rp.mu.Unlock(); return !p.rp.loading })
+	p.rp.mu.Lock()
+	p.rp.url = ""
+	p.rp.mu.Unlock()
+	tt.Frame()
+	tt.Advance(time.Second)
+	at := func(r ui.Role, name string) (x, y float32) {
+		t.Helper()
+		a, ok := tt.AccessByRole(r, name)
+		if !ok || a.Disabled {
+			t.Fatalf("%s: %+v", name, a)
+		}
+		return a.Bounds.X + a.Bounds.W/2, a.Bounds.Y + a.Bounds.H/2
+	}
+	step := func() {
+		t.Helper()
+		tt.Frame()
+		tt.Advance(time.Second)
+		if up, _ := tt.TextInputActive(); !up {
+			t.Error("the keyboard goes")
+		}
+	}
+	tt.ClickAt(at(ui.RoleTextField, "网址"))
+	step()
+	tt.Compose("https://example.com/new", 23)
+	step()
+	x, y := at(ui.RoleButton, "发送")
+	tt.FingerDown(x, y)
+	step()
+	tt.FingerUp(x, y)
+	step()
+	waitFor(t, tt, func() bool { return tt.HasText("200 OK") })
+	p.rp.mu.Lock()
+	defer p.rp.mu.Unlock()
+	if p.rp.url != "https://example.com/new" {
+		t.Errorf("sent to %q", p.rp.url)
+	}
+}
+
 func TestParseHeaderLines(t *testing.T) {
 	got := parseHeaderLines("A: 1\r\n\n  B :two: parts \nnovalue\n:x")
 	want := []model.KV{{Key: "A", Value: "1"}, {Key: "B", Value: "two: parts"}, {Key: "novalue", Value: ""}}
@@ -88,18 +137,18 @@ func TestPauseRecording(t *testing.T) {
 	arg := ""
 	e, _ := testEnv(api, &arg)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1300, 800)
-	if err := tt.Click("暂停记录"); err != nil {
+	tt := newTester(p.View, 1300, 800)
+	if err := tt.Click("暂停"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !api.CaptureStatus().Settings.NoRecord || !tt.HasText("继续记录") {
+	if !api.CaptureStatus().Settings.NoRecord || !tt.HasText("继续") {
 		t.Fatalf("not paused: %q", tt.Texts())
 	}
 	if p.Wants("conns") {
 		t.Fatal("still wants connections")
 	}
-	if err := tt.Click("继续记录"); err != nil {
+	if err := tt.Click("继续"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

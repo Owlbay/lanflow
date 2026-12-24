@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -136,18 +137,21 @@ func (s *store) add(f model.CaptureFlow) *record {
 	s.recs = append(s.recs, r)
 	s.byID[f.ID] = r
 	if len(s.recs) > s.maxFlows {
-		drop := len(s.recs) - s.maxFlows
-		for i := 0; i < drop; i++ {
-			old := s.recs[i]
-			delete(s.byID, old.d.Flow.ID)
-			s.evictLocked(old)
-		}
-		n := copy(s.recs, s.recs[drop:])
-		clear(s.recs[n:])
-		s.recs = s.recs[:n]
+		s.dropOldestLocked(len(s.recs) - s.maxFlows)
 	}
 	s.changed()
 	return r
+}
+
+// dropOldestLocked takes the n oldest records out of the ring.
+func (s *store) dropOldestLocked(n int) {
+	for _, old := range s.recs[:n] {
+		delete(s.byID, old.d.Flow.ID)
+		s.evictLocked(old)
+	}
+	left := copy(s.recs, s.recs[n:])
+	clear(s.recs[left:])
+	s.recs = s.recs[:left]
 }
 
 func (s *store) changed() {
@@ -812,9 +816,26 @@ func headerValJoin(hs []model.KV, name string) string {
 	return strings.Join(vals, ", ")
 }
 
-// clear forgets everything and deletes the spill files.
-func (s *store) clear() {
+// clear forgets the records with an ID up to through, 0 for all. Without a
+// record left it deletes the spill files before it returns; else those that
+// held no other record's bodies go in the background.
+func (s *store) clear(through int64) {
 	s.mu.Lock()
+	n := len(s.recs)
+	if through != 0 {
+		n = sort.Search(n, func(i int) bool { return s.recs[i].d.Flow.ID > through })
+	}
+	if n < len(s.recs) {
+		if n > 0 {
+			s.dropOldestLocked(n)
+			s.spillFloor = 0
+			s.epoch++
+			s.seq++
+			s.changed()
+		}
+		s.mu.Unlock()
+		return
+	}
 	for _, r := range s.recs {
 		r.evicted = true // connections still running hold these
 		r.d.ReqBody, r.d.RespBody, r.d.WSFrames = nil, nil, nil

@@ -8,8 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"lanflow/internal/fsx"
 	"lanflow/internal/i18n"
@@ -126,6 +130,11 @@ func waitPortRelease(ctx context.Context, poll time.Duration, busy, listening fu
 // waitStartPort also covers a binary switch that reuses runtime.yaml.
 // opMu must be held.
 func (s *Service) waitStartPort(set model.Settings, helperOK bool, prev model.CoreState) error {
+	return s.waitStartPortCtx(s.rootCtx, set, helperOK, prev)
+}
+
+// waitStartPortCtx is waitStartPort for a start that can be cancelled.
+func (s *Service) waitStartPortCtx(ctx context.Context, set model.Settings, helperOK bool, prev model.CoreState) error {
 	if prev != model.CoreRunning && s.d.portInUse(set.MixedPort, set.AllowLAN) {
 		// A core of ours the previous run left may hold it (takeover.go).
 		s.stopStray()
@@ -150,7 +159,7 @@ func (s *Service) waitStartPort(set model.Settings, helperOK bool, prev model.Co
 				s.notify(Notice{Kind: "toast", Title: i18n.T("正在等待系统释放代理端口"),
 					Detail: i18n.Tf("TUN 模式下的连接刚关闭，系统要再占用端口 %d 最多约 %d 秒。", set.MixedPort, int(timeout.Round(time.Second)/time.Second))})
 			}
-			err := s.d.waitPortFree(s.rootCtx, set.MixedPort, set.AllowLAN, timeout)
+			err := s.d.waitPortFree(ctx, set.MixedPort, set.AllowLAN, timeout)
 			if errors.Is(err, errPortListening) {
 				return s.portTaken(set.MixedPort)
 			}
@@ -160,4 +169,57 @@ func (s *Service) waitStartPort(set model.Settings, helperOK bool, prev model.Co
 		}
 	}
 	return nil
+}
+
+// SuggestPort returns a mixed port that is free now: the first one after the
+// current port that nothing holds and that is none of the other ports set.
+func (s *Service) SuggestPort() (int, error) {
+	s.mu.RLock()
+	cur, lan := s.state.settings.MixedPort, s.state.settings.AllowLAN
+	dns := s.state.settings.Advanced.DNSListen
+	s.mu.RUnlock()
+	taken := append(s.blockedLoopbackPorts(), s.listenerPorts()...)
+	if _, p, err := net.SplitHostPort(dns); err == nil {
+		if n, err := strconv.Atoi(p); err == nil {
+			taken = append(taken, n)
+		}
+	}
+	const first, last = 1024, 65535 // below 1024 needs privileges
+	for i, p := 0, cur; i < last-first; i++ {
+		if p++; p > last || p < first {
+			p = first
+		}
+		if !slices.Contains(taken, p) && !s.d.portInUse(p, lan) {
+			return p, nil
+		}
+	}
+	return 0, fmt.Errorf(i18n.T("端口 %d 已被其他程序占用，请换一个端口。"), cur)
+}
+
+// listenerPorts returns the ports of the current subscription's own
+// listeners, such as those an aggregate subscription opens per node.
+func (s *Service) listenerPorts() []int {
+	cur, ok := s.d.store.Current()
+	if !ok {
+		return nil
+	}
+	data, err := s.d.store.Content(cur.ID)
+	if err != nil || !subListenersRe.Match(data) {
+		return nil
+	}
+	var doc struct {
+		Listeners []struct {
+			Port any `yaml:"port"`
+		} `yaml:"listeners"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil
+	}
+	var ports []int
+	for _, l := range doc.Listeners {
+		if p, ok := l.Port.(int); ok {
+			ports = append(ports, p)
+		}
+	}
+	return ports
 }

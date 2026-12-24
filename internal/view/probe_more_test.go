@@ -129,8 +129,9 @@ func showCheckSettings(m moreSample, scrolls int) func(*testing.T, *fake.Fake, *
 		m.show(t, api, s)
 		tt.Frame()
 		openCheckSettings(t, s, tt)
+		w, _ := windowSize(tt)
 		for range scrolls {
-			tt.Scroll(float32(tt.Image().Bounds().Dx())/2, 400, 0, 400)
+			tt.Scroll(w/2, 400, 0, 400)
 			settlePhone(tt)
 		}
 	}
@@ -217,9 +218,13 @@ func allOn(stability fake.StabilityState, history fake.HistorySample) moreSample
 func TestCheckSettingsClear(t *testing.T) {
 	for _, phone := range []bool{false, true} {
 		api := fake.NewInstant()
-		s := New(api, Options{Mac: !phone, Phone: phone, Sync: true})
+		s := New(api, Options{Mac: !phone, Mobile: phone, Sync: true})
 		t.Cleanup(s.Close)
-		tt := ui.NewTester(s.View, DefaultWidth, 1600)
+		width := DefaultWidth
+		if phone {
+			width = 390 // wider is a tablet's
+		}
+		tt := newSketchTester(t, s.View, width, 2000)
 		s.navigate(env.Probe, "")
 		tt.Frame()
 		api.ShowHistory(probeNode, fake.HistorySteady)
@@ -241,7 +246,7 @@ func TestCheckSettingsClear(t *testing.T) {
 		}
 		if phone { // back, and leaving the page, close it
 			for range 4 { // the toast, over the top bar on iOS, leaves
-				tt.Advance(5 * time.Second)
+				pass(tt, 5*time.Second)
 				tt.Frame()
 			}
 			click(t, tt, "返回")
@@ -281,17 +286,40 @@ func TestPhoneCheckSettingsScroll(t *testing.T) {
 	})
 }
 
-// lineWidth is the width s takes uncut in a line of 检测.
-func lineWidth(t *testing.T, s string, size float32, weight int) float32 {
+// lineWidth is the width s takes uncut in a line of 检测. style is what it has
+// but a size, a weight and figures of one width.
+func lineWidth(t *testing.T, s string, size float32, weight int, style ...func(ui.Element)) float32 {
 	t.Helper()
 	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Children(func() { ui.Text(c, s).FontSize(size).FontWeight(weight).FontFeatures("tnum").SingleLine() })
+		ui.Row(c).Children(func() {
+			el := ui.Text(c, s).FontSize(size).FontWeight(weight).FontFeatures("tnum").SingleLine()
+			for _, f := range style {
+				f(el)
+			}
+		})
 	}, 3000, 100)
 	r, ok := tt.Find(s)
 	if !ok {
 		t.Fatalf("cannot measure %q", s)
 	}
 	return r.W
+}
+
+// leastSize is the least size, lo to hi, at which s is as high as h in lines of
+// width: where lines are of whole pixels there are several.
+func leastSize(t *testing.T, s string, h, lo, hi, width float32) float32 {
+	t.Helper()
+	if linesHeight(t, s, lo, width) >= h-0.01 {
+		return lo
+	}
+	for range 12 {
+		if mid := (lo + hi) / 2; linesHeight(t, s, mid, width) < h-0.01 {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return hi
 }
 
 // linesHeight is the height s takes uncut in lines of width.
@@ -453,7 +481,7 @@ func TestProbeAsks(t *testing.T) {
 			setChecks(t, api, allChecks)
 			s := New(api, Options{Mac: true, Sync: true})
 			t.Cleanup(s.Close)
-			tt := ui.NewTester(s.View, w, MinHeight)
+			tt := newSketchTester(t, s.View, w, MinHeight)
 			s.navigate(env.Probe, "")
 			for _, state := range []fake.ProbeSample{fake.ProbeNotRun, fake.ProbeOneAddress} {
 				api.ShowProbe(probeNode, state)
@@ -504,8 +532,8 @@ func TestPhoneCheckSettingsRead(t *testing.T) {
 			"官方网段与 Tor":     "从 Tor Project、AWS、Google、Oracle 和 Cloudflare 下载，约 3.3 MB。它们会看到下载所用的 IP。",
 			"Spamhaus DROP": "从 spamhaus.org 下载被劫持或专供恶意活动的网段，约 160 KB。它会看到下载所用的 IP。",
 			"iCloud 专用代理":   "从 mask-api.icloud.com 下载 Apple 公布的网段，约 12 MB。Apple 会看到下载所用的 IP。",
-			"检测更多服务":        "检测时一并访问 GitHub、GitHub Copilot、Docker Hub、npm、PyPI、Google 和 Apple，只看能否连上，不登录账号。它们会看到出口 IP。",
-			"记录检测历史":        "只存在本机，保留 30 天；不存 IP 地址和节点名，不进入同步、备份和诊断包。关闭后不再记录，已有记录保留。",
+			"检测更多服务":        "访问 GitHub、GitHub Copilot、Docker Hub、npm、PyPI、Google 和 Apple，只看能否连上，不登录账号。它们会看到出口 IP。",
+			"记录检测历史":        "只存在本机，保留 30 天；不存 IP 地址和节点名，不进入同步、备份和诊断包。关闭后已有记录保留。",
 		}
 		read := map[string]string{}
 		for range 12 {
@@ -591,7 +619,7 @@ func TestProbeTurnOnKeepsFocus(t *testing.T) {
 				api := &asking{Fake: fake.NewInstant()}
 				s := New(api, Options{Mac: true, Sync: true})
 				t.Cleanup(s.Close)
-				tt := ui.NewTester(s.View, MinWidth, MinHeight)
+				tt := newSketchTester(t, s.View, MinWidth, MinHeight)
 				set := api.Settings()
 				set.Probe = model.ProbeSettings{}
 				if err := api.SaveSettings(set); err != nil {

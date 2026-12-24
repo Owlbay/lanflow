@@ -135,6 +135,18 @@ func T(key string) string {
 	return key
 }
 
+// In is T in the language lang, whatever the process shows: for text that
+// is written once and kept, as the group names of a generated profile.
+func In(lang, key string) string {
+	if Normalize(lang) == EN {
+		if s, ok := enCatalog()[key]; ok {
+			return s
+		}
+	}
+	key, _, _ = strings.Cut(key, "|")
+	return key
+}
+
 // Tf is fmt.Sprintf(T(key), args...): the translated text is the format.
 func Tf(key string, args ...any) string {
 	return fmt.Sprintf(T(key), args...)
@@ -150,7 +162,7 @@ const PluralOne = "|one"
 // connections"), which also says zero. Chinese has the one form, key. n is
 // only the count; args are the format's arguments as for Tf.
 //
-//	i18n.Tn(n, "%d 个活动连接", n)
+//	i18n.Tn(n, "%d 个连接", n)
 func Tn(n int, key string, args ...any) string {
 	if n == 1 && isEN.Load() {
 		if s, ok := enCatalog()[key+PluralOne]; ok {

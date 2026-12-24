@@ -62,7 +62,7 @@ if [ "${LANFLOW_IOS_SKIP_APP:-}" != 1 ]; then
 	fi
 fi
 if [ "$MODE" = simulator ]; then
-	APP="$OUT/Lanflow.app"
+	APP="$ROOT/$OUT/Lanflow.app" # whole: actool works from another directory
 	[ -d "$APP" ] || { echo "error: $APP missing" >&2; exit 1; }
 else
 	IPA="$(ls -t "$OUT"/*.ipa 2>/dev/null | head -1)"
@@ -122,7 +122,69 @@ mkdir -p "$APP/PlugIns"
 cp -R "$APPEX" "$APP/PlugIns/"
 APPEX="$APP/PlugIns/PacketTunnel.appex"
 
-# --- 4. signing: the extension first, then the app around it ----------------
+# --- 4. the icon and the launch screen's color ------------------------------
+# mygo.json's UILaunchScreen names the color LaunchBackground of the app's
+# asset catalog. MyGo makes that color in one value only, so the catalog is
+# compiled again here, with the app's icon as MyGo puts it in (1024 pixels,
+# over white: the App Store takes no transparency) and the color light and
+# dark: the token Bg of internal/view/env/tokens.go (TestLaunchBackground).
+LAUNCH_LIGHT=F2F2F4
+LAUNCH_DARK=111113
+echo "==> Assets.car (icon, launch screen $LAUNCH_LIGHT / $LAUNCH_DARK)"
+CATALOG="$WORK/Assets.xcassets"
+mkdir -p "$CATALOG/AppIcon.appiconset" "$CATALOG/LaunchBackground.colorset"
+CATALOG_INFO='"info":{"author":"lanflow","version":1}'
+echo "{$CATALOG_INFO}" >"$CATALOG/Contents.json"
+srgb() { # srgb RRGGBB : the color of a colorset
+	printf '{"color-space":"srgb","components":{"red":"0x%s","green":"0x%s","blue":"0x%s","alpha":"1.000"}}' "${1:0:2}" "${1:2:2}" "${1:4:2}"
+}
+cat >"$CATALOG/LaunchBackground.colorset/Contents.json" <<EOF
+{"colors":[
+  {"idiom":"universal","color":$(srgb "$LAUNCH_LIGHT")},
+  {"idiom":"universal","appearances":[{"appearance":"luminosity","value":"dark"}],"color":$(srgb "$LAUNCH_DARK")}
+],$CATALOG_INFO}
+EOF
+cat >"$CATALOG/AppIcon.appiconset/Contents.json" <<EOF
+{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],$CATALOG_INFO}
+EOF
+ICON="$(json icon)"; ICON="${ICON:-resources/icon.png}"
+sips -z 1024 1024 "$ICON" --out "$WORK/icon.png" >/dev/null
+cat >"$WORK/opaque.go" <<'EOF'
+package main
+
+import (
+	"image"
+	"image/draw"
+	"image/png"
+	"log"
+	"os"
+)
+
+func main() {
+	img, err := png.Decode(os.Stdin)
+	if err != nil {
+		log.Fatal(err)
+	}
+	b := img.Bounds()
+	out := image.NewNRGBA(b)
+	draw.Draw(out, b, image.White, image.Point{}, draw.Src)
+	draw.Draw(out, b, img, b.Min, draw.Over)
+	if err := png.Encode(os.Stdout, out); err != nil {
+		log.Fatal(err)
+	}
+}
+EOF
+go run "$WORK/opaque.go" <"$WORK/icon.png" >"$CATALOG/AppIcon.appiconset/icon.png"
+xcrun actool --compile "$APP" --platform "$SDK" --minimum-deployment-target "$MIN_OS" \
+	--target-device iphone --target-device ipad --app-icon AppIcon \
+	--output-partial-info-plist "$WORK/assets-info.plist" \
+	--output-format human-readable-text --errors --warnings "$CATALOG"
+for want in AppIcon LaunchBackground; do
+	grep -q "\"Name\" : \"$want\"" <<<"$(xcrun assetutil --info "$APP/Assets.car")" ||
+		{ echo "error: $APP/Assets.car has no $want" >&2; exit 1; }
+done
+
+# --- 5. signing: the extension first, then the app around it ----------------
 echo "==> signing"
 if [ "$MODE" = simulator ]; then
 	codesign --force --sign - "$APPEX"

@@ -22,6 +22,9 @@ func (p *Page) hitRoute(x, y float32) string {
 	x += p.hitOrigin[0]
 	y += p.hitOrigin[1]
 	best, bestD := "", float32(hitRadius)
+	if p.e.Touch {
+		bestD = hitRadiusTouch
+	}
 	for _, h := range p.hits {
 		// The nearest of the route's marker (which counts a little
 		// closer) and its visible samples; a hidden one is NaN and never

@@ -5,17 +5,17 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"gopkg.in/yaml.v3"
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
-	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
 )
 
-// The 聚合订阅 page (env.Aggregate, the sidebar's last card): the
-// aggregate subscriptions built and maintained here, each opening the
-// editor, with 新建 for another. It is a Page of its own (NewAggregates)
-// sharing the 订阅 page's code.
+// The 聚合订阅 page (env.Aggregate): the aggregate subscriptions built and
+// maintained here, each opening the editor, with 新建 for another, and a
+// picture of how the chosen one is made (aggregate_graph.go). It is a Page of
+// its own (NewAggregates) sharing the 订阅 page's code.
 
 // NewAggregates returns the 聚合订阅 page.
 func NewAggregates(e *env.Env) *Page {
@@ -24,17 +24,56 @@ func NewAggregates(e *env.Env) *Page {
 	return p
 }
 
-// aggSummary is what a card shows of a subscription's spec.
+// aggSummary is what the page shows of a subscription's spec and of the
+// profile built from it.
 type aggSummary struct {
-	sources int    // enabled sources
-	mode    string // the template's label, or 高级配置
+	spec   model.AggregateSpec
+	nodes  int // in the profile
+	groups []aggGroupSum
+}
+
+// aggGroupSum is a proxy group of the profile.
+type aggGroupSum struct {
+	name, typ string
+	nodes     int // members that are nodes
+}
+
+// summarize reads what the built profile holds; text that is no profile
+// gives nothing.
+func (sm *aggSummary) summarize(text string) {
+	var doc struct {
+		Proxies []struct {
+			Name string `yaml:"name"`
+		} `yaml:"proxies"`
+		Groups []struct {
+			Name    string   `yaml:"name"`
+			Type    string   `yaml:"type"`
+			Proxies []string `yaml:"proxies"`
+		} `yaml:"proxy-groups"`
+	}
+	if yaml.Unmarshal([]byte(text), &doc) != nil {
+		return
+	}
+	node := map[string]bool{}
+	for _, n := range doc.Proxies {
+		node[n.Name] = true
+	}
+	sm.nodes, sm.groups = len(doc.Proxies), nil
+	for _, g := range doc.Groups {
+		sum := aggGroupSum{name: g.Name, typ: g.Type}
+		for _, m := range g.Proxies {
+			if node[m] {
+				sum.nodes++
+			}
+		}
+		sm.groups = append(sm.groups, sum)
+	}
 }
 
 // aggregatesView draws the 聚合订阅 page: the editor while it is open,
 // else the list.
 func (p *Page) aggregatesView(c *ui.Context) {
-	t := c.Theme()
-	k := p.e.Kit
+	p.shown = true
 	all := p.e.API.Subscriptions()
 	wasOpen := p.agg.open
 	switch arg := p.e.Arg(env.Aggregate); arg {
@@ -57,166 +96,190 @@ func (p *Page) aggregatesView(c *ui.Context) {
 		return
 	}
 	var subs []model.Subscription
-	for _, s := range all {
+	for _, s := range p.kept(all) {
 		if s.Source == model.SourceAggregate {
 			subs = append(subs, s)
 		}
 	}
 	p.loadSummaries(subs)
 	if p.e.Phone {
-		p.phoneAggregates(c, subs)
+		if len(subs) == 0 {
+			p.phoneAggregates(c) // the empty state
+		} else {
+			p.phoneAggList(c, subs, all)
+		}
 		p.dialogs(c)
 		return
 	}
 
-	k.Header(c, i18n.T("聚合订阅|页"), i18n.T("多个来源合成一个订阅，在本机编辑维护"), func() {
-		if len(subs) > 1 {
-			busy := p.updatingAny(subs)
-			up := ui.Button(c, "").Label(i18n.T("全部更新")).Disabled(busy)
-			up.Children(func() {
-				if busy {
-					ui.Spinner(c).Size(12, 12)
-				} else {
-					k.Icon(c, "refresh", 13)
-				}
-				ui.Text(c, i18n.T("全部更新")).SingleLine()
-			})
-			if up.Clicked() {
-				for _, s := range subs {
-					p.update(s)
-				}
-			}
-		}
+	p.e.Kit.Header(c, i18n.T("聚合订阅|页"), "", func() {
+		var tools env.Tools
 		if len(subs) > 0 { // the empty state has its own
-			b := ui.PrimaryButton(c, "").Label(i18n.T("新建聚合订阅"))
-			b.Children(func() {
-				k.Icon(c, "plus", 13)
-				ui.Text(c, i18n.T("新建聚合订阅")).SingleLine()
-			})
-			if b.Clicked() {
-				p.openAggregate(nil)
-			}
+			tools.Buttons = []env.Btn{p.updateAggregates()}
+			tools.Primary = &env.Btn{Icon: "plus", Label: i18n.T("新建"), OnClick: func() { p.openAggregate(nil) }}
 		}
+		env.HeaderTools(c, tools)
 	})
 	if len(subs) == 0 {
-		k.Empty(c, "layers", i18n.T("还没有聚合订阅"), i18n.T("从订阅链接、节点链接或 YAML 生成自己的订阅：节点筛选、代理组和分流规则都可以在这里编辑，之后随时回来修改、更新。"), func() {
-			if ui.PrimaryButton(c, i18n.T("新建聚合订阅")).Clicked() {
-				p.openAggregate(nil)
-			}
+		p.e.Kit.Empty(c, "layers", i18n.T("还没有聚合订阅"), i18n.T("把多个订阅和节点合成一个，自己决定节点、代理组和分流规则。"), func() {
+			env.Button(c, env.Btn{Label: i18n.T("新建聚合订阅"), OnClick: func() { p.openAggregate(nil) }})
 		})
 		p.dialogs(c)
 		return
 	}
-	p.mu.Lock()
-	switching := p.switching
-	p.mu.Unlock()
-	ui.Scroll(c.Key("agg-list")).Grow(1).Shrink(1).Basis(0).Children(func() {
-		ui.Column(c).Gap(8).Padding(0, 24, 16, 24).Children(func() {
-			for _, s := range subs {
-				p.aggCard(c, s, switching)
-			}
-			ui.Text(c, i18n.T("聚合订阅也会出现在「订阅」页，可以和其他订阅一样切换使用。")).FontSize(11).TextColor(t.TextMuted).TextAlign(ui.Center).Margin(4, 0, 0, 0)
+	switching := p.switchingTo()
+	s := env.Sizes(c)
+	p.e.Scroll(c, env.Aggregate).Grow(1).Shrink(1).Basis(0).MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().Gap(s.CardGap).Padding(0, s.PagePad, s.PagePad, s.PagePad).Children(func() {
+			p.aggCards(c, subs, switching)
+			p.aggFlow(c, chosenAggregate(subs), all)
 		})
 	})
 	p.dialogs(c)
 }
 
-// aggCard is one aggregate subscription: its name and state, and the
-// actions to edit, update, use and manage it.
-func (p *Page) aggCard(c *ui.Context, s model.Subscription, switching string) {
-	t := c.Theme()
-	k := p.e.Kit
-	sub := s
-	card := ui.Row(c.Key("agg-card-"+s.ID)).Gap(12).AlignItems(ui.Center).Padding(12, 16).Radius(12).
-		Background(t.Surface).Border(1, t.Border.Alpha(0.65))
-	if s.Current {
-		card.Border(1, t.Accent)
+// chosenAggregate is the one the picture is of: the one in use, else the
+// first.
+func chosenAggregate(subs []model.Subscription) model.Subscription {
+	for _, s := range subs {
+		if s.Current {
+			return s
+		}
 	}
-	card.Children(func() {
-		ui.Box(c).Size(40, 40).Radius(10).Background(t.Accent.Alpha(0.12)).TextColor(t.Accent).
-			AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() { k.Icon(c, "layers", 20) })
-		ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, s.Name).FontSize(15).FontWeight(600).SingleLine().Shrink(1).Tooltip(s.Name)
-				if s.Current {
-					k.Tag(c, i18n.T("当前"), "accent")
-				}
-			})
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				var parts []string
-				if sm, ok := p.aggSum[s.ID]; ok {
-					parts = append(parts, i18n.Tf("%d 个来源", sm.sources), sm.mode)
-				}
-				switch {
-				case s.Updating:
-					ui.Spinner(c).Size(11, 11).Label(i18n.T("更新中"))
-					parts = append(parts, i18n.T("更新中…"))
-				case switching == s.ID:
-					ui.Spinner(c).Size(11, 11).Label(i18n.T("切换中"))
-					parts = append(parts, i18n.T("切换中…"))
-				case !s.UpdatedAt.IsZero():
-					parts = append(parts, i18n.Tf("更新于 %s", env.FmtAgo(s.UpdatedAt)))
-				}
-				if s.Total > 0 {
-					parts = append(parts, i18n.Tf("已用 %s / %s GB", env.FmtGB(s.Upload+s.Download), env.FmtGB(s.Total)))
-				}
-				ui.Text(c, strings.Join(parts, " · ")).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).FontFeatures("tnum")
-				if s.LastError != "" {
-					ui.Box(c).TextColor(t.Warning).Cursor(ui.CursorHelp).Tooltip(s.LastError).Label(i18n.T("更新失败")).Shrink(0).Children(func() {
-						k.Icon(c, "warn", 13)
-					})
-				}
-			})
-		})
-		// One framed button a card (编辑); the rest only show a face when
-		// hovered, and the page's one primary button is 新建聚合订阅
-		// (DESIGN.md §5.1).
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			env.Actions(c, func() {
-				if !s.Current {
-					if ui.Button(c, i18n.T("使用")).Disabled(switching != "").Tooltip(i18n.T("使用此订阅")).Clicked() {
-						p.use(sub)
-					}
-				}
-				up := ui.Button(c, "").Label(i18n.Tf("更新 %s", s.Name)).Tooltip(i18n.T("重新下载来源并生成")).Disabled(s.Updating)
-				up.Children(func() { k.Icon(c, "refresh", 13) })
-				if up.Clicked() {
-					p.update(sub)
-				}
-			})
-			ed := ui.Button(c, "").Label(i18n.Tf("编辑 %s", s.Name))
-			ed.Children(func() {
-				k.Icon(c, "edit", 13)
-				ui.Text(c, i18n.T("编辑")).SingleLine()
-			})
-			if ed.Clicked() {
-				p.openAggregate(&sub)
+	return subs[0]
+}
+
+// phoneAggList is the list on a phone: the cards, then the picture.
+func (p *Page) phoneAggList(c *ui.Context, subs, all []model.Subscription) {
+	switching := p.switchingTo()
+	p.e.Scroll(c, env.Aggregate).Grow(1).Basis(0).MinHeight(0).Children(func() {
+		phoneCards(c, func() {
+			for _, s := range subs {
+				p.phoneAggCard(c, s, switching)
 			}
-			env.Actions(c, func() {
-				ui.Button(c, "").Label(i18n.Tf("更多 %s", s.Name)).Tooltip(i18n.T("更多")).Children(func() { k.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
-					p.aggMenu(m, sub)
-				})
-			})
+			p.aggFlow(c, chosenAggregate(subs), all)
 		})
 	})
 }
 
+// aggCardMin is the narrowest a card of the list is beside another.
+const aggCardMin = 300
+
+// aggCards lays the cards out in two columns where there is room.
+func (p *Page) aggCards(c *ui.Context, subs []model.Subscription, switching string) {
+	gap := env.Sizes(c).CardGap
+	box := ui.Column(c).FillWidth().Gap(gap).Shrink(0)
+	room := box.Bounds().W // of the last frame
+	if room == 0 {
+		window, _ := c.Size()
+		room = window - env.NavWidth(c) - 2*env.Sizes(c).PagePad
+		c.Invalidate()
+	}
+	cols := 1
+	if room >= 2*aggCardMin+gap && env.TextScale(c) == 1 {
+		cols = 2
+	}
+	box.Children(func() {
+		for i := 0; i < len(subs); i += cols {
+			ui.Row(c.Key("row-" + subs[i].ID)).FillWidth().Gap(gap).AlignItems(ui.Stretch).Children(func() {
+				for j := i; j < i+cols; j++ {
+					if j < len(subs) {
+						p.aggCard(c, subs[j], subs, switching)
+					} else {
+						ui.Box(c).Grow(1).Basis(0)
+					}
+				}
+			})
+		}
+	})
+}
+
+// aggCard is one aggregate subscription on a computer or a tablet: a click
+// edits it, ⋯ and a secondary click have the rest.
+func (p *Page) aggCard(c *ui.Context, s model.Subscription, subs []model.Subscription, switching string) {
+	menu := func(m *ui.Menu) { p.aggMenu(m, s, switching) }
+	card := env.Elevate(c, tapCard(c.Key("agg-card-"+s.ID), i18n.Tf("编辑 %s", s.Name)), env.ElevCard)
+	card.Grow(1).Basis(0).Focusable().Cursor(ui.CursorPointer)
+	env.ContextMenu(c, card, menu)
+	card.Children(func() { p.aggCardBody(c, s, switching, menu) })
+	if card.Clicked() {
+		p.openAggregate(&s)
+	}
+}
+
+// aggCardBody is what a card shows, the same on a phone: the name, how many
+// nodes and proxy groups the profile has, where they come from and when it was
+// updated.
+func (p *Page) aggCardBody(c *ui.Context, s model.Subscription, switching string, menu func(m *ui.Menu)) {
+	k := env.Tokens(c)
+	sm := p.aggSum[s.ID] // nothing until it is read
+	p.phoneHead(c, s, switching, func() {
+		env.OneLine(c, env.Text(c, env.TextBodyStrong, s.Name)).MinWidth(0).Tooltip(s.Name)
+		var parts []string
+		if sm.nodes > 0 {
+			parts = append(parts, i18n.Tf("%d 个节点", sm.nodes))
+		}
+		if len(sm.groups) > 0 {
+			parts = append(parts, i18n.Tf("%d 个代理组", len(sm.groups)))
+		}
+		used := ""
+		if s.Total > 0 {
+			used = i18n.Tf("已用 %s / %s GB", env.FmtGB(s.Upload+s.Download), env.FmtGB(s.Total))
+		}
+		if env.FormOf(c) == env.FormPhone {
+			// No pointer shows the rest of a line cut short, and one that
+			// wraps would break between the two numbers.
+			for _, line := range []string{strings.Join(parts, " · "), used} {
+				if line != "" {
+					env.Num(c, env.TextCaption, line).TextColor(k.Muted)
+				}
+			}
+			return
+		}
+		env.Facts(c, append(parts, used)...)
+	}, func() {
+		b := env.Button(c, env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: i18n.Tf("更多 %s", s.Name)}).Shrink(0)
+		env.Menu(c, b, menu, env.MenuOptions{End: true})
+	})
+	foot := ui.Row(c).Gap(12).AlignItems(ui.Center)
+	if env.FormOf(c) != env.FormPhone {
+		foot.PaddingLeft(markSize + 12) // under the name
+	}
+	foot.Children(func() {
+		var names []string
+		for _, src := range sm.spec.Sources {
+			if !src.Disabled {
+				names = append(names, aggSourceName(src, p.e.API.Subscriptions()))
+			}
+		}
+		all := strings.Join(names, i18n.T("、"))
+		env.OneLine(c, env.Text(c, env.TextCaption, all)).TextColor(k.Muted).Grow(1).Shrink(1).MinWidth(0).Tooltip(all)
+		when := ""
+		if !s.UpdatedAt.IsZero() {
+			when = env.FmtAgo(s.UpdatedAt)
+		}
+		p.updated(c, s, when)
+	})
+}
+
 // aggMenu is the ⋯ menu of an aggregate subscription's card.
-func (p *Page) aggMenu(m *ui.Menu, sub model.Subscription) {
-	if m.Item(i18n.T("编辑覆写…")).Chosen() {
+func (p *Page) aggMenu(m *ui.Menu, sub model.Subscription, switching string) {
+	if env.Item(m, i18n.T("使用此订阅")).Disabled(sub.Current || switching != "").Chosen() {
+		p.use(sub)
+	}
+	if env.Item(m, i18n.T("更新")).Disabled(sub.Updating).Chosen() {
+		p.update(sub)
+	}
+	if env.Item(m, i18n.T("编辑聚合…")).Chosen() {
+		p.openAggregate(&sub)
+	}
+	if env.Item(m, i18n.T("编辑覆写…")).Chosen() {
 		p.e.Navigate(env.Settings, "override:"+sub.ID)
 	}
-	if m.Item(i18n.T("查看配置")).Chosen() {
+	if env.Item(m, i18n.T("查看配置")).Chosen() {
 		p.openRaw(sub)
 	}
-	m.Separator()
-	del := m.Item(i18n.T("删除…")).Danger().Disabled(sub.Current)
-	if sub.Current {
-		del.Tooltip(i18n.T("请先切换到其他订阅"))
-	}
-	if del.Chosen() {
-		p.askDelete(sub)
-	}
+	p.deleteItem(m, sub)
 }
 
 // updatingAny reports whether one of subs is updating.
@@ -229,8 +292,8 @@ func (p *Page) updatingAny(subs []model.Subscription) bool {
 	return false
 }
 
-// loadSummaries reads the specs of subs in the background when the list
-// or an update time changed since the last read.
+// loadSummaries reads the specs and the profiles of subs in the background
+// when the list or an update time changed since the last read.
 func (p *Page) loadSummaries(subs []model.Subscription) {
 	var sig strings.Builder
 	ids := make([]string, len(subs))
@@ -250,16 +313,9 @@ func (p *Page) loadSummaries(subs []model.Subscription) {
 			if err != nil {
 				continue
 			}
-			sm := aggSummary{mode: i18n.T("高级配置")}
-			for _, src := range spec.Sources {
-				if !src.Disabled {
-					sm.sources++
-				}
-			}
-			if tp := profile.AggTemplate(spec.Template); tp != nil {
-				sm.mode = i18n.T(tp.Label)
-			} else if strings.HasPrefix(spec.Template, "my:") {
-				sm.mode = i18n.T("我的模板")
+			sm := aggSummary{spec: spec}
+			if text, err := p.e.API.SubscriptionRaw(id); err == nil {
+				sm.summarize(text)
 			}
 			out[id] = sm
 		}

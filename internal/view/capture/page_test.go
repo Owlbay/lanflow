@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 func testEnv(api *fake.Fake, arg *string) (*env.Env, *[]string) {
@@ -36,12 +38,41 @@ func testEnv(api *fake.Fake, arg *string) (*env.Env, *[]string) {
 	return e, &toasts
 }
 
+// newTester shows a page by itself with the app's theme, as on a computer.
+func newTester(view func(c *ui.Context), w, h int) *ui.Tester {
+	return ui.NewTester(envtest.Themed(env.FormDesktop, view), w, h)
+}
+
+// choose opens the ⋯ menu of the header and chooses an item.
+func choose(t *testing.T, tt *ui.Tester, item string) {
+	t.Helper()
+	if err := tt.Click(i18n.T("更多")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(item); err != nil {
+		t.Fatalf("%v: %q", err, tt.Texts())
+	}
+	tt.Frame()
+}
+
+// clickSwitch clicks the HTTPS 解密 switch.
+func clickSwitch(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	a, ok := tt.AccessByRole(ui.RoleSwitch, i18n.T("HTTPS 解密"))
+	if !ok {
+		t.Fatalf("no switch: %q", tt.Texts())
+	}
+	tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+	tt.Frame()
+}
+
 func TestListDetailAndMasking(t *testing.T) {
 	api := fake.NewInstant()
 	arg := ""
 	e, _ := testEnv(api, &arg)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1300, 800)
+	tt := newTester(p.View, 1300, 800)
 	if !tt.HasText("api.github.com") || !tt.HasText("pinned.example.com") {
 		t.Fatalf("rows missing: %q", tt.Texts())
 	}
@@ -97,7 +128,7 @@ func TestSwitchAndAddHost(t *testing.T) {
 	arg := "add-host:new.example.org"
 	e, toasts := testEnv(api, &arg)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1300, 800)
+	tt := newTester(p.View, 1300, 800)
 	st := api.CaptureStatus()
 	found := false
 	for _, d := range st.Settings.Domains {
@@ -106,36 +137,50 @@ func TestSwitchAndAddHost(t *testing.T) {
 	if !found || !st.Enabled {
 		t.Fatalf("add-host did not add and turn on: %+v %v", st.Settings.Domains, *toasts)
 	}
-	if !tt.HasText(StatusText(st)) {
-		t.Fatalf("status text missing: %q", tt.Texts())
+	if !tt.HasText("3 个主机 · 1 个程序") {
+		t.Fatalf("what is decrypted is missing: %q", tt.Texts())
 	}
-	if err := tt.Click("关闭解密"); err != nil {
-		t.Fatal(err)
-	}
+	clickSwitch(t, tt)
 	if api.CaptureStatus().Enabled {
 		t.Fatal("not turned off")
 	}
 }
 
-// The figures of a row fit their columns (padded 10 on each side), and all
-// the columns the minimum window (1000 less the sidebar's 200).
-func TestColumnsFitFigures(t *testing.T) {
-	texts := map[string]string{"time": "20:08:58", "method": "DELETE", "size": "1011.3 KB", "dur": "850 ms"}
-	var sum float32
-	view := func(c *ui.Context) {
-		sum = 0
-		for _, col := range fitColumns(c) {
-			sum += max(col.Width, col.MinWidth)
-			if s := texts[col.ID]; s != "" {
-				if w, _ := c.MeasureText(0, ui.Span{Text: s}); w > col.Width-20 {
-					t.Errorf("%s: %q takes %v of %v", col.ID, s, w, col.Width-20)
+// The figures of a row fit their columns (padded 10 on each side), and the
+// columns the room there is, some of them left out where it is narrow: on a
+// tablet held upright, and beside the detail.
+func TestColumnsFit(t *testing.T) {
+	arg := ""
+	e, _ := testEnv(fake.NewInstant(), &arg)
+	p := New(e)
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet} {
+		for _, room := range []float32{1000, 724, 592, 304} {
+			var ids []string
+			ui.NewTester(envtest.Themed(form, func(c *ui.Context) {
+				var sum float32
+				ids = nil
+				size, _ := env.TextStyle(c, env.TextBody)
+				for _, col := range p.fitColumns(c, room) {
+					ids = append(ids, col.ID)
+					sum += max(col.Width, col.MinWidth)
+					if s := widestFigures[col.ID]; s != "" {
+						if w, _ := c.MeasureText(0, ui.Span{Text: s, Size: size, Features: "tnum"}); w > col.Width-20 {
+							t.Errorf("%s: %q takes %v of %v", col.ID, s, w, col.Width-20)
+						}
+					}
 				}
+				if sum > room {
+					t.Errorf("form %d: columns take %v of %v", form, sum, room)
+				}
+			}), 1000, 600)
+			t.Logf("form %d, room %v: %v", form, room, ids)
+			if ids[len(ids)-1] != "more" || !slices.Contains(ids, "result") || !slices.Contains(ids, "host") {
+				t.Errorf("room %v: columns %v", room, ids)
+			}
+			if room == 1000 && len(ids) != len(columns) {
+				t.Errorf("room %v: columns %v left out", room, ids)
 			}
 		}
-	}
-	ui.NewTester(view, 1000, 600)
-	if sum > 800 {
-		t.Errorf("columns take %v of 800", sum)
 	}
 }
 
@@ -148,7 +193,7 @@ func TestDetailTabsReachable(t *testing.T) {
 		arg := ""
 		e, _ := testEnv(fake.NewInstant(), &arg)
 		p := New(e)
-		tt := ui.NewTester(p.View, 1180, 780)
+		tt := newTester(p.View, 1180, 780)
 		if err := tt.Click("login.example.com/oauth/token"); err != nil {
 			t.Fatal(err)
 		}
@@ -194,8 +239,8 @@ func TestAppNoteByPlatform(t *testing.T) {
 		e, _ := testEnv(fake.NewInstant(), &arg)
 		kit := &noteKit{Kit: e.Kit}
 		e.Mac, e.Kit = mac, kit
-		tt := ui.NewTester(New(e).View, 1180, 1400)
-		if err := tt.Click("选择…"); err != nil {
+		tt := newTester(New(e).View, 1180, 1400)
+		if err := tt.Click("选择范围…"); err != nil {
 			t.Fatal(err)
 		}
 		if got := strings.Contains(kit.notes, ".app"); got != mac {
@@ -218,7 +263,7 @@ func TestEnglish(t *testing.T) {
 	arg := ""
 	e, _ := testEnv(api, &arg)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1300, 800)
+	tt := newTester(p.View, 1300, 800)
 	p.sel = 1
 	waitDetail(t, p, tt)
 	for _, tab := range []int{0, 1, 2, 3, 4} {
@@ -253,12 +298,12 @@ func hasCJK(s string) bool {
 // selection.
 func TestConnectionsListedAndDecryptFromRow(t *testing.T) {
 	api := fake.NewInstant()
-	api.ClearCaptureFlows()
+	api.ClearCaptureFlows(0)
 	arg := ""
 	e, _ := testEnv(api, &arg)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1300, 800)
-	if !tt.HasText("slack.com") || !tt.HasText("未解密") {
+	tt := newTester(p.View, 1300, 800)
+	if !tt.HasText("slack.com") || tt.HasText("未解密") {
 		t.Fatalf("connections not listed: %q", tt.Texts())
 	}
 	var slack model.CaptureFlow
@@ -279,7 +324,7 @@ func TestConnectionsListedAndDecryptFromRow(t *testing.T) {
 	if d := api.CaptureStatus().Settings.Domains; len(d) == 0 || d[len(d)-1] != "slack.com" {
 		t.Fatalf("selection = %v", d)
 	}
-	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "已在解密选择中") || tt.HasText("解密此主机") {
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "这条连接建立于解密生效之前") || tt.HasText("解密此主机") {
 		t.Fatalf("detail does not show the host as chosen: %q", tt.Texts())
 	}
 	// 只看已解密 hides the connections
@@ -319,7 +364,7 @@ func TestDisabledOffersEnable(t *testing.T) {
 	arg := ""
 	e, _ := testEnv(api, &arg)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1300, 800)
+	tt := newTester(p.View, 1300, 800)
 	if !tt.HasText("抓包未启用") || tt.HasText("api.github.com") {
 		t.Fatalf("disabled page: %q", tt.Texts())
 	}
@@ -342,10 +387,10 @@ func TestBodySearchUIAndLeftoverBanner(t *testing.T) {
 	e, _ := testEnv(api, &arg)
 	p := New(e)
 	p.async = func(fn func()) { fn() }
-	tt := ui.NewTester(p.View, 1300, 800)
+	tt := newTester(p.View, 1300, 800)
 
 	// Leftover root banner and cleanup confirm.
-	if !tt.HasText("检测到 1 个旧版澜流根证书仍留在系统信任库中（之前安装的残留）。") || !tt.HasText("清理旧证书") {
+	if !tt.HasText("系统信任库中还有 1 个旧版澜流根证书。") || !tt.HasText("清理旧证书") {
 		t.Fatalf("leftover banner missing: %q", tt.Texts())
 	}
 	if err := tt.Click("清理旧证书"); err != nil {
@@ -375,5 +420,74 @@ func TestBodySearchUIAndLeftoverBanner(t *testing.T) {
 	tt.Frame()
 	if tt.HasText("api.github.com") {
 		t.Fatalf("clearing body search should hide body-only matches again: %q", tt.Texts())
+	}
+}
+
+// A request that got no response says so in words, in the list as in the
+// tag's tooltip why; what was passed through on purpose does not.
+func TestFailedOutcome(t *testing.T) {
+	const why = "响应解析失败"
+	for _, x := range []struct {
+		name, text, kind string
+		f                model.CaptureFlow
+	}{
+		{"no response", "失败", "red", model.CaptureFlow{Done: true, Error: why, Flags: []string{model.FlowDecrypted}}},
+		{"no response, cut", "失败", "red", model.CaptureFlow{Done: true, Error: why, Flags: []string{model.FlowDecrypted, model.FlowTruncated}}},
+		{"under way", "", "", model.CaptureFlow{Flags: []string{model.FlowDecrypted}}},
+		{"failed after the status", "200", "green", model.CaptureFlow{Done: true, Status: 200, Error: why, Flags: []string{model.FlowDecrypted}}},
+		{"passed through", "透传", "gray", model.CaptureFlow{Done: true, Error: "没有 SNI", Flags: []string{model.FlowPassthrough}}},
+		{"pinned", "证书固定", "orange", model.CaptureFlow{Done: true, Error: "证书固定：此主机暂时跳过解密", Flags: []string{model.FlowPassthrough, model.FlowPinned}}},
+	} {
+		if text, kind := outcome(x.f, true); text != x.text || kind != x.kind {
+			t.Errorf("%s: %q %s, want %q %s", x.name, text, kind, x.text, x.kind)
+		}
+	}
+
+	api := &failingAPI{Fake: fake.NewInstant(), why: why}
+	arg := ""
+	e, _ := testEnv(api.Fake, &arg)
+	e.API = api
+	p := New(e)
+	p.query = "down.example.com"
+	tt := newTester(p.View, 1300, 800)
+	if !tt.HasText("失败") {
+		t.Fatalf("the row does not say it failed: %q", tt.Texts())
+	}
+	r, _ := tt.Find("失败")
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	if !tt.HasText(why) {
+		t.Errorf("no reason on hover: %q", tt.Texts())
+	}
+}
+
+// failingAPI has one more record, of a request that got no response.
+type failingAPI struct {
+	*fake.Fake
+	why string
+}
+
+func (a *failingAPI) CaptureFlows() []model.CaptureFlow {
+	return append(a.Fake.CaptureFlows(), model.CaptureFlow{ID: 99, Start: time.Now(), DurationMs: 30, Method: "GET", Scheme: "https",
+		Host: "down.example.com", Port: 443, Path: "/x", Done: true, Error: a.why, Flags: []string{model.FlowDecrypted}})
+}
+
+// The ⋯ of a row is named apart from the page's.
+func TestRowButtonName(t *testing.T) {
+	arg := ""
+	e, _ := testEnv(fake.NewInstant(), &arg)
+	tt := newTester(New(e).View, 1300, 800)
+	page, rows := 0, 0
+	for _, a := range tt.AccessAll() {
+		switch a.Name {
+		case i18n.T("更多"):
+			page++
+		case i18n.T("更多操作"):
+			rows++
+		}
+	}
+	if page != 1 || rows < 2 {
+		t.Errorf("%d named 更多, %d 更多操作", page, rows)
 	}
 }

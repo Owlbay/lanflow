@@ -71,7 +71,7 @@ TUN 的 IPv4 地址由 Mihomo 按 `dns.fake-ip-range` 的首地址取 /30（默�
 scripts/build-ios.sh simulator
 ```
 
-先 `go tool mygo build -platform ios/simulator`，再编译 tunnelcore（`GOOS=ios`、c-archive）、编译并链接扩展、放进 `Lanflow.app/PlugIns/`、先签扩展再签外层 App（模拟器为 ad hoc 签名，权限像 MyGo 对主 App 那样以 `__TEXT,__entitlements` 段写进可执行文件）。**模拟器不支持包隧道**：模拟器构建只用来检查编译和包结构，VPN 启动会失败。
+先 `go tool mygo build -platform ios/simulator`，再编译 tunnelcore（`GOOS=ios`、c-archive）、编译并链接扩展、放进 `Lanflow.app/PlugIns/`、重编 `Assets.car`（应用图标和启动画面的浅、深两种底色；直接用 `mygo build` 打的包没有这两种底色）、先签扩展再签外层 App（模拟器为 ad hoc 签名，权限像 MyGo 对主 App 那样以 `__TEXT,__entitlements` 段写进可执行文件）。**模拟器不支持包隧道**：模拟器构建只用来检查编译和包结构，VPN 启动会失败。
 
 ```bash
 LANFLOW_IOS_EXT_PROFILE=/path/to/PacketTunnel.mobileprovision scripts/build-ios.sh device

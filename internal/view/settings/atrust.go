@@ -131,7 +131,7 @@ func atrustRowDesc(a model.ATrustState, cfg model.ATrustConfig) string {
 			parts = append(parts, i18n.Tf("网关 %s", strings.Join(a.Gateways, ", ")))
 		}
 	} else {
-		parts = append(parts, i18n.T("检测到深信服 aTrust 时，内网网段和域名直接连接、不进入 TUN，系统代理也绕过它们"))
+		parts = append(parts, i18n.T("检测到 aTrust 时，内网网段和域名直接连接"))
 	}
 	if !cfg.Empty() {
 		s := i18n.Tf("已配置 %d 个域名、%d 个网段", len(cfg.CorpDomains)+len(cfg.DirectDomains), len(cfg.ExcludeCIDRs)+len(cfg.DirectCIDRs))
@@ -147,22 +147,24 @@ func atrustRowDesc(a model.ATrustState, cfg model.ATrustConfig) string {
 func (p *Page) atrustRow(c *ui.Context, s model.Settings, st model.Status) {
 	label := i18n.T("aTrust 兼容")
 	p.e.Kit.Row(c, label, atrustRowDesc(st.ATrust, s.ATrust), func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c, i18n.T("配置…")).Clicked() {
-				p.atrust.form = atrustFormFrom(s.ATrust)
-				p.atrust.session++
-				p.atrust.open = true
-			}
-			v := s.ATrustCompat
-			if ui.Switch(c.Key(label), &v).Label(label).Disabled(p.saving).Changed() {
-				s.ATrustCompat = v
-				p.save(s, "", nil)
-			}
+		configButton(c, label, func() {
+			p.atrust.form = atrustFormFrom(s.ATrust)
+			p.atrust.session++
+			p.atrust.open = true
 		})
+		if flip(c, label, label, &s.ATrustCompat, p.saving) {
+			p.save(s, "", nil)
+		}
 	})
 }
 
-func (p *Page) atrustDialog(c *ui.Context, t *ui.Theme, s model.Settings) {
+// configButton is the 配置… of a row, told from the others' by its row's
+// name to screen readers.
+func configButton(c *ui.Context, row string, open func()) {
+	env.Button(c.Key("config:"+row), env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("配置…"), OnClick: open}).Description(row)
+}
+
+func (p *Page) atrustDialog(c *ui.Context, s model.Settings) {
 	d := &p.atrust
 	if !d.open {
 		return
@@ -175,74 +177,93 @@ func (p *Page) atrustDialog(c *ui.Context, t *ui.Theme, s model.Settings) {
 	}
 	p.mu.Unlock()
 	cfg, errs := d.form.parse()
-	env.Modal(c, &d.open, func() {
-		ui.Column(c.Key(d.session)).Width(env.DialogWidth(c, 640)).Gap(10).Children(func() {
-			ui.Text(c, i18n.T("aTrust 兼容配置")).FontSize(15).FontWeight(600)
-			ui.Text(c, i18n.T("每行一项。这些列表叠加在自动检测的结果之上；澜流不内置任何公司的地址，留空即不生效。「复制参考配置」里有每一项的说明。")).FontSize(12).TextColor(t.TextMuted)
+	save := func() {
+		s.ATrust = cfg
+		d.open = false
+		p.save(s, i18n.T("aTrust 兼容配置已保存"), nil)
+	}
+	env.Dialog(c.Key("atrust"), &d.open, env.DialogOptions{Title: i18n.T("aTrust 兼容配置"), Width: 640, Unsaved: d.form != atrustFormFrom(s.ATrust),
+		OK: &env.Btn{Label: i18n.T("保存"), Disabled: len(errs) > 0 || p.saving, OnClick: save}}, func() {
+		ui.Column(c.Key(d.session)).Gap(16).Children(func() {
+			dialogNote(c, i18n.T("每行一项，叠加在自动检测的结果之上。"))
 			// domains and DNS on the left, ranges on the right
-			// the lists grow with their text; past the window's room they scroll
-			ui.Scroll(c.Key("atrust-lists")).MaxHeight(env.DialogMaxHeight(c, 200)).Shrink(1).Children(func() {
-				ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
-					ui.Column(c).Gap(10).Grow(1).Basis(0).Children(func() {
-						p.atrustField(c, t, "corp", &d.form.corp, i18n.T("内网域名"), i18n.T("内网域名后缀：直接连接、不分配 fake-ip、不嗅探，由公司 DNS 解析"), errs[fieldCorp])
-						p.atrustField(c, t, "direct", &d.form.direct, i18n.T("直连域名"), i18n.T("需要直连但不能走公司 DNS 的公网域名（如钉钉、企业微信），由公网 DNS 解析"), errs[fieldDirect])
-						p.atrustField(c, t, "dns", &d.form.dns, i18n.T("公司 DNS"), i18n.T("公司 DNS 服务器的 IP；留空则使用检测到的 aTrust 解析器"), errs[fieldDNS])
-					})
-					ui.Column(c).Gap(10).Grow(1).Basis(0).Children(func() {
-						p.atrustField(c, t, "exclude", &d.form.exclude, i18n.T("不进入 TUN 的网段"), i18n.T("交给系统路由（aTrust）处理并直接连接；切勿放入含 DNS 服务器的网段"), errs[fieldExclude])
-						p.atrustField(c, t, "directcidr", &d.form.directCIDR, i18n.T("仅直连的网段"), i18n.T("直接连接但仍经过 TUN，发往其中 DNS 的查询照常被接管（例如含公司 DNS 的 10.0.0.0/8）"), errs[fieldDirectCIDR])
-					})
-				})
+			fieldColumns(c, func() {
+				listField(c, "corp", &d.form.corp, i18n.T("内网域名"), i18n.T("域名后缀；直接连接，由公司 DNS 解析"), errs[fieldCorp])
+				listField(c, "direct", &d.form.direct, i18n.T("直连域名"), i18n.T("需要直连但不能走公司 DNS 的公网域名（如钉钉、企业微信），由公网 DNS 解析"), errs[fieldDirect])
+				listField(c, "dns", &d.form.dns, i18n.T("公司 DNS"), i18n.T("公司 DNS 服务器的 IP；留空则使用检测到的 aTrust 解析器"), errs[fieldDNS])
+			}, func() {
+				listField(c, "exclude", &d.form.exclude, i18n.T("不进入 TUN 的网段"), i18n.T("交给系统路由（aTrust）处理并直接连接；切勿放入含 DNS 服务器的网段"), errs[fieldExclude])
+				listField(c, "directcidr", &d.form.directCIDR, i18n.T("仅直连的网段"), i18n.T("直接连接但仍经过 TUN，发往其中 DNS 的查询照常被接管（例如含公司 DNS 的 10.0.0.0/8）"), errs[fieldDirectCIDR])
 			})
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Gap(2).Grow(1).Children(func() {
-					ui.Text(c, i18n.T("未运行 aTrust 时也应用")).FontSize(13)
-					ui.Text(c, i18n.T("在公司办公网不开 aTrust 时，内网域名仍需公司 DNS 解析")).FontSize(11).TextColor(t.TextMuted)
-				})
-				ui.Switch(c.Key("always"), &d.form.always).Label(i18n.T("未运行 aTrust 时也应用"))
-			})
-			// 取消 and 保存 stay together at the right end; the others wrap in
-			// the room left (English is wider).
-			ui.Row(c).Gap(8).AlignItems(ui.End).Children(func() {
-				ui.Row(c).Gap(8).Wrap().Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					if env.DialogButton(ui.Button(c, i18n.T("导入…")), p.e.Phone).Tooltip(i18n.T("读取澜流的 YAML/JSON 或 JavaScript 覆写脚本（如 atrust-coexist.js），填入表单后再保存")).Clicked() {
-						go p.importATrust()
-					}
-					if env.DialogButton(ui.Button(c, i18n.T("导出…")), p.e.Phone).Clicked() {
-						go p.exportATrust()
-					}
-					if env.DialogButton(ui.Button(c, i18n.T("复制参考配置")), p.e.Phone).Clicked() {
-						c.WriteClipboard(e.API.ATrustReference())
-						e.Toast(i18n.T("参考配置已复制，粘贴到文本编辑器即可查看每一项的说明"), false)
-					}
-					if env.DialogButton(ui.Button(c, i18n.T("导出参考配置…")), p.e.Phone).Clicked() {
-						go p.exportATrustReference()
-					}
-				})
-				ui.Row(c).Gap(8).Shrink(0).Children(func() {
-					if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
-						d.open = false
-					}
-					env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Phone).Disabled(len(errs) > 0 || p.saving).OnClick(func() {
-						s.ATrust = cfg
-						d.open = false
-						p.save(s, i18n.T("aTrust 兼容配置已保存"), nil)
-					})
-				})
-			})
+			dialogSwitch(c, "always", i18n.T("未运行 aTrust 时也应用"), i18n.T("在公司办公网不开 aTrust 时，内网域名仍需公司 DNS 解析"), &d.form.always)
+		})
+	}, func() {
+		// They wrap in the room 取消 and 保存 leave (English is wider).
+		ui.Row(c).Gap(8).Wrap().Grow(1).Shrink(1).MinWidth(0).Children(func() {
+			for _, b := range []struct {
+				label string
+				do    func()
+			}{
+				{i18n.T("导入…"), func() { go p.importATrust() }},
+				{i18n.T("导出…"), func() { go p.exportATrust() }},
+				{i18n.T("复制参考配置"), func() {
+					c.WriteClipboard(e.API.ATrustReference())
+					e.Toast(i18n.T("参考配置已复制"), false)
+				}},
+				{i18n.T("导出参考配置…"), func() { go p.exportATrustReference() }},
+			} {
+				env.Button(c.Key(b.label), env.Btn{Kind: env.Secondary, OnCard: true, Label: b.label, OnClick: b.do}).KeepFocus()
+			}
 		})
 	})
 }
 
-// atrustField is one list of the sheet: label, hint, text and its error.
-func (p *Page) atrustField(c *ui.Context, t *ui.Theme, key string, text *string, label, hint, errMsg string) {
-	ui.Column(c).Gap(4).Children(func() {
-		ui.Text(c, label).FontSize(13)
-		ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted)
-		ui.TextArea(c.Key(key), text).Font("monospace").FontSize(12).Lines(3, 10).Label(label)
+// dialogNote is what a dialog says over its fields.
+func dialogNote(c *ui.Context, text string) {
+	env.Text(c, env.TextCaption, text).TextColor(env.Tokens(c).Muted)
+}
+
+// fieldColumns lays a dialog's fields out in two columns, on a phone in one.
+func fieldColumns(c *ui.Context, left, right func()) {
+	if env.FormOf(c) == env.FormPhone {
+		ui.Column(c).Gap(16).Children(func() { left(); right() })
+		return
+	}
+	ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
+		ui.Column(c).Gap(16).Grow(1).Basis(0).MinWidth(0).Children(left)
+		ui.Column(c).Gap(16).Grow(1).Basis(0).MinWidth(0).Children(right)
+	})
+}
+
+// labeled is a dialog's field under its label and hint.
+func labeled(c *ui.Context, label, hint string, field func()) {
+	ui.Column(c).Gap(6).Children(func() {
+		ui.Column(c).Gap(2).Children(func() {
+			env.Text(c, env.TextBodyStrong, label)
+			dialogNote(c, hint)
+		})
+		field()
+	})
+}
+
+// listField is one list of a dialog: label, hint, text and its error.
+func listField(c *ui.Context, key string, text *string, label, hint, errMsg string) {
+	labeled(c, label, hint, func() {
+		linesField(c, key, label, text, errMsg, 3, 10)
 		if errMsg != "" {
-			ui.Text(c, errMsg).FontSize(11).TextColor(t.Danger)
+			errorText(c, errMsg)
 		}
+	})
+}
+
+// dialogSwitch is a switch of a dialog, beside its label.
+func dialogSwitch(c *ui.Context, key, label, desc string, on *bool) {
+	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+			env.Text(c, env.TextBodyStrong, label)
+			dialogNote(c, desc)
+		})
+		flip(c, key, label, on, false)
 	})
 }
 
@@ -254,7 +275,7 @@ func atrustFileFilter() []mygo.FileFilter {
 // until 保存. The system dialog blocks, so this runs on its own goroutine.
 func (p *Page) importATrust() {
 	e := p.e
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+	paths, err := e.Open(mygo.OpenDialogOptions{
 		Title:   i18n.T("导入 aTrust 配置"),
 		Message: i18n.T("选择澜流导出的 aTrust 配置（YAML/JSON），或 JavaScript 覆写脚本（如 atrust-coexist.js）。内容会填入表单，确认后再保存。"),
 		Filters: atrustFileFilter(),
@@ -263,6 +284,7 @@ func (p *Page) importATrust() {
 		return
 	}
 	e.Run(func() error {
+		defer e.DropTemp(paths[0])
 		cfg, summary, err := e.API.ImportATrustConfig(paths[0])
 		if err != nil {
 			return err
@@ -277,31 +299,16 @@ func (p *Page) importATrust() {
 
 // exportATrust writes the saved lists to a file of the user's choice.
 func (p *Page) exportATrust() {
-	e := p.e
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: i18n.T("导出 aTrust 配置"), DefaultPath: "lanflow-atrust.yaml", Filters: atrustFileFilter()})
-	if err != nil || path == "" {
-		return
-	}
-	if filepath.Ext(path) == "" {
-		path += ".yaml"
-	}
-	e.Run(func() error { return e.API.ExportATrustConfig(path) }, i18n.Tf("已导出到 %s", filepath.Base(path)))
+	p.e.Export(env.Export{Title: i18n.T("导出 aTrust 配置"), Name: "lanflow-atrust.yaml", Filters: atrustFileFilter(), Write: p.e.API.ExportATrustConfig})
 }
 
 // exportATrustReference saves the reference template.
 func (p *Page) exportATrustReference() {
 	e := p.e
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: i18n.T("导出 aTrust 参考配置"), DefaultPath: "atrust-reference.yaml", Filters: atrustFileFilter()})
-	if err != nil || path == "" {
-		return
-	}
-	if filepath.Ext(path) == "" {
-		path += ".yaml"
-	}
-	e.Run(func() error {
+	e.Export(env.Export{Title: i18n.T("导出 aTrust 参考配置"), Name: "atrust-reference.yaml", Filters: atrustFileFilter(), Write: func(path string) error {
 		if err := os.WriteFile(path, []byte(e.API.ATrustReference()), 0o600); err != nil {
 			return fmt.Errorf(i18n.T("写入 %s 失败：%v"), filepath.Base(path), err)
 		}
 		return nil
-	}, i18n.Tf("已导出到 %s", filepath.Base(path)))
+	}})
 }

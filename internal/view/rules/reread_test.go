@@ -93,7 +93,7 @@ func eachSlowWindow(t *testing.T, hung bool, fn func(t *testing.T, w *slowWindow
 		t.Run(fmt.Sprintf("phone=%v", phone), func(t *testing.T) {
 			w := &slowWindow{api: &slowAPI{coreAPI: newCoreAPI(), hung: hung}}
 			e, _ := testEnv(w.api.Fake)
-			e.API, e.Phone = w.api, phone
+			e.API, e.Phone, e.Mobile, e.Touch = w.api, phone, phone, phone
 			off := func(job func() error) error {
 				was := w.api.onUI
 				w.api.onUI = false
@@ -166,7 +166,7 @@ func TestHungServiceDoesNotHoldWindow(t *testing.T) {
 		}
 		w.api.hung = false
 		w.pass(readTimeout + emptyRetry + time.Second)
-		for _, want := range []string{"google.com", "OpenAI.com", "命中 128", "我的机场"} {
+		for _, want := range []string{"google.com", "OpenAI.com", "128", "我的机场"} {
 			if !hasPart(w.tt, want) {
 				t.Errorf("no %q after the service came back: %q", want, w.tt.Texts())
 			}
@@ -187,7 +187,7 @@ func TestServiceHangsWhileShown(t *testing.T) {
 		if blocked := w.pass(time.Minute); w.api.uiReads != reads || blocked != 0 {
 			t.Fatalf("%d reads on the UI thread, which waited %v", w.api.uiReads-reads, blocked)
 		}
-		if !hasPart(w.tt, "命中 128") || !hasPart(w.tt, "google.com") {
+		if !hasHits(w.tt, "128") || !hasPart(w.tt, "google.com") {
 			t.Fatalf("the last list is gone: %q", w.tt.Texts())
 		}
 		rules := w.api.coreAPI.Rules()
@@ -195,7 +195,7 @@ func TestServiceHangsWhileShown(t *testing.T) {
 		w.api.set(rules)
 		w.api.hung = false
 		w.pass(readTimeout + emptyRetry + time.Second)
-		if !hasPart(w.tt, "命中 129") {
+		if !hasHits(w.tt, "129") {
 			t.Fatalf("not read again: %q", w.tt.Texts())
 		}
 	})
@@ -213,7 +213,7 @@ func TestHitsReadOffUIThread(t *testing.T) {
 		}
 		reads := w.api.uiReads
 		hits(200)
-		if w.api.uiReads != reads || len(w.jobs) != 1 || !hasPart(w.tt, "命中 128") {
+		if w.api.uiReads != reads || len(w.jobs) != 1 || !hasHits(w.tt, "128") {
 			t.Fatalf("%d reads on the UI thread, %d in the background: %q", w.api.uiReads-reads, len(w.jobs), w.tt.Texts())
 		}
 		// More of them while that read is on its way: one read follows it.
@@ -223,11 +223,11 @@ func TestHitsReadOffUIThread(t *testing.T) {
 			t.Fatalf("%d reads at once", len(w.jobs))
 		}
 		w.deliver()
-		if !hasPart(w.tt, "命中 200") || len(w.jobs) != 1 {
+		if !hasHits(w.tt, "200") || len(w.jobs) != 1 {
 			t.Fatalf("%d reads follow: %q", len(w.jobs), w.tt.Texts())
 		}
 		w.deliver()
-		if !hasPart(w.tt, "命中 400") || len(w.jobs) != 0 || w.api.uiReads != reads {
+		if !hasHits(w.tt, "400") || len(w.jobs) != 0 || w.api.uiReads != reads {
 			t.Fatalf("%d reads follow, %d on the UI thread: %q", len(w.jobs), w.api.uiReads-reads, w.tt.Texts())
 		}
 	})
@@ -243,7 +243,7 @@ func TestLateRulesReadDropped(t *testing.T) {
 	}
 	check := func(t *testing.T, w *slowWindow) {
 		t.Helper()
-		if hasPart(w.tt, "google.com") || !hasPart(w.tt, "new.example") || !hasPart(w.tt, "命中 500") {
+		if hasPart(w.tt, "google.com") || !hasPart(w.tt, "new.example") || !hasHits(w.tt, "500") {
 			t.Fatalf("not the newer list: %q", w.tt.Texts())
 		}
 	}
@@ -291,7 +291,7 @@ func TestLateRulesReadDropped(t *testing.T) {
 
 func TestTopics(t *testing.T) {
 	topics := (&Page{}).Topics()
-	for _, want := range []app.Topic{app.TopicStatus, app.TopicRules, app.TopicRuleHits, app.TopicSubs} {
+	for _, want := range []app.Topic{app.TopicStatus, app.TopicRules, app.TopicRuleHits, app.TopicProxies, app.TopicExits, app.TopicSubs} {
 		if !slices.Contains(topics, want) {
 			t.Errorf("%q missing: the shell does not rebuild the page for it", want)
 		}
@@ -350,7 +350,8 @@ func TestDisabledCustomRule(t *testing.T) {
 		if p.e.Phone {
 			width = 390
 		}
-		if err := tt.Click("规则操作"); err != nil {
+		const more = "更多 OpenAI.com"
+		if err := tt.Click(more); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := tt.AccessByRole(ui.RoleMenuItem, "恢复"); ok || hasPart(tt, note) || tt.HasText(all) {
@@ -361,15 +362,15 @@ func TestDisabledCustomRule(t *testing.T) {
 
 		_ = api.SetRuleDisabled(3, true)
 		tt.Frame()
-		if n := strings.Count(strings.Join(tt.Texts(), "\n"), note); n != 1 || !tt.HasText(all) || !hasPart(tt, "命中 128") {
+		if n := strings.Count(strings.Join(tt.Texts(), "\n"), note); n != 1 || !tt.HasText(all) || !hasHits(tt, "128") {
 			t.Fatalf("%d rows marked: %q", n, tt.Texts())
 		}
 		if faded := contrast(t, tt, width, "OpenAI.com"); faded > plain*3/4 {
 			t.Errorf("the row is not faded: contrast %d, %d before", faded, plain)
 		}
-		p.query = "openai" // its ⋯ button is the only one
+		p.query = "openai"
 		tt.Frame()
-		if err := tt.Click("规则操作"); err != nil {
+		if err := tt.Click(more); err != nil {
 			t.Fatal(err)
 		}
 		clickRole(t, tt, ui.RoleMenuItem, "恢复")
@@ -408,7 +409,7 @@ func TestSearchCoreSpelling(t *testing.T) {
 			arg := env.QueryArg(q)
 			p.e.Arg = func(env.Page) string { a := arg; arg = ""; return a }
 			tt.Frame()
-			if !hasPart(tt, "2001:0DB8::/32") || !hasPart(tt, "命中 77") || hasPart(tt, "OpenAI.com") {
+			if !hasPart(tt, "2001:0DB8::/32") || !hasHits(tt, "77") || hasPart(tt, "OpenAI.com") {
 				t.Fatalf("search %q: %q", q, tt.Texts())
 			}
 		}

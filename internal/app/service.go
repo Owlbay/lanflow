@@ -69,6 +69,10 @@ type Service struct {
 	state state
 	em    *emitter
 
+	// the starts requested since the last CancelStart (startScope; guarded by mu)
+	startCtx    context.Context
+	startCancel context.CancelFunc
+
 	// streams of the running core (guarded by mu)
 	streamCtx     context.Context // parent of every stream; nil while stopped
 	streamCancel  context.CancelFunc
@@ -160,6 +164,10 @@ type state struct {
 	rawProxy    map[string]controller.Proxy
 	testing     map[string]bool
 	snapPending bool // delay results wait for flushSnapshot (proxies.go)
+
+	delayTests      *delayTests                 // the delay tests in progress, nil without one (proxies.go)
+	cancelledDelays map[string][]cancelledDelay // the core may still record results of these tests, by node (proxies.go)
+
 	// 自动组固定节点不可用回退时已提醒过的固定节点名（按组名去重）。
 	// 跨内核启停生命周期故意保留，避免重启后对同一未恢复固定目标重复弹通知；
 	// 仅在快照刷新确认恢复、取消固定、更换固定目标或分组消失时释放。
@@ -478,7 +486,13 @@ func (s *Service) startBundledGeoCopy() {
 }
 
 // waitGeoReady waits for bundled geo copy to finish (or service shutdown).
-func (s *Service) waitGeoReady() error {
+func (s *Service) waitGeoReady() error { return s.waitGeoReadyCtx(s.rootCtx) }
+
+// waitGeoReadyCtx is waitGeoReady for a start that can be cancelled.
+func (s *Service) waitGeoReadyCtx(ctx context.Context) error {
+	if s.startCancelled(ctx) {
+		return errStartCancelled
+	}
 	ch := s.geoReady
 	if ch == nil {
 		return nil
@@ -486,7 +500,10 @@ func (s *Service) waitGeoReady() error {
 	select {
 	case <-ch:
 		return nil
-	case <-s.rootCtx.Done():
+	case <-ctx.Done():
+		if s.startCancelled(ctx) {
+			return errStartCancelled
+		}
 		return errors.New(i18n.T("澜流正在退出，内核不再启动。"))
 	}
 }
@@ -726,9 +743,9 @@ func (s *Service) refreshHelper() bool {
 func helperStaleText(err error) string {
 	var ve *helper.VersionError
 	if errors.As(err, &ve) {
-		return i18n.Tf("已安装的权限组件（%s）与澜流自带的版本（%s）不一致，TUN 模式暂不可用。请在「设置 › 代理」中重新安装权限组件。", ve.Installed, ve.Bundled)
+		return i18n.Tf("已安装的权限组件（%s）与澜流自带的版本（%s）不一致，TUN 模式暂不可用。请在「设置 › TUN」中重新安装权限组件。", ve.Installed, ve.Bundled)
 	}
-	return i18n.T("已安装的权限组件与这个版本的澜流不兼容，TUN 模式暂不可用。请在「设置 › 代理」中重新安装权限组件。")
+	return i18n.T("已安装的权限组件与这个版本的澜流不兼容，TUN 模式暂不可用。请在「设置 › TUN」中重新安装权限组件。")
 }
 
 // learnBundledHelper tells the helper package which helper version this
@@ -1020,6 +1037,9 @@ func (s *Service) Proxies() model.ProxySnapshot {
 		out.Groups[i].Icon = s.state.groupIcons[out.Groups[i].Name] // icons.go
 	}
 	hideCaptureProxies(&out) // capture.go
+	if t := s.state.delayTests; t != nil {
+		out.TestDone, out.TestTotal = t.done, t.total
+	}
 	return out
 }
 

@@ -1,0 +1,591 @@
+# 澜流聚合订阅：由澜流根据聚合设置生成，请在订阅页「编辑聚合…」中修改
+mode: rule
+proxies:
+  - name: Singapore 01
+    type: ss
+    server: sg.example.com
+    port: 8388
+    cipher: aes-256-gcm
+    password: secret
+    udp: true
+  - name: US 洛杉矶
+    type: vmess
+    server: us.example.com
+    port: 443
+    uuid: 11111111-1111-1111-1111-111111111111
+    alterId: 0
+    cipher: auto
+    udp: true
+    tls: true
+    network: ws
+    ws-opts:
+      path: /ws
+    dialer-proxy: "🔗 新加坡中转"
+  - name: 台湾 01
+    type: trojan
+    server: tw.example.com
+    port: 443
+    password: pw
+    udp: true
+    sni: tw.example.com
+    network: tcp
+  - name: HY2
+    type: hysteria2
+    server: hy.example.com
+    port: 443
+    password: auth
+    sni: hy.example.com
+proxy-groups:
+  - name: "🚀 节点选择"
+    type: select
+    proxies:
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: ⚡ 自动选择
+    type: url-test
+    proxies:
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    lazy: false
+  - name: "🇺🇸 美国节点"
+    type: url-test
+    proxies:
+      - US 洛杉矶
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    lazy: false
+  - name: "🛑 广告拦截"
+    type: select
+    proxies:
+      - REJECT
+      - DIRECT
+      - "🚀 节点选择"
+  - name: "🤖 我的 AI"
+    type: select
+    proxies:
+      - "🔗 新加坡中转"
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "📹 油管视频"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🔍 谷歌服务"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: Ⓜ️ 微软服务
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🍏 苹果服务"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "📲 电报消息"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🐦 推特/X"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "📘 Meta 系"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🎙️ Discord"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "💬 其他社交"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🎬 奈飞"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🏰 迪士尼+"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "📺 欧美流媒体"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🎌 亚洲流媒体"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🎮 Steam"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🖥️ PC 游戏"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🎯 主机游戏"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🐱 代码托管"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: ☁️ 云服务
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🛠️ 开发工具"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "💾 网盘存储"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "💳 支付平台"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: ₿ 加密货币
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🎓 谷歌学术"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "📚 教育学术"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "📰 新闻资讯"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🛒 海淘购物"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🔞 成人内容"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🏠 私有网络"
+    type: select
+    proxies:
+      - DIRECT
+      - REJECT
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🔒 国内服务"
+    type: select
+    proxies:
+      - DIRECT
+      - REJECT
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🌍 非中国"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🐟 漏网之鱼"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "💼 工作"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+      - ⚡ 自动选择
+      - "🔗 新加坡中转"
+      - DIRECT
+      - REJECT
+      - Singapore 01
+      - US 洛杉矶
+      - 台湾 01
+      - HY2
+  - name: "🔗 新加坡中转"
+    type: select
+    proxies:
+      - Singapore 01
+rules:
+  - "DOMAIN-SUFFIX,example.com,🇺🇸 美国节点"
+  - "GEOSITE,notion,📲 电报消息"
+  - DOMAIN,a.example.org,DIRECT
+  - "GEOSITE,category-ads-all,🛑 广告拦截"
+  - "GEOSITE,private,🏠 私有网络"
+  - "GEOIP,LAN,🏠 私有网络,no-resolve"
+  - "GEOSITE,openai,🤖 我的 AI"
+  - "GEOSITE,anthropic,🤖 我的 AI"
+  - "GEOSITE,category-ai-chat-!cn,🤖 我的 AI"
+  - "GEOSITE,geolocation-cn,🔒 国内服务"
+  - "GEOIP,CN,🔒 国内服务,no-resolve"
+  - "GEOSITE,youtube,📹 油管视频"
+  - "GEOSITE,google-scholar,🎓 谷歌学术"
+  - "GEOSITE,category-scholar-!cn,📚 教育学术"
+  - "GEOSITE,coursera,📚 教育学术"
+  - "GEOSITE,udemy,📚 教育学术"
+  - "GEOSITE,edx,📚 教育学术"
+  - "GEOSITE,khanacademy,📚 教育学术"
+  - "GEOSITE,wikimedia,📚 教育学术"
+  - GEOSITE,aws,☁️ 云服务
+  - GEOSITE,azure,☁️ 云服务
+  - GEOSITE,cloudflare,☁️ 云服务
+  - GEOSITE,digitalocean,☁️ 云服务
+  - GEOSITE,vercel,☁️ 云服务
+  - GEOSITE,netlify,☁️ 云服务
+  - "GEOSITE,google,🔍 谷歌服务"
+  - "GEOSITE,telegram,📲 电报消息"
+  - "IP-CIDR,91.108.4.0/22,📲 电报消息,no-resolve"
+  - "IP-CIDR,91.108.8.0/22,📲 电报消息,no-resolve"
+  - "IP-CIDR,91.108.12.0/22,📲 电报消息,no-resolve"
+  - "IP-CIDR,91.108.16.0/22,📲 电报消息,no-resolve"
+  - "IP-CIDR,91.108.20.0/22,📲 电报消息,no-resolve"
+  - "IP-CIDR,91.108.56.0/22,📲 电报消息,no-resolve"
+  - "IP-CIDR,95.161.64.0/20,📲 电报消息,no-resolve"
+  - "IP-CIDR,149.154.160.0/20,📲 电报消息,no-resolve"
+  - "IP-CIDR6,2001:67c:4e8::/48,📲 电报消息,no-resolve"
+  - "IP-CIDR6,2001:b28:f23d::/48,📲 电报消息,no-resolve"
+  - "IP-CIDR6,2001:b28:f23f::/48,📲 电报消息,no-resolve"
+  - "GEOSITE,github,🐱 代码托管"
+  - "GEOSITE,gitlab,🐱 代码托管"
+  - "GEOSITE,atlassian,🐱 代码托管"
+  - GEOSITE,microsoft,Ⓜ️ 微软服务
+  - GEOSITE,onedrive,Ⓜ️ 微软服务
+  - "GEOSITE,apple-tvplus,📺 欧美流媒体"
+  - "GEOSITE,apple,🍏 苹果服务"
+  - "GEOSITE,icloud,🍏 苹果服务"
+  - "GEOSITE,twitter,🐦 推特/X"
+  - "GEOSITE,facebook,📘 Meta 系"
+  - "GEOSITE,instagram,📘 Meta 系"
+  - "GEOSITE,whatsapp,📘 Meta 系"
+  - "GEOSITE,discord,🎙️ Discord"
+  - "GEOSITE,tiktok,💬 其他社交"
+  - "GEOSITE,line,💬 其他社交"
+  - "GEOSITE,reddit,💬 其他社交"
+  - "GEOSITE,linkedin,💬 其他社交"
+  - "GEOSITE,snap,💬 其他社交"
+  - "GEOSITE,pinterest,💬 其他社交"
+  - "GEOSITE,tumblr,💬 其他社交"
+  - "GEOSITE,netflix,🎬 奈飞"
+  - "GEOSITE,disney,🏰 迪士尼+"
+  - "GEOSITE,hbo,📺 欧美流媒体"
+  - "GEOSITE,hulu,📺 欧美流媒体"
+  - "GEOSITE,primevideo,📺 欧美流媒体"
+  - "GEOSITE,spotify,📺 欧美流媒体"
+  - "GEOSITE,twitch,📺 欧美流媒体"
+  - "GEOSITE,dazn,📺 欧美流媒体"
+  - "GEOSITE,bahamut,🎌 亚洲流媒体"
+  - "GEOSITE,biliintl,🎌 亚洲流媒体"
+  - "GEOSITE,niconico,🎌 亚洲流媒体"
+  - "GEOSITE,abema,🎌 亚洲流媒体"
+  - "GEOSITE,viu,🎌 亚洲流媒体"
+  - "GEOSITE,kktv,🎌 亚洲流媒体"
+  - "GEOSITE,steam,🎮 Steam"
+  - "GEOSITE,epicgames,🖥️ PC 游戏"
+  - "GEOSITE,ea,🖥️ PC 游戏"
+  - "GEOSITE,ubisoft,🖥️ PC 游戏"
+  - "GEOSITE,blizzard,🖥️ PC 游戏"
+  - "GEOSITE,gog,🖥️ PC 游戏"
+  - "GEOSITE,riot,🖥️ PC 游戏"
+  - "GEOSITE,playstation,🎯 主机游戏"
+  - "GEOSITE,xbox,🎯 主机游戏"
+  - "GEOSITE,nintendo,🎯 主机游戏"
+  - "GEOSITE,docker,🛠️ 开发工具"
+  - "GEOSITE,npmjs,🛠️ 开发工具"
+  - "GEOSITE,jetbrains,🛠️ 开发工具"
+  - "GEOSITE,stackexchange,🛠️ 开发工具"
+  - "GEOSITE,dropbox,💾 网盘存储"
+  - "GEOSITE,paypal,💳 支付平台"
+  - "GEOSITE,stripe,💳 支付平台"
+  - "GEOSITE,wise,💳 支付平台"
+  - GEOSITE,binance,₿ 加密货币
+  - "GEOSITE,bbc,📰 新闻资讯"
+  - "GEOSITE,cnn,📰 新闻资讯"
+  - "GEOSITE,nytimes,📰 新闻资讯"
+  - "GEOSITE,wsj,📰 新闻资讯"
+  - "GEOSITE,bloomberg,📰 新闻资讯"
+  - "GEOSITE,amazon,🛒 海淘购物"
+  - "GEOSITE,ebay,🛒 海淘购物"
+  - "GEOSITE,category-porn,🔞 成人内容"
+  - "GEOSITE,slack,💼 工作"
+  - "GEOSITE,geolocation-!cn,🌍 非中国"
+  - "GEOSITE,cn,🔒 国内服务"
+  - "MATCH,🐟 漏网之鱼"
+listeners:
+  - name: aggregate-42000
+    type: mixed
+    port: 42000
+    proxy: Singapore 01
+  - name: aggregate-42001
+    type: mixed
+    port: 42001
+    proxy: US 洛杉矶
+  - name: aggregate-42002
+    type: mixed
+    port: 42002
+    proxy: 台湾 01
+  - name: aggregate-42003
+    type: mixed
+    port: 42003
+    proxy: HY2

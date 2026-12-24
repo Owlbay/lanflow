@@ -146,7 +146,7 @@ func TestDataBundleExportDialog(t *testing.T) {
 	}
 	x.plain = true
 	tt.Frame()
-	if tt.HasText("再次输入口令") || !tt.HasText("不加密时，文件里的订阅内容和节点凭据都是明文。") {
+	if tt.HasText("再次输入口令") {
 		t.Fatalf("plain export still asks a passphrase: %q", tt.Texts())
 	}
 }

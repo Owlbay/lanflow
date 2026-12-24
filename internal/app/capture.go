@@ -99,6 +99,8 @@ type captureState struct {
 	seq              int64
 	epoch            int64
 	clearEpoch       int64 // incremented on ClearCaptureFlows so mirrors reset immediately
+	lastID           int64 // newest record ID so far: the next agent counts on, so that an ID names one record
+	cleared          int64 // newest ID ClearCaptureFlows dropped
 	lastCountdownSec int64
 	err              string
 	restarts         []time.Time
@@ -628,7 +630,7 @@ func (s *Service) captureOnLocked() error {
 func (s *Service) startAgentLocked(set model.CaptureSettings, caPEM []byte, port int) error {
 	c := &s.capst
 	c.mu.Lock()
-	prev := c.run
+	prev, lastID := c.run, c.lastID
 	c.mu.Unlock()
 	var outbound, upPass string
 	var upPort int
@@ -655,7 +657,7 @@ func (s *Service) startAgentLocked(set model.CaptureSettings, caPEM []byte, port
 		Listen: listen, Selectors: sels, UpAddr: fmt.Sprintf("127.0.0.1:%d", upPort), UpUser: "lanflow", UpPass: upPass,
 		Domains: set.Domains, Bypass: always, Private: private, AllowPrivate: captureAllowPrivate(set), NoRecord: set.NoRecord,
 		Enabled: true, Controller: ctrlAddr, CoreWorkDir: s.workDir,
-		SpillDir: filepath.Join(s.capDir(), "spill"), MaxFlows: captureMaxFlows,
+		SpillDir: filepath.Join(s.capDir(), "spill"), MaxFlows: captureMaxFlows, LastID: lastID,
 	}}
 	r, ready, err := s.agentStart(st)
 	if err != nil {
@@ -976,16 +978,26 @@ func CaptureAppFor(path, name string) model.CaptureApp {
 	return model.CaptureApp{}
 }
 
-// ClearCaptureFlows forgets the records (the agent's too).
-func (s *Service) ClearCaptureFlows() error {
+// ClearCaptureFlows forgets the records up to through, 0 for all (the
+// agent's too).
+func (s *Service) ClearCaptureFlows(through int64) error {
 	c := &s.capst
 	c.mu.Lock()
 	r := c.run
-	c.flows, c.flowSeq, c.index = nil, nil, map[int64]int{}
+	upTo := int64(0) // never past the newest: what comes later stays
+	if len(c.flows) > 0 {
+		upTo = c.flows[len(c.flows)-1].ID
+	}
+	if through != 0 {
+		upTo = min(upTo, through)
+	}
+	// A poll under way may still bring them: capturePoll leaves them out.
+	c.cleared = max(c.cleared, upTo)
+	c.dropFlowsBefore(upTo + 1)
 	c.clearEpoch++
 	c.mu.Unlock()
 	if r != nil {
-		r.call("POST", "/clear", nil, nil)
+		r.call("POST", "/clear", agent.Clear{Through: through}, nil)
 	}
 	s.em.emit(TopicCapture)
 	return nil
@@ -1432,6 +1444,10 @@ func (s *Service) capturePoll(r *captureRun) {
 		c.index = map[int64]int{}
 	}
 	for _, f := range resp.Flows {
+		c.lastID = max(c.lastID, f.ID)
+		if f.ID <= c.cleared {
+			continue
+		}
 		if i, ok := c.index[f.ID]; ok {
 			c.flows[i] = f
 			if i < len(c.flowSeq) {
@@ -1443,22 +1459,28 @@ func (s *Service) capturePoll(r *captureRun) {
 		c.flowSeq = append(c.flowSeq, resp.Seq)
 		c.index[f.ID] = len(c.flows) - 1
 	}
-	if len(c.flows) > 0 && c.flows[0].ID < resp.MinID {
-		k := sort.Search(len(c.flows), func(i int) bool { return c.flows[i].ID >= resp.MinID })
-		c.flows = append([]model.CaptureFlow(nil), c.flows[k:]...)
-		if k <= len(c.flowSeq) {
-			c.flowSeq = append([]int64(nil), c.flowSeq[k:]...)
-		} else {
-			c.flowSeq = make([]int64, len(c.flows))
-		}
-		c.index = make(map[int64]int, len(c.flows))
-		for i, f := range c.flows {
-			c.index[f.ID] = i
-		}
-	}
+	c.dropFlowsBefore(resp.MinID)
 	c.seq, c.epoch = resp.Seq, resp.Epoch
 	c.mu.Unlock()
 	s.em.emit(TopicCapture)
+}
+
+// dropFlowsBefore forgets the records with an ID below id. mu must be held.
+func (c *captureState) dropFlowsBefore(id int64) {
+	if len(c.flows) == 0 || c.flows[0].ID >= id {
+		return
+	}
+	k := sort.Search(len(c.flows), func(i int) bool { return c.flows[i].ID >= id })
+	c.flows = append([]model.CaptureFlow(nil), c.flows[k:]...)
+	if k <= len(c.flowSeq) {
+		c.flowSeq = append([]int64(nil), c.flowSeq[k:]...)
+	} else {
+		c.flowSeq = make([]int64, len(c.flows))
+	}
+	c.index = make(map[int64]int, len(c.flows))
+	for i, f := range c.flows {
+		c.index[f.ID] = i
+	}
 }
 
 // captureWatch restarts an agent that died while decryption is on, on

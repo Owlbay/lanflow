@@ -1,6 +1,8 @@
 package view
 
 import (
+	"errors"
+
 	"github.com/egoist/mygo"
 
 	"lanflow/internal/app"
@@ -55,6 +57,15 @@ func toggleSystemProxy(h host) {
 	h.runJob(func() error { return api.SetSystemProxy(on) }, msg)
 }
 
+// switchTUN is API.SetTUN for the tray panel and for Background: that TUN is
+// being switched already is nothing to tell, the switches show it.
+func switchTUN(api app.API, on bool) error {
+	if err := api.SetTUN(on); !errors.Is(err, app.ErrTUNChanging) {
+		return err
+	}
+	return nil
+}
+
 // ---- the shell as host ----
 
 func (s *Shell) hostAPI() app.API                      { return s.api }
@@ -70,7 +81,7 @@ func (s *Shell) setTUN(on bool) {
 	if on && !s.api.TUNHelperInstalled() {
 		s.ShowWindow() // the helper install asks in the window first
 	}
-	env.SetTUN(s.env, on)
+	env.SetTUN(s.env, on, nil)
 }
 
 // ToggleWindow is the window shortcut: hide (Remote: close) the window
@@ -101,7 +112,7 @@ func (s *Shell) Open(arg string) {
 	case OpenFeedback:
 		s.OpenFeedback("")
 	case OpenTUN:
-		s.post(func() { env.SetTUN(s.env, true) })
+		s.post(func() { env.SetTUN(s.env, true, nil) })
 	case OpenLogs:
 		s.post(func() { s.navigate(env.Logs, "") })
 	case OpenCapture:

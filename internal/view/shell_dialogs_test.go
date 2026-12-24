@@ -4,12 +4,14 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
+	"lanflow/internal/view/env"
 )
 
 // TestRecoveryPromptCannotBeDismissed: Escape closed the "系统代理未恢复"
@@ -17,7 +19,7 @@ import (
 // and nothing else in the window to answer the question with. It stays
 // up until one of its two buttons is chosen.
 func TestRecoveryPromptCannotBeDismissed(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	api.SetPendingRecovery(true)
 	tt.Frame()
 	if !tt.HasText("恢复为关闭") {
@@ -54,7 +56,7 @@ func TestRecoveryPromptReturnsWhenResolvingFails(t *testing.T) {
 	f := fake.NewInstant()
 	s := New(failRecovery{f}, Options{Mac: true, Sync: true})
 	t.Cleanup(s.Close)
-	tt := ui.NewTester(s.View, DefaultWidth, DefaultHeight)
+	tt := newSketchTester(t, s.View, DefaultWidth, DefaultHeight)
 	f.SetPendingRecovery(true)
 	tt.Frame()
 	click(t, tt, "恢复为关闭")
@@ -71,7 +73,7 @@ func TestRecoveryPromptReturnsWhenResolvingFails(t *testing.T) {
 // TestConfirmationsQueue: a confirmation asked while another is open
 // waits for it; before, it replaced the open one, whose onOK never ran.
 func TestConfirmationsQueue(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	var got []string
 	s.ask("放弃修改？", "一", "放弃", true, func() { got = append(got, "discard") })
 	tt.Frame()
@@ -104,7 +106,7 @@ func TestConfirmationsQueue(t *testing.T) {
 // the RPC event goroutine while the UI thread builds frames (run with
 // -race); it shows, and its answer runs on the UI thread.
 func TestAskFromAnotherGoroutine(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	var wg sync.WaitGroup
 	quit := false
 	wg.Add(1)
@@ -174,7 +176,7 @@ func TestAskQuitBeforeFirstFrame(t *testing.T) {
 	if OpenQuit != "quit" {
 		t.Fatalf("OpenQuit = %q, want %q", OpenQuit, "quit")
 	}
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	quit := false
 	s.AskQuit(func() { quit = true })
 	tt.Frame()
@@ -185,5 +187,45 @@ func TestAskQuitBeforeFirstFrame(t *testing.T) {
 	tt.Frame()
 	if !quit {
 		t.Fatal("quit did not run")
+	}
+}
+
+// TestAskQuitCommitsFirst: 取消 keeps a deletion waiting, and 退出 quits only
+// once it is done, as the service that does it may go before the window.
+func TestAskQuitCommitsFirst(t *testing.T) {
+	s := New(fake.NewInstant(), Options{Mac: true}) // the jobs run on goroutines
+	t.Cleanup(s.Close)
+	tt := newSketchTester(t, s.View, DefaultWidth, DefaultHeight)
+	tt.Frame()
+	deleting, done := make(chan struct{}), make(chan struct{})
+	s.env.Undoable(env.Undo{Key: "sub:1", Title: "已删除「备用机场」", Commit: func() error {
+		close(deleting)
+		<-done
+		return nil
+	}})
+	quit := false
+	ask := func(press string) {
+		s.AskQuit(func() { quit = true })
+		tt.Frame()
+		pass(tt, time.Second)
+		click(t, tt, press)
+		tt.Frame()
+	}
+	ask("取消")
+	if quit || !s.env.CanUndo() {
+		t.Fatalf("取消: quit %v, the deletion waits %v", quit, s.env.CanUndo())
+	}
+	ask("退出")
+	<-deleting
+	tt.Frame()
+	if quit {
+		t.Fatal("quits while it still deletes")
+	}
+	close(done)
+	for end := time.Now().Add(2 * time.Second); !quit && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		tt.Frame()
+	}
+	if !quit {
+		t.Fatal("does not quit")
 	}
 }

@@ -56,7 +56,7 @@ Mihomo 子进程：代理协议、路由规则、DNS
     - 用户的 `runtime.yaml` 以不跟随链接的方式读取（macOS 逐级 `O_NOFOLLOW`，且必须是属于安装用户、只有一个硬链接的普通文件；Windows 不跟随重解析点并核对句柄的最终路径），检查后写进该目录，内核以 `-d <该目录> -f <该目录>/runtime.yaml` 启动。
     - 检查内容：去掉 `external-controller*`、`external-ui*`、`external-doh-server`、`secret`（控制接口只由命令行给出；澜流自己合成的配置本来就不带这些键，原样通过，一个字节不改）；`ntp.write-to-system` 也去掉（它让内核按配置里的 NTP 服务器改系统时钟）。这些键若是经顶层合并键 `<<` 带入的，无法单独去除，整份配置拒绝。`proxy-providers` / `rule-providers` 的 `path` 必须是工作目录内的相对路径，绝对路径或带 `..` 的配置直接拒绝启动；`path` 也不能是或位于 helper 自己的条目之下（`runtime.yaml`、地理数据库、`cache.db`，大小写不敏感）。配置上限 16 MB、检查限时 10 秒；检查按 `yaml.Node` 线性进行（35 万个键约 1 秒），别名与合并的展开量有上限。
     - 地理数据库（`geoip.metadb`、`geosite.dat`、`geoip.dat`、`country.mmdb`、`ASN.mmdb`、`GeoLite2-ASN.mmdb`）与 provider 缓存文件（配置里 `path` 指到的文件，以及 `proxies/`、`rules/` 下的文件）从用户的工作目录复制进去，同样不跟随链接；只在该目录里没有、或用户那份更新时才复制，副本保留源文件的时间，所以几十 MB 的数据库不会每次启动都复制。不复制 `cache.db`、内核程序和日志。一次复制有上限（1024 个文件、768 MB、8 秒），超出的不复制、由内核自己下载；清洗后的配置在所有复制完成之后才写入，复制进来的文件无论以什么名字落地都盖不掉它。每次启动前清掉 30 天没动过、当前配置不引用、用户目录里也没有的旧文件，以及占了内核自有文件名的目录。读取、检查、复制都不占用 helper 的状态锁，期间 `status`/`stop`/`ping` 照常应答，此时到达的 `stop` 会取消这次启动。
-    - 不往回复制：特权内核运行期间写下的东西（`cache.db`、TUN 下更新的地理数据库、provider 文件）留在该目录，只供下一次特权运行使用。所以 TUN 模式下「更新地理数据库」更新的是 helper 目录里的那份，设置页显示的日期和「清理内核缓存」针对的仍是用户目录里的那份；节点选择由澜流自己记录并在每次启动后重新应用，不受影响。
+    - 不往回复制：特权内核运行期间写下的东西（`cache.db`、TUN 下更新的地理数据库、provider 文件）留在该目录，只供下一次特权运行使用。所以 TUN 模式下「更新地理数据库」更新的是 helper 目录里的那份，设置页显示的日期和「清理缓存」针对的仍是用户目录里的那份；节点选择由澜流自己记录并在每次启动后重新应用，不受影响。
     - 热重载：特权内核只肯加载自己工作目录内的文件，所以应用先向 helper 发 `stage`（`protocol.OpStage`，`core.ConfigStager`），helper 重新复制并检查配置，返回副本路径，应用再让内核重载这个路径。helper 拒绝时内核不会被要求重载，继续用原来的配置；内核拒绝重载时，应用回滚 `runtime.yaml` 后再 `stage` 一次，helper 目录里的副本随之回到正在运行的那份。
     - TUN 开关使用上述热重载，并核对内核实际的 TUN 状态；失败时重新加载原配置并核对回滚结果。关闭 TUN 后，该内核仍由 helper 以 root/SYSTEM 托管，工作目录和权限保持不变，直到停止、重启、退出或卸载 helper；正常以 TUN 关闭状态启动时仍用普通用户内核。
     - 日志仍写在用户数据目录的 `core/mihomo-tun.log`（helper 以不跟随链接的方式打开后把句柄交给内核）；控制接口的套接字/管道位置不变。
@@ -69,6 +69,24 @@ Mihomo 子进程：代理协议、路由规则、DNS
 - 先接 GET /version、GET /proxies 和 PUT /proxies/{name}；再接 /configs、/traffic、/logs、/connections。按官方 API 文档确认方法和请求字段。
 - UI 线程不运行阻塞请求；后台请求通过明确的状态更新刷新 UI。退出时取消请求并回收自身子进程。页面自己的状态只在 UI 线程读写：后台任务经 `Env.RunThen`（或方法 `Env.Then`，`internal/view/env`）执行，任务本身只计算，结果由 `done` 回调在 UI 线程、下一次构建之前写回，视图读取时不需要锁；`Env.OnUI` 供任意 goroutine 把一段代码排到 UI 线程。设置按补丁保存：页面调用 `API.UpdateSettings(base, next)`（`base` 是它读到的设置，`next` 是改过的；`app.EditSettings(api, func(*Settings))` 是读、改、提交的简写），服务在持有操作锁时只把两者不同的设置项合并进当前存储的设置（`model.MergeSettings`：由导出字段组成的结构体逐字段比较，列表、时间各算一项），再走与 `SaveSettings` 相同的校验、落盘和应用路径。因此两个页面、界面与 `lanflow ctl`／MCP、界面与配置同步同时各改各的设置项不会互相覆盖；同一个列表（如连通性网站）被两方同时修改时仍是后写的生效。`SaveSettings` 是整份替换，只留给确实要替换全部设置的场景；导入设置、加载配置文件和加载失败后的恢复在服务内部经 `saveLoadedSettings`，写入时在操作锁内按当时存储的设置保留本机项（`syncfile.Excluded`），加载期间用户改的本机项不会被旧值覆盖。设置页的保存仍在视图层排队逐个执行（`internal/view/settings/page.go` `saveThen`），保证同一设置项的先后两次修改按顺序落地；排队期间控件显示并基于草稿继续修改，某次保存失败时草稿按存储的设置加上仍在排队的修改重算。
 - 本地配置默认权限 0600，运行目录 0700；正式应用使用系统用户数据目录，避免把订阅和凭据存进代码仓库。
+
+## 取消启动与取消测速
+
+`app.API` 有三个方法支持界面上的「再点一次可取消」「停止 3/9」「换端口」：
+
+| 方法 | 作用 | 权限 |
+| --- | --- | --- |
+| `CancelStart` | 放弃正在进行的 `StartCore` / `RestartCore`，立即返回；没有在启动时什么都不做 | 写（同 `StopCore`） |
+| `CancelDelayTests` | 停止所有正在进行的测速 | 读 |
+| `SuggestPort` | 从当前混合端口加一开始，找一个空闲、且不与其他已设端口（HTTP、SOCKS、PAC、DNS 监听、订阅自带的 `listeners` 等）重复的端口，不改设置 | 读 |
+
+- 启动全程占着操作锁 `opMu`，所以取消不等它：每次启动在排队等 `opMu` 之前，先用 `startScope`（`internal/app/ctx.go`）取得一个由 `mu` 保护的 context，等地理数据、等端口、检测 Tailscale / aTrust、校验配置、等内核就绪都用它。`CancelStart` 取消这个 context 并换掉它，之后再点的启动拿到新的，等旧的收尾后照常开始。把状态写成「运行中」和 `CancelStart` 用同一把锁，所以一次启动要么被取消，要么在取消之前已经成功。
+- 被取消的启动返回 nil，状态是 `CoreStopped`，没有错误（`abandonStartLocked`）：已起来的内核（包括 `StartCore` 正要替换的旧内核）被停掉，澜流设过的系统代理和 DNS 放回原样，`runtime.yaml` 换回上次的。启动是由打开系统代理、崩溃后重启、恢复提示或改设置触发的，都按同样的规则处理：系统代理不开，也不报错。`startLocked`、`restartLocked` 返回 nil 不代表内核在运行，之后还要用内核的代码先看 `running()`。
+- TUN 模式的内核由权限组件启动，它不知道请求已被放弃，会照样准备完并以 root 拉起内核；马上补发停止也可能赶在启动之前被处理。所以经权限组件的启动套一层 `privilegedRunner`（`ctx.go`）：取消后先等权限组件答复（最多 10 秒，状态仍是「正在启动」），已经起来的就停掉。权限组件一直不答复，或内核停不下来，`StartCore` 返回错误，状态是 `CoreError`，不会显示成已停止。
+- 切换内核版本时的启动（`relaunchLocked`）不能取消：它失败会换回旧内核，中途停下会留下只换了一半的状态。
+- 启动失败且原因是混合端口被别的程序占用时，`Status.CoreErrorKind` 为 `port`，其他原因为空。
+- `ProxySnapshot.TestDone` / `TestTotal` 是正在进行的测速的已完成数和总数，同时有多个时合计，全部结束或取消后归零；代理集合的健康检查不算在内。
+- 内核收到测速请求后不能中途叫停：请求断开后它仍会测完，并把结果（超时记为 0）写进节点历史。`CancelDelayTests` 记下当时正在测的节点和时间段，之后读 `GET /proxies` 时去掉这段时间里的记录，节点因此保持测速前的延迟，不会过几秒变成「超时」。取消后又测同一个节点时，新测速的结果照常显示，只有不是它自己得出的超时记录仍被去掉。
 
 ## 检测页
 
@@ -100,10 +118,10 @@ Mihomo 子进程：代理协议、路由规则、DNS
 
 ## 资源占用
 
-- 窗口不在前台时不做装饰性动画：地球的空闲摆动与「你」的脉冲只在窗口激活且有流量经过时播放；请求动画同样只在窗口激活时播放（60 fps），没有流量的路由不画；窗口非激活时只把出口标记的移动和视角调整以 30 fps 走完，随后停止重绘（`internal/view/overview/exitmap.go` `drawMap`、`drawFlows`）。经纬网与陆地点阵画进两张 `ui.Canvas`，只在视角变化时重绘（`internal/view/overview/globe_ground.go`）。
-- 数据变化触发的重绘有节流：前台每秒至多 4 帧、非激活窗口每秒 1 帧（`view/shell.go` `redrawData`）；窗口隐藏或最小化时服务层进入后台模式（`Service.SetBackground`）：连接流 3 s 一次、代理与规则 60 s 刷新一次，统计按增量累计不受影响。
+- 没有闲置动画。地图上的光点只在连接成功或换节点后跑两遍（桌面 60 fps，手机和平板 30 fps），跑完就不再请求动画帧；窗口非激活时不画光点，只把出口标记的移动和视角调整以 30 fps 走完，随后停止重绘（`internal/view/overview/exitmap.go` `drawMap`、`drawRoutes`）。海面、经纬线、陆地和边缘画进一张 `ui.Canvas`，只在视角、大小或主题变化时重绘（`internal/view/overview/globe_ground.go`）。
+- 数据变化触发的重绘有节流：前台每秒至多 4 帧（手机和平板 2 帧）、非激活窗口每秒 1 帧（`internal/view/shell.go` `redrawData`）；窗口隐藏或最小化时服务层进入后台模式（`Service.SetBackground`）：连接流 3 s 一次、代理与规则 60 s 刷新一次，统计按增量累计不受影响。
 - 进程内存：`main_pprof.go` 设 96 MiB 软上限与 GOGC 50；`LANFLOW_PPROF=127.0.0.1:6060` 开启 net/http/pprof（默认关闭）。
-- 流量统计落盘为 gzip JSON：当月按天、往月合并为 `YYYY-MM.json.gz`，旧版 `.json` 自动迁移（`internal/app/stats_store.go`）。缓存大小与「清理缓存」在设置 › 数据。（当时的度量与前后对比报告是本地生成的 `build/perf-report.md`，该目录不入库。）
+- 流量统计落盘为 gzip JSON：当月按天、往月合并为 `YYYY-MM.json.gz`，旧版 `.json` 自动迁移（`internal/app/stats_store.go`）。缓存大小与「清理缓存」在设置 › 常规 › 数据。（当时的度量与前后对比报告是本地生成的 `build/perf-report.md`，该目录不入库。）
 
 ## 发布准备
 

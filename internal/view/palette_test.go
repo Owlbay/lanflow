@@ -1,20 +1,22 @@
 package view
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/hotkey"
 	"lanflow/internal/view/settings"
 )
 
 func TestPaletteOpensAndNavigates(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	tt.Key(ui.Cmd, ui.KeyK)
 	if !s.pal.open || !tt.HasText("页面") || !tt.HasText("开关系统代理") {
 		t.Fatalf("⌘K did not open the search: %q", tt.Texts())
@@ -27,7 +29,7 @@ func TestPaletteOpensAndNavigates(t *testing.T) {
 }
 
 func TestPaletteSettingsRowRevealed(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	s.OpenSearch()
 	tt.Frame()
 	tt.Type("fake-ip-filter")
@@ -46,7 +48,7 @@ func TestPaletteSettingsRowRevealed(t *testing.T) {
 }
 
 func TestPaletteSelectsNode(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	main := api.Proxies().Groups[0]
 	target := ""
 	for _, n := range main.All {
@@ -68,7 +70,7 @@ func TestPaletteSelectsNode(t *testing.T) {
 }
 
 func TestPaletteSearchInPage(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	s.OpenSearch()
 	tt.Frame()
 	tt.Type("zzqq")
@@ -79,7 +81,7 @@ func TestPaletteSearchInPage(t *testing.T) {
 }
 
 func TestPaletteArrowKeys(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	s.OpenSearch()
 	tt.Frame()
 	tt.Key(0, ui.KeyDown)
@@ -123,7 +125,7 @@ func TestPalettePageTitleKeys(t *testing.T) {
 }
 
 func TestPaletteGroupUsesLocalizedTypeName(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	s.OpenSearch()
 	tt.Frame()
 	tt.Type("节点选择")
@@ -132,83 +134,133 @@ func TestPaletteGroupUsesLocalizedTypeName(t *testing.T) {
 	}
 }
 
-func TestPalettePageShortcutsFollowSidebarOrder(t *testing.T) {
-	api, s, tt := newTest(t)
-	s.OpenSearch()
-	tt.Frame()
-
-	pageSubs := func(items []palItem) map[string]string {
-		got := map[string]string{}
-		for _, it := range items {
-			if it.group == palPages {
-				got[it.title] = it.sub
+// TestPalettePages: the pages come in the sidebar's order, 抓包 only while the
+// sidebar has it, and with nothing beside their names.
+func TestPalettePages(t *testing.T) {
+	api, s, tt := newSketch(t)
+	check := func(want ...string) {
+		t.Helper()
+		s.OpenSearch()
+		tt.Frame()
+		var got []string
+		for _, it := range s.pal.items {
+			if it.group != palPages {
+				continue
+			}
+			got = append(got, it.title)
+			if it.sub != "" {
+				t.Errorf("%s has a note: %q", it.title, it.sub)
 			}
 		}
-		return got
+		if !slices.Equal(got, want) {
+			t.Errorf("pages %q, want %q", got, want)
+		}
+		s.pal.open = false
+		tt.Frame()
 	}
-
-	// fake.NewInstant starts with CaptureEnabled=true: 抓包 takes ⌘6.
-	subsOn := pageSubs(s.pal.items)
-	if subsOn["聚合订阅"] != "⌘4" || subsOn["连接"] != "⌘5" || subsOn["抓包"] != "⌘6" ||
-		subsOn["日志"] != "⌘7" || subsOn["网络"] != "⌘9" || subsOn["统计"] != "" || subsOn["检测"] != "" || subsOn["设置"] != "⌘," {
-		t.Fatalf("capture on page shortcuts = %#v", subsOn)
-	}
-
-	// Disable Capture and reopen palette: 抓包 disappears, shifting 日志–统计.
+	// fake.NewInstant starts with CaptureEnabled=true.
+	check("概览", "代理", "订阅", "聚合订阅", "连接", "抓包", "日志", "规则", "网络", "统计", "检测", "设置")
 	set := api.Settings()
 	set.CaptureEnabled = false
 	if err := api.SaveSettings(set); err != nil {
 		t.Fatal(err)
 	}
-	s.pal.open = false
-	tt.Frame()
+	check("概览", "代理", "订阅", "聚合订阅", "连接", "日志", "规则", "网络", "统计", "检测", "设置")
+}
+
+// TestPaletteSettingsShowTheirTab: a setting shows only the tab it is on,
+// also when its section is what was searched for.
+func TestPaletteSettingsShowTheirTab(t *testing.T) {
+	_, s, tt := newSketch(t)
 	s.OpenSearch()
 	tt.Frame()
-	subsOff := pageSubs(s.pal.items)
-	if subsOff["聚合订阅"] != "⌘4" || subsOff["连接"] != "⌘5" || subsOff["日志"] != "⌘6" ||
-		subsOff["统计"] != "⌘9" || subsOff["检测"] != "" || subsOff["设置"] != "⌘," {
-		t.Fatalf("capture off page shortcuts = %#v", subsOff)
+	subs := map[string]string{}
+	for _, it := range s.pal.items {
+		if it.group == palSettings {
+			subs[it.title] = it.sub
+			if strings.Contains(it.sub, "›") {
+				t.Errorf("%s: %q", it.title, it.sub)
+			}
+		}
 	}
-	if _, has := subsOff["抓包"]; has {
-		t.Fatalf("capture should be omitted when off: %#v", subsOff)
+	for title, want := range map[string]string{"外观": "常规", "Fake-IP 排除": "DNS", "备份": "同步", "常规": ""} {
+		if got, ok := subs[title]; !ok || got != want {
+			t.Errorf("%s shows %q (%v), want %q", title, got, ok, want)
+		}
 	}
+	tt.Type("延迟测试")
+	if !tt.HasText("测速超时") {
+		t.Errorf("a section's name does not find its rows: %q", tt.Texts())
+	}
+}
 
-	// Non-Mac uses Ctrl+ prefix.
-	winShell := New(fake.NewInstant(), Options{Windows: true, Sync: true})
-	t.Cleanup(winShell.Close)
-	winItems := winShell.palItems(ui.Services{})
-	winSubs := pageSubs(winItems)
-	if winSubs["概览"] != "Ctrl+1" || winSubs["设置"] != "Ctrl+," {
-		t.Fatalf("windows page shortcuts = %#v", winSubs)
+// TestPaletteActionNotes: what the settings of the global shortcuts say of an
+// action is about pressing its keys, and no note in the search; the order in
+// which the modes take turns is one.
+func TestPaletteActionNotes(t *testing.T) {
+	check := func(t *testing.T, s *Shell) {
+		t.Helper()
+		notes := map[string]string{}
+		for _, it := range s.palItems(ui.Services{}) {
+			if it.group == palActions {
+				notes[it.title] = it.sub
+			}
+		}
+		for _, a := range model.ShortcutActions {
+			want := ""
+			if a == model.ShortcutCycleMode {
+				want = "规则 → 全局 → 直连 → 规则"
+			}
+			if got := notes[hotkey.ActionName(a)]; got != want {
+				t.Errorf("%s: note %q, want %q", hotkey.ActionName(a), got, want)
+			}
+		}
+	}
+	_, s, _ := newTest(t)
+	check(t, s)
+	mobileLooks(t, func(t *testing.T) {
+		_, s, _ := newTabletTest(t, 1180, 820)
+		check(t, s)
+	})
+}
+
+// TestPaletteCoreQuiet: starting and stopping the core from the search show
+// in the sidebar's status, without a toast.
+func TestPaletteCoreQuiet(t *testing.T) {
+	api, s, tt := newSketch(t)
+	for _, step := range []struct{ action, state string }{{"停止内核", "未连接"}, {"启动内核", "没有应用走代理"}} {
+		s.OpenSearch()
+		tt.Frame()
+		tt.Type(step.action)
+		tt.Key(0, ui.KeyEnter)
+		settleToast(tt)
+		if !hasExact(tt, step.state) {
+			t.Errorf("after %s (%s): %q", step.action, api.Status().Core, tt.Texts())
+		}
+		if tt.HasText("内核已停止") || tt.HasText("内核已启动") {
+			t.Errorf("%s shows a toast: %q", step.action, tt.Texts())
+		}
 	}
 }
 
 func TestPaletteToggleTheme(t *testing.T) {
-	api, s, tt := newTest(t)
-	want := []struct {
-		app   string
-		toast string
-	}{
-		{"light", "已切换主题为浅色"},
-		{"dark", "已切换主题为深色"},
-		{"system", "已切换主题为跟随系统"},
-	}
-	for _, tc := range want {
+	api, s, tt := newSketch(t)
+	for _, want := range []string{"light", "dark", "system"} {
 		s.OpenSearch()
 		tt.Frame()
 		tt.Type("切换主题")
 		tt.Key(0, ui.KeyEnter)
-		if got := api.Settings().Appearance; got != tc.app {
-			t.Fatalf("appearance = %q, want %q", got, tc.app)
+		if got := api.Settings().Appearance; got != want {
+			t.Fatalf("appearance = %q, want %q", got, want)
 		}
-		if !tt.HasText(tc.toast) {
-			t.Fatalf("missing theme toast %q in %q", tc.toast, tt.Texts())
+		if tt.HasText("已切换主题") {
+			t.Fatalf("a toast for what the window shows: %q", tt.Texts())
 		}
 	}
 }
 
 func TestPaletteCopyTerminalCommand(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	s.OpenSearch()
 	tt.Frame()
 	tt.Type("复制终端代理命令")
@@ -223,7 +275,7 @@ func TestPaletteCopyTerminalCommand(t *testing.T) {
 }
 
 func TestPaletteToggleCapture(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	if api.CaptureStatus().Enabled {
 		t.Fatal("capture should start disabled")
 	}
@@ -251,7 +303,7 @@ func TestPaletteToggleCapture(t *testing.T) {
 }
 
 func TestPaletteExportDiagnostics(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	orig := exportDiagnostics
 	t.Cleanup(func() { exportDiagnostics = orig })
 	var calledWith *env.Env
@@ -267,7 +319,7 @@ func TestPaletteExportDiagnostics(t *testing.T) {
 }
 
 func TestPaletteResetTrafficStats(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	if tot := api.TrafficStats(model.StatsToday).Totals; tot.Upload+tot.Download == 0 {
 		t.Fatal("fake should start with traffic stats")
 	}
@@ -288,7 +340,7 @@ func TestPaletteResetTrafficStats(t *testing.T) {
 }
 
 func TestPaletteRuleTestAndLeakCheckArgs(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	items := s.palItems(ui.Services{})
 	find := func(title string) palItem {
 		t.Helper()
@@ -327,7 +379,7 @@ func TestPaletteRuleTestAndLeakCheckArgs(t *testing.T) {
 }
 
 func TestPaletteBatchUpdateProviders(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	beforeProxy := api.ProxyProviders()[0].UpdatedAt
 	beforeRule := api.RuleProviders()[0].UpdatedAt
 
@@ -351,5 +403,45 @@ func TestPaletteBatchUpdateProviders(t *testing.T) {
 	}
 	if !api.RuleProviders()[0].UpdatedAt.After(beforeRule) && time.Since(api.RuleProviders()[0].UpdatedAt) > time.Minute {
 		t.Fatalf("rule provider UpdatedAt not refreshed: %v", api.RuleProviders()[0].UpdatedAt)
+	}
+}
+
+// TestPaletteClearLogs: 清空日志 empties the core's log as its page does: the
+// lines go at once, 撤销 brings them back, and only after it is the log empty.
+func TestPaletteClearLogs(t *testing.T) {
+	api, s, tt := newSketch(t)
+	n := len(api.Logs())
+	if n == 0 {
+		t.Fatal("no lines to clear")
+	}
+	clearLogs := func() {
+		t.Helper()
+		s.OpenSearch()
+		tt.Frame()
+		tt.Type("清空日志")
+		tt.Key(0, ui.KeyEnter)
+		settleToast(tt)
+	}
+	const undo = "撤销|删除"
+	clearLogs()
+	if !tt.HasText(i18n.T(undo)) || len(api.Logs()) != n {
+		t.Fatalf("%d lines of %d, no way back: %q", len(api.Logs()), n, tt.Texts())
+	}
+	s.navigate(env.Logs, "")
+	tt.Frame()
+	if !tt.HasText(i18n.T("暂无日志")) {
+		t.Fatalf("the page shows them still: %q", tt.Texts())
+	}
+	click(t, tt, i18n.T(undo))
+	tt.Frame()
+	if tt.HasText(i18n.T("暂无日志")) || len(api.Logs()) != n {
+		t.Fatalf("taken back: %d lines of %d: %q", len(api.Logs()), n, tt.Texts())
+	}
+	tt.Move(600, 300) // off the notification, whose time it stops
+	clearLogs()
+	pass(tt, 8*time.Second)
+	tt.Frame()
+	if len(api.Logs()) != 0 {
+		t.Fatalf("%d lines are left", len(api.Logs()))
 	}
 }

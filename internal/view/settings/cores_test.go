@@ -21,10 +21,14 @@ func TestCoreVersionsCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	for _, want := range []string{"内核版本", "Mihomo 版本", "内置 · v1.19.33", "使用中", "随应用安装", "安装其他版本…", "内核更新", "自动检查更新", "更新通道", "自动安装更新"} {
+	for _, want := range []string{"内核版本", "Mihomo 版本", "内置 · v1.19.33", "安装其他版本…", "内核更新", "自动检查更新", "更新通道", "自动安装更新"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in %q", want, tt.Texts())
 		}
+	}
+	// one version: nothing to tell it apart from
+	if tt.HasText("使用中") {
+		t.Fatalf("one version marked in use: %q", tt.Texts())
 	}
 	// the bundled core is active: nothing to switch to or remove yet
 	if _, ok := tt.AccessByRole(ui.RoleButton, "删除"); ok {
@@ -45,6 +49,9 @@ func TestCoreVersionsCard(t *testing.T) {
 	tt.Frame()
 	if len(r.toasts) == 0 || !strings.HasPrefix(r.toasts[len(r.toasts)-1], "内核 v1.19.34 已安装") {
 		t.Fatalf("install toast: %q", r.toasts)
+	}
+	if !tt.HasText("使用中") {
+		t.Fatalf("two versions, none marked in use: %q", tt.Texts())
 	}
 	if !tt.HasText("已安装") {
 		t.Fatalf("installed release should be marked: %q", tt.Texts())

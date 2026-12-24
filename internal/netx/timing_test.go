@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"lanflow/internal/model"
@@ -204,6 +205,26 @@ func TestTimingReused(t *testing.T) {
 	if tm := timedGet(t, c, ts.URL, false); tm.TCP != 0 || tm.TLS != 0 || tm.Setup != 0 || tm.FirstByte < 1 || tm.Total < 1 {
 		t.Errorf("reused = %+v", tm)
 	}
+}
+
+// A part that took no time by the clock, which stands still here as it does
+// for milliseconds on Windows, was still measured.
+func TestTimingClockStill(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, timer := WithTimer(t.Context(), false)
+		const addr = "192.0.2.1:443"
+		timer.getConn(addr)
+		timer.connectStart("tcp", addr)
+		timer.connectDone("tcp", addr, nil)
+		timer.tlsHandshakeStart()
+		timer.tlsHandshakeDone()
+		timer.gotConn(httptrace.GotConnInfo{})
+		timer.hop.remote = addr
+		timer.gotFirstByte()
+		if tm := timer.Timing(); tm == nil || *tm != (model.Timing{TCP: 1, TLS: 1, Setup: 1, FirstByte: 1, Total: 1}) {
+			t.Errorf("Timing = %+v, want 1 for each part", tm)
+		}
+	})
 }
 
 func TestTimingWithoutResponse(t *testing.T) {

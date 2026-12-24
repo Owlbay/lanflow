@@ -25,6 +25,7 @@ import (
 	"lanflow/internal/split"
 	"lanflow/internal/view"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/settings"
 )
 
 // The two processes of docs/service-split.md S2.
@@ -46,6 +47,7 @@ func runService(args split.Args) {
 	}
 	setupLogging(api)
 	i18n.SetLang(api.Settings().Language)
+	view.ApplyAppearance(api.Settings().Appearance) // the tray's panel and menu are here
 	exe := executable()
 
 	box := split.NewNotices(api)
@@ -264,6 +266,9 @@ func (h *serviceHost) SetShortcut(action, acc string) error {
 	return h.bg.SetShortcut(action, acc)
 }
 
+// TrayDark is what the window's settings page asks (rpc.TrayHost).
+func (h *serviceHost) TrayDark() (dark, known bool) { return h.bg.TrayDark() }
+
 // SetBackground paces the service's streams by the window: slow while no
 // window is open or it is hidden (app.Service.SetBackground).
 func (h *serviceHost) SetBackground(hidden bool) {
@@ -364,6 +369,7 @@ func runWindow(args split.Args) {
 	}
 	quitAll := func() {
 		go func() {
+			withShell(func(s *view.Shell) { s.CommitUndo() }) // the service carries them out
 			serviceQuitting.Store(true)
 			if client != nil {
 				if err := client.QuitService(); err != nil {
@@ -504,6 +510,7 @@ func runWindow(args split.Args) {
 	i18n.SetLang(cl.Settings().Language)
 	view.ApplyLanguage(cl.Settings().Language)
 	view.ApplyAppearance(cl.Settings().Appearance)
+	settings.SetMenuBarDark(cl.TrayDark) // the tray is in the service
 	sh := view.New(cl, view.Options{
 		Mac:         runtime.GOOS == "darwin",
 		Windows:     runtime.GOOS == "windows",
@@ -512,6 +519,10 @@ func runWindow(args split.Args) {
 		Remote:      true,
 		SetShortcut: cl.SetShortcut,
 	})
+	quitService := func() error {
+		sh.CommitUndo() // the service carries them out
+		return cl.QuitService()
+	}
 	// 重新启动 after an update: the old service quits (restoring the
 	// system proxy and DNS, stopping the decryption process and the core),
 	// is terminated or killed when it does not, what it left is cleared
@@ -533,7 +544,7 @@ func runWindow(args split.Args) {
 		log.Printf("lanflow: update restart: ending the service %d first", pid)
 		go split.RestartForUpdate(split.UpdateRestart{
 			PID:  pid,
-			Stop: split.StopOptions{Quit: cl.QuitService},
+			Stop: split.StopOptions{Quit: quitService},
 			Cleanup: func() {
 				r := app.StopLeftovers(app.LeftoverOptions{DataDir: o.DataDir, MixedPort: set.MixedPort, AllowLAN: set.AllowLAN})
 				log.Printf("lanflow: update restart: leftovers %+v", r)
@@ -569,7 +580,7 @@ func runWindow(args split.Args) {
 			log.Printf("lanflow: elevated restart: ending the service %d first", pid)
 			split.RestartForUpdate(split.UpdateRestart{
 				PID:  pid,
-				Stop: split.StopOptions{Quit: cl.QuitService},
+				Stop: split.StopOptions{Quit: quitService},
 				Cleanup: func() {
 					r := app.StopLeftovers(app.LeftoverOptions{DataDir: o.DataDir, MixedPort: set.MixedPort, AllowLAN: set.AllowLAN})
 					log.Printf("lanflow: elevated restart: leftovers %+v", r)
@@ -623,13 +634,14 @@ func runWindow(args split.Args) {
 		if !serviceQuitting.Load() {
 			detach()
 		}
-		// Saving the UI state goes to the service; wait for it a moment,
-		// not for a service that does not answer.
+		// Saving the UI state and the deletions still waiting (3 s at most)
+		// go to the service; wait for them a moment, not for a service that
+		// does not answer.
 		done := make(chan struct{})
 		go func() { sh.Close(); close(done) }()
 		select {
 		case <-done:
-		case <-time.After(2 * time.Second):
+		case <-time.After(4 * time.Second):
 			log.Printf("lanflow: window: saving the UI state timed out")
 		}
 		_ = cl.Close()

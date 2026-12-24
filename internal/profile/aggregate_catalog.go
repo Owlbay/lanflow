@@ -6,13 +6,14 @@ import (
 	"sort"
 	"strings"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
 
 // The catalog of an aggregate subscription's editor (docs/aggregate.md):
 // the proxy-group modules, the templates and the rule library. Group
-// names are part of the generated profile; the editor shows the Label
-// and Desc through i18n.T.
+// names are part of the generated profile, in the language of the spec
+// (AggregateSpec.Lang); the editor shows the Label and Desc through i18n.T.
 
 // Module categories, in the editor's order.
 const (
@@ -72,41 +73,66 @@ type AggregateModule struct {
 	Required bool
 }
 
-// Name is the group's name in the profile.
-func (m AggregateModule) Name() string { return m.Emoji + " " + m.Label }
+// Name is the group's name in a profile of the language lang
+// (AggregateSpec.Lang). Profiles are generated again on every update, so
+// changing a Label or its English renames groups people already use
+// (TestAggregateEnglishNames).
+func (m AggregateModule) Name(lang string) string { return m.Emoji + " " + i18n.In(lang, m.Label) }
+
+// aggNames are the other texts the generator writes into a profile, by
+// code; like the modules' names they are in the language of the spec.
+var aggNames = map[string]string{
+	"header": "澜流聚合订阅：由澜流根据聚合设置生成，请在订阅页「编辑聚合…」中修改",
+
+	"relay":    "中转",
+	"relay-hk": "香港中转",
+	"relay-jp": "日本中转",
+	"relay-sg": "新加坡中转",
+	"relay-us": "美国中转",
+	"relay-tw": "台湾中转",
+
+	"region-hk": "香港节点",
+	"region-tw": "台湾节点",
+	"region-jp": "日本节点",
+	"region-sg": "新加坡节点",
+	"region-us": "美国节点",
+	"region-kr": "韩国节点",
+	"region-gb": "英国节点",
+	"region-de": "德国节点",
+}
 
 // AggregateModules are the modules, in the order of the generated groups
 // (and, within a category, of the editor's list). The groups, their
 // rule sets and the templates follow SubBoost's (subboost.org, v2.11).
 var AggregateModules = []AggregateModule{
 	// 核心组 (私有网络, 国内服务, 非中国 and 漏网之鱼 come after the services)
-	{ID: AggModSelect, Category: AggCatCore, Emoji: "🚀", Label: "节点选择", Desc: "手动选择代理节点", Type: model.AggTypeSelect, Required: true},
-	{ID: AggModAuto, Category: AggCatCore, Emoji: "⚡", Label: "自动选择", Desc: "自动选择最快节点", Type: model.AggTypeURLTest},
-	{ID: "ads", Category: AggCatCore, Emoji: "🛑", Label: "广告拦截", Desc: "拦截广告和追踪器", Type: model.AggTypeRejectFirst, Rules: []string{"geosite:category-ads-all"}},
+	{ID: AggModSelect, Category: AggCatCore, Emoji: "🚀", Label: "节点选择", Type: model.AggTypeSelect, Required: true},
+	{ID: AggModAuto, Category: AggCatCore, Emoji: "⚡", Label: "自动选择", Type: model.AggTypeURLTest},
+	{ID: "ads", Category: AggCatCore, Emoji: "🛑", Label: "广告拦截", Desc: "广告和追踪器", Type: model.AggTypeRejectFirst, Rules: []string{"geosite:category-ads-all"}},
 
 	// 常用服务
 	{ID: "ai", Category: AggCatService, Emoji: "🤖", Label: "AI 服务", Desc: "ChatGPT、Claude、Copilot 等", Type: model.AggTypeSelect, Rules: []string{"geosite:openai", "geosite:anthropic", "geosite:category-ai-chat-!cn"}},
-	{ID: "gemini", Category: AggCatService, Emoji: "✨", Label: "Gemini", Desc: "Google Gemini (Bard) 等", Type: model.AggTypeSelect, Rules: []string{"geosite:google-gemini"}},
-	{ID: "youtube", Category: AggCatService, Emoji: "📹", Label: "油管视频", Desc: "YouTube 视频、YouTube Music", Type: model.AggTypeSelect, Rules: []string{"geosite:youtube"}},
+	{ID: "gemini", Category: AggCatService, Emoji: "✨", Label: "Gemini", Type: model.AggTypeSelect, Rules: []string{"geosite:google-gemini"}},
+	{ID: "youtube", Category: AggCatService, Emoji: "📹", Label: "油管视频", Desc: "含 YouTube Music", Type: model.AggTypeSelect, Rules: []string{"geosite:youtube"}},
 	{ID: "google", Category: AggCatService, Emoji: "🔍", Label: "谷歌服务", Desc: "Google 搜索、Gmail、Drive", Type: model.AggTypeSelect, Rules: []string{"geosite:google", "geoip:google"}},
 	{ID: "microsoft", Category: AggCatService, Emoji: "Ⓜ️", Label: "微软服务", Desc: "Microsoft 365、OneDrive、Bing", Type: model.AggTypeSelect, Rules: []string{"geosite:microsoft", "geosite:onedrive"}},
 	{ID: "apple", Category: AggCatService, Emoji: "🍏", Label: "苹果服务", Desc: "iCloud、App Store", Type: model.AggTypeSelect, Rules: []string{"geosite:apple", "geosite:icloud"}},
 
 	// 社交通讯
-	{ID: "telegram", Category: AggCatSocial, Emoji: "📲", Label: "电报消息", Desc: "Telegram 消息和通话", Type: model.AggTypeSelect, Rules: []string{"geosite:telegram", "geoip:telegram"}},
-	{ID: "twitter", Category: AggCatSocial, Emoji: "🐦", Label: "推特/X", Desc: "Twitter/X 社交平台", Type: model.AggTypeSelect, Rules: []string{"geosite:twitter", "geoip:twitter"}},
+	{ID: "telegram", Category: AggCatSocial, Emoji: "📲", Label: "电报消息", Desc: "Telegram，含通话", Type: model.AggTypeSelect, Rules: []string{"geosite:telegram", "geoip:telegram"}},
+	{ID: "twitter", Category: AggCatSocial, Emoji: "🐦", Label: "推特/X", Type: model.AggTypeSelect, Rules: []string{"geosite:twitter", "geoip:twitter"}},
 	{ID: "meta", Category: AggCatSocial, Emoji: "📘", Label: "Meta 系", Desc: "Facebook、Instagram", Type: model.AggTypeSelect, Rules: []string{"geosite:facebook", "geosite:instagram", "geosite:whatsapp", "geoip:facebook"}},
-	{ID: "discord", Category: AggCatSocial, Emoji: "🎙️", Label: "Discord", Desc: "Discord 语音聊天", Type: model.AggTypeSelect, Rules: []string{"geosite:discord"}},
+	{ID: "discord", Category: AggCatSocial, Emoji: "🎙️", Label: "Discord", Type: model.AggTypeSelect, Rules: []string{"geosite:discord"}},
 	{ID: "social", Category: AggCatSocial, Emoji: "💬", Label: "其他社交", Desc: "TikTok、Line、Reddit", Type: model.AggTypeSelect, Rules: []string{"geosite:tiktok", "geosite:line", "geosite:reddit", "geosite:linkedin", "geosite:snap", "geosite:pinterest", "geosite:tumblr"}},
 
 	// 流媒体
-	{ID: "netflix", Category: AggCatMedia, Emoji: "🎬", Label: "奈飞", Desc: "Netflix 视频", Type: model.AggTypeSelect, Rules: []string{"geosite:netflix", "geoip:netflix"}},
-	{ID: "disney", Category: AggCatMedia, Emoji: "🏰", Label: "迪士尼+", Desc: "Disney+ 视频", Type: model.AggTypeSelect, Rules: []string{"geosite:disney"}},
+	{ID: "netflix", Category: AggCatMedia, Emoji: "🎬", Label: "奈飞", Desc: "Netflix", Type: model.AggTypeSelect, Rules: []string{"geosite:netflix", "geoip:netflix"}},
+	{ID: "disney", Category: AggCatMedia, Emoji: "🏰", Label: "迪士尼+", Type: model.AggTypeSelect, Rules: []string{"geosite:disney"}},
 	{ID: "western", Category: AggCatMedia, Emoji: "📺", Label: "欧美流媒体", Desc: "HBO、Hulu、Prime Video", Type: model.AggTypeSelect, Rules: []string{"geosite:hbo", "geosite:hulu", "geosite:primevideo", "geosite:apple-tvplus", "geosite:spotify", "geosite:twitch", "geosite:dazn"}},
 	{ID: "asian", Category: AggCatMedia, Emoji: "🎌", Label: "亚洲流媒体", Desc: "巴哈姆特、Abema、Viu、KKTV 等", Type: model.AggTypeSelect, Rules: []string{"geosite:bahamut", "geosite:biliintl", "geosite:niconico", "geosite:abema", "geosite:viu", "geosite:kktv"}},
 
 	// 游戏平台
-	{ID: "steam", Category: AggCatGame, Emoji: "🎮", Label: "Steam", Desc: "Steam 游戏平台", Type: model.AggTypeSelect, Rules: []string{"geosite:steam"}},
+	{ID: "steam", Category: AggCatGame, Emoji: "🎮", Label: "Steam", Type: model.AggTypeSelect, Rules: []string{"geosite:steam"}},
 	{ID: "pcgames", Category: AggCatGame, Emoji: "🖥️", Label: "PC 游戏", Desc: "Epic、EA、Ubisoft、GOG", Type: model.AggTypeSelect, Rules: []string{"geosite:epicgames", "geosite:ea", "geosite:ubisoft", "geosite:blizzard", "geosite:gog", "geosite:riot"}},
 	{ID: "console", Category: AggCatGame, Emoji: "🎯", Label: "主机游戏", Desc: "PlayStation、Xbox", Type: model.AggTypeSelect, Rules: []string{"geosite:playstation", "geosite:xbox", "geosite:nintendo"}},
 
@@ -121,16 +147,16 @@ var AggregateModules = []AggregateModule{
 	{ID: "crypto", Category: AggCatFinance, Emoji: "₿", Label: "加密货币", Desc: "Binance 等", Type: model.AggTypeSelect, Rules: []string{"geosite:binance"}},
 
 	// 其他
-	{ID: "gscholar", Category: AggCatOther, Emoji: "🎓", Label: "谷歌学术", Desc: "Google Scholar 学术搜索", Type: model.AggTypeSelect, Rules: []string{"geosite:google-scholar"}},
+	{ID: "gscholar", Category: AggCatOther, Emoji: "🎓", Label: "谷歌学术", Type: model.AggTypeSelect, Rules: []string{"geosite:google-scholar"}},
 	{ID: "edu", Category: AggCatOther, Emoji: "📚", Label: "教育学术", Desc: "Coursera、Udemy、学术资源等", Type: model.AggTypeSelect, Rules: []string{"geosite:category-scholar-!cn", "geosite:coursera", "geosite:udemy", "geosite:edx", "geosite:khanacademy", "geosite:wikimedia"}},
 	{ID: "news", Category: AggCatOther, Emoji: "📰", Label: "新闻资讯", Desc: "BBC、CNN、NYT、Bloomberg 等", Type: model.AggTypeSelect, Rules: []string{"geosite:bbc", "geosite:cnn", "geosite:nytimes", "geosite:wsj", "geosite:bloomberg"}},
 	{ID: "shopping", Category: AggCatOther, Emoji: "🛒", Label: "海淘购物", Desc: "Amazon、eBay", Type: model.AggTypeSelect, Rules: []string{"geosite:amazon", "geosite:ebay"}},
-	{ID: "porn", Category: AggCatOther, Emoji: "🔞", Label: "成人内容", Desc: "成人网站（默认关闭）", Type: model.AggTypeSelect, Rules: []string{"geosite:category-porn"}},
+	{ID: "porn", Category: AggCatOther, Emoji: "🔞", Label: "成人内容", Type: model.AggTypeSelect, Rules: []string{"geosite:category-porn"}},
 
 	// 核心组, after the services
-	{ID: "private", Category: AggCatCore, Emoji: "🏠", Label: "私有网络", Desc: "局域网和私有IP直连", Type: model.AggTypeDirectFirst, Rules: []string{"geosite:private", "geoip:private"}},
-	{ID: "cn", Category: AggCatCore, Emoji: "🔒", Label: "国内服务", Desc: "国内网站和服务直连", Type: model.AggTypeDirectFirst, Rules: []string{"geosite:geolocation-cn", "geoip:cn"}, Tail: []string{"geosite:cn"}},
-	{ID: "global", Category: AggCatCore, Emoji: "🌍", Label: "非中国", Desc: "非中国域名走代理", Type: model.AggTypeSelect, Rules: []string{"geosite:geolocation-!cn"}},
+	{ID: "private", Category: AggCatCore, Emoji: "🏠", Label: "私有网络", Desc: "局域网和私有 IP", Type: model.AggTypeDirectFirst, Rules: []string{"geosite:private", "geoip:private"}},
+	{ID: "cn", Category: AggCatCore, Emoji: "🔒", Label: "国内服务", Type: model.AggTypeDirectFirst, Rules: []string{"geosite:geolocation-cn", "geoip:cn"}, Tail: []string{"geosite:cn"}},
+	{ID: "global", Category: AggCatCore, Emoji: "🌍", Label: "非中国", Desc: "国外域名", Type: model.AggTypeSelect, Rules: []string{"geosite:geolocation-!cn"}},
 	{ID: AggModFinal, Category: AggCatCore, Emoji: "🐟", Label: "漏网之鱼", Desc: "未匹配到任何规则的流量", Type: model.AggTypeSelect, Required: true},
 }
 
@@ -195,10 +221,10 @@ type AggregateTemplate struct {
 
 // The built-in templates.
 var AggregateTemplates = []AggregateTemplate{
-	{ID: "lite", Label: "精简版", Desc: "基础代理组 + 国内外分流", Modules: []string{"select", "auto", "ads", "private", "cn", "global", "final"}},
-	{ID: "standard", Label: "标准版", Desc: "完整代理组 + 常用规则", Modules: []string{"select", "auto", "ads", "private", "cn", "global", "final",
+	{ID: "lite", Label: "精简版", Desc: "广告拦截、国内外分流", Modules: []string{"select", "auto", "ads", "private", "cn", "global", "final"}},
+	{ID: "standard", Label: "标准版", Desc: "另加 AI、YouTube、Telegram 等常用服务", Modules: []string{"select", "auto", "ads", "private", "cn", "global", "final",
 		"ai", "youtube", "google", "microsoft", "apple", "telegram", "github"}},
-	{ID: "full", Label: "完整版", Desc: "全部功能 + 扩展规则集", Modules: []string{"select", "auto", "ads", "private", "cn", "global", "final",
+	{ID: "full", Label: "完整版", Desc: "另加流媒体、社交、游戏、金融等", Modules: []string{"select", "auto", "ads", "private", "cn", "global", "final",
 		"ai", "youtube", "google", "microsoft", "apple", "telegram", "twitter", "meta", "discord", "social",
 		"netflix", "disney", "western", "asian", "steam", "pcgames", "console", "github", "cloud", "dev", "storage",
 		"paypal", "crypto", "edu", "news", "shopping"}},

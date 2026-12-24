@@ -24,6 +24,8 @@ import (
 //     its streams by it).
 //   - SetShortcut(action, acc): registers a global shortcut in the serving
 //     process, which holds them (hotkey.Registrar of the settings page).
+//   - TrayDark(): whether the menu bar the tray's icon is on is dark, for the
+//     settings page's preview of it.
 //   - CacheUsage(), CleanCaches(): the optional cache API (设置 › 数据).
 
 // Host is what the window ops need of the serving process.
@@ -36,6 +38,13 @@ type Host interface {
 	SetBackground(hidden bool)
 	Quit()
 	SetShortcut(action, acc string) error
+}
+
+// TrayHost is the optional side of a Host that has the tray.
+type TrayHost interface {
+	// TrayDark reports whether the bar the tray's icon is on is dark; known
+	// is false while there is no tray.
+	TrayDark() (dark, known bool)
 }
 
 // AttachResult is what AttachUI returns.
@@ -102,6 +111,16 @@ func init() {
 			_ = json.Unmarshal(args[0], &action)
 			_ = json.Unmarshal(args[1], &acc)
 			return []any{}, s.o.Host.SetShortcut(action, acc)
+		})
+	windowOp("TrayDark", "TrayDark reports whether the bar the tray's icon is on is dark, and whether that is known.",
+		nil, []string{"bool", "bool"}, false,
+		func(s *Server, _ *session, _ []json.RawMessage) (any, error) {
+			h, ok := s.o.Host.(TrayHost)
+			if !ok {
+				return []any{false, false}, nil
+			}
+			dark, known := h.TrayDark()
+			return []any{dark, known}, nil
 		})
 	windowOp("CacheUsage", "CacheUsage reports the caches on disk (设置 › 数据); empty when the service has none.",
 		nil, []string{"[]app.CacheItem"}, false,

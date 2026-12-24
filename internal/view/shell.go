@@ -16,7 +16,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
@@ -48,7 +47,7 @@ const (
 	// 1080p display leaves about 670, and without the traffic lights the
 	// sidebar fits in less.
 	MinHeightWindows = 600
-	SidebarWidth     = 200
+	SidebarWidth     = env.SidebarWidth
 )
 
 // FitWorkArea returns the default window size clamped to the work area
@@ -84,11 +83,12 @@ type Options struct {
 	// global shortcut there.
 	Remote      bool
 	SetShortcut func(action, acc string) error
-	// Phone: the app runs on a phone (iOS or Android), one screen in the
-	// system VPN's place of the system proxy and TUN (main_phone.go): the
-	// shell draws a top bar and a bar of tabs (shell_phone.go) and the
-	// pages lay out in one column (env.Env.Phone, docs/phone-ui.md).
-	Phone bool
+	// Mobile: the app runs on iOS or Android, with the system VPN in place
+	// of the system proxy and TUN (main_phone.go). The window's size then
+	// picks the layout at every frame (env.FormFor): on a phone a top bar
+	// and a bar of tabs (shell_phone.go) around pages of one column
+	// (env.Env.Phone, docs/phone-ui.md), on a tablet the desktop's pages.
+	Mobile bool
 }
 
 // pageView is what every page package exports.
@@ -107,8 +107,9 @@ var (
 	phoneShellTopics = []app.Topic{app.TopicStatus, app.TopicNotice, app.TopicSettings}
 )
 
+// baseTopics follows the layout shown; safe from any goroutine.
 func (s *Shell) baseTopics() []app.Topic {
-	if s.opts.Phone {
+	if s.phoneForm.Load() {
 		return phoneShellTopics
 	}
 	return shellTopics
@@ -131,10 +132,17 @@ type Shell struct {
 	pagesMu sync.RWMutex
 	pages   map[env.Page]pageView
 
-	// topics are the topics that rebuild each page (nil: all), populated
-	// lazily as pages are created; shown is the page shown, for onChange.
+	// topics are the topics each page reads (nil: all), populated lazily
+	// as pages are created; the shell's own (baseTopics) come on top.
+	// shown is the page shown, for onChange.
 	topics map[env.Page]map[app.Topic]bool
 	shown  atomic.Value // env.Page
+
+	// form and nav are the layout of the last frame (setForm). UI thread;
+	// phoneForm says form is a phone's, for other goroutines.
+	form      env.Form
+	nav       env.Nav
+	phoneForm atomic.Bool
 
 	mu      sync.Mutex
 	pending []func()
@@ -145,6 +153,9 @@ type Shell struct {
 	// toastSwipe is how far a finger moved each toast it drags, by toast
 	// ID (shell_toast.go). UI thread.
 	toastSwipe map[string]float32
+	// undoToasts are the toasts showing that offer 撤销, by ID, and whether
+	// that is over (env.Note.Over). UI thread.
+	undoToasts map[string]func() bool
 	notices    []app.Notice
 
 	asked []*confirmReq // confirmations asked from any goroutine, under mu (ask)
@@ -181,14 +192,17 @@ type Shell struct {
 	detail     *detailReq // 「查看详情」 dialog of an error toast
 	detailOpen bool
 	// The update notes dialog (shell_update_dialog.go): whether it is
-	// open, the Markdown view's options of its notes, and what opens a
-	// link (nil: the system's browser; tests replace it).
+	// open, and what opens a link (nil: the system's browser; tests
+	// replace it).
 	updOpen bool
-	updMD   *markdown.Options
 	openURL func(url string)
 	// The long-text dialogs enlarged to the window (env.ExpandButton);
 	// kept across dialogs, as a user who wanted the room once will again.
 	detailBig, invalidBig, consentBig bool
+
+	// appearance gives the app an appearance ("system", "light", "dark"):
+	// ApplyAppearance from Attach on, replaced in tests.
+	appearance func(string)
 
 	// notify shows a system notification; mygo by default, replaced in tests.
 	notify func(title, body string, onClick func())
@@ -202,10 +216,8 @@ type Shell struct {
 	sbCap      model.CaptureStatus
 
 	// On a phone (shell_phone.go): phoneHub shows 设置's list in place of
-	// the page, actSeg is 活动's segment, scrolls the pages' scroll states
-	// for the large titles.
+	// the page, scrolls holds the pages' scroll states for the large titles.
 	phoneHub bool
-	actSeg   int
 	scrolls  map[env.Page]*ui.ScrollState
 }
 
@@ -235,6 +247,7 @@ func New(api app.API, opts Options) *Shell {
 		},
 		Run:     s.run,
 		RunThen: s.runThen,
+		Go:      s.goDo,
 		Confirm: s.ask,
 		Redraw:  s.Redraw,
 
@@ -243,13 +256,22 @@ func New(api app.API, opts Options) *Shell {
 		Windows:    opts.Windows,
 		Linux:      opts.Linux,
 		Elevated:   opts.Elevated,
-		Phone:      opts.Phone,
-		Kit:        newKit(opts.Phone),
 
 		SetGlobalShortcut: s.SetGlobalShortcut,
 		OpenFeedback:      func() { s.OpenFeedback("") },
+		Look: &env.LookChange{Post: s.onUI, Stored: func() { s.onUI(func() { s.followLook(true) }) }, Bars: s.holdBars, AtOnce: !opts.Mobile, Apply: func(appearance string) {
+			if s.appearance != nil {
+				s.appearance(appearance)
+			}
+		}},
 	}
-	if env.PhoneUI && opts.Phone {
+	// The first frame knows the window's size; until then a mobile window is
+	// a phone's, the more frequent.
+	s.setForm(env.FormFor(opts.Mobile, 0, 0))
+	if opts.Mobile {
+		env.SetHaptics(!api.UIState().HapticsOff) // 设置 › 常规 › 触感反馈
+	}
+	if env.PhoneUI && opts.Mobile {
 		s.env.PhoneScroll = s.phoneScroll
 	}
 	if !opts.Sync {
@@ -347,11 +369,7 @@ func (s *Shell) getPage(id env.Page) pageView {
 	}
 	var topicSet map[app.Topic]bool
 	if tp, ok := created.(topicPage); ok {
-		base := s.baseTopics()
-		topicSet = make(map[app.Topic]bool, len(base)+len(tp.Topics()))
-		for _, t := range base {
-			topicSet[t] = true
-		}
+		topicSet = make(map[app.Topic]bool, len(tp.Topics()))
 		for _, t := range tp.Topics() {
 			topicSet[t] = true
 		}
@@ -383,6 +401,10 @@ func (s *Shell) Attach(win *mygo.Window) {
 	if s.notify == nil {
 		s.notify = systemNotify
 	}
+	if s.appearance == nil {
+		s.appearance = ApplyAppearance
+	}
+	s.env.StoredLook() // known from now on, should the service go
 	// Idle work follows the window: data frames come slower while it is
 	// not focused, and the service slows its streams while it is hidden
 	// or minimized (app.Service.SetBackground). Nothing draws at all
@@ -406,6 +428,14 @@ func (s *Shell) SetBackground(hidden bool) { s.setBackground(hidden) }
 // hold caches for drawing (a page's Hidden method) when it goes out of
 // sight, so that they free them until the window shows again.
 func (s *Shell) setBackground(hidden bool) {
+	if hidden && s.env != nil {
+		// No one is there to take a deletion back, and a phone may end the
+		// app without a word.
+		s.env.FlushUndo()
+	}
+	if hidden && s.env != nil && s.env.Look.Busy() {
+		s.onUI(s.env.Look.Stop) // a phone's window does not say that it is hidden
+	}
 	wasHidden := s.hidden.Swap(hidden)
 	if b, ok := s.api.(interface{ SetBackground(bool) }); ok {
 		b.SetBackground(hidden)
@@ -438,9 +468,30 @@ func (s *Shell) setBackground(hidden bool) {
 // it is saved.
 const uiStateDelay = 500 * time.Millisecond
 
-// Close unregisters the shell from the API and saves what the pages
-// still had to remember.
+// undoWait is the longest quitting waits for the deletions being committed.
+// A page's next job waits as long as they take. A variable for the tests.
+var undoWait = 3 * time.Second
+
+// CommitUndo commits the deletions still waiting, and an appearance just
+// chosen, and waits for them, undoWait at most: for a quit that ends the
+// service before the window closes. Not on the UI thread.
+func (s *Shell) CommitUndo() { s.commit()() }
+
+// commit begins to commit what CommitUndo tells; wait waits for it.
+func (s *Shell) commit() (wait func()) {
+	s.env.FlushUndo()
+	s.env.FlushLook()
+	return func() {
+		end := time.Now().Add(undoWait)
+		s.env.WaitUndo(undoWait)
+		s.env.WaitLook(time.Until(end))
+	}
+}
+
+// Close unregisters the shell from the API, commits the deletions still
+// waiting and saves what the pages still had to remember.
 func (s *Shell) Close() {
+	defer s.commit()()
 	if s.off != nil {
 		s.off()
 	}
@@ -475,9 +526,9 @@ func (s *Shell) Redraw() {
 // each frame builds the whole page. The first change after a quiet spell
 // draws at once; the rest of the window waits for the next slot.
 const (
-	redrawActive      = 250 * time.Millisecond
-	redrawActivePhone = 500 * time.Millisecond
-	redrawIdle        = time.Second
+	redrawActive       = 250 * time.Millisecond
+	redrawActiveMobile = 500 * time.Millisecond // on a battery
+	redrawIdle         = time.Second
 )
 
 // redrawData asks for a frame for a change of the service's data, rate
@@ -487,8 +538,8 @@ func (s *Shell) redrawData() {
 		return
 	}
 	gap := redrawActive
-	if s.opts.Phone {
-		gap = redrawActivePhone
+	if s.opts.Mobile {
+		gap = redrawActiveMobile
 	}
 	if !s.active.Load() {
 		gap = redrawIdle
@@ -558,11 +609,13 @@ func (s *Shell) onChange(t app.Topic) {
 			// on the next frame, the tray rebuilds below.
 			i18n.SetLang(lang)
 		}
-		if s.win != nil { // mygo's theme needs the running app; tests have none
-			appearance, language := set.Appearance, set.Language
+		if s.appearance != nil {
+			s.onUI(func() { s.followLook(false) })
+		}
+		if s.win != nil { // mygo's locale needs the running app; tests have none
+			language := set.Language
 			title := i18n.T("澜流 Lanflow")
 			s.onUI(func() {
-				ApplyAppearance(appearance)
 				ApplyLanguage(language)
 				if s.win != nil {
 					s.win.SetTitle(title)
@@ -599,13 +652,13 @@ func (s *Shell) wants(t app.Topic) bool {
 	set, ok := s.topics[page]
 	pv := s.pages[page]
 	s.pagesMu.RUnlock()
-	if !ok {
+	if !ok || slices.Contains(s.baseTopics(), t) {
 		return true
 	}
 	if !set[t] {
 		return false
 	}
-	if g, ok := pv.(topicGate); ok && !slices.Contains(s.baseTopics(), t) {
+	if g, ok := pv.(topicGate); ok {
 		return g.Wants(t)
 	}
 	return true
@@ -644,10 +697,22 @@ func (s *Shell) run(job func() error, okMsg string) {
 		s.Redraw()
 	}
 	if s.opts.Sync {
-		do()
+		do() // the commits are done, or this is one of them
 		return
 	}
-	go do()
+	go func() {
+		s.env.WaitUndo(0)
+		do()
+	}()
+}
+
+// goDo is Env.Go: fn off the UI thread, or at once with Sync.
+func (s *Shell) goDo(fn func()) {
+	if s.opts.Sync {
+		fn()
+		return
+	}
+	go fn()
 }
 
 // runThen is Env.RunThen: the job off the UI thread, done on it (post).
@@ -672,6 +737,7 @@ func (s *Shell) runThen(job func() error, done func(err error)) {
 		return
 	}
 	go func() {
+		s.env.WaitUndo(0)
 		err := job()
 		s.onUI(func() { finish(err) })
 	}()
@@ -706,7 +772,7 @@ func (s *Shell) navigate(p env.Page, arg string) {
 	_ = s.getPage(p)
 	s.page = p
 	s.shown.Store(p)
-	if env.PhoneUI && s.opts.Phone {
+	if env.PhoneUI && s.opts.Mobile { // on a tablet too: it may turn into a phone
 		s.phoneNavigate(p)
 	}
 	if arg != "" {
@@ -762,7 +828,7 @@ func (s *Shell) HiddenToTray() {
 		where = i18n.T("菜单栏")
 	}
 	if s.notify != nil {
-		s.notify(i18n.Tf("澜流仍在%s运行", where), i18n.Tf("点击%s图标可以打开窗口或退出澜流。", where), nil)
+		s.notify(i18n.Tf("澜流仍在%s运行", where), i18n.T("点击图标可打开窗口或退出"), nil)
 	}
 }
 
@@ -770,6 +836,9 @@ func (s *Shell) HiddenToTray() {
 // the window up. Notifications need the running, packaged app, so failures
 // are only logged.
 func systemNotify(title, body string, onClick func()) {
+	if nativeNotify(title, body, onClick) {
+		return
+	}
 	n := mygo.NewNotification(mygo.NotificationOptions{Title: title, Body: body})
 	n.OnClick(func() {
 		if onClick != nil {
@@ -802,6 +871,50 @@ func (s *Shell) systemNotice(n app.Notice) {
 	})
 }
 
+// followLook gives the app the appearance stored, unless the user chose
+// another that is still to be stored: until then the settings tell the old
+// one. Once it is, or could not be, they count, as another window may have
+// changed them meanwhile. Where they cannot be read, the window stays as it
+// is, but after a choice (chosen), which goes back to the one before.
+func (s *Shell) followLook(chosen bool) {
+	if s.appearance == nil || s.env.LookUnsaved() {
+		return
+	}
+	if a, read := s.env.StoredLook(); read || chosen && a != "" {
+		s.appearance(a)
+	}
+}
+
+// phoneBars are the system's bars on a phone. They follow ApplyAppearance, but
+// while a change of the look spreads (LookChange.Bars) the picture under them.
+var phoneBars struct {
+	sync.Mutex
+	held  bool
+	style mygo.BarStyle // ApplyAppearance's; empty follows the appearance
+}
+
+// holdBars is LookChange.Bars.
+func (s *Shell) holdBars(l *env.Look) {
+	if !s.opts.Mobile || s.win == nil {
+		return
+	}
+	phoneBars.Lock()
+	phoneBars.held = l != nil
+	style := phoneBars.style
+	phoneBars.Unlock()
+	switch {
+	case l == nil:
+		if style == "" {
+			style = mygo.BarStyleAuto
+		}
+	case l.Dark:
+		style = mygo.BarStyleLight
+	default:
+		style = mygo.BarStyleDark
+	}
+	mygo.SystemBars.SetStyle(style)
+}
+
 // ApplyAppearance applies the appearance setting ("system", "light", "dark").
 func ApplyAppearance(appearance string) {
 	var barStyle mygo.BarStyle
@@ -817,8 +930,15 @@ func ApplyAppearance(appearance string) {
 		barStyle = mygo.BarStyleAuto
 	}
 	if runtime.GOOS == "android" {
-		mygo.SystemBars.SetStyle(barStyle)
+		phoneBars.Lock()
+		phoneBars.style = barStyle
+		held := phoneBars.held
+		phoneBars.Unlock()
+		if !held {
+			mygo.SystemBars.SetStyle(barStyle)
+		}
 	}
+	keepAppearance(appearance)
 }
 
 // ApplyLanguage makes MyGo's own strings (its controls, menus and dialogs)
@@ -843,61 +963,48 @@ func ApplyOpenAtLogin(open bool) {
 
 // ---- the view ----
 
-// View draws the whole window.
+// setForm lays the window out as form, with its navigation as nav says. The
+// pages, their state and the dialogs open stay as they are.
+func (s *Shell) setForm(form env.Form, nav env.Nav) {
+	if s.env.Kit != nil && form == s.form && nav == s.nav {
+		return
+	}
+	s.form, s.nav = form, nav
+	s.env.SetForm(form)
+	s.env.Kit = newKit(s.env.Phone)
+	s.phoneForm.Store(s.env.Phone)
+	// A phone's 活动 › 地图 shows 概览's map over the page behind it.
+	s.shown.Store(s.page)
+}
+
+// View draws the whole window, laid out for its size now: a tablet turned,
+// a split view narrowed or a phone unfolded changes the layout, not what is
+// shown.
 func (s *Shell) View(c *ui.Context) {
-	if env.PhoneUI && s.opts.Phone {
+	w, h := c.Size()
+	s.setForm(env.FormFor(s.opts.Mobile, w, h))
+	env.ApplyThemeAs(c, s.form, s.env.Look.Frame(c))
+	c.SetMenuPresentation(ui.PopoverMenus)
+	if env.PhoneUI && s.env.Phone {
 		s.phoneView(c)
 		return
 	}
-	if th := *c.Theme(); !th.Dark {
-		// Small secondary text on a group's surface: 4.4:1 as the theme
-		// has it, 4.8:1 so.
-		th.TextMuted = th.TextMuted.Mix(th.Text, 0.08)
-		c.SetTheme(&th)
-	}
-	t := c.Theme()
+	k := env.Tokens(c)
 	s.drain(c)
 	st := s.api.Status()
-	vib := c.Vibrancy()
-	if vib {
-		c.Root().Background(ui.Transparent)
-	}
-	bar := c.TitleBar()
-	root := ui.Row(c).Fill().AlignItems(ui.Stretch)
+	root := ui.Row(c).Fill().AlignItems(ui.Stretch).Background(k.Bg)
 	root.Children(func() {
-		side := ui.Column(c).Width(SidebarWidth).Shrink(0)
-		if !vib {
-			side.Background(t.Surface)
+		s.sideNav(c, st)
+		content := ui.Column
+		if s.opts.Mobile {
+			// Keyed as the phone's page is (phoneView): a page keeps its
+			// scroll positions and focus as the layout changes.
+			content = func(c *ui.Context) ui.Element { return ui.Column(c.Key("phone:" + string(s.page))) }
 		}
-		side.Children(func() {
-			// The strip around the window controls drags the window, as a
-			// title bar does (double-click zooms or minimizes per the system).
-			// A newer version found shows NEW at its end, level with the
-			// controls; the badge takes its own clicks (updateBadge). Without
-			// a drawn title bar the strip is a 10 pt gap, and NEW goes on a
-			// line of its own above the search field.
-			newVer := s.newVersion()
-			strip := ui.Row(c).Height(10).Shrink(0)
-			if bar.Height > 0 {
-				strip.Height(max(bar.Height, 52)).DragWindow().Label(i18n.T("标题栏")).Justify(ui.End).AlignItems(ui.Start)
-				if newVer != "" {
-					strip.Children(func() {
-						ui.Row(c).Height(bar.Height).AlignItems(ui.Center).Padding(0, 12, 0, 0).Children(func() {
-							s.updateBadge(c, newVer)
-						})
-					})
-				}
-			} else if newVer != "" {
-				ui.Row(c).Shrink(0).Justify(ui.End).Padding(0, 10, 6, 10).Children(func() {
-					s.updateBadge(c, newVer)
-				})
-			}
-			s.searchButton(c)
-			s.sidebar(c, st, vib)
-			s.statusBar(c, st)
-		})
-		ui.Box(c).Width(1).Background(t.Border).Shrink(0)
-		ui.Column(c).Grow(1).Background(t.Background).Clip().Children(func() {
+		// The clip reaches the window's edge, not what a tablet's system draws
+		// over it: MyGo has what scrolls run on under that.
+		_, _, bottom, _ := c.SafeArea()
+		content(c).Grow(1).Background(k.Bg).Clip().Margin(0, 0, -bottom, 0).Padding(0, 0, bottom, 0).Children(func() {
 			if p := s.getPage(s.page); p != nil {
 				p.View(c)
 			}
@@ -910,9 +1017,32 @@ func (s *Shell) View(c *ui.Context) {
 		s.dropOverlay(c)
 	}
 	s.shortcuts(c)
+	// Android's back, as on a phone (phoneView): on 概览 it is left to the
+	// system, which leaves the app.
+	if s.opts.Mobile && s.page != env.Overview && c.Shortcut(0, ui.KeyBack) {
+		s.tabletBack()
+	}
 	s.dialogs(c, st)
 	s.paletteDialog(c)
 	s.toastView(c)
+}
+
+// tabletBack goes back one step on a tablet: from what the page opened over
+// its list, then to 概览.
+func (s *Shell) tabletBack() {
+	switch s.page {
+	case env.Conns, env.Aggregate:
+		// A connection's detail and the editor show on a tablet as well; what
+		// other pages push shows on a phone only.
+		if st, ok := s.getPage(s.page).(env.PhoneStack); ok {
+			if _, _, open := st.PhoneSub(); open {
+				st.PhonePop()
+				s.Redraw()
+				return
+			}
+		}
+	}
+	s.navigate(env.Overview, "")
 }
 
 // drain runs what other goroutines queued: pending functions, toasts and
@@ -933,8 +1063,8 @@ func (s *Shell) drain(c *ui.Context) {
 	}
 	if !s.recoveryHit {
 		s.recoveryHit = true
-		// A phone has no system proxy left to recover (docs/phone-ui.md).
-		if !s.opts.Phone && s.api.Status().PendingRecovery {
+		// iOS and Android have no system proxy to recover (docs/phone-ui.md).
+		if !s.opts.Mobile && s.api.Status().PendingRecovery {
 			s.recovery = true
 		}
 	}
@@ -949,11 +1079,24 @@ func (s *Shell) showToast(c *ui.Context, n env.Note) {
 		s.noteCount = map[string]int{}
 	}
 	s.noteCount[key]++
+	if n.Over != nil {
+		s.noteCount[key] = 1 // 撤销 and deleted again
+		if s.undoToasts == nil {
+			s.undoToasts = map[string]func() bool{}
+		}
+		s.undoToasts[key] = n.Over
+	}
 	tt := ui.Toast{
 		ID: key, Title: n.Title, Timeout: n.Level.Timeout(),
 		Action: n.Action, OnAction: n.OnAction,
-		Data:    noteLook{level: n.Level, count: s.noteCount[key]},
-		OnClose: func() { delete(s.noteCount, key) },
+		Data: noteLook{count: s.noteCount[key]},
+		OnClose: func() {
+			delete(s.noteCount, key)
+			delete(s.undoToasts, key)
+			if n.OnClose != nil {
+				n.OnClose()
+			}
+		},
 	}
 	if n.Level != env.Attention || n.Action != "" {
 		tt.Description = n.Detail
@@ -978,7 +1121,7 @@ func (s *Shell) handleNotice(c *ui.Context, n app.Notice) {
 		nn := n
 		s.invalid, s.invalidOpen = &nn, true
 	case "recovery":
-		s.recovery = !s.opts.Phone
+		s.recovery = !s.opts.Mobile
 	case "crash-report":
 		s.crashNotice()
 	case "error":

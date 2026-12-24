@@ -21,10 +21,10 @@ macOS · Windows · Linux · Android
 ## 特点
 
 - **关窗不断网**：代理、订阅更新和统计由后台服务负责，关掉窗口后界面进程退出、释放内存，连接不受影响。
-- **看得见流量去哪**：3D 地球出口图显示请求流向和实时速度，连接页把来源、进程、规则、代理组、节点和目标连成拓扑图。
+- **看得见流量去哪**：出口图在地球上画出流量从你这里到各个出口的路线，并列出每条的速度和延迟；连接页把来源、进程、规则、代理组、节点和目标连成拓扑图。
 - **订阅与聚合**：订阅链接、文件或拖入导入，自动更新，按 Wi-Fi 切换；多个订阅、配置和节点链接可以在本机合并成一个。
 - **规则好上手**：从连接直接添加规则，查看命中统计，临时停用，测试某个地址会走哪条规则。
-- **统计与检测**：按设备、域名、进程、规则等统计流量；一页查 DNS / IPv6 / WebRTC 泄漏、出口 IP 的归属与风险评分、服务解锁。
+- **统计与检测**：按设备、域名、进程、规则、出口等统计流量；一页查 DNS / IPv6 / WebRTC 泄漏、出口 IP 的归属与风险评分、服务解锁。
 - **不影响其他软件**：关闭系统代理后恢复原来的设置；兼容深信服 aTrust，内置 Tailscale 节点。
 - **多设备同步**：配置保存为一个 `lanflow.yaml`，放进 iCloud 或任意同步盘即可共用，订阅链接和密码存在系统钥匙串。
 - **可以交给 AI agent**：自带 MCP 服务和 `lanflow ctl` 命令行，权限分级，可撤销，有审计记录。
@@ -39,7 +39,7 @@ macOS · Windows · Linux · Android
 | 系统要求 | 12 及以上 | 10 / 11，64 位 | x64 / arm64 | 10 及以上，arm64 |
 | 系统代理 | ✅ | ✅ | GNOME | — |
 | TUN | ✅ | ✅ | 暂不支持 | 系统 VPN |
-| 应用内更新 | ✅ | ✅ | 仅安装脚本方式 | — |
+| 应用内更新 | ✅ | ✅ | 仅安装脚本方式 | ✅ |
 
 Linux 版为第一期，尚未在真实桌面上验证，详见 [docs/linux.md](docs/linux.md)；安卓版详见 [docs/phone-android.md](docs/phone-android.md)。
 
@@ -70,7 +70,7 @@ xattr -dr com.apple.quarantine /Applications/Lanflow.app
 curl -fsSL https://github.com/Owlbay/lanflow/releases/latest/download/install.sh | sh
 ```
 
-**Android**：需允许浏览器或文件管理器「安装未知应用」。应用内不检查更新，新版本下载后直接覆盖安装。
+**Android**：需允许浏览器或文件管理器「安装未知应用」。之后可在「设置 › 常规 › 关于」检查、下载并安装更新。
 
 ### 验证下载
 
@@ -118,7 +118,7 @@ gh attestation verify lanflow-<版本>-arm64.dmg --repo Owlbay/lanflow
 | 日志在哪、怎么导出诊断信息 | [日志与诊断](docs/logs.md) |
 | 还有哪些没做好或没验证 | [已知限制](docs/limitations.md) |
 
-设计与实现：[设计文档](docs/design.md)、[可交互原型](docs/prototype/index.html)、[架构](docs/architecture.md)、[后台服务与本机接口](docs/service-split.md)、[规则、覆写与 DNS](docs/advanced.md)、[出口地图](docs/exit-map.md)、[反馈上报接口](docs/feedback-api.md)。
+设计与实现：[设计文档](docs/design.md)、[早期的可交互原型](docs/prototype/index.html)（已过时）、[架构](docs/architecture.md)、[后台服务与本机接口](docs/service-split.md)、[规则、覆写与 DNS](docs/advanced.md)、[出口地图](docs/exit-map.md)、[反馈上报接口](docs/feedback-api.md)。
 
 ## 参与开发
 

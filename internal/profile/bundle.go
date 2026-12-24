@@ -207,6 +207,12 @@ func (s *Store) applyBundleItem(it BundleItem, newID string) error {
 		sub := st.bundleTarget(p.Sub, id, newID != "")
 		sub.Source = model.SourceAggregate
 		_, existed := st.get(id)
+		// The language never changes, so an item without one, of a
+		// subscription that has one here, went through a version that does
+		// not know it: the groups keep their names.
+		if cur, ok := st.aggregateSpec(id); ok && p.Spec.Lang == "" {
+			p.Spec.Lang = cur.Lang
+		}
 		if _, err := st.put(sub); err != nil {
 			return err
 		}

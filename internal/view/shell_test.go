@@ -2,8 +2,12 @@ package view
 
 import (
 	"errors"
+	"fmt"
+	"image"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -14,6 +18,7 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/subs"
@@ -21,11 +26,16 @@ import (
 
 func newTest(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) {
 	t.Helper()
+	return newShell(t, ui.NewTester)
+}
+
+func newShell(t *testing.T, open newTester) (*fake.Fake, *Shell, *ui.Tester) {
+	t.Helper()
 	api := fake.NewInstant()
 	s := New(api, Options{Mac: true, Sync: true})
 	t.Cleanup(s.Close)
 	s.getPage(env.Subs).(*subs.Page).SetAsync(func(fn func()) { fn() }, func() (string, bool) { return "/tmp/test-config.yaml", true })
-	tt := ui.NewTester(s.View, DefaultWidth, DefaultHeight)
+	tt := open(s.View, DefaultWidth, DefaultHeight)
 	return api, s, tt
 }
 
@@ -90,7 +100,7 @@ func TestSidebarNavigation(t *testing.T) {
 		t.Fatalf("after clicking 设置: page %s", s.Page())
 	}
 	// The status bar goes back to the overview.
-	click(t, tt, "运行中 · 规则")
+	click(t, tt, "规则模式")
 	if s.Page() != env.Overview {
 		t.Fatalf("status bar click: page %s", s.Page())
 	}
@@ -101,7 +111,7 @@ func TestSidebarNavigation(t *testing.T) {
 }
 
 func TestOverviewSwitches(t *testing.T) {
-	api, _, tt := newTest(t)
+	api, _, tt := newSketch(t)
 	if api.Status().Core != model.CoreRunning {
 		t.Fatal("fake should start running")
 	}
@@ -109,7 +119,7 @@ func TestOverviewSwitches(t *testing.T) {
 	if st := api.Status(); st.Core != model.CoreStopped || st.SystemProxy {
 		t.Fatalf("after turning the core off: %+v", st)
 	}
-	if !tt.HasText("未启动") || !tt.HasText("内核已停止") {
+	if !tt.HasText("未连接") || tt.HasText("内核已停止") {
 		t.Errorf("stopped state not shown: %q", tt.Texts())
 	}
 	// Turning the system proxy on starts the core first.
@@ -117,8 +127,8 @@ func TestOverviewSwitches(t *testing.T) {
 	if st := api.Status(); st.Core != model.CoreRunning || !st.SystemProxy {
 		t.Fatalf("after turning the system proxy on: %+v", st)
 	}
-	if !tt.HasText("系统代理已开启") {
-		t.Errorf("toast missing: %q", tt.Texts())
+	if !tt.HasText("已连接") || tt.HasText("系统代理已开启") {
+		t.Errorf("connected state not shown, or a toast: %q", tt.Texts())
 	}
 	// The overview switch area has 内核 / 系统代理 / TUN / 模式
 	// (docs/design.md §5.1).
@@ -128,47 +138,49 @@ func TestOverviewSwitches(t *testing.T) {
 }
 
 func TestModeChange(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	s.navigate(env.Overview, "")
 	tt.Frame()
 	click(t, tt, "全局")
 	if api.Status().Mode != model.ModeGlobal {
 		t.Fatalf("mode %s after clicking 全局", api.Status().Mode)
 	}
-	if !tt.HasText("已切换到全局模式") {
-		t.Errorf("mode toast missing: %q", tt.Texts())
+	if tt.HasText("已切换到全局模式") {
+		t.Errorf("a toast for what the control shows: %q", tt.Texts())
 	}
 	click(t, tt, "直连")
 	if api.Status().Mode != model.ModeDirect {
 		t.Fatalf("mode %s after clicking 直连", api.Status().Mode)
 	}
-	if !tt.HasText("直连模式") {
+	if !tt.HasText("流量不经过节点") {
 		t.Errorf("direct-mode note missing on the map list: %q", tt.Texts())
 	}
 	click(t, tt, "代理")
-	if !tt.HasText("当前为直连模式，节点选择不生效。") {
+	if !tt.HasText("直连模式下节点选择不生效。") {
 		t.Errorf("direct-mode banner missing on proxies: %q", tt.Texts())
 	}
 }
 
 func TestProxySelection(t *testing.T) {
 	api := fake.NewInstant()
-	_ = api.SaveUIState(model.UIState{OpenGroups: map[string]bool{"节点选择": true}})
 	s := New(api, Options{Mac: true, Sync: true})
 	t.Cleanup(s.Close)
 	tt := ui.NewTester(s.View, DefaultWidth, DefaultHeight)
 	s.navigate(env.Proxies, "")
 	tt.Frame()
-	click(t, tt, "香港 01")
-	if now := api.Proxies().Groups[0].Now; now != "香港 01" {
-		t.Fatalf("节点选择 now %q after clicking 香港 01", now)
+	click(t, tt, "香港 02")
+	if now := api.Proxies().Groups[0].Now; now != "香港 02" {
+		t.Fatalf("节点选择 now %q after clicking 香港 02", now)
 	}
-	if !tt.HasText("已切换到 香港 01") {
-		t.Errorf("toast missing: %q", tt.Texts())
+	if tt.HasText("已切换到 香港 02") { // the page shows it
+		t.Errorf("a pick on the page notifies: %q", tt.Texts())
 	}
-	// A URL-test group cannot be picked from: its rows are not buttons.
+	// A group is a tab beside the nodes, and one of the main group's members.
+	if _, ok := tt.AccessByRole(ui.RoleTab, "自动选择"); !ok {
+		t.Errorf("no tab for the group 自动选择: %q", tt.Texts())
+	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "自动选择"); !ok {
-		t.Errorf("the group 自动选择 header should be a disclosure button")
+		t.Errorf("自动选择 cannot be picked: %q", tt.Texts())
 	}
 	// Search hides groups without matches.
 	click(t, tt, "搜索节点")
@@ -182,16 +194,16 @@ func TestProxySelection(t *testing.T) {
 }
 
 func TestSubscriptionImportDialog(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	s.navigate(env.Subs, "import-url")
 	tt.Frame()
-	if !tt.HasText("从链接导入订阅") {
+	if !tt.HasText("从链接导入") {
 		t.Fatalf("dialog not open: %q", tt.Texts())
 	}
 	click(t, tt, "订阅链接")
 	tt.Type("ftp://nope")
-	click(t, tt, "开始导入")
-	if !tt.HasText("请输入以 http:// 或 https:// 开头的订阅链接。") {
+	pressDialog(t, tt, "导入")
+	if !tt.HasText("链接须以 http:// 或 https:// 开头。") {
 		t.Fatalf("validation error missing: %q", tt.Texts())
 	}
 	if len(api.Subscriptions()) != 3 {
@@ -201,8 +213,8 @@ func TestSubscriptionImportDialog(t *testing.T) {
 	click(t, tt, "订阅链接")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("https://example.com/fail")
-	click(t, tt, "开始导入")
-	if !tt.HasText("下载失败：HTTP 403。链接可能已失效，请在机场后台重新复制订阅链接") {
+	pressDialog(t, tt, "导入")
+	if !tt.HasText("下载订阅失败：HTTP 403") {
 		t.Fatalf("download error missing: %q", tt.Texts())
 	}
 	// A good link imports and closes the dialog; 导入后立即使用 is off by
@@ -212,63 +224,42 @@ func TestSubscriptionImportDialog(t *testing.T) {
 	tt.Type("https://example.com/sub")
 	click(t, tt, "订阅名称")
 	tt.Type("测试机场")
-	click(t, tt, "开始导入")
-	tt.Advance(time.Second)
+	pressDialog(t, tt, "导入")
+	pass(tt, time.Second)
 	subs := api.Subscriptions()
 	if len(subs) != 4 || subs[3].Name != "测试机场" || subs[3].Current {
 		t.Fatalf("import result: %+v", subs)
 	}
-	if tt.HasText("从链接导入订阅") {
+	if tt.HasText("从链接导入") {
 		t.Errorf("dialog still open after a successful import")
 	}
-	if !tt.HasText("订阅已导入") {
-		t.Errorf("toast missing: %q", tt.Texts())
+	// The page shows it: no notification says so.
+	if tt.HasText("订阅已导入") || !tt.HasText("更多 测试机场") {
+		t.Errorf("after the import: %q", tt.Texts())
 	}
 }
 
-func TestSubscriptionDeleteRefusesCurrent(t *testing.T) {
-	api, s, tt := newTest(t)
+// TestSubscriptionDeleteCurrent: a current subscription that cannot make place
+// for the next one stays; another one goes, with 撤销.
+func TestSubscriptionDeleteCurrent(t *testing.T) {
+	api, s, tt := newSketch(t)
 	s.navigate(env.Subs, "")
 	tt.Frame()
-	page := s.getPage(env.Subs).(*subs.Page)
-	var current, other string
-	for _, sub := range api.Subscriptions() {
-		if sub.Current {
-			current = sub.ID
-		} else if sub.Source == "file" {
-			other = sub.ID
-		}
-	}
-	// The row menu disables deleting the current subscription: choosing
-	// it does nothing.
+	// The next one is 备用机场, whose config fails the fake's check.
 	click(t, tt, "更多 我的机场")
-	items := tt.Menu()
-	if len(items) == 0 {
-		t.Fatalf("row menu did not open")
+	if err := tt.ChooseMenuItem("删除"); err != nil {
+		t.Fatal(err)
 	}
-	_ = tt.ChooseMenuItem("删除…")
-	tt.Frame()
-	if tt.HasText("删除「我的机场」？") {
-		t.Errorf("delete confirmation shown for the current subscription")
+	pass(tt, 10*time.Second)
+	if len(api.Subscriptions()) != 3 || !api.Subscriptions()[0].Current || !tt.HasText("更多 我的机场") {
+		t.Fatalf("deleted without another to use: %+v", api.Subscriptions())
 	}
-	tt.CloseMenu()
-	// Asked directly, the API refuses and the error is toasted.
-	page.AskDelete(current)
-	tt.Frame()
-	click(t, tt, "删除")
-	if !tt.HasText("请先切换到其他订阅") {
-		t.Errorf("refusal toast missing: %q", tt.Texts())
+	s.getPage(env.Subs).(*subs.Page).AskDelete("s3")
+	settleToast(tt)
+	if !tt.HasText("已删除「本地测试」") || tt.HasText("更多 本地测试") {
+		t.Fatalf("not deleted: %q", tt.Texts())
 	}
-	if len(api.Subscriptions()) != 3 {
-		t.Fatalf("current subscription deleted")
-	}
-	// Another one deletes after confirmation.
-	page.AskDelete(other)
-	tt.Frame()
-	if !tt.HasText("删除「本地测试」？") {
-		t.Fatalf("confirmation missing: %q", tt.Texts())
-	}
-	click(t, tt, "删除")
+	pass(tt, 10*time.Second)
 	if len(api.Subscriptions()) != 2 {
 		t.Fatalf("subscription not deleted")
 	}
@@ -327,7 +318,7 @@ func TestDragRegionsTakeNoClick(t *testing.T) {
 // Error toasts show a short line with 「查看详情」 that opens the full text
 // (docs/design.md §6.5).
 func TestErrorToastDetail(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	long := "下载订阅失败：Get \"https://example.com/sub\": dial tcp: lookup example.com: no such host。请检查链接是否正确，或稍后再试。"
 	s.run(func() error { return errors.New(long) }, "")
 	tt.Frame()
@@ -513,7 +504,7 @@ func (f *firstRun) ImportSubscriptionFile(path string, use bool) (model.Subscrip
 
 // TestFileDropFirstImportStarts: the first subscription ever, dropped as a
 // file, is used, starts the core and toasts 「已导入并启动」 (docs/design.md
-// §8.1); later drops only toast 「已导入 <file>」.
+// §8.1); later ones only show in the list on 订阅.
 func TestFileDropFirstImportStarts(t *testing.T) {
 	inner := fake.NewInstant()
 	if err := inner.StopCore(); err != nil {
@@ -533,8 +524,8 @@ func TestFileDropFirstImportStarts(t *testing.T) {
 	}
 	s.importFiles([]string{"/tmp/second.yaml"})
 	tt.Frame()
-	if !tt.HasText("已导入 second.yaml") {
-		t.Fatalf("second import toast: %q", tt.Texts())
+	if tt.HasText("已导入 second.yaml") || !tt.HasText("更多 second.yaml") {
+		t.Fatalf("after the second drop: %q", tt.Texts())
 	}
 	subs := api.Subscriptions()
 	if len(subs) != 5 || subs[3].Name != "first.yaml" || subs[4].Name != "second.yaml" {
@@ -546,7 +537,7 @@ func TestFileDropFirstImportStarts(t *testing.T) {
 // ctl, or a new service process took the core over), and a reconnection
 // to a new service process drops what the old one had asked.
 func TestRecoveryPromptFollowsStatus(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	api.SetPendingRecovery(true)
 	api.PushNotice(app.Notice{Kind: "recovery", Title: "上次澜流未正常退出"})
 	tt.Frame()
@@ -632,5 +623,325 @@ func TestSidebarAvoidsHeavyReadsPerFrame(t *testing.T) {
 	tt.Frame()
 	if api.captureStatus.Load() != 2 || api.settings.Load() != 1 {
 		t.Fatalf("after TopicCapture: capture=%d settings=%d", api.captureStatus.Load(), api.settings.Load())
+	}
+}
+
+// navLinks are the navigation's items by the name shown, in full: the test fails for
+// one that is missing, cut, or outside a window h high.
+func navLinks(t *testing.T, tt *ui.Tester, h float32, names ...string) []ui.Rect {
+	t.Helper()
+	var out []ui.Rect
+	for _, name := range names {
+		it, ok := tt.AccessByRole(ui.RoleLink, name)
+		if !ok {
+			t.Errorf("no %s: %q", name, tt.Texts())
+			continue
+		}
+		r := it.Bounds
+		if r.H < 30 || r.Y < 0 || r.Y+r.H > h {
+			t.Errorf("%s is not in the window: %+v of %v", name, r, h)
+		}
+		if n := len(out); n > 0 && r.Y < out[n-1].Y+out[n-1].H {
+			t.Errorf("%s at %+v is over the item before it %+v", name, r, out[n-1])
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// navNames are the names of all the pages the navigation has, in its order.
+func navNames() []string {
+	var names []string
+	for _, group := range append(slices.Clone(sidebarGroups), []env.Page{env.Settings}) {
+		for _, p := range group {
+			names = append(names, env.Title(p))
+		}
+	}
+	return names
+}
+
+// TestShellSidebarFits: the smallest windows show every item and the status,
+// also with 解密中 and NEW, in Chinese and English.
+func TestShellSidebarFits(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		for _, win := range []struct {
+			name string
+			h    int
+			bar  float32
+		}{{"mac", MinHeight, 52}, {"windows", 600, 0}, {"windows with a title bar", 600, 32}} {
+			for _, full := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s %s full=%v", lang, win.name, full), func(t *testing.T) {
+					i18n.SetLang(i18n.ZH)
+					api, s, tt := newSketch(t)
+					set := api.Settings()
+					set.Language = lang
+					if err := api.SaveSettings(set); err != nil {
+						t.Fatal(err)
+					}
+					i18n.SetLang(lang)
+					if win.bar > 0 {
+						tt.SetTitleBar(ui.TitleBar{Height: win.bar})
+					}
+					tt.SetSize(MinWidth, win.h)
+					if full {
+						decrypting(t, api, s, tt)
+						withUpdate(s, &fakeAppUpdate{version: "9.9.9"}, nil).CheckAppUpdate(true, nil)
+					}
+					tt.Frame()
+					if full && !hasExact(tt, "NEW") {
+						t.Errorf("no NEW: %q", tt.Texts())
+					}
+					items := navLinks(t, tt, float32(win.h), navNames()...)
+					status, ok := tt.AccessByRole(ui.RoleButton, i18n.T("状态：回到概览"))
+					if !ok {
+						t.Fatalf("no status: %q", tt.Texts())
+					}
+					last := items[len(items)-1]
+					if r := status.Bounds; r.H < 24 || r.Y < last.Y+last.H || r.Y+r.H > float32(win.h) {
+						t.Errorf("the status is at %+v, 设置 at %+v, in a window %d high", r, last, win.h)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestShellSidebarStatus: the line under the pages says how the connection
+// is, in words as well as by the dot's color, and, while the core runs, the mode.
+func TestShellSidebarStatus(t *testing.T) {
+	api, s, tt := newTest(t)
+	sa := &statusAPI{Fake: api}
+	s.api = sa
+	s.navigate(env.Logs, "")
+	check := func(state string, mode bool) {
+		t.Helper()
+		settlePhone(tt)
+		if !hasExact(tt, state) || hasExact(tt, "规则模式") != mode {
+			t.Errorf("want %q (mode %v): %q", state, mode, tt.Texts())
+		}
+	}
+	check("已连接", true)
+	if err := api.SetSystemProxy(false); err != nil {
+		t.Fatal(err)
+	}
+	check("没有应用走代理", true)
+	for _, c := range []struct {
+		core       model.CoreState
+		err, shown string
+		mode       bool
+	}{
+		{model.CoreStarting, "", "正在连接…", false},
+		{model.CoreStopped, "", "未连接", false},
+		{model.CoreError, "端口 7890 被占用\nlisten tcp", "端口 7890 被占用", false},
+	} {
+		sa.core, sa.err = &c.core, c.err
+		s.onChange(app.TopicStatus)
+		check(c.shown, c.mode)
+	}
+}
+
+// TestShellSelectedCount: the number of connections is easy to read on the
+// selected item too.
+func TestShellSelectedCount(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		api, s, tt := newTest(t)
+		tt.SetDark(dark)
+		api.Tick()
+		s.navigate(env.Conns, "")
+		tt.Frame()
+		it, ok := tt.AccessByRole(ui.RoleLink, "连接")
+		if !ok || api.Status().Connections == 0 {
+			t.Fatalf("no 连接, or no connections: %q", tt.Texts())
+		}
+		// The number is at the item's end.
+		img, r := tt.Image(), it.Bounds
+		lum := func(x, y int) float64 {
+			cr, cg, cb, _ := img.At(x, y).RGBA()
+			f := func(v uint32) float64 {
+				c := float64(v) / 0xffff
+				if c <= 0.04045 {
+					return c / 12.92
+				}
+				return math.Pow((c+0.055)/1.055, 2.4)
+			}
+			return 0.2126*f(cr) + 0.7152*f(cg) + 0.0722*f(cb)
+		}
+		ground := lum(int(r.X+r.W/2), int(r.Y+4))
+		best := 1.0
+		for y := int(r.Y) + 6; y < int(r.Y+r.H)-6; y++ {
+			for x := int(r.X+r.W) - 34; x < int(r.X+r.W)-8; x++ {
+				l := lum(x, y)
+				best = max(best, (max(l, ground)+0.05)/(min(l, ground)+0.05))
+			}
+		}
+		if best < 4.5 {
+			t.Errorf("dark %v: the count's contrast is %.2f", dark, best)
+		}
+	}
+}
+
+// inkAtEdge returns the column on the left or the right edge of r that is not
+// of one color, the corners aside, whose curve goes on faintly; -1 for none.
+func inkAtEdge(img *image.RGBA, r ui.Rect) int {
+	for _, x := range []int{int(math.Ceil(float64(r.X))), int(r.X+r.W) - 1} {
+		top := int(r.Y) + 12
+		ground := img.RGBAAt(x, top)
+		for y := top; y < int(r.Y+r.H)-12; y++ {
+			if at := img.RGBAAt(x, y); max(at.G, ground.G)-min(at.G, ground.G) > 20 {
+				return x
+			}
+		}
+	}
+	return -1
+}
+
+// sameInk reports whether a and b show the same in r.
+func sameInk(a, b *image.RGBA, r ui.Rect) bool {
+	for y := int(r.Y); y < int(r.Y+r.H); y++ {
+		for x := int(r.X); x < int(r.X+r.W); x++ {
+			if a.RGBAAt(x, y) != b.RGBAAt(x, y) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// TestShellNamesWhole: no name of a page, no number of connections and no state
+// of the status is cut, on the sidebars and on the rail, also with the text
+// enlarged by the system.
+func TestShellNamesWhole(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, nav := range []struct {
+		name   string
+		w, h   int
+		status float32 // the usual size of env.TextCaption, on the rail TextMini
+	}{{"desktop", MinWidth, 600, 12}, {"tablet", 1180, 820, 13}, {"rail", 744, 1133, 11}} {
+		for _, lang := range []string{i18n.ZH, i18n.EN} {
+			for _, scale := range []float32{1, 1.25, 1.5, 2} {
+				t.Run(fmt.Sprintf("%s %s ×%v", nav.name, lang, scale), func(t *testing.T) {
+					i18n.SetLang(i18n.ZH)
+					rail, mobile := nav.name == "rail", nav.name != "desktop"
+					open := newSketch
+					if mobile {
+						open = func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletSketch(t, nav.w, nav.h) }
+					}
+					api, s, tt := open(t)
+					drawn := func() (img *image.RGBA) {
+						drawnFull(tt, func() { img = tt.Image() })
+						return img
+					}
+					tt.SetSize(nav.w, nav.h)
+					tt.SetPreferences(ui.Preferences{TextScale: scale})
+					set := api.Settings()
+					set.Language = lang
+					if err := api.SaveSettings(set); err != nil {
+						t.Fatal(err)
+					}
+					i18n.SetLang(lang)
+					// whole checks that text is inside of box and uncut at size.
+					whole := func(text string, size float32, weight int, box ui.Rect) {
+						t.Helper()
+						r, ok := tt.Find(text)
+						if !ok {
+							t.Errorf("no %q: %q", text, tt.Texts())
+							return
+						}
+						if r.X < box.X-0.5 || r.X+r.W > box.X+box.W+0.5 {
+							t.Errorf("%q at %+v runs out of %+v", text, r, box)
+						}
+						if need := linesHeight(t, text, size, r.W); r.H < need-0.5 {
+							t.Errorf("%q is cut: %+v, needs %v high", text, r, need)
+						}
+						for _, word := range strings.Fields(text) {
+							if lang == i18n.ZH { // breaks anywhere
+								break
+							}
+							if need := lineWidth(t, word, size, weight); r.W < need-0.5 {
+								t.Errorf("%q is cut: %+v, needs %v wide", text, r, need)
+							}
+						}
+					}
+
+					s.api = &manyConns{Fake: api, n: 1234}
+					// One that runs out of its item has ink on the edge; the chosen
+					// one is bold.
+					for _, page := range []env.Page{env.Logs, env.Overview, env.Conns} {
+						s.navigate(page, "")
+						settlePhone(tt)
+						img := drawn()
+						for _, n := range navNames() {
+							it, ok := tt.AccessByRole(ui.RoleLink, n)
+							if r := it.Bounds; !ok || r.H < 30 {
+								continue // scrolled out: TestTabletRailScrolls
+							} else if x := inkAtEdge(img, r); x >= 0 {
+								t.Errorf("%q is cut at x %d of %+v", n, x, r)
+							}
+						}
+					}
+					if it, _ := tt.AccessByRole(ui.RoleLink, i18n.T("连接")); !rail {
+						whole("1234", nav.status, 400, it.Bounds)
+						// The chosen one's name is drawn as beside a short number.
+						long, n := drawn(), it.Bounds
+						number, _ := tt.Find("1234")
+						s.api = &manyConns{Fake: api, n: 1}
+						s.onChange(app.TopicStatus)
+						settlePhone(tt)
+						it, _ = tt.AccessByRole(ui.RoleLink, i18n.T("连接"))
+						if beside := number.Y < n.Y+n.H/2; beside && !sameInk(long, drawn(), ui.Rect{X: n.X + 4, Y: n.Y, W: number.X - n.X - 5, H: n.H}) {
+							t.Errorf("连接 is cut beside 1234 in %+v", n)
+						}
+					}
+					// The rail's texts are of one size: the one asked for, in
+					// English as much smaller as the longest name needs.
+					status := nav.status * scale
+					if rail && lang == i18n.EN {
+						r, _ := tt.Find("Rule mode")
+						if low, high := linesHeight(t, "Rule mode", nav.status, 1000), linesHeight(t, "Rule mode", status, 1000); r.H < low-0.01 || r.H > high+0.01 {
+							t.Errorf("the rail's texts are %v high, usually %v, ×%v %v", r.H, low, scale, high)
+						} else {
+							status = leastSize(t, "Rule mode", r.H, nav.status, status, 1000)
+						}
+					}
+
+					sa := &statusAPI{Fake: api}
+					s.api = sa
+					for _, proxy := range []bool{true, false} {
+						if err := api.SetSystemProxy(proxy); err != nil {
+							t.Fatal(err)
+						}
+						for _, core := range []model.CoreState{model.CoreRunning, model.CoreStarting, model.CoreStopped, model.CoreError, model.CoreMissing} {
+							sa.core = &core
+							s.onChange(app.TopicStatus)
+							settlePhone(tt)
+							conn := env.ConnStateOf(sa.Status(), mobile)
+							text := conn.Label()
+							if conn == env.ConnError && !rail {
+								text = env.ConnReason(sa.Status())
+							}
+							bar, _ := tt.AccessByRole(ui.RoleButton, i18n.T("状态：回到概览"))
+							mode := ""
+							if core == model.CoreRunning && conn != env.ConnError {
+								mode = i18n.Tf("%s模式", env.ModeName(sa.Status().Mode))
+							}
+							// A state is as much smaller too as its longest word needs.
+							size := status
+							if r, _ := tt.Find(text); !rail && lang == i18n.EN && conn != env.ConnError {
+								for _, word := range strings.Fields(text + " " + mode) {
+									for size > nav.status && lineWidth(t, word, size, 400) > r.W {
+										size = max(nav.status, size-0.25)
+									}
+								}
+							}
+							whole(text, size, 400, bar.Bounds)
+							if mode != "" {
+								whole(mode, size, 400, bar.Bounds)
+							}
+						}
+					}
+				})
+			}
+		}
 	}
 }

@@ -81,6 +81,11 @@ type Fake struct {
 	syncTest           *SyncTest             // configuration sync answers (configsync.go)
 	dataTest           *DataBundleTest       // data bundle answers (databundle.go)
 	battery            model.AndroidBatteryStatus
+
+	startCancel         chan struct{} // closed by CancelStart; nil without a start since
+	testCancel          chan struct{} // closed by CancelDelayTests; nil without a delay test
+	testRuns            int           // delay tests in progress, which testDone / testTotal count together
+	testDone, testTotal int
 }
 
 var _ app.API = (*Fake)(nil)
@@ -369,6 +374,7 @@ func (f *Fake) Proxies() model.ProxySnapshot {
 	for k, v := range f.px.Proxies {
 		s.Proxies[k] = v
 	}
+	s.TestDone, s.TestTotal = f.testDone, f.testTotal
 	s.ApplyGroupDelays()
 	return s
 }
@@ -776,29 +782,99 @@ func (f *Fake) do(fn func() error, ts ...app.Topic) error {
 	return err
 }
 
-func (f *Fake) StartCore() error {
+// startScope returns the channel that CancelStart closes for a start
+// requested now.
+func (f *Fake) startScope() chan struct{} {
 	f.mu.Lock()
-	f.st.Core = model.CoreStarting
+	defer f.mu.Unlock()
+	if f.startCancel == nil {
+		f.startCancel = make(chan struct{})
+	}
+	return f.startCancel
+}
+
+// ended reports whether c is closed.
+func ended(c chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
+func (f *Fake) StartCore() error { return f.startCore(f.startScope()) }
+func (f *Fake) startCore(cancel chan struct{}) error {
+	f.mu.Lock()
+	f.st.Core, f.st.CoreError, f.st.CoreErrorKind = model.CoreStarting, "", ""
 	f.mu.Unlock()
 	f.emit(app.TopicStatus)
+	select {
+	case <-time.After(f.Delay):
+	case <-cancel:
+	}
+	f.mu.Lock()
+	if ended(cancel) {
+		f.st.Core, f.st.SystemProxy, f.st.TUN = model.CoreStopped, false, false
+	} else {
+		f.st.Core, f.st.StartedAt = model.CoreRunning, time.Now()
+	}
+	f.mu.Unlock()
+	f.emit(app.TopicExits, app.TopicConns, app.TopicStatus)
+	return nil
+}
+func (f *Fake) CancelStart() error {
+	f.mu.Lock()
+	if f.startCancel != nil {
+		close(f.startCancel)
+		f.startCancel = nil
+	}
+	f.mu.Unlock()
+	return nil
+}
+func (f *Fake) StopCore() error {
 	return f.do(func() error {
-		f.st.Core, f.st.StartedAt, f.st.CoreError = model.CoreRunning, time.Now(), ""
+		f.st.Core, f.st.SystemProxy, f.st.TUN = model.CoreStopped, false, false
+		f.st.CoreError, f.st.CoreErrorKind = "", ""
 		return nil
 	}, app.TopicExits, app.TopicConns)
 }
-func (f *Fake) StopCore() error {
-	return f.do(func() error { f.st.Core, f.st.SystemProxy, f.st.TUN = model.CoreStopped, false, false; return nil }, app.TopicExits, app.TopicConns)
+func (f *Fake) RestartCore() error {
+	cancel := f.startScope()
+	_ = f.StopCore()
+	return f.startCore(cancel)
 }
-func (f *Fake) RestartCore() error { _ = f.StopCore(); return f.StartCore() }
 func (f *Fake) SetSystemProxy(on bool) error {
 	if on && f.Status().Core != model.CoreRunning {
 		if err := f.StartCore(); err != nil {
 			return err
 		}
+		if f.Status().Core != model.CoreRunning {
+			return nil // CancelStart
+		}
 	}
 	return f.do(func() error { f.st.SystemProxy = on; return nil })
 }
 func (f *Fake) SetTUN(on bool) error {
+	f.mu.Lock()
+	changing := f.st.TUNChanging != ""
+	if !changing {
+		f.st.TUNChanging = "off"
+		if on {
+			f.st.TUNChanging = "on"
+		}
+	}
+	f.mu.Unlock()
+	if changing {
+		return app.ErrTUNChanging
+	}
+	f.emit(app.TopicStatus)
+	defer func() {
+		f.mu.Lock()
+		f.st.TUNChanging = ""
+		f.mu.Unlock()
+		f.emit(app.TopicStatus)
+	}()
 	if on && !f.TUNHelperInstalled() {
 		return app.ErrHelperRequired
 	}
@@ -867,7 +943,57 @@ func (f *Fake) UnfixProxy(group string) error {
 		return fmt.Errorf(i18n.T("找不到代理组「%s」"), group)
 	}, app.TopicProxies, app.TopicExits, app.TopicConns)
 }
-func (f *Fake) testNames(names []string) error {
+
+// testDelays is testNames for a delay test, which CancelDelayTests ends and
+// Proxies() counts.
+func (f *Fake) testDelays(names []string) error {
+	f.mu.Lock()
+	if f.testCancel == nil {
+		f.testCancel = make(chan struct{})
+	}
+	cancel := f.testCancel
+	f.testRuns++
+	f.testTotal += len(names)
+	f.mu.Unlock()
+	err := f.testNames(names, cancel)
+	f.mu.Lock()
+	if f.testCancel == cancel { // else CancelDelayTests has reset the counts
+		if f.testRuns--; f.testRuns == 0 {
+			f.testCancel, f.testDone, f.testTotal = nil, 0, 0
+		}
+	}
+	f.mu.Unlock()
+	f.emit(app.TopicProxies)
+	return err
+}
+
+func (f *Fake) CancelDelayTests() error {
+	f.mu.Lock()
+	if f.testCancel != nil {
+		close(f.testCancel)
+		f.testCancel, f.testRuns, f.testDone, f.testTotal = nil, 0, 0, 0
+		for n, p := range f.px.Proxies {
+			p.Testing = false
+			f.px.Proxies[n] = p
+		}
+	}
+	f.mu.Unlock()
+	f.emit(app.TopicProxies)
+	return nil
+}
+
+func (f *Fake) SuggestPort() (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.set.MixedPort >= 65535 {
+		return 1024, nil // as the real service
+	}
+	return f.set.MixedPort + 1, nil
+}
+
+// testNames tests names one by one; cancel, nil for a health check, ends it
+// with ErrDelayTestsCancelled.
+func (f *Fake) testNames(names []string, cancel chan struct{}) error {
 	f.mu.Lock()
 	for _, n := range names {
 		if p, ok := f.px.Proxies[n]; ok && p.Type != "Selector" {
@@ -879,8 +1005,18 @@ func (f *Fake) testNames(names []string) error {
 	f.emit(app.TopicProxies)
 	// Results arrive one by one, as the real service reports them.
 	for _, n := range names {
-		time.Sleep(f.Delay / 3)
+		select {
+		case <-time.After(f.Delay / 3):
+		case <-cancel:
+		}
 		f.mu.Lock()
+		if cancel != nil {
+			if ended(cancel) {
+				f.mu.Unlock()
+				return app.ErrDelayTestsCancelled
+			}
+			f.testDone++
+		}
 		p, ok := f.px.Proxies[n]
 		if !ok || !p.Testing {
 			f.mu.Unlock()
@@ -902,13 +1038,18 @@ func (f *Fake) testNames(names []string) error {
 	f.emit(app.TopicProxies, app.TopicStatus)
 	return nil
 }
+
+// As the real service, only TestAllDelays tells that it was cancelled, the
+// one error there is.
 func (f *Fake) TestGroupDelay(group string) error {
-	return f.testNames(f.Proxies().GroupNodes(group))
+	_ = f.testDelays(f.Proxies().GroupNodes(group))
+	return nil
 }
 func (f *Fake) TestProxyDelay(name string) error {
-	return f.testNames(f.Proxies().GroupNodes(name))
+	_ = f.testDelays(f.Proxies().GroupNodes(name))
+	return nil
 }
-func (f *Fake) TestAllDelays() error { return f.testNames(nodes) }
+func (f *Fake) TestAllDelays() error { return f.testDelays(nodes) }
 func (f *Fake) pprov(name string) *model.ProxyProvider {
 	for i := range f.pprovs {
 		if f.pprovs[i].Name == name {
@@ -963,7 +1104,7 @@ func (f *Fake) HealthCheckProvider(name string) error {
 	members := append([]string(nil), p.Proxies...)
 	f.mu.Unlock()
 	f.emit(app.TopicProxies)
-	err := f.testNames(members)
+	err := f.testNames(members, nil)
 	f.mu.Lock()
 	if p := f.pprov(name); p != nil {
 		p.Checking = false
@@ -990,10 +1131,10 @@ func (f *Fake) ImportSubscriptionURL(url, name, ua string, viaProxy, use bool) (
 	defer f.setImportPhase("")
 	err := f.do(func() error {
 		if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-			return errors.New(i18n.T("请输入以 http:// 或 https:// 开头的订阅链接"))
+			return errors.New(i18n.T("订阅链接无效。请输入以 http:// 或 https:// 开头的完整链接。"))
 		}
 		if strings.Contains(url, "fail") {
-			return errors.New(i18n.T("下载失败：HTTP 403。链接可能已失效，请在机场后台重新复制订阅链接"))
+			return errors.New(i18n.Tf("下载订阅失败：%v", "HTTP 403"))
 		}
 		return nil
 	})
@@ -1541,17 +1682,17 @@ func fakeLeakItems(tun bool, domain string) []model.LeakItem {
 	var items []model.LeakItem
 	if tun {
 		items = []model.LeakItem{
-			{Name: "DNS", Status: model.LeakOK, Summary: i18n.T("系统 DNS 请求经过澜流"), Detail: i18n.T("系统解析器返回的是澜流分配的 Fake-IP，说明应用的域名查询已由内核处理，不会直接发给运营商的 DNS。")},
-			{Name: "IPv6", Status: model.LeakOK, Summary: i18n.T("本机没有可用的公网 IPv6"), Detail: i18n.T("没有 IPv6 连接，也就不存在 IPv6 流量绕过代理的问题。")},
-			{Name: model.LeakItemWebRTC, Status: model.LeakOK, Summary: i18n.Tf("WebRTC（UDP）流量经过澜流，出口 %s", "45.76.211.38"), Detail: i18n.T("STUN 服务器看到的是代理出口地址，说明直接发出的 UDP 已被接管；浏览器的 WebRTC 不会暴露真实 IP。"), Rows: fakeLeakRTCRows("45.76.211.38")},
+			{Name: "DNS", Status: model.LeakOK, Summary: i18n.T("系统 DNS 请求经过澜流"), Detail: i18n.T("系统解析器返回的是澜流分配的 Fake-IP。")},
+			{Name: "IPv6", Status: model.LeakOK, Summary: i18n.T("本机没有可用的公网 IPv6")},
+			{Name: model.LeakItemWebRTC, Status: model.LeakOK, Summary: i18n.Tf("WebRTC（UDP）流量经过澜流，出口 %s", "45.76.211.38"), Detail: i18n.T("浏览器的 WebRTC 不会暴露真实 IP。"), Rows: fakeLeakRTCRows("45.76.211.38")},
 			fakeLeakIPType(),
 			fakeLeakDNSCmp(domain, "198.18.0.7"),
 		}
 	} else {
 		items = []model.LeakItem{
-			{Name: "DNS", Status: model.LeakWarn, Summary: i18n.T("仅遵守系统代理的应用由澜流解析域名"), Detail: i18n.Tf("系统代理模式下，浏览器等遵守系统代理的应用把域名交给澜流处理，不会泄漏；不遵守系统代理的程序直接使用系统 DNS（%s）。要让所有应用的 DNS 请求经过澜流，请开启 TUN 模式。", "192.168.1.1")},
-			{Name: "IPv6", Status: model.LeakOK, Summary: i18n.T("本机没有可用的公网 IPv6"), Detail: i18n.T("没有 IPv6 连接，也就不存在 IPv6 流量绕过代理的问题。")},
-			{Name: model.LeakItemWebRTC, Status: model.LeakWarn, Summary: i18n.Tf("浏览器的 WebRTC 会暴露真实 IP（%s）", "116.227.38.12"), Detail: i18n.T("系统代理模式只覆盖 TCP 的 HTTP/HTTPS 请求，而浏览器的 WebRTC 直接用 UDP 向 STUN 服务器询问公网地址，网站可借此拿到真实 IP。要堵住这个口子，请开启 TUN 模式让 UDP 也经过澜流；或在浏览器中限制 WebRTC。"), Rows: fakeLeakRTCRows("116.227.38.12")},
+			{Name: "DNS", Status: model.LeakWarn, Summary: i18n.T("仅遵守系统代理的应用由澜流解析域名"), Detail: i18n.Tf("不遵守系统代理的程序直接使用系统 DNS（%s）。要让所有应用的 DNS 请求经过澜流，请开启 TUN 模式。", "192.168.1.1")},
+			{Name: "IPv6", Status: model.LeakOK, Summary: i18n.T("本机没有可用的公网 IPv6")},
+			{Name: model.LeakItemWebRTC, Status: model.LeakWarn, Summary: i18n.Tf("浏览器的 WebRTC 会暴露真实 IP（%s）", "116.227.38.12"), Detail: i18n.T("系统代理只覆盖 HTTP/HTTPS 请求，浏览器的 WebRTC 用 UDP 直接询问公网地址，网站可借此拿到真实 IP。请开启 TUN 模式，让 UDP 也经过澜流。"), Rows: fakeLeakRTCRows("116.227.38.12")},
 			fakeLeakIPType(),
 			fakeLeakDNSCmp(domain, "104.16.123.96"),
 		}
@@ -1584,8 +1725,7 @@ func fakeLeakDNSCmp(domain, sysAnswer string) model.LeakItem {
 	rows := func(prefix, core, sys, pub string) []model.LeakRow {
 		return []model.LeakRow{{Label: i18n.T("内核"), Value: prefix + core}, {Label: i18n.T("系统解析器"), Value: prefix + sys}, {Label: i18n.Tf("公共 DNS %s", "223.5.5.5"), Value: prefix + pub}}
 	}
-	item := model.LeakItem{Name: model.LeakItemDNSCmp, Title: i18n.T("DNS 对比"), Status: model.LeakOK, Summary: i18n.T("系统解析器的结果与内核或公共 DNS 一致"),
-		Detail: i18n.T("系统解析器与至少一路独立查询返回了相同的地址，没有发现劫持或污染的迹象。内核与公共 DNS 的结果不同属正常现象（内核可能经代理在境外解析）。")}
+	item := model.LeakItem{Name: model.LeakItemDNSCmp, Title: i18n.T("DNS 对比"), Status: model.LeakOK, Summary: i18n.T("系统解析器的结果与内核或公共 DNS 一致")}
 	if domain == "" {
 		item.Rows = rows("", "104.16.123.96, 104.16.124.96", sysAnswer, "104.16.124.96, 104.16.123.96")
 		return item

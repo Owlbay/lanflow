@@ -72,11 +72,14 @@ type Config struct {
 	CoreWorkDir string `json:"coreWorkDir,omitempty"`
 	SpillDir    string `json:"spillDir"`
 	MaxFlows    int    `json:"maxFlows"`
-	BodyCap     int64  `json:"bodyCap"`
-	MemLimit    int64  `json:"memLimit"`
-	MaxConns    int    `json:"maxConns"`
-	LoopWindow  int    `json:"loopWindowMs"`
-	LoopMax     int    `json:"loopMax"`
+	// LastID is the newest record ID an agent before this one gave; the
+	// records of this one count on from there.
+	LastID     int64 `json:"lastID,omitempty"`
+	BodyCap    int64 `json:"bodyCap"`
+	MemLimit   int64 `json:"memLimit"`
+	MaxConns   int   `json:"maxConns"`
+	LoopWindow int   `json:"loopWindowMs"`
+	LoopMax    int   `json:"loopMax"`
 	// NoLoopGuard turns the breaker off (tests measuring a loop).
 	NoLoopGuard bool `json:"noLoopGuard,omitempty"`
 }
@@ -194,6 +197,7 @@ func New(cfg Config, root *ca.Root) (*Agent, error) {
 	a := &Agent{root: root, ln: ln, pins: newPinTable(), sem: make(chan struct{}, max), active: map[*tracked]struct{}{},
 		upCache: tls.NewLRUClientSessionCache(256), tickets: newTicketRing(),
 		st: newStore(cfg.MaxFlows, cfg.BodyCap, cfg.MemLimit, cfg.SpillDir, 0)}
+	a.st.nextID = cfg.LastID
 	a.loop = newLoopGuard(time.Duration(cfg.LoopWindow)*time.Millisecond, cfg.LoopMax)
 	if cfg.NoLoopGuard {
 		a.loop = nil
@@ -1136,7 +1140,8 @@ func (a *Agent) SearchBodies(ctx context.Context, query string) []int64 {
 	return a.st.searchBodies(ctx, query)
 }
 
-func (a *Agent) Clear() { a.st.clear() }
+// Clear forgets the records with an ID up to through, 0 for all.
+func (a *Agent) Clear(through int64) { a.st.clear(through) }
 
 func (a *Agent) Count() int { return a.st.count() }
 

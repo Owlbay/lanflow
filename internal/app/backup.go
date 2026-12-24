@@ -654,7 +654,7 @@ func (s *Service) webdavOriginConfirmed(set model.WebDAVSettings) bool {
 	return o.origin == webdavOrigin(set.URL)
 }
 
-var errWebDAVUnconfirmed = i18n.Error("WebDAV 服务器地址是通过配置同步或导入更改的，自动备份已暂停。请在「设置 › 备份」中确认地址无误后，点一次「测试连接」或「立即备份」，自动备份即恢复。")
+var errWebDAVUnconfirmed = i18n.Error("WebDAV 服务器地址是通过配置同步或导入更改的，自动备份已暂停。请在「设置 › 同步 › 备份与同步」中确认地址无误后，点一次「测试连接」或「立即备份」，自动备份即恢复。")
 
 // begin marks the backup state busy; it returns false when another
 // operation runs.

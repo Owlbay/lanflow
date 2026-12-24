@@ -186,8 +186,11 @@ func (p prepared) discard() {
 // uniquely named temp file next to the runtime file, so concurrent prepares
 // (an import's check, a reload) never share or delete each other's file.
 // The current runtime file is untouched; commit or discard the result.
-func (s *Service) prepare(a composeArgs) (prepared, error) {
-	if err := s.waitGeoReady(); err != nil {
+func (s *Service) prepare(a composeArgs) (prepared, error) { return s.prepareCtx(s.rootCtx, a) }
+
+// prepareCtx is prepare for a start that can be cancelled.
+func (s *Service) prepareCtx(ctx context.Context, a composeArgs) (prepared, error) {
+	if err := s.waitGeoReadyCtx(ctx); err != nil {
 		return prepared{}, err
 	}
 	in, _, err := s.buildInput(a)
@@ -227,9 +230,9 @@ func (s *Service) prepare(a composeArgs) (prepared, error) {
 		p.discard()
 		return prepared{}, fmt.Errorf(i18n.T("写入运行时配置失败：%v"), werr)
 	}
-	ctx, cancel := s.svcCtx(validateTimeout)
+	vctx, cancel := s.ctrlCtx(ctx, validateTimeout)
 	defer cancel()
-	if err := s.d.core.Validate(ctx, bin, s.workDir, p.tmp); err != nil {
+	if err := s.d.core.Validate(vctx, bin, s.workDir, p.tmp); err != nil {
 		p.discard()
 		return prepared{}, fmt.Errorf(i18n.T("配置未通过内核校验：%v"), err)
 	}
@@ -360,21 +363,72 @@ func (s *Service) rollback() error {
 
 // StartCore composes, validates and starts the core.
 func (s *Service) StartCore() error {
+	ctx := s.startScope()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	if s.startCancelled(ctx) {
+		return nil // while it waited: nothing was touched yet
+	}
 	s.mu.Lock()
 	s.resetCrashRecoveryLocked()
 	s.mu.Unlock()
-	return s.startLocked()
+	return s.startLockedCtx(ctx)
 }
 
-// startLocked starts the core; opMu must be held. A running core is restarted.
-func (s *Service) startLocked() (err error) {
-	defer func() { s.logOp("start core", err) }()
+// startLocked starts the core; opMu must be held. A running core is
+// restarted. It returns nil without a running core when CancelStart ended
+// the start (or, on Android, the user stopped the VPN): a caller that goes
+// on with the core asks running first.
+func (s *Service) startLocked() error { return s.startLockedCtx(s.startScope()) }
+
+// startLockedCtx is startLocked for a start requested earlier (startScope).
+func (s *Service) startLockedCtx(ctx context.Context) error {
+	err := s.startStepsLocked(ctx)
+	if errors.Is(err, errStartCancelled) {
+		err = s.abandonStartLocked(err)
+		s.logOp("cancel the core's start", err)
+		return err
+	}
+	s.logOp("start core", err)
+	return err
+}
+
+// abandonStartLocked leaves the core stopped after CancelStart ended its
+// start: the core that had come up meanwhile, or that StartCore was about to
+// replace, is stopped, and nothing keeps pointing the system at it. cause is
+// what the start returned: a coreLeftError makes this one fail. opMu must be
+// held.
+func (s *Service) abandonStartLocked(cause error) error {
+	ran := s.d.mgr.Running()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	err := s.d.mgr.Stop(ctx)
+	cancel()
+	if err != nil {
+		return s.failStart(fmt.Errorf(i18n.T("停止内核失败：%v"), err), model.CoreError)
+	}
+	g := s.coreDownLocked()
+	if ran && g.helper {
+		s.noteRootStopped()
+	}
+	s.em.emit(TopicStatus, TopicConns, TopicExits, TopicProxies)
+	s.pushAndroidExternalState()
+	var left *coreLeftError
+	if errors.As(cause, &left) {
+		return s.failStart(fmt.Errorf(i18n.T("停止内核失败：%v"), left.err), model.CoreError)
+	}
+	if g.proxyErr != nil {
+		return fmt.Errorf(i18n.T("内核已停止，但关闭系统代理失败：%v。请在系统设置中手动关闭代理。"), g.proxyErr)
+	}
+	return nil
+}
+
+// startStepsLocked is what startLockedCtx does to start the core. It returns
+// errStartCancelled, with nothing cleaned up, when CancelStart ended it.
+func (s *Service) startStepsLocked(ctx context.Context) error {
 	if s.rootCtx.Err() != nil {
 		return errors.New(i18n.T("澜流正在退出，内核不再启动。"))
 	}
-	if err := s.waitGeoReady(); err != nil {
+	if err := s.waitGeoReadyCtx(ctx); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -384,8 +438,7 @@ func (s *Service) startLocked() (err error) {
 	helperOK := s.state.helperOK
 	prev := s.state.st.Core
 	if bin != "" {
-		s.state.st.Core = model.CoreStarting
-		s.state.st.CoreError = ""
+		s.setCoreLocked(model.CoreStarting, "")
 	}
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
@@ -393,18 +446,28 @@ func (s *Service) startLocked() (err error) {
 	if bin == "" {
 		return errors.New(coreMissingText(set.CorePath, core.ErrNotFound))
 	}
-	fail := s.failStart
-	if err := s.waitStartPort(set, helperOK, prev); err != nil {
+	fail := s.failStartOf(ctx)
+	if err := s.waitStartPortCtx(ctx, set, helperOK, prev); err != nil {
 		return fail(err, model.CoreError)
 	}
-	s.detectTailscale() // compose with Tailscale's interface when it is already up
-	s.detectCoexist()   // compose with aTrust's routes when it is already running
-	p, err := s.prepare(composeArgs{})
+	// compose with Tailscale's interface when it is already up
+	if info, ok := scanUntil(s, ctx, s.scanTailscale); ok {
+		s.storeTailscale(info, true)
+	}
+	// compose with aTrust's routes when it is already running
+	if info, ok := scanUntil(s, ctx, s.scanCoexist); ok {
+		s.storeCoexist(info)
+	}
+	p, err := s.prepareCtx(ctx, composeArgs{})
 	if err != nil {
 		if errors.Is(err, errNoSubscription) {
 			return fail(err, model.CoreStopped)
 		}
 		return fail(err, model.CoreError)
+	}
+	if s.startCancelled(ctx) {
+		p.discard()
+		return errStartCancelled
 	}
 	s.mu.Lock()
 	prevHash := s.state.runtimeHash
@@ -417,7 +480,7 @@ func (s *Service) startLocked() (err error) {
 	if err := s.commit(p); err != nil {
 		return fail(err, model.CoreError)
 	}
-	launchErr := s.launchLocked(bin, set, helperOK, prev)
+	launchErr := s.launchLockedCtx(ctx, bin, set, helperOK, prev)
 	if launchErr == nil {
 		return nil
 	}
@@ -449,8 +512,16 @@ func (s *Service) startLocked() (err error) {
 		s.state.dialers = dialers
 		s.mu.Unlock()
 	}
+	if errors.Is(launchErr, errStartCancelled) {
+		// The config never ran: with the backup back in its place, the next
+		// start does not take it for the last one that worked.
+		return launchErr
+	}
 	s.alog.Warnf("start core failed (%v); rolled back runtime.yaml to backup and retrying once", launchErr)
-	if fbErr := s.launchLocked(bin, set, helperOK, prev); fbErr != nil {
+	if fbErr := s.launchLockedCtx(ctx, bin, set, helperOK, prev); fbErr != nil {
+		if errors.Is(fbErr, errStartCancelled) {
+			return fbErr
+		}
 		s.alog.Errorf("start core: fallback launch after rollback failed: %v", fbErr)
 		return fail(launchErr, model.CoreError)
 	}
@@ -462,11 +533,31 @@ func (s *Service) startLocked() (err error) {
 	return nil
 }
 
+// setCoreLocked sets the core's state in Status with its error text ("" for
+// none); mu must be held.
+func (s *Service) setCoreLocked(st model.CoreState, msg string) {
+	s.state.st.Core, s.state.st.CoreError, s.state.st.CoreErrorKind = st, msg, ""
+}
+
+// failStartOf is failStart for the start of ctx: a step that fails because
+// CancelStart ended the start is no failure, and Status shows none.
+func (s *Service) failStartOf(ctx context.Context) func(error, model.CoreState) error {
+	return func(err error, st model.CoreState) error {
+		if s.startCancelled(ctx) {
+			return errStartCancelled
+		}
+		return s.failStart(err, st)
+	}
+}
+
 // failStart records a failed start in Status and returns err.
 func (s *Service) failStart(err error, st model.CoreState) error {
 	s.mu.Lock()
-	s.state.st.Core = st
-	s.state.st.CoreError = err.Error()
+	s.setCoreLocked(st, err.Error())
+	var taken portTakenErr
+	if errors.As(err, &taken) {
+		s.state.st.CoreErrorKind = model.CoreErrorPort
+	}
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
 	s.pushAndroidExternalState()
@@ -478,7 +569,13 @@ func (s *Service) failStart(err error, st model.CoreState) error {
 // the core switch (cores_switch.go) calls it directly so the new binary
 // starts on the very same config without a recompose.
 func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, prev model.CoreState) error {
-	fail := s.failStart
+	return s.launchLockedCtx(s.rootCtx, bin, set, helperOK, prev)
+}
+
+// launchLockedCtx is launchLocked for a start that can be cancelled: it then
+// returns errStartCancelled, and the core may be up.
+func (s *Service) launchLockedCtx(ctx context.Context, bin string, set model.Settings, helperOK bool, prev model.CoreState) error {
+	fail := s.failStartOf(ctx)
 	if prev == model.CoreRunning {
 		s.endProbeRunsFor(endedByReload)
 		s.stopStreams()
@@ -487,38 +584,53 @@ func (s *Service) launchLocked(bin string, set model.Settings, helperOK bool, pr
 	if useTUN && prev != model.CoreRunning {
 		// e.g. at launch with TUN saved on while another client's TUN runs:
 		// start as a plain proxy and say why, rather than break the network.
-		if err := s.checkOtherTUN(); err != nil {
+		if err := s.checkOtherTUNCtx(ctx); err != nil {
 			useTUN = false
 			s.notify(Notice{Kind: "error", Title: i18n.T("TUN 模式未开启"), Detail: err.Error()})
 		}
 	}
-	s.d.mgr.SetRunner(s.runnerFor(useTUN))
+	runner := s.runnerFor(useTUN)
+	var priv *privilegedRunner
+	if useTUN && !onPhone() { // a phone's runner is not the helper's
+		priv = &privilegedRunner{Runner: runner, wait: helperAnswerWait}
+		runner = priv
+	}
+	s.d.mgr.SetRunner(runner)
 	s.applyAndroidAppProxy(set.Android)
 	logFile := s.logFile
 	if useTUN {
 		logFile = s.tunLogFile()
 	}
 	spec := core.Spec{Bin: bin, WorkDir: s.workDir, Config: s.runtime, Controller: s.ctrlAddr, LogFile: logFile}
-	ctx, cancel := s.svcCtx(startTimeout)
-	err := s.d.mgr.Start(ctx, spec)
+	sctx, cancel := s.ctrlCtx(ctx, startTimeout)
+	err := s.d.mgr.Start(sctx, spec)
 	cancel()
 	if err != nil {
+		if useTUN && s.startCancelled(ctx) {
+			s.noteRootStopped() // the manager took the core down again
+			if priv != nil && priv.left != nil {
+				return &coreLeftError{priv.left}
+			}
+		}
 		if onAndroid() && (errors.Is(err, core.ErrUserStop) || errors.Is(err, core.ErrVPNRevoked)) {
 			s.handleExternalStopLocked(err)
 			return nil
 		}
 		return fail(fmt.Errorf(i18n.T("内核启动失败：%v。可在「日志」中查看详情，或重新启动。"), err), model.CoreError)
 	}
-	vctx, vcancel := s.svcCtx(ctrlTimeout)
+	vctx, vcancel := s.ctrlCtx(ctx, ctrlTimeout)
 	version, _ := s.d.ctrl.Version(vctx)
 	vcancel()
 	ids := s.runtimeRuleIDsLocked()
 
 	s.mu.Lock()
+	if s.startCancelled(ctx) { // the last moment for it: see CancelStart
+		s.mu.Unlock()
+		return errStartCancelled
+	}
 	s.setRunningRulesLocked(ids)
 	st := &s.state.st
-	st.Core = model.CoreRunning
-	st.CoreError = ""
+	s.setCoreLocked(model.CoreRunning, "")
 	if version != "" {
 		st.CoreVersion = version
 	}
@@ -694,12 +806,10 @@ func (s *Service) stopLocked() (err error) {
 	}
 	s.mu.Lock()
 	st := &s.state.st
-	st.Core = model.CoreStopped
-	st.CoreError = ""
+	s.setCoreLocked(model.CoreStopped, "")
 	if err != nil {
 		// The core may still run: say so instead of showing it stopped.
-		st.Core = model.CoreError
-		st.CoreError = fmt.Sprintf(i18n.T("停止内核失败：%v"), err)
+		s.setCoreLocked(model.CoreError, fmt.Sprintf(i18n.T("停止内核失败：%v"), err))
 	}
 	st.TUN = false
 	s.state.runningTUN = false
@@ -727,20 +837,28 @@ func (s *Service) stopLocked() (err error) {
 
 // RestartCore restarts the core, keeping the system proxy as is.
 func (s *Service) RestartCore() error {
+	ctx := s.startScope()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	if s.startCancelled(ctx) {
+		return nil // while it waited: the core was not touched yet
+	}
 	s.mu.Lock()
 	s.resetCrashRecoveryLocked()
 	s.mu.Unlock()
-	return s.restartLocked()
+	return s.restartLockedCtx(ctx)
 }
+
+// portTakenErr is a start refused because another program holds the mixed
+// port (Status.CoreErrorKind).
+type portTakenErr struct{ error }
 
 // portTaken explains a mixed port held by another program, naming it
 // when it can be learned.
 func (s *Service) portTaken(port int) error {
 	if s.d.portOwner != nil {
 		if owner := portOwnerText(s.d.portOwner(port)); owner != "" {
-			return fmt.Errorf(i18n.T("代理端口 %d 已被其他程序 %s 占用。请在「设置 › 代理」中换一个端口，或先退出占用它的程序"), port, owner)
+			return portTakenErr{fmt.Errorf(i18n.T("代理端口 %d 已被其他程序 %s 占用。请在「设置 › 代理」中换一个端口，或先退出占用它的程序"), port, owner)}
 		}
 	}
 	return portTakenError(port)
@@ -748,7 +866,7 @@ func (s *Service) portTaken(port int) error {
 
 // portTakenError explains a mixed port held by another program.
 func portTakenError(port int) error {
-	return fmt.Errorf(i18n.T("代理端口 %d 已被其他程序占用（可能是另一款代理软件）。请在「设置 › 代理」中换一个端口，或先退出占用它的程序"), port)
+	return portTakenErr{fmt.Errorf(i18n.T("代理端口 %d 已被其他程序占用（可能是另一款代理软件）。请在「设置 › 代理」中换一个端口，或先退出占用它的程序"), port)}
 }
 
 // ensureStarted starts the core unless it is already running (or starting
@@ -756,27 +874,37 @@ func portTakenError(port int) error {
 // restarts a running core, so the launch-time auto start cannot race with
 // e.g. the first subscription import and bounce the core.
 func (s *Service) ensureStarted() error {
+	ctx := s.startScope()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	if s.running() {
+	if s.running() || s.startCancelled(ctx) {
 		return nil
 	}
-	return s.startLocked()
+	return s.startLockedCtx(ctx)
 }
 
 // restartLocked stops (without touching the system proxy) and starts again.
 // When the start fails the core stays down, so the system proxy and DNS
 // are let go as after a crash (coreGoneCleanupLocked) rather than left
-// pointing at a core that is not there; the error says so.
-func (s *Service) restartLocked() (err error) {
-	defer func() { s.logOp("restart core", err) }()
+// pointing at a core that is not there; the error says so. Like startLocked
+// it returns nil without a running core when CancelStart ended it.
+func (s *Service) restartLocked() error { return s.restartLockedCtx(s.startScope()) }
+
+// restartLockedCtx is restartLocked for a restart requested earlier
+// (startScope).
+func (s *Service) restartLockedCtx(ctx context.Context) (err error) {
+	defer func() {
+		if err != nil || s.running() {
+			s.logOp("restart core", err)
+		}
+	}()
 	s.endProbeRunsFor(endedByReload)
 	s.stopStreams()
 	drainCtx, drainCancel := context.WithTimeout(context.Background(), s.drainTotalTimeout(false))
 	s.drainConnectionsLocked(drainCtx, false)
 	drainCancel()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	serr := s.d.mgr.Stop(ctx)
+	stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	serr := s.d.mgr.Stop(stopCtx)
 	cancel()
 	if serr == nil {
 		s.noteCoreStopped()
@@ -789,7 +917,7 @@ func (s *Service) restartLocked() (err error) {
 	s.mu.Lock()
 	s.state.st.Core = model.CoreStopped
 	s.mu.Unlock()
-	if err = s.startLocked(); err == nil {
+	if err = s.startLockedCtx(ctx); err == nil {
 		return nil
 	}
 	s.mu.Lock()
@@ -1186,8 +1314,7 @@ func (s *Service) handleCrash(cause error) {
 	s.mu.Lock()
 	startedAt := s.state.st.StartedAt
 	now := s.d.now()
-	s.state.st.Core = model.CoreError
-	s.state.st.CoreError = msg
+	s.setCoreLocked(model.CoreError, msg)
 	s.state.st.Up, s.state.st.Down, s.state.st.Connections = 0, 0, 0
 	s.setConnsLocked(nil)
 	s.state.routes = nil
@@ -1284,8 +1411,7 @@ func (s *Service) handleCrash(cause error) {
 	}
 	s.alog.Warnf("core crashed (%d/%d in window); scheduling restart in %s", attempt+1, maxAttempts, delay)
 	s.mu.Lock()
-	s.state.st.Core = model.CoreError
-	s.state.st.CoreError = msg
+	s.setCoreLocked(model.CoreError, msg)
 	timer := s.afterFunc(delay, func() {
 		s.runScheduledCrashRestart(gen, msg, g)
 	})
@@ -1322,8 +1448,7 @@ func (s *Service) runScheduledCrashRestart(gen uint64, msg string, g coreGone) {
 // circuit breaker trips and tells the user automatic restarts are paused.
 func (s *Service) crashedCircuitOpenLocked(msg string, g coreGone) {
 	s.mu.Lock()
-	s.state.st.Core = model.CoreError
-	s.state.st.CoreError = msg
+	s.setCoreLocked(model.CoreError, msg)
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
 	detail := i18n.Tf("%s。%s短时间内连续崩溃次数过多，已暂停自动重启，请在「日志」中查看原因后手动启动。", msg, proxyOffText(g))
@@ -1335,12 +1460,23 @@ func (s *Service) crashedCircuitOpenLocked(msg string, g coreGone) {
 // Quick Settings tile, or widget) or the system revoked VPN permission.
 // opMu must be held.
 func (s *Service) handleExternalStopLocked(cause error) {
+	if g := s.coreDownLocked(); g.helper {
+		s.noteRootStopped()
+	}
+	s.em.emit(TopicStatus, TopicConns, TopicExits, TopicProxies)
+	s.alog.Infof("core stopped externally: %v", cause)
+	s.pushAndroidExternalState()
+}
+
+// coreDownLocked makes Status say CoreStopped, with no error, for a core that
+// is down on the user's request though not through StopCore, and lets go of
+// what pointed the system at it. The caller emits. opMu must be held.
+func (s *Service) coreDownLocked() coreGone {
 	s.endProbeRunsFor(endedByStop)
 	s.stopStreams()
 	s.mu.Lock()
 	st := &s.state.st
-	st.Core = model.CoreStopped
-	st.CoreError = ""
+	s.setCoreLocked(model.CoreStopped, "")
 	st.TUN = false
 	s.state.runningTUN = false
 	st.Up, st.Down, st.Memory, st.Connections = 0, 0, 0, 0
@@ -1353,13 +1489,7 @@ func (s *Service) handleExternalStopLocked(cause error) {
 		st.CoreError = coreMissingText(s.state.settings.CorePath, core.ErrNotFound)
 	}
 	s.mu.Unlock()
-	g := s.coreGoneCleanupLocked()
-	if g.helper {
-		s.noteRootStopped()
-	}
-	s.em.emit(TopicStatus, TopicConns, TopicExits, TopicProxies)
-	s.alog.Infof("core stopped externally: %v", cause)
-	s.pushAndroidExternalState()
+	return s.coreGoneCleanupLocked()
 }
 
 // proxyOffText is what to tell the user about the system proxy when it is
@@ -1372,14 +1502,19 @@ func proxyOffText(g coreGone) string {
 }
 
 // restartAfterCrashLocked starts the core again after it went away and
-// says so; false when the start failed. opMu must be held.
+// says so; false when the start failed. A start the user cancelled is left
+// at that: the core stays stopped. opMu must be held.
 func (s *Service) restartAfterCrashLocked(g coreGone) bool {
-	if err := s.startLocked(); err != nil {
+	ctx := s.startScope()
+	if err := s.startLockedCtx(ctx); err != nil {
 		return false
+	}
+	if !s.running() {
+		return true
 	}
 	detail := proxyOffText(g)
 	if g.ours {
-		if err := s.setSystemProxyLocked(true); err == nil {
+		if err := s.setSystemProxyLocked(ctx, true); err == nil {
 			detail = i18n.T("系统代理已恢复。")
 		}
 	}
@@ -1390,8 +1525,7 @@ func (s *Service) restartAfterCrashLocked(g coreGone) bool {
 // crashedLocked leaves the core in the error state and tells the user.
 func (s *Service) crashedLocked(msg string, g coreGone) {
 	s.mu.Lock()
-	s.state.st.Core = model.CoreError
-	s.state.st.CoreError = msg
+	s.setCoreLocked(model.CoreError, msg)
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
 	s.pushAndroidExternalState()

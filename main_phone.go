@@ -10,6 +10,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/view"
+	"lanflow/internal/view/env"
 	"lanflow/internal/view/settings"
 )
 
@@ -18,6 +19,11 @@ import (
 // global shortcuts, login item, updater or local API for ctl and MCP. The
 // core runs in the system VPN (internal/platform/tunnel).
 const onPhone = runtime.GOOS == "ios" || runtime.GOOS == "android"
+
+// phoneBackground is the window's own color, which shows until the first
+// frame is drawn: the token Bg, light and dark. The launch screens have the
+// same two (TestLaunchBackground).
+const phoneBackground = "light-dark(#F2F2F4, #111113)"
 
 // runPhone is main on a phone.
 func runPhone() {
@@ -28,10 +34,11 @@ func runPhone() {
 		defer c.CatchPanic("main")
 	}
 	setupLogging(api)
+	env.CleanTemp()
 	i18n.SetLang(api.Settings().Language)
 	view.ApplyLanguage(api.Settings().Language)
 	view.ApplyAppearance(api.Settings().Appearance)
-	shell := view.New(api, view.Options{Phone: true})
+	shell := view.New(api, view.Options{Mobile: true})
 
 	// Deep links (lanflow://, clash://install-config) open the import
 	// dialog, as on the desktop; registered before Run for the launch URL.
@@ -42,6 +49,10 @@ func runPhone() {
 	// running apart from the app.
 	mygo.Power.OnSuspend(func() { shell.SetBackground(true) })
 	mygo.Power.OnResume(func() { shell.SetBackground(false) })
+	// iOS forgets the appearance chosen in the app once it has dropped the
+	// window in the background; the system's increased contrast is read again
+	// with it.
+	mygo.Power.OnResume(func() { view.ApplyAppearance(api.Settings().Appearance) })
 	if runtime.GOOS == "android" {
 		if w, ok := api.(interface{ AndroidResumed() }); ok {
 			mygo.Power.OnResume(w.AndroidResumed)
@@ -71,8 +82,9 @@ func runPhone() {
 	mygo.App.WhenReady(func() {
 		armCrashOutput(api)
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:   i18n.T("澜流 Lanflow"),
-			Content: ui.View(shell.View),
+			Title:           i18n.T("澜流 Lanflow"),
+			Content:         ui.View(shell.View),
+			BackgroundColor: phoneBackground,
 		})
 		shell.Attach(win)
 		if runtime.GOOS == "android" {

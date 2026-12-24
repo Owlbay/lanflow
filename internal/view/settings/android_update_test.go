@@ -23,6 +23,7 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 )
 
 func sha256Hex(b []byte) string {
@@ -303,7 +304,7 @@ func TestPhoneAndroidUpdateUI(t *testing.T) {
 
 	f := fake.NewInstant()
 	e, r := testEnv(f)
-	e.Phone = true
+	e.SetForm(env.FormPhone)
 	p := New(e)
 	up := &fakeUpdate{version: "0.2.0"}
 	fu := &fakeUpdater{enabled: true, up: up}

@@ -30,6 +30,9 @@ type Background struct {
 
 	// notify shows a system notification; mygo by default, replaced in tests.
 	notify func(title, body string, onClick func())
+	// appearance applies the appearance setting; ApplyAppearance from Start
+	// on, unless replaced in tests: it waits for the main thread.
+	appearance func(string)
 	// ask shows a dialog with buttons and returns the one chosen (-1:
 	// none); mygo's message box by default, replaced in tests.
 	ask func(title, body string, buttons []string, cancel int) int
@@ -70,6 +73,9 @@ func (b *Background) Start() {
 	b.mu.Lock()
 	b.started = true
 	b.mu.Unlock()
+	if b.appearance == nil {
+		b.appearance = ApplyAppearance
+	}
 	set := b.api.Settings()
 	b.applySettings(set)
 	if tr, err := startTray(b); err != nil {
@@ -119,6 +125,9 @@ func (b *Background) applySettings(set model.Settings) {
 	if lang := i18n.Normalize(set.Language); lang != i18n.Lang() {
 		i18n.SetLang(lang)
 	}
+	if b.appearance != nil {
+		b.appearance(set.Appearance)
+	}
 	if b.live() {
 		ApplyLanguage(set.Language) // mygo's own strings: the dialogs' buttons
 	}
@@ -130,6 +139,15 @@ func (b *Background) applySettings(set model.Settings) {
 // SetShortcut registers a global shortcut for the window's settings page
 // (rpc.Host).
 func (b *Background) SetShortcut(action, acc string) error { return b.keys.set(action, acc) }
+
+// TrayDark reports whether the bar the tray's icon is on is dark, for the
+// window's preview of it (rpc.TrayHost); known is false without a tray.
+func (b *Background) TrayDark() (dark, known bool) {
+	b.mu.Lock()
+	tr := b.tray
+	b.mu.Unlock()
+	return tr.barDark()
+}
 
 // SystemNotice shows a service notice the user should see while no
 // window is open (app.Notice.System) as a system notification; a click
@@ -268,7 +286,7 @@ func (b *Background) ConfirmQuit() bool {
 	if b.ask == nil {
 		return true
 	}
-	return b.ask(i18n.T("退出后将关闭系统代理"), i18n.T("由澜流开启的系统代理会恢复为关闭，内核也会停止。"),
+	return b.ask(i18n.T("退出后将关闭系统代理"), i18n.T("内核也会停止。"),
 		[]string{i18n.T("退出"), i18n.T("取消")}, 1) == 0
 }
 
@@ -321,11 +339,14 @@ func (b *Background) quit() {
 }
 
 // setTUN turns TUN on or off; the helper's installation is confirmed in
-// the window first.
+// the window first. While TUN is being switched it does nothing.
 func (b *Background) setTUN(on bool) {
+	if b.api.Status().TUNChanging != "" {
+		return
+	}
 	if on && !b.api.TUNHelperInstalled() {
 		b.showWindow(OpenTUN)
 		return
 	}
-	b.runJob(func() error { return b.api.SetTUN(on) }, "")
+	b.runJob(func() error { return switchTUN(b.api, on) }, "")
 }

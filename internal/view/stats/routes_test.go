@@ -30,16 +30,18 @@ func TestBuildRoutePaletteColorsAndCap(t *testing.T) {
 	st := model.TrafficStats{
 		Series: []model.StatsPoint{{Download: 4500, Requests: 40, Routes: routes}},
 	}
-	pal := buildRoutePalette(st, model.StatsDevice, theme, false)
+	pal, k := buildRoutePalette(st, model.StatsDevice, theme, false, nil), env.TokensFor(false, false)
 	// Top 5 proxy nodes + 其他节点 + DIRECT + REJECT = 8 entries.
 	if len(pal.entries) != 8 {
 		t.Fatalf("palette entries = %d, want 8: %+v", len(pal.entries), pal.entries)
 	}
-	if pal.entries[0].key != "Node-1" || pal.entries[0].color != theme.Accent {
-		t.Fatalf("entry 0 = %+v, want Node-1 with Accent", pal.entries[0])
+	if pal.entries[0].key != "Node-1" || pal.entries[0].color != k.Main {
+		t.Fatalf("entry 0 = %+v, want Node-1 with Main", pal.entries[0])
 	}
-	for i := 1; i < maxNamedProxyRoutes; i++ {
-		wantCol := env.RouteColors[i-1]
+	// The second is Up, then Routes in turn.
+	after := []ui.Color{k.Up, k.Routes[0], k.Routes[1], k.Routes[2]}
+	for i := 1; i < env.MaxNamedRoutes; i++ {
+		wantCol := after[i-1]
 		if pal.entries[i].color != wantCol {
 			t.Fatalf("entry %d color = %+v, want %+v", i, pal.entries[i].color, wantCol)
 		}
@@ -47,10 +49,10 @@ func TestBuildRoutePaletteColorsAndCap(t *testing.T) {
 	if !pal.entries[5].isOther || pal.entries[5].down != 400+300 {
 		t.Fatalf("entry 5 (folded tail) = %+v", pal.entries[5])
 	}
-	if pal.entries[6].key != "DIRECT" || pal.entries[6].color != theme.Success {
+	if pal.entries[6].key != "DIRECT" || pal.entries[6].color != k.Direct {
 		t.Fatalf("DIRECT entry = %+v", pal.entries[6])
 	}
-	if pal.entries[7].key != "REJECT" || pal.entries[7].color != theme.Danger {
+	if pal.entries[7].key != "REJECT" || pal.entries[7].color != k.Reject {
 		t.Fatalf("REJECT entry = %+v", pal.entries[7])
 	}
 }
@@ -66,7 +68,7 @@ func TestRouteSegmentsAndLegacyFallback(t *testing.T) {
 			},
 		}},
 	}
-	pal := buildRoutePalette(st, model.StatsDomain, theme, false)
+	pal := buildRoutePalette(st, model.StatsDomain, theme, false, nil)
 	valOf := func(r model.StatsRouteTraffic) int64 { return r.Download }
 
 	if segs := pal.segments(nil, 1000, valOf, theme); segs != nil {
@@ -87,16 +89,14 @@ func TestPageRendersRouteLegendsAndLegacyStats(t *testing.T) {
 	p := New(e)
 	tt := ui.NewTester(p.View, 1200, 760)
 	tt.Frame()
-	for _, want := range []string{"香港 01", "东京 03", "DIRECT"} {
+	for _, want := range []string{"香港 01", "东京 03", "直连"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing route legend %q in traffic mode: %q", want, tt.Texts())
 		}
 	}
-	if err := tt.Click("按请求数"); err != nil {
-		t.Fatal(err)
-	}
+	p.metric = metricRequests
 	tt.Frame()
-	for _, want := range []string{"香港 01", "东京 03", "DIRECT"} {
+	for _, want := range []string{"香港 01", "东京 03", "直连"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing route legend %q in requests mode: %q", want, tt.Texts())
 		}

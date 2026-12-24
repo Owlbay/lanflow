@@ -634,10 +634,10 @@ func TestProbeListsInBackground(t *testing.T) {
 	unknownNetwork(st, h)
 	startCore(t, h)
 	gate := make(chan struct{})
-	aws := listURLs[iplist.AWS][0]
+	held := urlsOf(iplist.AWS, iplist.Cloudflare)
 	pub.set(func() {
 		pub.hold = func(url string) <-chan struct{} {
-			if url == aws {
+			if slices.Contains(held, url) {
 				return gate
 			}
 			return nil

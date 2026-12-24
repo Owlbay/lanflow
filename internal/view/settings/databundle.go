@@ -227,53 +227,42 @@ func dataItemName(it model.DataPlanItem) string {
 // (only when sync is on), export and import, and the banner of items
 // waiting to be synced.
 func (p *Page) dataBundleRows(c *ui.Context, st model.ConfigSyncStatus, busy bool) {
-	e := p.e
 	d := &p.sync.data
 	busy = busy || d.busy
 	if st.Path != "" {
-		desc := i18n.T("把本地文件订阅、聚合订阅和聚合模板加密后放进同步文件夹的 data 目录，其他设备开启同步后即可直接使用。写入前会先列出计划，由你逐项确认。")
+		desc := i18n.T("把本地文件订阅、聚合订阅和聚合模板加密后放进同步文件夹，供其他设备使用。")
 		if st.Data.Error != "" {
 			desc = st.Data.Error
 		}
-		e.Kit.Row(c, i18n.T("订阅数据"), desc, func() {
+		wrapRow(c, i18n.T("订阅数据"), desc, func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Checkbox(c.Key("data-content"), &d.includeContent, i18n.T("包含链接订阅的已下载内容")).Disabled(busy)
+				env.Checkbox(c.Key("data-content"), &d.includeContent, i18n.T("包含链接订阅的已下载内容")).Disabled(busy)
 				label := i18n.T("迁移数据到同步文件夹…")
 				if st.Mode == model.SyncICloud && st.ICloudAvailable {
 					label = i18n.T("迁移数据到 iCloud…")
 				}
-				if ui.PrimaryButton(c, label).Disabled(busy).Clicked() {
-					p.openDataPlan(st)
-				}
+				cardButton(c, label, busy, func() { p.openDataPlan(st) })
 			})
 		})
 		if st.Data.Unverified != "" {
-			e.Kit.Row(c, i18n.T("数据包清单未验证"), i18n.Tf("%s查看计划并确认。", st.Data.Unverified), func() {
-				if ui.Button(c, i18n.T("查看计划…")).Disabled(busy).Clicked() {
-					p.openDataPlan(st)
-				}
+			wrapRow(c, i18n.T("数据包清单未验证"), i18n.Tf("%s查看计划并确认。", st.Data.Unverified), func() {
+				cardButton(c, i18n.T("查看计划…"), busy, func() { p.openDataPlan(st) })
 			})
 		}
 		if st.Data.Conflicts > 0 || st.Data.Pending > 0 {
-			msg := i18n.Tf("有 %d 项数据待同步", st.Data.Pending)
+			msg := i18n.Tf("%d 项", st.Data.Pending)
 			if st.Data.Conflicts > 0 {
-				msg = i18n.Tf("有 %d 项数据与其他设备冲突，需要你选择", st.Data.Conflicts)
+				msg = i18n.Tf("%d 项与其他设备冲突，需要你选择", st.Data.Conflicts)
 			}
-			e.Kit.Row(c, i18n.T("有待同步的数据"), msg, func() {
-				if ui.Button(c, i18n.T("查看计划…")).Disabled(busy).Clicked() {
-					p.openDataPlan(st)
-				}
+			wrapRow(c, i18n.T("有待同步的数据"), msg, func() {
+				cardButton(c, i18n.T("查看计划…"), busy, func() { p.openDataPlan(st) })
 			})
 		}
 	}
-	e.Kit.Row(c, i18n.T("导出与导入"), i18n.T("把全部配置和订阅数据打包成一个 .lanflow 文件，可以在任意平台导入。默认用口令加密。"), func() {
+	wrapRow(c, i18n.T("导出与导入"), i18n.T("全部配置和订阅数据，可在任意平台导入"), func() {
 		ui.Row(c).Gap(8).Wrap().Children(func() {
-			if ui.Button(c, i18n.T("导出 .lanflow…")).Disabled(busy).Clicked() {
-				d.export = &dataExportDialog{open: true, secrets: true}
-			}
-			if ui.Button(c, i18n.T("导入 .lanflow…")).Disabled(busy).Clicked() {
-				go p.pickLanflowPack()
-			}
+			cardButton(c, i18n.T("导出 .lanflow…"), busy, func() { d.export = &dataExportDialog{open: true, secrets: true} })
+			cardButton(c, i18n.T("导入 .lanflow…"), busy, func() { go p.pickLanflowPack() })
 		})
 	})
 }
@@ -313,7 +302,7 @@ func newDataPlanDialog(plan model.DataPlan, pack bool) *dataPlanDialog {
 // pickLanflowPack asks for a .lanflow file (the system dialog blocks: own
 // goroutine) and plans its import.
 func (p *Page) pickLanflowPack() {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+	paths, err := p.e.Open(mygo.OpenDialogOptions{
 		Title:   i18n.T("选择 .lanflow 文件"),
 		Filters: []mygo.FileFilter{{Name: i18n.T("澜流数据包"), Extensions: []string{"lanflow"}}},
 	})
@@ -322,6 +311,12 @@ func (p *Page) pickLanflowPack() {
 	}
 	path := filepath.Clean(paths[0])
 	p.e.OnUI(func() { p.planLanflowImport(path, "") })
+}
+
+// needsPackPass reports whether err, of the plan of an import, asks for the
+// passphrase, with which the file is read again. The plan made, it is not.
+func needsPackPass(err error) bool {
+	return errors.Is(err, syncfile.ErrBackupPassphraseRequired) || errors.Is(err, syncfile.ErrBackupWrongPassphrase)
 }
 
 // planLanflowImport opens path (with pass for an encrypted file) and shows
@@ -337,6 +332,9 @@ func (p *Page) planLanflowImport(path, pass string) {
 	var plan model.DataPlan
 	e.Then(func() (err error) {
 		plan, err = e.API.ImportLanflowPackPlan(path, pass)
+		if !needsPackPass(err) {
+			e.DropTemp(path)
+		}
 		return err
 	}, func(err error) {
 		d.busy = false
@@ -344,7 +342,7 @@ func (p *Page) planLanflowImport(path, pass string) {
 			ip.busy = false
 		}
 		switch {
-		case errors.Is(err, syncfile.ErrBackupPassphraseRequired), errors.Is(err, syncfile.ErrBackupWrongPassphrase):
+		case needsPackPass(err):
 			n := 0
 			if ip != nil {
 				n = ip.session + 1
@@ -444,29 +442,21 @@ func (p *Page) submitExport(x *dataExportDialog) {
 // the pack.
 func (p *Page) saveLanflowPack(pass string, secrets bool) {
 	e := p.e
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-		Title:       i18n.T("导出 .lanflow"),
-		DefaultPath: "lanflow-" + time.Now().Format("20060102") + ".lanflow",
-		Filters:     []mygo.FileFilter{{Name: i18n.T("澜流数据包"), Extensions: []string{"lanflow"}}},
-	})
-	if err != nil || path == "" {
-		return
-	}
-	e.OnUI(func() {
-		p.sync.data.busy = true
-		e.Then(func() error { return e.API.ExportLanflowPack(path, pass, secrets) }, func(err error) {
-			p.sync.data.busy = false
-			if err != nil {
-				e.Toast(err.Error(), true)
-				return
-			}
-			e.Toast(i18n.Tf("已导出到 %s", path), false)
-		})
+	e.Export(env.Export{
+		Title:   i18n.T("导出 .lanflow"),
+		Name:    "lanflow-" + time.Now().Format("20060102") + ".lanflow",
+		Filters: []mygo.FileFilter{{Name: i18n.T("澜流数据包"), Extensions: []string{"lanflow"}}},
+		Write: func(path string) error {
+			e.OnUI(func() { p.sync.data.busy = true })
+			defer e.OnUI(func() { p.sync.data.busy = false })
+			return e.API.ExportLanflowPack(path, pass, secrets)
+		},
+		Note: func(path string) string { return i18n.Tf("已导出到 %s", path) },
 	})
 }
 
 // dataBundleDialogs draws whichever of the data bundle's dialogs is open.
-func (p *Page) dataBundleDialogs(c *ui.Context, t *ui.Theme, st model.ConfigSyncStatus) {
+func (p *Page) dataBundleDialogs(c *ui.Context, _ *ui.Theme, _ model.ConfigSyncStatus) {
 	d := &p.sync.data
 	if d.plan != nil && !d.plan.open {
 		d.plan = nil
@@ -475,20 +465,23 @@ func (p *Page) dataBundleDialogs(c *ui.Context, t *ui.Theme, st model.ConfigSync
 		d.export = nil
 	}
 	if d.pass != nil && !d.pass.open {
+		if !d.pass.busy { // else the plan being made drops it
+			p.e.DropTemp(d.pass.path)
+		}
 		d.pass = nil
 	}
 	if d.plan != nil {
-		p.dataPlanDialogView(c, t, st, d.plan)
+		p.dataPlanDialogView(c, d.plan)
 	}
 	if d.export != nil {
-		p.dataExportDialogView(c, t, d.export)
+		p.dataExportDialogView(c, d.export)
 	}
 	if d.pass != nil {
-		p.dataImportPassView(c, t, d.pass)
+		p.dataImportPassView(c, d.pass)
 	}
 }
 
-func (p *Page) dataPlanDialogView(c *ui.Context, t *ui.Theme, st model.ConfigSyncStatus, pd *dataPlanDialog) {
+func (p *Page) dataPlanDialogView(c *ui.Context, pd *dataPlanDialog) {
 	title := i18n.T("迁移数据到同步文件夹")
 	switch {
 	case pd.pack:
@@ -498,141 +491,107 @@ func (p *Page) dataPlanDialogView(c *ui.Context, t *ui.Theme, st model.ConfigSyn
 	}
 	groups := groupDataPlan(pd.plan.Items)
 	unresolved := pd.unresolved()
-	env.Modal(c, &pd.open, func() {
-		ui.Column(c.Key("data-plan")).Width(env.DialogWidth(c, 640)).Gap(12).Children(func() {
-			ui.Text(c, title).FontSize(15).FontWeight(600)
-			ui.Text(c, i18n.T("确认之前不会写入任何东西。会被覆盖的内容先备份到数据目录的 sync-backups 文件夹。")).FontSize(12).TextColor(t.TextMuted)
+	env.Dialog(c.Key("data-plan"), &pd.open, env.DialogOptions{Title: title, Width: 640, Unsaved: len(pd.choices) > 0,
+		OK: &env.Btn{Label: i18n.T("确认并应用"), Busy: pd.busy, Disabled: unresolved > 0, OnClick: func() { p.applyDataPlan(pd) }}},
+		func() {
+			k := env.Tokens(c)
+			dialogNote(c, i18n.T("会被覆盖的内容先备份到数据目录的 sync-backups 文件夹。"))
 			for _, w := range pd.plan.Warnings {
-				ui.Text(c, w).FontSize(12).TextColor(t.Danger)
+				env.Text(c, env.TextCaption, w).TextColor(k.BadText)
 			}
 			if len(groups) == 0 {
-				ui.Text(c, i18n.T("没有可同步的数据。")).FontSize(12).TextColor(t.TextMuted)
+				dialogNote(c, i18n.T("没有可同步的数据。"))
 			}
 			if unresolved > 0 {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					ui.Text(c, i18n.Tf("还有 %d 个冲突项未选择；全部：", unresolved)).FontSize(12).TextColor(t.Danger)
+					env.Text(c, env.TextCaption, i18n.Tf("还有 %d 个冲突项未选择；全部：", unresolved)).TextColor(k.BadText)
 					for _, ch := range []syncfile.DataChoice{syncfile.DataKeepLocal, syncfile.DataUseRemote, syncfile.DataKeepBoth} {
-						if ui.Button(c.Key("data-all-"+string(ch)), dataChoiceLabel(string(ch), pd.pack)).Disabled(pd.busy).Clicked() {
-							pd.setAll(string(ch))
-						}
+						label := dataChoiceLabel(string(ch), pd.pack)
+						env.Button(c.Key("data-all-"+string(ch)), env.Btn{Kind: env.Secondary, OnCard: true, Label: label, Disabled: pd.busy,
+							OnClick: func() { pd.setAll(string(ch)) }})
 					}
 				})
 			}
-			ui.Scroll(c.Key("data-plan-scroll")).MaxHeight(380).Radius(8).Border(1, t.Border).Background(t.Surface).Padding(8, 10).Children(func() {
-				ui.Column(c).Gap(10).Children(func() {
-					for _, g := range groups {
-						p.dataGroupView(c, t, pd, g)
-					}
-				})
-			})
+			for _, g := range groups {
+				p.dataGroupView(c, pd, g)
+			}
 			if pd.err != "" {
-				ui.Text(c, pd.err).FontSize(12).TextColor(t.Danger)
+				errorText(c, pd.err)
 			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if pd.busy {
-					ui.Spinner(c).Label(i18n.T("正在处理")).Size(14, 14)
-				}
-				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(pd.busy).Clicked() {
-					pd.open = false
-				}
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("确认并应用")), p.e.Phone).Disabled(pd.busy || unresolved > 0).Clicked() {
-					p.applyDataPlan(pd)
-				}
-			})
-		})
-	})
+		}, nil)
 }
 
-func (p *Page) dataGroupView(c *ui.Context, t *ui.Theme, pd *dataPlanDialog, g dataGroup) {
+func (p *Page) dataGroupView(c *ui.Context, pd *dataPlanDialog, g dataGroup) {
+	k := env.Tokens(c)
 	ui.Column(c.Key("data-g-" + g.id)).Gap(6).Children(func() {
-		col := t.TextMuted
+		col := k.Muted
 		if g.id == dgConflict || g.id == dgProblem {
-			col = t.Danger
+			col = k.BadText
 		}
-		ui.Text(c, i18n.Tf("%s · %d", g.title, len(g.items))).FontSize(12).FontWeight(600).TextColor(col)
+		env.Text(c, env.TextCaption, i18n.Tf("%s · %d", g.title, len(g.items))).TextColor(col)
 		for _, it := range g.items {
 			ui.Row(c.Key("data-i-" + it.Key)).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Column(c).Gap(1).Children(func() {
-					ui.Text(c, dataItemName(it)).FontSize(12)
-					ui.Text(c, dataKindLabel(it.Kind)).FontSize(11).TextColor(t.TextMuted)
+					env.Text(c, env.TextBodyStrong, dataItemName(it))
+					env.Text(c, env.TextCaption, dataKindLabel(it.Kind)).TextColor(k.Muted)
 					for _, pr := range it.Problems {
-						ui.Text(c, pr).FontSize(11).TextColor(t.Danger)
+						env.Text(c, env.TextCaption, pr).TextColor(k.BadText)
 					}
 				})
 				ui.Spacer(c)
-				if g.id == dgSame {
+				if g.id == dgSame || len(it.Allowed) == 0 {
 					return
 				}
-				cur := pd.choiceOf(it)
+				// A conflict shows nothing chosen until the user chooses.
+				sel := -1
 				_, picked := pd.choices[it.Key]
-				for _, a := range it.Allowed {
-					k := c.Key("data-c-" + it.Key + "-" + a)
-					label := dataChoiceLabel(a, pd.pack)
-					if a == cur && (picked || g.id != dgConflict) {
-						ui.PrimaryButton(k, label).Disabled(pd.busy)
-					} else if ui.Button(k, label).Disabled(pd.busy).Clicked() {
-						pd.choices[it.Key] = a
+				labels := make([]string, len(it.Allowed))
+				for i, a := range it.Allowed {
+					labels[i] = dataChoiceLabel(a, pd.pack)
+					if a == pd.choiceOf(it) && (picked || g.id != dgConflict) {
+						sel = i
 					}
 				}
+				env.Segment(c.Key("data-c-"+it.Key), labels, sel, func(i int) { pd.choices[it.Key] = it.Allowed[i] }).
+					Label(dataItemName(it)).Disabled(pd.busy)
 			})
 		}
 	})
 }
 
-func (p *Page) dataExportDialogView(c *ui.Context, t *ui.Theme, x *dataExportDialog) {
-	env.Modal(c, &x.open, func() {
-		ui.Column(c.Key("data-export")).Width(env.DialogWidth(c, 460)).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("导出 .lanflow")).FontSize(15).FontWeight(600)
-			ui.Text(c, i18n.T("把全部配置、本地文件订阅、聚合订阅和聚合模板打包成一个文件，可以在任意平台导入。导出口令只用于这个文件，与同步口令无关；口令不会保存，丢失后文件无法打开。")).FontSize(12).TextColor(t.TextMuted)
-			ui.Checkbox(c.Key("data-export-secrets"), &x.secrets, i18n.T("包含订阅链接和凭据"))
-			ui.Checkbox(c.Key("data-export-plain"), &x.plain, i18n.T("不加密（任何拿到文件的人都能读取）"))
-			submitted := false
-			if !x.plain {
-				key := func(k string) *ui.Context { return c.Key(k + "-" + strconv.Itoa(x.session)) }
-				submitted = ui.TextInput(key("data-export-1"), &x.pass).Password().Placeholder(i18n.T("导出口令")).Label(i18n.T("导出口令")).Submitted()
-				submitted = ui.TextInput(key("data-export-2"), &x.confirm).Password().Placeholder(i18n.T("再次输入口令")).Label(i18n.T("再次输入口令")).Submitted() || submitted
-			} else {
-				ui.Text(c, i18n.T("不加密时，文件里的订阅内容和节点凭据都是明文。")).FontSize(12).TextColor(t.Danger)
-			}
-			if x.err != "" {
-				ui.Text(c, x.err).FontSize(12).TextColor(t.Danger)
-			}
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
-					x.open = false
+func (p *Page) dataExportDialogView(c *ui.Context, x *dataExportDialog) {
+	env.Dialog(c.Key("data-export"), &x.open, env.DialogOptions{Title: i18n.T("导出 .lanflow"), Unsaved: x.pass != "" || x.confirm != "",
+		OK: &env.Btn{Label: i18n.T("导出…"), OnClick: func() { p.submitExport(x) }}},
+		func() {
+			dialogNote(c, i18n.T("包含全部配置、本地文件订阅、聚合订阅和聚合模板。导出口令与同步口令无关，丢失后文件无法打开。"))
+			env.Checkbox(c.Key("data-export-secrets"), &x.secrets, i18n.T("包含订阅链接和凭据"))
+			env.Checkbox(c.Key("data-export-plain"), &x.plain, i18n.T("不加密（任何拿到文件的人都能读取）"))
+			if x.plain {
+				if x.err != "" {
+					errorText(c, x.err)
 				}
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("导出…")), p.e.Phone).Clicked() || submitted {
-					p.submitExport(x)
-				}
-			})
-		})
-	})
+				return
+			}
+			input := func(key, label string, value *string, err string) bool {
+				in := env.Input(c.Key(key+"-"+strconv.Itoa(x.session)), value, err)
+				return in.Password().Placeholder(label).Label(label).Submitted()
+			}
+			submitted := input("data-export-1", i18n.T("导出口令"), &x.pass, "")
+			submitted = input("data-export-2", i18n.T("再次输入口令"), &x.confirm, x.err) || submitted
+			if submitted {
+				p.submitExport(x)
+			}
+		}, nil)
 }
 
-func (p *Page) dataImportPassView(c *ui.Context, t *ui.Theme, ip *dataImportPass) {
-	env.Modal(c, &ip.open, func() {
-		ui.Column(c.Key("data-import-pass")).Width(env.DialogWidth(c, 440)).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("输入导出口令")).FontSize(15).FontWeight(600)
-			ui.Text(c, i18n.T("这个 .lanflow 文件已加密。输入导出时设置的口令即可打开。")).FontSize(12).TextColor(t.TextMuted)
-			in := ui.TextInput(c.Key("data-import-pass-"+strconv.Itoa(ip.session)), &ip.pass).Password().Disabled(ip.busy).Placeholder(i18n.T("导出口令")).Label(i18n.T("导出口令"))
-			submitted := in.Submitted()
-			if ip.err != "" {
-				ui.Text(c, ip.err).FontSize(12).TextColor(t.Danger)
+func (p *Page) dataImportPassView(c *ui.Context, ip *dataImportPass) {
+	env.Dialog(c.Key("data-import-pass"), &ip.open, env.DialogOptions{Title: i18n.T("输入导出口令"), Width: 440,
+		OK: &env.Btn{Label: i18n.T("打开"), Busy: ip.busy, Disabled: ip.pass == "", OnClick: func() { p.planLanflowImport(ip.path, ip.pass) }}},
+		func() {
+			in := env.Input(c.Key("data-import-pass-"+strconv.Itoa(ip.session)), &ip.pass, ip.err).Password().Disabled(ip.busy).
+				Placeholder(i18n.T("导出口令")).Label(i18n.T("导出口令"))
+			if in.Submitted() {
+				p.planLanflowImport(ip.path, ip.pass)
 			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if ip.busy {
-					ui.Spinner(c).Label(i18n.T("正在处理")).Size(14, 14)
-				}
-				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Disabled(ip.busy).Clicked() {
-					ip.open = false
-				}
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("打开")), p.e.Phone).Disabled(ip.busy || ip.pass == "").Clicked() || submitted {
-					p.planLanflowImport(ip.path, ip.pass)
-				}
-			})
-		})
-	})
+		}, nil)
 }

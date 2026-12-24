@@ -75,6 +75,13 @@ type VPN interface {
 	// FileProvider, requesting the unknown-app-sources permission first when
 	// needed.
 	InstallAPK(ctx context.Context, path string) error
+	// Notify shows a system notification under the app's own small icon,
+	// which mygo.Notification cannot set. As that does, it asks for the
+	// notification permission when it is missing and the app is on screen,
+	// waits for the answer, and fails when notifications are not allowed. A
+	// tap opens the app, then runs onClick, at most once, while the
+	// process that posted the notification lives.
+	Notify(ctx context.Context, title, body string, onClick func()) error
 }
 
 // Config is the VPN's interface: the addresses Mihomo's TUN expects on it,

@@ -39,7 +39,7 @@ func TestLongDialogsInsidePhone(t *testing.T) {
 			for _, full := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/full=%v", sc.name, d.name, full), func(t *testing.T) {
 					e, _ := testEnv(fake.NewInstant())
-					e.Phone = true
+					e.SetForm(env.FormPhone)
 					p := New(e)
 					p.requestTab(tabOverride)
 					p.dlgFull = full

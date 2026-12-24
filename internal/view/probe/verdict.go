@@ -52,6 +52,10 @@ func (l cell) label() string {
 // noCell has no figure because of why.
 func noCell(name, why string) cell { return cell{name: name, value: "—", note: why} }
 
+// staleCell has no figure because it is out of date; why is said once, under
+// the address and in the title of the card it comes from.
+func staleCell(name string) cell { return noCell(name, i18n.T("已过期")) }
+
 func busyCell(name, note string) cell {
 	if note == "" {
 		note = i18n.T("检测中…")
@@ -86,10 +90,9 @@ func (s state) identity() verdict {
 	}
 	switch {
 	case s.ip.Running:
-		return verdict{title: i18n.Tf("正在检测 %s", name), sub: i18n.T("正在取得出口地址…"), busy: true}
+		return verdict{title: i18n.Tf("正在检测 %s", name), busy: true}
 	case s.hasIP:
-		// The report's error starts with the same words as the title.
-		why := strings.TrimPrefix(s.ip.Error, i18n.Tf("没有取得出口地址：%s", ""))
+		why := noAddressWhy(s.ip.Error)
 		if last := s.ip.LastKnown; last != nil {
 			why = i18n.Tf("上次测到 %s（%s），本轮未确认", last.IP, clock(s.ip.LastKnownAt))
 		}
@@ -108,14 +111,11 @@ func (s state) identity() verdict {
 		services += len(reachLines())
 	}
 	switch {
-	case s.missing:
-		v.sub = i18n.T("选择其他出口后再检测。")
-	case !s.reachable():
-		v.sub = i18n.T("启动内核后再检测，或选择直连。")
+	case !s.reachable(): // the banner over the page says what to do
 	case !s.coreRunning():
-		v.sub = i18n.Tf("点「开始检测」，查出口 IP 和 %d 项服务；本机泄漏需要内核运行。", services)
+		v.sub = i18n.Tf("包括出口 IP 和 %d 项服务。", services)
 	default:
-		v.sub = i18n.Tf("点「开始检测」，一次查完本机泄漏、出口 IP 和 %d 项服务。", services)
+		v.sub = i18n.Tf("包括本机泄漏、出口 IP 和 %d 项服务。", services)
 	}
 	return v
 }
@@ -203,7 +203,7 @@ func (s state) leakCell() cell {
 	case s.leak.Checking:
 		return busyCell(name, "")
 	case s.leak.Stale != "" && len(s.leak.Items) > 0:
-		return noCell(name, s.leak.Stale)
+		return staleCell(name)
 	case s.leak.Error != "":
 		return noCell(name, s.leak.Error)
 	case n == leakTally{}:
@@ -238,11 +238,10 @@ func (n leakTally) cell(name string) cell {
 	if n.ok == 0 {
 		return noCell(name, open)
 	}
-	fine := i18n.Tf("%d 项正常", n.ok)
 	if n.open > 0 { // the rest being fine is not the news
-		return cell{name: name, value: fmt.Sprint(n.open), unit: i18n.T("项未确认"), note: fine}
+		return cell{name: name, value: fmt.Sprint(n.open), unit: i18n.T("项未确认"), note: i18n.Tf("%d 项正常", n.ok)}
 	}
-	return cell{name: name, value: i18n.T("正常"), note: fine}
+	return cell{name: name, value: i18n.T("正常")}
 }
 
 // riskCell shows the highest score any source gave, never one made of
@@ -253,7 +252,7 @@ func (s state) riskCell() cell {
 	case !s.hasIP:
 		return noCell(name, i18n.T("未检测"))
 	case s.exitStale() != "":
-		return noCell(name, s.exitStale())
+		return staleCell(name)
 	case len(s.ip.Addresses) == 0 && !s.ip.Running:
 		return noCell(name, i18n.T("没有出口地址"))
 	}
@@ -334,7 +333,7 @@ func (s state) unlockCell() cell {
 	n := tally(s.unlock)
 	switch {
 	case s.hasUnlock && !s.unlock.Running && s.unlock.Stale != "":
-		return noCell(name, s.unlock.Stale)
+		return staleCell(name)
 	case s.unlock.Error != "":
 		return noCell(name, s.unlock.Error)
 	case s.unlock.Running && n.all > 0:
@@ -356,9 +355,7 @@ func (s state) unlockCell() cell {
 			notes = append(notes, strings.ReplaceAll(fmt.Sprintf(part.text, part.n), " ", "\u00a0")) // each on one line
 		}
 	}
-	if l.note = join(notes...); l.note == "" {
-		l.note = i18n.T("全部可用")
-	}
+	l.note = join(notes...)
 	if n.usable == 0 && n.no > 0 {
 		l.kind = "red"
 	}
@@ -367,8 +364,8 @@ func (s state) unlockCell() cell {
 
 func (s state) timingCell() cell {
 	name := i18n.T("连接耗时")
-	if why := s.exitStale(); why != "" {
-		return noCell(name, why)
+	if s.exitStale() != "" {
+		return staleCell(name)
 	}
 	for _, f := range (exit{rep: s.ip}).main() { // Cloudflare's comes first
 		if f.Status == model.SourceOK && f.Timing != nil && f.Timing.Setup > 0 {

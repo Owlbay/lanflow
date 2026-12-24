@@ -1,0 +1,526 @@
+// The small cards of the page: the speeds, the mode, the switches beside the
+// big one, the subscription and the connections.
+
+package overview
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"lanflow/internal/app"
+	"lanflow/internal/i18n"
+	"lanflow/internal/model"
+	"lanflow/internal/view/env"
+)
+
+// tile is a small card, as high as those beside it.
+func tile(c *ui.Context, key string) ui.Element {
+	return env.Card(c.Key(key)).Grow(1).MinWidth(0)
+}
+
+// countHeight is the least height of the subscription's and the connections'
+// card, whose upper and lower part have some room between them.
+const countHeight = 128
+
+// tileHead is a small card's title; link gives it the arrow of what opens a
+// page. end, if not nil, draws what is at its other end.
+func tileHead(c *ui.Context, title string, link bool, end func()) ui.Element {
+	k := env.Tokens(c)
+	return ui.Row(c).Gap(4).AlignItems(ui.Center).TextColor(k.Muted).Children(func() {
+		env.OneLine(c, env.Text(c, env.TextCaption, title)).Shrink(1)
+		if link {
+			ui.Icon(c, env.Icon("chevron")).Size(10, 10).Shrink(0)
+		}
+		if end != nil {
+			ui.Spacer(c)
+			end()
+		}
+	})
+}
+
+// figure is a card's key number, its unit after it.
+func figure(c *ui.Context, l env.TextLevel, number, unit string) {
+	ui.Row(c).Gap(4).GapY(0).Wrap().AlignItems(ui.Baseline).Children(func() {
+		env.Num(c, l, number).SingleLine().Shrink(0)
+		env.Num(c, env.TextCaption, unit).TextColor(env.Tokens(c).Muted).SingleLine().Shrink(0)
+	})
+}
+
+// splitUnit splits "1020.0 KB/s" into its number and its unit. From 100 on
+// the number goes without its decimal, which a small card has no room for.
+func splitUnit(s string) (number, unit string) {
+	number, unit, _ = strings.Cut(s, " ")
+	if f, err := strconv.ParseFloat(number, 64); err == nil && f >= 100 {
+		number = fmt.Sprintf("%.0f", f)
+	}
+	return number, unit
+}
+
+// ---- speeds ----
+
+// arrowSize is the arrow of a speed's card.
+const arrowSize = 14
+
+// curve is a speed's last minute, as drawn. UI thread only.
+type curve struct {
+	samples    []int64
+	drawn      []float32 // the samples, smoothed: the way of the last minute, not every jolt
+	run        bool
+	off        time.Time // when the core stopped: the curve goes flat
+	line, area ui.Path
+}
+
+// update takes the samples in; without a core those on show stay, to go flat.
+func (v *curve) update(c *ui.Context, samples []int64, run bool) {
+	if run {
+		v.samples = samples
+		v.drawn = smooth(v.drawn[:0], samples)
+	} else if v.run {
+		v.off = c.Now()
+		if c.Instant() {
+			v.off = time.Time{}
+		}
+	}
+	v.run = run
+}
+
+// smooth appends to dst each sample's average with the two on either side,
+// the nearer ones counting more.
+func smooth(dst []float32, samples []int64) []float32 {
+	weights := [...]float32{1, 2, 3, 2, 1}
+	for i := range samples {
+		var sum, of float32
+		for j, w := range weights {
+			if at := i + j - len(weights)/2; at >= 0 && at < len(samples) {
+				sum += w * float32(samples[at])
+				of += w
+			}
+		}
+		dst = append(dst, sum/of)
+	}
+	return dst
+}
+
+// height is how much of its height the curve has in pt's frame.
+func (v *curve) height(pt *ui.Painter) float32 {
+	if v.run {
+		return 1
+	}
+	d := pt.Now().Sub(v.off)
+	if v.off.IsZero() || d >= env.MotionFlatten.Duration || pt.Preferences().ReduceMotion {
+		return 0
+	}
+	pt.AnimationFrame()
+	return 1 - ui.EaseOut(max(0, float32(d)/float32(env.MotionFlatten.Duration)))
+}
+
+// draw draws the curve over r down to its edges, with a dot on sample mark
+// (-1 for none).
+func (v *curve) draw(pt *ui.Painter, r ui.Rect, col, ground ui.Color, mark int) {
+	n := len(v.drawn)
+	if n < 2 {
+		return
+	}
+	top := float32(1024) // what is next to nothing does not look like a peak
+	for _, s := range v.drawn {
+		top = max(top, s)
+	}
+	const width = 2
+	h := v.height(pt)
+	at := func(i int) (x, y float32) {
+		return r.X + r.W*float32(i)/float32(n-1), r.Y + r.H - width/2 - (r.H-2*width)*h*v.drawn[i]/top
+	}
+	line, area := v.line.Reset(), v.area.Reset()
+	x0, y0 := at(0)
+	line.MoveTo(x0, y0)
+	area.MoveTo(x0, r.Y+r.H).LineTo(x0, y0)
+	for i := 1; i < n; i++ {
+		x, y := at(i)
+		mid := (x0 + x) / 2
+		line.CubeTo(mid, y0, mid, y, x, y)
+		area.CubeTo(mid, y0, mid, y, x, y)
+		x0, y0 = x, y
+	}
+	area.LineTo(r.X+r.W, r.Y+r.H).Close()
+	if h > 0 {
+		pt.FillPath(area, col.Alpha(env.FadeArea))
+	} else {
+		col = col.Alpha(env.FadeIdle)
+	}
+	pt.StrokePath(line, width, col)
+	if mark >= 0 && mark < n {
+		x, y := at(mark)
+		pt.Fill(circle(x, y, 5), ground, 5)
+		pt.Fill(circle(x, y, 3.5), col, 3.5)
+	}
+}
+
+// speedCard shows how fast traffic goes one way, how much it was since the
+// core started, and the last minute. Pointing at the card, or a finger on it,
+// reads the sample there instead.
+func (p *Page) speedCard(c *ui.Context, st model.Status, up bool, samples []int64) {
+	k, z := env.Tokens(c), env.Sizes(c)
+	run := st.Core == model.CoreRunning
+	key, title, icon, col, v := "down", i18n.T("下载"), "down", k.Main, &p.downCurve
+	now, total := st.Down, st.TotalDown
+	if up {
+		key, title, icon, col, v = "up", i18n.T("上传"), "up", k.Up, &p.upCurve
+		now, total = st.Up, st.TotalUp
+	}
+	if !run {
+		now = 0
+	}
+	v.update(c, samples, run)
+	note := ""
+	if run && total > 0 {
+		note = i18n.Tf("本次 %s", env.FmtBytes(total))
+	}
+	cd := tile(c, key).Clip()
+	mark := -1
+	if x, _, over := cd.PointerPosition(); run && (over || cd.Pressed()) {
+		if s, ok := speedHoverSample(x, cd.Bounds().W, nil, v.samples); ok {
+			mark, now, note = s.Index, s.Down, i18n.T("现在")
+			if s.AgoSec > 0 {
+				note = i18n.Tf("%d 秒前", s.AgoSec)
+			}
+		}
+	}
+	cd.Children(func() {
+		ui.Column(c).Padding(14, z.CardPad, 0, z.CardPad).Gap(2).Shrink(0).Children(func() {
+			tileHead(c, title, false, func() {
+				ui.Icon(c, env.Icon(icon)).Size(arrowSize, arrowSize).TextColor(col).Shrink(0)
+			})
+			number, unit := splitUnit(env.FmtSpeed(now))
+			figure(c, env.TextNumberLarge, number, unit)
+			// Its line stays when there is nothing to say.
+			size, _ := env.TextStyle(c, env.TextCaption)
+			ui.Row(c).MinHeight(size * 1.4).Children(func() {
+				if note != "" {
+					env.Num(c, env.TextCaption, note).TextColor(k.Muted).Shrink(1)
+				}
+			})
+		})
+		ui.Box(c).Grow(1).MinHeight(52).Margin(8, 0, 0, 0).Label(i18n.Tf("%s，最近 60 秒", title)).Draw(func(pt *ui.Painter, r ui.Rect) {
+			v.draw(pt, r, col, k.Card, mark)
+		})
+	})
+}
+
+// ---- mode and switches ----
+
+// modeCard switches the mode, also with the core stopped.
+func (p *Page) modeCard(c *ui.Context, st model.Status) {
+	p.mu.Lock()
+	pending := p.pendingMode
+	p.mu.Unlock()
+	mode := st.Mode
+	if pending != nil {
+		mode = *pending
+	}
+	tile(c, "mode").Padding(14).Justify(ui.Center).Children(func() {
+		env.Segment(c, []string{i18n.T("规则"), i18n.T("全局"), i18n.T("直连")}, modeIndex(mode), func(i int) { p.setMode(modes[i]) }).
+			FillWidth().Label(i18n.T("模式"))
+	})
+}
+
+// switchTile is a card with a switch that takes a while. state is where it is
+// on its way to, SwitchOff for nowhere; label is its accessible name.
+type switchTile struct {
+	key, title, label, note string
+	state                   env.SwitchState
+	on, disabled            bool
+	set                     func(on bool)
+}
+
+func (p *Page) switchCard(c *ui.Context, s switchTile) {
+	state := s.state
+	turning := state != env.SwitchOff
+	switch state {
+	case env.SwitchTurningOn:
+		s.note = i18n.T("正在开启…")
+	case env.SwitchTurningOff:
+		s.note = i18n.T("正在关闭…")
+	default:
+		state = env.SwitchOf(s.on)
+	}
+	tile(c, s.key).Padding(10, 12, 10, 14).Justify(ui.Center).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Gap(1).Grow(1).Basis(0).MinWidth(0).Children(func() {
+				env.Text(c, env.TextBodyStrong, s.title)
+				if s.note != "" {
+					env.Text(c, env.TextCaption, s.note).TextColor(env.Tokens(c).Muted)
+				}
+			})
+			sw := env.Switch(c, env.SwitchRow, state, s.label, func() {
+				if p.turning[s.key] == env.SwitchOff { // it cannot be called off
+					s.set(!s.on)
+				}
+			}).Shrink(0).Disabled(s.disabled && !turning)
+			if turning {
+				sw.Value(s.note)
+			}
+		})
+	})
+}
+
+// turn marks key's switch as on its way until the function returned runs, on
+// the UI thread.
+func (p *Page) turn(key string, on bool) (settle func()) {
+	if p.turning == nil {
+		p.turning = map[string]env.SwitchState{}
+	}
+	p.turning[key] = env.SwitchTurningOff
+	if on {
+		p.turning[key] = env.SwitchTurningOn
+	}
+	return func() { delete(p.turning, key) }
+}
+
+// setProxy turns the system proxy on or off. On starts the core first.
+func (p *Page) setProxy(on bool) {
+	settle := p.turn("proxy", on)
+	p.background(func() error { return p.e.API.SetSystemProxy(on) }, func(err error) {
+		settle()
+		p.failed(err)
+	})
+}
+
+// busyCore reports whether the core is in no state to switch what it serves.
+func busyCore(st model.Status) bool {
+	return st.Core == model.CoreStarting || st.Core == model.CoreMissing
+}
+
+func (p *Page) proxyCard(c *ui.Context, st model.Status) {
+	p.switchCard(c, switchTile{
+		key: "proxy", title: i18n.T("系统代理"), label: i18n.T("系统代理开关"), state: p.turning["proxy"],
+		on: st.Core == model.CoreRunning && st.SystemProxy, disabled: busyCore(st), set: p.setProxy,
+	})
+}
+
+// tunCard is the switch of TUN, which guides through the installation of its
+// helper.
+func (p *Page) tunCard(c *ui.Context, st model.Status) {
+	note, none := i18n.T("接管全部流量"), !st.TUNAvailable && env.NoTUNHelper(p.e)
+	switch {
+	case st.HelperReinstall:
+		note = i18n.T("需要重新安装权限组件")
+	case none:
+		note = i18n.T("Linux 版暂不支持")
+	case !st.TUNAvailable:
+		note = i18n.T("首次开启需安装权限组件")
+	}
+	on := st.TUN
+	if st.Core != model.CoreRunning { // it comes up with the core
+		on = st.TUNAvailable && p.e.API.Settings().TUN
+	}
+	way, busy := p.e.TUNTurning()
+	p.switchCard(c, switchTile{
+		key: "tun", title: i18n.T("TUN 模式"), label: i18n.T("TUN 模式开关"), note: note, state: way,
+		on: on, disabled: busy || busyCore(st) || none && !on, set: func(on bool) { p.setTUN(st, on) },
+	})
+}
+
+// setTUN is env.SetTUN, or env.ReinstallHelper where that is needed first.
+// The switch says how it went.
+func (p *Page) setTUN(st model.Status, on bool) {
+	if on && st.HelperReinstall {
+		env.ReinstallHelper(p.e, true, p.failed)
+		return
+	}
+	env.SetTUN(p.e, on, p.failed)
+}
+
+func (p *Page) snifferCard(c *ui.Context) {
+	p.switchCard(c, switchTile{
+		key: "sniffer", title: i18n.T("嗅探"), label: i18n.T("嗅探"), note: i18n.T("读出域名"), state: p.turning["sniffer"],
+		on: p.e.API.Settings().Sniffer.Enable, set: func(on bool) {
+			settle := p.turn("sniffer", on)
+			p.e.Then(func() error {
+				return app.EditSettings(p.e.API, func(s *model.Settings) { s.Sniffer.Enable = on })
+			}, func(err error) {
+				settle()
+				p.failed(err)
+			})
+		},
+	})
+}
+
+// captureCard switches the decryption of 抓包. What it needs first, the
+// explanation read, something to decrypt and a trusted root certificate, is
+// set up on the page of that name, which a tap opens until then.
+func (p *Page) captureCard(c *ui.Context) {
+	st := p.e.API.CaptureStatus()
+	ready := p.e.API.Settings().CaptureEnabled && st.Settings.Acknowledged && st.CA == model.CATrusted && st.Domains+st.Apps > 0
+	p.switchCard(c, switchTile{
+		key: "capture", title: i18n.T("抓包"), label: i18n.T("抓包"), note: i18n.T("解密 HTTPS"), state: p.turning["capture"],
+		on: st.Enabled, set: func(on bool) {
+			if on && !ready {
+				p.e.Navigate(env.Capture, "")
+				return
+			}
+			p.e.FlushUndo() // it starts or drops the records
+			settle := p.turn("capture", on)
+			p.e.Then(func() error { return p.e.API.SetCapture(on) }, func(err error) {
+				settle()
+				p.failed(err)
+			})
+		},
+	})
+}
+
+// ---- subscription and connections ----
+
+// From these shares of the traffic on, the bar warns, as in 订阅.
+const (
+	usageHigh = 0.80
+	usageFull = 0.95
+)
+
+// subscriptionCard is the subscription in use. All of it opens 订阅.
+func (p *Page) subscriptionCard(c *ui.Context) {
+	k, z := env.Tokens(c), env.Sizes(c)
+	cur := p.currentSub()
+	cd := env.Clickable(tile(c, "subscription"), i18n.T("当前订阅，打开订阅页")).MinHeight(countHeight).Padding(14, z.CardPad).Gap(8).Justify(ui.SpaceBetween)
+	hoverCard(c, cd)
+	cd.Children(func() {
+		ui.Column(c).Gap(2).Children(func() {
+			tileHead(c, i18n.T("订阅"), true, nil)
+			if cur == nil {
+				env.Text(c, env.TextBody, i18n.T("尚未选择订阅"))
+				return
+			}
+			used := cur.Upload + cur.Download
+			switch {
+			case cur.Total > 0:
+				figure(c, env.TextNumber, env.FmtGB(used), "/ "+strings.TrimSuffix(env.FmtGB(cur.Total), ".0")+" GB")
+			case cur.Source == "file":
+				env.Text(c, env.TextBody, i18n.T("本地文件"))
+			case used > 0:
+				number, unit := splitUnit(env.FmtBytes(used))
+				figure(c, env.TextNumber, number, unit)
+			}
+		})
+		if cur == nil {
+			return
+		}
+		ui.Column(c).Gap(6).Children(func() {
+			ui.Row(c).Gap(6).GapY(2).Wrap().AlignItems(ui.Center).Children(func() {
+				name := env.Text(c, env.TextBodyStrong, cur.Name).SingleLine().Shrink(1).MinWidth(0)
+				if name.Truncated() {
+					name.Tooltip(cur.Name)
+				}
+				if cur.LastError != "" {
+					env.Tag(c, i18n.T("更新失败"), "orange").Tooltip(cur.LastError)
+				}
+				// Also beside 更新失败: an ended subscription is often why.
+				if !cur.Expire.IsZero() && time.Until(cur.Expire) < 7*24*time.Hour {
+					text, col := expiryText(cur.Expire, time.Now(), k)
+					env.Num(c, env.TextCaption, text).TextColor(col)
+				}
+			})
+			if cur.Total > 0 {
+				frac := min(1, float64(cur.Upload+cur.Download)/float64(cur.Total))
+				col := k.Main
+				switch {
+				case frac >= usageFull:
+					col = k.Bad
+				case frac >= usageHigh:
+					col = k.Warn
+				}
+				env.Progress(c, frac, i18n.T("已用流量")).FillWidth().TextColor(col)
+			}
+		})
+	})
+	if cd.Clicked() {
+		p.e.Navigate(env.Subs, "")
+	}
+}
+
+// barHeight is that of the bars at the foot of the small cards.
+const barHeight = 6
+
+// hoverCard tints a card that opens a page while the pointer is on it.
+func hoverCard(c *ui.Context, cd ui.Element) {
+	k, z := env.Tokens(c), env.Sizes(c)
+	cd.Draw(func(pt *ui.Painter, r ui.Rect) {
+		if cd.Valid() && (cd.Hovered() || cd.Pressed()) {
+			pt.Fill(r, k.Hover, z.CardRadius)
+		}
+	})
+}
+
+// connectionsCard counts the connections, and those through a node and
+// direct. All of it opens 连接.
+func (p *Page) connectionsCard(c *ui.Context) {
+	k, z := env.Tokens(c), env.Sizes(c)
+	conns := p.e.API.Connections()
+	proxied, direct := 0, 0
+	for _, cn := range conns {
+		if len(cn.Chains) == 0 {
+			continue
+		}
+		switch key, _, _ := env.CanonicalRoute(cn.Chains[len(cn.Chains)-1]); {
+		case key == "DIRECT":
+			direct++
+		case !slices.Contains(cn.Chains, "REJECT") && key != "REJECT":
+			proxied++
+		}
+	}
+	cd := env.Clickable(tile(c, "connections"), i18n.Tn(len(conns), "%d 个连接，打开连接页", len(conns))).MinHeight(countHeight).Padding(14, z.CardPad).Gap(8).Justify(ui.SpaceBetween)
+	hoverCard(c, cd)
+	cd.Children(func() {
+		ui.Column(c).Gap(2).Children(func() {
+			tileHead(c, i18n.T("连接"), true, nil)
+			figure(c, env.TextNumber, env.FmtInt(int64(len(conns))), i18n.T("个|连接"))
+		})
+		if proxied+direct == 0 {
+			return
+		}
+		ui.Column(c).Gap(6).Children(func() {
+			ui.Row(c).Gap(12).GapY(2).Wrap().Justify(ui.SpaceBetween).Children(func() {
+				if proxied > 0 {
+					legend(c, k.Main, i18n.Tf("走代理 %d", proxied), "")
+				}
+				if direct > 0 {
+					legend(c, k.Direct, i18n.Tf("直连 %d", direct), "")
+				}
+			})
+			ui.Box(c).Height(barHeight).Draw(func(pt *ui.Painter, r ui.Rect) {
+				share := func(x, w float32, col ui.Color) { pt.Fill(ui.Rect{X: x, Y: r.Y, W: w, H: r.H}, col, r.H/2) }
+				switch {
+				case direct == 0:
+					share(r.X, r.W, k.Main)
+				case proxied == 0:
+					share(r.X, r.W, k.Direct)
+				default:
+					const gap = 3
+					w := (r.W - gap) * float32(proxied) / float32(proxied+direct)
+					w = float32(math.Max(float64(r.H), math.Min(float64(w), float64(r.W-gap-r.H))))
+					share(r.X, w, k.Main)
+					share(r.X+w+gap, r.W-gap-w, k.Direct)
+				}
+			})
+		})
+	})
+	if cd.Clicked() {
+		p.e.Navigate(env.Conns, "")
+	}
+}
+
+// legend is a dot in a color, what it stands for, as a node, and, if there is one, its
+// value.
+func legend(c *ui.Context, col ui.Color, label, value string) {
+	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
+		ui.Box(c).Size(6, 6).Shrink(0).Radius(env.RadiusFull).Background(col)
+		env.NodeName(c, env.Num(c, env.TextCaption, label).TextColor(env.Tokens(c).Muted).SingleLine()).Shrink(1).MinWidth(0)
+		if value != "" {
+			env.Num(c, env.TextCaption, value).SingleLine().Shrink(0)
+		}
+	})
+}

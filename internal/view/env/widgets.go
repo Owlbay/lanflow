@@ -45,6 +45,8 @@ func FlagPrefixFor(mac bool, cc string) string {
 
 // RevealInFolder opens path's enclosing folder in the system file manager,
 // falling back to opening the parent directory when path itself does not exist.
+// On iOS and Android it is the share sheet: Dialog.Save gives a temporary path
+// there, and a file written to it gets to the user no other way.
 func RevealInFolder(path string) {
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		_ = mygo.Shell.OpenPath(filepath.Dir(path))
@@ -71,7 +73,7 @@ func Highlight(c *ui.Context, text, q string, color ui.Color) ui.Element {
 	if q == "" {
 		return ui.Text(c, text).TextColor(color)
 	}
-	mark := c.Theme().Warning.Alpha(0.35)
+	k := Tokens(c)
 	lower, lq := strings.ToLower(text), strings.ToLower(q)
 	if len(lower) != len(text) {
 		// A case change altered the byte length (rare letters): mark nothing
@@ -88,53 +90,10 @@ func Highlight(c *ui.Context, text, q string, color ui.Color) ui.Element {
 		if j > 0 {
 			spans = append(spans, ui.Span{Text: text[i : i+j], Color: color})
 		}
-		spans = append(spans, ui.Span{Text: text[i+j : i+j+len(lq)], Color: color, Background: mark})
+		spans = append(spans, ui.Span{Text: text[i+j : i+j+len(lq)], Color: k.MarkText, Background: k.Mark})
 		i += j + len(lq)
 	}
 	return ui.RichText(c, spans...)
-}
-
-// StatusText returns col, a status color (Success, Warning, Danger, Accent,
-// TextMuted), as small text takes it: mixed with the text's color, since by
-// itself it stays under a contrast of 4.5:1 on the page and more so on a
-// tag's tint of the same color. Dots, icons and fills keep col.
-func StatusText(t *ui.Theme, col ui.Color) ui.Color { return col.Mix(t.Text, 0.35) }
-
-// InfoCard is a rounded card sharing its row with others: a bold title
-// with right (tags, a spinner, a link) at its end, then body.
-func InfoCard(c *ui.Context, title string, right func(), body func()) {
-	t := c.Theme()
-	ui.Column(c).Grow(1).Basis(0).Padding(12).Gap(10).Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(20).Children(func() {
-			ui.Text(c, title).FontWeight(600).FontSize(13).Grow(1)
-			if right != nil {
-				right()
-			}
-		})
-		body()
-	})
-}
-
-// KV is a key-value line: the key muted in a column labelW wide, the
-// value (if any) selectable, and extra after it. A oneLine value is cut
-// to one line; otherwise it wraps.
-func KV(c *ui.Context, k, v string, labelW float32, oneLine bool, extra func()) {
-	t := c.Theme()
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		key := ui.Text(c, k).Width(labelW).Shrink(0).FontSize(12).TextColor(t.TextMuted)
-		if oneLine {
-			key.SingleLine()
-		}
-		if v != "" {
-			val := ui.Text(c, v).FontSize(12).FontFeatures("tnum").Selectable()
-			if oneLine {
-				val.SingleLine().Shrink(1)
-			}
-		}
-		if extra != nil {
-			extra()
-		}
-	})
 }
 
 // HorizontalWheel maps vertical mouse-wheel scrolling over a horizontal scroll

@@ -137,27 +137,34 @@ func TestFittedCols(t *testing.T) {
 		t.Fatalf("after font change: buildCalls = %d, want 3", buildCalls)
 	}
 
-	// Theme font size change invalidates and widens headers.
+	// Theme font size change invalidates.
 	th.FontSize = 24
 	tt.Frame()
 	if buildCalls != 4 {
 		t.Fatalf("after font size change: buildCalls = %d, want 4", buildCalls)
 	}
+
+	// Larger text does too, and widens headers (env.TableHead's size).
+	tt.SetPreferences(ui.Preferences{TextScale: 2})
+	tt.Frame()
+	if buildCalls != 5 {
+		t.Fatalf("after text scale change: buildCalls = %d, want 5", buildCalls)
+	}
 	if got[0].Width <= enWidth {
-		t.Fatalf("larger font size did not widen column: %v <= %v", got[0].Width, enWidth)
+		t.Fatalf("larger text did not widen column: %v <= %v", got[0].Width, enWidth)
 	}
 
 	// Theme spacing change invalidates.
 	th.Spacing = 10
 	tt.Frame()
-	if buildCalls != 5 {
-		t.Fatalf("after spacing change: buildCalls = %d, want 5", buildCalls)
+	if buildCalls != 6 {
+		t.Fatalf("after spacing change: buildCalls = %d, want 6", buildCalls)
 	}
 
 	// Explicit Invalidate forces rebuild.
 	fc.Invalidate()
 	tt.Frame()
-	if buildCalls != 6 {
-		t.Fatalf("after Invalidate: buildCalls = %d, want 6", buildCalls)
+	if buildCalls != 7 {
+		t.Fatalf("after Invalidate: buildCalls = %d, want 7", buildCalls)
 	}
 }

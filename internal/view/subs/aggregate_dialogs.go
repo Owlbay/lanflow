@@ -3,6 +3,7 @@ package subs
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -45,6 +46,7 @@ type aggDialogs struct {
 	gRuleAdd  string
 	gErr      string
 	gErrShown string // the gErr drawn last (env.DialogError)
+	gOpened   string // the form when the dialog opened (groupForm)
 
 	// 规则库.
 	lib       bool
@@ -62,7 +64,13 @@ type aggDialogs struct {
 	tplName   string
 	tplErr    string
 	tplSaving bool
+	tplFilled string // the name the dialog opened with
 	myTpl     bool
+}
+
+// open reports whether one of them is over the editor.
+func (g *aggDialogs) open() bool {
+	return g.srcOpen || g.auto || g.batch || g.group || g.lib || g.bulk || g.saveTpl || g.myTpl
 }
 
 func (g *aggDialogs) openAuto(spec model.AggregateSpec) {
@@ -82,7 +90,9 @@ func (g *aggDialogs) openLib() { g.lib, g.libQ, g.libMsg = true, "", "" }
 func (g *aggDialogs) openBulk() { g.bulk, g.bulkText, g.bulkMsg = true, "", "" }
 
 // openSaveTpl opens 保存为模板 with name filled in.
-func (g *aggDialogs) openSaveTpl(name string) { g.saveTpl, g.tplName, g.tplErr = true, name, "" }
+func (g *aggDialogs) openSaveTpl(name string) {
+	g.saveTpl, g.tplName, g.tplFilled, g.tplErr = true, name, name, ""
+}
 
 // openGroup opens the group editor on group i of spec, or on a new
 // custom group when i < 0.
@@ -90,11 +100,31 @@ func (g *aggDialogs) openGroup(spec model.AggregateSpec, i int) {
 	g.group, g.gIdx, g.gErr, g.gRuleAdd = true, i, "", ""
 	if i < 0 {
 		g.gCustom, g.gName, g.gType, g.gFilter, g.gRules = true, "", model.AggTypeSelect, "", nil
+		g.gOpened = g.groupForm()
 		return
 	}
 	gr := spec.Groups[i]
-	g.gCustom, g.gName, g.gType, g.gFilter = gr.Custom, profile.AggGroupName(gr), profile.AggGroupType(gr), gr.Filter
+	g.gCustom, g.gName, g.gType, g.gFilter = gr.Custom, profile.AggGroupName(gr, spec.Lang), profile.AggGroupType(gr), gr.Filter
 	g.gRules = append([]string(nil), gr.Rules...)
+	g.gOpened = g.groupForm()
+}
+
+// groupForm is what the group dialog holds, as text to compare.
+func (g *aggDialogs) groupForm() string {
+	return fmt.Sprintf("%q %q %q %q %q", g.gName, g.gType, g.gFilter, g.gRules, g.gRuleAdd)
+}
+
+// typeNote says what a group of the type typ starts with or picks.
+func typeNote(typ string) string {
+	switch typ {
+	case model.AggTypeURLTest, model.AggTypeFallback, model.AggTypeLoadBalance:
+		return i18n.T("在匹配的节点中自动挑选。")
+	case model.AggTypeRejectFirst:
+		return i18n.T("默认拒绝，可再切换。")
+	case model.AggTypeDirectFirst:
+		return i18n.T("默认直连，可再切换。")
+	}
+	return i18n.T("默认跟随节点选择。")
 }
 
 func (p *Page) aggDialogs(c *ui.Context, subs []model.Subscription) {
@@ -106,26 +136,6 @@ func (p *Page) aggDialogs(c *ui.Context, subs []model.Subscription) {
 	p.aggBulkDialog(c)
 	p.aggSaveTplDialog(c)
 	p.aggMyTplDialog(c)
-}
-
-// dialogButtons draws a dialog's right-aligned buttons.
-func (p *Page) dialogButtons(c *ui.Context, cancel string, ok string, onCancel, onOK func()) {
-	ui.Row(c).Gap(8).Justify(ui.End).Margin(6, 0, 0, 0).Shrink(0).Children(func() {
-		if cancel != "" && env.DialogButton(ui.Button(c, cancel), p.e.Phone).Clicked() {
-			onCancel()
-		}
-		if ok != "" && env.DialogButton(ui.PrimaryButton(c, ok), p.e.Phone).Clicked() {
-			onOK()
-		}
-	})
-}
-
-func dialogTitle(c *ui.Context, title, note string) {
-	t := c.Theme()
-	ui.Text(c, title).FontSize(15).FontWeight(600)
-	if note != "" {
-		ui.Text(c, note).FontSize(12).TextColor(t.TextMuted)
-	}
 }
 
 func (p *Page) aggSourceDialog(c *ui.Context, subs []model.Subscription) {
@@ -146,12 +156,12 @@ func (p *Page) aggSourceDialog(c *ui.Context, subs []model.Subscription) {
 	}
 	name := func() {
 		field(c, i18n.T("显示名称（可选）"), func() {
-			p.touch(ui.TextInput(c.Key("name"), &f.name).Placeholder(aggKindLabel(f.kind)).Label(i18n.T("显示名称")).FillWidth())
+			aggInput(c, "name", &f.name, i18n.T("显示名称"), aggKindLabel(f.kind))
 		})
 	}
 	prefix := func() {
 		field(c, i18n.T("名称前缀"), func() {
-			p.touch(ui.TextInput(c.Key("prefix"), &f.prefix).Placeholder(i18n.T("可选，例如「机场A · 」")).Label(i18n.T("名称前缀")).FillWidth())
+			aggInput(c, "prefix", &f.prefix, i18n.T("名称前缀"), i18n.T("可选，例如「机场A · 」"))
 		})
 	}
 	env.Dialog(c, &g.srcOpen, opt, func() {
@@ -172,129 +182,125 @@ func (p *Page) aggSourceDialog(c *ui.Context, subs []model.Subscription) {
 			p.aggSourceBody(c, f, subChoices(subs, d.id), true)
 		})
 	}, func() {
-		p.touch(ui.Checkbox(c.Key("enabled"), &f.enabled, i18n.T("启用这个来源")))
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			env.Text(c, env.TextBody, i18n.T("启用这个来源")).AccessHidden(true)
+			env.Switch(c.Key("enabled"), env.SwitchRow, env.SwitchOf(f.enabled), i18n.T("启用这个来源"), func() { f.enabled = !f.enabled })
+		})
 		ui.Spacer(c)
-		if env.DialogButton(ui.PrimaryButton(c, i18n.T("完成")), p.e.Phone).Clicked() {
+		if env.Button(c, env.Btn{Label: i18n.T("完成")}).Clicked() {
 			g.srcOpen = false
 		}
 	})
 }
 
 func (p *Page) aggAutoDialog(c *ui.Context) {
-	t := c.Theme()
 	d := &p.agg
 	g := &d.dlg
-	env.Modal(c, &g.auto, func() {
-		ui.Column(c).Width(env.DialogWidth(c, 480)).Gap(10).MinHeight(0).Shrink(1).Children(func() {
-			dialogTitle(c, i18n.T("自动处理"), i18n.T("按节点的原始名称筛选，每行一条正则表达式。"))
-			env.DialogFields(c, 10, func() {
-				field(c, i18n.T("保留正则（匹配任意一条即保留，留空保留全部）"), func() {
-					ui.TextArea(c.Key("inc"), &g.autoInc).Font("monospace").FontSize(12).Lines(3, 8).Placeholder(i18n.T("日本|新加坡")).Label(i18n.T("保留正则"))
-				})
-				field(c, i18n.T("排除正则（命中任意一条即排除）"), func() {
-					ui.TextArea(c.Key("exc"), &g.autoExc).Font("monospace").FontSize(12).Lines(3, 8).Placeholder(i18n.T("剩余流量|套餐到期|注意事项")).Label(i18n.T("排除正则"))
-				})
-				if p.touch(ui.Button(c, i18n.T("恢复默认排除"))).Clicked() {
-					g.autoExc = profile.DefaultAggregateExclude
-				}
-				ui.Text(c, i18n.T("默认排除剩余流量、到期时间等信息条目。")).FontSize(12).TextColor(t.TextMuted)
-			})
-			p.dialogButtons(c, i18n.T("取消"), i18n.T("保存"), func() { g.auto = false }, func() {
-				probe := d.spec.Clone()
-				probe.Version = model.AggregateSpecVersion
-				probe.Include, probe.Exclude = strings.TrimSpace(g.autoInc), strings.TrimSpace(g.autoExc)
-				probe.Sources = []model.AggregateSource{{ID: "x", Kind: model.AggSourceLinks, Links: "ss://x"}}
-				if err := profile.ValidateAggregateSpec(probe, i18n.Tf); err != nil {
-					p.e.Toast(err.Error(), true)
-					return
-				}
-				d.spec.Include, d.spec.Exclude = probe.Include, probe.Exclude
-				g.auto = false
-			})
+	save := func() {
+		probe := d.spec.Clone()
+		probe.Version = model.AggregateSpecVersion
+		probe.Include, probe.Exclude = strings.TrimSpace(g.autoInc), strings.TrimSpace(g.autoExc)
+		probe.Sources = []model.AggregateSource{{ID: "x", Kind: model.AggSourceLinks, Links: "ss://x"}}
+		if err := profile.ValidateAggregateSpec(probe, i18n.Tf); err != nil {
+			p.e.Toast(err.Error(), true)
+			return
+		}
+		d.spec.Include, d.spec.Exclude = probe.Include, probe.Exclude
+		g.auto = false
+	}
+	env.Dialog(c, &g.auto, env.DialogOptions{Title: i18n.T("自动处理"), Width: 480,
+		Unsaved: g.autoInc != d.spec.Include || g.autoExc != d.spec.Exclude,
+		OK:      &env.Btn{Label: i18n.T("保存"), OnClick: save}}, func() {
+		aggNote(c, i18n.T("按节点的原始名称筛选，每行一条正则表达式。"))
+		field(c, i18n.T("保留正则（留空保留全部）"), func() {
+			aggArea(c, "inc", &g.autoInc, i18n.T("保留正则"), i18n.T("日本|新加坡")).Lines(3, 8)
 		})
-	})
+		field(c, i18n.T("排除正则"), func() {
+			aggArea(c, "exc", &g.autoExc, i18n.T("排除正则"), i18n.T("剩余流量|套餐到期|注意事项")).Lines(3, 8)
+		})
+		if aggButton(c, "", i18n.T("恢复默认排除"), false, false).AlignSelf(ui.Start).Clicked() {
+			g.autoExc = profile.DefaultAggregateExclude
+		}
+	}, nil)
 }
 
 func (p *Page) aggBatchDialog(c *ui.Context) {
-	t := c.Theme()
-	k := p.e.Kit
 	d := &p.agg
 	g := &d.dlg
-	env.Modal(c, &g.batch, func() {
-		ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(10).MinHeight(0).Shrink(1).Children(func() {
-			dialogTitle(c, i18n.T("批量编辑"), i18n.T("按顺序把节点名称中匹配的部分替换掉，替换内容可用 $1 引用分组；之后再加来源的名称前缀，重名的节点自动编号。"))
-			env.DialogFields(c, 10, func() {
-				remove := -1
-				for i := range g.renames {
-					ui.Row(c.Key(fmt.Sprintf("rn-%d", i))).Gap(6).AlignItems(ui.Center).Children(func() {
-						p.touch(ui.TextInput(c.Key("pat"), &g.renames[i].Pattern).Placeholder(`^\[(.+?)\]\s*`).Font("monospace").FontSize(12).Grow(1).Basis(0).Label(i18n.T("查找")))
-						ui.Text(c, "→").TextColor(t.TextMuted)
-						p.touch(ui.TextInput(c.Key("rep"), &g.renames[i].Replace).Placeholder("$1 ").Font("monospace").FontSize(12).Grow(1).Basis(0).Label(i18n.T("替换为")))
-						if p.aggIconButton(c, "close", i18n.T("删除"), false) {
-							remove = i
-						}
-					})
-				}
-				if remove >= 0 {
-					g.renames = append(g.renames[:remove:remove], g.renames[remove+1:]...)
-				}
-				add := p.touch(ui.Button(c, "").Label(i18n.T("添加替换")).Disabled(len(g.renames) >= profile.AggMaxRenames))
-				add.Children(func() {
-					k.Icon(c, "plus", 12)
-					ui.Text(c, i18n.T("添加替换"))
+	done := func() {
+		var out []model.RenameRule
+		for i, r := range g.renames {
+			if strings.TrimSpace(r.Pattern) == "" && r.Replace == "" {
+				continue
+			}
+			if strings.TrimSpace(r.Pattern) == "" {
+				p.e.Toast(i18n.Tf("第 %d 条重命名规则缺少要匹配的内容", i+1), true)
+				return
+			}
+			if _, err := regexp.Compile(r.Pattern); err != nil {
+				p.e.Toast(i18n.Tf("第 %d 条重命名规则的正则表达式无效：%v", i+1, err), true)
+				return
+			}
+			out = append(out, r)
+		}
+		d.spec.Renames = out
+		g.batch = false
+	}
+	var typed []model.RenameRule // without the rows left empty
+	for _, r := range g.renames {
+		if r != (model.RenameRule{}) {
+			typed = append(typed, r)
+		}
+	}
+	env.Dialog(c, &g.batch, env.DialogOptions{Title: i18n.T("批量编辑"), Width: 560,
+		Unsaved: !slices.Equal(typed, d.spec.Renames),
+		OK:      &env.Btn{Label: i18n.T("完成"), OnClick: done}}, func() {
+		aggNote(c, i18n.T("按顺序用正则替换节点名称，可用 $1 引用分组；来源的名称前缀在替换之后才加。"))
+		remove := -1
+		for i := range g.renames {
+			ui.Row(c.Key(fmt.Sprintf("rn-%d", i))).Gap(8).AlignItems(ui.Center).Children(func() {
+				aggGrow(c, "pat", 0, func() {
+					aggInput(c, "pat", &g.renames[i].Pattern, i18n.T("查找"), `^\[(.+?)\]\s*`).Font("monospace")
 				})
-				if add.Clicked() {
-					g.renames = append(g.renames, model.RenameRule{})
+				aggNote(c, "→")
+				aggGrow(c, "rep", 0, func() { aggInput(c, "rep", &g.renames[i].Replace, i18n.T("替换为"), "$1 ").Font("monospace") })
+				if p.aggIconButton(c, "close", i18n.T("删除"), false) {
+					remove = i
 				}
-				// A preview on the current nodes' names.
-				if d.preview != nil && len(d.preview.Nodes) > 0 {
-					ui.Text(c, i18n.T("预览（基于当前节点名称）")).FontSize(12).TextColor(t.TextMuted).Margin(4, 0, 0, 0)
-					ui.Column(c).Gap(2).Children(func() {
-						for i, n := range d.preview.Nodes {
-							if i == 6 {
-								break
-							}
-							to := n.Name
-							for _, r := range g.renames {
-								if re, err := regexp.Compile(r.Pattern); err == nil && r.Pattern != "" {
-									to = re.ReplaceAllString(to, r.Replace)
-								}
-							}
-							ui.Row(c).Gap(6).Children(func() {
-								ui.Text(c, n.Name).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1)
-								ui.Text(c, "→").FontSize(12).TextColor(t.TextMuted)
-								ui.Text(c, strings.Join(strings.Fields(to), " ")).FontSize(12).SingleLine().Shrink(1)
-							})
+			})
+		}
+		if remove >= 0 {
+			g.renames = append(g.renames[:remove:remove], g.renames[remove+1:]...)
+		}
+		if aggButton(c, "plus", i18n.T("添加替换"), len(g.renames) >= profile.AggMaxRenames, false).AlignSelf(ui.Start).Clicked() {
+			g.renames = append(g.renames, model.RenameRule{})
+		}
+		// A preview on the current nodes' names.
+		if d.preview != nil && len(d.preview.Nodes) > 0 {
+			aggNote(c, i18n.T("预览（基于当前节点名称）")).Margin(4, 0, 0, 0)
+			ui.Column(c).Gap(2).Children(func() {
+				for i, n := range d.preview.Nodes {
+					if i == 6 {
+						break
+					}
+					to := n.Name
+					for _, r := range g.renames {
+						if re, err := regexp.Compile(r.Pattern); err == nil && r.Pattern != "" {
+							to = re.ReplaceAllString(to, r.Replace)
 						}
+					}
+					ui.Row(c).Gap(6).Children(func() {
+						env.NodeName(c, aggNote(c, n.Name).SingleLine()).Shrink(1)
+						aggNote(c, "→")
+						env.NodeName(c, env.Text(c, env.TextCaption, strings.Join(strings.Fields(to), " ")).SingleLine()).Shrink(1)
 					})
 				}
 			})
-			p.dialogButtons(c, i18n.T("取消"), i18n.T("完成"), func() { g.batch = false }, func() {
-				var out []model.RenameRule
-				for i, r := range g.renames {
-					if strings.TrimSpace(r.Pattern) == "" && r.Replace == "" {
-						continue
-					}
-					if strings.TrimSpace(r.Pattern) == "" {
-						p.e.Toast(i18n.Tf("第 %d 条重命名规则缺少要匹配的内容", i+1), true)
-						return
-					}
-					if _, err := regexp.Compile(r.Pattern); err != nil {
-						p.e.Toast(i18n.Tf("第 %d 条重命名规则的正则表达式无效：%v", i+1, err), true)
-						return
-					}
-					out = append(out, r)
-				}
-				d.spec.Renames = out
-				g.batch = false
-			})
-		})
-	})
+		}
+	}, nil)
 }
 
 func (p *Page) aggGroupDialog(c *ui.Context) {
-	t := c.Theme()
-	k := p.e.Kit
 	d := &p.agg
 	g := &d.dlg
 	types := profile.AggregateTypes()
@@ -302,61 +308,63 @@ func (p *Page) aggGroupDialog(c *ui.Context) {
 	for _, ty := range types {
 		typeLabels = append(typeLabels, typeLabel(ty))
 	}
-	env.Modal(c, &g.group, func() {
-		ui.Column(c).Width(env.DialogWidth(c, 480)).Gap(10).MinHeight(0).Shrink(1).Children(func() {
-			title := i18n.T("编辑分组")
-			if g.gIdx < 0 {
-				title = i18n.T("添加自定义分组")
+	title := i18n.T("编辑分组")
+	if g.gIdx < 0 {
+		title = i18n.T("添加自定义分组")
+	}
+	env.Dialog(c, &g.group, env.DialogOptions{Title: title, Width: 480, Unsaved: g.groupForm() != g.gOpened,
+		OK: &env.Btn{Label: i18n.T("保存"), OnClick: func() { g.gErr = p.saveGroup() }}}, func() {
+		field(c, i18n.T("名称"), func() {
+			aggInput(c, "gname", &g.gName, i18n.T("分组名称"), "💼 "+i18n.T("工作")).AutoFocus()
+		})
+		field(c, i18n.T("类型"), func() {
+			lbl := typeLabel(g.gType)
+			if env.Select(c.Key("gtype"), i18n.T("类型"), &lbl, typeLabels).AlignSelf(ui.Start).Changed() {
+				g.gType = types[max(indexOf(typeLabels, lbl), 0)]
+				c.Invalidate()
 			}
-			dialogTitle(c, title, "")
-			env.DialogFields(c, 10, func() {
-				field(c, i18n.T("名称（代理组在配置中的名称）"), func() {
-					p.touch(ui.TextInput(c.Key("gname"), &g.gName).Placeholder("💼 " + i18n.T("工作")).Label(i18n.T("分组名称")).AutoFocus())
-				})
-				field(c, i18n.T("类型"), func() {
-					lbl := typeLabel(g.gType)
-					if p.touch(ui.Select(c.Key("gtype"), &lbl, typeLabels).Label(i18n.T("类型"))).Changed() {
-						g.gType = types[max(indexOf(typeLabels, lbl), 0)]
+		})
+		aggNote(c, typeNote(g.gType))
+		if g.gCustom {
+			field(c, i18n.T("节点筛选（正则，可选）"), func() {
+				aggInput(c, "gfilter", &g.gFilter, i18n.T("节点筛选"), i18n.T("香港|HK")).Font("monospace")
+			})
+			field(c, i18n.T("规则集"), func() {
+				ui.Row(c).Gap(4).Wrap().Children(func() {
+					remove := -1
+					for i, r := range g.gRules {
+						ui.Row(c.Key("gr-"+r)).Gap(2).AlignItems(ui.Center).Padding(1, 2, 1, 8).Radius(env.RadiusFull).Background(env.Tokens(c).AccentSoft).Children(func() {
+							env.Text(c, env.TextCaption, r).Font("monospace")
+							if p.aggIconButton(c, "close", i18n.T("移除"), false) {
+								remove = i
+							}
+						})
+					}
+					if remove >= 0 {
+						g.gRules = append(g.gRules[:remove:remove], g.gRules[remove+1:]...)
 					}
 				})
-				ui.Text(c, i18n.T("手动选择：默认跟随节点选择；自动测速 / 故障转移 / 负载均衡：在匹配的节点中自动挑选；拦截、直连：默认拒绝或直连，可再切换。")).FontSize(12).TextColor(t.TextMuted)
-				if g.gCustom {
-					field(c, i18n.T("节点筛选（正则，可选）"), func() {
-						p.touch(ui.TextInput(c.Key("gfilter"), &g.gFilter).Placeholder(i18n.T("香港|HK")).Font("monospace").FontSize(12).Label(i18n.T("节点筛选")))
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					var in ui.Element
+					aggGrow(c, "gadd", 0, func() {
+						in = aggInput(c, "gadd", &g.gRuleAdd, i18n.T("添加规则集"), "geosite:netflix / geoip:us").Font("monospace")
 					})
-					field(c, i18n.T("规则集"), func() {
-						ui.Row(c).Gap(4).Wrap().Children(func() {
-							for i, r := range g.gRules {
-								ui.Row(c.Key("gr-"+r)).Gap(2).AlignItems(ui.Center).Padding(1, 2, 1, 8).Radius(999).Background(t.Accent.Alpha(0.12)).Children(func() {
-									ui.Text(c, r).FontSize(12).Font("monospace")
-									if p.aggIconButton(c, "close", i18n.T("移除"), false) {
-										g.gRules = append(g.gRules[:i:i], g.gRules[i+1:]...)
-									}
-								})
-							}
-						})
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							in := p.touch(ui.TextInput(c.Key("gadd"), &g.gRuleAdd).Placeholder("geosite:netflix / geoip:us").Font("monospace").FontSize(12).Label(i18n.T("添加规则集")).Grow(1))
-							b := p.touch(ui.Button(c, "").Label(i18n.T("添加")))
-							b.Children(func() { k.Icon(c, "plus", 12) })
-							if in.Submitted() || b.Clicked() {
-								ref := strings.ToLower(strings.TrimSpace(g.gRuleAdd))
-								if ref != "" && !strings.Contains(ref, ":") {
-									ref = "geosite:" + ref
-								}
-								if ref != "" && indexOf(g.gRules, ref) < 0 {
-									g.gRules = append(g.gRules, ref)
-								}
-								g.gRuleAdd = ""
-							}
-						})
-					})
-				}
-				env.DialogError(c, g.gErr, &g.gErrShown)
+					b := env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Icon: "plus", Label: i18n.T("添加")})
+					if in.Submitted() || b.Clicked() {
+						ref := strings.ToLower(strings.TrimSpace(g.gRuleAdd))
+						if ref != "" && !strings.Contains(ref, ":") {
+							ref = "geosite:" + ref
+						}
+						if ref != "" && indexOf(g.gRules, ref) < 0 {
+							g.gRules = append(g.gRules, ref)
+						}
+						g.gRuleAdd = ""
+					}
+				})
 			})
-			p.dialogButtons(c, i18n.T("取消"), i18n.T("保存"), func() { g.group = false }, func() { g.gErr = p.saveGroup() })
-		})
-	})
+		}
+		env.DialogError(c, g.gErr, &g.gErrShown)
+	}, nil)
 }
 
 // saveGroup applies the group dialog; it returns what is wrong instead.
@@ -383,7 +391,7 @@ func (p *Page) saveGroup() string {
 	} else {
 		m := profile.AggModule(gr.ID)
 		gr.Name, gr.Type = name, g.gType
-		if name == m.Name() {
+		if name == m.Name(d.spec.Lang) {
 			gr.Name = ""
 		}
 		if g.gType == m.Type {
@@ -409,7 +417,6 @@ func (p *Page) saveGroup() string {
 }
 
 func (p *Page) aggLibDialog(c *ui.Context) {
-	t := c.Theme()
 	k := p.e.Kit
 	d := &p.agg
 	g := &d.dlg
@@ -417,230 +424,216 @@ func (p *Page) aggLibDialog(c *ui.Context) {
 	if g.libTarget == "" || indexOf(labels, g.libTarget) < 0 {
 		g.libTarget = labels[0]
 	}
-	env.Modal(c, &g.lib, func() {
-		ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(10).Children(func() {
-			dialogTitle(c, i18n.T("规则库"), i18n.Tf("共 %d 个规则集：GeoSite 分类与 GeoIP 国家 / 服务。选好目标代理组，点规则集即可添加。", profile.RuleSetCount()))
-			bar, listH := ui.Row(c).Gap(8).AlignItems(ui.Center), float32(360)
-			if env.PhoneUI && p.e.Phone { // the choice under the search, the list what the screen leaves
-				bar.Wrap()
-				listH = min(listH, env.DialogMaxHeight(c, 330))
+	env.Dialog(c, &g.lib, env.DialogOptions{Title: i18n.T("规则库"), Width: 560}, func() {
+		t := env.Tokens(c)
+		aggNote(c, i18n.T("点规则集，添加到所选代理组。"))
+		bar, listH := ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0), float32(360)
+		if env.PhoneUI && p.e.Phone { // the choice under the search, the list what the screen leaves
+			bar.Wrap()
+			listH = min(listH, env.DialogMaxHeight(c, 330))
+		}
+		bar.Children(func() {
+			ph, label := i18n.T("搜索：netflix、google、steam、telegram…"), i18n.T("搜索规则集")
+			if env.PhoneUI && p.e.Phone {
+				p.phoneSearch(c, "libq", &g.libQ, label, label) // the examples do not fit
+			} else {
+				env.SearchBox(c.Key("libq"), &g.libQ, ph).Label(label).Grow(1).Background(t.Track).NoShadow().AutoFocus()
 			}
-			bar.Children(func() {
-				ph, label := i18n.T("搜索：netflix、google、steam、telegram…"), i18n.T("搜索规则集")
-				if env.PhoneUI && p.e.Phone {
-					p.phoneSearch(c, "libq", &g.libQ, label, label) // the examples do not fit
-				} else {
-					ui.SearchField(c.Key("libq"), &g.libQ).Placeholder(ph).Label(label).Grow(1).AutoFocus()
+			env.Select(c.Key("libt"), i18n.T("目标代理组"), &g.libTarget, labels)
+		})
+		if g.libMsg != "" {
+			env.Text(c, env.TextCaption, g.libMsg).TextColor(t.OkText).Role(ui.RoleStatus)
+		}
+		have := map[string]bool{}
+		for _, r := range d.spec.Rules {
+			have[profile.AggregateRuleKey(r.Type, r.Value)] = true
+		}
+		ui.Scroll(c.Key("libscroll")).MaxHeight(listH).MinHeight(0).Shrink(1).Children(func() {
+			ui.Column(c).Gap(4).Padding(0, 6, 0, 0).Children(func() {
+				sets := profile.SearchRuleSets(g.libQ, aggLibRows)
+				if len(sets) == 0 {
+					aggNote(c, i18n.T("没有匹配的规则集")).Padding(10, 0)
 				}
-				p.touch(ui.Select(c.Key("libt"), &g.libTarget, labels).Label(i18n.T("目标代理组")))
-			})
-			if g.libMsg != "" {
-				ui.Text(c, g.libMsg).FontSize(12).TextColor(t.Success).Role(ui.RoleStatus)
-			}
-			have := map[string]bool{}
-			for _, r := range d.spec.Rules {
-				have[profile.AggregateRuleKey(r.Type, r.Value)] = true
-			}
-			ui.Scroll(c.Key("libscroll")).MaxHeight(listH).Children(func() {
-				ui.Column(c).Gap(4).Padding(0, 6, 0, 0).Children(func() {
-					sets := profile.SearchRuleSets(g.libQ, aggLibRows)
-					if len(sets) == 0 {
-						ui.Text(c, i18n.T("没有匹配的规则集")).FontSize(12).TextColor(t.TextMuted).Padding(10, 0)
-					}
-					for _, s := range sets {
-						added := have[s.Ref]
-						b := p.touch(ui.Button(c.Key("lib-"+s.Ref), "").Label(s.Ref).FillWidth().Justify(ui.Start).Padding(6, 10).Background(t.Background).Border(0, ui.Color{}).Disabled(added))
-						b.Children(func() {
-							kind := "GeoSite"
-							if s.IP {
-								kind = "GeoIP"
-							}
-							ui.Text(c, kind).FontSize(11).FontWeight(600).TextColor(t.Accent).Width(48).Shrink(0)
-							ui.Text(c, s.Name).FontSize(13).Font("monospace").SingleLine().Grow(1).Shrink(1)
-							if added {
-								ui.Text(c, i18n.T("已添加")).FontSize(12).TextColor(t.TextMuted)
-							} else {
-								k.Icon(c, "plus", 12)
-							}
-						})
-						if b.Clicked() {
-							typ := model.AggRuleGeoSite
-							if s.IP {
-								typ = model.AggRuleGeoIP
-							}
-							r := model.AggregateRule{Type: typ, Value: s.Name, Target: ids[indexOf(labels, g.libTarget)]}
-							if msg := d.addRule(r); msg != "" {
-								g.libMsg = msg
-							} else {
-								g.libMsg = i18n.Tf("已添加 %s → %s", s.Ref, g.libTarget)
-							}
+				for _, s := range sets {
+					added := have[s.Ref]
+					b := ui.ButtonBase(c.Key("lib-"+s.Ref)).Row().Label(s.Ref).FillWidth().Gap(8).AlignItems(ui.Center).Padding(6, 10).
+						MinHeight(env.Sizes(c).Control).Radius(env.Sizes(c).FieldRadius).Background(t.Track).Disabled(added).Cursor(ui.CursorPointer)
+					b.Children(func() {
+						kind := "GeoSite"
+						if s.IP {
+							kind = "GeoIP"
+						}
+						env.Text(c, env.TextMini, kind).TextColor(t.AccentText).Width(48).Shrink(0)
+						env.Text(c, env.TextBody, s.Name).Font("monospace").SingleLine().Grow(1).Shrink(1).MinWidth(0)
+						if added {
+							aggNote(c, i18n.T("已添加"))
+						} else {
+							k.Icon(c, "plus", env.Sizes(c).IconInline)
+						}
+					})
+					if b.Clicked() {
+						typ := model.AggRuleGeoSite
+						if s.IP {
+							typ = model.AggRuleGeoIP
+						}
+						r := model.AggregateRule{Type: typ, Value: s.Name, Target: ids[indexOf(labels, g.libTarget)]}
+						if msg := d.addRule(r); msg != "" {
+							g.libMsg = msg
+						} else {
+							g.libMsg = i18n.Tf("已添加 %s → %s", s.Ref, g.libTarget)
 						}
 					}
-				})
+				}
 			})
-			p.dialogButtons(c, "", i18n.T("完成"), nil, func() { g.lib = false })
 		})
+	}, func() {
+		if env.Button(c, env.Btn{Label: i18n.T("完成")}).Clicked() {
+			g.lib = false
+		}
 	})
 }
 
 func (p *Page) aggBulkDialog(c *ui.Context) {
-	t := c.Theme()
 	d := &p.agg
 	g := &d.dlg
 	labels, ids := d.targetChoices()
-	env.Modal(c, &g.bulk, func() {
-		ui.Column(c).Width(env.DialogWidth(c, 520)).Gap(10).Children(func() {
-			dialogTitle(c, i18n.T("批量导入规则"), i18n.T("每行一条：类型,值[,目标代理组]。目标可写代理组名称、DIRECT 或 REJECT，省略时用节点选择。"))
-			ui.TextArea(c.Key("bulk"), &g.bulkText).Font("monospace").FontSize(12).Lines(8, 18).
-				Placeholder(i18n.T("DOMAIN-SUFFIX,example.com\nDOMAIN-KEYWORD,openai,🤖 AI 服务\nIP-CIDR,10.0.0.0/8,DIRECT\nGEOSITE,netflix")).Label(i18n.T("规则"))
-			if g.bulkMsg != "" {
-				ui.Text(c, g.bulkMsg).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
+	imp := func() {
+		added := 0
+		var bad []string
+		for i, line := range strings.Split(g.bulkText, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
 			}
-			p.dialogButtons(c, i18n.T("取消"), i18n.T("导入"), func() { g.bulk = false }, func() {
-				added := 0
-				var bad []string
-				for i, line := range strings.Split(g.bulkText, "\n") {
-					line = strings.TrimSpace(line)
-					if line == "" || strings.HasPrefix(line, "#") {
-						continue
-					}
-					parts := strings.Split(line, ",")
-					if len(parts) < 2 {
-						bad = append(bad, fmt.Sprint(i+1))
-						continue
-					}
-					r := model.AggregateRule{Type: strings.ToUpper(strings.TrimSpace(parts[0])), Value: strings.TrimSpace(parts[1]), Target: profile.AggModSelect}
-					for _, extra := range parts[2:] {
-						x := strings.TrimSpace(extra)
-						switch {
-						case x == "no-resolve":
-							r.NoResolve = true
-						case indexOf(labels, x) >= 0:
-							r.Target = ids[indexOf(labels, x)]
-						case x != "":
-							for _, gr := range d.spec.Groups {
-								if profile.AggGroupName(gr) == x {
-									r.Target = gr.ID
-								}
-							}
+			parts := strings.Split(line, ",")
+			if len(parts) < 2 {
+				bad = append(bad, fmt.Sprint(i+1))
+				continue
+			}
+			r := model.AggregateRule{Type: strings.ToUpper(strings.TrimSpace(parts[0])), Value: strings.TrimSpace(parts[1]), Target: profile.AggModSelect}
+			for _, extra := range parts[2:] {
+				x := strings.TrimSpace(extra)
+				switch {
+				case x == "no-resolve":
+					r.NoResolve = true
+				case indexOf(labels, x) >= 0:
+					r.Target = ids[indexOf(labels, x)]
+				case x != "":
+					for _, gr := range d.spec.Groups {
+						if groupLabel(gr) == x { // as the modules are listed
+							r.Target = gr.ID
 						}
 					}
-					if msg := d.addRule(r); msg != "" {
-						bad = append(bad, fmt.Sprint(i+1))
-						continue
-					}
-					added++
 				}
-				if len(bad) > 0 {
-					g.bulkMsg = i18n.Tf("已导入 %d 条；第 %s 行无法导入（格式不对、重复或目标不存在）。", added, strings.Join(bad, i18n.T("、")))
-					return
-				}
-				g.bulk = false
-				p.e.Toast(i18n.Tf("已导入 %d 条规则", added), false)
-			})
-		})
-	})
+			}
+			if msg := d.addRule(r); msg != "" {
+				bad = append(bad, fmt.Sprint(i+1))
+				continue
+			}
+			added++
+		}
+		if len(bad) > 0 {
+			g.bulkMsg = i18n.Tf("已导入 %d 条；第 %s 行无法导入（格式不对、重复或目标不存在）。", added, strings.Join(bad, i18n.T("、")))
+			return
+		}
+		g.bulk = false
+		p.e.Toast(i18n.Tf("已导入 %d 条规则", added), false)
+	}
+	env.Dialog(c, &g.bulk, env.DialogOptions{Title: i18n.T("批量导入规则"), Width: 520, Unsaved: strings.TrimSpace(g.bulkText) != "",
+		OK: &env.Btn{Label: i18n.T("导入"), OnClick: imp}}, func() {
+		aggNote(c, i18n.T("每行一条：类型,值[,目标代理组]。目标可写代理组名称、DIRECT 或 REJECT，省略时用节点选择。"))
+		aggArea(c, "bulk", &g.bulkText, i18n.T("规则"),
+			i18n.T("DOMAIN-SUFFIX,example.com\nDOMAIN-KEYWORD,openai,🤖 AI 服务\nIP-CIDR,10.0.0.0/8,DIRECT\nGEOSITE,netflix")).Lines(8, 18)
+		if g.bulkMsg != "" {
+			env.ErrorText(c, g.bulkMsg)
+		}
+	}, nil)
 }
 
 func (p *Page) aggSaveTplDialog(c *ui.Context) {
-	t := c.Theme()
 	d := &p.agg
 	g := &d.dlg
-	md := env.Modal(c, &g.saveTpl, func() {
-		ui.Column(c).Width(env.DialogWidth(c, 420)).Gap(10).Children(func() {
-			dialogTitle(c, i18n.T("保存为模板"), i18n.T("保存代理组、规则、节点处理与基础配置，不含来源。之后可在快捷模式「我的模板」里套用。"))
-			field(c, i18n.T("模板名称"), func() {
-				p.touch(ui.TextInput(c.Key("tplname"), &g.tplName).Label(i18n.T("模板名称")).AutoFocus().ReadOnly(g.tplSaving))
-			})
-			if g.tplErr != "" {
-				ui.Text(c, g.tplErr).FontSize(12).TextColor(t.Danger).Role(ui.RoleAlert)
+	save := func() {
+		if g.tplSaving {
+			return
+		}
+		spec := d.fullSpec()
+		g.tplSaving, g.tplErr = true, ""
+		session := d.session
+		var saved model.AggregateTemplate
+		name := g.tplName
+		p.e.FlushUndo() // a template deleted just now still counts toward the most there can be
+		p.e.Then(func() (err error) {
+			saved, err = p.e.API.SaveAggregateTemplate(model.AggregateTemplate{Name: name, Spec: spec})
+			return err
+		}, func(err error) {
+			if p.agg.session != session {
+				return
 			}
-			p.dialogButtons(c, i18n.T("取消"), i18n.T("保存"), func() { g.saveTpl = false }, func() {
-				if g.tplSaving {
-					return
-				}
-				spec := d.fullSpec()
-				g.tplSaving, g.tplErr = true, ""
-				session := d.session
-				var saved model.AggregateTemplate
-				name := g.tplName
-				p.e.Then(func() (err error) {
-					saved, err = p.e.API.SaveAggregateTemplate(model.AggregateTemplate{Name: name, Spec: spec})
-					return err
-				}, func(err error) {
-					if p.agg.session != session {
-						return
-					}
-					p.agg.dlg.tplSaving = false
-					if err != nil {
-						p.agg.dlg.tplErr = err.Error()
-						return
-					}
-					p.agg.dlg.saveTpl = false
-					p.agg.spec.Template = "my:" + saved.ID
-					p.agg.templates = append(p.agg.templates, saved)
-					p.e.Toast(i18n.Tf("已保存模板「%s」", saved.Name), false)
-				})
-			})
+			p.agg.dlg.tplSaving = false
+			if err != nil {
+				p.agg.dlg.tplErr = err.Error()
+				return
+			}
+			p.agg.dlg.saveTpl = false
+			p.agg.spec.Template = "my:" + saved.ID
+			p.agg.templates = append(p.agg.templates, saved)
+			p.e.Toast(i18n.Tf("已保存模板「%s」", saved.Name), false)
 		})
-	})
-	if md.Dismissed() && g.tplSaving {
-		g.saveTpl = true
 	}
+	env.Dialog(c, &g.saveTpl, env.DialogOptions{Title: i18n.T("保存为模板"), Width: 420, Unsaved: g.tplName != g.tplFilled,
+		OK: &env.Btn{Label: i18n.T("保存"), Busy: g.tplSaving, OnClick: save}}, func() {
+		aggNote(c, i18n.T("不含来源。之后在快捷模式的「我的模板」里套用。"))
+		field(c, i18n.T("模板名称"), func() {
+			aggInput(c, "tplname", &g.tplName, i18n.T("模板名称"), "").AutoFocus().ReadOnly(g.tplSaving)
+		})
+		if g.tplErr != "" {
+			env.ErrorText(c, g.tplErr)
+		}
+	}, nil)
 }
 
 func (p *Page) aggMyTplDialog(c *ui.Context) {
-	t := c.Theme()
 	d := &p.agg
 	g := &d.dlg
-	env.Modal(c, &g.myTpl, func() {
-		ui.Column(c).Width(env.DialogWidth(c, 480)).Gap(10).Children(func() {
-			dialogTitle(c, i18n.T("我的模板"), i18n.T("套用模板会替换代理组、规则、节点处理与基础配置，来源保持不变。"))
-			if d.tplErr != "" {
-				ui.Text(c, d.tplErr).FontSize(12).TextColor(t.Danger)
+	env.Dialog(c, &g.myTpl, env.DialogOptions{Title: i18n.T("我的模板"), Width: 480}, func() {
+		aggNote(c, i18n.T("套用模板会替换代理组、规则、节点处理与基础配置，来源保持不变。"))
+		if d.tplErr != "" {
+			env.ErrorText(c, d.tplErr)
+		}
+		list := p.myTemplates()
+		if len(list) == 0 {
+			note := i18n.T("还没有模板。在编辑器底部点「保存为模板」即可保存当前设置。")
+			if env.PhoneUI && p.e.Phone {
+				note = i18n.T("还没有模板。在编辑页右上角的「更多」里选「保存为模板」即可保存当前设置。")
 			}
-			if len(d.templates) == 0 {
-				note := i18n.T("还没有模板。在编辑器底部点「保存为模板」即可保存当前设置。")
-				if env.PhoneUI && p.e.Phone {
-					note = i18n.T("还没有模板。在编辑页右上角的「更多」里选「保存为模板」即可保存当前设置。")
+			aggNote(c, note).Padding(12, 0)
+		}
+		ui.Scroll(c.Key("tpls")).MinHeight(0).Shrink(1).Children(func() {
+			ui.Column(c).Gap(8).Shrink(0).Children(func() {
+				for _, tp := range list {
+					groups := len(profile.UpgradeAggregateSpec(tp.Spec).Groups)
+					aggBoxed(c.Key("mt-" + tp.ID)).Children(func() {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+								env.Text(c, env.TextBodyStrong, tp.Name).SingleLine()
+								aggNote(c, i18n.Tf("%d 代理组 · %d 条自定义规则 · %s", groups, len(tp.Spec.Rules), tp.Created.Format("2006-01-02")))
+							})
+							if aggButton(c, "", i18n.T("套用"), false, false).Clicked() {
+								d.applyMyTemplate(tp)
+								g.myTpl = false
+							}
+							if p.aggIconButton(c, "trash", i18n.T("删除模板"), false) {
+								p.deleteTemplate(tp)
+							}
+						})
+					})
 				}
-				ui.Text(c, note).FontSize(13).TextColor(t.TextMuted).Padding(12, 0)
-			}
-			del := -1
-			for i, tp := range d.templates {
-				groups := len(profile.UpgradeAggregateSpec(tp.Spec).Groups)
-				ui.Row(c.Key("mt-"+tp.ID)).Gap(8).AlignItems(ui.Center).Padding(8, 10).Radius(10).Background(t.Background).Border(1, t.Border.Alpha(0.6)).Children(func() {
-					ui.Column(c).Gap(2).Grow(1).Shrink(1).Children(func() {
-						ui.Text(c, tp.Name).FontSize(13).FontWeight(600).SingleLine()
-						ui.Text(c, i18n.Tf("%d 代理组 · %d 条自定义规则 · %s", groups, len(tp.Spec.Rules), tp.Created.Format("2006-01-02"))).FontSize(12).TextColor(t.TextMuted).SingleLine()
-					})
-					if p.touch(ui.Button(c, i18n.T("套用"))).Clicked() {
-						d.applyMyTemplate(tp)
-						g.myTpl = false
-						p.e.Toast(i18n.Tf("已套用模板「%s」", tp.Name), false)
-					}
-					if p.aggIconButton(c, "trash", i18n.T("删除模板"), false) {
-						del = i
-					}
-				})
-			}
-			if del >= 0 {
-				tp := d.templates[del]
-				p.e.Confirm(i18n.T("删除模板"), i18n.Tf("删除模板「%s」？已用它生成的订阅不受影响。", tp.Name), i18n.T("删除"), true, func() {
-					session := d.session
-					p.e.Then(func() error { return p.e.API.DeleteAggregateTemplate(tp.ID) }, func(err error) {
-						if p.agg.session != session {
-							return
-						}
-						if err != nil {
-							p.e.Toast(err.Error(), true)
-							return
-						}
-						p.loadTemplates()
-					})
-				})
-			}
-			p.dialogButtons(c, "", i18n.T("关闭"), nil, func() { g.myTpl = false })
+			})
 		})
+	}, func() {
+		if env.Button(c, env.Btn{Label: i18n.T("关闭")}).Clicked() {
+			g.myTpl = false
+		}
 	})
 }

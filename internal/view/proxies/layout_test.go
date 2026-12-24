@@ -2,6 +2,7 @@ package proxies
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
@@ -10,6 +11,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 // TestEmptySearchCentered: the empty search is in the middle of the page,
@@ -18,8 +20,7 @@ func TestEmptySearchCentered(t *testing.T) {
 	e, _ := testEnv(fake.NewInstant())
 	p := New(e)
 	p.query = "zzzz"
-	tt := ui.NewTester(p.View, 979, 780)
-	tt.Frame()
+	tt := open(p, 979, 780)
 	tt.Frame()
 	if r, ok := tt.Find("没有匹配“zzzz”的节点"); !ok || r.Y < 300 || r.Y > 500 {
 		t.Errorf("empty search at %+v (%v)", r, ok)
@@ -41,11 +42,13 @@ func TestPhoneButtons(t *testing.T) {
 	const w = 360
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic); i18n.SetLang(i18n.ZH) })
 	mobile.SetLook(mobile.Material)
-	check := func(t *testing.T, tt *ui.Tester, labels ...string) {
+	// pad is what a control keeps from the window's right edge.
+	check := func(t *testing.T, tt *ui.Tester, pad float32, labels ...string) {
 		t.Helper()
+		tt.Advance(time.Second) // a dialog comes in from smaller
 		for _, l := range labels {
 			a, ok := tt.AccessByRole(ui.RoleButton, i18n.T(l))
-			if b := a.Bounds; !ok || b.H < env.TouchSize || b.X < 0 || b.X+b.W > w-41 {
+			if b := a.Bounds; !ok || b.H < env.TouchSize || b.X < 0 || b.X+b.W > w-pad {
 				t.Errorf("%s: %+v (%v)", i18n.T(l), b, ok)
 			}
 		}
@@ -56,26 +59,26 @@ func TestPhoneButtons(t *testing.T) {
 			t.Fatal(err)
 		}
 		e, _ := testEnv(api)
-		e.Phone = true
+		e.SetForm(env.FormPhone)
 		i18n.SetLang(lang)
 		p := New(e)
-		tt := ui.NewTester(p.View, w, 700)
+		tt := ui.NewTester(envtest.Themed(env.FormPhone, p.View), w, 700)
 		p.openChains()
 		tt.Frame()
-		check(t, tt, "新建链路", "完成")
+		check(t, tt, 20, "新建链路", "完成")
 		p.editChain(api.ProxyChains()[0])
 		tt.Frame()
-		check(t, tt, "测试延迟", "返回", "保存")
+		check(t, tt, 20, "测试延迟", "返回", "取消", "保存")
 		p.chains.open = false
 		p.openAddManualNodeOfType(model.ProxyTypeVLESS)
 		tt.Frame()
-		check(t, tt, "取消", "保存")
+		check(t, tt, 20, "取消", "保存")
 
 		if err := api.StopCore(); err != nil {
 			t.Fatal(err)
 		}
-		tt = ui.NewTester(New(e).View, w, 700)
+		tt = ui.NewTester(envtest.Themed(env.FormPhone, New(e).View), w, 700)
 		tt.Frame()
-		check(t, tt, "启动内核")
+		check(t, tt, 41, "启动内核")
 	}
 }

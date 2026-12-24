@@ -20,18 +20,24 @@ import (
 // needed) or clears it.
 func (s *Service) SetSystemProxy(on bool) (err error) {
 	defer func() { s.logOp("system proxy "+onOff(on), err) }()
+	ctx := s.startScope()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	if on && !s.running() {
+		if s.startCancelled(ctx) {
+			return nil
+		}
 		s.mu.Lock()
 		s.resetCrashRecoveryLocked()
 		s.mu.Unlock()
 	}
-	return s.setSystemProxyLocked(on)
+	return s.setSystemProxyLocked(ctx, on)
 }
 
-// setSystemProxyLocked implements SetSystemProxy; opMu must be held.
-func (s *Service) setSystemProxyLocked(on bool) error {
+// setSystemProxyLocked implements SetSystemProxy; opMu must be held. ctx is
+// that of the start it may need (startScope): when that one is cancelled the
+// system proxy stays off, which is no error.
+func (s *Service) setSystemProxyLocked(ctx context.Context, on bool) error {
 	if !on {
 		if err := s.releaseProxy(); err != nil {
 			return fmt.Errorf(i18n.T("关闭系统代理失败：%v。请在系统设置中手动关闭代理。"), err)
@@ -46,8 +52,11 @@ func (s *Service) setSystemProxyLocked(on bool) error {
 		return nil
 	}
 	if !s.running() {
-		if err := s.startLocked(); err != nil {
+		if err := s.startLockedCtx(ctx); err != nil {
 			return err
+		}
+		if !s.running() {
+			return nil
 		}
 	}
 	if err := s.applySystemProxy(); err != nil {
@@ -65,8 +74,13 @@ func (s *Service) setSystemProxyLocked(on bool) error {
 // applySystemProxy points the system proxy at the core the way the
 // settings ask: a PAC file served by Lanflow (设置 › 高级 › PAC 模式) or a
 // manual proxy at 127.0.0.1:<mixed port>. The settings in place before
-// are remembered in the marker so releaseProxy can put them back.
+// are remembered in the marker so releaseProxy can put them back. It does
+// nothing without a running core: a settings change that restarts the core
+// ends here after the user cancelled that start.
 func (s *Service) applySystemProxy() error {
+	if !s.running() {
+		return nil
+	}
 	s.mu.Lock()
 	port := s.state.settings.MixedPort
 	bypass := s.bypassLocked()
@@ -107,14 +121,17 @@ func (s *Service) applySystemProxy() error {
 
 // checkOtherTUN refuses to turn TUN on while another client's TUN owns the
 // default route: two TUNs fight over routes and DNS and break the network.
-func (s *Service) checkOtherTUN() error {
+func (s *Service) checkOtherTUN() error { return s.checkOtherTUNCtx(s.rootCtx) }
+
+// checkOtherTUNCtx is checkOtherTUN for a start that can be cancelled.
+func (s *Service) checkOtherTUNCtx(parent context.Context) error {
 	s.mu.Lock()
 	ours := s.state.runningTUN
 	s.mu.Unlock()
 	if ours {
 		return nil // the TUN we see is our own
 	}
-	ctx, cancel := s.svcCtx(3 * time.Second)
+	ctx, cancel := s.ctrlCtx(parent, 3*time.Second)
 	defer cancel()
 	if s.d.stray != nil {
 		if found, tun := s.d.stray.Find(ctx, s.workDir); found && tun {
@@ -254,14 +271,22 @@ func (s *Service) ResolveRecovery(restore bool) (err error) {
 	if err := s.startLocked(); err != nil {
 		return err
 	}
-	s.reclaimProxyLocked()
-	return nil
+	return s.reclaimProxyLocked()
 }
 
 // reclaimProxyLocked takes ownership of the system proxy a previous run
 // pointed at Lanflow (the marker); in PAC mode the PAC server comes up
-// again at the recorded URL. opMu must be held.
-func (s *Service) reclaimProxyLocked() {
+// again at the recorded URL. When the user cancelled the core's start there
+// is nothing to point at, and the proxy is turned off instead; that is the
+// only step that can fail. opMu must be held.
+func (s *Service) reclaimProxyLocked() error {
+	if !s.running() {
+		if err := s.releaseProxy(); err != nil {
+			s.alog.Errorf("the core's start was cancelled and the system proxy could not be restored: %v", err)
+			return fmt.Errorf(i18n.T("关闭系统代理失败：%v。请在系统设置中手动关闭代理。"), err)
+		}
+		return nil
+	}
 	if m, ok := s.readMarker(); ok && m.PAC != "" {
 		s.mu.Lock()
 		pacPort := s.state.settings.Advanced.PACPort
@@ -279,6 +304,7 @@ func (s *Service) reclaimProxyLocked() {
 	s.mu.Unlock()
 	s.armProxyGuard()
 	s.em.emit(TopicStatus)
+	return nil
 }
 
 // ---- TUN ----
@@ -294,11 +320,40 @@ func (s *Service) TUNHelperInstalled() bool {
 // SetTUN turns TUN mode on or off. On requires the helper. Once the core
 // runs through it, TUN changes reload that core without releasing the
 // proxy listeners; stopping/restarting the core can change its runner.
+// Status().TUNChanging is set from here on, also while it waits for another
+// operation, and until there is an outcome; a second call meanwhile is
+// refused rather than queued.
 func (s *Service) SetTUN(on bool) (err error) {
+	if !s.beginTUNChange(on) {
+		return ErrTUNChanging
+	}
+	defer s.endTUNChange()
 	defer func() { s.logOp("TUN "+onOff(on), err) }()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	return s.setTUNLocked(on)
+}
+
+// beginTUNChange notes that SetTUN is under way; false when one is already.
+func (s *Service) beginTUNChange(on bool) bool {
+	s.mu.Lock()
+	changing := s.state.st.TUNChanging != ""
+	if !changing {
+		s.state.st.TUNChanging = onOff(on)
+	}
+	s.mu.Unlock()
+	if changing {
+		return false
+	}
+	s.em.emit(TopicStatus)
+	return true
+}
+
+func (s *Service) endTUNChange() {
+	s.mu.Lock()
+	s.state.st.TUNChanging = ""
+	s.mu.Unlock()
+	s.em.emit(TopicStatus)
 }
 
 func (s *Service) setTUNLocked(on bool) error {

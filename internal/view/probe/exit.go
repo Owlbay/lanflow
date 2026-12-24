@@ -84,12 +84,7 @@ func (s state) exitGroup() group {
 					return x.listsReady()
 				}
 				r := idleRow(id, name, what)
-				switch id { // these can be turned on in place: see passFocus
-				case rowRegistry:
-					r.notes = []string{registryAsks()}
-				case rowStacks:
-					r.notes = []string{stacksAsk()}
-				}
+				r.notes = asksOf(id)
 				return r
 			}))
 		}
@@ -99,6 +94,18 @@ func (s state) exitGroup() group {
 	}
 	g.outdate(s.exitStale())
 	return g
+}
+
+// asksOf says whom the row id contacts, of those that can be turned on in
+// place: the line then opens, for the keyboard to stay at it (passFocus).
+func asksOf(id string) []string {
+	switch id {
+	case rowRegistry:
+		return []string{registryAsks()}
+	case rowStacks:
+		return []string{stacksAsk()}
+	}
+	return nil
 }
 
 // exitStale is why the report on the exit is out of date, "" when it is not.
@@ -162,8 +169,7 @@ func (x exit) off(id string) (row, bool) {
 		return row{}, false
 	case on:
 		r := idleRow(id, name, i18n.T("已启用，下次检测时生效"))
-		r.unrun = true
-		r.notes = []string{i18n.T("检测开始时还没有启用，所以没有结果；重新检测后才会访问它的来源。")}
+		r.unrun, r.notes = true, asksOf(id)
 		return r, true
 	}
 	return offRow(id, name, what, turn), true
@@ -279,27 +285,27 @@ func (x exit) withoutAddress() []row {
 	if x.rep.Running {
 		return append([]row{waitingRow(rowAddress, name, what)}, rest(waitingRow)...)
 	}
-	why := x.rep.Error
-	if why == "" {
-		why = i18n.T("本轮没有取得出口地址")
-	}
-	r := row{id: rowAddress, name: name, dot: "red", word: i18n.T("未取得"), text: why, notes: []string{why}}
+	why := noAddressWhy(x.rep.Error)
+	r := row{id: rowAddress, name: name, dot: "red", word: i18n.T("未取得"), text: why}
 	if slices.ContainsFunc(x.rep.Sources, func(f model.SourceFact) bool { return f.Status == model.SourceCanceled }) {
-		r = unknownRow(rowAddress, name, why)
+		r = unknownRow(rowAddress, name, cmp.Or(why, i18n.T("本轮没有取得出口地址")))
 	}
 	out := []row{r}
 	if last := x.rep.LastKnown; last != nil {
 		l := row{id: rowLast, name: i18n.T("上次的地址"), dot: "gray", hint: true,
 			text: i18n.Tf("上次测到 %s（%s），本轮未确认", last.IP, env.FmtDateTime(x.rep.LastKnownAt))}
 		l.detail = localDetail(last.Local)
-		l.notes = []string{i18n.T("这是缓存的地址，归属只来自本地库，不代表出口现在的情况。")}
 		out = append(out, l)
 	}
 	return append(out, rest(func(id, name, _ string) row {
-		r := unknownRow(id, name, i18n.T("本轮没有取得出口地址"))
-		r.brief = i18n.T("没有地址，无法判断") // why is said once, in the first line
-		return r
+		return unknownRow(id, name, i18n.T("没有地址，无法判断")) // why is said once, in the first line
 	})...)
+}
+
+// noAddressWhy is why there is no address, err being the service's words for
+// it: they start with what stands beside it already.
+func noAddressWhy(err string) string {
+	return strings.TrimPrefix(err, i18n.Tf("没有取得出口地址：%s", ""))
 }
 
 // several is the remark that sites see different addresses, when there is
@@ -314,7 +320,7 @@ func several(addrs []model.ExitAddress) (row, bool) {
 	}
 	name, _ := exitRow(rowAddress)
 	r := row{id: "several", name: name, dot: "orange", text: i18n.Tf("观察到 %d 个出口地址", len(addrs)),
-		notes: []string{i18n.T("只说明本次检测中不同网站看到的地址不同，不代表节点一定会轮换地址。")}}
+		notes: []string{i18n.T("不同网站看到的地址不同，不代表节点会轮换地址。")}}
 	for _, f := range []string{"IPv4", "IPv6"} {
 		if len(by[f]) > 0 {
 			r.detail = append(r.detail, kv{k: f, v: list(by[f])})
@@ -341,7 +347,10 @@ func localDetail(info model.EndpointInfo) []kv {
 // addressDetail is what is known of where a is. What the report says of
 // the path is about the first address.
 func (x exit) addressDetail(a model.ExitAddress, first bool) []kv {
-	out := []kv{{k: i18n.T("地址"), v: a.IP + " · " + family(a.IP)}, {k: i18n.T("看到它的来源"), v: env.Dash(list(a.SeenBy))}}
+	var out []kv
+	if len(x.rep.Addresses) == 1 { // of several, the title of each says it
+		out = append(out, kv{k: i18n.T("看到它的来源"), v: env.Dash(list(a.SeenBy))})
+	}
 	if a.Place != nil {
 		out = append(out, kv{k: i18n.T("位置"), v: i18n.Tf("%s（来自 %s）", placeText(a.Place), a.PlaceFrom)})
 	}
@@ -352,12 +361,8 @@ func (x exit) addressDetail(a model.ExitAddress, first bool) []kv {
 	if x.rep.PathNote != "" {
 		out = append(out, kv{k: i18n.T("路径"), v: x.rep.PathNote})
 	}
-	if same := x.rep.DirectSame; same != nil {
-		v := i18n.T("不同")
-		if *same {
-			v = i18n.T("相同：经这个节点访问时，网站看到的仍是本机的公网地址")
-		}
-		out = append(out, kv{k: i18n.T("与直连地址"), v: v})
+	if same := x.rep.DirectSame; same != nil && *same {
+		out = append(out, kv{k: i18n.T("与直连地址"), v: i18n.T("相同：经这个节点访问时，网站看到的仍是本机的公网地址")})
 	}
 	if len(x.rep.SameExit) > 0 {
 		out = append(out, kv{k: i18n.T("同出口节点"), v: list(x.rep.SameExit)})
@@ -524,7 +529,7 @@ func (x exit) region(a model.ExitAddress) row {
 	r := row{id: rowRegion, name: name}
 	switch a.Region {
 	case model.RegionMatch:
-		r.dot, r.word = "green", i18n.T("一致")
+		r.dot = "green"
 		if len(said) > 0 {
 			r.text = i18n.Tf("%d 份证据都判定为%s", len(said), countryText(said[0].v))
 		}
@@ -661,7 +666,7 @@ func (x exit) risk(a model.ExitAddress, alone bool) row {
 		r.dot = "gray"
 	}
 	r.text = strings.Join(parts, " · ")
-	r.notes = []string{i18n.T("分数越高风险越大；各来源的评分标准不同，不合并计算。")}
+	r.notes = []string{i18n.T("分数越高风险越大；各来源的评分标准不同。")}
 	return r
 }
 
@@ -722,7 +727,7 @@ func (x exit) registry(a model.ExitAddress) row {
 	add(i18n.T("网络名称"), network)
 	add(i18n.T("登记组织"), g.Org)
 	if g.Country != "" {
-		add(i18n.T("登记国家"), i18n.Tf("%s（登记信息，不代表地址所在地）", countryText(g.Country)))
+		add(i18n.T("登记国家"), i18n.Tf("%s（不代表地址所在地）", countryText(g.Country)))
 	}
 	add(i18n.T("登记网段"), g.Range)
 	add(i18n.T("登记日期"), dateText(g.Registered))
@@ -775,10 +780,10 @@ func (x exit) registry(a model.ExitAddress) row {
 		}
 	}
 	if review {
-		r.notes = []string{i18n.T("RPKI 需复核只说明路由与授权记录不符，不代表恶意。")}
+		r.notes = []string{i18n.T("RPKI 需复核不代表恶意。")}
 	}
 	if len(g.Origins) > 1 {
-		r.notes = append(r.notes, i18n.T("同一网段可以由多个 ASN 宣告，这本身不是异常。"))
+		r.notes = append(r.notes, i18n.T("同一网段由多个 ASN 宣告不是异常。"))
 	}
 	r.text = strings.Join(parts, " · ")
 	return r
@@ -898,10 +903,10 @@ func (x exit) stacks() row {
 			parts = append(parts, i18n.Tf("%s 检测中…", s.family))
 		default:
 			parts = append(parts, i18n.Tf("%s 本轮未测到", s.family))
+			r.notes = []string{i18n.T("本轮未测到只说明这次没有收到回应，不代表节点不支持。")}
 		}
 	}
 	r.text = strings.Join(parts, " · ")
-	r.notes = []string{i18n.T("本轮未测到只说明这次没有收到回应，不代表节点不支持。")}
 	return r
 }
 
@@ -938,7 +943,7 @@ func (x exit) timing() row {
 		return unknownRow(rowTiming, name, i18n.T("本轮没有测到"))
 	}
 	if node {
-		r.notes = []string{i18n.T("经节点时，建链与握手包含连接节点、连接目标和 TLS 握手，不能拆开。")}
+		r.notes = []string{i18n.T("建链与握手包含连接节点、连接目标和 TLS 握手。")}
 	}
 	return r
 }
@@ -983,7 +988,7 @@ func sourceState(f model.SourceFact) string {
 func (x exit) sources() row {
 	name, what := exitRow(rowSources)
 	r := row{id: rowSources, name: name, dot: "green", detail: x.sourcesDetail(),
-		notes: []string{i18n.T("Cloudflare 没有回应时改问 ipify。近期成功率只统计澜流本次启动以来最近 20 次请求。")}}
+		notes: []string{i18n.T("近期成功率只统计本次启动以来最近 20 次请求。")}}
 	if x.rep.GeoAt.IsZero() || x.rep.ASNAt.IsZero() {
 		r.links = []link{{text: i18n.T("前往设置更新地理数据库"), page: env.Settings, arg: "kernel"}}
 	}
@@ -1023,7 +1028,7 @@ func (x exit) sources() row {
 		return r
 	}
 	parts := bad
-	if len(back) > 0 {
+	if len(back) > 0 && waiting > 0 {
 		parts = append(parts, i18n.Tf("%s 已返回", list(back)))
 	}
 	if waiting > 0 {

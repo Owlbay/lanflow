@@ -3,6 +3,7 @@ package settings
 import (
 	"image/png"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,5 +49,28 @@ func TestMenuBarSection(t *testing.T) {
 		w, _ := os.Create(out)
 		png.Encode(w, tt.Image())
 		w.Close()
+	}
+}
+
+// The preview is drawn for the menu bar as the tray sees it, and in the
+// window's appearance where nobody can tell.
+func TestMenuBarPreviewAppearance(t *testing.T) {
+	t.Cleanup(func() { SetMenuBarDark(nil) })
+	for _, tc := range []struct {
+		window, bar, known, want bool
+	}{
+		{window: false, bar: true, known: true, want: true},
+		{window: true, bar: false, known: true, want: false},
+		{window: true, known: false, want: true},
+		{window: false, known: false, want: false},
+	} {
+		SetMenuBarDark(func() (bool, bool) { return tc.bar, tc.known })
+		e, _ := testEnv(fake.NewInstant())
+		p := New(e)
+		tt := ui.NewTesterWith(p.View, 1000, 1300, ui.TesterOptions{Dark: tc.window})
+		tt.Frame()
+		if got := strings.HasSuffix(p.menuBar.key, "|dark"); p.menuBar.key == "" || got != tc.want {
+			t.Errorf("%+v: the preview is dark: %v", tc, got)
+		}
 	}
 }

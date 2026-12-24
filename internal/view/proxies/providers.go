@@ -1,6 +1,9 @@
 package proxies
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/i18n"
@@ -8,86 +11,58 @@ import (
 	"lanflow/internal/view/env"
 )
 
-// providers draws the collapsed 代理集合 section at the bottom of the page:
+// nameWidth is the least width the head's name keeps beside its button, in
+// enlarged text.
+const nameWidth = 220
+
+// providers is the card of the 代理集合 under the groups, folded at first:
 // one row per proxy-provider with its source, node count, update time,
 // subscription usage, and buttons to re-download and health-check it.
 func (p *Page) providers(c *ui.Context, provs []model.ProxyProvider, px model.ProxySnapshot) {
-	t := c.Theme()
-	k := p.e.Kit
-	box := ui.Column(c.Key("providers")).Radius(10).Background(t.Surface).Border(1, t.Border).Clip()
-	if p.e.Phone { // as the node cards: the surface, a hairline on Material only
-		box.Border(0, ui.Transparent).Radius(env.PhoneRadius)
-		if env.Material() {
-			box.Border(1, materialCardBorder(t)).Radius(materialCardRadius)
-		}
+	k, s := env.Tokens(c), env.Sizes(c)
+	updating, updatable := false, false
+	for _, pv := range provs {
+		updatable = updatable || canUpdate(pv)
+		updating = updating || pv.Updating
 	}
-	box.Children(func() {
+	env.Card(c).Children(func() {
 		var parts ui.CollapsibleParts
 		wasOpen := p.provOpen
-		anyUpdating := false
-		anyUpdatable := false
-		for _, pv := range provs {
-			if pv.VehicleType == "HTTP" || pv.VehicleType == "File" {
-				anyUpdatable = true
-			}
-			if pv.Updating {
-				anyUpdating = true
-			}
+		head := ui.Row(c).AlignItems(ui.Center).PaddingRight(6)
+		if env.TextScale(c) > 1 {
+			head.Wrap().Justify(ui.End) // the button goes under the name
 		}
-		ui.Row(c).AlignItems(ui.Center).Gap(4).Padding(0, 8, 0, 0).Children(func() {
+		head.Children(func() {
 			parts = ui.CollapsibleBase(c.Key("coll"), &p.provOpen)
-			parts.Trigger.Grow(1).MinHeight(40).Padding(6, 12).Gap(8).AlignItems(ui.Center).Label(i18n.T("代理集合"))
-			if p.e.Phone {
-				parts.Trigger.MinHeight(env.TouchSize+8).Padding(8, 12)
-			}
+			parts.Trigger.Column().Grow(1).Shrink(1).MinWidth(0).MinHeight(s.TableRow+10).Padding(8, 8, 8, 20).Gap(2).AlignItems(ui.Start).
+				Justify(ui.Center).Radius(s.CardRadius).Label(i18n.T("代理集合")).Description(i18n.Tn(len(provs), "%d 个 proxy-provider", len(provs)))
 			parts.Trigger.Children(func() {
-				ui.Box(c).TextColor(t.TextMuted).Children(func() { k.Icon(c, "chevron", 12) }).Rotate(90 * parts.Progress())
-				ui.Text(c, i18n.T("代理集合")).FontSize(13).FontWeight(600).SingleLine()
-				ui.Text(c, i18n.Tf("%d 个代理集合", len(provs))).FontSize(12).TextColor(t.TextMuted).SingleLine().
-					Tooltip(i18n.Tn(len(provs), "%d 个 proxy-provider", len(provs)))
+				env.Text(c, env.TextBodyStrong, i18n.T("代理集合")) // wraps: in English it does not fit beside the button on a tablet
+				env.Num(c, env.TextCaption, i18n.Tf("%d 个", len(provs))).TextColor(k.Muted)
 			})
-			if anyUpdatable {
-				drawUpAll := func() {
-					var upAll ui.Element
-					if p.e.Phone {
-						upAll = ui.ButtonBase(c.Key("update-all-provs")).Size(env.TouchSize, env.TouchSize).
-							Radius(env.TouchSize / 2).Center().TextColor(t.Accent).Cursor(ui.CursorPointer)
-					} else {
-						upAll = ui.Button(c.Key("update-all-provs"), "")
-					}
-					upAll.Label(i18n.T("更新全部代理集合")).Tooltip(i18n.T("更新全部代理集合")).Disabled(anyUpdating).Children(func() {
-						if anyUpdating {
-							ui.Spinner(c).Size(12, 12)
-						} else {
-							k.Icon(c, "refresh", 14)
-						}
-						if !p.e.Phone {
-							ui.Text(c, i18n.T("更新全部代理集合")).FontSize(12).SingleLine()
-						}
-					})
-					if upAll.Clicked() {
-						p.e.Run(p.e.API.UpdateAllProxyProviders, i18n.T("已更新全部代理集合"))
-					}
-				}
-				if p.e.Phone {
-					drawUpAll()
-				} else { // a group's title row: a light button (DESIGN.md §5.1)
-					env.Actions(c, drawUpAll)
-				}
+			if env.TextScale(c) > 1 {
+				parts.Trigger.Basis(nameWidth)
+			}
+			if updatable {
+				env.Button(c.Key("update-all"), env.Btn{Kind: env.Plain, Label: i18n.T("全部更新"),
+					Busy: updating, Disabled: updating,
+					OnClick: func() { p.e.Run(p.e.API.UpdateAllProxyProviders, i18n.T("已更新全部代理集合")) }}).Shrink(0).Label(i18n.T("更新全部代理集合"))
 			}
 		})
 		if p.provOpen != wasOpen {
 			p.persist()
 		}
 		parts.Panel(func() {
-			ui.Column(c).Padding(0, 6, 6, 6).Children(func() {
-				ui.Box(c).Height(1).Background(t.Border).Margin(0, 6, 4, 6)
-				for _, pv := range provs {
-					p.provider(c, pv, px)
-				}
-			})
+			for _, pv := range provs {
+				ui.Box(c).Height(1).Background(k.Hair).MarginX(s.CardPad)
+				p.provider(c, pv, px)
+			}
 		})
 	})
+}
+
+func canUpdate(pv model.ProxyProvider) bool {
+	return pv.VehicleType == "HTTP" || pv.VehicleType == "File"
 }
 
 // providerSource names a provider's vehicle type.
@@ -121,52 +96,37 @@ func providerMeta(pv model.ProxyProvider) string {
 	return meta
 }
 
-// provider draws one proxy-provider row.
+// provider draws one proxy-provider: its name and buttons, and under them what
+// there is to know of it.
 func (p *Page) provider(c *ui.Context, pv model.ProxyProvider, px model.ProxySnapshot) {
-	t := c.Theme()
-	k := p.e.Kit
-	checking := pv.Checking
-	for _, n := range pv.Proxies {
-		if px.Proxies[n].Testing {
-			checking = true
-			break
-		}
-	}
-	ui.Row(c.Key("prov:"+pv.Name)).MinHeight(44).Padding(4, 4, 4, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Gap(2).Grow(1).Shrink(1).Children(func() {
-			ui.Text(c, pv.Name).FontSize(13).FontWeight(500).SingleLine().Tooltip(pv.Name)
-			meta := providerMeta(pv)
-			ui.Text(c, meta).FontSize(11).TextColor(t.TextMuted).SingleLine().Tooltip(meta)
-		})
-		canUpdate := pv.VehicleType == "HTTP" || pv.VehicleType == "File"
-		btn := func(key string) ui.Element { return ui.Button(c.Key(key), "") }
-		if p.e.Phone { // borderless, a finger's size
-			btn = func(key string) ui.Element {
-				t := c.Theme()
-				return ui.ButtonBase(c.Key(key)).Size(env.TouchSize, env.TouchSize).Radius(env.TouchSize / 2).Center().TextColor(t.Accent).Cursor(ui.CursorPointer)
+	k := env.Tokens(c)
+	checking := pv.Checking || slices.ContainsFunc(pv.Proxies, func(n string) bool { return px.Proxies[n].Testing })
+	ui.Column(c.Key("prov:"+pv.Name)).Padding(4, 6, 12, 20).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			name := env.OneLine(c, env.Text(c, env.TextBodyStrong, pv.Name)).Grow(1).Shrink(1).MinWidth(0)
+			if name.Truncated() {
+				name.Tooltip(pv.Name)
 			}
-		}
-		up := btn("up").Label(i18n.Tf("更新 %s", pv.Name)).Tooltip(i18n.T("重新下载该代理集合")).Disabled(!canUpdate || pv.Updating).Children(func() {
-			if pv.Updating {
-				ui.Spinner(c).Size(12, 12)
-			} else {
-				k.Icon(c, "refresh", 14)
+			up := env.Button(c.Key("up"), env.Btn{Kind: env.Plain, Icon: "refresh", IconOnly: true, Label: i18n.Tf("更新 %s", pv.Name),
+				Busy: pv.Updating, Disabled: !canUpdate(pv) || pv.Updating,
+				OnClick: func() { p.e.Run(func() error { return p.e.API.UpdateProxyProvider(pv.Name) }, "") }})
+			hc := env.Button(c.Key("hc"), env.Btn{Kind: env.Plain, Icon: "bolt", IconOnly: true, Label: i18n.Tf("健康检查 %s", pv.Name),
+				Busy: checking, Disabled: checking || pv.TestURL == "",
+				OnClick: func() { p.e.Run(func() error { return p.e.API.HealthCheckProvider(pv.Name) }, "") }})
+			if !p.onPhone() {
+				up.Tooltip(i18n.T("更新"))
+				hc.Tooltip(i18n.T("测速"))
 			}
 		})
-		if up.Clicked() {
-			name := pv.Name
-			p.e.Run(func() error { return p.e.API.UpdateProxyProvider(name) }, i18n.Tf("已更新「%s」", name))
-		}
-		hc := btn("hc").Label(i18n.Tf("健康检查 %s", pv.Name)).Tooltip(i18n.T("测试该集合中所有节点的延迟")).Disabled(checking || pv.TestURL == "").Children(func() {
-			if checking {
-				ui.Spinner(c).Size(12, 12)
-			} else {
-				k.Icon(c, "bolt", 14)
+		// A line breaks between two facts, not amid one.
+		ui.Row(c).Wrap().GapX(4).PaddingRight(10).Children(func() {
+			facts := strings.Split(providerMeta(pv), " · ")
+			for i, s := range facts {
+				if i < len(facts)-1 {
+					s += " ·"
+				}
+				env.OneLine(c, env.Num(c, env.TextCaption, s)).TextColor(k.Muted).Shrink(1)
 			}
 		})
-		if hc.Clicked() {
-			name := pv.Name
-			p.e.Run(func() error { return p.e.API.HealthCheckProvider(name) }, "")
-		}
 	})
 }

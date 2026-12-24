@@ -48,7 +48,7 @@ func (v verdict) cell(name string) cell {
 
 func TestVerdictNotRun(t *testing.T) {
 	v := verdictOf(t, sample(fake.ProbeNotRun))
-	if v.address || v.busy || v.title != "还没有检测 东京 03" || v.sub != "点「开始检测」，一次查完本机泄漏、出口 IP 和 10 项服务。" || len(v.tags) != 0 {
+	if v.address || v.busy || v.title != "还没有检测 东京 03" || v.sub != "包括本机泄漏、出口 IP 和 10 项服务。" || len(v.tags) != 0 {
 		t.Errorf("%+v", v)
 	}
 	noFigures(t, v, "本机泄漏", "IP 风险", "服务解锁", "连接耗时")
@@ -168,7 +168,7 @@ func TestVerdictCoreStopped(t *testing.T) {
 		t.Errorf("%+v", l)
 	}
 	v = verdictOf(t, func(api *fake.Fake, p *Page) { p.choose(node); stop(api) })
-	if v.title != "还没有检测 东京 03" || v.sub != "启动内核后再检测，或选择直连。" {
+	if v.title != "还没有检测 东京 03" || v.sub != "" {
 		t.Errorf("%+v", v)
 	}
 }
@@ -179,7 +179,7 @@ func TestVerdictDirect(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if v.title != "还没有检测 直连（本机）" || !strings.HasSuffix(v.sub, "本机泄漏需要内核运行。") {
+	if v.title != "还没有检测 直连（本机）" || v.sub != "包括出口 IP 和 10 项服务。" {
 		t.Errorf("%+v", v)
 	}
 	v = verdictOf(t, func(api *fake.Fake, p *Page) {
@@ -197,7 +197,7 @@ func TestVerdictDirect(t *testing.T) {
 
 func TestVerdictMissing(t *testing.T) {
 	v := verdictOf(t, func(_ *fake.Fake, p *Page) { p.choose("HK 99") })
-	if v.title != "还没有检测 HK 99" || v.sub != "选择其他出口后再检测。" {
+	if v.title != "还没有检测 HK 99" || v.sub != "" {
 		t.Errorf("%+v", v)
 	}
 	noFigures(t, v, "本机泄漏", "IP 风险", "服务解锁", "连接耗时")
@@ -252,7 +252,7 @@ func TestStale(t *testing.T) {
 		t.Errorf("%+v", v)
 	}
 	for _, name := range []string{"IP 风险", "服务解锁", "连接耗时"} {
-		if l := v.cell(name); l.value != "—" || l.note != why || l.kind != "" {
+		if l := v.cell(name); l.value != "—" || l.note != "已过期" || l.kind != "" {
 			t.Errorf("%+v", l)
 		}
 	}
@@ -310,7 +310,7 @@ func TestLeakStale(t *testing.T) {
 	api.ShowProbe(node, fake.ProbeLeakStale)
 	settle(tt)
 	s := p.read()
-	if l := s.leakCell(); l.value != "—" || l.note != why || l.kind != "" {
+	if l := s.leakCell(); l.value != "—" || l.note != "已过期" || l.kind != "" {
 		t.Errorf("%+v", l)
 	}
 	g := s.leakGroup()
@@ -384,7 +384,9 @@ func TestLeakNotice(t *testing.T) {
 // The columns end together when that costs a line at most, else each where
 // its lines do.
 func TestColumns(t *testing.T) {
-	for _, w := range []int{800, 980} {
+	const lineHigh = 56 // a line of two texts on the desktop
+	seen := map[bool]bool{}
+	for _, w := range []int{1000, 1180} {
 		api, p, _, tt := open(t, w, 780)
 		end := func(name string) float32 {
 			t.Helper()
@@ -397,15 +399,19 @@ func TestColumns(t *testing.T) {
 			return 0
 		}
 		tt.SetSize(w, 4000) // all in view: the bounds are not clipped
-		for _, c := range []struct {
-			state  fake.ProbeSample
-			uneven bool
-		}{{fake.ProbeOneAddress, false}, {fake.ProbeTwoAddresses, true}, {fake.ProbeSourcesFailed, false}, {fake.ProbeLeakNotice, false}} {
-			api.ShowProbe(node, c.state)
+		for _, state := range []fake.ProbeSample{fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed, fake.ProbeLeakNotice} {
+			api.ShowProbe(node, state)
 			settle(tt)
+			// Where the lines end by themselves: the font decides it.
+			p.uneven = true
+			tt.Frame()
 			left, right := end("出口 IP"), end("稳定性与历史")
-			if p.uneven != c.uneven || !c.uneven && left != right || c.uneven && left-right <= tallHeight {
-				t.Errorf("%d, state %d: the columns end at %v and %v", w, c.state, left, right)
+			uneven := max(left-right, right-left) > lineHigh
+			seen[uneven] = true
+			settle(tt)
+			l, r := end("出口 IP"), end("稳定性与历史")
+			if p.uneven != uneven || uneven && (l != left || r != right) || !uneven && (l != r || l != max(left, right)) {
+				t.Errorf("%d, state %d: the columns end at %v and %v, their lines at %v and %v", w, state, l, r, left, right)
 			}
 		}
 		// Long details open on the right: the left is as before.
@@ -414,9 +420,12 @@ func TestColumns(t *testing.T) {
 		before := end("出口 IP")
 		*p.opened("leak:" + model.LeakItemDNSCmp) = true
 		settle(tt)
-		if left, right := end("出口 IP"), end("稳定性与历史"); !p.uneven || right-left <= tallHeight || left > before {
+		if left, right := end("出口 IP"), end("稳定性与历史"); !p.uneven || right-left <= lineHigh || left > before {
 			t.Errorf("%d, open: %v and %v, was %v", w, left, right, before)
 		}
+	}
+	if !seen[true] || !seen[false] {
+		t.Errorf("the samples have only one kind of columns, uneven: %v", seen)
 	}
 }
 
@@ -479,7 +488,7 @@ func TestVerdictLeak(t *testing.T) {
 		got  cell
 		want cell
 	}{
-		{leak(ok, ok, ok, ok), cell{value: "正常", note: "4 项正常"}},
+		{leak(ok, ok, ok, ok), cell{value: "正常"}},
 		{leak(ok, ok, ok, skip), cell{value: "1", unit: "项未确认", note: "3 项正常"}},
 		{leak(skip, skip, skip, skip), cell{value: "—", note: "4 项未确认"}},
 		{leak(warn, ok, ok, skip), cell{value: "1", unit: "项需注意", kind: "orange", note: "2 项正常 · 1 项未确认"}},
@@ -545,8 +554,8 @@ func TestVerdictUnlock(t *testing.T) {
 		got  cell
 		want cell
 	}{
-		{unlock(yes, yes), cell{value: "2", unit: "/ 2", note: "全部可用"}},
-		{unlock(yes, model.UnlockReachable), cell{value: "2", unit: "/ 2", note: "全部可用"}},
+		{unlock(yes, yes), cell{value: "2", unit: "/ 2"}},
+		{unlock(yes, model.UnlockReachable), cell{value: "2", unit: "/ 2"}},
 		{unlock(yes, no, part, part), cell{value: "1", unit: "/ 4", note: "1 项不可用 · 2 项部分可用"}},
 		{unlock(no, no), cell{value: "0", unit: "/ 2", kind: "red", note: "2 项不可用"}},
 		// Not measured is neither 可用 nor 不可用.
@@ -571,12 +580,12 @@ func TestServiceReasonsShown(t *testing.T) {
 		checks.MoreServices = true
 		setChecks(t, api, checks)
 		e, _ := testEnv(api)
-		e.Phone = phone
+		e.Phone, e.Mobile, e.Touch = phone, phone, phone
 		w := 980
 		if phone {
 			w = 360
 		}
-		tt := ui.NewTester(New(e).View, w, 4000)
+		tt := newTester(New(e), w, 4000)
 		api.ShowProbe(node, fake.ProbeMixed)
 		settle(tt)
 		want(t, tt,
@@ -598,15 +607,18 @@ func TestServiceReasonsShown(t *testing.T) {
 	}
 }
 
-// 报告 has the three things to do with it, and nothing to do without one.
+// The ⋯ has the three things to do with it, and nothing to do without one.
 func TestReportMenu(t *testing.T) {
 	api, _, _, tt := open(t, 980, 780)
-	if a, ok := tt.AccessByRole(ui.RoleMenuButton, "报告"); !ok || !a.Disabled {
-		t.Errorf("without a report: %v %+v", ok, a)
+	click(t, tt, "更多")
+	if err := tt.ChooseMenuItem("复制报告"); err == nil {
+		t.Error("copied without a report")
 	}
+	tt.CloseMenu()
+	tt.Frame()
 	api.ShowProbe(node, fake.ProbeOneAddress)
 	tt.Frame()
-	click(t, tt, "报告")
+	click(t, tt, "更多")
 	if got := strings.Join(slices.DeleteFunc(tt.Menu(), func(s string) bool { return s == "" || s == "-" }), "|"); got != "复制报告|导出报告…|导出完整报告…" {
 		t.Errorf("menu %q", got)
 	}

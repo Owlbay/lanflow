@@ -44,12 +44,12 @@ func TestCaptureForAgents(t *testing.T) {
 		t.Fatalf("no structure: %s", s)
 	}
 	// the same connection can no longer act
-	if err := m.Conn().CallAPI(ctx, "ClearCaptureFlows", nil); err == nil || code(err) != rpc.CodeDenied {
+	if err := m.Conn().CallAPI(ctx, "ClearCaptureFlows", []any{0}); err == nil || code(err) != rpc.CodeDenied {
 		t.Fatalf("write after reading capture: %v", err)
 	}
 	// a fresh connection that acted cannot read
 	w := h.dial(t, "mcp:claude", false)
-	if err := w.Conn().CallAPI(ctx, "ClearCaptureFlows", nil); err != nil {
+	if err := w.Conn().CallAPI(ctx, "ClearCaptureFlows", []any{0}); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.Conn().CallAPI(ctx, "CaptureFlows", nil, &flows); err == nil || code(err) != rpc.CodeDenied {

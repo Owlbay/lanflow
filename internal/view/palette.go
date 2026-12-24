@@ -1,6 +1,7 @@
 package view
 
 import (
+	"errors"
 	"runtime"
 	"sort"
 	"strconv"
@@ -48,6 +49,7 @@ type palItem struct {
 	sub   string // muted, after the title
 	match string // lower-case: what a query is matched against
 	run   func()
+	look  string // the appearance it changes to, in place of run
 	score int
 }
 
@@ -61,6 +63,7 @@ type palette struct {
 	shownQuery string
 	shownOK    bool
 	enter      bool
+	pressed    uint64 // the row under a finger; 0 for none
 }
 
 // OpenSearch opens the global search (the ⌘K shortcut, the sidebar's
@@ -84,34 +87,52 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 			match: strings.ToLower(title + " " + sub + " " + match), run: run})
 	}
 
-	// Pages: sidebar visible order (⌘1–⌘9), then 设置 (⌘,).
-	for i, p := range s.sidebarVisibleOrder() {
+	// Pages, in the sidebar's order; their names say it all.
+	for _, p := range append(s.sidebarVisibleOrder(), env.Settings) {
 		page := p
-		sub := ""
-		if i < 9 {
-			sub = s.shortcutLabel(strconv.Itoa(i + 1))
-		}
-		add(palPages, pageIcons[string(p)], env.Title(p), sub, string(p)+" "+i18n.Both(pageTitleKeys[p]), func() { s.navigate(page, "") })
+		add(palPages, pageIcons[string(p)], env.Title(p), "", string(p)+" "+i18n.Both(pageTitleKeys[p]), func() { s.navigate(page, "") })
 	}
-	add(palPages, pageIcons[string(env.Settings)], env.Title(env.Settings), s.shortcutLabel(","),
-		string(env.Settings)+" "+i18n.Both(pageTitleKeys[env.Settings]), func() { s.navigate(env.Settings, "") })
 
-	// Actions: the shortcuts' (keys.go), then the rest.
+	// Actions: the shortcuts' (keys.go), then the rest. iOS and Android have
+	// no system proxy, TUN or terminal, Android no 抓包 either, and its core
+	// is started and stopped by the VPN's switch (docs/phone-ui.md).
+	mobile := s.opts.Mobile
+	android := mobile && env.Material()
 	for _, a := range model.ShortcutActions {
-		if a == model.ShortcutWindow {
+		switch a {
+		case model.ShortcutWindow:
 			continue // the window is open
+		case model.ShortcutSystemProxy, model.ShortcutTUN:
+			if mobile {
+				continue
+			}
 		}
-		action := a
-		add(palActions, "bolt", hotkey.ActionName(a), hotkey.ActionDesc(a), a, func() { s.keys.run(action) })
+		// The rest of ActionDesc is about pressing a global shortcut.
+		action, note := a, ""
+		if a == model.ShortcutCycleMode {
+			note = hotkey.ActionDesc(a)
+		}
+		add(palActions, "bolt", hotkey.ActionName(a), note, a, func() { s.keys.run(action) })
 	}
 	job := func(icon, key, okMsg, match string, fn func() error) {
 		add(palActions, icon, i18n.T(key), "", i18n.Both(key)+" "+match, func() { s.run(fn, okMsg) })
 	}
 	running := st.Core == model.CoreRunning
 	if running {
-		job("refresh", "重启内核", i18n.T("内核已重启"), "restart core mihomo", api.RestartCore)
-		job("power", "停止内核", i18n.T("内核已停止"), "stop core mihomo", api.StopCore)
-		job("bolt", "测试全部节点延迟", i18n.T("测速完成"), "delay latency test all", api.TestAllDelays)
+		if !android {
+			job("refresh", "重启内核", i18n.T("内核已重启"), "restart core mihomo", api.RestartCore)
+		}
+		job("power", "停止内核", "", "stop core mihomo", api.StopCore)
+		job("bolt", "测试全部节点延迟", "", "delay latency test all", func() error {
+			err := api.TestAllDelays()
+			if errors.Is(err, app.ErrDelayTestsCancelled) {
+				return nil // stopped, on a page that shows it
+			}
+			if err == nil {
+				s.toast(env.Note{Title: i18n.T("测速完成")})
+			}
+			return err
+		})
 		if hasUpdatableProxyProviders(api.ProxyProviders()) {
 			job("refresh", "批量更新代理集合", i18n.T("代理集合已更新"), i18n.Both("代理集合")+" update all proxy providers", api.UpdateAllProxyProviders)
 		}
@@ -119,7 +140,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 			job("refresh", "批量更新规则集", i18n.T("规则集已更新"), i18n.Both("规则集")+" update all rule providers", api.UpdateAllRuleProviders)
 		}
 	} else {
-		job("play", "启动内核", i18n.T("内核已启动"), "start core mihomo", api.StartCore)
+		job("play", "启动内核", "", "start core mihomo", api.StartCore)
 	}
 	if st.HasSubscriptions {
 		job("refresh", "更新全部订阅", i18n.T("订阅已更新"), "update subscriptions", api.UpdateAllSubscriptions)
@@ -145,25 +166,26 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 			s.run(api.TestSites, "")
 		})
 	}
-	shellCmd := env.ShellCommandFor(st.MixedPort, s.goos())
-	add(palActions, "copy", i18n.T("复制终端代理命令"), shellCmd.Label,
-		i18n.Both("复制终端代理命令")+" terminal proxy export shell env", func() {
-			svc.WriteClipboard(shellCmd.Cmd)
-			s.toast(env.Note{Title: i18n.T("已复制")})
-		})
-	nextApp, curTheme, nextThemeName := nextTheme(api.Settings().Appearance)
+	if !mobile {
+		shellCmd := env.ShellCommandFor(st.MixedPort, s.goos())
+		add(palActions, "copy", i18n.T("复制终端代理命令"), shellCmd.Label,
+			i18n.Both("复制终端代理命令")+" terminal proxy export shell env", func() {
+				svc.WriteClipboard(shellCmd.Cmd)
+				s.toast(env.Note{Title: i18n.T("已复制")})
+			})
+	}
+	nextApp, curTheme, nextThemeName := nextTheme(s.env.Appearance())
 	add(palActions, "sliders", i18n.T("切换主题"), curTheme+" → "+nextThemeName,
-		i18n.Both("切换主题")+" "+i18n.Both("外观")+" theme appearance dark light system", func() {
-			s.run(func() error {
-				return app.EditSettings(api, func(set *model.Settings) { set.Appearance = nextApp })
-			}, i18n.Tf("已切换主题为%s", nextThemeName))
-		})
-	if api.CaptureStatus().Enabled {
+		i18n.Both("切换主题")+" "+i18n.Both("外观")+" theme appearance dark light system", nil)
+	out[len(out)-1].look = nextApp
+	switch {
+	case android:
+	case api.CaptureStatus().Enabled:
 		add(palActions, "capture", i18n.T("关闭抓包"), "",
 			i18n.Both("关闭抓包")+" "+i18n.Both("关闭解密")+" capture mitm https decrypt stop off", func() {
 				s.run(func() error { return api.SetCapture(false) }, i18n.T("已关闭抓包"))
 			})
-	} else {
+	default:
 		add(palActions, "capture", i18n.T("开启抓包"), "",
 			i18n.Both("开启抓包")+" "+i18n.Both("开启解密")+" capture mitm https decrypt start on", func() {
 				s.run(func() error { return api.SetCapture(true) }, i18n.T("已开启抓包"))
@@ -180,21 +202,21 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 			})
 		})
 	add(palActions, "doc", i18n.T("清空日志"), "", i18n.Both("清空日志")+" clear logs", func() {
-		s.run(func() error { api.ClearLogs(); return nil }, i18n.T("日志已清空"))
+		s.getPage(env.Logs).(*logs.Page).Clear()
 	})
 	job("down", "更新地理数据库", i18n.T("地理数据库已更新"), "geoip geosite update", api.UpdateGeoData)
 	add(palActions, "doc", i18n.T("查看运行时配置"), "", i18n.Both("查看运行时配置")+" runtime config yaml", func() { s.navigate(env.Settings, "override#"+i18n.T("运行时配置")) })
 	add(palActions, "info", i18n.T("反馈问题"), "", i18n.Both("反馈问题")+" feedback bug report", func() { s.OpenFeedback("") })
 
 	// Settings.
-	for _, e := range settings.SearchIndex() {
+	for _, e := range settings.SearchIndexFor(mobile) {
 		entry := e
+		// The tab is all it shows beside the name; the section is matched still.
 		sub := e.TabName
-		if e.Section != "" && e.Section != e.TabName {
-			sub += " › " + e.Section
+		if sub == e.Label {
+			sub = ""
 		}
-		icon := "settings"
-		add(palSettings, icon, e.Label, sub, e.Match, func() { s.navigate(env.Settings, entry.Arg()) })
+		add(palSettings, "settings", e.Label, sub, e.Section+" "+e.Match, func() { s.navigate(env.Settings, entry.Arg()) })
 	}
 
 	// Proxy groups and nodes.
@@ -313,9 +335,6 @@ func hasUpdatableRuleProviders(ps []model.RuleProvider) bool {
 	return false
 }
 
-// captureOn reports whether the 抓包 page is shown (the sidebar's rule).
-func captureOn(api app.API) bool { return api.Settings().CaptureEnabled || api.CaptureStatus().Enabled }
-
 // pageTitleKeys are the i18n keys of env.Title, for matching the page
 // names in both languages.
 var pageTitleKeys = map[env.Page]string{env.Overview: "概览", env.Proxies: "代理", env.Subs: "订阅", env.Conns: "连接",
@@ -325,7 +344,7 @@ var pageTitleKeys = map[env.Page]string{env.Overview: "概览", env.Proxies: "�
 // a search field, opened filtered by it.
 func (s *Shell) searchInItems(query string) []palItem {
 	pages := []env.Page{env.Proxies, env.Conns, env.Logs, env.Rules, env.Stats}
-	if captureOn(s.api) {
+	if s.captureShown() {
 		pages = append(pages, env.Capture)
 	}
 	out := make([]palItem, 0, len(pages))
@@ -407,6 +426,14 @@ func palFilter(items []palItem, query string) []palItem {
 	return capped
 }
 
+// What the search takes of the window's height besides its results: the room
+// for its field, the gap under that, and what is free over and under the panel.
+const (
+	palField = 60
+	palGap   = 8
+	palRoom  = 21
+)
+
 // paletteDialog draws the global search while it is open.
 func (s *Shell) paletteDialog(c *ui.Context) {
 	if !s.pal.open {
@@ -415,8 +442,6 @@ func (s *Shell) paletteDialog(c *ui.Context) {
 		}
 		return
 	}
-	t := c.Theme()
-	k := s.env.Kit
 	if s.pal.items == nil {
 		s.pal.items = s.palItems(c.Services())
 		s.pal.shownOK = false
@@ -435,10 +460,11 @@ func (s *Shell) paletteDialog(c *ui.Context) {
 		s.pal.sel = max(len(shown)-1, 0)
 	}
 
-	env.Modal(c, &s.pal.open, func() {
-		ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(8).MinHeight(0).Shrink(1).Children(func() {
-			field := ui.SearchField(c.Key("pal-q"), &s.pal.query).
-				Placeholder(i18n.T("搜索页面、操作、设置、节点、订阅…")).Label(i18n.T("全局搜索")).AutoFocus()
+	panel := env.Modal(c, &s.pal.open, func() {
+		k := env.Tokens(c)
+		ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(palGap).MinHeight(0).Shrink(1).Children(func() {
+			field := env.SearchBox(c.Key("pal-q"), &s.pal.query, i18n.T("搜索页面、操作、设置、节点、订阅…")).
+				Label(i18n.T("全局搜索")).Background(k.Track).NoShadow().AutoFocus()
 			// ↑ ↓ move the highlight; the field leaves them (one line).
 			if field.Shortcut(0, ui.KeyDown) {
 				s.pal.sel = min(s.pal.sel+1, max(len(shown)-1, 0))
@@ -454,65 +480,101 @@ func (s *Shell) paletteDialog(c *ui.Context) {
 			if field.Submitted() {
 				s.pal.enter = true
 			}
-			list := ui.Scroll(c.Key("pal-list")).MaxHeight(env.DialogMaxHeight(c, 90)).MinHeight(0).Shrink(1)
+			list := ui.Scroll(c.Key("pal-list")).MaxHeight(env.DialogMaxHeight(c, palField)).MinHeight(0).Shrink(1)
 			list.Children(func() {
 				if len(shown) == 0 {
-					k.Empty(c, "search", i18n.T("没有找到匹配的结果"), "", nil)
+					s.env.Kit.Empty(c, "search", i18n.T("没有找到匹配的结果"), "", nil)
 					return
 				}
 				last := -1
 				for i, it := range shown {
 					if it.group != last {
 						last = it.group
-						ui.Text(c, i18n.T(palGroupNames[it.group])).FontSize(11).FontWeight(600).TextColor(t.TextMuted).
-							Padding(8, 10, 2, 10)
+						env.Text(c, env.TextMini, i18n.T(palGroupNames[it.group])).TextColor(k.Muted).Padding(8, 12, 4, 12)
 					}
-					s.palRow(c, t, i, it)
+					if s.palRow(c, i, it) {
+						// Not the row: other results may take its place.
+						list.Focus(ui.FocusOptions{PreventScroll: true}) // the keyboard goes
+					}
 				}
 			})
-			ui.Text(c, i18n.T("↑↓ 选择 · ↩ 打开 · Esc 关闭")).FontSize(11).TextColor(t.TextMuted).Padding(0, 4)
 		})
 	})
+	if panel.Valid() && env.FormOf(c) != env.FormPhone {
+		// Only its end moves with the results: its top is where it is in the
+		// middle with as many as there is room for.
+		top, _, _, _ := c.SafeArea()
+		panel.MarginTop(top + palRoom + (palField-palGap-env.Sizes(c).Control)/2).MarginBottom(ui.Auto)
+	}
 	s.pal.moved = false
 	if s.pal.enter {
 		s.pal.enter = false
 		if s.pal.sel < len(shown) {
-			s.palRun(shown[s.pal.sel])
+			s.palRun(c, shown[s.pal.sel], env.LookFrom{Key: true})
 		}
 	}
 }
 
-func (s *Shell) palRow(c *ui.Context, t *ui.Theme, i int, it palItem) {
-	k := s.env.Kit
+// palRow draws a result, and reports whether a finger's press on it ended
+// without choosing it, as one that turned into scrolling does.
+func (s *Shell) palRow(c *ui.Context, i int, it palItem) (gone bool) {
+	k, sz := env.Tokens(c), env.Sizes(c)
 	row := env.ClickableRow(c.Key("pal:"+strconv.Itoa(it.group)+":"+it.title+"|"+it.sub), it.title).
-		Gap(10).Padding(8, 10).Radius(8).AlignItems(ui.Center)
-	selected := i == s.pal.sel
-	if selected {
-		row.Background(t.Accent.Alpha(0.16))
+		Gap(10).Padding(4, 12).MinHeight(sz.MenuItem).Radius(sz.FieldRadius).AlignItems(ui.Center).FocusRingOffset(-2).Description(it.sub)
+	hoverGround(c, row, sz.FieldRadius)
+	muted := k.Muted
+	if i == s.pal.sel {
+		// Muted is too faint on Selected.
+		row.Background(k.Selected)
+		muted = k.Text
 		if s.pal.moved {
 			row.ScrollIntoView()
 		}
-	} else if row.Hovered() {
-		row.Background(t.SurfaceHover)
 	}
 	row.Children(func() {
 		if it.icon != "" {
-			ui.Box(c).Shrink(0).TextColor(t.TextMuted).Children(func() { k.Icon(c, it.icon, 15) })
+			ui.Box(c).Shrink(0).TextColor(muted).Children(func() { s.env.Kit.Icon(c, it.icon, sz.IconInline) })
 		}
-		ui.Text(c, it.title).FontSize(13).SingleLine().Shrink(1).MinWidth(0).Tooltip(it.title)
+		title := env.Text(c, env.TextBody, it.title).SingleLine().Shrink(1).MinWidth(0).Tooltip(it.title)
+		if it.group == palNodes {
+			env.NodeName(c, title)
+		}
 		if it.sub != "" {
-			ui.Text(c, it.sub).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).Tooltip(it.sub)
+			sub := env.Text(c, env.TextCaption, it.sub).TextColor(muted).SingleLine().Shrink(1).MinWidth(0).Tooltip(it.sub)
+			if it.group == palGroups || it.group == palRules { // it ends with a node
+				env.NodeName(c, sub)
+			}
 		}
 	})
-	if row.Clicked() {
-		s.palRun(it)
+	// A finger's press leaves the focus in the field, else what an input method
+	// composes there would become its value, and other results take the place
+	// of the one pressed.
+	touch := env.FormOf(c) != env.FormDesktop
+	if touch {
+		row.KeepFocus()
 	}
+	_, down := row.PressedButton()
+	key := it.look != "" && env.ByKey(row)
+	switch {
+	case row.Clicked():
+		s.palRun(c, it, env.LookFrom{On: row.Bounds(), Key: key})
+	case down && touch:
+		s.pal.pressed = row.ID()
+	case s.pal.pressed == row.ID():
+		s.pal.pressed = 0
+		return true
+	}
+	return false
 }
 
-// palRun closes the search and runs it.
-func (s *Shell) palRun(it palItem) {
+// palRun closes the search and runs it, chosen as from says.
+func (s *Shell) palRun(c *ui.Context, it palItem, from env.LookFrom) {
 	s.pal.open = false
 	s.pal.query = ""
+	if it.look != "" {
+		from.Out = env.MotionDialogOut.Duration
+		s.env.ChangeLook(c, from, it.look)
+	}
 	if it.run != nil {
 		it.run()
 	}

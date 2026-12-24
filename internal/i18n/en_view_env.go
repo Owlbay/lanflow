@@ -13,22 +13,27 @@ func init() {
 			"正在启动新内核…":        "Starting the new core…",
 			"正在处理 Mihomo %s…": "Processing Mihomo %s…",
 
+			// internal/view/env/switch.go
+			"正在连接": "Connecting",
+			"正在断开": "Disconnecting",
+
+			// internal/view/env/undo.go
+			"撤销|删除": "Undo",
+
 			// internal/view/env/dialog.go
 			"放大窗口": "Enlarge",
 			"还原大小": "Restore size",
 
 			// internal/view/env/format.go
-			"%d 小时 %d 分": "%d h %d min",
-			"%d 分钟":      "%d min",
-			"刚刚":         "just now",
-			"%d 分钟前":     "%d min ago",
-			"今天 %s":      "Today %s",
-			"昨天":         "Yesterday",
-			"域名后缀":       "Domain Suffix",
-			"完整域名":       "Domain",
-			"域名关键字":      "Domain Keyword",
-			"进程名":        "Process Name",
-			"拒绝":         "Reject",
+			"刚刚":     "just now",
+			"%d 分钟前": "%d min ago",
+			"今天 %s":  "Today %s",
+			"昨天":     "Yesterday",
+			"域名后缀":   "Domain Suffix",
+			"完整域名":   "Domain",
+			"域名关键字":  "Domain Keyword",
+			"进程名":    "Process Name",
+			"拒绝":     "Reject",
 
 			// internal/view/env/tun.go
 			"TUN 模式已关闭": "TUN Mode off",

@@ -1,0 +1,4 @@
+<!-- The launch screen's color in the dark: see values/launch.xml. -->
+<resources>
+    <color name="mygo_splash">#111113</color>
+</resources>

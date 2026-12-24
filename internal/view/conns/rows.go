@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/i18n"
@@ -83,43 +82,41 @@ func (p *Page) filter(src []model.Connection) []model.Connection {
 
 // exportCSV asks for a destination path and writes the given connections as a
 // UTF-8 CSV file off the UI thread.
-func (p *Page) exportCSV(rows []model.Connection) {
-	e := p.e
-	go func() {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-			Title:       i18n.T("导出连接列表"),
-			DefaultPath: "lanflow-connections.csv",
+func (p *Page) exportCSV(rows []model.Connection) { go p.saveCSV(rows) }
+
+func (p *Page) saveCSV(rows []model.Connection) {
+	p.e.Export(env.Export{
+		Title: i18n.T("导出连接列表"),
+		Name:  "lanflow-connections.csv",
+		Write: func(path string) error { return os.WriteFile(path, connsCSV(rows), 0o600) },
+		Note:  func(string) string { return i18n.Tn(len(rows), "已导出 %d 条连接", len(rows)) },
+	})
+}
+
+// connsCSV is rows as a CSV file, one line per connection.
+func connsCSV(rows []model.Connection) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("\xef\xbb\xbf") // UTF-8 BOM for Excel compatibility
+	w := csv.NewWriter(&buf)
+	_ = w.Write([]string{"ID", "Host", "DstIP", "Network", "Inbound", "Process", "Rule", "RulePayload", "Chain", "Upload", "Download", "Start"})
+	for _, cn := range rows {
+		_ = w.Write([]string{
+			cn.ID,
+			csvCell(cn.Host),
+			cn.DstIP,
+			cn.Network,
+			cn.Type,
+			csvCell(cn.Process),
+			csvCell(cn.Rule),
+			csvCell(cn.RulePayload),
+			csvCell(chain(cn)),
+			strconv.FormatInt(cn.Upload, 10),
+			strconv.FormatInt(cn.Download, 10),
+			cn.Start.Format(time.RFC3339),
 		})
-		if err != nil || path == "" {
-			return
-		}
-		var buf bytes.Buffer
-		buf.WriteString("\xef\xbb\xbf") // UTF-8 BOM for Excel compatibility
-		w := csv.NewWriter(&buf)
-		_ = w.Write([]string{"ID", "Host", "DstIP", "Network", "Inbound", "Process", "Rule", "RulePayload", "Chain", "Upload", "Download", "Start"})
-		for _, cn := range rows {
-			_ = w.Write([]string{
-				cn.ID,
-				csvCell(cn.Host),
-				cn.DstIP,
-				cn.Network,
-				cn.Type,
-				csvCell(cn.Process),
-				csvCell(cn.Rule),
-				csvCell(cn.RulePayload),
-				csvCell(chain(cn)),
-				strconv.FormatInt(cn.Upload, 10),
-				strconv.FormatInt(cn.Download, 10),
-				cn.Start.Format(time.RFC3339),
-			})
-		}
-		w.Flush()
-		if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
-			e.Toast(err.Error(), true)
-			return
-		}
-		e.Toast(i18n.Tn(len(rows), "已导出 %d 条连接", len(rows)), false)
-	}()
+	}
+	w.Flush()
+	return buf.Bytes()
 }
 
 // csvCell keeps a spreadsheet from reading a value as a formula: a cell
@@ -208,7 +205,9 @@ func sortRows(rows []model.Connection, s ui.SortOrder) []model.Connection {
 		case "rule":
 			k.text = ruleName(*cn)
 		case "chain":
-			k.text = chain(*cn)
+			// As the cell reads: the node, then the groups.
+			node, via := exitParts(*cn)
+			k.text = nodeName(node, *cn) + "\x00" + via
 		case "up":
 			k.num = cn.UpSpeed
 		case "total":
@@ -362,7 +361,7 @@ func isIP(h string) bool {
 // processTip is the 进程 cell's tooltip: the name with the full path.
 func processTip(cn model.Connection) string {
 	if cn.IsInner() {
-		return i18n.T("链式代理的前置跳：澜流与内核为下一跳建立的连接，流量已计入它所服务的连接")
+		return i18n.T("为链式代理的下一跳建立的连接，流量已计入它所服务的连接")
 	}
 	if cn.ProcessPath == "" {
 		return cn.Process

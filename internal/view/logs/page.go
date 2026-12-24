@@ -1,6 +1,6 @@
 // Package logs is the 日志 page (docs/design.md §5.5): the core's log, or
 // Lanflow's own run log, in a virtualized monospace list with level filter,
-// search, pause, clear and follow-bottom; its ⋯ menu also exports the
+// search, pause, clear (with 撤销) and follow-bottom; its ⋯ menu also exports the
 // diagnostics bundle.
 package logs
 
@@ -27,26 +27,44 @@ var (
 	levels     = []string{"debug", "info", "warning", "error"}
 	levelNames = map[string]string{"debug": "调试", "info": "信息", "warning": "警告", "error": "错误"}
 	levelRank  = map[string]int{"debug": 0, "info": 1, "warning": 2, "error": 3}
+	levelKinds = map[string]string{"debug": "gray", "warning": "orange", "error": "red"}
 )
+
+// typeMax is the longest type a line's "[TCP] " may name to get the column
+// of its own, and widestType what that column is measured by.
+const (
+	typeMax    = 8
+	widestType = "Provider"
+)
+
+// lineGap is between the columns of a line.
+const lineGap = 12
 
 // Page holds page-local UI state.
 type Page struct {
 	e *env.Env
 
-	query      string
-	search     ui.Handle // the search field, focused by ⌘F
-	level      int       // index into levels of the lowest level shown
+	query  string
+	search ui.Handle // the search field, focused by ⌘F
+	// searching shows a phone's search field, and focus has it take the
+	// keyboard once it is there.
+	searching, focus bool
+	// toEnd has a phone's list, left while it showed its end, show it again:
+	// the scroll position the shell keeps is that of an older end.
+	toEnd            bool
+	level            int  // index into levels of the lowest level shown
+	debug            bool // 显示调试日志: 全部 takes the debug lines in
+	clears           [2]clearing
+	cleared          int // how many 清空 there were, to name each
 	paused           bool
 	pausedAtom       atomic.Bool  // mirrors paused for Wants (any goroutine)
 	pausedAtSeq      uint64       // sequence number (base+len) when paused
-	pausedAtCursor   uint64       // API log cursor when paused
 	pausedLastCursor uint64       // last API log cursor checked while paused
 	pausedUnread     int          // unread new log entries since paused
 	pausedTicks      atomic.Int64 // TopicLogs ticks dropped while paused
 	logsWatch        *env.Stale   // tracks TopicLogs arrivals without polling API.Logs while paused
 	frozen           []model.LogEntry
-	list       ui.ListState
-	menuOpen   bool
+	list             ui.ListState
 	// track numbers the entries of each source (0 core, 1 app), so a line
 	// keeps its identity as older ones leave the full buffer; endSeq is
 	// the number after the last entry there was when the list last
@@ -69,8 +87,10 @@ type Page struct {
 		locale string
 		font   string
 		size   float32
+		mono   float32
 		timeW  float32
 		levelW float32
+		typeW  float32
 	}
 }
 
@@ -79,20 +99,13 @@ func (p *Page) isApp() bool { return p.source == 1 }
 
 // Hidden releases cached filtered indices and non-paused snapshots when hidden.
 func (p *Page) Hidden() {
+	p.toEnd = p.list.AtEnd()
 	if !p.paused {
 		p.frozen = nil
 	}
 	p.vis = visCache{}
 	p.track[0].prev = nil
 	p.track[1].prev = nil
-}
-
-// entries returns the log of the chosen source.
-func (p *Page) entries() []model.LogEntry {
-	if p.isApp() {
-		return p.e.API.AppLogs()
-	}
-	return p.e.API.Logs()
 }
 
 // tracker numbers the entries of a log that only gives its newest ones
@@ -158,7 +171,7 @@ type visCache struct {
 	query       string
 	first, last model.LogEntry
 	idx         []int
-	counts      [4]int // per-level counts across all entries (debug/info/warning/error)
+	counts      [4]int // per-level counts of what the search finds (debug/info/warning/error)
 	longest     string
 	// Cached direct measurement of longest in the list's monospace 12pt font,
 	// avoiding the global colwidth.measureCache for dynamic log payloads.
@@ -195,6 +208,7 @@ func (p *Page) restore() {
 	u := p.e.API.UIState()
 	if r, ok := levelRank[u.LogLevel]; ok {
 		p.level = r
+		p.debug = r == 0
 	}
 	if u.LogSource == "app" {
 		p.source = 1
@@ -215,19 +229,10 @@ func (p *Page) persist() {
 	})
 }
 
-// levelOptions are the level select's texts, 「级别：信息」, in the language
-// of the frame.
-func levelOptions() []string {
-	opts := make([]string, len(levels))
-	for i, l := range levels {
-		opts[i] = i18n.Tf("级别：%s", i18n.T(levelNames[l]))
-	}
-	return opts
-}
-
 // View draws the whole content area including the header.
 func (p *Page) View(c *ui.Context) {
-	e, t := p.e, c.Theme()
+	e := p.e
+	phone := env.PhoneUI && e.Phone
 	p.restore()
 	if q, ok := env.TakeQuery(e.Arg(env.Logs)); ok { // the global search
 		p.query = q
@@ -252,14 +257,12 @@ func (p *Page) View(c *ui.Context) {
 				p.frozen = []model.LogEntry{}
 			}
 			p.pausedAtSeq = p.track[p.source].base + uint64(len(all))
-			cur := p.logsSince(0).Cursor
-			p.pausedAtCursor = cur
+			cur := p.since(p.source, 0, 0).Cursor
 			p.pausedLastCursor = cur
 			p.pausedUnread = 0
 			p.pausedTicks.Store(0)
 		} else {
 			p.pausedAtSeq = 0
-			p.pausedAtCursor = 0
 			p.pausedLastCursor = 0
 			p.pausedUnread = 0
 			p.pausedTicks.Store(0)
@@ -269,77 +272,100 @@ func (p *Page) View(c *ui.Context) {
 	vis := p.visible(all, base)
 
 	ui.Column(c).Fill().Children(func() {
-		if env.PhoneUI && e.Phone {
-			p.phoneTools(c, all)
+		if phone {
+			p.phoneTools(c)
 		} else {
-			e.Kit.Header(c, i18n.T("日志"), "", func() { p.tools(c, all, vis) })
+			e.Kit.Header(c, i18n.T("日志"), "", func() { env.HeaderTools(c, p.headerTools(c, all, vis)) })
 		}
 		if p.paused {
-			p.pausedBanner(c, t, p.pausedUnread)
+			p.pausedBanner(c, p.pausedUnread)
 		}
-		if c.Shortcut(ui.Cmd, ui.KeyF) {
-			p.search.Focus(c)
-		}
-		ui.Box(c).Grow(1).Children(func() {
+		ui.Column(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
 			if len(vis) == 0 {
-				switch {
-				case strings.TrimSpace(p.query) != "":
-					e.Kit.Empty(c, "search", i18n.Tf("没有匹配“%s”的日志", strings.TrimSpace(p.query)), "", nil)
-				case p.paused:
-					e.Kit.Empty(c, "logs", i18n.T("暂无日志"), i18n.T("已暂停。按「继续」恢复接收新日志。"), nil)
-				case p.isApp():
-					e.Kit.Empty(c, "logs", i18n.T("暂无日志"), i18n.T("澜流自身的操作和错误会记录在这里。"), nil)
-				default:
-					e.Kit.Empty(c, "logs", i18n.T("暂无日志"), i18n.T("内核运行时，连接、DNS 和错误记录会实时显示在这里。"), nil)
-				}
+				p.noLines(c)
 				return
 			}
-			// A line is its entry, not its row: when the buffer is full
-			// every new entry drops the oldest, and the list stays on the
-			// lines being read instead of sliding under them.
-			p.list.Key = func(i int) any { return base + uint64(vis[i]) }
-			p.list.Label = func(i int) string { return all[vis[i]].Payload }
-			levelW := float32(0)
-			if !e.Phone {
-				_, levelW = p.metrics(c)
+			// The list runs on under a phone's floating bar of tabs, its
+			// last row clear of it.
+			room, below := float32(0), env.Sizes(c).PagePad
+			if phone {
+				if room = env.BarRoom(c); room > 0 {
+					below = 0
+				}
 			}
-			if env.PhoneUI && e.Phone {
-				// Two lines an entry, wrapped: no sideways scrolling.
-				ui.List(c.Key("list"), &p.list, len(vis), func(i int) {
-					p.phoneLine(c, t, all[vis[i]])
-				}).Fill().Font("monospace").FontSize(12).Selectable().Label(i18n.T("日志"))
-			} else if p.wrap {
-				ui.List(c.Key("list"), &p.list, len(vis), func(i int) {
-					p.line(c, t, all[vis[i]], levelW)
-				}).Fill().Font("monospace").FontSize(12).Selectable().KeepScrollbars(true).Label(i18n.T("日志"))
-			} else {
-				hs := ui.ScrollHorizontal(c.Key("hscroll")).Fill().KeepScrollbars(true)
-				// The bottom padding keeps the last line clear of the sideways bar.
-				listW := max(hs.Bounds().W, p.contentWidth(c, all, vis, levelW))
-				hs.Children(func() {
-					ui.List(c.Key("list"), &p.list, len(vis), func(i int) {
-						p.line(c, t, all[vis[i]], levelW)
-					}).Width(listW).FillHeight().Padding(0, 0, 12, 0).Font("monospace").FontSize(12).Selectable().KeepScrollbars(true).Label(i18n.T("日志"))
-				})
-			}
-			atEnd := p.list.AtEnd() || len(vis) == 0
+			side := env.Sizes(c).PagePad
+			env.Card(c).Grow(1).Basis(0).MinHeight(0).Margin(0, side, below, side).Clip().Children(func() {
+				p.lines(c, all, vis, base, room)
+			})
+			atEnd := p.list.AtEnd()
 			end := base + uint64(len(all))
 			if atEnd {
 				p.endSeq[p.source] = end
+				return
 			}
-			if !atEnd {
-				label := i18n.T("回到底部")
-				if end > p.endSeq[p.source] {
-					label = i18n.T("回到底部（有新日志）")
-				}
-				ui.Button(c, "").Children(func() {
-					e.Kit.Icon(c, "down", 13)
-					ui.Text(c, label)
-				}).Radius(999).Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.18)). // design-ok: 浮层投影，只用半透明黑
-					Attach(ui.AnchorBottom, ui.AnchorBottom).Bottom(14).
-					OnClick(func() { p.list.ScrollToEnd() })
+			label := i18n.T("回到底部")
+			if end > p.endSeq[p.source] {
+				label = i18n.T("回到底部（有新日志）")
 			}
+			b := env.Button(c, env.Btn{Kind: env.Secondary, Icon: "down", Label: label,
+				OnClick: func() { p.list.ScrollToEnd() }})
+			env.Elevate(c, b, env.ElevPopup).Attach(ui.AnchorBottom, ui.AnchorBottom).Bottom(room + below + 14)
 		})
+	})
+}
+
+// noLines says why there is no line to show.
+func (p *Page) noLines(c *ui.Context) {
+	e := p.e
+	if q := strings.TrimSpace(p.query); q != "" {
+		e.Kit.Empty(c, "search", i18n.Tf("没有匹配“%s”的日志", q), "", nil)
+		return
+	}
+	why := ""
+	if !p.paused && !p.isApp() {
+		if core := e.API.Status().Core; core != model.CoreRunning && core != model.CoreStarting {
+			why = i18n.T("内核未启动")
+		}
+	}
+	e.Kit.Empty(c, "logs", i18n.T("暂无日志"), why, nil)
+}
+
+// lines draws the list, room free after its last row.
+func (p *Page) lines(c *ui.Context, all []model.LogEntry, vis []int, base uint64, room float32) {
+	phone := env.PhoneUI && p.e.Phone
+	size := monoSize(c)
+	// A line is its entry, not its row: when the buffer is full every new
+	// entry drops the oldest, and the list stays on the lines being read
+	// instead of sliding under them.
+	p.list.Key = func(i int) any { return base + uint64(vis[i]) }
+	p.list.Label = func(i int) string { return all[vis[i]].Payload }
+	list := func(row func(i int)) ui.Element {
+		return ui.List(c.Key("list"), &p.list, len(vis), row).
+			Font("monospace").FontSize(size).Selectable().Label(i18n.T("日志"))
+	}
+	if phone {
+		// Two lines an entry, wrapped: no sideways scrolling.
+		l := list(func(i int) { p.phoneLine(c, all[vis[i]]) }).Grow(1).FillWidth().Padding(0, 0, room, 0)
+		if p.e.PhoneScroll != nil {
+			st := p.e.PhoneScroll(env.Logs)
+			if p.toEnd {
+				st.Y, p.toEnd = math.MaxFloat32, false
+			}
+			l.TrackScroll(st)
+		}
+		return
+	}
+	m := p.metrics(c)
+	line := func(i int) { p.line(c, all[vis[i]], m) }
+	if p.wrap {
+		list(line).Grow(1).FillWidth().KeepScrollbars(true)
+		return
+	}
+	hs := ui.ScrollHorizontal(c.Key("hscroll")).Grow(1).FillWidth().KeepScrollbars(true)
+	listW := max(hs.Bounds().W, p.contentWidth(c, all, vis, m))
+	hs.Children(func() {
+		// The bottom padding keeps the last line clear of the sideways bar.
+		list(line).Width(listW).FillHeight().Padding(0, 0, 12, 0).KeepScrollbars(true)
 	})
 }
 
@@ -350,74 +376,139 @@ func (p *Page) setPaused(paused bool) {
 	if !paused {
 		p.frozen = nil
 		p.pausedAtSeq = 0
-		p.pausedAtCursor = 0
 		p.pausedLastCursor = 0
 		p.pausedUnread = 0
 	}
 }
 
-func (p *Page) logsSince(since uint64) model.LogPage {
-	if p.isApp() {
-		return p.e.API.AppLogsSince(since, 0)
-	}
-	return p.e.API.LogsSince(since, 0)
-}
-
 // refreshPausedUnread updates pausedUnread only when TopicLogs has fired while
 // paused, keeping steady-state paused frames completely free of log reads.
+// It counts the lines, not the ticks: a tick may be of the other source, or
+// of the log being emptied.
 func (p *Page) refreshPausedUnread() {
 	ticks := p.pausedTicks.Swap(0)
 	watched := p.logsWatch != nil && p.logsWatch.Take()
 	if ticks == 0 && !watched {
 		return
 	}
-	pg := p.logsSince(p.pausedLastCursor)
-	if pg.Cursor > p.pausedAtCursor {
-		p.pausedLastCursor = pg.Cursor
-		p.pausedUnread = int(pg.Cursor - p.pausedAtCursor)
-	} else if ticks > 0 {
-		p.pausedUnread += int(ticks)
+	pg := p.since(p.source, p.pausedLastCursor, 0)
+	if pg.Cursor <= p.pausedLastCursor {
+		return
+	}
+	n := int(pg.Cursor - p.pausedLastCursor)
+	// Emptied, the log burns a number; the page that starts over has the
+	// lines. One that is full instead has dropped some, which count too.
+	if pg.Reset && len(pg.Entries) < logCap {
+		n = len(pg.Entries)
+	}
+	p.pausedUnread += n
+	p.pausedLastCursor = pg.Cursor
+}
+
+// headerTools are the header's controls on a computer and a tablet.
+func (p *Page) headerTools(c *ui.Context, all []model.LogEntry, vis []int) env.Tools {
+	label, icon := p.pauseButton()
+	return env.Tools{
+		Search:  &env.HeaderSearch{Query: &p.query, Placeholder: i18n.T("搜索日志")},
+		Buttons: []env.Btn{{Icon: icon, Label: label, OnClick: p.togglePause}},
+		More:    func(m *ui.Menu) { p.menu(c, m, all, vis) },
+		Left:    func() { p.sources(c) },
+		Right:   func() { p.levelSegment(c) },
 	}
 }
 
-func (p *Page) tools(c *ui.Context, all []model.LogEntry, vis []int) {
-	e, t := p.e, c.Theme()
-	if ui.Segmented(c.Key("source"), &p.source, i18n.T("内核"), i18n.T("澜流")).Label(i18n.T("日志来源")).
-		Tooltip(i18n.T("内核：Mihomo 的运行日志；澜流：澜流自己的操作记录、提示和错误")).Changed() {
+func (p *Page) pauseButton() (label, icon string) {
+	if p.paused {
+		return i18n.T("继续"), "play"
+	}
+	return i18n.T("暂停"), "pause"
+}
+
+func (p *Page) togglePause() {
+	p.setPaused(!p.paused)
+	if !p.paused {
+		p.list.ScrollToEnd()
+	}
+}
+
+// sources switches between the core's log and Lanflow's own.
+func (p *Page) sources(c *ui.Context) {
+	seg := env.Segment(c.Key("source"), []string{i18n.T("内核"), i18n.T("澜流")}, p.source, func(i int) {
+		p.source = i
 		p.setPaused(false)
 		p.list.ScrollToEnd()
 		p.persist()
+		c.Invalidate()
+	}).Label(i18n.T("日志来源"))
+	if env.FormOf(c) == env.FormDesktop {
+		seg.Tooltip(i18n.T("内核：连接、DNS 和节点；澜流：应用自身的操作和错误"))
 	}
-	ui.SearchField(c.Key("search"), &p.query).Placeholder(i18n.T("搜索")).Label(i18n.T("搜索日志")).Width(180).MinWidth(120).Shrink(1).Margin(0, 0, 0, 6).Bind(&p.search)
-	opts := levelOptions()
-	cur := opts[min(p.level, len(opts)-1)]
-	if ui.Select(c.Key("level"), &cur, opts).MinWidth(0).Label(i18n.T("级别")).Changed() {
-		for i, o := range opts {
-			if o == cur {
-				p.level = i
-			}
+}
+
+// levelSegment filters by level: all, warnings and above, errors, each of
+// the last two with how many lines it shows.
+func (p *Page) levelSegment(c *ui.Context) {
+	counted := func(name string, n int) string {
+		if n == 0 {
+			return name
+		}
+		return fmt.Sprintf("%s %d", name, n)
+	}
+	errs := p.vis.counts[levelRank["error"]]
+	items := []string{
+		i18n.T("全部"),
+		counted(i18n.T("警告"), p.vis.counts[levelRank["warning"]]+errs),
+		counted(i18n.T("错误"), errs),
+	}
+	sel := max(0, p.level-levelRank["info"])
+	env.Segment(c.Key("level"), items, sel, func(i int) {
+		switch {
+		case i > 0:
+			p.level = levelRank["info"] + i
+		case p.debug:
+			p.level = levelRank["debug"]
+		default:
+			p.level = levelRank["info"]
+		}
+		p.persist()
+		c.Invalidate()
+	}).Label(i18n.T("级别"))
+}
+
+// menu fills ⋯. A phone has no file manager to show the log in and no
+// choice about wrapping: its lines always wrap.
+func (p *Page) menu(c *ui.Context, m *ui.Menu, all []model.LogEntry, vis []int) {
+	e := p.e
+	// 复制全部 copies every line held, whatever the level filter and the
+	// search show (docs/design.md §5.5 ⋯ 菜单).
+	if env.Item(m, i18n.T("复制全部")).Disabled(len(all) == 0).Chosen() {
+		c.WriteClipboard(text(all))
+		e.Toast(i18n.T("已复制"), false)
+	}
+	if env.Item(m, i18n.T("复制筛选结果")).Disabled(len(vis) == 0).Chosen() {
+		c.WriteClipboard(textIndices(all, vis))
+		e.Toast(i18n.Tn(len(vis), "已复制 %d 条日志", len(vis)), false)
+	}
+	if env.Item(m, i18n.T("导出筛选结果（.log）")).Disabled(len(vis) == 0).Chosen() {
+		content := textIndices(all, vis)
+		source := p.source
+		go exportFilteredLogs(e, content, source)
+	}
+	m.Separator()
+	if !(env.PhoneUI && e.Phone) && env.Item(m, i18n.T("自动换行")).Checked(p.wrap).Chosen() {
+		p.wrap = !p.wrap
+		p.persist()
+	}
+	if env.Item(m, i18n.T("显示调试日志")).Checked(p.debug).Chosen() {
+		p.debug = !p.debug
+		switch {
+		case p.debug:
+			p.level = levelRank["debug"]
+		case p.level == levelRank["debug"]:
+			p.level = levelRank["info"]
 		}
 		p.persist()
 	}
-	p.levelBadges(c, t, 4)
-	pauseLabel, icon := i18n.T("暂停"), "pause"
-	if p.paused {
-		pauseLabel, icon = i18n.T("继续"), "play"
-	}
-	pauseBtn := ui.Button(c, "").Label(pauseLabel).Children(func() {
-		e.Kit.Icon(c, icon, 13)
-		ui.Text(c, pauseLabel)
-	}).OnClick(func() {
-		wasPaused := p.paused
-		p.setPaused(!p.paused)
-		if wasPaused {
-			p.list.ScrollToEnd()
-		}
-	})
-	if p.paused {
-		pauseBtn.Background(t.Warning.Alpha(0.16)).Border(1, t.Warning.Alpha(0.45)).TextColor(t.Warning)
-	}
-	ui.Button(c, i18n.T("清空")).Disabled(len(all) == 0).OnClick(func() { p.clear() })
 	reveal := i18n.T("在资源管理器中显示日志文件")
 	switch {
 	case e.Mac:
@@ -425,124 +516,33 @@ func (p *Page) tools(c *ui.Context, all []model.LogEntry, vis []int) {
 	case e.Linux:
 		reveal = i18n.T("在文件管理器中显示日志文件")
 	}
-	ui.Button(c, "").Label(i18n.T("更多")).Tooltip(i18n.T("更多")).Children(func() { e.Kit.Icon(c, "more", 14) }).PopoverMenuButton(func(m *ui.Menu) {
-		// 复制全部 copies every line held, whatever the level filter and
-		// the search show (docs/design.md §5.5 ⋯ 菜单).
-		if m.Item(i18n.T("复制全部")).Disabled(len(all) == 0).Chosen() {
-			c.WriteClipboard(text(all))
-			e.Toast(i18n.T("已复制"), false)
+	if !e.Mobile && env.Item(m, reveal).Chosen() { // no file manager to show it in
+		name := logFileName
+		if p.isApp() {
+			name = appLogFileName
 		}
-		if m.Item(i18n.T("复制筛选结果")).Disabled(len(vis) == 0).Chosen() {
-			c.WriteClipboard(textIndices(all, vis))
-			e.Toast(i18n.Tn(len(vis), "已复制 %d 条日志", len(vis)), false)
-		}
-		if m.Item(i18n.T("导出筛选结果（.log）")).Disabled(len(vis) == 0).Chosen() {
-			content := textIndices(all, vis)
-			source := p.source
-			go exportFilteredLogs(e, content, source)
-		}
-		m.Separator()
-		if m.Item(i18n.T("自动换行")).Checked(p.wrap).Chosen() {
-			p.wrap = !p.wrap
-			p.persist()
-		}
-		if m.Item(reveal).Chosen() {
-			name := logFileName
-			if p.isApp() {
-				name = appLogFileName
-			}
-			revealLogFile(e.API.LogDir(), name)
-		}
-		m.Separator()
-		if m.Item(i18n.T("导出诊断信息…")).Chosen() {
-			go ExportDiagnostics(e)
-		}
-	}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd, Open: &p.menuOpen})
+		revealLogFile(e.API.LogDir(), name)
+	}
+	m.Separator()
+	if env.Item(m, i18n.T("导出诊断信息…")).Chosen() {
+		go ExportDiagnostics(e)
+	}
+	if env.DeleteItem(m, i18n.T("清空")).Disabled(len(all) == 0).Chosen() {
+		p.clear()
+	}
 }
 
-// levelBadges shows compact warning and error counts when present so errors
-// and warnings stand out immediately, gap apart; clicking jumps to that level (or back to info).
-func (p *Page) levelBadges(c *ui.Context, t *ui.Theme, gap float32) {
-	warn := p.vis.counts[levelRank["warning"]]
-	errs := p.vis.counts[levelRank["error"]]
-	if warn == 0 && errs == 0 {
-		return
-	}
-	badge := func(key, label, tip string, col ui.Color, targetLevel int) {
-		bg := col.Alpha(0.14)
-		border := col.Alpha(0)
-		if p.level == targetLevel {
-			bg = col.Alpha(0.24)
-			border = col.Alpha(0.55)
-		}
-		el := env.Clickable(
-			ui.Text(c.Key(key), label).FontSize(11).FontWeight(600).FontFeatures("tnum").
-				Padding(2, 7).Radius(999).Background(bg).Border(1, border).
-				TextColor(env.StatusText(t, col)).SingleLine().Shrink(0),
-			label,
-		).Tooltip(tip)
-		if el.Clicked() {
-			if p.level == targetLevel {
-				p.level = levelRank["info"]
-			} else {
-				p.level = targetLevel
-			}
-			p.persist()
-		}
-	}
-	ui.Row(c).Gap(gap).AlignItems(ui.Center).Shrink(0).Children(func() {
-		if warn > 0 {
-			badge("warn-badge", fmt.Sprintf("%s %d", i18n.T("警告"), warn), i18n.T("仅查看警告及以上"), t.Warning, levelRank["warning"])
-		}
-		if errs > 0 {
-			badge("err-badge", fmt.Sprintf("%s %d", i18n.T("错误"), errs), i18n.T("仅查看错误"), t.Danger, levelRank["error"])
+// pausedBanner highlights the paused state with the count of unread new logs;
+// 继续, in the header or the top bar, resumes.
+func (p *Page) pausedBanner(c *ui.Context, unread int) {
+	k, s := env.Tokens(c), env.Sizes(c)
+	ui.Row(c).Gap(8).Margin(0, s.PagePad, 12, s.PagePad).Padding(6, 12).Radius(s.FieldRadius).
+		Background(k.WarnSoft).AlignItems(ui.Center).Shrink(0).Role(ui.RoleStatus).Children(func() {
+		p.e.Kit.Tag(c, i18n.T("已暂停"), "orange")
+		if unread > 0 {
+			env.Num(c, env.TextCaption, i18n.Tn(unread, "+%d 条新日志", unread)).TextColor(k.WarnText)
 		}
 	})
-}
-
-// pausedBanner highlights the paused state with the count of unread new logs
-// and a one-click resume action.
-func (p *Page) pausedBanner(c *ui.Context, t *ui.Theme, unread int) {
-	e := p.e
-	ui.Box(c).Padding(0, 16, 8, 16).Shrink(0).Children(func() {
-		ui.Row(c).Gap(8).Padding(6, 12).Radius(8).
-			Background(t.Warning.Alpha(0.10)).Border(1, t.Warning.Alpha(0.35)).
-			AlignItems(ui.Center).Shrink(0).Role(ui.RoleStatus).Children(func() {
-			e.Kit.Tag(c, i18n.T("已暂停"), "orange")
-			if unread > 0 {
-				ui.Text(c, i18n.Tn(unread, "+%d 条新日志", unread)).
-					FontSize(12).FontWeight(600).TextColor(t.Warning).FontFeatures("tnum").SingleLine()
-			} else {
-				ui.Text(c, i18n.T("日志输出已暂停")).
-					FontSize(12).TextColor(t.TextMuted).SingleLine()
-			}
-			ui.Spacer(c)
-			ui.Button(c, i18n.T("恢复接收")).OnClick(func() {
-				p.setPaused(false)
-				p.list.ScrollToEnd()
-			})
-		})
-	})
-}
-
-// clear empties the log shown.
-func (p *Page) clear() {
-	e := p.e
-	p.frozen = nil
-	p.pausedAtSeq = 0
-	p.pausedAtCursor = 0
-	p.pausedLastCursor = 0
-	p.pausedUnread = 0
-	p.pausedTicks.Store(0)
-	app := p.isApp()
-	e.Run(func() error {
-		if app {
-			e.API.ClearAppLogs()
-		} else {
-			e.API.ClearLogs()
-		}
-		return nil
-	}, "")
 }
 
 // logFileName is the core's log file under LogDir (internal/app/service.go),
@@ -555,7 +555,7 @@ const (
 // ExportDiagnostics asks where to save the diagnostics zip and writes it.
 // The system dialog blocks, so call it on its own goroutine.
 func ExportDiagnostics(e *env.Env) {
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+	path, err := e.SaveToShow(mygo.SaveDialogOptions{
 		Title:       i18n.T("导出诊断信息"),
 		Message:     i18n.T("包含日志、运行时配置和网络状态；节点地址、密码和订阅令牌已去除。"),
 		DefaultPath: "lanflow-diagnostics-" + time.Now().Format("20060102-1504") + ".zip",
@@ -569,9 +569,10 @@ func ExportDiagnostics(e *env.Env) {
 	}
 	e.Run(func() error {
 		if err := e.API.ExportDiagnostics(path); err != nil {
+			e.DropTemp(path)
 			return err
 		}
-		env.RevealInFolder(path)
+		e.ShowSaved(path)
 		return nil
 	}, i18n.Tf("已导出到 %s", filepath.Base(path)))
 }
@@ -583,7 +584,7 @@ func exportFilteredLogs(e *env.Env, content string, source int) {
 	if source == 1 {
 		prefix = "lanflow-app-logs-"
 	}
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+	path, err := e.SaveToShow(mygo.SaveDialogOptions{
 		Title:       i18n.T("导出筛选结果"),
 		DefaultPath: prefix + time.Now().Format("20060102-1504") + ".log",
 		Filters:     []mygo.FileFilter{{Name: i18n.T("日志文件"), Extensions: []string{"log"}}},
@@ -596,9 +597,10 @@ func exportFilteredLogs(e *env.Env, content string, source int) {
 	}
 	e.Run(func() error {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			e.DropTemp(path)
 			return err
 		}
-		env.RevealInFolder(path)
+		e.ShowSaved(path)
 		return nil
 	}, i18n.Tf("已导出到 %s", filepath.Base(path)))
 }
@@ -654,13 +656,14 @@ func (p *Page) visible(all []model.LogEntry, base uint64) []int {
 	var counts [4]int
 	var longest string
 	for i, l := range all {
+		if q != "" && !strings.Contains(strings.ToLower(l.Payload), q) {
+			continue
+		}
+		// Before the level filter: each level counts what choosing it shows.
 		if ci := levelCountIndex(l.Level); ci >= 0 {
 			counts[ci]++
 		}
 		if levelIndex(l.Level) < min {
-			continue
-		}
-		if q != "" && !strings.Contains(strings.ToLower(l.Payload), q) {
 			continue
 		}
 		if len(l.Payload) > len(longest) {
@@ -720,44 +723,66 @@ func levelName(l string) string {
 	return l
 }
 
-// lineColors returns the text colour of a line and of its time column:
-// a warning is orange and an error red as a whole line, time included;
-// other lines keep the default colour with a muted time (docs/design.md
-// §5.5 级别样式).
-func lineColors(level string, t *ui.Theme) (text, time ui.Color) {
-	switch level {
-	case "warning":
-		w := env.StatusText(t, t.Warning)
-		return w, w
-	case "error":
-		return t.Danger, t.Danger
+// splitType takes the "[TCP] " a core line starts with off, for the column
+// of its own.
+func splitType(s string) (typ, rest string) {
+	if !strings.HasPrefix(s, "[") {
+		return "", s
 	}
-	return t.Text, t.TextMuted
+	typ, rest, ok := strings.Cut(s[1:], "] ")
+	if !ok || typ == "" || len(typ) > typeMax || strings.ContainsFunc(typ, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
+	}) {
+		return "", s
+	}
+	return typ, rest
 }
 
-func (p *Page) line(c *ui.Context, t *ui.Theme, l model.LogEntry, levelW float32) {
-	color, timeColor := lineColors(l.Level, t)
-	row := ui.Row(c).MinHeight(22).Gap(10).PaddingX(16)
+// divider draws the hair line under a row.
+func divider(c *ui.Context, row ui.Element) {
+	hair := env.Tokens(c).Hair
+	row.Draw(func(p *ui.Painter, r ui.Rect) {
+		p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, hair, 0)
+	})
+}
+
+// levelTag marks a line that is not of the usual level, info.
+func levelTag(c *ui.Context, level string) {
+	if kind, ok := levelKinds[level]; ok {
+		env.Tag(c, levelName(level), kind).Unselectable()
+	}
+}
+
+// line is one entry on a computer or a tablet: time, level, type, message.
+func (p *Page) line(c *ui.Context, l model.LogEntry, m metrics) {
+	k, s := env.Tokens(c), env.Sizes(c)
+	q := strings.TrimSpace(p.query)
+	typ, msg := splitType(l.Payload)
+	row := ui.Row(c).FillWidth().MinHeight(s.LogRow).Gap(lineGap).PaddingX(16)
 	if p.wrap {
-		row.AlignItems(ui.Start).PaddingY(4)
+		row.AlignItems(ui.Start).PaddingY(6)
 	} else {
 		row.AlignItems(ui.Center)
 	}
+	divider(c, row)
 	row.Children(func() {
-		ui.Text(c, l.Time.Format("15:04:05")).TextColor(timeColor).FontFeatures("tnum").Unselectable().Shrink(0)
-		ui.Text(c, levelName(l.Level)).Width(levelW).TextColor(color).Unselectable().Shrink(0).SingleLine()
-		msg := env.Highlight(c, l.Payload, strings.TrimSpace(p.query), color)
+		ui.Text(c, l.Time.Format("15:04:05")).TextColor(k.Muted).FontFeatures("tnum").Unselectable().Shrink(0)
+		ui.Row(c).Width(m.levelW).Shrink(0).Children(func() { levelTag(c, l.Level) })
+		ui.Box(c).Width(m.typeW).Shrink(0).Children(func() {
+			env.Highlight(c, typ, q, k.Muted).SingleLine().Unselectable()
+		})
+		tx := env.Highlight(c, msg, q, k.Text)
 		if p.wrap {
-			msg.Grow(1).Shrink(1).MinWidth(0)
+			tx.Grow(1).Shrink(1).MinWidth(0)
 		} else {
-			msg.SingleLine().Shrink(0)
+			tx.SingleLine().Shrink(0)
 		}
 	})
 }
 
 // contentWidth returns the DIP width needed so the widest visible log line
 // renders without truncation inside the horizontal scroll container.
-func (p *Page) contentWidth(c *ui.Context, all []model.LogEntry, vis []int, levelW float32) float32 {
+func (p *Page) contentWidth(c *ui.Context, all []model.LogEntry, vis []int, m metrics) float32 {
 	longest := p.vis.longest
 	if !p.vis.ok {
 		for _, idx := range vis {
@@ -766,10 +791,9 @@ func (p *Page) contentWidth(c *ui.Context, all []model.LogEntry, vis []int, leve
 			}
 		}
 	}
-	timeW, _ := p.metrics(c)
 	msgW := p.measureLongest(c, longest)
-	// paddingX(16*2) + 2*gap(10) + scrollbar room(16)
-	return timeW + levelW + msgW + 68
+	// The row's padding (16 on each side), its gaps and the scroll bar.
+	return m.timeW + m.levelW + m.typeW + msgW + 32 + 3*lineGap + 16
 }
 
 // measureLongest measures the widest visible log payload directly via
@@ -784,7 +808,7 @@ func (p *Page) measureLongest(c *ui.Context, longest string) float32 {
 	if vc.msgOK && vc.msgLongest == longest && vc.msgFont == t.Font && vc.msgSize == t.FontSize && vc.msgLang == lang && vc.msgLocale == locale {
 		return vc.msgW
 	}
-	w, _ := c.MeasureText(0, ui.Span{Text: longest, Font: "monospace", Size: 12})
+	w, _ := c.MeasureText(0, ui.Span{Text: longest, Font: "monospace", Size: monoSize(c)})
 	msgW := float32(math.Ceil(float64(w)))
 	vc.msgOK = true
 	vc.msgW = msgW
@@ -796,30 +820,36 @@ func (p *Page) measureLongest(c *ui.Context, longest string) float32 {
 	return msgW
 }
 
-// metrics returns the cached time and level column widths for the current
-// language, locale, and theme font/size.
-func (p *Page) metrics(c *ui.Context) (timeW, levelW float32) {
+// monoSize is the size of the lines.
+func monoSize(c *ui.Context) float32 {
+	size, _ := env.TextStyle(c, env.TextCaption)
+	return size
+}
+
+// metrics are the widths of the columns before the message.
+type metrics struct{ timeW, levelW, typeW float32 }
+
+// metrics returns the cached column widths for the current language,
+// locale, and theme font/size.
+func (p *Page) metrics(c *ui.Context) metrics {
 	t := c.Theme()
 	lang := i18n.Lang()
 	locale := c.Locale()
+	size := monoSize(c)
 	m := &p.colMetrics
-	if m.ok && m.lang == lang && m.locale == locale && m.font == t.Font && m.size == t.FontSize {
-		return m.timeW, m.levelW
+	if !m.ok || m.lang != lang || m.locale != locale || m.font != t.Font || m.size != t.FontSize || m.mono != size {
+		m.timeW = colwidth.Text(c, "monospace", size, 0, "00:00:00")
+		m.levelW = levelWidth(c)
+		m.typeW = colwidth.Text(c, "monospace", size, 0, widestType)
+		m.lang, m.locale, m.font, m.size, m.mono, m.ok = lang, locale, t.Font, t.FontSize, size, true
 	}
-	m.timeW = colwidth.Text(c, "monospace", 12, 0, "00:00:00")
-	m.levelW = levelWidth(c)
-	m.lang = lang
-	m.locale = locale
-	m.font = t.Font
-	m.size = t.FontSize
-	m.ok = true
-	return m.timeW, m.levelW
+	return metrics{m.timeW, m.levelW, m.typeW}
 }
 
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own).
 func (p *Page) Topics() []app.Topic {
-	return []app.Topic{app.TopicLogs}
+	return []app.Topic{app.TopicLogs, app.TopicStatus} // the latter for 内核未启动
 }
 
 // Wants drops live log ticks while the view is paused.
@@ -831,14 +861,15 @@ func (p *Page) Wants(t app.Topic) bool {
 	return true
 }
 
-// levelWidth is the width of the level column: that of the widest level
-// name in the language shown, measured in the list's font (monospace
-// resolves to another face on each platform, so no fixed width fits
-// "Warning" everywhere).
+// levelWidth is the width of the level column: that of the widest tag in
+// the language shown, its padding (8 on each side) included.
 func levelWidth(c *ui.Context) float32 {
-	names := make([]string, len(levels))
-	for i, l := range levels {
-		names[i] = levelName(l)
+	size, weight := env.TextStyle(c, env.TextMini)
+	var widest float32
+	for level := range levelKinds {
+		// In the list's font, which the tags are drawn in.
+		w, _ := c.MeasureText(0, ui.Span{Text: levelName(level), Font: "monospace", Size: size, Weight: weight})
+		widest = max(widest, w)
 	}
-	return colwidth.Text(c, "monospace", 12, 2, names...)
+	return float32(math.Ceil(float64(widest))) + 16
 }

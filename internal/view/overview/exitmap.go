@@ -2,6 +2,7 @@ package overview
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -13,98 +14,136 @@ import (
 
 // Map geometry (docs/design.md §5.1 「出口地图规则」).
 const (
-	// cardHeight is the whole 出口地图 card (docs/design.md §5.1: 「出口地图卡高
-	// 200，右侧路由列表宽 220」); the drawing takes what remains under the
-	// card's padding and title row.
-	cardHeight = 200
-	listWidth  = 196
-	fadeDur    = 520 * time.Millisecond
-	rippleFrom = 5.0
-	rippleTo   = 20.0
-	arcSamples = 48
-	// speedTau is the time constant over which a route's shown speed
-	// follows the measured one, whatever the build rate.
-	speedTau = time.Second
-	// pulseDur is the period of the ring that pulses around 「你」.
-	pulseDur = 2200 * time.Millisecond
-	// Marker and label sizes.
-	youRadius  = 6.0
-	exitRadius = 5.0
-	labelSize  = 12.0
-	destSize   = 11.0
-	// dotTrail is how far behind one another the requests of a busy route
-	// travel, as a fraction of the arc.
-	dotTrail = 0.16
-	// shortArc is an arc too short for a speed label of its own, in DIPs.
-	shortArc = 60.0
-	// youPulse is how far the ring around 「你」 spreads past its marker.
-	youPulse = 10.0
+	// mapMinHeight is the least height of the map: the horizon, the exits
+	// under it and their labels.
+	mapMinHeight = 150
+	arcSamples   = 48
+	arcWidth     = 2.0
+	// The light that runs along a route once it is connected: a piece of the
+	// line dotLength long and a little thicker.
+	dotWidth  = 3.0
+	dotLength = 22.0
+	// A route's dot runs flowPasses times, flowPass each, and stops.
+	flowPass   = 2400 * time.Millisecond
+	flowPasses = 2
+	// A group whose exit changes on its own, as a load balancer's, sends a dot
+	// to it at most every flowEvery.
+	flowEvery = time.Minute
+	// flowFresh is how long after connecting a map that comes up still shows
+	// the dots; later the connection is old news.
+	flowFresh = 10 * time.Second
+	// Markers, their edge in the card's color, and the gap to the label.
+	markRadius = 4.0
+	markEdge   = 1.5
+	labelGap   = 8.0
+	labelEdge  = 3.0 // the stroke under the glyphs, half of it outside them
 	// glideDur is how long an exit marker and the view take to move to a
 	// new city after a node switch (docs/design.md §5.1 切换节点).
 	glideDur = 500 * time.Millisecond
-	// Destination countries (docs/exit-map.md §4 layer B): at most maxDests
-	// per route, kept destKeep after their last connection closed so the
-	// view does not jump at every short request; recomputed every destEvery.
-	maxDests  = 3
-	destKeep  = 8 * time.Second
-	destEvery = time.Second
-	hitRadius = 7.0
+	// How far from a line or an exit a click still counts; a finger needs
+	// more.
+	hitRadius      = 7.0
+	hitRadiusTouch = env.TouchSize / 2
 )
 
-// flow is the request animation of one route: one request at a time,
-// drawn from "you" to the exit, fading with a ripple, then a pause.
+// flow is what the map keeps of a route from frame to frame.
 type flow struct {
-	start time.Time // when the current request left; zero = not armed
-	speed float64   // smoothed bytes/s
-	eased time.Time // when speed was last eased
-	armed bool
-
 	// The displayed exit glides from `from` to `to` after a node switch.
 	at, from, to model.Place
 	hasAt        bool
 	moveStart    time.Time
 
 	arc arc // the route's arc of the last frame, its memory reused
-
-	// Cached formatted speed and exit label strings to avoid 60 fps allocations.
-	speedVal  int64
-	speedText string
-	hasSpeed  bool
-	labelKey  exitLabelKey
-	labelText string
-	hasLabel  bool
 }
 
-type exitLabelKey struct {
-	mac     bool
-	country string
-	city    string
-	speed   string
+// flowRuns is when the dots of the connection under way left 「你」.
+type flowRuns struct {
+	session time.Time // when the core started; tells one connection from the next
+	start   time.Time // when all of them left together
+	started bool
+	// The main route's group, and its exit.
+	main, mainNode string
+	// The groups' exits, group by group: groups that share one are a single
+	// line, and still each may leave it for another.
+	groups map[string]groupExit
 }
 
-// formattedSpeed returns the cached "↓ <speed>" string for int64(f.speed).
-func (f *flow) formattedSpeed() string {
-	v := int64(f.speed)
-	if !f.hasSpeed || f.speedVal != v {
-		f.speedVal = v
-		f.speedText = "↓ " + env.FmtSpeed(v)
-		f.hasSpeed = true
-	}
-	return f.speedText
+// groupExit is the exit a group was last drawn with, what the user had chosen
+// for the group (route.picks) as it came to it, and when its dot last left for a
+// new exit, zero if none has on this connection. A group without a route, as one
+// has whose last request ended, is gone, and its dot's time stays: the next
+// request may come a moment later.
+type groupExit struct {
+	node, pick string
+	moved      time.Time
+	gone       bool
 }
 
-// exitLabel returns the cached "<flag><city>[ · <speed>]" string.
-func (f *flow) exitLabel(mac bool, country, city, speed string) string {
-	k := exitLabelKey{mac: mac, country: country, city: city, speed: speed}
-	if f.hasLabel && f.labelKey == k {
-		return f.labelText
+// begin notes the connection a frame draws routes for, and starts the dots
+// when it is a new one: another than the last frame's, or, for a map that was
+// not shown before, one that is fresh.
+func (fr *flowRuns) begin(session, now time.Time, fresh bool) {
+	if fr.started && fr.session.Equal(session) {
+		return
 	}
-	name := env.FlagPrefixFor(mac, country) + city
-	if speed != "" {
-		name += " · " + speed
+	next := flowRuns{session: session, started: true, groups: map[string]groupExit{}}
+	if fr.started || fresh {
+		next.start = now
 	}
-	f.labelKey, f.labelText, f.hasLabel = k, name, true
-	return name
+	*fr = next
+}
+
+// run returns how far the route's dot is along its line, false when it does
+// not run. All dots leave as the connection comes up; when the exit of a group
+// changes, the dot to its new one leaves again, alone. Changes the user did not
+// make, which a group may make all the time, send none within flowEvery of the
+// group's last. A group that only appears later, with its first request, draws
+// no attention to itself.
+func (fr *flowRuns) run(r route, now time.Time) (float32, bool) {
+	mainMoved := false
+	if r.Main {
+		// Another group may have become the main one, as in global mode.
+		mainMoved = fr.main != "" && fr.main != r.Group && fr.mainNode != r.Node
+		fr.main, fr.mainNode = r.Group, r.Node
+	}
+	start := fr.start
+	for _, g := range r.Groups {
+		last, known := fr.groups[g]
+		known = known && !last.gone
+		if !known || last.node != r.Node {
+			pick, since := r.picks[g], fr.start
+			if last.moved.After(since) {
+				since = last.moved
+			}
+			// The exit may follow the user's choice only with the next request.
+			if known && (last.pick != pick || now.Sub(since) >= flowEvery) {
+				last.moved = now
+			}
+			last.node, last.pick, last.gone = r.Node, pick, false
+		}
+		if mainMoved && g == r.Group {
+			last.moved = now
+		}
+		fr.groups[g] = last
+		if last.moved.After(start) {
+			start = last.moved
+		}
+	}
+	el := now.Sub(start)
+	if el < 0 || el >= flowPasses*flowPass {
+		return 0, false
+	}
+	return easeInOut(float32(el%flowPass) / float32(flowPass)), true
+}
+
+// keep notes which groups have no route any more.
+func (fr *flowRuns) keep(exits []model.ExitRoute) {
+	for g, last := range fr.groups {
+		if !last.gone && !slices.ContainsFunc(exits, func(r model.ExitRoute) bool { return r.Group == g }) {
+			last.gone = true
+			fr.groups[g] = last
+		}
+	}
 }
 
 // place returns where to draw the exit now and whether it is still
@@ -152,44 +191,6 @@ func normLon(lon float64) float64 {
 	return math.Mod(lon+540, 360) - 180
 }
 
-// arcWidth maps a speed to a stroke width of 2–10 px, logarithmically.
-func arcWidth(speed float64) float32 {
-	return float32(2 + math.Min(8, math.Log10(1+speed/2e3)*3))
-}
-
-// flowGap is the pause between two requests, by speed.
-func flowGap(speed float64) time.Duration {
-	switch {
-	case speed > 700e3:
-		return 120 * time.Millisecond
-	case speed > 120e3:
-		return 320 * time.Millisecond
-	default:
-		return 700 * time.Millisecond
-	}
-}
-
-// flowDots is how many requests travel an arc at once, by speed.
-func flowDots(speed float64) int {
-	switch {
-	case speed > 700e3:
-		return 3
-	case speed > 120e3:
-		return 2
-	default:
-		return 1
-	}
-}
-
-// active reports whether a route carries traffic worth showing.
-func active(speed float64) bool { return speed >= 512 }
-
-// flowDur is how long a request takes along an arc of length px.
-func flowDur(length float32) time.Duration {
-	ms := 650 + float64(length)*2.6
-	return time.Duration(math.Max(900, math.Min(1600, ms))) * time.Millisecond
-}
-
 func easeInOut(t float32) float32 {
 	if t < .5 {
 		return 4 * t * t * t
@@ -197,79 +198,68 @@ func easeInOut(t float32) float32 {
 	return 1 - float32(math.Pow(float64(-2*t+2), 3))/2
 }
 
-// ---- data ----
-
 // ---- the card ----
 
-func (p *Page) exitCard(c *ui.Context, st model.Status, rs []route, grow float32) {
-	t := c.Theme()
-	run := st.Core == model.CoreRunning
-	direct := st.Mode == model.ModeDirect
-	you, guessed := p.youPlace()
-	var dests map[string][]dest
-	if run && !direct {
-		dests = p.destinations(rs, st.Mode, time.Now())
-	}
-	p.mu.Lock()
-	probing := p.probing
-	p.mu.Unlock()
-
-	// The map card takes the left two thirds of the page and all its
-	// height (docs/design.md §5.1), so the globe grows with the window.
-	box := ui.Column(c).Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Grow(grow).Basis(0).MinWidth(mapMinWidth).MinHeight(cardHeight).Padding(8, 12, 8, 12).Gap(6)
-	if p.e.Phone { // no border on a phone, nor a bordered button (docs/phone-ui.md)
-		box.Border(0, ui.Transparent).Radius(env.PhoneRadius).MinWidth(0)
-	}
-	box.Children(func() {
-		cardTitle(c, i18n.T("出口地图"), func() {
-			if guessed {
-				p.youUnknown(c, t)
-			}
-			switch {
-			case !run:
-				ui.Text(c, i18n.T("内核未启动")).FontSize(11).TextColor(t.TextMuted).Padding(1, 6).Radius(999).Background(t.TextMuted.Alpha(0.12))
-			case direct:
-			case p.e.Phone:
-				if probing {
-					ui.Spinner(c).Size(16, 16).Label(i18n.T("实测中…"))
-				} else if env.IconButton(c, p.e.Kit, "refresh", i18n.T("实测出口")).Clicked() {
-					p.probe()
-				}
-			default:
-				b := ui.Button(c, "").Label(i18n.T("实测出口")).Tooltip(i18n.T("经各出口访问 Cloudflare trace，测出真实出口位置")).Padding(2, 10).Disabled(probing)
-				b.Children(func() {
-					if probing {
-						ui.Spinner(c).Size(12, 12)
-						ui.Text(c, i18n.T("实测中…")).SingleLine()
-					} else {
-						ui.Text(c, i18n.T("实测出口")).SingleLine()
-					}
-				})
-				if b.Clicked() {
-					p.probe()
-				}
-			}
-		})
-		p.mapBox(c, rs, dests, you, guessed, run, direct)
+// exitsCard is the 出口 card: the map, fading into the routes under it. A row
+// the pointer or a finger is on dims the other lines.
+func (p *Page) exitsCard(c *ui.Context, st model.Status, rs []route) ui.Element {
+	return env.Card(c).Clip().Children(func() {
+		p.exitMap(c, st, rs)
+		p.routeRows(c, st, rs, true)
 	})
 }
 
+// exitMap is the card's title over the map, which takes the height left.
+func (p *Page) exitMap(c *ui.Context, st model.Status, rs []route) {
+	k, s := env.Tokens(c), env.Sizes(c)
+	run := st.Core == model.CoreRunning
+	direct := st.Mode == model.ModeDirect
+	you, guessed := p.youPlace()
+	p.mu.Lock()
+	probing := p.probing
+	p.mu.Unlock()
+	ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).MinHeight(s.Control).Padding(12, 14, 0, s.CardPadWide).Children(func() {
+		env.OneLine(c, env.Text(c, env.TextCaption, i18n.T("出口"))).TextColor(k.Muted)
+		if guessed {
+			p.youUnknown(c)
+		}
+		ui.Spacer(c)
+		if run && !direct {
+			label := i18n.T("实测出口")
+			if probing {
+				label = i18n.T("实测中…")
+			}
+			b := env.Button(c, env.Btn{
+				Kind: env.Secondary, OnCard: true, Icon: "locate", Label: label, IconOnly: p.e.Phone,
+				Busy: probing, Disabled: probing, OnClick: p.probe,
+			})
+			if !p.e.Touch {
+				b.Tooltip(i18n.T("经各出口访问 Cloudflare trace，测出真实出口位置"))
+			}
+		}
+	})
+	p.mapBox(c, rs, you, guessed, run, direct).MinHeight(mapMinHeight)
+}
+
 // mapBox is the globe itself: it turns under a drag, zooms with the wheel
-// or a pinch, and a click on a route opens its connections. The card
-// (exitCard) and the phone's 地图 (PhoneMap) draw it.
-func (p *Page) mapBox(c *ui.Context, rs []route, dests map[string][]dest, you *model.Place, guessed, run, direct bool) ui.Element {
-	m := ui.Box(c).Grow(1).Label(i18n.T("出口地图")).Description(p.desc.get(you, rs, dests))
-	if !run {
-		m.Opacity(0.45)
-	}
+// or a pinch, and a click on a route opens its connections. A finger turns it
+// across only: up and down it scrolls the page the map is on. The card
+// (exitMap) draws it before the rows of the routes (routeRows), which say
+// which line to bring out.
+func (p *Page) mapBox(c *ui.Context, rs []route, you *model.Place, guessed, run, direct bool) ui.Element {
+	m := ui.Box(c).Grow(1).Label(i18n.T("出口地图")).Description(p.desc.get(you, rs, p.e.Touch))
+	p.view.lit = "" // until the rows, built next, say otherwise
 	// The globe turns under a drag and keeps turning after a fling;
 	// the wheel or a pinch zooms about the pointer; a double click
 	// brings the framing of the exits back.
-	now := time.Now()
+	now := c.Now()
 	reduce := c.Preferences().ReduceMotion
 	m.HandleInput(func(ev ui.InputEvent) bool {
 		switch ev.Kind {
 		case ui.InputScroll:
+			if p.e.Touch && ev.Precise {
+				return false // a finger's: it scrolls the page
+			}
 			if ev.Momentum {
 				return true
 			}
@@ -277,39 +267,33 @@ func (p *Page) mapBox(c *ui.Context, rs []route, dests map[string][]dest, you *m
 			if !ev.Precise {
 				step *= 12 // a notch of the wheel
 			}
-			p.view.zoomAt(math.Exp(-step*wheelZoom), ev.X, ev.Y, time.Now())
+			p.view.zoomAt(math.Exp(-step*wheelZoom), ev.X, ev.Y)
 			return true
 		case ui.InputZoom:
-			p.view.zoomAt(float64(ev.Scale), ev.X, ev.Y, time.Now())
+			p.view.zoomAt(float64(ev.Scale), ev.X, ev.Y)
 			return true
 		}
 		return false
 	})
-	// Zoom buttons in the top right corner of the map (toasts come up in
-	// the page's bottom left), about its centre: in, out, back to the
-	// framing of the exits, and the whole sphere.
-	m.Children(func() {
-		if p.e.Phone {
-			return // fingers pinch and turn the globe; double tap recenters
-		}
-		ui.Row(c).Absolute().Right(6).Top(6).Gap(4).Children(func() {
-			p.zoomButton(c, "plus", "+", i18n.T("放大"), func() { p.view.zoomBy(buttonZoom, time.Now()) })
-			p.zoomButton(c, "", "−", i18n.T("缩小"), func() { p.view.zoomBy(1/buttonZoom, time.Now()) })
-			p.zoomButton(c, "locate", "⌖", i18n.T("复位视角"), func() { p.view.recenter(time.Now(), reduce) })
-			p.zoomButton(c, "proxies", "◯", i18n.T("地球全景"), func() { p.view.zoomTo(1, time.Now()) })
-		})
-	})
+	m.Children(func() { p.zoomButtons(c, m, reduce) })
 	dx, dy, held := m.Dragged()
 	dragged := p.view.dragDist > dragSlop // this press turned the globe: no click
-	p.view.held = held
+	vx, vy, flung := m.DragEnded()
+	if p.e.Touch {
+		dx, dy = p.view.across(dx, dy), 0
+		vy, flung = 0, flung && p.view.swiping
+	}
 	if held {
 		if dx != 0 || dy != 0 {
-			p.view.drag(dx, dy, now)
+			p.view.drag(dx, dy)
 		}
 	} else {
-		p.view.dragDist = 0
+		p.view.letGo()
 	}
-	if vx, vy, ok := m.DragEnded(); ok {
+	if p.e.Touch {
+		p.leaveScrolling(m)
+	}
+	if flung {
 		p.view.fling(vx, vy, now, reduce)
 	}
 	if m.DoubleClicked() {
@@ -339,30 +323,59 @@ func (p *Page) mapBox(c *ui.Context, rs []route, dests map[string][]dest, you *m
 		}
 	}
 	m.Cursor(cursor)
-	p.drawMap(c, m, rs, dests, you, guessed, run && !direct)
+	p.drawMap(c, m, rs, you, guessed, run && !direct, p.e.API.Status().StartedAt)
 	return m
 }
 
-// zoomButton is one of the small round buttons over the map: an icon of
-// the kit, or a glyph where it has none.
-func (p *Page) zoomButton(c *ui.Context, icon, glyph, label string, fn func()) {
-	t := c.Theme()
-	size := float32(26)
+// leaveScrolling has the toolkit give a finger that goes up or down on the map
+// to the page's scrolling, and one that goes across to the map: it tells them
+// apart by the axis a Draggable moves along. The map itself stays in its place.
+// Once a finger turns the globe, it keeps it whichever way it goes on.
+func (p *Page) leaveScrolling(m ui.Element) {
+	axis := ui.Horizontal
+	if p.view.swiping {
+		axis |= ui.Vertical
+	}
+	m.Draggable(nil, ui.DraggableOptions{Axis: axis, Bounds: &ui.Rect{}, Rigid: true})
+}
+
+// zoomButtons are the buttons in the top right corner of the map, over the sky
+// (toasts come up in the page's bottom left): in, out, back to the framing of
+// the exits, and the whole sphere. With a pointer they show while it is over
+// the map or the focus is in them; a phone has none, there fingers pinch and
+// turn the globe, and a double tap brings the framing back.
+func (p *Page) zoomButtons(c *ui.Context, m ui.Element, reduce bool) {
 	if p.e.Phone {
-		size = 34 // a fingertip
+		return
 	}
-	b := ui.Button(c.Key("zoom:"+label), "").Label(label).Tooltip(label).Size(size, size).Padding(0).Radius(size/2).
-		Background(t.Surface.Alpha(0.85)).Border(1, t.Border)
-	b.Children(func() {
-		if icon != "" && p.e.Kit != nil {
-			p.e.Kit.Icon(c, icon, 14)
-		} else {
-			ui.Text(c, glyph).FontSize(13).TextColor(t.Text).SingleLine()
+	g := env.IconGroup(c, func() {
+		button := func(icon, label string, fn func()) ui.Element {
+			return env.Button(c.Key("zoom:"+label), env.Btn{Kind: env.Plain, IconOnly: true, Icon: icon, Label: label, OnClick: fn})
 		}
-	})
-	if b.Clicked() {
-		fn()
+		button("plus", i18n.T("放大"), func() { p.view.zoomBy(buttonZoom) })
+		button("", i18n.T("缩小"), func() { p.view.zoomBy(1 / buttonZoom) }).Children(func() { p.minus(c) })
+		if button("locate", i18n.T("复位视角"), nil).Clicked() {
+			p.view.recenter(c.Now(), reduce)
+		}
+		button("proxies", i18n.T("地球全景"), func() { p.view.zoomTo(1) })
+	}).Absolute().Right(14).Top(4)
+	if !p.e.Touch {
+		shown := float32(0)
+		if m.Hovered() || g.FocusWithin() {
+			shown = 1
+		}
+		g.Opacity(g.AnimateTo("shown", shown, env.MotionCheck))
 	}
+}
+
+// minus is the icon of 缩小, which Kit has not: the bar of 放大's cross.
+func (p *Page) minus(c *ui.Context) {
+	size := env.Sizes(c).Icon
+	col := env.Tokens(c).Nav
+	ui.Box(c).Size(size, size).AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) {
+		u := r.W / 16 // the icons' grid
+		pt.Line(r.X+3*u, r.Y+8*u, r.X+13*u, r.Y+8*u, 1.4*u, col)
+	})
 }
 
 func (p *Page) probe() {
@@ -375,7 +388,7 @@ func (p *Page) probe() {
 		p.probing = false
 		p.mu.Unlock()
 		return err
-	}, i18n.T("已更新出口位置"))
+	}, "")
 }
 
 // exitDraw is an exit of this frame: its route, where its marker glides,
@@ -386,29 +399,27 @@ type exitDraw struct {
 	f         *flow
 	vec       vec3
 	x, y, vis float32
-	hasArc    bool
 }
 
-// drawMap paints the globe: its disc and limb, the land dots, a faint
-// graticule, then "you", the exits with their destination countries and
-// the request animation along great circles, the back of the globe hidden
-// and the limb fading what nears it.
-func (p *Page) drawMap(c *ui.Context, box ui.Element, rs []route, dests map[string][]dest, you *model.Place, guessed bool, live bool) {
-	t := c.Theme()
+// drawMap paints the globe with its land, then 「你」, the exits and the lines
+// between them along great circles; what lies behind the horizon is hidden. A
+// still map asks for no frame: only the dots of a new connection, a marker or
+// the view on its way, and a globe flung round do.
+func (p *Page) drawMap(c *ui.Context, box ui.Element, rs []route, you *model.Place, guessed, live bool, session time.Time) {
+	fr := mapFrame{
+		k: env.Tokens(c), t: c.Theme(), b: &p.view.buf,
+		live: live, you: you, guessed: guessed,
+	}
+	size, _ := env.TextStyle(c, env.TextCaption)
+	_, bold := env.TextStyle(c, env.TextSection)
+	_, plain := env.TextStyle(c, env.TextBodyStrong)
+	edge := ui.NewTextStroke(labelEdge, fr.k.Card)
+	fr.exitLabel = ui.Span{Size: size, Weight: bold, Color: fr.k.Text, Stroke: edge}
+	fr.youLabel = ui.Span{Size: size, Weight: plain, Color: fr.k.Muted, Stroke: edge}
 	reduce := c.Preferences().ReduceMotion
-	// The idle motion, the sway and the pulse around 「你」, plays only in
-	// the active window and only while requests travel the map: behind
-	// another app's window it would cost frames nobody watches, and over
-	// a still map it would keep the window drawing 30 frames a second for
-	// decoration alone (the request animation already draws them then).
-	// The request animation stops in an inactive window too (drawFlows
-	// skips it when not focused): there the routes, their widths and
-	// their speeds show what moves, redrawn with each data frame.
-	focused := c.WindowActive()
-	// On a phone the battery matters more than the decoration: no idle
-	// motion, and the requests travel at 30 fps (docs/phone-ui.md).
-	ambient := focused && !reduce && live && p.anyLive(rs) && !p.e.Phone
-	p.view.paused = !ambient
+	// Behind another app's window the dots would cost frames nobody watches.
+	dots := live && !reduce && c.WindowActive()
+	fresh := time.Since(session) < flowFresh
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		p.hits = p.hits[:0]
 		p.hitOrigin = [2]float32{r.X, r.Y}
@@ -416,11 +427,11 @@ func (p *Page) drawMap(c *ui.Context, box ui.Element, rs []route, dests map[stri
 			return
 		}
 		now := pt.Now()
-		animating := false
-		b := &p.view.buf
+		moving := false
+		b := fr.b
 		b.reset()
 		// Exits glide to their new city; the view is framed around where
-		// they are going, plus the destination countries.
+		// they are going.
 		for _, rt := range rs {
 			f := p.flows[rt.Group]
 			if f == nil {
@@ -432,389 +443,193 @@ func (p *Page) drawMap(c *ui.Context, box ui.Element, rs []route, dests map[stri
 				continue
 			}
 			b.fit = append(b.fit, *rt.place)
-			for _, d := range dests[rt.Group] {
-				b.fitDests = append(b.fitDests, d.place)
-			}
-			pl, moving := f.place(*rt.place, now, reduce)
-			animating = animating || moving
+			pl, gliding := f.place(*rt.place, now, reduce)
+			moving = moving || gliding
 			b.exits = append(b.exits, exitDraw{r: rt, place: pl, f: f, vec: placeVec(pl)})
 		}
-		exits := b.exits
 		center := model.Place{Lat: 30, Lon: 120}
 		if you != nil {
 			center = *you
 		} else if len(b.fit) > 0 {
 			center = b.fit[0]
 		}
-		_, moving := p.view.fit(b.fitMemo.fit(center, b.fit, b.fitDests, r.W, r.H), now, reduce)
-		animating = animating || moving
-		view, idle := p.view.shown(now, reduce)
-		g := newGlobeProj(view.lat, view.lon, r.X+r.W/2, r.Y+r.H/2, float32(p.view.radius()))
-		b.labels = b.labels[:0]
+		_, gliding := p.view.fit(b.fitMemo.fit(center, b.fit, r.W, r.H), now, reduce)
+		moving = p.view.coast(now) || gliding || moving
 
 		b.clip = ui.Rect{X: r.X - clipMargin, Y: r.Y - clipMargin, W: r.W + 2*clipMargin, H: r.H + 2*clipMargin}
-		ground := over(t.Surface, t.TextMuted.Alpha(0.07))
-		fr := mapFrame{
-			pt: pt, t: t, b: b, r: r, g: g, now: now,
-			reduce: reduce, focused: focused, ambient: ambient, live: live,
-			you: you, guessed: guessed, exits: exits, dests: dests,
-			ground: ground,
+		fr := fr
+		fr.pt, fr.r, fr.g, fr.now, fr.exits = pt, r, p.view.proj(r.X, r.Y), now, b.exits
+		fr.lit = p.view.lit
+		if live && you != nil && len(b.exits) > 0 {
+			p.view.runs.begin(session, now, fresh)
+			fr.lines = true
+			fr.dots = dots
 		}
 		pt.Clip(r, 0, func() {
-			// The disc, atmosphere glow, limb outline, graticule and land dots
-			// are all cached in the ground canvas and redrawn only when the
-			// globe rotates, resizes, or changes theme (globe_ground.go).
-			step := landStep(g.R)
-			dotR := float32(clamp(step*float64(g.R)*math.Pi/180/4, 1.25, 3))
-			p.ground.draw(pt, b, r, g, p.land.points(step), step, dotR, t.TextMuted, over(ground, t.TextMuted.Alpha(gratAlpha)), t.Accent)
-
-			p.drawRoutes(&fr)
-			p.drawFlows(&fr)
+			p.ground.draw(pt, b, r, fr.g, p.land.outline(), fr.k)
+			placeExits(&fr)
+			moving = p.drawRoutes(&fr) || moving
 			p.drawLabels(&fr)
 		})
-		animating = animating || fr.animating
 		switch {
-		case animating && focused && !p.e.Phone:
-			// Requests travel and markers glide smoothly at 60 fps; the
-			// display's own rate (120 on ProMotion) adds nothing visible.
+		case !moving:
+		case p.e.Mobile:
+			pt.AnimationFrameRate(30) // the battery matters more there
+		default:
+			// The display's own rate (120 on ProMotion) adds nothing visible.
 			pt.AnimationFrameRate(60)
-		case animating:
-			pt.AnimationFrameRate(30)
-		case idle || (ambient && you != nil):
-			// The sway and the pulse around 「你」 look as smooth at 30 fps.
-			pt.AnimationFrameRate(30)
-		case ambient:
-			// Nothing moves yet: wake up for the sway.
-			pt.After(autoDelay)
 		}
 	})
 }
 
-// mapFrame is what the parts of a frame of the map share: drawRoutes
-// places everything and draws the routes to the destination countries,
-// drawFlows the routes and their request animation, drawLabels the
-// markers and labels over them.
+// mapFrame is what the parts of a frame of the map share.
 type mapFrame struct {
-	pt                             *ui.Painter
-	t                              *ui.Theme
-	b                              *globeBuffers
-	r                              ui.Rect
-	g                              globeProj
-	now                            time.Time
-	reduce, focused, ambient, live bool
-	you                            *model.Place
-	guessed                        bool
-	exits                          []exitDraw
-	dests                          map[string][]dest
-	ground                         ui.Color // opaque globe disc ground colour
-	yv                             vec3     // 「你」 on the sphere
-	yx, yy, yvis                   float32  // and on the screen
-	animating                      bool     // set by drawFlows
+	k                   *env.TokenSet
+	t                   *ui.Theme
+	b                   *globeBuffers
+	live                bool // the core runs and sends traffic through nodes
+	you                 *model.Place
+	guessed             bool
+	exitLabel, youLabel ui.Span // but for the text
+
+	pt    *ui.Painter
+	r     ui.Rect
+	g     globeProj
+	now   time.Time
+	exits []exitDraw
+	lit   string // the route to bring out, "" for all
+	lines bool   // the routes have both ends
+	dots  bool   // the dots may run
 }
 
-// drawRoutes projects 「你」 and the exits, builds the arcs between them
-// and draws the dashed lines to the destination countries with their
-// markers.
-func (p *Page) drawRoutes(fr *mapFrame) {
-	pt, t, b, g := fr.pt, fr.t, fr.b, fr.g
-	you, exits, dests, live := fr.you, fr.exits, fr.dests, fr.live
-	b.destMarks = b.destMarks[:0]
-	// Where everything is on the screen.
-	var yv vec3
-	var yx, yy, yvis float32
-	if you != nil {
-		yv = placeVec(*you)
-		yx, yy, yvis = g.project(yv)
-		if yvis > 0 {
-			b.reserve(yx, yy, 6)
-		}
+// shows is the opacity of what belongs to a route.
+func (fr *mapFrame) shows(group string) float32 {
+	if fr.lit == "" || fr.lit == group {
+		return 1
 	}
-	seen, cities := b.seen, b.cities
-	for i := range exits {
-		ed := &exits[i]
-		ed.x, ed.y, ed.vis = g.project(ed.vec)
-		cities[ed.place.City] = true
+	return env.FadeRoutes
+}
+
+// placeExits projects the exits and keeps their markers clear of labels.
+func placeExits(fr *mapFrame) {
+	for i := range fr.exits {
+		ed := &fr.exits[i]
+		ed.x, ed.y, ed.vis = fr.g.project(ed.vec)
 		if ed.vis > 0 {
-			b.reserve(ed.x, ed.y, 5)
-		}
-		if you != nil && live {
-			n := seen[ed.place.City]
-			seen[ed.place.City] = n + 1
-			ed.f.arc.build(g, yv, ed.vec, arcLift(yv, ed.vec, n), arcSamples)
-			ed.hasArc = true
+			fr.b.reserve(ed.x, ed.y, markRadius+markEdge)
 		}
 	}
-	// Destination countries: a thin dashed great circle from the
-	// exit to the country's representative city, fainter once no
-	// connection is left; drawn under the request animation.
-	destMarks := b.destMarks
-	destIdx := 0
-	for _, ed := range exits {
-		col := routeColor(ed.r, t)
-		for _, d := range dests[ed.r.Group] {
-			if d.place.Country == ed.place.Country {
-				continue
-			}
-			dv := placeVec(d.place)
-			alpha := float32(0.3)
-			if d.conns == 0 {
-				alpha = 0.14
-			}
-			if destIdx >= len(b.destArcs) {
-				b.destArcs = append(b.destArcs, arc{})
-			}
-			da := &b.destArcs[destIdx]
-			destIdx++
-			da.build(g, ed.vec, dv, arcLift(ed.vec, dv, 0)*0.6, destSamples)
-			da.dashed(pt, b, 1, over(fr.ground, col.Alpha(alpha)))
-			if dx, dy, vis := g.project(dv); vis > 0 && !cities[d.place.City] {
-				cities[d.place.City] = true
-				destMarks = append(destMarks, destMark{dx, dy, vis, d.place.City, ed.r.Group, d.conns > 0})
-				b.reserve(dx, dy, 4)
-			}
-		}
-	}
-	for _, m := range destMarks {
-		a := 0.4 + 0.6*m.vis
-		pt.Fill(circle(m.x, m.y, 3.5), t.Surface, 3.5)
-		pt.StrokePath(b.path.Reset().Circle(m.x, m.y, 3.5), 1.4, t.TextMuted.Alpha(a))
-	}
-	fr.yv, fr.yx, fr.yy, fr.yvis = yv, yx, yy, yvis
-	b.destMarks = destMarks
 }
 
-// drawFlows draws each route's arc and its request animation, and the
-// rings at the destinations of an arriving request.
-func (p *Page) drawFlows(fr *mapFrame) {
-	pt, t, b, now := fr.pt, fr.t, fr.b, fr.now
-	exits, reduce, focused := fr.exits, fr.reduce, fr.focused
-	destMarks := b.destMarks
-	animating := false
-	// The request animation along each route's arc: the route
-	// solid in its colour, requests travelling over it as glowing
-	// dots (more at once on a busy route), a ring spreading at the
-	// exit and at the route's destinations as one arrives.
-	arrivals, speeds, speedIn := b.arrivals, b.speeds, b.speedIn
-	for i := range exits {
-		ed := &exits[i]
-		if !ed.hasArc {
-			continue
-		}
+// drawRoutes draws the line of each route from 「你」 to its exit and, for a
+// new connection, the dot along it; it reports whether one runs.
+func (p *Page) drawRoutes(fr *mapFrame) bool {
+	if !fr.lines {
+		return false
+	}
+	b := fr.b
+	yv := placeVec(*fr.you)
+	running := false
+	for i := range fr.exits {
+		ed := &fr.exits[i]
+		n := b.seen[ed.place.City]
+		b.seen[ed.place.City] = n + 1
+		a := &ed.f.arc
+		a.build(fr.g, yv, ed.vec, arcLift(yv, ed.vec, n), arcSamples)
 		ex, ey := ed.x, ed.y
 		if ed.vis <= 0 {
 			ex, ey = hidden[0], hidden[1]
 		}
-		p.addHit(ed.r.Group, &ed.f.arc, ex, ey)
-		col := routeColor(ed.r, t)
-		f := ed.f
-		a := &f.arc
-		w := arcWidth(f.speed)
-		live := active(f.speed)
-		// The route itself, the main one strongest; a route with
-		// traffic stronger and thicker still.
-		base := float32(0.4)
-		if ed.r.color == (ui.Color{}) {
-			base = 0.55
-		}
-		if !live {
-			w = 1.6
-		} else {
-			base += 0.2
-		}
-		a.stroke(pt, b, 1, w, col.Alpha(base))
-		if live {
-			// The speed beside the arc's middle, after the markers
-			// and their labels have taken their room; a short arc
-			// carries it in the exit's label instead.
-			txt := f.formattedSpeed()
-			if a.length < shortArc {
-				speedIn[ed.r.Group] = txt
-			} else if mx, my, mv := a.pointAt(0.5); mv > 0 {
-				x0, y0, _ := a.pointAt(0.45)
-				x1, y1, _ := a.pointAt(0.55)
-				nx, ny := -(y1 - y0), x1-x0
-				if n := dist(0, 0, nx, ny); n > 0 {
-					nx, ny = nx/n, ny/n
-				}
-				speeds = append(speeds, speedLabel{mx, my, nx, ny, w, mv, txt, col})
-			}
-		}
-		if reduce || !focused || !live {
-			// No request animation behind another app's window, nor
-			// on a route without traffic (under 512 B/s): the route,
-			// its width and its speed say what moves. Played for a
-			// quiet route too, the animation would restart at every
-			// data frame and keep the window drawing all day.
+		p.addHit(ed.r.Group, a, ex, ey)
+		col, shows := routeColor(ed.r, fr.t), fr.shows(ed.r.Group)
+		a.stroke(fr.pt, b, arcWidth, col, shows)
+		at, runs := p.view.runs.run(ed.r, fr.now)
+		if !runs || !fr.dots {
 			continue
 		}
-		if !f.armed {
-			f.armed = true
-			f.start = now.Add(time.Duration(200+len(ed.r.Group)*97%600) * time.Millisecond)
+		running = true
+		if a.length <= 0 {
+			continue
 		}
-		dur := flowDur(a.length)
-		total := dur + fadeDur + flowGap(f.speed)
-		el := now.Sub(f.start)
-		switch {
-		case el < 0:
-			// Waiting for the first request.
-			animating = animating || live
-		case el < dur:
-			e := easeInOut(float32(el) / float32(dur))
-			a.stroke(pt, b, e, w, col)
-			for k := flowDots(f.speed) - 1; k >= 0; k-- {
-				if at := e - float32(k)*dotTrail; at > 0 {
-					if hx, hy, hv := a.pointAt(at); hv > 0 {
-						drawFlowDot(pt, t, col, w, hx, hy, hv, 1)
-					}
-				}
-			}
-			animating = true
-		case el < dur+fadeDur:
-			fp := float32(el-dur) / float32(fadeDur)
-			o := 1 - fp
-			a.stroke(pt, b, 1, w, col.Alpha(o))
-			if ed.vis > 0 {
-				drawFlowDot(pt, t, col, w, ed.x, ed.y, ed.vis, o)
-				rr := float32(rippleFrom + (rippleTo-rippleFrom)*float64(easeInOut(fp)))
-				pt.StrokePath(b.path.Reset().Circle(ed.x, ed.y, rr), 2, col.Alpha(0.9*o))
-			}
-			arrivals = append(arrivals, arrival{ed.r.Group, o, fp})
-			animating = true
-		case el < total:
-			// Pause between requests.
-			animating = true
-		default:
-			if live {
-				f.start = now
-				animating = true
-			} else {
-				f.start = now.Add(200 * time.Millisecond)
-			}
+		// It grows out of 「你」 and runs into the exit.
+		long := dotLength / a.length
+		head := at * (1 + long)
+		if a.trace(b, head-long, head) {
+			// Darker than the line on a light map, lighter on a dark one.
+			fr.pt.StrokePath(&b.path, dotWidth, fr.k.Text.Alpha(env.FadeDot).Over(col).Alpha(shows))
 		}
 	}
-	// The ring at the destinations of an arriving request.
-	for _, ar := range arrivals {
-		var col ui.Color
-		for _, ed := range exits {
-			if ed.r.Group == ar.group {
-				col = routeColor(ed.r, t)
-				break
-			}
-		}
-		rr := float32(rippleFrom-1) + float32(rippleTo-rippleFrom)*0.7*easeInOut(ar.fp)
-		for _, m := range destMarks {
-			if m.group != ar.group || !m.live {
-				continue
-			}
-			pt.StrokePath(b.path.Reset().Circle(m.x, m.y, rr), 1.5, col.Alpha(0.8*ar.o*m.vis))
-		}
-	}
-	fr.animating = animating
-	b.arrivals, b.speeds = arrivals, speeds
+	return running
 }
 
-func drawFlowDot(pt *ui.Painter, t *ui.Theme, col ui.Color, w, x, y, vis, o float32) {
-	glow := w*2 + 8
-	pt.Fill(circle(x, y, glow), col.Alpha(0.14*vis*o), glow)
-	pt.Fill(circle(x, y, w+4), col.Alpha(0.3*vis*o), w+4)
-	pt.Fill(circle(x, y, w/2+2.5), t.Surface.Alpha(vis*o), w/2+2.5)
-	pt.Fill(circle(x, y, w/2+1.2), col.Alpha(vis*o), w/2+1.2)
-}
-
-// drawLabels draws the markers of 「你」 and the exits, then every label.
+// drawLabels draws the markers of 「你」 and the exits, then every label where
+// it is clear of the others: you first, then the exits.
 func (p *Page) drawLabels(fr *mapFrame) {
-	pt, t, b, r, now := fr.pt, fr.t, fr.b, fr.r, fr.now
-	you, guessed, exits, ambient := fr.you, fr.guessed, fr.exits, fr.ambient
-	yx, yy, yvis := fr.yx, fr.yy, fr.yvis
-	destMarks, speeds, speedIn := b.destMarks, b.speeds, b.speedIn
-	// Marks, then every label last over a surface-coloured pill so
-	// that it reads over arcs and dots: you first, then the exits,
-	// the speeds and the destination countries, each where it is
-	// clear of the others; a speed or a country's label gives way.
-	// The pulse around 「你」 stays under its label, which sits
-	// outside the pulse's reach.
-	back := t.Surface.Alpha(0.82)
-	if you != nil && yvis > 0 {
-		if ambient {
-			ph := float32(now.UnixNano()%int64(pulseDur)) / float32(pulseDur)
-			rr := float32(youRadius+2) + youPulse*ph
-			pt.StrokePath(b.path.Reset().Circle(yx, yy, rr), 1.5, t.Text.Alpha(0.5*(1-ph)*yvis))
+	b, r := fr.b, fr.r
+	var x, y, vis float32
+	if fr.you != nil {
+		if x, y, vis = fr.g.project(placeVec(*fr.you)); vis > 0 {
+			b.reserve(x, y, markRadius+markEdge)
+			mark(fr, x, y, fr.k.Text, vis)
 		}
-		pt.Fill(circle(yx, yy, youRadius+2), t.Surface.Alpha(yvis), youRadius+2)
-		pt.Fill(circle(yx, yy, youRadius), t.Text.Alpha(0.4+0.6*yvis), youRadius)
 	}
-	for _, ed := range exits {
-		if ed.vis <= 0 {
+	for _, ed := range fr.exits {
+		if ed.vis > 0 {
+			mark(fr, ed.x, ed.y, routeColor(ed.r, fr.t), ed.vis)
+		}
+	}
+	// A place near the horizon fades, but its name stays readable.
+	faded := func(span ui.Span, text string, vis float32) ui.Span {
+		span.Text, span.Color = text, span.Color.Alpha(env.FadeName+(1-env.FadeName)*vis)
+		return span
+	}
+	if vis > 0 {
+		placeLabel(fr.pt, b, r, x, y, labelGap, faded(fr.youLabel, b.formatYouLabel(fr.you.City, fr.guessed), vis))
+	}
+	// Exits in one city share one label: three 「洛杉矶」 piled on one spot
+	// read as noise.
+	for _, ed := range fr.exits {
+		if ed.vis <= 0 || b.cities[ed.place.City] {
 			continue
 		}
-		a := 0.4 + 0.6*ed.vis
-		pt.Fill(circle(ed.x, ed.y, exitRadius+2), t.Surface.Alpha(a), exitRadius+2)
-		pt.Fill(circle(ed.x, ed.y, exitRadius), routeColor(ed.r, t).Alpha(a), exitRadius)
+		b.cities[ed.place.City] = true
+		placeLabel(fr.pt, b, r, ed.x, ed.y, labelGap, faded(fr.exitLabel, ed.place.City, ed.vis))
 	}
-	if you != nil && yvis > 0 {
-		txt := b.formatYouLabel(you.City, guessed)
-		placeLabel(pt, b, r, yx, yy, youRadius+2+youPulse, txt, t.Text.Alpha(0.5+0.5*yvis), back, labelSize, true, true)
-	}
-	// Exits in one city share one label, the first route's: three
-	// 「洛杉矶」 piled on one spot read as noise.
-	labelled := b.cities
-	clear(labelled)
-	for _, ed := range exits {
-		if ed.vis <= 0 || labelled[ed.place.City] {
-			continue
-		}
-		labelled[ed.place.City] = true
-		name := ed.f.exitLabel(p.e.Mac, ed.place.Country, ed.place.City, speedIn[ed.r.Group])
-		placeLabel(pt, b, r, ed.x, ed.y, exitRadius+6, name, t.Text.Alpha(0.4+0.6*ed.vis), back, labelSize, false, true)
-	}
-	for _, s := range speeds {
-		labelBeside(pt, b, r, s.x, s.y, s.nx, s.ny, s.w/2, s.txt, s.col.Alpha(0.6+0.4*s.vis), back, destSize, true)
-	}
-	for _, m := range destMarks {
-		placeLabel(pt, b, r, m.x, m.y, 8, m.city, t.TextMuted.Alpha(0.4+0.6*m.vis), back, destSize, false, false)
-	}
+}
+
+// mark draws a place: a dot with an edge in the card's color.
+func mark(fr *mapFrame, x, y float32, col ui.Color, vis float32) {
+	fr.pt.Fill(circle(x, y, markRadius+markEdge), fr.k.Card.Alpha(vis), markRadius+markEdge)
+	fr.pt.Fill(circle(x, y, markRadius), col.Alpha(vis), markRadius)
 }
 
 // youUnknown notes, beside the map's title, that the user's own location
 // was not measured, the reason in the tooltip: the 「你」 on the map is
 // then the time zone's city, not a measurement.
-func (p *Page) youUnknown(c *ui.Context, t *ui.Theme) {
+func (p *Page) youUnknown(c *ui.Context) {
 	n := p.e.API.NetInfo()
 	if n.PublicIPStatus != "failed" {
 		return
 	}
-	tip := i18n.T("未能经物理网卡实测你的位置，地图上的「你」按系统时区推测")
+	tip := i18n.T("地图上的「你」按系统时区推测")
 	if n.PublicIPError != "" {
 		tip += "\n" + n.PublicIPError
 	}
-	ui.Text(c, i18n.T("你的位置：未知")).FontSize(11).TextColor(t.TextMuted).SingleLine().Tooltip(tip)
-}
-
-// anyLive reports whether a route carries traffic now (active): the
-// request animation plays, and the idle motion with it.
-func (p *Page) anyLive(rs []route) bool {
-	for _, rt := range rs {
-		if f := p.flows[rt.Group]; f != nil && active(f.speed) {
-			return true
-		}
-	}
-	return false
+	env.Text(c, env.TextCaption, i18n.T("你的位置：未知")).TextColor(env.Tokens(c).Muted).SingleLine().Shrink(1).Tooltip(tip)
 }
 
 // Hidden is called by the shell when the window is hidden or minimized:
-// the globe's ground canvas, previous GeoIP generation, click hit arcs
-// and transient scratch buffers are dropped and rebuilt when the page
-// shows again. The land dots stay: they are small vectors, and finding
-// them again walks the whole land mask.
+// the globe's ground canvas, click hit arcs and transient scratch buffers
+// are dropped and rebuilt when the page shows again. The coastlines stay:
+// they are small, and decoded once.
 func (p *Page) Hidden() {
 	p.ground.release()
-	p.dests.prev = nil
 	p.hits = nil
 	p.view.buf.release()
 }
 
 func circle(cx, cy, r float32) ui.Rect { return ui.Rect{X: cx - r, Y: cy - r, W: 2 * r, H: 2 * r} }
 
-// clipMargin is how far past the map's card strokes still draw: past the
-// card's clip, so that no cut shows at its edge.
+// clipMargin is how far past the map's box strokes still draw: past its
+// clip, so that no cut shows at its edge.
 const clipMargin = 8

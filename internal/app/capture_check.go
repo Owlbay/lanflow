@@ -92,7 +92,7 @@ func (s *Service) CheckCaptureTarget(target string) model.CaptureCheck {
 			d += i18n.Tf("（「%s」只匹配它自己，不含子域名；要包含子域名请写成 +.%s）", parent, strings.TrimPrefix(parent, "*."))
 		}
 		step(i18n.T("匹配"), false, d)
-		block(model.CaptureReasonNotMatched, i18n.T("目标不在选择范围内"), i18n.T("在「选择…」中添加这个域名。"))
+		block(model.CaptureReasonNotMatched, i18n.T("目标不在选择范围内"), i18n.T("在「选择范围…」中添加这个域名。"))
 	} else {
 		step(i18n.T("匹配"), true, i18n.Tf("命中「%s」", sel))
 	}
@@ -102,7 +102,7 @@ func (s *Service) CheckCaptureTarget(target string) model.CaptureCheck {
 	}
 	if !portIn(ports, port) {
 		step(i18n.T("端口"), false, i18n.Tf("端口 %d 不在 %s 中", port, ports))
-		block(model.CaptureReasonPortNotIn, i18n.Tf("端口 %d 未选择", port), i18n.T("在「选择… › 选项 › 端口」中加入这个端口。"))
+		block(model.CaptureReasonPortNotIn, i18n.Tf("端口 %d 未选择", port), i18n.T("在「选择范围… › 选项 › 端口」中加入这个端口。"))
 	} else {
 		step(i18n.T("端口"), true, ports)
 	}
@@ -157,7 +157,7 @@ func (s *Service) CheckCaptureTarget(target string) model.CaptureCheck {
 		step(i18n.T("内网地址"), true, i18n.Tf("%s，已允许内网抓包", privHit))
 	case privHit != "":
 		step(i18n.T("内网地址"), false, i18n.Tf("%s，内网抓包未允许", privHit))
-		block(model.CaptureReasonPrivate, i18n.T("内网地址被排除"), i18n.T("在「选择… › 允许内网地址」中加入这个目标。"))
+		block(model.CaptureReasonPrivate, i18n.T("内网地址被排除"), i18n.T("在「选择范围… › 允许内网地址」中加入这个目标。"))
 	}
 
 	// 流量入口：ranges the aTrust layer keeps out of the TUN never reach Mihomo

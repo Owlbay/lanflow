@@ -22,7 +22,7 @@ class LanflowCompactWidgetProvider : AppWidgetProvider() {
             appWidgetIds: IntArray,
             st: WidgetState,
         ) {
-            val appearance = st.appearance
+            val appearance = LanflowControls.widgetAppearance(st.appearance)
             val palette = LanflowControls.ThemePalette(context, appearance)
             for (id in appWidgetIds) {
                 val rv = RemoteViews(context.packageName, R.layout.widget_lanflow_compact)
@@ -60,8 +60,8 @@ class LanflowCompactWidgetProvider : AppWidgetProvider() {
 
                 val (dotRes, subColorRes, btnBgRes, activeBtn) = when (st.state) {
                     "running" -> Quad(R.drawable.widget_dot_running, R.color.widget_status_running, R.drawable.widget_btn_running, true)
-                    "starting" -> Quad(R.drawable.widget_dot_starting, R.color.widget_status_starting, R.drawable.widget_btn_starting, true)
-                    "error" -> Quad(R.drawable.widget_dot_error, R.color.widget_status_error, R.drawable.widget_btn_error, true)
+                    "starting" -> Quad(R.drawable.widget_dot_starting, R.color.widget_status_starting, LanflowControls.selectThemedDrawable(appearance, R.drawable.widget_btn_starting, R.drawable.widget_btn_starting_light, R.drawable.widget_btn_starting_dark), true)
+                    "error" -> Quad(R.drawable.widget_dot_error, R.color.widget_status_error, LanflowControls.selectThemedDrawable(appearance, R.drawable.widget_btn_error, R.drawable.widget_btn_error_light, R.drawable.widget_btn_error_dark), true)
                     else -> {
                         val idleBg = LanflowControls.selectThemedDrawable(
                             appearance,
@@ -73,6 +73,7 @@ class LanflowCompactWidgetProvider : AppWidgetProvider() {
                     }
                 }
                 rv.setImageViewResource(R.id.widget_compact_dot, dotRes)
+                palette.applyImageTint(rv, R.id.widget_compact_dot, subColorRes)
                 palette.applyTextColor(rv, R.id.widget_compact_sub, subColorRes)
                 rv.setInt(R.id.widget_compact_toggle, "setBackgroundResource", btnBgRes)
                 palette.applyImageTint(

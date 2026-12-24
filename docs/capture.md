@@ -158,7 +158,7 @@ GLOBAL 组无法排除（**已验证**：`all` 总含解密出站，`exclude-fil
 
 ### 4.5 目标检查（`CheckCaptureTarget`）
 
-抓包页「选择…」中可输入域名、域名:端口或网址，逐项列出：运行状态 → 匹配（精确域名不含子域名时给出提示）→ 端口 → 跳过列表 → DNS → 内网地址 → 流量入口（TUN 排除网段）→ 企业规则 → 上游连接（经回流入口按原路由 CONNECT，HTTPS 再做一次系统根校验的握手）→ 请求记录。第一处阻断给出稳定原因码与处理办法：`CAPTURE_DISABLED`、`CAPTURE_PAUSED`、`CA_NOT_TRUSTED`、`TARGET_NOT_MATCHED`、`PORT_NOT_SELECTED`、`USER_BYPASS`、`BUILTIN_BYPASS`、`DNS_FAILED`、`PRIVATE_DESTINATION_EXCLUDED`、`TRAFFIC_NOT_ENTERING_CAPTURE`、`UPSTREAM_CONNECT_FAILED`、`UPSTREAM_TLS_FAILED`、`CLIENT_TLS_REJECTED`、`NO_TRAFFIC_YET`。内核对 CONNECT 先回 200 再拨号，所以 200 之后连接被关闭也算 `UPSTREAM_CONNECT_FAILED`，不会误报成证书问题。
+抓包页「选择范围…」的「检查目标」中可输入域名、域名:端口或网址，逐项列出：运行状态 → 匹配（精确域名不含子域名时给出提示）→ 端口 → 跳过列表 → DNS → 内网地址 → 流量入口（TUN 排除网段）→ 企业规则 → 上游连接（经回流入口按原路由 CONNECT，HTTPS 再做一次系统根校验的握手）→ 请求记录。第一处阻断给出稳定原因码与处理办法：`CAPTURE_DISABLED`、`CAPTURE_PAUSED`、`CA_NOT_TRUSTED`、`TARGET_NOT_MATCHED`、`PORT_NOT_SELECTED`、`USER_BYPASS`、`BUILTIN_BYPASS`、`DNS_FAILED`、`PRIVATE_DESTINATION_EXCLUDED`、`TRAFFIC_NOT_ENTERING_CAPTURE`、`UPSTREAM_CONNECT_FAILED`、`UPSTREAM_TLS_FAILED`、`CLIENT_TLS_REJECTED`、`NO_TRAFFIC_YET`。内核对 CONNECT 先回 200 再拨号，所以 200 之后连接被关闭也算 `UPSTREAM_CONNECT_FAILED`，不会误报成证书问题。
 
 保存选择时，粘贴的网址只保留主机名（路径无法在 TLS 握手前判断），统一小写并去掉末尾的点。
 
@@ -254,18 +254,21 @@ GLOBAL 组无法排除（**已验证**：`all` 总含解密出站，`exclude-fil
 
 ### 7.2 界面
 
-- **总开关**：`Settings.CaptureEnabled`（「设置 › 常规 › 功能 › 抓包（HTTPS 解密）」），**默认关闭**。关闭时侧栏不显示「抓包」项、连接页行菜单不显示「解密此主机 / 此程序」、托盘不显示「HTTPS 解密」，抓包页只显示「抓包未启用」与「启用抓包」按钮；`SetCapture(true)` 返回「抓包未启用」。正在解密时关闭它会在后台调用 `SetCapture(false)`。代理 / MCP 通过 `PatchSettings` 修改它属于高影响写入（`patchHigh`）。
+- **总开关**：`Settings.CaptureEnabled`（「设置 › 常规 › 抓包（HTTPS 解密）」，单独一张卡，说明「显示「抓包」页；关闭时停止解密」），**默认关闭**。关闭时侧栏不显示「抓包」项、连接页行菜单不显示「解密此主机 / 此程序」、托盘不显示「HTTPS 解密」，抓包页只显示「抓包未启用」与「启用抓包」按钮；`SetCapture(true)` 返回「抓包未启用」。正在解密时关闭它会在后台调用 `SetCapture(false)`。代理 / MCP 通过 `PatchSettings` 修改它属于高影响写入（`patchHigh`）。
 - **入口**：连接页行菜单（`internal/view/conns/page.go` `rowMenu`，在「此域名始终走…」之后）加「解密此主机…」（M1）、「解密此程序…」（M2，`cn.Process == ""` 时禁用）。弹窗显示将生成的选择项、是否同时开启总开关；CA 未信任时先引导安装。
-- **默认看得到所有请求（参考 Surge「最近请求」）**：抓包页无论解密开关如何都列出内核看到的全部连接（主机、程序、规则、链路、流量，标「未解密」），不需要根证书；在行菜单或详情里点「解密此主机 / 解密此程序」加入选择（首次使用先看说明），之后该主机/程序的新请求以完整记录出现。解密两段腿（到 `LANFLOW-MITM-*` 的连接、`lanflow-mitm-up` 回流）由 `Connection.CaptureLeg` 标记并隐藏，由解密记录代替。「只看已解密」只显示记录。明文 HTTP 不额外解析（不改变未选中流量的路径）。
-- **抓包页** `internal/view/capture`：列表 + 右侧详情，交互同连接页（`list.CellMenu` / `HeaderMenu`）。列：时间、程序（`procicon`）、方法、状态、主机、路径、大小、耗时、标记。
-- **详情页签**：概要（URL、状态、归属与置信度、选择项、回流节点链路、TLS 版本/套件/ALPN/上游证书链指纹、ECH）｜请求头｜请求体｜响应头｜响应体｜时间线（accept、ClientHello、上游 dial、上游 TLS、下游 TLS、TTFB、结束）｜WebSocket（M3）。面板放得下全部页签时用分段控件，放不下时（如英文）改为下拉框。标题右侧是图标按钮：重新发送（打开编辑窗口）、放大、关闭。
+- **默认看得到所有请求（参考 Surge「最近请求」）**：抓包页无论解密开关如何都列出内核看到的全部连接（主机、程序、规则、链路、流量），不需要根证书；只有解密开启时，没解密的才标「未解密」；在行菜单或详情里点「解密此主机 / 解密此程序」加入选择（首次使用先看说明），之后该主机/程序的新请求以完整记录出现。解密两段腿（到 `LANFLOW-MITM-*` 的连接、`lanflow-mitm-up` 回流）由 `Connection.CaptureLeg` 标记并隐藏，由解密记录代替。「只看已解密」只显示记录。明文 HTTP 不额外解析（不改变未选中流量的路径）。
+- **抓包页** `internal/view/capture`：列表 + 右侧详情，交互同连接页。列：时间、程序（`procicon`）、结果、请求（主机和路径）、大小、耗时、⋯。「结果」是方法加状态码标签；没拿到内容的写文字标签：证书固定、透传、上游证书无效、客户端证书、已截断、回环、失败等。
+- **页头**：搜索、「选择范围…」、暂停 / 继续、⋯（搜正文、只看已解密、导出 HAR（不含正文）、导出 HAR（含正文）…、根证书的导出 / 重新生成 / 移除、清空记录）。
+- **解密卡**：标题下第一张卡「HTTPS 解密」放开关。关闭时写「只记录主机和大小」，开启时写「N 个主机 · M 个程序」和倒计时，可「延长 30 分钟」；切换时写「正在开启…」「正在关闭…」，失败原因也写在这张卡上。暂停期间写「暂停期间的请求不会解密，也不会保存」。
+- **清空记录**：不先确认，6 秒内可撤销。只清到点击那一刻，之后新来的记录留着；等待期间不能导出。
+- **详情页签**：概要（URL、状态、归属与置信度、选择项、回流节点链路、TLS 版本/套件/ALPN/上游证书链指纹、ECH；各阶段的耗时也在这里）｜请求头｜请求体｜响应头｜响应体｜WebSocket（有消息时才出现）。面板放得下全部页签时用分段控件，放不下时（如英文）改为下拉框。标题右侧是图标按钮：重新发送（打开编辑窗口）、放大、关闭。
 - **正文查看器**：M1 文本与 JSON；M2 表单、multipart、图片、十六进制。按 `Content-Encoding` 解压副本展示，超过 256 KiB 先渲染前段。
-- **筛选**：程序、主机（通配）、状态段、方法、内容类型、仅解密 / 含透传、URL+头全文搜索；正文搜索为显式操作，后台执行。
-- **指示**：状态条「解密中 · N 个主机 · M 个程序 · 剩余 mm:ss」，可「延长 30 分钟」；托盘图标角标与「HTTPS 解密：开/关」；窗口标题加「· 解密中」；非规则模式显示「暂停」。睡眠唤醒后已超时立即关闭。首次开启须阅读说明页并勾选确认。
-
-- **编辑选择**：页头「选择…」打开编辑页，保存入口只有页头的「完成」（此时为主按钮，「开启解密」降为普通按钮）；编辑页底部不另设「保存」。
-- **窄窗口**（宽度 < 1100）：页头的「搜正文」收进「⋯」菜单，让状态文字完整。
-- **暂停记录**：工具栏「暂停记录 / 继续记录」（`CaptureSettings.NoRecord`，`SetCaptureRecording`，写级）。暂停时抓包页不再订阅连接流（页面实现 `Wants` 门控，见 `internal/view/shell.go` `topicGate`），服务不再轮询 agent，agent 对新连接只做回环检查后原样转发（不终止 TLS、不查进程、不存记录）；解密开关与规则不变，继续后立即恢复。
+- **搜索与筛选**：搜索框匹配主机、路径、方法、程序、状态码和错误。⋯ 里的「只看已解密」只留解密的记录；「搜正文」用搜索框里的字，在后台再找请求头、响应头、正文和 WebSocket 文本消息，要点了才搜，开启解密时才能用。
+- **指示**：侧栏「抓包」一行有「解密中」标签，侧栏底部另加一行解密的状态和剩余时间；平板图标栏上是橙点，手机「更多」上是角标；托盘图标加圆点，托盘面板和系统菜单有「HTTPS 解密」开关；窗口标题加「· 解密中」；非规则模式显示「暂停」。睡眠唤醒后已超时立即关闭。首次开启须阅读说明页并勾选确认。
+- **选择范围**：页头「选择范围…」打开编辑页，保存入口只有页头的「完成」。
+- **窄窗口**：列表依次隐藏耗时、大小、时间、程序，被截断的文字悬停可看全文。打开详情后列表让出宽度，按同样的顺序再隐藏；详情的左边缘可拖动，也可放大到整页。
+- **手机**：列表每条两行，详情和选择范围都是推入页，见 [phone-ui.md](phone-ui.md)。安卓没有抓包页。
+- **暂停记录**：页头「暂停 / 继续」（`CaptureSettings.NoRecord`，`SetCaptureRecording`，写级）。暂停时抓包页不再订阅连接流（页面实现 `Wants` 门控，见 `internal/view/shell.go` `topicGate`），服务不再轮询 agent，agent 对新连接只做回环检查后原样转发（不终止 TLS、不查进程、不存记录）；解密开关与规则不变，继续后立即恢复。
 - **程序列**：记录的程序名来自内核 `/connections` 元数据。Mihomo 默认 `find-process-mode: strict` 只在规则需要时才查进程，纯域名选择的记录因此没有程序名；解密开启期间 compose 把未设置或 `strict` 改为 `always`（`captureFindProcess`），用户显式设为 `off` 时保持并在页面提示。
 
 ### 7.3 脱敏
@@ -340,7 +343,7 @@ GLOBAL 组无法排除（**已验证**：`all` 总含解密出站，`exclude-fil
 - Agent 不能开启解密、修改选择项、安装或导出 CA，这些只在 GUI 中操作。
 - 读取抓包数据的通道与能执行动作的工具隔离，同一会话不能同时开启。
 - 返回内容包裹为数据块并标明来源（正文是提示词注入的理想载体，这只是缓解）。
-- 所有读取记审计日志，设置 › 数据可查看。M1 抓包期间不开放任何 Agent 访问。
+- 所有读取记入日志目录的 `audit.log`。M1 抓包期间不开放任何 Agent 访问。
 
 ## 11. 里程碑
 
@@ -430,7 +433,7 @@ GLOBAL 组无法排除（**已验证**：`all` 总含解密出站，`exclude-fil
 | `internal/capture/trust` | macOS `security add-trusted-cert -r trustRoot -p ssl -k login.keychain-db` / `remove-trusted-cert` / `delete-certificate`（支持按证书与 SHA-1 移除）；Windows `CurrentUser\Root`；信任状态一律以叶子验证为准 |
 | `internal/capture/redact`、`har` | 显示、HAR 与 agent 共用的打码；HAR 1.2（默认不含正文，`_lanflow` 扩展） |
 | `internal/app/capture.go`、`streams.go`、`stats.go`、`exits.go` | 选择项文件 `<DataDir>/capture/settings.json`（不进同步、不进备份）、agent 生命周期（崩溃按原端口重启，1 分钟内第 4 次退出则关闭解密并恢复分流）、开关顺序、30 分钟自动关闭、关闭 7 天或根证书过期后自动移除信任与私钥、旧版根证书缓存检测与 `RemoveCaptureLeftoverRoots` 清理、GLOBAL 选中解密出站时重置为 DIRECT、代理页隐藏解密出站、诊断包隐藏选择项与内核日志中的解密行、回流连接（`lanflow-mitm-up`）1:1 折叠到解密入口连接并将流量/速率/统计/拓扑与出口归因到真实出站链路 |
-| `internal/view/capture`、`conns`、`tray.go`、`shell*.go` | 「抓包」页（首次说明与确认、根证书与旧证书残留横幅、选择编辑、列表 + 详情页签、正文查看器、「搜正文」后台检索、默认打码、HAR 导出）；连接页折叠显示「已解密 · 回流经 …」及真实节点链路与默认规则目标、行菜单「解密此主机… / 解密此程序…」；侧栏「解密中」徽标与状态行、托盘「HTTPS 解密」开关与标题、窗口标题「· 解密中」 |
+| `internal/view/capture`、`conns`、`tray.go`、`shell*.go` | 「抓包」页（首次说明与确认、根证书与旧证书残留横幅、解密卡、选择范围、列表 + 详情页签、正文查看器、「搜正文」后台检索、默认打码、HAR 导出）；连接页折叠显示「已解密 · 回流经 …」及真实节点链路与默认规则目标、行菜单「解密此主机… / 解密此程序…」；侧栏「解密中」标签与状态行、托盘「HTTPS 解密」开关与图标圆点、窗口标题「· 解密中」 |
 
 测试：`internal/capture/agent/e2e_test.go` 用真实 `bin/mihomo`（127.0.0.1 随机端口、临时 `-d`）覆盖：未选中主机拿到原证书且不进 agent；选中主机 h1 / h2 解密与记录（正文、TLS、归属）且上游收到的字节与客户端逐字节相同；覆写引用解密出站被清除；回流 listener 指向解密出站时第 3 个 accept 即熔断；局域网来源被规则拦下，去掉规则的来源条件后由 agent 二次拒绝；关闭后在途解密请求被断开、新连接拿到原证书、内核中无残留解密连接；上游证书无效时原样透传；按程序选择时本进程与 `curl` 分别归属到各自的选择项；真实 ECH 透传、GREASE 照常解密。`internal/app/capture_test.go` 以测试二进制充当 agent 子进程（文件密钥库，不碰钥匙串）覆盖安装、开关、崩溃重启、关闭断连、自动关闭、7 天移除。
 

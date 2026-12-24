@@ -174,10 +174,12 @@ func (f *Fake) AddCaptureApp(path, name string, enable bool) error {
 	return nil
 }
 
-func (f *Fake) ClearCaptureFlows() error {
+func (f *Fake) ClearCaptureFlows(through int64) error {
 	c := f.capInit()
 	c.mu.Lock()
-	c.flows = nil
+	c.flows = slices.DeleteFunc(slices.Clone(c.flows), func(d model.CaptureFlowDetail) bool {
+		return through == 0 || d.Flow.ID <= through
+	})
 	c.mu.Unlock()
 	f.emit(app.TopicCapture)
 	return nil

@@ -34,7 +34,6 @@ func init() {
 
 			// Shell & Command Palette (Wave 3D)
 			"切换主题":     "Switch Theme",
-			"已切换主题为%s": "Theme switched to %s",
 			"开启抓包":     "Turn On Capture",
 			"已开启抓包":    "Capture turned on",
 			"关闭抓包":     "Turn Off Capture",
@@ -48,8 +47,6 @@ func init() {
 			"规则集已更新":   "Rule sets updated",
 
 			// Proxies Page (Wave 3D)
-			"全部展开":      "Expand All",
-			"全部折叠":      "Collapse All",
 			"已置顶":       "Pinned",
 			"收藏置顶":      "Pin Node",
 			"取消置顶":      "Unpin Node",
@@ -75,13 +72,9 @@ func init() {
 			"导出筛选结果（.log）":   "Export Filtered (.log)",
 			"导出筛选结果":         "Export Filtered Logs",
 			"日志文件":           "Log File",
-			"仅查看警告及以上":       "Show warnings and above",
-			"仅查看错误":          "Show errors only",
 			"已暂停":            "Paused",
 			"+%d 条新日志":       "+%d new log lines",
 			"+%d 条新日志|one":   "+%d new log line",
-			"日志输出已暂停":        "Log stream paused",
-			"恢复接收":           "Resume",
 
 			// Stats Page (Wave 3D)
 			"导出 JSON…":                "Export JSON…",
@@ -90,11 +83,10 @@ func init() {
 			"JSON 文件":                 "JSON File",
 			"按流量":                     "Traffic",
 			"按请求数":                    "Requests",
-			"统计指标":                    "Metric",
-			"%s · %d 次请求 · ↓ %s ↑ %s": "%s · %d requests · ↓ %s ↑ %s",
-			"%s · %d 次请求 · ↓ %s ↑ %s|one": "%s · %d request · ↓ %s ↑ %s",
-			"%d 次请求":     "%d requests",
-			"%d 次请求|one": "%d request",
+			"%s · %s 次请求 · ↓ %s ↑ %s": "%s · %s requests · ↓ %s ↑ %s",
+			"%s · %s 次请求 · ↓ %s ↑ %s|one": "%s · %s request · ↓ %s ↑ %s",
+			"%s 次请求":     "%s requests",
+			"%s 次请求|one": "%s request",
 			"按小时查看今天":    "View today hourly",
 			"清除选择":       "Clear selection",
 			"在连接页查看":     "View in Connections",
@@ -102,9 +94,6 @@ func init() {
 
 			// Overview, Probe & Subs Progress (Wave 3D)
 			"%d 秒前":        "%d s ago",
-			"打开订阅页":        "Open Subscriptions",
-			"更新「%s」":       "Update “%s”",
-			"更新当前订阅":       "Update Current Subscription",
 			"更新订阅":         "Update Subscription",
 			"复制报告":         "Copy Report",
 			"导出报告":         "Export Report",

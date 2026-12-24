@@ -83,6 +83,8 @@ type fakeCtrl struct {
 	pupdateFn func()
 	// delayFn, when set, answers ProxyDelay (default: 100 ms for every node).
 	delayFn func(name string) (int, error)
+	// delayCtxFn, when set, answers ProxyDelay instead, and records nothing.
+	delayCtxFn func(ctx context.Context, name string) (int, error)
 	// dnsAnswers, when set, is what DNSQuery returns (default one fake-ip).
 	dnsAnswers []string
 	// closedIDs are the CloseConnection calls.
@@ -201,11 +203,14 @@ func (f *fakeCtrl) UnfixProxy(_ context.Context, group string) error {
 	}
 	return nil
 }
-func (f *fakeCtrl) ProxyDelay(_ context.Context, name, url string, timeout time.Duration) (int, error) {
+func (f *fakeCtrl) ProxyDelay(ctx context.Context, name, url string, timeout time.Duration) (int, error) {
 	f.mu.Lock()
-	fn := f.delayFn
+	fn, ctxFn := f.delayFn, f.delayCtxFn
 	f.delays = append(f.delays, [2]string{url, timeout.String()})
 	f.mu.Unlock()
+	if ctxFn != nil {
+		return ctxFn(ctx, name)
+	}
 	d, err := 100, error(nil)
 	if fn != nil {
 		d, err = fn(name)
@@ -370,7 +375,8 @@ type fakeMgr struct {
 	starts   int
 	stops    int
 	startErr error
-	startFn  func(spec core.Spec) error // when set, decides each Start (cores tests)
+	startFn  func(spec core.Spec) error      // when set, decides each Start (cores tests)
+	readyFn  func(ctx context.Context) error // when set, each Start waits for it without mu
 	adopts   int
 	adoptErr error
 	onStop   func() // when set, called on each Stop of a running core (cores tests)
@@ -381,7 +387,15 @@ type fakeMgr struct {
 
 func newFakeMgr() *fakeMgr { return &fakeMgr{crashCh: make(chan error, 4)} }
 
-func (m *fakeMgr) Start(_ context.Context, spec core.Spec) error {
+func (m *fakeMgr) Start(ctx context.Context, spec core.Spec) error {
+	m.mu.Lock()
+	ready := m.readyFn
+	m.mu.Unlock()
+	if ready != nil {
+		if err := ready(ctx); err != nil {
+			return err
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.starts++
@@ -422,9 +436,16 @@ func (m *fakeMgr) Adopt(_ context.Context, spec core.Spec, r core.Runner) error 
 	m.running = true
 	return nil
 }
-func (m *fakeMgr) SetRunner(r core.Runner) { m.mu.Lock(); m.runner = r; m.mu.Unlock() }
-func (m *fakeMgr) Running() bool           { m.mu.Lock(); defer m.mu.Unlock(); return m.running }
-func (m *fakeMgr) Crashes() <-chan error   { return m.crashCh }
+func (m *fakeMgr) SetRunner(r core.Runner) {
+	if p, ok := r.(*privilegedRunner); ok {
+		r = p.Runner // the tests look at which one it is
+	}
+	m.mu.Lock()
+	m.runner = r
+	m.mu.Unlock()
+}
+func (m *fakeMgr) Running() bool         { m.mu.Lock(); defer m.mu.Unlock(); return m.running }
+func (m *fakeMgr) Crashes() <-chan error { return m.crashCh }
 
 // crash simulates an unexpected exit.
 func (m *fakeMgr) crash(err error) {
@@ -451,6 +472,7 @@ type fakeCore struct {
 	validated   []string
 	findFn      func(custom string) (string, error) // when set, replaces bin/findErr (coredl tests)
 	versionFn   func(bin string) (string, error)    // when set, replaces the fixed version
+	validateFn  func(ctx context.Context) error     // when set, answers Validate, without mu
 }
 
 func (c *fakeCore) FindBinary(custom string) (string, error) {
@@ -473,11 +495,15 @@ func (c *fakeCore) Version(_ context.Context, bin string) (string, error) {
 	}
 	return "v1.19.33", nil
 }
-func (c *fakeCore) Validate(_ context.Context, _, _, config string) error {
+func (c *fakeCore) Validate(ctx context.Context, _, _, config string) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.validated = append(c.validated, config)
-	return c.validateErr
+	fn, err := c.validateFn, c.validateErr
+	c.mu.Unlock()
+	if fn != nil {
+		return fn(ctx)
+	}
+	return err
 }
 func (c *fakeCore) ExecRunner() core.Runner   { return namedRunner{"exec"} }
 func (c *fakeCore) HelperRunner() core.Runner { return namedRunner{"helper"} }

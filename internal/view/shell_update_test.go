@@ -80,7 +80,7 @@ func withUpdate(s *Shell, up *fakeAppUpdate, relaunch func()) *settings.Page {
 // drag strip; it opens the notes dialog, whose 稍后 keeps the badge and
 // whose 下载并重启 downloads, showing the progress, then 重新启动.
 func TestUpdateBadgeAndDialog(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	bar := ui.TitleBar{Height: 28, Left: 78, Bottom: 22}
 	tt.SetTitleBar(bar)
 	var opened []string
@@ -187,7 +187,7 @@ func TestUpdateBadgeAndDialog(t *testing.T) {
 // TestUpdateBadgeNoTitleBar: without a drawn title bar the strip is a
 // 10 pt gap; NEW takes a line of its own above the search field.
 func TestUpdateBadgeNoTitleBar(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	page := withUpdate(s, &fakeAppUpdate{version: "0.2.0"}, nil)
 	page.CheckAppUpdate(true, nil)
 	tt.Frame()
@@ -198,8 +198,8 @@ func TestUpdateBadgeNoTitleBar(t *testing.T) {
 	}
 	click(t, tt, "NEW")
 	tt.Frame()
-	// Notes are optional: the dialog says where to read about the version.
-	if !tt.HasText("这个版本没有附更新说明，可在发布页查看。") {
+	// without release notes the dialog says there are none
+	if !tt.HasText("没有更新说明") {
 		t.Fatalf("no empty-notes text: %q", tt.Texts())
 	}
 }
@@ -222,7 +222,7 @@ func waitUpdate(t *testing.T, page *settings.Page, ok func(settings.UpdateInfo) 
 	}
 }
 
-// TestUpdateBadgePhone: 设置's tab reads NEW once a newer version was
+// TestUpdateBadgePhone: 更多's tab reads NEW once a newer version was
 // found, and • while HTTPS decryption runs, a safety notice first.
 func TestUpdateBadgePhone(t *testing.T) {
 	api, s, tt := newPhoneTest(t)
@@ -230,7 +230,7 @@ func TestUpdateBadgePhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	badge := func() string { return s.phoneButtons(api.Status())[tabSettings].Badge }
+	badge := func() string { return s.phoneButtons()[len(phoneTabs)-1].Badge }
 	if b := badge(); b != "" {
 		t.Fatalf("badge %q before a check", b)
 	}
@@ -434,12 +434,12 @@ func TestVersionNewer(t *testing.T) {
 // TestUpdateToastOpensDialog: the launch check's toast offers
 // 查看更新内容, which opens the dialog, and the stamp records the version.
 func TestUpdateToastOpensDialog(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	s.updateStamp = filepath.Join(t.TempDir(), "update-check")
 	withUpdate(s, &fakeAppUpdate{version: "0.2.0", notes: "- 新增"}, nil)
 	s.CheckUpdatesAtLaunch()
 	tt.Frame()
-	if !tt.HasText("澜流有新版本 0.2.0") || !tt.HasText("点击查看更新内容，或稍后点侧栏顶部的 NEW") {
+	if !tt.HasText("澜流有新版本 0.2.0") || !tt.HasText("稍后可点侧栏顶部的 NEW 查看") {
 		t.Fatalf("toast: %q", tt.Texts())
 	}
 	if tt.HasText("前往设置") {

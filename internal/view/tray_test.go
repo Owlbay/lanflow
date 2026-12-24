@@ -15,6 +15,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 	"lanflow/internal/view/trayart"
 )
 
@@ -118,7 +119,7 @@ func TestTrayStatusMenuItemAndColoredDots(t *testing.T) {
 		{model.CoreMissing, true, "red"},
 		{model.CoreStopped, false, "ring"},
 	} {
-		raw := trayart.StatusDotPNG(tc.state, tc.dark)
+		raw := trayart.StatusDotPNG(tc.state, env.TokensFor(tc.dark, false))
 		img, err := png.Decode(bytes.NewReader(raw))
 		if err != nil {
 			t.Fatalf("StatusDotPNG(%v, %v): %v", tc.state, tc.dark, err)

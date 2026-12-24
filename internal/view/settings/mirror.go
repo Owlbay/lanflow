@@ -23,11 +23,23 @@ const (
 	mirrorCustom = "自定义…"
 )
 
+// mirrorErrorW is the most a reason takes beside the row's label on a tablet.
+const mirrorErrorW = 220
+
 func mirrorLabel(m string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(m, "https://"), "http://"), "/")
 }
 
-func (p *Page) mirrorSection(c *ui.Context, t *ui.Theme, s model.Settings) {
+// The notes of 下载镜像.
+func mirrorNote() string {
+	return i18n.T("镜像站由第三方运营，澜流不对其内容负责；无法直连 GitHub 时再使用")
+}
+
+func mirrorUse() string {
+	return i18n.T("用于下载内核和地理数据库；后者在下次重新加载配置时生效")
+}
+
+func (p *Page) mirrorSection(c *ui.Context, s model.Settings) {
 	e := p.e
 	opts := []string{i18n.T(mirrorDirect)}
 	for _, m := range app.MirrorPresets {
@@ -44,17 +56,17 @@ func (p *Page) mirrorSection(c *ui.Context, t *ui.Theme, s model.Settings) {
 	if custom {
 		cur = opts[len(opts)-1]
 	}
-	e.Kit.Section(c, i18n.T("下载镜像"), i18n.T("镜像站由第三方运营，澜流不对其内容负责；无法直连 GitHub 时再使用"), func() {
-		e.Kit.Row(c, i18n.T("GitHub 镜像"), i18n.T("用于下载内核和地理数据库；改动后，地理数据库的镜像在下次重新加载配置时生效"), func() {
+	e.Kit.Section(c, i18n.T("下载镜像"), mirrorNote(), func() {
+		wrapRow(c, i18n.T("GitHub 镜像"), mirrorUse(), func() {
 			ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 					if custom {
 						f := &p.f2.mirrorCustom
 						if p.f2.mirrorErr == "" {
 							f.show(s.DownloadMirror)
 						}
-						in := ui.TextInput(c.Key("mirror-custom"), &f.text).Width(240).Font("monospace").FontSize(12).
-							Placeholder("https://ghfast.top/").Label(i18n.T("镜像地址")).Invalid(p.f2.mirrorErr != "")
+						in := env.AddressKeys(rowInput(c, "mirror-custom", &f.text, 240, p.f2.mirrorErr)).Font("monospace").
+							Placeholder("https://ghfast.top/").Label(i18n.T("镜像地址"))
 						if in.Changed() {
 							p.f2.mirrorErr = ""
 						}
@@ -62,8 +74,7 @@ func (p *Page) mirrorSection(c *ui.Context, t *ui.Theme, s model.Settings) {
 							p.setMirror(s, f.text)
 						}
 					}
-					v := cur
-					if ui.Select(c.Key("mirror"), &v, opts).Label(i18n.T("GitHub 镜像")).Changed() {
+					selectOf(c, "mirror", i18n.T("GitHub 镜像"), cur, opts, func(v string) {
 						switch v {
 						case opts[0]:
 							p.f2.mirrorCustomMode = false
@@ -80,32 +91,37 @@ func (p *Page) mirrorSection(c *ui.Context, t *ui.Theme, s model.Settings) {
 								}
 							}
 						}
-					}
+					})
 				})
 				if p.f2.mirrorErr != "" {
-					ui.Text(c, p.f2.mirrorErr).FontSize(11).TextColor(t.Danger).MaxWidth(360).TextAlign(ui.End)
+					errorText(c, p.f2.mirrorErr).MaxWidth(360).TextAlign(ui.End)
 				}
 			})
 		})
-		e.Kit.Row(c, i18n.T("镜像测速"), i18n.T("直连访问每个镜像站，看哪一个最快"), func() {
+		e.Kit.Row(c, i18n.T("镜像测速"), i18n.T("会直连访问每个镜像站"), func() {
 			ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
+				k := env.Tokens(c)
 				label := i18n.T("测速")
 				if p.f2.mirrorTesting {
 					label = i18n.T("测速中…")
 				}
-				ui.Button(c, label).Disabled(p.f2.mirrorTesting).OnClick(func() { p.testMirrors() })
+				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: label, Disabled: p.f2.mirrorTesting, OnClick: p.testMirrors})
 				for i, r := range p.f2.mirrorResults {
-					r := r
 					ui.Row(c.Key("mirror-result-" + strconv.Itoa(i))).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, mirrorLabel(r.URL)).FontSize(12).TextColor(t.TextMuted)
+						env.Text(c, env.TextCaption, mirrorLabel(r.URL)).TextColor(k.Muted)
 						e.Kit.Delay(c, r.Ms, false)
-						if r.Error != "" && r.Ms < 0 {
-							ui.Text(c, r.Error).FontSize(11).TextColor(t.Danger).SingleLine().MaxWidth(200)
+						if r.Error != "" && r.Ms < 0 && !e.Mobile {
+							env.OneLine(c, errorText(c, r.Error)).MaxWidth(120).Tooltip(r.Error)
 						}
 						if r.Ms > 0 && r.URL != s.DownloadMirror {
-							ui.Button(c, i18n.T("使用")).Disabled(p.saving).OnClick(func() { p.setMirror(s, r.URL) })
+							env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("使用"), Disabled: p.saving,
+								OnClick: func() { p.setMirror(s, r.URL) }})
 						}
 					})
+					if r.Error != "" && r.Ms < 0 && e.Mobile {
+						// Nothing hovers there: the reason is whole, under the name.
+						errorText(c, r.Error).MaxWidth(mirrorErrorW).TextAlign(ui.End)
+					}
 				}
 			})
 		})
@@ -131,16 +147,16 @@ func (p *Page) phoneMirror(c *ui.Context, s model.Settings) {
 		cur = opts[len(opts)-1]
 	}
 	editCustom := func() {
-		p.pushEdit(i18n.T("镜像地址"), i18n.T("用于下载内核和地理数据库；改动后，地理数据库的镜像在下次重新加载配置时生效"), p.current().DownloadMirror, func(v string) error {
+		p.pushEdit(i18n.T("镜像地址"), mirrorUse(), p.current().DownloadMirror, func(v string) error {
 			if strings.TrimSpace(v) == "" {
 				return nil // nothing typed: the mirror stays
 			}
 			p.setMirror(p.current(), v)
 			return phoneErr(p.f2.mirrorErr)
-		}, mono, placeholderOpt("https://ghfast.top/"))
+		}, address, placeholderOpt("https://ghfast.top/"))
 	}
-	phoneBlock(c, i18n.T("下载镜像"), i18n.T("镜像站由第三方运营，澜流不对其内容负责；无法直连 GitHub 时再使用"), func() {
-		p.selectRow(c, i18n.T("GitHub 镜像"), i18n.T("用于下载内核和地理数据库"), cur, opts, func(v string) {
+	phoneBlock(c, i18n.T("下载镜像"), mirrorNote(), func() {
+		p.selectRow(c, i18n.T("GitHub 镜像"), mirrorUse(), cur, opts, func(v string) {
 			p.f2.mirrorErr = ""
 			switch v {
 			case opts[0]:
@@ -159,12 +175,12 @@ func (p *Page) phoneMirror(c *ui.Context, s model.Settings) {
 			editCustom()
 		}
 	})
-	phoneBlock(c, "", i18n.T("直连访问每个镜像站，看哪一个最快"), func() {
+	phoneBlock(c, "", i18n.T("会直连访问每个镜像站"), func() {
 		label := i18n.T("镜像测速")
 		if p.f2.mirrorTesting {
 			label = i18n.T("测速中…")
 		}
-		if env.ActionRow(c, label, false, p.f2.mirrorTesting).Clicked() {
+		if actionRow(c, label, false, p.f2.mirrorTesting).Clicked() {
 			p.testMirrors()
 		}
 		for _, r := range p.f2.mirrorResults {
@@ -178,24 +194,31 @@ func (p *Page) phoneMirror(c *ui.Context, s model.Settings) {
 
 // phoneMirrorResult is a mirror's test result: its name (the error under
 // it), the delay and a check on the one in use. It reports a tap.
-func phoneMirrorResult(c *ui.Context, k env.Kit, r model.MirrorTest, inUse bool) bool {
-	t := c.Theme()
+func phoneMirrorResult(c *ui.Context, kit env.Kit, r model.MirrorTest, inUse bool) bool {
+	k, z := env.Tokens(c), env.Sizes(c)
 	name := mirrorLabel(r.URL)
-	row := ui.ButtonBase(c.Key("mirror-result:"+r.URL)).Row().MinHeight(env.TouchSize).Padding(8, 12).Gap(10).AlignItems(ui.Center).FillWidth().
+	row := ui.ButtonBase(c.Key("mirror-result:"+r.URL)).Row().MinHeight(z.SettingRow).Padding(8, 20).Gap(10).AlignItems(ui.Center).FillWidth().
 		Label(name).Role(ui.RoleRadio).Checked(inUse).Disabled(r.Ms <= 0).Cursor(ui.CursorPointer)
-	if row.Pressed() {
-		row.Background(t.SurfaceHover)
+	hoverGround(c, row, 0)
+	why := ""
+	if r.Ms < 0 {
+		why = r.Error
 	}
+	// It cannot be chosen, but why is there to be read: only the name is faint.
+	row.Description(why).DimDisabled(false)
 	row.Children(func() {
 		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-			ui.Text(c, name).FontSize(15)
-			if r.Error != "" && r.Ms < 0 {
-				ui.Text(c, r.Error).FontSize(12).TextColor(t.Danger).SingleLine()
+			title := env.Text(c, env.TextBodyStrong, name)
+			if r.Ms <= 0 {
+				title.TextColor(k.Muted)
+			}
+			if why != "" {
+				errorText(c, why)
 			}
 		})
-		k.Delay(c, r.Ms, false)
+		kit.Delay(c, r.Ms, false)
 		if inUse {
-			ui.Box(c).TextColor(t.Accent).Children(func() { k.Icon(c, "check", 16) })
+			ui.Box(c).TextColor(k.AccentText).Children(func() { kit.Icon(c, "check", z.Icon) })
 		}
 	})
 	return row.Clicked()
@@ -213,11 +236,7 @@ func (p *Page) setMirror(s model.Settings, m string) {
 		return
 	}
 	s.DownloadMirror = m
-	msg := i18n.T("已关闭下载镜像，直连 GitHub")
-	if m != "" {
-		msg = i18n.Tf("下载镜像已改为 %s", mirrorLabel(m))
-	}
-	p.save(s, msg, nil)
+	p.save(s, "", nil)
 }
 
 // testMirrors runs the HEAD tests off the UI thread.

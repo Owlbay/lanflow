@@ -74,7 +74,7 @@ func TestLeakJudgementsIPv6(t *testing.T) {
 		{"a route, bad certificate", ipv6Probe{path: plainV6, err: badCert}, model.LeakUnknown, "无法确认", "en0"},
 		{"a route, 503", ipv6Probe{path: plainV6, sysProxy: true, err: http503}, model.LeakWarn, "可直接访问 IPv6", "TUN"},
 		{"table not read, 503", ipv6Probe{path: unread(plainV6), err: http503}, model.LeakUnknown, "无法确认", "能连通"},
-		{"our address, system proxy", ipv6Probe{path: plainV6, own: own, sysProxy: true, seen: addr("2001:db8:1:2::1")}, model.LeakWarn, "可直接访问 IPv6（2001:db8:1:2::1）", "系统代理模式"},
+		{"our address, system proxy", ipv6Probe{path: plainV6, own: own, sysProxy: true, seen: addr("2001:db8:1:2::1")}, model.LeakWarn, "可直接访问 IPv6（2001:db8:1:2::1）", "不遵守系统代理"},
 		{"our address, nothing on", ipv6Probe{path: unread(plainV6), own: own, seen: addr("2001:db8:1:2::1")}, model.LeakWarn, "可直接访问 IPv6", "都未开启"},
 		// Another TUN is.
 		{"another tun, its exit", ipv6Probe{path: other, own: own, seen: addr("2606:4700::9")}, model.LeakUnknown, "无法确认", "utun5"},
@@ -82,7 +82,9 @@ func TestLeakJudgementsIPv6(t *testing.T) {
 		{"another tun without v6", ipv6Probe{path: otherV4, own: own, seen: addr("2001:db8:1:2::1")}, model.LeakWarn, "可直接访问 IPv6", "没有接管 IPv6"},
 	} {
 		got := ipv6LeakItem(c.p)
-		if got.Status != c.want || !strings.Contains(got.Summary, c.summary) || got.Detail == "" || !strings.Contains(got.Detail, c.detail) {
+		// Where there is no IPv6 at all the summary says all there is.
+		bare := strings.Contains(c.summary, "没有可用的公网 IPv6")
+		if got.Status != c.want || !strings.Contains(got.Summary, c.summary) || (got.Detail == "") != bare || !strings.Contains(got.Detail, c.detail) {
 			t.Errorf("%s: status %s (want %s) summary %q detail %q", c.name, got.Status, c.want, got.Summary, got.Detail)
 		}
 	}

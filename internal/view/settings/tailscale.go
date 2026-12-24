@@ -93,7 +93,7 @@ func tailscaleRowDesc(on bool, st model.TailscaleState, cfg model.TailscaleConfi
 		}
 		parts = append(parts, s)
 	default:
-		parts = append(parts, i18n.T("检测到 Tailscale 时，tailnet 地址和 MagicDNS 域名直接经 Tailscale 访问、不进入 TUN，系统代理也绕过它们"))
+		parts = append(parts, i18n.T("检测到 Tailscale 时，tailnet 地址和 MagicDNS 域名直接经 Tailscale 访问"))
 	}
 	if !cfg.Empty() {
 		parts = append(parts, i18n.Tf("已配置 %d 个域名、%d 个网段", len(cfg.Domains), len(cfg.Routes)))
@@ -105,53 +105,38 @@ func tailscaleRowDesc(on bool, st model.TailscaleState, cfg model.TailscaleConfi
 func (p *Page) tailscaleRow(c *ui.Context, s model.Settings, st model.Status) {
 	label := i18n.T("Tailscale 兼容")
 	p.e.Kit.Row(c, label, tailscaleRowDesc(s.TailscaleCompat, st.Tailscale, s.Tailscale), func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c.Key("ts-config"), i18n.T("配置…")).Clicked() {
-				p.tailscale.form = tailscaleFormFrom(s.Tailscale)
-				p.tailscale.session++
-				p.tailscale.open = true
-			}
-			v := s.TailscaleCompat
-			if ui.Switch(c.Key(label), &v).Label(label).Disabled(p.saving).Changed() {
-				s.TailscaleCompat = v
-				p.save(s, "", nil)
-			}
+		configButton(c, label, func() {
+			p.tailscale.form = tailscaleFormFrom(s.Tailscale)
+			p.tailscale.session++
+			p.tailscale.open = true
 		})
+		if flip(c, label, label, &s.TailscaleCompat, p.saving) {
+			p.save(s, "", nil)
+		}
 	})
 }
 
-func (p *Page) tailscaleDialog(c *ui.Context, t *ui.Theme, s model.Settings) {
+func (p *Page) tailscaleDialog(c *ui.Context, s model.Settings) {
 	d := &p.tailscale
 	if !d.open {
 		return
 	}
 	cfg, errs := d.form.parse()
-	env.Modal(c, &d.open, func() {
-		ui.Column(c.Key(d.session)).Width(env.DialogWidth(c, 640)).Gap(10).Children(func() {
-			ui.Text(c, i18n.T("Tailscale 兼容配置")).FontSize(15).FontWeight(600)
-			ui.Text(c, i18n.T("每行一项，叠加在自动检测的结果之上。tailnet 网段（100.64.0.0/10、fd7a:115c:a1e0::/48）和 MagicDNS 无需填写；这里只补充检测不到的拆分 DNS 域名和子网路由。")).FontSize(12).TextColor(t.TextMuted)
-			ui.Scroll(c.Key("ts-lists")).MaxHeight(env.DialogMaxHeight(c, 200)).Shrink(1).Children(func() {
-				ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
-					ui.Column(c).Gap(10).Grow(1).Basis(0).Children(func() {
-						p.atrustField(c, t, "ts-domains", &d.form.domains, i18n.T("域名"), i18n.T("经 Tailscale 访问的域名后缀（如 tailnet 后缀、拆分 DNS 域名）：不分配 fake-ip、不嗅探，由下方 DNS 或 MagicDNS 解析"), errs[fieldTSDomains])
-						p.atrustField(c, t, "ts-dns", &d.form.dns, i18n.T("DNS"), i18n.T("解析上述域名的 IPv4 DNS；留空则使用 MagicDNS（100.100.100.100）"), errs[fieldTSDNS])
-					})
-					ui.Column(c).Gap(10).Grow(1).Basis(0).Children(func() {
-						p.atrustField(c, t, "ts-routes", &d.form.routes, i18n.T("子网路由"), i18n.T("经 Tailscale 访问的网段：不进入 TUN，直接交给 Tailscale；含系统 DNS 的网段会留在 TUN 内"), errs[fieldTSRoutes])
-					})
-				})
-			})
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Spacer(c)
-				if env.DialogButton(ui.Button(c, i18n.T("取消")), p.e.Phone).Clicked() {
-					d.open = false
-				}
-				env.DialogButton(ui.PrimaryButton(c, i18n.T("保存")), p.e.Phone).Disabled(len(errs) > 0 || p.saving).OnClick(func() {
-					s.Tailscale = cfg
-					d.open = false
-					p.save(s, i18n.T("Tailscale 兼容配置已保存"), nil)
-				})
+	save := func() {
+		s.Tailscale = cfg
+		d.open = false
+		p.save(s, i18n.T("Tailscale 兼容配置已保存"), nil)
+	}
+	env.Dialog(c.Key("tailscale"), &d.open, env.DialogOptions{Title: i18n.T("Tailscale 兼容配置"), Width: 640, Unsaved: d.form != tailscaleFormFrom(s.Tailscale),
+		OK: &env.Btn{Label: i18n.T("保存"), Disabled: len(errs) > 0 || p.saving, OnClick: save}}, func() {
+		ui.Column(c.Key(d.session)).Gap(16).Children(func() {
+			dialogNote(c, i18n.T("每行一项，只填检测不到的拆分 DNS 域名和子网路由；tailnet 网段和 MagicDNS 无需填写。"))
+			fieldColumns(c, func() {
+				listField(c, "ts-domains", &d.form.domains, i18n.T("域名"), i18n.T("经 Tailscale 访问的域名后缀，由下方 DNS 或 MagicDNS 解析"), errs[fieldTSDomains])
+				listField(c, "ts-dns", &d.form.dns, i18n.T("DNS"), i18n.T("解析上述域名的 IPv4 DNS；留空则使用 MagicDNS（100.100.100.100）"), errs[fieldTSDNS])
+			}, func() {
+				listField(c, "ts-routes", &d.form.routes, i18n.T("子网路由"), i18n.T("经 Tailscale 访问的网段；含系统 DNS 的网段会留在 TUN 内"), errs[fieldTSRoutes])
 			})
 		})
-	})
+	}, nil)
 }

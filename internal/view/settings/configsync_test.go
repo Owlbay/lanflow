@@ -145,7 +145,7 @@ func TestSyncPassphraseUnlock(t *testing.T) {
 	p := New(e)
 	p.tab = tabSync
 	tt := ui.NewTester(p.View, 1000, 1600)
-	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "输入同步口令以解锁订阅链接") {
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "本机还不能读取") {
 		t.Fatalf("locked row missing: %q", tt.Texts())
 	}
 	if tt.HasText("修改口令…") {

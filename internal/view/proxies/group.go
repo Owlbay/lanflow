@@ -3,6 +3,7 @@ package proxies
 import (
 	"cmp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -15,48 +16,50 @@ import (
 	"lanflow/internal/view/env"
 )
 
-// gridColumns is the compact grid's column count before its width is
-// known (docs/design.md §5.2: 3–4 列); gridColumnsFor then fits as many
-// tiles of at least gridTileWidth as the width takes, from minGridColumns
-// to maxGridColumns, so a wide window shows more columns rather than
-// stretched tiles, and a narrow one keeps node names legible.
+// The grid fits as many cards of at least gridCardWidth as the width takes,
+// from minGridColumns to maxGridColumns: a wide window shows more columns
+// rather than stretched cards, a narrow one keeps node names legible.
 const (
-	gridColumns    = 3
-	gridTileWidth  = 200
+	gridCardWidth  = 200
+	gridGap        = 12
 	minGridColumns = 2
 	maxGridColumns = 8
-	// gridChrome is what the window's width loses before the grid: the
-	// sidebar, the page's and the group card's padding.
-	gridChrome = 290
 )
 
-// gridColumnsFor is the column count for a grid w DIPs wide (0: unknown).
-func gridColumnsFor(w float32) int {
-	if w <= 0 {
-		return gridColumns
+// groupColumnWidth is the column of groups, and columnGap what is between it
+// and the nodes, part of which each side keeps for its cards' shadows.
+const (
+	groupColumnWidth = 232
+	columnGap        = 16
+	nodeInset        = 8
+)
+
+// gridColumnsFor is the column count for a grid w DIPs wide. Text scaled up
+// takes wider cards, and from one and a half times on, one may take a row.
+func gridColumnsFor(w, scale float32) int {
+	least := minGridColumns
+	if scale >= 1.5 {
+		least = 1
 	}
-	return min(max(int(w/gridTileWidth), minGridColumns), maxGridColumns)
+	return min(max(int((w+gridGap)/(gridCardWidth*scale+gridGap)), least), maxGridColumns)
 }
 
-// groupFilterKey invalidates a group's cached filter/sort or match-count entry.
+// groupFilterKey invalidates a group's cached nodes.
 type groupFilterKey struct {
 	pxGen       uint64
 	pinGen      uint64
+	goneGen     uint64
 	query       string
 	sort        int
 	hideTimeout bool
-	wantNodes   bool
 	now         string
 	fixed       string
 }
 
-// groupFilterEntry caches either a collapsed group's search match count
-// (wantNodes == false) or an expanded group's filtered/sorted nodes and count
-// (wantNodes == true).
+// groupFilterEntry caches a group's filtered and sorted nodes.
 type groupFilterEntry struct {
-	key     groupFilterKey
-	nodes   []string
-	matched int
+	key   groupFilterKey
+	nodes []string
 }
 
 // nodeDelay pairs a node name with its precomputed sort key for sortDelay so
@@ -67,9 +70,10 @@ type nodeDelay struct {
 }
 
 // visibleGroups returns the groups in config order, GLOBAL first in
-// global mode and hidden otherwise. Cached by (pxGen, st.Mode).
+// global mode and hidden otherwise, without the chains that are being
+// deleted. Cached by (pxGen, goneGen, st.Mode).
 func (p *Page) visibleGroups(px model.ProxySnapshot, st model.Status) []model.ProxyGroup {
-	if p.pxOK && p.visGroupsOK && p.visGroupsGen == p.pxGen && p.visGroupsMode == st.Mode {
+	if p.pxOK && p.visGroupsOK && p.visGroupsGen == p.pxGen && p.visGroupsGone == p.goneGen && p.visGroupsMode == st.Mode {
 		return p.visGroups
 	}
 	out := make([]model.ProxyGroup, 0, len(px.Groups))
@@ -82,7 +86,7 @@ func (p *Page) visibleGroups(px model.ProxySnapshot, st model.Status) []model.Pr
 			}
 			continue
 		}
-		if g.Hidden {
+		if g.Hidden || p.isGone(g) {
 			continue
 		}
 		out = append(out, g)
@@ -90,8 +94,31 @@ func (p *Page) visibleGroups(px model.ProxySnapshot, st model.Status) []model.Pr
 	if p.pxOK {
 		p.visGroups = out
 		p.visGroupsGen = p.pxGen
+		p.visGroupsGone = p.goneGen
 		p.visGroupsMode = st.Mode
 		p.visGroupsOK = true
+	}
+	return out
+}
+
+// isGone reports whether g is a chain that is being deleted, or the group of
+// the manual nodes and none is left: it goes with them.
+func (p *Page) isGone(g model.ProxyGroup) bool {
+	return p.gone[g.Name] || g.Name == profile.ManualGroupName && len(p.gone) > 0 && len(g.All) > 0 &&
+		!slices.ContainsFunc(g.All, func(n string) bool { return !p.gone[n] })
+}
+
+// matching returns those of groups with a node that matches the search: all
+// of them without one.
+func (p *Page) matching(groups []model.ProxyGroup, px model.ProxySnapshot) []model.ProxyGroup {
+	if p.query == "" {
+		return groups
+	}
+	var out []model.ProxyGroup
+	for _, g := range groups {
+		if len(p.filterNodes(g, px)) > 0 {
+			out = append(out, g)
+		}
 	}
 	return out
 }
@@ -174,59 +201,22 @@ func hasPrefixFold(s, prefixLower string) bool {
 
 // filterKey 只在超时过滤会影响列表时读取组头使用的生效状态。
 // 请求发起和失败回滚时，快照版本可能没变，但当前组的可见节点已经变了。
-func (p *Page) filterKey(g model.ProxyGroup, wantNodes bool) groupFilterKey {
-	key := groupFilterKey{
-		pxGen:       p.pxGen,
-		pinGen:      p.pinGen,
-		query:       p.query,
-		sort:        p.sort,
-		hideTimeout: p.hideTimeout,
-		wantNodes:   wantNodes,
-	}
-	if wantNodes && p.hideTimeout {
+func (p *Page) filterKey(g model.ProxyGroup) groupFilterKey {
+	key := groupFilterKey{pxGen: p.pxGen, pinGen: p.pinGen, goneGen: p.goneGen, query: p.query, sort: p.sort, hideTimeout: p.hideTimeout}
+	if p.hideTimeout {
 		key.now, key.fixed = p.groupState(g)
 	}
 	return key
 }
 
-// countMatches counts the members of g whose name has the search in it.
-// Results are cached per group by filterKey; if an
-// expanded entry (wantNodes == true) already exists for the same parameters
-// (e.g., during a collapse animation), its count is reused without clobbering
-// its cached nodes slice.
-func (p *Page) countMatches(g model.ProxyGroup) int {
-	if p.pxOK && p.filterCache != nil {
-		// 收起时若借用展开列表的匹配数，也要检查固定或切换操作是否改变了列表。
-		if entry, ok := p.filterCache[g.Name]; ok && entry.key == p.filterKey(g, entry.key.wantNodes) {
-			return entry.matched
-		}
-	}
-	q := strings.ToLower(strings.TrimSpace(p.query))
-	n := 0
-	for _, m := range g.All {
-		if containsFold(m, q) {
-			n++
-		}
-	}
-	if p.pxOK {
-		if p.filterCache == nil {
-			p.filterCache = map[string]groupFilterEntry{}
-		}
-		p.filterCache[g.Name] = groupFilterEntry{
-			key:     p.filterKey(g, false),
-			matched: n,
-		}
-	}
-	return n
-}
-
-// filterNodes applies deduplication, search, timeout filter, and sort.
+// filterNodes applies deduplication, search, timeout filter, and sort, and
+// leaves out the nodes and chains that are being deleted.
 // Deduplication keeps the first occurrence so groups combining explicit
 // proxies: with include-all-proxies: true never render duplicate widget keys.
 // Results are cached per group by filterKey.
 func (p *Page) filterNodes(g model.ProxyGroup, px model.ProxySnapshot) []string {
-	key := p.filterKey(g, true)
-	if p.pxOK && p.filterCache != nil {
+	key := p.filterKey(g)
+	if p.pxOK {
 		if entry, ok := p.filterCache[g.Name]; ok && entry.key == key {
 			return entry.nodes
 		}
@@ -239,8 +229,8 @@ func (p *Page) filterNodes(g model.ProxyGroup, px model.ProxySnapshot) []string 
 			continue
 		}
 		seen[n] = struct{}{}
-		if profile.IsChainClone(n) {
-			continue // a chain's generated node: its group shows the chain (chains.go)
+		if p.gone[n] || profile.IsChainClone(n) {
+			continue // the latter a chain's generated node: its group shows the chain (chains.go)
 		}
 		if q != "" && !containsFold(n, q) {
 			continue
@@ -297,285 +287,363 @@ func (p *Page) filterNodes(g model.ProxyGroup, px model.ProxySnapshot) []string 
 			nodes = ordered
 		}
 	}
-	if len(nodes) == 0 {
-		nodes = []string{}
-	}
 	if p.pxOK {
-		if p.filterCache == nil {
-			p.filterCache = map[string]groupFilterEntry{}
-		}
-		p.filterCache[g.Name] = groupFilterEntry{
-			key:     key,
-			nodes:   nodes,
-			matched: len(nodes),
-		}
+		p.filterCache[g.Name] = groupFilterEntry{key: key, nodes: nodes}
 	}
 	return nodes
 }
 
-func groupTypeName(t model.GroupType) string { return env.GroupTypeName(t) }
+// tally counts the nodes a test of a group left usable and timed out.
+type tally struct{ ok, timeout int }
 
-// isOpen returns whether a group is expanded: by default all groups start
-// collapsed (matching Clash Party) except GLOBAL in global mode.
-func (p *Page) isOpen(g model.ProxyGroup, px model.ProxySnapshot) bool {
-	if !p.openInit[g.Name] {
-		p.openInit[g.Name] = true
-		p.open[g.Name] = g.Name == px.MainGroup || g.Name == "GLOBAL"
+// tallyOf counts the nodes of group and of the groups in it. Those the core
+// told no delay of, as a proxy provider's, are neither, and nor are those
+// being deleted. Cached until the snapshot changes, but not while something is
+// being deleted, which 撤销 may bring back.
+func (p *Page) tallyOf(group string, px model.ProxySnapshot) tally {
+	cached := p.pxOK && len(p.gone) == 0
+	if t, ok := p.tallies[group]; ok && cached {
+		return t
 	}
-	return p.open[g.Name]
+	clones := map[string]bool{} // the nodes made of chains being deleted
+	for _, g := range px.Groups {
+		if p.gone[g.Name] {
+			for _, n := range g.All {
+				clones[n] = profile.IsChainClone(n)
+			}
+		}
+	}
+	var t tally
+	for _, n := range px.GroupNodes(group) {
+		if p.gone[n] || clones[n] {
+			continue
+		}
+		switch d := px.Proxies[n].Delay; {
+		case d > 0:
+			t.ok++
+		case d < 0:
+			t.timeout++
+		}
+	}
+	if cached {
+		p.tallies[group] = t
+	}
+	return t
 }
 
-// bigGroup is the member count from which a group switches to a virtualized
-// inner list. Kept high (400) so normal 60–200 node groups scroll smoothly
-// inside the single outer page scroll without nested scrollbar fighting.
-const (
-	bigGroup        = 400
-	bigGroupRows    = 12
-	maxBigGroupRows = 30
-	nodeRowH        = 32
-)
+func (t tally) String() string {
+	switch {
+	case t.timeout == 0 && t.ok == 0:
+		return ""
+	case t.timeout == 0:
+		return i18n.Tf("%d 个可用", t.ok)
+	case t.ok == 0:
+		return i18n.Tf("%d 个超时", t.timeout)
+	}
+	return i18n.Tf("%d 个可用，%d 个超时", t.ok, t.timeout)
+}
 
-// group draws one collapsible group with its header controls; nodes are
-// its members shown when it is open, matched how many match the search.
-func (p *Page) group(c *ui.Context, g model.ProxyGroup, nodes []string, matched int, px model.ProxySnapshot, names map[string]bool) {
-	t := c.Theme()
-	k := p.e.Kit
-	open := p.isOpen(g, px)
-	o := open
-	now, fixed := p.groupState(g)
-	// Only while some node is being tested (View looks once a build)
-	// is a group's member list walked for its own.
-	groupTesting := false
-	if !p.idle {
-		for _, n := range g.All {
-			if px.Proxies[n].Testing {
-				groupTesting = true
-				break
-			}
+// inForce reports whether g is a chain's group that works: its one member is
+// the node made of the chain.
+func (p *Page) inForce(g model.ProxyGroup) bool {
+	_, ok := p.chainByName[g.Name]
+	return ok && len(g.All) == 1 && profile.IsChainClone(g.All[0])
+}
+
+// groupView is a group as the page shows it.
+type groupView struct {
+	model.ProxyGroup
+	now, fixed string // with what was just chosen here
+	nodes      []string
+	chain      model.ProxyChain
+	isChain    bool // a chain's group, named after it
+	inForce    bool // a chain's group that works
+}
+
+func (v *groupView) selectable() bool { return v.Type == model.GroupSelect }
+
+// fixedDown reports whether the fixed node does not work, so that the group
+// uses another meanwhile.
+func (v *groupView) fixedDown() bool {
+	return v.CanFix() && v.fixed != "" && v.now != "" && v.fixed != v.now
+}
+
+func (p *Page) groupView(g model.ProxyGroup, px model.ProxySnapshot) *groupView {
+	v := &groupView{ProxyGroup: g, inForce: p.inForce(g)}
+	v.now, v.fixed = p.groupState(g)
+	v.chain, v.isChain = p.chainByName[g.Name]
+	if !v.inForce {
+		v.nodes = p.filterNodes(g, px)
+	}
+	return v
+}
+
+// nowText is a group's second line: the member it uses, after the group's
+// type where it picks one by itself and its name does not tell how.
+func (p *Page) nowText(v *groupView) string {
+	switch {
+	case p.query != "":
+		return i18n.Tn(len(v.nodes), "%d 个匹配", len(v.nodes))
+	case v.inForce:
+		return strings.Join(v.chain.Hops, " → ")
+	case v.isChain:
+		return i18n.T("已停用")
+	case v.selectable():
+		return v.now
+	}
+	typ := env.GroupTypeName(v.Type)
+	if strings.Contains(strings.ToLower(v.Name), strings.ToLower(typ)) {
+		return v.now
+	}
+	if v.now == "" {
+		return typ
+	}
+	return typ + " · " + v.now
+}
+
+// nodeInUse follows a group's current member through the groups it may be to
+// the node the traffic takes; none when that is being deleted.
+func (p *Page) nodeInUse(name string, px model.ProxySnapshot) model.Proxy {
+	for range len(px.Groups) {
+		i := slices.IndexFunc(px.Groups, func(g model.ProxyGroup) bool { return g.Name == name })
+		if i < 0 || px.Groups[i].Now == "" {
+			break
+		}
+		if name = px.Groups[i].Now; p.gone[name] {
+			return model.Proxy{}
 		}
 	}
-	selectable := g.Type == model.GroupSelect
-	chain, isChain := p.chainByName[g.Name]
-	inForce := isChain && len(g.All) == 1 && profile.IsChainClone(g.All[0])
-	if inForce {
-		now = strings.Join(chain.Hops, " → ")
-	}
+	return px.Proxies[name]
+}
 
-	box := ui.Column(c.Key("group:"+g.Name)).Radius(10).Background(t.Surface).Border(1, t.Border).Clip()
-	if p.scrollTo == g.Name {
-		box.ScrollIntoView()
-		p.scrollTo = ""
-	}
-	box.Children(func() {
-		var parts ui.CollapsibleParts
-		ui.Row(c).AlignItems(ui.Center).Gap(4).Padding(0, 8, 0, 0).Children(func() {
-			parts = ui.CollapsibleBase(c.Key("coll"), &o)
-			parts.Trigger.Grow(1).MinHeight(40).Padding(6, 12).Gap(8).AlignItems(ui.Center).Label(g.Name).Children(func() {
-				ui.Box(c).TextColor(t.TextMuted).Children(func() { k.Icon(c, "chevron", 12) }).Rotate(90 * parts.Progress())
-				p.groupIcon(c, g.Icon)
-				ui.Text(c, g.Name).FontSize(13).FontWeight(600).SingleLine().Shrink(1).MinWidth(0).Tooltip(g.Name)
-				if g.Name == px.MainGroup {
-					k.Tag(c, i18n.T("主代理组"), "gray")
-				}
-				if g.CanFix() && fixed != "" && !inForce {
-					if now != "" && fixed != now {
-						ui.Box(c).Shrink(0).Tooltip(i18n.Tf("已固定节点「%s」不可用，暂回退到「%s」", fixed, now)).Children(func() {
-							k.Tag(c, i18n.T("固定不可用"), "orange")
-						})
-					} else {
-						k.Tag(c, i18n.T("已固定"), "accent")
-					}
-				}
-				meta := groupTypeName(g.Type)
-				if now != "" && !inForce {
-					meta = i18n.Tf("%s · 当前 %s", meta, now)
-				}
-				switch {
-				case inForce:
-					meta = i18n.Tn(len(chain.Hops), "链式代理 · %d 跳", len(chain.Hops))
-				case isChain:
-					k.Tag(c, i18n.T("已停用"), "gray")
-					meta = i18n.T("链路已停用，命中它的流量被拒绝")
-				case p.query != "":
-					meta = i18n.Tn(matched, "%s · %d 个匹配", meta, matched)
-				}
-				ui.Text(c, meta).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(2).MinWidth(0).Tooltip(meta)
-				if inForce { // the hops of a chain in force
-					ui.Text(c, now).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).Tooltip(now)
+// groupColumn is the column of groups on the left, the proxy providers under
+// them. A click on a group shows its nodes.
+func (p *Page) groupColumn(c *ui.Context, groups []model.ProxyGroup, chosen model.ProxyGroup, px model.ProxySnapshot) {
+	s := env.Sizes(c)
+	ui.Scroll(c.Key("groups")).Width(s.PagePad + groupColumnWidth + columnGap - nodeInset).Shrink(0).Children(func() {
+		ui.Column(c).Padding(0, columnGap-nodeInset, 24, s.PagePad).Gap(s.CardGap).Children(func() {
+			env.Card(c).Padding(6).Role(ui.RoleTabList).FocusGroup(ui.Vertical).Label(i18n.T("代理组|类型")).Children(func() {
+				for _, g := range groups {
+					p.groupRow(c, p.groupView(g, px), g.Name == chosen.Name, px)
 				}
 			})
-			env.Actions(c, func() {
-				if now != "" {
-					loc := ui.Button(c, "").Label(i18n.Tf("定位当前节点 %s", g.Name)).Tooltip(i18n.T("定位当前节点")).Children(func() {
-						k.Icon(c, "locate", 14)
-					})
-					if loc.Clicked() {
-						p.locateNow(c, g.Name)
-					}
-				}
-				test := ui.Button(c, "").Label(i18n.Tf("测速 %s", g.Name)).Tooltip(i18n.T("组内测速")).Disabled(groupTesting).Children(func() {
-					if groupTesting {
-						ui.Spinner(c).Size(12, 12)
-					} else {
-						k.Icon(c, "bolt", 14)
-					}
-				})
-				if test.Clicked() {
-					name := g.Name
-					p.e.Run(func() error { return p.e.API.TestGroupDelay(name) }, "")
-				}
-				ui.Button(c, "").Label(i18n.Tf("更多 %s", g.Name)).Tooltip(i18n.T("更多")).Children(func() { k.Icon(c, "more", 14) }).Menu(func(m *ui.Menu) {
-					if g.Name == profile.ManualGroupName {
-						m.Submenu(i18n.T("添加节点"), func(sub *ui.Menu) {
-							p.addNodeMenu(c, sub)
-						})
-						m.Separator()
-					}
-					if isChain {
-						if m.Item(i18n.T("编辑链路…")).Chosen() {
-							p.editChain(chain)
-						}
-						m.Separator()
-					}
-					if g.Name == profile.ChainGroupName || g.Name == profile.ChainGroupAltName {
-						if m.Item(i18n.T("管理链式代理…")).Chosen() {
-							p.openChains()
-						}
-						m.Separator()
-					}
-					if g.CanFix() && fixed != "" && !inForce {
-						if m.Item(i18n.Tf("取消固定（%s）", fixed)).Chosen() {
-							p.unfix(g.Name)
-						}
-						m.Separator()
-					}
-					if m.Item(i18n.T("设为主代理组")).Checked(g.Name == px.MainGroup).Disabled(!selectable).Chosen() {
-						name := g.Name
-						p.e.Run(func() error { return p.e.API.SetMainGroup(name) }, i18n.Tf("已将「%s」设为主代理组", name))
-					}
-					if m.Item(i18n.T("复制组名")).Chosen() {
-						c.WriteClipboard(g.Name)
-						p.e.Toast(i18n.T("已复制"), false)
-					}
-				})
-			})
-		})
-		if o != open {
-			p.open[g.Name] = o
-			p.persist()
-		}
-		parts.Panel(func() {
-			if inForce {
-				ui.Column(c).Padding(0, 6, 6, 6).Children(func() {
-					ui.Box(c).Height(1).Background(t.Border).Margin(0, 6, 4, 6)
-					p.chainGroupPanel(c, g, chain, px)
-				})
-				return
+			if provs := p.e.API.ProxyProviders(); len(provs) > 0 && p.query == "" {
+				p.providers(c, provs, px)
 			}
-			if nodes == nil {
-				nodes = p.filterNodes(g, px)
-			}
-			ui.Column(c).Padding(0, 6, 6, 6).Children(func() {
-				ui.Box(c).Height(1).Background(t.Border).Margin(0, 6, 4, 6)
-				if p.view == viewGrid {
-					// From the window's width, not the grid's last
-					// frame, so a resize refits the columns at once.
-					winW, _ := c.Size()
-					cols := gridColumnsFor(winW - gridChrome)
-					if len(nodes) > bigGroup {
-						p.bigGrid(c, g, nodes, cols, now, fixed, selectable, px, names)
-						return
-					}
-					ui.Grid(c).Columns(cols).Gap(6).Padding(4, 6, 2, 6).Children(func() {
-						for _, n := range nodes {
-							p.cell(c, g, n, now, fixed, selectable, px, names)
-						}
-					})
-					return
-				}
-				if len(nodes) > bigGroup {
-					p.bigList(c, g, nodes, now, fixed, selectable, px, names)
-					return
-				}
-				for _, n := range nodes {
-					p.node(c, g, n, now, fixed, selectable, px, names)
-				}
-			})
 		})
 	})
 }
 
-// anyTesting reports whether a latency test runs on any node of px.
-func anyTesting(px model.ProxySnapshot) bool {
-	for _, pr := range px.Proxies {
-		if pr.Testing {
-			return true
+func (p *Page) groupRow(c *ui.Context, v *groupView, cur bool, px model.ProxySnapshot) {
+	k, s := env.Tokens(c), env.Sizes(c)
+	row := ui.ButtonBase(c.Key("group:"+v.Name)).Column().AlignItems(ui.Stretch).Justify(ui.Center).MinHeight(s.TableRow+12).
+		Padding(8, 14).Gap(2).Radius(s.MenuRadius).Role(ui.RoleTab).Label(v.Name).Checked(cur).Cursor(ui.CursorPointer)
+	switch {
+	case cur:
+		row.Background(k.Track)
+		if k.OutlineWidth > 0 {
+			row.Border(k.OutlineWidth, k.Outline)
 		}
+	case row.Hovered() || row.Pressed():
+		row.Background(k.Hover)
 	}
-	return false
+	env.ContextMenu(c, row, func(m *ui.Menu) { p.groupMenu(c, m, v, px) }).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ground := k.Card
+			if cur {
+				ground = k.Track
+			}
+			p.groupIcon(c, v.Icon, ground)
+			name := env.OneLine(c, env.Text(c, env.TextBodyStrong, v.Name)).Grow(1).Shrink(1).MinWidth(0)
+			if name.Truncated() {
+				row.Tooltip(v.Name)
+			}
+			if use := p.nodeInUse(v.Name, px); use.Delay != 0 || use.Testing {
+				env.Delay(c, use.Delay, use.Testing)
+			}
+		})
+		if s := p.nowText(v); s != "" {
+			env.NodeName(c, env.Text(c, env.TextCaption, s)).TextColor(k.Muted).Shrink(1)
+		}
+	})
+	if cur && p.reveal {
+		row.ScrollIntoView()
+		p.reveal = false
+	}
+	if row.Clicked() && !cur {
+		p.choose(v.Name)
+	}
 }
 
-// bigList shows a large group's members in a virtual list, scrolled to
-// the current member when 定位当前节点 asks for it.
-func (p *Page) bigList(c *ui.Context, g model.ProxyGroup, nodes []string, now, fixed string, selectable bool, px model.ProxySnapshot, names map[string]bool) {
-	ls := p.lists[g.Name]
-	if ls == nil {
-		ls = &ui.ListState{}
-		p.lists[g.Name] = ls
-	}
-	ls.Key = func(i int) any { return nodes[i] }
-	// Sorted by delay, the members move as results arrive: the list stays
-	// where it is scrolled rather than follow the node at its top.
-	ls.KeepOffset = true
-	if l := p.locate; l.group == g.Name && !l.shown && !l.until.IsZero() {
-		if i := slices.Index(nodes, now); i >= 0 {
-			ls.ScrollTo(i, ui.Center)
+// groupTitle is the row over the nodes: the group's name, what there is to
+// know of it, its test and its ⋯.
+func (p *Page) groupTitle(c *ui.Context, v *groupView, px model.ProxySnapshot) {
+	k := env.Tokens(c)
+	phone := p.onPhone()
+	all, own := p.testingAll(), p.testingHere(v.Name)
+	ui.Row(c.Key("title")).Shrink(0).AlignItems(ui.Center).Children(func() {
+		// Where they do not fit, the facts go under the name.
+		ui.Row(c).Grow(1).Basis(0).MinWidth(0).Wrap().GapX(8).GapY(2).AlignItems(ui.Center).PaddingX(4).Children(func() {
+			name := env.OneLine(c, env.Text(c, env.TextSection, v.Name)).Shrink(1).MinWidth(0).Role(ui.RoleHeading).Level(2)
+			if name.Truncated() {
+				name.Tooltip(v.Name)
+			}
+			muted := func(s string) ui.Element { return env.Num(c, env.TextCaption, s).TextColor(k.Muted).Shrink(1) }
+			if v.Name == px.MainGroup && !phone { // on a phone its ⋯ tells
+				env.Tag(c, i18n.T("主代理组"), "gray")
+			}
+			switch {
+			case v.inForce:
+				muted(i18n.Tn(len(v.chain.Hops), "链式代理 · %d 跳", len(v.chain.Hops)))
+			case v.isChain && phone:
+				muted(i18n.T("链路已停用，命中它的流量被拒绝"))
+			case v.isChain:
+				env.Tag(c, i18n.T("已停用"), "gray")
+				muted(i18n.T("命中它的流量会被拒绝"))
+			}
+			switch {
+			case v.fixedDown():
+				env.Tag(c, i18n.T("固定不可用"), "orange").Tooltip(i18n.Tf("已固定节点「%s」不可用，暂回退到「%s」", v.fixed, v.now))
+			case v.CanFix() && v.fixed != "":
+				env.Tag(c, i18n.T("已固定"), "accent")
+			}
+			// One fact, the newest: the test under way, its result, else how
+			// many nodes there are.
+			switch {
+			case own && !all || all && phone:
+				if px.TestTotal > 0 { // 全部测速 tells it in its button, which has no text on a phone
+					muted(i18n.Tf("正在测速 %d/%d", px.TestDone, px.TestTotal))
+				}
+			case p.query != "":
+				muted(i18n.Tn(len(v.nodes), "%d 个匹配", len(v.nodes)))
+			case p.testedHere(v.Name) && !all && p.tallyOf(v.Name, px).String() != "":
+				muted(p.tallyOf(v.Name, px).String()).Role(ui.RoleStatus)
+			case !v.isChain:
+				muted(i18n.Tn(len(v.nodes), "%d 个节点", len(v.nodes)))
+			}
+		})
+		test := env.Btn{Kind: env.Plain, Icon: "bolt", IconOnly: true, Label: i18n.Tf("测速 %s", v.Name), Disabled: all,
+			OnClick: func() { p.testGroup(v.Name) }}
+		if own && !all {
+			test.Busy, test.Label, test.OnClick = true, i18n.T("停止测速"), p.cancelTests
 		}
-	}
-	ui.List(c.Key("nodes"), ls, len(nodes), func(i int) {
-		p.node(c, g, nodes[i], now, fixed, selectable, px, names)
-	}).Height(float32(bigListRows(c, len(nodes))) * nodeRowH).FillWidth().Label(g.Name)
+		env.Button(c.Key("test"), test)
+		env.Menu(c, env.Button(c.Key("more"), env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: i18n.Tf("更多 %s", v.Name)}),
+			func(m *ui.Menu) { p.groupMenu(c, m, v, px) }, env.MenuOptions{End: true})
+	})
 }
 
-// gridRowH is the height a row of tiles takes in a large group's virtual
-// grid: a tile's minimum height and the gap under it.
-const gridRowH = 56 + 6
+// groupMenu fills a group's ⋯.
+func (p *Page) groupMenu(c *ui.Context, m *ui.Menu, v *groupView, px model.ProxySnapshot) {
+	if v.Name == profile.ManualGroupName {
+		m.Submenu(i18n.T("添加节点"), func(sub *ui.Menu) { p.addNodeMenu(c, sub) })
+		m.Separator()
+	}
+	if v.isChain {
+		if env.Item(m, i18n.T("编辑链路…")).Chosen() {
+			p.editChain(v.chain)
+		}
+		m.Separator()
+	}
+	if v.Name == profile.ChainGroupName || v.Name == profile.ChainGroupAltName {
+		if env.Item(m, i18n.T("管理链式代理…")).Chosen() {
+			p.openChains()
+		}
+		m.Separator()
+	}
+	if v.CanFix() && v.fixed != "" && !v.inForce {
+		if env.Item(m, i18n.Tf("取消固定（%s）", v.fixed)).Chosen() {
+			p.unfix(v.Name)
+		}
+		m.Separator()
+	}
+	main := v.Name == px.MainGroup
+	if env.Item(m, i18n.T("设为主代理组")).Checked(main).Disabled(!v.selectable()).Chosen() && !main {
+		p.e.Run(func() error { return p.e.API.SetMainGroup(v.Name) }, "")
+	}
+	if env.Item(m, i18n.T("复制组名")).Chosen() {
+		c.WriteClipboard(v.Name)
+		p.e.Toast(i18n.T("已复制"), false)
+	}
+}
 
-// bigGrid is bigList for the grid view: a large group's tiles in a
-// virtual list of rows of cols tiles, which builds only the rows in view
-// (a group of hundreds of nodes is otherwise hundreds of tiles each build,
-// several times a second while a latency test runs).
-func (p *Page) bigGrid(c *ui.Context, g model.ProxyGroup, nodes []string, cols int, now, fixed string, selectable bool, px model.ProxySnapshot, names map[string]bool) {
-	key := "grid:" + g.Name
+// nodeRowH is the least height chains.go gives a chain's row of hops.
+const nodeRowH = 32
+
+// nodeColumn is the chosen group's nodes under its title. They are a virtual
+// list, which builds only the rows in view: a group may have hundreds, built
+// again several times a second while they are tested.
+func (p *Page) nodeColumn(c *ui.Context, v *groupView, px model.ProxySnapshot) {
+	s := env.Sizes(c)
+	// Keyed by the group: another one's nodes start at their own place.
+	ui.Column(c.Key("nodes:" + v.Name)).Grow(1).Basis(0).MinWidth(0).Children(func() {
+		ui.Column(c).Shrink(0).Padding(0, s.PagePad, 6, nodeInset).Children(func() { p.groupTitle(c, v, px) })
+		if v.inForce {
+			ui.Column(c).Padding(0, s.PagePad, 24, nodeInset).Children(func() {
+				env.Card(c).Padding(6).Children(func() { p.chainGroupPanel(c, v.ProxyGroup, v.chain, px) })
+			})
+			return
+		}
+		if len(v.nodes) == 0 {
+			return
+		}
+		cols := 1
+		if p.view == viewGrid {
+			// From the window's width, not the grid's last frame, so that a
+			// resize refits the columns at once.
+			w, _ := c.Size()
+			cols = gridColumnsFor(w-env.NavWidth(c)-groupColumnWidth-columnGap-2*s.PagePad, env.TextScale(c))
+		}
+		rows := (len(v.nodes) + cols - 1) / cols
+		if p.view == viewList { // a card as high as its rows, or as the room there is
+			ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(4, s.PagePad, 24, nodeInset).Children(func() {
+				env.Card(c).Shrink(1).MinHeight(0).Clip().Children(func() {
+					ui.List(c.Key("list"), p.nodeListState(v, 1), rows, func(i int) { p.nodeRow(c, v, i, px) }).
+						Height(float32(rows) * nodeRowHeight(c)).Shrink(1).MinHeight(0).FillWidth().Label(v.Name)
+				})
+			})
+			return
+		}
+		ui.List(c.Key("list"), p.nodeListState(v, cols), rows, func(i int) {
+			row := p.cardRow(c, v, i, cols, px).PaddingRight(s.PagePad).PaddingLeft(nodeInset)
+			if i == 0 {
+				row.PaddingTop(4) // the current card's ring
+			}
+			if i == rows-1 {
+				row.PaddingBottom(24)
+			}
+		}).Grow(1).Basis(0).MinHeight(0).FillWidth().Label(v.Name)
+	})
+}
+
+// nodeListState is the virtual list of v's nodes, cols to a row, brought to
+// the current one when 定位当前节点 asks for it.
+func (p *Page) nodeListState(v *groupView, cols int) *ui.ListState {
+	key := strconv.Itoa(p.view) + ":" + v.Name
 	ls := p.lists[key]
 	if ls == nil {
 		ls = &ui.ListState{}
 		p.lists[key] = ls
 	}
-	rows := (len(nodes) + cols - 1) / cols
-	ls.Key = func(i int) any { return nodes[i*cols] }
-	ls.KeepOffset = true // as bigList: sorted by delay, the tiles move
-	if l := p.locate; l.group == g.Name && !l.shown && !l.until.IsZero() {
-		if i := slices.Index(nodes, now); i >= 0 {
-			ls.ScrollTo(i/cols, ui.Center)
-		}
+	ls.Key = func(i int) any { return v.nodes[i*cols] }
+	// Sorted by delay, the nodes move as results arrive: the list stays where
+	// it is scrolled rather than follow the node at its top.
+	ls.KeepOffset = true
+	if i := p.locateIndex(v); i >= 0 {
+		ls.ScrollTo(i/cols, ui.Center)
 	}
-	_, h := c.Size()
-	shown := min(max(int(h*0.55/gridRowH), bigGroupRows/2), maxBigGroupRows/2, rows)
-	ui.List(c.Key("tiles"), ls, rows, func(i int) {
-		ui.Grid(c).Columns(cols).Gap(6).Padding(4, 6).Children(func() {
-			for _, n := range nodes[i*cols : min((i+1)*cols, len(nodes))] {
-				p.cell(c, g, n, now, fixed, selectable, px, names)
-			}
-		})
-	}).Height(float32(shown) * gridRowH).FillWidth().Label(g.Name)
+	return ls
 }
 
-// bigListRows is how many rows a large group's virtual list shows: about
-// half the window's height, from bigGroupRows up to maxBigGroupRows, so a
-// tall window shows more of a big group rather than a fixed strip.
-func bigListRows(c *ui.Context, n int) int {
-	_, h := c.Size()
-	rows := int(h * 0.55 / nodeRowH)
-	return min(max(rows, bigGroupRows), maxBigGroupRows, n)
+// cardRow is the i-th row of the grid, of cols cards.
+func (p *Page) cardRow(c *ui.Context, v *groupView, i, cols int, px model.ProxySnapshot) ui.Element {
+	return ui.Row(c).Gap(gridGap).PaddingBottom(gridGap).AlignItems(ui.Stretch).Children(func() {
+		row := v.nodes[i*cols : min((i+1)*cols, len(v.nodes))]
+		for _, n := range row {
+			p.nodeCard(c, v, n, px)
+		}
+		for range cols - len(row) {
+			ui.Box(c).Grow(1).Basis(0).PaddingX(cardPad) // as wide as a card
+		}
+	})
 }

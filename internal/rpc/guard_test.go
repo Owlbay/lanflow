@@ -233,7 +233,7 @@ func TestHighImpactWrites(t *testing.T) {
 		t.Fatalf("dry run: err %v, asked %d more times", err, rec.count()-n)
 	}
 	for _, m := range []string{"ImportSubscriptionURL", "UseSubscription", "SaveOverride", "SaveOverrideEntry", "DeleteOverrideEntry",
-		"StartCore", "StopCore", "RestartCore", "SetSystemProxy", "SetTUN", "ApplyConfigFile", "ImportSubscriptionFile"} {
+		"StartCore", "StopCore", "RestartCore", "CancelStart", "SetSystemProxy", "SetTUN", "ApplyConfigFile", "ImportSubscriptionFile"} {
 		if !rpc.HighImpact(m) || rpc.LevelOf(m) != rpc.LevelWrite {
 			t.Errorf("%s: high impact %v, level %s", m, rpc.HighImpact(m), rpc.LevelOf(m))
 		}

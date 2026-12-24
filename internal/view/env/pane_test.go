@@ -24,10 +24,10 @@ func TestPaneSizePersists(t *testing.T) {
 	w = 420
 	e.PaneSize(SizeConnsDetail, &w)
 	h := float32(300)
-	e.PaneSize(SizeStatsChart, &h) // first call: loads, nothing stored yet
+	e.PaneSize(SizeCaptureDetail, &h) // first call: loads, nothing stored yet
 	h = 260
-	e.PaneSize(SizeStatsChart, &h)
-	if got := api.UIState().Sizes; got[SizeConnsDetail] != 420 || got[SizeStatsChart] != 260 {
+	e.PaneSize(SizeCaptureDetail, &h)
+	if got := api.UIState().Sizes; got[SizeConnsDetail] != 420 || got[SizeCaptureDetail] != 260 {
 		t.Fatalf("sizes = %v", got)
 	}
 
@@ -42,7 +42,7 @@ func TestPaneSizePersists(t *testing.T) {
 	w2 = 0
 	e2.PaneSize(SizeConnsDetail, &w2)
 	got := api.UIState().Sizes
-	if _, ok := got[SizeConnsDetail]; ok || got[SizeStatsChart] != 260 {
+	if _, ok := got[SizeConnsDetail]; ok || got[SizeCaptureDetail] != 260 {
 		t.Fatalf("after reset sizes = %v", got)
 	}
 }

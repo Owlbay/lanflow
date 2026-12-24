@@ -1,6 +1,7 @@
 package conns
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -13,50 +14,83 @@ import (
 
 const detailWidth = 280
 
-func (p *Page) detail(c *ui.Context, t *ui.Theme, cn model.Connection, active bool) {
-	panel := ui.Column(c.Key("detail")).FillHeight().Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(t.Border)
+// panelWidth is the detail panel's width.
+func (p *Page) panelWidth(c *ui.Context) float32 {
+	if p.detailW <= 0 {
+		return env.ClampDetail(c, detailWidth)
+	}
+	return env.ClampDetail(c, p.detailW)
+}
+
+// detail is the panel of the row chosen: beside the table, or, over, above its
+// end, where Escape closes it as well.
+func (p *Page) detail(c *ui.Context, cn model.Connection, active, over bool) {
+	var panel ui.Element
+	if over {
+		k, s := env.Tokens(c), env.Sizes(c)
+		panel = env.Elevate(c, ui.Column(c.Key("detail")).Background(k.Card).Radius(s.CardRadius), env.ElevPopup).
+			Absolute().Top(0).Right(s.PagePad).Bottom(s.PagePad)
+		if c.Shortcut(0, ui.KeyEscape) {
+			p.sel = ""
+			c.Invalidate()
+		}
+	} else {
+		panel = env.Card(c.Key("detail")).FillHeight().Shrink(0)
+	}
 	panel.Children(func() {
-		p.e.PaneSize(env.SizeConnsDetail, &p.detailW)
 		panel.Width(env.DetailEdge(c, &p.detailW, detailWidth))
-		p.detailBody(c, t, cn, active, false)
+		p.detailBody(c, cn, active, false)
 	})
 }
 
-// detailBody is the detail's scrolling content: in the panel beside the
+// detailBody is the detail's scrolling content: in the card beside the
 // table on the desktop, in place of the list on a phone (phone.go), where
-// the back button above it closes it and the buttons are a finger's size.
-func (p *Page) detailBody(c *ui.Context, t *ui.Theme, cn model.Connection, active, phone bool) {
-	e := p.e
-	sc := ui.Scroll(c).Grow(1).Padding(12, 16).Gap(12)
+// the top bar has the host and a button back, and the actions are rows of a
+// card.
+func (p *Page) detailBody(c *ui.Context, cn model.Connection, active, phone bool) {
+	s := env.Sizes(c)
+	sc := ui.Scroll(c).Grow(1).Padding(s.CardPad).Gap(12)
 	if phone {
-		sc.Basis(0).MinHeight(0).Padding(12, 16, 24, 16).Gap(12)
+		room := env.BarRoom(c)
+		sc.Basis(0).MinHeight(0).Padding(0, s.PagePad, 24+room, s.PagePad)
 	}
 	sc.Children(func() {
-		meta := strings.ToUpper(cn.Network)
+		k := env.Tokens(c)
+		meta, closed := strings.ToUpper(cn.Network), ""
 		if cn.Type != "" {
 			meta += " · " + cn.Type
 		}
 		if !cn.ClosedAt.IsZero() {
-			meta += i18n.Tf(" · 已关闭 %s", env.FmtAgo(cn.ClosedAt))
+			closed = i18n.Tf(" · 已关闭 %s", env.FmtAgo(cn.ClosedAt))
 		}
-		ui.Row(c).Gap(6).AlignItems(ui.Start).Children(func() {
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, cn.Host).FontWeight(600).Selectable()
-				ui.Text(c, meta).FontSize(11).TextColor(t.TextMuted)
-			})
-			if !phone {
-				env.Actions(c, func() {
-					ui.Button(c, "").Label(i18n.T("关闭详情")).Tooltip(i18n.T("关闭")).Children(func() {
-						e.Kit.Icon(c, "close", 13)
-					}).OnClick(func() { p.sel = "" })
+		if !phone {
+			ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
+				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+					env.Text(c, env.TextSection, cn.Host).Selectable()
+					env.Text(c, env.TextCaption, meta+closed).TextColor(k.Muted)
 				})
-			}
-		})
-		ui.Column(c).Gap(6).Selectable().Children(func() {
-			kv := func(k, v string) { p.kv(c, t, k, v, "") }
+				env.Actions(c, func() {
+					env.Button(c, env.Btn{Kind: env.Plain, Icon: "close", IconOnly: true, Label: i18n.T("关闭详情"), OnClick: func() {
+						p.sel = ""
+						c.Invalidate()
+					}})
+				})
+			})
+		}
+		var info ui.Element
+		if phone {
+			info = env.Card(c).Padding(s.CardPad)
+		} else {
+			info = ui.Column(c)
+		}
+		info.Gap(6).Shrink(0).Selectable().Children(func() {
+			kv := func(k, v string) { p.kv(c, k, v, "") }
 			src := cn.SourceIP
 			if cn.SourcePort != "" {
 				src += ":" + cn.SourcePort
+			}
+			if phone {
+				kv(i18n.T("协议"), meta)
 			}
 			kv(i18n.T("源地址"), src)
 			kv(i18n.T("目标地址"), cn.Host)
@@ -64,54 +98,90 @@ func (p *Page) detailBody(c *ui.Context, t *ui.Theme, cn model.Connection, activ
 			if cn.RemoteDestination != "" && cn.RemoteDestination != cn.DstIP {
 				kv(i18n.T("实际连接"), cn.RemoteDestination)
 			}
-			p.kv(c, t, i18n.T("进程"), env.Dash(cn.Process), cn.ProcessPath)
+			p.kv(c, i18n.T("进程"), env.Dash(cn.Process), cn.ProcessPath)
 			kv(i18n.T("规则"), ruleName(cn))
 			kv(i18n.T("规则载荷"), env.Dash(cn.RulePayload))
 			kv(i18n.T("链路"), chain(cn))
 			kv(i18n.T("下行"), i18n.Tf("%s · 共 %s", env.FmtSpeed(cn.DownSpeed), env.FmtBytes(cn.Download)))
 			kv(i18n.T("上行"), i18n.Tf("%s · 共 %s", env.FmtSpeed(cn.UpSpeed), env.FmtBytes(cn.Upload)))
-			kv(i18n.T("时长"), env.FmtDuration(duration(cn)))
+			lasted := env.FmtDuration(duration(cn))
+			if phone {
+				lasted += closed
+			}
+			kv(i18n.T("时长"), lasted)
 		})
 		if phone {
 			p.phoneActions(c, cn, active)
 			return
 		}
-		acts := ui.Column(c).Gap(6).AlignItems(ui.Start)
-		acts.Children(func() {
-			ui.Button(c, "").Children(func() {
-				e.Kit.Icon(c, "rules", 13)
-				ui.Text(c, i18n.T("此域名始终走…"))
-			}).OnClick(func() { p.addRuleForHost(cn) })
-			ui.Button(c, "").Disabled(cn.Process == "").Children(func() {
-				e.Kit.Icon(c, "rules", 13)
-				ui.Text(c, i18n.T("此程序始终走…"))
-			}).OnClick(func() { p.addRuleForProcess(cn) })
+		ui.Column(c).Gap(8).Shrink(0).AlignItems(ui.Start).Children(func() {
+			button := func(b env.Btn) {
+				b.Kind, b.OnCard = env.Secondary, true
+				env.Button(c, b)
+			}
+			button(env.Btn{Icon: "rules", Label: i18n.T("此域名始终走…"), OnClick: func() { p.addRuleForHost(cn) }})
+			button(env.Btn{Icon: "rules", Label: i18n.T("此程序始终走…"), Disabled: cn.Process == "", OnClick: func() { p.addRuleForProcess(cn) }})
 			if active && cn.ClosedAt.IsZero() {
 				id := cn.ID
-				ui.Button(c, i18n.T("断开此连接")).OnClick(func() { p.closeConn(id) })
+				button(env.Btn{Label: i18n.T("断开此连接"), OnClick: func() { p.closeConn(id) }})
 			}
 		})
 	})
 }
 
-func (p *Page) kv(c *ui.Context, t *ui.Theme, k, v, sub string) {
+// kvWidth is the width of the detail's names.
+const kvWidth = 84
+
+func (p *Page) kv(c *ui.Context, k, v, sub string) {
+	muted := env.Tokens(c).Muted
 	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, k).Width(84).Shrink(0).FontSize(12).TextColor(t.TextMuted).Unselectable()
+		env.Text(c, env.TextCaption, k).Width(kvWidth).Shrink(0).TextColor(muted).Unselectable()
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Text(c, v).FontSize(12).FontFeatures("tnum")
+			env.Num(c, env.TextCaption, v)
 			if sub != "" {
-				ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted)
+				env.Text(c, env.TextMini, sub).TextColor(muted)
 			}
 		})
 	})
 }
 
+// closeConn closes one connection.
 func (p *Page) closeConn(id string) {
-	e := p.e
 	if p.sel == id {
 		p.sel = ""
 	}
-	e.Run(func() error { return e.API.CloseConnection(id) }, "")
+	p.closeConns([]string{id})
+}
+
+// closeConns closes the connections of ids, stopping at the first that
+// fails; the rows of those closed go.
+func (p *Page) closeConns(ids []string) {
+	e := p.e
+	closed := map[string]bool{}
+	e.Then(func() error {
+		for _, id := range ids {
+			if err := e.API.CloseConnection(id); err != nil {
+				return err
+			}
+			closed[id] = true
+		}
+		return nil
+	}, func(err error) {
+		if err != nil {
+			e.Toast(err.Error(), true)
+		}
+		p.dropPaused(func(id string) bool { return closed[id] })
+	})
+}
+
+// dropPaused takes the rows of closed connections from a paused list, which
+// reads nothing new that would.
+func (p *Page) dropPaused(gone func(id string) bool) {
+	if !p.paused {
+		return
+	}
+	p.frozen.active = slices.DeleteFunc(slices.Clone(p.frozen.active), func(cn model.Connection) bool { return gone(cn.ID) })
+	p.gen++
 }
 
 func (p *Page) addRuleForHost(cn model.Connection) {

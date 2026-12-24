@@ -46,7 +46,7 @@
 | 读状态 | `Status`、`Proxies`、`Rules`、`Settings`（脱敏） | ✓ | ✓ | ✓ |
 | 敏感读 | 订阅链接、连接明细、日志原文、解密内容 | ✓ | 需 `--reveal` 且界面确认 | 默认拒绝，需按会话授权 |
 | 写配置 | `UpdateSettings`（界面；agent 用 `PatchSettings`）、`SelectProxy`、`AddCustomRule`、订阅增删 | ✓ | 在终端里运行：✓（`--dry-run` 先给 diff）；不在终端里（脚本、agent 调用）：与 MCP 相同 | 需首次授权（本次 / 始终 / 拒绝），每次写入记审计 |
-| 高影响写 | 导入或切换订阅、覆写、内核启停、系统代理、TUN、`ApplyConfigFile`（预览除外） | ✓ | 在终端里运行：✓；否则每次运行确认一次（仅本次 / 始终允许 / 拒绝），「始终允许」单独记为 `lanflow ctl (high impact)` | 每个连接确认一次（允许 / 拒绝），「始终允许」不覆盖 |
+| 高影响写 | 导入或切换订阅、覆写、内核启停（含取消启动）、系统代理、TUN、`ApplyConfigFile`（预览除外） | ✓ | 在终端里运行：✓；否则每次运行确认一次（仅本次 / 始终允许 / 拒绝），「始终允许」单独记为 `lanflow ctl (high impact)` | 每个连接确认一次（允许 / 拒绝），「始终允许」不覆盖 |
 | 危险操作 | 安装/卸载 helper、根证书、删除全部订阅、导出备份 | ✓ | 需界面确认 | 不开放 |
 
 - 客户端在握手时声明身份（`ui`、`ctl`、`mcp:<名称>`）；服务按身份套用上表。同一用户的进程本就能读写数据目录，这里防的是 agent 越权和误操作，不是防恶意本地程序。
@@ -55,8 +55,8 @@
   - ctl 的「在终端里运行」（握手的 `Interactive`：标准输入和输出都是终端）只在对端是这份可执行文件时才算数；
   - 记住的「始终允许」同样只对这份可执行文件的连接生效：直接连套接字、借用已授权名称的程序仍会被询问，它得到的「始终允许」只对当前连接有效、不保存。记住的「拒绝」对所有连接生效。
 - 这层校验挡的是：agent 或脚本绕开 `lanflow ctl` / `lanflow mcp` 直连套接字并自称界面、自称终端里的 ctl，或冒用已获「始终允许」的名称，从而跳过上表。不挡的是恶意本地程序：它可以在自己控制下运行澜流的可执行文件（伪终端、继承的套接字、注入代码），也能直接读写数据目录。其他平台（非 macOS / Linux / Windows）不识别对端进程，同一用户的连接都视为澜流自己。
-- 首次有新 agent 写配置时，托盘弹通知请用户允许（本次 / 始终 / 拒绝），结果存在设置里，可在「设置 › 高级」撤销。不在终端里运行的 ctl 同样处理，结果记在固定名称 `lanflow ctl` 下（MCP 客户端不能用这个名称）。
-- 高影响写（`rpc.HighImpact`：`ImportSubscriptionURL`、`ImportSubscriptionFile`、`UseSubscription`、`SaveOverride`、`SaveOverrideEntry`、`DeleteOverrideEntry`、`StartCore`、`StopCore`、`RestartCore`、`SetSystemProxy`、`SetTUN`、非预览的 `ApplyConfigFile`）会替换正在使用的配置或断网：为切换节点给出的「始终允许」不覆盖它们，每个连接确认一次（允许 / 拒绝，拒绝后该连接不再询问）；已记住「拒绝」写入的 agent 直接拒绝。不在终端里运行的 `lanflow ctl` 每次运行都是一个新连接，只按连接确认的话脚本（定时任务、启动器动作）永远无法无人值守，所以它的高影响写可以选「始终允许」，单独记在 `Settings.AgentGrants` 的 `lanflow ctl (high impact)` 名下（`rpc.CtlHighGrant`，只对澜流自己的可执行文件生效，可在 设置 › Agent 撤销）；MCP 没有这个选项。代价是：用户一旦对它选了「始终允许」，能运行 shell 的 agent 也能经 `lanflow ctl` 执行这些操作而不再询问。
+- 首次有新 agent 写配置时，托盘弹通知请用户允许（本次 / 始终 / 拒绝），结果存在设置里，可在「设置 › Agent」撤销。不在终端里运行的 ctl 同样处理，结果记在固定名称 `lanflow ctl` 下（MCP 客户端不能用这个名称）。
+- 高影响写（`rpc.HighImpact`：`ImportSubscriptionURL`、`ImportSubscriptionFile`、`UseSubscription`、`SaveOverride`、`SaveOverrideEntry`、`DeleteOverrideEntry`、`StartCore`、`StopCore`、`RestartCore`、`CancelStart`、`SetSystemProxy`、`SetTUN`、非预览的 `ApplyConfigFile`）会替换正在使用的配置或断网：为切换节点给出的「始终允许」不覆盖它们，每个连接确认一次（允许 / 拒绝，拒绝后该连接不再询问）；已记住「拒绝」写入的 agent 直接拒绝。不在终端里运行的 `lanflow ctl` 每次运行都是一个新连接，只按连接确认的话脚本（定时任务、启动器动作）永远无法无人值守，所以它的高影响写可以选「始终允许」，单独记在 `Settings.AgentGrants` 的 `lanflow ctl (high impact)` 名下（`rpc.CtlHighGrant`，只对澜流自己的可执行文件生效，可在 设置 › Agent 撤销）；MCP 没有这个选项。代价是：用户一旦对它选了「始终允许」，能运行 shell 的 agent 也能经 `lanflow ctl` 执行这些操作而不再询问。
 - MCP 不能让澜流读取它任选的本地文件：`ImportSubscriptionFile` 不提供（服务端同样拒绝）；`ApplyConfigFile` 的路径只能留空（同步文件本身）或是同步文件所在目录里的 `.yaml` / `.yml`（解析符号链接后判断）。ctl 不受这两条限制。
 - 授权弹窗和审计记录都带对端进程的 PID 与可执行文件路径（已知时）。
 - 审计日志 `logs/audit.log`：时间、客户端、方法、参数摘要（脱敏）、结果；`ctl undo` 用它回滚最近一次配置写入。
@@ -105,7 +105,7 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
 - 传输：socket 路径是 `<DataDir>/run/lanflow.sock`（目录必须属于当前用户，0700；socket 0600）；Windows 管道 DACL 只含当前用户（`D:P(A;;GA;;;<SID>)`），服务端与客户端都用 `GetNamedPipeClientProcessId` / `GetNamedPipeServerProcessId` 核对对端进程的用户 SID。另一个进程正在服务时 `Listen` 返回 `ErrInUse`，残留的 socket 会被替换。`LANFLOW_SOCKET` 可改端点（测试、开发）。
 - 协议：参数是按声明顺序的 JSON 数组，结果是去掉 error 后的返回值数组；`hello` 必须是第一条消息，协议版本（`rpc.ProtocolVersion`）不一致即拒绝，澜流版本不一致只记日志。`app.ErrHelperRequired` 以 `data.kind = "helper-required"` 传回并在客户端还原。请求并发处理，事件在独立 goroutine 发送，慢客户端不拖住服务。
 - 方法清单：`internal/rpc/levels.go` 是权限表的唯一来源，生成器把它和 `api.go` 合成 `manifest_gen.go`（名称、参数名与类型、结果类型、级别、文档）。API 新增方法而 `levels.go` 没有对应条目时，生成器和 `internal/app/remote` 的测试都会失败；生成文件过期也会被测试发现。
-- 权限：在四级之外加了「仅界面」级（`TakeNotices`、UI 状态、`ResolveRecovery`、`DismissProxyHint`、`PatchUIState`，以及「检测」页的 `ProbeAll`、`StopProbe`、`ProbeStability`、`ProbeReach`、`ProbeLists`、`UpdateProbeLists`、`ProbeHistory`、`ClearProbeHistory`），任何 agent 都不能调用。只测量、不改配置的动作（测速、检测、DNS 查询、刷新网络、泄漏检查）归为「读」。删除订阅、重置统计、切换/安装内核、备份与恢复、WebDAV 密码归为「危险」。
+- 权限：在四级之外加了「仅界面」级（`TakeNotices`、UI 状态、`ResolveRecovery`、`DismissProxyHint`、`PatchUIState`，以及「检测」页的 `ProbeAll`、`StopProbe`、`ProbeStability`、`ProbeReach`、`ProbeLists`、`UpdateProbeLists`、`ProbeHistory`、`ClearProbeHistory`），任何 agent 都不能调用。只测量、不改配置的动作（测速及 `CancelDelayTests`、`SuggestPort`、检测、DNS 查询、刷新网络、泄漏检查）归为「读」。删除订阅、重置统计、切换/安装内核、备份与恢复、WebDAV 密码归为「危险」。
 - 授权：MCP 首次写入、不在终端里运行的 ctl 首次写入、两者的高影响写（第 4 节）、MCP 敏感读、ctl `--reveal` 敏感读、ctl 危险操作都经界面弹窗（同时发系统通知并把窗口拉到前台）。写入的「始终允许 / 拒绝」存进 `Settings.AgentGrants`，「仅本次」只对当前连接有效；敏感读只按连接授权。等待超过 1 分钟视为拒绝（「等待界面确认超时」；S2 起由服务端计时，弹窗卡住也会按时返回）。没有界面可问时（`Prompt` 为空）一律拒绝并说明原因。
 - 整体写设置：agent 读到的设置已脱敏，整体写回会把掩码存进去，所以 `SaveSettings`、`UpdateSettings`、`ApplyDNS`、`ApplySniffer` 对 agent 拒绝（`UpdateSettings(base, next)` 是界面用的补丁式保存，参数同样是两份完整设置），改用 `PatchSettings(patch, dryRun)`：按字段名（不区分大小写）合并 JSON 补丁，未知字段报错，部分设置项不可改（见下）；`dryRun` 返回脱敏后设置的行级差异（前后各 2 行上下文）。键可以写 Go 字段名或 `Settings` 返回的 JSON 名（`Advanced.HTTPPort`、`Advanced.httpPort`），同一项写两次报错；对象按项合并，列表整体替换；agent 读到的脱敏值（`Advanced.Authentication` 的 `用户名:***` 等）原样传回时代表已保存的那一条，不对应任何已保存条目的占位符被拒绝。补丁按设置项分三类（`agentops.go` 的 `patchHigh`、`patchLocked`，测试 `TestPatchFieldClasses` 要求每个设置项都归类）：
   - 高影响（与 `SetTUN` 等相同：每个连接确认一次，「始终允许」不覆盖；补丁里出现即算，不论值是否变化）：`TUN`、`TUNStack`、`TUNSetDNS`、`Advanced.TUN*`、`Advanced.InterfaceName`；`AllowLAN`、`Advanced.LANAllowedIPs`、`LANDisallowedIPs`、`Authentication`、`SkipAuthPrefixes`；`MixedPort`、`Advanced.HTTPPort`、`SocksPort`；`DNS.*`、`Advanced.DNS*`；`AutoSystemProxy`、`Advanced.PAC*`；`SSIDRules`、`SSIDDefaultSub`（等价于切换订阅）；`Geo` 的四个数据库地址。
@@ -142,7 +142,7 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
 
 ### 本机接口新增
 
-- 窗口操作（`internal/rpc/windowops.go`，级别 `ui`，agent 一律拒绝，不进 MCP 工具表）：`AttachUI(arg) → {forwarded, pid, split}`、`DetachUI`、`QuitService`、`SetBackground(hidden)`、`SetShortcut(action, acc)`、`CacheUsage`、`CleanCaches`（设置 › 数据的可选接口）。服务端的 `rpc.Host` 由服务进程（`serviceHost`）或单进程（`singleHost`，`split=false`：第二个界面进程直接让单进程窗口显示）实现。
+- 窗口操作（`internal/rpc/windowops.go`，级别 `ui`，agent 一律拒绝，不进 MCP 工具表）：`AttachUI(arg) → {forwarded, pid, split}`、`DetachUI`、`QuitService`、`SetBackground(hidden)`、`SetShortcut(action, acc)`、`TrayDark() → (dark, known)`（菜单栏的深浅，设置里的预览用）、`CacheUsage`、`CleanCaches`（设置 › 常规 › 数据的可选接口）。服务端的 `rpc.Host` 由服务进程（`serviceHost`）或单进程（`singleHost`，`split=false`：第二个界面进程直接让单进程窗口显示）实现。
 - 服务 → 界面的通知 `{"method":"ui","params":{"cmd":"show|toggle|ask-quit|quit","arg":…}}`。
 - `hello` 的回答增加 `pid`。没有界面连接时服务处于后台节奏（`SetBackground(true)`），界面附着后恢复。
 
@@ -170,7 +170,10 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
 ### 与设计的差异
 
 - 设计中「托盘弹通知请用户允许」实现为通知 + 托盘菜单项 + 原生对话框；单进程模式保留窗口内的弹窗。
-- 版本不一致只在界面启动（握手）时检查一次，不做跨版本兼容。协议版本（`rpc.ProtocolVersion`）不一致时握手失败，错误里带服务的 PID（本版本起），界面结束旧服务（Unix SIGTERM，Windows `TerminateProcess`）后拉起自己的服务。协议版本现为 4：界面保存设置只用 `UpdateSettings`（2 加的），`SaveOverride` / `PreviewOverride` 多了 `typ` 参数（3 加的），「检测」页开始和停止检测、名单与历史只用 `ProbeAll`、`StopProbe`、`ProbeStability`、`ProbeReach`、`ProbeLists`、`UpdateProbeLists`、`ProbeHistory`、`ClearProbeHistory`（4 加的）；同一版本号的两次构建靠版本比较发现不了，靠提升协议版本号让新界面拒绝旧服务并替换它。
+- 版本不一致只在界面启动（握手）时检查一次，不做跨版本兼容。协议版本（`rpc.ProtocolVersion`）不一致时握手失败，错误里带服务的 PID（本版本起），界面结束旧服务（Unix SIGTERM，Windows `TerminateProcess`）后拉起自己的服务。协议版本现为 5：界面保存设置只用 `UpdateSettings`（2 加的），`SaveOverride` / `PreviewOverride` 多了 `typ` 参数（3 加的），「检测」页开始和停止检测、名单与历史只用 `ProbeAll`、`StopProbe`、`ProbeStability`、`ProbeReach`、`ProbeLists`、`UpdateProbeLists`、`ProbeHistory`、`ClearProbeHistory`（4 加的），取消启动、取消测速和换端口只用 `CancelStart`、`CancelDelayTests`、`SuggestPort`，`ClearCaptureFlows` 多了 `through` 参数（只清 ID 不大于它的记录，0 为全部），`Status` 多了 `TUNChanging`（5 加的）；同一版本号的两次构建靠版本比较发现不了，靠提升协议版本号让新界面拒绝旧服务并替换它。
+- TUN 正在切换（`Status.TUNChanging`，`on` / `off`）由服务记录，只在内存里：窗口、托盘面板、托盘菜单、快捷键和命令行看到的是同一个，期间再调 `SetTUN` 立即返回 `ErrTUNChanging`，不排队。窗口和托盘收到它不提示，命令行和 agent 显示原因。只有 `SetTUN` 会设置它，启动内核、保存设置等顺带切换 TUN 的不设置；安装权限组件由窗口自己记录。
+- 抓包记录的 ID 在服务运行期间只增不减：解密关了再开或解密进程崩溃重启后，服务把已有的最大 ID 交给新进程（`agent.Config.LastID`）接着往下编，所以等待撤销的「清空」不会清到新记录。
+- `TestAllDelays` 被 `CancelDelayTests` 停止时返回 `ErrDelayTestsCancelled`（单组、单节点仍返回 nil）。这类界面要认的错误经 `rpc` 的 `errKinds` 传过进程，仍是同一个值。
 - 服务在运行却连不上时，界面带 `--fallback` 尝试单进程；拿不到单实例锁（服务还占着）就提示用户结束 Lanflow，服务也不会因此再拉起界面，避免循环。
 - 规则（`Rules`）仍整包传输：它只在 `TopicRules`（规则的组成、停用状态）和 `TopicRuleHits`（只有命中数、命中时间）时变化，读缓存已避免每帧传输。命令行和 MCP 只读一次、不等事件，服务在数据超过 10 秒时先向内核取一次再回答（至多等 3 秒，取不到就给手上的数据）。
 - `UpdateUIState` 仍按设计在客户端执行函数后 `PatchUIState` 整体提交。

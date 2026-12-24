@@ -124,16 +124,6 @@ func (a *Async) View(view func(c *ui.Context)) func(c *ui.Context) {
 	}
 }
 
-// WaitFinished blocks until n jobs have finished since NewAsync. Their
-// results are queued then, not yet applied: build a frame for that.
-func (a *Async) WaitFinished(n int) {
-	a.mu.Lock()
-	for a.finished < n {
-		a.cond.Wait()
-	}
-	a.mu.Unlock()
-}
-
 // Finished returns how many jobs have finished since NewAsync.
 func (a *Async) Finished() int {
 	a.mu.Lock()

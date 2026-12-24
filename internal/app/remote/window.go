@@ -211,6 +211,16 @@ func (cl *Client) SetShortcut(action, acc string) error {
 	return cl.windowCall(nil, "SetShortcut", []any{action, acc}, nil)
 }
 
+// TrayDark asks the service, which has the tray, whether the menu bar is
+// dark; known is false when it cannot tell.
+func (cl *Client) TrayDark() (dark, known bool) {
+	var out []bool
+	if err := cl.windowCallTimeout(nil, "TrayDark", nil, &out, 2*time.Second); err != nil || len(out) != 2 {
+		return false, false
+	}
+	return out[0], out[1]
+}
+
 // CacheUsage and CleanCaches are the optional cache API of 设置 › 数据.
 func (cl *Client) CacheUsage() []app.CacheItem {
 	var out [][]app.CacheItem

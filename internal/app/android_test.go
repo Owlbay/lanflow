@@ -338,8 +338,11 @@ func TestAndroidNotificationThrottleAndBatteryIntervals(t *testing.T) {
 	t.Cleanup(func() { onPhone, onAndroid = saved, savedAndroid })
 
 	h := newHarness(t, nil)
-	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	h.s.d.now = func() time.Time { return now }
+	// The service's goroutines read the clock while the test moves it.
+	var now atomic.Value
+	now.Store(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+	h.s.d.now = func() time.Time { return now.Load().(time.Time) }
+	advance := func(d time.Duration) { now.Store(now.Load().(time.Time).Add(d)) }
 
 	ah := &fakeAndroidHost{}
 	h.s.d.android = ah
@@ -396,7 +399,7 @@ func TestAndroidNotificationThrottleAndBatteryIntervals(t *testing.T) {
 	waitNotifCount(1)
 
 	// Unforced push within interval is throttled.
-	now = now.Add(500 * time.Millisecond)
+	advance(500 * time.Millisecond)
 	h.s.pushAndroidNotification(false)
 	time.Sleep(30 * time.Millisecond)
 	ah.mu.Lock()
@@ -406,13 +409,13 @@ func TestAndroidNotificationThrottleAndBatteryIntervals(t *testing.T) {
 	ah.mu.Unlock()
 
 	// Advance past balanced/powersaver interval (4s). In foreground, sends #2.
-	now = now.Add(5 * time.Second)
+	advance(5 * time.Second)
 	h.s.pushAndroidNotification(false)
 	waitNotifCount(2)
 
 	// Unforced updates are suppressed in background when BatteryMode == powersaver.
 	h.s.SetBackground(true)
-	now = now.Add(10 * time.Second)
+	advance(10 * time.Second)
 	h.s.pushAndroidNotification(false)
 	time.Sleep(30 * time.Millisecond)
 	ah.mu.Lock()

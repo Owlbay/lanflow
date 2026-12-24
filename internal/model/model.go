@@ -32,11 +32,19 @@ const (
 type Status struct {
 	Core        CoreState
 	CoreError   string // human-readable summary when Core == CoreError / CoreMissing
+	// CoreErrorKind says what kind of failure CoreError is while Core ==
+	// CoreError: CoreErrorPort, or "" for any other. A missing binary is
+	// Core == CoreMissing.
+	CoreErrorKind string
 	CoreVersion string // e.g. "v1.19.33"
 	StartedAt   time.Time
 
 	SystemProxy  bool // the system proxy currently points at Lanflow and Lanflow set it
 	TUN          bool // TUN is enabled in the running config
+	// TUNChanging is where API.SetTUN is taking TUN, from the call until it
+	// returns: "on" or "off", "" when none is under way. The other ways TUN
+	// comes or goes (a start of the core, saved settings) do not set it.
+	TUNChanging  string
 	TUNAvailable bool // the privileged helper is installed and reachable
 	// HelperReinstall: a helper is installed but of another version or
 	// protocol than this app ships, so TUN needs a reinstall.
@@ -79,6 +87,10 @@ type Status struct {
 	SubsUpdatingDone  int
 	SubsUpdatingTotal int
 }
+
+// CoreErrorPort is the Status.CoreErrorKind of a start that failed because
+// another program holds the mixed port (API.SuggestPort finds a free one).
+const CoreErrorPort = "port"
 
 // Import phases reported in Status.ImportPhase.
 const (
@@ -135,6 +147,10 @@ type ProxySnapshot struct {
 	Groups    []ProxyGroup     // config order; GLOBAL last (UI shows it only in global mode)
 	Proxies   map[string]Proxy // by name, includes groups, DIRECT, REJECT
 	MainGroup string           // the user's "main" group (first select group by default)
+	// TestDone and TestTotal count the nodes of the delay tests in progress
+	// (TestGroupDelay, TestProxyDelay, TestAllDelays), added up while several
+	// run: both are 0 when none does.
+	TestDone, TestTotal int
 }
 
 // Subscription is one imported profile.
@@ -292,6 +308,11 @@ type UIState struct {
 	// internal/view/env/pane.go): detail panel widths, split positions.
 	// Absent = the pane's default.
 	Sizes map[string]float32
+	// HapticsOff turns the haptic feedback of phones and tablets off.
+	HapticsOff bool
+	// ProxyGroupSel is the group whose nodes the 代理 page shows, by name;
+	// "" or an unknown name = the first one.
+	ProxyGroupSel string
 }
 
 // RuleMatch is the result of testing an address against the rules.
@@ -644,7 +665,7 @@ type Settings struct {
 
 	// AgentGrants are the user's answers to agents (MCP clients) asking to
 	// change the configuration through the local interface
-	// (docs/service-split.md §4); revoked in 设置 › 高级.
+	// (docs/service-split.md §4); revoked in 设置 › Agent.
 	AgentGrants []AgentGrant `json:",omitempty"`
 
 	// Sync is where this machine syncs lanflow.yaml (model/sync.go);

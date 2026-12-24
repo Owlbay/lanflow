@@ -177,23 +177,26 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }} # the geo databases' sums, from the GitHub API
         run: scripts/build-android.sh
 
-  test:
-    name: Test (${{ matrix.os }})
+  # The tests, in parts that run at the same time (scripts/testparts deals them
+  # out): drawing the interface is some 20 times slower under the race
+  # detector, and all of it on one macOS runner takes longer than the time
+  # limit. The job Test below says whether every test ran once and passed.
+  test-part:
+    name: Test part ${{ matrix.part }}/${{ matrix.parts }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            cgo: "1"
-            test_flags: "-race -shuffle=on"
-          - os: windows-2022
-            cgo: "0"
-            test_flags: "-shuffle=on"
-          - os: ubuntu-24.04
-            cgo: "1"
-            test_flags: "-race -shuffle=on"
+          - { os: macos-15, part: 1, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: macos-15, part: 2, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: macos-15, part: 3, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: macos-15, part: 4, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: windows-2022, part: 1, parts: 1, cgo: "0", test_flags: "-shuffle=on" }
+          - { os: ubuntu-24.04, part: 1, parts: 3, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 2, parts: 3, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 3, parts: 3, cgo: "1", test_flags: "-race -shuffle=on" }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30 # a run takes a few minutes; a hung end-to-end test should not hold a runner for hours
+    timeout-minutes: 30 # a part takes some ten minutes; a hung end-to-end test should not hold a runner for hours
     env:
       CGO_ENABLED: ${{ matrix.cgo }}
     defaults:
@@ -218,6 +221,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # The part that builds the iOS tunnel core has a cache of its own, as
+          # the first part to end saves the one they share. It builds both modules:
+          # a change to either's go.sum makes a new one.
+          cache-dependency-path: ${{ matrix.os == 'macos-15' && matrix.part == 1 && '**/go.sum' || '' }}
 
       # MyGo lays text out with Pango on Linux, which finds fonts through
       # fontconfig. The runner has no Chinese font, so the interface tests
@@ -261,14 +268,10 @@ jobs:
       # Windows. -shuffle=on runs the tests of each package in a random
       # order, so one that depends on what an earlier test left behind shows
       # up; a failure prints the seed (-shuffle=<seed> repeats the order).
-      # The interface tests of internal/view take most of go test's default of
-      # 10 minutes per package on a slow macOS runner: drawing is some 20 times
-      # slower under the race detector.
+      # The whole output is in ci-diagnostics/go-test.log, beside the record of
+      # which tests ran.
       - name: go test
-        run: |
-          set -o pipefail
-          mkdir -p ci-diagnostics
-          go test -timeout 20m ${{ matrix.test_flags }} ./... 2>&1 | tee ci-diagnostics/go-test.log
+        run: go run ./scripts/testparts -part ${{ matrix.part }}/${{ matrix.parts }} -out ci-diagnostics -timeout 20m ${{ matrix.test_flags }}
 
       # mobile/ios/tunnelcore (Mihomo as a library for the iOS packet tunnel)
       # is a module of its own, which ./... above leaves out: test it, and
@@ -276,7 +279,7 @@ jobs:
       # runner's Xcode, so a dependency update that breaks Mihomo's build
       # fails here and not at release.
       - name: iOS tunnel core
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.part == 1
         working-directory: mobile/ios/tunnelcore
         env:
           CGO_ENABLED: "1"
@@ -295,7 +298,48 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-output-${{ matrix.os }}
+          name: test-output-${{ matrix.os }}-${{ matrix.part }}
           path: ci-diagnostics/
           if-no-files-found: ignore
           retention-days: 14
+
+      # Of a part of which every step passed: the job Test fails without it.
+      - name: Upload the record of the tests that ran
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-record-${{ matrix.os }}-${{ matrix.part }}
+          path: ci-diagnostics/part-*.json
+          if-no-files-found: error
+          overwrite: true # of an earlier attempt
+          retention-days: 14
+
+  # Whether all parts of a platform passed and together ran every test once.
+  # It goes by the records, not by the result of test-part, which is one for
+  # all platforms.
+  test:
+    name: Test (${{ matrix.os }})
+    needs: test-part
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022, ubuntu-24.04]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # not to save one with next to nothing in it
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-record-${{ matrix.os }}-*
+          path: test-records
+
+      - name: Every test ran once and passed
+        run: go run ./scripts/testparts -check test-records

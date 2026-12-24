@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
@@ -266,6 +267,19 @@ internal object LanflowControls {
         val cfg = Configuration(context.resources.configuration)
         cfg.uiMode = (cfg.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or nightFlag
         return context.createConfigurationContext(cfg)
+    }
+
+    /**
+     * The appearance a widget update draws. Following the system on Android
+     * 10 and 11, whose RemoteViews cannot carry both looks for every color,
+     * it is the system's of this moment, "light" or "dark": the whole
+     * widget then keeps one look until the next update.
+     */
+    fun widgetAppearance(appearance: String): String {
+        if (appearance == "light" || appearance == "dark" || Build.VERSION.SDK_INT >= 31) return appearance
+        // Not the app's resources: MyGo gives them the look chosen in the app.
+        val night = Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        return if (night == Configuration.UI_MODE_NIGHT_YES) "dark" else "light"
     }
 
     /** Picks a system-adaptive or forced light/dark drawable resource ID. */

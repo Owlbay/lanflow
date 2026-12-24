@@ -1,6 +1,8 @@
 package netpage
 
 import (
+	"time"
+
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/i18n"
@@ -22,65 +24,70 @@ func (p *Page) retest() {
 	}, "")
 }
 
-func (p *Page) directCard(c *ui.Context, t *ui.Theme, n model.NetInfo) {
+// noAddress is what a card shows in place of its address, and why.
+func noAddress(c *ui.Context, address, why string, col ui.Color) {
+	env.Text(c, env.TextNumber, address).TextColor(env.Tokens(c).Muted)
+	env.Text(c, env.TextCaption, why).TextColor(col)
+}
+
+func (p *Page) directCard(c *ui.Context, n model.NetInfo) {
 	e := p.e
+	k := env.Tokens(c)
 	you := e.API.You()
 	if you != nil && you.BoundIface == "" {
 		you = nil // not measured over the physical interface: may be a proxy's exit
 	}
 	fetching := n.PublicIPStatus == "fetching"
-	env.InfoCard(c, i18n.T("直连 · 本机公网"), func() {
-		if you != nil && !fetching {
-			ui.Box(c).Tooltip(i18n.Tf("已绑定物理网卡 %s 实测，不经过 TUN", you.BoundIface)).Children(func() {
-				e.Kit.Tag(c, i18n.T("实测"), "green")
-			})
-		}
+	card(c, i18n.T("直连出口"), func() {
 		if fetching {
-			ui.Spinner(c).Size(12, 12).Label(i18n.T("正在获取"))
-		} else {
-			b := env.Clickable(ui.Box(c), i18n.T("重新获取公网地址")).Padding(2).Radius(4).TextColor(t.TextMuted).
-				Tooltip(i18n.T("重新获取公网地址"))
-			b.Children(func() { e.Kit.Icon(c, "refresh", 13) })
-			if b.Clicked() {
-				e.Run(e.API.RefreshNetwork, "")
-			}
+			env.Spinner(c, env.Sizes(c).IconInline, i18n.T("正在获取"))
+			return
+		}
+		if env.Button(c.Key("refetch"), env.Btn{Kind: env.Plain, Icon: "refresh", IconOnly: true, Label: i18n.T("重新获取公网地址")}).Clicked() {
+			e.Run(e.API.RefreshNetwork, "")
 		}
 	}, func() {
 		if you == nil {
 			switch n.PublicIPStatus {
 			case "failed":
-				ui.Text(c, i18n.T("未知")).FontSize(20).TextColor(t.TextMuted).Tooltip(n.PublicIPError)
-				ui.Text(c, i18n.T("获取本机公网地址失败，稍后自动重试")).FontSize(11).TextColor(t.Warning)
+				noAddress(c, i18n.T("未知"), i18n.T("获取本机公网地址失败，稍后自动重试"), k.WarnText)
 				if n.PublicIPError != "" {
-					ui.Text(c, n.PublicIPError).FontSize(11).TextColor(t.TextMuted).Selectable()
+					env.Text(c, env.TextCaption, n.PublicIPError).TextColor(k.Muted).Selectable()
 				}
 			default:
-				ui.Text(c, "—").FontSize(20).TextColor(t.TextMuted)
-				ui.Text(c, i18n.T("正在获取本机公网地址…")).FontSize(11).TextColor(t.TextMuted)
+				noAddress(c, "—", i18n.T("正在获取…"), k.Muted)
 			}
 			return
 		}
-		ui.Text(c, you.IP).FontSize(20).FontFeatures("tnum").Selectable()
-		p.kvGrid(c, func() {
-			p.kvCell(c, t, i18n.T("位置"), placeText(e.Mac, you.Place), nil)
-			p.kvCell(c, t, i18n.T("运营商"), ispText(*you), nil)
+		ip := env.Num(c, env.TextNumber, you.IP).Selectable()
+		if !e.Mobile {
+			ip.Tooltip(i18n.Tf("已绑定物理网卡 %s 实测，不经过 TUN", you.BoundIface))
+		}
+		lines(c, func() {
+			line(c, i18n.T("位置"), func() { value(c, placeName(you.Place)) })
+			line(c, i18n.T("运营商"), func() { value(c, ispText(*you)) })
 		})
 	})
 }
 
-func (p *Page) exitCard(c *ui.Context, t *ui.Theme, st model.Status) {
-	e := p.e
-	routes := e.API.ExitRoutes()
-	var main *model.ExitRoute
+// mainRoute is the main group's route, or else the first; nil when there is
+// none.
+func (p *Page) mainRoute() *model.ExitRoute {
+	routes := p.e.API.ExitRoutes()
 	for i := range routes {
 		if routes[i].Main {
-			main = &routes[i]
-			break
+			return &routes[i]
 		}
 	}
-	if main == nil && len(routes) > 0 {
-		main = &routes[0]
+	if len(routes) > 0 {
+		return &routes[0]
 	}
+	return nil
+}
+
+func (p *Page) exitCard(c *ui.Context, st model.Status, main *model.ExitRoute) {
+	e := p.e
+	k := env.Tokens(c)
 	group := e.API.Proxies().MainGroup
 	if st.Mode == model.ModeGlobal {
 		group = "GLOBAL"
@@ -92,9 +99,12 @@ func (p *Page) exitCard(c *ui.Context, t *ui.Theme, st model.Status) {
 	if group != "" {
 		title += " · " + group
 	}
-	env.InfoCard(c, title, func() {
+	card(c, title, func() {
 		if main != nil {
-			link := env.LinkText(c, i18n.T("在地图中查看"), "").FontSize(11)
+			link := env.LinkText(c, i18n.T("在地图中查看"), "")
+			if e.Touch {
+				link.Padding(14, 0).MinHeight(env.TouchSize)
+			}
 			if link.Clicked() {
 				e.Navigate(env.Overview, "")
 			}
@@ -102,86 +112,89 @@ func (p *Page) exitCard(c *ui.Context, t *ui.Theme, st model.Status) {
 	}, func() {
 		switch {
 		case st.Core != model.CoreRunning:
-			ui.Text(c, "—").FontSize(20).TextColor(t.TextMuted)
-			ui.Text(c, i18n.T("内核未启动")).FontSize(11).TextColor(t.TextMuted)
+			noAddress(c, "—", i18n.T("内核未启动"), k.Muted)
 			return
 		case st.Mode == model.ModeDirect:
-			ui.Text(c, "—").FontSize(20).TextColor(t.TextMuted)
-			ui.Text(c, i18n.T("直连模式下流量不经过代理")).FontSize(11).TextColor(t.TextMuted)
+			noAddress(c, "—", i18n.T("直连模式下流量不经过代理"), k.Muted)
 			return
 		case main == nil:
-			ui.Text(c, "—").FontSize(20).TextColor(t.TextMuted)
-			ui.Text(c, i18n.T("没有可用的代理组")).FontSize(11).TextColor(t.TextMuted)
+			noAddress(c, "—", i18n.T("没有可用的代理组"), k.Muted)
 			return
 		}
 		x := main.Exit
-		ip := x.Exit.IP
-		if ip == "" {
-			ip = "—"
+		env.Num(c, env.TextNumber, env.Dash(x.Exit.IP)).Selectable()
+		// A measurement just taken says nothing of its age.
+		if x.Source == model.LocateProbe && !x.MeasuredAt.IsZero() && time.Since(x.MeasuredAt) >= time.Minute {
+			env.Text(c, env.TextCaption, testedText(x.MeasuredAt, time.Now())).TextColor(k.Muted)
 		}
-		ui.Text(c, ip).FontSize(20).FontFeatures("tnum").Selectable()
-		p.kvGrid(c, func() {
-			p.kvCell(c, t, i18n.T("节点"), flagOf(e.Mac, x.Place)+main.Node, nil)
-			p.kvCell(c, t, i18n.T("位置"), placeName(x.Place), func() {
-				switch x.Source {
-				case model.LocateProbe:
-					e.Kit.Tag(c, i18n.T("实测"), "green")
-				case model.LocateName:
+		lines(c, func() {
+			line(c, i18n.T("位置"), func() {
+				value(c, placeName(x.Place))
+				// A measured place says nothing; a guessed one is marked.
+				if x.Source == model.LocateName {
 					e.Kit.Tag(c, i18n.T("推测"), "gray")
 				}
 			})
 			if x.Source == model.LocateProbe {
-				p.kvCell(c, t, i18n.T("运营商"), ispText(x.Exit), nil)
-				p.kvCell(c, t, i18n.T("CF 机房"), env.Dash(x.Colo), nil)
+				line(c, i18n.T("运营商"), func() { value(c, ispText(x.Exit)) })
+			}
+			p.pathLine(c, x)
+		})
+	})
+}
+
+// testedText says when a measurement was made, seen from now, in the
+// words of env.FmtAgo set inside a phrase.
+func testedText(at, now time.Time) string {
+	day := func(t time.Time) string { return t.Format(time.DateOnly) }
+	switch {
+	case now.Sub(at) < time.Hour:
+		return i18n.Tf("%d 分钟前测试", int(now.Sub(at).Minutes()))
+	case day(at) == day(now):
+		return i18n.Tf("今天 %s 测试", at.Format("15:04"))
+	case day(at) == day(now.AddDate(0, 0, -1)):
+		return i18n.T("昨天测试")
+	}
+	return i18n.Tf("%s 测试", env.FmtDate(at))
+}
+
+// pathLine is the exit card's 路径 line: the kind of path and, muted under
+// it, the entry and landing or the note (exit-map.md 4A).
+func (p *Page) pathLine(c *ui.Context, x model.ExitInfo) {
+	k := env.Tokens(c)
+	kind, note := "—", ""
+	warn := false
+	switch x.Path {
+	case model.PathDirect:
+		kind = i18n.T("直连落地")
+	case model.PathRelay:
+		kind = i18n.T("经中转")
+		if x.Entry != nil {
+			entry := placeName(x.Entry.Place)
+			if x.Entry.ISP != "" {
+				entry += " · " + x.Entry.ISP
+			}
+			if x.Entry.IP != "" {
+				entry += i18n.Tf("（%s）", x.Entry.IP)
+			}
+			note = i18n.Tf("入口 %s → 落地 %s", entry, placeName(x.Place))
+		}
+	case model.PathChain:
+		kind = i18n.Tn(x.ChainHops, "链式代理 · %d 跳", x.ChainHops)
+	case model.PathSuspicious:
+		kind, note, warn = i18n.T("⚠ 位置存疑"), x.PathNote, true
+	}
+	// The note has the card's width, under the kind: in the value's column
+	// it wrapped past the line's height.
+	ui.Column(c).Padding(0, 0, 6, 0).Children(func() {
+		line(c, i18n.T("路径"), func() {
+			v := value(c, kind)
+			if warn {
+				v.TextColor(k.WarnText)
 			}
 		})
-		p.pathRow(c, t, x)
-	})
-}
-
-// pathRow is the exit card's 路径 line: the kind of path and, muted after
-// it, the entry and landing or the note (exit-map.md 4A).
-func (p *Page) pathRow(c *ui.Context, t *ui.Theme, x model.ExitInfo) {
-	row := ui.Row(c).Gap(8).AlignItems(ui.Center)
-	if p.e.Phone {
-		row.Wrap()
-	}
-	row.Children(func() {
-		ui.Text(c, i18n.T("路径")).FontSize(12).TextColor(t.TextMuted).Shrink(0)
-		switch x.Path {
-		case model.PathDirect:
-			ui.Text(c, i18n.T("直连落地")).FontSize(12).SingleLine()
-		case model.PathRelay:
-			ui.Text(c, i18n.T("经中转")).FontSize(12).SingleLine().Shrink(0)
-			if x.Entry != nil {
-				entry := placeName(x.Entry.Place)
-				if x.Entry.ISP != "" {
-					entry += " · " + x.Entry.ISP
-				}
-				if x.Entry.IP != "" {
-					entry += i18n.Tf("（%s）", x.Entry.IP)
-				}
-				text := i18n.Tf("入口 %s → 落地 %s", entry, placeName(x.Place))
-				p.note(c, t, text)
-			}
-		case model.PathChain:
-			ui.Text(c, i18n.Tn(x.ChainHops, "链式代理 · %d 跳", x.ChainHops)).FontSize(12).SingleLine()
-		case model.PathSuspicious:
-			ui.Text(c, i18n.T("⚠ 位置存疑")).FontSize(12).TextColor(t.Warning).SingleLine().Shrink(0)
-			if x.PathNote != "" {
-				p.note(c, t, x.PathNote)
-			}
-		default:
-			ui.Text(c, "—").FontSize(12).TextColor(t.TextMuted)
+		if note != "" {
+			value(c, note).TextColor(k.Muted)
 		}
 	})
-}
-
-// note is a muted note after a value: cut to one line on the desktop,
-// wrapping on a phone.
-func (p *Page) note(c *ui.Context, t *ui.Theme, text string) {
-	tx := ui.Text(c, text).FontSize(11).TextColor(t.TextMuted).Shrink(1)
-	if !p.e.Phone {
-		tx.SingleLine().Tooltip(text)
-	}
 }

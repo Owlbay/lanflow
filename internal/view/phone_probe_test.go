@@ -15,6 +15,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 	"lanflow/internal/view/probe"
 )
 
@@ -38,19 +39,31 @@ func phoneLooksLangs(t *testing.T, fn func(t *testing.T)) {
 func newPhoneProbe(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) {
 	t.Helper()
 	api := fake.NewInstant()
-	s := New(api, Options{Phone: true, Sync: true})
+	s := New(api, Options{Mobile: true, Sync: true})
 	t.Cleanup(s.Close)
-	tt := ui.NewTester(s.View, 360, 780)
+	tt := newSketchTester(t, s.View, 360, 780)
 	tt.SetInsets(24, 0, 0, 0)
 	s.navigate(env.Probe, "")
 	tt.Frame()
 	return api, s, tt
 }
 
+// settlePhone lets what moves come to rest, then draws until a frame shows
+// what the one before it did, 4 at most. In a view that goes on moving, the
+// first has drawn 20 already (Tester.Frame).
 func settlePhone(tt *ui.Tester) {
-	tt.Advance(time.Second)
+	pass(tt, time.Second)
+	was := tt.AccessAll()
 	for range 4 {
 		tt.Frame()
+		if tt.FramePending() {
+			return
+		}
+		now := tt.AccessAll()
+		if reflect.DeepEqual(was, now) {
+			return
+		}
+		was = now
 	}
 }
 
@@ -143,7 +156,7 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 			}
 			look()
 			untilStill(tt, 60, func() {
-				tt.Scroll(180, 500, 0, 250)
+				tt.Scroll(180, 500, 0, 400) // the screen shows over 600
 				look()
 			})
 			names := map[string]bool{}
@@ -181,7 +194,7 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 			for _, a := range tt.AccessAll() {
 				if a.Role == ui.RoleDisclosure && !a.Expanded && a.Bounds.H >= env.TouchSize {
 					_ = tt.Click(a.Name)
-					tt.Advance(time.Second)
+					pass(tt, time.Second)
 				}
 			}
 			tt.Scroll(180, 500, 0, 150)
@@ -225,7 +238,7 @@ func TestPhoneProbeLeavesExits(t *testing.T) {
 		if s.phoneTitle() != i18n.T("出口") {
 			t.Fatalf("title %q", s.phoneTitle())
 		}
-		tapTab(t, tt, i18n.T("首页"))
+		tapTab(t, tt, env.Title(env.Overview))
 		settlePhone(tt)
 		if s.Page() != env.Overview {
 			t.Fatalf("page %q", s.Page())
@@ -279,10 +292,18 @@ func TestPhoneProbeExit(t *testing.T) {
 // TestPhoneProbeReport: the top bar's ⋯ has the report's actions, disabled
 // until there is one.
 func TestPhoneProbeReport(t *testing.T) {
+	envtest.Temp(t)
 	phoneLooksLangs(t, func(t *testing.T) {
 		_, s, tt := newPhoneProbe(t)
 		out := filepath.Join(t.TempDir(), "report.md")
-		s.getPage(env.Probe).(*probe.Page).SetReportIO(func(fn func()) { fn() }, func(string) (string, bool) { return out, true })
+		s.getPage(env.Probe).(*probe.Page).SetReportIO(func(fn func()) { fn() })
+		s.env.SaveCopy = func(path, name string) (string, error) {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return "", err
+			}
+			return name, os.WriteFile(out, b, 0o600)
+		}
 		choose := func(item string) error {
 			t.Helper()
 			a, ok := tt.Access(i18n.T("更多"))
@@ -297,7 +318,7 @@ func TestPhoneProbeReport(t *testing.T) {
 			tt.CloseMenu()
 			// The toast, over the top bar on iOS, leaves.
 			for range 4 {
-				tt.Advance(5 * time.Second)
+				pass(tt, 5*time.Second)
 				tt.Frame()
 			}
 			return err

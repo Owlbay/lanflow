@@ -3,9 +3,11 @@ package capture
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +20,8 @@ import (
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 func gz(t *testing.T, b []byte) []byte {
@@ -187,7 +191,7 @@ func TestBodyTabUsesFetchedPreview(t *testing.T) {
 	arg := ""
 	e, _ := testEnv(api, &arg)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1300, 800)
+	tt := newTester(p.View, 1300, 800)
 	p.sel, p.tab = 3, 2
 	waitDetail(t, p, tt)
 	p.bodies.mu.Lock()
@@ -224,8 +228,8 @@ func TestDoneSaves(t *testing.T) {
 	if err := api.SaveCaptureSettings(set); err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(p.View, 1300, 800)
-	if err := tt.Click("选择…"); err != nil {
+	tt := newTester(p.View, 1300, 800)
+	if err := tt.Click("选择范围…"); err != nil {
 		t.Fatal(err)
 	}
 	if !p.editing || !tt.HasText("完成") {
@@ -240,7 +244,7 @@ func TestDoneSaves(t *testing.T) {
 		t.Fatalf("unchanged 完成: editing %v, toasts %q", p.editing, *toasts)
 	}
 	// Edited: 完成 saves.
-	if err := tt.Click("选择…"); err != nil {
+	if err := tt.Click("选择范围…"); err != nil {
 		t.Fatal(err)
 	}
 	p.domains += "\nedited.example.org"
@@ -253,7 +257,7 @@ func TestDoneSaves(t *testing.T) {
 		t.Fatalf("完成 did not save: editing %v, domains %q", p.editing, got)
 	}
 	// Invalid: stays open with a message, nothing lost.
-	if err := tt.Click("选择…"); err != nil {
+	if err := tt.Click("选择范围…"); err != nil {
 		t.Fatal(err)
 	}
 	p.domains += "\nkept.example.org"
@@ -268,24 +272,16 @@ func TestDoneSaves(t *testing.T) {
 	}
 }
 
-// TestEditorOnePrimary: the editor is saved by the header's 完成 alone:
-// no 保存 button, and 开启解密 gives up the primary color meanwhile.
+// TestEditorOnePrimary: the editor is saved by the header's 完成 alone, its
+// one primary button; before the explanation is accepted that is 继续.
 func TestEditorOnePrimary(t *testing.T) {
 	api := fake.NewInstant()
 	arg := ""
 	e, _ := testEnv(api, &arg)
 	p := New(e)
-	set := api.CaptureStatus().Settings
-	set.Acknowledged, set.Domains = true, []string{"example.com"}
-	if err := api.SaveCaptureSettings(set); err != nil {
-		t.Fatal(err)
-	}
-	if err := api.InstallCACert(); err != nil {
-		t.Fatal(err)
-	}
 	var accent ui.Color
-	tt := ui.NewTester(func(c *ui.Context) {
-		accent = c.Theme().Accent
+	tt := newTester(func(c *ui.Context) {
+		accent = env.Tokens(c).Accent
 		p.View(c)
 	}, 1300, 2000)
 	// filled reports whether the button is drawn on the accent color.
@@ -294,29 +290,44 @@ func TestEditorOnePrimary(t *testing.T) {
 		if !ok {
 			t.Fatalf("no button %q: %q", name, tt.Texts())
 		}
-		r, g, b, _ := tt.Image().At(int(a.Bounds.X)+4, int(a.Bounds.Y+a.Bounds.H/2)).RGBA()
+		r, g, b, _ := tt.Image().At(int(a.Bounds.X+a.Bounds.H/2), int(a.Bounds.Y)+3).RGBA()
 		wr, wg, wb := uint32(accent.R)*0x101, uint32(accent.G)*0x101, uint32(accent.B)*0x101
 		near := func(x, y uint32) bool { return max(x, y)-min(x, y) < 0x1000 }
 		return near(r, wr) && near(g, wg) && near(b, wb)
 	}
-	if !filled("开启解密") {
-		t.Fatal("开启解密 is not primary outside the editor")
-	}
-	if err := tt.Click("选择…"); err != nil {
+	if err := tt.Click("选择范围…"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Move(0, 1999) // off 完成, which takes 选择…'s place under the pointer
+	tt.Move(0, 1999) // off what took 选择范围…'s place under the pointer
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleButton, "保存"); ok {
-		t.Error("the editor still has its own 保存")
+	if _, ok := tt.AccessByRole(ui.RoleButton, "保存"); ok || !filled("完成") {
+		t.Errorf("its own 保存 %v; 完成 is primary: %v", ok, filled("完成"))
 	}
-	if filled("开启解密") || !filled("完成") {
-		t.Errorf("primary while editing: 开启解密 %v, 完成 %v", filled("开启解密"), filled("完成"))
+	if err := tt.Click("完成"); err != nil {
+		t.Fatal(err)
+	}
+
+	set := api.CaptureStatus().Settings
+	set.Acknowledged = false
+	if err := api.SaveCaptureSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	// The switch leads to the explanation first.
+	clickSwitch(t, tt)
+	if !tt.HasText("开始之前") || api.CaptureStatus().Enabled {
+		t.Fatalf("no explanation before the first time: %q", tt.Texts())
+	}
+	p.ack = true
+	tt.Move(0, 1999)
+	tt.Advance(time.Second)
+	if !filled("继续") || filled("完成") {
+		t.Errorf("primary in the explanation: 继续 %v, 完成 %v", filled("继续"), filled("完成"))
 	}
 }
 
-// TestBodySearchInNarrowMenu: a narrow window keeps 搜正文 in 更多.
-func TestBodySearchInNarrowMenu(t *testing.T) {
+// TestBodySearchInMenu: 搜正文 is in ⋯.
+func TestBodySearchInMenu(t *testing.T) {
 	api := fake.NewInstant()
 	if err := api.SetCapture(true); err != nil {
 		t.Fatal(err)
@@ -326,17 +337,8 @@ func TestBodySearchInNarrowMenu(t *testing.T) {
 	p := New(e)
 	p.async = func(fn func()) { fn() }
 	p.query = "octocat"
-	tt := ui.NewTester(p.View, 1000, 700)
-	if tt.HasText("搜正文") {
-		t.Fatal("搜正文 still in the narrow header")
-	}
-	if err := tt.Click("更多"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.ChooseMenuItem("搜正文"); err != nil {
-		t.Fatalf("%v (menu %q)", err, tt.Menu())
-	}
-	tt.Frame()
+	tt := newTester(p.View, 1000, 700)
+	choose(t, tt, "搜正文")
 	if !tt.HasText("api.github.com") {
 		t.Fatalf("body search did not run: %q", tt.Texts())
 	}
@@ -352,9 +354,7 @@ func TestExportsAskOffTheBuild(t *testing.T) {
 	var jobs []func()
 	p.async = func(fn func()) { jobs = append(jobs, fn) }
 	asked := 0
-	old := saveDialog
-	saveDialog = func(o mygo.SaveDialogOptions) (string, error) { asked++; return "/tmp/out", nil }
-	t.Cleanup(func() { saveDialog = old })
+	e.SaveDialog = func(o mygo.SaveDialogOptions) (string, error) { asked++; return "/tmp/out", nil }
 	p.exportHAR(false)
 	p.exportCA()
 	if asked != 0 || len(jobs) != 2 {
@@ -365,6 +365,31 @@ func TestExportsAskOffTheBuild(t *testing.T) {
 	}
 	if asked != 2 || len(*toasts) != 2 || !strings.Contains((*toasts)[0], "out.har") {
 		t.Fatalf("asked %d, toasts %q", asked, *toasts)
+	}
+}
+
+// files writes the files the fake does not.
+type files struct{ *fake.Fake }
+
+func (files) ExportHAR(path string, bodies bool) error {
+	return os.WriteFile(path, fmt.Appendf(nil, "har, bodies %v", bodies), 0o600)
+}
+
+func (files) ExportCACert(path string) error { return os.WriteFile(path, []byte("the root"), 0o600) }
+
+func TestExportsSaved(t *testing.T) {
+	api := fake.NewInstant()
+	arg := ""
+	e, _ := testEnv(api, &arg)
+	e.API = files{api}
+	p := New(e)
+	p.async = func(fn func()) { fn() }
+	for name, x := range map[string]envtest.ExportCheck{
+		"HAR":             {Name: "lanflow-capture.har", Has: []string{"har, bodies false"}, Run: func() { p.exportHAR(false) }},
+		"HAR with bodies": {Name: "lanflow-capture.har", Has: []string{"har, bodies true"}, Run: func() { p.exportHAR(true) }},
+		"root":            {Name: "lanflow-ca.pem", Has: []string{"the root"}, Run: p.exportCA},
+	} {
+		t.Run(name, func(t *testing.T) { envtest.CheckExport(t, e, x) })
 	}
 }
 
@@ -385,7 +410,7 @@ func TestRowsKeptBetweenChanges(t *testing.T) {
 	e, _ := testEnv(f, &arg)
 	e.API = api
 	p := New(e)
-	tt := ui.NewTester(p.View, 1300, 800)
+	tt := newTester(p.View, 1300, 800)
 	tt.Frame()
 	reads, rows := api.reads, p.shown.rows
 	if len(rows) == 0 {
@@ -408,7 +433,7 @@ func TestRowsKeptBetweenChanges(t *testing.T) {
 	if api.reads != reads || p.shown.rows[0].Host > p.shown.rows[1].Host {
 		t.Fatalf("order: %d more reads", api.reads-reads)
 	}
-	if err := f.ClearCaptureFlows(); err != nil {
+	if err := f.ClearCaptureFlows(0); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

@@ -3,6 +3,7 @@ package settings
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -127,5 +128,71 @@ func TestDelaySettingsRows(t *testing.T) {
 	tt.Frame()
 	if !f.Settings().DisconnectOnSwitch {
 		t.Fatal("switch did not save")
+	}
+}
+
+// Deleting an override from its row's menu asks nothing: it leaves the list
+// at once, comes back with 撤销, and is deleted only when the undo time is
+// over.
+func TestOverrideDeleteUndo(t *testing.T) {
+	f := fake.NewInstant()
+	e, r := testEnv(f)
+	p := New(e)
+	p.tab = tabOverride
+	tt := ui.NewTester(p.View, 1000, 900)
+	list := f.OverrideList()
+	o := list[len(list)-1]
+	remove := func() {
+		t.Helper()
+		row, ok := tt.AccessByRole(ui.RoleSwitch, "启用 "+o.Name)
+		if !ok {
+			t.Fatalf("no row of %s: %q", o.Name, tt.Texts())
+		}
+		tt.RightClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+		if err := tt.ChooseMenuItem("删除"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if _, ok := tt.AccessByRole(ui.RoleSwitch, "启用 "+o.Name); ok || len(r.confirms) != 0 || len(f.OverrideList()) != len(list) {
+			t.Fatalf("before the undo time: confirms %q, texts %q, %d entries", r.confirms, tt.Texts(), len(f.OverrideList()))
+		}
+	}
+
+	remove()
+	e.UndoLast()
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleSwitch, "启用 "+o.Name); !ok || len(f.OverrideList()) != len(list) {
+		t.Fatalf("after 撤销: %q, %+v", tt.Texts(), f.OverrideList())
+	}
+	e.FlushUndo()
+	if !e.WaitUndo(time.Second) || len(f.OverrideList()) != len(list) {
+		t.Fatalf("taken back, yet deleted: %+v", f.OverrideList())
+	}
+
+	remove()
+	e.FlushUndo()
+	if !e.WaitUndo(time.Second) || len(f.OverrideList()) != len(list)-1 {
+		t.Fatalf("after: %+v", f.OverrideList())
+	}
+}
+
+// Looking at a subscription's choice on a phone while an override's deletion
+// may still be undone saves nothing, and leaves the deletion undoable.
+func TestPhoneSelectionKeepsUndo(t *testing.T) {
+	f := fake.NewInstant()
+	e, r := testEnv(f)
+	p := New(e)
+	list := f.OverrideList()
+	o := list[len(list)-1]
+	s := f.Subscriptions()[0]
+	s.Overrides = []string{o.ID}
+	if err := f.EditSubscription(s); err != nil {
+		t.Fatal(err)
+	}
+	p.deleteOverride(o)
+	p.pushSelection(s, p.overrides())
+	p.sub.back()
+	if !e.CanUndo() || len(f.OverrideList()) != len(list) || len(r.toasts) != 0 {
+		t.Fatalf("left as it was: undo %v, %d overrides, toasts %q", e.CanUndo(), len(f.OverrideList()), r.toasts)
 	}
 }

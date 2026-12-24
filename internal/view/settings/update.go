@@ -218,7 +218,7 @@ func (p *Page) CheckAppUpdate(quiet bool, found func(version string)) {
 			if found != nil {
 				found(up.Version())
 			}
-		} else if e.Phone {
+		} else if e.Mobile {
 			p.toast = i18n.Tf("有新版本 %s，点击「下载并安装」更新", up.Version())
 		} else {
 			p.toast = i18n.Tf("有新版本 %s，点击「下载并重启」安装", up.Version())
@@ -268,30 +268,23 @@ func (p *Page) InstallAppUpdate() {
 }
 
 // updateRows draws the 应用更新 rows of 关于.
-func (p *Page) updateRows(c *ui.Context, t *ui.Theme, s model.Settings) {
+func (p *Page) updateRows(c *ui.Context, _ *ui.Theme, s model.Settings) {
 	e := p.e
 	p.mu.Lock()
 	u := p.update
 	p.mu.Unlock()
 	if !p.upd.Enabled() {
 		e.Kit.Row(c, i18n.T("应用更新"), i18n.T("此版本未配置更新源"), func() {
-			ui.Button(c, i18n.T("检查更新")).Disabled(true).Tooltip(i18n.T("这个构建没有更新源，无法自动更新"))
+			cardButton(c, i18n.T("检查更新"), true, nil)
 		})
 		return
 	}
-	desc := i18n.T("每天启动时自动检查一次")
-	if s.DisableUpdateCheck {
-		desc = i18n.T("不会自动检查，可随时手动检查")
-	}
+	desc := ""
 	switch {
 	case u.installed:
 		desc = i18n.T("新版本已下载，重新打开澜流后生效")
 	case u.installing:
-		if u.total > 0 {
-			desc = i18n.Tf("正在下载 %s，%d%%", u.found.Version(), u.done*100/u.total)
-		} else {
-			desc = i18n.Tf("正在下载 %s…", u.found.Version())
-		}
+		desc = downloadingText(u)
 	case u.found != nil:
 		desc = i18n.Tf("有新版本 %s，当前为 %s", u.found.Version(), AppVersion())
 	case u.checking:
@@ -299,34 +292,50 @@ func (p *Page) updateRows(c *ui.Context, t *ui.Theme, s model.Settings) {
 	}
 	e.Kit.Row(c, i18n.T("应用更新"), desc, func() {
 		ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Justify(ui.End).Children(func() {
 				if u.found != nil && p.showNotes != nil {
-					ui.Button(c, i18n.T("查看更新内容")).OnClick(p.showNotes)
+					cardButton(c, i18n.T("查看更新内容"), false, p.showNotes)
 				}
 				switch {
 				case u.installed:
-					ui.PrimaryButton(c, i18n.T("重新启动")).OnClick(p.RelaunchForUpdate)
+					env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("重新启动"), OnClick: p.RelaunchForUpdate})
 				case u.installing:
-					v := -1.0
-					if u.total > 0 {
-						v = float64(u.done) / float64(u.total)
-					}
-					ui.Progress(c, v).Width(160).Label(i18n.T("下载更新"))
+					env.Progress(c, downloaded(u), i18n.T("下载更新")).Width(160)
 				case u.found != nil:
-					ui.PrimaryButton(c, i18n.T("下载并重启")).OnClick(p.InstallAppUpdate)
+					env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("下载并重启"), OnClick: p.InstallAppUpdate})
 				default:
 					if u.checking {
-						ui.Spinner(c).Size(14, 14).Label(i18n.T("正在检查更新"))
+						env.Spinner(c, 14, i18n.T("正在检查更新"))
 					}
-					ui.Button(c, i18n.T("检查更新")).Disabled(u.checking).OnClick(func() { p.CheckAppUpdate(false, nil) })
+					cardButton(c, i18n.T("检查更新"), u.checking, func() { p.CheckAppUpdate(false, nil) })
 				}
 			})
 			if u.err != "" {
-				ui.Text(c, u.err).FontSize(11).TextColor(t.Danger).MaxWidth(320).TextAlign(ui.End)
+				errorText(c, u.err).MaxWidth(320).TextAlign(ui.End)
 			}
 		})
 	})
-	p.switchRow(c, i18n.T("自动检查更新"), i18n.T("每天启动时检查一次，有新版本时提示"), !s.DisableUpdateCheck, func(on bool) {
+	p.autoCheckRow(c, s)
+}
+
+// downloadingText says which version is on its way, and how far.
+func downloadingText(u updateState) string {
+	if u.total > 0 {
+		return i18n.Tf("正在下载 %s，%d%%", u.found.Version(), u.done*100/u.total)
+	}
+	return i18n.Tf("正在下载 %s…", u.found.Version())
+}
+
+// downloaded is the progress bar's value, -1 while the size is unknown.
+func downloaded(u updateState) float64 {
+	if u.total > 0 {
+		return float64(u.done) / float64(u.total)
+	}
+	return -1
+}
+
+func (p *Page) autoCheckRow(c *ui.Context, s model.Settings) {
+	p.switchRow(c, i18n.T("自动检查更新"), i18n.T("每天启动时检查一次"), !s.DisableUpdateCheck, func(on bool) {
 		s.DisableUpdateCheck = !on
 		p.save(s, "", nil)
 	})
@@ -334,71 +343,50 @@ func (p *Page) updateRows(c *ui.Context, t *ui.Theme, s model.Settings) {
 
 // phoneUpdateRows draws the Android 应用更新 rows inside 关于: check, download
 // with progress, and tap-to-install via Android's system package installer.
-func (p *Page) phoneUpdateRows(c *ui.Context, t *ui.Theme, s model.Settings) {
+func (p *Page) phoneUpdateRows(c *ui.Context, _ *ui.Theme, s model.Settings) {
 	p.mu.Lock()
 	u := p.update
 	p.mu.Unlock()
 	if !p.upd.Enabled() {
 		return
 	}
-	desc := i18n.T("每天启动时自动检查一次")
-	if s.DisableUpdateCheck {
-		desc = i18n.T("不会自动检查，可随时手动检查")
-	}
 	switch {
 	case u.installing:
-		if u.total > 0 {
-			desc = i18n.Tf("正在下载 %s，%d%%", u.found.Version(), u.done*100/u.total)
-		} else {
-			desc = i18n.Tf("正在下载 %s…", u.found.Version())
-		}
-		ui.Column(c.Key("phone-update-progress")).FillWidth().Padding(10, 12).Gap(8).Children(func() {
-			ui.Text(c, i18n.T("应用更新")).FontSize(15)
-			ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted)
-			v := -1.0
-			if u.total > 0 {
-				v = float64(u.done) / float64(u.total)
-			}
-			ui.Progress(c, v).FillWidth().Label(i18n.T("下载更新"))
+		ui.Column(c.Key("phone-update-progress")).FillWidth().Padding(10, 20).Gap(8).Children(func() {
+			env.Text(c, env.TextBodyStrong, i18n.T("应用更新"))
+			env.Text(c, env.TextCaption, downloadingText(u)).TextColor(env.Tokens(c).Muted)
+			env.Progress(c, downloaded(u), i18n.T("下载更新")).FillWidth()
 		})
 	case u.installed && u.found != nil:
 		infoRow(c, i18n.T("应用更新"), i18n.Tf("新版本 %s 已下载，请在系统弹窗中点击「更新」", u.found.Version()), u.found.Version())
-		if env.ActionRow(c, i18n.T("点击安装"), false, false).Clicked() {
+		if actionRow(c, i18n.T("点击安装"), false, false).Clicked() {
 			p.InstallAppUpdate()
 		}
 	case u.found != nil:
 		infoRow(c, i18n.T("应用更新"), i18n.Tf("有新版本 %s，当前为 %s", u.found.Version(), AppVersion()), u.found.Version())
-		if env.ActionRow(c, i18n.T("下载并安装"), false, false).Clicked() {
+		if actionRow(c, i18n.T("下载并安装"), false, false).Clicked() {
 			p.InstallAppUpdate()
 		}
 	default:
+		infoRow(c, i18n.T("应用更新"), "", "")
+		label := i18n.T("检查更新")
 		if u.checking {
-			desc = i18n.T("正在检查更新…")
+			label = i18n.T("正在检查更新…")
 		}
-		infoRow(c, i18n.T("应用更新"), desc, "")
-		btnLabel := i18n.T("检查更新")
-		if u.checking {
-			btnLabel = i18n.T("正在检查更新…")
-		}
-		if env.ActionRow(c, btnLabel, false, u.checking).Clicked() {
+		if actionRow(c, label, false, u.checking).Clicked() {
 			p.CheckAppUpdate(false, nil)
 		}
 	}
 	if u.found != nil && p.showNotes != nil {
-		if env.ActionRow(c, i18n.T("查看更新内容"), false, false).Clicked() {
+		if actionRow(c, i18n.T("查看更新内容"), false, false).Clicked() {
 			p.showNotes()
 		}
 	}
 	if u.err != "" {
-		ui.Box(c).FillWidth().Padding(8, 12).Children(func() {
-			ui.Text(c, u.err).FontSize(12).TextColor(t.Danger)
-		})
-		if env.ActionRow(c, i18n.T("前往发布页下载…"), false, false).Clicked() {
+		ui.Box(c).FillWidth().Padding(8, 20).Children(func() { errorText(c, u.err) })
+		if actionRow(c, i18n.T("前往发布页下载…"), false, false).Clicked() {
 			_ = mygo.Shell.OpenExternal(repoURL + "/releases/latest")
 		}
 	}
-	p.switchRow(c, i18n.T("自动检查更新"), i18n.T("每天启动时检查一次，有新版本时提示"), !s.DisableUpdateCheck, func(on bool) {
-		s.DisableUpdateCheck = !on
-		p.save(s, "", nil)
-	})
+	p.autoCheckRow(c, s)
 }

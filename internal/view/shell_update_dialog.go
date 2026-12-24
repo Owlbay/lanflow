@@ -11,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/view/env"
@@ -58,36 +57,27 @@ func (s *Shell) openExternal(url string) {
 // MyGo gives a press to the innermost interactive element, and only a
 // press on the strip itself moves the window.
 func (s *Shell) updateBadge(c *ui.Context, version string) {
-	t := c.Theme()
+	tk := env.Tokens(c)
 	tip := i18n.Tf("澜流有新版本 %s，点击查看更新内容", version)
-	btn := ui.ButtonBase(c.Key("sb:new")).Row().Height(18).Padding(0, 8).Radius(999).AlignItems(ui.Center).Shrink(0).
+	btn := ui.ButtonBase(c.Key("sb:new")).Row().Height(18).Padding(0, 8).Radius(env.RadiusFull).AlignItems(ui.Center).Shrink(0).
 		Label(tip).Tooltip(tip).Cursor(ui.CursorPointer).
-		Background(t.Accent).TextColor(t.AccentText)
+		Background(tk.Accent).TextColor(tk.OnAccent)
 	if btn.Hovered() {
-		btn.Background(t.AccentHover)
+		btn.Background(tk.FillHover.Over(tk.Accent))
 	}
 	btn.Children(func() {
-		ui.Text(c, "NEW").FontSize(10).FontWeight(600).SingleLine()
+		env.Text(c, env.TextCode, "NEW").SingleLine()
 	})
 	if btn.Clicked() {
 		s.showUpdateNotes()
 	}
 }
 
-// updateNotesOptions are the Markdown view's options of the notes: links
-// open in the system's browser, images are not loaded (their descriptions
-// show), so opening the dialog asks no third party for anything.
-func (s *Shell) updateNotesOptions() *markdown.Options {
-	if s.updMD == nil {
-		s.updMD = &markdown.Options{
-			OnLink: func(url string) {
-				if webLink(url) {
-					s.openExternal(url)
-				}
-			},
-		}
+// openNotesLink opens a link of the notes in the system's browser.
+func (s *Shell) openNotesLink(url string) {
+	if webLink(url) {
+		s.openExternal(url)
 	}
-	return s.updMD
 }
 
 // webLink reports whether a link of the notes goes to a web or mail
@@ -108,28 +98,28 @@ func (s *Shell) updateDialog(c *ui.Context) {
 		s.updOpen = false
 		return
 	}
-	t := c.Theme()
+	tk := env.Tokens(c)
 	env.Dialog(c, &s.updOpen, env.DialogOptions{Title: i18n.Tf("新版本 %s", info.Version), Width: 520}, func() {
-		ui.Text(c, i18n.Tf("当前为 %s", currentAppVersion())).FontSize(12).TextColor(t.TextMuted).Shrink(0)
+		env.Text(c, env.TextCaption, i18n.Tf("当前为 %s", currentAppVersion())).TextColor(tk.Muted).Shrink(0)
 		if strings.TrimSpace(info.Notes) == "" {
-			ui.Text(c, i18n.T("这个版本没有附更新说明，可在发布页查看。")).FontSize(13).TextColor(t.TextMuted).Shrink(0)
+			env.Text(c, env.TextBody, i18n.T("没有更新说明")).TextColor(tk.Muted).Shrink(0)
 		} else {
 			// Taller notes scroll; the buttons stay in view.
 			ui.Scroll(c.Key("upd:notes")).Grow(1).MinHeight(0).Shrink(1).Children(func() {
-				markdown.View(c, info.Notes, s.updateNotesOptions())
+				env.Markdown(c, info.Notes, s.openNotesLink)
 			})
 		}
 		if info.Err != "" {
-			ui.Text(c, info.Err).FontSize(12).TextColor(t.Danger).Shrink(0)
+			env.ErrorText(c, info.Err).Shrink(0)
 		}
 	}, func() {
 		s.dialogFooter(c, func() {
 			release := settings.ReleasePageURL(info.Version)
-			if env.DialogButton(ui.Button(c, i18n.T("前往发布页")), s.opts.Phone).Tooltip(release).Clicked() {
+			if s.footButton(c, env.Btn{Kind: env.Secondary, Label: i18n.T("前往发布页")}).Tooltip(release).Clicked() {
 				s.openExternal(release)
 			}
 			ui.Spacer(c)
-			if env.DialogButton(ui.Button(c, i18n.T("稍后")), s.opts.Phone).Clicked() {
+			if s.footButton(c, env.Btn{Kind: env.Secondary, Label: i18n.T("稍后")}).Clicked() {
 				s.updOpen = false
 			}
 			switch {
@@ -139,24 +129,24 @@ func (s *Shell) updateDialog(c *ui.Context) {
 					v = float64(info.Done) / float64(info.Total)
 					label = i18n.Tf("正在下载 %d%%", info.Done*100/info.Total)
 				}
-				ui.Progress(c, v).Width(120).Label(i18n.T("下载更新"))
-				ui.Text(c, label).FontSize(12).FontFeatures("tnum").SingleLine()
-			case info.Installed && s.env.Phone:
+				env.Progress(c, v, i18n.T("下载更新")).Width(120)
+				env.Num(c, env.TextCaption, label).SingleLine()
+			case info.Installed && s.env.Mobile:
 				// Android: hand the downloaded APK to the system installer
 				// again, as 关于's 点击安装 does.
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("点击安装")), s.opts.Phone).Clicked() {
+				if s.footButton(c, env.Btn{Label: i18n.T("点击安装")}).Clicked() {
 					page.InstallAppUpdate()
 				}
 			case info.Installed:
-				if env.DialogButton(ui.PrimaryButton(c, i18n.T("重新启动")), s.opts.Phone).Clicked() {
+				if s.footButton(c, env.Btn{Label: i18n.T("重新启动")}).Clicked() {
 					page.RelaunchForUpdate()
 				}
 			default:
 				label := i18n.T("下载并重启")
-				if s.env.Phone {
+				if s.env.Mobile {
 					label = i18n.T("下载并安装")
 				}
-				if env.DialogButton(ui.PrimaryButton(c, label), s.opts.Phone).Clicked() {
+				if s.footButton(c, env.Btn{Label: label}).Clicked() {
 					page.InstallAppUpdate()
 				}
 			}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 
@@ -95,7 +96,10 @@ type aggEditor struct {
 	dlg aggDialogs
 
 	templates []model.AggregateTemplate // 我的模板
-	tplErr    string
+	// tplGone are the IDs of the templates whose deletion is done, which a
+	// list read before still has. It outlives the editor.
+	tplGone *sync.Map
+	tplErr  string
 
 	saving     bool
 	err        string
@@ -117,7 +121,11 @@ type aggEditor struct {
 // is nil, else the stored one (its spec is read in the background).
 func (p *Page) openAggregate(sub *model.Subscription) {
 	d := &p.agg
-	*d = aggEditor{open: true, session: d.session + 1, use: !p.e.API.Status().HasSubscriptions, view: aggViewGraph,
+	gone := d.tplGone
+	if gone == nil {
+		gone = &sync.Map{}
+	}
+	*d = aggEditor{open: true, tplGone: gone, session: d.session + 1, use: !p.e.API.Status().HasSubscriptions, view: aggViewGraph,
 		sections: map[string]bool{"sources": true, "nodes": true, "groups": true}, cats: map[string]bool{profile.AggCatCore: true},
 		groupOpen: map[string]bool{}, memberQ: map[string]string{}, ruleType: model.AggRuleDomainSuffix}
 	p.loadTemplates()
@@ -125,6 +133,7 @@ func (p *Page) openAggregate(sub *model.Subscription) {
 		d.name = i18n.T("聚合订阅")
 		d.auto = autoIndex(12)
 		d.fillSpec(profile.DefaultAggregateSpec())
+		d.spec.Lang = i18n.Lang() // from here on, though the interface's may change
 		// One card of each kind to fill in; the empty ones are left out.
 		d.addSource(model.AggSourceURL)
 		d.addSource(model.AggSourceYAML)
@@ -176,6 +185,55 @@ func (p *Page) loadTemplates() {
 			p.agg.tplErr = err.Error()
 		}
 	})
+}
+
+// templateKey names a template whose deletion can be taken back.
+func templateKey(id string) string { return "aggtpl:" + id }
+
+// myTemplates are the user's templates without the deleted ones.
+func (p *Page) myTemplates() []model.AggregateTemplate {
+	d := &p.agg
+	out := make([]model.AggregateTemplate, 0, len(d.templates))
+	for _, t := range d.templates {
+		if _, gone := d.tplGone.Load(t.ID); !gone && !p.e.Undoing(templateKey(t.ID)) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// deleteTemplate deletes a template, which 撤销 brings back.
+func (p *Page) deleteTemplate(t model.AggregateTemplate) {
+	gone := p.agg.tplGone
+	p.e.Undoable(env.Undo{
+		Key:   templateKey(t.ID),
+		Title: i18n.Tf("已删除「%s」", t.Name),
+		Commit: func() error {
+			err := p.e.API.DeleteAggregateTemplate(t.ID)
+			if err == nil {
+				gone.Store(t.ID, true)
+			}
+			return err
+		},
+	})
+}
+
+// leaveEditor closes the editor, asking first when there are unsaved
+// changes.
+func (p *Page) leaveEditor() {
+	d := &p.agg
+	switch {
+	case d.saving:
+	case d.loading || d.contents() == d.opened:
+		d.open = false
+	default:
+		session := d.session
+		p.e.Confirm(i18n.T("放弃修改？"), "", i18n.T("放弃"), true, func() {
+			if p.agg.session == session {
+				p.agg.open = false
+			}
+		})
+	}
 }
 
 // fillSpec loads a stored spec into the form.
@@ -532,14 +590,14 @@ func (d *aggEditor) removeRelay(i int) {
 
 // relayMenu fills the menu of 添加中转组.
 func (d *aggEditor) relayMenu(m *ui.Menu) {
-	for _, preset := range profile.AggRelayPresets {
-		if m.Item(preset.Name).Chosen() {
+	for _, preset := range profile.AggRelayPresets(d.spec.Lang) {
+		if env.Item(m, preset.Name).Chosen() {
 			d.spec.Relays = append(d.spec.Relays, preset)
 		}
 	}
 	m.Separator()
-	if m.Item(i18n.T("自定义名称")).Chosen() {
-		d.spec.Relays = append(d.spec.Relays, model.AggregateRelay{Name: "🔗 " + i18n.T("中转")})
+	if env.Item(m, i18n.T("自定义名称")).Chosen() {
+		d.spec.Relays = append(d.spec.Relays, model.AggregateRelay{Name: profile.AggRelayName(d.spec.Lang)})
 	}
 }
 
@@ -575,12 +633,12 @@ func (d *aggEditor) applyTemplate(id string) {
 	d.spec.Template = id
 }
 
-// applyMyTemplate replaces everything but the sources with a template of
-// the user's own.
+// applyMyTemplate replaces everything but the sources and the language
+// with a template of the user's own.
 func (d *aggEditor) applyMyTemplate(t model.AggregateTemplate) {
 	spec := profile.UpgradeAggregateSpec(t.Spec).Clone()
 	spec.Sources = nil
-	spec.Hidden, spec.NodeOrder = d.spec.Hidden, d.spec.NodeOrder
+	spec.Lang, spec.Hidden, spec.NodeOrder = d.spec.Lang, d.spec.Hidden, d.spec.NodeOrder
 	spec.Template = "my:" + t.ID
 	d.spec = spec
 	d.listenOn = spec.ListenBase > 0
@@ -589,7 +647,8 @@ func (d *aggEditor) applyMyTemplate(t model.AggregateTemplate) {
 	}
 }
 
-// groupLabel is how the editor names group g.
+// groupLabel is how the editor names group g among the modules, in the
+// interface's language; in the profile it is profile.AggGroupName.
 func groupLabel(g model.AggregateGroup) string {
 	if g.Name != "" {
 		return g.Name
@@ -600,11 +659,30 @@ func groupLabel(g model.AggregateGroup) string {
 	return g.ID
 }
 
+// moduleMeta is the line under a module's name: what it covers, its group's
+// type and the number of rule sets. A description that is empty, or that says
+// no more than the name shown (Netflix in English), is left out.
+func moduleMeta(m profile.AggregateModule, g model.AggregateGroup) string {
+	var parts []string
+	name := g.Name
+	if name == "" {
+		name = i18n.T(m.Label)
+	}
+	if m.Desc != "" && i18n.T(m.Desc) != name {
+		parts = append(parts, i18n.T(m.Desc))
+	}
+	parts = append(parts, typeLabel(profile.AggGroupType(g)))
+	if n := len(profile.AggGroupRules(g)); n > 0 {
+		parts = append(parts, i18n.Tf("%d 规则集", n))
+	}
+	return strings.Join(parts, " · ")
+}
+
 // targetChoices are the targets a custom rule can have: the spec's groups,
-// DIRECT and REJECT, as labels and IDs.
+// by the names the profile has, DIRECT and REJECT, as labels and IDs.
 func (d *aggEditor) targetChoices() (labels, ids []string) {
 	for _, g := range d.spec.Groups {
-		labels, ids = append(labels, groupLabel(g)), append(ids, g.ID)
+		labels, ids = append(labels, profile.AggGroupName(g, d.spec.Lang)), append(ids, g.ID)
 	}
 	return append(labels, "DIRECT", "REJECT"), append(ids, "DIRECT", "REJECT")
 }
@@ -815,7 +893,8 @@ func (p *Page) previewAggregate() {
 }
 
 // saveAggregate builds, checks and stores the subscription; the editor
-// closes when it worked.
+// closes when it worked. The list then shows that, and the editor why it did
+// not: a notification only tells what is out of sight.
 func (p *Page) saveAggregate() {
 	d := &p.agg
 	spec := d.fullSpec()
@@ -823,6 +902,7 @@ func (p *Page) saveAggregate() {
 		d.err = msg
 		return
 	}
+	p.e.FlushUndo()
 	d.err, d.saving = "", true
 	rec, use, session := d.record(), d.use && d.id == "", d.session
 	var saved model.Subscription
@@ -834,20 +914,26 @@ func (p *Page) saveAggregate() {
 		}
 		return err
 	}, func(err error) {
-		if p.agg.session != session {
-			return
+		d := &p.agg
+		same := d.session == session // else another is being edited by now
+		if same {
+			d.saving = false
+			if err != nil {
+				d.err = err.Error()
+			} else {
+				d.open = false
+			}
 		}
-		p.agg.saving = false
-		if err != nil {
-			p.agg.err = err.Error()
-			return
-		}
-		p.agg.open = false
-		if startErr != nil {
+		switch {
+		case err != nil:
+			if !same || !p.shown || d.phone.choice != nil || d.dlg.open() { // the editor's own is not in sight
+				p.e.Toast(i18n.Tf("保存「%s」失败：%s", rec.Name, err), true)
+			}
+		case startErr != nil:
 			p.e.Toast(importedNotStarted(saved.Name, startErr), true)
-			return
+		case !p.shown:
+			p.e.Toast(i18n.Tf("已保存「%s」", saved.Name), false)
 		}
-		p.e.Toast(i18n.Tf("已导入澜流：「%s」", saved.Name), false)
 	})
 }
 
@@ -867,25 +953,30 @@ func (p *Page) aggregateView(c *ui.Context) {
 	w, _ := c.Size()
 	two := w <= 0 || w >= aggTwoColumns
 	k.Header(c, title, d.name, func() {
+		tools := env.Tools{Buttons: []env.Btn{{Label: i18n.T("取消"), Disabled: d.saving, OnClick: p.leaveEditor}}}
 		if !two {
-			ui.Segmented(c.Key("agg-narrow"), &d.narrow, i18n.T("配置"), i18n.T("预览")).Label(i18n.T("显示"))
+			tools.Left = func() {
+				env.Segment(c.Key("agg-narrow"), []string{i18n.T("配置"), i18n.T("预览")}, d.narrow, func(i int) {
+					d.narrow = i
+					c.Invalidate()
+				}).Label(i18n.T("显示"))
+			}
 		}
-		if ui.Button(c, i18n.T("取消")).Disabled(d.saving).Clicked() {
-			d.open = false
-		}
+		env.HeaderTools(c, tools)
 	})
 	if d.loading {
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Spinner(c).Size(16, 16).Label(i18n.T("正在读取…"))
+			env.Spinner(c, env.Sizes(c).Icon, i18n.T("正在读取…"))
 		})
 		return
 	}
-	ui.Row(c.Key(d.session)).Grow(1).Shrink(1).Basis(0).Padding(0, 24, 16, 24).Gap(16).AlignItems(ui.Stretch).Children(func() {
+	pad := env.Sizes(c).PagePad
+	ui.Row(c.Key(d.session)).Grow(1).Shrink(1).Basis(0).Padding(0, pad, 16, pad).Gap(16).AlignItems(ui.Stretch).Children(func() {
 		if two || d.narrow == 0 {
 			p.aggLeft(c, subs)
 		}
 		if two || d.narrow == 1 {
-			p.aggRight(c, subs)
+			p.aggRight(c, subs, two)
 		}
 	})
 	p.aggDialogs(c, subs)
@@ -894,18 +985,15 @@ func (p *Page) aggregateView(c *ui.Context) {
 // aggPanel draws one of the two rounded columns: a header row, a
 // scrolling body and a footer of buttons.
 func aggPanel(c *ui.Context, key string, grow float32, header, body, footer func()) {
-	t := c.Theme()
-	ui.Column(c.Key(key)).Grow(grow).Basis(0).Shrink(1).MinWidth(0).Radius(12).Background(t.Surface).
-		Border(1, t.Border.Alpha(0.65)).Clip().Children(func() {
+	k := env.Tokens(c)
+	env.Card(c.Key(key)).Grow(grow).Basis(0).Shrink(1).MinWidth(0).Clip().Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(12).MinHeight(52).Shrink(0).Children(header)
 		ui.Scroll(c.Key(key + "-scroll")).Grow(1).Shrink(1).Basis(0).Children(func() {
 			ui.Column(c).Gap(8).Padding(0, 12, 12, 12).Children(body)
 		})
 		if footer != nil {
-			// The same height whatever its buttons are: a primary one, with
-			// no border, is lower, and the two panels' lines would not meet.
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Padding(10, 12).MinHeight(52).Shrink(0).
-				BorderWidth(1, 0, 0, 0).BorderColor(t.Border.Alpha(0.5)).Children(footer)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Wrap().Padding(10, 12).MinHeight(52).Shrink(0).
+				BorderWidth(1, 0, 0, 0).BorderColor(k.Hair).Children(footer)
 		}
 	})
 }

@@ -143,7 +143,7 @@ func TestLeakCheckTUNAllClear(t *testing.T) {
 	if dns := itemByName(lk.Items, "DNS"); dns.Status != model.LeakOK || !strings.Contains(dns.Detail, "Fake-IP") {
 		t.Fatalf("DNS item = %+v", dns)
 	}
-	if v6 := itemByName(lk.Items, "IPv6"); v6.Status != model.LeakOK || !strings.Contains(v6.Detail, "2606:4700::1") {
+	if v6 := itemByName(lk.Items, "IPv6"); v6.Status != model.LeakOK || !strings.Contains(v6.Summary, "2606:4700::1") {
 		t.Fatalf("IPv6 item = %+v", v6)
 	}
 	// The STUN-mapped address is the proxied exit: UDP goes through TUN.
@@ -328,8 +328,8 @@ func TestLeakJudgementsWebRTC(t *testing.T) {
 		{"nothing to compare with", webrtcProbe{path: plainV6, seen: addrs("9.9.9.9")}, unknown, "没有取得代理出口", ""},
 		{"own ipv6", webrtcProbe{path: plainV6, own: own, exit: exit, seen: addrs("2001:db8:1:2::1")}, warn, "暴露真实 IP", ""},
 		{"a temporary ipv6 address of the same /64", webrtcProbe{path: plainV6, own: own, exit: exit, seen: addrs("2001:db8:1:2:aaaa::9")}, warn, "暴露真实 IP", ""},
-		{"ipv6 against an ipv4 exit", webrtcProbe{path: oursV6, own: own, exit: exit, seen: addrs("2606:4700::9")}, unknown, "地址类型不同", "203.0.113.9"},
-		{"ipv4 against an ipv6 exit", webrtcProbe{path: oursV6, own: own, exit: leakExit{addrs: addrs("2606:4700::9")}, seen: addrs("203.0.113.9")}, unknown, "地址类型不同", ""},
+		{"ipv6 against an ipv4 exit", webrtcProbe{path: oursV6, own: own, exit: exit, seen: addrs("2606:4700::9")}, unknown, "地址类型不同", "2606:4700::9"},
+		{"ipv4 against an ipv6 exit", webrtcProbe{path: oursV6, own: own, exit: leakExit{addrs: addrs("2606:4700::9")}, seen: addrs("203.0.113.9")}, unknown, "地址类型不同", "203.0.113.9"},
 		{"each family against its own", webrtcProbe{path: oursV6, own: own, exit: leakExit{addrs: addrs("2606:4700::9", "203.0.113.9")}, seen: addrs("203.0.113.9", "2606:4700::9")}, ok, "经过澜流", ""},
 		{"the worse family counts", webrtcProbe{path: oursV6, own: own, exit: exit, seen: addrs("203.0.113.9", "2001:db8:1:2::1")}, fail, "2001:db8:1:2::1", ""},
 		{"like the exit of before", webrtcProbe{path: oursV6, own: own, exit: old, seen: addrs("203.0.113.9")}, ok, "上次测得的代理出口一致", "本次没有取得"},
@@ -383,8 +383,17 @@ func TestLeakJudgementsDNSCompare(t *testing.T) {
 	}
 	for _, c := range cases {
 		got := dnsCompareItem(c.p)
-		if got.Status != c.want || !strings.Contains(got.Summary, c.summary) || got.Detail == "" || len(got.Rows) != 3*len(c.p.names) {
+		if got.Status != c.want || !strings.Contains(got.Summary, c.summary) || len(got.Rows) != 3*len(c.p.names) {
 			t.Errorf("%s: want %s, got %+v", c.name, c.want, got)
+		}
+		// Only agreeing answers may go without a word, and only when the
+		// core and the public resolver gave the same.
+		differ := false
+		for _, n := range c.p.names {
+			differ = differ || len(n.core) > 0 && len(n.pub) > 0 && !overlaps(n.core, n.pub)
+		}
+		if wantDetail := c.want != model.LeakOK || c.summary == "一致" && differ; (got.Detail != "") != wantDetail {
+			t.Errorf("%s: want a detail %v, got %q", c.name, wantDetail, got.Detail)
 		}
 		if strings.Contains(got.Detail, "相互印证") {
 			t.Errorf("%s: %q", c.name, got.Detail)
@@ -399,6 +408,32 @@ func TestLeakJudgementsDNSCompare(t *testing.T) {
 	timeout := dnsCompareProbe{off, []dnsAnswers{{name: "e.example", core: one, sys: one, pubErr: errors.New("i/o timeout")}}}
 	if got := dnsCompareItem(timeout); !strings.Contains(got.Rows[2].Value, "timeout") {
 		t.Errorf("failed lookups show the reason: %+v", got.Rows)
+	}
+}
+
+// The advice to turn TUN on is only given while it is off, and the agreeing
+// answers need a word only when the core and the public resolver differ.
+func TestLeakDNSCompareAdvice(t *testing.T) {
+	one, two, nine := []string{"1.1.1.1"}, []string{"2.2.2.2"}, []string{"9.9.9.9"}
+	hijack := []dnsAnswers{{name: "c.example", core: one, sys: nine, pub: two, pubDirect: true}}
+	for _, tun := range []bool{false, true} {
+		path := plainV6
+		if tun {
+			path = oursV6
+		}
+		got := dnsCompareItem(dnsCompareProbe{dnsProbe{path: path, intoTUN: tun}, hijack})
+		if got.Status != model.LeakWarn || strings.Contains(got.Detail, "开启 TUN") == tun {
+			t.Errorf("tun %v: %+v", tun, got)
+		}
+		if sysdns.Supported() && !strings.Contains(got.Detail, "自动设置系统 DNS") {
+			t.Errorf("tun %v: no system DNS advice: %q", tun, got.Detail)
+		}
+	}
+	for pub, differ := range map[string]bool{"1.1.1.1": false, "2.2.2.2": true} {
+		got := dnsCompareItem(dnsCompareProbe{dnsProbe{path: plainV6}, []dnsAnswers{{name: "a.example", core: one, sys: one, pub: []string{pub}, pubDirect: true}}})
+		if got.Status != model.LeakOK || (got.Detail != "") != differ {
+			t.Errorf("public %s: %+v", pub, got)
+		}
 	}
 }
 
@@ -466,7 +501,7 @@ func TestLeakJudgementsDNS(t *testing.T) {
 		{"the core gives a real address for the name too", dnsProbe{path: oursV6, fakeIP: true, sysAnswers: one, listenAnswers: one}, model.LeakUnknown, "无法确认"},
 	}
 	for _, c := range cases {
-		if got := dnsLeakItem(c.p); got.Status != c.want || !strings.Contains(got.Summary, c.summary) || got.Detail == "" {
+		if got := dnsLeakItem(c.p); got.Status != c.want || !strings.Contains(got.Summary, c.summary) || (got.Detail == "") != c.p.viaListener() {
 			t.Errorf("%s: want %s, got %+v", c.name, c.want, got)
 		}
 	}

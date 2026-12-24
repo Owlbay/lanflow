@@ -39,7 +39,7 @@ func TestProbeHeaderLongName(t *testing.T) {
 			api := longNames{fake.NewInstant()}
 			s := New(api, Options{Mac: true, Sync: true})
 			t.Cleanup(s.Close)
-			tt := ui.NewTester(s.View, w, MinHeight)
+			tt := newSketchTester(t, s.View, w, MinHeight)
 			s.navigate(env.Probe, "")
 			tt.Frame()
 			// fits checks a control of the header and returns its box.
@@ -61,25 +61,23 @@ func TestProbeHeaderLongName(t *testing.T) {
 				api.ShowProbe(longNode, state)
 				tt.Frame()
 				run := map[fake.ProbeSample]string{fake.ProbeNotRun: "开始检测", fake.ProbeOneAddress: "重新检测", fake.ProbeInProgress: "停止"}[state]
-				sel := fits(ui.RolePopUpButton, i18n.T("出口"))
-				if sel.W > 220.5 || sel.W < 120 {
+				sel := fits(ui.RoleMenuButton, exitButton(tt))
+				if sel.W > 220+2*24+0.5 || sel.W < 120 { // the words, and what is around them
 					t.Errorf("%s at %d: the list of exits is %v wide", lang, w, sel.W)
 				}
-				repBox, setBox, runBox := fits(ui.RoleMenuButton, i18n.T("报告")), fits(ui.RoleButton, i18n.T("检测设置")), fits(ui.RoleButton, i18n.T(run))
-				if sel.X+sel.W > repBox.X || repBox.X+repBox.W > setBox.X || setBox.X+setBox.W > runBox.X {
-					t.Errorf("%s at %d: the header overlaps: %+v %+v %+v %+v", lang, w, sel, repBox, setBox, runBox)
+				moreBox, setBox, runBox := fits(ui.RoleMenuButton, i18n.T("更多")), fits(ui.RoleButton, i18n.T("检测设置")), fits(ui.RoleButton, i18n.T(run))
+				if sel.X+sel.W > setBox.X || setBox.X+setBox.W > moreBox.X || moreBox.X+moreBox.W > runBox.X {
+					t.Errorf("%s at %d: the header overlaps: %+v %+v %+v %+v", lang, w, sel, setBox, moreBox, runBox)
 				}
-				for _, name := range []string{"报告", run} { // their words whole
-					if r, ok := tt.Find(i18n.T(name)); !ok || r.W < textWidth(t, i18n.T(name))-0.5 {
-						t.Errorf("%s at %d: %q is cut: %+v", lang, w, name, r)
-					}
+				if r, ok := tt.Find(i18n.T(run)); !ok || r.W < lineWidth(t, i18n.T(run), 13, 500)-0.5 { // its words whole
+					t.Errorf("%s at %d: %q is cut: %+v", lang, w, run, r)
 				}
 			}
 			press(i18n.T("停止"))
 			if api.Probe().Run.Running {
 				t.Errorf("%s at %d: 停止 did not stop", lang, w)
 			}
-			press(i18n.T("报告"))
+			press(i18n.T("更多"))
 			if err := tt.ChooseMenuItem(i18n.T("复制报告")); err != nil {
 				t.Fatal(err)
 			}
@@ -93,24 +91,22 @@ func TestProbeHeaderLongName(t *testing.T) {
 				t.Errorf("%s at %d: the check did not run", lang, w)
 			}
 			// The whole name is in the tooltip.
-			if a, _ := tt.AccessByRole(ui.RolePopUpButton, i18n.T("出口")); !strings.Contains(a.Description, longNode) {
+			if a, _ := tt.AccessByRole(ui.RoleMenuButton, exitButton(tt)); !strings.Contains(a.Description, longNode) {
 				t.Errorf("%s at %d: the whole name is not said: %+v", lang, w, a)
 			}
 		}
 	}
 }
 
-// textWidth is the width a button's words take uncut.
-func textWidth(t *testing.T, s string) float32 {
-	t.Helper()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Children(func() { ui.Text(c, s).SingleLine() })
-	}, 2000, 100)
-	r, ok := tt.Find(s)
-	if !ok {
-		t.Fatalf("cannot measure %q", s)
+// exitButton is the name of 检测's list of exits: 出口 and the one chosen, cut
+// when that is long.
+func exitButton(tt *ui.Tester) string {
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleMenuButton && strings.HasPrefix(a.Name, i18n.T("出口")+i18n.T("：")) {
+			return a.Name
+		}
 	}
-	return r.W
+	return ""
 }
 
 // TestProbeLeavesRun: coming back to 检测, from another page or from the
@@ -118,9 +114,13 @@ func textWidth(t *testing.T, s string) float32 {
 func TestProbeLeavesRun(t *testing.T) {
 	start := func(phone bool) (*fake.Fake, *Shell, *ui.Tester) {
 		api := fake.NewInstant()
-		s := New(api, Options{Mac: !phone, Phone: phone, Sync: true})
+		s := New(api, Options{Mac: !phone, Mobile: phone, Sync: true})
 		t.Cleanup(s.Close)
-		tt := ui.NewTester(s.View, DefaultWidth, 1600)
+		width := DefaultWidth
+		if phone {
+			width = 390 // wider is a tablet's
+		}
+		tt := ui.NewTester(s.View, width, 1600)
 		s.navigate(env.Probe, "")
 		tt.Frame()
 		return api, s, tt

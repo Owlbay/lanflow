@@ -3,7 +3,9 @@ package view
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -20,12 +22,23 @@ type panelTestHost struct {
 	notes  []string
 	failed []string
 	quits  int
+	oks    []string // success messages asked of runJob
 	extra  []*mygo.MenuItem
+	async  bool // jobs run off the UI thread, as the background process runs them
+	jobs   int  // calls of runJob
 }
 
 func (h *panelTestHost) hostAPI() app.API { return h.api }
 func (h *panelTestHost) mac() bool        { return h.macOS }
-func (h *panelTestHost) runJob(job func() error, _ string) {
+func (h *panelTestHost) runJob(job func() error, okMsg string) {
+	if okMsg != "" {
+		h.oks = append(h.oks, okMsg)
+	}
+	h.jobs++
+	if h.async {
+		go func() { _ = job() }()
+		return
+	}
 	if err := job(); err != nil {
 		h.failed = append(h.failed, err.Error())
 	}
@@ -61,7 +74,7 @@ func TestTrayPanelRendersControlsNodesAndFooter(t *testing.T) {
 	}
 	h, _, tt := newTrayPanelTester(t, api, true)
 
-	for _, want := range []string{"运行中", "127.0.0.1:7890", "内核", "系统代理", "TUN 模式", "规则", "全局", "直连", "节点选择", "我的机场", "终端命令", "反馈", "打开", "退出"} {
+	for _, want := range []string{"已连接", "127.0.0.1:7890", "内核", "系统代理", "TUN 模式", "规则", "全局", "直连", "节点选择", "我的机场", "终端命令", "反馈", "打开", "退出"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in tray panel texts: %q", want, tt.Texts())
 		}
@@ -196,6 +209,135 @@ func TestTrayPanelStoppedAndConsentBanner(t *testing.T) {
 	}
 	_ = p
 }
+
+// TestTrayPanelConnectionStates: the header says what the sidebar and 概览
+// say of the connection (specs/ui-redesign §8.1).
+func TestTrayPanelConnectionStates(t *testing.T) {
+	api := &trayStatusAPI{Fake: fake.NewInstant()}
+	_, _, tt := newTrayPanelTester(t, api, true)
+	for _, tc := range []struct {
+		st   model.Status
+		want []string
+	}{
+		{model.Status{Core: model.CoreStopped}, []string{"未连接", "澜流 Lanflow"}},
+		{model.Status{Core: model.CoreStarting}, []string{"正在连接…", "再点一次可取消"}},
+		{model.Status{Core: model.CoreRunning}, []string{"没有应用走代理"}},
+		{model.Status{Core: model.CoreRunning, TUN: true}, []string{"已连接", "TUN"}},
+		{model.Status{Core: model.CoreError, CoreError: "端口 7890 被占用\n详情"}, []string{"连接失败", "端口 7890 被占用"}},
+		{model.Status{Core: model.CoreMissing}, []string{"连接失败", "未找到内核"}},
+	} {
+		tc.st.HasSubscriptions = true
+		api.st = tc.st
+		tt.Frame()
+		for _, want := range tc.want {
+			if !tt.HasText(want) {
+				t.Errorf("%+v: missing %q in %q", tc.st, want, tt.Texts())
+			}
+		}
+	}
+}
+
+// TestTrayPanelNodesWhileConnecting: until the core runs, the card of the
+// nodes says what the panel's head does, that it connects, and offers no
+// second start.
+func TestTrayPanelNodesWhileConnecting(t *testing.T) {
+	api := &trayStatusAPI{Fake: fake.NewInstant()}
+	_, _, tt := newTrayPanelTester(t, api, true)
+	for _, tc := range []struct {
+		core       model.CoreState
+		connecting bool
+	}{{model.CoreStarting, true}, {model.CoreStopped, false}, {model.CoreError, false}} {
+		api.st = model.Status{Core: tc.core, HasSubscriptions: true}
+		tt.Frame()
+		said := 0
+		for _, s := range tt.Texts() {
+			if s == "正在连接…" {
+				said++
+			}
+		}
+		if (said >= 2) != tc.connecting || said == 1 { // the head's and the card's
+			t.Errorf("%v: 正在连接… is said %d times: %q", tc.core, said, tt.Texts())
+		}
+		if tt.HasText("内核未启动") == tc.connecting || tt.HasText("启动内核") == tc.connecting {
+			t.Errorf("%v: 内核未启动, 启动内核: %q", tc.core, tt.Texts())
+		}
+	}
+}
+
+// TestTrayPanelCancelStart: a second click on the core's tile gives the
+// start up, but not while the core's version is being switched.
+func TestTrayPanelCancelStart(t *testing.T) {
+	api := &trayStatusAPI{Fake: fake.NewInstant(), st: model.Status{Core: model.CoreStarting, HasSubscriptions: true}}
+	api.cancelled = make(chan struct{}, 2)
+	_, p, tt := newTrayPanelTester(t, api, true)
+	p.redraw = nil // the call is off the UI thread
+	if err := tt.Click("内核"); err != nil {
+		t.Fatal(err)
+	}
+	waitCall(t, api.cancelled, "CancelStart")
+	api.download.Active = true
+	tt.Frame()
+	_ = tt.Click("内核")
+	if len(api.cancelled) != 0 || tt.HasText("再点一次可取消") {
+		t.Fatalf("cancelled while switching versions: %q", tt.Texts())
+	}
+}
+
+// TestTrayPanelMenusAndQuietSwitches: the panel draws its menus itself, and
+// a switch that shows its own outcome reports none.
+func TestTrayPanelMenusAndQuietSwitches(t *testing.T) {
+	api := fake.NewInstant()
+	if err := api.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	h, _, tt := newTrayPanelTester(t, api, false)
+	for _, label := range []string{"系统代理", "全局", "内核"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(h.oks) != 0 {
+		t.Fatalf("success messages: %q", h.oks)
+	}
+	if err := tt.Click("复制终端代理命令"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	for _, want := range []string{"bash / zsh", "fish", "PowerShell", "cmd"} {
+		if !tt.HasText(want) {
+			t.Fatalf("no %q in the drawn menu: %q", want, tt.Texts())
+		}
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if err := tt.Click("切换订阅"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	subs := api.Subscriptions()
+	other := subs[len(subs)-1]
+	if err := tt.Click(other.Name); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range api.Subscriptions() {
+		if s.Current != (s.ID == other.ID) {
+			t.Fatalf("current subscription after choosing %q: %+v", other.Name, api.Subscriptions())
+		}
+	}
+}
+
+// trayStatusAPI is the fake with a status the test sets.
+type trayStatusAPI struct {
+	*fake.Fake
+	st       model.Status
+	download model.CoreDownload
+
+	cancelled chan struct{}
+}
+
+func (a *trayStatusAPI) Status() model.Status             { return a.st }
+func (a *trayStatusAPI) CoreDownload() model.CoreDownload { return a.download }
+func (a *trayStatusAPI) CancelStart() error               { a.cancelled <- struct{}{}; return nil }
 
 func TestTrayNodeMetaFormatting(t *testing.T) {
 	groups := map[string]bool{"自动选择": true}
@@ -394,5 +536,249 @@ func TestTrayPanelFixAndUnfixAutoGroup(t *testing.T) {
 	tt.Frame()
 	if g := findAuto(); g.Fixed != "" {
 		t.Fatalf("tray after header unfix: fixed=%q, want empty", g.Fixed)
+	}
+}
+
+// traySlowAPI is the fake whose switches take until release is closed.
+type traySlowAPI struct {
+	*fake.Fake
+	release                                           chan struct{}
+	starts, stops, cancels, captures, proxies, tunned chan struct{}
+	tunChanging                                       atomic.Value // Status.TUNChanging, a string
+}
+
+func newTraySlowAPI() *traySlowAPI {
+	ch := func() chan struct{} { return make(chan struct{}, 8) }
+	return &traySlowAPI{Fake: fake.NewInstant(), release: make(chan struct{}),
+		starts: ch(), stops: ch(), cancels: ch(), captures: ch(), proxies: ch(), tunned: ch()}
+}
+
+func (a *traySlowAPI) slow(called chan struct{}) error {
+	called <- struct{}{}
+	<-a.release
+	return nil
+}
+
+func (a *traySlowAPI) StartCore() error          { return a.slow(a.starts) }
+func (a *traySlowAPI) StopCore() error           { return a.slow(a.stops) }
+func (a *traySlowAPI) CancelStart() error        { a.cancels <- struct{}{}; return nil }
+func (a *traySlowAPI) SetCapture(bool) error     { return a.slow(a.captures) }
+func (a *traySlowAPI) SetSystemProxy(bool) error { return a.slow(a.proxies) }
+func (a *traySlowAPI) SetTUN(on bool) error {
+	if on {
+		a.tunChanging.Store("on")
+	} else {
+		a.tunChanging.Store("off")
+	}
+	defer a.tunChanging.Store("")
+	return a.slow(a.tunned)
+}
+func (a *traySlowAPI) Status() model.Status {
+	st := a.Fake.Status()
+	st.TUNChanging, _ = a.tunChanging.Load().(string)
+	return st
+}
+func (a *traySlowAPI) TUNHelperInstalled() bool { return true }
+
+func waitCall(t *testing.T, called chan struct{}, name string) {
+	t.Helper()
+	select {
+	case <-called:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s was not called", name)
+	}
+}
+
+func newSlowPanel(t *testing.T, api *traySlowAPI) (*panelTestHost, *ui.Tester) {
+	t.Helper()
+	h, p, tt := newTrayPanelTester(t, api, true)
+	h.async, p.redraw = true, nil
+	t.Cleanup(func() { close(api.release) })
+	return h, tt
+}
+
+func trayClick(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	if err := tt.Click(label); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+}
+
+// TestTrayPanelTilesReportState: a tile is a switch, and says whether it is
+// on in more than its color (specs/ui-redesign §10).
+func TestTrayPanelTilesReportState(t *testing.T) {
+	api := &trayStatusAPI{Fake: fake.NewInstant()}
+	_, _, tt := newTrayPanelTester(t, api, true)
+	for _, on := range []bool{false, true} {
+		api.st = model.Status{Core: model.CoreStopped, HasSubscriptions: true}
+		if on {
+			api.st = model.Status{Core: model.CoreRunning, SystemProxy: true, TUN: true, HasSubscriptions: true}
+		}
+		tt.Frame()
+		for _, label := range []string{"内核", "系统代理", "TUN 模式"} {
+			info, ok := tt.AccessByRole(ui.RoleSwitch, label)
+			if !ok || info.Checked != on || info.Mixed {
+				t.Errorf("%s with on=%v: found %v, checked %v, mixed %v", label, on, ok, info.Checked, info.Mixed)
+			}
+		}
+	}
+}
+
+// TestTrayPanelSlowSwitches: on its way a switch says so, and a click does
+// not call again (specs/ui-redesign §8.1).
+func TestTrayPanelSlowSwitches(t *testing.T) {
+	api := newTraySlowAPI()
+	if err := api.Fake.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	was := api.Settings()
+	next := was
+	next.CaptureEnabled = true
+	if err := api.UpdateSettings(was, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.SaveCaptureSettings(model.CaptureSettings{Domains: []string{"example.com"}, Acknowledged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.Fake.SetCapture(true); err != nil {
+		t.Fatal(err)
+	}
+	// The proxy's tile has a tooltip of its own, as TUN's always has.
+	was = api.Settings()
+	next = was
+	next.GlobalShortcut = "CmdOrCtrl+Shift+S"
+	if err := api.UpdateSettings(was, next); err != nil {
+		t.Fatal(err)
+	}
+	_, tt := newSlowPanel(t, api)
+	st := api.Status()
+	for _, tc := range []struct {
+		label, value string
+		called       chan struct{}
+	}{
+		{"HTTPS 解密", "正在关闭…", api.captures},
+		{"系统代理", turningNote(turningTo(!st.SystemProxy)), api.proxies},
+		{"TUN 模式", turningNote(turningTo(!st.TUN)), api.tunned},
+	} {
+		role := func() (ui.AccessInfo, bool) { return tt.AccessByRole(ui.RoleSwitch, tc.label) }
+		// by its place: the capture row's text has the switch's name
+		press := func() {
+			info, ok := role()
+			if !ok {
+				t.Fatalf("no %s switch: %q", tc.label, tt.Texts())
+			}
+			tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+			tt.Frame()
+		}
+		press()
+		waitCall(t, tc.called, tc.label)
+		press()
+		time.Sleep(20 * time.Millisecond) // a second call would be under way
+		if len(tc.called) != 0 {
+			t.Errorf("%s: called again on its way", tc.label)
+		}
+		if info, ok := role(); !ok || !info.Mixed || info.Value != tc.value {
+			t.Errorf("%s: found %v, mixed %v, reads %q, want %q", tc.label, ok, info.Mixed, info.Value, tc.value)
+		} else if tc.label != "HTTPS 解密" && info.Description != tc.value { // which writes it beside the switch
+			t.Errorf("%s: its tooltip is %q, want %q", tc.label, info.Description, tc.value)
+		}
+	}
+}
+
+// TestTrayPanelSlowSwitchWhileCoreStarts: the system proxy starts a stopped
+// core first; its tile, on its way, is not shown as out of use meanwhile. The
+// tooltips are the tiles' own again once there is an outcome.
+func TestTrayPanelSlowSwitchWhileCoreStarts(t *testing.T) {
+	api := &trayStatusAPI{Fake: fake.NewInstant(), st: model.Status{Core: model.CoreStarting, HasSubscriptions: true}}
+	was := api.Settings()
+	next := was
+	next.GlobalShortcut = "CmdOrCtrl+Shift+S"
+	if err := api.UpdateSettings(was, next); err != nil {
+		t.Fatal(err)
+	}
+	_, p, tt := newTrayPanelTester(t, api, true)
+	on := true
+	for _, tc := range []struct {
+		label, tip string
+		turn       func(turning bool)
+	}{
+		{"系统代理", "CmdOrCtrl+Shift+S", func(turning bool) {
+			if p.pendingProxy = nil; turning {
+				p.pendingProxy = &on
+			}
+		}},
+		{"TUN 模式", "接管系统全部流量", func(turning bool) {
+			if api.st.TUNChanging = ""; turning {
+				api.st.TUNChanging = "on"
+			}
+		}},
+	} {
+		for _, turning := range []bool{false, true, false} {
+			tip := tc.tip
+			if turning {
+				tip = "正在开启…"
+			}
+			tc.turn(turning)
+			tt.Frame()
+			info, ok := tt.AccessByRole(ui.RoleSwitch, tc.label)
+			if !ok || info.Disabled == turning || info.Mixed != turning || info.Description != tip {
+				t.Errorf("%s, turning %v: found %v, disabled %v, mixed %v, tooltip %q, want %q",
+					tc.label, turning, ok, info.Disabled, info.Mixed, info.Description, tip)
+			}
+		}
+	}
+}
+
+// TestTrayPanelCancelsItsOwnStart: a start asked for here is cancelled by the
+// next click, also while the status still says stopped, and the one after
+// that starts again. The cancel does not wait in the host's queue.
+func TestTrayPanelCancelsItsOwnStart(t *testing.T) {
+	api := newTraySlowAPI()
+	if err := api.Fake.StopCore(); err != nil {
+		t.Fatal(err)
+	}
+	h, tt := newSlowPanel(t, api)
+	trayClick(t, tt, "内核")
+	waitCall(t, api.starts, "StartCore")
+	for _, want := range []string{"正在连接…", "再点一次可取消"} {
+		if !tt.HasText(want) {
+			t.Fatalf("no %q while starting: %q", want, tt.Texts())
+		}
+	}
+	trayClick(t, tt, "内核")
+	waitCall(t, api.cancels, "CancelStart")
+	if h.jobs != 1 || len(api.stops) != 0 {
+		t.Fatalf("jobs %d, stops %d: the cancel went the wrong way", h.jobs, len(api.stops))
+	}
+	if tt.HasText("正在连接…") {
+		t.Fatalf("still connecting after the cancel: %q", tt.Texts())
+	}
+	trayClick(t, tt, "内核")
+	waitCall(t, api.starts, "StartCore again")
+}
+
+// TestTrayPanelNodesCardStart: the card's 启动内核 is the same start as the
+// core's tile's: either shows in the whole panel, and is asked for once.
+func TestTrayPanelNodesCardStart(t *testing.T) {
+	for _, first := range []string{"启动内核", "内核"} {
+		api := newTraySlowAPI()
+		if err := api.Fake.StopCore(); err != nil {
+			t.Fatal(err)
+		}
+		h, tt := newSlowPanel(t, api)
+		trayClick(t, tt, first)
+		waitCall(t, api.starts, "StartCore")
+		if _, ok := tt.AccessByRole(ui.RoleButton, "启动内核"); ok {
+			t.Errorf("after %s: 启动内核 can be clicked again", first)
+		}
+		if info, _ := tt.AccessByRole(ui.RoleSwitch, "内核"); !info.Mixed || !tt.HasText("正在连接…") || !tt.HasText("再点一次可取消") {
+			t.Errorf("after %s: mixed %v, %q", first, info.Mixed, tt.Texts())
+		}
+		trayClick(t, tt, "内核")
+		waitCall(t, api.cancels, "CancelStart")
+		if h.jobs != 1 {
+			t.Errorf("after %s: %d jobs, want the start alone", first, h.jobs)
+		}
 	}
 }
