@@ -125,14 +125,15 @@ func (p *Page) View(c *ui.Context) {
 			})
 		})
 		z := env.Sizes(c)
+		if p.tab == tabOverview {
+			p.overviewTab(c, st)
+			return
+		}
 		ui.Column(c).Grow(1).Padding(0, z.PagePad, 20, z.PagePad).Clip().Children(func() {
-			switch p.tab {
-			case tabConn:
+			if p.tab == tabConn {
 				p.sitesSection(c, st.Core == model.CoreRunning)
-			case tabDNS:
+			} else {
 				p.dnsSection(c, st.Core == model.CoreRunning)
-			default:
-				p.overviewTab(c, st)
 			}
 		})
 	})
@@ -155,15 +156,16 @@ func (p *Page) tabSegment(c *ui.Context) {
 // the window is too short for it.
 func (p *Page) overviewTab(c *ui.Context, st model.Status) {
 	net := p.e.API.NetInfo()
-	gap := env.Sizes(c).CardGap
-	ui.Scroll(c.Key("overview")).Grow(1).Gap(gap).Children(func() {
+	z := env.Sizes(c)
+	gap := z.CardGap
+	ui.Scroll(c.Key("overview")).Grow(1).Basis(0).MinHeight(0).Padding(0, z.PagePad, z.PagePad, z.PagePad).Gap(gap).Children(func() {
 		main := p.mainRoute()
 		p.chain(c, st, main)
 		ui.Row(c).Gap(gap).AlignItems(ui.Stretch).Shrink(0).Children(func() {
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { p.exitCard(c, st, main) })
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { p.directCard(c, net) })
 		})
-		ui.Row(c).Gap(gap).AlignItems(ui.Start).Shrink(0).Children(func() {
+		ui.Row(c).Gap(gap).AlignItems(ui.Stretch).Shrink(0).Children(func() {
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { p.localSection(c, net) })
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { p.proxySection(c, st) })
 		})
@@ -230,13 +232,6 @@ func placeName(pl *model.Place) string {
 		return pl.City
 	}
 	return pl.Country
-}
-
-func placeText(mac bool, pl *model.Place) string {
-	if pl == nil {
-		return i18n.T("未知")
-	}
-	return env.FlagPrefixFor(mac, pl.Country) + placeName(pl)
 }
 
 func ispText(ep model.EndpointInfo) string {

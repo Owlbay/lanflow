@@ -1001,7 +1001,10 @@ func (s *Shell) View(c *ui.Context) {
 			// scroll positions and focus as the layout changes.
 			content = func(c *ui.Context) ui.Element { return ui.Column(c.Key("phone:" + string(s.page))) }
 		}
-		content(c).Grow(1).Background(k.Bg).Clip().Children(func() {
+		// The clip reaches the window's edge, not what a tablet's system draws
+		// over it: MyGo has what scrolls run on under that.
+		_, _, bottom, _ := c.SafeArea()
+		content(c).Grow(1).Background(k.Bg).Clip().Margin(0, 0, -bottom, 0).Padding(0, 0, bottom, 0).Children(func() {
 			if p := s.getPage(s.page); p != nil {
 				p.View(c)
 			}

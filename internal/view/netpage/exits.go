@@ -64,7 +64,7 @@ func (p *Page) directCard(c *ui.Context, n model.NetInfo) {
 			ip.Tooltip(i18n.Tf("已绑定物理网卡 %s 实测，不经过 TUN", you.BoundIface))
 		}
 		lines(c, func() {
-			line(c, i18n.T("位置"), func() { value(c, placeText(e.Mac, you.Place)) })
+			line(c, i18n.T("位置"), func() { value(c, placeName(you.Place)) })
 			line(c, i18n.T("运营商"), func() { value(c, ispText(*you)) })
 		})
 	})

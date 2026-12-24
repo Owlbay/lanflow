@@ -30,7 +30,10 @@ func (p *Page) localSection(c *ui.Context, n model.NetInfo) {
 				{i18n.T("系统 DNS"), env.Dash(strings.Join(n.DNS, ", "))},
 				{"IPv6", ipv6},
 			} {
-				line(c, kv[0], func() { value(c, kv[1]) })
+				row := line(c, kv[0], func() { value(c, kv[1]) })
+				if env.FormOf(c) == env.FormTablet {
+					row.MinHeight(touchLineHigh) // level with 代理状态 beside it
+				}
 			}
 		})
 	})
@@ -102,6 +105,10 @@ func onOff(on bool) string {
 	return i18n.T("未开启")
 }
 
+// touchLineHigh is the least height of a line of 代理状态 for a finger, with
+// room around its link.
+const touchLineHigh = env.TouchSize + 12
+
 // statusLine is one 代理状态 line: the label, a dot of the kind dot ("" for
 // none), the value and the link to page (with arg) where it is configured;
 // no link when page is "".
@@ -121,7 +128,7 @@ func (p *Page) statusLine(c *ui.Context, k, dot, v string, page env.Page, arg st
 		}
 	})
 	if p.e.Touch {
-		row.MinHeight(env.TouchSize + 12) // with a link or without
+		row.MinHeight(touchLineHigh) // with a link or without
 	}
 }
 
