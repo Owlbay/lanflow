@@ -55,8 +55,11 @@ func infoRow(c *ui.Context, label, desc, value string) {
 	if env.Reveal(row, label) {
 		row.Background(k.AccentSoft)
 	}
+	// A long value leaves the label its width, up to what leaves both room.
+	size, weight := env.TextStyle(c, env.TextBodyStrong)
+	least, _ := c.MeasureText(0, ui.Span{Text: label, Size: size, Weight: weight})
 	row.Children(func() {
-		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(min(least+1, 160)).Children(func() {
 			env.Text(c, env.TextBodyStrong, label)
 			if desc != "" {
 				env.Text(c, env.TextCaption, desc).TextColor(k.Muted)

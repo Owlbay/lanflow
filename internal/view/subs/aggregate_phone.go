@@ -244,7 +244,7 @@ func (p *Page) phoneSearch(c *ui.Context, key string, text *string, placeholder,
 
 // phoneField is a group's row of an input under its label.
 func (p *Page) phoneField(c *ui.Context, label string, input func()) {
-	ui.Column(c.Key("field-"+label)).FillWidth().Gap(4).Padding(8, 16, 10, 16).Children(func() {
+	ui.Column(c.Key("field-"+label)).FillWidth().Gap(4).Padding(8, 20, 10, 20).Children(func() {
 		aggNote(c, label)
 		input()
 	})
@@ -257,7 +257,7 @@ func (p *Page) phoneButton(c *ui.Context, icon, label string) ui.Element {
 
 // phoneOption is a group's row of a switch.
 func (p *Page) phoneOption(c *ui.Context, key, label, desc string, on, disabled bool, flip func()) {
-	ui.Row(c.Key("sw:"+key)).FillWidth().MinHeight(env.Sizes(c).SettingRow).Padding(8, 16).Gap(12).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("sw:"+key)).FillWidth().MinHeight(env.Sizes(c).SettingRow).Padding(8, 16, 8, 20).Gap(12).AlignItems(ui.Center).Children(func() {
 		// The switch says the label to screen readers; a tap on the words
 		// flips it too.
 		words := ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).AlignSelf(ui.Stretch).Justify(ui.Center).

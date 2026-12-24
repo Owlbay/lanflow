@@ -110,21 +110,23 @@ func NavRow(c *ui.Context, k Kit, label, desc, value string) ui.Element {
 	row := tapRow(c.Key("nav:"+label), label).Column().AlignItems(ui.Stretch).Justify(ui.Center).Description(about)
 	return row.Children(func() {
 		k.Row(c, label, desc, func() {
-			if value != "" {
-				RowValue(c, value)
-			}
-			ui.Box(c).TextColor(t.Muted).Shrink(0).Children(func() { k.Icon(c, "chevron", s.IconInline-6) })
+			// One piece, or a value as wide as the row leaves the chevron a line
+			// of its own.
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
+				if value != "" {
+					RowValue(c, value)
+				}
+				ui.Box(c).TextColor(t.Muted).Shrink(0).Children(func() { k.Icon(c, "chevron", s.IconInline-6) })
+			})
 		})
 	})
 }
 
-// rowValueWidth is the most a value takes at a row's end: more, and an iPhone's
-// row has it under its label.
-const rowValueWidth = 128
-
-// RowValue is a value at a row's end, cut where the label needs the room.
+// RowValue is a value at a row's end, as wide as the row leaves it. Kit.Row has
+// it under the label, with the whole row to itself, where the two do not fit;
+// any other row sees to its label's room itself.
 func RowValue(c *ui.Context, value string) ui.Element {
-	return OneLine(c, Num(c, TextBody, value)).TextColor(Tokens(c).Muted).Shrink(1).MaxWidth(rowValueWidth * TextScale(c))
+	return OneLine(c, Num(c, TextBody, value)).TextColor(Tokens(c).Muted).Shrink(1).MinWidth(0)
 }
 
 // ActionRow is a phone's list row that does something: its label in the

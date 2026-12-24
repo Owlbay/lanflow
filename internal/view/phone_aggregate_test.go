@@ -109,6 +109,96 @@ func aggregateTouchTargets(t *testing.T, lang string) {
 	check("my templates")
 }
 
+// TestPhoneAggregateValues: the value at the end of a row of the aggregate
+// editor shows in full, with its chevron beside it, and so does the label.
+func TestPhoneAggregateValues(t *testing.T) { mobileLooks(t, testPhoneAggregateValues) }
+
+func testPhoneAggregateValues(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		i18n.SetLang(lang)
+		api, s, tt := newPhoneSketch(t)
+		aggregatePrep()(t, api, s, tt)
+		tt.SetSize(390, 6000) // all of the page at once
+		press := func(label string) {
+			t.Helper()
+			click(t, tt, label)
+			settleFrames(tt)
+		}
+		// shows checks the rows of label, which have these values.
+		shows := func(label string, values ...string) {
+			t.Helper()
+			var got []string
+			page := layoutOf(tt)
+			for _, row := range page {
+				if !row.tap || row.label != label {
+					continue
+				}
+				var texts []*laidOut
+				var last *laidOut // the chevron
+				for _, e := range page {
+					if e.control != row {
+						continue
+					}
+					last = e
+					if e.text != "" {
+						texts = append(texts, e)
+					}
+				}
+				if len(texts) != 2 {
+					t.Fatalf("%s: %q has the texts %v", lang, label, texts)
+				}
+				name, value := texts[0], texts[1]
+				got = append(got, value.text)
+				for _, e := range texts {
+					var full float32
+					ui.NewTester(func(c *ui.Context) {
+						full, _ = c.MeasureText(0, ui.Span{Text: e.text, Size: 17, Features: "tnum"})
+					}, 100, 100).Frame()
+					if e.cut || e.box.W < full-0.5 {
+						t.Errorf("%s: %q: %v is cut, want %v wide", lang, label, e, full)
+					}
+				}
+				if name.box.X != row.box.X+20 {
+					t.Errorf("%s: %q starts at %v in %v", lang, label, name.box.X, row.box)
+				}
+				if mid := last.box.Y + last.box.H/2; mid < value.box.Y || mid > value.box.Y+value.box.H || last.box.X < value.box.X+value.box.W {
+					t.Errorf("%s: %q: the chevron %+v is not beside %v", lang, label, last.box, value)
+				}
+			}
+			if !slices.Equal(got, values) {
+				t.Errorf("%s: %q shows %q, want %q", lang, label, got, values)
+			}
+		}
+		shows(i18n.T("类型"), i18n.T("订阅链接"), i18n.T("节点链接"), i18n.T("已有订阅"))
+		press(i18n.T("模式"))
+		press(i18n.T("高级模式"))
+		press(i18n.T("自定义分流规则"))
+		shows(i18n.T("类型"), i18n.T("订阅链接"), i18n.T("节点链接"), i18n.T("已有订阅"))
+		kind := i18n.T("规则类型")
+		shows(kind, model.AggRuleDomainSuffix)
+		// The rows of a card, a field's and a switch's too, start at one place.
+		for _, card := range [][]string{{"规则类型", "规则值", "目标代理组"}, {"监听端口", "批量编辑"}} {
+			var at []float32
+			for _, e := range layoutOf(tt) {
+				for _, name := range card {
+					if e.text == i18n.T(name) {
+						at = append(at, e.box.X)
+					}
+				}
+			}
+			if len(at) != len(card) || slices.Min(at) != slices.Max(at) {
+				t.Errorf("%s: the rows %q start at %v", lang, card, at)
+			}
+		}
+		for _, v := range profile.AggregateRuleTypes() {
+			press(kind)
+			press(v)
+			shows(kind, v)
+		}
+	}
+}
+
 // TestPhoneAggregateMenu: a source's ⋯ moves it, the saved order follows;
 // the ⋯ leaves out the moves its place has not; back asks before unsaved
 // changes are lost, and only then.
