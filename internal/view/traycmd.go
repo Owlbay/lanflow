@@ -6,7 +6,6 @@ import (
 	"image/color"
 	_ "image/jpeg" // group icons may be JPEG
 	"image/png"
-	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -27,18 +26,15 @@ type shellCommand = env.ShellCommand
 func shellCommands(port int) []shellCommand { return env.ShellCommands(port) }
 
 // menuIconPNG renders icon bytes (SVG, PNG or JPEG) as a small PNG for a
-// menu item; nil when the data cannot be drawn.
-func menuIconPNG(data []byte, size int, dark bool) []byte {
+// menu item, currentColor in it as fg; nil when the data cannot be
+// drawn.
+func menuIconPNG(data []byte, size int, fg color.Color) []byte {
 	trimmed := bytes.TrimSpace(data)
 	var img image.Image
 	if bytes.HasPrefix(trimmed, []byte("<svg")) || bytes.HasPrefix(trimmed, []byte("<?xml")) {
 		s, err := ui.ParseSVG(trimmed)
 		if err != nil {
 			return nil
-		}
-		fg := color.NRGBA{0, 0, 0, 255}
-		if dark && runtime.GOOS == "windows" {
-			fg = color.NRGBA{255, 255, 255, 255}
 		}
 		img = s.Image(size, size, fg)
 	} else {
@@ -56,14 +52,15 @@ func menuIconPNG(data []byte, size int, dark bool) []byte {
 }
 
 // menuIcon returns the menu icon of a group icon reference, cached by
-// reference; nil while the data is not loaded or cannot be drawn.
-func (tr *tray) menuIcon(ref string) *mygo.MenuIcon {
+// reference and by the menu's colors k; nil while the data is not loaded or cannot be drawn.
+func (tr *tray) menuIcon(ref string, k *env.TokenSet) *mygo.MenuIcon {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return nil
 	}
+	key := groupIconKey{ref, k}
 	tr.mu.Lock()
-	if ic, ok := tr.icons[ref]; ok {
+	if ic, ok := tr.icons[key]; ok {
 		tr.mu.Unlock()
 		return ic
 	}
@@ -73,15 +70,14 @@ func (tr *tray) menuIcon(ref string) *mygo.MenuIcon {
 		return nil
 	}
 	var ic *mygo.MenuIcon
-	dark := tr.t != nil && tr.t.Dark()
-	if pngData := menuIconPNG(data, 32, dark); pngData != nil {
+	if pngData := menuIconPNG(data, 32, color.NRGBA{k.Text.R, k.Text.G, k.Text.B, 255}); pngData != nil {
 		ic, _ = mygo.NewMenuIcon(pngData, false)
 	}
 	tr.mu.Lock()
 	if tr.icons == nil {
-		tr.icons = map[string]*mygo.MenuIcon{}
+		tr.icons = map[groupIconKey]*mygo.MenuIcon{}
 	}
-	tr.icons[ref] = ic // nil too: never retried
+	tr.icons[key] = ic // nil too: never retried
 	tr.mu.Unlock()
 	return ic
 }

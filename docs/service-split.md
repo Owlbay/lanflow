@@ -142,7 +142,7 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
 
 ### 本机接口新增
 
-- 窗口操作（`internal/rpc/windowops.go`，级别 `ui`，agent 一律拒绝，不进 MCP 工具表）：`AttachUI(arg) → {forwarded, pid, split}`、`DetachUI`、`QuitService`、`SetBackground(hidden)`、`SetShortcut(action, acc)`、`CacheUsage`、`CleanCaches`（设置 › 数据的可选接口）。服务端的 `rpc.Host` 由服务进程（`serviceHost`）或单进程（`singleHost`，`split=false`：第二个界面进程直接让单进程窗口显示）实现。
+- 窗口操作（`internal/rpc/windowops.go`，级别 `ui`，agent 一律拒绝，不进 MCP 工具表）：`AttachUI(arg) → {forwarded, pid, split}`、`DetachUI`、`QuitService`、`SetBackground(hidden)`、`SetShortcut(action, acc)`、`TrayDark() → (dark, known)`（菜单栏的深浅，设置里的预览用）、`CacheUsage`、`CleanCaches`（设置 › 数据的可选接口）。服务端的 `rpc.Host` 由服务进程（`serviceHost`）或单进程（`singleHost`，`split=false`：第二个界面进程直接让单进程窗口显示）实现。
 - 服务 → 界面的通知 `{"method":"ui","params":{"cmd":"show|toggle|ask-quit|quit","arg":…}}`。
 - `hello` 的回答增加 `pid`。没有界面连接时服务处于后台节奏（`SetBackground(true)`），界面附着后恢复。
 

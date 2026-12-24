@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/settings"
 	"lanflow/internal/view/trayart"
 )
 
@@ -45,16 +47,17 @@ type tray struct {
 	panelUI       *trayPanel
 	retained      []retainedMenu
 	sig           string
-	look          trayart.Look                       // what the icon shows
-	drawn         string                             // look.key() + ink of the icon set last
-	node          string                             // the main group's current node, for the title
-	title         string                             // text beside the icon (macOS)
-	tip           string                             // notification area tooltip (Windows)
-	tipAt         time.Time                          // last live speed tooltip update
-	icons         map[string]*mygo.MenuIcon          // group icons by reference (traycmd.go)
-	statusIcons   map[model.CoreState]*mygo.MenuIcon // colored status indicator dots
-	panelIcons    map[string]ui.ImageSource          // cached flyout group icons across toggles
-	panelIconFail map[string]bool                    // flyout group icons that failed to decode
+	look          trayart.Look                     // what the icon shows
+	drawn         string                           // look.key() + ink of the icon set last
+	node          string                           // the main group's current node, for the title
+	title         string                           // text beside the icon (macOS)
+	tip           string                           // notification area tooltip (Windows)
+	tipAt         time.Time                        // last live speed tooltip update
+	icons         map[groupIconKey]*mygo.MenuIcon  // group icons (traycmd.go)
+	statusIcons   map[statusIconKey]*mygo.MenuIcon // colored status indicator dots
+	colors        func() *env.TokenSet             // the menu's; replaced in tests (menuTokens)
+	panelIcons    map[string]ui.ImageSource        // cached flyout group icons across toggles
+	panelIconFail map[string]bool                  // flyout group icons that failed to decode
 
 	// The node delays the menu shows: a change of them alone rebuilds the
 	// menu at most every trayDelayGap (refresh).
@@ -63,6 +66,18 @@ type tray struct {
 	delayTimer *time.Timer // the rebuild waiting for the gap to pass
 	closed     bool
 }
+
+// The menu's icons are cached by the colors they are drawn in too.
+type (
+	groupIconKey struct {
+		ref string
+		k   *env.TokenSet
+	}
+	statusIconKey struct {
+		state model.CoreState
+		k     *env.TokenSet
+	}
+)
 
 // retainMenuLocked records old in tr.retained and prunes expired or excess
 // entries so evicted menus can be garbage collected. tr.mu must be held.
@@ -108,6 +123,7 @@ func (s *Shell) StartTray() error {
 		return err
 	}
 	s.tray = tr
+	settings.SetMenuBarDark(tr.barDark)
 	return nil
 }
 
@@ -142,6 +158,57 @@ func startTray(h host) (*tray, error) {
 	}
 	tr.refresh(true)
 	return tr, nil
+}
+
+// barDark reports whether the bar the icon is on is dark; known is false
+// without a tray.
+func (tr *tray) barDark() (dark, known bool) {
+	if tr == nil || tr.t == nil {
+		return false, false
+	}
+	return tr.t.Dark(), true
+}
+
+// menuTokens are the colors for the native menu as it looks now.
+func (tr *tray) menuTokens() *env.TokenSet {
+	switch {
+	case tr.colors != nil:
+		return tr.colors()
+	case tr.t == nil:
+		return env.TokensFor(false, false)
+	}
+	return env.TokensFor(menuDark(runtime.GOOS, tr.t.Dark(), mygo.Theme.IsDark()), mygo.Theme.Preferences().HighContrast)
+}
+
+// menuDark reports whether the native menu is dark: on macOS it has the
+// app's appearance, which the menu bar does not follow; on Linux the panel
+// draws it, in the desktop's.
+func menuDark(goos string, barDark, appDark bool) bool {
+	if goos == "darwin" {
+		return appDark
+	}
+	return barDark
+}
+
+// gnomeTopBar reports whether desktop, XDG_CURRENT_DESKTOP, is GNOME's own
+// shell, whose top bar is dark in the light appearance too. GNOME Classic's is
+// not.
+func gnomeTopBar(desktop string) bool {
+	gnome := false
+	for _, name := range strings.Split(desktop, ":") {
+		switch strings.TrimSpace(name) {
+		case "GNOME":
+			gnome = true
+		case "GNOME-Classic":
+			return false
+		}
+	}
+	return gnome
+}
+
+// iconInk is what the icon is drawn in on a bar the system calls barDark.
+func iconInk(goos, desktop string, barDark bool) trayart.Ink {
+	return trayart.Ink{Windows: goos == "windows", Dark: barDark || goos == "linux" && gnomeTopBar(desktop)}
 }
 
 func (tr *tray) popUpContextMenu() {
@@ -266,7 +333,11 @@ func (tr *tray) refreshMenu(force bool) {
 func (tr *tray) refreshMenuWith(force bool, st model.Status, px model.ProxySnapshot, subs []model.Subscription, acc string, capOn bool) {
 	g, ok := mainGroup(px, st)
 	extra := tr.h.extraItems()
+	k := tr.menuTokens()
 	var sig strings.Builder
+	// The menu's appearance is part of it: macOS builds the menu as it opens,
+	// and nothing says when the app's appearance changed.
+	fmt.Fprintf(&sig, "%p|", k)
 	fmt.Fprintf(&sig, "%s|%v|%v|%s|%s|%s|%s|%s|%v|%d|", st.Core, st.SystemProxy, st.TUN, st.TUNChanging, st.Mode, st.CurrentSubscription, acc, i18n.Lang(), capOn, len(extra))
 	for _, it := range extra {
 		sig.WriteString(it.Label + ";")
@@ -276,7 +347,7 @@ func (tr *tray) refreshMenuWith(force bool, st model.Status, px model.ProxySnaps
 	groups := visibleTrayGroups(px, st)
 	var delays strings.Builder
 	for _, gr := range groups {
-		fmt.Fprintf(&sig, "%s=%s;%s;%v;%s;", gr.Name, gr.Now, gr.Fixed, tr.menuIcon(gr.Icon) != nil, gr.Type)
+		fmt.Fprintf(&sig, "%s=%s;%s;%v;%s;", gr.Name, gr.Now, gr.Fixed, tr.menuIcon(gr.Icon, k) != nil, gr.Type)
 		for _, n := range gr.All {
 			sig.WriteString(n + ",")
 			fmt.Fprintf(&delays, "%d,", px.Proxies[n].Delay)
@@ -428,26 +499,26 @@ func statusMenuLabel(st model.Status) string {
 	}
 }
 
-func (tr *tray) statusIcon(state model.CoreState) *mygo.MenuIcon {
+func (tr *tray) statusIcon(state model.CoreState, k *env.TokenSet) *mygo.MenuIcon {
+	key := statusIconKey{state, k}
 	tr.mu.Lock()
-	ic := tr.statusIcons[state]
+	ic := tr.statusIcons[key]
 	tr.mu.Unlock()
 	if ic != nil {
 		return ic
 	}
-	dark := tr.t != nil && tr.t.Dark()
-	built, err := mygo.NewMenuIcon(trayart.StatusDotPNG(state, dark), false)
+	built, err := mygo.NewMenuIcon(trayart.StatusDotPNG(state, k), false)
 	if err != nil {
 		return nil
 	}
 	tr.mu.Lock()
 	if tr.statusIcons == nil {
-		tr.statusIcons = make(map[model.CoreState]*mygo.MenuIcon, 5)
+		tr.statusIcons = make(map[statusIconKey]*mygo.MenuIcon, 5)
 	}
-	if existing := tr.statusIcons[state]; existing != nil {
+	if existing := tr.statusIcons[key]; existing != nil {
 		ic = existing
 	} else {
-		tr.statusIcons[state] = built
+		tr.statusIcons[key] = built
 		ic = built
 	}
 	tr.mu.Unlock()
@@ -459,10 +530,11 @@ func (tr *tray) statusIcon(state model.CoreState) *mygo.MenuIcon {
 func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subscription, g model.ProxyGroup, hasGroup bool, acc string, extra []*mygo.MenuItem) *mygo.Menu {
 	h := tr.h
 	api := h.hostAPI()
+	k := tr.menuTokens()
 	run := st.Core == model.CoreRunning
 	busy := st.Core == model.CoreStarting || st.Core == model.CoreMissing
 	items := []*mygo.MenuItem{
-		{ID: "status", Label: statusMenuLabel(st), Icon: tr.statusIcon(st.Core), Click: func(*mygo.MenuItem, *mygo.Window) { h.showWindow("") }},
+		{ID: "status", Label: statusMenuLabel(st), Icon: tr.statusIcon(st.Core, k), Click: func(*mygo.MenuItem, *mygo.Window) { h.showWindow("") }},
 	}
 	if runtime.GOOS == "linux" {
 		items = append(items, &mygo.MenuItem{ID: "panel", Label: i18n.T("打开快捷面板…"), Click: func(*mygo.MenuItem, *mygo.Window) { tr.togglePanel() }})
@@ -502,7 +574,7 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 	}
 	if hasGroup {
 		items = append(items,
-			&mygo.MenuItem{Label: trayGroupLabel(g), Disabled: !run, Icon: tr.menuIcon(g.Icon), Submenu: tr.nodeItems(g, px)},
+			&mygo.MenuItem{Label: trayGroupLabel(g), Disabled: !run, Icon: tr.menuIcon(g.Icon, k), Submenu: tr.nodeItems(g, px, k)},
 			&mygo.MenuItem{Label: i18n.T("测试当前组延迟"), Disabled: !run, Click: func(*mygo.MenuItem, *mygo.Window) {
 				name := g.Name
 				h.runJob(func() error { return api.TestGroupDelay(name) }, i18n.Tf("「%s」测速完成", name))
@@ -513,7 +585,7 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 		items = append(items, &mygo.MenuItem{
 			Label:    i18n.T("全部代理组"),
 			Disabled: !run,
-			Submenu:  tr.groupItems(groups, px),
+			Submenu:  tr.groupItems(groups, px, k),
 		})
 	}
 	curSub := i18n.T("无")
@@ -586,29 +658,24 @@ func (tr *tray) modeItems(st model.Status) []*mygo.MenuItem {
 	return out
 }
 
-func delayBadgeColors(delay int, dark bool) (bg, fg string) {
-	switch {
-	case delay < 0 || delay >= 600:
-		if dark {
-			return "#ff453a3d", "#ff6961"
-		}
-		return "#ff3b302e", "#cd2218"
-	case delay >= 300:
-		if dark {
-			return "#ff9f0a3d", "#ffb340"
-		}
-		return "#ff9f0a38", "#b25e00"
-	default:
-		if dark {
-			return "#30d1583d", "#5ae07c"
-		}
-		return "#34c75933", "#188038"
+// delayBadgeColors are a delay's colors as the pages show it (env.ToneOf).
+func delayBadgeColors(delay int, k *env.TokenSet) (bg, fg string) {
+	switch env.DelayKind(delay) {
+	case "green":
+		return cssColor(k.OkSoft), cssColor(k.OkText)
+	case "orange":
+		return cssColor(k.WarnSoft), cssColor(k.WarnText)
+	case "red":
+		return cssColor(k.BadSoft), cssColor(k.BadText)
 	}
+	return cssColor(k.Track), cssColor(k.Muted)
 }
 
-func (tr *tray) nodeItems(g model.ProxyGroup, px model.ProxySnapshot) []*mygo.MenuItem {
+// cssColor writes an opaque color as menu items take it.
+func cssColor(c ui.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
+
+func (tr *tray) nodeItems(g model.ProxyGroup, px model.ProxySnapshot, k *env.TokenSet) []*mygo.MenuItem {
 	h := tr.h
-	dark := tr.t != nil && tr.t.Dark()
 	seen := make(map[string]struct{}, len(g.All))
 	var out []*mygo.MenuItem
 	fixable := g.CanFix()
@@ -641,7 +708,7 @@ func (tr *tray) nodeItems(g model.ProxyGroup, px model.ProxySnapshot) []*mygo.Me
 			},
 		}
 		if p, ok := px.Proxies[n]; ok && p.Delay != 0 {
-			bg, fg := delayBadgeColors(p.Delay, dark)
+			bg, fg := delayBadgeColors(p.Delay, k)
 			item.Badge = env.FmtDelay(p.Delay, false)
 			item.BadgeAlign = mygo.BadgeAlignCenter
 			item.BadgeShape = mygo.BadgeShapeRounded
@@ -669,14 +736,14 @@ func trayGroupLabel(gr model.ProxyGroup) string {
 	return label
 }
 
-func (tr *tray) groupItems(groups []model.ProxyGroup, px model.ProxySnapshot) []*mygo.MenuItem {
+func (tr *tray) groupItems(groups []model.ProxyGroup, px model.ProxySnapshot, k *env.TokenSet) []*mygo.MenuItem {
 	out := make([]*mygo.MenuItem, 0, len(groups))
 	for _, gr := range groups {
 		out = append(out, &mygo.MenuItem{
 			Label:   trayGroupLabel(gr),
-			Icon:    tr.menuIcon(gr.Icon),
+			Icon:    tr.menuIcon(gr.Icon, k),
 			Badge:   env.GroupTypeName(gr.Type),
-			Submenu: tr.nodeItems(gr, px),
+			Submenu: tr.nodeItems(gr, px, k),
 		})
 	}
 	return out
@@ -748,12 +815,8 @@ func (tr *tray) drawIcon(force bool) {
 	tr.mu.Lock()
 	look := tr.look
 	tr.mu.Unlock()
-	windows := runtime.GOOS == "windows"
-	ink := trayart.Ink{Windows: windows, Dark: tr.t.Dark()}
-	if windows {
-		ink.Accent = mygo.Theme.Preferences().Accent
-	}
-	key := fmt.Sprintf("%s|%v|%v", look.Key(), ink.Dark, ink.Accent)
+	ink := iconInk(runtime.GOOS, os.Getenv("XDG_CURRENT_DESKTOP"), tr.t.Dark())
+	key := fmt.Sprintf("%s|%v", look.Key(), ink.Dark)
 	tr.mu.Lock()
 	if !force && key == tr.drawn {
 		tr.mu.Unlock()
@@ -763,6 +826,6 @@ func (tr *tray) drawIcon(force bool) {
 	tr.mu.Unlock()
 	// macOS: template icons (the bar tints them), except the red badge
 	// and TUN's distinct colour.
-	template := !windows && look.State != trayart.Error && !(look.TUN && look.State == trayart.On)
+	template := !ink.Windows && look.State != trayart.Error && !(look.TUN && look.State == trayart.On)
 	_ = tr.t.SetIcon(trayart.PNG(look, ink), template)
 }

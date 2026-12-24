@@ -61,13 +61,11 @@ func (l Look) Key() string {
 
 // Ink is the icon's colour scheme (docs/design.md §3.7, §7): macOS
 // uses template icons (black with alpha, the bar tints them), except for
-// the error badge and TUN's distinct colour; Windows draws in colour: the
-// system accent when running, emerald green when TUN is active, grey when
-// stopped.
+// the error badge and TUN's distinct colour; Windows draws in colour: Lanflow's
+// blue when running, green when TUN is active, grey when stopped.
 type Ink struct {
 	Windows bool
-	Dark    bool        // the bar is dark (error/TUN icon on macOS, grey/TUN on Windows)
-	Accent  color.NRGBA // Windows accent; zero = default blue
+	Dark    bool // the bar is dark
 }
 
 const (
@@ -204,7 +202,24 @@ func tunColor(dark bool) color.NRGBA {
 	if dark {
 		return color.NRGBA{52, 211, 126, 255} // bright emerald on dark bar
 	}
-	return color.NRGBA{16, 158, 86, 255} // emerald green on light bar
+	return color.NRGBA{0x1C, 0x7A, 0x3E, 255} // #1C7A3E
+}
+
+// runColor is the icon's colour on the Windows taskbar while the core runs:
+// Lanflow's blue, not the system accent, which can be the taskbar's own colour.
+func runColor(dark bool) color.NRGBA {
+	if dark {
+		return color.NRGBA{0x5B, 0x8C, 0xFF, 255} // #5B8CFF
+	}
+	return color.NRGBA{0x2B, 0x66, 0xF0, 255} // #2B66F0
+}
+
+// plainColor is the ink of an icon without a colour of its own.
+func plainColor(dark bool) color.NRGBA {
+	if dark {
+		return color.NRGBA{255, 255, 255, 255}
+	}
+	return color.NRGBA{0, 0, 0, 255}
 }
 
 // Render draws the icon at 2× (36 pixels tall) as an image.Image without PNG encoding.
@@ -213,23 +228,16 @@ func Render(l Look, ink Ink) image.Image {
 	if l.TUN && l.State == On {
 		col = tunColor(ink.Dark)
 	} else if ink.Windows {
-		accent := ink.Accent
-		if accent.A == 0 {
-			accent = color.NRGBA{0, 120, 212, 255} // Windows default blue
-		}
 		grey := color.NRGBA{110, 110, 110, 255}
 		if ink.Dark {
 			grey = color.NRGBA{160, 160, 160, 255}
 		}
 		col = grey
 		if l.State == On || l.State == Half {
-			col = accent
+			col = runColor(ink.Dark)
 		}
 	} else {
-		col = color.NRGBA{0, 0, 0, 255}
-		if ink.Dark {
-			col = color.NRGBA{255, 255, 255, 255}
-		}
+		col = plainColor(ink.Dark)
 	}
 
 	iconPx := int(math.Round(iconWidth(l) * 2))
@@ -266,7 +274,7 @@ func Render(l Look, ink Ink) image.Image {
 	totalW := effIconPx + speedPx
 	dst := image.NewNRGBA(image.Rect(0, 0, totalW, 36))
 	draw.Draw(dst, image.Rect(0, 0, effIconPx, 36), img, image.Point{X: trimLeft, Y: 0}, draw.Src)
-	drawSpeedLines(dst, effIconPx, speedPx, l.SpeedLines, col)
+	drawSpeedLines(dst, effIconPx, speedPx, l.SpeedLines, plainColor(ink.Dark)) // text beside the mark: never TUN's green
 	return dst
 }
 
@@ -279,9 +287,9 @@ func PNG(l Look, ink Ink) []byte {
 }
 
 // StatusDotPNG renders a 32×32 PNG status indicator for the tray menu
-// "status" row, colored according to CoreState so enabled menu items stay
-// vivid on both Windows and macOS.
-func StatusDotPNG(state model.CoreState, dark bool) []byte {
+// "status" row, in the text colors of k, the menu's, which show on it at 3:1 and
+// more.
+func StatusDotPNG(state model.CoreState, k *env.TokenSet) []byte {
 	const size = 32
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	const (
@@ -290,25 +298,19 @@ func StatusDotPNG(state model.CoreState, dark bool) []byte {
 		outerR = 6.5
 		innerR = 4.0
 	)
-	var col color.NRGBA
+	tone := k.Muted
 	hollow := false
 	switch state {
 	case model.CoreRunning:
-		col = color.NRGBA{52, 199, 89, 255}
-		if dark {
-			col = color.NRGBA{48, 209, 88, 255}
-		}
+		tone = k.OkText
 	case model.CoreStarting:
-		col = color.NRGBA{255, 159, 10, 255}
+		tone = k.WarnText
 	case model.CoreError, model.CoreMissing:
-		col = color.NRGBA{255, 59, 48, 255}
-		if dark {
-			col = color.NRGBA{255, 69, 58, 255}
-		}
+		tone = k.BadText
 	default:
-		col = color.NRGBA{142, 142, 147, 255}
 		hollow = true
 	}
+	col := color.NRGBA{tone.R, tone.G, tone.B, 255}
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
 			d := math.Hypot(float64(x)-cx, float64(y)-cy)

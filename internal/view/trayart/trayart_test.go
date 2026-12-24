@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"math"
 	"os"
 	"testing"
 
@@ -78,6 +79,66 @@ func TestPNGTUNColor(t *testing.T) {
 		offTUN := PNG(Look{State: Off, TUN: true}, ink)
 		if !bytes.Equal(off, offTUN) {
 			t.Errorf("ink=%+v: Off state should not change colour when TUN=true", ink)
+		}
+	}
+}
+
+// TestWindowsWaves: the solid waves show on both taskbars at 3:1, whatever the
+// system's accent is.
+func TestWindowsWaves(t *testing.T) {
+	lum := func(c color.NRGBA) float64 {
+		f := func(v uint8) float64 {
+			s := float64(v) / 255
+			if s <= 0.04045 {
+				return s / 12.92
+			}
+			return math.Pow((s+0.055)/1.055, 2.4)
+		}
+		return 0.2126*f(c.R) + 0.7152*f(c.G) + 0.0722*f(c.B)
+	}
+	for _, dark := range []bool{false, true} {
+		bar := color.NRGBA{0xF3, 0xF3, 0xF3, 255}
+		if dark {
+			bar = color.NRGBA{0x20, 0x20, 0x20, 255}
+		}
+		for _, l := range []Look{{State: On}, {State: Half}, {State: On, TUN: true}} {
+			img := Render(l, Ink{Windows: true, Dark: dark})
+			var wave color.NRGBA // the middle one, solid in all three
+			for y := 16; y < 21; y++ {
+				if c := color.NRGBAModel.Convert(img.At(18, y)).(color.NRGBA); c.A > wave.A {
+					wave = c
+				}
+			}
+			a, b := lum(wave), lum(bar)
+			if r := (max(a, b) + 0.05) / (min(a, b) + 0.05); wave.A != 255 || r < 3 {
+				t.Errorf("dark=%v %+v: %v on the taskbar is %.2f:1", dark, l, wave, r)
+			}
+		}
+	}
+}
+
+// TestSpeedIsPlain: the speeds beside the icon are black or white, also while
+// TUN colors the waves.
+func TestSpeedIsPlain(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		l := Look{State: On, TUN: true, SpeedLines: [2]string{"9.75 KB/s", "1.32 MB/s"}}
+		img := Render(l, Ink{Dark: dark})
+		want, seen := plainColor(dark), false
+		b := img.Bounds()
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := b.Max.X - int(speedW*2); x < b.Max.X; x++ {
+				c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+				if c.A == 0 {
+					continue
+				}
+				seen = true
+				if c.R != want.R || c.G != want.G || c.B != want.B {
+					t.Fatalf("dark=%v: the speed has %v at %d,%d", dark, c, x, y)
+				}
+			}
+		}
+		if !seen {
+			t.Errorf("dark=%v: no speed drawn", dark)
 		}
 	}
 }

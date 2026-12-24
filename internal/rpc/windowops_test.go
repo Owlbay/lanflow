@@ -77,3 +77,44 @@ func TestSendUIResult(t *testing.T) {
 		t.Fatal("SendUI after the UI session closed should return false")
 	}
 }
+
+type trayWindowHost struct {
+	testWindowHost
+	dark, known bool
+}
+
+func (h trayWindowHost) TrayDark() (dark, known bool) { return h.dark, h.known }
+
+// The window asks the service, which has the tray, how dark the menu bar is.
+func TestTrayDark(t *testing.T) {
+	for _, tc := range []struct {
+		host        rpc.Host
+		dark, known bool
+	}{
+		{trayWindowHost{dark: true, known: true}, true, true},
+		{trayWindowHost{known: true}, false, true},
+		{trayWindowHost{}, false, false},
+		{testWindowHost{}, false, false}, // without a tray
+	} {
+		dir := shortDir(t)
+		if runtime.GOOS == "windows" {
+			t.Setenv("LANFLOW_SOCKET", `\\.\pipe\lanflow-test-`+filepath.Base(dir))
+		}
+		srv, err := rpc.Start(dir, rpc.Options{API: fake.NewInstant(), Version: "test", AuditDir: filepath.Join(dir, "logs"), Host: tc.host})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = srv.Close() })
+		c, err := remote.Dial(context.Background(), remote.Options{DataDir: dir, Client: "ui", Version: "test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dark, known := c.TrayDark(); dark != tc.dark || known != tc.known {
+			t.Errorf("%+v: TrayDark = %v, %v", tc.host, dark, known)
+		}
+		_ = c.Close()
+		if _, known := c.TrayDark(); known {
+			t.Error("known without a connection")
+		}
+	}
+}

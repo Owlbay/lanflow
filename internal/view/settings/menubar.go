@@ -2,6 +2,7 @@ package settings
 
 import (
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -17,6 +18,40 @@ type menuBarPreview struct {
 	key string
 	src ui.ImageSource
 	w   float32
+
+	// The menu bar's own appearance, as menuBarDark answered last. UI thread
+	// only.
+	dark, known bool
+	asking      bool
+	asked       time.Time
+	askedIn     bool // the window's appearance then
+}
+
+// menuBarDark asks the tray whether the menu bar is dark. It may wait for
+// another process or the main thread.
+var menuBarDark func() (dark, known bool)
+
+// SetMenuBarDark sets what the preview asks for the menu bar's appearance: the
+// tray, which the window process does not have itself.
+func SetMenuBarDark(fn func() (dark, known bool)) { menuBarDark = fn }
+
+// barDark is the menu bar's appearance, which follows neither the app's nor
+// always the system's; the window's until the tray has answered. While the
+// preview is drawn it asks again now and then.
+func (p *Page) barDark(window bool) bool {
+	m := &p.menuBar
+	if ask := menuBarDark; ask != nil && !m.asking && (window != m.askedIn || time.Since(m.asked) >= 2*time.Second) {
+		m.asking, m.asked, m.askedIn = true, time.Now(), window
+		var dark, known bool
+		p.e.Then(func() error {
+			dark, known = ask()
+			return nil
+		}, func(error) { m.dark, m.known, m.asking = dark, known, false })
+	}
+	if m.known {
+		return m.dark
+	}
+	return window
 }
 
 // menuBarSection is 菜单栏 (macOS, docs/design.md §7): what shows beside
@@ -77,11 +112,12 @@ func (p *Page) menuBarPreview(c *ui.Context, t *ui.Theme, s model.Settings) {
 		}
 	}
 	title := trayart.TitleForBar(st, node, s, true)
-	src, w := p.menuBar.icon(look, t.Dark)
+	dark := p.barDark(t.Dark)
+	src, w := p.menuBar.icon(look, dark)
 
 	bar := ui.RGB(236, 236, 236) // design-ok: 预览系统菜单栏的固定配色
 	ink := ui.RGB(0, 0, 0)       // design-ok: 预览系统菜单栏的固定配色
-	if t.Dark {
+	if dark {
 		bar, ink = ui.RGB(40, 40, 42), ui.RGB(255, 255, 255) // design-ok: 预览系统菜单栏的固定配色
 	}
 	z := env.Sizes(c)

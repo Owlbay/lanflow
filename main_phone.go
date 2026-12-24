@@ -47,6 +47,10 @@ func runPhone() {
 	// running apart from the app.
 	mygo.Power.OnSuspend(func() { shell.SetBackground(true) })
 	mygo.Power.OnResume(func() { shell.SetBackground(false) })
+	// iOS forgets the appearance chosen in the app once it has dropped the
+	// window in the background; the system's increased contrast is read again
+	// with it.
+	mygo.Power.OnResume(func() { view.ApplyAppearance(api.Settings().Appearance) })
 	if runtime.GOOS == "android" {
 		if w, ok := api.(interface{ AndroidResumed() }); ok {
 			mygo.Power.OnResume(w.AndroidResumed)
