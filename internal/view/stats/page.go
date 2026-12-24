@@ -102,7 +102,7 @@ var columns = []struct {
 var dims = []model.StatsDimension{model.StatsDevice, model.StatsDomain, model.StatsProcess, model.StatsRule, model.StatsProxy, model.StatsCountry, model.StatsInbound}
 
 // dimLabels name the dimensions (i18n keys), in the order of dims.
-var dimLabels = []string{"设备", "域名", "进程", "规则", "代理|统计", "地区", "入站"}
+var dimLabels = []string{"设备", "域名", "进程", "规则", "出口", "地区", "入站"}
 
 // New returns the page.
 func New(e *env.Env) *Page {

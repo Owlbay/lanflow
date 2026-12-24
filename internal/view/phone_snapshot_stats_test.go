@@ -14,7 +14,7 @@ var phoneStatsSnapshots = []snapshot{
 	{name: "stats", page: env.Stats},
 	{name: "stats-domain", page: env.Stats, prep: clickOnly("域名")},
 	{name: "stats-process", page: env.Stats, prep: clickOnly("进程")},
-	{name: "stats-proxy", page: env.Stats, prep: clickOnly("代理|统计")},
+	{name: "stats-proxy", page: env.Stats, prep: clickOnly("出口")},
 	{name: "stats-scrolled", page: env.Stats, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		tt.Scroll(195, 500, 0, 600)
 	}},

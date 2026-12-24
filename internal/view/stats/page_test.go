@@ -211,10 +211,10 @@ func TestEnglish(t *testing.T) {
 	if !tt.HasText("Statistics") || !tt.HasText("This Device") || !tt.HasText("Devices") || !tt.HasText("Traffic") {
 		t.Errorf("English texts missing: %q", tt.Texts())
 	}
-	p.dim = indexOf(dimLabels, "代理|统计")
+	p.dim = indexOf(dimLabels, "出口")
 	tt.Frame()
-	if !tt.HasText("Proxy") {
-		t.Errorf("segment label should use the context key: %q", tt.Texts())
+	if !tt.HasText("Exit") || tt.HasText("Proxy") {
+		t.Errorf("the exits' segment: %q", tt.Texts())
 	}
 	p.dim = indexOf(dimLabels, "地区")
 	tt.Frame()
@@ -691,7 +691,7 @@ func TestExitColors(t *testing.T) {
 	// The bar of the row of DIRECT is filled with it.
 	e, _ := testEnv(f)
 	p := New(e)
-	p.dim = indexOf(dimLabels, "代理|统计")
+	p.dim = indexOf(dimLabels, "出口")
 	tt := newTest(p, 1000, 1400)
 	r, ok := tt.AccessByRole(ui.RoleGroup, "直连")
 	if !ok {

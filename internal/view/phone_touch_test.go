@@ -12,7 +12,7 @@ import (
 
 // inStrip: the 统计 dimensions scroll sideways.
 func inStrip(s string) bool {
-	for _, l := range []string{"设备", "域名", "进程", "规则", "代理|统计", "地区", "入站"} {
+	for _, l := range []string{"设备", "域名", "进程", "规则", "出口", "地区", "入站"} {
 		if s == i18n.T(l) || strings.HasPrefix(l, s) {
 			return true
 		}

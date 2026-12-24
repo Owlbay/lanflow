@@ -9,7 +9,6 @@ func init() {
 			"本周":     "This Week",
 			"本月":     "This Month",
 			"设备":     "Device",
-			"代理|统计":  "Proxy",
 			"入站":     "Inbound",
 			"上传":     "Upload",
 			"自 %s 起": "Since %s",

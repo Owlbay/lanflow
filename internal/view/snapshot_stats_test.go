@@ -15,7 +15,7 @@ var statsSnapshots = []snapshot{
 	{name: "stats-domain", page: env.Stats, prep: clickOnly("域名")},
 	{name: "stats-process", page: env.Stats, prep: clickOnly("进程")},
 	{name: "stats-rule", page: env.Stats, prep: clickSegment("规则")},
-	{name: "stats-proxy", page: env.Stats, prep: clickSegment("代理|统计")},
+	{name: "stats-proxy", page: env.Stats, prep: clickSegment("出口")},
 	{name: "stats-country", page: env.Stats, prep: clickOnly("地区")},
 	{name: "stats-inbound", page: env.Stats, prep: clickOnly("入站")},
 	{name: "stats-today", page: env.Stats, prep: clickOnly("今天")},
