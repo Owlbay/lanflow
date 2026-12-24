@@ -69,6 +69,13 @@ type Page struct {
 		rows    []model.CaptureFlow
 	}
 
+	// resultRoom is the widest 结果 seen, its texts resultSize large, up to the
+	// rows from resultFor on (narrowResult).
+	resultRoom, resultSize float32
+	resultFor              *model.CaptureFlow
+	// hostRoom is the width of the content of a cell of 请求.
+	hostRoom float32
+
 	// background body search
 	bodySearch struct {
 		sync.Mutex
@@ -164,6 +171,7 @@ func (p *Page) Wants(t app.Topic) bool {
 func (p *Page) Hidden() {
 	p.shown.ok, p.shown.all, p.shown.rows = false, nil, nil
 	p.conns, p.connIDs = nil, nil
+	p.resultRoom, p.resultFor = 0, nil
 	p.bodies.reset(nil)
 	p.det.Lock()
 	p.det.id = 0

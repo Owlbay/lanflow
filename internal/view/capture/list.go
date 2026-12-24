@@ -201,7 +201,8 @@ func (p *Page) table(c *ui.Context, rows []model.CaptureFlow, st model.CaptureSt
 	l.SelectionColor = k.AccentSoft
 	l.Key = func(i int) any { return rows[i].ID }
 	l.Label = func(i int) string { return rowLabel(rows[i]) }
-	cols := p.fitColumns(c, room-2*tableInset)
+	cols := p.narrowResult(c, p.fitColumns(c, room-2*tableInset), rows, room-2*tableInset)
+	p.hostRoom = p.hostWidth(cols, room-2*tableInset) - 2*c.Theme().Space(2.5)
 	env.Card(c.Key("table-card")).Grow(1).Basis(0).MinWidth(0).MinHeight(0).PaddingX(tableInset).PaddingY(4).Clip().Children(func() {
 		env.TableHead(c, l, nil)
 		ui.Table(c.Key("table"), l, cols, len(rows), func(row, col int) {
@@ -249,6 +250,88 @@ func (p *Page) fitColumns(c *ui.Context, room float32) []ui.TableColumn {
 		cols = slices.DeleteFunc(cols, func(col ui.TableColumn) bool { return col.ID == id })
 	}
 	return colwidth.Shrink(c, cols, room, "process", "result", "host")
+}
+
+// roomForPath is how wide 请求 is where 结果 keeps its usual width beside it,
+// and 大小 its place.
+const roomForPath = 300
+
+// hostWidth is how wide 请求 is beside the others of cols, which leave it the
+// rest of room.
+func (p *Page) hostWidth(cols []ui.TableColumn, room float32) float32 {
+	for _, col := range cols {
+		if col.ID == "host" {
+			continue
+		}
+		own, dragged := p.list.Columns.Widths[col.ID]
+		if !dragged || col.Fixed {
+			own = col.Width
+		}
+		room -= own
+	}
+	return room
+}
+
+// narrowResult gives 请求, on a tablet where its paths are cut, what 结果 does
+// not use for the rows listed. A column narrowed stays wide enough for all it
+// had to show since the page opened, so that it does not move back and forth.
+// Where that is not enough, 耗时 and 大小 leave, in the order of hiddenColumns.
+func (p *Page) narrowResult(c *ui.Context, cols []ui.TableColumn, rows []model.CaptureFlow, room float32) []ui.TableColumn {
+	at := slices.IndexFunc(cols, func(col ui.TableColumn) bool { return col.ID == "result" })
+	if at < 0 || env.FormOf(c) != env.FormTablet || p.hostWidth(cols, room) >= roomForPath {
+		return cols
+	}
+	size, _ := env.TextStyle(c, env.TextControl)
+	if size != p.resultSize {
+		p.resultSize, p.resultRoom, p.resultFor = size, 0, nil
+	}
+	if first := &rows[0]; first != p.resultFor {
+		p.resultFor = first
+		for _, f := range rows {
+			p.resultRoom = max(p.resultRoom, resultWidth(c, f))
+		}
+	}
+	title := colwidth.Fit(c, []ui.TableColumn{{Title: cols[at].Title, Width: 1}})[0].Width
+	cols[at].Width = min(cols[at].Width, max(title, p.resultRoom+2*c.Theme().Space(2.5)+1))
+	for _, id := range hiddenColumns[:2] {
+		if p.hostWidth(cols, room) >= roomForPath {
+			break
+		}
+		cols = slices.DeleteFunc(cols, func(col ui.TableColumn) bool { return col.ID == id })
+	}
+	return cols
+}
+
+// pathFits reports whether enough of path to tell it by, cut in the middle,
+// fits beside host in 请求: the slash and two letters at each end.
+func (p *Page) pathFits(c *ui.Context, host, path string) bool {
+	if r := []rune(path); len(r) > 6 {
+		path = string(r[:3]) + "…" + string(r[len(r)-2:])
+	}
+	width := func(level env.TextLevel, s string) float32 {
+		size, weight := env.TextStyle(c, level)
+		return colwidth.Weighted(c, "", size, weight, 0, s)
+	}
+	return width(env.TextBodyStrong, host)+8+width(env.TextCaption, path) <= p.hostRoom // 8: the cell's gap
+}
+
+// resultWidth is how wide a row's method and tag are together (result).
+func resultWidth(c *ui.Context, f model.CaptureFlow) float32 {
+	width := func(level env.TextLevel, s string) float32 {
+		size, weight := env.TextStyle(c, level)
+		return colwidth.Weighted(c, "", size, weight, 0, s)
+	}
+	w := float32(0)
+	if f.Method != "" {
+		w = width(env.TextControl, f.Method)
+	}
+	if text, _ := outcome(f, true); text != "" {
+		if w > 0 {
+			w += 8 // the cell's gap
+		}
+		w += width(env.TextMini, text) + 2*8 // env.Tag's padding
+	}
+	return w
 }
 
 // rowMenu is a row's, from its ⋯ as from a secondary click or a long press.
@@ -325,8 +408,11 @@ func (p *Page) cell(c *ui.Context, f model.CaptureFlow, col ui.TableColumn, line
 			p.result(c, f, st)
 		case "host":
 			env.Text(c, env.TextBodyStrong, f.Host).SingleLine().Shrink(0).MaxWidthPercent(100)
-			if f.Path != "" {
-				env.Text(c, env.TextCaption, redact.Path(f.Path)).TextColor(k.Muted).SingleLine().Shrink(1).MinWidth(0)
+			if path := redact.Path(f.Path); path != "" && (!p.e.Touch || p.pathFits(c, f.Host, path)) {
+				path := env.Text(c, env.TextCaption, path).TextColor(k.Muted).SingleLine().Shrink(1).MinWidth(0)
+				if p.e.Touch { // no pointer shows the rest: its end tells more than its middle
+					path.TruncateMiddle()
+				}
 			}
 		case "size":
 			env.Num(c, env.TextBody, env.FmtBytes(f.RespSize)).TextColor(k.Muted).SingleLine()
