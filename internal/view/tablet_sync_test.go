@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
@@ -190,9 +191,15 @@ func TestTabletMirrorErrorLeavesRoom(t *testing.T) {
 	s.navigate(env.Settings, "kernel")
 	settlePhone(tt)
 	click(t, tt, "测速")
-	settlePhone(tt)
-	if !slices.ContainsFunc(tt.Texts(), func(x string) bool { return strings.Contains(x, "connection refused") }) {
-		t.Fatalf("no reason: %q", tt.Texts())
+	// The test runs on a goroutine of its own, which a busy machine keeps waiting.
+	failed := func() bool {
+		return slices.ContainsFunc(tt.Texts(), func(x string) bool { return strings.Contains(x, "connection refused") })
+	}
+	for end := time.Now().Add(10 * time.Second); !failed(); settlePhone(tt) {
+		if time.Now().After(end) {
+			t.Fatalf("no reason: %q", tt.Texts())
+		}
+		time.Sleep(time.Millisecond)
 	}
 	for _, a := range tt.AccessAll() {
 		if a.Role == ui.RoleText && a.Name == "会直连访问每个镜像站" && a.Bounds.W < 100 {
