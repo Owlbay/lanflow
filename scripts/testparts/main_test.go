@@ -86,6 +86,24 @@ func TestCheck(t *testing.T) {
 			}
 		})
 	}
+	// A part that failed or left no record is one line, not one for each of its
+	// tests; a test that ran twice still shows.
+	for _, tc := range []struct {
+		name  string
+		lines int
+		spoil func(r []record) []record
+	}{
+		{"no record", 1, func(r []record) []record { return r[:2] }},
+		{"a record of a failure", 1, func(r []record) []record {
+			r[1].Ran, r[1].Error = nil, "exit status 1\nnot every test of the part ran once:\n  did not run: m/app TestA"
+			return r
+		}},
+		{"and a test twice", 2, func(r []record) []record { r[1].Ran = append(r[1].Ran, r[0].Ran[0]); return r[:2] }},
+	} {
+		if err := together(tc.spoil(recs())); err == nil || strings.Count(err.Error(), "\n")+1 != tc.lines {
+			t.Errorf("%s: %v, want %d lines", tc.name, err, tc.lines)
+		}
+	}
 	if err := checkRecords(&strings.Builder{}, t.TempDir()); err == nil {
 		t.Error("passes without any record")
 	}

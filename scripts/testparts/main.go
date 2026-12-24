@@ -205,16 +205,41 @@ func together(recs []record) error {
 		}
 		seen[rec.Part] = true
 		if rec.Error != "" {
-			errs = append(errs, fmt.Errorf("part %d/%d failed: %s", rec.Part, rec.Of, rec.Error))
+			why, _, _ := strings.Cut(rec.Error, "\n") // the rest is in its job
+			errs = append(errs, fmt.Errorf("part %d/%d failed: %s", rec.Part, rec.Of, why))
 		}
 		ran = append(ran, rec.Ran...)
 	}
+	short := false // whether tests are missing for a reason that is told
 	for n := 1; n <= first.Of; n++ {
 		if !seen[n] {
-			errs = append(errs, fmt.Errorf("there is no record of part %d/%d", n, first.Of))
+			errs = append(errs, fmt.Errorf("there is no record of part %d/%d: it failed or was cut off, see its job", n, first.Of))
+			short = true
 		}
 	}
+	for _, rec := range recs {
+		short = short || rec.Error != ""
+	}
+	if short {
+		// What did not run is mostly that part's: a line for each of its
+		// tests would hide the one that says so.
+		return errors.Join(append(errs, diff(nil, extra(first.All, ran)))...)
+	}
 	return errors.Join(append(errs, diff(first.All, ran))...)
+}
+
+// extra are those of got that want does not have, or not as often.
+func extra(want, got []string) (out []string) {
+	count := map[string]int{}
+	for _, t := range want {
+		count[t]++
+	}
+	for _, t := range got {
+		if count[t]--; count[t] < 0 {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // diff tells which of want are not in got as often, and the other way round;
