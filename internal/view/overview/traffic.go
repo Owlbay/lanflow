@@ -164,7 +164,19 @@ func (p *Page) drawHours(chart ui.Element, pal *env.RoutePalette, bars [dayHours
 					}
 					ph := full * float32(float64(v)/float64(b.total()))
 					y -= ph
-					pt.Fill(ui.Rect{X: bar.X, Y: y, W: w, H: ph + 0.5}, col, 0)
+					// A seam of the card's color over the one below, where the
+					// part is high enough to keep a line of itself. Without one
+					// the part reaches into the one below, which would show
+					// under the seam.
+					seam := y+ph < bar.Y+bar.H-0.5 && ph >= 2
+					over := float32(0.5)
+					if seam {
+						over = 0
+					}
+					pt.Fill(ui.Rect{X: bar.X, Y: y, W: w, H: ph + over}, col, 0)
+					if seam {
+						pt.Fill(ui.Rect{X: bar.X, Y: y + ph - 1, W: w, H: 1}, k.Card, 0)
+					}
 				}
 			})
 		}

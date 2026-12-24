@@ -328,6 +328,29 @@ func routeColor(route string, colors map[string]ui.Color, t *ui.Theme) ui.Color 
 	return t.TextMuted
 }
 
+// legibleAlpha is the least alpha from a on at which col over ground is told
+// from it at 3:1; 1 where none does.
+func legibleAlpha(col, ground ui.Color, a float32) float32 {
+	lum := func(c ui.Color) float64 {
+		lin := func(v uint8) float64 {
+			x := float64(v) / 255
+			if x <= 0.04045 {
+				return x / 12.92
+			}
+			return math.Pow((x+0.055)/1.055, 2.4)
+		}
+		return 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B)
+	}
+	g := lum(ground)
+	for ; a < 1; a += 0.05 {
+		l := lum(col.Alpha(a).Over(ground))
+		if (max(l, g)+0.05)/(min(l, g)+0.05) >= 3 {
+			return a
+		}
+	}
+	return 1
+}
+
 // topoText are the sizes of the labels' two lines.
 type topoText struct{ label, sub float32 }
 
@@ -371,6 +394,10 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, k *env.TokenSet
 			case b.Dim:
 				alpha = 0.08
 			}
+			// Under increased contrast a band that is not faded away shows.
+			if k.OutlineWidth > 0 && !b.Dim {
+				alpha = legibleAlpha(col, k.Card, alpha)
+			}
 			pt.FillPath(bandPath(&tp.path, b), col.Alpha(alpha))
 		}
 	}
@@ -387,8 +414,7 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, k *env.TokenSet
 		textCol, subCol := t.Text, t.TextMuted
 		dim := hovering && !lit[b.Node]
 		if dim {
-			col = col.Alpha(0.3)
-			textCol, subCol = t.TextMuted.Alpha(0.6), t.TextMuted.Alpha(0.45)
+			col = col.Alpha(0.3) // the words are not faded
 		} else if lit[b.Node] && b.Node == tp.hover.node {
 			pt.Fill(ui.Rect{X: b.X - 2, Y: b.Y - 2, W: b.W + 4, H: b.H + 4}, col.Alpha(0.35), 4)
 		}

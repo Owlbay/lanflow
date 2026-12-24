@@ -8,10 +8,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/view/env"
 	"lanflow/internal/view/procicon"
 )
 
-func (p *trayPanel) groupIcon(c *ui.Context, ref string) {
+// groupIcon draws a group's icon; ground is what is behind it, against which
+// one of a single color has to show (procicon.OnGround).
+func (p *trayPanel) groupIcon(c *ui.Context, ref string, ground ui.Color) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" || p.iconFail[ref] {
 		return
@@ -23,7 +26,9 @@ func (p *trayPanel) groupIcon(c *ui.Context, ref string) {
 			return
 		}
 	}
-	ui.Image(c, src).Size(trayGroupIconSz, trayGroupIconSz).Shrink(0).Radius(trayGroupIconRad)
+	procicon.OnGround(c, p.iconInk[ref], ground, env.Tokens(c).Text, trayGroupIconSz, func() {
+		ui.Image(c, src).Size(trayGroupIconSz, trayGroupIconSz).Shrink(0).Radius(trayGroupIconRad)
+	})
 }
 
 func (p *trayPanel) loadIcon(ref string) ui.ImageSource {
@@ -39,6 +44,8 @@ func (p *trayPanel) loadIcon(ref string) ui.ImageSource {
 		}
 		src := ui.NewBitmap(img)
 		p.icons[ref] = src
+		ink := procicon.InkOf(img)
+		p.iconInk[ref] = [2]procicon.Ink{ink, ink}
 		return src
 	}
 	if busy {
@@ -51,7 +58,7 @@ func (p *trayPanel) loadIcon(ref string) ui.ImageSource {
 	trimmed := bytes.TrimSpace(data)
 	if bytes.HasPrefix(trimmed, []byte("<svg")) || bytes.HasPrefix(trimmed, []byte("<?xml")) {
 		if s, err := ui.ParseSVG(trimmed); err == nil {
-			p.icons[ref] = s
+			p.icons[ref], p.iconInk[ref] = s, procicon.SVGInk(s, trayGroupIconPx)
 			return s
 		}
 		p.iconFail[ref] = true

@@ -79,7 +79,13 @@ func (gr *ground) draw(pt *ui.Painter, b *globeBuffers, r ui.Rect, g globeProj, 
 		gr.cv.Draw(pt, func(cp *ui.Painter) {
 			cp.Fill(circle(gp.cx, gp.cy, gp.R), k.Sea, gp.R)
 			graticule(cp, b, gp, cr, k.Grid, gridLine*s)
-			cp.FillPath(landPath(&b.path, b, gp, land, cr), k.Land)
+			path := landPath(&b.path, b, gp, land, cr)
+			cp.FillPath(path, k.Land)
+			// Under increased contrast the coast has a line; the fill stays,
+			// so that the routes still show on it.
+			if k.OutlineWidth > 0 {
+				cp.StrokePath(path, k.OutlineWidth*s, k.Outline)
+			}
 			cp.StrokePath(visibleCircle(&b.path, gp.cx, gp.cy, gp.R+rimWidth*s/2, cr, clipMargin*s), rimWidth*s, k.Rim.Alpha(rimAlpha))
 			// Only a globe that goes on below the box fades.
 			if below := (gp.cy + gp.R - cr.H) / cr.H; below > 0 {

@@ -283,15 +283,16 @@ func (p *Page) ruleTable(c *ui.Context, key string, list *ui.ListState, n int, l
 	card.Children(func() {
 		ui.Themed(c, &th).Background(ui.Transparent).Grow(1).Basis(0).MinHeight(0).Children(func() {
 			ui.Table(c.Key("table"), list, cols, n, func(row, col int) {
-				p.cell(c, at(row), cols, col, row > 0)
+				p.cell(c, at(row), cols, col, row > 0, list.Selected != nil && *list.Selected == row)
 			}).Grow(1).FillHeight().Label(label)
 		})
 	})
 	return card
 }
 
-// cell draws the cell of cols[col]; line is whether a row is above.
-func (p *Page) cell(c *ui.Context, r row, cols []ui.TableColumn, col int, line bool) {
+// cell draws the cell of cols[col]; line is whether a row is above, chosen
+// whether this one is the row chosen.
+func (p *Page) cell(c *ui.Context, r row, cols []ui.TableColumn, col int, line, chosen bool) {
 	k := env.Tokens(c)
 	q := strings.TrimSpace(p.query)
 	pad := cellPad(headHeight(c))
@@ -307,25 +308,35 @@ func (p *Page) cell(c *ui.Context, r row, cols []ui.TableColumn, col int, line b
 	if line {
 		box.DrawOver(func(p *ui.Painter, r ui.Rect) { p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 1}, k.Hair, 0) })
 	}
-	fade := func(el ui.Element) ui.Element {
-		if r.rule.Disabled {
-			el.Opacity(disabledOpacity)
-		}
-		return el
+	if k.OutlineWidth > 0 && chosen {
+		// The outline of the chosen row, each cell its part.
+		box.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			line := k.OutlineWidth
+			pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: line}, k.Outline, 0)
+			pt.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - line, W: r.W, H: line}, k.Outline, 0)
+			if col == 0 {
+				pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: line, H: r.H}, k.Outline, 0)
+			}
+			if col == len(cols)-1 {
+				pt.Fill(ui.Rect{X: r.X + r.W - line, Y: r.Y, W: line, H: r.H}, k.Outline, 0)
+			}
+		})
 	}
+	// What the core passes over is in the muted color, not faded.
+	ink := ruleInk(k, r)
 	box.Children(func() {
 		switch cols[col].ID {
 		case "payload":
-			fade(highlight(c, env.TextBodyStrong, r.name(), q, k.Text)).SingleLine().Shrink(1).MinWidth(0).Tooltip(r.tip())
+			highlight(c, env.TextBodyStrong, r.name(), q, ink).SingleLine().Shrink(1).MinWidth(0).Tooltip(r.tip())
 			if r.rule.Disabled {
 				env.Tag(c, i18n.T("已临时停用"), "orange").Shrink(0)
 			}
 		case "type":
-			fade(highlight(c, env.TextBody, r.typ, q, k.Muted)).SingleLine().Shrink(1).MinWidth(0).Tooltip(r.typ)
+			highlight(c, env.TextBody, r.typ, q, k.Muted).SingleLine().Shrink(1).MinWidth(0).Tooltip(r.typ)
 		case "policy":
-			fade(ui.Row(c)).Gap(8).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() { p.policy(c, r, q) })
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() { p.policy(c, r, q) })
 		case "hits":
-			n := fade(env.Num(c, env.TextBody, env.FmtInt(r.rule.HitCount))).SingleLine()
+			n := env.Num(c, env.TextBody, env.FmtInt(r.rule.HitCount)).SingleLine().TextColor(ink)
 			if r.rule.HitCount == 0 {
 				n.TextColor(k.Muted)
 			}
@@ -334,7 +345,7 @@ func (p *Page) cell(c *ui.Context, r row, cols []ui.TableColumn, col int, line b
 			if r.rule.HitCount > 0 {
 				at = env.FmtAgo(r.rule.HitAt)
 			}
-			fade(env.Num(c, env.TextBody, at)).TextColor(k.Muted).SingleLine()
+			env.Num(c, env.TextBody, at).TextColor(k.Muted).SingleLine()
 		case "menu":
 			box.Padding(0, pad/2)
 			p.moreButton(c, r)
@@ -342,8 +353,14 @@ func (p *Page) cell(c *ui.Context, r row, cols []ui.TableColumn, col int, line b
 	})
 }
 
-// disabledOpacity fades a rule the core passes over.
-const disabledOpacity = 0.5
+// ruleInk is the color of a rule's main texts: muted for one the core passes
+// over, which under increased contrast is the text's own.
+func ruleInk(k *env.TokenSet, r row) ui.Color {
+	if r.rule.Disabled {
+		return k.Muted
+	}
+	return k.Text
+}
 
 // policy is where a rule sends what it matches: a dot in the color of the
 // route it takes now, and the policy's name.
@@ -354,7 +371,7 @@ func (p *Page) policy(c *ui.Context, r row, q string) {
 	if env.FormOf(c) == env.FormPhone {
 		level = env.TextSegment // the content is what stands out there
 	}
-	highlight(c, level, r.policy, q, k.Text).SingleLine().Shrink(1).MinWidth(0).Tooltip(r.policy)
+	highlight(c, level, r.policy, q, ruleInk(k, r)).SingleLine().Shrink(1).MinWidth(0).Tooltip(r.policy)
 }
 
 // moreButton is the ⋯ of a row.

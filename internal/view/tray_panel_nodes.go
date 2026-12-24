@@ -94,7 +94,7 @@ func (p *trayPanel) nodesCard(c *ui.Context, st model.Status, conn env.ConnState
 		ui.Row(c).Padding(8, 10, 6, 10).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					p.groupIcon(c, g.Icon)
+					p.groupIcon(c, g.Icon, tk.Card)
 					env.Text(c, env.TextBodyStrong, g.Name).SingleLine().Shrink(1).MinWidth(0).Tooltip(g.Name)
 					env.Tag(c, env.GroupTypeName(g.Type), "gray")
 					if g.Name == px.MainGroup {
@@ -203,16 +203,22 @@ func (p *trayPanel) groupStrip(c *ui.Context, groups []model.ProxyGroup, active,
 								tip += " · " + gr.Now
 							}
 							pill.Tooltip(tip)
+							under := tk.Track
 							switch {
 							case cur:
+								under = tk.AccentSoft.Over(tk.Card)
 								pill.Background(tk.AccentSoft)
+								if tk.OutlineWidth > 0 {
+									pill.Border(tk.OutlineWidth, tk.Outline)
+								}
 							case pill.Hovered():
-								pill.Background(tk.Hover.Over(tk.Track))
+								under = tk.Hover.Over(tk.Track)
+								pill.Background(under)
 							default:
-								pill.Background(tk.Track)
+								pill.Background(under)
 							}
 							pill.Children(func() {
-								p.groupIcon(c, gr.Icon)
+								p.groupIcon(c, gr.Icon, under)
 								lbl := env.Text(c, env.TextCaption, gr.Name).SingleLine().MaxWidth(112)
 								if cur {
 									lbl.TextColor(tk.AccentText)
@@ -306,14 +312,20 @@ func (p *trayPanel) groupBrowserRow(c *ui.Context, gr model.ProxyGroup, cur bool
 
 	row := ui.ButtonBase(c.Key("tgr:"+gr.Name)).Row().Height(trayGroupRowH).Padding(4, 10).Gap(8).
 		AlignItems(ui.Center).FillWidth().Label(gr.Name).Cursor(ui.CursorPointer)
+	under := tk.Card
 	if cur {
+		under = tk.AccentSoft.Over(tk.Card)
 		row.Background(tk.AccentSoft)
+		if tk.OutlineWidth > 0 {
+			row.Border(tk.OutlineWidth, tk.Outline)
+		}
 	} else if row.Hovered() {
+		under = tk.Hover.Over(tk.Card)
 		row.Background(tk.Hover)
 	}
 	row.Children(func() {
 		if gr.Icon != "" && !p.iconFail[strings.TrimSpace(gr.Icon)] {
-			p.groupIcon(c, gr.Icon)
+			p.groupIcon(c, gr.Icon, under)
 		} else {
 			ui.Box(c).Size(trayGroupIconSz, trayGroupIconSz).Center().TextColor(tk.Muted).Shrink(0).Children(func() {
 				k.Icon(c, "proxies", env.Sizes(c).IconInline)

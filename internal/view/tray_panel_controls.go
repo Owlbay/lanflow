@@ -261,7 +261,13 @@ func (p *trayPanel) toggleTile(c *ui.Context, key, icon, label, tip, note string
 	}
 	btn.Background(face)
 	if tk.OutlineWidth > 0 {
-		btn.Border(tk.OutlineWidth, tk.Outline)
+		// Under increased contrast a switch that is on has a heavier edge
+		// in the accent: the grounds alone are too alike.
+		if on {
+			btn.Border(2*tk.OutlineWidth, tk.AccentText)
+		} else {
+			btn.Border(tk.OutlineWidth, tk.Outline)
+		}
 	}
 	if disabled {
 		btn.Opacity(0.55)

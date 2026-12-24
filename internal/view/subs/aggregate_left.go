@@ -198,7 +198,11 @@ func (p *Page) aggSourceCards(c *ui.Context, subs []model.Subscription) {
 	var act func() // after the loop: it changes what is looped over
 	for i := range d.sources {
 		f := &d.sources[i]
-		aggBoxed(c.Key(fmt.Sprintf("src-%d", f.uid))).Opacity(map[bool]float32{true: 1, false: 0.6}[f.enabled]).Children(func() {
+		box := aggBoxed(c.Key(fmt.Sprintf("src-%d", f.uid)))
+		if !f.enabled {
+			box.TextColor(env.Tokens(c).Muted)
+		}
+		box.Children(func() {
 			title := sourceTitle(f, i)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				sourceKind(c, f)
@@ -375,7 +379,7 @@ func (p *Page) aggTemplatePicker(c *ui.Context) {
 			b.Background(p.aggRowFill(c)).Border(1, t.Hair)
 		}
 		b.Children(func() {
-			ring := t.Line
+			ring := t.Off
 			if selected {
 				ring = t.Accent
 			}
@@ -479,7 +483,11 @@ func (p *Page) aggNodes(c *ui.Context) {
 				break
 			}
 			shown++
-			p.aggRow(c.Key("node-" + n.Name)).Opacity(map[bool]float32{true: 0.45, false: 1}[n.Hidden]).Children(func() {
+			item := p.aggRow(c.Key("node-" + n.Name))
+			if n.Hidden {
+				item.TextColor(env.Tokens(c).Muted)
+			}
+			item.Children(func() {
 				k.Tag(c, strings.ToUpper(n.Type), "gray")
 				env.Text(c, env.TextBody, n.Name).SingleLine().Shrink(1).Grow(1).MinWidth(0).Selectable().Tooltip(n.Name)
 				if n.Relay != "" {

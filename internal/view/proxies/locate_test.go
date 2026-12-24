@@ -97,8 +97,8 @@ func TestRasterIconsBoundedAndOffThread(t *testing.T) {
 	p.decode = func(fn func()) { jobs = append(jobs, fn) }
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Children(func() {
-			p.groupIcon(c, "ok.png")
-			p.groupIcon(c, "bomb.png")
+			p.groupIcon(c, "ok.png", ui.Color{})
+			p.groupIcon(c, "bomb.png", ui.Color{})
 		})
 	}, 200, 100)
 	tt.Frame()
@@ -165,8 +165,8 @@ func TestHiddenClearsCachesAndDiscardsStaleIconDecodes(t *testing.T) {
 	// Decode ok.png and bad.png to completion, and queue inflight.png.
 	iconTester := ui.NewTester(func(c *ui.Context) {
 		ui.Row(c).Children(func() {
-			p.groupIcon(c, "ok.png")
-			p.groupIcon(c, "bad.png")
+			p.groupIcon(c, "ok.png", ui.Color{})
+			p.groupIcon(c, "bad.png", ui.Color{})
 		})
 	}, 200, 100)
 	iconTester.Frame()

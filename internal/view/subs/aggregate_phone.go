@@ -342,7 +342,10 @@ func (p *Page) phoneSource(c *ui.Context, i int, choices []subChoice, act *func(
 	side := env.Sizes(c).CardPad
 	env.Card(c.Key(fmt.Sprintf("src-%d", f.uid))).FillWidth().MinWidth(0).Padding(4, 0, 12, 0).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).Padding(0, 4, 0, side).AlignItems(ui.Center).Children(func() {
-			env.OneLine(c, env.Text(c, env.TextSection, title)).Grow(1).Shrink(1).MinWidth(0).Tooltip(title)
+			name := env.OneLine(c, env.Text(c, env.TextSection, title)).Grow(1).Shrink(1).MinWidth(0).Tooltip(title)
+			if !f.enabled {
+				name.TextColor(env.Tokens(c).Muted)
+			}
 			if r := d.sourceReport(f.id); r != nil {
 				if r.Error != "" {
 					k.Tag(c, "✕ "+i18n.T("失败"), "red")
@@ -355,7 +358,11 @@ func (p *Page) phoneSource(c *ui.Context, i int, choices []subChoice, act *func(
 			}
 			p.phoneMore(c, title, func(m *ui.Menu) { p.sourceMenu(m, i, act) })
 		})
-		ui.Column(c).FillWidth().Opacity(map[bool]float32{true: 1, false: 0.6}[f.enabled]).Children(func() {
+		body := ui.Column(c).FillWidth()
+		if !f.enabled {
+			body.TextColor(env.Tokens(c).Muted)
+		}
+		body.Children(func() {
 			kinds := []string{aggKindLabel(0), aggKindLabel(1), aggKindLabel(2), aggKindLabel(3)}
 			uid := f.uid
 			pick := func(set func(f *aggSrcForm)) {
@@ -470,7 +477,7 @@ func (p *Page) phoneNodes(c *ui.Context) {
 				}
 			})
 			if n.Hidden {
-				row.Opacity(0.45)
+				row.TextColor(env.Tokens(c).Muted)
 			}
 		}
 	})

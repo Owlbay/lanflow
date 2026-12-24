@@ -308,9 +308,13 @@ func (p *Page) aggGroupMembers(c *ui.Context, g *model.AggregateGroupView) {
 		}
 		ui.Row(c.Key("m-" + m.Ref)).Gap(4).AlignItems(ui.Center).Radius(env.Sizes(c).FieldRadius).Background(p.aggRowFill(c)).Children(func() {
 			inner := func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Opacity(map[bool]float32{true: 0.45, false: 1}[m.Off]).Children(func() {
+				line := ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0)
+				if m.Off {
+					line.TextColor(t.Muted)
+				}
+				line.Children(func() {
 					if choose {
-						ring := t.Line
+						ring := t.Off
 						if isDef {
 							ring = t.Accent
 						}

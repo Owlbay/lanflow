@@ -17,6 +17,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/procicon"
 	"lanflow/internal/view/settings"
 	"lanflow/internal/view/trayart"
 )
@@ -58,6 +59,7 @@ type tray struct {
 	colors        func() *env.TokenSet             // the menu's; replaced in tests (menuTokens)
 	panelIcons    map[string]ui.ImageSource        // cached flyout group icons across toggles
 	panelIconFail map[string]bool                  // flyout group icons that failed to decode
+	panelIconInk  map[string][2]procicon.Ink       // what they are painted in, light and dark
 
 	// The node delays the menu shows: a change of them alone rebuilds the
 	// menu at most every trayDelayGap (refresh).

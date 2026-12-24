@@ -205,7 +205,7 @@ func (p *Page) table(c *ui.Context, rows []model.CaptureFlow, st model.CaptureSt
 	env.Card(c.Key("table-card")).Grow(1).Basis(0).MinWidth(0).MinHeight(0).PaddingX(tableInset).PaddingY(4).Clip().Children(func() {
 		env.TableHead(c, l, nil)
 		ui.Table(c.Key("table"), l, cols, len(rows), func(row, col int) {
-			p.cell(c, rows[row], cols[col], row < len(rows)-1, st)
+			p.cell(c, rows[row], cols[col], row < len(rows)-1, row == p.selected, col == 0, col == len(cols)-1, st)
 		}).Grow(1).FillHeight().Label(i18n.T("请求"))
 	})
 }
@@ -292,8 +292,9 @@ func flowURL(f model.CaptureFlow, masked bool) string {
 	return scheme + "://" + host + path
 }
 
-// cell draws a cell of the table; line is whether another row follows.
-func (p *Page) cell(c *ui.Context, f model.CaptureFlow, col ui.TableColumn, line bool, st model.CaptureStatus) {
+// cell draws a cell of the table; line is whether another row follows,
+// chosen whether this one is the row chosen.
+func (p *Page) cell(c *ui.Context, f model.CaptureFlow, col ui.TableColumn, line, chosen, first, last bool, st model.CaptureStatus) {
 	k, pad := env.Tokens(c), c.Theme().Space(2.5) // MyGo's own padding, which this covers
 	box := ui.Row(c).Grow(1).MinWidth(0).AlignSelf(ui.Stretch).Margin(0, -pad).Padding(0, pad).Gap(8).AlignItems(ui.Center)
 	switch {
@@ -305,6 +306,20 @@ func (p *Page) cell(c *ui.Context, f model.CaptureFlow, col ui.TableColumn, line
 	if line {
 		box.Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, k.Hair, 0)
+		})
+	}
+	if k.OutlineWidth > 0 && chosen {
+		// The outline of the chosen row, each cell its part.
+		box.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			line := k.OutlineWidth
+			pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: line}, k.Outline, 0)
+			pt.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - line, W: r.W, H: line}, k.Outline, 0)
+			if first {
+				pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: line, H: r.H}, k.Outline, 0)
+			}
+			if last {
+				pt.Fill(ui.Rect{X: r.X + r.W - line, Y: r.Y, W: line, H: r.H}, k.Outline, 0)
+			}
 		})
 	}
 	env.ContextMenu(c, box, func(m *ui.Menu) { p.rowMenu(c, m, f, st) })

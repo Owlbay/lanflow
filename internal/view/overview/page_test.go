@@ -515,7 +515,8 @@ func TestTodayTraffic(t *testing.T) {
 }
 
 // TestFadedBarHasNoSeam: while an hour is pointed at, the bars of the others
-// fade without a darker line where two exits meet.
+// fade without a darker line where two exits meet: what is there is the seam
+// of the card's color.
 func TestFadedBarHasNoSeam(t *testing.T) {
 	const scale = 2
 	f := fake.NewInstant()
@@ -546,9 +547,12 @@ func TestFadedBarHasNoSeam(t *testing.T) {
 		if a == b {
 			t.Fatalf("height %d: one color %v in the bar of two exits", h, a)
 		}
-		between := func(v, a, b uint8) bool { return v+1 >= min(a, b) && v <= max(a, b)+1 }
+		card := env.TokensFor(false, false).Card
+		between := func(v, a, b, seam uint8) bool {
+			return int(v)+1 >= int(min(a, b, seam)) && int(v) <= int(max(a, b, seam))+1
+		}
 		for y := top; y <= bottom; y++ {
-			if c := img.RGBAAt(x, y); !between(c.R, a.R, b.R) || !between(c.G, a.G, b.G) || !between(c.B, a.B, b.B) {
+			if c := img.RGBAAt(x, y); !between(c.R, a.R, b.R, card.R) || !between(c.G, a.G, b.G, card.G) || !between(c.B, a.B, b.B, card.B) {
 				t.Errorf("height %d: %v at %d between %v and %v", h, c, y, a, b)
 			}
 		}

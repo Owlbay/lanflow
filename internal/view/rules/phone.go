@@ -246,20 +246,14 @@ func (p *Page) phoneRow(c *ui.Context, it phoneItem, r row) {
 	env.ContextMenu(c, card, func(m *ui.Menu) { p.rowMenu(m, r) })
 	card.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(s.TableRow).Padding(10, 4, 10, s.CardPad).Children(func() {
-			fade := func(el ui.Element) ui.Element {
-				if r.rule.Disabled {
-					el.Opacity(disabledOpacity)
-				}
-				return el
-			}
 			ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-				fade(env.OneLine(c, highlight(c, env.TextBodyStrong, r.name(), q, k.Text))).MinWidth(0)
-				fade(env.OneLine(c, highlight(c, env.TextCaption, phoneLine(c, r), q, k.Muted))).FontFeatures("tnum").MinWidth(0)
+				env.OneLine(c, highlight(c, env.TextBodyStrong, r.name(), q, ruleInk(k, r))).MinWidth(0)
+				env.OneLine(c, highlight(c, env.TextCaption, phoneLine(c, r), q, k.Muted)).FontFeatures("tnum").MinWidth(0)
 				if r.rule.Disabled {
 					env.Tag(c, i18n.T("已临时停用"), "orange").AlignSelf(ui.Start)
 				}
 			})
-			fade(ui.Row(c)).Gap(8).AlignItems(ui.Center).Shrink(0).MaxWidthPercent(40).Children(func() { p.policy(c, r, q) })
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).MaxWidthPercent(40).Children(func() { p.policy(c, r, q) })
 			p.moreButton(c, r)
 		})
 	})

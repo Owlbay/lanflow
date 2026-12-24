@@ -253,11 +253,11 @@ func (p *Page) legend(c *ui.Context, pal *routePalette, series []model.StatsPoin
 			share = float64(val) / float64(total)
 		}
 		item := ui.Row(c.Key(seg.key)).Gap(6).AlignItems(ui.Center).MinWidth(0).Tooltip(name + " · " + value)
-		if val <= 0 {
-			item.Opacity(0.45)
-		}
 		item.Children(func() {
-			ui.Box(c).Size(8, 8).Shrink(0).Radius(env.RadiusFull).Background(seg.color)
+			dot := ui.Box(c).Size(8, 8).Shrink(0).Radius(env.RadiusFull).Background(seg.color)
+			if val <= 0 {
+				dot.Opacity(0.45) // the words stay readable
+			}
 			env.OneLine(c, env.Text(c, env.TextCaption, name)).TextColor(k.Muted).Shrink(1).MinWidth(0)
 			// Room for "100%", so that no share moves what follows.
 			env.Num(c, env.TextCaption, fmtShare(share)).FontWeight(strong).MinWidth(size * 3).Shrink(0).SingleLine()
@@ -352,7 +352,19 @@ func (p *Page) drawBars(c *ui.Context, plot ui.Element, pal *routePalette, st mo
 						}
 						ph := full * float32(float64(seg.val)/float64(totals[i]))
 						y -= ph
-						pt.Fill(ui.Rect{X: bar.X, Y: y, W: w, H: ph + 0.5}, col, 0)
+						// A seam of the card's color over the one below, where the
+						// part is high enough to keep a line of itself. Without one
+						// the part reaches into the one below, which would show
+						// under the seam.
+						seam := y+ph < bar.Y+bar.H-0.5 && ph >= 2
+						over := float32(0.5)
+						if seam {
+							over = 0
+						}
+						pt.Fill(ui.Rect{X: bar.X, Y: y, W: w, H: ph + over}, col, 0)
+						if seam {
+							pt.Fill(ui.Rect{X: bar.X, Y: y + ph - 1, W: w, H: 1}, k.Card, 0)
+						}
 					}
 				})
 			}

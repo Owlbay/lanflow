@@ -14,6 +14,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/procicon"
 )
 
 const (
@@ -55,6 +56,7 @@ type trayPanel struct {
 
 	icons    map[string]ui.ImageSource
 	iconFail map[string]bool
+	iconInk  map[string][2]procicon.Ink
 
 	mu              sync.Mutex
 	pendingCore     *bool // where the last click leads, while coreCalls > 0
@@ -73,6 +75,7 @@ type trayPanel struct {
 func newTrayPanel(tr *tray, h host) *trayPanel {
 	var icons map[string]ui.ImageSource
 	var iconFail map[string]bool
+	var iconInk map[string][2]procicon.Ink
 	if tr != nil {
 		if tr.panelIcons == nil {
 			tr.panelIcons = map[string]ui.ImageSource{}
@@ -80,11 +83,16 @@ func newTrayPanel(tr *tray, h host) *trayPanel {
 		if tr.panelIconFail == nil {
 			tr.panelIconFail = map[string]bool{}
 		}
+		if tr.panelIconInk == nil {
+			tr.panelIconInk = map[string][2]procicon.Ink{}
+		}
 		icons = tr.panelIcons
+		iconInk = tr.panelIconInk
 		iconFail = tr.panelIconFail
 	} else {
 		icons = map[string]ui.ImageSource{}
 		iconFail = map[string]bool{}
+		iconInk = map[string][2]procicon.Ink{}
 	}
 	p := &trayPanel{
 		tr:          tr,
@@ -92,6 +100,7 @@ func newTrayPanel(tr *tray, h host) *trayPanel {
 		revealGroup: true,
 		icons:       icons,
 		iconFail:    iconFail,
+		iconInk:     iconInk,
 		iconBusy:    map[string]bool{},
 		iconDone:    map[string]image.Image{},
 	}

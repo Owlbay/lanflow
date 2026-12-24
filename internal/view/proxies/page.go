@@ -18,6 +18,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/procicon"
 )
 
 // Sort orders.
@@ -75,6 +76,7 @@ type Page struct {
 	tallies       map[string]tally            // cached results of the last test, by group name
 	icons         map[string]ui.ImageSource   // decoded group icons by reference (locate.go)
 	iconFail      map[string]bool             // references that do not decode
+	iconInk       map[string][2]procicon.Ink  // what an icon is painted in, in the light and the dark
 	lists         map[string]*ui.ListState    // the virtual lists of nodes, by view and group
 	phone         phoneState                  // the layout on a phone (phone.go)
 
@@ -111,7 +113,7 @@ func New(e *env.Env) *Page {
 	return &Page{e: e, pinned: map[string]bool{}, pending: map[string]string{}, pendingFixed: map[string]string{},
 		testing: map[string]bool{}, tested: map[string]bool{}, leaving: map[string]string{},
 		filterCache: map[string]groupFilterEntry{}, tallies: map[string]tally{},
-		icons: map[string]ui.ImageSource{}, iconFail: map[string]bool{}, lists: map[string]*ui.ListState{},
+		icons: map[string]ui.ImageSource{}, iconFail: map[string]bool{}, iconInk: map[string][2]procicon.Ink{}, lists: map[string]*ui.ListState{},
 		iconBusy: map[string]bool{}, iconDone: map[string]image.Image{}, decode: func(fn func()) { go fn() },
 		listsStale: env.Watch(e.API, app.TopicProxies, app.TopicSubs),
 		pxStale:    env.Watch(e.API, app.TopicProxies)}

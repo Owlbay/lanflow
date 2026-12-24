@@ -303,6 +303,9 @@ func (s *Shell) navItem(c *ui.Context, p env.Page, st model.Status, hint string,
 	hoverGround(c, item, radius)
 	if on {
 		item.Background(k.Selected).Current(ui.CurrentPage)
+		if k.OutlineWidth > 0 {
+			item.Border(k.OutlineWidth, k.Outline)
+		}
 	}
 	if !s.opts.Mobile {
 		tip := name

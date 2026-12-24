@@ -204,7 +204,7 @@ func (p *Page) phoneGroups(c *ui.Context, groups []model.ProxyGroup, chosen stri
 				}
 				b.Children(func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						p.groupIcon(c, g.Icon)
+						p.groupIcon(c, g.Icon, k.Card)
 						env.OneLine(c, env.Text(c, env.TextBodyStrong, g.Name)).Shrink(1).MinWidth(0)
 					})
 					if s := p.nowText(v); s != "" {

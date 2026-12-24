@@ -441,12 +441,19 @@ func (p *Page) groupRow(c *ui.Context, v *groupView, cur bool, px model.ProxySna
 	switch {
 	case cur:
 		row.Background(k.Track)
+		if k.OutlineWidth > 0 {
+			row.Border(k.OutlineWidth, k.Outline)
+		}
 	case row.Hovered() || row.Pressed():
 		row.Background(k.Hover)
 	}
 	env.ContextMenu(c, row, func(m *ui.Menu) { p.groupMenu(c, m, v, px) }).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			p.groupIcon(c, v.Icon)
+			ground := k.Card
+			if cur {
+				ground = k.Track
+			}
+			p.groupIcon(c, v.Icon, ground)
 			name := env.OneLine(c, env.Text(c, env.TextBodyStrong, v.Name)).Grow(1).Shrink(1).MinWidth(0)
 			if name.Truncated() {
 				row.Tooltip(v.Name)

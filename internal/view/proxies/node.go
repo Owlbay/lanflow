@@ -69,21 +69,13 @@ func memberKind(n string, px model.ProxySnapshot, names map[string]bool) (proto 
 
 const sparkMaxSamples = 8
 
-// delaySparkColor maps a latency sample (ms, <=0 = timeout) smoothly across
-// success -> warning -> danger, matching env.DelayKind thresholds.
-func delaySparkColor(t *ui.Theme, ms int) ui.Color {
-	switch {
-	case ms <= 0:
-		return t.Danger
-	case ms <= 150:
-		return t.Success
-	case ms <= 350:
-		return t.Success.Mix(t.Warning, float32(ms-150)/200)
-	case ms <= 800:
-		return t.Warning.Mix(t.Danger, float32(ms-350)/450)
-	default:
-		return t.Danger
+// delaySparkTone is the color of a sample (ms, <=0 = timeout): that of the
+// number beside, by env.DelayKind.
+func delaySparkTone(c *ui.Context, ms int) ui.Color {
+	if ms <= 0 {
+		ms = -1 // in a history 0 is a timeout too
 	}
+	return env.ToneOf(c, env.DelayKind(ms)).Text
 }
 
 // delaySparkline draws a compact mini bar sparkline for recent latency samples
@@ -105,7 +97,10 @@ func delaySparkline(c *ui.Context, history []int) {
 			maxOK = samples[i]
 		}
 	}
-	t := c.Theme()
+	var colors [sparkMaxSamples]ui.Color
+	for i := range n {
+		colors[i] = delaySparkTone(c, samples[i])
+	}
 	const w, h, gap = 23, 12, 1
 	ui.Box(c).Size(w, h).Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
 		bw := (r.W - gap*(sparkMaxSamples-1)) / sparkMaxSamples
@@ -117,12 +112,12 @@ func delaySparkline(c *ui.Context, history []int) {
 			x := startX + float32(i)*(bw+gap)
 			d := samples[i]
 			if d <= 0 {
-				pt.Fill(ui.Rect{X: x, Y: r.Y, W: bw, H: r.H}, t.Danger.Alpha(0.8), 1)
+				pt.Fill(ui.Rect{X: x, Y: r.Y, W: bw, H: r.H}, colors[i], 1)
 				continue
 			}
 			frac := min(max(float32(d)/float32(maxOK), 0.18), 1.0)
 			bh := max(2, r.H*frac)
-			pt.Fill(ui.Rect{X: x, Y: r.Y + r.H - bh, W: bw, H: bh}, delaySparkColor(t, d), 1)
+			pt.Fill(ui.Rect{X: x, Y: r.Y + r.H - bh, W: bw, H: bh}, colors[i], 1)
 		}
 	})
 }

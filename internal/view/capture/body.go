@@ -199,7 +199,10 @@ func (p *Page) image(c *ui.Context, pv *bodyPreview) {
 	switch {
 	case pv.src != nil:
 		// At its own size, scaled down to the panel's width, never up.
-		img := ui.Image(c, pv.src).MaxWidthPercent(100).Radius(env.Sizes(c).FieldRadius)
+		// On a ground on which both black and white show, with a line around.
+		k := env.Tokens(c)
+		img := ui.Image(c, pv.src).MaxWidthPercent(100).Radius(env.Sizes(c).FieldRadius).
+			Background(k.ImageGround).Border(1, k.Line)
 		if w, h := ui.ImageSize(pv.src); w > 0 && h > 0 {
 			img.AspectRatio(w / h)
 		}

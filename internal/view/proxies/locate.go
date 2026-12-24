@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 	"lanflow/internal/view/procicon"
 )
 
@@ -36,11 +37,13 @@ type locateState struct {
 const iconEdge = 3 * iconSize
 
 // groupIcon draws a group's icon at 16 pt, if the reference decodes to an
-// image the UI can draw (SVG, PNG, JPEG); nothing otherwise. Decoded
+// image the UI can draw (SVG, PNG, JPEG); nothing otherwise. One of a
+// single color that does not show on ground, what is behind it, is given a
+// rounded ground of the text's color. Decoded
 // images are cached by reference. The bytes come from the subscription:
 // a raster one is decoded off the UI thread, refused when its header
 // tells of a huge picture and kept scaled down (decodeIcon).
-func (p *Page) groupIcon(c *ui.Context, ref string) {
+func (p *Page) groupIcon(c *ui.Context, ref string, ground ui.Color) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" || p.iconFail[ref] {
 		return
@@ -52,7 +55,9 @@ func (p *Page) groupIcon(c *ui.Context, ref string) {
 			return // not loaded or decoded yet, or never
 		}
 	}
-	ui.Image(c, src).Size(iconSize, iconSize).Shrink(0).Radius(iconSize / 4) // design-ok: 订阅给的图标，圆角随图标大小
+	procicon.OnGround(c, p.iconInk[ref], ground, env.Tokens(c).Text, iconSize, func() {
+		ui.Image(c, src).Size(iconSize, iconSize).Shrink(0).Radius(iconSize / 4) // design-ok: 订阅给的图标，圆角随图标大小
+	})
 }
 
 // loadIcon returns the icon of ref once it is decoded, nil until then: it
@@ -70,7 +75,8 @@ func (p *Page) loadIcon(ref string) ui.ImageSource {
 			return nil
 		}
 		src := ui.NewBitmap(img)
-		p.icons[ref] = src
+		ink := procicon.InkOf(img)
+		p.icons[ref], p.iconInk[ref] = src, [2]procicon.Ink{ink, ink}
 		return src
 	}
 	if busy {
@@ -88,6 +94,9 @@ func (p *Page) loadIcon(ref string) ui.ImageSource {
 			return nil
 		}
 		p.icons[ref] = src
+		if s, ok := src.(*ui.SVG); ok {
+			p.iconInk[ref] = procicon.SVGInk(s, iconEdge)
+		}
 		return src
 	}
 	p.mu.Lock()
@@ -129,6 +138,7 @@ func (p *Page) pruneIcons(px model.ProxySnapshot) {
 	for ref := range p.icons {
 		if _, ok := referenced[ref]; !ok {
 			delete(p.icons, ref)
+			delete(p.iconInk, ref)
 		}
 	}
 	for ref := range p.iconFail {
@@ -158,6 +168,7 @@ func (p *Page) Hidden() {
 	p.mu.Unlock()
 
 	clear(p.icons)
+	clear(p.iconInk)
 	clear(p.iconFail)
 
 	p.px = model.ProxySnapshot{}
