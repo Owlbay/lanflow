@@ -6,7 +6,6 @@
 > - **取值只有一处**：[internal/view/env/tokens.go](internal/view/env/tokens.go)。页面只说「用哪一级」，不写颜色、字号、圆角、阴影的数字。下面各表是给人看的，改值时先改 `tokens.go`，再改表。
 > - **和 [docs/design.md](docs/design.md) 的分工**：design.md 讲页面、功能和交互（做什么）；本文讲取值和写法（怎么画）。视觉取值以本文为准。
 > - **可检查**：`envtest.CheckDesign` 按 §8 检查，越界即失败。
-> - **存量代码**：还没改到新规范的页面不是范例，不要照抄。
 
 ## 1. 原则
 
@@ -167,7 +166,11 @@
 ### 5.2 其他控件
 
 - **开关**：圆钮位置就是状态。切换中圆钮停在正中并转圈，底色为 `Accent` 的 75%。行内开关桌面 38×23、触控 52×32；连接用的大开关 78×46，一页最多一个。
-- **分段**：滑块会滑动，内容直接换，不做过场。
+- **分段**：滑块会滑动，内容直接换，不做过场。手机一行放不下时用可横滑的 `env.SegmentStrip`。
+- **下拉按钮**：次按钮右边加一个向下的箭头（`Btn.Chevron`），点开菜单。
+- **方块**：行首放国家码、应用图标等的小方块，桌面 28×28。
+- **横幅**：`Kit.Banner`，`*Soft` 底，没有边框和阴影，右边可放按钮。
+- **对话框和弹层里的卡片**：浅灰底、没有阴影，`env.Card` 自己判断，页面不用管。
 - **标签**：`*Text` 的字配 `*Soft` 的底，全圆角。
 - **选中**：节点卡用 `Ring` 环加勾。
 - **检查结果**：`Kit.Mark(c, kind)`，16×16。正常的轻，有问题的重；旁边仍要有文字。
@@ -184,8 +187,8 @@
 
 ### 5.3 页头和行
 
-- 页头顺序三端一致：标题在左，然后搜索、次按钮、⋯、主按钮在最右；第二行左边是切换，右边是排序或筛选。放不下时次按钮从左往右收进 ⋯。
-- 行尾只放一种东西：开关、箭头、⋯ 或一个次按钮。
+- 页头顺序三端一致：标题在左，然后搜索、次按钮、⋯、主按钮在最右；第二行左边是切换，右边是排序或筛选。页面用 `env.HeaderTools` 列出控件，不自己排。放不下时次按钮从左往右收进 ⋯；搜索框最窄 160（`env.SearchBoxMin`），还不够就收成图标，点开后在标题下面。
+- 行尾只放一种东西：开关、箭头、⋯ 或一个次按钮。检测页既有明细又有按钮的行是例外，同时有按钮和箭头。
 
 ### 5.4 浮层
 
@@ -198,7 +201,8 @@
 - 右键（桌面）和长按（触控）等于点该行的 ⋯。菜单里「删除」放最后，红字，上面一条分隔线。
 - **带输入框的对话框**：字段放进 `env.DialogFields`，报错用 `env.DialogError`，底部按钮用 `env.DialogButton` 包一层。手机键盘弹出或窗口较矮时只有字段滚动，按钮始终可见，新出现的报错会滚到眼前。
 - **手机上点对话框里的按钮和复选框不收键盘**：键盘一收，对话框就移位，手指下的按钮跑掉，这一下会点空。`env.DialogButton` 已处理；字段里的复选框要自己加 `KeepFocus()`。
-- 能恢复的删除直接做，给「撤销」；只有不能恢复的才弹确认框。
+- 能恢复的删除直接做，用 `Env.Undoable` 给「撤销」；只有不能恢复的才弹确认框。
+- 「取消」直接关闭。按 Esc、点外面或下拉时，有没保存的修改才问「放弃修改？」（`env.DialogOptions.Unsaved`）。
 - 结果在界面上看得见的不弹提示。
 
 ## 6. 动效
@@ -239,13 +243,11 @@
    ```
 
    查这些：`ui.RGB` / `ui.RGBA` / `ui.Hex`；`.FontSize`、`.FontWeight`、`.Shadow`、`.InsetShadow`、`.Radius` 里的数字，写在 `min`、`max` 里也算；§5 列的 MyGo 控件；刻度外的间距。只查当前目录，子目录是另一个包，自己调用。
-
-   还没有 `design_test.go` 的包由 `internal/view` 的 `TestDesignScales` 按刻度检查，全部改完后删除。
 2. **对比度**：`go test ./internal/view/env -run 'TestTokenContrast|TestHighContrast|TestRouteOtherStandsApart'`。改颜色后必跑。
 3. **快照**：离屏渲染每个页面，不用启动应用。改动界面后对照前后截图：
 
    ```bash
-   LANFLOW_SNAP_DIR=/tmp/lanflow-snap go test ./internal/view -run 'TestSnapshots|TestPhoneSnapshots' -count=1
+   LANFLOW_SNAP_DIR=/tmp/lanflow-snap go test ./internal/view -run 'TestSnapshots|TestTabletSnapshots|TestPhoneSnapshots' -count=1
    ```
 
    用 `LANFLOW_SNAP_ONLY=proxies` 只渲染名字含 proxies 的快照。
@@ -257,5 +259,5 @@
 - [ ] 没有写死的颜色、字号、圆角、阴影，`TestDesign` 通过
 - [ ] 一页最多一个主按钮，危险按钮只在确认框里
 - [ ] 图标按钮有名称；状态旁边有文字
-- [ ] 浅色、深色、最小窗口、手机的快照都看过，没有截断或重叠
+- [ ] 浅色、深色、最小窗口、平板、手机的快照都看过，没有截断或重叠
 - [ ] 增强对比度、2 倍文字、减少动态效果下仍然可用

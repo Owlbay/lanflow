@@ -118,8 +118,8 @@ Mihomo 子进程：代理协议、路由规则、DNS
 
 ## 资源占用
 
-- 窗口不在前台时不做装饰性动画：地球的空闲摆动与「你」的脉冲只在窗口激活且有流量经过时播放；请求动画同样只在窗口激活时播放（60 fps），没有流量的路由不画；窗口非激活时只把出口标记的移动和视角调整以 30 fps 走完，随后停止重绘（`internal/view/overview/exitmap.go` `drawMap`、`drawFlows`）。经纬网与陆地点阵画进两张 `ui.Canvas`，只在视角变化时重绘（`internal/view/overview/globe_ground.go`）。
-- 数据变化触发的重绘有节流：前台每秒至多 4 帧、非激活窗口每秒 1 帧（`view/shell.go` `redrawData`）；窗口隐藏或最小化时服务层进入后台模式（`Service.SetBackground`）：连接流 3 s 一次、代理与规则 60 s 刷新一次，统计按增量累计不受影响。
+- 没有闲置动画。地图上的光点只在连接成功或换节点后跑两遍（桌面 60 fps，手机和平板 30 fps），跑完就不再请求动画帧；窗口非激活时不画光点，只把出口标记的移动和视角调整以 30 fps 走完，随后停止重绘（`internal/view/overview/exitmap.go` `drawMap`、`drawRoutes`）。海面、经纬线、陆地和边缘画进一张 `ui.Canvas`，只在视角、大小或主题变化时重绘（`internal/view/overview/globe_ground.go`）。
+- 数据变化触发的重绘有节流：前台每秒至多 4 帧（手机和平板 2 帧）、非激活窗口每秒 1 帧（`internal/view/shell.go` `redrawData`）；窗口隐藏或最小化时服务层进入后台模式（`Service.SetBackground`）：连接流 3 s 一次、代理与规则 60 s 刷新一次，统计按增量累计不受影响。
 - 进程内存：`main_pprof.go` 设 96 MiB 软上限与 GOGC 50；`LANFLOW_PPROF=127.0.0.1:6060` 开启 net/http/pprof（默认关闭）。
 - 流量统计落盘为 gzip JSON：当月按天、往月合并为 `YYYY-MM.json.gz`，旧版 `.json` 自动迁移（`internal/app/stats_store.go`）。缓存大小与「清理缓存」在设置 › 数据。（当时的度量与前后对比报告是本地生成的 `build/perf-report.md`，该目录不入库。）
 

@@ -41,7 +41,7 @@ CI 使用的 staticcheck 与 govulncheck 版本固定在 `.github/workflows/ci.y
 - `LANFLOW_LIVE_SYSPROXY=1 go test -run LiveSystemProxy ./internal/app/`：实测系统代理（只用直连节点，几秒后自动恢复原设置）。
 - `scripts/vm-e2e.sh` 在虚拟机里运行 `LANFLOW_LIVE_E2E` 测试；`scripts/vm-tun-test.sh <虚拟机名>` 实测 TUN（安装权限组件、开启 TUN、关闭后路由恢复、卸载无残留）。
 
-`go run ./tools/landgrid` 重新生成出口地图用的陆地点阵 `internal/geo/land_data.go`（Natural Earth 数据）。
+`go run ./tools/landgrid` 用 Natural Earth 数据重新生成出口地图画的陆地轮廓 `internal/geo/land_outline_data.go` 和 1°×1° 的海陆位图 `internal/geo/land_data.go`。
 
 ## 目录
 
@@ -60,7 +60,7 @@ CI 使用的 staticcheck 与 govulncheck 版本固定在 `.github/workflows/ci.y
 | `internal/platform/atrust` | 深信服 aTrust 等分隧道 VPN 的检测 |
 | `internal/platform/procicon` | 应用图标 |
 | `internal/platform/helper`、`cmd/lanflow-helper` | TUN 权限组件（macOS LaunchDaemon / Windows 服务） |
-| `internal/geo`、`internal/locate` | 节点名识别、Cloudflare trace 实测、中转分析、陆地点阵 |
+| `internal/geo`、`internal/locate` | 节点名识别、Cloudflare trace 实测、中转分析、陆地轮廓数据 |
 | `internal/applog` | 澜流运行日志与本地错误收集 |
 | `internal/i18n` | 界面文案（简体中文为源语言，另有英文） |
 | `internal/netx`、`internal/fsx`、`internal/seqring` | 不走系统代理的 HTTP 客户端、原子写文件、跨进程增量读取用的环形缓冲 |
@@ -68,7 +68,7 @@ CI 使用的 staticcheck 与 govulncheck 版本固定在 `.github/workflows/ci.y
 | `internal/rpc` | 本机接口（JSON-RPC 服务端、权限分级、审计与撤销）与方法清单 |
 | `internal/ctl`、`internal/mcp`、`skills/lanflow` | `lanflow ctl`、`lanflow mcp` 与配套的 Claude skill |
 | `scripts/` | 下载内核、准备打包资源与许可证材料、构建应用、虚拟机测试 |
-| `tools/landgrid` | 生成陆地点阵数据 |
+| `tools/landgrid` | 生成陆地轮廓和海陆位图 |
 | `examples/feedback-worker` | 反馈上报服务的 Cloudflare Worker 示例 |
 
 技术方案见 [architecture.md](architecture.md)、[service-split.md](service-split.md)（后台服务与本机接口）、[capture.md](capture.md)（HTTPS 解密）、[config-sync.md](config-sync.md)、[advanced.md](advanced.md)、[exit-map.md](exit-map.md)、[feedback-api.md](feedback-api.md)。
