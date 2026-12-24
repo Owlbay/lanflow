@@ -32,6 +32,12 @@ func Checkbox(c *ui.Context, on *bool, label string) ui.Element {
 	return el
 }
 
+// Link is a text in the accent colour that opens url in the browser, also
+// within a ui.RichText. What acts in the app is a LinkText.
+func Link(c *ui.Context, text, url string) ui.Element {
+	return ui.Link(c, text, url).TextColor(Tokens(c).AccentText)
+}
+
 // LinkText is a text in the accent colour that acts as a button.
 func LinkText(c *ui.Context, text, label string) ui.Element {
 	return Clickable(Text(c, TextCaption, text).TextColor(Tokens(c).AccentText).SingleLine(), label)

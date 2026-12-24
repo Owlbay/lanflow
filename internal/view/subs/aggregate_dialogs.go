@@ -213,10 +213,10 @@ func (p *Page) aggAutoDialog(c *ui.Context) {
 		OK:      &env.Btn{Label: i18n.T("保存"), OnClick: save}}, func() {
 		aggNote(c, i18n.T("按节点的原始名称筛选，每行一条正则表达式。"))
 		field(c, i18n.T("保留正则（留空保留全部）"), func() {
-			aggArea(c, ui.TextArea(c.Key("inc"), &g.autoInc).Font("monospace").Lines(3, 8).Placeholder(i18n.T("日本|新加坡")).Label(i18n.T("保留正则")))
+			aggArea(c, "inc", &g.autoInc, i18n.T("保留正则"), i18n.T("日本|新加坡")).Lines(3, 8)
 		})
 		field(c, i18n.T("排除正则"), func() {
-			aggArea(c, ui.TextArea(c.Key("exc"), &g.autoExc).Font("monospace").Lines(3, 8).Placeholder(i18n.T("剩余流量|套餐到期|注意事项")).Label(i18n.T("排除正则")))
+			aggArea(c, "exc", &g.autoExc, i18n.T("排除正则"), i18n.T("剩余流量|套餐到期|注意事项")).Lines(3, 8)
 		})
 		if aggButton(c, "", i18n.T("恢复默认排除"), false, false).AlignSelf(ui.Start).Clicked() {
 			g.autoExc = profile.DefaultAggregateExclude
@@ -542,10 +542,10 @@ func (p *Page) aggBulkDialog(c *ui.Context) {
 	env.Dialog(c, &g.bulk, env.DialogOptions{Title: i18n.T("批量导入规则"), Width: 520, Unsaved: strings.TrimSpace(g.bulkText) != "",
 		OK: &env.Btn{Label: i18n.T("导入"), OnClick: imp}}, func() {
 		aggNote(c, i18n.T("每行一条：类型,值[,目标代理组]。目标可写代理组名称、DIRECT 或 REJECT，省略时用节点选择。"))
-		aggArea(c, ui.TextArea(c.Key("bulk"), &g.bulkText).Font("monospace").Lines(8, 18).
-			Placeholder(i18n.T("DOMAIN-SUFFIX,example.com\nDOMAIN-KEYWORD,openai,🤖 AI 服务\nIP-CIDR,10.0.0.0/8,DIRECT\nGEOSITE,netflix")).Label(i18n.T("规则")))
+		aggArea(c, "bulk", &g.bulkText, i18n.T("规则"),
+			i18n.T("DOMAIN-SUFFIX,example.com\nDOMAIN-KEYWORD,openai,🤖 AI 服务\nIP-CIDR,10.0.0.0/8,DIRECT\nGEOSITE,netflix")).Lines(8, 18)
 		if g.bulkMsg != "" {
-			env.Text(c, env.TextCaption, g.bulkMsg).TextColor(env.Tokens(c).BadText).Role(ui.RoleAlert)
+			env.ErrorText(c, g.bulkMsg)
 		}
 	}, nil)
 }
@@ -588,7 +588,7 @@ func (p *Page) aggSaveTplDialog(c *ui.Context) {
 			aggInput(c, "tplname", &g.tplName, i18n.T("模板名称"), "").AutoFocus().ReadOnly(g.tplSaving)
 		})
 		if g.tplErr != "" {
-			env.Text(c, env.TextCaption, g.tplErr).TextColor(env.Tokens(c).BadText).Role(ui.RoleAlert)
+			env.ErrorText(c, g.tplErr)
 		}
 	}, nil)
 }
@@ -599,7 +599,7 @@ func (p *Page) aggMyTplDialog(c *ui.Context) {
 	env.Dialog(c, &g.myTpl, env.DialogOptions{Title: i18n.T("我的模板"), Width: 480}, func() {
 		aggNote(c, i18n.T("套用模板会替换代理组、规则、节点处理与基础配置，来源保持不变。"))
 		if d.tplErr != "" {
-			env.Text(c, env.TextCaption, d.tplErr).TextColor(env.Tokens(c).BadText)
+			env.ErrorText(c, d.tplErr)
 		}
 		list := p.myTemplates()
 		if len(list) == 0 {

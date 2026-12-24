@@ -277,7 +277,7 @@ func (p *Page) ruleTable(c *ui.Context, key string, list *ui.ListState, n int, l
 	})
 	// A table's header is 8 units of the theme's spacing high.
 	th := *c.Theme()
-	th.Spacing, th.Border = head/8, k.Hair
+	th.Spacing, th.Border = head/8, env.Edge(c)
 	card := env.Card(c.Key(key))
 	card.Height(head + 1 + float32(n)*list.RowHeight).Shrink(1).MinHeight(0).Clip()
 	card.Children(func() {

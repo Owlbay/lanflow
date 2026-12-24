@@ -47,10 +47,11 @@ func SearchBox(c *ui.Context, value *string, placeholder string) ui.Element {
 	})
 }
 
-// fieldRing rings a field that has the focus, or, wrong, holds what cannot
-// be used.
-func fieldRing(f ui.Element, k *TokenSet, radius float32, wrong bool) ui.Element {
-	return f.DrawOver(fieldEdge(f, k, radius, wrong))
+// FieldRing draws the edge of f, a field with corners of FieldRadius: around
+// one that has the focus, or, wrong, holds what cannot be used, and under
+// increased contrast around every one. Input and TextArea have it.
+func FieldRing(c *ui.Context, f ui.Element, wrong bool) ui.Element {
+	return f.DrawOver(fieldEdge(f, Tokens(c), Sizes(c).FieldRadius, wrong))
 }
 
 func fieldEdge(f ui.Element, k *TokenSet, radius float32, wrong bool) func(p *ui.Painter, r ui.Rect) {
@@ -80,11 +81,11 @@ func Input(c *ui.Context, value *string, err string) ui.Element {
 	col.Children(func() {
 		in = Typed(c, ui.TextInput(c, value)).FontSize(size).MinHeight(s.Field).Padding(4, 14).Radius(s.FieldRadius).
 			Border(0, ui.Transparent).Background(k.Track).PlaceholderColor(k.Placeholder).Error(err)
-		fieldRing(in, k, s.FieldRadius, err != "")
+		FieldRing(c, in, err != "")
 		if err != "" {
 			says = ui.Row(c).Gap(6).AlignItems(ui.Center).TextColor(k.BadText).Children(func() {
 				drawIcon(c, "warn", s.IconInline)
-				Text(c, TextCaption, err).Shrink(1).Role(ui.RoleAlert)
+				ErrorText(c, err).Shrink(1)
 			})
 		}
 	})
@@ -106,6 +107,30 @@ func Input(c *ui.Context, value *string, err string) ui.Element {
 	}
 	*was = shown{err, tries}
 	return in
+}
+
+// TextArea is a field of several lines editing *value, with Input's look and
+// edges; it takes Lines, Label and Placeholder. mono sets it in the monospaced
+// font, smaller. err, when not "", turns its edge red: the caller says why
+// under it (ErrorText).
+func TextArea(c *ui.Context, value *string, mono bool, err string) ui.Element {
+	k, level := Tokens(c), TextBody
+	if mono {
+		level = TextCaption
+	}
+	size, _ := TextStyle(c, level)
+	in := Typed(c, ui.TextArea(c, value)).FontSize(size).Padding(8, 14).Radius(Sizes(c).FieldRadius).
+		Border(0, ui.Transparent).Background(k.Track).PlaceholderColor(k.Placeholder).Error(err)
+	if mono {
+		in.Font("monospace")
+	}
+	return FieldRing(c, in, err != "")
+}
+
+// ErrorText says what is wrong: with what a field holds, under it, or with a
+// form.
+func ErrorText(c *ui.Context, err string) ui.Element {
+	return Text(c, TextCaption, err).TextColor(Tokens(c).BadText).Role(ui.RoleAlert)
 }
 
 // AddressKeys gives in, a field for a URL, the on-screen keyboard for one;

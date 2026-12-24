@@ -39,10 +39,9 @@ func aggGrow(c *ui.Context, key string, basis float32, fn func()) {
 	ui.Column(c.Key("grow-" + key)).Grow(1).Shrink(1).Basis(basis).MinWidth(0).Children(fn)
 }
 
-// aggArea gives a text area the look of a field.
-func aggArea(c *ui.Context, area ui.Element) ui.Element {
-	size, _ := env.TextStyle(c, env.TextCaption)
-	return env.Typed(c, area).FontSize(size).Background(env.Tokens(c).Track).Border(0, ui.Transparent).Radius(env.Sizes(c).FieldRadius)
+// aggArea is a field of several lines named label.
+func aggArea(c *ui.Context, key string, value *string, label, placeholder string) ui.Element {
+	return env.TextArea(c.Key(key), value, true, "").Padding(6, 10).Label(label).Placeholder(placeholder)
 }
 
 // aggNote is a line that explains, in the muted color.
@@ -57,7 +56,7 @@ func (p *Page) aggRow(c *ui.Context) ui.Element {
 
 // aggBoxed is a framed group of fields.
 func aggBoxed(c *ui.Context) ui.Element {
-	return ui.Column(c).Gap(8).Padding(10, 12).Radius(env.Sizes(c).FieldRadius).Border(1, env.Tokens(c).Line)
+	return env.Frame(c, ui.Column(c)).Gap(8).Padding(10, 12)
 }
 
 func (p *Page) aggLeft(c *ui.Context, subs []model.Subscription) {
@@ -242,7 +241,7 @@ const (
 // high as the window allows.
 func (p *Page) aggSourceArea(c *ui.Context, key string, value *string, f *aggSrcForm, large bool, lines int, label, placeholder string) {
 	k := env.Tokens(c)
-	area := aggArea(c, ui.TextArea(c.Key(key), value).Font("monospace").Placeholder(placeholder).Label(label))
+	area := aggArea(c, key, value, label, placeholder)
 	if large {
 		// What the dialog's other rows take, the hint of 节点链接 included.
 		reserve := float32(190)
@@ -340,7 +339,7 @@ func (p *Page) aggSourceBody(c *ui.Context, f *aggSrcForm, choices []subChoice, 
 		at := f.subIndex(choices)
 		gone := at < 0 && f.sub != ""
 		if gone {
-			env.Text(c, env.TextCaption, aggSubGone()).TextColor(env.Tokens(c).BadText)
+			env.ErrorText(c, aggSubGone())
 		}
 		if len(choices) == 0 {
 			aggNote(c, i18n.T("还没有其他订阅可选。"))
@@ -784,8 +783,8 @@ func (p *Page) aggRuleOrder(c *ui.Context, views []model.AggregateRuleView) {
 
 func (p *Page) aggBase(c *ui.Context) {
 	d := &p.agg
-	aggArea(c, ui.TextArea(c.Key("base"), &d.spec.Base).Font("monospace").Lines(6, 18).
-		Placeholder("# "+i18n.T("基础配置")+"\nmixed-port: 7890\nallow-lan: true\n...\n# "+i18n.T("DNS 配置")+"\ndns:\n  enable: true\n  ...").Label(i18n.T("基础和 DNS 配置")))
+	aggArea(c, "base", &d.spec.Base, i18n.T("基础和 DNS 配置"),
+		"# "+i18n.T("基础配置")+"\nmixed-port: 7890\nallow-lan: true\n...\n# "+i18n.T("DNS 配置")+"\ndns:\n  enable: true\n  ...").Lines(6, 18)
 	aggNote(c, i18n.T("合并到生成配置的顶层；proxies、proxy-groups、rules 等由生成器写出的键会被忽略。澜流自身的端口、DNS 等设置仍会覆盖这里的同名项。"))
 }
 

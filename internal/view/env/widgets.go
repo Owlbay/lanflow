@@ -73,7 +73,7 @@ func Highlight(c *ui.Context, text, q string, color ui.Color) ui.Element {
 	if q == "" {
 		return ui.Text(c, text).TextColor(color)
 	}
-	mark := Tokens(c).Warn.Alpha(0.35)
+	k := Tokens(c)
 	lower, lq := strings.ToLower(text), strings.ToLower(q)
 	if len(lower) != len(text) {
 		// A case change altered the byte length (rare letters): mark nothing
@@ -90,7 +90,7 @@ func Highlight(c *ui.Context, text, q string, color ui.Color) ui.Element {
 		if j > 0 {
 			spans = append(spans, ui.Span{Text: text[i : i+j], Color: color})
 		}
-		spans = append(spans, ui.Span{Text: text[i+j : i+j+len(lq)], Color: color, Background: mark})
+		spans = append(spans, ui.Span{Text: text[i+j : i+j+len(lq)], Color: k.MarkText, Background: k.Mark})
 		i += j + len(lq)
 	}
 	return ui.RichText(c, spans...)

@@ -120,7 +120,7 @@ func (p *Page) overrideEditor(c *ui.Context, _ *ui.Theme) {
 		d.state, d.diff = nil, nil
 		return
 	}
-	k, z := env.Tokens(c), env.Sizes(c)
+	k := env.Tokens(c)
 	label := i18n.T("保存")
 	if d.saving {
 		label = i18n.T("校验中…")
@@ -155,21 +155,22 @@ func (p *Page) overrideEditor(c *ui.Context, _ *ui.Theme) {
 				).Shrink(1)
 			})
 			if d.showDiff && d.diff != nil {
-				editor.DiffView(c, d.diff).Height(h).Shrink(0).FillWidth().Radius(z.FieldRadius).Border(1, k.Hair)
+				d.diff.Theme = env.CodeTheme(c)
+				env.Frame(c, ui.Column(c)).Height(h).Shrink(0).FillWidth().Clip().Children(func() {
+					editor.DiffView(c, d.diff).Grow(1).Basis(0).MinHeight(0).FillWidth()
+				})
 			} else if d.state != nil {
-				d.state.ReadOnly = d.saving
+				d.state.ReadOnly, d.state.Theme = d.saving, env.CodeTheme(c)
 				// The editor paints its background over its own border, so
 				// the box around it draws the border.
-				ui.Column(c).Height(h).Shrink(0).FillWidth().Radius(z.FieldRadius).Border(1, k.Hair).Clip().Children(func() {
+				env.Frame(c, ui.Column(c)).Height(h).Shrink(0).FillWidth().Clip().Children(func() {
 					editor.View(c, d.state).Grow(1).Basis(0).MinHeight(0).FillWidth()
 				})
 			}
 			if d.err != "" {
 				// a long validation error scrolls instead of pushing the
 				// editor out of sight
-				ui.Scroll(c.Key("ov-err")).MaxHeight(120).Shrink(0).Children(func() {
-					errorText(c, d.err).Selectable()
-				}).ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
+				env.LongText(c.Key("ov-err"), d.err, false).TextColor(k.BadText).Role(ui.RoleAlert).MaxHeight(120).Shrink(0).ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
 			}
 		},
 		func() {

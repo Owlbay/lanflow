@@ -344,6 +344,9 @@ func (p *Page) nodeCard(c *ui.Context, v *groupView, n string, px model.ProxySna
 	card.Children(func() {
 		sel := p.nodePick(c, card, v, it)
 		sel.Radius(s.NodeRadius)
+		if it.cur {
+			sel.FocusRingOffset(k.RingWidth + 2) // around the ring of the chosen one
+		}
 		// What the corner holds, over the card's padding: the pin, before it
 		// the mark. A select group keeps the mark's room on every card, so
 		// that no name moves as one is chosen.

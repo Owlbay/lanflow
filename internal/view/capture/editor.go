@@ -89,17 +89,7 @@ func lines(s string) []string {
 
 // area is a text box for several lines, in the monospaced font.
 func area(c *ui.Context, key, label string, text *string, least, most int) ui.Element {
-	k, z := env.Tokens(c), env.Sizes(c)
-	size, _ := env.TextStyle(c, env.TextCaption)
-	a := env.Typed(c, ui.TextArea(c.Key(key), text)).Font("monospace").FontSize(size).Lines(least, most).Label(label).
-		Padding(10, 14).Radius(z.FieldRadius).Border(0, ui.Transparent).Background(k.Track)
-	return a.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if a.Valid() && a.FocusWithin() {
-			p.Stroke(r, k.Accent, z.FieldRadius, 1.5)
-		} else if k.OutlineWidth > 0 {
-			p.Stroke(r, k.Outline, z.FieldRadius, k.OutlineWidth)
-		}
-	})
+	return env.TextArea(c.Key(key), text, true, "").Lines(least, most).Label(label).Padding(10, 14)
 }
 
 // field is an input field w wide.

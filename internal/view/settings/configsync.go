@@ -766,7 +766,7 @@ func (p *Page) syncDiffDialog(c *ui.Context, _ *ui.Theme) {
 // syncDiffBody is the diff preview's content, shared by the desktop
 // dialog and the phone page.
 func syncDiffBody(c *ui.Context, loading bool, errText string, res model.ConfigApplyResult) {
-	k, z := env.Tokens(c), env.Sizes(c)
+	k := env.Tokens(c)
 	switch {
 	case loading:
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(16, 0).Children(func() {
@@ -782,17 +782,18 @@ func syncDiffBody(c *ui.Context, loading bool, errText string, res model.ConfigA
 			env.Text(c, env.TextCaption, res.Summary).TextColor(k.Muted)
 		}
 		size, _ := env.TextStyle(c, env.TextCaption)
-		ui.Scroll(c.Key("sync-diff-scroll")).MaxHeight(env.DialogMaxHeight(c, 200)).MinHeight(0).Shrink(1).
-			Radius(z.FieldRadius).Background(k.Track).Padding(8, 12).Children(func() {
+		code := env.CodeTheme(c)
+		env.Frame(c, ui.Scroll(c.Key("sync-diff-scroll"))).MaxHeight(env.DialogMaxHeight(c, 200)).MinHeight(0).Shrink(1).
+			Background(code.Background).Padding(8, 12).Children(func() {
 			ui.Column(c).Gap(1).Shrink(0).Selectable().Children(func() {
 				const maxLines = 400
 				for _, ln := range res.Diff[:min(len(res.Diff), maxLines)] {
 					prefix, col := "  ", k.Muted
 					switch ln.Op {
 					case '+':
-						prefix, col = "+ ", k.OkText
+						prefix, col = "+ ", code.Added
 					case '-':
-						prefix, col = "- ", k.BadText
+						prefix, col = "- ", code.Deleted
 					}
 					ui.Text(c, prefix+ln.Text).Font("monospace").FontSize(size).TextColor(col)
 				}

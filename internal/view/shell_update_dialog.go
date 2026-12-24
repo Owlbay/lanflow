@@ -11,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/view/env"
@@ -74,20 +73,11 @@ func (s *Shell) updateBadge(c *ui.Context, version string) {
 	}
 }
 
-// updateNotesOptions are the Markdown view's options of the notes: links
-// open in the system's browser, images are not loaded (their descriptions
-// show), so opening the dialog asks no third party for anything.
-func (s *Shell) updateNotesOptions() *markdown.Options {
-	if s.updMD == nil {
-		s.updMD = &markdown.Options{
-			OnLink: func(url string) {
-				if webLink(url) {
-					s.openExternal(url)
-				}
-			},
-		}
+// openNotesLink opens a link of the notes in the system's browser.
+func (s *Shell) openNotesLink(url string) {
+	if webLink(url) {
+		s.openExternal(url)
 	}
-	return s.updMD
 }
 
 // webLink reports whether a link of the notes goes to a web or mail
@@ -116,11 +106,11 @@ func (s *Shell) updateDialog(c *ui.Context) {
 		} else {
 			// Taller notes scroll; the buttons stay in view.
 			ui.Scroll(c.Key("upd:notes")).Grow(1).MinHeight(0).Shrink(1).Children(func() {
-				markdown.View(c, info.Notes, s.updateNotesOptions())
+				env.Markdown(c, info.Notes, s.openNotesLink)
 			})
 		}
 		if info.Err != "" {
-			env.Text(c, env.TextCaption, info.Err).TextColor(tk.BadText).Shrink(0)
+			env.ErrorText(c, info.Err).Shrink(0)
 		}
 	}, func() {
 		s.dialogFooter(c, func() {
@@ -139,7 +129,7 @@ func (s *Shell) updateDialog(c *ui.Context) {
 					v = float64(info.Done) / float64(info.Total)
 					label = i18n.Tf("正在下载 %d%%", info.Done*100/info.Total)
 				}
-				ui.Progress(c, v).Width(120).Label(i18n.T("下载更新"))
+				env.Progress(c, v, i18n.T("下载更新")).Width(120)
 				env.Num(c, env.TextCaption, label).SingleLine()
 			case info.Installed && s.env.Mobile:
 				// Android: hand the downloaded APK to the system installer

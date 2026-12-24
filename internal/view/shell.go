@@ -16,7 +16,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
@@ -193,10 +192,9 @@ type Shell struct {
 	detail     *detailReq // 「查看详情」 dialog of an error toast
 	detailOpen bool
 	// The update notes dialog (shell_update_dialog.go): whether it is
-	// open, the Markdown view's options of its notes, and what opens a
-	// link (nil: the system's browser; tests replace it).
+	// open, and what opens a link (nil: the system's browser; tests
+	// replace it).
 	updOpen bool
-	updMD   *markdown.Options
 	openURL func(url string)
 	// The long-text dialogs enlarged to the window (env.ExpandButton);
 	// kept across dialogs, as a user who wanted the room once will again.

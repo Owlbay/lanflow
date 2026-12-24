@@ -45,7 +45,7 @@ func (p *Page) testDialog(c *ui.Context) {
 			})
 			switch {
 			case errText != "":
-				env.Text(c, env.TextCaption, errText).TextColor(k.BadText).Role(ui.RoleAlert)
+				env.ErrorText(c, errText)
 			case res != nil:
 				p.testResultView(c, *res)
 			case stale:

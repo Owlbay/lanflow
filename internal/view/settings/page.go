@@ -666,23 +666,8 @@ func rowInput(c *ui.Context, key string, value *string, width float32, err strin
 	k, z := env.Tokens(c), env.Sizes(c)
 	size, _ := env.TextStyle(c, env.TextBody)
 	in := env.Typed(c, ui.TextInput(c.Key(key), value)).Width(width*env.TextScale(c)).MaxWidthPercent(100).FontSize(size).MinHeight(z.Control).
-		Padding(4, 12).Radius(z.FieldRadius).Border(0, ui.Transparent).Background(k.Track).Error(err)
-	return ringed(in, k, z.FieldRadius, err != "")
-}
-
-// ringed is the edge of a field that has the focus, or, wrong, holds what
-// cannot be used, as env.Input's.
-func ringed(in ui.Element, k *env.TokenSet, radius float32, wrong bool) ui.Element {
-	return in.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-		switch {
-		case wrong:
-			pt.Stroke(r, k.Bad, radius, 1.5)
-		case in.Valid() && in.Focused():
-			pt.Stroke(r, k.Accent, radius, 1.5)
-		case k.OutlineWidth > 0:
-			pt.Stroke(r, k.Outline, radius, k.OutlineWidth)
-		}
-	})
+		Padding(4, 12).Radius(z.FieldRadius).Border(0, ui.Transparent).Background(k.Track).PlaceholderColor(k.Placeholder).Error(err)
+	return env.FieldRing(c, in, err != "")
 }
 
 // fieldColumn holds a row's field and, under it, why it cannot be used.
@@ -697,17 +682,13 @@ func fieldColumn(c *ui.Context, err *string, field func()) {
 
 // errorText says why what a field holds cannot be used.
 func errorText(c *ui.Context, msg string) ui.Element {
-	return env.Text(c, env.TextCaption, msg).TextColor(env.Tokens(c).BadText).Role(ui.RoleAlert)
+	return env.ErrorText(c, msg)
 }
 
 // linesField is a field of several lines, in the monospaced font; err turns
 // its edge red, and the caller says why under it.
 func linesField(c *ui.Context, key, label string, text *string, err string, minLines, maxLines int) ui.Element {
-	k, z := env.Tokens(c), env.Sizes(c)
-	size, _ := env.TextStyle(c, env.TextCaption)
-	in := env.Typed(c, ui.TextArea(c.Key(key), text)).Font("monospace").FontSize(size).Lines(minLines, maxLines).MinHeight(z.Control).Padding(8, 12).
-		FillWidth().Radius(z.FieldRadius).Border(0, ui.Transparent).Background(k.Track).Label(label).Error(err)
-	return ringed(in, k, z.FieldRadius, err != "")
+	return env.TextArea(c.Key(key), text, true, err).Lines(minLines, maxLines).MinHeight(env.Sizes(c).Control).Padding(8, 12).FillWidth().Label(label)
 }
 
 // pendingBar is the 应用 bar while the section shown has edits to apply.

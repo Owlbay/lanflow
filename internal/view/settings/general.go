@@ -149,14 +149,14 @@ func (p *Page) aboutSection(c *ui.Context, t *ui.Theme, s model.Settings) {
 			}
 			if env.FormOf(c) == env.FormDesktop {
 				ui.RichText(c).FontSize(size).TextColor(k.Muted).Children(func() {
-					about(func(text, url string) { ui.Link(c, text, url).TextColor(k.AccentText) })
+					about(func(text, url string) { env.Link(c, text, url) })
 				})
 				return
 			}
 			// A finger's targets, which links inside a text cannot be.
 			ui.Row(c).FontSize(size).TextColor(k.Muted).Gap(4).AlignItems(ui.Center).Wrap().Margin(-14, 0).Children(func() {
 				about(func(text, url string) {
-					ui.Link(c, text, url).TextColor(k.AccentText).Padding(14, 0).MinHeight(env.TouchSize).MinWidth(env.TouchSize)
+					env.Link(c, text, url).Padding(14, 0).MinHeight(env.TouchSize).MinWidth(env.TouchSize)
 				})
 			})
 		})

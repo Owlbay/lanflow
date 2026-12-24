@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
@@ -1016,5 +1017,42 @@ func TestRevealInFolderForURLAndFileSubscriptions(t *testing.T) {
 	// NeedsURL subscriptions have no downloaded file yet.
 	if got := subRevealPath(model.Subscription{ID: "s9", Source: "url", NeedsURL: true}, "/cfg"); got != "" {
 		t.Fatalf("NeedsURL sub should not have reveal path, got %q", got)
+	}
+}
+
+// TestRawFollowsLook: the text of a subscription is on the ground of code,
+// also when the appearance changes under it.
+func TestRawFollowsLook(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		var ground, key ui.Color
+		api := fake.NewInstant()
+		e, _ := testEnv(api)
+		p := New(e)
+		tt := ui.NewTesterWith(envtest.Themed(env.FormDesktop, func(c *ui.Context) {
+			ground, key = env.CodeTheme(c).Background, env.CodeTheme(c).Tokens[editor.TokenProperty].Color
+			p.View(c)
+		}), 1000, 760, ui.TesterOptions{Dark: !dark, Preferences: ui.Preferences{ReduceMotion: true}})
+		tt.Frame()
+		p.openRaw(api.Subscriptions()[0])
+		tt.Frame()
+		tt.SetDark(dark)
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+		grounds, keys, img := 0, 0, tt.Image()
+		for y := 250; y < 450; y++ { // the middle of the dialog
+			for x := 200; x < 800; x++ {
+				px := img.RGBAAt(x, y)
+				switch (ui.Color{R: px.R, G: px.G, B: px.B, A: px.A}) {
+				case ground:
+					grounds++
+				case key:
+					keys++
+				}
+			}
+		}
+		if grounds < 60000 || keys == 0 {
+			t.Errorf("dark=%v: %d pixels of the ground %v, %d of keys %v", dark, grounds, ground, keys, key)
+		}
 	}
 }

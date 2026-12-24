@@ -181,7 +181,7 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 			size, _ := env.TextStyle(c, env.TextCaption)
 			ui.RichText(c).FontSize(size).TextColor(k.Muted).Children(func() {
 				ui.Text(c, i18n.T("反馈会发送到你自己部署的服务，接口约定见 "))
-				ui.Link(c, "docs/feedback-api.md", feedbackDocURL).TextColor(env.Tokens(c).AccentText)
+				env.Link(c, "docs/feedback-api.md", feedbackDocURL)
 				ui.Text(c, i18n.T("。留空则反馈只能保存到文件。"))
 			})
 			env.Card(c).Shrink(0).Dividers(1, k.Hair).Children(func() {

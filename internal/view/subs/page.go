@@ -292,7 +292,7 @@ func (p *Page) table(c *ui.Context, subs []model.Subscription, switching string)
 	}
 	// A table's header is 8 units of the theme's spacing high.
 	th := *c.Theme()
-	th.Spacing, th.Border = head/8, k.Hair
+	th.Spacing, th.Border = head/8, env.Edge(c)
 	p.list.Selected, p.list.RowHeight, p.list.SelectionColor = &p.sel, s.SubRow*env.TextScale(c), k.Hover
 	p.list.Key = func(i int) any {
 		if i < len(subs) {
@@ -504,7 +504,7 @@ func usage(c *ui.Context, s model.Subscription) {
 	}
 	ui.Column(c).Gap(8).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 		env.Num(c, env.TextBodyStrong, usedOf(s)).SingleLine()
-		ui.Progress(c, frac).Label(i18n.T("已用流量")).FillWidth().Height(6).TextColor(col).Background(k.Track)
+		env.Progress(c, frac, i18n.T("已用流量")).FillWidth().TextColor(col)
 	})
 }
 

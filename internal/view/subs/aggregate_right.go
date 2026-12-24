@@ -91,7 +91,7 @@ func (p *Page) aggPreview(c *ui.Context, subs []model.Subscription, oneColumn bo
 	p.aggSourceSummary(c, subs)
 	if d.view == aggViewYAML {
 		yml := d.preview.YAML
-		aggArea(c, ui.TextArea(c.Key("agg-yaml"), &yml).Font("monospace").Lines(16, 400).ReadOnly(true).Label(i18n.T("生成的 YAML")))
+		aggArea(c, "agg-yaml", &yml, i18n.T("生成的 YAML"), "").Lines(16, 400).ReadOnly(true)
 		return
 	}
 	p.aggGraph(c)

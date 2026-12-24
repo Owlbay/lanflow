@@ -433,7 +433,7 @@ func (p *Page) subscriptionCard(c *ui.Context) {
 				case frac >= usageHigh:
 					col = k.Warn
 				}
-				ui.Progress(c, frac).Label(i18n.T("已用流量")).FillWidth().Height(barHeight).TextColor(col).Background(k.Track)
+				env.Progress(c, frac, i18n.T("已用流量")).FillWidth().TextColor(col)
 			}
 		})
 	})

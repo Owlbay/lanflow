@@ -300,7 +300,7 @@ func (p *Page) updateRows(c *ui.Context, _ *ui.Theme, s model.Settings) {
 				case u.installed:
 					env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("重新启动"), OnClick: p.RelaunchForUpdate})
 				case u.installing:
-					ui.Progress(c, downloaded(u)).Width(160).Label(i18n.T("下载更新"))
+					env.Progress(c, downloaded(u), i18n.T("下载更新")).Width(160)
 				case u.found != nil:
 					env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("下载并重启"), OnClick: p.InstallAppUpdate})
 				default:
@@ -355,7 +355,7 @@ func (p *Page) phoneUpdateRows(c *ui.Context, _ *ui.Theme, s model.Settings) {
 		ui.Column(c.Key("phone-update-progress")).FillWidth().Padding(10, 20).Gap(8).Children(func() {
 			env.Text(c, env.TextBodyStrong, i18n.T("应用更新"))
 			env.Text(c, env.TextCaption, downloadingText(u)).TextColor(env.Tokens(c).Muted)
-			ui.Progress(c, downloaded(u)).FillWidth().Label(i18n.T("下载更新"))
+			env.Progress(c, downloaded(u), i18n.T("下载更新")).FillWidth()
 		})
 	case u.installed && u.found != nil:
 		infoRow(c, i18n.T("应用更新"), i18n.Tf("新版本 %s 已下载，请在系统弹窗中点击「更新」", u.found.Version()), u.found.Version())

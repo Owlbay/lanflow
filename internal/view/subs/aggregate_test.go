@@ -613,6 +613,9 @@ func TestAggregateSubSourceChoose(t *testing.T) {
 	if src.sub != "s2" || !tt.HasText("引用的订阅已被删除") {
 		t.Fatalf("deleted: %q %q", src.sub, tt.Texts())
 	}
+	if _, ok := tt.AccessByRole(ui.RoleAlert, "引用的订阅已被删除"); !ok {
+		t.Error("that it is deleted is no alert")
+	}
 	choose("备用机场", other.ID)
 	if tt.HasText("引用的订阅已被删除") {
 		t.Fatal("still says it is deleted")

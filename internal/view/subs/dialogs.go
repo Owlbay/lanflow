@@ -168,7 +168,8 @@ func (p *Page) rawView(c *ui.Context) {
 		default:
 			// The editor paints its background over its own border, so the
 			// box around it draws the border.
-			body = ui.Column(c).FillWidth().Radius(env.Sizes(c).FieldRadius).Border(1, k.Line).Clip().Children(func() {
+			d.state.Theme = env.CodeTheme(c)
+			body = env.Frame(c, ui.Column(c)).FillWidth().Clip().Children(func() {
 				editor.View(c.Key("raw-yaml"), d.state).Grow(1).Basis(0).MinHeight(0).FillWidth().AutoFocus()
 			})
 		}

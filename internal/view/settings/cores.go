@@ -319,7 +319,7 @@ func (p *Page) installDialog(c *ui.Context) {
 	loading, loadErr := cu.loading, cu.loadErr
 	env.Dialog(c.Key("install-core"), &cu.installOpen, env.DialogOptions{Title: i18n.T("安装其他版本"), Width: 560},
 		func() {
-			k, z := env.Tokens(c), env.Sizes(c)
+			k := env.Tokens(c)
 			env.Segment(c.Key("core-channel"), i18n.Options(channelNames...), cu.channel, func(i int) {
 				cu.channel = i
 				p.loadReleases(channelKeys[i], false)
@@ -334,7 +334,7 @@ func (p *Page) installDialog(c *ui.Context) {
 					dialogNote(c, env.CoreDownloadText(dl))
 				})
 				if dl.Total > 0 {
-					ui.Progress(c, min(1, float64(dl.Bytes)/float64(dl.Total))).Label(i18n.T("下载进度"))
+					env.Progress(c, min(1, float64(dl.Bytes)/float64(dl.Total)), i18n.T("下载进度"))
 				}
 			} else if dl.Error != "" {
 				errorText(c, dl.Error)
@@ -347,8 +347,7 @@ func (p *Page) installDialog(c *ui.Context) {
 			case len(list) == 0:
 				dialogNote(c, i18n.T("没有可用的版本"))
 			default:
-				ui.Scroll(c.Key("core-releases")).MaxHeight(env.DialogMaxHeight(c, 200)).MinHeight(0).Shrink(1).
-					Radius(z.FieldRadius).Border(1, k.Hair).Children(func() {
+				env.Frame(c, ui.Scroll(c.Key("core-releases"))).MaxHeight(env.DialogMaxHeight(c, 200)).MinHeight(0).Shrink(1).Children(func() {
 					ui.Column(c).Shrink(0).Dividers(1, k.Hair).Children(func() {
 						for _, r := range list {
 							p.releaseRow(c, r, dl.Active)

@@ -288,3 +288,30 @@ func Delay(c *ui.Context, ms int, testing bool) ui.Element {
 	}
 	return Num(c, TextCaption, s).TextColor(tone.Text).SingleLine().Shrink(0)
 }
+
+// Edge is the color of the line around a box set into a card or a dialog
+// (Frame), and under a table's head: Line, and Outline under increased
+// contrast.
+func Edge(c *ui.Context) ui.Color { return Tokens(c).edge() }
+
+func (k *TokenSet) edge() ui.Color {
+	if k.OutlineWidth > 0 {
+		return k.Outline
+	}
+	return k.Line
+}
+
+// Frame gives el, a box set into a card or a dialog, as an editor, a list or
+// a diff, its corners and the line around it. An editor paints over a line of
+// its own: frame a clipped box around it.
+func Frame(c *ui.Context, el ui.Element) ui.Element {
+	return el.Radius(Sizes(c).FieldRadius).Border(1, Edge(c))
+}
+
+// Progress is a bar filled to value, from 0 to 1, of what is done or used;
+// a negative one shows that something goes on for as long as it takes.
+// TextColor gives it another color, as Warn for a quota nearly used up.
+func Progress(c *ui.Context, value float64, label string) ui.Element {
+	k := Tokens(c)
+	return ui.Progress(c, value).Label(label).Height(6).TextColor(k.Main).Background(k.Track)
+}

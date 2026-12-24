@@ -220,7 +220,7 @@ func (s *Shell) feedbackCompose(c *ui.Context, info model.FeedbackInfo) {
 	f := &s.fb
 	k := s.env.Kit
 	busy := f.busy != ""
-	tk, sz := env.Tokens(c), env.Sizes(c)
+	tk := env.Tokens(c)
 	caption := func(text string) {
 		env.Text(c, env.TextCaption, text).TextColor(tk.Muted)
 	}
@@ -229,18 +229,7 @@ func (s *Shell) feedbackCompose(c *ui.Context, info model.FeedbackInfo) {
 	if f.big {
 		maxLines = 30 // enlarged: room for a long account
 	}
-	size, _ := env.TextStyle(c, env.TextBody)
-	desc := env.Typed(c, ui.TextArea(c.Key("fb-desc"), &f.desc)).Lines(4, maxLines).Placeholder(i18n.T("例如：开启 TUN 后部分网站打不开，重启内核后恢复")).Label(i18n.T("问题描述")).ReadOnly(busy).
-		FontSize(size).Padding(8, 14).Radius(sz.FieldRadius).Border(0, ui.Transparent).Background(tk.Track)
-	// The edge of env.Input, which has one line.
-	desc.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		switch {
-		case desc.Valid() && desc.Focused():
-			p.Stroke(r, tk.Accent, sz.FieldRadius, 1.5)
-		case tk.OutlineWidth > 0:
-			p.Stroke(r, tk.Outline, sz.FieldRadius, tk.OutlineWidth)
-		}
-	})
+	env.TextArea(c.Key("fb-desc"), &f.desc, false, "").Lines(4, maxLines).Placeholder(i18n.T("例如：开启 TUN 后部分网站打不开，重启内核后恢复")).Label(i18n.T("问题描述")).ReadOnly(busy)
 	env.Input(c.Key("fb-contact"), &f.contact, "").Placeholder(i18n.T("邮箱或其他联系方式（可选）")).Label(i18n.T("联系方式")).ReadOnly(busy)
 	ui.Column(c).Gap(6).Children(func() {
 		env.Checkbox(c.Key("fb-diag"), &f.withDiag, i18n.T("附带诊断信息：脱敏后的设置与配置、内核的警告和错误、网络状态")).Disabled(busy)
@@ -254,7 +243,7 @@ func (s *Shell) feedbackCompose(c *ui.Context, info model.FeedbackInfo) {
 		k.Banner(c, "info", i18n.T("未设置上报地址，报告只能保存到文件。可在 设置 › 关于 › 反馈上报 中配置。"), nil)
 	}
 	if f.err != "" {
-		env.Text(c, env.TextCaption, f.err).TextColor(tk.BadText).Selectable()
+		env.ErrorText(c, f.err).Selectable()
 	}
 }
 
@@ -284,7 +273,7 @@ func (s *Shell) feedbackPreview(c *ui.Context, info model.FeedbackInfo) {
 	env.Num(c, env.TextCaption, i18n.Tf("报告 %s · 共 %s · %s", rep.ID, fmtSize(rep.Size), where)).TextColor(tk.Muted).Selectable()
 	// The report fills the dialog's height and scrolls in its frame, which
 	// stays; enlarged, it has nearly the whole window.
-	ui.Scroll(c).Grow(1).Shrink(1).MinHeight(0).Padding(8, 10).Radius(sz.FieldRadius).Background(tk.Track).Children(func() {
+	env.Frame(c, ui.Scroll(c)).Grow(1).Shrink(1).MinHeight(0).Padding(8, 10).Background(tk.Track).Children(func() {
 		ui.Column(c).Gap(10).Children(func() {
 			env.Text(c, env.TextMini, f.preview).Font("monospace").Selectable()
 			if len(rep.Attachments) > 0 {
@@ -312,7 +301,7 @@ func (s *Shell) feedbackPreview(c *ui.Context, info model.FeedbackInfo) {
 		})
 	})
 	if f.err != "" {
-		env.Text(c, env.TextCaption, f.err).TextColor(tk.BadText).Selectable()
+		env.ErrorText(c, f.err).Selectable()
 	}
 }
 

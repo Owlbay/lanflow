@@ -61,14 +61,15 @@ func themeFor(p *palette, dark bool, prefs ui.Preferences) *ui.Theme {
 	t.Surface = k.Card
 	t.SurfaceHover = k.Hover.Over(k.Card)
 	t.SurfacePressed = k.Hover.Over(t.SurfaceHover)
-	t.Border = k.Line
 	t.Text, t.TextMuted = k.Text, k.Muted
 	t.Success, t.Warning, t.Danger = k.Ok, k.Warn, k.Bad
 	t.Inverse, t.InverseText = k.Toast, k.OnToast
 	t.Radius = 10
 	prefs.Accent = ui.Color{} // or the system's accent would replace the tokens'
 	prefs.TextScale = textScale(prefs)
-	return t.WithPreferences(prefs)
+	t = t.WithPreferences(prefs)
+	t.Border = k.edge() // which the preferences would mix with the text's
+	return t
 }
 
 // TokenSet is one appearance's colors and shadows (specs/ui-redesign §3.1,

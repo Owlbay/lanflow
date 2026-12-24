@@ -68,7 +68,7 @@ func (p *Page) sectionStrip(c *ui.Context) {
 				Role(ui.RoleTab).Selected(on).Label(name).Background(k.Card).TextColor(k.Text).Cursor(ui.CursorPointer)
 			env.Elevate(c, chip, env.ElevButton)
 			if on {
-				chip.DrawOver(func(pt *ui.Painter, r ui.Rect) { pt.Stroke(r, k.Accent, r.H/2, 2) })
+				chip.DrawOver(func(pt *ui.Painter, r ui.Rect) { pt.Stroke(r, k.Ring, r.H/2, k.RingWidth) })
 			}
 			chip.Children(func() { env.Text(c, env.TextControl, name).SingleLine() })
 			if on && p.stripTab != tab {

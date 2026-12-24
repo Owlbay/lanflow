@@ -66,7 +66,6 @@ func (p *Page) detail(c *ui.Context, f model.CaptureFlow) {
 		p.det.id = 0
 		p.det.Unlock()
 	}
-	k := env.Tokens(c)
 	title := f.Host
 	if f.Method != "" {
 		title = f.Method + " " + flowURL(f, !p.reveal)
@@ -106,7 +105,7 @@ func (p *Page) detail(c *ui.Context, f model.CaptureFlow) {
 	p.detailScroll(c).Children(func() {
 		switch {
 		case errText != "":
-			env.Text(c, env.TextCaption, errText).TextColor(k.BadText).Role(ui.RoleAlert)
+			env.ErrorText(c, errText)
 			return
 		case loading || d.Flow.ID != f.ID:
 			env.Spinner(c, env.Sizes(c).IconInline, i18n.T("加载中"))

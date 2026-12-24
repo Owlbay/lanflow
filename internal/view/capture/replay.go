@@ -292,7 +292,7 @@ func (p *Page) replayModal(c *ui.Context) {
 				env.Text(c, env.TextCaption, r.note).TextColor(k.WarnText)
 			}
 			if r.err != "" {
-				env.Text(c, env.TextCaption, r.err).TextColor(k.BadText).Role(ui.RoleAlert).Selectable()
+				env.ErrorText(c, r.err).Selectable()
 			}
 			p.replayResult(c)
 		})
@@ -322,9 +322,9 @@ func (p *Page) replayResult(c *ui.Context) {
 		return
 	}
 	res := r.res
-	ui.Column(c).Gap(8).Padding(12).Radius(z.FieldRadius).Border(1, k.Line).Children(func() {
+	env.Frame(c, ui.Column(c)).Gap(8).Padding(12).Children(func() {
 		if res.Error != "" && res.Status == 0 {
-			env.Text(c, env.TextCaption, i18n.Tf("请求失败（%d ms）：%s", res.DurationMs, res.Error)).TextColor(k.BadText).Role(ui.RoleAlert).Selectable()
+			env.ErrorText(c, i18n.Tf("请求失败（%d ms）：%s", res.DurationMs, res.Error)).Selectable()
 			return
 		}
 		via := i18n.T("经内核")

@@ -79,7 +79,7 @@ func (p *Page) hotkeyRecorder(c *ui.Context, s model.Settings, action string) {
 	box := ui.Row(c.Key("hotkey-" + action)).Focusable().Role(ui.RoleButton).Label(hotkey.ActionName(action)).
 		MinWidth(132).MinHeight(z.Control).PaddingX(12).Radius(z.FieldRadius).AlignItems(ui.Center).Justify(ui.Center).
 		Background(k.Track).Cursor(ui.CursorPointer)
-	ringed(box, k, z.FieldRadius, p.f2.hotkeyErrs[action] != "")
+	env.FieldRing(c, box, p.f2.hotkeyErrs[action] != "")
 	focused := box.Focused()
 	box.Children(func() {
 		switch {

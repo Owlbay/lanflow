@@ -386,6 +386,9 @@ func TestPhoneAggregateSubSource(t *testing.T) {
 				if !tt.HasText(tc.label) || tt.HasText(gone) != (tc.name == "deleted") {
 					t.Fatalf("the source shows %q", tt.Texts())
 				}
+				if _, ok := tt.AccessByRole(ui.RoleAlert, gone); ok != (tc.name == "deleted") {
+					t.Errorf("an alert that it is deleted: %v", ok)
+				}
 				click(t, tt, i18n.T("返回"))
 				settle()
 				if tt.HasText(i18n.T("放弃修改？")) || tt.HasText(save) {

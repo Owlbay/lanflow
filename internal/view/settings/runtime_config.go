@@ -66,22 +66,22 @@ func (p *Page) runtimeDialog(c *ui.Context, _ *ui.Theme) {
 		}
 		return
 	}
-	k, z := env.Tokens(c), env.Sizes(c)
+	k := env.Tokens(c)
 	env.Dialog(c.Key("runtime"), &d.open, env.DialogOptions{Title: i18n.T("运行时配置"), Width: 620, Expanded: &p.dlgFull},
 		func() {
 			_, h := dialogSize(c, 620, 480, p.dlgFull)
 			h = max(h-80, 120)
-			if d.loading || d.err != "" {
-				ui.Scroll(c).Height(h).Padding(8, 12).Radius(z.FieldRadius).Background(k.Track).Selectable().Children(func() {
-					if d.loading {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							env.Spinner(c, 14, i18n.T("正在合成…"))
-							env.Text(c, env.TextCaption, i18n.T("正在合成…")).TextColor(k.Muted)
-						})
-						return
-					}
-					errorText(c, d.err)
+			if d.loading {
+				env.Frame(c, ui.Scroll(c)).Height(h).Padding(8, 12).Background(k.Track).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						env.Spinner(c, 14, i18n.T("正在合成…"))
+						env.Text(c, env.TextCaption, i18n.T("正在合成…")).TextColor(k.Muted)
+					})
 				})
+				return
+			}
+			if d.err != "" {
+				env.LongText(c, d.err, false).TextColor(k.BadText).Role(ui.RoleAlert).Height(h)
 				return
 			}
 			// A virtual list: only the lines in view are built. A
@@ -89,7 +89,7 @@ func (p *Page) runtimeDialog(c *ui.Context, _ *ui.Theme) {
 			// elements a frame as a plain scroll of rows.
 			lines := d.lines
 			size, _ := env.TextStyle(c, env.TextCaption)
-			ui.List(c.Key("runtime-lines"), &d.list, len(lines), func(i int) {
+			list := ui.List(c.Key("runtime-lines"), &d.list, len(lines), func(i int) {
 				l := lines[i]
 				ui.Row(c).Gap(12).MinHeight(20).PaddingX(10).Children(func() {
 					ui.Text(c, l.Text).Font("monospace").FontSize(size).NoWrap().Grow(1).PreserveSpaces()
@@ -97,7 +97,8 @@ func (p *Page) runtimeDialog(c *ui.Context, _ *ui.Theme) {
 						env.Text(c, env.TextMini, runtimeSource(l.Source)).TextColor(k.Muted).Unselectable()
 					}
 				})
-			}).Height(h).Shrink(1).MinHeight(120).Padding(8, 0).Radius(z.FieldRadius).Background(k.Track).Selectable().KeepScrollbars(true).Label(i18n.T("运行时配置"))
+			}).Height(h).Shrink(1).MinHeight(120).Padding(8, 0).Background(k.Track).Selectable().KeepScrollbars(true).Label(i18n.T("运行时配置"))
+			env.Frame(c, list)
 		},
 		func() {
 			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("复制"), Disabled: len(d.lines) == 0, OnClick: func() {

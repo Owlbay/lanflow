@@ -67,7 +67,7 @@ func dialogScroll(c *ui.Context) ui.Element {
 // last, which the dialog keeps.
 func DialogError(c *ui.Context, err string, shown *string) {
 	if err != "" {
-		e := Text(c, TextCaption, err).TextColor(Tokens(c).BadText).Role(ui.RoleAlert)
+		e := ErrorText(c, err)
 		if err != *shown {
 			e.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
 		}
@@ -218,7 +218,7 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 					dialogTitle(c, o.Title, o.Icon).Shrink(1).MinWidth(0)
 					ui.Spacer(c)
 					if expand.draw != nil {
-						expand.draw()
+						ui.Row(c).Shrink(0).Margin(-5).Children(expand.draw) // design-ok: a Control as high as the 22 pt the row has
 					}
 				})
 			}
@@ -262,11 +262,6 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 	return p
 }
 
-var (
-	expandIcon  = dialogSVG(`<path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"/>`)
-	restoreIcon = dialogSVG(`<path d="M13.5 6.5h-4v-4M9.5 6.5l4-4M2.5 9.5h4v4M6.5 9.5l-4 4"/>`)
-)
-
 func dialogSVG(shapes string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">` + shapes + `</svg>`))
 }
@@ -276,20 +271,11 @@ func dialogSVG(shapes string) *ui.SVG {
 // Dialog puts one in its title row; a page's own dialog or panel can use
 // it too.
 func ExpandButton(c *ui.Context, expanded *bool) bool {
-	k := Tokens(c)
-	label, icon := i18n.T("放大窗口"), expandIcon
+	b := Btn{Kind: Plain, Icon: "expand", IconOnly: true, Label: i18n.T("放大窗口")}
 	if *expanded {
-		label, icon = i18n.T("还原大小"), restoreIcon
+		b.Icon, b.Label = "restore", i18n.T("还原大小")
 	}
-	b := ClickableRow(c, label).Padding(4).Radius(RadiusFull).Shrink(0).TextColor(k.Muted).Tooltip(label).KeepFocus()
-	if FormOf(c) != FormDesktop {
-		b.Size(TouchSize, TouchSize).Center()
-	}
-	if b.Hovered() {
-		b.Background(k.Hover).TextColor(k.Text)
-	}
-	b.Children(func() { ui.Icon(c, icon).Size(14, 14).Shrink(0) })
-	if b.Clicked() {
+	if Button(c, b).Shrink(0).KeepFocus().Clicked() {
 		*expanded = !*expanded
 		return true
 	}
@@ -303,11 +289,7 @@ func ExpandButton(c *ui.Context, expanded *bool) bool {
 // MaxHeight(DialogMaxHeight(...)) to cap it, or Grow(1) to fill an
 // expanded Dialog. mono sets it in the monospaced font, smaller.
 func LongText(c *ui.Context, text string, mono bool) ui.Element {
-	k, line := Tokens(c), Tokens(c).Line
-	if k.OutlineWidth > 0 {
-		line = k.Outline
-	}
-	box := ui.Scroll(c).MinHeight(0).Shrink(1).Radius(Sizes(c).FieldRadius).Background(sunk(c.Theme().Dark, k)).Border(1, line).Selectable()
+	box := Frame(c, ui.Scroll(c)).MinHeight(0).Shrink(1).Background(sunk(c.Theme().Dark, Tokens(c))).Selectable()
 	box.Children(func() {
 		if mono {
 			Text(c, TextCaption, text).Font("monospace").Padding(8, 10)

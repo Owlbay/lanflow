@@ -369,7 +369,7 @@ func (p *Page) phoneSource(c *ui.Context, i int, choices []subChoice, act *func(
 			gone := false // the subscription it reads from
 			ui.Column(c).FillWidth().Gap(6).Padding(0, side).Children(func() {
 				area := func(key string, text *string, lines int, placeholder string) {
-					aggArea(c, ui.TextArea(c.Key(key), text).Font("monospace").Lines(lines, lines).Placeholder(placeholder).Label(kinds[f.kind]).FillWidth())
+					aggArea(c, key, text, kinds[f.kind], placeholder).Lines(lines, lines).FillWidth()
 				}
 				switch aggKinds[f.kind] {
 				case model.AggSourceURL:
@@ -382,7 +382,7 @@ func (p *Page) phoneSource(c *ui.Context, i int, choices []subChoice, act *func(
 				case model.AggSourceSub:
 					if f.subIndex(choices) < 0 && f.sub != "" {
 						gone = true
-						env.Text(c, env.TextCaption, aggSubGone()).TextColor(env.Tokens(c).BadText)
+						env.ErrorText(c, aggSubGone())
 					}
 					if len(choices) == 0 {
 						aggNote(c, i18n.T("还没有其他订阅可选。"))

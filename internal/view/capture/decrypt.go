@@ -82,7 +82,7 @@ func (p *Page) decryptSwitch(c *ui.Context, st model.CaptureStatus) {
 				env.Text(c, env.TextBodyStrong, title)
 				switch {
 				case p.turn.err != "":
-					env.Text(c, env.TextCaption, p.turn.err).TextColor(k.BadText).Role(ui.RoleAlert).Selectable()
+					env.ErrorText(c, p.turn.err).Selectable()
 				default:
 					if note := p.decryptNote(st); note != "" {
 						env.Num(c, env.TextCaption, note).TextColor(k.Muted)
