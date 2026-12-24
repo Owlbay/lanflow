@@ -90,6 +90,9 @@ type Page struct {
 	// least are the columns shown, as narrow as they go: what decides
 	// whether the detail fits beside them (columnsBeside).
 	least []ui.TableColumn
+	// exitWant is 出口 with room for a node and its group (exitWidth), where
+	// it comes before what 主机 wants; 0 elsewhere.
+	exitWant float32
 
 	// exits and nodes are what gives each node its color, read with the
 	// lists; colors is of this build.
@@ -168,6 +171,9 @@ var widened = []string{"host", "process", "chain", "rule"}
 // other columns get more than their least.
 const hostWidth = 180
 
+// hostLeast is what 主机 keeps on a tablet before 出口 shows the groups.
+const hostLeast = 160
+
 // widestFigures are the widest texts of the figures' columns.
 var widestFigures = map[string]string{"down": "1011.3 KB/s", "up": "1011.3 KB/s", "total": "1011.3 KB", "dur": "11:59:59"}
 
@@ -220,6 +226,10 @@ func (p *Page) visibleColumns(c *ui.Context, room float32) []ui.TableColumn {
 			}
 			colwidth.Figures(c, colwidth.Fit(c, cols), widestFigures)
 			p.least = slices.Clone(cols)
+			p.exitWant = 0
+			if env.FormOf(c) == env.FormTablet {
+				p.exitWant = exitWidth(c)
+			}
 			chosen := len(set) > 0
 			// On a tablet, which has no tooltips, 进程 has room for its name:
 			// 时长 goes after 规则 where that is enough, else 进程 is cut.
@@ -238,7 +248,7 @@ func (p *Page) visibleColumns(c *ui.Context, room float32) []ui.TableColumn {
 			// 规则 goes as soon as 主机 cannot have what it wants beside it.
 			tight := !chosen && drop == 0 && spare < hostWidth-compactWidths["host"]
 			if spare >= 0 && !tight {
-				widen(cols, spare)
+				widen(cols, exitFirst(cols, spare, p.exitWant))
 				return cols
 			}
 			if chosen || drop == len(autoHidden) {
@@ -252,6 +262,7 @@ func (p *Page) visibleColumns(c *ui.Context, room float32) []ui.TableColumn {
 
 func isProcess(col ui.TableColumn) bool  { return col.ID == "process" }
 func isDuration(col ui.TableColumn) bool { return col.ID == "dur" }
+func isExit(col ui.TableColumn) bool     { return col.ID == "chain" }
 
 // processWidth is 进程 with room for a name of 8 letters after its tile.
 func processWidth(c *ui.Context) float32 {
@@ -275,8 +286,35 @@ func (p *Page) columnsBeside(room float32) (cols []ui.TableColumn, ok bool) {
 		return nil, false
 	}
 	cols = slices.Clone(p.least)
-	widen(cols, spare)
+	widen(cols, exitFirst(cols, spare, p.exitWant))
 	return cols, true
+}
+
+// exitWidth is 出口 with room for a node of two Chinese characters and a
+// number, as 东京 03, and a group of four, as 节点选择; a character is as wide
+// as its size. It does not follow the names listed: the columns would move as
+// they change.
+func exitWidth(c *ui.Context) float32 {
+	node, _ := env.TextStyle(c, env.TextBodyStrong)
+	group, _ := env.TextStyle(c, env.TextCaption)
+	return dotSize + 2*exitGap + 2*node + textWidth(c, env.TextBodyStrong, " 03") + 4*group + 2*c.Theme().Space(2.5) + 1
+}
+
+// exitFirst widens 出口 to want where spare has room for that and for 主机 at
+// hostLeast, and returns what is left; part of it would show no group.
+func exitFirst(cols []ui.TableColumn, spare, want float32) float32 {
+	host := slices.IndexFunc(cols, func(col ui.TableColumn) bool { return col.ID == "host" })
+	exit := slices.IndexFunc(cols, isExit)
+	if host < 0 || exit < 0 || want <= 0 {
+		return spare
+	}
+	hostW, exitW := max(cols[host].MinWidth, hostLeast), max(cols[exit].Width, want)
+	left := spare - (hostW - cols[host].MinWidth) - (exitW - cols[exit].Width)
+	if left < 0 {
+		return spare
+	}
+	cols[host].MinWidth, cols[exit].Width = hostW, exitW
+	return left
 }
 
 // widen gives the columns of widened, in turn, what they want of spare.
@@ -676,28 +714,102 @@ func (p *Page) processTile(c *ui.Context, cn model.Connection) {
 	env.Tile(c, code)
 }
 
+// The size of a route's dot, and the space between it, the node and the groups.
+const (
+	dotSize = 8
+	exitGap = 6
+)
+
 // exit is where a connection leaves: a dot in its route's color, the node,
-// then the groups that chose it.
+// then the groups that chose it, where they fit whole. Groups that do not fit
+// show in the node's place when they alone are what the search q found. A node
+// too long keeps the number at its end.
 func (p *Page) exit(c *ui.Context, cn model.Connection, q string) {
 	k := env.Tokens(c)
 	node, via := exitParts(cn)
-	ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Tooltip(chain(cn)).Children(func() {
+	name := nodeName(node, cn)
+	ui.Row(c).Gap(exitGap).AlignItems(ui.Center).FillWidth().Tooltip(chain(cn)).Children(func() {
+		room := p.exitRoom(c)
 		if node != "" {
 			p.dot(c, node)
+			room -= dotSize + exitGap
 		}
-		highlight(c, env.TextBodyStrong, nodeName(node, cn), q, k.Text).SingleLine().Shrink(0).MaxWidthPercent(100)
-		if via != "" {
-			// The groups give way, not the node's name.
-			highlight(c, env.TextCaption, via, q, k.Muted).SingleLine().Shrink(1).MinWidth(0)
+		fits := via != "" && textWidth(c, env.TextBodyStrong, name)+exitGap+textWidth(c, env.TextCaption, via) <= room
+		if !fits && contains(via, q) && !p.showsMatch(cn, name, q) {
+			highlight(c, env.TextCaption, foundGroup(c, via, q, room), q, k.Muted).SingleLine().Shrink(1).MinWidth(0)
+			return
+		}
+		highlight(c, env.TextBodyStrong, name, q, k.Text).SingleLine().TruncateMiddle().Shrink(0).MaxWidthPercent(100)
+		if fits {
+			highlight(c, env.TextCaption, via, q, k.Muted).SingleLine().Shrink(0)
 		}
 	})
+}
+
+// exitRoom is the width of the content of a cell of 出口.
+func (p *Page) exitRoom(c *ui.Context) float32 {
+	i := slices.IndexFunc(p.cols, isExit)
+	if i < 0 {
+		return 0
+	}
+	w := p.cols[i].Width
+	if own, dragged := p.list.Columns.Widths[p.cols[i].ID]; dragged {
+		w = own
+	}
+	return w - 2*c.Theme().Space(2.5)
+}
+
+// showsMatch reports whether q is in what the row of cn shows beside the
+// groups of its exit, named name.
+func (p *Page) showsMatch(cn model.Connection, name, q string) bool {
+	return contains(name, q) || slices.ContainsFunc(p.cols, func(col ui.TableColumn) bool {
+		switch col.ID {
+		case "host":
+			return contains(cn.Host, q)
+		case "process":
+			return contains(processDisplayName(cn), q)
+		case "rule":
+			return contains(ruleName(cn), q)
+		}
+		return false
+	})
+}
+
+// foundGroup is the one of the groups via in which q is, from q on where the
+// whole name is wider than room.
+func foundGroup(c *ui.Context, via, q string, room float32) string {
+	for _, g := range strings.Split(via, viaSep) {
+		if contains(g, q) {
+			via = g
+			break
+		}
+	}
+	lower := strings.ToLower(via)
+	if textWidth(c, env.TextCaption, via) <= room || len(lower) != len(via) {
+		return via
+	}
+	if i := strings.Index(lower, strings.ToLower(q)); i > 0 {
+		return "…" + via[i:]
+	}
+	return via
+}
+
+// contains reports whether q, a search, is in s.
+func contains(s, q string) bool {
+	return q != "" && strings.Contains(strings.ToLower(s), strings.ToLower(q))
+}
+
+// textWidth is the width of s at a text level.
+func textWidth(c *ui.Context, level env.TextLevel, s string) float32 {
+	size, weight := env.TextStyle(c, level)
+	return colwidth.Weighted(c, "", size, weight, 0, s)
 }
 
 // dot marks a node's route, in the color the overview and the statistics
 // give it.
 func (p *Page) dot(c *ui.Context, node string) {
 	key, _, _ := env.CanonicalRoute(node)
-	ui.Box(c).Size(8, 8).Shrink(0).Radius(env.RadiusFull).Background(p.colors[key]).AccessHidden(true)
+	ui.Box(c).Size(dotSize, dotSize).Shrink(0).Radius(env.RadiusFull).Background(p.colors[key]).AccessHidden(true)
 }
 
 // exitParts splits a connection's chain into the node it leaves through, ""
@@ -710,8 +822,11 @@ func exitParts(cn model.Connection) (node, via string) {
 	if len(chains) == 0 {
 		return "", ""
 	}
-	return chains[len(chains)-1], strings.Join(chains[:len(chains)-1], " › ")
+	return chains[len(chains)-1], strings.Join(chains[:len(chains)-1], viaSep)
 }
+
+// viaSep is between the groups of a chain.
+const viaSep = " › "
 
 // nodeName is what the exit of a connection reads.
 func nodeName(node string, cn model.Connection) string {

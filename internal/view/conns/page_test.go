@@ -2,6 +2,7 @@ package conns
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -876,5 +877,146 @@ func TestHostWidensFirst(t *testing.T) {
 	widen(cols, hostWidth-130+10)
 	if cols[0].MinWidth != hostWidth || cols[1].Width != 94 {
 		t.Errorf("host %v, process %v", cols[0].MinWidth, cols[1].Width)
+	}
+}
+
+// width is how wide s is at a text level of form, its text scaled.
+func width(form env.Form, scale float32, level env.TextLevel, s string) (w float32) {
+	tt := ui.NewTester(envtest.Themed(form, func(c *ui.Context) { w = textWidth(c, level, s) }), 100, 100)
+	tt.SetPreferences(ui.Preferences{TextScale: scale})
+	tt.Frame()
+	return w
+}
+
+// openForm is the page in a window w wide of form.
+func openForm(api app.API, f *fake.Fake, form env.Form, w int, scale float32) (*Page, *ui.Tester) {
+	e, _ := testEnv(f)
+	e.API = api
+	e.Mobile, e.Touch = form == env.FormTablet, form == env.FormTablet
+	p := New(e)
+	tt := ui.NewTester(envtest.Themed(form, p.View), w, 1180)
+	tt.SetPreferences(ui.Preferences{TextScale: scale})
+	tt.Frame()
+	return p, tt
+}
+
+// TestExitGroupsWhole: 出口 shows a node's groups whole or not at all, and the
+// node whole but where enlarged text leaves a tablet no room. A tablet held
+// upright has room for them, with 主机 no narrower than hostLeast and the
+// widest speed whole; the columns do not follow the names listed.
+func TestExitGroupsWhole(t *testing.T) {
+	defer i18n.SetLang(i18n.Lang())
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		i18n.SetLang(lang)
+		for _, scale := range []float32{1, 1.3, 2} {
+			for _, tc := range []struct {
+				form   env.Form
+				w      int
+				groups bool // at the usual text size
+			}{{env.FormDesktop, 1180, false}, {env.FormDesktop, 1500, true}, {env.FormTablet, 820, true}, {env.FormTablet, 744, false}} {
+				name := fmt.Sprintf("%s %d at %v", lang, tc.w, scale)
+				f := fake.NewInstant()
+				p, tt := openForm(f, f, tc.form, tc.w, scale)
+				for text, level := range map[string]env.TextLevel{"东京 03": env.TextBodyStrong, "香港 01": env.TextBodyStrong, "节点选择": env.TextCaption, "流媒体": env.TextCaption} {
+					r, ok := tt.Find(text)
+					if level == env.TextBodyStrong && (tc.w == 744 && scale > 1 || tc.w == 820 && scale == 2) {
+						continue
+					}
+					if want := width(tc.form, scale, level, text); ok && r.W < want-1 {
+						t.Errorf("%s: %q is %v wide of %v", name, text, r.W, want)
+					}
+					if level == env.TextBodyStrong && !ok || level == env.TextCaption && scale == 1 && ok != tc.groups {
+						t.Errorf("%s: %q shows: %v", name, text, ok)
+					}
+				}
+				byID := map[string]float32{}
+				for _, col := range p.cols {
+					byID[col.ID] = max(col.Width, col.MinWidth)
+				}
+				if tc.w == 820 && scale == 1 && byID["host"] < hostLeast {
+					t.Errorf("%s: 主机 has %v", name, byID["host"])
+				}
+				if want := width(tc.form, scale, env.TextBody, widestFigures["down"]) + 20; byID["down"] < want-1 || byID["up"] < want-1 {
+					t.Errorf("%s: the speeds have %v and %v, want %v", name, byID["down"], byID["up"], want)
+				}
+				if q, _ := openForm(oldNodes{f}, f, tc.form, tc.w, scale); !slices.EqualFunc(p.cols, q.cols, func(a, b ui.TableColumn) bool { return a.Width == b.Width && a.MinWidth == b.MinWidth }) {
+					t.Errorf("%s: the columns follow the names", name)
+				}
+			}
+		}
+	}
+}
+
+// TestExitShowsFoundGroup: a row found by a group that has no room shows the
+// group for the node; one whose match shows elsewhere keeps the node.
+func TestExitShowsFoundGroup(t *testing.T) {
+	for _, tc := range []struct {
+		q, shows, not string
+	}{{"节点选", "节点选择", "东京 03"}, {"东京", "东京 03", "节点选择"}, {"github", "东京 03", "节点选择"}} {
+		for _, w := range []int{1180, 744} {
+			form := env.FormDesktop
+			if w == 744 {
+				form = env.FormTablet
+			}
+			f := fake.NewInstant()
+			p, tt := openForm(f, f, form, w, 1)
+			p.query = tc.q
+			tt.Frame()
+			if len(p.sorted.rows) == 0 || !tt.HasText(tc.shows) || tt.HasText(tc.not) {
+				t.Errorf("%q, %d wide: %d rows, %q", tc.q, w, len(p.sorted.rows), tt.Texts())
+			}
+		}
+	}
+	// Of long groups, the one found, from the match on.
+	ui.NewTester(envtest.Themed(env.FormDesktop, func(c *ui.Context) {
+		for q, want := range map[string]string{"b2": "B2", "解锁": "…解锁 Premium"} {
+			if got := foundGroup(c, "A › B2 › 流媒体香港新加坡解锁 Premium", q, 100); got != want {
+				t.Errorf("%q found %q, want %q", q, got, want)
+			}
+		}
+	}), 100, 100).Frame()
+}
+
+// longNode leaves every connection through one node of that name.
+type longNode struct {
+	*fake.Fake
+	name string
+}
+
+func (a longNode) Connections() []model.Connection {
+	cs := slices.Clone(a.Fake.Connections())
+	for i := range cs {
+		cs[i].Chains, cs[i].CaptureLeg = []string{"节点选择", a.name}, false
+	}
+	return cs
+}
+
+// TestExitLongNameKeepsNumber: exits too long for 出口 that differ in their last
+// figure alone do not look the same.
+func TestExitLongNameKeepsNumber(t *testing.T) {
+	const long = "新加坡 高级专线 流媒体解锁 原生住宅 低延迟 游戏加速 0"
+	for _, tc := range []struct {
+		form env.Form
+		w    int
+	}{{env.FormDesktop, 1180}, {env.FormTablet, 820}, {env.FormTablet, 744}} {
+		look := func(name string) []uint8 {
+			f := fake.NewInstant()
+			_, tt := openForm(longNode{f, name}, f, tc.form, tc.w, 1)
+			r, ok := tt.Find(name)
+			if want := width(tc.form, 1, env.TextBodyStrong, name); !ok || r.W >= want {
+				t.Fatalf("%d wide: %q is not cut: %v of %v", tc.w, name, r.W, want)
+			}
+			// The name alone: the dots before the two have colors of their own.
+			img := tt.Image()
+			var pix []uint8
+			for y := int(r.Y); y < int(r.Y+r.H); y++ {
+				i := img.PixOffset(int(r.X), y)
+				pix = append(pix, img.Pix[i:i+4*int(r.W)]...)
+			}
+			return pix
+		}
+		if slices.Equal(look(long+"2"), look(long+"3")) {
+			t.Errorf("%d wide: 02 and 03 look the same", tc.w)
+		}
 	}
 }
