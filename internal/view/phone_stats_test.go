@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +124,7 @@ func TestStatsDimensionsScroll(t *testing.T) {
 // have the width of the row, not a column of one letter, and the legend's
 // shares are whole beside long names.
 func TestPhoneStatsLargeTextRows(t *testing.T) {
+	share := regexp.MustCompile(`^\d+%$`) // which ones there are changes with the hour
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
 		for _, scale := range []float32{1.3, 1.5, 2} {
@@ -147,13 +149,16 @@ func TestPhoneStatsLargeTextRows(t *testing.T) {
 				click(t, tt, i18n.T("进程"))
 				settleFrames(tt)
 				whole("/Applications/Google Chrome.app", 4)
+				bars, ok := tt.AccessByRole(ui.RoleGroup, i18n.T("流量"))
+				if !ok {
+					t.Fatalf("no chart: %q", tt.Texts())
+				}
 				shares := 0
-				for _, x := range tt.Texts() {
-					if x == "14%" || x == "16%" || x == "18%" {
-						r, _ := tt.Find(x)
+				for _, e := range layoutOf(tt) {
+					if e.box.Y < bars.Bounds.Y && share.MatchString(e.text) { // the legend's, not the rows'
 						// Room for 100%, never cut to "1…".
-						if r.W < 13*scale*3-0.5 && r.X < 390 {
-							t.Errorf("share %q is cut: %+v", x, r)
+						if r := e.box; r.W < 13*scale*3-0.5 && r.X < 390 {
+							t.Errorf("share %q is cut: %+v", e.text, r)
 						}
 						shares++
 					}

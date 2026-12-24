@@ -589,6 +589,7 @@ func TestRequestCounts(t *testing.T) {
 		}
 	}
 	at.Requests = 1
+	i18n.SetLang(i18n.EN)
 	if got := (&Page{}).barSummary(at, false); !strings.Contains(got, "1 request") || strings.Contains(got, "requests") {
 		t.Errorf("one: %q", got)
 	}
