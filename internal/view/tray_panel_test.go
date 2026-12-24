@@ -237,6 +237,33 @@ func TestTrayPanelConnectionStates(t *testing.T) {
 	}
 }
 
+// TestTrayPanelNodesWhileConnecting: until the core runs, the card of the
+// nodes says what the panel's head does, that it connects, and offers no
+// second start.
+func TestTrayPanelNodesWhileConnecting(t *testing.T) {
+	api := &trayStatusAPI{Fake: fake.NewInstant()}
+	_, _, tt := newTrayPanelTester(t, api, true)
+	for _, tc := range []struct {
+		core       model.CoreState
+		connecting bool
+	}{{model.CoreStarting, true}, {model.CoreStopped, false}, {model.CoreError, false}} {
+		api.st = model.Status{Core: tc.core, HasSubscriptions: true}
+		tt.Frame()
+		said := 0
+		for _, s := range tt.Texts() {
+			if s == "正在连接…" {
+				said++
+			}
+		}
+		if (said >= 2) != tc.connecting || said == 1 { // the head's and the card's
+			t.Errorf("%v: 正在连接… is said %d times: %q", tc.core, said, tt.Texts())
+		}
+		if tt.HasText("内核未启动") == tc.connecting || tt.HasText("启动内核") == tc.connecting {
+			t.Errorf("%v: 内核未启动, 启动内核: %q", tc.core, tt.Texts())
+		}
+	}
+}
+
 // TestTrayPanelCancelStart: a second click on the core's tile gives the
 // start up, but not while the core's version is being switched.
 func TestTrayPanelCancelStart(t *testing.T) {

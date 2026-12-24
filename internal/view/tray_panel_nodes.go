@@ -34,10 +34,13 @@ func (p *trayPanel) nodesCard(c *ui.Context, st model.Status, conn env.ConnState
 		if !run {
 			ui.Column(c).Padding(16, 12).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
 				ui.Box(c).TextColor(tk.Muted).Children(func() { k.Icon(c, "power", 22) })
-				env.Text(c, env.TextBodyStrong, i18n.T("内核未启动"))
 				if conn == env.ConnStarting {
+					env.Text(c, env.TextBodyStrong, conn.Label())
 					env.Spinner(c, s.Icon, conn.Label())
-				} else if env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("启动内核"), Disabled: st.Core == model.CoreMissing}).Clicked() {
+					return
+				}
+				env.Text(c, env.TextBodyStrong, i18n.T("内核未启动"))
+				if env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("启动内核"), Disabled: st.Core == model.CoreMissing}).Clicked() {
 					p.coreCall(true, api.StartCore)
 				}
 			})
