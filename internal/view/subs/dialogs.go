@@ -25,8 +25,8 @@ type importDialog struct {
 	url      string
 	name     string
 	use      bool
-	first    bool // there is no subscription yet: this one is used
-	home     bool // opened from 概览, which shows again after the import
+	first    bool   // there is no subscription yet: this one is used
+	from     string // the arg 概览 opened it with, which shows again as it closes; "" when opened here
 	advanced bool
 	ua       string
 	viaProxy bool
@@ -236,23 +236,28 @@ func (p *Page) openImport(c *ui.Context) {
 	p.imp.opened = p.imp.form()
 }
 
-// openFirst opens the dialog for the first-run screen of 概览. noLink: the
-// clipboard was read there and has no link, which the dialog says; it is not
-// read again, as iOS may ask for each time.
-func (p *Page) openFirst(c *ui.Context, noLink bool) {
-	if noLink {
+// openFirst opens the dialog for the first-run screen of 概览, which shows again
+// as it closes. With env.ImportNoLink the clipboard was read there and has no
+// link, which the dialog says; it is not read again, as iOS may ask for each
+// time.
+func (p *Page) openFirst(c *ui.Context, arg string) {
+	if arg == env.ImportNoLink {
 		p.imp = importDialog{open: true, use: true, first: true, phase: phaseError, err: i18n.T("剪贴板里没有订阅链接")}
 		p.imp.opened = p.imp.form()
 	} else {
 		p.openImport(c)
 	}
-	p.imp.home = true
+	p.imp.from = arg
 }
 
 // dialogs draws the import, edit and 查看配置 dialogs.
 func (p *Page) dialogs(c *ui.Context) {
 	if p.imp.open {
 		p.importView(c)
+	}
+	if d := &p.imp; !d.open && d.from != "" { // given up: imported clears from
+		p.e.Navigate(env.Overview, d.from)
+		d.from = ""
 	}
 	if p.edit.open {
 		p.editView(c)
@@ -388,8 +393,9 @@ func (p *Page) imported(session int, use bool, r Imported, err error) {
 		p.e.Toast(err.Error(), true)
 		return
 	case mine:
-		d.open = false
-		if d.home && p.shown { // 概览 says how the start of the core goes
+		home := d.from != "" && p.shown
+		d.open, d.from = false, ""
+		if home { // 概览 says how the start of the core goes
 			p.e.Navigate(env.Overview, "")
 			return
 		}

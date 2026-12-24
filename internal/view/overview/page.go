@@ -71,8 +71,9 @@ func (p *Page) View(c *ui.Context) {
 	k := p.e.Kit
 	st := p.e.API.Status()
 	p.markSeen(c)
+	back := p.e.Arg(env.Overview)
 	if p.welcoming(st) {
-		p.welcomeView(c, st)
+		p.welcomeView(c, st, back)
 		return
 	}
 	phone := env.PhoneUI && p.e.Phone

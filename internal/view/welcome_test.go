@@ -3,6 +3,7 @@ package view
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
@@ -12,6 +13,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/subs"
 )
 
 // welcomeWindows are a window of each form, sketched.
@@ -95,6 +97,240 @@ func TestWelcomeDialogAway(t *testing.T) {
 	}
 }
 
+// importOpen reports whether the import dialog shows.
+func importOpen(tt *ui.Tester) bool {
+	_, ok := tt.AccessByRole(ui.RoleDialog, i18n.T("从链接导入"))
+	return ok
+}
+
+// dialogExit is a way out of the import dialog.
+type dialogExit struct {
+	name string
+	do   func(t *testing.T, tt *ui.Tester)
+	asks bool // whether it asks first about what was typed
+}
+
+// dialogExits are the ways out of the import dialog in a window of
+// welcomeWindows.
+func dialogExits(window string) []dialogExit {
+	exits := []dialogExit{
+		{"cancel", func(t *testing.T, tt *ui.Tester) { click(t, tt, "取消") }, false},
+		// What Android's back is to a dialog too, which leaves none of it.
+		{"escape", func(_ *testing.T, tt *ui.Tester) { tt.Key(0, ui.KeyEscape) }, true},
+		{"outside", func(_ *testing.T, tt *ui.Tester) {
+			w, _ := windowSize(tt)
+			tt.ClickAt(w-8, 8)
+		}, true},
+	}
+	if window == "phone" {
+		exits = append(exits, dialogExit{"pull", func(t *testing.T, tt *ui.Tester) {
+			t.Helper()
+			a, ok := tt.AccessByRole(ui.RoleDialog, i18n.T("从链接导入"))
+			if !ok {
+				t.Fatalf("no dialog to pull: %q", tt.Texts())
+			}
+			x, y := a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+12
+			tt.FingerDown(x, y)
+			for i := range 10 {
+				pass(tt, 40*time.Millisecond)
+				tt.FingerMove(x, y+15*float32(i+1))
+			}
+			pass(tt, 200*time.Millisecond)
+			tt.FingerUp(x, y+150)
+			tt.Frame()
+		}, true})
+	}
+	return exits
+}
+
+// TestWelcomeDialogClosed: the import dialog that the first-run screen opened
+// goes back there however it is closed, with the focus on the button that
+// opened it, and asks first about what was typed as any dialog does. One
+// opened on 订阅 leaves the user there.
+func TestWelcomeDialogClosed(t *testing.T) {
+	for _, win := range welcomeWindows {
+		t.Run(win.name, func(t *testing.T) {
+			api, s, tt := win.open(t)
+			api.ClearSubscriptions()
+			settlePhone(tt)
+			// What 概览 finds the button by (overview.TestWelcomeBack): MyGo
+			// alone gives it the focus back too, when both pages are built in
+			// one frame.
+			back, navigate := "", s.env.Navigate
+			s.env.Navigate = func(p env.Page, arg string) {
+				if p == env.Overview {
+					back = arg
+				}
+				navigate(p, arg)
+			}
+			// closed checks where the user is once the dialog is closed.
+			closed := func(t *testing.T, page env.Page, opener string) {
+				t.Helper()
+				settlePhone(tt)
+				if s.Page() != page || importOpen(tt) || tt.HasText("放弃修改？") || len(api.Subscriptions()) != 0 {
+					t.Fatalf("on %s: %q", s.Page(), tt.Texts())
+				}
+				if page != env.Overview {
+					return
+				}
+				if a, ok := tt.AccessByRole(ui.RoleButton, opener); !ok || !a.Focused {
+					t.Errorf("%s has no focus: %+v (%v)", opener, a, ok)
+				}
+			}
+			for _, exit := range dialogExits(win.name) {
+				for _, from := range []struct {
+					name, button string
+					page         env.Page
+					back         string
+				}{
+					{"link", "输入链接…", env.Overview, env.ImportFirst},
+					{"clipboard", "从剪贴板导入", env.Overview, env.ImportNoLink},
+					{"subs", "从链接导入", env.Subs, ""},
+				} {
+					t.Run(exit.name+" "+from.name, func(t *testing.T) {
+						for _, typed := range []bool{false, true} {
+							back = ""
+							tt.SetClipboard("")
+							s.navigate(from.page, "")
+							settlePhone(tt)
+							click(t, tt, from.button)
+							settlePhone(tt)
+							if s.Page() != env.Subs || !importOpen(tt) {
+								t.Fatalf("no dialog: on %s, %q", s.Page(), tt.Texts())
+							}
+							if typed {
+								tt.Type("https://example.com/typed")
+								settlePhone(tt)
+							}
+							exit.do(t, tt)
+							if typed && exit.asks {
+								settlePhone(tt)
+								if s.Page() != env.Subs || !tt.HasText("放弃修改？") {
+									t.Fatalf("does not ask: on %s, %q", s.Page(), tt.Texts())
+								}
+								click(t, tt, "放弃")
+							}
+							closed(t, from.page, from.button)
+							if back != from.back {
+								t.Errorf("goes back with %q, want %q", back, from.back)
+							}
+						}
+					})
+				}
+			}
+		})
+	}
+}
+
+// TestWelcomeDialogImporting: while the import from the dialog runs nothing
+// closes it, and with the subscription in 概览 shows. After one that failed the
+// dialog stays with the reason, and goes back to the first-run screen.
+func TestWelcomeDialogImporting(t *testing.T) {
+	for _, win := range welcomeWindows {
+		t.Run(win.name, func(t *testing.T) {
+			api, s, tt := win.open(t)
+			api.ClearSubscriptions()
+			var download func()
+			s.getPage(env.Subs).(*subs.Page).SetAsync(func(fn func()) { download = fn }, nil)
+			start := func(url string) {
+				t.Helper()
+				tt.SetClipboard(url)
+				settlePhone(tt)
+				click(t, tt, "输入链接…")
+				settlePhone(tt)
+				click(t, tt, "导入")
+				settlePhone(tt)
+			}
+			start("https://example.com/fail")
+			for _, exit := range dialogExits(win.name) {
+				exit.do(t, tt)
+				settlePhone(tt)
+				if s.Page() != env.Subs || !importOpen(tt) || tt.HasText("放弃修改？") {
+					t.Fatalf("%s closes it: on %s, %q", exit.name, s.Page(), tt.Texts())
+				}
+			}
+			download()
+			settlePhone(tt)
+			if s.Page() != env.Subs || !importOpen(tt) || !tt.HasText("下载失败：HTTP 403。链接可能已失效，请在机场后台重新复制订阅链接") {
+				t.Fatalf("after it failed: on %s, %q", s.Page(), tt.Texts())
+			}
+			click(t, tt, "取消")
+			settlePhone(tt)
+			if s.Page() != env.Overview || importOpen(tt) || !tt.HasText("输入链接…") {
+				t.Fatalf("given up: on %s, %q", s.Page(), tt.Texts())
+			}
+			start("https://example.com/sub")
+			download()
+			settlePhone(tt)
+			if s.Page() != env.Overview || importOpen(tt) || !tt.HasText("出口地图") || len(api.Subscriptions()) != 1 {
+				t.Errorf("after the import: on %s, %q", s.Page(), tt.Texts())
+			}
+			s.navigate(env.Subs, "")
+			settlePhone(tt)
+			if s.Page() != env.Subs || importOpen(tt) {
+				t.Errorf("订阅 after it: on %s, %q", s.Page(), tt.Texts())
+			}
+		})
+	}
+}
+
+// blank reports whether tt shows one color at r.
+func blank(tt *ui.Tester, r ui.Rect) (yes bool) {
+	drawnFull(tt, func() {
+		img, x0, y0 := tt.Image(), int(r.X), int(r.Y)
+		for y := y0; y < int(r.Y+r.H); y++ {
+			for x := x0; x < int(r.X+r.W); x++ {
+				if img.At(x, y) != img.At(x0, y0) {
+					return
+				}
+			}
+		}
+		yes = true
+	})
+	return yes
+}
+
+// TestPhoneWelcomeTitle: on a phone the first-run screen has its own title and
+// not 概览's, large or, scrolled, small, but screen readers are told the page.
+// With a subscription, and on other pages, the large title is there.
+func TestPhoneWelcomeTitle(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		api, s, tt := newPhoneSketch(t)
+		check := func(when string, page env.Page, shows bool) {
+			t.Helper()
+			settlePhone(tt)
+			a, ok := tt.AccessByRole(ui.RoleHeading, env.Title(page))
+			if s.Page() != page || !ok || a.Bounds.W < 20 || a.Bounds.H < 10 {
+				t.Fatalf("%s: on %s, no heading for screen readers: %+v (%v)", when, s.Page(), a, ok)
+			}
+			if blank(tt, a.Bounds) == shows {
+				t.Errorf("%s: the title shows %v", when, !shows)
+			}
+		}
+		check("with subscriptions", env.Overview, true)
+		api.ClearSubscriptions()
+		check("first run", env.Overview, false)
+		tapTab(t, tt, env.Title(env.Subs))
+		check("another page", env.Subs, true)
+		tapTab(t, tt, env.Title(env.Overview))
+
+		tt.SetSize(360, 500)
+		tt.SetPreferences(ui.Preferences{TextScale: 2})
+		settlePhone(tt)
+		tt.Scroll(180, 250, 0, 300)
+		check("scrolled", env.Overview, false)
+		if y := s.phoneScroll(env.Overview).Y; y < env.LargeTitleHeight {
+			t.Fatalf("scrolled by %v only", y)
+		}
+		tt.SetPreferences(ui.Preferences{TextScale: 1})
+		tt.SetSize(390, 844)
+		settlePhone(tt)
+		tt.SetClipboard("https://example.com/sub")
+		click(t, tt, "从剪贴板导入")
+		check("imported", env.Overview, true)
+	})
+}
+
 // TestWelcomeFits: in both languages, with text up to twice as large, nothing
 // of the first-run screen runs out of the window or is cut, on a phone 360
 // wide neither; the last button can be scrolled to, and where all fits
@@ -153,6 +389,12 @@ func TestWelcomeFits(t *testing.T) {
 					for _, label := range []string{i18n.T("导入订阅"), i18n.T("先复制机场提供的订阅链接")} {
 						if r, ok := tt.Find(label); !ok || r.X < 0 || r.X+r.W > w {
 							t.Errorf("%s: %q is %+v (%v)", where, label, r, ok)
+						}
+					}
+					if phone { // no word runs out of the title's lines
+						r, _ := tt.Find(i18n.T("导入订阅"))
+						if !blank(tt, ui.Rect{X: 0, Y: r.Y, W: 22, H: r.H}) {
+							t.Errorf("%s: the title is cut", where)
 						}
 					}
 					first := button(labels[0])

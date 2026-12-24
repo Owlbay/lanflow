@@ -115,7 +115,7 @@ func (p *Page) View(c *ui.Context) {
 	case arg == "import-file":
 		p.importFile()
 	case arg == env.ImportFirst || arg == env.ImportNoLink:
-		p.openFirst(c, arg == env.ImportNoLink)
+		p.openFirst(c, arg)
 	case arg == "aggregate":
 		// The editor lives on the 聚合订阅 page.
 		p.e.Navigate(env.Aggregate, "new")

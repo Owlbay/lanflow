@@ -74,10 +74,13 @@ const (
 	welcomeIcon    = 32
 	welcomeButtons = 220 // the least width of the buttons, but on a phone
 	welcomeText    = 420 // the widest a line of text gets
+	welcomePad     = 24
 )
 
-// welcomeView draws the first-run screen.
-func (p *Page) welcomeView(c *ui.Context, st model.Status) {
+// welcomeView draws the first-run screen. The import dialog that the user left
+// comes back with back, what enterLink opened it with: the button they opened
+// it by has the focus again.
+func (p *Page) welcomeView(c *ui.Context, st model.Status, back string) {
 	k, z, w := env.Tokens(c), env.Sizes(c), &p.welcome
 	phone := env.PhoneUI && p.e.Phone
 	stage := i18n.T("正在下载…")
@@ -85,13 +88,16 @@ func (p *Page) welcomeView(c *ui.Context, st model.Status) {
 		stage = i18n.T("正在校验…")
 	}
 	taken := w.picking || p.importing(st)
-	button := func(src importSource, b env.Btn) {
+	button := func(src importSource, opens string, b env.Btn) {
 		if taken && src != notImporting && src == w.from {
 			b.Busy, b.Label = true, stage
 		} else {
 			b.Disabled = taken
 		}
-		env.Button(c, b)
+		el := env.Button(c, b)
+		if opens != "" && opens == back {
+			el.Focus()
+		}
 	}
 
 	var sc ui.Element
@@ -101,8 +107,8 @@ func (p *Page) welcomeView(c *ui.Context, st model.Status) {
 		sc = ui.Scroll(c.Key("welcome"))
 	}
 	sc.Grow(1).Shrink(1).MinHeight(0)
-	room := sc.Bounds().H // in the middle of it, or scrolled
-	if room == 0 {        // the first frame
+	room, wide := sc.Bounds().H, sc.Bounds().W-2*welcomePad // in the middle of it, or scrolled
+	if room == 0 {                                          // the first frame
 		c.Invalidate()
 	}
 	if phone {
@@ -112,14 +118,11 @@ func (p *Page) welcomeView(c *ui.Context, st model.Status) {
 		room -= bottom
 	}
 	sc.Children(func() {
-		ui.Column(c).MinHeight(max(0, room)).Shrink(0).Center().Padding(24).Children(func() {
+		ui.Column(c).MinHeight(max(0, room)).Shrink(0).Center().Padding(welcomePad).Children(func() {
 			ui.Row(c).Center().Size(welcomeTile, welcomeTile).Shrink(0).Radius(z.CardRadius).Background(k.AccentSoft).TextColor(k.AccentText).
 				AccessHidden(true).Children(func() { p.e.Kit.Icon(c, "subs", welcomeIcon) })
-			title := env.TextTitle
-			if phone { // under the large title of the page
-				title = env.TextHero
-			}
-			env.Text(c, title, i18n.T("导入订阅")).TextAlign(ui.Center).Margin(24, 0, 0, 0).Role(ui.RoleHeading).Level(2)
+			title := i18n.T("导入订阅")
+			env.Text(c, env.TextTitle, title).FontSize(titleSize(c, title, wide)).TextAlign(ui.Center).Margin(24, 0, 0, 0).Role(ui.RoleHeading).Level(2)
 			switch {
 			case w.from == notImporting && st.ImportPhase != "": // started elsewhere, by none of these buttons
 				env.Text(c, env.TextBody, stage).TextColor(k.Muted).TextAlign(ui.Center).MaxWidth(welcomeText).Margin(8, 0, 0, 0).
@@ -137,9 +140,9 @@ func (p *Page) welcomeView(c *ui.Context, st model.Status) {
 				col.MinWidth(welcomeButtons)
 			}
 			col.Children(func() {
-				button(fromClipboard, env.Btn{Kind: env.Primary, Icon: "copy", Label: i18n.T("从剪贴板导入"), OnClick: func() { p.importClipboard(c) }})
-				button(notImporting, env.Btn{Kind: env.Secondary, Icon: "link", Label: i18n.T("输入链接…"), OnClick: func() { p.enterLink(env.ImportFirst) }})
-				button(fromFile, env.Btn{Kind: env.Secondary, Icon: "doc", Label: i18n.T("选择文件…"), OnClick: p.importFile})
+				button(fromClipboard, env.ImportNoLink, env.Btn{Kind: env.Primary, Icon: "copy", Label: i18n.T("从剪贴板导入"), OnClick: func() { p.importClipboard(c) }})
+				button(notImporting, env.ImportFirst, env.Btn{Kind: env.Secondary, Icon: "link", Label: i18n.T("输入链接…"), OnClick: func() { p.enterLink(env.ImportFirst) }})
+				button(fromFile, "", env.Btn{Kind: env.Secondary, Icon: "doc", Label: i18n.T("选择文件…"), OnClick: p.importFile})
 			})
 		})
 	})
@@ -147,6 +150,27 @@ func (p *Page) welcomeView(c *ui.Context, st model.Status) {
 		// There is no header to drag the window by.
 		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(z.Control + z.PagePad).DragWindow()
 	}
+}
+
+// titleSize is the size of the title in lines wide points long: smaller where
+// the system enlarges text and a word would not fit in one, though never under
+// the usual size.
+func titleSize(c *ui.Context, title string, wide float32) float32 {
+	size, weight := env.TextStyle(c, env.TextTitle)
+	usual := size / env.TextScale(c)
+	// Again, as the letters of a smaller font are not narrower in proportion.
+	for range 3 {
+		var widest float32
+		for word := range strings.FieldsSeq(title) {
+			w, _ := c.MeasureText(0, ui.Span{Text: word, Size: size, Weight: weight})
+			widest = max(widest, w)
+		}
+		if widest <= wide || size <= usual {
+			break
+		}
+		size = max(usual, size*(wide-0.5)/widest)
+	}
+	return size
 }
 
 // importClipboard imports the link on the clipboard. Without one there, the
@@ -166,7 +190,7 @@ func (p *Page) importClipboard(c *ui.Context) {
 }
 
 // enterLink opens the import dialog of 订阅, with env.ImportFirst or
-// env.ImportNoLink.
+// env.ImportNoLink. When the user leaves it, 概览 gets the same arg.
 func (p *Page) enterLink(arg string) {
 	p.welcome.err = ""
 	p.e.Navigate(env.Subs, arg)

@@ -39,6 +39,10 @@ func (p *Page) PhoneActions(c *ui.Context) {
 	}
 }
 
+// PhoneUntitled has the top bar leave out the large title over the first-run
+// screen, whose own takes its place.
+func (p *Page) PhoneUntitled() bool { return p.welcoming(p.e.API.Status()) }
+
 // appearanceMenu picks light, dark or what the system says.
 func (p *Page) appearanceMenu(m *ui.Menu) {
 	cur := p.e.API.Settings().Appearance

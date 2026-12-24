@@ -260,6 +260,40 @@ func TestWelcome(t *testing.T) {
 	}
 }
 
+// TestWelcomeBack: when the user leaves the import dialog, the button that
+// opened it has the focus, once: it does not come back to it after they moved
+// on.
+func TestWelcomeBack(t *testing.T) {
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		for arg, want := range map[string]string{env.ImportFirst: "输入链接…", env.ImportNoLink: "从剪贴板导入", "": ""} {
+			_, e, _, tt := firstRunPage(newFirstImport(), form)
+			check := func(when, want string) {
+				t.Helper()
+				tt.Frame()
+				for _, label := range []string{"从剪贴板导入", "输入链接…", "选择文件…"} {
+					if a, ok := tt.AccessByRole(ui.RoleButton, label); !ok || a.Focused != (label == want) {
+						t.Errorf("form %v, %q, %s: %s has the focus: %v (%v)", form, arg, when, label, a.Focused, ok)
+					}
+				}
+			}
+			check("before", "")
+			next := arg
+			e.Arg = func(env.Page) string {
+				a := next
+				next = ""
+				return a
+			}
+			check("back", want)
+			if want == "" {
+				continue
+			}
+			tt.Key(0, ui.KeyTab)
+			after := map[string]string{"从剪贴板导入": "输入链接…", "输入链接…": "选择文件…"}[want]
+			check("moved on", after)
+		}
+	}
+}
+
 // TestWelcomeWhileImporting: while the import runs the button says how far it
 // is, further clicks import nothing, and the screen stays although the service
 // lists the subscription already. An import that ends while the user is on

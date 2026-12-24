@@ -217,6 +217,12 @@ func (s *Shell) phoneTopBar(c *ui.Context) {
 	if !isSub {
 		scrolled = max(0, s.phoneScroll(s.phoneKey()).Y)
 	}
+	var page any // what shows has the bar's actions
+	if !s.phoneHub {
+		page = s.getPage(s.page)
+	}
+	un, ok := page.(phoneUntitled)
+	untitled := ok && !isSub && un.PhoneUntitled()
 	ui.Row(c).FillWidth().Shrink(0).Gap(12).AlignItems(ui.Center).Padding(4, z.PagePad, 8, z.PagePad).Role(ui.RoleGroup).Children(func() {
 		if pushed {
 			s.phoneBackButton(c)
@@ -230,6 +236,10 @@ func (s *Shell) phoneTopBar(c *ui.Context) {
 			}
 		})
 		box.Children(func() {
+			if untitled { // but for screen readers
+				ui.Box(c).Grow(1).Height(z.Control).Role(ui.RoleHeading).Level(1).Label(s.phoneTitle())
+				return
+			}
 			level := env.TextTitle
 			if scrolled >= env.LargeTitleHeight {
 				level, scrolled = env.TextSection, 0
@@ -242,10 +252,6 @@ func (s *Shell) phoneTopBar(c *ui.Context) {
 			env.Text(c, level, title).FontSize(fitLine(c, title, size, weight, *room)).SingleLine().Translate(0, -scrolled).
 				Shrink(1).MinWidth(0).Role(ui.RoleHeading).Level(1)
 		})
-		var page any // what shows has the bar's actions
-		if !s.phoneHub {
-			page = s.getPage(s.page)
-		}
 		var actions func(*ui.Context)
 		if isSub {
 			if b, ok := sub.(phoneSubBar); ok {
@@ -399,6 +405,11 @@ func (s *Shell) phoneBottomBar(c *ui.Context) {
 		}
 	})
 }
+
+// phoneUntitled is a page that may show without a title in the top bar, large
+// or small, as what it shows has one of its own. Screen readers find the
+// page's name in the bar all the same.
+type phoneUntitled interface{ PhoneUntitled() bool }
 
 // phoneSubBar is an env.PhoneStack whose pushed page has actions of its own
 // in the top bar's trailing end: it is asked while the pushed page shows, as
