@@ -119,21 +119,27 @@ keytool -list -v -keystore lanflow-release.jks -alias lanflow
 - 浏览器流量（模拟器 Chrome 首次启动要同意服务条款，未代为同意；改用 shell 的 `nc` 验证）
 - 真机、x86_64、Android 10–15
 
+以上是接入时的记录（2026-11-26 提交）。之后界面重做：运行中在概览显示「已连接」，内核版本移到设置 › 内核，手机的设置里不再有 TUN 开关。
+
 ## 分应用代理、通知栏统计与电池策略
 
-- **启动行为与统一开关**：手机端打开应用及首次添加/切换订阅或手动节点时**不会自动启动内核**；首页连接开关同时控制代理开关与内置 Mihomo 内核启停，内核设置页不保留独立的「重启内核」入口。
-- **分应用代理**（`Settings.Android`：`AppProxyMode` / `AppProxyPackages` / `BypassSystemApps`）：
+- **启动行为与统一开关**：
+  - 打开应用时**不会自动启动内核**。
+  - 还没有订阅和手动节点时，从界面导入第一份订阅（链接或文件）后**自动启动一次**，这时弹出系统的 VPN 授权框。服务层在安卓上不替导入启动内核，由界面调用 `StartCore`（`internal/view/subs/page.go` 的 `startFirst`）。启动途中取消的，不再自动启动。
+  - 切换订阅、添加手动节点、保存第一份聚合订阅都不会自动启动内核。
+  - 概览的大开关就是系统 VPN，也是内置 Mihomo 内核的启停；设置 › 内核里没有单独的「重启内核」。
+- **分应用代理**（`Settings.Android`：`AppProxyMode` / `AppProxyPackages` / `BypassSystemApps`）：入口在设置 › 代理的第一行，手机的「更多」里也有；手机是推入页，平板是对话框。
   - `all`：默认全部应用走 VPN 隧道，仅排除本应用 UID（`addDisallowedApplication(packageName)`）。
   - `allowlist`：白名单模式，仅允许所选包名经 `VpnService.Builder.addAllowedApplication` 进入 VPN；开启 `BypassSystemApps` 时跳过未显式选中的系统应用。
   - `blocklist`：黑名单模式，所选包名连同可选未更新系统应用一起通过 `addDisallowedApplication` 直连。
-  - **自动选取与图标展示**：设置页内置常见国内/海外应用规则（`model.AutoSelectAndroidApps`），支持一键「自动绕过国内应用（推荐）」、「自动仅代理海外应用」及模式内「自动选取」，减少手动逐个勾选；原生通过 `PackageManager.getApplicationIcon` 导出 96×96 PNG 图标（`VPN.AppIcon` -> `API.AppIcon`）并在分应用列表行内异步缓存渲染。
-  - 通过 `AndroidManifest.xml` 声明 `QUERY_ALL_PACKAGES`，由 `Android.kt` / `LanflowVpnService.kt` 查询已安装应用并同步给设置页选择器；在 VPN 运行中修改模式、包名或唤醒锁会自动重启隧道使其生效。
+  - **自动选取与图标展示**：分应用代理页内置常见国内/海外应用规则（`model.AutoSelectAndroidApps`），支持一键「自动绕过国内应用（推荐）」、「自动仅代理海外应用」及模式内「自动选取」，减少手动逐个勾选；原生通过 `PackageManager.getApplicationIcon` 导出 96×96 PNG 图标（`VPN.AppIcon` -> `API.AppIcon`）并在分应用列表行内异步缓存渲染。
+  - 通过 `AndroidManifest.xml` 声明 `QUERY_ALL_PACKAGES`，由 `Android.kt` / `LanflowVpnService.kt` 查询已安装应用并同步给应用列表。勾选的应用先记在页面上，点「应用更改」或离开页面时一次保存；VPN 运行中改了模式、包名或「绕过系统应用」会自动重启隧道使其生效。
 - **通知栏分流速度统计**（`NotifySpeed` + `tunnel.AndroidHost.UpdateNotification`）：
   - `Service.onConnections` 按出口链拆分代理与直连上下行速率（`ProxyUp` / `ProxyDown` / `DirectUp` / `DirectDown`），节流后推送至 `LanflowVpnService`。
-  - 通知栏常驻服务使用 `BigTextStyle` 展示当前模式/节点、代理/直连两行分流速率与活动连接数，并提供快捷「Stop」按钮与防响铃 `setOnlyAlertOnce(true)`；息屏状态下自动跳过通知刷新。
-- **电池管理策略**（`BatteryMode` / `WakeLock` / 电池优化豁免）：
+  - 通知栏常驻服务展示当前模式/节点与活动连接数；「通知栏实时速度」（设置 › 常规）打开时用 `BigTextStyle` 加上代理/直连两行分流速率，关闭时写「VPN 运行中」。带两个按钮：「模式：规则」点一次换到下一个模式，「停止」断开 VPN。`setOnlyAlertOnce(true)` 防响铃；息屏状态下自动跳过通知刷新。
+- **电池管理策略**（`BatteryMode` / `WakeLock` / 电池优化豁免）：入口在设置 › 常规，手机的「更多」里也有。
   - 支持 `balanced`（均衡）、`performance`（性能优先）、`powersaver`（省电）三种策略，自适应调整后台连接采样间隔（`connInterval` / `refreshTicksHidden`）与通知刷新节流；`powersaver` 在后台抑制非强制通知更新。
-  - 可选 `PARTIAL_WAKE_LOCK`（`WAKE_LOCK` 权限）防止息屏断流，并支持查询 `PowerManager.isIgnoringBatteryOptimizations` 与调用系统 `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 豁免入口。
+  - 可选 `PARTIAL_WAKE_LOCK`（`WAKE_LOCK` 权限）防止息屏断流，开关时直接作用于运行中的服务，不重启隧道；并支持查询 `PowerManager.isIgnoringBatteryOptimizations` 与调用系统 `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 豁免入口。
 
 ## 已知限制
 
