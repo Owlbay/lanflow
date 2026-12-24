@@ -44,14 +44,14 @@ func (p *Page) PhoneUntitled() bool { return p.welcoming(p.e.API.Status()) }
 
 // appearanceMenu picks light, dark or what the system says.
 func (p *Page) appearanceMenu(c *ui.Context, m *ui.Menu) {
-	cur := p.e.Appearance()
+	cur, key := p.e.Appearance(), env.ByKey(c.Root()) // while the menu is open
 	for _, o := range []struct{ val, label string }{
 		{"system", i18n.T("跟随系统")},
 		{"light", i18n.T("浅色")},
 		{"dark", i18n.T("深色")},
 	} {
 		if env.Item(m, o.label).Checked(cur == o.val).Chosen() && cur != o.val {
-			p.e.ChangeLook(c, env.LookFrom{Out: env.MotionMenu.Duration}, o.val)
+			p.e.ChangeLook(c, env.LookFrom{Key: key, Out: env.MotionMenu.Duration}, o.val)
 		}
 	}
 }

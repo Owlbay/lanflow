@@ -426,6 +426,14 @@ func palFilter(items []palItem, query string) []palItem {
 	return capped
 }
 
+// What the search takes of the window's height besides its results: the room
+// for its field, the gap under that, and what is free over and under the panel.
+const (
+	palField = 60
+	palGap   = 8
+	palRoom  = 21
+)
+
 // paletteDialog draws the global search while it is open.
 func (s *Shell) paletteDialog(c *ui.Context) {
 	if !s.pal.open {
@@ -452,9 +460,9 @@ func (s *Shell) paletteDialog(c *ui.Context) {
 		s.pal.sel = max(len(shown)-1, 0)
 	}
 
-	env.Modal(c, &s.pal.open, func() {
+	panel := env.Modal(c, &s.pal.open, func() {
 		k := env.Tokens(c)
-		ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(8).MinHeight(0).Shrink(1).Children(func() {
+		ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(palGap).MinHeight(0).Shrink(1).Children(func() {
 			field := env.SearchBox(c.Key("pal-q"), &s.pal.query, i18n.T("搜索页面、操作、设置、节点、订阅…")).
 				Label(i18n.T("全局搜索")).Background(k.Track).NoShadow().AutoFocus()
 			// ↑ ↓ move the highlight; the field leaves them (one line).
@@ -472,7 +480,7 @@ func (s *Shell) paletteDialog(c *ui.Context) {
 			if field.Submitted() {
 				s.pal.enter = true
 			}
-			list := ui.Scroll(c.Key("pal-list")).MaxHeight(env.DialogMaxHeight(c, 60)).MinHeight(0).Shrink(1)
+			list := ui.Scroll(c.Key("pal-list")).MaxHeight(env.DialogMaxHeight(c, palField)).MinHeight(0).Shrink(1)
 			list.Children(func() {
 				if len(shown) == 0 {
 					s.env.Kit.Empty(c, "search", i18n.T("没有找到匹配的结果"), "", nil)
@@ -492,6 +500,12 @@ func (s *Shell) paletteDialog(c *ui.Context) {
 			})
 		})
 	})
+	if panel.Valid() && env.FormOf(c) != env.FormPhone {
+		// Only its end moves with the results: its top is where it is in the
+		// middle with as many as there is room for.
+		top, _, _, _ := c.SafeArea()
+		panel.MarginTop(top + palRoom + (palField-palGap-env.Sizes(c).Control)/2).MarginBottom(ui.Auto)
+	}
 	s.pal.moved = false
 	if s.pal.enter {
 		s.pal.enter = false
@@ -534,9 +548,10 @@ func (s *Shell) palRow(c *ui.Context, i int, it palItem) (gone bool) {
 		row.KeepFocus()
 	}
 	_, down := row.PressedButton()
+	key := it.look != "" && env.ByKey(row)
 	switch {
 	case row.Clicked():
-		s.palRun(c, it, env.LookFrom{On: row.Bounds(), Key: row.FocusVisible()})
+		s.palRun(c, it, env.LookFrom{On: row.Bounds(), Key: key})
 	case down && touch:
 		s.pal.pressed = row.ID()
 	case s.pal.pressed == row.ID():

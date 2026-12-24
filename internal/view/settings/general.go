@@ -217,8 +217,8 @@ func (p *Page) lookRows(c *ui.Context, s model.Settings) {
 	} else {
 		p.e.Kit.Row(c, label, "", func() { seg = env.Segment(c, appOpts, look, pick).Label(label) })
 	}
-	if picked >= 0 {
-		p.e.ChangeLook(c, env.LookFrom{On: seg.Bounds(), Key: seg.FocusVisible()}, appVals[picked])
+	if key := env.ByKey(seg); picked >= 0 {
+		p.e.ChangeLook(c, env.LookFrom{On: seg.Bounds(), Key: key}, appVals[picked])
 	}
 	langOpts := []string{i18n.Autonym(i18n.ZH), i18n.Autonym(i18n.EN)}
 	langVals := []string{"zh", "en"}

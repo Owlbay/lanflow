@@ -411,9 +411,8 @@ type LookFrom struct {
 	// On is where the control is, its Bounds: the change starts at the pointer
 	// on it, else in its middle. Without one it starts at the pointer.
 	On ui.Rect
-	// Key tells that a key chose it, as the control's FocusVisible does: that
-	// starts in the window's top right corner. One held down in this frame is
-	// seen without it.
+	// Key tells that a key chose it (ByKey): that starts in the window's top
+	// right corner.
 	Key bool
 	// Out is how long the menu or dialog it was chosen in takes to go, which
 	// the change waits for.
@@ -443,15 +442,34 @@ func (f LookFrom) wait() time.Duration {
 }
 
 func (f LookFrom) start(c *ui.Context) ui.Point {
-	if f.Key || len(c.KeysDown()) > 0 {
+	if f.Key {
 		w, _ := c.Size()
 		return ui.Point{X: w}
 	}
 	x, y, _ := c.Root().PointerPosition()
 	if b := f.On; b.W > 0 {
-		if x < b.X || x >= b.X+b.W || y < b.Y || y >= b.Y+b.H {
+		if !within(b, x, y) {
 			x, y = b.X+b.W/2, b.Y+b.H/2
 		}
 	}
 	return ui.Point{X: x, Y: y}
+}
+
+// ByKey reports whether what is chosen in el is chosen by a key: that one was
+// pressed there after the last press of a finger or the mouse. Call it in
+// every build. FocusVisible stays true as the mouse clicks what a key gave the
+// focus, and KeysDown may keep a key an input method took, whose release the
+// window never gets. Each move over el draws a frame, so el is to be small, or
+// open for a moment only.
+func ByKey(el ui.Element) bool {
+	last := ui.Local(el, "by key", func() bool { return false })
+	el.ObserveInput(func(ev ui.InputEvent) {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			*last = false
+		case ui.InputKeyDown:
+			*last = true
+		}
+	})
+	return *last
 }

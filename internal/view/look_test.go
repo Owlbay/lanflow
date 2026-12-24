@@ -992,3 +992,108 @@ func TestLookChosenIn(t *testing.T) {
 		}
 	})
 }
+
+// TestLookStartsWhereChosen: a look the user points at spreads from there,
+// though a key gave the control its focus, or one is held whose release an
+// input method kept; one chosen by a key, from the corner.
+func TestLookStartsWhereChosen(t *testing.T) {
+	type step struct {
+		what string
+		do   func(w *lookWin) (at ui.Point) // where it is to start
+		dark bool
+	}
+	tap := func(w *lookWin, label string) ui.Point {
+		w.Helper()
+		at := w.option(label)
+		w.tt.ClickAt(at.X, at.Y)
+		return at
+	}
+	corner := func(lc lookCase) ui.Point { return ui.Point{X: float32(lc.w) - 3, Y: 3} }
+	check := func(t *testing.T, w *lookWin, lc lookCase, steps []step) {
+		var pointed ui.Point
+		for _, st := range steps {
+			at := st.do(w)
+			other := corner(lc)
+			if at == other {
+				other = pointed
+			}
+			pointed = at
+			// The new look comes to where it starts before it comes to other.
+			var here, there bool
+			for range 60 {
+				m := w.shot()
+				is := func(p ui.Point) bool { return (m.RGBAAt(int(p.X), int(p.Y)).R < 100) == st.dark }
+				if here, there = is(at), is(other); here || there {
+					break
+				}
+				w.run(16 * time.Millisecond)
+			}
+			if !here || there {
+				saveShot(t, st.what, w.shot())
+				t.Errorf("%s: does not start at %v", st.what, at)
+			}
+			w.run(time.Second)
+			w.changing(false)
+		}
+	}
+	for _, lc := range lookCases {
+		t.Run(lc.name, func(t *testing.T) {
+			w := newLook(t, lc, false)
+			w.general()
+			off := func(p ui.Point) ui.Point { return ui.Point{X: p.X, Y: p.Y + 24} } // beside the control
+			check(t, w, lc, []step{
+				{"a key is held", func(w *lookWin) ui.Point { w.tt.KeyDown(ui.KeyN); return off(tap(w, "深色")) }, true},
+				{"by a key", func(w *lookWin) ui.Point { w.tt.Key(0, ui.KeyLeft); return corner(lc) }, false},
+				{"after a key", func(w *lookWin) ui.Point { return off(tap(w, "深色")) }, true},
+			})
+		})
+	}
+	t.Run("search", func(t *testing.T) {
+		lc := lookCases[0]
+		w := newLook(t, lc, false)
+		_ = app.EditSettings(w.api, func(s *model.Settings) { s.Appearance = "light" })
+		w.settle()
+		w.s.OpenSearch()
+		w.tt.Frame()
+		w.tt.Type(i18n.T("切换主题"))
+		w.tt.KeyDown(ui.KeyN)
+		for range 20 { // to the row
+			if w.tt.Focused(i18n.T("切换主题")) {
+				break
+			}
+			w.tt.Key(0, ui.KeyTab)
+		}
+		if !w.tt.Focused(i18n.T("切换主题")) {
+			t.Fatal("the row never has the focus")
+		}
+		check(t, w, lc, []step{{"a click", func(w *lookWin) ui.Point {
+			r, _ := w.tt.Find(i18n.T("切换主题"))
+			click(t, w.tt, i18n.T("切换主题"))
+			return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2 + 20}
+		}, true}})
+	})
+	t.Run("Android's menu", func(t *testing.T) {
+		mobile.SetLook(mobile.Material)
+		t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+		lc := lookCase{w: 390, h: 844, opts: Options{Mobile: true, Sync: true}, in: [4]float32{24, 0, 0, 0}}
+		w := newLook(t, lc, false)
+		check(t, w, lc, []step{
+			{"a key is held", func(w *lookWin) ui.Point {
+				w.tt.KeyDown(ui.KeyN)
+				openPhoneMore(t, w.tt)
+				w.run(400 * time.Millisecond)
+				r, _ := w.tt.Find(i18n.T("深色"))
+				click(t, w.tt, i18n.T("深色"))
+				return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2 + 20}
+			}, true},
+			{"by a key", func(w *lookWin) ui.Point {
+				openPhoneMore(t, w.tt)
+				w.run(400 * time.Millisecond)
+				w.tt.Move(284, 212) // where the last one was chosen
+				w.tt.Key(0, ui.KeyDown)
+				w.tt.Key(0, ui.KeyEnter)
+				return corner(lc)
+			}, false},
+		})
+	})
+}

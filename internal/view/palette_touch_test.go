@@ -168,3 +168,51 @@ func TestPaletteDragWithKeyboard(t *testing.T) {
 		}
 	}
 }
+
+// TestPaletteStaysInPlace: the search's field stays where it is as more or
+// fewer results are found; its panel ends within the window, over a tablet's
+// keyboard.
+func TestPaletteStaysInPlace(t *testing.T) {
+	check := func(t *testing.T, tt *ui.Tester, settle func(), end float32) (heights map[float32]bool) {
+		t.Helper()
+		settle()
+		var at ui.Rect
+		heights = map[float32]bool{}
+		for i, query := range []string{"", "d", "dns", "zzzz"} {
+			if i > 0 {
+				tt.Command("selectAll")
+				tt.Type(query)
+				settle()
+			}
+			field, ok := tt.AccessByRole(ui.RoleTextField, "全局搜索")
+			if !ok {
+				t.Fatal("no field")
+			}
+			panel, _ := tt.AccessByRole(ui.RoleDialog, "")
+			if i == 0 {
+				at = field.Bounds
+			}
+			if field.Bounds.X != at.X || field.Bounds.Y != at.Y {
+				t.Errorf("%q: the field is at %v, %v before", query, field.Bounds, at)
+			}
+			if panel.Bounds.H == 0 || panel.Bounds.Y+panel.Bounds.H > end || panel.Bounds.Y < 0 {
+				t.Errorf("%q: the panel is at %v, with room to %v", query, panel.Bounds, end)
+			}
+			heights[panel.Bounds.H] = true
+		}
+		return heights
+	}
+	for _, size := range [][2]int{{MinWidth, MinHeight}, {DefaultWidth, DefaultHeight}, {1680, 1400}} {
+		_, s, tt := newTest(t)
+		tt.SetTitleBar(ui.TitleBar{Height: 52})
+		tt.SetSize(size[0], size[1])
+		s.OpenSearch()
+		if h := check(t, tt, func() { tt.Frame(); pass(tt, 400*time.Millisecond) }, float32(size[1])); len(h) < 2 {
+			t.Errorf("%v: heights %v, nothing is tested", size, h)
+		}
+	}
+	for _, w := range touchWindows {
+		p := newTouchSearch(t, w.w, w.h, "")
+		check(t, p.tt, p.settle, float32(w.h)-p.keys)
+	}
+}
