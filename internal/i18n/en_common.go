@@ -64,7 +64,6 @@ func init() {
 			"位置":             "Location",
 			"运营商":            "ISP",
 			"推测":             "Guessed",
-			"CF 机房":          "CF data center",
 			"名称":             "Name",
 			"取消":             "Cancel",
 			"添加":             "Add",

@@ -5,7 +5,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
@@ -138,9 +137,6 @@ func (p *Page) exitCard(c *ui.Context, st model.Status, main *model.ExitRoute) {
 			})
 			if x.Source == model.LocateProbe {
 				line(c, i18n.T("运营商"), func() { value(c, ispText(x.Exit)) })
-				if city := coloElsewhere(x); city != "" {
-					line(c, i18n.T("CF 机房"), func() { value(c, city) })
-				}
 			}
 			p.pathLine(c, x)
 		})
@@ -160,16 +156,6 @@ func testedText(at, now time.Time) string {
 		return i18n.T("昨天测试")
 	}
 	return i18n.Tf("%s 测试", env.FmtDate(at))
-}
-
-// coloElsewhere is the city of the Cloudflare data centre that answered the
-// probe, when it is not the exit's; "" when it is, or either is unknown.
-func coloElsewhere(x model.ExitInfo) string {
-	colo, ok := geo.FromTrace("", x.Colo)
-	if !ok || x.Place == nil || colo.City == x.Place.City && colo.Country == x.Place.Country {
-		return ""
-	}
-	return colo.City
 }
 
 // pathLine is the exit card's 路径 line: the kind of path and, muted under

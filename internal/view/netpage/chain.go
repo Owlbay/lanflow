@@ -13,8 +13,8 @@ import (
 // ---- the chain to the internet ----
 
 // hop is a stretch of the chain: the latency measured over it and what was
-// measured. ms is 0 where there is nothing to show, -1 where the node did
-// not answer.
+// measured. ms is 0 where there is nothing to show, -1 where the node, or
+// every site, did not answer.
 type hop struct {
 	ms   int
 	what string
@@ -23,25 +23,43 @@ type hop struct {
 // hops are the chain's stretches: 本机 → 路由器, then on to the node and the
 // internet, or straight to the internet when node is "" (no node in the
 // way). Only what the service has already is shown: nothing is measured to
-// the router; the node's delay; and the connectivity result of the first
-// site of the list, through the proxy or direct. One site that does not
-// answer says nothing of the way to the internet, so it shows no number.
+// the router; the node's delay; and the connectivity results, through the
+// proxy or direct.
 func (p *Page) hops(node string) []hop {
-	site, ok := p.firstSite()
-	shown := func(ms int, what string) hop {
-		if !ok || ms <= 0 {
-			return hop{}
+	// The stretch to the internet, read with the site it was measured to.
+	internet := func(ms int, to, way string) hop {
+		if ms < 0 {
+			to = way
 		}
-		return hop{ms, what}
+		return hop{ms, to}
 	}
+	sites := p.shownSites()
 	if node == "" {
-		return []hop{{}, shown(site.Direct, i18n.Tf("直连访问 %s", site.Name))}
+		site, ms := quickest(sites, func(s model.SiteCheck) int { return s.Direct })
+		return []hop{{}, internet(ms, i18n.Tf("直连访问 %s", site), i18n.T("直连"))}
 	}
-	through := hop{}
-	if ms := p.e.API.Proxies().Proxies[node].Delay; ms != 0 {
-		through = hop{ms, i18n.T("节点延迟")}
+	site, ms := quickest(sites, func(s model.SiteCheck) int { return s.ViaProxy })
+	return []hop{{}, {p.e.API.Proxies().Proxies[node].Delay, i18n.T("节点延迟")},
+		internet(ms, i18n.Tf("经代理访问 %s", site), i18n.T("经代理"))}
+}
+
+// quickest is the site that answered first and the latency to it. One that
+// does not answer says nothing of the way to the internet: ms is -1 only when
+// none does, and 0 while none has but some has no result yet.
+func quickest(sites []model.SiteCheck, result func(model.SiteCheck) int) (name string, ms int) {
+	failed := 0
+	for _, s := range sites {
+		switch r := result(s); {
+		case r > 0 && (ms == 0 || r < ms):
+			name, ms = s.Name, r
+		case r == -1:
+			failed++
+		}
 	}
-	return []hop{{}, through, shown(site.ViaProxy, i18n.Tf("经代理访问 %s", site.Name))}
+	if ms == 0 && failed > 0 && failed == len(sites) {
+		ms = -1
+	}
+	return name, ms
 }
 
 // chain is the card on top of 概况: names and latencies only, the addresses

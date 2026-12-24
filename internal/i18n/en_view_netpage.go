@@ -5,7 +5,7 @@ func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{
 			// internal/view/netpage/page.go
-			"无法访问":     "Unreachable",
+			"无法访问":     "Failed",
 			"%d 分钟前测试": "Tested %d min ago",
 			"今天 %s 测试": "Tested today %s",
 			"昨天测试":     "Tested yesterday",

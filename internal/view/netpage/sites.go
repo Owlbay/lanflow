@@ -49,14 +49,6 @@ func (p *Page) shownSites() []model.SiteCheck {
 	return out
 }
 
-// firstSite is the first site of the list, which the chain reports.
-func (p *Page) firstSite() (model.SiteCheck, bool) {
-	if s := p.shownSites(); len(s) > 0 {
-		return s[0], true
-	}
-	return model.SiteCheck{}, false
-}
-
 // openAdd opens the 添加网站 dialog.
 func (p *Page) openAdd() {
 	p.addName, p.addURL, p.addErr = "", "https://", ""

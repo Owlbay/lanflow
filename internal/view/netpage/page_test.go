@@ -1,6 +1,7 @@
 package netpage
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -417,9 +418,8 @@ func TestChainShowsOnlyWhatItHas(t *testing.T) {
 		{name: "node only", node: 86, mode: model.ModeRule, want: "86 ms"},
 		{name: "node and site", node: 86, via: 141, direct: 12, mode: model.ModeRule, want: "86 ms,141 ms"},
 		{name: "node does not answer", node: -1, via: 141, mode: model.ModeRule, want: "无法访问,141 ms"},
-		// One site down is not the internet down.
-		{name: "site does not answer", node: 86, via: -1, mode: model.ModeRule, want: "86 ms"},
-		{name: "direct mode, site does not answer", direct: -1, mode: model.ModeDirect},
+		{name: "no site answers", node: 86, via: -1, mode: model.ModeRule, want: "86 ms,无法访问"},
+		{name: "direct mode, no site answers", direct: -1, mode: model.ModeDirect, want: "无法访问"},
 		{name: "direct mode", node: 86, via: 141, direct: 12, mode: model.ModeDirect, want: "12 ms"},
 		{name: "direct mode, nothing", node: 86, via: 141, mode: model.ModeDirect},
 	} {
@@ -438,6 +438,72 @@ func TestChainShowsOnlyWhatItHas(t *testing.T) {
 		}
 		if node := tt.HasText("东京 03"); node != (c.mode != model.ModeDirect) {
 			t.Errorf("%s: node shown %v", c.name, node)
+		}
+	}
+}
+
+// sitesAPI has a result for each of the first sites, through the proxy and
+// direct, and no others.
+type sitesAPI struct {
+	*fake.Fake
+	results []int
+}
+
+func (a sitesAPI) Sites() []model.SiteCheck {
+	s := a.Fake.Sites()[:len(a.results)]
+	for i := range s {
+		s[i].ViaProxy, s[i].Direct = a.results[i], a.results[i]
+	}
+	return s
+}
+
+// TestChainQuickestSite: the stretch to the internet has the latency of the
+// site that answers first, which it is read with. That a site is down does
+// not make the internet so: only that all are does, once all are tested.
+func TestChainQuickestSite(t *testing.T) {
+	for _, c := range []struct {
+		results []int
+		site    int // -1: none, but 无法访问 when down
+		down    bool
+	}{
+		{results: []int{-1, 141, 41, 90}, site: 2},
+		{results: []int{52, 141, 41, 41}, site: 2},
+		{results: []int{-1, -2, 141, 0}, site: 2},
+		{results: []int{-1, -1, -1}, site: -1, down: true},
+		{results: []int{-1, -2, -1}, site: -1}, // still testing
+		{results: []int{-1, 0}, site: -1},
+		{results: []int{0, 0}, site: -1},
+		{results: nil, site: -1},
+	} {
+		for mode, words := range map[model.Mode][2]string{
+			model.ModeRule: {"经代理访问 ", "经代理"}, model.ModeDirect: {"直连访问 ", "直连"},
+		} {
+			f := fake.NewInstant()
+			if err := f.SetMode(mode); err != nil {
+				t.Fatal(err)
+			}
+			e, _ := testEnv(f)
+			e.API = sitesAPI{f, c.results}
+			p := New(e)
+			tt := ui.NewTester(envtest.Themed(env.FormDesktop, func(cx *ui.Context) {
+				p.chain(cx, e.API.Status(), p.mainRoute())
+			}), 700, 200)
+			want := ""
+			switch {
+			case c.site >= 0:
+				want = fmt.Sprintf("%s%s：%d ms", words[0], e.API.Sites()[c.site].Name, c.results[c.site])
+			case c.down:
+				want = words[1] + "：无法访问"
+			}
+			got := ""
+			for _, a := range tt.AccessAll() {
+				if strings.HasPrefix(a.Name, words[1]) {
+					got = a.Name
+				}
+			}
+			if got != want {
+				t.Errorf("%v, %v: read %q, want %q", c.results, mode, got, want)
+			}
 		}
 	}
 }
@@ -550,19 +616,6 @@ func openExit(edit func(*model.ExitInfo)) *ui.Tester {
 	e, _ := testEnv(f)
 	e.API = exitAPI{f, edit}
 	return open(New(e), 1400)
-}
-
-// The exit card names the Cloudflare data centre only when it is in another
-// city than the exit (copy.md).
-func TestColoOnlyWhenElsewhere(t *testing.T) {
-	for _, c := range []struct{ colo, want string }{
-		{colo: "NRT"}, {colo: "HND"}, {colo: ""}, {colo: "ZZZ"}, {colo: "KIX", want: "大阪"},
-	} {
-		tt := openExit(func(x *model.ExitInfo) { x.Colo = c.colo })
-		if got := tt.HasText("CF 机房"); got != (c.want != "") || c.want != "" && !tt.HasText(c.want) {
-			t.Errorf("colo %q: line shown %v, want %q (%q)", c.colo, got, c.want, tt.Texts())
-		}
-	}
 }
 
 // The exit card says how old a measurement is from a minute on (copy.md), in

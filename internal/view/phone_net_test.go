@@ -149,7 +149,7 @@ func TestPhoneChainWhole(t *testing.T) {
 		right = 360 - 16 - 12
 	)
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
-		for _, ms := range [][2]int{{86, 2412}, {1286, 2412}, {-1, 2412}} {
+		for _, ms := range [][2]int{{86, 2412}, {1286, 2412}, {-1, 2412}, {-1, -1}} {
 			a := longNodeAPI{fake.NewInstant(), ms[0], ms[1], 12}
 			tt := netOn(t, a, 360, 1600, lang, 2) // opens at the largest
 			for _, scale := range []float32{2, 1.5, 1.2, 1.1, 1} {
@@ -209,27 +209,33 @@ func TestSiteResultsWhole(t *testing.T) {
 }
 
 // TestPhoneSitesRoom: on a 360 wide phone 连通性 has the whole address of each
-// site beside the results, which stand 8 to 12 apart. In English, whose
-// results are wider, the longer addresses still end in "…".
+// site beside the results, whatever they are, and those stand 8 to 12 apart.
 func TestPhoneSitesRoom(t *testing.T) {
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
-		a := longNodeAPI{fake.NewInstant(), 86, -1, -1}
-		tt := netOn(t, a, 360, 1600, lang, 1)
-		click(t, tt, i18n.T("连通性"))
-		settleFrames(tt)
-		for _, s := range a.Sites() {
-			host := strings.TrimPrefix(s.URL, "https://")
-			host, _, _ = strings.Cut(host, "/")
-			if lang == i18n.ZH {
+		for _, ms := range []int{-1, 1048} {
+			a := longNodeAPI{fake.NewInstant(), 86, ms, ms}
+			tt := netOn(t, a, 360, 1600, lang, 1)
+			click(t, tt, i18n.T("连通性"))
+			settleFrames(tt)
+			for _, s := range a.Sites() {
+				host := strings.TrimPrefix(s.URL, "https://")
+				host, _, _ = strings.Cut(host, "/")
 				whole(t, tt, host, 13, 400, 1, 360)
 			}
-		}
-		at := whole(t, tt, i18n.T("无法访问"), 13, 400, 1, 360)
-		if len(at) < 2 || at[0].Y != at[1].Y {
-			t.Fatalf("%s: no two results side by side: %+v", lang, at)
-		}
-		if gap := at[1].X - (at[0].X + at[0].W); gap < 7.9 || gap > 12 {
-			t.Errorf("%s: the results are %v apart", lang, gap)
+			text := i18n.T("无法访问")
+			if ms > 0 {
+				text = env.FmtDelay(ms, false)
+			}
+			at := whole(t, tt, text, 13, 400, 1, 360)
+			if len(at) < 2 || at[0].Y != at[1].Y {
+				t.Fatalf("%s: no two results side by side: %+v", lang, at)
+			}
+			if lang == i18n.EN && ms < 0 {
+				continue // "Failed" is narrower than its column
+			}
+			if gap := at[1].X - (at[0].X + at[0].W); gap < 7.9 || gap > 12 {
+				t.Errorf("%s: %q are %v apart", lang, text, gap)
+			}
 		}
 	}
 }
