@@ -20,7 +20,15 @@
 
 浅色、深色各一套固定值，不跟随系统强调色。页面从 `env.Tokens(c)` 取；没有 `ui.Context` 的地方（托盘）用 `env.TokensFor(深色, 增强对比度)`。
 
-颜色分三组：**强调色**（`Accent`、`OnAccent`、`AccentText`、`AccentSoft`、`Ring`、`Focus`）随主题颜色变，取值在 `tokens.go` 的 `accents`，现在只有默认的蓝色；**底色**（页面、卡片、文字、分隔线、阴影、地图）和**固定色**（状态、路由、下载、上传）不随它变。
+颜色分三组：
+
+| 组 | 令牌 | 随主题颜色变 |
+| --- | --- | --- |
+| 强调色 | `Accent`、`OnAccent`、`AccentText`、`AccentSoft`、`Ring`、`Focus` | 是，取值在 `tokens.go` 的 `accents`，现在只有默认的蓝色 |
+| 底色 | 页面、卡片、文字、分隔线、阴影、地图 | 否 |
+| 固定色 | 状态、路由、下载、上传、直连、拒绝、搜索命中 | 否：颜色的含义不随喜好变 |
+
+`Main` 和默认的 `Accent` 同值，但不是一回事：表示流量用 `Main`，表示可点、选中、打开用强调色，不然换主题颜色后会错。应用图标、托盘和菜单栏图标、安卓小组件和通知是品牌色，不随主题颜色变。
 
 | 名称 | 用途 | 浅色 | 深色 |
 | --- | --- | --- | --- |
@@ -61,7 +69,7 @@
 
 规则：
 
-- **文字用 `*Text`，点、图标和填充用原色，标签底用 `*Soft`**。小号文字的对比度不低于 4.5:1，由 `TestTokenContrast` 计算，每种主题颜色、悬停时、增强对比度下都算；路由颜色、选中环和焦点环不低于 3:1。
+- **文字用 `*Text`、`Text`、`Muted`、`Nav`，强调底、危险底、提示条上用 `On*`；点、图标和填充用原色，标签底用 `*Soft`**。小号文字的对比度不低于 4.5:1，由 `TestTokenContrast` 计算，每种主题颜色、悬停时、增强对比度下都算；路由颜色、选中环和焦点环不低于 3:1。
 - **`Selected` 上只放 `Text` 或 `Nav`**，滑块 `Thumb` 上只放 `Text`。有几种组合不到 4.5:1，不要这样放。浅色：
 
   | 文字 | `Selected` | `Track` 悬停时 | `Bg` 悬停时 |
@@ -73,9 +81,27 @@
 - **延迟**：≤300 用 `OkText`，301–800 用 `WarnText`，>800 或「超时」用 `BadText`，「未测」用 `Muted`。
 - **路由配色**：主路由 `Main`，第二条 `Up`，第三条起依次用 `Routes`；直连永远用 `Direct`，拒绝用 `Reject`，「其他节点」用 `Other`：两者在图里相邻，不能都是相近的灰，由 `TestRouteOtherStandsApart` 检查；`TestRouteColorsApart` 两两比较，并模拟红绿色弱。一律用 `env.RouteColorsFor(主题, API.ExitRoutes(), 其他节点…)` 取：传入同一份出口，同一个节点在概览、连接、统计里颜色才相同。
 - **主题**：`c.Theme()` 的字段由令牌填好，MyGo 自带控件因此也是这套颜色。注意名称差别：`Theme.AccentText` 是强调底上的白字，`Tokens(c).AccentText` 是强调色的文字。
-- **增强对比度**：`Muted` 变为 `Text`；卡片、分段、菜单、对话框加 1px 描边（`Outline`、`OutlineWidth`）；开关加 1.5px 内描边（`SwitchOutline`）；选中环由 2px `Accent` 变为 3px `Text`（`Ring`、`RingWidth`）；`Direct`、`Off`、`Line`、`Hair` 都变为 #888891（深色 #787881），浅色的 `Ok` 变为 #258F4C、`Warn` 变为 #B06F12。宽度平时为 0，画之前不用另外判断。
+- **颜色只露出一部分时**（垫在底下、变淡、叠在别的颜色上），比例用 `env.Fade*`，不在页面里写数字。
+- **增强对比度**：平时只靠底色差分开的东西，都要有看得见的线。`Muted` 变为 `Text`；卡片、分段、菜单、对话框、输入框，以及选中的行、分组、侧栏项加 1px 描边（`Outline`、`OutlineWidth`，表格的选中行用 `env.ChosenCell`）；出口图加海岸线；开关加 1.5px 内描边（`SwitchOutline`）；选中环由 2px `Accent` 变为 3px `Text`（`Ring`、`RingWidth`）；`Direct`、`Off`、`Line`、`Hair` 都变为 #888891（深色 #787881），浅色的 `Ok` 变为 #258F4C、`Warn` 变为 #B06F12。宽度平时为 0，画之前不用另外判断。
+- **按颜色缓存的东西**，缓存键用 `env.Tokens(c)` 的指针，不只看深浅：换主题颜色、开关增强对比度时它也变。
 
 **主题只在窗口的一处注入**：`env.ApplyTheme(c, 形态)`。外壳和托盘面板已经调用；单独构建页面的测试用 `envtest.Themed(形态, page.View)` 包一层。
+
+**加一种主题颜色**：
+
+1. 在 `tokens.go` 的 `accents` 末尾加一项，只改这一处：
+
+   ```go
+   {
+       ID:    "purple",
+       Light: accentSet{Fill: 按钮底, OnFill: 底上的字, Text: 强调文字, Soft: 强调浅底},
+       Dark:  accentSet{…},
+   },
+   ```
+
+   `ID` 不能重复，空串是默认的蓝色。浅色、深色都要给；`Ring`、`Focus` 和增强对比度的四份颜色由代码算出。
+2. 跑 `go test ./internal/view/env`。看不清的组合会列出对比度和要求，照着调颜色，不改测试。
+3. 避开绿、橙、红、粉：和状态色、拒绝太像。
 
 ## 3. 字号
 
@@ -160,7 +186,7 @@
 
 ## 5. 控件
 
-页面只摆 `env` 和 `Kit` 的控件，不直接用 `ui.Button`、`ui.PrimaryButton`、`ui.Switch`、`ui.Segmented`、`ui.MenuButton`、`ui.Modal`。需要的东西没有时，先在 `env` 里补一个，不在单个页面里拼。
+页面只摆 `env` 和 `Kit` 的控件，不直接用 `ui.Button`、`ui.PrimaryButton`、`ui.Switch`、`ui.Segmented`、`ui.MenuButton`、`ui.Modal`、`ui.Link`、`ui.Checkbox`、`ui.Progress`、`markdown.View`。需要的东西没有时，先在 `env` 里补一个，不在单个页面里拼。
 
 ### 5.1 按钮只有四种
 
@@ -193,7 +219,22 @@
   | `gray` | 空心圈 | `Muted` | 未检测、未知 |
   | `""` | 转圈 | — | 进行中 |
 
-- **输入框出错**：1.5px 红边，下面一行 `BadText` 写原因，焦点留在框里。
+- **输入框**：单行用 `env.Input`，多行用 `env.TextArea`（YAML、脚本片段传 `mono`）。出错时把原因传给 `err`：边变成 1.5px 红边，焦点留在框里；`env.Input` 会在下面写出原因，`env.TextArea` 不写，要自己在下面用 `env.ErrorText` 写。自己拼的字段用 `env.FieldRing` 画边。
+
+其余共用控件：
+
+| 控件 | 什么时候用 |
+| --- | --- |
+| `env.Link` | 用浏览器打开网址的文字；在应用里做事或跳转的用 `env.LinkText` |
+| `env.Checkbox` | 复选框，触控时自动够 44 高 |
+| `env.Progress` | 完成了多少、用了多少，默认 `Main` 色；快用完时改 `TextColor`。不知道进度时传负数 |
+| `env.ErrorText` | 出错的原因：字段下、表单里、结果处。读屏会立即念出来。对话框底部的用 `env.DialogError` |
+| `env.CodeTheme` | 代码编辑器、差异对比和自绘代码的颜色，每次构建都赋给 `Theme` |
+| `env.Markdown` | 显示 Markdown，如更新说明 |
+| `env.LongText` | 对话框里很长的只读文字，自己滚动 |
+| `env.Frame` | 卡片或对话框里嵌的编辑器、列表、差异框：给它圆角和一圈线。编辑器会盖住自己的边，把线加在外面裁切过的盒子上 |
+| `env.Edge` | 只要那圈线的颜色时用，如表头下的线；增强对比度时自动变深 |
+| `env.ChosenCell` | 表格选中行在增强对比度下的描边，每格调用一次 |
 
 ### 5.3 页头和行
 
@@ -233,6 +274,8 @@
 | 切换深浅色：新外观从点击处圆形铺满窗口 | `MotionLook` | 450 ms，cubic-bezier(.4,0,.3,1) |
 
 - **可以中途打断**：再次操作时从当前位置去新目标，不等动画放完。
+- **切换深浅色**：界面里改外观一律调用 `Env.ChangeLook`，它先换外观再保存，并从点击处铺开；用键盘选的从窗口右上角铺开。系统到点变化、同步、另一个窗口或 agent 改的，以及托盘面板，直接换。以后换主题颜色用同一个动画。
+- **过渡不动颜色**：`ui.ElementTransition` 一律加 `Position: true`，否则切换深浅色时这一块的颜色会慢半拍。
 - **减少动态效果**：没有位移、缩放、转圈、脉冲，直接到终点，只留淡入淡出；切换深浅色直接换。
 - **没有装饰动画**：转圈和呼吸只在真的有事在做时出现，窗口隐藏或进后台时停。
 - **只重绘**：用 `AnimatePose`，或在 `Draw` 里用 `AnimationFrame`，不每帧重建整个视图。
@@ -253,16 +296,24 @@
    go test ./internal/view/... -run TestDesign
    ```
 
-   查这些：`ui.RGB` / `ui.RGBA` / `ui.Hex`；`.FontSize`、`.FontWeight`、`.Shadow`、`.InsetShadow`、`.Radius` 里的数字，写在 `min`、`max` 里也算；§5 列的 MyGo 控件；刻度外的间距。只查当前目录，子目录是另一个包，自己调用。
-2. **对比度**：`go test ./internal/view/env -run 'TestTokenContrast|TestHighContrast|TestRouteOtherStandsApart|TestRouteColorsApart'`。改颜色后必跑。
-3. **快照**：离屏渲染每个页面，不用启动应用。改动界面后对照前后截图：
+   查这些：
+
+   - 颜色：`ui.RGB`、`ui.RGBA`、`ui.Hex`、`ui.Oklch`、`ui.Color{}`（没有颜色写 `ui.Transparent`）、`ui.LightTheme`、`ui.DarkTheme`，以及从 `c.Theme()` 取颜色。
+   - 文字用了不是文字类的令牌（只装一个图标的盒子、图标和进度条除外）。
+   - `.FontSize`、`.FontWeight`、`.Shadow`、`.InsetShadow`、`.Radius`、`.Alpha`、`.Mix`、`.Opacity` 里的数字，写在 `min`、`max` 里也算；0 可以，后三个的 1 也可以。
+   - 刻度外的间距，§5 列的 MyGo 控件，只给测试用的 `TryAccent`。
+
+   只查当前目录，子目录是另一个包，自己调用。`env` 里封装 MyGo 控件的函数在 `envtest/design.go` 的 `designWrappers` 里按名豁免。
+2. **颜色**：`go test ./internal/view/env -run 'TestTokenContrast|TestHighContrast|TestRouteOtherStandsApart|TestRouteColorsApart'`。改颜色后必跑。
+3. **切换外观和主题颜色**：`go test ./internal/view -run 'TestLook|TestAccentLeaves'`，查切换后每个页面、对话框、菜单和托盘面板没有残留的旧颜色。加了按颜色缓存的东西、过渡或新对话框后跑；新对话框加进快照列表，名字以 `dialog-` 开头，就会被查到。
+4. **快照**：离屏渲染每个页面，不用启动应用。改动界面后对照前后截图：
 
    ```bash
    LANFLOW_SNAP_DIR=/tmp/lanflow-snap go test ./internal/view -run 'TestSnapshots|TestTabletSnapshots|TestPhoneSnapshots' -count=1
    ```
 
    用 `LANFLOW_SNAP_ONLY=proxies` 只渲染名字含 proxies 的快照。
-4. **改了界面文字**：跑 `go test ./internal/i18n`。
+5. **改了界面文字**：跑 `go test ./internal/i18n`。
 
 ## 9. 提交前自查
 

@@ -39,7 +39,7 @@ iOS 和安卓的入口是 `main_phone.go`，它用 `view.Options{Mobile: true}` 
 - **页面内推入**：页面可实现 `env.PhoneStack`（`PhoneSub`、`PhonePop`），在自己内部推入一页（连接详情、抓包详情和选择范围、设置的编辑页与选择页、检测的出口列表和检测设置），外壳显示它的标题和返回按钮，返回与 Android 返回键先关闭它。推入页要在顶栏放自己的操作时，再实现 `PhoneSubActions`（`shell_phone.go` 的 `phoneSubBar`），没有实现的保持空白。
 - **导航模型**：沿用 `Shell.navigate(page, arg)`，外壳多两个状态：`phoneHub`（显示「更多」）、`scrolls`（各页滚动位置）。页面之间的跳转照常工作：跳到没有标签的页时，底栏选中「更多」。页面容器的 key 与平板相同（`"phone:"` 加页面），切换形态时滚动位置不丢。
 - **返回**：页面内推入的页 → 推入的页 → 更多 → 概览（从「更多」直接点进的分应用代理、电池直接回「更多」）；其他标签直接回概览。Android 返回键（`ui.KeyBack`）同样逐级返回，在概览上不拦截，交给系统（退出 App）。对话框打开时由对话框处理。
-- **不显示**：侧栏、全局搜索、快捷键、拖放导入、托盘提示、系统代理恢复提示。对话框、确认框与桌面共用；提示条在底栏上方，iPhone 上滑、Android 侧滑收起（[notifications.md](notifications.md)）。
+- **不显示**：侧栏、全局搜索、快捷键、拖放导入、托盘提示、系统代理恢复提示。对话框、确认框与桌面共用，手指按住对话框期间，它不随键盘收起移动；提示条在底栏上方，iPhone 上滑、Android 侧滑收起（[notifications.md](notifications.md)）。
 
 ## 各页
 
