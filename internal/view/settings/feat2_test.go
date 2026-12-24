@@ -459,10 +459,41 @@ func TestMirrorReasonWhole(t *testing.T) {
 		if why.W*why.H < one.W*one.H || why.X < 0 || why.X+why.W > float32(x.w) {
 			t.Errorf("form %v, %d wide: %+v holds not the whole reason, %v x %v on a line", x.form, x.w, why, one.W, one.H)
 		}
+		if x.form == env.FormPhone {
+			// What a screen reader says of the row, which cannot be chosen.
+			row, ok := tt.AccessByRole(ui.RoleRadio, mirrorLabel(p.f2.mirrorResults[0].URL))
+			if !ok || row.Description != mirrorWhy || !row.Disabled {
+				t.Errorf("the failed row: %+v, %v", row, ok)
+			}
+			// The reason is in the color of an error, and as strong.
+			var bad, card ui.Color
+			ui.NewTester(envtest.Themed(x.form, func(c *ui.Context) { bad, card = env.Tokens(c).BadText, env.Tokens(c).Card }), 100, 100)
+			if got := darkest(tt, why); !near(got, bad, 24) {
+				t.Errorf("the reason is %v on %v, want %v", got, card, bad)
+			}
+		}
 		if why.Y < under.Y+one.H { // on a phone the name's is the row it labels
 			t.Errorf("form %v, %d wide: the reason %+v is not under the name %+v", x.form, x.w, why, under)
 		}
 	}
+}
+
+// darkest is the darkest pixel in r.
+func darkest(tt *ui.Tester, r ui.Rect) (out ui.Color) {
+	img, least := tt.Image(), 3*256
+	for y := int(r.Y); y < int(r.Y+r.H); y++ {
+		for x := int(r.X); x < int(r.X+r.W); x++ {
+			if p := img.RGBAAt(x, y); int(p.R)+int(p.G)+int(p.B) < least {
+				least, out = int(p.R)+int(p.G)+int(p.B), ui.Color{R: p.R, G: p.G, B: p.B, A: 255}
+			}
+		}
+	}
+	return out
+}
+
+func near(a, b ui.Color, by int) bool {
+	off := func(x, y uint8) bool { return max(int(x)-int(y), int(y)-int(x)) > by }
+	return !off(a.R, b.R) && !off(a.G, b.G) && !off(a.B, b.B)
 }
 
 // TestAppProxyDialogStays: 分应用代理's dialog on a tablet is drawn with the
@@ -471,7 +502,13 @@ func TestMirrorReasonWhole(t *testing.T) {
 func TestAppProxyDialogStays(t *testing.T) {
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
 	mobile.SetLook(mobile.Material)
-	e, _ := testEnv(fake.NewInstant())
+	f := fake.NewInstant()
+	set := f.Settings()
+	set.Android.AppProxyMode = model.AndroidAppProxyAllowlist // the applications are chosen
+	if err := f.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := testEnv(f)
 	e.SetForm(env.FormTablet)
 	p := New(e)
 	p.tab = tabProxy
@@ -484,5 +521,18 @@ func TestAppProxyDialogStays(t *testing.T) {
 		if !tt.HasText("关闭") {
 			t.Errorf("looking for %q: no dialog: %q", query, tt.Texts())
 		}
+	}
+	// Its search field is sunk, as an input in any dialog is.
+	tt.SetSize(966, 2400)
+	tt.Frame()
+	tt.Frame()
+	var ground ui.Color
+	ui.NewTester(envtest.Themed(env.FormTablet, func(c *ui.Context) { ground = env.Tokens(c).Track }), 100, 100)
+	field, ok := tt.Access("搜索应用")
+	if !ok {
+		t.Fatalf("no search field: %q", tt.Texts())
+	}
+	if p := tt.Image().RGBAAt(int(field.Bounds.X+field.Bounds.W/2), int(field.Bounds.Y+4)); !near(ui.Color{R: p.R, G: p.G, B: p.B}, ground, 1) {
+		t.Errorf("the search field is on %v, want %v", p, ground)
 	}
 }

@@ -200,11 +200,20 @@ func phoneMirrorResult(c *ui.Context, kit env.Kit, r model.MirrorTest, inUse boo
 	row := ui.ButtonBase(c.Key("mirror-result:"+r.URL)).Row().MinHeight(z.SettingRow).Padding(8, 20).Gap(10).AlignItems(ui.Center).FillWidth().
 		Label(name).Role(ui.RoleRadio).Checked(inUse).Disabled(r.Ms <= 0).Cursor(ui.CursorPointer)
 	hoverGround(c, row, 0)
+	why := ""
+	if r.Ms < 0 {
+		why = r.Error
+	}
+	// It cannot be chosen, but why is there to be read: only the name is faint.
+	row.Description(why).DimDisabled(false)
 	row.Children(func() {
 		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-			env.Text(c, env.TextBodyStrong, name)
-			if r.Error != "" && r.Ms < 0 {
-				errorText(c, r.Error)
+			title := env.Text(c, env.TextBodyStrong, name)
+			if r.Ms <= 0 {
+				title.TextColor(k.Muted)
+			}
+			if why != "" {
+				errorText(c, why)
 			}
 		})
 		kit.Delay(c, r.Ms, false)
