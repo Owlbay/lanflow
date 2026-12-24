@@ -88,6 +88,18 @@ func (m *mirror) invalidate(t app.Topic) {
 	}
 }
 
+// invalidateAction makes the next reads fetch what the action method changes:
+// its events may come after its answer.
+func (m *mirror) invalidateAction(method string) {
+	topics, ok := actionTopics[method]
+	if !ok { // it may change anything
+		topics = []app.Topic{app.TopicConns, app.TopicLogs, app.TopicCapture}
+	}
+	for _, t := range topics {
+		m.invalidate(t)
+	}
+}
+
 // read serves method into outs[0], fetching what changed first.
 func (m *mirror) read(cl *Client, method string, outs []any) error {
 	m.mu.Lock()

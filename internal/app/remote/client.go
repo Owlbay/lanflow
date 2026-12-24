@@ -150,6 +150,9 @@ func (cl *Client) call(method string, args []any, outs ...any) error {
 	if cl.mirror != nil && cl.mirror.serves(method) {
 		return cl.mirror.read(cl, method, outs)
 	}
+	if cl.mirror != nil && !cacheable(method) && !uncachedRead(method) {
+		defer cl.mirror.invalidateAction(method)
+	}
 	if cl.cache == nil {
 		return cl.raw(method, args, outs...)
 	}

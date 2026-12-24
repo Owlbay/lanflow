@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"lanflow/internal/app"
+	"lanflow/internal/app/fake"
 	"lanflow/internal/app/remote"
 	"lanflow/internal/model"
 	"lanflow/internal/rpc"
@@ -100,6 +101,40 @@ func TestIncrementalMirror(t *testing.T) {
 	slices.Reverse(l)
 	if got := c.ClosedConnections(); len(got) > 1 && got[0].ID == l[0].ID {
 		t.Fatal("cached list shared with the caller")
+	}
+}
+
+// quiet is a backend whose events never come: the longest they can take.
+type quiet struct{ *fake.Fake }
+
+func (quiet) OnChange(func(app.Topic)) func() { return func() {} }
+
+// What the window itself clears or closes is gone from its next read, whether
+// or not the event of it has come.
+func TestMirrorAfterAction(t *testing.T) {
+	s := rpctest.StartAPI(t, nil, func(f *fake.Fake) app.API { return quiet{f} })
+	c := dialWindow(t, s)
+	for _, tc := range []struct {
+		name string
+		read func() int
+		do   func() error
+		left int
+	}{
+		{"ClearCaptureFlows", func() int { return len(c.CaptureFlows()) }, func() error { return c.ClearCaptureFlows(0) }, 0},
+		{"ClearLogs", func() int { return len(c.Logs()) }, func() error { c.ClearLogs(); return nil }, 0},
+		{"CloseConnection", func() int { return len(c.Connections()) }, func() error { return c.CloseConnection(c.Connections()[0].ID) }, len(s.Fake.Connections()) - 1},
+		{"CloseAllConnections", func() int { return len(c.Connections()) }, c.CloseAllConnections, 0},
+		{"ClearAppLogs", func() int { return len(c.AppLogs()) }, func() error { c.ClearAppLogs(); return nil }, 0}, // not in actionTopics
+	} {
+		if n := tc.read(); n <= tc.left {
+			t.Fatalf("%s: %d before it", tc.name, n)
+		}
+		if err := tc.do(); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if n := tc.read(); n != tc.left {
+			t.Errorf("%s: %d after it, want %d", tc.name, n, tc.left)
+		}
 	}
 }
 
