@@ -42,7 +42,7 @@ var phoneShellSnapshots = []snapshot{
 	{name: "more-scrolled", page: env.Overview, prep: func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 		openMore()(t, api, s, tt)
 		tt.Scroll(195, 500, 0, 1000)
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 		tt.Frame()
 	}},
 	{name: "more-search", page: env.Overview, prep: func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
@@ -98,7 +98,7 @@ func TestPhoneSnapshotSteps(t *testing.T) {
 			continue
 		}
 		t.Run(sh.name, func(t *testing.T) {
-			api, s, tt := newPhoneTest(t)
+			api, s, tt := newPhoneSketch(t)
 			tt.SetSize(sz.w, sz.h)
 			tt.SetInsets(sz.insetTop, 0, sz.insetDown, 0)
 			s.navigate(sh.page, sh.arg)
@@ -144,7 +144,7 @@ func TestPhoneSnapshots(t *testing.T) {
 					sh.prep(t, api, s, tt)
 					tt.Frame()
 				}
-				tt.Advance(time.Second) // a dialog or a menu is in place
+				pass(tt, time.Second) // a dialog or a menu is in place
 				tt.Frame()
 				name := filepath.Join(dir, "phone-"+sh.name+"-"+sz.name+"-"+theme+".png")
 				f, err := os.Create(name)

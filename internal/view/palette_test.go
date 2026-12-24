@@ -16,7 +16,7 @@ import (
 )
 
 func TestPaletteOpensAndNavigates(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	tt.Key(ui.Cmd, ui.KeyK)
 	if !s.pal.open || !tt.HasText("页面") || !tt.HasText("开关系统代理") {
 		t.Fatalf("⌘K did not open the search: %q", tt.Texts())
@@ -29,7 +29,7 @@ func TestPaletteOpensAndNavigates(t *testing.T) {
 }
 
 func TestPaletteSettingsRowRevealed(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	s.OpenSearch()
 	tt.Frame()
 	tt.Type("fake-ip-filter")
@@ -48,7 +48,7 @@ func TestPaletteSettingsRowRevealed(t *testing.T) {
 }
 
 func TestPaletteSelectsNode(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	main := api.Proxies().Groups[0]
 	target := ""
 	for _, n := range main.All {
@@ -70,7 +70,7 @@ func TestPaletteSelectsNode(t *testing.T) {
 }
 
 func TestPaletteSearchInPage(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	s.OpenSearch()
 	tt.Frame()
 	tt.Type("zzqq")
@@ -81,7 +81,7 @@ func TestPaletteSearchInPage(t *testing.T) {
 }
 
 func TestPaletteArrowKeys(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	s.OpenSearch()
 	tt.Frame()
 	tt.Key(0, ui.KeyDown)
@@ -125,7 +125,7 @@ func TestPalettePageTitleKeys(t *testing.T) {
 }
 
 func TestPaletteGroupUsesLocalizedTypeName(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	s.OpenSearch()
 	tt.Frame()
 	tt.Type("节点选择")
@@ -137,7 +137,7 @@ func TestPaletteGroupUsesLocalizedTypeName(t *testing.T) {
 // TestPalettePages: the pages come in the sidebar's order, 抓包 only while the
 // sidebar has it, and with nothing beside their names.
 func TestPalettePages(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	check := func(want ...string) {
 		t.Helper()
 		s.OpenSearch()
@@ -171,7 +171,7 @@ func TestPalettePages(t *testing.T) {
 // TestPaletteSettingsShowTheirTab: a setting shows only the tab it is on,
 // also when its section is what was searched for.
 func TestPaletteSettingsShowTheirTab(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	s.OpenSearch()
 	tt.Frame()
 	subs := map[string]string{}
@@ -227,7 +227,7 @@ func TestPaletteActionNotes(t *testing.T) {
 // TestPaletteCoreQuiet: starting and stopping the core from the search show
 // in the sidebar's status, without a toast.
 func TestPaletteCoreQuiet(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	for _, step := range []struct{ action, state string }{{"停止内核", "未连接"}, {"启动内核", "没有应用走代理"}} {
 		s.OpenSearch()
 		tt.Frame()
@@ -244,7 +244,7 @@ func TestPaletteCoreQuiet(t *testing.T) {
 }
 
 func TestPaletteToggleTheme(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	want := []struct {
 		app   string
 		toast string
@@ -268,7 +268,7 @@ func TestPaletteToggleTheme(t *testing.T) {
 }
 
 func TestPaletteCopyTerminalCommand(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	s.OpenSearch()
 	tt.Frame()
 	tt.Type("复制终端代理命令")
@@ -283,7 +283,7 @@ func TestPaletteCopyTerminalCommand(t *testing.T) {
 }
 
 func TestPaletteToggleCapture(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	if api.CaptureStatus().Enabled {
 		t.Fatal("capture should start disabled")
 	}
@@ -311,7 +311,7 @@ func TestPaletteToggleCapture(t *testing.T) {
 }
 
 func TestPaletteExportDiagnostics(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	orig := exportDiagnostics
 	t.Cleanup(func() { exportDiagnostics = orig })
 	var calledWith *env.Env
@@ -327,7 +327,7 @@ func TestPaletteExportDiagnostics(t *testing.T) {
 }
 
 func TestPaletteResetTrafficStats(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	if tot := api.TrafficStats(model.StatsToday).Totals; tot.Upload+tot.Download == 0 {
 		t.Fatal("fake should start with traffic stats")
 	}
@@ -348,7 +348,7 @@ func TestPaletteResetTrafficStats(t *testing.T) {
 }
 
 func TestPaletteRuleTestAndLeakCheckArgs(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	items := s.palItems(ui.Services{})
 	find := func(title string) palItem {
 		t.Helper()
@@ -387,7 +387,7 @@ func TestPaletteRuleTestAndLeakCheckArgs(t *testing.T) {
 }
 
 func TestPaletteBatchUpdateProviders(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	beforeProxy := api.ProxyProviders()[0].UpdatedAt
 	beforeRule := api.RuleProviders()[0].UpdatedAt
 
@@ -417,7 +417,7 @@ func TestPaletteBatchUpdateProviders(t *testing.T) {
 // TestPaletteClearLogs: 清空日志 empties the core's log as its page does: the
 // lines go at once, 撤销 brings them back, and only after it is the log empty.
 func TestPaletteClearLogs(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	n := len(api.Logs())
 	if n == 0 {
 		t.Fatal("no lines to clear")
@@ -447,7 +447,7 @@ func TestPaletteClearLogs(t *testing.T) {
 	}
 	tt.Move(600, 300) // off the notification, whose time it stops
 	clearLogs()
-	tt.Advance(8 * time.Second)
+	pass(tt, 8*time.Second)
 	tt.Frame()
 	if len(api.Logs()) != 0 {
 		t.Fatalf("%d lines are left", len(api.Logs()))

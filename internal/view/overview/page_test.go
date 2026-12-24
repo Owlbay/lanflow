@@ -279,6 +279,7 @@ func TestHeaderActions(t *testing.T) {
 	e, r := testEnv(api.Fake)
 	e.API = api
 	tt := ui.NewTester(New(e).View, 1100, 760)
+	tt.SetScale(0.1) // fewer pixels to fill, which is slow under the race detector
 	tt.Frame()
 	for _, name := range []string{"全部测速", "更新订阅", "更多", "重启内核"} {
 		if err := tt.Click(name); err != nil {

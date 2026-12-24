@@ -18,7 +18,7 @@ func TestPhoneWordsWhole(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	i18n.SetLang(i18n.EN)
 	mobileLooks(t, func(t *testing.T) {
-		api, s, tt := newPhoneTest(t)
+		api, s, tt := newPhoneSketch(t)
 		set := api.Settings()
 		set.Language = i18n.EN
 		if err := api.SaveSettings(set); err != nil {
@@ -109,7 +109,7 @@ func TestPhoneToastOverDialog(t *testing.T) {
 		for _, keys := range []float32{34, 336} {
 			t.Run(fmt.Sprintf("%s, %v covered", x.name, keys), func(t *testing.T) {
 				mobileLooks(t, func(t *testing.T) {
-					_, s, tt := newPhoneTest(t)
+					_, s, tt := newPhoneSketch(t)
 					tt.SetSize(360, 780)
 					s.navigate(x.page, "")
 					settlePhone(tt)

@@ -58,8 +58,10 @@ func phonePickSection(t *testing.T, tt *ui.Tester, key string) {
 
 // TestPhoneSettingsSections: 更多 › 设置 opens the section shown last, under a
 // strip of all of them; what a phone has not is left out.
-func TestPhoneSettingsSections(t *testing.T) {
-	_, s, tt := newPhoneTest(t)
+func TestPhoneSettingsSections(t *testing.T) { mobileLooks(t, testPhoneSettingsSections) }
+
+func testPhoneSettingsSections(t *testing.T) {
+	_, s, tt := newPhoneSketch(t)
 	tapTab(t, tt, i18n.T("更多"))
 	phoneClick(t, tt, i18n.T("设置"))
 	settlePhone(tt)
@@ -151,7 +153,7 @@ func TestHapticsOffFromStart(t *testing.T) {
 // section shown last, not on what was searched for; turned to a tablet's
 // layout, it keeps the search.
 func TestPhoneSettingsSearchLeft(t *testing.T) {
-	_, s, tt := newPhoneTest(t)
+	_, s, tt := newPhoneSketch(t)
 	s.navigate(env.Settings, "dns")
 	settlePhone(tt)
 	search := func() {
@@ -211,8 +213,10 @@ func TestPhoneDelayURLWhole(t *testing.T) {
 // TestPhoneSettingsForms: on a phone DNS, 嗅探, 覆写 and 高级 are list
 // rows — no text field, pop-up menu or segmented control on a section —
 // and a row pushes its editor or choices, whose edits bring the 应用 bar.
-func TestPhoneSettingsForms(t *testing.T) {
-	_, s, tt := newPhoneTest(t)
+func TestPhoneSettingsForms(t *testing.T) { mobileLooks(t, testPhoneSettingsForms) }
+
+func testPhoneSettingsForms(t *testing.T) {
+	_, s, tt := newPhoneSketch(t)
 	noForms := func(where string) {
 		t.Helper()
 		for _, a := range tt.AccessAll() {
@@ -347,8 +351,10 @@ func TestPhoneSettingsForms(t *testing.T) {
 // TestPhoneSettingsGeneralKernel: 常规 and 内核 on a phone are list rows —
 // no text field on the lists, and no menu but 语言's — and a row pushes its editor (saved on 完成, kept open on a bad
 // value) or its choices.
-func TestPhoneSettingsGeneralKernel(t *testing.T) {
-	api, s, tt := newPhoneTest(t)
+func TestPhoneSettingsGeneralKernel(t *testing.T) { mobileLooks(t, testPhoneSettingsGeneralKernel) }
+
+func testPhoneSettingsGeneralKernel(t *testing.T) {
+	api, s, tt := newPhoneSketch(t)
 	open := func(key string) {
 		t.Helper()
 		s.phoneHub = false
@@ -379,7 +385,7 @@ func TestPhoneSettingsGeneralKernel(t *testing.T) {
 				}
 			}
 			tt.Scroll(195, 400, 0, 300)
-			tt.Advance(time.Second)
+			pass(tt, time.Second)
 			tt.Frame()
 		}
 		for _, w := range sec.want {
@@ -447,13 +453,13 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 	mobile.SetLook(mobile.Material)
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
 
-	api, s, tt := newPhoneTest(t)
+	api, s, tt := newPhoneSketch(t)
 
 	clickSwitch := func(label string) {
 		t.Helper()
 		bar, _ := tt.AccessByRole(ui.RoleTab, i18n.T("更多"))
 		barTop := bar.Bounds.Y
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 		tt.Frame()
 		for range 16 {
 			info, ok := tt.AccessByRole(ui.RoleSwitch, label)
@@ -471,7 +477,7 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 				dy = -200
 			}
 			tt.Scroll(195, 400, 0, dy)
-			tt.Advance(time.Second)
+			pass(tt, time.Second)
 			tt.Frame()
 			tt.Frame()
 		}
@@ -587,7 +593,7 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 			}
 		}
 		tt.Scroll(195, 400, 0, 300)
-		tt.Advance(200 * time.Millisecond)
+		pass(tt, 200*time.Millisecond)
 		tt.Frame()
 	}
 

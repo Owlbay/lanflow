@@ -77,7 +77,7 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 	i18n.SetLang(i18n.EN)
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	api, s, _ := newTest(t)
-	tt := ui.NewTester(s.View, 1180, 900)
+	tt := newSketchTester(t, s.View, 1180, 900)
 	// The language selector names Chinese in Chinese, by design.
 	c := &englishChecker{t: t, data: append(api.DataStrings(), i18n.Autonym(i18n.ZH)), seen: map[string]bool{}}
 	tt.SetTitleBar(ui.TitleBar{Height: 52})
@@ -187,7 +187,7 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 	for _, m := range profile.AggregateModules {
 		c.data = append(c.data, m.Name())
 	}
-	tt.Advance(time.Minute) // the toast of the step above, over the editor's footer
+	pass(tt, time.Minute) // the toast of the step above, over the editor's footer
 	tt.Frame()
 	click(t, tt, i18n.T("导入"))
 	if err := tt.ChooseMenuItem(i18n.T("新建聚合订阅…")); err != nil {
@@ -198,24 +198,18 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 	click(t, tt, i18n.T("我的模板"))
 	c.frame("aggregate my templates", tt)
 	click(t, tt, i18n.T("关闭"))
-	for range 30 { // the dialog's exit
-		tt.Frame()
-	}
+	settleToast(tt) // the dialog's exit
 	click(t, tt, i18n.T("保存为模板"))
 	c.frame("aggregate save template", tt)
 	click(t, tt, i18n.T("取消"))
-	for range 30 {
-		tt.Frame()
-	}
+	settleToast(tt)
 	click(t, tt, i18n.T("高级模式"))
 	c.frame("aggregate editor (advanced)", tt)
 	for _, dlg := range []string{"自动处理", "批量编辑"} {
 		click(t, tt, i18n.T(dlg))
 		c.frame("aggregate "+dlg, tt)
 		click(t, tt, i18n.T("取消"))
-		for range 30 {
-			tt.Frame()
-		}
+		settleToast(tt)
 	}
 	click(t, tt, i18n.T("生成配置"))
 	c.frame("aggregate preview (empty source)", tt)
@@ -261,7 +255,7 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 			}
 		}
 		untilStill(tt, 30, func() {
-			tt.Advance(time.Second)
+			pass(tt, time.Second)
 			tt.Frame()
 		})
 		c.frame(fmt.Sprintf("probe state %d", state), tt)
@@ -280,7 +274,7 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 	} {
 		m.show(t, api, s)
 		untilStill(tt, 30, func() {
-			tt.Advance(time.Second)
+			pass(tt, time.Second)
 			tt.Frame()
 		})
 		c.frame(fmt.Sprintf("probe more %+v", m), tt)
@@ -402,12 +396,13 @@ func TestLanguageSettingAppliesAtOnce(t *testing.T) {
 // window (a panel's footer covers its bottom).
 func scrollTo(t *testing.T, tt *ui.Tester, text string) {
 	t.Helper()
+	_, end := windowSize(tt)
 	for range 12 {
 		r, ok := tt.Find(text)
 		if !ok {
 			t.Fatalf("find %q", text)
 		}
-		if r.Y >= 120 && r.Y+r.H <= float32(tt.Image().Bounds().Dy())-120 {
+		if r.Y >= 120 && r.Y+r.H <= end-120 {
 			return
 		}
 		dy := float32(200)

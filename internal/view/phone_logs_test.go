@@ -11,7 +11,9 @@ import (
 
 // TestPhoneLogs checks that the 日志 page on a phone wraps its lines
 // rather than scrolling sideways.
-func TestPhoneLogs(t *testing.T) {
+func TestPhoneLogs(t *testing.T) { mobileLooks(t, testPhoneLogs) }
+
+func testPhoneLogs(t *testing.T) {
 	_, s, tt := newPhoneTest(t)
 	s.navigate(env.Logs, "")
 	settlePhone(tt)

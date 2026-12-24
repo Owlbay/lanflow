@@ -16,7 +16,9 @@ import (
 // TestPhoneNet: 网络 on a phone shows the VPN in place of the system proxy
 // and TUN, and nothing about TUN: not on the direct card, not in what a DNS
 // query answers.
-func TestPhoneNet(t *testing.T) {
+func TestPhoneNet(t *testing.T) { mobileLooks(t, testPhoneNet) }
+
+func testPhoneNet(t *testing.T) {
 	_, s, tt := newPhoneTest(t)
 	s.navigate(env.Net, "")
 	tt.Frame()
@@ -104,7 +106,7 @@ func netOn(t *testing.T, a longNodeAPI, w, h int, lang string, scale float32) *u
 	s := New(a, Options{Mobile: true, Sync: true})
 	t.Cleanup(s.Close)
 	i18n.SetLang(lang)
-	tt := ui.NewTester(s.View, w, h)
+	tt := newSketchTester(t, s.View, w, h)
 	tt.SetPreferences(ui.Preferences{TextScale: scale})
 	s.navigate(env.Net, "")
 	settleFrames(tt)
@@ -147,16 +149,19 @@ func TestPhoneChainWhole(t *testing.T) {
 		right = 360 - 16 - 12
 	)
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
-		for _, scale := range []float32{1, 1.1, 1.2, 1.5, 2} {
-			for _, delay := range []int{86, 1286, -1} {
-				a := longNodeAPI{fake.NewInstant(), delay, 2412, 12}
-				tt := netOn(t, a, 360, 1600, lang, scale)
-				text := env.FmtDelay(delay, false)
-				if delay < 0 {
-					text = i18n.T("无法访问")
+		for _, ms := range [][2]int{{86, 2412}, {1286, 2412}, {-1, 2412}} {
+			a := longNodeAPI{fake.NewInstant(), ms[0], ms[1], 12}
+			tt := netOn(t, a, 360, 1600, lang, 2) // opens at the largest
+			for _, scale := range []float32{2, 1.5, 1.2, 1.1, 1} {
+				tt.SetPreferences(ui.Preferences{TextScale: scale})
+				settleFrames(tt)
+				for _, ms := range ms {
+					text := env.FmtDelay(ms, false)
+					if ms < 0 {
+						text = i18n.T("无法访问")
+					}
+					whole(t, tt, text, size, 500, scale, right)
 				}
-				whole(t, tt, text, size, 500, scale, right)
-				whole(t, tt, "2412 ms", size, 500, scale, right)
 				for _, name := range []string{"路由器", "互联网"} { // a word in English
 					whole(t, tt, i18n.T(name), size, 500, scale, right)
 				}
@@ -172,11 +177,12 @@ func TestSiteResultsWhole(t *testing.T) {
 	const size = 13 // env.TextCaption where it is touched
 	for _, win := range []struct{ w, h int }{{360, 1600}, {744, 1133}, {1180, 820}} {
 		for _, lang := range []string{i18n.ZH, i18n.EN} {
-			for _, scale := range []float32{1, 1.2, 1.5, 2} {
-				for _, ms := range [][2]int{{-1, 1048}, {-1, -1}, {1048, 1048}} {
-					a := longNodeAPI{fake.NewInstant(), 86, ms[0], ms[1]}
-					tt := netOn(t, a, win.w, win.h, lang, scale)
-					click(t, tt, i18n.T("连通性"))
+			for _, ms := range [][2]int{{-1, 1048}, {-1, -1}, {1048, 1048}} {
+				a := longNodeAPI{fake.NewInstant(), 86, ms[0], ms[1]}
+				tt := netOn(t, a, win.w, win.h, lang, 2) // opens at the largest
+				click(t, tt, i18n.T("连通性"))
+				for _, scale := range []float32{2, 1.5, 1.2, 1} {
+					tt.SetPreferences(ui.Preferences{TextScale: scale})
 					settleFrames(tt)
 					where := fmt.Sprintf("%d wide, %s, scale %v, %v", win.w, lang, scale, ms)
 					var at []ui.Rect

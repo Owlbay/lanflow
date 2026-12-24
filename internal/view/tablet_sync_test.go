@@ -50,7 +50,7 @@ func TestTabletSettingsFit(t *testing.T) {
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
 		for _, st := range settingsLayouts {
 			shown := func(w int) []ui.AccessInfo {
-				api, s, tt := newTabletTest(t, 1180, 820)
+				api, s, tt := newTabletSketch(t, 1180, 820)
 				status := st.status
 				api.Sync().Status, api.Sync().NeedChoice = &status, st.choose
 				set := api.Settings()

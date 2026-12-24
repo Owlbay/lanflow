@@ -33,12 +33,13 @@ func aggregateScrolled(titles ...string) func(*testing.T, *fake.Fake, *Shell, *u
 			text := i18n.T(title)
 			// The panel's footer covers its bottom: scroll further than
 			// the window's edge.
+			_, end := windowSize(tt)
 			for range 12 {
 				r, ok := tt.Find(text)
 				if !ok {
 					t.Fatalf("find %q", text)
 				}
-				if r.Y >= 120 && r.Y+r.H <= float32(tt.Image().Bounds().Dy())-120 {
+				if r.Y >= 120 && r.Y+r.H <= end-120 {
 					break
 				}
 				dy := float32(200)

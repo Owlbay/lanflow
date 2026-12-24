@@ -66,6 +66,11 @@ func setCore(s *Shell, c model.CoreState, err string) {
 // newPhoneTest is newTest for the phone shell, on an iPhone's screen.
 func newPhoneTest(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) {
 	t.Helper()
+	return newPhoneShell(t, ui.NewTester)
+}
+
+func newPhoneShell(t *testing.T, open newTester) (*fake.Fake, *Shell, *ui.Tester) {
+	t.Helper()
 	api := fake.NewInstant()
 	sa := &statusAPI{Fake: api}
 	s := New(sa, Options{Mobile: true, Sync: true})
@@ -73,7 +78,7 @@ func newPhoneTest(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) {
 	t.Cleanup(func() { delete(phoneStatus, s) })
 	t.Cleanup(s.Close)
 	s.getPage(env.Subs).(*subs.Page).SetAsync(func(fn func()) { fn() }, func() (string, bool) { return "/tmp/test-config.yaml", true })
-	tt := ui.NewTester(s.View, 390, 844)
+	tt := open(s.View, 390, 844)
 	tt.SetInsets(47, 0, 34, 0)
 	return api, s, tt
 }
@@ -83,8 +88,10 @@ var phonePages = []env.Page{env.Overview, env.Proxies, env.Subs, env.Conns, env.
 
 // TestPhoneTabs walks the bottom bar: 概览, 代理, 订阅, 连接 and 更多, whose
 // list pushes a page with a back button, and Android's back.
-func TestPhoneTabs(t *testing.T) {
-	_, s, tt := newPhoneTest(t)
+func TestPhoneTabs(t *testing.T) { mobileLooks(t, testPhoneTabs) }
+
+func testPhoneTabs(t *testing.T) {
+	_, s, tt := newPhoneSketch(t)
 	if s.Page() != env.Overview || !tt.HasText(i18n.T("已连接")) {
 		t.Fatalf("starts on %s: %q", s.Page(), tt.Texts())
 	}
@@ -197,7 +204,9 @@ func checkTouchTargets(t *testing.T, tt *ui.Tester, where string) {
 
 // TestPhoneTouchTargets checks that what a finger taps in the shell is at
 // least env.TouchSize high: the tabs, 更多's rows and the top bar's buttons.
-func TestPhoneTouchTargets(t *testing.T) {
+func TestPhoneTouchTargets(t *testing.T) { mobileLooks(t, testPhoneTouchTargets) }
+
+func testPhoneTouchTargets(t *testing.T) {
 	_, _, tt := newPhoneTest(t)
 	for _, label := range []string{"概览", "代理", "订阅", "连接", "更多"} {
 		info, ok := tt.AccessByRole(ui.RoleTab, i18n.T(label))
@@ -215,7 +224,7 @@ func TestPhoneTouchTargets(t *testing.T) {
 				break
 			}
 			tt.Scroll(195, 400, 0, 200)
-			tt.Advance(time.Second)
+			pass(tt, time.Second)
 			tt.Frame()
 		}
 		if !ok || info.Bounds.H < env.TouchSize {
@@ -226,8 +235,10 @@ func TestPhoneTouchTargets(t *testing.T) {
 
 // TestPhonePushedBarActions: the top bar of a pushed page has the actions
 // the page gives it (phoneSubBar), and none on a page that gives none.
-func TestPhonePushedBarActions(t *testing.T) {
-	api, s, tt := newPhoneTest(t)
+func TestPhonePushedBarActions(t *testing.T) { mobileLooks(t, testPhonePushedBarActions) }
+
+func testPhonePushedBarActions(t *testing.T) {
+	api, s, tt := newPhoneSketch(t)
 	// barButtons are the buttons of the top bar but 返回.
 	barButtons := func() (out []ui.AccessInfo) {
 		for _, a := range tt.AccessAll() {
@@ -250,10 +261,10 @@ func TestPhonePushedBarActions(t *testing.T) {
 	if !tt.HasText(i18n.T("模板名称")) {
 		t.Fatalf("保存为模板 did not open: %q", tt.Texts())
 	}
-	tt.Advance(time.Second) // the sheet is in place
+	pass(tt, time.Second) // the sheet is in place
 	tt.Frame()
 	click(t, tt, i18n.T("取消"))
-	tt.Advance(time.Second)
+	pass(tt, time.Second)
 	click(t, tt, i18n.T("模式")) // a list of choices over the editor
 	tt.Frame()
 	if got := barButtons(); s.phoneTitle() != i18n.T("模式") || len(got) != 0 {
@@ -309,7 +320,7 @@ func phoneClick(t *testing.T, tt *ui.Tester, text string) {
 	// so a non-interactive text inside a clickable card does not snap onto a bar tab.
 	const barMargin = 20
 	barTop := bar.Bounds.Y
-	tt.Advance(time.Second) // what still moves comes to rest first
+	pass(tt, time.Second) // what still moves comes to rest first
 	tt.Frame()
 	for range 12 {
 		r, ok := tt.Find(text)
@@ -333,7 +344,7 @@ func phoneClick(t *testing.T, tt *ui.Tester, text string) {
 			sx = 195
 		}
 		tt.Scroll(sx, 400, 0, dy)
-		tt.Advance(time.Second) // let a fling settle before finding it again
+		pass(tt, time.Second) // let a fling settle before finding it again
 		tt.Frame()
 		tt.Frame()
 	}
@@ -347,7 +358,7 @@ func phoneClick(t *testing.T, tt *ui.Tester, text string) {
 func TestPhoneEnglishUIHasNoChinese(t *testing.T) {
 	i18n.SetLang(i18n.EN)
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	api, s, tt := newPhoneTest(t)
+	api, s, tt := newPhoneSketch(t)
 	c := &englishChecker{t: t, data: append(api.DataStrings(), i18n.Autonym(i18n.ZH)), seen: map[string]bool{}}
 	for _, running := range []bool{true, false} {
 		if !running {
@@ -367,37 +378,6 @@ func TestPhoneEnglishUIHasNoChinese(t *testing.T) {
 			s.navigate(env.Settings, key)
 			c.frame("phone settings "+key, tt)
 		}
-	}
-}
-
-// TestPhoneLooks runs the shell's tests in both phone looks, whatever the
-// system the tests run on: Cupertino (iOS) and Material (Android), whose
-// bars and rows are of other heights.
-func TestPhoneLooks(t *testing.T) {
-	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
-	for _, look := range []struct {
-		name string
-		l    mobile.Look
-	}{{"cupertino", mobile.Cupertino}, {"material", mobile.Material}} {
-		mobile.SetLook(look.l)
-		t.Run(look.name, func(t *testing.T) {
-			t.Run("tabs", TestPhoneTabs)
-			t.Run("settings", TestPhoneSettingsSections)
-			t.Run("touch", TestPhoneTouchTargets)
-			t.Run("aggregate-touch", TestPhoneAggregateTouchTargets)
-			t.Run("vpn", TestPhoneVPNSwitch)
-			t.Run("conns", TestPhoneConns)
-			t.Run("logs", TestPhoneLogs)
-			t.Run("subs", TestPhoneSubsCards)
-			t.Run("rules", TestPhoneRulesList)
-			t.Run("aggregate-menu", TestPhoneAggregateMenu)
-			t.Run("pushed-bar", TestPhonePushedBarActions)
-			t.Run("net", TestPhoneNet)
-			t.Run("onscreen-stats-probe", TestPhoneStatsProbeOnScreen)
-			t.Run("proxies-v2", TestPhoneProxiesV2)
-			t.Run("settings-forms", TestPhoneSettingsForms)
-			t.Run("settings-general-kernel", TestPhoneSettingsGeneralKernel)
-		})
 	}
 }
 
@@ -457,7 +437,7 @@ func TestAndroidPhoneNoOverflowAndDayNight(t *testing.T) {
 	t.Cleanup(func() { delete(phoneStatus, s) })
 	t.Cleanup(s.Close)
 	s.getPage(env.Subs).(*subs.Page).SetAsync(func(fn func()) { fn() }, func() (string, bool) { return "/tmp/test-config.yaml", true })
-	tt := ui.NewTester(s.View, width, 780)
+	tt := newSketchTester(t, s.View, width, 780)
 	tt.SetInsets(24, 0, 0, 0)
 
 	checkBounds := func(where string, skipHorizontalScroll bool) {
@@ -573,7 +553,7 @@ func TestIOSUnaffectedByAndroidChanges(t *testing.T) {
 	i18n.SetLang(i18n.ZH)
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 
-	_, s, tt := newPhoneTest(t)
+	_, s, tt := newPhoneSketch(t)
 
 	s.navigate(env.Overview, "")
 	tt.Frame()
@@ -644,7 +624,7 @@ func barTop(t *testing.T, tt *ui.Tester) float32 {
 func scrollDown(tt *ui.Tester) {
 	untilStill(tt, 12, func() {
 		tt.Scroll(195, 400, 0, 1500)
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 		tt.Frame()
 		tt.Frame()
 	})
@@ -669,7 +649,7 @@ func openConn(t *testing.T, s *Shell, tt *ui.Tester) {
 // and to its start.
 func TestPhoneTabReselect(t *testing.T) {
 	mobileLooks(t, func(t *testing.T) {
-		_, s, tt := newPhoneTest(t)
+		_, s, tt := newPhoneSketch(t)
 		tt.SetSize(390, 500) // every page is longer
 		more := i18n.T("更多")
 		for _, tab := range []string{env.Title(env.Overview), env.Title(env.Proxies), env.Title(env.Subs), env.Title(env.Conns), more} {
@@ -728,7 +708,7 @@ func TestPhoneBarCoversNothing(t *testing.T) {
 			places = append(slices.Clone(places), place{env.Capture, ""})
 		}
 		for _, p := range places {
-			_, s, tt := newPhoneTest(t)
+			_, s, tt := newPhoneSketch(t)
 			open := func() {
 				switch {
 				case p.page == phoneMorePage:
@@ -958,7 +938,7 @@ func TestPhoneTabLabels(t *testing.T) {
 func TestPhoneToastAboveBar(t *testing.T) {
 	mobileLooks(t, func(t *testing.T) {
 		for _, inset := range []float32{0, 21, 34} {
-			_, s, tt := newPhoneTest(t)
+			_, s, tt := newPhoneSketch(t)
 			tt.SetInsets(47, 0, inset, 0)
 			tt.Frame()
 			s.env.Undoable(deletionOf("办公", nil).Undo)

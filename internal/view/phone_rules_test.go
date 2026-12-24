@@ -16,7 +16,9 @@ import (
 
 // TestPhoneRulesList: on a phone the 规则 page lists the rules in two
 // lines, and 添加规则 opens a dialog that fits the screen.
-func TestPhoneRulesList(t *testing.T) {
+func TestPhoneRulesList(t *testing.T) { mobileLooks(t, testPhoneRulesList) }
+
+func testPhoneRulesList(t *testing.T) {
 	_, s, tt := newPhoneTest(t)
 	s.navigate(env.Rules, "")
 	tt.Frame()
@@ -87,7 +89,7 @@ func TestUndoDeleteRule(t *testing.T) {
 			if phone {
 				w, h = 390, 844
 			}
-			tt := ui.NewTester(s.View, w, h)
+			tt := newSketchTester(t, s.View, w, h)
 			s.navigate(env.Rules, "")
 			tt.Frame()
 			custom := api.CustomRules()
@@ -107,7 +109,7 @@ func TestUndoDeleteRule(t *testing.T) {
 			deleteRule(t, tt, "b.com")
 			gone(t, api, tt)
 			click(t, tt, i18n.T("撤销|删除"))
-			tt.Advance(10 * time.Second)
+			pass(tt, 10*time.Second)
 			tt.Frame()
 			if len(api.log) != 0 || !slices.Equal(api.CustomRules(), custom) {
 				t.Fatalf("%q, rules %+v", api.log, api.CustomRules())
@@ -122,7 +124,7 @@ func TestUndoDeleteRule(t *testing.T) {
 		t.Run(fmt.Sprintf("its time over, phone %v", phone), func(t *testing.T) {
 			api, _, tt, custom := open(t)
 			deleteRule(t, tt, "b.com")
-			tt.Advance(6 * time.Second)
+			pass(tt, 6*time.Second)
 			tt.Frame()
 			if !slices.Equal(api.log, []string{"delete " + custom[1].ID}) || tt.HasText("b.com") {
 				t.Fatalf("%q: %q", api.log, tt.Texts())
@@ -163,10 +165,10 @@ func TestUndoDeleteRule(t *testing.T) {
 			at := slices.IndexFunc(custom, func(r model.CustomRule) bool { return r.Payload == "openai.com" })
 			deleteRule(t, tt, "openai.com")
 			click(t, tt, i18n.T("测试…"))
-			tt.Advance(time.Second)
+			pass(tt, time.Second)
 			tt.Type("openai.com")
 			tt.Key(0, ui.KeyEnter) // on a phone the note of the deletion is over 测试
-			tt.Advance(time.Second)
+			pass(tt, time.Second)
 			if !slices.Equal(api.log, []string{"delete " + custom[at].ID}) || tt.HasText(i18n.T("规则已变化，请重新测试。")) {
 				t.Fatalf("%q: %q", api.log, tt.Texts())
 			}
@@ -175,7 +177,7 @@ func TestUndoDeleteRule(t *testing.T) {
 				t.Fatalf("still hit: %+v", res)
 			}
 			click(t, tt, i18n.Tf("规则 #%d", res.RuleIndex+1))
-			tt.Advance(time.Second)
+			pass(tt, time.Second)
 			if tt.HasText(i18n.T("测试会实际访问一次该地址。")) {
 				t.Fatalf("no jump: %q", tt.Texts())
 			}

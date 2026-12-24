@@ -78,7 +78,7 @@ func queueNotice(s *Shell, n app.Notice) {
 // settleToast lets a toast finish fading in (200 ms) before the frame.
 func settleToast(tt *ui.Tester) {
 	tt.Frame()
-	tt.Advance(400 * time.Millisecond)
+	pass(tt, 400*time.Millisecond)
 	tt.Frame()
 }
 
@@ -104,7 +104,7 @@ func clickSegment(key string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
 // then clicks it (settings tabs scroll at the minimum window size).
 func clickScrolled(t *testing.T, tt *ui.Tester, text string) {
 	t.Helper()
-	envtest.ClickScrolled(t, tt, text)
+	drawnFull(tt, func() { envtest.ClickScrolled(t, tt, text) }) // which reads the image's size
 }
 
 func clickSwitch(t *testing.T, tt *ui.Tester, label string) {
@@ -176,7 +176,7 @@ func writeSnapshots(t *testing.T, list []snapshot, sizes []snapWindow, open func
 						sh.prep(t, api, s, tt)
 						tt.Frame()
 					}
-					tt.Advance(time.Second) // a dialog or a menu is in place
+					pass(tt, time.Second) // a dialog or a menu is in place
 					tt.Frame()
 					f, err := os.Create(filepath.Join(dir, sh.name+"-"+sz.name+"-"+theme+".png"))
 					if err != nil {

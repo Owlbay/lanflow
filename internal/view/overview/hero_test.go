@@ -69,6 +69,7 @@ func newConn(t *testing.T, form env.Form) (*connAPI, *env.Env, *rec, *Page, *ui.
 	e.SetForm(form)
 	p := New(e)
 	tt := ui.NewTester(envtest.Themed(form, p.View), 966, 780)
+	tt.SetScale(0.1) // fewer pixels to fill, which is slow under the race detector
 	tt.Frame()
 	return api, e, r, p, tt
 }
@@ -146,6 +147,7 @@ func TestConnectStates(t *testing.T) {
 			label, _ := tt.Find(tc.texts[0])
 			// The dot is before the label, a gap of 8 between.
 			got := tt.Image().RGBAAt(int(label.X)-12, int(label.Y+label.H/2))
+			tt.SetScale(0.1) // no more images (newConn)
 			want := tc.dot(k)
 			near := func(a, b uint8) bool { return max(a, b)-min(a, b) < 4 }
 			if tc.sw != "mixed" && !(near(got.R, want.R) && near(got.G, want.G) && near(got.B, want.B)) { // mixed: it breathes

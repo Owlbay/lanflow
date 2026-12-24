@@ -35,7 +35,7 @@ var phoneOverviewSnapshots = []snapshot{
 func scrollHome(dy float32) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
 	return func(_ *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		tt.Scroll(195, 200, 0, dy)
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 		tt.Frame()
 	}
 }

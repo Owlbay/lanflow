@@ -29,7 +29,7 @@ func TestPhoneTouchTargetsStats(t *testing.T) {
 			t.Run(look.name+"-"+lang, func(t *testing.T) {
 				mobile.SetLook(look.l)
 				i18n.SetLang(lang)
-				_, s, tt := newPhoneTest(t)
+				_, s, tt := newPhoneSketch(t)
 				// Tall enough that no scroll container cuts an element.
 				tt.SetSize(360, 2400)
 
@@ -110,7 +110,7 @@ func TestPhoneStatsChosenBarFits(t *testing.T) {
 					i18n.SetLang(lang)
 					s := New(manyRoutesAPI{fake.NewInstant()}, Options{Mobile: true, Sync: true})
 					t.Cleanup(s.Close)
-					tt := ui.NewTester(s.View, w, 2400)
+					tt := newSketchTester(t, s.View, w, 2400)
 					s.navigate(env.Stats, "")
 					settleFrames(tt)
 					click(t, tt, i18n.T("本月|短"))

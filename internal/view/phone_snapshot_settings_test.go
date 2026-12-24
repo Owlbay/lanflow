@@ -29,7 +29,7 @@ var phoneSettingsSnapshots = []snapshot{
 		phoneClick(t, tt, i18n.T("由澜流接管"))
 		phoneClick(t, tt, i18n.T("使用推荐设置"))
 		tt.Scroll(195, 400, 0, 420)
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 		tt.Frame()
 	}},
 	{name: "settings-dns-policy-edit", page: env.Settings, arg: "dns", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
@@ -44,17 +44,17 @@ var phoneSettingsSnapshots = []snapshot{
 	{name: "settings-advanced", page: env.Settings, arg: "advanced"},
 	{name: "settings-general-mid", page: env.Settings, arg: "general", prep: func(_ *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		tt.Scroll(195, 500, 0, 700)
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 		tt.Frame()
 	}},
 	{name: "settings-general-scrolled", page: env.Settings, arg: "general", prep: func(_ *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		tt.Scroll(195, 500, 0, 5000)
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 		tt.Frame()
 	}},
 	{name: "settings-kernel-scrolled", page: env.Settings, arg: "kernel", prep: func(_ *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		tt.Scroll(195, 500, 0, 5000)
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 		tt.Frame()
 	}},
 	{name: "settings-edit", page: env.Settings, arg: "kernel", prep: clickOnly("GeoIP 数据库")},

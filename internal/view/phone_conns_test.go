@@ -15,8 +15,10 @@ import (
 // TestPhoneConns checks the 连接 page on a phone: a list in place of the
 // table without the topology, the detail in place of the list, and its
 // back button.
-func TestPhoneConns(t *testing.T) {
-	_, s, tt := newPhoneTest(t)
+func TestPhoneConns(t *testing.T) { mobileLooks(t, testPhoneConns) }
+
+func testPhoneConns(t *testing.T) {
+	_, s, tt := newPhoneSketch(t)
 	s.navigate(env.Conns, "")
 	tt.Frame()
 	if tt.HasText(i18n.T("拓扑")) || tt.HasText(i18n.T("规则载荷")) {
@@ -84,7 +86,7 @@ func TestPhoneConns(t *testing.T) {
 // TestPhoneConnsRowMenu: a row's ⋯ and a long press on it open the same
 // menu.
 func TestPhoneConnsRowMenu(t *testing.T) {
-	api, s, tt := newPhoneTest(t)
+	api, s, tt := newPhoneSketch(t)
 	s.navigate(env.Conns, "")
 	tt.Frame()
 	click(t, tt, i18n.T("更多操作"))
@@ -93,7 +95,7 @@ func TestPhoneConnsRowMenu(t *testing.T) {
 		t.Fatalf("⋯ has %q", menu)
 	}
 	tt.Key(0, ui.KeyEscape)
-	tt.Advance(time.Second)
+	pass(tt, time.Second)
 	tt.Frame()
 	host := ""
 	for _, txt := range tt.Texts() {
@@ -105,7 +107,7 @@ func TestPhoneConnsRowMenu(t *testing.T) {
 	r, _ := tt.Find(host)
 	x, y := r.X+r.W/2, r.Y+r.H/2
 	tt.FingerDown(x, y)
-	tt.Advance(time.Second)
+	pass(tt, time.Second)
 	tt.FingerUp(x, y)
 	tt.Frame()
 	if long := tt.Menu(); !slices.Equal(long, menu) {

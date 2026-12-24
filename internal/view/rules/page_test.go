@@ -1389,6 +1389,7 @@ func TestSavedRuleOutOfSight(t *testing.T) {
 				w, h = 390, 844
 			}
 			tt := newTester(p, w, h)
+			tt.SetScale(0.1) // fewer pixels to fill, which is slow under the race detector
 			tc.set(p)
 			p.form.Open(model.CustomRule{Type: "DOMAIN", Payload: "new.example", Target: "DIRECT"})
 			tt.Frame()

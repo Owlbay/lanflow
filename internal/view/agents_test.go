@@ -5,7 +5,7 @@ import "testing"
 // TestAgentConsentDialog: a request shows the dialog and a notification;
 // the button pressed is the answer; queued requests follow one by one.
 func TestAgentConsentDialog(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	var notified []string
 	s.notify = func(title, body string, onClick func()) { notified = append(notified, body) }
 	var answers []string
@@ -41,7 +41,7 @@ func TestAgentConsentDialog(t *testing.T) {
 // of changes, a validation error) scrolls the text and keeps its buttons
 // inside the window at the minimum size, and enlarges to the window.
 func TestLongDialogsKeepButtons(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	s.notify = func(string, string, func()) {}
 	tt.SetSize(MinWidth, MinHeight)
 	s.AskAgentConsent(AgentConsent{Client: "mcp:claude", Agent: "claude", Kind: "write", Summary: longText(`rules.add {"type":"DOMAIN-SUFFIX","value":"example.com"}`, 80)},

@@ -17,7 +17,7 @@ import (
 // rather than running it, dangerous or not (specs/ui-redesign §5).
 func TestConfirmDefaultsToCancel(t *testing.T) {
 	for _, danger := range []bool{true, false} {
-		_, s, tt := newTest(t)
+		_, s, tt := newSketch(t)
 		ran := false
 		s.askReq(&confirmReq{title: "标题", body: "说明", ok: "执行", danger: danger, onOK: func() { ran = true }})
 		tt.Frame()
@@ -39,11 +39,11 @@ func TestPhoneConfirm(t *testing.T) {
 	for _, look := range []mobile.Look{mobile.Cupertino, mobile.Material} {
 		mobile.SetLook(look)
 		for _, press := range []string{"取消", "执行"} {
-			_, s, tt := newPhoneTest(t)
+			_, s, tt := newPhoneSketch(t)
 			ran := false
 			s.askReq(&confirmReq{title: "标题", body: "说明", ok: "执行", danger: true, onOK: func() { ran = true }})
 			tt.Frame()
-			tt.Advance(time.Second) // it comes in from smaller
+			pass(tt, time.Second) // it comes in from smaller
 			for _, label := range []string{"取消", "执行"} {
 				a, ok := tt.AccessByRole(ui.RoleButton, label)
 				if !ok || a.Bounds.H < env.TouchSize {

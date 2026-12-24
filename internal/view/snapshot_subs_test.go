@@ -29,11 +29,11 @@ var subsSnapshots = []snapshot{
 	}},
 	{name: "subs-menu", page: env.Subs, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		click(t, tt, i18n.Tf("更多 %s", "备用机场"))
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 	}},
 	{name: "subs-import-menu", page: env.Subs, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		click(t, tt, i18n.T("导入"))
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 	}},
 	{name: "subs-deleted", page: env.Subs, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		click(t, tt, i18n.Tf("更多 %s", "备用机场"))
@@ -44,7 +44,7 @@ var subsSnapshots = []snapshot{
 	}},
 	{name: "dialog-import-error", page: env.Subs, arg: "import-url:https://example.com/fail", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		pressDialog(t, tt, i18n.T("导入"))
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 	}},
 	{name: "dialog-invalid-config", page: env.Subs, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		click(t, tt, i18n.Tf("更多 %s", "备用机场"))
@@ -60,7 +60,7 @@ var subsSnapshots = []snapshot{
 func pressDialog(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
 	for range 2 { // what comes in is in its place
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 		tt.Frame()
 	}
 	var at *ui.Rect

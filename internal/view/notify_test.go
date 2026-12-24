@@ -36,7 +36,7 @@ func showNote(s *Shell, tt *ui.Tester, n env.Note) {
 }
 
 func TestToastsMergeAndCount(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	tt.Frame()
 	copied := i18n.T("已复制")
 	showNote(s, tt, env.Note{Title: copied})
@@ -54,7 +54,7 @@ func TestToastsMergeAndCount(t *testing.T) {
 		t.Fatalf("the same note twice should be one toast, found %d", n)
 	}
 	// Once it has gone, the count starts again.
-	tt.Advance(env.Done.Timeout() + time.Second)
+	pass(tt, env.Done.Timeout()+time.Second)
 	tt.Frame()
 	showNote(s, tt, env.Note{Title: copied})
 	if tt.HasText(copied+" ×2") || !tt.HasText(copied) {
@@ -64,7 +64,7 @@ func TestToastsMergeAndCount(t *testing.T) {
 
 func TestDesktopToastPlacement(t *testing.T) {
 	for _, page := range []env.Page{env.Overview, env.Proxies} {
-		_, s, tt := newTest(t)
+		_, s, tt := newSketch(t)
 		s.navigate(page, "")
 		tt.Frame()
 		msg := i18n.Tf("已切换到 %s", "东京 03")
@@ -125,7 +125,7 @@ func TestPhoneToastPlacement(t *testing.T) {
 			}
 			// Above the keyboard, which covers the bar.
 			tt.SetInsets(40, 0, 300, 0)
-			tt.Advance(time.Second)
+			pass(tt, time.Second)
 			if r, _ := tt.Find(long); r.Y+r.H > h-300 || r.Y+r.H < h-360 {
 				t.Errorf("toast line %v is not right above the keyboard (screen height %v)", r, h)
 			}
@@ -167,7 +167,7 @@ func TestPhoneToastSwipeAway(t *testing.T) {
 			}
 			tt.FingerUp(x, y+dir*72)
 			tt.Frame()
-			tt.Advance(time.Second)
+			pass(tt, time.Second)
 			tt.Frame()
 			if tt.HasText(msg) {
 				t.Fatalf("a toast swiped by %v should close", dir*72)
@@ -184,7 +184,7 @@ func TestPhoneToastSwipeAway(t *testing.T) {
 		}
 		tt.FingerUp(x+90, y)
 		tt.Frame()
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 		tt.Frame()
 		if tt.HasText(msg) {
 			t.Fatal("a snackbar swiped aside should close")

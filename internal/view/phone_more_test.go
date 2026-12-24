@@ -122,7 +122,7 @@ func TestPhoneMoreGroups(t *testing.T) {
 func TestPhoneMoreDirect(t *testing.T) {
 	mobile.SetLook(mobile.Material)
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
-	_, s, tt := newPhoneTest(t)
+	_, s, tt := newPhoneSketch(t)
 	more, apps := i18n.T("更多"), i18n.T("分应用代理")
 	shows := func(want string) {
 		t.Helper()

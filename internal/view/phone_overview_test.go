@@ -17,8 +17,10 @@ import (
 // TestPhoneVPNSwitch taps 概览's big switch: on starts the core (it runs only
 // in the VPN), off stops it; the settings' TUN is left alone and nothing is
 // notified.
-func TestPhoneVPNSwitch(t *testing.T) {
-	api, _, tt := newPhoneTest(t)
+func TestPhoneVPNSwitch(t *testing.T) { mobileLooks(t, testPhoneVPNSwitch) }
+
+func testPhoneVPNSwitch(t *testing.T) {
+	api, _, tt := newPhoneSketch(t)
 	if err := api.StopCore(); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +40,7 @@ func TestPhoneVPNSwitch(t *testing.T) {
 	if api.Settings().TUN != tun {
 		t.Fatal("the switch changed the TUN setting")
 	}
-	tt.Advance(time.Second)
+	pass(tt, time.Second)
 	tt.Frame()
 	if !tt.HasText(i18n.T("已连接")) || !tt.HasText(i18n.T("已运行")) {
 		t.Fatalf("connected: %q", tt.Texts())
@@ -80,7 +82,7 @@ func TestPhoneHomeCards(t *testing.T) {
 		tt.Frame()
 		if c.page == env.Stats { // at the page's end
 			tt.Scroll(195, 400, 0, 5000)
-			tt.Advance(time.Second)
+			pass(tt, time.Second)
 			tt.Frame()
 		}
 		phoneClick(t, tt, c.text)
@@ -134,7 +136,7 @@ func TestPhoneHomeStates(t *testing.T) {
 func TestPhoneHomeMenu(t *testing.T) {
 	mobile.SetLook(mobile.Cupertino)
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
-	_, _, tt := newPhoneTest(t)
+	_, _, tt := newPhoneSketch(t)
 	for _, label := range []string{"全部测速", "更新订阅"} {
 		if _, ok := tt.AccessByRole(ui.RoleButton, i18n.T(label)); !ok {
 			t.Errorf("no %q in the top bar", label)
@@ -250,18 +252,20 @@ func TestPhoneHomeFits(t *testing.T) {
 	for _, look := range []mobile.Look{mobile.Cupertino, mobile.Material} {
 		mobile.SetLook(look)
 		for _, lang := range []string{i18n.ZH, i18n.EN} {
-			for _, dark := range []bool{false, true} {
-				for _, scale := range []float32{1, 1.5, 2} {
-					_, s, tt := newPhoneTest(t)
-					i18n.SetLang(lang)
+			for _, scale := range []float32{1, 1.5, 2} {
+				_, s, tt := newPhoneSketch(t)
+				i18n.SetLang(lang)
+				tt.SetPreferences(ui.Preferences{TextScale: scale})
+				tt.SetSize(360, 4000) // all of the page
+				tt.SetInsets(24, 0, 0, 0)
+				for _, dark := range []bool{false, true} {
 					tt.SetDark(dark)
-					tt.SetPreferences(ui.Preferences{TextScale: scale})
-					tt.SetSize(360, 4000) // all of the page
-					tt.SetInsets(24, 0, 0, 0)
 					for _, state := range states {
 						setCore(s, state.core, state.err)
 						tt.Frame()
-						tt.Frame()
+						if !tt.FramePending() { // else it moves, and Frame drew 20
+							tt.Frame()
+						}
 						where := fmt.Sprintf("look %v, %s, dark %v, ×%v, core %v", look, lang, dark, scale, state.core)
 						for _, text := range tt.Texts() {
 							if r, ok := tt.Find(text); ok && (r.X < 0 || r.X+r.W > 360.5) {
@@ -306,7 +310,7 @@ func TestPhoneHomeTouchTargets(t *testing.T) {
 		mobile.SetLook(look)
 		for _, lang := range []string{i18n.ZH, i18n.EN} {
 			for _, scale := range []float32{1, 2} {
-				_, _, tt := newPhoneTest(t)
+				_, _, tt := newPhoneSketch(t)
 				i18n.SetLang(lang)
 				tt.SetPreferences(ui.Preferences{TextScale: scale})
 				tt.SetSize(360, 4000) // all of the page

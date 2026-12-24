@@ -80,7 +80,7 @@ func withUpdate(s *Shell, up *fakeAppUpdate, relaunch func()) *settings.Page {
 // drag strip; it opens the notes dialog, whose 稍后 keeps the badge and
 // whose 下载并重启 downloads, showing the progress, then 重新启动.
 func TestUpdateBadgeAndDialog(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	bar := ui.TitleBar{Height: 28, Left: 78, Bottom: 22}
 	tt.SetTitleBar(bar)
 	var opened []string
@@ -187,7 +187,7 @@ func TestUpdateBadgeAndDialog(t *testing.T) {
 // TestUpdateBadgeNoTitleBar: without a drawn title bar the strip is a
 // 10 pt gap; NEW takes a line of its own above the search field.
 func TestUpdateBadgeNoTitleBar(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	page := withUpdate(s, &fakeAppUpdate{version: "0.2.0"}, nil)
 	page.CheckAppUpdate(true, nil)
 	tt.Frame()
@@ -434,7 +434,7 @@ func TestVersionNewer(t *testing.T) {
 // TestUpdateToastOpensDialog: the launch check's toast offers
 // 查看更新内容, which opens the dialog, and the stamp records the version.
 func TestUpdateToastOpensDialog(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	s.updateStamp = filepath.Join(t.TempDir(), "update-check")
 	withUpdate(s, &fakeAppUpdate{version: "0.2.0", notes: "- 新增"}, nil)
 	s.CheckUpdatesAtLaunch()

@@ -128,7 +128,7 @@ func TestPhoneCaptureRowDecrypt(t *testing.T) {
 		t.Run(x.name, func(t *testing.T) {
 			s := New(&noDecryptAPI{Fake: fake.NewInstant(), why: errors.New(why)}, Options{Mobile: true, Sync: true})
 			t.Cleanup(s.Close)
-			tt := ui.NewTester(s.View, 390, 700)
+			tt := newSketchTester(t, s.View, 390, 700)
 			tt.SetInsets(47, 0, 34, 0)
 			s.navigate(env.Capture, "")
 			settlePhone(tt)
@@ -150,7 +150,7 @@ func TestPhoneCaptureRowDecrypt(t *testing.T) {
 			cx, cy := row.X+row.W/2, row.Y+row.H/2
 			if x.long {
 				tt.FingerDown(cx, cy)
-				tt.Advance(time.Second)
+				pass(tt, time.Second)
 				tt.FingerUp(cx, cy)
 				tt.Frame()
 			} else {

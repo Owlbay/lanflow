@@ -15,8 +15,10 @@ import (
 // cards and the chosen group's members as cards under it; a tap on a group
 // shows its nodes, a tap on a node chooses it. The top bar has the search,
 // 全部测速, ⋯ and 添加节点.
-func TestPhoneProxiesV2(t *testing.T) {
-	api, s, tt := newPhoneTest(t)
+func TestPhoneProxiesV2(t *testing.T) { mobileLooks(t, testPhoneProxiesV2) }
+
+func testPhoneProxiesV2(t *testing.T) {
+	api, s, tt := newPhoneSketch(t)
 	s.navigate(env.Proxies, "")
 	tt.Frame()
 	for l, role := range map[string]ui.Role{"搜索": ui.RoleButton, "全部测速": ui.RoleButton, "添加节点": ui.RoleMenuButton} {
@@ -56,7 +58,7 @@ func TestPhoneProxiesV2(t *testing.T) {
 	if got := chosen(); got != "流媒体" || !tt.HasText("台湾 01") {
 		t.Fatalf("流媒体's cards do not show: %q", tt.Texts())
 	}
-	tt.Advance(time.Second)
+	pass(tt, time.Second)
 	tt.Frame()
 	if a, _ := tt.AccessByRole(ui.RoleTab, "流媒体"); a.Bounds.X < 0 || a.Bounds.X+a.Bounds.W > 390 {
 		t.Errorf("the chosen group is out of view: %+v", a.Bounds)
@@ -77,10 +79,10 @@ func TestPhoneProxiesV2(t *testing.T) {
 	}
 
 	// The last card is clear of the bottom bar at the end of the page.
-	for range 20 {
+	untilStill(tt, 20, func() {
 		tt.Scroll(195, 400, 0, 400)
 		tt.Frame()
-	}
+	})
 	bar, _ := tt.AccessByRole(ui.RoleTab, i18n.T("更多"))
 	if a, ok := tt.AccessByRole(ui.RoleDisclosure, i18n.T("代理集合")); !ok || a.Bounds.Y+a.Bounds.H > bar.Bounds.Y {
 		t.Errorf("代理集合 at %+v (%v), the bar at %v: %q", a.Bounds, ok, bar.Bounds.Y, tt.Texts())
@@ -127,7 +129,7 @@ func TestTabletProxiesHeader(t *testing.T) {
 		i18n.SetLang(lang)
 		s.navigate(env.Proxies, "")
 		proxyGrid(t, nil, s, tt)
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 		tt.Frame()
 		tt.Frame()
 		for _, l := range []string{i18n.T("添加节点"), i18n.T("更多"), i18n.T("排序"), "香港 01", "东京 03"} {

@@ -88,7 +88,7 @@ func openLines(t *testing.T, tt *ui.Tester, lines ...string) {
 			}
 		}
 		for range 4 { // the details open one frame after another
-			tt.Advance(time.Second)
+			pass(tt, time.Second)
 			tt.Frame()
 		}
 	}

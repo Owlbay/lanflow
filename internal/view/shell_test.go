@@ -26,11 +26,16 @@ import (
 
 func newTest(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) {
 	t.Helper()
+	return newShell(t, ui.NewTester)
+}
+
+func newShell(t *testing.T, open newTester) (*fake.Fake, *Shell, *ui.Tester) {
+	t.Helper()
 	api := fake.NewInstant()
 	s := New(api, Options{Mac: true, Sync: true})
 	t.Cleanup(s.Close)
 	s.getPage(env.Subs).(*subs.Page).SetAsync(func(fn func()) { fn() }, func() (string, bool) { return "/tmp/test-config.yaml", true })
-	tt := ui.NewTester(s.View, DefaultWidth, DefaultHeight)
+	tt := open(s.View, DefaultWidth, DefaultHeight)
 	return api, s, tt
 }
 
@@ -106,7 +111,7 @@ func TestSidebarNavigation(t *testing.T) {
 }
 
 func TestOverviewSwitches(t *testing.T) {
-	api, _, tt := newTest(t)
+	api, _, tt := newSketch(t)
 	if api.Status().Core != model.CoreRunning {
 		t.Fatal("fake should start running")
 	}
@@ -133,7 +138,7 @@ func TestOverviewSwitches(t *testing.T) {
 }
 
 func TestModeChange(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	s.navigate(env.Overview, "")
 	tt.Frame()
 	click(t, tt, "全局")
@@ -189,7 +194,7 @@ func TestProxySelection(t *testing.T) {
 }
 
 func TestSubscriptionImportDialog(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	s.navigate(env.Subs, "import-url")
 	tt.Frame()
 	if !tt.HasText("从链接导入") {
@@ -220,7 +225,7 @@ func TestSubscriptionImportDialog(t *testing.T) {
 	click(t, tt, "订阅名称")
 	tt.Type("测试机场")
 	pressDialog(t, tt, "导入")
-	tt.Advance(time.Second)
+	pass(tt, time.Second)
 	subs := api.Subscriptions()
 	if len(subs) != 4 || subs[3].Name != "测试机场" || subs[3].Current {
 		t.Fatalf("import result: %+v", subs)
@@ -237,7 +242,7 @@ func TestSubscriptionImportDialog(t *testing.T) {
 // TestSubscriptionDeleteCurrent: a current subscription that cannot make place
 // for the next one stays; another one goes, with 撤销.
 func TestSubscriptionDeleteCurrent(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	s.navigate(env.Subs, "")
 	tt.Frame()
 	// The next one is 备用机场, whose config fails the fake's check.
@@ -245,7 +250,7 @@ func TestSubscriptionDeleteCurrent(t *testing.T) {
 	if err := tt.ChooseMenuItem("删除"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Advance(10 * time.Second)
+	pass(tt, 10*time.Second)
 	if len(api.Subscriptions()) != 3 || !api.Subscriptions()[0].Current || !tt.HasText("更多 我的机场") {
 		t.Fatalf("deleted without another to use: %+v", api.Subscriptions())
 	}
@@ -254,7 +259,7 @@ func TestSubscriptionDeleteCurrent(t *testing.T) {
 	if !tt.HasText("已删除「本地测试」") || tt.HasText("更多 本地测试") {
 		t.Fatalf("not deleted: %q", tt.Texts())
 	}
-	tt.Advance(10 * time.Second)
+	pass(tt, 10*time.Second)
 	if len(api.Subscriptions()) != 2 {
 		t.Fatalf("subscription not deleted")
 	}
@@ -313,7 +318,7 @@ func TestDragRegionsTakeNoClick(t *testing.T) {
 // Error toasts show a short line with 「查看详情」 that opens the full text
 // (docs/design.md §6.5).
 func TestErrorToastDetail(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	long := "下载订阅失败：Get \"https://example.com/sub\": dial tcp: lookup example.com: no such host。请检查链接是否正确，或稍后再试。"
 	s.run(func() error { return errors.New(long) }, "")
 	tt.Frame()
@@ -532,7 +537,7 @@ func TestFileDropFirstImportStarts(t *testing.T) {
 // ctl, or a new service process took the core over), and a reconnection
 // to a new service process drops what the old one had asked.
 func TestRecoveryPromptFollowsStatus(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	api.SetPendingRecovery(true)
 	api.PushNotice(app.Notice{Kind: "recovery", Title: "上次澜流未正常退出"})
 	tt.Frame()
@@ -668,7 +673,7 @@ func TestShellSidebarFits(t *testing.T) {
 			for _, full := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s %s full=%v", lang, win.name, full), func(t *testing.T) {
 					i18n.SetLang(i18n.ZH)
-					api, s, tt := newTest(t)
+					api, s, tt := newSketch(t)
 					set := api.Settings()
 					set.Language = lang
 					if err := api.SaveSettings(set); err != nil {
@@ -818,10 +823,15 @@ func TestShellNamesWhole(t *testing.T) {
 			for _, scale := range []float32{1, 1.25, 1.5, 2} {
 				t.Run(fmt.Sprintf("%s %s ×%v", nav.name, lang, scale), func(t *testing.T) {
 					i18n.SetLang(i18n.ZH)
-					api, s, tt := newTest(t)
 					rail, mobile := nav.name == "rail", nav.name != "desktop"
+					open := newSketch
 					if mobile {
-						api, s, tt = newTabletTest(t, nav.w, nav.h)
+						open = func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletSketch(t, nav.w, nav.h) }
+					}
+					api, s, tt := open(t)
+					drawn := func() (img *image.RGBA) {
+						drawnFull(tt, func() { img = tt.Image() })
+						return img
 					}
 					tt.SetSize(nav.w, nav.h)
 					tt.SetPreferences(ui.Preferences{TextScale: scale})
@@ -861,7 +871,7 @@ func TestShellNamesWhole(t *testing.T) {
 					for _, page := range []env.Page{env.Logs, env.Overview, env.Conns} {
 						s.navigate(page, "")
 						settlePhone(tt)
-						img := tt.Image()
+						img := drawn()
 						for _, n := range navNames() {
 							it, ok := tt.AccessByRole(ui.RoleLink, n)
 							if r := it.Bounds; !ok || r.H < 30 {
@@ -874,13 +884,13 @@ func TestShellNamesWhole(t *testing.T) {
 					if it, _ := tt.AccessByRole(ui.RoleLink, i18n.T("连接")); !rail {
 						whole("1234", nav.status, 400, it.Bounds)
 						// The chosen one's name is drawn as beside a short number.
-						long, n := tt.Image(), it.Bounds
+						long, n := drawn(), it.Bounds
 						number, _ := tt.Find("1234")
 						s.api = &manyConns{Fake: api, n: 1}
 						s.onChange(app.TopicStatus)
 						settlePhone(tt)
 						it, _ = tt.AccessByRole(ui.RoleLink, i18n.T("连接"))
-						if beside := number.Y < n.Y+n.H/2; beside && !sameInk(long, tt.Image(), ui.Rect{X: n.X + 4, Y: n.Y, W: number.X - n.X - 5, H: n.H}) {
+						if beside := number.Y < n.Y+n.H/2; beside && !sameInk(long, drawn(), ui.Rect{X: n.X + 4, Y: n.Y, W: number.X - n.X - 5, H: n.H}) {
 							t.Errorf("连接 is cut beside 1234 in %+v", n)
 						}
 					}

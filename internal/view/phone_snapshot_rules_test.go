@@ -23,7 +23,7 @@ var phoneRulesSnapshots = []snapshot{
 	{name: "rules-test", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		click(t, tt, i18n.T("测试…"))
 		tt.Frame()
-		tt.Advance(time.Second) // the sheet is in place
+		pass(tt, time.Second) // the sheet is in place
 		tt.Frame()
 		tt.Type("www.google.com")
 		click(t, tt, i18n.T("测试"))

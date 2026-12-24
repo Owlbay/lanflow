@@ -39,7 +39,7 @@ func TestProbeHeaderLongName(t *testing.T) {
 			api := longNames{fake.NewInstant()}
 			s := New(api, Options{Mac: true, Sync: true})
 			t.Cleanup(s.Close)
-			tt := ui.NewTester(s.View, w, MinHeight)
+			tt := newSketchTester(t, s.View, w, MinHeight)
 			s.navigate(env.Probe, "")
 			tt.Frame()
 			// fits checks a control of the header and returns its box.

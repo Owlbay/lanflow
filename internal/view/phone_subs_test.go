@@ -16,8 +16,10 @@ import (
 // TestPhoneSubsCards: on a phone the 订阅 page shows borderless cards
 // without the desktop's buttons: a tap on one uses it, a swipe left shows
 // 编辑 and 删除, and the top bar's + opens the import menu.
-func TestPhoneSubsCards(t *testing.T) {
-	api, s, tt := newPhoneTest(t)
+func TestPhoneSubsCards(t *testing.T) { mobileLooks(t, testPhoneSubsCards) }
+
+func testPhoneSubsCards(t *testing.T) {
+	api, s, tt := newPhoneSketch(t)
 	s.navigate(env.Subs, "")
 	tt.Frame()
 	// ⟳ and ⋯ are icons, a finger's size.
@@ -40,7 +42,7 @@ func TestPhoneSubsCards(t *testing.T) {
 	}
 	wait := func(d time.Duration) {
 		for range int(d / (16 * time.Millisecond)) {
-			tt.Advance(16 * time.Millisecond)
+			pass(tt, 16*time.Millisecond)
 		}
 	}
 	// A swipe left on 备用机场 shows 删除 at the card's end; a tap on it
@@ -55,7 +57,7 @@ func TestPhoneSubsCards(t *testing.T) {
 	for x := float32(330); x >= 150; x -= 20 {
 		tt.FingerMove(x, y)
 		tt.Frame()
-		tt.Advance(16 * time.Millisecond)
+		pass(tt, 16*time.Millisecond)
 	}
 	wait(200 * time.Millisecond)
 	tt.FingerUp(150, y)
@@ -111,9 +113,9 @@ func TestUndoDeleteSubscription(t *testing.T) {
 		}{
 			"taken back": {func(t *testing.T, _ *Shell, tt *ui.Tester) {
 				click(t, tt, i18n.T("撤销|删除"))
-				tt.Advance(10 * time.Second)
+				pass(tt, 10*time.Second)
 			}, 0, true},
-			"its time over": {func(t *testing.T, _ *Shell, tt *ui.Tester) { tt.Advance(6 * time.Second) }, 1, false},
+			"its time over": {func(t *testing.T, _ *Shell, tt *ui.Tester) { pass(tt, 6*time.Second) }, 1, false},
 			"the app quits": {func(t *testing.T, s *Shell, _ *ui.Tester) { s.Close() }, 1, false},
 		} {
 			t.Run(fmt.Sprintf("%s, phone %v", what, phone), func(t *testing.T) {
@@ -123,7 +125,7 @@ func TestUndoDeleteSubscription(t *testing.T) {
 				if phone {
 					w, h = 390, 844
 				}
-				tt := ui.NewTester(s.View, w, h)
+				tt := newSketchTester(t, s.View, w, h)
 				defer s.Close()
 				s.navigate(env.Subs, "")
 				tt.Frame()

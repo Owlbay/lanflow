@@ -44,7 +44,7 @@ func TestUndo(t *testing.T) {
 				what, d.committed, d.reverted, t.s.env.Undoing(d.Key), committed, reverted, !over)
 		}
 		if over && t.tt.HasText(d.Title) {
-			t.tt.Advance(time.Second)
+			pass(t.tt, time.Second)
 			if t.tt.HasText(d.Title) {
 				t.Fatalf("%s: its notification stays: %q", what, t.tt.Texts())
 			}
@@ -65,21 +65,21 @@ func TestUndo(t *testing.T) {
 			remove(t, d)
 			click(t.T, t.tt, undo)
 			check(t, d, "after 撤销", 0, 1, true)
-			t.tt.Advance(10 * time.Second)
+			pass(t.tt, 10*time.Second)
 			check(t, d, "later", 0, 1, true)
 			// And deleted again.
 			d.reverted = 0
 			t.tt.Move(600, 300) // off the notification, whose time it stops
 			remove(t, d)
-			t.tt.Advance(10 * time.Second)
+			pass(t.tt, 10*time.Second)
 			check(t, d, "deleted again, in the end", 1, 0, true)
 		},
 		"its time over": func(t test) {
 			d := deletionOf("A", nil)
 			remove(t, d)
-			t.tt.Advance(5 * time.Second)
+			pass(t.tt, 5*time.Second)
 			check(t, d, "after 5 s", 0, 0, false)
-			t.tt.Advance(time.Second)
+			pass(t.tt, time.Second)
 			check(t, d, "after 6 s", 1, 0, true)
 		},
 		"the pointer holds it": func(t test) {
@@ -87,7 +87,7 @@ func TestUndo(t *testing.T) {
 			remove(t, d)
 			r, _ := t.tt.Find(d.Title)
 			t.tt.Move(r.X+5, r.Y+5)
-			t.tt.Advance(20 * time.Second)
+			pass(t.tt, 20*time.Second)
 			check(t, d, "under the pointer for 20 s", 0, 0, false)
 		},
 		"closed": func(t test) {
@@ -110,7 +110,7 @@ func TestUndo(t *testing.T) {
 			d, again := deletionOf("A", nil), deletionOf("A", nil)
 			remove(t, d)
 			t.s.env.Undoable(again.Undo)
-			t.tt.Advance(10 * time.Second)
+			pass(t.tt, 10*time.Second)
 			check(t, d, "deleted twice", 1, 0, true)
 			check(t, again, "the second time", 0, 0, true)
 		},
@@ -122,7 +122,7 @@ func TestUndo(t *testing.T) {
 			t.tt.Frame()
 			check(t, a, "A flushed", 1, 0, true)
 			check(t, b, "B flushed", 1, 0, true)
-			t.tt.Advance(10 * time.Second)
+			pass(t.tt, 10*time.Second)
 			check(t, a, "A later", 1, 0, true)
 		},
 		"the window hides": func(t test) {
@@ -142,7 +142,7 @@ func TestUndo(t *testing.T) {
 		"the commit fails": func(t test) {
 			d := deletionOf("A", errors.New("写入设置失败"))
 			remove(t, d)
-			t.tt.Advance(6 * time.Second)
+			pass(t.tt, 6*time.Second)
 			check(t, d, "failed", 1, 0, true)
 			settleToast(t.tt)
 			if !t.tt.HasText("写入设置失败") {
@@ -173,7 +173,7 @@ func TestUndo(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, s, tt := newTest(t)
+			_, s, tt := newSketch(t)
 			run(test{t, s, tt})
 		})
 	}
@@ -240,7 +240,7 @@ func TestUndoSlowCommit(t *testing.T) {
 	}
 	t.Run("quitting", func(t *testing.T) {
 		s := New(fake.NewInstant(), Options{Mac: true})
-		tt := ui.NewTester(s.View, DefaultWidth, DefaultHeight)
+		tt := newSketchTester(t, s.View, DefaultWidth, DefaultHeight)
 		tt.Frame()
 		stuck := make(chan struct{})
 		defer close(stuck)
@@ -248,7 +248,7 @@ func TestUndoSlowCommit(t *testing.T) {
 		quit := false
 		s.AskQuit(func() { quit = true })
 		tt.Frame()
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 		click(t, tt, i18n.T("退出"))
 		for end := time.Now().Add(5 * time.Second); !quit && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 			tt.Frame()

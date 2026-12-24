@@ -3,7 +3,6 @@ package view
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -21,12 +20,8 @@ func inStrip(s string) bool {
 	return false
 }
 
-func settleFrames(tt *ui.Tester) {
-	tt.Advance(time.Second)
-	for range 4 {
-		tt.Frame()
-	}
-}
+// settleFrames is settlePhone, for the pages' own tests.
+func settleFrames(tt *ui.Tester) { settlePhone(tt) }
 
 // touchable reports the elements a finger taps that are under
 // env.TouchSize. A search field's box, not the input inside it, takes the

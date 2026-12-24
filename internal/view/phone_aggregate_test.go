@@ -19,7 +19,9 @@ import (
 
 // TestPhoneAggregateTouchTargets: what a finger taps in the aggregate editor
 // is at least env.TouchSize high, in both languages.
-func TestPhoneAggregateTouchTargets(t *testing.T) {
+func TestPhoneAggregateTouchTargets(t *testing.T) { mobileLooks(t, testPhoneAggregateTouchTargets) }
+
+func testPhoneAggregateTouchTargets(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
 		i18n.SetLang(lang)
@@ -32,7 +34,7 @@ func TestPhoneAggregateTouchTargets(t *testing.T) {
 func aggregateTouchTargets(t *testing.T, lang string) {
 	t.Helper()
 	const width = 360
-	api, s, tt := newPhoneTest(t)
+	api, s, tt := newPhoneSketch(t)
 	aggregatePrep()(t, api, s, tt)
 	tt.SetSize(width, 9000) // all of the page at once
 	english := &englishChecker{t: t, data: append(api.DataStrings(), "自建", "台湾", "日本", "美国", i18n.Autonym(i18n.ZH)), seen: map[string]bool{}}
@@ -42,7 +44,7 @@ func aggregateTouchTargets(t *testing.T, lang string) {
 	check := func(where string) {
 		t.Helper()
 		where = "aggregate " + lang + ": " + where
-		tt.Advance(time.Second) // what still moves comes to rest first
+		pass(tt, time.Second) // what still moves comes to rest first
 		tt.Frame()
 		checkTouchTargets(t, tt, where)
 		for _, a := range tt.AccessAll() {
@@ -57,7 +59,7 @@ func aggregateTouchTargets(t *testing.T, lang string) {
 	press := func(label string) {
 		t.Helper()
 		click(t, tt, label)
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 		tt.Frame()
 	}
 	check("quick")
@@ -110,8 +112,10 @@ func aggregateTouchTargets(t *testing.T, lang string) {
 // TestPhoneAggregateMenu: a source's ⋯ moves it, the saved order follows;
 // the ⋯ leaves out the moves its place has not; back asks before unsaved
 // changes are lost, and only then.
-func TestPhoneAggregateMenu(t *testing.T) {
-	api, s, tt := newPhoneTest(t)
+func TestPhoneAggregateMenu(t *testing.T) { mobileLooks(t, testPhoneAggregateMenu) }
+
+func testPhoneAggregateMenu(t *testing.T) {
+	api, s, tt := newPhoneSketch(t)
 	aggregatePrep()(t, api, s, tt)
 	var id string
 	for _, sub := range api.Subscriptions() {
@@ -137,7 +141,7 @@ func TestPhoneAggregateMenu(t *testing.T) {
 	}
 	ask := i18n.T("放弃修改？")
 	settle := func() {
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 		tt.Frame()
 	}
 	menu := func(label string) string {
@@ -259,7 +263,7 @@ func TestPhoneAggregateSubSource(t *testing.T) {
 	} {
 		for _, under := range []bool{false, true} { // the open editor
 			t.Run(fmt.Sprintf("%s/open=%v", tc.name, under), func(t *testing.T) {
-				api, s, tt := newPhoneTest(t)
+				api, s, tt := newPhoneSketch(t)
 				spec := profile.DefaultAggregateSpec()
 				spec.Sources = []model.AggregateSource{{Kind: model.AggSourceSub, SubID: "s2", Prefix: "B · "}}
 				sub, err := api.SaveAggregate(model.Subscription{Name: "全部节点"}, spec, false)
@@ -267,7 +271,7 @@ func TestPhoneAggregateSubSource(t *testing.T) {
 					t.Fatal(err)
 				}
 				settle := func() {
-					tt.Advance(time.Second)
+					pass(tt, time.Second)
 					tt.Frame()
 				}
 				save := i18n.T("保存到澜流")

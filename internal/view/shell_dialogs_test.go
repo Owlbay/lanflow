@@ -19,7 +19,7 @@ import (
 // and nothing else in the window to answer the question with. It stays
 // up until one of its two buttons is chosen.
 func TestRecoveryPromptCannotBeDismissed(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	api.SetPendingRecovery(true)
 	tt.Frame()
 	if !tt.HasText("恢复为关闭") {
@@ -56,7 +56,7 @@ func TestRecoveryPromptReturnsWhenResolvingFails(t *testing.T) {
 	f := fake.NewInstant()
 	s := New(failRecovery{f}, Options{Mac: true, Sync: true})
 	t.Cleanup(s.Close)
-	tt := ui.NewTester(s.View, DefaultWidth, DefaultHeight)
+	tt := newSketchTester(t, s.View, DefaultWidth, DefaultHeight)
 	f.SetPendingRecovery(true)
 	tt.Frame()
 	click(t, tt, "恢复为关闭")
@@ -73,7 +73,7 @@ func TestRecoveryPromptReturnsWhenResolvingFails(t *testing.T) {
 // TestConfirmationsQueue: a confirmation asked while another is open
 // waits for it; before, it replaced the open one, whose onOK never ran.
 func TestConfirmationsQueue(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	var got []string
 	s.ask("放弃修改？", "一", "放弃", true, func() { got = append(got, "discard") })
 	tt.Frame()
@@ -106,7 +106,7 @@ func TestConfirmationsQueue(t *testing.T) {
 // the RPC event goroutine while the UI thread builds frames (run with
 // -race); it shows, and its answer runs on the UI thread.
 func TestAskFromAnotherGoroutine(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	var wg sync.WaitGroup
 	quit := false
 	wg.Add(1)
@@ -176,7 +176,7 @@ func TestAskQuitBeforeFirstFrame(t *testing.T) {
 	if OpenQuit != "quit" {
 		t.Fatalf("OpenQuit = %q, want %q", OpenQuit, "quit")
 	}
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	quit := false
 	s.AskQuit(func() { quit = true })
 	tt.Frame()
@@ -195,7 +195,7 @@ func TestAskQuitBeforeFirstFrame(t *testing.T) {
 func TestAskQuitCommitsFirst(t *testing.T) {
 	s := New(fake.NewInstant(), Options{Mac: true}) // the jobs run on goroutines
 	t.Cleanup(s.Close)
-	tt := ui.NewTester(s.View, DefaultWidth, DefaultHeight)
+	tt := newSketchTester(t, s.View, DefaultWidth, DefaultHeight)
 	tt.Frame()
 	deleting, done := make(chan struct{}), make(chan struct{})
 	s.env.Undoable(env.Undo{Key: "sub:1", Title: "已删除「备用机场」", Commit: func() error {
@@ -207,7 +207,7 @@ func TestAskQuitCommitsFirst(t *testing.T) {
 	ask := func(press string) {
 		s.AskQuit(func() { quit = true })
 		tt.Frame()
-		tt.Advance(time.Second)
+		pass(tt, time.Second)
 		click(t, tt, press)
 		tt.Frame()
 	}

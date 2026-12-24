@@ -14,7 +14,7 @@ import (
 // TestFeedbackDialog: compose, preview everything, send only with an
 // endpoint.
 func TestFeedbackDialog(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	s.OpenFeedback("TUN 下网页打不开")
 	tt.Frame()
 	if !tt.HasText("反馈问题") || !tt.HasText("预览将要发送的内容") || !tt.HasText("未设置上报地址，报告只能保存到文件。可在 设置 › 关于 › 反馈上报 中配置。") {
@@ -51,7 +51,7 @@ func TestFeedbackDialog(t *testing.T) {
 
 // TestCrashPrompt: a crash of the previous run asks whether to report it.
 func TestCrashPrompt(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	api.SimulateCrash()
 	s.handleNotice(nil, app.Notice{Kind: "crash-report"})
 	tt.Frame()
@@ -78,10 +78,10 @@ func hasPrefix(tt interface{ Texts() []string }, p string) bool {
 // TestFeedbackKeepsWhatWasTyped: a click beside the dialog asks before it
 // drops an account or a contact, and closes an untouched one at once.
 func TestFeedbackKeepsWhatWasTyped(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	beside := func() {
 		for range 10 { // the dialog has come in
-			tt.Advance(100 * time.Millisecond)
+			pass(tt, 100*time.Millisecond)
 		}
 		tt.ClickAt(5, 400)
 		tt.Frame()
@@ -121,11 +121,11 @@ func TestFeedbackPhoneCompose(t *testing.T) {
 	defer i18n.SetLang(i18n.ZH)
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
 		i18n.SetLang(lang)
-		_, s, tt := newPhoneTest(t)
+		_, s, tt := newPhoneSketch(t)
 		tt.SetSize(360, 780) // the narrowest in use
 		settle := func() {
 			for range 10 { // the sheet has come up
-				tt.Advance(100 * time.Millisecond)
+				pass(tt, 100*time.Millisecond)
 			}
 			tt.Frame()
 		}

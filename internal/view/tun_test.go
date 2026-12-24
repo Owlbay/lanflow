@@ -39,7 +39,7 @@ func TestTUNTurningEverywhere(t *testing.T) {
 	}
 	s := New(api, Options{Mac: true})
 	t.Cleanup(s.Close)
-	tt := ui.NewTester(s.View, DefaultWidth, DefaultHeight)
+	tt := newSketchTester(t, s.View, DefaultWidth, DefaultHeight)
 	pages := []struct {
 		page        env.Page
 		arg, toggle string

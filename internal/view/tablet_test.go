@@ -24,6 +24,11 @@ import (
 // newTabletTest is newTest for a mobile window of w × h.
 func newTabletTest(t *testing.T, w, h int) (*fake.Fake, *Shell, *ui.Tester) {
 	t.Helper()
+	return newTabletShell(t, ui.NewTester, w, h)
+}
+
+func newTabletShell(t *testing.T, open newTester, w, h int) (*fake.Fake, *Shell, *ui.Tester) {
+	t.Helper()
 	api := fake.NewInstant()
 	if err := api.SetSystemProxy(false); err != nil { // iOS and Android have none
 		t.Fatal(err)
@@ -31,12 +36,13 @@ func newTabletTest(t *testing.T, w, h int) (*fake.Fake, *Shell, *ui.Tester) {
 	s := New(api, Options{Mobile: true, Sync: true})
 	t.Cleanup(s.Close)
 	s.getPage(env.Subs).(*subs.Page).SetAsync(func(fn func()) { fn() }, func() (string, bool) { return "/tmp/test-config.yaml", true })
-	tt := ui.NewTester(s.View, w, h)
+	tt := open(s.View, w, h)
 	tt.SetInsets(24, 0, 20, 0)
 	return api, s, tt
 }
 
-// mobileLooks runs fn in the look of iOS and of Android.
+// mobileLooks runs fn in the look of iOS and of Android, whose bars and rows
+// are of other heights, whatever the system the tests run on.
 func mobileLooks(t *testing.T, fn func(t *testing.T)) {
 	t.Helper()
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
@@ -124,7 +130,7 @@ func TestTabletForms(t *testing.T) {
 				field string
 			}{{env.Proxies, "搜索节点"}, {env.Conns, "搜索连接"}, {env.Logs, "搜索日志"}, {env.Rules, "搜索规则"}, {env.Stats, "搜索统计"}} {
 				t.Run(string(p.page), func(t *testing.T) {
-					_, s, tt := newTabletTest(t, 1180, 820)
+					_, s, tt := newTabletSketch(t, 1180, 820)
 					s.navigate(p.page, "")
 					settlePhone(tt)
 					typeIn(t, tt, p.field, "东京")
@@ -144,7 +150,7 @@ func TestTabletForms(t *testing.T) {
 		// 代理's field is behind its ⋯ on a phone: a search from a tablet
 		// shows it, and 取消 ends both.
 		t.Run("search cancel", func(t *testing.T) {
-			_, s, tt := newTabletTest(t, 1180, 820)
+			_, s, tt := newTabletSketch(t, 1180, 820)
 			s.navigate(env.Proxies, "")
 			tt.Frame()
 			click(t, tt, i18n.T("搜索节点"))
@@ -162,7 +168,7 @@ func TestTabletForms(t *testing.T) {
 		})
 
 		t.Run("dialog", func(t *testing.T) {
-			_, s, tt := newTabletTest(t, 1180, 820)
+			_, s, tt := newTabletSketch(t, 1180, 820)
 			s.navigate(env.Rules, "test")
 			tt.Frame()
 			click(t, tt, i18n.T("域名或 IP"))
@@ -201,7 +207,7 @@ func TestTabletForms(t *testing.T) {
 			{"probe settings", env.Probe, "", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("检测设置")) }, "完成", ""},
 		} {
 			t.Run("dialog "+d.name, func(t *testing.T) {
-				api, s, tt := newTabletTest(t, 1180, 820)
+				api, s, tt := newTabletSketch(t, 1180, 820)
 				set := api.Settings()
 				set.WebDAV.URL = "https://dav.example.com/"
 				if err := api.SaveSettings(set); err != nil {
@@ -264,7 +270,7 @@ func TestTabletForms(t *testing.T) {
 			{"general", "上报地址", "https://feedback.example.com", func(s model.Settings) string { return s.Feedback.Endpoint }},
 		} {
 			for _, w := range []int{1180, 590} {
-				api, s, tt := newTabletTest(t, 1180, 820)
+				api, s, tt := newTabletSketch(t, 1180, 820)
 				s.navigate(env.Settings, d.tab)
 				resize(tt, 1180, 4000)
 				click(t, tt, i18n.T("配置…"))
@@ -281,7 +287,7 @@ func TestTabletForms(t *testing.T) {
 
 		// A choice in such a dialog opens over it, not as a page behind it.
 		t.Run("dialog choice", func(t *testing.T) {
-			api, s, tt := newTabletTest(t, 1180, 820)
+			api, s, tt := newTabletSketch(t, 1180, 820)
 			s.navigate(env.Settings, "sync")
 			resize(tt, 1180, 4000)
 			click(t, tt, i18n.T("配置…"))
@@ -301,7 +307,7 @@ func TestTabletForms(t *testing.T) {
 		// The other way: a phone's page for the passphrase, a tablet's
 		// dialog, the page again, and one step back closes it for good.
 		t.Run("passphrase page", func(t *testing.T) {
-			api, s, tt := newTabletTest(t, 590, 820)
+			api, s, tt := newTabletSketch(t, 590, 820)
 			if err := api.SetConfigSync(model.SyncFolder, "/d", ""); err != nil {
 				t.Fatal(err)
 			}
@@ -330,7 +336,7 @@ func TestTabletForms(t *testing.T) {
 		})
 
 		t.Run("confirm", func(t *testing.T) {
-			_, s, tt := newTabletTest(t, 1180, 820)
+			_, s, tt := newTabletSketch(t, 1180, 820)
 			s.ask("放弃修改？", "一", "放弃", true, nil)
 			tt.Frame()
 			each(tt, s, func(where string) {
@@ -341,7 +347,7 @@ func TestTabletForms(t *testing.T) {
 		})
 
 		t.Run("scroll", func(t *testing.T) {
-			_, s, tt := newTabletTest(t, 1180, 820)
+			_, s, tt := newTabletSketch(t, 1180, 820)
 			s.navigate(env.Settings, "advanced")
 			settlePhone(tt)
 			first := i18n.T("留空即使用内核默认值。")
@@ -399,7 +405,7 @@ func TestTabletWebDAVTestsWhatWasTyped(t *testing.T) {
 		}
 		s := New(api, Options{Mobile: true})
 		t.Cleanup(s.Close)
-		tt := ui.NewTester(s.View, 1180, 820)
+		tt := newSketchTester(t, s.View, 1180, 820)
 		s.navigate(env.Settings, "sync")
 		resize(tt, 1180, 4000)
 		click(t, tt, i18n.T("配置…"))
@@ -440,9 +446,9 @@ func TestTabletWebDAVTestsWhatWasTyped(t *testing.T) {
 	}
 	noTest := func(t *testing.T, tt *ui.Tester, api *slowSaves, when string) {
 		t.Helper()
-		for range 30 {
+		for range 10 {
 			tt.Frame()
-			time.Sleep(time.Millisecond)
+			time.Sleep(3 * time.Millisecond)
 		}
 		select {
 		case w := <-api.tested:
@@ -456,6 +462,7 @@ func TestTabletWebDAVTestsWhatWasTyped(t *testing.T) {
 			b, ok := tt.AccessByRole(ui.RoleButton, i18n.T("测试连接"))
 			return ok && !b.Disabled
 		})
+		settleToast(tt) // what it says
 	}
 	tests := func(t *testing.T, tt *ui.Tester, api *slowSaves) (got model.WebDAVSettings) {
 		t.Helper()
@@ -634,7 +641,7 @@ func TestTabletBack(t *testing.T) {
 		for _, size := range [][2]int{{1180, 820}, {820, 1180}} {
 			_, s, _ := newTabletTest(t, size[0], size[1])
 			left := 0 // the presses the shell does not take: the system's
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := newSketchTester(t, func(c *ui.Context) {
 				s.View(c)
 				if c.Shortcut(0, ui.KeyBack) {
 					left++
@@ -766,7 +773,7 @@ func TestTabletHidesDesktopOnly(t *testing.T) {
 		} else {
 			banned = append(slices.Clone(banned), "应用更新")
 		}
-		api, s, tt := newTabletTest(t, 1180, 820)
+		api, s, tt := newTabletSketch(t, 1180, 820)
 		api.SetPendingRecovery(true) // no system proxy to recover: no prompt
 		// Both on, as a config synced from a desktop may leave them.
 		if err := api.SetSystemProxy(true); err != nil {
@@ -850,7 +857,7 @@ func TestTabletHidesDesktopOnly(t *testing.T) {
 // TestTabletVPNSwitch: 概览's switch is the VPN's, and starts and stops the
 // core that runs in it.
 func TestTabletVPNSwitch(t *testing.T) {
-	api, _, tt := newTabletTest(t, 1180, 820)
+	api, _, tt := newTabletSketch(t, 1180, 820)
 	for _, step := range []struct {
 		label string
 		want  model.CoreState
@@ -880,7 +887,7 @@ func TestTabletLeakHasNoTUNLink(t *testing.T) {
 			t.Fatal(err)
 		}
 		for range 3 {
-			tt.Advance(time.Second)
+			pass(tt, time.Second)
 			tt.Frame()
 		}
 		texts := tt.Texts()
@@ -906,7 +913,7 @@ func TestTabletLeakHasNoTUNLink(t *testing.T) {
 // tablet is on its tab, also those that show only in some states.
 func TestTabletSearchLeadsToSettings(t *testing.T) {
 	mobileLooks(t, func(t *testing.T) {
-		api, s, tt := newTabletTest(t, 1180, 4000) // all of a tab
+		api, s, tt := newTabletSketch(t, 1180, 4000) // all of a tab
 		withUpdate(s, &fakeAppUpdate{version: "9.9.9"}, nil)
 		index := settings.SearchIndexFor(true)
 		seen := map[settings.SearchEntry]bool{}
@@ -962,7 +969,7 @@ func TestTabletSearchLeadsToSettings(t *testing.T) {
 func TestTabletSourceFits(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
-		_, s, tt := newTabletTest(t, 744, 1133)
+		_, s, tt := newTabletSketch(t, 744, 1133)
 		i18n.SetLang(lang)
 		for tab, label := range map[string]string{"dns": "DNS 设置来源", "sniffer": "嗅探设置来源"} {
 			s.navigate(env.Settings, tab)
@@ -987,7 +994,7 @@ func TestTabletRail(t *testing.T) {
 			names = slices.DeleteFunc(names, func(n string) bool { return n == "抓包" })
 		}
 		for _, sz := range [][2]int{{820, 1180}, {744, 1133}} {
-			api, s, tt := newTabletTest(t, sz[0], sz[1])
+			api, s, tt := newTabletSketch(t, sz[0], sz[1])
 			api.Tick()
 			withUpdate(s, &fakeAppUpdate{version: "9.9.9"}, nil).CheckAppUpdate(true, nil)
 			tt.Frame()
@@ -1046,7 +1053,7 @@ func TestTabletRailCount(t *testing.T) {
 			n     int
 			shown string
 		}{{7, "7"}, {99, "99"}, {128, "99+"}, {1234, "99+"}} {
-			api, s, tt := newTabletTest(t, 820, 1180)
+			api, s, tt := newTabletSketch(t, 820, 1180)
 			s.api = &manyConns{Fake: api, n: tc.n}
 			tt.SetPreferences(ui.Preferences{TextScale: scale})
 			settlePhone(tt)
@@ -1111,7 +1118,7 @@ func TestTabletNavWidths(t *testing.T) {
 func TestTabletAndroidAppProxy(t *testing.T) {
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
 	mobile.SetLook(mobile.Material)
-	_, s, tt := newTabletTest(t, 1180, 820)
+	_, s, tt := newTabletSketch(t, 1180, 820)
 	s.navigate(env.Settings, "proxy")
 	resize(tt, 1180, 4000)
 	click(t, tt, i18n.T("分应用代理"))

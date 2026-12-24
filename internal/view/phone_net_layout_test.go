@@ -30,7 +30,7 @@ func TestPhoneTouchTargetsNet(t *testing.T) {
 			t.Run(look.name+"-"+lang, func(t *testing.T) {
 				mobile.SetLook(look.l)
 				i18n.SetLang(lang)
-				_, s, tt := newPhoneTest(t)
+				_, s, tt := newPhoneSketch(t)
 				// Tall enough that no scroll container cuts an element.
 				tt.SetSize(360, 2400)
 
@@ -113,7 +113,7 @@ func TestPhoneDNSWithKeyboard(t *testing.T) {
 			t.Run(fmt.Sprintf("%d-%v-%s", sc.w, sc.keys, lang), func(t *testing.T) {
 				mobile.SetLook(sc.look)
 				i18n.SetLang(lang)
-				_, s, tt := newPhoneTest(t)
+				_, s, tt := newPhoneSketch(t)
 				tt.SetSize(sc.w, sc.h)
 				tt.SetInsets(sc.top, 0, 0, 0)
 				s.navigate(env.Net, "")

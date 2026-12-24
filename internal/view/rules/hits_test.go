@@ -548,6 +548,9 @@ func TestJumpLinkTouchSize(t *testing.T) {
 						} else {
 							first++
 						}
+						// No more images: fewer pixels to fill, which is slow under
+						// the race detector. The layout is in DIPs.
+						tt.SetScale(0.1)
 					}
 					if tt.ClickAt(b.X+b.W*at[0], b.Y+b.H*at[1]); p.testOpen {
 						t.Errorf("no jump from a touch at %v of %v", at, b)

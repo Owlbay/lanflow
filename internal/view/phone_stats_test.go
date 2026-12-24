@@ -15,7 +15,9 @@ import (
 
 // TestPhoneStatsProbeOnScreen: the buttons of 统计 and 检测 stay on a
 // phone's screen.
-func TestPhoneStatsProbeOnScreen(t *testing.T) {
+func TestPhoneStatsProbeOnScreen(t *testing.T) { mobileLooks(t, testPhoneStatsProbeOnScreen) }
+
+func testPhoneStatsProbeOnScreen(t *testing.T) {
 	_, s, tt := newPhoneTest(t)
 	for p, texts := range map[env.Page][]string{env.Probe: {"开始检测"}, env.Stats: {"导出…", "更多"}} {
 		s.navigate(p, "")
@@ -81,7 +83,7 @@ func TestPhoneStatsLargeTextRows(t *testing.T) {
 				i18n.SetLang(lang)
 				s := New(manyRoutesAPI{fake.NewInstant()}, Options{Mobile: true, Sync: true})
 				t.Cleanup(s.Close)
-				tt := ui.NewTester(s.View, 390, 3200)
+				tt := newSketchTester(t, s.View, 390, 3200)
 				tt.SetPreferences(ui.Preferences{TextScale: scale})
 				s.navigate(env.Stats, "")
 				settleFrames(tt)
@@ -123,7 +125,7 @@ func TestPhoneStatsProcessNames(t *testing.T) {
 	for _, w := range []int{360, 390} {
 		for _, scale := range []float32{1, 1.3, 2} {
 			t.Run(fmt.Sprintf("%d-%v", w, scale), func(t *testing.T) {
-				_, s, tt := newPhoneTest(t)
+				_, s, tt := newPhoneSketch(t)
 				tt.SetSize(w, 3200)
 				tt.SetPreferences(ui.Preferences{TextScale: scale})
 				s.navigate(env.Stats, "")
@@ -164,7 +166,7 @@ func TestPhoneStatsClearBesideToday(t *testing.T) {
 			for _, scale := range []float32{1, 1.3, 1.5, 2} {
 				t.Run(fmt.Sprintf("%s-%d-%v", lang, w, scale), func(t *testing.T) {
 					i18n.SetLang(lang)
-					_, s, tt := newPhoneTest(t)
+					_, s, tt := newPhoneSketch(t)
 					tt.SetSize(w, 3200)
 					tt.SetPreferences(ui.Preferences{TextScale: scale})
 					s.navigate(env.Stats, "")
@@ -202,7 +204,7 @@ func TestPhoneStatsChartStaysPut(t *testing.T) {
 				i18n.SetLang(lang)
 				s := New(manyRoutesAPI{fake.NewInstant()}, Options{Mobile: true, Sync: true})
 				t.Cleanup(s.Close)
-				tt := ui.NewTester(s.View, 390, 3200)
+				tt := newSketchTester(t, s.View, 390, 3200)
 				tt.SetPreferences(ui.Preferences{TextScale: scale})
 				s.navigate(env.Stats, "")
 				settleFrames(tt)
@@ -253,7 +255,7 @@ func TestStatsResetAsksWithCancel(t *testing.T) {
 	api := fake.NewInstant()
 	s := New(api, Options{Sync: true})
 	t.Cleanup(s.Close)
-	tt := ui.NewTester(s.View, DefaultWidth, DefaultHeight)
+	tt := newSketchTester(t, s.View, DefaultWidth, DefaultHeight)
 	s.navigate(env.Stats, "")
 	settleFrames(tt)
 	click(t, tt, i18n.T("更多"))
@@ -277,7 +279,7 @@ func TestStatsResetAsksWithCancel(t *testing.T) {
 // that has no room for them beside its name end at the row's end.
 func TestPhoneStatsRowFigures(t *testing.T) {
 	for _, order := range []string{"按上传排序", "按最近活动排序"} {
-		_, s, tt := newPhoneTest(t)
+		_, s, tt := newPhoneSketch(t)
 		tt.SetSize(360, 2400)
 		s.navigate(env.Stats, "")
 		settleFrames(tt)

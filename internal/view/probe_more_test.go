@@ -129,8 +129,9 @@ func showCheckSettings(m moreSample, scrolls int) func(*testing.T, *fake.Fake, *
 		m.show(t, api, s)
 		tt.Frame()
 		openCheckSettings(t, s, tt)
+		w, _ := windowSize(tt)
 		for range scrolls {
-			tt.Scroll(float32(tt.Image().Bounds().Dx())/2, 400, 0, 400)
+			tt.Scroll(w/2, 400, 0, 400)
 			settlePhone(tt)
 		}
 	}
@@ -223,7 +224,7 @@ func TestCheckSettingsClear(t *testing.T) {
 		if phone {
 			width = 390 // wider is a tablet's
 		}
-		tt := ui.NewTester(s.View, width, 1600)
+		tt := newSketchTester(t, s.View, width, 2000)
 		s.navigate(env.Probe, "")
 		tt.Frame()
 		api.ShowHistory(probeNode, fake.HistorySteady)
@@ -245,7 +246,7 @@ func TestCheckSettingsClear(t *testing.T) {
 		}
 		if phone { // back, and leaving the page, close it
 			for range 4 { // the toast, over the top bar on iOS, leaves
-				tt.Advance(5 * time.Second)
+				pass(tt, 5*time.Second)
 				tt.Frame()
 			}
 			click(t, tt, "返回")
@@ -457,7 +458,7 @@ func TestProbeAsks(t *testing.T) {
 			setChecks(t, api, allChecks)
 			s := New(api, Options{Mac: true, Sync: true})
 			t.Cleanup(s.Close)
-			tt := ui.NewTester(s.View, w, MinHeight)
+			tt := newSketchTester(t, s.View, w, MinHeight)
 			s.navigate(env.Probe, "")
 			for _, state := range []fake.ProbeSample{fake.ProbeNotRun, fake.ProbeOneAddress} {
 				api.ShowProbe(probeNode, state)
@@ -595,7 +596,7 @@ func TestProbeTurnOnKeepsFocus(t *testing.T) {
 				api := &asking{Fake: fake.NewInstant()}
 				s := New(api, Options{Mac: true, Sync: true})
 				t.Cleanup(s.Close)
-				tt := ui.NewTester(s.View, MinWidth, MinHeight)
+				tt := newSketchTester(t, s.View, MinWidth, MinHeight)
 				set := api.Settings()
 				set.Probe = model.ProbeSettings{}
 				if err := api.SaveSettings(set); err != nil {
