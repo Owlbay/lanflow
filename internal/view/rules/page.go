@@ -62,7 +62,7 @@ type Page struct {
 	highlightUntil     time.Time
 	pendingPhoneJump   int
 
-	// 测试… dialog
+	// 测试地址 dialog
 	testOpen bool
 	testHost string
 
@@ -560,7 +560,7 @@ func (p *Page) filterSegment(c *ui.Context) ui.Element {
 }
 
 func (p *Page) testButton(running bool) env.Btn {
-	return env.Btn{Icon: "filter", Label: i18n.T("测试…"), Disabled: !running, OnClick: func() { p.testOpen = true }}
+	return env.Btn{Icon: "filter", Label: i18n.T("测试地址"), Disabled: !running, OnClick: func() { p.testOpen = true }}
 }
 
 func (p *Page) addButton() *env.Btn {

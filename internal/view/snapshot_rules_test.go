@@ -17,7 +17,7 @@ var rulesSnapshots = []snapshot{
 		click(t, tt, i18n.T("添加规则"))
 	}},
 	{name: "rules-test", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		click(t, tt, i18n.T("测试…"))
+		click(t, tt, i18n.T("测试地址"))
 	}},
 	{name: "rules-sets", page: env.Rules, prep: clickSegment("规则集")},
 	{name: "rules-custom", page: env.Rules, prep: clickSegment("自定义")},
@@ -36,7 +36,7 @@ var rulesSnapshots = []snapshot{
 		deleteRule(t, tt, "openai.com")
 	}},
 	{name: "rules-tested", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		click(t, tt, i18n.T("测试…"))
+		click(t, tt, i18n.T("测试地址"))
 		tt.Type("www.google.com")
 		click(t, tt, i18n.T("测试"))
 	}},

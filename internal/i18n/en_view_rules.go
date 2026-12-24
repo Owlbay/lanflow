@@ -15,7 +15,7 @@ func init() {
 			"搜索规则":    "Search rules",
 			"自定义":     "Custom",
 			"规则来源":    "Rule source",
-			"测试…":     "Test…",
+			"测试地址":    "Test Address",
 			"自定义规则":   "Custom Rules",
 			"优先于订阅规则": "Before subscription rules",
 			"还没有自定义规则。也可以在连接页从一条连接添加。": "No custom rules yet. You can also add one from a connection on the Connections page.",

@@ -164,7 +164,7 @@ func TestUndoDeleteRule(t *testing.T) {
 			api, _, tt, custom := open(t)
 			at := slices.IndexFunc(custom, func(r model.CustomRule) bool { return r.Payload == "openai.com" })
 			deleteRule(t, tt, "openai.com")
-			click(t, tt, i18n.T("测试…"))
+			click(t, tt, i18n.T("测试地址"))
 			pass(tt, time.Second)
 			tt.Type("openai.com")
 			tt.Key(0, ui.KeyEnter) // on a phone the note of the deletion is over 测试

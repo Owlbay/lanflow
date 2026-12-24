@@ -276,7 +276,7 @@ func TestTestDialogAndMenu(t *testing.T) {
 	e, r := testEnv(f)
 	p := New(e)
 	tt := newTester(p, 1000, 800)
-	if err := tt.Click("测试…"); err != nil {
+	if err := tt.Click("测试地址"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("www.google.com")
@@ -1131,7 +1131,7 @@ func TestTestResultJumpAndQuickAddUI(t *testing.T) {
 	p.onlyDisabled = true
 	tt.Frame()
 
-	if err := tt.Click("测试…"); err != nil {
+	if err := tt.Click("测试地址"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("www.google.com")
@@ -1164,7 +1164,7 @@ func TestTestResultJumpAndQuickAddUI(t *testing.T) {
 	}
 
 	// Re-open test dialog and click 添加自定义规则.
-	if err := tt.Click("测试…"); err != nil {
+	if err := tt.Click("测试地址"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("添加自定义规则"); err != nil {

@@ -49,7 +49,7 @@ type phoneItem struct {
 // PhonePrimary is the top bar's primary button.
 func (p *Page) PhonePrimary() *env.Btn { return p.addButton() }
 
-// PhoneActions are the top bar's: the search, 测试… and ⋯ with which rules to
+// PhoneActions are the top bar's: the search, 测试地址 and ⋯ with which rules to
 // list, and in what order.
 func (p *Page) PhoneActions(c *ui.Context) {
 	e := p.e

@@ -225,7 +225,7 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 	c.frame("rule form", tt)
 	click(t, tt, i18n.T("取消"))
 	tt.Frame()
-	click(t, tt, i18n.T("测试…"))
+	click(t, tt, i18n.T("测试地址"))
 	c.frame("rule test dialog", tt)
 
 	// Connections: the detail panel.
