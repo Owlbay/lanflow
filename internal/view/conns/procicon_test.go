@@ -19,7 +19,7 @@ func TestProcessIconsInList(t *testing.T) {
 	f := fake.NewInstant()
 	e, _ := testEnv(f)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 700)
+	tt := ui.NewTester(p.View, 1060, 700)
 	if !tt.HasText("Safari") {
 		t.Fatalf("process column missing: %q", tt.Texts())
 	}
@@ -30,7 +30,7 @@ func TestProcessIconsInList(t *testing.T) {
 	e2, _ := testEnv(f)
 	e2.API = noIcons{f}
 	p2 := New(e2)
-	tt2 := ui.NewTester(p2.View, 1000, 700)
+	tt2 := ui.NewTester(p2.View, 1060, 700)
 	if !tt2.HasText("Safari") {
 		t.Fatalf("process column missing without icons: %q", tt2.Texts())
 	}
@@ -49,7 +49,7 @@ func TestProcessIconsInTopology(t *testing.T) {
 			e.API = noIcons{f}
 		}
 		p := New(e)
-		tt := ui.NewTester(p.View, 1000, 700)
+		tt := ui.NewTester(p.View, 1060, 700)
 		if err := tt.Click("拓扑"); err != nil {
 			t.Fatal(err)
 		}

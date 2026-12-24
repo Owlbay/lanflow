@@ -131,7 +131,8 @@ func TestColumnsFitNarrowPage(t *testing.T) {
 			want    []string
 		}{
 			{env.FormDesktop, 1400, 1140, all},
-			{env.FormDesktop, 1000, 740, []string{"host", "process", "chain", "down", "up", "total", "dur", "close"}},
+			{env.FormDesktop, 1060, 800, []string{"host", "process", "chain", "down", "up", "total", "dur", "close"}},
+			{env.FormDesktop, 1000, 740, []string{"host", "chain", "down", "up", "total", "dur", "close"}},
 			// 1180 less the sidebar: 规则 would leave 主机 a few letters.
 			{env.FormTablet, 1180, 918, []string{"host", "process", "chain", "down", "up", "total", "dur", "close"}},
 			// 744 less the rail and the page's margins.
@@ -145,12 +146,15 @@ func TestColumnsFitNarrowPage(t *testing.T) {
 			tt.Frame()
 			got := shown(p)
 			// English titles and figures may need one more left out.
-			ok := slices.Equal(got, tc.want) || lang == i18n.EN && tc.form == env.FormDesktop && tc.w == 1000 && !slices.Contains(got, "rule")
+			ok := slices.Equal(got, tc.want) || lang == i18n.EN && tc.form == env.FormDesktop && tc.w < 1100 && !slices.Contains(got, "rule")
 			if !ok {
 				t.Errorf("%s %v: columns %v, want %v", lang, tc.w, got, tc.want)
 			}
 			if host := p.cols[0]; tc.w == 1180 && host.MinWidth < hostWidth {
 				t.Errorf("%s %v: 主机 has %v", lang, tc.w, host.MinWidth)
+			}
+			if host := p.cols[0]; tc.form == env.FormDesktop && host.MinWidth < hostLeast {
+				t.Errorf("%s %v: 主机 has %v, less than %v", lang, tc.w, host.MinWidth, hostLeast)
 			}
 			if w := colsWidth(p.cols); w > tc.room {
 				t.Errorf("%s %v: columns take %v, the table has %v", lang, tc.w, w, tc.room)
@@ -174,9 +178,9 @@ func TestShowHiddenNarrowColumn(t *testing.T) {
 	f := fake.NewInstant()
 	e, _ := testEnv(f)
 	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 700)
-	if shows(p, "rule") {
-		t.Fatalf("规则 shows at the minimum window: %q", tt.Texts())
+	tt := ui.NewTester(p.View, 1060, 700)
+	if shows(p, "rule") || !shows(p, "process") {
+		t.Fatalf("规则 shows, or 进程 does not, in a narrow window: %q", tt.Texts())
 	}
 	if err := tt.RightClick("主机"); err != nil {
 		t.Fatal(err)

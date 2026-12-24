@@ -171,7 +171,8 @@ var widened = []string{"host", "process", "chain", "rule"}
 // other columns get more than their least.
 const hostWidth = 180
 
-// hostLeast is what 主机 keeps on a tablet before 出口 shows the groups.
+// hostLeast is what 主机 keeps on a computer before other columns go, and on a
+// tablet before 出口 shows the groups.
 const hostLeast = 160
 
 // widestFigures are the widest texts of the figures' columns.
@@ -181,7 +182,7 @@ var widestFigures = map[string]string{"down": "1011.3 KB/s", "up": "1011.3 KB/s"
 // enough for its title in the language shown (colwidth.Fit) and for its
 // figures, the texts as wide as there is room for, and, while the user has
 // chosen none, without the first of autoHidden that do not fit at their
-// narrowest, or, for 规则, leave 主机 less than hostWidth. It is read again
+// narrowest, or leave 主机 too little (hostWidth, hostLeast). It is read again
 // only after a change of the settings, language, theme, text size or room.
 func (p *Page) visibleColumns(c *ui.Context, room float32) []ui.TableColumn {
 	t := c.Theme()
@@ -246,7 +247,9 @@ func (p *Page) visibleColumns(c *ui.Context, room float32) []ui.TableColumn {
 			}
 			spare := room - colsWidth(cols)
 			// 规则 goes as soon as 主机 cannot have what it wants beside it.
-			tight := !chosen && drop == 0 && spare < hostWidth-compactWidths["host"]
+			// On a computer 进程 and 时长 go too where 主机 has not hostLeast.
+			tight := !chosen && drop == 0 && spare < hostWidth-compactWidths["host"] ||
+				!chosen && drop < len(autoHidden) && env.FormOf(c) == env.FormDesktop && spare < hostLeast-compactWidths["host"]
 			if spare >= 0 && !tight {
 				widen(cols, exitFirst(cols, spare, p.exitWant))
 				return cols
