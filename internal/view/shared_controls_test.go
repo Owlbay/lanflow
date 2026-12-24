@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -267,16 +268,17 @@ func TestFieldsLinesFocus(t *testing.T) {
 			at.open(t, api, s, tt)
 			tt.Frame()
 			pass(tt, time.Second)
-			// edge is what is drawn over the middle of a field's top.
+			// edge is what is drawn over the middle of a field's top, which is
+			// at the pixel nearest to where the fonts put it.
 			edge := func(name string) (out [5]ui.Color) {
 				t.Helper()
 				a, ok := tt.AccessByRole(ui.RoleTextField, i18n.T(name))
 				if !ok || a.Bounds.Y < 2 || a.Bounds.Y > 770 {
 					t.Fatalf("%s: %q is not in the window: %v", at.name, name, a.Bounds)
 				}
-				img := drawn(tt)
+				img, top := drawn(tt), float32(math.Round(float64(a.Bounds.Y)))
 				for i := range out {
-					out[i] = pixel(img, a.Bounds.X+a.Bounds.W/2, a.Bounds.Y-2+float32(i))
+					out[i] = pixel(img, a.Bounds.X+a.Bounds.W/2, top-2+float32(i))
 				}
 				return out
 			}

@@ -3,11 +3,14 @@ package view
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"regexp"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mobile"
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/view/env"
@@ -28,10 +31,7 @@ func limes(img *image.RGBA) (n int, at image.Point) {
 	b := img.Bounds()
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		for x := b.Min.X; x < b.Max.X; x++ {
-			px := img.RGBAAt(x, y)
-			r, g, b := int(px.R), int(px.G), int(px.B)
-			// Hues of 69° to 87°, but for near grays.
-			if g > r && r > b && g-b >= 40 && 100*(g-r) >= 15*(g-b) && 100*(g-r) <= 45*(g-b) {
+			if lime(img.RGBAAt(x, y)) {
 				if n == 0 {
 					at = image.Pt(x, y)
 				}
@@ -42,6 +42,78 @@ func limes(img *image.RGBA) (n int, at image.Point) {
 	return n, at
 }
 
+func lime(px color.RGBA) bool {
+	r, g, b := int(px.R), int(px.G), int(px.B)
+	// Hues of 69° to 87°, but for near grays.
+	return g > r && r > b && g-b >= 40 && 100*(g-r) >= 15*(g-b) && 100*(g-r) <= 45*(g-b)
+}
+
+// closeLimes is limes without the edges of letters, which mix such a hue of
+// other colors, all over a page where the system smooths text with ClearType.
+// Drawn at four pixels a DIP what has the accent, be it a line or a letter, is
+// at least three wide and high somewhere, and those edges are not. n counts
+// squares of three by three; at is in DIPs.
+func closeLimes(tt *ui.Tester) (n int, at image.Point) {
+	const scale, side = 4, 3
+	tt.SetScale(scale)
+	defer tt.SetScale(1)
+	img := tt.Image()
+	b := img.Bounds()
+	above, row := make([]int, b.Dx()+1), make([]int, b.Dx()+1) // the side of the largest square that ends there
+	for y := range b.Dy() {
+		for x := range b.Dx() {
+			row[x+1] = 0
+			if !lime(img.RGBAAt(x, y)) {
+				continue
+			}
+			row[x+1] = min(row[x], above[x], above[x+1]) + 1
+			if row[x+1] >= side {
+				if n == 0 {
+					at = image.Pt(x/scale, y/scale)
+				}
+				n++
+			}
+		}
+		above, row = row, above
+	}
+	return n, at
+}
+
+// clearType reports whether text here has edges in color.
+var clearType = sync.OnceValue(func() bool {
+	img := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Background(ui.Hex("#FFFFFF")).Children(func() { ui.Text(c, "lili").TextColor(ui.Hex("#000000")) })
+	}, 60, 40).Image()
+	for i := 0; i < len(img.Pix); i += 4 {
+		if img.Pix[i] != img.Pix[i+1] || img.Pix[i+1] != img.Pix[i+2] {
+			return true
+		}
+	}
+	return false
+})
+
+// TestCloseLimes: a line of one DIP and the smallest text in the accent are
+// seen, on any system, and text in other colors is not.
+func TestCloseLimes(t *testing.T) {
+	lime, ink := limeAccent[0], ui.Hex("#1D1D1F")
+	for _, tc := range []struct {
+		name string
+		draw func(c *ui.Context)
+		seen bool
+	}{
+		{"a line", func(c *ui.Context) { ui.Box(c).Size(20, 1).Background(lime) }, true},
+		{"text", func(c *ui.Context) { ui.Text(c, "lili 节点").FontSize(11).TextColor(lime) }, true},
+		{"text of another color", func(c *ui.Context) { ui.Text(c, "lili 节点 WMX").FontSize(11).TextColor(ink) }, false},
+	} {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Padding(10).Background(ui.Hex("#FFFFFF")).Children(func() { tc.draw(c) })
+		}, 200, 60)
+		if n, at := closeLimes(tt); (n > 0) != tc.seen {
+			t.Errorf("%s: %d squares, from %v on", tc.name, n, at)
+		}
+	}
+}
+
 // plainAPI has no programs' icons, which are of any color.
 type plainAPI struct{ *fake.Fake }
 
@@ -50,6 +122,8 @@ func (plainAPI) ProcessIcon(string) []byte { return nil }
 // TestAccentLeavesNothingBehind: once the accent changes, while the app runs,
 // nothing on any page is in the one before.
 func TestAccentLeavesNothingBehind(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	mobile.SetLook(mobile.Cupertino)
 	type place struct {
 		page env.Page
 		arg  string
@@ -74,7 +148,11 @@ func TestAccentLeavesNothingBehind(t *testing.T) {
 						tt.Frame()
 						pass(tt, time.Second)
 						tt.Frame()
-						return limes(tt.Image())
+						n, at := limes(tt.Image())
+						if n > 0 && clearType() {
+							n, at = closeLimes(tt)
+						}
+						return n, at
 					}
 					defer env.TryAccent("lime", limeAccent, limeAccent)()
 					s := New(plainAPI{fake.NewInstant()}, form.opts)
@@ -104,6 +182,8 @@ func TestAccentLeavesNothingOver(t *testing.T) {
 	if raceEnabled {
 		t.Skip("many whole windows; TestAccentLeavesNothingBehind runs the same code")
 	}
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	mobile.SetLook(mobile.Cupertino)
 	over := regexp.MustCompile(`dialog-|menu|palette|toast-|-add$|-new$|-edit|-export$|-test$|more$|capture-detail|capture-editor|conns-detail`)
 	frame := func(tt *ui.Tester) *image.RGBA {
 		tt.Frame()
@@ -115,11 +195,19 @@ func TestAccentLeavesNothingOver(t *testing.T) {
 	change := func(t *testing.T, open func(t *testing.T) *ui.Tester) (before int) {
 		defer env.TryAccent("lime", limeAccent, limeAccent)()
 		tt := open(t)
-		before, _ = limes(frame(tt))
+		if before, _ = limes(frame(tt)); before > 0 && clearType() {
+			before, _ = closeLimes(tt)
+		}
 		defer env.TryAccent("cyan", cyanAccent, cyanAccent)()
 		if n, at := limes(frame(tt)); n > 0 {
 			// The edge of a letter may mix such a color of others.
-			if own, _ := limes(frame(open(t))); n > own {
+			own := 0
+			if clearType() {
+				n, at = closeLimes(tt)
+			} else {
+				own, _ = limes(frame(open(t)))
+			}
+			if n > own {
 				t.Errorf("%d pixels of the accent before are left, from %v on, of %d", n-own, at, before)
 			}
 		}

@@ -2,7 +2,6 @@ package logs
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -43,7 +42,9 @@ func TestSharedFilesDropped(t *testing.T) {
 				if ask := e.SaveDialog; fail {
 					e.SaveDialog = func(o mygo.SaveDialogOptions) (string, error) {
 						path, err := ask(o)
-						_ = os.Chmod(filepath.Dir(path), 0o500) // nothing can be written there
+						if err == nil { // one there that cannot be written, on Windows neither
+							err = os.WriteFile(path, nil, 0o400)
+						}
 						return path, err
 					}
 				}

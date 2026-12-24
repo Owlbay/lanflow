@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 	"time"
+	_ "unsafe" // for go:linkname
 
 	"github.com/egoist/mygo/ui"
 
@@ -78,7 +79,23 @@ func covered(im *image.RGBA, x, y0, y1 int) (top, bottom int) {
 	return top, bottom
 }
 
+// menusReachUnavailable is MyGo's: whether the keys move onto an item that
+// cannot be chosen too. They do on Windows, as in its own menus.
+//
+//go:linkname menusReachUnavailable github.com/egoist/mygo/ui.menusReachUnavailable
+var menusReachUnavailable bool
+
 func TestMenuKeyboard(t *testing.T) {
+	defer func(was bool) { menusReachUnavailable = was }(menusReachUnavailable)
+	for _, windows := range []bool{false, true} {
+		t.Run(map[bool]string{false: "macOS and Linux", true: "Windows"}[windows], func(t *testing.T) {
+			menusReachUnavailable = windows
+			testMenuKeyboard(t, windows)
+		})
+	}
+}
+
+func testMenuKeyboard(t *testing.T, windows bool) {
 	m := newMenuTest(env.FormDesktop, false, false, ui.Preferences{})
 	tt := m.tt
 	tt.Key(0, ui.KeyTab)
@@ -98,18 +115,41 @@ func TestMenuKeyboard(t *testing.T) {
 		}
 	}
 	// Opened by the keyboard it starts on its first item; ↓ passes over the
-	// disabled one, and round.
-	for _, tc := range []struct {
+	// disabled one, or stops at it, and round.
+	type choice struct {
 		keys []ui.Key
 		want string
-	}{
+	}
+	choices := []choice{
 		{nil, "编辑…"},
 		{[]ui.Key{ui.KeyDown}, "复制链接"},
 		{[]ui.Key{ui.KeyDown, ui.KeyDown}, "删除"},
 		{[]ui.Key{ui.KeyDown, ui.KeyDown, ui.KeyDown}, "编辑…"},
 		{[]ui.Key{ui.KeyUp}, "删除"},
 		{[]ui.Key{ui.KeyUp, ui.KeyUp}, "复制链接"},
-	} {
+	}
+	if windows {
+		choices = []choice{
+			{nil, "编辑…"},
+			{[]ui.Key{ui.KeyDown}, "复制链接"},
+			{[]ui.Key{ui.KeyDown, ui.KeyDown, ui.KeyDown}, "删除"},
+			{[]ui.Key{ui.KeyDown, ui.KeyDown, ui.KeyDown, ui.KeyDown}, "编辑…"},
+			{[]ui.Key{ui.KeyUp}, "删除"},
+			{[]ui.Key{ui.KeyUp, ui.KeyUp, ui.KeyUp}, "复制链接"},
+		}
+		// At the disabled one Enter chooses nothing, and the menu stays.
+		open()
+		tt.Key(0, ui.KeyDown)
+		tt.Key(0, ui.KeyDown)
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		if m.picked != "" || tt.Menu() == nil {
+			t.Errorf("Enter on 停用 chose %q, menu %q", m.picked, tt.Menu())
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+	}
+	for _, tc := range choices {
 		open()
 		for _, k := range tc.keys {
 			tt.Key(0, k)

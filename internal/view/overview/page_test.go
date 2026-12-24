@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mobile"
 
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
@@ -216,7 +217,8 @@ func TestCardsOpenPages(t *testing.T) {
 	}
 }
 
-// TestCopyTerminalCommand: the command is under ⋯, on a computer only.
+// TestCopyTerminalCommand: the command is under ⋯, on a computer only. An
+// Android tablet has no ⋯: the core goes with the VPN's switch there.
 func TestCopyTerminalCommand(t *testing.T) {
 	f := fake.NewInstant()
 	e, r := testEnv(f)
@@ -234,9 +236,16 @@ func TestCopyTerminalCommand(t *testing.T) {
 	if len(r.toasts) != 1 || r.toasts[0] != "已复制" {
 		t.Errorf("toasts %q", r.toasts)
 	}
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
 	e, _ = testEnv(f)
 	e.SetForm(env.FormTablet)
 	tt = ui.NewTester(envtest.Themed(env.FormTablet, New(e).View), 966, 780)
+	mobile.SetLook(mobile.Material)
+	tt.Frame()
+	if _, ok := tt.Access("更多"); ok {
+		t.Errorf("an Android tablet has ⋯: %q", tt.Texts())
+	}
+	mobile.SetLook(mobile.Cupertino)
 	tt.Frame()
 	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)

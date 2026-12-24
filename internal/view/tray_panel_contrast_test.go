@@ -1,6 +1,8 @@
 package view
 
 import (
+	"image/color"
+	"math"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -46,15 +48,19 @@ func TestTraySelectedGroupOutline(t *testing.T) {
 	tt.Frame()
 	line := env.TokensFor(false, true).Outline
 	name := api.Proxies().Groups[0].Name
-	// The middle of the top edge of the control named name.
+	// top is the middle of the top edge of b, which is at the pixel nearest to
+	// where the fonts put it.
+	top := func(b ui.Rect) color.RGBA {
+		return tt.Image().RGBAAt(int(b.X+b.W/2), int(math.Round(float64(b.Y))))
+	}
+	// check looks at the control named name.
 	check := func(what string) {
 		t.Helper()
 		a, ok := tt.Access(name)
 		if !ok {
 			t.Fatalf("no %s of %q", what, name)
 		}
-		b := a.Bounds
-		if px := tt.Image().RGBAAt(int(b.X+b.W/2), int(b.Y)); px.R != line.R || px.G != line.G || px.B != line.B {
+		if px := top(a.Bounds); px.R != line.R || px.G != line.G || px.B != line.B {
 			t.Errorf("no outline around the chosen %s: %v", what, px)
 		}
 	}
@@ -73,8 +79,8 @@ func TestTraySelectedGroupOutline(t *testing.T) {
 	if len(rows) == 0 {
 		t.Fatal("no row")
 	}
-	b := rows[len(rows)-1].Bounds // the pill comes before it
-	if px := tt.Image().RGBAAt(int(b.X+b.W/2), int(b.Y)); px.R != line.R || px.G != line.G || px.B != line.B {
+	// The pill comes before it.
+	if px := top(rows[len(rows)-1].Bounds); px.R != line.R || px.G != line.G || px.B != line.B {
 		t.Errorf("no outline around the chosen row: %v", px)
 	}
 }

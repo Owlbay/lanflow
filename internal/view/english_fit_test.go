@@ -152,9 +152,11 @@ func TestEnglishAggregateFlow(t *testing.T) {
 
 // TestEnglishCaptureWhole: while HTTPS is decrypted the sidebar draws the name
 // of 抓包 as before, whether it is the page shown or not. 解密中 is beside it
-// where there is room, and a dot where there is none.
+// where there is room, and a dot where there is none. The tablets are iPads:
+// Android has no 抓包.
 func TestEnglishCaptureWhole(t *testing.T) {
 	inEnglish(t)
+	mobile.SetLook(mobile.Cupertino) // which inEnglish takes back
 	for _, c := range []struct {
 		name string
 		lang string

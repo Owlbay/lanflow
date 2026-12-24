@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mobile"
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/view/env"
@@ -56,9 +57,17 @@ func TestOpenEntryRevealsRow(t *testing.T) {
 
 // TestSearchAcrossTabs: 搜索设置 lists what has the words in every tab, and a
 // result opens its tab at the setting; with none it says so, and the field's
-// clear button brings the tab back.
+// clear button brings the tab back. Android has neither the port nor who may
+// use it (platforms).
 func TestSearchAcrossTabs(t *testing.T) {
-	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	for _, dev := range []struct {
+		form env.Form
+		look mobile.Look
+	}{{env.FormDesktop, mobile.Automatic}, {env.FormTablet, mobile.Cupertino}, {env.FormPhone, mobile.Cupertino},
+		{env.FormTablet, mobile.Material}, {env.FormPhone, mobile.Material}} {
+		mobile.SetLook(dev.look)
+		form, android := dev.form, dev.look == mobile.Material
 		phone := form == env.FormPhone
 		e, _ := testEnv(fake.NewInstant())
 		e.Mobile, e.Phone = form != env.FormDesktop, phone
@@ -83,8 +92,8 @@ func TestSearchAcrossTabs(t *testing.T) {
 		}
 
 		find("代理")
-		if !tt.HasText("代理端口") || !tt.HasText("代理认证") { // of 代理 and 高级
-			t.Fatalf("form %v: 代理 finds %q", form, tt.Texts())
+		if !tt.HasText("测速地址") || tt.HasText("代理端口") == android || tt.HasText("代理认证") == android { // of 代理 and 高级
+			t.Fatalf("form %v, Android %v: 代理 finds %q", form, android, tt.Texts())
 		}
 		clearSearch(t, tt)
 

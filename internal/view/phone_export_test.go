@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mobile"
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/view/env"
@@ -26,7 +27,9 @@ func (exportAPI) ExportLanflowPack(path, _ string, _ bool) error {
 
 // TestMobileExports: every export a phone or a tablet shows, tapped as a user
 // does, hands its file to the system and says its name.
-func TestMobileExports(t *testing.T) {
+func TestMobileExports(t *testing.T) { mobileLooks(t, testMobileExports) }
+
+func testMobileExports(t *testing.T) {
 	// Not there: a phone has no 导出 CSV, and a page of its own for the data
 	// pack (databundle_phone.go), which a tablet does not have.
 	const none = "-"
@@ -50,7 +53,10 @@ func TestMobileExports(t *testing.T) {
 		confirm    string // what a phone taps next, or none
 		tablet     string // what a tablet taps next
 	}{
-		{"settings", "lanflow.yaml", env.Settings, "general", func(t *testing.T, tt *ui.Tester) { click(t, tt, "导出…") }, "导出…", "选择位置并导出…"},
+		{"settings", "lanflow.yaml", env.Settings, "general", func(t *testing.T, tt *ui.Tester) {
+			scrollTo(t, tt, "导出…") // Android has more rows above it
+			click(t, tt, "导出…")
+		}, "导出…", "选择位置并导出…"},
 		{"connections", "lanflow-connections.csv", env.Conns, "", more("导出 CSV…"), none, ""},
 		{"HAR", "lanflow-capture.har", env.Capture, "", more("导出 HAR（不含正文）"), "", ""},
 		{"root", "lanflow-ca.pem", env.Capture, "", more("导出根证书…"), "", ""},
@@ -72,7 +78,7 @@ func TestMobileExports(t *testing.T) {
 			w, h    int
 			confirm string
 		}{{"phone", 390, 844, x.confirm}, {"tablet", 1180, 820, x.tablet}} {
-			if d.confirm == none {
+			if d.confirm == none || x.page == env.Capture && mobile.Current() == mobile.Material { // Android has no 抓包
 				continue
 			}
 			t.Run(x.name+" "+d.name, func(t *testing.T) {

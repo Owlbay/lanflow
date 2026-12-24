@@ -295,11 +295,34 @@ func (w *lookWin) shows(lc lookCase, dark bool, prepare func(ref *lookWin)) {
 	prepare(ref)
 	ref.run(400 * time.Millisecond)
 	w.run(400 * time.Millisecond)
-	if bad, box := differ(w.shot(), ref.shot(), nil); bad > 0 {
-		saveShot(w.T, "got", w.shot())
-		saveShot(w.T, "want", ref.shot())
+	got, want := w.shot(), ref.shot()
+	bad, box := differ(got, want, nil)
+	if bad > 0 && nearly(got, want) {
+		// Redrawing only what changed may round a color the other way. Drawn
+		// whole, both are the same.
+		for _, x := range []*lookWin{w, ref} {
+			x.tt.SetScale(2 * x.scale)
+			x.tt.SetScale(x.scale)
+		}
+		got, want = w.shot(), ref.shot()
+		bad, box = differ(got, want, nil)
+	}
+	if bad > 0 {
+		saveShot(w.T, "got", got)
+		saveShot(w.T, "want", want)
 		w.Errorf("dark=%v: %d pixels are not as drawn in it, in %v", dark, bad, box)
 	}
+}
+
+// nearly reports whether no channel of a pixel is more than one step of 255
+// apart in a and b, which are of one size.
+func nearly(a, b *image.RGBA) bool {
+	for i, v := range a.Pix {
+		if w := b.Pix[i]; max(v, w)-min(v, w) > 1 {
+			return false
+		}
+	}
+	return true
 }
 
 // differ counts the pixels in, or all, that a and b do not share.

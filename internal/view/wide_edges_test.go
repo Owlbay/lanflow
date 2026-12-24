@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mobile"
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
@@ -165,8 +166,11 @@ func TestNarrowFactsWhole(t *testing.T) {
 
 // TestCapturePathsTell: 抓包 on a tablet held upright has the paths beside
 // their hosts, 大小 giving way to them; beside the detail one of which only
-// its ends would be left is not shown.
+// its ends would be left is not shown. The tablets are iPads: Android has no
+// 抓包.
 func TestCapturePathsTell(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	mobile.SetLook(mobile.Cupertino)
 	const path = "/oauth/token"
 	for _, size := range [][2]int{{820, 1180}, {744, 1133}, {1180, 820}} {
 		_, s, tt := newTabletTest(t, size[0], size[1])

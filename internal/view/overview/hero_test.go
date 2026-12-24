@@ -91,8 +91,11 @@ func tapSwitch(t *testing.T, tt *ui.Tester, name string) {
 }
 
 // TestConnectStates: each state of specs/ui-redesign §8.1 has its words, its
-// dot and its place of the switch, and a tap while connecting calls it off.
+// dot and its place of the switch, and a tap while connecting calls it off. The
+// tablet is an iPad (TestAndroidTabletHasNoCapture).
 func TestConnectStates(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	mobile.SetLook(mobile.Cupertino)
 	for _, tc := range []struct {
 		name   string
 		status func(st *model.Status)
@@ -369,8 +372,11 @@ func TestTUNHelper(t *testing.T) {
 }
 
 // TestTabletSwitches: 嗅探 is a setting; 抓包 decrypts, once its page set up
-// what that needs.
+// what that needs. That is on an iPad: Android has no 抓包
+// (TestAndroidTabletHasNoCapture).
 func TestTabletSwitches(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	mobile.SetLook(mobile.Cupertino)
 	api, _, r, _, tt := newConn(t, env.FormTablet)
 	was := api.Settings().Sniffer.Enable
 	tapSwitch(t, tt, "嗅探")
