@@ -172,7 +172,7 @@ func (kit) Mark(c *ui.Context, kind string) {
 			p.StrokePolyline([][2]float32{{x - 2.25, y - 2.25}, {x + 2.25, y + 2.25}}, 1.5, on)
 			p.StrokePolyline([][2]float32{{x + 2.25, y - 2.25}, {x - 2.25, y + 2.25}}, 1.5, on)
 		default:
-			p.Stroke(disc(12), col.Alpha(0.7), 6, 1)
+			p.Stroke(disc(12), col.Alpha(env.FadeMark), 6, 1)
 		}
 	})
 }

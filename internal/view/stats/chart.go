@@ -256,7 +256,7 @@ func (p *Page) legend(c *ui.Context, pal *routePalette, series []model.StatsPoin
 		item.Children(func() {
 			dot := ui.Box(c).Size(8, 8).Shrink(0).Radius(env.RadiusFull).Background(seg.color)
 			if val <= 0 {
-				dot.Opacity(0.45) // the words stay readable
+				dot.Opacity(env.FadeNone) // the words stay readable
 			}
 			env.OneLine(c, env.Text(c, env.TextCaption, name)).TextColor(k.Muted).Shrink(1).MinWidth(0)
 			// Room for "100%", so that no share moves what follows.
@@ -348,7 +348,7 @@ func (p *Page) drawBars(c *ui.Context, plot ui.Element, pal *routePalette, st mo
 					for _, seg := range bars[i] {
 						col := seg.color
 						if at >= 0 && at != i {
-							col = col.Alpha(0.35).Over(k.Card) // opaque: the parts overlap
+							col = col.Alpha(env.FadeOthers).Over(k.Card) // opaque: the parts overlap
 						}
 						ph := full * float32(float64(seg.val)/float64(totals[i]))
 						y -= ph

@@ -308,19 +308,8 @@ func (p *Page) cell(c *ui.Context, r row, cols []ui.TableColumn, col int, line, 
 	if line {
 		box.DrawOver(func(p *ui.Painter, r ui.Rect) { p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 1}, k.Hair, 0) })
 	}
-	if k.OutlineWidth > 0 && chosen {
-		// The outline of the chosen row, each cell its part.
-		box.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-			line := k.OutlineWidth
-			pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: line}, k.Outline, 0)
-			pt.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - line, W: r.W, H: line}, k.Outline, 0)
-			if col == 0 {
-				pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: line, H: r.H}, k.Outline, 0)
-			}
-			if col == len(cols)-1 {
-				pt.Fill(ui.Rect{X: r.X + r.W - line, Y: r.Y, W: line, H: r.H}, k.Outline, 0)
-			}
-		})
+	if chosen {
+		env.ChosenCell(c, box, 0, col == 0, col == len(cols)-1)
 	}
 	// What the core passes over is in the muted color, not faded.
 	ink := ruleInk(k, r)

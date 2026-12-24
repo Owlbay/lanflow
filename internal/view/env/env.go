@@ -337,7 +337,7 @@ func (basic) Header(c *ui.Context, title, subtitle string, tools func()) {
 	ui.Row(c).Gap(8).Padding(12).Children(func() {
 		Text(c, TextTitle, title)
 		if subtitle != "" {
-			ui.Text(c, subtitle).TextColor(c.Theme().TextMuted)
+			ui.Text(c, subtitle).TextColor(Tokens(c).Muted)
 		}
 		ui.Spacer(c)
 		if tools != nil {
@@ -365,7 +365,7 @@ func (basic) Row(c *ui.Context, label, desc string, control func()) {
 func (basic) Empty(c *ui.Context, icon, title, desc string, actions func()) {
 	ui.Column(c).Fill().Center().Gap(8).Children(func() {
 		Text(c, TextSection, title)
-		ui.Text(c, desc).TextColor(c.Theme().TextMuted)
+		ui.Text(c, desc).TextColor(Tokens(c).Muted)
 		if actions != nil {
 			ui.Row(c).Gap(8).Children(actions)
 		}

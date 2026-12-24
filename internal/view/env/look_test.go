@@ -29,7 +29,7 @@ func TestApplyThemeAs(t *testing.T) {
 		as := &env.Look{Accent: "", Dark: true}
 		var k *env.TokenSet
 		var got env.Look
-		var status ui.Color
+		var other ui.Color
 		tt := ui.NewTesterWith(func(c *ui.Context) {
 			if as != nil {
 				env.ApplyThemeAs(c, env.FormPhone, *as)
@@ -37,19 +37,19 @@ func TestApplyThemeAs(t *testing.T) {
 				env.ApplyTheme(c, env.FormPhone)
 			}
 			k, got = env.Tokens(c), env.LookOf(c)
-			status = env.StatusText(c.Theme(), c.Theme().Accent)
+			other = env.RouteOther(c.Theme())
 			env.Button(c, env.Btn{Label: "连接"})
 		}, 200, 100, ui.TesterOptions{Preferences: ui.Preferences{HighContrast: high}})
 		tt.Frame()
 		if got != *as || k.Accent != ui.Hex("#2F69F2") || k == env.TokensFor(true, high) {
 			t.Errorf("high=%v: the look is %+v with accent %v, want the default's dark one", high, got, k.Accent)
 		}
-		if status != k.AccentText || !shows(tt.Image(), k.Accent) || !shows(tt.Image(), k.Bg) {
-			t.Errorf("high=%v: status text %v, or the picture, is not of the look asked for", high, status)
+		if other != k.Other || !shows(tt.Image(), k.Accent) || !shows(tt.Image(), k.Bg) {
+			t.Errorf("high=%v: the color of 其他节点 %v, or the picture, is not of the look asked for", high, other)
 		}
 		as = nil
 		tt.Frame()
-		if want := (env.Look{Accent: "odd"}); got != want || k != env.TokensFor(false, high) || k.Accent != odd[0] || status != odd[2] {
+		if want := (env.Look{Accent: "odd"}); got != want || k != env.TokensFor(false, high) || k.Accent != odd[0] || other != k.Other {
 			t.Errorf("high=%v: afterwards the look is %+v with accent %v, want %+v", high, got, k.Accent, want)
 		}
 		if !shows(tt.Image(), odd[0]) {

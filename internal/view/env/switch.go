@@ -60,7 +60,7 @@ func (s SwitchState) look(k *TokenSet) switchLook {
 	case SwitchOn:
 		return switchLook{1, k.Accent}
 	}
-	return switchLook{0.5, k.Accent.Alpha(0.75)}
+	return switchLook{0.5, k.Accent.Alpha(fadeTurning)}
 }
 
 // switchMotion is a switch on its way from a look to that of its state.

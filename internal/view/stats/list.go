@@ -147,7 +147,7 @@ func (p *Page) row(c *ui.Context, pal *routePalette, r row, first, last bool) {
 		ui.Row(c).Gap(10).GapY(2).Wrap().AlignItems(ui.Center).Children(func() {
 			icon := func() {
 				if dims[p.dim] == model.StatsProcess && r.Key != "" && r.Key != model.StatsOtherKey {
-					p.icons.Draw(c, c.Theme(), r.Detail, procicon.Size)
+					p.icons.Draw(c, env.Tokens(c).Muted, r.Detail, procicon.Size)
 				}
 			}
 			// Enlarged text wraps: the detail takes a line of its own and the
@@ -233,7 +233,7 @@ func (p *Page) row(c *ui.Context, pal *routePalette, r row, first, last bool) {
 // at it, as DIRECT and REJECT are.
 func exitColor(t *ui.Theme, pal *routePalette, key string) (ui.Color, bool) {
 	if key == "" || key == model.StatsOtherKey {
-		return ui.Color{}, false
+		return ui.Transparent, false
 	}
 	node := key
 	if _, after, ok := strings.Cut(key, "/"); ok {
@@ -245,7 +245,7 @@ func exitColor(t *ui.Theme, pal *routePalette, key string) (ui.Color, bool) {
 	if i := pal.Slot(node); i >= 0 {
 		return pal.entries[i].color, true
 	}
-	return ui.Color{}, false
+	return ui.Transparent, false
 }
 
 // rowDetails is all of a row's figures in one line.

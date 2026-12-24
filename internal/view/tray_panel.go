@@ -248,7 +248,7 @@ func (p *trayPanel) View(c *ui.Context) {
 func (p *trayPanel) card(c *ui.Context) ui.Element {
 	el := env.Card(c)
 	if c.Vibrancy() {
-		el.Background(env.Tokens(c).Card.Alpha(0.74))
+		el.Background(env.Tokens(c).Card.Alpha(env.FadeMaterial))
 	}
 	return el
 }

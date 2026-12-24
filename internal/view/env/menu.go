@@ -117,8 +117,8 @@ func menuItem(c *ui.Context, it ui.Element) {
 func menuTheme(c *ui.Context) (restore func()) {
 	t, k := c.Theme(), Tokens(c)
 	saved := *t
-	t.Accent, t.AccentText = k.Hover.Over(k.Card), k.Text
-	t.SurfaceHover = t.Accent
+	hover := k.Hover.Over(k.Card)
+	t.Accent, t.AccentText, t.SurfaceHover = hover, k.Text, hover
 	t.Danger = k.BadText
 	t.Border = k.Hair
 	return func() { *t = saved }

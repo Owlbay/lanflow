@@ -57,7 +57,7 @@ func RouteColorsFor(t *ui.Theme, exits []model.ExitRoute, nodes ...string) map[s
 				return col, true
 			}
 		}
-		return ui.Color{}, false
+		return ui.Transparent, false
 	}
 	add := func(node string, exit bool) {
 		key, _, special := CanonicalRoute(node)

@@ -64,8 +64,8 @@ func SVGInk(s *ui.SVG, edge int) (ink [2]Ink) {
 	return ink
 }
 
-// contrast is the WCAG contrast of two opaque colors.
-func contrast(a, b ui.Color) float64 {
+// Contrast is the WCAG contrast of two opaque colors.
+func Contrast(a, b ui.Color) float64 {
 	lum := func(c ui.Color) float64 {
 		lin := func(v uint8) float64 {
 			x := float64(v) / 255
@@ -92,7 +92,7 @@ func OnGround(c *ui.Context, ink [2]Ink, under, text ui.Color, size float32, dra
 	if c.Theme().Dark {
 		i = 1
 	}
-	if !ink[i].Mono || contrast(ink[i].Color, under) >= 3 {
+	if !ink[i].Mono || Contrast(ink[i].Color, under) >= 3 {
 		draw()
 		return
 	}

@@ -270,7 +270,7 @@ func (p *trayPanel) toggleTile(c *ui.Context, key, icon, label, tip, note string
 		}
 	}
 	if disabled {
-		btn.Opacity(0.55)
+		btn.Opacity(env.FadeDisabled)
 	} else if btn.Hovered() {
 		btn.Draw(func(p *ui.Painter, r ui.Rect) { p.Fill(r, tk.Hover, s.FieldRadius) })
 	}

@@ -168,14 +168,13 @@ func (s *Shell) showDetail(text string) {
 // dialogs draws the confirmation, the invalid-config alert, the update
 // notes dialog and the recovery dialog.
 func (s *Shell) dialogs(c *ui.Context, st model.Status) {
-	t := c.Theme()
-	k := s.env.Kit
+	tk, k := env.Tokens(c), s.env.Kit
 	s.confirmDialog(c)
 	if s.detail != nil {
 		d := s.detail
 		env.Dialog(c, &s.detailOpen, env.DialogOptions{
 			Title: d.title, Width: 480, Expanded: &s.detailBig,
-			Icon: func() { ui.Box(c).TextColor(t.Danger).Children(func() { k.Icon(c, "warn", 18) }) },
+			Icon: func() { ui.Box(c).TextColor(tk.Bad).Children(func() { k.Icon(c, "warn", 18) }) },
 		}, func() {
 			env.LongText(c, d.text, false).Grow(1)
 		}, func() {
@@ -195,7 +194,7 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 		n := s.invalid
 		env.Dialog(c, &s.invalidOpen, env.DialogOptions{
 			Title: firstNonEmpty(n.Title, i18n.T("配置无法使用")), Width: 460, Expanded: &s.invalidBig,
-			Icon: func() { ui.Box(c).TextColor(t.Warning).Children(func() { k.Icon(c, "warn", 18) }) },
+			Icon: func() { ui.Box(c).TextColor(tk.Warn).Children(func() { k.Icon(c, "warn", 18) }) },
 		}, func() {
 			env.Text(c, env.TextBody, s.invalidBody(n)).Shrink(0)
 			if n.Detail != "" {
@@ -246,7 +245,7 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 		}
 		if env.Alert(c, &s.recovery, env.AlertOptions{
 			Title:  i18n.T("系统代理未恢复"),
-			Icon:   func() { ui.Box(c).TextColor(t.Warning).Children(func() { k.Icon(c, "warn", 18) }) },
+			Icon:   func() { ui.Box(c).TextColor(tk.Warn).Children(func() { k.Icon(c, "warn", 18) }) },
 			Body:   i18n.Tf("上次未正常退出，系统代理仍指向 127.0.0.1:%d，部分应用可能无法联网。", port),
 			OK:     i18n.T("恢复为关闭"),
 			Cancel: i18n.T("保持开启并启动内核"), OnCancel: func() { resolve(false) },

@@ -89,10 +89,10 @@ func TestDrawAndPaint(t *testing.T) {
 	c := New(api)
 	painted := 0
 	tt := ui.NewTester(func(ctx *ui.Context) {
-		th := ctx.Theme()
+		muted := ctx.Theme().TextMuted
 		ui.Column(ctx).Children(func() {
-			c.Draw(ctx, th, "/Applications/A.app", Size)
-			c.Draw(ctx, th, "/usr/bin/curl", Size)
+			c.Draw(ctx, muted, "/Applications/A.app", Size)
+			c.Draw(ctx, muted, "/usr/bin/curl", Size)
 			ui.Text(ctx, "after")
 			ui.Box(ctx).Size(40, 40).Draw(func(pt *ui.Painter, r ui.Rect) {
 				c.Paint(pt, "/Applications/A.app", ui.Rect{X: r.X, Y: r.Y, W: Size, H: Size})

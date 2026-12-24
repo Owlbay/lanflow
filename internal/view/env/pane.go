@@ -84,7 +84,7 @@ func (e *Env) PaneSize(key string, v *float32) {
 // panel this frame, between MinDetailWidth and what leaves the list
 // MinListWidth in the window.
 func DetailEdge(c *ui.Context, w *float32, def float32) float32 {
-	t := c.Theme()
+	k := Tokens(c)
 	cur := *w
 	if cur <= 0 {
 		cur = def
@@ -103,7 +103,7 @@ func DetailEdge(c *ui.Context, w *float32, def float32) float32 {
 	hot := edge.Hovered() || edge.Pressed()
 	edge.Draw(func(p *ui.Painter, r ui.Rect) {
 		if hot {
-			p.Fill(ui.Rect{X: r.X + r.W/2 - 1, Y: r.Y, W: 2, H: r.H}, t.Accent, 0)
+			p.Fill(ui.Rect{X: r.X + r.W/2 - 1, Y: r.Y, W: 2, H: r.H}, k.Accent, 0)
 		}
 	})
 	if *w <= 0 {

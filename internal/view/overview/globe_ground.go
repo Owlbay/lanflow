@@ -20,10 +20,8 @@ import (
 // opaque lines, which the GPU draws as plain segments.
 
 const (
-	// rimWidth is the band of light around the globe, rimAlpha how much of
-	// its color shows.
+	// rimWidth is the band of light around the globe.
 	rimWidth = 5.0
-	rimAlpha = 0.45
 	gridLine = 0.75
 	// The ground fades into the card from fadeFrom to fadeTo down the box.
 	fadeFrom, fadeTo = 0.55, 0.96
@@ -86,11 +84,12 @@ func (gr *ground) draw(pt *ui.Painter, b *globeBuffers, r ui.Rect, g globeProj, 
 			if k.OutlineWidth > 0 {
 				cp.StrokePath(path, k.OutlineWidth*s, k.Outline)
 			}
-			cp.StrokePath(visibleCircle(&b.path, gp.cx, gp.cy, gp.R+rimWidth*s/2, cr, clipMargin*s), rimWidth*s, k.Rim.Alpha(rimAlpha))
+			cp.StrokePath(visibleCircle(&b.path, gp.cx, gp.cy, gp.R+rimWidth*s/2, cr, clipMargin*s), rimWidth*s, k.Rim.Alpha(env.FadeRim))
 			// Only a globe that goes on below the box fades.
 			if below := (gp.cy + gp.R - cr.H) / cr.H; below > 0 {
+				fade := min(1, 4*below)
 				cp.FillGradient(cr, ui.LinearGradient{
-					From: k.Card.Alpha(0), To: k.Card.Alpha(min(1, 4*below)), Angle: 180, Start: fadeFrom, End: fadeTo,
+					From: k.Card.Alpha(0), To: k.Card.Alpha(fade), Angle: 180, Start: fadeFrom, End: fadeTo,
 				}, 0)
 			}
 		})
@@ -102,13 +101,6 @@ func (gr *ground) draw(pt *ui.Painter, b *globeBuffers, r ui.Rect, g globeProj, 
 // draws it anew.
 func (gr *ground) release() {
 	gr.cv, gr.valid = nil, false
-}
-
-// over blends src over dst (straight alpha) and returns the opaque result.
-func over(dst, src ui.Color) ui.Color {
-	a := float32(src.A) / 255
-	mix := func(d, s uint8) uint8 { return uint8(float32(d)*(1-a) + float32(s)*a + 0.5) }
-	return ui.Color{R: mix(dst.R, src.R), G: mix(dst.G, src.G), B: mix(dst.B, src.B), A: 255}
 }
 
 // landPath sets p to the land on the front of the globe g, within view.

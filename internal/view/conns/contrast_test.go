@@ -28,10 +28,10 @@ func TestTopologyHoverKeepsText(t *testing.T) {
 		tp := &topology{}
 		tp.hover.node, tp.hover.link = node, -1
 		tt := ui.NewTester(envtest.Themed(env.FormDesktop, func(c *ui.Context) {
-			theme, k := c.Theme(), env.Tokens(c)
+			k := env.Tokens(c)
 			ui.Box(c).Size(1100, 500).Background(k.Card).Draw(func(pt *ui.Painter, r ui.Rect) {
 				nodes, links, _ := tp.smooth(g, time.Time{}, true)
-				tp.draw(pt, r, theme, k, nil, topoText{13, 11}, g, nodes, links)
+				tp.draw(pt, r, k, nil, topoText{13, 11}, g, nodes, links)
 			})
 		}), 1100, 500)
 		tt.Frame()
@@ -64,7 +64,7 @@ func TestLegibleAlpha(t *testing.T) {
 		tp.hover.node, tp.hover.link = -1, -1
 		var main ui.Color
 		tt := ui.NewTester(envtest.Themed(env.FormDesktop, func(c *ui.Context) {
-			theme, k := c.Theme(), env.Tokens(c)
+			k := env.Tokens(c)
 			colors := map[string]ui.Color{}
 			for _, r := range g.Routes {
 				key, _, _ := env.CanonicalRoute(r)
@@ -73,7 +73,7 @@ func TestLegibleAlpha(t *testing.T) {
 			main = k.Main.Alpha(legibleAlpha(k.Main, k.Card, 0.3)).Over(k.Card)
 			ui.Box(c).Size(1100, 500).Background(k.Card).Draw(func(pt *ui.Painter, r ui.Rect) {
 				nodes, links, _ := tp.smooth(g, time.Time{}, true)
-				tp.draw(pt, r, theme, k, colors, topoText{13, 11}, g, nodes, links)
+				tp.draw(pt, r, k, colors, topoText{13, 11}, g, nodes, links)
 			})
 		}), 1100, 500)
 		tt.SetPreferences(ui.Preferences{HighContrast: contrast})

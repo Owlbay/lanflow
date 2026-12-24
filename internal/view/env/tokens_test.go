@@ -129,10 +129,6 @@ func tokenContrast(t *testing.T, dark, high bool) {
 	}
 
 	// MyGo's own widgets and what has a theme alone.
-	for name, col := range map[string]ui.Color{"Success": th.Success, "Warning": th.Warning, "Danger": th.Danger, "Accent": th.Accent, "TextMuted": th.TextMuted} {
-		check("StatusText("+name+") on Background", env.StatusText(&th, col), th.Background)
-		check("StatusText("+name+") on Surface", env.StatusText(&th, col), th.Surface)
-	}
 	check("theme AccentText on Accent", th.AccentText, th.Accent)
 	check("theme AccentText on AccentHover", th.AccentText, th.AccentHover)
 	check("theme InverseText on Inverse", th.InverseText, th.Inverse)

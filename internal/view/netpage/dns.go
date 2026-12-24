@@ -97,7 +97,7 @@ func (p *Page) dnsAnswer(c *ui.Context, res *model.DNSResult, errText string) {
 	z := env.Sizes(c)
 	switch {
 	case errText != "":
-		env.Text(c, env.TextCaption, errText).TextColor(env.Tokens(c).BadText).Padding(6, z.CardPad, 12, z.CardPad)
+		env.ErrorText(c, errText).Padding(6, z.CardPad, 12, z.CardPad)
 	case res != nil:
 		p.dnsResult(c, *res)
 	}

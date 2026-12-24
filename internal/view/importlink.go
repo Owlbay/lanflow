@@ -67,7 +67,7 @@ func (s *Shell) dropOverlay(c *ui.Context) {
 	k := env.Tokens(c)
 	ui.Overlay(c, func() {
 		ui.Column(c).Absolute().Left(12).Top(12).Right(12).Bottom(12).Center().Gap(6).Radius(env.Sizes(c).CardRadius).
-			Border(2, k.Accent).BorderStyle(ui.BorderDashed).Background(k.Bg.Alpha(0.88)).PassThrough().Children(func() {
+			Border(2, k.Accent).BorderStyle(ui.BorderDashed).Background(k.Bg.Alpha(env.FadeDrop)).PassThrough().Children(func() {
 			ui.Box(c).TextColor(k.AccentText).Children(func() { s.env.Kit.Icon(c, "down", 28) })
 			env.Text(c, env.TextSection, i18n.T("松开以导入"))
 			env.Text(c, env.TextCaption, i18n.T("支持 .yaml / .yml 文件")).TextColor(k.Muted)

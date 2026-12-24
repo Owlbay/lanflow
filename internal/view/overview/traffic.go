@@ -160,7 +160,7 @@ func (p *Page) drawHours(chart ui.Element, pal *env.RoutePalette, bars [dayHours
 						col = pal.Entries[i].Color
 					}
 					if at >= 0 && at != h {
-						col = col.Alpha(0.35).Over(k.Card) // opaque: the parts overlap
+						col = col.Alpha(env.FadeOthers).Over(k.Card) // opaque: the parts overlap
 					}
 					ph := full * float32(float64(v)/float64(b.total()))
 					y -= ph

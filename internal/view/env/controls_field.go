@@ -36,13 +36,14 @@ func SearchBox(c *ui.Context, value *string, placeholder string) ui.Element {
 	// the field is painted. The two callbacks must run in pairs: neither may
 	// ask to be painted again by itself (Painter.AnimationFrame).
 	var t *ui.Theme
-	var muted ui.Color
+	var saved ui.Theme
 	f.Draw(func(p *ui.Painter, _ ui.Rect) {
 		t = p.Theme()
-		muted, t.TextMuted = t.TextMuted, k.Placeholder
+		saved = *t
+		t.TextMuted = k.Placeholder
 	})
 	return f.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		t.TextMuted = muted
+		*t = saved
 		edge(p, r)
 	})
 }

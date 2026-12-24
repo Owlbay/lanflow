@@ -149,9 +149,9 @@ func (v *curve) draw(pt *ui.Painter, r ui.Rect, col, ground ui.Color, mark int) 
 	}
 	area.LineTo(r.X+r.W, r.Y+r.H).Close()
 	if h > 0 {
-		pt.FillPath(area, col.Alpha(0.12))
+		pt.FillPath(area, col.Alpha(env.FadeArea))
 	} else {
-		col = col.Alpha(0.35)
+		col = col.Alpha(env.FadeIdle)
 	}
 	pt.StrokePath(line, width, col)
 	if mark >= 0 && mark < n {
@@ -420,8 +420,8 @@ func (p *Page) subscriptionCard(c *ui.Context) {
 				}
 				// Also beside 更新失败: an ended subscription is often why.
 				if !cur.Expire.IsZero() && time.Until(cur.Expire) < 7*24*time.Hour {
-					text, col := expiryText(cur.Expire, time.Now(), c.Theme())
-					env.Num(c, env.TextCaption, text).TextColor(env.StatusText(c.Theme(), col))
+					text, col := expiryText(cur.Expire, time.Now(), k)
+					env.Num(c, env.TextCaption, text).TextColor(col)
 				}
 			})
 			if cur.Total > 0 {

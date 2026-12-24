@@ -27,7 +27,7 @@ func CodeTheme(c *ui.Context) *editor.Theme {
 }
 
 func codeTheme(k *TokenSet, dark bool) *editor.Theme {
-	comment, unfocused := k.Nav, float32(0.07)
+	comment, unfocused := k.Nav, float32(fadeUnfocused)
 	ct := &editor.Theme{
 		Background: k.Card, Text: k.Text,
 		LineNumber: k.Placeholder, ActiveLineNumber: k.Text, // the first is also an empty editor's text
@@ -37,12 +37,12 @@ func codeTheme(k *TokenSet, dark bool) *editor.Theme {
 	}
 	if dark {
 		// The tints of a diff are stronger in the dark.
-		ct.Background, comment, unfocused = k.Bg, comment.Mix(k.Text, 0.2), 0.2
+		ct.Background, comment, unfocused = k.Bg, comment.Mix(k.Text, fadeComment), fadeUnfocusedDk
 	}
 	// What is found keeps its token's color, so the grounds are fainter than
 	// Mark, and opaque, over the active line. Over them come Occurrence and, on
 	// the current match while the find bar has the focus, InactiveSelection.
-	ct.Match, ct.CurrentMatch = k.Mark.Alpha(0.7).Over(ct.Background), k.AccentSoft
+	ct.Match, ct.CurrentMatch = k.Mark.Alpha(fadeFound).Over(ct.Background), k.AccentSoft
 	ct.InactiveSelection = k.Accent.Alpha(unfocused)
 	for kind := range ct.Tokens {
 		ct.Tokens[kind].Color = k.Text

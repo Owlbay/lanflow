@@ -19,19 +19,19 @@ import (
 // 电信 → 落地 洛杉矶」) or a chain (「3 跳链式代理」) is plain information in
 // the muted colour (docs/exit-map.md §4A). Path notes of a measured exit
 // only: a name-guessed relay is itself a guess.
-func pathNote(ex model.ExitInfo, t *ui.Theme) (string, ui.Color) {
+func pathNote(ex model.ExitInfo, k *env.TokenSet) (string, ui.Color) {
 	if ex.PathNote == "" {
-		return "", ui.Color{}
+		return "", ui.Transparent
 	}
 	switch {
 	case ex.Path == model.PathSuspicious:
-		return ex.PathNote, t.Warning
+		return ex.PathNote, k.WarnText
 	case ex.Source != model.LocateProbe:
-		return "", ui.Color{}
+		return "", ui.Transparent
 	case ex.Path == model.PathRelay:
-		return i18n.Tf("经中转 · %s", ex.PathNote), t.TextMuted
+		return i18n.Tf("经中转 · %s", ex.PathNote), k.Muted
 	default:
-		return ex.PathNote, t.TextMuted
+		return ex.PathNote, k.Muted
 	}
 }
 
@@ -109,8 +109,8 @@ func (p *Page) routeRow(c *ui.Context, rt route, node model.Proxy, name string) 
 				}
 			})
 			env.Num(c, env.TextCaption, sub).TextColor(k.Muted)
-			if note, col := pathNote(rt.Exit, t); note != "" {
-				env.Text(c, env.TextCaption, note).TextColor(env.StatusText(t, col))
+			if note, col := pathNote(rt.Exit, k); note != "" {
+				env.Text(c, env.TextCaption, note).TextColor(col)
 			}
 		})
 		env.Delay(c, node.Delay, node.Testing)

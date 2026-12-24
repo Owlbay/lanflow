@@ -218,7 +218,7 @@ func (p *Page) topology(c *ui.Context, active, closed []model.Connection) {
 	// moving between builds.
 	m.Draw(func(pt *ui.Painter, r ui.Rect) {
 		nodeW, linkW, moving := tp.smooth(g, pt.Now(), reduce)
-		tp.draw(pt, r, t, k, colors, sizes, g, nodeW, linkW)
+		tp.draw(pt, r, k, colors, sizes, g, nodeW, linkW)
 		if moving {
 			pt.AnimationFrameRate(topoFPS)
 		}
@@ -318,33 +318,21 @@ func (tp *topology) smooth(g *Graph, now time.Time, reduce bool) (nodes, links [
 
 // routeColor is the colour of the traffic leaving through route, as the
 // overview and the statistics give it (env.RouteColorsFor).
-func routeColor(route string, colors map[string]ui.Color, t *ui.Theme) ui.Color {
+func routeColor(route string, colors map[string]ui.Color, k *env.TokenSet) ui.Color {
 	if route != "" {
 		key, _, _ := env.CanonicalRoute(route)
 		if col, ok := colors[key]; ok {
 			return col
 		}
 	}
-	return t.TextMuted
+	return k.Muted
 }
 
 // legibleAlpha is the least alpha from a on at which col over ground is told
 // from it at 3:1; 1 where none does.
 func legibleAlpha(col, ground ui.Color, a float32) float32 {
-	lum := func(c ui.Color) float64 {
-		lin := func(v uint8) float64 {
-			x := float64(v) / 255
-			if x <= 0.04045 {
-				return x / 12.92
-			}
-			return math.Pow((x+0.055)/1.055, 2.4)
-		}
-		return 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B)
-	}
-	g := lum(ground)
 	for ; a < 1; a += 0.05 {
-		l := lum(col.Alpha(a).Over(ground))
-		if (max(l, g)+0.05)/(min(l, g)+0.05) >= 3 {
+		if procicon.Contrast(col.Alpha(a).Over(ground), ground) >= 3 {
 			return a
 		}
 	}
@@ -355,7 +343,7 @@ func legibleAlpha(col, ground ui.Color, a float32) float32 {
 type topoText struct{ label, sub float32 }
 
 // draw paints the graph in r.
-func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, k *env.TokenSet, colors map[string]ui.Color, sizes topoText, g *Graph, nodeW, linkW []float64) {
+func (tp *topology) draw(pt *ui.Painter, r ui.Rect, k *env.TokenSet, colors map[string]ui.Color, sizes topoText, g *Graph, nodeW, linkW []float64) {
 	tp.area = r
 	if r.W < 120 || r.H < 60 {
 		tp.layout = Layout{}
@@ -378,7 +366,7 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, k *env.TokenSet
 
 	// Column headers.
 	for c := Column(0); c < numColumns; c++ {
-		pt.RichText(l.ColumnX[c], r.Y+topoPad, 0, ui.Span{Text: i18n.T(columnTitles[c]), Size: sizes.label, Weight: 600, Color: t.TextMuted})
+		pt.RichText(l.ColumnX[c], r.Y+topoPad, 0, ui.Span{Text: i18n.T(columnTitles[c]), Size: sizes.label, Weight: 600, Color: k.Muted})
 	}
 	// Bands, dim ones first so lit ones draw over them.
 	for pass := 0; pass < 2; pass++ {
@@ -386,13 +374,13 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, k *env.TokenSet
 			if (pass == 0) == b.Highlight {
 				continue
 			}
-			col := routeColor(g.Links[b.Link].Route, colors, t)
-			alpha := float32(0.3)
+			col := routeColor(g.Links[b.Link].Route, colors, k)
+			alpha := float32(env.FadeBand)
 			switch {
 			case b.Highlight:
-				alpha = 0.72
+				alpha = env.FadeBandLit
 			case b.Dim:
-				alpha = 0.08
+				alpha = env.FadeBandDim
 			}
 			// Under increased contrast a band that is not faded away shows.
 			if k.OutlineWidth > 0 && !b.Dim {
@@ -404,19 +392,19 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, k *env.TokenSet
 	// Nodes and labels.
 	for _, b := range l.Boxes {
 		n := g.Nodes[b.Node]
-		col := t.Text.Alpha(0.75)
+		col := k.Text.Alpha(env.FadeBar)
 		if n.Column == ColNode {
-			col = routeColor(n.Route, colors, t)
+			col = routeColor(n.Route, colors, k)
 		}
 		if n.Other {
-			col = t.TextMuted.Alpha(0.6)
+			col = k.Muted.Alpha(env.FadeBarFolded)
 		}
-		textCol, subCol := t.Text, t.TextMuted
+		textCol, subCol := k.Text, k.Muted
 		dim := hovering && !lit[b.Node]
 		if dim {
-			col = col.Alpha(0.3) // the words are not faded
+			col = col.Alpha(env.FadeBarDim) // the words are not faded
 		} else if lit[b.Node] && b.Node == tp.hover.node {
-			pt.Fill(ui.Rect{X: b.X - 2, Y: b.Y - 2, W: b.W + 4, H: b.H + 4}, col.Alpha(0.35), 4)
+			pt.Fill(ui.Rect{X: b.X - 2, Y: b.Y - 2, W: b.W + 4, H: b.H + 4}, col.Alpha(env.FadeBarGlow), 4)
 		}
 		pt.Fill(ui.Rect{X: b.X, Y: b.Y, W: b.W, H: b.H}, col, 2)
 		maxW := labelW
@@ -459,12 +447,12 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, t *ui.Theme, k *env.TokenSet
 			hw += topoIconSize + topoLabelGap
 		}
 		if hw > 0 {
-			pt.Fill(ui.Rect{X: x - 3, Y: y - 1, W: hw + 6, H: lh + sh + 2}, k.Card.Alpha(0.72), 3)
+			pt.Fill(ui.Rect{X: x - 3, Y: y - 1, W: hw + 6, H: lh + sh + 2}, k.Card.Alpha(env.FadeHalo), 3)
 		}
 		if icon {
 			tp.icons.Paint(pt, n.Path, ui.Rect{X: x, Y: y + (lh-topoIconSize)/2, W: topoIconSize, H: topoIconSize})
 			if dim {
-				pt.Fill(ui.Rect{X: x, Y: y + (lh-topoIconSize)/2, W: topoIconSize, H: topoIconSize}, k.Card.Alpha(0.5), 0)
+				pt.Fill(ui.Rect{X: x, Y: y + (lh-topoIconSize)/2, W: topoIconSize, H: topoIconSize}, k.Card.Alpha(env.FadeIcon), 0)
 			}
 			x += topoIconSize + topoLabelGap
 		}

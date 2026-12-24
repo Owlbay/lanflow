@@ -465,14 +465,14 @@ func (p *Page) pickCore() {
 
 // expiryText is the subscription's expiry label and colour: red once
 // expired, orange within a week, muted otherwise.
-func expiryText(expire, now time.Time, t *ui.Theme) (string, ui.Color) {
+func expiryText(expire, now time.Time, k *env.TokenSet) (string, ui.Color) {
 	switch {
 	case expire.Before(now):
-		return i18n.T("已过期"), t.Danger
+		return i18n.T("已过期"), k.BadText
 	case expire.Sub(now) < 7*24*time.Hour:
-		return i18n.Tf("到期 %s", env.FmtDate(expire)), t.Warning
+		return i18n.Tf("到期 %s", env.FmtDate(expire)), k.WarnText
 	default:
-		return i18n.Tf("到期 %s", env.FmtDate(expire)), t.TextMuted
+		return i18n.Tf("到期 %s", env.FmtDate(expire)), k.Muted
 	}
 }
 

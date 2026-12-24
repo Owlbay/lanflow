@@ -5,9 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 )
 
 // TestProxyCommand: bash/zsh on macOS and Linux (a Linux user got the
@@ -66,16 +65,15 @@ func TestLerpPlaceShortestWay(t *testing.T) {
 }
 
 func TestExpiryText(t *testing.T) {
-	th := &ui.Theme{}
-	th.Danger, th.Warning, th.TextMuted = ui.Hex("#FF3B30"), ui.Hex("#FF9500"), ui.Hex("#8E8E93")
+	k := env.TokensFor(false, false)
 	now := time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)
-	if s, c := expiryText(now.Add(-time.Hour), now, th); s != "已过期" || c != th.Danger {
+	if s, c := expiryText(now.Add(-time.Hour), now, k); s != "已过期" || c != k.BadText {
 		t.Errorf("expired: %q %v", s, c)
 	}
-	if s, c := expiryText(now.Add(3*24*time.Hour), now, th); s != "到期 2026-11-12" || c != th.Warning {
+	if s, c := expiryText(now.Add(3*24*time.Hour), now, k); s != "到期 2026-11-12" || c != k.WarnText {
 		t.Errorf("soon: %q %v", s, c)
 	}
-	if s, c := expiryText(now.Add(90*24*time.Hour), now, th); s != "到期 2027-02-07" || c != th.TextMuted {
+	if s, c := expiryText(now.Add(90*24*time.Hour), now, k); s != "到期 2027-02-07" || c != k.Muted {
 		t.Errorf("later: %q %v", s, c)
 	}
 }
@@ -85,23 +83,23 @@ func TestExpiryText(t *testing.T) {
 // of a name-guessed exit is not shown (docs/design.md §5.1 名不副实提示,
 // docs/exit-map.md §4A).
 func TestPathNoteStyling(t *testing.T) {
-	th := ui.LightTheme()
-	note, col := pathNote(model.ExitInfo{Source: model.LocateProbe, Path: model.PathSuspicious, PathNote: "名称为台湾，实测出口在香港"}, th)
-	if note != "名称为台湾，实测出口在香港" || col != th.Warning {
+	k := env.TokensFor(false, false)
+	note, col := pathNote(model.ExitInfo{Source: model.LocateProbe, Path: model.PathSuspicious, PathNote: "名称为台湾，实测出口在香港"}, k)
+	if note != "名称为台湾，实测出口在香港" || col != k.WarnText {
 		t.Errorf("suspicious: %q %v", note, col)
 	}
-	note, col = pathNote(model.ExitInfo{Source: model.LocateProbe, Path: model.PathRelay, PathNote: "入口 上海 中国电信 → 落地 洛杉矶"}, th)
-	if note != "经中转 · 入口 上海 中国电信 → 落地 洛杉矶" || col != th.TextMuted {
+	note, col = pathNote(model.ExitInfo{Source: model.LocateProbe, Path: model.PathRelay, PathNote: "入口 上海 中国电信 → 落地 洛杉矶"}, k)
+	if note != "经中转 · 入口 上海 中国电信 → 落地 洛杉矶" || col != k.Muted {
 		t.Errorf("relay: %q %v", note, col)
 	}
-	note, col = pathNote(model.ExitInfo{Source: model.LocateProbe, Path: model.PathChain, PathNote: "3 跳链式代理"}, th)
-	if note != "3 跳链式代理" || col != th.TextMuted {
+	note, col = pathNote(model.ExitInfo{Source: model.LocateProbe, Path: model.PathChain, PathNote: "3 跳链式代理"}, k)
+	if note != "3 跳链式代理" || col != k.Muted {
 		t.Errorf("chain: %q %v", note, col)
 	}
-	if note, _ = pathNote(model.ExitInfo{Source: model.LocateName, Path: model.PathRelay, PathNote: "入口 上海 → 落地 香港"}, th); note != "" {
+	if note, _ = pathNote(model.ExitInfo{Source: model.LocateName, Path: model.PathRelay, PathNote: "入口 上海 → 落地 香港"}, k); note != "" {
 		t.Errorf("name-guessed relay shown: %q", note)
 	}
-	if note, _ = pathNote(model.ExitInfo{Source: model.LocateProbe, Path: model.PathDirect}, th); note != "" {
+	if note, _ = pathNote(model.ExitInfo{Source: model.LocateProbe, Path: model.PathDirect}, k); note != "" {
 		t.Errorf("empty note shown: %q", note)
 	}
 }

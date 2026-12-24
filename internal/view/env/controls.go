@@ -221,7 +221,7 @@ func sunk(dark bool, k *TokenSet) ui.Color {
 	if dark {
 		return k.Bg
 	}
-	return k.Card.Mix(k.Track, 0.5)
+	return k.Card.Mix(k.Track, fadeSunk)
 }
 
 // The square tile at the start of a row or a node's card.

@@ -197,7 +197,7 @@ func mono(c *ui.Context, s string) ui.Element {
 // checkbox is a check box a finger can hit.
 func checkbox(c *ui.Context, key string, on *bool, label string) ui.Element {
 	size, _ := env.TextStyle(c, env.TextBody)
-	return ui.Checkbox(c.Key(key), on, label).FontSize(size).MinHeight(env.Sizes(c).Control)
+	return env.Checkbox(c.Key(key), on, label).FontSize(size).MinHeight(env.Sizes(c).Control)
 }
 
 // note is a line of explanation in a detail or a dialog.

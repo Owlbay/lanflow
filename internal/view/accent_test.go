@@ -1,7 +1,9 @@
 package view
 
 import (
+	"fmt"
 	"image"
+	"regexp"
 	"testing"
 	"time"
 
@@ -9,6 +11,7 @@ import (
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/subs"
 )
 
 // The two accents of TestAccentLeavesNothingBehind, unlike any color of the
@@ -89,6 +92,93 @@ func TestAccentLeavesNothingBehind(t *testing.T) {
 			if !shown {
 				t.Errorf("%s, dark=%v: no page shows the accent: the test sees nothing", form.name, dark)
 			}
+		}
+	}
+}
+
+// TestAccentLeavesNothingOver is TestAccentLeavesNothingBehind for what lies
+// over a page, as it stays open while the accent changes, and for the tray's
+// panel.
+func TestAccentLeavesNothingOver(t *testing.T) {
+	if raceEnabled {
+		t.Skip("many whole windows; TestAccentLeavesNothingBehind runs the same code")
+	}
+	over := regexp.MustCompile(`dialog-|menu|palette|toast-|-add$|-new$|-edit|-export$|-test$|more$|capture-detail|capture-editor|conns-detail`)
+	frame := func(tt *ui.Tester) *image.RGBA {
+		tt.Frame()
+		pass(tt, time.Second)
+		tt.Frame()
+		return tt.Image()
+	}
+	// change shows open's window in the first accent, then in the second.
+	change := func(t *testing.T, open func(t *testing.T) *ui.Tester) (before int) {
+		defer env.TryAccent("lime", limeAccent, limeAccent)()
+		tt := open(t)
+		before, _ = limes(frame(tt))
+		defer env.TryAccent("cyan", cyanAccent, cyanAccent)()
+		if n, at := limes(frame(tt)); n > 0 {
+			// The edge of a letter may mix such a color of others.
+			if own, _ := limes(frame(open(t))); n > own {
+				t.Errorf("%d pixels of the accent before are left, from %v on, of %d", n-own, at, before)
+			}
+		}
+		return before
+	}
+	for _, form := range []struct {
+		name string
+		list []snapshot
+		opts Options
+		w, h int
+	}{{"desktop", snapshots, Options{Mac: true, Sync: true}, DefaultWidth, DefaultHeight}, {"phone", phoneSnapshots, Options{Mobile: true, Sync: true}, 390, 844}} {
+		for _, dark := range []bool{false, true} {
+			opened, shown := 0, 0
+			for _, sh := range form.list {
+				if sh.prep == nil || !over.MatchString(sh.name) {
+					continue
+				}
+				t.Run(fmt.Sprintf("%s %s dark=%v", form.name, sh.name, dark), func(t *testing.T) {
+					opened++
+					before := change(t, func(t *testing.T) *ui.Tester {
+						api := fake.NewInstant()
+						s := New(plainAPI{api}, form.opts)
+						t.Cleanup(s.Close)
+						s.getPage(env.Subs).(*subs.Page).SetAsync(func(fn func()) { fn() }, func() (string, bool) { return "/tmp/test-config.yaml", true })
+						tt := ui.NewTesterWith(s.View, form.w, form.h, ui.TesterOptions{Dark: dark})
+						s.navigate(sh.page, sh.arg)
+						tt.Frame()
+						sh.prep(t, api, s, tt)
+						return tt
+					})
+					if before > 0 {
+						shown++
+					}
+				})
+			}
+			if opened > 0 && shown == 0 {
+				t.Errorf("%s, dark=%v: nothing shows the accent: the test sees nothing", form.name, dark)
+			}
+		}
+	}
+	for name, prep := range map[string]func(p *trayPanel){
+		"nodes":  func(*trayPanel) {},
+		"groups": func(p *trayPanel) { p.groupView = true },
+	} {
+		for _, dark := range []bool{false, true} {
+			t.Run(fmt.Sprintf("tray %s dark=%v", name, dark), func(t *testing.T) {
+				before := change(t, func(t *testing.T) *ui.Tester {
+					api := fake.NewInstant()
+					if err := api.StartCore(); err != nil {
+						t.Fatal(err)
+					}
+					_, p, tt := newTrayPanelTester(t, api, true)
+					tt.SetDark(dark)
+					prep(p)
+					return tt
+				})
+				if before == 0 {
+					t.Error("the panel does not show the accent: the test sees nothing")
+				}
+			})
 		}
 	}
 }

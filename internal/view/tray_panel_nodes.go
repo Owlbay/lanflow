@@ -418,7 +418,7 @@ func (p *trayPanel) nodeRow(c *ui.Context, g model.ProxyGroup, n, now, fixed str
 	row := ui.Row(c.Key("tn:"+n)).Height(trayNodeRowH).Padding(4, 10).Gap(8).AlignItems(ui.Center)
 	switch {
 	case tint:
-		row.Background(tk.Accent.Alpha(0.18))
+		row.Background(tk.Accent.Alpha(env.FadeLocated))
 	case cur:
 		row.Background(tk.AccentSoft)
 	}

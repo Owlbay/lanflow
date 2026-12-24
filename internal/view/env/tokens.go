@@ -509,6 +509,53 @@ var (
 	MotionLook = ui.Animation{Duration: 450 * time.Millisecond, Ease: ui.CubicBezier(0.4, 0, 0.3, 1)}
 )
 
+// How much of a color shows where it is faded, or laid over another one.
+const (
+	FadeOthers   = 0.35 // a chart's other bars, while one is pointed at
+	FadeNone     = 0.45 // the dot of what a chart's bar has nothing of
+	FadeDisabled = 0.55 // what cannot be used now
+	FadeMark     = 0.7  // the ring of an outcome not known
+	FadeDrop     = 0.88 // the page's color over the window, while files are dragged on it
+
+	// The tray's panel.
+	FadeMaterial = 0.74 // a card over the window's material
+	FadeLocated  = 0.18 // Accent under the node in use, once shown
+
+	// OnToast under a toast's buttons.
+	FadeToastHover = 0.14
+	FadeToastPress = 0.24
+
+	// The speed curves.
+	FadeArea = 0.12 // under a curve
+	FadeIdle = 0.35 // a curve while nothing runs
+
+	// The exit map.
+	FadeRim    = 0.45 // the band of light around the globe
+	FadeStart  = 0.35 // a route where it leaves 「你」; it is solid at the exit
+	FadeRoutes = 0.15 // the other routes, while one is pointed at
+	FadeDot    = 0.35 // Text over a route's color, in the dot that runs along it
+	FadeName   = 0.5  // a place's name at the horizon, at least
+
+	// The topology.
+	FadeBand      = 0.3
+	FadeBandLit   = 0.72
+	FadeBandDim   = 0.08
+	FadeBar       = 0.75 // Text, a node's bar
+	FadeBarFolded = 0.6  // Muted, that of the folded nodes
+	FadeBarDim    = 0.3  // a bar that is not lit
+	FadeBarGlow   = 0.35 // around the bar pointed at
+	FadeHalo      = 0.72 // Card under a label
+	FadeIcon      = 0.5  // Card over an icon that is not lit
+
+	// Of env's own controls.
+	fadeTurning     = 0.75 // Accent, a switch on its way
+	fadeSunk        = 0.5  // Track in Card, a card in a dialog
+	fadeFound       = 0.7  // Mark under what the find bar finds
+	fadeComment     = 0.2  // Text in Nav, comments in the dark
+	fadeUnfocused   = 0.07 // Accent under what is chosen in an editor without the focus
+	fadeUnfocusedDk = 0.2  // and in the dark
+)
+
 // The scales these start from, or go to.
 const (
 	PressScale  = 0.96

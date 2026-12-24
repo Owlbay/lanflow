@@ -459,9 +459,9 @@ func phoneCheckRow(c *ui.Context, kit env.Kit, label string, on bool) bool {
 	hoverGround(c, row, 0)
 	row.Children(func() {
 		env.Text(c, env.TextBodyStrong, label).Grow(1).Shrink(1).MinWidth(0)
-		mark := ui.Box(c).Size(z.Icon, z.Icon).Shrink(0).TextColor(k.Accent)
+		mark := ui.Box(c).Size(z.Icon, z.Icon).Shrink(0)
 		if on {
-			mark.Children(func() { kit.Icon(c, "check", z.Icon) })
+			mark.TextColor(k.Accent).Children(func() { kit.Icon(c, "check", z.Icon) })
 		}
 	})
 	return row.Clicked()

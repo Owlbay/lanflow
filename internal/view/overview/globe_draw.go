@@ -7,6 +7,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 )
 
 // Drawing helpers of the globe: great-circle arcs sampled to screen
@@ -22,9 +23,6 @@ const (
 	arcLiftSlope = 0.24
 	arcLiftBend  = 0.35
 	arcLiftStack = 0.025
-	// arcFrom is how much of its color a route shows where it leaves 「你」; it
-	// is solid at the exit.
-	arcFrom = 0.35
 )
 
 var hidden = [2]float32{float32(math.NaN()), float32(math.NaN())}
@@ -281,7 +279,7 @@ func (a *arc) stroke(pt *ui.Painter, b *globeBuffers, width float32, col ui.Colo
 		return float32((x*dx+y*dy)/span + 0.5)
 	}
 	lo, hi := along(p0), along(p1)
-	at := func(t float32) ui.Color { return col.Alpha(alpha * (arcFrom + (1-arcFrom)*t)) }
+	at := func(t float32) ui.Color { return col.Alpha(alpha * (env.FadeStart + (1-env.FadeStart)*t)) }
 	// An end past the box, on a globe zoomed in, is a color on its way.
 	start, end := max(lo, 0), min(hi, 1)
 	pt.StrokePathGradient(&b.path, width, ui.LinearGradient{

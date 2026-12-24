@@ -624,20 +624,8 @@ func (p *Page) cell(c *ui.Context, cn model.Connection, col ui.TableColumn) {
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		pt.Fill(ui.Rect{X: r.X - pad, Y: r.Y + r.H - 1, W: r.W + 2*pad, H: 1}, k.Hair, 0)
 	})
-	if k.OutlineWidth > 0 && cn.ID == p.sel {
-		// The outline of the chosen row, each cell its part.
-		first, last := col.ID == p.cols[0].ID, col.ID == p.cols[len(p.cols)-1].ID
-		box.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-			x, w, line := r.X-pad, r.W+2*pad, k.OutlineWidth
-			pt.Fill(ui.Rect{X: x, Y: r.Y, W: w, H: line}, k.Outline, 0)
-			pt.Fill(ui.Rect{X: x, Y: r.Y + r.H - line, W: w, H: line}, k.Outline, 0)
-			if first {
-				pt.Fill(ui.Rect{X: x, Y: r.Y, W: line, H: r.H}, k.Outline, 0)
-			}
-			if last {
-				pt.Fill(ui.Rect{X: x + w - line, Y: r.Y, W: line, H: r.H}, k.Outline, 0)
-			}
-		})
+	if cn.ID == p.sel {
+		env.ChosenCell(c, box, pad, col.ID == p.cols[0].ID, col.ID == p.cols[len(p.cols)-1].ID)
 	}
 	box.Children(func() {
 		switch col.ID {

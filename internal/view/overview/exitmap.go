@@ -32,9 +32,6 @@ const (
 	// flowFresh is how long after connecting a map that comes up still shows
 	// the dots; later the connection is old news.
 	flowFresh = 10 * time.Second
-	// dimmed is how much of the other lines shows while a row of the list
-	// points at one.
-	dimmed = 0.15
 	// Markers, their edge in the card's color, and the gap to the label.
 	markRadius = 4.0
 	markEdge   = 1.5
@@ -510,7 +507,7 @@ func (fr *mapFrame) shows(group string) float32 {
 	if fr.lit == "" || fr.lit == group {
 		return 1
 	}
-	return dimmed
+	return env.FadeRoutes
 }
 
 // placeExits projects the exits and keeps their markers clear of labels.
@@ -559,7 +556,7 @@ func (p *Page) drawRoutes(fr *mapFrame) bool {
 		head := at * (1 + long)
 		if a.trace(b, head-long, head) {
 			// Darker than the line on a light map, lighter on a dark one.
-			fr.pt.StrokePath(&b.path, dotWidth, over(col, fr.k.Text.Alpha(0.35)).Alpha(shows))
+			fr.pt.StrokePath(&b.path, dotWidth, fr.k.Text.Alpha(env.FadeDot).Over(col).Alpha(shows))
 		}
 	}
 	return running
@@ -583,7 +580,7 @@ func (p *Page) drawLabels(fr *mapFrame) {
 	}
 	// A place near the horizon fades, but its name stays readable.
 	faded := func(span ui.Span, text string, vis float32) ui.Span {
-		span.Text, span.Color = text, span.Color.Alpha(0.5+0.5*vis)
+		span.Text, span.Color = text, span.Color.Alpha(env.FadeName+(1-env.FadeName)*vis)
 		return span
 	}
 	if vis > 0 {

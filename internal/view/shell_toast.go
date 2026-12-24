@@ -163,9 +163,9 @@ func toastFace(b ui.Element, k *env.TokenSet) {
 	b.Cursor(ui.CursorPointer).Center()
 	switch {
 	case b.Pressed():
-		b.Background(k.OnToast.Alpha(0.24))
+		b.Background(k.OnToast.Alpha(env.FadeToastPress))
 	case b.Hovered():
-		b.Background(k.OnToast.Alpha(0.14))
+		b.Background(k.OnToast.Alpha(env.FadeToastHover))
 	}
 }
 
