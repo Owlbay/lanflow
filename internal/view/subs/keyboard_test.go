@@ -341,3 +341,104 @@ func TestAggregateSearchLeftComposing(t *testing.T) {
 		}
 	}
 }
+
+// TestLinkLeftComposing: a link whose end was left as Pinyin was composed is
+// saved without the input method's narrow spaces, whether a button, the focus
+// leaving or Enter ends it.
+func TestLinkLeftComposing(t *testing.T) {
+	if !env.PhoneUI {
+		t.Skip("no phone interface in this build")
+	}
+	const typed, composed, want = "https://a.test/s", "u\u2006b", "https://a.test/sub"
+	for _, x := range []struct {
+		form env.Form
+		w, h int
+		keys float32
+	}{{env.FormPhone, 402, 874, 336}, {env.FormTablet, 1180, 820, 400}} {
+		for _, dialog := range []bool{true, false} { // 导入订阅, or the aggregate editor
+			for _, end := range []string{"button", "elsewhere", "enter"} {
+				t.Run(fmt.Sprintf("%v/import %v/%s", x.form, dialog, end), func(t *testing.T) {
+					api := fake.NewInstant()
+					e, _ := testEnv(api)
+					e.SetForm(x.form)
+					p, button, other := New(e), "导入", "订阅名称"
+					p.imp = importDialog{open: true, url: typed}
+					link := &p.imp.url
+					if !dialog {
+						p, button, other = NewAggregates(e), "导入澜流", "名称"
+						if x.form == env.FormTablet { // 名称 is folded away
+							other = "节点链接"
+						}
+						p.openAggregate(nil)
+						p.agg.sources[0].url, p.agg.name = typed, "我的"
+						link = &p.agg.sources[0].url
+					}
+					p.SetAsync(func(fn func()) { fn() }, nil)
+					tt := ui.NewTester(envtest.Themed(x.form, p.View), x.w, x.h)
+					step := func() {
+						for range 3 {
+							bottom := float32(20)
+							if up, _ := tt.TextInputActive(); up {
+								bottom = x.keys
+							}
+							tt.SetInsets(24, 0, bottom, 0)
+							tt.Frame()
+							tt.Advance(time.Second)
+						}
+					}
+					tap := func(role ui.Role, name string) {
+						t.Helper()
+						a, ok := tt.AccessByRole(role, name)
+						if !ok {
+							t.Fatalf("no %s: %q", name, tt.Texts())
+						}
+						x, y := a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2
+						tt.FingerDown(x, y)
+						tt.FingerUp(x, y)
+						step()
+					}
+					step()
+					tap(ui.RoleTextField, "订阅链接")
+					tt.Key(0, ui.KeyEnd)
+					tt.Compose(composed, 3)
+					step()
+					if *link != typed {
+						t.Fatalf("composing, the field holds %q", *link)
+					}
+					switch end {
+					case "button":
+						tap(ui.RoleButton, button)
+					case "elsewhere":
+						tap(ui.RoleTextField, other)
+						if *link != want {
+							t.Fatalf("left with %q", *link)
+						}
+						tap(ui.RoleButton, button)
+					case "enter":
+						tt.Type(composed) // the input method commits
+						tt.Key(0, ui.KeyEnter)
+						step()
+						if !dialog { // Enter does not submit there
+							if *link != want {
+								t.Fatalf("left with %q", *link)
+							}
+							tap(ui.RoleButton, button)
+						}
+					}
+					for _, s := range api.Subscriptions() {
+						if dialog && s.URL == want {
+							return
+						}
+						if !dialog && s.Source == model.SourceAggregate {
+							p.openAggregate(&s)
+							if p.agg.sources[0].url == want {
+								return
+							}
+						}
+					}
+					t.Errorf("not saved with the link %q: it holds %q, error %q %q", want, *link, p.imp.err, p.agg.err)
+				})
+			}
+		}
+	}
+}

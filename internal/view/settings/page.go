@@ -666,7 +666,7 @@ func selectOf(c *ui.Context, key, label, value string, options []string, set fun
 func rowInput(c *ui.Context, key string, value *string, width float32, err string) ui.Element {
 	k, z := env.Tokens(c), env.Sizes(c)
 	size, _ := env.TextStyle(c, env.TextBody)
-	in := env.Typed(c, ui.TextInput(c.Key(key), value)).Width(width*env.TextScale(c)).MaxWidthPercent(100).FontSize(size).MinHeight(z.Control).
+	in := env.Typed(c, ui.TextInput(c.Key(key), value), value).Width(width*env.TextScale(c)).MaxWidthPercent(100).FontSize(size).MinHeight(z.Control).
 		Padding(4, 12).Radius(z.FieldRadius).Border(0, ui.Transparent).Background(k.Track).PlaceholderColor(k.Placeholder).Error(err)
 	return env.FieldRing(c, in, err != "")
 }

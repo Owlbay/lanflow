@@ -1,6 +1,10 @@
 package env
 
-import "github.com/egoist/mygo/ui"
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // What an input method composes, as Pinyin before a candidate is chosen, shows
 // in the field but is not in its value until the focus leaves the field. A
@@ -17,10 +21,11 @@ type typing struct {
 	lifted    bool   // the pointer that pressed one let go, wherever
 }
 
-// typedField forgets a field that is gone.
+// typedField is a field's part of it, and forgets the field once it is gone.
 type typedField struct {
-	w  *typing
-	id uint64
+	w      *typing
+	id     uint64
+	edited bool // since DropComposed last saw to what it holds
 }
 
 func (f *typedField) Close() error {
@@ -38,11 +43,28 @@ func typingOf(c *ui.Context) *typing {
 	return ui.Local(c.Root(), key{}, func() typing { return typing{} })
 }
 
-// Typed tells SubmitButton of in, a text field of a form, and returns it.
-// Input does; a page's own ui.TextInput or ui.TextArea goes through it.
-func Typed(c *ui.Context, in ui.Element) ui.Element {
+// Typed tells SubmitButton of in, a text field of a form that edits *value, and
+// returns it. What an input method composed is in *value without its narrow
+// spaces (DropComposed), however it ends: by the button, the focus leaving or
+// Enter. Input does it; a page's own ui.TextInput goes through it.
+func Typed(c *ui.Context, in ui.Element, value *string) ui.Element { return typed(c, in, value, true) }
+
+// typed is Typed; unless all is set, a text that is only shown stays as it is,
+// as the body of a request to send again.
+func typed(c *ui.Context, in ui.Element, value *string, all bool) ui.Element {
 	w, id := typingOf(c), in.ID()
-	ui.Local(in, "typed", func() typedField { return typedField{w, id} })
+	f := ui.Local(in, "typed", func() typedField { return typedField{w: w, id: id} })
+	f.edited = f.edited || all || in.Changed()
+	if f.edited && !in.Composing() { // to change the value then would end it
+		f.edited = false
+		if text := *value; strings.Contains(text, composedSpace) {
+			DropComposed(value)
+			// The caret stays where it is in the text.
+			at := func(n int) int { return n - strings.Count(string([]rune(text)[:n]), composedSpace) }
+			anchor, caret := in.TextAnchorCaret()
+			in.SetTextSelection(at(anchor), at(caret))
+		}
+	}
 	switch on := in.Composing(); {
 	case on && !(w.composing && w.field == id):
 		w.field, w.composing = id, true

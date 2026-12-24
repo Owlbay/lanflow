@@ -284,7 +284,6 @@ func (p *Page) aggGroupMembers(c *ui.Context, g *model.AggregateGroupView) {
 	if len(g.List) > aggMemberSearch {
 		text := d.memberQ[g.Name]
 		aggInput(c, "mq", &text, i18n.T("搜索成员"), i18n.T("搜索成员"))
-		env.DropComposed(&text)
 		d.memberQ[g.Name] = text
 		q = strings.ToLower(strings.TrimSpace(text))
 	}

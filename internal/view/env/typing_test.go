@@ -275,3 +275,69 @@ func TestInputErrorShows(t *testing.T) {
 		}
 	}
 }
+
+// TestFieldsDropComposedSpaces: a form's fields hold what an input method
+// composed without its narrow spaces, and not before it is through; the caret
+// stays where it was in the text. A text of several lines that is only shown
+// keeps its own.
+func TestFieldsDropComposedSpaces(t *testing.T) {
+	for _, area := range []bool{false, true} {
+		t.Run(fmt.Sprintf("area %v", area), func(t *testing.T) {
+			text, composing := "ab", false
+			tt := ui.NewTester(envtest.Themed(env.FormPhone, func(c *ui.Context) {
+				if area {
+					composing = env.TextArea(c, &text, false, "").AutoFocus().Composing()
+				} else {
+					composing = env.Input(c, &text, "").AutoFocus().Composing()
+				}
+			}), 400, 400)
+			step := func() {
+				tt.Frame()
+				tt.Advance(time.Second)
+			}
+			step()
+			tt.Key(0, ui.KeyLeft) // between a and b
+			tt.Compose("su\u2006b", 4)
+			step()
+			if text != "ab" {
+				t.Fatalf("composing, it holds %q", text)
+			}
+			tt.Type("su\u2006b") // committed as it was, and on it goes at once
+			tt.Compose("x\u2006y", 3)
+			step()
+			step()
+			if !composing {
+				t.Fatalf("the second composition is cut short, with %q", text)
+			}
+			tt.Type("x\u2006y")
+			step()
+			if text != "asubxyb" {
+				t.Errorf("it holds %q", text)
+			}
+			tt.Type("1")
+			step()
+			if text != "asubxy1b" {
+				t.Errorf("typed after it: %q", text)
+			}
+		})
+	}
+	body := "10\u2006000"
+	tt := ui.NewTester(envtest.Themed(env.FormPhone, func(c *ui.Context) { env.TextArea(c, &body, true, "") }), 400, 400)
+	tt.Frame()
+	if body != "10\u2006000" {
+		t.Errorf("shown, the text became %q", body)
+	}
+
+	// Composing over a selection edits the text, and is not cut short by it.
+	text, composing := "10\u2006000x", false
+	tt = ui.NewTester(envtest.Themed(env.FormPhone, func(c *ui.Context) {
+		composing = env.TextArea(c, &text, false, "").AutoFocus().Composing()
+	}), 400, 400)
+	tt.Frame()
+	tt.Key(ui.Shift, ui.KeyLeft)
+	tt.Compose("ni", 2)
+	tt.Frame()
+	if !composing {
+		t.Errorf("composing over a selection is cut short: %q", text)
+	}
+}

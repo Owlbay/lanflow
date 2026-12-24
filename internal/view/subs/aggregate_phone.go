@@ -236,7 +236,6 @@ func (p *Page) phoneInput(c *ui.Context, key, label string, text *string, placeh
 // whole height takes a finger.
 func (p *Page) phoneSearch(c *ui.Context, key string, text *string, placeholder, label string) {
 	p.phoneInput(c, key, label, text, placeholder)
-	env.DropComposed(text)
 }
 
 // phoneField is a group's row of an input under its label.

@@ -54,10 +54,13 @@ func SearchBox(c *ui.Context, value *string, placeholder string) ui.Element {
 	})
 }
 
-// DropComposed takes out of *value, what a search field holds, the narrow
-// spaces an input method sets between syllables ("go o"): they stay in what is
-// left as it was composed. Call it once the field is built.
-func DropComposed(value *string) { *value = strings.ReplaceAll(*value, "\u2006", "") }
+// DropComposed takes out of *value, what a field holds, the narrow spaces an
+// input method sets between syllables ("go o"): they stay in what is left as it
+// was composed. Call it once the field is built; the fields of a form (Typed)
+// and SearchBox do by themselves.
+func DropComposed(value *string) { *value = strings.ReplaceAll(*value, composedSpace, "") }
+
+const composedSpace = "\u2006"
 
 // FieldRing draws the edge of f, a field with corners of FieldRadius: around
 // one that has the focus, or, wrong, holds what cannot be used, and under
@@ -91,7 +94,7 @@ func Input(c *ui.Context, value *string, err string) ui.Element {
 	var in, says ui.Element
 	col := ui.Column(c).Gap(6).FillWidth()
 	col.Children(func() {
-		in = Typed(c, ui.TextInput(c, value)).FontSize(size).MinHeight(s.Field).Padding(4, 14).Radius(s.FieldRadius).
+		in = Typed(c, ui.TextInput(c, value), value).FontSize(size).MinHeight(s.Field).Padding(4, 14).Radius(s.FieldRadius).
 			Border(0, ui.Transparent).Background(k.Track).PlaceholderColor(k.Placeholder).Error(err)
 		FieldRing(c, in, err != "")
 		if err != "" {
@@ -131,7 +134,7 @@ func TextArea(c *ui.Context, value *string, mono bool, err string) ui.Element {
 		level = TextCaption
 	}
 	size, _ := TextStyle(c, level)
-	in := Typed(c, ui.TextArea(c, value)).FontSize(size).Padding(8, 14).Radius(Sizes(c).FieldRadius).
+	in := typed(c, ui.TextArea(c, value), value, false).FontSize(size).Padding(8, 14).Radius(Sizes(c).FieldRadius).
 		Border(0, ui.Transparent).Background(k.Track).PlaceholderColor(k.Placeholder).Error(err)
 	if mono {
 		in.Font("monospace")
