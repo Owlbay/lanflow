@@ -20,8 +20,8 @@ func init() {
 
 			// internal/app/backup.go, webdav.go
 			"自动备份已暂停": "Automatic Backups Paused",
-			"WebDAV 服务器地址是通过配置同步或导入更改的，自动备份已暂停。请在「设置 › 备份」中确认地址无误后，点一次「测试连接」或「立即备份」，自动备份即恢复。": "The WebDAV server address was changed by configuration sync or an import, so automatic backups are paused. Check the address in Settings › Backup, then press Test Connection or Back Up Now once and automatic backups resume.",
-			"WebDAV 地址使用 http:// 时密码会以明文发送，只允许本机或局域网内的服务器；公网服务器请使用 https://。":                 "With an http:// WebDAV address the password is sent in the clear, so only servers on this machine or the local network are allowed; use https:// for a server on the internet.",
+			"WebDAV 服务器地址是通过配置同步或导入更改的，自动备份已暂停。请在「设置 › 同步 › 备份与同步」中确认地址无误后，点一次「测试连接」或「立即备份」，自动备份即恢复。": "The WebDAV server address was changed by configuration sync or an import, so automatic backups are paused. Check the address in Settings › Sync › Backup & Sync, then press Test Connection or Back Up Now once and automatic backups resume.",
+			"WebDAV 地址使用 http:// 时密码会以明文发送，只允许本机或局域网内的服务器；公网服务器请使用 https://。":                         "With an http:// WebDAV address the password is sent in the clear, so only servers on this machine or the local network are allowed; use https:// for a server on the internet.",
 
 			// internal/app/subs.go, overrides.go
 			"订阅在更新期间被修改了，本次下载的内容已放弃，请重新更新。": "The subscription was changed while it was updating; the download was discarded. Update it again.",

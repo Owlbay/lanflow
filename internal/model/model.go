@@ -665,7 +665,7 @@ type Settings struct {
 
 	// AgentGrants are the user's answers to agents (MCP clients) asking to
 	// change the configuration through the local interface
-	// (docs/service-split.md §4); revoked in 设置 › 高级.
+	// (docs/service-split.md §4); revoked in 设置 › Agent.
 	AgentGrants []AgentGrant `json:",omitempty"`
 
 	// Sync is where this machine syncs lanflow.yaml (model/sync.go);

@@ -39,7 +39,7 @@ macOS · Windows · Linux · Android
 | 系统要求 | 12 及以上 | 10 / 11，64 位 | x64 / arm64 | 10 及以上，arm64 |
 | 系统代理 | ✅ | ✅ | GNOME | — |
 | TUN | ✅ | ✅ | 暂不支持 | 系统 VPN |
-| 应用内更新 | ✅ | ✅ | 仅安装脚本方式 | — |
+| 应用内更新 | ✅ | ✅ | 仅安装脚本方式 | ✅ |
 
 Linux 版为第一期，尚未在真实桌面上验证，详见 [docs/linux.md](docs/linux.md)；安卓版详见 [docs/phone-android.md](docs/phone-android.md)。
 
@@ -70,7 +70,7 @@ xattr -dr com.apple.quarantine /Applications/Lanflow.app
 curl -fsSL https://github.com/Owlbay/lanflow/releases/latest/download/install.sh | sh
 ```
 
-**Android**：需允许浏览器或文件管理器「安装未知应用」。应用内不检查更新，新版本下载后直接覆盖安装。
+**Android**：需允许浏览器或文件管理器「安装未知应用」。之后可在「设置 › 常规 › 关于」检查、下载并安装更新。
 
 ### 验证下载
 

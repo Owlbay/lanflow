@@ -20,7 +20,7 @@
 
 | kind | id | 内容 |
 | --- | --- | --- |
-| `local` | 订阅 ID | 本地文件订阅的元数据、内容和旧式覆写；`FilePath` 置空（在其他设备上显示为「来自其他设备」） |
+| `local` | 订阅 ID | 本地文件订阅的元数据、内容和旧式覆写；`FilePath` 置空（在其他设备上仍显示为「本地文件」订阅，没有原文件路径） |
 | `aggregate` | 订阅 ID | 聚合订阅的元数据和 `AggregateSpec` |
 | `template` | 模板 ID | 一个聚合模板 |
 | `content` | 订阅 ID | 链接订阅已下载的内容；仅当 manifest 的 `options.includeContent` 为真时才有。设置页的「包含链接订阅的已下载内容」默认勾选；手机的「数据包」页也有同一个开关，同样默认勾选。后台持续同步只在已有 manifest 时工作，并沿用它的 `options.includeContent`；**后台不会自动写第一份 manifest**，要在某台设备上执行一次「迁移数据到 iCloud / 同步文件夹」（写入前会列出计划，由用户确认）（已写着 `false` 的不会被自动改成 `true`，需在设置页勾选后再迁移一次）。

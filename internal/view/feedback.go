@@ -240,7 +240,7 @@ func (s *Shell) feedbackCompose(c *ui.Context, info model.FeedbackInfo) {
 	})
 	caption(i18n.T("节点地址、密码、订阅链接和令牌会被去除，公网 IP 会被遮盖；不包含连接明细和访问过的域名。"))
 	if strings.TrimSpace(info.Endpoint) == "" {
-		k.Banner(c, "info", i18n.T("未设置上报地址，报告只能保存到文件。可在 设置 › 关于 › 反馈上报 中配置。"), nil)
+		k.Banner(c, "info", i18n.T("未设置上报地址，报告只能保存到文件。可在 设置 › 常规 › 关于 › 反馈上报 中配置。"), nil)
 	}
 	if f.err != "" {
 		env.ErrorText(c, f.err).Selectable()

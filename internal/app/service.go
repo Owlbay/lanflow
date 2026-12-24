@@ -743,9 +743,9 @@ func (s *Service) refreshHelper() bool {
 func helperStaleText(err error) string {
 	var ve *helper.VersionError
 	if errors.As(err, &ve) {
-		return i18n.Tf("已安装的权限组件（%s）与澜流自带的版本（%s）不一致，TUN 模式暂不可用。请在「设置 › 代理」中重新安装权限组件。", ve.Installed, ve.Bundled)
+		return i18n.Tf("已安装的权限组件（%s）与澜流自带的版本（%s）不一致，TUN 模式暂不可用。请在「设置 › TUN」中重新安装权限组件。", ve.Installed, ve.Bundled)
 	}
-	return i18n.T("已安装的权限组件与这个版本的澜流不兼容，TUN 模式暂不可用。请在「设置 › 代理」中重新安装权限组件。")
+	return i18n.T("已安装的权限组件与这个版本的澜流不兼容，TUN 模式暂不可用。请在「设置 › TUN」中重新安装权限组件。")
 }
 
 // learnBundledHelper tells the helper package which helper version this

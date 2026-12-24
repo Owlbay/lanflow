@@ -27,7 +27,7 @@ const atrustMaxFile = 1 << 20
 // atrustReference is the reference template; every line of it is
 // translated as one text, so the comments read as a whole.
 const atrustReference = `# 澜流 · aTrust 兼容配置（参考模板）
-# 用法：在「设置 › 代理 › aTrust 兼容 › 配置…」中按行填写；或把本文件改好后用「导入…」载入，确认后保存。
+# 用法：在「设置 › TUN › aTrust 兼容 › 配置…」中按行填写；或把本文件改好后用「导入…」载入，确认后保存。
 # 下面的值全是示例（corp.example.com、10.x、203.0.113.x），请换成你公司的实际地址。
 # 澜流不内置任何公司的地址：留空的项不生效，自动检测照常进行。
 #
@@ -115,7 +115,7 @@ func WriteATrustConfig(path string, cfg model.ATrustConfig) error {
 	if err != nil {
 		return err
 	}
-	head := "# " + i18n.T("澜流 aTrust 兼容配置。在「设置 › 代理 › aTrust 兼容 › 配置… › 导入…」中载入；各项含义见「复制参考配置」。") + "\n"
+	head := "# " + i18n.T("澜流 aTrust 兼容配置。在「设置 › TUN › aTrust 兼容 › 配置… › 导入…」中载入；各项含义见「复制参考配置」。") + "\n"
 	// A symbolic link is not followed: the caller (an agent, too) names
 	// the file, and the link could point at any file of the user's. The
 	// write replaces the file whole (temporary file and rename).

@@ -8,7 +8,7 @@ func init() {
 		return map[string]string{
 			// ---- internal/app/atrustcfg.go ----
 			atrustReferenceZH: atrustReferenceEN,
-			"澜流 aTrust 兼容配置。在「设置 › 代理 › aTrust 兼容 › 配置… › 导入…」中载入；各项含义见「复制参考配置」。": "Lanflow aTrust compatibility configuration. Load it with Settings > Proxy > aTrust Compatibility > Configure… > Import…; see Copy Reference Config for what each field means.",
+			"澜流 aTrust 兼容配置。在「设置 › TUN › aTrust 兼容 › 配置… › 导入…」中载入；各项含义见「复制参考配置」。": "Lanflow aTrust compatibility configuration. Load it with Settings > TUN > aTrust Compatibility > Configure… > Import…; see Copy Reference Config for what each field means.",
 			"读取 %s 失败：%v":                  "Failed to read %s: %v",
 			"%s 是符号链接，不能写入":                "%s is a symbolic link and was not written to",
 			"%s 过大（%d 字节），不像是 aTrust 配置文件": "%s is too large (%d bytes) to be an aTrust configuration file",
@@ -55,7 +55,7 @@ func init() {
 // atrustReferenceZH must stay identical to atrustReference in
 // internal/app/atrustcfg.go (the catalog test checks the key is used).
 const atrustReferenceZH = `# 澜流 · aTrust 兼容配置（参考模板）
-# 用法：在「设置 › 代理 › aTrust 兼容 › 配置…」中按行填写；或把本文件改好后用「导入…」载入，确认后保存。
+# 用法：在「设置 › TUN › aTrust 兼容 › 配置…」中按行填写；或把本文件改好后用「导入…」载入，确认后保存。
 # 下面的值全是示例（corp.example.com、10.x、203.0.113.x），请换成你公司的实际地址。
 # 澜流不内置任何公司的地址：留空的项不生效，自动检测照常进行。
 #
@@ -99,7 +99,7 @@ direct-cidrs:
 `
 
 const atrustReferenceEN = `# Lanflow - aTrust compatibility configuration (reference template)
-# Usage: fill the lists in Settings > Proxy > aTrust Compatibility > Configure…, one entry per line;
+# Usage: fill the lists in Settings > TUN > aTrust Compatibility > Configure…, one entry per line;
 # or edit this file, load it with Import… and save once reviewed.
 # Every value below is an example (corp.example.com, 10.x, 203.0.113.x): replace them with your company's.
 # Lanflow ships no company's addresses: an empty field does nothing and automatic detection goes on as usual.

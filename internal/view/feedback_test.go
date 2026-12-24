@@ -17,7 +17,7 @@ func TestFeedbackDialog(t *testing.T) {
 	api, s, tt := newSketch(t)
 	s.OpenFeedback("TUN 下网页打不开")
 	tt.Frame()
-	if !tt.HasText("反馈问题") || !tt.HasText("预览将要发送的内容") || !tt.HasText("未设置上报地址，报告只能保存到文件。可在 设置 › 关于 › 反馈上报 中配置。") {
+	if !tt.HasText("反馈问题") || !tt.HasText("预览将要发送的内容") || !tt.HasText("未设置上报地址，报告只能保存到文件。可在 设置 › 常规 › 关于 › 反馈上报 中配置。") {
 		t.Fatalf("compose: %q", tt.Texts())
 	}
 	click(t, tt, "预览将要发送的内容")
