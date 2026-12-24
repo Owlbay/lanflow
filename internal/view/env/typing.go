@@ -14,6 +14,7 @@ type typing struct {
 	composing bool   // it does now
 	back      uint64 // the field that gets the focus back; 0 for none
 	tries     int    // how often a SubmitButton was chosen
+	lifted    bool   // the pointer that pressed one let go, wherever
 }
 
 // typedField forgets a field that is gone.
@@ -64,13 +65,18 @@ func ShowErrors(c *ui.Context) { typingOf(c).tries++ }
 // SubmitButton is a button that submits what a form's fields hold, which go
 // through Typed: b.OnClick finds in their values all that they show, also
 // what an input method still composes. The focus stays in the field, and with
-// it the keyboard. The button takes its clicks through b.OnClick only.
+// it the keyboard. What is committed may move the button from under the pointer,
+// as an error goes that was about the old text: a press counts by where the
+// button was as it began. The button takes its clicks through b.OnClick only.
 func SubmitButton(c *ui.Context, b Btn) ui.Element {
 	type submit struct {
 		client noText
 		took   bool   // it could take the focus, as last built
 		back   uint64 // the field it took it from, while it is pressed
 		run    bool   // it was chosen, and OnClick is due
+
+		held  bool    // a pointer presses it
+		began ui.Rect // where it was as that began
 	}
 	w, do, off := typingOf(c), b.OnClick, b.Disabled || b.Busy
 	b.OnClick = nil
@@ -87,7 +93,25 @@ func SubmitButton(c *ui.Context, b Btn) ui.Element {
 		run()
 	}
 	el.Disabled(b.Busy)
-	if s.took && el.Focused() && (el.Pressed() || el.Clicked()) {
+	// Pressed and Clicked go by where the button is now.
+	clicked := el.Clicked()
+	button, held := el.PressedButton()
+	switch held = held && button == 0; {
+	case held && !s.held:
+		s.began, w.lifted = el.Bounds(), false
+	case s.held && !held && !clicked && w.lifted:
+		x, y, _ := c.Root().PointerPosition()
+		clicked = within(s.began, x, y)
+	}
+	if s.held = held; held {
+		// Not the end of a press that turned into scrolling, or was taken.
+		c.Root().ObserveInput(func(ev ui.InputEvent) {
+			if ev.Kind == ui.InputPointerUp && !ev.Canceled {
+				w.lifted = true
+			}
+		})
+	}
+	if s.took && el.Focused() && (held || clicked || el.Pressed()) {
 		s.back = w.field
 	}
 	commit := !b.Busy && (w.composing || w.back != 0 || s.back != 0)
@@ -98,8 +122,7 @@ func SubmitButton(c *ui.Context, b Btn) ui.Element {
 	} else {
 		el.Disabled(b.Disabled).KeepFocus()
 	}
-	clicked := el.Clicked()
-	if s.back != 0 && !el.Pressed() {
+	if s.back != 0 && !held && !el.Pressed() {
 		w.back, s.back = s.back, 0
 		c.Invalidate()
 	}
@@ -111,6 +134,11 @@ func SubmitButton(c *ui.Context, b Btn) ui.Element {
 		run()
 	}
 	return el
+}
+
+// within reports whether x, y is in r.
+func within(r ui.Rect, x, y float32) bool {
+	return x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H
 }
 
 // noText takes the place of a text field for the keyboard; nothing is typed

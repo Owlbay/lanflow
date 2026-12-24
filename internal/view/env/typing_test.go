@@ -2,6 +2,7 @@ package env_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -81,6 +82,85 @@ func TestDialogSubmitsWhatIsComposed(t *testing.T) {
 					tap()
 					if len(got) != 2 || got[1] != want+"2" {
 						t.Errorf("submitted %q then", got)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestSubmitMovesUnderPointer: what is composed is submitted by one press
+// wherever it is on the button, though committing it takes an error away and
+// the button moves; a press that leaves the button, or that the system takes,
+// submits nothing.
+func TestSubmitMovesUnderPointer(t *testing.T) {
+	for _, w := range []struct {
+		form   env.Form
+		finger bool
+	}{{env.FormPhone, true}, {env.FormTablet, true}, {env.FormTablet, false}, {env.FormDesktop, false}} {
+		for _, at := range []float32{0.05, 0.5, 0.95} { // of the button's height
+			for _, end := range []string{"let go", "slid off", "taken"} {
+				t.Run(fmt.Sprintf("%v/finger %v/%v/%s", w.form, w.finger, at, end), func(t *testing.T) {
+					open, name, taken, got := true, "家里", "已有这个名称", []string(nil)
+					tt := ui.NewTester(envtest.Themed(w.form, func(c *ui.Context) {
+						env.Dialog(c, &open, env.DialogOptions{Title: "重命名", OK: &env.Btn{Label: "保存", OnClick: func() { got = append(got, name) }}}, func() {
+							if env.Input(c.Key("name"), &name, taken).Label("名称").AutoFocus().Changed() {
+								taken = ""
+								c.Invalidate()
+							}
+						}, nil)
+					}), 600, 800)
+					settle := func() {
+						for range 3 {
+							tt.Frame()
+							tt.Advance(200 * time.Millisecond)
+						}
+						if up, _ := tt.TextInputActive(); !up {
+							t.Error("the keyboard goes")
+						}
+					}
+					button := func() ui.Rect {
+						b, ok := tt.AccessByRole(ui.RoleButton, "保存")
+						if !ok {
+							t.Fatal("no button")
+						}
+						return b.Bounds
+					}
+					settle()
+					tt.Compose("机场", 2)
+					settle()
+					was := button()
+					x, y := was.X+was.W/2, was.Y+was.H*at
+					down, move, up, cancel := tt.Press, tt.Move, tt.Release, tt.CancelPress
+					if w.finger {
+						down, move, up, cancel = tt.FingerDown, tt.FingerMove, tt.FingerUp, tt.FingerCancel
+					}
+					down(x, y)
+					settle()
+					if now := button(); taken != "" || now.Y == was.Y {
+						t.Fatalf("error %q, the button at %v and then %v: nothing is tested", taken, was.Y, now.Y)
+					}
+					want := []string{"家里机场"}
+					switch end {
+					case "let go":
+						up(x, y)
+					case "slid off":
+						want = nil
+						move(x-200, y)
+						settle()
+						up(x-200, y)
+					case "taken":
+						want = nil
+						cancel()
+					}
+					settle()
+					if !slices.Equal(got, want) {
+						t.Errorf("submitted %q, want %q", got, want)
+					}
+					tt.Type("2")
+					settle()
+					if name != "家里机场2" {
+						t.Errorf("typed after it: %q", name)
 					}
 				})
 			}
