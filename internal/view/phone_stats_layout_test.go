@@ -36,7 +36,13 @@ func TestPhoneTouchTargetsStats(t *testing.T) {
 
 				s.navigate(env.Stats, "")
 				settleFrames(tt)
-				touchable(t, tt, "stats")
+				check := func(where string) {
+					t.Helper()
+					touchable(t, tt, where)
+					s.phoneScroll(env.Stats).Y = 0 // the search went to the top
+					settleFrames(tt)
+				}
+				check("stats")
 				// The metric and the reset are in the top bar's ⋯.
 				click(t, tt, i18n.T("更多"))
 				settleFrames(tt)
@@ -48,7 +54,7 @@ func TestPhoneTouchTargetsStats(t *testing.T) {
 				if _, ok := tt.AccessByRole(ui.RoleCheckBox, i18n.T("完整主机名")); !ok {
 					t.Fatalf("no check box: %q", tt.Texts())
 				}
-				touchable(t, tt, "stats domain")
+				check("stats domain")
 				// A chosen bar of the month adds its line, with its buttons.
 				click(t, tt, i18n.T("本月|短"))
 				settleFrames(tt)

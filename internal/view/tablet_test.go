@@ -139,8 +139,9 @@ func TestTabletForms(t *testing.T) {
 						if s.Page() != p.page {
 							t.Fatalf("%s: page %s", where, s.Page())
 						}
-						if f, ok := tt.Access(i18n.T(p.field)); !ok || f.Value != "东京" {
-							t.Fatalf("%s: search %q, %v", where, f.Value, ok)
+						fields := slices.DeleteFunc(tt.AccessAll(), func(a ui.AccessInfo) bool { return !a.Search || a.Name != i18n.T(p.field) })
+						if len(fields) != 1 || fields[0].Value != "东京" {
+							t.Fatalf("%s: search %+v", where, fields)
 						}
 					})
 				})

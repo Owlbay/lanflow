@@ -59,6 +59,7 @@ type Page struct {
 	query       string
 	search      ui.Handle
 	focusSearch bool // ⌘F scrolled the search into view, which takes the focus
+	finding     phoneFind
 	sort        ui.SortOrder
 	list        ui.ListState // the page scrolls as one list, its rows built as they show
 	form        ruleform.Form
@@ -76,6 +77,7 @@ type Page struct {
 		st  model.TrafficStats
 	}
 	rowCache statsRowCache
+	figures  figureWidths
 }
 
 var rangeKeys = []string{model.StatsToday, model.StatsWeek, model.StatsMonth, model.StatsAll}
