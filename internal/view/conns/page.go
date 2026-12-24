@@ -219,9 +219,22 @@ func (p *Page) visibleColumns(c *ui.Context, room float32) []ui.TableColumn {
 				}
 			}
 			colwidth.Figures(c, colwidth.Fit(c, cols), widestFigures)
-			spare := room - colsWidth(cols)
 			p.least = slices.Clone(cols)
 			chosen := len(set) > 0
+			// On a tablet, which has no tooltips, 进程 has room for its name:
+			// 时长 goes after 规则 where that is enough, else 进程 is cut.
+			if i := slices.IndexFunc(cols, isProcess); i >= 0 && env.FormOf(c) == env.FormTablet {
+				least := cols[i].Width
+				cols[i].Width = max(least, processWidth(c))
+				if over := colsWidth(cols) - room; over > 0 && (chosen || drop > 0) {
+					if j := slices.IndexFunc(cols, isDuration); !chosen && drop == 1 && j >= 0 && cols[j].Width >= over {
+						p.hidden[cols[j].ID] = true
+						continue
+					}
+					cols[i].Width = least
+				}
+			}
+			spare := room - colsWidth(cols)
 			// 规则 goes as soon as 主机 cannot have what it wants beside it.
 			tight := !chosen && drop == 0 && spare < hostWidth-compactWidths["host"]
 			if spare >= 0 && !tight {
@@ -235,6 +248,15 @@ func (p *Page) visibleColumns(c *ui.Context, room float32) []ui.TableColumn {
 			p.hidden[autoHidden[drop]] = true
 		}
 	})
+}
+
+func isProcess(col ui.TableColumn) bool  { return col.ID == "process" }
+func isDuration(col ui.TableColumn) bool { return col.ID == "dur" }
+
+// processWidth is 进程 with room for a name of 8 letters after its tile.
+func processWidth(c *ui.Context) float32 {
+	size, weight := env.TextStyle(c, env.TextBody)
+	return colwidth.Weighted(c, "", size, weight, tileSize+tileGap+2*c.Theme().Space(2.5), "Telegram")
 }
 
 // columnsBeside returns the columns shown (visibleColumns) for a table room
@@ -277,10 +299,11 @@ func widen(cols []ui.TableColumn, spare float32) {
 	}
 }
 
-// The size of a process's tile and of the icon in it.
+// The size of a process's tile, of the icon in it and the space after it.
 const (
 	tileSize = 28
 	iconSize = 20
+	tileGap  = 8
 )
 
 // colsWidth is the least width of a table of cols.
@@ -606,7 +629,7 @@ func (p *Page) cell(c *ui.Context, cn model.Connection, col ui.TableColumn) {
 		case "host":
 			highlight(c, env.TextBodyStrong, cn.Host, q, k.Text).SingleLine().Shrink(1).Tooltip(cn.Host)
 		case "process":
-			ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
+			ui.Row(c).Gap(tileGap).AlignItems(ui.Center).FillWidth().Children(func() {
 				p.processTile(c, cn)
 				highlight(c, env.TextBody, processDisplayName(cn), q, k.Text).SingleLine().Shrink(1).Tooltip(processTip(cn))
 			})

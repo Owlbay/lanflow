@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 // What a walk through the pages in the simulators found (T38).
@@ -73,4 +74,37 @@ func TestTableTitlesAreCaptions(t *testing.T) {
 		_, s, tt := newTabletTest(t, 1180, 820)
 		check(t, 13, system, s, tt)
 	})
+}
+
+// TestTabletConnsNamesProcess: with a tablet on its side 进程 has room for
+// 8 letters of a program's name.
+func TestTabletConnsNamesProcess(t *testing.T) {
+	var name float32
+	ui.NewTester(envtest.Themed(env.FormTablet, func(c *ui.Context) {
+		size, weight := env.TextStyle(c, env.TextBody)
+		name, _ = c.MeasureText(0, ui.Span{Text: "Telegram", Size: size, Weight: weight})
+	}), 400, 200)
+	_, s, tt := newTabletTest(t, 1024, 820)
+	s.navigate(env.Conns, "")
+	// From the smallest iPad to the largest, and what is between them.
+	for w := 1080; w <= 1376; w += 8 {
+		resize(tt, w, 820)
+		process, next := columnAt(tt, "进程"), columnAt(tt, "出口")
+		if r := columnAt(tt, "规则"); r > process {
+			next = r
+		}
+		if process == 0 || next == 0 {
+			t.Fatalf("%d: no columns in %q", w, tt.Texts())
+		}
+		// The columns' padding, the tile and the space after it.
+		if room := next - process - 20 - 28 - 8; room < name-0.5 {
+			t.Errorf("%d wide: %v for a name, want %v", w, room, name)
+		}
+	}
+}
+
+// columnAt is where the title of a table's column begins, 0 for none.
+func columnAt(tt *ui.Tester, title string) float32 {
+	r, _ := tt.Find(title)
+	return r.X
 }
