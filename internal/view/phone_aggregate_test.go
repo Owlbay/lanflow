@@ -162,8 +162,10 @@ func testPhoneAggregateValues(t *testing.T) {
 				if name.box.X != row.box.X+20 {
 					t.Errorf("%s: %q starts at %v in %v", lang, label, name.box.X, row.box)
 				}
-				if mid := last.box.Y + last.box.H/2; mid < value.box.Y || mid > value.box.Y+value.box.H || last.box.X < value.box.X+value.box.W {
-					t.Errorf("%s: %q: the chevron %+v is not beside %v", lang, label, last.box, value)
+				// At the row's end, in its middle, also where the value is under
+				// the name.
+				if off := last.box.Y + last.box.H/2 - row.box.Y - row.box.H/2; off < -0.5 || off > 0.5 || last.box.X+last.box.W != row.box.X+row.box.W-16 || last.box.X < value.box.X+value.box.W {
+					t.Errorf("%s: %q: the chevron %+v is not at the end of %+v, after %v", lang, label, last.box, row.box, value)
 				}
 			}
 			if !slices.Equal(got, values) {

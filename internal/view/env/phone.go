@@ -107,18 +107,22 @@ func NavRow(c *ui.Context, k Kit, label, desc, value string) ui.Element {
 	if value != "" {
 		about = value
 	}
-	row := tapRow(c.Key("nav:"+label), label).Column().AlignItems(ui.Stretch).Justify(ui.Center).Description(about)
+	row := tapRow(c.Key("nav:"+label), label).Row().AlignItems(ui.Center).Justify(ui.Start).Description(about)
+	if Reveal(row, label) { // Kit.Row's own highlight ends at the chevron
+		row.Background(t.AccentSoft)
+	}
 	return row.Children(func() {
-		k.Row(c, label, desc, func() {
-			// One piece, or a value as wide as the row leaves the chevron a line
-			// of its own.
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
-				if value != "" {
-					RowValue(c, value)
-				}
-				ui.Box(c).TextColor(t.Muted).Shrink(0).Children(func() { k.Icon(c, "chevron", s.IconInline-6) })
-			})
+		// The chevron is beside Kit.Row, not in it: a value too long for the
+		// label's line goes under it alone. Kit.Row's own end, 16, is the
+		// chevron's, 8 from the value.
+		ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Margin(0, -8, 0, 0).Children(func() {
+			var end func()
+			if value != "" {
+				end = func() { RowValue(c, value) }
+			}
+			k.Row(c, label, desc, end)
 		})
+		ui.Box(c).TextColor(t.Muted).Shrink(0).Margin(0, 16, 0, 0).Children(func() { k.Icon(c, "chevron", s.IconInline-6) })
 	})
 }
 
