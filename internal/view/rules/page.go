@@ -512,7 +512,7 @@ func (p *Page) content(c *ui.Context, rules []model.Rule) {
 func (p *Page) stopped(c *ui.Context, st model.Status) {
 	e := p.e
 	e.Kit.Empty(c, "rules", i18n.T("内核未启动"), "", func() {
-		b := env.Btn{Kind: env.Primary, Label: i18n.T("启动内核"), OnClick: func() { e.Run(e.API.StartCore, "") }}
+		b := env.Btn{Kind: env.Secondary, Label: i18n.T("启动内核"), OnClick: func() { e.Run(e.API.StartCore, "") }}
 		if st.Core == model.CoreStarting {
 			b.Label, b.Busy, b.OnClick = i18n.T("启动中"), true, nil
 		}

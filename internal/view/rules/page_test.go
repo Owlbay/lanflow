@@ -1001,7 +1001,8 @@ func TestArgTestAndUpdateAllProviders(t *testing.T) {
 	}
 	p := New(e)
 	tt := newTester(p, 1000, 800)
-	if !p.testOpen || !tt.HasText("测试规则") {
+	// Called what the button that opens it is.
+	if _, named := tt.AccessByRole(ui.RoleDialog, "测试地址"); !p.testOpen || !named {
 		t.Fatalf("e.Arg(env.Rules)==\"test\" did not open test dialog: open=%v texts=%q", p.testOpen, tt.Texts())
 	}
 	if err := tt.Click("关闭"); err != nil {

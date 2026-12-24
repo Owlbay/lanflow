@@ -14,7 +14,7 @@ import (
 	"lanflow/internal/view/rules/ruleform"
 )
 
-// The 测试规则 dialog (docs/design.md §6.8) and the way from its result to
+// The 测试地址 dialog (docs/design.md §6.8) and the way from its result to
 // the rule.
 
 func (p *Page) testDialog(c *ui.Context) {
@@ -27,7 +27,7 @@ func (p *Page) testDialog(c *ui.Context) {
 	p.mu.Lock()
 	res, errText, testing, stale := p.testResult, p.testErr, p.testing, p.testStale
 	p.mu.Unlock()
-	env.Dialog(c, &p.testOpen, env.DialogOptions{Title: i18n.T("测试规则"), Width: 520}, func() {
+	env.Dialog(c, &p.testOpen, env.DialogOptions{Title: i18n.T("测试地址"), Width: 520}, func() {
 		k := env.Tokens(c)
 		env.DialogFields(c, 12, func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {

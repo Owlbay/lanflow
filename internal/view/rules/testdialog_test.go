@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"image/color"
 	"strings"
 	"testing"
 	"time"
@@ -63,5 +64,27 @@ func TestTestSubmitsWhatIsComposed(t *testing.T) {
 	step()
 	if p.testHost != "www.google.com" || !tt.HasText("DOMAIN-SUFFIX,google.com") {
 		t.Errorf("tested %q: %q", p.testHost, tt.Texts())
+	}
+}
+
+// TestStoppedOneMainButton: while the core does not run 添加规则 stays the
+// page's one main button; 启动内核 is a plain one, as on 代理.
+func TestStoppedOneMainButton(t *testing.T) {
+	f := fake.NewInstant()
+	if err := f.StopCore(); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := testEnv(f)
+	tt := newTester(New(e), 1000, 700)
+	ground := func(label string) color.Color {
+		t.Helper()
+		b, ok := tt.AccessByRole(ui.RoleButton, label)
+		if !ok {
+			t.Fatalf("no button %s: %q", label, tt.Texts())
+		}
+		return color.RGBAModel.Convert(tt.Image().At(int(b.Bounds.X+8), int(b.Bounds.Y+b.Bounds.H/2)))
+	}
+	if main, start := ground("添加规则"), ground("启动内核"); start == main || start != (color.RGBA{255, 255, 255, 255}) {
+		t.Errorf("启动内核 is on %v, 添加规则 on %v", start, main)
 	}
 }
