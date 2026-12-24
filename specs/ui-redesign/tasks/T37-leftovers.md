@@ -11,8 +11,8 @@
 - 删掉 `geo.OnLand`、`onLand`、位图数据和它的生成程序、测试。先确认产品代码、脚本、`go:generate` 都没有用到；有用到就停下报告。`docs/development.md`、许可说明里相关的字句一并改。
 
 范围：
-- 改：上面点名的文件；`internal/geo/` 里只为删位图；`tools/`、`scripts/` 里只属于位图的生成程序
-- 不许碰：`internal/view/`、`internal/i18n/`、`main.go`（T25 正在改）；新的陆地轮廓数据和它的生成程序；`specs/`（报告除外）
+- 改：上面点名的文件；`docs/phone-ui.md`、`docs/exit-map.md`、`THIRD-PARTY-NOTICES.md` 里相关的字句；`internal/geo/`、`tools/landgrid/main.go`、`internal/view/overview/globe_ground_test.go` 只为删位图（生成出的陆地轮廓须逐字节不变）
+- 不许碰：`internal/view/` 的其他文件、`internal/i18n/`、`main.go`（T25 正在改）；陆地轮廓数据；`specs/`（报告除外）
 
 完成标准：
 - [ ] `grep -rniE 'OnLand|landBits' --include='*.go' .` 没有旧位图的结果
