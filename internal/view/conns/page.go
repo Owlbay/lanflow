@@ -557,6 +557,7 @@ func (p *Page) body(c *ui.Context, active, closed []model.Connection) {
 	}
 	ui.Row(c).Grow(1).MinHeight(0).Gap(s.CardGap).AlignItems(ui.Stretch).Padding(0, s.PagePad, s.PagePad, s.PagePad).Children(func() {
 		env.Card(c.Key("table-card")).Grow(1).MinWidth(0).Clip().Children(func() {
+			env.TableHead(c, &p.list, nil)
 			ui.Table(c.Key("table"), &p.list, p.cols, len(rows), func(row, col int) {
 				p.cell(c, rows[row], p.cols[col])
 			}).Grow(1).FillHeight().Label(i18n.T("连接"))

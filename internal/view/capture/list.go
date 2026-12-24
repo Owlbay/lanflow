@@ -203,6 +203,7 @@ func (p *Page) table(c *ui.Context, rows []model.CaptureFlow, st model.CaptureSt
 	l.Label = func(i int) string { return rowLabel(rows[i]) }
 	cols := p.fitColumns(c, room-2*tableInset)
 	env.Card(c.Key("table-card")).Grow(1).Basis(0).MinWidth(0).MinHeight(0).PaddingX(tableInset).PaddingY(4).Clip().Children(func() {
+		env.TableHead(c, l, nil)
 		ui.Table(c.Key("table"), l, cols, len(rows), func(row, col int) {
 			p.cell(c, rows[row], cols[col], row < len(rows)-1, st)
 		}).Grow(1).FillHeight().Label(i18n.T("请求"))

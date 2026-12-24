@@ -270,11 +270,11 @@ func (p *Page) ruleTable(c *ui.Context, key string, list *ui.ListState, n int, l
 	list.RowHeight = s.TableRow * env.TextScale(c)
 	list.SelectionColor, list.SelectionTextColor = k.Track, k.Text
 	list.Label = func(i int) string { r := at(i); return r.typ + " " + r.payload }
-	list.HeaderCell = func(cell ui.Element, col int) {
+	env.TableHead(c, list, func(cell ui.Element, col int) {
 		if cols[col].ID == "hits" {
 			cell.Tooltip(i18n.T("命中次数自上次加载配置起统计"))
 		}
-	}
+	})
 	// A table's header is 8 units of the theme's spacing high.
 	th := *c.Theme()
 	th.Spacing, th.Border = head/8, k.Hair

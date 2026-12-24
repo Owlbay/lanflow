@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/i18n"
+	"lanflow/internal/view/env"
 )
 
 type measureKey struct {
@@ -62,7 +63,7 @@ func measureCached(c *ui.Context, text, font string, size float32, weight int, t
 
 // Fit returns cols, already translated (env.I18nColumns), with each
 // fixed-width or minimum-width column at least as wide as its title
-// needs in the header: the title in the header's weight and the header's
+// needs in the header: the title in the header's size (env.TableHead) and weight, and the header's
 // padding (ui.Table: Space(2.5) on each side). The sort arrow is not
 // counted, as the Chinese widths never counted it: a column wide enough
 // keeps its width, so the Chinese layout does not change. cols is changed
@@ -86,8 +87,8 @@ func Fit(c *ui.Context, cols []ui.TableColumn) []ui.TableColumn {
 
 // titleWidth is what a column's title needs in the header.
 func titleWidth(c *ui.Context, title string) float32 {
-	t := c.Theme()
-	return float32(math.Ceil(float64(measureCached(c, title, "", t.FontSize, 600, false) + 2*t.Space(2.5) + 1)))
+	size, _ := env.TextStyle(c, env.TextCaption) // env.TableHead
+	return float32(math.Ceil(float64(measureCached(c, title, "", size, 600, false) + 2*c.Theme().Space(2.5) + 1)))
 }
 
 // Figures widens, in place, the fixed-width columns whose figures do not
@@ -161,7 +162,8 @@ func MeasureCacheLen() int {
 }
 
 // FittedCols caches the result of Fit across frames until the UI language,
-// locale, or relevant theme metrics (Font, FontSize, Spacing) change, or
+// locale, relevant theme metrics (Font, FontSize, Spacing) or the size of the
+// titles change, or
 // Invalidate is called. It is owned by a single view on the UI thread and
 // requires no locking.
 type FittedCols struct {
@@ -171,6 +173,7 @@ type FittedCols struct {
 	locale  string
 	font    string
 	size    float32
+	caption float32 // the titles' size
 	spacing float32
 }
 
@@ -181,14 +184,15 @@ func (f *FittedCols) Get(c *ui.Context, build func() []ui.TableColumn) []ui.Tabl
 	lang := i18n.Lang()
 	locale := c.Locale()
 	t := c.Theme()
-	if f.valid && f.lang == lang && f.locale == locale && f.font == t.Font && f.size == t.FontSize && f.spacing == t.Spacing {
+	caption, _ := env.TextStyle(c, env.TextCaption)
+	if f.valid && f.caption == caption && f.lang == lang && f.locale == locale && f.font == t.Font && f.size == t.FontSize && f.spacing == t.Spacing {
 		return f.cols
 	}
 	f.cols = Fit(c, build())
 	f.lang = lang
 	f.locale = locale
 	f.font = t.Font
-	f.size = t.FontSize
+	f.size, f.caption = t.FontSize, caption
 	f.spacing = t.Spacing
 	f.valid = true
 	return f.cols

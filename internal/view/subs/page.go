@@ -294,6 +294,7 @@ func (p *Page) table(c *ui.Context, subs []model.Subscription, switching string)
 			cols[2].Width = max(expireWidth*scale, room*expireShare)
 			cols[3].Width = max(updatedWidth*scale, room*updatedShare)
 			cols[4].Width = menuWidth
+			env.TableHead(c, &p.list, nil)
 			tbl := ui.Table(c, &p.list, colwidth.Fit(c, cols), len(subs), func(row, col int) {
 				if row < len(subs) {
 					p.cell(c, subs[row], columns[col].ID, switching, row > 0)
