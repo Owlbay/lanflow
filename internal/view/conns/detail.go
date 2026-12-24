@@ -14,10 +14,30 @@ import (
 
 const detailWidth = 280
 
-func (p *Page) detail(c *ui.Context, cn model.Connection, active bool) {
-	panel := env.Card(c.Key("detail")).FillHeight().Shrink(0)
+// panelWidth is the detail panel's width.
+func (p *Page) panelWidth(c *ui.Context) float32 {
+	if p.detailW <= 0 {
+		return env.ClampDetail(c, detailWidth)
+	}
+	return env.ClampDetail(c, p.detailW)
+}
+
+// detail is the panel of the row chosen: beside the table, or, over, above its
+// end, where Escape closes it as well.
+func (p *Page) detail(c *ui.Context, cn model.Connection, active, over bool) {
+	var panel ui.Element
+	if over {
+		k, s := env.Tokens(c), env.Sizes(c)
+		panel = env.Elevate(c, ui.Column(c.Key("detail")).Background(k.Card).Radius(s.CardRadius), env.ElevPopup).
+			Absolute().Top(0).Right(s.PagePad).Bottom(s.PagePad)
+		if c.Shortcut(0, ui.KeyEscape) {
+			p.sel = ""
+			c.Invalidate()
+		}
+	} else {
+		panel = env.Card(c.Key("detail")).FillHeight().Shrink(0)
+	}
 	panel.Children(func() {
-		p.e.PaneSize(env.SizeConnsDetail, &p.detailW)
 		panel.Width(env.DetailEdge(c, &p.detailW, detailWidth))
 		p.detailBody(c, cn, active, false)
 	})

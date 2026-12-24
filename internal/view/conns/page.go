@@ -87,6 +87,9 @@ type Page struct {
 	colsCache colwidth.FittedCols
 	colsRoom  float32 // the table's width cols were chosen for
 	colsSize  float32 // the text size they were measured at
+	// least are the columns shown, as narrow as they go: what decides
+	// whether the detail fits beside them (columnsBeside).
+	least []ui.TableColumn
 
 	// exits and nodes are what gives each node its color, read with the
 	// lists; colors is of this build.
@@ -217,6 +220,7 @@ func (p *Page) visibleColumns(c *ui.Context, room float32) []ui.TableColumn {
 			}
 			colwidth.Figures(c, colwidth.Fit(c, cols), widestFigures)
 			spare := room - colsWidth(cols)
+			p.least = slices.Clone(cols)
 			chosen := len(set) > 0
 			// 规则 goes as soon as 主机 cannot have what it wants beside it.
 			tight := !chosen && drop == 0 && spare < hostWidth-compactWidths["host"]
@@ -231,6 +235,26 @@ func (p *Page) visibleColumns(c *ui.Context, room float32) []ui.TableColumn {
 			p.hidden[autoHidden[drop]] = true
 		}
 	})
+}
+
+// columnsBeside returns the columns shown (visibleColumns) for a table room
+// wide, the detail panel beside it: narrower, but none left out. ok is false
+// where they do not fit even at their narrowest, or as the user dragged them.
+func (p *Page) columnsBeside(room float32) (cols []ui.TableColumn, ok bool) {
+	spare := room
+	for _, col := range p.least {
+		w := max(col.Width, col.MinWidth)
+		if own, dragged := p.list.Columns.Widths[col.ID]; dragged && !col.Fixed {
+			w = max(own, col.MinWidth)
+		}
+		spare -= w
+	}
+	if spare < 0 {
+		return nil, false
+	}
+	cols = slices.Clone(p.least)
+	widen(cols, spare)
+	return cols, true
 }
 
 // widen gives the columns of widened, in turn, what they want of spare.
@@ -519,23 +543,32 @@ func (p *Page) body(c *ui.Context, active, closed []model.Connection) {
 	p.list.Label = func(i int) string { return rows[i].Host }
 	p.list.CellMenu = func(m *ui.Menu, row, col int) { p.rowMenu(c, m, rows[row], p.tab == 0) }
 	w, _ := c.Size()
-	// The detail panel, beside the table, takes none of the columns away.
-	p.cols = p.visibleColumns(c, float32(w)-env.NavWidth(c)-2*s.PagePad)
+	room := float32(w) - env.NavWidth(c) - 2*s.PagePad
+	p.e.PaneSize(env.SizeConnsDetail, &p.detailW)
+	panel := p.panelWidth(c)
+	// The detail panel takes none of the columns away: it is beside the
+	// table where they all fit there, else over the end of the table, which
+	// stays as it is.
+	p.cols = p.visibleColumns(c, room)
+	narrow, beside := p.columnsBeside(room - panel - s.CardGap)
+	open := p.selected >= 0
+	if open && beside {
+		p.cols = narrow
+	}
 	ui.Row(c).Grow(1).MinHeight(0).Gap(s.CardGap).AlignItems(ui.Stretch).Padding(0, s.PagePad, s.PagePad, s.PagePad).Children(func() {
-		env.Card(c).Grow(1).MinWidth(0).Clip().Children(func() {
+		env.Card(c.Key("table-card")).Grow(1).MinWidth(0).Clip().Children(func() {
 			ui.Table(c.Key("table"), &p.list, p.cols, len(rows), func(row, col int) {
 				p.cell(c, rows[row], p.cols[col])
 			}).Grow(1).FillHeight().Label(i18n.T("连接"))
 		})
-		if p.selected >= 0 && p.selected < len(rows) {
-			p.sel = rows[p.selected].ID
-		} else {
+		// The table has taken a click on another row by now.
+		if p.selected < 0 || p.selected >= len(rows) {
 			p.sel = ""
+			return
 		}
-		if p.sel != "" {
-			if conn, ok := find(rows, p.sel); ok {
-				p.detail(c, conn, p.tab == 0)
-			}
+		p.sel = rows[p.selected].ID
+		if p.detail(c, rows[p.selected], p.tab == 0, !beside); p.panelWidth(c) != panel || beside && !open {
+			c.Invalidate() // the table was laid out for another width
 		}
 	})
 }
