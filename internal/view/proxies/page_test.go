@@ -1332,7 +1332,7 @@ func waitFor(t *testing.T, tt *ui.Tester, what string, cond func() bool) {
 // and stops it; the result is beside the group's name, and nothing notifies.
 func TestSpeedTestCancel(t *testing.T) {
 	api := fake.NewInstant()
-	api.Delay = time.Second // a node: slow frames do not miss the test
+	api.Delay = 3 * time.Second // a third for a node: slow frames do not miss the test
 	e, toasts := testEnv(api)
 	async := envtest.NewAsync(e)
 	p := New(e)
@@ -1405,7 +1405,7 @@ func TestSpeedTestCancel(t *testing.T) {
 
 	// The group's own: its progress beside the name, its button stops it.
 	async.Settle(tt.Frame)
-	api.Delay = time.Second
+	api.Delay = time.Minute
 	if err := tt.Click("测速 节点选择"); err != nil {
 		t.Fatal(err)
 	}
@@ -1670,7 +1670,7 @@ func TestDeletedStaysHidden(t *testing.T) {
 // for 全部测速.
 func TestSpeedTestElsewhere(t *testing.T) {
 	api := fake.NewInstant()
-	api.Delay = time.Second
+	api.Delay = time.Minute // each test is stopped: no frame is too slow to see it
 	e, _ := testEnv(api)
 	async := envtest.NewAsync(e)
 	p := New(e)
