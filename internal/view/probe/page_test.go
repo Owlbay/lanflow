@@ -1097,20 +1097,42 @@ func TestAddressOneLine(t *testing.T) {
 				tt.SetPreferences(ui.Preferences{TextScale: scale})
 				settle(tt)
 				oneLine(t, fmt.Sprintf("form %d, %d wide, %v, flags %v", c.form, c.w, scale, flags), tt, longIP)
-				if r, _ := tt.Find(longIP); scale == 1 && r.W < 200 { // a heading's size at most
-					t.Errorf("form %d, %d wide, flags %v: the address is small: %+v", c.form, c.w, flags, r)
+				if scale != 1 {
+					continue
+				}
+				// Not a heading's size: the figure's, a little less only where that has no
+				// room before the figures.
+				r, _ := tt.Find(longIP)
+				least := byItself(c.form, env.TextHero, longIP).W
+				figure, _ := tt.AccessByRole(ui.RoleGroup, p.read().verdict().cells[0].label())
+				if b := figure.Bounds; b.Y < r.Y+r.H && r.X+least > b.X-24 {
+					least *= 0.85
+				}
+				if r.W < least-0.01 {
+					t.Errorf("form %d, %d wide, flags %v: the address is small: %+v, want %v", c.form, c.w, flags, r, least)
 				}
 			}
 		}
 	}
 }
 
-// oneLine fails t where the address ip, in the verdict, is broken: 12 digits
-// and more on one line are over five times as wide as high, on two under four.
+// byItself is s with nothing beside it, on one line of the level given.
+func byItself(form env.Form, level env.TextLevel, s string) ui.Rect {
+	tt := ui.NewTester(envtest.Themed(form, func(c *ui.Context) {
+		ui.Column(c).AlignItems(ui.Start).Children(func() { env.Num(c, level, s).SingleLine() })
+	}), 1000, 1000)
+	tt.Frame()
+	r, _ := tt.Find(s)
+	return r
+}
+
+// oneLine fails t where the address ip, in the verdict, is broken: on one line
+// it is as many times as wide as high as by itself, on two under half of it.
 func oneLine(t *testing.T, where string, tt *ui.Tester, ip string) {
 	t.Helper()
-	if r, ok := tt.Find(ip); !ok || r.W < 4.5*r.H {
-		t.Errorf("%s: %s at %+v (%v)", where, ip, r, ok)
+	one := byItself(env.FormDesktop, env.TextNumber, ip)
+	if r, ok := tt.Find(ip); !ok || r.W/r.H < 0.8*one.W/one.H {
+		t.Errorf("%s: %s at %+v (%v), on one line it is %v×%v", where, ip, r, ok, one.W, one.H)
 	}
 }
 

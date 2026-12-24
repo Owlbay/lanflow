@@ -385,6 +385,7 @@ func TestLeakNotice(t *testing.T) {
 // its lines do.
 func TestColumns(t *testing.T) {
 	const lineHigh = 56 // a line of two texts on the desktop
+	seen := map[bool]bool{}
 	for _, w := range []int{1000, 1180} {
 		api, p, _, tt := open(t, w, 780)
 		end := func(name string) float32 {
@@ -398,15 +399,19 @@ func TestColumns(t *testing.T) {
 			return 0
 		}
 		tt.SetSize(w, 4000) // all in view: the bounds are not clipped
-		for _, c := range []struct {
-			state  fake.ProbeSample
-			uneven bool
-		}{{fake.ProbeOneAddress, false}, {fake.ProbeTwoAddresses, true}, {fake.ProbeSourcesFailed, true}, {fake.ProbeLeakNotice, false}} {
-			api.ShowProbe(node, c.state)
+		for _, state := range []fake.ProbeSample{fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed, fake.ProbeLeakNotice} {
+			api.ShowProbe(node, state)
 			settle(tt)
+			// Where the lines end by themselves: the font decides it.
+			p.uneven = true
+			tt.Frame()
 			left, right := end("出口 IP"), end("稳定性与历史")
-			if p.uneven != c.uneven || !c.uneven && left != right || c.uneven && left-right <= lineHigh {
-				t.Errorf("%d, state %d: the columns end at %v and %v", w, c.state, left, right)
+			uneven := max(left-right, right-left) > lineHigh
+			seen[uneven] = true
+			settle(tt)
+			l, r := end("出口 IP"), end("稳定性与历史")
+			if p.uneven != uneven || uneven && (l != left || r != right) || !uneven && (l != r || l != max(left, right)) {
+				t.Errorf("%d, state %d: the columns end at %v and %v, their lines at %v and %v", w, state, l, r, left, right)
 			}
 		}
 		// Long details open on the right: the left is as before.
@@ -418,6 +423,9 @@ func TestColumns(t *testing.T) {
 		if left, right := end("出口 IP"), end("稳定性与历史"); !p.uneven || right-left <= lineHigh || left > before {
 			t.Errorf("%d, open: %v and %v, was %v", w, left, right, before)
 		}
+	}
+	if !seen[true] || !seen[false] {
+		t.Errorf("the samples have only one kind of columns, uneven: %v", seen)
 	}
 }
 

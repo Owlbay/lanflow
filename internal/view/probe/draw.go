@@ -32,7 +32,7 @@ type layout struct {
 	tall    bool    // a line's name over its conclusion, a title over what is said beside it
 	large   bool    // the system's text is enlarged by half or more
 	tight   bool    // two columns with little room to spare
-	cell    float32 // a figure beside the verdict, with cellPad before its words and cellEnd after
+	cell    float32 // a figure beside the verdict at least, with cellPad before its words and cellEnd after
 	cellPad float32
 	cellEnd float32
 	title   float32 // the room for the exit's flag and address
@@ -79,12 +79,23 @@ func (p *Page) drawVerdict(c *ui.Context, l layout, v verdict) {
 		return ui.Column(c).MinWidth(0).Padding(14, z.CardPad).Gap(6).Justify(ui.Center).Children(func() { p.drawIdentity(c, l, v) })
 	}
 	if !l.narrow {
+		// A figure is as wide as its name needs, in a wider font than macOS's,
+		// and then stays off the card's edge.
+		size, weight := env.TextStyle(c, env.TextCaption)
+		widths := make([]float32, len(v.cells))
+		for i, x := range v.cells {
+			widths[i] = l.cell
+			if w := colwidth.Weighted(c, "", size, weight, l.cellPad+l.cellEnd, x.name); w > l.cell {
+				widths[i] = w + 6
+			}
+			l.title -= widths[i] - l.cell
+		}
 		box.Children(func() {
 			// As high as it mostly is with results, for the cards not to move then.
 			ui.Row(c).MinHeight(100).AlignItems(ui.Stretch).Dividers(1, k.Hair).Children(func() {
 				identity().Grow(1).Shrink(1).Basis(0)
-				for _, x := range v.cells {
-					ui.Column(c.Key(x.name)).Width(l.cell).Shrink(0).Padding(14, l.cellEnd, 14, l.cellPad).Children(func() {
+				for i, x := range v.cells {
+					ui.Column(c.Key(x.name)).Width(widths[i]).Shrink(0).Padding(14, l.cellEnd, 14, l.cellPad).Children(func() {
 						lines := 3
 						switch {
 						case p.e.Touch: // no finger opens the tooltip with the rest
@@ -127,15 +138,16 @@ func (l layout) addressLevel(c *ui.Context, flag, address string) (level env.Tex
 		}
 		return w
 	}
-	const little = 0.92
 	for _, level := range []env.TextLevel{env.TextNumber, env.TextHero, env.TextSection} {
 		size, weight := env.TextStyle(c, level)
 		least := size
-		switch level {
-		case env.TextHero:
-			least *= little
-		case env.TextSection: // the flag may go over it
-			least, flag = size*little, ""
+		switch {
+		case level == env.TextSection: // the flag may go over it
+			least, flag = size*0.85, ""
+		case level == env.TextHero && l.tight:
+			least *= 0.85
+		case level == env.TextHero:
+			least *= 0.92
 		}
 		for ; size >= least; size -= 0.25 {
 			if need(size, weight, flag) <= l.title {
