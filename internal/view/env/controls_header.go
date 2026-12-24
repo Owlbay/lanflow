@@ -70,6 +70,9 @@ type headerState struct {
 	window    float32 // the window's width the header was last fit for
 }
 
+// The space over and under a page header's title and controls, but on a phone.
+const headerTop, headerBottom = 20, 16
+
 // PageHeader is Kit.Header: title, a status after it, and the controls of
 // tools at the end: HeaderTools, or plain controls in a toolbar (Actions).
 // It stays put while the page scrolls, and drags a computer's window. On a phone the
@@ -97,7 +100,9 @@ func PageHeader(c *ui.Context, title, status string, tools func()) {
 		if phone {
 			row.Padding(10, s.PagePad, 8, s.PagePad).Wrap()
 		} else {
-			row.Padding(20, s.PagePad, 16, s.PagePad)
+			// As high without buttons, for the titles of all pages to be at
+			// the same height. (MinHeight counts the padding in.)
+			row.Padding(headerTop, s.PagePad, headerBottom, s.PagePad).MinHeight(headerTop + s.Control + headerBottom)
 			if FormOf(c) == FormDesktop {
 				row.DragWindow()
 			}

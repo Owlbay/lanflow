@@ -1,6 +1,7 @@
 package view
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +74,39 @@ func TestTableTitlesAreCaptions(t *testing.T) {
 		}
 		_, s, tt := newTabletTest(t, 1180, 820)
 		check(t, 13, system, s, tt)
+	})
+}
+
+// TestTitlesDoNotJump: the title is at the same height on every page of a
+// computer and a tablet, with controls beside it or not.
+func TestTitlesDoNotJump(t *testing.T) {
+	check := func(t *testing.T, s *Shell, tt *ui.Tester) {
+		at, titles := map[float32][]string{}, 0
+		// 聚合订阅, without one, has no controls.
+		pages := []env.Page{env.Overview, env.Proxies, env.Subs, env.Aggregate, env.Conns, env.Capture, env.Rules, env.Stats, env.Logs, env.Settings, env.Net, env.Probe}
+		for _, p := range pages {
+			s.navigate(p, "")
+			tt.Frame()
+			pass(tt, time.Second)
+			for _, a := range tt.AccessAll() {
+				if a.Role == ui.RoleHeading && a.Name == env.Title(p) {
+					y := float32(math.Round(float64(a.Bounds.Y+a.Bounds.H/2)*2) / 2)
+					at[y] = append(at[y], string(p))
+					titles++
+				}
+			}
+		}
+		if t.Log(at); titles != len(pages) || len(at) != 1 {
+			t.Errorf("the titles are at %v", at)
+		}
+	}
+	t.Run("desktop", func(t *testing.T) {
+		_, s, tt := newTest(t)
+		check(t, s, tt)
+	})
+	t.Run("tablet", func(t *testing.T) {
+		_, s, tt := newTabletTest(t, 1180, 820)
+		check(t, s, tt)
 	})
 }
 
