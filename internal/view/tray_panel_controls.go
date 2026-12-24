@@ -308,7 +308,7 @@ func (p *trayPanel) subscriptionCard(c *ui.Context, subs []model.Subscription) {
 			env.Menu(c, btn, func(m *ui.Menu) {
 				for _, sub := range subs {
 					id := sub.ID
-					if m.Item(sub.Name).Checked(sub.Current).Chosen() {
+					if env.Item(m, sub.Name).Checked(sub.Current).Chosen() {
 						p.h.runJob(func() error { return api.UseSubscription(id) }, "")
 					}
 				}

@@ -130,14 +130,7 @@ func (p *Page) phoneList(c *ui.Context, st model.Status, px model.ProxySnapshot)
 				bottom = 12
 			}
 			ui.Column(c).Padding(0, s.PagePad, bottom, s.PagePad).Children(func() {
-				top, end := float32(0), float32(0)
-				if i == 1 {
-					top = s.CardRadius
-				}
-				if i == rows {
-					end = s.CardRadius
-				}
-				p.nodeRow(c, v, i-1, px).Radius(top, top, end, end)
+				env.CardPart(c, p.nodeRow(c, v, i-1, px), i == 1, i == rows)
 			})
 		}
 	}).Grow(1).Basis(0).MinHeight(0).FillWidth().Label(i18n.T("代理"))

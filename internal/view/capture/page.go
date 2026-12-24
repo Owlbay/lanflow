@@ -395,10 +395,10 @@ func (p *Page) menu(m *ui.Menu, st model.CaptureStatus) {
 		label = i18n.T("搜索中…")
 	}
 	if !p.editing {
-		if m.Item(label).Subtitle(i18n.T("搜索请求头、响应头、正文和 WebSocket 文本消息")).Disabled(!can).Chosen() {
+		if env.Explain(env.Item(m, label), label, i18n.T("搜索请求头、响应头、正文和 WebSocket 文本消息")).Disabled(!can).Chosen() {
 			p.startBodySearch(p.query)
 		}
-		if m.Item(i18n.T("只看已解密")).Checked(p.onlyDec).Chosen() {
+		if env.Item(m, i18n.T("只看已解密")).Checked(p.onlyDec).Chosen() {
 			p.onlyDec = !p.onlyDec
 		}
 		m.Separator()
@@ -406,19 +406,19 @@ func (p *Page) menu(m *ui.Menu, st model.CaptureStatus) {
 	// While 清空记录 can be taken back the service still has what the page
 	// leaves out, which an export would write.
 	clearing := p.cut() > 0
-	if m.Item(i18n.T("导出 HAR（不含正文）")).Disabled(!st.Enabled || clearing).Chosen() {
+	if env.Item(m, i18n.T("导出 HAR（不含正文）")).Disabled(!st.Enabled || clearing).Chosen() {
 		p.exportHAR(false)
 	}
-	if m.Item(i18n.T("导出 HAR（含正文）…")).Disabled(!st.Enabled || clearing).Chosen() {
+	if env.Item(m, i18n.T("导出 HAR（含正文）…")).Disabled(!st.Enabled || clearing).Chosen() {
 		e.Confirm(i18n.T("导出含正文的 HAR？"), i18n.T("正文中的凭据只对 JSON 与表单的常见字段打码，网页内容、GraphQL 变量、路径中的令牌不会打码；文件为明文。导出前请确认接收方可信。"),
 			i18n.T("导出"), true, func() { p.exportHAR(true) })
 	}
 	m.Separator()
 	noCA := st.CA == model.CANone
-	if m.Item(i18n.T("导出根证书…")).Disabled(noCA).Chosen() {
+	if env.Item(m, i18n.T("导出根证书…")).Disabled(noCA).Chosen() {
 		p.exportCA()
 	}
-	if m.Item(i18n.T("重新生成根证书…")).Disabled(noCA).Chosen() {
+	if env.Item(m, i18n.T("重新生成根证书…")).Disabled(noCA).Chosen() {
 		e.Confirm(i18n.T("重新生成根证书？"), i18n.T("会生成新的根证书并请求系统信任，旧根证书的信任和私钥随后移除；正在解密的连接会断开。"), i18n.T("重新生成"), false,
 			func() { e.Run(e.API.RegenerateCA, i18n.T("已重新生成根证书")) })
 	}
@@ -426,7 +426,7 @@ func (p *Page) menu(m *ui.Menu, st model.CaptureStatus) {
 		e.Confirm(i18n.T("移除根证书？"), i18n.T("会关闭解密，从系统信任中移除澜流根证书并删除私钥。下次开启解密需要重新安装。"), i18n.T("移除"), true,
 			func() { e.Run(e.API.RemoveCACert, i18n.T("已移除根证书")) })
 	}
-	if m.Item(i18n.T("清空记录")).Danger().Disabled(st.Flows == 0 || clearing).Chosen() {
+	if env.Item(m, i18n.T("清空记录")).Danger().Disabled(st.Flows == 0 || clearing).Chosen() {
 		p.clearRecords()
 	}
 }

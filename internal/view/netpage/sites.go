@@ -88,7 +88,7 @@ func (p *Page) siteDelay(c *ui.Context, ms int, ran bool, label string) ui.Eleme
 // siteMenu fills the menu of a site's ⋯ and of its row.
 func (p *Page) siteMenu(s model.SiteCheck) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
-		if m.Item(i18n.Tf("删除「%s」", s.Name)).Danger().Chosen() {
+		if env.Item(m, i18n.Tf("删除「%s」", s.Name)).Danger().Chosen() {
 			p.removeSite(s.URL, s.Name)
 		}
 	}

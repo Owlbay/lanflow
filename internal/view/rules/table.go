@@ -72,24 +72,24 @@ func (p *Page) rowMenu(m *ui.Menu, r row) {
 		if r.rule.Disabled {
 			label = i18n.T("恢复")
 		}
-		if m.Item(label).Chosen() {
+		if env.Item(m, label).Chosen() {
 			p.setDisabled(r.rule, !r.rule.Disabled)
 		}
 		return
 	}
 	first, last := customRuleBounds(r.custom, p.loadCustomRules())
-	if m.Item(i18n.T("编辑…")).Chosen() {
+	if env.Item(m, i18n.T("编辑…")).Chosen() {
 		p.form.Open(r.custom)
 	}
 	// The AI assistant and the command line can disable a custom rule; the
 	// page itself does not.
-	if r.rule.Disabled && m.Item(i18n.T("恢复")).Chosen() {
+	if r.rule.Disabled && env.Item(m, i18n.T("恢复")).Chosen() {
 		p.setDisabled(r.rule, false)
 	}
-	if m.Item(i18n.T("上移")).Disabled(first).Chosen() {
+	if env.Item(m, i18n.T("上移")).Disabled(first).Chosen() {
 		p.move(r.custom.ID, -1)
 	}
-	if m.Item(i18n.T("下移")).Disabled(last).Chosen() {
+	if env.Item(m, i18n.T("下移")).Disabled(last).Chosen() {
 		p.move(r.custom.ID, +1)
 	}
 	if env.DeleteItem(m, i18n.T("删除")).Chosen() {

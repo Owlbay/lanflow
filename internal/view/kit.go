@@ -17,22 +17,6 @@ func NewKit() env.Kit { return kit{} }
 // newKit is NewKit for the shell; the kit looks at the window's form itself.
 func newKit(bool) env.Kit { return kit{} }
 
-// statusColor maps a status kind to the theme's color.
-func statusColor(t *ui.Theme, kind string) ui.Color {
-	switch kind {
-	case "green":
-		return t.Success
-	case "orange":
-		return t.Warning
-	case "red":
-		return t.Danger
-	case "accent":
-		return t.Accent
-	default:
-		return t.TextMuted
-	}
-}
-
 // Header draws the page title row (env.PageHeader), whose controls tools
 // builds with env.HeaderTools.
 func (kit) Header(c *ui.Context, title, subtitle string, tools func()) {
@@ -47,7 +31,11 @@ func (kit) Section(c *ui.Context, title, note string, body func()) {
 	lit := env.Reveal(sec, title) // a jump from the global search (env/reveal.go)
 	sec.Children(func() {
 		if title != "" || note != "" {
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 4).Children(func() {
+			head := ui.Row(c).Gap(8).AlignItems(ui.Baseline).Padding(0, 4)
+			if env.TextScale(c) > 1 {
+				head.Wrap().GapY(2)
+			}
+			head.Children(func() {
 				if title != "" {
 					tx := env.OneLine(c, env.Text(c, env.TextSection, title)).Shrink(0).MaxWidthPercent(100)
 					if lit {

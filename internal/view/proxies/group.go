@@ -533,28 +533,28 @@ func (p *Page) groupMenu(c *ui.Context, m *ui.Menu, v *groupView, px model.Proxy
 		m.Separator()
 	}
 	if v.isChain {
-		if m.Item(i18n.T("编辑链路…")).Chosen() {
+		if env.Item(m, i18n.T("编辑链路…")).Chosen() {
 			p.editChain(v.chain)
 		}
 		m.Separator()
 	}
 	if v.Name == profile.ChainGroupName || v.Name == profile.ChainGroupAltName {
-		if m.Item(i18n.T("管理链式代理…")).Chosen() {
+		if env.Item(m, i18n.T("管理链式代理…")).Chosen() {
 			p.openChains()
 		}
 		m.Separator()
 	}
 	if v.CanFix() && v.fixed != "" && !v.inForce {
-		if m.Item(i18n.Tf("取消固定（%s）", v.fixed)).Chosen() {
+		if env.Item(m, i18n.Tf("取消固定（%s）", v.fixed)).Chosen() {
 			p.unfix(v.Name)
 		}
 		m.Separator()
 	}
 	main := v.Name == px.MainGroup
-	if m.Item(i18n.T("设为主代理组")).Checked(main).Disabled(!v.selectable()).Chosen() && !main {
+	if env.Item(m, i18n.T("设为主代理组")).Checked(main).Disabled(!v.selectable()).Chosen() && !main {
 		p.e.Run(func() error { return p.e.API.SetMainGroup(v.Name) }, "")
 	}
-	if m.Item(i18n.T("复制组名")).Chosen() {
+	if env.Item(m, i18n.T("复制组名")).Chosen() {
 		c.WriteClipboard(v.Name)
 		p.e.Toast(i18n.T("已复制"), false)
 	}

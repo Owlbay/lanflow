@@ -65,7 +65,7 @@ func (p *Page) PhoneSubActions(c *ui.Context) {
 		return
 	}
 	env.Menu(c, env.IconButton(c, p.e.Kit, "more", i18n.T("更多")), func(m *ui.Menu) {
-		if m.Item(i18n.T("保存为模板")).Chosen() {
+		if env.Item(m, i18n.T("保存为模板")).Chosen() {
 			d.dlg.openSaveTpl(d.name)
 		}
 	}, env.MenuOptions{End: true})
@@ -342,7 +342,7 @@ func (p *Page) phoneSource(c *ui.Context, i int, choices []subChoice, act *func(
 	side := env.Sizes(c).CardPad
 	env.Card(c.Key(fmt.Sprintf("src-%d", f.uid))).FillWidth().MinWidth(0).Padding(4, 0, 12, 0).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).Padding(0, 4, 0, side).AlignItems(ui.Center).Children(func() {
-			env.Text(c, env.TextSection, title).SingleLine().Grow(1).Shrink(1).MinWidth(0).Tooltip(title)
+			env.OneLine(c, env.Text(c, env.TextSection, title)).Grow(1).Shrink(1).MinWidth(0).Tooltip(title)
 			if r := d.sourceReport(f.id); r != nil {
 				if r.Error != "" {
 					k.Tag(c, "✕ "+i18n.T("失败"), "red")
@@ -455,17 +455,17 @@ func (p *Page) phoneNodes(c *ui.Context) {
 			}
 			row := p.phoneItem(c, "node-"+n.Name, n.Name, desc, false, func(m *ui.Menu) {
 				// The neighbours of a search's results are not theirs.
-				if i > 0 && m.Item(i18n.T("上移")).Disabled(q != "").Chosen() {
+				if i > 0 && env.Item(m, i18n.T("上移")).Disabled(q != "").Chosen() {
 					act = func() { d.moveNode(n.Name, -1) }
 				}
-				if i < len(d.preview.Nodes)-1 && m.Item(i18n.T("下移")).Disabled(q != "").Chosen() {
+				if i < len(d.preview.Nodes)-1 && env.Item(m, i18n.T("下移")).Disabled(q != "").Chosen() {
 					act = func() { d.moveNode(n.Name, 1) }
 				}
 				label := i18n.T("隐藏节点")
 				if n.Hidden {
 					label = i18n.T("显示节点")
 				}
-				if m.Item(label).Chosen() {
+				if env.Item(m, label).Chosen() {
 					act = func() { d.toggleHidden(n.Name) }
 				}
 			})
@@ -577,7 +577,7 @@ func (p *Page) phoneGroups(c *ui.Context) {
 						meta += " · " + g.Filter
 					}
 					p.phoneItem(c, "cg-"+g.ID, g.Name, meta, false, func(m *ui.Menu) {
-						if m.Item(i18n.T("编辑分组")).Chosen() {
+						if env.Item(m, i18n.T("编辑分组")).Chosen() {
 							d.dlg.openGroup(d.spec, i)
 						}
 						if env.DeleteItem(m, i18n.T("删除分组")).Chosen() {
@@ -615,7 +615,7 @@ func (p *Page) phoneModule(c *ui.Context, m profile.AggregateModule) {
 		ui.Box(c).Size(env.TouchSize, env.TouchSize).Shrink(0).Children(func() {
 			if on {
 				p.phoneMore(c, groupLabel(g), func(mn *ui.Menu) {
-					if mn.Item(i18n.T("编辑分组")).Chosen() {
+					if env.Item(mn, i18n.T("编辑分组")).Chosen() {
 						d.dlg.openGroup(d.spec, i)
 					}
 				})
@@ -698,10 +698,10 @@ func (p *Page) phoneRuleOrder(c *ui.Context, views []model.AggregateRuleView) {
 			var menu func(m *ui.Menu)
 			if i < len(views)-1 {
 				menu = func(m *ui.Menu) {
-					if i > 0 && m.Item(i18n.T("上移")).Chosen() {
+					if i > 0 && env.Item(m, i18n.T("上移")).Chosen() {
 						move, dir = i, -1
 					}
-					if i < len(views)-2 && m.Item(i18n.T("下移")).Chosen() {
+					if i < len(views)-2 && env.Item(m, i18n.T("下移")).Chosen() {
 						move, dir = i, 1
 					}
 				}

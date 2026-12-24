@@ -104,7 +104,7 @@ func (p *Page) aggregatesView(c *ui.Context) {
 	p.loadSummaries(subs)
 	if p.e.Phone {
 		if len(subs) == 0 {
-			p.phoneAggregates(c, subs) // the empty state
+			p.phoneAggregates(c) // the empty state
 		} else {
 			p.phoneAggList(c, subs, all)
 		}
@@ -214,7 +214,7 @@ func (p *Page) aggCardBody(c *ui.Context, s model.Subscription, switching string
 	k := env.Tokens(c)
 	sm := p.aggSum[s.ID] // nothing until it is read
 	p.phoneHead(c, s, switching, func() {
-		env.Text(c, env.TextBodyStrong, s.Name).SingleLine().MinWidth(0).Tooltip(s.Name)
+		env.OneLine(c, env.Text(c, env.TextBodyStrong, s.Name)).MinWidth(0).Tooltip(s.Name)
 		var parts []string
 		if sm.nodes > 0 {
 			parts = append(parts, i18n.Tf("%d 个节点", sm.nodes))
@@ -255,7 +255,7 @@ func (p *Page) aggCardBody(c *ui.Context, s model.Subscription, switching string
 			}
 		}
 		all := strings.Join(names, i18n.T("、"))
-		env.Text(c, env.TextCaption, all).TextColor(k.Muted).SingleLine().Grow(1).Shrink(1).MinWidth(0).Tooltip(all)
+		env.OneLine(c, env.Text(c, env.TextCaption, all)).TextColor(k.Muted).Grow(1).Shrink(1).MinWidth(0).Tooltip(all)
 		when := ""
 		if !s.UpdatedAt.IsZero() {
 			when = env.FmtAgo(s.UpdatedAt)
@@ -266,19 +266,19 @@ func (p *Page) aggCardBody(c *ui.Context, s model.Subscription, switching string
 
 // aggMenu is the ⋯ menu of an aggregate subscription's card.
 func (p *Page) aggMenu(m *ui.Menu, sub model.Subscription, switching string) {
-	if m.Item(i18n.T("使用此订阅")).Disabled(sub.Current || switching != "").Chosen() {
+	if env.Item(m, i18n.T("使用此订阅")).Disabled(sub.Current || switching != "").Chosen() {
 		p.use(sub)
 	}
-	if m.Item(i18n.T("更新")).Disabled(sub.Updating).Chosen() {
+	if env.Item(m, i18n.T("更新")).Disabled(sub.Updating).Chosen() {
 		p.update(sub)
 	}
-	if m.Item(i18n.T("编辑聚合…")).Chosen() {
+	if env.Item(m, i18n.T("编辑聚合…")).Chosen() {
 		p.openAggregate(&sub)
 	}
-	if m.Item(i18n.T("编辑覆写…")).Chosen() {
+	if env.Item(m, i18n.T("编辑覆写…")).Chosen() {
 		p.e.Navigate(env.Settings, "override:"+sub.ID)
 	}
-	if m.Item(i18n.T("查看配置")).Chosen() {
+	if env.Item(m, i18n.T("查看配置")).Chosen() {
 		p.openRaw(sub)
 	}
 	p.deleteItem(m, sub)

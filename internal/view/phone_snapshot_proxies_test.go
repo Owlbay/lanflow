@@ -13,6 +13,7 @@ var phoneProxiesSnapshots = []snapshot{
 	{name: "proxies-testing", page: env.Proxies, prep: proxiesTesting},
 	{name: "proxies-chain", page: env.Proxies, prep: proxyChain},
 	{name: "proxies-add", page: env.Proxies, prep: clickOnly("添加节点")},
+	{name: "dialog-chain-error", page: env.Proxies, prep: chainError},
 	{name: "proxies-search", page: env.Proxies, arg: env.QueryArg("东京")},
 	{name: "proxies-stopped", page: env.Proxies, prep: stoppedWithNode},
 }

@@ -54,7 +54,7 @@ func (p *Page) appearanceMenu(m *ui.Menu) {
 		{"light", i18n.T("浅色")},
 		{"dark", i18n.T("深色")},
 	} {
-		if m.Item(o.label).Checked(cur == o.val).Chosen() && cur != o.val {
+		if env.Item(m, o.label).Checked(cur == o.val).Chosen() && cur != o.val {
 			p.e.Run(func() error {
 				return app.EditSettings(p.e.API, func(s *model.Settings) { s.Appearance = o.val })
 			}, "")

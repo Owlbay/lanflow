@@ -323,11 +323,11 @@ func (p *Page) addButton() *env.Btn {
 func (p *Page) moreMenu(c *ui.Context, m *ui.Menu, g model.ProxyGroup, have bool) {
 	if have && p.e.API.Status().Core == model.CoreRunning {
 		now, _ := p.groupState(g)
-		if m.Item(i18n.T("定位当前节点")).Disabled(now == "" || p.inForce(g)).Chosen() {
+		if env.Item(m, i18n.T("定位当前节点")).Disabled(now == "" || p.inForce(g)).Chosen() {
 			p.locateNow(c, g.Name)
 		}
 	}
-	if m.Item(i18n.T("链式代理…")).Chosen() {
+	if env.Item(m, i18n.T("链式代理…")).Chosen() {
 		p.openChains()
 	}
 }
@@ -483,13 +483,13 @@ func sortNames() [3]string {
 // sortMenu is the 排序 menu's items: the order and hiding timeouts.
 func (p *Page) sortMenu(m *ui.Menu) {
 	for i, name := range sortNames() {
-		if m.Item(name).Radio(p.sort == i).Chosen() && p.sort != i {
+		if env.Item(m, name).Radio(p.sort == i).Chosen() && p.sort != i {
 			p.sort = i
 			p.persist()
 		}
 	}
 	m.Separator()
-	if m.Item(i18n.T("隐藏超时节点")).Checked(p.hideTimeout).Chosen() {
+	if env.Item(m, i18n.T("隐藏超时节点")).Checked(p.hideTimeout).Chosen() {
 		p.hideTimeout = !p.hideTimeout
 		p.persist()
 	}
@@ -538,7 +538,7 @@ func (p *Page) stoppedManualSection(c *ui.Context, nodes []model.ManualNode) {
 
 // manualNodeMenu adds the items for a node of the user's own.
 func (p *Page) manualNodeMenu(m *ui.Menu, mn model.ManualNode) {
-	if m.Item(i18n.T("编辑…")).Chosen() {
+	if env.Item(m, i18n.T("编辑…")).Chosen() {
 		p.openManualNode(mn)
 	}
 	if env.DeleteItem(m, i18n.T("删除")).Chosen() {

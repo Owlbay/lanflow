@@ -21,6 +21,7 @@ var proxiesSnapshots = []snapshot{
 	{name: "proxies-providers", page: env.Proxies, prep: clickOnly("代理集合")},
 	{name: "proxies-chain", page: env.Proxies, prep: proxyChain},
 	{name: "proxies-add", page: env.Proxies, prep: clickOnly("添加节点")},
+	{name: "dialog-chain-error", page: env.Proxies, prep: chainError},
 	{name: "empty-proxies-stopped", page: env.Proxies, prep: stoppedWithNode},
 	{name: "empty-proxies-first-run", page: env.Proxies, prep: snapFirstRun},
 	{name: "empty-proxies-search", page: env.Proxies, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
@@ -68,6 +69,28 @@ func proxyChain(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 	}
 	s.navigate(env.Proxies, "中转")
 	tt.Frame()
+}
+
+// chainError saves a new chain that has no nodes yet, which the dialog refuses
+// under its fields (env.DialogError).
+func chainError(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+	t.Helper()
+	more, ok := tt.AccessByRole(ui.RoleMenuButton, i18n.T("更多"))
+	if !ok {
+		t.Fatalf("no menu of the page: %q", tt.Texts())
+	}
+	tt.ClickAt(more.Bounds.X+more.Bounds.W/2, more.Bounds.Y+more.Bounds.H/2)
+	for _, label := range []string{"链式代理…", "新建链路"} {
+		pass(tt, time.Second)
+		click(t, tt, i18n.T(label))
+	}
+	pass(tt, time.Second)
+	tt.Type("中转")
+	click(t, tt, i18n.T("保存"))
+	pass(tt, time.Second)
+	if want := i18n.Tf("第 %d 跳还没有选择。", 1); !tt.HasText(want) {
+		t.Fatalf("no %q: %q", want, tt.Texts())
+	}
 }
 
 // stoppedWithNode stops the core, which leaves the manual nodes.

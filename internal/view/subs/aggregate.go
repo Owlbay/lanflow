@@ -590,12 +590,12 @@ func (d *aggEditor) removeRelay(i int) {
 // relayMenu fills the menu of 添加中转组.
 func (d *aggEditor) relayMenu(m *ui.Menu) {
 	for _, preset := range profile.AggRelayPresets {
-		if m.Item(preset.Name).Chosen() {
+		if env.Item(m, preset.Name).Chosen() {
 			d.spec.Relays = append(d.spec.Relays, preset)
 		}
 	}
 	m.Separator()
-	if m.Item(i18n.T("自定义名称")).Chosen() {
+	if env.Item(m, i18n.T("自定义名称")).Chosen() {
 		d.spec.Relays = append(d.spec.Relays, model.AggregateRelay{Name: "🔗 " + i18n.T("中转")})
 	}
 }

@@ -231,10 +231,10 @@ func (p *Page) tools(c *ui.Context, st model.Status) env.Tools {
 		return t // Android starts and stops the core with the VPN switch only
 	}
 	t.More = func(m *ui.Menu) {
-		if m.Item(i18n.T("重启内核")).Disabled(!running || restarting).Chosen() {
+		if env.Item(m, i18n.T("重启内核")).Disabled(!running || restarting).Chosen() {
 			p.restartCore()
 		}
-		if !p.e.Mobile && m.Item(i18n.T("复制终端代理命令")).Chosen() { // no terminal there
+		if !p.e.Mobile && env.Item(m, i18n.T("复制终端代理命令")).Chosen() { // no terminal there
 			goos := runtime.GOOS
 			if p.e.Mac {
 				goos = "darwin"

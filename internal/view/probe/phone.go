@@ -22,7 +22,7 @@ func (p *Page) PhoneActions(c *ui.Context) {
 	env.Menu(c, env.IconButton(c, p.e.Kit, "more", i18n.T("更多")), func(m *ui.Menu) {
 		p.reportMenu(c, m, s, i18n.T("导出报告"))
 		m.Separator()
-		if m.Item(i18n.T("检测设置")).Chosen() {
+		if env.Item(m, i18n.T("检测设置")).Chosen() {
 			p.openSettings()
 		}
 	}, env.MenuOptions{End: true})

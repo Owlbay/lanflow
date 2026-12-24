@@ -66,7 +66,7 @@ func (p *Page) PhoneActions(c *ui.Context) {
 	env.Menu(c, env.IconButton(c, e.Kit, "more", i18n.T("更多")).Disabled(!running), func(m *ui.Menu) {
 		if p.filter == showSets {
 			updatable, updating := providersUpdateState(p.loadRuleProviders())
-			if m.Item(i18n.T("更新全部规则集")).Disabled(!updatable || updating).Chosen() {
+			if env.Item(m, i18n.T("更新全部规则集")).Disabled(!updatable || updating).Chosen() {
 				p.updateAll()
 			}
 			return
@@ -77,7 +77,7 @@ func (p *Page) PhoneActions(c *ui.Context) {
 		}
 		m.Separator()
 		byHits := p.sort.Column == "hits"
-		if m.Item(i18n.T("按命中排序")).Checked(byHits).Chosen() {
+		if env.Item(m, i18n.T("按命中排序")).Checked(byHits).Chosen() {
 			p.sort = ui.SortOrder{Column: "hits", Descending: true}
 			if byHits {
 				p.sort = ui.SortOrder{Column: "#"}
@@ -226,15 +226,8 @@ func (p *Page) phoneTools(c *ui.Context) {
 // phoneCard is a row's part of its card, which is drawn row by row so that
 // the list can build only the rows in view.
 func (p *Page) phoneCard(c *ui.Context, it phoneItem) ui.Element {
-	k, s := env.Tokens(c), env.Sizes(c)
-	var top, bottom float32
-	if it.first {
-		top = s.CardRadius
-	}
-	if it.last {
-		bottom = s.CardRadius
-	}
-	box := ui.Column(c).FillWidth().Radius(top, top, bottom, bottom).Background(k.Card)
+	k := env.Tokens(c)
+	box := env.CardPart(c, ui.Column(c).FillWidth().Background(k.Card), it.first, it.last)
 	if !it.first {
 		box.DrawOver(func(p *ui.Painter, r ui.Rect) { p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 1}, k.Hair, 0) })
 	}

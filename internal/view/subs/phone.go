@@ -175,7 +175,11 @@ func (p *Page) phoneCardBody(c *ui.Context, s model.Subscription, switching stri
 	if s.Total > 0 {
 		ui.Row(c).Children(func() { usage(c, s) })
 	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+	dates := ui.Row(c).Gap(8).AlignItems(ui.Center)
+	if env.TextScale(c) > 1 {
+		dates.Wrap().GapY(2)
+	}
+	dates.Children(func() {
 		if !s.Expire.IsZero() {
 			day, col := expiry(c, s)
 			text := i18n.Tf("到期 %s", day)
@@ -185,7 +189,7 @@ func (p *Page) phoneCardBody(c *ui.Context, s model.Subscription, switching stri
 			if col == env.Tokens(c).Text {
 				col = env.Tokens(c).Muted
 			}
-			env.Num(c, env.TextCaption, text).TextColor(col).SingleLine()
+			env.OneLine(c, env.Num(c, env.TextCaption, text)).TextColor(col)
 		}
 		ui.Spacer(c)
 		p.updated(c, s, phoneUpdated(s))
@@ -201,7 +205,7 @@ func phoneUpdated(s model.Subscription) string {
 }
 
 // phoneAggregates is 聚合订阅 on a phone without any.
-func (p *Page) phoneAggregates(c *ui.Context, _ []model.Subscription) {
+func (p *Page) phoneAggregates(c *ui.Context) {
 	p.e.Kit.Empty(c, "layers", i18n.T("还没有聚合订阅"), i18n.T("把多个订阅和节点合成一个，自己决定节点、代理组和分流规则。"), func() {
 		env.Button(c, env.Btn{Label: i18n.T("新建聚合订阅"), OnClick: func() { p.openAggregate(nil) }})
 	})
@@ -211,10 +215,10 @@ func (p *Page) phoneAggregates(c *ui.Context, _ []model.Subscription) {
 // with a menu of its own.
 func (p *Page) phoneAggCard(c *ui.Context, s model.Subscription, switching string) {
 	menu := func(m *ui.Menu) {
-		if m.Item(i18n.T("使用此订阅")).Disabled(s.Current || switching != "").Chosen() {
+		if env.Item(m, i18n.T("使用此订阅")).Disabled(s.Current || switching != "").Chosen() {
 			p.use(s)
 		}
-		if m.Item(i18n.T("更新")).Disabled(s.Updating).Chosen() {
+		if env.Item(m, i18n.T("更新")).Disabled(s.Updating).Chosen() {
 			p.update(s)
 		}
 		p.deleteItem(m, s)

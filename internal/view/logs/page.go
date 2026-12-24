@@ -481,25 +481,25 @@ func (p *Page) menu(c *ui.Context, m *ui.Menu, all []model.LogEntry, vis []int) 
 	e := p.e
 	// 复制全部 copies every line held, whatever the level filter and the
 	// search show (docs/design.md §5.5 ⋯ 菜单).
-	if m.Item(i18n.T("复制全部")).Disabled(len(all) == 0).Chosen() {
+	if env.Item(m, i18n.T("复制全部")).Disabled(len(all) == 0).Chosen() {
 		c.WriteClipboard(text(all))
 		e.Toast(i18n.T("已复制"), false)
 	}
-	if m.Item(i18n.T("复制筛选结果")).Disabled(len(vis) == 0).Chosen() {
+	if env.Item(m, i18n.T("复制筛选结果")).Disabled(len(vis) == 0).Chosen() {
 		c.WriteClipboard(textIndices(all, vis))
 		e.Toast(i18n.Tn(len(vis), "已复制 %d 条日志", len(vis)), false)
 	}
-	if m.Item(i18n.T("导出筛选结果（.log）")).Disabled(len(vis) == 0).Chosen() {
+	if env.Item(m, i18n.T("导出筛选结果（.log）")).Disabled(len(vis) == 0).Chosen() {
 		content := textIndices(all, vis)
 		source := p.source
 		go exportFilteredLogs(e, content, source)
 	}
 	m.Separator()
-	if !(env.PhoneUI && e.Phone) && m.Item(i18n.T("自动换行")).Checked(p.wrap).Chosen() {
+	if !(env.PhoneUI && e.Phone) && env.Item(m, i18n.T("自动换行")).Checked(p.wrap).Chosen() {
 		p.wrap = !p.wrap
 		p.persist()
 	}
-	if m.Item(i18n.T("显示调试日志")).Checked(p.debug).Chosen() {
+	if env.Item(m, i18n.T("显示调试日志")).Checked(p.debug).Chosen() {
 		p.debug = !p.debug
 		switch {
 		case p.debug:
@@ -516,7 +516,7 @@ func (p *Page) menu(c *ui.Context, m *ui.Menu, all []model.LogEntry, vis []int) 
 	case e.Linux:
 		reveal = i18n.T("在文件管理器中显示日志文件")
 	}
-	if !e.Mobile && m.Item(reveal).Chosen() { // no file manager to show it in
+	if !e.Mobile && env.Item(m, reveal).Chosen() { // no file manager to show it in
 		name := logFileName
 		if p.isApp() {
 			name = appLogFileName
@@ -524,7 +524,7 @@ func (p *Page) menu(c *ui.Context, m *ui.Menu, all []model.LogEntry, vis []int) 
 		revealLogFile(e.API.LogDir(), name)
 	}
 	m.Separator()
-	if m.Item(i18n.T("导出诊断信息…")).Chosen() {
+	if env.Item(m, i18n.T("导出诊断信息…")).Chosen() {
 		go ExportDiagnostics(e)
 	}
 	if env.DeleteItem(m, i18n.T("清空")).Disabled(len(all) == 0).Chosen() {

@@ -114,7 +114,7 @@ func (p *Page) PhoneActions(c *ui.Context) {
 	pause := p.pauseButton(st)
 	env.IconButton(c, e.Kit, pause.Icon, pause.Label).OnClick(pause.OnClick)
 	env.Menu(c, env.IconButton(c, e.Kit, "more", i18n.T("更多")), func(m *ui.Menu) {
-		if m.Item(i18n.T("选择范围…")).Chosen() {
+		if env.Item(m, i18n.T("选择范围…")).Chosen() {
 			p.edit(st.Settings)
 			c.Invalidate()
 		}
@@ -220,15 +220,9 @@ func (p *Page) phoneList(c *ui.Context, rows []model.CaptureFlow, st model.Captu
 // screen reader would not find inside another.
 func (p *Page) phoneRow(c *ui.Context, f model.CaptureFlow, first, last bool, st model.CaptureStatus) {
 	k, z := env.Tokens(c), env.Sizes(c)
-	var top, bottom float32
-	if first {
-		top = z.CardRadius
-	}
-	if last {
-		bottom = z.CardRadius
-	}
 	row := ui.Row(c).FillWidth().MinHeight(z.TableRow).PaddingX(4).AlignItems(ui.Center).
-		Background(k.Card).Radius(top, top, bottom, bottom)
+		Background(k.Card)
+	env.CardPart(c, row, first, last)
 	if !last {
 		row.Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, k.Hair, 0)

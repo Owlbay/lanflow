@@ -87,28 +87,20 @@ func (p *Page) listTools(c *ui.Context, phone bool) {
 		p.dim = i
 		c.Invalidate()
 	}
-	large := env.TextScale(c) > 1
-	strip := phone || large
 	row := ui.Row(c).Gap(10).GapY(10).Wrap().AlignItems(ui.Center)
 	row.Children(func() {
-		switch {
-		case large:
-			largeSegment(c, "dims", labels, p.dim, pick, i18n.T("统计维度"))
-		case phone:
+		if phone {
 			dim := p.dim
 			if env.SegmentStrip(c, "dim", &dim, &p.dimsScroll, labels...).Label(i18n.T("统计维度")).FillWidth().Changed() {
 				pick(dim)
 			}
-		default:
+		} else {
 			env.Segment(c, labels, p.dim, pick).Label(i18n.T("统计维度"))
 		}
 		if dims[p.dim] == model.StatsDomain {
-			box := ui.Checkbox(c, &p.hosts, i18n.T("完整主机名")).Shrink(0)
-			if env.FormOf(c) != env.FormDesktop {
-				box.MinHeight(env.TouchSize)
-			}
+			env.Checkbox(c, &p.hosts, i18n.T("完整主机名")).Shrink(0)
 		}
-		if !strip {
+		if !phone {
 			ui.Spacer(c)
 		}
 		f := env.SearchBox(c.Key("search"), &p.query, i18n.T("搜索统计")).Bind(&p.search)
@@ -124,25 +116,10 @@ func (p *Page) listTools(c *ui.Context, phone bool) {
 	})
 }
 
-// largeSegment is a segmented control for enlarged text: it scrolls sideways
-// rather than break a word.
-func largeSegment(c *ui.Context, key string, labels []string, sel int, pick func(int), name string) {
-	ui.ScrollHorizontal(c.Key(key)).Scrollbars(false).FillWidth().Children(func() {
-		env.Segment(c, labels, sel, pick).Label(name).Shrink(0).MaxWidthPercent(1000)
-	})
-}
-
 // row is one bucket: its name, its total and share, and a bar of the share.
 // The rows together are one card, drawn row by row.
 func (p *Page) row(c *ui.Context, pal *routePalette, r row, first, last bool) {
 	k, s := env.Tokens(c), env.Sizes(c)
-	var top, bottom float32
-	if first {
-		top = s.CardRadius
-	}
-	if last {
-		bottom = s.CardRadius
-	}
 	byReq := p.metric == metricRequests
 	rowTotal := r.Total()
 	valOf := func(rt model.StatsRouteTraffic) int64 { return rt.Upload + rt.Download }
@@ -158,9 +135,10 @@ func (p *Page) row(c *ui.Context, pal *routePalette, r row, first, last bool) {
 		}
 	}
 	q := strings.TrimSpace(p.query)
-	card := ui.Column(c).FillWidth().Gap(8).Padding(12, s.CardPad).Radius(top, top, bottom, bottom).Background(k.Card).
+	card := ui.Column(c).FillWidth().Gap(8).Padding(12, s.CardPad).Background(k.Card).
 		Focusable().Role(ui.RoleGroup).Label(r.name).
 		Tooltip(shareTooltip(r, pal.segments(r.Routes, rowTotal, valOf, c.Theme()), rowTotal, byReq))
+	env.CardPart(c, card, first, last)
 	if !first {
 		card.DrawOver(func(pt *ui.Painter, b ui.Rect) { pt.Fill(ui.Rect{X: b.X, Y: b.Y, W: b.W, H: 1}, k.Hair, 0) })
 	}

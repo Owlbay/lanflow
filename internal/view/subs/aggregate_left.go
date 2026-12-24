@@ -150,23 +150,23 @@ func aggKindLabel(kind int) string {
 func (p *Page) sourceMenu(m *ui.Menu, i int, act *func()) {
 	d := &p.agg
 	f := &d.sources[i]
-	if m.Item(i18n.T("解析并预览")).Disabled(d.previewing).Chosen() {
+	if env.Item(m, i18n.T("解析并预览")).Disabled(d.previewing).Chosen() {
 		*act = func() { p.previewAggregate() }
 	}
-	if m.Item(i18n.T("展开编辑")).Chosen() {
+	if env.Item(m, i18n.T("展开编辑")).Chosen() {
 		*act = func() { d.openSource(i) }
 	}
-	if i > 0 && m.Item(i18n.T("上移")).Chosen() {
+	if i > 0 && env.Item(m, i18n.T("上移")).Chosen() {
 		*act = func() { d.moveSource(i, -1) }
 	}
-	if i < len(d.sources)-1 && m.Item(i18n.T("下移")).Chosen() {
+	if i < len(d.sources)-1 && env.Item(m, i18n.T("下移")).Chosen() {
 		*act = func() { d.moveSource(i, 1) }
 	}
 	toggle := i18n.T("停用")
 	if !f.enabled {
 		toggle = i18n.T("启用")
 	}
-	if m.Item(toggle).Chosen() {
+	if env.Item(m, toggle).Chosen() {
 		*act = func() { d.sources[i].enabled = !d.sources[i].enabled }
 	}
 	if env.DeleteItem(m, i18n.T("删除来源")).Chosen() {

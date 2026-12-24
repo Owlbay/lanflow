@@ -135,11 +135,11 @@ func canDecryptHost(f model.CaptureFlow) bool {
 // decryptItems are the row menu's 解密此主机 / 解密此程序.
 func (p *Page) decryptItems(m *ui.Menu, f model.CaptureFlow, st model.CaptureStatus) {
 	hostSel := selectedHost(st.Settings, f.Host)
-	if m.Item(i18n.T("解密此主机")).Checked(hostSel).Disabled(hostSel || !canDecryptHost(f)).Chosen() {
+	if env.Item(m, i18n.T("解密此主机")).Checked(hostSel).Disabled(hostSel || !canDecryptHost(f)).Chosen() {
 		p.handleArg("add-host:"+f.Host, st)
 	}
 	appSel := selectedApp(st.Settings, f.ProcessPath, f.Process)
-	if m.Item(i18n.T("解密此程序")).Checked(appSel).Disabled(appSel || f.Process == "").Chosen() {
+	if env.Item(m, i18n.T("解密此程序")).Checked(appSel).Disabled(appSel || f.Process == "").Chosen() {
 		p.handleArg("add-app:"+f.ProcessPath+"\n"+f.Process, st)
 	}
 }

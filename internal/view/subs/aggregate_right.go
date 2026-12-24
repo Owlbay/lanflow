@@ -143,7 +143,7 @@ func (p *Page) aggGraph(c *ui.Context) {
 		stat := func(n int, label string) {
 			ui.Column(c).Gap(2).Grow(1).Basis(0).AlignItems(ui.Center).Padding(10, 6).Radius(radius).Background(p.aggRowFill(c)).Children(func() {
 				env.Num(c, env.TextDialog, strconv.Itoa(n))
-				aggNote(c, label).SingleLine()
+				env.OneLine(c, aggNote(c, label)).TextAlign(ui.Center)
 			})
 		}
 		stat(visible, i18n.T("节点|计数"))
@@ -154,14 +154,31 @@ func (p *Page) aggGraph(c *ui.Context) {
 		g := &pv.GroupViews[i]
 		open := d.groupOpen[g.Name]
 		cb := ui.CollapsibleBase(c.Key("gv-"+g.Name), &open)
-		cb.Trigger.Gap(8).AlignItems(ui.Center).Padding(10, 12).MinHeight(env.Sizes(c).Control).Radius(radius).Background(p.aggRowFill(c)).Label(g.Name).Children(func() {
-			ui.Box(c).TextColor(t.Muted).Rotate(90 * cb.Progress()).Children(func() { k.Icon(c, "chevron", env.Sizes(c).IconInline) })
-			env.Text(c, env.TextBodyStrong, g.Name).SingleLine().Shrink(1).MinWidth(0).Tooltip(g.Name)
-			ui.Spacer(c)
-			ui.Column(c).Gap(1).AlignItems(ui.End).Shrink(0).Children(func() {
-				env.Text(c, env.TextCaption, i18n.Tn(g.Members, "%s · %d 成员", typeLabel(g.Type), g.Members)).SingleLine()
+		cb.Trigger.Gap(8).AlignItems(ui.Center).Padding(10, 12).MinHeight(env.Sizes(c).Control).Radius(radius).Background(p.aggRowFill(c)).Label(g.Name)
+		large := env.TextScale(c) > 1
+		if large {
+			cb.Trigger.Wrap().GapY(2).Justify(ui.SpaceBetween) // what the group is goes under its name
+		}
+		cb.Trigger.Children(func() {
+			head := ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(1).MinWidth(0)
+			if !large {
+				head.Grow(1)
+			}
+			head.Children(func() {
+				ui.Box(c).TextColor(t.Muted).Shrink(0).Rotate(90 * cb.Progress()).Children(func() { k.Icon(c, "chevron", env.Sizes(c).IconInline) })
+				env.OneLine(c, env.Text(c, env.TextBodyStrong, g.Name)).Shrink(1).MinWidth(0).Tooltip(g.Name)
+			})
+			about := ui.Column(c).Gap(1).AlignItems(ui.End).Shrink(0)
+			if large { // both lines under the start of the name
+				about.AlignItems(ui.Start).Margin(0, 0, 0, env.Sizes(c).IconInline+8)
+			}
+			about.Children(func() {
+				env.OneLine(c, env.Text(c, env.TextCaption, i18n.Tn(g.Members, "%s · %d 成员", typeLabel(g.Type), g.Members)))
 				defText := i18n.Tf("默认：%s", memberLabel(g.Default))
-				aggNote(c, defText).SingleLine().MaxWidth(160).MinWidth(0).Tooltip(defText)
+				def := env.OneLine(c, aggNote(c, defText)).MinWidth(0).Tooltip(defText)
+				if !large {
+					def.MaxWidth(160)
+				}
 			})
 		})
 		cb.Panel(func() {
@@ -235,10 +252,10 @@ func (p *Page) aggGroupMembers(c *ui.Context, g *model.AggregateGroupView) {
 		if editable && i >= 0 && env.PhoneUI && p.e.Phone {
 			gr := d.spec.Groups[i]
 			p.phoneMore(c, g.Name, func(m *ui.Menu) {
-				if m.Item(i18n.T("编辑分组")).Chosen() {
+				if env.Item(m, i18n.T("编辑分组")).Chosen() {
 					d.dlg.openGroup(d.spec, i)
 				}
-				if m.Item(i18n.T("恢复成员")).Disabled(gr.Default == "" && len(gr.Excluded) == 0).Chosen() {
+				if env.Item(m, i18n.T("恢复成员")).Disabled(gr.Default == "" && len(gr.Excluded) == 0).Chosen() {
 					d.resetMembers(g)
 				}
 			})

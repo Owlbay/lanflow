@@ -304,7 +304,7 @@ func drawTools(c *ui.Context, t *Tools, fit toolsFit, searching *bool) (field ui
 					m.Submenu(b.Label, func(m *ui.Menu) { b.Menu(c, m) }).Disabled(b.Disabled)
 					continue
 				}
-				if m.Item(b.Label).Disabled(b.Disabled).Chosen() && b.OnClick != nil {
+				if Item(m, b.Label).Disabled(b.Disabled).Chosen() && b.OnClick != nil {
 					b.OnClick()
 				}
 			}

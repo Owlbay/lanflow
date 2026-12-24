@@ -103,7 +103,7 @@ func (p *Page) exitCard(c *ui.Context, st model.Status, main *model.ExitRoute) {
 		if main != nil {
 			link := env.LinkText(c, i18n.T("在地图中查看"), "")
 			if e.Touch {
-				link.Padding(14, 0)
+				link.Padding(14, 0).MinHeight(env.TouchSize)
 			}
 			if link.Clicked() {
 				e.Navigate(env.Overview, "")

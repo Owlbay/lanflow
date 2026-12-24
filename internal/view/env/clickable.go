@@ -23,6 +23,15 @@ func ClickableColumn(c *ui.Context, label string) ui.Element {
 	return Clickable(ui.Column(c), label)
 }
 
+// Checkbox is ui.Checkbox, as high as a finger needs where one taps it.
+func Checkbox(c *ui.Context, on *bool, label string) ui.Element {
+	el := ui.Checkbox(c, on, label)
+	if FormOf(c) != FormDesktop {
+		el.MinHeight(TouchSize)
+	}
+	return el
+}
+
 // LinkText is a text in the accent colour that acts as a button.
 func LinkText(c *ui.Context, text, label string) ui.Element {
 	return Clickable(Text(c, TextCaption, text).TextColor(Tokens(c).AccentText).SingleLine(), label)

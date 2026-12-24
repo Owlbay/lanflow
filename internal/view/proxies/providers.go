@@ -11,6 +11,10 @@ import (
 	"lanflow/internal/view/env"
 )
 
+// nameWidth is the least width the head's name keeps beside its button, in
+// enlarged text.
+const nameWidth = 220
+
 // providers is the card of the 代理集合 under the groups, folded at first:
 // one row per proxy-provider with its source, node count, update time,
 // subscription usage, and buttons to re-download and health-check it.
@@ -24,7 +28,11 @@ func (p *Page) providers(c *ui.Context, provs []model.ProxyProvider, px model.Pr
 	env.Card(c).Children(func() {
 		var parts ui.CollapsibleParts
 		wasOpen := p.provOpen
-		ui.Row(c).AlignItems(ui.Center).PaddingRight(6).Children(func() {
+		head := ui.Row(c).AlignItems(ui.Center).PaddingRight(6)
+		if env.TextScale(c) > 1 {
+			head.Wrap().Justify(ui.End) // the button goes under the name
+		}
+		head.Children(func() {
 			parts = ui.CollapsibleBase(c.Key("coll"), &p.provOpen)
 			parts.Trigger.Column().Grow(1).Shrink(1).MinWidth(0).MinHeight(s.TableRow+10).Padding(8, 8, 8, 20).Gap(2).AlignItems(ui.Start).
 				Justify(ui.Center).Radius(s.CardRadius).Label(i18n.T("代理集合")).Description(i18n.Tn(len(provs), "%d 个 proxy-provider", len(provs)))
@@ -32,6 +40,9 @@ func (p *Page) providers(c *ui.Context, provs []model.ProxyProvider, px model.Pr
 				env.Text(c, env.TextBodyStrong, i18n.T("代理集合")) // wraps: in English it does not fit beside the button on a tablet
 				env.Num(c, env.TextCaption, i18n.Tf("%d 个", len(provs))).TextColor(k.Muted)
 			})
+			if env.TextScale(c) > 1 {
+				parts.Trigger.Basis(nameWidth)
+			}
 			if updatable {
 				env.Button(c.Key("update-all"), env.Btn{Kind: env.Plain, Label: i18n.T("全部更新"),
 					Busy: updating, Disabled: updating,

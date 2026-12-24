@@ -164,7 +164,7 @@ func (p *Page) editor(c *ui.Context) {
 			env.Menu(c, b, func(m *ui.Menu) {
 				for _, b := range model.CaptureBuiltinBypass {
 					at := slices.Index(p.off, b)
-					if !m.Item(b).Checked(at < 0).Chosen() {
+					if !env.Item(m, b).Checked(at < 0).Chosen() {
 						continue
 					}
 					if at < 0 {

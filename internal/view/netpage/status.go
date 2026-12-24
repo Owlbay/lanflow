@@ -116,7 +116,7 @@ func (p *Page) statusLine(c *ui.Context, k, dot, v string, page env.Page, arg st
 			if p.e.Touch {
 				// A finger's height, and as much to each side as the
 				// margins give back: the word ends where the values do.
-				l.Padding(16, 6).Margin(-6, -6, -6, 0)
+				l.Padding(16, 6).Margin(-6, -6, -6, 0).MinWidth(env.TouchSize).TextAlign(ui.End)
 			}
 		}
 	})

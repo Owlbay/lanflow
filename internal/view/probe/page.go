@@ -376,7 +376,7 @@ func (p *Page) exitButton(c *ui.Context, l layout, target string) env.Btn {
 	short := cutText(c, env.TextControl, label, most*env.TextScale(c))
 	b := env.Btn{Label: short, Chevron: true, Menu: func(_ *ui.Context, m *ui.Menu) {
 		for _, o := range p.exits() {
-			if m.Item(targetLabel(o)).ID(o).Radio(o == target).Chosen() && o != target {
+			if env.Item(m, targetLabel(o)).ID(o).Radio(o == target).Chosen() && o != target {
 				p.choose(o)
 			}
 		}

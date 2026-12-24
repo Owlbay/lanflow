@@ -190,13 +190,9 @@ func (p *Page) ranges(c *ui.Context, phone bool, since string) {
 		c.Invalidate()
 	}
 	ui.Column(c).Gap(4).Padding(0, s.PagePad, s.CardGap, s.PagePad).Shrink(0).AlignItems(ui.Start).Children(func() {
-		switch {
-		case env.TextScale(c) > 1:
-			largeSegment(c, "range", labels, p.rng, pick, i18n.T("时间范围"))
-		case phone:
-			env.Segment(c, labels, p.rng, pick).Label(i18n.T("时间范围")).FillWidth()
-		default:
-			env.Segment(c, labels, p.rng, pick).Label(i18n.T("时间范围"))
+		choice := env.Segment(c, labels, p.rng, pick).Label(i18n.T("时间范围"))
+		if phone {
+			choice.FillWidth()
 		}
 		if phone && since != "" {
 			env.Num(c, env.TextCaption, since).TextColor(env.Tokens(c).Muted)
@@ -231,10 +227,10 @@ func (p *Page) tools(c *ui.Context, has bool) {
 }
 
 func (p *Page) exportMenu(m *ui.Menu) {
-	if m.Item(i18n.T("导出 CSV…")).Chosen() {
+	if env.Item(m, i18n.T("导出 CSV…")).Chosen() {
 		p.exportStats("csv")
 	}
-	if m.Item(i18n.T("导出 JSON…")).Chosen() {
+	if env.Item(m, i18n.T("导出 JSON…")).Chosen() {
 		p.exportStats("json")
 	}
 }
@@ -243,7 +239,7 @@ func (p *Page) exportMenu(m *ui.Menu) {
 // and the reset.
 func (p *Page) moreMenu(m *ui.Menu) {
 	for metric, label := range []string{i18n.T("按流量"), i18n.T("按请求数")} {
-		if m.Item(label).Checked(p.metric == metric).Chosen() {
+		if env.Item(m, label).Checked(p.metric == metric).Chosen() {
 			p.metric = metric
 			p.syncMetricSort()
 		}
@@ -260,7 +256,7 @@ func (p *Page) moreMenu(m *ui.Menu) {
 // sortItem orders the list by order; chosen again, by the metric.
 func (p *Page) sortItem(m *ui.Menu, label string, order ui.SortOrder) {
 	on := p.sort.Column == order.Column
-	if !m.Item(label).Checked(on).Chosen() {
+	if !env.Item(m, label).Checked(on).Chosen() {
 		return
 	}
 	if on {
@@ -388,8 +384,8 @@ func (p *Page) activeDim() model.StatsDimension {
 // room for, which a finger cannot point at.
 func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, r row) {
 	e := p.e
-	m.Item(rowDetails(r)).Disabled(true)
-	if m.Item(i18n.T("复制名称")).Chosen() {
+	env.Item(m, rowDetails(r)).Disabled(true)
+	if env.Item(m, i18n.T("复制名称")).Chosen() {
 		c.WriteClipboard(r.name)
 		e.Toast(i18n.T("已复制"), false)
 	}
@@ -399,17 +395,17 @@ func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, r row) {
 	}
 	m.Separator()
 	if connQ != "" {
-		if m.Item(i18n.T("在连接页查看")).Chosen() {
+		if env.Item(m, i18n.T("在连接页查看")).Chosen() {
 			e.Navigate(env.Conns, env.QueryArg(connQ))
 		}
 	}
 	if ruleQ != "" {
-		if m.Item(i18n.T("在规则页查看")).Chosen() {
+		if env.Item(m, i18n.T("在规则页查看")).Chosen() {
 			e.Navigate(env.Rules, env.QueryArg(ruleQ))
 		}
 	}
 	if customRule != nil {
-		if m.Item(i18n.T("添加自定义规则")).Chosen() {
+		if env.Item(m, i18n.T("添加自定义规则")).Chosen() {
 			cr := *customRule
 			cr.Target = e.API.Proxies().MainGroup
 			p.form.Open(cr)

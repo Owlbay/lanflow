@@ -357,7 +357,7 @@ func (p *trayPanel) footer(c *ui.Context, st model.Status) {
 		env.Menu(c, cmd, func(m *ui.Menu) {
 			for _, sc := range shellCommands(st.MixedPort) {
 				line := sc.Cmd
-				if m.Item(sc.Label).Tooltip(line).Chosen() {
+				if env.Item(m, sc.Label).Tooltip(line).Chosen() {
 					if err := mygo.Clipboard.Write(transfer.TextData(line)); err == nil {
 						p.copiedUntil = c.Now().Add(trayCopiedTime)
 						p.h.note(i18n.T("已复制"))

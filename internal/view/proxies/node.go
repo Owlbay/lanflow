@@ -190,6 +190,9 @@ func (p *Page) delayButton(c *ui.Context, it nodeItem, padX, padY float32, histo
 	}
 	d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", it.name)).Padding(padY, padX).Margin(-padY, -padX).
 		Gap(6).AlignItems(ui.Center).Justify(ui.End).Shrink(0).Radius(env.RadiusFull).Cursor(ui.CursorPointer)
+	if env.FormOf(c) != env.FormDesktop {
+		d.MinHeight(env.TouchSize)
+	}
 	if d.Hovered() {
 		d.Background(k.Hover).Tooltip(delayTooltip(it.Proxy))
 	}
@@ -245,7 +248,7 @@ func (p *Page) nodeMenu(c *ui.Context, m *ui.Menu, v *groupView, it nodeItem, px
 		if it.fixed {
 			label = i18n.T("取消固定")
 		}
-		if m.Item(label).Chosen() {
+		if env.Item(m, label).Chosen() {
 			p.toggleFix(v, it)
 		}
 		m.Separator()
@@ -254,17 +257,17 @@ func (p *Page) nodeMenu(c *ui.Context, m *ui.Menu, v *groupView, it nodeItem, px
 	if p.isPinned(it.name) {
 		pin = i18n.T("取消置顶")
 	}
-	if m.Item(pin).Chosen() {
+	if env.Item(m, pin).Chosen() {
 		p.togglePin(it.name)
 	}
-	if m.Item(i18n.T("复制节点名")).Chosen() {
+	if env.Item(m, i18n.T("复制节点名")).Chosen() {
 		c.WriteClipboard(it.name)
 		p.e.Toast(i18n.T("已复制"), false)
 	}
-	if m.Item(i18n.T("测速")).Disabled(it.builtin).Chosen() {
+	if env.Item(m, i18n.T("测速")).Disabled(it.builtin).Chosen() {
 		p.testNode(it.name)
 	}
-	if m.Item(i18n.T("探测该节点")).Disabled(it.builtin || it.isGroup || profile.IsReservedName(it.name)).Chosen() {
+	if env.Item(m, i18n.T("探测该节点")).Disabled(it.builtin || it.isGroup || profile.IsReservedName(it.name)).Chosen() {
 		p.e.Navigate(env.Probe, "ip:"+it.name)
 	}
 	p.nodeChainMenu(m, v.ProxyGroup, it.name, px, p.groupNameSet)

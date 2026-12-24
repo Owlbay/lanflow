@@ -105,6 +105,9 @@ func Button(c *ui.Context, b Btn) ui.Element {
 		el.Width(s.Control).Label(b.Label)
 	} else {
 		el.Padding(4, s.ButtonPad)
+		if TextScale(c) > 1 {
+			el.MaxWidthPercent(100) // the label wraps
+		}
 	}
 	if tip := b.tip(); tip != "" && FormOf(c) == FormDesktop {
 		el.Tooltip(tip)
@@ -192,6 +195,25 @@ func Card(c *ui.Context) ui.Element {
 	return el
 }
 
+// CardPart shapes el, one row of a list whose rows together are one card (a
+// long list builds only the rows in view): round where the card starts and
+// ends, with the outline a card has under increased contrast.
+func CardPart(c *ui.Context, el ui.Element, first, last bool) ui.Element {
+	k := Tokens(c)
+	var top, bottom, above, below float32
+	if first {
+		top, above = Sizes(c).CardRadius, k.OutlineWidth
+	}
+	if last {
+		bottom, below = Sizes(c).CardRadius, k.OutlineWidth
+	}
+	el.Radius(top, top, bottom, bottom)
+	if k.OutlineWidth > 0 {
+		el.BorderWidth(above, k.OutlineWidth, below, k.OutlineWidth).BorderColor(k.Outline)
+	}
+	return el
+}
+
 // sunk is the ground of a card in a dialog. In the light it is halfway to
 // Track, which the inputs, buttons and segmented controls on the card have:
 // they must stand out from it as it does from the dialog.
@@ -249,7 +271,7 @@ func ToneOf(c *ui.Context, kind string) Tone {
 // Tag is a word on a tint of its status (ToneOf).
 func Tag(c *ui.Context, text, kind string) ui.Element {
 	tone := ToneOf(c, kind)
-	return Text(c, TextMini, text).TextColor(tone.Text).Background(tone.Soft).Radius(RadiusFull).Padding(2, 8).SingleLine().Shrink(0)
+	return OneLine(c, Text(c, TextMini, text).TextColor(tone.Text).Background(tone.Soft).Radius(RadiusFull).Padding(2, 8).Shrink(0).MaxWidthPercent(100))
 }
 
 // Delay is a latency in its color; while testing the old value breathes, or

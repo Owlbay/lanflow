@@ -154,13 +154,13 @@ func reportFileName() string {
 func (p *Page) reportMenu(c *ui.Context, m *ui.Menu, s state, export string) {
 	has := s.hasReport()
 	redacted := i18n.T("报告默认打码：公网 IPv4 只留前两段，IPv6 只留前 32 位，反向域名只留注册域，节点名写成「节点」。")
-	if m.Item(i18n.T("复制报告")).Tooltip(redacted).Disabled(!has).Chosen() {
+	if env.Item(m, i18n.T("复制报告")).Tooltip(redacted).Disabled(!has).Chosen() {
 		p.copyReport(c, s.target)
 	}
-	if m.Item(export).Tooltip(redacted).Disabled(!has).Chosen() {
+	if env.Item(m, export).Tooltip(redacted).Disabled(!has).Chosen() {
 		p.exportReport(s.target, false)
 	}
-	if m.Item(i18n.T("导出完整报告…")).Disabled(!has).Chosen() {
+	if env.Item(m, i18n.T("导出完整报告…")).Disabled(!has).Chosen() {
 		p.confirmFullReport(s.target)
 	}
 }

@@ -18,11 +18,14 @@ type MenuOptions struct {
 // menuPad is the room around a menu's items.
 const menuPad = 6
 
+// menuEdge is the least room between a menu and the window's edges.
+const menuEdge = 8
+
 // Menu gives button a menu that build fills. What deletes goes last, with
 // DeleteItem.
 //
 //	env.Menu(c, env.Button(c, env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: "更多"}), func(m *ui.Menu) {
-//		if m.Item("编辑…").Chosen() { … }
+//		if env.Item(m, "编辑…").Chosen() { … }
 //		if env.DeleteItem(m, "删除").Chosen() { … }
 //	})
 func Menu(c *ui.Context, button ui.Element, build func(m *ui.Menu), options ...MenuOptions) ui.Element {
@@ -47,10 +50,27 @@ func ContextMenu(c *ui.Context, row ui.Element, build func(m *ui.Menu)) ui.Eleme
 	})
 }
 
+// Item adds an item to a menu. Every menu's items are made by it, not by
+// ui.Menu's own Item, which cuts a label short of room at its end: enlarged
+// text wraps.
+func Item(m *ui.Menu, label string) *ui.MenuItem {
+	return Explain(m.Item(label), label, "")
+}
+
+// Explain gives it, the item called label, a second line, which says more of it.
+func Explain(it *ui.MenuItem, label, note string) *ui.MenuItem {
+	return it.Subtitle(note).Content(func(x ui.MenuItemContent) {
+		OneLine(x.Context, ui.Text(x.Context, label))
+		if note != "" {
+			OneLine(x.Context, Text(x.Context, TextCaption, note)).TextColor(x.Muted)
+		}
+	})
+}
+
 // DeleteItem ends a menu with the item that deletes: red, under a line.
 func DeleteItem(m *ui.Menu, label string) *ui.MenuItem {
 	m.Separator()
-	return m.Item(label).Danger()
+	return Item(m, label).Danger()
 }
 
 // Select is a button showing *value that opens a menu of options, the chosen
@@ -59,7 +79,7 @@ func Select(c *ui.Context, label string, value *string, options []string) ui.Ele
 	b := Button(c, Btn{Kind: Secondary, OnCard: true, Chevron: true, Label: *value}).Label(label).Value(*value)
 	return Menu(c, b, func(m *ui.Menu) {
 		for _, o := range options {
-			if m.Item(o).Checked(o == *value).Chosen() && o != *value {
+			if Item(m, o).Checked(o == *value).Chosen() && o != *value {
 				*value = o
 				b.SetChanged()
 				c.Invalidate() // the button is drawn already
@@ -73,7 +93,10 @@ func menuPanel(c *ui.Context, p ui.Element) {
 	k, s := Tokens(c), Sizes(c)
 	p.Padding(menuPad).Radius(s.MenuRadius).Background(k.Card).Border(0, ui.Transparent).NoShadow().TextColor(k.Text)
 	Elevate(c, p, ElevPopup)
-	p.AttachEdgeMargin(8).AttachedOrigin().Transition(ui.ElementTransition{
+	if w, _ := c.Size(); TextScale(c) > 1 {
+		p.MaxWidth(w - 2*menuEdge) // its items wrap
+	}
+	p.AttachEdgeMargin(menuEdge).AttachedOrigin().Transition(ui.ElementTransition{
 		Duration: MotionMenu.Duration, Ease: ui.EaseOut,
 		Enter: &ui.Motion{Scale: MenuScale}, Exit: &ui.Motion{Scale: MenuScale},
 	})
@@ -93,11 +116,9 @@ func menuItem(c *ui.Context, it ui.Element) {
 func menuTheme(c *ui.Context) (restore func()) {
 	t, k := c.Theme(), Tokens(c)
 	saved := *t
-	size, _ := TextStyle(c, TextCaption)
 	t.Accent, t.AccentText = k.Hover.Over(k.Card), k.Text
 	t.SurfaceHover = t.Accent
 	t.Danger = k.BadText
 	t.Border = k.Hair
-	t.FontSize = size + 1 // an item's second line is 1 smaller
 	return func() { *t = saved }
 }

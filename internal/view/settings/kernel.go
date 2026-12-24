@@ -62,7 +62,7 @@ func (p *Page) exportDialog(c *ui.Context, _ *ui.Theme) {
 		}}},
 		func() {
 			dialogNote(c, exportNote())
-			ui.Checkbox(c, &p.export.subs, i18n.T("包含订阅链接与手动节点"))
+			env.Checkbox(c, &p.export.subs, i18n.T("包含订阅链接与手动节点"))
 			if p.export.subs {
 				env.Text(c, env.TextCaption, exportWarning()).TextColor(env.Tokens(c).WarnText)
 			}

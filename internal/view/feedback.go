@@ -243,8 +243,8 @@ func (s *Shell) feedbackCompose(c *ui.Context, info model.FeedbackInfo) {
 	})
 	env.Input(c.Key("fb-contact"), &f.contact, "").Placeholder(i18n.T("邮箱或其他联系方式（可选）")).Label(i18n.T("联系方式")).ReadOnly(busy)
 	ui.Column(c).Gap(6).Children(func() {
-		ui.Checkbox(c.Key("fb-diag"), &f.withDiag, i18n.T("附带诊断信息：脱敏后的设置与配置、内核的警告和错误、网络状态")).Disabled(busy)
-		ui.Checkbox(c.Key("fb-log"), &f.withLog, i18n.T("附带最近的澜流运行日志（已脱敏）")).Disabled(busy)
+		env.Checkbox(c.Key("fb-diag"), &f.withDiag, i18n.T("附带诊断信息：脱敏后的设置与配置、内核的警告和错误、网络状态")).Disabled(busy)
+		env.Checkbox(c.Key("fb-log"), &f.withLog, i18n.T("附带最近的澜流运行日志（已脱敏）")).Disabled(busy)
 		if info.Errors > 0 {
 			caption(i18n.Tf("最近的错误记录（至多 %d 条）会一并附上", 50))
 		}
@@ -295,8 +295,17 @@ func (s *Shell) feedbackPreview(c *ui.Context, info model.FeedbackInfo) {
 						open = new(bool)
 						f.expanded[a.Name] = open
 					}
-					ui.Collapsible(c.Key("fb-att-"+a.Name), fmt.Sprintf("%s · %s", a.Name, fmtSize(a.Size)), open, func() {
-						env.Text(c, env.TextMini, a.Content).Font("monospace").Selectable()
+					att := ui.CollapsibleBase(c.Key("fb-att-"+a.Name), open)
+					row := att.Trigger.Gap(6).Padding(4, 0).AlignItems(ui.Center)
+					if env.FormOf(c) != env.FormDesktop {
+						row.MinHeight(env.TouchSize)
+					}
+					row.Children(func() {
+						ui.Box(c).TextColor(tk.Muted).Shrink(0).Rotate(90 * att.Progress()).Children(func() { s.env.Kit.Icon(c, "chevron", sz.IconInline) })
+						env.OneLine(c, env.Num(c, env.TextBody, a.Name+" · "+fmtSize(a.Size))).Shrink(1)
+					})
+					att.Panel(func() {
+						env.Text(c, env.TextMini, a.Content).Font("monospace").Selectable().Padding(4, 0, 4, sz.IconInline+6)
 					})
 				}
 			}

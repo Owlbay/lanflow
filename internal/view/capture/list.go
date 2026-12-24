@@ -257,19 +257,19 @@ func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, f model.CaptureFlow, st model.
 		m.Separator()
 	}
 	if f.ID > 0 && f.Method != "" {
-		if m.Item(i18n.T("重新发送")).Chosen() {
+		if env.Item(m, i18n.T("重新发送")).Chosen() {
 			p.openReplay(f.ID, true)
 		}
-		if m.Item(i18n.T("编辑并重新发送…")).Chosen() {
+		if env.Item(m, i18n.T("编辑并重新发送…")).Chosen() {
 			p.openReplay(f.ID, false)
 		}
 		m.Separator()
 	}
-	if m.Item(i18n.T("复制 URL")).Disabled(f.Method == "").Chosen() {
+	if env.Item(m, i18n.T("复制 URL")).Disabled(f.Method == "").Chosen() {
 		c.WriteClipboard(flowURL(f, true))
 		p.e.Toast(i18n.T("已复制（查询参数中的凭据已打码）"), false)
 	}
-	if m.Item(i18n.T("复制主机")).Chosen() {
+	if env.Item(m, i18n.T("复制主机")).Chosen() {
 		c.WriteClipboard(f.Host)
 		p.e.Toast(i18n.T("已复制"), false)
 	}

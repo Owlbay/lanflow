@@ -277,7 +277,7 @@ func (p *Page) chainRow(c *ui.Context, ch model.ProxyChain, px model.ProxySnapsh
 	k := env.Tokens(c)
 	d := &p.chains
 	menu := func(m *ui.Menu) {
-		if m.Item(i18n.T("测试延迟")).Disabled(!slices.ContainsFunc(px.Groups, func(g model.ProxyGroup) bool { return g.Name == ch.Name })).Chosen() {
+		if env.Item(m, i18n.T("测试延迟")).Disabled(!slices.ContainsFunc(px.Groups, func(g model.ProxyGroup) bool { return g.Name == ch.Name })).Chosen() {
 			name := ch.Name
 			p.e.Run(func() error { return p.e.API.TestGroupDelay(name) }, "")
 		}
@@ -561,8 +561,17 @@ func chainDraftError(ch model.ProxyChain) string {
 // and the delay of the whole chain instead of the generated node.
 func (p *Page) chainGroupPanel(c *ui.Context, g model.ProxyGroup, ch model.ProxyChain, px model.ProxySnapshot) {
 	k := env.Tokens(c)
-	ui.Row(c.Key("chain-path")).MinHeight(nodeRowH+4).Padding(2, 8, 2, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).Children(func() {
+	row := ui.Row(c.Key("chain-path")).MinHeight(nodeRowH+4).Padding(2, 8, 2, 12).Gap(10).AlignItems(ui.Center)
+	large := env.TextScale(c) > 1
+	if large {
+		row.Wrap().Justify(ui.End) // the delay goes under the path
+	}
+	row.Children(func() {
+		path := ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1)
+		if large {
+			path.Wrap().GapY(4).BasisPercent(100)
+		}
+		path.Children(func() {
 			for i, h := range ch.Hops {
 				if i > 0 {
 					env.Text(c, env.TextCaption, "→").TextColor(k.Muted)
@@ -575,7 +584,7 @@ func (p *Page) chainGroupPanel(c *ui.Context, g model.ProxyGroup, ch model.Proxy
 					role = i18n.T("落地")
 				}
 				ui.Box(c).Padding(2, 8).Radius(env.RadiusFull).Background(k.Track).Shrink(1).Children(func() {
-					env.Text(c, env.TextBody, h).SingleLine().Tooltip(role + " · " + h)
+					env.OneLine(c, env.Text(c, env.TextBody, h)).Tooltip(role + " · " + h)
 				})
 			}
 		})
@@ -584,6 +593,9 @@ func (p *Page) chainGroupPanel(c *ui.Context, g model.ProxyGroup, ch model.Proxy
 			pr := px.Proxies[clone]
 			dl := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", g.Name)).Tooltip(i18n.T("测试整条链路的延迟")).
 				Padding(2, 8).Radius(env.RadiusFull).MinWidth(48).AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer)
+			if env.FormOf(c) != env.FormDesktop {
+				dl.MinHeight(env.TouchSize)
+			}
 			if dl.Hovered() {
 				dl.Background(k.AccentSoft)
 			}
@@ -614,21 +626,21 @@ func (p *Page) nodeChainMenu(m *ui.Menu, g model.ProxyGroup, n string, px model.
 	m.Separator()
 	switch pr := px.Proxies[n]; {
 	case names[n]:
-		if m.Item(i18n.T("以此为入口新建链路…")).Chosen() {
+		if env.Item(m, i18n.T("以此为入口新建链路…")).Chosen() {
 			p.newChain(n, "")
 		}
 	case pr.Provider != "":
 		// dialer-proxy cannot name a provider's node: through its group
 		ok := g.Name != "GLOBAL" && !chainNames[g.Name]
-		if m.Item(i18n.T("以所在代理组为入口新建链路…")).Disabled(!ok).Chosen() {
+		if env.Item(m, i18n.T("以所在代理组为入口新建链路…")).Disabled(!ok).Chosen() {
 			p.newChain(g.Name, "")
 			p.e.Note(env.Note{Level: env.News, Title: i18n.Tf("订阅提供方的节点不能直接做入口，已改用它所在的代理组「%s」", g.Name)})
 		}
 	default:
-		if m.Item(i18n.T("以此为落地新建链路…")).Chosen() {
+		if env.Item(m, i18n.T("以此为落地新建链路…")).Chosen() {
 			p.newChain("", n)
 		}
-		if m.Item(i18n.T("以此为入口新建链路…")).Chosen() {
+		if env.Item(m, i18n.T("以此为入口新建链路…")).Chosen() {
 			p.newChain(n, "")
 		}
 	}

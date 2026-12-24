@@ -236,7 +236,7 @@ func (p *Page) dataBundleRows(c *ui.Context, st model.ConfigSyncStatus, busy boo
 		}
 		wrapRow(c, i18n.T("订阅数据"), desc, func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Checkbox(c.Key("data-content"), &d.includeContent, i18n.T("包含链接订阅的已下载内容")).Disabled(busy)
+				env.Checkbox(c.Key("data-content"), &d.includeContent, i18n.T("包含链接订阅的已下载内容")).Disabled(busy)
 				label := i18n.T("迁移数据到同步文件夹…")
 				if st.Mode == model.SyncICloud && st.ICloudAvailable {
 					label = i18n.T("迁移数据到 iCloud…")
@@ -560,8 +560,8 @@ func (p *Page) dataExportDialogView(c *ui.Context, x *dataExportDialog) {
 		OK: &env.Btn{Label: i18n.T("导出…"), OnClick: func() { p.submitExport(x) }}},
 		func() {
 			dialogNote(c, i18n.T("包含全部配置、本地文件订阅、聚合订阅和聚合模板。导出口令与同步口令无关，丢失后文件无法打开。"))
-			ui.Checkbox(c.Key("data-export-secrets"), &x.secrets, i18n.T("包含订阅链接和凭据"))
-			ui.Checkbox(c.Key("data-export-plain"), &x.plain, i18n.T("不加密（任何拿到文件的人都能读取）"))
+			env.Checkbox(c.Key("data-export-secrets"), &x.secrets, i18n.T("包含订阅链接和凭据"))
+			env.Checkbox(c.Key("data-export-plain"), &x.plain, i18n.T("不加密（任何拿到文件的人都能读取）"))
 			if x.plain {
 				if x.err != "" {
 					errorText(c, x.err)

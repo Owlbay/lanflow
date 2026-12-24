@@ -141,11 +141,23 @@ func (p *Page) aboutSection(c *ui.Context, t *ui.Theme, s model.Settings) {
 				env.Num(c, env.TextBody, AppVersion()).TextColor(k.Muted)
 			})
 			size, _ := env.TextStyle(c, env.TextCaption)
-			ui.RichText(c).FontSize(size).TextColor(k.Muted).Children(func() {
+			about := func(link func(text, url string)) {
 				ui.Text(c, i18n.T("基于 Mihomo（GPL-3.0）· "))
-				ui.Link(c, i18n.T("Mihomo 源代码"), "https://github.com/MetaCubeX/mihomo/tree/"+app.PinnedCoreVersion)
+				link(i18n.T("Mihomo 源代码"), "https://github.com/MetaCubeX/mihomo/tree/"+app.PinnedCoreVersion)
 				ui.Text(c, " · ")
-				ui.Link(c, i18n.T("许可证"), "https://github.com/MetaCubeX/mihomo/blob/"+app.PinnedCoreVersion+"/LICENSE")
+				link(i18n.T("许可证"), "https://github.com/MetaCubeX/mihomo/blob/"+app.PinnedCoreVersion+"/LICENSE")
+			}
+			if env.FormOf(c) == env.FormDesktop {
+				ui.RichText(c).FontSize(size).TextColor(k.Muted).Children(func() {
+					about(func(text, url string) { ui.Link(c, text, url).TextColor(k.AccentText) })
+				})
+				return
+			}
+			// A finger's targets, which links inside a text cannot be.
+			ui.Row(c).FontSize(size).TextColor(k.Muted).Gap(4).AlignItems(ui.Center).Wrap().Margin(-14, 0).Children(func() {
+				about(func(text, url string) {
+					ui.Link(c, text, url).TextColor(k.AccentText).Padding(14, 0).MinHeight(env.TouchSize).MinWidth(env.TouchSize)
+				})
 			})
 		})
 		switch {

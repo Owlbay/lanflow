@@ -444,7 +444,7 @@ func (p *Page) currentMark(c *ui.Context, s model.Subscription, switching string
 // names is a subscription's name, over where it is from when not a link.
 func names(c *ui.Context, s model.Subscription) {
 	ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
-		env.Text(c, env.TextBodyStrong, s.Name).SingleLine().MinWidth(0).Tooltip(s.Name)
+		env.OneLine(c, env.Text(c, env.TextBodyStrong, s.Name)).MinWidth(0).Tooltip(s.Name)
 		from := ""
 		switch s.Source {
 		case "file":
@@ -453,7 +453,7 @@ func names(c *ui.Context, s model.Subscription) {
 			from = i18n.T("聚合订阅")
 		}
 		if from != "" {
-			env.Text(c, env.TextCaption, from).TextColor(env.Tokens(c).Muted).SingleLine()
+			env.OneLine(c, env.Text(c, env.TextCaption, from)).TextColor(env.Tokens(c).Muted)
 		}
 	})
 }
@@ -511,7 +511,7 @@ func (p *Page) updated(c *ui.Context, s model.Subscription, when string) {
 	case s.Updating:
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			env.Spinner(c, env.Sizes(c).IconInline, i18n.T("更新中"))
-			env.Text(c, level, i18n.T("更新中…")).TextColor(k.Muted).SingleLine()
+			env.OneLine(c, env.Text(c, level, i18n.T("更新中…"))).TextColor(k.Muted)
 		})
 	case s.NeedsURL:
 		// From lanflow.yaml with a keychain reference this machine
@@ -520,7 +520,7 @@ func (p *Page) updated(c *ui.Context, s model.Subscription, when string) {
 	case s.LastError != "":
 		env.Tag(c, i18n.T("更新失败"), "orange").Tooltip(s.LastError)
 	case when != "":
-		env.Num(c, level, when).TextColor(k.Muted).SingleLine()
+		env.OneLine(c, env.Num(c, level, when)).TextColor(k.Muted)
 	}
 }
 
@@ -538,14 +538,14 @@ func (p *Page) needsURLTip() string {
 // importMenu is the 导入 menu: from a link, from a file, a new aggregate
 // subscription.
 func (p *Page) importMenu(c *ui.Context, m *ui.Menu) {
-	if m.Item(i18n.T("从链接导入…")).Chosen() {
+	if env.Item(m, i18n.T("从链接导入…")).Chosen() {
 		p.openImport(c)
 	}
-	if m.Item(i18n.T("从文件导入…")).Chosen() {
+	if env.Item(m, i18n.T("从文件导入…")).Chosen() {
 		p.importFile()
 	}
 	m.Separator()
-	if m.Item(i18n.T("新建聚合订阅…")).Chosen() {
+	if env.Item(m, i18n.T("新建聚合订阅…")).Chosen() {
 		p.e.Navigate(env.Aggregate, "new")
 	}
 }
@@ -565,31 +565,31 @@ func (p *Page) openEdit(sub model.Subscription) {
 // rowMenu is the menu of a row, or of a phone's card.
 func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, s model.Subscription) {
 	sub := s
-	if m.Item(i18n.T("使用此订阅")).Disabled(sub.Current).Chosen() {
+	if env.Item(m, i18n.T("使用此订阅")).Disabled(sub.Current).Chosen() {
 		p.use(sub)
 	}
-	if m.Item(i18n.T("更新")).Disabled(sub.Updating).Chosen() {
+	if env.Item(m, i18n.T("更新")).Disabled(sub.Updating).Chosen() {
 		p.update(sub)
 	}
 	if sub.Source == model.SourceAggregate {
-		if m.Item(i18n.T("编辑聚合…")).Chosen() {
+		if env.Item(m, i18n.T("编辑聚合…")).Chosen() {
 			p.openEdit(sub)
 		}
-	} else if m.Item(i18n.T("编辑…")).Chosen() {
+	} else if env.Item(m, i18n.T("编辑…")).Chosen() {
 		p.openEdit(sub)
 	}
-	if m.Item(i18n.T("编辑覆写…")).Chosen() {
+	if env.Item(m, i18n.T("编辑覆写…")).Chosen() {
 		p.e.Navigate(env.Settings, "override:"+sub.ID)
 	}
-	if m.Item(i18n.T("查看配置")).Chosen() {
+	if env.Item(m, i18n.T("查看配置")).Chosen() {
 		p.openRaw(sub)
 	}
 	m.Separator()
-	if m.Item(i18n.T("复制链接")).Disabled(sub.Source != "url").Chosen() {
+	if env.Item(m, i18n.T("复制链接")).Disabled(sub.Source != "url").Chosen() {
 		c.WriteClipboard(sub.URL)
 		p.e.Toast(i18n.T("已复制"), false)
 	}
-	if m.Item(i18n.T("打开官网")).Disabled(sub.HomePage == "").Tooltip(sub.HomePage).Chosen() {
+	if env.Item(m, i18n.T("打开官网")).Disabled(sub.HomePage == "").Tooltip(sub.HomePage).Chosen() {
 		_ = mygo.Shell.OpenExternal(sub.HomePage)
 	}
 	show := i18n.T("在资源管理器中显示")
@@ -600,7 +600,7 @@ func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, s model.Subscription) {
 		show = i18n.T("在文件管理器中显示")
 	}
 	revealPath := subRevealPath(sub, p.e.API.ConfigDir())
-	if m.Item(show).Disabled(revealPath == "").Chosen() {
+	if env.Item(m, show).Disabled(revealPath == "").Chosen() {
 		p.reveal(revealPath)
 	}
 	p.deleteItem(m, sub)
@@ -609,10 +609,11 @@ func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, s model.Subscription) {
 // deleteItem ends a subscription's menu with 删除, which the only one there
 // is does not have.
 func (p *Page) deleteItem(m *ui.Menu, s model.Subscription) {
-	del := env.DeleteItem(m, i18n.T("删除"))
+	label := i18n.T("删除")
+	del := env.DeleteItem(m, label)
 	switch {
 	case p.only():
-		del.Disabled(true).Subtitle(i18n.T("这是唯一的订阅"))
+		env.Explain(del, label, i18n.T("这是唯一的订阅")).Disabled(true)
 	case p.held(s):
 		del.Disabled(true)
 	}

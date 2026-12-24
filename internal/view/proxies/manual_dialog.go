@@ -225,12 +225,12 @@ func (p *Page) importManualNodeFromClipboard(c *ui.Context) {
 }
 
 func (p *Page) addNodeMenu(c *ui.Context, m *ui.Menu) {
-	if m.Item(i18n.T("导入剪贴板")).Chosen() {
+	if env.Item(m, i18n.T("导入剪贴板")).Chosen() {
 		p.importManualNodeFromClipboard(c)
 	}
 	m.Separator()
 	for _, opt := range protoOptions {
-		if m.Item(opt.label).Chosen() {
+		if env.Item(m, opt.label).Chosen() {
 			p.openAddManualNodeOfType(opt.typ)
 		}
 	}

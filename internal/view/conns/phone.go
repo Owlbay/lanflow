@@ -71,7 +71,7 @@ func (p *Page) PhoneActions(c *ui.Context) {
 	}
 	n := st.Connections
 	env.Menu(c, env.IconButton(c, e.Kit, "more", i18n.T("更多")), func(m *ui.Menu) {
-		if m.Item(i18n.T("全部断开…")).Disabled(!running || n == 0).Danger().Chosen() {
+		if env.Item(m, i18n.T("全部断开…")).Disabled(!running || n == 0).Danger().Chosen() {
 			p.closeAll(n)
 		}
 	}, env.MenuOptions{End: true})
@@ -136,15 +136,8 @@ func (p *Page) phoneRow(c *ui.Context, cn model.Connection, first, last bool, ro
 		below = room + 12
 	}
 	ui.Column(c).FillWidth().Padding(0, s.PagePad, below, s.PagePad).Children(func() {
-		var top, bottom float32
-		if first {
-			top = s.CardRadius
-		}
-		if last {
-			bottom = s.CardRadius
-		}
-		box := ui.Row(c).FillWidth().MinHeight(s.TableRow).AlignItems(ui.Center).PaddingX(4).
-			Radius(top, top, bottom, bottom).Background(k.Card)
+		box := ui.Row(c).FillWidth().MinHeight(s.TableRow).AlignItems(ui.Center).PaddingX(4).Background(k.Card)
+		env.CardPart(c, box, first, last)
 		if !first {
 			box.Draw(func(pt *ui.Painter, r ui.Rect) {
 				pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 1}, k.Hair, 0)
@@ -160,14 +153,21 @@ func (p *Page) phoneRow(c *ui.Context, cn model.Connection, first, last bool, ro
 			open.Children(func() {
 				p.processTile(c, cn)
 				ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-					highlight(c, env.TextBodyStrong, cn.Host, q, k.Text).SingleLine().MinWidth(0)
+					env.OneLine(c, highlight(c, env.TextBodyStrong, cn.Host, q, k.Text)).MinWidth(0)
 					node, _ := exitParts(cn)
-					ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-						if node != "" {
-							p.dot(c, node)
-						}
-						highlight(c, env.TextCaption, nodeName(node, cn), q, k.Text).SingleLine().Shrink(0)
-						highlight(c, env.TextCaption, phoneSubtitle(cn), q, k.Muted).FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
+					line, exit := ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0), float32(0)
+					if env.TextScale(c) > 1 {
+						line.Wrap().GapY(0) // the rest goes under the node
+						exit = 1
+					}
+					line.Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(exit).Children(func() {
+							if node != "" {
+								p.dot(c, node)
+							}
+							env.OneLine(c, highlight(c, env.TextCaption, nodeName(node, cn), q, k.Text)).Shrink(exit).MinWidth(0)
+						})
+						env.OneLine(c, highlight(c, env.TextCaption, phoneSubtitle(cn), q, k.Muted)).FontFeatures("tnum").Shrink(1).MinWidth(0)
 					})
 				})
 			})

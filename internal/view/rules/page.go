@@ -586,7 +586,7 @@ func (p *Page) statusItems(m *ui.Menu) {
 		label         string
 		hit, disabled bool
 	}{{i18n.T("全部状态"), false, false}, {i18n.T("已命中"), true, false}, {i18n.T("已停用"), false, true}} {
-		if m.Item(o.label).Checked(p.status() == o.label).Chosen() {
+		if env.Item(m, o.label).Checked(p.status() == o.label).Chosen() {
 			p.onlyHit, p.onlyDisabled = o.hit, o.disabled
 		}
 	}
@@ -693,10 +693,14 @@ func (p *Page) section(c *ui.Context, title, note string, body func()) ui.Elemen
 }
 
 func sectionTitle(c *ui.Context, title, note string) {
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 4).Shrink(0).Children(func() {
-		env.Text(c, env.TextSection, title).SingleLine().Shrink(0).Role(ui.RoleHeading).Level(2)
+	head := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 4).Shrink(0)
+	if env.TextScale(c) > 1 {
+		head.Wrap().GapY(2)
+	}
+	head.Children(func() {
+		env.OneLine(c, env.Text(c, env.TextSection, title)).Shrink(0).MaxWidthPercent(100).Role(ui.RoleHeading).Level(2)
 		if note != "" {
-			env.Text(c, env.TextCaption, note).TextColor(env.Tokens(c).Muted).SingleLine().Shrink(1).MinWidth(0).Tooltip(note)
+			env.OneLine(c, env.Text(c, env.TextCaption, note)).TextColor(env.Tokens(c).Muted).Shrink(1).MinWidth(0).Tooltip(note)
 		}
 	})
 }

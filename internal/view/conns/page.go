@@ -298,13 +298,13 @@ func (p *Page) headerMenu(m *ui.Menu, _ int) {
 		if col.Fixed {
 			continue
 		}
-		item := m.Item(i18n.T(col.Title)).Checked(!p.hidden[col.ID]).Disabled(col.ID == "host")
+		item := env.Item(m, i18n.T(col.Title)).Checked(!p.hidden[col.ID]).Disabled(col.ID == "host")
 		if item.Chosen() {
 			p.toggleColumn(col.ID)
 		}
 	}
 	m.Separator()
-	if m.Item(i18n.T("显示全部列")).Disabled(len(p.hidden) == 0).Chosen() {
+	if env.Item(m, i18n.T("显示全部列")).Disabled(len(p.hidden) == 0).Chosen() {
 		p.saveHidden(nil)
 	}
 }
@@ -468,22 +468,22 @@ func (p *Page) protoChip(c *ui.Context) {
 func (p *Page) moreMenu(m *ui.Menu, running bool, n int) {
 	e := p.e
 	if p.view == 1 {
-		if m.Item(i18n.T("含已关闭")).Checked(p.topo.withClosed).Chosen() {
+		if env.Item(m, i18n.T("含已关闭")).Checked(p.topo.withClosed).Chosen() {
 			p.topo.withClosed = !p.topo.withClosed
 		}
-		if m.Item(i18n.T("分端口")).Checked(p.topo.byPort).Chosen() {
+		if env.Item(m, i18n.T("分端口")).Checked(p.topo.byPort).Chosen() {
 			p.topo.byPort = !p.topo.byPort
 		}
 	} else {
 		for i, label := range []string{i18n.T("全部协议"), i18n.T("仅 TCP"), i18n.T("仅 UDP")} {
-			if m.Item(label).Checked(p.proto == i).Chosen() {
+			if env.Item(m, label).Checked(p.proto == i).Chosen() {
 				p.proto = i
 			}
 		}
 		m.Separator()
 		filtered := strings.TrimSpace(p.query) != "" || p.proto != 0
 		canCloseFiltered := running && p.tab == 0 && filtered && len(p.sorted.rows) > 0
-		if m.Item(i18n.T("断开筛选结果")).Disabled(!canCloseFiltered).Chosen() {
+		if env.Item(m, i18n.T("断开筛选结果")).Disabled(!canCloseFiltered).Chosen() {
 			ids := make([]string, len(p.sorted.rows))
 			for i, r := range p.sorted.rows {
 				ids[i] = r.ID
@@ -493,12 +493,12 @@ func (p *Page) moreMenu(m *ui.Menu, running bool, n int) {
 				p.closeConns(ids)
 			})
 		}
-		if m.Item(i18n.T("导出 CSV…")).Disabled(len(p.sorted.rows) == 0).Chosen() {
+		if env.Item(m, i18n.T("导出 CSV…")).Disabled(len(p.sorted.rows) == 0).Chosen() {
 			p.exportCSV(append([]model.Connection(nil), p.sorted.rows...))
 		}
 	}
 	m.Separator()
-	if m.Item(i18n.T("全部断开")).Disabled(!running || n == 0).Chosen() {
+	if env.Item(m, i18n.T("全部断开")).Disabled(!running || n == 0).Chosen() {
 		p.closeAll(n)
 	}
 }
@@ -736,29 +736,29 @@ func (p *Page) rowButton(c *ui.Context, cn model.Connection, active bool) {
 // c is the window's context.
 func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, cn model.Connection, active bool) {
 	if active {
-		if m.Item(i18n.T("断开")).Chosen() {
+		if env.Item(m, i18n.T("断开")).Chosen() {
 			p.closeConn(cn.ID)
 		}
 		m.Separator()
 	}
-	if m.Item(i18n.T("此域名始终走…")).Chosen() {
+	if env.Item(m, i18n.T("此域名始终走…")).Chosen() {
 		p.addRuleForHost(cn)
 	}
-	if m.Item(i18n.T("此程序始终走…")).Disabled(cn.Process == "").Chosen() {
+	if env.Item(m, i18n.T("此程序始终走…")).Disabled(cn.Process == "").Chosen() {
 		p.addRuleForProcess(cn)
 	}
 	// HTTPS 选择性解密 (docs/capture.md §7.2): the 抓包 page confirms;
 	// only offered while 抓包 is enabled in the settings.
 	if p.e.API.Settings().CaptureEnabled {
-		if h := hostOnly(cn.Host); m.Item(i18n.T("解密此主机…")).Disabled(isIP(h)).Chosen() {
+		if h := hostOnly(cn.Host); env.Item(m, i18n.T("解密此主机…")).Disabled(isIP(h)).Chosen() {
 			p.e.Navigate(env.Capture, "add-host:"+h)
 		}
-		if m.Item(i18n.T("解密此程序…")).Disabled(cn.Process == "").Chosen() {
+		if env.Item(m, i18n.T("解密此程序…")).Disabled(cn.Process == "").Chosen() {
 			p.e.Navigate(env.Capture, "add-app:"+cn.ProcessPath+"\n"+cn.Process)
 		}
 	}
 	m.Separator()
-	if m.Item(i18n.T("复制主机")).Chosen() {
+	if env.Item(m, i18n.T("复制主机")).Chosen() {
 		c.WriteClipboard(cn.Host)
 		p.e.Toast(i18n.T("已复制"), false)
 	}

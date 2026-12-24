@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -68,6 +69,52 @@ func TestPhoneStatsLargeText(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// TestStatsDimensionsScroll: with enlarged text the dimensions that do not fit
+// scroll sideways, each whole, and the arrow at the end says there are more,
+// on a phone and on a tablet.
+func TestStatsDimensionsScroll(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	i18n.SetLang(i18n.EN)
+	for _, w := range []int{390, 744} {
+		_, s, tt := newTabletSketch(t, w, 2400)
+		tt.SetPreferences(ui.Preferences{TextScale: 2})
+		s.navigate(env.Stats, "")
+		settleFrames(tt)
+		// arrows are the chevrons at the two ends of the strip.
+		arrows := func() (left, right bool, last *laidOut) {
+			var strip *laidOut
+			for _, e := range layoutOf(tt) {
+				switch {
+				case e.label == i18n.T("统计维度"):
+					strip = e
+				case strip == nil:
+				case e.text == i18n.T("入站") && last == nil:
+					last = e
+				case e.box.W == 12 && e.box.Y >= strip.box.Y && e.box.Y < strip.box.Y+strip.box.H:
+					left = left || e.box.X == strip.box.X+4
+					right = right || e.box.X+e.box.W == strip.box.X+strip.box.W-4
+				}
+			}
+			if strip == nil || last == nil || strip.box.X+strip.box.W > float32(w) {
+				t.Fatalf("%d wide: the dimensions %v, the last %v", w, strip, last)
+			}
+			return left, right, last
+		}
+		if left, right, last := arrows(); left || !right || !last.scrolls || last.cut {
+			t.Errorf("%d wide, at the start: arrows %v %v, the last %v, scrolls %v, cut %v", w, left, right, last, last.scrolls, last.cut)
+		}
+		f, _ := tt.AccessByRole(ui.RoleRadio, i18n.T("设备"))
+		tt.ClickAt(f.Bounds.X+f.Bounds.W/2, f.Bounds.Y+f.Bounds.H/2)
+		tt.Key(0, ui.KeyLeft) // round to the last
+		settleFrames(tt)
+		pass(tt, time.Second)
+		tt.Frame()
+		if left, right, _ := arrows(); !left || right {
+			t.Errorf("%d wide, at the end: arrows %v %v", w, left, right)
 		}
 	}
 }

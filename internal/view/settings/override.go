@@ -198,27 +198,27 @@ func (p *Page) overrideRow(c *ui.Context, o model.Override, index, count int, su
 	busy := p.ovl.busy[id]
 	p.mu.Unlock()
 	menu := func(m *ui.Menu) {
-		if m.Item(i18n.T("重命名…")).Chosen() {
+		if env.Item(m, i18n.T("重命名…")).Chosen() {
 			p.openName(id, o.Name)
 		}
-		if m.Item(i18n.T("作用于所有订阅")).Checked(o.Global).Disabled(id == "global").Chosen() {
+		if env.Item(m, i18n.T("作用于所有订阅")).Checked(o.Global).Disabled(id == "global").Chosen() {
 			n := o
 			n.Global = !o.Global
 			p.saveEntry(n, "")
 		}
 		m.Separator()
-		if m.Item(i18n.T("上移")).Disabled(index == 0).Chosen() {
+		if env.Item(m, i18n.T("上移")).Disabled(index == 0).Chosen() {
 			p.moveOverride(id, -1)
 		}
-		if m.Item(i18n.T("下移")).Disabled(index >= count-1).Chosen() {
+		if env.Item(m, i18n.T("下移")).Disabled(index >= count-1).Chosen() {
 			p.moveOverride(id, 1)
 		}
 		if o.Source == model.OverrideURL {
 			m.Separator()
-			if m.Item(i18n.T("更新")).Disabled(busy).Chosen() {
+			if env.Item(m, i18n.T("更新")).Disabled(busy).Chosen() {
 				p.updateOverride(o)
 			}
-			if m.Item(i18n.T("复制链接")).Chosen() {
+			if env.Item(m, i18n.T("复制链接")).Chosen() {
 				c.WriteClipboard(o.URL)
 				e.Toast(i18n.T("已复制"), false)
 			}
@@ -440,11 +440,11 @@ func (p *Page) overrideListDialogs(c *ui.Context, _ *ui.Theme) {
 				for _, o := range list {
 					if o.Global {
 						on := true
-						ui.Checkbox(c.Key(o.ID), &on, i18n.Tf("%s（全局）", o.Name)).Disabled(true)
+						env.Checkbox(c.Key(o.ID), &on, i18n.Tf("%s（全局）", o.Name)).Disabled(true)
 						continue
 					}
 					on := d.chosen[o.ID]
-					if ui.Checkbox(c.Key(o.ID), &on, o.Name).Changed() {
+					if env.Checkbox(c.Key(o.ID), &on, o.Name).Changed() {
 						d.chosen[o.ID] = on
 					}
 				}
