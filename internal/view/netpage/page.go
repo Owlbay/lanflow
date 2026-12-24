@@ -178,7 +178,15 @@ func card(c *ui.Context, title string, right func(), body func()) {
 		el.Grow(1) // as tall as the card beside it
 	}
 	el.Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(z.Control).Children(func() {
+		head := ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(z.Control)
+		if env.FormOf(c) == env.FormTablet {
+			// The title is as far from the card's edge as from its sides; the
+			// row, as high as a button in it, reaches into the space above.
+			size, weight := env.TextStyle(c, env.TextCaption)
+			_, high := c.MeasureText(0, ui.Span{Text: title, Size: size, Weight: weight})
+			head.Margin(-max(0, (z.Control-high)/2), 0, 0, 0)
+		}
+		head.Children(func() {
 			env.Text(c, env.TextCaption, title).TextColor(k.Muted).Grow(1).Shrink(1).MinWidth(0)
 			if right != nil {
 				right()

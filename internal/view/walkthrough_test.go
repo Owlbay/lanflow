@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
 )
@@ -141,4 +142,34 @@ func TestTabletConnsNamesProcess(t *testing.T) {
 func columnAt(tt *ui.Tester, title string) float32 {
 	r, _ := tt.Find(title)
 	return r.X
+}
+
+// TestTabletNetworkCards: the title of a card of 网络 is as far from the
+// card's top as from its side, and beside a button too, which has a finger's
+// size.
+func TestTabletNetworkCards(t *testing.T) {
+	_, s, tt := newTabletTest(t, 1180, 820)
+	s.navigate(env.Net, "")
+	resize(tt, 1180, 2000)
+	pass(tt, time.Second)
+	im := tt.Image()
+	for _, title := range []string{"直连出口", "本机网络", "代理状态"} {
+		r, ok := tt.Find(i18n.T(title))
+		if !ok {
+			t.Fatalf("no %s", title)
+		}
+		// Up from the title, clear of the rounded corner, to the card's edge.
+		x, y := int(r.X)+20, int(r.Y)-2
+		card := im.RGBAAt(x, y)
+		for y > 0 && im.RGBAAt(x, y) == card {
+			y--
+		}
+		if above := r.Y - float32(y+1); above < 18 || above > 23 {
+			t.Errorf("%s: %v above the title, 20 beside it", title, above)
+		}
+	}
+	b, ok := tt.AccessByRole(ui.RoleButton, i18n.T("重新获取公网地址"))
+	if !ok || b.Bounds.H < env.TouchSize {
+		t.Errorf("the button is %v high (%v)", b.Bounds.H, ok)
+	}
 }
