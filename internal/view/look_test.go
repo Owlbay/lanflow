@@ -84,7 +84,7 @@ func (f *lookAPI) UpdateSettings(base, next model.Settings) error {
 }
 
 // lookStill is an API that stands still: the fake's rules go on being hit, and
-// when they were, the time it is connected for, when its exits were measured and the hours of
+// when they were, the time it and its connections are connected for, when its exits were measured and the hours of
 // its traffic are the clock's, not the Tester's.
 type lookStill struct {
 	app.API
@@ -127,6 +127,20 @@ func (f *lookStill) TrafficStats(rangeKey string) model.TrafficStats {
 		f.stats[rangeKey] = st
 	}
 	return st
+}
+
+func (f *lookStill) Connections() []model.Connection { return startless(f.API.Connections()) }
+
+func (f *lookStill) ClosedConnections() []model.Connection {
+	return startless(f.API.ClosedConnections())
+}
+
+func startless(conns []model.Connection) []model.Connection {
+	conns = slices.Clone(conns)
+	for i := range conns {
+		conns[i].Start = time.Time{}
+	}
+	return conns
 }
 
 func (f *lookStill) Status() model.Status {
