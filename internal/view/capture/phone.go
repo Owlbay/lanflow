@@ -22,7 +22,7 @@ func (p *Page) phoneView(c *ui.Context, st model.CaptureStatus) {
 	p.wide, p.panelW = false, 0
 	if p.editing {
 		end := z.PagePad + env.BarRoom(c)
-		ui.Scroll(c.Key("phone-editor")).Grow(1).Basis(0).MinHeight(0).FillWidth().Padding(4, z.PagePad, end, z.PagePad).Gap(24).
+		ui.Scroll(c.Key("phone-editor")).Grow(1).Basis(0).MinHeight(0).FillWidth().Padding(0, z.PagePad, end, z.PagePad).Gap(24).
 			Children(func() { p.editorView(c, st) })
 		return
 	}

@@ -552,8 +552,13 @@ func (p *Page) tools(c *ui.Context, running bool) {
 	})
 }
 
+// filterLabels name what the list shows, in the order of p.filter.
+func filterLabels() []string {
+	return []string{i18n.T("全部"), i18n.T("自定义"), i18n.T("订阅"), i18n.T("规则集")}
+}
+
 func (p *Page) filterSegment(c *ui.Context) ui.Element {
-	return env.Segment(c.Key("filter"), []string{i18n.T("全部"), i18n.T("自定义"), i18n.T("订阅"), i18n.T("规则集")}, p.filter, func(i int) {
+	return env.Segment(c.Key("filter"), filterLabels(), p.filter, func(i int) {
 		p.filter = i
 		c.Invalidate()
 	}).Label(i18n.T("规则来源"))

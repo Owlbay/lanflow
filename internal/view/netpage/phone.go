@@ -27,7 +27,7 @@ func (p *Page) phoneView(c *ui.Context, st model.Status) {
 	z := env.Sizes(c)
 	running := st.Core == model.CoreRunning
 	p.e.Scroll(c, env.Net).Grow(1).Basis(0).MinHeight(0).Children(func() {
-		ui.Column(c).Gap(z.CardGap).Padding(4, z.PagePad, 16, z.PagePad).Shrink(0).Children(func() {
+		ui.Column(c).Gap(z.CardGap).Padding(0, z.PagePad, 16, z.PagePad).Shrink(0).Children(func() {
 			p.tabSegment(c)
 			switch p.tab {
 			case tabConn:

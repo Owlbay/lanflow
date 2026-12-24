@@ -140,8 +140,11 @@ func (s *Shell) phoneShowHub() {
 }
 
 // phoneNavigate is navigate's part on a phone: the page asked for shows, not
-// the list it is on.
-func (s *Shell) phoneNavigate(env.Page) { s.phoneHub, s.more().direct = false, false }
+// the list it is on, whose search starts empty the next time.
+func (s *Shell) phoneNavigate(env.Page) {
+	m := s.more()
+	s.phoneHub, m.direct, m.query = false, false, ""
+}
 
 // phonePick is a tap on a tab: its first level, and when that tab was chosen
 // already, from the top. A page asked first to leave unsaved changes stays.
@@ -208,7 +211,8 @@ const phonePushedTitle = 22
 
 // phoneTopBar is the bar at the top: the back button of a pushed page, the
 // title and the page's actions. The large title moves away with the page as
-// it scrolls (Env.Scroll) and leaves the small one in its place.
+// it scrolls (Env.Scroll) and leaves the small one in its place. The room
+// under it is every page's: a page starts with its first block.
 func (s *Shell) phoneTopBar(c *ui.Context) {
 	z := env.Sizes(c)
 	pushed := s.phonePushed()
@@ -223,7 +227,7 @@ func (s *Shell) phoneTopBar(c *ui.Context) {
 	}
 	un, ok := page.(phoneUntitled)
 	untitled := ok && !isSub && un.PhoneUntitled()
-	ui.Row(c).FillWidth().Shrink(0).Gap(12).AlignItems(ui.Center).Padding(4, z.PagePad, 8, z.PagePad).Role(ui.RoleGroup).Children(func() {
+	ui.Row(c).FillWidth().Shrink(0).Gap(12).AlignItems(ui.Center).Padding(4, z.PagePad, 12, z.PagePad).Role(ui.RoleGroup).Children(func() {
 		if pushed {
 			s.phoneBackButton(c)
 		}
@@ -249,7 +253,11 @@ func (s *Shell) phoneTopBar(c *ui.Context) {
 				size = phonePushedTitle * env.TextScale(c)
 			}
 			title := s.phoneTitle()
-			env.Text(c, level, title).FontSize(env.FitText(c, size, weight, *room, title)).SingleLine().Translate(0, -scrolled).
+			size = env.FitText(c, size, weight, *room, title)
+			if level == env.TextTitle {
+				size = min(size, max(phonePushedTitle, fitTitle(c, size, weight, *room, title)))
+			}
+			env.Text(c, level, title).FontSize(size).SingleLine().Translate(0, -scrolled).
 				Shrink(1).MinWidth(0).Role(ui.RoleHeading).Level(1)
 		})
 		var actions func(*ui.Context)
@@ -271,6 +279,19 @@ func (s *Shell) phoneTopBar(c *ui.Context) {
 			}
 		}
 	})
+}
+
+// fitTitle is the size, up to size, at which title is one line room wide.
+func fitTitle(c *ui.Context, size float32, weight int, room float32, title string) float32 {
+	// Again, as the letters of a smaller font are not narrower in proportion.
+	for range 3 {
+		w, _ := c.MeasureText(0, ui.Span{Text: title, Size: size, Weight: weight})
+		if w <= room || room <= 0 {
+			break
+		}
+		size *= (room - 0.5) / w
+	}
+	return size
 }
 
 // phoneBackButton is the top bar's back button.

@@ -64,12 +64,12 @@ func (p *Page) phoneView(c *ui.Context, l layout, s state) {
 	if p.settings.Load() == settingsPushed {
 		room := env.BarRoom(c)
 		ui.Scroll(c.Key("phone-probe-settings")).Fill().Children(func() {
-			ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Padding(4, z.PagePad, 16+room, z.PagePad).Gap(24).Children(func() { p.settingsBody(c) })
+			ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Padding(0, z.PagePad, 16+room, z.PagePad).Gap(24).Children(func() { p.settingsBody(c) })
 		})
 		return
 	}
 	p.e.Scroll(c, env.Probe).Fill().Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Padding(4, z.PagePad, 16, z.PagePad).Gap(z.CardGap).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Padding(0, z.PagePad, 16, z.PagePad).Gap(z.CardGap).Children(func() {
 			card(c.Key("exit")).Children(func() { p.phoneExitRow(c, s.target) })
 			if !s.reachable() {
 				p.e.Kit.Banner(c, "warn", s.unreachable(), nil)
@@ -114,7 +114,7 @@ func (p *Page) phoneExits(c *ui.Context, opts []string, target string) {
 	h := max(z.SettingRow, exitLines*size*1.4+12)
 	p.exitList.RowHeight = h
 	p.exitList.Key = func(i int) any { return opts[i] }
-	ui.Column(c.Key("phone-exits")).Fill().Padding(4, z.PagePad, 16, z.PagePad).Children(func() {
+	ui.Column(c.Key("phone-exits")).Fill().Padding(0, z.PagePad, 16, z.PagePad).Children(func() {
 		card(c).FillWidth().Height(h * float32(len(opts))).Shrink(1).MinHeight(0).Children(func() {
 			ui.List(c.Key("exits"), &p.exitList, len(opts), func(i int) {
 				o := opts[i]

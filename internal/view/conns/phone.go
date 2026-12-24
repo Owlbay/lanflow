@@ -156,18 +156,36 @@ func (p *Page) phoneRow(c *ui.Context, cn model.Connection, first, last bool, ro
 					env.OneLine(c, highlight(c, env.TextBodyStrong, cn.Host, q, k.Text)).MinWidth(0)
 					node, _ := exitParts(cn)
 					line, exit := ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0), float32(0)
+					process, figures, whole := phoneSubtitle(c, cn, nodeName(node, cn), node != "")
 					if env.TextScale(c) > 1 {
 						line.Wrap().GapY(0) // the rest goes under the node
 						exit = 1
 					}
 					line.Children(func() {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(exit).Children(func() {
+						cut := exit
+						if !whole {
+							cut = 1
+						}
+						ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(cut).Children(func() {
 							if node != "" {
 								p.dot(c, node)
 							}
-							env.OneLine(c, highlight(c, env.TextCaption, nodeName(node, cn), q, k.Text)).Shrink(exit).MinWidth(0)
+							env.OneLine(c, highlight(c, env.TextCaption, nodeName(node, cn), q, k.Text)).Shrink(cut).MinWidth(0)
 						})
-						env.OneLine(c, highlight(c, env.TextCaption, phoneSubtitle(cn), q, k.Muted)).FontFeatures("tnum").Shrink(1).MinWidth(0)
+						if exit > 0 {
+							highlight(c, env.TextCaption, process+figures, q, k.Muted).FontFeatures("tnum").Shrink(1).MinWidth(0)
+							return
+						}
+						rest := ui.Row(c).MinWidth(0).Shrink(1)
+						if process == "" {
+							rest.Shrink(0) // the node gives way
+						}
+						rest.Children(func() {
+							if process != "" {
+								highlight(c, env.TextCaption, process, q, k.Muted).SingleLine().Shrink(1).MinWidth(0)
+							}
+							highlight(c, env.TextCaption, figures, q, k.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
+						})
 					})
 				})
 			})
@@ -180,11 +198,45 @@ func (p *Page) phoneRow(c *ui.Context, cn model.Connection, first, last bool, ro
 	})
 }
 
-// phoneSubtitle follows the node on a row's second line: process · traffic ·
-// duration.
-func phoneSubtitle(cn model.Connection) string {
-	parts := []string{processDisplayName(cn), env.FmtBytes(cn.Download), env.FmtDuration(duration(cn))}
-	return strings.Join(parts, " · ")
+// processMin is the narrowest a process's name is cut to on a row's second
+// line, a few letters of it.
+const processMin = 44
+
+// phoneSubtitle follows the node, whose name is exit, on a row's second line:
+// the process, cut where there is no room for all, and after it " · traffic ·
+// duration", which show whole or not at all. Without room for even the start
+// of the process the duration goes, then the process; whole is false where
+// the traffic alone leaves the node too little.
+func phoneSubtitle(c *ui.Context, cn model.Connection, exit string, dot bool) (process, figures string, whole bool) {
+	const sep = " · "
+	process = processDisplayName(cn)
+	down := env.FmtBytes(cn.Download)
+	figures = sep + down + sep + env.FmtDuration(duration(cn))
+	if env.TextScale(c) > 1 {
+		return process, figures, true // it wraps
+	}
+	// What phoneRow leaves the line beside the tile and the ⋯.
+	s := env.Sizes(c)
+	w, _ := c.Size()
+	_, right, _, left := c.SafeArea()
+	room := w - left - right - 2*s.PagePad - 2*4 - 2*12 - tileSize - 12 - s.Control
+	size, weight := env.TextStyle(c, env.TextCaption)
+	width := func(text string) float32 {
+		w, _ := c.MeasureText(0, ui.Span{Text: text, Size: size, Weight: weight, Features: "tnum"})
+		return w
+	}
+	room -= width(exit) + 6
+	if dot {
+		room -= dotSize + 6
+	}
+	least := min(width(process), processMin)
+	if least+width(figures) <= room {
+		return process, figures, true
+	}
+	if figures = sep + down; least+width(figures) <= room {
+		return process, figures, true
+	}
+	return "", down, width(down) <= room
 }
 
 // phoneDetail shows one connection in place of the list; the shell's back

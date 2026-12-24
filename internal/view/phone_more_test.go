@@ -48,12 +48,21 @@ func TestPhoneMoreSearch(t *testing.T) {
 		if s.Page() != env.Logs || s.phoneHub || s.phoneTitle() != env.Title(env.Logs) {
 			t.Fatalf("日志's row shows %s, hub %v", s.Page(), s.phoneHub)
 		}
-		// Back on the list, the search is as it was; nothing found says so.
+		// Back on the list, all of it shows, and so it does from another tab.
 		s.phoneBack()
 		tt.Frame()
-		if rows, _ := moreRows(s, tt); len(rows) != 1 {
+		if rows, _ := moreRows(s, tt); len(rows) < 8 {
 			t.Fatalf("back on %q", rows)
 		}
+		click(t, tt, i18n.T("搜索页面"))
+		tt.Type("日志")
+		tt.Frame()
+		tapTab(t, tt, i18n.T("连接"))
+		tapTab(t, tt, i18n.T("更多"))
+		if rows, _ := moreRows(s, tt); len(rows) < 8 {
+			t.Fatalf("from another tab, on %q", rows)
+		}
+		// Nothing found says so.
 		s.more().query = "zzz"
 		tt.Frame()
 		if rows, _ := moreRows(s, tt); !s.phoneHub || len(rows) != 0 || !tt.HasText(i18n.T("没有匹配的页面")) {

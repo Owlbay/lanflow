@@ -49,13 +49,14 @@ func touchable(t *testing.T, tt *ui.Tester, where string) {
 	}
 	for _, f := range fields {
 		for _, dy := range []float32{-21, 21} {
-			tt.ClickAt(f.Bounds.X+f.Bounds.W/2, f.Bounds.Y+f.Bounds.H/2+dy)
+			now, _ := tt.AccessByRole(f.Role, f.Name) // 统计's moves once it is used
+			tt.ClickAt(now.Bounds.X+now.Bounds.W/2, now.Bounds.Y+now.Bounds.H/2+dy)
 			tt.Frame()
-			now, _ := tt.AccessByRole(f.Role, f.Name)
+			now, _ = tt.AccessByRole(f.Role, f.Name)
 			if !now.Focused {
 				t.Errorf("%s: %q does not take a tap %v from its middle", where, f.Name, dy)
 			}
-			tt.ClickAt(180, f.Bounds.Y-60)
+			tt.ClickAt(180, now.Bounds.Y-60)
 			tt.Frame()
 		}
 	}

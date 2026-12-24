@@ -60,7 +60,7 @@ func (p *Page) phoneSections(c *ui.Context, section func()) {
 func (p *Page) sectionStrip(c *ui.Context) {
 	k, z := env.Tokens(c), env.Sizes(c)
 	view := ui.ScrollHorizontal(c.Key("sections")).Scrollbars(false).Row().FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).
-		Padding(8, z.PagePad, 12, z.PagePad).Role(ui.RoleTabList).Label(i18n.T("设置分栏")).FocusGroup(ui.Horizontal)
+		Padding(0, z.PagePad, 12, z.PagePad).Role(ui.RoleTabList).Label(i18n.T("设置分栏")).FocusGroup(ui.Horizontal)
 	env.HorizontalWheel(view, &p.strip).Children(func() {
 		for _, tab := range p.tabsShown() {
 			on, name := tab == p.tab, i18n.T(tabNames[tab])

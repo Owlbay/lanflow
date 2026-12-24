@@ -118,7 +118,11 @@ func (p *Page) welcomeView(c *ui.Context, st model.Status, back string) {
 		room -= bottom
 	}
 	sc.Children(func() {
-		ui.Column(c).MinHeight(max(0, room)).Shrink(0).Center().Padding(welcomePad).Children(func() {
+		page := ui.Column(c).MinHeight(max(0, room)).Shrink(0).Center().Padding(welcomePad)
+		if sc.Bounds().H == 0 {
+			page.Opacity(0) // its place is not known yet: it would show at the top and jump
+		}
+		page.Children(func() {
 			ui.Row(c).Center().Size(welcomeTile, welcomeTile).Shrink(0).Radius(z.CardRadius).Background(k.AccentSoft).TextColor(k.AccentText).
 				AccessHidden(true).Children(func() { p.e.Kit.Icon(c, "subs", welcomeIcon) })
 			title := i18n.T("导入订阅")

@@ -41,7 +41,8 @@ func toastTitle(tt ui.Toast) string {
 // toastView builds the window's toasts (docs/notifications.md), dark in both
 // appearances: in the bottom left corner of the page on a computer, at the
 // bottom center on a tablet, and across a phone's screen above its bar of
-// tabs, where the thumb reaches 撤销, or above the dialog that shows.
+// tabs, where the thumb reaches 撤销, or above the dialog that shows; with
+// the phone on its side, as wide as the page's content and the bar.
 func (s *Shell) toastView(c *ui.Context) {
 	phone := env.PhoneUI && s.env.Phone
 	touch := env.PhoneUI && s.env.Touch
@@ -53,7 +54,7 @@ func (s *Shell) toastView(c *ui.Context) {
 	var shown []ui.Toast
 	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
 		shown = slices.Clone(toasts)
-		_, _, bottom, _ := c.SafeArea()
+		_, right, bottom, left := c.SafeArea()
 		viewport.Justify(ui.End).Gap(toastGap)
 		high := float32(-toastGap) // of all of them
 		for _, tt := range toasts {
@@ -73,7 +74,11 @@ func (s *Shell) toastView(c *ui.Context) {
 			if bottom <= 120 { // or the keyboard is up, and covers the bar
 				bottom += phoneBarHeight(bottom)
 			}
-			viewport.AlignItems(ui.Stretch).Padding(0, 12, place(bottom+12, high), 12)
+			side := float32(12)
+			if w, h := c.Size(); w > h {
+				side = env.Sizes(c).PagePad
+			}
+			viewport.AlignItems(ui.Stretch).Padding(0, side+right, place(bottom+12, high), side+left)
 		case touch:
 			viewport.AlignItems(ui.Center).Padding(0, 24, bottom+24, 24)
 		default:

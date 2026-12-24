@@ -149,7 +149,7 @@ func (m *phoneMore) View(c *ui.Context) {
 		}
 	}
 	m.s.env.Scroll(c, phoneMorePage).Fill().Children(func() {
-		ui.Column(c).FillWidth().Gap(z.CardGap).Padding(12, z.PagePad, 12, z.PagePad).Children(body)
+		ui.Column(c).FillWidth().Gap(z.CardGap).Padding(0, z.PagePad, 12, z.PagePad).Children(body)
 	})
 }
 

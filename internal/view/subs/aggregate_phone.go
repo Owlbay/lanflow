@@ -86,7 +86,7 @@ func (p *Page) phoneAggregateView(c *ui.Context) {
 	subs := p.e.API.Subscriptions()
 	ui.Column(c.Key(d.session)).Fill().MinHeight(0).Children(func() {
 		pad := env.Sizes(c).PagePad
-		ui.Row(c).Padding(4, pad, 10, pad).Shrink(0).Children(func() {
+		ui.Row(c).Padding(0, pad, 10, pad).Shrink(0).Children(func() {
 			env.Segment(c.Key("agg-narrow"), []string{i18n.T("配置"), i18n.T("预览")}, d.narrow, func(i int) {
 				d.narrow = i
 				c.Invalidate()
@@ -284,7 +284,7 @@ func (p *Page) phoneAggChoice(c *ui.Context) {
 	ch := p.agg.phone.choice
 	ui.Scroll(c.Key("choice-" + ch.title)).Fill().Children(func() {
 		pad := env.Sizes(c).PagePad
-		ui.Column(c).FillWidth().Padding(12, pad, 24, pad).Children(func() {
+		ui.Column(c).FillWidth().Padding(0, pad, 24, pad).Children(func() {
 			p.phoneGroup(c, "", func() {
 				k := env.Tokens(c)
 				for i, o := range ch.options {

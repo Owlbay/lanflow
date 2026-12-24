@@ -187,7 +187,7 @@ func (p *Page) phoneGroups(c *ui.Context, groups []model.ProxyGroup, chosen stri
 	k, s := env.Tokens(c), env.Sizes(c)
 	strip := env.HorizontalWheel(ui.ScrollHorizontal(c.Key("groups")).Scrollbars(false).FillWidth(), &p.phone.strip)
 	strip.Children(func() {
-		row := ui.Row(c).Padding(4, s.PagePad).Gap(8).AlignItems(ui.Stretch).Role(ui.RoleTabList).FocusGroup(ui.Horizontal)
+		row := ui.Row(c).Padding(0, s.PagePad, 4, s.PagePad).Gap(8).AlignItems(ui.Stretch).Role(ui.RoleTabList).FocusGroup(ui.Horizontal)
 		row.Label(i18n.T("代理组|类型")).Children(func() {
 			for _, g := range groups {
 				v, cur := p.groupView(g, px), g.Name == chosen
@@ -200,7 +200,8 @@ func (p *Page) phoneGroups(c *ui.Context, groups []model.ProxyGroup, chosen stri
 					b.Background(k.Track)
 				}
 				if cur {
-					ring(c, b, s.NodeRadius)
+					// Inside its edge: the strip, at the page's top, cuts what is out of it.
+					b.DrawOver(func(pt *ui.Painter, r ui.Rect) { pt.Stroke(r, k.Ring, s.NodeRadius, k.RingWidth) })
 				}
 				b.Children(func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {

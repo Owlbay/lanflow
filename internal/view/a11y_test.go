@@ -30,8 +30,10 @@ type laidOut struct {
 	box         ui.Rect  // whole, in the window
 	from, to    float32  // what is around it shows of it, left to right
 	scrolls     bool     // something around it scrolls sideways
+	top         float32  // where what scrolls it up and down starts
 	tap         bool     // it takes clicks
 	disabled    bool     // it, or something around it, is
+	clear       bool     // it, or something around it, is not painted at all (Opacity)
 	cut         bool     // its text ends in an ellipsis
 	control     *laidOut // the innermost one around it that takes clicks
 	outer       *laidOut // the one around it
@@ -81,6 +83,7 @@ func layoutOf(tt *ui.Tester) []*laidOut {
 		e.box = ui.Rect{X: num(f("x")), Y: num(f("y")), W: num(f("w")), H: num(f("h"))}
 		e.tap = flags&(uiClickable|uiMenuButton) != 0
 		e.disabled = in.disabled || flags&uiDisabled != 0
+		e.clear = in.clear || f("opacitySet").Bool() && f("opacity").Float() == 0
 		st := f("st")
 		e.cut = !st.IsNil() && st.Elem().FieldByName("truncated").Bool()
 		ts := f("ts")
@@ -108,6 +111,9 @@ func layoutOf(tt *ui.Tester) []*laidOut {
 		in.scrolls = in.scrolls || flags&uiScrollX != 0
 		if flags&(uiScrollX|uiScrollY|uiClipX) != 0 {
 			in.from, in.to = max(e.from, e.box.X), min(e.to, e.box.X+e.box.W)
+		}
+		if flags&uiScrollY != 0 {
+			in.top = max(e.top, e.box.Y)
 		}
 		for ch := f("first"); !ch.IsNil(); ch = ch.Elem().FieldByName("next") {
 			walk(ch, in)

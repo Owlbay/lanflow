@@ -149,8 +149,11 @@ func (p *Page) tabs(c *ui.Context, names []string, room float32) {
 // detailHead is the top of a detail: title, if any, and meta, and beside the
 // list the buttons actions draws and the one that closes it.
 func (p *Page) detailHead(c *ui.Context, title, meta string, actions func()) {
-	side := p.detailPad(c)
-	ui.Row(c).Padding(12, side).Gap(8).AlignItems(ui.Start).Shrink(0).Children(func() {
+	side, top := p.detailPad(c), float32(12)
+	if p.phone() {
+		top = 0 // the shell's bar leaves it
+	}
+	ui.Row(c).Padding(top, side, 12, side).Gap(8).AlignItems(ui.Start).Shrink(0).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
 			if title != "" {
 				env.Text(c, env.TextBodyStrong, title).MaxLines(3).Selectable()

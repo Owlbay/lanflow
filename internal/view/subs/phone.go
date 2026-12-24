@@ -86,7 +86,7 @@ func (p *Page) phoneView(c *ui.Context, subs []model.Subscription, switching str
 // phoneCards lays out a phone's list of cards.
 func phoneCards(c *ui.Context, fn func()) {
 	s := env.Sizes(c)
-	ui.Column(c).FillWidth().Gap(s.CardGap).Padding(12, s.PagePad, 12, s.PagePad).Children(fn)
+	ui.Column(c).FillWidth().Gap(s.CardGap).Padding(0, s.PagePad, 12, s.PagePad).Children(fn)
 }
 
 // settleRefresh sends the pull to refresh's indicator away once 全部更新

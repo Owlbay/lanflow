@@ -44,7 +44,14 @@ func TestPhoneWordsWhole(t *testing.T) {
 				t.Fatalf("%s: no title %q: %q", p, name, tt.Texts())
 			}
 			// At the size it is drawn at, one line is as high as it is.
-			if line := linesHeight(t, name, 100, 3000) / 100; title.Bounds.H > 2*size*line+0.5 || title.Bounds.H < size*line-0.5 {
+			line := linesHeight(t, name, 100, 3000) / 100
+			// Without room for all of it at the usual size, smaller, but never
+			// than a pushed page's.
+			least := phonePushedTitle * line
+			if title.Bounds.W < lineWidth(t, name, size, 700)-0.5 {
+				size = phonePushedTitle
+			}
+			if title.Bounds.H > 2*size*line+0.5 || title.Bounds.H < least-0.5 {
 				t.Errorf("%s: the title is %+v, not one line", p, title.Bounds)
 			} else if need := lineWidth(t, name, title.Bounds.H/line, 700); title.Bounds.W < 0.96*need && title.Bounds.H > size*line+0.5 {
 				t.Errorf("%s: the title is %+v, needs %v wide, and may be smaller", p, title.Bounds, need)

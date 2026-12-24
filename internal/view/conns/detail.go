@@ -45,46 +45,52 @@ func (p *Page) detail(c *ui.Context, cn model.Connection, active, over bool) {
 
 // detailBody is the detail's scrolling content: in the card beside the
 // table on the desktop, in place of the list on a phone (phone.go), where
-// the back button above it closes it and the actions are rows of a card.
+// the top bar has the host and a button back, and the actions are rows of a
+// card.
 func (p *Page) detailBody(c *ui.Context, cn model.Connection, active, phone bool) {
 	s := env.Sizes(c)
 	sc := ui.Scroll(c).Grow(1).Padding(s.CardPad).Gap(12)
 	if phone {
 		room := env.BarRoom(c)
-		sc.Basis(0).MinHeight(0).Padding(4, s.PagePad, 24+room, s.PagePad)
+		sc.Basis(0).MinHeight(0).Padding(0, s.PagePad, 24+room, s.PagePad)
 	}
 	sc.Children(func() {
 		k := env.Tokens(c)
-		meta := strings.ToUpper(cn.Network)
+		meta, closed := strings.ToUpper(cn.Network), ""
 		if cn.Type != "" {
 			meta += " · " + cn.Type
 		}
 		if !cn.ClosedAt.IsZero() {
-			meta += i18n.Tf(" · 已关闭 %s", env.FmtAgo(cn.ClosedAt))
+			closed = i18n.Tf(" · 已关闭 %s", env.FmtAgo(cn.ClosedAt))
 		}
-		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-				env.Text(c, env.TextSection, cn.Host).Selectable()
-				env.Text(c, env.TextCaption, meta).TextColor(k.Muted)
-			})
-			if !phone {
+		if !phone {
+			ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
+				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+					env.Text(c, env.TextSection, cn.Host).Selectable()
+					env.Text(c, env.TextCaption, meta+closed).TextColor(k.Muted)
+				})
 				env.Actions(c, func() {
 					env.Button(c, env.Btn{Kind: env.Plain, Icon: "close", IconOnly: true, Label: i18n.T("关闭详情"), OnClick: func() {
 						p.sel = ""
 						c.Invalidate()
 					}})
 				})
-			}
-		})
-		info := ui.Column(c)
+			})
+		}
+		var info ui.Element
 		if phone {
 			info = env.Card(c).Padding(s.CardPad)
+		} else {
+			info = ui.Column(c)
 		}
 		info.Gap(6).Shrink(0).Selectable().Children(func() {
 			kv := func(k, v string) { p.kv(c, k, v, "") }
 			src := cn.SourceIP
 			if cn.SourcePort != "" {
 				src += ":" + cn.SourcePort
+			}
+			if phone {
+				kv(i18n.T("协议"), meta)
 			}
 			kv(i18n.T("源地址"), src)
 			kv(i18n.T("目标地址"), cn.Host)
@@ -98,7 +104,11 @@ func (p *Page) detailBody(c *ui.Context, cn model.Connection, active, phone bool
 			kv(i18n.T("链路"), chain(cn))
 			kv(i18n.T("下行"), i18n.Tf("%s · 共 %s", env.FmtSpeed(cn.DownSpeed), env.FmtBytes(cn.Download)))
 			kv(i18n.T("上行"), i18n.Tf("%s · 共 %s", env.FmtSpeed(cn.UpSpeed), env.FmtBytes(cn.Upload)))
-			kv(i18n.T("时长"), env.FmtDuration(duration(cn)))
+			lasted := env.FmtDuration(duration(cn))
+			if phone {
+				lasted += closed
+			}
+			kv(i18n.T("时长"), lasted)
 		})
 		if phone {
 			p.phoneActions(c, cn, active)

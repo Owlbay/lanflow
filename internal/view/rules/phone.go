@@ -20,6 +20,7 @@ import (
 // phoneState is what the page keeps only on a phone.
 type phoneState struct {
 	list        ui.ListState
+	strip       ui.ScrollState // of what to show
 	search      ui.Handle
 	searching   bool // the search field shows
 	focusSearch bool // and takes the focus
@@ -213,7 +214,7 @@ func (p *Page) phoneTools(c *ui.Context) {
 				f.ScrollIntoView()
 			}
 		}
-		p.filterSegment(c).FillWidth()
+		p.phoneFilter(c)
 		if (p.onlyHit || p.onlyDisabled) && p.filter != showSets {
 			env.Button(c.Key("status"), env.Btn{Kind: env.Secondary, Icon: "close", Label: p.status(), OnClick: func() {
 				p.onlyHit, p.onlyDisabled = false, false
@@ -221,6 +222,29 @@ func (p *Page) phoneTools(c *ui.Context) {
 			}}).AlignSelf(ui.Start)
 		}
 	})
+}
+
+// phoneFilter chooses what to show. Where the names have no room beside each
+// other, as in English on a narrow phone, they scroll sideways: a segmented
+// control would cut the longest.
+func (p *Page) phoneFilter(c *ui.Context) {
+	w, _ := c.Size()
+	_, right, _, left := c.SafeArea()
+	room := w - left - right - 2*env.Sizes(c).PagePad - 2*3 // the control's edges
+	size, weight := env.TextStyle(c, env.TextSegment)
+	for _, name := range filterLabels() {
+		w, _ := c.MeasureText(0, ui.Span{Text: name, Size: size, Weight: weight})
+		room -= w + 2*14 // a segment's padding
+	}
+	if room >= 0 || env.TextScale(c) > 1 { // enlarged, they wrap
+		p.filterSegment(c).FillWidth()
+		return
+	}
+	pick := p.filter
+	if env.SegmentStrip(c, "filter", &pick, &p.phone.strip, filterLabels()...).Label(i18n.T("规则来源")).Changed() {
+		p.filter = pick
+		c.Invalidate()
+	}
 }
 
 // phoneCard is a row's part of its card, which is drawn row by row so that

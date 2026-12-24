@@ -73,7 +73,7 @@ func (p *Page) phoneView(c *ui.Context, st model.Status) {
 		row(c, []int{columns / 2, columns / 2}, a, b)
 	}
 	p.e.Scroll(c, env.Overview).Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).Padding(4, z.PagePad, z.PagePad, z.PagePad).Gap(z.CardGap).Children(func() {
+		ui.Column(c).Padding(0, z.PagePad, z.PagePad, z.PagePad).Gap(z.CardGap).Children(func() {
 			p.coreBanners(c, st)
 			p.heroCard(c, st, rs)
 			p.phoneMode(c, st)
