@@ -169,11 +169,11 @@ var widened = []string{"host", "process", "chain", "rule"}
 
 // hostWidth is what 主机, which has no width of its own, wants before the
 // other columns get more than their least.
-const hostWidth = 180
+const hostWidth = 176
 
 // hostLeast is what 主机 keeps on a computer before other columns go, and on a
 // tablet before 出口 shows the groups.
-const hostLeast = 160
+const hostLeast = 154
 
 // widestFigures are the widest texts of the figures' columns.
 var widestFigures = map[string]string{"down": "1011.3 KB/s", "up": "1011.3 KB/s", "total": "1011.3 KB", "dur": "11:59:59"}

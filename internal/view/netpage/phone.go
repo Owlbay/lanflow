@@ -63,10 +63,30 @@ func (p *Page) phoneSites(c *ui.Context, running bool) {
 	})
 }
 
+// phoneResultW is the width of a phone's column of results: 无法访问's, or that
+// of the widest there was since the page opened, so that the columns do not go
+// back and forth as the sites are tested again. With room kept for four digits,
+// where they are wider than 无法访问, the results would stand far apart and cut
+// the hosts.
+func (p *Page) phoneResultW(c *ui.Context) float32 {
+	if size, _ := env.TextStyle(c, env.TextCaption); size != p.delaySize {
+		p.delaySize, p.delayRoom = size, 0
+	}
+	for _, s := range p.shownSites() {
+		for _, ms := range []int{s.ViaProxy, s.Direct} {
+			if ms > 0 {
+				p.delayRoom = max(p.delayRoom, textW(c, env.TextCaption, env.FmtDelay(ms, false)))
+			}
+		}
+	}
+	return max(p.delayRoom, textW(c, env.TextCaption, i18n.T("无法访问")),
+		textW(c, env.TextMini, i18n.T("经代理")), textW(c, env.TextMini, i18n.T("直连")))
+}
+
 // siteRow is a site as a phone lists it: its name over its host, its menu,
 // and the two results between them or, under, on lines of their own.
 func (p *Page) siteRow(c *ui.Context, s model.SiteCheck, running, under bool) {
-	width := resultW(c)
+	width := p.phoneResultW(c)
 	name := func() {
 		ui.Column(c).Gap(2).Grow(1).Basis(0).MinWidth(0).Children(func() {
 			env.OneLine(c, env.Text(c, env.TextBodyStrong, s.Name))
@@ -84,7 +104,9 @@ func (p *Page) siteRow(c *ui.Context, s model.SiteCheck, running, under bool) {
 			name()
 			via, direct := results()
 			via.Width(width).Shrink(0)
-			direct.Width(width).Shrink(0).Margin(0, 0, 0, 4) // with the row's gap, 8 between the two
+			// With the row's gap, 8 between the two; none before the menu, whose
+			// icon is narrower than its box.
+			direct.Width(width).Shrink(0).Margin(0, -4, 0, 4)
 			p.siteMore(c, s)
 		})
 		return

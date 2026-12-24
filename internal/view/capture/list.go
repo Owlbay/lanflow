@@ -256,6 +256,10 @@ func (p *Page) fitColumns(c *ui.Context, room float32) []ui.TableColumn {
 // and 大小 its place.
 const roomForPath = 300
 
+// processForPath is 程序 where 请求 has less than that, but beside the detail,
+// which has the path.
+const processForPath = 130
+
 // hostWidth is how wide 请求 is beside the others of cols, which leave it the
 // rest of room.
 func (p *Page) hostWidth(cols []ui.TableColumn, room float32) float32 {
@@ -292,12 +296,15 @@ func (p *Page) narrowResult(c *ui.Context, cols []ui.TableColumn, rows []model.C
 		}
 	}
 	title := colwidth.Fit(c, []ui.TableColumn{{Title: cols[at].Title, Width: 1}})[0].Width
-	cols[at].Width = min(cols[at].Width, max(title, p.resultRoom+2*c.Theme().Space(2.5)+1))
+	cols[at].Width = max(title, p.resultRoom+2*c.Theme().Space(2.5)+1)
 	for _, id := range hiddenColumns[:2] {
 		if p.hostWidth(cols, room) >= roomForPath {
 			break
 		}
 		cols = slices.DeleteFunc(cols, func(col ui.TableColumn) bool { return col.ID == id })
+	}
+	if i := slices.IndexFunc(cols, func(col ui.TableColumn) bool { return col.ID == "process" }); i >= 0 && p.selected < 0 && p.hostWidth(cols, room) < roomForPath {
+		cols[i].Width = min(cols[i].Width, processForPath)
 	}
 	return cols
 }

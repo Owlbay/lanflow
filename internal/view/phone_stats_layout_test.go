@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
@@ -101,6 +102,29 @@ func (a manyRoutesAPI) TrafficStats(rangeKey string) model.TrafficStats {
 	return st
 }
 
+// datedAPI is manyRoutesAPI whose last bar is of the day last, or of its last
+// hour, and every bar of the same traffic: how long a reading is does not depend
+// on the day the test runs.
+type datedAPI struct {
+	manyRoutesAPI
+	last               time.Time
+	down, up, requests int64
+}
+
+func (a datedAPI) TrafficStats(rangeKey string) model.TrafficStats {
+	st := a.manyRoutesAPI.TrafficStats(rangeKey)
+	for i := range st.Series {
+		pt := &st.Series[i]
+		if back := len(st.Series) - 1 - i; st.Hourly {
+			pt.Time = a.last.Add(time.Duration(23-back) * time.Hour)
+		} else {
+			pt.Time = a.last.AddDate(0, 0, -back)
+		}
+		pt.Download, pt.Upload, pt.Requests = a.down, a.up, a.requests
+	}
+	return st
+}
+
 // TestPhoneStatsChosenBarFits: the chart's card grows with the legend and
 // the chosen bar's summary, and the bars stay inside it, above the
 // dimensions.
@@ -171,7 +195,7 @@ func TestPhoneStatsReadingInTitle(t *testing.T) {
 					today := tc.at == 29.5/30 // the month's last bar
 					t.Run(fmt.Sprintf("%s-%d-%v-%s-%s-%.2f", lang, w, scale, tc.metric, rng, tc.at), func(t *testing.T) {
 						i18n.SetLang(i18n.ZH) // for the menu: in English a tab is More too
-						s := New(manyRoutesAPI{fake.NewInstant()}, Options{Mobile: true, Sync: true})
+						s := New(datedAPI{manyRoutesAPI{fake.NewInstant()}, time.Date(2026, 12, 28, 0, 0, 0, 0, time.Local), 1288 << 20, 143 << 20, 673}, Options{Mobile: true, Sync: true})
 						t.Cleanup(s.Close)
 						tt := newSketchTester(t, s.View, w, 3200)
 						tt.SetPreferences(ui.Preferences{TextScale: scale})
@@ -267,6 +291,80 @@ func TestPhoneStatsReadingInTitle(t *testing.T) {
 						same("cleared")
 						if title, reading, _, _ := look(); title == nil || reading != nil {
 							t.Errorf("cleared: title %v, reading %v", title, reading)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// TestPhoneStatsReadingTwoLines: on the narrowest phone a bar's reading has two
+// lines at most and stays off the legend, whatever the day and the traffic. A
+// long one is smaller, but no smaller than env.TextMini.
+func TestPhoneStatsReadingTwoLines(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	const mb = 1 << 20
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		for _, last := range []time.Time{
+			time.Date(2026, 12, 28, 0, 0, 0, 0, time.Local), // two digits, and wide in English
+			time.Date(2026, 6, 9, 0, 0, 0, 0, time.Local),
+			time.Date(2026, 2, 28, 0, 0, 0, 0, time.Local),
+		} {
+			for _, v := range [][3]int64{ // download, upload, requests
+				{140 * mb, 15 * mb, 95}, {948*mb + mb/2, 105*mb + mb/2, 673}, {1016 * mb, 113 * mb, 1673},
+				{1016*mb + mb/8, 1016*mb + mb/8, 12673}, {1016 << 30, 1016 << 30, 1234567},
+				{2222 * mb / 10, 10222 << 10 / 10, 673}, // as wide as the room, but for the outline of a card
+			} {
+				for _, tc := range []struct{ byReq, contrast bool }{{}, {byReq: true}, {contrast: true}} {
+					t.Run(fmt.Sprintf("%s-%s-%d-%+v", lang, last.Format("01-02"), v[0]/mb, tc), func(t *testing.T) {
+						i18n.SetLang(i18n.ZH) // for the menu: in English a tab is More too
+						s := New(datedAPI{manyRoutesAPI{fake.NewInstant()}, last, v[0], v[1], v[2]}, Options{Mobile: true, Sync: true})
+						t.Cleanup(s.Close)
+						tt := newSketchTester(t, s.View, 360, 3200)
+						tt.SetPreferences(ui.Preferences{TextScale: 1, HighContrast: tc.contrast})
+						s.navigate(env.Stats, "")
+						settleFrames(tt)
+						if tc.byReq {
+							click(t, tt, i18n.T("更多"))
+							settleFrames(tt)
+							click(t, tt, i18n.T("按请求数"))
+							settleFrames(tt)
+						}
+						i18n.SetLang(lang)
+						tt.Frame()
+						click(t, tt, i18n.T("本月|短"))
+						settleFrames(tt)
+						a, ok := tt.AccessByRole(ui.RoleGroup, i18n.T("最近 30 天"))
+						if !ok {
+							t.Fatalf("no chart: %q", tt.Texts())
+						}
+						plot := a.Bounds
+						for _, bar := range []float32{14, 29} { // the last has the way to today's hours too
+							x, y := plot.X+plot.W*(bar+0.5)/30, plot.Y+plot.H/2
+							tt.FingerDown(x, y)
+							settleFrames(tt)
+							tt.FingerUp(x, y)
+							settleFrames(tt)
+							var reading *laidOut
+							legend := plot.Y
+							for _, e := range layoutOf(tt) {
+								switch {
+								case e.box.Y >= plot.Y:
+								case strings.Contains(e.text, "↓") && strings.Contains(e.text, "↑"):
+									reading = e
+								case e.text == i18n.T("直连") || strings.Contains(e.text, "IEPL"):
+									legend = min(legend, e.box.Y)
+								}
+							}
+							if reading == nil || legend == plot.Y {
+								t.Fatalf("bar %v: reading %v, the legend at %v, the bars at %v", bar, reading, legend, plot.Y)
+							}
+							r := reading.box
+							two := 2 * linesHeight(t, "0", reading.size, 3000)
+							if reading.cut || r.H > two+0.5 || r.Y+r.H > legend || r.X+r.W > plot.X+plot.W-env.TouchSize || reading.size < 11 {
+								t.Errorf("bar %v: %q, %v large, at %+v, two lines are %v high, the legend at %v", bar, reading.text, reading.size, r, two, legend)
+							}
 						}
 					})
 				}

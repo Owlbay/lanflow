@@ -195,7 +195,7 @@ func (p *Page) aggFlowColumn(c *ui.Context, col aggColumn, wide bool) {
 				ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 					env.OneLine(c, env.Text(c, env.TextBodyStrong, b.title)).Tooltip(b.title)
 					if b.sub != "" {
-						env.OneLine(c, env.Text(c, env.TextCaption, b.sub)).TextColor(k.Muted).Tooltip(b.sub)
+						env.Text(c, env.TextCaption, b.sub).MaxLines(2).TextColor(k.Muted).Tooltip(b.sub)
 					}
 				})
 			})

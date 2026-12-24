@@ -44,13 +44,13 @@ const (
 	navStart   = 14
 	sidebarEnd = 12
 	// Narrow, for the longest name ("Subscriptions") to be whole.
-	railStart = 9
-	railEnd   = 3
+	railStart = 6
+	railEnd   = 2
 	// The room for the text in one of the rail's items, and beside its icon.
-	railText  = env.RailWidth - railStart - railEnd - 4
-	railCount = 22
+	railText  = env.RailWidth - railStart - railEnd - 2
+	railCount = 24
 	// Between a sidebar's item's name and what is beside it.
-	navTagGap = 6
+	navTagGap = 4
 )
 
 // navFit is the size of texts at level l in lines room wide: the one the
@@ -442,7 +442,11 @@ func (s *Shell) statusBar(c *ui.Context, st model.Status, rail bool) {
 	if large {
 		lines = 4
 	}
-	bar.Padding(6, 10).MarginBottom(8).Children(func() {
+	padX := float32(10)
+	if large {
+		padX = 8
+	}
+	bar.Padding(6, padX).MarginBottom(8).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			env.StatusDot(c, dot, conn == env.ConnStarting)
 			texts := ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).Basis(0).MinWidth(0)

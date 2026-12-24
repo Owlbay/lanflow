@@ -468,7 +468,7 @@ func (p *Page) manualDialogView(c *ui.Context) {
 						}
 					})
 				})
-				manualCell(c, 110, func() {
+				manualCell(c, 116, func() {
 					manualField(c, i18n.T("节点端口"), func() {
 						in := d.bad.input(c, "port", &d.port).Keyboard(ui.KeyboardNumber).Placeholder("443").
 							Label(i18n.T("节点端口")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)

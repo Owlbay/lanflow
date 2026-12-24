@@ -146,7 +146,7 @@ func (p *Page) phoneRow(c *ui.Context, cn model.Connection, first, last bool, ro
 		env.ContextMenu(c, box, func(m *ui.Menu) { p.rowMenu(c, m, cn, active) })
 		box.Children(func() {
 			open := ui.ButtonBase(c.Key("open")).Row().Grow(1).Shrink(1).Basis(0).MinWidth(0).MinHeight(env.TouchSize).
-				Padding(10, 12).Gap(12).AlignItems(ui.Center).Label(cn.Host)
+				Padding(10, phoneRowEnd, 10, 12).Gap(12).AlignItems(ui.Center).Label(cn.Host)
 			if open.Pressed() {
 				box.Background(k.Hover.Over(k.Card))
 			}
@@ -198,6 +198,10 @@ func (p *Page) phoneRow(c *ui.Context, cn model.Connection, first, last bool, ro
 	})
 }
 
+// phoneRowEnd is the room between a row's texts and the ⋯, whose icon is
+// narrower than its box.
+const phoneRowEnd = 6
+
 // processMin is the narrowest a process's name is cut to on a row's second
 // line, a few letters of it.
 const processMin = 44
@@ -219,7 +223,7 @@ func phoneSubtitle(c *ui.Context, cn model.Connection, exit string, dot bool) (p
 	s := env.Sizes(c)
 	w, _ := c.Size()
 	_, right, _, left := c.SafeArea()
-	room := w - left - right - 2*s.PagePad - 2*4 - 2*12 - tileSize - 12 - s.Control
+	room := w - left - right - 2*s.PagePad - 2*4 - 12 - phoneRowEnd - tileSize - 12 - s.Control
 	size, weight := env.TextStyle(c, env.TextCaption)
 	width := func(text string) float32 {
 		w, _ := c.MeasureText(0, ui.Span{Text: text, Size: size, Weight: weight, Features: "tnum"})

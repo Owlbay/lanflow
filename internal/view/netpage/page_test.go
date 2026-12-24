@@ -457,6 +457,36 @@ func (a sitesAPI) Sites() []model.SiteCheck {
 	return s
 }
 
+// TestPhoneResultsStay: the columns of 连通性 on a phone stay where they are
+// while the sites are tested again, and take less room once the page is left.
+func TestPhoneResultsStay(t *testing.T) {
+	results := []int{41, 1048, 86}
+	e, _ := testEnv(fake.NewInstant())
+	e.API = sitesAPI{e.API.(*fake.Fake), results}
+	p := New(e)
+	tt := ui.NewTester(envtest.Themed(env.FormPhone, func(c *ui.Context) { p.phoneSites(c, true) }), 360, 800)
+	via := func() float32 { // where the column 经代理 ends
+		r, ok := tt.Find("经代理")
+		if !ok {
+			t.Fatalf("no results: %q", tt.Texts())
+		}
+		return r.X + r.W
+	}
+	first := via()
+	for _, now := range [][]int{{-2, -2, -2}, {41, -2, -2}, {41, 92, -1}} {
+		copy(results, now)
+		tt.Frame()
+		if x := via(); x != first {
+			t.Errorf("%v: 经代理 ends at %v, before at %v", now, x, first)
+		}
+	}
+	p.Hidden()
+	tt.Frame()
+	if x := via(); x <= first {
+		t.Errorf("opened again: 经代理 ends at %v, before at %v", x, first)
+	}
+}
+
 // TestChainQuickestSite: the stretch to the internet has the latency of the
 // site that answers first, which it is read with. That a site is down does
 // not make the internet so: only that all are does, once all are tested.

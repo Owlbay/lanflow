@@ -138,7 +138,12 @@ func segments(c *ui.Context, items, names []string, sel int, onPick func(int), s
 	var chosen ui.Element
 	build := func() {
 		for i, item := range items {
-			seg := parts.Segment(i).MinHeight(s.Control).Padding(4, segmentPad).Grow(1).Shrink(1).MinWidth(least[i]).
+			pad := float32(segmentPad)
+			if over := least[i] - m.room; strip && m.room > 0 && over > 0 { // as wide as the control, if its text is no wider
+				pad = max(pad-over/2, segmentPad/2)
+				least[i] -= 2 * (segmentPad - pad)
+			}
+			seg := parts.Segment(i).MinHeight(s.Control).Padding(4, pad).Grow(1).Shrink(1).MinWidth(least[i]).
 				Radius(RadiusFull).FocusRingOffset(-segmentInset).Cursor(ui.CursorPointer)
 			if names[i] != item {
 				seg.Label(names[i])
@@ -299,7 +304,8 @@ func revealSegment(c *ui.Context, view, seg ui.Element, n int, scroll *ui.Scroll
 	}
 	last.drawn = true
 	// The container keeps X within the content, where an end has no fade.
-	if d := r.X + r.W - (v.X + v.W - stripFade); d > 0 {
+	// One about as wide as it shows its start.
+	if d := min(r.X+r.W-(v.X+v.W-stripFade), r.X-v.X-segmentInset); d > 0 {
 		scroll.X += d
 		c.AnimationFrame()
 	} else if d := v.X + stripFade - r.X; d > 0 && scroll.X > 0 {

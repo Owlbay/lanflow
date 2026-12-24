@@ -58,6 +58,10 @@ type Page struct {
 	addErr          string
 	addSession      int
 
+	// delayRoom is the widest latency 连通性 had on a phone since the page
+	// opened, its text delaySize large (phoneResultW).
+	delayRoom, delaySize float32
+
 	// The effective DNS and sniffer settings (the service parses the
 	// subscription's YAML for them) are read again only when the
 	// settings or the status change.
@@ -76,6 +80,9 @@ func New(e *env.Env) *Page {
 	return &Page{e: e, dnsName: "www.google.com", dnsType: "A",
 		effStale: env.Watch(e.API, app.TopicSettings, app.TopicStatus)}
 }
+
+// Hidden lets go of the room the latencies took, when leaving the page.
+func (p *Page) Hidden() { p.delayRoom = 0 }
 
 // restore loads the remembered tab once.
 func (p *Page) restore() {

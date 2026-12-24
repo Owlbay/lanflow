@@ -574,7 +574,7 @@ func (p *Page) chainGroupPanel(c *ui.Context, g model.ProxyGroup, ch model.Proxy
 	// there is no room beside them.
 	fold := !large && env.FormOf(c) == env.FormPhone
 	if fold {
-		row.Wrap().Justify(ui.End)
+		row.Wrap().Gap(6).Justify(ui.End)
 	}
 	row.Children(func() {
 		path := ui.Row(c).Gap(hopGap).AlignItems(ui.Center).Grow(1).Shrink(1)
@@ -629,7 +629,7 @@ func (p *Page) chainGroupPanel(c *ui.Context, g model.ProxyGroup, ch model.Proxy
 			}
 		}
 		if fold { // the two stay together
-			ui.Row(c.Key("tail")).Gap(10).AlignItems(ui.Center).Shrink(0).Children(tail)
+			ui.Row(c.Key("tail")).Gap(6).AlignItems(ui.Center).Shrink(0).Children(tail)
 		} else {
 			tail()
 		}

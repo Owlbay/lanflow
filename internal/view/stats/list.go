@@ -225,7 +225,7 @@ func (p *Page) listTools(c *ui.Context, phone bool) {
 		} else {
 			// In English at the smallest window, beside 完整主机名, there is no room
 			// for a longer placeholder.
-			f.MinWidth(100).Basis(100).Grow(1).MaxWidth(200).MarginStart(ui.Auto).Placeholder(i18n.T("搜索"))
+			f.MinWidth(88).Basis(88).Grow(1).MaxWidth(200).MarginStart(ui.Auto).Placeholder(i18n.T("搜索"))
 		}
 		if p.focusSearch {
 			p.focusSearch = false

@@ -47,7 +47,7 @@ func (p *Page) layoutOf(c *ui.Context) layout {
 	l.tall = l.phone || scale > 1
 	l.tight = !l.narrow && content < 900*scale
 	if l.tight {
-		l.cell, l.cellPad, l.cellEnd = 114, 10, 4 // the words mostly end before
+		l.cell, l.cellPad, l.cellEnd = 114, 8, 2 // the words mostly end before
 	}
 	l.cell *= scale
 	l.title = content - 2*z.PagePad - 2*z.CardPad
@@ -116,42 +116,58 @@ func (p *Page) drawVerdict(c *ui.Context, l layout, v verdict) {
 }
 
 // addressLevel is the largest level at which the address has one line, flag
-// before it: an address broken between two digits reads as another one.
-func (l layout) addressLevel(c *ui.Context, flag, address string) env.TextLevel {
-	for _, level := range []env.TextLevel{env.TextNumber, env.TextHero} {
-		size, weight := env.TextStyle(c, level)
-		need, _ := c.MeasureText(0, ui.Span{Text: address, Size: size, Weight: weight, Features: "tnum"})
+// before it: an address broken between two digits reads as another one. size is
+// the level's, or a little less where a wider font than macOS's needs it.
+func (l layout) addressLevel(c *ui.Context, flag, address string) (level env.TextLevel, size float32) {
+	need := func(size float32, weight int, flag string) float32 {
+		w, _ := c.MeasureText(0, ui.Span{Text: address, Size: size, Weight: weight, Features: "tnum"})
 		if flag != "" {
-			w, _ := c.MeasureText(0, ui.Span{Text: strings.TrimSpace(flag), Size: size, Weight: weight})
-			need += w + titleGap
+			f, _ := c.MeasureText(0, ui.Span{Text: strings.TrimSpace(flag), Size: size, Weight: weight})
+			w += f + titleGap
 		}
-		if need <= l.title {
-			return level
+		return w
+	}
+	const little = 0.92
+	for _, level := range []env.TextLevel{env.TextNumber, env.TextHero, env.TextSection} {
+		size, weight := env.TextStyle(c, level)
+		least := size
+		switch level {
+		case env.TextHero:
+			least *= little
+		case env.TextSection: // the flag may go over it
+			least, flag = size*little, ""
+		}
+		for ; size >= least; size -= 0.25 {
+			if need(size, weight, flag) <= l.title {
+				return level, size
+			}
 		}
 	}
-	return env.TextSection
+	size, _ = env.TextStyle(c, env.TextSection)
+	return env.TextSection, size
 }
 
 // drawIdentity draws the first part of the verdict: what the exit is.
 func (p *Page) drawIdentity(c *ui.Context, l layout, v verdict) {
 	k := env.Tokens(c)
 	level, flag := env.TextSection, ""
+	size, _ := env.TextStyle(c, level)
 	line := ui.Row(c).Gap(titleGap).AlignItems(ui.Center)
 	if v.address {
 		flag = env.FlagPrefixFor(p.e.Mac || p.e.Mobile, v.country)
 		if family(v.title) == "IPv4" { // the others are too long for a line
-			level = l.addressLevel(c, flag, v.title)
+			level, size = l.addressLevel(c, flag, v.title)
 			line.Wrap().GapY(0) // the flag over it, on a small phone with the largest text
 		}
 	}
 	line.Children(func() {
 		if flag != "" {
-			env.Text(c, level, flag).SingleLine().Shrink(0)
+			env.Text(c, level, flag).FontSize(size).SingleLine().Shrink(0)
 		}
 		if v.busy {
 			env.Spinner(c, chevronSize, "")
 		}
-		title := env.Num(c, level, v.title).Shrink(1).MinWidth(0)
+		title := env.Num(c, level, v.title).FontSize(size).Shrink(1).MinWidth(0)
 		if v.address {
 			title.Selectable()
 			if v.stale != "" {
@@ -642,7 +658,7 @@ func (l layout) tileColumns(id string) int {
 // is to be whole in a fifth of the smallest window.
 func (l layout) tilePad() float32 {
 	if l.tight {
-		return 8
+		return 6
 	}
 	return 12
 }

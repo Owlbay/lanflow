@@ -127,8 +127,9 @@ func delaySparkline(c *ui.Context, history []int) {
 type nodeItem struct {
 	name string
 	model.Proxy
-	kind             string // its protocol, or what it is
-	short            string // what shows for kind where that has no room
+	kind             string  // its protocol, or what it is
+	short            string  // what shows for kind where that has no room
+	kindSize         float32 // the size kind is whole at, if not the usual one
 	isGroup, builtin bool
 	cur, fixed       bool
 }
@@ -316,7 +317,7 @@ const (
 	tileHigh      = 28 // env.Tile's
 	// The space after the tile, and between the parts of the lower line.
 	tileGap      = 8
-	tileGapPhone = 6
+	tileGapPhone = 4
 	kindGap      = 6
 )
 
@@ -398,7 +399,8 @@ func (p *Page) nodeCard(c *ui.Context, v *groupView, n string, px model.ProxySna
 
 // phoneCardLow is the lower part of a node's card on a phone: the mark, the
 // protocol and the delay. The protocol is never cut: it is shorter where the
-// card is too narrow (shortKind), and where even that does not fit the delay
+// card is too narrow (shortKind), unless a slightly smaller size will do, as
+// with a wider font than macOS's, and where even that does not fit the delay
 // goes under it, for which the card has the height.
 func (p *Page) phoneCardLow(c *ui.Context, card ui.Element, v *groupView, it nodeItem, padY float32) {
 	card.Justify(ui.SpaceBetween)
@@ -409,7 +411,12 @@ func (p *Page) phoneCardLow(c *ui.Context, card ui.Element, v *groupView, it nod
 			room -= checkSize + kindGap
 		}
 		ui.Row(c).Shrink(0).MaxWidthPercent(100).PassThrough().Children(func() {
-			if size, weight := env.TextStyle(c, env.TextCaption); colwidth.Weighted(c, "", size, weight, 0, it.kind) > room {
+			size, weight := env.TextStyle(c, env.TextCaption)
+			switch w := colwidth.Weighted(c, "", size, weight, 0, it.kind); {
+			case w <= room || shortKind[it.kind] == "":
+			case 0.9*w <= room:
+				it.kindSize = size * (room - 0.5) / w
+			default:
 				it.short = shortKind[it.kind]
 			}
 			p.nodeKind(c, v, it)
@@ -443,7 +450,10 @@ func (p *Page) nodeKind(c *ui.Context, v *groupView, it nodeItem) {
 	} else if it.short != "" {
 		env.Text(c, env.TextCaption, it.short).Label(it.kind).TextColor(env.Tokens(c).Muted).SingleLine().Shrink(0).IgnoreInput(true)
 	} else if it.kind != "" {
-		env.OneLine(c, env.Text(c, env.TextCaption, it.kind)).TextColor(env.Tokens(c).Muted).Shrink(1).MinWidth(0).IgnoreInput(true)
+		tx := env.OneLine(c, env.Text(c, env.TextCaption, it.kind)).TextColor(env.Tokens(c).Muted).Shrink(1).MinWidth(0).IgnoreInput(true)
+		if it.kindSize > 0 {
+			tx.FontSize(it.kindSize)
+		}
 	}
 }
 

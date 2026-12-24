@@ -109,7 +109,9 @@ func (p *Page) chart(c *ui.Context, st model.TrafficStats, phone bool) {
 		ownLine := env.TextScale(c) > 1
 		inTitle := phone && !ownLine
 		head := ui.Row(c).Gap(8).GapY(4).AlignItems(ui.Center)
-		if !inTitle {
+		if inTitle {
+			head.Gap(0) // the cross has room around it in its own box: phoneTitle counts on the rest
+		} else {
 			head.Wrap()
 		}
 		legend := ui.Row(c).Gap(14).GapY(4).Wrap()
@@ -253,7 +255,8 @@ func (p *Page) phoneTitle(c *ui.Context, titles func(), text, longest string, to
 
 		link := i18n.T("按小时查看今天")
 		w, _ := c.Size()
-		room := w - 2*s.PagePad - 2*s.CardPad - 8 - s.Control // less the cross
+		// Less the card's outline, if it has one, and the cross.
+		room := w - 2*s.PagePad - 2*env.Tokens(c).OutlineWidth - 2*s.CardPad - s.Control
 		size, _ := env.TextStyle(c, env.TextCaption)
 		least, _ := env.TextStyle(c, env.TextMini)
 		t := c.Theme()
@@ -384,7 +387,7 @@ type dayMark struct {
 // dayMarks names today and every fifth day before it under bars w wide, or
 // every tenth and so on where larger text leaves the names no room.
 func dayMarks(series []model.StatsPoint, w float32, measure func(string) float32) []dayMark {
-	const apart = 4 // the least between two names
+	const apart = 6 // the least between two names
 	slot := w / float32(max(1, len(series)))
 	for every := 5; ; every += 5 {
 		var marks []dayMark
@@ -397,7 +400,17 @@ func dayMarks(series []model.StatsPoint, w float32, measure func(string) float32
 			lw := measure(lab)
 			m := dayMark{text: lab, x: max(0, min(slot*(float32(i)+0.5)-lw/2, w-lw)), w: lw}
 			if n := len(marks); n > 0 && m.x < marks[n-1].x+marks[n-1].w+apart {
-				fits = false
+				// The last name stands left of its bar, for the edge: the one
+				// before it may give way a little.
+				before := float32(0)
+				if n > 1 {
+					before = marks[n-2].x + marks[n-2].w + apart
+				}
+				if x := m.x - marks[n-1].w - apart; i == len(series)-1 && x >= before && x > marks[n-1].x-lw/4 {
+					marks[n-1].x = x
+				} else {
+					fits = false
+				}
 			}
 			marks = append(marks, m)
 		}

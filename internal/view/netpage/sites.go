@@ -17,19 +17,16 @@ import (
 var siteCols = [...]string{"网站", "地址", "经代理", "直连"}
 
 // The widths of the site list's columns: the name's, and the least of a
-// result's, but on a phone.
+// result's.
 const (
 	siteNameW  = 140
 	siteDelayW = 76
 )
 
 // resultW is the width of a column of results: whatever it may say, and its
-// title, is whole. A phone, short of room for the address, has no least.
+// title, is whole.
 func resultW(c *ui.Context) float32 {
 	w := float32(siteDelayW)
-	if env.FormOf(c) == env.FormPhone {
-		w = 0
-	}
 	for _, s := range []string{i18n.T("无法访问"), env.FmtDelay(9999, false), i18n.T(siteCols[2]), i18n.T(siteCols[3])} {
 		w = max(w, textW(c, env.TextCaption, s))
 	}

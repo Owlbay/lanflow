@@ -234,6 +234,9 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 			row := ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.End).Shrink(0)
 			switch {
 			case o.OK == nil && footer != nil:
+				if TextScale(c) > 1 {
+					row.Wrap()
+				}
 				dialogButtons(c, row).Children(footer)
 			case o.OK == nil || sheet && footer == nil:
 				row.Hidden(true)
