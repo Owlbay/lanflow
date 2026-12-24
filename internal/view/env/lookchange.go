@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"time"
+	"weak"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -271,15 +272,22 @@ func (l *LookChange) drop() {
 	if l.fx == nil {
 		return
 	}
+	old, spare := weak.Make(l.fx.old), weak.Make(l.fx.spare)
 	l.fx = nil
 	// The GPU's texture goes once the canvas is collected, but its few bytes
 	// of Go memory do not make that happen for minutes. By then the frames
-	// that showed it are gone.
-	if l.collect == nil {
-		l.collect = time.AfterFunc(lookCollect, runtime.GC)
-	} else {
-		l.collect.Reset(lookCollect)
+	// that showed it are gone; where they are late, it is tried again.
+	if l.collect != nil {
+		l.collect.Stop()
 	}
+	l.collect = time.AfterFunc(lookCollect, func() {
+		for range 5 {
+			if runtime.GC(); old.Value() == nil && spare.Value() == nil {
+				return
+			}
+			time.Sleep(lookCollect)
+		}
+	})
 }
 
 func (l *LookChange) post(fn func()) {
