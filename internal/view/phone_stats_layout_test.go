@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -138,6 +139,131 @@ func TestPhoneStatsChosenBarFits(t *testing.T) {
 						t.Errorf("plot %+v, dimensions %+v", p, dim.Bounds)
 					}
 				})
+			}
+		}
+	}
+}
+
+// TestPhoneStatsReadingInTitle: no empty line waits under the chart's title for
+// a bar's reading. The reading shows whole in the title's place, clear of the
+// legend and of the cross, and nothing moves as it comes and goes. Enlarged, it
+// has no room there: it is on a line of its own under the title, as large as the
+// system asks for.
+func TestPhoneStatsReadingInTitle(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		for _, w := range []int{360, 390} {
+			for _, scale := range []float32{1, 1.3, 1.5, 2} {
+				for _, tc := range []struct {
+					metric, rng string
+					at          float32 // the bar, of the plot's width
+				}{
+					{"流量", "今天", 10.5 / 24}, {"流量", "本月|短", 29.5 / 30}, {"流量", "本月|短", 14.5 / 30},
+					{"请求", "本月|短", 29.5 / 30}, {"请求", "本月|短", 14.5 / 30},
+				} {
+					rng := tc.rng
+					today := tc.at == 29.5/30 // the month's last bar
+					t.Run(fmt.Sprintf("%s-%d-%v-%s-%s-%.2f", lang, w, scale, tc.metric, rng, tc.at), func(t *testing.T) {
+						i18n.SetLang(i18n.ZH) // for the menu: in English a tab is More too
+						s := New(manyRoutesAPI{fake.NewInstant()}, Options{Mobile: true, Sync: true})
+						t.Cleanup(s.Close)
+						tt := newSketchTester(t, s.View, w, 3200)
+						tt.SetPreferences(ui.Preferences{TextScale: scale})
+						s.navigate(env.Stats, "")
+						settleFrames(tt)
+						if tc.metric == "请求" {
+							click(t, tt, i18n.T("更多"))
+							settleFrames(tt)
+							click(t, tt, i18n.T("按请求数"))
+							settleFrames(tt)
+						}
+						i18n.SetLang(lang)
+						tt.Frame()
+						click(t, tt, i18n.T(rng))
+						settleFrames(tt)
+						name := i18n.T(tc.metric)
+						if rng != "今天" {
+							name = i18n.T("最近 30 天")
+						}
+						// The chart: its title and a bar's reading, nil where
+						// there is none, the top of its legend and its bars.
+						look := func() (title, reading *laidOut, legend float32, plot ui.Rect) {
+							a, ok := tt.AccessByRole(ui.RoleGroup, name)
+							if !ok {
+								t.Fatalf("no chart: %q", tt.Texts())
+							}
+							all := layoutOf(tt)
+							for _, e := range all {
+								switch {
+								case e.box.Y >= a.Bounds.Y:
+								case e.text == name:
+									title = e
+								case strings.Contains(e.text, "↓") && strings.Contains(e.text, "↑"):
+									reading = e
+								case e.text == i18n.T("直连") || strings.Contains(e.text, "IEPL"):
+									if legend == 0 || e.box.Y < legend {
+										legend = e.box.Y
+									}
+								}
+							}
+							return title, reading, legend, a.Bounds
+						}
+						title, reading, legend, plot := look()
+						if title == nil || reading != nil || legend == 0 {
+							t.Fatalf("title %v, reading %v, legend at %v", title, reading, legend)
+						}
+						if gap := legend - title.box.Y - title.box.H; gap < 0 || scale == 1 && gap > 12 {
+							t.Errorf("%v between the title and the legend", gap)
+						}
+						top := title.box.Y - 14 // the card's padding
+						same := func(when string) {
+							t.Helper()
+							if _, _, l, p := look(); l != legend || p != plot {
+								t.Errorf("%s: the legend from %v to %v, the bars from %+v to %+v", when, legend, l, plot, p)
+							}
+						}
+						read := func(when string) {
+							t.Helper()
+							same(when)
+							title, r, _, _ := look()
+							if r == nil || (title == nil) != (scale == 1) {
+								t.Fatalf("%s: title %v, reading %v", when, title, r)
+							}
+							cross := plot.X + plot.W - env.TouchSize
+							right, above := cross, top
+							if title != nil {
+								right, above = plot.X+plot.W, title.box.Y+title.box.H
+							}
+							if r.cut || r.box.X < plot.X || r.box.X+r.box.W > right || r.box.Y+r.box.H > legend || r.box.Y < above {
+								t.Errorf("%s: the reading %q at %+v, the legend at %v", when, r.text, r.box, legend)
+							}
+							want := 13 * scale // env.TextCaption's
+							if when == "kept" && today && tc.metric == "请求" && scale == 1 {
+								want = 11 // env.TextMini's: the way to today's hours needs the room
+							}
+							if r.size < want-0.01 {
+								t.Errorf("%s: the reading is %v large, want %v", when, r.size, want)
+							}
+							link, ok := tt.Access(i18n.T("按小时查看今天"))
+							if b := link.Bounds; when == "kept" && today && (!ok || b.X+b.W > cross || b.H < env.TouchSize-0.5) {
+								t.Errorf("%s: 按小时查看今天 at %+v (%v)", when, b, ok)
+							}
+						}
+						x, y := plot.X+plot.W*tc.at, plot.Y+plot.H/2
+						tt.FingerDown(x, y)
+						settleFrames(tt)
+						read("held")
+						tt.FingerUp(x, y)
+						settleFrames(tt)
+						read("kept")
+						click(t, tt, i18n.T("清除选择"))
+						settleFrames(tt)
+						same("cleared")
+						if title, reading, _, _ := look(); title == nil || reading != nil {
+							t.Errorf("cleared: title %v, reading %v", title, reading)
+						}
+					})
+				}
 			}
 		}
 	}

@@ -104,7 +104,14 @@ func (p *Page) chart(c *ui.Context, st model.TrafficStats, phone bool) {
 		// Nothing above the bars changes its size as a bar is read or kept,
 		// so that they stay under the pointer: the title's row holds room
 		// for what appears in it, and the legend keeps all its entries.
-		head := ui.Row(c).Gap(8).GapY(4).Wrap().AlignItems(ui.Center)
+		// The reading is beside the title, or on a phone in its place
+		// (phoneTitle); enlarged, it has room in neither, and a line of its own.
+		ownLine := env.TextScale(c) > 1
+		inTitle := phone && !ownLine
+		head := ui.Row(c).Gap(8).GapY(4).AlignItems(ui.Center)
+		if !inTitle {
+			head.Wrap()
+		}
 		legend := ui.Row(c).Gap(14).GapY(4).Wrap()
 		height := float32(plotHeight)
 		if phone {
@@ -129,8 +136,6 @@ func (p *Page) chart(c *ui.Context, st model.TrafficStats, phone bool) {
 		if shown >= len(series) {
 			shown = -1
 		}
-		// The reading has a line of its own where the title's has no room.
-		ownLine := phone || env.TextScale(c) > 1
 		// The longest reading of the range holds the place of any.
 		longest := ""
 		for _, pt := range series {
@@ -152,14 +157,27 @@ func (p *Page) chart(c *ui.Context, st model.TrafficStats, phone bool) {
 				}
 			})
 		}
-		head.Children(func() {
+		titles := func() {
 			env.Text(c, env.TextCaption, title).TextColor(k.Muted).SingleLine()
 			if byReq && !st.Hourly {
 				env.Text(c, env.TextCaption, metric).TextColor(k.Muted).SingleLine()
 			}
-			if ownLine {
-				ui.Spacer(c)
+		}
+		head.Children(func() {
+			if inTitle {
+				text := ""
+				if shown >= 0 {
+					text = p.barSummary(series[shown], st.Hourly)
+				}
+				p.phoneTitle(c, titles, text, longest, !st.Hourly && shown == p.selectedBar && shown == len(series)-1)
 			} else {
+				titles()
+			}
+			switch {
+			case inTitle:
+			case ownLine:
+				ui.Spacer(c)
+			default:
 				reading()
 			}
 			// The controls take no more height than the title.
@@ -169,7 +187,7 @@ func (p *Page) chart(c *ui.Context, st model.TrafficStats, phone bool) {
 			}
 			// They wrap together, the cross never alone under the title.
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if !st.Hourly {
+				if !st.Hourly && !inTitle {
 					l := env.LinkText(c, i18n.T("按小时查看今天"), "")
 					if env.FormOf(c) != env.FormDesktop {
 						l.MinHeight(env.TouchSize).PaddingY(14)
@@ -205,6 +223,90 @@ func (p *Page) chart(c *ui.Context, st model.TrafficStats, phone bool) {
 				}
 			})
 		}
+	})
+}
+
+// The least height of the title's row on a phone, that of the cross beside it,
+// and how far a reading reaches over it: more above, where nothing is.
+const (
+	phoneTitleHigh = env.TouchSize - 24
+	readingAbove   = 8
+	readingBelow   = 4
+)
+
+// phoneTitle is the chart's title on a phone, or in its place text, a bar's
+// reading, followed by the way to today's hours where today is kept. A reading
+// is longer than a title: it takes two lines, which reach over the title's
+// into the space around it, so that no empty line waits for it and nothing
+// moves as it comes. One too long is smaller, TextMini's size at least;
+// longest is the longest reading of the range, for all to be of one size.
+func (p *Page) phoneTitle(c *ui.Context, titles func(), text, longest string, today bool) {
+	s := env.Sizes(c)
+	box := ui.Row(c.Key("title")).Grow(1).Shrink(1).Basis(0).MinWidth(0).MinHeight(phoneTitleHigh).AlignItems(ui.Center)
+	box.Children(func() {
+		show := ui.Row(c).GapX(8).Wrap()
+		show.Children(titles)
+		if text == "" {
+			return
+		}
+		show.Invisible().AccessHidden(true)
+
+		link := i18n.T("按小时查看今天")
+		w, _ := c.Size()
+		room := w - 2*s.PagePad - 2*s.CardPad - 8 - s.Control // less the cross
+		size, _ := env.TextStyle(c, env.TextCaption)
+		least, _ := env.TextStyle(c, env.TextMini)
+		t := c.Theme()
+		measure := func(x string) (w, h float32) {
+			// A line is as high as the theme's text at least.
+			defer func(usual float32) { t.FontSize = usual }(t.FontSize)
+			t.FontSize = size
+			return c.MeasureText(0, ui.Span{Text: x, Size: size, Features: "tnum"})
+		}
+		_, line := measure(text)
+		high := max(phoneTitleHigh, line) + readingAbove + readingBelow
+		// lay is x on one line, or two, the last part on the second with room
+		// for more after it.
+		lay := func(x string, more float32) (string, bool) {
+			w, h := measure(x)
+			if w+more <= room && h <= high {
+				return x, true
+			}
+			if i := strings.LastIndex(x, " · "); i >= 0 {
+				first, h1 := measure(x[:i])
+				last, h2 := measure(x[i+len(" · "):])
+				return x[:i] + "\n" + x[i+len(" · "):], first <= room && last+more <= room && h1+h2 <= high
+			}
+			return x, false
+		}
+		var lines string
+		for ; ; size = max(least, size-1) {
+			var more float32
+			if today {
+				more, _ = measure(link)
+				more += 8
+			}
+			fits, ok := false, false
+			lines, fits = lay(text, more)
+			if _, ok = lay(longest, 0); fits && ok || size <= least {
+				break
+			}
+		}
+		ui.Column(c).Absolute().Top(-readingAbove).Bottom(-readingBelow).Left(0).Right(0).Justify(ui.Center).Children(func() {
+			ui.Box(c).Children(func() {
+				env.Num(c, env.TextCaption, lines).Label(text).FontSize(size)
+				if !today {
+					return
+				}
+				// At the end of the last line, a finger's height around it.
+				_, line := measure(link)
+				pad := (env.TouchSize - line) / 2
+				if env.LinkText(c, link, "").FontSize(size).PaddingY(pad).Absolute().Right(0).Bottom(-pad).Clicked() {
+					p.rng, p.selectedBar = 0, -1
+					c.Invalidate()
+				}
+			})
+		})
 	})
 }
 

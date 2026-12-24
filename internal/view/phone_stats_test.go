@@ -205,7 +205,8 @@ func TestPhoneStatsProcessNames(t *testing.T) {
 }
 
 // TestPhoneStatsClearBesideToday: the cross that lets go of today's bar is
-// on the line of 按小时查看今天, however large the text.
+// beside 按小时查看今天, not under it, however large the text; on its very line
+// where the text is enlarged.
 func TestPhoneStatsClearBesideToday(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
@@ -232,7 +233,13 @@ func TestPhoneStatsClearBesideToday(t *testing.T) {
 						t.Fatalf("today not chosen: %q", tt.Texts())
 					}
 					a, b := today.Bounds, cross.Bounds
-					if d := a.Y + a.H/2 - b.Y - b.H/2; d > 1 || d < -1 || b.X < a.X+a.W || b.X+b.W > float32(w) {
+					// At the usual size the link is on the last line of the
+					// reading, the cross beside them both.
+					off := b.H / 2
+					if scale > 1 {
+						off = 1
+					}
+					if d := a.Y + a.H/2 - b.Y - b.H/2; d > off || d < -off || b.X < a.X+a.W || b.X+b.W > float32(w) {
 						t.Errorf("the cross %+v is not beside %+v", b, a)
 					}
 				})
