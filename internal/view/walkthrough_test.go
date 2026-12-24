@@ -289,6 +289,30 @@ func TestImportShowsRow(t *testing.T) {
 	}
 }
 
+// TestDarkLinksReadable: a link on a card has 4.5:1, light and dark, where the
+// ground of a button (Accent) as its ink would not.
+func TestDarkLinksReadable(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		_, s, tt := newTest(t)
+		tt.SetDark(dark)
+		s.navigate(env.Settings, "general")
+		resize(tt, 1180, 4000)
+		links := 0
+		for _, e := range layoutOf(tt) {
+			if e.text != i18n.T("Mihomo 源代码") && e.text != i18n.T("许可证") {
+				continue
+			}
+			links++
+			if r := contrastOf(e.ink.Over(e.ground), e.ground); r < 4.5 {
+				t.Errorf("dark %v: %q, %v on %v, is %.1f:1", dark, e.text, e.ink, e.ground, r)
+			}
+		}
+		if links != 2 {
+			t.Errorf("dark %v: %d links", dark, links)
+		}
+	}
+}
+
 // TestDoneSavesWhatIsComposed: 完成 of the settings' dialogs saves what an
 // input method still composes in a field, too.
 func TestDoneSavesWhatIsComposed(t *testing.T) {
