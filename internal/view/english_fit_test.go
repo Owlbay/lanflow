@@ -199,10 +199,15 @@ func TestEnglishCaptureWhole(t *testing.T) {
 				if item, _ := tt.AccessByRole(ui.RoleLink, i18n.T("抓包")); item.Description != i18n.T("解密中") {
 					t.Errorf("read as %+v", item)
 				}
-				if got := hasExact(tt, i18n.T("解密中")); got != c.tag {
+				tag := c.tag
+				if !tag { // in a narrower font than a tablet's it fits
+					const icon = 20
+					tag = name+navTagGap+lineWidth(t, i18n.T("解密中"), 11, 500)+2*8 <= r.W-3*s.navInset()-icon
+				}
+				if got := hasExact(tt, i18n.T("解密中")); got != tag {
 					t.Errorf("解密中 beside the name: %v", got)
 				}
-				if !c.tag && !dotIn(tt.Image(), ui.Rect{X: r.X + r.W/2, Y: r.Y, W: r.W / 2, H: r.H}, env.TokensFor(false, false).Warn) {
+				if !tag && !dotIn(tt.Image(), ui.Rect{X: r.X + r.W/2, Y: r.Y, W: r.W / 2, H: r.H}, env.TokensFor(false, false).Warn) {
 					t.Errorf("no dot in %+v", r)
 				}
 			})
