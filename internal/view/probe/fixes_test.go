@@ -48,7 +48,7 @@ func TestKeepsExitOfRun(t *testing.T) {
 			e, _ := testEnv(api.Fake)
 			e.API, e.Phone, e.Mobile, e.Touch = api, phone, phone, phone
 			p := New(e)
-			tt := ui.NewTester(p.View, 1180, 2400)
+			tt := newTester(p, 1180, 2400)
 
 			switchMain(t, api.Fake, other)
 			tt.Frame()
@@ -96,7 +96,7 @@ func TestKeepsExitWhileRunning(t *testing.T) {
 func TestChoiceAfterRun(t *testing.T) {
 	api, p, _, tt := open(t, 1180, 1100)
 	click(t, tt, "开始检测")
-	sel, ok := tt.AccessByRole(ui.RolePopUpButton, "出口")
+	sel, ok := tt.Access("出口：" + node)
 	if !ok {
 		t.Fatalf("no list of exits: %+v", tt.AccessAll())
 	}
@@ -286,7 +286,7 @@ func TestConclusionReadable(t *testing.T) {
 		api := fake.NewInstant()
 		e, _ := testEnv(api)
 		e.Phone, e.Mobile, e.Touch = phone, phone, phone
-		tt := ui.NewTester(New(e).View, 600, 1400)
+		tt := newTester(New(e), 600, 1400)
 		api.ShowProbe(node, fake.ProbeOneAddress)
 		tt.Frame()
 		name := "WebRTC · 部分 · " + said
@@ -350,7 +350,7 @@ func TestLeavesRemovedExit(t *testing.T) {
 			e, _ := testEnv(api.Fake)
 			e.API, e.Phone, e.Mobile, e.Touch = api, phone, phone, phone
 			p := New(e)
-			tt := ui.NewTester(p.View, 1180, 2400)
+			tt := newTester(p, 1180, 2400)
 			if gone == chosen {
 				p.choose(chosen)
 				tt.Frame()

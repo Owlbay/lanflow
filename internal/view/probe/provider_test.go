@@ -41,7 +41,7 @@ func openAt(t *testing.T, phone bool, main string) (*calls, *Page, *rec, *ui.Tes
 	e, r := testEnv(api.Fake)
 	e.API, e.Phone, e.Mobile, e.Touch = api, phone, phone, phone
 	p := New(e)
-	return api, p, r, ui.NewTester(p.View, 1180, 2400)
+	return api, p, r, newTester(p, 1180, 2400)
 }
 
 // The nodes of proxy providers are exits as the others are: the main group's
@@ -83,19 +83,21 @@ func TestProbeProviderNodeListed(t *testing.T) {
 			model.ProxyProvider{Name: "same", VehicleType: "HTTP", Proxies: []string{node, provided}})
 	}}
 	tt.Frame()
-	sel, ok := tt.AccessByRole(ui.RolePopUpButton, "出口")
+	sel, ok := tt.Access("出口：" + node)
 	if !ok {
 		t.Fatal("no list of exits")
 	}
 	tt.ClickAt(sel.Bounds.X+sel.Bounds.W/2, sel.Bounds.Y+sel.Bounds.H/2)
 	settle(tt)
 	for _, n := range []string{"COMPATIBLE", "PASS", "PASS-RULE", "REJECT-DROP", "REJECT", "DIRECT", "LANFLOW-PROBE", "节点选择"} {
-		if count(tt, n) > 0 {
+		if slices.Contains(tt.Menu(), n) {
 			t.Errorf("%s is listed", n)
 		}
 	}
-	if count(tt, "韩国 02") != 1 || count(tt, provided) != 1 {
-		t.Errorf("%q", tt.Texts())
+	for _, n := range []string{"韩国 02", provided} {
+		if once := slices.DeleteFunc(tt.Menu(), func(s string) bool { return s != n }); len(once) != 1 {
+			t.Errorf("%s: %q", n, tt.Menu())
+		}
 	}
 	click(t, tt, provided)
 	settle(tt)

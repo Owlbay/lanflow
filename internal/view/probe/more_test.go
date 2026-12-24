@@ -144,7 +144,7 @@ func TestSourceOff(t *testing.T) {
 		t.Fatal("not turned on")
 	}
 	// The results are still those of the check without it.
-	if r := find(t, p, "ip:registry"); r.word != "未检测" || r.text != "已启用，下次检测时生效" || r.act != nil || !slices.Contains(r.notes, "检测开始时还没有启用，所以没有结果；重新检测后才会访问它的来源。") {
+	if r := find(t, p, "ip:registry"); r.word != "未检测" || r.text != "已启用，下次检测时生效" || r.act != nil || !slices.Equal(r.notes, []string{registryAsks()}) {
 		t.Errorf("%+v", r)
 	}
 	// It was not asked, so it is not among what came to no conclusion.
@@ -429,7 +429,7 @@ func TestStability(t *testing.T) {
 		{fake.StabilityChanged, "orange", "", "3 轮有效 · 2 个 IPv4 地址 · 变化 1 次"},
 		{fake.StabilityOneFailed, "green", "", "3 轮中 2 轮有效 · 地址未变"},
 		{fake.StabilityFamilies, "green", "", "地址未变（IPv4 与 IPv6 各一个）"},
-		{fake.StabilityFailed, "red", "未取得", "地址"},
+		{fake.StabilityFailed, "red", "未取得", "Cloudflare: 超时"},
 		{fake.StabilityStopped, "gray", "", "1 轮有效 · 同一地址族的有效观测不足两次，无法比较"},
 	} {
 		api.ShowStability(node, c.state)
@@ -532,7 +532,7 @@ func TestHistory(t *testing.T) {
 		t.Fatalf("cleared before the user agreed: %q", api.made)
 	}
 	agree()
-	if got := strings.Join(api.made, "|"); got != "clear" || !slices.Contains(r.toasts, "已清除检测历史") {
+	if got := strings.Join(api.made, "|"); got != "clear" || len(r.toasts) != 0 { // the line shows it
 		t.Errorf("calls %q, toasts %q", got, r.toasts)
 	}
 	if row := find(t, p, "more:history"); row.word != "未启用" {

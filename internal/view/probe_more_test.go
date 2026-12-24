@@ -509,8 +509,8 @@ func TestPhoneCheckSettingsRead(t *testing.T) {
 			"官方网段与 Tor":     "从 Tor Project、AWS、Google、Oracle 和 Cloudflare 下载，约 3.3 MB。它们会看到下载所用的 IP。",
 			"Spamhaus DROP": "从 spamhaus.org 下载被劫持或专供恶意活动的网段，约 160 KB。它会看到下载所用的 IP。",
 			"iCloud 专用代理":   "从 mask-api.icloud.com 下载 Apple 公布的网段，约 12 MB。Apple 会看到下载所用的 IP。",
-			"检测更多服务":        "检测时一并访问 GitHub、GitHub Copilot、Docker Hub、npm、PyPI、Google 和 Apple，只看能否连上，不登录账号。它们会看到出口 IP。",
-			"记录检测历史":        "只存在本机，保留 30 天；不存 IP 地址和节点名，不进入同步、备份和诊断包。关闭后不再记录，已有记录保留。",
+			"检测更多服务":        "访问 GitHub、GitHub Copilot、Docker Hub、npm、PyPI、Google 和 Apple，只看能否连上，不登录账号。它们会看到出口 IP。",
+			"记录检测历史":        "只存在本机，保留 30 天；不存 IP 地址和节点名，不进入同步、备份和诊断包。关闭后已有记录保留。",
 		}
 		read := map[string]string{}
 		for range 12 {

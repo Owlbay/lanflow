@@ -9,8 +9,8 @@
 // 检测设置, choosing another exit and opening details only read what is there.
 //
 // leak.go, exit.go, lists.go, unlock.go and more.go turn the service's
-// results into lines (rows.go); this file and phone.go draw them, report.go
-// writes them down. settings.go is 检测设置.
+// results into lines (rows.go); draw.go draws them, phone.go what a phone has
+// of its own, and report.go writes them down. settings.go is 检测设置.
 package probe
 
 import (
@@ -30,8 +30,7 @@ import (
 type Page struct {
 	e *env.Env
 
-	target      string // the exit chosen: node name or model.ProbeDirect; "" = none was
-	targetLabel string // the Select's current label
+	target string // the exit chosen: node name or model.ProbeDirect; "" = none was
 	// kept is the exit of the last run started here, nil once the page was
 	// left: the page stays with it while the main group goes on to another
 	// node. Atomic because Hidden clears it from other goroutines.
@@ -50,15 +49,13 @@ type Page struct {
 
 	uneven bool // the two columns end at different heights: see drawCards
 
-	settings bool // the dialog 检测设置 is open
-	saving   bool // a change of 检测设置 is being saved
+	settings atomic.Int32 // whether 检测设置 is open, and how: settingsShut…
+	saving   bool         // a change of 检测设置 is being saved
 
-	// Phones (phone.go). choosing: the list of exits is pushed,
-	// phoneSettings: 检测设置 is; atomic because Hidden clears them from
-	// other goroutines.
-	choosing, phoneSettings atomic.Bool
-	exitList                ui.ListState   // the place in the list of exits
-	scroll                  ui.ScrollState // that of the page under it
+	// choosing: a phone's list of exits is pushed. Atomic, as settings is,
+	// because Hidden clears it from other goroutines.
+	choosing atomic.Bool
+	exitList ui.ListState // the place in the list of exits
 }
 
 // New returns the page.
@@ -222,7 +219,7 @@ func (s state) unreachable() string {
 	if s.missing {
 		return i18n.Tf("找不到节点「%s」，它可能已从订阅或代理集合中移除。请选择其他出口。", s.target)
 	}
-	return i18n.T("内核未启动：只能检测直连出口。")
+	return i18n.T("内核未启动：启动后再检测，或选择直连。")
 }
 
 // busy: something of this exit, or a run of another, is going on.
@@ -314,72 +311,96 @@ func (p *Page) consumeArg() {
 	}
 }
 
-// ---- the desktop page ----
+// ---- the page ----
 
-// View draws the whole content area including the header.
+// View draws the whole content area including the header. All below the
+// header scrolls, whatever there is room for (docs/design.md §4).
 func (p *Page) View(c *ui.Context) {
-	e, t := p.e, c.Theme()
 	p.consumeArg()
-	s := p.read()
-	if env.PhoneUI && e.Phone {
-		p.phoneView(c, t, s)
-		p.settingsDialog(c, t) // a tablet's, open as its window was narrowed
+	s, l := p.read(), p.layoutOf(c)
+	p.acted, p.acting = p.acting, ""
+	if l.phone {
+		p.phoneView(c, l, s)
+		p.settingsDialog(c) // a tablet's, open as its window was narrowed
 		return
 	}
-	p.acted, p.acting = p.acting, ""
+	p.settings.CompareAndSwap(settingsPushed, settingsOpen)
+	z := env.Sizes(c)
 	ui.Column(c).Fill().Children(func() {
-		e.Kit.Header(c, i18n.T("检测"), "", func() {
-			ui.Text(c, i18n.T("出口")).FontSize(12).TextColor(t.TextMuted)
-			p.exitSelect(c, s.target)
-			p.reportMenu(c, s)
-			name := i18n.T("检测设置")
-			tune := ui.Button(c.Key("settings"), "").PaddingX(0).Width(28).Justify(ui.Center).Label(name).Tooltip(name).Shrink(0)
-			tune.Children(func() { e.Kit.Icon(c, "settings", 14) })
-			if tune.Clicked() {
-				p.openSettings()
-			}
+		p.e.Kit.Header(c, i18n.T("检测"), "", func() {
 			label, disabled, run := p.primary(s)
-			ui.PrimaryButton(c.Key("run"), label).Disabled(disabled).Shrink(0).OnClick(run)
+			primary := env.Btn{Icon: "refresh", Label: label, Disabled: disabled, OnClick: run}
+			if s.run.Running {
+				primary.Icon, primary.Busy = "", true
+			}
+			env.HeaderTools(c, env.Tools{
+				Buttons: []env.Btn{
+					p.exitButton(c, l, s.target),
+					{Icon: "settings", IconOnly: true, Label: i18n.T("检测设置"), OnClick: p.openSettings},
+				},
+				More:    func(m *ui.Menu) { p.reportMenu(c, m, s, i18n.T("导出报告…")) },
+				Primary: &primary,
+			})
 		})
-		// The header stays, all below it scrolls (docs/design.md §4).
 		ui.Scroll(c.Key("results")).Grow(1).Basis(0).MinHeight(0).Children(func() {
-			ui.Column(c).Padding(0, 24, 16, 24).Gap(8).Role(ui.RoleGroup).Label(i18n.T("检测结果")).Children(func() {
+			ui.Column(c).Shrink(0).Padding(0, z.PagePad, 24, z.PagePad).Gap(z.CardGap).Role(ui.RoleGroup).Label(i18n.T("检测结果")).Children(func() {
 				if !s.reachable() {
-					e.Kit.Banner(c, "warn", s.unreachable(), nil)
+					p.e.Kit.Banner(c, "warn", s.unreachable(), nil)
 				}
-				p.drawVerdict(c, t, s.verdict())
-				p.drawCards(c, t, s)
-				ui.Row(c).Gap(6).AlignItems(ui.End).Children(func() {
-					ui.Text(c, s.footnote()).FontSize(11).TextColor(t.TextMuted).Shrink(1).MinWidth(0)
-					if env.LinkText(c, i18n.T("检测设置"), "").FontSize(11).Shrink(0).Clicked() {
+				p.drawVerdict(c, l, s.verdict())
+				p.drawCards(c, l, s)
+				ui.Row(c).Gap(8).AlignItems(ui.End).PaddingX(4).Children(func() {
+					env.Text(c, env.TextCaption, s.footnote()).TextColor(env.Tokens(c).Muted).Shrink(1).MinWidth(0)
+					link := env.LinkText(c, i18n.T("检测设置"), "").Shrink(0)
+					if p.e.Touch {
+						link.Padding(16, 8).Margin(-16, -8)
+					}
+					if link.Clicked() {
 						p.openSettings()
 					}
 				})
 			})
 		})
 	})
-	p.settingsDialog(c, t)
+	p.settingsDialog(c)
 }
 
-// exitWidth is the most the list of exits takes of the header, so that a
-// long name leaves the buttons their room at the smallest window.
-const exitWidth = 220
-
-func (p *Page) exitSelect(c *ui.Context, target string) {
-	opts := p.exits()
-	labels := make([]string, len(opts))
-	for i, o := range opts {
-		labels[i] = targetLabel(o)
+// exitButton is the header's list of exits, the one chosen on it.
+func (p *Page) exitButton(c *ui.Context, l layout, target string) env.Btn {
+	name := targetLabel(target)
+	most := float32(220)
+	if l.narrow {
+		most = 180
 	}
-	p.targetLabel = targetLabel(target)
-	sel := ui.Select(c.Key("target"), &p.targetLabel, labels).Label(i18n.T("出口")).Tooltip(p.targetLabel).MaxWidth(exitWidth).Shrink(1)
-	if sel.Changed() {
-		for i, l := range labels {
-			if l == p.targetLabel {
-				p.choose(opts[i])
+	label := i18n.T("出口") + i18n.T("：") + name
+	short := cutText(c, env.TextControl, label, most*env.TextScale(c))
+	b := env.Btn{Label: short, Chevron: true, Menu: func(_ *ui.Context, m *ui.Menu) {
+		for _, o := range p.exits() {
+			if m.Item(targetLabel(o)).ID(o).Radio(o == target).Chosen() && o != target {
+				p.choose(o)
 			}
 		}
+	}}
+	if short != label {
+		b.Tip = name
 	}
+	return b
+}
+
+// cutText is text, cut at its end to be at most width wide: a header's button
+// does not shrink.
+func cutText(c *ui.Context, level env.TextLevel, text string, width float32) string {
+	size, weight := env.TextStyle(c, level)
+	fits := func(s string) bool {
+		w, _ := c.MeasureText(0, ui.Span{Text: s, Size: size, Weight: weight})
+		return w <= width
+	}
+	if fits(text) {
+		return text
+	}
+	runes := []rune(text)
+	n := sort.Search(len(runes), func(n int) bool { return !fits(string(runes[:n+1]) + "…") })
+	return strings.TrimSpace(string(runes[:n])) + "…"
 }
 
 // footnote says whom a run contacts, without the sources turned off.

@@ -90,7 +90,7 @@ func (o sameness) text() (text, dot string) {
 }
 
 func stabilityNote() string {
-	return i18n.T("只说明这几轮观察到的情况。没有测到的一轮不算换过地址，IPv4 与 IPv6 分别比较。")
+	return i18n.T("没有测到的一轮不算换过地址，IPv4 与 IPv6 分别比较。")
 }
 
 func (s state) stabilityRow() row {
@@ -142,7 +142,7 @@ func (s state) stabilityRow() row {
 			r.text = strings.Join(append(parts, rounds, fact, took), " · ")
 			r.notes = []string{stabilityNote()}
 		case len(rep.Samples) == stabilityRounds:
-			r.dot, r.word, r.text = "red", i18n.T("未取得"), rep.Error
+			r.dot, r.word, r.text = "red", i18n.T("未取得"), noAddressWhy(rep.Error)
 		default:
 			r.dot, r.word, r.text, r.hint = "gray", i18n.T("未知"), rep.Error, true
 		}
@@ -176,7 +176,7 @@ func (s state) historyRow() row {
 	var r row
 	switch {
 	case h.Samples == 0 && s.set.History:
-		return row{id: id, name: name, dot: "gray", word: i18n.T("暂无记录"), text: i18n.T("每次检测和复测后各记一条"), hint: true, notes: []string{historyNote()}}
+		return row{id: id, name: name, dot: "gray", word: i18n.T("暂无记录"), text: i18n.T("每次检测和复测后各记一条"), hint: true, notes: []string{i18n.T("记录保留 30 天，不存 IP 地址。")}}
 	case h.Samples == 0:
 		return offRow(id, name, what, historyOn)
 	}
@@ -204,13 +204,15 @@ func (s state) historyRow() row {
 	}
 	r.detail = []kv{
 		{k: i18n.T("记录时间"), v: env.FmtDateTime(h.First) + " – " + env.FmtDateTime(h.Last)},
-		{k: i18n.T("有效观测"), v: fmt.Sprintf("%d / %d", h.Valid, h.Samples)},
+	}
+	if h.Valid > 0 && h.Valid < h.Samples {
+		r.detail = append(r.detail, kv{k: i18n.T("有效观测"), v: fmt.Sprintf("%d / %d", h.Valid, h.Samples)})
 	}
 	for _, p := range h.Recent {
 		r.detail = append(r.detail, kv{k: env.FmtDateTime(p.At), v: pointText(p)})
 	}
 	r.notes = []string{historyNote()}
-	r.links = []link{{text: i18n.T("清除历史…"), danger: true, do: (*Page).clearHistory}}
+	r.links = []link{{text: i18n.T("清除历史…"), danger: true, do: func(p *Page) { p.clearHistory("") }}}
 	return r
 }
 

@@ -30,7 +30,7 @@ func leakLines() []row {
 func (s state) leakGroup() group {
 	lk := s.leak
 	name := i18n.T("本机泄漏")
-	g := group{id: groupLeak, title: name, name: name, hint: i18n.T("查本机，与所选出口无关"), about: i18n.T("与所选出口无关"), summary: i18n.T("未检测"),
+	g := group{id: groupLeak, title: name, name: name, hint: i18n.T("与所选出口无关"), about: i18n.T("与所选出口无关"), summary: i18n.T("未检测"),
 		running: lk.Checking, blocked: !s.coreRunning(), checked: len(lk.Items) > 0}
 	// The hosts of the trace over IPv6, STUN (netx.STUNServers) and the DNS
 	// comparison (leakPublicDNS in package app).

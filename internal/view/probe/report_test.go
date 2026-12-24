@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
-
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
 )
@@ -163,12 +161,17 @@ func TestRedactMixed(t *testing.T) {
 }
 
 // The report has the three groups in order, those without a result as
-// 未检测; nothing to report disables its buttons.
+// 未检测; nothing to report disables its items.
 func TestReportGroups(t *testing.T) {
 	api, p, _, tt := open(t, 1180, 1100)
-	if a, ok := tt.AccessByRole(ui.RoleMenuButton, "报告"); !ok || !a.Disabled {
-		t.Fatalf("报告 without a report: %v %+v", ok, a)
+	click(t, tt, "更多")
+	for _, item := range []string{"复制报告", "导出报告…", "导出完整报告…"} {
+		if tt.ChooseMenuItem(item) == nil {
+			t.Fatalf("%s without a report: %q", item, tt.Menu())
+		}
 	}
+	tt.CloseMenu()
+	tt.Frame()
 	if err := api.ProbeUnlock(node); err != nil {
 		t.Fatal(err)
 	}

@@ -260,7 +260,7 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 		})
 		c.frame(fmt.Sprintf("probe state %d", state), tt)
 	}
-	click(t, tt, i18n.T("报告"))
+	click(t, tt, i18n.T("更多"))
 	for _, item := range tt.Menu() {
 		c.text("probe report menu", item)
 	}
