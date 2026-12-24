@@ -358,12 +358,15 @@ func (s *Shell) navItem(c *ui.Context, p env.Page, st model.Status, hint string,
 }
 
 // statusBar is the last line of the navigation: how the connection is
-// (env.ConnState), and the mode. A click goes to 概览.
+// (env.ConnState), and, while the core runs, the mode. A click goes to 概览.
 func (s *Shell) statusBar(c *ui.Context, st model.Status, rail bool) {
 	k := env.Tokens(c)
 	conn := env.ConnStateOf(st, s.opts.Mobile)
 	text, color, why := conn.Label(), k.Text, ""
-	mode := i18n.Tf("%s模式", env.ModeName(st.Mode))
+	mode := ""
+	if st.Core == model.CoreRunning {
+		mode = i18n.Tf("%s模式", env.ModeName(st.Mode))
+	}
 	if conn == env.ConnError {
 		// What went wrong has the line to itself.
 		color, why, mode = k.BadText, env.ConnReason(st), ""

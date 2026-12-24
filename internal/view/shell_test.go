@@ -708,7 +708,7 @@ func TestShellSidebarFits(t *testing.T) {
 }
 
 // TestShellSidebarStatus: the line under the pages says how the connection
-// is, in words as well as by the dot's color, and the mode.
+// is, in words as well as by the dot's color, and, while the core runs, the mode.
 func TestShellSidebarStatus(t *testing.T) {
 	api, s, tt := newTest(t)
 	sa := &statusAPI{Fake: api}
@@ -731,8 +731,8 @@ func TestShellSidebarStatus(t *testing.T) {
 		err, shown string
 		mode       bool
 	}{
-		{model.CoreStarting, "", "正在连接…", true},
-		{model.CoreStopped, "", "未连接", true},
+		{model.CoreStarting, "", "正在连接…", false},
+		{model.CoreStopped, "", "未连接", false},
 		{model.CoreError, "端口 7890 被占用\nlisten tcp", "端口 7890 被占用", false},
 	} {
 		sa.core, sa.err = &c.core, c.err
@@ -923,7 +923,7 @@ func TestShellNamesWhole(t *testing.T) {
 							}
 							bar, _ := tt.AccessByRole(ui.RoleButton, i18n.T("状态：回到概览"))
 							whole(text, status, 400, bar.Bounds)
-							if conn != env.ConnError {
+							if core == model.CoreRunning && conn != env.ConnError {
 								whole(i18n.Tf("%s模式", env.ModeName(sa.Status().Mode)), status, 400, bar.Bounds)
 							}
 						}
