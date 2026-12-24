@@ -1,8 +1,6 @@
 package subs
 
 import (
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
@@ -209,10 +207,9 @@ func (p *Page) phoneAggregates(c *ui.Context, _ []model.Subscription) {
 	})
 }
 
-// phoneAggCard is one aggregate subscription: its name, the circle of the
-// one in use and a summary.
+// phoneAggCard is one aggregate subscription: the card of a computer's list
+// with a menu of its own.
 func (p *Page) phoneAggCard(c *ui.Context, s model.Subscription, switching string) {
-	k := env.Tokens(c)
 	menu := func(m *ui.Menu) {
 		if m.Item(i18n.T("使用此订阅")).Disabled(s.Current || switching != "").Chosen() {
 			p.use(s)
@@ -224,28 +221,7 @@ func (p *Page) phoneAggCard(c *ui.Context, s model.Subscription, switching strin
 	}
 	card := env.Elevate(c, tapCard(c.Key("agg-card-"+s.ID), i18n.Tf("编辑 %s", s.Name)), env.ElevCard)
 	env.ContextMenu(c, card, menu)
-	card.Children(func() {
-		p.phoneHead(c, s, switching, func() {
-			env.Text(c, env.TextBodyStrong, s.Name).SingleLine().MinWidth(0)
-			var parts []string
-			if sm, ok := p.aggSum[s.ID]; ok {
-				parts = append(parts, i18n.Tf("%d 个来源", sm.sources), sm.mode)
-			}
-			if s.Total > 0 {
-				parts = append(parts, i18n.Tf("已用 %s / %s GB", env.FmtGB(s.Upload+s.Download), env.FmtGB(s.Total)))
-			}
-			if len(parts) > 0 {
-				env.Num(c, env.TextCaption, strings.Join(parts, " · ")).TextColor(k.Muted)
-			}
-		}, func() {
-			env.Menu(c, env.Button(c, env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: i18n.Tf("更多 %s", s.Name)}).Shrink(0),
-				menu, env.MenuOptions{End: true})
-		})
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Spacer(c)
-			p.updated(c, s, phoneUpdated(s))
-		})
-	})
+	card.Children(func() { p.aggCardBody(c, s, switching, menu) })
 	if card.Clicked() {
 		p.openAggregate(&s)
 	}

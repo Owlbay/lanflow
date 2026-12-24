@@ -891,7 +891,8 @@ func (p *Page) previewAggregate() {
 }
 
 // saveAggregate builds, checks and stores the subscription; the editor
-// closes when it worked.
+// closes when it worked. The list then shows that, and the editor why it did
+// not: a notification only tells what is out of sight.
 func (p *Page) saveAggregate() {
 	d := &p.agg
 	spec := d.fullSpec()
@@ -911,17 +912,25 @@ func (p *Page) saveAggregate() {
 		}
 		return err
 	}, func(err error) {
-		if p.agg.session != session {
-			return
+		d := &p.agg
+		same := d.session == session // else another is being edited by now
+		if same {
+			d.saving = false
+			if err != nil {
+				d.err = err.Error()
+			} else {
+				d.open = false
+			}
 		}
-		p.agg.saving = false
-		if err != nil {
-			p.agg.err = err.Error()
-			return
-		}
-		p.agg.open = false
-		if startErr != nil {
+		switch {
+		case err != nil:
+			if !same || !p.shown || d.phone.choice != nil || d.dlg.open() { // the editor's own is not in sight
+				p.e.Toast(i18n.Tf("保存「%s」失败：%s", rec.Name, err), true)
+			}
+		case startErr != nil:
 			p.e.Toast(importedNotStarted(saved.Name, startErr), true)
+		case !p.shown:
+			p.e.Toast(i18n.Tf("已保存「%s」", saved.Name), false)
 		}
 	})
 }

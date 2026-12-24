@@ -68,6 +68,11 @@ type aggDialogs struct {
 	myTpl     bool
 }
 
+// open reports whether one of them is over the editor.
+func (g *aggDialogs) open() bool {
+	return g.srcOpen || g.auto || g.batch || g.group || g.lib || g.bulk || g.saveTpl || g.myTpl
+}
+
 func (g *aggDialogs) openAuto(spec model.AggregateSpec) {
 	g.auto, g.autoInc, g.autoExc = true, spec.Include, spec.Exclude
 }

@@ -24,6 +24,8 @@ func init() {
 			"已导入并启动":                      "Imported and started",
 			"已导入并切换到 %s":                  "Imported and switched to %s",
 			"订阅已导入":                       "Subscription imported",
+			"已保存「%s」":                     "Saved “%s”",
+			"保存「%s」失败：%s":                 "Couldn't save “%s”: %s",
 			"编辑订阅":                        "Edit Subscription",
 			"通过代理更新":                      "Update via proxy",
 			"请填写名称。":                      "Enter a name.",

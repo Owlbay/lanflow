@@ -270,6 +270,50 @@ func (failingAPI) SaveAggregate(model.Subscription, model.AggregateSpec, bool) (
 	return model.Subscription{}, errors.New("写入配置失败")
 }
 
+// Any dialog of the editor covers the reason a save failed, which is then said
+// in a notification too; the dialog and the editor stay as they are.
+func TestAggregateSaveFailsBehindDialog(t *testing.T) {
+	for name, open := range map[string]func(d *aggEditor){
+		"":       func(*aggEditor) {},
+		"source": func(d *aggEditor) { d.dlg.src, d.dlg.srcOpen = 2, true },
+		"自动处理":   func(d *aggEditor) { d.dlg.openAuto(d.spec) },
+		"批量编辑":   func(d *aggEditor) { d.dlg.openBatch(d.spec) },
+		"group":  func(d *aggEditor) { d.dlg.openGroup(d.spec, 0) },
+		"规则库":    func(d *aggEditor) { d.dlg.openLib() },
+		"批量导入":   func(d *aggEditor) { d.dlg.openBulk() },
+		"保存为模板":  func(d *aggEditor) { d.dlg.openSaveTpl("x") },
+		"我的模板":   func(d *aggEditor) { d.dlg.myTpl = true },
+	} {
+		for _, form := range []env.Form{env.FormDesktop, env.FormPhone} {
+			e, toasts := testEnv(failingAPI{fake.NewInstant()})
+			e.SetForm(form)
+			p := NewAggregates(e)
+			w, h := 1180, 780
+			if form == env.FormPhone {
+				w, h = 390, 844
+			}
+			tt := ui.NewTester(envtest.Themed(form, p.View), w, h)
+			p.openAggregate(nil)
+			d := &p.agg
+			d.sources[2].links = "trojan://pw@tw.example.com:443#台湾"
+			open(d)
+			tt.Frame()
+			var want []string
+			if name != "" {
+				want = []string{"保存「聚合订阅」失败：写入配置失败"}
+			}
+			if shows := slices.ContainsFunc(tt.AccessAll(), func(a ui.AccessInfo) bool { return a.Role == ui.RoleDialog }); shows != (name != "") {
+				t.Fatalf("%q, form %d: a dialog shows: %v", name, form, shows)
+			}
+			p.saveAggregate()
+			tt.Frame()
+			if !slices.Equal(*toasts, want) || !d.open || d.err != "写入配置失败" || d.dlg.open() != (name != "") {
+				t.Errorf("%q, form %d: notifications %q, want %q; editor open %v, error %q, dialog %v", name, form, *toasts, want, d.open, d.err, d.dlg.open())
+			}
+		}
+	}
+}
+
 // A tablet held upright shows one column of the editor at a time, and what
 // keeps the form from being saved where it is saved from.
 func TestAggregateEditorNarrow(t *testing.T) {

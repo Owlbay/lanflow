@@ -213,8 +213,6 @@ func init() {
 			"套用":            "Apply",
 			"删除模板":          "Delete template",
 			"还没有聚合订阅":       "No aggregate subscriptions yet",
-			"高级配置":          "Advanced",
-			"%d 个来源":        "%d sources",
 			"已用 %s / %s GB": "%s / %s GB used",
 			"更新于 %s":        "Updated %s",
 			"编辑 %s":         "Edit %s",

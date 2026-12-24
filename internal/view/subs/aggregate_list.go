@@ -9,7 +9,6 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
-	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
 )
 
@@ -28,11 +27,9 @@ func NewAggregates(e *env.Env) *Page {
 // aggSummary is what the page shows of a subscription's spec and of the
 // profile built from it.
 type aggSummary struct {
-	sources int    // enabled sources
-	mode    string // the template's label, or 高级配置
-	spec    model.AggregateSpec
-	nodes   int // in the profile
-	groups  []aggGroupSum
+	spec   model.AggregateSpec
+	nodes  int // in the profile
+	groups []aggGroupSum
 }
 
 // aggGroupSum is a proxy group of the profile.
@@ -76,6 +73,7 @@ func (sm *aggSummary) summarize(text string) {
 // aggregatesView draws the 聚合订阅 page: the editor while it is open,
 // else the list.
 func (p *Page) aggregatesView(c *ui.Context) {
+	p.shown = true
 	all := p.e.API.Subscriptions()
 	wasOpen := p.agg.open
 	switch arg := p.e.Arg(env.Aggregate); arg {
@@ -199,52 +197,71 @@ func (p *Page) aggCards(c *ui.Context, subs []model.Subscription, switching stri
 // aggCard is one aggregate subscription on a computer or a tablet: a click
 // edits it, ⋯ and a secondary click have the rest.
 func (p *Page) aggCard(c *ui.Context, s model.Subscription, subs []model.Subscription, switching string) {
-	k := env.Tokens(c)
 	menu := func(m *ui.Menu) { p.aggMenu(m, s, switching) }
 	card := env.Elevate(c, tapCard(c.Key("agg-card-"+s.ID), i18n.Tf("编辑 %s", s.Name)), env.ElevCard)
 	card.Grow(1).Basis(0).Focusable().Cursor(ui.CursorPointer)
 	env.ContextMenu(c, card, menu)
-	sm, known := p.aggSum[s.ID]
-	card.Children(func() {
-		p.phoneHead(c, s, switching, func() {
-			env.Text(c, env.TextBodyStrong, s.Name).SingleLine().MinWidth(0).Tooltip(s.Name)
-			var parts []string
-			if known && sm.nodes > 0 {
-				parts = append(parts, i18n.Tf("%d 个节点", sm.nodes))
-			}
-			if known && len(sm.groups) > 0 {
-				parts = append(parts, i18n.Tf("%d 个代理组", len(sm.groups)))
-			}
-			if s.Total > 0 {
-				parts = append(parts, i18n.Tf("已用 %s / %s GB", env.FmtGB(s.Upload+s.Download), env.FmtGB(s.Total)))
-			}
-			if len(parts) > 0 {
-				line := strings.Join(parts, " · ")
-				env.OneLine(c, env.Num(c, env.TextCaption, line)).TextColor(k.Muted).Tooltip(line)
-			}
-		}, func() {
-			b := env.Button(c, env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: i18n.Tf("更多 %s", s.Name)}).Shrink(0)
-			env.Menu(c, b, menu, env.MenuOptions{End: true})
-		})
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			var names []string
-			for _, src := range sm.spec.Sources {
-				if !src.Disabled {
-					names = append(names, aggSourceName(src, p.e.API.Subscriptions()))
-				}
-			}
-			all := strings.Join(names, i18n.T("、"))
-			env.Text(c, env.TextCaption, all).TextColor(k.Muted).SingleLine().Grow(1).Shrink(1).MinWidth(0).Tooltip(all)
-			when := ""
-			if !s.UpdatedAt.IsZero() {
-				when = env.FmtAgo(s.UpdatedAt)
-			}
-			p.updated(c, s, when)
-		})
-	})
+	card.Children(func() { p.aggCardBody(c, s, switching, menu) })
 	if card.Clicked() {
 		p.openAggregate(&s)
 	}
+}
+
+// aggCardBody is what a card shows, the same on a phone: the name, how many
+// nodes and proxy groups the profile has, where they come from and when it was
+// updated.
+func (p *Page) aggCardBody(c *ui.Context, s model.Subscription, switching string, menu func(m *ui.Menu)) {
+	k := env.Tokens(c)
+	sm := p.aggSum[s.ID] // nothing until it is read
+	p.phoneHead(c, s, switching, func() {
+		env.Text(c, env.TextBodyStrong, s.Name).SingleLine().MinWidth(0).Tooltip(s.Name)
+		var parts []string
+		if sm.nodes > 0 {
+			parts = append(parts, i18n.Tf("%d 个节点", sm.nodes))
+		}
+		if len(sm.groups) > 0 {
+			parts = append(parts, i18n.Tf("%d 个代理组", len(sm.groups)))
+		}
+		used := ""
+		if s.Total > 0 {
+			used = i18n.Tf("已用 %s / %s GB", env.FmtGB(s.Upload+s.Download), env.FmtGB(s.Total))
+		}
+		if env.FormOf(c) == env.FormPhone {
+			// No pointer shows the rest of a line cut short, and one that
+			// wraps would break between the two numbers.
+			for _, line := range []string{strings.Join(parts, " · "), used} {
+				if line != "" {
+					env.Num(c, env.TextCaption, line).TextColor(k.Muted)
+				}
+			}
+			return
+		}
+		if used != "" {
+			parts = append(parts, used)
+		}
+		if len(parts) > 0 {
+			line := strings.Join(parts, " · ")
+			env.OneLine(c, env.Num(c, env.TextCaption, line)).TextColor(k.Muted).Tooltip(line)
+		}
+	}, func() {
+		b := env.Button(c, env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: i18n.Tf("更多 %s", s.Name)}).Shrink(0)
+		env.Menu(c, b, menu, env.MenuOptions{End: true})
+	})
+	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+		var names []string
+		for _, src := range sm.spec.Sources {
+			if !src.Disabled {
+				names = append(names, aggSourceName(src, p.e.API.Subscriptions()))
+			}
+		}
+		all := strings.Join(names, i18n.T("、"))
+		env.Text(c, env.TextCaption, all).TextColor(k.Muted).SingleLine().Grow(1).Shrink(1).MinWidth(0).Tooltip(all)
+		when := ""
+		if !s.UpdatedAt.IsZero() {
+			when = env.FmtAgo(s.UpdatedAt)
+		}
+		p.updated(c, s, when)
+	})
 }
 
 // aggMenu is the ⋯ menu of an aggregate subscription's card.
@@ -298,17 +315,7 @@ func (p *Page) loadSummaries(subs []model.Subscription) {
 			if err != nil {
 				continue
 			}
-			sm := aggSummary{mode: i18n.T("高级配置"), spec: spec}
-			for _, src := range spec.Sources {
-				if !src.Disabled {
-					sm.sources++
-				}
-			}
-			if tp := profile.AggTemplate(spec.Template); tp != nil {
-				sm.mode = i18n.T(tp.Label)
-			} else if strings.HasPrefix(spec.Template, "my:") {
-				sm.mode = i18n.T("我的模板")
-			}
+			sm := aggSummary{spec: spec}
 			if text, err := p.e.API.SubscriptionRaw(id); err == nil {
 				sm.summarize(text)
 			}
