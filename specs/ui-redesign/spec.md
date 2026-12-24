@@ -1,7 +1,7 @@
 # 三端界面重做
 状态：已定稿（用户 2026-12-23）
 
-> 设计稿：第五版，https://claude.ai/artifact/UfUJ6zuNHwBdtsJ66L8RGE （仅本人可看）。
+> 设计稿：第五版，参考图在 [refs](refs)。
 > 实现者对照 [refs/](refs/) 里的截图：`<画板名>.webp` 是浅色，`<画板名>Dark.webp` 是深色，规范五张（`Spec`、`SpecMotion`、`SpecLayout`、`SpecApple`、`SpecCopy`）只留浅色。
 > 截图里的节点、订阅、数字是示例数据。截图和本文不一致时以本文为准，本文没写的看截图。
 
