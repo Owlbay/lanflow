@@ -49,6 +49,8 @@ const (
 	// The room for the text in one of the rail's items, and beside its icon.
 	railText  = env.RailWidth - railStart - railEnd - 4
 	railCount = 22
+	// Between a sidebar's item's name and what is beside it.
+	navTagGap = 6
 )
 
 // navFit is the size of texts at level l in lines room wide: the one the
@@ -234,11 +236,11 @@ func (s *Shell) navItems(c *ui.Context, st model.Status) {
 	for i, p := range visible[:min(len(visible), 9)] {
 		hints[p] = s.env.KeyTip(strconv.Itoa(i + 1))
 	}
-	between, inset := float32(16), s.navInset()
+	between := float32(16)
 	if s.form == env.FormTablet {
 		between = 12
 	}
-	level, room := env.TextBodyStrong, env.NavWidth(c)-navStart-sidebarEnd-3*inset-env.Sizes(c).Icon
+	level, room := env.TextBodyStrong, s.navRoom(c)
 	if s.nav == env.NavRail {
 		level, room = env.TextMini, railText
 	}
@@ -263,6 +265,11 @@ func (s *Shell) navInset() float32 {
 		return 12
 	}
 	return 10
+}
+
+// navRoom is how wide the text in a sidebar's item can be, beside its icon.
+func (s *Shell) navRoom(c *ui.Context) float32 {
+	return env.NavWidth(c) - navStart - sidebarEnd - 3*s.navInset() - env.Sizes(c).Icon
 }
 
 // navItem is page p's item: a row of the sidebar, on the rail its icon over
@@ -317,7 +324,7 @@ func (s *Shell) navItem(c *ui.Context, p env.Page, st model.Status, hint string,
 	item.Children(func() {
 		if !rail {
 			s.env.Kit.Icon(c, icon, sz.Icon)
-			row := ui.Row(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).AlignItems(ui.Center).GapX(6)
+			row := ui.Row(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).AlignItems(ui.Center).GapX(navTagGap)
 			row.Children(func() {
 				label := env.OneLine(c, env.Text(c, level, name)).FontSize(size).Grow(1).Shrink(1)
 				if env.TextScale(c) > 1 { // what does not fit beside the name goes under it
@@ -327,6 +334,8 @@ func (s *Shell) navItem(c *ui.Context, p env.Page, st model.Status, hint string,
 					row.Wrap()
 				}
 				switch {
+				case decrypting && !s.tagFits(c, name, size, level):
+					env.StatusDot(c, k.Warn, false) // the status under the pages says it in words
 				case decrypting:
 					env.Tag(c, i18n.T("解密中"), "orange")
 				case count != "":
@@ -355,6 +364,19 @@ func (s *Shell) navItem(c *ui.Context, p env.Page, st model.Status, hint string,
 	if item.Clicked() {
 		s.navigate(p, "")
 	}
+}
+
+// tagFits reports whether the sidebar has room for 解密中 beside the whole of
+// an item's name. Where text is enlarged it goes under the name.
+func (s *Shell) tagFits(c *ui.Context, name string, size float32, level env.TextLevel) bool {
+	if env.TextScale(c) > 1 {
+		return true
+	}
+	_, weight := env.TextStyle(c, level)
+	mini, bold := env.TextStyle(c, env.TextMini)
+	w, _ := c.MeasureText(0, ui.Span{Text: name, Size: size, Weight: weight})
+	tag, _ := c.MeasureText(0, ui.Span{Text: i18n.T("解密中"), Size: mini, Weight: bold})
+	return w+navTagGap+tag+2*8 <= s.navRoom(c)
 }
 
 // statusBar is the last line of the navigation: how the connection is

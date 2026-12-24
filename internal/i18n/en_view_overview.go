@@ -27,7 +27,7 @@ func init() {
 			"经中转 · %s":     "Via relay · %s",
 
 			// internal/view/overview/exitmap_routes.go
-			"：从你所在的%s": ": from %s, where you are,",
+			"：从你所在的%s": ": from your location in %s",
 			"到%s":      " to %s",
 
 			// internal/view/overview/page.go

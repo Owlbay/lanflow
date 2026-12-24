@@ -557,6 +557,10 @@ func chainDraftError(ch model.ProxyChain) string {
 	return i18n.Tf("链路需要 %d–%d 跳。", model.ProxyChainMinHops, model.ProxyChainMaxHops)
 }
 
+// hopPad is the room beside the name of a chain's hop, hopGap that beside the
+// arrow from one to the next.
+const hopPad, hopGap = 8, 6
+
 // chainGroupPanel draws an in-force chain's group: the path of its hops
 // and the delay of the whole chain instead of the generated node.
 func (p *Page) chainGroupPanel(c *ui.Context, g model.ProxyGroup, ch model.ProxyChain, px model.ProxySnapshot) {
@@ -566,10 +570,24 @@ func (p *Page) chainGroupPanel(c *ui.Context, g model.ProxyGroup, ch model.Proxy
 	if large {
 		row.Wrap().Justify(ui.End) // the delay goes under the path
 	}
+	// On a phone the whole names come first: the delay goes under them where
+	// there is no room beside them.
+	fold := !large && env.FormOf(c) == env.FormPhone
+	if fold {
+		row.Wrap().Justify(ui.End)
+	}
 	row.Children(func() {
-		path := ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1)
+		path := ui.Row(c).Gap(hopGap).AlignItems(ui.Center).Grow(1).Shrink(1)
 		if large {
 			path.Wrap().GapY(4).BasisPercent(100)
+		}
+		if fold {
+			body, weight := env.TextStyle(c, env.TextBody)
+			caption, _ := env.TextStyle(c, env.TextCaption)
+			names, _ := c.MeasureText(0, ui.Span{Text: strings.Join(ch.Hops, ""), Size: body, Weight: weight})
+			arrow, _ := c.MeasureText(0, ui.Span{Text: "→", Size: caption})
+			n := float32(len(ch.Hops))
+			path.Wrap().GapY(4).Basis(names + n*2*hopPad + (n-1)*(arrow+2*hopGap) + 1)
 		}
 		path.Children(func() {
 			for i, h := range ch.Hops {
@@ -583,30 +601,37 @@ func (p *Page) chainGroupPanel(c *ui.Context, g model.ProxyGroup, ch model.Proxy
 				case len(ch.Hops) - 1:
 					role = i18n.T("落地")
 				}
-				ui.Box(c).Padding(2, 8).Radius(env.RadiusFull).Background(k.Track).Shrink(1).Children(func() {
+				ui.Box(c).Padding(2, hopPad).Radius(env.RadiusFull).Background(k.Track).Shrink(1).Children(func() {
 					env.OneLine(c, env.Text(c, env.TextBody, h)).Tooltip(role + " · " + h)
 				})
 			}
 		})
-		if len(g.All) == 1 {
-			clone := g.All[0]
-			pr := px.Proxies[clone]
-			dl := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", g.Name)).Tooltip(i18n.T("测试整条链路的延迟")).
-				Padding(2, 8).Radius(env.RadiusFull).MinWidth(48).AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer)
-			if env.FormOf(c) != env.FormDesktop {
-				dl.MinHeight(env.TouchSize)
+		tail := func() {
+			if len(g.All) == 1 {
+				clone := g.All[0]
+				pr := px.Proxies[clone]
+				dl := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", g.Name)).Tooltip(i18n.T("测试整条链路的延迟")).
+					Padding(2, 8).Radius(env.RadiusFull).MinWidth(48).AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer)
+				if env.FormOf(c) != env.FormDesktop {
+					dl.MinHeight(env.TouchSize)
+				}
+				if dl.Hovered() {
+					dl.Background(k.AccentSoft)
+				}
+				dl.Children(func() { p.e.Kit.Delay(c, pr.Delay, pr.Testing) })
+				if dl.Clicked() {
+					name := g.Name
+					p.e.Run(func() error { return p.e.API.TestGroupDelay(name) }, "")
+				}
 			}
-			if dl.Hovered() {
-				dl.Background(k.AccentSoft)
-			}
-			dl.Children(func() { p.e.Kit.Delay(c, pr.Delay, pr.Testing) })
-			if dl.Clicked() {
-				name := g.Name
-				p.e.Run(func() error { return p.e.API.TestGroupDelay(name) }, "")
+			if env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("编辑")}).Clicked() {
+				p.editChain(ch)
 			}
 		}
-		if env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("编辑")}).Clicked() {
-			p.editChain(ch)
+		if fold { // the two stay together
+			ui.Row(c.Key("tail")).Gap(10).AlignItems(ui.Center).Shrink(0).Children(tail)
+		} else {
+			tail()
 		}
 	})
 }

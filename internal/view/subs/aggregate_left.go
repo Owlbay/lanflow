@@ -664,7 +664,7 @@ func (p *Page) aggModuleRow(c *ui.Context, m profile.AggregateModule) {
 	p.aggRow(c.Key("mod-" + m.ID)).Children(func() {
 		ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 			env.Text(c, env.TextBodyStrong, groupLabel(g)).SingleLine()
-			aggNote(c, moduleMeta(m, g)).SingleLine()
+			aggNote(c, moduleMeta(m, g))
 		})
 		if on && p.aggIconButton(c, "edit", i18n.T("编辑分组"), false) {
 			d.dlg.openGroup(d.spec, i)
@@ -769,7 +769,7 @@ func (p *Page) aggRuleOrder(c *ui.Context, views []model.AggregateRuleView) {
 							k.Tag(c, i18n.T("自定义"), "accent")
 						}
 					})
-					aggNote(c, v.Line).Font("monospace").SingleLine()
+					aggNote(c, v.Line).Font("monospace")
 				})
 				if !last {
 					if p.aggIconButton(c, "up", i18n.T("上移"), i == 0) {

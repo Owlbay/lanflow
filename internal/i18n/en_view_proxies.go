@@ -155,7 +155,7 @@ func init() {
 			"返回":                   "Back",
 			"请填写链路名称。":             "Enter a name for the chain.",
 			"请填写「%s」。":             "Fill in “%s”.",
-			"选择节点…":                "Choose a node…",
+			"选择节点…":                "Choose…",
 			"链路名称不能以 LANFLOW- 开头。": "A chain name cannot start with LANFLOW-.",
 			"第 %d 跳还没有选择。":         "Hop %d is not chosen yet.",
 			"「%s」在链路里出现了两次。":       "“%s” appears twice in the chain.",

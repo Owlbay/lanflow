@@ -11,6 +11,7 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
@@ -577,5 +578,26 @@ func TestSyncPendingBanner(t *testing.T) {
 	}
 	if len(r.nav) == 0 || r.nav[len(r.nav)-1] != string(env.Settings)+":sync" {
 		t.Fatalf("nav %q", r.nav)
+	}
+}
+
+// The map reads as a sentence in English too, with a target or none.
+func TestMapDescriptionEnglish(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	i18n.SetLang(i18n.EN)
+	you, to := &model.Place{City: "Shanghai"}, []route{{place: &model.Place{City: "Tokyo"}}}
+	for _, c := range []struct {
+		you  *model.Place
+		to   []route
+		want string
+	}{
+		{you, to, "Exit Map: from your location in Shanghai to Tokyo. Swipe left"},
+		{you, nil, "Exit Map: from your location in Shanghai. Swipe left"},
+		{nil, to, "Exit Map to Tokyo. Swipe left"},
+		{nil, nil, "Exit Map. Swipe left"},
+	} {
+		if got := new(mapDescCache).get(c.you, c.to, true); !strings.HasPrefix(got, c.want) {
+			t.Errorf("%q, want %q", got, c.want)
+		}
 	}
 }

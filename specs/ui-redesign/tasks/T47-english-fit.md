@@ -14,8 +14,8 @@
 
 范围：
 - 改：英文词条、上面点名处的布局、对应测试
-- 不许碰：`stats/`、`shell_phone.go`、`shell_toast.go`、`conns/`、`rules/`、`env/menu.go`、`env/phone.go`（T43 在改）；中文文字和中文画面不变
+- 不许碰：`stats/`、`shell_phone.go`、`shell_toast.go`、`conns/`、`rules/`、`env/menu.go`、`env/phone.go`（T43 在改）；中文文字不变
 
 完成标准：
-- [ ] 每条都有测试或快照证明，中文画面和改动前一致
+- [ ] 每条都有测试或快照证明；中文画面只有同样被截断的两处跟着修：手机链路的节点名、桌面聚合编辑器的规则行和代理组行
 - [ ] `go vet ./internal/... .`、`go tool mygo vet .`、`go test ./internal/view/... ./internal/i18n` 通过

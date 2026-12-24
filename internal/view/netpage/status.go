@@ -115,9 +115,10 @@ const touchLineHigh = env.TouchSize + 12
 func (p *Page) statusLine(c *ui.Context, k, dot, v string, page env.Page, arg string) {
 	row := line(c, k, func() {
 		if dot != "" {
-			p.e.Kit.Dot(c, dot)
+			dotted(c, dot, v)
+		} else {
+			value(c, v)
 		}
-		value(c, v)
 		if page != "" {
 			l := p.e.GoLink(c, i18n.T("更改"), i18n.Tf("更改%s", k), page, arg)
 			if p.e.Touch {
@@ -130,6 +131,19 @@ func (p *Page) statusLine(c *ui.Context, k, dot, v string, page env.Page, arg st
 	if p.e.Touch {
 		row.MinHeight(touchLineHigh) // with a link or without
 	}
+}
+
+// dotted is value with a status dot of the kind before it, close to its words:
+// text that wraps takes all the room there is, and its lines, which end at its
+// end, may leave a part of that free at its start.
+func dotted(c *ui.Context, kind, s string) {
+	const dot, gap = 8, 8
+	size, weight := env.TextStyle(c, env.TextCaption)
+	col := env.ToneOf(c, kind).Dot
+	value(c, s).PaddingStart(dot + gap).Draw(func(p *ui.Painter, r ui.Rect) {
+		words, _ := p.MeasureText(r.W-dot-gap, ui.Span{Text: s, Size: size, Weight: weight, Features: "tnum"})
+		p.Fill(ui.Rect{X: r.X + r.W - words - gap - dot, Y: r.Y + (r.H-dot)/2, W: dot, H: dot}, col, dot/2)
+	})
 }
 
 // atrustDetail lists what aTrust 兼容 keeps out of Lanflow.

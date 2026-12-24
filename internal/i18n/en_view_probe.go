@@ -50,7 +50,7 @@ func init() {
 			"没有出口地址":                 "No exit address",
 			"没有给出评分":                 "No score given",
 			"%s 未评分":                 "%s gave no score",
-			"%s（其他地址）":               "%s (other address)",
+			"%s（其他地址）":               "%s (other IP)",
 			"已完成 %d / %d":            "%d / %d done",
 			"%d 项不可用":                "%d unavailable",
 			"%d 项部分可用":               "%d partial",

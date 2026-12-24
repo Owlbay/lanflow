@@ -184,7 +184,7 @@ func init() {
 			"IPv6 路由绕过了 TUN（%s）":                     "IPv6 route bypasses the TUN (%s)",
 			"IPv6 流量经过澜流，出口 %s":                      "IPv6 traffic goes through Lanflow, exit %s",
 			"系统 DNS 的 Fake-IP 不是澜流分配的":               "The system DNS's Fake-IP was not assigned by Lanflow",
-			"另一个 TUN（%s）正在接管本机流量。请先关闭那个软件的 TUN 再检测。": "Another TUN (%s) is taking over this machine's traffic. Turn off that program's TUN, then check again.",
+			"另一个 TUN（%s）正在接管本机流量。请先关闭那个软件的 TUN 再检测。": "Another TUN (%s) handles this machine's traffic. Turn off that program's TUN, then check again.",
 			"另一个 TUN（%s）正在接管本机流量，它的出口与澜流相同。它关闭后，浏览器的 WebRTC 可能暴露真实 IP。":                  "Another TUN (%s) is taking over this machine's traffic, and its exit is the same as Lanflow's. Once it is off, a browser's WebRTC may reveal the real IP.",
 			"另一个 TUN（%s）正在接管本机流量，系统解析器返回的地址（%s）可能由它给出。":                                  "Another TUN (%s) is taking over this machine's traffic; the addresses the system resolver returned (%s) may come from it.",
 			"另一个 TUN（%s）正在接管本机的 IPv6 流量。%s。":                                             "Another TUN (%s) is taking over this machine's IPv6 traffic. %s.",
