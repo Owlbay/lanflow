@@ -19,6 +19,11 @@ import (
 // core runs in the system VPN (internal/platform/tunnel).
 const onPhone = runtime.GOOS == "ios" || runtime.GOOS == "android"
 
+// phoneBackground is the window's own color, which shows until the first
+// frame is drawn: the token Bg, light and dark. The launch screens have the
+// same two (TestLaunchBackground).
+const phoneBackground = "light-dark(#F2F2F4, #111113)"
+
 // runPhone is main on a phone.
 func runPhone() {
 	mygo.App.SetName("Lanflow")
@@ -71,8 +76,9 @@ func runPhone() {
 	mygo.App.WhenReady(func() {
 		armCrashOutput(api)
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:   i18n.T("澜流 Lanflow"),
-			Content: ui.View(shell.View),
+			Title:           i18n.T("澜流 Lanflow"),
+			Content:         ui.View(shell.View),
+			BackgroundColor: phoneBackground,
 		})
 		shell.Attach(win)
 		if runtime.GOOS == "android" {

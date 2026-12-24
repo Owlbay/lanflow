@@ -862,6 +862,7 @@ func ApplyAppearance(appearance string) {
 	if runtime.GOOS == "android" {
 		mygo.SystemBars.SetStyle(barStyle)
 	}
+	keepAppearance(appearance)
 }
 
 // ApplyLanguage makes MyGo's own strings (its controls, menus and dialogs)

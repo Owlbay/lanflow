@@ -10,14 +10,23 @@ import NetworkExtension
 /// JSON text} → {"data": JSON text}. Event "status" {"status", "error"?}
 /// on every change. The App Group paths Go finds itself (group_ios.go):
 /// the service needs them before the app runs.
+///
+/// An app's plugin is made as the app launches, before its window, so this
+/// one also gives the window its appearance (LanflowAppearance), whose
+/// method is "appearance" {"value"}.
 final class LanflowTunnelPlugin: MyGoPlugin {
     private var manager: NETunnelProviderManager?
     private var observer: NSObjectProtocol?
 
     private var providerID: String { (Bundle.main.bundleIdentifier ?? "") + ".PacketTunnel" }
 
+    init() { LanflowAppearance.watch() }
+
     func call(_ method: String, _ args: [String: Any], _ reply: @escaping PluginReply) {
         switch method {
+        case "appearance":
+            LanflowAppearance.keep(args["value"] as? String ?? "")
+            reply(.success(nil))
         case "status":
             // A failed query is an error, not "invalid": that would say that
             // there is no VPN.
