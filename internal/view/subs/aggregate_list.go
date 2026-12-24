@@ -236,18 +236,16 @@ func (p *Page) aggCardBody(c *ui.Context, s model.Subscription, switching string
 			}
 			return
 		}
-		if used != "" {
-			parts = append(parts, used)
-		}
-		if len(parts) > 0 {
-			line := strings.Join(parts, " · ")
-			env.OneLine(c, env.Num(c, env.TextCaption, line)).TextColor(k.Muted).Tooltip(line)
-		}
+		env.Facts(c, append(parts, used)...)
 	}, func() {
 		b := env.Button(c, env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: i18n.Tf("更多 %s", s.Name)}).Shrink(0)
 		env.Menu(c, b, menu, env.MenuOptions{End: true})
 	})
-	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+	foot := ui.Row(c).Gap(12).AlignItems(ui.Center)
+	if env.FormOf(c) != env.FormPhone {
+		foot.PaddingLeft(markSize + 12) // under the name
+	}
+	foot.Children(func() {
 		var names []string
 		for _, src := range sm.spec.Sources {
 			if !src.Disabled {

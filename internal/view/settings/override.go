@@ -61,7 +61,14 @@ func linesDesc(text string) string {
 
 // overrideMeta is the muted line under an entry's name.
 func overrideMeta(o model.Override) string {
-	meta := linesDesc(o.Text)
+	meta, updated := overrideFacts(o)
+	return meta + updated
+}
+
+// overrideFacts are the parts of overrideMeta: what the entry is, and when it
+// was updated, "" for one never downloaded.
+func overrideFacts(o model.Override) (meta, updated string) {
+	meta = linesDesc(o.Text)
 	if o.IsScript() {
 		meta = i18n.T("脚本 · ") + meta
 	}
@@ -69,9 +76,9 @@ func overrideMeta(o model.Override) string {
 		meta += i18n.T(" · 链接")
 	}
 	if !o.UpdatedAt.IsZero() {
-		meta += i18n.Tf(" · 更新于 %s", env.FmtAgo(o.UpdatedAt))
+		updated = i18n.Tf(" · 更新于 %s", env.FmtAgo(o.UpdatedAt))
 	}
-	return meta
+	return meta, updated
 }
 
 // overrideIntro says what an override is, on an empty list only.
@@ -192,7 +199,7 @@ func selectionDesc(s model.Subscription, byID map[string]model.Override) string 
 // overrideRow draws one entry of the list with its switch, editor button
 // and ⋯ menu.
 func (p *Page) overrideRow(c *ui.Context, o model.Override, index, count int, subOwn bool) {
-	e, k, z := p.e, env.Tokens(c), env.Sizes(c)
+	e, z := p.e, env.Sizes(c)
 	id := o.ID
 	p.mu.Lock()
 	busy := p.ovl.busy[id]
@@ -250,7 +257,8 @@ func (p *Page) overrideRow(c *ui.Context, o model.Override, index, count int, su
 					env.Spinner(c, 12, i18n.T("更新中"))
 				}
 			})
-			env.OneLine(c, env.Text(c, env.TextCaption, overrideMeta(o))).TextColor(k.Muted)
+			meta, updated := overrideFacts(o)
+			env.Facts(c, meta, strings.TrimPrefix(updated, " · "))
 		})
 		env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("编辑…"), OnClick: func() { p.openOverride(id) }})
 		env.Menu(c, env.Button(c, env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: i18n.Tf("更多 %s", o.Name)}), menu,
