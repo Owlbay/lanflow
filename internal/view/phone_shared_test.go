@@ -72,7 +72,11 @@ func TestPhoneWordsWhole(t *testing.T) {
 						continue
 					}
 					segments++
-					for _, word := range strings.Fields(a.Name) {
+					drawn := a.Name
+					if p == env.Rules && drawn == i18n.T("订阅") {
+						drawn = i18n.T("订阅|分段")
+					}
+					for _, word := range strings.Fields(drawn) {
 						if need := lineWidth(t, word, 30, 500) + 28; b.W < need-0.5 {
 							t.Errorf("%s: %q is %v wide, %q needs %v", p, a.Name, b.W, word, need)
 						}

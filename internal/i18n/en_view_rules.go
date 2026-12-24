@@ -15,6 +15,7 @@ func init() {
 			"搜索规则":    "Search rules",
 			"自定义":     "Custom",
 			"规则来源":    "Rule source",
+			"订阅|分段":   "Subs", // a phone's segments
 			"测试地址":    "Test Address",
 			"自定义规则":   "Custom Rules",
 			"优先于订阅规则": "Before subscription rules",

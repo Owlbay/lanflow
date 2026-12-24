@@ -398,7 +398,7 @@ func TestPhoneRevealWholeRow(t *testing.T) {
 }
 
 // TestPhoneEnglishNarrow: on a phone 360 wide the title Connections shows
-// whole, no smaller than a pushed page's, and 规则's choice cuts no word.
+// whole, no smaller than a pushed page's, and so does 规则's choice, unscrolled.
 func TestPhoneEnglishNarrow(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	i18n.SetLang(i18n.EN)
@@ -417,14 +417,14 @@ func TestPhoneEnglishNarrow(t *testing.T) {
 		}
 		s.navigate(env.Rules, "")
 		settlePhone(tt)
-		for _, name := range []string{"All", "Custom", "Subscriptions", "Rule Sets"} {
+		for _, name := range []string{"All", "Custom", "Subs", "Rule Sets"} {
 			e := shownText(tt, name)
 			if e == nil || e.cut {
 				t.Fatalf("%q is %v", name, e)
 			}
 		}
-		if e := shownText(tt, "Rule Sets"); !e.scrolls {
-			t.Error("the choice does not scroll")
+		if e := shownText(tt, "Rule Sets"); e.scrolls {
+			t.Error("the choice scrolls")
 		}
 	})
 }

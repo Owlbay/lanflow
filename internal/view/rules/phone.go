@@ -225,23 +225,25 @@ func (p *Page) phoneTools(c *ui.Context) {
 }
 
 // phoneFilter chooses what to show. Where the names have no room beside each
-// other, as in English on a narrow phone, they scroll sideways: a segmented
-// control would cut the longest.
+// other, as in English on the narrowest phones, they scroll sideways: a
+// segmented control would cut the longest.
 func (p *Page) phoneFilter(c *ui.Context) {
+	short := filterLabels()
+	short[showSub] = i18n.T("订阅|分段")
 	w, _ := c.Size()
 	_, right, _, left := c.SafeArea()
 	room := w - left - right - 2*env.Sizes(c).PagePad - 2*3 // the control's edges
 	size, weight := env.TextStyle(c, env.TextSegment)
-	for _, name := range filterLabels() {
+	for _, name := range short {
 		w, _ := c.MeasureText(0, ui.Span{Text: name, Size: size, Weight: weight})
 		room -= w + 2*14 // a segment's padding
 	}
 	if room >= 0 || env.TextScale(c) > 1 { // enlarged, they wrap
-		p.filterSegment(c).FillWidth()
+		p.filterSegment(c, short).FillWidth()
 		return
 	}
 	pick := p.filter
-	if env.SegmentStrip(c, "filter", &pick, &p.phone.strip, filterLabels()...).Label(i18n.T("规则来源")).Changed() {
+	if env.NamedSegmentStrip(c, "filter", &pick, &p.phone.strip, short, filterLabels()).Label(i18n.T("规则来源")).Changed() {
 		p.filter = pick
 		c.Invalidate()
 	}

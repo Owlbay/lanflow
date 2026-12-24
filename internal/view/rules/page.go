@@ -541,7 +541,7 @@ func (p *Page) tools(c *ui.Context, running bool) {
 		Search:  &env.HeaderSearch{Query: &p.query, Placeholder: i18n.T("搜索规则")},
 		Buttons: []env.Btn{p.testButton(running)},
 		Primary: p.addButton(),
-		Left:    func() { p.filterSegment(c) },
+		Left:    func() { p.filterSegment(c, filterLabels()) },
 		Right: func() {
 			if p.filter == showSets {
 				p.updateAllButton(c)
@@ -557,8 +557,9 @@ func filterLabels() []string {
 	return []string{i18n.T("全部"), i18n.T("自定义"), i18n.T("订阅"), i18n.T("规则集")}
 }
 
-func (p *Page) filterSegment(c *ui.Context) ui.Element {
-	return env.Segment(c.Key("filter"), filterLabels(), p.filter, func(i int) {
+// filterSegment is filterLabels to choose from, as short says them.
+func (p *Page) filterSegment(c *ui.Context, short []string) ui.Element {
+	return env.NamedSegment(c.Key("filter"), short, filterLabels(), p.filter, func(i int) {
 		p.filter = i
 		c.Invalidate()
 	}).Label(i18n.T("规则来源"))

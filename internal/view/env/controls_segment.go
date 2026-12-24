@@ -83,7 +83,7 @@ func segmentWidths(c *ui.Context, items []string, room float32) (least []float32
 // no room for all their texts, the longest are cut; enlarged, they wrap, and
 // where even their words have no room, it scrolls sideways as a SegmentStrip.
 func Segment(c *ui.Context, items []string, sel int, onPick func(int)) ui.Element {
-	return segments(c, items, sel, onPick, nil)
+	return segments(c, items, items, sel, onPick, nil)
 }
 
 // SegmentStrip is a Segment as wide as what it is in that cuts and wraps
@@ -92,11 +92,23 @@ func Segment(c *ui.Context, items []string, sel int, onPick func(int)) ui.Elemen
 // scroll it away afterwards. A side with more to scroll to fades into the
 // track under a small chevron. Changed reports a new choice in *i.
 func SegmentStrip(c *ui.Context, key string, i *int, scroll *ui.ScrollState, labels ...string) ui.Element {
-	return segments(c.Key("segstrip:"+key), labels, *i, func(n int) { *i = n }, scroll).FillWidth()
+	return NamedSegmentStrip(c, key, i, scroll, labels, labels)
 }
 
-// segments is Segment, or, with a scroll, SegmentStrip.
-func segments(c *ui.Context, items []string, sel int, onPick func(int), scroll *ui.ScrollState) ui.Element {
+// NamedSegment is a Segment whose items are short for names, which screen
+// readers say.
+func NamedSegment(c *ui.Context, items, names []string, sel int, onPick func(int)) ui.Element {
+	return segments(c, items, names, sel, onPick, nil)
+}
+
+// NamedSegmentStrip is a SegmentStrip whose labels are short for names, which
+// screen readers say.
+func NamedSegmentStrip(c *ui.Context, key string, i *int, scroll *ui.ScrollState, labels, names []string) ui.Element {
+	return segments(c.Key("segstrip:"+key), labels, names, *i, func(n int) { *i = n }, scroll).FillWidth()
+}
+
+// segments is NamedSegment, or, with a scroll, NamedSegmentStrip.
+func segments(c *ui.Context, items, names []string, sel int, onPick func(int), scroll *ui.ScrollState) ui.Element {
 	k, s := Tokens(c), Sizes(c)
 	picked := sel
 	parts := ui.SegmentedBase(c, &picked, len(items))
@@ -128,6 +140,9 @@ func segments(c *ui.Context, items []string, sel int, onPick func(int), scroll *
 		for i, item := range items {
 			seg := parts.Segment(i).MinHeight(s.Control).Padding(4, segmentPad).Grow(1).Shrink(1).MinWidth(least[i]).
 				Radius(RadiusFull).FocusRingOffset(-segmentInset).Cursor(ui.CursorPointer)
+			if names[i] != item {
+				seg.Label(names[i])
+			}
 			fg := k.Muted
 			if i == sel {
 				chosen, fg = seg, k.Text
