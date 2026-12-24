@@ -26,9 +26,9 @@ type hopTimes struct {
 	dials      map[string]time.Time // when each TCP connect began, by address
 	tcp        map[string]time.Duration
 	tlsStart   time.Time
-	tls        time.Duration
-	conn       time.Time // the connection was ready
-	remote     string    // its address
+	tls        time.Duration // 0 = none
+	conn       time.Time     // the connection was ready
+	remote     string        // its address
 	reused     bool
 	firstBytes time.Time
 }
@@ -88,7 +88,7 @@ func (t *Timer) tlsHandshakeDone() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if !t.hop.tlsStart.IsZero() {
-		t.hop.tls = time.Since(t.hop.tlsStart)
+		t.hop.tls = max(1, time.Since(t.hop.tlsStart)) // Windows' clock may not have moved
 	}
 }
 
