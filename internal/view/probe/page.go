@@ -370,8 +370,14 @@ func (p *Page) exitButton(c *ui.Context, l layout, target string) env.Btn {
 	if l.narrow {
 		most = 180
 	}
-	label := i18n.T("出口") + i18n.T("：") + name
-	short := cutText(c, env.TextControl, label, most*env.TextScale(c))
+	lead := i18n.T("出口") + i18n.T("：")
+	label := lead + name
+	size, weight := env.TextStyle(c, env.TextControl)
+	// A header's button does not shrink.
+	short := lead + env.CutMiddle(name, func(s string) bool {
+		w, _ := c.MeasureText(0, ui.Span{Text: lead + s, Size: size, Weight: weight})
+		return w <= most*env.TextScale(c)
+	})
 	b := env.Btn{Label: short, Chevron: true, Menu: func(_ *ui.Context, m *ui.Menu) {
 		for _, o := range p.exits() {
 			if env.Item(m, targetLabel(o)).ID(o).Radio(o == target).Chosen() && o != target {
@@ -383,22 +389,6 @@ func (p *Page) exitButton(c *ui.Context, l layout, target string) env.Btn {
 		b.Tip = name
 	}
 	return b
-}
-
-// cutText is text, cut at its end to be at most width wide: a header's button
-// does not shrink.
-func cutText(c *ui.Context, level env.TextLevel, text string, width float32) string {
-	size, weight := env.TextStyle(c, level)
-	fits := func(s string) bool {
-		w, _ := c.MeasureText(0, ui.Span{Text: s, Size: size, Weight: weight})
-		return w <= width
-	}
-	if fits(text) {
-		return text
-	}
-	runes := []rune(text)
-	n := sort.Search(len(runes), func(n int) bool { return !fits(string(runes[:n+1]) + "…") })
-	return strings.TrimSpace(string(runes[:n])) + "…"
 }
 
 // footnote says whom a run contacts, without the sources turned off.

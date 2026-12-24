@@ -157,18 +157,12 @@ func nodeTile(c *ui.Context, it nodeItem, px model.ProxySnapshot) {
 	env.Tile(c, code)
 }
 
-// nodeName is a node's name, after a star when it is pinned. On a phone one
-// too long loses its middle, not the number at its end that tells it from the
-// others.
+// nodeName is a node's name, after a star when it is pinned.
 func (p *Page) nodeName(c *ui.Context, it nodeItem) ui.Element {
 	if p.isPinned(it.name) {
 		env.Text(c, env.TextCaption, "★").TextColor(env.Tokens(c).WarnText).Label(i18n.T("已置顶")).Shrink(0)
 	}
-	name := env.OneLine(c, env.Text(c, env.TextBodyStrong, it.name)).Shrink(1).MinWidth(0)
-	if env.FormOf(c) == env.FormPhone {
-		name.TruncateMiddle()
-	}
-	return name
+	return env.NodeName(c, env.Text(c, env.TextBodyStrong, it.name)).Shrink(1).MinWidth(0)
 }
 
 // checkSize is the mark of the member in use.

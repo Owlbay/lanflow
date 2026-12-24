@@ -519,7 +519,7 @@ func (p *Page) stoppedManualSection(c *ui.Context, nodes []model.ManualNode) {
 						env.OneLine(c, env.Text(c, env.TextCaption, protoOptionForType(node.Type).label)).TextColor(k.Muted).Shrink(0)
 						env.OneLine(c, env.Text(c, env.TextCaption, node.Server+":"+strconv.Itoa(node.Port))).TextColor(k.Muted).Shrink(1)
 					}
-					name := func() { env.OneLine(c, env.Text(c, env.TextBodyStrong, node.Name)).Shrink(1) }
+					name := func() { env.NodeName(c, env.Text(c, env.TextBodyStrong, node.Name)).Shrink(1) }
 					if phone {
 						ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
 							name()

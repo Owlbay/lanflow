@@ -117,11 +117,19 @@ func (p *trayPanel) nodesCard(c *ui.Context, st model.Status, conn env.ConnState
 						}
 					}
 				})
-				summary := i18n.Tn(len(g.All), "%d 个节点", len(g.All))
-				if now != "" {
-					summary = i18n.Tn(len(g.All), "当前：%s · %d 个节点", now, len(g.All))
+				if now == "" {
+					summary := i18n.Tn(len(g.All), "%d 个节点", len(g.All))
+					env.Text(c, env.TextMini, summary).TextColor(tk.Muted).SingleLine().Shrink(1).MinWidth(0).Tooltip(summary)
+					return
 				}
-				env.Text(c, env.TextMini, summary).TextColor(tk.Muted).SingleLine().Shrink(1).MinWidth(0).Tooltip(summary)
+				// The node gives way, not the count after it.
+				const cut = "\x00"
+				summary := i18n.Tn(len(g.All), "当前：%s · %d 个节点", now+cut, len(g.All))
+				node, count, _ := strings.Cut(summary, cut)
+				ui.Row(c).MinWidth(0).Tooltip(node + count).Children(func() {
+					env.NodeName(c, env.Text(c, env.TextMini, node).TextColor(tk.Muted).SingleLine()).Shrink(1).MinWidth(0)
+					env.Text(c, env.TextMini, count).TextColor(tk.Muted).SingleLine().Shrink(0).PreserveSpaces()
+				})
 			})
 
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -354,7 +362,7 @@ func (p *trayPanel) groupBrowserRow(c *ui.Context, gr model.ProxyGroup, cur bool
 				if cur {
 					nowCol = tk.AccentText
 				}
-				env.Text(c, env.TextMini, now).TextColor(nowCol).SingleLine().MaxWidth(104).Tooltip(now)
+				env.NodeName(c, env.Text(c, env.TextMini, now).TextColor(nowCol).SingleLine()).MaxWidth(104).Tooltip(now)
 				if pr, ok := px.Proxies[now]; ok && pr.Delay != 0 {
 					kind := env.DelayKind(pr.Delay)
 					env.Tag(c, env.FmtDelay(pr.Delay, false), kind).FontFeatures("tnum")
@@ -450,7 +458,7 @@ func (p *trayPanel) nodeRow(c *ui.Context, g model.ProxyGroup, n, now, fixed str
 			}
 
 			ui.Column(c).Grow(1).Shrink(1).Gap(1).Children(func() {
-				name := env.Text(c, env.TextCaption, n).SingleLine().Shrink(1).Tooltip(n)
+				name := env.NodeName(c, env.Text(c, env.TextCaption, n).SingleLine()).Shrink(1).Tooltip(n)
 				if cur {
 					name.TextColor(tk.AccentText)
 				}

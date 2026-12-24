@@ -1005,10 +1005,14 @@ func TestExitLongNameKeepsNumber(t *testing.T) {
 	}{{env.FormDesktop, 1180}, {env.FormTablet, 820}, {env.FormTablet, 744}} {
 		look := func(name string) []uint8 {
 			f := fake.NewInstant()
-			_, tt := openForm(longNode{f, name}, f, tc.form, tc.w, 1)
+			p, tt := openForm(longNode{f, name}, f, tc.form, tc.w, 1)
 			r, ok := tt.Find(name)
 			if want := width(tc.form, 1, env.TextBodyStrong, name); !ok || r.W >= want {
 				t.Fatalf("%d wide: %q is not cut: %v of %v", tc.w, name, r.W, want)
+			}
+			// All of it in its cell, whose content is 20 narrower, after the dot.
+			if room := p.cols[slices.IndexFunc(p.cols, isExit)].Width - 20 - dotSize - exitGap; r.W > room+0.5 {
+				t.Errorf("%d wide: the name is %v wide in %v", tc.w, r.W, room)
 			}
 			// The name alone: the dots before the two have colors of their own.
 			img := tt.Image()
@@ -1022,5 +1026,30 @@ func TestExitLongNameKeepsNumber(t *testing.T) {
 		if slices.Equal(look(long+"2"), look(long+"3")) {
 			t.Errorf("%d wide: 02 and 03 look the same", tc.w)
 		}
+	}
+}
+
+// TestTopologyNodeKeepsNumber: in the topology a proxy's name too long for its
+// column loses its middle.
+func TestTopologyNodeKeepsNumber(t *testing.T) {
+	const long = "🇸🇬 新加坡 高级专线 流媒体解锁 原生住宅 低延迟 游戏加速 02"
+	f := fake.NewInstant()
+	p, tt := openForm(longNode{f, long}, f, env.FormDesktop, 1180, 1)
+	if err := tt.Click("拓扑"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Image()
+	cut := false
+	for key, drawn := range p.topo.elide {
+		if key.s == long && drawn != long {
+			cut = true
+			if !strings.HasPrefix(drawn, "🇸🇬") || !strings.HasSuffix(drawn, "02") {
+				t.Errorf("the node is %q", drawn)
+			}
+		}
+	}
+	if !cut {
+		t.Errorf("no node is cut: %v", p.topo.elide)
 	}
 }

@@ -742,8 +742,9 @@ func (p *Page) exit(c *ui.Context, cn model.Connection, q string) {
 			highlight(c, env.TextCaption, foundGroup(c, via, q, room), q, k.Muted).SingleLine().Shrink(1).MinWidth(0)
 			return
 		}
-		highlight(c, env.TextBodyStrong, name, q, k.Text).SingleLine().TruncateMiddle().Shrink(0).MaxWidthPercent(100)
+		shown := env.NodeName(c, highlight(c, env.TextBodyStrong, name, q, k.Text).SingleLine()).Shrink(1).MinWidth(0)
 		if fits {
+			shown.Shrink(0)
 			highlight(c, env.TextCaption, via, q, k.Muted).SingleLine().Shrink(0)
 		}
 	})

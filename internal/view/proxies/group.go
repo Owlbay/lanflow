@@ -463,7 +463,7 @@ func (p *Page) groupRow(c *ui.Context, v *groupView, cur bool, px model.ProxySna
 			}
 		})
 		if s := p.nowText(v); s != "" {
-			env.OneLine(c, env.Text(c, env.TextCaption, s)).TextColor(k.Muted).Shrink(1)
+			env.NodeName(c, env.Text(c, env.TextCaption, s)).TextColor(k.Muted).Shrink(1)
 		}
 	})
 	if cur && p.reveal {

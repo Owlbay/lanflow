@@ -170,7 +170,7 @@ func (p *Page) phoneRow(c *ui.Context, cn model.Connection, first, last bool, ro
 							if node != "" {
 								p.dot(c, node)
 							}
-							env.OneLine(c, highlight(c, env.TextCaption, nodeName(node, cn), q, k.Text)).Shrink(cut).MinWidth(0)
+							env.NodeName(c, highlight(c, env.TextCaption, nodeName(node, cn), q, k.Text)).Shrink(cut).MinWidth(0)
 						})
 						if exit > 0 {
 							highlight(c, env.TextCaption, process+figures, q, k.Muted).FontFeatures("tnum").Shrink(1).MinWidth(0)

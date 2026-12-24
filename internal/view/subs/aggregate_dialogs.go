@@ -290,9 +290,9 @@ func (p *Page) aggBatchDialog(c *ui.Context) {
 						}
 					}
 					ui.Row(c).Gap(6).Children(func() {
-						aggNote(c, n.Name).SingleLine().Shrink(1)
+						env.NodeName(c, aggNote(c, n.Name).SingleLine()).Shrink(1)
 						aggNote(c, "→")
-						env.Text(c, env.TextCaption, strings.Join(strings.Fields(to), " ")).SingleLine().Shrink(1)
+						env.NodeName(c, env.Text(c, env.TextCaption, strings.Join(strings.Fields(to), " ")).SingleLine()).Shrink(1)
 					})
 				}
 			})

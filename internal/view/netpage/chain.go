@@ -142,9 +142,9 @@ func (p *Page) chain(c *ui.Context, st model.Status, main *model.ExitRoute) {
 					face(s)
 					name := env.Text(c, env.TextMini, s.name).MaxWidthPercent(100).TextAlign(ui.Center)
 					if p.e.Phone { // it wraps: there is no pointer for a tip
-						name.MaxLines(2)
+						name.MaxLines(2).TruncateMiddle()
 					} else {
-						env.OneLine(c, name).Tooltip(s.name)
+						env.NodeName(c, name).Tooltip(s.name)
 					}
 				})
 			}

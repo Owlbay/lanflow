@@ -11,6 +11,7 @@ require (
 	github.com/dlclark/regexp2/v2 v2.16.0
 	github.com/dop251/goja v0.0.0-20261220122146-9812e7653544
 	github.com/egoist/mygo v0.11.1
+	github.com/go-text/typesetting v0.3.5
 	github.com/klauspost/compress v1.21.0
 	github.com/oschwald/maxminddb-golang/v2 v2.10.1
 	golang.org/x/crypto v0.62.0
@@ -25,7 +26,6 @@ require (
 	github.com/cloudflare/circl v1.6.5 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.3+incompatible // indirect
-	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/google/pprof v0.0.0-20230207041349-798e818bf904 // indirect
 	github.com/ulikunitz/xz v0.5.18 // indirect
 	go.digitalxero.dev/rpm v0.3.4 // indirect

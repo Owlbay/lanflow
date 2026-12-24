@@ -543,6 +543,9 @@ func (p *Page) label(dim model.StatsDimension, b model.StatsBucket, lan string) 
 		return env.RuleTypeLabel(rule), payload
 	case model.StatsProxy:
 		group, node, _ := strings.Cut(b.Key, "/")
+		if b.Key == b.Detail { // a node itself, whose name may have a / in it
+			group, node = b.Key, ""
+		}
 		if group == "" {
 			return i18n.T("未知"), ""
 		}

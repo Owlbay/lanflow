@@ -209,7 +209,7 @@ func (p *Page) phoneGroups(c *ui.Context, groups []model.ProxyGroup, chosen stri
 						env.OneLine(c, env.Text(c, env.TextBodyStrong, g.Name)).Shrink(1).MinWidth(0)
 					})
 					if s := p.nowText(v); s != "" {
-						env.OneLine(c, env.Text(c, env.TextCaption, s)).TextColor(k.Muted).Shrink(1)
+						env.NodeName(c, env.Text(c, env.TextCaption, s)).TextColor(k.Muted).Shrink(1)
 					}
 				})
 				if cur && p.reveal {

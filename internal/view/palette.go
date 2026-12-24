@@ -535,9 +535,15 @@ func (s *Shell) palRow(c *ui.Context, i int, it palItem) (gone bool) {
 		if it.icon != "" {
 			ui.Box(c).Shrink(0).TextColor(muted).Children(func() { s.env.Kit.Icon(c, it.icon, sz.IconInline) })
 		}
-		env.Text(c, env.TextBody, it.title).SingleLine().Shrink(1).MinWidth(0).Tooltip(it.title)
+		title := env.Text(c, env.TextBody, it.title).SingleLine().Shrink(1).MinWidth(0).Tooltip(it.title)
+		if it.group == palNodes {
+			env.NodeName(c, title)
+		}
 		if it.sub != "" {
-			env.Text(c, env.TextCaption, it.sub).TextColor(muted).SingleLine().Shrink(1).MinWidth(0).Tooltip(it.sub)
+			sub := env.Text(c, env.TextCaption, it.sub).TextColor(muted).SingleLine().Shrink(1).MinWidth(0).Tooltip(it.sub)
+			if it.group == palGroups || it.group == palRules { // it ends with a node
+				env.NodeName(c, sub)
+			}
 		}
 	})
 	// A finger's press leaves the focus in the field, else what an input method

@@ -147,7 +147,7 @@ func (p *Page) phoneExit(c *ui.Context, label string, on bool) bool {
 		row.Background(k.Hover)
 	}
 	row.Children(func() {
-		env.Text(c, env.TextBodyStrong, label).MaxLines(exitLines).Grow(1).Shrink(1).MinWidth(0)
+		env.Text(c, env.TextBodyStrong, label).MaxLines(exitLines).TruncateMiddle().Grow(1).Shrink(1).MinWidth(0)
 		if on {
 			ui.Box(c).TextColor(k.Accent).Shrink(0).Children(func() { p.e.Kit.Icon(c, "check", z.Icon) })
 		}

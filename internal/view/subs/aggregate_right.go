@@ -168,12 +168,12 @@ func (p *Page) aggGraph(c *ui.Context) {
 			})
 			about := ui.Column(c).Gap(1).AlignItems(ui.End).Shrink(0)
 			if large { // both lines under the start of the name
-				about.AlignItems(ui.Start).Margin(0, 0, 0, env.Sizes(c).IconInline+8)
+				about.AlignItems(ui.Start).Margin(0, 0, 0, env.Sizes(c).IconInline+8).Shrink(1).MinWidth(0)
 			}
 			about.Children(func() {
 				env.OneLine(c, env.Text(c, env.TextCaption, i18n.Tn(g.Members, "%s · %d 成员", typeLabel(g.Type), g.Members)))
 				defText := i18n.Tf("默认：%s", memberLabel(g.Default))
-				def := env.OneLine(c, aggNote(c, defText)).MinWidth(0).Tooltip(defText)
+				def := env.NodeName(c, aggNote(c, defText)).MinWidth(0).Tooltip(defText)
 				if !large {
 					def.MaxWidth(160)
 				}
@@ -208,7 +208,7 @@ func (p *Page) aggGraph(c *ui.Context) {
 			}
 			shown++
 			p.aggRow(c.Key("gn-" + n.Name)).Children(func() {
-				env.Text(c, env.TextBody, n.Name).SingleLine().Shrink(1).Grow(1).MinWidth(0).Selectable()
+				env.NodeName(c, env.Text(c, env.TextBody, n.Name).SingleLine()).Shrink(1).Grow(1).MinWidth(0).Selectable()
 				k.Tag(c, strings.ToUpper(n.Type), "gray")
 			})
 		}
@@ -322,7 +322,7 @@ func (p *Page) aggGroupMembers(c *ui.Context, g *model.AggregateGroupView) {
 							}
 						})
 					}
-					env.Text(c, env.TextBody, name).SingleLine().Shrink(1).Grow(1).MinWidth(0).Tooltip(name)
+					env.NodeName(c, env.Text(c, env.TextBody, name).SingleLine()).Shrink(1).Grow(1).MinWidth(0).Tooltip(name)
 					if typ != "" {
 						kind := "gray"
 						if m.Kind != model.AggMemberNode {

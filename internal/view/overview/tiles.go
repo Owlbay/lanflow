@@ -513,12 +513,12 @@ func (p *Page) connectionsCard(c *ui.Context) {
 	}
 }
 
-// legend is a dot in a color, what it stands for and, if there is one, its
+// legend is a dot in a color, what it stands for, as a node, and, if there is one, its
 // value.
 func legend(c *ui.Context, col ui.Color, label, value string) {
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
 		ui.Box(c).Size(6, 6).Shrink(0).Radius(env.RadiusFull).Background(col)
-		env.Num(c, env.TextCaption, label).TextColor(env.Tokens(c).Muted).SingleLine().Shrink(1).MinWidth(0)
+		env.NodeName(c, env.Num(c, env.TextCaption, label).TextColor(env.Tokens(c).Muted).SingleLine()).Shrink(1).MinWidth(0)
 		if value != "" {
 			env.Num(c, env.TextCaption, value).SingleLine().Shrink(0)
 		}

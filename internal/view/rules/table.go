@@ -360,7 +360,7 @@ func (p *Page) policy(c *ui.Context, r row, q string) {
 	if env.FormOf(c) == env.FormPhone {
 		level = env.TextSegment // the content is what stands out there
 	}
-	highlight(c, level, r.policy, q, ruleInk(k, r)).SingleLine().Shrink(1).MinWidth(0).Tooltip(r.policy)
+	env.NodeName(c, highlight(c, level, r.policy, q, ruleInk(k, r)).SingleLine()).Shrink(1).MinWidth(0).Tooltip(r.policy)
 }
 
 // moreButton is the ⋯ of a row.

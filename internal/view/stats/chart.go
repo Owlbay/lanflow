@@ -360,7 +360,7 @@ func (p *Page) legend(c *ui.Context, pal *routePalette, series []model.StatsPoin
 			if val <= 0 {
 				dot.Opacity(env.FadeNone) // the words stay readable
 			}
-			env.OneLine(c, env.Text(c, env.TextCaption, name)).TextColor(k.Muted).Shrink(1).MinWidth(0)
+			env.NodeName(c, env.Text(c, env.TextCaption, name)).TextColor(k.Muted).Shrink(1).MinWidth(0)
 			// Room for "100%", so that no share moves what follows.
 			env.Num(c, env.TextCaption, fmtShare(share)).FontWeight(strong).MinWidth(size * 3).Shrink(0).SingleLine()
 		})

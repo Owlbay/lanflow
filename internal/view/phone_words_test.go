@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
@@ -103,6 +104,111 @@ func TestPhoneCacheRow(t *testing.T) {
 			if len(said) != 1 || (said[0] == total) != phone || strings.Contains(said[0], " · ") == phone {
 				t.Errorf("%s, phone %v: %q", lang, phone, said)
 			}
+		}
+	}
+}
+
+// TestLongNameElsewhere: the texts that are cut before they are drawn, 检测's
+// button and the tray's panel, keep the number of a long node too, and the
+// panel the count of the nodes after it.
+func TestLongNameElsewhere(t *testing.T) {
+	for way := range longWays {
+		api := longNodes{fake.NewInstant(), way}
+		long := api.name("东京 03")
+		s := New(api, Options{Mac: true, Sync: true})
+		t.Cleanup(s.Close)
+		tt := newSketchTester(t, s.View, MinWidth, MinHeight)
+		s.navigate(env.Probe, "")
+		tt.Frame()
+		b := exitButton(tt)
+		if !strings.Contains(b, "…") || !strings.HasSuffix(b, "03") || !strings.HasPrefix(long, strings.TrimPrefix(strings.Split(b, "…")[0], "出口：")) {
+			t.Errorf("%s: the button is %q", way, b)
+		}
+
+		_, _, panel := newTrayPanelTester(t, api, true)
+		pass(panel, time.Second)
+		panel.Frame()
+		cut := 0
+		for _, e := range layoutOf(panel) {
+			switch {
+			case strings.HasPrefix(e.text, "当前："):
+				if e.text != "当前："+long || !e.cut || !e.middle {
+					t.Errorf("%s: the node in use is %v, cut %v", way, e, e.cut)
+				}
+			case strings.HasSuffix(e.text, " 个节点"):
+				if e.cut {
+					t.Errorf("%s: %v is cut", way, e)
+				}
+			case strings.Contains(e.text, strings.Fields(longWays[way])[2]) && e.cut:
+				cut++
+				if !e.middle {
+					t.Errorf("%s: %v loses its end", way, e)
+				}
+			}
+		}
+		if cut == 0 {
+			t.Errorf("%s: no name is cut in the panel: %q", way, panel.Texts())
+		}
+
+		all, ok := panel.AccessByRole(ui.RoleButton, "全部代理组")
+		if !ok {
+			t.Fatalf("no list of the groups: %q", panel.Texts())
+		}
+		panel.ClickAt(all.Bounds.X+all.Bounds.W/2, all.Bounds.Y+all.Bounds.H/2)
+		pass(panel, time.Second)
+		panel.Frame()
+		cut = 0
+		for _, e := range layoutOf(panel) {
+			if e.text == long && e.cut {
+				cut++
+				if !e.middle {
+					t.Errorf("%s: %v loses its end among the groups", way, e)
+				}
+			}
+		}
+		if cut == 0 {
+			t.Errorf("%s: no name is cut among the groups: %q", way, panel.Texts())
+		}
+	}
+}
+
+// TestLongNodeTips: a node cut in 统计, before or after its group, is whole in
+// what the pointer finds on it; the rest of the row still says its share.
+func TestLongNodeTips(t *testing.T) {
+	api := longNodes{fake.NewInstant(), "zh"}
+	s := New(api, Options{Mobile: true, Sync: true})
+	t.Cleanup(s.Close)
+	tt := newSketchTester(t, s.View, 744, 1133)
+	s.navigate(env.Stats, "")
+	tt.Frame()
+	clickSegment("出口")(t, api.Fake, s, tt)
+	settleFrames(tt)
+	for _, number := range []string{"东京 05", "东京 03"} {
+		long := api.name(number)
+		shown := func() (n int, at ui.Rect) {
+			for _, e := range layoutOf(tt) {
+				if e.text == long && e.cut {
+					at = e.box
+				}
+				if e.text == long {
+					n++
+				}
+			}
+			return n, at
+		}
+		was, at := shown()
+		if at.W == 0 {
+			t.Fatalf("%s is not cut: %q", number, tt.Texts())
+		}
+		tt.Move(at.X+at.W/2, at.Y+at.H/2)
+		settleFrames(tt)
+		if now, _ := shown(); now != was+1 {
+			t.Errorf("no tip says %s: %q", number, tt.Texts())
+		}
+		tt.Move(at.X+at.W/2, at.Y+at.H+14) // over the bar
+		settleFrames(tt)
+		if now, _ := shown(); now != was || !strings.Contains(strings.Join(tt.Texts(), "|"), "总占比") {
+			t.Errorf("the row of %s does not say its share: %q", number, tt.Texts())
 		}
 	}
 }

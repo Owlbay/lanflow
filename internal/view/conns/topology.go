@@ -422,7 +422,7 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, k *env.TokenSet, colors map[
 		if icon {
 			maxW -= topoIconSize + topoLabelGap
 		}
-		label := ui.Span{Text: tp.elided(pt, n.Label, maxW, sizes.label, 500), Size: sizes.label, Weight: 500, Color: textCol}
+		label := ui.Span{Text: tp.elided(pt, n.Label, maxW, sizes.label, 500, n.Column == ColNode), Size: sizes.label, Weight: 500, Color: textCol}
 		// Measure label once (both width and height) instead of twice per node.
 		lw, lh := pt.MeasureText(0, label)
 		sub := ""
@@ -433,7 +433,7 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, k *env.TokenSet, colors map[
 		var sw, sh float32
 		var subSpan ui.Span
 		if sub != "" {
-			subSpan = ui.Span{Text: tp.elided(pt, sub, maxW, sizes.sub, 400), Size: sizes.sub, Color: subCol}
+			subSpan = ui.Span{Text: tp.elided(pt, sub, maxW, sizes.sub, 400, false), Size: sizes.sub, Color: subCol}
 			sw, sh = pt.MeasureText(0, subSpan)
 			y = b.Y + (b.H-lh-sh)/2
 		}
@@ -526,28 +526,33 @@ type elideKey struct {
 	maxW   int
 	size   int
 	weight int
+	middle bool
 }
 
 // elided shortens s with an ellipsis to fit maxW, caching the result: for
-// the node names, which stay while their widths change little.
-func (tp *topology) elided(pt *ui.Painter, s string, maxW, size float32, weight int) string {
-	key := elideKey{s, int(maxW), int(size), weight}
+// the node names, which stay while their widths change little. A proxy's name
+// loses its middle, any other its end.
+func (tp *topology) elided(pt *ui.Painter, s string, maxW, size float32, weight int, middle bool) string {
+	key := elideKey{s, int(maxW), int(size), weight, middle}
 	if v, ok := tp.elide[key]; ok {
 		return v
 	}
 	if tp.elide == nil || len(tp.elide) > 2000 {
 		tp.elide = map[elideKey]string{}
 	}
-	out := elide(pt, s, maxW, size, weight)
+	out := elide(pt, s, maxW, size, weight, middle)
 	tp.elide[key] = out
 	return out
 }
 
-// elide shortens s with an ellipsis to fit maxW.
-func elide(pt *ui.Painter, s string, maxW, size float32, weight int) string {
+// elide shortens s with an ellipsis to fit maxW, in its middle or at its end.
+func elide(pt *ui.Painter, s string, maxW, size float32, weight int, middle bool) string {
 	fits := func(x string) bool {
 		w, _ := pt.MeasureText(0, ui.Span{Text: x, Size: size, Weight: weight})
 		return w <= maxW
+	}
+	if middle {
+		return env.CutMiddle(s, fits)
 	}
 	out := s
 	if !fits(s) {

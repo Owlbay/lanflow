@@ -7,9 +7,12 @@ package env
 // (envtest.CheckDesign).
 
 import (
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/go-text/typesetting/segmenter"
 )
 
 // Form is the kind of device the window is laid out for; sizes and text
@@ -418,6 +421,35 @@ func OneLine(c *ui.Context, el ui.Element) ui.Element {
 		return el
 	}
 	return el.SingleLine()
+}
+
+// NodeName is OneLine for el, the name of a node or the way through several:
+// one too long loses its middle, not the number at its end that tells it from
+// the others. Give it el as a SingleLine to have enlarged text cut too.
+func NodeName(c *ui.Context, el ui.Element) ui.Element {
+	return OneLine(c, el).TruncateMiddle()
+}
+
+// CutMiddle is NodeName's cut of s for where no element draws it: as much of
+// its start and its end as fits says there is room for, between whole
+// characters as they are seen, so that no flag or accent is taken apart.
+func CutMiddle(s string, fits func(string) bool) string {
+	if fits(s) {
+		return s
+	}
+	runes := []rune(s)
+	var seg segmenter.Segmenter
+	seg.Init(runes)
+	var at []int // where each character starts
+	for it := seg.GraphemeIterator(); it.Next(); {
+		at = append(at, it.Grapheme().Offset)
+	}
+	n := len(at)
+	at = append(at, len(runes))
+	cut := func(keep int) string {
+		return strings.TrimSpace(string(runes[:at[keep/2]])) + "…" + strings.TrimSpace(string(runes[at[n-(keep+1)/2]:]))
+	}
+	return cut(sort.Search(n, func(i int) bool { return !fits(cut(i + 1)) }))
 }
 
 // FitText is the size at which each of pieces, texts asked for at size, is one

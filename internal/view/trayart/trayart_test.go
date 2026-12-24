@@ -193,7 +193,7 @@ func TestTitle(t *testing.T) {
 		t.Errorf("down %q", got)
 	}
 	set = model.Settings{TraySpeed: model.TraySpeedOff, TrayNode: true, TrayMode: true}
-	if got := Title(st, "一个非常非常长的节点名称超过十二个字", set); got != "全局  一个非常非常长的节点名…" {
+	if got := Title(st, "一个非常非常长的节点名称超过十二个字", set); got != "全局  一个非常非…超过十二个字" {
 		t.Errorf("mode+node %q", got)
 	}
 	st.Mode = model.ModeRule

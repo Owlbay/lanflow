@@ -35,6 +35,7 @@ type laidOut struct {
 	disabled    bool     // it, or something around it, is
 	clear       bool     // it, or something around it, is not painted at all (Opacity)
 	cut         bool     // its text ends in an ellipsis
+	middle      bool     // or has it in its middle (TruncateMiddle)
 	control     *laidOut // the innermost one around it that takes clicks
 	outer       *laidOut // the one around it
 
@@ -86,6 +87,7 @@ func layoutOf(tt *ui.Tester) []*laidOut {
 		e.clear = in.clear || f("opacitySet").Bool() && f("opacity").Float() == 0
 		st := f("st")
 		e.cut = !st.IsNil() && st.Elem().FieldByName("truncated").Bool()
+		e.middle = f("middle").Bool()
 		ts := f("ts")
 		if ts.FieldByName("set").Uint()&uiSetColor != 0 {
 			e.ink = color(ts.FieldByName("color"))

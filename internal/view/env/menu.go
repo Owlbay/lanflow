@@ -60,7 +60,7 @@ func Item(m *ui.Menu, label string) *ui.MenuItem {
 // Explain gives it, the item called label, a second line, which says more of it.
 func Explain(it *ui.MenuItem, label, note string) *ui.MenuItem {
 	return it.Subtitle(note).Content(func(x ui.MenuItemContent) {
-		OneLine(x.Context, ui.Text(x.Context, label))
+		NodeName(x.Context, ui.Text(x.Context, label)) // or what is done to one
 		if note != "" {
 			OneLine(x.Context, Text(x.Context, TextCaption, note)).TextColor(x.Muted)
 		}
@@ -93,9 +93,8 @@ func menuPanel(c *ui.Context, p ui.Element) {
 	k, s := Tokens(c), Sizes(c)
 	p.Padding(menuPad).Radius(s.MenuRadius).Background(k.Card).Border(0, ui.Transparent).NoShadow().TextColor(k.Text)
 	Elevate(c, p, ElevPopup)
-	if w, _ := c.Size(); TextScale(c) > 1 {
-		p.MaxWidth(w - 2*menuEdge) // its items wrap
-	}
+	w, _ := c.Size()
+	p.MaxWidth(w - 2*menuEdge) // longer items are cut, or wrap
 	// Position alone: its colors change at once with the look.
 	menuMore(p, k, s)
 	p.AttachEdgeMargin(menuEdge).AttachedOrigin().Transition(ui.ElementTransition{

@@ -616,6 +616,17 @@ func TestRuleBucketLabel(t *testing.T) {
 	}
 }
 
+// TestProxyBucketLabel: a bucket of the exits is a group and the node behind
+// it, or a node alone, whose name is whole with a / in it.
+func TestProxyBucketLabel(t *testing.T) {
+	const node = "香港 Netflix/ChatGPT 解锁 01"
+	for key, want := range map[string][2]string{"流媒体/" + node: {"流媒体", node}, node: {node, ""}} {
+		if name, detail := (&Page{}).label(model.StatsProxy, model.StatsBucket{Key: key, Detail: node}, ""); name != want[0] || detail != want[1] {
+			t.Errorf("%q is %q, %q, want %q", key, name, detail, want)
+		}
+	}
+}
+
 // sevenExits is statistics through long-named nodes, DIRECT and REJECT, each
 // hour by its own two of them, and nothing in the last hours.
 type sevenExits struct{ *fake.Fake }

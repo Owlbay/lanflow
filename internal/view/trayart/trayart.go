@@ -13,6 +13,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -408,7 +409,7 @@ func TitleForBar(st model.Status, node string, set model.Settings, stackedSpeed 
 		parts = append(parts, env.ModeName(st.Mode))
 	}
 	if set.TrayNode && node != "" {
-		parts = append(parts, ellipsize(node, 12))
+		parts = append(parts, env.CutMiddle(strings.TrimSpace(node), func(s string) bool { return utf8.RuneCountInString(s) <= 12 }))
 	}
 	switch set.TraySpeed {
 	case model.TraySpeedOff:
@@ -420,14 +421,6 @@ func TitleForBar(st model.Status, node string, set model.Settings, stackedSpeed 
 		}
 	}
 	return strings.Join(parts, "  ")
-}
-
-func ellipsize(s string, n int) string {
-	r := []rune(strings.TrimSpace(s))
-	if len(r) <= n {
-		return string(r)
-	}
-	return string(r[:n-1]) + "…"
 }
 
 // Speed formats both directions compactly for the menu bar: "↓1.2M ↑ 12K".

@@ -291,13 +291,13 @@ func (p *Page) chainRow(c *ui.Context, ch model.ProxyChain, px model.ProxySnapsh
 	row.Children(func() {
 		ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				env.OneLine(c, env.Text(c, env.TextBodyStrong, ch.Name)).Shrink(1).Tooltip(ch.Name)
+				env.NodeName(c, env.Text(c, env.TextBodyStrong, ch.Name)).Shrink(1).Tooltip(ch.Name)
 				if chainBroken(ch, px) {
 					env.Tag(c, i18n.T("未生效"), "accent").Tooltip(i18n.T("当前配置里缺少某一跳，或链路无效；打开编辑查看原因。"))
 				}
 			})
 			path := strings.Join(ch.Hops, " → ")
-			env.OneLine(c, env.Text(c, env.TextCaption, path)).TextColor(k.Muted).Tooltip(path)
+			env.NodeName(c, env.Text(c, env.TextCaption, path)).TextColor(k.Muted).Tooltip(path)
 		})
 		env.Switch(c.Key("on"), env.SwitchRow, env.SwitchOf(ch.Enabled), i18n.Tf("启用 %s", ch.Name), func() {
 			id, on := ch.ID, !ch.Enabled
@@ -602,7 +602,7 @@ func (p *Page) chainGroupPanel(c *ui.Context, g model.ProxyGroup, ch model.Proxy
 					role = i18n.T("落地")
 				}
 				ui.Box(c).Padding(2, hopPad).Radius(env.RadiusFull).Background(k.Track).Shrink(1).Children(func() {
-					env.OneLine(c, env.Text(c, env.TextBody, h)).Tooltip(role + " · " + h)
+					env.NodeName(c, env.Text(c, env.TextBody, h)).Tooltip(role + " · " + h)
 				})
 			}
 		})

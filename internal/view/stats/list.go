@@ -285,9 +285,17 @@ func (p *Page) row(c *ui.Context, pal *routePalette, r row, first, last bool) {
 				names.Row().Gap(8).GapY(2).Wrap().AlignItems(ui.Baseline).Basis(120)
 			}
 			names.Children(func() {
+				// Of the exits either may be a node: a rule may name one.
+				fit := func(text string, color ui.Color) ui.Element {
+					el := env.OneLine(c, env.Highlight(c, text, q, color))
+					if dims[p.dim] == model.StatsProxy && env.NodeName(c, el).Truncated() {
+						el.Tooltip(text)
+					}
+					return el
+				}
 				name := func() ui.Element {
 					size, weight := env.TextStyle(c, env.TextBodyStrong)
-					return env.OneLine(c, env.Highlight(c, r.name, q, k.Text)).FontSize(size).FontWeight(weight).MinWidth(0)
+					return fit(r.name, k.Text).FontSize(size).FontWeight(weight).MinWidth(0)
 				}
 				if large {
 					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -299,7 +307,7 @@ func (p *Page) row(c *ui.Context, pal *routePalette, r row, first, last bool) {
 				}
 				if r.detail != "" && r.detail != r.name {
 					size, _ := env.TextStyle(c, env.TextCaption)
-					detail := env.OneLine(c, env.Highlight(c, r.detail, q, k.Muted)).FontSize(size).MinWidth(0)
+					detail := fit(r.detail, k.Muted).FontSize(size).MinWidth(0)
 					if !large {
 						detail.MaxWidthPercent(100)
 						if env.FormOf(c) == env.FormPhone && dims[p.dim] == model.StatsProcess {

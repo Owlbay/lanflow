@@ -98,7 +98,7 @@ func (p *Page) routeRow(c *ui.Context, rt route, node model.Proxy, name string) 
 		env.Tile(c, code)
 		ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				title := env.OneLine(c, env.Text(c, env.TextBodyStrong, name)).Shrink(1)
+				title := env.NodeName(c, env.Text(c, env.TextBodyStrong, name)).Shrink(1)
 				if name != rt.Node || title.Truncated() {
 					title.Tooltip(rt.Node)
 				}

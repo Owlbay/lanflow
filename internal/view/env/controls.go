@@ -122,7 +122,10 @@ func Button(c *ui.Context, b Btn) ui.Element {
 			drawIcon(c, b.Icon, icon)
 		}
 		if !b.IconOnly {
-			OneLine(c, Text(c, TextControl, b.Label)).Shrink(1).TextAlign(ui.Center)
+			label := OneLine(c, Text(c, TextControl, b.Label)).Shrink(1).TextAlign(ui.Center)
+			if b.Chevron { // what is chosen, as a node
+				NodeName(c, label)
+			}
 		}
 		if b.Chevron {
 			drawChevron(c)
