@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 )
@@ -48,6 +49,30 @@ func TestCacheNamesFollowLanguage(t *testing.T) {
 		tt.Frame()
 		if !tt.HasText(x.want) {
 			t.Fatalf("no %q: %q", x.want, tt.Texts())
+		}
+	}
+}
+
+// TestCacheRowOnPhone: a phone says the total alone, on one line, and as any
+// other that there is nothing to clean.
+func TestCacheRowOnPhone(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	items := []app.CacheItem{{Name: "图标", Bytes: 1 << 20}, {Name: "旧日志", Bytes: 5 << 20}}
+	for _, x := range []struct{ lang, brief, full, none string }{
+		{i18n.ZH, "共 6.0 MB", "图标 1.0 MB · 旧日志 5.0 MB · 共 6.0 MB", "没有可清理的缓存"},
+		{i18n.EN, "6.0 MB in total", "图标 1.0 MB · 旧日志 5.0 MB · 6.0 MB in total", "Nothing to clean"},
+	} {
+		i18n.SetLang(x.lang)
+		if got := cacheSummary(items, true); got != x.brief {
+			t.Errorf("on a phone %q, want %q", got, x.brief)
+		}
+		if got := cacheSummary(items, false); got != x.full {
+			t.Errorf("elsewhere %q, want %q", got, x.full)
+		}
+		for _, brief := range []bool{true, false} {
+			if got := cacheSummary(nil, brief); got != x.none {
+				t.Errorf("nothing, brief %v: %q, want %q", brief, got, x.none)
+			}
 		}
 	}
 }

@@ -84,7 +84,7 @@ func (p *Page) cacheRow(c *ui.Context) {
 	if !cs.loaded && !cs.busy {
 		p.loadCaches(api)
 	}
-	desc := cacheSummary(cs.items)
+	desc := cacheSummary(cs.items, env.FormOf(c) == env.FormPhone)
 	if cs.items == nil {
 		desc = i18n.T("正在读取…")
 	}
@@ -114,8 +114,9 @@ func (p *Page) cleanCaches(api cacheAPI) {
 }
 
 // cacheSummary is the row's description: each cache with a size, then
-// the total, e.g. 「图标 1.2 MB · 内核缓存 128.0 KB · 共 1.3 MB」.
-func cacheSummary(items []app.CacheItem) string {
+// the total, e.g. 「图标 1.2 MB · 内核缓存 128.0 KB · 共 1.3 MB」, or the total
+// alone, for a phone, where the caches would take several lines.
+func cacheSummary(items []app.CacheItem, brief bool) string {
 	var parts []string
 	var total int64
 	for _, it := range items {
@@ -127,6 +128,10 @@ func cacheSummary(items []app.CacheItem) string {
 	if total == 0 {
 		return i18n.T("没有可清理的缓存")
 	}
-	parts = append(parts, i18n.Tf("共 %s", env.FmtBytes(total)))
+	all := i18n.Tf("共 %s", env.FmtBytes(total))
+	if brief {
+		return all
+	}
+	parts = append(parts, all)
 	return strings.Join(parts, " · ")
 }

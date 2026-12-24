@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -73,6 +74,35 @@ func TestPhoneRulesSegments(t *testing.T) {
 		}
 		if !found || hasExact(tt, short) {
 			t.Errorf("%s: no whole %s among the segments: %q", name, long, tt.Texts())
+		}
+	}
+}
+
+// TestPhoneCacheRow: a phone's 缓存 says the total, on one line; a tablet's what
+// it is made of too.
+func TestPhoneCacheRow(t *testing.T) {
+	for _, lang := range []string{i18n.ZH, i18n.EN} {
+		inLang(t, lang)
+		total := i18n.Tf("共 %s", "6.3 MB")
+		for _, phone := range []bool{true, false} {
+			api, s, tt := newPhoneTest(t)
+			if phone {
+				tt.SetSize(360, 2400)
+			} else {
+				api, s, tt = newTabletTest(t, 820, 2400)
+			}
+			speak(t, api, lang)
+			s.navigate(env.Settings, "general")
+			settleFrames(tt)
+			var said []string
+			for _, text := range tt.Texts() {
+				if strings.HasSuffix(text, total) {
+					said = append(said, text)
+				}
+			}
+			if len(said) != 1 || (said[0] == total) != phone || strings.Contains(said[0], " · ") == phone {
+				t.Errorf("%s, phone %v: %q", lang, phone, said)
+			}
 		}
 	}
 }
