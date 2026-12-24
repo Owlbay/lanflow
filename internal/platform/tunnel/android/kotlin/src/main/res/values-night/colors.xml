@@ -6,16 +6,19 @@
     <color name="widget_pill_border">#FF2F3646</color>
     <color name="widget_mode_chip_bg">#FF1E3252</color>
     <color name="widget_text_primary">#FFF1F5F9</color>
-    <color name="widget_text_secondary">#FF94A3B8</color>
-    <color name="widget_accent">#FF60A5FA</color>
-    <color name="widget_status_running">#FF4ADE80</color>
-    <color name="widget_status_starting">#FF60A5FA</color>
-    <color name="widget_status_stopped">#FF94A3B8</color>
-    <color name="widget_status_error">#FFF87171</color>
+    <color name="widget_text_secondary">#FFA0A0A9</color>
+    <color name="widget_accent">#FF8AB0FF</color>
+    <color name="widget_status_running">#FF77DB9B</color>
+    <color name="widget_status_starting">#FF8AB0FF</color>
+    <color name="widget_status_stopped">#FFA0A0A9</color>
+    <color name="widget_status_error">#FFF79C9A</color>
     <color name="widget_btn_idle_bg">#FF272C38</color>
     <color name="widget_btn_idle_border">#FF373E4F</color>
     <color name="widget_btn_idle_icon">#FFCBD5E1</color>
+    <color name="widget_btn_running_bg">#FF1C7A3E</color>
+    <color name="widget_btn_starting_bg">#FF2F69F2</color>
+    <color name="widget_btn_error_bg">#FFCF3B3B</color>
     <color name="widget_btn_active_icon">#FFFFFFFF</color>
-    <color name="widget_speed_down">#FF60A5FA</color>
-    <color name="widget_speed_up">#FF4ADE80</color>
+    <color name="widget_speed_down">#FF8AB0FF</color>
+    <color name="widget_speed_up">#FFC9ADFF</color>
 </resources>
