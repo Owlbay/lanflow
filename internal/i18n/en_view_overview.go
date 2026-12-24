@@ -11,7 +11,8 @@ func init() {
 			"实测中…":       "Measuring…",
 			"查看经 %s 的连接": "Show connections via %s",
 			"%s（推测）":     "%s (guessed)",
-			"。拖动可旋转地球，滚轮缩放，双击复位": ". Drag to turn the globe, scroll to zoom, double-click to reset.",
+			"。拖动可旋转地球，滚轮缩放，双击复位":   ". Drag to turn the globe, scroll to zoom, double-click to reset.",
+			"。左右滑动可旋转地球，双指缩放，双击复位": ". Swipe left or right to turn the globe, pinch to zoom, double-tap to reset.",
 			"放大":   "Zoom in",
 			"缩小":   "Zoom out",
 			"复位视角": "Reset view",
@@ -28,7 +29,6 @@ func init() {
 			// internal/view/overview/exitmap_routes.go
 			"：从你所在的%s": ": from %s, where you are,",
 			"到%s":      " to %s",
-			"；目标国家：%s": "; destination countries: %s",
 
 			// internal/view/overview/page.go
 			"正在下载内核":           "Downloading Core",

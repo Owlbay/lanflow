@@ -2,6 +2,7 @@ package overview
 
 import (
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -154,7 +155,7 @@ func TestFitGlobeFramesPlaces(t *testing.T) {
 	for _, exits := range [][]model.Place{{tokyo}, {tokyo, {City: "香港", Lat: 22.3, Lon: 114.17}}, {la}, {tokyo, la}} {
 		for _, box := range [][2]float32{{480, 260}, {600, 500}, {900, 300}, {360, 420}} {
 			W, H := box[0], box[1]
-			f := fitGlobe(you, exits, nil, W, H)
+			f := fitGlobe(you, exits, W, H)
 			g := f.proj(0, 0, f.R*f.zoom)
 			if f.zoom > 1 && !near(float64(g.cy-g.R), math.Max(globeMargin, float64(H)/2-float64(g.R)), 0.01) {
 				t.Errorf("%v in %v: the horizon is %v down", exits, box, g.cy-g.R)
@@ -187,17 +188,16 @@ func TestFitGlobeFramesPlaces(t *testing.T) {
 		}
 	}
 	// A nearby exit is seen from closer than one across the Pacific.
-	close, far := fitGlobe(you, []model.Place{tokyo}, nil, 480, 260), fitGlobe(you, []model.Place{la}, nil, 480, 260)
+	close, far := fitGlobe(you, []model.Place{tokyo}, 480, 260), fitGlobe(you, []model.Place{la}, 480, 260)
 	if close.zoom <= far.zoom || !near(close.R*close.zoom, fitNear*480, 1) {
 		t.Errorf("zoom %v for 东京, %v for 洛杉矶", close.zoom, far.zoom)
 	}
 	if !(far.lon > 121.47 || far.lon < -118.24) {
 		t.Errorf("centre lon %v should lie between Shanghai and Los Angeles over the Pacific", far.lon)
 	}
-	// Exits on both sides of the globe: the whole sphere, leaning toward the
-	// destinations without pushing 「你」 out of the front.
+	// Exits on both sides of the globe: the whole sphere, 「你」 on the front.
 	antipode := model.Place{Lat: -31, Lon: -58}
-	whole := fitGlobe(you, []model.Place{antipode}, []model.Place{{Lat: 52.37, Lon: 4.9}}, 480, 260)
+	whole := fitGlobe(you, []model.Place{antipode}, 480, 260)
 	if whole.zoom != 1 || whole.R != 130-globeMargin {
 		t.Errorf("antipodes should show on the whole sphere: %+v", whole)
 	}
@@ -213,8 +213,8 @@ func TestZoom(t *testing.T) {
 	you := model.Place{City: "上海", Lat: 31.23, Lon: 121.47}
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	exits := []model.Place{{Lat: 35.68, Lon: 139.69}}
-	a := fitGlobe(you, exits, nil, 600, 500)
-	if alone := fitGlobe(you, nil, nil, 600, 500); !near(alone.R*alone.zoom, fitNear*600, 1) || !near(alone.lat, 31.23, 1e-9) || !near(alone.lon, 121.47, 1e-9) {
+	a := fitGlobe(you, exits, 600, 500)
+	if alone := fitGlobe(you, nil, 600, 500); !near(alone.R*alone.zoom, fitNear*600, 1) || !near(alone.lat, 31.23, 1e-9) || !near(alone.lon, 121.47, 1e-9) {
 		t.Errorf("with no exit you stand in the middle, as close as a near one: %+v", alone)
 	}
 	var v viewState
@@ -249,13 +249,13 @@ func TestZoom(t *testing.T) {
 	}
 	// A resize keeps how far the user went from the framing.
 	v.zoomBy(0.8)
-	small := fitGlobe(you, exits, nil, 500, 400)
+	small := fitGlobe(you, exits, 500, 400)
 	v.fit(small, now.Add(time.Second), false)
 	if !near(v.radius(), small.R*small.zoom*0.8, 1e-6) {
 		t.Errorf("after a resize the radius is %v, want %v", v.radius(), small.R*small.zoom*0.8)
 	}
 	// New routes frame afresh.
-	b := fitGlobe(you, []model.Place{{Lat: 34.05, Lon: -118.24}}, nil, 500, 400)
+	b := fitGlobe(you, []model.Place{{Lat: 34.05, Lon: -118.24}}, 500, 400)
 	v.fit(b, now.Add(2*time.Second), true)
 	if !near(v.radius(), b.R*b.zoom, 1e-9) {
 		t.Errorf("new routes should frame afresh: radius %v want %v", v.radius(), b.R*b.zoom)
@@ -268,7 +268,7 @@ func TestZoomAtKeepsPointer(t *testing.T) {
 	you := model.Place{City: "上海", Lat: 31.23, Lon: 121.47}
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	var v viewState
-	a := fitGlobe(you, []model.Place{{Lat: 35.68, Lon: 139.69}}, nil, 600, 400)
+	a := fitGlobe(you, []model.Place{{Lat: 35.68, Lon: 139.69}}, 600, 400)
 	v.fit(a, now, false)
 	v.zoomTo(1.5)
 	px, py := float32(380), float32(150) // up and right of the centre
@@ -328,12 +328,8 @@ func TestWheelZoomsInWindow(t *testing.T) {
 	tt.ClickAt(mid[0], mid[1])
 	tt.ClickAt(mid[0], mid[1])
 	tt.Frame()
-	// Let the glide finish; the framing itself may move a little, and
-	// glide again, as the destination countries are recomputed meanwhile.
-	for i := 0; i < 6 && (i == 0 || !p.view.start.IsZero()); i++ {
-		tt.Advance(glideDur + 100*time.Millisecond)
-		tt.Frame()
-	}
+	tt.Advance(glideDur + 100*time.Millisecond)
+	tt.Frame()
 	if !near(p.view.zoomFactor(), p.view.target.zoom, 1e-6) || p.view.target.zoom <= 1 {
 		t.Errorf("a double click should reset the zoom to the framing: %v vs %v", p.view.zoomFactor(), p.view.target.zoom)
 	}
@@ -345,11 +341,11 @@ func TestViewGlide(t *testing.T) {
 	you := model.Place{City: "上海", Lat: 31.23, Lon: 121.47}
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	var v viewState
-	a := fitGlobe(you, []model.Place{{Lat: 35.68, Lon: 139.69}}, nil, 480, 150)
+	a := fitGlobe(you, []model.Place{{Lat: 35.68, Lon: 139.69}}, 480, 150)
 	if f, moving := v.fit(a, now, false); moving || f != a {
 		t.Fatalf("first fit should jump")
 	}
-	b := fitGlobe(you, []model.Place{{Lat: 34.05, Lon: -118.24}}, nil, 480, 150)
+	b := fitGlobe(you, []model.Place{{Lat: 34.05, Lon: -118.24}}, 480, 150)
 	v.fit(b, now.Add(time.Second), false)
 	f, moving := v.fit(b, now.Add(time.Second+glideDur/2), false)
 	if !moving || f.R != a.R {
@@ -361,7 +357,7 @@ func TestViewGlide(t *testing.T) {
 	if f, moving := v.fit(b, now.Add(time.Second+glideDur), false); moving || f != b {
 		t.Errorf("after the glide the view should be the target, got %+v", f)
 	}
-	c := fitGlobe(you, []model.Place{{Lat: 34.05, Lon: -118.24}}, nil, 600, 150)
+	c := fitGlobe(you, []model.Place{{Lat: 34.05, Lon: -118.24}}, 600, 150)
 	if f, moving := v.fit(c, now.Add(2*time.Second), false); moving || f != c {
 		t.Errorf("resize should jump")
 	}
@@ -377,7 +373,7 @@ func TestDragRotatesGlobe(t *testing.T) {
 	you := model.Place{City: "上海", Lat: 31.23, Lon: 121.47}
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	var v viewState
-	a := fitGlobe(you, []model.Place{{Lat: 35.68, Lon: 139.69}}, nil, 480, 150)
+	a := fitGlobe(you, []model.Place{{Lat: 35.68, Lon: 139.69}}, 480, 150)
 	v.fit(a, now, false)
 	yx, yy, _ := v.proj(0, 0).project(placeVec(you))
 	v.drag(40, 0)
@@ -507,6 +503,105 @@ func TestDragInWindowRotatesAndDoesNotClick(t *testing.T) {
 	tt.Frame()
 	if p.view.cur.lat != turned.lat {
 		t.Errorf("refit moved the globe: %+v -> %+v", turned, p.view.cur)
+	}
+}
+
+// TestSwipeKeepsItsWay: a finger the toolkit leaves to the map turns the globe
+// by what it goes across until it lifts, also when it then goes down. The globe
+// does not jump as the finger gets past the slop.
+func TestSwipeKeepsItsWay(t *testing.T) {
+	var v viewState
+	sum := func(moves ...[2]float32) (turned float32) {
+		for _, m := range moves {
+			turned += v.across(m[0], m[1])
+		}
+		v.letGo()
+		return turned
+	}
+	for _, tc := range []struct {
+		what  string
+		moves [][2]float32
+		want  float32
+	}{
+		{"a tap that wavers", [][2]float32{{3, 2}, {-2, 1}}, 0},
+		{"across", [][2]float32{{5, 0}, {5, 0}, {20, 3}}, 20},
+		{"across, then down", [][2]float32{{10, 0}, {2, 80}, {-6, 40}}, -4},
+		// Two moves in one frame, the first of which gave the map the finger.
+		{"across, and further down by the next frame", [][2]float32{{9 + 3, 2 + 30}, {20, 5}}, 20},
+	} {
+		if got := sum(tc.moves...); got != tc.want {
+			t.Errorf("%s: turns by %v, want %v", tc.what, got, tc.want)
+		}
+	}
+}
+
+// TestFingersOnMap: beside swiping, a finger flicks the globe round, taps a
+// line to see its connections, and two pinch; a double tap brings the framing
+// back.
+func TestFingersOnMap(t *testing.T) {
+	p, api, r, view := exitsPage(env.FormPhone)
+	api.started = time.Time{} // no dots
+	tt := ui.NewTester(view, 390, 500)
+	tt.Frame()
+	framed, radius := p.view.cur, p.view.radius()
+	line := p.hits[0].pts[arcSamples/2]
+	x, y := line[0], line[1]
+
+	tt.FingerDown(x, y)
+	tt.Advance(50 * time.Millisecond)
+	tt.FingerUp(x, y)
+	tt.Frame()
+	if !slices.Equal(r.nav, []string{"conns:节点选择"}) {
+		t.Errorf("a tap on the line opened %v", r.nav)
+	}
+
+	tt.FingerDown(x, y)
+	for i := range 5 {
+		tt.Advance(16 * time.Millisecond)
+		tt.FingerMove(x-float32(i+1)*20, y+float32(i+1)*8)
+		tt.Frame()
+	}
+	tt.FingerUp(x-100, y+40)
+	at := p.view.cur
+	tt.Advance(100 * time.Millisecond)
+	tt.Frame()
+	if at.lon <= framed.lon || p.view.cur.lon <= at.lon || p.view.cur.lat != framed.lat {
+		t.Errorf("flicked across: from %v,%v by %v to %v,%v", framed.lat, framed.lon, at.lon, p.view.cur.lat, p.view.cur.lon)
+	}
+	if len(r.nav) != 1 {
+		t.Errorf("a flick opened %v", r.nav)
+	}
+
+	// Up or down it leaves the globe alone, though this page has nothing to
+	// scroll, and also when it rested on the map before.
+	tt.Advance(5 * time.Second) // the flick is over
+	turned := p.view.cur
+	for _, rest := range []time.Duration{0, 300 * time.Millisecond} {
+		tt.FingerDown(x, y)
+		tt.Advance(rest)
+		for i := range 5 {
+			tt.Advance(16 * time.Millisecond)
+			tt.FingerMove(x-float32(i+1)*6, y+float32(i+1)*20)
+		}
+		tt.FingerUp(x-30, y+100)
+		tt.Advance(100 * time.Millisecond)
+		if p.view.cur != turned {
+			t.Errorf("down after %v: from %+v to %+v", rest, turned, p.view.cur)
+		}
+	}
+
+	tt.Pinch(x, y, 0.8)
+	tt.Frame()
+	if !near(p.view.radius(), radius*0.8, 0.01) {
+		t.Errorf("a pinch went from a radius of %v to %v", radius, p.view.radius())
+	}
+	x, y = p.hitOrigin[0]+20, p.hitOrigin[1]+20 // clear of the lines
+	tt.ClickAt(x, y)
+	tt.ClickAt(x, y)
+	tt.Advance(glideDur + 100*time.Millisecond)
+	tt.Frame()
+	if p.view.cur != framed || !near(p.view.radius(), radius, 0.01) {
+		t.Errorf("a double tap went to %+v, want %+v", p.view.cur, framed)
 	}
 }
 

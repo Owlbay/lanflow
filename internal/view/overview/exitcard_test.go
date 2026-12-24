@@ -1,6 +1,7 @@
 package overview
 
 import (
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -30,6 +31,7 @@ type mapAPI struct {
 	mode    model.Mode
 	started time.Time
 	exits   []model.ExitRoute
+	groups  []model.ProxyGroup // the fake's when nil
 }
 
 func (a *mapAPI) Status() model.Status {
@@ -45,8 +47,13 @@ func (a *mapAPI) ExitRoutes() []model.ExitRoute {
 	return slices.Clone(a.exits)
 }
 
-// Connections leaves the destination countries out.
-func (a *mapAPI) Connections() []model.Connection { return nil }
+func (a *mapAPI) Proxies() model.ProxySnapshot {
+	px := a.API.Proxies()
+	if a.groups != nil {
+		px.Groups = a.groups
+	}
+	return px
+}
 
 func measured(group, node string, at model.Place, main bool) model.ExitRoute {
 	return model.ExitRoute{Group: group, Node: node, Main: main, Connections: 3, Speed: 240 << 10,
@@ -177,6 +184,121 @@ func TestFlowOfGroupsSharingAnExit(t *testing.T) {
 			t.Errorf("%s: dots to %q, want %q", step.what, runs, step.runs)
 		}
 	}
+}
+
+// TestFlowOncePerMinute: a group that changes its exit on its own, as a load
+// balancer does, sends a dot to a new one at most once a minute, while the lines
+// always lead to the exits in use; one the user changes always does, and so does
+// a new connection.
+func TestFlowOncePerMinute(t *testing.T) {
+	const main, auto, media = "节点选择", "自动选择", "流媒体"
+	p, api, _, view := exitsPage(env.FormDesktop)
+	api.groups = []model.ProxyGroup{
+		{Name: main, Type: model.GroupSelect, Now: auto},
+		{Name: auto, Type: model.GroupURLTest, Now: "东京 01"},
+		{Name: media, Type: model.GroupLoadBalance},
+	}
+	api.exits = []model.ExitRoute{measured(main, "东京 01", atTokyo, true), measured(media, "香港 01", atHongKong, false)}
+	tt := ui.NewTester(view, 492, 480)
+	tt.Frame()
+	last := tt.Now()    // when the last dots left
+	at := func(s int) { // so many seconds later
+		t.Helper()
+		tt.Advance(last.Add(time.Duration(s) * time.Second).Sub(tt.Now()))
+		if tt.FramePending() {
+			t.Fatalf("the map moves %d s after the last dots left", s)
+		}
+	}
+	// frame shows the exits and returns the nodes a dot has left for.
+	frame := func() (dots []string) {
+		t.Helper()
+		tt.Frame()
+		tt.Advance(glideDur + 100*time.Millisecond) // for the marker to arrive
+		rs := p.routes(time.Time{})
+		for i, r := range rs {
+			if _, ok := p.view.runs.run(r, tt.Now()); ok {
+				dots = append(dots, r.Node)
+			}
+			if f := p.flows[r.Group]; p.hits[i].group != r.Group || f.at != *r.place {
+				t.Errorf("the line of %s leads to %+v, want %+v", r.Group, f.at, *r.place)
+			}
+		}
+		if tt.FramePending() != (dots != nil) {
+			t.Errorf("dots to %q, moving %v", dots, tt.FramePending())
+		}
+		return dots
+	}
+	check := func(what string, want ...string) {
+		t.Helper()
+		now := tt.Now()
+		if got := frame(); !slices.Equal(got, want) {
+			t.Errorf("%s: dots to %q, want %q", what, got, want)
+		}
+		if want != nil {
+			last = now
+		}
+	}
+
+	at(10)
+	api.groups[1].Now = "东京 02"
+	api.exits[0] = measured(main, "东京 02", atTokyo, true)
+	api.exits[1] = measured(media, "新加坡 01", atHongKong, false)
+	check("both change on their own after 10 s")
+	at(59)
+	api.exits[1] = measured(media, "洛杉矶 01", atLA, false)
+	check("and one again after 59 s")
+	at(61)
+	api.exits[1] = measured(media, "香港 02", atHongKong, false)
+	check("and after a minute", "香港 02")
+	at(30)
+	api.exits[1] = measured(media, "香港 03", atHongKong, false)
+	check("half a minute after its dot")
+
+	// The user picks a node; the exit follows with the next request.
+	at(35)
+	api.groups[0].Now = "东京 05"
+	check("picked, not in use yet")
+	at(40)
+	api.exits[0] = measured(main, "东京 05", atTokyo, true)
+	check("the user's node", "东京 05")
+	at(10)
+	api.groups[0].Now = "东京 06"
+	api.exits[0] = measured(main, "东京 06", atTokyo, true)
+	check("another one right after", "东京 06")
+	at(10)
+	api.groups[0].Now = auto
+	api.exits[0] = measured(main, "东京 02", atTokyo, true)
+	check("back to the automatic group", "东京 02")
+	at(10)
+	api.groups[1].Fixed, api.groups[1].Now = "东京 07", "东京 07"
+	api.exits[0] = measured(main, "东京 07", atTokyo, true)
+	check("a node fixed in it", "东京 07")
+	at(10)
+	api.groups[1].Now = "东京 08"
+	api.exits[0] = measured(main, "东京 08", atTokyo, true)
+	check("which it leaves on its own")
+
+	// A group has no route while it has no connections.
+	api.exits[1] = measured(media, "洛杉矶 02", atLA, false)
+	check("a load balancer more than a minute after its dot", "洛杉矶 02")
+	for i, s := range []int{10, 30, 50} {
+		at(s)
+		with := api.exits
+		api.exits = with[:1]
+		check("its last connection ends")
+		api.exits = with
+		api.exits[1] = measured(media, fmt.Sprintf("香港 1%d", i), atHongKong, false)
+		check("a new one through another node")
+		api.exits[1] = measured(media, fmt.Sprintf("洛杉矶 1%d", i), atLA, false)
+		check("and the next, less than a minute after its dot")
+	}
+	at(61)
+	api.exits[1] = measured(media, "香港 03", atHongKong, false)
+	check("and a minute after it", "香港 03")
+
+	at(20)
+	api.started = api.started.Add(time.Hour)
+	check("connected again", "东京 08", "香港 03")
 }
 
 // TestNoDotsForAnOldConnection: the map of a connection that has been up for

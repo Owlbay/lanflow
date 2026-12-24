@@ -52,6 +52,10 @@ const (
 	inertiaMax  = 240.0
 	// dragSlop is how far a press may move and still count as a click.
 	dragSlop = 4.0
+	// swipeSlop is how far a finger moves before it turns the globe: just past
+	// the toolkit's touch slop of 8, by which it has taken the finger from the
+	// map if it scrolls the page (leaveScrolling).
+	swipeSlop = 8.5
 )
 
 // vec3 is a point in the globe's frame: x toward (0°N, 0°E), y toward
@@ -258,22 +262,21 @@ func (f globeFit) key() fitKey {
 // fitMemo keeps the last fitGlobe, which only changes with its inputs:
 // the places and the box, not the frame.
 type fitMemo struct {
-	you          model.Place
-	exits, dests []model.Place
-	W, H         float32
-	out          globeFit
-	ok           bool
+	you   model.Place
+	exits []model.Place
+	W, H  float32
+	out   globeFit
+	ok    bool
 }
 
 // fit is fitGlobe, computed again only when an input changed.
-func (m *fitMemo) fit(you model.Place, exits, dests []model.Place, W, H float32) globeFit {
-	if m.ok && m.you == you && m.W == W && m.H == H && slices.Equal(m.exits, exits) && slices.Equal(m.dests, dests) {
+func (m *fitMemo) fit(you model.Place, exits []model.Place, W, H float32) globeFit {
+	if m.ok && m.you == you && m.W == W && m.H == H && slices.Equal(m.exits, exits) {
 		return m.out
 	}
-	m.out = fitGlobe(you, exits, dests, W, H)
+	m.out = fitGlobe(you, exits, W, H)
 	m.you, m.W, m.H, m.ok = you, W, H, true
 	m.exits = append(m.exits[:0], exits...)
-	m.dests = append(m.dests[:0], dests...)
 	return m.out
 }
 
@@ -286,9 +289,7 @@ func globeRadius(W, H float32) float64 {
 // of the map, the horizon above them. With no exit 「你」 stands at the view's
 // point. Places too far apart to be seen from one side, as antipodes, show on
 // the whole sphere, turned to their spherical mean (you counting double).
-// Destination countries never drive the framing: one may lie behind the
-// globe, its dashed line still points the way, and a drag brings it round.
-func fitGlobe(you model.Place, exits, dests []model.Place, W, H float32) globeFit {
+func fitGlobe(you model.Place, exits []model.Place, W, H float32) globeFit {
 	yv := placeVec(you)
 	pts := []vec3{yv}
 	sum := yv.scale(2)
@@ -310,7 +311,7 @@ func fitGlobe(you model.Place, exits, dests []model.Place, W, H float32) globeFi
 			return g
 		}
 	}
-	return f.leaning(dests)
+	return f
 }
 
 // framing turns f so that the middle of pts, 「你」 first, is at the view's
@@ -350,22 +351,6 @@ func (f globeFit) framing(pts []vec3, r float64) (globeFit, bool) {
 	}
 }
 
-// leaning turns a whole-sphere framing a little toward the destination
-// countries (half the weight of an exit), so that the globe leans their
-// way.
-func (f globeFit) leaning(dests []model.Place) globeFit {
-	if len(dests) == 0 {
-		return f
-	}
-	sum := unitVec(f.lat, f.lon).scale(3)
-	for _, p := range dests {
-		sum = sum.add(placeVec(p).scale(0.5))
-	}
-	lat, lon := sum.unit().latLon()
-	f.lat, f.lon = clamp(lat, -maxLat, maxLat), lon
-	return f
-}
-
 func lerpFit(a, b globeFit, k float64) globeFit {
 	l := func(x, y float64) float64 { return x + (y-x)*k }
 	return globeFit{lat: l(a.lat, b.lat), lon: normLon(l(a.lon, unwrap(b.lon, a.lon))), R: l(a.R, b.R), W: b.W, H: b.H, zoom: b.zoom}
@@ -385,9 +370,13 @@ type viewState struct {
 
 	zoom     float64 // the user's zoom, 1 (the whole sphere) to maxZoom
 	dragDist float32 // how far the press moved
-	vLat     float64 // inertia, degrees a second
-	vLon     float64
-	tick     time.Time // the last inertia step
+	// How far a finger is from where it landed, and whether it got past
+	// swipeSlop and turns the globe (across).
+	swipeX, swipeY float32
+	swiping        bool
+	vLat           float64 // inertia, degrees a second
+	vLon           float64
+	tick           time.Time // the last inertia step
 
 	runs flowRuns // when the dots last left 「你」
 	lit  string   // the route whose row the pointer or a finger is on, "" for none
@@ -509,6 +498,24 @@ func (v *viewState) turnRate() (lat, lon float64) {
 	k := 180 / math.Pi / R
 	return k / math.Sqrt(1-tilt*tilt), k / math.Cos(v.cur.lat*math.Pi/180)
 }
+
+// across takes a move of a finger that holds the map and returns how much of it
+// turns the globe: what goes across, once it is past the slop and until it lifts
+// (letGo). Which way the finger set out is not judged here again: one that went
+// up or down holds the map no more (leaveScrolling), and a quick one that stopped
+// the page's fling may be given to the map as it sets out across and be further
+// down than across by the next frame.
+func (v *viewState) across(dx, dy float32) float32 {
+	if v.swiping {
+		return dx
+	}
+	v.swipeX, v.swipeY = v.swipeX+dx, v.swipeY+dy
+	v.swiping = math.Hypot(float64(v.swipeX), float64(v.swipeY)) >= swipeSlop
+	return 0 // so that the globe does not jump as the finger gets past the slop
+}
+
+// letGo forgets the press that is over.
+func (v *viewState) letGo() { v.dragDist, v.swipeX, v.swipeY, v.swiping = 0, 0, 0, false }
 
 // drag turns the globe under a pointer that moved dx, dy DIPs.
 func (v *viewState) drag(dx, dy float32) {

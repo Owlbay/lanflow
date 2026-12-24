@@ -14,9 +14,6 @@ import (
 // other. They draw with the buffers of globeBuffers, reused frame after frame.
 
 const (
-	// destSamples is how finely a destination line is sampled; the request
-	// arcs use arcSamples.
-	destSamples = 24
 	// An arc rises above the surface, in radii, arcLiftSlope times the angle
 	// it spans, less the farther it goes (arcLiftBend), and arcLiftStack more
 	// for each further route to the same city: just enough for the arcs to
@@ -38,19 +35,17 @@ type globeBuffers struct {
 	// clip is the card the map draws in, grown by a few DIPs: strokes
 	// keep to it (visibleCircle, arc.stroke), so that the mask of a path
 	// on a globe zoomed in past the card is no larger than the card.
-	clip     ui.Rect
-	line     [][2]float32
-	cut      [][2]float32 // addClosed's
-	labels   []ui.Rect
-	destArcs []arc // one cached arc per destination country drawn this frame
+	clip   ui.Rect
+	line   [][2]float32
+	cut    [][2]float32 // addClosed's
+	labels []ui.Rect
 
 	// What drawMap gathers each frame, emptied and refilled.
-	fit, fitDests []model.Place
-	fitMemo       fitMemo
-	exits         []exitDraw
-	seen          map[string]int
-	cities        map[string]bool
-	destMarks     []destMark
+	fit     []model.Place
+	fitMemo fitMemo
+	exits   []exitDraw
+	seen    map[string]int
+	cities  map[string]bool
 
 	// Cached label strings and measured sizes across 60 fps frames.
 	youLabelKey youLabelKey
@@ -77,8 +72,7 @@ type labelExtent struct{ w, h float32 }
 
 // reset empties the per-frame gatherings, keeping their memory.
 func (b *globeBuffers) reset() {
-	b.fit, b.fitDests, b.exits = b.fit[:0], b.fitDests[:0], b.exits[:0]
-	b.destMarks, b.labels = b.destMarks[:0], b.labels[:0]
+	b.fit, b.exits, b.labels = b.fit[:0], b.exits[:0], b.labels[:0]
 	if b.seen == nil {
 		b.seen, b.cities = map[string]int{}, map[string]bool{}
 	}
@@ -93,13 +87,10 @@ func (b *globeBuffers) release() {
 	b.line = nil
 	b.cut = nil
 	b.labels = nil
-	b.destArcs = nil
 	b.fit = nil
-	b.fitDests = nil
 	b.exits = nil
 	b.seen = nil
 	b.cities = nil
-	b.destMarks = nil
 	b.youLabelKey = youLabelKey{}
 	b.youLabel = ""
 	b.youLabelOK = false
@@ -144,12 +135,6 @@ func (b *globeBuffers) measureLabel(pt *ui.Painter, span ui.Span) (w, h float32)
 	return w, h
 }
 
-// destMark is a destination country's marker on the screen.
-type destMark struct {
-	x, y, vis float32
-	city      string
-}
-
 // arc is a great circle from one place to another, lifted above the
 // surface and sampled to the screen: pts holds the samples (hidden ones
 // are NaN, which breaks a polyline), vis how visible each is, cum the
@@ -163,15 +148,12 @@ type arcKey struct {
 }
 
 type arc struct {
-	pts      [][2]float32
-	vis      []float32
-	cum      []float32
-	length   float32
-	key      arcKey
-	valid    bool
-	dashes   [][2]float32 // cached dashed polyline with hidden (NaN) breaks
-	dashClip ui.Rect      // clip rect dashes was built for
-	dashOK   bool
+	pts    [][2]float32
+	vis    []float32
+	cum    []float32
+	length float32
+	key    arcKey
+	valid  bool
 }
 
 // build samples the arc from a to b (unit vectors) with n segments,
@@ -183,7 +165,7 @@ func (a *arc) build(g globeProj, from, to vec3, lift float64, n int) {
 	if a.valid && a.key == k {
 		return
 	}
-	a.key, a.valid, a.dashOK = k, true, false
+	a.key, a.valid = k, true
 	a.pts = grow(a.pts, n+1)
 	a.vis = grow(a.vis, n+1)
 	a.cum = grow(a.cum, n+1)
@@ -308,9 +290,6 @@ func (a *arc) stroke(pt *ui.Painter, b *globeBuffers, width float32, col ui.Colo
 	})
 }
 
-// Dashes of a destination line, in DIPs.
-const dashOn, dashOff = 3.0, 3.0
-
 // sampleAt interpolates the point at distance s along segment i of the arc.
 func (a *arc) sampleAt(i int, s float32) [2]float32 {
 	p0, p1 := a.pts[i-1], a.pts[i]
@@ -320,61 +299,6 @@ func (a *arc) sampleAt(i int, s float32) [2]float32 {
 		t = (s - a.cum[i-1]) / l
 	}
 	return [2]float32{p0[0] + (p1[0]-p0[0])*t, p0[1] + (p1[1]-p0[1])*t}
-}
-
-// buildDashes builds (or returns the cached) dashed polyline for the arc:
-// visible dashes within clip, separated by hidden (NaN) breakpoints so
-// all dashes draw in one StrokePolyline call. Rebuilt only when the arc
-// geometry or clip rect changed.
-func (a *arc) buildDashes(clip ui.Rect) [][2]float32 {
-	if a.dashOK && a.dashClip == clip {
-		return a.dashes
-	}
-	a.dashClip, a.dashOK = clip, true
-	a.dashes = a.dashes[:0]
-	n := len(a.pts) - 1
-	if n < 1 || a.length <= 0 {
-		return a.dashes
-	}
-	hasClip := clip.W > 0 && clip.H > 0
-	i := 1
-	for s := float32(0); s < a.length; s += dashOn + dashOff {
-		e := min(s+dashOn, a.length)
-		for i < n && a.cum[i] < s {
-			i++
-		}
-		j := i
-		for j < n && a.cum[j] < e {
-			j++
-		}
-		// Both ends of the dash on the visible side; a dash across a
-		// sample that is hidden is left out with it.
-		if a.vis[i-1] <= 0 || a.vis[i] <= 0 || a.vis[j-1] <= 0 || a.vis[j] <= 0 {
-			continue
-		}
-		p0, p1 := a.sampleAt(i, s), a.sampleAt(j, e)
-		if hasClip && !inRect(clip, p0) && !inRect(clip, p1) {
-			continue
-		}
-		if len(a.dashes) > 0 {
-			a.dashes = append(a.dashes, hidden)
-		}
-		a.dashes = append(a.dashes, p0, p1)
-	}
-	return a.dashes
-}
-
-// dashed draws the arc as a thin dashed line in one StrokePolyline call,
-// hidden parts and dashes outside b.clip left out. Callers pass an opaque
-// colour pre-blended over the globe's ground via over (see globe_ground.go)
-// so MyGo hits the GPU fast path for every segment instead of falling back
-// to CPU coverage-mask rasterization.
-func (a *arc) dashed(pt *ui.Painter, b *globeBuffers, width float32, col ui.Color) {
-	pts := a.buildDashes(b.clip)
-	if len(pts) < 2 {
-		return
-	}
-	pt.StrokePolyline(pts, width, col)
 }
 
 // graticuleLines are the meridians and parallels every 10°, as unit vectors.
@@ -431,9 +355,8 @@ func graticule(pt *ui.Painter, b *globeBuffers, g globeProj, view ui.Rect, col u
 // placeLabel draws a label by the mark at (x, y): below it, else to its
 // right, its left or above, wherever it stays inside r and clear of the labels
 // and marks placed before it this frame. A label that fits nowhere is drawn
-// below when must is set, and skipped otherwise. It returns whether the label
-// was drawn.
-func placeLabel(pt *ui.Painter, b *globeBuffers, r ui.Rect, x, y, gap float32, span ui.Span, must bool) bool {
+// below.
+func placeLabel(pt *ui.Painter, b *globeBuffers, r ui.Rect, x, y, gap float32, span ui.Span) {
 	w, h := b.measureLabel(pt, span)
 	cands := [4]ui.Rect{
 		{X: x - w/2, Y: y + gap, W: w, H: h},
@@ -450,15 +373,11 @@ func placeLabel(pt *ui.Painter, b *globeBuffers, r ui.Rect, x, y, gap float32, s
 		}
 	}
 	if at < 0 {
-		if !must {
-			return false
-		}
 		at = 0
 		cands[0].X = max(inner.X, min(cands[0].X, inner.X+inner.W-w))
 	}
 	b.labels = append(b.labels, cands[at])
 	pt.RichText(cands[at].X, cands[at].Y, 0, span)
-	return true
 }
 
 // reserve keeps a mark's box clear of labels.

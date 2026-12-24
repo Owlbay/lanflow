@@ -39,10 +39,10 @@ func testEnv(f *fake.Fake) (*env.Env, *rec) {
 	return e, r
 }
 
-// TestMapDrawsRoutesAndDestinations renders the overview over the fake API
-// and checks the map produced clickable arcs and destination countries,
-// and that clicking an arc opens the connections page filtered to its route.
-func TestMapDrawsRoutesAndDestinations(t *testing.T) {
+// TestMapDrawsRoutes renders the overview over the fake API and checks the map
+// produced clickable arcs, and that clicking an arc opens the connections page
+// filtered to its route.
+func TestMapDrawsRoutes(t *testing.T) {
 	f := fake.NewInstant()
 	e, r := testEnv(f)
 	p := New(e)
@@ -58,19 +58,8 @@ func TestMapDrawsRoutesAndDestinations(t *testing.T) {
 	if !groups["节点选择"] {
 		t.Errorf("main route not drawn: %v", groups)
 	}
-	ds := p.dests.lists["节点选择"]
-	if len(ds) == 0 {
-		t.Fatalf("no destination countries for 节点选择: %+v", p.dests.lists)
-	}
-	countries := map[string]int{}
-	for _, d := range ds {
-		countries[d.place.Country] = d.conns
-	}
-	if countries["US"] == 0 || countries["NL"] == 0 {
-		t.Errorf("expected US and NL destinations, got %v", countries)
-	}
 	you, _ := p.youPlace()
-	if got := mapDescription(you, p.routes(time.Time{}), p.dests.lists); got != "出口地图：从你所在的上海到东京、香港；目标国家：美国、荷兰" {
+	if got := mapDescription(you, p.routes(time.Time{})); got != "出口地图：从你所在的上海到东京、香港" {
 		t.Errorf("map description: %q", got)
 	}
 
