@@ -263,3 +263,27 @@ func TestKernelGroupUntitled(t *testing.T) {
 	}
 	t.Error("日志级别 is not in the search")
 }
+
+// TestSearchFindsGeoDatabases: a geo database is found by its name, on a
+// computer and on a phone, and opens at its row.
+func TestSearchFindsGeoDatabases(t *testing.T) {
+	for _, form := range []env.Form{env.FormDesktop, env.FormPhone} {
+		for query, want := range map[string]string{"asn": "ASN 数据库", "geoip": "GeoIP 数据库", "geosite": "GeoSite 数据库", "mmdb": "MMDB 数据库"} {
+			e, _ := testEnv(fake.NewInstant())
+			e.Mobile, e.Phone = form != env.FormDesktop, form == env.FormPhone
+			p := New(e)
+			p.query = query
+			tt := ui.NewTester(envtest.Themed(form, p.View), 1000, 1400)
+			tt.Frame()
+			if err := tt.Click(want); err != nil {
+				t.Errorf("form %v: %s finds %q", form, query, tt.Texts())
+				continue
+			}
+			tt.Frame()
+			tt.Frame()
+			if p.Tab() != "kernel" || p.finding() || !tt.HasText(want) || env.RevealPending() != "" {
+				t.Errorf("form %v: %s opens %s, %q pending", form, query, p.Tab(), env.RevealPending())
+			}
+		}
+	}
+}

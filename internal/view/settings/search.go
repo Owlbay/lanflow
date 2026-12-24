@@ -222,6 +222,10 @@ var searchSections = []searchSection{
 		{label: "日志级别", keywords: "log-level"},
 	}, everywhere},
 	{tabKernel, "外部资源", []searchRow{
+		{label: "GeoIP 数据库", keywords: "geox-url"},
+		{label: "GeoSite 数据库", keywords: "geox-url"},
+		{label: "MMDB 数据库", keywords: "geox-url"},
+		{label: "ASN 数据库", keywords: "geox-url"},
 		{label: "GEOIP 规则使用", keywords: "geodata-mode mmdb dat"},
 		{label: "自动更新", keywords: "geo-auto-update"},
 		{label: "上次更新", keywords: "geoip geosite"},

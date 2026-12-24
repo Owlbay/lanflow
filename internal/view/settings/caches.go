@@ -27,7 +27,8 @@ type cacheAPI interface {
 // page is left) and again after a cleaning; there is no polling.
 type cacheState struct {
 	items   []app.CacheItem
-	loaded  bool // items are as of this showing of the row
+	lang    string // that their names are in
+	loaded  bool   // items are as of this showing of the row
 	loading bool
 	busy    bool // 清理缓存 runs
 }
@@ -39,6 +40,7 @@ func (p *Page) loadCaches(api cacheAPI) {
 		return
 	}
 	cs.loading = true
+	lang := i18n.Lang()
 	var items []app.CacheItem
 	p.e.Then(func() error {
 		items = api.CacheUsage()
@@ -47,7 +49,7 @@ func (p *Page) loadCaches(api cacheAPI) {
 		}
 		return nil
 	}, func(error) {
-		cs.items, cs.loaded, cs.loading = items, true, false
+		cs.items, cs.lang, cs.loaded, cs.loading = items, lang, true, false
 	})
 }
 
@@ -76,6 +78,9 @@ func (p *Page) cacheRow(c *ui.Context) {
 	}
 	e := p.e
 	cs := &p.caches
+	if cs.lang != i18n.Lang() {
+		cs.items, cs.loaded = nil, false
+	}
 	if !cs.loaded && !cs.busy {
 		p.loadCaches(api)
 	}
