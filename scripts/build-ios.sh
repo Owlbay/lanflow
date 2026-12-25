@@ -187,6 +187,13 @@ for want in AppIcon LaunchBackground; do
 		{ echo "error: $APP/Assets.car has no $want" >&2; exit 1; }
 done
 
+# Why the system says Lanflow asks, in each language: MyGo takes no .lproj for
+# iOS (mygo.json has the English).
+for lproj in resources/darwin/*.lproj; do
+	mkdir -p "$APP/$(basename "$lproj")"
+	grep '^"NSLocalNetworkUsageDescription"' "$lproj/InfoPlist.strings" >"$APP/$(basename "$lproj")/InfoPlist.strings"
+done
+
 # --- 5. signing: the extension first, then the app around it ----------------
 echo "==> signing"
 if [ "$MODE" = simulator ]; then
