@@ -8,7 +8,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -102,7 +101,7 @@ func runService(args split.Args) {
 			split.AllowForeground(0)
 			mygo.App.Quit()
 		},
-		Settings: func(set model.Settings) { queueAutostart(exe, set.OpenAtLogin, set.RunAsAdmin) },
+		Settings: func(set model.Settings) { queueAutostart(exe, set.OpenAtLogin) },
 	})
 	box.OnNew = bg.SystemNotice
 	offNotices := api.OnChange(func(t app.Topic) {
@@ -518,7 +517,7 @@ func runWindow(args split.Args) {
 		}
 	}
 	var needsReplace func(int) bool
-	if runtime.GOOS == "windows" && isElevated() {
+	if runtime.GOOS == "windows" && split.IsElevated() {
 		needsReplace = func(pid int) bool {
 			elev, err := split.ProcessElevated(pid)
 			return err == nil && !elev
@@ -599,7 +598,6 @@ func runWindow(args split.Args) {
 		Mac:         runtime.GOOS == "darwin",
 		Windows:     runtime.GOOS == "windows",
 		Linux:       runtime.GOOS == "linux",
-		Elevated:    isElevated(),
 		Remote:      true,
 		SetShortcut: cl.SetShortcut,
 	})
@@ -638,43 +636,6 @@ func runWindow(args split.Args) {
 				mygo.App.Relaunch()
 			},
 		})
-	})
-	sh.SetRelaunchElevated(func() {
-		if !updating.CompareAndSwap(false, true) {
-			return
-		}
-		serviceQuitting.Store(true)
-		set := cl.Settings()
-		pid := 0
-		if c := cl.Conn(); c != nil {
-			pid = c.Welcome().PID
-		}
-		if pid == os.Getpid() {
-			pid = 0
-		}
-		go func() {
-			if err := split.RunElevated(exe, split.WaitExitFlag+strconv.Itoa(os.Getpid()), split.NoElevateFlag); err != nil {
-				serviceQuitting.Store(false)
-				updating.Store(false)
-				if !errors.Is(err, split.ErrElevationCanceled) {
-					sh.Env().Toast(err.Error(), true)
-				}
-				return
-			}
-			log.Printf("lanflow: elevated restart: ending the service %d first", pid)
-			split.RestartForUpdate(split.UpdateRestart{
-				PID:  pid,
-				Stop: split.StopOptions{Quit: quitService},
-				Cleanup: func() {
-					r := stopLeftovers(app.LeftoverOptions{DataDir: o.DataDir, MixedPort: set.MixedPort, AllowLAN: set.AllowLAN})
-					log.Printf("lanflow: elevated restart: leftovers %+v", r)
-				},
-				Relaunch: func() {
-					quitting.Store(true)
-					mygo.App.Quit()
-				},
-			})
-		}()
 	})
 	// 重新启动 on a service that does not answer, 重启 on one of another version:
 	// end it, and what it left; the client then starts another (startService).

@@ -75,8 +75,6 @@ type Options struct {
 	Windows bool
 	// Linux is true on Linux desktops.
 	Linux bool
-	// Elevated reports whether the process runs elevated on Windows.
-	Elevated bool
 	// Sync runs Env.Run jobs on the calling thread, for tests.
 	Sync bool
 	// Remote: the window runs in its own process and the service process
@@ -178,12 +176,11 @@ type Shell struct {
 	hiddenFlag   string // file that records the tray notice was shown (ConfigDir); "" = memory only
 	updateStamp  string // file that records the last launch-time update check; "" = check every launch
 
-	keys               *keys           // global shortcuts registered by this process (keys.go)
-	restartService     func(old bool)  // SetRestartService
-	versions           *ServiceVersion // told of last, nil for none; UI thread
-	closeWindow        func()          // Remote: close the window, ending its process (SetCloseWindow)
-	relaunchFn         func()          // forwarded to settings.Page when lazily created
-	relaunchElevatedFn func()          // forwarded to settings.Page when lazily created
+	keys           *keys           // global shortcuts registered by this process (keys.go)
+	restartService func(old bool)  // SetRestartService
+	versions       *ServiceVersion // told of last, nil for none; UI thread
+	closeWindow    func()          // Remote: close the window, ending its process (SetCloseWindow)
+	relaunchFn     func()          // forwarded to settings.Page when lazily created
 
 	// Frames for data changes are rate-limited (redrawData): the streams
 	// tick several times a second, a frame rebuilds the whole page.
@@ -298,7 +295,6 @@ func New(api app.API, opts Options) *Shell {
 		Mac:        opts.Mac,
 		Windows:    opts.Windows,
 		Linux:      opts.Linux,
-		Elevated:   opts.Elevated,
 
 		SetGlobalShortcut: s.SetGlobalShortcut,
 		OpenFeedback:      func() { s.OpenFeedback("") },
@@ -402,9 +398,6 @@ func (s *Shell) getPage(id env.Page) pageView {
 		sp := settings.New(s.env)
 		if s.relaunchFn != nil {
 			sp.SetRelaunch(s.relaunchFn)
-		}
-		if s.relaunchElevatedFn != nil {
-			sp.SetRelaunchElevated(s.relaunchElevatedFn)
 		}
 		// 关于's 查看更新内容 opens the shell's update notes dialog.
 		sp.SetShowUpdateNotes(s.showUpdateNotes)

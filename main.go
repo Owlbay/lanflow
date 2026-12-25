@@ -2,13 +2,11 @@
 package main
 
 import (
-	"errors"
 	"io"
 	"log"
 	"os"
 	"os/signal"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -118,9 +116,6 @@ func main() {
 		showError(err.Error())
 		return
 	}
-	if maybeElevate(args, dataDir) {
-		os.Exit(0)
-	}
 	switch {
 	case split.SingleProcess(dataDir):
 		runSingle(false)
@@ -155,10 +150,9 @@ func runSingle(locked bool) {
 	view.ApplyAppearance(api.Settings().Appearance)
 	view.ApplyTheme(api.UIState().Theme)
 	shell := view.New(api, view.Options{
-		Mac:      runtime.GOOS == "darwin",
-		Windows:  runtime.GOOS == "windows",
-		Linux:    runtime.GOOS == "linux",
-		Elevated: isElevated(),
+		Mac:     runtime.GOOS == "darwin",
+		Windows: runtime.GOOS == "windows",
+		Linux:   runtime.GOOS == "linux",
 	})
 	stopLocalAPI := startLocalAPI(api, agentPrompt(shell), singleHost{shell})
 	if p := os.Getenv("LANFLOW_PAGE"); p != "" && os.Getenv("LANFLOW_FAKE") == "1" {
@@ -169,26 +163,8 @@ func runSingle(locked bool) {
 
 	var win *mygo.Window
 	var offAutostart func()
-	var relaunchElevating atomic.Bool
 	var signaled atomic.Bool
 	quitting := false
-	shell.SetRelaunchElevated(func() {
-		if !relaunchElevating.CompareAndSwap(false, true) {
-			return
-		}
-		go func() {
-			err := split.RunElevated(executable(), split.WaitExitFlag+strconv.Itoa(os.Getpid()), split.NoElevateFlag)
-			if err != nil {
-				relaunchElevating.Store(false)
-				if !errors.Is(err, split.ErrElevationCanceled) {
-					shell.Env().Toast(err.Error(), true)
-				}
-				return
-			}
-			signaled.Store(true)
-			mygo.App.Quit()
-		}()
-	})
 	showWindow := func() {
 		if win != nil {
 			shell.ShowWindow()
@@ -290,11 +266,11 @@ func runSingle(locked bool) {
 		armCrashOutput(api)
 		settings := api.Settings()
 		exe := executable()
-		queueAutostart(exe, settings.OpenAtLogin, settings.RunAsAdmin)
+		queueAutostart(exe, settings.OpenAtLogin)
 		offAutostart = api.OnChange(func(t app.Topic) {
 			if t == app.TopicSettings {
 				set := api.Settings()
-				queueAutostart(exe, set.OpenAtLogin, set.RunAsAdmin)
+				queueAutostart(exe, set.OpenAtLogin)
 			}
 		})
 		win = newMainWindow(shell, settings.SilentStart && !clicked)

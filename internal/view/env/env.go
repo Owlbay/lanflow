@@ -207,8 +207,6 @@ type Env struct {
 	// Linux is true on Linux desktops (file manager, keyring and Wi-Fi
 	// wording; no tray accelerators).
 	Linux bool
-	// Elevated is true when the current process runs elevated on Windows.
-	Elevated bool
 	// Phone, Mobile and Touch say what the window is (SetForm): all false
 	// on a desktop, Mobile and Touch on a tablet, all three on a phone.
 	// On iOS and Android the shell sets them again whenever the window's

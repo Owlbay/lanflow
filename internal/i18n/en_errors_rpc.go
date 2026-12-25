@@ -36,6 +36,8 @@ func init() {
 			"客户端名称无效: %q":                       "Invalid client name: %q",
 			"客户端身份无效: %q":                       "Invalid client identity: %q",
 			"客户端身份无效: %q（应为 ui、ctl 或 mcp:<名称>）": "Invalid client identity: %q (must be ui, ctl or mcp:<name>)",
+			"无法检查对端进程 %d: %v":                   "Can't check the peer process %d: %v",
+			"对端进程 %d 运行的不是本程序：%s":               "Peer process %d runs another program: %s",
 			"对端进程 %d 属于 %s，不是当前用户":              "The peer process %d belongs to %s, not the current user",
 			"对端进程属于用户 %d，不是当前用户 %d":             "The peer process belongs to user %d, not the current user %d",
 			"恢复之前的自定义规则":                        "Restore the previous custom rules",

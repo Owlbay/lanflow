@@ -44,32 +44,7 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 // closing the window.
 func (p *Page) launchRows(c *ui.Context, s model.Settings) {
 	e := p.e
-	loginDesc := ""
-	if e.Windows && s.RunAsAdmin {
-		loginDesc = i18n.T("以管理员权限启动，无需每次确认 UAC")
-	}
-	p.switchRow(c, i18n.T("开机时启动"), loginDesc, s.OpenAtLogin, func(on bool) { s.OpenAtLogin = on; p.save(s, "", nil) })
-	if e.Windows {
-		adminDesc := i18n.T("用于 TUN 模式和管理内核")
-		if e.Elevated {
-			adminDesc = i18n.T("当前已以管理员身份运行")
-		}
-		p.switchRow(c, i18n.T("默认使用管理员启动"), adminDesc, s.RunAsAdmin, func(on bool) {
-			s.RunAsAdmin = on
-			p.saveThen(s, func(err error) {
-				if err != nil {
-					p.e.Toast(err.Error(), true)
-					return
-				}
-				if on && !e.Elevated && p.relaunchElevated != nil {
-					e.Confirm(i18n.T("以管理员身份重新启动？"), i18n.T("重启后，管理员权限和开机启动设置才会生效。"), i18n.T("立即重启"), false, p.relaunchElevated)
-				}
-			})
-		})
-		p.sectionBanner(c.Key("elevate"), s.RunAsAdmin && !e.Elevated && p.relaunchElevated != nil, "info", i18n.T("当前不是管理员身份，重启后生效。"), func() {
-			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("以管理员身份重启"), OnClick: p.relaunchElevated})
-		})
-	}
+	p.switchRow(c, i18n.T("开机时启动"), "", s.OpenAtLogin, func(on bool) { s.OpenAtLogin = on; p.save(s, "", nil) })
 	p.switchRow(c, i18n.T("启动后自动开启系统代理"), "", s.AutoSystemProxy, func(on bool) { s.AutoSystemProxy = on; p.save(s, "", nil) })
 	where, tray := i18n.T("通知区域"), i18n.T("隐藏到托盘")
 	if e.Mac {

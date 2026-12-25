@@ -1,13 +1,6 @@
 package split
 
-import (
-	"time"
-
-	"lanflow/internal/i18n"
-)
-
-// ErrElevationCanceled is returned when the user dismisses the Windows UAC prompt.
-var ErrElevationCanceled = i18n.Error("已取消管理员授权")
+import "time"
 
 // WaitExit waits until process pid exits or timeout elapses.
 func WaitExit(pid int, timeout time.Duration) {

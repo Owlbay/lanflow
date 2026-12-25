@@ -92,7 +92,6 @@ var searchSections = []searchSection{
 	// 常规
 	{tabGeneral, "", []searchRow{
 		{label: "开机时启动", keywords: "login autostart", on: desktopOnly},
-		{label: "默认使用管理员启动", keywords: "admin administrator uac elevate windows", cond: true, on: desktopOnly},
 		{label: "启动后自动开启系统代理", keywords: "system proxy", on: desktopOnly},
 		{label: "启动时不显示窗口", keywords: "silent tray", on: desktopOnly},
 		{label: "关闭窗口时", keywords: "close tray", on: desktopOnly},

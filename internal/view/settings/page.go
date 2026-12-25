@@ -140,11 +140,10 @@ type Page struct {
 	fbk feedbackUI
 
 	// 应用更新 (update.go)
-	upd              Updater
-	relaunch         func()
-	relaunchElevated func()
-	showNotes        func() // 查看更新内容: the shell's update notes dialog (SetShowUpdateNotes)
-	onUpToDate       func() // a check found no newer version (SetOnUpToDate); read under mu
+	upd        Updater
+	relaunch   func()
+	showNotes  func() // 查看更新内容: the shell's update notes dialog (SetShowUpdateNotes)
+	onUpToDate func() // a check found no newer version (SetOnUpToDate); read under mu
 
 	// Settings saves run one at a time, in order (save): saveQ holds the
 	// ones not finished, oldest first, saveBusy says the first is running,
@@ -203,10 +202,6 @@ func New(e *env.Env) *Page {
 	}
 	return p
 }
-
-// SetRelaunchElevated sets the callback that restarts Lanflow with
-// administrator privileges on Windows.
-func (p *Page) SetRelaunchElevated(fn func()) { p.relaunchElevated = fn }
 
 // View draws the whole content area including the header.
 func (p *Page) View(c *ui.Context) {

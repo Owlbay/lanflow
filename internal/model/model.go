@@ -612,7 +612,7 @@ const (
 type Settings struct {
 	// general
 	OpenAtLogin     bool
-	RunAsAdmin      bool // Windows: launch elevated by default and register elevated logon task
+	RunAsAdmin      bool // no longer used (Windows: start as administrator); kept so that settings and exports of before read the same
 	AutoSystemProxy bool // turn on the system proxy after launch
 	SilentStart     bool
 	CloseToTray     bool   // false = quit on close
