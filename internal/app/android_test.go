@@ -493,26 +493,6 @@ func TestPhoneDoesNotAutoStartCoreOnBootstrapOrFirstSub(t *testing.T) {
 	}
 }
 
-// iOS keeps starting the core on its own: at bootstrap and with the first
-// subscription, as before Android's VPN-first behaviour.
-func TestIOSStillAutoStartsCore(t *testing.T) {
-	saved, savedAndroid := onPhone, onAndroid
-	onPhone = func() bool { return true }
-	onAndroid = func() bool { return false }
-	t.Cleanup(func() { onPhone, onAndroid = saved, savedAndroid })
-
-	h := newHarness(t, nil)
-	t.Cleanup(h.s.Shutdown)
-	cur, _ := h.store.Current()
-	_ = h.store.SetCurrent("")
-	if err := h.s.UseSubscription(cur.ID); err != nil {
-		t.Fatal(err)
-	}
-	if st := h.s.Status().Core; st != model.CoreRunning {
-		t.Fatalf("first subscription on iOS left the core %v", st)
-	}
-}
-
 func TestAndroidNotificationStopDoesNotCrashOrRestart(t *testing.T) {
 	savedPhone, savedAndroid := onPhone, onAndroid
 	onPhone = func() bool { return true }

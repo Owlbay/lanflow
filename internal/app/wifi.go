@@ -274,11 +274,12 @@ func (s *Service) applyWiFi(ssid string) {
 		return
 	}
 	s.alog.Infof("wifi %q: switching to subscription %q", ssid, sub.Name)
-	if _, err := s.useSubscription(target, forCaller); err != nil {
+	if _, err := s.useSubscription(target, forRule); err != nil {
 		n := NewNotice(EvWiFiFailed, i18n.Tf("没能切换到「%s」", sub.Name), "").About(target)
 		if now, ok := s.d.store.Current(); ok {
 			n.Detail = i18n.Tf("仍在使用「%s」。", now.Name)
 		}
+		n.Detail = s.afterChange(err, n.Detail)
 		s.Raise(n.Because(err))
 		return
 	}

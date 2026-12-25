@@ -417,7 +417,7 @@ func (p *Page) restartCore() {
 	p.restarting = true
 	p.mu.Unlock()
 	p.e.Run(func() error {
-		err := p.e.API.RestartCore()
+		err := p.e.RestartCore()
 		p.mu.Lock()
 		p.restarting = false
 		p.mu.Unlock()

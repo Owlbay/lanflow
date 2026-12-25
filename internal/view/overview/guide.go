@@ -12,6 +12,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 )
 
@@ -74,10 +75,11 @@ func (p *Page) guiding(st model.Status) bool {
 	if g.step == guideOff {
 		return false
 	}
-	switch env.ConnStateOf(st, p.e.Mobile) {
-	case env.ConnError:
+	vpn, state := p.vpn(st)
+	switch s := env.ConnStateOf(st, p.e.Mobile); {
+	case s == env.ConnError, state == perm.Denied && !vpn.Waiting, vpn.Restricted:
 		g.held = !g.asked
-	case env.ConnOn, env.ConnIdle:
+	case s == env.ConnOn, s == env.ConnIdle:
 		g.held = false
 	}
 	return !g.held
@@ -140,9 +142,12 @@ func (p *Page) guideView(c *ui.Context, st model.Status) {
 func (p *Page) connectButton(st model.Status, next env.Btn) env.Btn {
 	b := env.Btn{Kind: env.Primary}
 	state, sw := p.conn(st)
+	vpn, _ := p.vpn(st)
 	switch {
-	case state == env.ConnOn && sw == env.SwitchOn, state == env.ConnError:
+	case state == env.ConnOn && sw == env.SwitchOn, state == env.ConnError, vpn.Restricted:
 		return next
+	case vpn.Waiting && sw == env.SwitchTurningOn: // a click calls it off
+		b.Label, b.Busy, b.OnClick = i18n.T("等待你允许 VPN|按钮"), true, p.tapConnect
 	case state == env.ConnStarting || sw == env.SwitchTurningOff || p.turning["proxy"] != env.SwitchOff:
 		b.Label, b.Busy, b.Disabled = i18n.T("正在连接…"), true, true
 	case p.e.Mobile:
@@ -158,7 +163,13 @@ func (p *Page) guideState(c *ui.Context, st model.Status) {
 	state, _ := p.conn(st)
 	health := p.checkNode(st)
 	label, kind := connText(state, health)
-	if health == nodeTesting {
+	vpn, _ := p.vpn(st)
+	switch {
+	case vpn.Waiting && state == env.ConnStarting: // the button says what for
+		label, kind = i18n.T("再点一次可取消"), "orange"
+	case vpn.Missing || vpn.Restricted:
+		label = vpn.Text
+	case health == nodeTesting:
 		label = i18n.T("已连接，正在检查节点…")
 	}
 	ui.Row(c).Gap(8).Margin(12, 0, 0, 0).AlignItems(ui.Center).Role(ui.RoleStatus).Children(func() {

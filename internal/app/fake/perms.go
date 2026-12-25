@@ -96,6 +96,17 @@ func (f *Fake) RequestPermissions(ids []app.Permission) error {
 	return nil
 }
 
+// needVPN is what a start on a phone lacks: the VPN, where SetPermission says
+// that it has yet to be allowed.
+func (f *Fake) needVPN() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if p, ok := f.perms[perm.VPN]; ok && !p.State.Given() {
+		return &app.AuthError{Permission: perm.VPN, State: p.State}
+	}
+	return nil
+}
+
 // RunPermissionOp implements app.API: the user agrees.
 func (f *Fake) RunPermissionOp(op app.PermissionOp) error {
 	f.wait()

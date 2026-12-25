@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/view"
 	"lanflow/internal/view/env"
@@ -58,6 +59,9 @@ func runPhone() {
 	if runtime.GOOS == "android" {
 		if w, ok := api.(interface{ AndroidResumed() }); ok {
 			mygo.Power.OnResume(w.AndroidResumed)
+		}
+		if w, ok := api.(interface{ OnOpenPlace(func(app.NoticePlace)) }); ok {
+			w.OnOpenPlace(shell.OpenPlace) // a widget or a tile that could not connect
 		}
 		if w, ok := api.(interface{ NetworkChanged() }); ok {
 			var netMu sync.Mutex

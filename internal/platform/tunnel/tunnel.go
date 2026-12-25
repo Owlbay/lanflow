@@ -9,11 +9,14 @@
 // Current when it starts the core. Desktops register nothing.
 //
 // Contract for an implementation:
-//   - Runner().Start(spec) brings the VPN up (asking the user the first
-//     time, as the system wants) and runs Mihomo on spec.Config, with the
-//     VPN's file descriptor as the core's TUN (tun.file-descriptor), and
-//     returns once the core is spawned; the service then waits for the
-//     controller at ControllerAddress to answer GET /version.
+//   - Runner().Start(spec) brings the VPN up and runs Mihomo on
+//     spec.Config, with the VPN's file descriptor as the core's TUN
+//     (tun.file-descriptor), and returns once the core is spawned; the
+//     service then waits for the controller at ControllerAddress to answer
+//     GET /version. It never makes the system ask the user, nor saves
+//     anything of the VPN's: while the user has yet to allow the VPN, or
+//     another one has its place, it fails with core.ErrVPNMissing. Asking is
+//     a step of its own before it (Permission).
 //     Runner().Stop takes the VPN down and ends the core. Exited reports a
 //     VPN or core that went away without Stop (the user turned it off in
 //     the system's settings, another VPN took over, the system ended the
@@ -60,6 +63,32 @@ type SystemStatus interface {
 	// Up asks the system whether the VPN is up or on its way up or down;
 	// false means that it is certainly down.
 	Up(ctx context.Context) (bool, error)
+}
+
+// VPNState is whether the system lets Lanflow start its VPN.
+type VPNState uint8
+
+const (
+	VPNMissing   VPNState = iota // the user has not allowed it, or removed it since
+	VPNReady                     // Runner().Start brings it up
+	VPNOff                       // allowed, but another VPN has its place (iOS): EnableVPN
+	VPNForbidden                 // the administrator of the device does not allow it
+)
+
+// Permission is implemented by a tunnel whose VPN the user has to allow.
+type Permission interface {
+	// VPNState asks the system. It neither prompts nor saves anything, nor
+	// takes the place of another VPN.
+	VPNState(ctx context.Context) (VPNState, error)
+	// AskVPN has the system ask the user, and returns the answer however long
+	// that takes. The prompt cannot be taken back: AskVPN waits on after ctx
+	// has ended. It does not start the VPN.
+	AskVPN(ctx context.Context) (bool, error)
+	// EnableVPN makes a VPN that is VPNOff ready again, for a user who has
+	// just asked to connect. In any other state it does nothing.
+	EnableVPN(ctx context.Context) error
+	// OpenVPNSettings opens what the system settings have about it.
+	OpenVPNSettings(ctx context.Context) error
 }
 
 // AppProxyOption configures Android per-app VPN routing and WakeLock behavior.

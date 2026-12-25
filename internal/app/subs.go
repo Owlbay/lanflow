@@ -450,12 +450,16 @@ const (
 	forUser    subAsker = iota // the user, just now: a dialog, and an error that is told (AsTold)
 	forLanflow                 // Lanflow by itself: a card
 	forCaller                  // the caller says it in its own words
+	forRule                    // Lanflow by itself, and the caller says it
 )
+
+// itself is whether nobody asked: prepared.itself.
+func (by subAsker) itself() bool { return by == forLanflow || by == forRule }
 
 // tellInvalid says that the content of sub does not work, and returns err as
 // what the caller returns.
 func (s *Service) tellInvalid(sub model.Subscription, detail string, err error, by subAsker) error {
-	if by == forCaller {
+	if by == forCaller || by == forRule {
 		return err
 	}
 	n := NewNotice(EvSubInvalid, i18n.Tf("「%s」的新内容无法使用", sub.Name), detail).About(sub.ID)
@@ -509,7 +513,7 @@ func (s *Service) useSubscription(id string, by subAsker) (switched bool, err er
 	s.mu.Unlock()
 	var p prepared
 	if bin != "" {
-		if p, err = s.prepare(composeArgs{subID: id}); err != nil {
+		if p, err = s.prepare(composeArgs{subID: id, itself: by.itself(), says: by == forRule}); err != nil {
 			detail := err.Error()
 			msg := fmt.Sprintf(i18n.T("「%s」的配置未通过校验"), sub.Name)
 			if hadPrev {
@@ -525,7 +529,7 @@ func (s *Service) useSubscription(id string, by subAsker) (switched bool, err er
 	s.refreshStore(TopicSubs)
 	if !running {
 		p.discard() // a stopped core composes afresh when it starts
-		if !hadPrev && !onAndroid() {
+		if !hadPrev && s.mayStartItself(startFirst) {
 			// first subscription: start the core; the system proxy stays off
 			return true, s.startLocked()
 		}
@@ -536,13 +540,13 @@ func (s *Service) useSubscription(id string, by subAsker) (switched bool, err er
 		// without composing and validating a second time.
 		err = s.reloadPrepared(p)
 	} else {
-		err = s.reloadLocked()
+		err = s.reloadForLocked(by.itself())
 	}
 	if err != nil {
 		// Back to the one before, or to none (the core ran on manual nodes).
 		_ = s.d.store.SetCurrent(prev.ID)
 		s.refreshStore(TopicSubs)
-		return false, s.tellInvalid(sub, kept, err, by)
+		return false, s.tellInvalid(sub, s.afterChange(err, kept), err, by)
 	}
 	return true, nil
 }
@@ -765,12 +769,13 @@ func (s *Service) updateOne(sub model.Subscription, by subAsker) error {
 	var p prepared
 	if bin != "" {
 		var err error
-		if p, err = s.prepare(composeArgs{subID: id, content: data}); err != nil {
+		if p, err = s.prepare(composeArgs{subID: id, content: data, itself: by.itself()}); err != nil {
 			// the stored content is unchanged
 			err = fail(fmt.Errorf(i18n.T("「%s」更新后的%w：%v。仍在使用上次的配置。"), cur.Name, ErrInvalidConfig, err))
 			return s.tellInvalid(cur, i18n.T("仍在使用上次的内容。"), err, by)
 		}
 	}
+	was, werr := s.d.store.Content(id)
 	if err := s.d.store.SetContent(id, data); err != nil {
 		p.discard()
 		return fail(fmt.Errorf(i18n.T("保存订阅内容失败：%v"), err))
@@ -788,7 +793,16 @@ func (s *Service) updateOne(sub model.Subscription, by subAsker) error {
 	if p.tmp != "" {
 		err = s.reloadPrepared(p)
 	} else {
-		err = s.reloadLocked()
+		err = s.reloadForLocked(by.itself())
+	}
+	if keptTUN(err) && werr == nil { // or each change of anything would start the VPN again
+		uerr := s.d.store.SetContent(id, was)
+		_, merr := s.mergeSub(id, func(now *model.Subscription) {
+			now.UpdatedAt, now.ETag, now.LastModified, now.ContentHash = cur.UpdatedAt, cur.ETag, cur.LastModified, cur.ContentHash
+		})
+		if uerr = errors.Join(uerr, merr); uerr != nil {
+			s.alog.Warnf("take the subscription's new content back: %v", uerr)
+		}
 	}
 	if err != nil {
 		return fail(err)
@@ -1208,6 +1222,7 @@ func (s *Service) EditSubscription(in model.Subscription) error {
 	s.mu.Unlock()
 	cur, hasCur := s.d.store.Current()
 	affects := hasCur && cur.ID == sub.ID
+	was, _ := s.d.store.Get(sub.ID)
 	var p prepared
 	if bin != "" {
 		var err error
@@ -1221,14 +1236,23 @@ func (s *Service) EditSubscription(in model.Subscription) error {
 	}
 	s.refreshStore(TopicSubs, TopicSettings)
 	s.settleSubs()
+	var err error
 	switch {
 	case affects && p.tmp != "":
-		return s.reloadPrepared(p) // p composes the stored selection
+		err = s.reloadPrepared(p) // p composes the stored selection
 	case affects:
-		return s.reloadLocked()
+		err = s.reloadLocked()
+	default:
+		p.discard()
 	}
-	p.discard()
-	return nil
+	if keptTUN(err) {
+		if _, merr := s.mergeSub(sub.ID, func(now *model.Subscription) { *now = was }); merr != nil {
+			s.alog.Warnf("take the change of the subscription back: %v", merr)
+		}
+		s.refreshStore(TopicSubs, TopicSettings)
+		s.settleSubs()
+	}
+	return err
 }
 
 // cleanSelection keeps the IDs of list in ids, without duplicates, in the

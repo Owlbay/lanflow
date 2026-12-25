@@ -794,7 +794,7 @@ func (p *Page) importFile() {
 		var r Imported
 		p.e.Then(func() (err error) {
 			defer p.e.DropTemp(path)
-			r, err = ImportFile(p.e.API, path, first)
+			r, err = ImportFile(p.e, path, first)
 			return err
 		}, func(err error) { ToastFile(p.e, path, r, err, p.shown) })
 	})
@@ -841,15 +841,16 @@ func CheckLink(url string) error {
 }
 
 // ImportLink downloads a subscription, checks it and saves it. The first
-// subscription ever is used and the core is started right away
-// (docs/design.md §8.1 首次启动). The error is why nothing was imported; a
+// subscription ever is used and, but on a phone, the core is started right
+// away (docs/design.md §8.1 首次启动). The error is why nothing was imported; a
 // core that then does not start is no error (Imported.StartErr). Not for the
 // UI thread.
-func ImportLink(api app.API, l Link) (Imported, error) {
+func ImportLink(e *env.Env, l Link) (Imported, error) {
+	api := e.API
 	if err := CheckLink(l.URL); err != nil {
 		return Imported{}, err
 	}
-	return importSub(api, !api.Status().HasSubscriptions, func() (model.Subscription, error) {
+	return importSub(e, !api.Status().HasSubscriptions, func() (model.Subscription, error) {
 		return api.ImportSubscriptionURL(strings.TrimSpace(l.URL), strings.TrimSpace(l.Name), strings.TrimSpace(l.UserAgent), l.ViaProxy, l.Use)
 	})
 }
@@ -857,12 +858,15 @@ func ImportLink(api app.API, l Link) (Imported, error) {
 // ImportFile imports a YAML file as a subscription, as ImportLink does a
 // link; first tells that there was none before, for the first of several
 // files imported at once.
-func ImportFile(api app.API, path string, first bool) (Imported, error) {
-	return importSub(api, first, func() (model.Subscription, error) { return api.ImportSubscriptionFile(path, first) })
+func ImportFile(e *env.Env, path string, first bool) (Imported, error) {
+	return importSub(e, first, func() (model.Subscription, error) { return e.API.ImportSubscriptionFile(path, first) })
 }
 
-// importSub adds a subscription and, when it is the first, starts the core.
-func importSub(api app.API, first bool, add func() (model.Subscription, error)) (Imported, error) {
+// importSub adds a subscription and, when it is the first, starts the core. On
+// a phone that is the VPN, which only connecting starts
+// (specs/permission-on-use/spec.md §3.2).
+func importSub(e *env.Env, first bool, add func() (model.Subscription, error)) (Imported, error) {
+	api := e.API
 	before := api.Status()
 	// Whether the service started the core for it already.
 	var started atomic.Bool
@@ -877,9 +881,11 @@ func importSub(api app.API, first bool, add func() (model.Subscription, error)) 
 		return Imported{}, err
 	}
 	r := Imported{Sub: sub}
-	if first {
+	switch {
+	case e.Mobile:
+	case first:
 		r.Started, r.StartErr = startFirst(api, before, started.Load())
-	} else {
+	default:
 		r.StartErr = coreNotStarted(api, before, sub.ID)
 	}
 	return r, nil
@@ -912,11 +918,10 @@ func coreNotStarted(api app.API, before model.Status, id string) error {
 }
 
 // startFirst starts the core for the first subscription, just imported, and
-// reports whether it runs; before is the status before the import. Except on
-// Android, the import has started it already: StartCore would then restart a
-// core that runs. When that start (tried) failed, or the user cancelled it, it
-// is not tried again, which on a phone would ask for the VPN's permission a
-// second time. A start cancelled is no error.
+// reports whether it runs; before is the status before the import. The
+// import has started it already: StartCore would then restart a core that
+// runs. When that start (tried) failed, or the user cancelled it, it is not
+// tried again. A start cancelled is no error.
 func startFirst(api app.API, before model.Status, tried bool) (running bool, err error) {
 	switch st := api.Status(); {
 	case st.Core == model.CoreRunning:

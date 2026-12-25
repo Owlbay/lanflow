@@ -459,7 +459,7 @@ func (p *Page) View(c *ui.Context) {
 // core starts.
 func (p *Page) startCore(c *ui.Context, st model.Status) {
 	e := p.e
-	b := env.Btn{Kind: env.Primary, Label: i18n.T("启动内核"), OnClick: func() { e.Run(e.API.StartCore, "") }}
+	b := env.Btn{Kind: env.Primary, Label: i18n.T("启动内核"), OnClick: func() { e.Run(func() error { return e.StartCore(nil) }, "") }}
 	if st.Core == model.CoreStarting {
 		b.Label, b.Busy, b.OnClick = i18n.T("启动中"), true, nil
 	}

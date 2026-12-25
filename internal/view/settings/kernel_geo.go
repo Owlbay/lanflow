@@ -73,8 +73,8 @@ func (p *Page) kernel(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 		}
 		e.Kit.Row(c, "", "", func() {
 			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("重启内核"),
-				Disabled: st.Core == model.CoreMissing || st.Core == model.CoreStarting,
-				OnClick:  func() { e.Run(e.API.RestartCore, i18n.T("内核已重启")) }})
+				Disabled: st.Core == model.CoreMissing || st.Core == model.CoreStarting || e.Mobile && !running,
+				OnClick:  func() { e.Run(e.RestartCore, i18n.T("内核已重启")) }})
 		})
 	})
 	p.geoSection(c, s, running)

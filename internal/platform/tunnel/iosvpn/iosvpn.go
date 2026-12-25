@@ -28,6 +28,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"lanflow/internal/core"
 	"lanflow/internal/i18n"
 )
 
@@ -43,6 +44,7 @@ const AppGroupKey = "LanflowAppGroup"
 // File names in the core's home, shared with tunnelcore.
 const (
 	sourceName = "source.yaml"
+	stagedName = "config.yaml"
 	logName    = "mihomo.log"
 )
 
@@ -106,6 +108,46 @@ func handOver(p Paths, workDir, config string) error {
 	}
 	return syncGeo(workDir, p.Home)
 }
+
+// kept returns the config the extension runs, as the app had handed it over:
+// with its paths back in workDir. The extension stages what it loads right
+// after it was handed over, or as it starts; one handed over since is not what
+// it runs.
+func kept(p Paths, workDir string) ([]byte, error) {
+	source := filepath.Join(p.Home, sourceName)
+	handed, err := os.Stat(source)
+	if err != nil {
+		return nil, err
+	}
+	staged, err := os.Stat(filepath.Join(p.Home, stagedName))
+	if err != nil {
+		return nil, err
+	}
+	if staged.ModTime().Before(handed.ModTime()) {
+		return nil, errNotStaged
+	}
+	data, err := os.ReadFile(source)
+	if err != nil || workDir == "" {
+		return data, err
+	}
+	return rebase(data, p.Home, filepath.Clean(workDir)), nil
+}
+
+// stagedTUN are the keys of the tun section that the extension writes or drops
+// itself (tunnelcore's stage.Apply): what the app says of them does not count.
+var stagedTUN = []string{"enable", "stack", "file-descriptor", "mtu", "auto-route", "auto-redirect",
+	"auto-detect-interface", "strict-route", "dns-hijack", "device"}
+
+// KeepsTUN is core.TUNKeeper for the extension, whose network settings have
+// the addresses of the config that it started on.
+func KeepsTUN(runs, next []byte) bool {
+	return core.SameTUN(runs, next, stagedTUN...) || !stages(next)
+}
+
+// stages reports whether the extension can make a tunnel for config.
+func stages(config []byte) bool { return core.SameTUN(config, config) }
+
+var errNotStaged = errors.New("the system VPN has not taken its last config") // logged only
 
 // rebase moves absolute paths under from to under to.
 func rebase(data []byte, from, to string) []byte {

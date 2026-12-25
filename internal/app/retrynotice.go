@@ -77,6 +77,13 @@ func (s *Service) retryDataSync() error {
 		return err
 	}
 	if set.Manual {
+		if s.dbs.unloaded.Load() { // it is here already
+			if err := s.catchUp(); err != nil {
+				return err
+			}
+			s.settleDataFailed()
+			return nil
+		}
 		return errors.New(i18n.T("自动同步已关闭，请在「设置 › 同步 › 配置同步」中手动同步。"))
 	}
 	look := lookData(dir)
@@ -88,11 +95,11 @@ func (s *Service) retryDataSync() error {
 	d.look, d.changedAt, d.planned = look, time.Time{}, false
 	d.appliedFP, d.notedErrs = "", "" // the same failure is told again
 	s.cs.mu.Unlock()
-	s.dataSyncStep(true)
+	behind := s.dataSyncStepFor(true, false)
 	s.cs.mu.Lock()
 	defer s.cs.mu.Unlock()
 	if e := s.cs.data.st.Error; e != "" {
 		return errors.New(e)
 	}
-	return nil
+	return behind
 }

@@ -65,6 +65,8 @@ type composeArgs struct {
 	useChains      bool
 	settings       *model.Settings // nil = current settings
 	content        []byte          // nil = stored content of subID
+	itself         bool            // for no user: prepared.itself
+	says           bool            // prepared.says
 }
 
 // buildInput assembles profile.Input from the store and settings. It reads
@@ -184,6 +186,9 @@ type prepared struct {
 	out profile.Output
 	ids ruleIDs // where the custom rules are in out (rulemap.go)
 	tmp string  // a uniquely named temp file next to runtime.yaml
+	// itself: Lanflow loads it without anybody asking (renewTUNLocked), and
+	// says: who has it loaded tells the user when the VPN is down after it.
+	itself, says bool
 }
 
 // discard removes a prepared file that will not be committed.
@@ -229,7 +234,7 @@ func (s *Service) prepareCtx(ctx context.Context, a composeArgs) (prepared, erro
 	if err != nil {
 		return prepared{}, fmt.Errorf(i18n.T("写入运行时配置失败：%v"), err)
 	}
-	p := prepared{out: out, ids: composedRuleIDs(in.CustomRules, out), tmp: f.Name()}
+	p := prepared{out: out, ids: composedRuleIDs(in.CustomRules, out), tmp: f.Name(), itself: a.itself, says: a.says}
 	_, werr := f.Write(out.YAML)
 	if werr == nil {
 		werr = f.Sync() // commit is then a bare rename
@@ -357,6 +362,22 @@ func parseRuntimeMeta(yamlText []byte) (icons map[string]string, rd runtimeDNS, 
 	return icons, rd, dialers
 }
 
+// readRuntimeLocked learns from runtime.yaml what commit keeps of a config
+// that it writes. opMu must be held.
+func (s *Service) readRuntimeLocked() {
+	raw, err := os.ReadFile(s.runtime)
+	if err != nil {
+		return
+	}
+	icons, rd, dialers := parseRuntimeMeta(raw)
+	sum := sha256.Sum256(raw)
+	s.mu.Lock()
+	s.state.runtimeHash, s.state.hasRuntime, s.state.runtimeLines = sum, true, nil
+	s.state.runtimeDNS, s.state.groupIcons = rd, icons
+	s.state.dialers = dialers
+	s.mu.Unlock()
+}
+
 // rollback restores runtime.yaml.bak over runtime.yaml (one rename) after a
 // failed reload; without a backup there is nothing to restore.
 func (s *Service) rollback() error {
@@ -372,9 +393,14 @@ func (s *Service) rollback() error {
 
 // ---- core lifecycle ----
 
-// StartCore composes, validates and starts the core.
+// StartCore composes, validates and starts the core. On a phone it returns an
+// AuthError, having done nothing, while the user has yet to allow the VPN.
 func (s *Service) StartCore() error {
-	ctx := s.startScope()
+	s.wish.Store(wishOn)
+	ctx := asUserStart(s.startScope())
+	if err := s.needVPN(); err != nil {
+		return err
+	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	defer s.byUser()()
@@ -384,13 +410,13 @@ func (s *Service) StartCore() error {
 	s.mu.Lock()
 	s.resetCrashRecoveryLocked()
 	s.mu.Unlock()
-	return s.startLockedCtx(ctx)
+	return s.startedForUser(ctx, s.startLockedCtx(ctx))
 }
 
 // startLocked starts the core; opMu must be held. A running core is
 // restarted. It returns nil without a running core when CancelStart ended
-// the start (or, on Android, the user stopped the VPN): a caller that goes
-// on with the core asks running first.
+// the start (or, on a phone, the user stopped the VPN or does not allow it):
+// a caller that goes on with the core asks running first.
 func (s *Service) startLocked() error { return s.startLockedCtx(s.startScope()) }
 
 // startLockedCtx is startLocked for a start requested earlier (startScope).
@@ -407,8 +433,20 @@ func (s *Service) startLockedCtx(ctx context.Context) error {
 		s.logOp("cancel the core's start", err)
 		return err
 	}
+	if errors.Is(err, core.ErrVPNMissing) {
+		s.handleExternalStopLocked(err) // for the user to allow, and no failure
+		return nil
+	}
 	s.logOp("start core", err)
 	return err
+}
+
+// coreNotStopped is a core that was to be stopped, for good or for a new start,
+// and may still run.
+type coreNotStopped struct{ error }
+
+func stopFailed(cause error) error {
+	return &coreNotStopped{fmt.Errorf(i18n.T("停止内核失败：%v"), cause)}
 }
 
 // abandonStartLocked leaves the core stopped after CancelStart ended its
@@ -422,7 +460,7 @@ func (s *Service) abandonStartLocked(cause error) error {
 	err := s.stopCoreProcess(ctx)
 	cancel()
 	if err != nil {
-		return s.failStart(fmt.Errorf(i18n.T("停止内核失败：%v"), err), model.CoreError)
+		return s.failStart(stopFailed(err), model.CoreError)
 	}
 	g := s.coreDownLocked()
 	if ran && g.helper {
@@ -432,7 +470,7 @@ func (s *Service) abandonStartLocked(cause error) error {
 	s.pushAndroidExternalState()
 	var left *coreLeftError
 	if errors.As(cause, &left) {
-		return s.failStart(fmt.Errorf(i18n.T("停止内核失败：%v"), left.err), model.CoreError)
+		return s.failStart(stopFailed(left.err), model.CoreError)
 	}
 	if g.proxyErr != nil {
 		return fmt.Errorf(i18n.T("内核已停止，但关闭系统代理失败：%v。请在系统设置中手动关闭代理。"), g.proxyErr)
@@ -490,7 +528,8 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 		}
 		return fail(err, model.CoreError)
 	}
-	if s.startCancelled(ctx) {
+	renews := renewalOf(ctx)
+	if s.startCancelled(ctx) || renews != nil && s.stopping.Load() > 0 {
 		p.discard()
 		return errStartCancelled
 	}
@@ -506,9 +545,12 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 		return fail(err, model.CoreError)
 	}
 	launchErr := s.launchLockedCtx(ctx, bin, set, helperOK, prev)
+	// The config is not what these are about, and it never ran.
+	var notTaken *vpnNotTaken
+	untried := errors.Is(launchErr, errStartCancelled) || errors.Is(launchErr, core.ErrVPNMissing) || errors.As(launchErr, &notTaken)
 	if launchErr == nil {
 		if s.running() {
-			s.Settle(UntilConfigLoaded)
+			s.tookConfig(p.out.YAML)
 		}
 		return nil
 	}
@@ -520,7 +562,7 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 	if _, statErr := os.Stat(bak); statErr != nil {
 		return launchErr
 	}
-	if !errors.Is(launchErr, errStartCancelled) && s.lacksLockedAuth(bak) {
+	if !untried && s.lacksLockedAuth(bak) {
 		s.alog.Warnf("start core: not rolling back, the backup has no proxy authentication")
 		return launchErr
 	}
@@ -535,18 +577,12 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 		s.state.runtimeDNS, s.state.groupIcons = prevDNS, prevIcons
 		s.state.dialers = prevDialers
 		s.mu.Unlock()
-	} else if raw, rerr := os.ReadFile(s.runtime); rerr == nil {
-		icons, rd, dialers := parseRuntimeMeta(raw)
-		sum := sha256.Sum256(raw)
-		s.mu.Lock()
-		s.state.runtimeHash, s.state.hasRuntime, s.state.runtimeLines = sum, true, nil
-		s.state.runtimeDNS, s.state.groupIcons = rd, icons
-		s.state.dialers = dialers
-		s.mu.Unlock()
+	} else {
+		s.readRuntimeLocked()
 	}
-	if errors.Is(launchErr, errStartCancelled) {
-		// The config never ran: with the backup back in its place, the next
-		// start does not take it for the last one that worked.
+	if untried {
+		// With the backup back in its place, the next start does not take the
+		// config for the last one that worked.
 		return launchErr
 	}
 	s.alog.Warnf("start core failed (%v); rolled back runtime.yaml to backup and retrying once", launchErr)
@@ -557,10 +593,49 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 		s.alog.Errorf("start core: fallback launch after rollback failed: %v", fbErr)
 		return fail(launchErr, model.CoreError)
 	}
-	n := NewNotice(EvRollback, i18n.T("仍在使用上次的配置"), i18n.T("新配置无法启动内核。"))
-	n.Raw = withoutCoreLog(launchErr)
-	s.raiseTried(n.ForCase(messageText(n.Raw)))
+	// It runs what it was to run when nothing had changed since the last start:
+	// then the first try failed for once.
+	ran, _ := os.ReadFile(s.runtime)
+	same := sameConfig(ran, p.out.YAML)
+	if s.running() {
+		if onPhone() {
+			if renews != nil {
+				set = renews.was
+			}
+			s.tellLocked(set)
+		}
+		if same {
+			s.tookConfig(ran)
+		} else {
+			s.noteRuns(ran, p.out.YAML, launchErr)
+		}
+	}
+	if same {
+		return nil
+	}
+	if renews != nil {
+		renews.refused = launchErr // for renewTUNLocked to say
+		return nil
+	}
+	s.raiseTried(rolledBack(launchErr, withoutCoreLog(launchErr)))
 	return nil
+}
+
+// tookConfig is for a core that runs config, the one that what is stored makes.
+// opMu must be held.
+func (s *Service) tookConfig(config []byte) {
+	s.noteRuns(config, nil, nil)
+	s.dbs.unloaded.Store(false)
+	s.Settle(UntilConfigLoaded)
+}
+
+// rolledBack says that the core goes on with the config before, for err; raw is
+// its text. The same reason is the same case whoever finds it out, the start or
+// the app that opens later (adoptedVPNLocked).
+func rolledBack(err error, raw string) Notice {
+	n := NewNotice(EvRollback, i18n.T("仍在使用上次的配置"), i18n.T("新配置无法启动内核。"))
+	n.Raw = raw
+	return n.ForCase(messageText(startFailure(err)))
 }
 
 // setCoreLocked sets the core's state in Status with its error text ("" for
@@ -633,6 +708,12 @@ func (s *Service) launchLockedCtx(ctx context.Context, bin string, set model.Set
 		logFile = s.tunLogFile()
 	}
 	spec := core.Spec{Bin: bin, WorkDir: s.workDir, Config: s.runtime, Controller: s.ctrlAddr, LogFile: logFile}
+	if err := s.takeVPNLocked(ctx); err != nil {
+		if err = fail(fmt.Errorf(i18n.T("内核启动失败：%v。可在「日志」中查看详情，或重新启动。"), err), model.CoreError); errors.Is(err, errStartCancelled) {
+			return err
+		}
+		return &vpnNotTaken{err}
+	}
 	sctx, cancel := s.ctrlCtx(ctx, startTimeout)
 	err := s.d.mgr.Start(sctx, spec)
 	cancel()
@@ -647,7 +728,10 @@ func (s *Service) launchLockedCtx(ctx context.Context, bin string, set model.Set
 			s.handleExternalStopLocked(err)
 			return nil
 		}
-		return fail(fmt.Errorf(i18n.T("内核启动失败：%v。可在「日志」中查看详情，或重新启动。"), err), model.CoreError)
+		if onPhone() && errors.Is(err, core.ErrVPNMissing) {
+			return err
+		}
+		return fail(startFailed(err), model.CoreError)
 	}
 	vctx, vcancel := s.ctrlCtx(ctx, ctrlTimeout)
 	version, _ := s.d.ctrl.Version(vctx)
@@ -694,6 +778,29 @@ func (s *Service) launchLockedCtx(ctx context.Context, bin string, set model.Set
 	return nil
 }
 
+// launchFailure is a core that did not start; cause is why, as the core has it.
+type launchFailure struct {
+	error
+	cause error
+}
+
+// startFailed is the launchFailure for cause, an error or its text.
+func startFailed(cause any) *launchFailure {
+	err, ok := cause.(error)
+	if !ok {
+		err = fmt.Errorf("%v", cause)
+	}
+	return &launchFailure{fmt.Errorf(i18n.T("内核启动失败：%v。可在「日志」中查看详情，或重新启动。"), err), err}
+}
+
+// startFailure is the reason in err, an error of launchLockedCtx.
+func startFailure(err error) string {
+	if f := (*launchFailure)(nil); errors.As(err, &f) {
+		err = f.cause
+	}
+	return withoutCoreLog(err)
+}
+
 // tunLogFile is where the helper-run (root) core logs. The helper only lets
 // root write inside the data directory, so the log lives next to the
 // runtime config; a link in the log directory keeps it one click away.
@@ -733,13 +840,21 @@ func (s *Service) runnerFor(tun bool) core.Runner {
 
 // StopCore stops the core and turns the system proxy off if Lanflow set it.
 func (s *Service) StopCore() error {
+	s.wish.Store(wishOff)
+	s.stopping.Add(1)
+	defer s.stopping.Add(-1)
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	defer s.byUser()()
 	s.mu.Lock()
 	s.resetCrashRecoveryLocked()
+	set := copySettings(s.state.settings)
 	s.mu.Unlock()
-	return s.stopLocked()
+	found := s.foundVPN()
+	if err := s.stopLocked(); err != nil || !found {
+		return err
+	}
+	return s.stopFoundVPNLocked(set)
 }
 
 // drainParams returns the effective connection drain timings.
@@ -872,12 +987,20 @@ func (s *Service) stopLocked() (err error) {
 	return nil
 }
 
-// RestartCore restarts the core, keeping the system proxy as is.
+// RestartCore restarts the core, keeping the system proxy as is. For the VPN
+// of a phone it is as StartCore.
 func (s *Service) RestartCore() error { return s.restartCore(true) }
 
 // restartCore is RestartCore; user says whether the user asks for it.
 func (s *Service) restartCore(user bool) error {
 	ctx := s.startScope()
+	if user {
+		s.wish.Store(wishOn)
+		ctx = asUserStart(ctx)
+		if err := s.needVPN(); err != nil {
+			return err
+		}
+	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	if user {
@@ -886,10 +1009,19 @@ func (s *Service) restartCore(user bool) error {
 	if s.startCancelled(ctx) {
 		return nil // while it waited: the core was not touched yet
 	}
+	if !user && (!s.running() || s.stopping.Load() > 0) {
+		return nil // the user turned it off meanwhile
+	}
 	s.mu.Lock()
 	s.resetCrashRecoveryLocked()
 	s.mu.Unlock()
-	return s.restartLockedCtx(ctx)
+	if !user {
+		if !s.mayStartItself(startAgain) {
+			return s.stopLocked()
+		}
+		return s.restartLockedCtx(ctx)
+	}
+	return s.startedForUser(ctx, s.restartLockedCtx(ctx))
 }
 
 // portTakenErr is a start refused because another program holds the mixed
@@ -946,6 +1078,9 @@ func (s *Service) restartLockedCtx(ctx context.Context) (err error) {
 	drainCtx, drainCancel := context.WithTimeout(context.Background(), s.drainTotalTimeout(false))
 	s.drainConnectionsLocked(drainCtx, false)
 	drainCancel()
+	if renewalOf(ctx) != nil && !s.d.mgr.Running() {
+		return nil // stopped meanwhile: handleCrash is next
+	}
 	stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	serr := s.stopCoreProcess(stopCtx)
 	cancel()
@@ -964,7 +1099,7 @@ func (s *Service) restartLockedCtx(ctx context.Context) (err error) {
 	if serr != nil {
 		// The old core may still own the TUN, sockets and DNS. Do not
 		// replace its runner or start a second core over it.
-		return s.failStart(fmt.Errorf(i18n.T("停止内核失败：%v"), serr), model.CoreError)
+		return s.failStart(stopFailed(serr), model.CoreError)
 	}
 	s.mu.Lock()
 	s.state.st.Core = model.CoreStopped
@@ -1027,11 +1162,14 @@ func (s *Service) coreGoneCleanupLocked() coreGone {
 // reloadLocked recomposes, validates and hot-reloads the running core.
 // When the core is not running nothing happens: the next start composes
 // afresh. On failure the previous runtime file stays in place.
-func (s *Service) reloadLocked() error {
+func (s *Service) reloadLocked() error { return s.reloadForLocked(false) }
+
+// reloadForLocked is reloadLocked; itself: prepared.itself.
+func (s *Service) reloadForLocked(itself bool) error {
 	if !s.running() {
 		return nil
 	}
-	p, err := s.prepare(composeArgs{})
+	p, err := s.prepare(composeArgs{itself: itself})
 	if err != nil {
 		s.logOp("reload config", err)
 		return err
@@ -1088,10 +1226,17 @@ func (s *Service) reloadPrepared(p prepared) error {
 // the restored config: what was patched into the core since that file was
 // written (mode, ports, LAN access, log level) is not in it, so the core
 // would go back to an old port the system proxy no longer points at.
+//
+// On a phone a config that the VPN has no fitting TUN for starts the VPN again
+// (renewTUNLocked), composed of what is stored: callers store before this.
 func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Context, restoring bool) error) (err error) {
 	if !s.running() {
 		p.discard()
 		return nil
+	}
+	if runs, _ := os.ReadFile(s.runtime); !s.keepsTUN(runs, p.out.YAML) {
+		p.discard()
+		return s.renewTUNLocked(p)
 	}
 	defer func() { s.logOp("reload config", err) }()
 	s.mu.Lock()
@@ -1169,7 +1314,11 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 		if restoreErr != nil {
 			return fmt.Errorf(i18n.T("内核重新加载配置失败：%v；恢复运行配置也失败：%v。请重新启动内核。"), err, restoreErr)
 		}
-		return fmt.Errorf(i18n.T("内核重新加载配置失败：%v。仍在使用之前的配置。"), err)
+		err = fmt.Errorf(i18n.T("内核重新加载配置失败：%v。仍在使用之前的配置。"), err)
+		if refused {
+			return &configRefused{err}
+		}
+		return err
 	}
 	s.mu.Lock()
 	set := s.state.settings
@@ -1181,11 +1330,17 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 	s.endProbeRunsFor(endedByReload) // those that began since the reload: they read the old mode
 	s.em.emit(TopicStatus)
 	s.settleRunning()
-	s.Settle(UntilConfigLoaded)
+	s.tookConfig(p.out.YAML)
 	s.syncDNS()
 	s.afterConfigChange()
 	return nil
 }
+
+// configRefused is a reload that the core refused: it goes on with the config
+// it had, and would refuse this one after a restart just as well.
+type configRefused struct{ error }
+
+func (e *configRefused) Unwrap() error { return e.error }
 
 // reloadCore makes the running core read the config at path; every hot
 // reload goes through it. A reload resets what the probe group selects, so
@@ -1425,6 +1580,10 @@ func (s *Service) handleCrash(cause error) {
 		s.Raise(NewNotice(EvVPNTaken, i18n.T("VPN 已断开"), i18n.T("被其他 VPN 应用接管。")))
 		return
 	}
+	if !s.mayStartItself(startAgain) {
+		s.handleExternalStopLocked(cause)
+		return
+	}
 	s.noteInterruption()
 	s.endProbeRunsFor(endedByStop)
 	s.stopStreams()
@@ -1535,6 +1694,10 @@ func (s *Service) runScheduledCrashRestart(gen uint64, cause error, msg string, 
 	}
 	s.state.crashTimer = nil
 	s.mu.Unlock()
+	if !s.mayStartItself(startAgain) { // meanwhile
+		s.handleExternalStopLocked(cause)
+		return
+	}
 	if s.restartAfterCrashLocked(g) {
 		return
 	}
@@ -1553,7 +1716,8 @@ func (s *Service) crashedCircuitOpenLocked(cause error, msg string, g coreGone) 
 
 // handleExternalStopLocked transitions the service cleanly to CoreStopped
 // after the user stopped the VPN from an external control (notification,
-// Quick Settings tile, or widget) or the system revoked VPN permission.
+// Quick Settings tile, or widget), the system revoked VPN permission, or the
+// core may not come back by itself (mayStartItself).
 // opMu must be held.
 func (s *Service) handleExternalStopLocked(cause error) {
 	if g := s.coreDownLocked(); g.helper {

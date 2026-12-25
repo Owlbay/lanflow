@@ -295,7 +295,7 @@ func TestCancelAndConnectAgain(t *testing.T) {
 	jobs[2]()
 	tt.Frame()
 	if !slices.Equal(api.calls, []string{"cancel", "start", "start"}) || !p.link.goal || p.link.starting+p.link.stopping != 0 {
-		t.Errorf("calls %q, %+v", api.calls, p.link)
+		t.Errorf("calls %q, %+v", api.calls, &p.link)
 	}
 	if api.Status().Core != model.CoreRunning || len(r.toasts) != 0 {
 		t.Errorf("core %v, toasts %q", api.Status().Core, r.toasts)

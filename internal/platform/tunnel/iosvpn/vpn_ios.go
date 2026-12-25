@@ -21,6 +21,13 @@ import (
 // down.
 const stopTimeout = 5 * time.Second
 
+// The states of the configuration (VPN.State).
+const (
+	StateNone = "none"
+	StateOff  = "off" // another VPN has its place
+	StateOn   = "on"
+)
+
 // VPN is the packet tunnel as a core.Runner: Start hands the config over
 // and starts the VPN, whose extension runs the core. It is also a
 // core.ConfigStager (the extension stages every reload: the TUN's
@@ -51,6 +58,8 @@ var (
 	_ core.Runner       = (*VPN)(nil)
 	_ core.ConfigStager = (*VPN)(nil)
 	_ core.Adopter      = (*VPN)(nil)
+	_ core.ConfigKeeper = (*VPN)(nil)
+	_ core.TUNKeeper    = (*VPN)(nil)
 )
 
 // Paths returns the core's paths in the App Group container.
@@ -173,6 +182,40 @@ func (v *VPN) waitDown(ctx context.Context) error {
 	}
 }
 
+// codeNoVPN is the plugin's error for a start with no configuration of ours
+// in the system, or with one that is not enabled.
+const codeNoVPN = "NoVPN"
+
+// State says how the configuration of the VPN stands in the system: StateNone,
+// StateOff or StateOn. It makes and changes none.
+func (v *VPN) State(ctx context.Context) (string, error) {
+	var r struct {
+		State string `json:"state"`
+	}
+	err := v.plugin.Call(ctx, "state", nil, &r)
+	return r.State, err
+}
+
+// Ask makes the configuration where there is none, for which iOS asks the
+// user, and reports whether it is there now. iOS does not take the prompt
+// back: Ask waits for the answer whatever becomes of ctx.
+func (v *VPN) Ask(ctx context.Context) (bool, error) {
+	var r struct {
+		Allowed bool `json:"allowed"`
+	}
+	err := v.plugin.Call(context.WithoutCancel(ctx), "allow", nil, &r)
+	return r.Allowed, err
+}
+
+// Enable enables the configuration where another VPN has its place.
+func (v *VPN) Enable(ctx context.Context) error { return v.plugin.Call(ctx, "enable", nil, nil) }
+
+// OpenSettings opens Lanflow's page in the system settings: iOS has no way to
+// the one of the VPNs.
+func (v *VPN) OpenSettings(ctx context.Context) error {
+	return v.plugin.Call(ctx, "settings", nil, nil)
+}
+
 // Start hands the config over and starts the VPN. A VPN still up from an
 // earlier run of the app is stopped first, so the core runs this config.
 func (v *VPN) Start(ctx context.Context, spec core.Spec) error {
@@ -200,6 +243,9 @@ func (v *VPN) Start(ctx context.Context, spec core.Spec) error {
 		v.mu.Lock()
 		v.active = false
 		v.mu.Unlock()
+		if ne := (*mygo.NativeError)(nil); errors.As(err, &ne) && ne.Code == codeNoVPN {
+			return core.ErrVPNMissing
+		}
 		return fmt.Errorf(i18n.T("无法启动系统 VPN：%w"), err)
 	}
 	return nil
@@ -289,6 +335,18 @@ func (v *VPN) Adopt(ctx context.Context, _ core.Spec) error {
 	v.mu.Unlock()
 	return nil
 }
+
+// KeptConfig returns the config that the extension runs.
+func (v *VPN) KeptConfig(spec core.Spec) ([]byte, error) {
+	p, err := v.Paths()
+	if err != nil {
+		return nil, err
+	}
+	return kept(p, spec.WorkDir)
+}
+
+// KeepsTUN implements core.TUNKeeper.
+func (v *VPN) KeepsTUN(runs, next []byte) bool { return KeepsTUN(runs, next) }
 
 // Release forgets the VPN without stopping it.
 func (v *VPN) Release() {

@@ -272,6 +272,12 @@ type deps struct {
 	// notification updates, battery management); nil elsewhere.
 	android tunnel.AndroidHost
 
+	// vpn is what the user has to allow of a phone's VPN (autostart.go); nil =
+	// nothing. perms has it too, for asking. vpnUp reports whether the VPN is
+	// up, whoever started it (tunnel.SystemStatus); nil = never known.
+	vpn   tunnel.Permission
+	vpnUp func(ctx context.Context) (bool, error)
+
 	// proxyGuard arms an out-of-process Windows system-proxy cleanup guard
 	// while Lanflow owns the system proxy; nil elsewhere or in tests.
 	proxyGuard proxyGuard

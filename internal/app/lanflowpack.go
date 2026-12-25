@@ -215,7 +215,7 @@ func (s *Service) applyPackLocal(a *dataApplier) error {
 		s.refreshStore(TopicSubs)
 		return fmt.Errorf(i18n.T("应用到本机失败，已恢复原状：%w"), err)
 	}
-	a.afterLocal()
+	a.afterLocal(false)
 	return nil
 }
 

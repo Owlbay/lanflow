@@ -74,9 +74,15 @@ func (w *settingsWarning) Unwrap() error { return w.err }
 // since the caller read the settings. in is saved as it is, not a copy:
 // applyPlanSettings foresees from the same value whether the core reloads.
 func (s *Service) saveLoadedSettings(in model.Settings) error {
-	return s.saveSettingsWith(func(cur model.Settings) model.Settings {
+	return s.saveLoadedSettingsFor(in, false)
+}
+
+// saveLoadedSettingsFor is saveLoadedSettings; itself is that nobody asked for
+// it now (prepared.itself).
+func (s *Service) saveLoadedSettingsFor(in model.Settings, itself bool) error {
+	return s.saveSettingsFor(func(cur model.Settings) model.Settings {
 		return syncfile.KeepLocal(in, cur)
-	}, true)
+	}, true, itself)
 }
 
 // saveSettingsWith saves what edit makes of the stored settings. edit
@@ -86,6 +92,12 @@ func (s *Service) saveLoadedSettings(in model.Settings) error {
 // they bring is not confirmed for automatic backups (backup.go,
 // confirmWebDAVOrigin).
 func (s *Service) saveSettingsWith(edit func(cur model.Settings) model.Settings, remote bool) error {
+	return s.saveSettingsFor(edit, remote, false)
+}
+
+// saveSettingsFor is saveSettingsWith; itself is that nobody asked for it now
+// (prepared.itself).
+func (s *Service) saveSettingsFor(edit func(cur model.Settings) model.Settings, remote, itself bool) error {
 	if remote {
 		s.adoptWebDAVOrigin() // record what was here before it changes
 	}
@@ -164,7 +176,7 @@ func (s *Service) saveSettingsWith(edit func(cur model.Settings) model.Settings,
 	case in.TUN != old.TUN:
 		err = s.applyTUNLocked()
 	case needReload:
-		err = s.reloadLocked()
+		err = s.reloadForLocked(itself)
 	default:
 		err = s.applySettingsHot(old, in)
 	}

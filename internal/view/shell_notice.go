@@ -61,7 +61,7 @@ func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
 	case app.ActViewLogs:
 		return func() { s.navigate(env.Logs, "") }
 	case app.ActStartCore, app.ActReconnect:
-		return run(api.StartCore)
+		return run(func() error { return s.env.StartCore(nil) })
 	case app.ActProxyOff:
 		return run(func() error { return api.SetSystemProxy(false) })
 	case app.ActProxyOn:
@@ -126,6 +126,9 @@ func updateCore(api app.API) error {
 func placeOpens(p app.NoticePlace) bool {
 	return p != app.NoPlace && p != app.PlaceAgentAsks
 }
+
+// OpenPlace is openPlace from any goroutine (app.Service.OnOpenPlace).
+func (s *Shell) OpenPlace(p app.NoticePlace) { s.post(func() { s.openPlace(p) }) }
 
 // openPlace opens what p names. UI thread.
 func (s *Shell) openPlace(p app.NoticePlace) {

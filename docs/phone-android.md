@@ -8,7 +8,7 @@ Lanflow 在 Android 上用系统 VPN（`VpnService`）接管流量，Mihomo 内�
 |---|---|
 | `internal/platform/tunnel/android/` | MyGo 原生模块：Go 接口 `VPN`（`android.go`），生成的绑定（`android_native.go`、`*.mygo.kt`，勿手改，`mygo native check` 重新生成） |
 | `kotlin/.../LanflowVpnService.kt` | `VpnService`：前台服务通知、建立接口、`onRevoke`/`onDestroy` 事件 |
-| `kotlin/.../Android.kt` | 给 Go 的入口：`prepare`（用户授权 VPN）、`start` 返回 fd、`stop`、`events`、`nativeLibraryDir`、`apkPath` |
+| `kotlin/.../Android.kt` | 给 Go 的入口：`permission`（只查，不弹框）、`prepare`（用户授权）、`ready`（启动前确认，不弹框）、`start` 返回 fd、`stop`、`events`、`nativeLibraryDir`、`apkPath` |
 | `kotlin/.../LanflowNotificationAccess.kt` | 通知权限的查询和申请：只在用户点了「开启通知」时弹框，区分拒绝和划掉（判断在 `internal/platform/perm/notifications.go`） |
 | `kotlin/src/main/AndroidManifest.xml` | service 声明（`BIND_VPN_SERVICE`、`foregroundServiceType="specialUse"`）、前台服务权限；合并进 App 的 manifest |
 | `kotlin/src/main/jniLibs/arm64-v8a/libmihomo.so` | 内核程序（不入库，`scripts/build-core-android.sh` 生成） |
@@ -24,7 +24,7 @@ Lanflow 在 Android 上用系统 VPN（`VpnService`）接管流量，Mihomo 内�
    - `auto-route`、`auto-detect-interface`、`strict-route` 关掉；删掉 `device`、`include/exclude-interface`、`route-address`、uid/package 过滤、`auto-redirect` 和根上的 `interface-name`——路由和出口网卡归系统 VPN
    - `inet4-address`（默认 `198.18.0.1/30`）、`inet6-address`（默认 `fdfe:dcba:9876::1/126`）、`mtu`（默认 9000）写成显式值，VPN 接口用同样的地址
    - 配置没有启用的 `dns` 时补上与 `profile.compose` 开 TUN 时相同的默认 DNS（fake-ip、doh.pub/alidns）：VPN 给应用的 DNS 服务器只有 TUN 的 `dns-hijack` 会应答，没有内核 DNS 就解析不了域名
-3. `VPN.Prepare`：首次弹系统的 VPN 授权框（`VpnService.prepare`）。通知权限不在这里申请：首次连接成功后，概览有一行「断线时通知你」，点了才弹（Android 13+）；没有它 VPN 照常运行，只是通知栏不显示。
+3. `VPN.Ready`：确认用户允许过 VPN，没有就报 `core.ErrVPNMissing`，不弹框。授权是启动前的独立一步：用户点连接时服务层经 `VPN.Prepare` 弹系统的 VPN 授权框（`VpnService.prepare`），不计入启动时限。通知权限不在这里申请：首次连接成功后，概览有一行「断线时通知你」，点了才弹（Android 13+）；没有它 VPN 照常运行，只是通知栏不显示。`VpnService.prepare` 会顶掉别的 VPN，所以平时只读 `activate_vpn` 这项 AppOps（`VpnPermission.kt`）。
 4. `VPN.Start`：启动前台服务，`Builder` 设地址、`0.0.0.0/0` 与 `::/0`、DNS（TUN 地址的下一个，如 `198.18.0.2`）、`route-exclude-address`（Android 13+ 的 `excludeRoute`）、`addDisallowedApplication(自己)`，`establish()` 后 `detachFd()` 把 fd 交给 Go。
 5. Go 用 `exec.Cmd.ExtraFiles` 把 fd 作为 3 号描述符传给内核：`/system/bin/linker64 <apk>!/lib/arm64-v8a/libmihomo.so -d <workDir> -f android-runtime.yaml -ext-ctl-unix <sock>`，随后关掉自己那份 fd——内核退出时接口随之失效，不会把流量吞进黑洞。
 6. 服务层照常经控制接口（unix socket，`core.ControllerAddress()`，即 MyGo 设置的 `TMPDIR` = 应用 cache 目录，实测 `/data/user/0/<包名>/cache/lanflow-<uid>.sock`，远短于 `sun_path` 限制，仅本应用可写）等 `GET /version`。
@@ -56,6 +56,8 @@ Android 10 起应用不能执行数据目录里的文件（W^X），能执行的
 ### 热重载
 
 `vpnRunner` 实现了 `core.ConfigStager`：重载前要把新的 `runtime.yaml` 改写成 `android-runtime.yaml`，否则新配置里没有 `file-descriptor`，内核会关掉 TUN。手机上内核总在系统 VPN 里，与设置里的 TUN 开关无关，所以服务层的 `reloadPath` 在手机上总是经隧道 Runner 的 `StageConfig`（`internal/app/lifecycle.go`，测试 `TestPhoneReloadAlwaysStages`）。手机上的「VPN 开关」即启停内核（StartCore/StopCore），Runner 不看 `settings.TUN`。
+
+新配置要换隧道时（地址、IPv6、`route-exclude-address`，或 `tun` 段里 `fdConfig` 不覆盖的键）不热重载：Mihomo 会关掉 VPN 的描述符，再建不起来。服务层这时重启 VPN（`core.TUNKeeper`），连接会断一次；新配置起不来时退回原来的并撤销改动，见 [phone-ios.md](phone-ios.md)。保存期间用户停止了 VPN 就不再重启。
 
 ## 构建
 
@@ -110,7 +112,7 @@ keytool -list -v -keystore lanflow-release.jks -alias lanflow
 ## 验证情况（模拟器 armadra-api36，arm64，Android 16 / API 36）
 
 已验证：
-- 导入订阅后弹出系统 VPN 授权框，授权后 `tun0` 建立（`198.18.0.1/30`、`fdfe:dcba:9876::1/126`、DNS `198.18.0.2`、MTU 9000、本应用 UID 被排除），状态栏有钥匙图标
+- 第一次点连接弹出系统 VPN 授权框，授权后 `tun0` 建立（`198.18.0.1/30`、`fdfe:dcba:9876::1/126`、DNS `198.18.0.2`、MTU 9000、本应用 UID 被排除），状态栏有钥匙图标
 - 内核经 `linker64` 从 APK 内启动，日志 `[TUN] Tun adapter listening at: tun0(fd=3) … ip stack: gVisor`；控制接口 unix socket 有响应，界面显示 "Running · Mihomo v1.19.34"
 - 设置里 TUN 关着时更新订阅触发热重载：`reload config: ok`，内核进程不变、TUN 未重建，之后流量仍经节点
 - VPN 内应用（`adb shell` 的 UID 2000）`nc example.com 80`：DNS 经 fake-ip 解析，TCP 经内核转到本机测试 HTTP 代理节点，节点记到 `CONNECT example.com:80`，客户端收到 HTTP 响应；直连 IP（`1.1.1.1:80`）同样经节点
@@ -126,7 +128,8 @@ keytool -list -v -keystore lanflow-release.jks -alias lanflow
 
 - **启动行为与统一开关**：
   - 打开应用时**不会自动启动内核**。
-  - 还没有订阅和手动节点时，从界面导入第一份订阅（链接或文件）后**自动启动一次**，这时弹出系统的 VPN 授权框。服务层在安卓上不替导入启动内核，由界面调用 `StartCore`（`internal/view/subs/page.go` 的 `startFirst`）。启动途中取消的，不再自动启动。
+  - 导入第一份订阅也不启动，由用户点连接；第一次点连接时弹出系统的 VPN 授权框。
+  - 小组件和磁贴点连接时若没有授权，只打开应用，应用到前台后再申请并连接（`LanflowControls.connectOnceOpen` → 命令 `connect`）。60 秒内没到前台就作罢；除了用户取消，没连上时应用都切到概览，由连接卡说明原因。
   - 切换订阅、添加手动节点、保存第一份聚合订阅都不会自动启动内核。
   - 概览的大开关就是系统 VPN，也是内置 Mihomo 内核的启停；设置 › 内核里没有单独的「重启内核」。
 - **分应用代理**（`Settings.Android`：`AppProxyMode` / `AppProxyPackages` / `BypassSystemApps`）：入口在设置 › 代理的第一行，手机的「更多」里也有；手机是推入页，平板是对话框。

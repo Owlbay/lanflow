@@ -505,7 +505,7 @@ var cancelCases = map[Permission]struct {
 	perm.Keychain:    {waits: "permission-on-use/T03c"},
 	perm.Helper:      {cases: helperCancelCases}, // helperperm_test.go
 	perm.Certificate: {cases: certificateCancelCases},
-	perm.VPN:         {waits: "permission-on-use/T05"},
+	perm.VPN:         {cases: vpnCancelCases},
 	perm.Notifications: {cases: map[string]cancelCase{
 		"turn on, from 概览": {
 			prepare: func(h *harness) {

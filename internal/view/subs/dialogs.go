@@ -336,7 +336,7 @@ func (p *Page) doImport() {
 	link := Link{URL: d.url, Name: d.name, UserAgent: d.ua, ViaProxy: d.viaProxy, Use: d.use}
 	p.e.FlushUndo()
 	p.async(func() {
-		r, err := ImportLink(p.e.API, link)
+		r, err := ImportLink(p.e, link)
 		p.e.OnUI(func() { p.imported(session, link.Use, r, err) })
 	})
 }

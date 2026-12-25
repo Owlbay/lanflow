@@ -82,6 +82,9 @@ type Service struct {
 	// the starts requested since the last CancelStart (startScope; guarded by mu)
 	startCtx    context.Context
 	startCancel context.CancelFunc
+	wish        atomic.Int32                      // what the user last asked of the connection, a wish* (autostart.go)
+	openPlace   atomic.Pointer[func(NoticePlace)] // OnOpenPlace; nil: no window yet
+	stopping    atomic.Int32                      // StopCore calls not done, which may wait for opMu
 
 	// streams of the running core (guarded by mu)
 	streamCtx     context.Context // parent of every stream; nil while stopped
@@ -171,6 +174,8 @@ type Service struct {
 	crashHealthyAfter time.Duration
 	crashDelayFirst   bool                                   // tests: also delay attempt 0 through afterFunc
 	crashBackoffHook  func(attempt int, delay time.Duration) // tests: observe scheduled backoff
+	vpnWaitEvery      time.Duration
+	vpnWaitFor        time.Duration
 	drainWait         time.Duration
 	drainPoll         time.Duration
 	drainCloseTimeout time.Duration
@@ -712,6 +717,7 @@ func (s *Service) afterFunc(d time.Duration, fn func()) *time.Timer {
 // bootstrap runs once after creation: core version, helper availability,
 // network info, then starts the core when appropriate.
 func (s *Service) bootstrap() {
+	s.wish.Store(wishNone) // what the user asks from here on counts (adoptVPN)
 	helperDone := s.initHelperProbeDone()
 	s.mu.Lock()
 	bin := s.state.coreBin
@@ -776,12 +782,12 @@ func (s *Service) bootstrap() {
 	if s.rootCtx.Err() != nil || pending {
 		return // the recovery answer decides whether to start
 	}
-	if onAndroid() {
-		// On Android the core IS the system VPN; never auto-start it on app open.
+	if !s.mayStartItself(startFirst) {
+		s.RecheckPermissions() // the connection card says whether the system will ask
+		s.adoptVPN()
 		return
 	}
-	_, hasSub := s.d.store.Current()
-	hasConfig := hasSub || len(s.d.store.ManualNodes()) > 0
+	hasConfig := s.hasConfig()
 	switch {
 	case set.AutoSystemProxy && hasConfig:
 		_ = s.setSystemProxy(true, false)

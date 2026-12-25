@@ -17,6 +17,7 @@ func init() {
 			"Tailscale 出口节点和 TUN 冲突":  "Tailscale 출구 노드와 TUN이 충돌합니다",
 			"Tailscale 出口节点正在接管全部流量。": "Tailscale 출구 노드가 모든 트래픽을 처리하고 있습니다.",
 			"VPN 已断开":                 "VPN 연결이 끊겼습니다",
+			"VPN 没有及时停止。":             "VPN이 제시간에 중지되지 않았습니다.",
 			"VPN 被其他应用接管":             "다른 앱이 VPN을 넘겨받았습니다",
 			"WebDAV 地址变了，需要你确认。":      "WebDAV 주소가 바뀌어 확인이 필요합니다.",
 			"WebDAV 备份失败":             "WebDAV 백업 실패",

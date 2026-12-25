@@ -32,7 +32,7 @@ var phoneSizes = []struct {
 
 // phoneSnapshots are the phone's frames for review: the shell's own, and each
 // page's in its phone_snapshot_<page>_test.go.
-var phoneSnapshots = slices.Concat(phoneShellSnapshots, messagesSnapshots, noteSnapshots, phoneNoteSnapshots, phoneOverviewSnapshots, phoneProxiesSnapshots, phoneSubsSnapshots, phoneAggregateSnapshots, phoneConnsSnapshots, phoneCaptureSnapshots,
+var phoneSnapshots = slices.Concat(phoneShellSnapshots, messagesSnapshots, noteSnapshots, phoneNoteSnapshots, phoneOverviewSnapshots, vpnSnapshots, phoneProxiesSnapshots, phoneSubsSnapshots, phoneAggregateSnapshots, phoneConnsSnapshots, phoneCaptureSnapshots,
 	phoneLogsSnapshots, phoneRulesSnapshots, phoneNetSnapshots, phoneStatsSnapshots, phoneProbeSnapshots, phoneSettingsSnapshots)
 
 // phoneShellSnapshots are 更多, 设置 opened from it and the notifications.

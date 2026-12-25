@@ -167,6 +167,11 @@ func (s *Service) waitStartPortCtx(ctx context.Context, set model.Settings, help
 	if prev != model.CoreRunning && s.d.portInUse(set.MixedPort, set.AllowLAN) {
 		// A core of ours the previous run left may hold it (takeover.go).
 		s.stopStray()
+		if s.foundVPN() { // as one whose core did not answer when the app opened
+			if err := s.stopFoundVPNLocked(set); err != nil {
+				return err
+			}
+		}
 		busy := s.d.portInUse(set.MixedPort, set.AllowLAN)
 		if busy && set.TUN && helperOK && runtime.GOOS == "darwin" {
 			// The probe runs as this user; a root core binds over the

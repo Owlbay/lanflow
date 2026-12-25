@@ -57,13 +57,16 @@ type lockedAuth struct {
 	guard  string           // "user:password" with a random password
 }
 
+// lockedAuthUser begins the guard.
+const lockedAuthUser = "lanflow-locked:"
+
 func newLockedAuth(sealed []profile.Stored, opened []string) lockedAuth {
 	if len(sealed) == 0 {
 		return lockedAuth{}
 	}
 	var b [24]byte
 	_, _ = rand.Read(b[:]) // never fails (crypto/rand)
-	return lockedAuth{sealed: sealed, opened: slices.Clone(opened), guard: "lanflow-locked:" + hex.EncodeToString(b[:])}
+	return lockedAuth{sealed: sealed, opened: slices.Clone(opened), guard: lockedAuthUser + hex.EncodeToString(b[:])}
 }
 
 // kept returns the sealed entries that belong beside auth, the current

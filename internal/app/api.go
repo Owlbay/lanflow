@@ -138,6 +138,9 @@ type API interface {
 	RetryNotice(ev EventID, subject string) error
 
 	// ---- core & switches ----
+	// StartCore starts the core, for a user who asks to connect: on a phone it
+	// returns an AuthError, with nothing done, while the VPN has yet to be
+	// allowed.
 	StartCore() error
 	StopCore() error // also turns the system proxy off if Lanflow set it
 	RestartCore() error
@@ -736,8 +739,9 @@ type API interface {
 	// gone.
 
 	// Permissions is a cheap read of the permissions in use: given, refused,
-	// waited for, or missed by something in the background (TopicPerms). They
-	// stand as when RecheckPermissions last looked.
+	// waited for, or missed by something in the background (TopicPerms), and
+	// that of a phone's VPN also before it was asked for. They stand as when
+	// RecheckPermissions last looked.
 	Permissions() []PermissionStatus
 	// NotificationPermission is how that of system notifications stood when
 	// last looked at, in use or not: no notification is sent unless it is

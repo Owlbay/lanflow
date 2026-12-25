@@ -113,8 +113,8 @@ func (p *Page) phoneKernel(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 			p.save(s, "", nil)
 		})
 		// Android starts and stops the core with the VPN switch only.
-		if !env.Material() && actionRow(c, i18n.T("重启内核"), false, st.Core == model.CoreMissing || st.Core == model.CoreStarting).Clicked() {
-			e.Run(e.API.RestartCore, i18n.T("内核已重启"))
+		if !env.Material() && actionRow(c, i18n.T("重启内核"), false, st.Core != model.CoreRunning).Clicked() {
+			e.Run(e.RestartCore, i18n.T("内核已重启"))
 		}
 	})
 	p.phoneGeo(c, s, st.Core == model.CoreRunning)

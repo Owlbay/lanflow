@@ -2,7 +2,6 @@ package lanflow.internal.platform.tunnel.android
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -33,15 +32,17 @@ import kotlin.coroutines.resume
 fun makeVPN(): VPN = AndroidVPN()
 
 private class AndroidVPN : VPN {
+    override suspend fun permission(): String = withContext(Dispatchers.Default) { VpnPermission.state(Native.context) }
+
+    override suspend fun ready(): Boolean = withContext(Dispatchers.Main) { VpnPermission.ready(Native.context) }
+
+    override suspend fun openVPNSettings() = withContext(Dispatchers.Main) {
+        val intent = Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        (PluginHost.activity ?: Native.context).startActivity(intent)
+    }
+
     override suspend fun prepare(): Boolean = withContext(Dispatchers.Main) {
-        val intent = android.net.VpnService.prepare(Native.context)
-        if (intent == null) {
-            true
-        } else {
-            suspendCancellableCoroutine { k ->
-                PluginHost.startForResult(intent) { code, _ -> if (k.isActive) k.resume(code == Activity.RESULT_OK) }
-            }
-        }
+        VpnPermission.ask(Native.context)
     }
 
     override suspend fun start(cfg: Config): Long {

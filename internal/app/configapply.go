@@ -316,12 +316,13 @@ func subEqual(a, b model.Subscription) bool {
 // the diff of this machine's lanflow.yaml; on error nothing is stored
 // unless the error says it came after the store was written.
 func (s *Service) applyDoc(doc syncfile.Doc, dryRun bool) (model.ConfigApplyResult, error) {
-	return s.applyDocIn(doc, dryRun, s.syncDir(s.syncSettings()))
+	return s.applyDocIn(doc, dryRun, s.syncDir(s.syncSettings()), false)
 }
 
 // applyDocIn is applyDoc with the sync folder whose data bundle new links
 // may wait for: SetConfigSync loads the file before the settings name it.
-func (s *Service) applyDocIn(doc syncfile.Doc, dryRun bool, syncDir string) (model.ConfigApplyResult, error) {
+// itself is that nobody asked for it now (prepared.itself).
+func (s *Service) applyDocIn(doc syncfile.Doc, dryRun bool, syncDir string, itself bool) (model.ConfigApplyResult, error) {
 	if err := s.configLocked(); err != nil {
 		return model.ConfigApplyResult{}, err
 	}
@@ -350,7 +351,7 @@ func (s *Service) applyDocIn(doc syncfile.Doc, dryRun bool, syncDir string) (mod
 		}
 		return res, &retryError{err: fmt.Errorf(i18n.T("保存配置失败，已恢复原有配置：%v"), err)}
 	}
-	warn, err := s.applyPlanSettings(p)
+	warn, err := s.applyPlanSettings(p, itself)
 	if err != nil {
 		if rerr := s.restorePlan(p); rerr != nil {
 			s.alog.Errorf("config load: undo after a failed apply: %v", rerr)
@@ -638,7 +639,7 @@ func rulesEqual(a, b []model.CustomRule) bool {
 // err means the plan is not in force, and the settings are what they
 // were: the caller puts the store back. warn means it is in force and
 // only a follow-up step failed (the system proxy did not follow).
-func (s *Service) applyPlanSettings(p *applyPlan) (warn, err error) {
+func (s *Service) applyPlanSettings(p *applyPlan, itself bool) (warn, err error) {
 	settingsChanged := false
 	storeChanged := false
 	for _, c := range p.changed {
@@ -650,7 +651,7 @@ func (s *Service) applyPlanSettings(p *applyPlan) (warn, err error) {
 	}
 	reloaded := false
 	if settingsChanged {
-		if err := s.saveLoadedSettings(p.next.set); err != nil {
+		if err := s.saveLoadedSettingsFor(p.next.set, itself); err != nil {
 			var w *settingsWarning
 			if !errors.As(err, &w) {
 				// refused or reverted (SaveSettings restores the previous
@@ -668,7 +669,7 @@ func (s *Service) applyPlanSettings(p *applyPlan) (warn, err error) {
 		if _, hasSub := s.d.store.Current(); !hasSub && len(readyManualNodes(p.next.manualNodes)) == 0 {
 			err = s.stopLocked()
 		} else {
-			err = s.reloadLocked()
+			err = s.reloadForLocked(itself)
 		}
 		s.opMu.Unlock()
 		if err != nil {
@@ -689,7 +690,7 @@ func (s *Service) undoPlanSettings(p *applyPlan) {
 	if reflect.DeepEqual(copySettings(cur), syncfile.KeepLocal(copySettings(p.cur.set), cur)) {
 		return // SaveSettings refused the change, or already reverted it
 	}
-	if err := s.saveLoadedSettings(copySettings(p.cur.set)); err != nil {
+	if err := s.saveLoadedSettingsFor(copySettings(p.cur.set), true); err != nil {
 		s.alog.Warnf("config load: restore the previous settings: %v", err)
 	}
 }

@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"fmt"
 	"net/netip"
+	"reflect"
 	"strconv"
 
 	"gopkg.in/yaml.v3"
+
+	"lanflow/internal/core"
 )
 
 // Defaults of Mihomo's TUN, made explicit in a config served on a
@@ -154,6 +157,18 @@ func fdConfig(src []byte, fd int) ([]byte, FDInterface, error) {
 		return nil, FDInterface{}, err
 	}
 	return buf.Bytes(), iface, nil
+}
+
+// keepsFD reports whether a core that runs the config runs can load next on
+// the descriptor it has (core.TUNKeeper): the interface of the VPN stays as it
+// is, and so does Mihomo's TUN.
+func keepsFD(runs, next []byte) bool {
+	is, want, err := fdConfig(next, 0)
+	if err != nil {
+		return true // for the reload to say
+	}
+	was, has, err := fdConfig(runs, 0)
+	return err == nil && reflect.DeepEqual(has, want) && core.SameTUN(was, is)
 }
 
 // defaultNameservers are profile's (compose.go), for the DNS of a config

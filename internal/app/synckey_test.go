@@ -500,8 +500,8 @@ func TestWebDAVPasswordFromFileNotStored(t *testing.T) {
 	}
 }
 
-// startAgain is h after a restart: what it has on the disk and in the keychain.
-func startAgain(t *testing.T, h *harness) {
+// reopenAs is h after a restart: what it has on the disk and in the keychain.
+func reopenAs(t *testing.T, h *harness) {
 	t.Helper()
 	old := h.s
 	old.Shutdown()
@@ -534,7 +534,7 @@ func filePassword(t *testing.T, h *harness, dir string) string {
 func TestWebDAVPasswordStaysDue(t *testing.T) {
 	t.Parallel()
 	for name, meanwhile := range map[string]func(t *testing.T, b *harness, dir string){
-		"restart": func(t *testing.T, b *harness, _ string) { startAgain(t, b) },
+		"restart": func(t *testing.T, b *harness, _ string) { reopenAs(t, b) },
 		"import of a file without one": func(t *testing.T, b *harness, dir string) {
 			other := readSync(t, dir)
 			other.Encryption, other.WebDAVPassword = nil, ""
@@ -553,14 +553,14 @@ func TestWebDAVPasswordStaysDue(t *testing.T) {
 			}
 		},
 		"another passphrase": func(t *testing.T, b *harness, _ string) {
-			startAgain(t, b)
+			reopenAs(t, b)
 			if err := b.s.SetSyncPassphrase(sealPass + "2"); err != nil {
 				t.Fatal(err)
 			}
 		},
 		"no password here": func(t *testing.T, b *harness, _ string) {
 			b.s.cs.secrets.(*flakySecrets).fakeSecrets.Delete(webdavSecretKey)
-			startAgain(t, b)
+			reopenAs(t, b)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -661,14 +661,14 @@ func TestWebDAVPasswordNoLongerDue(t *testing.T) {
 			_, b, ks, _, dir := changedByOther(t)
 			ks.sets[webdavSecretKey] = 1 << 30
 			step(b)
-			startAgain(t, b)
+			reopenAs(t, b)
 			ks.mu.Lock()
 			clear(ks.sets)
 			ks.mu.Unlock()
 			if err := c.decide(b, dir); err != nil {
 				t.Fatal(err)
 			}
-			startAgain(t, b)
+			reopenAs(t, b)
 			for range 2 {
 				step(b)
 				markDirty(b)
@@ -708,7 +708,7 @@ func TestWebDAVPasswordChangedWhileOff(t *testing.T) {
 				if err := ks.fakeSecrets.Delete(webdavSecretKey); err != nil {
 					t.Fatal(err)
 				}
-				startAgain(t, b)
+				reopenAs(t, b)
 			}
 			ks.sets[webdavSecretKey] = 1 << 30
 			step(b)
@@ -724,7 +724,7 @@ func TestWebDAVPasswordChangedWhileOff(t *testing.T) {
 			markDirty(a)
 			step(a)
 			if c.restart {
-				startAgain(t, b)
+				reopenAs(t, b)
 			}
 			allow := func() {
 				ks.mu.Lock()
@@ -881,7 +881,7 @@ func TestImportedPasswordNotStored(t *testing.T) {
 			t.Error("due, and the sync file does not have it")
 		}
 		if restart {
-			startAgain(t, b)
+			reopenAs(t, b)
 			step(b)
 		}
 		if err := b.s.SetSyncPassphrase("another passphrase 1"); err != nil {
@@ -965,7 +965,7 @@ func TestOldSyncState(t *testing.T) {
 		t.Errorf("due %v, hash %q, seq %d", due, h.s.knownHash(path), h.s.acceptedSeq(folder))
 	}
 	h.s.setWebDAVDue(folder, "pw")
-	startAgain(t, h)
+	reopenAs(t, h)
 	if due, pw := h.s.webdavDue(); !due || pw != "" || h.s.knownHash(path) != "h1" || h.s.acceptedSeq(folder) != 7 {
 		t.Errorf("read back: due %v %q, hash %q, seq %d", due, pw, h.s.knownHash(path), h.s.acceptedSeq(folder))
 	}
@@ -989,7 +989,7 @@ func TestTurningSyncOnUnreadPassword(t *testing.T) {
 	setValues(t, a, v)
 	markDirty(a)
 	step(a)
-	startAgain(t, b)
+	reopenAs(t, b)
 	ks.gets[webdavSecretKey] = 1
 	file, set := syncBytes(t, dir), b.s.Settings()
 	if err := b.s.SetConfigSync(model.SyncFolder, dir, ""); !errors.Is(err, errNoSecret) {
@@ -1005,7 +1005,7 @@ func TestTurningSyncOnUnreadPassword(t *testing.T) {
 	ks.mu.Lock()
 	ks.gets[webdavSecretKey] = 0
 	ks.mu.Unlock()
-	startAgain(t, b)
+	reopenAs(t, b)
 	b.s.cs.secrets = lockedPassword{ks}
 	if err := b.s.SetConfigSync(model.SyncFolder, dir, ""); !errors.Is(err, ErrSecretLocked) {
 		t.Errorf("not allowed: %v", err)
@@ -1045,7 +1045,7 @@ func onlyPasswordChanged(t *testing.T, none bool) (a, b *harness, ks *flakySecre
 			t.Fatal(err)
 		}
 	}
-	startAgain(t, b)
+	reopenAs(t, b)
 	return a, b, ks, dir
 }
 
@@ -1317,7 +1317,7 @@ func TestEnteredPasswordKept(t *testing.T) {
 			if err := b.s.SetWebDAVPassword("dav-entered"); err != nil {
 				t.Fatal(err)
 			}
-			startAgain(t, b)
+			reopenAs(t, b)
 			ks.refuse(1 << 30)
 			if direction == "" {
 				step(b)
@@ -1416,7 +1416,7 @@ func TestPasswordNotOpenedIsDue(t *testing.T) {
 	if err := b.s.saveStoredKey(doc.Encryption.Salt, key.key); err != nil {
 		t.Fatal(err)
 	}
-	startAgain(t, b)
+	reopenAs(t, b)
 	everywhere(t, a, b, dir, otherDAV)
 
 	// The file has none any more: there is nothing to wait for.
@@ -1522,7 +1522,7 @@ func TestOldFileReplaced(t *testing.T) {
 						t.Parallel()
 						a, b, ks, dir, older := overOldFile(t, state)
 						if again {
-							startAgain(t, b)
+							reopenAs(t, b)
 						}
 						putBack(t, b, dir, older, how)
 						if name != "push" { // else nothing differs, and nobody is asked
@@ -1585,7 +1585,7 @@ func TestOldFileIsNotTheSame(t *testing.T) {
 		for _, refused := range []bool{false, true} {
 			t.Run(name+map[bool]string{true: ", refused", false: ", not read"}[refused], func(t *testing.T) {
 				a, b, ks, dir, older := overOldFile(t, "stored")
-				startAgain(t, b)
+				reopenAs(t, b)
 				if refused {
 					ks.refuse(1 << 30)
 				}
@@ -1639,7 +1639,7 @@ func TestLockedFindsTheSame(t *testing.T) {
 		if err := b.s.ForgetSyncPassphrase(); err != nil {
 			t.Fatal(err)
 		}
-		startAgain(t, b)
+		reopenAs(t, b)
 		if _, err := b.s.SyncConfigNow(direction); err != nil {
 			t.Fatal(err)
 		}
@@ -1664,7 +1664,7 @@ func TestLockedFindsTheSame(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, syncfile.FileName), []byte(older), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		startAgain(t, b)
+		reopenAs(t, b)
 		if _, err := b.s.SyncConfigNow(direction); !errors.Is(err, ErrConfigSyncChoice) {
 			t.Errorf("an older one: %v", err)
 		}

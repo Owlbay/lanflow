@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"lanflow/internal/i18n"
@@ -65,6 +66,10 @@ type dataBundleState struct {
 	runMu sync.Mutex // one plan or apply at a time
 	mu    sync.Mutex // plans (a leaf)
 	plans map[string]*dataPlanRec
+
+	// unloaded: what a bundle brought is stored, and the core goes on without
+	// it, until it takes what is stored (tookConfig).
+	unloaded atomic.Bool
 
 	// failLocal (tests) is called before each local change of an apply;
 	// an error fails the apply there.
@@ -819,8 +824,8 @@ func (a *dataApplier) backup(snap *dataSnap) error {
 }
 
 // afterLocal refreshes the service after local changes and reloads the
-// core when the subscription in use changed. opMu held.
-func (a *dataApplier) afterLocal() {
+// core when the subscription in use changed; itself: prepared.itself. opMu held.
+func (a *dataApplier) afterLocal(itself bool) {
 	if len(a.ops) == 0 {
 		return
 	}
@@ -828,7 +833,9 @@ func (a *dataApplier) afterLocal() {
 	a.s.refreshStore(TopicSubs)
 	a.s.markSyncDirty()
 	if cur, ok := a.s.d.store.Current(); ok && a.touch[cur.ID] {
-		if err := a.s.reloadLocked(); err != nil {
+		// What the VPN does not start with stays: the other side has it by now.
+		if err := a.s.reloadForLocked(itself); err != nil {
+			a.s.dbs.unloaded.Store(true)
 			a.res.Errors = append(a.res.Errors, err.Error())
 		}
 	}
@@ -917,7 +924,12 @@ func checkOverrideSyntax(o model.Override) error {
 }
 
 // DataBundleApply implements API.DataBundleApply.
-func (s *Service) DataBundleApply(planID string, choices map[string]string) (res model.DataApplyResult, err error) {
+func (s *Service) DataBundleApply(planID string, choices map[string]string) (model.DataApplyResult, error) {
+	return s.applyDataPlan(planID, choices, false)
+}
+
+// applyDataPlan is DataBundleApply; itself: prepared.itself.
+func (s *Service) applyDataPlan(planID string, choices map[string]string, itself bool) (res model.DataApplyResult, err error) {
 	defer func() { s.logOp("data bundle apply", err) }()
 	s.dbs.runMu.Lock()
 	defer s.dbs.runMu.Unlock()
@@ -958,15 +970,16 @@ func (s *Service) DataBundleApply(planID string, choices map[string]string) (res
 		return a.res, err
 	}
 
-	if err := a.applySync(snap); err != nil {
+	if err := a.applySync(snap, itself); err != nil {
 		return a.res, err
 	}
 	a.useContent()
 	return a.res, nil
 }
 
-// applySync makes the local changes and writes the folder under opMu.
-func (a *dataApplier) applySync(snap *dataSnap) error {
+// applySync makes the local changes and writes the folder under opMu; itself:
+// prepared.itself.
+func (a *dataApplier) applySync(snap *dataSnap, itself bool) error {
 	s := a.s
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
@@ -981,7 +994,7 @@ func (a *dataApplier) applySync(snap *dataSnap) error {
 		return err
 	}
 	a.stampContent()
-	a.afterLocal()
+	a.afterLocal(itself)
 	return nil
 }
 

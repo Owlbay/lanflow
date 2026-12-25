@@ -96,6 +96,9 @@ func (s *Service) adoptedLocked(set model.Settings, privileged bool) {
 	tun := privileged && set.TUN
 	if cfg, err := s.d.ctrl.Configs(vctx); err == nil {
 		tun = cfg.Tun.Enable
+		if onPhone() { // it may not run what the settings say (adoptVPN)
+			set = runningAs(set, cfg)
+		}
 	}
 	vcancel()
 	ids := s.runtimeRuleIDsLocked()

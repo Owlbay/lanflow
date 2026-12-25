@@ -379,7 +379,9 @@ type fakeMgr struct {
 	readyFn  func(ctx context.Context) error // when set, each Start waits for it without mu
 	adopts   int
 	adoptErr error
-	onStop   func() // when set, called on each Stop of a running core (cores tests)
+	adoptFn  func() error              // when set, instead of adoptErr
+	adoptCtx func(ctx context.Context) // when set, called with that of each Adopt
+	onStop   func()                    // when set, called on each Stop of a running core (cores tests)
 	runner   core.Runner
 	specs    []core.Spec
 	crashCh  chan error
@@ -424,13 +426,20 @@ func (m *fakeMgr) Stop(context.Context) error {
 	}
 	return nil
 }
-func (m *fakeMgr) Adopt(_ context.Context, spec core.Spec, r core.Runner) error {
+func (m *fakeMgr) Adopt(ctx context.Context, spec core.Spec, r core.Runner) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.adopts++
 	m.runner = r
-	if m.adoptErr != nil {
-		return m.adoptErr
+	if m.adoptCtx != nil {
+		m.adoptCtx(ctx)
+	}
+	err := m.adoptErr
+	if m.adoptFn != nil {
+		err = m.adoptFn()
+	}
+	if err != nil {
+		return err
 	}
 	m.specs = append(m.specs, spec)
 	m.running = true

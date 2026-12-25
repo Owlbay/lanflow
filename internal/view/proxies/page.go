@@ -484,7 +484,7 @@ func (p *Page) coreStopped(c *ui.Context, st model.Status) {
 			return
 		}
 		if env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("启动内核")}).Clicked() {
-			p.e.Run(p.e.API.StartCore, "")
+			p.e.Run(func() error { return p.e.StartCore(nil) }, "")
 		}
 	})
 }

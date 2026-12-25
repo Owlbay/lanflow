@@ -19,9 +19,8 @@ import (
 // TUN helper. A variable so that tests on a desktop can play a phone.
 var onPhone = func() bool { return runtime.GOOS == "ios" || runtime.GOOS == "android" }
 
-// onAndroid reports whether this build runs on Android, whose app does not
-// start the core on its own (the core is the VPN: the user turns it on) and
-// has per-app routing and battery strategies. A variable, as onPhone.
+// onAndroid reports whether this build runs on Android, which has per-app
+// routing and battery strategies. A variable, as onPhone.
 var onAndroid = func() bool { return runtime.GOOS == "android" }
 
 // phoneDeps adapts the desktop dependencies to a phone: the core runs in
@@ -50,6 +49,12 @@ func phoneDeps(d deps, t tunnel.Tunnel) deps {
 	d.directNet = nil // the gateway is not known
 	if ah, ok := t.(tunnel.AndroidHost); ok {
 		d.android = ah
+	}
+	if vpn, ok := t.(tunnel.Permission); ok {
+		d.vpn = vpn
+	}
+	if sys, ok := t.(tunnel.SystemStatus); ok {
+		d.vpnUp = sys.Up
 	}
 	return d
 }

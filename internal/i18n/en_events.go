@@ -22,6 +22,7 @@ func init() {
 			"Tailscale 出口节点和 TUN 冲突":  "Tailscale's exit node conflicts with TUN",
 			"Tailscale 出口节点正在接管全部流量。": "A Tailscale exit node has taken over all traffic.",
 			"VPN 已断开":                 "VPN disconnected",
+			"VPN 没有及时停止。":             "The VPN did not stop in time.",
 			"VPN 被其他应用接管":             "Another app took over the VPN",
 			"WebDAV 地址变了，需要你确认。":      "The WebDAV address changed and needs your confirmation.",
 			"WebDAV 备份失败":             "WebDAV backup failed",

@@ -218,13 +218,15 @@ func (s *Service) handleAndroidCommand(cmd string) {
 		if st == model.CoreRunning || st == model.CoreStarting {
 			_ = s.StopCore()
 		} else {
-			_ = s.StartCore()
+			s.startFromOutside()
 		}
 	case "start":
 		st := s.Status().Core
 		if st != model.CoreRunning && st != model.CoreStarting {
-			_ = s.StartCore()
+			s.startFromOutside()
 		}
+	case "connect": // the VPN has yet to be allowed: that takes as long as the user does
+		s.goBackground(s.connectFromOutside)
 	case "stop":
 		st := s.Status().Core
 		if st == model.CoreRunning || st == model.CoreStarting {
@@ -243,15 +245,32 @@ func (s *Service) handleAndroidCommand(cmd string) {
 		}
 		_ = s.SetMode(next)
 	case "refresh_status":
-		s.mu.Lock()
-		s.hasExtState = false
-		s.mu.Unlock()
-		s.pushAndroidExternalState()
+		s.pushAndroidExternalStateAnew()
 	case "screen_off":
 		s.setScreenOff(true)
 	case "screen_on":
 		s.setScreenOff(false)
 	}
+}
+
+// startFromOutside starts the core for a widget or a tile. They show already
+// that it starts: when nothing came of it for lack of the VPN's permission,
+// which is no change here, they are told so.
+func (s *Service) startFromOutside() {
+	err := s.StartCore()
+	if _, need := AuthNeeded(err); need {
+		s.pushAndroidExternalStateAnew()
+	}
+	s.failedOutside(err)
+}
+
+// pushAndroidExternalStateAnew is pushAndroidExternalState also when nothing
+// has changed.
+func (s *Service) pushAndroidExternalStateAnew() {
+	s.mu.Lock()
+	s.hasExtState = false
+	s.mu.Unlock()
+	s.pushAndroidExternalState()
 }
 
 func (s *Service) setScreenOff(off bool) {

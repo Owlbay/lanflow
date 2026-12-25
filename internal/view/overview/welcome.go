@@ -124,7 +124,7 @@ func (p *Page) importClipboard(c *ui.Context) {
 		return
 	}
 	p.importFirst(fromClipboard, func() (subs.Imported, error) {
-		return subs.ImportLink(p.e.API, subs.Link{URL: link, Use: true})
+		return subs.ImportLink(p.e, subs.Link{URL: link, Use: true})
 	})
 }
 
@@ -157,7 +157,7 @@ func (p *Page) importFile() {
 			// chosen the file.
 			p.importFirst(fromFile, func() (subs.Imported, error) {
 				defer p.e.DropTemp(path)
-				return subs.ImportFile(p.e.API, path, !p.e.API.Status().HasSubscriptions)
+				return subs.ImportFile(p.e, path, !p.e.API.Status().HasSubscriptions)
 			})
 		})
 	}

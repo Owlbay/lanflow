@@ -16,7 +16,7 @@ Lanflow.app                       主 App（MyGo 构建）：界面 + 服务层
 | --- | --- | --- |
 | `tunnel.Tunnel` | `internal/platform/tunnel/tunnel_ios.go` | iOS 构建时 `init` 里注册；`Binary` 为 `tunnel.BuiltinBinary`，`Version` 为内置版本 `iosvpn.CoreVersion` |
 | Runner | `internal/platform/tunnel/iosvpn/vpn_ios.go` | `Start`：把配置交给扩展，经插件 `startVPNTunnel`；`Stop`：`stopVPNTunnel` 并等系统报告断开；系统报告断开而非 `Stop` 时经 `Exited` 报告（附 `fetchLastDisconnectError` 的原因和内核日志末尾）。同时实现 `core.ConfigStager`（热重载）和 `core.Adopter`（App 重开时 VPN 仍在运行） |
-| 插件 | `internal/platform/tunnel/iosvpn/ios/LanflowTunnelPlugin.swift` | 方法 `start` / `stop` / `status` / `message`，事件 `status`；首次 `start` 时保存 VPN 配置，系统随之请求用户允许 |
+| 插件 | `internal/platform/tunnel/iosvpn/ios/LanflowTunnelPlugin.swift` | 方法 `state` / `allow` / `enable` / `start` / `stop` / `status` / `message` / `settings`，事件 `status`。只有 `allow`（用户点连接时）会新建 VPN 配置，系统随之请求用户允许；`enable` 重新启用被别的 VPN 顶掉的配置；`state`、`start` 只查，没有配置或已停用时 `start` 报 `NoVPN` |
 | 扩展 | `mobile/ios/PacketTunnel/PacketTunnelProvider.swift` | 设置隧道网络（地址、全部路由、TUN 内的 DNS、IPv6 视配置而定），拿到 utun 描述符后启动内核；处理 App 消息 `stage` / `memory` / `version` |
 | 内核 | `mobile/ios/tunnelcore`（独立 Go 模块） | Mihomo v1.19.36 以库方式运行；`-buildmode=c-archive` 链进扩展 |
 
@@ -129,8 +129,16 @@ MYGO_ASC_KEY_ID=<密钥 ID> MYGO_ASC_ISSUER_ID=<Issuer ID> MYGO_ASC_KEY=/path/to
 
 - **许可证**：扩展静态链接了 Mihomo 等 GPL-3.0 代码，扩展整体按 GPL-3.0 分发（见 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)）。GPL-3.0 与 App Store 的使用条款之间有公认的冲突（额外限制条款），上架 App Store 前需要评估；TestFlight / Ad Hoc / 企业分发同样涉及。
 - 扩展内不支持 Tailscale、ZeroTier、EasyTier 类型的出站。
-- 改变 `dns.fake-ip-range` 后热重载，TUN 地址与隧道网络会不一致，需要重启 VPN。
+- 新配置的隧道地址（`dns.fake-ip-range` 的首地址、IPv6）或 `tun` 段（不算扩展会覆盖的键）与正在跑的不同时，不能热重载：Mihomo 会关掉系统给的 TUN 描述符，再建不起来，只写一行日志。服务层这时直接重启 VPN，连接会断一次，不申请授权（`core.TUNKeeper`，应用内改动和打开 App 接管时都用它）。
+  - 新配置起不来时退回原来的配置再启动一次。改动像热重载被拒那样报错并撤销，下一次改动不会再断线。
+  - 新配置起不来、退回的配置随后起来了，才把新配置按内容记在 `runtime.yaml.refused`（只存摘要和原因；探测端口等每次运行都会变的部分、模式等可直接告诉内核的部分不算）。没有用户参与的改动（自动更新、配置同步、数据包同步、打开 App 接管、Wi-Fi 规则）遇到同样的内容只报告原因，不再断线；用户的操作总会再试。哪份内容跑起来了，就去掉它的记录；退回的配置也没起来时不记。
+  - 例外：数据包带来的订阅内容起不来时不撤销。修好或换掉这个订阅之前，用户每次改动仍会断线一次并被撤销。
+  - 没有用户参与的改动之后 VPN 停了、没再起来时，发「VPN 已断开」；Wi-Fi 规则由它自己的通知说。
 - `tun.route-exclude-address` 等路由类设置不生效（路由由 NetworkExtension 设置，目前是全局路由）。
 - 内核日志在 App Group 的 `core/mihomo.log`，服务层的 `spec.LogFile` 不会被写入。
 - 服务层在手机上启动和热重载都经 `ConfigStager.StageConfig`（`reloadPath` 的手机分支由 Android 分支提交），与设置里的 TUN 开关无关。VPN 未连接时（启动前）`StageConfig` 只把配置交到 App Group，返回 `source.yaml`，由扩展启动时生成 `config.yaml`；已连接时经扩展生成并返回 `config.yaml`。
-- 每次 App 启动若服务层直接 `Start`，正在运行的 VPN 会先停后起；接管运行中的 VPN 已实现为 `core.Adopter`，服务层手机分支目前没有调用。
+- 打开 App 不自动连接。系统结束了 App 而 VPN 仍在运行，或用户从系统设置打开了 VPN 时，由服务层接管（`internal/app/autostart.go` 的 `adoptVPN`，经 `core.Adopter`）：
+  - VPN 正在连接或断开时，在后台最多等 1 分钟，期间不占操作锁；用户点了连接或断开就以用户为准。
+  - 扩展跑的是上次交给它的配置（App Group 的 `source.yaml`，经 `core.ConfigKeeper` 读回）。它和用当前设置生成的不同，或内核报告的模式、端口、局域网开关、日志级别与设置不同，就热重载，隧道也要换时重启 VPN；相同则不动。读不回这份配置时也重启。探测端口沿用正在跑的配置里的。
+  - 当前设置生成不了配置，或内核拒绝新配置时，继续用正在跑的，并提示「仍在使用上次的配置」。
+  - 内核没有应答，或重载因其他原因失败时，VPN 配置还在就重新启动，否则停在「未连接」或继续用正在跑的；都不会申请授权。

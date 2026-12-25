@@ -178,3 +178,45 @@ func TestWidgetStringsMatch(t *testing.T) {
 		}
 	}
 }
+
+// The system is asked for the VPN on the app's request alone, and a widget or
+// a tile that lacks it opens the app rather than start (specs/permission-on-use
+// §3.2). VpnService.prepare also ends another app's VPN.
+func TestVPNAskedInOnePlace(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join(kotlinDir, "*.kt"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no Kotlin: %v", err)
+	}
+	for _, f := range files {
+		want := 0
+		if filepath.Base(f) == "VpnPermission.kt" {
+			want = 1
+		}
+		if got := strings.Count(read(t, f), "VpnService.prepare("); got != want {
+			t.Errorf("%s: VpnService.prepare %d times, want %d", filepath.Base(f), got, want)
+		}
+	}
+	state := regexp.MustCompile(`(?s)fun state\(.*?\n    }\n`).FindString(read(t, filepath.Join(kotlinDir, "VpnPermission.kt")))
+	if state == "" || strings.Contains(state, "question(") || strings.Contains(state, "ready(") {
+		t.Errorf("looking at how the permission stands is not only that:\n%s", state)
+	}
+	// What the administrator set up connects though the user may change nothing.
+	at := -1
+	for _, step := range []string{"isRunning()", "told ?: noted(context)", "restricted(context)", `"missing"`} {
+		i := strings.Index(state, step)
+		if i <= at {
+			t.Errorf("%s comes too early, or is not there:\n%s", step, state)
+		}
+		at = i
+	}
+	for name, cond := range map[string]string{
+		"LanflowControls.kt":    `if (resolved == "start" && needsVpnPermission(appCtx)) {`,
+		"LanflowTileService.kt": `if (LanflowControls.needsVpnPermission(this) &&`,
+	} {
+		_, body, ok := strings.Cut(read(t, filepath.Join(kotlinDir, name)), cond)
+		body, _, _ = strings.Cut(body, "return")
+		if !ok || !strings.Contains(body, "connectOnceOpen(") || strings.Contains(body, `"start"`) {
+			t.Errorf("%s without the permission:\n%s", name, body)
+		}
+	}
+}

@@ -42,7 +42,8 @@ func typeLink(t *testing.T, tt *ui.Tester) {
 }
 
 // TestWelcomeInShell: in the window of every form, the link on the clipboard
-// is imported on 概览, which then shows its cards with the core running.
+// is imported on 概览, which then shows its cards, with the core running but
+// on a phone or a tablet, where only connecting starts it.
 // Without a link the import dialog opens, and says so.
 func TestWelcomeInShell(t *testing.T) {
 	for _, win := range welcomeWindows {
@@ -73,7 +74,11 @@ func TestWelcomeInShell(t *testing.T) {
 			tt.SetClipboard("https://example.com/sub")
 			click(t, tt, "从剪贴板导入")
 			settlePhone(tt)
-			if s.Page() != env.Overview || tt.HasText("从剪贴板导入") || !tt.HasText("出口地图") || api.Status().Core != model.CoreRunning {
+			want := model.CoreRunning
+			if s.env.Mobile {
+				want = model.CoreStopped
+			}
+			if s.Page() != env.Overview || tt.HasText("从剪贴板导入") || !tt.HasText("出口地图") || api.Status().Core != want {
 				t.Errorf("after the import: on %s, core %s, %q", s.Page(), api.Status().Core, tt.Texts())
 			}
 		})
@@ -108,7 +113,11 @@ func TestWelcomeDialogAway(t *testing.T) {
 			settlePhone(tt)
 			click(t, tt, "导入")
 			settleToast(tt)
-			if s.Page() != env.Logs || len(api.Subscriptions()) != 1 || !tt.HasText("已导入并启动") {
+			in, said := api.Subscriptions(), "已导入并启动"
+			if s.env.Mobile && len(in) == 1 {
+				said = "已导入并切换到 " + in[0].Name
+			}
+			if s.Page() != env.Logs || len(in) != 1 || !tt.HasText(said) {
 				t.Errorf("on %s, %q", s.Page(), tt.Texts())
 			}
 		})

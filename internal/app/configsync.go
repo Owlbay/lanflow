@@ -718,7 +718,7 @@ func (s *Service) checkSyncFile(dir, path string, snap syncfile.Snapshot, now ti
 	case sameHeld && held.hash == h && waiting:
 		return false // the version refused before; still not its turn
 	}
-	s.loadExternal(path, data, h, saves)
+	s.loadExternal(path, data, h, saves, true)
 	return false
 }
 
@@ -796,8 +796,8 @@ func heldNote(h heldFile) string {
 // (holdExternal): it is not this machine's file, so it is never written
 // over, and it is tried again after a restart — or sooner, when the
 // failure was this machine's and not the content's. saves is davSaves from before
-// it was read.
-func (s *Service) loadExternal(path string, data []byte, hash string, saves uint64) {
+// it was read; itself: prepared.itself.
+func (s *Service) loadExternal(path string, data []byte, hash string, saves uint64, itself bool) {
 	s.alog.Infof("config sync: %s changed (%s)", path, hash[:12])
 	doc, warns, err := syncfile.DecodeWarn(data, defaultSettings())
 	if err != nil {
@@ -827,7 +827,7 @@ func (s *Service) loadExternal(path string, data []byte, hash string, saves uint
 			return
 		}
 	}
-	res, err := s.applyDoc(plain, false)
+	res, err := s.applyDocIn(plain, false, s.syncDir(s.syncSettings()), itself)
 	if err != nil {
 		s.refuseExternal(path, data, hash, err)
 		return
@@ -935,7 +935,8 @@ func (s *Service) syncFailed(path, hash string, err error, line int) {
 	s.cs.notified = msg
 	s.cs.mu.Unlock()
 	if !again {
-		s.Raise(NewNotice(EvSyncRefused, i18n.T("同步的配置没有加载"), i18n.T("仍在使用本机的配置。")).Because(err).ForCase(hash))
+		detail := s.afterChange(err, i18n.T("仍在使用本机的配置。"))
+		s.Raise(NewNotice(EvSyncRefused, i18n.T("同步的配置没有加载"), detail).Because(err).ForCase(hash))
 	}
 }
 
@@ -1429,7 +1430,7 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 			return fmt.Errorf(i18n.T("同步文件无效，无法使用：%v"), derr)
 		case choice == model.SyncUseFile:
 			plain, _ := unsealDocWithKey(fileDoc, fileKey.key)
-			if _, err := s.applyDocIn(plain, false, target); err != nil {
+			if _, err := s.applyDocIn(plain, false, target, false); err != nil {
 				return fmt.Errorf(i18n.T("同步文件中的配置未能加载：%v"), err)
 			}
 		case choice == model.SyncUseLocal:
@@ -2245,11 +2246,16 @@ func (s *Service) dataSyncPlan() (*dataPlanRec, syncfile.DataManifest, error) {
 // or this machine's items changed, plans it: applied in automatic mode
 // (auto), counted in manual mode. Called by the loop after syncStep,
 // never under cs.runMu.
-func (s *Service) dataSyncStep(auto bool) {
+func (s *Service) dataSyncStep(auto bool) { _ = s.dataSyncStepFor(auto, true) }
+
+// dataSyncStepFor is dataSyncStep; itself: prepared.itself. When the user asks
+// for it, what came before but did not load is loaded again too (catchUp), and
+// the error is why it still does not run.
+func (s *Service) dataSyncStepFor(auto, itself bool) (behind error) {
 	dir := s.syncDir(s.syncSettings())
 	if dir == "" {
 		s.resetDataSync()
-		return
+		return nil
 	}
 	now := s.d.now()
 	look := lookData(dir)
@@ -2273,7 +2279,7 @@ func (s *Service) dataSyncStep(auto bool) {
 		(!d.recheckAt.IsZero() && !now.Before(d.recheckAt))
 	if !stable || !due {
 		s.cs.mu.Unlock()
-		return // still changing, or nothing to do
+		return nil // still changing, or nothing to do
 	}
 	d.planned, d.plannedLook, d.localDirty = true, look, false
 	d.recheckAt = now.Add(syncRecheck)
@@ -2287,7 +2293,7 @@ func (s *Service) dataSyncStep(auto bool) {
 		s.cs.data.notedConfirm, s.cs.data.notedErrs = "", ""
 		s.cs.mu.Unlock()
 		s.Settle(UntilDataConfirmed, UntilDataSynced)
-		return
+		return nil
 	}
 	retrySoon := func() {
 		s.cs.mu.Lock()
@@ -2308,13 +2314,13 @@ func (s *Service) dataSyncStep(auto bool) {
 			s.tellDataConfirm(copiesNote, "", "", dataPlanSum{})
 		}
 		s.setDataStatus(dir, model.DataSyncStatus{Error: err.Error()})
-		return
+		return nil
 	}
 	if m.Disabled {
 		// The passphrase was turned off: the bundle is no longer synced.
 		s.setDataStatus(dir, model.DataSyncStatus{Generation: m.Generation})
 		s.Settle(UntilDataConfirmed, UntilDataSynced)
-		return
+		return nil
 	}
 	// A manifest that is not verified (no MAC, a wrong one, an older
 	// generation) is planned but not applied automatically, as beside
@@ -2329,7 +2335,7 @@ func (s *Service) dataSyncStep(auto bool) {
 	repeat := rec.fp == lastFP && now.Sub(lastAt) < syncRecheck
 	if auto && copiesNote == "" && unverifiedNote == "" && !repeat && ((hasBase && sum.actionable > 0) || firstSame) {
 		s.savePlan(rec)
-		res, err := s.DataBundleApply(rec.id, nil)
+		res, err := s.applyDataPlan(rec.id, nil, itself)
 		switch {
 		case errors.Is(err, ErrDataPlanStale):
 			// changed meanwhile: plan again at the next step
@@ -2364,7 +2370,7 @@ func (s *Service) dataSyncStep(auto bool) {
 			if rec, m, err = s.dataSyncPlan(); err != nil {
 				retrySoon()
 				s.setDataStatus(dir, model.DataSyncStatus{Error: err.Error()})
-				return
+				return nil
 			}
 			sum = sumDataPlan(rec.items)
 			s.cs.mu.Lock()
@@ -2372,6 +2378,11 @@ func (s *Service) dataSyncStep(auto bool) {
 				s.cs.data.appliedFP, s.cs.data.appliedAt = rec.fp, now
 			}
 			s.cs.mu.Unlock()
+		}
+	}
+	if !itself && !failed {
+		if behind = s.catchUp(); behind != nil && !errors.Is(behind, errCoreNotRunning) {
+			s.dataNotice(&s.cs.data.notedErrs, behind.Error(), NewNotice(EvSyncDataFailed, i18n.T("部分订阅数据没有同步"), "").Because(behind))
 		}
 	}
 	if sum.incomplete > 0 {
@@ -2395,6 +2406,21 @@ func (s *Service) dataSyncStep(auto bool) {
 		st.Error = copiesNote
 	}
 	s.setDataStatus(dir, st)
+	return behind
+}
+
+// catchUp has the core load what a data bundle brought when it did not
+// (dbs.unloaded), for the user.
+func (s *Service) catchUp() error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	switch {
+	case !s.dbs.unloaded.Load():
+		return nil
+	case !s.running():
+		return errCoreNotRunning
+	}
+	return s.reloadLocked()
 }
 
 // tellDataConfirm says, in one notice, what of the data bundle waits for the
@@ -2429,8 +2455,12 @@ func (s *Service) tellDataConfirm(copies, unverified, manifest string, sum dataP
 	}
 }
 
-// settleDataFailed withdraws the notice that the data was not synced.
+// settleDataFailed withdraws the notice that the data was not synced, unless
+// the core goes on without some of it.
 func (s *Service) settleDataFailed() {
+	if s.dbs.unloaded.Load() {
+		return
+	}
 	s.dataNotice(&s.cs.data.notedErrs, "", Notice{})
 	s.Settle(UntilDataSynced)
 }

@@ -109,7 +109,7 @@ func (s *Service) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 	}
 
 	p.discard()
-	if !hasSub && len(old) == 0 && bin != "" && !onAndroid() {
+	if !hasSub && len(old) == 0 && bin != "" && s.mayStartItself(startFirst) {
 		_ = s.startLocked()
 	}
 	s.onManualNodeSaved(prev, outNode)
@@ -165,16 +165,23 @@ func (s *Service) DeleteManualNode(id string) error {
 	}
 	s.refreshStore(TopicProxies, TopicStatus)
 	s.markSyncDirty()
-	s.onManualNodeDeleted(id)
 
-	if s.running() {
-		if p.tmp != "" {
-			return s.reloadPrepared(p)
-		}
-		return s.reloadLocked()
+	var err error
+	switch {
+	case !s.running():
+		p.discard()
+	case p.tmp != "":
+		err = s.reloadPrepared(p)
+	default:
+		err = s.reloadLocked()
 	}
-	p.discard()
-	return nil
+	if keptTUN(err) {
+		_, _ = s.d.store.SetManualNodes(old)
+		s.refreshStore(TopicProxies, TopicStatus)
+		return fmt.Errorf(i18n.T("手动节点已撤销：%v"), err)
+	}
+	s.onManualNodeDeleted(id)
+	return err
 }
 
 func (s *Service) onManualNodeSaved(prev *model.ManualNode, cur model.ManualNode) {

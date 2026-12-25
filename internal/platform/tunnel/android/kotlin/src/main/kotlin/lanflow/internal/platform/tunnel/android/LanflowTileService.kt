@@ -22,7 +22,7 @@ class LanflowTileService : TileService() {
                 !LanflowVpnService.isRunning() &&
                 LanflowControls.currentState(this).state != "running"
             ) {
-                LanflowControls.dispatch(this, "start")
+                LanflowControls.connectOnceOpen(this)
                 val pi = LanflowControls.launchAppPendingIntent(this, 101)
                 if (Build.VERSION.SDK_INT >= 34 && pi != null) {
                     startActivityAndCollapse(pi)

@@ -21,11 +21,21 @@ import (
 //
 //mygo:native
 type VPN interface {
+	// Permission says whether the user lets Lanflow set up a VPN: "allowed",
+	// "missing", or "restricted" by the administrator of the device. It
+	// neither prompts nor ends another app's VPN, which VpnService.prepare
+	// does.
+	Permission(ctx context.Context) (string, error)
 	// Prepare asks the user, the first time, to let Lanflow set up a VPN
-	// (VpnService.prepare), and reports whether it may. The notification
-	// permission, without which the VPN runs and its notice does not show, is
-	// for Notifications to ask for.
+	// (VpnService.prepare), and reports whether it may; the app has to be on
+	// the screen. The notification permission, without which the VPN runs and
+	// its notice does not show, is for Notifications to ask for.
 	Prepare(ctx context.Context) (bool, error)
+	// Ready reports, right before Start, whether Lanflow may set up its VPN.
+	// It does not prompt; another app's VPN ends with it.
+	Ready(ctx context.Context) (bool, error)
+	// OpenVPNSettings opens the system's list of VPNs.
+	OpenVPNSettings(ctx context.Context) error
 	// Start brings the VPN up as a foreground service with cfg, and returns
 	// the file descriptor of its interface, which the caller then owns and
 	// closes. A VPN already up is taken down first.
@@ -63,7 +73,9 @@ type VPN interface {
 	RequestIgnoreBatteryOptimizations(ctx context.Context) error
 	// Commands yields control commands initiated from Android widgets, Quick
 	// Settings tiles, or notification actions ("toggle", "start", "stop",
-	// "cycle_mode", "refresh_status").
+	// "cycle_mode", "refresh_status"). "connect" is a "start" that lacked the
+	// user's permission for the VPN: it comes once the app is on the screen,
+	// to ask for it.
 	Commands(ctx context.Context) iter.Seq2[string, error]
 	// UpdateWidgetState pushes the current proxy state, speed text, localized
 	// labels, and appearance preference to home screen widgets and Quick

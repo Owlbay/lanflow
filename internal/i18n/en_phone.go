@@ -17,6 +17,7 @@ func init() {
 			"系统 VPN 未能停止：%w":           "The system VPN did not stop: %w",
 			"无法把配置交给系统 VPN：%w":         "Cannot hand the config to the system VPN: %w",
 			"无法启动系统 VPN：%w":            "Cannot start the system VPN: %w",
+			"系统没有响应":                   "The system did not respond",
 			"无法停止系统 VPN：%w":            "Cannot stop the system VPN: %w",
 			"系统 VPN 未能接收配置：%w":         "The system VPN did not take the config: %w",
 			"系统 VPN 的回复无法解析：%w":        "Cannot read the system VPN's answer: %w",

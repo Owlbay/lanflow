@@ -741,14 +741,13 @@ func TestImportFileFirstStartsCore(t *testing.T) {
 	}
 }
 
-// deniedVPN is the API of a first import whose core start fails, as when the
-// user denies the system VPN.
-type deniedVPN struct {
+// failingStart is the API of a first import whose core start fails.
+type failingStart struct {
 	firstRun
 	starts int
 }
 
-func (f *deniedVPN) Status() model.Status {
+func (f *failingStart) Status() model.Status {
 	st := f.firstRun.Status()
 	st.Core = model.CoreStopped
 	if f.starts > 0 {
@@ -757,13 +756,13 @@ func (f *deniedVPN) Status() model.Status {
 	return st
 }
 
-func (f *deniedVPN) ImportSubscriptionURL(url, name, ua string, viaProxy, use bool) (model.Subscription, error) {
+func (f *failingStart) ImportSubscriptionURL(url, name, ua string, viaProxy, use bool) (model.Subscription, error) {
 	f.starts++ // the service starts the core with the first subscription
 	f.imported = true
 	return f.API.ImportSubscriptionURL(url, name, ua, viaProxy, use)
 }
 
-func (f *deniedVPN) StartCore() error {
+func (f *failingStart) StartCore() error {
 	f.starts++
 	return errors.New("permission denied")
 }
@@ -771,7 +770,7 @@ func (f *deniedVPN) StartCore() error {
 // TestImportFirstCoreDoesNotStart: the dialog closes, since the subscription
 // is there, a toast says the core did not start, and it is started once.
 func TestImportFirstCoreDoesNotStart(t *testing.T) {
-	api := &deniedVPN{firstRun: firstRun{API: fake.NewInstant()}}
+	api := &failingStart{firstRun: firstRun{API: fake.NewInstant()}}
 	e, toasts := testEnv(api)
 	p := New(e)
 	p.SetAsync(func(fn func()) { fn() }, nil)
@@ -873,12 +872,11 @@ func TestSavedButCoreDoesNotStart(t *testing.T) {
 }
 
 // slowFirst is the fake without a subscription, whose service starts the core
-// with the first one, as the real one does, unless android.
+// with the first one, as the real one does.
 type slowFirst struct {
 	*fake.Fake
 	mu       sync.Mutex
 	imported bool
-	android  bool
 	starts   int
 }
 
@@ -894,7 +892,7 @@ func (f *slowFirst) add(sub model.Subscription, err error) (model.Subscription, 
 	f.mu.Lock()
 	f.imported = true
 	f.mu.Unlock()
-	if err == nil && !f.android {
+	if err == nil {
 		err = f.StartCore()
 	}
 	return sub, err
@@ -911,48 +909,47 @@ func (f *slowFirst) StartCore() error {
 // first import set off. The core is not started again, nothing says that it
 // failed or runs, and the subscription is there.
 func TestImportThenCancelStart(t *testing.T) {
-	for _, android := range []bool{false, true} { // the page starts the core itself there
-		for _, file := range []bool{false, true} {
-			t.Run(fmt.Sprintf("android %v, file %v", android, file), func(t *testing.T) {
-				api := &slowFirst{Fake: fake.NewInstant(), android: android}
-				if err := api.StopCore(); err != nil {
-					t.Fatal(err)
+	for _, file := range []bool{false, true} {
+		t.Run(fmt.Sprintf("file %v", file), func(t *testing.T) {
+			api := &slowFirst{Fake: fake.NewInstant()}
+			if err := api.StopCore(); err != nil {
+				t.Fatal(err)
+			}
+			n := len(api.Subscriptions())
+			api.Delay = time.Minute // of the start: it ends by being cancelled
+			defer api.OnChange(func(topic app.Topic) {
+				if topic == app.TopicStatus && api.Status().Core == model.CoreStarting {
+					_ = api.CancelStart()
 				}
-				n := len(api.Subscriptions())
-				api.Delay = time.Minute // of the start: it ends by being cancelled
-				defer api.OnChange(func(topic app.Topic) {
-					if topic == app.TopicStatus && api.Status().Core == model.CoreStarting {
-						_ = api.CancelStart()
-					}
-				})()
-				var r Imported
-				var err error
-				if file {
-					r, err = ImportFile(instantImport{api}, "/tmp/a.yaml", true)
-				} else {
-					r, err = ImportLink(instantImport{api}, Link{URL: "https://example.com/sub", Name: "新机场", Use: true})
-				}
-				if err != nil || r.Started || r.StartErr != nil {
-					t.Errorf("%+v, %v", r, err)
-				}
-				if st := api.Status(); st.Core != model.CoreStopped || api.starts != 1 {
-					t.Errorf("core %s after %d starts", st.Core, api.starts)
-				}
-				if subs := api.Subscriptions(); len(subs) != n+1 || !subs[n].Current || subs[n].ID != r.Sub.ID {
-					t.Errorf("subscriptions %+v", subs)
-				}
+			})()
+			over, _ := testEnv(instantImport{api})
+			var r Imported
+			var err error
+			if file {
+				r, err = ImportFile(over, "/tmp/a.yaml", true)
+			} else {
+				r, err = ImportLink(over, Link{URL: "https://example.com/sub", Name: "新机场", Use: true})
+			}
+			if err != nil || r.Started || r.StartErr != nil {
+				t.Errorf("%+v, %v", r, err)
+			}
+			if st := api.Status(); st.Core != model.CoreStopped || api.starts != 1 {
+				t.Errorf("core %s after %d starts", st.Core, api.starts)
+			}
+			if subs := api.Subscriptions(); len(subs) != n+1 || !subs[n].Current || subs[n].ID != r.Sub.ID {
+				t.Errorf("subscriptions %+v", subs)
+			}
 
-				// What the page says of it: nothing on 订阅.
-				e, toasts := testEnv(api)
-				p := New(e)
-				p.shown = true
-				p.imported(0, true, r, nil)
-				ToastFile(e, "/tmp/a.yaml", r, nil, true)
-				if len(*toasts) != 0 {
-					t.Errorf("toasts %q", *toasts)
-				}
-			})
-		}
+			// What the page says of it: nothing on 订阅.
+			e, toasts := testEnv(api)
+			p := New(e)
+			p.shown = true
+			p.imported(0, true, r, nil)
+			ToastFile(e, "/tmp/a.yaml", r, nil, true)
+			if len(*toasts) != 0 {
+				t.Errorf("toasts %q", *toasts)
+			}
+		})
 	}
 }
 

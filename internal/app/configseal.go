@@ -828,7 +828,7 @@ func (s *Service) UnlockSync(passphrase string) (err error) {
 	}
 	path := filepath.Join(dir, syncfile.FileName)
 	s.primeSeal(doc, docKey{key: key}, s.fileAccepted(path, syncfile.Hash(data), doc, key))
-	s.loadExternal(path, data, syncfile.Hash(data), saves)
+	s.loadExternal(path, data, syncfile.Hash(data), saves, false)
 	if st := s.ConfigSyncStatus(); st.State == model.SyncStateError && st.Error != "" {
 		return errors.New(st.Error)
 	}

@@ -121,7 +121,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 	running := st.Core == model.CoreRunning
 	if running {
 		if !android {
-			job("refresh", "重启内核", i18n.T("内核已重启"), "restart core mihomo", api.RestartCore)
+			job("refresh", "重启内核", i18n.T("内核已重启"), "restart core mihomo", s.env.RestartCore)
 		}
 		job("power", "停止内核", "", "stop core mihomo", api.StopCore)
 		job("bolt", "测试全部节点延迟", "", "delay latency test all", func() error {
@@ -141,7 +141,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 			job("refresh", "批量更新规则集", i18n.T("规则集已更新"), i18n.Both("规则集")+" update all rule providers", api.UpdateAllRuleProviders)
 		}
 	} else {
-		job("play", "启动内核", "", "start core mihomo", api.StartCore)
+		job("play", "启动内核", "", "start core mihomo", func() error { return s.env.StartCore(nil) })
 	}
 	if st.HasSubscriptions {
 		job("refresh", "更新全部订阅", i18n.T("订阅已更新"), "update subscriptions", api.UpdateAllSubscriptions)

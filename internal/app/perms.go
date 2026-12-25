@@ -570,6 +570,8 @@ func (s *Service) Permissions() []PermissionStatus {
 				p.State == perm.Allowed && (rules || id == perm.InstallApps)
 		case perm.Unknown:
 			used = used || a.asked[id]
+		case perm.NotAsked:
+			used = used || id == perm.VPN // the connection card says beforehand that it will be asked for
 		}
 		if used {
 			out = append(out, p)

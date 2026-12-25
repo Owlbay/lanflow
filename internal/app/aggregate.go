@@ -129,6 +129,8 @@ func (s *Service) SaveAggregate(in model.Subscription, spec model.AggregateSpec,
 		}
 	}
 	oldSpec, hadSpec := s.d.store.AggregateSpec(id)
+	was, _ := s.d.store.Get(id)
+	oldData, derr := s.d.store.Content(id)
 	if err := s.d.store.SetAggregateSpec(id, spec); err != nil {
 		p.discard()
 		return sub, fmt.Errorf(i18n.T("保存订阅失败：%v"), err)
@@ -153,6 +155,15 @@ func (s *Service) SaveAggregate(in model.Subscription, spec model.AggregateSpec,
 		err = s.reloadPrepared(p)
 	} else {
 		err = s.reloadLocked()
+	}
+	if keptTUN(err) && hadSpec && derr == nil { // or the next change would start the VPN again
+		uerr := errors.Join(s.d.store.SetAggregateSpec(id, oldSpec), s.d.store.SetContent(id, oldData))
+		sub, merr := s.mergeSub(id, func(cur *model.Subscription) { *cur = was })
+		if uerr = errors.Join(uerr, merr); uerr != nil {
+			s.alog.Warnf("take the change of the aggregate subscription back: %v", uerr)
+		}
+		s.refreshStore(TopicSubs)
+		return sub, err
 	}
 	return sub, err
 }

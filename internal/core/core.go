@@ -41,6 +41,12 @@ var ErrVPNRevoked = i18n.Error("VPN 已被系统断开")
 // that can tell it from the user turning the VPN off reports it.
 var ErrVPNTaken = i18n.Error("VPN 被其他应用接管")
 
+// ErrVPNMissing reports that the VPN was not started because the user has yet
+// to allow it, has removed it in the system settings, or has turned to another
+// one (tunnel.Permission). Nothing is wrong with the config: trying again
+// changes nothing before the user has.
+var ErrVPNMissing = i18n.Error("未获得建立 VPN 的许可")
+
 // Spec describes one Mihomo run.
 type Spec struct {
 	Bin        string   // absolute path of the mihomo binary
@@ -74,6 +80,15 @@ type Runner interface {
 // spec.Config itself and reloads it as it always did.
 type ConfigStager interface {
 	StageConfig(ctx context.Context, spec Spec) (path string, err error)
+}
+
+// ConfigKeeper is implemented by a Runner whose core runs on a copy of the
+// config that outlives Lanflow, and that the system may start on it without
+// Lanflow (the iOS tunnel). KeptConfig returns the copy that core runs on,
+// with its paths as they were in spec.WorkDir: spec.Config may have become
+// another one since. It fails when that copy is not known to be what runs.
+type ConfigKeeper interface {
+	KeptConfig(spec Spec) ([]byte, error)
 }
 
 // ErrStageUnsupported: see ConfigStager.

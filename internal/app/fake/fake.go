@@ -848,7 +848,13 @@ func ended(c chan struct{}) bool {
 	}
 }
 
-func (f *Fake) StartCore() error { return f.startCore(f.startScope()) }
+func (f *Fake) StartCore() error {
+	cancel := f.startScope()
+	if err := f.needVPN(); err != nil {
+		return err
+	}
+	return f.startCore(cancel)
+}
 func (f *Fake) startCore(cancel chan struct{}) error {
 	f.mu.Lock()
 	f.st.Core, f.st.CoreError, f.st.CoreErrorKind = model.CoreStarting, "", ""
@@ -886,6 +892,9 @@ func (f *Fake) StopCore() error {
 }
 func (f *Fake) RestartCore() error {
 	cancel := f.startScope()
+	if err := f.needVPN(); err != nil {
+		return err
+	}
 	_ = f.StopCore()
 	return f.startCore(cancel)
 }

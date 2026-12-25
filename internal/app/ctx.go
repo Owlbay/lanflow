@@ -121,6 +121,7 @@ func (s *Service) startScope() context.Context {
 // looks at the context under the lock that also marks the core running, so
 // a start either is given up or has succeeded before the cancel.
 func (s *Service) CancelStart() error {
+	s.wish.Store(wishOff)
 	s.mu.Lock()
 	if s.startCancel != nil {
 		s.startCancel()

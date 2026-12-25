@@ -99,6 +99,45 @@ func (t *androidTunnel) Binary() (string, error) {
 	return apk + "!/" + coreInAPK, nil
 }
 
+var _ Permission = (*androidTunnel)(nil)
+
+// VPNState is never VPNOff: another app's VPN gives way as ours starts.
+func (t *androidTunnel) VPNState(ctx context.Context) (VPNState, error) {
+	v, err := vpn()
+	if err != nil {
+		return VPNMissing, err
+	}
+	st, err := v.Permission(ctx)
+	if err != nil {
+		return VPNMissing, err
+	}
+	switch st {
+	case "allowed":
+		return VPNReady, nil
+	case "restricted":
+		return VPNForbidden, nil
+	}
+	return VPNMissing, nil
+}
+
+func (t *androidTunnel) AskVPN(ctx context.Context) (bool, error) {
+	v, err := vpn()
+	if err != nil {
+		return false, err
+	}
+	return v.Prepare(context.WithoutCancel(ctx))
+}
+
+func (t *androidTunnel) EnableVPN(context.Context) error { return nil }
+
+func (t *androidTunnel) OpenVPNSettings(ctx context.Context) error {
+	v, err := vpn()
+	if err != nil {
+		return err
+	}
+	return v.OpenVPNSettings(ctx)
+}
+
 func fileExists(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.Mode().IsRegular()
@@ -230,7 +269,6 @@ type vpnRunner struct {
 const stopGrace = 5 * time.Second
 
 var (
-	errVPNDenied  = i18n.Error("未获得建立 VPN 的许可")
 	errVPNRevoked = i18n.Error("VPN 已被关闭（系统设置或其他 VPN 接管）")
 	errVPNEnded   = i18n.Error("系统结束了 VPN 服务")
 )
@@ -241,6 +279,11 @@ func (r *vpnRunner) StageConfig(_ context.Context, spec core.Spec) (string, erro
 	path, _, err := stage(spec)
 	return path, err
 }
+
+var _ core.TUNKeeper = (*vpnRunner)(nil)
+
+// KeepsTUN implements core.TUNKeeper.
+func (r *vpnRunner) KeepsTUN(runs, next []byte) bool { return keepsFD(runs, next) }
 
 func stage(spec core.Spec) (string, FDInterface, error) {
 	src, err := os.ReadFile(spec.Config)
@@ -282,12 +325,12 @@ func (r *vpnRunner) Start(ctx context.Context, spec core.Spec) (err error) {
 	if err != nil {
 		return err
 	}
-	ok, err := v.Prepare(ctx)
+	ok, err := v.Ready(ctx)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return errVPNDenied
+		return core.ErrVPNMissing
 	}
 
 	// Watch the VPN before it is up: an event that came before the watch

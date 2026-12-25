@@ -1,13 +1,18 @@
 import Foundation
 import NetworkExtension
+import UIKit
 
 /// The system VPN of Lanflow's packet tunnel extension
 /// (<app>/PlugIns/PacketTunnel.appex), for package iosvpn: one
-/// NETunnelProviderManager, made on the first start (iOS then asks the
-/// user to allow the VPN), started, stopped and messaged.
+/// NETunnelProviderManager, made when the user is asked to allow the VPN,
+/// started, stopped and messaged.
 ///
-/// Methods: "start", "stop", "status" → {"status"}, "message" {"data":
-/// JSON text} → {"data": JSON text}, "wifi" → {"vpn", "ssid"}. Event
+/// Methods: "state" → {"state": "none", "off" or "on"}, "allow" →
+/// {"allowed"}, "enable", "start", "stop", "status" → {"status"}, "message"
+/// {"data": JSON text} → {"data": JSON text}, "wifi" → {"vpn", "ssid"},
+/// "settings". Only "allow" has iOS ask the user, and only "allow" and
+/// "enable" save anything; "start" fails with the code "NoVPN" while the
+/// configuration is not there or not enabled. Event
 /// "status" {"status", "error"?} on every change. The App Group paths Go
 /// finds itself (group_ios.go): the service needs them before the app runs.
 ///
@@ -30,17 +35,65 @@ final class LanflowTunnelPlugin: MyGoPlugin {
         case "status":
             // A failed query is an error, not "invalid": that would say that
             // there is no VPN.
-            load(create: false) { manager, error in
+            load { manager, error in
                 if let error {
                     reply(.failure(PluginFailure("Config", error.localizedDescription)))
                     return
                 }
                 reply(.success(["status": Self.name(manager?.connection.status ?? .invalid)]))
             }
+        case "state":
+            load { manager, error in
+                if let error {
+                    reply(.failure(PluginFailure("Config", error.localizedDescription)))
+                    return
+                }
+                // Off: the user has chosen another VPN, or that one took over.
+                reply(.success(["state": manager.map { $0.isEnabled ? "on" : "off" } ?? "none"]))
+            }
+        case "allow":
+            load { [weak self] manager, error in
+                if let error {
+                    reply(.failure(PluginFailure("Config", error.localizedDescription)))
+                    return
+                }
+                if manager != nil {
+                    reply(.success(["allowed": true]))
+                    return
+                }
+                self?.save(NETunnelProviderManager()) { error in
+                    guard let error else {
+                        reply(.success(["allowed": true]))
+                        return
+                    }
+                    if Self.refused(error) {
+                        reply(.success(["allowed": false]))
+                    } else {
+                        reply(.failure(PluginFailure("Config", error.localizedDescription)))
+                    }
+                }
+            }
+        case "enable":
+            load { [weak self] manager, error in
+                guard let self, let manager, !manager.isEnabled else {
+                    reply(error.map { .failure(PluginFailure("Config", $0.localizedDescription)) } ?? .success(nil))
+                    return
+                }
+                self.save(manager) { error in
+                    reply(error.map { .failure(PluginFailure("Config", $0.localizedDescription)) } ?? .success(nil))
+                }
+            }
+        case "settings":
+            guard let url = URL(string: UIApplication.openSettingsURLString) else { return reply(.success(nil)) }
+            UIApplication.shared.open(url) { _ in reply(.success(nil)) }
         case "start":
-            load(create: true) { manager, error in
-                guard let manager else {
-                    reply(.failure(PluginFailure("Config", error?.localizedDescription ?? "")))
+            load { manager, error in
+                if let error {
+                    reply(.failure(PluginFailure("Config", error.localizedDescription)))
+                    return
+                }
+                guard let manager, manager.isEnabled else {
+                    reply(.failure(PluginFailure("NoVPN", "the VPN is not allowed, or not enabled")))
                     return
                 }
                 do {
@@ -51,13 +104,13 @@ final class LanflowTunnelPlugin: MyGoPlugin {
                 }
             }
         case "stop":
-            load(create: false) { manager, _ in
+            load { manager, _ in
                 manager?.connection.stopVPNTunnel()
                 reply(.success(nil))
             }
         case "message":
             let text = args["data"] as? String ?? "{}"
-            load(create: false) { manager, _ in
+            load { manager, _ in
                 guard let session = manager?.connection as? NETunnelProviderSession,
                       session.status == .connected || session.status == .reasserting else {
                     reply(.failure(PluginFailure("NotRunning", "the VPN is not connected")))
@@ -78,7 +131,7 @@ final class LanflowTunnelPlugin: MyGoPlugin {
         case "wifi":
             // iOS tells the name to an app that has a VPN configuration, so
             // without one it is not even asked for.
-            load(create: false) { manager, error in
+            load { manager, error in
                 if let error {
                     reply(.failure(PluginFailure("Config", error.localizedDescription)))
                     return
@@ -97,10 +150,9 @@ final class LanflowTunnelPlugin: MyGoPlugin {
         }
     }
 
-    /// load finds Lanflow's VPN configuration, making and saving it when
-    /// create is set (the first time iOS asks the user to allow it), and
-    /// watches its status.
-    private func load(create: Bool, _ done: @escaping (NETunnelProviderManager?, Error?) -> Void) {
+    /// load finds Lanflow's VPN configuration, nil while there is none, and
+    /// watches its status. It neither makes nor changes one.
+    private func load(_ done: @escaping (NETunnelProviderManager?, Error?) -> Void) {
         NETunnelProviderManager.loadAllFromPreferences { [weak self] managers, error in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -111,39 +163,33 @@ final class LanflowTunnelPlugin: MyGoPlugin {
                 let existing = managers?.first {
                     ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == self.providerID
                 }
-                if let existing, existing.isEnabled || !create {
-                    self.watch(existing)
-                    done(existing, nil)
-                    return
-                }
-                guard create else {
-                    done(nil, nil)
-                    return
-                }
-                let m = existing ?? NETunnelProviderManager()
-                let proto = NETunnelProviderProtocol()
-                proto.providerBundleIdentifier = self.providerID
-                proto.serverAddress = "Lanflow"
-                proto.disconnectOnSleep = false
-                m.protocolConfiguration = proto
-                m.localizedDescription = "Lanflow"
-                m.isEnabled = true
-                m.saveToPreferences { error in
-                    if let error {
-                        DispatchQueue.main.async { done(nil, error) }
-                        return
-                    }
-                    // A saved configuration must be loaded again before
-                    // it starts.
-                    m.loadFromPreferences { error in
-                        DispatchQueue.main.async {
-                            self.watch(m)
-                            done(error == nil ? m : nil, error)
-                        }
-                    }
-                }
+                if let existing { self.watch(existing) }
+                done(existing, nil)
             }
         }
+    }
+
+    /// save saves m as Lanflow's VPN configuration, enabled; for a new one iOS
+    /// asks the user to allow it. It does not start the VPN.
+    private func save(_ m: NETunnelProviderManager, _ done: @escaping (Error?) -> Void) {
+        let proto = NETunnelProviderProtocol()
+        proto.providerBundleIdentifier = providerID
+        proto.serverAddress = "Lanflow"
+        proto.disconnectOnSleep = false
+        m.protocolConfiguration = proto
+        m.localizedDescription = "Lanflow"
+        m.isEnabled = true
+        m.saveToPreferences { error in
+            DispatchQueue.main.async { done(error) }
+        }
+    }
+
+    /// refused reports whether error is the user's no to a new configuration:
+    /// iOS has no code of its own for it, and the one it gives, for any
+    /// configuration it could not write, has the reason in its text alone.
+    private static func refused(_ error: Error) -> Bool {
+        let e = error as NSError
+        return e.domain == NEVPNErrorDomain && e.code == NEVPNError.configurationReadWriteFailed.rawValue
     }
 
     private func watch(_ m: NETunnelProviderManager) {

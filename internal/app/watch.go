@@ -732,10 +732,19 @@ func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged, wak
 			} else {
 				res.failed = append(res.failed, "core had exited and is not running")
 			}
-		case !s.corePings():
+		case s.corePings(), !s.running(): // or the user turned it off meanwhile
+		default:
 			s.noteInterruption()
 			s.tellRestarting()
-			if err := s.restartCore(false); err != nil {
+			err := s.restartCore(false)
+			switch {
+			case err != nil && s.d.vpnUp != nil && s.mayBeUp(err): // the system will say when it is down
+				s.Settle(UntilReconnected)
+				s.opMu.Lock()
+				s.tellOnceDownLocked(err)
+				s.opMu.Unlock()
+				res.failed = append(res.failed, "core did not answer; restart failed: "+err.Error())
+			case err != nil:
 				g := coreGone{ours: ours}
 				s.mu.Lock()
 				if s.state.weSetProxy {
@@ -744,12 +753,12 @@ func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged, wak
 				s.mu.Unlock()
 				s.tellConnDown(i18n.T("唤醒后内核没有响应，重新启动失败。"), err, g)
 				res.failed = append(res.failed, "core did not answer; restart failed: "+err.Error())
-			} else {
+			case s.running() && s.stopping.Load() == 0:
 				restarted = true
-				if s.running() { // not cancelled meanwhile
-					s.tellRecovered()
-				}
+				s.tellRecovered()
 				res.actions = append(res.actions, "core did not answer, restarted")
+			default: // cancelled, or turned off, which may have come before the restart
+				s.Settle(UntilReconnected)
 			}
 		}
 	}

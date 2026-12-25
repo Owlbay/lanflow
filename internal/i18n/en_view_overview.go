@@ -115,6 +115,12 @@ func init() {
 			"第 %d 步，共 %d 步":      "Step %d of %d",
 			"确定":                 "OK",
 			"不允许":                "Don’t Allow",
+
+			// the VPN of a phone (hero.go, guide.go)
+			"等待你允许 VPN|按钮":                "Waiting for permission",
+			"没有允许 VPN，无法连接":               "VPN not allowed, so Lanflow can’t connect",
+			"首次连接，系统会询问是否允许 VPN。流量在本机处理。": "The first time, the system asks to allow a VPN. Traffic is handled on this device.",
+			"设备管理策略不允许添加 VPN":             "Device management doesn’t allow adding a VPN",
 		}
 	})
 }
