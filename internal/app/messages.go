@@ -80,10 +80,14 @@ type keptMessage struct {
 	Times []happened `json:",omitempty"`
 }
 
-// happened counts what happened within noticeMerge from At.
+// happened counts what happened within noticeMerge from At, or, in the last
+// noticeMerge, one time each: Clear is told of times that long ago at most.
 type happened struct {
 	At    time.Time
 	Count int
+	// Seq is the message's as of the last of them. Without one, as in a file
+	// of an earlier version, they are older than all that have one.
+	Seq uint64 `json:",omitempty"`
 }
 
 func (m *keptMessage) shown() bool { return !m.Ignored && !m.Hidden }
@@ -102,6 +106,33 @@ func (m *keptMessage) forget(now time.Time) {
 	for len(m.Times) > 1 && now.Sub(m.Times[0].At) >= recentFor {
 		m.Times = m.Times[1:]
 	}
+}
+
+// happens adds a time at at, and counts those before the last noticeMerge
+// together.
+func (m *keptMessage) happens(at time.Time) {
+	times := append(m.Times, happened{at, 1, m.Seq})
+	m.Times = nil
+	for _, t := range times {
+		if last := len(m.Times) - 1; last >= 0 && t.At.Sub(m.Times[last].At) < noticeMerge && at.Sub(t.At) >= noticeMerge {
+			m.Times[last].Count += t.Count
+			m.Times[last].Seq = t.Seq
+		} else {
+			m.Times = append(m.Times, t)
+		}
+	}
+}
+
+// before takes the times up to through away from m, which happened again since,
+// and returns them.
+func (m *keptMessage) before(through uint64) []happened {
+	n := 0
+	for n < len(m.Times)-1 && m.Times[n].Seq <= through {
+		n++
+	}
+	gone := m.Times[:n:n]
+	m.Times = m.Times[n:]
+	return gone
 }
 
 // message is m as it is shown.
@@ -300,11 +331,7 @@ func (st *MessageStore) put(n Notice) (changed, ignored bool) {
 		return true
 	})
 	if n.Until() == UntilNever {
-		if last := len(add.Times) - 1; last >= 0 && n.At.Sub(add.Times[last].At) < noticeMerge {
-			add.Times[last].Count++
-		} else {
-			add.Times = append(add.Times, happened{n.At, 1})
-		}
+		add.happens(n.At)
 	}
 	// What failed for a day turns from a recent message into a pending one,
 	// and each further failure is not another message beside that.
@@ -386,12 +413,21 @@ func (st *MessageStore) Ignore(id uint64) (changed bool, err error) {
 	})
 }
 
-// Clear empties 最近 up to through. Restore takes the last one back.
+// Clear empties 最近 up to through: what happened again since stays, and counts
+// from there on. Restore takes the last one back.
 func (st *MessageStore) Clear(through uint64) (changed bool, err error) {
 	return st.change(func() bool {
 		st.cleared = nil
 		st.hide(func(m *keptMessage) bool {
-			if m.Record != RecordRecent || !m.shown() || m.Seq > through {
+			if m.Record != RecordRecent || !m.shown() {
+				return false
+			}
+			if m.Seq > through {
+				if gone := m.before(through); len(gone) > 0 {
+					old, last := *m, gone[len(gone)-1]
+					old.Times, old.At, old.Seq = gone, last.At, last.Seq
+					st.cleared = append(st.cleared, old)
+				}
 				return false
 			}
 			st.cleared = append(st.cleared, *m)

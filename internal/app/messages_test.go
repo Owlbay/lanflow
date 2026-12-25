@@ -475,6 +475,87 @@ func TestMessagesCountUp(t *testing.T) {
 	count(3)
 }
 
+// TestMessagesClearedLate: the window has the service clear once that cannot be
+// taken back any more. What happened again meanwhile stays, without the times
+// that were cleared.
+func TestMessagesClearedLate(t *testing.T) {
+	h, clock := keeping(t)
+	s := h.s
+	again := func() { s.Raise(NewNotice(EvConnRecovered, "恢复", "")) }
+	want := func(count int, since time.Time) {
+		t.Helper()
+		m := s.Messages().Recent
+		if len(m) != 1 || m[0].Count != count || !m[0].Since.Equal(since) {
+			t.Fatalf("got %+v, want one ×%d since %v", m, count, since)
+		}
+	}
+	start := clock.now()
+	for range 4 {
+		again()
+		clock.pass(time.Minute)
+	}
+	want(4, start)
+	through := s.Messages().Through
+	later := clock.now()
+	again()
+	clock.pass(time.Minute)
+	again()
+	want(6, start) // it was not told yet
+	must(t, s.ClearMessages(through))
+	want(2, later)
+	must(t, s.RestoreMessages())
+	want(6, start)
+	// Those from before a restart are known by when they came too.
+	s = restart(t, h, clock)
+	h.s = s
+	want(6, start)
+	must(t, s.ClearMessages(through))
+	want(2, later)
+	s = restart(t, h, clock)
+	h.s = s
+	want(2, later)
+	must(t, s.ClearMessages(through))
+	want(2, later)
+	// Nor is what came long ago told apart: it counts by the hour.
+	for range 200 {
+		clock.pass(time.Minute)
+		again()
+	}
+	if n := len(s.msgs.list[len(s.msgs.list)-1].Times); n > 70 {
+		t.Errorf("%d times are kept", n)
+	}
+	want(202, later)
+}
+
+// A file of a version that did not write down when each time came: they are
+// from before all that come now.
+func TestMessagesTimesWithoutSeq(t *testing.T) {
+	h, clock := keeping(t)
+	for range 3 {
+		h.s.Raise(NewNotice(EvConnRecovered, "恢复", ""))
+	}
+	must(t, h.s.msgs.Flush())
+	data, err := os.ReadFile(messagesPath(h))
+	must(t, err)
+	var file struct{ Messages []map[string]any }
+	must(t, json.Unmarshal(data, &file))
+	at := file.Messages[0]["Times"].([]any)[0].(map[string]any)["At"]
+	file.Messages[0]["Times"] = []any{map[string]any{"At": at, "Count": 3}}
+	data, err = json.Marshal(file)
+	must(t, err)
+	must(t, os.WriteFile(messagesPath(h), data, 0o600))
+	s := restart(t, h, clock)
+	through := s.Messages().Through
+	s.Raise(NewNotice(EvConnRecovered, "恢复", ""))
+	if m := s.Messages().Recent; len(m) != 1 || m[0].Count != 4 {
+		t.Fatalf("got %+v, want one ×4", m)
+	}
+	must(t, s.ClearMessages(through))
+	if m := s.Messages().Recent; len(m) != 1 || m[0].Count != 1 {
+		t.Fatalf("cleared: got %+v, want one ×1", m)
+	}
+}
+
 // Without a change nobody is told: who marks the messages as read on every
 // change would never come to rest.
 func TestMessagesChangedOnly(t *testing.T) {
