@@ -1,7 +1,7 @@
 // Command testparts runs the tests of the module in parts, for CI to run them
 // at the same time on several machines, and checks that each test ran once:
 //
-//	go run ./scripts/testparts -part 1/4 [-out DIR] [flags of go test]
+//	go run ./scripts/testparts -part 1/4 [-out DIR] [-less SECONDS] [flags of go test]
 //	go run ./scripts/testparts -check DIR
 //
 // The tests are read from the source files, so a new one is in a part without
@@ -38,10 +38,11 @@ var costsFile string
 
 func main() {
 	part := flag.String("part", "", "the part to run, as `1/4`")
+	less := flag.Float64("less", 0, "give part 1 this many `seconds` of tests less, for what else its machine does; the same for all parts")
 	out := flag.String("out", "", "the `directory` for the output and the record of the part")
 	check := flag.String("check", "", "check the records of all parts in `directory`")
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "usage: testparts -part 1/4 [-out dir] [flags of go test]\n       testparts -check dir")
+		fmt.Fprintln(flag.CommandLine.Output(), "usage: testparts -part 1/4 [-out dir] [-less seconds] [flags of go test]\n       testparts -check dir")
 		flag.PrintDefaults()
 	}
 	// What is not a flag of ours is go test's.
@@ -62,7 +63,7 @@ func main() {
 	case *check != "" && *part == "":
 		err = checkRecords(os.Stdout, *check)
 	case *part != "" && *check == "":
-		err = runPart(*part, *out, tests)
+		err = runPart(*part, *out, *less, tests)
 	default:
 		flag.Usage()
 		os.Exit(2)
@@ -81,7 +82,7 @@ type record struct {
 	Error    string   // why the part failed, or ""
 }
 
-func runPart(part, out string, flags []string) error {
+func runPart(part, out string, less float64, flags []string) error {
 	var n, of int
 	if _, err := fmt.Sscanf(part, "%d/%d", &n, &of); err != nil || n < 1 || n > of || part != fmt.Sprintf("%d/%d", n, of) {
 		return fmt.Errorf("-part %q is not as 1/4", part)
@@ -94,7 +95,7 @@ func runPart(part, out string, flags []string) error {
 	if err != nil {
 		return err
 	}
-	mine := split(pkgs, costs, of)[n-1]
+	mine := split(pkgs, costs, of, less)[n-1]
 
 	log := io.Discard
 	if out != "" {

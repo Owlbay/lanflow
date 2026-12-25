@@ -218,8 +218,8 @@ func (c costs) of(key string, usual float64) float64 {
 
 // split deals pkgs out to n parts: the packages of which c has tests test by
 // test, the others whole; whichever costs most first, to the part with the
-// least.
-func split(pkgs []pkgTests, c costs, n int) []part {
+// least. The first part gets less seconds of tests less than the others.
+func split(pkgs []pkgTests, c costs, n int, less float64) []part {
 	byTest := c.byTest()
 	parts := make([]part, n)
 	var items []item
@@ -233,7 +233,7 @@ func split(pkgs []pkgTests, c costs, n int) []part {
 			items = append(items, item{pkg: i, test: t, cost: cost[t]})
 		}
 	}
-	for i, items := range deal(items, n) {
+	for i, items := range deal(items, n, less) {
 		some := map[int][]string{}
 		for _, it := range items {
 			if it.test == "" {
@@ -277,7 +277,7 @@ func (p part) jobs(c costs) []job {
 			items = append(items, item{test: t, cost: pkg.cost[t]})
 			sum += pkg.cost[t]
 		}
-		for _, its := range deal(items, min(len(items), int(sum/jobCost)+1)) {
+		for _, its := range deal(items, min(len(items), int(sum/jobCost)+1), 0) {
 			j := job{some: true}
 			var names []string
 			for _, it := range its {
@@ -305,9 +305,11 @@ type item struct {
 }
 
 // deal gives each item, the costliest first, to the part with the least.
-func deal(items []item, n int) [][]item {
+// The first part counts as having less seconds already.
+func deal(items []item, n int, less float64) [][]item {
 	slices.SortStableFunc(items, func(a, b item) int { return cmp.Compare(b.cost, a.cost) })
 	out, sum := make([][]item, n), make([]float64, n)
+	sum[0] = less
 	for _, it := range items {
 		i := slices.Index(sum, slices.Min(sum))
 		out[i] = append(out[i], it)

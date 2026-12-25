@@ -188,24 +188,28 @@ jobs:
   # The tests, in parts that run at the same time (scripts/testparts deals them
   # out): drawing the interface is some 20 times slower under the race
   # detector, and all of it on one macOS runner takes longer than the time
-  # limit. The job Test below says whether every test ran once and passed.
+  # limit. The first part on macOS gets fewer tests (-less), as it restores a
+  # larger cache and builds the iOS tunnel core too. The job Test below says
+  # whether every test ran once and passed.
   test-part:
     name: Test part ${{ matrix.part }}/${{ matrix.parts }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, part: 1, parts: 5, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: macos-15, part: 2, parts: 5, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: macos-15, part: 3, parts: 5, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: macos-15, part: 4, parts: 5, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: macos-15, part: 5, parts: 5, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: macos-15, part: 1, parts: 5, cgo: "1", test_flags: "-less 100 -race -shuffle=on" }
+          - { os: macos-15, part: 2, parts: 5, cgo: "1", test_flags: "-less 100 -race -shuffle=on" }
+          - { os: macos-15, part: 3, parts: 5, cgo: "1", test_flags: "-less 100 -race -shuffle=on" }
+          - { os: macos-15, part: 4, parts: 5, cgo: "1", test_flags: "-less 100 -race -shuffle=on" }
+          - { os: macos-15, part: 5, parts: 5, cgo: "1", test_flags: "-less 100 -race -shuffle=on" }
           - { os: windows-2022, part: 1, parts: 2, cgo: "0", test_flags: "-shuffle=on" }
           - { os: windows-2022, part: 2, parts: 2, cgo: "0", test_flags: "-shuffle=on" }
-          - { os: ubuntu-24.04, part: 1, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: ubuntu-24.04, part: 2, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: ubuntu-24.04, part: 3, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: ubuntu-24.04, part: 4, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 1, parts: 6, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 2, parts: 6, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 3, parts: 6, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 4, parts: 6, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 5, parts: 6, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 6, parts: 6, cgo: "1", test_flags: "-race -shuffle=on" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30 # a part takes some six minutes; a hung end-to-end test should not hold a runner for hours
     env:

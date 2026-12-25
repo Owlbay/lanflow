@@ -27,7 +27,7 @@ func TestSplit(t *testing.T) {
 	c := costs{"m/app": 60, "m/view Test03": 90, "m/view Test04": 80, "m/view TestGone": 70}
 	for n := 1; n <= 7; n++ {
 		var got []string
-		for i, p := range split(some(), c, n) {
+		for i, p := range split(some(), c, n, 0) {
 			got = append(got, p.tests()...)
 			if ts := p.tests(); n > 1 && slices.Contains(ts, "m/view Test03") && slices.Contains(ts, "m/view Test04") {
 				t.Errorf("part %d/%d has both slow tests", i+1, n)
@@ -48,7 +48,7 @@ func TestSplit(t *testing.T) {
 // with a test too many they do not.
 func TestCheck(t *testing.T) {
 	recs := func() (out []record) {
-		for i, p := range split(some(), costs{"m/view Test03": 9}, 3) {
+		for i, p := range split(some(), costs{"m/view Test03": 9}, 3, 0) {
 			out = append(out, record{Part: i + 1, Of: 3, All: allTests(some()), Ran: p.tests()})
 		}
 		return out
@@ -165,7 +165,7 @@ func TestReport(t *testing.T) {
 // in one of them, and the costliest comes first.
 func TestJobs(t *testing.T) {
 	c := costs{"m/app": 90, "m/view": 80, "m/view Test03": 100}
-	for i, p := range split(some(), c, 2) {
+	for i, p := range split(some(), c, 2, 0) {
 		var got []string
 		jobs := p.jobs(c)
 		for k, j := range jobs {
@@ -181,8 +181,27 @@ func TestJobs(t *testing.T) {
 			t.Errorf("part %d:\n%v", i+1, err)
 		}
 	}
-	if n := len(split(some(), c, 1)[0].jobs(c)); n < 5 { // app, core and at least three of view
+	if n := len(split(some(), c, 1, 0)[0].jobs(c)); n < 5 { // app, core and at least three of view
 		t.Errorf("%d processes", n)
+	}
+}
+
+// TestLess: the first part gets fewer tests, and none is lost.
+func TestLess(t *testing.T) {
+	parts := split(some(), costs{"m/view Test03": 1}, 3, 9)
+	var got []string
+	cost := make([]float64, 3)
+	for i, p := range parts {
+		got = append(got, p.tests()...)
+		for _, j := range p.jobs(costs{"m/view Test03": 1}) {
+			cost[i] += j.cost
+		}
+	}
+	if err := diff(allTests(some()), got); err != nil {
+		t.Error(err)
+	}
+	if d := cost[1] - cost[0]; d < 7 || d > 11 {
+		t.Errorf("the parts cost %v", cost)
 	}
 }
 
