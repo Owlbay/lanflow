@@ -141,6 +141,7 @@ type Page struct {
 
 	// 应用更新 (update.go)
 	upd        Updater
+	pickFolder func() // in place of the folder dialog, for tests
 	relaunch   func()
 	showNotes  func() // 查看更新内容: the shell's update notes dialog (SetShowUpdateNotes)
 	onUpToDate func() // a check found no newer version (SetOnUpToDate); read under mu

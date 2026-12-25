@@ -611,6 +611,7 @@ func (s *Service) RecheckPermissions() {
 }
 
 func (s *Service) recheckPermissions() {
+	s.retrySyncDenied()
 	for _, id := range perm.All {
 		if st, f := s.look(id); st.Given() {
 			s.resumeUnfinished(id, f) // also when it was seen before

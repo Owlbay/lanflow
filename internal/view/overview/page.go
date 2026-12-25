@@ -438,6 +438,8 @@ func (p *Page) coreBanners(c *ui.Context, _ model.Status) {
 	cs := p.e.API.ConfigSyncStatus()
 	msg, kind := "", "warn"
 	switch {
+	case cs.Denied:
+		msg = cs.Error
 	case cs.Error != "":
 		msg, kind = i18n.Tf("同步文件的修改没有加载，配置保持不变：%s", cs.Error), "error"
 	case cs.Pending != nil && cs.Pending.Reason == model.SyncUnverifiedLocked:

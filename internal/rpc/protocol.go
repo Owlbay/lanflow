@@ -67,7 +67,7 @@ import (
 // have the system tell what the window shows; Status.ChainsBroken. Kind
 // "local-network", with Host in ErrorData. LookForICloud, without which
 // ConfigSyncStatus says nothing of iCloud while sync does not use it
-// (ICloudUnknown).
+// (ICloudUnknown). ConfigSyncStatus.Denied.
 // UIState.ShortcutsConfirmed.
 const ProtocolVersion = 7
 

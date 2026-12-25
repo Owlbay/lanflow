@@ -516,7 +516,7 @@ var cancelCases = map[Permission]struct {
 			do: func(h *harness) error { return h.s.RequestPermissions([]Permission{perm.Notifications}) },
 		},
 	}},
-	perm.SyncFolder:   {waits: "permission-on-use/T11"},
+	perm.SyncFolder:   {cases: map[string]cancelCase{"asked for": dismissedCase(perm.SyncFolder)}},
 	perm.ICloud:       {cases: map[string]cancelCase{"asked for": dismissedCase(perm.ICloud)}},
 	perm.LocalNetwork: {cases: map[string]cancelCase{"asked for": dismissedCase(perm.LocalNetwork)}},
 	perm.InstallApps:  {cases: map[string]cancelCase{"asked for": dismissedCase(perm.InstallApps)}},

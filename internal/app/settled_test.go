@@ -417,7 +417,7 @@ var settledCases = map[EventID]func(t *testing.T){
 		sys := &refusingSys{sysProxy: h.s.d.sys}
 		h.s.d.sys = sys
 		must(t, h.s.SetSystemProxy(true))
-		doc := h.s.localSyncDoc()
+		doc, _ := h.s.localSyncDoc()
 		doc.Settings.MixedPort = 7899
 		sys.no.Store(true)
 		if _, err := h.s.applyDoc(doc, false); err != nil {
@@ -1377,7 +1377,7 @@ func TestSubInvalidEnds(t *testing.T) {
 		stands(t, h, EvSubInvalid)
 		h.s.Raise(NewNotice(EvWiFiFailed, "没能切换到「备用」", "").About(other.ID))
 		h.core.validateErr = nil
-		doc := h.s.localSyncDoc()
+		doc, _ := h.s.localSyncDoc()
 		doc.Subscriptions = slices.DeleteFunc(doc.Subscriptions, func(s syncfile.Subscription) bool { return s.ID == other.ID })
 		_, err := h.s.applyDoc(doc, false)
 		must(t, err)

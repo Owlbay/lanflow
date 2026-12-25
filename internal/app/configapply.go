@@ -316,40 +316,48 @@ func subEqual(a, b model.Subscription) bool {
 // the diff of this machine's lanflow.yaml; on error nothing is stored
 // unless the error says it came after the store was written.
 func (s *Service) applyDoc(doc syncfile.Doc, dryRun bool) (model.ConfigApplyResult, error) {
-	return s.applyDocIn(doc, dryRun, s.syncDir(s.syncSettings()), false)
+	res, _, err := s.applyDocIn(doc, dryRun, s.syncDir(s.syncSettings()), false)
+	return res, err
 }
 
-// applyDocIn is applyDoc with the sync folder whose data bundle new links
-// may wait for: SetConfigSync loads the file before the settings name it.
+// loadDoc is applyDoc of the sync file. agreed is digestOf what it made of this
+// machine's configuration: what is changed here from then on is not in it.
 // itself is that nobody asked for it now (prepared.itself).
-func (s *Service) applyDocIn(doc syncfile.Doc, dryRun bool, syncDir string, itself bool) (model.ConfigApplyResult, error) {
+func (s *Service) loadDoc(doc syncfile.Doc, itself bool) (res model.ConfigApplyResult, agreed string, err error) {
+	return s.applyDocIn(doc, false, s.syncDir(s.syncSettings()), itself)
+}
+
+// applyDocIn is loadDoc, or a dry run, with the sync folder whose data bundle
+// new links may wait for: SetConfigSync loads the file before the settings name
+// it.
+func (s *Service) applyDocIn(doc syncfile.Doc, dryRun bool, syncDir string, itself bool) (res model.ConfigApplyResult, agreed string, err error) {
 	if err := s.configLocked(); err != nil {
-		return model.ConfigApplyResult{}, err
+		return res, "", err
 	}
 	p, err := s.planDoc(doc)
 	if err != nil {
-		return model.ConfigApplyResult{}, err
+		return res, "", err
 	}
-	res := model.ConfigApplyResult{Changed: p.changed, Diff: s.d.prof.Diff(p.before, p.after)}
+	res = model.ConfigApplyResult{Changed: p.changed, Diff: s.d.prof.Diff(p.before, p.after)}
 	if len(p.changed) == 0 {
 		res.Diff = nil
 		res.Summary = i18n.T("文件与本机配置一致，没有需要加载的内容。")
-		return res, nil
+		return res, s.digestOf(p.cur), nil
 	}
 	res.Summary = p.summary()
 	if dryRun {
-		return res, nil
+		return res, "", nil
 	}
 	if err := s.checkPlan(p); err != nil {
 		var de *docError
-		return res, &retryError{err: err, limited: !errors.As(err, &de)}
+		return res, "", &retryError{err: err, limited: !errors.As(err, &de)}
 	}
 	if err := s.storePlan(p); err != nil {
 		if rerr := s.restorePlan(p); rerr != nil {
 			s.alog.Errorf("config load: undo after a failed save: %v", rerr)
-			return res, &retryError{err: fmt.Errorf(i18n.T("保存配置失败，可能只加载了一部分：%v"), err)}
+			return res, "", &retryError{err: fmt.Errorf(i18n.T("保存配置失败，可能只加载了一部分：%v"), err)}
 		}
-		return res, &retryError{err: fmt.Errorf(i18n.T("保存配置失败，已恢复原有配置：%v"), err)}
+		return res, "", &retryError{err: fmt.Errorf(i18n.T("保存配置失败，已恢复原有配置：%v"), err)}
 	}
 	warn, err := s.applyPlanSettings(p, itself)
 	if err != nil {
@@ -357,7 +365,7 @@ func (s *Service) applyDocIn(doc syncfile.Doc, dryRun bool, syncDir string, itse
 			s.alog.Errorf("config load: undo after a failed apply: %v", rerr)
 			err = fmt.Errorf(i18n.T("%w（恢复原有配置时又出错，可能只加载了一部分：%v）"), err, rerr)
 		}
-		return res, &retryError{err: err}
+		return res, "", &retryError{err: err}
 	}
 	// Nothing can fail the load any more: drop what the file no longer has.
 	s.dropPlan(p)
@@ -384,7 +392,7 @@ func (s *Service) applyDocIn(doc syncfile.Doc, dryRun bool, syncDir string, itse
 		}
 		s.goBackground(func() { s.downloadSynced(id) })
 	}
-	return res, nil
+	return res, s.digestOf(p.next), nil
 }
 
 // summary says what loading the plan does, in one sentence.
@@ -759,7 +767,7 @@ func (s *Service) ApplyConfigFile(path string, dryRun bool) (res model.ConfigApp
 		return res, s.authNeeded(err)
 	}
 	plain, _ := unsealDocWithKey(doc, key.key)
-	res, err = s.applyDoc(plain, dryRun)
+	res, agreed, err := s.applyDocIn(plain, dryRun, s.syncDir(s.syncSettings()), false)
 	if err != nil {
 		var de *docError
 		if errors.As(err, &de) {
@@ -771,7 +779,7 @@ func (s *Service) ApplyConfigFile(path string, dryRun bool) (res model.ConfigApp
 	}
 	if !dryRun && path == syncPath {
 		// loaded: the poller must not load it again
-		s.settleFile(path, syncfile.Hash(data), doc, key.key, fileLoaded, saves)
+		s.settleFile(path, syncfile.Hash(data), doc, key.key, fileLoaded, saves, agreed)
 		s.releaseHeld()
 		s.primeSeal(doc, key, true)
 		s.cs.mu.Lock()

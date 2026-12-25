@@ -547,6 +547,9 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	s.readAsked()
 	s.readWiFiSeen()
 	s.d.permGiven[perm.Location] = s.wifiGiven
+	if d.perms[perm.SyncFolder] == nil {
+		d.perms[perm.SyncFolder] = syncFolderItem{s} // syncdenied.go
+	}
 	s.migrateLegacyCore()
 	s.resolveBinaryLocked()
 	v := s.readStore()

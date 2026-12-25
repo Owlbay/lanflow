@@ -41,6 +41,10 @@ func init() {
 			"钥匙串没有授权":                      "No access to the keychain",
 			"需要用户授权":                       "The user's permission is needed",
 			"需要用户授权：%s":                    "The user's permission is needed: %s",
+
+			"本机和同步文件都改过，还没加载。":   "Both this device and the sync file changed. Nothing was loaded.",
+			"没有权限读取同步文件夹，同步已暂停。": "No permission to read the sync folder. Sync is paused.",
+			"重新选择…": "Choose Again…",
 		}
 	})
 }

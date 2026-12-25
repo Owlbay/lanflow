@@ -716,13 +716,14 @@ func (s *Service) SetSyncPassphrase(passphrase string) (err error) {
 	if err != nil {
 		return err
 	}
-	if _, held := s.syncHeld(filepath.Join(dir, syncfile.FileName)); held {
+	path := filepath.Join(dir, syncfile.FileName)
+	if _, held := s.syncHeld(path); held || s.askedAbout(path) {
 		// the file cannot be rewritten now (configsync.go): changing the
 		// key here would leave this machine and the file apart
 		return ErrSyncHeld
 	}
 	if data != nil {
-		if err := s.ensureSealPrimed(filepath.Join(dir, syncfile.FileName), data); err != nil {
+		if err := s.ensureSealPrimed(path, data); err != nil {
 			return s.authNeeded(err)
 		}
 	}
@@ -828,7 +829,18 @@ func (s *Service) UnlockSync(passphrase string) (err error) {
 	}
 	path := filepath.Join(dir, syncfile.FileName)
 	s.primeSeal(doc, docKey{key: key}, s.fileAccepted(path, syncfile.Hash(data), doc, key))
-	s.loadExternal(path, data, syncfile.Hash(data), saves, false)
+	if s.stoppedAt(path) {
+		// The file is not all that may have changed (syncdenied.go).
+		if err := s.resumeSyncLocked(dir, path, syncfile.Look(dir), saves, false); err != nil && !errors.Is(err, ErrConfigSyncChoice) {
+			return err
+		}
+		if data, err = readSyncFile(path); err != nil {
+			return fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
+		}
+	}
+	if !s.stoppedAt(path) { // else it was just refused
+		s.loadExternal(path, data, syncfile.Hash(data), saves, false)
+	}
 	if st := s.ConfigSyncStatus(); st.State == model.SyncStateError && st.Error != "" {
 		return errors.New(st.Error)
 	}

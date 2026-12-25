@@ -53,6 +53,9 @@ const (
 	SyncUnverifiedNoMAC    = "nomac"    // sealed and this machine has the key, but there is no MAC (an older version wrote it, or it was removed)
 	SyncUnverifiedBadMAC   = "badmac"   // the MAC does not match: the content was changed
 	SyncUnverifiedRollback = "rollback" // the MAC matches, but the write sequence number is older than one this machine accepted
+	// SyncPendingBoth: nothing is wrong with the file, but this machine
+	// changed too (or it is not known), so the user says which side wins.
+	SyncPendingBoth = "both"
 )
 
 // SyncPending is an external change of the sync file that waits for the
@@ -80,6 +83,9 @@ type ConfigSyncStatus struct {
 	// ICloudUnknown: nothing has looked for it, so ICloudAvailable says
 	// nothing yet (API.LookForICloud).
 	ICloudUnknown bool
+	// Denied: the system does not let the folder be read, so sync stopped;
+	// Error says so.
+	Denied        bool
 	ICloudDir     string
 	ICloudHasFile bool
 

@@ -409,7 +409,9 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 		}
 		return other
 	}
-	if st.Error != "" {
+	if st.Denied {
+		p.syncBanner(c, "denied", "warn", st.Error, []bannerAct{{label: i18n.T("重新选择…"), do: p.pickAgain}})
+	} else if st.Error != "" {
 		msg := i18n.Tf("同步文件的修改没有加载，配置保持不变：%s", st.Error)
 		if st.ErrorLine > 0 && !strings.Contains(st.Error, i18n.Tf("第 %d 行", st.ErrorLine)) {
 			msg = i18n.Tf("同步文件第 %d 行的修改没有加载，配置保持不变：%s", st.ErrorLine, st.Error)
@@ -611,6 +613,15 @@ func (p *Page) pickSyncImportFile() {
 		return
 	}
 	p.importSyncFile(filepath.Clean(paths[0]))
+}
+
+// pickAgain is 重新选择… of a sync folder that may not be read.
+func (p *Page) pickAgain() {
+	if p.pickFolder != nil {
+		p.pickFolder() // a test's
+		return
+	}
+	go p.pickSyncFolder()
 }
 
 // pickSyncFolder asks for a folder (the system dialog blocks: own

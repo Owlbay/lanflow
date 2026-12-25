@@ -226,6 +226,11 @@ func (p *Page) permissionRow(c *ui.Context, st app.PermissionStatus, todo bool) 
 	if st.ID == perm.Certificate && st.Problem != "" && n.Button == "" {
 		p.finishRemoval(&n, p.permissionAsker(c, row))
 	}
+	if st.ID == perm.SyncFolder && n.Missing && !n.Waiting {
+		// No page of the system settings is the folder's: picking it again,
+		// where the choice that may follow is asked.
+		n.Button, n.OnTap = i18n.T("重新选择…"), func() { p.requestTabThen(tabSync, p.pickAgain) }
+	}
 	state := env.PermissionState(st)
 	own := !e.Mobile && (st.ID == perm.Helper || st.ID == perm.Certificate) // Lanflow installed it, not the system's switch
 	// One that does not fit is there all the same, to be removed.

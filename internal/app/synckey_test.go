@@ -289,8 +289,7 @@ func TestSyncKeyReadFailsAtRequest(t *testing.T) {
 	}{
 		"pull": {do: func(b *harness, _ string) error { return second(b.s.SyncConfigNow(model.SyncDirPull)) }},
 		"push": {do: func(b *harness, _ string) error { return second(b.s.SyncConfigNow(model.SyncDirPush)) }, keeps: true, writes: true},
-		"both": {do: func(b *harness, _ string) error { return second(b.s.SyncConfigNow(model.SyncDirBoth)) },
-			again: ErrConfigSyncChoice, keeps: true},
+		"both": {do: func(b *harness, _ string) error { return second(b.s.SyncConfigNow(model.SyncDirBoth)) }}, // B changed nothing: nothing to ask
 		"apply": {do: func(b *harness, _ string) error {
 			return second(b.s.ApplyConfigFile("", false))
 		}},

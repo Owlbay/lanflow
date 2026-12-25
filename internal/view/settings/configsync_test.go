@@ -9,6 +9,8 @@ import (
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
+	"lanflow/internal/view/env/envtest"
 )
 
 // TestSyncChoiceDialog: turning sync on beside a different lanflow.yaml
@@ -397,5 +399,45 @@ func TestSyncDataUnverified(t *testing.T) {
 	tt := ui.NewTester(p.View, 1000, 1600)
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "数据包清单的校验码不符。查看计划并确认。") || !tt.HasText("查看计划…") {
 		t.Fatalf("unverified row missing: %q", tt.Texts())
+	}
+}
+
+// A sync folder that may not be read is said on the sync tab and in 授权,
+// with the way to pick it again.
+func TestSyncFolderDeniedView(t *testing.T) {
+	const msg = "没有权限读取同步文件夹，同步已暂停。"
+	api := envtest.PermsOver(fake.NewInstant())
+	api.Sync().Status = &model.ConfigSyncStatus{Mode: model.SyncFolder, Dir: "/tmp/sync", Path: "/tmp/sync/lanflow.yaml",
+		State: model.SyncStateError, Denied: true, Error: msg}
+	api.SetPermission(perm.SyncFolder, perm.Blocked, true)
+	e, _ := testEnv(api.Fake)
+	e.API = api
+	p := New(e)
+	picked := 0
+	p.pickFolder = func() { picked++ }
+	p.tab = tabSync
+	tt := ui.NewTester(p.View, 1000, 1400)
+	if !tt.HasText(msg) || tt.HasText("同步文件的修改没有加载，配置保持不变："+msg) {
+		t.Fatalf("sync tab: %q", tt.Texts())
+	}
+	if err := tt.Click("重新选择…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if picked != 1 {
+		t.Fatalf("picked %d times", picked)
+	}
+
+	p.tab = tabPermissions
+	tt.Frame()
+	if tt.HasText("打开系统设置") {
+		t.Fatalf("授权 leads to the settings: %q", tt.Texts())
+	}
+	if err := tt.Click("重新选择…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if picked != 2 || p.tab != tabSync {
+		t.Fatalf("picked %d times, tab %v", picked, p.tab)
 	}
 }

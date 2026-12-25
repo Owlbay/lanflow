@@ -2,14 +2,19 @@ package app
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -151,6 +156,9 @@ type configSyncState struct {
 	hashes       map[string]string // path → hash of the content last written or processed there
 	seqs         map[string]int    // folder → highest write sequence number accepted there (verified or signed here)
 	webdavDue    string            // syncPersist.WebDAVDue
+	agreed       map[string]string // syncPersist.Agreed
+	asking       map[string]bool   // syncPersist.Asking
+	stopped      map[string]bool   // syncPersist.Stopped
 	canon        []byte            // the canonical text last written or loaded, without its stamp (syncfile.Unstamped)
 	// over is the hash of a file the user chose to overwrite (push): the
 	// next write replaces it even when it holds the same configuration
@@ -175,6 +183,8 @@ type configSyncState struct {
 	icloudHasFile bool      // whether icloudDir already holds lanflow.yaml (or placeholder)
 	icloudAt      time.Time // when it was looked up
 	icloudLooked  bool      // ever, in this run
+	denied        string    // syncPathKey of the folder that may not be read (syncdenied.go)
+	stepNow       bool      // the loop takes a step as soon as it is woken (retrySyncDenied)
 
 	data dataLoop // continuous sync of the data bundle (dataSyncStep)
 }
@@ -241,13 +251,31 @@ func (s *Service) invalidateICloudCache() {
 func (s *Service) iCloudInfo() (string, bool) {
 	now := time.Now()
 	s.cs.mu.Lock()
-	if !s.cs.icloudAt.IsZero() && now.Sub(s.cs.icloudAt) < 5*time.Second {
+	// Found not readable, it is not read again by itself (rereadICloud).
+	denied := s.cs.denied != "" && s.cs.icloudDir != "" && syncPathKey(s.cs.icloudDir) == s.cs.denied
+	if denied || !s.cs.icloudAt.IsZero() && now.Sub(s.cs.icloudAt) < 5*time.Second {
 		d, has := s.cs.icloudDir, s.cs.icloudHasFile
 		s.cs.mu.Unlock()
 		return d, has
 	}
 	s.cs.mu.Unlock()
+	return s.readICloud()
+}
 
+// rereadICloud looks for iCloud Drive again, for a user who is there, when its
+// folder was found not readable and so is otherwise left alone.
+func (s *Service) rereadICloud() {
+	s.cs.mu.Lock()
+	denied := s.cs.denied != ""
+	s.cs.mu.Unlock()
+	if denied {
+		s.readICloud()
+	}
+}
+
+// readICloud is iCloudInfo read anew.
+func (s *Service) readICloud() (string, bool) {
+	now := time.Now()
 	var dir string
 	if s.cs.home != "" {
 		dir = detectICloudDirFromHome(s.cs.home)
@@ -267,8 +295,7 @@ func (s *Service) LookForICloud() {
 	s.cs.mu.Lock()
 	dir, has, looked := s.cs.icloudDir, s.cs.icloudHasFile, s.cs.icloudLooked
 	s.cs.mu.Unlock()
-	s.invalidateICloudCache() // asked for: the user may just have turned it on
-	now, nowHas := s.iCloudInfo()
+	now, nowHas := s.readICloud() // asked for: the user may just have turned it on
 	if !looked || now != dir || nowHas != has {
 		s.em.emit(TopicSettings) // ConfigSyncStatus is another
 	}
@@ -305,6 +332,17 @@ type syncPersist struct {
 	// that this machine could not store so far (sealState.webdavDue, which has
 	// it).
 	WebDAVDue string `json:"webdavDue,omitempty"`
+	// Agreed is, by path of lanflow.yaml, the digest of this machine's
+	// configuration (localDigest) when it and the file were last the same
+	// one: written, loaded or found so. It tells after a restart whether
+	// this side changed since.
+	Agreed map[string]string `json:"agreed,omitempty"`
+	// Asking are the paths about which the user was asked which side wins
+	// and has not chosen: nothing of theirs is loaded or written meanwhile.
+	Asking map[string]bool `json:"asking,omitempty"`
+	// Stopped are the paths whose folder could not be read for a while, until
+	// it is known what came of both sides meanwhile (syncdenied.go).
+	Stopped map[string]bool `json:"stopped,omitempty"`
 }
 
 func (s *Service) syncStatePath() string { return filepath.Join(s.opt.DataDir, syncStateFile) }
@@ -325,6 +363,9 @@ func (s *Service) loadSyncHashesLocked() {
 	s.cs.loaded = true
 	s.cs.hashes = map[string]string{}
 	s.cs.seqs = map[string]int{}
+	s.cs.agreed = map[string]string{}
+	s.cs.asking = map[string]bool{}
+	s.cs.stopped = map[string]bool{}
 	data, err := os.ReadFile(s.syncStatePath())
 	if err != nil {
 		return
@@ -338,6 +379,15 @@ func (s *Service) loadSyncHashesLocked() {
 			s.cs.seqs[syncPathKey(k)] = v
 		}
 		s.cs.webdavDue = p.WebDAVDue
+		for k, v := range p.Agreed {
+			s.cs.agreed[syncPathKey(k)] = v
+		}
+		for k, v := range p.Asking {
+			s.cs.asking[syncPathKey(k)] = v
+		}
+		for k, v := range p.Stopped {
+			s.cs.stopped[syncPathKey(k)] = v
+		}
 	}
 }
 
@@ -349,7 +399,8 @@ func (s *Service) changeSyncState(fn func() bool) {
 	s.cs.mu.Lock()
 	s.loadSyncHashesLocked()
 	changed := fn()
-	data, _ := json.Marshal(syncPersist{Hashes: s.cs.hashes, Seqs: s.cs.seqs, WebDAVDue: s.cs.webdavDue})
+	data, _ := json.Marshal(syncPersist{Hashes: s.cs.hashes, Seqs: s.cs.seqs, WebDAVDue: s.cs.webdavDue,
+		Agreed: s.cs.agreed, Asking: s.cs.asking, Stopped: s.cs.stopped})
 	s.cs.mu.Unlock()
 	if !changed {
 		return
@@ -370,6 +421,9 @@ const (
 
 // settleFile records doc, the content hash of the sync file at path, as this
 // machine's; key is this machine's for doc, saves davSaves before it was read.
+// agreed is the digest of this machine's configuration as it was loaded,
+// compared or written: taken before the keychain is asked, which may wait for
+// the user, so what is changed here meanwhile counts as changed.
 // Nothing else may record one: from here on the content is not loaded again
 // and this machine writes over it, so takePassword must have dealt with its
 // WebDAV password first. Otherwise this machine's older one would replace it.
@@ -381,7 +435,7 @@ const (
 // one that is due, or the one that was in the file before, and that was dealt
 // with. writeSyncFile replaces only contents of this machine, and
 // takePassword is asked before the user has another replaced.
-func (s *Service) settleFile(path, hash string, doc syncfile.Doc, key []byte, how fileOrigin, saves uint64) passwordTaken {
+func (s *Service) settleFile(path, hash string, doc syncfile.Doc, key []byte, how fileOrigin, saves uint64, agreed string) passwordTaken {
 	taken := tookFiles
 	if how != fileWritten {
 		from := passwordLoaded
@@ -393,8 +447,104 @@ func (s *Service) settleFile(path, hash string, doc syncfile.Doc, key []byte, ho
 	if taken != notTaken {
 		s.rememberHash(path, hash)
 		s.noteVerifiedSeq(filepath.Dir(path), doc, key)
+		s.noteAgreed(path, agreed, saves)
 	}
 	return taken
+}
+
+// localDigest is digestOf what this machine has now.
+func (s *Service) localDigest() string { return s.digestOf(s.snapshotLocal()) }
+
+// digestOf is the digest of st, as far as sync carries it and apart from how
+// the file writes it: a sealed value is another each time it is sealed, so the
+// plain ones are digested, with secret.key, for whoever reads sync-state.json
+// not to try passwords against it. "" when that cannot be read: then nothing
+// is known. The WebDAV password is not in it (enterPassword).
+func (s *Service) digestOf(st localState) string {
+	key, err := loadOrCreateInstallKey(s.opt.DataDir)
+	if err != nil {
+		s.alog.Warnf("config sync: %s: %v", installKeyFile, err)
+		return ""
+	}
+	defer clear(key)
+	// Loading a file leaves the subscriptions in this machine's order.
+	st.subs = slices.Clone(st.subs)
+	slices.SortStableFunc(st.subs, func(a, b model.Subscription) int { return strings.Compare(a.ID, b.ID) })
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("lanflow sync agreed v1\n"))
+	mac.Write(syncfile.Encode(buildDoc(st, linksPlain)))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// noteAgreed records that this machine's configuration (digest) and the file
+// at path are one: nothing is left to ask about or to take up. Not with a
+// WebDAV password entered after saves: that one is not in the file.
+func (s *Service) noteAgreed(path, digest string, saves uint64) {
+	key := syncPathKey(path)
+	s.changeSyncState(func() bool {
+		if s.cs.davSaves.Load() != saves {
+			digest = "" // enterPassword forgets it too, before or after this
+		}
+		changed := s.cs.agreed[key] != digest || s.cs.asking[key] || s.cs.stopped[key]
+		s.cs.agreed[key] = digest
+		delete(s.cs.asking, key)
+		delete(s.cs.stopped, key)
+		return changed
+	})
+}
+
+// forgetAgreed: this machine has changed in what the digest does not show.
+func (s *Service) forgetAgreed() {
+	s.changeSyncState(func() bool {
+		changed := len(s.cs.agreed) > 0
+		clear(s.cs.agreed)
+		return changed
+	})
+}
+
+func (s *Service) agreedDigest(path string) string {
+	s.cs.mu.Lock()
+	defer s.cs.mu.Unlock()
+	s.loadSyncHashesLocked()
+	return s.cs.agreed[syncPathKey(path)]
+}
+
+// askedAbout reports whether the user is still to say which side of path wins.
+func (s *Service) askedAbout(path string) bool {
+	s.cs.mu.Lock()
+	defer s.cs.mu.Unlock()
+	s.loadSyncHashesLocked()
+	return s.cs.asking[syncPathKey(path)]
+}
+
+// askAbout has data, the content of the file at path, wait for the user as an
+// unverified change does: it is neither loaded nor written over, also after a
+// restart or in a newer version, until one side is chosen. runMu held.
+func (s *Service) askAbout(path string, data []byte, saves uint64) {
+	s.changeSyncState(func() bool {
+		s.cs.asking[syncPathKey(path)] = true
+		return true
+	})
+	s.loadExternal(path, data, syncfile.Hash(data), saves, true)
+}
+
+// sayAsked has the status say that path is asked about while there is no file
+// to show: gone, it may come back, and is not written meanwhile either.
+func (s *Service) sayAsked() {
+	s.setSyncStatus(func(st *model.ConfigSyncStatus) {
+		if st.Pending == nil {
+			st.State, st.Pending = model.SyncStatePending, &model.SyncPending{Reason: model.SyncPendingBoth, Detail: pendingDetail(model.SyncPendingBoth)}
+		}
+	})
+}
+
+// forgetAsking drops every question: sync is off.
+func (s *Service) forgetAsking() {
+	s.changeSyncState(func() bool {
+		changed := len(s.cs.asking) > 0
+		clear(s.cs.asking)
+		return changed
+	})
 }
 
 // rememberHash records the content last written or processed at path
@@ -479,6 +629,8 @@ func pendingDetail(reason string) string {
 		return i18n.T("同步文件的校验码不符，文件可能在同步文件夹中被改动过。")
 	case model.SyncUnverifiedRollback:
 		return i18n.T("同步文件比本机已加载过的版本更旧，可能有人放回了旧的文件。")
+	case model.SyncPendingBoth:
+		return i18n.T("本机和同步文件都改过，还没加载。")
 	}
 	return ""
 }
@@ -560,6 +712,9 @@ func (s *Service) configSyncLoop() {
 		return 0
 	}
 	ensureTick(pollEvery())
+	if !s.syncAutoActive() && s.syncActive() && !s.cs.paused.Load() {
+		s.syncStep() // a question left open is shown again at the first tick
+	}
 
 	for {
 		select {
@@ -569,12 +724,16 @@ func (s *Service) configSyncLoop() {
 			was := every
 			ensureTick(pollEvery())
 			auto := s.syncAutoActive()
+			s.cs.mu.Lock()
+			now := s.cs.stepNow
+			s.cs.stepNow = false
+			s.cs.mu.Unlock()
 			switch {
 			case !s.syncActive():
 				s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{} })
 				s.resetDataSync()
 			case s.cs.paused.Load():
-			case auto && was != syncPoll:
+			case auto && (now || was != syncPoll):
 				s.syncStep()
 				s.dataSyncStep(true)
 			case was == 0:
@@ -589,9 +748,7 @@ func (s *Service) configSyncLoop() {
 					continue
 				}
 				auto := s.syncAutoActive()
-				if auto {
-					s.syncStep()
-				}
+				s.syncStep()
 				s.dataSyncStep(auto) // after syncStep: never under cs.runMu
 			}
 		}
@@ -616,20 +773,28 @@ func (s *Service) syncAutoActive() bool {
 }
 
 // syncStep looks at the folder once: loads an external change, asks
-// iCloud for a missing file, writes a local change.
+// iCloud for a missing file, writes a local change. In manual mode it only
+// keeps a question that waits for the user in the status (askAbout).
 func (s *Service) syncStep() {
+	s.cs.runMu.Lock()
+	defer s.cs.runMu.Unlock()
 	set := s.syncSettings()
 	dir := s.syncDir(set)
 	if dir == "" {
 		s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{} })
 		return
 	}
-	s.cs.runMu.Lock()
-	defer s.cs.runMu.Unlock()
+	path := filepath.Join(dir, syncfile.FileName)
+	asked := s.askedAbout(path)
+	if set.Manual && !asked {
+		return
+	}
 	if s.syncPaused() {
 		return // vaultlock.go
 	}
-	path := filepath.Join(dir, syncfile.FileName)
+	if s.syncFolderDenied(dir) {
+		return // syncdenied.go
+	}
 	s.cs.mu.Lock()
 	moved := s.cs.snapDir != "" && syncPathKey(s.cs.snapDir) != syncPathKey(dir)
 	s.cs.mu.Unlock()
@@ -650,7 +815,9 @@ func (s *Service) syncStep() {
 	stable := now.Sub(s.cs.changedAt) >= debounce
 	dirty := s.cs.dirty
 	s.cs.mu.Unlock()
-	s.noteConflicts(snap.Conflicts)
+	if !set.Manual {
+		s.noteConflicts(snap.Conflicts)
+	}
 
 	switch {
 	case snap.Placeholder:
@@ -663,6 +830,9 @@ func (s *Service) syncStep() {
 		if !s.checkSyncFile(dir, path, snap, now) {
 			return // loaded, refused, or held: nothing to write now
 		}
+	case asked:
+		s.sayAsked()
+		return
 	default:
 		dirty = true // no file (deleted, or never written): write this machine's
 		s.releaseHeld()
@@ -678,7 +848,9 @@ func (s *Service) syncStep() {
 // checkSyncFile looks at the sync file's content when it may have changed
 // and reports whether the file is this machine's own (written or loaded
 // here), so a local change may be written over it. An unknown content is
-// loaded; one this machine refused is left alone until its retry is due.
+// loaded; one this machine refused is left alone until its retry is due. A
+// file the user is asked about is nobody's own until one side is chosen, and
+// one in a folder that could not be read is first compared with both sides.
 func (s *Service) checkSyncFile(dir, path string, snap syncfile.Snapshot, now time.Time) bool {
 	wall := time.Now() // file times are wall-clock times
 	s.cs.mu.Lock()
@@ -690,8 +862,12 @@ func (s *Service) checkSyncFile(dir, path string, snap syncfile.Snapshot, now ti
 	}
 	sameHeld := held.path != "" && syncPathKey(held.path) == syncPathKey(path)
 	waiting := sameHeld && (held.retryAt.IsZero() || now.Before(held.retryAt))
-	if unchanged && (!sameHeld || waiting) {
-		return !sameHeld
+	asked, stopped := s.askedAbout(path), s.stoppedAt(path)
+	if unchanged && waiting {
+		return false
+	}
+	if unchanged && !sameHeld && !asked && !stopped {
+		return true
 	}
 	saves := s.cs.davSaves.Load()
 	data, err := readSyncFile(path)
@@ -707,7 +883,7 @@ func (s *Service) checkSyncFile(dir, path string, snap syncfile.Snapshot, now ti
 	s.cs.mu.Unlock()
 	h := syncfile.Hash(data)
 	switch {
-	case h == s.knownHash(path) && (s.sealPrimed() || !sameHeld || held.hash != h || !waiting):
+	case !asked && !stopped && h == s.knownHash(path) && (s.sealPrimed() || !sameHeld || held.hash != h || !waiting):
 		// this machine's own file: learn whether it is sealed before
 		// writing over it (the first step after a start)
 		if err := s.ensureSealPrimed(path, data); err != nil {
@@ -730,6 +906,9 @@ func (s *Service) checkSyncFile(dir, path string, snap syncfile.Snapshot, now ti
 		return true
 	case sameHeld && held.hash == h && waiting:
 		return false // the version refused before; still not its turn
+	case stopped && !asked:
+		s.resumeInBackground(dir, path, snap, data, saves)
+		return false
 	}
 	s.loadExternal(path, data, h, saves, true)
 	return false
@@ -832,6 +1011,19 @@ func (s *Service) loadExternal(path string, data []byte, hash string, saves uint
 		return
 	}
 	plain, _ := unsealDocWithKey(doc, key.key)
+	if s.askedAbout(path) {
+		reason := s.verifySyncDoc(filepath.Dir(path), doc, key.key)
+		if reason == "" {
+			reason = model.SyncPendingBoth
+		}
+		s.pendExternal(path, data, hash, plain, reason)
+		return
+	}
+	// Turned off, or on to another folder, while this one was read, which takes
+	// no lock. After askedAbout: that ends the question too.
+	if syncPathKey(s.syncDir(s.syncSettings())) != syncPathKey(filepath.Dir(path)) {
+		return
+	}
 	if hash != s.knownHash(path) {
 		// Another device's change (or anyone's who can write the folder):
 		// loaded only when verified (specs/sync-integrity §2).
@@ -840,12 +1032,12 @@ func (s *Service) loadExternal(path string, data []byte, hash string, saves uint
 			return
 		}
 	}
-	res, err := s.applyDocIn(plain, false, s.syncDir(s.syncSettings()), itself)
+	res, agreed, err := s.loadDoc(plain, itself)
 	if err != nil {
 		s.refuseExternal(path, data, hash, err)
 		return
 	}
-	s.syncLoaded(path, hash, doc, key, res, saves)
+	s.syncLoaded(path, hash, doc, key, res, saves, agreed)
 	if res.Applied {
 		s.alog.Infof("config sync: loaded %s: %s", path, res.Summary)
 		s.Raise(NewNotice(EvSyncLoaded, i18n.T("配置已从其他设备同步"), res.Summary))
@@ -866,10 +1058,10 @@ func (s *Service) refuseExternal(path string, data []byte, hash string, err erro
 }
 
 // syncLoaded records doc, the content hash of the sync file at path, as
-// loaded onto this machine (res) with key: it is this machine's file now.
-// Any held or pending version is released.
-func (s *Service) syncLoaded(path, hash string, doc syncfile.Doc, key docKey, res model.ConfigApplyResult, saves uint64) {
-	kept := s.settleFile(path, hash, doc, key.key, fileLoaded, saves) == keptOwn
+// loaded onto this machine (res, agreed: loadDoc) with key: it is this
+// machine's file now. Any held or pending version is released.
+func (s *Service) syncLoaded(path, hash string, doc syncfile.Doc, key docKey, res model.ConfigApplyResult, saves uint64, agreed string) {
+	kept := s.settleFile(path, hash, doc, key.key, fileLoaded, saves, agreed) == keptOwn
 	s.releaseHeld()
 	s.primeSeal(doc, key, true)
 	now := s.d.now()
@@ -904,6 +1096,7 @@ func (s *Service) pendExternal(path string, data []byte, hash string, plain sync
 		return
 	}
 	s.holdExternal(path, hash, data, false, 0)
+	s.noteResumed(path) // it is known what came of the file: it waits
 	p := &model.SyncPending{Hash: hash, Reason: reason, Detail: pendingDetail(reason), Summary: dry.Summary,
 		Changed: append([]string(nil), dry.Changed...)}
 	s.cs.mu.Lock()
@@ -918,7 +1111,11 @@ func (s *Service) pendExternal(path string, data []byte, hash string, plain sync
 	})
 	s.alog.Warnf("config sync: %s changed (%s) but is not verified (%s); waiting for the user", path, hash[:12], reason)
 	if !again {
-		n := NewNotice(EvSyncPending, i18n.T("同步需要你确认"), i18n.T("另一台设备的改动没有通过验证，还没加载。"))
+		why := i18n.T("另一台设备的改动没有通过验证，还没加载。")
+		if reason == model.SyncPendingBoth {
+			why = pendingDetail(reason)
+		}
+		n := NewNotice(EvSyncPending, i18n.T("同步需要你确认"), why)
 		n = n.ForCase(hash)
 		n.Raw = p.Detail + "\n" + i18n.T("改动没有加载。请在「设置 › 同步 › 配置同步」中查看改动，确认后加载，或用本机配置覆盖文件；在此之前本机不会覆盖这份文件，本机的配置改动也暂不写入。")
 		s.Raise(n)
@@ -1066,16 +1263,18 @@ func (s *Service) applyUnresolvedNodeRefs(doc *syncfile.Doc) {
 // localSyncDoc builds the lanflow.yaml document of this machine's current
 // configuration (storing any new link/node secrets in the keychain and
 // applying the active seal state), not stamped yet: compare it with
-// syncfile.Unstamped, stamp it (stampLocalDoc) only to write it. runMu held.
-func (s *Service) localSyncDoc() syncfile.Doc {
+// syncfile.Unstamped, stamp it (stampLocalDoc) only to write it. digest is
+// digestOf the configuration it was built of. runMu held.
+func (s *Service) localSyncDoc() (doc syncfile.Doc, digest string) {
 	st := s.snapshotLocal()
+	digest = s.digestOf(st)
 	if err := s.storeLinkSecrets(st.subs); err != nil {
 		s.alog.Warnf("config sync: keychain: %v (the file keeps keychain references; this machine keeps its links)", err)
 	}
 	if err := s.storeManualNodeSecrets(st.manualNodes); err != nil {
 		s.alog.Warnf("config sync: keychain manual nodes: %v (the file keeps keychain references; this machine keeps its credentials)", err)
 	}
-	doc := buildDoc(st, linksKeychain)
+	doc = buildDoc(st, linksKeychain)
 	s.applyUnresolvedNodeRefs(&doc)
 	if s.WebDAVInfo().HasPassword {
 		doc.WebDAVPassword = syncfile.WebDAVPasswordRef
@@ -1083,7 +1282,7 @@ func (s *Service) localSyncDoc() syncfile.Doc {
 	if s.sealOn() {
 		s.sealDoc(&doc, st.subs, st.manualNodes, s.passwordToSeal(doc.WebDAVPassword != ""))
 	}
-	return doc
+	return doc, digest
 }
 
 // fileHolds reports whether old, the sync file's bytes, already holds
@@ -1104,6 +1303,21 @@ func (s *Service) fileHolds(old, local []byte) (bool, *syncfile.Doc) {
 	}
 	key := s.sealKey()
 	return key == nil || syncfile.VerifyDoc(doc, key) == nil, &doc
+}
+
+// fileIsOurs reports whether the sync file at path is what this machine would
+// write now (fileHolds). runMu held.
+func (s *Service) fileIsOurs(path string) (bool, error) {
+	data, err := readSyncFile(path)
+	if err != nil {
+		return false, nil // reading it again reports that
+	}
+	if err := s.ensureSealPrimed(path, data); err != nil {
+		return false, s.authNeeded(err)
+	}
+	doc, _ := s.localSyncDoc()
+	holds, _ := s.fileHolds(data, syncfile.Unstamped(doc))
+	return holds, nil
 }
 
 // stampLocalDoc stamps doc, about to be written to the folder dir over
@@ -1133,9 +1347,18 @@ func (s *Service) stampLocalDoc(dir string, doc *syncfile.Doc, old *syncfile.Doc
 }
 
 // writeSyncFile writes this machine's configuration when its canonical
-// text (without the stamp) changed since the last write or load. runMu
-// held.
+// text (without the stamp) changed since the last write or load, but not over
+// a file the user is still asked about. runMu held.
 func (s *Service) writeSyncFile(dir string) {
+	if !s.askedAbout(filepath.Join(dir, syncfile.FileName)) {
+		s.writeChosen(dir)
+	}
+}
+
+// writeChosen is writeSyncFile when the user has just decided for what this
+// machine has. The question is over once it is written, not before: a write
+// that fails leaves both sides as they are. runMu held.
+func (s *Service) writeChosen(dir string) {
 	if s.syncPaused() {
 		return
 	}
@@ -1152,7 +1375,7 @@ func (s *Service) writeSyncFile(dir string) {
 		}
 	}
 	saves := s.cs.davSaves.Load()
-	doc := s.localSyncDoc()
+	doc, agreed := s.localSyncDoc()
 	data := syncfile.Unstamped(doc)
 	s.cs.mu.Lock()
 	s.cs.dirty = false
@@ -1161,6 +1384,13 @@ func (s *Service) writeSyncFile(dir string) {
 	same := over == "" && bytes.Equal(data, s.cs.canon) && s.cs.snap.Exists
 	s.cs.mu.Unlock()
 	if same {
+		// What changed is not in the file's text, as a link that is only a
+		// reference there: the file, still the same one, has all of it.
+		if s.agreedDigest(path) != agreed || s.stoppedAt(path) {
+			if old, err := readSyncFile(path); err == nil && syncfile.Hash(old) == s.knownHash(path) {
+				s.noteAgreed(path, agreed, saves)
+			}
+		}
 		return
 	}
 	var oldDoc *syncfile.Doc
@@ -1168,7 +1398,7 @@ func (s *Service) writeSyncFile(dir string) {
 		holds, od := s.fileHolds(old, data)
 		taken := notTaken
 		if holds {
-			taken = s.settleFile(path, syncfile.Hash(old), *od, s.sealKey(), fileFound, saves)
+			taken = s.settleFile(path, syncfile.Hash(old), *od, s.sealKey(), fileFound, saves, agreed)
 		}
 		if taken != notTaken {
 			// already there (a restart, or another machine wrote the same)
@@ -1214,7 +1444,7 @@ func (s *Service) writeSyncFile(dir string) {
 		s.syncFailed(path, "", fmt.Errorf(i18n.T("写入同步文件失败：%v"), err), 0)
 		return
 	}
-	s.settleFile(path, syncfile.Hash(out), doc, s.sealKey(), fileWritten, saves)
+	s.settleFile(path, syncfile.Hash(out), doc, s.sealKey(), fileWritten, saves, agreed)
 	s.invalidateICloudCache()
 	now := s.d.now()
 	snap := syncfile.Look(dir)
@@ -1362,6 +1592,9 @@ func (s *Service) ConfigSyncStatus() model.ConfigSyncStatus {
 		st.State = model.SyncStateOK
 	}
 	s.sealStatus(&st)
+	if s.syncDeniedAt(st.Dir) {
+		st.State, st.Denied, st.Error, st.ErrorLine = model.SyncStateError, true, errSyncDenied().Error(), 0
+	}
 	return st
 }
 
@@ -1381,14 +1614,17 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 		s.setUnresolvedNodeRefs(nil)
 		s.resetSeal()
 		s.releaseHeld()
+		s.forgetAsking()
 		s.cs.mu.Lock()
 		s.cs.localChanged = false
 		s.cs.over = ""
 		s.cs.mu.Unlock()
 		s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{} })
+		s.forgetSyncDenied()
 		s.em.emit(TopicSettings)
 		return err
 	case model.SyncICloud:
+		s.rereadICloud()
 		if s.iCloudDir() == "" {
 			return errors.New(i18n.T("没有找到 iCloud 云盘文件夹。请在系统设置中登录 iCloud 并打开 iCloud 云盘。"))
 		}
@@ -1408,17 +1644,59 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 	if err := os.MkdirAll(target, 0o700); err != nil {
 		return fmt.Errorf(i18n.T("无法创建同步文件夹：%v"), err)
 	}
+	if _, err := syncReadDir(target); errors.Is(err, fs.ErrPermission) {
+		return errSyncDenied() // nothing changes: the folder before stays
+	}
 	s.cs.runMu.Lock()
 	defer s.cs.runMu.Unlock()
+	nowSync := s.syncSettings()
+	again := nowSync.Mode == mode && syncPathKey(s.syncDir(nowSync)) == syncPathKey(target) // the folder synced with now
 	path := filepath.Join(target, syncfile.FileName)
+	// Picked again because it could not be read (重新选择…): sync takes up
+	// where it stopped.
+	if again && choice == "" && s.stoppedAt(path) {
+		if mode == model.SyncFolder {
+			saveSyncDirBookmark(s.opt.DataDir, target)
+		}
+		s.forgetSyncDenied()
+		saves, snap := s.cs.davSaves.Load(), syncfile.Look(target)
+		s.noteConflicts(snap.Conflicts)
+		if snap.Placeholder {
+			s.askDownload(path)
+			s.setSyncStatus(func(st *model.ConfigSyncStatus) { st.State = model.SyncStateWaiting })
+			return nil // the background goes on once it is here
+		}
+		if err := s.resumeSyncLocked(target, path, snap, saves, false); err != nil {
+			return err
+		}
+		s.em.emit(TopicSettings)
+		return nil
+	}
 	snap := syncfile.Look(target)
 	if snap.Placeholder {
 		s.askDownload(path)
 		return errors.New(i18n.T("iCloud 正在下载同步文件夹中已有的 lanflow.yaml，请稍后再试。"))
 	}
 	saves := s.cs.davSaves.Load()
+	// Picked again, with nothing to choose between: as sync itself compares, for
+	// which a password this machine has yet to get is no difference.
+	if again && choice == "" {
+		ours, err := s.fileIsOurs(path)
+		if err != nil {
+			return err
+		}
+		if ours {
+			if mode == model.SyncFolder {
+				saveSyncDirBookmark(s.opt.DataDir, target)
+			}
+			_, err := s.syncBothLocked(target, path, snap, saves, false, false)
+			s.em.emit(TopicSettings)
+			return err
+		}
+	}
 	local := s.snapshotLocal()
 	localDoc := buildDoc(local, linksKeychain)
+	agreed := "" // when the file is used: digestOf what this machine has then
 	var fileData []byte
 	var fileDoc syncfile.Doc
 	var fileKey docKey // this machine's for fileDoc
@@ -1448,11 +1726,12 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 		switch {
 		case same:
 			choice = model.SyncUseFile // nothing to merge
+			agreed = s.digestOf(local)
 		case choice == model.SyncUseFile && derr != nil:
 			return fmt.Errorf(i18n.T("同步文件无效，无法使用：%v"), derr)
 		case choice == model.SyncUseFile:
 			plain, _ := unsealDocWithKey(fileDoc, fileKey.key)
-			if _, err := s.applyDocIn(plain, false, target, false); err != nil {
+			if _, agreed, err = s.applyDocIn(plain, false, target, false); err != nil {
 				return fmt.Errorf(i18n.T("同步文件中的配置未能加载：%v"), err)
 			}
 		case choice == model.SyncUseLocal:
@@ -1469,6 +1748,9 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 				return err
 			}
 		default:
+			if again {
+				s.askAbout(path, fileData, saves)
+			}
 			return ErrConfigSyncChoice
 		}
 	}
@@ -1484,7 +1766,7 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 	if choice != model.SyncUseFile {
 		_, _ = s.takePassword(passwordOffer{from: passwordOverruled, path: path, hash: syncfile.Hash(fileData), doc: fileDoc, key: fileKey.key})
 	} else if snap.Exists {
-		s.settleFile(path, syncfile.Hash(fileData), fileDoc, fileKey.key, fileLoaded, saves)
+		s.settleFile(path, syncfile.Hash(fileData), fileDoc, fileKey.key, fileLoaded, saves, agreed)
 	}
 	switch {
 	case snap.Exists && choice == model.SyncUseFile:
@@ -1528,7 +1810,8 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 		s.setUnresolvedNodeRefs(nil)
 		s.setSyncStatus(func(st *model.ConfigSyncStatus) { *st = model.ConfigSyncStatus{State: model.SyncStateOK} })
 	}
-	s.writeSyncFile(target)
+	s.forgetSyncDenied()
+	s.writeChosen(target)
 	s.invalidateICloudCache()
 	s.em.emit(TopicSettings)
 	return nil
@@ -1563,15 +1846,22 @@ func (s *Service) SyncConfigNow(direction string) (res model.ConfigSyncResult, e
 	default:
 		return res, fmt.Errorf("unknown sync direction %q", direction)
 	}
-	dir := s.syncDir(s.Settings().Sync)
-	if dir == "" {
-		return res, errors.New(i18n.T("配置同步未开启。"))
+	if s.Settings().Sync.Mode == model.SyncICloud {
+		s.rereadICloud()
 	}
 	if err := s.configLocked(); err != nil {
 		return res, err
 	}
 	s.cs.runMu.Lock()
 	defer s.cs.runMu.Unlock()
+	dir := s.syncDir(s.Settings().Sync)
+	if dir == "" {
+		return res, errors.New(i18n.T("配置同步未开启。"))
+	}
+	s.forgetSyncDenied()
+	if s.syncFolderDenied(dir) {
+		return res, errSyncDenied()
+	}
 
 	path := filepath.Join(dir, syncfile.FileName)
 	saves := s.cs.davSaves.Load()
@@ -1585,14 +1875,23 @@ func (s *Service) SyncConfigNow(direction string) (res model.ConfigSyncResult, e
 
 	switch direction {
 	case model.SyncDirPush:
-		return s.manualPushLocked(dir, path, snap, saves)
+		return s.manualPushLocked(dir, path, snap, saves, "")
 	case model.SyncDirPull:
 		return s.manualPullLocked(dir, path, snap, saves)
 	}
 
-	// SyncDirBoth: decide automatically when only one side changed.
+	return s.syncBothLocked(dir, path, snap, saves, true, false)
+}
+
+// syncBothLocked makes the file and this machine one, in the direction of the
+// side that changed; with both changed, or this side not known, the user is
+// asked (ErrConfigSyncChoice). pull: the user asked for the sync, so a change
+// of the file's alone loads without being verified; else (resumeSyncLocked) it
+// is treated as the background treats it, and a question asked before stands.
+// itself: prepared.itself. runMu held.
+func (s *Service) syncBothLocked(dir, path string, snap syncfile.Snapshot, saves uint64, pull, itself bool) (res model.ConfigSyncResult, err error) {
 	if !snap.Exists {
-		return s.manualPushLocked(dir, path, snap, saves)
+		return s.manualPushLocked(dir, path, snap, saves, "")
 	}
 	fileData, err := readSyncFile(path)
 	if err != nil {
@@ -1601,35 +1900,52 @@ func (s *Service) SyncConfigNow(direction string) (res model.ConfigSyncResult, e
 	if err := s.ensureSealPrimed(path, fileData); err != nil {
 		return res, s.authNeeded(err)
 	}
-	localData := syncfile.Unstamped(s.localSyncDoc())
+	doc, compared := s.localSyncDoc()
+	localData := syncfile.Unstamped(doc)
 	fileHash := syncfile.Hash(fileData)
 	if holds, fileDoc := s.fileHolds(fileData, localData); holds {
-		taken := s.settleFile(path, fileHash, *fileDoc, s.sealKey(), fileFound, saves)
+		taken := s.settleFile(path, fileHash, *fileDoc, s.sealKey(), fileFound, saves, compared)
 		if taken == notTaken {
+			s.askAbout(path, fileData, saves)
 			return res, ErrConfigSyncChoice // not the same, and it cannot be told which is newer
 		}
 		s.releaseHeld()
+		s.syncErrorOver()
+		left := taken == keptOwn || s.localDigest() != compared
 		s.cs.mu.Lock()
 		s.cs.canon = localData
-		s.cs.dirty, s.cs.localChanged = taken == keptOwn, taken == keptOwn
+		s.cs.dirty, s.cs.localChanged = left, left
 		s.cs.snap, s.cs.snapDir = snap, dir
 		s.cs.mu.Unlock()
 		return model.ConfigSyncResult{Action: "unchanged", Summary: i18n.T("本地配置与同步文件已一致")}, nil
 	}
 	known := s.knownHash(path)
 	remoteChanged := known == "" || fileHash != known
-	s.cs.mu.Lock()
-	localChanged := s.cs.localChanged || (len(s.cs.canon) > 0 && !bytes.Equal(localData, s.cs.canon))
-	s.cs.mu.Unlock()
+	agreed := s.agreedDigest(path) // "" = not known: taken for changed
+	localChanged := agreed == "" || s.localDigest() != agreed
 
 	switch {
-	case remoteChanged && localChanged:
+	case remoteChanged && localChanged, !pull && s.askedAbout(path):
+		s.askAbout(path, fileData, saves)
 		return res, ErrConfigSyncChoice
-	case remoteChanged:
+	case remoteChanged && pull:
 		return s.manualPullLocked(dir, path, snap, saves)
-	default:
-		return s.manualPushLocked(dir, path, snap, saves)
+	case remoteChanged:
+		s.loadExternal(path, fileData, fileHash, saves, itself)
+		return res, nil
+	case !pull && !localChanged:
+		s.noteResumed(path)
+		s.cs.mu.Lock()
+		s.cs.dirty = true // the background sees whether there is anything to write
+		s.cs.mu.Unlock()
+		return model.ConfigSyncResult{Action: "unchanged"}, nil
 	}
+	res, err = s.manualPushLocked(dir, path, snap, saves, fileHash)
+	if errors.Is(err, errSyncMoved) { // another version since: judge that one
+		saves = s.cs.davSaves.Load()
+		return s.syncBothLocked(dir, path, syncfile.Look(dir), saves, pull, itself)
+	}
+	return res, err
 }
 
 // ConfirmSyncFile implements API.ConfirmSyncFile: loads the sync file's
@@ -1673,7 +1989,7 @@ func (s *Service) ConfirmSyncFile(hash string) (res model.ConfigApplyResult, err
 		return res, s.authNeeded(err)
 	}
 	plain, _ := unsealDocWithKey(doc, key.key)
-	res, err = s.applyDoc(plain, false)
+	res, agreed, err := s.loadDoc(plain, false)
 	if err != nil {
 		var de *docError
 		if errors.As(err, &de) {
@@ -1683,17 +1999,26 @@ func (s *Service) ConfirmSyncFile(hash string) (res model.ConfigApplyResult, err
 		}
 		return res, err
 	}
-	s.syncLoaded(path, hash, doc, key, res, saves)
+	s.syncLoaded(path, hash, doc, key, res, saves, agreed)
 	s.alog.Infof("config sync: loaded %s after confirmation (%s): %s", path, pending.Reason, res.Summary)
 	return res, nil
 }
 
-// manualPushLocked writes this device's config to dir/lanflow.yaml; runMu held.
-func (s *Service) manualPushLocked(dir, path string, snap syncfile.Snapshot, saves uint64) (model.ConfigSyncResult, error) {
+// errSyncMoved is what manualPushLocked says when the file is not the one to
+// be written over any more.
+var errSyncMoved = errors.New("the sync file changed")
+
+// manualPushLocked writes this device's config to dir/lanflow.yaml, whatever
+// is there, or, with over, only when that is still the content of this hash
+// (else errSyncMoved). runMu held.
+func (s *Service) manualPushLocked(dir, path string, snap syncfile.Snapshot, saves uint64, over string) (model.ConfigSyncResult, error) {
 	if snap.Exists {
 		old, err := readSyncFile(path)
 		if err != nil {
 			return model.ConfigSyncResult{}, fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
+		}
+		if over != "" && syncfile.Hash(old) != over {
+			return model.ConfigSyncResult{}, errSyncMoved
 		}
 		if syncfile.Foreign(old) {
 			return model.ConfigSyncResult{}, errSyncForeign
@@ -1713,9 +2038,10 @@ func (s *Service) manualPushLocked(dir, path string, snap syncfile.Snapshot, sav
 				return model.ConfigSyncResult{}, s.authNeeded(err)
 			}
 		}
-		data := syncfile.Unstamped(s.localSyncDoc())
+		local, agreed := s.localSyncDoc()
+		data := syncfile.Unstamped(local)
 		holds, oldDoc := s.fileHolds(old, data)
-		if holds && s.settleFile(path, syncfile.Hash(old), *oldDoc, s.sealKey(), fileFound, saves) == tookFiles {
+		if holds && s.settleFile(path, syncfile.Hash(old), *oldDoc, s.sealKey(), fileFound, saves, agreed) == tookFiles {
 			s.releaseHeld()
 			s.cs.mu.Lock()
 			s.cs.canon = data
@@ -1736,7 +2062,7 @@ func (s *Service) manualPushLocked(dir, path string, snap syncfile.Snapshot, sav
 		s.cs.over = syncfile.Hash(old)
 		s.cs.dirty = true
 		s.cs.mu.Unlock()
-		s.writeSyncFile(dir)
+		s.writeChosen(dir)
 		if st := s.ConfigSyncStatus(); st.State == model.SyncStateError && st.Error != "" {
 			return model.ConfigSyncResult{}, errors.New(st.Error)
 		}
@@ -1750,7 +2076,7 @@ func (s *Service) manualPushLocked(dir, path string, snap syncfile.Snapshot, sav
 	s.cs.canon = nil
 	s.cs.dirty = true
 	s.cs.mu.Unlock()
-	s.writeSyncFile(dir)
+	s.writeChosen(dir)
 	if st := s.ConfigSyncStatus(); st.State == model.SyncStateError && st.Error != "" {
 		return model.ConfigSyncResult{}, errors.New(st.Error)
 	}
@@ -1778,19 +2104,20 @@ func (s *Service) manualPullLocked(dir, path string, snap syncfile.Snapshot, sav
 		return model.ConfigSyncResult{}, s.authNeeded(err)
 	}
 	plain, _ := unsealDocWithKey(doc, key.key)
-	res, err := s.applyDoc(plain, false)
+	res, agreed, err := s.loadDoc(plain, false)
 	if err != nil {
 		return model.ConfigSyncResult{}, err
 	}
 	hash := syncfile.Hash(data)
-	kept := s.settleFile(path, hash, doc, key.key, fileLoaded, saves) == keptOwn
+	kept := s.settleFile(path, hash, doc, key.key, fileLoaded, saves, agreed) == keptOwn
 	s.releaseHeld()
 	s.primeSeal(doc, key, true)
 	now := s.d.now()
 	missing := s.missingSecrets(doc)
+	left := kept || s.localDigest() != agreed // changed here meanwhile
 	s.cs.mu.Lock()
 	s.cs.canon = syncfile.Unstamped(doc)
-	s.cs.dirty, s.cs.localChanged = kept, kept
+	s.cs.dirty, s.cs.localChanged = left, left
 	s.cs.notified = ""
 	s.cs.snap, s.cs.snapDir = snap, dir
 	s.cs.mu.Unlock()
@@ -2015,6 +2342,7 @@ func (s *Service) ResolveConfigConflict(name string, keepCopy bool) (err error) 
 		return fmt.Errorf(i18n.T("读取冲突副本失败：%v"), err)
 	}
 	path := filepath.Join(dir, syncfile.FileName)
+	write := s.writeSyncFile
 	if keepCopy {
 		doc, err := syncfile.Decode(data, defaultSettings())
 		if err != nil {
@@ -2043,6 +2371,7 @@ func (s *Service) ResolveConfigConflict(name string, keepCopy bool) (err error) 
 		s.cs.mu.Lock()
 		s.cs.canon = cur // backed up: rewrite lanflow.yaml from what was loaded
 		s.cs.mu.Unlock()
+		write = s.writeChosen
 	}
 	if err := s.backupSyncFile(copyPath, data); err != nil {
 		return err
@@ -2050,7 +2379,7 @@ func (s *Service) ResolveConfigConflict(name string, keepCopy bool) (err error) 
 	if err := os.Remove(copyPath); err != nil {
 		return fmt.Errorf(i18n.T("移走冲突副本失败：%v"), err)
 	}
-	s.writeSyncFile(dir)
+	write(dir)
 	s.noteConflicts(syncfile.Look(dir).Conflicts)
 	return nil
 }
@@ -2278,6 +2607,9 @@ func (s *Service) dataSyncStepFor(auto, itself bool) (behind error) {
 	if dir == "" {
 		s.resetDataSync()
 		return nil
+	}
+	if s.syncFolderDenied(dir) {
+		return errSyncDenied()
 	}
 	now := s.d.now()
 	look := lookData(dir)

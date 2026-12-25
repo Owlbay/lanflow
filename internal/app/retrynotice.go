@@ -96,6 +96,9 @@ func (s *Service) retryDataSync() error {
 	d.appliedFP, d.notedErrs = "", "" // the same failure is told again
 	s.cs.mu.Unlock()
 	behind := s.dataSyncStepFor(true, false)
+	if s.syncDeniedAt(dir) {
+		return behind // the error below is of an earlier try
+	}
 	s.cs.mu.Lock()
 	defer s.cs.mu.Unlock()
 	if e := s.cs.data.st.Error; e != "" {

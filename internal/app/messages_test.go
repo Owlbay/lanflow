@@ -1117,7 +1117,7 @@ func TestToldWhoAskedOfLayers(t *testing.T) {
 		must(t, h.s.SetSystemProxy(true))
 		sys.no.Store(true)
 		for i := range 2 {
-			doc := h.s.localSyncDoc()
+			doc, _ := h.s.localSyncDoc()
 			doc.Settings.MixedPort = 7899 + i
 			if _, err := h.s.applyDoc(doc, false); err != nil {
 				t.Fatal(err)
