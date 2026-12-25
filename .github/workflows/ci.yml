@@ -26,9 +26,7 @@ concurrency:
 
 jobs:
   # All platform-independent checks, cross builds, static analysis, and
-  # vulnerability scanning run together on one Linux runner. Keeping a single
-  # Ubuntu job also ensures actions/setup-go saves the full Linux build cache
-  # instead of racing with a lighter job that only ran `go list`.
+  # vulnerability scanning run together on one Linux runner.
   lint:
     name: Lint and cross builds
     runs-on: ubuntu-24.04
@@ -45,6 +43,13 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # Lint, the Android build and the tests compile different things on
+          # Linux (no cgo; for Android; with the race detector), and only the
+          # first job to end saves a cache of one key. Each therefore names a
+          # file of its own beside go.sum, for a key of its own.
+          cache-dependency-path: |
+            go.sum
+            staticcheck.conf
 
       # Cache compiled linter binaries and staticcheck's own analysis cache
       # (~/.cache/staticcheck, which setup-go does not include).
@@ -151,6 +156,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: | # its own cache, see the job lint
+            go.sum
+            scripts/build-android.sh
 
       - name: Android SDK packages
         run: |
@@ -224,7 +232,9 @@ jobs:
           # The part that builds the iOS tunnel core has a cache of its own, as
           # the first part to end saves the one they share. It builds both modules:
           # a change to either's go.sum makes a new one.
-          cache-dependency-path: ${{ matrix.os == 'macos-15' && matrix.part == 1 && '**/go.sum' || '' }}
+          cache-dependency-path: |
+            ${{ matrix.os == 'macos-15' && matrix.part == 1 && '**/go.sum' || 'go.sum' }}
+            scripts/testparts/plan.go
 
       # MyGo lays text out with Pango on Linux, which finds fonts through
       # fontconfig. The runner has no Chinese font, so the interface tests
