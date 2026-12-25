@@ -63,6 +63,20 @@ func (f *Fake) probeMapsLocked() {
 	}
 }
 
+// nextRoundLocked is the Round of a new run: greater than that of any report.
+func (f *Fake) nextRoundLocked() uint64 {
+	last := uint64(0)
+	for _, rep := range f.probe.IP {
+		last = max(last, rep.Round)
+	}
+	for _, reports := range []map[string]model.UnlockReport{f.probe.Unlock, f.probe.Reach} {
+		for _, rep := range reports {
+			last = max(last, rep.Round)
+		}
+	}
+	return last + 1
+}
+
 // ProbeIP fills a sample report: the direct connection is a residential
 // 中国电信 address, nodes get the exit of exitOf; online adds both sources.
 func (f *Fake) ProbeIP(target string, online bool) error {
@@ -70,12 +84,15 @@ func (f *Fake) ProbeIP(target string, online bool) error {
 		return err
 	}
 	f.mu.Lock()
-	f.probe.IP[target] = model.IPReport{Target: target, Running: true}
+	round := f.nextRoundLocked()
+	f.probe.IP[target] = model.IPReport{Target: target, Round: round, Running: true}
 	f.mu.Unlock()
 	f.emit(app.TopicProbe)
 	f.wait()
 	f.mu.Lock()
-	f.probe.IP[target] = sampleReport(target, ProbeOneAddress, f.set.Probe, online)
+	rep := sampleReport(target, ProbeOneAddress, f.set.Probe, online)
+	rep.Round = round
+	f.probe.IP[target] = rep
 	if online {
 		f.recordLocked(target, true)
 	}
@@ -108,6 +125,117 @@ func fakeUnlock(cc string) []model.UnlockResult {
 		out[0] = model.UnlockResult{Service: "ChatGPT", Status: model.UnlockNo, Region: cc, Note: i18n.T("所在地区不支持"), Millis: 300}
 	}
 	return out
+}
+
+// sampleReq is a request of a service (app.unlockChecks, app.reachChecks).
+type sampleReq struct {
+	kind, host string
+	http       int // the status code when the service lets the exit in
+}
+
+var sampleReqs = map[string][]sampleReq{
+	"ChatGPT": {{model.EvidenceAPI, "api.openai.com", 401}, {model.EvidenceWeb, "chatgpt.com", 200},
+		{model.EvidenceExit, "chatgpt.com", 200}, {model.EvidenceApp, "ios.chat.openai.com", 403}},
+	"Claude": {{model.EvidenceAPI, "api.anthropic.com", 401}, {model.EvidenceWeb, "claude.ai", 307}, {model.EvidenceExit, "claude.ai", 200}},
+	"Gemini": {{model.EvidenceWeb, "gemini.google.com", 200}},
+	"Netflix": {{model.EvidenceLicensed, "www.netflix.com", 200}, {model.EvidenceLicensed, "www.netflix.com", 200},
+		{model.EvidenceOriginal, "www.netflix.com", 200}},
+	"YouTube Premium": {{model.EvidenceWeb, "www.youtube.com", 200}},
+	"Disney+":         {{model.EvidenceWeb, "www.disneyplus.com", 200}},
+	"TikTok":          {{model.EvidenceWeb, "www.tiktok.com", 200}},
+	"Spotify":         {{model.EvidenceAPI, "spclient.wg.spotify.com", 200}},
+	"Google 搜索":       {{model.EvidenceWeb, "www.google.com", 200}},
+	"Bing":            {{model.EvidenceWeb, "www.bing.com", 200}},
+
+	"GitHub":           {{model.EvidenceWeb, "github.com", 200}},
+	"GitHub Copilot":   {{model.EvidenceAPI, "api.githubcopilot.com", 200}},
+	"Docker Hub":       {{model.EvidenceAPI, "registry-1.docker.io", 401}},
+	"npm":              {{model.EvidenceAPI, "registry.npmjs.org", 200}},
+	"PyPI":             {{model.EvidenceAPI, "pypi.org", 200}},
+	"Google AI Studio": {{model.EvidenceWeb, "aistudio.google.com", 302}},
+	"Google 接口":        {{model.EvidenceAPI, "play.googleapis.com", 204}},
+	"Apple 联网检查":       {{model.EvidenceWeb, "captive.apple.com", 200}},
+}
+
+// sampleColos are data centres of Cloudflare, by country.
+var sampleColos = map[string]string{"JP": "NRT", "HK": "HKG", "US": "LAX", "SG": "SIN", "GB": "LHR"}
+
+// sampleEvidence is what the requests of the service got for its verdict to
+// be r, the website seeing the exit as ip.
+func sampleEvidence(r model.UnlockResult, ip string) []model.UnlockEvidence {
+	if r.Status == model.UnlockPending {
+		return nil
+	}
+	reqs := sampleReqs[r.Service]
+	out := make([]model.UnlockEvidence, len(reqs))
+	for i, q := range reqs {
+		e := model.UnlockEvidence{Kind: q.kind, Host: q.host, Status: r.Status, Note: r.Note, Millis: r.Millis * (len(reqs) - i) / len(reqs)}
+		if len(reqs) > 1 && r.Status != model.UnlockError {
+			e.Status, e.Note = sampleSays(r, q.kind)
+		}
+		if q.kind == model.EvidenceExit && e.Status == "" {
+			e.IP, e.Country, e.Colo = ip, r.Region, sampleColos[r.Region]
+		}
+		switch e.HTTP = q.http; {
+		case e.Status == model.UnlockError:
+			e.HTTP = 0
+		case e.Status == model.UnlockLimited:
+			e.HTTP = 429
+		case e.Note == i18n.T("因法律原因不可用"):
+			e.HTTP = 451
+		case e.Status == model.UnlockChallenge, e.Status == model.UnlockNo && q.kind == model.EvidenceAPI, e.Note == i18n.T("拒绝访问，原因不明"):
+			e.HTTP = 403
+		}
+		// A refusal by Anthropic counts the second time only.
+		e.Retried = r.Service == "Claude" && q.kind == model.EvidenceAPI && e.Status == model.UnlockNo
+		out[i] = e
+	}
+	return out
+}
+
+// sampleSays is what one request, of the several a service makes, said for
+// the verdict to be r.
+func sampleSays(r model.UnlockResult, kind string) (status, note string) {
+	no := r.Status == model.UnlockNo
+	switch kind {
+	case model.EvidenceExit:
+		if r.Region == "" { // as the website
+			return sampleSays(r, model.EvidenceWeb)
+		}
+		return "", ""
+	case model.EvidenceApp:
+		return "", ""
+	case model.EvidenceAPI:
+		switch {
+		case no && r.Service == "Claude":
+			return model.UnlockNo, i18n.T("可能是地区或 IP 不受支持")
+		case no:
+			return model.UnlockNo, r.Note
+		}
+	case model.EvidenceWeb:
+		switch {
+		case r.Status == model.UnlockLimited:
+			return model.UnlockLimited, i18n.T("请求过于频繁，稍后再试")
+		case no && r.Service == "Claude":
+			return model.UnlockNo, r.Note
+		case no || r.Note != "":
+			return model.UnlockChallenge, i18n.T("网站要求人机验证")
+		}
+	case model.EvidenceLicensed:
+		return model.UnlockNo, ""
+	case model.EvidenceOriginal:
+		if no {
+			return model.UnlockNo, ""
+		}
+	}
+	return model.UnlockYes, ""
+}
+
+// giveEvidence adds to results what each request got.
+func giveEvidence(results []model.UnlockResult, ip string) {
+	for i, r := range results {
+		results[i].Evidence = sampleEvidence(r, ip)
+	}
 }
 
 // sampleLists are the network lists as they are when turned on.
@@ -189,17 +317,19 @@ func (f *Fake) ProbeUnlock(target string) error {
 		return err
 	}
 	results := fakeUnlock(sampleCountry(target))
+	giveEvidence(results, sampleIP(target))
 	pending := make([]model.UnlockResult, len(results))
 	for i, r := range results {
 		pending[i] = model.UnlockResult{Service: r.Service, Status: model.UnlockPending}
 	}
 	f.mu.Lock()
-	f.probe.Unlock[target] = model.UnlockReport{Target: target, Running: true, Results: pending}
+	round := f.nextRoundLocked()
+	f.probe.Unlock[target] = model.UnlockReport{Target: target, Round: round, Running: true, Results: pending}
 	f.mu.Unlock()
 	f.emit(app.TopicProbe)
 	f.wait()
 	f.mu.Lock()
-	f.probe.Unlock[target] = model.UnlockReport{Target: target, Results: results, Done: len(results), CheckedAt: time.Now()}
+	f.probe.Unlock[target] = model.UnlockReport{Target: target, Round: round, Results: results, Done: len(results), CheckedAt: time.Now()}
 	f.mu.Unlock()
 	f.emit(app.TopicProbe)
 	return nil

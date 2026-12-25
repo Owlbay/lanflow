@@ -107,6 +107,11 @@ func (s state) services(id, name string, rep model.UnlockReport, has bool, lines
 		g.checked = g.checked && !g.failed
 		return g
 	}
+	var ip *model.IPReport
+	if s.hasIP {
+		ip = &s.ip
+	}
+	webs := webExits(rep, ip)
 	for _, res := range rep.Results {
 		// The checks' names are the app's own: most are brand names, the
 		// others have an English entry.
@@ -122,6 +127,7 @@ func (s state) services(id, name string, rep model.UnlockReport, has bool, lines
 		if r.why = r.text; r.why == "" {
 			r.why = unlockWhy(res.Status)
 		}
+		r.explain(id, res, webs[res.Service])
 		g.rows = append(g.rows, r)
 	}
 	n := tally(rep)
@@ -220,7 +226,8 @@ func (r reason) who(all int) string {
 
 // reasons are those of the services in rows that are not fine, in order, then
 // what else is said of those that are, where their tiles do not hold it. The
-// services with the same one share it. What is out of date is all aside.
+// services with the same one share it. What is out of date is all aside. Last,
+// each by itself, are the websites that see another exit than the usual one.
 func reasons(rows []row) (out []reason) {
 	add := func(r row, aside bool) {
 		at := slices.IndexFunc(out, func(o reason) bool { return o.why == r.why && o.aside == aside })
@@ -241,5 +248,5 @@ func reasons(rows []row) (out []reason) {
 			add(r, true)
 		}
 	}
-	return out
+	return append(out, webReasons(rows)...)
 }

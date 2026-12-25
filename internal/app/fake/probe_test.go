@@ -81,6 +81,58 @@ func TestShowProbe(t *testing.T) {
 	}
 }
 
+// Whatever the state, the reports are of one run and each verdict that was
+// reached has what it rests on.
+func TestProbeEvidence(t *testing.T) {
+	f := NewInstant()
+	f.set.Probe.MoreServices = true
+	last := uint64(0)
+	for state := ProbeInProgress; state <= ProbeWebExit; state++ {
+		f.ShowProbe(node, state)
+		p := f.Probe()
+		ip, unlock, reach := p.IP[node], p.Unlock[node], p.Reach[node]
+		if ip.Round <= last || unlock.Round != ip.Round || reach.Round != ip.Round {
+			t.Errorf("%d: rounds %d, %d, %d after %d", state, ip.Round, unlock.Round, reach.Round, last)
+		}
+		last = ip.Round
+		apart := 0
+		for _, r := range slices.Concat(unlock.Results, reach.Results) {
+			if (len(r.Evidence) == 0) != (r.Status == model.UnlockPending) {
+				t.Errorf("%d: %+v", state, r)
+			}
+			for _, e := range r.Evidence {
+				if (e.HTTP == 0) != (e.Status == model.UnlockError) || e.Host == "" || e.IP != "" && e.Kind != model.EvidenceExit {
+					t.Errorf("%d: %s: %+v", state, r.Service, e)
+				}
+				if len(r.Evidence) == 1 && (e.Status != r.Status || e.Note != r.Note) {
+					t.Errorf("%d: %s is %s, its request %s", state, r.Service, r.Status, e.Status)
+				}
+				if e.IP != "" && e.IP != ip.Addresses[0].IP {
+					apart++
+					if e.Country == ip.Addresses[0].Place.Country {
+						t.Errorf("%d: both exits are in %s", state, e.Country)
+					}
+				}
+			}
+		}
+		if (apart > 0) != (state == ProbeWebExit) {
+			t.Errorf("%d: %d websites see another exit", state, apart)
+		}
+	}
+	if err := f.ProbeUnlock(node); err != nil {
+		t.Fatal(err)
+	}
+	if p := f.Probe(); p.Unlock[node].Round <= p.IP[node].Round || len(p.Unlock[node].Results[0].Evidence) != 4 {
+		t.Errorf("alone: %+v", p.Unlock[node])
+	}
+	if err := f.ProbeAll(node, ""); err != nil {
+		t.Fatal(err)
+	}
+	if p := f.Probe(); p.IP[node].Round != p.Unlock[node].Round || p.IP[node].Round != p.Reach[node].Round {
+		t.Errorf("all: %+v", p)
+	}
+}
+
 // A run goes through its stages, can be stopped, and leaves out the sources
 // that are turned off.
 func TestProbeAll(t *testing.T) {

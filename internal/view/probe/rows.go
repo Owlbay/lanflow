@@ -109,6 +109,11 @@ type row struct {
 	millis  int
 	fine    bool   // of a service: 可用 or 可达
 	why     string // of a service: the reason, or what else is said of it, under the tiles
+	// Of a service: what each of its requests got and what is to be known to
+	// read that, for the report; and the exit its website sees.
+	evidence      []kv
+	evidenceNotes []string
+	web           webExit
 
 	detail []kv
 	notes  []string
