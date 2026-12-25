@@ -108,10 +108,10 @@ func updateCore(api app.API) error {
 	return api.UseCore(info.Latest)
 }
 
-// placeOpens reports whether openPlace has somewhere to go for p. 设置 › 授权
-// comes with permission-on-use/T02, the agents' requests with notifications/T07.
+// placeOpens reports whether openPlace has somewhere to go for p. The agents'
+// requests come with notifications/T07.
 func placeOpens(p app.NoticePlace) bool {
-	return p != app.NoPlace && p != app.PlaceAuth && p != app.PlaceAgentAsks
+	return p != app.NoPlace && p != app.PlaceAgentAsks
 }
 
 // openPlace opens what p names. UI thread.
@@ -133,6 +133,8 @@ func (s *Shell) openPlace(p app.NoticePlace) {
 		s.navigate(env.Settings, "tun")
 	case app.PlaceCores:
 		s.navigate(env.Settings, "kernel")
+	case app.PlaceAuth:
+		s.navigate(env.Settings, env.OpenPermissions)
 	case app.PlaceAppUpdate:
 		s.showUpdateNotes()
 	case app.PlaceFeedback:

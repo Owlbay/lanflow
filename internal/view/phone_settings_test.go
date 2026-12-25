@@ -16,7 +16,7 @@ import (
 
 // phoneSettingsTabs are the settings sections of a phone: TUN (the VPN is
 // the phone's TUN) and Agent (no local API on a phone) are left out.
-var phoneSettingsTabs = []string{"general", "theme", "proxy", "dns", "sniffer", "override", "kernel", "advanced", "sync", "about"}
+var phoneSettingsTabs = []string{"general", "theme", "proxy", "dns", "sniffer", "override", "kernel", "advanced", "sync", "permissions", "about"}
 
 // sectionChips are the sections in the strip under 设置's title, by name.
 func sectionChips(tt *ui.Tester) map[string]ui.AccessInfo {
@@ -100,7 +100,7 @@ func testPhoneSettingsSections(t *testing.T) {
 		if chip := sectionChips(tt)[settings.TabTitleOf(key)]; !chip.Selected || chip.Bounds.X < 0 || chip.Bounds.X+chip.Bounds.W > 390 {
 			t.Fatalf("%s opened again: its chip is %+v", key, chip)
 		}
-		shown := map[string]string{"general": "语言", "theme": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "kernel": "日志级别", "advanced": "IPv6", "sync": "同步位置", "about": "主要功能"}
+		shown := map[string]string{"general": "语言", "theme": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "kernel": "日志级别", "advanced": "IPv6", "sync": "同步位置", "permissions": "还没有用到系统授权", "about": "主要功能"}
 		if want, ok := shown[key]; ok && !tt.HasText(i18n.T(want)) {
 			t.Fatalf("%s does not show %q: %q", key, want, tt.Texts())
 		}

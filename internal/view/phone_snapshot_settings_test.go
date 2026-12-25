@@ -12,7 +12,7 @@ import (
 )
 
 // phoneSettingsSnapshots are 设置's frames (phoneSnapshots).
-var phoneSettingsSnapshots = []snapshot{
+var phoneSettingsSnapshots = append([]snapshot{
 	{name: "settings-general", page: env.Settings, arg: "general"},
 	{name: "settings-theme", page: env.Settings, arg: "theme"},
 	{name: "dialog-fonts", page: env.Settings, arg: "theme", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
@@ -70,7 +70,7 @@ var phoneSettingsSnapshots = []snapshot{
 	// The search: what it finds in every section, and nothing.
 	{name: "settings-search", page: env.Settings, arg: "general", prep: searchSettings("dns")},
 	{name: "settings-search-none", page: env.Settings, arg: "general", prep: searchSettings("zzz")},
-}
+}, permissionSnapshots...)
 
 // searchSettings types text in 设置's search.
 func searchSettings(text string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {

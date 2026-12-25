@@ -5,6 +5,7 @@
 package view
 
 import (
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -270,7 +271,12 @@ func New(api app.API, opts Options) *Shell {
 		},
 		AskDiscard: s.askDiscard,
 		AskNamed:   s.askNamed,
-
+		InFront: func() bool {
+			if opts.Mobile { // no window events there
+				return !s.hidden.Load()
+			}
+			return s.active.Load()
+		},
 		Redraw: s.Redraw,
 
 		RedrawData: s.redrawData,
@@ -440,12 +446,19 @@ func (s *Shell) Attach(win *mygo.Window) {
 	// or minimized (app.Service.SetBackground). Nothing draws at all
 	// while the window is out of sight; that is MyGo's doing.
 	s.active.Store(true)
-	win.OnFocus(func() { s.active.Store(true); s.notes.away.set(false) })
+	win.OnFocus(func() { s.active.Store(true); s.notes.away.set(false); s.cameToFront() })
 	win.OnBlur(func() { s.active.Store(false); s.notes.away.set(true) })
 	win.OnHide(func() { s.setBackground(true) })
 	win.OnMinimize(func() { s.setBackground(true) })
 	win.OnShow(func() { s.setBackground(false) })
 	win.OnRestore(func() { s.setBackground(false) })
+}
+
+// cameToFront has the system asked how the permissions stand, which the user
+// may have changed in its settings, and does what waited for one.
+func (s *Shell) cameToFront() {
+	s.onUI(s.env.ResumePermitted) // known already, when it changed in the background
+	s.env.RecheckPermissions()
 }
 
 // SetBackground updates the shell and service background visibility state.
@@ -476,6 +489,9 @@ func (s *Shell) setBackground(hidden bool) {
 	if !hidden {
 		if wasHidden {
 			s.back.Store(true)
+			if s.opts.Mobile && s.env != nil {
+				s.onUI(s.env.ResumePermitted) // the service looks anew itself
+			}
 			s.Redraw()
 		}
 		return
@@ -609,6 +625,8 @@ func (s *Shell) onChange(t app.Topic) {
 		s.msgsDirty.Store(true)
 	case app.TopicProcIcons:
 		s.env.ProcIcons.Changed()
+	case app.TopicPerms:
+		s.onUI(s.env.ResumePermitted)
 	case app.TopicCapture:
 		s.sbCapDirty.Store(true)
 		if s.win != nil { // docs/capture.md §7.2: 窗口标题加「· 解密中」
@@ -714,6 +732,7 @@ func (s *Shell) run(job func() error, okMsg string) {
 		err := job()
 		switch {
 		case app.Told(err): // by a notice
+		case errors.Is(err, app.ErrAuthCanceled): // the user knows
 		case err != nil:
 			s.errorToast(err.Error(), "")
 		case okMsg != "":

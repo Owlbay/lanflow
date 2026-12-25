@@ -187,6 +187,10 @@ type Env struct {
 	// ConfirmNamed.
 	AskNamed func(title, name, body, okLabel string, onOK func())
 
+	// InFront reports whether the user has the window in front, for what may
+	// only be done then (ResumePermitted); nil: they have.
+	InFront func() bool
+
 	// Redraw requests a new frame (safe from any goroutine).
 	Redraw func()
 
@@ -264,9 +268,10 @@ type Env struct {
 	// panes holds each PaneSize key's last loaded or saved size.
 	panes map[string]float32
 
-	undo   undos     // undo.go
-	looks  lookStore // lookstore.go
-	shared shared    // tempfile.go
+	undo        undos       // undo.go
+	looks       lookStore   // lookstore.go
+	shared      shared      // tempfile.go
+	permissions permissions // permission.go
 }
 
 // Then is RunThen: job off the UI thread, then done(err) on the UI

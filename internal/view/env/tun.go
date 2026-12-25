@@ -42,7 +42,8 @@ func (e *Env) TUNTurning() (way SwitchState, busy bool) {
 // runTUN runs a job of TUN unless one is under way, which cannot be called
 // off. done has its outcome on the UI thread; without one a notification
 // tells it, okMsg for a success. Neither does when another program switched
-// TUN first: its switch shows by itself.
+// TUN first, whose switch shows by itself, nor when the user closed the
+// system's prompt: nothing happened.
 func (e *Env) runTUN(way SwitchState, job func() error, okMsg string, done func(err error)) {
 	if _, busy := e.TUNTurning(); busy {
 		return
@@ -62,7 +63,7 @@ func (e *Env) runTUN(way SwitchState, job func() error, okMsg string, done func(
 		delete(tunJobs.way, e)
 		tunJobs.Unlock()
 		switch {
-		case errors.Is(err, app.ErrTUNChanging):
+		case errors.Is(err, app.ErrTUNChanging), errors.Is(err, app.ErrAuthCanceled):
 		case done != nil:
 			done(err)
 		case err != nil:

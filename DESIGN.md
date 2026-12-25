@@ -306,6 +306,7 @@
 | `env.ErrorText` | 出错的原因：字段下、表单里、结果处。读屏会立即念出来。对话框提交失败的原因用 `DialogOptions.Err` |
 | `env.CodeTheme` | 代码编辑器、差异对比和自绘代码的颜色，每次构建都赋给 `Theme` |
 | `env.Markdown` | 显示 Markdown，如更新说明 |
+| `Env.PermissionNote` | 功能需要系统授权时的一行说明和按钮，等待、未允许、管理员限制的样子都由它定；放进 `Env.PermissionRow`、`env.PermissionSwitch` 或横幅里的 `env.PermissionButton` |
 | `env.LongText` | 对话框里很长的只读文字，自己滚动 |
 | `env.Frame` | 卡片或对话框里嵌的编辑器、列表、差异框：给它圆角和一圈线。编辑器会盖住自己的边，把线加在外面裁切过的盒子上 |
 | `env.Edge` | 只要那圈线的颜色时用，如表头下的线；增强对比度时自动变深 |

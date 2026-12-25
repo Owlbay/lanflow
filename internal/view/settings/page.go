@@ -34,14 +34,15 @@ const (
 	tabKernel
 	tabAdvanced
 	tabSync
+	tabPermissions
 	tabAgent
 	tabAbout
 )
 
 var (
-	tabNames = []string{"常规", "主题配置", "代理|设置", "TUN", "DNS", "嗅探", "覆写", "内核", "高级", "同步", "Agent", "关于"}
-	tabKeys  = []string{"general", "theme", "proxy", "tun", "dns", "sniffer", "override", "kernel", "advanced", "sync", "agent", "about"}
-	tabIcons = []string{"settings", "palette", "proxies", "tun", "net", "search", "doc", "power", "sliders", "refresh", "apps", "info"}
+	tabNames = []string{"常规", "主题配置", "代理|设置", "TUN", "DNS", "嗅探", "覆写", "内核", "高级", "同步", "授权", "Agent", "关于"}
+	tabKeys  = []string{"general", "theme", "proxy", "tun", "dns", "sniffer", "override", "kernel", "advanced", "sync", env.OpenPermissions, "agent", "about"}
+	tabIcons = []string{"settings", "palette", "proxies", "tun", "net", "search", "doc", "power", "sliders", "refresh", "key", "apps", "info"}
 )
 
 // Page holds page-local UI state.
@@ -130,6 +131,8 @@ type Page struct {
 	f2 feat2UI
 	// 配置同步 (configsync.go)
 	sync syncUI
+	// 授权 (permissions.go)
+	perms permissionsUI
 	// Android 分应用代理状态 (phone_android_ui.go)
 	androidApps androidAppsUI
 
@@ -259,6 +262,8 @@ func (p *Page) View(c *ui.Context) {
 			p.advancedTab(c, t, s, st)
 		case tabSync:
 			p.syncTab(c, t, s)
+		case tabPermissions:
+			p.permissionsTab(c)
 		case tabAgent:
 			p.agentSection(c, s)
 		case tabAbout:
@@ -848,7 +853,7 @@ var yaml = env.YAMLLanguage()
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own).
 func (p *Page) Topics() []app.Topic {
-	return []app.Topic{app.TopicStatus, app.TopicSettings, app.TopicSubs, app.TopicCoreDownload, app.TopicCores, app.TopicNet}
+	return []app.Topic{app.TopicStatus, app.TopicSettings, app.TopicSubs, app.TopicCoreDownload, app.TopicCores, app.TopicNet, app.TopicPerms}
 }
 
 // sectionBanner is a banner among the rows of a Kit.Section: set in from

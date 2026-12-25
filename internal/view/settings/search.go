@@ -290,6 +290,7 @@ var searchSections = []searchSection{
 	{tabAdvanced, "嗅探高级", []searchRow{
 		{label: "不强制 DNS 映射", keywords: "force-dns-mapping"},
 	}, everywhere},
+	{tabPermissions, "", nil, everywhere},
 	{tabAgent, "Agent 接入", []searchRow{
 		{label: "MCP 配置", keywords: "mcp claude agent ctl"},
 		{label: "已授权的 agent", keywords: "agent audit consent"},
@@ -342,7 +343,11 @@ func SearchIndexFor(mobile bool) []SearchEntry {
 			add(s.tab, "", title, title, i18n.Both(s.title)+extra, true)
 		} else if len(out) == 0 || out[len(out)-1].Tab != tabKeys[s.tab] {
 			// The tab starts without a title: its own name leads to its start.
-			add(s.tab, "", tabs[s.tab], stands, "", true)
+			words := ""
+			if s.tab == tabPermissions {
+				words = permissionWords(mobile)
+			}
+			add(s.tab, "", tabs[s.tab], stands, words, true)
 		}
 		for _, row := range s.rows {
 			if row.label == "" || !row.on.here(mobile) {

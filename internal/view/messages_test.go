@@ -769,12 +769,10 @@ func TestMessageSays(t *testing.T) {
 func TestMessageButtons(t *testing.T) {
 	_, s, _ := newTest(t)
 	later := map[app.NoticeAction]string{
-		app.ActRetry:      "notifications/T05",     // RetryNotice, of dns.*
 		app.ActDeny:       "notifications/T07",     // agent.asks
 		app.ActRemoveCert: "permission-on-use/T10", // cert.expired
 	}
 	nowhere := map[app.NoticePlace]string{
-		app.PlaceAuth:      "permission-on-use/T02", // 设置 › 授权
 		app.PlaceAgentAsks: "notifications/T07",
 	}
 	for _, ev := range []app.EventID{
@@ -794,7 +792,7 @@ func TestMessageButtons(t *testing.T) {
 				}
 				continue
 			}
-			if a == app.NoAction || a == app.ActDetails || later[a] != "" && (a != app.ActRetry || strings.HasPrefix(string(ev), "dns.")) {
+			if a == app.NoAction || a == app.ActDetails || later[a] != "" {
 				continue
 			}
 			if s.noticeAction(n, a) == nil {
