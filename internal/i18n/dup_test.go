@@ -24,7 +24,7 @@ func TestNoDuplicateKeys(t *testing.T) {
 
 func checkTables(t *testing.T, lang string) {
 	files, err := filepath.Glob(lang + "_*.go")
-	if err != nil || len(files) == 0 && shipped(lang) {
+	if err != nil || len(files) == 0 {
 		t.Fatalf("no catalog files: %v", err)
 	}
 	fset := token.NewFileSet()

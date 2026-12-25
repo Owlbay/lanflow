@@ -82,7 +82,7 @@ func TestWireTexts(t *testing.T) {
 			}
 			for _, x := range texts {
 				_, has := table[x.s]
-				if !shipped(lang) || has && (keys[x.s] || !verbRe.MatchString(x.s)) || slices.Contains(frags, x.s) {
+				if has && (keys[x.s] || !verbRe.MatchString(x.s)) || slices.Contains(frags, x.s) {
 					continue
 				}
 				t.Errorf("%s: no wire entry for %q (%s_wire_*.go)", x.at, x.s, lang)

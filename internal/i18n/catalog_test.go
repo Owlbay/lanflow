@@ -37,14 +37,10 @@ var dataLiterals = map[string]string{
 	"：": "capture.go chains.go lan.go",
 }
 
-// translations lists the languages with a table: those shipped, except the
-// source, and the pending ones.
+// translations lists the languages with a table: all but the source.
 func translations() []string {
-	return append(slices.DeleteFunc(slices.Clone(Languages), func(l string) bool { return l == ZH }), pending...)
+	return slices.DeleteFunc(slices.Clone(Languages), func(l string) bool { return l == ZH })
 }
-
-// shipped reports whether every key must have an entry in lang.
-func shipped(lang string) bool { return slices.Contains(Languages, lang) }
 
 // hasCJK reports whether s holds a Han character or CJK/fullwidth
 // punctuation.
@@ -296,9 +292,9 @@ func translated(file *ast.File) (viaT, counts map[*ast.BasicLit]bool) {
 }
 
 // TestEveryKeyIsTranslated fails when a Chinese string of the sources has
-// no entry in a language the app ships, and when an entry of any language,
-// pending ones too, translates nothing in the sources. An entry for a count
-// of one ("…|one", Tn) translates the key of a Tn call, in English only.
+// no entry in a language the app ships, and when an entry translates nothing
+// in the sources. An entry for a count of one ("…|one", Tn) translates the
+// key of a Tn call, in English only.
 func TestEveryKeyIsTranslated(t *testing.T) {
 	keys, counted := map[string][]string{}, map[string]bool{}
 	for _, l := range sourceLiterals(t) {
@@ -318,12 +314,8 @@ func TestEveryKeyIsTranslated(t *testing.T) {
 				}
 			}
 			sort.Strings(missing)
-			if shipped(lang) {
-				for _, m := range missing {
-					t.Errorf("no entry for %s", m)
-				}
-			} else {
-				t.Logf("pending: %d of %d keys missing", len(missing), len(keys))
+			for _, m := range missing {
+				t.Errorf("no entry for %s", m)
 			}
 			var unused []string
 			wire := wireKeys(EN) // checked by TestWireTexts
@@ -614,6 +606,7 @@ func TestLangAndNormalize(t *testing.T) {
 		want string
 	}{
 		{nil, ZH}, {[]string{"kok-IN"}, EN}, {[]string{"zh-Hans-CN", "en"}, ZH}, {[]string{"zh-TW"}, ZH}, {[]string{"en-US", "zh"}, EN}, {[]string{"de-DE"}, EN},
+		{[]string{"ja-JP"}, JA}, {[]string{"ko-KR", "en"}, KO},
 	} {
 		if got := FromSystem(c.pref); got != c.want {
 			t.Errorf("FromSystem(%q) = %q, want %q", c.pref, got, c.want)
@@ -645,8 +638,8 @@ func TestLangAndNormalize(t *testing.T) {
 	}
 }
 
-// TestFromSystemPicksShippedLanguages: a pending language is not picked on a
-// first run; once it is in Languages it is.
+// TestFromSystemPicksShippedLanguages: a first run picks only a language in
+// Languages.
 func TestFromSystemPicksShippedLanguages(t *testing.T) {
 	was := Languages
 	t.Cleanup(func() { Languages = was })

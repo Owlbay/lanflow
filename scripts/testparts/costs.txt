@@ -26,7 +26,7 @@
 23 lanflow/internal/view TestShellNamesWhole
 21 lanflow/internal/view TestPhoneSnapshotSteps
 19 lanflow/internal/view TestTabletForms
-17 lanflow/internal/view TestPhoneAggregateTouchTargets
+37 lanflow/internal/view TestPhoneAggregateTouchTargets
 15 lanflow/internal/view TestLookWhileSaving
 14 lanflow/internal/view TestAccentLeavesNothingBehind
 12 lanflow/internal/view TestPhoneJumpTitle
@@ -38,7 +38,7 @@
 9 lanflow/internal/view TestProbeTurnOnKeepsFocus
 8 lanflow/internal/view TestPhoneCardFits
 8 lanflow/internal/view TestAllPagesHighContrast
-8 lanflow/internal/view TestEnglishUIHasNoChinese
+29 lanflow/internal/view TestTranslatedUIHasNoChinese
 8 lanflow/internal/view TestPhoneSettingsSections
 8 lanflow/internal/view TestLookChosenIn
 8 lanflow/internal/view TestTabletBack
@@ -47,8 +47,8 @@
 7 lanflow/internal/view TestPaletteTapWhileComposing
 7 lanflow/internal/view TestLargeText
 7 lanflow/internal/view TestCodeFollowsLook
-6 lanflow/internal/view TestChainWholeOnPhone
-6 lanflow/internal/view TestAggregateRowsWhole
+18 lanflow/internal/view TestChainWholeOnPhone
+14 lanflow/internal/view TestAggregateRowsWhole
 6 lanflow/internal/view TestPhoneToastSwipeAway
 6 lanflow/internal/view TestWelcomeDialogClosed
 6 lanflow/internal/view TestFieldsLinesFocus

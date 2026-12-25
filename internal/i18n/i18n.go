@@ -31,12 +31,7 @@ const (
 )
 
 // Languages lists the codes the app ships, source language first.
-var Languages = []string{ZH, EN}
-
-// pending lists the languages being translated: SetLang shows them, but
-// they are not in Languages, so the app neither offers nor picks them, and
-// the catalog test lets keys be missing. A finished one moves to Languages.
-var pending = []string{JA, KO}
+var Languages = []string{ZH, EN, JA, KO}
 
 // catalog is one language: its names and its table. The files <code>_*.go
 // register lazy loaders, so a process fills only the tables of the
