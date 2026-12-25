@@ -285,6 +285,7 @@ var methodLevels = map[string]Level{
 	// ---- the system's permissions ----
 	// Only a click in the window makes the system prompt.
 	"Permissions":            LevelRead,
+	"NotificationPermission": LevelRead,
 	"RecheckPermissions":     LevelUI,
 	"RequestPermissions":     LevelUI,
 	"RunPermissionOp":        LevelUI,

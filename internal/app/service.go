@@ -612,6 +612,7 @@ func (s *Service) run() {
 	}
 	s.goBackground(s.bootstrap)
 	s.goBackground(s.recheckSkipped)
+	s.goBackground(func() { s.lookAtPermission(perm.Notifications) }) // NotificationPermission
 	if !onAndroid() {
 		s.goBackground(s.coreUpdateLoop)
 		s.goBackground(s.captureLoop)

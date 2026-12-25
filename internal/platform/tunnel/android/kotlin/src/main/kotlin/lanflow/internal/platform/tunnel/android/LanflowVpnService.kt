@@ -123,6 +123,12 @@ class LanflowVpnService : VpnService() {
             s.lastPostedStats = st
         }
 
+        /** Posts the notice again, which the system kept back until notifications were allowed. */
+        fun repostNotification() = synchronized(lock) {
+            instance?.lastPostedStats = null
+            lastStats?.let { updateNotification(it) }
+        }
+
         /** Takes or drops the WakeLock of the running service, on the main thread. */
         fun setWakeLock(on: Boolean) {
             val s = synchronized(lock) { instance } ?: return

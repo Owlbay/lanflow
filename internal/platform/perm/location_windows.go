@@ -109,7 +109,12 @@ func (l location) Request(ctx context.Context) (State, error) {
 }
 
 func (location) OpenSettings(context.Context) error {
-	uri, err := windows.UTF16PtrFromString("ms-settings:privacy-location")
+	return openSettings("ms-settings:privacy-location")
+}
+
+// openSettings opens a page of the settings of Windows.
+func openSettings(page string) error {
+	uri, err := windows.UTF16PtrFromString(page)
 	if err != nil {
 		return err
 	}

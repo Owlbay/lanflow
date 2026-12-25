@@ -340,6 +340,9 @@ type UIState struct {
 	// DisclaimerAccepted is the DisclaimerVersion the user agreed to on this
 	// device; 0 = none yet.
 	DisclaimerAccepted int
+	// NotificationOfferClosed: the user closed the line of 概览 that offers
+	// notifications of the system. It is offered nowhere else.
+	NotificationOfferClosed bool
 	// Theme is how the app looks on this device (设置 › 主题配置).
 	Theme Theme
 }

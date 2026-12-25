@@ -35,19 +35,13 @@ fun makeVPN(): VPN = AndroidVPN()
 private class AndroidVPN : VPN {
     override suspend fun prepare(): Boolean = withContext(Dispatchers.Main) {
         val intent = android.net.VpnService.prepare(Native.context)
-        val granted = if (intent == null) {
+        if (intent == null) {
             true
         } else {
             suspendCancellableCoroutine { k ->
                 PluginHost.startForResult(intent) { code, _ -> if (k.isActive) k.resume(code == Activity.RESULT_OK) }
             }
         }
-        if (granted && Build.VERSION.SDK_INT >= 33) {
-            // The foreground notice; the VPN runs without it, so the start
-            // does not wait for the answer (the core's start has a deadline).
-            PluginHost.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) {}
-        }
-        granted
     }
 
     override suspend fun start(cfg: Config): Long {

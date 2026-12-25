@@ -734,6 +734,10 @@ type API interface {
 	// waited for, or missed by something in the background (TopicPerms). They
 	// stand as when RecheckPermissions last looked.
 	Permissions() []PermissionStatus
+	// NotificationPermission is how that of system notifications stood when
+	// last looked at, in use or not: no notification is sent unless it is
+	// Given, and it is perm.Unknown before the first look (TopicPerms).
+	NotificationPermission() PermissionState
 	// RecheckPermissions has the system asked, in the background and without
 	// a prompt, how they stand: when the window comes to the front, and when
 	// a page shows them. What waited for one given since is done then.

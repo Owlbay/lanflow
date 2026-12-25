@@ -106,11 +106,10 @@ const bannerText = 220
 // around the banner within it.
 type BannerPlace struct{ Gap, Top, Side, Bottom float32 }
 
-// bannerSaid is what a slot showed last, which it keeps while it closes.
-type bannerSaid struct {
-	kind, title, detail string
-	actions             func()
-	place               BannerPlace
+// slotSaid is what a slot showed last, which it keeps while it closes.
+type slotSaid struct {
+	place   BannerPlace
+	content func()
 }
 
 // BannerSlot holds the place of a banner that comes and goes. Build it in
@@ -125,10 +124,16 @@ func BannerSlot(c *ui.Context, show bool, place BannerPlace, kind, msg string, a
 
 // NoteBannerSlot is a BannerSlot for a NoteBanner.
 func NoteBannerSlot(c *ui.Context, show bool, place BannerPlace, kind, title, detail string, actions func()) {
+	Slot(c, show, place, func() { NoteBanner(c, kind, title, detail, actions) })
+}
+
+// Slot is a BannerSlot for something else that comes and goes, which content
+// builds.
+func Slot(c *ui.Context, show bool, place BannerPlace, content func()) {
 	slot := ui.Column(c).Shrink(0)
-	said := ui.Local(slot, "said", func() bannerSaid { return bannerSaid{} })
+	said := ui.Local(slot, "said", func() slotSaid { return slotSaid{} })
 	if show {
-		*said = bannerSaid{kind, title, detail, actions, place}
+		*said = slotSaid{place, content}
 	}
 	to := float32(0)
 	if show {
@@ -156,10 +161,10 @@ func NoteBannerSlot(c *ui.Context, show bool, place BannerPlace, kind, title, de
 	slot.Children(func() {
 		inner := ui.Column(c).Shrink(0).Padding(at.Top, at.Side, at.Bottom, at.Side)
 		if open < 1 {
-			// As high as the banner was laid out, so far; its first frame
+			// As high as the content was laid out, so far; its first frame
 			// does not know yet.
 			slot.Height(open * inner.LayoutBounds().H)
 		}
-		inner.Children(func() { NoteBanner(c, said.kind, said.title, said.detail, said.actions) })
+		inner.Children(said.content)
 	})
 }

@@ -1047,6 +1047,11 @@ func (cl *Client) Permissions() (res0 []app.PermissionStatus) {
 	return
 }
 
+func (cl *Client) NotificationPermission() (res0 app.PermissionState) {
+	_ = cl.call("NotificationPermission", nil, &res0)
+	return
+}
+
 func (cl *Client) RecheckPermissions() {
 	_ = cl.call("RecheckPermissions", nil)
 }

@@ -134,7 +134,8 @@ type Items map[ID]Item
 // key) are added by the service.
 func System() Items {
 	m := Items{}
-	addLocation(m) // location_*.go
+	addLocation(m)      // location_*.go
+	addNotifications(m) // notifications_*.go
 	return m
 }
 

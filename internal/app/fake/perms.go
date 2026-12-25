@@ -50,6 +50,17 @@ func (f *Fake) Permissions() []app.PermissionStatus {
 	return out
 }
 
+// NotificationPermission implements app.API: not needed until SetPermission
+// or a request.
+func (f *Fake) NotificationPermission() app.PermissionState {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if p, ok := f.perms[perm.Notifications]; ok {
+		return p.State
+	}
+	return perm.NotNeeded
+}
+
 // RecheckPermissions implements app.API: nothing changes behind the fake.
 func (f *Fake) RecheckPermissions() {}
 

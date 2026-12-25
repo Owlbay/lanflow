@@ -62,6 +62,8 @@ import (
 // only through the others does a window get a permission a method lacks, so
 // like 2 it must not stay on a service without them. CurrentWiFi, which adding
 // a Wi-Fi rule begins with; NetInfo has the name only while there are rules.
+// NotificationPermission, from which 概览 knows whether to offer notifications,
+// with UIState.NotificationOfferClosed.
 const ProtocolVersion = 7
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).

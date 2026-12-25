@@ -22,10 +22,9 @@ import (
 //mygo:native
 type VPN interface {
 	// Prepare asks the user, the first time, to let Lanflow set up a VPN
-	// (VpnService.prepare), and reports whether it may. It also asks, without
-	// waiting for the answer, for the notification permission the VPN's
-	// foreground notice needs on Android 13 and later; a refusal there only
-	// hides the notice.
+	// (VpnService.prepare), and reports whether it may. The notification
+	// permission, without which the VPN runs and its notice does not show, is
+	// for Notifications to ask for.
 	Prepare(ctx context.Context) (bool, error)
 	// Start brings the VPN up as a foreground service with cfg, and returns
 	// the file descriptor of its interface, which the caller then owns and
@@ -82,6 +81,35 @@ type VPN interface {
 	// tap opens the app, then runs onClick, at most once, while the
 	// process that posted the notification lives.
 	Notify(ctx context.Context, title, body string, onClick func()) error
+}
+
+// Notifications is whether Lanflow may show notifications, which the user is
+// asked on Android 13 and later. Package perm makes sense of what it tells.
+//
+//mygo:native
+type Notifications interface {
+	// Access tells how it stands, without asking.
+	Access(ctx context.Context) (NotificationAccess, error)
+	// Request has Android ask the user, or waits for the prompt that is still
+	// there, and tells whether they answered: not when the Activity that asked
+	// is gone for good. It fails while no Activity shows the app.
+	Request(ctx context.Context) (bool, error)
+	// SetRefused keeps NotificationAccess.Refused.
+	SetRefused(ctx context.Context, on bool) error
+	// OpenSettings opens the page of Lanflow's notifications in the system
+	// settings.
+	OpenSettings(ctx context.Context) error
+}
+
+// NotificationAccess is what Android tells of Lanflow's notifications.
+type NotificationAccess struct {
+	Asks    bool // there is a permission: Android 13 and later
+	Granted bool // it is given
+	Enabled bool // the switch of the app's notifications in the system settings
+	// Rationale is shouldShowRequestPermissionRationale: the user said no
+	// once, and Android asks once more.
+	Rationale bool
+	Refused   bool // as SetRefused left it
 }
 
 // Config is the VPN's interface: the addresses Mihomo's TUN expects on it,

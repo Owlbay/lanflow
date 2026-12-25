@@ -44,7 +44,7 @@ var topicReads = map[app.Topic][]string{
 	app.TopicStats:        {"TrafficStats"},
 	app.TopicProcIcons:    {"ProcessIcon"},
 	app.TopicCapture:      {"CaptureStatus", "CaptureFlows"},
-	app.TopicPerms:        {"Permissions"},
+	app.TopicPerms:        {"Permissions", "NotificationPermission"},
 }
 
 var staticReads = map[string]bool{"ConfigDir": true, "LogDir": true, "ATrustReference": true, "LookupIP": true, "AppIcon": true}

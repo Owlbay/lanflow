@@ -510,15 +510,24 @@ var cancelCases = map[Permission]struct {
 		},
 		// Removing it and registering a new core: T06, T07.
 	}},
-	perm.Certificate:   {cases: certificateCancelCases},
-	perm.VPN:           {waits: "permission-on-use/T05"},
-	perm.Notifications: {waits: "permission-on-use/T08"},
-	perm.SyncFolder:    {waits: "permission-on-use/T11"},
-	perm.ICloud:        {waits: "permission-on-use/T12"},
-	perm.LocalNetwork:  {waits: "permission-on-use/T12"},
-	perm.InstallApps:   {waits: "permission-on-use/T12"},
-	perm.Shortcuts:     {waits: "permission-on-use/T11"},
-	perm.LoginItem:     {waits: "permission-on-use/T11"},
+	perm.Certificate: {cases: certificateCancelCases},
+	perm.VPN:         {waits: "permission-on-use/T05"},
+	perm.Notifications: {cases: map[string]cancelCase{
+		"turn on, from 概览": {
+			prepare: func(h *harness) {
+				f := perm.NewFake(perm.NotAsked)
+				f.Answer = func(context.Context, Permission) (perm.State, error) { return perm.Dismissed, nil }
+				h.s.d.perms = perm.Items{perm.Notifications: f.Items()[perm.Notifications]}
+			},
+			do: func(h *harness) error { return h.s.RequestPermissions([]Permission{perm.Notifications}) },
+		},
+	}},
+	perm.SyncFolder:   {waits: "permission-on-use/T11"},
+	perm.ICloud:       {waits: "permission-on-use/T12"},
+	perm.LocalNetwork: {waits: "permission-on-use/T12"},
+	perm.InstallApps:  {waits: "permission-on-use/T12"},
+	perm.Shortcuts:    {waits: "permission-on-use/T11"},
+	perm.LoginItem:    {waits: "permission-on-use/T11"},
 	perm.Location: {cases: map[string]cancelCase{
 		"add Wi-Fi rule": {
 			prepare: func(h *harness) {

@@ -32,6 +32,9 @@ import (
 // Permission names a permission of the system (perm.All).
 type Permission = perm.ID
 
+// PermissionState is how one stands.
+type PermissionState = perm.State
+
 // Source is who wants a permission. The zero value may not prompt either.
 type Source struct {
 	kind  sourceKind
@@ -549,6 +552,20 @@ func (s *Service) Permissions() []PermissionStatus {
 		}
 	}
 	return out
+}
+
+// NotificationPermission implements API.NotificationPermission.
+func (s *Service) NotificationPermission() PermissionState {
+	if s.d.perms[perm.Notifications] == nil {
+		return perm.NotNeeded
+	}
+	a := &s.perms
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if seen, ok := a.states[perm.Notifications]; ok {
+		return seen.state
+	}
+	return perm.Unknown
 }
 
 // RecheckPermissions implements API.RecheckPermissions.

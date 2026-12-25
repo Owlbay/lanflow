@@ -38,6 +38,7 @@ type Page struct {
 	guide   guide                      // guide.go
 	link    connecting                 // hero.go
 	checked nodeCheck                  // nodecheck.go
+	offer   notifyOffer                // notify.go
 	turning map[string]env.SwitchState // the slow switches on their way, by switchTile.key; UI thread only
 
 	stats      model.TrafficStats // today's, read again when statsStale or on another day
@@ -173,6 +174,7 @@ func (p *Page) cards(c *ui.Context, st model.Status) {
 		page := ui.Column(c).MinHeight(room.H).Padding(0, z.PagePad, z.PagePad, z.PagePad).Gap(z.CardGap)
 		page.Children(func() {
 			p.coreBanners(c, st)
+			p.notifyCard(c, st)
 			if env.TextScale(c) >= 1.5 { // enlarged text: no small cards side by side
 				p.heroCard(c, st, rs)
 				for _, card := range slices.Concat([]func(){mode}, switches, speeds, counts, more) {
@@ -554,5 +556,5 @@ func speedHoverSample(px, w float32, up, down []int64) (chartSample, bool) {
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own).
 func (p *Page) Topics() []app.Topic {
-	return []app.Topic{app.TopicStatus, app.TopicTraffic, app.TopicMetrics, app.TopicProxies, app.TopicSubs, app.TopicConns, app.TopicExits, app.TopicProbe, app.TopicSettings, app.TopicCoreDownload, app.TopicStats}
+	return []app.Topic{app.TopicStatus, app.TopicTraffic, app.TopicMetrics, app.TopicProxies, app.TopicSubs, app.TopicConns, app.TopicExits, app.TopicProbe, app.TopicSettings, app.TopicCoreDownload, app.TopicStats, app.TopicPerms}
 }

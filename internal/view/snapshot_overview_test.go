@@ -28,6 +28,7 @@ var overviewSnapshots = []snapshot{
 			t.Fatal(err)
 		}
 	}},
+	{name: "overview-notify-offer", page: env.Overview, prep: offerNotifications},
 	{name: "empty-overview-stopped", page: env.Overview, prep: stopCore},
 	{name: "overview-connecting", page: env.Overview, prep: connectSlowly},
 	{name: "overview-idle", page: env.Overview, desktop: true, prep: func(t *testing.T, api *fake.Fake, _ *Shell, _ *ui.Tester) {

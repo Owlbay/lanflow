@@ -8,7 +8,8 @@ Lanflow 在 Android 上用系统 VPN（`VpnService`）接管流量，Mihomo 内�
 |---|---|
 | `internal/platform/tunnel/android/` | MyGo 原生模块：Go 接口 `VPN`（`android.go`），生成的绑定（`android_native.go`、`*.mygo.kt`，勿手改，`mygo native check` 重新生成） |
 | `kotlin/.../LanflowVpnService.kt` | `VpnService`：前台服务通知、建立接口、`onRevoke`/`onDestroy` 事件 |
-| `kotlin/.../Android.kt` | 给 Go 的入口：`prepare`（用户授权，顺带不等待地申请通知权限）、`start` 返回 fd、`stop`、`events`、`nativeLibraryDir`、`apkPath` |
+| `kotlin/.../Android.kt` | 给 Go 的入口：`prepare`（用户授权 VPN）、`start` 返回 fd、`stop`、`events`、`nativeLibraryDir`、`apkPath` |
+| `kotlin/.../LanflowNotificationAccess.kt` | 通知权限的查询和申请：只在用户点了「开启通知」时弹框，区分拒绝和划掉（判断在 `internal/platform/perm/notifications.go`） |
 | `kotlin/src/main/AndroidManifest.xml` | service 声明（`BIND_VPN_SERVICE`、`foregroundServiceType="specialUse"`）、前台服务权限；合并进 App 的 manifest |
 | `kotlin/src/main/jniLibs/arm64-v8a/libmihomo.so` | 内核程序（不入库，`scripts/build-core-android.sh` 生成） |
 | `internal/platform/tunnel/tunnel_android.go` | 只在 Android 编译：`init` 里 `tunnel.Register`；实现 `Tunnel`、`core.Runner`、`core.ConfigStager` |
@@ -23,7 +24,7 @@ Lanflow 在 Android 上用系统 VPN（`VpnService`）接管流量，Mihomo 内�
    - `auto-route`、`auto-detect-interface`、`strict-route` 关掉；删掉 `device`、`include/exclude-interface`、`route-address`、uid/package 过滤、`auto-redirect` 和根上的 `interface-name`——路由和出口网卡归系统 VPN
    - `inet4-address`（默认 `198.18.0.1/30`）、`inet6-address`（默认 `fdfe:dcba:9876::1/126`）、`mtu`（默认 9000）写成显式值，VPN 接口用同样的地址
    - 配置没有启用的 `dns` 时补上与 `profile.compose` 开 TUN 时相同的默认 DNS（fake-ip、doh.pub/alidns）：VPN 给应用的 DNS 服务器只有 TUN 的 `dns-hijack` 会应答，没有内核 DNS 就解析不了域名
-3. `VPN.Prepare`：首次弹系统的 VPN 授权框（`VpnService.prepare`）。Android 13+ 顺带申请通知权限但不等结果——服务层的启动有时限，曾因等这个弹框而超时。
+3. `VPN.Prepare`：首次弹系统的 VPN 授权框（`VpnService.prepare`）。通知权限不在这里申请：首次连接成功后，概览有一行「断线时通知你」，点了才弹（Android 13+）；没有它 VPN 照常运行，只是通知栏不显示。
 4. `VPN.Start`：启动前台服务，`Builder` 设地址、`0.0.0.0/0` 与 `::/0`、DNS（TUN 地址的下一个，如 `198.18.0.2`）、`route-exclude-address`（Android 13+ 的 `excludeRoute`）、`addDisallowedApplication(自己)`，`establish()` 后 `detachFd()` 把 fd 交给 Go。
 5. Go 用 `exec.Cmd.ExtraFiles` 把 fd 作为 3 号描述符传给内核：`/system/bin/linker64 <apk>!/lib/arm64-v8a/libmihomo.so -d <workDir> -f android-runtime.yaml -ext-ctl-unix <sock>`，随后关掉自己那份 fd——内核退出时接口随之失效，不会把流量吞进黑洞。
 6. 服务层照常经控制接口（unix socket，`core.ControllerAddress()`，即 MyGo 设置的 `TMPDIR` = 应用 cache 目录，实测 `/data/user/0/<包名>/cache/lanflow-<uid>.sock`，远短于 `sun_path` 限制，仅本应用可写）等 `GET /version`。
