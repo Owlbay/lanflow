@@ -10,11 +10,11 @@ Lanflow itself is released under the MIT License. The packages also contain the 
 
 | 项目 | 内容 |
 | --- | --- |
-| 组件 | [Mihomo](https://github.com/MetaCubeX/mihomo) v1.19.35，官方发布版，未作修改，以子进程方式运行 |
-| 许可证 | GNU General Public License v3.0（全文见包内 `licenses/mihomo/LICENSE`，或 <https://github.com/MetaCubeX/mihomo/blob/v1.19.35/LICENSE>） |
-| 对应源代码 | <https://github.com/MetaCubeX/mihomo/tree/v1.19.35>（压缩包：<https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.35.tar.gz>） |
+| 组件 | [Mihomo](https://github.com/MetaCubeX/mihomo) v1.19.36，官方发布版，未作修改，以子进程方式运行 |
+| 许可证 | GNU General Public License v3.0（全文见包内 `licenses/mihomo/LICENSE`，或 <https://github.com/MetaCubeX/mihomo/blob/v1.19.36/LICENSE>） |
+| 对应源代码 | <https://github.com/MetaCubeX/mihomo/tree/v1.19.36>（压缩包：<https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.36.tar.gz>） |
 
-Mihomo v1.19.35 is distributed with Lanflow as a separate, unmodified program under the GNU General Public License, version 3. The complete corresponding source code of that version is at the link above.
+Mihomo v1.19.36 is distributed with Lanflow as a separate, unmodified program under the GNU General Public License, version 3. The complete corresponding source code of that version is at the link above.
 
 在 Lanflow 内（设置 › 内核）另行下载的其他 Mihomo 版本来自同一仓库，源代码在同名 tag。
 
@@ -78,15 +78,15 @@ These network lists are not part of the packages. They are on by default: Lanflo
 
 ## iOS 包隧道扩展（PacketTunnel.appex，仅 iOS）
 
-iOS 不能启动子进程，所以 iOS 版的 Mihomo 不是随包的独立程序，而是以 Go 库的形式编进包隧道扩展 `PacketTunnel.appex`（源码：[`mobile/ios/tunnelcore`](mobile/ios/tunnelcore)、[`mobile/ios/PacketTunnel`](mobile/ios/PacketTunnel)）。该扩展是与 Mihomo v1.19.35 等 GPL-3.0 代码静态链接的组合作品，整体按 GNU General Public License v3.0 分发；Lanflow 自己的这部分代码（MIT）与 GPL-3.0 兼容，其完整源代码即本仓库对应 tag。Lanflow 主程序不链接 Mihomo，许可证不受影响。
+iOS 不能启动子进程，所以 iOS 版的 Mihomo 不是随包的独立程序，而是以 Go 库的形式编进包隧道扩展 `PacketTunnel.appex`（源码：[`mobile/ios/tunnelcore`](mobile/ios/tunnelcore)、[`mobile/ios/PacketTunnel`](mobile/ios/PacketTunnel)）。该扩展是与 Mihomo v1.19.36 等 GPL-3.0 代码静态链接的组合作品，整体按 GNU General Public License v3.0 分发；Lanflow 自己的这部分代码（MIT）与 GPL-3.0 兼容，其完整源代码即本仓库对应 tag。Lanflow 主程序不链接 Mihomo，许可证不受影响。
 
-On iOS, Mihomo v1.19.35 is linked as a library into the packet tunnel extension `PacketTunnel.appex`, which as a whole is distributed under the GNU General Public License, version 3. Its complete corresponding source code is this repository at the matching tag together with the modules listed below at the versions in [`mobile/ios/tunnelcore/go.mod`](mobile/ios/tunnelcore/go.mod).
+On iOS, Mihomo v1.19.36 is linked as a library into the packet tunnel extension `PacketTunnel.appex`, which as a whole is distributed under the GNU General Public License, version 3. Its complete corresponding source code is this repository at the matching tag together with the modules listed below at the versions in [`mobile/ios/tunnelcore/go.mod`](mobile/ios/tunnelcore/go.mod).
 
 | 组件 | 说明 |
 | --- | --- |
-| 内核 | [Mihomo](https://github.com/MetaCubeX/mihomo) v1.19.35，未作修改，以库方式编入；构建标签 `with_gvisor,with_low_memory,no_tailscale,no_zerotier,no_easytier` |
-| 许可证 | GNU General Public License v3.0（<https://github.com/MetaCubeX/mihomo/blob/v1.19.35/LICENSE>） |
-| 对应源代码 | <https://github.com/MetaCubeX/mihomo/tree/v1.19.35> 与下表各模块的同版本源码 |
+| 内核 | [Mihomo](https://github.com/MetaCubeX/mihomo) v1.19.36，未作修改，以库方式编入；构建标签 `with_gvisor,with_low_memory,no_tailscale,no_zerotier,no_easytier` |
+| 许可证 | GNU General Public License v3.0（<https://github.com/MetaCubeX/mihomo/blob/v1.19.36/LICENSE>） |
+| 对应源代码 | <https://github.com/MetaCubeX/mihomo/tree/v1.19.36> 与下表各模块的同版本源码 |
 
 扩展编入的 Go 模块（`GOOS=ios`，按上述构建标签，版本以 `mobile/ios/tunnelcore/go.mod` 为准）：
 
@@ -141,6 +141,7 @@ On iOS, Mihomo v1.19.35 is linked as a library into the packet tunnel extension 
 | github.com/metacubex/mihomo | GPL-3.0 |
 | github.com/metacubex/mipstack | MPL-2.0 |
 | github.com/metacubex/mlkem | BSD-3-Clause |
+| github.com/metacubex/naiveproxy-go | BSD-3-Clause（所含 BoringSSL、QUICHE、Abseil 等移植代码的许可证见其 `licenses/`） |
 | github.com/metacubex/qpack | MIT |
 | github.com/metacubex/quic-go | MIT |
 | github.com/metacubex/randv2 | GPL-3.0 |

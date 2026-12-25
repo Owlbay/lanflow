@@ -44,7 +44,7 @@
 #   GEO_ONLY=1       download the geodata alone (scripts/prepare-geo.sh)
 set -euo pipefail
 
-PINNED_VERSION="v1.19.35"
+PINNED_VERSION="v1.19.36"
 MIHOMO_VERSION="${MIHOMO_VERSION:-$PINNED_VERSION}"
 GEO_TAG="${GEO_TAG:-latest}"
 GITHUB_MIRROR="${GITHUB_MIRROR:-}"
@@ -55,12 +55,12 @@ GEO_ONLY="${GEO_ONLY:-0}"
 # PINNED_VERSION. Keep in sync with internal/app/coresums.go (a test checks).
 pinned_sha256() {
 	case "$1" in
-	mihomo-darwin-amd64-v1.19.35.gz) echo ead02f9ad65da4d19419a28010c5b08196af80a7861bf947a8eb58682879c0b1 ;;
-	mihomo-darwin-arm64-v1.19.35.gz) echo 82964a173f0c8741e22cf361dd9b78da1e8840c02ec0a1af6b5aa849a684aed7 ;;
-	mihomo-linux-amd64-v1.19.35.gz) echo 1230ba33f77f9da3a79583a4ebaacf12c4fb61884a4e9f178e96ced3f685f72a ;;
-	mihomo-linux-arm64-v1.19.35.gz) echo c905e5b269be631c0b0335ea23e26693d168f01ffc6bedcd818f6e7fa86fcf94 ;;
-	mihomo-windows-amd64-v1.19.35.zip) echo 802bfedf75c9ae55dbf8140941467dffb38750e802a2332dc3f6ad66fc436a18 ;;
-	mihomo-windows-arm64-v1.19.35.zip) echo 1c97ca17a867bad9a5052cb3a3e2773c7ae6da814acb662c6047549ed7c243d2 ;;
+	mihomo-darwin-amd64-v1.19.36.gz) echo d6a4947b68651be583b503eac1e7bd1f5e3e735e338c373738c6673a423cac95 ;;
+	mihomo-darwin-arm64-v1.19.36.gz) echo 49ef7ee8877093f645c1c3b233af7846411591fca2c02c95e9626ae558536acb ;;
+	mihomo-linux-amd64-v1.19.36.gz) echo 05b3d60ccfd828ce62f5b70e1e24f15b8e4cda312e4795d82775ed3ce0c0ffcf ;;
+	mihomo-linux-arm64-v1.19.36.gz) echo 8ded8c0519e8c10cecdc0e41f1317e798c47947f7337c91a562600ab3ce60925 ;;
+	mihomo-windows-amd64-v1.19.36.zip) echo be7d4d65be38412824e1e2b0a416ca05ddacaaf74153756b4f0b7285c678cde7 ;;
+	mihomo-windows-arm64-v1.19.36.zip) echo 814bfafc43d5d5ddc51b7cf9d8c97f8a083a84b8ba9aab1a002d6ca4a69a96ed ;;
 	*) return 1 ;;
 	esac
 }
@@ -109,8 +109,8 @@ windows/amd64 | windows/arm64) ASSET_EXT="zip"; OUT_NAME="mihomo.exe" ;;
 esac
 PLAT_DIR="$BIN_DIR/$GOOS-$GOARCH"
 
-# Official asset naming, e.g. mihomo-darwin-arm64-v1.19.35.gz,
-# mihomo-windows-amd64-v1.19.35.zip (the plain amd64 build, not -v1/-v2/-v3).
+# Official asset naming, e.g. mihomo-darwin-arm64-v1.19.36.gz,
+# mihomo-windows-amd64-v1.19.36.zip (the plain amd64 build, not -v1/-v2/-v3).
 ASSET="mihomo-${GOOS}-${GOARCH}-${MIHOMO_VERSION}.${ASSET_EXT}"
 CORE_URL="${GITHUB_MIRROR}https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/${ASSET}"
 GEO_BASE="${GITHUB_MIRROR}https://github.com/MetaCubeX/meta-rules-dat/releases/download/${GEO_TAG}"
