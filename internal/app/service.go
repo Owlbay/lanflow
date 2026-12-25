@@ -727,7 +727,8 @@ func (s *Service) refreshHelperFor(bin string) bool {
 	s.mu.Lock()
 	// A core that the helper runs goes on: what replaced its file matters at
 	// the next start, which checks it.
-	runs := s.state.tunRunner && s.state.st.Core == model.CoreRunning
+	runs := s.state.tunRunner && s.state.st.Core == model.CoreRunning ||
+		s.state.stray != nil && s.state.stray.tun // about to be taken over
 	s.mu.Unlock()
 	ctx, cancel := s.svcCtx(5 * time.Second)
 	err := s.d.helper.Check(ctx)

@@ -205,8 +205,11 @@ func (s *Service) switchCore(target, desiredPath, version string) error {
 		s.mu.Unlock()
 		s.em.emit(TopicStatus)
 	}
-	if stale {
-		s.refreshHelper() // it may be the core the helper has
+	if stale && s.refreshHelper() && s.running() && s.Settings().TUN {
+		// It is the core the helper has: TUN can come up after all.
+		if err := s.restartLocked(); err != nil {
+			s.alog.Warnf("core switch: restart with TUN: %v", err)
+		}
 	}
 	s.alog.Infof("core switched: %s → %s (%s)", from, to, normalizeVersion(reported))
 	return nil
@@ -289,8 +292,8 @@ func (s *Service) relaunchLocked() error {
 	if bin == "" {
 		return errors.New(coreMissingText(set.CorePath, core.ErrNotFound))
 	}
-	if set.TUN && helperOK && !s.helperTakes(s.rootCtx, bin) {
-		return s.startLocked() // the config on disk is one with TUN
+	if set.TUN && (!helperOK || !s.helperTakes(s.rootCtx, bin)) {
+		return s.startLocked() // the config on disk may be one with TUN
 	}
 	if err := s.waitStartPort(set, helperOK, model.CoreStopped); err != nil {
 		return s.failStart(err, model.CoreError)

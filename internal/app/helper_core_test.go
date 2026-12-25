@@ -1,9 +1,13 @@
 package app
 
 import (
+	"errors"
 	"net/http"
+	"os"
+	"strings"
 	"testing"
 
+	"lanflow/internal/core"
 	"lanflow/internal/model"
 )
 
@@ -102,6 +106,93 @@ func TestUpdatedCoreWithTUNOff(t *testing.T) {
 	run.helper.mu.Unlock()
 	if !run.s.refreshHelper() || !run.s.Status().TUN {
 		t.Error("the TUN that runs counts as unavailable")
+	}
+}
+
+// runtimeTUN reports whether the config on disk has TUN on.
+func runtimeTUN(t *testing.T, h *harness) bool {
+	t.Helper()
+	b, err := os.ReadFile(h.s.runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tun, found := strings.Cut(string(b), "\ntun:")
+	return found && strings.Contains(tun[:min(len(tun), 200)], "enable: true")
+}
+
+// A core the helper still runs is taken over after a crash of the service
+// although its file is another by now: TUN stays, also over a reload.
+func TestTakeOverOfReplacedCoreKeepsTUN(t *testing.T) {
+	h := newHarness(t, func(h *harness) { leftOver(true)(h); h.helper.core = "/fake/old-mihomo" })
+	h.s.bootstrap()
+	if st := h.s.Status(); !st.TUN || st.HelperReinstall {
+		t.Fatalf("taken over: %+v", st)
+	}
+	h.s.opMu.Lock()
+	err := h.s.reloadLocked()
+	h.s.opMu.Unlock()
+	if err != nil || !h.s.Status().TUN {
+		t.Errorf("reload: %v, TUN %v", err, h.s.Status().TUN)
+	}
+}
+
+// Switching back to the core the helper has brings TUN back.
+func TestSwitchToTheHelpersCoreRestoresTUN(t *testing.T) {
+	h := newHarness(t, func(h *harness) { h.core.findFn = realFind; h.helper.installed = true })
+	old, newer := twoCores(t, h)
+	setCore := func(bin string) { h.helper.mu.Lock(); h.helper.core = bin; h.helper.mu.Unlock() }
+	setCore(old)
+	h.s.refreshHelper()
+	if err := h.s.SetTUN(true); err != nil {
+		t.Fatal(err)
+	}
+	setCore(newer)
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	if h.s.Status().TUN || runtimeTUN(t, h) {
+		t.Fatal("TUN on with a core the helper refuses")
+	}
+	if err := h.s.UseCore("v1.19.33"); err != nil {
+		t.Fatal(err)
+	}
+	if st := h.s.Status(); !st.TUN || st.HelperReinstall || h.mgr.runnerName() != "helper" || !runtimeTUN(t, h) {
+		t.Errorf("runner %q, config with TUN %v, status %+v", h.mgr.runnerName(), runtimeTUN(t, h), st)
+	}
+}
+
+// A switch rolled back, with the old core's registration refused by the user:
+// the old core runs without the helper, so its config must be without TUN.
+func TestRollbackWithoutHelperDropsTUN(t *testing.T) {
+	h := newHarness(t, func(h *harness) { h.core.findFn = realFind; h.helper.installed = true })
+	old, newer := twoCores(t, h)
+	h.helper.mu.Lock()
+	h.helper.core = old
+	h.helper.mu.Unlock()
+	h.s.refreshHelper()
+	if err := h.s.SetTUN(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	h.mgr.mu.Lock()
+	h.mgr.startFn = func(spec core.Spec) error {
+		if spec.Bin != newer {
+			return nil
+		}
+		h.helper.mu.Lock()
+		h.helper.installErr = errors.New("cancelled")
+		h.helper.mu.Unlock()
+		return errors.New("boom")
+	}
+	h.mgr.mu.Unlock()
+	if err := h.s.UseCore("v1.19.33"); err == nil {
+		t.Fatal("the switch did not fail")
+	}
+	st := h.s.Status()
+	if st.Core != model.CoreRunning || st.TUN || !st.HelperReinstall || h.mgr.runnerName() != "exec" || runtimeTUN(t, h) {
+		t.Errorf("runner %q, config with TUN %v, status %+v", h.mgr.runnerName(), runtimeTUN(t, h), st)
 	}
 }
 
