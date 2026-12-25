@@ -256,6 +256,8 @@ type switchTile struct {
 	state                   env.SwitchState
 	on, disabled            bool
 	set                     func(on bool)
+	// helper is note, where that is about TUN's helper.
+	helper *env.PermissionNote
 }
 
 func (p *Page) switchCard(c *ui.Context, s switchTile) {
@@ -273,10 +275,16 @@ func (p *Page) switchCard(c *ui.Context, s switchTile) {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Gap(1).Grow(1).Basis(0).MinWidth(0).Children(func() {
 				env.Text(c, env.TextBodyStrong, s.title)
-				if s.note != "" {
+				if s.helper != nil && s.note == s.helper.Text {
+					env.PermissionLine(c, *s.helper)
+				} else if s.note != "" {
 					env.Text(c, env.TextCaption, s.note).TextColor(env.Tokens(c).Muted)
 				}
 			})
+			if s.helper != nil && s.helper.Waiting {
+				env.PermissionSwitch(c, env.SwitchRow, false, s.label, *s.helper, nil).Shrink(0)
+				return
+			}
 			sw := env.Switch(c, env.SwitchRow, state, s.label, func() {
 				if p.turning[s.key] == env.SwitchOff { // it cannot be called off
 					s.set(!s.on)
@@ -326,23 +334,19 @@ func (p *Page) proxyCard(c *ui.Context, st model.Status) {
 // tunCard is the switch of TUN, which guides through the installation of its
 // helper.
 func (p *Page) tunCard(c *ui.Context, st model.Status) {
-	note, none := i18n.T("接管全部流量"), !st.TUNAvailable && env.NoTUNHelper(p.e)
-	switch {
-	case st.HelperReinstall:
-		note = i18n.T("需要重新安装权限组件")
-	case none:
-		note = i18n.T("Linux 版暂不支持")
-	case !st.TUNAvailable:
-		note = i18n.T("首次开启需安装权限组件")
-	}
+	note := p.e.TUNNote(i18n.T("接管全部流量"), p.failed)
+	none := !st.TUNAvailable && env.NoTUNHelper(p.e)
 	on := st.TUN
 	if st.Core != model.CoreRunning { // it comes up with the core
 		on = st.TUNAvailable && p.e.API.Settings().TUN
 	}
 	way, busy := p.e.TUNTurning()
+	if note.Waiting {
+		way = env.SwitchOff // the note says more
+	}
 	p.switchCard(c, switchTile{
-		key: "tun", title: i18n.T("TUN 模式"), label: i18n.T("TUN 模式开关"), note: note, state: way,
-		on: on, disabled: busy || busyCore(st) || none && !on, set: func(on bool) { env.SetTUN(p.e, on, p.failed) },
+		key: "tun", title: i18n.T("TUN 模式"), label: i18n.T("TUN 模式开关"), note: note.Text, helper: &note, state: way,
+		on: on, disabled: busy || busyCore(st) || none && !on || note.Restricted, set: func(on bool) { env.SetTUN(p.e, on, p.failed) },
 	})
 }
 

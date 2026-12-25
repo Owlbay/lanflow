@@ -289,10 +289,11 @@ func (tr *tray) changed(t app.Topic) {
 			tr.refresh(false)
 		}
 		tr.invalidatePanel()
-	case app.TopicStatus, app.TopicProxies, app.TopicSubs, app.TopicSettings:
+	case app.TopicStatus, app.TopicProxies, app.TopicSubs, app.TopicSettings,
+		app.TopicPerms: // the menu's TUN goes by it (env.HelperAsked)
 		tr.refresh(false)
 		tr.invalidatePanel()
-	case app.TopicPerms, app.TopicCoreDownload: // the panel alone shows them
+	case app.TopicCoreDownload: // the panel alone shows it
 		tr.invalidatePanel()
 	}
 }
@@ -356,6 +357,7 @@ func (tr *tray) refreshMenuWith(force bool, st model.Status, px model.ProxySnaps
 	// and nothing says when the app's appearance changed.
 	fmt.Fprintf(&sig, "%p|", k)
 	fmt.Fprintf(&sig, "%s|%v|%v|%s|%s|%s|%s|%s|%v|%d|", st.Core, st.SystemProxy, st.TUN, st.TUNChanging, st.Mode, st.CurrentSubscription, acc, i18n.Lang(), capOn, len(extra))
+	fmt.Fprintf(&sig, "%v|", env.HelperAsked(tr.h.hostAPI()))
 	for _, it := range extra {
 		sig.WriteString(it.Label + ";")
 	}
@@ -564,7 +566,7 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 	items = append(items, []*mygo.MenuItem{
 		{ID: "core", Label: i18n.T("内核"), Type: mygo.MenuItemCheckbox, Checked: run || st.Core == model.CoreStarting, Disabled: busy,
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
-				if it.Checked {
+				if wanted(it) {
 					h.runJob(api.StartCore, i18n.T("内核已启动"))
 				} else {
 					h.runJob(api.StopCore, i18n.T("内核已停止"))
@@ -572,16 +574,16 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 			}},
 		{ID: "sysproxy", Label: i18n.T("系统代理"), Type: mygo.MenuItemCheckbox, Checked: run && st.SystemProxy, Disabled: busy, Accelerator: acc,
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
-				on := it.Checked
+				on := wanted(it)
 				msg := i18n.T("系统代理已关闭")
 				if on {
 					msg = i18n.T("系统代理已开启")
 				}
 				h.runJob(func() error { return api.SetSystemProxy(on) }, msg)
 			}},
-		{ID: "tun", Label: i18n.T("TUN 模式"), Type: mygo.MenuItemCheckbox, Checked: st.TUN, Disabled: busy || st.TUNChanging != "",
+		{ID: "tun", Label: i18n.T("TUN 模式"), Type: mygo.MenuItemCheckbox, Checked: st.TUN, Disabled: busy || st.TUNChanging != "" || env.HelperAsked(api),
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
-				h.setTUN(it.Checked)
+				h.setTUN(wanted(it))
 			}},
 		{Label: i18n.T("模式"), Submenu: tr.modeItems(st)},
 	}...)
@@ -635,16 +637,23 @@ func (tr *tray) captureItem() *mygo.MenuItem {
 	on := api.CaptureStatus().Enabled
 	return &mygo.MenuItem{ID: "capture", Label: i18n.T("HTTPS 解密"), Type: mygo.MenuItemCheckbox, Checked: on,
 		Click: func(it *mygo.MenuItem, _ *mygo.Window) {
-			if !it.Checked {
+			if !wanted(it) {
 				h.runJob(func() error { return api.SetCapture(false) }, i18n.T("已关闭解密"))
 				return
 			}
 			// Turning it on asks in the window (the 抓包 page), never from
 			// the menu alone.
-			it.Checked = false
-			tr.refresh(true)
 			h.showWindow(OpenCapture)
 		}}
+}
+
+// wanted is what the click on the checkbox it asks for. The click has turned the
+// check over already: it is put back to what is so, for the user may cancel, or
+// it fails, and nothing would build the menu anew then.
+func wanted(it *mygo.MenuItem) bool {
+	on := it.IsChecked()
+	it.SetChecked(!on)
+	return on
 }
 
 // commandItems is the 复制终端代理命令 submenu: one entry per shell family.

@@ -360,7 +360,9 @@ func TestTUNHelper(t *testing.T) {
 		if reinstall {
 			title, note = "重新安装权限组件", "需要重新安装权限组件"
 		}
-		api.status = func(st *model.Status) { st.HelperReinstall = reinstall }
+		if reinstall {
+			api.SetHelperStale()
+		}
 		asked := ""
 		e.Confirm = func(title, _, _ string, _ bool, onOK func()) { asked = title; onOK() }
 		tt.Frame()

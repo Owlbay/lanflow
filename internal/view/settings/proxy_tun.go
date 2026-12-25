@@ -68,21 +68,12 @@ func (p *Page) proxy(c *ui.Context, s model.Settings, st model.Status) {
 func (p *Page) tunTab(c *ui.Context, s model.Settings, st model.Status) {
 	e := p.e
 	e.Kit.Section(c, "", "", func() {
-		tunDesc := i18n.T("接管所有应用的流量")
-		switch {
-		case st.TUNAvailable:
-		case env.NoTUNHelper(e):
-			tunDesc = i18n.T("Linux 版暂不支持 TUN 模式，将在后续版本提供；请先使用系统代理")
-		case !st.HelperReinstall:
-			tunDesc = i18n.T("接管所有应用的流量，首次开启需要安装权限组件")
-		}
-		p.tunRow(c, tunDesc, st)
-		_, installing := e.TUNTurning()
-		p.sectionBanner(c.Key("helper"), st.HelperReinstall, "warn", i18n.T("Lanflow 或内核已更新，重新安装权限组件后才能使用 TUN 模式。"), func() {
-			if s.TUN && !st.TUN { // its switch shows off, and would turn it on
-				env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("关闭 TUN"), Disabled: installing, OnClick: func() { env.SetTUN(e, false, p.tunDone) }})
-			}
-			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("重新安装…"), Disabled: installing, OnClick: func() { env.ReinstallHelper(e, s.TUN, p.tunDone) }})
+		p.tunRow(c, st)
+		p.sectionBanner(c.Key("helper"), e.TUNMissing(), "warn", i18n.T("TUN 模式没有开启：Lanflow 或内核更换版本后，要重新安装权限组件。"), func() {
+			// The switch shows off, and would turn it on.
+			_, busy := e.TUNTurning()
+			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("关闭 TUN"), Disabled: busy, OnClick: func() { env.SetTUN(e, false, p.tunDone) }})
+			env.PermissionButton(c, e.TUNNote("", p.tunDone))
 		})
 		if st.TUNAvailable || st.TUN {
 			stackOpts := []string{"mixed", "system", "gvisor", "mips"}
@@ -115,27 +106,34 @@ func (p *Page) tunTab(c *ui.Context, s model.Settings, st model.Status) {
 }
 
 // tunRow is the switch of TUN. While it is on its way, whatever asked for
-// that, it says so in place of desc and takes no click: it cannot be called
-// off.
-func (p *Page) tunRow(c *ui.Context, desc string, st model.Status) {
+// that, it says so and takes no click: it cannot be called off, but while the
+// user is asked for the helper.
+func (p *Page) tunRow(c *ui.Context, st model.Status) {
+	idle := i18n.T("接管所有应用的流量")
+	n := p.e.TUNNote(idle, p.tunDone)
+	n.Button = "" // the banner's
+	if n.Tone == env.PermissionWarn && p.e.TUNMissing() {
+		n.Tone, n.Text = env.PermissionMuted, idle // the banner says it
+	}
+	if env.NoTUNHelper(p.e) && !st.TUNAvailable {
+		n.Text = i18n.T("Linux 版暂不支持 TUN 模式，将在后续版本提供；请先使用系统代理")
+	}
 	state, busy := p.e.TUNTurning()
-	turning := state != env.SwitchOff
-	switch state {
-	case env.SwitchTurningOn:
-		desc = i18n.T("正在开启…")
-	case env.SwitchTurningOff:
-		desc = i18n.T("正在关闭…")
-	default:
-		state = env.SwitchOf(st.TUN)
+	turning := state != env.SwitchOff && !n.Waiting
+	if turning {
+		n.Tone, n.Text = env.PermissionMuted, i18n.T("正在开启…")
+		if state == env.SwitchTurningOff {
+			n.Text = i18n.T("正在关闭…")
+		}
 	}
 	label := i18n.T("TUN 模式（增强模式）")
-	p.e.Kit.Row(c, label, desc, func() {
-		sw := env.Switch(c.Key(label), env.SwitchRow, state, label, func() {
-			env.SetTUN(p.e, !st.TUN, p.tunDone)
-		}).Disabled(!turning && (p.saving || busy))
+	p.e.PermissionRow(c, label, n, func() {
 		if turning {
-			sw.Value(desc)
+			env.Switch(c.Key(label), env.SwitchRow, state, label, func() {}).Value(n.Text)
+			return
 		}
+		env.PermissionSwitch(c.Key(label), env.SwitchRow, st.TUN, label, n, func() { env.SetTUN(p.e, !st.TUN, p.tunDone) }).
+			Disabled(n.Restricted || !n.Waiting && (p.saving || busy))
 	})
 }
 

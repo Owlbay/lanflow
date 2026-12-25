@@ -23,6 +23,7 @@ const OpenPermissions = "permissions"
 // for later, which has its own lock.
 type permissions struct {
 	asking map[permissionKey]int     // under way, until what follows the answer is done
+	failed map[permissionKey]bool    // asking went wrong the last time, in this window
 	later  app.Unfinished            // what waits for one given in the system settings
 	runs   map[string]*permissionRun // by PermissionWork.Name
 }
@@ -264,6 +265,7 @@ func (e *Env) awaitPermission(key permissionKey, done func(err error)) {
 		p.asking = map[permissionKey]int{}
 	}
 	p.asking[key]++
+	delete(p.failed, key)
 	e.redraw()
 	e.Then(func() error {
 		if key.op != "" {
@@ -273,6 +275,12 @@ func (e *Env) awaitPermission(key permissionKey, done func(err error)) {
 	}, func(err error) {
 		if p.asking[key]--; p.asking[key] == 0 {
 			delete(p.asking, key)
+		}
+		if _, refused := app.AuthNeeded(err); err != nil && !refused && !errors.Is(err, app.ErrAuthCanceled) {
+			if p.failed == nil {
+				p.failed = map[permissionKey]bool{}
+			}
+			p.failed[key] = true
 		}
 		done(err)
 	})
@@ -382,9 +390,37 @@ func (e *Env) offUI(fn func()) {
 	fn()
 }
 
+// Permissions are those in use (API.Permissions). A helper that does not fit
+// is there, though the service cannot use it: it is 待授权 while TUN is missed
+// for it, and given as far as anybody is concerned who does not want TUN.
+func (e *Env) Permissions() []app.PermissionStatus {
+	all := slices.Clone(e.API.Permissions())
+	if !e.API.Status().HelperReinstall {
+		return all
+	}
+	i := slices.IndexFunc(all, func(st app.PermissionStatus) bool { return st.ID == perm.Helper })
+	if i < 0 {
+		i = 0
+		for i < len(all) && slices.Index(perm.All, all[i].ID) < slices.Index(perm.All, perm.Helper) {
+			i++
+		}
+		all = slices.Insert(all, i, app.PermissionStatus{ID: perm.Helper, State: perm.NotAsked})
+	}
+	switch st := &all[i]; {
+	case e.TUNMissing():
+		st.Pending = true
+		if st.State.Given() { // before the update
+			st.State = perm.NotAsked
+		}
+	case st.State == perm.NotAsked && !st.Pending && !st.Waiting:
+		st.State = perm.Allowed
+	}
+	return all
+}
+
 // permission is how id stands; ok is false for one that is not in use.
 func (e *Env) permission(id app.Permission) (st app.PermissionStatus, ok bool) {
-	for _, st := range e.API.Permissions() {
+	for _, st := range e.Permissions() {
 		if st.ID == id {
 			return st, true
 		}

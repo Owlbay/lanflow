@@ -165,9 +165,11 @@ func (w *trayWork) ask(ok string, onOK func()) {
 // has to be installed anew. A failure is notified; that the user closed the
 // system's prompt is none.
 func (w *trayWork) turnTUN(on bool) {
-	env.SetTUN(w.e, on, func(err error) {
-		if err != nil {
-			w.h.failed(err.Error())
-		}
-	})
+	env.SetTUN(w.e, on, w.tunDone)
+}
+
+func (w *trayWork) tunDone(err error) {
+	if err != nil {
+		w.h.failed(err.Error())
+	}
 }

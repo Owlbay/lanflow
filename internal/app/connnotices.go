@@ -7,6 +7,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 )
 
 // What the user is told of the connection (the key conn of the table): that
@@ -143,8 +144,10 @@ func (s *Service) settleRunning() {
 	tun := s.state.runningTUN
 	s.mu.Unlock()
 	s.Settle(UntilReconnected, UntilCoreRuns, UntilProxyFree, UntilHelperAnswers)
+	s.followSettled(askKey{perm.Helper, perm.RemoveHelper}) // it runs without the helper
 	if tun {
 		s.Settle(UntilTUNSettled)
+		s.followSettled(askKey{id: perm.Helper})
 	}
 	if onPhone() {
 		s.goBackground(s.wifiCheck) // the first connection is what iOS wants first
@@ -159,6 +162,7 @@ func (s *Service) settleBySettings(set model.Settings, tunOff bool) {
 		us = append(us, UntilHelperFits)
 	}
 	if !set.TUN {
+		s.followSettled(askKey{id: perm.Helper})
 		us = append(us, UntilTUNSettled, UntilDNSSet, UntilExitNodeClear)
 	}
 	if !set.TUNSetDNS {

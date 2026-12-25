@@ -103,7 +103,7 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
 **与设计的差异和补充**
 
 - 传输：socket 路径是 `<DataDir>/run/lanflow.sock`（目录必须属于当前用户，0700；socket 0600）；Windows 管道 DACL 只含当前用户（`D:P(A;;GA;;;<SID>)`），服务端与客户端都用 `GetNamedPipeClientProcessId` / `GetNamedPipeServerProcessId` 核对对端进程的用户 SID。另一个进程正在服务时 `Listen` 返回 `ErrInUse`，残留的 socket 会被替换。`LANFLOW_SOCKET` 可改端点（测试、开发）。
-- 协议：参数是按声明顺序的 JSON 数组，结果是去掉 error 后的返回值数组；`hello` 必须是第一条消息，协议版本（`rpc.ProtocolVersion`）不一致即拒绝，Lanflow 版本不一致只记日志。`app.ErrHelperRequired` 以 `data.kind = "helper-required"` 传回并在客户端还原。请求并发处理，事件在独立 goroutine 发送，慢客户端不拖住服务。
+- 协议：参数是按声明顺序的 JSON 数组，结果是去掉 error 后的返回值数组；`hello` 必须是第一条消息，协议版本（`rpc.ProtocolVersion`）不一致即拒绝，Lanflow 版本不一致只记日志。已知错误以 `data.kind` 传回并在客户端还原：如缺少权限组件时的 `app.AuthError` 是 `"auth-needed"`，另带授权项与状态。请求并发处理，事件在独立 goroutine 发送，慢客户端不拖住服务。
 - 方法清单：`internal/rpc/levels.go` 是权限表的唯一来源，生成器把它和 `api.go` 合成 `manifest_gen.go`（名称、参数名与类型、结果类型、级别、文档）。API 新增方法而 `levels.go` 没有对应条目时，生成器和 `internal/app/remote` 的测试都会失败；生成文件过期也会被测试发现。
 - 权限：在四级之外加了「仅界面」级（`TakeNotices`、UI 状态、`ResolveRecovery`、`DismissProxyHint`、`PatchUIState`，以及「检测」页的 `ProbeAll`、`StopProbe`、`ProbeStability`、`ProbeReach`、`ProbeLists`、`UpdateProbeLists`、`ProbeHistory`、`ClearProbeHistory`），任何 agent 都不能调用。只测量、不改配置的动作（测速及 `CancelDelayTests`、`SuggestPort`、检测、DNS 查询、刷新网络、泄漏检查）归为「读」。删除订阅、重置统计、切换/安装内核、备份与恢复、WebDAV 密码归为「危险」。
 - 授权：MCP 首次写入、不在终端里运行的 ctl 首次写入、两者的高影响写（第 4 节）、MCP 敏感读、ctl `--reveal` 敏感读、ctl 危险操作都经界面弹窗（同时发系统通知并把窗口拉到前台）。写入的「始终允许 / 拒绝」存进 `Settings.AgentGrants`，「仅本次」只对当前连接有效；敏感读只按连接授权。等待超过 1 分钟视为拒绝（「等待界面确认超时」；S2 起由服务端计时，弹窗卡住也会按时返回）。没有界面可问时（`Prompt` 为空）一律拒绝并说明原因。

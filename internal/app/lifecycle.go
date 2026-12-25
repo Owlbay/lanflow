@@ -18,6 +18,7 @@ import (
 	"lanflow/internal/fsx"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/helper"
 	"lanflow/internal/profile"
 )
 
@@ -95,14 +96,14 @@ func (s *Service) buildInput(a composeArgs) (profile.Input, model.Subscription, 
 	s.mu.Lock()
 	set := copySettings(s.state.settings)
 	probe := s.state.probePort
-	helperOK := s.state.helperOK
 	co := s.state.coexist
 	tsInfo := s.state.tailscale
 	sysDNS := s.state.net.DNS
-	s.mu.Unlock()
 	if a.settings != nil {
 		set = *a.settings
 	}
+	tun := s.composesTUNLocked(set)
+	s.mu.Unlock()
 	set.Advanced.Authentication = s.lockedAuth.effective(set.Advanced.Authentication)
 	layerSub := sub
 	if a.subOverrides != nil {
@@ -132,7 +133,7 @@ func (s *Service) buildInput(a composeArgs) (profile.Input, model.Subscription, 
 			AllowLAN:  set.AllowLAN,
 			Mode:      set.Mode,
 			LogLevel:  set.LogLevel,
-			TUN:       set.TUN && helperOK,
+			TUN:       tun,
 			TUNStack:  composeTUNStack(set.TUNStack, set.CoreVersion),
 			ProbePort: probe,
 			IPv6:      set.Advanced.IPv6,
@@ -152,6 +153,14 @@ func (s *Service) buildInput(a composeArgs) (profile.Input, model.Subscription, 
 		in.ProxyChains = a.chains
 	}
 	return in, sub, nil
+}
+
+// composesTUNLocked reports whether the config made of set turns TUN on: the
+// helper has to be there to start a core with it. For a core that it runs
+// already only set counts: that it was slow to answer the last look, or does not
+// fit any more, does not turn off a TUN in use. mu must be held.
+func (s *Service) composesTUNLocked(set model.Settings) bool {
+	return set.TUN && (s.state.helperOK || s.state.tunRunner && s.state.st.Core == model.CoreRunning)
 }
 
 // substituteOverride returns list with o in place of the entry of the same
@@ -386,7 +395,13 @@ func (s *Service) startLocked() error { return s.startLockedCtx(s.startScope()) 
 
 // startLockedCtx is startLocked for a start requested earlier (startScope).
 func (s *Service) startLockedCtx(ctx context.Context) error {
+	if s.running() && (s.goesWithHelper() || s.helperLost()) {
+		return s.restartLockedCtx(ctx) // it may be gone already: the port is waited for then
+	}
 	err := s.startStepsLocked(ctx)
+	if err != nil && !errors.Is(err, errStartCancelled) && (s.goesWithHelper() || s.helperLost()) {
+		err = s.startStepsLocked(ctx) // it was to start through a helper that has gone since
+	}
 	if errors.Is(err, errStartCancelled) {
 		err = s.abandonStartLocked(err)
 		s.logOp("cancel the core's start", err)
@@ -404,7 +419,7 @@ func (s *Service) startLockedCtx(ctx context.Context) error {
 func (s *Service) abandonStartLocked(cause error) error {
 	ran := s.d.mgr.Running()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	err := s.d.mgr.Stop(ctx)
+	err := s.stopCoreProcess(ctx)
 	cancel()
 	if err != nil {
 		return s.failStart(fmt.Errorf(i18n.T("停止内核失败：%v"), err), model.CoreError)
@@ -438,7 +453,7 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 	s.resolveBinaryLocked()
 	bin := s.state.coreBin
 	set := copySettings(s.state.settings)
-	helperOK := s.state.helperOK
+	helperOK := false
 	prev := s.state.st.Core
 	if bin != "" {
 		s.setCoreLocked(model.CoreStarting, "")
@@ -449,9 +464,13 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 	if bin == "" {
 		return errors.New(coreMissingText(set.CorePath, core.ErrNotFound))
 	}
-	if set.TUN && helperOK {
+	if set.TUN {
 		helperOK = s.helperTakes(ctx, bin)
 	}
+	if s.goesWithHelper() { // and the core it ran holds the port a little longer
+		s.helperWent()
+	}
+	s.tellHelperStale() // known before, while TUN went on with it, say
 	fail := s.failStartOf(ctx)
 	if err := s.waitStartPortCtx(ctx, set, helperOK, prev); err != nil {
 		return fail(err, model.CoreError)
@@ -659,6 +678,9 @@ func (s *Service) launchLockedCtx(ctx context.Context, bin string, set model.Set
 	s.mu.Unlock()
 	s.em.emit(TopicStatus, TopicTraffic, TopicConns)
 	s.settleRunning()
+	if set.TUN && !helperOK && !onPhone() {
+		s.startedWithoutHelper()
+	}
 
 	s.syncDNS()
 	s.startStreams()
@@ -813,7 +835,7 @@ func (s *Service) stopLocked() (err error) {
 	s.drainConnectionsLocked(drainCtx, true)
 	drainCancel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	err = s.d.mgr.Stop(ctx)
+	err = s.stopCoreProcess(ctx)
 	cancel()
 	if err == nil {
 		s.noteCoreStopped()
@@ -925,8 +947,17 @@ func (s *Service) restartLockedCtx(ctx context.Context) (err error) {
 	s.drainConnectionsLocked(drainCtx, false)
 	drainCancel()
 	stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	serr := s.d.mgr.Stop(stopCtx)
+	serr := s.stopCoreProcess(stopCtx)
 	cancel()
+	if s.helperLost() {
+		// Its core went with it, or is ended by the next one: the start waits
+		// for its port, and does without TUN.
+		if serr != nil {
+			s.alog.Infof("the helper is gone, with the core to stop: %v", serr)
+		}
+		s.helperWent()
+		serr = nil
+	}
 	if serr == nil {
 		s.noteCoreStopped()
 	}
@@ -961,6 +992,7 @@ func (s *Service) restartLockedCtx(ctx context.Context) (err error) {
 type coreGone struct {
 	ours     bool  // Lanflow had set the system proxy
 	helper   bool  // the core that went away ran through the helper, even with TUN off
+	tun      bool  // it had TUN on
 	proxyErr error // the system proxy could not be released: it still points at the core
 }
 
@@ -972,7 +1004,7 @@ type coreGone struct {
 // result. opMu must be held.
 func (s *Service) coreGoneCleanupLocked() coreGone {
 	s.mu.Lock()
-	g := coreGone{ours: s.state.weSetProxy, helper: s.state.tunRunner}
+	g := coreGone{ours: s.state.weSetProxy, helper: s.state.tunRunner, tun: s.state.runningTUN}
 	s.state.runningTUN = false
 	s.state.st.TUN = false
 	s.mu.Unlock()
@@ -1143,7 +1175,7 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 	set := s.state.settings
 	st := &s.state.st
 	st.Mode, st.MixedPort, st.AllowLAN = set.Mode, set.MixedPort, set.AllowLAN
-	st.TUN = set.TUN && s.state.helperOK && s.state.tunRunner
+	st.TUN = s.composesTUNLocked(set) && s.state.tunRunner
 	s.state.runningTUN = st.TUN
 	s.mu.Unlock()
 	s.endProbeRunsFor(endedByReload) // those that began since the reload: they read the old mode
@@ -1263,12 +1295,18 @@ func (s *Service) watchCrashes() {
 // and resets the crash attempt counter; mu must be held.
 func (s *Service) resetCrashRecoveryLocked() {
 	s.state.crashGen++
-	s.state.crashAttempts = 0
-	s.state.crashWindowStart = time.Time{}
+	s.forgetRestartsLocked()
 	if s.state.crashTimer != nil {
 		s.state.crashTimer.Stop()
 		s.state.crashTimer = nil
 	}
+}
+
+// forgetRestartsLocked has countRestart count anew, and leaves a restart that
+// is still to come; mu must be held.
+func (s *Service) forgetRestartsLocked() {
+	s.state.crashAttempts = 0
+	s.state.crashWindowStart = time.Time{}
 }
 
 // crashBackoffDelay computes min(base << attempt, max) for crash recovery retries.
@@ -1298,6 +1336,58 @@ func (s *Service) crashBackoffDelay(attempt int) time.Duration {
 	return d
 }
 
+func (s *Service) maxRestarts() int {
+	if s.crashMaxTries > 0 {
+		return s.crashMaxTries
+	}
+	return crashMaxAttempts
+}
+
+// countRestart counts a restart that nobody asked for: attempt are the ones
+// before it within the window, and ok is false when those are too many, which
+// ends them until the user starts the core or has it use TUN again. startedAt
+// is since when the core that ended ran, which starts the count anew when it
+// was long; zero when that says nothing. It also cancels a restart that is
+// still to come.
+func (s *Service) countRestart(startedAt, now time.Time) (attempt int, ok bool) {
+	win := s.crashWin
+	if win <= 0 {
+		win = crashWindow
+	}
+	healthy := s.crashHealthyAfter
+	if healthy <= 0 {
+		healthy = crashHealthyReset
+	}
+	maxAttempts := s.maxRestarts()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.crashWindowStart.IsZero() ||
+		now.Sub(s.state.crashWindowStart) >= win ||
+		(!startedAt.IsZero() && now.Sub(startedAt) >= healthy) ||
+		(s.state.crashAttempts > 0 && s.state.lastAutoStart.IsZero()) {
+		s.state.crashAttempts = 0
+		s.state.crashWindowStart = now
+	}
+	attempt = s.state.crashAttempts
+	if attempt >= maxAttempts {
+		if s.state.crashTimer != nil {
+			s.state.crashTimer.Stop()
+			s.state.crashTimer = nil
+		}
+		s.alog.Errorf("the core was restarted %d times within %s; circuit breaker tripped, pausing auto-restart", attempt, win)
+		return attempt, false
+	}
+	s.state.crashAttempts++
+	s.state.lastAutoStart = now
+	s.state.crashGen++
+	if s.state.crashTimer != nil {
+		s.state.crashTimer.Stop()
+		s.state.crashTimer = nil
+	}
+	return attempt, true
+}
+
 func (s *Service) handleCrash(cause error) {
 	msg := i18n.T("内核意外退出")
 	if cause != nil {
@@ -1321,6 +1411,10 @@ func (s *Service) handleCrash(cause error) {
 		return // a stop we requested raced with the exit report
 	}
 	s.mu.Unlock()
+	if s.goesWithHelper() {
+		s.alog.Infof("the core went with the helper: %v", cause)
+		return
+	}
 	if onAndroid() && (errors.Is(cause, core.ErrUserStop) || errors.Is(cause, core.ErrVPNRevoked)) {
 		s.handleExternalStopLocked(cause)
 		return
@@ -1349,13 +1443,27 @@ func (s *Service) handleCrash(cause error) {
 	if g.helper {
 		s.noteRootStopped()
 	}
-	if errors.Is(cause, core.ErrStateUnknown) && s.d.stray != nil {
+	unknown := errors.Is(cause, core.ErrStateUnknown)
+	if !unknown && g.helper && !errors.Is(cause, helper.ErrNotRunning) {
+		unknown = s.helperLost() // the core said that it ends, and the helper with it
+	}
+	if unknown && s.d.stray != nil {
 		// The helper went silent: the core may well still run and hold
 		// its ports, which would fail the restart below.
 		sctx, scancel := context.WithTimeout(context.Background(), 15*time.Second)
-		err := s.d.stray.Stop(sctx, s.workDir, g.helper)
+		err := s.stopLostCore(sctx, g)
 		scancel()
+		if errors.Is(err, helper.ErrNotRunning) {
+			s.helperWent()
+			if !s.wantsTUN() {
+				err = nil // it is not needed
+			}
+		}
 		if err != nil {
+			if _, ok := s.countRestart(startedAt, now); !ok {
+				s.crashedCircuitOpenLocked(cause, msg, g)
+				return
+			}
 			// Still silent, so the core cannot be stopped either: a start
 			// now would find its ports held and blame another program.
 			// Wait for the helper instead.
@@ -1372,46 +1480,13 @@ func (s *Service) handleCrash(cause error) {
 		return
 	}
 
-	win := s.crashWin
-	if win <= 0 {
-		win = crashWindow
-	}
-	healthy := s.crashHealthyAfter
-	if healthy <= 0 {
-		healthy = crashHealthyReset
-	}
-	maxAttempts := s.crashMaxTries
-	if maxAttempts <= 0 {
-		maxAttempts = crashMaxAttempts
-	}
-
-	s.mu.Lock()
-	if s.state.crashWindowStart.IsZero() ||
-		now.Sub(s.state.crashWindowStart) >= win ||
-		(!startedAt.IsZero() && now.Sub(startedAt) >= healthy) ||
-		(s.state.crashAttempts > 0 && s.state.lastAutoStart.IsZero()) {
-		s.state.crashAttempts = 0
-		s.state.crashWindowStart = now
-	}
-	attempt := s.state.crashAttempts
-	if attempt >= maxAttempts {
-		if s.state.crashTimer != nil {
-			s.state.crashTimer.Stop()
-			s.state.crashTimer = nil
-		}
-		s.mu.Unlock()
-		s.alog.Errorf("core crashed %d times within %s; circuit breaker tripped, pausing auto-restart", attempt, win)
+	attempt, ok := s.countRestart(startedAt, now)
+	if !ok {
 		s.crashedCircuitOpenLocked(cause, msg, g)
 		return
 	}
-	s.state.crashAttempts++
-	s.state.lastAutoStart = now
-	s.state.crashGen++
+	s.mu.Lock()
 	gen := s.state.crashGen
-	if s.state.crashTimer != nil {
-		s.state.crashTimer.Stop()
-		s.state.crashTimer = nil
-	}
 	s.mu.Unlock()
 	s.tellRestarting()
 
@@ -1433,7 +1508,7 @@ func (s *Service) handleCrash(cause error) {
 	if s.crashBackoffHook != nil {
 		s.crashBackoffHook(attempt, delay)
 	}
-	s.alog.Warnf("core crashed (%d/%d in window); scheduling restart in %s", attempt+1, maxAttempts, delay)
+	s.alog.Warnf("core crashed (%d/%d in window); scheduling restart in %s", attempt+1, s.maxRestarts(), delay)
 	s.mu.Lock()
 	s.setCoreLocked(model.CoreError, msg)
 	timer := s.afterFunc(delay, func() {
@@ -1525,7 +1600,12 @@ func (s *Service) restartAfterCrashLocked(g coreGone) bool {
 	if !s.running() {
 		return true
 	}
-	s.tellRecovered()
+	s.mu.Lock()
+	tun := s.state.runningTUN
+	s.mu.Unlock()
+	if tun || !g.tun { // else it is told what is missing (startedWithoutHelper)
+		s.tellRecovered()
+	}
 	if g.ours {
 		if err := s.setSystemProxyLocked(ctx, true); err != nil {
 			s.Raise(NewNotice(EvProxyLost, i18n.T("系统代理没有重新打开"), i18n.T("应用的流量不再经过 Lanflow。")).Because(err))
@@ -1548,25 +1628,47 @@ func (s *Service) crashedLocked(cause error, msg string, g coreGone) {
 var (
 	helperRecoverEvery  = 5 * time.Second
 	helperRecoverWindow = 10 * time.Minute
+	// helperBackEvery is how often one that refuses is looked for: most often
+	// the system starts it again (launchd at once or after 10 s, Windows after
+	// 5 s).
+	helperBackEvery = time.Second
+	// helperGoneAfter is when the core is started without one that refuses all
+	// the while: it may have been removed (by a Lanflow that has ended since,
+	// say).
+	helperGoneAfter = 20 * time.Second
 )
 
 // awaitHelperLocked handles a core of unknown state that could not be
 // stopped because the helper still does not answer (a starved machine;
 // the helper and the core it runs stall together). It tells the user and
 // keeps asking the helper to stop the core; once that works the core is
-// started again. It gives up when the user starts or stops the core
+// started again, or without the helper when that is gone (helperGoneAfter), or
+// not needed any more. It gives up when the user starts or stops the core
 // meanwhile, or after helperRecoverWindow. opMu must be held.
 func (s *Service) awaitHelperLocked(msg string, cause error, g coreGone) {
 	s.tellHelperSilent(cause, g)
 	deadline := time.Now().Add(helperRecoverWindow)
 	s.goBackground(func() {
+		answered := time.Now() // or was slow to
+		refuses := errors.Is(cause, helper.ErrNotRunning)
 		for {
+			every := helperRecoverEvery
+			if refuses {
+				every = min(every, helperBackEvery)
+			}
 			select {
 			case <-s.rootCtx.Done():
 				return
-			case <-time.After(helperRecoverEvery):
+			case <-time.After(every):
 			}
-			if s.recoverFromSilentHelper(msg, cause, g) {
+			ctx, cancel := s.svcCtx(5 * time.Second)
+			refuses = g.helper && !s.helperThere(ctx)
+			cancel()
+			if !refuses {
+				answered = time.Now()
+			}
+			gone := refuses && (time.Since(answered) > helperGoneAfter || !s.wantsTUN())
+			if s.recoverFromSilentHelper(msg, cause, g, gone) {
 				return
 			}
 			if time.Now().After(deadline) {
@@ -1601,9 +1703,20 @@ func (s *Service) giveUpOnHelper(msg string, cause error, g coreGone) {
 	s.tellConnDown(i18n.T("内核意外退出，重新启动失败。"), cause, g)
 }
 
+// stopLostCore stops a core of unknown state. A helper that refuses to be
+// connected to has stopped nothing, whatever stray.Stop says of it: that is
+// helper.ErrNotRunning.
+func (s *Service) stopLostCore(ctx context.Context, g coreGone) error {
+	err := s.d.stray.Stop(ctx, s.workDir, g.helper)
+	if err == nil && g.helper && !s.helperThere(ctx) {
+		return helper.ErrNotRunning
+	}
+	return err
+}
+
 // recoverFromSilentHelper is one attempt of awaitHelperLocked; true when
-// there is nothing left to try.
-func (s *Service) recoverFromSilentHelper(msg string, cause error, g coreGone) bool {
+// there is nothing left to try. gone says that there is no helper any more.
+func (s *Service) recoverFromSilentHelper(msg string, cause error, g coreGone, gone bool) bool {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	if s.rootCtx.Err() != nil {
@@ -1614,24 +1727,19 @@ func (s *Service) recoverFromSilentHelper(msg string, cause error, g coreGone) b
 		return true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	err := s.d.stray.Stop(ctx, s.workDir, g.helper)
+	err := s.stopLostCore(ctx, g)
 	cancel()
-	if err != nil {
+	if err != nil && !gone {
 		return false
 	}
+	if err != nil {
+		s.helperWent()
+	}
 	s.Settle(UntilHelperAnswers)
-	s.alog.Infof("the helper answers again: stopped the core of unknown state, starting it")
+	s.alog.Infof("starting the core of unknown state again (the helper is gone: %v)", gone)
 	if g.helper {
 		s.noteRootStopped()
 	}
-	now := s.d.now()
-	s.mu.Lock()
-	s.state.lastAutoStart = now
-	if s.state.crashWindowStart.IsZero() {
-		s.state.crashWindowStart = now
-	}
-	s.state.crashAttempts++
-	s.mu.Unlock()
 	if !s.restartAfterCrashLocked(g) {
 		s.crashedLocked(cause, msg, g)
 	}

@@ -73,7 +73,7 @@ type permissionControl struct {
 
 func (p *Page) permissionsTab(c *ui.Context) {
 	e, z := p.e, env.Sizes(c)
-	all := e.API.Permissions()
+	all := e.Permissions()
 	todo, rest := permissionLists(all)
 	ui.Column(c.Key("permissions")).Gap(z.CardGap).OnUnmount(func() { p.perms = permissionsUI{} }).Children(func() {
 		u := &p.perms
@@ -165,7 +165,7 @@ func (u *permissionsUI) focused(c *ui.Context) (row permissionRow, ok bool) {
 func (p *Page) permissionAsker(c *ui.Context, row permissionRow) env.PermissionAsker {
 	u := &p.perms
 	by := env.PermissionAsker{ShowsProblem: func() bool {
-		todo, _ := permissionLists(p.e.API.Permissions())
+		todo, _ := permissionLists(p.e.Permissions())
 		return u.shown && slices.ContainsFunc(todo, func(st app.PermissionStatus) bool { return st.ID == row.id })
 	}}
 	if h := u.handles[row]; h != nil && h.FocusWithin(c) {
@@ -228,6 +228,17 @@ func (p *Page) permissionRow(c *ui.Context, st app.PermissionStatus, todo bool) 
 	}
 	state := env.PermissionState(st)
 	own := !e.Mobile && (st.ID == perm.Helper || st.ID == perm.Certificate) // Lanflow installed it, not the system's switch
+	// One that does not fit is there all the same, to be removed.
+	stale := st.ID == perm.Helper && e.API.Status().HelperReinstall && !n.Waiting && !slices.Contains(st.Ops, perm.RemoveHelper)
+	if stale && n.Button != "" {
+		again := n
+		n.Button = ""
+		e.PermissionRow(c, name, n, func() {
+			u.add(permissionControl{row, env.PermissionButton(c, again), todo, again.Busy})
+			p.permissionMenu(c, permissionRow{st.ID, perm.RemoveHelper}, name, todo)
+		})
+		return
+	}
 	if n.Button != "" || state == "" {
 		u.add(permissionControl{row, e.PermissionRow(c, name, n, nil), todo, n.Busy})
 		return
@@ -245,28 +256,7 @@ func (p *Page) permissionRow(c *ui.Context, st app.PermissionStatus, todo bool) 
 		if st.ID == perm.Keychain || own && !st.State.Given() {
 			return // it has no page in the system settings, and nothing to remove
 		}
-		more := env.Button(c.Key("more"), env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: i18n.T("更多")}).Description(name)
-		u.add(permissionControl{row, more, todo, false})
-		remove := func(op app.PermissionOp) {
-			more.Focus() // which has it back after the question, not the menu that is closing
-			e.RunPermissionOp(op, p.permissionAsker(c, row))
-		}
-		env.Menu(c, more, func(m *ui.Menu) {
-			switch {
-			case own && st.ID == perm.Helper:
-				if env.Item(m, i18n.T("卸载…")).Chosen() {
-					remove(perm.RemoveHelper)
-				}
-			case own:
-				if env.Item(m, i18n.T("移除…")).Chosen() {
-					remove(perm.RemoveCertificate)
-				}
-			default:
-				if env.Item(m, e.OpenSettingsLabel()).Chosen() {
-					e.OpenPermissionSettings(st.ID)
-				}
-			}
-		}, env.MenuOptions{End: true})
+		p.permissionMenu(c, row, name, todo)
 	})
 }
 
@@ -281,6 +271,33 @@ func (p *Page) finishRemoval(n *env.PermissionNote, by env.PermissionAsker) {
 	case len(st.LeftoverRoots) > 0:
 		n.Button, n.Busy, n.OnTap = i18n.T("清理旧证书"), e.PermissionOpNote(perm.CleanCertificates).Busy, e.CleanCertificates
 	}
+}
+
+// permissionMenu is the ⋯ of row, which is about name.
+func (p *Page) permissionMenu(c *ui.Context, row permissionRow, name string, todo bool) {
+	e, u := p.e, &p.perms
+	more := env.Button(c.Key("more"), env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: i18n.T("更多")}).Description(name)
+	u.add(permissionControl{row, more, todo, false})
+	remove := func(op app.PermissionOp) {
+		more.Focus() // which has it back after the question, not the menu that is closing
+		e.RunPermissionOp(op, p.permissionAsker(c, row))
+	}
+	env.Menu(c, more, func(m *ui.Menu) {
+		switch {
+		case row.id == perm.Helper:
+			if env.Item(m, i18n.T("卸载…")).Chosen() {
+				remove(perm.RemoveHelper)
+			}
+		case row.id == perm.Certificate && !e.Mobile:
+			if env.Item(m, i18n.T("移除…")).Chosen() {
+				remove(perm.RemoveCertificate)
+			}
+		default:
+			if env.Item(m, e.OpenSettingsLabel()).Chosen() {
+				e.OpenPermissionSettings(row.id)
+			}
+		}
+	}, env.MenuOptions{End: true})
 }
 
 // permissionWords are the names of the permissions this device may ask for

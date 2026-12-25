@@ -41,15 +41,15 @@ func TestKnownErrorKeepsDetails(t *testing.T) {
 	if !errors.As(err, &e) || e.Code != rpc.CodeApp {
 		t.Fatalf("code lost: %v", err)
 	}
-	if got := rpc.KnownError(&rpc.Error{Code: rpc.CodeApp, Message: "x", Data: &rpc.ErrorData{Kind: "helper-required"}}); !errors.Is(got, app.ErrHelperRequired) {
-		t.Fatalf("helper-required: %v", got)
+	if got := rpc.KnownError(&rpc.Error{Code: rpc.CodeApp, Message: "x", Data: &rpc.ErrorData{Kind: "tun-changing"}}); !errors.Is(got, app.ErrTUNChanging) {
+		t.Fatalf("tun-changing: %v", got)
 	}
 	// 抓包 offers 重试 for this one alone.
 	if got := rpc.KnownError(&rpc.Error{Code: rpc.CodeApp, Message: app.ErrCaptureKeyLocked.Error(), Data: &rpc.ErrorData{Kind: "capture-key-locked"}}); got != app.ErrCaptureKeyLocked {
 		t.Fatalf("%v (%T)", got, got)
 	}
-	if got := rpc.KnownError(&rpc.Error{Code: rpc.CodeApp, Message: app.ErrHelperRequired.Error(), Data: &rpc.ErrorData{Kind: "helper-required"}}); got != app.ErrHelperRequired {
-		t.Fatalf("helper-required not the sentinel itself: %v", got)
+	if got := rpc.KnownError(&rpc.Error{Code: rpc.CodeApp, Message: app.ErrTUNChanging.Error(), Data: &rpc.ErrorData{Kind: "tun-changing"}}); got != app.ErrTUNChanging {
+		t.Fatalf("tun-changing not the sentinel itself: %v", got)
 	}
 }
 

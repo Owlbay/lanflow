@@ -7,11 +7,6 @@ import (
 	"lanflow/internal/platform/perm"
 )
 
-// ErrHelperRequired is returned by SetTUN when the privileged helper is not
-// installed; the UI then offers InstallTUNHelper. Its text follows the
-// language of the moment (i18n.Error).
-var ErrHelperRequired = i18n.Error("TUN 模式需要先安装权限组件")
-
 // ErrTUNChanging is returned by SetTUN while another SetTUN is under way
 // (Status.TUNChanging). The UI shows the switch on its way already and says
 // nothing of it.
@@ -35,12 +30,16 @@ type AuthError struct {
 	Permission Permission
 	State      perm.State
 	Op         PermissionOp
+	title      string // what is wrong, "" for PermissionText's
 }
 
 func (e *AuthError) Error() string {
-	title, _ := PermissionText(e.Permission)
-	if e.Op != "" {
+	title := e.title
+	switch {
+	case e.Op != "":
 		title, _ = PermissionOpText(e.Op)
+	case title == "":
+		title, _ = PermissionText(e.Permission)
 	}
 	return i18n.Tf("需要用户授权：%s", title)
 }

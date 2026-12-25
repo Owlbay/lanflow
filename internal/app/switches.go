@@ -12,7 +12,7 @@ import (
 	"lanflow/internal/controller"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
-	"lanflow/internal/platform/helper"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/platform/sysproxy"
 )
 
@@ -347,21 +347,41 @@ func (s *Service) TUNHelperInstalled() bool {
 	return s.state.helperOK
 }
 
-// SetTUN turns TUN mode on or off. On requires the helper. Once the core
+// SetTUN turns TUN mode on or off. On requires the helper (needHelper). Once the core
 // runs through it, TUN changes reload that core without releasing the
 // proxy listeners; stopping/restarting the core can change its runner.
 // Status().TUNChanging is set from here on, also while it waits for another
 // operation, and until there is an outcome; a second call meanwhile is
 // refused rather than queued.
 func (s *Service) SetTUN(on bool) (err error) {
+	if s.Status().TUNChanging != "" {
+		return ErrTUNChanging
+	}
+	if on {
+		s.awaitHelperCalledOff()
+		// Before the switch moves, and nothing that failed: the user is asked
+		// first. Unless they are at that prompt, for whatever window: a second
+		// one is not to come behind it.
+		if err := s.needHelper(); err != nil {
+			if s.askingFor(perm.Helper) {
+				return ErrTUNChanging
+			}
+			return err
+		}
+	}
+	defer func() { s.logOp("TUN "+onOff(on), err) }()
 	if !s.beginTUNChange(on) {
 		return ErrTUNChanging
 	}
 	defer s.endTUNChange()
-	defer func() { s.logOp("TUN "+onOff(on), err) }()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	defer s.byUser()()
+	if on {
+		s.mu.Lock()
+		s.forgetRestartsLocked()
+		s.mu.Unlock()
+	}
 	return s.setTUNLocked(on)
 }
 
@@ -388,10 +408,16 @@ func (s *Service) endTUNChange() {
 }
 
 func (s *Service) setTUNLocked(on bool) error {
-	if on && !s.refreshHelper() {
-		return ErrHelperRequired
-	}
 	if on {
+		if err := s.needHelper(); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		is := s.state.settings.TUN && s.state.runningTUN && s.state.st.Core == model.CoreRunning
+		s.mu.Unlock()
+		if is && s.d.mgr.Running() {
+			return nil // it came back with the helper (helperGiven)
+		}
 		if err := s.checkOtherTUN(); err != nil {
 			return err
 		}
@@ -433,7 +459,7 @@ func (s *Service) applyTUNLocked() error {
 	want := s.state.settings.TUN
 	wasTUN := s.state.runningTUN
 	s.mu.Unlock()
-	if !canReload || !s.d.mgr.Running() {
+	if !canReload || !s.d.mgr.Running() || s.goesWithHelper() || s.helperLost() {
 		return s.restartLocked()
 	}
 	p, err := s.prepare(composeArgs{})
@@ -465,61 +491,11 @@ func (s *Service) applyTUNLocked() error {
 	})
 }
 
-// InstallTUNHelper installs the privileged helper (administrator prompt).
-func (s *Service) InstallTUNHelper() (err error) {
-	defer func() { s.logOp("install helper", err) }()
-	s.mu.Lock()
-	bin := s.state.coreBin
-	s.mu.Unlock()
-	if bin == "" {
-		return errors.New(i18n.T("未找到 Mihomo 内核，无法安装权限组件。请先在设置 › 内核中选择内核文件。"))
-	}
-	ctx, cancel := s.svcCtx(2 * time.Minute)
-	defer cancel()
-	err = s.d.helper.Install(ctx, helper.InstallOptions{HelperBin: s.opt.helperBinary(), CoreBin: bin, DataDir: s.opt.DataDir})
-	s.refreshHelper()
-	if errors.Is(err, helper.ErrCanceled) {
-		return err // nothing failed
-	}
-	if err != nil {
-		return fmt.Errorf(i18n.T("安装权限组件失败：%v"), err)
-	}
-	return nil
-}
+// InstallTUNHelper implements API.InstallTUNHelper.
+func (s *Service) InstallTUNHelper() error { return s.needHelper() }
 
-// UninstallTUNHelper removes the helper; TUN is turned off first when active.
-func (s *Service) UninstallTUNHelper() (err error) {
-	defer func() { s.logOp("uninstall helper", err) }()
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-	defer s.byUser()()
-	s.mu.Lock()
-	tunOn := s.state.settings.TUN
-	s.mu.Unlock()
-	if tunOn {
-		if err := s.setTUNLocked(false); err != nil {
-			return err
-		}
-	}
-	s.mu.Lock()
-	helperRunning := s.state.tunRunner && s.state.st.Core == model.CoreRunning
-	s.mu.Unlock()
-	if helperRunning {
-		// TUN off now keeps the helper core alive. Move the proxy to an
-		// ordinary process before removing the service that owns it.
-		if err := s.restartLocked(); err != nil {
-			return err
-		}
-	}
-	ctx, cancel := s.svcCtx(2 * time.Minute)
-	defer cancel()
-	err = s.d.helper.Uninstall(ctx)
-	s.refreshHelper()
-	if err != nil {
-		return fmt.Errorf(i18n.T("卸载权限组件失败：%v"), err)
-	}
-	return nil
-}
+// UninstallTUNHelper implements API.UninstallTUNHelper.
+func (s *Service) UninstallTUNHelper() error { return s.needOp(perm.RemoveHelper) }
 
 // ---- mode ----
 

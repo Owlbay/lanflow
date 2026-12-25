@@ -1,13 +1,16 @@
 package view
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
@@ -102,6 +105,9 @@ var settingsSnapshots = append([]snapshot{
 		clickScrolled(t, tt, i18n.T("配置…"))
 	}},
 	{name: "dialog-bypass", page: env.Settings, desktop: true, arg: "proxy", prep: clickOnly("编辑…")},
+	{name: "settings-tun-reinstall", page: env.Settings, desktop: true, arg: "tun", prep: helperStale},
+	{name: "settings-permissions-reinstall", page: env.Settings, desktop: true, arg: env.OpenPermissions, prep: helperStale},
+	{name: "settings-tun-waiting", page: env.Settings, desktop: true, arg: "tun", prep: helperPrompt(false)},
 	{name: "dialog-tun-helper", page: env.Settings, desktop: true, arg: "tun", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		clickSwitch(t, tt, i18n.T("TUN 模式（增强模式）"))
 	}},
@@ -138,3 +144,34 @@ var settingsSnapshots = append([]snapshot{
 		}
 	}},
 }, slices.Concat(permissionSnapshots, wifiSnapshots)...)
+
+// helperStale is TUN off until its helper is installed anew.
+func helperStale(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+	if err := app.EditSettings(api, func(set *model.Settings) { set.TUN = true }); err != nil {
+		t.Fatal(err)
+	}
+	api.SetHelperStale()
+	tt.Frame()
+}
+
+// helperPrompt is TUN being turned on for the first time, with the system's
+// prompt on the screen, or after that went wrong.
+func helperPrompt(failed bool) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
+	return func(_ *testing.T, f *fake.Fake, s *Shell, tt *ui.Tester) {
+		api := envtest.PermsOver(f)
+		api.SetPermission(perm.Helper, perm.NotAsked, false)
+		api.Answer = func(app.Permission, app.PermissionOp) error { return errors.New("exit status 1") }
+		s.env.API, s.env.ConfirmOnce = api, nil
+		s.env.Confirm = func(_, _, _ string, _ bool, onOK func()) { onOK() }
+		jobs := 0
+		s.env.RunThen = func(job func() error, done func(error)) {
+			if jobs++; jobs == 2 && !failed {
+				api.SetWaiting(perm.Helper, true)
+				return
+			}
+			done(job())
+		}
+		env.SetTUN(s.env, true, func(error) {})
+		tt.Frame()
+	}
+}

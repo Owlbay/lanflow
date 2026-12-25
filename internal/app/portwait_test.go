@@ -74,9 +74,7 @@ func TestWaitPortRelease(t *testing.T) {
 func tunHandoffHarness(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t, nil)
-	if err := h.s.InstallTUNHelper(); err != nil {
-		t.Fatal(err)
-	}
+	installHelper(t, h)
 	if err := h.s.SetTUN(true); err != nil {
 		t.Fatal(err)
 	}

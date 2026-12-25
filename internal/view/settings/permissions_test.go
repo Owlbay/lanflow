@@ -193,6 +193,51 @@ func TestPermissionsTakenBack(t *testing.T) {
 	}
 }
 
+// A helper that does not fit: while TUN is missed for it, it is something to
+// do; else it is installed as far as anybody is concerned. It can be removed
+// either way.
+func TestPermissionsStaleHelper(t *testing.T) {
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet} { // a phone has no helper
+		for _, tun := range []bool{true, false} {
+			api, r, _, tt := permPage(t, form)
+			set := api.Settings()
+			set.TUN = tun
+			if err := api.SaveSettings(set); err != nil {
+				t.Fatal(err)
+			}
+			api.SetHelperStale()
+			tt.Frame()
+			api.Calls()
+			if !tt.HasText("权限组件") || tt.HasText("已安装") == tun {
+				t.Fatalf("form %d, TUN %v: %q", form, tun, tt.Texts())
+			}
+			_, again := tt.AccessByRole(ui.RoleButton, "重新安装…")
+			if again != tun {
+				t.Errorf("form %d, TUN %v: 重新安装…: %v", form, tun, again)
+			}
+			if tun {
+				clickRole(t, tt, ui.RoleButton, "重新安装…")
+				tt.Frame()
+				if got := api.Calls(); !slices.Equal(got, []string{"request helper"}) || !slices.Equal(r.confirms, []string{"重新安装权限组件"}) || !api.Status().TUN {
+					t.Errorf("form %d: %q after %q", form, got, r.confirms)
+				}
+				api.SetHelperStale()
+				tt.Frame()
+			}
+			clickRole(t, tt, ui.RoleMenuButton, "更多")
+			tt.Frame()
+			if err := tt.ChooseMenuItem("卸载…"); err != nil {
+				t.Fatalf("form %d, TUN %v: %v", form, tun, err)
+			}
+			tt.Frame()
+			tt.Frame()
+			if got := api.Calls(); !slices.Equal(got, []string{"op remove-helper"}) || tt.HasText("权限组件") {
+				t.Errorf("form %d, TUN %v: %q, then %q", form, tun, got, tt.Texts())
+			}
+		}
+	}
+}
+
 // What was left out in the background has a button that does it, whatever
 // came of what follows it is said, and while the prompt is up a click calls it
 // off.

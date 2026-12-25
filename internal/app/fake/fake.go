@@ -894,6 +894,14 @@ func (f *Fake) SetSystemProxy(on bool) error {
 func (f *Fake) SetTUN(on bool) error {
 	f.mu.Lock()
 	changing := f.st.TUNChanging != ""
+	if on && !changing && (!f.helper || f.st.HelperReinstall) {
+		defer f.mu.Unlock()
+		st := f.perms[perm.Helper].State
+		if st == "" || st.Given() {
+			st = perm.NotAsked
+		}
+		return &app.AuthError{Permission: perm.Helper, State: st}
+	}
 	if !changing {
 		f.st.TUNChanging = "off"
 		if on {
@@ -911,18 +919,35 @@ func (f *Fake) SetTUN(on bool) error {
 		f.mu.Unlock()
 		f.emit(app.TopicStatus)
 	}()
-	if on && !f.TUNHelperInstalled() {
-		return app.ErrHelperRequired
-	}
 	return f.do(func() error { f.st.TUN = on; f.set.TUN = on; return nil }, app.TopicSettings)
 }
 func (f *Fake) TUNHelperInstalled() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.helper }
-func (f *Fake) InstallTUNHelper() error {
-	return f.do(func() error { f.helper, f.st.TUNAvailable = true, true; return nil })
-}
+
+// InstallTUNHelper has the helper there, as if the user had agreed before.
+func (f *Fake) InstallTUNHelper() error { return f.do(func() error { f.installLocked(); return nil }) }
+
+// UninstallTUNHelper takes it away the same way.
 func (f *Fake) UninstallTUNHelper() error {
-	return f.do(func() error { f.helper, f.st.TUNAvailable, f.st.TUN = false, false, false; return nil })
+	return f.do(func() error { f.uninstallLocked(); return nil }, app.TopicSettings)
 }
+
+// SetHelperStale has the helper not fit any more, as after an update, which
+// ends TUN.
+func (f *Fake) SetHelperStale() {
+	f.mu.Lock()
+	f.helper, f.st.TUNAvailable, f.st.HelperReinstall, f.st.TUN = false, false, true, false
+	f.mu.Unlock()
+	f.emit(app.TopicStatus, app.TopicPerms)
+}
+
+func (f *Fake) installLocked() {
+	f.helper, f.st.TUNAvailable, f.st.HelperReinstall = true, true, false
+}
+
+func (f *Fake) uninstallLocked() {
+	f.helper, f.st.TUNAvailable, f.st.HelperReinstall, f.st.TUN, f.set.TUN = false, false, false, false, false
+}
+
 func (f *Fake) SetMode(m model.Mode) error {
 	return f.do(func() error { f.st.Mode, f.set.Mode = m, m; return nil }, app.TopicExits, app.TopicProxies)
 }

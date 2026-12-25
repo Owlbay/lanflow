@@ -241,27 +241,10 @@ func TestTUNHelperFlow(t *testing.T) {
 	}
 }
 
-// tunAPI is a Fake with another version's helper installed while reinstall is
-// true, whose SetTUN fails with err.
+// tunAPI is a Fake whose SetTUN fails with err.
 type tunAPI struct {
 	*fake.Fake
-	reinstall bool
-	err       error
-}
-
-func (a *tunAPI) Status() model.Status {
-	st := a.Fake.Status()
-	if a.reinstall {
-		st.HelperReinstall, st.TUNAvailable = true, false
-	}
-	return st
-}
-
-func (a *tunAPI) TUNHelperInstalled() bool { return !a.reinstall && a.Fake.TUNHelperInstalled() }
-
-func (a *tunAPI) InstallTUNHelper() error {
-	a.reinstall = false
-	return a.Fake.InstallTUNHelper()
+	err error
 }
 
 func (a *tunAPI) SetTUN(on bool) error {
@@ -355,50 +338,63 @@ func TestTUNOnItsWay(t *testing.T) {
 	}
 }
 
-// TestTUNInstallOnItsWay: while it is asked whether to install the helper the
-// switch stays off, and a refusal leaves it so.
+// TestTUNInstallOnItsWay: a no to the installation leaves the switch off and
+// says nothing; a yes has it on its way until TUN runs.
 func TestTUNInstallOnItsWay(t *testing.T) {
+	const label = "TUN 模式（增强模式）"
 	api := &tunAPI{Fake: fake.NewInstant()}
-	r, tt, started, finish := newTUN(t, api)
+	r, tt, _, finish := newTUN(t, api)
+	if !tt.HasText("首次开启需安装权限组件") {
+		t.Fatalf("nothing about the helper: %q", tt.Texts())
+	}
 	r.confirmAccept = false
-	clickRole(t, tt, ui.RoleSwitch, "TUN 模式（增强模式）")
-	if len(r.confirms) != 1 || *started != 0 || tt.HasText("正在开启…") {
-		t.Fatalf("refused: confirms %q, %d jobs: %q", r.confirms, *started, tt.Texts())
+	clickRole(t, tt, ui.RoleSwitch, label)
+	finish() // which finds the helper missing
+	if !slices.Equal(r.confirms, []string{"安装权限组件"}) || tt.HasText("正在开启…") || api.Status().TUN || len(r.toasts) != 0 {
+		t.Fatalf("refused: confirms %q, toasts %q: %q", r.confirms, r.toasts, tt.Texts())
 	}
 	r.confirmAccept = true
-	clickRole(t, tt, ui.RoleSwitch, "TUN 模式（增强模式）")
-	if *started != 1 || !tt.HasText("正在开启…") {
-		t.Fatalf("installing: %d jobs: %q", *started, tt.Texts())
+	clickRole(t, tt, ui.RoleSwitch, label)
+	for range 3 { // finds it missing, installs it, and turns TUN on
+		if !tt.HasText("正在开启…") || api.Status().TUN {
+			t.Fatalf("on its way: TUN %v: %q", api.Status().TUN, tt.Texts())
+		}
+		finish()
 	}
-	finish()
-	if !api.Status().TUN || tt.HasText("正在开启…") {
-		t.Fatalf("installed: TUN %v: %q", api.Status().TUN, tt.Texts())
+	if !api.Status().TUN || tt.HasText("正在开启…") || !tt.HasText("接管所有应用的流量") || len(r.confirms) != 2 || len(r.toasts) != 0 {
+		t.Fatalf("installed: TUN %v, confirms %q, toasts %q: %q", api.Status().TUN, r.confirms, r.toasts, tt.Texts())
 	}
 }
 
-// TestTUNReinstallOnItsWay: 重新安装… runs once. The switch is on its way
-// with it only where TUN is turned on again.
+// TestTUNReinstallOnItsWay: 重新安装… runs once, however often it is clicked,
+// and brings TUN back. With TUN off there is no banner.
 func TestTUNReinstallOnItsWay(t *testing.T) {
-	for _, wanted := range []bool{false, true} {
-		api := &tunAPI{Fake: fake.NewInstant(), reinstall: true}
-		set := api.Settings()
-		set.TUN = wanted
-		if err := api.SaveSettings(set); err != nil {
-			t.Fatal(err)
-		}
-		r, tt, started, finish := newTUN(t, api)
-		for range 2 {
-			clickRole(t, tt, ui.RoleButton, "重新安装…")
-		}
-		clickRole(t, tt, ui.RoleSwitch, "TUN 模式（增强模式）")
-		if len(r.confirms) != 1 || *started != 1 || tt.HasText("正在开启…") != wanted {
-			t.Fatalf("wanted %v: confirms %q, %d jobs: %q", wanted, r.confirms, *started, tt.Texts())
-		}
+	api := &tunAPI{Fake: fake.NewInstant()}
+	api.Fake.SetHelperStale()
+	r, tt, started, finish := newTUN(t, api)
+	if tt.HasText("重新安装…") || !tt.HasText("需要重新安装权限组件") {
+		t.Fatalf("TUN off: %q", tt.Texts())
+	}
+	set := api.Settings()
+	set.TUN = true
+	if err := api.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(time.Second) // the banner opens
+	for range 2 {
+		clickRole(t, tt, ui.RoleButton, "重新安装…")
+	}
+	clickRole(t, tt, ui.RoleSwitch, "TUN 模式（增强模式）")
+	if *started != 1 || !tt.HasText("正在开启…") {
+		t.Fatalf("%d jobs: %q", *started, tt.Texts())
+	}
+	for range 3 {
 		finish()
-		tt.Advance(time.Second) // the banner closes
-		if api.Status().TUN != wanted || tt.HasText("重新安装…") || tt.HasText("正在开启…") || len(r.toasts) != 0 {
-			t.Fatalf("wanted %v: TUN %v, toasts %q: %q", wanted, api.Status().TUN, r.toasts, tt.Texts())
-		}
+	}
+	tt.Advance(time.Second) // the banner closes
+	if !slices.Equal(r.confirms, []string{"重新安装权限组件"}) || !api.Status().TUN || tt.HasText("重新安装…") || tt.HasText("正在开启…") || len(r.toasts) != 0 {
+		t.Fatalf("confirms %q, TUN %v, toasts %q: %q", r.confirms, api.Status().TUN, r.toasts, tt.Texts())
 	}
 }
 

@@ -297,7 +297,7 @@ var settledCases = map[EventID]func(t *testing.T){
 			if off {
 				must(t, h.s.SetTUN(false))
 			} else {
-				must(t, h.s.InstallTUNHelper())
+				installHelper(t, h)
 			}
 			withdrawn(t, h, EvHelperReinstall)
 		}

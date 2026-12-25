@@ -243,7 +243,7 @@ type Error struct {
 
 // ErrorData names well-known errors so the client can map them back.
 type ErrorData struct {
-	Kind string `json:"kind,omitempty"` // e.g. "helper-required"
+	Kind string `json:"kind,omitempty"` // e.g. "tun-changing"
 	// Reason is what the error comes down to, in a sentence of the user's
 	// language (app.Reason), when it is of a kind known there.
 	Reason string `json:"reason,omitempty"`

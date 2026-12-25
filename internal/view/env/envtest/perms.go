@@ -20,6 +20,7 @@ type Perms struct {
 	mu      sync.Mutex
 	calls   []string
 	waiting map[app.Permission]bool
+	agreed  bool
 	changed []func(app.Topic)
 }
 
@@ -57,6 +58,13 @@ func (p *Perms) SetWaiting(id app.Permission, on bool) {
 	}
 }
 
+// SetAgreed has the user known to have agreed to what is waited for, or not.
+func (p *Perms) SetAgreed(on bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.agreed = on
+}
+
 // OnChange implements app.API.
 func (p *Perms) OnChange(fn func(app.Topic)) func() {
 	p.mu.Lock()
@@ -72,6 +80,7 @@ func (p *Perms) Permissions() []app.PermissionStatus {
 	defer p.mu.Unlock()
 	for i := range out {
 		out[i].Waiting = p.waiting[out[i].ID]
+		out[i].Agreed = out[i].Waiting && p.agreed
 	}
 	return out
 }

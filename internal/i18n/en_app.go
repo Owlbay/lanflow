@@ -100,7 +100,6 @@ func init() {
 			"生成诊断信息失败：%v": "Couldn't create the diagnostics: %v",
 
 			// internal/app/errors.go
-			"TUN 模式需要先安装权限组件":  "TUN Mode needs the helper installed first",
 			"TUN 模式正在切换，请稍后再试": "TUN Mode is being switched. Try again in a moment",
 			"测速已停止":            "The latency test was stopped",
 
@@ -461,7 +460,7 @@ func init() {
 			"检测到其他代理软件的 TUN（%s）正在接管网络。两个 TUN 同时开启会互相冲突，请先在那款软件中关闭 TUN 模式，再开启 Lanflow 的 TUN": "Another proxy client's TUN (%s) is handling the network. Two TUNs conflict; turn off TUN Mode in that app first, then turn on Lanflow's",
 			"切换 TUN 模式失败：%v": "Failed to switch TUN mode: %v",
 			"未找到 Mihomo 内核，无法安装权限组件。请先在设置 › 内核中选择内核文件。": "Mihomo core not found, so the helper cannot be installed. Choose a core file in Settings › Core first.",
-			"安装权限组件失败：%v": "Failed to install the helper: %v",
+			"安装没有完成：%v":   "Installation didn't finish: %v",
 			"卸载权限组件失败：%v": "Failed to uninstall the helper: %v",
 			"未知的模式「%s」":   "Unknown mode “%s”",
 			"切换模式失败：%v":   "Failed to switch modes: %v",

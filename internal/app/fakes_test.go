@@ -625,6 +625,7 @@ type fakeHelper struct {
 	installed  bool
 	installs   []helper.InstallOptions // every Install call (coredl tests)
 	installErr error
+	removeErr  error
 	checkErr   error  // when set, Check returns it (version mismatch tests)
 	slow       int    // Check times out this many more times
 	bundled    string // last SetBundled path
@@ -638,6 +639,12 @@ func (h *fakeHelper) CheckCore(_ context.Context, bin string) error {
 		return helper.ErrCoreMismatch
 	}
 	return nil
+}
+
+func (h *fakeHelper) refuses() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return !h.installed && h.slow == 0 && h.checkErr == nil
 }
 
 func (h *fakeHelper) Check(context.Context) error {
@@ -678,8 +685,11 @@ func (h *fakeHelper) Install(_ context.Context, o helper.InstallOptions) error {
 }
 func (h *fakeHelper) Uninstall(context.Context) error {
 	h.mu.Lock()
-	h.installed = false
-	h.mu.Unlock()
+	defer h.mu.Unlock()
+	if h.removeErr != nil {
+		return h.removeErr
+	}
+	h.installed, h.checkErr = false, nil
 	return nil
 }
 
@@ -1160,6 +1170,7 @@ type fakeStray struct {
 	stops   int
 	fail    int // this many Stops fail first: the helper is silent
 	stopTUN bool
+	helper  *fakeHelper // one that refuses to be connected to stops nothing, and Stop says nothing of it
 }
 
 func (f *fakeStray) Find(context.Context, string) (bool, bool) {
@@ -1177,6 +1188,9 @@ func (f *fakeStray) Stop(_ context.Context, _ string, tun bool) error {
 		f.fail--
 		return errors.New("无法连接权限组件（context deadline exceeded）")
 	}
+	if tun && f.helper != nil && f.helper.refuses() {
+		return nil // as realStray does
+	}
 	f.found = false
 	return nil
 }
@@ -1193,6 +1207,7 @@ func newHarness(t testingT, prepare func(h *harness)) *harness {
 	_ = h.store.SetContent(sub.ID, []byte("proxies: []\n"))
 	_ = h.store.SetCurrent(sub.ID)
 	h.ctrl.proxies = sampleProxies()
+	h.stray.helper = h.helper
 	if prepare != nil {
 		prepare(h)
 	}

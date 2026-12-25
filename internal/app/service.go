@@ -171,6 +171,22 @@ type Service struct {
 	drainPoll         time.Duration
 	drainCloseTimeout time.Duration
 	probeRoundGap     time.Duration // between two rounds of ProbeStability
+
+	// helperChanging: the helper is being installed or removed, which ends a
+	// core it runs (helperperm.go).
+	helperChanging atomic.Bool
+	// helperMissed: the core was started without TUN for lack of the helper
+	// while that was being changed. helperAwaited counts the waits for it to
+	// be back; the latest goes on.
+	helperMissed  atomic.Bool
+	helperAwaited atomic.Int64
+	// helperChangeEnds is that constant; tests shorten it.
+	helperChangeEnds time.Duration
+	// portOursUntil (Unix ns): until then a listener on the proxy port may be
+	// the core that ends with its helper (helperWent). Tests shorten
+	// helperCoreEnds.
+	portOursUntil  atomic.Int64
+	helperCoreEnds time.Duration
 }
 
 // state is everything the reads return. Every slice/map handed out is copied.
@@ -269,10 +285,14 @@ type state struct {
 	leftoverUnread   bool                         // whether the system proxy a previous run set is still there could not be read yet (leftoverProxy)
 	weSetProxy       bool                         // Lanflow pointed the system proxy at itself
 	tunRunner        bool                         // the manager currently uses the helper runner
+	oldHelperCore    bool                         // the core is of the helper that is being installed over (goesWithHelper)
+	helperInstalled  bool                         // the user has just installed the helper: what follows is not counted as a restart of our own
 	rootStoppedAt    time.Time                    // when a helper-run (root) core last went away; see portwait.go
 	stray            *strayRun                    // a core of the previous run found at start (takeover.go)
 	helperOK         bool                         // helper.Check passed at last check
 	helperStale      bool                         // last Check: installed helper of another version/protocol
+	helperWhy        string                       // what does not fit about the one that is helperStale
+	helperTold       bool                         // that TUN is off for it is told (tellHelperStale)
 	helperSlow       bool                         // last Check timed out: the helper may be there but slow to answer
 	runningTUN       bool                         // the running config has TUN enabled
 	coexist          atrust.Info                  // aTrust found beside Lanflow (coexist.go)
@@ -437,6 +457,7 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 		refreshWake: make(chan struct{}, 1),
 		watchWake:   make(chan struct{}, 1),
 	}
+	s.addHelper()
 	s.pauses = ipquality.NewPauses(func() time.Time { return s.d.now() })
 	s.registry = ipregistry.New(ipregistry.Options{
 		Dir:    filepath.Join(o.CacheDir, ipIntelDir),
@@ -772,6 +793,10 @@ func (s *Service) refreshHelperAtStart() {
 	}
 }
 
+// isSlow reports whether err, of a check of the helper, is that it did not
+// answer in time.
+func isSlow(err error) bool { return errors.Is(err, context.DeadlineExceeded) || isTimeout(err) }
+
 // isTimeout reports whether err is a network timeout.
 func isTimeout(err error) bool {
 	var ne net.Error
@@ -781,8 +806,7 @@ func isTimeout(err error) bool {
 // refreshHelper re-checks whether the privileged helper is installed, of
 // this app's version and with the core in use. A helper left over from
 // another release, or from before the core was updated, counts as not
-// installed (TUN needs a reinstall); the first time that is seen the user is
-// told so.
+// installed (TUN needs a reinstall, tellHelperStale).
 func (s *Service) refreshHelper() bool {
 	s.mu.Lock()
 	bin := s.state.coreBin
@@ -796,8 +820,7 @@ func (s *Service) refreshHelperFor(bin string) bool {
 	s.mu.Lock()
 	// A core that the helper runs goes on: what replaced its file matters at
 	// the next start, which checks it.
-	runs := s.state.tunRunner && s.state.st.Core == model.CoreRunning ||
-		s.state.stray != nil && s.state.stray.tun // about to be taken over
+	runs := s.helperCoreUpLocked()
 	s.mu.Unlock()
 	ctx, cancel := s.svcCtx(5 * time.Second)
 	err := s.d.helper.Check(ctx)
@@ -808,44 +831,42 @@ func (s *Service) refreshHelperFor(bin string) bool {
 	return s.noteHelper(err)
 }
 
-// helperTakes reports whether the helper, which answered before, starts bin.
-// It would not after an update of the app replaced the core: the start then
-// goes on without TUN and the user is asked to reinstall the helper.
+// helperTakes asks the helper anew whether it starts bin. It would not after an
+// update of the app replaced the core, nor once it is removed: the start then
+// goes on without TUN. A slow one counts as before: the start waits for it.
 func (s *Service) helperTakes(ctx context.Context, bin string) bool {
 	cctx, cancel := s.ctrlCtx(ctx, 5*time.Second)
-	err := s.d.helper.CheckCore(cctx, bin)
-	cancel()
-	return err == nil || s.noteHelper(err)
+	defer cancel()
+	err := s.d.helper.Check(cctx)
+	if err == nil {
+		err = s.d.helper.CheckCore(cctx, bin)
+	}
+	if ctx.Err() != nil || isSlow(err) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.state.helperSlow = s.state.helperSlow || ctx.Err() == nil
+		return s.state.helperOK
+	}
+	return s.noteHelper(err)
 }
 
 // noteHelper records the outcome of a check of the helper.
 func (s *Service) noteHelper(err error) bool {
 	ok := err == nil
-	slow := errors.Is(err, context.DeadlineExceeded) || isTimeout(err)
 	stale := errors.Is(err, helper.ErrVersionMismatch) || errors.Is(err, helper.ErrProtocolMismatch) || errors.Is(err, helper.ErrCoreMismatch)
 	s.mu.Lock()
 	changed := s.state.helperOK != ok || s.state.helperStale != stale
-	becameStale := stale && !s.state.helperStale
 	s.state.helperOK = ok
 	s.state.helperStale = stale
-	s.state.helperSlow = slow
+	s.state.helperSlow = isSlow(err)
 	s.state.st.TUNAvailable = ok
 	s.state.st.HelperReinstall = stale
-	tun := s.state.settings.TUN
+	if stale {
+		s.state.helperWhy = helperStaleText(err)
+	}
 	s.mu.Unlock()
-	switch {
-	case becameStale && tun:
-		// Traffic goes unhandled until then, window or not.
-		n := NewNotice(EvHelperReinstall, i18n.T("TUN 模式未开启"), i18n.T("Lanflow 或内核更换版本后，要重装组件才能用 TUN 模式。需要管理员密码。"))
-		n.Raw = helperStaleText(err)
-		s.Raise(n)
-	case becameStale:
-		// Nothing is missing yet: only said, and not at all once the helper
-		// is installed along with turning TUN on (permission-on-use/T06).
-		n := NewNotice(EvHelperReinstall, i18n.T("需要重新安装权限组件"), helperStaleText(err))
-		n.System, n.Record = false, RecordNone
-		s.Raise(n)
-	case ok:
+	s.tellHelperStale()
+	if ok {
 		s.Settle(UntilHelperFits)
 	}
 	if ok || stale {
@@ -855,6 +876,31 @@ func (s *Service) noteHelper(err error) bool {
 		s.em.emit(TopicStatus)
 	}
 	return ok
+}
+
+// tellHelperStale tells the user, once, that TUN is set to be on and is not,
+// until the helper is installed anew. With TUN off nothing is missing: it is
+// installed along with turning TUN on. Nor is it while TUN goes on with the
+// helper of before an update (takeover.go).
+func (s *Service) tellHelperStale() {
+	s.mu.Lock()
+	up := s.state.runningTUN && s.state.st.Core == model.CoreRunning || s.state.stray != nil && s.state.stray.tun
+	missing := s.state.helperStale && s.state.settings.TUN && !up
+	tell := missing && !s.state.helperTold
+	s.state.helperTold = missing
+	why := s.state.helperWhy
+	s.mu.Unlock()
+	if tell {
+		n := NewNotice(EvHelperReinstall, i18n.T("TUN 模式未开启"), i18n.T("Lanflow 或内核更换版本后，要重装组件才能用 TUN 模式。需要管理员密码。"))
+		n.Raw = why
+		s.Raise(n)
+	}
+}
+
+// helperCoreUpLocked reports whether the helper runs the core, or one of
+// before that is about to be taken over; mu must be held.
+func (s *Service) helperCoreUpLocked() bool {
+	return s.state.tunRunner && s.state.st.Core == model.CoreRunning || s.state.stray != nil && s.state.stray.tun
 }
 
 // helperStaleText explains why the helper needs a reinstall.

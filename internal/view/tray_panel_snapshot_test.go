@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -28,16 +29,15 @@ import (
 // trayAPI is the fake in whatever state a test of the panel wants it.
 type trayAPI struct {
 	*envtest.Perms
-	edit      func(st *model.Status)        // what the status is besides; nil for nothing
-	proxies   func(px *model.ProxySnapshot) // and the groups
-	noSubs    bool
-	subs      int // how many subscriptions; 0 for the fake's
-	download  model.CoreDownload
-	port      int           // SuggestPort; 0 for an error
-	portWait  chan struct{} // which it waits for; nil for nothing
-	reinstall atomic.Bool   // Status.HelperReinstall, until the helper is installed
-	install   func() error  // how installing it ends; nil: well
-	installs  atomic.Int32
+	edit     func(st *model.Status)        // what the status is besides; nil for nothing
+	proxies  func(px *model.ProxySnapshot) // and the groups
+	noSubs   bool
+	subs     int // how many subscriptions; 0 for the fake's
+	download model.CoreDownload
+	port     int           // SuggestPort; 0 for an error
+	portWait chan struct{} // which it waits for; nil for nothing
+	install  func() error  // how installing it ends; nil: well
+	installs atomic.Int32
 }
 
 func newTrayAPI(t *testing.T) *trayAPI {
@@ -51,7 +51,6 @@ func newTrayAPI(t *testing.T) *trayAPI {
 
 func (a *trayAPI) Status() model.Status {
 	st := a.Perms.Status()
-	st.HelperReinstall = a.reinstall.Load()
 	if a.edit != nil {
 		a.edit(&st)
 	}
@@ -93,15 +92,16 @@ func (a *trayAPI) SuggestPort() (int, error) {
 	return a.port, nil
 }
 
-func (a *trayAPI) InstallTUNHelper() error {
-	a.installs.Add(1)
+func (a *trayAPI) RequestPermissions(ids []app.Permission) error {
+	if slices.Contains(ids, perm.Helper) {
+		a.installs.Add(1)
+	}
 	if a.install != nil {
 		if err := a.install(); err != nil {
 			return err
 		}
 	}
-	a.reinstall.Store(false)
-	return a.Perms.InstallTUNHelper()
+	return a.Perms.RequestPermissions(ids)
 }
 
 // traySnap is a state of the panel to look at.
@@ -188,8 +188,8 @@ var traySnaps = []traySnap{
 	}},
 	{name: "no-subscription", set: trayNoSubscription},
 	{name: "tun-install", prep: trayTaps("TUN 模式")},
-	{name: "tun-reinstall", set: func(_ *testing.T, a *trayAPI) { a.reinstall.Store(true) }, prep: trayTaps("TUN 模式")},
-	{name: "tun-outdated", set: func(_ *testing.T, a *trayAPI) { a.reinstall.Store(true) }},
+	{name: "tun-reinstall", set: func(_ *testing.T, a *trayAPI) { a.SetHelperStale() }, prep: trayTaps("TUN 模式")},
+	{name: "tun-outdated", set: func(_ *testing.T, a *trayAPI) { a.SetHelperStale() }},
 	{name: "tun-waiting", set: func(_ *testing.T, a *trayAPI) {
 		a.SetPermission(perm.Helper, perm.NotAsked, false)
 		a.SetWaiting(perm.Helper, true)

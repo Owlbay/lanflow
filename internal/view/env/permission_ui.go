@@ -49,7 +49,8 @@ type PermissionNote struct {
 	// needs it is disabled.
 	Restricted bool
 	// Waiting: the system's prompt is on the screen, or next; OnTap calls it
-	// off then. Busy: that, or what follows the answer is under way.
+	// off then, and is nil once the user is known to have agreed. Busy: that,
+	// or what follows the answer is under way.
 	Waiting, Busy bool
 	// Button is the label of the button; "" for none.
 	Button string
@@ -106,12 +107,14 @@ func (e *Env) permissionNote(u PermissionUse, st app.PermissionStatus) Permissio
 	}
 	if st.Problem != "" {
 		n.Tone, n.Text = PermissionBad, st.Problem
+	} else if st.ID == perm.Helper && !st.State.Given() && st.State != perm.Unknown && e.permissions.failed[key] {
+		n.Tone, n.Text = PermissionBad, i18n.T("安装没有完成") // why was notified
 	}
 	if st.Waiting && !e.awaitsOp(st) {
-		if n.Button == "" { // of an operation that has no line of its own
+		if n.Button == "" && !st.Agreed { // of an operation that has no line of its own
 			n.Button = i18n.T("取消")
 		}
-		e.waiting(&n, st.ID)
+		e.waiting(&n, st)
 	}
 	return n
 }
@@ -134,7 +137,7 @@ func (e *Env) PermissionOpNote(op app.PermissionOp) PermissionNote {
 		n.Button = i18n.T("继续|授权")
 	}
 	if st, _ := e.permission(key.id); n.Busy && st.Waiting {
-		e.waiting(&n, key.id)
+		e.waiting(&n, st)
 	}
 	return n
 }
@@ -150,12 +153,15 @@ func (e *Env) awaitsOp(st app.PermissionStatus) bool {
 	return false
 }
 
-func (e *Env) waiting(n *PermissionNote, id app.Permission) {
+func (e *Env) waiting(n *PermissionNote, st app.PermissionStatus) {
 	n.Text, n.Tone, n.Waiting, n.Busy = i18n.T("等待系统授权…"), PermissionMuted, true, true
-	if id == perm.VPN {
+	if st.ID == perm.VPN {
 		n.Text = i18n.T("等待你允许 VPN")
 	}
-	n.OnTap = func() { e.CancelPermission(id) }
+	n.OnTap = func() { e.CancelPermission(st.ID) }
+	if st.Agreed {
+		n.Text, n.OnTap = i18n.T("正在处理"), nil
+	}
 }
 
 // firstAskLabel is the button for what the system has not asked yet.

@@ -727,12 +727,10 @@ func TestUseSubscriptionRejectsInvalid(t *testing.T) {
 func TestTUNRequiresHelperAndSwitchesRunner(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
-	if err := h.s.SetTUN(true); !errors.Is(err, ErrHelperRequired) {
-		t.Fatalf("want ErrHelperRequired, got %v", err)
+	if err := h.s.SetTUN(true); !lacksHelper(err) {
+		t.Fatalf("without the helper: %v", err)
 	}
-	if err := h.s.InstallTUNHelper(); err != nil {
-		t.Fatal(err)
-	}
+	installHelper(t, h)
 	if !h.s.TUNHelperInstalled() || !h.s.Status().TUNAvailable {
 		t.Fatal("helper should be installed")
 	}
@@ -1007,6 +1005,7 @@ func TestHelperVersionMismatchAsksForReinstall(t *testing.T) {
 		h.helper.checkErr = &helper.VersionError{Kind: helper.ErrVersionMismatch, Installed: "0.9.0", Bundled: "1.0.0"}
 	})
 	h.s.learnBundledHelper() // as bootstrap does
+	must(t, h.s.updateSettings(func(set *model.Settings) { set.TUN = true }))
 	h.s.refreshHelper()
 	if !h.s.Status().HelperReinstall {
 		t.Fatalf("status after a version mismatch: %+v", h.s.Status())
@@ -1020,15 +1019,15 @@ func TestHelperVersionMismatchAsksForReinstall(t *testing.T) {
 	if h.s.Status().TUNAvailable || h.s.TUNHelperInstalled() {
 		t.Fatal("a mismatched helper must not count as installed")
 	}
-	if err := h.s.SetTUN(true); err != ErrHelperRequired {
+	if err := h.s.SetTUN(true); !lacksHelper(err) {
 		t.Fatalf("SetTUN with a mismatched helper: %v", err)
 	}
 	count := func(ns []Notice) (n int) {
 		for _, x := range ns {
-			if x.Title == "需要重新安装权限组件" {
+			if x.Event == EvHelperReinstall && !x.Resolved {
 				n++
-				if !strings.Contains(x.Detail, "0.9.0") || !strings.Contains(x.Detail, "1.0.0") {
-					t.Fatalf("notice detail: %q", x.Detail)
+				if !strings.Contains(x.Raw, "0.9.0") || !strings.Contains(x.Raw, "1.0.0") {
+					t.Fatalf("what does not fit: %q", x.Raw)
 				}
 			}
 		}
@@ -1041,9 +1040,7 @@ func TestHelperVersionMismatchAsksForReinstall(t *testing.T) {
 	if n := count(h.s.TakeNotices()); n != 0 {
 		t.Fatalf("the reinstall notice repeated (%d)", n)
 	}
-	if err := h.s.InstallTUNHelper(); err != nil {
-		t.Fatalf("InstallTUNHelper: %v", err)
-	}
+	installHelper(t, h)
 	if st := h.s.Status(); st.HelperReinstall || !st.TUNAvailable {
 		t.Fatalf("status after reinstall: %+v", st)
 	}

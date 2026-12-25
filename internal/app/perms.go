@@ -97,6 +97,9 @@ type PermissionStatus struct {
 	// Waiting: the system's prompt for it, or for an operation of it, is on
 	// the screen, or is next.
 	Waiting bool
+	// Agreed: the user has agreed to that, and it is being done; it cannot be
+	// called off any more (CancelPermission). Not every system tells.
+	Agreed bool
 	// Pending (待授权): something in the background was left out for lack of
 	// it, and is until it is given (RequestPermissions).
 	Pending bool
@@ -235,7 +238,10 @@ func (s *Service) authorize(src Source, id Permission, w Work) (perm.State, erro
 	var err error
 	if asked && src.click.ended() {
 		err = ErrAuthCanceled
-	} else if st.CanAsk() {
+	} else if op, off := s.calledOff(id); st.CanAsk() || off && op != "" {
+		// Such an operation may still take id away, so what look says does not
+		// count: this one has its turn after it, and is told how id stands then.
+		asked = true
 		o := s.askUser(src.click, askKey{id: id}, w.Name)
 		st, err = o.state, o.err
 	} else {
@@ -257,12 +263,25 @@ func (s *Service) authorize(src Source, id Permission, w Work) (perm.State, erro
 	return st, nil
 }
 
+// calledOff reports whether the prompt for id, or for op of it, was called off
+// and is not over: it is on its way out, or the user had agreed.
+func (s *Service) calledOff(id Permission) (op PermissionOp, ok bool) {
+	a := &s.perms
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if q := a.open; q != nil && q.key.id == id && a.asks[q.key] != q {
+		return q.key.op, true
+	}
+	return "", false
+}
+
 // needPermission is an AuthError while id is missing. It neither prompts nor
 // leaves 待授权: for the API methods, which do not know who calls. Nor does it
 // wait for what the service does upon a permission that has just come.
 func (s *Service) needPermission(id Permission) error {
 	if st := s.lookAtPermission(id); !st.Given() {
-		return &AuthError{Permission: id, State: st}
+		title, _ := s.permissionText(id)
+		return &AuthError{Permission: id, State: st, title: title}
 	}
 	return nil
 }
@@ -435,7 +454,7 @@ func (s *Service) skipped(about string) {
 	}
 	a.telling[about] = true
 	a.mu.Unlock()
-	title, detail := PermissionText(Permission(about))
+	title, detail := s.permissionText(Permission(about))
 	if op := PermissionOp(about); op.Permission() != "" {
 		title, detail = PermissionOpText(op)
 	}
@@ -526,8 +545,11 @@ func (s *Service) Permissions() []PermissionStatus {
 			}
 		}
 		problem(askKey{id: id})
-		for key := range a.asks {
-			p.Waiting = p.Waiting || key.id == id
+		for key, q := range a.asks {
+			if key.id == id {
+				p.Agreed = q.agreed && (p.Agreed || !p.Waiting) // of all there are
+				p.Waiting = true
+			}
 		}
 		for _, op := range perm.Ops {
 			if op.Permission() != id {
@@ -680,6 +702,17 @@ func (s *Service) noteWanted(id Permission, st perm.State) {
 }
 
 // ---- words ----
+
+// permissionText is PermissionText, but that a helper may be there and not fit.
+func (s *Service) permissionText(id Permission) (title, detail string) {
+	title, detail = PermissionText(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id == perm.Helper && s.state.helperStale {
+		title = i18n.T("需要重新安装权限组件")
+	}
+	return title, detail
+}
 
 // PermissionText is what is wrong while id is missing, and what that means.
 func PermissionText(id Permission) (title, detail string) {

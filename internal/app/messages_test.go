@@ -22,6 +22,7 @@ import (
 	"lanflow/internal/fsx"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/platform/sysdns"
 	"lanflow/internal/platform/tailscale"
 	"lanflow/internal/profile"
@@ -1154,7 +1155,7 @@ func TestByUser(t *testing.T) {
 		{"system proxy", true, nil, func(h *harness) error { return h.s.SetSystemProxy(true) }},
 		{"TUN", true, []func(*harness){helper, started}, func(h *harness) error { return h.s.SetTUN(true) }},
 		{"without the helper", true, []func(*harness){helper, started, func(h *harness) { must(t, h.s.SetTUN(true)) }},
-			func(h *harness) error { return h.s.UninstallTUNHelper() }},
+			func(h *harness) error { return h.s.RunPermissionOp(perm.RemoveHelper) }},
 		{"settings", true, []func(*harness){helper, started}, func(h *harness) error {
 			set := h.s.Settings()
 			set.TUN = true

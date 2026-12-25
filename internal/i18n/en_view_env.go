@@ -39,10 +39,8 @@ func init() {
 			"TUN 模式已关闭": "TUN Mode off",
 			"TUN 模式已开启": "TUN Mode on",
 			"安装权限组件":    "Install Helper",
-			"TUN 模式需要一个随系统运行的权限组件来创建虚拟网卡。安装时会请求管理员权限，只需一次。": "TUN Mode needs a helper that runs with the system to create the virtual interface. Installing asks for administrator rights, once.",
-			"安装并开启": "Install and Turn On",
+			"安装并开启":     "Install and Turn On",
 			"权限组件已安装，但暂时无法连接。请稍后再试一次": "The helper is installed but cannot be reached right now. Try again in a moment",
-			"权限组件已安装，TUN 模式已开启":       "Helper installed; TUN Mode on",
 
 			// internal/view/env/golink.go
 			"设置 › 代理":  "Settings › Proxy",
@@ -52,6 +50,9 @@ func init() {
 			"设置 › 高级":  "Settings › Advanced",
 			"设置 › 同步":  "Settings › Sync",
 			"前往%s":     "Go to %s",
+
+			"安装没有完成": "Installation didn't finish",
+			"TUN 模式没有开启：Lanflow 或内核更换版本后，要重新安装权限组件。": "TUN Mode is off: after Lanflow or the core changes version, the helper has to be reinstalled.",
 		}
 	})
 }

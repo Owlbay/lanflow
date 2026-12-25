@@ -502,14 +502,8 @@ var cancelCases = map[Permission]struct {
 	waits string
 	cases map[string]cancelCase
 }{
-	perm.Keychain: {waits: "permission-on-use/T03c"},
-	perm.Helper: {cases: map[string]cancelCase{
-		"install": {
-			prepare: func(h *harness) { h.helper.installErr = helper.ErrCanceled },
-			do:      func(h *harness) error { return h.s.InstallTUNHelper() },
-		},
-		// Removing it and registering a new core: T06, T07.
-	}},
+	perm.Keychain:    {waits: "permission-on-use/T03c"},
+	perm.Helper:      {cases: helperCancelCases}, // helperperm_test.go
 	perm.Certificate: {cases: certificateCancelCases},
 	perm.VPN:         {waits: "permission-on-use/T05"},
 	perm.Notifications: {cases: map[string]cancelCase{
@@ -665,15 +659,6 @@ func readClickState(t *testing.T, h *harness) clickState {
 		return err
 	}))
 	return out
-}
-
-// An installation that fails is not one the user canceled.
-func TestInstallHelperFails(t *testing.T) {
-	h := newHarness(t, nil)
-	h.helper.installErr = errors.New("boom")
-	if err := h.s.InstallTUNHelper(); err == nil || errors.Is(err, ErrAuthCanceled) {
-		t.Fatalf("err = %v", err)
-	}
 }
 
 // However much in the background lacks a permission, it is one thing to give,

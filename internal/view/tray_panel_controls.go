@@ -7,7 +7,6 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
-	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 )
 
@@ -145,22 +144,23 @@ func (p *trayPanel) tunCell(c *ui.Context, st model.Status, busy bool) env.Permi
 		}
 		p.work.turnTUN(!on)
 	}
-	n := p.work.e.PermissionNote(env.PermissionUse{ID: perm.Helper, Ask: func() { p.work.turnTUN(true) }})
+	n := p.work.e.TUNNote("", p.work.tunDone)
+	held := turning && way == env.SwitchOff // its helper is being changed elsewhere
 	under := ""
 	if st.HelperReinstall && p.tunAsk == nil && !turning {
 		under = i18n.T("需重装组件")
 	}
 	dim := busy && !turning && !n.Waiting
-	switchCell(c, "tun", i18n.T("TUN 模式"), under, dim || n.Restricted, func(c *ui.Context) ui.Element {
+	switchCell(c, "tun", i18n.T("TUN 模式"), under, dim || held || n.Restricted, func(c *ui.Context) ui.Element {
 		tip := i18n.T("接管系统全部流量")
 		var el ui.Element
 		switch {
-		case turning && !n.Waiting:
+		case turning && !held && !n.Waiting:
 			note := turningNote(way)
 			el = env.Switch(c, env.SwitchRow, way, i18n.T("TUN 模式"), func() {}).Value(note)
 			tip = cmp.Or(note, tip)
 		default:
-			el = env.PermissionSwitch(c, env.SwitchRow, on, i18n.T("TUN 模式"), n, tap).Disabled(dim || n.Restricted)
+			el = env.PermissionSwitch(c, env.SwitchRow, on, i18n.T("TUN 模式"), n, tap).Disabled(dim || held || n.Restricted)
 			tip = cmp.Or(n.Text, tip)
 		}
 		if p.focusTUN {

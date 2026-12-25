@@ -715,7 +715,7 @@ func TestTrayPanelSlowSwitches(t *testing.T) {
 // core first; its switch, on its way, is not shown as out of use meanwhile. The
 // tooltips are the switches' own again once there is an outcome.
 func TestTrayPanelSlowSwitchWhileCoreStarts(t *testing.T) {
-	api := &trayStatusAPI{Fake: fake.NewInstant(), st: model.Status{Core: model.CoreStarting, HasSubscriptions: true}}
+	api := &trayStatusAPI{Fake: fake.NewInstant(), st: model.Status{Core: model.CoreStarting, HasSubscriptions: true, TUNAvailable: true}}
 	was := api.Settings()
 	next := was
 	next.GlobalShortcut = "CmdOrCtrl+Shift+S"

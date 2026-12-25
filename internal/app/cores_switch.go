@@ -7,6 +7,8 @@ import (
 	"os"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"lanflow/internal/core"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
@@ -301,11 +303,24 @@ func (s *Service) relaunchLocked() error {
 	if bin == "" {
 		return errors.New(coreMissingText(set.CorePath, core.ErrNotFound))
 	}
-	if set.TUN && (!helperOK || !s.helperTakes(s.rootCtx, bin)) {
-		return s.startLocked() // the config on disk may be one with TUN
+	if set.TUN && (!helperOK || !s.helperTakes(s.rootCtx, bin) || !hasTUN(s.runtime)) {
+		// The config on disk may be one with TUN, or, where the core ran
+		// without it for lack of the helper, one with none.
+		return s.startLocked()
 	}
 	if err := s.waitStartPort(set, helperOK, model.CoreStopped); err != nil {
 		return s.failStart(err, model.CoreError)
 	}
 	return s.launchLocked(bin, set, helperOK, model.CoreStopped)
+}
+
+// hasTUN reports whether the runtime config at path switches TUN on.
+func hasTUN(path string) bool {
+	var cfg struct {
+		TUN struct {
+			Enable bool `yaml:"enable"`
+		} `yaml:"tun"`
+	}
+	data, err := os.ReadFile(path)
+	return err == nil && yaml.Unmarshal(data, &cfg) == nil && cfg.TUN.Enable
 }

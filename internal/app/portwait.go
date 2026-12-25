@@ -52,6 +52,35 @@ func readRootStopped(dataDir string, now time.Time) time.Time {
 	return when
 }
 
+// helperCoreEnds is how long a core that ends with its helper may hold the
+// port after: the helper stops answering first and then gives the core up to
+// 2*service.StopGrace. Plus a margin.
+const helperCoreEnds = 12 * time.Second
+
+// helperWent notes that the helper is gone, and a core it ran about to be.
+func (s *Service) helperWent() {
+	d := s.helperCoreEnds
+	if d <= 0 {
+		d = helperCoreEnds
+	}
+	s.portOursUntil.Store(time.Now().Add(d).UnixNano())
+}
+
+// staysHeld reports whether the port has a listener that is no core of ours:
+// one that ends with the helper (helperWent) is waited for.
+func (s *Service) staysHeld(ctx context.Context, listening func() bool) bool {
+	for listening() {
+		if ctx.Err() != nil || time.Now().UnixNano() >= s.portOursUntil.Load() {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return false
+}
+
 var errPortListening = errors.New("proxy port has a listener")
 
 const (
@@ -144,7 +173,7 @@ func (s *Service) waitStartPortCtx(ctx context.Context, set model.Settings, help
 			// TIME_WAIT sockets that make it fail, so only a real listener
 			// is a conflict. (Should launchLocked fall back to a plain
 			// proxy because another TUN runs, the core logs the bind error.)
-			if s.d.portListening != nil && s.d.portListening(set.MixedPort) {
+			if s.d.portListening != nil && s.staysHeld(ctx, func() bool { return s.d.portListening(set.MixedPort) }) {
 				return s.portTaken(set.MixedPort)
 			}
 		} else if busy {
@@ -158,7 +187,13 @@ func (s *Service) waitStartPortCtx(ctx context.Context, set model.Settings, help
 			if timeout > portWaitShort {
 				s.Raise(NewNotice(EvPortWait, i18n.T("正在等待端口释放"), ""))
 			}
-			err := s.d.waitPortFree(ctx, set.MixedPort, set.AllowLAN, timeout)
+			var err error
+			s.staysHeld(ctx, func() bool {
+				if err = nil; s.d.portInUse(set.MixedPort, set.AllowLAN) {
+					err = s.d.waitPortFree(ctx, set.MixedPort, set.AllowLAN, timeout)
+				}
+				return errors.Is(err, errPortListening)
+			})
 			s.Settle(UntilPortFree)
 			if errors.Is(err, errPortListening) {
 				return s.portTaken(set.MixedPort)

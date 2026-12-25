@@ -40,6 +40,9 @@ var overviewSnapshots = []snapshot{
 		const why = "代理端口 %d 已被其他程序占用（可能是另一款代理软件）。请在「设置 › 代理」中换一个端口，或先退出占用它的程序"
 		st.Core, st.CoreError, st.CoreErrorKind = model.CoreError, i18n.Tf(why, st.MixedPort), model.CoreErrorPort
 	})},
+	{name: "overview-reinstall", page: env.Overview, desktop: true, prep: helperStale},
+	{name: "overview-tun-waiting", page: env.Overview, desktop: true, prep: helperPrompt(false)},
+	{name: "overview-tun-failed", page: env.Overview, desktop: true, prep: helperPrompt(true)},
 	{name: "overview-error", page: env.Overview, prep: withStatus(func(st *model.Status) {
 		st.Core, st.CoreError = model.CoreError, "Parse config error: proxy 3: missing server"
 	})},

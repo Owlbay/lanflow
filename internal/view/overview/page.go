@@ -425,11 +425,16 @@ func (p *Page) restartCore() {
 	}, i18n.T("内核已重启"))
 }
 
-// coreBanners is the banner about the config sync, when it needs the user
-// (docs/config-sync.md): a refused change, conflict copies, or sealed links
-// waiting for the passphrase. The details are in 设置 › 同步. What is wrong
-// with the core the connection card says.
+// coreBanners are the banners about what needs the user: TUN that is off until
+// its helper is installed anew, and the config sync (docs/config-sync.md): a
+// refused change, conflict copies, or sealed links waiting for the passphrase,
+// with the details in 设置 › 同步. What is wrong with the core the connection
+// card says.
 func (p *Page) coreBanners(c *ui.Context, _ model.Status) {
+	place := env.BannerPlace{Gap: env.Sizes(c).CardGap}
+	env.BannerSlot(c.Key("tun-banner"), p.e.TUNMissing(), place, "warn", i18n.T("TUN 模式没有开启：Lanflow 或内核更换版本后，要重新安装权限组件。"), func() {
+		env.PermissionButton(c, p.e.TUNNote("", p.failed))
+	})
 	cs := p.e.API.ConfigSyncStatus()
 	msg, kind := "", "warn"
 	switch {
@@ -444,7 +449,6 @@ func (p *Page) coreBanners(c *ui.Context, _ model.Status) {
 	case cs.Locked:
 		msg, kind = i18n.T("输入同步口令以解锁订阅链接。"), "info"
 	}
-	place := env.BannerPlace{Gap: env.Sizes(c).CardGap}
 	env.BannerSlot(c.Key("sync-banner"), msg != "", place, kind, msg, func() {
 		env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("查看"), OnClick: func() { p.e.Navigate(env.Settings, "sync") }})
 	})

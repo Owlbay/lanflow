@@ -19,7 +19,6 @@ var errKinds = []struct {
 	kind string
 	err  error
 }{
-	{"helper-required", app.ErrHelperRequired},
 	{"tun-changing", app.ErrTUNChanging},
 	{"delay-tests-cancelled", app.ErrDelayTestsCancelled},
 	{"sync-choice", app.ErrConfigSyncChoice},

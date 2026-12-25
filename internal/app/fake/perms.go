@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"lanflow/internal/app"
+	"lanflow/internal/model"
 	"lanflow/internal/platform/perm"
 )
 
@@ -75,15 +76,21 @@ func (f *Fake) RequestPermissions(ids []app.Permission) error {
 		}
 	}()
 	f.mu.Lock()
-	defer f.emit(app.TopicPerms)
+	defer f.emit(app.TopicPerms, app.TopicStatus, app.TopicSettings)
 	defer f.mu.Unlock()
 	for _, id := range ids {
 		if p, ok := f.perms[id]; ok && !p.State.Given() && !p.State.CanAsk() {
 			return &app.AuthError{Permission: id, State: p.State}
 		}
 		f.setPermLocked(app.PermissionStatus{ID: id, State: perm.Allowed, Ops: f.perms[id].Ops})
-		if id == perm.Certificate {
+		switch id {
+		case perm.Certificate:
 			root = true
+		case perm.Helper:
+			f.installLocked()
+			if f.set.TUN && f.st.Core == model.CoreRunning { // it comes back (Service.helperGiven)
+				f.st.TUN = true
+			}
 		}
 	}
 	return nil
@@ -97,8 +104,11 @@ func (f *Fake) RunPermissionOp(op app.PermissionOp) error {
 		f.rootAsked(op)
 	}
 	f.mu.Lock()
-	defer f.emit(app.TopicPerms)
+	defer f.emit(app.TopicPerms, app.TopicStatus, app.TopicSettings)
 	defer f.mu.Unlock()
+	if op == perm.RemoveHelper {
+		f.uninstallLocked()
+	}
 	p, ok := f.perms[id]
 	switch {
 	case id == "":

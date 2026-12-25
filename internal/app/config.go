@@ -228,8 +228,8 @@ var (
 // (Mihomo would keep running without its mixed port and only log it).
 func (s *Service) checkSettingsChange(old, in model.Settings) error {
 	if in.TUN != old.TUN && in.TUN {
-		if !s.refreshHelper() {
-			return ErrHelperRequired
+		if err := s.needHelper(); err != nil {
+			return err
 		}
 		if err := s.checkOtherTUN(); err != nil {
 			return err

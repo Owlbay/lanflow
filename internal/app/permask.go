@@ -24,6 +24,7 @@ type permAsk struct {
 	cancel  context.CancelFunc
 	after   uint64 // permState.answers when it was asked for
 	running bool   // the operation, for what it was about at that moment
+	agreed  bool   // the user has, and it is being done: nobody calls it off
 	waiters []*permWaiter
 }
 
@@ -97,6 +98,20 @@ func (s *Service) queueAskLocked(key askKey) *permAsk {
 	return q
 }
 
+// askingFor reports whether the prompt for id, or for an operation of it, is
+// on the screen or next (PermissionStatus.Waiting).
+func (s *Service) askingFor(id Permission) bool {
+	a := &s.perms
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for key := range a.asks {
+		if key.id == id {
+			return true
+		}
+	}
+	return false
+}
+
 // release sends the waiters that over names away: nothing comes of their
 // click. Call with perms.mu held.
 func (q *permAsk) release(over func(*permWaiter) bool) {
@@ -111,11 +126,11 @@ func (q *permAsk) release(over func(*permWaiter) bool) {
 
 // dropAsksLocked sends the clicks away that have ended, and forgets the
 // prompts nobody else waits for: those in the queue do not come, and the one
-// on the screen is taken back if the system can.
+// on the screen is taken back if the system can, unless the user has agreed.
 func (a *permState) dropAsksLocked() {
 	for _, q := range a.asks {
 		q.release(func(w *permWaiter) bool { return w.click.ended() })
-		if len(q.waiters) == 0 {
+		if len(q.waiters) == 0 && !q.agreed {
 			a.forgetLocked(q)
 		}
 	}
@@ -228,10 +243,16 @@ func (s *Service) askSystem(q *permAsk) (o permOutcome, answered, again bool) {
 	}
 	st, err := perm.Allowed, error(nil)
 	do := s.d.permOps[op]
+	ctx := perm.OnAgreed(q.ctx, func() {
+		a.mu.Lock()
+		q.agreed = true
+		a.mu.Unlock()
+		s.em.emit(TopicPerms)
+	})
 	if op != "" {
-		err = do.run(q.ctx)
+		err = do.run(ctx)
 	} else {
-		st, err = s.d.perms.Request(q.ctx, id)
+		st, err = s.d.perms.Request(ctx, id)
 	}
 	if op != "" && err == nil && do.after != nil {
 		// Who finds that there is nothing to do any more waits for it. It
@@ -244,7 +265,7 @@ func (s *Service) askSystem(q *permAsk) (o permOutcome, answered, again bool) {
 		s.queryPermission(id) // which it may have changed, even so
 	}
 	switch {
-	case errors.Is(err, perm.ErrCanceled), err == nil && (st == perm.Dismissed || st == perm.NotAsked):
+	case errors.Is(err, perm.ErrCanceled) && !errors.Is(err, context.Canceled), err == nil && (st == perm.Dismissed || st == perm.NotAsked):
 		return permOutcome{err: ErrAuthCanceled}, true, false
 	case err != nil && q.ctx.Err() != nil: // taken back: the user said nothing
 		return permOutcome{err: ErrAuthCanceled}, false, false
@@ -265,17 +286,21 @@ func (s *Service) askSystem(q *permAsk) (o permOutcome, answered, again bool) {
 func (s *Service) CancelPermission(id Permission) error {
 	a := &s.perms
 	a.mu.Lock()
-	for l := range a.looks {
-		if l.id == id {
-			l.canceled = true
-			l.click.end()
-		}
-	}
+	agreed := map[*click]bool{} // their prompts are over
 	for key, q := range a.asks {
-		if key.id == id {
-			for _, w := range q.waiters {
+		if key.id != id {
+			continue
+		}
+		for _, w := range q.waiters {
+			if agreed[w.click] = q.agreed; !q.agreed {
 				w.click.end()
 			}
+		}
+	}
+	for l := range a.looks {
+		if l.id == id && !agreed[l.click] {
+			l.canceled = true
+			l.click.end()
 		}
 	}
 	a.dropAsksLocked()

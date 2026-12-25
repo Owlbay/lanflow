@@ -162,10 +162,7 @@ func TestTrayPanelTUNHelper(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newTrayAPI(t)
 			if tc.reinstall {
-				if err := a.Fake.InstallTUNHelper(); err != nil {
-					t.Fatal(err)
-				}
-				a.reinstall.Store(true)
+				a.SetHelperStale()
 			}
 			h, _, tt := newTrayState(t, a, "")
 			if tt.HasText("需重装组件") != tc.reinstall {
@@ -272,16 +269,18 @@ func TestTrayPanelTUNWhileStopped(t *testing.T) {
 	}
 }
 
+// staleHelper is a helper that is there, and does not fit.
+type staleHelper struct{ *trayAPI }
+
+func (staleHelper) TUNHelperInstalled() bool { return true }
+
 // TestBackgroundTUNReinstall: the tray's own menu does not turn TUN on through
 // a helper that no longer fits; the window asks about it.
 func TestBackgroundTUNReinstall(t *testing.T) {
 	a := newTrayAPI(t)
-	if err := a.Fake.InstallTUNHelper(); err != nil {
-		t.Fatal(err)
-	}
-	a.reinstall.Store(true)
+	a.SetHelperStale()
 	opened := make(chan string, 1)
-	b := NewBackground(a, BackgroundOptions{ShowWindow: func(arg string) { opened <- arg }})
+	b := NewBackground(staleHelper{a}, BackgroundOptions{ShowWindow: func(arg string) { opened <- arg }})
 	b.setTUN(true)
 	select {
 	case arg := <-opened:
@@ -676,5 +675,46 @@ func TestTrayPanelConsentClick(t *testing.T) {
 	tt.Frame()
 	if !slices.Contains(tt.Texts(), "1 more request") {
 		t.Errorf("in English: %q", tt.Texts())
+	}
+}
+
+// TestTrayPanelHelperElsewhere: while the helper is removed on another page
+// the switch stays as it is, and a click neither turns TUN off nor calls the
+// removal off.
+func TestTrayPanelHelperElsewhere(t *testing.T) {
+	a := newTrayAPI(t)
+	if err := a.Fake.InstallTUNHelper(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetTUN(true); err != nil {
+		t.Fatal(err)
+	}
+	a.SetPermission(perm.Helper, perm.Allowed, false)
+	a.SetWaiting(perm.Helper, true)
+	_, _, tt := newTrayState(t, a, "")
+	if sw := traySwitch(t, tt, "TUN 模式"); !sw.Checked || sw.Mixed || !sw.Disabled || tt.HasText("等待系统授权…") {
+		t.Errorf("while it is removed elsewhere: %+v, %q", sw, tt.Texts())
+	}
+	a.Calls()
+	_ = tt.Click("TUN 模式")
+	tt.Frame()
+	if calls := a.Calls(); len(calls) != 0 || !a.Status().TUN {
+		t.Errorf("a click did %q, TUN %v", calls, a.Status().TUN)
+	}
+
+	// Once the user is known to have agreed there is nothing to call off.
+	if err := a.SetTUN(false); err != nil {
+		t.Fatal(err)
+	}
+	a.SetAgreed(true)
+	tt.Frame()
+	if sw := traySwitch(t, tt, "TUN 模式"); sw.Value != "正在处理" || slices.Contains(trayButtons(tt), "取消") {
+		t.Errorf("once agreed: %+v, %q", sw, trayButtons(tt))
+	}
+	a.Calls()
+	trayTap(t, tt, "TUN 模式")
+	tt.Frame()
+	if calls := a.Calls(); len(calls) != 0 {
+		t.Errorf("a click then did %q", calls)
 	}
 }

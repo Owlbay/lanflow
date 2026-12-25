@@ -76,7 +76,7 @@ func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
 	case app.ActTUNOff:
 		return func() { env.SetTUN(s.env, false, nil) }
 	case app.ActReinstall:
-		return func() { env.ReinstallHelper(s.env, api.Settings().TUN, nil) }
+		return func() { env.SetTUN(s.env, true, nil) } // which asks about the helper
 	case app.ActTailscale:
 		return func() {
 			if b := api.Status().Tailscale.Builtin; b.State == model.TSStateNeedsLogin && b.LoginURL != "" {

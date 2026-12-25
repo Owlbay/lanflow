@@ -555,30 +555,6 @@ func TestAskPermissionToldOnce(t *testing.T) {
 	}
 }
 
-// Closing the system's prompt for TUN changes nothing, and is no failure.
-func TestTUNPromptCanceled(t *testing.T) {
-	w := newPermWindow()
-	api := &tunCanceled{w.api}
-	w.API = api
-	told := 0
-	env.SetTUN(w.Env, true, func(error) { told++ })
-	if w.agree != nil {
-		w.agree()
-	}
-	env.SetTUN(w.Env, true, nil)
-	if w.agree != nil {
-		w.agree()
-	}
-	if _, busy := w.TUNTurning(); busy || told > 0 || len(w.toasts) > 0 {
-		t.Errorf("busy %v, told %d times, toasts %q", busy, told, w.toasts)
-	}
-}
-
-type tunCanceled struct{ *envtest.Perms }
-
-func (tunCanceled) SetTUN(bool) error       { return app.ErrAuthCanceled }
-func (tunCanceled) InstallTUNHelper() error { return app.ErrAuthCanceled }
-
 // A row, a switch and a banner over the same note, in the three layouts: the
 // button is at the row's end, or below it on a phone; a prompt that is up
 // turns and is called off with another click, and a refusal is read out.
@@ -678,5 +654,43 @@ func TestPermissionRowsFit(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Once the user is known to have agreed there is nothing to call off: the line
+// says that it is being done, and neither its button nor the switch does
+// anything.
+func TestPermissionAgreed(t *testing.T) {
+	for state, button := range map[perm.State]string{perm.NotAsked: "安装…", perm.Allowed: ""} {
+		w := newPermWindow()
+		w.api.SetPermission(perm.Helper, state, false)
+		w.api.SetAgreed(true)
+		w.api.SetWaiting(perm.Helper, true)
+		for name, n := range map[string]env.PermissionNote{
+			"permission": w.PermissionNote(env.PermissionUse{ID: perm.Helper, Purpose: "用途"}),
+			"TUN":        w.TUNNote("idle", nil),
+		} {
+			if n.Text != "正在处理" || !n.Waiting || !n.Busy || n.OnTap != nil || n.Button != button || n.Tone != env.PermissionMuted {
+				t.Errorf("%s, %s: %+v", state, name, n)
+			}
+		}
+		if !env.HelperAsked(w.api) {
+			t.Errorf("%s: TUN could be switched meanwhile", state)
+		}
+		tt := frame(env.FormDesktop, false, ui.Preferences{}, func(c *ui.Context) {
+			n := w.PermissionNote(env.PermissionUse{ID: perm.Helper})
+			ui.Column(c).Padding(16).Gap(12).Children(func() {
+				env.Card(c).Children(func() { w.PermissionRow(c, "权限组件", n, nil) })
+				env.PermissionSwitch(c.Key("switch"), env.SwitchRow, false, "TUN", n, func() { t.Error("switched") })
+			})
+		})
+		tt.Frame()
+		w.api.Calls()
+		for _, a := range tt.AccessAll() {
+			if a.Role == ui.RoleButton || a.Role == ui.RoleSwitch {
+				tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+			}
+		}
+		wantCalls(t, w, "clicks while it is done")
 	}
 }

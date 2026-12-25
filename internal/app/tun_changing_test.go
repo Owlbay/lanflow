@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"lanflow/internal/platform/perm"
 )
 
 // TestTUNChanging: from the call of SetTUN to its outcome the status says
@@ -101,10 +103,8 @@ func TestTUNChanging(t *testing.T) {
 	changing("")
 
 	// Without the helper there is an outcome at once.
-	if err := h.s.UninstallTUNHelper(); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.s.SetTUN(true); err != ErrHelperRequired {
+	must(t, h.s.RunPermissionOp(perm.RemoveHelper))
+	if err := h.s.SetTUN(true); !lacksHelper(err) {
 		t.Fatalf("without the helper: %v", err)
 	}
 	changing("")

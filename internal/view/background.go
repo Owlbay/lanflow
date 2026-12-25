@@ -9,6 +9,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 )
 
 // Background is the part of Lanflow that runs without a window, in the
@@ -342,7 +343,7 @@ func (b *Background) quit() {
 // setTUN turns TUN on or off; the helper's installation is confirmed in
 // the window first. While TUN is being switched it does nothing.
 func (b *Background) setTUN(on bool) {
-	if b.api.Status().TUNChanging != "" {
+	if b.api.Status().TUNChanging != "" || env.HelperAsked(b.api) {
 		return
 	}
 	// Without a helper, or with one to be installed anew, the window says so

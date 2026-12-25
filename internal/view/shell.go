@@ -1168,12 +1168,6 @@ func (s *Shell) drain(c *ui.Context) {
 // openWith shows what the window opens with, of the notices that came while it
 // was not there: one card at most (missedNotice).
 func (s *Shell) openWith(c *ui.Context, missed []app.Notice, first bool) {
-	for _, n := range missed {
-		// A dialog of its own, until permission-on-use/T10 has it in 概览.
-		if n.Event == app.EvHelperReinstall && s.api.Settings().TUN {
-			s.handleNotice(c, n)
-		}
-	}
 	if n, ok := s.missedNotice(missed, first); ok {
 		s.handleNotice(c, n)
 	}
@@ -1209,8 +1203,7 @@ func (s *Shell) handleNotice(c *ui.Context, n app.Notice) {
 		s.crashNotice()
 		return
 	case app.EvHelperReinstall:
-		s.helperNotice(c, n)
-		return
+		return // 概览 has a banner, and the bell its number
 	}
 	switch {
 	case s.messagesShown() && cardListed(n):
@@ -1235,19 +1228,6 @@ func noticeText(n app.Notice) string {
 		return n.Raw
 	}
 	return n.Detail + "\n" + n.Raw
-}
-
-// helperNotice offers the reinstall the helper needs: with TUN on in a dialog,
-// as traffic goes unhandled until then, else in a toast.
-func (s *Shell) helperNotice(c *ui.Context, n app.Notice) {
-	if !s.api.Status().HelperReinstall {
-		return // done meanwhile
-	}
-	if s.api.Settings().TUN {
-		s.noticeAction(n, app.ActReinstall)()
-		return
-	}
-	s.showNote(c, s.noticeNote(n), &n)
 }
 
 func firstNonEmpty(a ...string) string {

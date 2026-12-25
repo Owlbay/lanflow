@@ -148,13 +148,18 @@ type API interface {
 	// set is off. A StartCore called after CancelStart is not affected.
 	CancelStart() error
 	SetSystemProxy(on bool) error // on starts the core first if needed
-	// SetTUN requires the helper and returns ErrHelperRequired without it.
-	// Until it returns, Status().TUNChanging says where it takes TUN, and
-	// another call returns ErrTUNChanging at once.
+	// SetTUN requires the helper, installed and of this version, and returns
+	// an AuthError without it. Until it returns, Status().TUNChanging says where
+	// it takes TUN, and another call returns ErrTUNChanging at once. So does one
+	// that turns it on while the helper is being installed or removed, the
+	// user's answer included (PermissionStatus.Waiting).
 	SetTUN(on bool) error
 	TUNHelperInstalled() bool
-	InstallTUNHelper() error   // prompts for administrator rights
-	UninstallTUNHelper() error // prompts for administrator rights
+	// InstallTUNHelper and UninstallTUNHelper change nothing: while there is
+	// something to do they return the AuthError that says so. The window does it
+	// with RequestPermissions and RunPermissionOp.
+	InstallTUNHelper() error
+	UninstallTUNHelper() error
 	SetMode(m model.Mode) error
 	ResolveRecovery(restore bool) error // answer to a "recovery" notice: true = turn system proxy off
 
@@ -756,7 +761,8 @@ type API interface {
 	RunPermissionOp(op PermissionOp) error
 	// CancelPermission stops waiting for the user's answer about id and its
 	// operations. Where the system cannot take its prompt back, a later answer
-	// is only noted.
+	// is only noted. What the user has agreed to already goes on, and who waits
+	// for it with it (PermissionStatus.Agreed).
 	CancelPermission(id Permission) error
 	// OpenPermissionSettings opens the page of id in the system settings.
 	OpenPermissionSettings(id Permission) error
