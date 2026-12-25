@@ -242,9 +242,10 @@ func (s *Service) buildAggregate(sub model.Subscription) ([]byte, model.Aggregat
 	if !ok {
 		return nil, model.AggregatePreview{}, errors.New(i18n.T("聚合订阅的设置丢失了，请重新添加来源。"))
 	}
-	pv, data, err := profile.BuildAggregate(spec, s.gatherAggregate(sub, spec), i18n.Tf)
+	inputs := s.gatherAggregate(sub, spec)
+	pv, data, err := profile.BuildAggregate(spec, inputs, i18n.Tf)
 	if err != nil {
-		return nil, pv, err
+		return nil, pv, withLocalSource(err, inputs)
 	}
 	return data, pv, nil
 }
@@ -272,7 +273,7 @@ func aggregateProblems(pv model.AggregatePreview) string {
 	var failed []string
 	for _, r := range pv.Sources {
 		if r.Error != "" {
-			failed = append(failed, r.Error)
+			failed = append(failed, noStop(r.Error))
 		}
 	}
 	if len(failed) == 0 {
@@ -329,6 +330,10 @@ func (s *Service) gatherAggregate(sub model.Subscription, spec model.AggregateSp
 				defer cancel()
 				f, err := s.d.prof.FetchRaw(ctx, s.fetchClient(sub.ViaProxy, timeout), rawURL, sub.UserAgent)
 				if err != nil {
+					if lan := s.localNetwork(err, rawURL, sub.ViaProxy && s.running()); lan != err {
+						in.Err = lan
+						return
+					}
 					in.Err = s.timeoutAdvice(err, sub.ViaProxy) // already says 下载失败 / 订阅链接无效
 					return
 				}

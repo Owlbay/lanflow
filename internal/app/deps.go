@@ -196,6 +196,8 @@ type deps struct {
 	netinfo    func(ctx context.Context) (model.NetInfo, error)
 	httpDirect func(timeout time.Duration) *http.Client
 	httpVia    func(port int, timeout time.Duration) *http.Client
+	// dial connects from this machine, past the core; nil = net.Dialer.
+	dial func(ctx context.Context, network, address string) (net.Conn, error)
 	// directProbe returns the client that checks the direct exit: its
 	// requests leave from this machine's own public address even while a
 	// TUN holds the default route. When it cannot have one it says why; the

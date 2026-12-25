@@ -71,9 +71,14 @@ type VPN interface {
 	UpdateWidgetState(st WidgetState) error
 	// InstallAPK verifies the APK at path (package name, version, signing
 	// certificate) and launches Android's system package installer via
-	// FileProvider, requesting the unknown-app-sources permission first when
-	// needed.
+	// FileProvider. Without the unknown-app-sources permission it fails with
+	// ERR_PERMISSION_DENIED and leaves the app where it is.
 	InstallAPK(ctx context.Context, path string) error
+	// CanInstallAPK reports whether Lanflow has that permission.
+	CanInstallAPK() (bool, error)
+	// OpenInstallSettings opens the page of the system settings that gives
+	// it.
+	OpenInstallSettings() error
 	// Notify shows a system notification under the app's own small icon,
 	// which mygo.Notification cannot set. As that does, it asks for the
 	// notification permission when it is missing and the app is on screen,

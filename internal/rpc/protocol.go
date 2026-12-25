@@ -64,6 +64,7 @@ import (
 // a Wi-Fi rule begins with; NetInfo has the name only while there are rules.
 // NotificationPermission, from which 概览 knows whether to offer notifications,
 // with UIState.NotificationOfferClosed.
+// Kind "local-network", with Host in ErrorData.
 const ProtocolVersion = 7
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).
@@ -253,6 +254,8 @@ type ErrorData struct {
 	Permission app.Permission   `json:"permission,omitempty"`
 	State      perm.State       `json:"state,omitempty"`
 	Op         app.PermissionOp `json:"op,omitempty"`
+	// Host is that of an app.LocalNetworkError (Kind "local-network").
+	Host string `json:"host,omitempty"`
 	// PID is the serving process, on a refused handshake: a window of
 	// another protocol version ends that service to start its own.
 	PID int `json:"pid,omitempty"`

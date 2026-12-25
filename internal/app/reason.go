@@ -41,6 +41,8 @@ func Reason(err error) string {
 	switch {
 	case errors.As(err, &carried) && carried.Reason() != "":
 		return carried.Reason() // the service's, over the wire (internal/rpc)
+	case errors.Is(err, ErrLocalNetwork):
+		return i18n.T("如果系统问过「本地网络」，请确认允许了 Lanflow。")
 	case errors.As(err, &dns) && dns.IsNotFound:
 		return i18n.T("找不到服务器，请检查网络和地址。")
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():

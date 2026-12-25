@@ -610,6 +610,15 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 	tt.Frame()
 	phoneClick(t, tt, i18n.T("电池策略"))
 	phoneClick(t, tt, i18n.T("省电"))
+	// What the exemption is for, until it is given.
+	if !tt.HasText("锁屏后不容易断线") {
+		t.Fatalf("no reason for the exemption: %q", tt.Texts())
+	}
+	// It is said of asking for it, not of the restricted state above.
+	ask, _ := tt.Find(i18n.T("请求忽略电池优化…"))
+	if why, _ := tt.Find("锁屏后不容易断线"); why.Y <= ask.Y {
+		t.Fatalf("the reason is at %v, the request at %v", why, ask)
+	}
 	phoneClick(t, tt, i18n.T("请求忽略电池优化…"))
 	for range 20 {
 		set := api.Settings().Android
@@ -626,6 +635,10 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 	}
 	if !api.AndroidBatteryStatus().IgnoringOptimizations {
 		t.Fatal("expected battery optimization exemption after clicking request")
+	}
+	tt.Frame()
+	if tt.HasText("锁屏后不容易断线") {
+		t.Fatalf("still said once exempt: %q", tt.Texts())
 	}
 
 	// 3. The first tabs, 更多, Settings and the pushed App-Proxy page in the other languages.

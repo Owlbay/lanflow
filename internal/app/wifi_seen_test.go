@@ -413,7 +413,8 @@ func TestWiFiSeenStaysHere(t *testing.T) {
 
 // TestLocationListedOnceUsed: Location Services may be off, or the location
 // not allowed, for a user who never had a use for it: 设置 › 授权 has nothing
-// about it then (spec §4). The other permissions stay as they are.
+// about it then (spec §4). Installing apps, which no one has allowed to begin
+// with, is listed once wanted too; the other permissions stay as they are.
 func TestLocationListedOnceUsed(t *testing.T) {
 	missing := []perm.State{perm.Blocked, perm.Denied, perm.Restricted}
 	listed := func(h *harness, id Permission) bool {
@@ -430,7 +431,7 @@ func TestLocationListedOnceUsed(t *testing.T) {
 		everyLook(h)
 		h.s.recheckPermissions()
 		for _, id := range perm.All {
-			if got := listed(h, id); got != (id != perm.Location) {
+			if got := listed(h, id); got != (id != perm.Location && id != perm.InstallApps) {
 				t.Errorf("%s, never used: %s listed: %v", st, id, got)
 			}
 		}

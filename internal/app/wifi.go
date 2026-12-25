@@ -82,7 +82,7 @@ func (s *Service) CurrentWiFi() (string, error) {
 	}
 	if err := s.needPermission(perm.Location); err != nil {
 		if need, ok := AuthNeeded(err); ok {
-			s.noteLocationWanted(need.State)
+			s.noteWanted(perm.Location, need.State)
 		}
 		return "", err
 	}

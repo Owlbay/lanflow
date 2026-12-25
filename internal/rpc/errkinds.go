@@ -35,6 +35,7 @@ var errKinds = []struct {
 	{"unsupported-node-format", profile.ErrUnsupportedNodeFormat},
 	{"auth-needed", app.ErrAuthNeeded},     // an app.AuthError: ErrorData says of which permission
 	{"auth-canceled", app.ErrAuthCanceled}, // helper.ErrCanceled too
+	{"local-network", app.ErrLocalNetwork}, // an app.LocalNetworkError: ErrorData has its host
 }
 
 // errKind names err's well-known error ("" for none).
@@ -69,6 +70,9 @@ func knownKind(e *Error) error {
 		}
 		if k.err == app.ErrAuthNeeded {
 			return &knownError{e: e, err: &app.AuthError{Permission: e.Data.Permission, State: e.Data.State, Op: e.Data.Op}}
+		}
+		if k.err == app.ErrLocalNetwork {
+			return &knownError{e: e, err: &app.LocalNetworkError{Host: e.Data.Host}}
 		}
 		if e.Message == k.err.Error() {
 			return k.err

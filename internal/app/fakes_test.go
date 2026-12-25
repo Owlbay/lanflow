@@ -1201,6 +1201,8 @@ func newHarness(t testingT, prepare func(h *harness)) *harness {
 		netinfo:    func(context.Context) (model.NetInfo, error) { return model.NetInfo{LANIP: "192.168.1.23"}, nil },
 		httpDirect: func(time.Duration) *http.Client { return &http.Client{} },
 		httpVia:    func(int, time.Duration) *http.Client { return &http.Client{} },
+		// No test dials out; one that is about dialing sets its own.
+		dial: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("no dialing in tests") },
 		// The direct exit is checked with whatever httpDirect the test set.
 		directProbe: func(_ context.Context, timeout time.Duration) (*http.Client, error) {
 			return h.s.d.httpDirect(timeout), nil

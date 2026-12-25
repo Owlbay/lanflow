@@ -108,6 +108,18 @@ func (e *Env) WithPermission(w PermissionWork) {
 	}
 }
 
+// LeaveForPermission is the button under a refusal of what only the system
+// settings give: there, and w once id is given. The line it is under has said
+// why, so nothing is asked first.
+func (e *Env) LeaveForPermission(w PermissionWork, id app.Permission) {
+	if r := e.permissions.runs[w.Name]; r == nil || !r.doing {
+		r = e.newPermissionRun(w, time.Now())
+		e.keepPermissionRun(r, permissionKey{id: id})
+		e.endPermissionRun(r)
+	}
+	e.OpenPermissionSettings(id)
+}
+
 func (e *Env) newPermissionRun(w PermissionWork, at time.Time) *permissionRun {
 	p := &e.permissions
 	if p.runs == nil {
@@ -150,6 +162,9 @@ func (e *Env) permit(r *permissionRun, key permissionKey, need *app.AuthError) {
 	switch {
 	case q.leaves && need.State.UserCanGive():
 		e.askForRun(r, key, q, func() {
+			// The wait starts as the user leaves, however long what came
+			// before took (a download).
+			r.at = time.Now()
 			e.keepPermissionRun(r, key)
 			e.endPermissionRun(r)
 			e.OpenPermissionSettings(key.id)

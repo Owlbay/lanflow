@@ -1,0 +1,70 @@
+package netx
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"syscall"
+	"testing"
+)
+
+func TestUnreachable(t *testing.T) {
+	dial := func(err error) error {
+		return &url.Error{Op: "Get", URL: "http://192.168.1.2/", Err: &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", err)}}
+	}
+	for name, c := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"no route":     {dial(syscall.EHOSTUNREACH), true},
+		"not allowed":  {dial(syscall.EPERM), true},
+		"timed out":    {dial(syscall.ETIMEDOUT), true},
+		"no such name": {&net.DNSError{Err: "no such host", Name: "nas.local"}, true},
+		"marked":       {fmt.Errorf("x: %w", ErrUnreachable), true},
+		"refused":      {dial(syscall.ECONNREFUSED), false},
+		"reset":        {dial(syscall.ECONNRESET), false},
+		"canceled":     {&net.OpError{Op: "dial", Err: context.Canceled}, false},
+		"read":         {&net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}, false},
+		"the proxy's":  {&net.OpError{Op: "proxyconnect", Err: &net.OpError{Op: "dial", Err: syscall.EHOSTUNREACH}}, false},
+		"blocked":      {ErrBlockedTarget, false},
+		"other":        {errors.New("HTTP 500"), false},
+		"none":         {nil, false},
+	} {
+		if got := Unreachable(c.err); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+func TestProxyFailed(t *testing.T) {
+	connect := func(status string) error {
+		return &url.Error{Op: "Get", URL: "https://192.168.1.20/", Err: errors.New(status)}
+	}
+	for name, c := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"CONNECT 502": {connect("Bad Gateway"), true},
+		"CONNECT 504": {connect("Gateway Timeout"), true},
+		"CONNECT 407": {connect("Proxy Authentication Required"), false},
+		"closed":      {io.EOF, true},
+		"reset":       {syscall.ECONNRESET, true},
+		"marked":      {Fail(errors.New("HTTP 502"), ErrProxyFailed, nil), true},
+		"canceled":    {context.Canceled, false},
+		"other":       {errors.New("x"), false},
+		"none":        {nil, false},
+	} {
+		if got := ProxyFailed(c.err); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	at, _ := url.Parse("http://user:pw@nas:5000/dav?token=secret")
+	var f *Failure
+	if !errors.As(Fail(errors.New("x"), ErrUnreachable, at), &f) || f.At.String() != "http://nas:5000" {
+		t.Errorf("At = %v", f.At)
+	}
+}

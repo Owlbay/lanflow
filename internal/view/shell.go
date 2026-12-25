@@ -733,6 +733,8 @@ func (s *Shell) run(job func() error, okMsg string) {
 		switch {
 		case app.Told(err): // by a notice
 		case errors.Is(err, app.ErrAuthCanceled): // the user knows
+		case errors.Is(err, app.ErrLocalNetwork): // with the way to the system settings
+			s.env.ToastError(err)
 		case err != nil:
 			s.errorToast(err.Error(), "")
 		case okMsg != "":

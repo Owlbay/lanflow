@@ -370,7 +370,7 @@ func (p *Page) phoneAndroidNotifyBattery(c *ui.Context, s model.Settings) {
 			}
 			e.Kit.Row(c, i18n.T("系统电池优化"), "", func() { e.Kit.Tag(c, state, kind) })
 			if !bat.IgnoringOptimizations {
-				if actionRow(c, i18n.T("请求忽略电池优化…"), false, p.saving).Clicked() {
+				if env.ActionRowNoted(c, i18n.T("请求忽略电池优化…"), i18n.T("锁屏后不容易断线"), false, p.saving).Clicked() {
 					e.Run(e.API.RequestBatteryUnrestricted, "")
 				}
 			}

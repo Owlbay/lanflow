@@ -34,7 +34,8 @@ type feat2UI struct {
 	davErr                  string        // why the last job on the list of backups failed
 	davTested               env.RowResult // what came of 测试连接, of davTestedOf
 	davTestedOf             davConfig
-	davEdits                int // of what 测试连接 tests, saved or not
+	davTestedLAN            bool // davTested failed on the local network
+	davEdits                int  // of what 测试连接 tests, saved or not
 	davFields               savingFields
 	davBusy                 string // "test", "backup", "list", "restore", "delete" while a job runs
 	davListed               bool

@@ -115,6 +115,10 @@ type APKInstaller interface {
 	InstallAPK(ctx context.Context, path string) error
 }
 
+// ErrInstallPermission is APKInstaller's when Android does not let Lanflow
+// install apps: nothing was done with the APK.
+var ErrInstallPermission = i18n.Error("要先允许安装应用")
+
 var (
 	mu      sync.Mutex
 	current Tunnel

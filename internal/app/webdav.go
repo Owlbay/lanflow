@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"lanflow/internal/i18n"
+	"lanflow/internal/netx"
 )
 
 // A minimal WebDAV client over net/http for the backup feature
@@ -35,6 +36,9 @@ type webdavClient struct {
 	user string
 	pass string
 	http *http.Client
+	// failed says what a failure to reach the server is (Service.localNetwork);
+	// nil leaves it as it is.
+	failed func(error) error
 }
 
 // newWebDAVClient validates rawURL and returns a client using c.
@@ -194,6 +198,11 @@ func (c *webdavClient) do(ctx context.Context, method, p string, body []byte, hd
 		if ctx.Err() != nil {
 			return nil, errors.New(i18n.T("连接 WebDAV 服务器超时"))
 		}
+		if c.failed != nil {
+			if told := c.failed(err); told != err {
+				return nil, told
+			}
+		}
 		return nil, fmt.Errorf(i18n.T("无法连接 WebDAV 服务器：%v"), err)
 	}
 	for _, s := range ok {
@@ -202,7 +211,18 @@ func (c *webdavClient) do(ctx context.Context, method, p string, body []byte, hd
 		}
 	}
 	resp.Body.Close()
-	return nil, statusError(resp.StatusCode)
+	err = statusError(resp.StatusCode)
+	if c.failed != nil && (resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusGatewayTimeout) {
+		at := req.URL
+		if resp.Request != nil {
+			at = resp.Request.URL
+		}
+		failure := netx.Fail(err, netx.ErrProxyFailed, at)
+		if told := c.failed(failure); told != failure {
+			return nil, told
+		}
+	}
+	return nil, err
 }
 
 // statusError words an unexpected status.

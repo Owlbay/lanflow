@@ -332,6 +332,9 @@ func (s *Service) ImportSubscriptionURL(rawURL, name, userAgent string, viaProxy
 	defer cancel()
 	f, err := s.d.prof.Fetch(ctx, s.fetchClient(viaProxy, defaultSubTimeout), rawURL, userAgent)
 	if err != nil {
+		if lan := s.localNetwork(err, rawURL, viaProxy && s.running()); lan != err {
+			return model.Subscription{}, lan
+		}
 		return model.Subscription{}, fmt.Errorf(i18n.T("下载订阅失败：%v"), s.timeoutAdvice(err, viaProxy))
 	}
 	s.setImportPhase(model.ImportValidating)
@@ -653,6 +656,9 @@ func (s *Service) updateOne(sub model.Subscription, by subAsker) error {
 		f, err := s.fetchSub(ctx, s.fetchClient(sub.ViaProxy, timeout), sub.URL, opts)
 		cancel()
 		if err != nil {
+			if lan := s.localNetwork(err, sub.URL, sub.ViaProxy && s.running()); lan != err {
+				return fail(lan)
+			}
 			hint := i18n.T("可稍后重试")
 			if !sub.ViaProxy && s.running() {
 				hint += i18n.T("，或在编辑中开启“通过代理更新”")
@@ -698,7 +704,11 @@ func (s *Service) updateOne(sub model.Subscription, by subAsker) error {
 		}
 		d, pv, err := s.buildAggregate(sub)
 		if err != nil {
-			return fail(fmt.Errorf(i18n.T("聚合订阅更新失败：%v。仍在使用上次的配置。"), err))
+			said := errors.New(i18n.Tf("聚合订阅更新失败：%v。仍在使用上次的配置。", noStop(err.Error())))
+			if lan := (*LocalNetworkError)(nil); errors.As(err, &lan) {
+				return fail(&aggregateFailure{said, lan})
+			}
+			return fail(said)
 		}
 		data = d
 		hash := contentSHA256(d)
@@ -975,7 +985,7 @@ func (s *Service) runAutoUpdates() {
 			s.alog.Warnf("subscription %q auto update failed again (%d in a row): %v", sub.Name, f.failures, err)
 		}
 		if !Told(err) {
-			names, reasons, cause = append(names, sub.Name), append(reasons, err.Error()), err
+			names, reasons, cause = append(names, sub.Name), append(reasons, errorText(err)), err
 			repeated = repeated && repeat
 		}
 	}

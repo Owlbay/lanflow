@@ -138,6 +138,12 @@ func RowValue(c *ui.Context, value string) ui.Element {
 // ActionRow is a phone's list row that does something: its label in the
 // accent color (red when danger), the whole row tappable.
 func ActionRow(c *ui.Context, label string, danger, disabled bool) ui.Element {
+	return ActionRowNoted(c, label, "", danger, disabled)
+}
+
+// ActionRowNoted is an ActionRow with a line under its label on what doing it
+// is for; note "" leaves it out.
+func ActionRowNoted(c *ui.Context, label, note string, danger, disabled bool) ui.Element {
 	t, s := Tokens(c), Sizes(c)
 	col := t.AccentText
 	switch {
@@ -148,7 +154,16 @@ func ActionRow(c *ui.Context, label string, danger, disabled bool) ui.Element {
 	}
 	row := tapRow(c.Key("act:"+label), label).Row().MinHeight(s.SettingRow).Padding(8, 20).
 		AlignItems(ui.Center).Justify(ui.Start).Disabled(disabled)
-	return row.Children(func() { Text(c, TextBodyStrong, label).TextColor(col).Shrink(1).MinWidth(0) })
+	return row.Children(func() {
+		if note == "" {
+			Text(c, TextBodyStrong, label).TextColor(col).Shrink(1).MinWidth(0)
+			return
+		}
+		ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
+			Text(c, TextBodyStrong, label).TextColor(col)
+			Text(c, TextCaption, note).TextColor(t.Muted)
+		})
+	})
 }
 
 // tapRow is a row of a card, as wide as it, that darkens under the finger.

@@ -136,6 +136,9 @@ func System() Items {
 	m := Items{}
 	addLocation(m)      // location_*.go
 	addNotifications(m) // notifications_*.go
+	addLocalNetwork(m)  // localnetwork_*.go
+	addICloud(m)        // icloud_*.go
+	addInstallApps(m)   // installapps_*.go
 	return m
 }
 

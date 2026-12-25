@@ -523,9 +523,9 @@ var cancelCases = map[Permission]struct {
 		},
 	}},
 	perm.SyncFolder:   {waits: "permission-on-use/T11"},
-	perm.ICloud:       {waits: "permission-on-use/T12"},
-	perm.LocalNetwork: {waits: "permission-on-use/T12"},
-	perm.InstallApps:  {waits: "permission-on-use/T12"},
+	perm.ICloud:       {cases: map[string]cancelCase{"asked for": dismissedCase(perm.ICloud)}},
+	perm.LocalNetwork: {cases: map[string]cancelCase{"asked for": dismissedCase(perm.LocalNetwork)}},
+	perm.InstallApps:  {cases: map[string]cancelCase{"asked for": dismissedCase(perm.InstallApps)}},
 	perm.Shortcuts:    {waits: "permission-on-use/T11"},
 	perm.LoginItem:    {waits: "permission-on-use/T11"},
 	perm.Location: {cases: map[string]cancelCase{
@@ -549,6 +549,19 @@ var cancelCases = map[Permission]struct {
 			},
 		},
 	}},
+}
+
+// dismissedCase is for a permission the system has no prompt for today
+// (perm.settingsItem): the coordinator alone, with a system that had one.
+func dismissedCase(id Permission) cancelCase {
+	return cancelCase{
+		prepare: func(h *harness) {
+			f := perm.NewFake(perm.NotAsked)
+			f.Answer = func(context.Context, Permission) (perm.State, error) { return perm.Dismissed, nil }
+			h.s.d.perms = perm.Items{id: f.Items()[id]}
+		},
+		do: func(h *harness) error { return h.s.RequestPermissions([]Permission{id}) },
+	}
 }
 
 type cancelCase struct {

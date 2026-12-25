@@ -719,7 +719,7 @@ func mapInstallAPKError(err error) error {
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, "ERR_PERMISSION_DENIED"):
-		return i18n.Error("尚未授予「安装未知应用」权限，请在系统设置中允许后再次点击安装")
+		return ErrInstallPermission
 	case strings.Contains(msg, "ERR_SIGNATURE_MISMATCH"):
 		return i18n.Error("安装包签名与当前版本不一致，无法直接覆盖更新；请先备份设置后卸载重装")
 	case strings.Contains(msg, "ERR_PACKAGE_MISMATCH"):

@@ -365,6 +365,9 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	if d.now == nil {
 		d.now = time.Now
 	}
+	if d.dial == nil {
+		d.dial = (&net.Dialer{}).DialContext
+	}
 	if d.freePort == nil {
 		d.freePort = freeTCPPort
 	}

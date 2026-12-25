@@ -545,6 +545,7 @@ func (s *Service) webdavClient(user bool) (*webdavClient, model.WebDAVSettings, 
 	if err != nil {
 		return nil, set, err
 	}
+	c.failed = func(err error) error { return s.localNetwork(err, set.URL, running) }
 	if user {
 		s.confirmWebDAVOrigin()
 	}
@@ -826,7 +827,9 @@ func (s *Service) backup(auto bool) (err error) {
 		return err
 	}
 	name := backupFileName(s.d.now(), encrypted)
-	if err := c.put(ctx, dir+"/"+name, data, contentType); err != nil {
+	if err := c.put(ctx, dir+"/"+name, data, contentType); errors.Is(err, ErrLocalNetwork) {
+		return err // says it all, as mkcol's does
+	} else if err != nil {
 		return fmt.Errorf(i18n.T("上传备份失败：%v"), err)
 	}
 	s.alog.Infof("webdav: uploaded %s (%d bytes)", name, len(data))

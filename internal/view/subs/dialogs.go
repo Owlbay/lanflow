@@ -7,8 +7,10 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 )
 
@@ -34,6 +36,7 @@ type importDialog struct {
 	phase    int
 	err      string // what is wrong with the link
 	fail     string // why the last import failed
+	lan      bool   // fail is of the local network, with a way to the system settings
 	// session numbers the import this dialog started (Page.impSeq), so
 	// the result of an import started by an earlier dialog is not taken
 	// for this one's.
@@ -277,6 +280,11 @@ func (p *Page) importView(c *ui.Context) {
 				env.RowSwitch(c, i18n.T("通过代理下载"), "", &d.viaProxy)
 			}
 		})
+		if d.lan && d.fail != "" {
+			env.RowGroup(c.Key("lan"), func() {
+				env.RowAction(c, env.Btn{Label: p.e.OpenSettingsLabel(), OnClick: func() { p.e.OpenPermissionSettings(perm.LocalNetwork) }})
+			})
+		}
 	}, nil)
 }
 
@@ -285,7 +293,7 @@ func (d *importDialog) settle() {
 	if d.phase == phaseError {
 		d.phase = phaseIdle
 	}
-	d.err, d.fail = "", ""
+	d.err, d.fail, d.lan = "", "", false
 }
 
 // paste puts the clipboard's link in place of the one there is. Without one it
@@ -321,7 +329,7 @@ func (p *Page) doImport() {
 		d.phase, d.err, d.fail = phaseError, err.Error(), ""
 		return
 	}
-	d.phase, d.err, d.fail = phaseLoading, "", ""
+	d.phase, d.err, d.fail, d.lan = phaseLoading, "", "", false
 	p.impSeq++
 	d.session = p.impSeq
 	session := d.session
@@ -343,9 +351,10 @@ func (p *Page) imported(session int, use bool, r Imported, err error) {
 	switch {
 	case err != nil && mine:
 		d.phase, d.fail = phaseError, err.Error()
+		_, d.lan = app.LocalNetworkHost(err)
 		return
 	case err != nil:
-		p.e.Toast(err.Error(), true)
+		p.e.ToastError(err)
 		return
 	case mine:
 		home := d.from != "" && p.shown

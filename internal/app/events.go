@@ -432,7 +432,7 @@ func (n Notice) Because(err error) Notice {
 	if err == nil {
 		return n
 	}
-	n.Raw = err.Error()
+	n.Raw = errorText(err)
 	if n.Detail == "" {
 		n.Detail = Reason(err)
 	}

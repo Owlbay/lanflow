@@ -7,8 +7,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 )
 
@@ -363,6 +365,9 @@ func (p *Page) backupConfigDialog(c *ui.Context, _ *ui.Theme, s model.Settings, 
 					}
 					p.davTest()
 				}}, tested)
+				if f.davTestedLAN && tested.Failed {
+					env.RowAction(c.Key("lan"), env.Btn{Label: e.OpenSettingsLabel(), OnClick: func() { e.OpenPermissionSettings(perm.LocalNetwork) }})
+				}
 			})
 		})
 	}, nil)
@@ -467,10 +472,14 @@ func (p *Page) davTest() {
 			if err != nil {
 				res = env.RowResult{Text: err.Error(), Failed: true}
 			}
-			if f.davOpen {
+			switch {
+			case f.davOpen:
 				f.davTested, f.davTestedOf = res, of
-			} else {
-				p.e.Toast(res.Text, res.Failed)
+				_, f.davTestedLAN = app.LocalNetworkHost(err)
+			case err != nil:
+				p.e.ToastError(err)
+			default:
+				p.e.Toast(res.Text, false)
 			}
 		})
 	})
@@ -486,7 +495,7 @@ func (p *Page) davJobThen(kind string, job func() error, done func()) {
 		p.f2.davBusy = ""
 		if err != nil {
 			p.f2.davErr = err.Error()
-			p.e.Toast(err.Error(), true)
+			p.e.ToastError(err)
 			return
 		}
 		if done != nil {

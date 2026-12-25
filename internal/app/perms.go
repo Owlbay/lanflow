@@ -247,8 +247,8 @@ func (s *Service) authorize(src Source, id Permission, w Work) (perm.State, erro
 		return st, ErrAuthCanceled
 	}
 	if !st.Given() {
-		if id == perm.Location {
-			s.noteLocationWanted(st)
+		if id == perm.Location || id == perm.InstallApps {
+			s.noteWanted(id, st)
 		}
 		src.click.end()
 	} else if asked && !w.wanted(s.d.now()) {
@@ -541,9 +541,11 @@ func (s *Service) Permissions() []PermissionStatus {
 		used := p.Waiting || p.Pending || p.Needed || len(p.Ops) > 0 || p.Problem != ""
 		switch p.State {
 		case perm.Allowed, perm.Denied, perm.Blocked, perm.Restricted:
-			// The location is missing with Location Services off, whether or
-			// not Lanflow ever had a use for it.
-			used = used || id != perm.Location || a.asked[id] || p.State == perm.Allowed && rules
+			// The location is missing with Location Services off, and installing
+			// apps until the user allows it, whether or not Lanflow ever had a
+			// use for them.
+			used = used || id != perm.Location && id != perm.InstallApps || a.asked[id] ||
+				p.State == perm.Allowed && (rules || id == perm.InstallApps)
 		case perm.Unknown:
 			used = used || a.asked[id]
 		}
@@ -666,13 +668,13 @@ func (s *Service) noteAsked(id Permission) {
 	}
 }
 
-// noteLocationWanted remembers that the user wanted the location where no
-// prompt comes for it: they are told that it is missing, and find it in
-// 设置 › 授权 from now on (Permissions).
-func (s *Service) noteLocationWanted(st perm.State) {
+// noteWanted remembers that the user wanted id where no prompt comes for it:
+// they are told that it is missing, and find it in 设置 › 授权 from now on
+// (Permissions).
+func (s *Service) noteWanted(id Permission, st perm.State) {
 	switch st {
 	case perm.Blocked, perm.Denied, perm.Restricted:
-		s.noteAsked(perm.Location)
+		s.noteAsked(id)
 		s.em.emit(TopicPerms)
 	}
 }

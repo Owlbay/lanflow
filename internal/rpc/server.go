@@ -543,6 +543,7 @@ func toError(err error) *Error {
 	if a, ok := app.AuthNeeded(err); ok {
 		d.Permission, d.State, d.Op = a.Permission, a.State, a.Op
 	}
+	d.Host, _ = app.LocalNetworkHost(err)
 	if d != (ErrorData{}) {
 		out.Data = &d
 	}

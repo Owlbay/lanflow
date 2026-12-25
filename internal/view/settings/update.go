@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -10,8 +11,11 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
+	"lanflow/internal/platform/tunnel"
 	"lanflow/internal/view/env"
 )
 
@@ -73,6 +77,7 @@ type updateState struct {
 	total      int64
 	installed  bool   // downloaded and in place; takes effect at the next launch
 	err        string // last failure, shown under the row
+	blocked    bool   // Android did not let Lanflow install what was downloaded
 }
 
 // UpdateInfo is a copy of the update state for views outside the page: the
@@ -178,7 +183,7 @@ func (p *Page) CheckAppUpdate(quiet bool, found func(version string)) {
 		p.mu.Unlock()
 		return
 	}
-	p.update.checking, p.update.err = true, ""
+	p.update.checking, p.update.err, p.update.blocked = true, "", false
 	p.mu.Unlock()
 	e.Run(func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -229,21 +234,43 @@ func (p *Page) CheckAppUpdate(quiet bool, found func(version string)) {
 
 // InstallAppUpdate downloads the found version and restarts the app; on
 // Android it hands the APK to the system installer (again, once it is
-// downloaded).
+// downloaded), saying first where to allow that when Android does not.
 func (p *Page) InstallAppUpdate() {
-	e := p.e
 	p.mu.Lock()
-	up := p.update.found
-	if up == nil || p.update.installing {
-		p.mu.Unlock()
+	up, installing := p.update.found, p.update.installing
+	p.mu.Unlock()
+	if up == nil || installing {
 		return
 	}
-	p.update.installing, p.update.installed, p.update.done, p.update.total, p.update.err = true, false, 0, 0, ""
+	p.e.WithPermission(p.installWork(up))
+}
+
+// installWork is the installation of up, for the permission it may lack. It is
+// not done after all when another version was found meanwhile.
+func (p *Page) installWork(up Update) env.PermissionWork {
+	return env.PermissionWork{
+		Name: "app-update",
+		Do:   func() error { return p.install(up) },
+		Conflict: func() bool {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			return p.update.found != up
+		},
+	}
+}
+
+// install downloads and installs up, off the UI thread. The error is only that
+// Android does not allow installing: every other one is the page's to show.
+func (p *Page) install(up Update) error {
+	e := p.e
+	p.mu.Lock()
+	p.update.installing, p.update.installed, p.update.done, p.update.total, p.update.err, p.update.blocked = true, false, 0, 0, "", false
 	p.mu.Unlock()
-	e.Run(func() error {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-		defer cancel()
-		err := up.Install(ctx, func(done, total int64) {
+	e.Progress()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	run := func() error {
+		return up.Install(ctx, func(done, total int64) {
 			p.mu.Lock()
 			p.update.done, p.update.total = done, total
 			p.mu.Unlock()
@@ -251,20 +278,50 @@ func (p *Page) InstallAppUpdate() {
 			// frames for it are rate limited like the service's data.
 			e.Progress()
 		})
-		p.mu.Lock()
-		p.update.installing = false
-		if err != nil {
-			p.update.err = i18n.Tf("更新失败：%s。当前版本不受影响。", err.Error())
-			p.mu.Unlock()
-			return nil
+	}
+	err := run()
+	if errors.Is(err, tunnel.ErrInstallPermission) {
+		// Has the service look, and list the permission from now on.
+		if perr := e.API.RequestPermissions([]app.Permission{perm.InstallApps}); perr != nil {
+			err = perr
+		} else {
+			err = run() // allowed meanwhile
 		}
+	}
+	_, refused := app.AuthNeeded(err)
+	p.mu.Lock()
+	p.update.installing = false
+	switch {
+	case refused:
+		p.update.blocked = true
+	case err != nil:
+		p.update.err = i18n.Tf("更新失败：%s。当前版本不受影响。", err.Error())
+	default:
 		p.update.installed = true
-		p.mu.Unlock()
-		if p.relaunch != nil {
-			p.relaunch()
-		}
-		return nil
-	}, "")
+	}
+	p.mu.Unlock()
+	if refused {
+		return err
+	}
+	if err == nil && p.relaunch != nil {
+		p.relaunch()
+	}
+	return nil
+}
+
+// installBlocked is the line of a download Android would not let be installed,
+// with the way there and on; false while there is nothing to say of that.
+func (p *Page) installBlocked(u updateState) (env.PermissionNote, bool) {
+	if !u.blocked || u.installing || u.found == nil {
+		return env.PermissionNote{}, false
+	}
+	n := p.e.PermissionNote(env.PermissionUse{ID: perm.InstallApps, Impact: i18n.T("要先允许安装应用")})
+	if !n.Missing {
+		return n, false
+	}
+	up := u.found
+	n.OnTap = func() { p.e.LeaveForPermission(p.installWork(up), perm.InstallApps) }
+	return n, true
 }
 
 // updateRows draws the 应用更新 rows of 关于.
@@ -289,6 +346,11 @@ func (p *Page) updateRows(c *ui.Context, _ *ui.Theme, s model.Settings) {
 		desc = i18n.Tf("有新版本 %s，当前为 %s", u.found.Version(), AppVersion())
 	case u.checking:
 		desc = i18n.T("正在检查更新…")
+	}
+	if n, ok := p.installBlocked(u); ok {
+		e.PermissionRow(c, i18n.T("应用更新"), n, nil)
+		p.autoCheckRow(c, s)
+		return
 	}
 	e.Kit.Row(c, i18n.T("应用更新"), desc, func() {
 		ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
@@ -350,7 +412,10 @@ func (p *Page) phoneUpdateRows(c *ui.Context, _ *ui.Theme, s model.Settings) {
 	if !p.upd.Enabled() {
 		return
 	}
+	blocked, isBlocked := p.installBlocked(u)
 	switch {
+	case isBlocked:
+		p.e.PermissionRow(c, i18n.T("应用更新"), blocked, nil)
 	case u.installing:
 		ui.Column(c.Key("phone-update-progress")).FillWidth().Padding(10, 20).Gap(8).Children(func() {
 			env.Text(c, env.TextBodyStrong, i18n.T("应用更新"))

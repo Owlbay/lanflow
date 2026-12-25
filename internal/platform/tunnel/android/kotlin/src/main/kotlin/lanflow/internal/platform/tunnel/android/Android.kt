@@ -164,6 +164,20 @@ private class AndroidVPN : VPN {
         LanflowControls.updateState(Native.context, st)
     }
 
+    override fun canInstallAPK(): Boolean =
+        Build.VERSION.SDK_INT < 26 || Native.context.packageManager.canRequestPackageInstalls()
+
+    override fun openInstallSettings() {
+        if (Build.VERSION.SDK_INT < 26) return
+        val ctx = Native.context
+        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+            data = Uri.parse("package:${ctx.packageName}")
+        }
+        val activity = PluginHost.activity
+        if (activity == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        (activity ?: ctx).startActivity(intent)
+    }
+
     override suspend fun installAPK(path: String) {
         val ctx = Native.context
         val pm = ctx.packageManager
@@ -189,27 +203,9 @@ private class AndroidVPN : VPN {
         }
 
         withContext(Dispatchers.Main) {
-            if (Build.VERSION.SDK_INT >= 26 && !pm.canRequestPackageInstalls()) {
-                val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                    data = Uri.parse("package:${ctx.packageName}")
-                }
-                if (PluginHost.activity != null) {
-                    suspendCancellableCoroutine<Unit> { k ->
-                        try {
-                            PluginHost.startForResult(permIntent) { _, _ ->
-                                if (k.isActive) k.resume(Unit)
-                            }
-                        } catch (_: Throwable) {
-                            if (k.isActive) k.resume(Unit)
-                        }
-                    }
-                } else {
-                    permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    runCatching { ctx.startActivity(permIntent) }
-                }
-                if (!pm.canRequestPackageInstalls()) {
-                    throw IllegalStateException("ERR_PERMISSION_DENIED")
-                }
+            // Not to the settings from here: the window says why first.
+            if (!canInstallAPK()) {
+                throw IllegalStateException("ERR_PERMISSION_DENIED")
             }
 
             val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.mygo.files", apkFile)
