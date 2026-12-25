@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -177,61 +178,76 @@ func TestSanitizeConfigRefusesReservedProviderPaths(t *testing.T) {
 	}
 }
 
-// The check is linear in the size of the config: decoding into Go maps
-// took 27 s for 80 000 keys (this one: 0.3 s, 3 s under the race
-// detector; 350 000 keys take 1.1 s). What aliases can blow up is refused.
-//
-// The limits only catch a blow-up, not small slowdowns: under the race
-// detector, on a busy shared CI runner, the 3 s above were measured at
-// 6.4 s, so there they are three times as long.
-func TestSanitizeConfigIsLinear(t *testing.T) {
-	limit := func(d time.Duration) time.Duration {
-		if raceEnabled {
-			return 3 * d
-		}
-		return d
-	}
+// manyKeysConfig has n top-level keys and n/8 providers, and one key to
+// remove.
+func manyKeysConfig(n int) []byte {
 	var b strings.Builder
-	for i := 0; i < 80000; i++ {
+	for i := range n {
 		fmt.Fprintf(&b, "k%d: %d\n", i, i)
 	}
 	b.WriteString("external-controller: 0.0.0.0:9090\nproxy-providers:\n")
-	for i := 0; i < 10000; i++ {
+	for i := range n / 8 {
 		fmt.Fprintf(&b, "  p%d: {type: http, url: 'https://e/%d', path: p/%d.yaml}\n", i, i, i)
 	}
-	in := []byte(b.String())
-	if len(in) > maxConfigSize {
-		t.Fatalf("test config is %d bytes", len(in))
-	}
-	start := time.Now()
-	got, err := sanitizeConfig(in)
-	took := time.Since(start)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.ProviderPaths) != 10000 || len(got.Removed) != 1 || bytes.Contains(got.YAML, []byte("external-controller")) {
-		t.Fatalf("paths %d, removed %v", len(got.ProviderPaths), got.Removed)
-	}
-	t.Logf("%d bytes, 90000 keys: %v", len(in), took)
-	if took > limit(8*time.Second) {
-		t.Fatalf("took %v", took)
-	}
+	return []byte(b.String())
+}
 
-	// Merges nested so that following them all would never end.
-	b.Reset()
+// The check is linear in the size of the config: decoding into Go maps
+// took 27 s for 80 000 keys, the check 0.4 s.
+//
+// How long it takes says little on a busy CI runner under the race
+// detector, where it ran into sanitizeTimeout twice. So this compares two
+// sizes on the same machine: 16 times the keys take about 12 times as long,
+// and 150 to 300 times when every pair of keys is compared. The fastest of
+// a few runs counts, and sanitizeNow is called directly, as the time limit
+// of sanitizeConfig is not what is tested.
+func TestSanitizeConfigIsLinear(t *testing.T) {
+	const small, factor, limit = 2500, 16, 64
+	check := func(n int) time.Duration {
+		in := manyKeysConfig(n)
+		start := time.Now()
+		got, err := sanitizeNow(in)
+		took := time.Since(start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.ProviderPaths) != n/8 || len(got.Removed) != 1 || bytes.Contains(got.YAML, []byte("external-controller")) {
+			t.Fatalf("%d keys: paths %d, removed %v", n, len(got.ProviderPaths), got.Removed)
+		}
+		return took
+	}
+	base := check(small)
+	for range 4 {
+		base = min(base, check(small))
+	}
+	var took time.Duration
+	for i := range 3 {
+		if d := check(small * factor); i == 0 || d < took {
+			took = d
+		}
+		if took <= limit*base {
+			t.Logf("%d keys: %v, %d keys: %v", small, base, small*factor, took)
+			return
+		}
+	}
+	t.Fatalf("%d keys took %v, %d keys %v: more than %d times as long", small, base, small*factor, took, limit)
+}
+
+// Merges nested so that following them all would never end are refused by
+// the number of entries looked at, whatever time that takes.
+func TestSanitizeConfigRefusesMergeBomb(t *testing.T) {
+	var b strings.Builder
 	b.WriteString("a0: &a0 {path: x.yaml}\n")
 	for i := 1; i <= 30; i++ {
 		fmt.Fprintf(&b, "a%d: &a%d {<<: [*a%d, *a%d, *a%d, *a%d]}\n", i, i, i-1, i-1, i-1, i-1)
 	}
 	b.WriteString("proxy-providers:\n  p: {<<: *a30}\n")
-	start = time.Now()
-	if _, err := sanitizeConfig([]byte(b.String())); err == nil {
-		t.Fatal("a merge bomb was accepted")
+	if _, err := sanitizeNow([]byte(b.String())); !errors.Is(err, errTooComplex) {
+		t.Fatalf("a merge bomb: %v, want %v", err, errTooComplex)
 	}
-	if took := time.Since(start); took > limit(5*time.Second) {
-		t.Fatalf("refusing a merge bomb took %v", took)
-	}
+}
 
+func TestSanitizeConfigRefusesOversized(t *testing.T) {
 	if _, err := sanitizeConfig(bytes.Repeat([]byte("# x\n"), maxConfigSize/4+1)); err == nil {
 		t.Fatal("an oversized config was accepted")
 	}
