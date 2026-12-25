@@ -119,10 +119,16 @@ func FmtAgo(t time.Time) string {
 }
 
 // FmtDate formats a date in the language shown: "2026-11-01" in Chinese,
-// "Nov 1, 2026" in English.
+// "Nov 1, 2026" in English, "2026/11/01" in Japanese, "2026. 11. 1." in
+// Korean.
 func FmtDate(t time.Time) string {
-	if i18n.Lang() == i18n.EN {
+	switch i18n.Lang() {
+	case i18n.EN:
 		return t.Format("Jan 2, 2006")
+	case i18n.JA:
+		return t.Format("2006/01/02")
+	case i18n.KO:
+		return t.Format("2006. 1. 2.")
 	}
 	return t.Format("2006-01-02")
 }

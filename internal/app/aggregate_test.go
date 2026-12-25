@@ -236,7 +236,17 @@ func TestAggregateKeepsLanguage(t *testing.T) {
 	if !strings.Contains(zhText, name("")) || !strings.Contains(enText, name(i18n.EN)) || strings.Contains(enText, name("")) {
 		t.Fatalf("Chinese:\n%s\nEnglish:\n%s", zhText, enText)
 	}
-	for _, ui := range []string{i18n.EN, i18n.ZH} {
+	for _, ui := range []string{i18n.JA, i18n.KO} {
+		i18n.SetLang(ui)
+		sub, text := create()
+		if spec, err := h.s.AggregateSpec(sub.ID); err != nil || spec.Lang != i18n.EN {
+			t.Fatalf("created in %s: language %q, want en (%v)", ui, spec.Lang, err)
+		}
+		if !strings.Contains(text, name(i18n.EN)) || strings.Contains(text, name("")) {
+			t.Fatalf("created in %s:\n%s", ui, text)
+		}
+	}
+	for _, ui := range []string{i18n.EN, i18n.ZH, i18n.JA, i18n.KO} {
 		i18n.SetLang(ui)
 		for _, c := range []struct {
 			sub  model.Subscription
@@ -253,7 +263,7 @@ func TestAggregateKeepsLanguage(t *testing.T) {
 			if err != nil || spec.Lang != c.lang {
 				t.Fatalf("%s: language %q, want %q (%v)", ui, spec.Lang, c.lang, err)
 			}
-			for _, sent := range []string{"", i18n.ZH, i18n.EN} { // "": what an agent leaves out
+			for _, sent := range []string{"", i18n.ZH, i18n.EN, i18n.JA} { // "": what an agent leaves out
 				spec.Lang = sent
 				pv, err := h.s.PreviewAggregate(c.sub, spec)
 				if err != nil {

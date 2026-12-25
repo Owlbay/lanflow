@@ -359,10 +359,15 @@ func axisLabel(i, n, every int, at time.Time) string {
 
 // axisDay is a day on the chart's axis, without its year, in the language
 // shown as env.FmtDate writes dates: "11-08" in Chinese, "Nov 8" in
-// English.
+// English, "11/08" in Japanese, "11. 8." in Korean.
 func axisDay(at time.Time) string {
-	if i18n.Lang() == i18n.EN {
+	switch i18n.Lang() {
+	case i18n.EN:
 		return at.Format("Jan 2")
+	case i18n.JA:
+		return at.Format("01/02")
+	case i18n.KO:
+		return at.Format("1. 2.")
 	}
 	return at.Format("01-02")
 }
@@ -562,7 +567,7 @@ func (p *Page) label(dim model.StatsDimension, b model.StatsBucket, lan string) 
 		}
 		detail := b.Key
 		if name == b.Key {
-			detail = "" // English shows the code itself
+			detail = "" // the other languages show the code itself
 		}
 		if f := env.FlagPrefixFor(p.e.Mac, b.Key); f != "" {
 			name = f + name
