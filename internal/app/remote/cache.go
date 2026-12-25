@@ -25,6 +25,7 @@ const (
 // every list is dropped on every event; staticReads are never dropped.
 var topicReads = map[app.Topic][]string{
 	app.TopicStatus:       {"Status", "TUNHelperInstalled", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet", "AndroidBatteryStatus"},
+	app.TopicNotice:       {"Status"}, // what a notice is about, before Status's own event
 	app.TopicTraffic:      {"Status", "TrafficHistory"},
 	app.TopicMetrics:      {"Status"},
 	app.TopicProxies:      {"Proxies", "ProxyProviders", "Status", "ManualNodes", "ProxyChains"},

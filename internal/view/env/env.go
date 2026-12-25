@@ -175,6 +175,9 @@ type Env struct {
 
 	// Confirm shows a modal confirmation; onOK runs on the UI thread.
 	Confirm func(title, body, okLabel string, danger bool, onOK func())
+	// ConfirmOnce is Confirm for a question that is asked once however often
+	// it comes up while it waits, told by key; nil uses Confirm.
+	ConfirmOnce func(key, title, body, okLabel string, onOK func())
 
 	// Redraw requests a new frame (safe from any goroutine).
 	Redraw func()

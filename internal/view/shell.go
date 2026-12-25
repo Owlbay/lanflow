@@ -249,7 +249,10 @@ func New(api app.API, opts Options) *Shell {
 		RunThen: s.runThen,
 		Go:      s.goDo,
 		Confirm: s.ask,
-		Redraw:  s.Redraw,
+		ConfirmOnce: func(key, title, body, okLabel string, onOK func()) {
+			s.askReq(&confirmReq{title: title, body: body, ok: okLabel, onOK: onOK, once: key})
+		},
+		Redraw: s.Redraw,
 
 		RedrawData: s.redrawData,
 		Mac:        opts.Mac,
@@ -295,6 +298,7 @@ func New(api app.API, opts Options) *Shell {
 	s.sbCapDirty.Store(true)
 	s.shown.Store(s.page)
 	s.off = api.OnChange(s.onChange)
+	s.onChange(app.TopicNotice) // those from before the window
 	return s
 }
 

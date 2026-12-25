@@ -119,7 +119,21 @@ func ReinstallHelper(e *Env, tunWanted bool, done func(err error)) {
 	if tunWanted {
 		way = SwitchTurningOn
 	}
-	e.Confirm(i18n.T("重新安装权限组件"), i18n.T("Lanflow 或内核已更新，重新安装权限组件后才能使用 TUN 模式。安装时会请求管理员权限。"), i18n.T("重新安装"), false, func() {
+	ask := e.ConfirmOnce
+	if ask == nil {
+		ask = func(_, title, body, okLabel string, onOK func()) { e.Confirm(title, body, okLabel, false, onOK) }
+	}
+	key := "reinstall-helper"
+	if tunWanted {
+		key += "-tun"
+	}
+	ask(key, i18n.T("重新安装权限组件"), i18n.T("Lanflow 或内核已更新，重新安装权限组件后才能使用 TUN 模式。安装时会请求管理员权限。"), i18n.T("重新安装"), func() {
+		if !e.API.Status().HelperReinstall { // done from elsewhere meanwhile
+			if tunWanted && !e.API.Status().TUN {
+				SetTUN(e, true, done)
+			}
+			return
+		}
 		e.runTUN(way, func() error { return installTUN(e, tunWanted) }, i18n.T("权限组件已重新安装"), done)
 	})
 }

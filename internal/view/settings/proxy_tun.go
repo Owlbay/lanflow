@@ -84,6 +84,9 @@ func (p *Page) tunTab(c *ui.Context, s model.Settings, st model.Status) {
 		if st.HelperReinstall {
 			_, installing := e.TUNTurning()
 			p.sectionBanner(c, "warn", i18n.T("Lanflow 或内核已更新，重新安装权限组件后才能使用 TUN 模式。"), func() {
+				if s.TUN && !st.TUN { // its switch shows off, and would turn it on
+					env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("关闭 TUN"), Disabled: installing, OnClick: func() { env.SetTUN(e, false, p.tunDone) }})
+				}
 				env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("重新安装…"), Disabled: installing, OnClick: func() { env.ReinstallHelper(e, s.TUN, p.tunDone) }})
 			})
 		}

@@ -15,7 +15,8 @@ func init() {
 			"重新安装":      "Reinstall",
 			"权限组件已重新安装": "Helper reinstalled",
 			"Lanflow 或内核已更新，重新安装权限组件后才能使用 TUN 模式。": "Lanflow or its core was updated. Reinstall the helper to use TUN Mode.",
-			"重新安装…": "Reinstall…",
+			"关闭 TUN": "Turn Off TUN",
+			"重新安装…":  "Reinstall…",
 		}
 	})
 }
