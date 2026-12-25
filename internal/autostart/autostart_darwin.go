@@ -22,6 +22,10 @@ func plistPath() (string, error) {
 	return filepath.Join(h, "Library", "LaunchAgents", Label+".plist"), nil
 }
 
+// bundleID is the identifier of mygo.json: the app the system settings list
+// the agent under.
+const bundleID = "com.lanflow.app"
+
 // plist is the launch agent: run at load (login) once, in the user's GUI
 // session, not kept alive (退出 Lanflow must stay quit).
 func plist(exe string) []byte {
@@ -40,6 +44,8 @@ func plist(exe string) []byte {
 <dict>
 	<key>Label</key>
 	<string>` + Label + `</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<string>` + bundleID + `</string>
 	<key>ProgramArguments</key>
 	<array>
 ` + args.String() + `	</array>
