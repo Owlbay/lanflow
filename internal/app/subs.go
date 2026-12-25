@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -959,7 +960,7 @@ func (s *Service) runAutoUpdates() {
 		f, failing := s.state.autoFail[sub.ID]
 		if !failing {
 			f.first = s.failingSince(sub, now)
-			f.staleTold = s.toldStaleBefore(sub, f.first)
+			f.staleTold = s.toldStaleBefore(sub.ID)
 		}
 		f.lastAttempt = now
 		f.failures++
@@ -1020,19 +1021,11 @@ func (s *Service) failingSince(sub model.Subscription, now time.Time) time.Time 
 	return since
 }
 
-// toldStaleBefore reports whether the previous run told the user of sub,
-// which has failed since first, that it lasts (EvSubStale). first may be when
-// another one began to fail (failingSince), but sub cannot have failed before
-// it was due. In doubt the user is told again.
-func (s *Service) toldStaleBefore(sub model.Subscription, first time.Time) bool {
+// toldStaleBefore reports whether the previous run told the user of the
+// subscription id that it fails for a day, by a notice that still stands.
+func (s *Service) toldStaleBefore(id string) bool {
 	n, ok := s.standing(EvSubStale)
-	if !ok || !n.Since.Before(s.started) {
-		return false
-	}
-	if due := sub.UpdatedAt.Add(time.Duration(sub.AutoUpdateHours) * time.Hour); due.After(first) {
-		first = due
-	}
-	return !first.Add(staleAfter).After(n.Since)
+	return ok && n.Since.Before(s.started) && slices.Contains(n.Subjects, id)
 }
 
 func updateFailedTitle(names []string) string {
@@ -1085,6 +1078,7 @@ func (s *Service) tellStaleSubs(now time.Time) {
 		}
 		n := NewNotice(EvSubStale, title, i18n.T("超过 24 小时没有更新，仍在使用上次的内容。"))
 		n.Raw = strings.Join(reasons, "\n")
+		n.Subjects = ids
 		if fresh {
 			s.settleStale() // a new notice, not one more of the old
 		} else {

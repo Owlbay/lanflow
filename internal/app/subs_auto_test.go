@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -258,6 +259,66 @@ func TestStaleSubsNamed(t *testing.T) {
 			t.Fatalf("notices %+v", ns)
 		}
 	})
+	// told counts the system notifications of the next days.
+	told := func(h *harness, clock *testClock) (n int) {
+		for range 72 {
+			h.s.runAutoUpdates()
+			for _, x := range taken(h, EvSubStale) {
+				if x.System {
+					n++
+				}
+			}
+			clock.pass(time.Hour)
+		}
+		return n
+	}
+	for name, updated := range map[string]time.Duration{"never updated": 0, "off for a month": 30 * 24 * time.Hour} {
+		t.Run("one joins before a restart, "+name, func(t *testing.T) {
+			h, clock := failingSub(t)
+			if n := told(h, clock); n != 1 {
+				t.Fatalf("told %d times of the first", n)
+			}
+			second := model.Subscription{Name: "乙机场", Source: "url", URL: "https://example.com/b", AutoUpdateHours: 6}
+			if updated > 0 {
+				second.UpdatedAt = clock.now().Add(-updated)
+			}
+			_, err := h.store.Put(second)
+			must(t, err)
+			h.s.runAutoUpdates()
+			h2 := restarted(t, h, clock)
+			if n := told(h2, clock); n != 1 {
+				t.Fatalf("told %d times of the second", n)
+			}
+		})
+	}
+	t.Run("another interval before a restart", func(t *testing.T) {
+		h, clock := failingSub(t)
+		cur, _ := h.store.Current()
+		cur.UpdatedAt = clock.now()
+		_, err := h.store.Put(cur)
+		must(t, err)
+		if n := told(h, clock); n != 1 {
+			t.Fatalf("told %d times", n)
+		}
+		must(t, h.s.EditSubscription(model.Subscription{ID: cur.ID, Name: cur.Name, URL: cur.URL, AutoUpdateHours: 24}))
+		if n := told(restarted(t, h, clock), clock); n != 0 {
+			t.Fatalf("told %d times again", n)
+		}
+	})
+	t.Run("a notice that names nobody", func(t *testing.T) { // kept before Subjects was
+		h, clock, _, _ := staleSubs(t)
+		h.s.notes.mu.Lock()
+		for id, n := range h.s.notes.live {
+			n.Subjects = nil
+			h.s.notes.live[id] = n
+		}
+		h.s.notes.mu.Unlock()
+		h2 := restarted(t, h, clock)
+		h2.s.runAutoUpdates()
+		if ns := taken(h2, EvSubStale); len(ns) != 1 || !ns[0].System {
+			t.Fatalf("notices %+v", ns)
+		}
+	})
 }
 
 // restarted is the service of the next run, which found the notices about
@@ -270,6 +331,10 @@ func restarted(t *testing.T, h *harness, clock *testClock) *harness {
 			kept = append(kept, n)
 		}
 	}
+	data, err := json.Marshal(kept) // as they are kept
+	must(t, err)
+	kept = nil
+	must(t, json.Unmarshal(data, &kept))
 	clock.pass(time.Minute)
 	s2, err := newServiceWith(h.s.opt, h.s.d)
 	must(t, err)

@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -643,7 +644,7 @@ func TestQueueNotice(t *testing.T) {
 		later := dns
 		later.Detail, later.Count = "d2", 6
 		q = queueNotice(q, later)
-		if len(q) != 2 || q[0] != numbered(0) || q[1] != later {
+		if len(q) != 2 || !reflect.DeepEqual(q, []Notice{numbered(0), later}) {
 			t.Fatalf("queue = %+v, want the other notice then the latest of the repeated one", q)
 		}
 	})
@@ -678,10 +679,10 @@ func TestQueueNotice(t *testing.T) {
 		if len(q) != maxNotices {
 			t.Fatalf("len = %d, want %d", len(q), maxNotices)
 		}
-		if q[0] != recovery || !q[1].Resolved {
+		if !reflect.DeepEqual(q[0], recovery) || !q[1].Resolved {
 			t.Fatalf("the question or the withdrawal was dropped: %+v, %+v", q[0], q[1])
 		}
-		if q[len(q)-1] != numbered(maxNotices+19) || q[2] != numbered(22) {
+		if !reflect.DeepEqual(q[len(q)-1], numbered(maxNotices+19)) || !reflect.DeepEqual(q[2], numbered(22)) {
 			t.Fatalf("kept the wrong end: from %q to %q", q[2].Subject, q[len(q)-1].Subject)
 		}
 	})

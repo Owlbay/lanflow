@@ -61,6 +61,10 @@ type Notice struct {
 	Raw string
 	// Subject is what it is about: a subscription's ID, a file.
 	Subject string
+	// Subjects are the subscriptions a notice about several names
+	// (EvSubStale), by ID. It is kept with the notice: the next run tells
+	// from it whom the user knows of (Options.Notices).
+	Subjects []string `json:"subjects,omitempty"`
 
 	Form   NoticeForm  // while the window is in front (see SaidOn)
 	System bool        // a system notification while it is not

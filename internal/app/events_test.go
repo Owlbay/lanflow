@@ -401,10 +401,10 @@ func TestStandingNotices(t *testing.T) {
 	down, sub := NewNotice(EvConnDown, "a", ""), NewNotice(EvSubInvalid, "b", "").About("s1")
 	over := NewNotice(EvConnDown, "", "")
 	over.Resolved = true
-	if got := StandingNotices([]Notice{down, sub, over}); len(got) != 1 || got[0] != sub {
+	if got := StandingNotices([]Notice{down, sub, over}); len(got) != 1 || got[0].Event != sub.Event {
 		t.Fatalf("got %+v", got)
 	}
-	if got := StandingNotices([]Notice{over, down}); len(got) != 1 || got[0] != down {
+	if got := StandingNotices([]Notice{over, down}); len(got) != 1 || got[0].Event != down.Event || got[0].Resolved {
 		t.Fatalf("raised again after its withdrawal: %+v", got)
 	}
 }

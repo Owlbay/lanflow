@@ -978,6 +978,90 @@ func TestLeftoverProxyUnreadable(t *testing.T) {
 	})
 }
 
+// Meanwhile the user started the core. What the previous run left is taken
+// over only when it is known to be that, and pointed at where the core
+// listens now.
+func TestLeftoverProxyReadLate(t *testing.T) {
+	start := func(t *testing.T) (*harness, *refusingSys, *flakySys) {
+		h := newHarness(t, nil)
+		h.sys.state = sysproxy.State{Enabled: true, Host: "127.0.0.1", Port: 7890}
+		must(t, os.WriteFile(filepath.Join(h.dir, markerFile), []byte(`{"port":7890}`), 0o600))
+		no := &refusingSys{sysProxy: h.s.d.sys}
+		f := &flakySys{sysProxy: no}
+		h.s.d.sys = f
+		f.fail.Store(true)
+		h.s.detectRecovery()
+		must(t, h.s.StartCore())
+		return h, no, f
+	}
+	t.Run("another port", func(t *testing.T) {
+		h, no, f := start(t)
+		save(t, h, func(s *model.Settings) { s.MixedPort = 7891 })
+		f.fail.Store(false)
+		no.no.Store(true)
+		h.s.recheckStuckProxy()
+		if st, _ := h.sys.Get(); st.Port != 7890 || h.s.Status().SystemProxy || !h.s.markerExists() {
+			t.Fatalf("taken over though it points elsewhere: %+v", st)
+		}
+		no.no.Store(false)
+		h.s.recheckStuckProxy()
+		if st, _ := h.sys.Get(); !st.Enabled || st.Port != 7891 || !h.s.Status().SystemProxy {
+			t.Fatalf("proxy %+v, status %+v", st, h.s.Status())
+		}
+		h.s.recheck()
+		if n, ok := h.s.standing(EvProxyLost); ok || !h.s.Status().SystemProxy {
+			t.Fatalf("notice %+v", n)
+		}
+		h.s.Shutdown()
+		if st, _ := h.sys.Get(); st.Enabled {
+			t.Fatalf("left on: %+v", st)
+		}
+	})
+	for _, running := range []bool{true, false} {
+		t.Run(fmt.Sprint("another app's PAC, core running ", running), func(t *testing.T) {
+			h, _, f := start(t)
+			must(t, h.s.SetSystemProxy(true))
+			must(t, h.s.SetSystemProxy(false))
+			if !running {
+				must(t, h.s.StopCore())
+			}
+			theirs := sysproxy.State{PACURL: "http://127.0.0.1:1089/proxy.pac"}
+			h.sys.mu.Lock()
+			h.sys.state = theirs
+			h.sys.mu.Unlock()
+			f.fail.Store(false)
+			h.s.recheckStuckProxy()
+			if _, asks := h.s.standing(EvRecovery); asks || h.s.Status().SystemProxy {
+				t.Fatalf("taken for ours: asks %v, status %+v", asks, h.s.Status())
+			}
+			h.s.Shutdown()
+			if st, _ := h.sys.Get(); st.PACURL != theirs.PACURL {
+				t.Fatalf("changed: %+v", st)
+			}
+		})
+	}
+}
+
+// Whoever starts or stops the core may take long: after a wake the stale
+// connections are closed without waiting for them.
+func TestWakeHealsBeforeProxy(t *testing.T) {
+	h := newHarness(t, nil)
+	must(t, h.s.SetSystemProxy(true))
+	closed := make(chan struct{})
+	var once sync.Once
+	h.ctrl.hook(func(f *fakeCtrl) { f.closeAllFn = func() error { once.Do(func() { close(closed) }); return nil } })
+	h.s.opMu.Lock()
+	done := make(chan struct{})
+	go func() { h.s.recheckWith(model.NetInfo{}, nil, true, true, nil); close(done) }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Error("still open")
+	}
+	h.s.opMu.Unlock()
+	<-done
+}
+
 // slowSys holds up the answer to one look, taken before it.
 type slowSys struct {
 	sysProxy

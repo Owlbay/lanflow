@@ -629,9 +629,14 @@ func (s *Service) recheckStuckProxy() {
 	s.state.leftoverUnread = false
 	s.mu.Unlock()
 	switch {
-	case l.ours && (owned || !unread):
+	case l.ours && (owned || !unread || !l.marked): // unmarked: not known to be ours
 	case l.ours && running: // the core was taken over, and the proxy with it
-		_ = s.reclaimProxyLocked()
+		if err := s.claimLeftoverLocked(l); err != nil {
+			s.alog.Warnf("point the system proxy the previous run left at the running core: %v; trying again", err)
+			s.mu.Lock()
+			s.state.leftoverUnread = true
+			s.mu.Unlock()
+		}
 	case l.ours:
 		s.detectRecovery()
 	case owned && running: // recheckWith's
@@ -641,6 +646,21 @@ func (s *Service) recheckStuckProxy() {
 		s.recheckRecovery()
 		s.Settle(UntilProxyFree)
 	}
+}
+
+// claimLeftoverLocked takes over the system proxy a previous run left, l, for
+// the core that runs now; the core may listen on another port than the one
+// the proxy points at. opMu must be held.
+func (s *Service) claimLeftoverLocked(l proxyLook) error {
+	s.mu.Lock()
+	port := s.state.settings.MixedPort
+	s.mu.Unlock()
+	if l.marker.PAC == "" && l.port != port {
+		if err := s.applySystemProxy(); err != nil {
+			return err
+		}
+	}
+	return s.reclaimProxyLocked()
 }
 
 // recheckProxy is recheckWith's look at the system proxy: is what we set, or
@@ -731,22 +751,14 @@ func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged, wak
 		}
 	}
 
-	// 2. The system proxy. Step 1 may have changed whose it is, as it may
-	// have what step 3 reads.
-	s.mu.Lock()
-	look := s.state.weSetProxy || asking
-	s.mu.Unlock()
-	if look {
-		s.recheckProxy(&res)
-	}
-
+	// Step 1 may have changed what the next ones read.
 	s.mu.Lock()
 	running = s.state.st.Core == model.CoreRunning
 	runningTUN := s.state.runningTUN
 	tunSetDNS := s.state.settings.TUNSetDNS
 	s.mu.Unlock()
 
-	// 3. Reconcile TUN system DNS for newly active or reset network services
+	// 2. Reconcile TUN system DNS for newly active or reset network services
 	// (e.g. plugging in Ethernet or switching Wi-Fi while TUN is active).
 	if (netChanged || wake) && running && runningTUN && tunSetDNS {
 		repaired, err := s.reconcileDNS()
@@ -757,7 +769,7 @@ func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged, wak
 		}
 	}
 
-	// 4. Proactive self-healing when the core stayed running (skip if step 1
+	// 3. Proactive self-healing when the core stayed running (skip if step 1
 	// restarted it, since a fresh core already has empty DNS cache and no
 	// stale connections). Never call FlushFakeIPCache automatically, as
 	// flushing Fake-IP breaks apps holding OS-cached Fake-IP addresses.
@@ -799,6 +811,15 @@ func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged, wak
 				s.endProbeRunsFor(endedByNetwork) // those that began since: their requests were cut
 			}
 		}
+	}
+
+	// 4. The system proxy. Not before the steps above: it waits for whoever
+	// starts or stops the core.
+	s.mu.Lock()
+	look := s.state.weSetProxy || asking
+	s.mu.Unlock()
+	if look {
+		s.recheckProxy(&res)
 	}
 
 	// 5. Network information; after a change also the public IP and the
