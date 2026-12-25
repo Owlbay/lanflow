@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -246,15 +247,37 @@ func TestSettleAggregateLang(t *testing.T) {
 	}{
 		{i18n.EN, "", nil, i18n.EN},
 		{i18n.ZH, "", nil, ""},
+		{i18n.JA, "", nil, i18n.EN}, // v0.2.0 knows only Chinese and English
+		{i18n.KO, "", nil, i18n.EN},
+		{i18n.JA, i18n.JA, nil, i18n.EN},
 		{i18n.EN, i18n.ZH, nil, ""}, // the editor opened before the interface changed
 		{i18n.ZH, i18n.EN, nil, i18n.EN},
 		{i18n.EN, "", stored(""), ""}, // one from before Lang stays Chinese
 		{i18n.EN, i18n.EN, stored(""), ""},
 		{i18n.ZH, "", stored(i18n.EN), i18n.EN},
+		{i18n.JA, i18n.JA, stored(""), ""},
+		{i18n.KO, "", stored(i18n.EN), i18n.EN},
 	} {
 		i18n.SetLang(tc.ui)
 		if got := SettleAggregateLang(model.AggregateSpec{Lang: tc.lang}, tc.stored).Lang; got != tc.want {
 			t.Errorf("%+v: %q", tc, got)
+		}
+	}
+}
+
+// The names offered to a new spec, which it then stores, are English in the
+// Japanese and the Korean interface too.
+func TestAggregateNamesOfOtherLanguages(t *testing.T) {
+	g := model.AggregateGroup{ID: AggModSelect}
+	for _, lang := range []string{i18n.JA, i18n.KO} {
+		if got, want := AggGroupName(g, lang), AggGroupName(g, i18n.EN); got != want {
+			t.Errorf("%s: group %q, want %q", lang, got, want)
+		}
+		if got, want := AggRelayName(lang), AggRelayName(i18n.EN); got != want {
+			t.Errorf("%s: relay %q, want %q", lang, got, want)
+		}
+		if got, want := AggRelayPresets(lang), AggRelayPresets(i18n.EN); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: presets %v, want %v", lang, got, want)
 		}
 	}
 }

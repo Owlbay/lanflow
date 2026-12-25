@@ -11,12 +11,19 @@ import (
 	"testing"
 )
 
-// TestNoDuplicateKeys fails when a key is given an English text in more
-// than one place of the en*.go tables: the init order decides which one
-// wins, as a 「关闭」 meaning Off once hid the dialog's Close. A word with
-// two meanings takes a context ("关闭|开关").
+// TestNoDuplicateKeys fails when a key is given a text in more than one
+// place of a language's tables (<code>_*.go): the init order decides which
+// one wins, as a 「关闭」 meaning Off once hid the dialog's Close. A word
+// with two meanings takes a context ("关闭|开关"). It also fails when a file
+// registers its table to another language than its name says.
 func TestNoDuplicateKeys(t *testing.T) {
-	files, err := filepath.Glob("en*.go")
+	for _, lang := range translations() {
+		t.Run(lang, func(t *testing.T) { checkTables(t, lang) })
+	}
+}
+
+func checkTables(t *testing.T, lang string) {
+	files, err := filepath.Glob(lang + "_*.go")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no catalog files: %v", err)
 	}
@@ -31,6 +38,12 @@ func TestNoDuplicateKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if to := registersTo(call); to != "" && to != strings.ToUpper(lang) {
+					t.Errorf("%s: registers to %s", fset.Position(call.Pos()), to)
+				}
+				return true
+			}
 			cl, ok := n.(*ast.CompositeLit)
 			if !ok {
 				return true
@@ -67,6 +80,25 @@ func TestNoDuplicateKeys(t *testing.T) {
 	for _, d := range dups {
 		t.Errorf("key given more than once: %s", d)
 	}
+}
+
+// registersTo returns the name of the language constant a call registers a
+// table to ("JA"), or "" for another call.
+func registersTo(call *ast.CallExpr) string {
+	fn, ok := call.Fun.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	switch fn.Name {
+	case "registerEN", "registerWireEN":
+		return "EN"
+	case "register", "registerWire":
+		if id, ok := call.Args[0].(*ast.Ident); ok {
+			return id.Name
+		}
+		return "a language that is not a constant"
+	}
+	return ""
 }
 
 func isString(e ast.Expr) bool {

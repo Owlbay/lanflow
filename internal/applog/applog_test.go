@@ -209,3 +209,42 @@ func TestRotateHelper(t *testing.T) {
 		t.Fatalf("file not emptied: %v %v", st, err)
 	}
 }
+
+// TestStdWarnsInEveryLanguage: a failure the standard log says in any of the
+// interface's languages is a warning, and what is none stays information.
+func TestStdWarnsInEveryLanguage(t *testing.T) {
+	l, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	for _, c := range []struct {
+		msg  string
+		want string
+	}{
+		{"open at login: 写入配置失败：denied", Warn},
+		{"open at login: Failed to write the config: denied", Warn},
+		{"local api: error: X panicked", Warn},
+		{"tray: 検証に失敗しました：denied", Warn},
+		{"tray: Lanflow の内部エラー：denied", Warn},
+		{"open at login: 構成を書き込めませんでした：denied", Warn},
+		{"open at login: ショートカットを登録できません：denied", Warn},
+		{"open at login: 構成を保存できなかったため、元の構成に戻しました：denied", Warn},
+		{"tray: 다운로드 실패: denied", Warn},
+		{"tray: Lanflow 내부 오류: denied", Warn},
+		{"open at login: 구성을 쓰지 못했습니다: denied", Warn},
+		{"open at login: 단축키를 등록할 수 없습니다: denied", Warn},
+		{"login item moved to the service process", Info},
+		{"open at login: 已开启", Info},
+		{"open at login: オンにしました", Info},
+		{"open at login: 켰습니다", Info},
+	} {
+		if _, err := l.Writer().Write([]byte("2026/12/25 10:00:00 lanflow: " + c.msg + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		got := l.Entries()
+		if len(got) == 0 || got[len(got)-1].Level != c.want {
+			t.Errorf("%q: %+v, want %v", c.msg, got[max(0, len(got)-1):], c.want)
+		}
+	}
+}

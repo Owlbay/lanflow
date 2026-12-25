@@ -49,12 +49,13 @@ func Flag(c *ui.Context, code string, size float32) bool {
 }
 
 // CountryText names a country for the UI: the Chinese name in Chinese,
-// the ISO code in English (the geo tables carry no English names).
+// the ISO code in the other languages (the geo tables carry only Chinese
+// names).
 func CountryText(cc string) string {
 	if cc == "" {
 		return "—"
 	}
-	if i18n.Lang() == i18n.EN {
+	if i18n.Lang() != i18n.ZH {
 		return cc
 	}
 	if n := geo.CountryName(cc); n != "" {

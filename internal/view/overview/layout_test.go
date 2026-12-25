@@ -25,7 +25,7 @@ func TestNothingCutOff(t *testing.T) {
 		form env.Form
 		w    int
 	}{{env.FormTablet, 656}, {env.FormTablet, 732}, {env.FormDesktop, 788}, {env.FormDesktop, 968}, {env.FormTablet, 966}} {
-		for _, lang := range []string{i18n.ZH, i18n.EN} {
+		for _, lang := range i18n.Languages {
 			f := fake.NewInstant()
 			e, _ := testEnv(f)
 			i18n.SetLang(lang)

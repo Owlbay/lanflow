@@ -625,24 +625,26 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 		t.Fatal("expected battery optimization exemption after clicking request")
 	}
 
-	// 3. English coverage across the first tabs, 更多, Settings and pushed App-Proxy page.
-	t.Run("english-material", func(t *testing.T) {
-		i18n.SetLang(i18n.EN)
-		t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-		c := &englishChecker{t: t, data: append(api.DataStrings(), i18n.Autonym(i18n.ZH), "Chrome", "Telegram", "YouTube", "WeChat", "Alipay", "X", "Settings", "Android System WebView"), seen: map[string]bool{}}
-		for _, p := range []env.Page{env.Overview, env.Proxies, env.Subs} {
-			s.phoneHub = false
-			s.navigate(p, "")
-			c.frame("material "+string(p), tt)
-		}
-		s.phoneShowHub()
-		c.frame("material 更多", tt)
-		for _, key := range []string{"general", "proxy", "proxy:app-proxy"} {
-			s.phoneHub = false
-			s.navigate(env.Settings, key)
-			tt.Frame()
-			time.Sleep(30 * time.Millisecond)
-			c.frame("material settings "+key, tt)
-		}
-	})
+	// 3. The first tabs, 更多, Settings and the pushed App-Proxy page in the other languages.
+	for _, lang := range translations {
+		t.Run("material-"+lang, func(t *testing.T) {
+			i18n.SetLang(lang)
+			t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+			c := newChineseChecker(t, lang, append(api.DataStrings(), "Chrome", "Telegram", "YouTube", "WeChat", "Alipay", "X", "Settings", "Android System WebView")...)
+			for _, p := range []env.Page{env.Overview, env.Proxies, env.Subs} {
+				s.phoneHub = false
+				s.navigate(p, "")
+				c.frame("material "+string(p), tt)
+			}
+			s.phoneShowHub()
+			c.frame("material 更多", tt)
+			for _, key := range []string{"general", "proxy", "proxy:app-proxy"} {
+				s.phoneHub = false
+				s.navigate(env.Settings, key)
+				tt.Frame()
+				time.Sleep(30 * time.Millisecond)
+				c.frame("material settings "+key, tt)
+			}
+		})
+	}
 }

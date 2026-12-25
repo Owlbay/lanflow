@@ -132,8 +132,10 @@ func (p *Page) openAggregate(sub *model.Subscription) {
 	if sub == nil {
 		d.name = i18n.T("聚合订阅")
 		d.auto = autoIndex(12)
-		d.fillSpec(profile.DefaultAggregateSpec())
-		d.spec.Lang = i18n.Lang() // from here on, though the interface's may change
+		d.fillSpec(profile.SettleAggregateLang(profile.DefaultAggregateSpec(), nil))
+		if d.spec.Lang == "" {
+			d.spec.Lang = i18n.ZH // said, as the interface's may change from here on
+		}
 		// One card of each kind to fill in; the empty ones are left out.
 		d.addSource(model.AggSourceURL)
 		d.addSource(model.AggSourceYAML)

@@ -57,11 +57,13 @@ func (p *Page) layoutOf(c *ui.Context) layout {
 	return l
 }
 
-func byLang(zh, en float32) float32 {
-	if i18n.Lang() == i18n.EN {
-		return en
+// byLang is zh in Chinese and wide in the other languages, whose texts are
+// longer.
+func byLang(zh, wide float32) float32 {
+	if i18n.Lang() == i18n.ZH {
+		return zh
 	}
-	return zh
+	return wide
 }
 
 // card is the face of the page's groups.

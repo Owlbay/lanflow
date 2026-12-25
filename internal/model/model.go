@@ -569,7 +569,7 @@ type Settings struct {
 	SilentStart     bool
 	CloseToTray     bool   // false = quit on close
 	Appearance      string // "system", "light", "dark"
-	Language        string // "zh", "en"
+	Language        string // "zh", "en", "ja", "ko" (i18n.Languages)
 
 	// proxy
 	MixedPort int

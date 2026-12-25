@@ -3,6 +3,7 @@ package view
 import (
 	"fmt"
 	"image"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -72,19 +73,28 @@ func onPhonesIn(t *testing.T, lang string, fn func(t *testing.T, w float32, api 
 	}
 }
 
-// TestEnglishAggregateFooter: the buttons at the bottom of a phone's aggregate
+// translated runs fn in each language but Chinese.
+func translated(t *testing.T, fn func(t *testing.T, lang string)) {
+	for _, lang := range translations {
+		t.Run(lang, func(t *testing.T) { fn(t, lang) })
+	}
+}
+
+// TestAggregateFooterWhole: the buttons at the bottom of a phone's aggregate
 // editor, and the one that adds a source, say the whole of what they do, for a
 // new one and for a stored one.
-func TestEnglishAggregateFooter(t *testing.T) {
-	onPhones(t, func(t *testing.T, _ float32, api *fake.Fake, s *Shell, tt *ui.Tester) {
-		s.navigate(env.Aggregate, "new")
-		tt.Frame()
-		fits(t, tt, i18n.T("生成配置"), 17, 500)
-		fits(t, tt, i18n.T("导入 Lanflow"), 17, 500)
-		scrollTo(t, tt, i18n.T("添加订阅/节点源"))
-		fits(t, tt, i18n.T("添加订阅/节点源"), 17, 500)
-		aggregatePrep()(t, api, s, tt)
-		fits(t, tt, i18n.T("保存到 Lanflow"), 17, 500)
+func TestAggregateFooterWhole(t *testing.T) {
+	translated(t, func(t *testing.T, lang string) {
+		onPhonesIn(t, lang, func(t *testing.T, _ float32, api *fake.Fake, s *Shell, tt *ui.Tester) {
+			s.navigate(env.Aggregate, "new")
+			tt.Frame()
+			fits(t, tt, i18n.T("生成配置"), 17, 500)
+			fits(t, tt, i18n.T("导入 Lanflow"), 17, 500)
+			scrollTo(t, tt, i18n.T("添加订阅/节点源"))
+			fits(t, tt, i18n.T("添加订阅/节点源"), 17, 500)
+			aggregatePrep()(t, api, s, tt)
+			fits(t, tt, i18n.T("保存到 Lanflow"), 17, 500)
+		})
 	})
 }
 
@@ -92,13 +102,15 @@ func TestEnglishAggregateFooter(t *testing.T) {
 // and a chain in force the names of its nodes, with the delay and 编辑 beside
 // them where there is room and under them where there is none.
 func TestChainWholeOnPhone(t *testing.T) {
-	onPhones(t, func(t *testing.T, _ float32, api *fake.Fake, s *Shell, tt *ui.Tester) {
-		s.navigate(env.Proxies, "")
-		tt.Frame()
-		chainError(t, api, s, tt)
-		fits(t, tt, i18n.T("选择节点…"), 17, 500)
+	translated(t, func(t *testing.T, lang string) {
+		onPhonesIn(t, lang, func(t *testing.T, _ float32, api *fake.Fake, s *Shell, tt *ui.Tester) {
+			s.navigate(env.Proxies, "")
+			tt.Frame()
+			chainError(t, api, s, tt)
+			fits(t, tt, i18n.T("选择节点…"), 17, 500)
+		})
 	})
-	for _, lang := range []string{i18n.ZH, i18n.EN} {
+	for _, lang := range i18n.Languages {
 		for _, hops := range [][]string{{"香港 01", "东京 03"}, {"香港 01", "东京 03", "新加坡 02"}, {"🇭🇰 香港 IEPL 专线 01", "🇯🇵 东京 IEPL 专线 03"}} {
 			t.Run(lang+" "+strings.Join(hops, " "), func(t *testing.T) {
 				onPhonesIn(t, lang, func(t *testing.T, w float32, api *fake.Fake, s *Shell, tt *ui.Tester) {
@@ -135,7 +147,7 @@ func TestChainWholeOnPhone(t *testing.T) {
 						float32(len(hops)-1)*(lineWidth(t, "→", 13, 400)+12)
 					room := d.X - 6 - (first.X - 8)
 					beside := d.Y < last.Y+last.H
-					if want := names <= room; lang == i18n.EN && beside != want {
+					if want := names <= room; lang != i18n.ZH && beside != want {
 						t.Errorf("the delay at %+v, the last node at %+v, %v wide in %v", d, last, names, room)
 					}
 				})
@@ -144,26 +156,28 @@ func TestChainWholeOnPhone(t *testing.T) {
 	}
 }
 
-// TestEnglishAggregateFlow: a tablet held upright says whole what an aggregate
+// TestAggregateFlowWhole: a tablet held upright says whole what an aggregate
 // does to its nodes.
-func TestEnglishAggregateFlow(t *testing.T) {
-	inEnglish(t)
-	for _, sz := range []snapWindow{{"820", 820, 1180}, {"744", 744, 1133}} {
-		t.Run(sz.name, func(t *testing.T) {
-			api, s, tt := newTabletTest(t, sz.w, sz.h)
-			speak(t, api, i18n.EN)
-			s.navigate(env.Aggregate, "")
-			aggregateSaved(t, api, s, tt)
-			fits(t, tt, i18n.T("去掉流量和到期信息"), 13, 400)
-		})
-	}
+func TestAggregateFlowWhole(t *testing.T) {
+	translated(t, func(t *testing.T, lang string) {
+		inLang(t, lang)
+		for _, sz := range []snapWindow{{"820", 820, 1180}, {"744", 744, 1133}} {
+			t.Run(sz.name, func(t *testing.T) {
+				api, s, tt := newTabletTest(t, sz.w, sz.h)
+				speak(t, api, lang)
+				s.navigate(env.Aggregate, "")
+				aggregateSaved(t, api, s, tt)
+				fits(t, tt, i18n.T("去掉流量和到期信息"), 13, 400)
+			})
+		}
+	})
 }
 
-// TestEnglishCaptureWhole: while HTTPS is decrypted the sidebar draws the name
+// TestCaptureWhole: while HTTPS is decrypted the sidebar draws the name
 // of 抓包 as before, whether it is the page shown or not. 解密中 is beside it
 // where there is room, and a dot where there is none. The tablets are iPads:
 // Android has no 抓包.
-func TestEnglishCaptureWhole(t *testing.T) {
+func TestCaptureWhole(t *testing.T) {
 	inEnglish(t)
 	mobile.SetLook(mobile.Cupertino) // which inEnglish takes back
 	for _, c := range []struct {
@@ -176,6 +190,10 @@ func TestEnglishCaptureWhole(t *testing.T) {
 		{"desktop", i18n.EN, 13, true, newTest},
 		{"tablet", i18n.EN, 15, false, func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletTest(t, 1180, 820) }},
 		{"tablet in Chinese", i18n.ZH, 15, true, func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletTest(t, 1180, 820) }},
+		{"desktop in Japanese", i18n.JA, 13, false, newTest},
+		{"tablet in Japanese", i18n.JA, 15, false, func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletTest(t, 1180, 820) }},
+		{"desktop in Korean", i18n.KO, 13, true, newTest},
+		{"tablet in Korean", i18n.KO, 15, true, func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletTest(t, 1180, 820) }},
 	} {
 		for _, page := range []env.Page{env.Logs, env.Capture} {
 			t.Run(fmt.Sprintf("%s on %s", c.name, page), func(t *testing.T) {
@@ -233,17 +251,21 @@ func lastOf(img *image.RGBA, r ui.Rect, col ui.Color) (int, bool) {
 	return 0, false
 }
 
-// TestEnglishProbeNotes: in the smallest window the figures of 检测 say whole
+// TestProbeNotesWhole: in the smallest window the figures of 检测 say whole
 // what is about them.
-func TestEnglishProbeNotes(t *testing.T) {
-	inEnglish(t)
+func TestProbeNotesWhole(t *testing.T) {
+	translated(t, probeNotesWhole)
+}
+
+func probeNotesWhole(t *testing.T, lang string) {
+	inLang(t, lang)
 	for _, c := range []struct {
 		state fake.ProbeSample
 		part  string // of the note
-	}{{fake.ProbeTwoAddresses, "IPPure (other"}, {fake.ProbeLeakNotice, " · 2 OK"}} {
+	}{{fake.ProbeTwoAddresses, i18n.Tf("%s（其他地址）", "IPPure")}, {fake.ProbeLeakNotice, " · " + i18n.Tf("%d 项正常", 2)}} {
 		t.Run(c.part, func(t *testing.T) {
 			api, s, tt := newTest(t)
-			speak(t, api, i18n.EN)
+			speak(t, api, lang)
 			tt.SetSize(MinWidth, MinHeight)
 			s.navigate(env.Probe, "")
 			tt.Frame()
@@ -251,7 +273,7 @@ func TestEnglishProbeNotes(t *testing.T) {
 			texts := tt.Texts()
 			// Not what a figure is read as, which is all of its texts.
 			i := slices.IndexFunc(texts, func(x string) bool {
-				return strings.Contains(x, c.part) && !strings.HasPrefix(x, i18n.T("本机泄漏")) && !strings.HasPrefix(x, i18n.T("IP 风险"))
+				return strings.Contains(strings.ReplaceAll(x, "\u00a0", " "), c.part) && !strings.HasPrefix(x, i18n.T("本机泄漏")) && !strings.HasPrefix(x, i18n.T("IP 风险"))
 			})
 			if i < 0 {
 				t.Fatalf("no note with %q: %q", c.part, texts)
@@ -265,7 +287,7 @@ func TestEnglishProbeNotes(t *testing.T) {
 // the proxy groups have a second line that is whole, over more lines than one
 // where it is long.
 func TestAggregateRowsWhole(t *testing.T) {
-	for _, lang := range []string{i18n.ZH, i18n.EN} {
+	for _, lang := range i18n.Languages {
 		t.Run(lang, func(t *testing.T) { aggregateRowsWhole(t, lang) })
 	}
 }
@@ -280,6 +302,7 @@ func aggregateRowsWhole(t *testing.T, lang string) {
 	tt.Scroll(400, 300, 0, 3000)
 	settleFrames(tt)
 	seen := map[string]bool{}
+	sets := regexp.MustCompile(" · " + strings.Replace(i18n.T("%d 规则集"), "%d", `\d+`, 1) + "$")
 	rules, groups := 0, 0
 	for range 30 { // up, over all of it
 		for _, text := range tt.Texts() {
@@ -291,7 +314,7 @@ func aggregateRowsWhole(t *testing.T, lang string) {
 			case strings.HasPrefix(text, "GEOSITE,"), strings.HasPrefix(text, "GEOIP,"), strings.HasPrefix(text, "IP-CIDR,"):
 				rules++
 				fits(t, tt, text, 12, 400, func(el ui.Element) { el.Font("monospace") })
-			case (strings.HasSuffix(text, " rule sets") || strings.HasSuffix(text, " 规则集")) && strings.Contains(text, " · "):
+			case sets.MatchString(text):
 				groups++
 				fits(t, tt, text, 12, 400)
 			}
@@ -309,7 +332,7 @@ func aggregateRowsWhole(t *testing.T, lang string) {
 // also where these take two lines, as in English on a small tablet.
 func TestStatusDotByWords(t *testing.T) {
 	inEnglish(t)
-	for _, lang := range []string{i18n.ZH, i18n.EN} {
+	for _, lang := range i18n.Languages {
 		t.Run(lang, func(t *testing.T) {
 			i18n.SetLang(lang)
 			api, s, tt := newTabletTest(t, 744, 1133)
@@ -333,7 +356,7 @@ func TestStatusDotByWords(t *testing.T) {
 				word := int(r.X + r.W)
 				for x := dot + 3; x < word; x++ {
 					for y := int(r.Y); y < int(r.Y+r.H); y++ {
-						if p := img.RGBAAt(x, y); int(p.R)+int(p.G)+int(p.B) < 300 {
+						if p := img.RGBAAt(x, y); int(p.R)+int(p.G)+int(p.B) < 480 { // 구 has only thin strokes at its start, drawn in grey
 							word = x
 						}
 					}

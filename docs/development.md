@@ -65,7 +65,7 @@ CI 使用的 staticcheck 与 govulncheck 版本固定在 `.github/workflows/ci.y
 | `internal/platform/helper`、`cmd/lanflow-helper` | TUN 权限组件（macOS LaunchDaemon / Windows 服务） |
 | `internal/geo`、`internal/locate` | 节点名识别、Cloudflare trace 实测、中转分析、陆地轮廓数据 |
 | `internal/applog` | Lanflow 运行日志与本地错误收集 |
-| `internal/i18n` | 界面文案（简体中文为源语言，另有英文） |
+| `internal/i18n` | 界面文案（简体中文为源语言，另有英文、日文和韩文） |
 | `internal/netx`、`internal/fsx`、`internal/seqring` | 不走系统代理的 HTTP 客户端、原子写文件、跨进程增量读取用的环形缓冲 |
 | `internal/view/...` | 界面：外壳、托盘与各页面 |
 | `internal/rpc` | 本机接口（JSON-RPC 服务端、权限分级、审计与撤销）与方法清单 |
