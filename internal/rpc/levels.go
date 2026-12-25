@@ -272,5 +272,13 @@ var methodLevels = map[string]Level{
 	"AndroidBatteryStatus":       LevelRead,
 	"RequestBatteryUnrestricted": LevelUI,
 
+	// ---- 消息: about the user, in the user's words ----
+	"Messages":        LevelUI,
+	"ReadMessages":    LevelUI,
+	"IgnoreMessage":   LevelUI,
+	"ClearMessages":   LevelUI,
+	"RestoreMessages": LevelUI,
+	"KeepMessage":     LevelUI,
+
 	"Shutdown": LevelDanger,
 }

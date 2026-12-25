@@ -81,6 +81,11 @@ type Notice struct {
 	Count int
 	Since time.Time // when it happened first
 	At    time.Time // when it happened now, or was resolved
+
+	// Case tells what reads alike apart, as one change to confirm from the
+	// next (ForCase). It is only compared, never shown.
+	Case string `json:",omitempty"`
+	anew bool   // told whatever was told before (raiseTried)
 }
 
 // API is everything the UI may call.
@@ -680,6 +685,25 @@ type API interface {
 	// RequestBatteryUnrestricted asks Android to exempt Lanflow from battery
 	// optimizations (system dialog or settings page).
 	RequestBatteryUnrestricted() error
+
+	// ---- 消息 (messages.go, specs/notifications/spec.md §6) ----
+	// Messages is a cheap read of what was told and kept: 待处理 and 最近. It
+	// and the actions on it are for the window only. TopicMessages follows a
+	// change alone, so ReadMessages may be called on every one.
+	Messages() Messages
+	// ReadMessages marks those up to through (Messages().Through) as seen.
+	ReadMessages(through uint64) error
+	// IgnoreMessage stops showing the pending message id (Message.ID) until
+	// it says something else, or what it is about ends and begins anew.
+	IgnoreMessage(id uint64) error
+	// ClearMessages empties 最近 up to through; 待处理 stays.
+	ClearMessages(through uint64) error
+	// RestoreMessages takes the last ClearMessages back.
+	RestoreMessages() error
+	// KeepMessage adds to 最近 what the window tells by itself: a new version,
+	// or an action that failed when the window was no longer in front. It is
+	// not shown anywhere else.
+	KeepMessage(n Notice) error
 
 	// Shutdown restores the system proxy if Lanflow set it and stops the
 	// core. Called once when the app quits.

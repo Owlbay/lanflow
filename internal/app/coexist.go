@@ -323,7 +323,7 @@ func (s *Service) reapplyLayers(failTitle string) {
 			if n.Detail == "" {
 				n.Detail = i18n.T("仍在使用上次的配置。")
 			}
-			s.Raise(n)
+			s.raiseTried(n)
 		}
 	}
 	s.mu.Lock()
@@ -334,7 +334,7 @@ func (s *Service) reapplyLayers(failTitle string) {
 		// bypass list by itself and the marker keeps saying what was set,
 		// where a plain Set would replace the PAC URL behind the marker.
 		if err := s.applySystemProxy(); err != nil {
-			s.Raise(NewNotice(EvProxyBypass, i18n.T("系统代理例外没有更新"), "").Because(err))
+			s.raiseTried(NewNotice(EvProxyBypass, i18n.T("系统代理例外没有更新"), "").Because(err))
 		}
 	}
 	s.syncDNS()

@@ -32,6 +32,7 @@ func (s *Service) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	defer s.byUser()()
 
 	old := s.d.store.ManualNodes()
 	next := make([]model.ManualNode, 0, len(old)+1)

@@ -91,6 +91,9 @@ func (s *Service) saveSettingsWith(edit func(cur model.Settings) model.Settings,
 	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	if !remote {
+		defer s.byUser()()
+	}
 
 	s.mu.Lock()
 	old := copySettings(s.state.settings)

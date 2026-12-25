@@ -414,6 +414,7 @@ func (s *Service) mergeProxyChains(in []model.ProxyChain) (int, error) {
 func (s *Service) mergeManualNodes(in []model.ManualNode) (int, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	defer s.byUser()()
 
 	old := s.d.store.ManualNodes()
 	names, ids := map[string]bool{}, map[string]bool{}

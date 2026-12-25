@@ -364,7 +364,9 @@ func (s *Service) applyDocIn(doc syncfile.Doc, dryRun bool, syncDir string) (mod
 	if warn != nil {
 		// loaded and in force; only a follow-up step failed
 		s.alog.Warnf("config load: %v", warn)
-		s.Raise(NewNotice(EvApplyPartial, i18n.T("配置已加载，有一项没有生效"), i18n.T("系统代理没有更新。")).Because(warn))
+		n := NewNotice(EvApplyPartial, i18n.T("配置已加载，有一项没有生效"), i18n.T("系统代理没有更新。")).Because(warn)
+		n.anew = true // of this load, whatever an earlier one lacked
+		s.Raise(n)
 	}
 	// A new link whose content the data bundle has waits for that content
 	// instead of being downloaded (specs/sync-use-saved-content §2); so

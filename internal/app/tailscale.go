@@ -96,8 +96,15 @@ func (s *Service) storeTailscale(info tailscale.Info, settle bool) bool {
 			return false
 		}
 	}
-	s.state.tsMisses = 0
+	if info.Running() || prev.Running() {
+		s.state.tsMisses = 0
+	} else {
+		s.state.tsMisses++
+	}
 	if info.Key() == prev.Key() {
+		// The conflict the previous run told of may be over: there is no exit
+		// node, or no Tailscale, which may come up only after Lanflow.
+		over := !info.ExitNode && (info.Running() || s.state.tsMisses >= tailscaleGrace)
 		addrs := !slices.Equal(info.Addrs, prev.Addrs)
 		s.state.tailscale = info
 		if addrs {
@@ -106,6 +113,9 @@ func (s *Service) storeTailscale(info tailscale.Info, settle bool) bool {
 		s.mu.Unlock()
 		if addrs {
 			s.em.emit(TopicStatus)
+		}
+		if over {
+			s.Settle(UntilExitNodeClear)
 		}
 		return false
 	}

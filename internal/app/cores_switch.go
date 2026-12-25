@@ -25,7 +25,10 @@ import (
 // puts the previous core back and starts it again.
 
 // UseCore implements API.UseCore.
-func (s *Service) UseCore(version string) (err error) {
+func (s *Service) UseCore(version string) error { return s.useCore(version, true) }
+
+// useCore is UseCore; user says whether the user asks for it.
+func (s *Service) useCore(version string, user bool) (err error) {
 	version = normalizeVersion(version)
 	var target, desiredPath string
 	if version == "" || s.isBundledVersion(version) {
@@ -65,7 +68,7 @@ func (s *Service) UseCore(version string) (err error) {
 	s.em.emit(TopicCoreDownload)
 
 	defer func() { s.logOp("use core "+label, err) }()
-	err = s.switchCore(target, desiredPath, version)
+	err = s.switchCore(target, desiredPath, version, user)
 	s.updateCoreDL(func(dl *model.CoreDownload) {
 		if err != nil {
 			*dl = model.CoreDownload{Version: label, Error: err.Error()}
@@ -82,9 +85,12 @@ func (s *Service) UseCore(version string) (err error) {
 
 // switchCore performs the switch; the progress record is already active.
 // desiredPath is the CorePath to store ("" for the bundled core).
-func (s *Service) switchCore(target, desiredPath, version string) error {
+func (s *Service) switchCore(target, desiredPath, version string, user bool) error {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	if user {
+		defer s.byUser()()
+	}
 
 	// Ensure bootstrap's background helper probe (if running) has finished
 	// before checking whether the new binary must be registered with the helper.

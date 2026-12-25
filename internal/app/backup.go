@@ -1056,7 +1056,7 @@ func (s *Service) webdavTick() {
 		o.mu.Unlock()
 		if first {
 			s.alog.Warnf("webdav: the server changed to %s through sync or an import; automatic backups wait for a confirmation on this machine", origin)
-			s.Raise(NewNotice(EvBackupPaused, i18n.T("自动备份已暂停"), i18n.T("WebDAV 地址变了，需要你确认。")).Because(errWebDAVUnconfirmed))
+			s.Raise(NewNotice(EvBackupPaused, i18n.T("自动备份已暂停"), i18n.T("WebDAV 地址变了，需要你确认。")).Because(errWebDAVUnconfirmed).ForCase(origin))
 			s.em.emit(TopicSettings)
 		}
 		return

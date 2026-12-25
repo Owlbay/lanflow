@@ -49,7 +49,11 @@ import (
 // 6: Notice says which event it is, its level and what it asks for instead of
 // a Kind, and withdraws an earlier one; ErrorData has Told and Reason. A
 // window of either side would show the other's notices as blank messages.
-const ProtocolVersion = 6
+//
+// 7: Messages and what the window does with them (ReadMessages and so on).
+// The bell shows them with nothing else, so like 2 the window must not stay on
+// a service without them.
+const ProtocolVersion = 7
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).
 type Level string

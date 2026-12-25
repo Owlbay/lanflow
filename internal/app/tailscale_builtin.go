@@ -238,6 +238,7 @@ func (s *Service) SetTailscaleAuthKey(key string) (err error) {
 	s.em.emit(TopicSettings)
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	defer s.byUser()()
 	s.mu.Lock()
 	on := s.tailscaleLocked().Node != nil
 	s.mu.Unlock()

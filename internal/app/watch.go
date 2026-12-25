@@ -732,7 +732,7 @@ func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged, wak
 		case !s.corePings():
 			s.noteInterruption()
 			s.tellRestarting()
-			if err := s.RestartCore(); err != nil {
+			if err := s.restartCore(false); err != nil {
 				g := coreGone{ours: ours}
 				s.mu.Lock()
 				if s.state.weSetProxy {

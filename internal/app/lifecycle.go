@@ -368,6 +368,7 @@ func (s *Service) StartCore() error {
 	ctx := s.startScope()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	defer s.byUser()()
 	if s.startCancelled(ctx) {
 		return nil // while it waited: nothing was touched yet
 	}
@@ -539,7 +540,7 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 	}
 	n := NewNotice(EvRollback, i18n.T("仍在使用上次的配置"), i18n.T("新配置无法启动内核。"))
 	n.Raw = withoutCoreLog(launchErr)
-	s.Raise(n)
+	s.raiseTried(n.ForCase(messageText(n.Raw)))
 	return nil
 }
 
@@ -597,7 +598,7 @@ func (s *Service) launchLockedCtx(ctx context.Context, bin string, set model.Set
 		// start as a plain proxy and say why, rather than break the network.
 		if err := s.checkOtherTUNCtx(ctx); err != nil {
 			useTUN = false
-			s.Raise(NewNotice(EvTUNFailed, i18n.T("TUN 模式未开启"), "").Because(err))
+			s.raiseTried(NewNotice(EvTUNFailed, i18n.T("TUN 模式未开启"), "").Because(err))
 		}
 	}
 	runner := s.runnerFor(useTUN)
@@ -712,6 +713,7 @@ func (s *Service) runnerFor(tun bool) core.Runner {
 func (s *Service) StopCore() error {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	defer s.byUser()()
 	s.mu.Lock()
 	s.resetCrashRecoveryLocked()
 	s.mu.Unlock()
@@ -849,10 +851,16 @@ func (s *Service) stopLocked() (err error) {
 }
 
 // RestartCore restarts the core, keeping the system proxy as is.
-func (s *Service) RestartCore() error {
+func (s *Service) RestartCore() error { return s.restartCore(true) }
+
+// restartCore is RestartCore; user says whether the user asks for it.
+func (s *Service) restartCore(user bool) error {
 	ctx := s.startScope()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	if user {
+		defer s.byUser()()
+	}
 	if s.startCancelled(ctx) {
 		return nil // while it waited: the core was not touched yet
 	}

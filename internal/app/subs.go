@@ -484,6 +484,9 @@ func (s *Service) useSubscription(id string, by subAsker) (switched bool, err er
 	}()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	if by == forUser {
+		defer s.byUser()()
+	}
 	sub, ok := s.d.store.Get(id)
 	if !ok {
 		return false, errors.New(i18n.T("订阅不存在，可能已被删除。"))

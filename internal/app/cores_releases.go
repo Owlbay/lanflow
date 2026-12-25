@@ -634,7 +634,7 @@ func (s *Service) runCoreUpdateCheck() {
 	}
 	err = s.InstallCore(info.Channel, info.Latest)
 	if err == nil {
-		err = s.UseCore(info.Latest)
+		err = s.useCore(info.Latest, false)
 	}
 	if err != nil {
 		s.Raise(NewNotice(EvCoreNotUpdated, i18n.T("内核没有更新"), i18n.Tf("仍在使用 %s。", strings.TrimPrefix(info.Current, "v"))).Because(err))

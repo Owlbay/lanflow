@@ -1002,6 +1002,36 @@ func (cl *Client) RequestBatteryUnrestricted() (err error) {
 	return
 }
 
+func (cl *Client) Messages() (res0 app.Messages) {
+	_ = cl.call("Messages", nil, &res0)
+	return
+}
+
+func (cl *Client) ReadMessages(through uint64) (err error) {
+	err = cl.call("ReadMessages", []any{through})
+	return
+}
+
+func (cl *Client) IgnoreMessage(id uint64) (err error) {
+	err = cl.call("IgnoreMessage", []any{id})
+	return
+}
+
+func (cl *Client) ClearMessages(through uint64) (err error) {
+	err = cl.call("ClearMessages", []any{through})
+	return
+}
+
+func (cl *Client) RestoreMessages() (err error) {
+	err = cl.call("RestoreMessages", nil)
+	return
+}
+
+func (cl *Client) KeepMessage(n app.Notice) (err error) {
+	err = cl.call("KeepMessage", []any{n})
+	return
+}
+
 func (cl *Client) Shutdown() {
 	_ = cl.call("Shutdown", nil)
 }

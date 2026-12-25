@@ -63,6 +63,7 @@ type Fake struct {
 	ovl                []model.Override // the override list; Overrides() derives the legacy views
 	sites              []model.SiteCheck
 	notices            []app.Notice
+	msgs               messages // 消息 (messages.go)
 	helper             bool
 	subsFns            map[int]func(app.Topic)
 	nextFn             int
@@ -751,7 +752,9 @@ func (f *Fake) PushNotice(n app.Notice) {
 	f.mu.Lock()
 	f.notices = append(f.notices, n)
 	f.mu.Unlock()
+	changed := f.msgs.raise(n)
 	f.emit(app.TopicNotice)
+	_ = f.toldMessages(changed, nil)
 }
 
 func (f *Fake) TakeNotices() []app.Notice {
@@ -1221,7 +1224,8 @@ func (f *Fake) UpdateAllSubscriptions() error {
 	return nil
 }
 func (f *Fake) UseSubscription(id string) error {
-	return f.do(func() error {
+	var refused *app.Notice
+	err := f.do(func() error {
 		s := f.sub(id)
 		if s == nil {
 			return errors.New(i18n.T("订阅不存在"))
@@ -1229,13 +1233,17 @@ func (f *Fake) UseSubscription(id string) error {
 		if s.ID == "s2" {
 			n := app.NewNotice(app.EvSubInvalid, i18n.Tf("「%s」的新内容无法使用", s.Name), "").About(id)
 			n.Form, n.Raw, n.Count = app.FormDialog, "line 42: proxy-groups[1]: proxy 'xx' not found", 1
-			f.notices = append(f.notices, n)
+			refused = &n
 			return app.AsTold(fmt.Errorf(i18n.T("「%s」的配置未通过校验"), s.Name))
 		}
 		f.setCurrent(id)
 		f.showAggProxies(id)
 		return nil
-	}, app.TopicSubs, app.TopicProxies, app.TopicRules, app.TopicNotice)
+	}, app.TopicSubs, app.TopicProxies, app.TopicRules)
+	if refused != nil {
+		f.PushNotice(*refused)
+	}
+	return err
 }
 func (f *Fake) EditSubscription(n model.Subscription) error {
 	return f.do(func() error {

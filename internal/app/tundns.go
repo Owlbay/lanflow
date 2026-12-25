@@ -95,7 +95,7 @@ func (s *Service) syncDNSLocked() {
 
 // tellDNSNotSet says that TUN runs without its DNS servers.
 func (s *Service) tellDNSNotSet(err error) {
-	s.Raise(NewNotice(EvDNSNotSet, i18n.T("部分 DNS 查询可能绕过 Lanflow"), i18n.T("没能修改系统 DNS。")).Because(err))
+	s.raiseTried(NewNotice(EvDNSNotSet, i18n.T("部分 DNS 查询可能绕过 Lanflow"), i18n.T("没能修改系统 DNS。")).Because(err))
 }
 
 // reconcileDNS checks active network services after a wake or network change
@@ -221,7 +221,7 @@ func (s *Service) releaseDNSLocked() {
 		if err := s.notingSysDNS(func() error { return s.d.dns.Restore(m.Saved, m.Servers) }); err != nil {
 			n := NewNotice(EvDNSNotRestored, i18n.T("系统 DNS 没有恢复"), i18n.T("可能打不开网页。"))
 			n.Raw = i18n.Tf("%s。可在「系统设置 › 网络 › 详细信息 › DNS」中手动删除 %s。", err.Error(), strings.Join(m.Servers, i18n.T("、")))
-			s.Raise(n)
+			s.raiseTried(n)
 			return // keep the marker: retried on the next stop or launch
 		}
 	}

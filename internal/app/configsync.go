@@ -646,6 +646,7 @@ func (s *Service) checkSyncFile(dir, path string, snap syncfile.Snapshot, now ti
 		// this machine's own file: learn whether it is sealed before
 		// writing over it (the first step after a start)
 		s.releaseHeld()
+		s.Settle(UntilSyncConfirmed) // also one the previous run told of
 		s.ensureSealPrimed(data)
 		s.cs.mu.Lock()
 		dirty := s.cs.dirty
@@ -841,6 +842,7 @@ func (s *Service) pendExternal(path string, data []byte, hash string, plain sync
 	s.alog.Warnf("config sync: %s changed (%s) but is not verified (%s); waiting for the user", path, hash[:12], reason)
 	if !again {
 		n := NewNotice(EvSyncPending, i18n.T("同步需要你确认"), i18n.T("另一台设备的改动没有通过验证，还没加载。"))
+		n = n.ForCase(hash)
 		n.Raw = p.Detail + "\n" + i18n.T("改动没有加载。请在「设置 › 同步 › 配置同步」中查看改动，确认后加载，或用本机配置覆盖文件；在此之前本机不会覆盖这份文件，本机的配置改动也暂不写入。")
 		s.Raise(n)
 	}
@@ -852,6 +854,7 @@ func (s *Service) syncRefused(path string, err error, line int) {
 	h, _ := s.syncHeld(path)
 	// a change that was waiting for the user is replaced by this one
 	s.setSyncStatus(func(st *model.ConfigSyncStatus) { st.Pending = nil })
+	s.Settle(UntilSyncConfirmed) // also one the previous run told of
 	s.syncFailed(path, h.hash, fmt.Errorf("%w\n%s", err, heldNote(h)), line)
 }
 
@@ -868,7 +871,7 @@ func (s *Service) syncFailed(path, hash string, err error, line int) {
 	s.cs.notified = msg
 	s.cs.mu.Unlock()
 	if !again {
-		s.Raise(NewNotice(EvSyncRefused, i18n.T("同步的配置没有加载"), i18n.T("仍在使用本机的配置。")).Because(err))
+		s.Raise(NewNotice(EvSyncRefused, i18n.T("同步的配置没有加载"), i18n.T("仍在使用本机的配置。")).Because(err).ForCase(hash))
 	}
 }
 
@@ -1181,6 +1184,7 @@ func (s *Service) noteConflicts(names []string) {
 		s.Settle(UntilSyncCopiesGone)
 	case changed || !stands: // sync was off meanwhile
 		n := NewNotice(EvSyncCopies, i18n.T("同步文件有冲突"), i18n.Tn(len(names), "有 %d 个副本，选一个保留。", len(names)))
+		n = n.ForCase(names...)
 		n.Raw = strings.Join(names, "\n")
 		s.Raise(n)
 	}
@@ -2241,7 +2245,7 @@ func (s *Service) tellDataConfirm(copies, unverified, manifest string, sum dataP
 	if unverified != "" {
 		detail, raw = append(detail, i18n.T("数据包没有通过验证。")), append(raw, unverified)
 	}
-	n := NewNotice(EvSyncDataConfirm, i18n.T("订阅数据需要你确认"), sentences(detail...))
+	n := NewNotice(EvSyncDataConfirm, i18n.T("订阅数据需要你确认"), sentences(detail...)).ForCase(key)
 	n.Raw = strings.Join(raw, "\n")
 	s.dataNotice(&s.cs.data.notedConfirm, key, n)
 	if key == "" {

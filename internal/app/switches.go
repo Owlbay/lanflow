@@ -18,11 +18,17 @@ import (
 
 // SetSystemProxy points the system proxy at the core (starting it first if
 // needed) or clears it.
-func (s *Service) SetSystemProxy(on bool) (err error) {
+func (s *Service) SetSystemProxy(on bool) error { return s.setSystemProxy(on, true) }
+
+// setSystemProxy is SetSystemProxy; user says whether the user asks for it.
+func (s *Service) setSystemProxy(on, user bool) (err error) {
 	defer func() { s.logOp("system proxy "+onOff(on), err) }()
 	ctx := s.startScope()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	if user {
+		defer s.byUser()()
+	}
 	if on && !s.running() {
 		if s.startCancelled(ctx) {
 			return nil
@@ -269,6 +275,7 @@ func (s *Service) ResolveRecovery(restore bool) (err error) {
 	defer func() { s.logOp(fmt.Sprintf("recovery restore=%v", restore), err) }()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	defer s.byUser()()
 	s.mu.Lock()
 	s.resetCrashRecoveryLocked()
 	pending := s.state.st.PendingRecovery
@@ -354,6 +361,7 @@ func (s *Service) SetTUN(on bool) (err error) {
 	defer func() { s.logOp("TUN "+onOff(on), err) }()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	defer s.byUser()()
 	return s.setTUNLocked(on)
 }
 
@@ -481,6 +489,7 @@ func (s *Service) UninstallTUNHelper() (err error) {
 	defer func() { s.logOp("uninstall helper", err) }()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	defer s.byUser()()
 	s.mu.Lock()
 	tunOn := s.state.settings.TUN
 	s.mu.Unlock()

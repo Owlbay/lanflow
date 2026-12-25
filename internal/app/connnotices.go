@@ -88,7 +88,8 @@ func (s *Service) tellRecovered() {
 		s.Raise(NewNotice(EvConnRecovered, i18n.T("连接中断过，已自动恢复"), ""))
 		return
 	}
-	s.Raise(NewNotice(EvConnUnstable, i18n.T("连接反复中断"), i18n.Tn(n, "1 小时内中断了 %d 次，已自动恢复。", n)))
+	// How many times is no news (ForCase): the one that was ignored stays so.
+	s.Raise(NewNotice(EvConnUnstable, i18n.T("连接反复中断"), i18n.Tn(n, "1 小时内中断了 %d 次，已自动恢复。", n)).ForCase("often"))
 	s.expectCalm(last)
 }
 

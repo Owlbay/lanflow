@@ -260,7 +260,7 @@ func (s *Service) noteChainWarnings(notes []profile.ChainNote) {
 	if same {
 		return
 	}
-	n := NewNotice(EvChainBroken, i18n.T("有链路用不了"), warns[0])
+	n := NewNotice(EvChainBroken, i18n.T("有链路用不了"), warns[0]).ForCase(warns...)
 	n.Raw = strings.Join(warns, "\n")
 	s.Raise(n)
 }

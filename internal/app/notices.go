@@ -64,11 +64,12 @@ func (s *Service) raise(n Notice, reported *bool) {
 	st := &s.notes
 	st.mu.Lock()
 	n.At, n.Since, n.Count, n.Resolved = now, now, 1, false
-	repeat := false
+	repeat, told := false, false
 	if prev, ok := st.live[n.id()]; ok && n.Level != NoticeProgress &&
 		(n.Until() != UntilNever || prev.Title == n.Title && now.Sub(prev.At) < noticeMerge) {
 		n.Since, n.Count = prev.Since, prev.Count+1
 		repeat = prev.Raw == n.Raw
+		told = n.Until() != UntilNever && prev.Since.Before(s.started) && n.saysSame(prev)
 	}
 	if st.live == nil {
 		st.live = map[noticeID]Notice{}
@@ -79,13 +80,35 @@ func (s *Service) raise(n Notice, reported *bool) {
 		}
 	}
 	st.live[n.id()] = n
-	st.queue = queueNotice(st.queue, n)
+	// What the user was told by the previous run, and still stands, or ignored
+	// is only counted while it says the same: whoever raises it need not
+	// remember that. What a start raises before resumeNotices (the leftover
+	// proxy, the system DNS that cannot be restored, a crash) is told anew.
+	changed, ignored := s.msgs.Add(n) // under st.mu: in the order of the queue
+	told = (told || ignored) && !n.mustShow()
+	if !told {
+		st.queue = queueNotice(st.queue, n)
+	}
 	st.mu.Unlock()
 	if reported != nil {
 		repeat = *reported
 	}
 	s.logNotice(n, repeat)
-	s.em.emit(TopicNotice)
+	s.emitNotices(!told, changed)
+}
+
+// mustShow reports whether n shows however often it was told: a question that
+// waits for the user, or the answer to what the user just did.
+func (n Notice) mustShow() bool { return n.Level == NoticeDecide || n.Form == FormDialog || n.anew }
+
+// emitNotices tells who listens that TakeNotices, and that Messages, changed.
+func (s *Service) emitNotices(queue, messages bool) {
+	if queue {
+		s.em.emit(TopicNotice)
+	}
+	if messages {
+		s.em.emit(TopicMessages)
+	}
 }
 
 // Settle withdraws the notices that stand until one of us: it came about. It
@@ -105,6 +128,7 @@ func (s *Service) settle(over func(Notice) bool) {
 	st := &s.notes
 	st.mu.Lock()
 	var done []Notice
+	messages := false
 	for id, n := range st.live {
 		if n.Until() == UntilNever || !over(n) {
 			continue
@@ -114,14 +138,15 @@ func (s *Service) settle(over func(Notice) bool) {
 		r.Resolved, r.Since, r.At, r.Count = true, n.Since, now, n.Count
 		done = append(done, r)
 		st.queue = queueNotice(st.queue, r)
+		if changed, _ := s.msgs.Add(r); changed {
+			messages = true
+		}
 	}
 	st.mu.Unlock()
 	for _, n := range done {
 		s.alog.Infof("notice [%s] settled", n.Event)
 	}
-	if len(done) > 0 {
-		s.em.emit(TopicNotice)
-	}
+	s.emitNotices(len(done) > 0, messages)
 }
 
 // standing is the notice of ev that holds now, whatever it is about.

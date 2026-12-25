@@ -34,7 +34,9 @@ type kept struct {
 	at time.Time
 }
 
-// Limits of the queue kept while no window takes it.
+// Limits of the queue kept while no window takes it. It is only for what shows
+// by itself: the service keeps all of it as messages (app.MessageStore), where
+// the user finds what is dropped here.
 const (
 	keepNotices = 20
 	keepToasts  = 2 * time.Minute // a passing message is not news later

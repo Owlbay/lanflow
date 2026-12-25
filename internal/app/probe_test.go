@@ -747,7 +747,7 @@ func TestProbeEndsOnChange(t *testing.T) {
 		}, false},
 		{"another core", func(t *testing.T, n *netHarness) {
 			bin := filepath.Join(n.dir, "mihomo-other")
-			if err := n.s.switchCore(bin, bin, ""); err != nil {
+			if err := n.s.switchCore(bin, bin, "", true); err != nil {
 				t.Log(err) // the old core was stopped all the same
 			}
 		}, false},

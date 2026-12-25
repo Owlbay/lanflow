@@ -214,10 +214,17 @@ var apiMethods = []Method{
 	{Name: "AppIcon", Params: []Param{{Name: "pkg", Type: "string"}}, Results: []string{"[]byte"}, Level: LevelRead, Doc: "AppIcon returns the launcher icon PNG bytes for an Android package name, or nil when unavailable."},
 	{Name: "AndroidBatteryStatus", Results: []string{"model.AndroidBatteryStatus"}, Level: LevelRead, Doc: "AndroidBatteryStatus returns the current Android battery optimization, power-save mode and WakeLock status (cheap read, TopicStatus)."},
 	{Name: "RequestBatteryUnrestricted", Error: true, Level: LevelUI, Doc: "RequestBatteryUnrestricted asks Android to exempt Lanflow from battery optimizations (system dialog or settings page)."},
+	{Name: "Messages", Results: []string{"Messages"}, Level: LevelUI, Doc: "Messages is a cheap read of what was told and kept: 待处理 and 最近. It and the actions on it are for the window only. TopicMessages follows a change alone, so ReadMessages may be called on every one."},
+	{Name: "ReadMessages", Params: []Param{{Name: "through", Type: "uint64"}}, Error: true, Level: LevelUI, Doc: "ReadMessages marks those up to through (Messages().Through) as seen."},
+	{Name: "IgnoreMessage", Params: []Param{{Name: "id", Type: "uint64"}}, Error: true, Level: LevelUI, Doc: "IgnoreMessage stops showing the pending message id (Message.ID) until it says something else, or what it is about ends and begins anew."},
+	{Name: "ClearMessages", Params: []Param{{Name: "through", Type: "uint64"}}, Error: true, Level: LevelUI, Doc: "ClearMessages empties 最近 up to through; 待处理 stays."},
+	{Name: "RestoreMessages", Error: true, Level: LevelUI, Doc: "RestoreMessages takes the last ClearMessages back."},
+	{Name: "KeepMessage", Params: []Param{{Name: "n", Type: "Notice"}}, Error: true, Level: LevelUI, Doc: "KeepMessage adds to 最近 what the window tells by itself: a new version, or an action that failed when the window was no longer in front. It is not shown anywhere else."},
 	{Name: "Shutdown", Level: LevelDanger, Doc: "Shutdown restores the system proxy if Lanflow set it and stops the core. Called once when the app quits."},
 }
 
 var apiParamType = map[string]reflect.Type{
+	"Notice":                  reflect.TypeFor[app.Notice](),
 	"[]model.ProxyChain":      reflect.TypeFor[[]model.ProxyChain](),
 	"[]string":                reflect.TypeFor[[]string](),
 	"bool":                    reflect.TypeFor[bool](),
@@ -766,6 +773,19 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{r0}, nil
 	case "RequestBatteryUnrestricted":
 		return []any{}, api.RequestBatteryUnrestricted()
+	case "Messages":
+		r0 := api.Messages()
+		return []any{r0}, nil
+	case "ReadMessages":
+		return []any{}, api.ReadMessages(args[0].Interface().(uint64))
+	case "IgnoreMessage":
+		return []any{}, api.IgnoreMessage(args[0].Interface().(uint64))
+	case "ClearMessages":
+		return []any{}, api.ClearMessages(args[0].Interface().(uint64))
+	case "RestoreMessages":
+		return []any{}, api.RestoreMessages()
+	case "KeepMessage":
+		return []any{}, api.KeepMessage(args[0].Interface().(app.Notice))
 	case "Shutdown":
 		api.Shutdown()
 		return []any{}, nil

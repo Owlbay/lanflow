@@ -26,6 +26,7 @@ const (
 var topicReads = map[app.Topic][]string{
 	app.TopicStatus:       {"Status", "TUNHelperInstalled", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet", "AndroidBatteryStatus"},
 	app.TopicNotice:       {"Status"}, // what a notice is about, before Status's own event
+	app.TopicMessages:     {"Messages"},
 	app.TopicTraffic:      {"Status", "TrafficHistory"},
 	app.TopicMetrics:      {"Status"},
 	app.TopicProxies:      {"Proxies", "ProxyProviders", "Status", "ManualNodes", "ProxyChains"},
@@ -288,6 +289,11 @@ var actionTopics = map[string][]app.Topic{
 	"SetOverrideEnabled":   {app.TopicSettings, app.TopicSubs, app.TopicRules, app.TopicProxies},
 	"SetSubOverrides":      {app.TopicSettings, app.TopicSubs, app.TopicRules, app.TopicProxies},
 	"PatchUIState":         {app.TopicSettings},
+	"ReadMessages":         {app.TopicMessages},
+	"IgnoreMessage":        {app.TopicMessages},
+	"ClearMessages":        {app.TopicMessages},
+	"RestoreMessages":      {app.TopicMessages},
+	"KeepMessage":          {app.TopicMessages},
 }
 
 // invalidate drops the reads that depend on t and those depending on no

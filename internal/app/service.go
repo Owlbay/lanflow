@@ -144,6 +144,8 @@ type Service struct {
 	started time.Time      // when the service was created
 	notes   noticeState    // what is told and what of it stands (notices.go); its own lock
 	cuts    connCuts       // interruptions of the last hour (connnotices.go); its own lock
+	msgs    *MessageStore  // what was told, for 消息 (messages.go); its own lock
+	asked   atomic.Bool    // the operation that holds opMu is the user's (byUser)
 	fb      feedbackState  // reports built for 反馈问题 and the automatic report (feedback.go); its own lock
 	capst   captureState   // HTTPS 选择性解密 (capture.go); its own locks
 	tsb     tsBuiltinState // 内置 Tailscale (tailscale_builtin.go); its own lock
@@ -436,6 +438,7 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	s.alog, _ = applog.Open(o.LogDir) // a failure keeps the log in memory only
 	s.alog.OnWrite(func() { s.em.emit(TopicLogs) })
 	s.alog.Infof("Lanflow starting (%s/%s), data %s", runtime.GOOS, runtime.GOARCH, o.DataDir)
+	s.openMessages()
 	if vaultErr != nil {
 		s.alog.Warnf("local vault: unavailable (%v); continuing without local encryption", vaultErr)
 	}
@@ -714,7 +717,7 @@ func (s *Service) bootstrap() {
 	hasConfig := hasSub || len(s.d.store.ManualNodes()) > 0
 	switch {
 	case set.AutoSystemProxy && hasConfig:
-		_ = s.SetSystemProxy(true)
+		_ = s.setSystemProxy(true, false)
 	case hasConfig:
 		_ = s.ensureStarted()
 	}
@@ -1452,6 +1455,7 @@ func (s *Service) Shutdown() {
 		s.bgMu.Unlock()
 		s.wg.Wait()
 		s.closeHistory()
+		_ = s.msgs.Flush() // failures are in the log
 		s.alog.Infof("Lanflow exited cleanly (system proxy restored: %v)", ours)
 		s.alog.Close()
 		s.em.close()
