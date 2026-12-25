@@ -314,6 +314,20 @@ func (q *notes) withdraw(n app.Notice) {
 	}
 }
 
+// listed takes away the cards that say what m has as well, as that shows. It is
+// not the user who closes them.
+func (q *notes) listed(m app.Messages) {
+	q.cards = slices.DeleteFunc(q.cards, func(x *shownNote) bool {
+		same := func(y app.Message) bool { return y.Same(*x.notice) }
+		return x.notice != nil && cardListed(*x.notice) && (slices.ContainsFunc(m.Pending, same) || slices.ContainsFunc(m.Recent, same))
+	})
+}
+
+// cardListed reports whether 消息, open, has n instead of a card.
+func cardListed(n app.Notice) bool {
+	return n.Record != app.RecordNone && (n.Form == app.FormCard || n.Form == app.FormNone)
+}
+
 // serviceGone takes away what went on in a service process that is no more:
 // nobody will say that it is over.
 func (q *notes) serviceGone() {

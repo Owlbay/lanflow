@@ -112,6 +112,7 @@ func (s *Shell) messages() app.Messages {
 // seeMessages is messages for what shows them, which makes them read.
 func (s *Shell) seeMessages() app.Messages {
 	m, v := s.messages(), &s.msgs
+	s.notes.listed(m)
 	unread := false
 	for _, list := range [][]app.Message{m.Pending, m.Recent} {
 		for _, x := range list {

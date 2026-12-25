@@ -1170,3 +1170,89 @@ func TestMessageWhen(t *testing.T) {
 		t.Errorf("this year: %q", got)
 	}
 }
+
+// TestMessagesTakeCards: 消息, as it opens, takes the place of the cards that
+// say what it has as well, which does not close them for the user. What it does
+// not have stays: a failure that is kept nowhere, what goes on, and a deletion.
+func TestMessagesTakeCards(t *testing.T) {
+	open := func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester, openIt, closeIt func()) {
+		t.Helper()
+		live(tt)
+		s.navigate(env.Subs, "")
+		after(tt, time.Second)
+		// One that was ignored is not in 消息, though its card may still show.
+		for _, n := range []app.Notice{notice(app.EvProxyLost, "代理丢了"), notice(app.EvSyncPending, "同步等着"), notice(app.EvCoreUpdated, "内核新了"), notice(app.EvDNSNotSet, "忽略过")} {
+			api.PushNotice(n)
+			after(tt, 100*time.Millisecond)
+		}
+		for _, m := range api.Messages().Pending {
+			if m.Title == "忽略过" {
+				if err := api.IgnoreMessage(m.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		s.toast(failure("没有记录"))
+		s.toast(env.Note{Level: env.Doing, Title: "还在做"})
+		d := deletionOf("A", nil)
+		s.env.Undoable(d.Undo)
+		after(tt, time.Second)
+		var closed int
+		for _, m := range s.notes.cards {
+			if m.notice != nil {
+				m.OnClose = func() { closed++ }
+			}
+		}
+		if len(s.notes.cards) != 5 {
+			t.Fatalf("%d cards wait, want 5", len(s.notes.cards))
+		}
+		pending := len(api.Messages().Pending)
+		openIt()
+		after(tt, time.Second)
+		if !s.messagesShown() {
+			t.Fatal("消息 does not open")
+		}
+		var cards []string
+		for _, m := range s.notes.cards {
+			cards = append(cards, m.Title)
+		}
+		if !slices.Equal(cards, []string{"忽略过", "没有记录"}) || closed != 0 {
+			t.Errorf("with 消息 open there are %q, %d told as closed", cards, closed)
+		}
+		if !tt.HasText("没有记录") || !tt.HasText("还在做") || !tt.HasText("已删除「A」") || d.committed != 0 {
+			t.Errorf("something else went: %q", tt.Texts())
+		}
+		if !tt.HasText("代理丢了") || !tt.HasText("内核新了") {
+			t.Errorf("not in 消息: %q", tt.Texts())
+		}
+		// They were unread as it opened, and still wait for the user.
+		m := api.Messages()
+		if len(m.Pending) != pending || len(s.msgs.fresh) != 3 {
+			t.Errorf("%d wait, %d dots; want %d and 3", len(m.Pending), len(s.msgs.fresh), pending)
+		}
+		closeIt()
+		after(tt, 500*time.Millisecond)
+		if s.messagesShown() || len(s.notes.cards) != 2 {
+			t.Errorf("closed, shown %v: %d cards, want 2", s.messagesShown(), len(s.notes.cards))
+		}
+		// What comes now has a card again.
+		api.PushNotice(notice(app.EvVPNDown, "断了"))
+		after(tt, 500*time.Millisecond)
+		if len(s.notes.cards) != 3 {
+			t.Errorf("after it closed another one has no card: %q", tt.Texts())
+		}
+	}
+	api, s, tt := newSketch(t)
+	open(t, api, s, tt, func() { clickBell(t, tt) }, func() { tt.Key(0, ui.KeyEscape) })
+	mobileLooks(t, func(t *testing.T) {
+		more := func(tt *ui.Tester) func() {
+			return func() { tapNote(tt, button(t, tt, i18n.Tf("另有 %d 条", 4)), 20*time.Millisecond) }
+		}
+		api, s, tt := newTabletSketch(t, 1180, 820)
+		open(t, api, s, tt, more(tt), func() { s.closeMessages(); tt.Frame() })
+		api, s, tt = newPhoneSketch(t)
+		open(t, api, s, tt, more(tt), func() { s.phoneBack(); tt.Frame() })
+		api, s, tt = newPhoneSketch(t)
+		open(t, api, s, tt, func() { tapTab(t, tt, "更多"); after(tt, time.Second); click(t, tt, i18n.T("消息|页")) }, func() { s.phoneBack(); tt.Frame() })
+	})
+}

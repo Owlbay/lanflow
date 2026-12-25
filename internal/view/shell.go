@@ -1211,7 +1211,7 @@ func (s *Shell) handleNotice(c *ui.Context, n app.Notice) {
 		return
 	}
 	switch {
-	case s.messagesShown() && n.Record != app.RecordNone && (n.Form == app.FormCard || n.Form == app.FormNone):
+	case s.messagesShown() && cardListed(n):
 		return
 	case n.Form == app.FormDialog: // content that did not work, which the user just asked for
 		nn := n
