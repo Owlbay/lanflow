@@ -1,6 +1,7 @@
 package i18n
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -16,45 +17,61 @@ import (
 // formatted; Message finds the key a text was formatted from and says it in
 // the language shown.
 
-// wireLoaders load the entries of texts that arrive formatted
-// (en_wire_*.go). They are ordinary entries of the catalog too.
-var wireLoaders []func() map[string]string
-
-func registerWireEN(fn func() map[string]string) {
-	registerEN(fn)
-	wireLoaders = append(wireLoaders, fn)
+// registerWire adds the entries of texts that arrive formatted
+// (<code>_wire_*.go) to lang. They are ordinary entries of the catalog too.
+func registerWire(lang string, fn func() map[string]string) {
+	register(lang, fn)
+	c := catalogOf(lang)
+	c.wireLoaders = append(c.wireLoaders, fn)
 }
 
+func registerWireEN(fn func() map[string]string) { registerWire(EN, fn) }
+
 // template is a wire key taken apart: re matches a text formatted from it,
-// one group per verb; en is the English format.
+// one group per verb; format is the translation.
 type template struct {
-	re  *regexp.Regexp
-	en  string
-	lit int // length of the fixed text: the most specific template wins
+	re     *regexp.Regexp
+	format string
+	lit    int // length of the fixed text: the most specific template wins
 }
 
 // verbRe matches the verbs the catalog uses, with an explicit index.
 var verbRe = regexp.MustCompile(`%(?:\[(\d+)\])?[-+# 0]*[\d.]*[a-zA-Z]|%%`)
 
-var wireTemplates = sync.OnceValue(func() []template {
-	var out []template
-	for _, fn := range wireLoaders {
-		for k, v := range fn() {
+// wireTable returns the entries of the wire keys, with the fallback's for
+// those the language lacks.
+func (c *catalog) wireTable() map[string]string {
+	out := map[string]string{}
+	if c.fallback != nil {
+		out = c.fallback.wireTable()
+	}
+	for _, fn := range c.wireLoaders {
+		maps.Copy(out, fn())
+	}
+	return out
+}
+
+// templates returns the wire keys with verbs, the most specific first.
+func (c *catalog) templates() []template {
+	c.wireOnce.Do(func() {
+		var out []template
+		for k, v := range c.wireTable() {
 			if !verbRe.MatchString(k) {
 				continue
 			}
 			re, lit := pattern(k, `(?s:(.*?))`)
-			out = append(out, template{re: regexp.MustCompile(`^` + re + `$`), en: v, lit: lit})
+			out = append(out, template{re: regexp.MustCompile(`^` + re + `$`), format: v, lit: lit})
 		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].lit != out[j].lit {
-			return out[i].lit > out[j].lit
-		}
-		return out[i].en < out[j].en
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].lit != out[j].lit {
+				return out[i].lit > out[j].lit
+			}
+			return out[i].format < out[j].format
+		})
+		c.wireTemplates = out
 	})
-	return out
-})
+	return c.wireTemplates
+}
 
 // pattern turns a format into a regular expression with arg for each verb,
 // and counts the bytes of its fixed text.
@@ -101,27 +118,29 @@ func fill(format string, args []string) string {
 // from one of the wire keys; what fills the key's verbs is translated the
 // same way, so an error that wraps another reads as one. A text without a
 // match is returned as is.
-func Message(text string) string {
-	if !isEN.Load() || !hasHan(text) {
+func Message(text string) string { return active().message(text) }
+
+// message is Message in the language c, which stays the same for the parts
+// of text when another one is chosen meanwhile.
+func (c *catalog) message(text string) string {
+	if c.code == ZH || !hasHan(text) {
 		return text
 	}
-	if s, ok := enCatalog()[text]; ok {
+	if s, ok := c.find(text); ok {
 		return s
 	}
-	if s, ok := messages.get(text); ok {
+	if s, ok := c.messages.get(text); ok {
 		return s
 	}
-	out := matchWire(text)
-	messages.put(text, out)
+	out := c.matchWire(text)
+	c.messages.put(text, out)
 	return out
 }
 
-// messages remembers what Message made of a text: a list of records shows
-// and searches the same few errors on every frame.
-var messages messageCache
-
 const maxMessages = 512
 
+// messageCache remembers what Message made of a text: a list of records
+// shows and searches the same few errors on every frame.
 type messageCache struct {
 	mu sync.Mutex
 	m  map[string]string
@@ -143,9 +162,9 @@ func (c *messageCache) put(text, out string) {
 	c.m[text] = out
 }
 
-// matchWire is Message for a text that is no key itself.
-func matchWire(text string) string {
-	for _, t := range wireTemplates() {
+// matchWire is message for a text that is no key itself.
+func (c *catalog) matchWire(text string) string {
+	for _, t := range c.templates() {
 		m := t.re.FindStringSubmatch(text)
 		// A group as long as the text would match the same template again.
 		if m == nil || slices.Contains(m[1:], text) {
@@ -153,9 +172,9 @@ func matchWire(text string) string {
 		}
 		args := m[1:]
 		for i := range args {
-			args[i] = Message(args[i])
+			args[i] = c.message(args[i])
 		}
-		return fill(t.en, args)
+		return fill(t.format, args)
 	}
 	return text
 }
@@ -164,18 +183,19 @@ func matchWire(text string) string {
 // text (an engine puts its own words around them). Their verbs stand for
 // one word each.
 func MessageIn(text string, keys []string) string {
-	if !isEN.Load() || !hasHan(text) {
+	c := active()
+	if c.code == ZH || !hasHan(text) {
 		return text
 	}
 	for _, k := range keys {
-		en, ok := enCatalog()[k]
+		format, ok := c.find(k)
 		if !ok {
 			continue
 		}
 		p, _ := pattern(k, `(\S+?)`)
 		re := regexp.MustCompile(p)
 		text = re.ReplaceAllStringFunc(text, func(s string) string {
-			return fill(en, re.FindStringSubmatch(s)[1:])
+			return fill(format, re.FindStringSubmatch(s)[1:])
 		})
 	}
 	return text

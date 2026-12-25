@@ -120,15 +120,26 @@ func (p *Page) phoneAggFooter(c *ui.Context) {
 		if d.err != "" {
 			ui.Scroll(c.Key("agg-err")).MaxHeight(140).Shrink(0).Children(func() { p.e.Kit.Banner(c, "error", d.err, nil) })
 		}
-		ui.Row(c).FillWidth().Gap(10).Children(func() {
-			env.SubmitButton(c.Key("gen"), env.Btn{Kind: env.Secondary, Label: i18n.T("生成配置"), Busy: d.previewing, Disabled: d.previewing || d.saving,
-				OnClick: p.previewAggregate}).Grow(1).Basis(0).MinWidth(0)
-			label := i18n.T("导入 Lanflow")
+		const gap = 10
+		ui.Row(c).FillWidth().Gap(gap).Children(func() {
+			gen, save := i18n.T("生成配置"), i18n.T("导入 Lanflow")
 			if d.id != "" {
-				label = i18n.T("保存到 Lanflow")
+				save = i18n.T("保存到 Lanflow")
 			}
-			env.SubmitButton(c.Key("save"), env.Btn{Label: label, Busy: d.saving, Disabled: d.saving, OnClick: p.saveAggregate}).
-				Grow(1).Basis(0).MinWidth(0)
+			// As wide as each other, but for a label that needs more.
+			size, weight := env.TextStyle(c, env.TextControl)
+			least := func(label string) float32 {
+				w, _ := c.MeasureText(0, ui.Span{Text: label, Size: size, Weight: weight})
+				return w + 1 + 2*env.Sizes(c).ButtonPad
+			}
+			genLeast, saveLeast := least(gen), least(save)
+			if w, _ := c.Size(); genLeast+gap+saveLeast > w-2*pad {
+				genLeast, saveLeast = 0, 0
+			}
+			env.SubmitButton(c.Key("gen"), env.Btn{Kind: env.Secondary, Label: gen, Busy: d.previewing, Disabled: d.previewing || d.saving,
+				OnClick: p.previewAggregate}).Grow(1).Basis(0).MinWidth(genLeast)
+			env.SubmitButton(c.Key("save"), env.Btn{Label: save, Busy: d.saving, Disabled: d.saving, OnClick: p.saveAggregate}).
+				Grow(1).Basis(0).MinWidth(saveLeast)
 		})
 	})
 }

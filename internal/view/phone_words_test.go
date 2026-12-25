@@ -212,3 +212,32 @@ func TestLongNodeTips(t *testing.T) {
 		}
 	}
 }
+
+// TestPhoneWordsWholeNarrow: no word of the app is cut short on 概览 and in the
+// form of an aggregate at a width of 340. That leaves the texts some 6% less
+// than 360 does, the least an Android phone has, whose kana are as much wider
+// than a Mac's.
+func TestPhoneWordsWholeNarrow(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic); i18n.SetLang(i18n.ZH) })
+	mobile.SetLook(mobile.Material)
+	for _, lang := range i18n.Languages {
+		for _, sh := range phoneSnapshots {
+			if sh.name != "home" && sh.name != "aggregate-new" && sh.name != "aggregate-edit" {
+				continue
+			}
+			t.Run(lang+"/"+sh.name, func(t *testing.T) {
+				i18n.SetLang(lang)
+				api, s, tt := newPhoneSketch(t)
+				speak(t, api, lang)
+				tt.SetSize(340, 780)
+				s.navigate(sh.page, sh.arg)
+				tt.Frame()
+				if sh.prep != nil {
+					sh.prep(t, api, s, tt)
+				}
+				tt.Frame()
+				wordsWhole(t, tt)
+			})
+		}
+	}
+}

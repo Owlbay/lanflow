@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui/mobile"
 
 	"lanflow/internal/app/fake"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
@@ -1056,5 +1058,36 @@ func TestAppUpdateUpToDate(t *testing.T) {
 	p2.CheckAppUpdate(true, nil)
 	if p2.UpdateInfo().Version != "" {
 		t.Fatalf("no callback: %+v", p2.UpdateInfo())
+	}
+}
+
+// TestLanguageMenu: 语言 offers i18n.Languages, each named in itself, and
+// stores the code of the one chosen.
+func TestLanguageMenu(t *testing.T) {
+	shipped := i18n.Languages
+	t.Cleanup(func() { i18n.Languages = shipped; i18n.SetLang(i18n.ZH) }) // a choice shows at once
+	i18n.Languages = []string{i18n.ZH, i18n.EN, i18n.JA, i18n.KO}
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 2000)
+	tt.Frame()
+	for _, c := range []struct{ shown, choose, code string }{
+		{"简体中文", "日本語", i18n.JA}, {"日本語", "한국어", i18n.KO}, {"한국어", "English", i18n.EN},
+	} {
+		if err := tt.Click(c.shown); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if got, want := tt.Menu(), []string{"简体中文", "English", "日本語", "한국어"}; !slices.Equal(got, want) {
+			t.Fatalf("menu %q, want %q", got, want)
+		}
+		if err := tt.ChooseMenuItem(c.choose); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if got := f.Settings().Language; got != c.code {
+			t.Fatalf("%s stored as %q, want %q", c.choose, got, c.code)
+		}
 	}
 }

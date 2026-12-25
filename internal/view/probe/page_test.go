@@ -1273,3 +1273,20 @@ func TestVerdictWholeTouch(t *testing.T) {
 		}
 	}
 }
+
+// Only Chinese has names for the countries and the narrow widths.
+func TestByLanguage(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, c := range []struct {
+		lang, country string
+		width         float32
+	}{{i18n.ZH, "日本", 4}, {i18n.EN, "JP", 14}, {i18n.JA, "JP", 14}, {i18n.KO, "JP", 14}} {
+		i18n.SetLang(c.lang)
+		if got := countryText("JP"); got != c.country {
+			t.Errorf("%s: country %q, want %q", c.lang, got, c.country)
+		}
+		if got := byLang(4, 14); got != c.width {
+			t.Errorf("%s: width %v, want %v", c.lang, got, c.width)
+		}
+	}
+}

@@ -231,6 +231,8 @@ func TestAxisDayFollowsLanguage(t *testing.T) {
 	for _, c := range []struct{ lang, day, today string }{
 		{i18n.ZH, "11-08", "今天"},
 		{i18n.EN, "Nov 8", "Today"},
+		{i18n.JA, "11/08", i18n.In(i18n.JA, "今天")},
+		{i18n.KO, "11. 8.", i18n.In(i18n.KO, "今天")},
 	} {
 		i18n.SetLang(c.lang)
 		if got := axisLabel(24, 30, 5, at); got != c.day {
@@ -462,17 +464,20 @@ func TestRowNavTargetAcrossDimensionsAndOtherGuard(t *testing.T) {
 	}
 }
 
-// TestEnglishCountryNotRepeated: English names a region by its code, which
-// is then no detail to repeat, with the flag before it or without.
-func TestEnglishCountryNotRepeated(t *testing.T) {
+// TestCountryCodeNotRepeated: every language but Chinese names a region by
+// its code, which is then no detail to repeat, with the flag before it or
+// without.
+func TestCountryCodeNotRepeated(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	e, _ := testEnv(fake.NewInstant())
 	p := New(e)
 	for _, mac := range []bool{true, false} {
 		e.Mac = mac
-		i18n.SetLang(i18n.EN)
-		if name, detail := p.label(model.StatsCountry, model.StatsBucket{Key: "US"}, ""); !strings.HasSuffix(name, "US") || detail != "" {
-			t.Errorf("mac=%v English: %q %q", mac, name, detail)
+		for _, lang := range []string{i18n.EN, i18n.JA, i18n.KO} {
+			i18n.SetLang(lang)
+			if name, detail := p.label(model.StatsCountry, model.StatsBucket{Key: "US"}, ""); !strings.HasSuffix(name, "US") || detail != "" {
+				t.Errorf("mac=%v %s: %q %q", mac, lang, name, detail)
+			}
 		}
 		i18n.SetLang(i18n.ZH)
 		if name, detail := p.label(model.StatsCountry, model.StatsBucket{Key: "US"}, ""); !strings.HasSuffix(name, "美国") || detail != "US" {
