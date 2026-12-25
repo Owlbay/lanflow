@@ -80,11 +80,11 @@ func TestEnglishAggregateFooter(t *testing.T) {
 		s.navigate(env.Aggregate, "new")
 		tt.Frame()
 		fits(t, tt, i18n.T("生成配置"), 17, 500)
-		fits(t, tt, i18n.T("导入澜流"), 17, 500)
+		fits(t, tt, i18n.T("导入 Lanflow"), 17, 500)
 		scrollTo(t, tt, i18n.T("添加订阅/节点源"))
 		fits(t, tt, i18n.T("添加订阅/节点源"), 17, 500)
 		aggregatePrep()(t, api, s, tt)
-		fits(t, tt, i18n.T("保存到澜流"), 17, 500)
+		fits(t, tt, i18n.T("保存到 Lanflow"), 17, 500)
 	})
 }
 

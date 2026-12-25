@@ -47,7 +47,7 @@ func TestAggregateEditorCreatePreviewSave(t *testing.T) {
 	}
 
 	// Nothing filled in: saving says what is missing.
-	if err := tt.Click("导入澜流"); err != nil {
+	if err := tt.Click("导入 Lanflow"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -146,7 +146,7 @@ func TestAggregateEditorCreatePreviewSave(t *testing.T) {
 	}
 
 	d.name = "全部节点"
-	if err := tt.Click("导入澜流"); err != nil {
+	if err := tt.Click("导入 Lanflow"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -351,7 +351,7 @@ func TestAggregateEditorNarrow(t *testing.T) {
 		t.Fatalf("both columns: %q", tt.Texts())
 	}
 	// A form that does not pass the check, then one the service turns down.
-	click("导入澜流")
+	click("导入 Lanflow")
 	if p.agg.err == "" {
 		t.Fatal("saved an empty form")
 	}
@@ -360,7 +360,7 @@ func TestAggregateEditorNarrow(t *testing.T) {
 	shown("配置生成器")
 	p.agg.sources[2].links = "trojan://pw@tw.example.com:443#台湾"
 	click("预览")
-	click("导入澜流")
+	click("导入 Lanflow")
 	if !p.agg.open || p.agg.err != "写入配置失败" {
 		t.Fatalf("open %v, err %q", p.agg.open, p.agg.err)
 	}
@@ -542,7 +542,7 @@ func TestAggregateSubSourceKeepsID(t *testing.T) {
 				d.dlg.srcOpen = false
 				tt.Frame()
 
-				if err := tt.Click("保存到澜流"); err != nil {
+				if err := tt.Click("保存到 Lanflow"); err != nil {
 					t.Fatal(err)
 				}
 				tt.Frame()
@@ -1058,7 +1058,7 @@ func TestAggregateErrorStays(t *testing.T) {
 	if now, _ := tt.Find("#1"); now.Y >= top.Y {
 		t.Fatalf("the form did not scroll: %+v from %+v", now, top)
 	}
-	if err := tt.Click("导入澜流"); err != nil {
+	if err := tt.Click("导入 Lanflow"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

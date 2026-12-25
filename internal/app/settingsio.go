@@ -36,10 +36,10 @@ func parseExport(data []byte) (model.SettingsExport, error) {
 		return ex, fmt.Errorf(i18n.T("文件不是有效的 JSON：%v"), err)
 	}
 	if ex.App != exportApp {
-		return ex, errors.New(i18n.T("这不是澜流导出的设置文件。"))
+		return ex, errors.New(i18n.T("这不是 Lanflow 导出的设置文件。"))
 	}
 	if ex.Format > exportFormat {
-		return ex, fmt.Errorf(i18n.T("文件由更新版本的澜流导出（格式 %d），当前版本无法读取。"), ex.Format)
+		return ex, fmt.Errorf(i18n.T("文件由更新版本的 Lanflow 导出（格式 %d），当前版本无法读取。"), ex.Format)
 	}
 	if ex.Settings == nil && ex.Overrides == nil && len(ex.CustomRules) == 0 && len(ex.ManualNodes) == 0 && len(ex.ProxyChains) == 0 && len(ex.Subscriptions) == 0 {
 		return ex, errors.New(i18n.T("文件中没有可导入的内容。"))
@@ -111,7 +111,7 @@ func (s *Service) importSettingsBytes(name string, data []byte) (summary string,
 func (s *Service) mergeSettings(name string, data []byte, rulesAsIs bool) (summary string, err error) {
 	defer func() { s.logOp("import settings "+name, err) }()
 	if len(data) > maxImportBytes {
-		return "", errors.New(i18n.T("文件过大，不像是澜流的设置文件。"))
+		return "", errors.New(i18n.T("文件过大，不像是 Lanflow 的设置文件。"))
 	}
 	ex, notes, err := s.parseImport(data)
 	if err != nil {

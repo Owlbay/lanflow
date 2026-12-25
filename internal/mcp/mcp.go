@@ -28,7 +28,7 @@ import (
 // protocolVersions are the MCP revisions spoken, newest first.
 var protocolVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
-const instructions = `Lanflow (澜流) is a Mihomo proxy client running on this computer. Standard flow: look at the state (status, diagnose), preview (dry_run / patch_settings with dryRun), apply, then verify (test_rule, test_proxy_delay, diagnose_site). Writes need the user's approval in Lanflow the first time and are audited; "undo" reverts the latest write. High-impact writes (importing or switching subscriptions, overrides, starting or stopping the core, system proxy, TUN, loading a configuration file) are confirmed by the user once per session even when writes are always allowed. If the user declines, stop: do not retry or reach for another route such as the lanflow ctl command. Subscription links are never shown: do not try to obtain them.`
+const instructions = `Lanflow is a Mihomo proxy client running on this computer. Standard flow: look at the state (status, diagnose), preview (dry_run / patch_settings with dryRun), apply, then verify (test_rule, test_proxy_delay, diagnose_site). Writes need the user's approval in Lanflow the first time and are audited; "undo" reverts the latest write. High-impact writes (importing or switching subscriptions, overrides, starting or stopping the core, system proxy, TUN, loading a configuration file) are confirmed by the user once per session even when writes are always allowed. If the user declines, stop: do not retry or reach for another route such as the lanflow ctl command. Subscription links are never shown: do not try to obtain them.`
 
 // Dialer connects to Lanflow as client ("mcp:<name>").
 type Dialer func(ctx context.Context, client string) (*remote.Client, error)
@@ -225,7 +225,7 @@ func (s *Server) initialize(params json.RawMessage) any {
 	return map[string]any{
 		"protocolVersion": version,
 		"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-		"serverInfo":      map[string]any{"name": "lanflow", "title": "Lanflow 澜流", "version": s.Version},
+		"serverInfo":      map[string]any{"name": "lanflow", "title": "Lanflow", "version": s.Version},
 		"instructions":    instructions,
 	}
 }

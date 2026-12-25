@@ -25,7 +25,7 @@ func (p *trayPanel) nodesCard(c *ui.Context, st model.Status, conn env.ConnState
 			ui.Column(c).Padding(16, 12).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
 				ui.Box(c).TextColor(tk.Muted).Children(func() { k.Icon(c, "subs", 22) })
 				env.Text(c, env.TextBodyStrong, i18n.T("还没有订阅"))
-				if env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("打开澜流导入")}).Clicked() {
+				if env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("打开 Lanflow 导入")}).Clicked() {
 					p.openWindow("")
 				}
 			})

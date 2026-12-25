@@ -10,7 +10,7 @@ func init() {
 			"· 使用文件中的配置：替换本机的设置、覆写、自定义规则和订阅，TUN、内核路径等本机项不变。": "· Use the file: replaces this device's settings, overrides, custom rules and subscriptions. TUN, the core path and other local items stay.",
 			"· 用本机配置覆盖文件：原文件备份到数据目录的 sync-backups 文件夹。":      "· Overwrite the file with this device: the original is backed up to the sync-backups folder in the data directory.",
 			"。留空则反馈只能保存到文件。":                       ". Leave it empty and reports can only be saved to a file.",
-			"仅在澜流运行时备份":                            "Backs up only while Lanflow is running",
+			"仅在 Lanflow 运行时备份":                     "Backs up only while Lanflow is running",
 			"会直连访问每个镜像站":                           "Connects directly to every mirror",
 			"会被覆盖的内容先备份到数据目录的 sync-backups 文件夹。":   "What would be overwritten is backed up to the sync-backups folder in the data directory first.",
 			"会请求一次管理员权限，然后重新启动内核；系统代理保持不变。":        "Asks for administrator permission once, then restarts the core; the system proxy stays as it is.",

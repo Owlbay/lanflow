@@ -265,7 +265,7 @@ type UICommand struct {
 const (
 	UIShow    = "show"     // bring the window up; Arg: "" or what to open (OpenArg)
 	UIToggle  = "toggle"   // the window shortcut: close the window when it is in front, else show it
-	UIAskQuit = "ask-quit" // the tray's 退出澜流 while the system proxy is on: confirm in the window
+	UIAskQuit = "ask-quit" // the tray's 退出 Lanflow while the system proxy is on: confirm in the window
 	UIQuit    = "quit"     // the service is quitting: close the window without asking
 )
 

@@ -166,7 +166,7 @@ func (s *Shell) feedbackDialogs(c *ui.Context) {
 			}
 			if s.footButton(c, env.Btn{Label: i18n.T("反馈…")}).Clicked() {
 				f.crashOpen = false
-				s.OpenFeedback(i18n.Tf("上次澜流意外退出（%s）。", cr.Time.Local().Format("2006-01-02 15:04")))
+				s.OpenFeedback(i18n.Tf("上次 Lanflow 意外退出（%s）。", cr.Time.Local().Format("2006-01-02 15:04")))
 			}
 		})
 		if !f.crashOpen {
@@ -233,7 +233,7 @@ func (s *Shell) feedbackCompose(c *ui.Context, info model.FeedbackInfo) {
 	env.Input(c.Key("fb-contact"), &f.contact, "").Placeholder(i18n.T("邮箱或其他联系方式（可选）")).Label(i18n.T("联系方式")).ReadOnly(busy)
 	ui.Column(c).Gap(6).Children(func() {
 		env.Checkbox(c.Key("fb-diag"), &f.withDiag, i18n.T("附带诊断信息：脱敏后的设置与配置、内核的警告和错误、网络状态")).Disabled(busy)
-		env.Checkbox(c.Key("fb-log"), &f.withLog, i18n.T("附带最近的澜流运行日志（已脱敏）")).Disabled(busy)
+		env.Checkbox(c.Key("fb-log"), &f.withLog, i18n.T("附带最近的 Lanflow 运行日志（已脱敏）")).Disabled(busy)
 		if info.Errors > 0 {
 			caption(i18n.Tf("最近的错误记录（至多 %d 条）会一并附上", 50))
 		}

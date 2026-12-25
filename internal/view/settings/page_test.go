@@ -83,7 +83,7 @@ func TestGeneralSwitchesApplyAtOnce(t *testing.T) {
 	e, r := testEnv(f)
 	p := New(e)
 	tt := ui.NewTester(p.View, 1000, 800)
-	if !tt.HasText("开机时启动") || !tt.HasText("澜流 Lanflow") {
+	if !tt.HasText("开机时启动") || !tt.HasText("Lanflow") {
 		t.Fatalf("general tab: %q", tt.Texts())
 	}
 	clickRole(t, tt, ui.RoleSwitch, "开机时启动")
@@ -398,7 +398,7 @@ func TestDNSFollowTakeOverApply(t *testing.T) {
 	if !tt.HasText("以下内容只读，来自订阅「我的机场」。") || tt.HasText("有未应用的更改") {
 		t.Fatalf("follow state: %q", tt.Texts())
 	}
-	if err := tt.Click("由澜流接管"); err != nil {
+	if err := tt.Click("由 Lanflow 接管"); err != nil {
 		t.Fatal(err)
 	}
 	if tt.HasText("以下内容只读，来自订阅「我的机场」。") || !tt.HasText("使用推荐设置") || !tt.HasText("有未应用的更改") {
@@ -445,7 +445,7 @@ func TestSwitchingTabsWithUnappliedChangesAsks(t *testing.T) {
 	if err := tt.Click("嗅探"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("由澜流接管"); err != nil {
+	if err := tt.Click("由 Lanflow 接管"); err != nil {
 		t.Fatal(err)
 	}
 	if !p.snfDirty() || !tt.HasText("有未应用的更改") {
@@ -469,7 +469,7 @@ func TestSwitchingTabsWithUnappliedChangesAsks(t *testing.T) {
 	if err := tt.Click("嗅探"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("由澜流接管"); err != nil {
+	if err := tt.Click("由 Lanflow 接管"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click("应用"); err != nil {
@@ -937,7 +937,7 @@ func TestAppUpdateFlow(t *testing.T) {
 	if up.installs != 1 || relaunched != 1 {
 		t.Fatalf("installs=%d relaunched=%d", up.installs, relaunched)
 	}
-	if !tt.HasText("新版本已下载，重新打开澜流后生效") || !tt.HasText("重新启动") {
+	if !tt.HasText("新版本已下载，重新打开 Lanflow 后生效") || !tt.HasText("重新启动") {
 		t.Fatalf("installed state missing: %q", tt.Texts())
 	}
 	if err := tt.Click("重新启动"); err != nil {

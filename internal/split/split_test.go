@@ -274,7 +274,7 @@ func TestTwoProcesses(t *testing.T) {
 		t.Fatalf("after closing the window: %+v, %d connections (want %d)", st, len(w3.c.Connections()), conns)
 	}
 
-	// 退出澜流: the service quits, tells the window, and stays down.
+	// 退出 Lanflow: the service quits, tells the window, and stays down.
 	pid := w3.c.Conn().Welcome().PID
 	w3.holding.Store(true) // what the window does on UIQuit
 	if err := w3.c.QuitService(); err != nil {
@@ -294,7 +294,7 @@ func TestTwoProcesses(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	if c, err := remote.Dial(context.Background(), remote.Options{DataDir: h.dir, Client: rpc.KindCtl}); err == nil {
 		c.Close()
-		t.Fatal("a service was started again after 退出澜流")
+		t.Fatal("a service was started again after 退出 Lanflow")
 	}
 }
 

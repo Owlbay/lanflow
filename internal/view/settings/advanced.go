@@ -376,12 +376,12 @@ func (p *Page) advTUN(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 		case f.tunDNSMode == "hijack" && !e.Mac && !f.tunStrict:
 			p.sectionBanner(c, "info", i18n.T("未开启严格路由时，hijack 与 native 效果相同。"), nil)
 		case f.tunDNSMode == "disabled" && !e.Mac:
-			p.sectionBanner(c, "warn", i18n.T("不接管时 TUN 网卡没有 DNS，系统可能直接使用局域网里的 DNS，绕过澜流。"), nil)
+			p.sectionBanner(c, "warn", i18n.T("不接管时 TUN 网卡没有 DNS，系统可能直接使用局域网里的 DNS，绕过 Lanflow。"), nil)
 		case f.tunDNSMode == "hijack" && e.Mac:
 			p.sectionBanner(c, "info", i18n.T("macOS 上 hijack 与 native 效果相同。"), nil)
 		}
 		if e.Mac && s.TUNSetDNS && (f.tunDNSMode == "native" || f.tunDNSMode == "hijack") {
-			p.sectionBanner(c, "info", i18n.T("「自动设置系统 DNS」也已开启，两者都会把系统 DNS 引到澜流，保留一个即可。"), nil)
+			p.sectionBanner(c, "info", i18n.T("「自动设置系统 DNS」也已开启，两者都会把系统 DNS 引到 Lanflow，保留一个即可。"), nil)
 		}
 		tunDevicePH := "utun1700"
 		if !e.Mac {

@@ -119,7 +119,7 @@ func (p *Page) phoneSync(c *ui.Context, s model.Settings) {
 func (p *Page) phoneAbout(c *ui.Context, t *ui.Theme, s model.Settings) {
 	open := func(u string) { _ = mygo.Shell.OpenExternal(u) }
 	phoneBlock(c, i18n.T("关于"), i18n.T("基于 Mihomo（GPL-3.0）"), func() {
-		infoRow(c, i18n.T("澜流 Lanflow"), "", AppVersion())
+		infoRow(c, "Lanflow", "", AppVersion())
 		if env.Material() && p.upd.Enabled() {
 			p.phoneUpdateRows(c, t, s)
 		}

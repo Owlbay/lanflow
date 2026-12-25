@@ -92,7 +92,7 @@ type ConnectOptions struct {
 
 // ErrNotSplit: the serving process is a single-process Lanflow (an older
 // version, or LANFLOW_SINGLE) and showed its own window.
-var ErrNotSplit = i18n.Error("澜流以单进程方式运行，已显示它自己的窗口")
+var ErrNotSplit = i18n.Error("Lanflow 以单进程方式运行，已显示它自己的窗口")
 
 // dial is remote.Dial; tests replace it.
 var dial = remote.Dial
@@ -128,7 +128,7 @@ func Connect(ctx context.Context, o ConnectOptions) (*remote.Client, rpc.AttachR
 	c, err := dial(ctx, ro)
 	if errors.Is(err, rpc.ErrNotRunning) && o.Start != nil {
 		if err := o.Start(); err != nil {
-			return nil, rpc.AttachResult{}, fmt.Errorf(i18n.T("无法启动澜流后台服务: %w"), err)
+			return nil, rpc.AttachResult{}, fmt.Errorf(i18n.T("无法启动 Lanflow 后台服务: %w"), err)
 		}
 		deadline := time.Now().Add(o.Wait)
 		for {
@@ -162,7 +162,7 @@ func Connect(ctx context.Context, o ConnectOptions) (*remote.Client, rpc.AttachR
 		// The app was updated while the service ran: the window is the
 		// new version, the service still the old one. End it and start
 		// the new one, once.
-		// It is asked to quit as 退出澜流 does first: it then restores the
+		// It is asked to quit as 退出 Lanflow does first: it then restores the
 		// system proxy and stops the core (on Windows, Terminate could not
 		// let it).
 		quit := func() error { return c.QuitService() }
@@ -208,11 +208,11 @@ func Connect(ctx context.Context, o ConnectOptions) (*remote.Client, rpc.AttachR
 
 // ErrOldService: a Lanflow from before the split serves the local
 // interface (it has the window ops missing); it must be quit first.
-var ErrOldService = i18n.Error("另一个旧版本的澜流正在运行：请先退出它，再打开澜流")
+var ErrOldService = i18n.Error("另一个旧版本的 Lanflow 正在运行：请先退出它，再打开 Lanflow")
 
 // OldServiceText is ErrOldService for the user, translated.
 func OldServiceText() string {
-	return i18n.T("另一个旧版本的澜流正在运行：请先退出它，再打开澜流")
+	return i18n.T("另一个旧版本的 Lanflow 正在运行：请先退出它，再打开 Lanflow")
 }
 
 // olderService reports the pid of a service older than this window (an
@@ -252,7 +252,7 @@ func (o ConnectOptions) replace(pid int, quit func() error) error {
 	so := o.Stop
 	so.Quit = quit
 	if err := StopService(pid, so); err != nil {
-		return fmt.Errorf(i18n.T("无法结束旧的澜流后台服务: %w"), err)
+		return fmt.Errorf(i18n.T("无法结束旧的 Lanflow 后台服务: %w"), err)
 	}
 	if o.Cleanup != nil {
 		o.Cleanup()
@@ -263,5 +263,5 @@ func (o ConnectOptions) replace(pid int, quit func() error) error {
 // NoServiceText says, translated, that the window cannot reach a service
 // that runs.
 func NoServiceText(err error) string {
-	return i18n.Tf("澜流后台服务正在运行，但无法连接（%s）。请在活动监视器或任务管理器中结束 Lanflow 后再打开。", err.Error())
+	return i18n.Tf("Lanflow 后台服务正在运行，但无法连接（%s）。请在活动监视器或任务管理器中结束 Lanflow 后再打开。", err.Error())
 }

@@ -1,4 +1,4 @@
-# 澜流聚合订阅：由澜流根据聚合设置生成，请在订阅页「编辑聚合…」中修改
+# Lanflow 聚合订阅：由 Lanflow 根据聚合设置生成，请在订阅页「编辑聚合…」中修改
 mode: rule
 proxies:
   - name: Singapore 01

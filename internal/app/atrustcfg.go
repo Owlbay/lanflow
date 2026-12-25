@@ -26,12 +26,12 @@ const atrustMaxFile = 1 << 20
 
 // atrustReference is the reference template; every line of it is
 // translated as one text, so the comments read as a whole.
-const atrustReference = `# 澜流 · aTrust 兼容配置（参考模板）
+const atrustReference = `# Lanflow · aTrust 兼容配置（参考模板）
 # 用法：在「设置 › TUN › aTrust 兼容 › 配置…」中按行填写；或把本文件改好后用「导入…」载入，确认后保存。
 # 下面的值全是示例（corp.example.com、10.x、203.0.113.x），请换成你公司的实际地址。
-# 澜流不内置任何公司的地址：留空的项不生效，自动检测照常进行。
+# Lanflow 不内置任何公司的地址：留空的项不生效，自动检测照常进行。
 #
-# 自动检测与本配置叠加：aTrust 运行时，澜流从它的路由表和解析器读到的网段、域名、DNS 和网关会自动加入；
+# 自动检测与本配置叠加：aTrust 运行时，Lanflow 从它的路由表和解析器读到的网段、域名、DNS 和网关会自动加入；
 # 这里填的是检测不到的部分，例如 aTrust 未运行时也要走公司 DNS 的域名。
 
 # 未运行 aTrust 时也应用这些列表。在公司办公网不开 aTrust 时，内网域名仍需要公司 DNS 才能解析。
@@ -115,7 +115,7 @@ func WriteATrustConfig(path string, cfg model.ATrustConfig) error {
 	if err != nil {
 		return err
 	}
-	head := "# " + i18n.T("澜流 aTrust 兼容配置。在「设置 › TUN › aTrust 兼容 › 配置… › 导入…」中载入；各项含义见「复制参考配置」。") + "\n"
+	head := "# " + i18n.T("Lanflow aTrust 兼容配置。在「设置 › TUN › aTrust 兼容 › 配置… › 导入…」中载入；各项含义见「复制参考配置」。") + "\n"
 	// A symbolic link is not followed: the caller (an agent, too) names
 	// the file, and the link could point at any file of the user's. The
 	// write replaces the file whole (temporary file and rename).
@@ -151,7 +151,7 @@ func ReadATrustConfig(path string) (model.ATrustConfig, string, error) {
 	}
 	cfg, skipped := raw.validate()
 	if cfg.Empty() {
-		return model.ATrustConfig{}, "", errors.New(i18n.T("文件里没有可识别的 aTrust 配置。支持澜流的 YAML/JSON 格式，以及 JavaScript 覆写脚本（如 atrust-coexist.js）。"))
+		return model.ATrustConfig{}, "", errors.New(i18n.T("文件里没有可识别的 aTrust 配置。支持 Lanflow 的 YAML/JSON 格式，以及 JavaScript 覆写脚本（如 atrust-coexist.js）。"))
 	}
 	summary := i18n.Tf("已从 %s 读取：内网域名 %d 个、直连域名 %d 个、公司 DNS %d 个、不进入 TUN 的网段 %d 个、仅直连的网段 %d 个。",
 		filepath.Base(path), len(cfg.CorpDomains), len(cfg.DirectDomains), len(cfg.CorpDNS), len(cfg.ExcludeCIDRs), len(cfg.DirectCIDRs))

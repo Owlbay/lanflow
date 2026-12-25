@@ -543,7 +543,7 @@ func (s *Service) notifyTailscaleBuiltin(before, cur model.TailscaleBuiltinState
 	t.mu.Unlock()
 	if loggedIn {
 		s.notify(Notice{Kind: "toast", Title: i18n.T("内置 Tailscale 已连上 tailnet"),
-			Detail: i18n.T("经过澜流的流量（TUN、系统代理）现在可以访问 tailnet 的地址和 MagicDNS 域名。")})
+			Detail: i18n.T("经过 Lanflow 的流量（TUN、系统代理）现在可以访问 tailnet 的地址和 MagicDNS 域名。")})
 	}
 }
 
@@ -581,6 +581,6 @@ func builtinNotes(set model.Settings, st model.TailscaleState, running bool) []s
 	if b.AcceptRoutes && len(set.Tailscale.Routes) == 0 {
 		note(i18n.T("已接受子网路由，但没有填写网段：请在「Tailscale 兼容 › 配置…」的子网路由中填写要经 tailnet 访问的网段（设置项 Tailscale.Routes），规则才会把它们交给内置节点。"))
 	}
-	note(i18n.T("内置模式的局限：只有经过澜流的流量（TUN、系统代理、设置了代理的应用）能访问 tailnet；本机不会以自己的身份成为 tailnet 节点，别的设备无法经 tailnet 访问本机的服务（SSH、文件共享），Taildrop 和 Tailscale SSH 不可用；退出澜流即断开 tailnet。"))
+	note(i18n.T("内置模式的局限：只有经过 Lanflow 的流量（TUN、系统代理、设置了代理的应用）能访问 tailnet；本机不会以自己的身份成为 tailnet 节点，别的设备无法经 tailnet 访问本机的服务（SSH、文件共享），Taildrop 和 Tailscale SSH 不可用；退出 Lanflow 即断开 tailnet。"))
 	return out
 }

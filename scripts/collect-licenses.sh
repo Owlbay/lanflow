@@ -70,7 +70,7 @@ Mihomo ${MIHOMO_VERSION}
 Lanflow 随包分发 Mihomo ${MIHOMO_VERSION} 的官方发布版，作为独立程序以子进程方式运行，
 未作修改（macOS 打包时可能为它附加 ad hoc 代码签名）。Mihomo 以 GNU 通用公共许可证
 第 3 版（GPL-3.0）发布，许可证全文见同目录的 LICENSE。与该版本完全对应的源代码见上面的
-链接。之后在澜流内安装的其他 Mihomo 版本来自同一仓库，源代码在同名 tag。
+链接。之后在 Lanflow 内安装的其他 Mihomo 版本来自同一仓库，源代码在同名 tag。
 EOF
 
 # --- geodata --------------------------------------------------------------
@@ -155,7 +155,7 @@ Licenses of Lanflow and of what ships with it (${GOOS_T}/${GOARCH_T}).
                            Lanflow and its helper, each under its module path
                            and version
 
-澜流及其随包组件的许可证。Mihomo 内核为 GPL-3.0，许可证全文与对应版本源代码的位置见 mihomo/。
+Lanflow 及其随包组件的许可证。Mihomo 内核为 GPL-3.0，许可证全文与对应版本源代码的位置见 mihomo/。
 EOF
 
 echo "licenses for ${GOOS_T}/${GOARCH_T}: Mihomo ${MIHOMO_VERSION}, ${modules} Go modules -> $DEST"

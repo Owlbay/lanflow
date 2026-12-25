@@ -3,7 +3,7 @@
 
 ## 目标
 
-为在多台设备（macOS、iOS、Windows、Android、Linux）上使用澜流的用户，补上 `lanflow.yaml` 同步不到的那部分数据，使用户能：
+为在多台设备（macOS、iOS、Windows、Android、Linux）上使用 Lanflow 的用户，补上 `lanflow.yaml` 同步不到的那部分数据，使用户能：
 
 1. **一键迁移到 iCloud（或任一同步文件夹）**：把本地文件订阅、聚合订阅、聚合模板，以及可选的链接订阅已下载内容，写进同步文件夹 `Lanflow/data/`。其他设备读取后，这些订阅会原样出现。
 2. **一键导出到电脑**：把全部配置连同上述数据打包成单个 `.lanflow` 文件（默认端到端加密），可以在任意平台导入。
@@ -30,7 +30,7 @@
 - **iCloud 特性**：文件可能只是占位文件（`.x.icloud`）、上传不完整，或出现冲突副本（`manifest 2.json`、`data 2/`）。读取方不得基于不完整的数据做决定。
 - **体积**：单项不超过 20 MiB，数据包总量不超过 200 MiB；超出的项不写入，并在计划中标出。
 - **权限级别**：会写入同步文件夹或本机数据的操作是危险级（`LevelDanger`），MCP 不开放；需要输入口令的操作是 `LevelUI`。
-- **测试**：宿主机只跑改动到的包（`go test ./internal/syncfile ./internal/app ./internal/profile ./internal/i18n` 中相关的），不跑 `./...`，也不在宿主机上启动澜流。GUI 和 iCloud 实机验证在 Parallels VM 中进行。
+- **测试**：宿主机只跑改动到的包（`go test ./internal/syncfile ./internal/app ./internal/profile ./internal/i18n` 中相关的），不跑 `./...`，也不在宿主机上启动 Lanflow。GUI 和 iCloud 实机验证在 Parallels VM 中进行。
 - 面向用户的文字一律走 i18n；改了文字必须跑 `go test ./internal/i18n`。
 
 ## 设计

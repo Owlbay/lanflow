@@ -124,7 +124,7 @@ func dbStateName(st string) string {
 
 // dbPackFilter is the file type of an export pack.
 func dbPackFilter() []mygo.FileFilter {
-	return []mygo.FileFilter{{Name: i18n.T("澜流数据包"), Extensions: []string{"lanflow"}}}
+	return []mygo.FileFilter{{Name: i18n.T("Lanflow 数据包"), Extensions: []string{"lanflow"}}}
 }
 
 // phoneDataBundle is 数据包 in 常规: move the data to the sync folder (or

@@ -47,8 +47,8 @@
 | 原文 | 改成 | 位置 |
 |---|---|---|
 | 系统代理已关闭 | 删 | overview/page.go:405、tray_panel_controls.go:70、shell_dialogs.go:290（成功提示） |
-| 由澜流开启的系统代理会恢复为关闭，内核也会停止。 | 内核也会停止。 | shell_dialogs.go:142（对话框正文） |
-| 上次澜流未正常退出，系统代理仍指向 127.0.0.1:%d。如果不处理，部分应用可能无法联网。 | 上次未正常退出，系统代理仍指向 127.0.0.1:%d，部分应用可能无法联网。 | shell_dialogs.go:284（对话框正文） |
+| 由 Lanflow 开启的系统代理会恢复为关闭，内核也会停止。 | 内核也会停止。 | shell_dialogs.go:142（对话框正文） |
+| 上次 Lanflow 未正常退出，系统代理仍指向 127.0.0.1:%d。如果不处理，部分应用可能无法联网。 | 上次未正常退出，系统代理仍指向 127.0.0.1:%d，部分应用可能无法联网。 | shell_dialogs.go:284（对话框正文） |
 
 ## T06 外壳、⌘K
 
@@ -56,7 +56,7 @@
 |---|---|---|
 | 内核已启动 | 删 | overview/page.go:365、tray_panel_controls.go:47、tray_panel_nodes.go:42、palette.go:122（成功提示） |
 | 内核已停止 | 删 | overview/page.go:367、tray_panel_controls.go:45、palette.go:113（成功提示） |
-| 点击%s图标可以打开窗口或退出澜流。 | 点击图标可打开窗口或退出 | shell.go:765（通知正文） |
+| 点击%s图标可以打开窗口或退出 Lanflow。 | 点击图标可打开窗口或退出 | shell.go:765（通知正文） |
 | 点击查看更新内容，或稍后点侧栏顶部的 NEW | 稍后可点侧栏顶部的 NEW 查看 | shell_update.go:47 |
 | 点击查看更新内容，或稍后在设置里查看 | 稍后可在设置里查看 | shell_update.go:49 |
 | ↑↓ 选择 · ↩ 打开 · Esc 关闭 | 删 | palette.go:474（面板底部） |
@@ -178,11 +178,11 @@
 | 订阅下载到本地的原始 YAML（只读，未应用覆写）。%s 查找。 | 原始内容，未应用覆写。%s 查找。 | subs/dialogs.go:125（手机没有 ⌘F，手机上只留前一句） |
 | 从订阅链接、节点链接或 YAML 生成自己的订阅：节点筛选、代理组和分流规则都可以在这里编辑，之后随时回来修改、更新。 | 把多个订阅和节点合成一个，自己决定节点、代理组和分流规则。 | subs/aggregate_list.go:102；phone.go:294（空状态说明） |
 | 聚合订阅也会出现在「订阅」页，可以和其他订阅一样切换使用。 | 删 | subs/aggregate_list.go:118；phone.go:309（列表底部） |
-| 使用澜流自带的 GeoSite / GeoIP 数据库，启动内核不需要下载规则；少数只有远程版的 IP 规则集会被跳过。 | 不需要下载规则；少数只有远程版的 IP 规则集会被跳过。 | subs/aggregate_left.go:582；aggregate_phone.go:618 |
+| 使用 Lanflow 自带的 GeoSite / GeoIP 数据库，启动内核不需要下载规则；少数只有远程版的 IP 规则集会被跳过。 | 不需要下载规则；少数只有远程版的 IP 规则集会被跳过。 | subs/aggregate_left.go:582；aggregate_phone.go:618 |
 | 方法一：搜索规则集 | 搜索规则集 | subs/aggregate_left.go:703；aggregate_phone.go:718 |
 | 方法二：手动添加规则 | 手动添加 | subs/aggregate_left.go:723；aggregate_phone.go:723 |
 | 全部规则可调整顺序，MATCH 固定在最后。 | MATCH 固定在最后。 | subs/aggregate_left.go:780；aggregate_phone.go:766 |
-| 到了自动更新时间，澜流会重新下载各来源并重新生成配置。 | 删 | subs/aggregate_left.go:857；aggregate_phone.go:822 |
+| 到了自动更新时间，Lanflow 会重新下载各来源并重新生成配置。 | 删 | subs/aggregate_left.go:857；aggregate_phone.go:822 |
 | 导入后立即使用 | 删 | subs/aggregate_left.go:855（只删桌面左栏「订阅设置」里的这一个；aggregate_phone.go:819 是手机唯一的一处，保留） |
 | i18n.T("中转组名称"), &r.Name, i18n.T("中转组名称") | i18n.T("中转组名称"), &r.Name, "" | subs/aggregate_phone.go:589 的最后一个参数（占位文字）；582 的标签和 589 的无障碍名称保留，桌面 aggregate_left.go:539 没有可见标签也保留 |
 | 规则值，例如 example.com | 例如 example.com | subs/aggregate_phone.go:727（占位文字；桌面 aggregate_left.go:731 没有可见标签，不改） |
@@ -198,13 +198,13 @@
 | 每行一条分享链接，也可以粘贴 Clash YAML 格式的节点（单个、列表或带 proxies 的配置），两种可以混在一起。 | 每行一条分享链接，也可以粘贴 Clash YAML 节点，两种可混用。 | subs/aggregate_left.go:290（节点链接输入框下） |
 | 使用这个订阅上次下载的内容；先更新它，再更新聚合订阅即可拿到新节点。 | 使用它上次下载的内容，要拿新节点请先更新它。 | subs/aggregate_left.go:298（来源为已有订阅时） |
 | 选择并应用你保存的配置模板 | 删 | subs/aggregate_left.go:391（「我的模板」卡片说明；已选中时的「当前：%s」保留） |
-| 使用澜流自带的 GeoSite / GeoIP 数据库，启动内核不需要下载规则；少数只有远程版的 IP 规则集会被跳过。 | 不需要下载规则；少数只有远程版的 IP 规则集会被跳过。 | subs/aggregate_left.go:582；aggregate_phone.go:618 |
+| 使用 Lanflow 自带的 GeoSite / GeoIP 数据库，启动内核不需要下载规则；少数只有远程版的 IP 规则集会被跳过。 | 不需要下载规则；少数只有远程版的 IP 规则集会被跳过。 | subs/aggregate_left.go:582；aggregate_phone.go:618 |
 | 方法一：搜索规则集 | 搜索规则集 | subs/aggregate_left.go:703；aggregate_phone.go:718 |
 | 方法二：手动添加规则 | 手动添加 | subs/aggregate_left.go:723；aggregate_phone.go:723 |
 | %d 规则 | 删 | subs/aggregate_left.go:706（搜索规则集标题右侧） |
 | 可调 %d / 全部 %d | %d | subs/aggregate_left.go:72（「规则管理」标题右侧） |
 | 全部规则可调整顺序，MATCH 固定在最后。 | MATCH 固定在最后。 | subs/aggregate_left.go:780；aggregate_phone.go:766 |
-| 到了自动更新时间，澜流会重新下载各来源并重新生成配置。 | 删 | subs/aggregate_left.go:857；aggregate_phone.go:822 |
+| 到了自动更新时间，Lanflow 会重新下载各来源并重新生成配置。 | 删 | subs/aggregate_left.go:857；aggregate_phone.go:822 |
 | 导入后立即使用 | 删 | subs/aggregate_left.go:855（只删桌面左栏「订阅设置」里的这一个；aggregate_phone.go:819 是手机唯一的一处，保留） |
 | 保留正则（匹配任意一条即保留，留空保留全部） | 保留正则（留空保留全部） | subs/aggregate_dialogs.go:189 |
 | 排除正则（命中任意一条即排除） | 排除正则 | subs/aggregate_dialogs.go:192 |
@@ -218,7 +218,7 @@
 | 在左侧填好来源，点「生成配置」查看结果。\n预览不会保存。 | 在左侧填好来源，点「生成配置」预览，不会保存。 | subs/aggregate_right.go:66（桌面空状态说明） |
 | 在「配置」里填好来源，点「生成配置」查看结果。\n预览不会保存。 | 在「配置」里填好来源，点「生成配置」预览，不会保存。 | subs/aggregate_right.go:68（手机空状态说明） |
 | 共 %d 个 | 删 | subs/aggregate_right.go:179（「节点列表」标题右侧） |
-| 已导入澜流：「%s」 | 删（保存后回到列表，看得见；内核没启动的提示保留） | subs/aggregate.go saveAggregate |
+| 已导入 Lanflow：「%s」 | 删（保存后回到列表，看得见；内核没启动的提示保留） | subs/aggregate.go saveAggregate |
 | 已套用模板「%s」 | 删（快捷模式里写「当前：%s」） | subs/aggregate_dialogs.go 我的模板 |
 | 聚合订阅已修改但尚未保存。 | 删 | subs/aggregate_phone.go:70（放弃修改确认框正文） |
 | i18n.T("中转组名称"), &r.Name, i18n.T("中转组名称") | i18n.T("中转组名称"), &r.Name, "" | subs/aggregate_phone.go:589 的最后一个参数（占位文字）；582 的标签和 589 的无障碍名称保留，桌面 aggregate_left.go:539 没有可见标签也保留 |
@@ -232,13 +232,13 @@
 
 | 原文 | 改成 | 位置 |
 |---|---|---|
-| 启动内核后这里会实时显示经过澜流的连接。 | 删 | conns/page.go；conns/phone.go |
+| 启动内核后这里会实时显示经过 Lanflow 的连接。 | 删 | conns/page.go；conns/phone.go |
 | %d 个活动连接 | 删 | conns/page.go（页头副标题，i18n.Tn） |
 | 内核已启动 | 删 | conns/page.go，启动成功提示 |
 | 应用会自动重新建立需要的连接。 | 应用会按需自动重连。 | conns/page.go；conns/phone.go，断开确认框正文 |
-| 断开的连接会在这里保留最近 500 条，仅保存在内存中。 | 只保留最近 500 条，退出澜流后清空。 | conns/page.go；conns/phone.go |
-| 有连接经过澜流时，这里会画出它们从设备到目标的路径。 | 删 | conns/topology.go，拓扑空状态 |
-| 链式代理的前置跳：澜流与内核为下一跳建立的连接，流量已计入它所服务的连接 | 为链式代理的下一跳建立的连接，流量已计入它所服务的连接 | conns/rows.go，「链路前置」的悬停说明 |
+| 断开的连接会在这里保留最近 500 条，仅保存在内存中。 | 只保留最近 500 条，退出 Lanflow 后清空。 | conns/page.go；conns/phone.go |
+| 有连接经过 Lanflow 时，这里会画出它们从设备到目标的路径。 | 删 | conns/topology.go，拓扑空状态 |
+| 链式代理的前置跳：Lanflow 与内核为下一跳建立的连接，流量已计入它所服务的连接 | 为链式代理的下一跳建立的连接，流量已计入它所服务的连接 | conns/rows.go，「链路前置」的悬停说明 |
 | 已断开全部连接 | 删（行消失即是结果） | conns/page.go、phone.go，断开全部后的提示 |
 | 已断开 %d 个连接 | 删（同上） | conns/page.go，断开筛选结果后的提示 |
 | 链路（列标题） | 出口 | conns/page.go，表格列标题；详情里仍叫「链路」 |
@@ -257,8 +257,8 @@
 | 暂停后不再跟踪连接、不再解密和保存请求，节省资源 | 暂停期间的请求不会解密，也不会保存 | capture/page.go:374，「暂停记录」悬停说明 |
 | 恢复记录请求 | 删 | capture/page.go:376，「继续记录」悬停说明 |
 | 已暂停（%s） | 仅抓包页头写「已暂停」；侧栏提示（shell_sidebar.go:185）和托盘继续写「已暂停（原因）」 | capture/page.go:233，页头状态文字 |
-| 检测到 %d 个旧版澜流根证书仍留在系统信任库中（之前安装的残留）。 | 系统信任库中还有 %d 个旧版澜流根证书。 | capture/page.go:486（i18n.Tn） |
-| 会从当前用户的系统信任库中移除不再使用的旧版澜流根证书（系统可能弹窗要求确认）。 | 会从系统信任库中移除，系统可能弹窗要求确认。 | capture/page.go:489，清理旧证书确认框正文 |
+| 检测到 %d 个旧版 Lanflow 根证书仍留在系统信任库中（之前安装的残留）。 | 系统信任库中还有 %d 个旧版 Lanflow 根证书。 | capture/page.go:486（i18n.Tn） |
+| 会从当前用户的系统信任库中移除不再使用的旧版 Lanflow 根证书（系统可能弹窗要求确认）。 | 会从系统信任库中移除，系统可能弹窗要求确认。 | capture/page.go:489，清理旧证书确认框正文 |
 | 不跟踪连接，解密进程原样转发、不保存请求。点「继续记录」恢复。 | 暂停期间的请求不会解密，也不会保存。 | capture/page.go:604，记录暂停的空状态 |
 | 在列表中右键一个请求选择「解密此主机」或「解密此程序」，之后的请求会显示完整内容。 | 右键一个请求，选择解密它的主机或程序。 | capture/page.go:608，只看已解密时的空状态 |
 | 本机发出的请求会出现在这里。选中一个可以解密它的主机或程序，查看 HTTPS 内容。 | 删 | capture/page.go:610，等待请求的空状态 |
@@ -279,9 +279,9 @@
 | 原文 | 改成 | 位置 |
 |---|---|---|
 | 已暂停。按「继续」恢复接收新日志。 | 删 | logs/page.go:289，暂停时的空状态 |
-| 澜流自身的操作和错误会记录在这里。 | 删 | logs/page.go:291，澜流日志空状态 |
+| Lanflow 自身的操作和错误会记录在这里。 | 删 | logs/page.go:291，Lanflow 日志空状态 |
 | 内核运行时，连接、DNS 和错误记录会实时显示在这里。 | 仅当：内核运行时不显示第二行；内核没启动时改为「内核未启动」 | logs/page.go:293，内核日志空状态 |
-| 内核：Mihomo 的运行日志；澜流：澜流自己的操作记录、提示和错误 | 内核：连接、DNS 和节点；澜流：应用自身的操作和错误 | logs/page.go:386，日志来源切换的悬停说明 |
+| 内核：Mihomo 的运行日志；Lanflow：Lanflow 自己的操作记录、提示和错误 | 内核：连接、DNS 和节点；Lanflow：应用自身的操作和错误 | logs/page.go:386，日志来源切换的悬停说明 |
 | 日志输出已暂停 | 删 | logs/page.go:516，暂停横幅 |
 
 ## T18 规则页
@@ -326,14 +326,14 @@
 | 应用拿到的是内核分配的虚拟地址；连接建立时内核按规则分流，需要时再用真实地址连接。 | Fake-IP 是内核分配的虚拟地址，连接时再按规则分流。 | netpage/dns.go:177 |
 | 这是 Fake-IP：应用拿到的是内核分配的虚拟地址，连接建立时内核再按规则解析真实地址并分流。 | Fake-IP 是内核分配的虚拟地址，连接时再按规则分流。 | netpage/dns.go:183 |
 | 正在获取本机公网地址… | 正在获取… | netpage/exits.go:59 |
-| 已连接，本机流量经澜流 | 已开启 | netpage/status.go:122，手机「VPN」行 |
-| 本机套接字，仅澜流可访问 | 删 | netpage/status.go:93，「控制接口」整行去掉 |
-| 本机命名管道，仅澜流可访问 | 删 | netpage/status.go:95，「控制接口」整行去掉（Windows） |
+| 已连接，本机流量经 Lanflow | 已开启 | netpage/status.go:122，手机「VPN」行 |
+| 本机套接字，仅 Lanflow 可访问 | 删 | netpage/status.go:93，「控制接口」整行去掉 |
+| 本机命名管道，仅 Lanflow 可访问 | 删 | netpage/status.go:95，「控制接口」整行去掉（Windows） |
 | 已启用 · 内网网段 %d 个 · 内网域名 %d 个 | 已开启 | netpage/status.go:175，「aTrust 兼容」行 |
 | 跟随订阅（订阅未设置，使用内核默认值） | 内核默认值（订阅未设置） | netpage/status.go:202，嗅探和 DNS 的来源 |
 | 直连 · 本机公网 | 直连出口 | netpage，卡片标题（按参考图） |
 | 实测 | 删 | netpage，两张出口卡的标签（§7.1）；推测仍标 |
-| 指向澜流 127.0.0.1:%d | 已开启 | netpage，「系统代理」行，端口在下一行 |
+| 指向 Lanflow 127.0.0.1:%d | 已开启 | netpage，「系统代理」行，端口在下一行 |
 | 未连接 | 未开启 | netpage，手机和平板的「VPN」行 |
 | 未分配公网地址 | 无公网地址 | netpage，「IPv6」行（按参考图） |
 | Wi-Fi 名称 | 删 | netpage，并入「网络接口」一行（按参考图） |
@@ -349,7 +349,7 @@
 
 | 原文 | 改成 | 位置 |
 |---|---|---|
-| 内核运行时，经过澜流的流量会按设备、域名、进程等在这里汇总。 | 删 | stats/page.go:194；stats/phone.go:40 |
+| 内核运行时，经过 Lanflow 的流量会按设备、域名、进程等在这里汇总。 | 删 | stats/page.go:194；stats/phone.go:40 |
 | 统计已重置 | 删 | stats/page.go:239；stats/phone.go:103 |
 | 今天（按小时） | 选「今天」时：按流量写「流量」，按请求数写「请求」；其他范围仍写「最近 30 天」 | stats/page.go:338，图表标题 |
 | 下载为实色，上传为浅色叠加在上方 | 删 | stats/page.go:357，下载/上传图例的悬停说明 |
@@ -394,7 +394,7 @@
 | 同一网段可以由多个 ASN 宣告，这本身不是异常。 | 同一网段由多个 ASN 宣告不是异常。 | probe/exit.go:781 |
 | 本轮未测到只说明这次没有收到回应，不代表节点不支持。 | 仅当 IPv4 或 IPv6 显示「本轮未测到」时出现，原句不变 | probe/exit.go:904 |
 | 经节点时，建链与握手包含连接节点、连接目标和 TLS 握手，不能拆开。 | 建链与握手包含连接节点、连接目标和 TLS 握手。 | probe/exit.go:941 |
-| Cloudflare 没有回应时改问 ipify。近期成功率只统计澜流本次启动以来最近 20 次请求。 | 近期成功率只统计本次启动以来最近 20 次请求。 | probe/exit.go:986 |
+| Cloudflare 没有回应时改问 ipify。近期成功率只统计 Lanflow 本次启动以来最近 20 次请求。 | 近期成功率只统计本次启动以来最近 20 次请求。 | probe/exit.go:986 |
 | %s 已返回 | 仅当还有来源在检测中时显示（后面接「其余检测中…」） | probe/exit.go:1027 |
 | 不在名单中只说明这些名单没有收录，不代表地址是住宅或安全。 | 不在名单中不代表地址是住宅或安全。 | probe/lists.go:290 |
 | 下载完成后自动比对，不必重新检测。 | 删 | probe/lists.go:342 |
@@ -423,11 +423,11 @@
 | TUN 模式 | 删 | proxy_tun.go:76（分组标题） |
 | 嗅探 | 删 | sniffer.go:121、191（分组标题） |
 | 内核 | 删 | phone_general.go:208（分组标题） |
-| 登录 Windows 时自动启动澜流后台服务 | 删 | general.go:43 |
+| 登录 Windows 时自动启动 Lanflow 后台服务 | 删 | general.go:43 |
 | 通过任务计划程序以管理员权限开机启动，无需每次确认 UAC | 以管理员权限启动，无需每次确认 UAC | general.go:41 |
 | 启动时请求管理员权限，用于安装和使用 TUN 模式及管理内核 | 用于 TUN 模式和管理内核 | general.go:48 |
 | 当前已以管理员身份运行；开启后每次启动均请求管理员权限 | 当前已以管理员身份运行 | general.go:50 |
-| 已开启「默认使用管理员启动」。是否立即以管理员身份重新启动澜流，使管理员权限和开机启动配置生效？ | 重启后，管理员权限和开机启动设置才会生效。 | general.go:60（对话框正文） |
+| 已开启「默认使用管理员启动」。是否立即以管理员身份重新启动 Lanflow，使管理员权限和开机启动配置生效？ | 重启后，管理员权限和开机启动设置才会生效。 | general.go:60（对话框正文） |
 | 当前以普通用户身份运行，以管理员身份重启后生效。 | 当前不是管理员身份，重启后生效。 | general.go:65 |
 | 显示「抓包」页，可按域名或程序解密 HTTPS 请求；关闭时同时停止解密 | 显示「抓包」页；关闭时停止解密 | general.go:85、phone_general.go:148 |
 | 在任何应用中按下即可触发；留空即关闭 | 删 | general.go:94 |
@@ -464,27 +464,27 @@
 | 通过虚拟网卡接管系统全部流量，包括不遵守系统代理的终端与应用 | 删 | proxy_tun.go:76（分组说明） |
 | 接管所有应用的流量，包括不遵守系统代理的程序 | 接管所有应用的流量 | proxy_tun.go:82 |
 | 一般保持 mixed；兼容性问题时可改为 system 或 gvisor；mips 是内核新的用户态协议栈，内核低于 v1.19.31 时按 mixed 运行 | 一般保持 mixed，有兼容问题时改用 system 或 gvisor；mips 需要内核 v1.19.31 或更高 | proxy_tun.go:96 |
-| 开启 TUN 时把系统 DNS 指向 223.5.5.5，让 DNS 查询经过澜流；关闭 TUN 或退出时恢复原设置 | 开启 TUN 时改为 223.5.5.5，关闭 TUN 或退出时恢复 | proxy_tun.go:101 |
+| 开启 TUN 时把系统 DNS 指向 223.5.5.5，让 DNS 查询经过 Lanflow；关闭 TUN 或退出时恢复原设置 | 开启 TUN 时改为 223.5.5.5，关闭 TUN 或退出时恢复 | proxy_tun.go:101 |
 | 进阶 TUN 参数 | 删 | proxy_tun.go:111（分组标题） |
 | 在「高级」分栏中配置精细的虚拟网卡参数 | 删 | proxy_tun.go:112 |
 | 检测到深信服 aTrust 时，内网网段和域名直接连接、不进入 TUN，系统代理也绕过它们 | 检测到 aTrust 时，内网网段和域名直接连接 | atrust.go:134 |
-| 每行一项。这些列表叠加在自动检测的结果之上；澜流不内置任何公司的地址，留空即不生效。「复制参考配置」里有每一项的说明。 | 每行一项，叠加在自动检测的结果之上。 | atrust.go:181 |
+| 每行一项。这些列表叠加在自动检测的结果之上；Lanflow 不内置任何公司的地址，留空即不生效。「复制参考配置」里有每一项的说明。 | 每行一项，叠加在自动检测的结果之上。 | atrust.go:181 |
 | 内网域名后缀：直接连接、不分配 fake-ip、不嗅探，由公司 DNS 解析 | 域名后缀；直接连接，由公司 DNS 解析 | atrust.go:187 |
-| 读取澜流的 YAML/JSON 或 JavaScript 覆写脚本（如 atrust-coexist.js），填入表单后再保存 | 删 | atrust.go:208（按钮提示） |
+| 读取 Lanflow 的 YAML/JSON 或 JavaScript 覆写脚本（如 atrust-coexist.js），填入表单后再保存 | 删 | atrust.go:208（按钮提示） |
 | 参考配置已复制，粘贴到文本编辑器即可查看每一项的说明 | 参考配置已复制 | atrust.go:216 |
 | 检测到 Tailscale 时，tailnet 地址和 MagicDNS 域名直接经 Tailscale 访问、不进入 TUN，系统代理也绕过它们 | 检测到 Tailscale 时，tailnet 地址和 MagicDNS 域名直接经 Tailscale 访问 | tailscale.go:96 |
 | 每行一项，叠加在自动检测的结果之上。tailnet 网段（100.64.0.0/10、fd7a:115c:a1e0::/48）和 MagicDNS 无需填写；这里只补充检测不到的拆分 DNS 域名和子网路由。 | 每行一项，只填检测不到的拆分 DNS 域名和子网路由；tailnet 网段和 MagicDNS 无需填写。 | tailscale.go:132 |
 | 经 Tailscale 访问的域名后缀（如 tailnet 后缀、拆分 DNS 域名）：不分配 fake-ip、不嗅探，由下方 DNS 或 MagicDNS 解析 | 经 Tailscale 访问的域名后缀，由下方 DNS 或 MagicDNS 解析 | tailscale.go:136 |
 | 经 Tailscale 访问的网段：不进入 TUN，直接交给 Tailscale；含系统 DNS 的网段会留在 TUN 内 | 经 Tailscale 访问的网段；含系统 DNS 的网段会留在 TUN 内 | tailscale.go:140 |
-| 由澜流的内核加入 tailnet，无需运行 Tailscale App；只有经过澜流的流量能访问 tailnet | 无需运行 Tailscale App；只有经过澜流的流量能访问 tailnet | tailscale_builtin.go:86 |
-| 澜流的内核自己作为设备加入 tailnet，不用再运行 Tailscale App。局限：只有经过澜流的流量（TUN、系统代理、设置了代理的应用）能访问 tailnet；本机不会以自己的身份成为 tailnet 节点，别的设备无法经 tailnet 访问本机的服务（SSH、文件共享），Taildrop 和 Tailscale SSH 不可用；退出澜流即断开 tailnet。检测到 Tailscale App 运行时内置节点会暂停。 | 只有经过澜流的流量能访问 tailnet；别的设备无法经 tailnet 访问本机，Taildrop 和 Tailscale SSH 不可用。退出澜流即断开；Tailscale App 运行时内置节点会暂停。 | tailscale_builtin.go:156 |
+| 由 Lanflow 的内核加入 tailnet，无需运行 Tailscale App；只有经过 Lanflow 的流量能访问 tailnet | 无需运行 Tailscale App；只有经过 Lanflow 的流量能访问 tailnet | tailscale_builtin.go:86 |
+| Lanflow 的内核自己作为设备加入 tailnet，不用再运行 Tailscale App。局限：只有经过 Lanflow 的流量（TUN、系统代理、设置了代理的应用）能访问 tailnet；本机不会以自己的身份成为 tailnet 节点，别的设备无法经 tailnet 访问本机的服务（SSH、文件共享），Taildrop 和 Tailscale SSH 不可用；退出 Lanflow 即断开 tailnet。检测到 Tailscale App 运行时内置节点会暂停。 | 只有经过 Lanflow 的流量能访问 tailnet；别的设备无法经 tailnet 访问本机，Taildrop 和 Tailscale SSH 不可用。退出 Lanflow 即断开；Tailscale App 运行时内置节点会暂停。 | tailscale_builtin.go:156 |
 | 未登录：点「登录…」在浏览器中把这台设备加入 tailnet | 未登录 | tailscale_builtin.go:63 |
 | 要经 tailnet 访问的网段和拆分 DNS 域名请填在「Tailscale 兼容 › 配置…」中，两种模式共用 | 网段和拆分 DNS 域名在「Tailscale 兼容 › 配置…」中填写 | tailscale_builtin.go:183 |
 | 可选：在 Tailscale 管理后台生成，填写后无需在浏览器登录；保存在系统钥匙串中。已登录的设备会忽略它 | 可选，代替浏览器登录；在 Tailscale 管理后台生成，保存在系统钥匙串中。已登录时不生效 | tailscale_builtin.go:189 |
 | 可选：在 Tailscale 管理后台生成，填写后无需在浏览器登录；保存在系统凭据管理器中。已登录的设备会忽略它 | 可选，代替浏览器登录；在 Tailscale 管理后台生成，保存在系统凭据管理器中。已登录时不生效 | tailscale_builtin.go:194 |
 | 内置节点会换用新的状态目录、重新登录（或使用 auth key）；原来的设备仍留在 tailnet 管理后台中，可以在那里删除。 | 再次使用需要重新登录。原来的设备仍留在 tailnet 管理后台，可在那里删除。 | tailscale_builtin.go:231（对话框正文） |
-| 正在使用订阅「%s」中的 DNS 设置，以下内容只读。如需修改，请切换到「由澜流接管」。 | 以下内容只读，来自订阅「%s」。 | dns.go:123 |
-| 订阅「%s」中没有 DNS 设置，内核使用 Mihomo 的默认值：不启用内置 DNS 服务器，由系统解析器解析域名。以下内容只读。如需修改，请切换到「由澜流接管」。 | 订阅「%s」没有 DNS 设置，域名由系统解析。以下内容只读。 | dns.go:126 |
+| 正在使用订阅「%s」中的 DNS 设置，以下内容只读。如需修改，请切换到「由 Lanflow 接管」。 | 以下内容只读，来自订阅「%s」。 | dns.go:123 |
+| 订阅「%s」中没有 DNS 设置，内核使用 Mihomo 的默认值：不启用内置 DNS 服务器，由系统解析器解析域名。以下内容只读。如需修改，请切换到「由 Lanflow 接管」。 | 订阅「%s」没有 DNS 设置，域名由系统解析。以下内容只读。 | dns.go:126 |
 | 该订阅没有启用内置 DNS（dns.enable 为 false），内核直接用系统解析器解析域名。 | 该订阅没有启用内置 DNS，域名由系统解析。 | dns.go:128 |
 | 接管后，以下设置整体替换订阅中的 dns 段 | 以下设置整体替换订阅中的 DNS 设置 | dns.go:171、238 |
 | 只用于解析节点服务器地址（proxy-server-nameserver） | 只用于解析节点服务器地址 | dns.go:184、264 |
@@ -493,8 +493,8 @@
 | 域名或规则集 → 服务器（nameserver-policy） | 域名或规则集 → 服务器 | dns.go:191、268 |
 | DNS 设置已应用 | 删 | dns.go:116 |
 | 从 HTTP、TLS、QUIC 流量中读出真实域名，让按域名的规则对直接用 IP 连接的应用也生效。立即生效 | 从流量中读出域名，让域名规则对直接用 IP 连接的应用也生效 | sniffer.go:122、192 |
-| 正在使用订阅「%s」中的嗅探设置，以下内容只读。如需修改，请切换到「由澜流接管」。 | 以下内容只读，来自订阅「%s」。 | sniffer.go:139、204 |
-| 订阅「%s」中没有嗅探设置，内核使用 Mihomo 的默认值（不嗅探任何协议）。以下内容只读。如需修改，请切换到「由澜流接管」。 | 订阅「%s」没有嗅探设置，不会嗅探任何协议。以下内容只读。 | sniffer.go:141、206 |
+| 正在使用订阅「%s」中的嗅探设置，以下内容只读。如需修改，请切换到「由 Lanflow 接管」。 | 以下内容只读，来自订阅「%s」。 | sniffer.go:139、204 |
+| 订阅「%s」中没有嗅探设置，内核使用 Mihomo 的默认值（不嗅探任何协议）。以下内容只读。如需修改，请切换到「由 Lanflow 接管」。 | 订阅「%s」没有嗅探设置，不会嗅探任何协议。以下内容只读。 | sniffer.go:141、206 |
 | 按嗅探到的域名重新解析并连接（override-destination） | 按嗅探到的域名重新解析并连接 | sniffer.go:161、228 |
 | 对没有域名的连接也尝试嗅探（parse-pure-ip） | 删 | sniffer.go:164、229 |
 | 每行一个，+. 表示包含所有子域名（force-domain） | 每行一个，+. 表示包含所有子域名 | sniffer.go:167、230 |
@@ -511,7 +511,7 @@
 | 这些网段不能使用代理，每行一个（lan-disallowed-ips） | 每行一个网段 | advanced.go:241 |
 | 每行一个 用户名:密码；设置后 HTTP 和 SOCKS5 入口都要求登录（authentication） | 每行一个 用户名:密码 | advanced.go:243 |
 | 来自这些网段的连接不需要认证，例如 127.0.0.1/32（skip-auth-prefixes） | 每行一个网段，例如 127.0.0.1/32 | advanced.go:244 |
-| 系统代理改为自动配置脚本：澜流在本机提供 PAC 文件，「不走代理的地址」由应用自行直连，其余经代理 | 系统代理改用自动配置脚本 | advanced.go:352 |
+| 系统代理改为自动配置脚本：Lanflow 在本机提供 PAC 文件，「不走代理的地址」由应用自行直连，其余经代理 | 系统代理改用自动配置脚本 | advanced.go:352 |
 | PAC 中把 .cn 和常见国内网站设为直连，不经过内核 | .cn 和常见国内网站不经过内核 | advanced.go:355 |
 | 应用后系统代理会立即切换到新的方式。 | 删 | advanced.go:360 |
 | 仅在 TUN 模式下生效 | 只在 TUN 模式未开启时显示 | advanced.go:368 |
@@ -530,7 +530,7 @@
 | 下载规则集和地理数据库时不带 ETag 校验（etag-support） | 下载规则集和地理数据库时不带 ETag 校验 | advanced.go:286 |
 | 重启后 Fake-IP 与域名的对应关系不变（profile.store-fake-ip） | 重启后 Fake-IP 与域名的对应关系不变 | advanced.go:287 |
 | 内核下载规则集、地理数据库时使用的 UA（global-ua） | 用于下载规则集和地理数据库 | advanced.go:288 |
-| 作用于当前生效的 DNS 设置，无论跟随订阅还是由澜流接管 | 跟随订阅时也生效 | advanced.go:290 |
+| 作用于当前生效的 DNS 设置，无论跟随订阅还是由 Lanflow 接管 | 跟随订阅时也生效 | advanced.go:290 |
 | 让内核在本机提供 DNS 服务，例如 127.0.0.1:1053（listen） | 在本机提供 DNS 服务，例如 127.0.0.1:1053 | advanced.go:292 |
 | DoH 服务器支持时用 HTTP/3 查询（prefer-h3） | DoH 服务器支持时用 HTTP/3 查询 | advanced.go:294 |
 | ARC 命中率更高，占用稍多（cache-algorithm） | ARC 命中率更高，占用稍多 | advanced.go:297 |
@@ -547,14 +547,14 @@
 | 这些网段绕过 TUN，每行一个；与 aTrust 兼容加入的网段合并（route-exclude-address） | 每行一个；与 aTrust 兼容加入的网段合并 | advanced.go:377 |
 | 截获到这些地址的 DNS 查询，每行一个；留空为 any:53 和 tcp://any:53（dns-hijack） | 截获发往这些地址的 DNS 查询，每行一个；留空为 any:53 和 tcp://any:53 | advanced.go:378 |
 | 自动：Windows 同 hijack，macOS 同不接管；native 由内核把系统 DNS 指向 TUN；hijack 在此基础上，开启严格路由时还会拦截发往其他 DNS 的查询（仅 Windows）（dns-mode） | Windows 显示「自动即 Hijack。Native 把系统 DNS 指向 TUN；Hijack 在开启严格路由时还会拦截发往其他 DNS 的查询」；macOS 显示「自动即不接管。Native 把系统 DNS 指向 TUN」 | advanced.go:381 |
-| TUN 网卡的名称；留空用澜流固定的名称（device） | 删 | advanced.go:400 |
+| TUN 网卡的名称；留空用 Lanflow 固定的名称（device） | 删 | advanced.go:400 |
 | 每行一个网卡名（include-interface） | 每行一个网卡名 | advanced.go:401 |
 | 每行一个网卡名（exclude-interface） | 每行一个网卡名 | advanced.go:402 |
 | 每行一个进程名或完整路径（例如 WeChat.exe），这些应用的流量将直接连接，绕过代理（PROCESS-NAME / PROCESS-PATH） | 每行一个进程名或完整路径，例如 WeChat.exe；流量直接连接 | advanced.go:403 |
 | 对应 geodata-mode。一般保持 MMDB；订阅规则依赖 DAT 特有的分类时再改为 DAT | 一般保持 MMDB；订阅规则依赖 DAT 特有的分类时再改为 DAT | phone_general.go:265 |
 | 应用内置一份初始数据库，首次启动无需下载 | 删 | phone_general.go:272 |
 | 由内核按间隔下载（geo-auto-update） | 删 | phone_general.go:277 |
-| Claude 等 agent 可以通过 lanflow mcp 或 lanflow ctl 查看和管理澜流；修改配置前会先请你授权，并记入审计日志 | 接入后 agent 可以查看状态和设置；修改前会先请你授权，并记入审计日志 | agents.go:22（分组说明） |
+| Claude 等 agent 可以通过 lanflow mcp 或 lanflow ctl 查看和管理 Lanflow；修改配置前会先请你授权，并记入审计日志 | 接入后 agent 可以查看状态和设置；修改前会先请你授权，并记入审计日志 | agents.go:22（分组说明） |
 | 复制后粘贴到 Claude Desktop 的 claude_desktop_config.json 或项目的 .mcp.json；也可以复制 claude mcp add 命令在终端运行 | 粘贴到 Claude Desktop 的 claude_desktop_config.json 或项目的 .mcp.json | agents.go:23 |
 | 还没有 agent 请求过修改配置 | 删 | agents.go:36 |
 | 已撤销「%s」的授权 | 删 | agents.go:63 |
@@ -575,7 +575,7 @@
 |  追加到后面。保存前会完整校验，失败不会影响当前配置。 | 删 | settings/override.go:106、override_phone.go:31 |
 | 按从上到下的顺序应用 | 仅当：有两条以上覆写时显示 | settings/override.go:109、override_phone.go:40 |
 | 每个订阅可以额外选择要应用的覆写；全局覆写始终应用 | 删 | settings/override.go:125、override_phone.go:83 |
-| 订阅 → 订阅覆写 → 全局覆写 → 澜流设置，最终交给内核的配置，每段标注来源 | 最终交给内核的配置 | settings/override.go:153、override_phone.go:105 |
+| 订阅 → 订阅覆写 → 全局覆写 → Lanflow 设置，最终交给内核的配置，每段标注来源 | 最终交给内核的配置 | settings/override.go:153、override_phone.go:105 |
 | 最终交给内核的配置（只读）。右侧灰字标注每段的来源。 | 删 | settings/runtime_config.go:77 |
 | 下载链接指向的 YAML 或脚本作为一条覆写；之后可在它的菜单中「更新」。 | 支持 YAML 和 JavaScript 文件的链接。 | settings/override.go:380 |
 | 下载链接指向的 YAML 或脚本作为一条覆写；之后可在它的页面中「更新」。 | 支持 YAML 和 JavaScript 文件的链接。 | settings/override_phone.go:262、298 |
@@ -628,14 +628,14 @@
 | · 用本机配置覆盖文件：原文件先备份到数据目录的 sync-backups 文件夹，再写入本机配置。 | · 用本机配置覆盖文件：原文件备份到数据目录的 sync-backups 文件夹。 | settings/configsync.go:266、622 |
 | 同步文件中待确认的改动不会被加载；原文件先备份到数据目录的 sync-backups 文件夹，再写入本机配置。 | 同步文件中待确认的改动不会被加载；原文件备份到数据目录的 sync-backups 文件夹。 | settings/configsync.go:379 |
 | 发现冲突副本「%s」：两台设备同时修改了配置。请选择保留哪一个，另一个会移到备份文件夹。 | 冲突副本「%s」：两台设备同时修改了配置。未保留的会移到备份文件夹。 | settings/configsync.go:418 |
-| 选择 iCloud 云盘、OneDrive、坚果云、Dropbox 等同步盘里的文件夹；澜流会在其中保存 lanflow.yaml。 | 选择 OneDrive、坚果云等同步盘里的文件夹，lanflow.yaml 会保存在其中。 | settings/configsync.go:588 |
+| 选择 iCloud 云盘、OneDrive、坚果云、Dropbox 等同步盘里的文件夹；Lanflow 会在其中保存 lanflow.yaml。 | 选择 OneDrive、坚果云等同步盘里的文件夹，lanflow.yaml 会保存在其中。 | settings/configsync.go:588 |
 | 文件内容与本机配置一致，没有差异。 | 没有差异 | settings/configsync.go:731 |
 | 把订阅链接和 WebDAV 密码用口令加密后写进同步文件，其他设备（包括 Windows）输入同一口令即可取回。口令本身不保存；丢失口令后，文件中的链接无法恢复，只能在各设备上重新输入。 | 其他设备输入同一口令即可取回订阅链接和 WebDAV 密码。口令丢失后无法恢复，只能在各设备上重新输入。 | settings/syncpass.go:149（已加密时） |
 | 关闭时同步文件只写钥匙串引用，另一台设备需要重新输入订阅链接。开启后，链接和 WebDAV 密码用口令加密写进文件；口令丢失后无法恢复这些链接。 | 把订阅链接和 WebDAV 密码加密写进同步文件，其他设备输入口令即可取回；口令丢失后无法恢复。 | settings/syncpass.go:152 |
 | 关闭时同步文件只写凭据引用，另一台设备需要重新输入订阅链接。开启后，链接和 WebDAV 密码用口令加密写进文件；口令丢失后无法恢复这些链接。 | 把订阅链接和 WebDAV 密码加密写进同步文件，其他设备输入口令即可取回；口令丢失后无法恢复。 | settings/syncpass.go:154 |
 | 订阅链接和 WebDAV 密码会用这个口令加密后写进同步文件。其他设备开启同步后输入同一口令即可取回。 | 其他设备开启同步后，输入同一口令即可取回订阅链接和 WebDAV 密码。 | settings/syncpass.go:69 |
 | 所有链接会用新口令重新加密并写回同步文件；其他设备读到新文件后，需要输入新口令。 | 修改后，其他设备需要输入新口令。 | settings/syncpass.go:72 |
-| 口令不会保存在任何地方，澜流也无法找回。口令丢失后，同步文件中的链接无法恢复，只能在各设备上重新输入。同步文件放在第三方云盘上，请使用足够长、不与其他服务共用的口令（至少 8 个字符）。 | 口令丢失后无法找回，同步文件中的链接只能在各设备上重新输入。同步文件放在第三方云盘上，请使用足够长、不与其他服务共用的口令（至少 8 个字符）。 | settings/syncpass.go:108、343 |
+| 口令不会保存在任何地方，Lanflow 也无法找回。口令丢失后，同步文件中的链接无法恢复，只能在各设备上重新输入。同步文件放在第三方云盘上，请使用足够长、不与其他服务共用的口令（至少 8 个字符）。 | 口令丢失后无法找回，同步文件中的链接只能在各设备上重新输入。同步文件放在第三方云盘上，请使用足够长、不与其他服务共用的口令（至少 8 个字符）。 | settings/syncpass.go:108、343 |
 | 输入在其他设备上设置的同步口令，以解锁同步文件中的订阅链接。口令正确后，链接存入本机的安全存储，之后启动无需再次输入。 | 输入在其他设备上设置的口令，解锁同步文件中的订阅链接。只需输入一次。 | settings/syncpass.go:77 |
 | 输入在其他设备上设置的同步口令，以解锁同步文件中的订阅链接。口令正确后，链接存入本机钥匙串，之后启动无需再次输入。 | 输入在其他设备上设置的口令，解锁同步文件中的订阅链接。只需输入一次。 | settings/syncpass.go:79 |
 | 输入在其他设备上设置的同步口令，以解锁同步文件中的订阅链接。口令正确后，链接存入本机凭据管理器，之后启动无需再次输入。 | 输入在其他设备上设置的口令，解锁同步文件中的订阅链接。只需输入一次。 | settings/syncpass.go:81 |
@@ -654,7 +654,7 @@
 | 填写网盘的 WebDAV 地址和账号；每一项在离开输入框时保存。 | 删 | settings/backup.go:303 |
 | WebDAV 地址，例如 https://dav.jianguoyun.com/dav/ | 例如 https://dav.jianguoyun.com/dav/ | settings/backup.go:84、305 |
 | 备份成功后删除更早的备份 | 仅当：保留份数不是「全部保留」时显示 | settings/backup.go:130、366 |
-| 澜流运行时按间隔自动备份 | 仅在澜流运行时备份 | settings/backup.go:141、376 |
+| Lanflow 运行时按间隔自动备份 | 仅在 Lanflow 运行时备份 | settings/backup.go:141、376 |
 | %d 份备份 | 删 | settings/backup.go:262、411 |
 | 备份会从服务器上删除，此操作无法撤销。 | 此操作无法撤销。 | settings/backup.go:283、466 |
 | 把本地文件订阅、聚合订阅和聚合模板加密后放进同步文件夹的 data 目录，其他设备开启同步后即可直接使用。写入前会先列出计划，由你逐项确认。 | 把本地文件订阅、聚合订阅和聚合模板加密后放进同步文件夹，供其他设备使用。 | settings/databundle.go:234 |
@@ -718,7 +718,7 @@
 | 还没有设置上报地址：报告只能保存到文件，再自行发送。可在 设置 › 关于 › 反馈上报 中配置。 | 未设置上报地址，报告只能保存到文件。可在 设置 › 常规 › 关于 › 反馈上报 中配置。 | feedback.go:218 |
 | 报告内容 | 删 | feedback.go:259 |
 | 反馈已发送，谢谢！ | 反馈已发送 | feedback.go:324 |
-| 澜流上次运行时意外退出。反馈时会附上崩溃记录，发送前可以查看全部内容。 | 反馈会附上崩溃记录，发送前可以查看全部内容。 | feedback.go:153 |
+| Lanflow 上次运行时意外退出。反馈时会附上崩溃记录，发送前可以查看全部内容。 | 反馈会附上崩溃记录，发送前可以查看全部内容。 | feedback.go:153 |
 
 ## T26 服务层与聚合模板的说明
 
@@ -727,24 +727,24 @@
 | 原文 | 改成 | 位置 |
 |---|---|---|
 | 直连模式下所有流量都不经过代理，无需检查。切换到规则或全局模式后再检查。 | 所有流量都不经过代理。切换到规则或全局模式后再检查。 | internal/app/leak.go:136 |
-| 澜流自己的连接不经过它建立的 VPN，在这里测到的只是澜流的直连路径，不能说明其他应用的流量是否经过 VPN，所以没有检测。 | 删 | internal/app/leak.go:298 |
+| Lanflow 自己的连接不经过它建立的 VPN，在这里测到的只是 Lanflow 的直连路径，不能说明其他应用的流量是否经过 VPN，所以没有检测。 | 删 | internal/app/leak.go:298 |
 | 应用的域名查询先到内核的 DNS 服务，再由内核按设置向上游查询。 | 删 | internal/app/leak.go:421 |
-| 系统解析器返回的是澜流分配的 Fake-IP，说明应用的域名查询已由内核处理，不会直接发给运营商的 DNS。 | 系统解析器返回的是澜流分配的 Fake-IP。 | internal/app/leak.go:429；示例数据 internal/app/fake/fake.go:1544 同步改 |
+| 系统解析器返回的是 Lanflow 分配的 Fake-IP，说明应用的域名查询已由内核处理，不会直接发给运营商的 DNS。 | 系统解析器返回的是 Lanflow 分配的 Fake-IP。 | internal/app/leak.go:429；示例数据 internal/app/fake/fake.go:1544 同步改 |
 | TUN 已开启，但系统解析器返回了真实地址（%s），说明域名查询绕过了内核，直接发给了系统 DNS（%s）。请在设置 › 代理中开启「自动设置系统 DNS」，或把系统 DNS 改为任意公网地址，让 TUN 接管 53 端口的查询。 | TUN 已开启，但系统解析器返回了真实地址（%s），域名查询直接发给了系统 DNS（%s）。请在设置 › TUN 中开启「自动设置系统 DNS」，或把系统 DNS 改为任意公网地址，让 TUN 接管 53 端口的查询。 | internal/app/leak.go:444 |
 | TUN 已开启，但系统解析器返回了真实地址（%s），说明域名查询绕过了内核，直接发给了系统 DNS（%s）。请在系统网络设置中把当前连接的 DNS 改为公共 DNS，或检查本机 VPN/防病毒拦截，让 TUN 接管 53 端口的查询。 | TUN 已开启，但系统解析器返回了真实地址（%s），域名查询直接发给了系统 DNS（%s）。请在系统网络设置中把当前连接的 DNS 改为公共 DNS，或检查本机 VPN/防病毒拦截，让 TUN 接管 53 端口的查询。 | internal/app/leak.go:446 |
-| 系统代理模式下，浏览器等遵守系统代理的应用把域名交给澜流处理，不会泄漏；不遵守系统代理的程序直接使用系统 DNS（%s）。要让所有应用的 DNS 请求经过澜流，请开启 TUN 模式。 | 不遵守系统代理的程序直接使用系统 DNS（%s）。要让所有应用的 DNS 请求经过澜流，请开启 TUN 模式。 | internal/app/leak.go:464；示例数据 internal/app/fake/fake.go:1552 同步改 |
-| 系统 DNS 返回的地址既不是内核解析到的，也不是公共 DNS 解析到的，可能被运营商劫持或污染。CDN 域名在不同地区本来就会返回不同地址，若该域名使用 CDN，这可能是正常现象；若是普通域名，建议开启 TUN 或「自动设置系统 DNS」让查询经过澜流。 | 可能被运营商劫持或污染。CDN 域名在不同地区会返回不同地址，可能是正常现象；若是普通域名，建议开启 TUN 或「自动设置系统 DNS」让查询经过澜流。 | internal/app/leak.go:611 |
-| 系统 DNS 返回的地址既不是内核解析到的，也不是公共 DNS 解析到的，可能被运营商劫持或污染。CDN 域名在不同地区本来就会返回不同地址，若该域名使用 CDN，这可能是正常现象；若是普通域名，建议开启 TUN 让查询经过澜流。 | 可能被运营商劫持或污染。CDN 域名在不同地区会返回不同地址，可能是正常现象；若是普通域名，建议开启 TUN 让查询经过澜流。 | internal/app/leak.go:613 |
+| 系统代理模式下，浏览器等遵守系统代理的应用把域名交给 Lanflow 处理，不会泄漏；不遵守系统代理的程序直接使用系统 DNS（%s）。要让所有应用的 DNS 请求经过 Lanflow，请开启 TUN 模式。 | 不遵守系统代理的程序直接使用系统 DNS（%s）。要让所有应用的 DNS 请求经过 Lanflow，请开启 TUN 模式。 | internal/app/leak.go:464；示例数据 internal/app/fake/fake.go:1552 同步改 |
+| 系统 DNS 返回的地址既不是内核解析到的，也不是公共 DNS 解析到的，可能被运营商劫持或污染。CDN 域名在不同地区本来就会返回不同地址，若该域名使用 CDN，这可能是正常现象；若是普通域名，建议开启 TUN 或「自动设置系统 DNS」让查询经过 Lanflow。 | 可能被运营商劫持或污染。CDN 域名在不同地区会返回不同地址，可能是正常现象；若是普通域名，建议开启 TUN 或「自动设置系统 DNS」让查询经过 Lanflow。 | internal/app/leak.go:611 |
+| 系统 DNS 返回的地址既不是内核解析到的，也不是公共 DNS 解析到的，可能被运营商劫持或污染。CDN 域名在不同地区本来就会返回不同地址，若该域名使用 CDN，这可能是正常现象；若是普通域名，建议开启 TUN 让查询经过 Lanflow。 | 可能被运营商劫持或污染。CDN 域名在不同地区会返回不同地址，可能是正常现象；若是普通域名，建议开启 TUN 让查询经过 Lanflow。 | internal/app/leak.go:613 |
 | 系统解析器与至少一路独立查询返回了相同的地址，没有发现劫持或污染的迹象。内核与公共 DNS 的结果不同属正常现象（内核可能经代理在境外解析）。 | 仅当内核与公共 DNS 的结果不同时显示：内核与公共 DNS 的结果不同属正常现象：内核可能经代理在境外解析。 | internal/app/leak.go:629；示例数据 internal/app/fake/fake.go:1588 同步改 |
 | 系统解析器的结果就是内核给出的，运营商的 DNS 没有参与。 | 删 | internal/app/leak.go:632 |
 | 直接发出的 UDP 探测没有收到任何公共 STUN 服务器的回应：UDP 被网络拦截或 STUN 服务不可达。本次没有测到，无法确认浏览器的 WebRTC 是否会暴露真实 IP。 | UDP 被网络拦截或 STUN 服务不可达，无法确认浏览器的 WebRTC 是否会暴露真实 IP。 | internal/app/leak.go:682 |
-| 系统代理模式只覆盖 TCP 的 HTTP/HTTPS 请求，而浏览器的 WebRTC 直接用 UDP 向 STUN 服务器询问公网地址，网站可借此拿到真实 IP。要堵住这个口子，请开启 TUN 模式让 UDP 也经过澜流。 | 系统代理只覆盖 HTTP/HTTPS 请求，浏览器的 WebRTC 用 UDP 直接询问公网地址，网站可借此拿到真实 IP。请开启 TUN 模式，让 UDP 也经过澜流。 | internal/app/leak.go:743；示例数据 internal/app/fake/fake.go:1554 有相近的一句，一并改 |
+| 系统代理模式只覆盖 TCP 的 HTTP/HTTPS 请求，而浏览器的 WebRTC 直接用 UDP 向 STUN 服务器询问公网地址，网站可借此拿到真实 IP。要堵住这个口子，请开启 TUN 模式让 UDP 也经过 Lanflow。 | 系统代理只覆盖 HTTP/HTTPS 请求，浏览器的 WebRTC 用 UDP 直接询问公网地址，网站可借此拿到真实 IP。请开启 TUN 模式，让 UDP 也经过 Lanflow。 | internal/app/leak.go:743；示例数据 internal/app/fake/fake.go:1554 有相近的一句，一并改 |
 | 本次没有取得代理出口。STUN 服务器看到的地址与上次测得的出口相同，也不是本机公网地址，说明直接发出的 UDP 已被接管。 | 本次没有取得代理出口，但 STUN 看到的不是本机公网地址。 | internal/app/leak.go:774 |
 | STUN 服务器看到的是代理出口地址，说明直接发出的 UDP 已被接管；浏览器的 WebRTC 不会暴露真实 IP。 | 浏览器的 WebRTC 不会暴露真实 IP。 | internal/app/leak.go:778；示例数据 internal/app/fake/fake.go:1546 同步改 |
-| 澜流默认让 TUN 同时接管 IPv6；请检查订阅或覆写中是否设置了 ipv6: false、改动了 tun.inet6-address 或 tun.route-address，改好后重启内核再检查。临时的办法是在系统网络设置中关闭 IPv6。 | 请检查订阅或覆写中是否设置了 ipv6: false、改动了 tun.inet6-address 或 tun.route-address，改好后重启内核再检查。也可以先在系统网络设置中关闭 IPv6。 | internal/app/leak.go:905 |
+| Lanflow 默认让 TUN 同时接管 IPv6；请检查订阅或覆写中是否设置了 ipv6: false、改动了 tun.inet6-address 或 tun.route-address，改好后重启内核再检查。临时的办法是在系统网络设置中关闭 IPv6。 | 请检查订阅或覆写中是否设置了 ipv6: false、改动了 tun.inet6-address 或 tun.route-address，改好后重启内核再检查。也可以先在系统网络设置中关闭 IPv6。 | internal/app/leak.go:905 |
 | 本机经 %s 有 IPv6 默认路由，而 TUN 没有接管 IPv6（::/0 不经过 TUN）。支持 IPv6 的网站会被应用直接连接，不经过代理。%s。 | 本机经 %s 有 IPv6 默认路由，而 TUN 没有接管 IPv6。支持 IPv6 的网站会被应用直接连接。%s。 | internal/app/leak.go:925 |
-| 系统的 IPv6 路由指向澜流，强制走 IPv6 的请求进入了内核，并从 %s 出去，这不是本机的地址。 | 系统的 IPv6 路由指向澜流，出口不是本机地址。 | internal/app/leak.go:936 |
-| 系统的 IPv6 路由指向澜流，应用的 IPv6 连接都会进入内核，不会绕过代理；本次经 IPv6 访问外网失败（%v），可能是澜流的 IPv6 设置已关闭，或节点不支持 IPv6。 | 应用的 IPv6 连接不会绕过代理。本次经 IPv6 访问外网失败（%v），可能是澜流的 IPv6 设置已关闭，或节点不支持 IPv6。 | internal/app/leak.go:943 |
+| 系统的 IPv6 路由指向 Lanflow，强制走 IPv6 的请求进入了内核，并从 %s 出去，这不是本机的地址。 | 系统的 IPv6 路由指向 Lanflow，出口不是本机地址。 | internal/app/leak.go:936 |
+| 系统的 IPv6 路由指向 Lanflow，应用的 IPv6 连接都会进入内核，不会绕过代理；本次经 IPv6 访问外网失败（%v），可能是 Lanflow 的 IPv6 设置已关闭，或节点不支持 IPv6。 | 应用的 IPv6 连接不会绕过代理。本次经 IPv6 访问外网失败（%v），可能是 Lanflow 的 IPv6 设置已关闭，或节点不支持 IPv6。 | internal/app/leak.go:943 |
 | 系统代理模式下，浏览器等遵守系统代理的应用经代理访问，不受影响；不遵守系统代理的程序对支持 IPv6 的网站会直接连接。开启 TUN 模式可接管全部流量。 | 不遵守系统代理的程序会直接连接支持 IPv6 的网站。开启 TUN 模式可接管全部流量。 | internal/app/leak.go:954 |
 | 没有 IPv6 连接，也就不存在 IPv6 流量绕过代理的问题。 | 删 | internal/app/leak.go:964；示例数据 internal/app/fake/fake.go:1545、1553 同步改 |
 | Netflix 未在这个地区开通 | 所在地区尚未开通 | internal/app/unlock_judges.go:264（unlock_test.go:323 的期望值同步改） |
@@ -769,13 +769,13 @@
 | STUN 看到的是 %s，而本次测得的代理出口是 %s，一个是 IPv4，一个是 IPv6，不能直接比较。它也不是已知的本机地址。 | STUN 看到的 %s 没有同类型的代理出口可比，也不是已知的本机地址。 | internal/app/leak.go:716 |
 | Telegram 消息和通话 | Telegram，含通话 | internal/profile/aggregate_catalog.go:96 |
 | Netflix 视频 | Netflix | internal/profile/aggregate_catalog.go:103 |
-| 若是普通域名，建议开启 TUN 让查询经过澜流。 | 仅当 TUN 未开启（p.dns.path.tun 为 false）时显示这一句。TUN 已开启时：613 去掉这一句；611 改为「若是普通域名，建议开启「自动设置系统 DNS」让查询经过澜流。」 | internal/app/leak.go:613（611 同理） |
-| 系统解析器返回的是真实地址（%s），与内核一致，但不能证明查询经过澜流：许多域名在各处都解析到同一组地址。TUN 默认劫持所有发往 53 端口的查询；如果系统 DNS（%s）使用 DoH/DoT，查询会绕过内核。 | 系统解析器返回的是真实地址（%s），与内核一致，但不能证明查询经过澜流：许多域名在各处都解析到同一组地址。如果系统 DNS（%s）使用 DoH/DoT，查询会绕过内核。 | internal/app/leak.go:457 |
+| 若是普通域名，建议开启 TUN 让查询经过 Lanflow。 | 仅当 TUN 未开启（p.dns.path.tun 为 false）时显示这一句。TUN 已开启时：613 去掉这一句；611 改为「若是普通域名，建议开启「自动设置系统 DNS」让查询经过 Lanflow。」 | internal/app/leak.go:613（611 同理） |
+| 系统解析器返回的是真实地址（%s），与内核一致，但不能证明查询经过 Lanflow：许多域名在各处都解析到同一组地址。TUN 默认劫持所有发往 53 端口的查询；如果系统 DNS（%s）使用 DoH/DoT，查询会绕过内核。 | 系统解析器返回的是真实地址（%s），与内核一致，但不能证明查询经过 Lanflow：许多域名在各处都解析到同一组地址。如果系统 DNS（%s）使用 DoH/DoT，查询会绕过内核。 | internal/app/leak.go:457 |
 | 经内核和直接查询系统 DNS 返回的都是真实地址，而两者结果不同（系统：%s；内核：%s）。TUN 默认劫持所有发往 53 端口的查询；如果系统 DNS（%s）使用 DoH/DoT，查询会绕过内核。 | 系统和内核返回的都是真实地址，但结果不同（系统：%s；内核：%s）。如果系统 DNS（%s）使用 DoH/DoT，查询会绕过内核。 | internal/app/leak.go:459 |
 | 至少一路解析没有返回结果（超时或被拦截）。直接发往公共 DNS 的 UDP 查询若总是超时，通常是网络拦截了 53 端口的外部查询。 | 至少一路解析没有返回结果。公共 DNS 若总是超时，通常是网络拦截了 53 端口的外部查询。 | internal/app/leak.go:622 |
-| 没有能确认系统的默认路由属于澜流的 TUN。STUN 服务器看到的是代理出口地址，本次没有暴露真实 IP。 | 没能确认系统的默认路由属于澜流的 TUN。本次没有暴露真实 IP。 | internal/app/leak.go:770 |
+| 没有能确认系统的默认路由属于 Lanflow 的 TUN。STUN 服务器看到的是代理出口地址，本次没有暴露真实 IP。 | 没能确认系统的默认路由属于 Lanflow 的 TUN。本次没有暴露真实 IP。 | internal/app/leak.go:770 |
 | 强制走 IPv6 的请求直接从本机地址 %s 出去，而不是代理节点。TUN 没有接管 IPv6，支持 IPv6 的网站会被应用直接连接。 | IPv6 请求直接从本机地址 %s 出去。TUN 没有接管 IPv6，支持 IPv6 的网站会被应用直接连接。 | internal/app/leak.go:918 |
-| 系统的 IPv6 路由指向澜流，测试请求却从本机地址 %s 出去：规则让 %s 直连。要让它走代理，请修改对应的规则。 | 测试请求从本机地址 %s 出去：规则让 %s 直连。要让它走代理，请修改对应的规则。 | internal/app/leak.go:929 |
-| 系统的 IPv6 路由指向澜流。本机网卡上没有公网 IPv6 地址，可能经过 NAT，无从对比；测试域名也可能按规则直连。 | 本机网卡上没有公网 IPv6 地址，可能经过 NAT，无从对比；测试域名也可能按规则直连。 | internal/app/leak.go:932 |
-| 系统的 IPv6 路由指向澜流，应用的 IPv6 连接都会进入内核；但%s，无法确认它从哪里出去。 | %s，无法确认 IPv6 流量从哪里出去。 | internal/app/leak.go:939 |
+| 系统的 IPv6 路由指向 Lanflow，测试请求却从本机地址 %s 出去：规则让 %s 直连。要让它走代理，请修改对应的规则。 | 测试请求从本机地址 %s 出去：规则让 %s 直连。要让它走代理，请修改对应的规则。 | internal/app/leak.go:929 |
+| 系统的 IPv6 路由指向 Lanflow。本机网卡上没有公网 IPv6 地址，可能经过 NAT，无从对比；测试域名也可能按规则直连。 | 本机网卡上没有公网 IPv6 地址，可能经过 NAT，无从对比；测试域名也可能按规则直连。 | internal/app/leak.go:932 |
+| 系统的 IPv6 路由指向 Lanflow，应用的 IPv6 连接都会进入内核；但%s，无法确认它从哪里出去。 | %s，无法确认 IPv6 流量从哪里出去。 | internal/app/leak.go:939 |
 | 非中国域名走代理 | 国外域名 | internal/profile/aggregate_catalog.go:133 |

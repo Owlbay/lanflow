@@ -221,7 +221,7 @@ func xfconfRestoreState(ctx context.Context, run executor, s xfceSaved) error {
 	return xfconfSetString(ctx, run, xfcePropMode, mode)
 }
 
-var errXFCEUnavailable = errors.New("没有找到 xfconf-query 或 gsettings：当前 XFCE 桌面不支持由澜流设置系统代理，请在应用或浏览器中手动填写代理地址")
+var errXFCEUnavailable = errors.New("没有找到 xfconf-query 或 gsettings：当前 XFCE 桌面不支持由 Lanflow 设置系统代理，请在应用或浏览器中手动填写代理地址")
 
 func xfceSet(ctx context.Context, run executor, look pathFinder, host string, port int, bypass []string) error {
 	if host == "" || port <= 0 || port > 65535 {

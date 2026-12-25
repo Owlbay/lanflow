@@ -37,7 +37,7 @@ func init() {
 			"本地订阅":              "Local subscription",
 			"查看计划…":             "View plan…",
 			"没有可同步的数据。":         "There is no data to sync.",
-			"澜流数据包":             "Lanflow data pack",
+			"Lanflow 数据包":       "Lanflow data pack",
 			"确认并应用":             "Confirm and apply",
 			"聚合模板":              "Aggregate template",
 			"订阅数据":              "Subscription data",

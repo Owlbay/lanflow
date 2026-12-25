@@ -260,7 +260,7 @@ func (s *Service) setActiveCore(path, version string) {
 // held. Without a runtime config yet it falls back to a full start.
 func (s *Service) relaunchLocked() error {
 	if s.rootCtx.Err() != nil {
-		return errors.New(i18n.T("澜流正在退出，内核不再启动。"))
+		return errors.New(i18n.T("Lanflow 正在退出，内核不再启动。"))
 	}
 	if err := s.waitGeoReady(); err != nil {
 		return err

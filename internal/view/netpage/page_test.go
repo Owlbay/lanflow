@@ -226,7 +226,7 @@ func TestProxyStatusReportsEffectiveDNS(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("由澜流接管 · 真实 IP") || !tt.HasText("已开启 · 由澜流接管") {
+	if !tt.HasText("由 Lanflow 接管 · 真实 IP") || !tt.HasText("已开启 · 由 Lanflow 接管") {
 		t.Fatalf("take-over: %q", tt.Texts())
 	}
 	if got := dnsStatusText(model.EffectiveDNS{Source: model.EffectiveDefault}); got != "内核默认值（订阅未设置）" {

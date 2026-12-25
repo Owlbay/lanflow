@@ -21,7 +21,7 @@ func TestRuntimeSource(t *testing.T) {
 	for _, tc := range []struct{ src, zh, en string }{
 		{"订阅", "订阅", "Subscription"},
 		{"订阅覆写", "订阅覆写", "Subscription Override"},
-		{"澜流设置", "澜流设置", "Lanflow Settings"},
+		{"Lanflow 设置", "Lanflow 设置", "Lanflow Settings"},
 		{"aTrust 兼容", "aTrust 兼容", "aTrust Compatibility"},
 		{"我的|覆写", "我的|覆写", "我的|覆写"},
 		{"", "", ""},

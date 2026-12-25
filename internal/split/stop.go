@@ -18,7 +18,7 @@ import (
 // StopOptions bound each step of StopService. Zero durations take the
 // defaults.
 type StopOptions struct {
-	// Quit asks the service to quit as 退出澜流 does (QuitService over the
+	// Quit asks the service to quit as 退出 Lanflow does (QuitService over the
 	// local interface): it restores the system proxy and DNS, stops the
 	// decryption process and the core. nil skips this step.
 	Quit func() error
@@ -70,7 +70,7 @@ var procOps = struct {
 }{Alive, Terminate, Kill, pinProcess, 100 * time.Millisecond, terminateIsKill}
 
 // ErrServiceStuck: the service process outlived every step of StopService.
-var ErrServiceStuck = i18n.Error("旧的澜流后台服务没有退出")
+var ErrServiceStuck = i18n.Error("旧的 Lanflow 后台服务没有退出")
 
 // StopService ends the service process pid and waits until it is gone:
 // first politely (o.Quit), then Terminate (SIGTERM: the service still

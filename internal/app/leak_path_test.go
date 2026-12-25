@@ -289,7 +289,7 @@ func TestLeakJudgementsPhone(t *testing.T) {
 	noDesktop := func(items []model.LeakItem) {
 		t.Helper()
 		for _, it := range items {
-			for _, bad := range []string{"开启 TUN", "系统代理", "澜流的 TUN", "TUN 已"} {
+			for _, bad := range []string{"开启 TUN", "系统代理", "Lanflow 的 TUN", "TUN 已"} {
 				if strings.Contains(it.Summary+it.Detail, bad) {
 					t.Errorf("%s speaks of %q: %+v", it.Name, bad, it)
 				}
@@ -331,7 +331,7 @@ func TestLeakJudgementsPhone(t *testing.T) {
 		t.Fatalf("Android items = %+v", lk.Items)
 	}
 	for _, it := range lk.Items {
-		if it.Name != model.LeakItemIPType && (it.Status != model.LeakUnknown || it.Summary != "澜流自身不走 VPN，无法代表其他应用") {
+		if it.Name != model.LeakItemIPType && (it.Status != model.LeakUnknown || it.Summary != "Lanflow 自身不走 VPN，无法代表其他应用") {
 			t.Errorf("Android %s = %+v", it.Name, it)
 		}
 	}

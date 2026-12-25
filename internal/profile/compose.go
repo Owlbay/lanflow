@@ -18,7 +18,7 @@ const (
 	layerSubOverride = "订阅覆写"
 	layerGlobal      = "全局覆写"
 	layerCustom      = "自定义规则"
-	layerLanflow     = "澜流设置"
+	layerLanflow     = "Lanflow 设置"
 )
 
 // Probe listener / group names (docs/exit-map.md §3.2).

@@ -76,7 +76,7 @@ agent（MCP / `lanflow ctl`）只能调用 `DataBundlePlan` 查看计划；会�
 
 ## 手动验证
 
-在 Parallels VM 中进行，不要在宿主机启动澜流。
+在 Parallels VM 中进行，不要在宿主机启动 Lanflow。
 
 1. 设置同步口令并解锁；导入一个本地文件订阅，搭一个聚合订阅。
 2. 「设置 › 同步 › 配置同步」点「迁移数据到 iCloud」：应显示分组计划；确认后同步文件夹出现 `data/manifest.json` 和 `items/*.lfd`，`manifest.json` 里看不到订阅名称或链接。

@@ -44,7 +44,7 @@ func TestFollowModeShowsSubscriptionSections(t *testing.T) {
 		t.Fatal("showing the subscription's values must not count as an edit")
 	}
 
-	if err := tt.Click("由澜流接管"); err != nil {
+	if err := tt.Click("由 Lanflow 接管"); err != nil {
 		t.Fatal(err)
 	}
 	if got := value("上游服务器"); got != "https://doh.pub/dns-query\nhttps://dns.alidns.com/dns-query" {

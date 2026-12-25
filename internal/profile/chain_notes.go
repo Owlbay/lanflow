@@ -42,10 +42,10 @@ func chainNoteP(code string, args ...any) *ChainNote {
 // the catalog test reads this table (internal/i18n keyTables).
 var chainFormats = map[string]string{
 	"empty-name":       "链路名称不能为空",
-	"reserved-name":    "链路名称不能以 %s 开头（澜流保留）",
+	"reserved-name":    "链路名称不能以 %s 开头（Lanflow 保留）",
 	"hop-count":        "链路需要 %d–%d 跳，现在是 %d 跳",
 	"hop-empty":        "第 %d 跳没有选择节点",
-	"hop-reserved":     "第 %d 跳「%s」是澜流生成的出站，不能放进链路",
+	"hop-reserved":     "第 %d 跳「%s」是 Lanflow 生成的出站，不能放进链路",
 	"hop-twice":        "「%s」在链路里出现了两次",
 	"hop-self":         "链路不能把自己作为一跳",
 	"loop-chain":       "入口组「%s」包含链路组「%s」，会形成环路",
@@ -59,7 +59,7 @@ var chainFormats = map[string]string{
 	"own-dialer":       "链路「%s」：第 %d 跳「%s」自带 dialer-proxy「%s」，在链路中被改为前一跳",
 	"container-taken":  "订阅中已有不是 select 的「%s」和「%s」组，链路不会生成",
 	"ignored-no-name":  "有一条链路没有名称，已忽略",
-	"ignored-reserved": "链路名称「%s」以 %s 开头（澜流保留），已忽略",
+	"ignored-reserved": "链路名称「%s」以 %s 开头（Lanflow 保留），已忽略",
 	"ignored-dup":      "链路名称「%s」重复，后一条已忽略",
 	"ignored-builtin":  "链路名称「%s」与内置策略或链路总组重名，已忽略",
 	"ignored-node":     "链路名称「%s」与配置中的节点重名，已忽略",

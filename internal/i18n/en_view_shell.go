@@ -13,10 +13,10 @@ func init() {
 			"测速中": "Testing latency",
 
 			// internal/view/shell.go
-			"澜流仍在%s运行":      "Lanflow keeps running in %s",
-			"点击图标可打开窗口或退出":  "Click the icon to open the window or quit.",
-			"全局快捷键保持关闭。":    "The global shortcut stays off.",
-			"仍使用原来的快捷键 %s。": "The previous shortcut %s stays in use.",
+			"Lanflow 仍在%s运行": "Lanflow keeps running in %s",
+			"点击图标可打开窗口或退出":   "Click the icon to open the window or quit.",
+			"全局快捷键保持关闭。":     "The global shortcut stays off.",
+			"仍使用原来的快捷键 %s。":  "The previous shortcut %s stays in use.",
 			"无法注册快捷键 %s：可能已被其他应用占用。%s可以换一个组合键再试。": "Could not register the shortcut %s: another app may hold it. %s Try another combination.",
 			"标题栏": "Title bar",
 
@@ -43,7 +43,7 @@ func init() {
 			"状态：回到概览": "Status: back to Overview",
 
 			// internal/view/shell_update.go
-			"澜流有新版本 %s": "Lanflow %s is available",
+			"Lanflow 有新版本 %s": "Lanflow %s is available",
 
 			// internal/view/shortcuts.go
 			"「%s」测速完成":     "\"%s\" delay test done",
@@ -59,7 +59,7 @@ func init() {
 			"○ 未启动":        "○ Not running",
 			"无":            "None",
 			"订阅：%s":        "Subscription: %s",
-			"打开澜流":         "Open Lanflow",
+			"打开 Lanflow":   "Open Lanflow",
 		}
 	})
 }

@@ -39,7 +39,7 @@ type exportDialog struct {
 }
 
 func settingsFileFilter() []mygo.FileFilter {
-	return []mygo.FileFilter{{Name: i18n.T("澜流设置"), Extensions: []string{"yaml", "yml", "json"}}}
+	return []mygo.FileFilter{{Name: i18n.T("Lanflow 设置"), Extensions: []string{"yaml", "yml", "json"}}}
 }
 
 // The export's notes, shared by the dialog and the phone's page.
@@ -88,7 +88,7 @@ func (p *Page) phoneExport(c *ui.Context) {
 // dialog blocks, so this runs on its own goroutine.
 func (p *Page) exportSettings(includeSubs bool) {
 	p.e.Export(env.Export{
-		Title:   i18n.T("导出澜流设置"),
+		Title:   i18n.T("导出 Lanflow 设置"),
 		Name:    "lanflow.yaml",
 		Filters: settingsFileFilter(),
 		Write:   func(path string) error { return p.e.API.ExportSettings(path, includeSubs) },
@@ -99,7 +99,7 @@ func (p *Page) exportSettings(includeSubs bool) {
 func (p *Page) importSettings() {
 	e := p.e
 	paths, err := e.Open(mygo.OpenDialogOptions{
-		Title:   i18n.T("导入澜流设置"),
+		Title:   i18n.T("导入 Lanflow 设置"),
 		Message: i18n.T("选择 lanflow.yaml 或旧版本导出的 JSON。其中的设置、覆写、手动节点、链式代理和自定义规则会应用到本机。"),
 		Filters: settingsFileFilter(),
 	})

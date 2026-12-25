@@ -3,28 +3,14 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M3.2,7c3,-2.35 5.8,-2.35 8.8,0s5.8,2.35 8.8,0"
-        android:strokeAlpha="1.0"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="2.2" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M3.2,12c3,-2.35 5.8,-2.35 8.8,0s5.8,2.35 8.8,0"
-        android:strokeAlpha="0.82"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="2.2" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M3.2,17c3,-2.35 5.8,-2.35 8.8,0s5.8,2.35 8.8,0"
-        android:strokeAlpha="0.62"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="2.2" />
+    <!-- The swallow of the menu bar icon (internal/view/trayart). -->
+    <group
+        android:scaleX="1.18"
+        android:scaleY="1.18"
+        android:translateX="1.38"
+        android:translateY="1.62">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M.46 12.64C.68 12.09 .93 11.85 1.08 11.37C1.42 10.31 2.41 9.73 4 9.43C4.46 9.34 2.97 7.97 3.3 6.06C3.79 3.19 7.04 1 11.4 .56C8.46 2.39 6.85 5.74 8.56 7.14C8.95 7.46 9.34 7.52 9.89 7.43C12.47 7.01 15.02 4.87 16.5 2.58C16.19 4.49 14.57 6.19 12.99 7.27C12.83 7.38 12.89 7.47 13.08 7.46C14.73 7.38 16.38 6.76 17.57 5.91C16.12 7.93 13.45 8.2 11.28 9.68C10.43 10.26 10.65 11.05 11.24 11.96C12.64 14.13 15.08 16.14 16.94 16.82C12.75 17.49 8.12 15.46 5.47 12.81C4.6 11.94 3.71 12.88 2.26 12.37C1.72 12.18 1.1 12.37 .46 12.64Z" />
+    </group>
 </vector>

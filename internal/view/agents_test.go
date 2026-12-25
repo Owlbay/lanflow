@@ -14,7 +14,7 @@ func TestAgentConsentDialog(t *testing.T) {
 	s.AskAgentConsent(AgentConsent{Client: "ctl", Kind: "sensitive", Summary: "Connections()"},
 		func(a string) { answers = append(answers, a) })
 	tt.Frame()
-	if len(notified) != 2 || !tt.HasText("允许「claude」修改澜流的配置吗？") || !tt.HasText(`SetMode("global")`) {
+	if len(notified) != 2 || !tt.HasText("允许「claude」修改 Lanflow 的配置吗？") || !tt.HasText(`SetMode("global")`) {
 		t.Fatalf("dialog: notified %q, texts %q", notified, tt.Texts())
 	}
 	click(t, tt, "始终允许")
@@ -32,7 +32,7 @@ func TestAgentConsentDialog(t *testing.T) {
 	tt.Frame()
 	withdraw()
 	tt.Frame()
-	if tt.HasText("允许「x」修改澜流的配置吗？") || len(answers) != 2 {
+	if tt.HasText("允许「x」修改 Lanflow 的配置吗？") || len(answers) != 2 {
 		t.Fatalf("withdrawn request: answers %q, texts %q", answers, tt.Texts())
 	}
 }

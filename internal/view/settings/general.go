@@ -81,7 +81,7 @@ func (p *Page) launchRows(c *ui.Context, s model.Settings) {
 		where, tray = i18n.T("菜单栏"), i18n.T("隐藏到菜单栏")
 	}
 	p.switchRow(c, i18n.T("启动时不显示窗口"), i18n.Tf("仅在%s显示图标", where), s.SilentStart, func(on bool) { s.SilentStart = on; p.save(s, "", nil) })
-	closeOpts := []string{tray, i18n.T("退出澜流")}
+	closeOpts := []string{tray, i18n.T("退出 Lanflow")}
 	closeVal := closeOpts[1]
 	if s.CloseToTray {
 		closeVal = closeOpts[0]
@@ -137,7 +137,7 @@ func (p *Page) aboutSection(c *ui.Context, t *ui.Theme, s model.Settings) {
 	e.Kit.Section(c, i18n.T("关于"), "", func() {
 		ui.Column(c).Gap(4).Padding(12, 16, 12, 20).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Baseline).Children(func() {
-				env.Text(c, env.TextBodyStrong, i18n.T("澜流 Lanflow"))
+				env.Text(c, env.TextBodyStrong, "Lanflow")
 				env.Num(c, env.TextBody, AppVersion()).TextColor(k.Muted)
 			})
 			size, _ := env.TextStyle(c, env.TextCaption)

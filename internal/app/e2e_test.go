@@ -173,7 +173,7 @@ rules:
 	}
 	var managed, custom bool
 	for _, l := range lines {
-		managed = managed || l.Source == "澜流设置"
+		managed = managed || l.Source == "Lanflow 设置"
 		custom = custom || (l.Source == "自定义规则" && strings.Contains(l.Text, "lanflow.test"))
 	}
 	if !managed || !custom {

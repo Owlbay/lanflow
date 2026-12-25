@@ -123,9 +123,9 @@ func (p *Page) phoneAggFooter(c *ui.Context) {
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
 			env.SubmitButton(c.Key("gen"), env.Btn{Kind: env.Secondary, Label: i18n.T("生成配置"), Busy: d.previewing, Disabled: d.previewing || d.saving,
 				OnClick: p.previewAggregate}).Grow(1).Basis(0).MinWidth(0)
-			label := i18n.T("导入澜流")
+			label := i18n.T("导入 Lanflow")
 			if d.id != "" {
-				label = i18n.T("保存到澜流")
+				label = i18n.T("保存到 Lanflow")
 			}
 			env.SubmitButton(c.Key("save"), env.Btn{Label: label, Busy: d.saving, Disabled: d.saving, OnClick: p.saveAggregate}).
 				Grow(1).Basis(0).MinWidth(0)

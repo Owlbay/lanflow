@@ -629,7 +629,7 @@ func TestPACServerStopsWithItsUsers(t *testing.T) {
 // The waiting notices are bounded and hold no exact duplicates (item 11).
 func TestQueueNotice(t *testing.T) {
 	dns := Notice{Kind: "error", Title: "未能恢复系统 DNS", Detail: "d"}
-	recovery := Notice{Kind: "recovery", Title: "上次澜流未正常退出"}
+	recovery := Notice{Kind: "recovery", Title: "上次 Lanflow 未正常退出"}
 	numbered := func(i int) Notice { return Notice{Kind: "error", Title: "t", Detail: strings.Repeat("x", i+1)} }
 
 	t.Run("duplicate", func(t *testing.T) {

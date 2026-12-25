@@ -433,7 +433,7 @@ func (p *Page) togglePause() {
 
 // sources switches between the core's log and Lanflow's own.
 func (p *Page) sources(c *ui.Context) {
-	seg := env.Segment(c.Key("source"), []string{i18n.T("内核"), i18n.T("澜流")}, p.source, func(i int) {
+	seg := env.Segment(c.Key("source"), []string{i18n.T("内核"), "Lanflow"}, p.source, func(i int) {
 		p.source = i
 		p.setPaused(false)
 		p.list.ScrollToEnd()
@@ -441,7 +441,7 @@ func (p *Page) sources(c *ui.Context) {
 		c.Invalidate()
 	}).Label(i18n.T("日志来源"))
 	if env.FormOf(c) == env.FormDesktop {
-		seg.Tooltip(i18n.T("内核：连接、DNS 和节点；澜流：应用自身的操作和错误"))
+		seg.Tooltip(i18n.T("内核：连接、DNS 和节点；Lanflow：应用自身的操作和错误"))
 	}
 }
 

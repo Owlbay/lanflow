@@ -39,7 +39,7 @@ const (
 	ChainGroupName = "链式代理"
 	// ChainGroupAltName is used when the subscription already has a
 	// ChainGroupName group that is not a select group.
-	ChainGroupAltName = "链式代理（澜流）"
+	ChainGroupAltName = "链式代理（Lanflow）"
 
 	// reservedPrefix starts every name Lanflow generates (LANFLOW-PROBE,
 	// LANFLOW-MITM-*, LANFLOW-CHAIN-*); no hop or chain name may use it.

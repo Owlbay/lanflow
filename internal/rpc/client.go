@@ -160,7 +160,7 @@ func (c *Conn) read() {
 	}
 	err := readErr
 	if err == nil {
-		err = errors.New("澜流已关闭本机接口连接")
+		err = errors.New("Lanflow 已关闭本机接口连接")
 	}
 	c.mu.Lock()
 	c.err = err

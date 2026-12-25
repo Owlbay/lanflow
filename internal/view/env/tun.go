@@ -114,7 +114,7 @@ func ReinstallHelper(e *Env, tunWanted bool, done func(err error)) {
 	if tunWanted {
 		way = SwitchTurningOn
 	}
-	e.Confirm(i18n.T("重新安装权限组件"), i18n.T("已安装的权限组件来自另一个版本的澜流，需要换成这个版本自带的权限组件后才能使用 TUN 模式。安装时会请求管理员权限。"), i18n.T("重新安装"), false, func() {
+	e.Confirm(i18n.T("重新安装权限组件"), i18n.T("已安装的权限组件来自另一个版本的 Lanflow，需要换成这个版本自带的权限组件后才能使用 TUN 模式。安装时会请求管理员权限。"), i18n.T("重新安装"), false, func() {
 		e.runTUN(way, func() error { return installTUN(e, tunWanted) }, i18n.T("权限组件已重新安装"), done)
 	})
 }

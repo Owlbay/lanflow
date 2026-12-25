@@ -85,7 +85,7 @@ func tailscaleRowDesc(on bool, st model.TailscaleState, cfg model.TailscaleConfi
 	case !on:
 		parts = append(parts, i18n.T("关闭后 tailnet 地址和 MagicDNS 域名按订阅规则处理，开启 TUN 时通常无法访问"))
 	case st.Running && st.ExitNode:
-		parts = append(parts, i18n.Tf("已检测到 Tailscale（%s），正在使用出口节点：不能与澜流的 TUN 同时开启", st.Interface))
+		parts = append(parts, i18n.Tf("已检测到 Tailscale（%s），正在使用出口节点：不能与 Lanflow 的 TUN 同时开启", st.Interface))
 	case st.Running:
 		s := i18n.Tf("已检测到 Tailscale（%s）：%d 个网段、%d 个域名直接经 Tailscale 访问", st.Interface, len(st.CIDRs), len(st.Domains))
 		if st.Suffix != "" {

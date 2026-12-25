@@ -24,8 +24,8 @@ var execCommand = func(ctx context.Context, name string, args ...string) ([]byte
 var currentUID = os.Getuid
 
 const (
-	installPrompt   = "澜流需要安装权限组件以启用 TUN 模式"
-	uninstallPrompt = "澜流需要管理员权限以移除权限组件"
+	installPrompt   = "Lanflow 需要安装权限组件以启用 TUN 模式"
+	uninstallPrompt = "Lanflow 需要管理员权限以移除权限组件"
 )
 
 // errCanceled is returned when the user dismisses the authorization dialog.

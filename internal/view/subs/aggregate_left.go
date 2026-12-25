@@ -791,7 +791,7 @@ func (p *Page) aggBase(c *ui.Context) {
 	d := &p.agg
 	aggArea(c, "base", &d.spec.Base, i18n.T("基础和 DNS 配置"),
 		"# "+i18n.T("基础配置")+"\nmixed-port: 7890\nallow-lan: true\n...\n# "+i18n.T("DNS 配置")+"\ndns:\n  enable: true\n  ...").Lines(6, 18)
-	aggNote(c, i18n.T("合并到生成配置的顶层；proxies、proxy-groups、rules 等由生成器写出的键会被忽略。澜流自身的端口、DNS 等设置仍会覆盖这里的同名项。"))
+	aggNote(c, i18n.T("合并到生成配置的顶层；proxies、proxy-groups、rules 等由生成器写出的键会被忽略。Lanflow 自身的端口、DNS 等设置仍会覆盖这里的同名项。"))
 }
 
 // ---- subscription settings ----

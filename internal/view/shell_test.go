@@ -539,7 +539,7 @@ func TestFileDropFirstImportStarts(t *testing.T) {
 func TestRecoveryPromptFollowsStatus(t *testing.T) {
 	api, s, tt := newSketch(t)
 	api.SetPendingRecovery(true)
-	api.PushNotice(app.Notice{Kind: "recovery", Title: "上次澜流未正常退出"})
+	api.PushNotice(app.Notice{Kind: "recovery", Title: "上次 Lanflow 未正常退出"})
 	tt.Frame()
 	if !tt.HasText("恢复为关闭") {
 		t.Fatalf("recovery prompt not shown: %q", tt.Texts())

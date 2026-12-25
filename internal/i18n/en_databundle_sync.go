@@ -5,7 +5,7 @@ package i18n
 func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{
-			"同步文件夹里有数据包的冲突副本（%s），其他设备的改动可能没有写进数据包。在把冲突副本移出同步文件夹之前，订阅数据不会自动同步；请在「设置 › 同步 › 配置同步」中查看计划并确认。澜流不会自动删除任何副本。": "The sync folder has conflict copies of the data bundle (%s); another device's changes may be missing from the bundle. Subscription data is not synced automatically until the copies are moved out of the sync folder; review and confirm the plan in Settings › Sync › Configuration Sync. Lanflow never deletes a copy by itself.",
+			"同步文件夹里有数据包的冲突副本（%s），其他设备的改动可能没有写进数据包。在把冲突副本移出同步文件夹之前，订阅数据不会自动同步；请在「设置 › 同步 › 配置同步」中查看计划并确认。Lanflow 不会自动删除任何副本。": "The sync folder has conflict copies of the data bundle (%s); another device's changes may be missing from the bundle. Subscription data is not synced automatically until the copies are moved out of the sync folder; review and confirm the plan in Settings › Sync › Configuration Sync. Lanflow never deletes a copy by itself.",
 			"数据包有冲突副本":                  "The data bundle has conflict copies",
 			"数据包文件 %s 过大（%d 字节），已拒绝读取。": "The data bundle file %s is too large (%d bytes) and was not read.",
 			"订阅数据未能同步":                  "Subscription data was not synced",

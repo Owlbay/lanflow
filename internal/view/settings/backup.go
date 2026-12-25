@@ -144,7 +144,7 @@ func (p *Page) phoneBackup(c *ui.Context, s model.Settings) {
 		})
 		autoOpts := []string{i18n.T("关闭|开关"), i18n.T("每天"), i18n.T("每周")}
 		autoVals := []string{"", model.WebDAVDaily, model.WebDAVWeekly}
-		p.selectRow(c, i18n.T("自动备份"), i18n.T("仅在澜流运行时备份"), mapName(w.AutoBackup, autoVals, autoOpts), autoOpts, func(v string) {
+		p.selectRow(c, i18n.T("自动备份"), i18n.T("仅在 Lanflow 运行时备份"), mapName(w.AutoBackup, autoVals, autoOpts), autoOpts, func(v string) {
 			s := p.current()
 			s.WebDAV.AutoBackup = mapValue(v, autoOpts, autoVals)
 			p.save(s, "", nil)
@@ -366,7 +366,7 @@ func (p *Page) backupConfigDialog(c *ui.Context, _ *ui.Theme, s model.Settings, 
 					})
 					autoOpts := []string{i18n.T("关闭|开关"), i18n.T("每天"), i18n.T("每周")}
 					autoVals := []string{"", model.WebDAVDaily, model.WebDAVWeekly}
-					p.menuRow(c, i18n.T("自动备份"), i18n.T("仅在澜流运行时备份"), mapName(w.AutoBackup, autoVals, autoOpts), autoOpts, func(v string) {
+					p.menuRow(c, i18n.T("自动备份"), i18n.T("仅在 Lanflow 运行时备份"), mapName(w.AutoBackup, autoVals, autoOpts), autoOpts, func(v string) {
 						s.WebDAV.AutoBackup = mapValue(v, autoOpts, autoVals)
 						p.save(s, "", nil)
 					})

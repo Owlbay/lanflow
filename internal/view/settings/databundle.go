@@ -304,7 +304,7 @@ func newDataPlanDialog(plan model.DataPlan, pack bool) *dataPlanDialog {
 func (p *Page) pickLanflowPack() {
 	paths, err := p.e.Open(mygo.OpenDialogOptions{
 		Title:   i18n.T("选择 .lanflow 文件"),
-		Filters: []mygo.FileFilter{{Name: i18n.T("澜流数据包"), Extensions: []string{"lanflow"}}},
+		Filters: []mygo.FileFilter{{Name: i18n.T("Lanflow 数据包"), Extensions: []string{"lanflow"}}},
 	})
 	if err != nil || len(paths) == 0 {
 		return
@@ -445,7 +445,7 @@ func (p *Page) saveLanflowPack(pass string, secrets bool) {
 	e.Export(env.Export{
 		Title:   i18n.T("导出 .lanflow"),
 		Name:    "lanflow-" + time.Now().Format("20060102") + ".lanflow",
-		Filters: []mygo.FileFilter{{Name: i18n.T("澜流数据包"), Extensions: []string{"lanflow"}}},
+		Filters: []mygo.FileFilter{{Name: i18n.T("Lanflow 数据包"), Extensions: []string{"lanflow"}}},
 		Write: func(path string) error {
 			e.OnUI(func() { p.sync.data.busy = true })
 			defer e.OnUI(func() { p.sync.data.busy = false })

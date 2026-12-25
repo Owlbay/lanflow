@@ -48,7 +48,7 @@ func (s *Shell) CheckUpdatesAtLaunch() {
 		if s.phoneForm.Load() { // no sidebar
 			detail = i18n.T("稍后可在设置里查看")
 		}
-		s.toast(env.Note{Level: env.News, Title: i18n.Tf("澜流有新版本 %s", version), Detail: detail, Action: i18n.T("查看更新内容"),
+		s.toast(env.Note{Level: env.News, Title: i18n.Tf("Lanflow 有新版本 %s", version), Detail: detail, Action: i18n.T("查看更新内容"),
 			OnAction: s.showUpdateNotes})
 	})
 }

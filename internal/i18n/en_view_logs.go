@@ -17,12 +17,11 @@ func init() {
 			"在访达中显示日志文件":    "Show Log File in Finder",
 			"复制全部":          "Copy All",
 			"ZIP 压缩包":       "ZIP archive",
-			"内核：连接、DNS 和节点；澜流：应用自身的操作和错误": "Core: connections, DNS and nodes. Lanflow: the app's own actions and errors",
+			"内核：连接、DNS 和节点；Lanflow：应用自身的操作和错误": "Core: connections, DNS and nodes. Lanflow: the app's own actions and errors",
 			"显示调试日志": "Show Debug Logs",
 			"包含日志、运行时配置和网络状态；节点地址、密码和订阅令牌已去除。": "Includes logs, the runtime config and the network state; node addresses, passwords and subscription tokens are removed.",
 			"导出诊断信息": "Export Diagnostics",
 			"日志来源":   "Log source",
-			"澜流":     "Lanflow",
 		}
 	})
 }

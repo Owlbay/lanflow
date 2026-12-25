@@ -88,7 +88,7 @@ var keyTables = map[string]string{
 // to it: new text goes through T.
 var pendingUnwrapped = map[string]string{
 	// errors.New / fmt.Errorf with a Chinese text, shown by the launcher.
-	"与澜流后台服务的连接已断开，正在重新连接": "internal/app/remote/client.go",
+	"与 Lanflow 后台服务的连接已断开，正在重新连接": "internal/app/remote/client.go",
 	// fmt.Sprintf with the Chinese text, written into the exported YAML.
 	"(%d 项，已隐藏)": "internal/app/capture.go",
 }

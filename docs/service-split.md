@@ -14,8 +14,8 @@
 
 | 进程 | 内容 | 生命周期 |
 | --- | --- | --- |
-| **服务进程** `Lanflow --service` | `app.Service`、托盘、全局快捷键、系统通知、本机接口服务端 | 登录时启动（沿用「开机启动」设置），常驻；退出它即退出澜流 |
-| **界面进程** `Lanflow`（默认） | mygo 窗口与全部页面，经本机接口连服务 | 点托盘「打开澜流」、Dock/开始菜单图标、深链接时启动；关窗即退出 |
+| **服务进程** `Lanflow --service` | `app.Service`、托盘、全局快捷键、系统通知、本机接口服务端 | 登录时启动（沿用「开机启动」设置），常驻；退出它即退出 Lanflow |
+| **界面进程** `Lanflow`（默认） | mygo 窗口与全部页面，经本机接口连服务 | 点托盘「打开 Lanflow」、Dock/开始菜单图标、深链接时启动；关窗即退出 |
 | 内核 | Mihomo，helper 或服务进程托管 | 不随界面开关重启，现有连接不受影响 |
 
 - 同一个可执行文件，按参数分两种模式，打包与签名不变。
@@ -37,7 +37,7 @@
 
 客户端：`internal/app/remote` 用 `go generate` 从 `app.API` 生成实现同一接口的客户端，界面代码不变（`main.go` 的 `backend()` 选择本地、远程或模拟后端）。生成器同时产出方法清单，供 ctl/MCP 使用并做兼容检查。
 
-版本：握手交换协议版本和澜流版本；不一致时界面提示重启服务，不做跨版本兼容。
+版本：握手交换协议版本和 Lanflow 版本；不一致时界面提示重启服务，不做跨版本兼容。
 
 ## 4. 权限分级（ctl / MCP / 界面）
 
@@ -50,14 +50,14 @@
 | 危险操作 | 安装/卸载 helper、根证书、删除全部订阅、导出备份 | ✓ | 需界面确认 | 不开放 |
 
 - 客户端在握手时声明身份（`ui`、`ctl`、`mcp:<名称>`）；服务按身份套用上表。同一用户的进程本就能读写数据目录，这里防的是 agent 越权和误操作，不是防恶意本地程序。
-- 身份只是连接自己的说法，服务另外核对对端进程的可执行文件（`internal/rpc/peer.go`：macOS `LOCAL_PEERPID` + `proc_pidpath`，Linux `SO_PEERCRED` + `/proc/<pid>/exe`，Windows 管道客户端 PID + `QueryFullProcessImageName`）。界面、`lanflow ctl`、`lanflow mcp` 都是澜流自己的可执行文件，所以：
-  - `ui` 身份只接受来自这份可执行文件的连接，其他程序自称 `ui` 时握手被拒绝（错误带服务的 PID，另一份澜流的界面据此按「版本不同」的流程替换服务）；
+- 身份只是连接自己的说法，服务另外核对对端进程的可执行文件（`internal/rpc/peer.go`：macOS `LOCAL_PEERPID` + `proc_pidpath`，Linux `SO_PEERCRED` + `/proc/<pid>/exe`，Windows 管道客户端 PID + `QueryFullProcessImageName`）。界面、`lanflow ctl`、`lanflow mcp` 都是 Lanflow 自己的可执行文件，所以：
+  - `ui` 身份只接受来自这份可执行文件的连接，其他程序自称 `ui` 时握手被拒绝（错误带服务的 PID，另一份 Lanflow 的界面据此按「版本不同」的流程替换服务）；
   - ctl 的「在终端里运行」（握手的 `Interactive`：标准输入和输出都是终端）只在对端是这份可执行文件时才算数；
   - 记住的「始终允许」同样只对这份可执行文件的连接生效：直接连套接字、借用已授权名称的程序仍会被询问，它得到的「始终允许」只对当前连接有效、不保存。记住的「拒绝」对所有连接生效。
-- 这层校验挡的是：agent 或脚本绕开 `lanflow ctl` / `lanflow mcp` 直连套接字并自称界面、自称终端里的 ctl，或冒用已获「始终允许」的名称，从而跳过上表。不挡的是恶意本地程序：它可以在自己控制下运行澜流的可执行文件（伪终端、继承的套接字、注入代码），也能直接读写数据目录。其他平台（非 macOS / Linux / Windows）不识别对端进程，同一用户的连接都视为澜流自己。
+- 这层校验挡的是：agent 或脚本绕开 `lanflow ctl` / `lanflow mcp` 直连套接字并自称界面、自称终端里的 ctl，或冒用已获「始终允许」的名称，从而跳过上表。不挡的是恶意本地程序：它可以在自己控制下运行 Lanflow 的可执行文件（伪终端、继承的套接字、注入代码），也能直接读写数据目录。其他平台（非 macOS / Linux / Windows）不识别对端进程，同一用户的连接都视为 Lanflow 自己。
 - 首次有新 agent 写配置时，托盘弹通知请用户允许（本次 / 始终 / 拒绝），结果存在设置里，可在「设置 › Agent」撤销。不在终端里运行的 ctl 同样处理，结果记在固定名称 `lanflow ctl` 下（MCP 客户端不能用这个名称）。
-- 高影响写（`rpc.HighImpact`：`ImportSubscriptionURL`、`ImportSubscriptionFile`、`UseSubscription`、`SaveOverride`、`SaveOverrideEntry`、`DeleteOverrideEntry`、`StartCore`、`StopCore`、`RestartCore`、`CancelStart`、`SetSystemProxy`、`SetTUN`、非预览的 `ApplyConfigFile`）会替换正在使用的配置或断网：为切换节点给出的「始终允许」不覆盖它们，每个连接确认一次（允许 / 拒绝，拒绝后该连接不再询问）；已记住「拒绝」写入的 agent 直接拒绝。不在终端里运行的 `lanflow ctl` 每次运行都是一个新连接，只按连接确认的话脚本（定时任务、启动器动作）永远无法无人值守，所以它的高影响写可以选「始终允许」，单独记在 `Settings.AgentGrants` 的 `lanflow ctl (high impact)` 名下（`rpc.CtlHighGrant`，只对澜流自己的可执行文件生效，可在 设置 › Agent 撤销）；MCP 没有这个选项。代价是：用户一旦对它选了「始终允许」，能运行 shell 的 agent 也能经 `lanflow ctl` 执行这些操作而不再询问。
-- MCP 不能让澜流读取它任选的本地文件：`ImportSubscriptionFile` 不提供（服务端同样拒绝）；`ApplyConfigFile` 的路径只能留空（同步文件本身）或是同步文件所在目录里的 `.yaml` / `.yml`（解析符号链接后判断）。ctl 不受这两条限制。
+- 高影响写（`rpc.HighImpact`：`ImportSubscriptionURL`、`ImportSubscriptionFile`、`UseSubscription`、`SaveOverride`、`SaveOverrideEntry`、`DeleteOverrideEntry`、`StartCore`、`StopCore`、`RestartCore`、`CancelStart`、`SetSystemProxy`、`SetTUN`、非预览的 `ApplyConfigFile`）会替换正在使用的配置或断网：为切换节点给出的「始终允许」不覆盖它们，每个连接确认一次（允许 / 拒绝，拒绝后该连接不再询问）；已记住「拒绝」写入的 agent 直接拒绝。不在终端里运行的 `lanflow ctl` 每次运行都是一个新连接，只按连接确认的话脚本（定时任务、启动器动作）永远无法无人值守，所以它的高影响写可以选「始终允许」，单独记在 `Settings.AgentGrants` 的 `lanflow ctl (high impact)` 名下（`rpc.CtlHighGrant`，只对 Lanflow 自己的可执行文件生效，可在 设置 › Agent 撤销）；MCP 没有这个选项。代价是：用户一旦对它选了「始终允许」，能运行 shell 的 agent 也能经 `lanflow ctl` 执行这些操作而不再询问。
+- MCP 不能让 Lanflow 读取它任选的本地文件：`ImportSubscriptionFile` 不提供（服务端同样拒绝）；`ApplyConfigFile` 的路径只能留空（同步文件本身）或是同步文件所在目录里的 `.yaml` / `.yml`（解析符号链接后判断）。ctl 不受这两条限制。
 - 授权弹窗和审计记录都带对端进程的 PID 与可执行文件路径（已知时）。
 - 审计日志 `logs/audit.log`：时间、客户端、方法、参数摘要（脱敏）、结果；`ctl undo` 用它回滚最近一次配置写入。
 - 所有返回给 ctl/MCP 的设置和订阅都走诊断导出已有的脱敏逻辑（`applog.Redact`）。
@@ -103,7 +103,7 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
 **与设计的差异和补充**
 
 - 传输：socket 路径是 `<DataDir>/run/lanflow.sock`（目录必须属于当前用户，0700；socket 0600）；Windows 管道 DACL 只含当前用户（`D:P(A;;GA;;;<SID>)`），服务端与客户端都用 `GetNamedPipeClientProcessId` / `GetNamedPipeServerProcessId` 核对对端进程的用户 SID。另一个进程正在服务时 `Listen` 返回 `ErrInUse`，残留的 socket 会被替换。`LANFLOW_SOCKET` 可改端点（测试、开发）。
-- 协议：参数是按声明顺序的 JSON 数组，结果是去掉 error 后的返回值数组；`hello` 必须是第一条消息，协议版本（`rpc.ProtocolVersion`）不一致即拒绝，澜流版本不一致只记日志。`app.ErrHelperRequired` 以 `data.kind = "helper-required"` 传回并在客户端还原。请求并发处理，事件在独立 goroutine 发送，慢客户端不拖住服务。
+- 协议：参数是按声明顺序的 JSON 数组，结果是去掉 error 后的返回值数组；`hello` 必须是第一条消息，协议版本（`rpc.ProtocolVersion`）不一致即拒绝，Lanflow 版本不一致只记日志。`app.ErrHelperRequired` 以 `data.kind = "helper-required"` 传回并在客户端还原。请求并发处理，事件在独立 goroutine 发送，慢客户端不拖住服务。
 - 方法清单：`internal/rpc/levels.go` 是权限表的唯一来源，生成器把它和 `api.go` 合成 `manifest_gen.go`（名称、参数名与类型、结果类型、级别、文档）。API 新增方法而 `levels.go` 没有对应条目时，生成器和 `internal/app/remote` 的测试都会失败；生成文件过期也会被测试发现。
 - 权限：在四级之外加了「仅界面」级（`TakeNotices`、UI 状态、`ResolveRecovery`、`DismissProxyHint`、`PatchUIState`，以及「检测」页的 `ProbeAll`、`StopProbe`、`ProbeStability`、`ProbeReach`、`ProbeLists`、`UpdateProbeLists`、`ProbeHistory`、`ClearProbeHistory`），任何 agent 都不能调用。只测量、不改配置的动作（测速及 `CancelDelayTests`、`SuggestPort`、检测、DNS 查询、刷新网络、泄漏检查）归为「读」。删除订阅、重置统计、切换/安装内核、备份与恢复、WebDAV 密码归为「危险」。
 - 授权：MCP 首次写入、不在终端里运行的 ctl 首次写入、两者的高影响写（第 4 节）、MCP 敏感读、ctl `--reveal` 敏感读、ctl 危险操作都经界面弹窗（同时发系统通知并把窗口拉到前台）。写入的「始终允许 / 拒绝」存进 `Settings.AgentGrants`，「仅本次」只对当前连接有效；敏感读只按连接授权。等待超过 1 分钟视为拒绝（「等待界面确认超时」；S2 起由服务端计时，弹窗卡住也会按时返回）。没有界面可问时（`Prompt` 为空）一律拒绝并说明原因。
@@ -114,7 +114,7 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
 - 其他 agent 方法：`Undo`、`AuditLog(n)`、`Methods`（清单，供兼容检查）、`PatchUIState`（`UpdateUIState` 的远程形式，仅界面）。
 - 审计与撤销：ctl/MCP 的写入和被拒的非读调用写入日志目录的 `audit.log`（JSON 行，参数经 `applog.Redact`，2 MB 轮转一份）。写入前按方法快照：设置（撤销只把那次写入改动的设置项改回去，包括服务归一化时连带改动的项；其中之后又被别处改过的项不动，并在结果里列出；其他设置项、UI 状态与授权都保留）、自定义规则（删新增、补回删除的、再按原顺序移动）、覆写列表、规则启停、系统代理开关、代理组选择、当前订阅、订阅编辑、导入的订阅（撤销即删除）。撤销栈在内存里，最多 20 条，只覆盖本次运行；撤销失败时条目放回栈顶。撤销一次高影响写（含触及高影响设置项的补丁）本身按高影响写确认。
 - 脱敏：agent 收到的每个结果都先转成 JSON 再对所有字符串做 `applog.Redact`（图标字节除外）；订阅的 `URL` 清空；设置去掉 UI 状态和授权，代理认证的密码打码。
-- MCP：工具名是方法名的 snake_case；提供读、敏感读、写三级，去掉整体写设置、图标、目录路径、aTrust 文件导入导出、诊断包导出和从本地文件导入订阅；高影响写的工具说明里注明每个会话需确认一次，并标为 `destructiveHint`。参数的 JSON Schema 由 `app.API` 的反射类型生成。连接按需建立，澜流重启后自动重连；单次调用最长等 3 分钟（包含等用户授权）。
+- MCP：工具名是方法名的 snake_case；提供读、敏感读、写三级，去掉整体写设置、图标、目录路径、aTrust 文件导入导出、诊断包导出和从本地文件导入订阅；高影响写的工具说明里注明每个会话需确认一次，并标为 `destructiveHint`。参数的 JSON Schema 由 `app.API` 的反射类型生成。连接按需建立，Lanflow 重启后自动重连；单次调用最长等 3 分钟（包含等用户授权）。
 - 测试：`internal/rpc`（往返、握手、对端 uid 校验、权限与授权、事件、补丁预览与撤销、脱敏）、`internal/app/remote`（清单覆盖与生成文件新鲜度）、`apigen`（漏标即失败）、`internal/ctl`、`internal/mcp`（工具清单、一次完整的 `route_domain` 预览 → 应用 → 验证 → 撤销）、`internal/view`（授权弹窗）。
 - 未做：大数据的增量参数（`since`/`limit`）；托盘里的授权入口（S2 拆出服务进程后再做）；Windows 管道与对端校验只经交叉编译和 `go vet`，未在真机运行。
 
@@ -129,14 +129,14 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
 | `LANFLOW_SINGLE=1`，或 `<DataDir>/single-process` 文件存在 | 单进程（拆分前的行为，排障退路；`LANFLOW_SINGLE=0` 优先于文件） | `main.go` `runSingle` |
 | `lanflow ctl …`、`lanflow mcp` | 客户端子命令（不变） | `main_cli.go` |
 
-- **服务进程**：取单实例锁（拿不到说明已有服务，参数转交后退出），`ActivationPolicyAccessory`（macOS 不显示 Dock 图标，`lsappinfo` 中为 `UIElement`），启动 `app.Service`（`LANFLOW_FAKE=1` 时为模拟后端）、本机接口、托盘、全局快捷键、系统通知、唤醒与网络事件。托盘与快捷键的代码与单进程共用：`internal/view/host.go` 定义 `host` 接口，`Shell`（单进程）和新的 `view.Background`（服务进程，无窗口）各自实现；全局快捷键的注册表抽成 `keys.go`。托盘的切换节点、开关代理、切换模式、订阅、测速直接调服务；「打开澜流」「反馈问题…」以及没有 helper 时开 TUN 会拉起或唤起界面（`--open=feedback|tun|logs|<链接>`）。
+- **服务进程**：取单实例锁（拿不到说明已有服务，参数转交后退出），`ActivationPolicyAccessory`（macOS 不显示 Dock 图标，`lsappinfo` 中为 `UIElement`），启动 `app.Service`（`LANFLOW_FAKE=1` 时为模拟后端）、本机接口、托盘、全局快捷键、系统通知、唤醒与网络事件。托盘与快捷键的代码与单进程共用：`internal/view/host.go` 定义 `host` 接口，`Shell`（单进程）和新的 `view.Background`（服务进程，无窗口）各自实现；全局快捷键的注册表抽成 `keys.go`。托盘的切换节点、开关代理、切换模式、订阅、测速直接调服务；「打开 Lanflow」「反馈问题…」以及没有 helper 时开 TUN 会拉起或唤起界面（`--open=feedback|tun|logs|<链接>`）。
 - **界面进程**：`split.Connect` 连服务；`rpc.ErrNotRunning` 时用同一可执行文件带 `--service` 拉起服务（Unix 新会话 `setsid`，Windows `DETACHED_PROCESS`），最多等 20 秒；服务实在起不来时退回单进程，而不是什么都不显示。界面以 `remote.Client` 为 `app.API`，`view.Options.Remote` 只关掉三件事：托盘、全局快捷键（设置页经 `SetShortcut` 让服务注册）和登录项，以及 `System` 提醒的系统通知（由服务发）。
 - **单实例**：服务持有 mygo 的单实例锁。界面不取锁，靠 `AttachUI`：服务记住当前界面的连接；第二个界面进程的 `AttachUI(arg)` 让已有界面显示并打开 `arg`，自己退出。界面关窗前先 `DetachUI`，避免新开的界面被转发给正在退出的旧界面。
 - **macOS 的 Dock / Finder**：服务进程是同一 bundle 的 `NSApplication`，LaunchServices 视其为「正在运行的 Lanflow」，所以在 Finder、Dock、Spotlight 打开 Lanflow 时不会启动新进程，而是激活服务进程；服务在 `OnActivate` 中拉起界面（`OnOpenURL` 同理，深链接转交界面）。界面进程是普通前台应用，有 Dock 图标。
 
   bundle 以 `LSUIElement` 启动，避免后台服务先被 LaunchServices 注册成前台应用而出现第二个 Dock 图标。只有窗口和单进程模式显式使用 `ActivationPolicyRegular`；服务在启动就绪和被再次激活时重设 `ActivationPolicyAccessory`。
-- **关窗**：`CloseToTray`（默认开）时关窗 = 界面进程退出，服务、内核、连接不受影响；关掉该设置时关窗 = 退出澜流（与单进程一致）。窗口快捷键在窗口位于前台时关掉窗口（即退出界面进程），否则拉起或显示。
-- **退出澜流**：界面里的 ⌘Q / 应用菜单退出、以及托盘「退出澜流」都走原有确认（系统代理开着时 `Shell.AskQuit`），确认后界面调 `QuitService`，服务按原逻辑恢复系统代理、停内核，并向界面发 `ui quit` 让它直接退出。托盘退出时有界面就让界面确认（`ui ask-quit`；界面正在关闭时交给新拉起的界面确认）；没有界面时，系统代理没开就直接退出，开着就拉起界面、在窗口里确认（`--open=quit`，即 `view.OpenQuit`），只有拉起界面失败时才用原生对话框（`Background.ConfirmQuit`，文字与窗口内相同；对话框已打开时再点「退出澜流」会把它带回前台）。SIGTERM 不确认，直接走同一退出路径。
+- **关窗**：`CloseToTray`（默认开）时关窗 = 界面进程退出，服务、内核、连接不受影响；关掉该设置时关窗 = 退出 Lanflow（与单进程一致）。窗口快捷键在窗口位于前台时关掉窗口（即退出界面进程），否则拉起或显示。
+- **退出 Lanflow**：界面里的 ⌘Q / 应用菜单退出、以及托盘「退出 Lanflow」都走原有确认（系统代理开着时 `Shell.AskQuit`），确认后界面调 `QuitService`，服务按原逻辑恢复系统代理、停内核，并向界面发 `ui quit` 让它直接退出。托盘退出时有界面就让界面确认（`ui ask-quit`；界面正在关闭时交给新拉起的界面确认）；没有界面时，系统代理没开就直接退出，开着就拉起界面、在窗口里确认（`--open=quit`，即 `view.OpenQuit`），只有拉起界面失败时才用原生对话框（`Background.ConfirmQuit`，文字与窗口内相同；对话框已打开时再点「退出 Lanflow」会把它带回前台）。SIGTERM 不确认，直接走同一退出路径。
 - **agent 授权**：服务进程的 `Prompt` 改为 `Background.AskAgentConsent`：发系统通知，并在托盘菜单顶部加「待授权：<agent>…」，点通知或菜单项弹原生对话框（写入：始终允许 / 仅本次 / 拒绝；ctl 的高影响写同样可选始终允许；其他（含 MCP 的高影响写）：允许 / 拒绝；关闭对话框 = 拒绝）。超时与撤回逻辑不变。单进程模式仍用窗口内的弹窗。
 - **提醒（Notice）**：`TakeNotices` 只能被取走一次，而服务进程需要 `System` 提醒发系统通知、界面需要其余提醒做 toast/对话框。`split.Notices` 包住服务：每次 `TopicNotice` 由服务进程取出，新提醒交给 `Background.SystemNotice`，同时排队留给界面的 `TakeNotices`（最多 20 条，超过 2 分钟的 toast 丢弃）。
 
@@ -150,7 +150,7 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
 
 - **读缓存**（`remote/cache.go`）：读方法（无 error 返回）的结果按方法 + 参数缓存，收到相关主题的 `changed` 事件才失效（主题 → 方法的表在 `topicReads`，不在表里的读方法遇任何事件都失效，`ConfigDir`、`LogDir`、`LookupIP`、`ATrustReference` 不失效）；调用任何动作后整体失效，动作的效果立即可见。`RefreshRules` 例外：它只请服务去内核取一次命中数，不返回结果，所以每次都送到服务，也不清空缓存；命中数有变化时由 `TopicRuleHits` 让 `Rules` 失效。切片结果每次复制一份，视图原地排序不影响缓存。
 - **大列表副本**（`remote/mirror.go`）：`Connections`、`ClosedConnections`、`Logs`、`AppLogs` 由副本提供，事件到来后下一次读取才用增量方法补齐（每页 500 条）。事件计数用原子变量，读取线程持锁调用时不会卡住收事件的线程。
-- **重连**（`remote/window.go`）：连接断开后先通知界面（toast「与澜流后台服务的连接已断开，正在重新连接」），按 0.1/0.25/0.5/1 秒重试；服务不在（`ErrNotRunning`）就拉起；连上后重新 `AttachUI`、重新订阅、清空缓存与副本，并对所有主题各发一次事件，让每个页面重读快照。退出澜流后（`Hold`）不再重连；重启服务期间等旧进程退出再连。
+- **重连**（`remote/window.go`）：连接断开后先通知界面（toast「与 Lanflow 后台服务的连接已断开，正在重新连接」），按 0.1/0.25/0.5/1 秒重试；服务不在（`ErrNotRunning`）就拉起；连上后重新 `AttachUI`、重新订阅、清空缓存与副本，并对所有主题各发一次事件，让每个页面重读快照。退出 Lanflow 后（`Hold`）不再重连；重启服务期间等旧进程退出再连。
 
 ### 大数据增量读取
 
@@ -164,8 +164,8 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
 - 「开机时启动」改为启动服务进程（`internal/autostart`）：macOS 写 `~/Library/LaunchAgents/lanflow.service.plist`（`<exe> --service --login`，`RunAtLoad`，不 `KeepAlive`，限 Aqua 会话）；Windows 写当前用户 Run 键的 `lanflow.service` 值（`"<exe>" --service --login`），并像 mygo 一样清掉任务管理器里的禁用标记；Linux 及其他 Unix 桌面写 XDG autostart 条目 `$XDG_CONFIG_HOME/autostart/lanflow.service.desktop`（`xdg.go`）。内容相同时不重写；app 移动位置后服务下次启动时改写。macOS 开发构建（不在 .app 里）不写。
 - 服务启动时第一次应用设置时迁移：mygo 的旧登录项（macOS `SMAppService` 主程序登录项或 macOS 12 的旧 launch agent，Windows 的 `--mygo-opened-at-login` Run 值）若存在就移除，然后按 `OpenAtLogin` 写新的。
 - 登录启动的服务（`--login`）在 `SilentStart` 关闭时顺带打开界面，与拆分前登录后显示窗口一致。迁移前的最后一次登录仍由旧登录项打开界面进程：它照常拉起服务；`SilentStart` 开着时界面直接退出。
-- **首次启动**：界面发现没有服务，拉起服务再连接。**升级**：界面握手发现服务版本不同，弹窗「需要重启澜流后台服务」，确认后 `QuitService`，等旧进程退出后由重连逻辑拉起新服务（内核会短暂停止，系统代理随 `AutoSystemProxy` 恢复）。macOS 上替换 app 后从 Finder 打开会先激活旧服务，旧服务按磁盘上的路径拉起的已经是新版本界面，于是同样走这个提示。**旧的单进程版本仍在运行**：它的本机接口没有 `AttachUI`，界面提示先退出旧版本（`split.ErrOldService`）。
-- **崩溃恢复**：服务崩溃后界面断线，重连时发现服务不在就重新拉起；新服务接管仍在运行的内核（见「服务崩溃后接管内核」）。没有界面时服务崩溃不会自动恢复（launchd 不 `KeepAlive`，与「退出澜流后保持退出」冲突），下次打开界面时拉起。
+- **首次启动**：界面发现没有服务，拉起服务再连接。**升级**：界面握手发现服务版本不同，弹窗「需要重启 Lanflow 后台服务」，确认后 `QuitService`，等旧进程退出后由重连逻辑拉起新服务（内核会短暂停止，系统代理随 `AutoSystemProxy` 恢复）。macOS 上替换 app 后从 Finder 打开会先激活旧服务，旧服务按磁盘上的路径拉起的已经是新版本界面，于是同样走这个提示。**旧的单进程版本仍在运行**：它的本机接口没有 `AttachUI`，界面提示先退出旧版本（`split.ErrOldService`）。
+- **崩溃恢复**：服务崩溃后界面断线，重连时发现服务不在就重新拉起；新服务接管仍在运行的内核（见「服务崩溃后接管内核」）。没有界面时服务崩溃不会自动恢复（launchd 不 `KeepAlive`，与「退出 Lanflow 后保持退出」冲突），下次打开界面时拉起。
 
 ### 与设计的差异
 
@@ -195,13 +195,13 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
 - 新服务创建时先找上一次留下的内核：问 helper 是否在运行 Mihomo（helper 只为安装它的用户、数据目录启动内核），再看 PID 文件指向的子进程孤儿。找到时不做恢复提示，也不还原系统 DNS。
 - 启动流程（`bootstrap`）里接管它：`core.Manager.Adopt` 经 helper 的 runner（只开始轮询状态）或 exec runner（按 PID 轮询存活，结束时照常报告崩溃，停止时先发中断再强杀）接管，并要求它在本数据目录的控制接口上应答。接管后按启动成功的状态继续：TUN、系统代理（按标记重新认领，PAC 模式重启 PAC 服务）、DNS 都不变，流、检测照常开始。
 - 接管不了（控制接口不应答等）：经 helper 停掉旧内核或用 PID 文件结束孤儿，再按崩溃前的设置启动，系统代理按标记认领，同样不弹提示；若这次启动也失败，才退回原来的恢复提示。
-- 启动内核时如果混合端口被占，而占用者是上一次留下的内核，先停掉它再启动；判断「其他代理软件的 TUN」时，只有控制接口确认澜流的 TUN 已开启才排除它。
+- 启动内核时如果混合端口被占，而占用者是上一次留下的内核，先停掉它再启动；判断「其他代理软件的 TUN」时，只有控制接口确认 Lanflow 的 TUN 已开启才排除它。
 
 TUN 由 helper 启动后，后续开关走完整配置重载：组合、校验、由 helper 将配置写入其工作目录，再调用内核 `PUT /configs`。内核进程与混合端口继续运行，系统 DNS 按重载后核对的 TUN 状态恢复或设置。关闭 TUN 不降低现有内核进程的 root/SYSTEM 权限；停止、重启、退出或卸载 helper 时才结束该进程。接管和崩溃清理因此分别跟踪「由 helper 托管」与「TUN 是否开启」，不再把两者当成同一状态。真正结束权限内核时，将时间记入数据目录的 `root-core-stopped`（0600），后续普通内核即使跨应用重启，也能等待 macOS 释放旧连接占用的端口；记录最多有效 35 秒。
 
 ### 更新重启：先彻底结束旧版本
 
-应用自动更新（mygo updater）在界面进程里下载并安装，「重新启动」原来直接调 `mygo.App.Relaunch`：拆分后界面的 `OnBeforeQuit` 会把它当成「退出澜流」拦下（弹确认、再整体退出），Relaunch 的标记随之被清掉，结果新版本不会自动打开，而旧服务、内核还在跑，要等下次打开新界面时才替换。现在（`split.RestartForUpdate`、`app.StopLeftovers`）：
+应用自动更新（mygo updater）在界面进程里下载并安装，「重新启动」原来直接调 `mygo.App.Relaunch`：拆分后界面的 `OnBeforeQuit` 会把它当成「退出 Lanflow」拦下（弹确认、再整体退出），Relaunch 的标记随之被清掉，结果新版本不会自动打开，而旧服务、内核还在跑，要等下次打开新界面时才替换。现在（`split.RestartForUpdate`、`app.StopLeftovers`）：
 
 1. 界面标记「正在更新重启」：不再重连、不显示断开、忽略旧服务退出时发来的 `UIQuit`。
 2. 结束旧服务（`split.StopService`，每步有上限，不会无限等）：先 `QuitService`，服务按正常退出的顺序——停止接受新工作（`rootCancel`）→ 恢复系统代理、PAC、DNS → 停解密子进程 → 停内核（TUN 下经 helper）→ 确认混合端口已释放（仍被占用就经 PID 文件或 helper 再停一次，`ensureCoreGone`）；25 秒内没退出就 SIGTERM（Windows 上即结束进程），再 22 秒后强杀。
@@ -215,7 +215,7 @@ TUN 由 helper 启动后，后续开关走完整配置重载：组合、校验�
 虚拟机里看到的三个现象有同一个根因：本机接口客户端在读取回复的 goroutine 上直接调用事件处理函数，而界面收到 `TopicNotice` 时会在处理函数里调 `TakeNotices`。这个调用的回复要由同一个 goroutine 读，于是互相等待：之后的事件和回复全部卡住，界面停在旧画面（服务换代后尤其明显，新服务一启动就有提醒），主线程上的读调用也一直等下去，SIGTERM 时退出流程里的 RPC 同样卡住。现在 `rpc.Conn` 把事件和窗口命令按顺序交给单独的 goroutine 处理（处理函数里可以调用服务），并有测试覆盖。
 
 另外：
-- 恢复提示（「上次澜流未正常退出」）在 `Status().PendingRecovery` 变为 false 时自动关闭（经 ctl 处理、或新服务接管了内核）；重连到新的服务进程时，丢掉旧服务提出的恢复提示、配置错误对话框和未处理的提醒，再按新服务的快照重新判断。
+- 恢复提示（「上次 Lanflow 未正常退出」）在 `Status().PendingRecovery` 变为 false 时自动关闭（经 ctl 处理、或新服务接管了内核）；重连到新的服务进程时，丢掉旧服务提出的恢复提示、配置错误对话框和未处理的提醒，再按新服务的快照重新判断。
 - 关窗、⌘Q、SIGTERM 时界面立刻（不等退出流程走完）`DetachUI`；保存界面状态最多等 2 秒（`PatchUIState` 2 秒超时）。正在退出的界面若收到「显示窗口」（托盘、Finder 激活或第二个界面进程转来的），先脱离再拉起一个新的界面进程，不会被吞掉。
 - 需要用户确认的 ctl/MCP 调用由服务端计时，1 分钟后返回「等待界面确认超时」，弹窗或托盘菜单卡住也不影响；托盘菜单的刷新改到后台。
 

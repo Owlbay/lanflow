@@ -146,7 +146,7 @@ func (s *Service) checkOtherTUNCtx(parent context.Context) error {
 		if msg := s.tailscaleTUNConflict(name); msg != "" {
 			return errors.New(msg)
 		}
-		return fmt.Errorf(i18n.T("检测到其他代理软件的 TUN（%s）正在接管网络。两个 TUN 同时开启会互相冲突，请先在那款软件中关闭 TUN 模式，再开启澜流的 TUN"), name)
+		return fmt.Errorf(i18n.T("检测到其他代理软件的 TUN（%s）正在接管网络。两个 TUN 同时开启会互相冲突，请先在那款软件中关闭 TUN 模式，再开启 Lanflow 的 TUN"), name)
 	}
 	return nil
 }

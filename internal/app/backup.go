@@ -919,7 +919,7 @@ func (s *Service) RestoreBackupWithPassphrase(name, passphrase string) (summary 
 func (s *Service) restoreBackup(name, passphrase string) (summary string, err error) {
 	defer func() { s.logOp("restore backup "+name, err) }()
 	if !isBackupName(name) {
-		return "", errors.New(i18n.T("不是澜流的备份文件名。"))
+		return "", errors.New(i18n.T("不是 Lanflow 的备份文件名。"))
 	}
 	c, set, err := s.webdavClient(true)
 	if err != nil {
@@ -974,7 +974,7 @@ func (s *Service) restoreBackup(name, passphrase string) (summary string, err er
 func (s *Service) DeleteBackup(name string) (err error) {
 	defer func() { s.logOp("delete backup "+name, err) }()
 	if !isBackupName(name) {
-		return errors.New(i18n.T("不是澜流的备份文件名。"))
+		return errors.New(i18n.T("不是 Lanflow 的备份文件名。"))
 	}
 	c, set, err := s.webdavClient(true)
 	if err != nil {

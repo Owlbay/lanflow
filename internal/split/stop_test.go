@@ -155,7 +155,7 @@ func TestRestartForUpdateNoService(t *testing.T) {
 	}
 }
 
-// A newer window asks the older service to quit (as 退出澜流 does, so
+// A newer window asks the older service to quit (as 退出 Lanflow does, so
 // it restores the system proxy and stops its core) rather than only
 // signalling it, and clears the leftovers before the new service starts.
 func TestNewerWindowQuitsOlderServiceGracefully(t *testing.T) {

@@ -32,7 +32,7 @@ func mirrorLabel(m string) string {
 
 // The notes of 下载镜像.
 func mirrorNote() string {
-	return i18n.T("镜像站由第三方运营，澜流不对其内容负责；无法直连 GitHub 时再使用")
+	return i18n.T("镜像站由第三方运营，Lanflow 不对其内容负责；无法直连 GitHub 时再使用")
 }
 
 func mirrorUse() string {

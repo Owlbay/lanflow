@@ -33,7 +33,7 @@
 - **混合版本的代价可接受**：在所有设备升级之前，旧设备写的改动在新设备上需要点一次确认。文档要写明。
 - **不得丢数据**：挂起期间本机不覆盖这份文件（与现有「扣留」一致），本机配置改动也暂不写入；用户可以「加载」或「用本机配置覆盖文件」。
 - **常数时间比较** MAC；MAC 子密钥用 HKDF 与加密密钥分离。
-- 宿主机只跑改动到的包的测试（见 memory：不跑 `./...`、不跑启动 bin/mihomo 的包），不在宿主机启动澜流。
+- 宿主机只跑改动到的包的测试（见 memory：不跑 `./...`、不跑启动 bin/mihomo 的包），不在宿主机启动 Lanflow。
 - 面向用户的文字走 i18n，英文条目放进 `internal/i18n/en_*.go`；改了文字必须跑 `go test ./internal/i18n`。
 - 新增 API 方法必须更新 `internal/app/api.go`、`internal/app/fake`、`internal/rpc/levels.go`，并运行 `go generate ./internal/app/remote/...` 重新生成 `client_gen.go` 与 `manifest_gen.go`。
 

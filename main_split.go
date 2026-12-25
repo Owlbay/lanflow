@@ -202,7 +202,7 @@ func runService(args split.Args) {
 		if confirmed.Load() || signaled.Load() {
 			return
 		}
-		// 退出澜流 from the tray (docs/design.md §6.4): open the window and
+		// 退出 Lanflow from the tray (docs/design.md §6.4): open the window and
 		// confirm there while the system proxy is on (falling back to a native
 		// dialog only if starting the window fails).
 		e.PreventDefault()
@@ -618,7 +618,7 @@ func runWindow(args split.Args) {
 	mygo.App.OnOpenURL(func(u string) { open(u) })
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		// Closing the window ends this process only; any other quit (⌘Q,
-		// the app menu, the tray asking) is 退出澜流 and ends the service
+		// the app menu, the tray asking) is 退出 Lanflow and ends the service
 		// too, after the usual confirmation.
 		if e.SessionEnding || quitting.Load() || closingWindow.Load() || serviceQuitting.Load() || signaled.Load() {
 			quitting.Store(true)
@@ -689,7 +689,7 @@ func runWindow(args split.Args) {
 			closingWindow.Store(true)
 			// macOS 关闭窗口时隐藏 Dock 图标
 			if runtime.GOOS == "darwin" {
-			    mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
+				mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 			}
 			detachDone := make(chan struct{})
 			go func() {
@@ -755,7 +755,7 @@ const finishWatchdog = 15 * time.Second
 func showError(msg string) {
 	mygo.App.WhenReady(func() {
 		go func() {
-			_, _ = mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: i18n.T("澜流 Lanflow"), Message: msg})
+			_, _ = mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "Lanflow", Message: msg})
 			mygo.App.Quit()
 		}()
 	})

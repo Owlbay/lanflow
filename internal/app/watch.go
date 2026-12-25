@@ -591,7 +591,7 @@ func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged, wak
 				res.failed = append(res.failed, "core had exited and is not running")
 			}
 		case !s.corePings():
-			s.notify(Notice{Kind: "error", Title: i18n.T("内核无响应，正在重新启动"), Detail: i18n.T("系统唤醒或网络切换后内核没有应答，澜流会重新启动它。")})
+			s.notify(Notice{Kind: "error", Title: i18n.T("内核无响应，正在重新启动"), Detail: i18n.T("系统唤醒或网络切换后内核没有应答，Lanflow 会重新启动它。")})
 			if err := s.RestartCore(); err != nil {
 				s.notify(Notice{Kind: "error", Title: i18n.T("重新启动内核失败"), Detail: err.Error()})
 				res.failed = append(res.failed, "core did not answer; restart failed: "+err.Error())
@@ -633,7 +633,7 @@ func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged, wak
 				s.mu.Unlock()
 				s.abandonProxy(m, port)
 				s.em.emit(TopicStatus)
-				s.notify(Notice{Kind: "error", Title: i18n.T("系统代理已被其他程序修改"), Detail: i18n.T("系统代理不再指向澜流。需要时请在「概览」中重新打开系统代理。")})
+				s.notify(Notice{Kind: "error", Title: i18n.T("系统代理已被其他程序修改"), Detail: i18n.T("系统代理不再指向 Lanflow。需要时请在「概览」中重新打开系统代理。")})
 				res.warned = append(res.warned, "system proxy changed by another app")
 			}
 		}

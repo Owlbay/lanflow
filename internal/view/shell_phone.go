@@ -332,7 +332,7 @@ func (s *Shell) phoneButtons() []phoneTabItem {
 			// goes before a new version's.
 			items[i].Badge, items[i].Note = "•", i18n.T("解密中")
 		case v != "":
-			items[i].Badge, items[i].Note = "NEW", i18n.Tf("澜流有新版本 %s", v) // specs/update-notes-dialog §4
+			items[i].Badge, items[i].Note = "NEW", i18n.Tf("Lanflow 有新版本 %s", v) // specs/update-notes-dialog §4
 		}
 	}
 	return items

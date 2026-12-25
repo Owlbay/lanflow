@@ -275,7 +275,7 @@ func (p *trayPanel) header(c *ui.Context, st model.Status, capSt model.CaptureSt
 					env.Tag(c, i18n.T("解密中"), "orange")
 				}
 			})
-			sub := i18n.T("澜流 Lanflow")
+			sub := "Lanflow"
 			tip := ""
 			switch {
 			case run:
@@ -305,7 +305,7 @@ func (p *trayPanel) header(c *ui.Context, st model.Status, capSt model.CaptureSt
 			})
 		}
 
-		open := env.Button(c.Key("tray-open-top"), env.Btn{Kind: env.Plain, Icon: "expand", IconOnly: true, Label: i18n.T("打开澜流")})
+		open := env.Button(c.Key("tray-open-top"), env.Btn{Kind: env.Plain, Icon: "expand", IconOnly: true, Label: i18n.T("打开 Lanflow")})
 		if open.Clicked() {
 			p.openWindow("")
 		}
@@ -380,10 +380,10 @@ func (p *trayPanel) footer(c *ui.Context, st model.Status) {
 		if footerButton(c.Key("tray-feedback"), "", i18n.T("反馈")).Label(i18n.T("反馈问题")).Clicked() {
 			p.openWindow(OpenFeedback)
 		}
-		if footerButton(c.Key("tray-open"), "", i18n.T("打开")).Label(i18n.T("打开澜流")).Clicked() {
+		if footerButton(c.Key("tray-open"), "", i18n.T("打开")).Label(i18n.T("打开 Lanflow")).Clicked() {
 			p.openWindow("")
 		}
-		if footerButton(c.Key("tray-quit"), "", i18n.T("退出")).Label(i18n.T("退出澜流")).TextColor(tk.BadText).Clicked() {
+		if footerButton(c.Key("tray-quit"), "", i18n.T("退出")).Label(i18n.T("退出 Lanflow")).TextColor(tk.BadText).Clicked() {
 			if p.close != nil {
 				p.close()
 			}

@@ -1,6 +1,6 @@
 # 第三方组件声明 / Third-Party Notices
 
-澜流 Lanflow 本身以 [MIT 许可证](LICENSE) 发布。安装包里还带有下列第三方组件，各自遵循自己的许可证。
+Lanflow 本身以 [MIT 许可证](LICENSE) 发布。安装包里还带有下列第三方组件，各自遵循自己的许可证。
 
 每个安装包内的 `licenses/` 文件夹（macOS 在 `Lanflow.app/Contents/Resources/licenses/`，Windows 在安装目录的 `licenses\`）有这些许可证的全文，由 `scripts/collect-licenses.sh` 在打包时从上游文件生成。
 
@@ -16,7 +16,7 @@ Lanflow itself is released under the MIT License. The packages also contain the 
 
 Mihomo v1.19.35 is distributed with Lanflow as a separate, unmodified program under the GNU General Public License, version 3. The complete corresponding source code of that version is at the link above.
 
-在澜流内（设置 › 内核）另行下载的其他 Mihomo 版本来自同一仓库，源代码在同名 tag。
+在 Lanflow 内（设置 › 内核）另行下载的其他 Mihomo 版本来自同一仓库，源代码在同名 tag。
 
 ## 地理数据库（随包分发的数据文件）
 
@@ -30,7 +30,7 @@ This product includes GeoLite2 Data created by MaxMind, available from <https://
 
 ## 网络名单（不随包分发，首次检测时下载）
 
-检测页可以把出口地址与下列公开名单比对。名单不在安装包里，默认开启：用户第一次点「开始检测」时，澜流直接从发布方下载到本机的缓存目录；在检测设置里关闭后删除。数据归各发布方所有，适用其各自的条款。
+检测页可以把出口地址与下列公开名单比对。名单不在安装包里，默认开启：用户第一次点「开始检测」时，Lanflow 直接从发布方下载到本机的缓存目录；在检测设置里关闭后删除。数据归各发布方所有，适用其各自的条款。
 
 | 名单 | 发布方 | 下载地址 |
 | --- | --- | --- |
@@ -48,7 +48,7 @@ These network lists are not part of the packages. They are on by default: Lanflo
 
 陆地轮廓由 [Natural Earth](https://www.naturalearthdata.com) 1:110m 陆地多边形生成（公有领域）。Made with Natural Earth.
 
-## Go 模块（编入澜流与权限组件）
+## Go 模块（编入 Lanflow 与权限组件）
 
 版本以 [`go.mod`](go.mod) 为准；每个发布版另附 SPDX 格式的 SBOM（`lanflow-<tag>.spdx.json`）。
 
@@ -78,7 +78,7 @@ These network lists are not part of the packages. They are on by default: Lanflo
 
 ## iOS 包隧道扩展（PacketTunnel.appex，仅 iOS）
 
-iOS 不能启动子进程，所以 iOS 版的 Mihomo 不是随包的独立程序，而是以 Go 库的形式编进包隧道扩展 `PacketTunnel.appex`（源码：[`mobile/ios/tunnelcore`](mobile/ios/tunnelcore)、[`mobile/ios/PacketTunnel`](mobile/ios/PacketTunnel)）。该扩展是与 Mihomo v1.19.35 等 GPL-3.0 代码静态链接的组合作品，整体按 GNU General Public License v3.0 分发；澜流自己的这部分代码（MIT）与 GPL-3.0 兼容，其完整源代码即本仓库对应 tag。澜流主程序不链接 Mihomo，许可证不受影响。
+iOS 不能启动子进程，所以 iOS 版的 Mihomo 不是随包的独立程序，而是以 Go 库的形式编进包隧道扩展 `PacketTunnel.appex`（源码：[`mobile/ios/tunnelcore`](mobile/ios/tunnelcore)、[`mobile/ios/PacketTunnel`](mobile/ios/PacketTunnel)）。该扩展是与 Mihomo v1.19.35 等 GPL-3.0 代码静态链接的组合作品，整体按 GNU General Public License v3.0 分发；Lanflow 自己的这部分代码（MIT）与 GPL-3.0 兼容，其完整源代码即本仓库对应 tag。Lanflow 主程序不链接 Mihomo，许可证不受影响。
 
 On iOS, Mihomo v1.19.35 is linked as a library into the packet tunnel extension `PacketTunnel.appex`, which as a whole is distributed under the GNU General Public License, version 3. Its complete corresponding source code is this repository at the matching tag together with the modules listed below at the versions in [`mobile/ios/tunnelcore/go.mod`](mobile/ios/tunnelcore/go.mod).
 

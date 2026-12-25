@@ -1,15 +1,15 @@
 # Tailscale
 
-澜流有两种方式与 tailnet 打交道，二选一：
+Lanflow 有两种方式与 tailnet 打交道，二选一：
 
 | | Tailscale 兼容 | 内置 Tailscale |
 |---|---|---|
-| 需要 Tailscale App | 是（在澜流旁边运行） | 否 |
-| 谁连 tailnet | Tailscale App（系统网卡 utunN） | 澜流的内核（Mihomo `type: tailscale` 出站，tsnet） |
-| 哪些流量能到 tailnet | 本机所有流量 | 只有经过澜流的流量：TUN、系统代理、设置了代理的应用 |
+| 需要 Tailscale App | 是（在 Lanflow 旁边运行） | 否 |
+| 谁连 tailnet | Tailscale App（系统网卡 utunN） | Lanflow 的内核（Mihomo `type: tailscale` 出站，tsnet） |
+| 哪些流量能到 tailnet | 本机所有流量 | 只有经过 Lanflow 的流量：TUN、系统代理、设置了代理的应用 |
 | 别的设备访问本机服务（SSH、文件共享） | 可以 | 不可以：本机不是 tailnet 节点 |
 | Taildrop、Tailscale SSH | 可用 | 不可用 |
-| 退出澜流 | tailnet 不受影响 | tailnet 断开 |
+| 退出 Lanflow | tailnet 不受影响 | tailnet 断开 |
 | 设置项 | `TailscaleCompat`（默认开） | `TailscaleBuiltin`（默认关，只在本机，不参与配置同步） |
 
 两者共用隐藏出站名 `LANFLOW-TAILSCALE`（`profile.TailscaleOutbound`）和用户的补充列表
@@ -56,10 +56,10 @@ sniffer:
 
 ### 登录与状态
 
-Mihomo 懒启动 tsnet：第一条连接或 DNS 查询到达出站时才启动。因此每次内核启动 / 重载后澜流用延迟测试探一次
+Mihomo 懒启动 tsnet：第一条连接或 DNS 查询到达出站时才启动。因此每次内核启动 / 重载后 Lanflow 用延迟测试探一次
 （`ProxyDelay(LANFLOW-TAILSCALE, http://100.100.100.100/)`）让它启动。
 
-状态只能从内核日志读到，澜流为此单独开一条日志流（`runTailscaleLogs`，与「日志」页的级别无关）：
+状态只能从内核日志读到，Lanflow 为此单独开一条日志流（`runTailscaleLogs`，与「日志」页的级别无关）：
 
 | 日志（前缀 `[Tailscale](LANFLOW-TAILSCALE) `） | 级别 | 状态 |
 |---|---|---|

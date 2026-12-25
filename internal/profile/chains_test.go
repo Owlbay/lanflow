@@ -202,7 +202,7 @@ func TestChainValidation(t *testing.T) {
 		{"group in the middle", model.ProxyChain{ID: "x", Name: "X", Hops: []string{"A", "香港", "B"}}, "是代理组"},
 		{"one hop", model.ProxyChain{ID: "x", Name: "X", Hops: []string{"A"}}, "2–5 跳"},
 		{"six hops", model.ProxyChain{ID: "x", Name: "X", Hops: []string{"A", "B", "C", "W", "D", "E"}}, "2–5 跳"},
-		{"reserved hop", model.ProxyChain{ID: "x", Name: "X", Hops: []string{"A", "LANFLOW-MITM-abc"}}, "澜流生成的出站"},
+		{"reserved hop", model.ProxyChain{ID: "x", Name: "X", Hops: []string{"A", "LANFLOW-MITM-abc"}}, "Lanflow 生成的出站"},
 		{"entry is the first select group", model.ProxyChain{ID: "x", Name: "X", Hops: []string{"节点选择", "B"}}, "形成环路"},
 		{"entry contains the first select group", model.ProxyChain{ID: "x", Name: "X", Hops: []string{"外层", "B"}}, "形成环路"},
 	}

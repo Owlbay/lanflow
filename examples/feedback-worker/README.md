@@ -1,6 +1,6 @@
 # 反馈上报 Worker 示例
 
-一个最小的 Cloudflare Worker，按 [`docs/feedback-api.md`](../../docs/feedback-api.md) 接收澜流的反馈报告。只是示例：澜流仓库不会部署它，也不会替你创建任何 Cloudflare 资源。
+一个最小的 Cloudflare Worker，按 [`docs/feedback-api.md`](../../docs/feedback-api.md) 接收 Lanflow 的反馈报告。只是示例：Lanflow 仓库不会部署它，也不会替你创建任何 Cloudflare 资源。
 
 它做的事：
 
@@ -25,7 +25,7 @@ npx wrangler secret put REPORT_TOKEN          # 输入一个随机字符串，�
 npx wrangler deploy
 ```
 
-部署后得到形如 `https://lanflow-feedback.<子域>.workers.dev` 的地址。在澜流 设置 › 常规 › 关于 › 反馈上报 › 配置… 中：
+部署后得到形如 `https://lanflow-feedback.<子域>.workers.dev` 的地址。在 Lanflow 设置 › 常规 › 关于 › 反馈上报 › 配置… 中：
 
 - 上报地址：填这个地址（不带 `/v1/reports`）。
 - 访问令牌：填 `REPORT_TOKEN` 的值。
@@ -49,7 +49,7 @@ npx wrangler r2 object get "lanflow-feedback/reports/<日期>/<id>.tar.gz" --fil
 tar -xzf report.tar.gz -C report/
 ```
 
-想在澜流里显示查看链接，可以设置 `VIEW_BASE_URL`（例如一个用 Cloudflare Access 保护的页面），Worker 会返回 `url = VIEW_BASE_URL + id`。
+想在 Lanflow 里显示查看链接，可以设置 `VIEW_BASE_URL`（例如一个用 Cloudflare Access 保护的页面），Worker 会返回 `url = VIEW_BASE_URL + id`。
 
 ## 本地调试
 
@@ -62,7 +62,7 @@ curl -i http://localhost:8787/v1/reports \
   -d '{"schema":1,"id":"5f0c2b7e-3a1d-4c8e-9b6a-2d4f1e8c7a90","kind":"manual","createdAt":"2026-11-10T12:00:00Z","description":"test","app":{"version":"dev","os":"darwin","arch":"arm64"},"errors":[],"attachments":[]}'
 ```
 
-再发一次同样的请求会得到 200（去重）。澜流里也可以把上报地址设为 `http://localhost:8787` 直接测试（仅 localhost 允许 http）。
+再发一次同样的请求会得到 200（去重）。Lanflow 里也可以把上报地址设为 `http://localhost:8787` 直接测试（仅 localhost 允许 http）。
 
 ## 局限
 

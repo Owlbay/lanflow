@@ -82,7 +82,7 @@ func consentTitle(req AgentConsent) string {
 	case "danger", "high":
 		return i18n.Tf("允许「%s」执行这项操作吗？", who)
 	}
-	return i18n.Tf("允许「%s」修改澜流的配置吗？", who)
+	return i18n.Tf("允许「%s」修改 Lanflow 的配置吗？", who)
 }
 
 func consentBody(req AgentConsent) string {

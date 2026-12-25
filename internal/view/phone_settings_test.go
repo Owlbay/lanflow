@@ -274,9 +274,9 @@ func testPhoneSettingsForms(t *testing.T) {
 	open("dns", "DNS 设置来源", "模式", "上游服务器", "按域名指定服务器", "自定义 hosts")
 	phoneClick(t, tt, i18n.T("DNS 设置来源"))
 	pushed("DNS 设置来源")
-	phoneClick(t, tt, i18n.T("由澜流接管"))
+	phoneClick(t, tt, i18n.T("由 Lanflow 接管"))
 	if s.phoneTitle() != i18n.T("设置") || !tt.HasText(applyBar) {
-		t.Fatalf("choosing 由澜流接管: title %q, no 应用 bar: %q", s.phoneTitle(), tt.Texts())
+		t.Fatalf("choosing 由 Lanflow 接管: title %q, no 应用 bar: %q", s.phoneTitle(), tt.Texts())
 	}
 	noForms("dns (taken over)")
 	phoneClick(t, tt, i18n.T("上游服务器"))
@@ -306,7 +306,7 @@ func testPhoneSettingsForms(t *testing.T) {
 	// 嗅探: each protocol's switch, its ports a row pushing their editor.
 	open("sniffer", "嗅探设置来源", "HTTP 端口", "QUIC 端口", "强制嗅探的域名")
 	phoneClick(t, tt, i18n.T("嗅探设置来源"))
-	phoneClick(t, tt, i18n.T("由澜流接管"))
+	phoneClick(t, tt, i18n.T("由 Lanflow 接管"))
 	phoneClick(t, tt, i18n.Tf("%s 端口", "HTTP"))
 	pushed(i18n.Tf("%s 端口", "HTTP"))
 	typeInto(i18n.Tf("%s 端口", "HTTP"), ", 81")

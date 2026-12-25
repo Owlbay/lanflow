@@ -9,7 +9,6 @@ func init() {
 			"核心进程已退出": "Core process exited",
 
 			// internal/platform/tunnel/tunnel_android.go
-			"澜流 · %s":                "Lanflow · %s",
 			"VPN 运行中":                "VPN Running",
 			"代理 ↑%s ↓%s\n直连 ↑%s ↓%s": "Proxy ↑%s ↓%s\nDirect ↑%s ↓%s",
 			"%d 个连接":                 "%d connections",

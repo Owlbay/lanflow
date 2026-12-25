@@ -37,7 +37,7 @@ func helperDigest(bin string) (string, error) {
 func checkHelperDigest(sum string) (string, error) {
 	if want := strings.ToLower(strings.TrimSpace(ExpectedHelperSHA256)); want != "" {
 		if sum != want {
-			return "", errors.New("权限组件程序校验失败，与应用构建时记录的不一致，请重新下载安装澜流")
+			return "", errors.New("权限组件程序校验失败，与应用构建时记录的不一致，请重新下载安装 Lanflow")
 		}
 		return want, nil
 	}

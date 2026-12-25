@@ -212,7 +212,7 @@ func TestAggregateTapWithKeyboard(t *testing.T) {
 		w, h int
 		keys float32
 	}{{env.FormPhone, 402, 874, 336}, {env.FormTablet, 1180, 820, 400}} {
-		for _, button := range []string{"生成配置", "导入澜流", "保存为模板"} {
+		for _, button := range []string{"生成配置", "导入 Lanflow", "保存为模板"} {
 			if x.form == env.FormPhone && button == "保存为模板" {
 				continue // in the ⋯, which the keyboard does not move
 			}
@@ -270,7 +270,7 @@ func TestAggregateTapWithKeyboard(t *testing.T) {
 						if d.preview == nil || d.previewOf.Sources[0].URL != want {
 							t.Errorf("built %+v of %+v, error %q", d.preview, d.previewOf.Sources, d.err)
 						}
-					case "导入澜流":
+					case "导入 Lanflow":
 						if d.open || d.err != "" {
 							t.Fatalf("not saved: %q", d.err)
 						}
@@ -365,7 +365,7 @@ func TestLinkLeftComposing(t *testing.T) {
 					p.imp = importDialog{open: true, url: typed}
 					link := &p.imp.url
 					if !dialog {
-						p, button, other = NewAggregates(e), "导入澜流", "名称"
+						p, button, other = NewAggregates(e), "导入 Lanflow", "名称"
 						if x.form == env.FormTablet { // 名称 is folded away
 							other = "节点链接"
 						}

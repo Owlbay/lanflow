@@ -47,7 +47,7 @@ type BackgroundOptions struct {
 	// ToggleWindow is the window shortcut: close the window when it is in
 	// front, else show it.
 	ToggleWindow func()
-	// Quit is the tray's 退出澜流.
+	// Quit is the tray's 退出 Lanflow.
 	Quit func()
 	// Settings is called on start and after every settings change (the
 	// login item follows them).
@@ -267,7 +267,7 @@ func (b *Background) refreshTray() {
 // messageBox asks with a native dialog (no window of Lanflow's own).
 func messageBox(title, body string, buttons []string, cancel int) int {
 	mygo.App.Focus()
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageQuestion, Title: i18n.T("澜流 Lanflow"), Message: title, Detail: body,
+	res, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageQuestion, Title: "Lanflow", Message: title, Detail: body,
 		Buttons: buttons, DefaultButton: cancel, CancelButton: cancel})
 	if err != nil {
 		log.Printf("lanflow: dialog: %v", err)

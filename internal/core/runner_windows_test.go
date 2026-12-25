@@ -38,7 +38,7 @@ func TestDialChecksControllerServer(t *testing.T) {
 	if c, err := dial(ctx, addr); err == nil {
 		c.Close()
 		t.Fatal("dial accepted a pipe served by an unknown process")
-	} else if !strings.Contains(err.Error(), "不是澜流启动的 Mihomo 内核") {
+	} else if !strings.Contains(err.Error(), "不是 Lanflow 启动的 Mihomo 内核") {
 		t.Fatalf("dial error: %v", err)
 	}
 	trackServer(os.Getpid())

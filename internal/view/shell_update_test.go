@@ -99,7 +99,7 @@ func TestUpdateBadgeAndDialog(t *testing.T) {
 	}
 	page.CheckAppUpdate(true, nil)
 	tt.Frame()
-	tip := i18n.Tf("澜流有新版本 %s，点击查看更新内容", "0.2.0")
+	tip := i18n.Tf("Lanflow 有新版本 %s，点击查看更新内容", "0.2.0")
 	if _, ok := tt.AccessByRole(ui.RoleButton, tip); !ok {
 		t.Fatalf("no NEW button labeled %q: %q", tip, tt.Texts())
 	}
@@ -439,7 +439,7 @@ func TestUpdateToastOpensDialog(t *testing.T) {
 	withUpdate(s, &fakeAppUpdate{version: "0.2.0", notes: "- 新增"}, nil)
 	s.CheckUpdatesAtLaunch()
 	tt.Frame()
-	if !tt.HasText("澜流有新版本 0.2.0") || !tt.HasText("稍后可点侧栏顶部的 NEW 查看") {
+	if !tt.HasText("Lanflow 有新版本 0.2.0") || !tt.HasText("稍后可点侧栏顶部的 NEW 查看") {
 		t.Fatalf("toast: %q", tt.Texts())
 	}
 	if tt.HasText("前往设置") {

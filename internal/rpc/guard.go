@@ -155,10 +155,10 @@ func (g *guard) check(ss *session, method string, level Level, high bool, summar
 	case LevelRead:
 		return nil
 	case LevelUI:
-		return denied("%s 只供澜流界面调用", method)
+		return denied("%s 只供 Lanflow 界面调用", method)
 	case LevelDanger:
 		if id.Kind == KindMCP {
-			return denied("MCP 不开放危险操作 %s：请在澜流界面中操作", method)
+			return denied("MCP 不开放危险操作 %s：请在 Lanflow 界面中操作", method)
 		}
 		a, err := g.ask(ss, Consent{Client: id.String(), Agent: id.Name, Kind: LevelDanger, Method: method, Summary: summary})
 		if err != nil {
@@ -215,7 +215,7 @@ func (g *guard) checkSensitive(ss *session, id Identity, method, summary string)
 	reveal := ss.reveal
 	ss.mu.Unlock()
 	if id.Kind == KindCtl && !reveal {
-		return denied("%s 会返回敏感内容：需要加 --reveal，并在澜流界面中确认", method)
+		return denied("%s 会返回敏感内容：需要加 --reveal，并在 Lanflow 界面中确认", method)
 	}
 	ss.askMu.Lock()
 	defer ss.askMu.Unlock()
@@ -246,7 +246,7 @@ func (g *guard) checkWrite(ss *session, id Identity, method, summary string) err
 	_, _, genuine := ss.peer()
 	if allow, ok := g.grant(who); ok {
 		if !allow {
-			return refused("用户已拒绝「%s」修改澜流的配置；可在 设置 › Agent 撤销这个决定", who)
+			return refused("用户已拒绝「%s」修改 Lanflow 的配置；可在 设置 › Agent 撤销这个决定", who)
 		}
 		if genuine {
 			return nil
@@ -260,7 +260,7 @@ func (g *guard) checkWrite(ss *session, id Identity, method, summary string) err
 	// Another connection of the same agent may have been answered meanwhile.
 	if allow, ok := g.grant(who); ok {
 		if !allow {
-			return refused("用户已拒绝「%s」修改澜流的配置", who)
+			return refused("用户已拒绝「%s」修改 Lanflow 的配置", who)
 		}
 		if genuine {
 			return nil
@@ -287,7 +287,7 @@ func (g *guard) checkWrite(ss *session, id Identity, method, summary string) err
 		if err := g.setGrant(who, false); err != nil {
 			return err
 		}
-		return refused("用户拒绝了「%s」修改澜流的配置", who)
+		return refused("用户拒绝了「%s」修改 Lanflow 的配置", who)
 	}
 }
 
@@ -297,7 +297,7 @@ func (g *guard) checkWrite(ss *session, id Identity, method, summary string) err
 func (g *guard) checkHigh(ss *session, id Identity, method, summary string) error {
 	who := grantName(id)
 	if allow, ok := g.grant(who); ok && !allow {
-		return refused("用户已拒绝「%s」修改澜流的配置；可在 设置 › Agent 撤销这个决定", who)
+		return refused("用户已拒绝「%s」修改 Lanflow 的配置；可在 设置 › Agent 撤销这个决定", who)
 	}
 	// Scripts that run Lanflow's own `lanflow ctl` may have been allowed
 	// for good (CtlHighGrant).
@@ -339,7 +339,7 @@ func (g *guard) ask(ss *session, c Consent) (Answer, error) {
 
 func (g *guard) askLocked(ss *session, c Consent) (Answer, error) {
 	if g.prompt == nil {
-		return "", refused("需要用户授权，但澜流无法弹出授权窗口（没有界面）")
+		return "", refused("需要用户授权，但 Lanflow 无法弹出授权窗口（没有界面）")
 	}
 	c.PID, c.Path, _ = ss.peer()
 	if line := PeerLine(c.PID, c.Path); line != "" {

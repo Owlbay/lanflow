@@ -77,7 +77,7 @@ const (
 
 // Errors of the data bundle's format.
 var (
-	ErrDataForeign         = i18n.Error("数据包由更新版本的澜流写入，请先升级澜流。")
+	ErrDataForeign         = i18n.Error("数据包由更新版本的 Lanflow 写入，请先升级 Lanflow。")
 	ErrDataKeyMismatch     = i18n.Error("数据包的密钥与本机的同步口令不符，口令可能已在其他设备上修改。")
 	ErrDataItemDamaged     = i18n.Error("数据项已损坏，或不属于这一项。")
 	ErrDataManifestInvalid = i18n.Error("数据包清单无效。")

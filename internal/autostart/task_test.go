@@ -7,12 +7,12 @@ import (
 )
 
 type fakeTaskStore struct {
-	spec    taskSpec
-	has     bool
-	setErr  error
-	delErr  error
-	setOps  int
-	delOps  int
+	spec   taskSpec
+	has    bool
+	setErr error
+	delErr error
+	setOps int
+	delOps int
 }
 
 func (f *fakeTaskStore) Get() (taskSpec, bool, error) { return f.spec, f.has, nil }
@@ -35,7 +35,7 @@ func (f *fakeTaskStore) Delete() error {
 
 func TestTaskXMLRoundTrip(t *testing.T) {
 	want := taskSpec{
-		Command:   `C:\Users\Alice\AppData\Local\Programs\Lanflow 澜流\Lanflow.exe`,
+		Command:   `C:\Users\Alice\AppData\Local\Programs\Lanflow 客户端\Lanflow.exe`,
 		Arguments: "--service --login",
 		UserSID:   "S-1-5-21-100-200-300-1001",
 		Highest:   true,
@@ -54,7 +54,7 @@ func TestTaskXMLRoundTrip(t *testing.T) {
 	if !taskMatches(got, want) {
 		t.Fatalf("round-trip mismatch:\n got: %+v\nwant: %+v", got, want)
 	}
-	if !strings.Contains(decodeTaskXMLBytes(data), `WorkingDirectory>C:\Users\Alice\AppData\Local\Programs\Lanflow 澜流</WorkingDirectory>`) {
+	if !strings.Contains(decodeTaskXMLBytes(data), `WorkingDirectory>C:\Users\Alice\AppData\Local\Programs\Lanflow 客户端</WorkingDirectory>`) {
 		t.Fatalf("missing WorkingDirectory in XML:\n%s", decodeTaskXMLBytes(data))
 	}
 	disabled := strings.Replace(decodeTaskXMLBytes(data), "<Enabled>true</Enabled>", "<Enabled>false</Enabled>", 1)

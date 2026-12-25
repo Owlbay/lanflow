@@ -58,7 +58,7 @@ func (s *Shell) openExternal(url string) {
 // press on the strip itself moves the window.
 func (s *Shell) updateBadge(c *ui.Context, version string) {
 	tk := env.Tokens(c)
-	tip := i18n.Tf("澜流有新版本 %s，点击查看更新内容", version)
+	tip := i18n.Tf("Lanflow 有新版本 %s，点击查看更新内容", version)
 	btn := ui.ButtonBase(c.Key("sb:new")).Row().Height(18).Padding(0, 8).Radius(env.RadiusFull).AlignItems(ui.Center).Shrink(0).
 		Label(tip).Tooltip(tip).Cursor(ui.CursorPointer).
 		Background(tk.Accent).TextColor(tk.OnAccent)

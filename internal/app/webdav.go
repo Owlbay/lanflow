@@ -263,7 +263,7 @@ func (c *webdavClient) get(ctx context.Context, p string) ([]byte, error) {
 		return nil, fmt.Errorf(i18n.T("下载备份失败：%v"), err)
 	}
 	if len(data) > maxBackupBytes {
-		return nil, errors.New(i18n.T("备份文件过大，不像是澜流的设置文件。"))
+		return nil, errors.New(i18n.T("备份文件过大，不像是 Lanflow 的设置文件。"))
 	}
 	return data, nil
 }

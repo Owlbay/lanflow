@@ -55,7 +55,7 @@ var settingsSnapshots = []snapshot{
 		clickScrolled(t, tt, i18n.T("管理备份…"))
 	}},
 	{name: "dialog-hosts", page: env.Settings, arg: "dns", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
-		clickScrolled(t, tt, i18n.T("由澜流接管")) // the subscription's are not edited
+		clickScrolled(t, tt, i18n.T("由 Lanflow 接管")) // the subscription's are not edited
 		tt.Frame()
 		envtest.ScrollIntoView(t, tt, i18n.T("编辑…"))
 		tt.Scroll(600, 400, 0, 100) // from under the bar with 应用
