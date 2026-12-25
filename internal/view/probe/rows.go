@@ -262,20 +262,8 @@ func yesNo(v *bool) string {
 	return i18n.T("否")
 }
 
-// countryText names a country for the UI: the Chinese name in Chinese,
-// the ISO code in English (the geo tables carry no English names).
-func countryText(cc string) string {
-	if cc == "" {
-		return "—"
-	}
-	if i18n.Lang() == i18n.EN {
-		return cc
-	}
-	if n := geo.CountryName(cc); n != "" {
-		return n
-	}
-	return cc
-}
+// countryText is env.CountryText.
+func countryText(cc string) string { return env.CountryText(cc) }
 
 // placeText is the country and, when the place is that precise, the city.
 func placeText(pl *model.Place) string {

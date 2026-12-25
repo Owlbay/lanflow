@@ -6,6 +6,7 @@
 #   <dest>/mihomo/LICENSE             Mihomo's license (GPL-3.0), as fetched and
 #                                     verified by fetch-core.sh
 #   <dest>/mihomo/SOURCE.txt          where the source of exactly this version is
+#   <dest>/circle-flags/LICENSE       the license (MIT) of the flags in the app
 #   <dest>/geodata/NOTICE.txt         origin and attribution of the geo databases,
 #                                     with the SHA-256 of the files packed
 #   <dest>/go/go/                     the Go distribution's LICENSE and PATENTS
@@ -72,6 +73,10 @@ Lanflow 随包分发 Mihomo ${MIHOMO_VERSION} 的官方发布版，作为独立�
 第 3 版（GPL-3.0）发布，许可证全文见同目录的 LICENSE。与该版本完全对应的源代码见上面的
 链接。之后在 Lanflow 内安装的其他 Mihomo 版本来自同一仓库，源代码在同名 tag。
 EOF
+
+# --- flags ----------------------------------------------------------------
+mkdir -p "$DEST/circle-flags"
+cp internal/view/env/flags/LICENSE "$DEST/circle-flags/LICENSE"
 
 # --- geodata --------------------------------------------------------------
 scripts/geo-notice.sh > "$DEST/geodata/NOTICE.txt"
@@ -150,6 +155,7 @@ Licenses of Lanflow and of what ships with it (${GOOS_T}/${GOARCH_T}).
   lanflow/                 Lanflow itself (MIT)
   mihomo/                  the Mihomo core (GPL-3.0): license text, and where
                            the source of this version is (SOURCE.txt)
+  circle-flags/            the flags (MIT)
   geodata/                 origin and attribution of the geo databases
   go/                      the Go distribution and the Go modules linked into
                            Lanflow and its helper, each under its module path

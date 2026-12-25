@@ -29,6 +29,7 @@ import (
 	"lanflow/internal/model"
 	"lanflow/internal/platform/atrust"
 	"lanflow/internal/platform/helper"
+	"lanflow/internal/platform/procmem"
 	"lanflow/internal/platform/tailscale"
 	"lanflow/internal/platform/tunnel"
 	"lanflow/internal/profile"
@@ -52,6 +53,8 @@ type Service struct {
 	alog     *applog.Logger   // <LogDir>/lanflow.log (applog.go)
 	elog     *applog.ErrorLog // <LogDir>/errors.jsonl (feedback.go)
 	pac      pacServer        // PAC file server for the PAC system-proxy mode (pac.go)
+
+	appMem, appMemAt atomic.Int64 // this process's memory and when it was read, in Unix ns (appMemory)
 
 	rootCtx    context.Context
 	rootCancel context.CancelFunc
@@ -1028,6 +1031,7 @@ func (s *Service) Status() model.Status {
 		st.RuleCount = len(s.state.rules)
 		st.OverrideCount = len(s.state.overrides.List)
 		s.mu.RUnlock()
+		st.AppPID, st.AppMemory = os.Getpid(), s.appMemory()
 		return st
 	}
 	s.mu.RUnlock()
@@ -1049,7 +1053,22 @@ func (s *Service) Status() model.Status {
 	st.GroupCount = visibleGroupCount(s.state.proxies.Groups)
 	st.RuleCount = len(s.state.rules)
 	st.OverrideCount = len(s.state.overrides.List)
+	st.AppPID, st.AppMemory = os.Getpid(), s.appMemory()
 	return st
+}
+
+// appMemoryTTL bounds how often the process's memory is read: Status is
+// asked for on every frame.
+const appMemoryTTL = time.Second
+
+// appMemory is the memory of this process.
+func (s *Service) appMemory() int64 {
+	now := time.Now().UnixNano()
+	if at := s.appMemAt.Load(); at == 0 || now-at >= int64(appMemoryTTL) {
+		s.appMem.Store(procmem.Self())
+		s.appMemAt.Store(now)
+	}
+	return s.appMem.Load()
 }
 
 // hintFile exists once the system-proxy hint bubble has served its purpose.

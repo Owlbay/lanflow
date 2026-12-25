@@ -1,6 +1,6 @@
 // Package overview is the 概览 page (specs/ui-redesign §9.2): cards with the
-// connection (hero.go), the speeds, the mode, the switches, the subscription
-// and the connections (tiles.go), the exit map with its routes (exitmap.go)
+// connection (hero.go), the speeds, the mode, the switches, the subscription,
+// the connections, the memory and the nodes (tiles.go), the exit map with its routes (exitmap.go)
 // and the traffic of the day (traffic.go).
 package overview
 
@@ -41,6 +41,8 @@ type Page struct {
 	stats      model.TrafficStats // today's, read again when statsStale or on another day
 	statsStale *env.Stale
 	statsDay   int
+	memory     int64 // the window's own, as of memoryAt (ownMemory)
+	memoryAt   time.Time
 	exits      []model.ExitRoute // the last ones in use, for the colors of stats
 	clock      func() time.Time  // time.Now but in tests
 
@@ -106,6 +108,10 @@ const (
 	exitsAcross    = 360
 )
 
+// tallPage is the height of the page from which the traffic of the day, under
+// the small cards, has room for its number in a line of its own.
+const tallPage = 800
+
 // cards lays the page out. What does not fit the window scrolls; what room
 // is left goes to the exits and the traffic of the day.
 func (p *Page) cards(c *ui.Context, st model.Status) {
@@ -146,6 +152,10 @@ func (p *Page) cards(c *ui.Context, st model.Status) {
 		func() { p.subscriptionCard(c) },
 		func() { p.connectionsCard(c) },
 	}
+	more := []func(){
+		func() { p.memoryCard(c, st) },
+		func() { p.nodesCard(c) },
+	}
 
 	sc.Children(func() {
 		page := ui.Column(c).MinHeight(room.H).Padding(0, z.PagePad, z.PagePad, z.PagePad).Gap(z.CardGap)
@@ -153,11 +163,11 @@ func (p *Page) cards(c *ui.Context, st model.Status) {
 			p.coreBanners(c, st)
 			if env.TextScale(c) >= 1.5 { // enlarged text: no small cards side by side
 				p.heroCard(c, st, rs)
-				for _, card := range slices.Concat([]func(){mode}, switches, speeds, counts) {
+				for _, card := range slices.Concat([]func(){mode}, switches, speeds, counts, more) {
 					card()
 				}
 				exits().MinHeight(exitsAcross)
-				p.trafficCard(c)
+				p.trafficCard(c, false)
 				return
 			}
 			modeSpan := columns - len(switches)
@@ -168,7 +178,8 @@ func (p *Page) cards(c *ui.Context, st model.Status) {
 					exits().Grow(1).Basis(0).MinWidth(0).MinHeight(exitsMinHeight)
 					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(z.CardGap).Children(func() {
 						row(c, []int{2, 2}, counts...)
-						p.trafficCard(c).Grow(1)
+						row(c, []int{2, 2}, more...)
+						p.trafficCard(c, room.H < tallPage).Grow(1)
 					})
 				})
 				return
@@ -192,7 +203,8 @@ func (p *Page) cards(c *ui.Context, st model.Status) {
 				row(c, []int{2, 2}, speeds...)
 				row(c, []int{2, 2}, counts...)
 			}
-			p.trafficCard(c)
+			row(c, []int{2, 2}, more...)
+			p.trafficCard(c, false)
 		})
 	})
 }

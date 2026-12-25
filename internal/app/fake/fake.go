@@ -109,7 +109,7 @@ func build() *Fake {
 	f.st = model.Status{Core: model.CoreRunning, CoreVersion: "v1.19.33", StartedAt: now.Add(-2*time.Hour - 13*time.Minute),
 		SystemProxy: true, Mode: model.ModeRule, MixedPort: 7890, LANAddress: "192.168.1.23",
 		Up: 24 << 10, Down: 1020 << 10, ProxyUp: 19 << 10, ProxyDown: 860 << 10, DirectUp: 5 << 10, DirectDown: 160 << 10,
-		TotalUp: 21 << 20, TotalDown: 1 << 30, Memory: 48 << 20, CurrentSubscription: "s1", HasSubscriptions: true}
+		TotalUp: 21 << 20, TotalDown: 1 << 30, Memory: 48 << 20, AppMemory: 67 << 20, CurrentSubscription: "s1", HasSubscriptions: true}
 	for i := 0; i < 60; i++ {
 		f.up = append(f.up, int64(10e3+rand.Intn(30e3)))
 		f.down = append(f.down, int64(300e3+rand.Intn(1500e3)))
