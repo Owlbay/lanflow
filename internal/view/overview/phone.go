@@ -57,13 +57,16 @@ func (p *Page) appearanceMenu(c *ui.Context, m *ui.Menu) {
 }
 
 // phoneView lays the cards out in one column that scrolls. The speeds, and the
-// subscription with the connections, share a row, but not with enlarged text.
+// subscription with the connections, share a row, but not with enlarged text,
+// nor where a title has no room in half of it.
 func (p *Page) phoneView(c *ui.Context, st model.Status) {
 	z := env.Sizes(c)
 	rs := p.routes(time.Now())
 	up, down := p.e.API.TrafficHistory()
-	pair := func(a, b func()) {
-		if env.TextScale(c) >= 1.5 {
+	w, _ := c.Size()
+	half := (w - 2*z.PagePad - z.CardGap) / 2
+	pair := func(fit bool, a, b func()) {
+		if env.TextScale(c) >= 1.5 || !fit {
 			// A column of its own each: right in the page's, a card, which
 			// grows and clips, is squeezed and cuts off its curve.
 			ui.Column(c).Children(a)
@@ -77,14 +80,14 @@ func (p *Page) phoneView(c *ui.Context, st model.Status) {
 			p.coreBanners(c, st)
 			p.heroCard(c, st, rs)
 			p.phoneMode(c, st)
-			pair(
+			pair(headFits(c, i18n.T("下载"), arrowSize, half) && headFits(c, i18n.T("上传"), arrowSize, half),
 				func() { p.speedCard(c, st, false, down) },
 				func() { p.speedCard(c, st, true, up) },
 			)
 			if st.Core == model.CoreRunning {
 				p.splitCard(c, st)
 			}
-			pair(
+			pair(headFits(c, i18n.T("订阅"), linkSize, half) && headFits(c, i18n.T("连接"), linkSize, half),
 				func() { p.subscriptionCard(c) },
 				func() { p.connectionsCard(c) },
 			)

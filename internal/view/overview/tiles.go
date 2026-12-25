@@ -29,7 +29,7 @@ func tile(c *ui.Context, key string) ui.Element {
 func headFits(c *ui.Context, title string, arrow, card float32) bool {
 	size, weight := env.TextStyle(c, env.TextCaption)
 	w, _ := c.MeasureText(0, ui.Span{Text: title, Size: size, Weight: weight})
-	return w+1+headGap+arrow <= card-2*env.Sizes(c).CardPad
+	return w+0.5+headGap+arrow <= card-2*env.Sizes(c).CardPad
 }
 
 // countHeight is the least height of the subscription's and the connections'

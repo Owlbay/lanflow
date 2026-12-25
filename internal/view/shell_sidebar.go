@@ -479,6 +479,7 @@ func (s *Shell) statusBar(c *ui.Context, st model.Status, rail bool) {
 	}
 	// A reason, or the state in English, may take a second line; enlarged,
 	// more, with the mode under it.
+	const textsGap = 8 // between the state and the mode beside it
 	large, lines := env.TextScale(c) > 1, 2
 	if large {
 		lines = 4
@@ -487,21 +488,29 @@ func (s *Shell) statusBar(c *ui.Context, st model.Status, rail bool) {
 	if large {
 		padX = 8
 	}
-	size, _ := env.TextStyle(c, env.TextCaption)
+	size, weight := env.TextStyle(c, env.TextCaption)
+	room := env.NavWidth(c) - navStart - sidebarEnd - 2*padX - statusDot
 	if why == "" { // a reason may hold a word of any length
-		room := env.NavWidth(c) - navStart - sidebarEnd - 2*padX - statusDot
 		size = navFit(c, env.TextCaption, room, text, mode)
+	}
+	under := large
+	if mode != "" && !large { // also where the mode leaves the state too little of its two lines
+		w, _ := c.MeasureText(0, ui.Span{Text: mode, Size: size, Weight: weight})
+		state := ui.Span{Text: text, Size: size, Weight: weight}
+		_, line := c.MeasureText(0, state)
+		_, h := c.MeasureText(max(room-w-textsGap, 1), state)
+		under = h > float32(lines)*line+0.5
 	}
 	bar.Padding(6, padX).MarginBottom(8).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			env.StatusDot(c, dot, conn == env.ConnStarting)
-			texts := ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).Basis(0).MinWidth(0)
-			if large {
+			texts := ui.Row(c).Gap(textsGap).AlignItems(ui.Center).Grow(1).Shrink(1).Basis(0).MinWidth(0)
+			if under {
 				texts.Column().Gap(2).AlignItems(ui.Stretch)
 			}
 			texts.Children(func() {
 				label := env.Text(c, env.TextCaption, text).FontSize(size).TextColor(color).MaxLines(lines)
-				if !large {
+				if !under {
 					label.Grow(1).Shrink(1).Basis(0).MinWidth(0)
 				}
 				if why != "" {
