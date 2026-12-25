@@ -1098,6 +1098,9 @@ func TestSettingsStay(t *testing.T) {
 // details, and the address on one line: on a phone, on a tablet either way up
 // and in the desktop's smallest and default windows.
 func TestLargeText(t *testing.T) {
+	// All of the page is in sight: what is cut off at the end of the window has
+	// smaller bounds. The fonts of Linux make it longer than those of macOS.
+	const height = 16000
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
 		i18n.SetLang(lang)
@@ -1119,7 +1122,7 @@ func TestLargeText(t *testing.T) {
 				e, _ := testEnv(api)
 				e.SetForm(c.form)
 				p := New(e)
-				tt := newTester(p, c.w, 9000)
+				tt := newTester(p, c.w, height)
 				tt.SetPreferences(ui.Preferences{TextScale: scale})
 				*p.opened("ip:registry"), *p.opened("leak:DNS") = true, true
 				settle(tt)
@@ -1130,6 +1133,9 @@ func TestLargeText(t *testing.T) {
 					settle(tt)
 					if _, ok := tt.Find(i18n.Tf("授权片 %d", 1)); ok != (open[0] == "Netflix") {
 						t.Errorf("%s: Netflix open %v", where, ok)
+					}
+					if foot, ok := tt.Find(p.read().footnote()); !ok || foot.Y+foot.H > height-1 {
+						t.Fatalf("%s, open %s: the page is longer than the window: %v %+v", where, open[0], ok, foot)
 					}
 					checkWhole(t, where+", open "+open[0], tt, c.left, c.right, c.form != env.FormDesktop)
 				}
