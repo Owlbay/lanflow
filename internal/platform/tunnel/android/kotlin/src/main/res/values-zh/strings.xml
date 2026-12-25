@@ -10,4 +10,8 @@
     <string name="lanflow_widget_default_node">点击按钮开启代理</string>
     <string name="lanflow_widget_toggle_cd">开关代理</string>
     <string name="lanflow_widget_mode_cd">切换分流模式</string>
+    <string name="lanflow_widget_status_connecting">正在连接…</string>
+    <string name="lanflow_widget_status_connected">已连接</string>
+    <string name="lanflow_widget_connect_vpn">连接 VPN</string>
+    <string name="lanflow_widget_disconnect_vpn">断开 VPN</string>
 </resources>

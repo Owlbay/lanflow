@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -144,5 +145,36 @@ func TestNoticesUseMark(t *testing.T) {
 	icon := read(t, filepath.Join(resDir, "drawable", "ic_notif_vpn.xml"))
 	if strings.Count(icon, "<path") != 1 || !strings.Contains(icon, `android:fillColor="#FFFFFFFF"`) {
 		t.Error("ic_notif_vpn is not the white swallow alone")
+	}
+}
+
+// Every language of the widgets, the tile and the notification has every
+// string: a missing one shows as English with no error.
+func TestWidgetStringsMatch(t *testing.T) {
+	names := func(dir string) []string {
+		var doc struct {
+			Strings []struct {
+				Name  string `xml:"name,attr"`
+				Value string `xml:",chardata"`
+			} `xml:"string"`
+		}
+		if err := xml.Unmarshal([]byte(read(t, filepath.Join(resDir, dir, "strings.xml"))), &doc); err != nil {
+			t.Fatalf("%s: %v", dir, err)
+		}
+		var out []string
+		for _, s := range doc.Strings {
+			if strings.TrimSpace(s.Value) == "" {
+				t.Errorf("%s/strings.xml: %s is empty", dir, s.Name)
+			}
+			out = append(out, s.Name)
+		}
+		slices.Sort(out)
+		return out
+	}
+	want := names("values")
+	for _, dir := range []string{"values-zh", "values-ja", "values-ko"} {
+		if got := names(dir); !slices.Equal(got, want) {
+			t.Errorf("%s/strings.xml has %v, values/strings.xml has %v", dir, got, want)
+		}
 	}
 }
