@@ -333,6 +333,17 @@ type UIState struct {
 	// DisclaimerAccepted is the DisclaimerVersion the user agreed to on this
 	// device; 0 = none yet.
 	DisclaimerAccepted int
+	// Theme is how the app looks on this device (设置 › 主题配置).
+	Theme Theme
+}
+
+// Theme is what the user chose of the app's look on this device, but for
+// light and dark (Settings.Appearance). A zero field is the default.
+type Theme struct {
+	Accent    string  `json:",omitempty"` // an accent's ID (internal/view/env)
+	TextScale float32 `json:",omitempty"` // 0 = as the system asks
+	Font      string  `json:",omitempty"` // a font family; "" = the system's
+	Logo      string  `json:",omitempty"` // a look of the app's icon (internal/view/applogo)
 }
 
 // RuleMatch is the result of testing an address against the rules.

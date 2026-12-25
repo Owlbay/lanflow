@@ -253,18 +253,27 @@ func (w *lookWin) choose(appearance string, x, y float32) {
 	w.settle()
 }
 
-// general shows 设置 › 常规, which on a phone is behind a list.
-func (w *lookWin) general() {
+// themePage shows 设置 › 主题配置, which on a phone is behind a list.
+func (w *lookWin) themePage() {
 	w.Helper()
-	w.s.navigate(env.Settings, "")
+	w.s.navigate(env.Settings, "theme")
 	w.tt.Frame()
 	if _, ok := w.tt.AccessByRole(ui.RoleRadio, i18n.T("深色")); !ok {
-		click(w.T, w.tt, i18n.T("常规"))
+		click(w.T, w.tt, i18n.T("主题配置"))
 	}
 	w.run(600 * time.Millisecond)
 }
 
-// option is where an appearance is in 设置 › 常规.
+// languageMenu opens the menu of 语言 in 设置 › 常规.
+func (w *lookWin) languageMenu() {
+	w.Helper()
+	w.s.navigate(env.Settings, "general")
+	w.tt.Frame()
+	w.run(600 * time.Millisecond)
+	click(w.T, w.tt, i18n.Autonym(i18n.ZH))
+}
+
+// option is where an appearance is in 设置 › 主题配置.
 func (w *lookWin) option(label string) ui.Point {
 	w.Helper()
 	b, ok := w.tt.AccessByRole(ui.RoleRadio, i18n.T(label))
@@ -387,7 +396,7 @@ func TestLookCircle(t *testing.T) {
 		t.Run(lc.name, func(t *testing.T) {
 			w := newLook(t, lc, false)
 			w.draws(1) // the edge of the circle is found to the pixel
-			w.general()
+			w.themePage()
 			w.s.env.Go = func(fn func()) { w.jobs = append(w.jobs, fn) }
 			from := w.option("深色")
 			seg, _ := w.tt.AccessByRole(ui.RoleRadio, i18n.T("深色"))
@@ -451,8 +460,7 @@ func TestLookSwitchMatches(t *testing.T) {
 	}
 	open := map[string]func(w *lookWin){
 		"menu": func(w *lookWin) {
-			w.general()
-			click(w.T, w.tt, i18n.Autonym(i18n.ZH))
+			w.languageMenu()
 		},
 		"dialog": func(w *lookWin) {
 			w.s.navigate(env.Settings, "")
@@ -495,7 +503,7 @@ func TestLookSwitchMatches(t *testing.T) {
 func TestLookNoColorTransitions(t *testing.T) {
 	lc := lookCases[0]
 	for name, prepare := range map[string]func(w *lookWin){
-		"menu":   func(w *lookWin) { w.general(); click(w.T, w.tt, i18n.Autonym(i18n.ZH)) },
+		"menu":   func(w *lookWin) { w.languageMenu() },
 		"dialog": func(w *lookWin) { w.s.OpenSearch(); w.tt.Frame(); w.tt.SetFocused(false) },
 		"node": func(w *lookWin) {
 			if err := w.api.SelectProxy("自动选择", "香港 02"); err != nil {
@@ -606,13 +614,13 @@ func TestLookInterrupted(t *testing.T) {
 	lc := lookCases[2]
 	start := func(t *testing.T, api app.API) *lookWin {
 		w := newLookAt(t, api, lc, false, time.Now())
-		w.general()
+		w.themePage()
 		w.choose("dark", 300, 243)
 		w.run(150 * time.Millisecond)
 		w.changing(true)
 		return w
 	}
-	general := func(ref *lookWin) { ref.general(); ref.tt.Move(300, 243) }
+	onTheme := func(ref *lookWin) { ref.themePage(); ref.tt.Move(300, 243) }
 	t.Run("again", func(t *testing.T) {
 		w := start(t, fake.NewInstant())
 		w.choose("light", 100, 700)
@@ -629,7 +637,7 @@ func TestLookInterrupted(t *testing.T) {
 		}
 		w.tt.Move(300, 243)
 		w.run(200 * time.Millisecond)
-		w.shows(lc, true, general)
+		w.shows(lc, true, onTheme)
 		w.changing(false)
 		if got := w.bars[len(w.bars)-1]; got != "free" {
 			t.Errorf("the bars got %q", w.bars)
@@ -642,7 +650,7 @@ func TestLookInterrupted(t *testing.T) {
 		w.changing(false)
 		w.tt.SetSize(lc.w, lc.h)
 		w.run(200 * time.Millisecond)
-		w.shows(lc, true, general)
+		w.shows(lc, true, onTheme)
 	})
 	t.Run("hidden", func(t *testing.T) {
 		w := start(t, fake.NewInstant())
@@ -650,7 +658,7 @@ func TestLookInterrupted(t *testing.T) {
 		w.changing(false)
 		w.tt.SetWindowHidden(false)
 		w.run(200 * time.Millisecond)
-		w.shows(lc, true, general)
+		w.shows(lc, true, onTheme)
 	})
 	t.Run("in the background", func(t *testing.T) {
 		w := start(t, fake.NewInstant())
@@ -670,13 +678,13 @@ func TestLookInterrupted(t *testing.T) {
 		}
 		w.changing(true)
 		w.run(200 * time.Millisecond)
-		w.shows(lc, true, func(ref *lookWin) { general(ref); ask(ref) })
+		w.shows(lc, true, func(ref *lookWin) { onTheme(ref); ask(ref) })
 	})
 	t.Run("save fails", func(t *testing.T) {
 		api := &lookAPI{API: fake.NewInstant()}
 		api.saving = func() error { return errors.New("磁盘已满") }
 		w := newLookAt(t, api, lc, false, time.Now())
-		w.general()
+		w.themePage()
 		p := w.option("深色")
 		w.tt.ClickAt(p.X, p.Y)
 		w.run(time.Second)
@@ -736,7 +744,7 @@ func TestLookWhileSaving(t *testing.T) {
 	inSettings := func(w *slow, label string) {
 		w.Helper()
 		if w.s.Page() != env.Settings {
-			w.general()
+			w.themePage()
 		}
 		p := w.option(label)
 		w.tt.ClickAt(p.X, p.Y)
@@ -1091,7 +1099,7 @@ func TestLookStartsWhereChosen(t *testing.T) {
 	for _, lc := range lookCases {
 		t.Run(lc.name, func(t *testing.T) {
 			w := newLook(t, lc, false)
-			w.general()
+			w.themePage()
 			off := func(p ui.Point) ui.Point { return ui.Point{X: p.X, Y: p.Y + 24} } // beside the control
 			check(t, w, lc, []step{
 				{"a key is held", func(w *lookWin) ui.Point { w.tt.KeyDown(ui.KeyN); return off(tap(w, "深色")) }, true},

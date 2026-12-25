@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 
@@ -25,7 +24,7 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 		if !e.Mobile { // no login item, window, tray or system proxy there
 			p.launchRows(c, s)
 		}
-		p.lookRows(c, s)
+		p.languageRows(c, s)
 	})
 	if env.PhoneUI && e.Mobile && env.Material() { // no 抓包 on Android; the VPN's notification and the battery instead
 		p.phoneAndroidNotifyBattery(c, s)
@@ -160,23 +159,8 @@ func (p *Page) portRow(c *ui.Context, s model.Settings) {
 	})
 }
 
-// lookRows are 外观 and 语言, on a phone or a tablet 触感反馈, and 新手引导.
-func (p *Page) lookRows(c *ui.Context, s model.Settings) {
-	appOpts := []string{i18n.T("跟随系统"), i18n.T("浅色"), i18n.T("深色")}
-	appVals := []string{"system", "light", "dark"}
-	look := max(slices.Index(appVals, p.e.AppearanceShown()), 0)
-	picked := -1
-	pick := func(i int) { picked = i }
-	label := i18n.T("外观")
-	var seg ui.Element
-	if env.PhoneUI && p.e.Phone { // under its label, as wide as the card
-		stackedRow(c, nil, label, "", func() { seg = env.Segment(c, appOpts, look, pick).Label(label).FillWidth() })
-	} else {
-		p.e.Kit.Row(c, label, "", func() { seg = env.Segment(c, appOpts, look, pick).Label(label) })
-	}
-	if key := env.ByKey(seg); picked >= 0 {
-		p.e.ChangeLook(c, env.LookFrom{On: seg.Bounds(), Key: key}, appVals[picked])
-	}
+// languageRows are 语言, on a phone or a tablet 触感反馈, and 新手引导.
+func (p *Page) languageRows(c *ui.Context, s model.Settings) {
 	langVals := i18n.Languages
 	langOpts := make([]string, len(langVals))
 	for i, lang := range langVals {

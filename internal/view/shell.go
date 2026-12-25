@@ -20,6 +20,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/applogo"
 	"lanflow/internal/view/capture"
 	"lanflow/internal/view/conns"
 	"lanflow/internal/view/env"
@@ -265,6 +266,7 @@ func New(api app.API, opts Options) *Shell {
 
 		SetGlobalShortcut: s.SetGlobalShortcut,
 		OpenFeedback:      func() { s.OpenFeedback("") },
+		SetLogo:           func(id string) { applogo.Set(id); s.showLogo() },
 		Look: &env.LookChange{Post: s.onUI, Stored: func() { s.onUI(func() { s.followLook(true) }) }, Bars: s.holdBars, AtOnce: !opts.Mobile, Apply: func(appearance string) {
 			if s.appearance != nil {
 				s.appearance(appearance)
@@ -410,6 +412,9 @@ func (s *Shell) Attach(win *mygo.Window) {
 	}
 	if s.appearance == nil {
 		s.appearance = ApplyAppearance
+	}
+	if applogo.Chosen() != applogo.Auto {
+		s.showLogo()
 	}
 	s.env.StoredLook() // known from now on, should the service go
 	// Idle work follows the window: data frames come slower while it is

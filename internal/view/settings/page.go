@@ -25,6 +25,7 @@ const appVersion = "0.2.1"
 
 const (
 	tabGeneral = iota
+	tabTheme
 	tabProxy
 	tabTUN
 	tabDNS
@@ -38,9 +39,9 @@ const (
 )
 
 var (
-	tabNames = []string{"常规", "代理|设置", "TUN", "DNS", "嗅探", "覆写", "内核", "高级", "同步", "Agent", "关于"}
-	tabKeys  = []string{"general", "proxy", "tun", "dns", "sniffer", "override", "kernel", "advanced", "sync", "agent", "about"}
-	tabIcons = []string{"settings", "proxies", "tun", "net", "search", "doc", "power", "sliders", "refresh", "apps", "info"}
+	tabNames = []string{"常规", "主题配置", "代理|设置", "TUN", "DNS", "嗅探", "覆写", "内核", "高级", "同步", "Agent", "关于"}
+	tabKeys  = []string{"general", "theme", "proxy", "tun", "dns", "sniffer", "override", "kernel", "advanced", "sync", "agent", "about"}
+	tabIcons = []string{"settings", "palette", "proxies", "tun", "net", "search", "doc", "power", "sliders", "refresh", "apps", "info"}
 )
 
 // Page holds page-local UI state.
@@ -66,6 +67,8 @@ type Page struct {
 	searchBox   ui.Handle
 
 	hapticsOff bool // 触感反馈 is off (model.UIState.HapticsOff)
+
+	theme themeUI // 主题配置 (theme.go)
 
 	// immediate settings (常规 / 代理 / 内核)
 	port      field
@@ -238,6 +241,8 @@ func (p *Page) View(c *ui.Context) {
 		switch p.tab {
 		case tabGeneral:
 			p.general(c, t, s)
+		case tabTheme:
+			p.themeTab(c)
 		case tabProxy:
 			p.proxy(c, s, st)
 		case tabTUN:
@@ -350,6 +355,8 @@ func (p *Page) sectionDialogs(c *ui.Context, t *ui.Theme, s model.Settings, st m
 	switch p.tab {
 	case tabGeneral:
 		p.exportDialog(c, t)
+	case tabTheme:
+		p.fontsDialog(c)
 	case tabAbout:
 		p.feedbackConfigDialog(c, t, s, p.e.API.FeedbackInfo())
 	case tabProxy:

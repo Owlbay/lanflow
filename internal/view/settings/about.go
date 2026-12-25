@@ -1,15 +1,13 @@
 package settings
 
 import (
-	_ "embed"
-	"sync"
-
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/applogo"
 	"lanflow/internal/view/env"
 )
 
@@ -31,20 +29,6 @@ const aboutHero = "Lanflow"
 
 // aboutLogo is the side of the app's icon at the top of 关于.
 const aboutLogo = 64
-
-// The app's icon, light and dark, drawn by scripts/icon.
-var (
-	//go:embed logo-light.png
-	logoLight []byte
-	//go:embed logo-dark.png
-	logoDark []byte
-)
-
-var logos = sync.OnceValue(func() (l struct{ light, dark ui.ImageSource }) {
-	l.light, _ = ui.DecodeImage(logoLight)
-	l.dark, _ = ui.DecodeImage(logoDark)
-	return l
-})
 
 // aboutTab is 关于.
 func (p *Page) aboutTab(c *ui.Context, t *ui.Theme, s model.Settings) {
@@ -92,11 +76,7 @@ func (p *Page) aboutHeroCard(c *ui.Context, phone bool) {
 		card.Background(k.AccentSoft)
 	}
 	card.Children(func() {
-		logo := logos().light
-		if c.Theme().Dark {
-			logo = logos().dark
-		}
-		if logo != nil {
+		if logo := applogo.Image(applogo.Chosen(), c.Theme().Dark); logo != nil {
 			ui.Image(c, logo).Size(aboutLogo, aboutLogo).Shrink(0)
 		}
 		ui.Column(c).Gap(4).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {

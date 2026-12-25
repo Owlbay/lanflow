@@ -14,9 +14,6 @@ import (
 // what Lanflow does, the links and the feedback; 常规 no longer has them. What
 // only a computer does is not named on a phone or a tablet.
 func TestAboutTab(t *testing.T) {
-	if l := logos(); l.light == nil || l.dark == nil {
-		t.Fatal("the icon does not decode")
-	}
 	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
 		e, r := testEnv(fake.NewInstant())
 		e.Mobile, e.Phone = form != env.FormDesktop, form == env.FormPhone

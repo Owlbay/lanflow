@@ -93,9 +93,9 @@ func httpURL(v string) bool {
 // ---- 常规 ----
 
 // phoneGeneral is 常规 on a phone: no login item, window, tray, system
-// proxy, shortcuts, folder or self-update; the look, 抓包 and the data.
+// proxy, shortcuts, folder or self-update; the language, 抓包 and the data.
 func (p *Page) phoneGeneral(c *ui.Context, s model.Settings) {
-	p.e.Kit.Section(c, "", "", func() { p.lookRows(c, s) })
+	p.e.Kit.Section(c, "", "", func() { p.languageRows(c, s) })
 	if env.Material() {
 		p.phoneAndroidNotifyBattery(c, s)
 	} else {

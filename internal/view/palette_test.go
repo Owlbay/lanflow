@@ -183,7 +183,7 @@ func TestPaletteSettingsShowTheirTab(t *testing.T) {
 			}
 		}
 	}
-	for title, want := range map[string]string{"外观": "常规", "Fake-IP 排除": "DNS", "备份": "同步", "常规": ""} {
+	for title, want := range map[string]string{"外观": "主题配置", "Fake-IP 排除": "DNS", "备份": "同步", "常规": ""} {
 		if got, ok := subs[title]; !ok || got != want {
 			t.Errorf("%s shows %q (%v), want %q", title, got, ok, want)
 		}

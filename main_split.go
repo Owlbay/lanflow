@@ -48,6 +48,7 @@ func runService(args split.Args) {
 	setupLogging(api)
 	i18n.SetLang(api.Settings().Language)
 	view.ApplyAppearance(api.Settings().Appearance) // the tray's panel and menu are here
+	view.ApplyTheme(api.UIState().Theme)
 	exe := executable()
 
 	box := split.NewNotices(api)
@@ -522,6 +523,7 @@ func runWindow(args split.Args) {
 	i18n.SetLang(cl.Settings().Language)
 	view.ApplyLanguage(cl.Settings().Language)
 	view.ApplyAppearance(cl.Settings().Appearance)
+	view.ApplyTheme(cl.UIState().Theme)
 	settings.SetMenuBarDark(cl.TrayDark) // the tray is in the service
 	sh := view.New(cl, view.Options{
 		Mac:         runtime.GOOS == "darwin",

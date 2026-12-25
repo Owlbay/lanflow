@@ -240,6 +240,10 @@ type Env struct {
 	// nil in Env values without a shell (tests).
 	OpenFeedback func()
 
+	// SetLogo has the app and the system show a look of the app's icon
+	// (applogo.Looks); nil in Env values without a shell (tests).
+	SetLogo func(id string)
+
 	// Look changes the window between light and dark (ChangeLook); nil in
 	// Env values without a shell (tests).
 	Look *LookChange

@@ -11,7 +11,10 @@
 //	    the system rounds itself (scripts/build-ios.sh)
 //	  - out/android-foreground.png: the swallow of the Android launcher icon
 //	  - the Android widgets' logo, drawable-nodpi/ic_lanflow_logo.png
-//	  - the icon in 设置 › 关于, light and dark: internal/view/settings/logo-*.png
+//	  - the looks the user may choose in 设置 › 主题配置, light, dark and the
+//	    colored ones (tints): internal/view/applogo/icon-*.png, without the
+//	    margin, for the app's own pages, and system-*.png for the Dock and the
+//	    taskbar
 package main
 
 import (
@@ -20,10 +23,13 @@ import (
 	"fmt"
 	"image/png"
 	"log"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -33,7 +39,7 @@ const (
 	dir       = "scripts/icon"
 	out       = dir + "/out"
 	widgetPNG = "internal/platform/tunnel/android/kotlin/src/main/res/drawable-nodpi/ic_lanflow_logo.png"
-	aboutPNG  = "internal/view/settings/logo-"
+	logoDir   = "internal/view/applogo"
 
 	// The plate takes 824 of the canvas's 1024 pixels, as macOS wants it.
 	plate = 824.0
@@ -50,8 +56,11 @@ func main() {
 	// A launcher may cut an adaptive icon to a circle 66 of its 108 dp wide.
 	writePNG(out+"/android-foreground.png", scaled(light.swallow, 0.78), 1024)
 	writePNG(widgetPNG, crop(light.all), 144)
-	writePNG(aboutPNG+"light.png", crop(light.all), 192)
-	writePNG(aboutPNG+"dark.png", crop(dark.all), 192)
+	writeLogo("light", light.all)
+	writeLogo("dark", dark.all)
+	for _, p := range tints {
+		writeLogo(p.name, p.paint(dark))
+	}
 
 	icon := out + "/AppIcon.icon"
 	write(icon+"/Assets/light.svg", []byte(scaled(light.swallow, size/plate)))
@@ -80,6 +89,59 @@ func read(name string) source {
 	}
 	s.base, s.swallow = base, rest[:i]
 	return s
+}
+
+// writeLogo writes a look of the icon the user may choose.
+func writeLogo(name, svg string) {
+	writePNG(logoDir+"/icon-"+name+".png", crop(svg), 192)
+	writePNG(logoDir+"/system-"+name+".png", svg, 512)
+}
+
+// rgb is a color, its parts from 0 to 255.
+type rgb [3]float64
+
+// tinted is a colored look: the dark one's white swallow on a plate whose
+// grays, from black to the lightest, become deep, mid and light.
+type tinted struct {
+	name             string
+	deep, mid, light rgb
+}
+
+var tints = []tinted{
+	{"blue", rgb{16, 45, 130}, rgb{43, 102, 240}, rgb{110, 160, 255}},
+	{"teal", rgb{0, 62, 66}, rgb{4, 138, 138}, rgb{70, 196, 188}},
+	{"purple", rgb{58, 22, 112}, rgb{134, 72, 222}, rgb{186, 138, 255}},
+	{"red", rgb{120, 20, 28}, rgb{222, 66, 62}, rgb{255, 138, 122}},
+	{"orange", rgb{136, 56, 4}, rgb{232, 122, 28}, rgb{255, 182, 92}},
+}
+
+// The dark plate's grays: its lightest, and the one that takes mid.
+const (
+	plateLight = 0x6a
+	plateMid   = 0x2c
+)
+
+var gray = regexp.MustCompile(`stop-color="#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})"`)
+
+// paint is the dark icon with its plate in p's colors.
+func (p tinted) paint(dark source) string {
+	base := gray.ReplaceAllStringFunc(dark.base, func(stop string) string {
+		m := gray.FindStringSubmatch(stop)
+		v, err := strconv.ParseUint(m[1], 16, 8)
+		if err != nil || m[1] != m[2] || m[2] != m[3] {
+			log.Fatalf("the dark plate has a color that is no gray: %s", stop)
+		}
+		from, to, t := p.deep, p.mid, float64(v)/plateMid
+		if v > plateMid {
+			from, to, t = p.mid, p.light, min(float64(v-plateMid)/(plateLight-plateMid), 1)
+		}
+		var c [3]int
+		for i := range c {
+			c[i] = int(math.Round(from[i] + (to[i]-from[i])*t))
+		}
+		return fmt.Sprintf(`stop-color="#%02x%02x%02x"`, c[0], c[1], c[2])
+	})
+	return strings.Replace(dark.all, dark.base, base, 1)
 }
 
 const svgOpen = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">`

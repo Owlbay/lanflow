@@ -152,6 +152,7 @@ func runSingle(locked bool) {
 	i18n.SetLang(api.Settings().Language)
 	view.ApplyLanguage(api.Settings().Language)
 	view.ApplyAppearance(api.Settings().Appearance)
+	view.ApplyTheme(api.UIState().Theme)
 	shell := view.New(api, view.Options{
 		Mac:      runtime.GOOS == "darwin",
 		Windows:  runtime.GOOS == "windows",

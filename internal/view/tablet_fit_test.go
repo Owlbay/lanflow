@@ -35,7 +35,7 @@ func TestTabletWordsWhole(t *testing.T) {
 			for _, page := range []env.Page{env.Overview, env.Proxies, env.Subs, env.Aggregate, env.Conns, env.Logs, env.Rules, env.Net, env.Stats, env.Probe} {
 				check(page, "")
 			}
-			for _, section := range []string{"general", "proxy", "dns", "sniffer", "override", "kernel", "advanced", "sync"} {
+			for _, section := range []string{"general", "theme", "proxy", "dns", "sniffer", "override", "kernel", "advanced", "sync"} {
 				check(env.Settings, section)
 			}
 		}

@@ -58,16 +58,27 @@ func (s *Service) SaveUIState(u model.UIState) error {
 // writes ui-state.json: fn gets the current state (a private copy) under
 // the settings lock, so concurrent updates of different fields (one page's
 // open groups, another's log level) never lose each other. fn must not
-// block or call back into the service.
+// block or call back into the service. A new theme is told as a change of
+// the settings: the tray's panel, which may be in another process than the
+// window, has it too.
 func (s *Service) UpdateUIState(fn func(*model.UIState)) error {
+	themed, err := s.updateUIState(fn)
+	if themed {
+		s.em.emit(TopicSettings)
+	}
+	return err
+}
+
+func (s *Service) updateUIState(fn func(*model.UIState)) (themed bool, err error) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	s.mu.Lock()
 	u := copyUIState(s.state.settings.UI)
+	was := u.Theme
 	fn(&u)
 	s.state.settings.UI = copyUIState(u)
 	s.mu.Unlock()
-	return saveUIStateFile(s.opt.DataDir, u)
+	return u.Theme != was, saveUIStateFile(s.opt.DataDir, u)
 }
 
 func copyUIState(u model.UIState) model.UIState {

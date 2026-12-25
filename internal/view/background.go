@@ -128,6 +128,7 @@ func (b *Background) applySettings(set model.Settings) {
 	if b.appearance != nil {
 		b.appearance(set.Appearance)
 	}
+	ApplyTheme(b.api.UIState().Theme)
 	if b.live() {
 		ApplyLanguage(set.Language) // mygo's own strings: the dialogs' buttons
 	}

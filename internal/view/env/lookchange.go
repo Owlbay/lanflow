@@ -59,6 +59,7 @@ type LookChange struct {
 // lookAsk is a choice not carried out yet.
 type lookAsk struct {
 	appearance string
+	accent     *string // an accent was chosen, not an appearance
 	from       ui.Point
 	at         time.Time // when what it was chosen in is gone
 	closes     bool      // it was chosen in something that closes
@@ -83,6 +84,9 @@ const (
 // is reports whether the choice is for the look l. What the system says is
 // known only once it is asked.
 func (a *lookAsk) is(l Look) bool {
+	if a.accent != nil {
+		return *a.accent == l.Accent
+	}
 	return a.appearance == "dark" && l.Dark || a.appearance == "light" && !l.Dark
 }
 
@@ -171,6 +175,13 @@ func (l *LookChange) left(a *lookAsk, now time.Time) time.Duration {
 
 // choose has the look change to a's.
 func (l *LookChange) choose(c *ui.Context, a *lookAsk) {
+	if old := l.ask; old != nil && (old.accent == nil) != (a.accent == nil) {
+		// The one of the other kind still counts: it shows at once.
+		if l.fx != nil {
+			l.fx.copying = false
+		}
+		l.now()
+	}
 	if old := l.ask; old != nil && old.taking {
 		a.taking = true // the picture on its way is for a
 		l.fx.next = a.from
@@ -238,6 +249,12 @@ func (l *LookChange) carryOut() {
 	if a := l.ask; a != nil {
 		l.ask = nil
 		l.post(func() {
+			if a.accent != nil {
+				SetAccent(*a.accent)
+				l.told = true
+				a.save(a.appearance)
+				return
+			}
 			if l.Apply != nil {
 				l.Apply(a.appearance)
 			}
@@ -439,6 +456,20 @@ func (e *Env) ChangeLook(c *ui.Context, from LookFrom, appearance string) {
 	e.Look.choose(c, &lookAsk{
 		appearance: appearance, from: from.start(c), at: c.Now().Add(from.wait()), closes: from.Out > 0,
 		save: e.storeLook,
+	})
+}
+
+// ChangeAccent has the window change to the accent id the user just chose, as
+// ChangeLook does, and calls save, which stores it.
+func (e *Env) ChangeAccent(c *ui.Context, from LookFrom, id string, save func()) {
+	if e.Look == nil {
+		SetAccent(id)
+		save()
+		return
+	}
+	e.Look.choose(c, &lookAsk{
+		accent: &id, from: from.start(c), at: c.Now().Add(from.wait()), closes: from.Out > 0,
+		save: func(string) { save() },
 	})
 }
 
