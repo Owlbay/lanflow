@@ -501,6 +501,7 @@ func TestStatesInEveryForm(t *testing.T) {
 		{ID: "a", Name: "过期的", Source: "url", Expire: now.Add(-time.Hour), UpdatedAt: now.Add(-10 * time.Minute)},
 		{ID: "b", Name: "快到期", Source: "url", Expire: now.Add(48 * time.Hour), LastError: "timeout"},
 		{ID: "c", Name: "没链接", Source: "url", NeedsURL: true},
+		{ID: "e", Name: "读不到的", Source: "url", NeedsURL: true, LinkLocked: true},
 		{ID: "d", Name: "更新的", Source: model.SourceAggregate, Updating: true, Current: true},
 	}}
 	for _, tc := range []struct {
@@ -519,7 +520,7 @@ func TestStatesInEveryForm(t *testing.T) {
 		p := New(e)
 		tt := ui.NewTester(envtest.Themed(tc.form, p.View), 800, 900)
 		tt.Frame()
-		for _, want := range []string{"已过期", env.FmtDate(now.Add(48 * time.Hour)), "更新失败", "需要重新输入链接", "聚合订阅", "更新中…"} {
+		for _, want := range []string{"已过期", env.FmtDate(now.Add(48 * time.Hour)), "更新失败", "需要重新输入链接", "链接暂时读不到", "聚合订阅", "更新中…"} {
 			found := slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, want) })
 			if !found {
 				t.Errorf("form %v: missing %q in %q", tc.form, want, tt.Texts())

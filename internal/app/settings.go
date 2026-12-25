@@ -2,10 +2,10 @@ package app
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -111,6 +111,15 @@ func loadSettings(dir string) (model.Settings, error) {
 // loadSettingsWithVault reads settings.json from dir and transparently opens
 // any vault-sealed Advanced.Authentication entries when vault is non-nil.
 func loadSettingsWithVault(dir string, vault *profile.Vault) (model.Settings, error) {
+	s, _, err := readSettings(dir, vault)
+	return s, err
+}
+
+// readSettings is loadSettingsWithVault that also returns the entries of
+// Advanced.Authentication vault does not open, as they are on the disk:
+// they are not in the settings, and every save has to keep them
+// (vaultlock.go).
+func readSettings(dir string, vault *profile.Vault) (model.Settings, []string, error) {
 	s := defaultSettings()
 	data, err := os.ReadFile(filepath.Join(dir, settingsFile))
 	if err != nil {
@@ -118,56 +127,41 @@ func loadSettingsWithVault(dir string, vault *profile.Vault) (model.Settings, er
 			if u, ok := loadUIStateFile(dir); ok {
 				s.UI = u
 			}
-			return s, nil
+			return s, nil, nil
 		}
-		return s, fmt.Errorf(i18n.T("读取设置失败：%v"), err)
+		return s, nil, fmt.Errorf(i18n.T("读取设置失败：%v"), err)
 	}
 	if err := json.Unmarshal(data, &s); err != nil {
-		return defaultSettings(), fmt.Errorf(i18n.T("设置文件损坏，已使用默认设置：%v"), err)
+		return defaultSettings(), nil, fmt.Errorf(i18n.T("设置文件损坏，已使用默认设置：%v"), err)
 	}
-	authErr := openSettingsAuth(&s.Advanced, vault)
+	sealed, authErr := openSettingsAuth(&s.Advanced, vault)
 	if u, ok := loadUIStateFile(dir); ok {
 		s.UI = u
 	}
 	s = normalizeSettings(s)
 	if authErr != nil {
-		return s, fmt.Errorf(strings.Replace(i18n.T("读取设置失败：%v"), "%v", "%w", 1), authErr)
+		return s, sealed, fmt.Errorf(strings.Replace(i18n.T("读取设置失败：%v"), "%v", "%w", 1), authErr)
 	}
-	return s, nil
+	return s, nil, nil
 }
 
-func openSettingsAuth(a *model.AdvancedSettings, vault *profile.Vault) error {
-	if len(a.Authentication) == 0 {
-		return nil
-	}
-	opened := make([]string, 0, len(a.Authentication))
-	var firstErr error
+// openSettingsAuth opens a's authentication entries. Those vault does not
+// open are taken out and returned, with the first error.
+func openSettingsAuth(a *model.AdvancedSettings, vault *profile.Vault) (sealed []string, firstErr error) {
+	var opened []string
 	for _, entry := range a.Authentication {
-		if profile.IsSealed(entry) {
-			if vault == nil {
-				if firstErr == nil {
-					firstErr = errors.New("settings authentication is sealed but local vault is unavailable")
-				}
-				continue
+		plain, err := vault.OpenString(settingsAuthAAD, entry)
+		if err != nil {
+			sealed = append(sealed, entry)
+			if firstErr == nil {
+				firstErr = err
 			}
-			plain, err := vault.OpenString(settingsAuthAAD, entry)
-			if err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-			opened = append(opened, plain)
 			continue
 		}
-		opened = append(opened, entry)
+		opened = append(opened, plain)
 	}
-	if len(opened) == 0 {
-		a.Authentication = nil
-	} else {
-		a.Authentication = opened
-	}
-	return firstErr
+	a.Authentication = opened
+	return sealed, firstErr
 }
 
 func sealSettingsAuth(a *model.AdvancedSettings, vault *profile.Vault) error {
@@ -295,7 +289,13 @@ func saveSettings(dir string, s model.Settings) error {
 
 // saveSettingsWithVault seals Advanced.Authentication with vault (when non-nil)
 // and writes settings.json atomically with mode 0600 without mutating s.
-func saveSettingsWithVault(dir string, s model.Settings, vault *profile.Vault) error {
+// kept are the sealed entries that could not be opened (readSettings),
+// written back as they are.
+func saveSettingsWithVault(dir string, s model.Settings, vault *profile.Vault, kept ...string) error {
+	if len(kept) > 0 {
+		s.Advanced = s.Advanced.Clone()
+		s.Advanced.Authentication = append(slices.Clone(kept), s.Advanced.Authentication...)
+	}
 	if vault != nil && len(s.Advanced.Authentication) > 0 {
 		s.Advanced = s.Advanced.Clone()
 		if err := sealSettingsAuth(&s.Advanced, vault); err != nil {
@@ -322,7 +322,7 @@ func (s *Service) persistSettings() error {
 	s.mu.Lock()
 	set := copySettings(s.state.settings)
 	s.mu.Unlock()
-	return saveSettingsWithVault(s.opt.DataDir, set, s.localVault())
+	return s.writeSettings(set)
 }
 
 // updateSettings applies fn to the in-memory settings under mu and persists
@@ -335,7 +335,13 @@ func (s *Service) updateSettings(fn func(*model.Settings)) error {
 	fn(&s.state.settings)
 	set := copySettings(s.state.settings)
 	s.mu.Unlock()
-	return saveSettingsWithVault(s.opt.DataDir, set, s.localVault())
+	return s.writeSettings(set)
+}
+
+// writeSettings writes set to settings.json with the authentication that
+// cannot be read; settingsMu held.
+func (s *Service) writeSettings(set model.Settings) error {
+	return saveSettingsWithVault(s.opt.DataDir, set, s.localVault(), s.lockedAuth.kept(set.Advanced.Authentication)...)
 }
 
 // writeFileAtomic writes data atomically and durably (fsx.WriteFile).

@@ -73,7 +73,7 @@ func (s *Service) buildInput(a composeArgs) (profile.Input, model.Subscription, 
 	if a.useManualNodes {
 		manualNodes = a.manualNodes
 	}
-	manualNodes = readyManualNodes(manualNodes)
+	manualNodes, lockedNodes := s.usableNodes(manualNodes)
 	var sub model.Subscription
 	var ok bool
 	if a.subID == "" {
@@ -103,6 +103,7 @@ func (s *Service) buildInput(a composeArgs) (profile.Input, model.Subscription, 
 	if a.settings != nil {
 		set = *a.settings
 	}
+	set.Advanced.Authentication = s.lockedAuth.effective(set.Advanced.Authentication)
 	layerSub := sub
 	if a.subOverrides != nil {
 		layerSub.Overrides = *a.subOverrides
@@ -121,6 +122,7 @@ func (s *Service) buildInput(a composeArgs) (profile.Input, model.Subscription, 
 		Overrides:   profile.Layers(substituteOverride(list, a.ov), layerSub),
 		CustomRules: s.d.store.CustomRules(),
 		ManualNodes: manualNodes,
+		LockedNodes: lockedNodes,
 		ProxyChains: s.d.store.ProxyChains(),
 		DNS:         set.DNS,
 		Sniffer:     set.Sniffer,
@@ -493,6 +495,10 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 	}
 	bak := s.runtime + ".bak"
 	if _, statErr := os.Stat(bak); statErr != nil {
+		return launchErr
+	}
+	if !errors.Is(launchErr, errStartCancelled) && s.lacksLockedAuth(bak) {
+		s.alog.Warnf("start core: not rolling back, the backup has no proxy authentication")
 		return launchErr
 	}
 	if rerr := s.rollback(); rerr != nil {

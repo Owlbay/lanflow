@@ -61,6 +61,31 @@ func ManualNodeMissingSecret(n model.ManualNode) bool {
 	}
 }
 
+// manualNodeUses reports whether the protocol of n, as it is set up now,
+// uses the credential field (a name of manualNodeSecretFields); what is
+// left of another protocol does not count.
+func manualNodeUses(n model.ManualNode, field string) bool {
+	switch strings.ToLower(strings.TrimSpace(n.Type)) {
+	case model.ProxyTypeTrojan, model.ProxyTypeTrojanGo:
+		return field == "password" || field == "ssOptsPassword" && n.SSOptsEnabled
+	case model.ProxyTypeVMess:
+		return field == "uuid"
+	case model.ProxyTypeVLESS:
+		return field == "uuid" || field == "realityShortId" && n.RealityPublicKey != ""
+	case model.ProxyTypeHysteria:
+		return field == "authStr"
+	case model.ProxyTypeHysteria2:
+		return field == "password" || field == "obfsPassword" && n.Obfs != ""
+	case model.ProxyTypeTUIC: // a token, or else both of the others
+		if field == "token" {
+			return n.UUID == "" || n.Password == ""
+		}
+		return n.Token == "" && (field == "uuid" || field == "password")
+	default:
+		return field == "password"
+	}
+}
+
 func validateManualNode(n model.ManualNode, allowMissingSecret bool) (model.ManualNode, error) {
 	n.Name = strings.TrimSpace(n.Name)
 	n.Type = strings.ToLower(strings.TrimSpace(n.Type))
@@ -395,8 +420,10 @@ func applyTransport(m *yaml.Node, n model.ManualNode) {
 
 // addManualNodes appends user-defined nodes into `proxies`, creates/updates
 // the "手动节点" select group in `proxy-groups`, and links it into the first
-// existing non-hidden select group when present.
-func (c *composer) addManualNodes(nodes []model.ManualNode) error {
+// existing non-hidden select group when present. A node whose ID is in locked
+// refuses its connections: its name stays there for the rules, chains and
+// groups that have it, whose traffic must not leave another way.
+func (c *composer) addManualNodes(nodes []model.ManualNode, locked map[string]bool) error {
 	if len(nodes) == 0 {
 		return nil
 	}
@@ -409,9 +436,12 @@ func (c *composer) addManualNodes(nodes []model.ManualNode) error {
 	names := make([]string, 0, len(nodes))
 	seen := map[string]bool{}
 	for _, n := range nodes {
-		y, err := BuildManualProxyNode(n)
-		if err != nil {
-			return fmt.Errorf(i18n.T("手动节点「%s」无效：%w"), strings.TrimSpace(n.Name), err)
+		y := mapNode("name", strNode(strings.TrimSpace(n.Name)), "type", strNode("reject"))
+		if !locked[n.ID] {
+			var err error
+			if y, err = BuildManualProxyNode(n); err != nil {
+				return fmt.Errorf(i18n.T("手动节点「%s」无效：%w"), strings.TrimSpace(n.Name), err)
+			}
 		}
 		name := deref(mapGet(y, "name")).Value
 		if seen[name] {

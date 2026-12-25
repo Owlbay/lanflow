@@ -156,6 +156,7 @@ type configSyncState struct {
 	readAt        time.Time // wall clock; zero = read the file at the next step
 	askedAt       time.Time // last iCloud download request
 	notified      string    // the error last shown as a notice
+	locked        bool      // paused: secrets of this machine cannot be read (vaultlock.go)
 	pendingNoted  string    // the hash of the unverified change last shown as a notice
 	conflicts     string    // the conflict set last shown as a notice
 	st            model.ConfigSyncStatus
@@ -561,6 +562,9 @@ func (s *Service) syncStep() {
 	}
 	s.cs.runMu.Lock()
 	defer s.cs.runMu.Unlock()
+	if s.syncPaused() {
+		return // vaultlock.go
+	}
 	path := filepath.Join(dir, syncfile.FileName)
 	s.cs.mu.Lock()
 	moved := s.cs.snapDir != "" && syncPathKey(s.cs.snapDir) != syncPathKey(dir)
@@ -1034,6 +1038,9 @@ func (s *Service) stampLocalDoc(dir string, doc *syncfile.Doc, old *syncfile.Doc
 // text (without the stamp) changed since the last write or load. runMu
 // held.
 func (s *Service) writeSyncFile(dir string) {
+	if s.syncPaused() {
+		return
+	}
 	path := filepath.Join(dir, syncfile.FileName)
 	doc := s.localSyncDoc()
 	data := syncfile.Unstamped(doc)
@@ -1261,6 +1268,9 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 	default:
 		return fmt.Errorf("unknown sync mode %q", mode)
 	}
+	if err := s.configLocked(); err != nil {
+		return err
+	}
 	target := s.syncDir(want)
 	if err := os.MkdirAll(target, 0o700); err != nil {
 		return fmt.Errorf(i18n.T("无法创建同步文件夹：%v"), err)
@@ -1400,6 +1410,9 @@ func (s *Service) SyncConfigNow(direction string) (res model.ConfigSyncResult, e
 	dir := s.syncDir(s.Settings().Sync)
 	if dir == "" {
 		return res, errors.New(i18n.T("配置同步未开启。"))
+	}
+	if err := s.configLocked(); err != nil {
+		return res, err
 	}
 	s.cs.runMu.Lock()
 	defer s.cs.runMu.Unlock()
@@ -1754,6 +1767,9 @@ func (s *Service) ResolveConfigConflict(name string, keepCopy bool) (err error) 
 	dir := s.syncDir(s.Settings().Sync)
 	if dir == "" {
 		return errors.New(i18n.T("配置同步未开启。"))
+	}
+	if err := s.configLocked(); err != nil {
+		return err
 	}
 	if !syncfile.IsConflictCopy(name) || filepath.Base(name) != name {
 		return errors.New(i18n.T("不是同步文件的冲突副本。"))

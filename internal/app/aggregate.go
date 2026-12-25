@@ -30,6 +30,9 @@ func (s *Service) AggregateSpec(id string) (model.AggregateSpec, error) {
 		return model.AggregateSpec{}, errors.New(i18n.T("这不是聚合订阅。"))
 	}
 	spec, ok := s.d.store.AggregateSpec(id)
+	if !ok && s.aggregateLocked(id) {
+		return model.AggregateSpec{}, errAggregateLocked
+	}
 	if !ok {
 		return model.AggregateSpec{}, errors.New(i18n.T("聚合订阅的设置丢失了，请重新添加来源。"))
 	}
@@ -76,6 +79,9 @@ func (s *Service) SaveAggregate(in model.Subscription, spec model.AggregateSpec,
 		}
 		if old.Source != model.SourceAggregate {
 			return sub, errors.New(i18n.T("这不是聚合订阅。"))
+		}
+		if s.aggregateLocked(in.ID) {
+			return sub, errAggregateLocked // the store would refuse it as well
 		}
 	}
 	pv, data, err := profile.BuildAggregate(spec, s.gatherAggregate(in, spec), i18n.Tf)

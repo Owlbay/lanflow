@@ -549,7 +549,7 @@ func compose(in Input) (Output, error) {
 	}
 
 	c.layer = layerManualNodes
-	if err := c.addManualNodes(in.ManualNodes); err != nil {
+	if err := c.addManualNodes(in.ManualNodes, in.LockedNodes); err != nil {
 		return Output{}, err
 	}
 

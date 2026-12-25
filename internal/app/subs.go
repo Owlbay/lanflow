@@ -554,6 +554,9 @@ func (s *Service) updateOne(sub model.Subscription) error {
 	var merge func(cur *model.Subscription) // what the download changes in the record
 	switch sub.Source {
 	case urlSubscriptionK:
+		if sub.URL == "" && s.linkLocked(id) {
+			return errVaultLocked
+		}
 		if sub.URL == "" {
 			return errNeedsURL // nothing to download until the user enters the link (configsync.go)
 		}
@@ -612,6 +615,9 @@ func (s *Service) updateOne(sub model.Subscription) error {
 			cur.ContentHash = hash
 		}
 	case model.SourceAggregate:
+		if s.aggregateLocked(id) {
+			return errAggregateLocked
+		}
 		d, pv, err := s.buildAggregate(sub)
 		if err != nil {
 			return fail(fmt.Errorf(i18n.T("聚合订阅更新失败：%v。仍在使用上次的配置。"), err))

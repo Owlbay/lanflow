@@ -125,6 +125,11 @@ type Service struct {
 	dbs   dataBundleState               // data bundle sync and .lanflow packs (databundle.go); its own locks
 	vault atomic.Pointer[profile.Vault] // optional local at-rest field cipher backed by OS keychain (configsecrets.go)
 
+	// sealed values the vault did not open at the start (vaultlock.go); set
+	// once in newServiceWith
+	lockedAuth lockedAuth
+	locked     bool // anything at all was unreadable
+
 	// bgMu guards closing against wg.Add: once Shutdown sets closing, no
 	// new background goroutine or timer callback joins wg (Add racing Wait).
 	bgMu    sync.Mutex
@@ -364,7 +369,7 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	if err := os.MkdirAll(o.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf(i18n.T("无法创建数据目录：%v"), err)
 	}
-	vault, vaultErr := loadOrCreateLocalVault(Secrets)
+	vault, vaultErr := loadOrCreateLocalVault(Secrets, sealedOnDisk(o.DataDir, d.store))
 	var storeVaultErr error
 	if vault != nil {
 		if vs, ok := d.store.(interface{ SetVault(*profile.Vault) error }); ok {
@@ -372,7 +377,7 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 		}
 	}
 	_, statErr := os.Stat(filepath.Join(o.DataDir, settingsFile))
-	set, loadErr := loadSettingsWithVault(o.DataDir, vault)
+	set, sealedAuth, loadErr := readSettings(o.DataDir, vault)
 	if os.IsNotExist(statErr) && o.Language != "" {
 		set.Language = i18n.Normalize(o.Language)
 	}
@@ -414,6 +419,12 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	})
 	s.lists = iplist.New(iplist.Options{Dir: filepath.Join(o.CacheDir, ipIntelDir), Now: func() time.Time { return s.d.now() }})
 	s.vault.Store(vault)
+	s.lockedAuth = newLockedAuth(sealedAuth, set.Advanced.Authentication)
+	var lockedParts profile.Locked
+	if ls, ok := d.store.(lockedStore); ok {
+		lockedParts = ls.Locked()
+	}
+	s.locked = len(sealedAuth) > 0 || lockedParts != (profile.Locked{})
 	nw.clock = func() time.Time { return s.d.now() }
 	s.alog, _ = applog.Open(o.LogDir) // a failure keeps the log in memory only
 	s.alog.OnWrite(func() { s.em.emit(TopicLogs) })
@@ -441,8 +452,14 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	s.state.rootStoppedAt = readRootStopped(o.DataDir, s.started)
 	s.openErrorLog()
 	if loadErr != nil {
-		s.state.notices = append(s.state.notices, Notice{Kind: "error", Title: i18n.T("设置文件有问题"), Detail: loadErr.Error()})
+		if len(sealedAuth) == 0 { // else lockedNotice says it
+			s.state.notices = append(s.state.notices, Notice{Kind: "error", Title: i18n.T("设置文件有问题"), Detail: loadErr.Error()})
+		}
 		s.alog.Errorf("settings file: %v", loadErr)
+	}
+	refused := vaultErr != nil && !errors.Is(vaultErr, errVaultKeyMissing)
+	if n, ok := lockedNotice(len(sealedAuth) > 0, lockedParts, refused); ok {
+		s.state.notices = append(s.state.notices, n)
 	}
 	if port, err := d.freePort(); err == nil {
 		s.state.probePort = port
@@ -880,6 +897,7 @@ func (s *Service) applyStoreLocked(v storeView) {
 		subs[i].Current = hasCur && subs[i].ID == cur.ID
 		subs[i].Updating = s.state.subsUpdating[subs[i].ID]
 		subs[i].NeedsURL = subs[i].Source == urlSubscriptionK && subs[i].URL == ""
+		subs[i].LinkLocked = subs[i].NeedsURL && s.locked && s.linkLocked(subs[i].ID)
 	}
 	s.state.subs = subs
 	s.state.st.HasSubscriptions = len(subs) > 0 || len(v.manualNodes) > 0
@@ -1030,6 +1048,7 @@ func (s *Service) Status() model.Status {
 		st.GroupCount = visibleGroupCount(s.state.proxies.Groups)
 		st.RuleCount = len(s.state.rules)
 		st.OverrideCount = len(s.state.overrides.List)
+		st.AuthLocked = len(s.lockedAuth.kept(s.state.settings.Advanced.Authentication)) > 0
 		s.mu.RUnlock()
 		st.AppPID, st.AppMemory = os.Getpid(), s.appMemory()
 		return st
@@ -1054,6 +1073,7 @@ func (s *Service) Status() model.Status {
 	st.RuleCount = len(s.state.rules)
 	st.OverrideCount = len(s.state.overrides.List)
 	st.AppPID, st.AppMemory = os.Getpid(), s.appMemory()
+	st.AuthLocked = len(s.lockedAuth.kept(s.state.settings.Advanced.Authentication)) > 0
 	return st
 }
 

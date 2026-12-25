@@ -89,6 +89,7 @@ type store struct {
 	dir         string
 	mu          sync.RWMutex
 	vault       *Vault
+	locked      lockedFields // sealed values the vault does not open (locked.go)
 	index       fileIndex
 	rules       []model.CustomRule
 	manualNodes []model.ManualNode
@@ -109,7 +110,7 @@ func openStoreWithVault(dir string, v *Vault) (*store, error) {
 			return nil, fmt.Errorf(i18n.T("无法创建配置目录 %s：%w"), d, err)
 		}
 	}
-	s := &store{dir: dir, vault: v}
+	s := &store{dir: dir, vault: v, locked: lockedFields{}}
 	if err := s.load(); err != nil {
 		return nil, err
 	}
@@ -119,93 +120,92 @@ func openStoreWithVault(dir string, v *Vault) (*store, error) {
 func (s *store) setVault(v *Vault) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if v == nil {
-		s.vault = nil
-		return nil
-	}
-	if s.vault == v {
-		return nil
-	}
-	subs := append([]indexEntry(nil), s.index.Subscriptions...)
-	if err := openIndexEntries(v, subs); err != nil {
-		return fmt.Errorf(i18n.T("订阅索引 %s 解密失败：%w"), indexFile, err)
-	}
-	nodes := model.CloneManualNodes(s.manualNodes)
-	if err := openManualNodes(v, nodes); err != nil {
-		return fmt.Errorf(i18n.T("手动节点 %s 解密失败：%w"), manualNodesFile, err)
-	}
 	s.vault = v
-	s.index.Subscriptions = subs
-	s.manualNodes = nodes
-	return nil
-}
-
-func openIndexEntries(v *Vault, entries []indexEntry) error {
-	if v == nil {
+	if v == nil || len(s.locked) == 0 {
 		return nil
 	}
+	was := s.locked
+	s.locked = lockedFields{}
+	// open reads the field again when it is still empty; a value entered
+	// meanwhile stays.
+	open := func(aad string, p *string) (err error) {
+		if kept := was[aad]; kept != "" && *p == "" {
+			*p, err = s.locked.open(v, aad, kept)
+		}
+		return err
+	}
+	var first error
+	for i := range s.index.Subscriptions {
+		e := &s.index.Subscriptions[i]
+		if err := open(profileURLAAD(e.ID), &e.URL); err != nil && first == nil {
+			first = fmt.Errorf(i18n.T("订阅索引 %s 解密失败：%w"), indexFile, err)
+		}
+	}
+	for i := range s.manualNodes {
+		n := &s.manualNodes[i]
+		for _, f := range manualNodeSecretFields(n) {
+			if err := open(manualNodeFieldAAD(n.ID, f.name), f.ptr); err != nil && first == nil {
+				first = fmt.Errorf(i18n.T("手动节点 %s 解密失败：%w"), manualNodesFile, err)
+			}
+		}
+	}
+	return first
+}
+
+// openIndexEntries opens the links read from the disk. Those that cannot be
+// opened are left empty and kept in s.locked; it returns the first error.
+func (s *store) openIndexEntries(entries []indexEntry) error {
+	var first error
 	for i := range entries {
-		plain, err := v.OpenString(profileURLAAD(entries[i].ID), entries[i].URL)
-		if err != nil {
+		e := &entries[i]
+		var err error
+		if e.URL, err = s.locked.open(s.vault, profileURLAAD(e.ID), e.URL); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+func (s *store) sealIndexEntries(entries []indexEntry) error {
+	for i := range entries {
+		e := &entries[i]
+		var err error
+		if e.URL, err = s.locked.seal(s.vault, profileURLAAD(e.ID), e.URL); err != nil {
 			return err
 		}
-		entries[i].URL = plain
 	}
 	return nil
 }
 
-func sealIndexEntries(v *Vault, entries []indexEntry) error {
-	if v == nil {
-		return nil
-	}
-	for i := range entries {
-		sealed, err := v.SealString(profileURLAAD(entries[i].ID), entries[i].URL)
-		if err != nil {
-			return err
-		}
-		entries[i].URL = sealed
-	}
-	return nil
-}
-
-func openManualNodes(v *Vault, nodes []model.ManualNode) error {
-	if v == nil {
-		return nil
-	}
+// openManualNodes is openIndexEntries for the credentials of the nodes.
+func (s *store) openManualNodes(nodes []model.ManualNode) error {
+	var first error
 	for i := range nodes {
 		n := &nodes[i]
 		for _, f := range manualNodeSecretFields(n) {
-			plain, err := v.OpenString(manualNodeFieldAAD(n.ID, f.name), *f.ptr)
-			if err != nil {
-				return err
+			var err error
+			if *f.ptr, err = s.locked.open(s.vault, manualNodeFieldAAD(n.ID, f.name), *f.ptr); err != nil && first == nil {
+				first = err
 			}
-			*f.ptr = plain
 		}
 	}
-	return nil
+	return first
 }
 
-func sealManualNodes(v *Vault, nodes []model.ManualNode) error {
-	if v == nil {
-		return nil
-	}
+func (s *store) sealManualNodes(nodes []model.ManualNode) error {
 	for i := range nodes {
 		n := &nodes[i]
 		for _, f := range manualNodeSecretFields(n) {
-			sealed, err := v.SealString(manualNodeFieldAAD(n.ID, f.name), *f.ptr)
-			if err != nil {
+			var err error
+			if *f.ptr, err = s.locked.seal(s.vault, manualNodeFieldAAD(n.ID, f.name), *f.ptr); err != nil {
 				return err
 			}
-			*f.ptr = sealed
 		}
 	}
 	return nil
 }
 
 func openAggregateSpec(v *Vault, id string, spec *model.AggregateSpec) error {
-	if v == nil {
-		return nil
-	}
 	aad := aggregateSourceAAD(id)
 	for i := range spec.Sources {
 		src := &spec.Sources[i]
@@ -260,7 +260,8 @@ func (s *store) load() error {
 	if s.index.Subscriptions == nil {
 		s.index.Subscriptions = []indexEntry{}
 	}
-	if err := openIndexEntries(s.vault, s.index.Subscriptions); err != nil {
+	// Without a vault this is not an error: the key may come (setVault).
+	if err := s.openIndexEntries(s.index.Subscriptions); err != nil && s.vault != nil {
 		return fmt.Errorf(i18n.T("订阅索引 %s 解密失败：%w"), indexFile, err)
 	}
 	// A dangling current pointer is cleared rather than reported.
@@ -322,7 +323,7 @@ func (s *store) loadManualNodes() error {
 	if s.manualNodes == nil {
 		s.manualNodes = []model.ManualNode{}
 	}
-	if err := openManualNodes(s.vault, s.manualNodes); err != nil {
+	if err := s.openManualNodes(s.manualNodes); err != nil && s.vault != nil {
 		return fmt.Errorf(i18n.T("手动节点 %s 解密失败：%w"), manualNodesFile, err)
 	}
 	return nil
@@ -380,7 +381,7 @@ func (s *store) saveIndex() error {
 		Current:       s.index.Current,
 		Subscriptions: append([]indexEntry(nil), s.index.Subscriptions...),
 	}
-	if err := sealIndexEntries(s.vault, disk.Subscriptions); err != nil {
+	if err := s.sealIndexEntries(disk.Subscriptions); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(disk, "", "  ")
@@ -403,7 +404,7 @@ func (s *store) saveManualNodes() error {
 	if disk == nil {
 		disk = []model.ManualNode{}
 	}
-	if err := sealManualNodes(s.vault, disk); err != nil {
+	if err := s.sealManualNodes(disk); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(disk, "", "  ")
@@ -433,14 +434,24 @@ func (s *store) aggregateSpec(id string) (model.AggregateSpec, bool) {
 	if err != nil {
 		return model.AggregateSpec{}, false
 	}
-	var spec model.AggregateSpec
-	if json.Unmarshal(data, &spec) != nil {
-		return model.AggregateSpec{}, false
-	}
-	if err := openAggregateSpec(s.vault, id, &spec); err != nil {
+	spec, err := s.decodeAggregateSpec(id, data)
+	if err != nil {
 		return model.AggregateSpec{}, false
 	}
 	return UpgradeAggregateSpec(spec), true
+}
+
+// decodeAggregateSpec reads the spec file of aggregate id with its sealed
+// sources opened.
+func (s *store) decodeAggregateSpec(id string, data []byte) (model.AggregateSpec, error) {
+	var spec model.AggregateSpec
+	if err := json.Unmarshal(data, &spec); err != nil {
+		return model.AggregateSpec{}, err
+	}
+	if err := openAggregateSpec(s.vault, id, &spec); err != nil {
+		return model.AggregateSpec{}, err
+	}
+	return spec, nil
 }
 
 // aggregateTemplates reads the user's aggregate templates (我的模板).
@@ -485,6 +496,9 @@ func (s *store) setAggregateSpec(id string, spec model.AggregateSpec) error {
 	defer s.mu.Unlock()
 	if s.find(id) < 0 {
 		return fmt.Errorf(i18n.T("订阅不存在（%s），可能已被删除"), id)
+	}
+	if s.aggregateLocked(id) {
+		return ErrVaultLocked // never written over: nobody has seen what is there
 	}
 	disk := spec.Clone()
 	if err := sealAggregateSpec(s.vault, id, &disk); err != nil {

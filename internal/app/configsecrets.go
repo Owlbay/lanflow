@@ -370,6 +370,9 @@ func (s *Service) resolveLink(ref, local string) string {
 	if ref == "" {
 		return local
 	}
+	if profile.IsSealed(ref) {
+		return local // an older version's export of a link it could not read
+	}
 	if _, ok := syncfile.KeychainKey(ref); !ok {
 		return ref // a plain link (written by a person or an agent)
 	}
@@ -491,7 +494,7 @@ func (s *Service) resolveManualSecret(ref, local string) (val string, missing bo
 		return "", false
 	}
 	key, ok := syncfile.KeychainKey(ref)
-	if !ok {
+	if !ok && !profile.IsSealed(ref) { // sealed: as in resolveLink
 		return ref, false
 	}
 	if v := s.resolveRef(ref); v != "" {
@@ -518,12 +521,15 @@ func (s *Service) resolveManualSecret(ref, local string) (val string, missing bo
 const localVaultKey = "local-vault-key"
 
 // loadOrCreateLocalVault obtains the 32-byte local vault key from st (an OS
-// keychain), generating and storing a fresh key on first use. When st is nil
+// keychain), generating and storing a fresh key on first use. With hasSealed
+// (the disk holds values of an earlier key, sealedOnDisk) a missing key is
+// not a first use: it returns errVaultKeyMissing and makes none, so that the
+// old entry still counts when it comes back. When st is nil
 // (no keychain configured, e.g. unit tests or builds without one) it returns
 // (nil, nil) so callers stay in graceful plaintext fallback. Any keychain
 // failure (such as errors.ErrUnsupported on headless Linux or user refusal)
 // returns (nil, err) so startup can log and continue gracefully.
-func loadOrCreateLocalVault(st SecretStore) (*profile.Vault, error) {
+func loadOrCreateLocalVault(st SecretStore, hasSealed bool) (*profile.Vault, error) {
 	if st == nil {
 		return nil, nil
 	}
@@ -537,6 +543,9 @@ func loadOrCreateLocalVault(st SecretStore) (*profile.Vault, error) {
 		defer clear(key)
 		return profile.NewVault(key)
 	case errors.Is(err, ErrSecretNotFound):
+		if hasSealed {
+			return nil, errVaultKeyMissing
+		}
 		key := make([]byte, 32)
 		if _, rerr := rand.Read(key); rerr != nil {
 			return nil, rerr

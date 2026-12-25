@@ -70,10 +70,14 @@ func (v *Vault) SealString(aad, plaintext string) (string, error) {
 
 // OpenString decrypts a value produced by SealString using aad. Plaintext
 // values without the "enc:v1:" prefix are returned as-is for transparent
-// migration from legacy files.
+// migration from legacy files. A nil Vault opens no sealed value
+// (ErrVaultLocked).
 func (v *Vault) OpenString(aad, value string) (string, error) {
 	if value == "" || !IsSealed(value) {
 		return value, nil
+	}
+	if v == nil {
+		return "", ErrVaultLocked
 	}
 	b64, _ := strings.CutPrefix(value, SealedPrefix)
 	raw, err := base64.StdEncoding.DecodeString(b64)
@@ -95,8 +99,9 @@ func OpenWithVault(dir string, v *Vault) (*Store, error) {
 }
 
 // SetVault configures optional at-rest field encryption on the store.
-// When v is non-nil, any already-loaded sealed fields in memory are opened
-// transparently before returning.
+// When v is non-nil, the sealed fields a store opened without a vault could
+// not read are opened. Those v does not open stay unreadable (locked.go) and
+// are reported with ErrVaultDecrypt; v is in use either way.
 func (s *Store) SetVault(v *Vault) error {
 	return s.s.setVault(v)
 }

@@ -54,6 +54,10 @@ type Status struct {
 	MixedPort       int
 	AllowLAN        bool
 	LANAddress      string // e.g. "192.168.1.23", empty if unknown
+	// AuthLocked: proxy authentication is stored but cannot be decrypted
+	// (the keychain did not give the key). With none of it readable the core
+	// refuses every client that needs one, rather than letting all in.
+	AuthLocked bool
 
 	Up, Down             int64 // current speed, bytes per second
 	ProxyUp, ProxyDown   int64 // current proxied traffic speed, bytes per second
@@ -186,6 +190,10 @@ type Subscription struct {
 	// lanflow.yaml as a keychain reference this machine's keychain does
 	// not have; the user enters the link again (EditSubscription).
 	NeedsURL bool
+	// LinkLocked: NeedsURL because the link, which is on this machine,
+	// cannot be decrypted now (Status.AuthLocked says why); it comes back
+	// when Lanflow starts with the key.
+	LinkLocked bool
 	// ETag, LastModified and ContentHash (hex SHA-256) are local conditional-GET
 	// and skip-reload metadata persisted in profiles.json only (never written
 	// to portable lanflow.yaml).

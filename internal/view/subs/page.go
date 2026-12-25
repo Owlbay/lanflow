@@ -540,6 +540,10 @@ func (p *Page) updated(c *ui.Context, s model.Subscription, when string) {
 			env.Spinner(c, env.Sizes(c).IconInline, i18n.T("更新中"))
 			env.OneLine(c, env.Text(c, level, i18n.T("更新中…"))).TextColor(k.Muted)
 		})
+	case s.LinkLocked:
+		// The link is here but cannot be decrypted now (app/vaultlock.go).
+		env.Text(c, env.TextCaption, i18n.T("链接暂时读不到")).TextColor(k.WarnText).
+			Tooltip(i18n.T("本机的加密密钥读不到，暂时不能使用这些加密内容。请完全退出 Lanflow 再重新打开，并允许它读取密钥。"))
 	case s.NeedsURL:
 		// From lanflow.yaml with a keychain reference this machine
 		// does not have (docs/config-sync.md): 编辑 asks for the link.

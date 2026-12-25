@@ -164,3 +164,37 @@ func TestAllowLANWarnsWithoutAuth(t *testing.T) {
 		t.Fatal("warning should go once authentication is set")
 	}
 }
+
+// lockedAuthAPI shares the proxy with the network and has an authentication
+// that cannot be read.
+type lockedAuthAPI struct{ *fake.Fake }
+
+func (a lockedAuthAPI) Settings() model.Settings {
+	set := a.Fake.Settings()
+	set.AllowLAN, set.Advanced.Authentication = true, nil
+	return set
+}
+
+func (a lockedAuthAPI) Status() model.Status {
+	st := a.Fake.Status()
+	st.AllowLAN, st.AuthLocked = true, true
+	return st
+}
+
+// TestAuthLockedBanner: while the stored authentication cannot be read, both
+// tabs say so, not that every device may use the proxy.
+func TestAuthLockedBanner(t *testing.T) {
+	e, _ := testEnv(fake.NewInstant())
+	e.API = lockedAuthAPI{fake.NewInstant()}
+	tt := ui.NewTester(New(e).View, 1000, 4000)
+	for _, tab := range []string{"代理", "高级"} {
+		if err := tt.Click(tab); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		all := strings.Join(tt.Texts(), "\n")
+		if !strings.Contains(all, "已保存的代理认证读不到") || strings.Contains(all, "同一网络里的任何设备") {
+			t.Errorf("%s: %s", tab, all)
+		}
+	}
+}

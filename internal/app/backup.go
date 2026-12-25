@@ -709,8 +709,12 @@ func (s *Service) webdavCtx() (context.Context, context.CancelFunc) {
 	return s.svcCtx(5 * time.Minute)
 }
 
-// backupDocument is a backup: the export with the subscription links.
+// backupDocument is a backup: the export with the subscription links. One
+// without the secrets that cannot be read would push a complete one out.
 func (s *Service) backupDocument() ([]byte, error) {
+	if err := s.configLocked(); err != nil {
+		return nil, err
+	}
 	return s.encodeExport(true), nil
 }
 

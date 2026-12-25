@@ -11,6 +11,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/profile"
 	"lanflow/internal/syncfile"
 )
 
@@ -229,7 +230,7 @@ func unsealDocWithKey(doc syncfile.Doc, key []byte) (out syncfile.Doc, webdav st
 			return ""
 		}
 		p, err := syncfile.Open(key, path, v)
-		if err != nil {
+		if err != nil || profile.IsSealed(p) { // the latter: as in resolveRef
 			return ""
 		}
 		return p
@@ -454,6 +455,9 @@ func (s *Service) SetSyncPassphrase(passphrase string) (err error) {
 		op = "turn off sync passphrase"
 	}
 	defer func() { s.logOp(op, err) }()
+	if err := s.configLocked(); err != nil {
+		return err
+	}
 	s.dbs.runMu.Lock()
 	defer s.dbs.runMu.Unlock()
 	s.cs.runMu.Lock()
@@ -550,6 +554,9 @@ func (s *Service) markSealedPrimed() {
 // returns syncfile.ErrWrongPassphrase and changes nothing.
 func (s *Service) UnlockSync(passphrase string) (err error) {
 	defer func() { s.logOp("unlock sync", err) }()
+	if err := s.configLocked(); err != nil {
+		return err
+	}
 	s.cs.runMu.Lock()
 	defer s.cs.runMu.Unlock()
 	dir, doc, data, err := s.syncFileForSeal()

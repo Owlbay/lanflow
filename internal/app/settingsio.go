@@ -69,6 +69,9 @@ func (s *Service) ExportSettings(path string, includeSubs bool) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New(i18n.T("没有选择保存位置。"))
 	}
+	if err := s.configLocked(); err != nil {
+		return err
+	}
 	data := s.encodeExport(includeSubs)
 	if err := writeFileAtomic(path, data, 0o600); err != nil {
 		return fmt.Errorf(i18n.T("写入 %s 失败：%v"), path, err)
