@@ -158,6 +158,7 @@ func System() Items {
 	addInstallApps(m)   // installapps_*.go
 	addVPN(m)           // vpn.go
 	addLoginItem(m)     // loginitem_*.go
+	addShortcuts(m)     // shortcuts.go
 	return m
 }
 

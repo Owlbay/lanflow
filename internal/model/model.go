@@ -347,8 +347,19 @@ type UIState struct {
 	// NotificationOfferClosed: the user closed the line of 概览 that offers
 	// notifications of the system. It is offered nowhere else.
 	NotificationOfferClosed bool
+	// ShortcutsConfirmed are, by action, the shortcuts a Wayland desktop
+	// confirmed: it asks about one as it is bound, so only these are bound
+	// without a click of the user's. The service alone writes it.
+	ShortcutsConfirmed map[string]string
 	// Theme is how the app looks on this device (设置 › 主题配置).
 	Theme Theme
+}
+
+// Replace is what a window's save of u does to cur: the window's copy may be
+// older than what the service alone writes, which stays.
+func (cur *UIState) Replace(u UIState) {
+	u.ShortcutsConfirmed = cur.ShortcutsConfirmed
+	*cur = u
 }
 
 // Theme is what the user chose of the app's look on this device, but for

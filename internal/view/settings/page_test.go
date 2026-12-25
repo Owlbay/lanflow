@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
+	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
@@ -1101,5 +1102,85 @@ func TestGeneralLoginItemOffInSystemSettings(t *testing.T) {
 	clickRole(t, tt, ui.RoleSwitch, "开机时启动")
 	if f.Settings().OpenAtLogin {
 		t.Fatal("OpenAtLogin not cleared")
+	}
+}
+
+// On Wayland a shortcut the desktop has not confirmed waits for a click,
+// told that the desktop will ask; what it declined is said, with a retry.
+func TestGeneralWaylandShortcuts(t *testing.T) {
+	const ask = "桌面会让你确认这个快捷键。"
+	wayland := perm.Wayland
+	perm.Wayland = func() bool { return true }
+	t.Cleanup(func() { perm.Wayland = wayland })
+	f := fake.NewInstant()
+	s := f.Settings()
+	s.GlobalShortcut = ""
+	s = s.WithShortcut(model.ShortcutTUN, "CmdOrCtrl+Alt+T").WithShortcut(model.ShortcutWindow, "CmdOrCtrl+Alt+L")
+	if err := f.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	confirm := func(action, acc string) {
+		t.Helper()
+		if err := f.UpdateUIState(func(u *model.UIState) {
+			if u.ShortcutsConfirmed == nil {
+				u.ShortcutsConfirmed = map[string]string{}
+			}
+			u.ShortcutsConfirmed[action] = acc
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	confirm(model.ShortcutWindow, "CmdOrCtrl+Alt+L")
+	e, _ := testEnv(f)
+	e.Mac, e.Linux = false, true
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 1600)
+	f.SetPermission(perm.Shortcuts, perm.NotAsked, false)
+	tt.Frame()
+	if !tt.HasText(ask) {
+		t.Fatalf("general tab: %q", tt.Texts())
+	}
+	clickRole(t, tt, ui.RoleButton, "启用") // through 授权, as 重试
+	tt.Frame()
+	given := func() bool {
+		return slices.ContainsFunc(f.Permissions(), func(p app.PermissionStatus) bool { return p.ID == perm.Shortcuts && p.State == perm.Allowed })
+	}
+	for i := 0; !given() && i < 500; i++ {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !given() {
+		t.Fatal("not asked for")
+	}
+	f.SetPermission(perm.Shortcuts, perm.Denied, false)
+	tt.Frame()
+	if !tt.HasText("没有启用") || !tt.HasText("重试") {
+		t.Fatalf("declined: %q", tt.Texts())
+	}
+	// Turned down, and the page opened again: still said.
+	tt = ui.NewTester(New(e).View, 1000, 1600)
+	tt.Frame()
+	if !tt.HasText("没有启用") || !tt.HasText("重试") {
+		t.Fatalf("opened again: %q", tt.Texts())
+	}
+	confirm(model.ShortcutTUN, "CmdOrCtrl+Alt+T")
+	f.SetPermission(perm.Shortcuts, perm.Allowed, false)
+	tt.Frame()
+	if tt.HasText(ask) || tt.HasText("启用快捷键") {
+		t.Fatalf("all confirmed: %q", tt.Texts())
+	}
+}
+
+// Nothing of 授权 leads to a page of the system settings there is none of.
+func TestPermissionWithoutSettingsPageHasNoMenu(t *testing.T) {
+	f := fake.NewInstant()
+	f.SetPermission(perm.Shortcuts, perm.Allowed, false)
+	e, _ := testEnv(f)
+	e.Mac, e.Linux = false, true
+	p := New(e)
+	p.tab = tabPermissions
+	tt := ui.NewTester(p.View, 1000, 900)
+	tt.Frame()
+	if !tt.HasText("全局快捷键") || tt.Click("更多") == nil {
+		t.Fatalf("授权: %q", tt.Texts())
 	}
 }

@@ -507,6 +507,7 @@ func init() {
 			"默认 www.gstatic.com/generate_204": "Default: www.gstatic.com/generate_204",
 
 			"已在系统设置里关闭": "Turned off in System Settings",
+			"启用快捷键":     "Turn On Shortcuts",
 		}
 	})
 }

@@ -54,7 +54,7 @@ func (s *Shell) RegisterGlobalShortcut() error {
 	if s.opts.Remote {
 		return nil
 	}
-	return s.SetGlobalShortcut(s.api.Settings().GlobalShortcut)
+	return s.keys.follow(model.ShortcutSystemProxy, s.api.Settings().GlobalShortcut)
 }
 
 // SetGlobalShortcut is Env.SetGlobalShortcut: it replaces the registered

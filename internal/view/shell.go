@@ -792,7 +792,7 @@ func (s *Shell) onChange(t app.Topic) {
 				// Settings changed behind the settings page (an import, another
 				// window): follow the stored shortcut.
 				if shortcut != s.keys.get(model.ShortcutSystemProxy) {
-					if err := s.SetGlobalShortcut(shortcut); err != nil {
+					if err := s.keys.follow(model.ShortcutSystemProxy, shortcut); err != nil {
 						log.Printf("lanflow: global shortcut: %v", err)
 					}
 				}

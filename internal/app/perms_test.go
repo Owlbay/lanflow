@@ -520,7 +520,7 @@ var cancelCases = map[Permission]struct {
 	perm.ICloud:       {cases: map[string]cancelCase{"asked for": dismissedCase(perm.ICloud)}},
 	perm.LocalNetwork: {cases: map[string]cancelCase{"asked for": dismissedCase(perm.LocalNetwork)}},
 	perm.InstallApps:  {cases: map[string]cancelCase{"asked for": dismissedCase(perm.InstallApps)}},
-	perm.Shortcuts:    {waits: "permission-on-use/T11"},
+	perm.Shortcuts:    {cases: map[string]cancelCase{"asked for": dismissedCase(perm.Shortcuts)}},
 	perm.LoginItem:    {cases: map[string]cancelCase{"asked for": dismissedCase(perm.LoginItem)}},
 	perm.Location: {cases: map[string]cancelCase{
 		"add Wi-Fi rule": {

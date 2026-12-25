@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -51,38 +52,42 @@ func (s *Service) UIState() model.UIState {
 // state: two pages that read, change and save their own field race with
 // each other; UpdateUIState does not.
 func (s *Service) SaveUIState(u model.UIState) error {
-	return s.UpdateUIState(func(cur *model.UIState) { *cur = u })
+	return s.UpdateUIState(func(cur *model.UIState) { cur.Replace(u) })
 }
 
 // UpdateUIState changes the remembered presentation state in place and
 // writes ui-state.json: fn gets the current state (a private copy) under
 // the settings lock, so concurrent updates of different fields (one page's
 // open groups, another's log level) never lose each other. fn must not
-// block or call back into the service. A new theme is told as a change of
-// the settings: the tray's panel, which may be in another process than the
-// window, has it too.
+// block or call back into the service. A new theme, and what a Wayland
+// desktop confirmed of the shortcuts, is told as a change of the settings:
+// the tray's panel and the window, which may be other processes, have it
+// too.
 func (s *Service) UpdateUIState(fn func(*model.UIState)) error {
-	themed, err := s.updateUIState(fn)
-	if themed {
+	changed, err := s.updateUIState(fn)
+	if changed {
 		s.em.emit(TopicSettings)
 	}
 	return err
 }
 
-func (s *Service) updateUIState(fn func(*model.UIState)) (themed bool, err error) {
+func (s *Service) updateUIState(fn func(*model.UIState)) (changed bool, err error) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	s.mu.Lock()
 	u := copyUIState(s.state.settings.UI)
-	was := u.Theme
+	was, confirmed := u.Theme, maps.Clone(u.ShortcutsConfirmed)
 	fn(&u)
 	s.state.settings.UI = copyUIState(u)
 	s.mu.Unlock()
-	return u.Theme != was, saveUIStateFile(s.opt.DataDir, u)
+	// What the window reads of it may be another process's copy.
+	changed = u.Theme != was || !maps.Equal(u.ShortcutsConfirmed, confirmed)
+	return changed, saveUIStateFile(s.opt.DataDir, u)
 }
 
 func copyUIState(u model.UIState) model.UIState {
 	out := u
+	out.ShortcutsConfirmed = maps.Clone(u.ShortcutsConfirmed)
 	if u.OpenGroups != nil {
 		out.OpenGroups = make(map[string]bool, len(u.OpenGroups))
 		for k, v := range u.OpenGroups {

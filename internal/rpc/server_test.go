@@ -519,3 +519,21 @@ func TestAutoGroupFixUnfixUndo(t *testing.T) {
 		t.Fatalf("after undo unfix: undo=%+v fixed=%q, want 香港 01", u, g.Fixed)
 	}
 }
+
+// A window's save of the UI state, read earlier, leaves the shortcuts the
+// desktop confirmed: the service alone writes them.
+func TestWindowKeepsConfirmedShortcuts(t *testing.T) {
+	h := start(t, nil)
+	c := h.dial(t, "ui", false)
+	if err := h.fake.UpdateUIState(func(u *model.UIState) {
+		u.ShortcutsConfirmed = map[string]string{"tun": "CmdOrCtrl+Alt+T"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.UpdateUIState(func(u *model.UIState) { u.ShortcutsConfirmed, u.LogWrap = nil, true }); err != nil {
+		t.Fatal(err)
+	}
+	if u := h.fake.UIState(); u.ShortcutsConfirmed["tun"] != "CmdOrCtrl+Alt+T" || !u.LogWrap {
+		t.Fatalf("%+v", u)
+	}
+}

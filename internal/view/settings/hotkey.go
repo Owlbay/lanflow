@@ -7,6 +7,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/hotkey"
 )
@@ -27,6 +28,7 @@ func (p *Page) shortcutRows(c *ui.Context, s model.Settings) {
 	if p.f2.hotkeyShown == nil {
 		p.f2.hotkeyShown = map[string]bool{}
 	}
+	p.waylandShortcutsRow(c, s)
 	var hidden []string
 	for _, action := range model.ShortcutActions {
 		action := action
@@ -147,16 +149,45 @@ func (p *Page) setShortcut(s model.Settings, action, acc string) {
 			return
 		}
 	}
-	var err error
-	if action == model.ShortcutSystemProxy && p.e.SetGlobalShortcut != nil {
-		err = p.e.SetGlobalShortcut(acc)
-	} else if action != model.ShortcutSystemProxy {
-		err = hotkey.Register(action, acc)
-	}
-	if err != nil {
+	if err := p.registerShortcut(action, acc); err != nil {
 		p.setHotkeyErr(action, err.Error())
 		return
 	}
 	p.setHotkeyErr(action, "")
 	p.save(s.WithShortcut(action, acc), "", nil)
+}
+
+// shortcutWaits reports whether the shortcut of action in s is one a Wayland
+// desktop has not confirmed: it is bound at a click only.
+func (p *Page) shortcutWaits(s model.Settings, confirmed map[string]string, action string) bool {
+	acc := s.ShortcutOf(action)
+	return acc != "" && confirmed[action] != acc
+}
+
+// waylandShortcutsRow says, on a Wayland desktop, that it asks about the
+// shortcuts while some wait for that, or that it bound none.
+func (p *Page) waylandShortcutsRow(c *ui.Context, s model.Settings) {
+	if !perm.Wayland() {
+		return
+	}
+	confirmed := p.e.API.UIState().ShortcutsConfirmed
+	if !slices.ContainsFunc(model.ShortcutActions, func(a string) bool { return p.shortcutWaits(s, confirmed, a) }) {
+		return
+	}
+	n := p.e.PermissionNote(env.PermissionUse{ID: perm.Shortcuts})
+	if !n.Missing && !n.Waiting {
+		n = env.PermissionNote{Text: i18n.T("桌面会让你确认这个快捷键。"), Button: i18n.T("启用"), OnTap: func() { p.e.AskPermission(perm.Shortcuts) }}
+	}
+	p.e.PermissionRow(c, i18n.T("启用快捷键"), n, nil)
+}
+
+// registerShortcut binds acc to action with the system.
+func (p *Page) registerShortcut(action, acc string) error {
+	if action != model.ShortcutSystemProxy {
+		return hotkey.Register(action, acc)
+	}
+	if p.e.SetGlobalShortcut != nil {
+		return p.e.SetGlobalShortcut(acc)
+	}
+	return nil
 }

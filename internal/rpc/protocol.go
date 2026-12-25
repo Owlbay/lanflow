@@ -66,6 +66,7 @@ import (
 // with UIState.NotificationOfferClosed. SetFront, without which a service would
 // have the system tell what the window shows; Status.ChainsBroken. Kind
 // "local-network", with Host in ErrorData.
+// UIState.ShortcutsConfirmed.
 const ProtocolVersion = 7
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).

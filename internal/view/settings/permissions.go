@@ -253,7 +253,7 @@ func (p *Page) permissionRow(c *ui.Context, st app.PermissionStatus, todo bool) 
 	}
 	e.PermissionRow(c, name, n, func() {
 		env.RowValue(c, state)
-		if st.ID == perm.Keychain || own && !st.State.Given() {
+		if st.ID == perm.Keychain || st.ID == perm.Shortcuts || own && !st.State.Given() {
 			return // it has no page in the system settings, and nothing to remove
 		}
 		p.permissionMenu(c, row, name, todo)

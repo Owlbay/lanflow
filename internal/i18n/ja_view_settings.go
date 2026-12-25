@@ -473,6 +473,7 @@ func init() {
 			"默认 www.gstatic.com/generate_204": "既定は www.gstatic.com/generate_204",
 
 			"已在系统设置里关闭": "システム設定でオフになっています",
+			"启用快捷键":     "ショートカットを有効にする",
 		}
 	})
 }

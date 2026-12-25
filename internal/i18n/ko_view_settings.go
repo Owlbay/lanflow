@@ -473,6 +473,7 @@ func init() {
 			"默认 www.gstatic.com/generate_204": "기본값 www.gstatic.com/generate_204",
 
 			"已在系统设置里关闭": "시스템 설정에서 꺼져 있음",
+			"启用快捷键":     "단축키 켜기",
 		}
 	})
 }

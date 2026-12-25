@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand"
 	"os"
 	"slices"
@@ -465,6 +466,7 @@ func (f *Fake) UIState() model.UIState {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	u := f.set.UI
+	u.ShortcutsConfirmed = maps.Clone(u.ShortcutsConfirmed)
 	u.OpenGroups = make(map[string]bool, len(f.set.UI.OpenGroups))
 	for k, v := range f.set.UI.OpenGroups {
 		u.OpenGroups[k] = v
@@ -494,6 +496,7 @@ func (f *Fake) UpdateUIState(fn func(*model.UIState)) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	u := f.set.UI
+	u.ShortcutsConfirmed = maps.Clone(u.ShortcutsConfirmed)
 	u.OpenGroups = make(map[string]bool, len(f.set.UI.OpenGroups))
 	for k, v := range f.set.UI.OpenGroups {
 		u.OpenGroups[k] = v
@@ -1930,6 +1933,7 @@ func (f *Fake) storeSettings(s model.Settings) error {
 	if s.MixedPort == 7891 {
 		return errors.New(i18n.T("端口 7891 已被其他程序占用"))
 	}
+	s.UI = f.set.UI // UpdateUIState has it
 	f.set = model.CloneSettings(s)
 	f.st.MixedPort, f.st.AllowLAN, f.st.Mode = s.MixedPort, s.AllowLAN, s.Mode
 	i18n.SetLang(s.Language)

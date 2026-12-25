@@ -120,7 +120,7 @@ var agentOps = map[string]agentOp{
 			if err := json.Unmarshal(args[0], &u); err != nil {
 				return nil, &Error{Code: CodeInvalidParams, Message: err.Error()}
 			}
-			return []any{}, s.o.API.UpdateUIState(func(p *model.UIState) { *p = u })
+			return []any{}, s.o.API.UpdateUIState(func(p *model.UIState) { p.Replace(u) })
 		},
 	},
 }
