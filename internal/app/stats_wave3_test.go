@@ -424,11 +424,11 @@ func TestTrafficStatsExportCSVAndJSON(t *testing.T) {
 
 	// Feed connections including a spreadsheet-formula-like process name to test CSV neutralization.
 	c1 := controller.Connection{
-		ID:          "e1",
-		Upload:      123,
-		Download:    4567,
-		Chains:      []string{"东京 01", "节点选择"},
-		Rule:        "DomainSuffix",
+		ID:       "e1",
+		Upload:   123,
+		Download: 4567,
+		Chains:   []string{"东京 01", "节点选择"},
+		Rule:     "DomainSuffix",
 		RulePayload: "example.com",
 		Metadata: controller.Metadata{
 			Host:            "api.example.com",

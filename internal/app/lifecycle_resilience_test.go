@@ -389,10 +389,10 @@ func TestColdStartGeoReadyGatesPrepareAndClearsCache(t *testing.T) {
 // blockingHelper blocks Check() until release is closed, and counts SetBundled calls.
 type blockingHelper struct {
 	helperAPI
-	release      chan struct{}
-	checkStarted chan struct{}
-	checkOnce    sync.Once
-	bundledCalls atomic.Int32
+	release       chan struct{}
+	checkStarted  chan struct{}
+	checkOnce     sync.Once
+	bundledCalls  atomic.Int32
 }
 
 func (b *blockingHelper) Check(ctx context.Context) error {

@@ -124,13 +124,13 @@ func TestBuildAggregateMergesSources(t *testing.T) {
 	// The members, as SubBoost writes them.
 	nodes := strings.Join(want, "|")
 	for name, wantM := range map[string]string{
-		sel:       auto + "|DIRECT|REJECT|" + nodes,
-		"🤖 AI 服务": sel + "|" + auto + "|DIRECT|REJECT|" + nodes,
-		final:     sel + "|" + auto + "|DIRECT|REJECT|" + nodes,
-		"🍏 苹果服务":  sel + "|" + auto + "|DIRECT|REJECT|" + nodes,
-		"🛑 广告拦截":  "REJECT|DIRECT|" + sel,
-		"🔒 国内服务":  "DIRECT|REJECT|" + sel + "|" + auto + "|" + nodes,
-		auto:      nodes,
+		sel:           auto + "|DIRECT|REJECT|" + nodes,
+		"🤖 AI 服务":    sel + "|" + auto + "|DIRECT|REJECT|" + nodes,
+		final:         sel + "|" + auto + "|DIRECT|REJECT|" + nodes,
+		"🍏 苹果服务":     sel + "|" + auto + "|DIRECT|REJECT|" + nodes,
+		"🛑 广告拦截":     "REJECT|DIRECT|" + sel,
+		"🔒 国内服务":     "DIRECT|REJECT|" + sel + "|" + auto + "|" + nodes,
+		auto:          nodes,
 	} {
 		if got := strings.Join(groups[name], "|"); got != wantM {
 			t.Errorf("%s = %q, want %q", name, got, wantM)
