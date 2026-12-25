@@ -12,28 +12,54 @@ import (
 	"lanflow/internal/model"
 )
 
-// TestCoreExitRecordedInEnglish: the same with the texts a core exit has in
-// English, for a core of our own and for one the helper runs.
-func TestCoreExitRecordedInEnglish(t *testing.T) {
-	i18n.SetLang(i18n.EN)
-	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	for _, c := range []struct {
-		reason string
-		code   int
-	}{
-		{i18n.Tf("Mihomo 内核意外退出（%s）", "exit status 2"), 2},
-		{i18n.Message("Mihomo 意外退出（退出码 0）"), 0},
-	} {
-		h := newHarness(t, nil)
-		h.s.recordCoreExit(errors.New(c.reason + i18n.T("，最近日志：\n") + "level=fatal msg=\"bad config\""))
-		recs := h.s.elog.Recent(0)
-		if len(recs) != 1 {
-			t.Fatalf("%q: records = %+v", c.reason, recs)
-		}
-		rec := recs[0]
-		if rec.ExitCode == nil || *rec.ExitCode != c.code || !strings.Contains(rec.Detail, "bad config") ||
-			strings.Contains(rec.Message, "bad config") || strings.Contains(strings.ToLower(rec.Message), "recent log") {
-			t.Errorf("%q: record = %+v", c.reason, rec)
+// TestCoreExitRecordedByLanguage: the same with the texts a core exit has in
+// the other languages, for a core of our own, one the helper runs and the
+// phones' VPN, also when the interface has changed its language since.
+func TestCoreExitRecordedByLanguage(t *testing.T) {
+	shipped := i18n.Languages
+	t.Cleanup(func() { i18n.Languages = shipped; i18n.SetLang(i18n.ZH) })
+	i18n.Languages = []string{i18n.ZH, i18n.EN, i18n.JA, i18n.KO}
+	const log = "level=fatal msg=\"bad config\"\nline two"
+	vpnDown := map[string]string{ // the reason without the log
+		i18n.ZH: "系统 VPN 已断开", i18n.EN: "The system VPN disconnected",
+		i18n.JA: "システム VPN が切断されました", i18n.KO: "시스템 VPN 연결이 끊겼습니다",
+	}
+	h := newHarness(t, nil)
+	for _, lang := range i18n.Languages {
+		i18n.SetLang(lang)
+		var (
+			own    = i18n.Tf("Mihomo 内核意外退出（%s）", "exit status 2")
+			zero   = i18n.Tf("Mihomo 内核意外退出（%s）", i18n.T("退出码 0"))
+			helper = i18n.Message("Mihomo 意外退出（退出码 0）")
+			recent = i18n.T("，最近日志：\n") + log
+		)
+		for _, c := range []struct {
+			text, message string
+			code          int // -1: none
+			detail        string
+		}{
+			{own + recent, own, 2, log},
+			{zero + recent, zero, 0, log},
+			{helper + recent, helper, 0, log},
+			{zero, zero, 0, ""},
+			{i18n.Tf("系统 VPN 已断开，最近日志：\n%s", log), vpnDown[lang], -1, log},
+			{i18n.Tf("系统 VPN 已断开（%s），最近日志：\n%s", "exit status 3", log), i18n.Tf("系统 VPN 已断开（%s）", "exit status 3"), 3, log},
+			{own + "\n" + log, own, 2, log}, // announced by no words
+		} {
+			for _, shown := range i18n.Languages {
+				i18n.SetLang(shown)
+				h.s.recordCoreExit(errors.New(c.text))
+				recs := h.s.elog.Recent(0)
+				rec := recs[len(recs)-1]
+				code := -1
+				if rec.ExitCode != nil {
+					code = *rec.ExitCode
+				}
+				if code != c.code || rec.Detail != c.detail || rec.Message != c.message {
+					t.Errorf("%s shown in %s: %q: code %d, record = %+v; want %q", lang, shown, c.text, code, rec, c.message)
+				}
+			}
+			i18n.SetLang(lang)
 		}
 	}
 }

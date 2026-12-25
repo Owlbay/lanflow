@@ -150,7 +150,7 @@ func TestPhoneSnapshots(t *testing.T) {
 				}
 				pass(tt, time.Second) // a dialog or a menu is in place
 				tt.Frame()
-				onlyEnglish(t, tt, lang)
+				noChinese(t, tt, lang)
 				name := filepath.Join(dir, "phone-"+sh.name+"-"+sz.name+"-"+theme+".png")
 				f, err := os.Create(name)
 				if err != nil {

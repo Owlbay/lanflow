@@ -215,6 +215,7 @@ type Shell struct {
 	sbCapDirty atomic.Bool
 	sbCapOn    bool // 抓包 is turned on in 设置 › 常规
 	sbCap      model.CaptureStatus
+	sbPad      float32 // navPad or navPadTight, as the names need
 
 	// On a phone (shell_phone.go): phoneHub shows 设置's list in place of
 	// the page, scrolls holds the pages' scroll states for the large titles.

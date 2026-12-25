@@ -16,7 +16,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	_ "github.com/egoist/mygo/locales/zh-Hans" // MyGo's own strings in Chinese
+	_ "github.com/egoist/mygo/locales/ja"      // MyGo's own strings in Japanese; it has none in Korean, which shows English
+	_ "github.com/egoist/mygo/locales/zh-Hans" // and in Chinese
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
@@ -75,6 +76,15 @@ func startFailureText(err error) string {
 	return i18n.Tf("Lanflow 无法启动：%s\n\n请检查数据目录是否可以读写；问题仍然存在时，请带上这段信息反馈。", err.Error())
 }
 
+// languageTags are the languages of the app as MyGo knows them.
+func languageTags() []string {
+	var tags []string
+	for _, lang := range i18n.Languages {
+		tags = append(tags, i18n.Tag(lang))
+	}
+	return tags
+}
+
 func main() {
 	if onPhone {
 		runPhone() // main_phone.go: one process, no subcommands, tray or local API
@@ -88,10 +98,10 @@ func main() {
 	if fakeMode() {
 		mygo.App.SetName("Lanflow Fake") // a single-instance lock of its own
 	}
-	// The app is written in Chinese and English (docs/design.md §5.8 语言);
-	// a first run follows the system's language, afterwards the setting
+	// The app is written in i18n.Languages (docs/design.md §5.8 语言); a
+	// first run follows the system's language, afterwards the setting
 	// rules, for the app's own texts (i18n) and MyGo's (SetLocale).
-	mygo.App.SetLanguages("zh-Hans", "en")
+	mygo.App.SetLanguages(languageTags()...)
 	// Two processes (docs/service-split.md S2): `Lanflow --service` holds
 	// the service, the tray and the shortcuts; a plain launch is the
 	// window, a client of the service. LANFLOW_SINGLE=1 (or the marker

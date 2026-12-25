@@ -1,0 +1,17 @@
+<resources>
+    <string name="lanflow_tile_label">Lanflow</string>
+    <string name="lanflow_widget_name">Lanflow 프록시</string>
+    <string name="lanflow_widget_description">프록시를 켜고 끄며, 라우팅 모드를 전환하고, 노드와 실시간 속도를 확인합니다</string>
+    <string name="lanflow_widget_compact_name">Lanflow 빠른 스위치</string>
+    <string name="lanflow_widget_compact_description">한 번 눌러 프록시를 켜거나 끕니다</string>
+    <string name="lanflow_widget_default_title">Lanflow</string>
+    <string name="lanflow_widget_default_status">연결 안 됨</string>
+    <string name="lanflow_widget_default_mode">규칙</string>
+    <string name="lanflow_widget_default_node">버튼을 눌러 연결합니다</string>
+    <string name="lanflow_widget_toggle_cd">프록시 켜기/끄기</string>
+    <string name="lanflow_widget_mode_cd">라우팅 모드 전환</string>
+    <string name="lanflow_widget_status_connecting">연결 중…</string>
+    <string name="lanflow_widget_status_connected">연결됨</string>
+    <string name="lanflow_widget_connect_vpn">VPN 연결</string>
+    <string name="lanflow_widget_disconnect_vpn">VPN 연결 해제</string>
+</resources>

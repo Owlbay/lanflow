@@ -1157,3 +1157,25 @@ func TestAggregateEditorLanguage(t *testing.T) {
 		t.Errorf("the saved profile is not the one previewed:\n%s", d.preview.YAML)
 	}
 }
+
+// TestNewAggregateLang: a new aggregate's names are in Chinese or in English,
+// as its spec stores it, by the interface's language as the editor opens and
+// not by a later one.
+func TestNewAggregateLang(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, c := range []struct{ lang, later, want string }{
+		{i18n.ZH, i18n.EN, i18n.ZH}, {i18n.EN, i18n.ZH, i18n.EN}, {i18n.JA, i18n.ZH, i18n.EN}, {i18n.KO, i18n.ZH, i18n.EN},
+	} {
+		i18n.SetLang(c.lang)
+		e, _ := testEnv(fake.NewInstant())
+		p := NewAggregates(e)
+		p.openAggregate(nil)
+		if got := p.agg.spec.Lang; got != c.want {
+			t.Errorf("opened in %s: %q, want %q", c.lang, got, c.want)
+		}
+		i18n.SetLang(c.later)
+		if got, want := profile.SettleAggregateLang(p.agg.fullSpec(), nil).Lang, strings.TrimPrefix(c.want, i18n.ZH); got != want {
+			t.Errorf("opened in %s, saved in %s: %q, want %q", c.lang, c.later, got, want)
+		}
+	}
+}
