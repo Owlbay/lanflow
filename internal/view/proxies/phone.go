@@ -69,6 +69,7 @@ func (p *Page) phoneView(c *ui.Context, st model.Status, px model.ProxySnapshot,
 					p.noSubscriptions(c)
 					return
 				}
+				p.chainBanner(c.Key("chains"), st, env.BannerPlace{Gap: 32, Side: env.Sizes(c).PagePad})
 				p.coreStopped(c, st)
 				p.stoppedManualSection(c, manualNodes)
 			})
@@ -139,8 +140,8 @@ func (p *Page) phoneList(c *ui.Context, st model.Status, px model.ProxySnapshot)
 	}
 }
 
-// phoneHead is the list's first row: the search field, the direct mode's
-// banner, the groups, how their nodes show, and the chosen one's title.
+// phoneHead is the list's first row: the search field, the banners, the groups,
+// how their nodes show, and the chosen one's title.
 func (p *Page) phoneHead(c *ui.Context, st model.Status, px model.ProxySnapshot, groups []model.ProxyGroup, v *groupView, have bool) {
 	s := env.Sizes(c)
 	ui.Column(c).Gap(12).Padding(0, 0, 4, 0).Children(func() {
@@ -152,6 +153,7 @@ func (p *Page) phoneHead(c *ui.Context, st model.Status, px model.ProxySnapshot,
 				}
 			})
 		}
+		p.chainBanner(c.Key("chains"), st, env.BannerPlace{Gap: 12, Side: s.PagePad})
 		p.directBanner(c.Key("direct"), st.Mode == model.ModeDirect, env.BannerPlace{Gap: 12, Side: s.PagePad})
 		if !have {
 			ui.Column(c.Key("empty")).PaddingY(48).Children(func() { p.noGroups(c) })

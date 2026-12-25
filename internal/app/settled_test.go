@@ -607,8 +607,14 @@ var settledCases = map[EventID]func(t *testing.T){
 		if n := stands(t, h, EvChainBroken); !strings.Contains(n.Detail, "hop gone") || strings.Contains(n.Raw, "东京") {
 			t.Fatalf("notice %+v", n)
 		}
+		if why := h.s.Status().ChainsBroken; !strings.Contains(why, "hop gone") || strings.Contains(why, "东京") {
+			t.Fatalf("代理 says %q", why)
+		}
 		h.s.noteChainWarnings([]profile.ChainNote{hint})
 		withdrawn(t, h, EvChainBroken)
+		if why := h.s.Status().ChainsBroken; why != "" {
+			t.Fatalf("代理 still says %q", why)
+		}
 	},
 	EvBackupFailed: func(t *testing.T) {
 		h, _ := backupFails(t)

@@ -206,3 +206,36 @@ func TestChainNoteText(t *testing.T) {
 		t.Fatalf("en: %q", got)
 	}
 }
+
+// TestChainsBrokenWhileStopped: what 代理 says of a chain that was left out goes
+// once the chain is, whether or not the core runs.
+func TestChainsBrokenWhileStopped(t *testing.T) {
+	good := model.ProxyChain{Name: "X", Hops: []string{"香港 01", "东京 03"}, Enabled: true}
+	off := good
+	off.Enabled = false
+	for name, next := range map[string][]model.ProxyChain{"deleted": {}, "off": {off}, "mended": {good}} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			must(t, h.s.StartCore())
+			saved, err := h.s.SetProxyChains([]model.ProxyChain{good})
+			must(t, err)
+			for i := range next {
+				next[i].ID = saved[0].ID
+			}
+			// An update of the subscription dropped a hop.
+			h.s.noteChainWarnings([]profile.ChainNote{{Code: "disabled-because", Args: []any{"X", errors.New("hop gone")}}})
+			must(t, h.s.StopCore())
+			if _, ok := h.s.standing(EvChainBroken); !ok || h.s.Status().ChainsBroken == "" {
+				t.Fatal("not told of")
+			}
+			_, err = h.s.SetProxyChains(next)
+			must(t, err)
+			if why := h.s.Status().ChainsBroken; why != "" {
+				t.Errorf("代理 still says %q", why)
+			}
+			if _, ok := h.s.standing(EvChainBroken); ok {
+				t.Error("the message stays")
+			}
+		})
+	}
+}

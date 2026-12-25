@@ -16,4 +16,5 @@ var phoneProxiesSnapshots = append([]snapshot{
 	{name: "dialog-chain-error", page: env.Proxies, prep: chainError},
 	{name: "proxies-search", page: env.Proxies, arg: env.QueryArg("东京")},
 	{name: "proxies-stopped", page: env.Proxies, prep: stoppedWithNode},
+	{name: "banner-chains", page: env.Proxies, prep: chainsBroken},
 }, nodeDialogSnapshots...)

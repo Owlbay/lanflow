@@ -71,6 +71,10 @@ type Status struct {
 	RuleCount            int   // active runtime rules
 	OverrideCount        int   // configured overrides
 
+	// ChainsBroken is why the running configuration leaves out some of the
+	// chains (SetProxyChains), a line for each, "" while all work.
+	ChainsBroken string
+
 	CurrentSubscription string // subscription ID in use, "" if none
 	HasSubscriptions    bool
 	PendingRecovery     bool // a previous run left the system proxy pointing at us

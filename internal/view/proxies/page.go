@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
@@ -261,6 +262,7 @@ func (p *Page) View(c *ui.Context) {
 		p.testAll()
 	}
 
+	p.chainBanner(c.Key("chains"), st, env.BannerPlace{Side: s.PagePad, Bottom: 14})
 	switch {
 	case !st.HasSubscriptions:
 		p.noSubscriptions(c)
@@ -367,6 +369,17 @@ func (p *Page) directBanner(c *ui.Context, direct bool, place env.BannerPlace) {
 	env.BannerSlot(c, direct, place, "warn", i18n.T("直连模式下节点选择不生效。"), func() {
 		if env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("切换到规则模式")}).Clicked() {
 			p.e.Run(func() error { return p.e.API.SetMode(model.ModeRule) }, "")
+		}
+	})
+}
+
+// chainBanner tells that some of the chains do not work, and why the first does
+// not; the list of them, which its button opens, says which.
+func (p *Page) chainBanner(c *ui.Context, st model.Status, place env.BannerPlace) {
+	why, _, _ := strings.Cut(st.ChainsBroken, "\n")
+	env.NoteBannerSlot(c, st.HasSubscriptions && why != "", place, "warn", i18n.T("有链路用不了"), why, func() {
+		if env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("查看")}).Clicked() {
+			p.openChains()
 		}
 	})
 }

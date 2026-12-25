@@ -36,6 +36,7 @@ var shellSnapshots = []snapshot{
 		api.SimulateCrash()
 		s.handleNotice(nil, app.NewNotice(app.EvCrashReport, "", ""))
 	}},
+	{name: "banner-chains", page: env.Proxies, prep: chainsBroken},
 	{name: "dialog-consent-long", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
 		s.AskAgentConsent(AgentConsent{Client: "mcp:claude", Agent: "Claude", Kind: "write", Summary: longText(`rules.add {"type":"DOMAIN-SUFFIX","value":"example.com","target":"节点选择"}`, 30)}, func(string) {})
 	}},
@@ -123,4 +124,10 @@ func invalidNotice(raw string) app.Notice {
 	n := app.NewNotice(app.EvSubInvalid, i18n.Tf("「%s」的新内容无法使用", "备用机场"), i18n.T("仍在使用上次的内容。")).About("s2")
 	n.Form, n.Raw = app.FormDialog, raw
 	return n
+}
+
+// chainsBroken has two of the chains not work.
+func chainsBroken(_ *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+	api.SetChainsBroken(i18n.Tf("「%s」是 WireGuard 节点：链路与原节点共用私钥，同时使用会互相顶掉会话。", "WG 01"), "2")
+	settleToast(tt)
 }

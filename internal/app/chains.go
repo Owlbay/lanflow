@@ -176,6 +176,9 @@ func (s *Service) SetProxyChains(in []model.ProxyChain) ([]model.ProxyChain, err
 
 	if !s.running() {
 		p.discard()
+		// Nothing else does before the next start. Without a core or a
+		// subscription no chain is known to be broken.
+		s.noteChainWarnings(p.out.ChainNotes)
 		return saved, nil
 	}
 	if p.tmp != "" {
@@ -249,7 +252,11 @@ func (s *Service) noteChainWarnings(notes []profile.ChainNote) {
 	s.mu.Lock()
 	same, sameHints := slices.Equal(s.state.chainWarns, warns), slices.Equal(s.state.chainHints, hints)
 	s.state.chainWarns, s.state.chainHints = warns, hints
+	s.state.st.ChainsBroken = strings.Join(warns, "\n")
 	s.mu.Unlock()
+	if !same {
+		s.em.emit(TopicStatus)
+	}
 	if len(hints) > 0 && !sameHints {
 		s.alog.Infof("chains: %s", strings.Join(hints, "; "))
 	}

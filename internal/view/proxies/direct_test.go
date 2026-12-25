@@ -2,6 +2,9 @@ package proxies
 
 import (
 	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
@@ -43,5 +46,36 @@ func TestDirectListReadable(t *testing.T) {
 	// moves them down; dimmed to 60% they are some 100 steps lighter.
 	if got := darkest(); got > want+0x0800 {
 		t.Errorf("node name is dimmed: darkest %#x, in 规则 mode %#x", got, want)
+	}
+}
+
+// TestChainBanner: the page says that chains do not work while they do not, with
+// the first reason, and leads to the list of them.
+func TestChainBanner(t *testing.T) {
+	const title, why = "有链路用不了", "「甲」的一跳不见了"
+	api := fake.NewInstant()
+	e, _ := testEnv(api)
+	tt := open(New(e), 1000, 600)
+	if tt.HasText(title) {
+		t.Fatalf("all of them work: %q", tt.Texts())
+	}
+	api.SetChainsBroken(why, "「乙」的一跳不见了")
+	tt.Frame()
+	if !tt.HasText(title) || !tt.HasText(why) || tt.HasText("「乙」的一跳不见了") {
+		t.Fatalf("no banner with the first reason: %q", tt.Texts())
+	}
+	tt.Advance(time.Second) // the banner has come in
+	tt.Frame()
+	press(t, tt, ui.RoleButton, "查看")
+	if !tt.HasText("新建链路") {
+		t.Fatalf("the list did not open: %q", tt.Texts())
+	}
+	api.SetChainsBroken()
+	for range 20 {
+		tt.Advance(100 * time.Millisecond)
+		tt.Frame()
+	}
+	if tt.HasText(title) {
+		t.Fatalf("the banner stays: %q", tt.Texts())
 	}
 }

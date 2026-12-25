@@ -300,6 +300,15 @@ func (f *Fake) SetPendingRecovery(on bool) {
 	f.emit(app.TopicStatus)
 }
 
+// SetChainsBroken has some of the chains not work, for these reasons; none has
+// all of them work again.
+func (f *Fake) SetChainsBroken(why ...string) {
+	f.mu.Lock()
+	f.st.ChainsBroken = strings.Join(why, "\n")
+	f.mu.Unlock()
+	f.emit(app.TopicStatus)
+}
+
 // Tick runs one second of the simulation: traffic, connection counters
 // and, mostly, a new log line (New ticks by itself; tests call it).
 func (f *Fake) Tick() {
