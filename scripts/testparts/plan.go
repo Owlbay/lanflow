@@ -26,7 +26,10 @@ import (
 // pkgTests are the tests of a package, or some of them, in order.
 type pkgTests struct {
 	path  string
+	dir   string // where its tests run
 	tests []string
+	cost  map[string]float64 // of each test, where they are dealt out by test
+	plain bool               // without the race detector, whatever the flags say
 }
 
 // part is what one part runs.
@@ -76,7 +79,7 @@ func listTests(flags []string) ([]pkgTests, error) {
 		} else if err != nil {
 			return nil, fmt.Errorf("go list: %w", err)
 		}
-		pkg := pkgTests{path: p.ImportPath}
+		pkg := pkgTests{path: p.ImportPath, dir: p.Dir}
 		for _, name := range slices.Concat(p.TestGoFiles, p.XTestGoFiles) {
 			src, err := os.ReadFile(filepath.Join(p.Dir, name))
 			if err != nil {
@@ -98,6 +101,24 @@ func listTests(flags []string) ([]pkgTests, error) {
 	}
 	slices.SortFunc(pkgs, func(a, b pkgTests) int { return cmp.Compare(a.path, b.path) })
 	return pkgs, nil
+}
+
+// makePlain marks root and the packages below it to run without the race
+// detector.
+func makePlain(pkgs []pkgTests, root string) error {
+	if root == "" {
+		return nil
+	}
+	found := false
+	for i, pkg := range pkgs {
+		if pkg.path == root || strings.HasPrefix(pkg.path, root+"/") {
+			pkgs[i].plain, found = true, true
+		}
+	}
+	if !found { // it was moved: they would run with the detector, unnoticed but for the time
+		return fmt.Errorf("-plain %s: no tests there", root)
+	}
+	return nil
 }
 
 // testsIn are the tests, examples and fuzz tests that go test runs of a file.
@@ -153,6 +174,8 @@ type costs map[string]float64
 const (
 	usualPackage = 5
 	usualTest    = 1
+	plainCost    = 0.1 // of the cost, without the race detector
+	jobCost      = 60  // about what one process of a package dealt out by test gets
 )
 
 func parseCosts(s string) (costs, error) {
@@ -173,66 +196,150 @@ func parseCosts(s string) (costs, error) {
 	return out, sc.Err()
 }
 
-func (c costs) of(key string, usual float64) float64 {
-	if sec, ok := c[key]; ok {
-		return sec
+// byTest are the packages of which c names tests.
+func (c costs) byTest() map[string]bool {
+	out := map[string]bool{}
+	for key := range c {
+		if pkg, _, ok := strings.Cut(key, " "); ok {
+			out[pkg] = true
+		}
 	}
-	return usual
+	return out
+}
+
+// ofTests are the costs of the tests of pkg. Those that c does not name share
+// the cost of the package.
+func (c costs) ofTests(pkg pkgTests) map[string]float64 {
+	out := map[string]float64{}
+	var others []string
+	for _, t := range uniq(pkg.tests) {
+		if sec, ok := c[pkg.path+" "+t]; ok {
+			out[t] = sec
+		} else {
+			others = append(others, t)
+		}
+	}
+	each := float64(usualTest)
+	if sec, ok := c[pkg.path]; ok {
+		each = sec / float64(max(1, len(others)))
+	}
+	for _, t := range others {
+		out[t] = each
+	}
+	if pkg.plain {
+		for t := range out {
+			out[t] *= plainCost
+		}
+	}
+	return out
+}
+
+// ofWhole is the cost of all of pkg.
+func (c costs) ofWhole(pkg pkgTests) float64 {
+	sec, ok := c[pkg.path]
+	if !ok {
+		sec = usualPackage
+	}
+	if pkg.plain {
+		sec *= plainCost
+	}
+	return sec
 }
 
 // split deals pkgs out to n parts: the packages of which c has tests test by
-// test, the others whole. Both kinds are each dealt evenly, as a part runs
-// them side by side.
-func split(pkgs []pkgTests, c costs, n int) []part {
-	byTest := map[string]bool{}
-	for key := range c {
-		if pkg, _, ok := strings.Cut(key, " "); ok {
-			byTest[pkg] = true
-		}
-	}
+// test, the others whole; whichever costs most first, to the part with the
+// least. The first part gets less seconds of tests less than the others.
+func split(pkgs []pkgTests, c costs, n int, less float64) []part {
+	byTest := c.byTest()
 	parts := make([]part, n)
-	var whole, tests []item
+	var items []item
 	for i, pkg := range pkgs {
 		if !byTest[pkg.path] {
-			whole = append(whole, item{pkg: i, cost: c.of(pkg.path, usualPackage)})
+			items = append(items, item{pkg: i, cost: c.ofWhole(pkg)})
 			continue
 		}
+		cost := c.ofTests(pkg)
 		for _, t := range uniq(pkg.tests) {
-			tests = append(tests, item{pkg: i, test: t, cost: c.of(pkg.path+" "+t, usualTest)})
+			items = append(items, item{pkg: i, test: t, cost: cost[t]})
 		}
 	}
-	for i, items := range deal(whole, n) {
-		for _, it := range items {
-			parts[i].whole = append(parts[i].whole, pkgs[it.pkg])
-		}
-	}
-	for i, items := range deal(tests, n) {
+	for i, items := range deal(items, n, less) {
 		some := map[int][]string{}
 		for _, it := range items {
-			for _, t := range pkgs[it.pkg].tests { // of one name in two files, both
-				if t == it.test {
-					some[it.pkg] = append(some[it.pkg], t)
-				}
+			if it.test == "" {
+				parts[i].whole = append(parts[i].whole, pkgs[it.pkg])
+				continue
 			}
+			some[it.pkg] = append(some[it.pkg], it.test)
 		}
 		for _, p := range slices.Sorted(maps.Keys(some)) {
-			slices.Sort(some[p])
-			parts[i].some = append(parts[i].some, pkgTests{pkgs[p].path, some[p]})
+			pkg := pkgs[p].only(some[p])
+			pkg.cost = c.ofTests(pkgs[p])
+			parts[i].some = append(parts[i].some, pkg)
 		}
 	}
 	return parts
 }
 
+// only is pkg with the tests of these names; of one name in two files, both.
+func (pkg pkgTests) only(names []string) pkgTests {
+	var tests []string
+	for _, t := range pkg.tests {
+		if slices.Contains(names, t) {
+			tests = append(tests, t)
+		}
+	}
+	pkg.tests = tests
+	return pkg
+}
+
+// jobs are what the part runs a process for each, the costliest first: a
+// package it has whole, or some tests of one it does not.
+func (p part) jobs(c costs) []job {
+	var out []job
+	for _, pkg := range p.whole {
+		out = append(out, job{pkgTests: pkg, cost: c.ofWhole(pkg)})
+	}
+	for _, pkg := range p.some {
+		var items []item
+		var sum float64
+		for _, t := range uniq(pkg.tests) {
+			items = append(items, item{test: t, cost: pkg.cost[t]})
+			sum += pkg.cost[t]
+		}
+		for _, its := range deal(items, min(len(items), int(sum/jobCost)+1), 0) {
+			j := job{some: true}
+			var names []string
+			for _, it := range its {
+				names = append(names, it.test)
+				j.cost += it.cost
+			}
+			j.pkgTests = pkg.only(names)
+			out = append(out, j)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b job) int { return cmp.Compare(b.cost, a.cost) })
+	return out
+}
+
+type job struct {
+	pkgTests
+	some bool // not all tests of the package
+	cost float64
+}
+
 type item struct {
 	pkg  int
-	test string
+	test string // or "" for the whole package
 	cost float64
 }
 
 // deal gives each item, the costliest first, to the part with the least.
-func deal(items []item, n int) [][]item {
+// The first part counts as having less seconds already.
+func deal(items []item, n int, less float64) [][]item {
 	slices.SortStableFunc(items, func(a, b item) int { return cmp.Compare(b.cost, a.cost) })
 	out, sum := make([][]item, n), make([]float64, n)
+	sum[0] = less
 	for _, it := range items {
 		i := slices.Index(sum, slices.Min(sum))
 		out[i] = append(out[i], it)

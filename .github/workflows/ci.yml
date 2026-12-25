@@ -26,9 +26,7 @@ concurrency:
 
 jobs:
   # All platform-independent checks, cross builds, static analysis, and
-  # vulnerability scanning run together on one Linux runner. Keeping a single
-  # Ubuntu job also ensures actions/setup-go saves the full Linux build cache
-  # instead of racing with a lighter job that only ran `go list`.
+  # vulnerability scanning run together on one Linux runner.
   lint:
     name: Lint and cross builds
     runs-on: ubuntu-24.04
@@ -45,6 +43,13 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # Lint, the Android build and the tests compile different things on
+          # Linux (no cgo; for Android; with the race detector), and only the
+          # first job to end saves a cache of one key. Each therefore names a
+          # file of its own beside go.sum, for a key of its own.
+          cache-dependency-path: |
+            go.sum
+            staticcheck.conf
 
       # Cache compiled linter binaries and staticcheck's own analysis cache
       # (~/.cache/staticcheck, which setup-go does not include).
@@ -151,6 +156,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: | # its own cache, see the job lint
+            go.sum
+            scripts/build-android.sh
 
       - name: Android SDK packages
         run: |
@@ -178,25 +186,30 @@ jobs:
         run: scripts/build-android.sh
 
   # The tests, in parts that run at the same time (scripts/testparts deals them
-  # out): drawing the interface is some 20 times slower under the race
-  # detector, and all of it on one macOS runner takes longer than the time
-  # limit. The job Test below says whether every test ran once and passed.
+  # out): drawing the interface is some 10 to 20 times slower under the race
+  # detector. On macOS the interface tests run without it (-plain): an account
+  # has few macOS runners at a time, and more parts there made runs wait for one
+  # another. Linux has all tests under it. The first part on macOS gets fewer
+  # tests (-less), as it restores a larger cache and builds the iOS tunnel core
+  # too. The job Test below says whether every test ran once and passed.
   test-part:
     name: Test part ${{ matrix.part }}/${{ matrix.parts }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, part: 1, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: macos-15, part: 2, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: macos-15, part: 3, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: macos-15, part: 4, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: windows-2022, part: 1, parts: 1, cgo: "0", test_flags: "-shuffle=on" }
-          - { os: ubuntu-24.04, part: 1, parts: 3, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: ubuntu-24.04, part: 2, parts: 3, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: ubuntu-24.04, part: 3, parts: 3, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: macos-15, part: 1, parts: 2, cgo: "1", test_flags: "-less 100 -plain lanflow/internal/view -race -shuffle=on" }
+          - { os: macos-15, part: 2, parts: 2, cgo: "1", test_flags: "-less 100 -plain lanflow/internal/view -race -shuffle=on" }
+          - { os: windows-2022, part: 1, parts: 2, cgo: "0", test_flags: "-shuffle=on" }
+          - { os: windows-2022, part: 2, parts: 2, cgo: "0", test_flags: "-shuffle=on" }
+          - { os: ubuntu-24.04, part: 1, parts: 6, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 2, parts: 6, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 3, parts: 6, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 4, parts: 6, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 5, parts: 6, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 6, parts: 6, cgo: "1", test_flags: "-race -shuffle=on" }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30 # a part takes some ten minutes; a hung end-to-end test should not hold a runner for hours
+    timeout-minutes: 30 # a part takes some six minutes; a hung end-to-end test should not hold a runner for hours
     env:
       CGO_ENABLED: ${{ matrix.cgo }}
     defaults:
@@ -224,7 +237,9 @@ jobs:
           # The part that builds the iOS tunnel core has a cache of its own, as
           # the first part to end saves the one they share. It builds both modules:
           # a change to either's go.sum makes a new one.
-          cache-dependency-path: ${{ matrix.os == 'macos-15' && matrix.part == 1 && '**/go.sum' || '' }}
+          cache-dependency-path: |
+            ${{ matrix.os == 'macos-15' && matrix.part == 1 && '**/go.sum' || 'go.sum' }}
+            scripts/testparts/plan.go
 
       # MyGo lays text out with Pango on Linux, which finds fonts through
       # fontconfig. The runner has no Chinese font, so the interface tests
@@ -263,9 +278,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: scripts/fetch-core.sh
 
-      # One pass of the tests per platform: with the race detector on macOS
-      # (it needs cgo, and that runner has a C toolchain), without on
-      # Windows. -shuffle=on runs the tests of each package in a random
+      # One pass of the tests per platform: with the race detector on Linux and,
+      # but for the interface, on macOS (it needs cgo, and those runners have a
+      # C toolchain), without on Windows. -shuffle=on runs the tests of each package in a random
       # order, so one that depends on what an earlier test left behind shows
       # up; a failure prints the seed (-shuffle=<seed> repeats the order).
       # The whole output is in ci-diagnostics/go-test.log, beside the record of
