@@ -104,6 +104,8 @@ func TestWelcomeDialogAway(t *testing.T) {
 			settlePhone(tt)
 			click(t, tt, "输入链接…")
 			settlePhone(tt)
+			click(t, tt, "粘贴")
+			settlePhone(tt)
 			click(t, tt, "导入")
 			settleToast(tt)
 			if s.Page() != env.Logs || len(api.Subscriptions()) != 1 || !tt.HasText("已导入并启动") {
@@ -253,6 +255,8 @@ func TestWelcomeDialogImporting(t *testing.T) {
 				tt.SetClipboard(url)
 				settlePhone(tt)
 				click(t, tt, "输入链接…")
+				settlePhone(tt)
+				click(t, tt, "粘贴")
 				settlePhone(tt)
 				click(t, tt, "导入")
 				settlePhone(tt)

@@ -18,6 +18,7 @@ import (
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
+	"lanflow/internal/profile"
 )
 
 // translations are the languages the interface is translated into.
@@ -210,6 +211,7 @@ func TestStrayHan(t *testing.T) {
 var sampleTexts = strings.NewReplacer(
 	"端口 7890 被占用", "", "端口 7891 已被其他程序占用", "", "Mihomo 内核意外退出（exit status 1）", "",
 	"「备用机场」更新失败：连接超时", "", "更新失败：连接超时。仍在使用上次的配置。", "", "证书固定：此主机暂时跳过解密", "",
+	profile.DefaultAggregateExclude, "", // a pattern for the names of nodes
 )
 
 var readSampleHan = sync.OnceValues(func() (map[string]bool, error) {

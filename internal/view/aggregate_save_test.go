@@ -34,13 +34,28 @@ func TestAggregateSaveOutcome(t *testing.T) {
 	const saved, failed = "已保存「全部节点」", "保存「全部节点」失败：写入配置失败"
 	away := func(_ *testing.T, s *Shell, _ *ui.Tester) { s.navigate(env.Overview, "") }
 	hub := func(_ *testing.T, s *Shell, _ *ui.Tester) { s.phoneShowHub() }
-	// On the page still, but over the editor.
-	choice := func(t *testing.T, _ *Shell, tt *ui.Tester) { click(t, tt, i18n.T("模式")) }
+	// On the page still, a menu over the editor, whose reason shows beside it.
+	menu := func(t *testing.T, _ *Shell, tt *ui.Tester) { click(t, tt, i18n.T("模式")) }
+	// Or a sheet, which covers that.
 	sheet := func(t *testing.T, _ *Shell, tt *ui.Tester) {
 		click(t, tt, i18n.T("更多"))
 		tt.Frame()
 		if err := tt.ChooseMenuItem(i18n.T("保存为模板")); err != nil {
 			t.Fatal(err)
+		}
+	}
+	// The list of a row is one too.
+	list := func(t *testing.T, _ *Shell, tt *ui.Tester) {
+		tt.SetSize(390, 1600) // for its row to show
+		settlePhone(tt)
+		row, ok := tt.AccessByRole(ui.RolePopUpButton, i18n.T("订阅"))
+		if !ok {
+			t.Fatalf("no 订阅: %q", tt.Texts())
+		}
+		tt.ClickAt(row.Bounds.X+30, row.Bounds.Y+row.Bounds.H/2)
+		settlePhone(tt)
+		if _, ok := tt.AccessByRole(ui.RoleRadio, "我的机场"); !ok {
+			t.Fatalf("no list: %q", tt.Texts())
 		}
 	}
 	for _, tc := range []struct {
@@ -61,8 +76,10 @@ func TestAggregateSaveOutcome(t *testing.T) {
 		{name: "phone, saved, elsewhere", phone: true, do: away, want: saved},
 		{name: "phone, saved, on 更多", phone: true, do: hub, want: saved},
 		{name: "phone, failed, on 更多", phone: true, do: hub, err: errors.New("写入配置失败"), want: failed},
-		{name: "phone, failed, on a choice", phone: true, do: choice, err: errors.New("写入配置失败"), want: failed, back: "返回"},
+		{name: "phone, failed, under a menu", phone: true, do: menu, err: errors.New("写入配置失败")},
 		{name: "phone, failed, on a sheet", phone: true, do: sheet, err: errors.New("写入配置失败"), want: failed, back: "取消"},
+		{name: "phone, failed, on a list", phone: true, do: list, err: errors.New("写入配置失败"), want: failed, back: "我的机场"},
+		{name: "phone, saved, on a list", phone: true, do: list},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			open := newSketch

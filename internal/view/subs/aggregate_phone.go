@@ -21,47 +21,26 @@ import (
 
 // aggPhone is what only the phone's drawing of the editor keeps.
 type aggPhone struct {
-	choice  *aggChoice        // the list of choices pushed over the editor
-	scrolls [2]ui.ScrollState // of 配置 and 预览, kept under a pushed list
-}
-
-// aggChoice is a pushed list of choices: picking one calls choose with its
-// index and goes back.
-type aggChoice struct {
-	title   string
-	value   string // the one checked
-	options []string
-	choose  func(i int)
+	scrolls [2]ui.ScrollState // of 配置 and 预览
+	picking bool              // a list to choose from is over the editor
 }
 
 // PhoneSub is env.PhoneStack: the editor is a page pushed over the list of
-// 聚合订阅, and a list of choices one over the editor.
+// 聚合订阅.
 func (p *Page) PhoneSub() (title, parent string, ok bool) {
-	d := &p.agg
-	if !env.PhoneUI || !d.open {
+	if !env.PhoneUI || !p.agg.open {
 		return "", "", false
 	}
-	title, parent = env.Title(env.Aggregate), env.Title(env.Aggregate)
-	if d.phone.choice != nil {
-		return d.phone.choice.title, title, true
-	}
-	return title, parent, true
+	return env.Title(env.Aggregate), env.Title(env.Aggregate), true
 }
 
-// PhonePop goes back one step: from a list of choices to the editor, from
-// the editor to the list, asking first when there are unsaved changes.
-func (p *Page) PhonePop() {
-	if d := &p.agg; d.phone.choice != nil {
-		d.phone.choice = nil
-		return
-	}
-	p.leaveEditor()
-}
+// PhonePop goes back to the list, asking first when there are unsaved changes.
+func (p *Page) PhonePop() { p.leaveEditor() }
 
 // PhoneSubActions puts the editor's ⋯ in the phone's top bar.
 func (p *Page) PhoneSubActions(c *ui.Context) {
 	d := &p.agg
-	if !d.open || d.loading || d.phone.choice != nil {
+	if !d.open || d.loading {
 		return
 	}
 	env.Menu(c, env.IconButton(c, p.e.Kit, "more", i18n.T("更多")), func(m *ui.Menu) {
@@ -77,10 +56,6 @@ func (p *Page) phoneAggregateView(c *ui.Context) {
 		ui.Column(c).Fill().Center().Children(func() {
 			env.Spinner(c, env.Sizes(c).Icon, i18n.T("正在读取…"))
 		})
-		return
-	}
-	if d.phone.choice != nil {
-		p.phoneAggChoice(c)
 		return
 	}
 	subs := p.e.API.Subscriptions()
@@ -108,6 +83,7 @@ func (p *Page) phoneAggregateView(c *ui.Context) {
 		p.phoneAggFooter(c)
 	})
 	p.aggDialogs(c, subs)
+	d.phone.picking = env.PickSheet(c)
 }
 
 // phoneAggFooter is the fixed bottom: what keeps the form from being built
@@ -146,9 +122,9 @@ func (p *Page) phoneAggFooter(c *ui.Context) {
 
 func (p *Page) phoneAggConfig(c *ui.Context, subs []model.Subscription) {
 	d := &p.agg
-	p.phoneGroup(c, "", func() {
+	env.RowGroup(c, func() {
 		modes := []string{i18n.T("快捷模式"), i18n.T("高级模式")}
-		p.phoneChoiceRow(c, i18n.T("模式"), modes[d.mode], modes, func(i int) { d.mode = i })
+		env.RowChoice(c, env.RowChoiceOptions{Label: i18n.T("模式"), Value: modes[d.mode], Options: modes, OnPick: func(i int) { d.mode = i }})
 	})
 	if d.mode == aggModeQuick {
 		p.phoneSources(c, subs)
@@ -238,22 +214,29 @@ func (p *Page) phoneItem(c *ui.Context, key, title, desc string, mono bool, menu
 	})
 }
 
-// phoneInput is a full-width input, for a card or a group's row.
-func (p *Page) phoneInput(c *ui.Context, key, label string, text *string, placeholder string) ui.Element {
-	return aggInput(c, key, text, label, placeholder).Autocorrect(false).Capitalize(ui.CapitalizeNone)
-}
-
-// phoneSearch is a search field on a card or a sheet: a plain field, whose
-// whole height takes a finger.
+// phoneSearch is a search field on a page: a plain field, whose whole height
+// takes a finger.
 func (p *Page) phoneSearch(c *ui.Context, key string, text *string, placeholder, label string) {
-	p.phoneInput(c, key, label, text, placeholder)
+	aggInput(c, key, text, label, placeholder).Autocorrect(false).Capitalize(ui.CapitalizeNone)
 }
 
-// phoneField is a group's row of an input under its label.
-func (p *Page) phoneField(c *ui.Context, label string, input func()) {
-	ui.Column(c.Key("field-"+label)).FillWidth().Gap(4).Padding(8, 20, 10, 20).Children(func() {
-		aggNote(c, label)
-		input()
+// phoneRow is a row with a field that nothing corrects what is typed in.
+func phoneRow(c *ui.Context, label string, value *string, placeholder string) ui.Element {
+	return env.RowInput(c, value, env.RowInputOptions{Label: label, Placeholder: placeholder}).Autocorrect(false).Capitalize(ui.CapitalizeNone)
+}
+
+// phoneTitleRow is the first row of a block about one thing that has a ⋯: its
+// name, what fn adds, and the ⋯ with menu.
+func (p *Page) phoneTitleRow(c *ui.Context, title string, on bool, fn func(), menu func(m *ui.Menu)) {
+	env.RowOf(c, "title").Children(func() {
+		name := env.OneLine(c, env.Text(c, env.TextSection, title)).Grow(1).Shrink(1).MinWidth(0).Tooltip(title)
+		if !on {
+			name.TextColor(env.Tokens(c).Muted)
+		}
+		if fn != nil {
+			fn()
+		}
+		ui.Row(c).Shrink(0).Margin(-8, -12, -8, -8).Children(func() { p.phoneMore(c, title, menu) }) // at the block's edge
 	})
 }
 
@@ -264,7 +247,7 @@ func (p *Page) phoneButton(c *ui.Context, icon, label string) ui.Element {
 
 // phoneOption is a group's row of a switch.
 func (p *Page) phoneOption(c *ui.Context, key, label, desc string, on, disabled bool, flip func()) {
-	ui.Row(c.Key("sw:"+key)).FillWidth().MinHeight(env.Sizes(c).SettingRow).Padding(8, 16, 8, 20).Gap(12).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("sw:"+key)).FillWidth().MinHeight(env.Sizes(c).SettingRow).Padding(8, 16).Gap(12).AlignItems(ui.Center).Children(func() {
 		// The switch says the label to screen readers; a tap on the words
 		// flips it too.
 		words := ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).AlignSelf(ui.Stretch).Justify(ui.Center).
@@ -276,46 +259,6 @@ func (p *Page) phoneOption(c *ui.Context, key, label, desc string, on, disabled 
 			}
 		})
 		env.Switch(c, env.SwitchRow, env.SwitchOf(on), label, flip).Description(desc).Disabled(disabled).Shrink(0)
-	})
-}
-
-// phoneChoiceRow is a row with a value whose tap pushes the list of options.
-func (p *Page) phoneChoiceRow(c *ui.Context, label, value string, options []string, choose func(i int)) {
-	if env.NavRow(c, p.e.Kit, label, "", value).Clicked() {
-		p.agg.phone.choice = &aggChoice{title: label, value: value, options: options, choose: choose}
-	}
-}
-
-// phoneAggChoice draws the pushed list of choices.
-func (p *Page) phoneAggChoice(c *ui.Context) {
-	ch := p.agg.phone.choice
-	ui.Scroll(c.Key("choice-" + ch.title)).Fill().Children(func() {
-		pad := env.Sizes(c).PagePad
-		ui.Column(c).FillWidth().Padding(0, pad, 24, pad).Children(func() {
-			p.phoneGroup(c, "", func() {
-				k := env.Tokens(c)
-				for i, o := range ch.options {
-					on := o == ch.value
-					row := ui.ButtonBase(c.Key(i)).Row().FillWidth().MinHeight(env.Sizes(c).SettingRow).Padding(8, 16).Gap(12).AlignItems(ui.Center).
-						Justify(ui.Start).Label(o).Role(ui.RoleRadio).Checked(on)
-					if row.Pressed() {
-						row.Background(k.Hover)
-					}
-					row.Children(func() {
-						env.Text(c, env.TextBody, o).Grow(1).Shrink(1).MinWidth(0)
-						if on {
-							ui.Box(c).TextColor(k.AccentText).Shrink(0).Children(func() { p.e.Kit.Icon(c, "check", env.Sizes(c).Icon) })
-						}
-					})
-					if row.Clicked() {
-						p.agg.phone.choice = nil
-						if !on {
-							ch.choose(i)
-						}
-					}
-				}
-			})
-		})
 	})
 }
 
@@ -336,90 +279,58 @@ func (p *Page) phoneSources(c *ui.Context, subs []model.Subscription) {
 	}
 }
 
-// phoneSource is the card of the source at i: its name and state with the
+// phoneSource is the block of the source at i: its name and state with the
 // ⋯, its kind, its input.
 func (p *Page) phoneSource(c *ui.Context, i int, choices []subChoice, act *func()) {
 	k := p.e.Kit
 	d := &p.agg
 	f := &d.sources[i]
-	title := aggKindLabel(f.kind) + " #" + strconv.Itoa(i+1)
+	kinds := []string{aggKindLabel(0), aggKindLabel(1), aggKindLabel(2), aggKindLabel(3)}
+	title := kinds[f.kind] + " #" + strconv.Itoa(i+1)
 	if name := strings.TrimSpace(f.name); name != "" {
 		title = name
 	}
-	side := env.Sizes(c).CardPad
-	env.Card(c.Key(fmt.Sprintf("src-%d", f.uid))).FillWidth().MinWidth(0).Padding(4, 0, 12, 0).Children(func() {
-		ui.Row(c).FillWidth().Gap(6).Padding(0, 4, 0, side).AlignItems(ui.Center).Children(func() {
-			name := env.OneLine(c, env.Text(c, env.TextSection, title)).Grow(1).Shrink(1).MinWidth(0).Tooltip(title)
-			if !f.enabled {
-				name.TextColor(env.Tokens(c).Muted)
-			}
-			if r := d.sourceReport(f.id); r != nil {
-				if r.Error != "" {
-					k.Tag(c, "✕ "+i18n.T("失败"), "red")
-				} else {
-					k.Tag(c, i18n.Tf("✓ %d 节点", r.Kept), "green")
+	note, gone := "", false // whether the subscription it reads from is
+	switch aggKinds[f.kind] {
+	case model.AggSourceLinks:
+		note = aggLinksNote()
+	case model.AggSourceSub:
+		note, gone = aggSubRowNote(f, choices), f.subIndex(choices) < 0 && f.sub != ""
+	}
+	ui.Column(c.Key(fmt.Sprintf("src-%d", f.uid))).FillWidth().Children(func() {
+		env.RowGroup(c, func() {
+			p.phoneTitleRow(c, title, f.enabled, func() {
+				if r := d.sourceReport(f.id); r != nil {
+					if r.Error != "" {
+						k.Tag(c, "✕ "+i18n.T("失败"), "red")
+					} else {
+						k.Tag(c, i18n.Tf("✓ %d 节点", r.Kept), "green")
+					}
 				}
+				if !f.enabled {
+					k.Tag(c, i18n.T("已停用"), "gray")
+				}
+			}, func(m *ui.Menu) { p.sourceMenu(m, i, act) })
+			env.RowChoice(c, env.RowChoiceOptions{Label: i18n.T("类型"), Value: kinds[f.kind], Options: kinds, OnPick: func(n int) { f.kind = n }})
+			area := func(text *string, placeholder string) {
+				env.RowInput(c, text, env.RowInputOptions{Label: i18n.T("内容"), Lines: 6, Placeholder: placeholder}).
+					Font("monospace").Label(kinds[f.kind])
 			}
-			if !f.enabled {
-				k.Tag(c, i18n.T("已停用"), "gray")
+			switch aggKinds[f.kind] {
+			case model.AggSourceURL:
+				aggURLRow(c, f)
+			case model.AggSourceYAML:
+				area(&f.yaml, aggYAMLExample())
+			case model.AggSourceLinks:
+				area(&f.links, aggLinksExample)
+			case model.AggSourceSub:
+				aggSubRow(c, f, choices)
 			}
-			p.phoneMore(c, title, func(m *ui.Menu) { p.sourceMenu(m, i, act) })
-		})
-		body := ui.Column(c).FillWidth()
-		if !f.enabled {
-			body.TextColor(env.Tokens(c).Muted)
+		}, env.RowGroupOptions{Note: note})
+		if r := d.sourceReport(f.id); r != nil && r.Error != "" && !(gone && r.Error == aggSubGone()) {
+			// No pointer to hover the tag with: the reason shows.
+			env.Text(c, env.TextCaption, r.Error).TextColor(env.Tokens(c).BadText).Padding(6, 16, 0, 16)
 		}
-		body.Children(func() {
-			kinds := []string{aggKindLabel(0), aggKindLabel(1), aggKindLabel(2), aggKindLabel(3)}
-			uid := f.uid
-			pick := func(set func(f *aggSrcForm)) {
-				for j := range d.sources {
-					if d.sources[j].uid == uid {
-						set(&d.sources[j])
-					}
-				}
-			}
-			p.phoneChoiceRow(c, i18n.T("类型"), kinds[f.kind], kinds, func(n int) { pick(func(f *aggSrcForm) { f.kind = n }) })
-			gone := false // the subscription it reads from
-			ui.Column(c).FillWidth().Gap(6).Padding(0, side).Children(func() {
-				area := func(key string, text *string, lines int, placeholder string) {
-					aggArea(c, key, text, kinds[f.kind], placeholder).Lines(lines, lines).FillWidth()
-				}
-				switch aggKinds[f.kind] {
-				case model.AggSourceURL:
-					p.phoneInput(c, "url", i18n.T("订阅链接"), &f.url, "https://example.com/sub?token=xxx").Keyboard(ui.KeyboardURL)
-				case model.AggSourceYAML:
-					area("yaml", &f.yaml, 6, aggYAMLExample())
-				case model.AggSourceLinks:
-					area("links", &f.links, 6, aggLinksExample)
-					aggNote(c, aggLinksNote())
-				case model.AggSourceSub:
-					if f.subIndex(choices) < 0 && f.sub != "" {
-						gone = true
-						env.ErrorText(c, aggSubGone())
-					}
-					if len(choices) == 0 {
-						aggNote(c, i18n.T("还没有其他订阅可选。"))
-					}
-				}
-			})
-			if aggKinds[f.kind] == model.AggSourceSub && len(choices) > 0 {
-				labels, sel := subLabels(choices), i18n.T("请选择")
-				if at := f.subIndex(choices); at >= 0 {
-					sel = labels[at]
-				}
-				p.phoneChoiceRow(c, i18n.T("订阅"), sel, labels, func(n int) {
-					pick(func(f *aggSrcForm) { f.sub, f.subAuto = choices[n].id, false })
-				})
-				if !gone {
-					aggNote(c, aggSubNote()).Padding(0, side)
-				}
-			}
-			if r := d.sourceReport(f.id); r != nil && r.Error != "" && !(gone && r.Error == aggSubGone()) {
-				// No pointer to hover the tag with: the reason shows.
-				env.Text(c, env.TextCaption, r.Error).TextColor(env.Tokens(c).BadText).Padding(6, side, 0, side)
-			}
-		})
 	})
 }
 
@@ -427,20 +338,13 @@ func (p *Page) phoneSource(c *ui.Context, i int, choices []subChoice, act *func(
 
 func (p *Page) phoneNodes(c *ui.Context) {
 	d := &p.agg
-	p.phoneGroup(c, "", func() {
-		p.phoneOption(c, "listen-on", i18n.T("监听端口"), i18n.T("每个节点一个 mixed 端口，按节点顺序依次加一，局域网设备可直接指定节点。"),
-			d.listenOn, false, func() { d.listenOn = !d.listenOn })
+	env.RowGroup(c, func() {
+		env.RowSwitch(c, i18n.T("监听端口"), i18n.T("每个节点一个 mixed 端口，按节点顺序依次加一，局域网设备可直接指定节点。"), &d.listenOn)
 		if d.listenOn {
-			p.phoneField(c, i18n.T("起始端口"), func() {
-				p.phoneInput(c, "listen", i18n.T("起始端口"), &d.listen, "7900").Keyboard(ui.KeyboardNumber).FontFeatures("tnum")
-			})
+			env.RowInput(c, &d.listen, env.RowInputOptions{Label: i18n.T("起始端口"), Placeholder: "7900"}).Keyboard(ui.KeyboardNumber).FontFeatures("tnum")
 		}
-		if env.ActionRow(c, i18n.T("批量编辑"), false, false).Clicked() {
-			d.dlg.openBatch(d.spec)
-		}
-		if env.ActionRow(c, i18n.T("自动处理"), false, false).Clicked() {
-			d.dlg.openAuto(d.spec)
-		}
+		env.RowAction(c, env.Btn{Label: i18n.T("批量编辑"), OnClick: func() { d.dlg.openBatch(d.spec) }})
+		env.RowAction(c, env.Btn{Label: i18n.T("自动处理"), OnClick: func() { d.dlg.openAuto(d.spec) }})
 	})
 	if d.preview == nil {
 		p.phoneNote(c, i18n.T("请先在上方导入节点，再点「生成配置」。"))
@@ -495,10 +399,8 @@ func (p *Page) phoneNodes(c *ui.Context) {
 		p.phoneNote(c, i18n.T("还有更多节点未列出，请用搜索查找"))
 	}
 	if len(d.spec.NodeOrder) > 0 || len(d.spec.Hidden) > 0 {
-		p.phoneGroup(c, "", func() {
-			if env.ActionRow(c, i18n.T("恢复节点顺序与显示"), false, false).Clicked() {
-				d.spec.NodeOrder, d.spec.Hidden = nil, nil
-			}
+		env.RowGroup(c.Key("nodes-reset"), func() {
+			env.RowAction(c, env.Btn{Label: i18n.T("恢复节点顺序与显示"), OnClick: func() { d.spec.NodeOrder, d.spec.Hidden = nil, nil }})
 		})
 	}
 }
@@ -511,21 +413,19 @@ func (p *Page) phoneRelays(c *ui.Context) {
 	remove := -1
 	for i := range d.spec.Relays {
 		r := &d.spec.Relays[i]
-		pad := env.Sizes(c).CardPad
-		env.Card(c.Key(fmt.Sprintf("relay-%d", i))).FillWidth().MinWidth(0).Padding(4, pad, pad, pad).Gap(6).Children(func() {
-			ui.Row(c).FillWidth().Margin(0, -12, 0, 0).AlignItems(ui.Center).Children(func() {
-				aggNote(c, i18n.T("中转组名称")).Grow(1).Shrink(1)
-				p.phoneMore(c, r.Name, func(m *ui.Menu) {
-					if env.DeleteItem(m, i18n.T("删除中转组")).Chosen() {
-						remove = i
-					}
-				})
+		env.RowGroup(c.Key(fmt.Sprintf("relay-%d", i)), func() {
+			title := r.Name
+			if blank(title) {
+				title = "#" + strconv.Itoa(i+1)
+			}
+			p.phoneTitleRow(c, title, true, nil, func(m *ui.Menu) {
+				if env.DeleteItem(m, i18n.T("删除中转组")).Chosen() {
+					remove = i
+				}
 			})
-			p.phoneInput(c, "name", i18n.T("中转组名称"), &r.Name, "")
-			aggNote(c, i18n.T("中转节点")).Margin(6, 0, 0, 0)
-			p.phoneInput(c, "relay", i18n.T("中转节点"), &r.Relay, i18n.T("中转|IPLC|IEPL")).Font("monospace")
-			aggNote(c, i18n.T("落地节点")).Margin(6, 0, 0, 0)
-			p.phoneInput(c, "landing", i18n.T("落地节点"), &r.Landing, i18n.T("落地|家宽|Residential")).Font("monospace")
+			phoneRow(c, i18n.T("中转组名称"), &r.Name, "")
+			phoneRow(c, i18n.T("中转节点"), &r.Relay, i18n.T("中转|IPLC|IEPL")).Font("monospace")
+			phoneRow(c, i18n.T("落地节点"), &r.Landing, i18n.T("落地|家宽|Residential")).Font("monospace")
 		})
 	}
 	if remove >= 0 {
@@ -539,22 +439,19 @@ func (p *Page) phoneRelays(c *ui.Context) {
 
 func (p *Page) phoneGroups(c *ui.Context) {
 	d := &p.agg
-	src := 0
+	sources := []string{i18n.T("自带数据库"), i18n.T("远程规则集")}
+	kinds := []string{model.AggRulesGeo, model.AggRulesRemote}
+	src, note := 0, i18n.T("不需要下载规则；少数只有远程版的 IP 规则集会被跳过。")
 	if d.spec.RuleSource == model.AggRulesRemote {
-		src = 1
+		src, note = 1, i18n.T("规则集（.mrs）由内核首次启动时下载，之后每天更新；留空使用 MetaCubeX meta-rules-dat。")
 	}
-	env.Text(c, env.TextSection, i18n.T("规则来源")).Padding(0, 4)
-	env.Segment(c.Key("rule-src"), []string{i18n.T("自带数据库"), i18n.T("远程规则集")}, src, func(i int) {
-		d.spec.RuleSource = []string{model.AggRulesGeo, model.AggRulesRemote}[i]
-		c.Invalidate()
-	}).Label(i18n.T("规则来源")).FillWidth()
-	if src == 1 {
-		p.phoneInput(c, "rule-base", i18n.T("规则集 URL"), &d.spec.RuleBaseURL, profile.DefaultRuleBaseURL).Font("monospace").Keyboard(ui.KeyboardURL).
-			Background(env.Tokens(c).Card)
-		p.phoneNote(c, i18n.T("规则集（.mrs）由内核首次启动时下载，之后每天更新；留空使用 MetaCubeX meta-rules-dat。"))
-	} else {
-		p.phoneNote(c, i18n.T("不需要下载规则；少数只有远程版的 IP 规则集会被跳过。"))
-	}
+	env.RowGroup(c, func() {
+		env.RowChoice(c, env.RowChoiceOptions{Label: i18n.T("规则来源"), Value: sources[src], Options: sources,
+			OnPick: func(i int) { d.spec.RuleSource = kinds[i] }})
+		if src == 1 {
+			env.AddressKeys(phoneRow(c, i18n.T("规则集 URL"), &d.spec.RuleBaseURL, profile.DefaultRuleBaseURL)).Font("monospace")
+		}
+	}, env.RowGroupOptions{Note: note})
 	for _, cat := range profile.AggregateCategories {
 		var mods []profile.AggregateModule
 		on := 0
@@ -646,28 +543,19 @@ func (p *Page) phoneRules(c *ui.Context) {
 	if d.ruleTarget == "" || indexOf(labels, d.ruleTarget) < 0 {
 		d.ruleTarget = labels[0]
 	}
-	p.phoneGroup(c, i18n.T("搜索规则集"), func() {
-		if env.NavRow(c, p.e.Kit, i18n.T("打开规则库"), i18n.Tf("从 %d 个规则集中搜索并添加", profile.RuleSetCount()), "").Clicked() {
-			d.dlg.openLib()
-		}
-	})
-	p.phoneGroup(c, i18n.T("手动添加"), func() {
-		types := profile.AggregateRuleTypes()
-		p.phoneChoiceRow(c, i18n.T("规则类型"), d.ruleType, types, func(i int) { d.ruleType = types[i] })
-		p.phoneField(c, i18n.T("规则值"), func() {
-			p.phoneInput(c, "rv", i18n.T("规则值"), &d.ruleValue, i18n.T("例如 example.com"))
-		})
-		p.phoneChoiceRow(c, i18n.T("目标代理组"), d.ruleTarget, labels, func(i int) { d.ruleTarget = labels[i] })
+	env.RowGroup(c, func() {
+		env.RowAction(c, env.Btn{Label: i18n.T("打开规则库"), OnClick: d.dlg.openLib})
+	}, env.RowGroupOptions{Title: i18n.T("搜索规则集"), Note: i18n.Tf("从 %d 个规则集中搜索并添加", profile.RuleSetCount())})
+	env.RowGroup(c.Key("rl-manual"), func() {
+		pickRow(c, i18n.T("规则类型"), &d.ruleType, profile.AggregateRuleTypes())
+		phoneRow(c, i18n.T("规则值"), &d.ruleValue, i18n.T("例如 example.com"))
+		pickRow(c, i18n.T("目标代理组"), &d.ruleTarget, labels)
 		if d.ruleType == model.AggRuleIPCIDR || d.ruleType == model.AggRuleIPCIDR6 {
-			p.phoneOption(c, "rnr", "no-resolve", "", d.ruleNoRes, false, func() { d.ruleNoRes = !d.ruleNoRes })
+			env.RowSwitch(c, "no-resolve", "", &d.ruleNoRes)
 		}
-		if env.ActionRow(c, i18n.T("添加规则"), false, false).Clicked() {
-			p.addManualRule(labels, ids)
-		}
-		if env.ActionRow(c, i18n.T("批量导入"), false, false).Clicked() {
-			d.dlg.openBulk()
-		}
-	})
+		env.RowAction(c, env.Btn{Label: i18n.T("添加规则"), OnClick: func() { p.addManualRule(labels, ids) }})
+		env.RowAction(c, env.Btn{Label: i18n.T("批量导入"), OnClick: d.dlg.openBulk})
+	}, env.RowGroupOptions{Title: i18n.T("手动添加")})
 	if len(d.spec.Rules) == 0 {
 		return
 	}
@@ -696,10 +584,8 @@ func (p *Page) phoneRuleOrder(c *ui.Context, views []model.AggregateRuleView) {
 	d := &p.agg
 	p.phoneNote(c, i18n.T("MATCH 固定在最后。"))
 	if len(d.spec.RuleOrder) > 0 {
-		p.phoneGroup(c, "", func() {
-			if env.ActionRow(c, i18n.T("恢复默认顺序"), false, false).Clicked() {
-				d.spec.RuleOrder = nil
-			}
+		env.RowGroup(c.Key("order-reset"), func() {
+			env.RowAction(c, env.Btn{Label: i18n.T("恢复默认顺序"), OnClick: func() { d.spec.RuleOrder = nil }})
 		})
 	}
 	move, dir := -1, 0
@@ -732,22 +618,15 @@ func (p *Page) phoneRuleOrder(c *ui.Context, views []model.AggregateRuleView) {
 
 func (p *Page) phoneAggSettings(c *ui.Context, title string) {
 	d := &p.agg
-	p.phoneGroup(c, title, func() {
-		p.phoneField(c, i18n.T("名称"), func() {
-			p.phoneInput(c, "agg-name", i18n.T("名称"), &d.name, "")
-		})
+	env.RowGroup(c, func() {
+		phoneRow(c, i18n.T("名称"), &d.name, "")
 		opts := i18n.Options(autoLabels...)
-		p.phoneChoiceRow(c, i18n.T("自动更新"), opts[min(d.auto, len(opts)-1)], opts, func(i int) { d.auto = i })
-		p.phoneField(c, "User-Agent", func() {
-			p.phoneInput(c, "agg-ua", "User-Agent", &d.ua, i18n.T("留空使用默认值"))
-		})
-		p.phoneField(c, i18n.T("下载超时（秒）"), func() {
-			p.phoneInput(c, "agg-timeout", i18n.T("下载超时（秒）"), &d.timeout, i18n.Tf("留空为 %d 秒", defaultTimeoutSec)).
-				Keyboard(ui.KeyboardNumber).FontFeatures("tnum")
-		})
-		p.phoneOption(c, "agg-via", i18n.T("通过代理下载订阅链接来源"), "", d.viaProxy, false, func() { d.viaProxy = !d.viaProxy })
+		env.RowChoice(c, env.RowChoiceOptions{Label: i18n.T("自动更新"), Value: opts[min(d.auto, len(opts)-1)], Options: opts, OnPick: func(i int) { d.auto = i }})
+		phoneRow(c, "User-Agent", &d.ua, i18n.T("留空使用默认值"))
+		phoneRow(c, i18n.T("下载超时（秒）"), &d.timeout, i18n.Tf("留空为 %d 秒", defaultTimeoutSec)).Keyboard(ui.KeyboardNumber).FontFeatures("tnum")
+		env.RowSwitch(c, i18n.T("通过代理下载订阅链接来源"), "", &d.viaProxy)
 		if d.id == "" {
-			p.phoneOption(c, "agg-use", i18n.T("导入后立即使用"), "", d.use, false, func() { d.use = !d.use })
+			env.RowSwitch(c, i18n.T("导入后立即使用"), "", &d.use)
 		}
-	})
+	}, env.RowGroupOptions{Title: title})
 }

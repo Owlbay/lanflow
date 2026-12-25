@@ -265,11 +265,6 @@ func testPhonePushedBarActions(t *testing.T) {
 	tt.Frame()
 	click(t, tt, i18n.T("取消"))
 	pass(tt, time.Second)
-	click(t, tt, i18n.T("模式")) // a list of choices over the editor
-	tt.Frame()
-	if got := barButtons(); s.phoneTitle() != i18n.T("模式") || len(got) != 0 {
-		t.Fatalf("%s: top bar %+v", s.phoneTitle(), got)
-	}
 
 	s.navigate(env.Settings, "proxy")
 	tt.Frame()

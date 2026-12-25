@@ -231,7 +231,7 @@ func TestSubscriptionImportDialog(t *testing.T) {
 	click(t, tt, "订阅链接")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("https://example.com/sub")
-	click(t, tt, "订阅名称")
+	click(t, tt, "名称")
 	tt.Type("测试机场")
 	pressDialog(t, tt, "导入")
 	pass(tt, time.Second)

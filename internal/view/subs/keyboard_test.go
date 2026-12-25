@@ -39,15 +39,17 @@ func TestDialogsAboveKeyboard(t *testing.T) {
 			{"import", "导入", func(p *Page) { p.imp = importDialog{open: true} }},
 			{"import advanced", "导入", func(p *Page) { p.imp = importDialog{open: true, advanced: true} }},
 			{"import failed", "导入", func(p *Page) {
-				p.imp = importDialog{open: true, advanced: true, phase: phaseError, err: long}
+				p.imp = importDialog{open: true, advanced: true, url: "https://a", phase: phaseError, err: long, fail: long}
 			}},
 			{"aggregate patterns", "保存", func(p *Page) { p.openAggregate(nil); p.agg.dlg.auto = true }},
-			{"aggregate renames", "完成", func(p *Page) {
+			{"aggregate renames", "应用", func(p *Page) {
 				p.openAggregate(nil)
 				p.agg.dlg.batch, p.agg.dlg.renames = true, make([]model.RenameRule, 8)
 			}},
 			{"aggregate group", "保存", func(p *Page) { p.openAggregate(nil); p.agg.dlg.openGroup(p.agg.spec, -1) }},
-			{"edit", "保存", func(p *Page) { p.edit = editDialog{open: true, isURL: true, name: "A", url: "https://a", err: long} }},
+			{"edit", "保存", func(p *Page) {
+				p.edit = editDialog{open: true, isURL: true, name: "A", url: "https://a", urlErr: long, timeoutErr: long}
+			}},
 		} {
 			t.Run(fmt.Sprintf("%s/%s", sc.name, d.name), func(t *testing.T) {
 				e, _ := testEnv(fake.NewInstant())
@@ -371,7 +373,7 @@ func TestLinkLeftComposing(t *testing.T) {
 					api := fake.NewInstant()
 					e, _ := testEnv(api)
 					e.SetForm(x.form)
-					p, button, other := New(e), "导入", "订阅名称"
+					p, button, other := New(e), "导入", "名称"
 					p.imp = importDialog{open: true, url: typed}
 					link := &p.imp.url
 					if !dialog {

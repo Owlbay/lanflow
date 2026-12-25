@@ -62,14 +62,16 @@ func press(t *testing.T, tt *ui.Tester, label string) {
 }
 
 // TestImportErrors: a link that is no link, or whose download fails, leaves
-// the dialog open, with the reason under the field; editing the link takes
-// the reason away.
+// the dialog open: the first with the reason in the link's row, the other with
+// it over the buttons. Editing the link takes the reason away.
 func TestImportErrors(t *testing.T) {
 	const notLink = "链接须以 http:// 或 https:// 开头。"
-	for _, tc := range []struct{ url, want string }{
-		{"", notLink},
-		{"abc", notLink},
-		{"https://example.com/fail", "下载订阅失败：HTTP 403"},
+	for _, tc := range []struct {
+		url, want string
+		link      bool // it is about the link
+	}{
+		{"abc", notLink, true},
+		{"https://example.com/fail", "下载订阅失败：HTTP 403", false},
 	} {
 		for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
 			t.Run(fmt.Sprintf("%q/%v", tc.url, form), func(t *testing.T) {
@@ -91,17 +93,23 @@ func TestImportErrors(t *testing.T) {
 				}
 				in, ok := tt.AccessByRole(ui.RoleTextField, "订阅链接")
 				msg, shown := tt.Find(tc.want)
-				name, _ := tt.AccessByRole(ui.RoleTextField, "订阅名称")
-				if !ok || !shown || msg.Y < in.Bounds.Y+in.Bounds.H || msg.Y+msg.H > name.Bounds.Y {
-					t.Fatalf("%q at %+v (%v), the field at %+v, the next at %+v", tc.want, msg, shown, in.Bounds, name.Bounds)
+				name, _ := tt.AccessByRole(ui.RoleTextField, "名称")
+				button, _ := tt.AccessByRole(ui.RoleButton, "导入")
+				over, under := in.Bounds, name.Bounds
+				if !tc.link {
+					over, under = name.Bounds, button.Bounds
 				}
-				if !in.Invalid {
-					t.Error("the field is not marked as wrong")
+				// (A field's box reaches a little under its text.)
+				if !ok || !shown || msg.Y < over.Y+over.H/2 || msg.Y+msg.H > under.Y+1 {
+					t.Fatalf("%q at %+v (%v), not between %+v and %+v", tc.want, msg, shown, over, under)
+				}
+				if in.Invalid != tc.link {
+					t.Errorf("the field is marked as wrong: %v", in.Invalid)
 				}
 				tt.ClickAt(in.Bounds.X+30, in.Bounds.Y+in.Bounds.H/2)
 				tt.Type("x")
 				tt.Frame()
-				if tt.HasText(tc.want) || p.imp.err != "" {
+				if tt.HasText(tc.want) || p.imp.err != "" || p.imp.fail != "" {
 					t.Error("the reason stays while the link is edited")
 				}
 			})
@@ -158,7 +166,7 @@ func TestImportUseDefault(t *testing.T) {
 			p := New(e)
 			tt := ui.NewTester(func(c *ui.Context) {
 				if !p.imp.open {
-					p.openImport(c)
+					p.openImport()
 				}
 				p.View(c)
 			}, 800, 600)
@@ -368,7 +376,7 @@ func TestUpdateFileSubscriptionAndViewConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !p.raw.open || p.raw.loading || p.raw.state == nil || !tt.HasText("查看配置 · 我的机场") {
+	if !p.raw.open || p.raw.loading || p.raw.state == nil || !tt.HasText("原始内容，未应用覆写") {
 		t.Fatalf("raw dialog: %+v texts %q", p.raw, tt.Texts())
 	}
 	if err := tt.Click("复制"); err != nil {
@@ -393,34 +401,28 @@ func TestUpdateFileSubscriptionAndViewConfig(t *testing.T) {
 	}
 }
 
-// TestViewConfigFindKey: 查看配置 names the key that finds only on a computer.
+// TestViewConfigFindKey: ⌘F finds in 查看配置 though the focus is on its ×.
 func TestViewConfigFindKey(t *testing.T) {
-	const note = "原始内容，未应用覆写。"
-	for _, tc := range []struct {
-		name string
-		form env.Form
-		mac  bool
-		want string
-	}{
-		{"mac", env.FormDesktop, true, note + "⌘F 查找。"},
-		{"windows", env.FormDesktop, false, note + "Ctrl+F 查找。"},
-		{"tablet", env.FormTablet, false, note},
-		{"phone", env.FormPhone, false, note},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			api := fake.NewInstant()
-			e, _ := testEnv(api)
-			e.Mac = tc.mac
-			e.SetForm(tc.form)
-			p := New(e)
-			tt := ui.NewTester(envtest.Themed(tc.form, p.View), 820, 1000)
-			tt.Frame()
-			p.openRaw(api.Subscriptions()[0])
-			tt.Frame()
-			if !slices.Contains(tt.Texts(), tc.want) {
-				t.Errorf("no %q: %q", tc.want, tt.Texts())
-			}
-		})
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet} {
+		api := fake.NewInstant()
+		e, _ := testEnv(api)
+		e.SetForm(form)
+		p := New(e)
+		tt := ui.NewTester(envtest.Themed(form, p.View), 820, 1000)
+		tt.Frame()
+		p.openRaw(api.Subscriptions()[0])
+		tt.Frame()
+		tt.Advance(time.Second)
+		if x, ok := tt.AccessByRole(ui.RoleButton, "关闭"); !ok || !x.Focused {
+			t.Fatalf("%v: × %+v", form, x)
+		}
+		tt.Key(ui.Cmd, ui.KeyF)
+		tt.Frame()
+		tt.Type("mixed-port")
+		tt.Frame()
+		if n, _ := p.raw.state.FindMatches(); n == 0 {
+			t.Errorf("%v: nothing found: %q", form, tt.Texts())
+		}
 	}
 }
 

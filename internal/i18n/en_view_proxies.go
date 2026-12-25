@@ -145,7 +145,6 @@ func init() {
 			"落地":        "Exit",
 			"上移 %s":     "Move %s up",
 			"下移 %s":     "Move %s down",
-			"移除 %s":     "Remove %s",
 			"添加一跳":      "Add a Hop",
 			"你":         "You",
 			"目标网站":      "website",

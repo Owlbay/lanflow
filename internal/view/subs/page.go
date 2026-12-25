@@ -40,6 +40,8 @@ type Page struct {
 
 	// impSeq numbers the imports started (importDialog.session).
 	impSeq int
+	// editSeq numbers the saves of 编辑订阅 (editDialog.session).
+	editSeq int
 	// shown: the page is on the screen, where an import's outcome shows
 	// without a notification.
 	shown bool
@@ -54,6 +56,10 @@ type Page struct {
 	pickFile func() (string, bool)
 	// reveal opens a file's folder in the system file manager; tests replace it.
 	reveal func(path string)
+
+	// readClip reads the clipboard for 粘贴, and nothing else does: iOS and
+	// Android tell the user of each time.
+	readClip func(c *ui.Context) string
 
 	// aggOnly: this is the 聚合订阅 page (NewAggregates), not 订阅.
 	aggOnly bool
@@ -78,6 +84,7 @@ func New(e *env.Env) *Page {
 	p.list.Sort = &p.sort
 	p.async = func(fn func()) { go fn() }
 	p.reveal = env.RevealInFolder
+	p.readClip = func(c *ui.Context) string { return c.ReadClipboard() }
 	p.pickFile = PickFile
 	return p
 }
@@ -136,7 +143,7 @@ func (p *Page) View(c *ui.Context) {
 	case arg == "import-file":
 		p.importFile()
 	case arg == env.ImportFirst || arg == env.ImportNoLink:
-		p.openFirst(c, arg)
+		p.openFirst(arg)
 	case arg == "aggregate":
 		// The editor lives on the 聚合订阅 page.
 		p.e.Navigate(env.Aggregate, "new")
@@ -150,7 +157,7 @@ func (p *Page) View(c *ui.Context) {
 		// "import-url", or a deep link's "import-url:<url>[\n<name>]": the
 		// dialog opens prefilled; nothing imports by itself (docs/design.md §6.1).
 		if u, name, ok := env.ParseImportURL(arg); ok {
-			p.openImport(c)
+			p.openImport()
 			if u != "" {
 				p.imp.url, p.imp.name = u, name
 				p.imp.opened = p.imp.form()
@@ -252,7 +259,7 @@ func (p *Page) empty(c *ui.Context) {
 		hint = ""
 	}
 	p.e.Kit.Empty(c, "subs", i18n.T("还没有订阅"), hint, func() {
-		env.Button(c, env.Btn{Label: i18n.T("从链接导入"), OnClick: func() { p.openImport(c) }})
+		env.Button(c, env.Btn{Label: i18n.T("从链接导入"), OnClick: p.openImport})
 		env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("从文件导入"), OnClick: p.importFile})
 		env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("新建聚合订阅"), OnClick: func() { p.e.Navigate(env.Aggregate, "new") }})
 	})
@@ -570,7 +577,7 @@ func (p *Page) needsURLTip() string {
 // subscription.
 func (p *Page) importMenu(c *ui.Context, m *ui.Menu) {
 	if env.Item(m, i18n.T("从链接导入…")).Chosen() {
-		p.openImport(c)
+		p.openImport()
 	}
 	if env.Item(m, i18n.T("从文件导入…")).Chosen() {
 		p.importFile()
@@ -602,6 +609,7 @@ func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, s model.Subscription) {
 	if p.e.CanUpdate(sub) && env.Item(m, i18n.T("更新")).Disabled(sub.Updating).Chosen() {
 		p.update(sub)
 	}
+	m.Separator()
 	if sub.Source == model.SourceAggregate {
 		if env.Item(m, i18n.T("编辑聚合…")).Chosen() {
 			p.openEdit(sub)
@@ -615,12 +623,11 @@ func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, s model.Subscription) {
 	if env.Item(m, i18n.T("查看配置")).Chosen() {
 		p.openRaw(sub)
 	}
-	m.Separator()
 	if env.Item(m, i18n.T("复制链接")).Disabled(sub.Source != "url").Chosen() {
 		c.WriteClipboard(sub.URL)
 		p.e.Toast(i18n.T("已复制"), false)
 	}
-	if env.Item(m, i18n.T("打开官网")).Disabled(sub.HomePage == "").Tooltip(sub.HomePage).Chosen() {
+	if sub.HomePage != "" && env.Item(m, i18n.T("打开官网")).Tooltip(sub.HomePage).Chosen() {
 		_ = mygo.Shell.OpenExternal(sub.HomePage)
 	}
 	if !p.e.Mobile { // no file manager to show it in

@@ -928,7 +928,7 @@ func (p *Page) saveAggregate() {
 		}
 		switch {
 		case err != nil:
-			if !same || !p.shown || d.phone.choice != nil || d.dlg.open() { // the editor's own is not in sight
+			if !same || !p.shown || d.dlg.open() || d.phone.picking { // the editor's own is not in sight
 				p.e.Toast(i18n.Tf("保存「%s」失败：%s", rec.Name, err), true)
 			}
 		case startErr != nil:
