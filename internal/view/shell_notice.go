@@ -35,7 +35,7 @@ func (s *Shell) noticeNote(n app.Notice) env.Note {
 }
 
 // noticeAction is what the button a of n does; nil for one that shows its
-// details, and for one whose card is still to come (events.go, waits).
+// details, and for one that nothing here can do.
 func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
 	run := func(job func() error) func() {
 		return func() { s.env.Run(job, "") } // a notice says how it goes on
@@ -43,6 +43,9 @@ func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
 	api := s.api
 	switch a {
 	case app.ActOpen:
+		if !placeOpens(n.Place) {
+			return nil
+		}
 		return func() { s.openPlace(n.Place) }
 	case app.ActRetry:
 		switch n.Event {
@@ -103,6 +106,12 @@ func updateCore(api app.API) error {
 		return nil // it is in use
 	}
 	return api.UseCore(info.Latest)
+}
+
+// placeOpens reports whether openPlace has somewhere to go for p. 设置 › 授权
+// comes with permission-on-use/T02, the agents' requests with notifications/T07.
+func placeOpens(p app.NoticePlace) bool {
+	return p != app.NoPlace && p != app.PlaceAuth && p != app.PlaceAgentAsks
 }
 
 // openPlace opens what p names. UI thread.

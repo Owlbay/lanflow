@@ -52,6 +52,7 @@ var snapshots = slices.Concat(
 	settingsSnapshots,
 	shellSnapshots,
 	noteSnapshots,
+	messagesSnapshots,
 	moreSnapshots,
 )
 

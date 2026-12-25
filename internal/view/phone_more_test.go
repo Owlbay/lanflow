@@ -101,9 +101,9 @@ func TestPhoneMoreGroups(t *testing.T) {
 		_, s, tt := newPhoneTest(t)
 		tt.SetSize(390, 1200)
 		tapTab(t, tt, i18n.T("更多"))
-		want := "聚合订阅 抓包 日志 规则 网络 统计 检测 设置"
+		want := "消息 聚合订阅 抓包 日志 规则 网络 统计 检测 设置"
 		if env.Material() {
-			want = "聚合订阅 日志 规则 网络 统计 检测 分应用代理 电池 设置"
+			want = "消息 聚合订阅 日志 规则 网络 统计 检测 分应用代理 电池 设置"
 		}
 		rows, _ := moreRows(s, tt)
 		if got := strings.Join(rows, " "); got != want {

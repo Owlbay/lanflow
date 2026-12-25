@@ -159,13 +159,13 @@ func TestPalettePages(t *testing.T) {
 		tt.Frame()
 	}
 	// fake.NewInstant starts with CaptureEnabled=true.
-	check("概览", "代理", "订阅", "聚合订阅", "连接", "抓包", "日志", "规则", "网络", "统计", "检测", "设置")
+	check("概览", "代理", "订阅", "聚合订阅", "连接", "抓包", "日志", "规则", "网络", "统计", "检测", "设置", "消息")
 	set := api.Settings()
 	set.CaptureEnabled = false
 	if err := api.SaveSettings(set); err != nil {
 		t.Fatal(err)
 	}
-	check("概览", "代理", "订阅", "聚合订阅", "连接", "日志", "规则", "网络", "统计", "检测", "设置")
+	check("概览", "代理", "订阅", "聚合订阅", "连接", "日志", "规则", "网络", "统计", "检测", "设置", "消息")
 }
 
 // TestPaletteSettingsShowTheirTab: a setting shows only the tab it is on,

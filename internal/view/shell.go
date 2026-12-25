@@ -101,11 +101,12 @@ type pageView interface{ View(c *ui.Context) }
 type topicPage interface{ Topics() []app.Topic }
 
 // shellTopics are the topics the shell's own parts draw: the sidebar's
-// status bar and badge (Status), the queued notices (Notice) and the
-// language and appearance (Settings). They rebuild whatever page shows.
+// status bar and badge (Status), the queued notices (Notice), the bell's
+// number (Messages) and the language and appearance (Settings). They rebuild
+// whatever page shows.
 var (
-	shellTopics      = []app.Topic{app.TopicStatus, app.TopicTraffic, app.TopicNotice, app.TopicSettings, app.TopicCapture}
-	phoneShellTopics = []app.Topic{app.TopicStatus, app.TopicNotice, app.TopicSettings}
+	shellTopics      = []app.Topic{app.TopicStatus, app.TopicTraffic, app.TopicNotice, app.TopicSettings, app.TopicCapture, app.TopicMessages}
+	phoneShellTopics = []app.Topic{app.TopicStatus, app.TopicNotice, app.TopicSettings, app.TopicMessages}
 )
 
 // baseTopics follows the layout shown; safe from any goroutine.
@@ -220,8 +221,19 @@ type Shell struct {
 	scrolls  map[env.Page]*ui.ScrollState
 	phoneBar ui.Element // the bar of tabs, valid in the build it is in
 
-	// openMessages opens 消息 (notifications/T06); nil while there is none.
+	// openMessages opens 消息: OpenMessages.
 	openMessages func()
+
+	// 消息 (messages.go). msgsDirty is as sbSetDirty. began: the window had a
+	// frame; back: it is in sight again since the last one.
+	msgs      messageView
+	msgsDirty atomic.Bool
+	// readFailed is up to where they could not be marked as read, 0 for none.
+	// clears are the 清除 that can be taken back, the oldest first; UI thread.
+	readFailed atomic.Uint64
+	clears     []*clearing
+	began      bool
+	back       atomic.Bool
 }
 
 // New builds the shell and all pages over api.
@@ -301,7 +313,10 @@ func New(api app.API, opts Options) *Shell {
 	_ = s.getPage(env.Overview)
 	s.sbSetDirty.Store(true)
 	s.sbCapDirty.Store(true)
+	s.msgsDirty.Store(true)
+	s.topics[phoneMsgsPage] = map[app.Topic]bool{} // the shell's own alone
 	s.shown.Store(s.page)
+	s.openMessages = s.OpenMessages
 	s.off = api.OnChange(s.onChange)
 	s.onChange(app.TopicNotice) // those from before the window
 	return s
@@ -457,6 +472,7 @@ func (s *Shell) setBackground(hidden bool) {
 	}
 	if !hidden {
 		if wasHidden {
+			s.back.Store(true)
 			s.Redraw()
 		}
 		return
@@ -586,6 +602,8 @@ func (s *Shell) onChange(t app.Topic) {
 		s.sbCapDirty.Store(true)
 	case app.TopicNotice:
 		s.takeNotices()
+	case app.TopicMessages:
+		s.msgsDirty.Store(true)
 	case app.TopicProcIcons:
 		s.env.ProcIcons.Changed()
 	case app.TopicCapture:
@@ -1018,6 +1036,7 @@ func (s *Shell) setForm(form env.Form, nav env.Nav) {
 	s.phoneForm.Store(s.env.Phone)
 	// A phone's 活动 › 地图 shows 概览's map over the page behind it.
 	s.shown.Store(s.page)
+	s.moveMessages()
 }
 
 // View draws the whole window, laid out for its size now: a tablet turned,
@@ -1103,6 +1122,10 @@ func (s *Shell) drain(c *ui.Context) {
 	for _, n := range over {
 		s.notes.withdraw(n)
 	}
+	if back := s.back.Swap(false); back || !s.began {
+		s.openWith(c, notices, !s.began)
+		s.began, notices = true, nil
+	}
 	for _, n := range notices {
 		s.handleNotice(c, n)
 	}
@@ -1115,6 +1138,20 @@ func (s *Shell) drain(c *ui.Context) {
 		if !s.opts.Mobile && s.api.Status().PendingRecovery {
 			s.recovery = true
 		}
+	}
+}
+
+// openWith shows what the window opens with, of the notices that came while it
+// was not there: one card at most (missedNotice).
+func (s *Shell) openWith(c *ui.Context, missed []app.Notice, first bool) {
+	for _, n := range missed {
+		// A dialog of its own, until permission-on-use/T10 has it in 概览.
+		if n.Event == app.EvHelperReinstall && s.api.Settings().TUN {
+			s.handleNotice(c, n)
+		}
+	}
+	if n, ok := s.missedNotice(missed, first); ok {
+		s.handleNotice(c, n)
 	}
 }
 
@@ -1137,7 +1174,8 @@ func (s *Shell) showNote(c *ui.Context, n env.Note, notice *app.Notice) {
 	s.notes.add(n, notice)
 }
 
-// handleNotice shows a notice of the service while the window is open.
+// handleNotice shows a notice of the service while the window is open. While
+// 消息 is, what is kept there shows there alone.
 func (s *Shell) handleNotice(c *ui.Context, n app.Notice) {
 	switch n.Event {
 	case app.EvRecovery:
@@ -1150,7 +1188,10 @@ func (s *Shell) handleNotice(c *ui.Context, n app.Notice) {
 		s.helperNotice(c, n)
 		return
 	}
-	if n.Form == app.FormDialog { // content that did not work, which the user just asked for
+	switch {
+	case s.messagesShown() && n.Record != app.RecordNone && (n.Form == app.FormCard || n.Form == app.FormNone):
+		return
+	case n.Form == app.FormDialog: // content that did not work, which the user just asked for
 		nn := n
 		s.invalid, s.invalidOpen = &nn, true
 		return
@@ -1159,6 +1200,17 @@ func (s *Shell) handleNotice(c *ui.Context, n app.Notice) {
 		return // another try in the background failed too
 	}
 	s.showNote(c, s.noticeNote(n), &n)
+}
+
+// noticeText is all there is to read about n behind 「查看详情」.
+func noticeText(n app.Notice) string {
+	switch {
+	case n.Raw == "" || n.Raw == n.Detail:
+		return n.Detail
+	case n.Detail == "":
+		return n.Raw
+	}
+	return n.Detail + "\n" + n.Raw
 }
 
 // helperNotice offers the reinstall the helper needs: with TUN on in a dialog,

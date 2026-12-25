@@ -92,6 +92,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 		page := p
 		add(palPages, pageIcons[string(p)], env.Title(p), "", string(p)+" "+i18n.Both(pageTitleKeys[p]), func() { s.navigate(page, "") })
 	}
+	add(palPages, "bell", i18n.T("消息|页"), "", i18n.Both("消息|页")+" messages notifications", s.OpenMessages)
 
 	// Actions: the shortcuts' (keys.go), then the rest. iOS and Android have
 	// no system proxy, TUN or terminal, Android no 抓包 either, and its core

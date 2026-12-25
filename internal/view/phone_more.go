@@ -46,6 +46,7 @@ func (s *Shell) more() *phoneMore {
 type moreRow struct {
 	key, icon, title string
 	alert            string
+	unread           bool // a dot in place of the alert
 	open             func()
 }
 
@@ -66,7 +67,11 @@ func (m *phoneMore) groups() [][]moreRow {
 	if !s.captureShown() {
 		activity = activity[1:]
 	}
+	msgs := s.messages()
+	messages := moreRow{key: "messages", icon: "bell", title: i18n.T("消息|页"), alert: pendingText(msgs), open: s.OpenMessages}
+	messages.unread = messages.alert == "" && msgs.UnreadRecent()
 	groups := [][]moreRow{
+		{messages},
 		{page(env.Aggregate)},
 		activity,
 		{page(env.Net), page(env.Stats), page(env.Probe)},
@@ -158,8 +163,12 @@ func (m *phoneMore) card(c *ui.Context, rows []moreRow) {
 	k, z := env.Tokens(c), env.Sizes(c)
 	env.Card(c).Clip().Dividers(1, k.Hair).Children(func() {
 		for _, r := range rows {
+			note := r.alert
+			if r.unread {
+				note = i18n.T("未读")
+			}
 			row := ui.ButtonBase(c.Key(r.key)).Row().FillWidth().MinHeight(z.SettingRow).Padding(8, z.CardPad).Gap(14).
-				AlignItems(ui.Center).Justify(ui.Start).Label(r.title).Description(r.alert).Cursor(ui.CursorPointer)
+				AlignItems(ui.Center).Justify(ui.Start).Label(r.title).Description(note).Cursor(ui.CursorPointer)
 			if row.Pressed() {
 				row.Background(k.Hover)
 			}
@@ -170,6 +179,9 @@ func (m *phoneMore) card(c *ui.Context, rows []moreRow) {
 					env.Text(c, env.TextBodyStrong, r.title)
 					if r.alert != "" {
 						env.Text(c, env.TextCaption, r.alert).TextColor(k.Muted)
+					}
+					if r.unread {
+						ui.Box(c).Size(unreadDot, unreadDot).Radius(env.RadiusFull).Background(k.Accent)
 					}
 				})
 				ui.Icon(c, Icon("chevron")).Size(z.IconInline-6, z.IconInline-6).Shrink(0).TextColor(k.Muted)

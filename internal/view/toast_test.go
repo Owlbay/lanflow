@@ -702,6 +702,9 @@ func TestNoticeButtons(t *testing.T) {
 			if a == app.NoAction || slices.Contains(later, a) || n.Event == tray {
 				continue
 			}
+			if a == app.ActOpen && !placeOpens(n.Place) {
+				continue // TestMessageButtons has which these are
+			}
 			seen++
 			if s.noticeAction(n, a) == nil {
 				t.Errorf("%s: %q does nothing", n.Event, n.Label(a))
