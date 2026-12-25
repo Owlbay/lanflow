@@ -348,7 +348,7 @@ func (p *Page) installDialog(c *ui.Context) {
 				dialogNote(c, i18n.T("没有可用的版本"))
 			default:
 				env.Frame(c, ui.Scroll(c.Key("core-releases"))).MaxHeight(env.DialogMaxHeight(c, 200)).MinHeight(0).Shrink(1).Children(func() {
-					ui.Column(c).Shrink(0).Dividers(1, k.Hair).Children(func() {
+					ui.Column(c).Shrink(0).Dividers(1, k.FloatHair).Children(func() {
 						for _, r := range list {
 							p.releaseRow(c, r, dl.Active)
 						}

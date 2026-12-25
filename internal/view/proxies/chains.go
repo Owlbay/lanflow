@@ -286,7 +286,7 @@ func (p *Page) chainRow(c *ui.Context, ch model.ProxyChain, px model.ProxySnapsh
 		}
 	}
 	row := ui.Row(c.Key("chain:"+ch.ID)).Padding(8, 8, 8, 12).Gap(8).AlignItems(ui.Center).
-		Radius(env.Sizes(c).FieldRadius).Background(k.Track)
+		Radius(env.Sizes(c).FieldRadius).Background(env.Groove(c))
 	env.ContextMenu(c, row, menu)
 	row.Children(func() {
 		ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {

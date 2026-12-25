@@ -62,6 +62,16 @@
 | `Scrim` | 对话框、弹层后面的压暗 | rgba(20,20,28,.32) | rgba(0,0,0,.55) |
 | `Toast` | 提示条底 | #232327 | #3A3A40 |
 | `OnAccent` / `OnDanger` / `OnToast` | `Accent` / `BadFill` / `Toast` 上的文字 | #FFFFFF | #FFFFFF |
+| `Float` | 浮层底：菜单、对话框、底部面板、选择器 | #FFFFFF | #2A2A2E |
+| `FloatSunk` | 浮层里的下沉块：代码、长文字、分组 | #F2F2F4 | #1D1D20 |
+| `FloatTrack` | 浮层上的按钮底 | #EDEDF0 | #3E3E44 |
+| `FloatHair` | 浮层里的分隔线 | #EEEEF1 | #3A3A40 |
+| `FloatField` | 桌面浮层里的输入框底（同浮层底） | #FFFFFF | #2A2A2E |
+| `SunkHair` | 分组块里的分隔线 | #E3E3E7 | #323237 |
+| `SunkTrack` | 分组块里的按钮、国家标 | #FFFFFF | #3E3E44 |
+| `BannerTrack` | 横幅上的按钮底 | #FFFFFF | rgba(255,255,255,.13) |
+| `FloatLine` | 浮层里框住内容的线（`env.Edge`，浅色同 `Line`） | #E3E3E7 | #3E3E44 |
+| `FloatSelected` | 浮层里列表的选中行（浅色同 `Selected`） | #E4E4E9 | #414148 |
 | `Placeholder` | 输入框的占位文字 | #66666E | #A0A0A9 |
 | `Mark` / `MarkText` | 搜索命中：底 / 文字 | rgba(229,147,42,.35) / #1B1B1F | rgba(240,166,62,.35) / #F3F3F5 |
 | `ImageGround` | 图片预览的衬底 | #808087 | #808087 |
@@ -78,7 +88,8 @@
   | `Muted` | 4.49 | 4.45 | 4.65，可用 |
   | `OkText` | 4.25 | 4.20 | 4.40 |
 
-  深色只有一种：`Muted` 放在选中且悬停的行上，4.29。其余文字与底色的组合，浅色、深色、悬停时都达标。`Placeholder` 只放在 `Card` 和 `Track` 上。
+  浅色的 `FloatSunk` 就是 `Bg`，上表 `Bg` 那一列同样适用。深色有两种：`Muted` 放在选中且悬停的行上，4.29；`Muted` 放在 `FloatTrack`、`SunkTrack` 上，约 4.1，这两种底上只放 `Text`。其余文字与底色的组合，浅色、深色、悬停时都达标。`Placeholder` 只放在 `Card`、`Track`、`FloatField` 和 `FloatSunk` 上。
+- **浮层**：浮在内容上的一律用 `Float` 打底，深色里比卡片亮一级。浮层里分两层：浮层本身，和下沉进去的块（`env.Sunk`，`FloatSunk` 底，圆角 `SunkRadius`；对话框里的 `env.Card` 就是它）。输入框、分段、进度条和方块用 `env.Groove`：页面上是 `Track`，下沉块里是 `FloatField`，深色的浮层上是 `FloatSunk`（深色的 `Float` 与 `Track` 同色）。次按钮在下沉块里用 `SunkTrack`，在浮层上写成 `OnCard` 的用 `FloatTrack`。行间线用 `env.CardHair`（下沉块 `SunkHair`，页面 `Hair`），直接画在浮层上的用 `FloatHair`。不要在浮层里直接写 `Track`、`Hair`、`Line`、`Selected`。提示条还没改，仍用 `Toast`。
 - **延迟**：≤300 用 `OkText`，301–800 用 `WarnText`，>800 或「超时」用 `BadText`，「未测」用 `Muted`。
 - **路由配色**：主路由 `Main`，第二条 `Up`，第三条起依次用 `Routes`；直连永远用 `Direct`，拒绝用 `Reject`，「其他节点」用 `Other`：两者在图里相邻，不能都是相近的灰，由 `TestRouteOtherStandsApart` 检查；`TestRouteColorsApart` 两两比较，并模拟红绿色弱。一律用 `env.RouteColorsFor(主题, API.ExitRoutes(), 其他节点…)` 取：传入同一份出口，同一个节点在概览、连接、统计里颜色才相同。
 - **主题**：`c.Theme()` 的字段由令牌填好，MyGo 自带控件因此也是这套颜色。注意名称差别：`Theme.AccentText` 是强调底上的白字，`Tokens(c).AccentText` 是强调色的文字。
@@ -91,7 +102,7 @@
 
   不透明是为了盖住底下的增删高亮和搜索命中：叠在一起时语法颜色最低只有约 3:1。选区里每种语法颜色不低于 4.5:1，选区和底色也要一眼分得开，由 `TestTokenContrast` 和 `TestCodeSelected` 检查。
 - **颜色只露出一部分时**（垫在底下、变淡、叠在别的颜色上），比例用 `env.Fade*`，不在页面里写数字。
-- **增强对比度**：平时只靠底色差分开的东西，都要有看得见的线。`Muted` 变为 `Text`；卡片、分段、菜单、对话框、输入框，以及选中的行、分组、侧栏项加 1px 描边（`Outline`、`OutlineWidth`，表格的选中行用 `env.ChosenCell`）；出口图加海岸线；开关加 1.5px 内描边（`SwitchOutline`）；选中环由 2px `Accent` 变为 3px `Text`（`Ring`、`RingWidth`）；`Direct`、`Off`、`Line`、`Hair` 都变为 #888891（深色 #787881），浅色的 `Ok` 变为 #258F4C、`Warn` 变为 #B06F12。宽度平时为 0，画之前不用另外判断。
+- **增强对比度**：平时只靠底色差分开的东西，都要有看得见的线。`Muted` 变为 `Text`；卡片、分段、菜单、对话框、输入框，以及选中的行、分组、侧栏项加 1px 描边（`Outline`、`OutlineWidth`，表格的选中行用 `env.ChosenCell`）；出口图加海岸线；开关加 1.5px 内描边（`SwitchOutline`）；选中环由 2px `Accent` 变为 3px `Text`（`Ring`、`RingWidth`）；`Direct`、`Off`、`Line`、`Hair`、`FloatHair`、`SunkHair` 都变为 #888891（深色 #787881），浅色的 `Ok` 变为 #258F4C、`Warn` 变为 #B06F12。宽度平时为 0，画之前不用另外判断。
 - **按颜色缓存的东西**，缓存键用 `env.Tokens(c)` 的指针，不只看深浅：换主题颜色、开关增强对比度时它也变。
 
 **主题只在窗口的一处注入**：`env.ApplyTheme(c, 形态)`。外壳和托盘面板已经调用；单独构建页面的测试用 `envtest.Themed(形态, page.View)` 包一层。
@@ -163,6 +174,18 @@
 | 输入框圆角 / 高 | `FieldRadius` / `Field` | 10 / 36 | 14 / 44 | 14 / 48 |
 | 图标 / 行内图标 | `Icon` / `IconInline` | 16 / 14 | 20 / 20 | 20 / 20 |
 
+浮层和提示的其余尺寸：
+
+| 项 | 字段 | 桌面 | 平板 | 手机 |
+| --- | --- | --- | --- | --- |
+| 提示卡片、横幅内边距 | `NotePad` | 14 | 16 | 16 |
+| 级别图标：圆底 / 图形 | `LevelTile` / `LevelIcon` | 28 / 14 | 32 / 16 | 32 / 16 |
+| 对话框内边距：上 / 左右下 | `DialogPadTop` / `DialogPad` | 22 / 22 | 24 / 20 | 24 / 20 |
+| 提示卡片宽；手机为上限 | `NoteWidth` | 380 | 440 | 440 |
+| 消息面板宽；手机是整页 | `PanelWidth` | 400 | 440 | — |
+
+三端相同的常量：图标与文字 `env.NoteGap`（10），标题与说明 `env.NoteTitleGap`（2，手机和平板的对话框用 `env.DialogTitleGap` 6），文字与按钮行 `env.NoteActionGap`（12，对话框 `env.DialogActionGap` 18），下沉块圆角 `env.SunkRadius`（14）。对话框宽：确认 `env.DialogConfirmWidth` 400（手机 `env.PhoneConfirmWidth` 326），表单 `env.DialogFormWidth` 460，代码和长列表 `env.DialogWideWidth` 680。提示条、对话框骨架改版前，这些值还没有全部用上。
+
 按钮、分段、搜索框、标签和圆点是全圆角：`env.RadiusFull`。手机底部弹层的顶部两角是 `env.SheetRadius`（34），底栏图标是 `env.TabIcon`（23）。圆角刻度：4、8、9、10、14、16、18、20、22、24、30、34、999。
 
 ### 4.2 间距
@@ -226,8 +249,12 @@
 - **滑块**：`env.Slider`，每一档一个刻度点。拖动时只改旁边的示例和数字，松手才生效。
 - **下拉按钮**：次按钮右边加一个向下的箭头（`Btn.Chevron`），点开菜单。
 - **方块**：行首放国家码、应用图标等的小方块，桌面 28×28。
-- **横幅**：`Kit.Banner`，`*Soft` 底，没有边框和阴影，右边可放按钮。
-- **对话框和弹层里的卡片**：浅灰底、没有阴影，`env.Card` 自己判断，页面不用管。
+- **横幅**：`Kit.Banner`（`env.Banner`），`*Soft` 底，没有边框和阴影，圆角 `CardRadius`，内边距 `NotePad`。级别图标不带圆底、带外圈，`Sizes.Icon` 大小，靠第一行：消息 i、需处理 !、失败 ×。级别图标都由 `env.LevelSVG(级别, 尺寸, ringed)` 给出（`done` ✓、`info`、`todo`、`fail`），线宽在实际尺寸上都是 1.8；自带圆底的地方传 `ringed=false`，免得双圈。按钮最多 2 个，主要操作放最后，底色 `BannerTrack`：
+  - 桌面、平板、手机横屏：与文字同一行，靠右；放不下时换到下一行靠右。
+  - 手机竖屏：文字下面，靠右。
+  - 字号 ≥ 1.5 倍：上下排、占满一行、至少高 56，主要操作在上。
+  - 页面停留时会出现、消失的横幅用 `env.BannerSlot`：每帧都建，给它自己的 `c.Key`，用 `show` 控制。出现时用 `MotionBanner` 展开高度并淡入，下面的内容跟着移动；消失时收起，内容保持最后一次的；减少动态效果时只淡入淡出；页面打开时已有的不播。不要再在外面套一层随横幅一起出现的容器。
+- **对话框和弹层里的卡片**：下沉块（`FloatSunk`，圆角 `SunkRadius`）、没有阴影，`env.Card` 自己判断；里面的行间线用 `env.CardHair`。
 - **标签**：`*Text` 的字配 `*Soft` 的底，全圆角。
 - **选中**：节点卡用 `Ring` 环加勾。
 - **检查结果**：`Kit.Mark(c, kind)`，16×16。正常的轻，有问题的重；旁边仍要有文字。
@@ -290,7 +317,9 @@
 | 菜单：从 94% 和透明开始 | `MotionMenu` | 180 ms |
 | 桌面对话框：从 96% 开始 | `MotionDialogIn` / `MotionDialogOut` | 240 ms 进，180 ms 出 |
 | 手机弹层 | `MotionSheetIn` / `MotionSheetOut` | 320 ms 进，220 ms 出 |
-| 提示条 | `MotionToast` | 300 ms |
+| 提示条进 / 出 | `MotionToast` / `MotionToastOut` | 300 ms，cubic-bezier(.2,.7,.2,1) / 200 ms |
+| 提示条换内容 | `MotionNoteSwap` | 160 ms |
+| 横幅展开和收起 | `MotionBanner` | 180 ms |
 | 断开后速度曲线压平 | `MotionFlatten` | 500 ms |
 | 切换深浅色：新外观从点击处圆形铺满窗口 | `MotionLook` | 450 ms，cubic-bezier(.4,0,.3,1) |
 

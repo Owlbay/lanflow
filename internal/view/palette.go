@@ -464,7 +464,7 @@ func (s *Shell) paletteDialog(c *ui.Context) {
 		k := env.Tokens(c)
 		ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(palGap).MinHeight(0).Shrink(1).Children(func() {
 			field := env.SearchBox(c.Key("pal-q"), &s.pal.query, i18n.T("搜索页面、操作、设置、节点、订阅…")).
-				Label(i18n.T("全局搜索")).Background(k.Track).NoShadow().AutoFocus()
+				Label(i18n.T("全局搜索")).Background(env.Groove(c)).NoShadow().AutoFocus()
 			// ↑ ↓ move the highlight; the field leaves them (one line).
 			if field.Shortcut(0, ui.KeyDown) {
 				s.pal.sel = min(s.pal.sel+1, max(len(shown)-1, 0))
@@ -525,7 +525,7 @@ func (s *Shell) palRow(c *ui.Context, i int, it palItem) (gone bool) {
 	muted := k.Muted
 	if i == s.pal.sel {
 		// Muted is too faint on Selected.
-		row.Background(k.Selected)
+		row.Background(k.FloatSelected)
 		muted = k.Text
 		if s.pal.moved {
 			row.ScrollIntoView()

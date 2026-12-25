@@ -95,7 +95,7 @@ func Input(c *ui.Context, value *string, err string) ui.Element {
 	col := ui.Column(c).Gap(6).FillWidth()
 	col.Children(func() {
 		in = Typed(c, ui.TextInput(c, value), value).FontSize(size).MinHeight(s.Field).Padding(4, 14).Radius(s.FieldRadius).
-			Border(0, ui.Transparent).Background(k.Track).PlaceholderColor(k.Placeholder).Error(err)
+			Border(0, ui.Transparent).Background(Groove(c)).PlaceholderColor(k.Placeholder).Error(err)
 		FieldRing(c, in, err != "")
 		if err != "" {
 			says = ui.Row(c).Gap(6).AlignItems(ui.Center).TextColor(k.BadText).Children(func() {
@@ -135,7 +135,7 @@ func TextArea(c *ui.Context, value *string, mono bool, err string) ui.Element {
 	}
 	size, _ := TextStyle(c, level)
 	in := typed(c, ui.TextArea(c, value), value, false).FontSize(size).Padding(8, 14).Radius(Sizes(c).FieldRadius).
-		Border(0, ui.Transparent).Background(k.Track).PlaceholderColor(k.Placeholder).Error(err)
+		Border(0, ui.Transparent).Background(Groove(c)).PlaceholderColor(k.Placeholder).Error(err)
 	if mono {
 		in.Font("monospace")
 	}

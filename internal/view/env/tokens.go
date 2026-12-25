@@ -107,6 +107,20 @@ type TokenSet struct {
 	Toast    ui.Color // the toast
 	OnToast  ui.Color // text on it
 
+	// What floats over the content: menus, dialogs, sheets, pickers
+	// (specs/notifications §5.1, specs/dialogs §3.1). In the dark it is a step
+	// lighter than a card.
+	Float         ui.Color // its ground
+	FloatSunk     ui.Color // a block sunk into it: code, a group of rows
+	FloatTrack    ui.Color // a button on it
+	FloatHair     ui.Color // lines on it
+	FloatField    ui.Color // a computer's input field on it
+	SunkHair      ui.Color // lines in a sunk block
+	SunkTrack     ui.Color // a button, a region's code, in a sunk block
+	BannerTrack   ui.Color // a button on a banner's *Soft ground; translucent in the dark
+	FloatLine     ui.Color // a frame around a box in what floats (Edge)
+	FloatSelected ui.Color // the chosen item of a list in what floats
+
 	Placeholder ui.Color // what an empty field says
 	FillHover   ui.Color // laid over Accent and BadFill where the pointer is; translucent
 	ImageGround ui.Color // under a picture, whose black and white both show on it
@@ -225,6 +239,17 @@ var lightBase = TokenSet{
 	Toast:    ui.Hex("#232327"),
 	OnToast:  ui.Hex("#FFFFFF"),
 
+	Float:         ui.Hex("#FFFFFF"),
+	FloatSunk:     ui.Hex("#F2F2F4"),
+	FloatTrack:    ui.Hex("#EDEDF0"),
+	FloatHair:     ui.Hex("#EEEEF1"),
+	FloatField:    ui.Hex("#FFFFFF"),
+	SunkHair:      ui.Hex("#E3E3E7"),
+	SunkTrack:     ui.Hex("#FFFFFF"),
+	BannerTrack:   ui.Hex("#FFFFFF"),
+	FloatLine:     ui.Hex("#E3E3E7"),
+	FloatSelected: ui.Hex("#E4E4E9"),
+
 	Placeholder: ui.Hex("#66666E"),
 	FillHover:   ui.RGBA(0, 0, 0, 0.10),
 	ImageGround: ui.Hex("#808087"),
@@ -278,6 +303,17 @@ var darkBase = TokenSet{
 	Toast:    ui.Hex("#3A3A40"),
 	OnToast:  ui.Hex("#FFFFFF"),
 
+	Float:         ui.Hex("#2A2A2E"),
+	FloatSunk:     ui.Hex("#1D1D20"),
+	FloatTrack:    ui.Hex("#3E3E44"),
+	FloatHair:     ui.Hex("#3A3A40"),
+	FloatField:    ui.Hex("#2A2A2E"),
+	SunkHair:      ui.Hex("#323237"),
+	SunkTrack:     ui.Hex("#3E3E44"),
+	BannerTrack:   ui.RGBA(255, 255, 255, 0.13),
+	FloatLine:     ui.Hex("#3E3E44"),
+	FloatSelected: ui.Hex("#414148"),
+
 	Placeholder: ui.Hex("#A0A0A9"),
 	FillHover:   ui.RGBA(0, 0, 0, 0.10),
 	ImageGround: ui.Hex("#808087"),
@@ -321,6 +357,7 @@ func (k TokenSet) contrast(dark bool) TokenSet {
 		k.Ok, k.Warn = ui.Hex("#258F4C"), ui.Hex("#B06F12")
 	}
 	k.Direct, k.Off, k.Line, k.Hair = gray, gray, gray, gray
+	k.FloatHair, k.SunkHair, k.FloatLine = gray, gray, gray
 	return k
 }
 
@@ -515,6 +552,22 @@ const (
 	RadiusFull  = 999 // rounds an element into a circle or a capsule
 	SheetRadius = 34  // the two upper corners of a phone's sheet
 	TabIcon     = 23  // an icon of the phone's bottom bar
+	SunkRadius  = 14  // a block sunk into what floats (FloatSunk)
+
+	// Between the parts of a note: a toast, a banner, a dialog
+	// (specs/notifications §5.3).
+	NoteGap         = 10 // an icon and its text
+	NoteTitleGap    = 2  // a title and its explanation
+	DialogTitleGap  = 6  // the same in a dialog on a phone or a tablet
+	NoteActionGap   = 12 // the text and the buttons
+	DialogActionGap = 18 // the same in a dialog
+
+	// How wide dialogs are (specs/notifications §5.5); a phone's
+	// confirmation is narrower, and its forms are sheets.
+	DialogConfirmWidth = 400
+	DialogFormWidth    = 460
+	DialogWideWidth    = 680 // code and long lists
+	PhoneConfirmWidth  = 326
 )
 
 // SizeSet is one form's sizes (§3.3), in points.
@@ -538,6 +591,14 @@ type SizeSet struct {
 	LogRow      float32 // a log's row; 0 on a phone, where it is as high as its text
 	Icon        float32
 	IconInline  float32 // an icon within a row
+
+	NotePad      float32 // inside a toast and a banner
+	LevelTile    float32 // the round ground of a toast's level icon
+	LevelIcon    float32 // the icon on it
+	DialogPad    float32 // around what a dialog holds, but for its top
+	DialogPadTop float32
+	NoteWidth    float32 // a toast card; at most this on a phone
+	PanelWidth   float32 // the messages' panel; 0 on a phone, where it is a page
 }
 
 var formSizes = [3]SizeSet{
@@ -547,6 +608,7 @@ var formSizes = [3]SizeSet{
 		CardGap: 14, CardPad: 16, CardPadWide: 20, PagePad: 24,
 		TableRow: 44, SubRow: 74, SettingRow: 50, LogRow: 28,
 		Icon: 16, IconInline: 14,
+		NotePad: 14, LevelTile: 28, LevelIcon: 14, DialogPad: 22, DialogPadTop: 22, NoteWidth: 380, PanelWidth: 400,
 	},
 	FormTablet: {
 		Control: 44, ButtonPad: 20, CardRadius: 24, NodeRadius: 20, MenuRadius: 18, MenuItem: 44,
@@ -554,6 +616,7 @@ var formSizes = [3]SizeSet{
 		CardGap: 14, CardPad: 20, CardPadWide: 20, PagePad: 24,
 		TableRow: 54, SubRow: 84, SettingRow: 60, LogRow: 36,
 		Icon: 20, IconInline: 20,
+		NotePad: 16, LevelTile: 32, LevelIcon: 16, DialogPad: 20, DialogPadTop: 24, NoteWidth: 440, PanelWidth: 440,
 	},
 	FormPhone: {
 		Control: 44, ButtonPad: 20, CardRadius: 24, NodeRadius: 20, MenuRadius: 18, MenuItem: 44,
@@ -561,6 +624,7 @@ var formSizes = [3]SizeSet{
 		CardGap: 12, CardPad: 16, CardPadWide: 20, PagePad: 16,
 		TableRow: 68, SubRow: 68, SettingRow: 60, LogRow: 0,
 		Icon: 20, IconInline: 20,
+		NotePad: 16, LevelTile: 32, LevelIcon: 16, DialogPad: 20, DialogPadTop: 24, NoteWidth: 440,
 	},
 }
 
@@ -580,7 +644,10 @@ var (
 	MotionDialogOut = ui.Animation{Duration: 180 * time.Millisecond}
 	MotionSheetIn   = ui.Animation{Duration: 320 * time.Millisecond}
 	MotionSheetOut  = ui.Animation{Duration: 220 * time.Millisecond}
-	MotionToast     = ui.Animation{Duration: 300 * time.Millisecond}
+	MotionToast     = ui.Animation{Duration: 300 * time.Millisecond, Ease: ui.CubicBezier(0.2, 0.7, 0.2, 1)}
+	MotionToastOut  = ui.Animation{Duration: 200 * time.Millisecond}
+	MotionNoteSwap  = ui.Animation{Duration: 160 * time.Millisecond} // a toast's content changes
+	MotionBanner    = ui.Animation{Duration: 180 * time.Millisecond} // opens its height, and closes it
 	MotionFlatten   = ui.Animation{Duration: 500 * time.Millisecond} // the speed curves after disconnecting
 
 	// Light and dark, or another accent: the circle the new look comes in.

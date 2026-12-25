@@ -437,7 +437,7 @@ func (p *Page) aggLibDialog(c *ui.Context) {
 			if env.PhoneUI && p.e.Phone {
 				p.phoneSearch(c, "libq", &g.libQ, label, label) // the examples do not fit
 			} else {
-				env.SearchBox(c.Key("libq"), &g.libQ, ph).Label(label).Grow(1).Background(t.Track).NoShadow().AutoFocus()
+				env.SearchBox(c.Key("libq"), &g.libQ, ph).Label(label).Grow(1).Background(env.Groove(c)).NoShadow().AutoFocus()
 			}
 			env.Select(c.Key("libt"), i18n.T("目标代理组"), &g.libTarget, labels)
 		})
@@ -457,7 +457,7 @@ func (p *Page) aggLibDialog(c *ui.Context) {
 				for _, s := range sets {
 					added := have[s.Ref]
 					b := ui.ButtonBase(c.Key("lib-"+s.Ref)).Row().Label(s.Ref).FillWidth().Gap(8).AlignItems(ui.Center).Padding(6, 10).
-						MinHeight(env.Sizes(c).Control).Radius(env.Sizes(c).FieldRadius).Background(t.Track).Disabled(added).Cursor(ui.CursorPointer)
+						MinHeight(env.Sizes(c).Control).Radius(env.Sizes(c).FieldRadius).Background(env.Groove(c)).Disabled(added).Cursor(ui.CursorPointer)
 					b.Children(func() {
 						kind := "GeoSite"
 						if s.IP {

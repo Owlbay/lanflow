@@ -43,15 +43,11 @@ func (p *Page) proxy(c *ui.Context, s model.Settings, st model.Status) {
 				lanDesc = i18n.Tf("其他设备可通过 %s:%d 使用代理", addr, s.MixedPort)
 			}
 			p.switchRow(c, i18n.T("允许局域网连接"), lanDesc, s.AllowLAN, func(on bool) { s.AllowLAN = on; p.save(s, "", nil) })
-			switch {
-			case !s.AllowLAN || len(s.Advanced.Authentication) > 0:
-			case st.AuthLocked:
-				p.sectionBanner(c, "warn", i18n.T("已保存的代理认证读不到，其他设备暂时不能使用这个代理。完全退出 Lanflow 再重新打开，并允许它读取密钥，就会恢复。"), nil)
-			default:
-				p.sectionBanner(c, "warn", i18n.T("没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), func() {
-					env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("设置认证…"), OnClick: func() { p.requestTab(tabAdvanced) }})
-				})
-			}
+			noAuth := s.AllowLAN && len(s.Advanced.Authentication) == 0
+			p.sectionBanner(c.Key("auth-locked"), noAuth && st.AuthLocked, "warn", i18n.T("已保存的代理认证读不到，其他设备暂时不能使用这个代理。完全退出 Lanflow 再重新打开，并允许它读取密钥，就会恢复。"), nil)
+			p.sectionBanner(c.Key("lan-auth"), noAuth && !st.AuthLocked, "warn", i18n.T("没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), func() {
+				env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("设置认证…"), OnClick: func() { p.requestTab(tabAdvanced) }})
+			})
 			e.Kit.Row(c, i18n.T("不走代理的地址"), i18n.Tn(len(s.Bypass), "%d 条", len(s.Bypass)), func() {
 				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("编辑…"), OnClick: func() {
 					p.bypass.start(strings.Join(s.Bypass, "\n"))
@@ -85,15 +81,13 @@ func (p *Page) tunTab(c *ui.Context, s model.Settings, st model.Status) {
 			tunDesc = i18n.T("接管所有应用的流量，首次开启需要安装权限组件")
 		}
 		p.tunRow(c, tunDesc, st)
-		if st.HelperReinstall {
-			_, installing := e.TUNTurning()
-			p.sectionBanner(c, "warn", i18n.T("Lanflow 或内核已更新，重新安装权限组件后才能使用 TUN 模式。"), func() {
-				if s.TUN && !st.TUN { // its switch shows off, and would turn it on
-					env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("关闭 TUN"), Disabled: installing, OnClick: func() { env.SetTUN(e, false, p.tunDone) }})
-				}
-				env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("重新安装…"), Disabled: installing, OnClick: func() { env.ReinstallHelper(e, s.TUN, p.tunDone) }})
-			})
-		}
+		_, installing := e.TUNTurning()
+		p.sectionBanner(c.Key("helper"), st.HelperReinstall, "warn", i18n.T("Lanflow 或内核已更新，重新安装权限组件后才能使用 TUN 模式。"), func() {
+			if s.TUN && !st.TUN { // its switch shows off, and would turn it on
+				env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("关闭 TUN"), Disabled: installing, OnClick: func() { env.SetTUN(e, false, p.tunDone) }})
+			}
+			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("重新安装…"), Disabled: installing, OnClick: func() { env.ReinstallHelper(e, s.TUN, p.tunDone) }})
+		})
 		if st.TUNAvailable || st.TUN {
 			stackOpts := []string{"mixed", "system", "gvisor", "mips"}
 			stack := s.TUNStack

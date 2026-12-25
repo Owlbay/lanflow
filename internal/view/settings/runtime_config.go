@@ -72,7 +72,7 @@ func (p *Page) runtimeDialog(c *ui.Context, _ *ui.Theme) {
 			_, h := dialogSize(c, 620, 480, p.dlgFull)
 			h = max(h-80, 120)
 			if d.loading {
-				env.Frame(c, ui.Scroll(c)).Height(h).Padding(8, 12).Background(k.Track).Children(func() {
+				env.Frame(c, ui.Scroll(c)).Height(h).Padding(8, 12).Background(env.Groove(c)).Children(func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 						env.Spinner(c, 14, i18n.T("正在合成…"))
 						env.Text(c, env.TextCaption, i18n.T("正在合成…")).TextColor(k.Muted)
@@ -97,7 +97,7 @@ func (p *Page) runtimeDialog(c *ui.Context, _ *ui.Theme) {
 						env.Text(c, env.TextMini, runtimeSource(l.Source)).TextColor(k.Muted).Unselectable()
 					}
 				})
-			}).Height(h).Shrink(1).MinHeight(120).Padding(8, 0).Background(k.Track).Selectable().KeepScrollbars(true).Label(i18n.T("运行时配置"))
+			}).Height(h).Shrink(1).MinHeight(120).Padding(8, 0).Background(env.Groove(c)).Selectable().KeepScrollbars(true).Label(i18n.T("运行时配置"))
 			env.Frame(c, list)
 		},
 		func() {

@@ -314,7 +314,7 @@ func (p *Page) appIconView(c *ui.Context, app model.InstalledApp) {
 	}
 	p.requestAppIcon(app.Package)
 	k := env.Tokens(c)
-	ui.Box(c).Size(appIconDisplaySize, appIconDisplaySize).Radius(appIconRadius).Background(k.Track).Center().Shrink(0).Children(func() {
+	ui.Box(c).Size(appIconDisplaySize, appIconDisplaySize).Radius(appIconRadius).Background(env.Groove(c)).Center().Shrink(0).Children(func() {
 		env.Text(c, env.TextDialog, appInitial(app.Label, app.Package)).TextColor(k.Nav)
 	})
 }
@@ -442,7 +442,7 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		search := env.SearchBox(c.Key("app-proxy-search"), &p.androidApps.query, i18n.T("搜索应用名称或包名")).Label(i18n.T("搜索应用")).FillWidth()
 		if p.androidApps.dialog {
-			search.Background(k.Track).NoShadow() // as the dialogs' inputs
+			search.Background(env.Groove(c)).NoShadow() // as the dialogs' inputs
 		}
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			env.Button(c.Key("app-proxy-auto"), env.Btn{Kind: env.Secondary, OnCard: p.androidApps.dialog, Label: i18n.T("自动选取"), Disabled: p.saving,

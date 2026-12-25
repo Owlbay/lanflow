@@ -150,7 +150,7 @@ func wrapRow(c *ui.Context, label, desc string, control func()) {
 // they would squeeze it, as wrapRow's do.
 func (p *Page) syncBanner(c *ui.Context, kind, msg string, actions func()) {
 	if actions == nil {
-		p.sectionBanner(c, kind, msg, nil)
+		p.sectionBanner(c, true, kind, msg, nil)
 		return
 	}
 	tone, icon := env.ToneOf(c, "accent"), "info"

@@ -146,7 +146,7 @@ func panel(c *ui.Context, open *bool, sheet bool, fn func(panel ui.Element)) ui.
 			Duration: in.Duration, Ease: ui.EaseOut, ExitDuration: out.Duration, Position: true,
 			Enter: &ui.Motion{Scale: DialogScale}, Exit: &ui.Motion{Scale: DialogScale},
 		}
-		Elevate(c, p.Gap(12).Background(k.Card).TextColor(k.Text), ElevPopup)
+		Elevate(c, p.Gap(12).Background(k.Float).TextColor(k.Text), ElevPopup)
 		top, right, bottom, left := c.SafeArea()
 		bottom = keepFoot(p, bottom)
 		foot := dialogFoot(c)

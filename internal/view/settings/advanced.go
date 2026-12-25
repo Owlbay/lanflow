@@ -240,12 +240,9 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 				}
 				p.textRow(c, t, i18n.T("代理认证"), i18n.T("每行一个 用户名:密码"), "adv-auth", &f.auth, 2, false)
 				p.textRow(c, t, i18n.T("免认证的地址"), i18n.T("每行一个网段，例如 127.0.0.1/32"), "adv-skip-auth", &f.skipAuth, 2, false)
-				switch {
-				case st.AuthLocked:
-					p.sectionBanner(c, "warn", i18n.T("已保存的代理认证读不到，使用这些账号的设备和应用暂时连不上代理。完全退出 Lanflow 再重新打开，并允许它读取密钥，就会恢复；在这里重新填写会替换原来的认证。"), nil)
-				case !e.Mobile && s.AllowLAN && len(lines(f.auth)) == 0: // iOS and Android share no proxy with the network
-					p.sectionBanner(c, "warn", i18n.T("已允许局域网连接但没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), nil)
-				}
+				p.sectionBanner(c.Key("auth-locked"), st.AuthLocked, "warn", i18n.T("已保存的代理认证读不到，使用这些账号的设备和应用暂时连不上代理。完全退出 Lanflow 再重新打开，并允许它读取密钥，就会恢复；在这里重新填写会替换原来的认证。"), nil)
+				// iOS and Android share no proxy with the network.
+				p.sectionBanner(c.Key("lan-auth"), !st.AuthLocked && !e.Mobile && s.AllowLAN && len(lines(f.auth)) == 0, "warn", i18n.T("已允许局域网连接但没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), nil)
 			})
 		}
 		if !e.Mobile { // no system proxy, PAC or TUN of its own on iOS and Android: the system VPN
@@ -375,17 +372,17 @@ func (p *Page) advTUN(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 		p.selectRow(c, i18n.T("DNS 模式"), dmDesc, mapName(f.tunDNSMode, dmVals, dmOpts), dmOpts, func(v string) {
 			f.tunDNSMode = mapValue(v, dmOpts, dmVals)
 		})
+		dnsKind, dnsSays := "info", ""
 		switch {
 		case f.tunDNSMode == "hijack" && !e.Mac && !f.tunStrict:
-			p.sectionBanner(c, "info", i18n.T("未开启严格路由时，hijack 与 native 效果相同。"), nil)
+			dnsSays = i18n.T("未开启严格路由时，hijack 与 native 效果相同。")
 		case f.tunDNSMode == "disabled" && !e.Mac:
-			p.sectionBanner(c, "warn", i18n.T("不接管时 TUN 网卡没有 DNS，系统可能直接使用局域网里的 DNS，绕过 Lanflow。"), nil)
+			dnsKind, dnsSays = "warn", i18n.T("不接管时 TUN 网卡没有 DNS，系统可能直接使用局域网里的 DNS，绕过 Lanflow。")
 		case f.tunDNSMode == "hijack" && e.Mac:
-			p.sectionBanner(c, "info", i18n.T("macOS 上 hijack 与 native 效果相同。"), nil)
+			dnsSays = i18n.T("macOS 上 hijack 与 native 效果相同。")
 		}
-		if e.Mac && s.TUNSetDNS && (f.tunDNSMode == "native" || f.tunDNSMode == "hijack") {
-			p.sectionBanner(c, "info", i18n.T("「自动设置系统 DNS」也已开启，两者都会把系统 DNS 引到 Lanflow，保留一个即可。"), nil)
-		}
+		p.sectionBanner(c.Key("tun-dns"), dnsSays != "", dnsKind, dnsSays, nil)
+		p.sectionBanner(c.Key("tun-set-dns"), e.Mac && s.TUNSetDNS && (f.tunDNSMode == "native" || f.tunDNSMode == "hijack"), "info", i18n.T("「自动设置系统 DNS」也已开启，两者都会把系统 DNS 引到 Lanflow，保留一个即可。"), nil)
 		tunDevicePH := "utun1700"
 		if !e.Mac {
 			tunDevicePH = "Lanflow"
@@ -394,8 +391,6 @@ func (p *Page) advTUN(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 		p.textRow(c, t, i18n.T("只在这些网卡上接管"), i18n.T("每行一个网卡名"), "adv-tun-include", &f.tunInclude, 2, false)
 		p.textRow(c, t, i18n.T("不在这些网卡上接管"), i18n.T("每行一个网卡名"), "adv-tun-exclif", &f.tunExclIf, 2, false)
 		p.textRow(c, t, i18n.T("不接管的进程"), i18n.T("每行一个进程名或完整路径，例如 WeChat.exe；流量直接连接"), "adv-tun-exclproc", &f.tunExclProc, 2, false)
-		if len(lines(f.tunExclProc)) > 0 && f.findProcess == "off" {
-			p.sectionBanner(c, "warn", i18n.T("进程匹配当前已关闭，「不接管的进程」需要开启进程匹配才能生效。"), nil)
-		}
+		p.sectionBanner(c.Key("tun-exclproc"), len(lines(f.tunExclProc)) > 0 && f.findProcess == "off", "warn", i18n.T("进程匹配当前已关闭，「不接管的进程」需要开启进程匹配才能生效。"), nil)
 	})
 }

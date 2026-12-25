@@ -297,7 +297,7 @@ func ExpandButton(c *ui.Context, expanded *bool) bool {
 // MaxHeight(DialogMaxHeight(...)) to cap it, or Grow(1) to fill an
 // expanded Dialog. mono sets it in the monospaced font, smaller.
 func LongText(c *ui.Context, text string, mono bool) ui.Element {
-	box := Frame(c, ui.Scroll(c)).MinHeight(0).Shrink(1).Background(sunk(c.Theme().Dark, Tokens(c))).Selectable()
+	box := Frame(c, ui.Scroll(c)).MinHeight(0).Shrink(1).Background(Tokens(c).FloatSunk).Selectable()
 	box.Children(func() {
 		if mono {
 			Text(c, TextCaption, text).Font("monospace").Padding(8, 10)

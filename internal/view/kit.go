@@ -47,7 +47,7 @@ func (kit) Section(c *ui.Context, title, note string, body func()) {
 				}
 			})
 		}
-		env.Card(c).MinWidth(0).Clip().Dividers(1, k.Hair).Children(body)
+		env.Card(c).MinWidth(0).Clip().Dividers(1, env.CardHair(c)).Children(body)
 	})
 }
 
@@ -117,35 +117,9 @@ func (kt kit) Empty(c *ui.Context, icon, title, desc string, actions func()) {
 	})
 }
 
-// Banner draws an inline message bar; kind is "info", "warn" or "error".
-func (kt kit) Banner(c *ui.Context, kind, msg string, actions func()) {
-	tone, icon := env.ToneOf(c, "accent"), "info"
-	switch kind {
-	case "warn":
-		tone, icon = env.ToneOf(c, "orange"), "warn"
-	case "error":
-		tone, icon = env.ToneOf(c, "red"), "warn"
-	}
-	s, phone := env.Sizes(c), env.FormOf(c) == env.FormPhone
-	b := ui.Row(c).Gap(10).Padding(8, 14).MinHeight(s.Control).Radius(s.MenuRadius).Background(tone.Soft).
-		AlignItems(ui.Center).Shrink(0).Role(ui.RoleStatus)
-	if phone {
-		b.Wrap().GapY(8).AlignContent(ui.Center)
-	}
-	b.Children(func() {
-		ui.Box(c).TextColor(tone.Text).Shrink(0).Children(func() { kt.Icon(c, icon, s.Icon) })
-		text := env.Text(c, env.TextBody, msg).Grow(1).Shrink(1).MinWidth(0)
-		if phone {
-			text.Basis(labelWidth)
-		}
-		if actions != nil {
-			end := ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0)
-			if phone {
-				end.Wrap().MaxWidthPercent(100)
-			}
-			end.Children(actions)
-		}
-	})
+// Banner draws env.Banner.
+func (kit) Banner(c *ui.Context, kind, msg string, actions func()) {
+	env.Banner(c, kind, msg, actions)
 }
 
 // Tag draws a small pill; kind is "accent", "gray", "green", "orange", "red".

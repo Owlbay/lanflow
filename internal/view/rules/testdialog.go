@@ -59,8 +59,8 @@ func (p *Page) testDialog(c *ui.Context) {
 }
 
 func (p *Page) testResultView(c *ui.Context, r model.RuleMatch) {
-	k, s := env.Tokens(c), env.Sizes(c)
-	ui.Column(c).Gap(6).Padding(12, 14, 12, 14).Radius(s.FieldRadius).Background(k.Track).AlignItems(ui.Start).Children(func() {
+	k := env.Tokens(c)
+	env.Sunk(c).Gap(6).Padding(12, 14, 12, 14).AlignItems(ui.Start).Children(func() {
 		if r.RuleIndex < 0 && r.Rule == "" {
 			env.Text(c, env.TextBodyStrong, i18n.Tf("%s 未命中任何规则", r.Host)).Selectable()
 			env.Text(c, env.TextCaption, i18n.T("可能是该地址无法访问。")).TextColor(k.Muted).Selectable()

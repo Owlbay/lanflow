@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -383,6 +384,7 @@ func TestTUNReinstallOnItsWay(t *testing.T) {
 			t.Fatalf("wanted %v: confirms %q, %d jobs: %q", wanted, r.confirms, *started, tt.Texts())
 		}
 		finish()
+		tt.Advance(time.Second) // the banner closes
 		if api.Status().TUN != wanted || tt.HasText("重新安装…") || tt.HasText("正在开启…") || len(r.toasts) != 0 {
 			t.Fatalf("wanted %v: TUN %v, toasts %q: %q", wanted, api.Status().TUN, r.toasts, tt.Texts())
 		}
@@ -403,6 +405,7 @@ func TestDNSFollowTakeOverApply(t *testing.T) {
 	if err := tt.Click("由 Lanflow 接管"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Advance(time.Second) // the banner closes
 	if tt.HasText("以下内容只读，来自订阅「我的机场」。") || !tt.HasText("使用推荐设置") || !tt.HasText("有未应用的更改") {
 		t.Fatalf("take-over state: %q", tt.Texts())
 	}

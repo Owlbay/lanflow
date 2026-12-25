@@ -260,7 +260,7 @@ func wideButton(c *ui.Context, b env.Btn) ui.Element {
 }
 
 func phoneGroupBox(c *ui.Context) ui.Element {
-	return env.Card(c).FillWidth().MinWidth(0).Clip().Dividers(1, env.Tokens(c).Hair)
+	return env.Card(c).FillWidth().MinWidth(0).Clip().Dividers(1, env.CardHair(c))
 }
 
 // phoneGroup is a card of rows with hairlines between them.

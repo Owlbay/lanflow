@@ -154,11 +154,10 @@ func (p *Page) dnsTab(c *ui.Context, t *ui.Theme) {
 	ui.Column(c.Key(p.dnsSession)).Gap(env.Sizes(c).CardGap).Children(func() {
 		e.Kit.Section(c, "", "", func() {
 			p.sourceRow(c, i18n.T("DNS 设置来源"), &f.takeOver, false)
-			if !take {
-				// docs/design.md:536: the banner names the subscription whose
-				// dns section the read-only fields show.
-				p.sectionBanner(c, "info", dnsFollowMsg(eff, subName), nil)
-			} else {
+			// docs/design.md:536: the banner names the subscription whose
+			// dns section the read-only fields show.
+			p.sectionBanner(c.Key("follow"), !take, "info", dnsFollowMsg(eff, subName), nil)
+			if take {
 				e.Kit.Row(c, i18n.T("以下设置整体替换订阅中的 DNS 设置"), "", func() {
 					button(i18n.T("使用推荐设置"), func() {
 						*f = dnsFormFrom(recommendedDNS)
@@ -248,9 +247,7 @@ func (p *Page) dnsPhone(c *ui.Context, t *ui.Theme) {
 				p.dnsSession++
 			}
 		})
-		if ro {
-			e.Kit.Banner(c, "info", dnsFollowMsg(eff, currentSubName(e)), nil)
-		}
+		env.BannerSlot(c.Key("follow"), ro, env.BannerPlace{Gap: env.Sizes(c).CardGap}, "info", dnsFollowMsg(eff, currentSubName(e)), nil)
 		e.Kit.Section(c, i18n.T("解析"), "", func() {
 			p.phoneChoiceRow(c, i18n.T("模式"), i18n.T("Fake-IP 响应更快；真实 IP 兼容性更好"), modeOpts[view.mode], modeOpts, ro, func(v string) {
 				f.mode = 0

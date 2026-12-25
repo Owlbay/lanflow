@@ -396,7 +396,7 @@ func TestBodySearchUIAndLeftoverBanner(t *testing.T) {
 	if err := tt.Click("清理旧证书"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
+	tt.Advance(time.Second) // the banner closes
 	if len(api.CaptureLeftoverRoots()) != 0 || tt.HasText("清理旧证书") {
 		t.Fatalf("leftover roots not cleared: %v", api.CaptureLeftoverRoots())
 	}
@@ -414,6 +414,7 @@ func TestBodySearchUIAndLeftoverBanner(t *testing.T) {
 	if !tt.HasText("正文搜索“octocat”：命中 2 条记录（同时保留地址匹配项）。") || !tt.HasText("api.github.com") {
 		t.Fatalf("body search results not shown: %q", tt.Texts())
 	}
+	tt.Advance(time.Second) // the banner opens
 	if err := tt.Click("清除正文搜索"); err != nil {
 		t.Fatal(err)
 	}

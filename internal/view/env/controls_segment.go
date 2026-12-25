@@ -163,7 +163,7 @@ func segments(c *ui.Context, items, names []string, sel int, onPick func(int), s
 	k, s := Tokens(c), Sizes(c)
 	picked := sel
 	parts := ui.SegmentedBase(c, &picked, len(items))
-	track := parts.Track.Radius(RadiusFull).Background(k.Track).AlignItems(ui.Stretch).
+	track := parts.Track.Radius(RadiusFull).Background(Groove(c)).AlignItems(ui.Stretch).
 		Shrink(1).MinWidth(0).MaxWidthPercent(100)
 	if k.OutlineWidth > 0 {
 		track.Border(k.OutlineWidth, k.Outline)

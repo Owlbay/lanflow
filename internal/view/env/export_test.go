@@ -9,3 +9,6 @@ func EachAccent(fn func(id string)) {
 		fn(p.id)
 	}
 }
+
+// LevelSource is the SVG of a level icon.
+var LevelSource = levelSource

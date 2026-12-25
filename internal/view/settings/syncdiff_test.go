@@ -62,7 +62,12 @@ func TestReleaseListEdge(t *testing.T) {
 		e, _ := testEnv(fake.NewInstant())
 		p := New(e)
 		tt := ui.NewTesterWith(envtest.Themed(env.FormDesktop, func(c *ui.Context) {
-			edge = env.Edge(c)
+			// What Edge is in a dialog, which the list is in.
+			k := env.Tokens(c)
+			edge = k.FloatLine
+			if k.OutlineWidth > 0 {
+				edge = k.Outline
+			}
 			p.installDialog(c)
 		}), 1000, 760, o)
 		p.cores.installOpen = true

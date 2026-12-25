@@ -788,7 +788,8 @@ func TestRowButtonsWrap(t *testing.T) {
 					if !ok || b.X < pad+13.9 || b.X+b.W > float32(window)-pad-13.9 {
 						t.Errorf("%s, %d wide, text ×%v: %q is at %+v (%v)", in, window, scale, l, b, ok)
 					}
-					if b.Y < last.Y+last.H && b.X < last.X+last.W {
+					// Stacked in a banner the last one is on top.
+					if b.Y < last.Y+last.H && last.Y < b.Y+b.H && b.X < last.X+last.W && last.X < b.X+b.W {
 						t.Errorf("%s, %d wide, text ×%v: %q is over the other button", in, window, scale, l)
 					}
 					last = b

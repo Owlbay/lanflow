@@ -91,7 +91,7 @@ func Select(c *ui.Context, label string, value *string, options []string) ui.Ele
 // menuPanel is a menu's look and the way it comes and goes.
 func menuPanel(c *ui.Context, p ui.Element) {
 	k, s := Tokens(c), Sizes(c)
-	p.Padding(menuPad).Radius(s.MenuRadius).Background(k.Card).Border(0, ui.Transparent).NoShadow().TextColor(k.Text)
+	p.Padding(menuPad).Radius(s.MenuRadius).Background(k.Float).Border(0, ui.Transparent).NoShadow().TextColor(k.Text)
 	Elevate(c, p, ElevPopup)
 	w, _ := c.Size()
 	p.MaxWidth(w - 2*menuEdge) // longer items are cut, or wrap
@@ -117,7 +117,7 @@ func menuMore(p ui.Element, k *TokenSet, s *SizeSet) {
 		fade := min(s.MenuItem*1.5, in.H/2)
 		pt.Clip(in, s.MenuRadius-line, func() {
 			pt.FillGradient(ui.Rect{X: in.X, Y: in.Y + in.H - fade, W: in.W, H: fade}, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-				{Color: k.Card.Alpha(0), At: 0}, {Color: k.Card, At: 1},
+				{Color: k.Float.Alpha(0), At: 0}, {Color: k.Float, At: 1},
 			}}, 0)
 		})
 	})
@@ -137,9 +137,9 @@ func menuItem(c *ui.Context, it ui.Element) {
 func menuTheme(c *ui.Context) (restore func()) {
 	t, k := c.Theme(), Tokens(c)
 	saved := *t
-	hover := k.Hover.Over(k.Card)
+	hover := k.Hover.Over(k.Float)
 	t.Accent, t.AccentText, t.SurfaceHover = hover, k.Text, hover
 	t.Danger = k.BadText
-	t.Border = k.Hair
+	t.Border = k.FloatHair
 	return func() { *t = saved }
 }

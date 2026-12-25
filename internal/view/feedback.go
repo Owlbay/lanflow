@@ -273,7 +273,7 @@ func (s *Shell) feedbackPreview(c *ui.Context, info model.FeedbackInfo) {
 	env.Num(c, env.TextCaption, i18n.Tf("报告 %s · 共 %s · %s", rep.ID, fmtSize(rep.Size), where)).TextColor(tk.Muted).Selectable()
 	// The report fills the dialog's height and scrolls in its frame, which
 	// stays; enlarged, it has nearly the whole window.
-	env.Frame(c, ui.Scroll(c)).Grow(1).Shrink(1).MinHeight(0).Padding(8, 10).Background(tk.Track).Children(func() {
+	env.Frame(c, ui.Scroll(c)).Grow(1).Shrink(1).MinHeight(0).Padding(8, 10).Background(env.Groove(c)).Children(func() {
 		ui.Column(c).Gap(10).Children(func() {
 			env.Text(c, env.TextMini, f.preview).Font("monospace").Selectable()
 			if len(rep.Attachments) > 0 {

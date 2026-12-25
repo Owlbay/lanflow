@@ -3,6 +3,7 @@ package settings
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -146,6 +147,7 @@ func TestAllowLANWarnsWithoutAuth(t *testing.T) {
 	if !tt.HasText("没有设置代理认证") {
 		t.Fatalf("warning missing: %q", tt.Texts())
 	}
+	tt.Advance(time.Second) // the banner opens
 	if err := tt.Click("设置认证…"); err != nil {
 		t.Fatal(err)
 	}

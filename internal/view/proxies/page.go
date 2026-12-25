@@ -280,9 +280,7 @@ func (p *Page) View(c *ui.Context) {
 			})
 		})
 	default:
-		if st.Mode == model.ModeDirect {
-			ui.Column(c.Key("direct")).Shrink(0).Padding(0, s.PagePad, 14, s.PagePad).Children(func() { p.directBanner(c) })
-		}
+		p.directBanner(c.Key("direct"), st.Mode == model.ModeDirect, env.BannerPlace{Side: s.PagePad, Bottom: 14})
 		if !have {
 			ui.Column(c.Key("empty")).Grow(1).Children(func() { p.noGroups(c) })
 			break
@@ -363,9 +361,10 @@ func (p *Page) sortButton(c *ui.Context) {
 	env.Menu(c, b, p.sortMenu, env.MenuOptions{End: true})
 }
 
-// directBanner tells that the direct mode uses none of the nodes.
-func (p *Page) directBanner(c *ui.Context) {
-	p.e.Kit.Banner(c, "warn", i18n.T("直连模式下节点选择不生效。"), func() {
+// directBanner tells that the direct mode uses none of the nodes, shown while
+// direct.
+func (p *Page) directBanner(c *ui.Context, direct bool, place env.BannerPlace) {
+	env.BannerSlot(c, direct, place, "warn", i18n.T("直连模式下节点选择不生效。"), func() {
 		if env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("切换到规则模式")}).Clicked() {
 			p.e.Run(func() error { return p.e.API.SetMode(model.ModeRule) }, "")
 		}

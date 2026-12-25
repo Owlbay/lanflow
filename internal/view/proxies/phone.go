@@ -152,9 +152,7 @@ func (p *Page) phoneHead(c *ui.Context, st model.Status, px model.ProxySnapshot,
 				}
 			})
 		}
-		if st.Mode == model.ModeDirect {
-			ui.Column(c.Key("direct")).PaddingX(s.PagePad).Children(func() { p.directBanner(c) })
-		}
+		p.directBanner(c.Key("direct"), st.Mode == model.ModeDirect, env.BannerPlace{Gap: 12, Side: s.PagePad})
 		if !have {
 			ui.Column(c.Key("empty")).PaddingY(48).Children(func() { p.noGroups(c) })
 			return

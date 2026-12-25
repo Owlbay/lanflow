@@ -470,42 +470,42 @@ func (p *Page) cut() int64 {
 
 func (p *Page) banners(c *ui.Context, st model.CaptureStatus) {
 	e := p.e
+	place := env.BannerPlace{Gap: env.Sizes(c).CardGap}
+	if p.editing {
+		place.Gap = 8 // the editor's column of banners
+	}
+	var caMsg string
+	var caActions func()
 	switch st.CA {
 	case model.CANone, model.CAUntrusted:
-		msg := i18n.T("还没有安装 Lanflow 根证书：解密需要系统信任它（只装在当前用户下，有效期 90 天，不能为银行、登录等域名和任何 IP 签发证书）。")
+		caMsg = i18n.T("还没有安装 Lanflow 根证书：解密需要系统信任它（只装在当前用户下，有效期 90 天，不能为银行、登录等域名和任何 IP 签发证书）。")
 		if st.CA == model.CAUntrusted {
-			msg = i18n.T("系统尚未信任 Lanflow 根证书（可能取消了授权，或被设备管理策略禁止）。")
+			caMsg = i18n.T("系统尚未信任 Lanflow 根证书（可能取消了授权，或被设备管理策略禁止）。")
 		}
-		e.Kit.Banner(c, "warn", msg, func() {
+		caActions = func() {
 			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("安装根证书"), OnClick: func() { e.Run(e.API.InstallCACert, "") }})
-		})
-	case model.CAExpiring:
-		e.Kit.Banner(c, "warn", i18n.T("根证书 7 天内过期，请重新生成。"), func() {
-			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("重新生成"), OnClick: func() { e.Run(e.API.RegenerateCA, "") }})
-		})
-	}
-	if st.Enabled && st.Paused {
-		e.Kit.Banner(c, "info", i18n.Tf("解密已暂停：%s。切回规则模式并运行内核后自动恢复。", st.PauseReason), nil)
-	}
-	if !st.FindProcess {
-		msg := i18n.T("高级设置中 find-process-mode 为 off，请求不显示所属程序。")
-		if st.Apps > 0 {
-			msg = i18n.T("按程序解密需要识别进程：高级设置中 find-process-mode 为 off，抓包期间已临时改为 strict。")
 		}
-		e.Kit.Banner(c, "info", msg, nil)
+	case model.CAExpiring:
+		caMsg = i18n.T("根证书 7 天内过期，请重新生成。")
+		caActions = func() {
+			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("重新生成"), OnClick: func() { e.Run(e.API.RegenerateCA, "") }})
+		}
 	}
-	if st.Error != "" && st.Error != p.turn.err {
-		e.Kit.Banner(c, "error", st.Error, nil)
+	env.BannerSlot(c.Key("ca"), caMsg != "", place, "warn", caMsg, caActions)
+	env.BannerSlot(c.Key("paused"), st.Enabled && st.Paused, place, "info", i18n.Tf("解密已暂停：%s。切回规则模式并运行内核后自动恢复。", st.PauseReason), nil)
+	findMsg := i18n.T("高级设置中 find-process-mode 为 off，请求不显示所属程序。")
+	if st.Apps > 0 {
+		findMsg = i18n.T("按程序解密需要识别进程：高级设置中 find-process-mode 为 off，抓包期间已临时改为 strict。")
 	}
-	if len(st.LeftoverRoots) > 0 {
-		n := len(st.LeftoverRoots)
-		e.Kit.Banner(c, "warn", i18n.Tn(n, "系统信任库中还有 %d 个旧版 Lanflow 根证书。", n), func() {
-			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("清理旧证书"), OnClick: func() {
-				e.Confirm(i18n.T("清理旧版根证书？"), i18n.T("会从系统信任库中移除，系统可能弹窗要求确认。"),
-					i18n.T("清理"), true, func() { e.Run(e.API.RemoveCaptureLeftoverRoots, "") })
-			}})
-		})
-	}
+	env.BannerSlot(c.Key("find-process"), !st.FindProcess, place, "info", findMsg, nil)
+	env.BannerSlot(c.Key("error"), st.Error != "" && st.Error != p.turn.err, place, "error", st.Error, nil)
+	n := len(st.LeftoverRoots)
+	env.BannerSlot(c.Key("leftover"), n > 0, place, "warn", i18n.Tn(n, "系统信任库中还有 %d 个旧版 Lanflow 根证书。", n), func() {
+		env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("清理旧证书"), OnClick: func() {
+			e.Confirm(i18n.T("清理旧版根证书？"), i18n.T("会从系统信任库中移除，系统可能弹窗要求确认。"),
+				i18n.T("清理"), true, func() { e.Run(e.API.RemoveCaptureLeftoverRoots, "") })
+		}})
+	})
 	if p.editing {
 		return
 	}
@@ -515,12 +515,14 @@ func (p *Page) banners(c *ui.Context, st model.CaptureStatus) {
 	clearSearch := func() {
 		env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("清除正文搜索"), OnClick: p.clearBodySearch})
 	}
+	kind, msg, actions := "info", "", clearSearch
 	switch {
 	case running:
-		e.Kit.Banner(c, "info", i18n.Tf("正在搜索正文“%s”…", q), nil)
+		msg, actions = i18n.Tf("正在搜索正文“%s”…", q), nil
 	case errText != "":
-		e.Kit.Banner(c, "error", i18n.Tf("正文搜索失败：%s", errText), clearSearch)
+		kind, msg = "error", i18n.Tf("正文搜索失败：%s", errText)
 	case active:
-		e.Kit.Banner(c, "info", i18n.Tf("正文搜索“%s”：命中 %d 条记录（同时保留地址匹配项）。", q, count), clearSearch)
+		msg = i18n.Tf("正文搜索“%s”：命中 %d 条记录（同时保留地址匹配项）。", q, count)
 	}
+	env.BannerSlot(c.Key("search"), msg != "", place, kind, msg, actions)
 }

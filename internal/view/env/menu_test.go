@@ -276,6 +276,35 @@ func TestMenuColors(t *testing.T) {
 	}
 }
 
+// TestMenuFloats: in the dark a menu is not the color of the card under it,
+// nor is a dialog.
+func TestMenuFloats(t *testing.T) {
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		var k env.TokenSet
+		value := "一"
+		var button ui.Handle
+		tt := frame(form, true, ui.Preferences{ReduceMotion: true}, func(c *ui.Context) {
+			k = *env.Tokens(c)
+			env.Card(c).Fill().Padding(20).AlignItems(ui.Start).Children(func() {
+				env.Select(c, "排序", &value, []string{"一", "二", "三"}).Bind(&button)
+			})
+		})
+		if err := tt.Click("排序"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(time.Second)
+		a, ok := tt.AccessByRole(ui.RoleMenuItemCheckBox, "三")
+		if !ok {
+			t.Fatalf("no menu: %+v", tt.AccessAll())
+		}
+		px := tt.Image().RGBAAt(int(a.Bounds.X+a.Bounds.W)-6, int(a.Bounds.Y+a.Bounds.H/2))
+		got := ui.Color{R: px.R, G: px.G, B: px.B, A: px.A}
+		if got != k.Float || got == k.Card {
+			t.Errorf("form %d: the menu is %v, want %v, not the card's %v", form, got, k.Float, k.Card)
+		}
+	}
+}
+
 func abs(v int) int { return max(v, -v) }
 
 func TestSelect(t *testing.T) {

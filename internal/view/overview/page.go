@@ -441,10 +441,9 @@ func (p *Page) coreBanners(c *ui.Context, _ model.Status) {
 		msg = i18n.Tf("同步文件有冲突副本（%s），请选择保留哪一个。", strings.Join(cs.Conflicts, i18n.T("、")))
 	case cs.Locked:
 		msg, kind = i18n.T("输入同步口令以解锁订阅链接。"), "info"
-	default:
-		return
 	}
-	p.e.Kit.Banner(c, kind, msg, func() {
+	place := env.BannerPlace{Gap: env.Sizes(c).CardGap}
+	env.BannerSlot(c.Key("sync-banner"), msg != "", place, kind, msg, func() {
 		env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("查看"), OnClick: func() { p.e.Navigate(env.Settings, "sync") }})
 	})
 }

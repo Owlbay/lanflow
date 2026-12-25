@@ -685,7 +685,7 @@ func rowInput(c *ui.Context, key string, value *string, width float32, err strin
 	k, z := env.Tokens(c), env.Sizes(c)
 	size, _ := env.TextStyle(c, env.TextBody)
 	in := env.Typed(c, ui.TextInput(c.Key(key), value), value).Width(width*env.TextScale(c)).MaxWidthPercent(100).FontSize(size).MinHeight(z.Control).
-		Padding(4, 12).Radius(z.FieldRadius).Border(0, ui.Transparent).Background(k.Track).PlaceholderColor(k.Placeholder).Error(err)
+		Padding(4, 12).Radius(z.FieldRadius).Border(0, ui.Transparent).Background(env.Groove(c)).PlaceholderColor(k.Placeholder).Error(err)
 	return env.FieldRing(c, in, err != "")
 }
 
@@ -852,9 +852,10 @@ func (p *Page) Topics() []app.Topic {
 }
 
 // sectionBanner is a banner among the rows of a Kit.Section: set in from
-// the card's edge.
-func (p *Page) sectionBanner(c *ui.Context, kind, msg string, actions func()) {
-	ui.Box(c).Padding(10, 12).Children(func() { p.e.Kit.Banner(c, kind, msg, actions) })
+// the card's edge. It is built whether shown or not, with a key of its own
+// (env.BannerSlot).
+func (p *Page) sectionBanner(c *ui.Context, show bool, kind, msg string, actions func()) {
+	env.BannerSlot(c, show, env.BannerPlace{Top: 10, Side: 12, Bottom: 10}, kind, msg, actions)
 }
 
 // stackedRow is a settings row whose control (a URL input, say) takes the

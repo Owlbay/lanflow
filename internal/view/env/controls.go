@@ -74,10 +74,17 @@ func Button(c *ui.Context, b Btn) ui.Element {
 	case Danger:
 		fg, face, hover = k.OnDanger, k.BadFill, k.FillHover
 	case Secondary:
-		face = k.Card
-		if b.OnCard {
+		switch {
+		case inBanner(c):
+			face = k.BannerTrack
+		case inSunk(c):
+			face = k.SunkTrack
+		case b.OnCard && inDialog(c):
+			face = k.FloatTrack
+		case b.OnCard:
 			face = k.Track
-		} else {
+		default:
+			face = k.Card
 			Elevate(c, el, ElevButton)
 		}
 	default:
@@ -107,6 +114,9 @@ func Button(c *ui.Context, b Btn) ui.Element {
 		el.Padding(4, s.ButtonPad)
 		if TextScale(c) > 1 {
 			el.MaxWidthPercent(100) // the label wraps
+		}
+		if inBanner(c) && stacks(c) {
+			el.MinHeight(stackedHeight)
 		}
 	}
 	if tip := b.tip(); tip != "" && FormOf(c) == FormDesktop {
@@ -182,20 +192,47 @@ func IconGroup(c *ui.Context, fn func()) ui.Element {
 }
 
 // Card is a column on a card's ground, with its corners and its shadow. It
-// has no padding: CardPad for texts, none for rows (Dividers of Hair). In a
-// dialog or a sheet, whose ground is a card's already, it is sunk into it
-// instead: gray, and flat.
+// has no padding: CardPad for texts, none for rows (Dividers of CardHair). In
+// a dialog or a sheet, whose ground is a card's already, it is a block sunk
+// into it (Sunk) instead: flat.
 func Card(c *ui.Context) ui.Element {
-	k := Tokens(c)
-	el := ui.Column(c).Radius(Sizes(c).CardRadius)
-	if !inDialog(c) {
-		return Elevate(c, el.Background(k.Card), ElevCard)
+	if inDialog(c) {
+		return Sunk(c)
 	}
-	el.Background(sunk(c.Theme().Dark, k))
+	k := Tokens(c)
+	return Elevate(c, ui.Column(c).Radius(Sizes(c).CardRadius).Background(k.Card), ElevCard)
+}
+
+// Sunk is a column sunk into a dialog or a sheet: code, a group of rows.
+// What is built in it knows where it lies (Groove, a button on a card).
+func Sunk(c *ui.Context) ui.Element {
+	k := Tokens(c)
+	// The theme around it over again, told apart by its address.
+	t := sunkTheme(c)
+	if c.Theme() != t {
+		*t = *c.Theme()
+	}
+	el := ui.Themed(c, t).Radius(SunkRadius).Background(k.FloatSunk)
 	if k.OutlineWidth > 0 {
 		el.Border(k.OutlineWidth, k.Outline)
 	}
 	return el
+}
+
+func sunkTheme(c *ui.Context) *ui.Theme {
+	type key struct{}
+	return ui.Local(c.Root(), key{}, func() ui.Theme { return ui.Theme{} })
+}
+
+// inSunk reports whether what is being built is in a Sunk block of a dialog.
+func inSunk(c *ui.Context) bool { return inDialog(c) && c.Theme() == sunkTheme(c) }
+
+// CardHair is the color of the lines between a Card's rows.
+func CardHair(c *ui.Context) ui.Color {
+	if inDialog(c) {
+		return Tokens(c).SunkHair
+	}
+	return Tokens(c).Hair
 }
 
 // CardPart shapes el, one row of a list whose rows together are one card (a
@@ -217,14 +254,18 @@ func CardPart(c *ui.Context, el ui.Element, first, last bool) ui.Element {
 	return el
 }
 
-// sunk is the ground of a card in a dialog. In the light it is halfway to
-// Track, which the inputs, buttons and segmented controls on the card have:
-// they must stand out from it as it does from the dialog.
-func sunk(dark bool, k *TokenSet) ui.Color {
-	if dark {
-		return k.Bg
+// Groove is the ground of a field, a segmented control, a progress bar or a
+// tile: Track on a page. In a dialog's sunk block it is FloatField, and on the
+// dialog itself in the dark, whose color Track is, FloatSunk.
+func Groove(c *ui.Context) ui.Color {
+	k := Tokens(c)
+	switch {
+	case inSunk(c):
+		return k.FloatField
+	case inDialog(c) && c.Theme().Dark:
+		return k.FloatSunk
 	}
-	return k.Card.Mix(k.Track, fadeSunk)
+	return k.Track
 }
 
 // The square tile at the start of a row or a node's card.
@@ -241,7 +282,7 @@ func tile(c *ui.Context, face, fg ui.Color) ui.Element {
 // name, which screen readers skip.
 func Tile(c *ui.Context, code string) ui.Element {
 	k := Tokens(c)
-	return tile(c, k.Track, k.Nav).AccessHidden(true).Children(func() { Text(c, TextCode, code).SingleLine() })
+	return tile(c, Groove(c), k.Nav).AccessHidden(true).Children(func() { Text(c, TextCode, code).SingleLine() })
 }
 
 // IconTile is a Tile with an icon, in the accent color: what is no single
@@ -268,9 +309,9 @@ func ToneOf(c *ui.Context, kind string) Tone {
 	case "accent":
 		return Tone{k.Accent, k.AccentText, k.AccentSoft}
 	case "nav":
-		return Tone{k.Nav, k.Nav, k.Track}
+		return Tone{k.Nav, k.Nav, Groove(c)}
 	}
-	return Tone{k.Muted, k.Muted, k.Track}
+	return Tone{k.Muted, k.Muted, Groove(c)}
 }
 
 // Tag is a word on a tint of its status (ToneOf).
@@ -295,7 +336,13 @@ func Delay(c *ui.Context, ms int, testing bool) ui.Element {
 // Edge is the color of the line around a box set into a card or a dialog
 // (Frame), and under a table's head: Line, and Outline under increased
 // contrast.
-func Edge(c *ui.Context) ui.Color { return Tokens(c).edge() }
+func Edge(c *ui.Context) ui.Color {
+	k := Tokens(c)
+	if inDialog(c) && k.OutlineWidth == 0 {
+		return k.FloatLine
+	}
+	return k.edge()
+}
 
 func (k *TokenSet) edge() ui.Color {
 	if k.OutlineWidth > 0 {
@@ -316,5 +363,5 @@ func Frame(c *ui.Context, el ui.Element) ui.Element {
 // TextColor gives it another color, as Warn for a quota nearly used up.
 func Progress(c *ui.Context, value float64, label string) ui.Element {
 	k := Tokens(c)
-	return ui.Progress(c, value).Label(label).Height(6).TextColor(k.Main).Background(k.Track)
+	return ui.Progress(c, value).Label(label).Height(6).TextColor(k.Main).Background(Groove(c))
 }

@@ -66,11 +66,9 @@ func (p *Page) launchRows(c *ui.Context, s model.Settings) {
 				}
 			})
 		})
-		if s.RunAsAdmin && !e.Elevated && p.relaunchElevated != nil {
-			p.sectionBanner(c, "info", i18n.T("当前不是管理员身份，重启后生效。"), func() {
-				env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("以管理员身份重启"), OnClick: p.relaunchElevated})
-			})
-		}
+		p.sectionBanner(c.Key("elevate"), s.RunAsAdmin && !e.Elevated && p.relaunchElevated != nil, "info", i18n.T("当前不是管理员身份，重启后生效。"), func() {
+			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("以管理员身份重启"), OnClick: p.relaunchElevated})
+		})
 	}
 	p.switchRow(c, i18n.T("启动后自动开启系统代理"), "", s.AutoSystemProxy, func(on bool) { s.AutoSystemProxy = on; p.save(s, "", nil) })
 	where, tray := i18n.T("通知区域"), i18n.T("隐藏到托盘")

@@ -175,7 +175,7 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 				env.Link(c, "docs/feedback-api.md", feedbackDocURL)
 				ui.Text(c, i18n.T("。留空则反馈只能保存到文件。"))
 			})
-			env.Card(c).Shrink(0).Dividers(1, k.Hair).Children(func() {
+			env.Card(c).Shrink(0).Dividers(1, env.CardHair(c)).Children(func() {
 				e.Kit.Row(c, i18n.T("上报地址"), i18n.T("例如 https://lanflow-feedback.example.workers.dev"), func() {
 					ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
 						if f.endpointErr == "" {

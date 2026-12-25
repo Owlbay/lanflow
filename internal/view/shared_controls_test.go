@@ -121,7 +121,7 @@ func TestCodeFollowsLook(t *testing.T) {
 			}
 			img := drawn(tt)
 			x, y := b.Bounds.X+300, b.Bounds.Y-60
-			want, line := k.Card, k.Line
+			want, line := k.Card, k.FloatLine // the editor is in a dialog
 			if dark {
 				want = k.Bg
 			}

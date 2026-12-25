@@ -291,7 +291,7 @@ func (p *Page) backupConfigDialog(c *ui.Context, _ *ui.Theme, s model.Settings, 
 	env.Dialog(c.Key("dav-config"), &f.davOpen, env.DialogOptions{Title: i18n.T("WebDAV 网盘|标题"), Width: 520},
 		func() {
 			ui.Scroll(c.Key("dav-fields")).MinHeight(0).Shrink(1).Children(func() {
-				env.Card(c).Shrink(0).Dividers(1, env.Tokens(c).Hair).Children(func() {
+				env.Card(c).Shrink(0).Dividers(1, env.CardHair(c)).Children(func() {
 					saveURL = p.davField(c, i18n.T("服务器地址"), i18n.T("例如 https://dav.jianguoyun.com/dav/"), "dav-url", &f.davURL, w.URL, 0, func(v string) {
 						if msg := davURLError(v); msg != "" {
 							f.davErr = msg
@@ -411,7 +411,7 @@ func (p *Page) backupListDialog(c *ui.Context, _ *ui.Theme, busy bool) {
 				dialogNote(c, i18n.T("服务器上还没有备份"))
 			default:
 				ui.Scroll(c.Key("dav-rows")).MaxHeight(env.DialogMaxHeight(c, 140)).MinHeight(0).Shrink(1).Children(func() {
-					env.Card(c).Shrink(0).Dividers(1, env.Tokens(c).Hair).Children(func() {
+					env.Card(c).Shrink(0).Dividers(1, env.CardHair(c)).Children(func() {
 						for _, b := range f.davBackups {
 							p.backupRow(c, b, busy)
 						}
