@@ -109,6 +109,9 @@ func (in *linuxInstaller) install(ctx context.Context, o InstallOptions, logf Lo
 			return err
 		}
 	}
+	if err := openDir(in.helperDir); err != nil {
+		return err
+	}
 
 	var files fileSwap
 	defer func() {

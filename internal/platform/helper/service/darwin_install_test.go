@@ -262,6 +262,24 @@ func TestDarwinInstall(t *testing.T) {
 // launchctl bootout may return while the old helper still stops its
 // core. The new helper is loaded only once the old process has ended,
 // or it would race the old one for the core's pid file and the socket.
+// The directory of the helper may be one an earlier Lanflow made for root
+// alone; the app has to read the core in it.
+func TestDarwinInstallOpensTheHelperDir(t *testing.T) {
+	e := newInstallEnv(t)
+	if err := os.MkdirAll(e.in.helperDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(e.in.helperDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.in.install(context.Background(), e.options(), t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(e.in.helperDir); err != nil || fi.Mode().Perm() != 0o755 {
+		t.Errorf("helper directory: %v, %v", fi.Mode(), err)
+	}
+}
+
 func TestDarwinInstallWaitsForOldHelper(t *testing.T) {
 	const running = "system/com.lanflow.helper = {\n\tstate = running\n\tpid = 4242\n}\n"
 	for _, tc := range []struct {
