@@ -263,7 +263,8 @@ func mainRoute(rs []route) *route {
 // in its place.
 const heroTile = 44
 
-// heroNode is the node in use, with the flag of its country and its latency.
+// heroNode is the node in use, with the flag of its country, its latency and
+// the tags of its exit.
 func (p *Page) heroNode(c *ui.Context, st model.Status, rs []route) {
 	k, z := env.Tokens(c), env.Sizes(c)
 	px := p.e.API.Proxies()
@@ -295,12 +296,22 @@ func (p *Page) heroNode(c *ui.Context, st model.Status, rs []route) {
 			if name != node || t.Truncated() {
 				t.Tooltip(node)
 			}
-			switch {
-			case delay.Delay > 0 && !delay.Testing: // what the node's card in 代理 colors
-				env.Num(c, env.TextCaption, env.FmtDelay(delay.Delay, false)).TextColor(k.Muted).SingleLine()
-			case delay.Delay != 0 || delay.Testing:
-				ui.Row(c).Children(func() { env.Delay(c, delay.Delay, delay.Testing) })
+			var tags []heroTag
+			if state, _ := p.conn(st); state == env.ConnOn { // as the exit's address
+				tags = p.exitTags(mainRoute(rs))
 			}
+			if delay.Delay == 0 && !delay.Testing && len(tags) == 0 {
+				return
+			}
+			ui.Row(c).Gap(6).GapY(4).Wrap().AlignItems(ui.Center).Children(func() {
+				switch {
+				case delay.Delay > 0 && !delay.Testing: // what the node's card in 代理 colors
+					env.Num(c, env.TextCaption, env.FmtDelay(delay.Delay, false)).TextColor(k.Muted).SingleLine()
+				case delay.Delay != 0 || delay.Testing:
+					env.Delay(c, delay.Delay, delay.Testing)
+				}
+				drawTags(c, tags)
+			})
 		})
 	})
 }

@@ -552,5 +552,5 @@ func speedHoverSample(px, w float32, up, down []int64) (chartSample, bool) {
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own).
 func (p *Page) Topics() []app.Topic {
-	return []app.Topic{app.TopicStatus, app.TopicTraffic, app.TopicMetrics, app.TopicProxies, app.TopicSubs, app.TopicConns, app.TopicExits, app.TopicSettings, app.TopicCoreDownload, app.TopicStats}
+	return []app.Topic{app.TopicStatus, app.TopicTraffic, app.TopicMetrics, app.TopicProxies, app.TopicSubs, app.TopicConns, app.TopicExits, app.TopicProbe, app.TopicSettings, app.TopicCoreDownload, app.TopicStats}
 }

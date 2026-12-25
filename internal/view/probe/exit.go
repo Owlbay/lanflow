@@ -378,21 +378,8 @@ func (x exit) saw(a model.ExitAddress, source string) (model.SourceFact, bool) {
 
 // ---- 网络类型 ----
 
-func kindText(kind string) string {
-	switch kind {
-	case model.IPKindDatacenter:
-		return i18n.T("机房")
-	case model.IPKindResidential:
-		return i18n.T("住宅")
-	case model.IPKindISP:
-		return i18n.T("运营商网络|类型")
-	case model.IPKindMobile:
-		return i18n.T("移动网络")
-	case model.IPKindConflict:
-		return i18n.T("来源不一致")
-	}
-	return i18n.T("未知")
-}
+// kindText is env.IPKindText.
+func kindText(kind string) string { return env.IPKindText(kind) }
 
 func (x exit) kind(a model.ExitAddress) row {
 	name, what := exitRow(rowKind)
@@ -576,9 +563,6 @@ func riskLinks() []link {
 	return []link{{text: i18n.T("在浏览器中检查 IP 纯净度"), url: ippureURL}}
 }
 
-// riskSources are the sources of scores and marks, in display order.
-var riskSources = []string{model.SourceIPPure, model.SourceIPQuery}
-
 // riskMarks are what f marks its address as.
 func riskMarks(f model.SourceFact) (out []string) {
 	for _, m := range []flag{{"VPN", f.VPN}, {i18n.T("代理|标记"), f.Proxy}, {"Tor", f.Tor}} {
@@ -597,7 +581,7 @@ func (x exit) risk(a model.ExitAddress, alone bool) row {
 	r := row{id: rowRisk, name: name, links: riskLinks()}
 	top, marked, waiting := -1, false, false
 	var parts []string
-	for _, s := range riskSources {
+	for _, s := range ipquality.RiskSources {
 		f, ok := x.fact(s)
 		if !ok {
 			continue
@@ -656,9 +640,9 @@ func (x exit) risk(a model.ExitAddress, alone bool) row {
 		parts = append(parts, i18n.T("其余检测中…"))
 	}
 	switch {
-	case tor || top >= 70:
+	case tor || top >= ipquality.RiskHigh:
 		r.dot = "red"
-	case marked || top >= 35:
+	case marked || top >= ipquality.RiskSome:
 		r.dot = "orange"
 	case top >= 0:
 		r.dot = "green"

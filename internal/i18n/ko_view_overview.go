@@ -78,6 +78,13 @@ func init() {
 			"选择文件…":        "파일 선택…",
 			"剪贴板里没有订阅链接":   "클립보드에 구독 링크가 없습니다",
 
+			// internal/view/overview/herotags.go
+			"IP 质量":                   "IP 품질",
+			"IP 质量 · %s 风险分 %d / 100": "IP 품질 · %s 위험 점수 %d / 100",
+			"优|IP 质量":                 "좋음",
+			"一般|IP 质量":                "보통",
+			"差|IP 质量":                 "나쁨",
+
 			// internal/view/overview/guide.go
 			"下一步":   "다음",
 			"跳过|引导": "건너뛰기",
