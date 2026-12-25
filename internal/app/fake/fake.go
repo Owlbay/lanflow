@@ -65,6 +65,7 @@ type Fake struct {
 	sites              []model.SiteCheck
 	notices            []app.Notice
 	msgs               messages // 消息 (messages.go)
+	retried            []string // RetryNotice
 	helper             bool
 	subsFns            map[int]func(app.Topic)
 	nextFn             int
@@ -765,6 +766,22 @@ func (f *Fake) TakeNotices() []app.Notice {
 	f.notices = nil
 	return n
 }
+
+// RetryNotice records what was retried (Retried).
+func (f *Fake) RetryNotice(ev app.EventID, subject string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.retried = append(f.retried, string(ev)+" "+subject)
+	return nil
+}
+
+// Retried are the notices retried so far, as "event subject".
+func (f *Fake) Retried() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.retried)
+}
+
 func (f *Fake) ConfigDir() string { return "~/Library/Application Support/Lanflow" }
 func (f *Fake) LogDir() string    { return "~/Library/Logs/Lanflow" }
 func (f *Fake) OnChange(fn func(app.Topic)) func() {

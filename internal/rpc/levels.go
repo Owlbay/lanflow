@@ -33,6 +33,7 @@ var methodLevels = map[string]Level{
 	"ConfigDir":              LevelRead,
 	"LogDir":                 LevelRead,
 	"OnChange":               LevelRead, // served as subscribe
+	"RetryNotice":            LevelUI,   // a button of the window's notifications
 
 	// ---- core & switches ----
 	"StartCore":          LevelWrite,

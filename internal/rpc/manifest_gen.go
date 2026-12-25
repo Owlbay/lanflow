@@ -37,6 +37,7 @@ var apiMethods = []Method{
 	{Name: "ConfigDir", Results: []string{"string"}, Level: LevelRead},
 	{Name: "LogDir", Results: []string{"string"}, Level: LevelRead},
 	{Name: "OnChange", Params: []Param{{Name: "fn", Type: "func(Topic)"}}, Results: []string{"func()"}, Level: LevelRead, Doc: "OnChange registers fn, called from any goroutine after state changes. Calls are coalesced; fn must be quick (e.g. schedule Window.Update)."},
+	{Name: "RetryNotice", Params: []Param{{Name: "ev", Type: "EventID"}, {Name: "subject", Type: "string"}}, Error: true, Level: LevelUI, Doc: "RetryNotice does again what the standing notice of ev about subject says failed (重试), for those no other action retries: the system DNS, the coexistence layers, the data bundle. nil when it is over; an error a notice told again is Told."},
 	{Name: "StartCore", Error: true, Level: LevelWrite},
 	{Name: "StopCore", Error: true, Level: LevelWrite, Doc: "also turns the system proxy off if Lanflow set it"},
 	{Name: "RestartCore", Error: true, Level: LevelWrite},
@@ -230,6 +231,7 @@ var apiMethods = []Method{
 }
 
 var apiParamType = map[string]reflect.Type{
+	"EventID":                 reflect.TypeFor[app.EventID](),
 	"Notice":                  reflect.TypeFor[app.Notice](),
 	"Permission":              reflect.TypeFor[app.Permission](),
 	"PermissionOp":            reflect.TypeFor[app.PermissionOp](),
@@ -352,6 +354,8 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 	case "LogDir":
 		r0 := api.LogDir()
 		return []any{r0}, nil
+	case "RetryNotice":
+		return []any{}, api.RetryNotice(args[0].Interface().(app.EventID), args[1].Interface().(string))
 	case "StartCore":
 		return []any{}, api.StartCore()
 	case "StopCore":

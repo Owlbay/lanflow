@@ -52,12 +52,13 @@ import (
 // a Kind, and withdraws an earlier one; ErrorData has Told and Reason. A
 // window of either side would show the other's notices as blank messages.
 //
-// 7: Messages and what the window does with them (ReadMessages and so on);
-// Permissions, RecheckPermissions, RequestPermissions, RunPermissionOp,
-// CancelPermission and OpenPermissionSettings, with Permission, State and Op in
-// ErrorData. The bell shows the first with nothing else, and only through the
-// others does a window get a permission a method lacks, so like 2 it must not
-// stay on a service without them.
+// 7: RetryNotice; Messages and what the window does with them (ReadMessages
+// and so on); Permissions, RecheckPermissions, RequestPermissions,
+// RunPermissionOp, CancelPermission and OpenPermissionSettings, with
+// Permission, State and Op in ErrorData. The buttons of the window's
+// notifications use the first and the bell the second with nothing else, and
+// only through the others does a window get a permission a method lacks, so
+// like 2 it must not stay on a service without them.
 const ProtocolVersion = 7
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).

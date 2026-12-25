@@ -131,6 +131,12 @@ type API interface {
 	// Calls are coalesced; fn must be quick (e.g. schedule Window.Update).
 	OnChange(fn func(Topic)) (off func())
 
+	// RetryNotice does again what the standing notice of ev about subject
+	// says failed (重试), for those no other action retries: the system DNS,
+	// the coexistence layers, the data bundle. nil when it is over; an error
+	// a notice told again is Told.
+	RetryNotice(ev EventID, subject string) error
+
 	// ---- core & switches ----
 	StartCore() error
 	StopCore() error // also turns the system proxy off if Lanflow set it

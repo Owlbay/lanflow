@@ -126,6 +126,11 @@ func (cl *Client) LogDir() (res0 string) {
 	return
 }
 
+func (cl *Client) RetryNotice(ev app.EventID, subject string) (err error) {
+	err = cl.call("RetryNotice", []any{ev, subject})
+	return
+}
+
 func (cl *Client) StartCore() (err error) {
 	err = cl.call("StartCore", nil)
 	return
