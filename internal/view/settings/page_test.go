@@ -1065,7 +1065,7 @@ func TestAppUpdateUpToDate(t *testing.T) {
 // stores the code of the one chosen.
 func TestLanguageMenu(t *testing.T) {
 	shipped := i18n.Languages
-	t.Cleanup(func() { i18n.Languages = shipped })
+	t.Cleanup(func() { i18n.Languages = shipped; i18n.SetLang(i18n.ZH) }) // a choice shows at once
 	i18n.Languages = []string{i18n.ZH, i18n.EN, i18n.JA, i18n.KO}
 	f := fake.NewInstant()
 	e, _ := testEnv(f)
