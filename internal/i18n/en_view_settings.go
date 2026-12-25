@@ -506,8 +506,9 @@ func init() {
 			"阻止绕过 TUN 的流量；个别局域网设备可能无法访问":      "Blocks traffic that bypasses the TUN; a few LAN devices may become unreachable",
 			"默认 www.gstatic.com/generate_204": "Default: www.gstatic.com/generate_204",
 
-			"已在系统设置里关闭": "Turned off in System Settings",
-			"启用快捷键":     "Turn On Shortcuts",
+			"已在系统设置里关闭":            "Turned off in System Settings",
+			"启用快捷键":                "Turn On Shortcuts",
+			"Windows 询问时，允许「专用网络」": "When Windows asks, allow “Private networks”",
 		}
 	})
 }

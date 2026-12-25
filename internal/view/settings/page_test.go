@@ -1184,3 +1184,33 @@ func TestPermissionWithoutSettingsPageHasNoMenu(t *testing.T) {
 		t.Fatalf("授权: %q", tt.Texts())
 	}
 }
+
+// Windows may ask about its firewall once other devices are let in; the row
+// says which network to allow, while the switch is on, on Windows alone.
+func TestAllowLANSaysWindowsFirewall(t *testing.T) {
+	const hint = "Windows 询问时，允许「专用网络」"
+	for _, windows := range []bool{true, false} {
+		f := fake.NewInstant()
+		s := f.Settings()
+		s.AllowLAN = false
+		if err := f.SaveSettings(s); err != nil {
+			t.Fatal(err)
+		}
+		e, _ := testEnv(f)
+		e.Mac, e.Windows = !windows, windows
+		p := New(e)
+		p.tab = tabProxy
+		tt := ui.NewTester(p.View, 1000, 1200)
+		says := func() bool {
+			return slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, hint) })
+		}
+		if says() {
+			t.Fatalf("windows=%v off: %q", windows, tt.Texts())
+		}
+		clickRole(t, tt, ui.RoleSwitch, "允许局域网连接")
+		tt.Frame()
+		if says() != windows {
+			t.Fatalf("windows=%v on: %q", windows, tt.Texts())
+		}
+	}
+}

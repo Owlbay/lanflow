@@ -41,6 +41,9 @@ func (p *Page) proxy(c *ui.Context, s model.Settings, st model.Status) {
 					addr = i18n.T("本机局域网地址")
 				}
 				lanDesc = i18n.Tf("其他设备可通过 %s:%d 使用代理", addr, s.MixedPort)
+				if e.Windows { // whose firewall may ask, and says nothing of the answer
+					lanDesc += "\n" + i18n.T("Windows 询问时，允许「专用网络」")
+				}
 			}
 			p.switchRow(c, i18n.T("允许局域网连接"), lanDesc, s.AllowLAN, func(on bool) { s.AllowLAN = on; p.save(s, "", nil) })
 			noAuth := s.AllowLAN && len(s.Advanced.Authentication) == 0
