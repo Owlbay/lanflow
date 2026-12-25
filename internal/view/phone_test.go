@@ -953,8 +953,8 @@ func TestPhoneToastAboveBar(t *testing.T) {
 			if !ok {
 				t.Fatalf("no notification: %q", tt.Texts())
 			}
-			// The toast ends 6 under its button, and 12 above the bar.
-			if end, top := b.Bounds.Y+b.Bounds.H+6, barTop(t, tt); end < top-12.5 || end > top-11.5 {
+			// The toast ends as far under its button as it is higher, and 12 above the bar.
+			if end, top := b.Bounds.Y+b.Bounds.H+4, barTop(t, tt); end < top-12.5 || end > top-11.5 {
 				t.Errorf("inset %v: the notification ends at %v, the bar starts at %v", inset, end, top)
 			}
 		}

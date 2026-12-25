@@ -25,14 +25,24 @@ func bannerDepth(c *ui.Context) *int {
 // inBanner reports whether what is being built is among a banner's buttons.
 func inBanner(c *ui.Context) bool { return *bannerDepth(c) > 0 }
 
-// Banner draws an inline message; kind is "info", "warn" or "error", and
+// Banner draws an inline message of one text; NoteBanner is as it and has a
+// title.
+func Banner(c *ui.Context, kind, msg string, actions func()) ui.Element {
+	return NoteBanner(c, kind, "", msg, actions)
+}
+
+// NoteBanner draws an inline message, a title and what explains it, which may
+// be all there is; kind is "info", "warn" or "error", and
 // actions, when not nil, builds two buttons at most, the main one last. On a
 // computer and a tablet, and on a phone held sideways, they are at the end of
 // the message's line; on an upright phone they are under it, at its end; with
 // text one and a half times as large or more they go one above another, the
 // main one on top. One that comes and goes while its page stays is built by
-// BannerSlot.
-func Banner(c *ui.Context, kind, msg string, actions func()) ui.Element {
+// NoteBannerSlot.
+func NoteBanner(c *ui.Context, kind, title, detail string, actions func()) ui.Element {
+	if title == "" || detail == "" { // one text is a title of its own, not a strong one
+		title, detail = "", title+detail
+	}
 	tone, level := ToneOf(c, "accent"), "info"
 	switch kind {
 	case "warn":
@@ -55,9 +65,13 @@ func Banner(c *ui.Context, kind, msg string, actions func()) ui.Element {
 	message := func() {
 		size, _ := TextStyle(c, TextBody)
 		// The icon stays with the first line.
-		ui.Box(c).AlignSelf(ui.Start).Margin(max(0, (size*1.4-s.Icon)/2), 0, 0, 0).TextColor(tone.Text).Shrink(0).
+		ui.Box(c).AlignSelf(ui.Start).Margin(max(0, (size*noteTitleLine-s.Icon)/2), 0, 0, 0).TextColor(tone.Text).Shrink(0).
 			Children(func() { ui.Icon(c, LevelSVG(level, s.Icon, true)).Size(s.Icon, s.Icon) })
-		Text(c, TextBody, msg).Grow(1).Shrink(1).MinWidth(0)
+		if title != "" {
+			NoteText(c, NoteWords{Title: title, Detail: detail})
+			return
+		}
+		Text(c, TextBody, detail).Grow(1).Shrink(1).MinWidth(0)
 	}
 	buttons := func() {
 		row := ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.End).Wrap().Shrink(0).MaxWidthPercent(100)
@@ -94,9 +108,9 @@ type BannerPlace struct{ Gap, Top, Side, Bottom float32 }
 
 // bannerSaid is what a slot showed last, which it keeps while it closes.
 type bannerSaid struct {
-	kind, msg string
-	actions   func()
-	place     BannerPlace
+	kind, title, detail string
+	actions             func()
+	place               BannerPlace
 }
 
 // BannerSlot holds the place of a banner that comes and goes. Build it in
@@ -106,10 +120,15 @@ type bannerSaid struct {
 // it only fades. A banner that is there as its page is first built is just
 // there.
 func BannerSlot(c *ui.Context, show bool, place BannerPlace, kind, msg string, actions func()) {
+	NoteBannerSlot(c, show, place, kind, "", msg, actions)
+}
+
+// NoteBannerSlot is a BannerSlot for a NoteBanner.
+func NoteBannerSlot(c *ui.Context, show bool, place BannerPlace, kind, title, detail string, actions func()) {
 	slot := ui.Column(c).Shrink(0)
 	said := ui.Local(slot, "said", func() bannerSaid { return bannerSaid{} })
 	if show {
-		*said = bannerSaid{kind, msg, actions, place}
+		*said = bannerSaid{kind, title, detail, actions, place}
 	}
 	to := float32(0)
 	if show {
@@ -141,6 +160,6 @@ func BannerSlot(c *ui.Context, show bool, place BannerPlace, kind, msg string, a
 			// does not know yet.
 			slot.Height(open * inner.LayoutBounds().H)
 		}
-		inner.Children(func() { Banner(c, said.kind, said.msg, said.actions) })
+		inner.Children(func() { NoteBanner(c, said.kind, said.title, said.detail, said.actions) })
 	})
 }

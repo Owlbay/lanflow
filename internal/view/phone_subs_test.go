@@ -115,7 +115,7 @@ func TestUndoDeleteSubscription(t *testing.T) {
 				click(t, tt, i18n.T("撤销|删除"))
 				pass(tt, 10*time.Second)
 			}, 0, true},
-			"its time over": {func(t *testing.T, _ *Shell, tt *ui.Tester) { pass(tt, 6*time.Second) }, 1, false},
+			"its time over": {func(t *testing.T, _ *Shell, tt *ui.Tester) { pass(tt, 8*time.Second) }, 1, false},
 			"the app quits": {func(t *testing.T, s *Shell, _ *ui.Tester) { s.Close() }, 1, false},
 		} {
 			t.Run(fmt.Sprintf("%s, phone %v", what, phone), func(t *testing.T) {

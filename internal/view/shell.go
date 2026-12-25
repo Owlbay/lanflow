@@ -145,22 +145,15 @@ type Shell struct {
 	nav       env.Nav
 	phoneForm atomic.Bool
 
-	mu      sync.Mutex
-	pending []func()
-	toasts  []env.Note
-	// noteCount counts, by merge key, how many times a notification that
-	// is still showing came (env.Note.Key): the toast reads ×N. UI thread.
-	noteCount map[string]int
-	// toastSwipe is how far a finger moved each toast it drags, by toast
-	// ID (shell_toast.go). UI thread.
-	toastSwipe map[string]float32
-	// undoToasts are the toasts showing that offer 撤销, by ID, and whether
-	// that is over (env.Note.Over). UI thread.
-	undoToasts map[string]func() bool
-	notices    []app.Notice
-	noticeMu   sync.Mutex   // one takeNotices at a time
-	sysNotices []app.Notice // for the system, not shown yet (guarded by mu)
-	sysTelling bool         // a takeNotices is showing them (guarded by mu)
+	mu          sync.Mutex
+	pending     []func()
+	toasts      []env.Note
+	notices     []app.Notice
+	overNotices []app.Notice // withdrawals of what may show (guarded by mu)
+	notes       notes        // what shows of toasts and notices (shell_notes.go); UI thread
+	noticeMu    sync.Mutex   // one takeNotices at a time
+	sysNotices  []app.Notice // for the system, not shown yet (guarded by mu)
+	sysTelling  bool         // a takeNotices is showing them (guarded by mu)
 
 	asked []*confirmReq // confirmations asked from any goroutine, under mu (ask)
 
@@ -225,6 +218,10 @@ type Shell struct {
 	// the page, scrolls holds the pages' scroll states for the large titles.
 	phoneHub bool
 	scrolls  map[env.Page]*ui.ScrollState
+	phoneBar ui.Element // the bar of tabs, valid in the build it is in
+
+	// openMessages opens 消息 (notifications/T06); nil while there is none.
+	openMessages func()
 }
 
 // New builds the shell and all pages over api.
@@ -425,8 +422,8 @@ func (s *Shell) Attach(win *mygo.Window) {
 	// or minimized (app.Service.SetBackground). Nothing draws at all
 	// while the window is out of sight; that is MyGo's doing.
 	s.active.Store(true)
-	win.OnFocus(func() { s.active.Store(true) })
-	win.OnBlur(func() { s.active.Store(false) })
+	win.OnFocus(func() { s.active.Store(true); s.notes.away.set(false) })
+	win.OnBlur(func() { s.active.Store(false); s.notes.away.set(true) })
 	win.OnHide(func() { s.setBackground(true) })
 	win.OnMinimize(func() { s.setBackground(true) })
 	win.OnShow(func() { s.setBackground(false) })
@@ -450,6 +447,9 @@ func (s *Shell) setBackground(hidden bool) {
 	}
 	if hidden && s.env != nil && s.env.Look.Busy() {
 		s.onUI(s.env.Look.Stop) // a phone's window does not say that it is hidden
+	}
+	if s.opts.Mobile {
+		s.notes.away.set(hidden)
 	}
 	wasHidden := s.hidden.Swap(hidden)
 	if b, ok := s.api.(interface{ SetBackground(bool) }); ok {
@@ -868,6 +868,9 @@ func (s *Shell) takeNotices() {
 		s.notices = app.StandingNotices(append(s.notices, ns...))
 	}
 	for _, n := range ns {
+		if n.Resolved {
+			s.overNotices = append(s.overNotices, n)
+		}
 		if n.System && !n.Resolved && !s.opts.Remote { // the service process notifies itself
 			// What needs the user reaches them while the window is hidden
 			// (docs/design.md §9); the toast above still shows when the
@@ -1094,14 +1097,17 @@ func (s *Shell) tabletBack() {
 func (s *Shell) drain(c *ui.Context) {
 	s.runPending()
 	s.mu.Lock()
-	toasts, notices := s.toasts, s.notices
-	s.toasts, s.notices = nil, nil
+	toasts, notices, over := s.toasts, s.notices, s.overNotices
+	s.toasts, s.notices, s.overNotices = nil, nil, nil
 	s.mu.Unlock()
+	for _, n := range over {
+		s.notes.withdraw(n)
+	}
 	for _, n := range notices {
 		s.handleNotice(c, n)
 	}
 	for _, tr := range toasts {
-		s.showToast(c, tr)
+		s.showNote(c, tr, nil)
 	}
 	if !s.recoveryHit {
 		s.recoveryHit = true
@@ -1123,46 +1129,12 @@ func (s *Shell) runPending() {
 	}
 }
 
-// showToast shows n as a toast. A note whose merge key is showing replaces
-// that toast, which then counts the times it came (×2) and starts its time
-// anew, so a repeated message never piles up.
-func (s *Shell) showToast(c *ui.Context, n env.Note) {
-	key := n.MergeKey()
-	if s.noteCount == nil {
-		s.noteCount = map[string]int{}
+// showNote shows n, which tells notice unless that is nil.
+func (s *Shell) showNote(c *ui.Context, n env.Note, notice *app.Notice) {
+	if env.PhoneUI && s.env.Phone && n.Unasked && n.Level == env.News && c.FocusTakesText() {
+		return // not over what is being typed; the messages keep it
 	}
-	s.noteCount[key]++
-	if n.Over != nil {
-		s.noteCount[key] = 1 // 撤销 and deleted again
-		if s.undoToasts == nil {
-			s.undoToasts = map[string]func() bool{}
-		}
-		s.undoToasts[key] = n.Over
-	}
-	tt := ui.Toast{
-		ID: key, Title: n.Title, Timeout: n.Level.Timeout(),
-		Action: n.Action, OnAction: n.OnAction,
-		Data: noteLook{count: s.noteCount[key]},
-		OnClose: func() {
-			delete(s.noteCount, key)
-			delete(s.undoToasts, key)
-			if n.OnClose != nil {
-				n.OnClose()
-			}
-		},
-	}
-	if n.Level != env.Attention || n.Action != "" {
-		tt.Description = n.Detail
-	}
-	switch n.Level {
-	case env.Attention:
-		tt.Type = "error"
-	case env.News:
-		tt.Type = toastInfo
-	default:
-		tt.Type = toastSuccess
-	}
-	c.AddToast(tt)
+	s.notes.add(n, notice)
 }
 
 // handleNotice shows a notice of the service while the window is open.
@@ -1178,31 +1150,15 @@ func (s *Shell) handleNotice(c *ui.Context, n app.Notice) {
 		s.helperNotice(c, n)
 		return
 	}
-	switch {
-	case n.Resolved:
-	case n.Form == app.FormDialog: // content that did not work, which the user just asked for
+	if n.Form == app.FormDialog { // content that did not work, which the user just asked for
 		nn := n
 		s.invalid, s.invalidOpen = &nn, true
-	case n.Level == app.NoticeRecord && n.Count > 1 && n.Form != app.FormPill: // another try in the background failed too
-	case slices.Contains(n.Actions[:], app.ActViewLogs):
-		s.showToast(c, env.Note{Level: env.Attention, Title: n.Title, Detail: n.Detail,
-			Action: n.Label(app.ActViewLogs), OnAction: func() { s.navigate(env.Logs, "") }})
-	case n.Level == app.NoticeAttention || n.Level == app.NoticeFailed || n.Level == app.NoticeRecord && n.Raw != "":
-		s.errorToast(n.Title, noticeText(n))
-	default:
-		s.showToast(c, env.Note{Level: env.News, Title: n.Title, Detail: n.Detail})
+		return
 	}
-}
-
-// noticeText is all there is to read about n behind 「查看详情」.
-func noticeText(n app.Notice) string {
-	switch {
-	case n.Raw == "" || n.Raw == n.Detail:
-		return n.Detail
-	case n.Detail == "":
-		return n.Raw
+	if n.Level == app.NoticeRecord && n.Count > 1 && n.Form != app.FormPill {
+		return // another try in the background failed too
 	}
-	return n.Detail + "\n" + n.Raw
+	s.showNote(c, s.noticeNote(n), &n)
 }
 
 // helperNotice offers the reinstall the helper needs: with TUN on in a dialog,
@@ -1211,13 +1167,11 @@ func (s *Shell) helperNotice(c *ui.Context, n app.Notice) {
 	if !s.api.Status().HelperReinstall {
 		return // done meanwhile
 	}
-	tun := s.api.Settings().TUN
-	reinstall := func() { env.ReinstallHelper(s.env, tun, nil) }
-	if tun {
-		reinstall()
+	if s.api.Settings().TUN {
+		s.noticeAction(n, app.ActReinstall)()
 		return
 	}
-	s.showToast(c, env.Note{Level: env.Attention, Title: n.Title, Detail: n.Detail, Action: i18n.T("重新安装"), OnAction: reinstall})
+	s.showNote(c, s.noticeNote(n), &n)
 }
 
 func firstNonEmpty(a ...string) string {

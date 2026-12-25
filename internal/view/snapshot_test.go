@@ -51,6 +51,7 @@ var snapshots = slices.Concat(
 	probeSnapshots,
 	settingsSnapshots,
 	shellSnapshots,
+	noteSnapshots,
 	moreSnapshots,
 )
 

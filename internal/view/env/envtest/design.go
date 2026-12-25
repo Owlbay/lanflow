@@ -78,7 +78,7 @@ var designWrappers = map[string]string{
 // here. themeColors are those of MyGo's theme.
 var (
 	designInks = []string{"Text", "Muted", "Nav", "AccentText", "OkText", "WarnText", "BadText",
-		"OnAccent", "OnDanger", "OnToast", "MarkText", "Placeholder"}
+		"OnAccent", "OnDanger", "OnTip", "MarkText", "Placeholder"}
 	designPaints = append(colorFields(reflect.TypeFor[env.TokenSet](), designInks...), colorFields(reflect.TypeFor[env.Tone](), "Text")...)
 	themeColors  = colorFields(reflect.TypeFor[ui.Theme]())
 )

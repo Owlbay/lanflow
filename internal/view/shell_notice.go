@@ -1,0 +1,136 @@
+package view
+
+import (
+	"lanflow/internal/app"
+	"lanflow/internal/model"
+	"lanflow/internal/view/env"
+)
+
+// The service's notices (app.Notice) as notifications of the window: how each
+// looks and what its buttons do (specs/notifications §2).
+
+// noticeNote is n as a notification.
+func (s *Shell) noticeNote(n app.Notice) env.Note {
+	note := env.Note{Level: env.LevelOf(n.Level), Title: n.Title, Detail: n.Detail, Raw: n.Raw, Count: n.Count, Key: n.Key, Unasked: true}
+	if n.Level == app.NoticeRecord && n.Form != app.FormPill {
+		// Only the messages are to have it (notifications/T04).
+		note.Level = env.News
+		if n.Raw != "" {
+			note.Level = env.Attention
+		}
+	}
+	if second, do := n.Actions[0], s.noticeAction(n, n.Actions[0]); n.Actions[1] != app.NoAction && do != nil {
+		note.Second, note.OnSecond = n.Label(second), do
+	}
+	last := n.Actions[1]
+	if last == app.NoAction {
+		last = n.Actions[0]
+	}
+	if last == app.ActDetails {
+		note.Action = n.Label(last)
+	} else if do := s.noticeAction(n, last); do != nil {
+		note.Action, note.OnAction = n.Label(last), do
+	}
+	return note
+}
+
+// noticeAction is what the button a of n does; nil for one that shows its
+// details, and for one whose card is still to come (events.go, waits).
+func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
+	run := func(job func() error) func() {
+		return func() { s.env.Run(job, "") } // a notice says how it goes on
+	}
+	api := s.api
+	switch a {
+	case app.ActOpen:
+		return func() { s.openPlace(n.Place) }
+	case app.ActRetry:
+		switch n.Event {
+		case app.EvTUNFailed:
+			return func() { env.SetTUN(s.env, true, nil) }
+		case app.EvProxyBypass:
+			return run(func() error { return api.SetSystemProxy(true) })
+		case app.EvDNSNotSet, app.EvDNSNotRestored, app.EvApplyLayer, app.EvSyncDataFailed:
+			return run(func() error { return api.RetryNotice(n.Event, n.Subject) })
+		case app.EvSubFailed, app.EvSubStale:
+			return run(api.UpdateAllSubscriptions)
+		case app.EvWiFiFailed:
+			return run(func() error { return api.UseSubscription(n.Subject) })
+		case app.EvBackupFailed, app.EvBackupStale:
+			return run(api.BackupNow)
+		case app.EvCoreNotUpdated:
+			return run(func() error { return updateCore(api) })
+		}
+	case app.ActViewLogs:
+		return func() { s.navigate(env.Logs, "") }
+	case app.ActStartCore, app.ActReconnect:
+		return run(api.StartCore)
+	case app.ActProxyOff:
+		return run(func() error { return api.SetSystemProxy(false) })
+	case app.ActProxyOn:
+		return run(func() error { return api.SetSystemProxy(true) })
+	case app.ActTUNOff:
+		return func() { env.SetTUN(s.env, false, nil) }
+	case app.ActReinstall:
+		return func() { env.ReinstallHelper(s.env, api.Settings().TUN, nil) }
+	case app.ActTailscale:
+		return func() {
+			if b := api.Status().Tailscale.Builtin; b.State == model.TSStateNeedsLogin && b.LoginURL != "" {
+				s.openExternal(b.LoginURL)
+				return
+			}
+			s.openPlace(app.PlaceTUN)
+		}
+	case app.ActDecryptOn:
+		return run(func() error { return api.SetCapture(true) })
+	case app.ActReveal:
+		return func() { env.RevealInFolder(n.Subject) }
+	}
+	return nil
+}
+
+// updateCore installs the newest core and switches to it.
+func updateCore(api app.API) error {
+	info, err := api.CheckCoreUpdate()
+	if err != nil {
+		return err
+	}
+	if info.Available {
+		if err := api.InstallCore(info.Channel, info.Latest); err != nil {
+			return err
+		}
+	} else if !info.Installed {
+		return nil // it is in use
+	}
+	return api.UseCore(info.Latest)
+}
+
+// openPlace opens what p names. UI thread.
+func (s *Shell) openPlace(p app.NoticePlace) {
+	switch p {
+	case app.PlaceOverview:
+		s.navigate(env.Overview, "")
+	case app.PlaceLogs:
+		s.navigate(env.Logs, "")
+	case app.PlaceProxies:
+		s.navigate(env.Proxies, "")
+	case app.PlaceSubs:
+		s.navigate(env.Subs, "")
+	case app.PlaceCapture:
+		s.navigate(env.Capture, "")
+	case app.PlaceSync:
+		s.navigate(env.Settings, "sync")
+	case app.PlaceTUN:
+		s.navigate(env.Settings, "tun")
+	case app.PlaceCores:
+		s.navigate(env.Settings, "kernel")
+	case app.PlaceAppUpdate:
+		s.showUpdateNotes()
+	case app.PlaceFeedback:
+		s.crashNotice()
+	case app.PlaceRecovery:
+		s.recovery = !s.opts.Mobile
+	case app.PlaceDataFolder:
+		env.RevealInFolder(s.api.ConfigDir())
+	}
+}

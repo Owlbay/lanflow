@@ -375,6 +375,7 @@ func (s *Shell) phoneBottomBar(c *ui.Context) {
 	k := env.Tokens(c)
 	_, right, bottom, left := c.SafeArea()
 	bar := ui.Row(c.Key("phone:tabs")).Background(k.Card).AlignItems(ui.Center).Role(ui.RoleTabList).Label(i18n.T("页面"))
+	s.phoneBar = bar
 	if env.Material() {
 		// Its ground covers the screen's edges, on its side too, its tabs do not.
 		env.Elevate(c, bar, env.ElevCard).Shrink(0).Padding(8, 8+right, 8+bottom, 8+left).Margin(0, -right, -bottom, -left)

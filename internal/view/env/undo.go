@@ -33,10 +33,11 @@ type undoing struct {
 	committing bool
 }
 
-// Undoable shows u's notification and commits it once that is gone: its 6
-// seconds over, closed by the user or pushed out by newer ones. The page
-// leaves out what Undoing names. A Key that is on its way already is not
-// deleted again. Call it on the UI thread.
+// Undoable shows u's notification and commits it once that is gone: its 8
+// seconds over, which each further deletion starts anew for all, or closed by
+// the user. Other notifications do not push it out. The page leaves out what
+// Undoing names. A Key that is on its way already is not deleted again. Call
+// it on the UI thread.
 //
 // Without a shell (Notify nil) nothing goes until FlushUndo.
 func (e *Env) Undoable(u Undo) {

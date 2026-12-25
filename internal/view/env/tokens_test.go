@@ -138,7 +138,7 @@ func tokenContrast(t *testing.T, dark, high bool) {
 	check("OnAccent on Accent+FillHover", k.OnAccent, k.FillHover.Over(k.Accent))
 	check("OnDanger on BadFill", k.OnDanger, k.BadFill)
 	check("OnDanger on BadFill+FillHover", k.OnDanger, k.FillHover.Over(k.BadFill))
-	check("OnToast on Toast", k.OnToast, k.Toast)
+	check("OnTip on Tip", k.OnTip, k.Tip)
 	check("Placeholder on Card", k.Placeholder, k.Card)
 	check("Placeholder on Track", k.Placeholder, k.Track)
 
@@ -196,7 +196,7 @@ func tokenContrast(t *testing.T, dark, high bool) {
 	check("theme AccentText on Accent", th.AccentText, th.Accent)
 	check("theme AccentText on AccentHover", th.AccentText, th.AccentHover)
 	check("theme InverseText on Inverse", th.InverseText, th.Inverse)
-	if th.Focus != k.Focus || th.AccentText != k.OnAccent || th.InverseText != k.OnToast {
+	if th.Focus != k.Focus || th.AccentText != k.OnAccent || th.InverseText != k.OnTip {
 		t.Errorf("the theme's Focus %v, AccentText %v and InverseText %v are not the tokens'", th.Focus, th.AccentText, th.InverseText)
 	}
 }

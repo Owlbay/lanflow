@@ -65,7 +65,7 @@ func themeFor(p *palette, dark bool, prefs ui.Preferences) *ui.Theme {
 	t.SurfacePressed = k.Hover.Over(t.SurfaceHover)
 	t.Text, t.TextMuted = k.Text, k.Muted
 	t.Success, t.Warning, t.Danger = k.Ok, k.Warn, k.Bad
-	t.Inverse, t.InverseText = k.Toast, k.OnToast
+	t.Inverse, t.InverseText = k.Tip, k.OnTip
 	t.Radius = 10
 	prefs.Accent = ui.Color{} // or the system's accent would replace the tokens'
 	prefs.TextScale = textScale(prefs)
@@ -104,8 +104,8 @@ type TokenSet struct {
 	Scrim    ui.Color // behind dialogs and sheets; translucent
 	Off      ui.Color // a switch that is off, a hollow dot
 	Thumb    ui.Color // the segmented control's slider
-	Toast    ui.Color // the toast
-	OnToast  ui.Color // text on it
+	Tip      ui.Color // what a computer's pointer is told, as it rests on something
+	OnTip    ui.Color // text on it
 
 	// What floats over the content: menus, dialogs, sheets, pickers
 	// (specs/notifications §5.1, specs/dialogs §3.1). In the dark it is a step
@@ -120,6 +120,7 @@ type TokenSet struct {
 	BannerTrack   ui.Color // a button on a banner's *Soft ground; translucent in the dark
 	FloatLine     ui.Color // a frame around a box in what floats (Edge)
 	FloatSelected ui.Color // the chosen item of a list in what floats
+	FloatBehind   ui.Color // the edge of the toast cards under the one that shows
 
 	Placeholder ui.Color // what an empty field says
 	FillHover   ui.Color // laid over Accent and BadFill where the pointer is; translucent
@@ -236,8 +237,8 @@ var lightBase = TokenSet{
 	Scrim:    ui.RGBA(20, 20, 28, 0.32),
 	Off:      ui.Hex("#D3D3DA"),
 	Thumb:    ui.Hex("#FFFFFF"),
-	Toast:    ui.Hex("#232327"),
-	OnToast:  ui.Hex("#FFFFFF"),
+	Tip:      ui.Hex("#232327"),
+	OnTip:    ui.Hex("#FFFFFF"),
 
 	Float:         ui.Hex("#FFFFFF"),
 	FloatSunk:     ui.Hex("#F2F2F4"),
@@ -249,6 +250,7 @@ var lightBase = TokenSet{
 	BannerTrack:   ui.Hex("#FFFFFF"),
 	FloatLine:     ui.Hex("#E3E3E7"),
 	FloatSelected: ui.Hex("#E4E4E9"),
+	FloatBehind:   ui.Hex("#F7F7F9"),
 
 	Placeholder: ui.Hex("#66666E"),
 	FillHover:   ui.RGBA(0, 0, 0, 0.10),
@@ -300,8 +302,8 @@ var darkBase = TokenSet{
 	Scrim:    ui.RGBA(0, 0, 0, 0.55),
 	Off:      ui.Hex("#45454C"),
 	Thumb:    ui.Hex("#46464D"),
-	Toast:    ui.Hex("#3A3A40"),
-	OnToast:  ui.Hex("#FFFFFF"),
+	Tip:      ui.Hex("#3A3A40"),
+	OnTip:    ui.Hex("#FFFFFF"),
 
 	Float:         ui.Hex("#2A2A2E"),
 	FloatSunk:     ui.Hex("#1D1D20"),
@@ -313,6 +315,7 @@ var darkBase = TokenSet{
 	BannerTrack:   ui.RGBA(255, 255, 255, 0.13),
 	FloatLine:     ui.Hex("#3E3E44"),
 	FloatSelected: ui.Hex("#414148"),
+	FloatBehind:   ui.Hex("#232326"),
 
 	Placeholder: ui.Hex("#A0A0A9"),
 	FillHover:   ui.RGBA(0, 0, 0, 0.10),
@@ -597,7 +600,10 @@ type SizeSet struct {
 	LevelIcon    float32 // the icon on it
 	DialogPad    float32 // around what a dialog holds, but for its top
 	DialogPadTop float32
-	NoteWidth    float32 // a toast card; at most this on a phone
+	NoteWidth    float32 // a toast card; at most this on a phone held sideways
+	NotePill     float32 // height of a toast in one line
+	NoteClose    float32 // how large a toast's × looks; it is touched as Control
+	NoteBottom   float32 // under the toasts; over a phone's bar
 	PanelWidth   float32 // the messages' panel; 0 on a phone, where it is a page
 }
 
@@ -608,7 +614,7 @@ var formSizes = [3]SizeSet{
 		CardGap: 14, CardPad: 16, CardPadWide: 20, PagePad: 24,
 		TableRow: 44, SubRow: 74, SettingRow: 50, LogRow: 28,
 		Icon: 16, IconInline: 14,
-		NotePad: 14, LevelTile: 28, LevelIcon: 14, DialogPad: 22, DialogPadTop: 22, NoteWidth: 380, PanelWidth: 400,
+		NotePad: 14, LevelTile: 28, LevelIcon: 14, DialogPad: 22, DialogPadTop: 22, NoteWidth: 380, NotePill: 40, NoteClose: 28, NoteBottom: 20, PanelWidth: 400,
 	},
 	FormTablet: {
 		Control: 44, ButtonPad: 20, CardRadius: 24, NodeRadius: 20, MenuRadius: 18, MenuItem: 44,
@@ -616,7 +622,7 @@ var formSizes = [3]SizeSet{
 		CardGap: 14, CardPad: 20, CardPadWide: 20, PagePad: 24,
 		TableRow: 54, SubRow: 84, SettingRow: 60, LogRow: 36,
 		Icon: 20, IconInline: 20,
-		NotePad: 16, LevelTile: 32, LevelIcon: 16, DialogPad: 20, DialogPadTop: 24, NoteWidth: 440, PanelWidth: 440,
+		NotePad: 16, LevelTile: 32, LevelIcon: 16, DialogPad: 20, DialogPadTop: 24, NoteWidth: 440, NotePill: 52, NoteClose: 32, NoteBottom: 24, PanelWidth: 440,
 	},
 	FormPhone: {
 		Control: 44, ButtonPad: 20, CardRadius: 24, NodeRadius: 20, MenuRadius: 18, MenuItem: 44,
@@ -624,7 +630,7 @@ var formSizes = [3]SizeSet{
 		CardGap: 12, CardPad: 16, CardPadWide: 20, PagePad: 16,
 		TableRow: 68, SubRow: 68, SettingRow: 60, LogRow: 0,
 		Icon: 20, IconInline: 20,
-		NotePad: 16, LevelTile: 32, LevelIcon: 16, DialogPad: 20, DialogPadTop: 24, NoteWidth: 440,
+		NotePad: 16, LevelTile: 32, LevelIcon: 16, DialogPad: 20, DialogPadTop: 24, NoteWidth: 440, NotePill: 52, NoteClose: 32, NoteBottom: 12,
 	},
 }
 
@@ -665,10 +671,6 @@ const (
 	// The tray's panel.
 	FadeMaterial = 0.74 // a card over the window's material
 	FadeLocated  = 0.18 // Accent under the node in use, once shown
-
-	// OnToast under a toast's buttons.
-	FadeToastHover = 0.14
-	FadeToastPress = 0.24
 
 	// The speed curves.
 	FadeArea = 0.12 // under a curve

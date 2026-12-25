@@ -133,9 +133,10 @@ func (s *Shell) ServiceConnection(up bool) {
 		s.post(func() {
 			s.recovery, s.recoveryHit = false, false
 			s.invalid, s.invalidOpen = nil, false
+			s.notes.serviceGone()
 		})
 		s.mu.Lock()
-		s.notices = nil
+		s.notices, s.overNotices = nil, nil
 		s.mu.Unlock()
 		s.toast(env.Note{Level: env.News, Title: i18n.T("已重新连接 Lanflow 后台服务")})
 		return

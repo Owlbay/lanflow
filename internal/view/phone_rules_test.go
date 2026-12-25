@@ -124,7 +124,7 @@ func TestUndoDeleteRule(t *testing.T) {
 		t.Run(fmt.Sprintf("its time over, phone %v", phone), func(t *testing.T) {
 			api, _, tt, custom := open(t)
 			deleteRule(t, tt, "b.com")
-			pass(tt, 6*time.Second)
+			pass(tt, 8*time.Second)
 			tt.Frame()
 			if !slices.Equal(api.log, []string{"delete " + custom[1].ID}) || tt.HasText("b.com") {
 				t.Fatalf("%q: %q", api.log, tt.Texts())

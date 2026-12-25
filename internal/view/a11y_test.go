@@ -132,6 +132,10 @@ func holds(a, b ui.Rect) bool {
 	return b.X >= a.X-slack && b.Y >= a.Y-slack && b.X+b.W <= a.X+a.W+slack && b.Y+b.H <= a.Y+a.H+slack
 }
 
+// inNote reports whether e is a text of a notification a finger can swipe, not
+// of its buttons: it is cut after two lines, and 「查看详情」 has all of it.
+func inNote(e *laidOut) bool { return e.control != nil && e.control.role == ui.RoleGroup }
+
 // overflows says what of the texts and controls of a page is wider than the
 // room it has and does not scroll into view, and which control's label does
 // not show whole.
@@ -142,7 +146,7 @@ func overflows(page []*laidOut) (out []string) {
 		case e.text == "" && !e.tap:
 		case !e.scrolls && (e.box.X < e.from-slack || e.box.X+e.box.W > e.to+slack):
 			out = append(out, fmt.Sprintf("%v shows from %.0f to %.0f only", e, e.from, e.to))
-		case e.text != "" && e.control != nil && e.cut:
+		case e.text != "" && e.control != nil && e.cut && !inNote(e):
 			out = append(out, fmt.Sprintf("%v, in %v, is cut short", e, e.control))
 		case e.text != "" && e.control != nil && e.control.role != ui.RoleDialog && !holds(e.control.box, e.box):
 			out = append(out, fmt.Sprintf("%v is outside of %v", e, e.control))

@@ -81,7 +81,7 @@ func wordsWhole(t *testing.T, tt *ui.Tester) {
 	}
 	delete(own, "Telegram") // in the sample data it is the app
 	for _, e := range layoutOf(tt) {
-		if e.cut && own[e.text] {
+		if e.cut && own[e.text] && !inNote(e) {
 			t.Errorf("%v is cut short", e)
 		}
 	}

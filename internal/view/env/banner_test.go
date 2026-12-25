@@ -1,6 +1,7 @@
 package env_test
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -74,6 +75,87 @@ func TestBannerButtons(t *testing.T) {
 			got, want := ui.Color{R: px.R, G: px.G, B: px.B, A: px.A}, k.BannerTrack.Over(k.WarnSoft)
 			if abs(int(got.R)-int(want.R)) > 1 || abs(int(got.G)-int(want.G)) > 1 || abs(int(got.B)-int(want.B)) > 1 {
 				t.Errorf("%s dark=%v: a banner's button is %v, want %v", tc.name, dark, got, want)
+			}
+		}
+	}
+}
+
+// TestNoteBanner: a banner of a title and what explains it has them one under
+// the other, the title the heavier, beside the icon and clear of the buttons,
+// whatever the window and the text's size; of one text alone it is as Banner
+// draws it.
+func TestNoteBanner(t *testing.T) {
+	const title, detail = "TUN 模式未开启", "Lanflow 更新后，TUN 模式要用新版组件。需要管理员密码。"
+	for _, tc := range []struct {
+		name  string
+		form  env.Form
+		w, h  int
+		scale float32
+		below bool // the buttons are under the texts
+	}{
+		{"desktop", env.FormDesktop, 1000, 600, 1, false},
+		{"tablet", env.FormTablet, 1000, 600, 1, false},
+		{"phone", env.FormPhone, 360, 800, 1, true},
+		{"phone sideways", env.FormPhone, 800, 390, 1, false},
+		{"desktop, large text", env.FormDesktop, 800, 600, 2, true},
+		{"tablet, large text", env.FormTablet, 800, 600, 2, true},
+		{"phone, large text", env.FormPhone, 360, 800, 2, true},
+	} {
+		for _, dark := range []bool{false, true} {
+			var k env.TokenSet
+			draw := func(title, detail string) *ui.Tester {
+				tt := frame(tc.form, dark, ui.Preferences{TextScale: tc.scale, ReduceMotion: true}, func(c *ui.Context) {
+					k = *env.Tokens(c)
+					ui.Column(c).Fill().Padding(10).Children(func() {
+						env.NoteBannerSlot(c, true, env.BannerPlace{}, "warn", title, detail, func() {
+							env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: "重新安装"})
+						})
+					})
+				})
+				tt.SetSize(tc.w, tc.h)
+				tt.Frame()
+				tt.Advance(time.Second)
+				return tt
+			}
+			tt := draw(title, detail)
+			a, ok1 := tt.Find(title)
+			b, ok2 := tt.Find(detail)
+			btn, ok3 := tt.AccessByRole(ui.RoleButton, "重新安装")
+			if !ok1 || !ok2 || !ok3 {
+				t.Fatalf("%s: %q", tc.name, tt.Texts())
+			}
+			if a.X != b.X || b.Y < a.Y+a.H+1 || b.Y > a.Y+a.H+3 {
+				t.Errorf("%s: the title is at %v, what explains it at %v", tc.name, a, b)
+			}
+			if right := float32(tc.w) - 10; b.X+b.W > right || b.X < 30 || btn.Bounds.X+btn.Bounds.W > right {
+				t.Errorf("%s: out of the banner: %v, %v", tc.name, b, btn.Bounds)
+			}
+			if below := btn.Bounds.Y >= b.Y+b.H; below != tc.below || !below && btn.Bounds.X < b.X+b.W {
+				t.Errorf("%s: the button is at %v, the texts end at %v", tc.name, btn.Bounds, b)
+			}
+			for what, ink := range map[string]ui.Color{"title": k.Text, "explanation": k.Muted} {
+				if r := contrastOf(ink, k.WarnSoft); r < 4.5 {
+					t.Errorf("%s dark=%v: the %s has a contrast of %.2f", tc.name, dark, what, r)
+				}
+			}
+
+			// One text, wherever it is given, looks as it did.
+			one := draw("", detail).Image()
+			if other := draw(detail, "").Image(); !bytes.Equal(one.Pix, other.Pix) {
+				t.Errorf("%s: a title alone looks other than one text", tc.name)
+			}
+			tt = frame(tc.form, dark, ui.Preferences{TextScale: tc.scale, ReduceMotion: true}, func(c *ui.Context) {
+				ui.Column(c).Fill().Padding(10).Children(func() {
+					env.Banner(c, "warn", detail, func() {
+						env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: "重新安装"})
+					})
+				})
+			})
+			tt.SetSize(tc.w, tc.h)
+			tt.Frame()
+			tt.Advance(time.Second)
+			if !bytes.Equal(one.Pix, tt.Image().Pix) {
+				t.Errorf("%s: one text in a slot looks other than Banner", tc.name)
 			}
 		}
 	}

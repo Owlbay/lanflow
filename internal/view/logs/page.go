@@ -309,6 +309,7 @@ func (p *Page) View(c *ui.Context) {
 			}
 			b := env.Button(c, env.Btn{Kind: env.Secondary, Icon: "down", Label: label,
 				OnClick: func() { p.list.ScrollToEnd() }})
+			env.KeepClear(c, b)
 			env.Elevate(c, b, env.ElevPopup).Attach(ui.AnchorBottom, ui.AnchorBottom).Bottom(room + below + 14)
 		})
 	})

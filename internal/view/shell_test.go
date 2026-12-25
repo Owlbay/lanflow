@@ -416,13 +416,17 @@ func TestSystemNoticeNotifies(t *testing.T) {
 	var titles []string
 	s.notify = func(title, body string, onClick func()) { titles = append(titles, title) }
 	api.PushNotice(app.NewNotice(app.EvConnDown, "连接已中断", "内核意外退出，重新启动失败。"))
+	tt.Frame()
+	if !tt.HasText("连接已中断") {
+		t.Fatalf("no toast: %q", tt.Texts())
+	}
 	api.PushNotice(app.NewNotice(app.EvConnRecovered, "连接中断过，已自动恢复", ""))
 	tt.Frame()
 	if len(titles) != 1 || titles[0] != "连接已中断" {
 		t.Fatalf("notifications = %q", titles)
 	}
-	if !tt.HasText("连接已中断") || !tt.HasText("连接中断过，已自动恢复") {
-		t.Fatalf("toasts missing: %q", tt.Texts())
+	if tt.HasText("连接已中断") || !tt.HasText("连接中断过，已自动恢复") { // which has its place
+		t.Fatalf("toasts: %q", tt.Texts())
 	}
 }
 

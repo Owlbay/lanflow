@@ -81,7 +81,7 @@ func Button(c *ui.Context, b Btn) ui.Element {
 			face = k.BannerTrack
 		case inSunk(c):
 			face = k.SunkTrack
-		case b.OnCard && inDialog(c):
+		case b.OnCard && (inDialog(c) || inNote(c)):
 			face = k.FloatTrack
 		case b.OnCard:
 			face = k.Track
@@ -117,7 +117,7 @@ func Button(c *ui.Context, b Btn) ui.Element {
 		if TextScale(c) > 1 {
 			el.MaxWidthPercent(100) // the label wraps
 		}
-		if inBanner(c) && stacks(c) {
+		if (inBanner(c) || inNote(c)) && stacks(c) {
 			el.MinHeight(stackedHeight)
 		}
 	}
