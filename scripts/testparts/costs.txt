@@ -15,34 +15,37 @@
 
 308 lanflow/internal/view
 147 lanflow/internal/view TestLongNodeNames
+76 lanflow/internal/view TestTranslatedUIHasNoChinese
 65 lanflow/internal/view TestPhoneStatsReadingTwoLines
+55 lanflow/internal/view TestPhoneAggregateTouchTargets
 49 lanflow/internal/view TestAccentLeavesNothingBehind
+45 lanflow/internal/view TestChainWholeOnPhone
 41 lanflow/internal/view TestPhoneStatsReadingInTitle
+35 lanflow/internal/view TestAggregateRowsWhole
 33 lanflow/internal/view TestShellNamesWhole
+32 lanflow/internal/view TestTabletWordsWhole
 28 lanflow/internal/view TestTabletForms
 27 lanflow/internal/view TestPhoneSnapshotSteps
 26 lanflow/internal/view TestPhoneJumpTitle
-25 lanflow/internal/view TestPhoneAggregateTouchTargets
 25 lanflow/internal/view TestProbeTurnOnKeepsFocus
 25 lanflow/internal/view TestLookChosenIn
 23 lanflow/internal/view TestTabletHidesDesktopOnly
 22 lanflow/internal/view TestLookStartsWhereChosen
-21 lanflow/internal/view TestEnglishUIHasNoChinese
 21 lanflow/internal/view TestTouchTargets
 20 lanflow/internal/view TestPhoneToastSwipeAway
 20 lanflow/internal/view TestLookCircle
 19 lanflow/internal/view TestPhoneTouchTargetsProbe
 18 lanflow/internal/view TestLookWhileSaving
 17 lanflow/internal/view TestAllPagesHighContrast
+17 lanflow/internal/view TestCaptureWhole
 16 lanflow/internal/view TestPhoneSettingsSections
-15 lanflow/internal/view TestChainWholeOnPhone
 15 lanflow/internal/view TestPhoneAggregateValues
-15 lanflow/internal/view TestAggregateRowsWhole
 14 lanflow/internal/view TestPhoneCardFits
 13 lanflow/internal/view TestPaletteTapWhileComposing
 12 lanflow/internal/view TestLookInterrupted
 11 lanflow/internal/view TestTabletBack
 11 lanflow/internal/view TestPaletteTapWithKeyboard
+11 lanflow/internal/view TestPhoneHomeTouchTargets
 10 lanflow/internal/view TestWidePageTops
 10 lanflow/internal/view TestFieldsLinesFocus
 9 lanflow/internal/view TestPhoneBarCoversNothing
@@ -61,7 +64,6 @@
 6 lanflow/internal/view TestMobileExports
 6 lanflow/internal/view TestTabletMenusAreNotDesktop
 6 lanflow/internal/view TestPhoneProbeReport
-6 lanflow/internal/view TestEnglishCaptureWhole
 6 lanflow/internal/view TestTableHeadLine
 5 lanflow/internal/view TestTabletWebDAVTestsWhatWasTyped
 5 lanflow/internal/view TestPhoneStatsClearBesideToday
@@ -91,6 +93,7 @@
 9 lanflow/internal/view/overview TestFingersOnMap
 9 lanflow/internal/view/overview TestWheelZoomsInWindow
 8 lanflow/internal/view/overview TestCurveGoesFlat
+8 lanflow/internal/view/overview TestNothingCutOff
 6 lanflow/internal/view/overview TestDotsPauseWithInactiveWindow
 6 lanflow/internal/view/overview TestWelcomeWhileImporting
 6 lanflow/internal/view/overview TestExitRows
@@ -145,6 +148,7 @@
 50 lanflow/internal/view/env
 16 lanflow/internal/view/env TestMenuMore
 15 lanflow/internal/view/env TestSheetDrag
+7 lanflow/internal/view/env TestSegmentScrolledTaps
 6 lanflow/internal/view/env TestSubmitMovesUnderPointer
 6 lanflow/internal/view/env TestDialogPlaces
 5 lanflow/internal/view/env TestDialogTapWithKeyboard

@@ -156,6 +156,7 @@ func init() {
 			"可视化":                "Visual",
 			"预览方式":               "Preview as",
 			"节点|计数":              "Nodes",
+			"代理组|计数":             "Proxy Groups",
 			"导入 Lanflow":         "Save",
 			"保存到 Lanflow":        "Save",
 			"订阅流量：已用 %s / %s GB": "Subscription traffic: %s / %s GB used",

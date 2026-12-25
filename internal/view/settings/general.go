@@ -220,8 +220,11 @@ func (p *Page) lookRows(c *ui.Context, s model.Settings) {
 	if key := env.ByKey(seg); picked >= 0 {
 		p.e.ChangeLook(c, env.LookFrom{On: seg.Bounds(), Key: key}, appVals[picked])
 	}
-	langOpts := []string{i18n.Autonym(i18n.ZH), i18n.Autonym(i18n.EN)}
-	langVals := []string{"zh", "en"}
+	langVals := i18n.Languages
+	langOpts := make([]string, len(langVals))
+	for i, lang := range langVals {
+		langOpts[i] = i18n.Autonym(lang)
+	}
 	p.menuRow(c, i18n.T("语言"), "", mapName(s.Language, langVals, langOpts), langOpts, func(v string) {
 		s.Language = mapValue(v, langOpts, langVals)
 		p.save(s, "", nil)

@@ -149,14 +149,14 @@ var aggRelayRegions = []struct{ name, relay string }{
 func AggRelayPresets(lang string) []model.AggregateRelay {
 	var out []model.AggregateRelay
 	for _, r := range aggRelayRegions {
-		out = append(out, model.AggregateRelay{Name: "🔗 " + i18n.In(lang, aggNames[r.name]), Relay: r.relay})
+		out = append(out, model.AggregateRelay{Name: "🔗 " + i18n.In(storedLang(lang), aggNames[r.name]), Relay: r.relay})
 	}
 	return out
 }
 
 // AggRelayName is the name a relay group of the user's own starts with in
 // a spec of the language lang.
-func AggRelayName(lang string) string { return "🔗 " + i18n.In(lang, aggNames["relay"]) }
+func AggRelayName(lang string) string { return "🔗 " + i18n.In(storedLang(lang), aggNames["relay"]) }
 
 // aggReservedKeys are the top-level keys the generator writes; Base
 // cannot set them.
@@ -200,13 +200,16 @@ func SettleAggregateLang(spec model.AggregateSpec, stored *model.AggregateSpec) 
 	return spec
 }
 
-// storedLang is lang as a spec stores it: Chinese is "", as in the specs
-// from before Lang.
+// storedLang is lang as a spec stores it, which is what names are
+// generated in: Chinese is "", as in the specs from before Lang, and the
+// other languages are English. Devices sync specs, and versions that know
+// only these two would turn another one into Chinese, each overwriting the
+// other's names.
 func storedLang(lang string) string {
-	if i18n.Normalize(lang) == i18n.EN {
-		return i18n.EN
+	if i18n.Normalize(lang) == i18n.ZH {
+		return ""
 	}
-	return ""
+	return i18n.EN
 }
 
 // UpgradeAggregateSpec returns spec in the current version: a version 1
@@ -289,7 +292,7 @@ func AggGroupName(g model.AggregateGroup, lang string) string {
 		return g.Name
 	}
 	if m := AggModule(g.ID); m != nil {
-		return m.Name(lang)
+		return m.Name(storedLang(lang))
 	}
 	return g.ID
 }

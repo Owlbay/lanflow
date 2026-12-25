@@ -3,6 +3,7 @@ package view
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,15 +30,34 @@ func hasCJK(s string) bool {
 	return false
 }
 
-// englishChecker fails the test for any rendered text that still holds
-// Chinese once the fake's data (names, places) is removed.
-type englishChecker struct {
+// chineseChecker fails the test for any rendered text that still holds
+// Chinese once the fake's data (names, places) is removed. In Japanese, Han
+// and punctuation of its texts are none (japaneseHan).
+type chineseChecker struct {
 	t    *testing.T
+	lang string
 	data []string
 	seen map[string]bool
 }
 
-func (c *englishChecker) text(where, s string) {
+// newChineseChecker checks a window in lang. data is let through, and so are the
+// languages' names for themselves, as the language selector has them.
+func newChineseChecker(t *testing.T, lang string, data ...string) *chineseChecker {
+	for _, l := range i18n.Languages {
+		data = append(data, i18n.Autonym(l))
+	}
+	return &chineseChecker{t: t, lang: lang, data: data, seen: map[string]bool{}}
+}
+
+func (c *chineseChecker) chinese(s string) bool {
+	if c.lang != i18n.JA {
+		return hasCJK(s)
+	}
+	own := japaneseHan(c.t)
+	return slices.ContainsFunc(han.FindAllString(s, -1), func(h string) bool { return !own[h] })
+}
+
+func (c *chineseChecker) text(where, s string) {
 	c.t.Helper()
 	clean := s
 	for _, d := range c.data {
@@ -45,13 +65,13 @@ func (c *englishChecker) text(where, s string) {
 			clean = strings.ReplaceAll(clean, d, "")
 		}
 	}
-	if hasCJK(clean) && !c.seen[s] {
+	if c.chinese(clean) && !c.seen[s] {
 		c.seen[s] = true
-		c.t.Errorf("%s: Chinese in English UI: %q", where, s)
+		c.t.Errorf("%s: Chinese in %s: %q", where, c.lang, s)
 	}
 }
 
-func (c *englishChecker) frame(where string, tt *ui.Tester) {
+func (c *chineseChecker) frame(where string, tt *ui.Tester) {
 	c.t.Helper()
 	tt.Frame()
 	for _, s := range tt.Texts() {
@@ -59,7 +79,7 @@ func (c *englishChecker) frame(where string, tt *ui.Tester) {
 	}
 }
 
-func (c *englishChecker) menu(where string, items []*mygo.MenuItem) {
+func (c *chineseChecker) menu(where string, items []*mygo.MenuItem) {
 	c.t.Helper()
 	for _, it := range items {
 		c.text(where, it.Label)
@@ -68,17 +88,22 @@ func (c *englishChecker) menu(where string, items []*mygo.MenuItem) {
 	}
 }
 
-// TestEnglishUIHasNoChinese renders every page, the settings tabs and the
-// dialogs the fake backend can show in English and fails on any Chinese
-// left in the chrome (docs/design.md §5.8 语言). Names the fake fabricates
-// (nodes, groups, subscriptions, places) are data and are ignored.
-func TestEnglishUIHasNoChinese(t *testing.T) {
-	i18n.SetLang(i18n.EN)
+// TestTranslatedUIHasNoChinese renders every page, the settings tabs and the
+// dialogs the fake backend can show in each language but Chinese and fails on
+// any Chinese left in the chrome (docs/design.md §5.8 语言). Names the fake
+// fabricates (nodes, groups, subscriptions, places) are data and are ignored.
+func TestTranslatedUIHasNoChinese(t *testing.T) {
+	for _, lang := range translations {
+		t.Run(lang, func(t *testing.T) { uiHasNoChinese(t, lang) })
+	}
+}
+
+func uiHasNoChinese(t *testing.T, lang string) {
+	i18n.SetLang(lang)
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	api, s, _ := newTest(t)
 	tt := newSketchTester(t, s.View, 1180, 900)
-	// The language selector names Chinese in Chinese, by design.
-	c := &englishChecker{t: t, data: append(api.DataStrings(), i18n.Autonym(i18n.ZH)), seen: map[string]bool{}}
+	c := newChineseChecker(t, lang, api.DataStrings()...)
 	tt.SetTitleBar(ui.TitleBar{Height: 52})
 
 	// Pages, with the core running.
@@ -195,7 +220,7 @@ func TestEnglishUIHasNoChinese(t *testing.T) {
 		settleToast(tt)
 	}
 	// The aggregate subscription editor: both modes, the preview and the
-	// dialogs. A new one's generated groups are in English too.
+	// dialogs. A new one's generated groups are in English.
 	pass(tt, time.Minute) // the toast of the step above, over the editor's footer
 	tt.Frame()
 	click(t, tt, i18n.T("导入"))
@@ -378,26 +403,26 @@ func TestLanguageSettingAppliesAtOnce(t *testing.T) {
 	if !tt.HasText("语言") || !tt.HasText("简体中文") {
 		t.Fatalf("language row missing: %q", tt.Texts())
 	}
-	set := api.Settings()
-	set.Language = "en"
-	if err := api.SaveSettings(set); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if i18n.Lang() != i18n.EN {
-		t.Fatalf("language not applied: %s", i18n.Lang())
-	}
-	if !tt.HasText("Language") || !tt.HasText("English") || tt.HasText("常规") {
-		t.Fatalf("settings page not in English: %q", tt.Texts())
-	}
-	s.navigate(env.Overview, "")
-	tt.Frame()
-	if !tt.HasText("Overview") || !tt.HasText("Exit") {
-		t.Fatalf("overview not in English: %q", tt.Texts())
-	}
-	// The selector names each language in itself.
-	if !tt.HasText("简体中文") {
-		t.Skip("selector only on the settings page")
+	for _, lang := range translations {
+		s.navigate(env.Settings, "general")
+		set := api.Settings()
+		set.Language = lang
+		if err := api.SaveSettings(set); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if i18n.Lang() != lang {
+			t.Fatalf("language not applied: %s, want %s", i18n.Lang(), lang)
+		}
+		// The selector names each language in itself.
+		if !tt.HasText(i18n.In(lang, "语言")) || !tt.HasText(i18n.Autonym(lang)) || tt.HasText("常规") {
+			t.Fatalf("settings page not in %s: %q", lang, tt.Texts())
+		}
+		s.navigate(env.Overview, "")
+		tt.Frame()
+		if !tt.HasText(i18n.In(lang, "概览")) || !tt.HasText(i18n.In(lang, "出口")) || tt.HasText("概览") {
+			t.Fatalf("overview not in %s: %q", lang, tt.Texts())
+		}
 	}
 }
 

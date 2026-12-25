@@ -117,11 +117,10 @@ internal object LanflowControls {
         }
 
         if (resolved == "start") {
-            val isZh = appCtx.resources.configuration.locales[0]?.language?.startsWith("zh") != false
             val next = cur.copy(
                 state = "starting",
-                statusLabel = if (isZh) "正在连接…" else "Connecting…",
-                toggleLabel = if (isZh) "断开 VPN" else "Disconnect VPN",
+                statusLabel = appCtx.getString(R.string.lanflow_widget_status_connecting),
+                toggleLabel = appCtx.getString(R.string.lanflow_widget_disconnect_vpn),
             )
             saveState(appCtx, next)
             refreshExternalUi(appCtx, next, force = true)
@@ -134,13 +133,12 @@ internal object LanflowControls {
     fun onVpnStopped(context: Context) {
         val appCtx = context.applicationContext
         val cur = currentState(appCtx)
-        val isZh = appCtx.resources.configuration.locales[0]?.language?.startsWith("zh") != false
         val next = cur.copy(
             state = "stopped",
-            statusLabel = if (isZh) "未连接" else "Disconnected",
+            statusLabel = appCtx.getString(R.string.lanflow_widget_default_status),
             upSpeed = "0 B/s",
             downSpeed = "0 B/s",
-            toggleLabel = if (isZh) "连接 VPN" else "Connect VPN",
+            toggleLabel = appCtx.getString(R.string.lanflow_widget_connect_vpn),
         )
         saveState(appCtx, next)
         refreshExternalUi(appCtx, next, force = true)
@@ -174,7 +172,7 @@ internal object LanflowControls {
         val defaultStatus = appCtx.getString(R.string.lanflow_widget_default_status)
         val defaultMode = appCtx.getString(R.string.lanflow_widget_default_mode)
         val defaultHint = appCtx.getString(R.string.lanflow_widget_default_node)
-        val isZh = appCtx.resources.configuration.locales[0]?.language?.startsWith("zh") != false
+        val defaultToggle = appCtx.getString(R.string.lanflow_widget_connect_vpn)
         val st = WidgetState(
             state = sp.getString(KEY_STATE, "stopped") ?: "stopped",
             statusLabel = sp.getString(KEY_STATUS_LABEL, defaultStatus) ?: defaultStatus,
@@ -185,8 +183,7 @@ internal object LanflowControls {
             downSpeed = sp.getString(KEY_DOWN, "0 B/s") ?: "0 B/s",
             appearance = sp.getString(KEY_APPEARANCE, "system") ?: "system",
             title = sp.getString(KEY_TITLE, defaultTitle) ?: defaultTitle,
-            toggleLabel = sp.getString(KEY_TOGGLE_LABEL, if (isZh) "连接 VPN" else "Connect VPN")
-                ?: if (isZh) "连接 VPN" else "Connect VPN",
+            toggleLabel = sp.getString(KEY_TOGGLE_LABEL, defaultToggle) ?: defaultToggle,
             idleHint = sp.getString(KEY_IDLE_HINT, defaultHint) ?: defaultHint,
         )
         synchronized(lock) { cachedState = st }
@@ -195,10 +192,9 @@ internal object LanflowControls {
 
     private fun reconcileWithService(context: Context, st: WidgetState): WidgetState {
         if (LanflowVpnService.isRunning() && st.state == "stopped") {
-            val isZh = context.resources.configuration.locales[0]?.language?.startsWith("zh") != false
             return st.copy(
                 state = "running",
-                statusLabel = if (isZh) "已连接" else "Connected",
+                statusLabel = context.getString(R.string.lanflow_widget_status_connected),
             )
         }
         return st

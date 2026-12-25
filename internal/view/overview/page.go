@@ -100,7 +100,8 @@ func (p *Page) View(c *ui.Context) {
 // The width of the page, its margins included, from which the cards go in
 // four columns with the exits on the left; a finger's sizes need more. Below,
 // the exits go across. Below roomyWidth a column is too narrow for a card: the
-// small ones go in pairs.
+// small ones go in pairs. So they do where a translated title needs more than a
+// column, and the mode has a row of its own where its names need more.
 const (
 	wideDesktop = 760
 	wideTouch   = 860
@@ -183,7 +184,17 @@ func (p *Page) cards(c *ui.Context, st model.Status) {
 			}
 			p.heroCard(c, st, rs)
 			roomy := room.W >= roomyWidth
-			if roomy {
+			inner := room.W - 2*z.PagePad
+			column := (inner - (columns-1)*z.CardGap) / columns
+			modeWidth := float32(modeSpan)*(column+z.CardGap) - z.CardGap
+			if !roomy {
+				n := float32(len(switches))
+				modeWidth = (inner - n*z.CardGap) * 3 / (3 + 2*n)
+			}
+			if env.SegmentWidth(c, modeNames()) > modeWidth-2*modePad { // long names: a row of its own
+				row(c, []int{columns}, mode)
+				row(c, slices.Repeat([]int{columns / len(switches)}, len(switches)), switches...)
+			} else if roomy {
 				row(c, []int{modeSpan, 1, 1}, slices.Concat([]func(){mode}, switches)...)
 			} else {
 				ui.Row(c).Gap(z.CardGap).AlignItems(ui.Stretch).Children(func() {
@@ -194,7 +205,9 @@ func (p *Page) cards(c *ui.Context, st model.Status) {
 				})
 			}
 			exits().Grow(1).MinHeight(exitsAcross)
-			if roomy {
+			fit := headFits(c, i18n.T("下载"), arrowSize, column) && headFits(c, i18n.T("上传"), arrowSize, column) &&
+				headFits(c, i18n.T("订阅"), linkSize, column) && headFits(c, i18n.T("连接"), linkSize, column)
+			if roomy && fit {
 				row(c, []int{1, 1, 1, 1}, slices.Concat(speeds, counts)...)
 			} else {
 				row(c, []int{2, 2}, speeds...)

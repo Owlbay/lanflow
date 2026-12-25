@@ -16,8 +16,9 @@ type Options struct {
 	// must leave out (probe_history.go); "" elsewhere: DataDir will do.
 	NoBackupDir string
 	Mac         bool // running on macOS (labels and helper binary name)
-	// Language is the language of a first run, "zh" or "en" (docs/design.md
-	// §5.8), when no settings file exists yet; "" keeps the default (zh).
+	// Language is the language of a first run, one of i18n.Languages
+	// (docs/design.md §5.8), when no settings file exists yet; "" keeps the
+	// default (zh).
 	// main derives it from the system's preferred languages.
 	Language string
 	// Version is the app's version, stamped on error records and feedback

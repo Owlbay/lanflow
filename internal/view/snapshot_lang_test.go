@@ -20,51 +20,81 @@ import (
 	"lanflow/internal/i18n"
 )
 
-// TestSnapshotsEnglish goes through the snapshots of each form in English and
-// draws no picture, so that it runs by default: a text left in Chinese fails.
-// TestSnapshots and the like do the same with LANFLOW_SNAP_LANG=en.
-func TestSnapshotsEnglish(t *testing.T) {
+// translations are the languages the interface is translated into.
+var translations = i18n.Languages[1:]
+
+// TestSnapshotsTranslated goes through the snapshots of each form in each
+// language but Chinese and draws no picture, so that it runs by default: a text
+// left in Chinese fails, and so does a word of the app that is cut short on a
+// phone 360 wide or in the smallest window of the desktop. TestSnapshots and the
+// like look for Chinese too, with LANFLOW_SNAP_LANG=en, ja or ko.
+func TestSnapshotsTranslated(t *testing.T) {
 	if raceEnabled {
 		t.Skip("hundreds of windows, one after the other")
 	}
+	for _, lang := range translations {
+		t.Run(lang, func(t *testing.T) { snapshotsTranslated(t, lang) })
+	}
+}
+
+func snapshotsTranslated(t *testing.T, lang string) {
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic); i18n.SetLang(i18n.ZH) })
 	tablet := slices.DeleteFunc(slices.Clone(snapshots), func(sh snapshot) bool { return sh.desktop })
 	for _, form := range []struct {
 		name string
 		look mobile.Look
 		list []snapshot
+		w, h int
 		open func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester)
 	}{
-		{"desktop", mobile.Automatic, snapshots, newSketch},
-		{"tablet", mobile.Cupertino, tablet, func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletSketch(t, 1180, 820) }},
-		{"phone", mobile.Material, slices.Concat(phoneSnapshots, moreSnapshots), newPhoneSketch},
+		{"desktop", mobile.Automatic, snapshots, MinWidth, MinHeight, newSketch},
+		{"tablet", mobile.Cupertino, tablet, 1180, 820, func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletSketch(t, 1180, 820) }},
+		{"phone", mobile.Material, slices.Concat(phoneSnapshots, moreSnapshots), 360, 780, newPhoneSketch},
 	} {
 		for _, sh := range form.list {
 			t.Run(form.name+"/"+sh.name, func(t *testing.T) {
 				mobile.SetLook(form.look)
-				i18n.SetLang(i18n.EN)
+				i18n.SetLang(lang)
 				api, s, tt := form.open(t)
-				speak(t, api, i18n.EN)
+				speak(t, api, lang)
+				tt.SetSize(form.w, form.h)
 				s.navigate(sh.page, sh.arg)
 				tt.Frame()
 				if sh.prep != nil {
 					sh.prep(t, api, s, tt)
 				}
 				tt.Frame()
-				onlyEnglish(t, tt, i18n.EN)
+				noChinese(t, tt, lang)
+				wordsWhole(t, tt)
 			})
+		}
+	}
+}
+
+// wordsWhole fails where the window cuts short a text that is one of the app's as
+// it stands: a button, a title, a label. One with data in it may be cut.
+func wordsWhole(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	own := map[string]bool{}
+	for _, key := range i18n.Keys() {
+		own[i18n.T(key)] = true
+	}
+	delete(own, "Telegram") // in the sample data it is the app
+	for _, e := range layoutOf(tt) {
+		if e.cut && own[e.text] {
+			t.Errorf("%v is cut short", e)
 		}
 	}
 }
 
 var han = regexp.MustCompile(`\p{Han}+`)
 
-// onlyEnglish fails where the window has Chinese, for the eyes or for a screen
-// reader, that is not from the sample data; it does nothing in a language but
-// English.
-func onlyEnglish(t *testing.T, tt *ui.Tester, lang string) {
+// noChinese fails where the window has Chinese, for the eyes or for a screen
+// reader, that is not from the sample data; it does nothing where lang is
+// Chinese or not given.
+func noChinese(t *testing.T, tt *ui.Tester, lang string) {
 	t.Helper()
-	if lang != i18n.EN {
+	if !slices.Contains(translations, lang) {
 		return
 	}
 	if now := i18n.Lang(); now != lang {
@@ -75,16 +105,21 @@ func onlyEnglish(t *testing.T, tt *ui.Tester, lang string) {
 	}
 }
 
-// strayHan is the Chinese in the window that is not from the sample data.
+// strayHan is the Chinese in the window that is not from the sample data. In
+// Japanese, Han its texts have too is none (japaneseHan).
 func strayHan(t *testing.T, tt *ui.Tester) (found []string) {
 	t.Helper()
+	own := map[string]bool{}
+	if i18n.Lang() == i18n.JA {
+		own = japaneseHan(t)
+	}
 	texts := tt.Texts()
 	for _, a := range tt.AccessAll() {
 		texts = append(texts, a.Name, a.Description, a.Value, a.Placeholder, a.RoleDescription)
 	}
 	for _, text := range texts {
 		for _, s := range han.FindAllString(sampleTexts.Replace(text), -1) {
-			if !sampleHan(t)[s] {
+			if !sampleHan(t)[s] && !own[s] {
 				found = append(found, fmt.Sprintf("%q in %q", s, text))
 			}
 		}
@@ -92,9 +127,50 @@ func strayHan(t *testing.T, tt *ui.Tester) (found []string) {
 	return found
 }
 
+var readJapaneseHan = sync.OnceValues(func() (map[string]bool, error) {
+	files, err := filepath.Glob("../i18n/ja_*.go")
+	if err != nil || len(files) == 0 {
+		return nil, fmt.Errorf("no Japanese texts: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, name := range files {
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			return nil, err
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if kv, ok := n.(*ast.KeyValueExpr); ok {
+				if lit, ok := kv.Value.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					if s, err := strconv.Unquote(lit.Value); err == nil {
+						for _, h := range han.FindAllString(s, -1) {
+							seen[h] = true
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	return seen, nil
+})
+
+// japaneseHan is the Han in the Japanese texts, each run of it whole: 接続 and
+// 設定, but neither 连接 nor 设置. A text left in Chinese passes only where all of
+// its Han is a Japanese word too; TestEveryKeyIsTranslated finds the keys
+// without a text.
+func japaneseHan(t *testing.T) map[string]bool {
+	t.Helper()
+	seen, err := readJapaneseHan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return seen
+}
+
 // TestStrayHan: the check sees all that a window shows and says, and lets a
 // text of the app through only as part of what the sample data says.
 func TestStrayHan(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	for _, c := range []struct {
 		what  string
 		build func(c *ui.Context)
@@ -112,8 +188,19 @@ func TestStrayHan(t *testing.T) {
 	} {
 		tt := ui.NewTester(c.build, 400, 300)
 		tt.Frame()
-		if found := strayHan(t, tt); len(found) > 0 != c.stray {
-			t.Errorf("%s: found %q", c.what, found)
+		for _, lang := range translations {
+			i18n.SetLang(lang)
+			if found := strayHan(t, tt); len(found) > 0 != c.stray {
+				t.Errorf("%s, %s: found %q", lang, c.what, found)
+			}
+		}
+	}
+	for lang, stray := range map[string]bool{i18n.EN: true, i18n.JA: false, i18n.KO: true} {
+		i18n.SetLang(lang)
+		tt := ui.NewTester(func(c *ui.Context) { ui.Text(c, "接続の設定") }, 400, 300)
+		tt.Frame()
+		if found := strayHan(t, tt); len(found) > 0 != stray {
+			t.Errorf("Japanese in %s: found %q", lang, found)
 		}
 	}
 }
@@ -130,6 +217,7 @@ var readSampleHan = sync.OnceValues(func() (map[string]bool, error) {
 	for _, s := range []string{
 		// Names in the sample data that are in the catalog too.
 		"节点选择", "流媒体", "自动选择", "故障转移", "中转", "链式代理", "全局覆写",
+		i18n.Autonym(i18n.JA), // the language selector names each language in itself
 	} {
 		seen[s] = true
 	}

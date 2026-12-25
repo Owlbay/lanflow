@@ -103,7 +103,7 @@ POST {endpoint}/v1/reports
 | `os` / `arch` | Go 的 `GOOS` / `GOARCH`：`darwin`、`windows`；`arm64`、`amd64` |
 | `osVersion` | 系统版本，可能为空 |
 | `core` | 当前 Mihomo 内核版本，可能为空 |
-| `language` | 界面语言 `zh` / `en` |
+| `language` | 界面语言 `zh` / `en` / `ja` / `ko` |
 
 ### 3.3 错误记录
 
