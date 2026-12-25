@@ -92,7 +92,7 @@ func (p *trayPanel) heroNode(c *ui.Context, st model.Status, px model.ProxySnaps
 		return // none is known yet
 	}
 	if !run {
-		env.NodeName(c, env.Text(c, env.TextHero, name)).LineHeight(trayNameLine).TextColor(tk.Muted).MinWidth(0).Tooltip(name)
+		p.heroName(c, name).TextColor(tk.Muted).Tooltip(name)
 		return
 	}
 	el := ui.ButtonBase(c.Key("node")).AlignSelf(ui.Start).MaxWidthPercent(100).Radius(s.FieldRadius).Cursor(ui.CursorPointer).
@@ -105,16 +105,20 @@ func (p *trayPanel) heroNode(c *ui.Context, st model.Status, px model.ProxySnaps
 		el.Value(i18n.Tf("%s 毫秒", strconv.Itoa(d)))
 	}
 	el.Children(func() {
-		t := env.NodeName(c, env.Text(c, env.TextHero, name)).LineHeight(trayNameLine).MinWidth(0)
+		t := p.heroName(c, name)
 		if el.Hovered() {
 			t.TextColor(tk.AccentText)
 		}
 	})
 	if el.Clicked() && main != "" {
 		p.selectGroup(main)
-		p.query = ""
-		p.locateUntil = c.Now().Add(trayLocateTime)
+		p.reveal = true
 	}
+}
+
+// heroName is name as large as it fits beside the switch.
+func (p *trayPanel) heroName(c *ui.Context, name string) ui.Element {
+	return env.FitNodeName(c, env.TextHero, env.TextDialog, trayNameRoom, trayNameLine, name).MinWidth(0)
 }
 
 // heroFacts is the delay of the node, orange or red only when it is slow, and

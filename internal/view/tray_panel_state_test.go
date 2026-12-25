@@ -18,14 +18,14 @@ import (
 	"lanflow/internal/view/env"
 )
 
-// newTrayState is the panel over a, off the Mac as goos's; "" is the Mac's.
+// newTrayState is the panel over a, off the Mac as goos's; "" is the Mac's. Its
+// jobs end off the UI thread, and are seen in the next frame.
 func newTrayState(t *testing.T, a *trayAPI, goos string) (*panelTestHost, *trayPanel, *ui.Tester) {
 	t.Helper()
-	h, p, tt := newTrayPanelTester(t, a, goos == "")
+	h, p, tt := newTrayPanelStill(a, goos == "")
 	if goos != "" {
 		p.setOS(goos)
 	}
-	p.redraw = nil // jobs end off the UI thread, and are seen in the next frame
 	tt.Frame()
 	return h, p, tt
 }
@@ -436,13 +436,13 @@ func TestTrayPanelNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.selectGroup("流媒体")
-	p.query = "x"
+	p.searching, p.query = true, "x"
 	tt.Frame()
 	b := node("香港 01").Bounds
 	tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
 	tt.Frame()
-	if p.group != "节点选择" || p.query != "" || p.locateUntil.IsZero() {
-		t.Errorf("the list shows %q, search %q, located %v", p.group, p.query, !p.locateUntil.IsZero())
+	if p.group != "节点选择" || p.searching || p.query != "" {
+		t.Errorf("the list shows %q, search %q", p.group, p.query)
 	}
 
 	if err := a.SetMode(model.ModeDirect); err != nil {

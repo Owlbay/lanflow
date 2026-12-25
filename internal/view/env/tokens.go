@@ -508,6 +508,32 @@ func NodeName(c *ui.Context, el ui.Element) ui.Element {
 	return OneLine(c, el).TruncateMiddle()
 }
 
+// FitNodeName is NodeName for a name that is a title, of level l where it fits
+// in room: a longer one gets smaller step by step, down to least, and is cut
+// only then; enlarged text wraps first, into two lines. line is the height of
+// a line for its size: of level l, however small a name on one line is, and of
+// the size it has for one on two.
+func FitNodeName(c *ui.Context, l, least TextLevel, room, line float32, name string) ui.Element {
+	size, weight := TextStyle(c, l)
+	low, _ := TextStyle(c, least)
+	high, fits := size*line, false
+	for ; ; size -= TextScale(c) {
+		size = max(size, low)
+		w, _ := c.MeasureText(0, ui.Span{Text: name, Size: size, Weight: weight})
+		if fits = w <= room; fits || size == low {
+			break
+		}
+	}
+	el := NodeName(c, ui.Text(c, name).FontSize(size).FontWeight(weight))
+	if TextScale(c) > 1 {
+		el.MaxLines(2)
+		if !fits {
+			return el.LineHeight(line)
+		}
+	}
+	return el.FixedLineHeight(high)
+}
+
 // CutMiddle is NodeName's cut of s for where no element draws it: as much of
 // its start and its end as fits says there is room for, between whole
 // characters as they are seen, so that no flag or accent is taken apart.
@@ -670,7 +696,7 @@ const (
 
 	// The tray's panel.
 	FadeMaterial = 0.74 // a card over the window's material
-	FadeLocated  = 0.18 // Accent under the node in use, once shown
+	FadeListEnd  = 0.12 // the end of its list, while more lies below
 
 	// The speed curves.
 	FadeArea = 0.12 // under a curve

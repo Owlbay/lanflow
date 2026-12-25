@@ -37,6 +37,7 @@ var iconShapes = map[string]string{
 	"link":     `<path d="M7 9a3 3 0 0 0 4.2.2l2-2a3 3 0 0 0-4.2-4.3l-1 1M9 7a3 3 0 0 0-4.2-.2l-2 2a3 3 0 0 0 4.2 4.3l1-1"/>`,
 	"info":     `<circle cx="8" cy="8" r="6"/><path d="M8 7.2v4"/><circle cx="8" cy="5" r=".6" fill="currentColor"/>`,
 	"chevron":  `<path d="M6 3.5L10.5 8 6 12.5"/>`,
+	"back":     `<path d="M10 3.5L5.5 8 10 12.5"/>`,
 	"probe":    `<path d="M8 1.8l5 1.9v4.1c0 3.2-2.1 5.3-5 6.4-2.9-1.1-5-3.2-5-6.4V3.7z"/><path d="M5.8 8.2l1.6 1.6 3-3.2"/>`,
 	"filter":   `<path d="M2.5 4h11M4.5 8h7M6.5 12h3"/>`,
 	"up":       `<path d="M8 13V3M4 7l4-4 4 4"/>`,

@@ -151,16 +151,13 @@ func init() {
 			"已固定":   "Fixed",
 			"固定不可用": "Fixed unavailable",
 			"已固定节点「%s」不可用，暂回退到「%s」": "Fixed node “%s” is unavailable; temporarily using “%s”",
-			"已固定节点「%s」不可用，点击取消固定":   "Fixed node “%s” is unavailable; click to unfix",
 			"固定选择此节点":               "Fix this node",
 			"固定选择 %s":               "Fix %s",
 			"取消固定":                  "Unfix",
-			"取消固定，恢复自动选择":           "Unfix and resume auto selection",
 			"取消固定 %s":               "Unfix %s",
 			"已固定到 %s":               "Fixed to %s",
 			"已取消固定，恢复自动选择":          "Unfixed; resumed auto selection",
 			"取消固定（%s）":              "Unfix (%s)",
-			"已固定到 %s，点击取消固定":        "Fixed to %s; click to unfix",
 		}
 	})
 }

@@ -22,20 +22,17 @@ const (
 	trayPanelWidth   = 352
 	trayPanelMinH    = 120
 	trayPanelMaxH    = 600
-	trayNodeRowH     = 38
-	trayGroupRowH    = 42
-	trayMaxNodeRows  = 5
 	trayGroupIconSz  = 14
 	trayGroupIconRad = 4
 	trayGroupIconPx  = 3 * trayGroupIconSz
-	trayLocateTime   = 1500 * time.Millisecond
 	trayCopiedTime   = 1800 * time.Millisecond
-	trayPanelPad     = 12 // around what the panel holds
-	trayGap          = 10 // between its parts
-	trayFootOver     = 6  // how much of its height the footer's margins over and under it take back
-	trayUnderFoot    = 8  // what shows of the window under the footer
-	trayMenuGaps     = 16 // between a menu and its button, and the window's edge
-	trayPanelRadius  = 12 // the flyout window's corners, and the panel's where it draws them
+	trayPanelPad     = 12                                   // around what the panel holds
+	trayGap          = 10                                   // between its parts
+	trayFootOver     = 6                                    // how much of its height the footer's margins over and under it take back
+	trayUnderFoot    = 8                                    // what shows of the window under the footer
+	trayMenuGaps     = 16                                   // between a menu and its button, and the window's edge
+	trayNameRoom     = trayPanelWidth - 2*trayPanelPad - 98 // the switch, its gap and the head's padding
+	trayPanelRadius  = 12                                   // the flyout window's corners, and the panel's where it draws them
 )
 
 // trayPanel renders the scrollable popover/flyout panel anchored to the
@@ -48,6 +45,9 @@ type trayPanel struct {
 	// centered is whether the window stays centered on the screen as its
 	// height changes: on X11 alone.
 	centered bool
+	// hangs is whether the window stands on its upper edge on Windows too: it
+	// opened under the icon (trayHangs).
+	hangs bool
 
 	redraw func()
 	close  func()
@@ -62,23 +62,46 @@ type trayPanel struct {
 	menuGone time.Time // when one that closed is out of sight
 
 	rows      ui.Element // the list on the card of the nodes, as just built
-	rowsLeast float32    // how high it is at least
+	rowH      float32    // the height of its rows
+	rowsWant  int        // how many it would show
+	rowsShown int        // how many it shows, whole
+	rowsTight trayTight  // what closes up for them
+	rowsRoom  float32    // the height the panel leaves for them; 0 before it is known
+	maxH      float32    // how high the panel is at most
+	scroll    ui.Element // what is over the footer, as just built
 
 	captureFocus bool // the switch of HTTPS 解密 has the focus
 	published    bool // the work knows that this panel shows
 
 	group       string
 	lastMode    model.Mode
-	query       string
-	groupQuery  string
-	groupView   bool
-	revealGroup bool
-	groupScroll ui.ScrollState
+	groupView   bool // the list is of the groups
 	groupList   ui.ListState
 	nodeList    ui.ListState
-	locateUntil time.Time
-	locateBuilt int // how many times the list was scrolled there
+	locate      bool // scroll the list to what is in use, as soon as it is laid out
+	reveal      bool // and what is over the footer to the list
+	focusList   bool // it has the focus, in place of the field that is gone
 	copiedUntil time.Time
+
+	following bool      // the nodes are still to come: the list goes to the one in use (follow)
+	followTo  time.Time // for how long, unless they change; zero before it began
+	// What the nodes were of in the last frame, which they were, and which was in use.
+	listSub, listGroup, listNow string
+	listAll                     []string
+
+	canSearch   bool // the card of the nodes shows a list
+	searching   bool
+	query       string
+	field       ui.Element // the search field, as just built
+	focusField  bool
+	focusSearch bool // the search is over: its button has the focus
+	searchEsc   bool // Escape was pressed in it
+
+	keyed    bool   // the keys are at a row
+	keyAt    string // which (trayRow.id)
+	keyRow   int    // and where that was
+	keysIn   bool   // the keyboard is in the list
+	keysShow bool   // or in the field over it
 
 	icons    map[string]ui.ImageSource
 	iconFail map[string]bool
@@ -121,17 +144,16 @@ func newTrayPanel(tr *tray, h host) *trayPanel {
 		iconInk = map[string][2]procicon.Ink{}
 	}
 	p := &trayPanel{
-		tr:          tr,
-		h:           h,
-		revealGroup: true,
-		icons:       icons,
-		iconFail:    iconFail,
-		iconInk:     iconInk,
-		iconBusy:    map[string]bool{},
-		iconDone:    map[string]image.Image{},
+		tr:       tr,
+		h:        h,
+		locate:   true,
+		maxH:     trayPanelMaxH,
+		icons:    icons,
+		iconFail: iconFail,
+		iconInk:  iconInk,
+		iconBusy: map[string]bool{},
+		iconDone: map[string]image.Image{},
 	}
-	p.groupList.KeepOffset = true
-	p.nodeList.KeepOffset = true
 	if tr == nil {
 		p.work = newTrayWork(h)
 	} else {
@@ -150,12 +172,29 @@ func newTrayPanel(tr *tray, h host) *trayPanel {
 func (p *trayPanel) selectGroup(name string) {
 	if p.group != name {
 		p.group = name
-		p.nodeList = ui.ListState{KeepOffset: true}
+		p.nodeList = ui.ListState{}
 	}
-	p.groupView = false
-	p.revealGroup = true
-	p.locateUntil = time.Time{}
-	p.locateBuilt = 0
+	p.searching, p.query = false, ""
+	p.showGroups(false)
+}
+
+// trayHangs reports whether a flyout of an icon at icon, on a screen with the
+// work area work, is placed under it, as MyGo places one where it fits: with
+// the taskbar at the top of the screen.
+func trayHangs(icon, work mygo.Rectangle) bool {
+	if icon.Height == 0 || work.Height == 0 { // not known
+		return false
+	}
+	return work.Y+work.Height-icon.Y-icon.Height > icon.Y-work.Y
+}
+
+// trayMaxH is how high a panel is at most on a screen with the work area work,
+// which is less than trayPanelMaxH with everything scaled up.
+func trayMaxH(work mygo.Rectangle) int {
+	if work.Height == 0 { // not known
+		return trayPanelMaxH
+	}
+	return min(trayPanelMaxH, work.Height)
 }
 
 // newPanel is a panel about to open: how the permissions stand is asked of the
@@ -182,6 +221,11 @@ func (tr *tray) togglePanel() {
 	}
 
 	p := tr.newPanel()
+	if p.os == "windows" {
+		icon := tr.t.Bounds()
+		work := mygo.Screen.DisplayMatching(icon).WorkArea
+		p.hangs, p.maxH = trayHangs(icon, work), float32(trayMaxH(work))
+	}
 	var shown atomic.Pointer[mygo.Window]
 	p.redraw = func() { // before anything else knows of p
 		if win := shown.Load(); win != nil {
@@ -198,7 +242,7 @@ func (tr *tray) togglePanel() {
 		MinWidth:     trayPanelWidth,
 		MaxWidth:     trayPanelWidth,
 		MinHeight:    trayPanelMinH,
-		MaxHeight:    trayPanelMaxH,
+		MaxHeight:    int(p.maxH),
 		Focusable:    true,
 		Shadow:       true,
 		Popover:      true,
@@ -278,10 +322,12 @@ func (p *trayPanel) View(c *ui.Context) {
 	pFixGroup, pFix := p.pendingFixGroup, p.pendingFix
 	closingCapture := p.pendingCapture
 	p.mu.Unlock()
+	px.Groups = trayChosen(px.Groups, pGroup, pNode, pFixGroup, pFix)
 
 	c.Root().Background(ui.Transparent)
-	// Never taller than the window: the node list gives up what is too much,
-	// then what is over the footer scrolls, and the footer stays on screen.
+	// Never taller than the window: the node list gives up what is too much
+	// (fitRows), then what is over the footer scrolls, and the footer stays on
+	// screen.
 	// Nor shorter, the frame before the window follows it (menuRoom).
 	box := ui.Column(c).FillWidth().MinHeightPercent(100).MaxHeightPercent(100).PaddingBottom(trayPanelPad)
 	switch {
@@ -295,7 +341,18 @@ func (p *trayPanel) View(c *ui.Context) {
 	run := st.Core == model.CoreRunning
 	conn, _, _ := p.coreState(st, pc)
 	bare := !st.HasSubscriptions && !run && conn != env.ConnStarting
-	p.rows = ui.Element{}
+	p.rows, p.canSearch = ui.Element{}, false
+	gaps := 3 // under the head and the two cards
+	if len(extra) > 0 {
+		gaps++
+	}
+	if !run {
+		p.rowsTight = trayTight{}
+		p.searching, p.query, p.locate = false, "", true
+		p.following, p.followTo = true, time.Time{}
+		p.showGroups(false)
+	}
+	gap := trayGap - p.rowsTight.gap
 	box.Children(func() {
 		var over ui.Element // the room (menuRoom)
 		if p.centered {
@@ -303,8 +360,9 @@ func (p *trayPanel) View(c *ui.Context) {
 		}
 		// It is as wide as the window: it would cut off the cards' shadows.
 		var body ui.Element
-		ui.Scroll(c.Key("scroll")).Shrink(1).MinHeight(0).Children(func() {
-			body = ui.Column(c.Key("body")).Padding(trayPanelPad, trayPanelPad, trayGap, trayPanelPad).Gap(trayGap)
+		p.scroll = ui.Scroll(c.Key("scroll")).Shrink(1).MinHeight(0)
+		p.scroll.Children(func() {
+			body = ui.Column(c.Key("body")).Padding(trayPanelPad, trayPanelPad, gap, trayPanelPad).Gap(gap)
 			body.Children(func() {
 				if bare {
 					p.noSubscription(c)
@@ -318,40 +376,25 @@ func (p *trayPanel) View(c *ui.Context) {
 					p.controlsCard(c, st, set, capSt, conn, pp, pm, closingCapture)
 				}
 				if run {
-					p.nodesCard(c, st, px, capSt.Enabled || closingCapture, len(extra) > 0, pGroup, pNode, pFixGroup, pFix)
+					p.nodesCard(c, st, px)
 				}
 			})
 		})
-		if p.os == "windows" {
+		if p.os == "windows" && !p.hangs {
 			over = ui.Box(c.Key("over"))
 		}
 		foot := p.footer(c, st, set, capSt, subs)
-		p.shrinkRows(c, body, foot)
+		p.fitRows(box, body, foot, gaps)
 		p.menuRoom(over, foot, ui.Box(c.Key("under")))
 	})
 	p.shortcuts(c)
-}
-
-// shrinkRows has the nodes, or the groups, give up the height that body, what is
-// over foot, has too much, down to rowsLeast; then body scrolls.
-func (p *trayPanel) shrinkRows(c *ui.Context, body, foot ui.Element) {
-	if !p.rows.Valid() {
-		return
-	}
-	rows, f := p.rows.LayoutBounds(), foot.LayoutBounds().H
-	if rows.H == 0 || f == 0 {
-		c.Invalidate() // they are laid out by then
-		return
-	}
-	least := rows.Y - body.LayoutBounds().Y + p.rowsLeast + trayGap
-	body.MaxHeight(max(least, trayPanelMaxH-trayPanelPad-f+trayFootOver))
 }
 
 // menuRoom makes the panel high enough for the menu that shows, which opens
 // from foot: it is drawn in the panel's window, which takes the panel's height,
 // a frame later. The room goes where the window grows, so that the button stays
 // where it is on the screen: under foot; on Windows, where the window stands on
-// its lower edge, over it; in a centered window half of it to either side.
+// its lower edge unless it hangs, over it; in a centered window half of it to either side.
 //
 // over and under are the boxes for it. They share what the window has too much
 // until it is as low again, and have none until it is as high.
@@ -378,7 +421,7 @@ func (p *trayPanel) menuRoom(over, foot, under ui.Element) {
 		return
 	}
 	// It opens to the larger side.
-	if trayPanelMaxH-(y+b.H) > y {
+	if p.maxH-(y+b.H) > y {
 		under.Height(need - trayUnderFoot)
 	}
 }
@@ -400,8 +443,9 @@ func (p *trayPanel) menuShown(c *ui.Context, h float32) {
 	}
 }
 
-// shortcuts are the panel's keys, but for the lists'. Escape closes what was
-// opened last, a menu by itself; with nothing open it closes the window.
+// shortcuts are the panel's keys, but for the list's. Escape closes a menu by
+// itself, then what TUN's helper is, the search, the groups; with none of them
+// open it closes the window.
 func (p *trayPanel) shortcuts(c *ui.Context) {
 	if c.Shortcut(ui.Cmd, ui.KeyO) {
 		p.openWindow("")
@@ -409,9 +453,27 @@ func (p *trayPanel) shortcuts(c *ui.Context) {
 	if c.Shortcut(ui.Cmd, ui.KeyQ) {
 		p.quit()
 	}
-	if p.tunAsk != nil && c.Shortcut(0, ui.KeyEscape) {
-		p.closeTUNAsk()
+	if p.canSearch && c.Shortcut(ui.Cmd, ui.KeyF) {
+		p.openSearch()
+		c.Invalidate()
 	}
+	if p.tunAsk == nil && !p.searching && !p.groupView {
+		p.searchEsc = false
+		return
+	}
+	esc := c.Shortcut(0, ui.KeyEscape)
+	esc, p.searchEsc = esc || p.searchEsc, false
+	switch {
+	case !esc:
+		return
+	case p.tunAsk != nil:
+		p.closeTUNAsk()
+	case p.searching:
+		p.closeSearch()
+	default:
+		p.showGroups(false)
+	}
+	c.Invalidate()
 }
 
 // trayMaterial reports whether the window's material shows: not where the user

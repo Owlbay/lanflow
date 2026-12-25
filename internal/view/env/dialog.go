@@ -492,7 +492,7 @@ func (o *DialogOptions) buttons(c *ui.Context, open *bool, shown *dialogShown, b
 	if o.OK == nil {
 		return no, yes
 	}
-	cancel := Btn{Kind: Secondary, OnCard: true, Label: o.Cancel, Disabled: busy, cut: tight}
+	cancel := Btn{Kind: Secondary, OnCard: true, Label: o.Cancel, Disabled: busy, Cut: tight}
 	if cancel.Label == "" {
 		cancel.Label = i18n.T("取消")
 	}
@@ -505,7 +505,7 @@ func (o *DialogOptions) buttons(c *ui.Context, open *bool, shown *dialogShown, b
 		leave = func() { *open = false }
 	}
 	ok := *o.OK
-	ok.cut = tight
+	ok.Cut = tight
 	if ok.Kind != Danger {
 		ok.Kind = Primary
 	}

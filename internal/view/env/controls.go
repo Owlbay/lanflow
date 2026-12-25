@@ -37,8 +37,7 @@ type Btn struct {
 	// Pick, when set, is the list to search that a click opens, in place of
 	// Menu, which a header folded into its ⋯ still shows.
 	Pick *PickOptions
-
-	cut bool // on one line even with enlarged text
+	Cut  bool // the label stays on one line even with enlarged text
 }
 
 // KeyTip is a tip's text for the shortcut of key with ⌘, or Ctrl.
@@ -138,7 +137,7 @@ func Button(c *ui.Context, b Btn) ui.Element {
 		}
 		if !b.IconOnly {
 			label := OneLine(c, Text(c, TextControl, b.Label)).Shrink(1).TextAlign(ui.Center)
-			if b.cut {
+			if b.Cut {
 				label.SingleLine().MinWidth(0)
 			}
 			if b.Chevron { // what is chosen, as a node

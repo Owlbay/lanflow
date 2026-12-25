@@ -10,6 +10,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/i18n"
@@ -83,8 +84,9 @@ func trayFocused(tt *ui.Tester) (ui.AccessInfo, bool) {
 	return ui.AccessInfo{}, false
 }
 
-// trayOSes are the systems whose panels differ; "" is macOS, linux X11.
-var trayOSes = []string{"", "windows", "linux", "wayland"}
+// trayOSes are the systems whose panels differ; "" is macOS, linux X11,
+// windows-top a taskbar at the top of the screen.
+var trayOSes = []string{"", "windows", "windows-top", "linux", "wayland"}
 
 // trayOnScreen is where y in a window h high is on the screen: under what it
 // hangs from, over it on Windows, around the middle on X11.
@@ -102,26 +104,40 @@ func trayOnScreen(goos string, y, h float32) float32 {
 // high enough for all of their items however little the panel has to say, and
 // takes its height again after them. The button they open from stays where it
 // is on the screen, in each frame.
+//
+// Not each state is tried with each language, size and system, which takes a
+// minute: all states on all systems once, then those with the least room.
 func TestTrayPanelMenuRoom(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	for _, name := range []string{"no-subscription", "stopped", "starting", "error-port", "missing", "running"} {
-		for _, lang := range i18n.Languages {
-			for _, scale := range []float32{1, 1.5, 2} {
-				for _, goos := range trayOSes {
-					t.Run(fmt.Sprintf("%s-%s-%g-%s", name, lang, scale, goos), func(t *testing.T) {
-						i18n.SetLang(lang)
-						sh := trayState(name)
-						sh.os, sh.pref = goos, ui.Preferences{TextScale: scale}
-						set := sh.set
-						sh.set = func(t *testing.T, a *trayAPI) {
-							trayState("more-menu").set(t, a) // with 打开抓包
-							if set != nil {
-								set(t, a)
-							}
+	all := []string{"no-subscription", "stopped", "starting", "error-port", "missing", "running"}
+	for _, tc := range []struct {
+		scale  float32
+		lang   string
+		states []string
+		oses   []string
+	}{
+		{1, i18n.ZH, all, trayOSes},
+		{1, i18n.JA, all, []string{"windows"}}, // the longest words
+		{1.5, i18n.EN, []string{"no-subscription", "stopped"}, trayOSes},
+		{2, i18n.ZH, []string{"no-subscription", "error-port"}, trayOSes},
+		{2, i18n.JA, []string{"no-subscription", "error-port"}, []string{"", "windows"}},
+		{2, i18n.KO, []string{"no-subscription", "running"}, []string{"", "linux"}},
+	} {
+		for _, name := range tc.states {
+			for _, goos := range tc.oses {
+				t.Run(fmt.Sprintf("%s-%s-%g-%s", name, tc.lang, tc.scale, goos), func(t *testing.T) {
+					i18n.SetLang(tc.lang)
+					sh := trayState(name)
+					sh.os, sh.pref = goos, ui.Preferences{TextScale: tc.scale}
+					set := sh.set
+					sh.set = func(t *testing.T, a *trayAPI) {
+						trayState("more-menu").set(t, a) // with 打开抓包
+						if set != nil {
+							set(t, a)
 						}
-						trayMenusFit(t, sh)
-					})
-				}
+					}
+					trayMenusFit(t, sh)
+				})
 			}
 		}
 	}
@@ -213,12 +229,12 @@ func trayMenusFit(t *testing.T, sh traySnap) {
 	closed()
 }
 
-// trayNodes has the first group hold n nodes, 节点 070, or the first, in use.
+// trayNodes has the first group hold n nodes, Tokyo 070, or the first, in use.
 func trayNodes(a *trayAPI, n int) {
 	a.proxies = func(px *model.ProxySnapshot) {
 		var all []string
 		for i := range n {
-			all = append(all, fmt.Sprintf("节点 %03d", i))
+			all = append(all, fmt.Sprintf("Tokyo %03d", i))
 			px.Proxies[all[i]] = model.Proxy{Name: all[i], Type: "Shadowsocks", Delay: 42}
 		}
 		px.Groups[0].All, px.Groups[0].Now = all, all[min(70, n-1)]
@@ -229,9 +245,13 @@ func trayNodes(a *trayAPI, n int) {
 // the menu opens to, and not at all where the larger one is over the footer.
 func TestTrayPanelManySubscriptions(t *testing.T) {
 	grew := map[string]bool{}
+	counts := []int{2, 6, 8, 9, 10, 12, 14, 20}
+	if raceEnabled {
+		counts = []int{2, 9, 20}
+	}
 	for _, goos := range trayOSes {
 		for _, nodes := range []int{0, 1, 2, 3, 100} { // 0: the core is stopped
-			for _, n := range []int{2, 6, 8, 9, 10, 12, 14, 20} {
+			for _, n := range counts {
 				name := fmt.Sprintf("%q, %d nodes, %d subscriptions", goos, nodes, n)
 				sh := trayState("running")
 				sh.os = goos
@@ -261,7 +281,7 @@ func TestTrayPanelManySubscriptions(t *testing.T) {
 					grew[goos] = true
 				}
 				switch {
-				case (goos == "" || goos == "wayland") && up && win.at != before:
+				case (goos == "" || goos == "wayland" || goos == "windows-top") && up && win.at != before:
 					t.Errorf("%s: the menu opens up, and the window went from %d to %d", name, before, win.at)
 				case up && win.at != before && m.Bounds.Y > 20:
 					t.Errorf("%s: the menu begins at %.0f, and the window went from %d to %d", name, m.Bounds.Y, before, win.at)
@@ -303,30 +323,52 @@ func TestTrayPanelLocates(t *testing.T) {
 					}
 					tt := sh.open(t, false)
 					win := trayFlyout(tt)
-					if p.groupView = other; other {
+					if other {
+						p.showGroups(true)
 						tt.Frame()
 					}
 					tt.Wheel(170, 30, 0, -3000)
 					win.run(500*time.Millisecond, nil)
-					node, _ := tt.AccessByRole(ui.RoleButton, "当前节点，节点 070")
+					node, _ := tt.AccessByRole(ui.RoleButton, "当前节点，Tokyo 070")
 					if b := node.Bounds; b.H < 20 {
 						t.Fatalf("the name of the node is at %+v", b)
 					} else {
 						tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
 					}
 					win.run(300*time.Millisecond, nil)
-					row, _ := tt.AccessByRole(ui.RoleButton, "节点 070")
+					row, _ := tt.AccessByRole(ui.RoleButton, "Tokyo 070")
 					foot, _ := tt.AccessByRole(ui.RoleButton, "打开 Lanflow")
-					if b := row.Bounds; b.H < 28*min(scale, trayNodeRowH/28.0) || b.Y < 0 || b.Y+b.H > foot.Bounds.Y+2.5 {
+					if b := row.Bounds; b.H < p.rowH-0.5 || b.Y < 0 || b.Y+b.H > foot.Bounds.Y+2.5 {
 						t.Errorf("the row is at %+v, over the footer at %.0f", b, foot.Bounds.Y)
 					}
 					tt.Wheel(170, 30, 0, -3000) // it does not come back by itself
 					win.run(2*time.Second, nil)
-					if b, _ := tt.AccessByRole(ui.RoleButton, "当前节点，节点 070"); b.Bounds.H < 20 {
+					if b, _ := tt.AccessByRole(ui.RoleButton, "当前节点，Tokyo 070"); b.Bounds.H < 20 {
 						t.Errorf("the panel cannot be scrolled back: %+v", b.Bounds)
 					}
 				})
 			}
+		}
+	}
+}
+
+// TestTrayHangs: which edge of the window stays where it is on Windows.
+func TestTrayHangs(t *testing.T) {
+	work := mygo.Rectangle{X: 0, Y: 48, Width: 1920, Height: 1032}
+	for _, tc := range []struct {
+		what       string
+		icon, work mygo.Rectangle
+		want       bool
+	}{
+		{"a taskbar at the top", mygo.Rectangle{X: 1700, Y: 8, Width: 32, Height: 32}, work, true},
+		{"at the bottom", mygo.Rectangle{X: 1700, Y: 1040, Width: 32, Height: 32}, mygo.Rectangle{Width: 1920, Height: 1032}, false},
+		{"at the left, the icon low", mygo.Rectangle{X: 8, Y: 900, Width: 32, Height: 32}, mygo.Rectangle{X: 48, Width: 1872, Height: 1080}, false},
+		{"on a screen above the first", mygo.Rectangle{X: 1700, Y: -1072, Width: 32, Height: 32}, mygo.Rectangle{Y: -1032, Width: 1920, Height: 1032}, true},
+		{"an icon that is not known", mygo.Rectangle{}, work, false},
+		{"a screen that is not known", mygo.Rectangle{X: 1700, Y: 8, Width: 32, Height: 32}, mygo.Rectangle{}, false},
+	} {
+		if got := trayHangs(tc.icon, tc.work); got != tc.want {
+			t.Errorf("%s: %v", tc.what, got)
 		}
 	}
 }
@@ -357,7 +399,8 @@ func TestTrayPanelTabOrder(t *testing.T) {
 		want  []string
 		whole bool
 	}{
-		{"running", []string{"内核开关", "当前节点，东京 03", "系统代理", "TUN 模式", "规则"}, false},
+		{"running", append([]string{"内核开关", "当前节点，东京 03", "系统代理", "TUN 模式", "规则",
+			"切换代理组，当前 节点选择", "测试延迟", "搜索", "节点选择"}, foot...), true},
 		{"stopped", append([]string{"内核开关", "系统代理", "TUN 模式", "规则"}, foot...), true},
 		{"error", append([]string{"内核开关", "查看日志", "重试", "系统代理", "TUN 模式", "规则"}, foot...), true},
 		{"error-port", append([]string{"内核开关", "换端口", "系统代理", "TUN 模式", "规则"}, foot...), true},
@@ -437,7 +480,7 @@ func TestTrayPanelLargeText(t *testing.T) {
 					if scale == 1 && sh.name != "everything" && sh.name != stopped.name {
 						// The nodes give way before the rest scrolls.
 						was := list()
-						shows("the list of nodes", was, 2*trayNodeRowH-1)
+						shows("the list of nodes", was, 2*34-1)
 						tt.Wheel(170, 20, 0, 3000)
 						pass(tt, time.Second)
 						if now := list(); now.Y < was.Y-0.5 {
@@ -445,7 +488,7 @@ func TestTrayPanelLargeText(t *testing.T) {
 						}
 					}
 					seen := map[string]bool{}
-					last := "搜索节点" // the list after it scrolls by itself
+					last := "搜索" // the list after it scrolls by itself
 					if sh.name == stopped.name {
 						last = "规则"
 					}
@@ -466,7 +509,7 @@ func TestTrayPanelLargeText(t *testing.T) {
 					}
 					tt.Wheel(170, 20, 0, 3000) // to its end, with a node or two to choose
 					pass(tt, time.Second)
-					shows("the list of nodes, scrolled to,", list(), 2*trayNodeRowH-1)
+					shows("the list of nodes, scrolled to,", list(), 2*34-1)
 				})
 			}
 		}

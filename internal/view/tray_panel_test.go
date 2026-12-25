@@ -60,12 +60,18 @@ func (a panelHostAdapter) failed(msg string) { a.failedMsg(msg) }
 
 func newTrayPanelTester(t *testing.T, api app.API, macOS bool) (*panelTestHost, *trayPanel, *ui.Tester) {
 	t.Helper()
+	h, p, tt := newTrayPanelStill(api, macOS)
+	p.redraw = tt.Frame
+	return h, p, tt
+}
+
+// newTrayPanelStill is newTrayPanelTester without a frame for what ends off the
+// UI thread. The first frame may start such a job, which reads redraw.
+func newTrayPanelStill(api app.API, macOS bool) (*panelTestHost, *trayPanel, *ui.Tester) {
 	h := &panelTestHost{api: api, macOS: macOS}
 	tr := &tray{h: panelHostAdapter{h}}
 	p := newTrayPanel(tr, panelHostAdapter{h})
-	tt := ui.NewTester(p.View, trayPanelWidth, 550)
-	p.redraw = tt.Frame
-	return h, p, tt
+	return h, p, ui.NewTester(p.View, trayPanelWidth, 550)
 }
 
 func TestTrayPanelRendersControlsNodesAndFooter(t *testing.T) {
@@ -94,7 +100,7 @@ func TestTrayPanelRendersControlsNodesAndFooter(t *testing.T) {
 	if api.Status().Mode != model.ModeGlobal {
 		t.Fatalf("mode = %v, want global", api.Status().Mode)
 	}
-	if !tt.HasText("GLOBAL") {
+	if _, ok := tt.AccessByRole(ui.RoleButton, "切换代理组，当前 全局"); !ok {
 		t.Fatalf("expected GLOBAL group shown in global mode: %q", tt.Texts())
 	}
 
@@ -156,54 +162,38 @@ func TestTrayPanelScrollableNodeListAndSearch(t *testing.T) {
 	for i := range all {
 		all[i] = fmt.Sprintf("JP-Node-%02d", i)
 	}
-	// Pick the last node as current so locate scrolls to it.
 	if err := api.SetMainGroup("节点选择"); err != nil {
 		t.Fatal(err)
 	}
-	h := &panelTestHost{api: &manyNodeAPI{Fake: api, groupAll: all, groupNow: all[total-1]}, macOS: true}
-	tr := &tray{h: panelHostAdapter{h}}
-	p := newTrayPanel(tr, panelHostAdapter{h})
-	tt := ui.NewTester(p.View, trayPanelWidth, 550)
-	p.redraw = tt.Frame
-
-	// Virtualized ui.List only builds visible rows (~4), not row 58/59 at top.
-	// Note: JP-Node-59 appears in the active group header summary ("当前：JP-Node-59"),
-	// so verify row-specific widgets for JP-Node-58 / JP-Node-59 are virtualized away.
-	if !tt.HasText("JP-Node-00") {
-		t.Fatalf("expected first node visible: %q", tt.Texts())
-	}
-	if tt.HasText("JP-Node-58") {
-		t.Fatalf("expected second-to-last node outside initial viewport to be virtualized away")
-	}
-
-	// Clicking 定位当前节点 scrolls the list to JP-Node-59 (and JP-Node-58 nearby).
-	if err := tt.Click("定位当前节点"); err != nil {
-		t.Fatal(err)
-	}
+	_, p, tt := newTrayPanelTester(t, &manyNodeAPI{Fake: api, groupAll: all, groupNow: all[total-1]}, true)
 	tt.Frame()
-	if !tt.HasText("JP-Node-58") {
-		t.Fatalf("locate did not scroll JP-Node-58/59 into view: %q", tt.Texts())
-	}
 
-	// Explicit scroll back to top reveals JP-Node-00 again.
+	// It opens at the node in use, the last one; the first is not even built.
+	row := func(name string) bool { _, ok := tt.AccessByRole(ui.RoleButton, name); return ok }
+	if !row("JP-Node-59") || row("JP-Node-00") {
+		t.Fatalf("the list does not open at its end: %q", tt.Texts())
+	}
 	p.nodeList.ScrollTo(0, ui.Start)
 	tt.Frame()
-	if !tt.HasText("JP-Node-00") {
+	if !row("JP-Node-00") || row("JP-Node-59") {
 		t.Fatalf("scroll to top did not reveal JP-Node-00: %q", tt.Texts())
 	}
 
 	// Search filters across all 60 nodes.
-	p.query = "Node-42"
+	trayClick(t, tt, "搜索")
+	tt.Type("node-42")
 	tt.Frame()
-	if !tt.HasText("JP-Node-42") || tt.HasText("JP-Node-00") {
+	if !row("JP-Node-42") || row("JP-Node-00") {
 		t.Fatalf("search filter failed: %q", tt.Texts())
 	}
-
-	// Empty search result shows friendly message.
-	p.query = "no-such-node"
+	tt.Type("x")
 	tt.Frame()
-	if !tt.HasText("没有匹配“no-such-node”的节点") {
-		t.Fatalf("missing empty search message: %q", tt.Texts())
+	if !tt.HasText("没有匹配“node-42x”的节点") {
+		t.Fatalf("missing empty search hint: %q", tt.Texts())
+	}
+	trayClick(t, tt, "取消")
+	if p.searching || p.query != "" || !row("JP-Node-59") {
+		t.Fatalf("取消 leaves query %q: %q", p.query, tt.Texts())
 	}
 }
 
@@ -361,24 +351,23 @@ func (a *trayStatusAPI) CoreDownload() model.CoreDownload { return a.download }
 func (a *trayStatusAPI) CancelStart() error               { a.cancelled <- struct{}{}; return nil }
 
 func TestTrayNodeMetaFormatting(t *testing.T) {
-	groups := map[string]bool{"自动选择": true}
-	if got := trayNodeMeta("自动选择", model.Proxy{Type: "URLTest"}, groups); got != "代理组" {
+	if got := trayNodeMeta("自动选择", model.Proxy{Type: "URLTest"}, true); got != "代理组" {
 		t.Fatalf("group meta = %q", got)
 	}
-	if got := trayNodeMeta("DIRECT", model.Proxy{Type: "Direct"}, groups); got != "内置" {
+	if got := trayNodeMeta("DIRECT", model.Proxy{Type: "Direct"}, false); got != "内置" {
 		t.Fatalf("direct meta = %q", got)
 	}
-	if got := trayNodeMeta("香港 01", model.Proxy{Type: "Trojan", Provider: "机场", UDP: true}, groups); !strings.Contains(got, "Trojan") || !strings.Contains(got, "机场") || !strings.Contains(got, "UDP") {
+	if got := trayNodeMeta("香港 01", model.Proxy{Type: "Trojan", Provider: "机场", UDP: true}, false); !strings.Contains(got, "Trojan") || !strings.Contains(got, "机场") || !strings.Contains(got, "UDP") {
 		t.Fatalf("node meta = %q", got)
 	}
 }
 
-func TestTrayPanelProxyGroupStripAndAllGroupsBrowser(t *testing.T) {
+func TestTrayPanelGroups(t *testing.T) {
 	api := fake.NewInstant()
 	if err := api.StartCore(); err != nil {
 		t.Fatal(err)
 	}
-	// Enable capture toggle row as well so layout fits within viewport even with multi-group strip.
+	// Enable capture toggle row as well so layout fits within viewport with many groups.
 	was := api.Settings()
 	next := was
 	next.CaptureEnabled = true
@@ -403,54 +392,47 @@ func TestTrayPanelProxyGroupStripAndAllGroupsBrowser(t *testing.T) {
 	wrapped := &manyGroupAPI{Fake: api, extraGroups: extraGroups, extraProxies: extraProxies}
 	_, p, tt := newTrayPanelTester(t, wrapped, true)
 
-	// Footer remains visible inside the panel viewport alongside multi-group strip + capture row.
+	// Footer remains visible inside the panel viewport alongside the capture row.
 	quitRect, ok := tt.Find("打开 Lanflow")
 	if !ok || quitRect.Y+quitRect.H > 550 {
 		t.Fatalf("footer 打开 Lanflow rect = %+v (ok=%v), want visible inside 550 height", quitRect, ok)
 	}
 
-	// Switch group via horizontal group pill strip.
-	if err := tt.Click("自动选择"); err != nil {
-		t.Fatal(err)
-	}
-	if p.group != "自动选择" || !tt.HasText("自动测速") {
-		t.Fatalf("expected 自动选择 active with 自动测速 badge: group=%q texts=%q", p.group, tt.Texts())
-	}
-
-	// Open the scrollable "全部代理组" browser.
-	if err := tt.Click("全部代理组"); err != nil {
-		t.Fatal(err)
-	}
-	if !p.groupView {
-		t.Fatal("expected groupView enabled after clicking 全部代理组")
-	}
-	// Run one post-layout frame so ui.List uses its measured height (126 DIP) rather
-	// than window height fallback on mount.
+	// The name of the group opens the groups in the list's place.
+	trayClick(t, tt, "切换代理组，当前 节点选择")
 	tt.Frame()
-	// "915 ms" (Region-Group-15 row delay pill) is omitted until scrolled or searched.
+	if !p.groupView || tt.HasText("测试延迟") {
+		t.Fatalf("no list of the groups: %q", tt.Texts())
+	}
+	main, ok := tt.AccessByRole(ui.RoleButton, "节点选择")
+	if !ok || main.Value != "东京 03, 已选中, 86 毫秒" || !tt.HasText("主") {
+		t.Fatalf("the main group is %+v, texts %q", main, tt.Texts())
+	}
+	// The last one is built once it is scrolled to, or searched for.
 	if tt.HasText("915 ms") {
 		t.Fatalf("expected trailing group row to be virtualized away before scroll/search")
 	}
-	// Scrolling the group list brings the last group row into view.
 	p.groupList.ScrollToEnd()
 	tt.Frame()
 	if !tt.HasText("915 ms") {
 		t.Fatalf("scrolling group list did not reveal Region-Group-15 delay: %q", tt.Texts())
 	}
-	p.groupList.ScrollTo(0, ui.Start)
+	trayClick(t, tt, "搜索")
+	tt.Type("exit-15") // the node it leads to
 	tt.Frame()
-	// Search inside all-groups browser finds Region-Group-15 and shows its current node and delay.
-	p.groupQuery = "Group-15"
-	tt.Frame()
-	if !tt.HasText("Region-Group-15") || !tt.HasText("Exit-15") || !tt.HasText("915 ms") {
+	if !tt.HasText("Region-Group-15") || tt.HasText("Region-Group-14") || !tt.HasText("Exit-15") || !tt.HasText("915 ms") {
 		t.Fatalf("group search failed: %q", tt.Texts())
 	}
-	// Clicking a group row selects it, exits groupView, and displays its nodes.
-	if err := tt.Click("Region-Group-15"); err != nil {
-		t.Fatal(err)
+	// Clicking a group row selects it, and displays its nodes.
+	trayClick(t, tt, "Region-Group-15")
+	if p.groupView || p.searching || p.group != "Region-Group-15" || !tt.HasText("Alt-15") {
+		t.Fatalf("selecting a group failed: groupView=%v group=%q texts=%q", p.groupView, p.group, tt.Texts())
 	}
+	// And back without choosing one.
+	trayClick(t, tt, "切换代理组，当前 Region-Group-15")
+	trayClick(t, tt, "返回节点列表")
 	if p.groupView || p.group != "Region-Group-15" || !tt.HasText("Alt-15") {
-		t.Fatalf("selecting group from browser failed: groupView=%v group=%q texts=%q", p.groupView, p.group, tt.Texts())
+		t.Fatalf("the way back leads to %q: %q", p.group, tt.Texts())
 	}
 }
 
@@ -527,34 +509,22 @@ func TestTrayPanelFixAndUnfixAutoGroup(t *testing.T) {
 		return model.ProxyGroup{}
 	}
 
-	if err := tt.Click("固定选择 香港 01"); err != nil {
-		t.Fatalf("tray click fix: %v", err)
-	}
-	tt.Frame()
+	trayPick(t, tt, "香港 01")
 	if g := findAuto(); g.Now != "香港 01" || g.Fixed != "香港 01" {
 		t.Fatalf("tray after fix: now=%q fixed=%q", g.Now, g.Fixed)
 	}
-	if !tt.HasText("已固定") {
-		t.Fatalf("tray expected 已固定 tag: %q", tt.Texts())
+	if row, _ := tt.AccessByRole(ui.RoleButton, "香港 01"); !strings.HasPrefix(row.Value, "已固定") {
+		t.Fatalf("tray expected 已固定: %+v", row)
 	}
 
-	if err := tt.Click("取消固定 香港 01"); err != nil {
-		t.Fatalf("tray click unfix: %v", err)
-	}
-	tt.Frame()
+	trayPick(t, tt, "香港 01")
 	if g := findAuto(); g.Fixed != "" {
 		t.Fatalf("tray after unfix: fixed=%q, want empty", g.Fixed)
 	}
 
-	// 组头的「已固定」标签同样可以取消固定（固定节点被过滤或删除时的入口）。
-	if err := tt.Click("固定选择 东京 03"); err != nil {
-		t.Fatalf("tray click fix again: %v", err)
-	}
-	tt.Frame()
-	if err := tt.Click("取消固定（东京 03）"); err != nil {
-		t.Fatalf("tray click header unfix: %v", err)
-	}
-	tt.Frame()
+	// 第一行「自动」同样可以取消固定（固定节点被过滤或删除时的入口）。
+	trayPick(t, tt, "东京 03")
+	trayPick(t, tt, "自动")
 	if g := findAuto(); g.Fixed != "" {
 		t.Fatalf("tray after header unfix: fixed=%q, want empty", g.Fixed)
 	}

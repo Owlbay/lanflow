@@ -5,17 +5,13 @@ package i18n
 func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{
-			"主":                  "Main",
-			"全部代理组":              "All Proxy Groups",
-			"打开快捷面板…":            "Open Quick Panel…",
-			"返回节点列表":             "Back to Node List",
-			"切换订阅":               "Switch Subscription",
-			"当前：%s · %d 个节点":     "Active: %s · %d nodes",
-			"当前：%s · %d 个节点|one": "Active: %s · %d node",
-			"当前为直连模式，节点选择不生效": "Direct mode is active; node selection does not apply",
+			"主":             "Main",
+			"全部代理组":         "All Proxy Groups",
+			"打开快捷面板…":       "Open Quick Panel…",
+			"返回节点列表":        "Back to Node List",
+			"切换订阅":          "Switch Subscription",
 			"打开":            "Open",
 			"搜索代理组":         "Search proxy groups",
-			"搜索代理组…":        "Search proxy groups…",
 			"接管系统全部流量":      "Route all system traffic through TUN",
 			"暂无可用代理组":       "No proxy groups available",
 			"没有匹配“%s”的代理组":  "No proxy groups matching “%s”",
@@ -31,6 +27,8 @@ func init() {
 			"系统代理|面板":       "System Proxy",
 			"（已固定）":         " (fixed)",
 			"（固定 %s 不可用）":   " (fixed %s unavailable)",
+			"切换代理组，当前 %s":   "Switch proxy group, currently %s",
+			"直连时不生效":        "No effect in Direct",
 		}
 	})
 }

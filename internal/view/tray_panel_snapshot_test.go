@@ -171,6 +171,84 @@ func trayEverything(t *testing.T, h *panelTestHost, _ *trayPanel, tt *ui.Tester)
 	trayTap(t, tt, i18n.T("TUN 模式"))
 }
 
+// trayAuto has the group of the fake that chooses by itself be fixed to its
+// at-th member, which does not work if down. It is the second.
+func trayAuto(at int, down bool) func(*testing.T, *trayAPI) {
+	return func(_ *testing.T, a *trayAPI) {
+		a.proxies = func(px *model.ProxySnapshot) {
+			g := &px.Groups[1]
+			g.Fixed = g.All[at]
+			if g.Now = g.Fixed; down {
+				g.Now = g.All[0]
+				pr := px.Proxies[g.Fixed]
+				pr.Delay = -1
+				px.Proxies[g.Fixed] = pr
+			}
+		}
+	}
+}
+
+func trayBalance(_ *testing.T, a *trayAPI) {
+	a.proxies = func(px *model.ProxySnapshot) {
+		g := &px.Groups[1]
+		g.Type, g.Now, g.Fixed = model.GroupLoadBalance, "", ""
+	}
+}
+
+// trayTesting has the main group's nodes measured, 5 of 13 so far.
+func trayTesting(_ *testing.T, a *trayAPI) {
+	a.proxies = func(px *model.ProxySnapshot) {
+		px.TestDone, px.TestTotal = 5, 13
+		for i, n := range px.Groups[0].All {
+			if pr := px.Proxies[n]; i > 0 {
+				if pr.Testing = true; i%2 == 0 {
+					pr.Delay = 0
+				}
+				px.Proxies[n] = pr
+			}
+		}
+	}
+}
+
+// trayGroupAt shows the i-th group's nodes.
+func trayGroupAt(i int) func(*testing.T, *panelTestHost, *trayPanel, *ui.Tester) {
+	return func(_ *testing.T, h *panelTestHost, p *trayPanel, tt *ui.Tester) {
+		p.selectGroup(h.api.Proxies().Groups[i].Name)
+		tt.Frame()
+	}
+}
+
+// trayFinds searches for q.
+func trayFinds(q string) func(*testing.T, *panelTestHost, *trayPanel, *ui.Tester) {
+	return func(t *testing.T, _ *panelTestHost, _ *trayPanel, tt *ui.Tester) {
+		trayClick(t, tt, i18n.T("搜索"))
+		tt.Type(q)
+		tt.Frame()
+	}
+}
+
+func trayShowGroups(_ *testing.T, _ *panelTestHost, p *trayPanel, tt *ui.Tester) {
+	p.showGroups(true)
+	tt.Frame()
+}
+
+// trayKeys has the keyboard move to the second row under the current one.
+func trayKeys(t *testing.T, h *panelTestHost, p *trayPanel, tt *ui.Tester) {
+	trayClick(t, tt, i18n.T("搜索"))
+	for range 3 {
+		tt.Key(0, ui.KeyDown)
+		tt.Frame()
+	}
+}
+
+func trayDirect(t *testing.T, a *trayAPI) {
+	if err := a.SetMode(model.ModeDirect); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func trayMany(_ *testing.T, a *trayAPI) { trayNodes(a, 100) }
+
 // traySnaps are the panel's states (specs/tray-panel §3).
 var traySnaps = []traySnap{
 	{name: "running"},
@@ -198,12 +276,18 @@ var traySnaps = []traySnap{
 	{name: "agent-request", prep: func(_ *testing.T, h *panelTestHost, _ *trayPanel, _ *ui.Tester) { trayRequests(h, 1) }},
 	{name: "agent-requests", prep: func(_ *testing.T, h *panelTestHost, _ *trayPanel, _ *ui.Tester) { trayRequests(h, 3) }},
 	{name: "decrypting", set: trayDecrypts},
-	{name: "direct", set: func(t *testing.T, a *trayAPI) {
-		if err := a.SetMode(model.ModeDirect); err != nil {
-			t.Fatal(err)
-		}
-	}},
+	{name: "direct", set: trayDirect},
 	{name: "long-name", set: trayLongName},
+	{name: "search", prep: trayFinds("0")},
+	{name: "search-none", prep: trayFinds("zz")},
+	{name: "groups", prep: trayShowGroups},
+	{name: "auto-group", prep: trayGroupAt(1)},
+	{name: "auto-fixed", set: trayAuto(1, false), prep: trayGroupAt(1)},
+	{name: "auto-fixed-down", set: trayAuto(1, true), prep: trayGroupAt(1)},
+	{name: "load-balance", set: trayBalance, prep: trayGroupAt(1)},
+	{name: "testing", set: trayTesting},
+	{name: "many-nodes", set: trayMany},
+	{name: "keys", set: trayMany, prep: trayKeys},
 	{name: "everything", set: trayDecrypts, prep: trayEverything},
 	{name: "more-menu", set: func(t *testing.T, a *trayAPI) {
 		if err := app.EditSettings(a, func(s *model.Settings) { s.CaptureEnabled = true }); err != nil {
@@ -216,10 +300,17 @@ var traySnaps = []traySnap{
 	{name: "no-subscription-commands", set: trayNoSubscription, prep: trayTaps("更多", "复制终端代理命令")},
 	{name: "contrast", pref: ui.Preferences{HighContrast: true}, set: trayDecrypts, prep: trayEverything},
 	{name: "contrast-stopped", pref: ui.Preferences{HighContrast: true}, set: trayCore(model.CoreStopped, "", "")},
+	{name: "contrast-nodes", pref: ui.Preferences{HighContrast: true}, set: trayMany, prep: trayKeys},
 	{name: "large", pref: ui.Preferences{TextScale: 1.5}},
+	{name: "larger", pref: ui.Preferences{TextScale: 2}},
+	{name: "large-groups", pref: ui.Preferences{TextScale: 2}, prep: trayShowGroups},
+	{name: "large-search", pref: ui.Preferences{TextScale: 2}, prep: trayFinds("0")},
+	{name: "large-testing", pref: ui.Preferences{TextScale: 2}, set: trayTesting},
+	{name: "large-direct", pref: ui.Preferences{TextScale: 2}, set: trayDirect},
 	{name: "large-error", pref: ui.Preferences{TextScale: 1.5}, set: trayCore(model.CoreError, "配置解析失败：proxies[3]: unsupport proxy type: hysteria3", "")},
 	{name: "large-tun", pref: ui.Preferences{TextScale: 2}, prep: trayTaps("TUN 模式")},
 	{name: "windows", os: "windows"},
+	{name: "windows-top-menu", os: "windows-top", set: trayNoSubscription, prep: trayTaps("更多")},
 	{name: "windows-menu", os: "windows", prep: trayTaps("更多")},
 	{name: "linux-no-subscription-menu", os: "linux", set: trayNoSubscription, prep: trayTaps("更多")},
 	{name: "windows-no-subscription-menu", os: "windows", set: trayNoSubscription, prep: trayTaps("更多")},
@@ -254,6 +345,9 @@ func (sh traySnap) open(t *testing.T, dark bool) *ui.Tester {
 	case "wayland":
 		p.setOS("linux")
 		p.centered = false
+	case "windows-top": // under a taskbar at the top
+		p.setOS("windows")
+		p.hangs = true
 	default:
 		p.setOS(sh.os)
 	}
@@ -281,6 +375,8 @@ func TestTrayPanelSnapshots(t *testing.T) {
 	langs := i18n.Languages
 	if lang := snapLang(t); lang != "" {
 		langs = []string{lang}
+	} else if raceEnabled {
+		langs = langs[:1] // the same again, in other words
 	}
 	dir, only := os.Getenv("LANFLOW_SNAP_DIR"), os.Getenv("LANFLOW_SNAP_ONLY")
 	if dir != "" {
@@ -338,6 +434,28 @@ func trayLaidOut(t *testing.T, tt *ui.Tester) {
 		}
 	}
 	wordsWhole(t, tt)
+
+	// Whole rows of the list, each with a name to read.
+	all := tt.AccessAll()
+	i := slices.IndexFunc(all, func(a ui.AccessInfo) bool { return a.Role == ui.RoleList })
+	if i < 0 || all[i].Bounds.H < 1 { // or scrolled out of sight
+		return
+	}
+	list, named := all[i].Bounds, 0
+	for _, a := range all {
+		if a.Role != ui.RoleButton && a.Role != ui.RoleListItem || a.Bounds.X > list.X+1 || a.Bounds.Y < list.Y-1 || a.Bounds.Y+a.Bounds.H > list.Y+list.H+1 {
+			continue
+		}
+		for _, e := range page {
+			if e.text != "" && strings.HasPrefix(a.Name, e.text) && e.box.Y > a.Bounds.Y && e.box.Y+e.box.H < a.Bounds.Y+a.Bounds.H && e.box.W >= 40 {
+				named++
+				break
+			}
+		}
+	}
+	if named < 2 {
+		t.Errorf("%d names show in the list at %+v", named, list)
+	}
 }
 
 // writeTraySnap writes the panel in tt, as high as it is. Where the window's
