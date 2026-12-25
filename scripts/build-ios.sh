@@ -125,9 +125,9 @@ APPEX="$APP/PlugIns/PacketTunnel.appex"
 # --- 4. the icon and the launch screen's color ------------------------------
 # mygo.json's UILaunchScreen names the color LaunchBackground of the app's
 # asset catalog. MyGo makes that color in one value only, so the catalog is
-# compiled again here, with the app's icon as MyGo puts it in (1024 pixels,
-# over white: the App Store takes no transparency) and the color light and
-# dark: the token Bg of internal/view/env/tokens.go (TestLaunchBackground).
+# compiled again here, with the app's icon light and dark (scripts/icon, to
+# the edges and opaque: the App Store takes no transparency) and the color light
+# and dark: the token Bg of internal/view/env/tokens.go (TestLaunchBackground).
 LAUNCH_LIGHT=F2F2F4
 LAUNCH_DARK=111113
 echo "==> Assets.car (icon, launch screen $LAUNCH_LIGHT / $LAUNCH_DARK)"
@@ -145,10 +145,11 @@ cat >"$CATALOG/LaunchBackground.colorset/Contents.json" <<EOF
 ],$CATALOG_INFO}
 EOF
 cat >"$CATALOG/AppIcon.appiconset/Contents.json" <<EOF
-{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],$CATALOG_INFO}
+{"images":[
+  {"filename":"light.png","idiom":"universal","platform":"ios","size":"1024x1024"},
+  {"filename":"dark.png","idiom":"universal","platform":"ios","size":"1024x1024","appearances":[{"appearance":"luminosity","value":"dark"}]}
+],$CATALOG_INFO}
 EOF
-ICON="$(json icon)"; ICON="${ICON:-resources/icon.png}"
-sips -z 1024 1024 "$ICON" --out "$WORK/icon.png" >/dev/null
 cat >"$WORK/opaque.go" <<'EOF'
 package main
 
@@ -174,7 +175,9 @@ func main() {
 	}
 }
 EOF
-go run "$WORK/opaque.go" <"$WORK/icon.png" >"$CATALOG/AppIcon.appiconset/icon.png"
+for look in light dark; do
+	go run "$WORK/opaque.go" <"scripts/icon/out/ios-$look.png" >"$CATALOG/AppIcon.appiconset/$look.png"
+done
 xcrun actool --compile "$APP" --platform "$SDK" --minimum-deployment-target "$MIN_OS" \
 	--target-device iphone --target-device ipad --app-icon AppIcon \
 	--output-partial-info-plist "$WORK/assets-info.plist" \

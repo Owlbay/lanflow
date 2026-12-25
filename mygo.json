@@ -27,6 +27,7 @@
     "installerInclude": "scripts/installer.nsh"
   },
   "macos": {
+    "icon": "scripts/icon/out/Assets.car",
     "infoPlist": {
       "LSUIElement": true,
       "NSLocalNetworkUsageDescription": "澜流需要连接局域网中的代理服务器（如路由器或 NAS 上的节点）和设备。Lanflow connects to proxy servers and devices on your local network."
@@ -34,6 +35,7 @@
   },
   "android": {
     "minSdk": 29,
+    "adaptiveIcon": { "foreground": "scripts/icon/out/android-foreground.png", "background": "#EDEDED" },
     "splash": "#F2F2F4",
     "permissions": ["INTERNET", "ACCESS_NETWORK_STATE"]
   },
