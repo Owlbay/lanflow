@@ -117,6 +117,7 @@ var methodLevels = map[string]Level{
 	// ---- exits & network ----
 	"ProbeExits":       LevelRead,
 	"RefreshNetwork":   LevelRead,
+	"CurrentWiFi":      LevelUI, // where the user is; a click in the window
 	"TestSites":        LevelRead,
 	"DNSQuery":         LevelRead,
 	"FlushDNSCache":    LevelWrite,

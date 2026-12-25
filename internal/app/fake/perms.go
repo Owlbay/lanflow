@@ -43,6 +43,7 @@ func (f *Fake) Permissions() []app.PermissionStatus {
 	var out []app.PermissionStatus
 	for _, id := range perm.All {
 		if p, ok := f.perms[id]; ok {
+			p.Needed = id == perm.Location && !p.State.Given() && (len(f.set.SSIDRules) > 0 || f.set.SSIDDefaultSub != "")
 			out = append(out, p)
 		}
 	}

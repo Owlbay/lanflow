@@ -1,0 +1,3 @@
+/* Why the system says Lanflow asks (mygo.json, macos.infoPlist). */
+"NSLocationUsageDescription" = "Wi-Fi に合わせてサブスクリプションを切り替えるには、Wi-Fi の名前が必要です。";
+"NSLocationWhenInUseUsageDescription" = "Wi-Fi に合わせてサブスクリプションを切り替えるには、Wi-Fi の名前が必要です。";

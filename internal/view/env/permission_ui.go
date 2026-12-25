@@ -87,8 +87,8 @@ func (e *Env) permissionNote(u PermissionUse, st app.PermissionStatus) Permissio
 	case perm.Denied:
 		n.Missing, n.Button, n.OnTap = true, i18n.T("重试"), ask
 	case perm.NotAsked, perm.Dismissed, perm.Unknown:
-		if st.Pending || st.Waiting || n.Busy {
-			n.Missing, n.Button, n.OnTap = st.Pending, e.firstAskLabel(st.ID), ask
+		if st.Pending || st.Needed || st.Waiting || n.Busy {
+			n.Missing, n.Button, n.OnTap = st.Pending || st.Needed, e.firstAskLabel(st.ID), ask
 		}
 	}
 	if n.Missing {

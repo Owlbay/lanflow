@@ -5,7 +5,6 @@ package netinfo
 
 import (
 	"net"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -129,60 +128,4 @@ func parseScutilDNS(out string) []string {
 		return dedup(first)
 	}
 	return dedup(fallback)
-}
-
-// ipconfigSummary is what we read from `ipconfig getsummary <if>`.
-type ipconfigSummary struct {
-	SSID string // "" when absent or redacted
-	WiFi bool   // InterfaceType : WiFi
-}
-
-var ssidLine = regexp.MustCompile(`(?m)^\s*SSID\s*:\s*(.*?)\s*$`)
-
-// parseIPConfigSummary extracts the SSID and interface type. macOS 14+
-// prints "<redacted>" unless the app has Location Services permission;
-// that is reported as an empty SSID.
-func parseIPConfigSummary(out string) ipconfigSummary {
-	var s ipconfigSummary
-	if m := ssidLine.FindStringSubmatch(out); len(m) == 2 && !redacted(m[1]) {
-		s.SSID = m[1]
-	}
-	for _, line := range strings.Split(out, "\n") {
-		k, v, ok := strings.Cut(line, ":")
-		if ok && strings.TrimSpace(k) == "InterfaceType" && strings.EqualFold(strings.TrimSpace(v), "WiFi") {
-			s.WiFi = true
-		}
-	}
-	return s
-}
-
-// parseAirportNetwork extracts the SSID from `networksetup
-// -getairportnetwork <if>` ("Current Wi-Fi Network: Foo"). "You are not
-// associated with an AirPort network.", "<if> is not a Wi-Fi interface."
-// and redacted values all yield "".
-func parseAirportNetwork(out string) string {
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		lower := strings.ToLower(line)
-		if strings.Contains(lower, "not associated") || strings.Contains(lower, "not a wi-fi") || strings.Contains(lower, "error") {
-			return ""
-		}
-		if _, v, ok := strings.Cut(line, "Network:"); ok {
-			v = strings.TrimSpace(v)
-			if redacted(v) {
-				return ""
-			}
-			return v
-		}
-	}
-	return ""
-}
-
-// isWiFiPort reports whether a hardware port name denotes Wi-Fi.
-func isWiFiPort(name string) bool {
-	n := strings.ToLower(name)
-	return strings.Contains(n, "wi-fi") || strings.Contains(n, "airport") || strings.Contains(n, "wlan")
 }

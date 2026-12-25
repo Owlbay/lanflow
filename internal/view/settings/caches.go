@@ -67,6 +67,9 @@ func (p *Page) Hidden() {
 	p.menuBar.mu.Lock()
 	p.menuBar.key, p.menuBar.src, p.menuBar.w = "", nil, 0
 	p.menuBar.mu.Unlock()
+	if p.f2.wifi != nil && !p.f2.wifi.open {
+		p.f2.wifi = nil // 添加规则… does not open its form over another page
+	}
 	p.clearAndroidAppIcons()
 }
 

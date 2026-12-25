@@ -281,6 +281,11 @@ type deps struct {
 	// permGiven are what follows when a permission that was missing is there
 	// (permafter.go).
 	permGiven map[Permission]permAfter
+	// wifi reads the name of the Wi-Fi network (netinfo.WiFiName; nil = there
+	// is none); only wifi.go calls it. wifiNeedsVPN (nil = no) is
+	// netinfo.WiFiNeedsVPN.
+	wifi         func(ctx context.Context) (string, error)
+	wifiNeedsVPN func(ctx context.Context) bool
 }
 
 // ---- real adapters ----
@@ -425,6 +430,8 @@ func realDeps(ctrl *controller.Client, mgr *core.Manager, store *profile.Store, 
 		store:         store,
 		prof:          realProfile{},
 		netinfo:       netinfo.Get,
+		wifi:          netinfo.WiFiName,
+		wifiNeedsVPN:  netinfo.WiFiNeedsVPN,
 		httpDirect:    netx.Direct,
 		httpVia:       netx.ViaPort,
 		directProbe:   physicalProbe,

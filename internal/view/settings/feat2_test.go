@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
-	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
@@ -128,83 +127,6 @@ func TestShortcutConflictAndWithShortcut(t *testing.T) {
 			t.Errorf("no name for %s", a)
 		}
 	}
-}
-
-// Wi-Fi rules: 使用当前 Wi-Fi fills the SSID, 添加 saves the rule with the
-// chosen subscription, duplicates are refused, 删除 removes the rule and
-// 其他网络 sets the default.
-func TestWiFiRulesSection(t *testing.T) {
-	f := fake.NewInstant()
-	e, r := testEnv(f)
-	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 900)
-	if err := tt.Click("代理"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !tt.HasText("按 Wi-Fi 切换订阅") || !tt.HasText("当前 Wi-Fi：Home-5G") {
-		t.Fatalf("section missing: %q", tt.Texts())
-	}
-	if err := tt.Click("使用当前 Wi-Fi"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if p.f2.wifiSSID != "Home-5G" {
-		t.Fatalf("SSID not filled: %q", p.f2.wifiSSID)
-	}
-	chooseOption(t, tt, "订阅", "备用机场")
-	if err := tt.Click("添加"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	set := f.Settings()
-	if len(set.SSIDRules) != 1 || set.SSIDRules[0].SSID != "Home-5G" || set.SSIDRules[0].SubscriptionID != "s2" {
-		t.Fatalf("rule = %+v", set.SSIDRules)
-	}
-	if len(r.toasts) != 0 { // the list shows it
-		t.Fatalf("toasts = %q", r.toasts)
-	}
-	// The same network again is refused.
-	typeInto(t, tt, "Wi-Fi 名称（SSID）", "home-5g")
-	if !tt.HasText("Wi-Fi「Home-5G」已有规则。") || len(f.Settings().SSIDRules) != 1 {
-		t.Fatalf("duplicate accepted: %q", tt.Texts())
-	}
-	// Default for other networks.
-	chooseOption(t, tt, "其他网络", "我的机场")
-	if f.Settings().SSIDDefaultSub != "s1" {
-		t.Fatalf("default = %q", f.Settings().SSIDDefaultSub)
-	}
-	if err := tt.Click("删除"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	e.FlushUndo()
-	e.WaitUndo(0)
-	if len(f.Settings().SSIDRules) != 0 {
-		t.Fatalf("rule not deleted: %+v", f.Settings().SSIDRules)
-	}
-}
-
-// Without an SSID the section explains why and hides 使用当前 Wi-Fi.
-func TestWiFiSectionWithoutSSID(t *testing.T) {
-	f := fake.NewInstant()
-	e, _ := testEnv(f)
-	e.API = noSSID{f}
-	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 900)
-	if err := tt.Click("代理"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if tt.HasText("使用当前 Wi-Fi") || !tt.HasText("读取当前 Wi-Fi 名称需要定位权限（系统设置 › 隐私与安全性 › 定位服务）") {
-		t.Fatalf("empty SSID: %q", tt.Texts())
-	}
-}
-
-type noSSID struct{ app.API }
-
-func (noSSID) NetInfo() model.NetInfo {
-	return model.NetInfo{Interface: "Ethernet (en5)", LANIP: "10.0.0.2"}
 }
 
 // Download mirror: a preset saves at once, 测速 lists every preset with

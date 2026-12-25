@@ -60,7 +60,8 @@ import (
 // CaptureStatus.CA can be "retired". The buttons of the window's
 // notifications use the first and the bell the second with nothing else, and
 // only through the others does a window get a permission a method lacks, so
-// like 2 it must not stay on a service without them.
+// like 2 it must not stay on a service without them. CurrentWiFi, which adding
+// a Wi-Fi rule begins with; NetInfo has the name only while there are rules.
 const ProtocolVersion = 7
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).

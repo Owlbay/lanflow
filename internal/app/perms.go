@@ -97,6 +97,9 @@ type PermissionStatus struct {
 	// Pending (待授权): something in the background was left out for lack of
 	// it, and is until it is given (RequestPermissions).
 	Pending bool
+	// Needed: it is missing for something the user has set up, which does
+	// nothing without it, be it Pending or not (the Wi-Fi rules).
+	Needed bool
 	// Ops (待授权) are the operations of it that something in the background
 	// was to do, and the user has to (RunPermissionOp).
 	Ops []PermissionOp
@@ -241,6 +244,9 @@ func (s *Service) authorize(src Source, id Permission, w Work) (perm.State, erro
 		return st, ErrAuthCanceled
 	}
 	if !st.Given() {
+		if id == perm.Location {
+			s.noteLocationWanted(st)
+		}
 		src.click.end()
 	} else if asked && !w.wanted(s.d.now()) {
 		return st, ErrAuthCanceled
@@ -352,8 +358,20 @@ func (s *Service) permissionStands(id Permission, seen permSeen) (perm.State, *p
 	}
 	if old.state != seen.state {
 		s.em.emit(TopicPerms)
+		if id == perm.Location {
+			s.locationStands()
+		}
 	}
 	return seen.state, f
+}
+
+// permissionSeen reports whether the system was asked yet how id stands.
+func (s *Service) permissionSeen(id Permission) bool {
+	a := &s.perms
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, ok := a.states[id]
+	return ok
 }
 
 // resumeUnfinished does what the user clicked for and id, which is given, was
@@ -482,6 +500,9 @@ func (s *Service) recheckSkipped() {
 // Permissions implements API.Permissions.
 func (s *Service) Permissions() []PermissionStatus {
 	pending := s.skippedSubjects()
+	s.mu.RLock()
+	rules := wifiRules(s.state.settings)
+	s.mu.RUnlock()
 	a := &s.perms
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -492,6 +513,9 @@ func (s *Service) Permissions() []PermissionStatus {
 			p.State = perm.NotNeeded
 		} else if p.State == "" {
 			p.State = perm.Unknown
+		}
+		if _, seen := a.states[id]; seen && id == perm.Location && rules {
+			p.Needed = !p.State.Given()
 		}
 		problem := func(key askKey) {
 			if err := a.problems[key]; err != nil && p.Problem == "" {
@@ -511,10 +535,12 @@ func (s *Service) Permissions() []PermissionStatus {
 			}
 			problem(askKey{id, op})
 		}
-		used := p.Waiting || p.Pending || len(p.Ops) > 0 || p.Problem != ""
+		used := p.Waiting || p.Pending || p.Needed || len(p.Ops) > 0 || p.Problem != ""
 		switch p.State {
 		case perm.Allowed, perm.Denied, perm.Blocked, perm.Restricted:
-			used = true
+			// The location is missing with Location Services off, whether or
+			// not Lanflow ever had a use for it.
+			used = used || id != perm.Location || a.asked[id] || p.State == perm.Allowed && rules
 		case perm.Unknown:
 			used = used || a.asked[id]
 		}
@@ -620,6 +646,17 @@ func (s *Service) noteAsked(id Permission) {
 	}
 	if err != nil {
 		s.alog.Warnf("which permissions were asked for: %v", err)
+	}
+}
+
+// noteLocationWanted remembers that the user wanted the location where no
+// prompt comes for it: they are told that it is missing, and find it in
+// 设置 › 授权 from now on (Permissions).
+func (s *Service) noteLocationWanted(st perm.State) {
+	switch st {
+	case perm.Blocked, perm.Denied, perm.Restricted:
+		s.noteAsked(perm.Location)
+		s.em.emit(TopicPerms)
 	}
 }
 

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -435,6 +434,7 @@ func TestObfuscateRoundTrip(t *testing.T) {
 
 func TestWiFiRulesSwitchSubscription(t *testing.T) {
 	h := newHarness(t, nil)
+	w := onWiFi(h, "")
 	office, _ := h.store.Put(model.Subscription{Name: "办公", Source: "url", URL: "https://example.com/office"})
 	_ = h.store.SetContent(office.ID, []byte("proxies: []\n"))
 	home := h.s.Status().CurrentSubscription
@@ -444,10 +444,6 @@ func TestWiFiRulesSwitchSubscription(t *testing.T) {
 	if err := h.s.SaveSettings(set); err != nil {
 		t.Fatal(err)
 	}
-	ssid := ""
-	h.s.d.netinfo = func(context.Context) (model.NetInfo, error) {
-		return model.NetInfo{LANIP: "192.168.1.23", SSID: ssid}, nil
-	}
 
 	// No SSID (wired, or macOS hiding it): nothing happens.
 	h.s.recheck()
@@ -455,7 +451,7 @@ func TestWiFiRulesSwitchSubscription(t *testing.T) {
 		t.Fatalf("switched without an SSID: %s", cur)
 	}
 	// Joining the office network switches (case-insensitively), with a toast.
-	ssid = "office-wifi"
+	w.join("office-wifi")
 	h.s.recheck()
 	if cur := h.s.Status().CurrentSubscription; cur != office.ID {
 		t.Fatalf("not switched: %s", cur)
@@ -479,7 +475,7 @@ func TestWiFiRulesSwitchSubscription(t *testing.T) {
 	}
 	// Another network without a rule: the default subscription.
 	_ = h.s.UseSubscription(office.ID)
-	ssid = "Cafe"
+	w.join("Cafe")
 	h.s.recheck()
 	if cur := h.s.Status().CurrentSubscription; cur != home {
 		t.Fatalf("default not applied: %s", cur)
@@ -489,7 +485,7 @@ func TestWiFiRulesSwitchSubscription(t *testing.T) {
 	set.SSIDRules = []model.SSIDRule{{SSID: "Gone", SubscriptionID: "s999"}}
 	set.SSIDDefaultSub = ""
 	_ = h.s.SaveSettings(set)
-	ssid = "Gone"
+	w.join("Gone")
 	h.s.recheck()
 	if cur := h.s.Status().CurrentSubscription; cur != home {
 		t.Fatalf("switched to a missing subscription: %s", cur)

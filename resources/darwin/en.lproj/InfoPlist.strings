@@ -1,0 +1,3 @@
+/* Why the system says Lanflow asks (mygo.json, macos.infoPlist). */
+"NSLocationUsageDescription" = "Switching subscriptions by Wi-Fi needs the network's name.";
+"NSLocationWhenInUseUsageDescription" = "Switching subscriptions by Wi-Fi needs the network's name.";

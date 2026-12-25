@@ -513,13 +513,33 @@ var cancelCases = map[Permission]struct {
 	perm.Certificate:   {cases: certificateCancelCases},
 	perm.VPN:           {waits: "permission-on-use/T05"},
 	perm.Notifications: {waits: "permission-on-use/T08"},
-	perm.Location:      {waits: "permission-on-use/T09"},
 	perm.SyncFolder:    {waits: "permission-on-use/T11"},
 	perm.ICloud:        {waits: "permission-on-use/T12"},
 	perm.LocalNetwork:  {waits: "permission-on-use/T12"},
 	perm.InstallApps:   {waits: "permission-on-use/T12"},
 	perm.Shortcuts:     {waits: "permission-on-use/T11"},
 	perm.LoginItem:     {waits: "permission-on-use/T11"},
+	perm.Location: {cases: map[string]cancelCase{
+		"add Wi-Fi rule": {
+			prepare: func(h *harness) {
+				f := perm.NewFake(perm.NotAsked)
+				f.Answer = func(context.Context, Permission) (perm.State, error) { return perm.Dismissed, nil }
+				h.s.d.perms = perm.Items{perm.Location: f.Items()[perm.Location]}
+				onWiFi(h, "Office")
+			},
+			do: func(h *harness) error { // as the window: the call, the prompt, the call again
+				_, err := h.s.CurrentWiFi()
+				if auth := (*AuthError)(nil); !errors.As(err, &auth) {
+					return err
+				}
+				if err := h.s.RequestPermissions([]Permission{perm.Location}); err != nil {
+					return err
+				}
+				_, err = h.s.CurrentWiFi()
+				return err
+			},
+		},
+	}},
 }
 
 type cancelCase struct {

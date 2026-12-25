@@ -22,6 +22,7 @@ const siteTimeout = 5 * time.Second
 // public endpoint up again and re-measures the main exit.
 func (s *Service) RefreshNetwork() error {
 	err := s.refreshNetInfo()
+	s.goBackground(s.wifiCheck) // may switch the subscription, which can take long
 	s.refreshYou()
 	s.scheduleMainProbe()
 	return err
@@ -40,6 +41,8 @@ func (s *Service) storeNetInfo(info model.NetInfo, err error) error {
 	s.mu.Lock()
 	if err == nil || info.LANIP != "" {
 		info.PublicIPStatus, info.PublicIPError = s.state.net.PublicIPStatus, s.state.net.PublicIPError
+		was := s.state.net // wifi.go
+		info.SSID, info.WiFiNeedsVPN, info.WiFiNeedsPermission = was.SSID, was.WiFiNeedsVPN, was.WiFiNeedsPermission
 		s.state.net = info
 	}
 	s.state.st.LANAddress = info.LANIP

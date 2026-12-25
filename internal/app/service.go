@@ -377,6 +377,9 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	if d.appDNS == nil {
 		d.appDNS = lookupVia
 	}
+	if d.wifi == nil {
+		d.wifi = func(context.Context) (string, error) { return "", nil }
+	}
 	if d.perms == nil {
 		d.perms = perm.Items{}
 	}
@@ -490,6 +493,8 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 		s.state.hintDone = true
 	}
 	s.readAsked()
+	s.readWiFiSeen()
+	d.permGiven[perm.Location] = s.wifiGiven
 	s.migrateLegacyCore()
 	s.resolveBinaryLocked()
 	v := s.readStore()

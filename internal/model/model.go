@@ -432,7 +432,7 @@ type ExitRoute struct {
 // NetInfo is local network information.
 type NetInfo struct {
 	Interface string // "Wi-Fi (en0)"
-	SSID      string
+	SSID      string // read only while rules switch by Wi-Fi (Settings.SSIDRules)
 	LANIP     string
 	Gateway   string
 	DNS       []string
@@ -441,6 +441,12 @@ type NetInfo struct {
 	// fills You(): "fetching", "ok" or "failed" ("" before the first try).
 	PublicIPStatus string
 	PublicIPError  string // why the last lookup failed, for PublicIPStatus == "failed"
+	// WiFiNeedsVPN: iOS does not tell the name of the Wi-Fi network before the
+	// first connection, which makes the VPN configuration.
+	WiFiNeedsVPN bool `json:",omitempty"`
+	// WiFiNeedsPermission: the name takes a permission of this system (the
+	// location) that is not given. Unset where it takes none.
+	WiFiNeedsPermission bool `json:",omitempty"`
 }
 
 // SiteCheck is a connectivity test result.

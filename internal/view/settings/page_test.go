@@ -28,6 +28,17 @@ type rec struct {
 // view, as the shell's kit does.
 type testKit struct{ env.Kit }
 
+func (k testKit) Section(c *ui.Context, title, note string, body func()) {
+	k.Kit.Section(c, title, note, func() {
+		if note != "" {
+			ui.Text(c, note)
+		}
+		if body != nil {
+			body()
+		}
+	})
+}
+
 func (k testKit) Row(c *ui.Context, label, desc string, control func()) {
 	row := ui.Row(c).Gap(10)
 	env.Reveal(row, label)

@@ -339,44 +339,6 @@ func (p *Page) phoneDelayRows(c *ui.Context, s model.Settings) {
 	}
 }
 
-// phoneWiFi is 按 Wi-Fi 切换订阅 on a phone: a row per rule (the Wi-Fi →
-// the subscription), 添加规则 at the end, each pushing its editor, and
-// 其他网络's choice.
-func (p *Page) phoneWiFi(c *ui.Context, s model.Settings) {
-	e := p.e
-	e.Kit.Section(c, i18n.T("按 Wi-Fi 切换订阅"), "", func() {
-		names, byName, byID := p.subNames()
-		for _, r := range p.wifiRules(s) {
-			ssid := r.SSID
-			sub := byID[r.SubscriptionID]
-			desc := ""
-			if sub == "" {
-				sub, desc = i18n.T(wifiNoSwitch), i18n.T("对应的订阅已不存在")
-			}
-			if p.navRow(c, ssid, desc, "→ "+sub) {
-				p.pushPage(ssid, func(c *ui.Context) { p.phoneWiFiRule(c, ssid) })
-			}
-		}
-		if actionRow(c, i18n.T("添加规则"), false, p.saving || len(names) == 0).Clicked() {
-			p.f2.wifiSSID, p.f2.wifiErr = strings.TrimSpace(e.API.NetInfo().SSID), ""
-			if len(names) > 0 {
-				p.f2.wifiSub = names[0]
-			}
-			p.pushPage(i18n.T("添加规则"), p.phoneWiFiAdd)
-		}
-		def := byID[s.SSIDDefaultSub]
-		if def == "" {
-			def = i18n.T(wifiNoSwitch)
-		}
-		p.selectRow(c, i18n.T("其他网络"), i18n.T("没有规则的 Wi-Fi；有线或读不到名称的网络不切换"), def,
-			append([]string{i18n.T(wifiNoSwitch)}, names...), func(v string) {
-				s := p.current()
-				s.SSIDDefaultSub = byName[v]
-				p.save(s, "", nil)
-			})
-	})
-}
-
 // subNames are the subscriptions' names in order, and the maps between
 // names and IDs.
 func (p *Page) subNames() ([]string, map[string]string, map[string]string) {
@@ -415,39 +377,6 @@ func (p *Page) phoneWiFiRule(c *ui.Context, ssid string) {
 			p.deleteWiFiRule(ssid)
 		}
 	})
-}
-
-// phoneWiFiAdd adds a rule: the Wi-Fi's name (the current one filled in),
-// the subscription, 添加.
-func (p *Page) phoneWiFiAdd(c *ui.Context) {
-	e := p.e
-	names, byName, _ := p.subNames()
-	cur := strings.TrimSpace(e.API.NetInfo().SSID)
-	label := i18n.T("Wi-Fi 名称（SSID）")
-	phoneGroup(c, func() {
-		ui.Box(c).Padding(12).Children(func() {
-			if textField(c, "wifi-ssid", label, &p.f2.wifiSSID, label, p.f2.wifiErr).Changed() {
-				p.f2.wifiErr = ""
-			}
-		})
-		if cur != "" && p.f2.wifiSSID != cur && actionRow(c, i18n.Tf("使用当前 Wi-Fi「%s」", cur), false, false).Clicked() {
-			p.f2.wifiSSID, p.f2.wifiErr = cur, ""
-		}
-	})
-	phoneBlock(c, i18n.T("切换到"), "", func() {
-		for _, name := range names {
-			if phoneCheckRow(c, e.Kit, name, name == p.f2.wifiSub) {
-				p.f2.wifiSub = name
-			}
-		}
-	})
-	if wideButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("添加"), Disabled: p.saving || len(names) == 0}).Clicked() {
-		before := p.f2.wifiAdded
-		p.addWiFiRule(p.current(), byName)
-		if p.f2.wifiAdded != before {
-			p.sub = nil
-		}
-	}
 }
 
 // phoneCheckRow is a row of a list of choices, checked when on; it

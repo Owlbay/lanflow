@@ -558,6 +558,7 @@ var settledCases = map[EventID]func(t *testing.T){
 	EvWiFiFailed: func(t *testing.T) {
 		for _, away := range []bool{true, false} {
 			h := newHarness(t, nil)
+			w := onWiFi(h, "")
 			must(t, h.s.StartCore())
 			office, _ := h.store.Put(model.Subscription{Name: "办公", Source: "url", URL: "https://example.com/office"})
 			must(t, h.store.SetContent(office.ID, []byte("proxies: []\n")))
@@ -565,9 +566,7 @@ var settledCases = map[EventID]func(t *testing.T){
 				s.SSIDRules = []model.SSIDRule{{SSID: "Office", SubscriptionID: office.ID}}
 			})
 			join := func(ssid string) {
-				h.s.mu.Lock()
-				h.s.state.net.SSID = ssid
-				h.s.mu.Unlock()
+				w.join(ssid)
 				h.s.wifiCheck()
 			}
 			h.core.mu.Lock()

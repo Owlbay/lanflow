@@ -132,7 +132,11 @@ type Items map[ID]Item
 // System are the permissions of the system Lanflow runs on. Those that take
 // more than the system to give (the helper needs a core, the certificate its
 // key) are added by the service.
-func System() Items { return Items{} }
+func System() Items {
+	m := Items{}
+	addLocation(m) // location_*.go
+	return m
+}
 
 // Query is Item.Query of id.
 func (m Items) Query(ctx context.Context, id ID) State {

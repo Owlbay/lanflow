@@ -101,6 +101,7 @@ var apiMethods = []Method{
 	{Name: "UpdateAllRuleProviders", Error: true, Level: LevelWrite},
 	{Name: "ProbeExits", Error: true, Level: LevelRead, Doc: "measure all current exits via Cloudflare trace"},
 	{Name: "RefreshNetwork", Error: true, Level: LevelRead},
+	{Name: "CurrentWiFi", Results: []string{"string"}, Error: true, Level: LevelUI, Doc: "CurrentWiFi reads the name of the Wi-Fi network, \"\" off Wi-Fi, for the user who is about to add a rule for it: systems count it as the location, so it lacks perm.Location until that is given. Window only. With rules it is in NetInfo as well."},
 	{Name: "TestSites", Error: true, Level: LevelRead},
 	{Name: "DNSQuery", Params: []Param{{Name: "name", Type: "string"}, {Name: "qtype", Type: "string"}}, Results: []string{"model.DNSResult"}, Error: true, Level: LevelRead},
 	{Name: "FlushDNSCache", Error: true, Level: LevelWrite},
@@ -504,6 +505,9 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{}, api.ProbeExits()
 	case "RefreshNetwork":
 		return []any{}, api.RefreshNetwork()
+	case "CurrentWiFi":
+		r0, err := api.CurrentWiFi()
+		return []any{r0}, err
 	case "TestSites":
 		return []any{}, api.TestSites()
 	case "DNSQuery":

@@ -160,7 +160,7 @@ var searchSections = []searchSection{
 	}, everywhere},
 	{tabProxy, "按 Wi-Fi 切换订阅", []searchRow{
 		{label: "其他网络", keywords: "wifi ssid subscription"},
-	}, everywhere},
+	}, notAndroid},
 	// TUN
 	{tabTUN, "", []searchRow{
 		{label: "TUN 模式（增强模式）", keywords: "tun enhanced"},

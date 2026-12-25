@@ -1,6 +1,7 @@
 package view
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -136,4 +137,4 @@ var settingsSnapshots = append([]snapshot{
 			t.Fatalf("no dialog: %q", tt.Texts())
 		}
 	}},
-}, permissionSnapshots...)
+}, slices.Concat(permissionSnapshots, wifiSnapshots)...)

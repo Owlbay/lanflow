@@ -7,9 +7,9 @@ import NetworkExtension
 /// user to allow the VPN), started, stopped and messaged.
 ///
 /// Methods: "start", "stop", "status" → {"status"}, "message" {"data":
-/// JSON text} → {"data": JSON text}. Event "status" {"status", "error"?}
-/// on every change. The App Group paths Go finds itself (group_ios.go):
-/// the service needs them before the app runs.
+/// JSON text} → {"data": JSON text}, "wifi" → {"vpn", "ssid"}. Event
+/// "status" {"status", "error"?} on every change. The App Group paths Go
+/// finds itself (group_ios.go): the service needs them before the app runs.
 ///
 /// An app's plugin is made as the app launches, before its window, so this
 /// one also gives the window its appearance (LanflowAppearance), whose
@@ -73,6 +73,23 @@ final class LanflowTunnelPlugin: MyGoPlugin {
                     }
                 } catch {
                     reply(.failure(PluginFailure("Message", error.localizedDescription)))
+                }
+            }
+        case "wifi":
+            // iOS tells the name to an app that has a VPN configuration, so
+            // without one it is not even asked for.
+            load(create: false) { manager, error in
+                if let error {
+                    reply(.failure(PluginFailure("Config", error.localizedDescription)))
+                    return
+                }
+                guard manager != nil else {
+                    reply(.success(["vpn": false, "ssid": ""]))
+                    return
+                }
+                NEHotspotNetwork.fetchCurrent { network in
+                    let ssid = network?.ssid ?? ""
+                    DispatchQueue.main.async { reply(.success(["vpn": true, "ssid": ssid])) }
                 }
             }
         default:

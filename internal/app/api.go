@@ -280,6 +280,11 @@ type API interface {
 	// ---- exits & network ----
 	ProbeExits() error // measure all current exits via Cloudflare trace
 	RefreshNetwork() error
+	// CurrentWiFi reads the name of the Wi-Fi network, "" off Wi-Fi, for the
+	// user who is about to add a rule for it: systems count it as the
+	// location, so it lacks perm.Location until that is given. Window only.
+	// With rules it is in NetInfo as well.
+	CurrentWiFi() (string, error)
 	TestSites() error
 	DNSQuery(name, qtype string) (model.DNSResult, error)
 	FlushDNSCache() error

@@ -439,6 +439,11 @@ func (cl *Client) RefreshNetwork() (err error) {
 	return
 }
 
+func (cl *Client) CurrentWiFi() (res0 string, err error) {
+	err = cl.call("CurrentWiFi", nil, &res0)
+	return
+}
+
 func (cl *Client) TestSites() (err error) {
 	err = cl.call("TestSites", nil)
 	return

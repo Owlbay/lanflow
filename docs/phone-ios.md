@@ -97,8 +97,8 @@ codesign -dv --entitlements - build/ios-simulator/Lanflow.app
 包隧道需要付费的 Apple Developer Program 账号。在 developer.apple.com 上：
 
 1. 建 App Group `group.com.lanflow.app` 和 iCloud 容器 `iCloud.com.lanflow.app`。
-2. App ID `com.lanflow.app`：打开 Network Extensions、App Groups（选上面的组）和 iCloud（选 iCloud Documents，容器选上面的容器；iCloud 同步与数据包迁移要用）。
-3. App ID `com.lanflow.app.PacketTunnel`：打开 Network Extensions 与 App Groups，不需要 iCloud。
+2. App ID `com.lanflow.app`：打开 Network Extensions、App Groups（选上面的组）、iCloud（选 iCloud Documents，容器选上面的容器；iCloud 同步与数据包迁移要用）和 Access Wi-Fi Information（按 Wi-Fi 切换订阅要用，权限 `com.apple.developer.networking.wifi-info`）。
+3. App ID `com.lanflow.app.PacketTunnel`：打开 Network Extensions 与 App Groups，不需要 iCloud 和 Access Wi-Fi Information。
 4. 证书：开发用 Apple Development，TestFlight / App Store 用 Apple Distribution，装进钥匙串。为两个 App ID 各做一个描述文件（开发用选 Development 并勾选测试设备；TestFlight 与上架都用 App Store），下载安装（双击，或放进 `~/Library/Developer/Xcode/UserData/Provisioning Profiles`）。改了 App ID 的功能后，描述文件要重新生成。
 5. 在 `mygo.json` 的 `ios` 一节填 `team`（以及需要时的 `provisioningProfile`、`distribution`），然后用 `LANFLOW_IOS_EXT_PROFILE` 指向扩展的描述文件运行 `scripts/build-ios.sh device`。
 6. 用 Xcode 的 Devices 窗口或 `xcrun devicectl device install app` 安装 `.ipa`，首次连接时系统会请求允许添加 VPN 配置。

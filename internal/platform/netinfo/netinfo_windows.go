@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
-	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -46,10 +45,7 @@ type adapter struct {
 	vpn       bool // true for Wintun / TUN / VPN drivers (excludes VM switches)
 }
 
-func get(parent context.Context) (model.NetInfo, error) {
-	ctx, cancel := withBudget(parent)
-	defer cancel()
-
+func get(context.Context) (model.NetInfo, error) {
 	var info model.NetInfo
 	a, err := primaryAdapter()
 	if err != nil || a == nil {
@@ -64,13 +60,6 @@ func get(parent context.Context) (model.NetInfo, error) {
 	info.IPv6 = a.ipv6
 	info.Gateway = a.gateway
 	info.DNS = a.dns
-	if a.wifi {
-		if ssid, ok := wlanSSID(a.guid); ok {
-			info.SSID = ssid
-		} else if out, err := runCommand(ctx, "netsh", "wlan", "show", "interfaces"); err == nil {
-			info.SSID = parseNetshWlan(oemToUTF8(out), a.name)
-		}
-	}
 	return info, nil
 }
 
@@ -207,121 +196,4 @@ func isVPNName(name string) bool {
 func isVirtualDesc(desc string) bool {
 	d := strings.ToLower(desc)
 	return strings.Contains(d, "hyper-v") || strings.Contains(d, "vmware") || strings.Contains(d, "virtualbox")
-}
-
-// oemToUTF8 converts OEM-codepage command output (netsh) to UTF-8.
-func oemToUTF8(s string) string {
-	if s == "" {
-		return ""
-	}
-	b := []byte(s)
-	const cpOEMCP = 1
-	n, err := windows.MultiByteToWideChar(cpOEMCP, 0, &b[0], int32(len(b)), nil, 0)
-	if err != nil || n <= 0 {
-		return s
-	}
-	w := make([]uint16, n)
-	if _, err := windows.MultiByteToWideChar(cpOEMCP, 0, &b[0], int32(len(b)), &w[0], n); err != nil {
-		return s
-	}
-	return string(utf16.Decode(w))
-}
-
-var (
-	modWlanAPI             = windows.NewLazySystemDLL("wlanapi.dll")
-	procWlanOpenHandle     = modWlanAPI.NewProc("WlanOpenHandle")
-	procWlanCloseHandle    = modWlanAPI.NewProc("WlanCloseHandle")
-	procWlanFreeMemory     = modWlanAPI.NewProc("WlanFreeMemory")
-	procWlanEnumInterfaces = modWlanAPI.NewProc("WlanEnumInterfaces")
-	procWlanQueryInterface = modWlanAPI.NewProc("WlanQueryInterface")
-)
-
-type wlanInterfaceInfo struct {
-	InterfaceGuid windows.GUID
-	Description   [256]uint16
-	State         uint32
-}
-
-type wlanInterfaceInfoList struct {
-	NumberOfItems uint32
-	Index         uint32
-	InterfaceInfo [1]wlanInterfaceInfo
-}
-
-type wlanConnectionAttributes struct {
-	State          uint32
-	ConnectionMode uint32
-	ProfileName    [256]uint16
-	SSIDLength     uint32
-	SSID           [32]byte
-}
-
-// wlanSSID queries the connected Wi-Fi SSID natively through wlanapi.dll
-// without flashing a console or parsing localized netsh output.
-func wlanSSID(guidStr string) (string, bool) {
-	if procWlanOpenHandle.Find() != nil || procWlanEnumInterfaces.Find() != nil ||
-		procWlanQueryInterface.Find() != nil || procWlanFreeMemory.Find() != nil ||
-		procWlanCloseHandle.Find() != nil {
-		return "", false
-	}
-	var negVer uint32
-	var handle windows.Handle
-	r, _, _ := procWlanOpenHandle.Call(2, 0, uintptr(unsafe.Pointer(&negVer)), uintptr(unsafe.Pointer(&handle)))
-	if r != 0 {
-		return "", false
-	}
-	defer procWlanCloseHandle.Call(uintptr(handle), 0)
-
-	var list *wlanInterfaceInfoList
-	r, _, _ = procWlanEnumInterfaces.Call(uintptr(handle), 0, uintptr(unsafe.Pointer(&list)))
-	if r != 0 || list == nil {
-		return "", false
-	}
-	defer procWlanFreeMemory.Call(uintptr(unsafe.Pointer(list)))
-
-	items := unsafe.Slice(&list.InterfaceInfo[0], int(list.NumberOfItems))
-	wantGUID, err := windows.GUIDFromString(guidStr)
-	hasWantGUID := err == nil && guidStr != ""
-
-	const (
-		wlanStateConnected              = 1
-		wlanIntfOpcodeCurrentConnection = 7
-	)
-	var picked *windows.GUID
-	for i := range items {
-		it := &items[i]
-		if hasWantGUID && it.InterfaceGuid == wantGUID {
-			if it.State != wlanStateConnected {
-				return "", true
-			}
-			picked = &it.InterfaceGuid
-			break
-		}
-		if picked == nil && it.State == wlanStateConnected {
-			picked = &it.InterfaceGuid
-		}
-	}
-	if picked == nil {
-		return "", true
-	}
-
-	var dataSize uint32
-	var attr *wlanConnectionAttributes
-	r, _, _ = procWlanQueryInterface.Call(
-		uintptr(handle),
-		uintptr(unsafe.Pointer(picked)),
-		wlanIntfOpcodeCurrentConnection,
-		0,
-		uintptr(unsafe.Pointer(&dataSize)),
-		uintptr(unsafe.Pointer(&attr)),
-		0,
-	)
-	if r != 0 || attr == nil {
-		return "", false
-	}
-	defer procWlanFreeMemory.Call(uintptr(unsafe.Pointer(attr)))
-	if attr.SSIDLength == 0 || attr.SSIDLength > uint32(len(attr.SSID)) {
-		return "", true
-	}
-	return string(attr.SSID[:attr.SSIDLength]), true
 }

@@ -60,11 +60,7 @@ func (p *Page) proxy(c *ui.Context, s model.Settings, st model.Status) {
 		})
 	})
 	p.delaySection(c, s)
-	if env.PhoneUI && e.Phone {
-		p.phoneWiFi(c, s)
-	} else {
-		p.wifiSection(c, s) // 按 Wi-Fi 切换订阅 (wifi.go)
-	}
+	p.wifiSection(c, s) // 按 Wi-Fi 切换订阅 (wifi.go)
 }
 
 // ---- TUN ----

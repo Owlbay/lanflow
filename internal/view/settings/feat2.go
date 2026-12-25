@@ -13,11 +13,7 @@ type feat2UI struct {
 	hotkeyErrs  map[string]string
 	hotkeyShown map[string]bool
 
-	// 按 Wi-Fi 切换订阅: the add-rule form
-	wifiSSID  string
-	wifiSub   string // subscription name chosen in the add form
-	wifiErr   string
-	wifiAdded int // bumps the add form's key so it clears
+	wifi *wifiAdd // 按 Wi-Fi 切换订阅: the last press on 添加规则…
 
 	// 下载镜像
 	mirrorCustom     field

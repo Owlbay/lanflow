@@ -25,6 +25,7 @@ import (
 	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/profile"
 	"lanflow/internal/seqring"
 )
@@ -44,6 +45,9 @@ type Fake struct {
 	// sequence numbers for the incremental reads (pages.go)
 	logTotal, logEpoch uint64
 	perms              map[app.Permission]app.PermissionStatus // perms.go
+	wifi               string                                  // wifi.go
+	wifiNeedsVPN       bool
+	wifiFails          bool
 	closedTotal        uint64
 	connVer            *seqring.Versions[model.Connection]
 	rules              []model.Rule
@@ -106,7 +110,7 @@ func New() *Fake { f := build(); f.Delay = 600 * time.Millisecond; go f.loop(); 
 func NewInstant() *Fake { return build() }
 
 func build() *Fake {
-	f := &Fake{subsFns: map[int]func(app.Topic){}, stop: make(chan struct{})}
+	f := &Fake{subsFns: map[int]func(app.Topic){}, stop: make(chan struct{}), wifi: "Home-5G"}
 	now := time.Now()
 	f.geoInfo = model.GeoDataInfo{UpdatedAt: now.Add(-3 * 24 * time.Hour), Files: 4}
 	f.st = model.Status{Core: model.CoreRunning, CoreVersion: "v1.19.33", StartedAt: now.Add(-2*time.Hour - 13*time.Minute),
@@ -599,7 +603,17 @@ func (f *Fake) You() *model.EndpointInfo {
 	return &model.EndpointInfo{IP: "116.227.38.12", Place: &p, ISP: "中国电信", ASN: "AS4812", BoundIface: "en0"}
 }
 func (f *Fake) NetInfo() model.NetInfo {
-	return model.NetInfo{Interface: "Wi-Fi (en0)", SSID: "Home-5G", LANIP: "192.168.1.23", Gateway: "192.168.1.1", DNS: []string{"192.168.1.1"}, PublicIPStatus: "ok"}
+	n := model.NetInfo{Interface: "Wi-Fi (en0)", LANIP: "192.168.1.23", Gateway: "192.168.1.1", DNS: []string{"192.168.1.1"}, PublicIPStatus: "ok"}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n.WiFiNeedsVPN = f.wifiNeedsVPN
+	if p, ok := f.perms[perm.Location]; ok {
+		n.WiFiNeedsPermission = !p.State.Given()
+	}
+	if len(f.set.SSIDRules) > 0 || f.set.SSIDDefaultSub != "" {
+		n.SSID, _ = f.wifiLocked()
+	}
+	return n
 }
 func (f *Fake) Sites() []model.SiteCheck {
 	f.mu.Lock()

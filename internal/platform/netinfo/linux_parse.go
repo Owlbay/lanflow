@@ -7,10 +7,14 @@ package netinfo
 // a build tag so unit tests run on every host.
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"net"
 	"net/netip"
+	"os"
+	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -370,4 +374,43 @@ func unescapeNmcli(s string) string {
 		b.WriteByte(s[i])
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// linuxWireless reports whether iface is a Wi-Fi adapter. A variable so tests
+// can substitute a fake.
+var linuxWireless = func(iface string) bool {
+	_, err := os.Stat("/sys/class/net/" + iface + "/phy80211")
+	return err == nil
+}
+
+// linuxWiFiSSID asks iwgetid, then nmcli: errWiFiName means that there is
+// neither.
+func linuxWiFiSSID(ctx context.Context, iface string) (string, error) {
+	told := false
+	for _, ask := range []struct {
+		parse func(string) string
+		cmd   []string
+	}{
+		{parseIwgetid, []string{"iwgetid", iface, "-r"}},
+		{parseIwgetid, []string{"iwgetid", "-r"}},
+		{parseNmcliWiFi, []string{"nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi"}},
+	} {
+		out, err := runCommand(ctx, ask.cmd[0], ask.cmd[1:]...)
+		if err != nil {
+			// iwgetid ends with an error off Wi-Fi, too.
+			told = told || !errors.Is(err, exec.ErrNotFound) && ctx.Err() == nil
+			continue
+		}
+		if ssid := ask.parse(out); ssid != "" {
+			return ssid, nil
+		}
+		told = true
+	}
+	switch {
+	case !linuxWireless(iface):
+		return "", nil
+	case !told:
+		return "", errWiFiName
+	}
+	return "", ErrNotYet
 }

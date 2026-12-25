@@ -2,12 +2,14 @@ package netpage
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
@@ -41,6 +43,36 @@ func open(p *Page, h int) *ui.Tester {
 	return ui.NewTester(envtest.Themed(env.FormDesktop, p.View), 1000, h)
 }
 
+// The name of the Wi-Fi network is read only for the rules that switch the
+// subscription by it: without one the line has the interface alone, and says
+// nothing of a name.
+func TestWiFiNameWithRulesOnly(t *testing.T) {
+	const bare, named = "Wi-Fi (en0)", "Wi-Fi (en0) · Home-5G"
+	for _, c := range []struct {
+		name string
+		edit func(s *model.Settings)
+		want string
+	}{
+		{"no rule", func(*model.Settings) {}, bare},
+		{"a rule", func(s *model.Settings) { s.SSIDRules = []model.SSIDRule{{SSID: "Office", SubscriptionID: "s1"}} }, named},
+		{"the default", func(s *model.Settings) { s.SSIDDefaultSub = "s1" }, named},
+	} {
+		f := fake.NewInstant()
+		if err := app.EditSettings(f, c.edit); err != nil {
+			t.Fatal(err)
+		}
+		e, _ := testEnv(f)
+		texts := open(New(e), 1400).Texts()
+		i := slices.Index(texts, "网络接口")
+		if i < 0 || i+2 >= len(texts) || texts[i+1] != c.want || texts[i+2] != "局域网 IP" {
+			t.Errorf("%s: want 网络接口, %q, 局域网 IP in %q", c.name, c.want, texts)
+		}
+		if name := strings.Contains(strings.Join(texts, "\n"), "Home-5G"); name != (c.want == named) {
+			t.Errorf("%s: the name shows: %v", c.name, name)
+		}
+	}
+}
+
 // 概况 shows the chain, the exit cards, the local network and the proxy status; the
 // other tabs hold the sites and the DNS tool, and 泄漏检查 is on 检测.
 func TestCardsAndSites(t *testing.T) {
@@ -48,7 +80,7 @@ func TestCardsAndSites(t *testing.T) {
 	e, r := testEnv(f)
 	p := New(e)
 	tt := open(p, 1400)
-	for _, s := range []string{"概况", "连通性", "本机", "路由器", "互联网", "直连出口", "116.227.38.12", "中国电信 AS4812", "代理出口 · 节点选择", "45.76.211.38", "东京 03", "Vultr AS20473", "经中转", "入口 上海 · 中国电信（101.89.12.40） → 落地 东京", "本机网络", "Home-5G", "代理状态", "已开启", "7890（HTTP + SOCKS5）"} {
+	for _, s := range []string{"概况", "连通性", "本机", "路由器", "互联网", "直连出口", "116.227.38.12", "中国电信 AS4812", "代理出口 · 节点选择", "45.76.211.38", "东京 03", "Vultr AS20473", "经中转", "入口 上海 · 中国电信（101.89.12.40） → 落地 东京", "本机网络", "Wi-Fi (en0)", "代理状态", "已开启", "7890（HTTP + SOCKS5）"} {
 		if !tt.HasText(s) {
 			t.Errorf("missing %q", s)
 		}

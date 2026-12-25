@@ -337,7 +337,7 @@ func (s *Service) watchSystem() {
 			}
 			w.tick()
 			s.recheckStuckProxy()
-			s.feat2Tick() // Wi-Fi subscription rules, automatic WebDAV backup (feat2state.go)
+			s.feat2Tick() // automatic WebDAV backup (feat2state.go)
 			s.pruneHistory()
 			ticks++
 			if ticks%12 == 0 || onAndroid() {
@@ -497,6 +497,9 @@ func (s *Service) recheckFor(triggers []string) {
 			why += " besides Lanflow's own changes (" + strings.Join(sortedKeys(self), ", ") + ")"
 		}
 		s.alog.Debugf("network recheck skipped after %s: %s (%s)", trig, why, time.Since(start).Round(time.Millisecond))
+		if s.wifiUntold() {
+			s.wifiCheck() // Windows connects some time after the address is there
+		}
 		return
 	}
 

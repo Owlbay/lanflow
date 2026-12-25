@@ -22,7 +22,7 @@ const (
 
 // get gathers the Linux network view: /proc/net/route for default gateway
 // and primary interface (pure Go), /etc/resolv.conf (plus resolvectl when
-// systemd-resolved's stub is in use) for DNS, and iwgetid/nmcli for Wi-Fi SSID.
+// systemd-resolved's stub is in use) for DNS.
 func get(parent context.Context) (model.NetInfo, error) {
 	ctx, cancel := withBudget(parent)
 	defer cancel()
@@ -57,9 +57,6 @@ func get(parent context.Context) (model.NetInfo, error) {
 	}
 
 	info.DNS = linuxDNS(ctx, iface)
-	if iface != "" && !isVirtualName(iface) {
-		info.SSID = linuxWiFiSSID(ctx, iface)
-	}
 
 	if info.Interface == "" && info.LANIP == "" {
 		if ctx.Err() != nil {
@@ -85,21 +82,22 @@ func linuxDNS(ctx context.Context, iface string) []string {
 	return servers
 }
 
-func linuxWiFiSSID(ctx context.Context, iface string) string {
-	if out, err := runCommand(ctx, "iwgetid", iface, "-r"); err == nil {
-		if ssid := parseIwgetid(out); ssid != "" {
-			return ssid
-		}
+func wifiNeedsVPN(context.Context) bool { return false }
+
+// wifiName is the network of the default route's interface.
+func wifiName(parent context.Context) (string, error) {
+	ctx, cancel := withBudget(parent)
+	defer cancel()
+	data, err := os.ReadFile(procNetRoutePath)
+	if err != nil {
+		return "", err
 	}
-	if out, err := runCommand(ctx, "iwgetid", "-r"); err == nil {
-		if ssid := parseIwgetid(out); ssid != "" {
-			return ssid
-		}
+	iface := parseLinuxPrimaryRoute(string(data)).Interface
+	if iface == "" {
+		return "", ErrNoNetwork
 	}
-	if out, err := runCommand(ctx, "nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi"); err == nil {
-		if ssid := parseNmcliWiFi(out); ssid != "" {
-			return ssid
-		}
+	if isVirtualName(iface) {
+		return "", ErrNotYet
 	}
-	return ""
+	return linuxWiFiSSID(ctx, iface)
 }

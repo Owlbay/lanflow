@@ -366,6 +366,7 @@ func (p *Page) sectionDialogs(c *ui.Context, t *ui.Theme, s model.Settings, st m
 		p.feedbackConfigDialog(c, t, s, p.e.API.FeedbackInfo())
 	case tabProxy:
 		p.bypassDialog(c, s)
+		p.wifiDialog(c)
 		if env.PhoneUI {
 			p.appProxyDialog(c)
 		}

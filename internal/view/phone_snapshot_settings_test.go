@@ -1,6 +1,7 @@
 package view
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -70,7 +71,7 @@ var phoneSettingsSnapshots = append([]snapshot{
 	// The search: what it finds in every section, and nothing.
 	{name: "settings-search", page: env.Settings, arg: "general", prep: searchSettings("dns")},
 	{name: "settings-search-none", page: env.Settings, arg: "general", prep: searchSettings("zzz")},
-}, permissionSnapshots...)
+}, slices.Concat(permissionSnapshots, wifiSnapshots)...)
 
 // searchSettings types text in 设置's search.
 func searchSettings(text string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {

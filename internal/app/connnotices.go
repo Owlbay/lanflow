@@ -146,6 +146,9 @@ func (s *Service) settleRunning() {
 	if tun {
 		s.Settle(UntilTUNSettled)
 	}
+	if onPhone() {
+		s.goBackground(s.wifiCheck) // the first connection is what iOS wants first
+	}
 }
 
 // settleBySettings withdraws what no longer matters under set; tunOff says
@@ -164,7 +167,7 @@ func (s *Service) settleBySettings(set model.Settings, tunOff bool) {
 	if !set.TailscaleBuiltin.Enabled {
 		us = append(us, UntilLoggedIn, UntilApproved)
 	}
-	if len(set.SSIDRules) == 0 && set.SSIDDefaultSub == "" {
+	if !wifiRules(set) {
 		us = append(us, UntilWiFiSettled)
 	}
 	if autoBackupInterval(set.WebDAV.AutoBackup) == 0 || strings.TrimSpace(set.WebDAV.URL) == "" {

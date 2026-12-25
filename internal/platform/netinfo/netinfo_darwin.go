@@ -15,7 +15,7 @@ import (
 func prepareCommand(*exec.Cmd) {}
 
 // get gathers the macOS network picture: default route first (it decides
-// the interface), then hardware port names, DNS and SSID concurrently so
+// the interface), then hardware port names and DNS concurrently so
 // the whole call stays well inside the 3 s budget.
 func get(parent context.Context) (model.NetInfo, error) {
 	ctx, cancel := withBudget(parent)
@@ -34,7 +34,6 @@ func get(parent context.Context) (model.NetInfo, error) {
 		wg       sync.WaitGroup
 		portName string
 		dns      []string
-		summary  ipconfigSummary
 	)
 	wg.Add(2)
 	go func() {
@@ -49,30 +48,12 @@ func get(parent context.Context) (model.NetInfo, error) {
 			dns = parseScutilDNS(out)
 		}
 	}()
-	if route.Interface != "" && !isTunnelName(route.Interface) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if out, err := runCommand(ctx, "ipconfig", "getsummary", route.Interface); err == nil {
-				summary = parseIPConfigSummary(out)
-			}
-		}()
-	}
 	wg.Wait()
 
 	info.DNS = dns
 	if portName != "" {
 		info.Interface = portName + " (" + route.Interface + ")"
 	}
-	info.SSID = summary.SSID
-	if info.SSID == "" && (summary.WiFi || isWiFiPort(portName)) && ctx.Err() == nil {
-		// ipconfig redacts the SSID without Location Services permission;
-		// networksetup may still report it (or also redact it).
-		if out, err := runCommand(ctx, "networksetup", "-getairportnetwork", route.Interface); err == nil {
-			info.SSID = parseAirportNetwork(out)
-		}
-	}
-
 	if info.Interface == "" && info.LANIP == "" {
 		if err := ctx.Err(); err != nil {
 			return info, errors.New(i18n.T("读取本机网络信息超时"))

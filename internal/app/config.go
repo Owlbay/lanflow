@@ -269,6 +269,7 @@ func (s *Service) storeSettings(old, in model.Settings, running bool) error {
 	s.mu.Unlock()
 	s.em.emit(TopicSettings, TopicProxies)
 	s.settleBySettings(in, old.TUN && !in.TUN)
+	s.wifiRulesSaved(old, in)
 	if err := s.persistSettings(); err != nil {
 		s.alog.Errorf("save settings: %v", err)
 		return err
@@ -286,6 +287,7 @@ func (s *Service) revertSettings(old, in model.Settings, err error) error {
 	s.state.proxies = buildSnapshot(s.state.rawProxy, s.state.testing, back.MainGroup)
 	s.mu.Unlock()
 	i18n.SetLang(back.Language)
+	s.keepWiFiSeen()
 	_ = s.persistSettings()
 	s.em.emit(TopicSettings, TopicProxies)
 	return err

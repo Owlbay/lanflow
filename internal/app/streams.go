@@ -300,6 +300,9 @@ func (s *Service) SetBackground(background bool) {
 		s.wakeRefresh()
 		s.wakeWatch()
 		s.RecheckPermissions() // the user may come from the system settings
+		if onPhone() {
+			s.goBackground(s.wifiCheck) // iOS tells of no change it slept through
+		}
 		if onAndroid() {
 			s.em.emit(TopicStatus, TopicTraffic, TopicMetrics, TopicConns, TopicStats, TopicLogs)
 		}
