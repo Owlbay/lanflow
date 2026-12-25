@@ -56,7 +56,10 @@ func (s *Service) takeOver() bool {
 	}
 	spec := core.Spec{Bin: bin, WorkDir: s.workDir, Config: s.runtime, Controller: s.ctrlAddr, LogFile: logFile}
 	ctx, cancel := s.svcCtx(10 * time.Second)
-	err := s.d.mgr.Adopt(ctx, spec, s.runnerFor(stray.tun))
+	err := errOpenProxy
+	if !s.lacksLockedAuth(s.runtime) {
+		err = s.d.mgr.Adopt(ctx, spec, s.runnerFor(stray.tun))
+	}
 	cancel()
 	if err == nil {
 		s.alog.Infof("took over the running core (tun=%v)", stray.tun)

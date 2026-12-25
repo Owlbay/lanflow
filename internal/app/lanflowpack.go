@@ -38,8 +38,14 @@ func (s *Service) ExportLanflowPack(path, passphrase string, includeSecrets bool
 	if err != nil {
 		return err
 	}
+	if err := s.configLocked(); err != nil {
+		return err
+	}
 	// Link subscriptions' content is left out: an import gives the links
 	// new IDs (ImportSettings), so the content would not find them.
+	if ls, ok := s.d.store.(lockedStore); ok && ls.Locked().Aggregates {
+		return errVaultLocked // the pack holds the aggregates' sources
+	}
 	items, err := bs.BundleItems(false)
 	if err != nil {
 		return err

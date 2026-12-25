@@ -47,7 +47,7 @@ type bundleAggregate struct {
 // bundleSub strips the runtime fields of a subscription; what stays is
 // what the user configured.
 func bundleSub(sub model.Subscription) model.Subscription {
-	sub.Current, sub.Updating, sub.NeedsURL = false, false, false
+	sub.Current, sub.Updating, sub.NeedsURL, sub.LinkLocked = false, false, false, false
 	sub.FilePath = ""
 	sub.Upload, sub.Download, sub.Total = 0, 0, 0
 	sub.Expire, sub.UpdatedAt = time.Time{}, time.Time{}

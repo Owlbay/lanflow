@@ -7,6 +7,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/profile"
 	"lanflow/internal/syncfile"
 )
 
@@ -214,6 +215,12 @@ func (s *Service) resolveRef(ref string) string {
 		if !errors.Is(err, ErrSecretNotFound) {
 			s.alog.Warnf("config sync: keychain read %s: %v", key, err)
 		}
+		return ""
+	}
+	if profile.IsSealed(string(v)) {
+		// Up to 0.2.1 a value the local vault did not open was stored here
+		// as it was (vaultlock.go).
+		s.alog.Warnf("config sync: keychain %s holds a sealed value; ignored", key)
 		return ""
 	}
 	return string(v)

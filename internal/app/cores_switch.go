@@ -275,7 +275,7 @@ func (s *Service) relaunchLocked() error {
 	if err := s.waitGeoReady(); err != nil {
 		return err
 	}
-	if _, err := os.Stat(s.runtime); err != nil {
+	if _, err := os.Stat(s.runtime); err != nil || s.lacksLockedAuth(s.runtime) {
 		return s.startLocked()
 	}
 	s.mu.Lock()

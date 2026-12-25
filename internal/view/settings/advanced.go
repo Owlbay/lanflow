@@ -240,7 +240,10 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 				}
 				p.textRow(c, t, i18n.T("代理认证"), i18n.T("每行一个 用户名:密码"), "adv-auth", &f.auth, 2, false)
 				p.textRow(c, t, i18n.T("免认证的地址"), i18n.T("每行一个网段，例如 127.0.0.1/32"), "adv-skip-auth", &f.skipAuth, 2, false)
-				if !e.Mobile && s.AllowLAN && len(lines(f.auth)) == 0 { // iOS and Android share no proxy with the network
+				switch {
+				case st.AuthLocked:
+					p.sectionBanner(c, "warn", i18n.T("已保存的代理认证读不到，使用这些账号的设备和应用暂时连不上代理。完全退出 Lanflow 再重新打开，并允许它读取密钥，就会恢复；在这里重新填写会替换原来的认证。"), nil)
+				case !e.Mobile && s.AllowLAN && len(lines(f.auth)) == 0: // iOS and Android share no proxy with the network
 					p.sectionBanner(c, "warn", i18n.T("已允许局域网连接但没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), nil)
 				}
 			})

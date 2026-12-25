@@ -262,6 +262,7 @@ iCloud 可能只留下占位文件 `.lanflow.yaml.icloud`。此时 Lanflow 运�
 - 手动节点的凭据字段（`password`、`uuid`、`token`、`authStr`、`ssOptsPassword`、`obfsPassword`）以 `node-<节点 ID>-<字段名>` 为键存入系统钥匙串，文件写 `keychain:node-<id>-<field>`；本机的 `manual-nodes.json` 仍保留一份（权限 0600）。另一台设备缺少钥匙串条目时，节点照常保留但跳过下发给内核（在 `MissingNodeSecrets` 中提示），待重新填写凭据或解锁同步口令后恢复。
 - WebDAV 密码本来就在钥匙串（键 `webdav-password`）；设置了密码时文件写 `webdavPassword: keychain:webdav-password`。
 - 另一台设备读到本机钥匙串没有的引用时，**不报错**：该订阅照常出现在列表里，标为「需要重新输入链接」（`Subscription.NeedsURL`），更新和自动更新跳过并提示；在「编辑」里填入链接后恢复，链接随后写入本机钥匙串。设置页横幅列出这些订阅；手动节点凭据或 WebDAV 密码缺失也会提示。引用保留在文件里，不会因为本机没有值而被删掉。
+- 本机数据文件里的密文（`profiles.json`、`manual-nodes.json`、`settings.json`）解不开时（钥匙串被拒绝、密钥条目丢失），配置同步暂停：不加载也不写入，状态里说明原因；WebDAV 备份和导出同样停用。否则缺了代理认证、链接和凭据的配置会同步到其他设备。解不开的密文原样留在本机，拿到密钥后重启即恢复（`internal/app/vaultlock.go`）。
 - 文件里也接受明文 `https://` 链接和手动节点明文凭据（人或 agent 手写时）；加载后密钥存入钥匙串，文件重写为引用。
 - 同步开启时删除订阅或手动节点会一并删除它对应的钥匙串条目。
 

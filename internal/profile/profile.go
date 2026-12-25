@@ -207,6 +207,9 @@ type Input struct {
 	Overrides   []Layer
 	CustomRules []model.CustomRule
 	ManualNodes []model.ManualNode
+	// LockedNodes are the IDs of the ManualNodes with a credential that
+	// cannot be read (locked.go): they refuse every connection.
+	LockedNodes map[string]bool
 	// ProxyChains are composed after the manual nodes and before the
 	// custom rules, which may target a chain (chains.go).
 	ProxyChains []model.ProxyChain

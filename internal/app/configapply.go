@@ -322,6 +322,9 @@ func (s *Service) applyDoc(doc syncfile.Doc, dryRun bool) (model.ConfigApplyResu
 // applyDocIn is applyDoc with the sync folder whose data bundle new links
 // may wait for: SetConfigSync loads the file before the settings name it.
 func (s *Service) applyDocIn(doc syncfile.Doc, dryRun bool, syncDir string) (model.ConfigApplyResult, error) {
+	if err := s.configLocked(); err != nil {
+		return model.ConfigApplyResult{}, err
+	}
 	p, err := s.planDoc(doc)
 	if err != nil {
 		return model.ConfigApplyResult{}, err
