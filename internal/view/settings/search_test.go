@@ -107,7 +107,7 @@ func TestSearchAcrossTabs(t *testing.T) {
 		}
 		tt.Frame()
 		tt.Frame()
-		if p.Tab() != "general" || p.finding() || !tt.HasText("浅色") {
+		if p.Tab() != "theme" || p.finding() || !tt.HasText("浅色") {
 			t.Fatalf("form %v: the result opens %s: %q", form, p.Tab(), tt.Texts())
 		}
 		if pend := env.RevealPending(); pend != "" {
@@ -173,7 +173,7 @@ func TestSearchKeptWithUnappliedChanges(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	if p.Tab() != "general" || p.finding() || env.RevealPending() != "" {
+	if p.Tab() != "theme" || p.finding() || env.RevealPending() != "" {
 		t.Fatalf("left: on %s, searching %q, %q not brought into view", p.Tab(), p.query, env.RevealPending())
 	}
 
@@ -183,7 +183,7 @@ func TestSearchKeptWithUnappliedChanges(t *testing.T) {
 	if err := tt.Click("由 Lanflow 接管"); err != nil {
 		t.Fatal(err)
 	}
-	r.confirmAccept, r.arg = false, "general#外观"
+	r.confirmAccept, r.arg = false, "theme#外观"
 	tt.Frame()
 	tt.Frame()
 	if p.Tab() != "dns" || env.RevealPending() != "" {

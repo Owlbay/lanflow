@@ -14,6 +14,11 @@ import (
 // phoneSettingsSnapshots are 设置's frames (phoneSnapshots).
 var phoneSettingsSnapshots = []snapshot{
 	{name: "settings-general", page: env.Settings, arg: "general"},
+	{name: "settings-theme", page: env.Settings, arg: "theme"},
+	{name: "dialog-fonts", page: env.Settings, arg: "theme", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+		clickScrolled(t, tt, i18n.T("字体"))
+		tt.Frame()
+	}},
 	{name: "settings-proxy", page: env.Settings, arg: "proxy"},
 	{name: "settings-dns", page: env.Settings, arg: "dns"},
 	{name: "settings-sniffer", page: env.Settings, arg: "sniffer"},

@@ -38,6 +38,7 @@ func runPhone() {
 	i18n.SetLang(api.Settings().Language)
 	view.ApplyLanguage(api.Settings().Language)
 	view.ApplyAppearance(api.Settings().Appearance)
+	view.ApplyTheme(api.UIState().Theme)
 	shell := view.New(api, view.Options{Mobile: true})
 
 	// Deep links (lanflow://, clash://install-config) open the import

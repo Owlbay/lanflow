@@ -96,7 +96,6 @@ var searchSections = []searchSection{
 		{label: "启动后自动开启系统代理", keywords: "system proxy", on: desktopOnly},
 		{label: "启动时不显示窗口", keywords: "silent tray", on: desktopOnly},
 		{label: "关闭窗口时", keywords: "close tray", on: desktopOnly},
-		{label: "外观", keywords: "dark light theme"},
 		{label: "语言", keywords: "language english"},
 		{label: "触感反馈", keywords: "haptic vibration", on: mobileOnly},
 		{label: "新手引导", keywords: "guide tutorial welcome help"},
@@ -119,6 +118,18 @@ var searchSections = []searchSection{
 		{label: "诊断信息", keywords: "diagnostics zip"},
 		{label: "缓存", keywords: "cache"},
 	}, everywhere},
+	// 主题配置
+	{tabTheme, "", []searchRow{
+		{label: "外观", keywords: "dark light theme appearance"},
+		{label: "主题色", keywords: "accent color theme"},
+	}, everywhere},
+	{tabTheme, "文字", []searchRow{
+		{label: "文字大小", keywords: "text size scale zoom"},
+		{label: "字体", keywords: "font family typeface"},
+	}, everywhere},
+	{tabTheme, "", []searchRow{
+		{label: "应用图标", keywords: "logo icon dock"},
+	}, desktopOnly},
 	// 同步
 	{tabSync, "配置同步", []searchRow{
 		{label: "同步位置", keywords: "icloud sync"},

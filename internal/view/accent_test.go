@@ -128,7 +128,7 @@ func TestAccentLeavesNothingBehind(t *testing.T) {
 		arg  string
 	}
 	places := []place{{env.Overview, ""}, {env.Proxies, ""}, {env.Subs, ""}, {env.Aggregate, ""}, {env.Conns, ""}, {env.Capture, ""}, {env.Logs, ""},
-		{env.Rules, ""}, {env.Net, ""}, {env.Stats, ""}, {env.Probe, ""}, {env.Settings, "general"}, {env.Settings, "proxy"}, {env.Settings, "dns"},
+		{env.Rules, ""}, {env.Net, ""}, {env.Stats, ""}, {env.Probe, ""}, {env.Settings, "general"}, {env.Settings, "theme"}, {env.Settings, "proxy"}, {env.Settings, "dns"},
 		{env.Settings, "sniffer"}, {env.Settings, "override"}, {env.Settings, "sync"}, {env.Settings, "kernel"}, {env.Settings, "advanced"}}
 	for _, form := range []struct {
 		name string

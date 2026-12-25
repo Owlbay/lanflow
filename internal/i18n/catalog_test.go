@@ -74,6 +74,7 @@ var keyTables = map[string]string{
 	"internal/view/settings/page.go":        "tabNames",
 	"internal/view/settings/cores.go":       "channelNames",
 	"internal/view/settings/mirror.go":      "mirrorDirect mirrorCustom",
+	"internal/view/settings/theme.go":       "accentNames logoNames",
 	"internal/view/settings/wifi.go":        "wifiNoSwitch",
 	// parse hands the messages to its fill, which formats them with Tf.
 	"internal/view/settings/atrust.go": "parse()",

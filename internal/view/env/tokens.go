@@ -69,6 +69,7 @@ func themeFor(p *palette, dark bool, prefs ui.Preferences) *ui.Theme {
 	t.Radius = 10
 	prefs.Accent = ui.Color{} // or the system's accent would replace the tokens'
 	prefs.TextScale = textScale(prefs)
+	t.Font = textChoice.Load().Font
 	t = t.WithPreferences(prefs)
 	t.Border = k.edge() // which the preferences would mix with the text's
 	return t
@@ -177,6 +178,31 @@ var accents = []accent{
 	{
 		Light: accentSet{Fill: ui.Hex("#2B66F0"), OnFill: ui.Hex("#FFFFFF"), Text: ui.Hex("#1F55D6"), Soft: ui.Hex("#E9F0FE")},
 		Dark:  accentSet{Fill: ui.Hex("#2F69F2"), OnFill: ui.Hex("#FFFFFF"), Text: ui.Hex("#8AB0FF"), Soft: ui.Hex("#1E2B4C")},
+	},
+	{
+		ID:    "sky",
+		Light: accentSet{Fill: ui.Hex("#0B74B8"), OnFill: ui.Hex("#FFFFFF"), Text: ui.Hex("#0A5F98"), Soft: ui.Hex("#E3F1FB")},
+		Dark:  accentSet{Fill: ui.Hex("#0D78BE"), OnFill: ui.Hex("#FFFFFF"), Text: ui.Hex("#7CC4F8"), Soft: ui.Hex("#14303F")},
+	},
+	{
+		ID:    "teal",
+		Light: accentSet{Fill: ui.Hex("#017F7F"), OnFill: ui.Hex("#FFFFFF"), Text: ui.Hex("#016868"), Soft: ui.Hex("#DFF3F2")},
+		Dark:  accentSet{Fill: ui.Hex("#0A8282"), OnFill: ui.Hex("#FFFFFF"), Text: ui.Hex("#5FD0CC"), Soft: ui.Hex("#12312F")},
+	},
+	{
+		ID:    "indigo",
+		Light: accentSet{Fill: ui.Hex("#5B55E0"), OnFill: ui.Hex("#FFFFFF"), Text: ui.Hex("#4A43CB"), Soft: ui.Hex("#ECEBFE")},
+		Dark:  accentSet{Fill: ui.Hex("#6661E8"), OnFill: ui.Hex("#FFFFFF"), Text: ui.Hex("#B0ADFF"), Soft: ui.Hex("#28274D")},
+	},
+	{
+		ID:    "purple",
+		Light: accentSet{Fill: ui.Hex("#904BE4"), OnFill: ui.Hex("#FFFFFF"), Text: ui.Hex("#7A35CC"), Soft: ui.Hex("#F3EBFD")},
+		Dark:  accentSet{Fill: ui.Hex("#934FE8"), OnFill: ui.Hex("#FFFFFF"), Text: ui.Hex("#CFAAFF"), Soft: ui.Hex("#33234A")},
+	},
+	{
+		ID:    "plum",
+		Light: accentSet{Fill: ui.Hex("#9D3F95"), OnFill: ui.Hex("#FFFFFF"), Text: ui.Hex("#8A3283"), Soft: ui.Hex("#F9E9F7")},
+		Dark:  accentSet{Fill: ui.Hex("#AA479F"), OnFill: ui.Hex("#FFFFFF"), Text: ui.Hex("#F0A6E6"), Soft: ui.Hex("#3A2138")},
 	},
 }
 
@@ -389,6 +415,12 @@ func Text(c *ui.Context, l TextLevel, s string) ui.Element {
 	return ui.Text(c, s).FontSize(size).FontWeight(weight)
 }
 
+// SampleText is Text at scale instead of TextScale: how text would look.
+func SampleText(c *ui.Context, l TextLevel, scale float32, s string) ui.Element {
+	st := &textStyles[l]
+	return ui.Text(c, s).FontSize(st.size[FormOf(c)] * scale).FontWeight(st.weight)
+}
+
 // Num is Text for a number that changes: its digits are of one width, so
 // that it does not jitter.
 func Num(c *ui.Context, l TextLevel, s string) ui.Element {
@@ -406,13 +438,19 @@ func TextStyle(c *ui.Context, l TextLevel) (size float32, weight int) {
 	return size, st.weight
 }
 
-// TextScale is how many times larger than usual the system asks text to be,
-// from 1 to 2. Small cards side by side stack from 1.5 on.
+// TextScale is how many times larger than usual text is to be: what the user
+// chose in the app (SetText), else what the system asks, from 1 to 2. Small
+// cards side by side stack from 1.5 on.
 func TextScale(c *ui.Context) float32 { return textScale(c.Preferences()) }
 
 // textScale is also what the theme's font size follows, so that MyGo's own
 // widgets grow as much as Text.
-func textScale(p ui.Preferences) float32 { return max(1, min(p.TextScale, 2)) }
+func textScale(p ui.Preferences) float32 {
+	if chosen := textChoice.Load().Scale; chosen > 0 {
+		return max(MinTextScale, min(chosen, MaxTextScale))
+	}
+	return max(1, min(p.TextScale, MaxTextScale))
+}
 
 // OneLine keeps el, a text, on one line, cut at its end; enlarged text wraps
 // instead, to stay readable in full.

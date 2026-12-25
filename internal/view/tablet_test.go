@@ -807,7 +807,7 @@ func TestTabletHidesDesktopOnly(t *testing.T) {
 			}
 		}
 		pages := []env.Page{env.Overview, env.Proxies, env.Subs, env.Conns, env.Logs, env.Rules, env.Net, env.Stats, env.Probe, env.Capture, env.Aggregate}
-		shown := map[string]string{"general": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "sniffer": "启用嗅探", "override": "覆写列表", "kernel": "日志级别", "advanced": "IPv6", "sync": "同步位置", "about": "主要功能"}
+		shown := map[string]string{"general": "语言", "theme": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "sniffer": "启用嗅探", "override": "覆写列表", "kernel": "日志级别", "advanced": "IPv6", "sync": "同步位置", "about": "主要功能"}
 		if env.Material() { // Android has no 抓包: nothing leads there
 			pages = slices.DeleteFunc(slices.Clone(pages), func(p env.Page) bool { return p == env.Capture })
 		}

@@ -88,6 +88,39 @@ func paletteOf(t *ui.Theme) *palette {
 	return table.now
 }
 
+// SetAccent makes the accent called id the current one, the default where
+// there is none of that name; the windows have it from their next frame on.
+// From any goroutine.
+func SetAccent(id string) {
+	for {
+		was := palettes.Load()
+		p := was.find(id)
+		if p == nil {
+			p = was.all[0]
+		}
+		if p == was.now || palettes.CompareAndSwap(was, &paletteTable{all: was.all, now: p}) {
+			return
+		}
+	}
+}
+
+// Accents lists the accents' IDs, the default, "", first.
+func Accents() []string {
+	ids := make([]string, len(accents))
+	for i, a := range accents {
+		ids[i] = a.ID
+	}
+	return ids
+}
+
+// AccentFill is the fill of the accent called id in the appearance around.
+func AccentFill(c *ui.Context, id string) ui.Color {
+	if p := palettes.Load().find(id); p != nil {
+		return p.tokens(c.Theme().Dark, false).Accent
+	}
+	return Tokens(c).Accent
+}
+
 // Look is what a window's colors come from, but for the system's contrast.
 type Look struct {
 	Accent string // an accent's ID, "" for the default
