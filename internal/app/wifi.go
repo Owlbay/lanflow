@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"strings"
 
 	"lanflow/internal/i18n"
@@ -47,6 +46,9 @@ func (s *Service) wifiCheck() {
 	changed := !st.wifiInit || ssid != st.lastSSID
 	st.wifiInit, st.lastSSID = true, ssid
 	st.mu.Unlock()
+	if changed {
+		s.Settle(UntilWiFiSettled) // another network
+	}
 	if !changed || (len(set.SSIDRules) == 0 && set.SSIDDefaultSub == "") {
 		return
 	}
@@ -64,9 +66,13 @@ func (s *Service) wifiCheck() {
 		return
 	}
 	s.alog.Infof("wifi %q: switching to subscription %q", ssid, sub.Name)
-	if err := s.UseSubscription(target); err != nil {
-		s.notify(Notice{Kind: "error", Title: fmt.Sprintf(i18n.T("按 Wi-Fi「%s」切换订阅失败"), ssid), Detail: err.Error(), Subject: target})
+	if _, err := s.useSubscription(target, forCaller); err != nil {
+		n := NewNotice(EvWiFiFailed, i18n.Tf("没能切换到「%s」", sub.Name), "").About(target)
+		if now, ok := s.d.store.Current(); ok {
+			n.Detail = i18n.Tf("仍在使用「%s」。", now.Name)
+		}
+		s.Raise(n.Because(err))
 		return
 	}
-	s.notify(Notice{Kind: "toast", Title: fmt.Sprintf(i18n.T("已连接 Wi-Fi「%s」，切换到订阅「%s」"), ssid, sub.Name), Subject: target})
+	s.Raise(NewNotice(EvWiFiSwitched, i18n.Tf("已切换到「%s」", sub.Name), i18n.Tf("连上了 Wi-Fi「%s」。", ssid)).About(target))
 }

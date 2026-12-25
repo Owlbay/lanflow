@@ -143,6 +143,7 @@ func (s *Service) DismissLastCrash() {
 	s.fb.mu.Lock()
 	s.fb.lastCrash = nil
 	s.fb.mu.Unlock()
+	s.Settle(UntilCrashSeen)
 	s.em.emit(TopicSettings)
 }
 

@@ -127,19 +127,18 @@ func (s *Service) storeTailscale(info tailscale.Info, settle bool) bool {
 	s.em.emit(TopicStatus)
 	switch {
 	case paused && info.Running():
-		s.notify(Notice{Kind: "toast", Title: i18n.T("检测到 Tailscale App，内置 Tailscale 已暂停"),
-			Detail: i18n.T("Tailscale App 和内置 Tailscale 只能用一个。退出 Tailscale App 后内置节点会自动启用；也可以关闭内置 Tailscale。")})
+		s.Raise(NewNotice(EvCoexist, i18n.T("检测到 Tailscale App，内置 Tailscale 已暂停"), ""))
 	case paused:
-		s.notify(Notice{Kind: "toast", Title: i18n.T("Tailscale App 已退出，内置 Tailscale 已启用"),
-			Detail: i18n.T("经过 Lanflow 的流量改由内置节点访问 tailnet。")})
+		s.Raise(NewNotice(EvCoexist, i18n.T("Tailscale App 已退出，内置 Tailscale 已启用"), ""))
 	}
 	if first {
-		s.notify(Notice{Kind: "toast", Title: i18n.T("检测到 Tailscale，已启用兼容模式"),
-			Detail: i18n.T("tailnet 地址和 MagicDNS 域名将直接经 Tailscale 访问，不经过 Lanflow 的节点和 TUN。")})
+		s.Raise(NewNotice(EvCoexist, i18n.T("检测到 Tailscale，已启用兼容模式"), ""))
 	}
-	if info.ExitNode && !prev.ExitNode && tunOn {
-		s.notify(Notice{Kind: "error", Title: i18n.T("Tailscale 正在使用出口节点"),
-			Detail: i18n.T("出口节点和 Lanflow 的 TUN 都会接管全部流量，同时开启会互相冲突。请在 Tailscale 中关闭出口节点，或关闭 Lanflow 的 TUN 只用系统代理。")})
+	switch {
+	case !info.ExitNode:
+		s.Settle(UntilExitNodeClear)
+	case !prev.ExitNode && tunOn:
+		s.Raise(NewNotice(EvExitNode, i18n.T("Tailscale 出口节点和 TUN 冲突"), i18n.T("两边都在接管全部流量，关掉其中一个。")))
 	}
 	return true
 }
@@ -340,7 +339,7 @@ func (s *Service) recheckTailscale() {
 		return
 	}
 	if s.storeTailscale(info, false) {
-		s.reapplyLayers(i18n.T("Tailscale 兼容设置未能生效"))
+		s.reapplyLayers(i18n.T("Tailscale 兼容设置没有生效"))
 	}
 }
 

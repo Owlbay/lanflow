@@ -128,7 +128,7 @@ func TestDataBundleSyncAutoAppliesOneSidedChanges(t *testing.T) {
 	if st := dataStatus(b); !st.Enabled || st.Pending != 0 || st.Conflicts != 0 || st.Generation != 2 {
 		t.Fatalf("B after the change: %+v", st)
 	}
-	if ns := b.s.TakeNotices(); !hasNotice(ns, "已同步其他设备的订阅数据") {
+	if ns := b.s.TakeNotices(); !hasNotice(ns, "订阅已从其他设备同步") {
 		t.Fatalf("B's notices = %v", noticeTitles(ns))
 	}
 	if m2 := readManifest(t, dir); m2.Generation != 2 {
@@ -273,12 +273,12 @@ func TestDataBundleSyncConflictNotifies(t *testing.T) {
 		t.Fatalf("B's status: %+v", st.Data)
 	}
 	ns := b.s.TakeNotices()
-	if !hasNotice(ns, "订阅数据有冲突") {
+	if !hasNotice(ns, confirmTitle) {
 		t.Fatalf("no conflict notice: %v", noticeTitles(ns))
 	}
 	dataRecheck(b)
 	dataStep(b)
-	if ns := b.s.TakeNotices(); hasNotice(ns, "订阅数据有冲突") {
+	if ns := b.s.TakeNotices(); hasNotice(ns, confirmTitle) {
 		t.Fatal("the same conflict was shown twice")
 	}
 
@@ -321,7 +321,7 @@ func TestDataBundleSyncConflictCopiesPause(t *testing.T) {
 	if st.Pending != 1 || !strings.Contains(st.Error, "manifest 2.json") || !strings.Contains(st.Error, "data 2/") {
 		t.Fatalf("B's status with copies: %+v", st)
 	}
-	if ns := b.s.TakeNotices(); !hasNotice(ns, "数据包有冲突副本") {
+	if ns := b.s.TakeNotices(); !hasNotice(ns, confirmTitle) {
 		t.Fatalf("no notice of the copies: %v", noticeTitles(ns))
 	}
 	if _, err := os.Stat(cp); err != nil {
@@ -421,7 +421,7 @@ func TestDataBundleSyncNeedsPassphrase(t *testing.T) {
 	if !bytes.Equal(before, manifestBytes(t, dir)) {
 		t.Fatal("written without the key")
 	}
-	if ns := c.s.TakeNotices(); hasNotice(ns, "订阅数据未能同步") {
+	if ns := c.s.TakeNotices(); hasNotice(ns, "订阅数据没有同步") {
 		t.Fatalf("notices = %v", noticeTitles(ns))
 	}
 	// Unlocking is picked up by the retry.
@@ -470,7 +470,7 @@ func TestDataBundleSyncFirstSameRecordsBase(t *testing.T) {
 // acceptance 3): a manifest this machine cannot verify is planned but not
 // applied automatically; the user's confirmed plan still is.
 
-const unverifiedTitle = "数据包清单未通过验证"
+const confirmTitle = "订阅数据需要你确认"
 
 // writeManifest replaces the folder's manifest with m as it is (its MAC
 // left as given).
@@ -521,7 +521,7 @@ func TestDataBundleSyncManifestMAC(t *testing.T) {
 	if st := dataStatus(b); st.Unverified != "" || st.Pending != 0 || st.Generation != m2.Generation {
 		t.Fatalf("B's status: %+v", st)
 	}
-	if ns := b.s.TakeNotices(); hasNotice(ns, unverifiedTitle) {
+	if ns := b.s.TakeNotices(); hasNotice(ns, confirmTitle) {
 		t.Fatalf("B's notices = %v", noticeTitles(ns))
 	}
 	for _, h := range []*harness{a, b} {
@@ -590,12 +590,12 @@ func TestDataBundleSyncUnverified(t *testing.T) {
 		if st.Unverified != dataUnverifiedNote(model.SyncUnverifiedBadMAC) || st.Unverified == "" || st.Pending != 1 || !st.Enabled {
 			t.Fatalf("B's status: %+v", st)
 		}
-		if ns := b.s.TakeNotices(); countNotices(ns, unverifiedTitle) != 1 {
+		if ns := b.s.TakeNotices(); countNotices(ns, confirmTitle) != 1 {
 			t.Fatalf("B's notices = %v", noticeTitles(ns))
 		}
 		dataRecheck(b)
 		dataStep(b)
-		if ns := b.s.TakeNotices(); hasNotice(ns, unverifiedTitle) {
+		if ns := b.s.TakeNotices(); hasNotice(ns, confirmTitle) {
 			t.Fatal("the same manifest was shown twice")
 		}
 		if tpls, _ := sb.AggregateTemplates(); len(tpls) != 1 {
@@ -635,7 +635,7 @@ func TestDataBundleSyncUnverified(t *testing.T) {
 		if st := dataStatus(b); st.Unverified != dataUnverifiedNote(model.SyncUnverifiedUnsigned) || st.Pending != 1 {
 			t.Fatalf("B's status: %+v", st)
 		}
-		if ns := b.s.TakeNotices(); countNotices(ns, unverifiedTitle) != 1 {
+		if ns := b.s.TakeNotices(); countNotices(ns, confirmTitle) != 1 {
 			t.Fatalf("B's notices = %v", noticeTitles(ns))
 		}
 		// Manual mode says why as well, without a notice.
@@ -722,7 +722,7 @@ func TestDataBundleSyncRollback(t *testing.T) {
 	if st.Unverified != dataUnverifiedNote(model.SyncUnverifiedRollback) || st.Pending != 1 {
 		t.Fatalf("B's status: %+v", st)
 	}
-	if ns := b.s.TakeNotices(); countNotices(ns, unverifiedTitle) != 1 {
+	if ns := b.s.TakeNotices(); countNotices(ns, confirmTitle) != 1 {
 		t.Fatalf("B's notices = %v", noticeTitles(ns))
 	}
 	// The user confirms the plan: it is applied.
@@ -779,7 +779,7 @@ func TestDataBundleSyncUnverifiedConfirmSigns(t *testing.T) {
 		if st := dataStatus(h); st.Unverified != "" || st.Pending != 0 {
 			t.Fatalf("after B confirmed: %+v", st)
 		}
-		if ns := h.s.TakeNotices(); hasNotice(ns, unverifiedTitle) {
+		if ns := h.s.TakeNotices(); hasNotice(ns, confirmTitle) {
 			t.Fatalf("notices = %v", noticeTitles(ns))
 		}
 	}

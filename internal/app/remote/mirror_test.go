@@ -188,7 +188,7 @@ func TestHandlerMayCall(t *testing.T) {
 			got <- len(c.TakeNotices())
 		}
 	})
-	s.Fake.PushNotice(app.Notice{Kind: "toast", Title: "hi"})
+	s.Fake.PushNotice(app.NewNotice(app.EvConnRecovered, "hi", ""))
 	select {
 	case n := <-got:
 		if n != 1 {

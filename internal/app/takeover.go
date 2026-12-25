@@ -74,12 +74,12 @@ func (s *Service) takeOver() bool {
 		s.noteRootStopped()
 	}
 	scancel()
-	_, proxyOurs := s.leftoverProxy()
+	_, proxyOurs, _ := s.leftoverProxy()
 	if err := s.startLocked(); err != nil {
 		// As after an ordinary crash: offer to put the proxy back.
 		s.detectRecovery()
 		s.releaseDNS()
-		s.em.emit(TopicNotice, TopicStatus)
+		s.em.emit(TopicStatus)
 		return true
 	}
 	if proxyOurs {
@@ -114,10 +114,11 @@ func (s *Service) adoptedLocked(set model.Settings, privileged bool) {
 	s.setConnsLocked(nil)
 	s.state.tracker = connTracker{}
 	s.mu.Unlock()
-	if _, ours := s.leftoverProxy(); ours {
+	if _, ours, _ := s.leftoverProxy(); ours {
 		s.reclaimProxyLocked()
 	}
 	s.em.emit(TopicStatus, TopicTraffic, TopicConns)
+	s.settleRunning()
 	s.syncDNS()
 	s.startStreams()
 	s.afterConfigChange()

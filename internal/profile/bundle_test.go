@@ -298,3 +298,38 @@ func TestBundleSetSubscriptionUpdatedAt(t *testing.T) {
 		t.Fatalf("after reopening: %v", sub.UpdatedAt)
 	}
 }
+
+// That an aggregate was updated without some of its sources is kept with the
+// text that says so, on this machine alone: a bundle neither carries it nor
+// changes it, and its items read as before the field existed.
+func TestBundleSourceProblems(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundleFixture(t, s)
+	sub, _ := s.Get("b2")
+	sub.LastError, sub.SourceProblems = "有 1 个来源失败", true
+	if _, err := s.Put(sub); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.BundleItems(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := bundleKinds(items)["aggregate/b2"]
+	if p := string(it.Plain); strings.Contains(p, "SourceProblems") || strings.Contains(p, sub.LastError) {
+		t.Fatalf("runtime fields remain: %s", p)
+	}
+	if err := s.ApplyBundleItem(it, ""); err != nil {
+		t.Fatal(err)
+	}
+	re, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := re.Get("b2"); got.LastError != sub.LastError || !got.SourceProblems {
+		t.Fatalf("after applying and reopening: %+v", got)
+	}
+}

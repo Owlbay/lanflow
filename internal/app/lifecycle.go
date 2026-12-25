@@ -487,6 +487,9 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 	}
 	launchErr := s.launchLockedCtx(ctx, bin, set, helperOK, prev)
 	if launchErr == nil {
+		if s.running() {
+			s.Settle(UntilConfigLoaded)
+		}
 		return nil
 	}
 	// P1-1B: Automatic single-shot fallback to runtime.yaml.bak when launch fails.
@@ -534,11 +537,9 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 		s.alog.Errorf("start core: fallback launch after rollback failed: %v", fbErr)
 		return fail(launchErr, model.CoreError)
 	}
-	s.notify(Notice{
-		Kind:   "toast",
-		Title:  i18n.T("已回滚至上次可用配置"),
-		Detail: i18n.T("新配置启动内核失败，已自动回滚到上一次正常运行的配置并启动。"),
-	})
+	n := NewNotice(EvRollback, i18n.T("仍在使用上次的配置"), i18n.T("新配置无法启动内核。"))
+	n.Raw = withoutCoreLog(launchErr)
+	s.Raise(n)
 	return nil
 }
 
@@ -569,6 +570,7 @@ func (s *Service) failStart(err error, st model.CoreState) error {
 	}
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
+	s.Settle(UntilReconnected)
 	s.pushAndroidExternalState()
 	return err
 }
@@ -595,7 +597,7 @@ func (s *Service) launchLockedCtx(ctx context.Context, bin string, set model.Set
 		// start as a plain proxy and say why, rather than break the network.
 		if err := s.checkOtherTUNCtx(ctx); err != nil {
 			useTUN = false
-			s.notify(Notice{Kind: "error", Title: i18n.T("TUN 模式未开启"), Detail: err.Error()})
+			s.Raise(NewNotice(EvTUNFailed, i18n.T("TUN 模式未开启"), "").Because(err))
 		}
 	}
 	runner := s.runnerFor(useTUN)
@@ -655,6 +657,7 @@ func (s *Service) launchLockedCtx(ctx context.Context, bin string, set model.Set
 	s.state.youDone = false
 	s.mu.Unlock()
 	s.em.emit(TopicStatus, TopicTraffic, TopicConns)
+	s.settleRunning()
 
 	s.syncDNS()
 	s.startStreams()
@@ -833,6 +836,7 @@ func (s *Service) stopLocked() (err error) {
 	}
 	s.mu.Unlock()
 	s.em.emit(TopicStatus, TopicConns, TopicExits, TopicProxies)
+	s.Settle(UntilReconnected)
 	s.releaseDNS()
 	s.pushAndroidExternalState()
 	if err != nil {
@@ -1136,6 +1140,8 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 	s.mu.Unlock()
 	s.endProbeRunsFor(endedByReload) // those that began since the reload: they read the old mode
 	s.em.emit(TopicStatus)
+	s.settleRunning()
+	s.Settle(UntilConfigLoaded)
 	s.syncDNS()
 	s.afterConfigChange()
 	return nil
@@ -1284,13 +1290,6 @@ func (s *Service) crashBackoffDelay(attempt int) time.Duration {
 	return d
 }
 
-func formatBackoffDelay(d time.Duration) string {
-	if d >= time.Second {
-		return fmt.Sprintf("%ds", int(d.Round(time.Second)/time.Second))
-	}
-	return d.String()
-}
-
 func (s *Service) handleCrash(cause error) {
 	msg := i18n.T("内核意外退出")
 	if cause != nil {
@@ -1318,6 +1317,13 @@ func (s *Service) handleCrash(cause error) {
 		s.handleExternalStopLocked(cause)
 		return
 	}
+	if onPhone() && errors.Is(cause, core.ErrVPNTaken) {
+		// A restart would take the VPN back from the app the user turned to.
+		s.handleExternalStopLocked(cause)
+		s.Raise(NewNotice(EvVPNTaken, i18n.T("VPN 已断开"), i18n.T("被其他 VPN 应用接管。")))
+		return
+	}
+	s.noteInterruption()
 	s.endProbeRunsFor(endedByStop)
 	s.stopStreams()
 	s.mu.Lock()
@@ -1346,7 +1352,7 @@ func (s *Service) handleCrash(cause error) {
 			// now would find its ports held and blame another program.
 			// Wait for the helper instead.
 			s.alog.Warnf("stop the core of unknown state: %v; restarting once the helper answers", err)
-			s.awaitHelperLocked(msg, g)
+			s.awaitHelperLocked(msg, err, g)
 			return
 		}
 		if g.helper {
@@ -1354,7 +1360,7 @@ func (s *Service) handleCrash(cause error) {
 		}
 	}
 	if s.rootCtx.Err() != nil {
-		s.crashedLocked(msg, g)
+		s.crashedLocked(cause, msg, g)
 		return
 	}
 
@@ -1387,7 +1393,7 @@ func (s *Service) handleCrash(cause error) {
 		}
 		s.mu.Unlock()
 		s.alog.Errorf("core crashed %d times within %s; circuit breaker tripped, pausing auto-restart", attempt, win)
-		s.crashedCircuitOpenLocked(msg, g)
+		s.crashedCircuitOpenLocked(cause, msg, g)
 		return
 	}
 	s.state.crashAttempts++
@@ -1399,6 +1405,7 @@ func (s *Service) handleCrash(cause error) {
 		s.state.crashTimer = nil
 	}
 	s.mu.Unlock()
+	s.tellRestarting()
 
 	// Attempt 0 (first crash after a healthy run or fresh window) restarts
 	// immediately unless tests force delayed first attempt. Subsequent crashes
@@ -1410,7 +1417,7 @@ func (s *Service) handleCrash(cause error) {
 		if s.restartAfterCrashLocked(g) {
 			return
 		}
-		s.crashedLocked(msg, g)
+		s.crashedLocked(cause, msg, g)
 		return
 	}
 
@@ -1422,19 +1429,17 @@ func (s *Service) handleCrash(cause error) {
 	s.mu.Lock()
 	s.setCoreLocked(model.CoreError, msg)
 	timer := s.afterFunc(delay, func() {
-		s.runScheduledCrashRestart(gen, msg, g)
+		s.runScheduledCrashRestart(gen, cause, msg, g)
 	})
 	s.state.crashTimer = timer
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
-	detail := retryDetail(msg, proxyOffText(g), delay, attempt, maxAttempts)
-	s.notify(Notice{Kind: "core-crash", Title: i18n.T("Mihomo 内核意外退出"), Detail: detail, System: true})
 }
 
 // runScheduledCrashRestart runs an asynchronous backoff restart scheduled by
 // handleCrash. It verifies crashGen and running state under opMu so manual
 // Start/Stop/Restart/Shutdown cleanly cancels pending retries.
-func (s *Service) runScheduledCrashRestart(gen uint64, msg string, g coreGone) {
+func (s *Service) runScheduledCrashRestart(gen uint64, cause error, msg string, g coreGone) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	if s.rootCtx.Err() != nil || s.d.mgr.Running() {
@@ -1450,18 +1455,17 @@ func (s *Service) runScheduledCrashRestart(gen uint64, msg string, g coreGone) {
 	if s.restartAfterCrashLocked(g) {
 		return
 	}
-	s.crashedLocked(msg, g)
+	s.crashedLocked(cause, msg, g)
 }
 
 // crashedCircuitOpenLocked leaves the core in the error state after the crash
 // circuit breaker trips and tells the user automatic restarts are paused.
-func (s *Service) crashedCircuitOpenLocked(msg string, g coreGone) {
+func (s *Service) crashedCircuitOpenLocked(cause error, msg string, g coreGone) {
 	s.mu.Lock()
 	s.setCoreLocked(model.CoreError, msg)
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
-	detail := pausedDetail(msg, proxyOffText(g))
-	s.notify(Notice{Kind: "core-crash", Title: i18n.T("Mihomo 内核意外退出"), Detail: detail, System: true})
+	s.tellConnDown(i18n.T("内核连续退出，已停止自动重启。"), cause, g)
 }
 
 // handleExternalStopLocked transitions the service cleanly to CoreStopped
@@ -1498,37 +1502,8 @@ func (s *Service) coreDownLocked() coreGone {
 		st.CoreError = coreMissingText(s.state.settings.CorePath, core.ErrNotFound)
 	}
 	s.mu.Unlock()
+	s.Settle(UntilReconnected)
 	return s.coreGoneCleanupLocked()
-}
-
-// beforeNext is sentence s ready for the next one to be written after it: a
-// Latin full stop (English, Korean) takes a space, 。 (Chinese, Japanese)
-// none. "" stays "".
-func beforeNext(s string) string {
-	if strings.HasSuffix(s, ".") {
-		return s + " "
-	}
-	return s
-}
-
-// retryDetail says why the core went away, what became of the system proxy
-// (off, which may be "") and when the next automatic start is.
-func retryDetail(msg, off string, delay time.Duration, attempt, maxAttempts int) string {
-	return i18n.Tf("%s。%s将在 %s 后自动重试启动（第 %d/%d 次）。", msg, beforeNext(off), formatBackoffDelay(delay), attempt+1, maxAttempts)
-}
-
-// pausedDetail is retryDetail once automatic restarts are paused.
-func pausedDetail(msg, off string) string {
-	return i18n.Tf("%s。%s短时间内连续崩溃次数过多，已暂停自动重启，请在「日志」中查看原因后手动启动。", msg, beforeNext(off))
-}
-
-// proxyOffText is what to tell the user about the system proxy when it is
-// not restored after the core went away.
-func proxyOffText(g coreGone) string {
-	if g.proxyErr != nil {
-		return i18n.Tf("关闭系统代理失败（%v），请在系统设置中手动关闭代理。", g.proxyErr)
-	}
-	return i18n.T("系统代理已关闭，请在需要时重新打开。")
 }
 
 // restartAfterCrashLocked starts the core again after it went away and
@@ -1542,28 +1517,23 @@ func (s *Service) restartAfterCrashLocked(g coreGone) bool {
 	if !s.running() {
 		return true
 	}
-	detail := proxyOffText(g)
+	s.tellRecovered()
 	if g.ours {
-		if err := s.setSystemProxyLocked(ctx, true); err == nil {
-			detail = i18n.T("系统代理已恢复。")
+		if err := s.setSystemProxyLocked(ctx, true); err != nil {
+			s.Raise(NewNotice(EvProxyLost, i18n.T("系统代理没有重新打开"), i18n.T("应用的流量不再经过 Lanflow。")).Because(err))
 		}
 	}
-	s.notify(Notice{Kind: "toast", Title: i18n.T("内核意外退出，已自动重新启动"), Detail: detail, System: true}) // docs/design.md §8.4: system notification
 	return true
 }
 
 // crashedLocked leaves the core in the error state and tells the user.
-func (s *Service) crashedLocked(msg string, g coreGone) {
+func (s *Service) crashedLocked(cause error, msg string, g coreGone) {
 	s.mu.Lock()
 	s.setCoreLocked(model.CoreError, msg)
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
 	s.pushAndroidExternalState()
-	detail := i18n.Tf("%s。系统代理已关闭。可在「日志」中查看原因，或重新启动内核。", msg)
-	if g.proxyErr != nil {
-		detail = i18n.Tf("%s。%s可在「日志」中查看原因，或重新启动内核。", msg, proxyOffText(g))
-	}
-	s.notify(Notice{Kind: "core-crash", Title: i18n.T("Mihomo 内核意外退出"), Detail: detail, System: true})
+	s.tellConnDown(i18n.T("内核意外退出，重新启动失败。"), cause, g)
 }
 
 // How long and how often a silent helper is asked again (tests shorten).
@@ -1578,9 +1548,8 @@ var (
 // keeps asking the helper to stop the core; once that works the core is
 // started again. It gives up when the user starts or stops the core
 // meanwhile, or after helperRecoverWindow. opMu must be held.
-func (s *Service) awaitHelperLocked(msg string, g coreGone) {
-	s.notify(Notice{Kind: "core-crash", Title: i18n.T("权限组件没有应答"),
-		Detail: i18n.Tf("%s。%s Lanflow 会在权限组件恢复应答后自动重新启动内核。", msg, proxyOffText(g)), System: true})
+func (s *Service) awaitHelperLocked(msg string, cause error, g coreGone) {
+	s.tellHelperSilent(cause, g)
 	deadline := time.Now().Add(helperRecoverWindow)
 	s.goBackground(func() {
 		for {
@@ -1589,27 +1558,52 @@ func (s *Service) awaitHelperLocked(msg string, g coreGone) {
 				return
 			case <-time.After(helperRecoverEvery):
 			}
-			if s.recoverFromSilentHelper(msg, g) {
+			if s.recoverFromSilentHelper(msg, cause, g) {
 				return
 			}
 			if time.Now().After(deadline) {
 				s.alog.Warnf("the helper did not answer for %s; the core stays stopped", helperRecoverWindow)
+				s.giveUpOnHelper(msg, cause, g)
 				return
 			}
 		}
 	})
 }
 
-// recoverFromSilentHelper is one attempt of awaitHelperLocked; true when
-// there is nothing left to try.
-func (s *Service) recoverFromSilentHelper(msg string, g coreGone) bool {
+// waitsForHelper reports whether the core is still down as awaitHelperLocked
+// left it: neither started nor stopped by the user meanwhile.
+func (s *Service) waitsForHelper(msg string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.st.Core == model.CoreError && s.state.st.CoreError == msg && !s.d.mgr.Running()
+}
+
+// giveUpOnHelper says that the core stays down, instead of that it is
+// started again once the helper answers.
+func (s *Service) giveUpOnHelper(msg string, cause error, g coreGone) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	s.mu.Lock()
-	waiting := s.state.st.Core == model.CoreError && s.state.st.CoreError == msg
-	s.mu.Unlock()
-	if !waiting || s.d.mgr.Running() || s.rootCtx.Err() != nil {
-		return true // started or stopped by the user meanwhile
+	if s.rootCtx.Err() != nil {
+		return
+	}
+	s.Settle(UntilHelperAnswers)
+	if !s.waitsForHelper(msg) {
+		return
+	}
+	s.tellConnDown(i18n.T("内核意外退出，重新启动失败。"), cause, g)
+}
+
+// recoverFromSilentHelper is one attempt of awaitHelperLocked; true when
+// there is nothing left to try.
+func (s *Service) recoverFromSilentHelper(msg string, cause error, g coreGone) bool {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.rootCtx.Err() != nil {
+		return true
+	}
+	if !s.waitsForHelper(msg) {
+		s.Settle(UntilHelperAnswers) // nothing reconnects by itself any more
+		return true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	err := s.d.stray.Stop(ctx, s.workDir, g.helper)
@@ -1617,6 +1611,7 @@ func (s *Service) recoverFromSilentHelper(msg string, g coreGone) bool {
 	if err != nil {
 		return false
 	}
+	s.Settle(UntilHelperAnswers)
 	s.alog.Infof("the helper answers again: stopped the core of unknown state, starting it")
 	if g.helper {
 		s.noteRootStopped()
@@ -1630,7 +1625,7 @@ func (s *Service) recoverFromSilentHelper(msg string, g coreGone) bool {
 	s.state.crashAttempts++
 	s.mu.Unlock()
 	if !s.restartAfterCrashLocked(g) {
-		s.crashedLocked(msg, g)
+		s.crashedLocked(cause, msg, g)
 	}
 	return true
 }

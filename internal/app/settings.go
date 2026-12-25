@@ -330,12 +330,15 @@ func (s *Service) persistSettings() error {
 // persistSettings for changes that do not need the core.
 func (s *Service) updateSettings(fn func(*model.Settings)) error {
 	s.settingsMu.Lock()
-	defer s.settingsMu.Unlock()
 	s.mu.Lock()
+	hadTUN := s.state.settings.TUN
 	fn(&s.state.settings)
 	set := copySettings(s.state.settings)
 	s.mu.Unlock()
-	return s.writeSettings(set)
+	err := s.writeSettings(set)
+	s.settingsMu.Unlock()
+	s.settleBySettings(set, hadTUN && !set.TUN)
+	return err
 }
 
 // writeSettings writes set to settings.json with the authentication that

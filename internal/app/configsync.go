@@ -647,6 +647,12 @@ func (s *Service) checkSyncFile(dir, path string, snap syncfile.Snapshot, now ti
 		// writing over it (the first step after a start)
 		s.releaseHeld()
 		s.ensureSealPrimed(data)
+		s.cs.mu.Lock()
+		dirty := s.cs.dirty
+		s.cs.mu.Unlock()
+		if !dirty { // else writing it says how things are
+			s.settleRefused()
+		}
 		return true
 	case sameHeld && held.hash == h && waiting:
 		return false // the version refused before; still not its turn
@@ -688,8 +694,12 @@ func (s *Service) holdExternal(path, hash string, data []byte, retry bool, limit
 func (s *Service) releaseHeld() {
 	s.cs.mu.Lock()
 	pending := s.cs.held.pending || s.cs.st.Pending != nil
+	refused := s.cs.held.path != ""
 	s.cs.held = heldFile{}
 	s.cs.mu.Unlock()
+	if refused {
+		s.settleRefused()
+	}
 	if pending {
 		s.setSyncStatus(func(st *model.ConfigSyncStatus) {
 			st.Pending = nil
@@ -758,7 +768,7 @@ func (s *Service) loadExternal(path string, data []byte, hash string) {
 	s.syncLoaded(path, hash, doc, webdav, res)
 	if res.Applied {
 		s.alog.Infof("config sync: loaded %s: %s", path, res.Summary)
-		s.notify(Notice{Kind: "toast", Title: i18n.T("已加载同步的配置"), Detail: res.Summary})
+		s.Raise(NewNotice(EvSyncLoaded, i18n.T("配置已从其他设备同步"), res.Summary))
 	}
 }
 
@@ -820,7 +830,8 @@ func (s *Service) pendExternal(path string, data []byte, hash string, plain sync
 		Changed: append([]string(nil), dry.Changed...)}
 	s.cs.mu.Lock()
 	s.cs.held.pending = true
-	again := s.cs.pendingNoted == hash
+	_, stands := s.standing(EvSyncPending) // withdrawn, as by turning sync off: said again
+	again := stands && s.cs.pendingNoted == hash
 	s.cs.pendingNoted = hash
 	s.cs.notified = ""
 	s.cs.mu.Unlock()
@@ -829,8 +840,9 @@ func (s *Service) pendExternal(path string, data []byte, hash string, plain sync
 	})
 	s.alog.Warnf("config sync: %s changed (%s) but is not verified (%s); waiting for the user", path, hash[:12], reason)
 	if !again {
-		s.notify(Notice{Kind: "error", Title: i18n.T("同步文件有待确认的改动"),
-			Detail: p.Detail + "\n" + i18n.T("改动没有加载。请在「设置 › 同步 › 配置同步」中查看改动，确认后加载，或用本机配置覆盖文件；在此之前本机不会覆盖这份文件，本机的配置改动也暂不写入。")})
+		n := NewNotice(EvSyncPending, i18n.T("同步需要你确认"), i18n.T("另一台设备的改动没有通过验证，还没加载。"))
+		n.Raw = p.Detail + "\n" + i18n.T("改动没有加载。请在「设置 › 同步 › 配置同步」中查看改动，确认后加载，或用本机配置覆盖文件；在此之前本机不会覆盖这份文件，本机的配置改动也暂不写入。")
+		s.Raise(n)
 	}
 }
 
@@ -856,8 +868,17 @@ func (s *Service) syncFailed(path, hash string, err error, line int) {
 	s.cs.notified = msg
 	s.cs.mu.Unlock()
 	if !again {
-		s.notify(Notice{Kind: "error", Title: i18n.T("同步文件未加载，配置保持不变"), Detail: msg})
+		s.Raise(NewNotice(EvSyncRefused, i18n.T("同步的配置没有加载"), i18n.T("仍在使用本机的配置。")).Because(err))
 	}
+}
+
+// settleRefused withdraws the notice of syncFailed: the file that was refused
+// is gone, or can be read and written again.
+func (s *Service) settleRefused() {
+	s.cs.mu.Lock()
+	s.cs.notified = ""
+	s.cs.mu.Unlock()
+	s.Settle(UntilSyncLoaded)
 }
 
 type missingInfo struct {
@@ -1118,6 +1139,7 @@ func (s *Service) writeSyncFile(dir string) {
 			st.State = model.SyncStateOK
 		}
 	})
+	s.settleRefused()
 	s.alog.Infof("config sync: wrote %s (%d bytes, seq %d)", path, len(out), seq)
 }
 
@@ -1148,14 +1170,19 @@ func (s *Service) askDownload(path string) {
 // new set appears.
 func (s *Service) noteConflicts(names []string) {
 	key := fmt.Sprint(names)
+	_, stands := s.standing(EvSyncCopies)
 	s.cs.mu.Lock()
 	changed := s.cs.conflicts != key
 	s.cs.conflicts = key
 	s.cs.mu.Unlock()
 	s.setSyncStatus(func(st *model.ConfigSyncStatus) { st.Conflicts = append([]string(nil), names...) })
-	if changed && len(names) > 0 {
-		s.notify(Notice{Kind: "error", Title: i18n.T("同步文件有冲突副本"),
-			Detail: i18n.Tf("同步文件夹里有 %d 个冲突副本（%s）。请在「设置 › 同步 › 配置同步」中选择保留哪一个；Lanflow 不会自动删除任何副本。", len(names), names[0])})
+	switch {
+	case len(names) == 0:
+		s.Settle(UntilSyncCopiesGone)
+	case changed || !stands: // sync was off meanwhile
+		n := NewNotice(EvSyncCopies, i18n.T("同步文件有冲突"), i18n.Tn(len(names), "有 %d 个副本，选一个保留。", len(names)))
+		n.Raw = strings.Join(names, "\n")
+		s.Raise(n)
 	}
 }
 
@@ -1169,7 +1196,14 @@ func (s *Service) setSyncStatus(fn func(*model.ConfigSyncStatus)) {
 	before.MissingNodeSecrets = append([]string(nil), before.MissingNodeSecrets...)
 	fn(&s.cs.st)
 	changed := !reflect.DeepEqual(normalStatus(before), normalStatus(s.cs.st))
+	ok, pending := s.cs.st.State == model.SyncStateOK, s.cs.st.Pending != nil
 	s.cs.mu.Unlock()
+	if !pending && (ok || before.Pending != nil) {
+		s.Settle(UntilSyncConfirmed)
+	}
+	if !pending && ok {
+		s.Settle(UntilSyncLoaded)
+	}
 	if changed {
 		s.em.emit(TopicSettings)
 	}
@@ -1859,7 +1893,7 @@ type dataLoop struct {
 	appliedFP string    // the plan last applied automatically, and when
 	appliedAt time.Time // (the same plan is applied again after syncRecheck only)
 
-	notedConflicts, notedCopies, notedErrs, notedUnverified string // the notices last shown
+	notedConfirm, notedErrs string // the notices last shown (dataNotice)
 
 	st model.DataSyncStatus
 }
@@ -1950,14 +1984,16 @@ func (s *Service) setDataStatus(dir string, st model.DataSyncStatus) {
 	}
 }
 
-// dataNotice shows n once for key in *noted ("" resets it).
+// dataNotice shows n once for key in *noted ("" resets it), and again once it
+// was withdrawn, as by syncing by hand for a while.
 func (s *Service) dataNotice(noted *string, key string, n Notice) {
 	s.cs.mu.Lock()
-	again := *noted == key
+	_, stands := s.standing(n.Event)
+	again := stands && *noted == key
 	*noted = key
 	s.cs.mu.Unlock()
 	if key != "" && !again {
-		s.notify(n)
+		s.Raise(n)
 	}
 }
 
@@ -2068,8 +2104,9 @@ func (s *Service) dataSyncStep(auto bool) {
 		// No bundle in the folder: moving data in is the user's migration.
 		s.setDataStatus(dir, model.DataSyncStatus{})
 		s.cs.mu.Lock()
-		s.cs.data.notedConflicts, s.cs.data.notedCopies, s.cs.data.notedErrs, s.cs.data.notedUnverified = "", "", "", ""
+		s.cs.data.notedConfirm, s.cs.data.notedErrs = "", ""
 		s.cs.mu.Unlock()
+		s.Settle(UntilDataConfirmed, UntilDataSynced)
 		return
 	}
 	retrySoon := func() {
@@ -2084,34 +2121,27 @@ func (s *Service) dataSyncStep(auto bool) {
 	if len(look.copies) > 0 {
 		copiesNote = i18n.Tf("同步文件夹里有数据包的冲突副本（%s），其他设备的改动可能没有写进数据包。在把冲突副本移出同步文件夹之前，订阅数据不会自动同步；请在「设置 › 同步 › 配置同步」中查看计划并确认。Lanflow 不会自动删除任何副本。", strings.Join(look.copies, i18n.T("、")))
 	}
-	if auto {
-		s.dataNotice(&s.cs.data.notedCopies, copiesNote, Notice{Kind: "error", Title: i18n.T("数据包有冲突副本"), Detail: copiesNote})
-	}
-
 	rec, m, err := s.dataSyncPlan()
 	if err != nil {
 		retrySoon()
+		if auto && copiesNote != "" {
+			s.tellDataConfirm(copiesNote, "", "", dataPlanSum{})
+		}
 		s.setDataStatus(dir, model.DataSyncStatus{Error: err.Error()})
 		return
 	}
 	if m.Disabled {
 		// The passphrase was turned off: the bundle is no longer synced.
 		s.setDataStatus(dir, model.DataSyncStatus{Generation: m.Generation})
+		s.Settle(UntilDataConfirmed, UntilDataSynced)
 		return
 	}
 	// A manifest that is not verified (no MAC, a wrong one, an older
 	// generation) is planned but not applied automatically, as beside
 	// conflict copies: the user sees the plan and confirms it.
 	unverifiedNote := dataUnverifiedNote(rec.unverified)
-	if auto {
-		key := ""
-		if unverifiedNote != "" {
-			key = unverifiedNote + "\x00" + dataSHA(m.Encode()) // once per manifest
-		}
-		s.dataNotice(&s.cs.data.notedUnverified, key, Notice{Kind: "error", Title: i18n.T("数据包清单未通过验证"), Detail: unverifiedNote})
-	}
 	sum := sumDataPlan(rec.items)
-	applyErr := ""
+	applyErr, failed := "", false
 	hasBase := s.hasDataBase()
 	// The first sync here is confirmed by the user, except when there is
 	// nothing to write: then it only records the base.
@@ -2129,18 +2159,19 @@ func (s *Service) dataSyncStep(auto bool) {
 			}
 			s.cs.mu.Unlock()
 		case err != nil:
-			applyErr = err.Error()
-			s.dataNotice(&s.cs.data.notedErrs, applyErr, Notice{Kind: "error", Title: i18n.T("订阅数据未能同步"), Detail: applyErr})
+			applyErr, failed = err.Error(), true
+			s.dataNotice(&s.cs.data.notedErrs, applyErr, NewNotice(EvSyncDataFailed, i18n.T("订阅数据没有同步"), "").Because(err))
 		default:
 			if len(res.Errors) > 0 {
+				failed = true
 				msg := strings.Join(res.Errors, "\n")
-				s.dataNotice(&s.cs.data.notedErrs, msg, Notice{Kind: "error", Title: i18n.T("部分订阅数据未能同步"), Detail: msg})
+				s.dataNotice(&s.cs.data.notedErrs, msg, NewNotice(EvSyncDataFailed, i18n.T("部分订阅数据没有同步"), "").Because(errors.New(msg)))
 			} else {
-				s.dataNotice(&s.cs.data.notedErrs, "", Notice{})
+				s.settleDataFailed()
 			}
 			if sum.downloads > 0 && res.Applied > 0 {
 				s.alog.Infof("data bundle: applied %d item(s) from the sync folder", res.Applied)
-				s.notify(Notice{Kind: "toast", Title: i18n.T("已同步其他设备的订阅数据")})
+				s.Raise(NewNotice(EvSyncDataLoaded, i18n.T("订阅已从其他设备同步"), ""))
 			}
 			// The folder as this apply left it is not a change to plan;
 			// what is left is counted from a new plan.
@@ -2168,9 +2199,12 @@ func (s *Service) dataSyncStep(auto bool) {
 	}
 
 	if auto {
-		conflictKeys := sum.conflictKeys
-		s.dataNotice(&s.cs.data.notedConflicts, conflictKeys, Notice{Kind: "error", Title: i18n.T("订阅数据有冲突"),
-			Detail: i18n.Tn(sum.conflicts, "有 %d 项订阅数据在本机和其他设备上都改过，不会自动同步。请在「设置 › 同步 › 配置同步」中查看计划，逐项选择保留哪一份。", sum.conflicts)})
+		s.tellDataConfirm(copiesNote, unverifiedNote, dataSHA(m.Encode()), sum)
+	} else {
+		s.Settle(UntilDataConfirmed) // the user looks at the plan and applies it
+	}
+	if !failed && sum.actionable == 0 {
+		s.settleDataFailed() // nothing is left to sync, whoever did it
 	}
 	st := model.DataSyncStatus{Enabled: true, Generation: m.Generation, Pending: sum.pending, Conflicts: sum.conflicts,
 		Unverified: dataUnverifiedNote(rec.unverified)}
@@ -2181,4 +2215,42 @@ func (s *Service) dataSyncStep(auto bool) {
 		st.Error = copiesNote
 	}
 	s.setDataStatus(dir, st)
+}
+
+// tellDataConfirm says, in one notice, what of the data bundle waits for the
+// user: conflict copies (copies), a manifest that is not verified (unverified,
+// manifest names it) and items changed on both sides. The same again is not
+// repeated; with nothing left the notice is withdrawn.
+func (s *Service) tellDataConfirm(copies, unverified, manifest string, sum dataPlanSum) {
+	if unverified == "" {
+		manifest = ""
+	}
+	key := strings.Join([]string{copies, unverified, manifest, sum.conflictKeys}, "\x00")
+	if copies == "" && unverified == "" && sum.conflicts == 0 {
+		key = ""
+	}
+	var detail []string
+	var raw []string
+	if sum.conflicts > 0 {
+		detail = append(detail, i18n.Tn(sum.conflicts, "%d 项在两台设备上都改过。", sum.conflicts))
+		raw = append(raw, i18n.Tn(sum.conflicts, "有 %d 项订阅数据在本机和其他设备上都改过，不会自动同步。请在「设置 › 同步 › 配置同步」中查看计划，逐项选择保留哪一份。", sum.conflicts))
+	}
+	if copies != "" {
+		detail, raw = append(detail, i18n.T("数据包有冲突副本。")), append(raw, copies)
+	}
+	if unverified != "" {
+		detail, raw = append(detail, i18n.T("数据包没有通过验证。")), append(raw, unverified)
+	}
+	n := NewNotice(EvSyncDataConfirm, i18n.T("订阅数据需要你确认"), sentences(detail...))
+	n.Raw = strings.Join(raw, "\n")
+	s.dataNotice(&s.cs.data.notedConfirm, key, n)
+	if key == "" {
+		s.Settle(UntilDataConfirmed)
+	}
+}
+
+// settleDataFailed withdraws the notice that the data was not synced.
+func (s *Service) settleDataFailed() {
+	s.dataNotice(&s.cs.data.notedErrs, "", Notice{})
+	s.Settle(UntilDataSynced)
 }

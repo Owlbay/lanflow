@@ -658,13 +658,13 @@ func TestCoreUpdateLoopNotifiesOrInstalls(t *testing.T) {
 		t.Fatalf("no notice expected with auto check off: %+v", n)
 	}
 
-	// auto check on, auto install off: a notice, no switch
+	// auto check on, auto install off: 设置 › 内核 shows it, nothing is told
+	// and nothing switches
 	set.CoreAutoCheck = true
 	_ = h.s.SaveSettings(set)
 	h.s.runCoreUpdateCheck()
-	n := h.s.TakeNotices()
-	if len(n) != 1 || !strings.Contains(n[0].Title, "v1.19.34") || n[0].Kind != "toast" {
-		t.Fatalf("notice = %+v", n)
+	if n := h.s.TakeNotices(); len(n) != 0 {
+		t.Fatalf("a new core out was told: %+v", n)
 	}
 	if h.s.Settings().CoreVersion != "v1.19.32" {
 		t.Fatal("must not switch without auto install")
@@ -683,8 +683,8 @@ func TestCoreUpdateLoopNotifiesOrInstalls(t *testing.T) {
 	h.s.cores.mu.Unlock()
 	stops := h.mgr.stops
 	h.s.runCoreUpdateCheck()
-	n = h.s.TakeNotices()
-	if len(n) != 1 || !strings.Contains(n[0].Title, "内核已更新到 v1.19.34") {
+	n := h.s.TakeNotices()
+	if len(n) != 1 || n[0].Event != EvCoreUpdated || n[0].Title != "内核已更新到 1.19.34" {
 		t.Fatalf("notice = %+v", n)
 	}
 	if set := h.s.Settings(); set.CoreVersion != "v1.19.34" || set.CorePath != h.s.coreVersionPath("v1.19.34") {

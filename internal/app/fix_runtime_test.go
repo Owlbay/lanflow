@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -239,7 +240,7 @@ func TestStaleCrashReportIsIgnored(t *testing.T) {
 	h.s.handleCrash(errors.New("exit status 2"))
 	healthy("duplicate report", 2)
 	for _, n := range h.s.TakeNotices() {
-		if n.Kind == "core-crash" {
+		if n.Key == "conn" && n.Level == NoticeFailed {
 			t.Fatalf("duplicate report was treated as a second crash: %+v", n)
 		}
 	}
@@ -266,15 +267,15 @@ func TestCrashWithStuckProxySaysSo(t *testing.T) {
 	}
 	var crash *Notice
 	for _, n := range h.s.TakeNotices() {
-		if n.Kind == "core-crash" {
+		if n.Key == "conn" && n.Level == NoticeFailed {
 			crash = &n
 		}
 	}
 	if crash == nil {
 		t.Fatal("no core-crash notice")
 	}
-	if !strings.Contains(crash.Detail, "手动关闭代理") || strings.Contains(crash.Detail, "系统代理已关闭") {
-		t.Fatalf("notice detail = %q", crash.Detail)
+	if crash.Event != EvConnStuck || strings.Contains(crash.Detail, "系统代理已关闭") || crash.Actions[0] != ActProxyOff {
+		t.Fatalf("notice = %+v, want the one that offers to turn the proxy off again", *crash)
 	}
 }
 
@@ -626,11 +627,12 @@ func TestPACServerStopsWithItsUsers(t *testing.T) {
 	}
 }
 
-// The waiting notices are bounded and hold no exact duplicates (item 11).
+// The waiting notices are bounded and hold one of each kind (item 11).
 func TestQueueNotice(t *testing.T) {
-	dns := Notice{Kind: "error", Title: "未能恢复系统 DNS", Detail: "d"}
-	recovery := Notice{Kind: "recovery", Title: "上次 Lanflow 未正常退出"}
-	numbered := func(i int) Notice { return Notice{Kind: "error", Title: "t", Detail: strings.Repeat("x", i+1)} }
+	dns := NewNotice(EvDNSNotRestored, "t", "d")
+	recovery := NewNotice(EvRecovery, "t", "")
+	numbered := func(i int) Notice { return NewNotice(EvSubInvalid, "t", "").About(strconv.Itoa(i)) }
+	gone := func(n Notice) Notice { return Notice{Event: n.Event, Key: n.Key, Subject: n.Subject, Resolved: true} }
 
 	t.Run("duplicate", func(t *testing.T) {
 		var q []Notice
@@ -638,30 +640,49 @@ func TestQueueNotice(t *testing.T) {
 			q = queueNotice(q, dns)
 		}
 		q = queueNotice(q, numbered(0))
-		q = queueNotice(q, dns)
-		if len(q) != 2 || q[0] != numbered(0) || q[1] != dns {
-			t.Fatalf("queue = %+v, want the other notice then the repeated one once", q)
+		later := dns
+		later.Detail, later.Count = "d2", 6
+		q = queueNotice(q, later)
+		if len(q) != 2 || q[0] != numbered(0) || q[1] != later {
+			t.Fatalf("queue = %+v, want the other notice then the latest of the repeated one", q)
 		}
 	})
-	t.Run("same title, other detail", func(t *testing.T) {
+	t.Run("another subject", func(t *testing.T) {
 		q := queueNotice(queueNotice(nil, numbered(0)), numbered(1))
 		if len(q) != 2 {
-			t.Fatalf("notices that differ were merged: %+v", q)
+			t.Fatalf("notices about two subscriptions were merged: %+v", q)
+		}
+	})
+	t.Run("nothing ends it, another title", func(t *testing.T) {
+		q := queueNotice(queueNotice(nil, NewNotice(EvCoexist, "来", "")), NewNotice(EvCoexist, "去", ""))
+		if len(q) != 2 {
+			t.Fatalf("two things that happened were merged: %+v", q)
+		}
+	})
+	t.Run("withdrawn", func(t *testing.T) {
+		q := queueNotice(queueNotice(nil, dns), gone(dns))
+		if len(q) != 1 || !q[0].Resolved {
+			t.Fatalf("queue = %+v, want the withdrawal alone", q)
+		}
+		// What the messages keep as something that happened stays.
+		failed := NewNotice(EvSubFailed, "t", "")
+		if q = queueNotice(queueNotice(nil, failed), gone(failed)); len(q) != 2 {
+			t.Fatalf("queue = %+v, want what happened and its withdrawal", q)
 		}
 	})
 	t.Run("cap", func(t *testing.T) {
-		q := []Notice{recovery}
+		q := []Notice{recovery, gone(dns)}
 		for i := 0; i < maxNotices+20; i++ {
 			q = queueNotice(q, numbered(i))
 		}
 		if len(q) != maxNotices {
 			t.Fatalf("len = %d, want %d", len(q), maxNotices)
 		}
-		if q[0] != recovery {
-			t.Fatalf("the recovery notice was dropped: first = %+v", q[0])
+		if q[0] != recovery || !q[1].Resolved {
+			t.Fatalf("the question or the withdrawal was dropped: %+v, %+v", q[0], q[1])
 		}
-		if q[len(q)-1] != numbered(maxNotices+19) || q[1] != numbered(21) {
-			t.Fatalf("kept the wrong end: second = %d chars, last = %d chars", len(q[1].Detail), len(q[len(q)-1].Detail))
+		if q[len(q)-1] != numbered(maxNotices+19) || q[2] != numbered(22) {
+			t.Fatalf("kept the wrong end: from %q to %q", q[2].Subject, q[len(q)-1].Subject)
 		}
 	})
 }

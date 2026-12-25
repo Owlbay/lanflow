@@ -74,6 +74,9 @@ func (s *Service) UseCore(version string) (err error) {
 		}
 	})
 	s.em.emit(TopicCores)
+	if err == nil {
+		s.Settle(UntilCoreUpdated) // the update that failed, tried again
+	}
 	return err
 }
 

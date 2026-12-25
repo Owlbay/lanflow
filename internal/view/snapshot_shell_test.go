@@ -30,17 +30,17 @@ var shellSnapshots = []snapshot{
 		s.showDetail(longText(i18n.T("更新失败")+": Get \"https://sub.example.com/api/v1/client/subscribe?token=***\": dial tcp 203.0.113.7:443: i/o timeout", 60))
 	}},
 	{name: "dialog-invalid-long", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
-		s.handleNotice(nil, app.Notice{Kind: "invalid-config", Title: i18n.T("配置无法使用"), Detail: longText("line 42: proxy-groups[1]: proxy 'xx' not found; rules[17]: unknown rule type RULE-SET-XYZ", 40)})
+		s.handleNotice(nil, invalidNotice(longText("line 42: proxy-groups[1]: proxy 'xx' not found; rules[17]: unknown rule type RULE-SET-XYZ", 40)))
 	}},
 	{name: "dialog-crash", page: env.Overview, prep: func(_ *testing.T, api *fake.Fake, s *Shell, _ *ui.Tester) {
 		api.SimulateCrash()
-		s.handleNotice(nil, app.Notice{Kind: "crash-report"})
+		s.handleNotice(nil, app.NewNotice(app.EvCrashReport, "", ""))
 	}},
 	{name: "dialog-consent-long", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
 		s.AskAgentConsent(AgentConsent{Client: "mcp:claude", Agent: "Claude", Kind: "write", Summary: longText(`rules.add {"type":"DOMAIN-SUFFIX","value":"example.com","target":"节点选择"}`, 30)}, func(string) {})
 	}},
 	{name: "dialog-invalid-expanded", page: env.Overview, prep: func(t *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
-		s.handleNotice(nil, app.Notice{Kind: "invalid-config", Title: i18n.T("配置无法使用"), Detail: longText("line 42: proxy-groups[1]: proxy 'xx' not found", 12)})
+		s.handleNotice(nil, invalidNotice(longText("line 42: proxy-groups[1]: proxy 'xx' not found", 12)))
 		tt.Frame()
 		click(t, tt, i18n.T("放大窗口"))
 	}},
@@ -71,7 +71,7 @@ var shellSnapshots = []snapshot{
 	}},
 	{name: "toast-core-crash", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
 		s.hiddenOnce, s.hiddenFlag = false, ""
-		queueNotice(s, app.Notice{Kind: "core-crash", Detail: "exit status 1"})
+		queueNotice(s, app.NewNotice(app.EvConnDown, i18n.T("连接已中断"), i18n.T("内核意外退出，重新启动失败。")))
 		settleToast(tt)
 	}},
 
@@ -115,4 +115,12 @@ func decrypting(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
 		t.Fatal(err)
 	}
 	tt.Frame()
+}
+
+// invalidNotice is the notice of content that does not work, which the user
+// just asked for: a dialog.
+func invalidNotice(raw string) app.Notice {
+	n := app.NewNotice(app.EvSubInvalid, i18n.Tf("「%s」的新内容无法使用", "备用机场"), i18n.T("仍在使用上次的内容。")).About("s2")
+	n.Form, n.Raw = app.FormDialog, raw
+	return n
 }

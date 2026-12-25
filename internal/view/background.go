@@ -152,9 +152,9 @@ func (b *Background) TrayDark() (dark, known bool) {
 
 // SystemNotice shows a service notice the user should see while no
 // window is open (app.Notice.System) as a system notification; a click
-// opens the window, on the 日志 page after a core crash.
+// opens the window, on the 日志 page when the notice leads there.
 func (b *Background) SystemNotice(n app.Notice) {
-	if !n.System || b.notify == nil {
+	if !n.System || n.Resolved || b.notify == nil {
 		return
 	}
 	title := firstNonEmpty(n.Title, n.Detail)
@@ -163,7 +163,7 @@ func (b *Background) SystemNotice(n app.Notice) {
 		body = ""
 	}
 	arg := ""
-	if n.Kind == "core-crash" {
+	if n.Place == app.PlaceLogs {
 		arg = OpenLogs
 	}
 	b.notify(title, body, func() { b.showWindow(arg) })

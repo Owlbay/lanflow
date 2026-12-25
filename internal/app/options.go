@@ -28,6 +28,9 @@ type Options struct {
 	// directory (applog.ErrorLog.CaptureCrashOutput); process-wide, so only
 	// the app sets it, not tests.
 	CaptureCrashes bool
+	// Notices are those the previous run kept that were not resolved: they
+	// stand again (Service.resumeNotices).
+	Notices []Notice
 }
 
 // DefaultOptions returns the platform's conventional directories for appName:

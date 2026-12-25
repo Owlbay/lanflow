@@ -242,7 +242,7 @@ func (s *Service) SetTailscaleAuthKey(key string) (err error) {
 	on := s.tailscaleLocked().Node != nil
 	s.mu.Unlock()
 	if on {
-		s.reapplyLayers(i18n.T("内置 Tailscale 设置未能生效"))
+		s.reapplyLayers(i18n.T("内置 Tailscale 设置没有生效"))
 	}
 	return nil
 }
@@ -527,13 +527,17 @@ func (s *Service) notifyTailscaleBuiltin(before, cur model.TailscaleBuiltinState
 		t.urlSeen = cur.LoginURL
 		t.mu.Unlock()
 		if first {
-			s.notify(Notice{Kind: "toast", Title: i18n.T("内置 Tailscale 需要登录"),
-				Detail: i18n.T("请在「设置 › TUN › 内置 Tailscale」中点「登录…」，在浏览器里把这台设备加入 tailnet；也可以填写 auth key。")})
+			s.Raise(NewNotice(EvTailscaleLogin, i18n.T("内置 Tailscale 需要登录"), ""))
 		}
 	}
-	if cur.State == model.TSStateMachineAuth && before.State != model.TSStateMachineAuth {
-		s.notify(Notice{Kind: "toast", Title: i18n.T("内置 Tailscale 等待批准"),
-			Detail: i18n.T("这台设备已登录，需要 tailnet 管理员在管理后台批准后才能连上。")})
+	switch cur.State {
+	case model.TSStateMachineAuth:
+		s.Settle(UntilLoggedIn)
+		if before.State != model.TSStateMachineAuth {
+			s.Raise(NewNotice(EvTailscaleWait, i18n.T("内置 Tailscale 等待管理员批准"), ""))
+		}
+	case model.TSStateRunning:
+		s.Settle(UntilLoggedIn, UntilApproved)
 	}
 	t.mu.Lock()
 	loggedIn := cur.State == model.TSStateRunning && before.State != model.TSStateRunning && t.urlSeen != ""
@@ -542,8 +546,7 @@ func (s *Service) notifyTailscaleBuiltin(before, cur model.TailscaleBuiltinState
 	}
 	t.mu.Unlock()
 	if loggedIn {
-		s.notify(Notice{Kind: "toast", Title: i18n.T("内置 Tailscale 已连上 tailnet"),
-			Detail: i18n.T("经过 Lanflow 的流量（TUN、系统代理）现在可以访问 tailnet 的地址和 MagicDNS 域名。")})
+		s.Raise(NewNotice(EvCoexist, i18n.T("内置 Tailscale 已连上 tailnet"), ""))
 	}
 }
 

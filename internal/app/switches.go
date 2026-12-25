@@ -49,6 +49,7 @@ func (s *Service) setSystemProxyLocked(ctx context.Context, on bool) error {
 		s.state.st.PendingRecovery = false
 		s.mu.Unlock()
 		s.em.emit(TopicStatus)
+		s.Settle(UntilRecovered, UntilProxySettled, UntilBypassSet)
 		return nil
 	}
 	if !s.running() {
@@ -68,6 +69,7 @@ func (s *Service) setSystemProxyLocked(ctx context.Context, on bool) error {
 	s.state.st.PendingRecovery = false
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
+	s.Settle(UntilRecovered)
 	return nil
 }
 
@@ -108,6 +110,7 @@ func (s *Service) applySystemProxy() error {
 		}
 		s.writeMarkerPAC(port, saved, url)
 		s.armProxyGuard()
+		s.Settle(UntilProxySettled, UntilBypassSet)
 		return nil
 	}
 	if err := s.d.sys.Set("127.0.0.1", port, bypass); err != nil {
@@ -116,6 +119,7 @@ func (s *Service) applySystemProxy() error {
 	s.writeMarker(port, saved)
 	s.armProxyGuard()
 	s.stopPAC() // PAC mode was turned off: the manual proxy replaced the PAC URL
+	s.Settle(UntilProxySettled, UntilBypassSet)
 	return nil
 }
 
@@ -144,18 +148,35 @@ func (s *Service) checkOtherTUNCtx(parent context.Context) error {
 	}
 	if name, found := s.d.otherTUN(ctx); found {
 		if msg := s.tailscaleTUNConflict(name); msg != "" {
-			return errors.New(msg)
+			return &tunTakenError{msg, i18n.T("Tailscale 出口节点正在接管全部流量。")}
 		}
-		return fmt.Errorf(i18n.T("检测到其他代理软件的 TUN（%s）正在接管网络。两个 TUN 同时开启会互相冲突，请先在那款软件中关闭 TUN 模式，再开启 Lanflow 的 TUN"), name)
+		return &tunTakenError{
+			text:   fmt.Sprintf(i18n.T("检测到其他代理软件的 TUN（%s）正在接管网络。两个 TUN 同时开启会互相冲突，请先在那款软件中关闭 TUN 模式，再开启 Lanflow 的 TUN"), name),
+			reason: i18n.T("其他代理软件的 TUN 正在接管网络。"),
+		}
 	}
 	return nil
 }
+
+// tunTakenError is why TUN is not turned on while another one has the network.
+type tunTakenError struct {
+	text   string // for who turns it on: with what to do
+	reason string // in a sentence, for a notice (Reason)
+}
+
+func (e *tunTakenError) Error() string  { return e.text }
+func (e *tunTakenError) Reason() string { return e.reason }
 
 // releaseProxy undoes Lanflow's system proxy change. While the system
 // proxy still points at us it restores the settings saved before we set it
 // (another app's proxy, or off; Clear when no snapshot exists). If someone
 // else has changed it since, it is left alone. The marker is removed.
-func (s *Service) releaseProxy() error {
+func (s *Service) releaseProxy() (err error) {
+	defer func() {
+		if err == nil {
+			s.Settle(UntilProxyFree)
+		}
+	}()
 	m, _ := s.readMarker()
 	port := m.Port
 	if port == 0 {
@@ -254,6 +275,7 @@ func (s *Service) ResolveRecovery(restore bool) (err error) {
 	s.state.st.PendingRecovery = false
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
+	s.Settle(UntilRecovered)
 	if !pending {
 		return nil
 	}
@@ -304,6 +326,7 @@ func (s *Service) reclaimProxyLocked() error {
 	s.mu.Unlock()
 	s.armProxyGuard()
 	s.em.emit(TopicStatus)
+	s.Settle(UntilRecovered, UntilProxySettled)
 	return nil
 }
 

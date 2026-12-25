@@ -131,15 +131,9 @@ func (s *Service) storeCoexist(info atrust.Info) bool {
 	s.em.emit(TopicStatus)
 	switch {
 	case info.Running() && !prev.Running():
-		ranges := len(co.ExcludeCIDRs) + len(co.DirectCIDRs)
-		domains := len(co.CorpDomains) + len(co.DirectDomains)
-		detail := i18n.Tf("内网网段 %d 个、内网域名 %d 个将直接连接，不经过 Lanflow 的节点和 TUN。", ranges, domains)
-		if ranges == 0 && domains == 0 {
-			detail = i18n.T("aTrust 自身的流量将直接连接。aTrust 连上后，内网网段和域名会自动加入。")
-		}
-		s.notify(Notice{Kind: "toast", Title: i18n.T("检测到 aTrust，已启用兼容模式"), Detail: detail})
+		s.Raise(NewNotice(EvCoexist, i18n.T("检测到 aTrust，已启用兼容模式"), ""))
 	case !info.Running() && prev.Running() && on:
-		s.notify(Notice{Kind: "toast", Title: i18n.T("aTrust 已退出，兼容模式已关闭")})
+		s.Raise(NewNotice(EvCoexist, i18n.T("aTrust 已退出，兼容模式已关闭"), ""))
 	}
 	return true
 }
@@ -316,7 +310,7 @@ func (s *Service) recheckCoexist() {
 		return
 	}
 	if s.storeCoexist(info) {
-		s.reapplyLayers(i18n.T("aTrust 兼容设置未能生效"))
+		s.reapplyLayers(i18n.T("aTrust 兼容设置没有生效"))
 	}
 }
 
@@ -325,7 +319,11 @@ func (s *Service) recheckCoexist() {
 func (s *Service) reapplyLayers(failTitle string) {
 	if s.running() {
 		if err := s.reloadLocked(); err != nil {
-			s.notify(Notice{Kind: "error", Title: failTitle, Detail: err.Error()})
+			n := NewNotice(EvApplyLayer, failTitle, "").Because(err)
+			if n.Detail == "" {
+				n.Detail = i18n.T("仍在使用上次的配置。")
+			}
+			s.Raise(n)
 		}
 	}
 	s.mu.Lock()
@@ -336,7 +334,7 @@ func (s *Service) reapplyLayers(failTitle string) {
 		// bypass list by itself and the marker keeps saying what was set,
 		// where a plain Set would replace the PAC URL behind the marker.
 		if err := s.applySystemProxy(); err != nil {
-			s.notify(Notice{Kind: "error", Title: i18n.T("更新系统代理例外列表失败"), Detail: err.Error()})
+			s.Raise(NewNotice(EvProxyBypass, i18n.T("系统代理例外没有更新"), "").Because(err))
 		}
 	}
 	s.syncDNS()

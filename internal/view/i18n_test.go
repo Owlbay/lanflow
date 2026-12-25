@@ -361,8 +361,9 @@ func uiHasNoChinese(t *testing.T, lang string) {
 	s.notify = func(title, body string, _ func()) { notified = append(notified, title, body) }
 	s.hiddenOnce, s.hiddenFlag = false, ""
 	s.HiddenToTray()
-	queueNotice(s, app.Notice{Kind: "core-crash", Detail: "exit status 1"})
-	s.systemNotice(app.Notice{Kind: "core-crash", Detail: "exit status 1", System: true})
+	down := app.NewNotice(app.EvConnDown, i18n.T("连接已中断"), i18n.T("内核意外退出，重新启动失败。"))
+	queueNotice(s, down)
+	s.systemNotice(down)
 	for _, n := range notified {
 		c.text("notification", n)
 	}

@@ -9,7 +9,6 @@ func init() {
 			// internal/app/configapply.go
 			"保存配置失败，已恢复原有配置：%v":           "Could not save the configuration; the previous one was restored: %v",
 			"%w（恢复原有配置时又出错，可能只加载了一部分：%v）": "%w (restoring the previous configuration failed as well, so it may be partly loaded: %v)",
-			"配置已加载，但有一步未完成":               "Configuration Loaded, One Step Incomplete",
 
 			// internal/app/configsync.go
 			"同步文件夹里有一个本机未能加载的版本，本机不会覆盖它。请先解决加载失败的原因，或关闭配置同步后重新开启并选择「用本机配置覆盖文件」。":                      "The sync folder holds a version this machine could not load, and this machine will not write over it. Fix what kept it from loading first, or turn configuration sync off and on again and choose “Overwrite with this machine's”.",

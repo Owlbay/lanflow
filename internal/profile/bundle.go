@@ -51,7 +51,7 @@ func bundleSub(sub model.Subscription) model.Subscription {
 	sub.FilePath = ""
 	sub.Upload, sub.Download, sub.Total = 0, 0, 0
 	sub.Expire, sub.UpdatedAt = time.Time{}, time.Time{}
-	sub.LastError = ""
+	sub.LastError, sub.SourceProblems = "", false
 	sub.ETag, sub.LastModified, sub.ContentHash = "", "", ""
 	return sub
 }
@@ -261,7 +261,8 @@ func (s *store) bundleTarget(sub model.Subscription, id string, asCopy bool) mod
 	}
 	if cur, ok := s.get(id); ok {
 		sub.Upload, sub.Download, sub.Total = cur.Upload, cur.Download, cur.Total
-		sub.Expire, sub.UpdatedAt, sub.LastError = cur.Expire, cur.UpdatedAt, cur.LastError
+		sub.Expire, sub.UpdatedAt = cur.Expire, cur.UpdatedAt
+		sub.LastError, sub.SourceProblems = cur.LastError, cur.SourceProblems
 	}
 	return sub
 }

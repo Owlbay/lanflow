@@ -96,7 +96,7 @@ func TestRecheckDetectsForeignProxyAndRefreshes(t *testing.T) {
 	}
 	var found bool
 	for _, n := range h.s.TakeNotices() {
-		if strings.Contains(n.Title, "系统代理已被其他程序修改") {
+		if n.Event == EvProxyLost {
 			found = true
 		}
 	}
@@ -142,7 +142,7 @@ func TestRecheckReappliesProxyWhenClearedOnNetworkSwitch(t *testing.T) {
 		t.Fatalf("sysproxy was not re-applied: %+v", got)
 	}
 	for _, n := range h.s.TakeNotices() {
-		if strings.Contains(n.Title, "系统代理已被其他程序修改") {
+		if n.Event == EvProxyLost {
 			t.Fatalf("unexpected foreign proxy notice: %+v", n)
 		}
 	}
@@ -168,12 +168,12 @@ func TestRecheckRestartsDeadCore(t *testing.T) {
 	}
 	var restarted bool
 	for _, n := range h.s.TakeNotices() {
-		if n.Title == "内核意外退出，已自动重新启动" && n.System {
+		if n.Event == EvConnRecovered && !n.System {
 			restarted = true
 		}
 	}
 	if !restarted {
-		t.Fatal("no system notice about the restart")
+		t.Fatal("the restart was not told, or by a system notification")
 	}
 }
 

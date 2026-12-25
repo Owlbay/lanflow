@@ -194,6 +194,10 @@ type Subscription struct {
 	// cannot be decrypted now (Status.AuthLocked says why); it comes back
 	// when Lanflow starts with the key.
 	LinkLocked bool
+	// SourceProblems: LastError is about sources of an aggregate subscription
+	// that failed, while the update itself succeeded. Like LastError it is
+	// of this machine (profiles.json only).
+	SourceProblems bool `json:",omitempty"`
 	// ETag, LastModified and ContentHash (hex SHA-256) are local conditional-GET
 	// and skip-reload metadata persisted in profiles.json only (never written
 	// to portable lanflow.yaml).

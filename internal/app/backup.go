@@ -607,6 +607,7 @@ func (s *Service) setWebDAVOrigin(origin string) {
 	same := o.known && o.origin == origin
 	o.known, o.origin, o.notified = true, origin, ""
 	o.mu.Unlock()
+	s.Settle(UntilBackupAllowed)
 	if same {
 		return
 	}
@@ -777,6 +778,9 @@ func (s *Service) backup(auto bool) (err error) {
 	}
 	defer func() {
 		s.logOp(what, err)
+		if err == nil {
+			s.Settle(UntilBackedUp)
+		}
 		if auto {
 			st := feat2(s)
 			st.mu.Lock()
@@ -1026,6 +1030,9 @@ func (s *Service) webdavTick() {
 		return
 	}
 	confirmed := s.webdavOriginConfirmed(set)
+	if confirmed {
+		s.Settle(UntilBackupAllowed)
+	}
 	st := feat2(s)
 	st.mu.Lock()
 	due := !st.busy && autoBackupDue(set, st.lastAttempt, s.d.now())
@@ -1042,13 +1049,14 @@ func (s *Service) webdavTick() {
 	if !confirmed {
 		origin := webdavOrigin(set.URL)
 		o := &s.cs.origin
+		_, stands := s.standing(EvBackupPaused)
 		o.mu.Lock()
-		first := o.notified != origin
+		first := !stands || o.notified != origin // backups were off meanwhile
 		o.notified = origin
 		o.mu.Unlock()
 		if first {
 			s.alog.Warnf("webdav: the server changed to %s through sync or an import; automatic backups wait for a confirmation on this machine", origin)
-			s.notify(Notice{Kind: "error", Title: i18n.T("自动备份已暂停"), Detail: errWebDAVUnconfirmed.Error()})
+			s.Raise(NewNotice(EvBackupPaused, i18n.T("自动备份已暂停"), i18n.T("WebDAV 地址变了，需要你确认。")).Because(errWebDAVUnconfirmed))
 			s.em.emit(TopicSettings)
 		}
 		return
@@ -1056,7 +1064,24 @@ func (s *Service) webdavTick() {
 	s.alog.Infof("webdav: automatic %s backup due", set.AutoBackup)
 	s.goBackground(func() {
 		if err := s.backup(true); err != nil {
-			s.notify(Notice{Kind: "error", Title: i18n.T("自动备份到 WebDAV 失败"), Detail: err.Error()})
+			s.tellBackupFailed(err)
 		}
 	})
+}
+
+// staleAfter is how long updates or backups may keep failing before the user
+// has to be told: most failures are gone by the next try, and what there is
+// goes on working.
+const staleAfter = 24 * time.Hour
+
+// tellBackupFailed says that an automatic backup failed: with a system
+// notification, once, when none has worked for staleAfter.
+func (s *Service) tellBackupFailed(err error) {
+	ev := EvBackupFailed
+	if n, ok := s.standing(EvBackupFailed); ok && s.d.now().Sub(n.Since) >= staleAfter {
+		if _, told := s.standing(EvBackupStale); !told {
+			ev = EvBackupStale
+		}
+	}
+	s.Raise(NewNotice(ev, i18n.T("WebDAV 备份失败"), "").Because(err))
 }

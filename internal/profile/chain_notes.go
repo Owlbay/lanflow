@@ -15,6 +15,10 @@ type ChainNote struct {
 // Format is the note's text, with fmt verbs for Args.
 func (n ChainNote) Format() string { return chainFormats[n.Code] }
 
+// Usable reports whether the note is a hint about a chain that works, rather
+// than why one, or what refers to it, does not.
+func (n ChainNote) Usable() bool { return n.Code == "wireguard" || n.Code == "own-dialer" }
+
 func (n ChainNote) Error() string {
 	args := make([]any, len(n.Args))
 	for i, a := range n.Args {

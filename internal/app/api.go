@@ -6,7 +6,11 @@
 // tests.
 package app
 
-import "lanflow/internal/model"
+import (
+	"time"
+
+	"lanflow/internal/model"
+)
 
 // Topic names what changed, so views can refresh selectively.
 type Topic string
@@ -33,24 +37,47 @@ const (
 	TopicProcIcons    Topic = "procicons" // ProcessIcon() has an icon it did not have before
 )
 
-// Notice is a message the service wants the UI to show (toast or dialog),
-// for events the UI did not initiate: auto-update failures, core crashes,
-// recovery prompts.
+// Notice is something Lanflow tells without being asked: a row of the table
+// in events.go, which NewNotice fills in, with the words of this case. The
+// service raises it (notices.go); TakeNotices hands it out.
+//
+// Notices with the same Key are about the same thing and take one place on
+// the screen and one system notification: a later one replaces the earlier.
+// What is kept for the user is told apart by Key, Event and Subject (Same).
 type Notice struct {
-	Kind    string // "toast", "error", "core-crash", "invalid-config", "recovery", NoticeHelperReinstall
-	Title   string
-	Detail  string
-	Subject string // e.g. subscription ID
-	// System asks the UI to also show the notice as a system notification,
-	// so it reaches the user while the window is hidden. Only for core
-	// crashes, failed subscription auto-updates and TUN that did not come up
-	// for want of a reinstalled helper (docs/design.md §9).
-	System bool
-}
+	Event    EventID
+	Key      string
+	Level    NoticeLevel
+	Category NoticeCategory
+	// Resolved withdraws the notice Same as this one: it no longer holds.
+	// There is nothing to show; only the fields the table gives and the
+	// Subject are set.
+	Resolved bool
 
-// NoticeHelperReinstall is the Kind of the notice that the privileged helper
-// needs a reinstall (Status.HelperReinstall), which the UI offers.
-const NoticeHelperReinstall = "helper-reinstall"
+	Title  string // what happened, in one sentence
+	Detail string // what holds now, or why; "" when the title says it all
+	// Raw is the original text behind it, for 查看详情: an error, or every
+	// problem of which Detail has the first.
+	Raw string
+	// Subject is what it is about: a subscription's ID, a file.
+	Subject string
+
+	Form   NoticeForm  // while the window is in front (see SaidOn)
+	System bool        // a system notification while it is not
+	Record NoticeKeep  // how the messages keep it
+	Place  NoticePlace // where a click on the system notification leads
+	// Actions are its buttons as they stand in the row, the main one last.
+	Actions [2]NoticeAction
+
+	// Count is how often it happened since Since (1 for the first time): for
+	// a notice with an end since that last held, else within the last hour.
+	// It is for ×N alone. It does not say whether the notice is new to who
+	// takes it: of several since the last TakeNotices only the latest is
+	// there, and those of the previous run count on. Same tells.
+	Count int
+	Since time.Time // when it happened first
+	At    time.Time // when it happened now, or was resolved
+}
 
 // API is everything the UI may call.
 //
@@ -529,15 +556,15 @@ type API interface {
 	TestMirrors() []model.MirrorTest
 
 	// ---- WebDAV backup (backup.go) ----
-	WebDAVInfo() model.WebDAVInfo                                            // cheap read: password store, busy, last backup (TopicSettings)
-	SetWebDAVPassword(pw string) error                                       // keychain, or the 0600 file fallback; "" removes it
-	SetWebDAVBackupPassphrase(passphrase string) error                       // E2E backup encryption passphrase; stores derived key only; "" clears it. Window only.
-	HasWebDAVBackupPassphrase() bool                                         // cheap read: whether an E2E WebDAV backup key is stored (TopicSettings)
-	TestWebDAV() error                                                       // connects, signs in, creates the remote directory
-	BackupNow() error                                                        // uploads lanflow-backup-<time>.enc/.yaml and prunes beyond Keep
-	ListBackups() ([]model.WebDAVBackup, error)                              // newest first
-	RestoreBackup(name string) (summary string, err error)                   // download + decrypt (with stored key) + in-memory import
-	RestoreBackupWithPassphrase(name, passphrase string) (string, error)     // download + decrypt (with passphrase) + in-memory import. Window only.
+	WebDAVInfo() model.WebDAVInfo                                        // cheap read: password store, busy, last backup (TopicSettings)
+	SetWebDAVPassword(pw string) error                                   // keychain, or the 0600 file fallback; "" removes it
+	SetWebDAVBackupPassphrase(passphrase string) error                   // E2E backup encryption passphrase; stores derived key only; "" clears it. Window only.
+	HasWebDAVBackupPassphrase() bool                                     // cheap read: whether an E2E WebDAV backup key is stored (TopicSettings)
+	TestWebDAV() error                                                   // connects, signs in, creates the remote directory
+	BackupNow() error                                                    // uploads lanflow-backup-<time>.enc/.yaml and prunes beyond Keep
+	ListBackups() ([]model.WebDAVBackup, error)                          // newest first
+	RestoreBackup(name string) (summary string, err error)               // download + decrypt (with stored key) + in-memory import
+	RestoreBackupWithPassphrase(name, passphrase string) (string, error) // download + decrypt (with passphrase) + in-memory import. Window only.
 	DeleteBackup(name string) error
 
 	// ---- Lanflow's own log & diagnostics ----

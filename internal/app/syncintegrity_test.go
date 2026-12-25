@@ -84,7 +84,7 @@ func writeSyncBytes(t *testing.T, dir string, data []byte) {
 func pendingNotices(h *harness) int {
 	n := 0
 	for _, nt := range h.s.TakeNotices() {
-		if nt.Kind == "error" && nt.Title == "同步文件有待确认的改动" {
+		if nt.Event == EvSyncPending && !nt.Resolved {
 			n++
 		}
 	}

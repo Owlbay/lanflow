@@ -7,6 +7,8 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -298,30 +300,215 @@ func TestTwoProcesses(t *testing.T) {
 	}
 }
 
+// noticesTest waits for OnNew.
+type noticesTest struct{ *Notices }
+
+// told waits until OnNew has all that was taken.
+func (n noticesTest) told(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		n.mu.Lock()
+		saying := n.saying
+		n.mu.Unlock()
+		if !saying {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("OnNew was not called with everything")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestNotices(t *testing.T) {
 	f := fake.NewInstant()
-	n := NewNotices(f)
+	n := noticesTest{NewNotices(f)}
 	now := time.Unix(1000, 0)
 	n.now = func() time.Time { return now }
 	var shown []app.Notice
 	n.OnNew = func(x app.Notice) { shown = append(shown, x) }
-	f.PushNotice(app.Notice{Kind: "core-crash", Title: "crash", System: true})
-	f.PushNotice(app.Notice{Kind: "toast", Title: "hi"})
+	f.PushNotice(app.NewNotice(app.EvConnDown, "crash", ""))
+	f.PushNotice(app.NewNotice(app.EvConnRecovered, "hi", ""))
 	n.Pull()
 	if len(shown) != 2 {
 		t.Fatalf("OnNew got %v", shown)
 	}
 	now = now.Add(5 * time.Minute) // the window opens later
 	got := n.TakeNotices()
-	if len(got) != 1 || got[0].Kind != "core-crash" {
+	if len(got) != 1 || got[0].Event != app.EvConnDown {
 		t.Fatalf("kept for the window: %v", got)
 	}
 	if len(n.TakeNotices()) != 0 || len(shown) != 2 {
 		t.Fatal("notices handed out twice")
 	}
-	f.PushNotice(app.Notice{Kind: "toast", Title: "fresh"})
-	if got := n.TakeNotices(); len(got) != 1 || len(shown) != 3 {
-		t.Fatalf("a notice the window asks for first still reaches OnNew: %v %v", got, shown)
+	f.PushNotice(app.NewNotice(app.EvConnRecovered, "fresh", ""))
+	if got := n.TakeNotices(); len(got) != 1 {
+		t.Fatalf("got %v", got)
+	}
+	n.told(t)
+	if len(shown) != 3 {
+		t.Fatalf("a notice the window asks for first still reaches OnNew: %v", shown)
+	}
+
+	// Over before the window opened: only that it is over is left to tell.
+	f.PushNotice(app.NewNotice(app.EvConnDown, "crash", ""))
+	n.Pull()
+	over := app.NewNotice(app.EvConnDown, "", "")
+	over.Resolved = true
+	f.PushNotice(over)
+	n.Pull()
+	if !shown[len(shown)-1].Resolved {
+		t.Fatalf("OnNew was not told that it is over: %v", shown)
+	}
+	if got := n.TakeNotices(); len(got) != 1 || !got[0].Resolved {
+		t.Fatalf("a notice that is over was kept for the window: %v", got)
+	}
+}
+
+// heldTake is a service whose first hand-out of notices is held up.
+type heldTake struct {
+	app.API
+	ch    chan []app.Notice
+	hold  chan struct{}
+	taken chan struct{}
+	once  sync.Once
+}
+
+func (f *heldTake) TakeNotices() []app.Notice {
+	select {
+	case ns := <-f.ch:
+		f.once.Do(func() {
+			close(f.taken)
+			<-f.hold
+		})
+		return ns
+	default:
+		return nil
+	}
+}
+
+func overOf(n app.Notice) app.Notice {
+	r := app.NewNotice(n.Event, "", "").About(n.Subject)
+	r.Resolved = true
+	return r
+}
+
+// A withdrawal stays behind what it withdraws, whoever takes which.
+func TestNoticesInOrder(t *testing.T) {
+	f := &heldTake{ch: make(chan []app.Notice, 2), hold: make(chan struct{}), taken: make(chan struct{})}
+	n := noticesTest{NewNotices(f)}
+	var order []bool
+	n.OnNew = func(x app.Notice) { order = append(order, x.Resolved) }
+	down := app.NewNotice(app.EvConnDown, "连接已中断", "")
+	f.ch <- []app.Notice{down}
+	f.ch <- []app.Notice{overOf(down)}
+	var wg sync.WaitGroup
+	wg.Go(n.Pull)
+	<-f.taken
+	wg.Go(n.Pull) // has to wait for the first
+	time.Sleep(20 * time.Millisecond)
+	close(f.hold)
+	wg.Wait()
+	n.told(t)
+	if !slices.Equal(order, []bool{false, true}) {
+		t.Errorf("OnNew got them in the order %v", order)
+	}
+	if st := app.StandingNotices(n.TakeNotices()); len(st) != 0 {
+		t.Errorf("the window still shows %+v", st)
+	}
+}
+
+// OnNew may take long: the window gets its notices, and what is taken
+// meanwhile comes after.
+func TestNoticesSlowOnNew(t *testing.T) {
+	f := fake.NewInstant()
+	n := noticesTest{NewNotices(f)}
+	hold, called := make(chan struct{}), make(chan struct{}, 2)
+	var order []bool
+	n.OnNew = func(x app.Notice) {
+		called <- struct{}{}
+		<-hold
+		order = append(order, x.Resolved)
+	}
+	down := app.NewNotice(app.EvConnDown, "连接已中断", "")
+	f.PushNotice(down)
+	got := n.TakeNotices() // OnNew is on its way
+	if len(got) != 1 || got[0].Event != app.EvConnDown {
+		t.Fatalf("got %+v", got)
+	}
+	<-called
+	f.PushNotice(overOf(down))
+	n.Pull()
+	if got := n.TakeNotices(); len(got) != 1 || !got[0].Resolved {
+		t.Fatalf("got %+v", got)
+	}
+	close(hold)
+	n.told(t)
+	if !slices.Equal(order, []bool{false, true}) {
+		t.Fatalf("OnNew got them in the order %v", order)
+	}
+}
+
+// While no window is open, a failure that repeats takes one place, and what
+// asks for nothing goes before what waits for the user.
+func TestNoticesKept(t *testing.T) {
+	f := fake.NewInstant()
+	n := NewNotices(f)
+	push := func(x app.Notice) {
+		f.PushNotice(x)
+		n.Pull()
+	}
+	push(app.NewNotice(app.EvSyncPending, "同步需要你确认", ""))
+	for i := range 25 {
+		x := app.NewNotice(app.EvSubFailed, "更新失败", "")
+		x.Count = i + 1
+		push(x)
+	}
+	got := n.TakeNotices()
+	if len(got) != 2 || got[0].Event != app.EvSyncPending || got[1].Count != 25 {
+		t.Fatalf("got %+v", got)
+	}
+
+	push(app.NewNotice(app.EvRecovery, "上次的系统代理没有关闭", ""))
+	push(app.NewNotice(app.EvSyncPending, "同步需要你确认", ""))
+	for i := range 2 * keepNotices {
+		push(app.NewNotice(app.EvSyncLoaded, strconv.Itoa(i), ""))
+	}
+	if got := n.TakeNotices(); len(got) != keepNotices || got[0].Event != app.EvRecovery || got[1].Event != app.EvSyncPending {
+		t.Fatalf("%d notices: %+v", len(got), got)
+	}
+	push(app.NewNotice(app.EvRecovery, "上次的系统代理没有关闭", ""))
+	for i := range 2 * keepNotices {
+		push(app.NewNotice(app.EvSubInvalid, "x", "").About(strconv.Itoa(i)))
+	}
+	if got := n.TakeNotices(); len(got) != keepNotices || got[0].Event != app.EvRecovery {
+		t.Fatalf("%d notices: %+v", len(got), got)
+	}
+}
+
+// Two failures before the window looks come as one, the second. That it is
+// new to the window is for Same to say, not for Count.
+func TestNoticeNewToWindow(t *testing.T) {
+	f := fake.NewInstant()
+	n := NewNotices(f)
+	x := app.NewNotice(app.EvBackupFailed, "WebDAV 备份失败", "")
+	x.Count = 1
+	f.PushNotice(x)
+	n.Pull()
+	x.Count = 2
+	f.PushNotice(x)
+	n.Pull()
+	var have []app.Notice
+	got := n.TakeNotices()
+	if len(got) != 1 || got[0].Count != 2 || slices.ContainsFunc(have, got[0].Same) {
+		t.Fatalf("got %+v", got)
+	}
+	have = append(have, got...)
+	x.Count = 3
+	f.PushNotice(x)
+	if got := n.TakeNotices(); len(got) != 1 || !slices.ContainsFunc(have, got[0].Same) {
+		t.Fatalf("got %+v", got)
 	}
 }
 

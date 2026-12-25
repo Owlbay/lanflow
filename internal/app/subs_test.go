@@ -10,7 +10,7 @@ import (
 )
 
 // An update whose new content fails validation keeps the stored content,
-// raises the §6.3 dialog notice and returns ErrInvalidConfig.
+// raises the dialog notice and returns ErrInvalidConfig.
 func TestUpdateInvalidConfigRaisesDialogNotice(t *testing.T) {
 	h := newHarness(t, nil)
 	if err := h.s.StartCore(); err != nil {
@@ -25,7 +25,7 @@ func TestUpdateInvalidConfigRaisesDialogNotice(t *testing.T) {
 		t.Fatalf("err = %v, want ErrInvalidConfig", err)
 	}
 	ns := h.s.TakeNotices()
-	if len(ns) != 1 || ns[0].Kind != "invalid-config" || ns[0].Subject != cur.ID {
+	if len(ns) != 1 || ns[0].Event != EvSubInvalid || ns[0].Subject != cur.ID {
 		t.Fatalf("notices = %+v", ns)
 	}
 	if data, _ := h.store.Content(cur.ID); string(data) != "proxies: []\n" {
@@ -35,13 +35,13 @@ func TestUpdateInvalidConfigRaisesDialogNotice(t *testing.T) {
 		t.Fatal("LastError not recorded")
 	}
 
-	// A good update afterwards clears the error without a notice.
+	// A good update afterwards clears the error and withdraws the notice.
 	h.core.validateErr = nil
 	if err := h.s.UpdateSubscription(cur.ID); err != nil {
 		t.Fatal(err)
 	}
-	if ns := h.s.TakeNotices(); len(ns) != 0 {
-		t.Fatalf("unexpected notices %+v", ns)
+	if ns := h.s.TakeNotices(); len(ns) != 1 || !ns[0].Resolved || !ns[0].Same(NewNotice(EvSubInvalid, "", "").About(cur.ID)) {
+		t.Fatalf("notices %+v, want the withdrawal alone", ns)
 	}
 	if got, _ := h.store.Get(cur.ID); got.LastError != "" {
 		t.Fatalf("LastError = %q", got.LastError)

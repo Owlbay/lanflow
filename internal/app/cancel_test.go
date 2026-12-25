@@ -554,7 +554,7 @@ func TestCancelStartAfterCrash(t *testing.T) {
 		t.Fatalf("started %d times more", n-starts)
 	}
 	for _, n := range h.s.TakeNotices() {
-		if n.Kind == "toast" || n.Kind == "core-crash" {
+		if n.Key == "conn" && !n.Resolved {
 			t.Fatalf("notice %+v", n)
 		}
 	}

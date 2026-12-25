@@ -462,7 +462,7 @@ func TestWiFiRulesSwitchSubscription(t *testing.T) {
 	}
 	var toast bool
 	for _, n := range h.s.TakeNotices() {
-		if n.Kind == "toast" && strings.Contains(n.Title, "办公") && strings.Contains(n.Title, "office-wifi") {
+		if n.Event == EvWiFiSwitched && strings.Contains(n.Title, "办公") && strings.Contains(n.Detail, "office-wifi") {
 			toast = true
 		}
 	}

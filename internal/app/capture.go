@@ -621,6 +621,7 @@ func (s *Service) captureOnLocked() error {
 		s.captureOffLocked(false)
 		return err
 	}
+	s.Settle(UntilDecrypting)
 	s.em.emit(TopicCapture, TopicStatus)
 	return nil
 }
@@ -1342,7 +1343,7 @@ func (s *Service) captureTick() {
 	c.mu.Unlock()
 	if due {
 		s.SetCapture(false)
-		s.notify(Notice{Kind: "toast", Title: i18n.T("HTTPS 解密已自动关闭")})
+		s.Raise(NewNotice(EvDecryptTimeUp, i18n.T("HTTPS 解密已按时关闭"), ""))
 		return
 	}
 	if r != nil && !paused {
@@ -1396,7 +1397,7 @@ func (s *Service) captureAutoRemove() {
 	c.removeFails, c.removeNext = captureRemoveBackoff(c.removeFails, err, time.Now())
 	c.mu.Unlock()
 	if err == nil {
-		s.notify(Notice{Kind: "toast", Title: i18n.T("已移除抓包根证书"), Detail: i18n.T("解密关闭超过 7 天（或根证书已过期），根证书的信任和私钥已自动移除；下次开启时会重新生成。")})
+		s.Raise(NewNotice(EvCertRemoved, i18n.T("已移除抓包根证书"), i18n.T("解密关闭超过 7 天（或根证书已过期），根证书的信任和私钥已自动移除；下次开启时会重新生成。")))
 	}
 }
 
@@ -1532,7 +1533,7 @@ func (s *Service) captureWatch(r *captureRun) {
 	c.err = i18n.T("解密进程多次意外退出，已关闭解密。")
 	c.mu.Unlock()
 	s.captureOffLocked(true)
-	s.notify(Notice{Kind: "error", Title: i18n.T("HTTPS 解密已关闭"), Detail: i18n.T("解密进程多次意外退出，已关闭解密并恢复原有分流。")})
+	s.Raise(NewNotice(EvDecryptCrashed, i18n.T("HTTPS 解密已关闭"), i18n.T("解密进程反复退出，已恢复原有分流。")))
 }
 
 func (s *Service) captureShutdown() {
@@ -1604,8 +1605,7 @@ func (s *Service) ExportHAR(path string, withBodies bool) error {
 		return err
 	}
 	if skipped > 0 {
-		s.notify(Notice{Kind: "toast", Title: i18n.T("HAR 已导出，部分记录缺失"),
-			Detail: i18n.Tf("有 %d 条记录在导出时已不在抓包缓冲区中（被更新的记录挤出或已清空），未写入文件。", skipped)})
+		s.Raise(NewNotice(EvHARPartial, i18n.Tn(skipped, "HAR 已导出，少了 %d 条", skipped), i18n.T("导出时它们已被清掉。")).About(path))
 	}
 	return nil
 }

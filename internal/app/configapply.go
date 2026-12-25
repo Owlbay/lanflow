@@ -364,7 +364,7 @@ func (s *Service) applyDocIn(doc syncfile.Doc, dryRun bool, syncDir string) (mod
 	if warn != nil {
 		// loaded and in force; only a follow-up step failed
 		s.alog.Warnf("config load: %v", warn)
-		s.notify(Notice{Kind: "error", Title: i18n.T("配置已加载，但有一步未完成"), Detail: warn.Error()})
+		s.Raise(NewNotice(EvApplyPartial, i18n.T("配置已加载，有一项没有生效"), i18n.T("系统代理没有更新。")).Because(warn))
 	}
 	// A new link whose content the data bundle has waits for that content
 	// instead of being downloaded (specs/sync-use-saved-content §2); so
@@ -544,6 +544,10 @@ func (s *Service) dropPlan(p *applyPlan) {
 		s.forgetLinkSecret(sub.ID)
 	}
 	s.refreshStore(TopicSubs, TopicSettings)
+	for _, sub := range p.del {
+		s.SettleAbout(UntilWiFiSettled, sub.ID)
+	}
+	s.settleSubs()
 }
 
 // restorePlan puts the store back to what it was before storePlan: the
@@ -691,12 +695,15 @@ func (s *Service) undoPlanSettings(p *applyPlan) {
 // downloadSynced fetches a subscription that arrived through the file;
 // the first one becomes the current subscription when there is none.
 func (s *Service) downloadSynced(id string) {
-	if err := s.UpdateSubscription(id); err != nil {
-		s.alog.Warnf("config sync: download %s: %v", id, err)
+	label := s.subLabel(id)
+	_, err := s.updateSubClaimed(id, forLanflow)
+	s.logOp("update subscription "+label, err)
+	if err != nil {
 		return
 	}
+	s.settleSubs()
 	if _, ok := s.d.store.Current(); !ok {
-		if err := s.UseSubscription(id); err != nil {
+		if _, err := s.useSubscription(id, forLanflow); err != nil {
 			s.alog.Warnf("config sync: use %s: %v", id, err)
 		}
 	}

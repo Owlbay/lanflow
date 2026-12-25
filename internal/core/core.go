@@ -37,6 +37,10 @@ var ErrUserStop = i18n.Error("用户已停止代理")
 // active VPN session.
 var ErrVPNRevoked = i18n.Error("VPN 已被系统断开")
 
+// ErrVPNTaken reports that another VPN app took the VPN over. Only a tunnel
+// that can tell it from the user turning the VPN off reports it.
+var ErrVPNTaken = i18n.Error("VPN 被其他应用接管")
+
 // Spec describes one Mihomo run.
 type Spec struct {
 	Bin        string   // absolute path of the mihomo binary

@@ -624,21 +624,21 @@ func (s *Service) runCoreUpdateCheck() {
 	}
 	s.coreCheckSucceeded()
 	if !info.Available {
+		s.Settle(UntilCoreUpdated)
 		s.alog.Infof("core update check: %s is current (%s)", info.Current, info.Channel)
 		return
 	}
 	s.alog.Infof("core update available: %s → %s (%s)", info.Current, info.Latest, info.Channel)
 	if !set.CoreAutoInstall {
-		s.notify(Notice{Kind: "toast", Title: i18n.T("有新版本 ") + info.Latest, Detail: fmt.Sprintf(i18n.T("Mihomo 内核 %s 可在「设置 › 内核」中安装；当前为 %s。"), info.Latest, info.Current)})
+		return // 设置 › 内核 shows it
+	}
+	err = s.InstallCore(info.Channel, info.Latest)
+	if err == nil {
+		err = s.UseCore(info.Latest)
+	}
+	if err != nil {
+		s.Raise(NewNotice(EvCoreNotUpdated, i18n.T("内核没有更新"), i18n.Tf("仍在使用 %s。", strings.TrimPrefix(info.Current, "v"))).Because(err))
 		return
 	}
-	if err := s.InstallCore(info.Channel, info.Latest); err != nil {
-		s.notify(Notice{Kind: "error", Title: i18n.T("内核自动更新失败"), Detail: err.Error()})
-		return
-	}
-	if err := s.UseCore(info.Latest); err != nil {
-		s.notify(Notice{Kind: "error", Title: i18n.T("内核自动更新失败"), Detail: err.Error()})
-		return
-	}
-	s.notify(Notice{Kind: "toast", Title: i18n.T("内核已更新到 ") + info.Latest, Detail: i18n.T("自动更新已切换到新版本内核；旧版本仍保留在已安装列表中。")})
+	s.Raise(NewNotice(EvCoreUpdated, i18n.Tf("内核已更新到 %s", strings.TrimPrefix(info.Latest, "v")), ""))
 }

@@ -270,7 +270,7 @@ func abs(n int) int {
 func applyFetched(sub *model.Subscription, f profile.Fetched, now time.Time) {
 	sub.Upload, sub.Download, sub.Total, sub.Expire = f.Upload, f.Download, f.Total, f.Expire
 	sub.UpdatedAt = now
-	sub.LastError = ""
+	sub.LastError, sub.SourceProblems = "", false
 	sub.ETag = f.ETag
 	sub.LastModified = f.LastModified
 	if len(f.Data) > 0 {
@@ -285,7 +285,7 @@ func applyFetched(sub *model.Subscription, f profile.Fetched, now time.Time) {
 // preserving ETag/LastModified/usage info unless the 304 response refreshed them.
 func applyNotModified(sub *model.Subscription, f profile.Fetched, now time.Time) {
 	sub.UpdatedAt = now
-	sub.LastError = ""
+	sub.LastError, sub.SourceProblems = "", false
 	if f.ETag != "" {
 		sub.ETag = f.ETag
 	}
@@ -301,8 +301,8 @@ func applyNotModified(sub *model.Subscription, f profile.Fetched, now time.Time)
 }
 
 // ErrInvalidConfig marks an update whose new content failed the core's
-// validation: the stored config is unchanged and an "invalid-config" notice
-// (the §6.3 dialog) has been raised, so the UI need not toast the error.
+// validation: the stored config is unchanged. Told says whether a notice
+// (EvSubInvalid) has it already.
 var ErrInvalidConfig = i18n.Error("配置未通过校验")
 
 // setImportPhase publishes where a running import is (Status.ImportPhase),
@@ -397,7 +397,7 @@ func (s *Service) finishImport(sub model.Subscription, use bool) (model.Subscrip
 		use = true
 	}
 	if use {
-		if switched, err := s.useSubscription(sub.ID); err != nil && !switched {
+		if switched, err := s.useSubscription(sub.ID, forCaller); err != nil && !switched {
 			_ = s.d.store.Delete(sub.ID)
 			s.refreshStore(TopicSubs)
 			return model.Subscription{}, err
@@ -434,16 +434,53 @@ func (s *Service) validateStored(id string) error {
 // switches to it; the core is reloaded (or started when this is the first
 // subscription). On failure the current subscription stays.
 func (s *Service) UseSubscription(id string) error {
-	_, err := s.useSubscription(id)
+	_, err := s.useSubscription(id, forUser)
 	return err
+}
+
+// subAsker is who wants a subscription used or updated: whether content that
+// does not work is told, and how.
+type subAsker int
+
+const (
+	forUser    subAsker = iota // the user, just now: a dialog, and an error that is told (AsTold)
+	forLanflow                 // Lanflow by itself: a card
+	forCaller                  // the caller says it in its own words
+)
+
+// tellInvalid says that the content of sub does not work, and returns err as
+// what the caller returns.
+func (s *Service) tellInvalid(sub model.Subscription, detail string, err error, by subAsker) error {
+	if by == forCaller {
+		return err
+	}
+	n := NewNotice(EvSubInvalid, i18n.Tf("「%s」的新内容无法使用", sub.Name), detail).About(sub.ID)
+	n.Raw = err.Error()
+	if by == forUser {
+		n.Form = FormDialog
+	}
+	s.Raise(n)
+	return AsTold(err)
 }
 
 // useSubscription is UseSubscription; switched is whether id is the current
 // subscription now. With an error that is so when the first subscription is
 // in use but the core did not start with it.
-func (s *Service) useSubscription(id string) (switched bool, err error) {
+func (s *Service) useSubscription(id string, by subAsker) (switched bool, err error) {
 	label := s.subLabel(id)
-	defer func() { s.logOp("use subscription "+label, err) }()
+	already := false
+	defer func() {
+		s.logOp("use subscription "+label, err)
+		if !switched {
+			return
+		}
+		s.SettleAbout(UntilWiFiSettled, id)
+		// That it works says nothing of new content an update refused: what
+		// is stored, and was checked, is the content before that.
+		if sub, ok := s.d.store.Get(id); ok && !already && err == nil && !updateFailed(sub) {
+			s.SettleAbout(UntilSubValid, id)
+		}
+	}()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	sub, ok := s.d.store.Get(id)
@@ -452,7 +489,12 @@ func (s *Service) useSubscription(id string) (switched bool, err error) {
 	}
 	prev, hadPrev := s.d.store.Current()
 	if hadPrev && prev.ID == id {
+		already = true
 		return true, nil
+	}
+	kept := ""
+	if hadPrev {
+		kept = i18n.Tf("仍在使用「%s」。", prev.Name)
 	}
 	s.mu.Lock()
 	bin := s.state.coreBin
@@ -466,8 +508,7 @@ func (s *Service) useSubscription(id string) (switched bool, err error) {
 			if hadPrev {
 				msg += fmt.Sprintf(i18n.T("，已继续使用「%s」"), prev.Name)
 			}
-			s.notify(Notice{Kind: "invalid-config", Title: i18n.T("配置无法使用"), Detail: msg + i18n.T("。") + "\n" + detail, Subject: id})
-			return false, fmt.Errorf(i18n.T("%s：%s"), msg, detail)
+			return false, s.tellInvalid(sub, kept, fmt.Errorf(i18n.T("%s：%s"), msg, detail), by)
 		}
 	}
 	if err := s.d.store.SetCurrent(id); err != nil {
@@ -494,24 +535,34 @@ func (s *Service) useSubscription(id string) (switched bool, err error) {
 		// Back to the one before, or to none (the core ran on manual nodes).
 		_ = s.d.store.SetCurrent(prev.ID)
 		s.refreshStore(TopicSubs)
-		s.notify(Notice{Kind: "invalid-config", Title: i18n.T("配置无法使用"), Detail: err.Error(), Subject: id})
-		return false, err
+		return false, s.tellInvalid(sub, kept, err, by)
 	}
 	return true, nil
 }
 
 // UpdateSubscription re-downloads one subscription. If another update for id
 // is already in flight it returns nil without duplicating the work.
-func (s *Service) UpdateSubscription(id string) (err error) {
+func (s *Service) UpdateSubscription(id string) error {
+	err := s.updateSubForUser(id)
+	if err == nil {
+		s.settleSubs()
+	}
+	return err
+}
+
+// updateSubForUser is UpdateSubscription without settleSubs, for one of many.
+func (s *Service) updateSubForUser(id string) (err error) {
 	label := s.subLabel(id)
 	defer func() { s.logOp("update subscription "+label, err) }()
-	_, err = s.updateSubClaimed(id)
+	_, err = s.updateSubClaimed(id, forUser)
 	return err
 }
 
 // updateSubClaimed runs an update for id if no update for id is already in
 // flight. claimed is false (with err == nil) when another update owns id.
-func (s *Service) updateSubClaimed(id string) (claimed bool, err error) {
+// The caller calls settleSubs after it, once for all it updates: the notice
+// that names the failing ones would be raised anew for each that recovers.
+func (s *Service) updateSubClaimed(id string, by subAsker) (claimed bool, err error) {
 	sub, ok := s.d.store.Get(id)
 	if !ok {
 		return false, errors.New(i18n.T("订阅不存在，可能已被删除。"))
@@ -520,13 +571,19 @@ func (s *Service) updateSubClaimed(id string) (claimed bool, err error) {
 		return false, nil
 	}
 	defer s.endUpdating(id)
-	err = s.updateOne(sub)
+	err = s.updateOne(sub, by)
 	if err == nil {
+		s.SettleAbout(UntilSubValid, id)
 		// it has new content: no longer waiting for the data bundle's
 		// (specs/sync-use-saved-content, decision 7)
 		s.endContentWait(id)
 	}
 	s.refreshStore(TopicSubs)
+	if err == nil {
+		s.mu.Lock()
+		delete(s.state.autoFail, id)
+		s.mu.Unlock()
+	}
 	return true, err
 }
 
@@ -558,10 +615,12 @@ func (s *Service) mergeSub(id string, fn func(*model.Subscription)) (model.Subsc
 // passes validation. sub is the record as it was when the update began:
 // it says where to download from, and only what the download found out
 // is merged into the stored record afterwards (mergeSub).
-func (s *Service) updateOne(sub model.Subscription) error {
+func (s *Service) updateOne(sub model.Subscription, by subAsker) error {
 	id := sub.ID
 	fail := func(err error) error {
-		_, _ = s.mergeSub(id, func(cur *model.Subscription) { cur.LastError = err.Error() })
+		_, _ = s.mergeSub(id, func(cur *model.Subscription) {
+			cur.LastError, cur.SourceProblems = err.Error(), false
+		})
 		return err
 	}
 	var data []byte
@@ -626,7 +685,7 @@ func (s *Service) updateOne(sub model.Subscription) error {
 		hash := contentSHA256(d)
 		now := s.d.now()
 		merge = func(cur *model.Subscription) {
-			cur.UpdatedAt, cur.LastError = now, ""
+			cur.UpdatedAt, cur.LastError, cur.SourceProblems = now, "", false
 			cur.ContentHash = hash
 		}
 	case model.SourceAggregate:
@@ -693,10 +752,9 @@ func (s *Service) updateOne(sub model.Subscription) error {
 	if bin != "" {
 		var err error
 		if p, err = s.prepare(composeArgs{subID: id, content: data}); err != nil {
-			// §6.3: the dialog, not a toast; the stored content is unchanged.
-			msg := fmt.Sprintf(i18n.T("「%s」更新后的配置未通过校验，仍在使用上次的配置"), cur.Name)
-			s.notify(Notice{Kind: "invalid-config", Title: i18n.T("配置无法使用"), Detail: msg + i18n.T("。") + "\n" + err.Error(), Subject: id})
-			return fail(fmt.Errorf(i18n.T("「%s」更新后的%w：%v。仍在使用上次的配置。"), cur.Name, ErrInvalidConfig, err))
+			// the stored content is unchanged
+			err = fail(fmt.Errorf(i18n.T("「%s」更新后的%w：%v。仍在使用上次的配置。"), cur.Name, ErrInvalidConfig, err))
+			return s.tellInvalid(cur, i18n.T("仍在使用上次的内容。"), err, by)
 		}
 	}
 	if err := s.d.store.SetContent(id, data); err != nil {
@@ -745,7 +803,9 @@ func (s *Service) UpdateAllSubscriptions() error {
 	}
 	s.setSubsUpdateProgress(0, total)
 	defer s.setSubsUpdateProgress(0, 0)
+	defer s.settleSubs()
 
+	told := true // every failure, by a notice of its own
 	runPhase := func(subs []model.Subscription) []string {
 		if len(subs) == 0 {
 			return nil
@@ -760,7 +820,7 @@ func (s *Service) UpdateAllSubscriptions() error {
 				defer wg.Done()
 				defer func() { <-sem }()
 				defer s.advanceSubsUpdateProgress()
-				errs[i] = s.UpdateSubscription(sub.ID)
+				errs[i] = s.updateSubForUser(sub.ID)
 			}(i, sub)
 		}
 		wg.Wait()
@@ -768,6 +828,7 @@ func (s *Service) UpdateAllSubscriptions() error {
 		for i, err := range errs {
 			if err != nil {
 				failed = append(failed, subs[i].Name)
+				told = told && Told(err)
 			}
 		}
 		return failed
@@ -777,7 +838,11 @@ func (s *Service) UpdateAllSubscriptions() error {
 	failed = append(failed, runPhase(urlSubs)...)
 	failed = append(failed, runPhase(aggSubs)...)
 	if len(failed) > 0 {
-		return fmt.Errorf(i18n.T("以下订阅更新失败：%s。详情见订阅列表。"), strings.Join(failed, i18n.T("、")))
+		err := fmt.Errorf(i18n.T("以下订阅更新失败：%s。详情见订阅列表。"), strings.Join(failed, i18n.T("、")))
+		if told && len(failed) == 1 {
+			return AsTold(err)
+		}
+		return err // of several, the dialogs replace one another: this names them all
 	}
 	return nil
 }
@@ -815,9 +880,11 @@ func (s *Service) autoUpdateLoop() {
 // whose UpdatedAt does not move on failure: without it a failing update
 // would be retried (and notified) on every 10-minute tick.
 type autoUpdateFailure struct {
+	first       time.Time // when it began to fail
 	lastAttempt time.Time
 	failures    int    // consecutive failures
-	notified    string // the error last raised as a system notification
+	lastErr     string // of the last one: the same again is not reported again
+	staleTold   bool   // the user was told that it lasts (tellStaleSubs)
 }
 
 // autoRetryMin is the first wait after a failed automatic update; it
@@ -838,8 +905,9 @@ func retryAfter(n int, interval time.Duration) time.Duration {
 }
 
 // runAutoUpdates updates the subscriptions whose interval has elapsed and
-// reports failures as notices: once per distinct error, retrying with an
-// exponential backoff (at least an hour) rather than on every tick.
+// reports failures as notices, retrying with an exponential backoff (at
+// least an hour) rather than on every tick. A failure is only kept, as the
+// next try mostly works; one that lasts staleAfter is told.
 func (s *Service) runAutoUpdates() {
 	now := s.d.now()
 	list := s.d.store.List()
@@ -854,6 +922,9 @@ func (s *Service) runAutoUpdates() {
 			ordered = append(ordered, sub)
 		}
 	}
+	var names, reasons []string // what this run could not update and has not told
+	var cause error
+	repeated := true // all of them failed the same way before
 	for _, sub := range ordered {
 		if sub.AutoUpdateHours <= 0 || s.contentWaiting(sub.ID) {
 			continue // off, or waiting for its content from the data bundle
@@ -872,7 +943,7 @@ func (s *Service) runAutoUpdates() {
 			return
 		}
 		s.alog.Infof("subscription %q due for its %dh auto update", sub.Name, sub.AutoUpdateHours)
-		claimed, err := s.updateSubClaimed(sub.ID)
+		claimed, err := s.updateSubClaimed(sub.ID, forLanflow)
 		if !claimed && err == nil {
 			continue // another update for this subscription is already in flight
 		}
@@ -885,19 +956,188 @@ func (s *Service) runAutoUpdates() {
 		if s.state.autoFail == nil {
 			s.state.autoFail = map[string]autoUpdateFailure{}
 		}
-		f = s.state.autoFail[sub.ID]
+		f, failing := s.state.autoFail[sub.ID]
+		if !failing {
+			f.first = s.failingSince(sub, now)
+			f.staleTold = s.toldStaleBefore(sub, f.first)
+		}
 		f.lastAttempt = now
 		f.failures++
-		repeat := f.notified == err.Error()
-		f.notified = err.Error()
+		repeat := f.lastErr == err.Error()
+		f.lastErr = err.Error()
 		s.state.autoFail[sub.ID] = f
 		s.mu.Unlock()
 		if repeat {
 			s.alog.Warnf("subscription %q auto update failed again (%d in a row): %v", sub.Name, f.failures, err)
+		}
+		if !Told(err) {
+			names, reasons, cause = append(names, sub.Name), append(reasons, err.Error()), err
+			repeated = repeated && repeat
+		}
+	}
+	if len(names) > 0 {
+		n := NewNotice(EvSubFailed, updateFailedTitle(names), "")
+		if len(names) == 1 {
+			n.Detail = Reason(cause)
+		}
+		n.Raw = strings.Join(reasons, "\n")
+		// Which ones were due differs from run to run, and Raw with it.
+		s.raise(n, &repeated)
+	}
+	s.settleSubs()
+}
+
+// updateFailed reports whether the last update of sub failed. Sources of an
+// aggregate that failed do not count: the rest was updated.
+func updateFailed(sub model.Subscription) bool { return sub.LastError != "" && !sub.SourceProblems }
+
+// updatesItself reports whether runAutoUpdates updates sub when it is due.
+func updatesItself(sub model.Subscription) bool {
+	return sub.AutoUpdateHours > 0 &&
+		(sub.Source == urlSubscriptionK && sub.URL != "" || sub.Source == model.SourceAggregate)
+}
+
+// failingSince is when sub, which failed to update now, began to: a run
+// before this one may have seen it already (resumeNotices), but not before
+// the last update that succeeded.
+func (s *Service) failingSince(sub model.Subscription, now time.Time) time.Time {
+	if !updateFailed(sub) {
+		return now
+	}
+	since := now
+	st := &s.notes
+	st.mu.Lock()
+	for _, n := range st.live {
+		about := n.Event == EvSubFailed || n.Event == EvSubStale || n.Event == EvSubInvalid && n.Subject == sub.ID
+		if about && n.Since.Before(s.started) && n.Since.Before(since) {
+			since = n.Since
+		}
+	}
+	st.mu.Unlock()
+	if since.Before(sub.UpdatedAt) {
+		return sub.UpdatedAt
+	}
+	return since
+}
+
+// toldStaleBefore reports whether the previous run told the user of sub,
+// which has failed since first, that it lasts (EvSubStale). first may be when
+// another one began to fail (failingSince), but sub cannot have failed before
+// it was due. In doubt the user is told again.
+func (s *Service) toldStaleBefore(sub model.Subscription, first time.Time) bool {
+	n, ok := s.standing(EvSubStale)
+	if !ok || !n.Since.Before(s.started) {
+		return false
+	}
+	if due := sub.UpdatedAt.Add(time.Duration(sub.AutoUpdateHours) * time.Hour); due.After(first) {
+		first = due
+	}
+	return !first.Add(staleAfter).After(n.Since)
+}
+
+func updateFailedTitle(names []string) string {
+	if len(names) == 1 {
+		return i18n.Tf("「%s」更新失败", names[0])
+	}
+	return i18n.Tn(len(names), "%d 个订阅更新失败", len(names))
+}
+
+// tellStaleSubs keeps the notice about the subscriptions whose automatic
+// update has failed for staleAfter, for whatever reason: the user is told
+// once of each, and the notice names those that still fail. With none left
+// it goes, while the one of shorter failures (EvSubFailed) stays.
+// subNoticeMu must be held.
+func (s *Service) tellStaleSubs(now time.Time) {
+	list := s.d.store.List()
+	old, stood := s.standing(EvSubStale)
+	var names, reasons, ids []string
+	fresh := false
+	s.mu.Lock()
+	for _, sub := range list {
+		if !updatesItself(sub) {
 			continue
 		}
-		s.notify(Notice{Kind: "error", Title: fmt.Sprintf(i18n.T("订阅「%s」自动更新失败"), sub.Name), Detail: err.Error(), Subject: sub.ID, System: true})
+		f, failing := s.state.autoFail[sub.ID]
+		if !failing {
+			if updateFailed(sub) && now.Sub(sub.UpdatedAt) >= time.Duration(sub.AutoUpdateHours)*time.Hour {
+				// It failed in the previous run and is tried again soon:
+				// until then nobody knows whether the notice is about it.
+				s.mu.Unlock()
+				return
+			}
+			continue
+		}
+		if now.Sub(f.first) >= staleAfter {
+			names, reasons, ids = append(names, sub.Name), append(reasons, f.lastErr), append(ids, sub.ID)
+			fresh = fresh || !f.staleTold
+		}
 	}
+	for _, id := range ids {
+		f := s.state.autoFail[id]
+		f.staleTold = true
+		s.state.autoFail[id] = f
+	}
+	s.mu.Unlock()
+	if len(ids) > 0 {
+		title := updateFailedTitle(names)
+		if stood && !fresh && old.Title == title {
+			return
+		}
+		n := NewNotice(EvSubStale, title, i18n.T("超过 24 小时没有更新，仍在使用上次的内容。"))
+		n.Raw = strings.Join(reasons, "\n")
+		if fresh {
+			s.settleStale() // a new notice, not one more of the old
+		} else {
+			n.System = false // fewer than the user was told of
+		}
+		reported := true // with EvSubFailed or EvSubInvalid
+		s.raise(n, &reported)
+		return
+	}
+	s.settleStale()
+}
+
+func (s *Service) settleStale() {
+	s.settle(func(n Notice) bool { return n.Event == EvSubStale })
+}
+
+// settleSubs brings the notices about subscriptions up to date: it forgets
+// the failures of those that are no longer updated automatically, withdraws
+// what is about deleted ones, and, once every one that is updated
+// automatically has been, what says that some failed. One at a time: several
+// updates end at once, and what one of them read must not be told after
+// another has withdrawn it.
+func (s *Service) settleSubs() {
+	s.subNoticeMu.Lock()
+	defer s.subNoticeMu.Unlock()
+	s.settle(func(n Notice) bool {
+		if n.Until() != UntilSubValid {
+			return false
+		}
+		_, ok := s.d.store.Get(n.Subject)
+		return !ok
+	})
+	auto := map[string]bool{}
+	fine := true
+	for _, sub := range s.d.store.List() {
+		if updatesItself(sub) {
+			auto[sub.ID] = true
+			fine = fine && !updateFailed(sub)
+		}
+	}
+	s.mu.Lock()
+	for id := range s.state.autoFail {
+		if !auto[id] {
+			delete(s.state.autoFail, id)
+		}
+	}
+	fine = fine && len(s.state.autoFail) == 0
+	s.mu.Unlock()
+	if fine {
+		s.Settle(UntilSubsUpdated)
+		return
+	}
+	s.tellStaleSubs(s.d.now())
 }
 
 // EditSubscription updates name, URL, auto update, User-Agent, via-proxy,
@@ -951,6 +1191,7 @@ func (s *Service) EditSubscription(in model.Subscription) error {
 			return fmt.Errorf(i18n.T("保存订阅失败：%v"), err)
 		}
 		s.refreshStore(TopicSubs)
+		s.settleSubs() // its automatic update may be off now
 		return nil
 	}
 	s.opMu.Lock()
@@ -972,6 +1213,7 @@ func (s *Service) EditSubscription(in model.Subscription) error {
 		return fmt.Errorf(i18n.T("保存订阅失败：%v"), err)
 	}
 	s.refreshStore(TopicSubs, TopicSettings)
+	s.settleSubs()
 	switch {
 	case affects && p.tmp != "":
 		return s.reloadPrepared(p) // p composes the stored selection
@@ -1028,6 +1270,9 @@ func (s *Service) DeleteSubscription(id string) (err error) {
 		s.forgetLinkSecret(id) // its keychain:sub-<id> reference leaves the file too
 	}
 	s.refreshStore(TopicSubs, TopicSettings)
+	s.SettleAbout(UntilSubValid, id)
+	s.SettleAbout(UntilWiFiSettled, id)
+	s.settleSubs()
 	return nil
 }
 

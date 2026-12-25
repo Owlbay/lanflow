@@ -265,6 +265,7 @@ func (s *Service) storeSettings(old, in model.Settings, running bool) error {
 	s.state.proxies = buildSnapshot(s.state.rawProxy, s.state.testing, in.MainGroup)
 	s.mu.Unlock()
 	s.em.emit(TopicSettings, TopicProxies)
+	s.settleBySettings(in, old.TUN && !in.TUN)
 	if err := s.persistSettings(); err != nil {
 		s.alog.Errorf("save settings: %v", err)
 		return err

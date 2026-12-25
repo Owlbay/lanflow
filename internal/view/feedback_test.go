@@ -53,7 +53,7 @@ func TestFeedbackDialog(t *testing.T) {
 func TestCrashPrompt(t *testing.T) {
 	api, s, tt := newSketch(t)
 	api.SimulateCrash()
-	s.handleNotice(nil, app.Notice{Kind: "crash-report"})
+	s.handleNotice(nil, app.NewNotice(app.EvCrashReport, "", ""))
 	tt.Frame()
 	if !tt.HasText("上次异常退出，是否反馈？") {
 		t.Fatalf("no prompt: %q", tt.Texts())

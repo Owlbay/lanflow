@@ -85,13 +85,16 @@ func TestBackgroundNoticesAndQuit(t *testing.T) {
 	b := NewBackground(f, BackgroundOptions{ShowWindow: func(arg string) { opened = append(opened, arg) }})
 	var notified []func()
 	b.notify = func(_, _ string, onClick func()) { notified = append(notified, onClick) }
-	b.SystemNotice(app.Notice{Kind: "toast", Title: "x"}) // not System: nothing
-	b.SystemNotice(app.Notice{Kind: "core-crash", Title: "内核退出", System: true})
+	b.SystemNotice(app.NewNotice(app.EvConnRecovered, "x", "")) // not System: nothing
+	crash := app.NewNotice(app.EvConnDown, "内核退出", "")
+	b.SystemNotice(crash)
+	crash.Resolved = true
+	b.SystemNotice(crash) // over: nothing
 	if len(notified) != 1 {
 		t.Fatalf("notified %d", len(notified))
 	}
 	notified[0]()
-	if len(opened) != 1 || opened[0] != OpenLogs {
+	if len(opened) != 1 || opened[0] != "" { // 概览, the page it is on
 		t.Fatalf("click opened %v", opened)
 	}
 	b.ask = func(string, string, []string, int) int { return 1 } // 取消

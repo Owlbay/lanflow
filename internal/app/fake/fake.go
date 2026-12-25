@@ -1227,8 +1227,10 @@ func (f *Fake) UseSubscription(id string) error {
 			return errors.New(i18n.T("订阅不存在"))
 		}
 		if s.ID == "s2" {
-			f.notices = append(f.notices, app.Notice{Kind: "invalid-config", Title: i18n.T("配置无法使用"), Detail: "line 42: proxy-groups[1]: proxy 'xx' not found", Subject: id})
-			return fmt.Errorf(i18n.T("「%s」的配置未通过校验"), s.Name)
+			n := app.NewNotice(app.EvSubInvalid, i18n.Tf("「%s」的新内容无法使用", s.Name), "").About(id)
+			n.Form, n.Raw, n.Count = app.FormDialog, "line 42: proxy-groups[1]: proxy 'xx' not found", 1
+			f.notices = append(f.notices, n)
+			return app.AsTold(fmt.Errorf(i18n.T("「%s」的配置未通过校验"), s.Name))
 		}
 		f.setCurrent(id)
 		f.showAggProxies(id)

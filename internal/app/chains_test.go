@@ -97,7 +97,7 @@ func TestSetProxyChainsRenameAndDelete(t *testing.T) {
 	if now := h.ctrl.proxies["流媒体"].Now; now != "香港 01" {
 		t.Fatalf("流媒体 selects %q after the delete, want the previous 香港 01", now)
 	}
-	if ns := h.s.TakeNotices(); !slices.ContainsFunc(ns, func(n Notice) bool { return strings.Contains(n.Detail, "香港 01") }) {
+	if ns := h.s.TakeNotices(); !slices.ContainsFunc(ns, func(n Notice) bool { return n.Event == EvChainRemoved }) {
 		t.Fatalf("no notice: %+v", ns)
 	}
 }

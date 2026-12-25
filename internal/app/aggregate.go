@@ -263,6 +263,7 @@ func applyAggregateReport(sub *model.Subscription, pv model.AggregatePreview, no
 	}
 	sub.UpdatedAt = now
 	sub.LastError = aggregateProblems(pv)
+	sub.SourceProblems = sub.LastError != ""
 }
 
 // aggregateProblems describes the sources that failed in a build that

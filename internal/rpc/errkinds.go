@@ -48,10 +48,18 @@ func errKind(err error) string {
 // kind names: the sentinel itself when the text is just the sentinel's,
 // else an error with the server's text (which may carry details) that
 // errors.Is matches to the sentinel. Other errors are returned as they are.
+// One that a notice told the user of is that here too (app.Told).
 func KnownError(e *Error) error {
-	if e == nil || e.Data == nil || e.Data.Kind == "" {
+	if e == nil || e.Data == nil {
 		return e
 	}
+	if e.Data.Told {
+		return app.AsTold(knownKind(e))
+	}
+	return knownKind(e)
+}
+
+func knownKind(e *Error) error {
 	for _, k := range errKinds {
 		if k.kind != e.Data.Kind {
 			continue

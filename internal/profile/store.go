@@ -43,6 +43,7 @@ type indexEntry struct {
 	Expire          time.Time `json:"expire,omitempty"`
 	UpdatedAt       time.Time `json:"updatedAt,omitempty"`
 	LastError       string    `json:"lastError,omitempty"`
+	SourceProblems  bool      `json:"sourceProblems,omitempty"`
 	AutoUpdateHours int       `json:"autoUpdateHours,omitempty"`
 	UserAgent       string    `json:"userAgent,omitempty"`
 	ViaProxy        bool      `json:"viaProxy,omitempty"`
@@ -64,7 +65,7 @@ func toEntry(s model.Subscription) indexEntry {
 	return indexEntry{
 		ID: s.ID, Name: s.Name, Source: s.Source, URL: s.URL, FilePath: s.FilePath,
 		Upload: s.Upload, Download: s.Download, Total: s.Total, Expire: s.Expire,
-		UpdatedAt: s.UpdatedAt, LastError: s.LastError, AutoUpdateHours: s.AutoUpdateHours,
+		UpdatedAt: s.UpdatedAt, LastError: s.LastError, SourceProblems: s.SourceProblems, AutoUpdateHours: s.AutoUpdateHours,
 		UserAgent: s.UserAgent, ViaProxy: s.ViaProxy, HomePage: s.HomePage, TimeoutSec: s.TimeoutSec,
 		Overrides: append([]string(nil), s.Overrides...),
 		ETag:      s.ETag, LastModified: s.LastModified, ContentHash: s.ContentHash,
@@ -75,7 +76,7 @@ func (e indexEntry) toModel(current string) model.Subscription {
 	return model.Subscription{
 		ID: e.ID, Name: e.Name, Source: e.Source, URL: e.URL, FilePath: e.FilePath,
 		Current: e.ID == current, Upload: e.Upload, Download: e.Download, Total: e.Total,
-		Expire: e.Expire, UpdatedAt: e.UpdatedAt, LastError: e.LastError,
+		Expire: e.Expire, UpdatedAt: e.UpdatedAt, LastError: e.LastError, SourceProblems: e.SourceProblems,
 		AutoUpdateHours: e.AutoUpdateHours, UserAgent: e.UserAgent, ViaProxy: e.ViaProxy,
 		HomePage: e.HomePage, TimeoutSec: e.TimeoutSec, Overrides: append([]string(nil), e.Overrides...),
 		ETag: e.ETag, LastModified: e.LastModified, ContentHash: e.ContentHash,

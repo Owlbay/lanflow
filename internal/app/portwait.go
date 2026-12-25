@@ -156,10 +156,10 @@ func (s *Service) waitStartPortCtx(ctx context.Context, set model.Settings, help
 			s.mu.Unlock()
 			s.alog.Infof("waiting up to %v for proxy port %d to become reusable", timeout.Round(time.Second), set.MixedPort)
 			if timeout > portWaitShort {
-				s.notify(Notice{Kind: "toast", Title: i18n.T("正在等待系统释放代理端口"),
-					Detail: i18n.Tf("TUN 模式下的连接刚关闭，系统要再占用端口 %d 最多约 %d 秒。", set.MixedPort, int(timeout.Round(time.Second)/time.Second))})
+				s.Raise(NewNotice(EvPortWait, i18n.T("正在等待端口释放"), ""))
 			}
 			err := s.d.waitPortFree(ctx, set.MixedPort, set.AllowLAN, timeout)
+			s.Settle(UntilPortFree)
 			if errors.Is(err, errPortListening) {
 				return s.portTaken(set.MixedPort)
 			}

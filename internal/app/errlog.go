@@ -43,11 +43,9 @@ func (s *Service) openErrorLog() {
 		s.fb.lastCrash = &r
 		s.fb.mu.Unlock()
 		s.alog.Unrecorded(applog.Warn, "the previous run crashed: %s", r.Message)
-		s.state.notices = append(s.state.notices, Notice{
-			Kind:   "crash-report",
-			Title:  i18n.T("上次异常退出，是否反馈？"),
-			Detail: r.Message,
-		})
+		n := NewNotice(EvCrashReport, i18n.T("上次意外退出了"), "")
+		n.Raw = r.Message
+		s.Raise(n)
 	}
 }
 

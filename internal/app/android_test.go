@@ -567,7 +567,7 @@ func TestAndroidNotificationStopDoesNotCrashOrRestart(t *testing.T) {
 				t.Fatalf("external stop triggered auto-restart: startsBefore=%d startsAfter=%d", startsBefore, startsAfter)
 			}
 			for _, n := range h.s.TakeNotices() {
-				if n.Kind == "core-crash" || strings.Contains(n.Title, "意外退出") {
+				if n.Key == "conn" {
 					t.Fatalf("unexpected crash notice after %s: %+v", tc.name, n)
 				}
 			}

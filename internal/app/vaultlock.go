@@ -229,5 +229,5 @@ func lockedNotice(auth bool, l profile.Locked, refused bool) (n Notice, ok bool)
 	default:
 		detail += i18n.T("请完全退出 Lanflow 再重新打开；如果仍然这样，说明原来的密钥已丢失，需要重新填写这些内容。")
 	}
-	return Notice{Kind: "error", Title: i18n.T("有加密内容读不到"), Detail: detail}, true
+	return NewNotice(EvVaultLocked, i18n.T("有加密内容读不到"), detail), true
 }

@@ -64,14 +64,16 @@ func (s *Service) syncDNSLocked() {
 	s.mu.Unlock()
 	if !want {
 		s.releaseDNSLocked()
+		s.Settle(UntilDNSSet)
 		return
 	}
 	if m, ok := s.readDNSMarker(); ok && slices.Equal(m.Servers, sysdns.TUNServers) {
+		s.Settle(UntilDNSSet, UntilDNSRestored)
 		return // already set by us
 	}
 	saved, err := s.d.dns.Snapshot()
 	if err != nil {
-		s.notify(Notice{Kind: "error", Title: i18n.T("未能设置系统 DNS"), Detail: i18n.Tf("读取当前 DNS 失败：%s。TUN 仍在运行，但局域网 DNS 的查询可能绕过 Lanflow。", err.Error())})
+		s.tellDNSNotSet(err)
 		return
 	}
 	// Write the marker first: if we crash between the two steps the next
@@ -84,10 +86,16 @@ func (s *Service) syncDNSLocked() {
 		s.alog.Errorf("system DNS: set %v failed: %v", sysdns.TUNServers, err)
 		_ = s.notingSysDNS(func() error { return s.d.dns.Restore(saved, sysdns.TUNServers) })
 		_ = os.Remove(s.dnsMarkerPath())
-		s.notify(Notice{Kind: "error", Title: i18n.T("未能设置系统 DNS"), Detail: i18n.Tf("%s。TUN 仍在运行，但局域网 DNS 的查询可能绕过 Lanflow。", err.Error())})
+		s.tellDNSNotSet(err)
 		return
 	}
 	s.alog.Infof("system DNS: set to %v while TUN runs (saved %s)", sysdns.TUNServers, string(saved))
+	s.Settle(UntilDNSSet, UntilDNSRestored)
+}
+
+// tellDNSNotSet says that TUN runs without its DNS servers.
+func (s *Service) tellDNSNotSet(err error) {
+	s.Raise(NewNotice(EvDNSNotSet, i18n.T("部分 DNS 查询可能绕过 Lanflow"), i18n.T("没能修改系统 DNS。")).Because(err))
 }
 
 // reconcileDNS checks active network services after a wake or network change
@@ -206,14 +214,18 @@ func (s *Service) releaseDNS() {
 func (s *Service) releaseDNSLocked() {
 	m, ok := s.readDNSMarker()
 	if !ok {
+		s.Settle(UntilDNSRestored)
 		return
 	}
 	if s.d.dns != nil && s.d.dns.Supported() && len(m.Saved) > 0 {
 		if err := s.notingSysDNS(func() error { return s.d.dns.Restore(m.Saved, m.Servers) }); err != nil {
-			s.notify(Notice{Kind: "error", Title: i18n.T("未能恢复系统 DNS"), Detail: i18n.Tf("%s。可在「系统设置 › 网络 › 详细信息 › DNS」中手动删除 %s。", err.Error(), strings.Join(m.Servers, i18n.T("、")))})
+			n := NewNotice(EvDNSNotRestored, i18n.T("系统 DNS 没有恢复"), i18n.T("可能打不开网页。"))
+			n.Raw = i18n.Tf("%s。可在「系统设置 › 网络 › 详细信息 › DNS」中手动删除 %s。", err.Error(), strings.Join(m.Servers, i18n.T("、")))
+			s.Raise(n)
 			return // keep the marker: retried on the next stop or launch
 		}
 	}
 	_ = os.Remove(s.dnsMarkerPath())
 	s.alog.Infof("system DNS: restored %s", string(m.Saved))
+	s.Settle(UntilDNSRestored)
 }

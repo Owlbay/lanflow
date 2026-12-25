@@ -240,6 +240,10 @@ func runService(args split.Args) {
 		// Dock icon.
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 		bg.Start()
+		// What the service raised while it was made, before anyone listened:
+		// OnChange above does not say so. Not earlier, as a notification
+		// needs the running app.
+		box.Pull()
 		registerURLScheme()
 		dropLegacyInstallEntry()
 		if args.Login && !api.Settings().SilentStart {

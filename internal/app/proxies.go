@@ -297,7 +297,7 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 	fallbackNotices := s.collectFixedFallbackNoticesLocked(s.state.proxies, s.state.rawProxy, providersReady)
 	s.mu.Unlock()
 	for _, n := range fallbackNotices {
-		s.notify(n)
+		s.Raise(n)
 	}
 	if changed {
 		s.rebuildRoutes()
@@ -388,11 +388,8 @@ func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot, ra
 				s.state.fixedFallbackLast = map[string]fixedFallbackStamp{}
 			}
 			s.state.fixedFallbackLast[g.Name] = fixedFallbackStamp{fixed: fixed, at: now}
-			notices = append(notices, Notice{
-				Kind:   "toast",
-				Title:  i18n.Tf("「%s」固定节点不可用", g.Name),
-				Detail: i18n.Tf("已固定节点「%s」当前不可用，暂自动回退到「%s」。", fixed, g.Now),
-			})
+			notices = append(notices, NewNotice(EvFixedSwitched,
+				i18n.Tf("「%s」已改用 %s", g.Name, g.Now), i18n.Tf("固定的 %s 不可用。", fixed)).About(g.Name))
 		}
 	}
 	for name := range s.state.fixedFallbackNotified {

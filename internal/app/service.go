@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,6 +29,7 @@ import (
 	"lanflow/internal/platform/atrust"
 	"lanflow/internal/platform/helper"
 	"lanflow/internal/platform/procmem"
+	"lanflow/internal/platform/sysproxy"
 	"lanflow/internal/platform/tailscale"
 	"lanflow/internal/platform/tunnel"
 	"lanflow/internal/profile"
@@ -62,6 +62,10 @@ type Service struct {
 	shutdown   sync.Once
 
 	opMu sync.Mutex
+
+	// subNoticeMu keeps settleSubs to one at a time. mu and the notices' lock
+	// are taken with it held; it is taken with opMu held, never with mu.
+	subNoticeMu sync.Mutex
 
 	// settingsMu serializes settings.json writes with the snapshot they
 	// write (persistSettings); taken before mu, never while mu is held.
@@ -138,6 +142,8 @@ type Service struct {
 	stats   *statsStore    // 流量统计 (stats.go); its own lock
 	cores   coresState     // installed Mihomo versions and release lists (cores.go); its own lock
 	started time.Time      // when the service was created
+	notes   noticeState    // what is told and what of it stands (notices.go); its own lock
+	cuts    connCuts       // interruptions of the last hour (connnotices.go); its own lock
 	fb      feedbackState  // reports built for 反馈问题 and the automatic report (feedback.go); its own lock
 	capst   captureState   // HTTPS 选择性解密 (capture.go); its own locks
 	tsb     tsBuiltinState // 内置 Tailscale (tailscale_builtin.go); its own lock
@@ -214,7 +220,8 @@ type state struct {
 	custom       []model.CustomRule
 	manualNodes  []model.ManualNode
 	chains       []model.ProxyChain
-	chainWarns   []string // what the last committed composition said of the chains (chains.go)
+	chainWarns   []string // which chains the last committed composition could not use (chains.go)
+	chainHints   []string // what it said of those it could
 	provs        []model.RuleProvider
 	provUpdating map[string]bool
 
@@ -253,10 +260,9 @@ type state struct {
 	icons        *iconCache        // decoded / downloaded icons (icons.go), allocated lazily
 	procIcons    *procIconCache    // application icons by process path (procicon.go), allocated lazily
 
-	notices []Notice
-
 	coreBin          string // resolved binary ("" when missing)
 	probePort        int
+	leftoverUnread   bool                         // whether the system proxy a previous run set is still there could not be read yet (leftoverProxy)
 	weSetProxy       bool                         // Lanflow pointed the system proxy at itself
 	tunRunner        bool                         // the manager currently uses the helper runner
 	rootStoppedAt    time.Time                    // when a helper-run (root) core last went away; see portwait.go
@@ -329,6 +335,7 @@ func NewService(o Options) (*Service, error) {
 		return nil, err
 	}
 	s.ctrlAddr = addr
+	s.resumeNotices(o.Notices)
 	s.run()
 	return s, nil
 }
@@ -453,13 +460,13 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	s.openErrorLog()
 	if loadErr != nil {
 		if len(sealedAuth) == 0 { // else lockedNotice says it
-			s.state.notices = append(s.state.notices, Notice{Kind: "error", Title: i18n.T("设置文件有问题"), Detail: loadErr.Error()})
+			s.Raise(NewNotice(EvSettingsFile, i18n.T("设置文件读不了"), i18n.T("已使用默认设置。")).Because(loadErr))
 		}
 		s.alog.Errorf("settings file: %v", loadErr)
 	}
 	refused := vaultErr != nil && !errors.Is(vaultErr, errVaultKeyMissing)
 	if n, ok := lockedNotice(len(sealedAuth) > 0, lockedParts, refused); ok {
-		s.state.notices = append(s.state.notices, n)
+		s.Raise(n)
 	}
 	if port, err := d.freePort(); err == nil {
 		s.state.probePort = port
@@ -800,9 +807,23 @@ func (s *Service) noteHelper(err error) bool {
 	s.state.st.HelperReinstall = stale
 	tun := s.state.settings.TUN
 	s.mu.Unlock()
-	if becameStale {
-		// With TUN on, traffic goes unhandled until then, window or not.
-		s.notify(Notice{Kind: NoticeHelperReinstall, Title: i18n.T("需要重新安装权限组件"), Detail: helperStaleText(err), System: tun})
+	switch {
+	case becameStale && tun:
+		// Traffic goes unhandled until then, window or not.
+		n := NewNotice(EvHelperReinstall, i18n.T("TUN 模式未开启"), i18n.T("Lanflow 或内核更换版本后，要重装组件才能用 TUN 模式。需要管理员密码。"))
+		n.Raw = helperStaleText(err)
+		s.Raise(n)
+	case becameStale:
+		// Nothing is missing yet: only said, and not at all once the helper
+		// is installed along with turning TUN on (permission-on-use/T06).
+		n := NewNotice(EvHelperReinstall, i18n.T("需要重新安装权限组件"), helperStaleText(err))
+		n.System, n.Record = false, RecordNone
+		s.Raise(n)
+	case ok:
+		s.Settle(UntilHelperFits)
+	}
+	if ok || stale {
+		s.Settle(UntilHelperAnswers)
 	}
 	if changed {
 		s.em.emit(TopicStatus)
@@ -928,52 +949,88 @@ func (s *Service) refreshStore(topics ...Topic) {
 // pointing at Lanflow (marker present, proxy at 127.0.0.1:<our port>) and
 // queues the "recovery" notice; it reports whether it did. Call without mu.
 func (s *Service) detectRecovery() bool {
-	port, ok := s.leftoverProxy()
-	if !ok || s.d.mgr.Running() {
+	port, left, err := s.leftoverProxy()
+	if err != nil {
+		s.alog.Warnf("read the system proxy, which the previous run may have left on: %v; trying again", err)
+	}
+	if !left || s.d.mgr.Running() {
 		return false
+	}
+	if _, asked := s.standing(EvRecovery); asked {
+		return true
 	}
 	m, _ := s.readMarker()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, n := range s.state.notices {
-		if n.Kind == "recovery" {
-			return true
-		}
-	}
 	s.state.st.PendingRecovery = true
-	detail := fmt.Sprintf(i18n.T("系统代理仍指向 127.0.0.1:%d。可以恢复为关闭，或保持开启并启动内核。"), port)
+	s.mu.Unlock()
+	n := NewNotice(EvRecovery, i18n.T("上次的系统代理没有关闭"), i18n.T("可能打不开网页。"))
+	n.Raw = i18n.Tf("系统代理仍指向 127.0.0.1:%d。可以恢复为关闭，或保持开启并启动内核。", port)
 	if m.PAC != "" {
-		detail = i18n.T("系统代理仍使用 Lanflow 的 PAC 文件。可以恢复为关闭，或保持开启并启动内核。")
+		n.Raw = i18n.T("系统代理仍使用 Lanflow 的 PAC 文件。可以恢复为关闭，或保持开启并启动内核。")
 	}
-	s.state.notices = append(s.state.notices, Notice{
-		Kind:   "recovery",
-		Title:  i18n.T("上次 Lanflow 未正常退出"),
-		Detail: detail,
-	})
+	s.Raise(n)
 	return true
+}
+
+// proxyLook is what the system proxy is now, seen from Lanflow.
+type proxyLook struct {
+	marker proxyMarker
+	marked bool // there is a marker
+	port   int  // the one Lanflow pointed the proxy at
+	cur    sysproxy.State
+	ours   bool // it points at Lanflow
+}
+
+// lookAtProxy reads the system proxy. With an error nothing is known of it.
+// Call without mu.
+func (s *Service) lookAtProxy() (l proxyLook, err error) {
+	l.marker, l.marked = s.readMarker()
+	if l.port = l.marker.Port; l.port == 0 {
+		s.mu.Lock()
+		l.port = s.state.settings.MixedPort
+		s.mu.Unlock()
+	}
+	if l.cur, err = s.d.sys.Get(); err != nil {
+		return l, err
+	}
+	l.ours = proxyIsOurs(l.cur, l.marker, l.port) || !l.marked && isLanflowProxy(l.cur, l.port)
+	return l, nil
 }
 
 // leftoverProxy reports whether the system proxy still points at Lanflow
 // as a previous run set it (the marker), with the port; a stale marker is
-// removed. Call without mu.
-func (s *Service) leftoverProxy() (port int, ours bool) {
-	m, ok := s.readMarker()
-	if !ok {
-		return 0, false
+// removed. When the system proxy cannot be read, the marker stays, with the
+// settings it keeps, and recheckStuckProxy looks again. Call without mu.
+func (s *Service) leftoverProxy() (port int, left bool, err error) {
+	if !s.markerExists() {
+		return 0, false, nil
 	}
-	st, err := s.d.sys.Get()
-	port = m.Port
-	if port == 0 {
-		s.mu.Lock()
-		port = s.state.settings.MixedPort
-		s.mu.Unlock()
+	l, err := s.lookAtProxy()
+	s.mu.Lock()
+	s.state.leftoverUnread = err != nil
+	s.mu.Unlock()
+	switch {
+	case err != nil:
+		return 0, false, err
+	case !l.ours: // something else changed the proxy since; our marker is stale
+		s.abandonProxy(l.marker, l.port)
+		s.Settle(UntilProxyFree)
+		return 0, false, nil
 	}
-	if err != nil || !proxyIsOurs(st, m, port) {
-		// Something else changed the proxy since; our marker is stale.
-		s.abandonProxy(m, port)
-		return 0, false
+	return l.port, true, nil
+}
+
+// leftoverUnknown reports whether a previous run may have left the system
+// proxy on, which could not be read then and cannot now.
+func (s *Service) leftoverUnknown() bool {
+	s.mu.Lock()
+	unread := s.state.leftoverUnread
+	s.mu.Unlock()
+	if !unread {
+		return false
 	}
-	return port, true
+	_, _, err := s.leftoverProxy()
+	return err != nil
 }
 
 func isLoopback(host string) bool {
@@ -1320,51 +1377,10 @@ func (s *Service) Overrides() model.Overrides {
 	return out
 }
 
-func (s *Service) TakeNotices() []Notice {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n := s.state.notices
-	s.state.notices = nil
-	return n
-}
-
 func (s *Service) ConfigDir() string { return s.opt.DataDir }
 func (s *Service) LogDir() string    { return s.opt.LogDir }
 
 func (s *Service) OnChange(fn func(Topic)) (off func()) { return s.em.add(fn) }
-
-// maxNotices bounds the notices waiting for TakeNotices: with no window
-// process to take them (the service runs on) a failure that repeats would
-// otherwise queue without end.
-const maxNotices = 100
-
-// notify queues a notice for the UI.
-func (s *Service) notify(n Notice) {
-	s.logNotice(n)
-	s.mu.Lock()
-	s.state.notices = queueNotice(s.state.notices, n)
-	s.mu.Unlock()
-	s.em.emit(TopicNotice)
-}
-
-// queueNotice appends n to the waiting notices. A notice that already
-// waits with the very same content is moved to the end instead of queued
-// twice, and beyond maxNotices the oldest goes; the "recovery" notice,
-// which asks a question the user still has to answer, is never dropped.
-func queueNotice(q []Notice, n Notice) []Notice {
-	if i := slices.Index(q, n); i >= 0 {
-		q = slices.Delete(q, i, i+1)
-	}
-	q = append(q, n)
-	for i := 0; len(q) > maxNotices && i < len(q)-1; {
-		if q[i].Kind == "recovery" {
-			i++
-			continue
-		}
-		q = slices.Delete(q, i, i+1)
-	}
-	return q
-}
 
 // Shutdown restores the system proxy if Lanflow set it, stops the core and
 // every background goroutine. Safe to call more than once.
@@ -1395,7 +1411,7 @@ func (s *Service) Shutdown() {
 		hadCore := s.state.st.Core == model.CoreRunning || s.state.st.Core == model.CoreStarting
 		port, lan := s.state.st.MixedPort, s.state.st.AllowLAN
 		s.mu.Unlock()
-		if ours || s.markerExists() {
+		if ours || !s.leftoverUnknown() && s.markerExists() { // unknown: left to the next run
 			if err := s.releaseProxy(); err != nil {
 				s.alog.Errorf("quit: restore the system proxy: %v", err)
 			}

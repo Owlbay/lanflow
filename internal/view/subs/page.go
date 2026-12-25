@@ -725,6 +725,7 @@ func (p *Page) switchTo(id string, done func()) {
 	p.e.Then(func() error { return p.e.API.UseSubscription(id) }, func(err error) {
 		p.setSwitching("")
 		switch {
+		case app.Told(err): // the service showed what is wrong with it
 		case err != nil:
 			p.e.Toast(err.Error(), true)
 		case done != nil:

@@ -204,7 +204,7 @@ func (s *Service) restoreChainFallbacks(fbs []chainFallback) {
 	for _, g := range s.Proxies().Groups {
 		groups[g.Name] = g
 	}
-	var back []string
+	var back, names []string
 	for _, fb := range fbs {
 		g, ok := groups[fb.group]
 		if !ok || g.Now == fb.chain || fb.prev == "" || fb.prev == g.Now || !slices.Contains(g.All, fb.prev) {
@@ -218,30 +218,51 @@ func (s *Service) restoreChainFallbacks(fbs []chainFallback) {
 			continue
 		}
 		s.rememberSelection(fb.group, fb.prev)
+		names = append(names, fb.group)
 		back = append(back, fmt.Sprintf(i18n.T("「%s」改回「%s」"), fb.group, fb.prev))
 	}
 	if len(back) > 0 {
 		s.refreshProxies()
-		s.notify(Notice{Kind: "toast", Title: i18n.T("链路已移除，相关代理组已改回之前的选择"), Detail: strings.Join(back, i18n.T("、"))})
+		detail := i18n.Tf("「%s」已改回之前的选择。", names[0])
+		if len(names) > 1 {
+			detail = i18n.Tn(len(names), "%d 个代理组已改回之前的选择。", len(names))
+		}
+		n := NewNotice(EvChainRemoved, i18n.T("链路已移除"), detail)
+		n.Raw = strings.Join(back, "\n")
+		s.Raise(n)
 	}
 }
 
 // noteChainWarnings keeps what a committed composition said of the
-// chains and tells the user when that changes (a chain that stopped
-// validating after a subscription update, for one).
+// chains and tells the user when others do not work than before (one that
+// stopped validating after a subscription update). What it said of chains
+// that work is only logged.
 func (s *Service) noteChainWarnings(notes []profile.ChainNote) {
-	warns := make([]string, 0, len(notes))
+	var warns, hints []string
 	for _, n := range notes {
-		warns = append(warns, chainNoteText(n))
+		if n.Usable() {
+			hints = append(hints, chainNoteText(n))
+		} else {
+			warns = append(warns, chainNoteText(n))
+		}
 	}
 	s.mu.Lock()
-	same := slices.Equal(s.state.chainWarns, warns)
-	s.state.chainWarns = warns
+	same, sameHints := slices.Equal(s.state.chainWarns, warns), slices.Equal(s.state.chainHints, hints)
+	s.state.chainWarns, s.state.chainHints = warns, hints
 	s.mu.Unlock()
-	if same || len(warns) == 0 {
+	if len(hints) > 0 && !sameHints {
+		s.alog.Infof("chains: %s", strings.Join(hints, "; "))
+	}
+	if len(warns) == 0 {
+		s.Settle(UntilChainsFine)
 		return
 	}
-	s.notify(Notice{Kind: "toast", Title: i18n.T("链式代理有需要注意的地方"), Detail: strings.Join(warns, "\n")})
+	if same {
+		return
+	}
+	n := NewNotice(EvChainBroken, i18n.T("有链路用不了"), warns[0])
+	n.Raw = strings.Join(warns, "\n")
+	s.Raise(n)
 }
 
 // chainNoteText is a chain note in the interface's language.

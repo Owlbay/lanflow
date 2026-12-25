@@ -158,6 +158,9 @@ type Shell struct {
 	// that is over (env.Note.Over). UI thread.
 	undoToasts map[string]func() bool
 	notices    []app.Notice
+	noticeMu   sync.Mutex   // one takeNotices at a time
+	sysNotices []app.Notice // for the system, not shown yet (guarded by mu)
+	sysTelling bool         // a takeNotices is showing them (guarded by mu)
 
 	asked []*confirmReq // confirmations asked from any goroutine, under mu (ask)
 
@@ -582,20 +585,7 @@ func (s *Shell) onChange(t app.Topic) {
 	case app.TopicStatus:
 		s.sbCapDirty.Store(true)
 	case app.TopicNotice:
-		ns := s.api.TakeNotices()
-		if len(ns) > 0 {
-			s.mu.Lock()
-			s.notices = append(s.notices, ns...)
-			s.mu.Unlock()
-		}
-		for _, n := range ns {
-			if n.System && !s.opts.Remote { // the service process notifies itself
-				// Core crashes and failed auto-updates reach the user while
-				// the window is hidden (docs/design.md §9); the toast above
-				// still shows when the window is visible.
-				s.systemNotice(n)
-			}
-		}
+		s.takeNotices()
 	case app.TopicProcIcons:
 		s.env.ProcIcons.Changed()
 	case app.TopicCapture:
@@ -701,9 +691,11 @@ func (s *Shell) toast(t env.Note) {
 func (s *Shell) run(job func() error, okMsg string) {
 	do := func() {
 		err := job()
-		if err != nil {
+		switch {
+		case app.Told(err): // by a notice
+		case err != nil:
 			s.errorToast(err.Error(), "")
-		} else if okMsg != "" {
+		case okMsg != "":
 			s.toast(env.Note{Title: okMsg})
 		}
 		s.Redraw()
@@ -865,6 +857,42 @@ func systemNotify(title, body string, onClick func()) {
 	}()
 }
 
+// takeNotices takes the notices of the service, for the window and for the
+// system, in their order however many call it at once: a withdrawal has to
+// come after what it withdraws.
+func (s *Shell) takeNotices() {
+	s.noticeMu.Lock()
+	ns := s.api.TakeNotices()
+	s.mu.Lock()
+	if len(ns) > 0 {
+		s.notices = app.StandingNotices(append(s.notices, ns...))
+	}
+	for _, n := range ns {
+		if n.System && !n.Resolved && !s.opts.Remote { // the service process notifies itself
+			// What needs the user reaches them while the window is hidden
+			// (docs/design.md §9); the toast above still shows when the
+			// window is visible.
+			s.sysNotices = append(s.sysNotices, n)
+		}
+	}
+	first := !s.sysTelling
+	s.sysTelling = true
+	s.mu.Unlock()
+	s.noticeMu.Unlock()
+	for first {
+		s.mu.Lock()
+		if len(s.sysNotices) == 0 {
+			s.sysNotices, s.sysTelling = nil, false
+			s.mu.Unlock()
+			return
+		}
+		n := s.sysNotices[0]
+		s.sysNotices = s.sysNotices[1:]
+		s.mu.Unlock()
+		s.systemNotice(n)
+	}
+}
+
 // systemNotice turns a service notice into a system notification.
 func (s *Shell) systemNotice(n app.Notice) {
 	if s.notify == nil {
@@ -877,7 +905,7 @@ func (s *Shell) systemNotice(n app.Notice) {
 	}
 	s.notify(title, body, func() {
 		s.ShowWindow()
-		if n.Kind == "core-crash" {
+		if n.Place == app.PlaceLogs {
 			s.post(func() { s.navigate(env.Logs, "") })
 		}
 	})
@@ -1137,25 +1165,44 @@ func (s *Shell) showToast(c *ui.Context, n env.Note) {
 	c.AddToast(tt)
 }
 
+// handleNotice shows a notice of the service while the window is open.
 func (s *Shell) handleNotice(c *ui.Context, n app.Notice) {
-	switch n.Kind {
-	case "core-crash":
-		s.showToast(c, env.Note{Level: env.Attention, Title: firstNonEmpty(n.Title, i18n.T("Mihomo 内核意外退出")), Detail: n.Detail,
-			Action: i18n.T("查看日志"), OnAction: func() { s.navigate(env.Logs, "") }})
-	case "invalid-config":
+	switch n.Event {
+	case app.EvRecovery:
+		s.recovery = !s.opts.Mobile
+		return
+	case app.EvCrashReport:
+		s.crashNotice()
+		return
+	case app.EvHelperReinstall:
+		s.helperNotice(c, n)
+		return
+	}
+	switch {
+	case n.Resolved:
+	case n.Form == app.FormDialog: // content that did not work, which the user just asked for
 		nn := n
 		s.invalid, s.invalidOpen = &nn, true
-	case "recovery":
-		s.recovery = !s.opts.Mobile
-	case "crash-report":
-		s.crashNotice()
-	case app.NoticeHelperReinstall:
-		s.helperNotice(c, n)
-	case "error":
-		s.errorToast(firstNonEmpty(n.Title, n.Detail), detailIf(n))
+	case n.Level == app.NoticeRecord && n.Count > 1 && n.Form != app.FormPill: // another try in the background failed too
+	case slices.Contains(n.Actions[:], app.ActViewLogs):
+		s.showToast(c, env.Note{Level: env.Attention, Title: n.Title, Detail: n.Detail,
+			Action: n.Label(app.ActViewLogs), OnAction: func() { s.navigate(env.Logs, "") }})
+	case n.Level == app.NoticeAttention || n.Level == app.NoticeFailed || n.Level == app.NoticeRecord && n.Raw != "":
+		s.errorToast(n.Title, noticeText(n))
 	default:
-		s.showToast(c, env.Note{Level: env.News, Title: firstNonEmpty(n.Title, n.Detail), Detail: detailIf(n)})
+		s.showToast(c, env.Note{Level: env.News, Title: n.Title, Detail: n.Detail})
 	}
+}
+
+// noticeText is all there is to read about n behind 「查看详情」.
+func noticeText(n app.Notice) string {
+	switch {
+	case n.Raw == "" || n.Raw == n.Detail:
+		return n.Detail
+	case n.Detail == "":
+		return n.Raw
+	}
+	return n.Detail + "\n" + n.Raw
 }
 
 // helperNotice offers the reinstall the helper needs: with TUN on in a dialog,
@@ -1171,13 +1218,6 @@ func (s *Shell) helperNotice(c *ui.Context, n app.Notice) {
 		return
 	}
 	s.showToast(c, env.Note{Level: env.Attention, Title: n.Title, Detail: n.Detail, Action: i18n.T("重新安装"), OnAction: reinstall})
-}
-
-func detailIf(n app.Notice) string {
-	if n.Title == "" {
-		return ""
-	}
-	return n.Detail
 }
 
 func firstNonEmpty(a ...string) string {

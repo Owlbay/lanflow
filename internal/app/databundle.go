@@ -989,6 +989,7 @@ func (a *dataApplier) stampContent() {
 			a.s.alog.Warnf("data bundle: content %s: set its update time: %v", id, err)
 		}
 		a.s.endContentWait(id)
+		a.s.SettleAbout(UntilSubValid, id) // it no longer uses the content before
 	}
 }
 
@@ -1013,7 +1014,7 @@ func (a *dataApplier) useContent() {
 			if _, ok := s.d.store.Get(id); !ok {
 				continue
 			}
-			if err := s.UseSubscription(id); err != nil {
+			if _, err := s.useSubscription(id, forLanflow); err != nil {
 				s.alog.Warnf("data bundle: use %s: %v", id, err)
 				continue
 			}

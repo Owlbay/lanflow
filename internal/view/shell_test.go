@@ -265,6 +265,27 @@ func TestSubscriptionDeleteCurrent(t *testing.T) {
 	}
 }
 
+// A failure a notice told is not shown again by the action that failed, and a
+// notice that is over before a frame is not shown at all.
+func TestToldAndWithdrawnShowNothing(t *testing.T) {
+	api, s, tt := newTest(t)
+	s.run(func() error { return app.AsTold(errors.New("告诉过了")) }, "成功")
+	s.run(func() error { return errors.New("没告诉过") }, "")
+	settleToast(tt)
+	if tt.HasText("告诉过了") || tt.HasText("成功") || !tt.HasText("没告诉过") {
+		t.Fatalf("toasts: %q", tt.Texts())
+	}
+	down := app.NewNotice(app.EvConnDown, "连接已中断", "")
+	over := app.NewNotice(app.EvConnDown, "", "")
+	over.Resolved = true
+	api.PushNotice(down)
+	api.PushNotice(over)
+	settleToast(tt)
+	if tt.HasText("连接已中断") {
+		t.Fatalf("shown after it was over: %q", tt.Texts())
+	}
+}
+
 func TestInvalidConfigNotice(t *testing.T) {
 	api, s, tt := newTest(t)
 	s.navigate(env.Subs, "")
@@ -274,7 +295,7 @@ func TestInvalidConfigNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("配置无法使用") || !tt.HasText("line 42: proxy-groups[1]: proxy 'xx' not found") {
+	if !tt.HasText("「备用机场」的新内容无法使用") || !tt.HasText("line 42: proxy-groups[1]: proxy 'xx' not found") {
 		t.Fatalf("invalid-config dialog missing: %q", tt.Texts())
 	}
 	if api.Status().CurrentSubscription != "s1" {
@@ -385,14 +406,59 @@ func TestSystemNoticeNotifies(t *testing.T) {
 	api, s, tt := newTest(t)
 	var titles []string
 	s.notify = func(title, body string, onClick func()) { titles = append(titles, title) }
-	api.PushNotice(app.Notice{Kind: "core-crash", Title: "Mihomo 内核意外退出", Detail: "exit status 2", System: true})
-	api.PushNotice(app.Notice{Kind: "toast", Title: "订阅已更新"})
+	api.PushNotice(app.NewNotice(app.EvConnDown, "连接已中断", "内核意外退出，重新启动失败。"))
+	api.PushNotice(app.NewNotice(app.EvConnRecovered, "连接中断过，已自动恢复", ""))
 	tt.Frame()
-	if len(titles) != 1 || titles[0] != "Mihomo 内核意外退出" {
+	if len(titles) != 1 || titles[0] != "连接已中断" {
 		t.Fatalf("notifications = %q", titles)
 	}
-	if !tt.HasText("Mihomo 内核意外退出") || !tt.HasText("订阅已更新") {
+	if !tt.HasText("连接已中断") || !tt.HasText("连接中断过，已自动恢复") {
 		t.Fatalf("toasts missing: %q", tt.Texts())
+	}
+}
+
+// A recovery is shown each time it comes; a failure in the background that
+// repeats is not.
+func TestRepeatedNoticesShown(t *testing.T) {
+	api, _, tt := newTest(t)
+	api.PushNotice(app.NewNotice(app.EvConnRestarting, "正在重新连接", ""))
+	settleToast(tt)
+	again := app.NewNotice(app.EvConnRecovered, "连接中断过，已自动恢复", "")
+	again.Count = 2
+	api.PushNotice(again)
+	failed := app.NewNotice(app.EvSubFailed, "「备用机场」更新失败", "")
+	failed.Count = 2
+	api.PushNotice(failed)
+	settleToast(tt)
+	if !tt.HasText("连接中断过，已自动恢复") || tt.HasText("「备用机场」更新失败") {
+		t.Fatalf("toasts: %q", tt.Texts())
+	}
+}
+
+// Slow system notifications come in their order and hold nobody else up.
+func TestSystemNoticesInOrder(t *testing.T) {
+	api, s, _ := newTest(t)
+	first, hold := make(chan struct{}), make(chan struct{})
+	var titles []string
+	s.notify = func(title, _ string, _ func()) {
+		if len(titles) == 0 {
+			close(first)
+			<-hold
+		}
+		titles = append(titles, title)
+	}
+	done := make(chan struct{})
+	go func() {
+		api.PushNotice(app.NewNotice(app.EvConnDown, "1", ""))
+		close(done)
+	}()
+	<-first
+	api.PushNotice(app.NewNotice(app.EvBackupStale, "2", "")) // returns
+	api.PushNotice(app.NewNotice(app.EvProxyLost, "3", ""))
+	close(hold)
+	<-done
+	if !slices.Equal(titles, []string{"1", "2", "3"}) {
+		t.Fatalf("notifications = %q", titles)
 	}
 }
 
@@ -539,7 +605,7 @@ func TestFileDropFirstImportStarts(t *testing.T) {
 func TestRecoveryPromptFollowsStatus(t *testing.T) {
 	api, s, tt := newSketch(t)
 	api.SetPendingRecovery(true)
-	api.PushNotice(app.Notice{Kind: "recovery", Title: "上次 Lanflow 未正常退出"})
+	api.PushNotice(app.NewNotice(app.EvRecovery, "上次的系统代理没有关闭", ""))
 	tt.Frame()
 	if !tt.HasText("恢复为关闭") {
 		t.Fatalf("recovery prompt not shown: %q", tt.Texts())
@@ -552,7 +618,7 @@ func TestRecoveryPromptFollowsStatus(t *testing.T) {
 	}
 
 	api.SetPendingRecovery(true)
-	api.PushNotice(app.Notice{Kind: "recovery"})
+	api.PushNotice(app.NewNotice(app.EvRecovery, "上次的系统代理没有关闭", ""))
 	tt.Frame()
 	s.ServiceConnection(true)
 	api.SetPendingRecovery(false)

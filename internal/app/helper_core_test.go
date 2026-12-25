@@ -14,7 +14,7 @@ import (
 // reinstallNotices are those of the notices that ask to reinstall the helper.
 func reinstallNotices(s *Service) (ns []Notice) {
 	for _, n := range s.TakeNotices() {
-		if n.Kind == NoticeHelperReinstall {
+		if n.Event == EvHelperReinstall && !n.Resolved {
 			ns = append(ns, n)
 		}
 	}
@@ -57,7 +57,7 @@ func TestUpdatedCoreAsksForHelperReinstall(t *testing.T) {
 		t.Errorf("the core runs through %q", got)
 	}
 	ns := reinstallNotices(h.s)
-	if len(ns) != 1 || ns[0].Title != "需要重新安装权限组件" || ns[0].Detail == "" || !ns[0].System {
+	if len(ns) != 1 || ns[0].Title != "TUN 模式未开启" || ns[0].Detail == "" || !ns[0].System {
 		t.Fatalf("notices %+v", ns)
 	}
 	if !h.s.Settings().TUN {

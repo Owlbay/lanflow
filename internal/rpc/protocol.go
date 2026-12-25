@@ -45,7 +45,11 @@ import (
 // and the test progress of ProxySnapshot. The window offers to cancel a start
 // and a delay test with nothing else, so like 2 it must not stay on a service
 // without them.
-const ProtocolVersion = 5
+//
+// 6: Notice says which event it is, its level and what it asks for instead of
+// a Kind, and withdraws an earlier one; ErrorData has Told and Reason. A
+// window of either side would show the other's notices as blank messages.
+const ProtocolVersion = 6
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).
 type Level string
@@ -224,12 +228,25 @@ type Error struct {
 // ErrorData names well-known errors so the client can map them back.
 type ErrorData struct {
 	Kind string `json:"kind,omitempty"` // e.g. "helper-required"
+	// Reason is what the error comes down to, in a sentence of the user's
+	// language (app.Reason), when it is of a kind known there.
+	Reason string `json:"reason,omitempty"`
+	// Told: a notice told the user already (app.Told).
+	Told bool `json:"told,omitempty"`
 	// PID is the serving process, on a refused handshake: a window of
 	// another protocol version ends that service to start its own.
 	PID int `json:"pid,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Message }
+
+// Reason is ErrorData.Reason, for app.Reason in the window.
+func (e *Error) Reason() string {
+	if e.Data == nil {
+		return ""
+	}
+	return e.Data.Reason
+}
 
 // Hello is the handshake request, the first message of a connection.
 type Hello struct {

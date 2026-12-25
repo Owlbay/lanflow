@@ -119,12 +119,12 @@ func TestCrashBackoffScheduleAndCircuitBreaker(t *testing.T) {
 	}
 	var breakerNotice bool
 	for _, n := range h.s.TakeNotices() {
-		if n.Kind == "core-crash" && strings.Contains(n.Detail, "已暂停自动重启") {
+		if n.Event == EvConnDown && strings.Contains(n.Detail, "已停止自动重启") {
 			breakerNotice = true
 		}
 	}
 	if !breakerNotice {
-		t.Fatal("expected circuit breaker core-crash notice")
+		t.Fatal("expected the notice that the restarts were given up")
 	}
 
 	// Wait longer than max backoff to confirm no further restart fires.
@@ -297,12 +297,12 @@ func TestStartLockedRollsBackRuntimeBakOnLaunchFailure(t *testing.T) {
 
 	var rolledBackNotice bool
 	for _, n := range h.s.TakeNotices() {
-		if n.Kind == "toast" && strings.Contains(n.Title, "已回滚") {
+		if n.Event == EvRollback && strings.Contains(n.Raw, "core rejected bad config at runtime") {
 			rolledBackNotice = true
 		}
 	}
 	if !rolledBackNotice {
-		t.Fatal("expected toast notice reporting rollback to last working config")
+		t.Fatal("expected the notice of the rollback to last working config")
 	}
 }
 

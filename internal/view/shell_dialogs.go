@@ -193,18 +193,18 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 	if s.invalid != nil {
 		n := s.invalid
 		env.Dialog(c, &s.invalidOpen, env.DialogOptions{
-			Title: firstNonEmpty(n.Title, i18n.T("配置无法使用")), Width: 460, Expanded: &s.invalidBig,
+			Title: n.Title, Width: 460, Expanded: &s.invalidBig,
 			Icon: func() { ui.Box(c).TextColor(tk.Warn).Children(func() { k.Icon(c, "warn", 18) }) },
 		}, func() {
 			env.Text(c, env.TextBody, s.invalidBody(n)).Shrink(0)
-			if n.Detail != "" {
+			if n.Raw != "" {
 				// A validation error can run to many lines (one per bad
 				// proxy or rule): it scrolls, the buttons stay in view.
-				env.LongText(c, n.Detail, true).Grow(1)
+				env.LongText(c, n.Raw, true).Grow(1)
 			}
 		}, func() {
-			if n.Detail != "" && s.footButton(c, env.Btn{Kind: env.Secondary, Label: i18n.T("复制错误")}).Clicked() {
-				c.WriteClipboard(n.Detail)
+			if n.Raw != "" && s.footButton(c, env.Btn{Kind: env.Secondary, Label: i18n.T("复制错误")}).Clicked() {
+				c.WriteClipboard(n.Raw)
 				s.toast(env.Note{Title: i18n.T("已复制")})
 			}
 			if s.footButton(c, env.Btn{Label: i18n.T("好")}).Clicked() {

@@ -16,7 +16,6 @@ func init() {
 			"目录创建后仍不可见，服务器可能不支持 WebDAV。": "The directory is still not visible after creating it; the server may not support WebDAV.",
 			"上传备份失败：%v":                  "Uploading the backup failed: %v",
 			"不是 Lanflow 的备份文件名。":         "Not a Lanflow backup file name.",
-			"自动备份到 WebDAV 失败":            "Automatic backup to WebDAV failed",
 
 			// internal/app/caches.go
 			"网络名单与登记机构目录": "Network lists and registry directory",
@@ -27,11 +26,7 @@ func init() {
 			"清理缓存失败：%v":   "Failed to clean the caches: %v",
 
 			// internal/app/coexist.go
-			"aTrust 兼容设置未能生效":    "aTrust compatibility could not be applied",
 			"aTrust 已退出，兼容模式已关闭": "aTrust quit; compatibility mode is off",
-			"aTrust 自身的流量将直接连接。aTrust 连上后，内网网段和域名会自动加入。":     "aTrust's own traffic connects directly. Once aTrust connects, its intranet ranges and domains are added automatically.",
-			"内网网段 %d 个、内网域名 %d 个将直接连接，不经过 Lanflow 的节点和 TUN。": "%d intranet ranges and %d intranet domains now connect directly, bypassing Lanflow's nodes and TUN.",
-			"更新系统代理例外列表失败":       "Couldn't update the system proxy bypass list",
 			"检测到 aTrust，已启用兼容模式": "aTrust detected; compatibility mode is on",
 
 			// internal/app/config.go
@@ -84,16 +79,11 @@ func init() {
 			"版本 %s 不属于所选的更新通道。":           "Version %s does not belong to the selected channel.",
 
 			// internal/app/cores_releases.go
-			"检查更新失败：%v":                           "Failed to check for updates: %v",
-			"无法解析 GitHub 的回复：%v":                  "Could not read GitHub's reply: %v",
-			"GitHub 没有返回版本号":                      "GitHub returned no version number",
-			"内核已更新到 ":                             "Core updated to ",
-			"有新版本 ":                               "New version ",
-			"GitHub 接口的请求次数已达上限，请稍后再试":            "GitHub API rate limit reached; try again later",
-			"GitHub 接口的请求次数已达上限，约 %d 分钟后恢复":       "GitHub API rate limit reached; it resets in about %d min",
-			"Mihomo 内核 %s 可在「设置 › 内核」中安装；当前为 %s。": "Mihomo %s can be installed in Settings › Core; the current version is %s.",
-			"内核自动更新失败":                            "Automatic core update failed",
-			"自动更新已切换到新版本内核；旧版本仍保留在已安装列表中。": "The automatic update switched to the new core; the previous version is kept in the installed list.",
+			"检查更新失败：%v":                     "Failed to check for updates: %v",
+			"无法解析 GitHub 的回复：%v":            "Could not read GitHub's reply: %v",
+			"GitHub 没有返回版本号":                "GitHub returned no version number",
+			"GitHub 接口的请求次数已达上限，请稍后再试":      "GitHub API rate limit reached; try again later",
+			"GitHub 接口的请求次数已达上限，约 %d 分钟后恢复": "GitHub API rate limit reached; it resets in about %d min",
 
 			// internal/app/cores_switch.go
 			"下载的内核文件无法使用，已恢复原内核。": "The downloaded core cannot be used; the previous core was restored.",
@@ -261,14 +251,8 @@ func init() {
 			"代理端口 %d 已被其他程序占用（可能是另一款代理软件）。请在「设置 › 代理」中换一个端口，或先退出占用它的程序": "Proxy port %d is in use by another program (maybe another proxy client). Choose another port in Settings › Proxy, or quit the program that holds it",
 			"代理端口 %d 已被其他程序 %s 占用。请在「设置 › 代理」中换一个端口，或先退出占用它的程序":         "Proxy port %d is in use by another program %s. Choose another port in Settings › Proxy, or quit the program that holds it",
 			"内核重新加载配置失败：%v。仍在使用之前的配置。":                                  "The core failed to reload the config: %v. The previous config stays in use.",
-			"内核意外退出":             "The core quit unexpectedly",
-			"内核意外退出：%v":          "The core quit unexpectedly: %v",
-			"系统代理已关闭，请在需要时重新打开。": "The system proxy was turned off; turn it on again when needed.",
-			"系统代理已恢复。":           "The system proxy was restored.",
-			"权限组件没有应答":           "The privileged helper is not answering",
-			"%s。%s Lanflow 会在权限组件恢复应答后自动重新启动内核。": "%s. %s Lanflow will restart the core once the helper answers again.",
-			"内核意外退出，已自动重新启动":                     "The core quit unexpectedly and was restarted",
-			"%s。系统代理已关闭。可在「日志」中查看原因，或重新启动内核。":    "%s. The system proxy was turned off. See Logs for the cause, or start the core again.",
+			"内核意外退出":    "The core quit unexpectedly",
+			"内核意外退出：%v": "The core quit unexpectedly: %v",
 
 			// internal/app/manual_nodes.go
 			"已存在名为「%s」的手动节点，请换一个名称。": "A manual node named “%s” already exists; choose another name.",
@@ -287,8 +271,6 @@ func init() {
 			"保存链式代理失败：%v":                             "Failed to save the proxy chains: %v",
 			"链式代理已撤销：%v":                              "Proxy chains reverted: %v",
 			"「%s」改回「%s」":                              "“%s” back to “%s”",
-			"链路已移除，相关代理组已改回之前的选择":                     "Chain removed; the groups that used it are back on their previous choice",
-			"链式代理有需要注意的地方":                            "Proxy chains need attention",
 
 			// internal/app/settingsio.go (chains)
 			"链式代理（%s）": "proxy chains (%s)",
@@ -378,15 +360,13 @@ func init() {
 			"没有已启用的名单可以更新。": "No list that is turned on to update.",
 
 			// internal/app/proxies.go
-			"内核未启动。请先启动内核。":              "The core is not running. Start it first.",
-			"切换「%s」到「%s」失败：%v":           "Failed to switch “%s” to “%s”: %v",
-			"取消「%s」固定节点失败：%v":            "Failed to unfix node in “%s”: %v",
-			"「%s」固定节点不可用":                "Fixed node unavailable in “%s”",
-			"已固定节点「%s」当前不可用，暂自动回退到「%s」。": "Fixed node “%s” is unavailable; temporarily fell back to “%s”.",
-			"没有找到代理组「%s」":                "Proxy group “%s” not found",
-			"没有找到代理集合「%s」":               "Proxy provider “%s” not found",
-			"更新代理集合「%s」失败：%v":            "Failed to update proxy provider “%s”: %v",
-			"代理集合「%s」健康检查失败：%v":          "Health check of proxy provider “%s” failed: %v",
+			"内核未启动。请先启动内核。":     "The core is not running. Start it first.",
+			"切换「%s」到「%s」失败：%v":  "Failed to switch “%s” to “%s”: %v",
+			"取消「%s」固定节点失败：%v":   "Failed to unfix node in “%s”: %v",
+			"没有找到代理组「%s」":       "Proxy group “%s” not found",
+			"没有找到代理集合「%s」":      "Proxy provider “%s” not found",
+			"更新代理集合「%s」失败：%v":   "Failed to update proxy provider “%s”: %v",
+			"代理集合「%s」健康检查失败：%v": "Health check of proxy provider “%s” failed: %v",
 
 			// internal/app/rules.go
 			"不支持的规则类型「%s」":                         "Unsupported rule type “%s”",
@@ -406,11 +386,9 @@ func init() {
 			"无法创建数据目录 %s：%v": "Could not create the data directory %s: %v",
 			"无法打开订阅存储：%v":    "Could not open the subscription store: %v",
 			"无法创建数据目录：%v":    "Could not create the data directory: %v",
-			"设置文件有问题":        "Problem with the settings file",
 			"未找到 Mihomo 内核：%s 不存在或不可执行。请在设置 › 内核中重新选择内核文件。": "Mihomo core not found: %s does not exist or is not executable. Choose a core file again in Settings › Core.",
 			"未找到 Mihomo 内核。请在设置 › 内核中选择内核文件，或重新安装 Lanflow。": "Mihomo core not found. Choose a core file in Settings › Core, or reinstall Lanflow.",
-			"上次 Lanflow 未正常退出": "Lanflow did not quit properly last time",
-			"系统代理仍指向 127.0.0.1:%d。可以恢复为关闭，或保持开启并启动内核。": "The system proxy still points at 127.0.0.1:%d. Turn it off, or keep it on and start the core.",
+			"系统代理仍指向 127.0.0.1:%d。可以恢复为关闭，或保持开启并启动内核。":      "The system proxy still points at 127.0.0.1:%d. Turn it off, or keep it on and start the core.",
 			"记录提示状态失败：%v": "Failed to record the hint state: %v",
 			"系统代理仍使用 Lanflow 的 PAC 文件。可以恢复为关闭，或保持开启并启动内核。": "The system proxy still uses Lanflow's PAC file. Turn it off, or keep it and start the core.",
 
@@ -469,10 +447,8 @@ func init() {
 			"重新读取文件失败：%v。仍在使用上次的配置。":                "Failed to re-read the file: %v. The previous config stays in use.",
 			"文件不是 Clash/Mihomo 格式的配置：%v。仍在使用上次的配置。": "The file is not a Clash/Mihomo config: %v. The previous config stays in use.",
 			"未知的订阅来源":                               "Unknown subscription source",
-			"「%s」更新后的配置未通过校验，仍在使用上次的配置":             "The updated config of “%s” failed validation; the previous config stays in use",
 			"「%s」更新后的%w：%v。仍在使用上次的配置。":              "“%s”: the updated %w: %v. The previous config stays in use.",
 			"以下订阅更新失败：%s。详情见订阅列表。":                  "These subscriptions failed to update: %s. See the subscription list for details.",
-			"订阅「%s」自动更新失败":                          "Automatic update of “%s” failed",
 			"订阅链接不能为空。":                             "The subscription link cannot be empty.",
 			"「%s」正在使用中，无法删除。请先切换到其他订阅。":             "“%s” is in use and cannot be deleted. Switch to another subscription first.",
 			"删除订阅失败：%v":                             "Failed to delete the subscription: %v",
@@ -492,10 +468,6 @@ func init() {
 			"开启 PAC 代理失败：%v。内核仍在运行，可以手动把系统代理指向 127.0.0.1:%d。": "Turning the PAC proxy on failed: %v. The core is still running; you can point the system proxy at 127.0.0.1:%d by hand.",
 
 			// internal/app/tundns.go
-			"未能设置系统 DNS": "Could not set the system DNS",
-			"读取当前 DNS 失败：%s。TUN 仍在运行，但局域网 DNS 的查询可能绕过 Lanflow。": "Failed to read the current DNS: %s. TUN keeps running, but LAN DNS lookups may bypass Lanflow.",
-			"%s。TUN 仍在运行，但局域网 DNS 的查询可能绕过 Lanflow。":             "%s. TUN keeps running, but LAN DNS lookups may bypass Lanflow.",
-			"未能恢复系统 DNS": "Could not restore the system DNS",
 			"%s。可在「系统设置 › 网络 › 详细信息 › DNS」中手动删除 %s。": "%s. You can remove %s in System Settings › Network › Details › DNS.",
 
 			// internal/app/unlock.go, unlock_common.go and unlock_judges.go
@@ -563,12 +535,7 @@ func init() {
 			"限流":   "Rate limited",
 
 			// internal/app/watch.go
-			"系统唤醒后发现内核已退出":                         "The core was found stopped after wake",
-			"内核无响应，正在重新启动":                         "The core is not responding; restarting",
-			"系统唤醒或网络切换后内核没有应答，Lanflow 会重新启动它。":     "The core did not answer after wake or a network change; Lanflow is restarting it.",
-			"重新启动内核失败":                             "Failed to restart the core",
-			"系统代理已被其他程序修改":                         "The system proxy was changed by another program",
-			"系统代理不再指向 Lanflow。需要时请在「概览」中重新打开系统代理。": "The system proxy no longer points at Lanflow. Turn it on again in Overview when needed.",
+			"系统唤醒后发现内核已退出": "The core was found stopped after wake",
 
 			// internal/app/webdav.go
 			"连接 WebDAV 服务器超时":           "Connecting to the WebDAV server timed out",
@@ -583,8 +550,6 @@ func init() {
 			"目录列表不是有效的 WebDAV 应答：%v":    "The directory listing is not a valid WebDAV answer: %v",
 
 			// internal/app/wifi.go
-			"按 Wi-Fi「%s」切换订阅失败":       "Switching the subscription for Wi-Fi \"%s\" failed",
-			"已连接 Wi-Fi「%s」，切换到订阅「%s」": "Joined Wi-Fi \"%s\"; switched to subscription \"%s\"",
 		}
 	})
 }

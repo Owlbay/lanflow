@@ -336,6 +336,7 @@ func (s *Service) watchSystem() {
 				w.interval = sleep
 			}
 			w.tick()
+			s.recheckStuckProxy()
 			s.feat2Tick() // Wi-Fi subscription rules, automatic WebDAV backup (feat2state.go)
 			s.pruneHistory()
 			ticks++
@@ -567,6 +568,122 @@ func (s *Service) recheck() {
 	s.recheckWith(info, err, true, false, nil)
 }
 
+// loseProxy lets go of the system proxy, which no longer points at Lanflow.
+// opMu must be held.
+func (s *Service) loseProxy(m proxyMarker, port int) {
+	s.mu.Lock()
+	s.state.weSetProxy = false
+	s.state.st.SystemProxy = false
+	s.mu.Unlock()
+	s.abandonProxy(m, port)
+	s.Settle(UntilProxyFree)
+	s.em.emit(TopicStatus)
+}
+
+// recheckRecovery stops asking about the system proxy a previous run left
+// once it is known to be gone. opMu must be held.
+func (s *Service) recheckRecovery() {
+	if _, left, err := s.leftoverProxy(); left || err != nil {
+		return
+	}
+	s.mu.Lock()
+	asking := s.state.st.PendingRecovery
+	s.state.st.PendingRecovery = false
+	s.mu.Unlock()
+	if asking {
+		s.em.emit(TopicStatus)
+		s.Settle(UntilRecovered)
+	}
+}
+
+// recheckStuckProxy looks, while the user is told that the system proxy could
+// not be turned off, whether it was in the system's settings, which no event
+// says; and again for what a previous run left, where that could not be read
+// (leftoverProxy). It runs on every tick: as long as the proxy points at
+// Lanflow, or cannot be read, everything stays as it is.
+func (s *Service) recheckStuckProxy() {
+	_, stuck := s.standing(EvConnStuck)
+	s.mu.Lock()
+	unread := s.state.leftoverUnread
+	s.mu.Unlock()
+	if !stuck && !unread {
+		return
+	}
+	if l, err := s.lookAtProxy(); err != nil || l.ours && !unread {
+		return
+	}
+	// Something is to be done: nobody may turn the proxy on or off meanwhile.
+	// Whoever has the lock may be about to; the next tick looks again.
+	if !s.opMu.TryLock() {
+		return
+	}
+	defer s.opMu.Unlock()
+	l, err := s.lookAtProxy()
+	if err != nil || s.rootCtx.Err() != nil {
+		return
+	}
+	s.mu.Lock()
+	running := s.state.st.Core == model.CoreRunning
+	owned := s.state.weSetProxy
+	unread = s.state.leftoverUnread
+	s.state.leftoverUnread = false
+	s.mu.Unlock()
+	switch {
+	case l.ours && (owned || !unread):
+	case l.ours && running: // the core was taken over, and the proxy with it
+		_ = s.reclaimProxyLocked()
+	case l.ours:
+		s.detectRecovery()
+	case owned && running: // recheckWith's
+	case owned:
+		s.loseProxy(l.marker, l.port)
+	default:
+		s.recheckRecovery()
+		s.Settle(UntilProxyFree)
+	}
+}
+
+// recheckProxy is recheckWith's look at the system proxy: is what we set, or
+// what a previous run left, still there? It takes opMu, as SetSystemProxy
+// does: a proxy turned on between the look and what follows from it would be
+// taken for one that is gone, and nobody would turn it off again.
+func (s *Service) recheckProxy(res *recheckResult) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	s.mu.Lock()
+	running := s.state.st.Core == model.CoreRunning
+	ours := s.state.weSetProxy
+	asking := s.state.st.PendingRecovery
+	s.mu.Unlock()
+	if asking {
+		s.recheckRecovery()
+	}
+	if !ours {
+		return
+	}
+	// If another app pointed the system proxy elsewhere (Enabled or PAC set),
+	// respect the foreign change and drop ownership. If the proxy was simply
+	// cleared/absent (e.g. macOS switching Wi-Fi or active network service),
+	// re-apply Lanflow's system proxy while the core is still running.
+	l, err := s.lookAtProxy()
+	switch {
+	case err != nil || l.ours:
+	case running && !l.cur.Enabled && l.cur.PACURL == "":
+		if err := s.applySystemProxy(); err == nil {
+			res.actions = append(res.actions, "system proxy re-applied after network change")
+		} else {
+			res.failed = append(res.failed, "system proxy re-apply failed: "+err.Error())
+		}
+	case running:
+		s.loseProxy(l.marker, l.port)
+		s.Raise(NewNotice(EvProxyLost, i18n.T("系统代理被其他程序改掉了"), i18n.T("应用的流量不再经过 Lanflow。")))
+		res.warned = append(res.warned, "system proxy changed by another app")
+	default: // no traffic to miss, and mostly the user, who was told to
+		s.loseProxy(l.marker, l.port)
+		res.actions = append(res.actions, "system proxy no longer points at the stopped core")
+	}
+}
+
 // recheckWith is the work after a wake or a network change: info is the
 // network information just read (infoErr its error). It runs off the UI
 // thread and never holds mu across I/O. With netChanged the public IP and
@@ -576,6 +693,8 @@ func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged, wak
 	var res recheckResult
 	s.mu.Lock()
 	running := s.state.st.Core == model.CoreRunning
+	ours := s.state.weSetProxy
+	asking := s.state.st.PendingRecovery
 	s.mu.Unlock()
 
 	// 1. The core: gone while asleep, or alive but not answering.
@@ -591,53 +710,41 @@ func (s *Service) recheckWith(info model.NetInfo, infoErr error, netChanged, wak
 				res.failed = append(res.failed, "core had exited and is not running")
 			}
 		case !s.corePings():
-			s.notify(Notice{Kind: "error", Title: i18n.T("内核无响应，正在重新启动"), Detail: i18n.T("系统唤醒或网络切换后内核没有应答，Lanflow 会重新启动它。")})
+			s.noteInterruption()
+			s.tellRestarting()
 			if err := s.RestartCore(); err != nil {
-				s.notify(Notice{Kind: "error", Title: i18n.T("重新启动内核失败"), Detail: err.Error()})
+				g := coreGone{ours: ours}
+				s.mu.Lock()
+				if s.state.weSetProxy {
+					g.proxyErr = err // it says of the proxy as well
+				}
+				s.mu.Unlock()
+				s.tellConnDown(i18n.T("唤醒后内核没有响应，重新启动失败。"), err, g)
 				res.failed = append(res.failed, "core did not answer; restart failed: "+err.Error())
 			} else {
 				restarted = true
+				if s.running() { // not cancelled meanwhile
+					s.tellRecovered()
+				}
 				res.actions = append(res.actions, "core did not answer, restarted")
 			}
 		}
 	}
 
-	// Re-read current state after step 1, since handleCrash or RestartCore
-	// may have changed Core status, weSetProxy, MixedPort, or runningTUN.
+	// 2. The system proxy. Step 1 may have changed whose it is, as it may
+	// have what step 3 reads.
+	s.mu.Lock()
+	look := s.state.weSetProxy || asking
+	s.mu.Unlock()
+	if look {
+		s.recheckProxy(&res)
+	}
+
 	s.mu.Lock()
 	running = s.state.st.Core == model.CoreRunning
-	ours := s.state.weSetProxy
-	port := s.state.settings.MixedPort
 	runningTUN := s.state.runningTUN
 	tunSetDNS := s.state.settings.TUNSetDNS
 	s.mu.Unlock()
-
-	// 2. The system proxy we set: still ours?
-	// If another app pointed the system proxy elsewhere (Enabled or PAC set),
-	// respect the foreign change and drop ownership. If the proxy was simply
-	// cleared/absent (e.g. macOS switching Wi-Fi or active network service),
-	// re-apply Lanflow's system proxy while the core is still running.
-	if ours {
-		m, _ := s.readMarker()
-		if cur, err := s.d.sys.Get(); err == nil && !proxyIsOurs(cur, m, port) {
-			if running && !cur.Enabled && cur.PACURL == "" {
-				if err := s.applySystemProxy(); err == nil {
-					res.actions = append(res.actions, "system proxy re-applied after network change")
-				} else {
-					res.failed = append(res.failed, "system proxy re-apply failed: "+err.Error())
-				}
-			} else {
-				s.mu.Lock()
-				s.state.weSetProxy = false
-				s.state.st.SystemProxy = false
-				s.mu.Unlock()
-				s.abandonProxy(m, port)
-				s.em.emit(TopicStatus)
-				s.notify(Notice{Kind: "error", Title: i18n.T("系统代理已被其他程序修改"), Detail: i18n.T("系统代理不再指向 Lanflow。需要时请在「概览」中重新打开系统代理。")})
-				res.warned = append(res.warned, "system proxy changed by another app")
-			}
-		}
-	}
 
 	// 3. Reconcile TUN system DNS for newly active or reset network services
 	// (e.g. plugging in Ethernet or switching Wi-Fi while TUN is active).

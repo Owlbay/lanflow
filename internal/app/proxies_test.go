@@ -376,10 +376,10 @@ func TestRefreshCleansStaleFixedAndNotifiesFallback(t *testing.T) {
 
 	h.s.refreshProxies()
 	ns := h.s.TakeNotices()
-	if len(ns) != 1 || ns[0].Kind != "toast" || ns[0].System ||
+	if len(ns) != 1 || ns[0].Event != EvFixedSwitched || ns[0].System ||
 		!strings.Contains(ns[0].Title, "自动选择") ||
 		!strings.Contains(ns[0].Detail, "香港 01") ||
-		!strings.Contains(ns[0].Detail, "东京 03") {
+		!strings.Contains(ns[0].Title, "东京 03") {
 		t.Fatalf("fallback notices = %+v, want 1 toast naming group/fixed/now", ns)
 	}
 
@@ -643,10 +643,10 @@ func TestRefreshNotifiesWhenFixedNodeDisappearsFromProvider(t *testing.T) {
 	h.s.refreshProxies()
 
 	notices := h.s.TakeNotices()
-	if len(notices) != 1 || notices[0].Kind != "toast" || notices[0].System ||
+	if len(notices) != 1 || notices[0].Event != EvFixedSwitched || notices[0].System ||
 		!strings.Contains(notices[0].Title, "自动选择") ||
 		!strings.Contains(notices[0].Detail, "已删除节点") ||
-		!strings.Contains(notices[0].Detail, "东京 03") {
+		!strings.Contains(notices[0].Title, "东京 03") {
 		t.Fatalf("missing fixed node notices = %+v, want one fallback toast naming group/fixed/now", notices)
 	}
 

@@ -50,7 +50,7 @@ func TestHelperReinstallNotice(t *testing.T) {
 		s := New(api, Options{Mac: true, Sync: true})
 		t.Cleanup(s.Close)
 		tt := newSketchTester(t, s.View, DefaultWidth, DefaultHeight)
-		n := app.Notice{Kind: app.NoticeHelperReinstall, Title: "需要重新安装权限组件", Detail: "原因"}
+		n := app.NewNotice(app.EvHelperReinstall, "需要重新安装权限组件", "原因")
 		f.PushNotice(n)
 		tt.Frame()
 		tt.Frame()
@@ -101,7 +101,7 @@ func newStale(t *testing.T, before func(*staleHelper)) (*staleHelper, *Shell, *u
 // mostly before a window is there to be told.
 func TestNoticeFromBeforeTheWindow(t *testing.T) {
 	_, _, tt := newStale(t, func(api *staleHelper) {
-		api.PushNotice(app.Notice{Kind: app.NoticeHelperReinstall, Title: "需要重新安装权限组件"})
+		api.PushNotice(app.NewNotice(app.EvHelperReinstall, "需要重新安装权限组件", ""))
 	})
 	tt.Frame()
 	if !says(tt, "Lanflow 或内核已更新") {

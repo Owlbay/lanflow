@@ -75,7 +75,7 @@ func TestRecoveryDetection(t *testing.T) {
 		t.Fatal("PendingRecovery should be set")
 	}
 	ns := h.s.TakeNotices()
-	if len(ns) != 1 || ns[0].Kind != "recovery" {
+	if len(ns) != 1 || ns[0].Event != EvRecovery {
 		t.Fatalf("want one recovery notice, got %+v", ns)
 	}
 	if err := h.s.ResolveRecovery(true); err != nil {
@@ -492,7 +492,7 @@ func TestCrashOfUnknownStateWaitsForASilentHelper(t *testing.T) {
 	h.mgr.crash(fmt.Errorf("权限组件无响应，%w: i/o timeout", core.ErrStateUnknown))
 	if !waitFor(func() bool {
 		for _, n := range h.s.TakeNotices() {
-			if n.Kind == "core-crash" && strings.Contains(n.Detail, "自动重新启动内核") {
+			if n.Event == EvHelperSilent {
 				return true
 			}
 		}
@@ -564,13 +564,13 @@ func TestCrashRestartsOnceAndNotifies(t *testing.T) {
 	}
 	if !waitFor(func() bool {
 		for _, n := range h.s.TakeNotices() {
-			if n.Kind == "toast" {
+			if n.Event == EvConnRecovered {
 				return true
 			}
 		}
 		return false
 	}) {
-		t.Fatal("expected a toast about the automatic restart")
+		t.Fatal("expected the notice of the automatic restart")
 	}
 	// a second crash right away is not restarted
 	h.mgr.crash(errors.New("exit status 2"))
@@ -579,13 +579,13 @@ func TestCrashRestartsOnceAndNotifies(t *testing.T) {
 	}
 	if !waitFor(func() bool {
 		for _, n := range h.s.TakeNotices() {
-			if n.Kind == "core-crash" {
+			if n.Event == EvConnRestarting && !n.Resolved {
 				return true
 			}
 		}
 		return false
 	}) {
-		t.Fatal("expected a core-crash notice")
+		t.Fatal("not told that Lanflow is reconnecting")
 	}
 	h.mgr.mu.Lock()
 	starts := h.mgr.starts
@@ -646,7 +646,7 @@ func TestNoticesAndTakeNotices(t *testing.T) {
 		}
 	})
 	defer off()
-	h.s.notify(Notice{Kind: "toast", Title: "x"})
+	h.s.Raise(NewNotice(EvConnRecovered, "x", ""))
 	if atomic.LoadInt32(&got) != 1 {
 		t.Fatal("notice topic not emitted")
 	}
@@ -706,7 +706,7 @@ func TestUseSubscriptionRejectsInvalid(t *testing.T) {
 		t.Fatal("current subscription must not change")
 	}
 	ns := h.s.TakeNotices()
-	if len(ns) != 1 || ns[0].Kind != "invalid-config" || ns[0].Subject != bad.ID {
+	if len(ns) != 1 || ns[0].Event != EvSubInvalid || ns[0].Subject != bad.ID {
 		t.Fatalf("notices = %+v", ns)
 	}
 	h.core.validateErr = nil
