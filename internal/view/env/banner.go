@@ -117,7 +117,8 @@ type slotSaid struct {
 // changes it opens its height, with what lies under it moving along, and fades
 // in, or closes with what it said last; where the system asks for less motion
 // it only fades. A banner that is there as its page is first built is just
-// there.
+// there. One that closes with the keyboard focus in it keeps its place in the
+// order of Tab, which goes on with the control after it.
 func BannerSlot(c *ui.Context, show bool, place BannerPlace, kind, msg string, actions func()) {
 	NoteBannerSlot(c, show, place, kind, "", msg, actions)
 }
@@ -149,17 +150,30 @@ func Slot(c *ui.Context, show bool, place BannerPlace, content func()) {
 		tall = 1 // at once as it comes, and until it has faded as it goes
 	}
 	open := slot.AnimateTo("open", tall, motion)
+	at := said.place
+	// The focus rests on the slot itself, no stop of Tab's: what is after it
+	// is built later, by whoever has the page.
+	rests := slot.FocusWithin() && (!show || slot.Focused())
+	if rests {
+		slot.TabStop(false).FocusRing(false)
+		if !show {
+			slot.Focus(ui.FocusOptions{PreventScroll: true})
+		}
+	}
 	if !show && open <= 0 && fade <= 0 {
-		slot.Hidden(true)
+		if rests {
+			slot.Height(0).Margin(0, 0, -at.Gap, 0)
+		} else {
+			slot.Hidden(true)
+		}
 		return
 	}
-	slot.Opacity(fade).IgnoreInput(!show)
-	at := said.place
+	slot.Opacity(fade)
 	if open < 1 {
 		slot.Clip().Margin(0, 0, -at.Gap*(1-open), 0)
 	}
 	slot.Children(func() {
-		inner := ui.Column(c).Shrink(0).Padding(at.Top, at.Side, at.Bottom, at.Side)
+		inner := ui.Column(c).Shrink(0).Padding(at.Top, at.Side, at.Bottom, at.Side).IgnoreInput(!show)
 		if open < 1 {
 			// As high as the content was laid out, so far; its first frame
 			// does not know yet.

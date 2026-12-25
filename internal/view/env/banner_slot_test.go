@@ -230,3 +230,72 @@ func TestBannerSlotStill(t *testing.T) {
 		t.Errorf("there from the start, it opened: %v, want %v", r.Y, before)
 	}
 }
+
+// The banner goes with the keyboard focus on its button: Tab goes on from
+// where it was, both ways, and nothing of it is left in the layout.
+func TestBannerSlotKeepsThePlaceOfTab(t *testing.T) {
+	for _, still := range []bool{false, true} {
+		for _, back := range []bool{false, true} {
+			show := true
+			tt := frame(env.FormDesktop, false, ui.Preferences{ReduceMotion: still}, func(c *ui.Context) {
+				ui.Column(c).Fill().Gap(10).Children(func() {
+					env.Button(c, env.Btn{Kind: env.Secondary, Label: "前"})
+					env.BannerSlot(c, show, env.BannerPlace{Gap: 10}, "warn", "说明", func() {
+						env.Button(c, env.Btn{Kind: env.Secondary, Label: "关掉", OnClick: func() { show = false }})
+					})
+					env.Button(c, env.Btn{Kind: env.Secondary, Label: "后"})
+					env.Button(c, env.Btn{Kind: env.Secondary, Label: "最后"})
+				})
+			})
+			tt.Frame()
+			focused := func() string {
+				for _, a := range tt.AccessAll() {
+					if a.Focused {
+						return a.Name
+					}
+				}
+				return ""
+			}
+			y := func(name string) float32 {
+				a, ok := tt.AccessByRole(ui.RoleButton, name)
+				if !ok {
+					t.Fatalf("no %q", name)
+				}
+				return a.Bounds.Y
+			}
+			for range 2 {
+				tt.Key(0, ui.KeyTab)
+				tt.Frame()
+			}
+			if got := focused(); got != "关掉" {
+				t.Fatalf("Tab came to %q", got)
+			}
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Frame()
+			if _, ok := tt.AccessByRole(ui.RoleButton, "关掉"); ok {
+				t.Fatal("the banner is still there")
+			}
+			first, _ := tt.AccessByRole(ui.RoleButton, "前")
+			if got, want := y("后"), first.Bounds.Y+first.Bounds.H+10; abs32(got-want) > 0.5 {
+				t.Errorf("still=%v: what is under the banner is at %v, want %v", still, got, want)
+			}
+			mods, want := ui.Modifiers(0), "后"
+			if back {
+				mods, want = ui.Shift, "前"
+			}
+			tt.Key(mods, ui.KeyTab)
+			tt.Frame()
+			if got := focused(); got != want {
+				t.Errorf("still=%v back=%v: Tab went on to %q, want %q", still, back, got, want)
+			}
+			tt.Advance(time.Second)
+			if got := y("后"); abs32(got-(first.Bounds.Y+first.Bounds.H+10)) > 0.5 {
+				t.Errorf("still=%v: it moved to %v once the focus left", still, got)
+			}
+		}
+	}
+}
+
+func abs32(f float32) float32 { return max(f, -f) }
