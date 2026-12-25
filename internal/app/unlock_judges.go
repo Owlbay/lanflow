@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"html"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strings"
 
@@ -19,6 +20,7 @@ import (
 
 var (
 	reTitle = regexp.MustCompile(`(?i)<title[^>]{0,200}>([^<]{0,500})</title>`)
+	reColo  = regexp.MustCompile(`^[A-Za-z]{3}$`) // a data centre of Cloudflare
 
 	// Gemini: the region Google places the visitor in (about 834 KB into the
 	// page), the page's own name, and the flag for the region being served.
@@ -97,6 +99,29 @@ func traceLoc(r unlockResp) string {
 	return ""
 }
 
+// traceExit reads the address, normalised, and the data centre of a
+// Cloudflare trace response; "" for what is missing, not valid, or an address
+// that public does not take.
+func traceExit(r unlockResp, public func(netip.Addr) bool) (ip, colo string) {
+	if r.Err != nil || r.Status != http.StatusOK {
+		return "", ""
+	}
+	for line := range strings.Lines(r.Body) {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
+		switch {
+		// The start of an address can be another one: a line that broke off
+		// does not count.
+		case k == "ip" && ip == "" && (r.whole() || strings.HasSuffix(line, "\n")):
+			if a, err := netip.ParseAddr(v); err == nil && a.Zone() == "" && public(a.Unmap()) {
+				ip = a.Unmap().String()
+			}
+		case k == "colo" && colo == "" && reColo.MatchString(v):
+			colo = strings.ToUpper(v)
+		}
+	}
+	return ip, colo
+}
+
 // apiError is the error object both OpenAI and Anthropic answer with.
 type apiError struct {
 	Error struct {
@@ -118,12 +143,7 @@ func apiErrorOf(r unlockResp, status int) (e apiError, ok bool) {
 func judgeChatGPT(rs []unlockResp) model.UnlockResult {
 	api, web, app := rs[0], rs[1], rs[3]
 	region := traceLoc(rs[2])
-	webOK := answered(web, "chatgpt.com") && titleOf(web.Body) == "ChatGPT"
-	refusal, refused := apiErrorOf(api, http.StatusForbidden)
-	refused = refused && strings.Contains(refusal.Error.Code, "unsupported_country")
-	// Without a key, the API gets as far as asking for one.
-	e, ok := apiErrorOf(api, http.StatusUnauthorized)
-	apiOK := ok && e.Error.Type == "invalid_request_error"
+	webOK, refused, apiOK := chatGPTOpens(web), openAIRefuses(api), openAIServes(api)
 	var res model.UnlockResult
 	switch {
 	case refused && webOK && region != "" && !openAIUnlisted[region]:
@@ -134,7 +154,7 @@ func judgeChatGPT(rs []unlockResp) model.UnlockResult {
 		res = model.UnlockResult{Status: model.UnlockPartial, Note: i18n.T("接口可用，但网页出口的地区不受支持")}
 	case apiOK && webOK:
 		res = model.UnlockResult{Status: model.UnlockYes}
-		if app.Err == nil && strings.Contains(app.Body, "disallowed ISP") {
+		if chatGPTAppRefuses(app) {
 			res.Note = i18n.T("手机 App 可能拒绝这个 IP")
 		}
 	case apiOK && web.Status == http.StatusForbidden && !challenged(web):
@@ -148,6 +168,52 @@ func judgeChatGPT(rs []unlockResp) model.UnlockResult {
 	return res
 }
 
+// openAIServes reports whether the API serves the exit: without a key, it
+// gets as far as asking for one.
+func openAIServes(r unlockResp) bool {
+	e, ok := apiErrorOf(r, http.StatusUnauthorized)
+	return ok && e.Error.Type == "invalid_request_error"
+}
+
+func openAIRefuses(r unlockResp) bool {
+	e, ok := apiErrorOf(r, http.StatusForbidden)
+	return ok && strings.Contains(e.Error.Code, "unsupported_country")
+}
+
+func chatGPTOpens(r unlockResp) bool {
+	return answered(r, "chatgpt.com") && titleOf(r.Body) == "ChatGPT"
+}
+
+func chatGPTAppRefuses(r unlockResp) bool {
+	return r.Err == nil && strings.Contains(r.Body, "disallowed ISP")
+}
+
+func openAISays(r unlockResp) (v model.UnlockResult, ok bool) {
+	switch {
+	case openAIServes(r):
+		return model.UnlockResult{Status: model.UnlockYes}, true
+	case openAIRefuses(r):
+		return model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("所在地区不支持")}, true
+	}
+	return v, false
+}
+
+func chatGPTSays(r unlockResp) (v model.UnlockResult, ok bool) {
+	return model.UnlockResult{Status: model.UnlockYes}, chatGPTOpens(r)
+}
+
+// The app's host answers 403 to any exit, so that only its words count. When
+// they did not all arrive, nothing is known.
+func chatGPTAppSays(r unlockResp) (v model.UnlockResult, ok bool) {
+	switch {
+	case chatGPTAppRefuses(r):
+		return model.UnlockResult{Status: model.UnlockUnknown, Note: i18n.T("可能拒绝这个 IP")}, true
+	case r.Err == nil && r.BodyErr != nil:
+		return failed(r.BodyErr), true
+	}
+	return v, r.Err == nil
+}
+
 // ---- Claude ----
 
 // claude.ai asks this program for a human check from any exit, so its 403
@@ -155,19 +221,14 @@ func judgeChatGPT(rs []unlockResp) model.UnlockResult {
 func judgeClaude(rs []unlockResp) model.UnlockResult {
 	api, web := rs[0], rs[1]
 	region := traceLoc(rs[2])
-	e, ok := apiErrorOf(api, http.StatusUnauthorized)
-	apiOK := ok && e.Error.Type == "authentication_error"
-	to := web.location()
-	webRefuses := strings.Contains(to.Path, "app-unavailable-in-region")
-	webOK := onDomain(to, "claude.ai") && to.Path == "/login" ||
-		answered(web, "claude.ai") && strings.Contains(titleOf(web.Body), "Claude")
+	apiOK, webRefuses, webOK := anthropicServes(api), claudeSendsAway(web), claudeOpens(web)
 	var res model.UnlockResult
 	switch {
 	case apiOK && (webRefuses || anthropicUnlisted[region]):
 		res = model.UnlockResult{Status: model.UnlockPartial, Note: i18n.T("接口可用，但网页出口的地区不受支持")}
 	case webRefuses:
 		res = model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("所在地区不支持")}
-	case claudeForbids(api) && api.Prev != nil && claudeForbids(*api.Prev):
+	case anthropicRefuses(api):
 		res = model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("接口拒绝了这个出口，可能是地区或 IP 不受支持")}
 		if anthropicUnlisted[region] {
 			res.Note = i18n.T("所在地区不支持")
@@ -192,6 +253,46 @@ func judgeClaude(rs []unlockResp) model.UnlockResult {
 func claudeForbids(r unlockResp) bool {
 	e, ok := apiErrorOf(r, http.StatusForbidden)
 	return ok && e.Error.Type == "forbidden"
+}
+
+// anthropicRefuses reports whether the API turned the exit away twice.
+func anthropicRefuses(r unlockResp) bool {
+	return claudeForbids(r) && r.Prev != nil && claudeForbids(*r.Prev)
+}
+
+func anthropicServes(r unlockResp) bool {
+	e, ok := apiErrorOf(r, http.StatusUnauthorized)
+	return ok && e.Error.Type == "authentication_error"
+}
+
+func claudeSendsAway(r unlockResp) bool {
+	return strings.Contains(r.location().Path, "app-unavailable-in-region")
+}
+
+func claudeOpens(r unlockResp) bool {
+	to := r.location()
+	return onDomain(to, "claude.ai") && to.Path == "/login" ||
+		answered(r, "claude.ai") && strings.Contains(titleOf(r.Body), "Claude")
+}
+
+func anthropicSays(r unlockResp) (v model.UnlockResult, ok bool) {
+	switch {
+	case anthropicServes(r):
+		return model.UnlockResult{Status: model.UnlockYes}, true
+	case anthropicRefuses(r):
+		return model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("可能是地区或 IP 不受支持")}, true
+	}
+	return v, false
+}
+
+func claudeSays(r unlockResp) (v model.UnlockResult, ok bool) {
+	switch {
+	case claudeSendsAway(r):
+		return model.UnlockResult{Status: model.UnlockNo, Note: i18n.T("所在地区不支持")}, true
+	case claudeOpens(r):
+		return model.UnlockResult{Status: model.UnlockYes}, true
+	}
+	return v, false
 }
 
 // ---- Gemini ----
@@ -285,6 +386,16 @@ func netflixTitleState(r unlockResp) titleState {
 		return titleUnplayable
 	}
 	return titleUnknown
+}
+
+func netflixSays(r unlockResp) (v model.UnlockResult, ok bool) {
+	switch netflixTitleState(r) {
+	case titlePlayable:
+		return model.UnlockResult{Status: model.UnlockYes}, true
+	case titleUnplayable:
+		return model.UnlockResult{Status: model.UnlockNo}, true
+	}
+	return v, false
 }
 
 // netflixRegion is the country the pages name, "" when they disagree.

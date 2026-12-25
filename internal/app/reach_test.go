@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"lanflow/internal/ipquality"
 	"lanflow/internal/model"
 )
 
@@ -78,7 +79,7 @@ func TestReachJudges(t *testing.T) {
 		})
 		var mu sync.Mutex
 		arrived := map[int]model.UnlockResult{}
-		results := runReachChecks(context.Background(), client, reachChecks, func(i int, r model.UnlockResult) {
+		results := runReachChecks(context.Background(), client, reachChecks, ipquality.IsPublic, func(i int, r model.UnlockResult) {
 			mu.Lock()
 			arrived[i] = r
 			mu.Unlock()
@@ -91,7 +92,7 @@ func TestReachJudges(t *testing.T) {
 			if r.Service != names[i] || r.Status != tc.status || r.Note != note || r.Region != "" || r.Millis <= 0 {
 				t.Errorf("%s: %s = %+v", tc.name, names[i], r)
 			}
-			if arrived[i] != r {
+			if !sameResult(arrived[i], r) {
 				t.Errorf("%s: %s: callback got %+v", tc.name, names[i], arrived[i])
 			}
 		}
@@ -108,7 +109,7 @@ func TestReachNeedsMarker(t *testing.T) {
 		}
 		_, _ = w.Write([]byte("<html>blocked</html>"))
 	})
-	for _, r := range runReachChecks(context.Background(), client, reachChecks, nil) {
+	for _, r := range runReachChecks(context.Background(), client, reachChecks, ipquality.IsPublic, nil) {
 		wantResult(t, r, model.UnlockUnknown, "", "页面内容不符，可能已改版")
 	}
 }
@@ -122,7 +123,7 @@ func TestReachDockerExportControl(t *testing.T) {
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(body))
 		})
-		got := runReachChecks(context.Background(), client, checkOf(t, "Docker Hub"), nil)[0]
+		got := runReachChecks(context.Background(), client, checkOf(t, "Docker Hub"), ipquality.IsPublic, nil)[0]
 		wantResult(t, got, want.Status, "", want.Note)
 	}
 }
@@ -160,7 +161,7 @@ func TestReachAIStudioRedirect(t *testing.T) {
 			w.Header().Set("Location", c.loc)
 			w.WriteHeader(c.status)
 		})
-		got := runReachChecks(context.Background(), client, checkOf(t, "Google AI Studio"), nil)[0]
+		got := runReachChecks(context.Background(), client, checkOf(t, "Google AI Studio"), ipquality.IsPublic, nil)[0]
 		if got.Status != c.want.Status || got.Note != c.want.Note {
 			t.Errorf("Location %s = %+v", c.loc, got)
 		}
@@ -184,7 +185,7 @@ func TestReachParallelAndUnreachable(t *testing.T) {
 		mu.Unlock()
 		return nil, context.DeadlineExceeded
 	})}
-	for _, r := range runReachChecks(context.Background(), client, reachChecks, nil) {
+	for _, r := range runReachChecks(context.Background(), client, reachChecks, ipquality.IsPublic, nil) {
 		if r.Status != model.UnlockError || r.Note != "超时" {
 			t.Errorf("%s = %+v", r.Service, r)
 		}
@@ -229,7 +230,7 @@ func TestReachBodyCutOff(t *testing.T) {
 	client := siteServer(t, hang(nil))
 	short, done := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer done()
-	check("timeout", "超时", runServices(short, client, reachChecks, len(reachChecks), nil))
+	check("timeout", "超时", runServices(short, client, reachChecks, len(reachChecks), ipquality.IsPublic, nil))
 
 	// The connection breaks in the middle of the body.
 	client = siteServer(t, func(w http.ResponseWriter, host, _ string, _ *http.Request) {
@@ -241,7 +242,7 @@ func TestReachBodyCutOff(t *testing.T) {
 		w.Header().Set("Content-Length", "100")
 		_, _ = w.Write([]byte("<html>"))
 	})
-	check("broken", "连接失败", runReachChecks(context.Background(), client, reachChecks, nil))
+	check("broken", "连接失败", runReachChecks(context.Background(), client, reachChecks, ipquality.IsPublic, nil))
 
 	// Stopped while the bodies are being read.
 	var bodies []unlockCheck
@@ -262,5 +263,5 @@ func TestReachBodyCutOff(t *testing.T) {
 		time.Sleep(50 * time.Millisecond) // the headers reach the client
 		cancel()
 	}()
-	check("stopped", "连接失败", runReachChecks(ctx, client, bodies, nil))
+	check("stopped", "连接失败", runReachChecks(ctx, client, bodies, ipquality.IsPublic, nil))
 }

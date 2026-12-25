@@ -46,6 +46,7 @@ const (
 type unlockReq struct {
 	Method     string // "" = GET
 	URL        string
+	Kind       string // what it is about (model.Evidence…)
 	Headers    map[string]string
 	NoRedirect bool // stop at the first response (judge its location)
 	// Max is how much of the body is read at most, decompressed; 0 =
@@ -59,6 +60,10 @@ type unlockReq struct {
 	// Retry says of a response that the request is to be made once more; nil
 	// = never. The second response counts.
 	Retry func(r unlockResp) bool
+	// Says is what a response says by the service's own marks, which the
+	// judge goes by as well; ok false = it has none. Only the requests of a
+	// service that makes several need it, but for the trace (requestEvidence).
+	Says func(r unlockResp) (v model.UnlockResult, ok bool)
 }
 
 // unlockResp is what a request got back. Err set means no response. BodyErr
@@ -72,13 +77,15 @@ type unlockResp struct {
 	Err       error
 	BodyErr   error
 	Truncated bool
+	Millis    int         // from sending the request to the end of reading, 0 = not sent
 	Prev      *unlockResp // the first response, when this is the second
 }
 
 // unlockCheck is one service: the requests, made at the same time, and the
 // judge. The judge sees one unlockResp per request and fills Status, Region
-// and Note; runServices adds Service and Millis and turns the region, which
-// the judge takes as the site writes it (JPN, UK), into an ISO alpha-2 code.
+// and Note; runServices adds Service, Millis and Evidence and turns the
+// region, which the judge takes as the site writes it (JPN, UK), into an ISO
+// alpha-2 code.
 type unlockCheck struct {
 	Name  string
 	Reqs  []unlockReq
@@ -97,70 +104,70 @@ var unlockChecks = []unlockCheck{
 	{
 		Name: "ChatGPT",
 		Reqs: []unlockReq{
-			{URL: "https://api.openai.com/v1/models", Retry: serverFailed},
-			{URL: "https://chatgpt.com/", Headers: browser, Max: 64 << 10, Marks: marks(reTitle), Retry: serverFailed},
-			{URL: "https://chatgpt.com/cdn-cgi/trace"},
-			{URL: "https://ios.chat.openai.com/", Headers: browser},
+			{Kind: model.EvidenceAPI, URL: "https://api.openai.com/v1/models", Retry: serverFailed, Says: openAISays},
+			{Kind: model.EvidenceWeb, URL: "https://chatgpt.com/", Headers: browser, Max: 64 << 10, Marks: marks(reTitle), Retry: serverFailed, Says: chatGPTSays},
+			{Kind: model.EvidenceExit, URL: "https://chatgpt.com/cdn-cgi/trace"},
+			{Kind: model.EvidenceApp, URL: "https://ios.chat.openai.com/", Headers: browser, Says: chatGPTAppSays},
 		},
 		Judge: judgeChatGPT,
 	},
 	{
 		Name: "Claude",
 		Reqs: []unlockReq{
-			{URL: "https://api.anthropic.com/v1/models", Retry: func(r unlockResp) bool { return serverFailed(r) || claudeForbids(r) }},
-			{URL: "https://claude.ai/", Headers: browser, NoRedirect: true, Max: 16 << 10, Marks: marks(reTitle), Retry: serverFailed},
-			{URL: "https://claude.ai/cdn-cgi/trace"},
+			{Kind: model.EvidenceAPI, URL: "https://api.anthropic.com/v1/models", Retry: func(r unlockResp) bool { return serverFailed(r) || claudeForbids(r) }, Says: anthropicSays},
+			{Kind: model.EvidenceWeb, URL: "https://claude.ai/", Headers: browser, NoRedirect: true, Max: 16 << 10, Marks: marks(reTitle), Retry: serverFailed, Says: claudeSays},
+			{Kind: model.EvidenceExit, URL: "https://claude.ai/cdn-cgi/trace"},
 		},
 		Judge: judgeClaude,
 	},
 	{
 		Name:  "Gemini",
-		Reqs:  []unlockReq{{URL: "https://gemini.google.com/", Headers: browserSOCS, Max: 2 << 20, Marks: marks(reGeminiRegion), Retry: serverFailed}},
+		Reqs:  []unlockReq{{Kind: model.EvidenceWeb, URL: "https://gemini.google.com/", Headers: browserSOCS, Max: 2 << 20, Marks: marks(reGeminiRegion), Retry: serverFailed}},
 		Judge: judgeGemini,
 	},
 	{
 		Name:  "Netflix",
-		Reqs:  []unlockReq{netflixTitle(netflixLicensed1), netflixTitle(netflixLicensed2), netflixTitle(netflixOriginal)},
+		Reqs:  []unlockReq{netflixTitle(model.EvidenceLicensed, netflixLicensed1), netflixTitle(model.EvidenceLicensed, netflixLicensed2), netflixTitle(model.EvidenceOriginal, netflixOriginal)},
 		Judge: judgeNetflix,
 	},
 	{
 		Name:  "YouTube Premium",
-		Reqs:  []unlockReq{{URL: "https://www.youtube.com/premium?hl=en", Headers: browserSOCS, Max: 2 << 20, Marks: marks(reYouTubeOffer), Retry: serverFailed}},
+		Reqs:  []unlockReq{{Kind: model.EvidenceWeb, URL: "https://www.youtube.com/premium?hl=en", Headers: browserSOCS, Max: 2 << 20, Marks: marks(reYouTubeOffer), Retry: serverFailed}},
 		Judge: judgeYouTube,
 	},
 	{
 		Name:  "Disney+",
-		Reqs:  []unlockReq{{URL: "https://www.disneyplus.com/", Headers: browserEnglish, Max: 64 << 10, Marks: marks(reDisneyLocation), Retry: serverFailed}},
+		Reqs:  []unlockReq{{Kind: model.EvidenceWeb, URL: "https://www.disneyplus.com/", Headers: browserEnglish, Max: 64 << 10, Marks: marks(reDisneyLocation), Retry: serverFailed}},
 		Judge: judgeDisney,
 	},
 	{
 		Name:  "TikTok",
-		Reqs:  []unlockReq{{URL: "https://www.tiktok.com/explore", Headers: browserEnglish, Marks: marks(reTikTokRegion), Retry: serverFailed}},
+		Reqs:  []unlockReq{{Kind: model.EvidenceWeb, URL: "https://www.tiktok.com/explore", Headers: browserEnglish, Marks: marks(reTikTokRegion), Retry: serverFailed}},
 		Judge: judgeTikTok,
 	},
 	{
 		Name:  "Spotify",
-		Reqs:  []unlockReq{{URL: "https://spclient.wg.spotify.com/signup/public/v1/account?validate=1", Max: 64 << 10, Retry: serverFailed}},
+		Reqs:  []unlockReq{{Kind: model.EvidenceAPI, URL: "https://spclient.wg.spotify.com/signup/public/v1/account?validate=1", Max: 64 << 10, Retry: serverFailed}},
 		Judge: judgeSpotify,
 	},
 	{
 		// Not retried: asking again makes a check by Google more likely.
 		Name:  "Google 搜索",
-		Reqs:  []unlockReq{{URL: "https://www.google.com/search?q=lanflow", Headers: browserEnglish, NoRedirect: true, Marks: marks(reGoogleResults)}},
+		Reqs:  []unlockReq{{Kind: model.EvidenceWeb, URL: "https://www.google.com/search?q=lanflow", Headers: browserEnglish, NoRedirect: true, Marks: marks(reGoogleResults)}},
 		Judge: judgeGoogle,
 	},
 	{
 		Name:  "Bing",
-		Reqs:  []unlockReq{{URL: "https://www.bing.com/", Headers: browser, Marks: marks(reBingIP), Cookies: true, Retry: serverFailed}},
+		Reqs:  []unlockReq{{Kind: model.EvidenceWeb, URL: "https://www.bing.com/", Headers: browser, Marks: marks(reBingIP), Cookies: true, Retry: serverFailed}},
 		Judge: judgeBing,
 	},
 }
 
 func marks(res ...*regexp.Regexp) []*regexp.Regexp { return res }
 
-func netflixTitle(id string) unlockReq {
+func netflixTitle(kind, id string) unlockReq {
 	return unlockReq{
-		URL: "https://www.netflix.com/title/" + id, Headers: browserEnglish,
-		Max: 1536 << 10, Marks: marks(reNetflixAvailable, reNetflixCountry), Retry: serverFailed,
+		Kind: kind, URL: "https://www.netflix.com/title/" + id, Headers: browserEnglish,
+		Max: 1536 << 10, Marks: marks(reNetflixAvailable, reNetflixCountry), Retry: serverFailed, Says: netflixSays,
 	}
 }
