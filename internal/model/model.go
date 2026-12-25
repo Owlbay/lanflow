@@ -60,6 +60,8 @@ type Status struct {
 	DirectUp, DirectDown int64 // current DIRECT traffic speed, bytes per second
 	TotalUp, TotalDown   int64 // since core start, bytes
 	Memory               int64 // core memory, bytes
+	AppMemory            int64 // memory of the process AppPID, bytes; 0 if unknown
+	AppPID               int   // Lanflow's process the service runs in: the window's own, or the one behind it
 	Connections          int   // active connections
 	GroupCount           int   // visible proxy groups (excluding hidden and GLOBAL)
 	RuleCount            int   // active runtime rules

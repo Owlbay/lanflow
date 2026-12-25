@@ -1,11 +1,11 @@
 // The small cards of the page: the speeds, the mode, the switches beside the
-// big one, the subscription and the connections.
+// big one, the subscription, the connections, the memory and the nodes.
 
 package overview
 
 import (
 	"fmt"
-	"math"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +16,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/procmem"
 	"lanflow/internal/view/env"
 )
 
@@ -32,9 +33,10 @@ func headFits(c *ui.Context, title string, arrow, card float32) bool {
 	return w+0.5+headGap+arrow <= card-2*env.Sizes(c).CardPad
 }
 
-// countHeight is the least height of the subscription's and the connections'
-// card, whose upper and lower part have some room between them.
-const countHeight = 128
+// countHeight is the least height of the cards of the subscription, the
+// connections, the memory and the nodes, whose upper and lower part have some
+// room between them.
+const countHeight = 116
 
 // tileHead is a small card's title; link gives it the arrow of what opens a
 // page. end, if not nil, draws what is at its other end.
@@ -316,7 +318,7 @@ func busyCore(st model.Status) bool {
 
 func (p *Page) proxyCard(c *ui.Context, st model.Status) {
 	p.switchCard(c, switchTile{
-		key: "proxy", title: i18n.T("系统代理"), label: i18n.T("系统代理开关"), state: p.turning["proxy"],
+		key: "proxy", title: i18n.T("系统代理"), label: i18n.T("系统代理开关"), note: i18n.Tf("端口 %d", st.MixedPort), state: p.turning["proxy"],
 		on: st.Core == model.CoreRunning && st.SystemProxy, disabled: busyCore(st), set: p.setProxy,
 	})
 }
@@ -463,6 +465,48 @@ func hoverCard(c *ui.Context, cd ui.Element) {
 	})
 }
 
+// share is a part of a shareBar.
+type share struct {
+	n   int
+	col ui.Color
+}
+
+// shareBar is a bar at the foot of a small card, divided as the shares are.
+// Even a small one can be seen; what is 0 takes no room.
+func shareBar(c *ui.Context, shares ...share) {
+	shares = slices.DeleteFunc(shares, func(s share) bool { return s.n <= 0 })
+	total, most := 0, 0
+	for i, s := range shares {
+		total += s.n
+		if s.n > shares[most].n {
+			most = i
+		}
+	}
+	ui.Box(c).Height(barHeight).Draw(func(pt *ui.Painter, r ui.Rect) {
+		if total == 0 {
+			return
+		}
+		const gap = 3
+		room := r.W - gap*float32(len(shares)-1)
+		width := func(i int) float32 { return max(r.H, room*float32(shares[i].n)/float32(total)) }
+		rest := room // what the others leave to the largest
+		for i := range shares {
+			if i != most {
+				rest -= width(i)
+			}
+		}
+		x := r.X
+		for i, s := range shares {
+			w := width(i)
+			if i == most {
+				w = max(r.H, rest)
+			}
+			pt.Fill(ui.Rect{X: x, Y: r.Y, W: w, H: r.H}, s.col, r.H/2)
+			x += w + gap
+		}
+	})
+}
+
 // connectionsCard counts the connections, and those through a node and
 // direct. All of it opens 连接.
 func (p *Page) connectionsCard(c *ui.Context) {
@@ -499,25 +543,120 @@ func (p *Page) connectionsCard(c *ui.Context) {
 					legend(c, k.Direct, i18n.Tf("直连 %d", direct), "")
 				}
 			})
-			ui.Box(c).Height(barHeight).Draw(func(pt *ui.Painter, r ui.Rect) {
-				share := func(x, w float32, col ui.Color) { pt.Fill(ui.Rect{X: x, Y: r.Y, W: w, H: r.H}, col, r.H/2) }
-				switch {
-				case direct == 0:
-					share(r.X, r.W, k.Main)
-				case proxied == 0:
-					share(r.X, r.W, k.Direct)
-				default:
-					const gap = 3
-					w := (r.W - gap) * float32(proxied) / float32(proxied+direct)
-					w = float32(math.Max(float64(r.H), math.Min(float64(w), float64(r.W-gap-r.H))))
-					share(r.X, w, k.Main)
-					share(r.X+w+gap, r.W-gap-w, k.Direct)
-				}
-			})
+			shareBar(c, share{proxied, k.Main}, share{direct, k.Direct})
 		})
 	})
 	if cd.Clicked() {
 		p.e.Navigate(env.Conns, "")
+	}
+}
+
+// ---- memory and nodes ----
+
+// ownMemory is what the window's process takes, where the service runs in
+// another one; read once a second.
+func (p *Page) ownMemory(st model.Status) int64 {
+	if st.AppPID == 0 || st.AppPID == os.Getpid() {
+		return 0
+	}
+	if now := p.clock(); now.Sub(p.memoryAt).Abs() >= time.Second {
+		p.memory, p.memoryAt = procmem.Self(), now
+	}
+	return p.memory
+}
+
+// wholeMB is b without decimals: two of them share a small card's line.
+func wholeMB(b int64) string { return fmt.Sprintf("%.0f MB", float64(b)/(1<<20)) }
+
+// memoryCard is the memory Lanflow takes, window and service together, and
+// the core.
+func (p *Page) memoryCard(c *ui.Context, st model.Status) {
+	k, z := env.Tokens(c), env.Sizes(c)
+	own, core := st.AppMemory+p.ownMemory(st), st.Memory
+	tile(c, "memory").MinHeight(countHeight).Padding(14, z.CardPad).Gap(8).Justify(ui.SpaceBetween).Children(func() {
+		ui.Column(c).Gap(2).Children(func() {
+			tileHead(c, i18n.T("内存"), false, nil)
+			number, unit := "—", ""
+			if own+core > 0 {
+				number, unit = splitUnit(env.FmtBytes(own + core))
+			}
+			figure(c, env.TextNumber, number, unit)
+		})
+		if own == 0 || core == 0 {
+			return // one part is all of it
+		}
+		ui.Column(c).Gap(6).Children(func() {
+			ui.Row(c).Gap(12).GapY(2).Wrap().Justify(ui.SpaceBetween).Children(func() {
+				legend(c, k.Main, i18n.T("应用|内存"), wholeMB(own))
+				legend(c, k.Direct, i18n.T("内核"), wholeMB(core))
+			})
+			shareBar(c, share{int(own >> 10), k.Main}, share{int(core >> 10), k.Direct})
+		})
+	})
+}
+
+// builtinTypes are the types of the outbounds that are no nodes.
+var builtinTypes = []string{"Direct", "Reject", "RejectDrop", "Compatible", "Pass", "Dns"}
+
+// countNodes counts the nodes there are to choose, by their last test.
+func countNodes(px model.ProxySnapshot) (ok, timeout, untested int) {
+	seen := map[string]bool{"DIRECT": true, "REJECT": true}
+	for _, g := range px.Groups {
+		seen[g.Name] = true
+	}
+	for _, g := range px.Groups {
+		for _, name := range g.All {
+			n := px.Proxies[name]
+			if seen[name] || slices.Contains(builtinTypes, n.Type) {
+				continue
+			}
+			seen[name] = true
+			switch {
+			case n.Delay > 0:
+				ok++
+			case n.Delay < 0:
+				timeout++
+			default:
+				untested++
+			}
+		}
+	}
+	return ok, timeout, untested
+}
+
+// nodesCard counts the nodes, and how many of them answered their last test.
+// All of it opens 代理.
+func (p *Page) nodesCard(c *ui.Context) {
+	k, z := env.Tokens(c), env.Sizes(c)
+	ok, timeout, untested := countNodes(p.e.API.Proxies())
+	n := ok + timeout + untested
+	cd := env.Clickable(tile(c, "nodes"), i18n.Tn(n, "%d 个节点，打开代理页", n)).MinHeight(countHeight).Padding(14, z.CardPad).Gap(8).Justify(ui.SpaceBetween)
+	hoverCard(c, cd)
+	cd.Children(func() {
+		ui.Column(c).Gap(2).Children(func() {
+			tileHead(c, i18n.T("节点|概览"), true, nil)
+			figure(c, env.TextNumber, env.FmtInt(int64(n)), i18n.T("个|节点"))
+		})
+		if n == 0 {
+			return
+		}
+		ui.Column(c).Gap(6).Children(func() {
+			ui.Row(c).Gap(12).GapY(2).Wrap().Children(func() {
+				if ok > 0 {
+					legend(c, k.Ok, i18n.Tf("可用 %d", ok), "")
+				}
+				if timeout > 0 {
+					legend(c, k.Bad, i18n.Tf("超时 %d", timeout), "")
+				}
+				if untested > 0 {
+					legend(c, k.Off, i18n.Tf("未测 %d", untested), "")
+				}
+			})
+			shareBar(c, share{ok, k.Ok}, share{timeout, k.Bad}, share{untested, k.Off})
+		})
+	})
+	if cd.Clicked() {
+		p.e.Navigate(env.Proxies, "")
 	}
 }
 

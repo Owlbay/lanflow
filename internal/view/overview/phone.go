@@ -57,8 +57,8 @@ func (p *Page) appearanceMenu(c *ui.Context, m *ui.Menu) {
 }
 
 // phoneView lays the cards out in one column that scrolls. The speeds, and the
-// subscription with the connections, share a row, but not with enlarged text,
-// nor where a title has no room in half of it.
+// subscription with the connections, and the memory with the nodes, share a
+// row, but not with enlarged text, nor where a title has no room in half of it.
 func (p *Page) phoneView(c *ui.Context, st model.Status) {
 	z := env.Sizes(c)
 	rs := p.routes(time.Now())
@@ -91,8 +91,12 @@ func (p *Page) phoneView(c *ui.Context, st model.Status) {
 				func() { p.subscriptionCard(c) },
 				func() { p.connectionsCard(c) },
 			)
+			pair(headFits(c, i18n.T("内存"), 0, half) && headFits(c, i18n.T("节点|概览"), linkSize, half),
+				func() { p.memoryCard(c, st) },
+				func() { p.nodesCard(c) },
+			)
 			p.exitsCard(c, st, rs).MinHeight(exitsAcross)
-			p.trafficCard(c)
+			p.trafficCard(c, false)
 		})
 	})
 }

@@ -57,8 +57,9 @@ func hourBars(st model.TrafficStats, pal *env.RoutePalette) (bars [dayHours]hour
 }
 
 // trafficCard is today's traffic. Pointing at an hour, or a finger on it,
-// reads that hour instead of the day.
-func (p *Page) trafficCard(c *ui.Context) ui.Element {
+// reads that hour instead of the day. A low card has its number beside the
+// title.
+func (p *Page) trafficCard(c *ui.Context, low bool) ui.Element {
 	k, z, t := env.Tokens(c), env.Sizes(c), c.Theme()
 	now := p.clock()
 	if day := now.YearDay(); p.statsStale.Take() || day != p.statsDay {
@@ -85,8 +86,15 @@ func (p *Page) trafficCard(c *ui.Context) ui.Element {
 	}
 	return env.Card(c.Key("today")).Padding(top, z.CardPad+2, 14, z.CardPad+2).Gap(8).Children(func() {
 		head := ui.Row(c).Gap(12).GapY(2).Wrap().AlignItems(ui.Center)
-		number := ui.Row(c)
-		chart := ui.Box(c.Key("hours")).Grow(1).MinHeight(chartMinHeight).Label(i18n.T("今天的流量")).Description(summary)
+		least := float32(chartLowHeight)
+		if !low {
+			least = chartMinHeight
+		}
+		var number ui.Element
+		if !low {
+			number = ui.Row(c)
+		}
+		chart := ui.Box(c.Key("hours")).Grow(1).MinHeight(least).Label(i18n.T("今天的流量")).Description(summary)
 		hour := -1
 		if x, _, over := chart.PointerPosition(); over || chart.Pressed() {
 			if w := chart.Bounds().W; w > 0 && x >= 0 && x < w {
@@ -94,6 +102,13 @@ func (p *Page) trafficCard(c *ui.Context) ui.Element {
 					hour, shown = h, bars[h]
 				}
 			}
+		}
+		total := func() {
+			n, unit := splitUnit(env.FmtBytes(shown.total()))
+			if hour >= 0 {
+				unit += fmt.Sprintf(" · %d:00 – %d:00", hour, hour+1)
+			}
+			figure(c, env.TextNumber, n, unit)
 		}
 		head.Children(func() {
 			title := env.ClickableRow(c, i18n.T("今天的流量，打开统计页"))
@@ -104,19 +119,18 @@ func (p *Page) trafficCard(c *ui.Context) ui.Element {
 			if title.Clicked() {
 				p.e.Navigate(env.Stats, "")
 			}
+			if low {
+				total()
+			}
 			ui.Spacer(c)
 			if shown.total() > 0 {
 				env.Num(c, env.TextCaption, "↓ "+env.FmtBytes(shown.down)).TextColor(k.Muted).SingleLine().Shrink(0)
 				env.Num(c, env.TextCaption, "↑ "+env.FmtBytes(shown.up)).TextColor(k.Muted).SingleLine().Shrink(0)
 			}
 		})
-		number.Children(func() {
-			n, unit := splitUnit(env.FmtBytes(shown.total()))
-			if hour >= 0 {
-				unit += fmt.Sprintf(" · %d:00 – %d:00", hour, hour+1)
-			}
-			figure(c, env.TextNumber, n, unit)
-		})
+		if !low {
+			number.Children(total)
+		}
 		p.drawHours(chart, &pal, bars, now.Hour(), hour, k)
 		ui.Row(c).Justify(ui.SpaceBetween).AccessHidden(true).Children(func() {
 			for h := 0; h <= dayHours; h += 6 {
@@ -127,8 +141,11 @@ func (p *Page) trafficCard(c *ui.Context) ui.Element {
 	})
 }
 
-// chartMinHeight is the least height of the hours' bars.
-const chartMinHeight = 96
+// The least height of the hours' bars, and in a low card.
+const (
+	chartMinHeight = 96
+	chartLowHeight = 48
+)
 
 // drawHours draws the bars, the exits stacked, and a dot for each hour with
 // nothing to show. The hour pointed at stands out.
