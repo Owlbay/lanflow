@@ -200,7 +200,8 @@ jobs:
           - { os: macos-15, part: 3, parts: 5, cgo: "1", test_flags: "-race -shuffle=on" }
           - { os: macos-15, part: 4, parts: 5, cgo: "1", test_flags: "-race -shuffle=on" }
           - { os: macos-15, part: 5, parts: 5, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: windows-2022, part: 1, parts: 1, cgo: "0", test_flags: "-shuffle=on" }
+          - { os: windows-2022, part: 1, parts: 2, cgo: "0", test_flags: "-shuffle=on" }
+          - { os: windows-2022, part: 2, parts: 2, cgo: "0", test_flags: "-shuffle=on" }
           - { os: ubuntu-24.04, part: 1, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
           - { os: ubuntu-24.04, part: 2, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
           - { os: ubuntu-24.04, part: 3, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
