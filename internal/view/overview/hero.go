@@ -183,12 +183,14 @@ const heroHeight = 176
 func (p *Page) heroCard(c *ui.Context, st model.Status, rs []route) ui.Element {
 	k, z := env.Tokens(c), env.Sizes(c)
 	state, sw := p.conn(st)
+	health := p.checkNode(st)
+	label, kind := connText(state, health)
 	return env.Card(c.Key("connection")).MinHeight(heroHeight).Padding(z.CardPadWide).Gap(16).Justify(ui.SpaceBetween).Children(func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(12).Children(func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Role(ui.RoleStatus).Children(func() {
-					env.StatusDot(c, env.ToneOf(c, state.Kind()).Dot, state == env.ConnStarting)
-					env.Text(c, env.TextBody, state.Label()).TextColor(k.Nav).Shrink(1)
+					env.StatusDot(c, env.ToneOf(c, kind).Dot, state == env.ConnStarting)
+					env.Text(c, env.TextBody, label).TextColor(k.Nav).Shrink(1)
 				})
 				p.heroNode(c, st, rs)
 			})
@@ -217,6 +219,9 @@ func (p *Page) heroCard(c *ui.Context, st model.Status, rs []route) ui.Element {
 				p.heroFacts(c, st, rs, state)
 			}
 			p.heroButtons(c, func() {
+				if health == nodeDown {
+					env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("重新测试"), OnClick: func() { p.testNode(p.nodeInUse(st)) }})
+				}
 				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("切换节点"), OnClick: func() {
 					p.e.Navigate(env.Proxies, p.mainGroup(st))
 				}})

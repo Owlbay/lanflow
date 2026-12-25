@@ -327,6 +327,9 @@ type UIState struct {
 	HapticsOff bool
 	// GuideDone: the user went through the guide for new users, or skipped it.
 	GuideDone bool
+	// GuideStarted: the first import has led into the guide. It goes on after a
+	// restart until GuideDone.
+	GuideStarted bool
 	// ProxyGroupSel is the group whose nodes the 代理 page shows, by name;
 	// "" or an unknown name = the first one.
 	ProxyGroupSel string

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
+	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
 )
@@ -102,25 +103,56 @@ func TestGuideSkip(t *testing.T) {
 	}
 }
 
-// TestGuideLeavesErrors: an import that did not connect shows 概览, whose card
-// says why; so does a connection that fails during the guide.
-func TestGuideLeavesErrors(t *testing.T) {
+// TestGuideWaitsForErrors: while the connection fails, at once or during the
+// guide, 概览 shows, whose card says why. The guide does not come back while the
+// core only starts, and goes on once it runs.
+func TestGuideWaitsForErrors(t *testing.T) {
 	for name, form := range guideForms {
-		api := newFirstImport()
-		api.broken = true
-		if _, _, tt := importedPage(t, api, form); tt.HasText("跳过") || !tt.HasText("permission denied") {
-			t.Errorf("%s, at once: %q", name, tt.Texts())
+		for _, atOnce := range []bool{true, false} {
+			api := newFirstImport()
+			api.broken = atOnce
+			p, _, tt := importedPage(t, api, form)
+			if !atOnce {
+				if !tt.HasText("跳过") {
+					t.Fatalf("%s: no guide: %q", name, tt.Texts())
+				}
+				api.broken = true
+				tt.Frame()
+			}
+			if tt.HasText("跳过") || !tt.HasText("permission denied") {
+				t.Errorf("%s, at once %v: %q", name, atOnce, tt.Texts())
+			}
+			st := api.Status()
+			st.Core, st.CoreError = model.CoreStarting, ""
+			if p.guiding(st) {
+				t.Errorf("%s: the guide while the core starts again", name)
+			}
+			api.broken = false
+			tt.Frame()
+			if !tt.HasText("跳过") || p.guide.step != guideConnect {
+				t.Errorf("%s, at once %v: the guide does not go on: %q", name, atOnce, tt.Texts())
+			}
 		}
-		api = newFirstImport()
-		_, _, tt := importedPage(t, api, form)
-		if !tt.HasText("跳过") {
-			t.Fatalf("%s: no guide: %q", name, tt.Texts())
-		}
-		api.broken = true
-		tt.Frame()
-		if tt.HasText("跳过") || !tt.HasText("permission denied") {
-			t.Errorf("%s, later: %q", name, tt.Texts())
-		}
+	}
+}
+
+// TestGuideResumes: a guide left unfinished goes on in the next window, but
+// does not start for who has a subscription and never saw it.
+func TestGuideResumes(t *testing.T) {
+	api := newFirstImport()
+	importedPage(t, api, env.FormDesktop)
+	_, _, _, tt := firstRunPage(api, env.FormDesktop)
+	if tt.Frame(); !tt.HasText("跳过") {
+		t.Fatalf("does not go on: %q", tt.Texts())
+	}
+	tap(t, tt, "跳过")
+	_, _, _, tt = firstRunPage(api, env.FormDesktop)
+	if tt.Frame(); tt.HasText("跳过") {
+		t.Errorf("after 跳过: %q", tt.Texts())
+	}
+	_, _, _, tt = firstRunPage(fake.NewInstant(), env.FormDesktop)
+	if tt.Frame(); tt.HasText("跳过") {
+		t.Errorf("for a user from before: %q", tt.Texts())
 	}
 }
 

@@ -2,6 +2,7 @@ package profile
 
 import (
 	"context"
+	"errors"
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
@@ -138,13 +139,13 @@ func TestFetchTimeout(t *testing.T) {
 	defer srv.Close()
 	client := &http.Client{Timeout: 100 * time.Millisecond}
 	_, err := Fetch(context.Background(), client, srv.URL, "")
-	if err == nil || !strings.HasPrefix(err.Error(), "下载超时") {
+	if !errors.Is(err, ErrTimeout) || !strings.HasPrefix(err.Error(), "下载超时") {
 		t.Fatalf("client timeout: got %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	_, err = Fetch(ctx, srv.Client(), srv.URL, "")
-	if err == nil || !strings.HasPrefix(err.Error(), "下载超时") {
+	if !errors.Is(err, ErrTimeout) || !strings.HasPrefix(err.Error(), "下载超时") {
 		t.Fatalf("context timeout: got %v", err)
 	}
 }

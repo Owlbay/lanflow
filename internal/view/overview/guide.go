@@ -32,6 +32,7 @@ const guideSteps = int(guideNode)
 type guide struct {
 	step  guideStep // guideOff: 概览 shows
 	asked bool      // opened from 设置, not by the first import
+	held  bool      // the connection failed: 概览 shows until it works
 	done  bool      // gone through or skipped since the window opened
 }
 
@@ -39,12 +40,20 @@ type guide struct {
 func (p *Page) beginGuide() {
 	if !p.guide.done && !p.e.API.UIState().GuideDone {
 		p.guide = guide{step: guideConnect}
+		p.e.SaveUIState("guide", func(u *model.UIState) { u.GuideStarted = true })
+	}
+}
+
+// resumeGuide goes on with a guide that the last window left unfinished.
+func (p *Page) resumeGuide() {
+	if u := p.e.API.UIState(); u.GuideStarted && !u.GuideDone {
+		p.guide = guide{step: guideConnect}
 	}
 }
 
 // openGuide shows the guide from its start.
 func (p *Page) openGuide() {
-	p.guide.step, p.guide.asked = guideImport, true
+	p.guide.step, p.guide.asked, p.guide.held = guideImport, true, false
 	if p.e.Redraw != nil {
 		p.e.Redraw() // a phone's top bar was drawn before
 	}
@@ -56,15 +65,22 @@ func (p *Page) endGuide() {
 	p.e.SaveUIState("guide", func(u *model.UIState) { u.GuideDone = true })
 }
 
-// guiding reports whether a step of the guide shows in place of 概览. After an
-// import that did not connect, the connection card has the reason and what to
-// do about it.
+// guiding reports whether a step of the guide shows in place of 概览. While
+// the connection does not work, the connection card has the reason and what to
+// do about it; the guide goes on from the same step once the core runs, not
+// while it only tries to.
 func (p *Page) guiding(st model.Status) bool {
 	g := &p.guide
-	if g.step != guideOff && !g.asked && env.ConnStateOf(st, p.e.Mobile) == env.ConnError {
-		g.step = guideOff
+	if g.step == guideOff {
+		return false
 	}
-	return g.step != guideOff
+	switch env.ConnStateOf(st, p.e.Mobile) {
+	case env.ConnError:
+		g.held = !g.asked
+	case env.ConnOn, env.ConnIdle:
+		g.held = false
+	}
+	return !g.held
 }
 
 // takenOver reports whether a screen of its own, the first-run one or a step
@@ -93,9 +109,16 @@ func (p *Page) guideView(c *ui.Context, st model.Status) {
 		state = func() { p.guideState(c, st) }
 	case guideNode:
 		title, text = i18n.T("选择节点"), i18n.T("在「代理」里点一下就换，延迟越低越快")
+		down := p.checkNode(st) == nodeDown
+		if down {
+			text = i18n.T("当前节点没有响应，请换一个")
+		}
 		next = env.Btn{Kind: env.Primary, Label: i18n.T("选择节点"), OnClick: func() {
 			p.endGuide()
 			p.e.Navigate(env.Proxies, p.mainGroup(st))
+			if down { // the latencies tell which ones work
+				p.testGroup(p.mainGroup(st))
+			}
 		}}
 		leave.Label = i18n.T("完成")
 	}
@@ -133,9 +156,14 @@ func (p *Page) connectButton(st model.Status, next env.Btn) env.Btn {
 // guideState is how the connection is, as the connection card says it.
 func (p *Page) guideState(c *ui.Context, st model.Status) {
 	state, _ := p.conn(st)
+	health := p.checkNode(st)
+	label, kind := connText(state, health)
+	if health == nodeTesting {
+		label = i18n.T("已连接，正在检查节点…")
+	}
 	ui.Row(c).Gap(8).Margin(12, 0, 0, 0).AlignItems(ui.Center).Role(ui.RoleStatus).Children(func() {
-		env.StatusDot(c, env.ToneOf(c, state.Kind()).Dot, state == env.ConnStarting)
-		env.Text(c, env.TextBody, state.Label()).TextColor(env.Tokens(c).Nav).Shrink(1)
+		env.StatusDot(c, env.ToneOf(c, kind).Dot, state == env.ConnStarting)
+		env.Text(c, env.TextBody, label).TextColor(env.Tokens(c).Nav).Shrink(1)
 	})
 }
 

@@ -92,13 +92,18 @@ func TestFromName(t *testing.T) {
 		{"CAN 01", "CA/加拿大"},  // CAN is Canada, not Guangzhou
 		{"IND Mumbai", "IN/孟买"},
 		// Tricky tokens: not matches
-		{"IPLC-01", ""},         // IPLC is not PL
-		{"IEPL专线 01", ""},       // IEPL is not PL; 专线 ignored
-		{"BGP 专线", ""},          // BGP is not GP or BG
-		{"Relay-7 专线", ""},      // no place
-		{"100GB 剩余流量", ""},      // GB after digits is gigabytes
-		{"剩余 500 GB", ""},       // with a space too
-		{"NO.1 节点", ""},         // "NO.1" is a number, not Norway
+		{"IPLC-01", ""},    // IPLC is not PL
+		{"IEPL专线 01", ""},  // IEPL is not PL; 专线 ignored
+		{"BGP 专线", ""},     // BGP is not GP or BG
+		{"Relay-7 专线", ""}, // no place
+		{"100GB 剩余流量", ""}, // GB after digits is gigabytes
+		{"剩余 500 GB", ""},  // with a space too
+		{"NO.1 节点", ""},    // "NO.1" is a number, not Norway
+		{"AT&T 家宽 01", ""}, // the carrier, not Austria
+		{"AT & T", ""},
+		{"美国 AT&T 01", "US/美国"},
+		{"AT＆T 洛杉矶", "US/洛杉矶"},
+		{"AT-01", "AT/奥地利"},
 		{"in 01", ""},           // lowercase "in" is a word, not India
 		{"it-node", ""},         // lowercase "it" is a word, not Italy
 		{"my node", ""},         // "my" is not Malaysia
