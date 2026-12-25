@@ -76,13 +76,15 @@ func TestSegmentEnlarged(t *testing.T) {
 
 // TestSegmentScrolledTaps: of three enlarged segments that scroll sideways,
 // each shows enough of itself for a finger, or nothing, whichever is chosen and
-// however wide the window is and its font.
+// however wide the window is and its font. The chosen one is inside the control
+// with its slider's margins, where it has the room.
 func TestSegmentScrolledTaps(t *testing.T) {
 	pref := ui.Preferences{TextScale: 2, ReduceMotion: true} // the slider is there at once
 	for _, items := range [][]string{
 		{"ルール", "グローバル", "直接接続"},
 		{"Rules", "Everything", "Directly"},
 		{"Everything", "Rules", "Directly"},
+		{"Subscriptionwide", "Rules"},
 	} {
 		sel, scrolled := 0, false
 		tt := frame(env.FormPhone, false, pref, func(c *ui.Context) {
@@ -111,6 +113,8 @@ func TestSegmentScrolledTaps(t *testing.T) {
 					scrolled = scrolled || b.W == 0
 					if need := textWidth(env.FormPhone, pref, item); i == sel && b.W < need {
 						t.Errorf("%d wide: the chosen %s is %v wide, its text %v", w, item, b.W, need)
+					} else if left, right := float32(20+3), float32(w-20-3); i == sel && need+28 <= right-left && (b.X < left-0.1 || b.X+b.W > right+0.1) {
+						t.Errorf("%d wide: the chosen %s is at %+v, not in %v to %v", w, item, b, left, right)
 					}
 				}
 			}
