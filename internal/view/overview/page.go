@@ -35,6 +35,7 @@ type Page struct {
 	restarting    bool   // 重启内核 running
 
 	welcome welcome                    // welcome.go
+	guide   guide                      // guide.go
 	link    connecting                 // hero.go
 	turning map[string]env.SwitchState // the slow switches on their way, by switchTile.key; UI thread only
 
@@ -72,8 +73,15 @@ func (p *Page) View(c *ui.Context) {
 	st := p.e.API.Status()
 	p.markSeen(c)
 	back := p.e.Arg(env.Overview)
-	if p.welcoming(st) {
+	if back == env.OpenGuide {
+		p.openGuide()
+	}
+	switch {
+	case p.welcoming(st):
 		p.welcomeView(c, st, back)
+		return
+	case p.guiding(st):
+		p.guideView(c, st)
 		return
 	}
 	phone := env.PhoneUI && p.e.Phone

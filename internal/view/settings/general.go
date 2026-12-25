@@ -203,7 +203,7 @@ func (p *Page) portRow(c *ui.Context, s model.Settings) {
 	})
 }
 
-// lookRows are 外观 and 语言 and, on a phone or a tablet, 触感反馈.
+// lookRows are 外观 and 语言, on a phone or a tablet 触感反馈, and 新手引导.
 func (p *Page) lookRows(c *ui.Context, s model.Settings) {
 	appOpts := []string{i18n.T("跟随系统"), i18n.T("浅色"), i18n.T("深色")}
 	appVals := []string{"system", "light", "dark"}
@@ -232,6 +232,9 @@ func (p *Page) lookRows(c *ui.Context, s model.Settings) {
 			p.setHaptics(on)
 		}
 	}
+	p.e.Kit.Row(c, i18n.T("新手引导"), "", func() {
+		env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("重新查看"), OnClick: func() { p.e.Navigate(env.Overview, env.OpenGuide) }})
+	})
 }
 
 // setHaptics turns 触感反馈 on or off, now and for the next start.

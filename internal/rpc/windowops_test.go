@@ -14,10 +14,10 @@ import (
 
 type testWindowHost struct{}
 
-func (testWindowHost) Split() bool                  { return true }
-func (testWindowHost) ShowWindow(string)            {}
-func (testWindowHost) SetBackground(bool)           {}
-func (testWindowHost) Quit()                        {}
+func (testWindowHost) Split() bool                      { return true }
+func (testWindowHost) ShowWindow(string)                {}
+func (testWindowHost) SetBackground(bool)               {}
+func (testWindowHost) Quit()                            {}
 func (testWindowHost) SetShortcut(string, string) error { return nil }
 
 func TestSendUIResult(t *testing.T) {

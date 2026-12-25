@@ -163,12 +163,12 @@ func TestSealedDecodeErrors(t *testing.T) {
 		mut  func(*Doc)
 		want string
 	}{
-		"no header":          {func(d *Doc) { d.Subscriptions[0].URL = v }, "subscriptions[0].url"},
-		"node no header":     {func(d *Doc) { d.ManualNodes[0].Password = nv }, "manualNodes[0].password"},
-		"node bad base64":    {func(d *Doc) { d.Encryption = &enc; d.ManualNodes[0].Password = "enc:v1:!!" }, "manualNodes[0].password"},
-		"bad base64":         {func(d *Doc) { d.Encryption = &enc; d.Subscriptions[0].URL = "enc:v1:!!" }, "subscriptions[0].url"},
-		"bad params":         {func(d *Doc) { e := enc; e.MemoryKiB = 1; d.Encryption = &e }, "encryption"},
-		"webdav":             {func(d *Doc) { d.WebDAVPassword = "hunter2" }, "webdavPassword"},
+		"no header":       {func(d *Doc) { d.Subscriptions[0].URL = v }, "subscriptions[0].url"},
+		"node no header":  {func(d *Doc) { d.ManualNodes[0].Password = nv }, "manualNodes[0].password"},
+		"node bad base64": {func(d *Doc) { d.Encryption = &enc; d.ManualNodes[0].Password = "enc:v1:!!" }, "manualNodes[0].password"},
+		"bad base64":      {func(d *Doc) { d.Encryption = &enc; d.Subscriptions[0].URL = "enc:v1:!!" }, "subscriptions[0].url"},
+		"bad params":      {func(d *Doc) { e := enc; e.MemoryKiB = 1; d.Encryption = &e }, "encryption"},
+		"webdav":          {func(d *Doc) { d.WebDAVPassword = "hunter2" }, "webdavPassword"},
 	} {
 		d := sampleDoc()
 		tc.mut(&d)

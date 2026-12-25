@@ -11,4 +11,6 @@ func IsElevated() bool { return false }
 func ProcessElevated(int) (bool, error) { return false, nil }
 
 // RunElevated is only supported on Windows.
-func RunElevated(string, ...string) error { return errors.New("elevation unsupported on this platform") }
+func RunElevated(string, ...string) error {
+	return errors.New("elevation unsupported on this platform")
+}

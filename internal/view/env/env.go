@@ -66,6 +66,9 @@ const (
 	ImportNoLink = "import-no-link"
 )
 
+// OpenGuide is the Overview arg that shows the guide for new users again.
+const OpenGuide = "guide"
+
 // ImportURLArg builds the Subs arg for ParseImportURL.
 func ImportURLArg(url, name string) string {
 	if name != "" {

@@ -311,6 +311,8 @@ type UIState struct {
 	Sizes map[string]float32
 	// HapticsOff turns the haptic feedback of phones and tablets off.
 	HapticsOff bool
+	// GuideDone: the user went through the guide for new users, or skipped it.
+	GuideDone bool
 	// ProxyGroupSel is the group whose nodes the 代理 page shows, by name;
 	// "" or an unknown name = the first one.
 	ProxyGroupSel string

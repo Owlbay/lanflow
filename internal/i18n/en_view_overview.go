@@ -86,6 +86,18 @@ func init() {
 			"输入链接…":        "Enter Link…",
 			"选择文件…":        "Choose File…",
 			"剪贴板里没有订阅链接":   "No subscription link on the clipboard",
+
+			// internal/view/overview/guide.go
+			"下一步":   "Next",
+			"跳过|引导": "Skip",
+			"打开后，浏览器等应用才会走代理":    "Browsers and other apps use the proxy only while it is on",
+			"系统询问时点「允许」":         "Tap Allow when the system asks",
+			"系统询问时点「确定」":         "Tap OK when the system asks",
+			"选择节点":               "Choose a Node",
+			"在「代理」里点一下就换，延迟越低越快": "Tap one in Proxies to switch; lower latency is faster",
+			"第 %d 步，共 %d 步":      "Step %d of %d",
+			"确定":                 "OK",
+			"不允许":                "Don’t Allow",
 		}
 	})
 }

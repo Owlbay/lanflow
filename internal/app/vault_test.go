@@ -30,9 +30,9 @@ func testAppVault(t *testing.T) *profile.Vault {
 
 type unsupportedSecrets struct{}
 
-func (unsupportedSecrets) Get(string) ([]byte, error)   { return nil, errors.ErrUnsupported }
-func (unsupportedSecrets) Set(string, []byte) error     { return errors.ErrUnsupported }
-func (unsupportedSecrets) Delete(string) error          { return errors.ErrUnsupported }
+func (unsupportedSecrets) Get(string) ([]byte, error) { return nil, errors.ErrUnsupported }
+func (unsupportedSecrets) Set(string, []byte) error   { return errors.ErrUnsupported }
+func (unsupportedSecrets) Delete(string) error        { return errors.ErrUnsupported }
 
 func TestVaultSettingsAuthRoundtripAndMigration(t *testing.T) {
 	dir := t.TempDir()

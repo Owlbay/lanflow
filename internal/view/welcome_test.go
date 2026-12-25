@@ -49,6 +49,8 @@ func TestWelcomeInShell(t *testing.T) {
 			}
 			click(t, tt, "导入")
 			settlePhone(tt)
+			click(t, tt, "跳过") // the guide goes on from the import
+			settlePhone(tt)
 			if s.Page() != env.Overview || !tt.HasText("出口地图") || len(api.Subscriptions()) != 1 {
 				t.Fatalf("after the dialog: on %s, %q", s.Page(), tt.Texts())
 			}
@@ -262,6 +264,8 @@ func TestWelcomeDialogImporting(t *testing.T) {
 			start("https://example.com/sub")
 			download()
 			settlePhone(tt)
+			click(t, tt, "跳过")
+			settlePhone(tt)
 			if s.Page() != env.Overview || importOpen(tt) || !tt.HasText("出口地图") || len(api.Subscriptions()) != 1 {
 				t.Errorf("after the import: on %s, %q", s.Page(), tt.Texts())
 			}
@@ -327,7 +331,9 @@ func TestPhoneWelcomeTitle(t *testing.T) {
 		settlePhone(tt)
 		tt.SetClipboard("https://example.com/sub")
 		click(t, tt, "从剪贴板导入")
-		check("imported", env.Overview, true)
+		check("the guide", env.Overview, false)
+		click(t, tt, "跳过")
+		check("after the guide", env.Overview, true)
 	})
 }
 

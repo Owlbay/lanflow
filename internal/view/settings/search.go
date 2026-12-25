@@ -99,6 +99,7 @@ var searchSections = []searchSection{
 		{label: "外观", keywords: "dark light theme"},
 		{label: "语言", keywords: "language english"},
 		{label: "触感反馈", keywords: "haptic vibration", on: mobileOnly},
+		{label: "新手引导", keywords: "guide tutorial welcome help"},
 	}, everywhere},
 	{tabGeneral, "", []searchRow{
 		{label: "抓包（HTTPS 解密）", keywords: "capture mitm https"},
