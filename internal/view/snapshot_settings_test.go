@@ -23,6 +23,11 @@ var settingsSnapshots = []snapshot{
 	{name: "settings-advanced", page: env.Settings, arg: "advanced"},
 	{name: "settings-sync", page: env.Settings, arg: "sync"},
 	{name: "settings-agent", page: env.Settings, desktop: true, arg: "agent"},
+	{name: "settings-about", page: env.Settings, arg: "about"},
+	{name: "settings-about-update", page: env.Settings, desktop: true, arg: "about", prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		withUpdate(s, &fakeAppUpdate{version: "9.9.9"}, nil).CheckAppUpdate(true, nil)
+		tt.Frame()
+	}},
 	{name: "settings-search", page: env.Settings, prep: searchSettings("dns")},
 	{name: "settings-search-none", page: env.Settings, prep: searchSettings("zzz")},
 	{name: "dialog-override-editor", page: env.Settings, arg: "override:global"},
