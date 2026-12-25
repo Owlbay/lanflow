@@ -1,6 +1,9 @@
 package settings
 
-import "lanflow/internal/model"
+import (
+	"lanflow/internal/model"
+	"lanflow/internal/view/env"
+)
 
 // feat2UI is the page state of the second feature batch: the shortcut
 // rows (hotkey.go), the Wi-Fi rules (wifi.go), the download mirror
@@ -27,8 +30,12 @@ type feat2UI struct {
 	davListOpen             bool
 	davURL, davUser, davDir field
 	davPass                 string
-	davPassSession          int // bumps the password field's key after a save
-	davErr                  string
+	davPassSession          int           // bumps the password field's key after a save
+	davErr                  string        // why the last job on the list of backups failed
+	davTested               env.RowResult // what came of 测试连接, of davTestedOf
+	davTestedOf             davConfig
+	davEdits                int // of what 测试连接 tests, saved or not
+	davFields               savingFields
 	davBusy                 string // "test", "backup", "list", "restore", "delete" while a job runs
 	davListed               bool
 	davBackups              []model.WebDAVBackup

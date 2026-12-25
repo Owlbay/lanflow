@@ -32,9 +32,16 @@ func TestSyncChoiceDialog(t *testing.T) {
 	if f.Settings().Sync.Mode != model.SyncOff {
 		t.Fatal("sync turned on before the choice")
 	}
-	if err := tt.Click("使用文件中的配置"); err != nil {
-		t.Fatal(err)
+	// 继续 waits for a choice, and choosing alone does nothing.
+	if b, ok := tt.AccessByRole(ui.RoleButton, "继续"); !ok || !b.Disabled {
+		t.Fatalf("继续 before a choice: %+v (%v)", b, ok)
 	}
+	clickRole(t, tt, ui.RoleRadio, "使用文件中的配置")
+	tt.Frame()
+	if n := len(f.Sync().Choices); n != 1 || f.Settings().Sync.Mode != model.SyncOff {
+		t.Fatalf("applied before 继续: %d choices", n)
+	}
+	clickRole(t, tt, ui.RoleButton, "继续")
 	tt.Frame()
 	ch := f.Sync().Choices
 	if len(ch) != 2 || ch[1] != model.SyncUseFile || f.Settings().Sync.Dir != "/Users/demo/OneDrive/Lanflow" {

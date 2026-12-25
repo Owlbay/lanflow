@@ -36,6 +36,8 @@ type syncChoice struct {
 	mode, dir string
 	manual    bool // true: triggered by SyncConfigNow(SyncDirBoth)
 	open      bool
+	keep      string    // which side wins, as chosen so far: model.SyncUseFile, SyncUseLocal, or "" for none
+	diff      *syncDiff // 预览差异 in the dialog, its next layer
 }
 
 // syncDiff holds the dry-run diff preview for a conflict copy or sync file.
@@ -146,27 +148,44 @@ func wrapRow(c *ui.Context, label, desc string, control func()) {
 	})
 }
 
-// syncBanner is sectionBanner with buttons that go under the message where
-// they would squeeze it, as wrapRow's do.
-func (p *Page) syncBanner(c *ui.Context, kind, msg string, actions func()) {
-	if actions == nil {
-		p.sectionBanner(c, true, kind, msg, nil)
-		return
+// bannerAct is something a banner of 配置同步 has the user do.
+type bannerAct struct {
+	label    string
+	disabled bool
+	do       func()
+}
+
+// syncBanner is one of syncBanners: the message with acts, the main one last,
+// as its buttons, two at most, and what else can be done (more) under it: as
+// buttons, on a phone as rows.
+func (p *Page) syncBanner(c *ui.Context, key, kind, msg string, acts []bannerAct, more ...bannerAct) {
+	var buttons func()
+	if len(acts) > 0 {
+		buttons = func() {
+			for _, a := range acts {
+				env.NoteButton(c.Key(a.label), env.Btn{Kind: env.Secondary, Label: a.label, Disabled: a.disabled, OnClick: a.do})
+			}
+		}
 	}
-	tone, icon := env.ToneOf(c, "accent"), "info"
-	switch kind {
-	case "warn":
-		tone, icon = env.ToneOf(c, "orange"), "warn"
-	case "error":
-		tone, icon = env.ToneOf(c, "red"), "warn"
-	}
-	z := env.Sizes(c)
-	ui.Box(c).Padding(10, 12).Children(func() {
-		ui.Row(c).Gap(10).GapY(8).Wrap().Padding(8, 14).MinHeight(z.Control).Radius(z.MenuRadius).Background(tone.Soft).
-			AlignItems(ui.Center).AlignContent(ui.Center).Role(ui.RoleStatus).Children(func() {
-			ui.Box(c).TextColor(tone.Text).Shrink(0).Children(func() { p.e.Kit.Icon(c, icon, z.Icon) })
-			env.Text(c, env.TextBody, msg).Grow(1).Shrink(1).Basis(wrapRowLabel).MinWidth(0)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Shrink(0).MaxWidthPercent(100).Children(actions)
+	ui.Column(c.Key("banner:" + key)).FillWidth().Children(func() {
+		ui.Box(c).Padding(10, 12).Children(func() { env.Banner(c, kind, msg, buttons) })
+		if len(more) == 0 {
+			return
+		}
+		if env.PhoneUI && p.e.Phone {
+			for _, a := range more {
+				ui.Box(c.Key("more:"+a.label)).FillWidth().BorderWidth(1, 0, 0, 0).BorderColor(env.CardHair(c)).Children(func() {
+					if actionRow(c, a.label, false, a.disabled).Clicked() {
+						a.do()
+					}
+				})
+			}
+			return
+		}
+		ui.Row(c).Gap(8).Wrap().Justify(ui.End).Padding(0, 16, 12, 16).Children(func() {
+			for _, a := range more {
+				cardButton(c, a.label, a.disabled, a.do)
+			}
 		})
 	})
 }
@@ -232,7 +251,7 @@ func (p *Page) configSyncSection(c *ui.Context, _ *ui.Theme) {
 		p.syncBanners(c, st, busy)
 		p.dataBundleRows(c, st, busy)
 	})
-	p.syncChoiceDialog(c, st)
+	p.syncChoiceDialog(c)
 }
 
 // phoneConfigSync is 配置同步 on a phone: where the file lives as a
@@ -300,6 +319,7 @@ func (p *Page) phoneConfigSync(c *ui.Context) {
 }
 
 // phoneSyncChoice pushes the 合并 choice as a page when a job asks for it.
+// Leaving it changes nothing.
 func (p *Page) phoneSyncChoice() {
 	p.mu.Lock()
 	ch := p.sync.choice
@@ -311,41 +331,13 @@ func (p *Page) phoneSyncChoice() {
 		return
 	}
 	p.pushPage(i18n.T("同步文件夹中已有配置"), func(c *ui.Context) {
-		for _, note := range choiceNotes() {
-			phoneFoot(c, note)
-		}
-		phoneSpacer(c)
-		phoneGroup(c, func() {
-			if actionRow(c, i18n.T("使用文件中的配置"), false, false).Clicked() {
-				ch.open, p.sub = false, nil
-				if ch.manual {
-					p.syncNow(model.SyncDirPull)
-				} else {
-					p.setSync(ch.mode, ch.dir, model.SyncUseFile)
-				}
-			}
-			if actionRow(c, i18n.T("用本机配置覆盖文件"), false, false).Clicked() {
-				ch.open, p.sub = false, nil
-				if ch.manual {
-					p.syncNow(model.SyncDirPush)
-				} else {
-					p.setSync(ch.mode, ch.dir, model.SyncUseLocal)
-				}
-			}
-		})
+		p.syncChoiceRows(c, ch, func(path string) { p.phoneSyncDiff("lanflow.yaml", path) }) // and back here
+		wideButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("继续|授权"), Disabled: ch.keep == "", OnClick: func() {
+			p.sub = nil
+			p.applySyncChoice(ch)
+		}})
 	})
 	p.sub.back = func() { ch.open = false }
-}
-
-// phoneBanner is one of syncBanners on a phone: the message, its actions
-// as rows under it (actions nil: none).
-func (p *Page) phoneBanner(c *ui.Context, key, kind, msg string, actions func()) {
-	ui.Column(c.Key("banner:"+key)).FillWidth().Dividers(1, env.Tokens(c).Hair).Children(func() {
-		ui.Box(c).Padding(8, 10).Children(func() { p.e.Kit.Banner(c, kind, msg, nil) })
-		if actions != nil {
-			actions()
-		}
-	})
 }
 
 // syncStateText is the 同步文件 row's description.
@@ -372,15 +364,6 @@ func syncStateText(st model.ConfigSyncStatus, mac bool) string {
 // copies, missing links.
 func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) {
 	e := p.e
-	// banner is a banner and its actions: buttons in it on the desktop,
-	// rows under it on a phone (phone nil: none there).
-	banner := func(key, kind, msg string, desk, phone func()) {
-		if env.PhoneUI && e.Phone {
-			p.phoneBanner(c, key, kind, msg, phone)
-			return
-		}
-		p.syncBanner(c, kind, msg, desk)
-	}
 	// secrets picks the wording of where secrets live: the keychain on
 	// macOS, the credential manager elsewhere, the device's secure
 	// storage on iOS and Android.
@@ -398,11 +381,11 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 		if st.ErrorLine > 0 && !strings.Contains(st.Error, i18n.Tf("第 %d 行", st.ErrorLine)) {
 			msg = i18n.Tf("同步文件第 %d 行的修改没有加载，配置保持不变：%s", st.ErrorLine, st.Error)
 		}
-		var show func()
+		var show []bannerAct
 		if !e.Mobile { // no file manager to show it in
-			show = func() { cardButton(c, revealLabel(e), false, func() { env.RevealInFolder(st.Path) }) }
+			show = []bannerAct{{label: revealLabel(e), do: func() { env.RevealInFolder(st.Path) }}}
 		}
-		banner("error", "error", msg, show, nil)
+		p.syncBanner(c, "error", "error", msg, show)
 	}
 	if pd := st.Pending; pd != nil {
 		msg := pd.Detail
@@ -431,28 +414,15 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 				p.syncNow(model.SyncDirPush)
 			})
 		}
-		unlock := func() { p.openPassDialog(passUnlock) }
-		banner("pending", "warn", msg, func() {
-			cardButton(c, i18n.T("查看差异"), busy, diff)
-			if locked {
-				cardButton(c, i18n.T("输入同步口令…"), busy, unlock)
-			}
-			cardButton(c, i18n.T("用本机配置覆盖文件"), busy, overwrite)
-			cardButton(c, i18n.T("加载"), busy, load)
-		}, func() {
-			if actionRow(c, i18n.T("查看差异"), false, busy).Clicked() {
-				diff()
-			}
-			if locked && actionRow(c, i18n.T("输入同步口令…"), false, busy).Clicked() {
-				unlock()
-			}
-			if actionRow(c, i18n.T("加载"), false, busy).Clicked() {
-				load()
-			}
-			if actionRow(c, i18n.T("用本机配置覆盖文件"), false, busy).Clicked() {
-				overwrite()
-			}
-		})
+		see := bannerAct{i18n.T("查看差异"), busy, diff}
+		take := bannerAct{i18n.T("加载"), busy, load}
+		cover := bannerAct{i18n.T("用本机配置覆盖文件"), busy, overwrite}
+		if locked { // entered, the passphrase tells whether the file can be trusted
+			unlock := bannerAct{i18n.T("输入同步口令…"), busy, func() { p.openPassDialog(passUnlock) }}
+			p.syncBanner(c, "pending", "warn", msg, []bannerAct{see, unlock}, take, cover)
+		} else {
+			p.syncBanner(c, "pending", "warn", msg, []bannerAct{see, take}, cover)
+		}
 	}
 	for _, name := range st.Conflicts {
 		name := name
@@ -466,54 +436,34 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 				p.syncJob(func() error { return e.API.ResolveConfigConflict(name, true) }, i18n.T("已改用冲突副本"))
 			})
 		}
-		banner("conflict:"+name, "warn", i18n.Tf("冲突副本「%s」：两台设备同时修改了配置。未保留的会移到备份文件夹。", name), func() {
-			conflictPath := filepath.Join(filepath.Dir(st.Path), name)
-			cardButton(c, i18n.T("预览差异"), busy, func() { p.openSyncDiff(name, conflictPath) })
-			cardButton(c, i18n.T("保留当前文件"), busy, keep)
-			cardButton(c, i18n.T("保留此副本"), busy, use)
-		}, func() {
-			if actionRow(c, i18n.T("保留当前文件"), false, busy).Clicked() {
-				keep()
-			}
-			if actionRow(c, i18n.T("保留此副本"), false, busy).Clicked() {
-				use()
-			}
-		})
+		var see []bannerAct
+		if !(env.PhoneUI && e.Phone) {
+			path := filepath.Join(filepath.Dir(st.Path), name)
+			see = []bannerAct{{i18n.T("预览差异"), busy, func() { p.openSyncDiff(name, path) }}}
+		}
+		p.syncBanner(c, "conflict:"+name, "warn", i18n.Tf("冲突副本「%s」：两台设备同时修改了配置。未保留的会移到备份文件夹。", name),
+			[]bannerAct{{i18n.T("保留当前文件"), busy, keep}, {i18n.T("保留此副本"), busy, use}}, see...)
 	}
 	if n := len(st.MissingSecrets); n > 0 {
 		names := strings.Join(st.MissingSecrets, i18n.T("、"))
 		msg := secrets(i18n.Tf("%d 个订阅的链接不在本机钥匙串中（%s），请在「订阅」页编辑并重新输入链接。", n, names),
 			i18n.Tf("%d 个订阅的链接不在本机凭据管理器中（%s），请在「订阅」页编辑并重新输入链接。", n, names),
 			i18n.Tf("%d 个订阅的链接不在本机的安全存储中（%s），请在「订阅」页编辑并重新输入链接。", n, names))
-		goSubs := func() { e.Navigate(env.Subs, "") }
-		banner("subs", "info", msg, func() {
-			cardButton(c, i18n.T("前往订阅"), false, goSubs)
-		}, func() {
-			if actionRow(c, i18n.T("前往订阅"), false, false).Clicked() {
-				goSubs()
-			}
-		})
+		p.syncBanner(c, "subs", "info", msg, []bannerAct{{label: i18n.T("前往订阅"), do: func() { e.Navigate(env.Subs, "") }}})
 	}
 	if n := len(st.MissingNodeSecrets); n > 0 && !st.Locked {
 		names := strings.Join(st.MissingNodeSecrets, i18n.T("、"))
 		msg := secrets(i18n.Tf("%d 个手动节点的凭据不在本机钥匙串中（%s），请在「代理」页编辑并重新填写凭据。", n, names),
 			i18n.Tf("%d 个手动节点的凭据不在本机凭据管理器中（%s），请在「代理」页编辑并重新填写凭据。", n, names),
 			i18n.Tf("%d 个手动节点的凭据不在本机的安全存储中（%s），请在「代理」页编辑并重新填写凭据。", n, names))
-		goProxies := func() { e.Navigate(env.Proxies, "") }
-		banner("nodes", "info", msg, func() {
-			cardButton(c, i18n.T("前往代理"), false, goProxies)
-		}, func() {
-			if actionRow(c, i18n.T("前往代理"), false, false).Clicked() {
-				goProxies()
-			}
-		})
+		p.syncBanner(c, "nodes", "info", msg, []bannerAct{{label: i18n.T("前往代理"), do: func() { e.Navigate(env.Proxies, "") }}})
 	}
 	// Locked: the 同步口令 row under 用口令加密链接 asks for it (syncLockedRow).
 	if st.WebDAVPasswordMissing && !st.Locked {
 		msg := secrets(i18n.T("同步文件中设置了 WebDAV 密码，但本机钥匙串里没有；需要备份到 WebDAV 时请重新输入密码。"),
 			i18n.T("同步文件中设置了 WebDAV 密码，但本机凭据管理器里没有；需要备份到 WebDAV 时请重新输入密码。"),
 			i18n.T("同步文件中设置了 WebDAV 密码，但本机的安全存储里没有；需要备份到 WebDAV 时请重新输入密码。"))
-		banner("webdav", "info", msg, nil, nil)
+		p.syncBanner(c, "webdav", "info", msg, nil)
 	}
 }
 
@@ -643,77 +593,84 @@ func (p *Page) pickSyncFolder() {
 	p.setSync(model.SyncFolder, filepath.Clean(paths[0]), "")
 }
 
-// choiceNotes say what each side of the 合并 choice does.
-func choiceNotes() []string {
-	return []string{
-		i18n.T("lanflow.yaml 与本机配置不同，请选择保留哪一份："),
-		i18n.T("· 使用文件中的配置：替换本机的设置、覆写、自定义规则和订阅，TUN、内核路径等本机项不变。"),
-		i18n.T("· 用本机配置覆盖文件：原文件备份到数据目录的 sync-backups 文件夹。"),
+// syncChoiceRows are what the 合并 choice shows: 预览差异, where the file is
+// known, and the two sides, neither chosen for the user.
+func (p *Page) syncChoiceRows(c *ui.Context, ch *syncChoice, preview func(path string)) {
+	if env.PhoneUI && p.e.Phone {
+		phoneFoot(c, i18n.T("lanflow.yaml 与本机配置不同，选择保留哪一份。"))
+	} else {
+		dialogNote(c, i18n.T("lanflow.yaml 与本机配置不同，选择保留哪一份。"))
+	}
+	dir := ch.dir
+	if ch.mode == model.SyncICloud {
+		dir = p.e.API.ConfigSyncStatus().ICloudDir
+	}
+	if dir != "" {
+		env.RowGroup(c.Key("preview"), func() {
+			env.RowAction(c, env.Btn{Label: i18n.T("预览差异"), OnClick: func() { preview(filepath.Join(dir, "lanflow.yaml")) }})
+		})
+	}
+	radioRows(c.Key("keep"), i18n.T("同步文件夹中已有配置"), &ch.keep, []radioOption{
+		{model.SyncUseFile, i18n.T("使用文件中的配置"), i18n.T("替换本机的设置、覆写、自定义规则和订阅。内核路径和 TUN 开关不变。")},
+		{model.SyncUseLocal, i18n.T("用本机配置覆盖文件"), i18n.T("原文件备份到数据目录的 sync-backups 文件夹。")},
+	})
+}
+
+// applySyncChoice goes on with the side chosen; without one nothing happens.
+func (p *Page) applySyncChoice(ch *syncChoice) {
+	if ch.keep == "" {
+		return
+	}
+	ch.open = false
+	switch {
+	case !ch.manual:
+		p.setSync(ch.mode, ch.dir, ch.keep)
+	case ch.keep == model.SyncUseFile:
+		p.syncNow(model.SyncDirPull)
+	default:
+		p.syncNow(model.SyncDirPush)
 	}
 }
 
 // syncChoiceDialog asks which configuration wins when sync is turned on
 // beside a different lanflow.yaml, or when both sides changed in manual sync.
-func (p *Page) syncChoiceDialog(c *ui.Context, st model.ConfigSyncStatus) {
+// 预览差异 is its next layer.
+func (p *Page) syncChoiceDialog(c *ui.Context) {
 	p.mu.Lock()
 	ch := p.sync.choice
+	if ch != nil && !ch.open {
+		p.sync.choice, ch = nil, nil
+	}
 	p.mu.Unlock()
 	if ch == nil {
 		return
 	}
-	if !ch.open {
-		p.mu.Lock()
-		p.sync.choice = nil
-		p.mu.Unlock()
-		return
+	o := env.DialogOptions{Title: i18n.T("同步文件夹中已有配置"),
+		OK: &env.Btn{Label: i18n.T("继续|授权"), Disabled: ch.keep == "", OnClick: func() { p.applySyncChoice(ch) }}}
+	body := func() {
+		p.syncChoiceRows(c, ch, func(path string) { ch.diff = p.newSyncDiff("lanflow.yaml", path) })
 	}
-	choiceDir := ch.dir
-	if ch.mode == model.SyncICloud {
-		choiceDir = st.ICloudDir
+	if d := ch.diff; d != nil {
+		o, body = p.syncDiffLayer(c, d)
+		o.Layer, o.Back = 1, func() { ch.diff = nil }
 	}
-	env.Dialog(c.Key("sync-choice"), &ch.open, env.DialogOptions{Title: i18n.T("同步文件夹中已有配置"), Width: 520},
-		func() {
-			for _, note := range choiceNotes() {
-				env.Text(c, env.TextBody, note)
-			}
-		},
-		func() {
-			// Four buttons are wider than the dialog in some languages.
-			ui.Row(c).Gap(8).Grow(1).Shrink(1).MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Children(func() {
-				if choiceDir != "" {
-					cardButton(c, i18n.T("预览差异"), false, func() {
-						p.openSyncDiff("lanflow.yaml", filepath.Join(choiceDir, "lanflow.yaml"))
-					})
-				}
-				ui.Spacer(c)
-				cardButton(c, i18n.T("取消"), false, func() { ch.open = false })
-				cardButton(c, i18n.T("用本机配置覆盖文件"), false, func() {
-					ch.open = false
-					if ch.manual {
-						p.syncNow(model.SyncDirPush)
-					} else {
-						p.setSync(ch.mode, ch.dir, model.SyncUseLocal)
-					}
-				})
-				env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("使用文件中的配置"), OnClick: func() {
-					ch.open = false
-					if ch.manual {
-						p.syncNow(model.SyncDirPull)
-					} else {
-						p.setSync(ch.mode, ch.dir, model.SyncUseFile)
-					}
-				}})
-			})
-		})
+	env.Dialog(c.Key("sync-choice"), &ch.open, o, body, nil)
 }
 
-// openSyncDiff computes the dry-run diff between this machine's configuration
-// and path off the UI thread and displays it in syncDiffDialog.
+// openSyncDiff shows the diff between this machine's configuration and path in
+// syncDiffDialog.
 func (p *Page) openSyncDiff(title, path string) *syncDiff {
-	d := &syncDiff{open: true, title: title, loading: true}
+	d := p.newSyncDiff(title, path)
 	p.mu.Lock()
 	p.sync.diff = d
 	p.mu.Unlock()
+	return d
+}
+
+// newSyncDiff computes the dry-run diff between this machine's configuration
+// and path off the UI thread.
+func (p *Page) newSyncDiff(title, path string) *syncDiff {
+	d := &syncDiff{open: true, title: title, loading: true}
 	go func() {
 		res, err := p.e.API.ApplyConfigFile(path, true)
 		p.mu.Lock()
@@ -733,10 +690,11 @@ func (p *Page) openSyncDiff(title, path string) *syncDiff {
 func (p *Page) phoneSyncDiff(title, path string) {
 	d := p.openSyncDiff(title, path)
 	d.paged = true
-	p.pushPage(i18n.Tf("配置差异 · %s", title), func(c *ui.Context) {
+	p.pushPage(i18n.T("配置差异"), func(c *ui.Context) {
 		p.mu.Lock()
 		loading, errText, res := d.loading, d.err, d.res
 		p.mu.Unlock()
+		phoneFoot(c, title)
 		syncDiffBody(c, loading, errText, res)
 	})
 	p.sub.back = func() { d.open = false }
@@ -746,22 +704,42 @@ func (p *Page) syncDiffDialog(c *ui.Context, _ *ui.Theme) {
 	p.mu.Lock()
 	d := p.sync.diff
 	if d != nil && !d.open {
-		p.sync.diff = nil
-		d = nil
-	}
-	var title, errText string
-	var loading bool
-	var res model.ConfigApplyResult
-	if d != nil {
-		title, loading, errText, res = d.title, d.loading, d.err, d.res
+		p.sync.diff, d = nil, nil
 	}
 	p.mu.Unlock()
 	if d == nil || p.e.Phone && d.paged { // phoneSyncDiff's page shows it
 		return
 	}
-	env.Dialog(c.Key("sync-diff"), &d.open, env.DialogOptions{Title: i18n.Tf("配置差异 · %s", title), Width: 640},
-		func() { syncDiffBody(c, loading, errText, res) },
-		func() { cardButton(c, i18n.T("关闭"), false, func() { d.open = false }) })
+	o, body := p.syncDiffLayer(c, d)
+	env.Dialog(c.Key("sync-diff"), &d.open, o, body, nil)
+}
+
+// syncDiffLayer is d as a dialog, or a layer of one.
+func (p *Page) syncDiffLayer(c *ui.Context, d *syncDiff) (env.DialogOptions, func()) {
+	p.mu.Lock()
+	loading, errText, res := d.loading, d.err, d.res
+	p.mu.Unlock()
+	o := env.DialogOptions{Title: i18n.T("配置差异"), Sub: d.title, Width: env.DialogWideWidth, Expanded: &p.dlgFull}
+	if len(res.Diff) > 0 {
+		o.Copy = func() string { return diffText(res.Diff) }
+	}
+	return o, func() { syncDiffBody(c, loading, errText, res) }
+}
+
+// diffText is lines as a unified diff has them.
+func diffText(lines []model.DiffLine) string {
+	var b strings.Builder
+	for _, l := range lines {
+		b.WriteString(diffPrefix(l.Op) + l.Text + "\n")
+	}
+	return b.String()
+}
+
+func diffPrefix(op byte) string {
+	if op == '+' || op == '-' {
+		return string(rune(op)) + " "
+	}
+	return "  "
 }
 
 // syncDiffBody is the diff preview's content, shared by the desktop
@@ -770,10 +748,7 @@ func syncDiffBody(c *ui.Context, loading bool, errText string, res model.ConfigA
 	k := env.Tokens(c)
 	switch {
 	case loading:
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(16, 0).Children(func() {
-			env.Spinner(c, 14, i18n.T("生成差异…"))
-			env.Text(c, env.TextCaption, i18n.T("生成差异…")).TextColor(k.Muted)
-		})
+		dialogStatus(c, i18n.T("生成差异…"))
 	case errText != "":
 		errorText(c, errText)
 	case len(res.Diff) == 0:
@@ -784,19 +759,19 @@ func syncDiffBody(c *ui.Context, loading bool, errText string, res model.ConfigA
 		}
 		size, _ := env.TextStyle(c, env.TextCaption)
 		code := env.CodeTheme(c)
-		env.Frame(c, ui.Scroll(c.Key("sync-diff-scroll"))).MaxHeight(env.DialogMaxHeight(c, 200)).MinHeight(0).Shrink(1).
+		env.Frame(c, ui.Scroll(c.Key("sync-diff-scroll"))).MinHeight(0).Grow(1).Shrink(1).
 			Background(code.Background).Padding(8, 12).Children(func() {
 			ui.Column(c).Gap(1).Shrink(0).Selectable().Children(func() {
 				const maxLines = 400
 				for _, ln := range res.Diff[:min(len(res.Diff), maxLines)] {
-					prefix, col := "  ", k.Muted
+					col := k.Muted
 					switch ln.Op {
 					case '+':
-						prefix, col = "+ ", code.Added
+						col = code.Added
 					case '-':
-						prefix, col = "- ", code.Deleted
+						col = code.Deleted
 					}
-					ui.Text(c, prefix+ln.Text).Font("monospace").FontSize(size).TextColor(col)
+					ui.Text(c, diffPrefix(ln.Op)+ln.Text).Font("monospace").FontSize(size).TextColor(col)
 				}
 				if len(res.Diff) > maxLines {
 					env.Text(c, env.TextCaption, i18n.Tf("… 其余 %d 行已省略", len(res.Diff)-maxLines)).TextColor(k.Muted).Padding(4, 0, 0, 0)

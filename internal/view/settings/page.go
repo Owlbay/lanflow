@@ -173,6 +173,9 @@ type Page struct {
 type field struct {
 	text    string
 	editing bool
+	// savingFields: why text could not be saved, and the same once more, to show
+	// in the next build.
+	err, again string
 }
 
 // dialogText is a dialog editing one multi-line text.
@@ -446,7 +449,7 @@ func (p *Page) requestTabThen(tab int, then func()) {
 		return
 	}
 	from := p.tab
-	p.e.Confirm(i18n.T("放弃未应用的更改？"), i18n.Tf("「%s」中的修改会丢失。", i18n.T(tabNames[from])), i18n.T("放弃"), true, func() {
+	p.e.ConfirmDiscard(i18n.T("放弃未应用的更改？"), i18n.Tf("「%s」中的修改会丢失。", i18n.T(tabNames[from])), func() {
 		switch from {
 		case tabDNS:
 			p.discardDNS()

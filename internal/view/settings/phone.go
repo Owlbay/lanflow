@@ -111,8 +111,9 @@ type phoneSub struct {
 	// back; an error it returns keeps the page open and shows under the
 	// input. multiline edits lines, mono shows monospace, numeric asks
 	// for the number keyboard, address for a URL's, readOnly only shows it.
+	// done is its button, 完成 unless set.
 	text                                        string
-	note, placeholder                           string
+	note, placeholder, done                     string
 	multiline, mono, numeric, address, readOnly bool
 	save                                        func(text string) error
 	err                                         string
@@ -164,6 +165,10 @@ func (p *Page) pushEdit(title, note, text string, save func(string) error, opts 
 	p.sub = sub
 }
 
+// doneOpt is the editor's button, as in the dialog of a computer it is in place
+// of.
+func doneOpt(label string) func(*phoneSub) { return func(s *phoneSub) { s.done = label } }
+
 func multiline(s *phoneSub) { s.multiline, s.mono = true, true }
 func mono(s *phoneSub)      { s.mono = true }
 func numeric(s *phoneSub)   { s.numeric, s.mono = true, false }
@@ -211,40 +216,45 @@ func (p *Page) phoneSubView(c *ui.Context) {
 	})
 }
 
-// phoneEditor is the editor of one text: a full-width field on a card, what
-// is wrong with it and the note under it, and 完成.
+// phoneEditor is the editor of one text: its row, several lines on a card, what is
+// wrong with it, the note under it, and its button.
 func (p *Page) phoneEditor(c *ui.Context, sub *phoneSub) {
-	k := env.Tokens(c)
-	env.Card(c).Padding(12).Gap(8).Children(func() {
-		if sub.multiline {
+	if sub.multiline {
+		env.Card(c).Padding(12).Gap(8).Children(func() {
 			linesField(c, "sub-edit", sub.title, &sub.text, sub.err, 8, 24).ReadOnly(sub.readOnly).Placeholder(sub.placeholder)
 			if sub.err != "" {
 				errorText(c, sub.err)
 			}
-		} else {
-			in := textField(c, "sub-edit", sub.title, &sub.text, sub.placeholder, sub.err).ReadOnly(sub.readOnly)
-			if sub.mono {
-				in.Font("monospace")
+			if sub.note != "" {
+				env.Text(c, env.TextCaption, sub.note).TextColor(env.Tokens(c).Muted).PaddingX(4)
 			}
-			if sub.numeric {
-				in.Keyboard(ui.KeyboardNumber).FontFeatures("tnum")
-			}
-			if sub.address {
-				env.AddressKeys(in)
-			}
-			if in.Changed() {
-				sub.err = ""
-			}
-			if in.Submitted() {
-				p.PhonePop()
-			}
-		}
-		if sub.note != "" {
-			env.Text(c, env.TextCaption, sub.note).TextColor(k.Muted).PaddingX(4)
-		}
-	})
+		})
+	} else {
+		env.RowGroup(c, func() { p.phoneEditorRow(c, sub) }, env.RowGroupOptions{Note: sub.note})
+	}
 	if !sub.readOnly {
-		wideButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("完成"), OnClick: p.PhonePop})
+		wideSubmit(c, env.Btn{Kind: env.Primary, Label: valueOr(sub.done, i18n.T("完成")), OnClick: p.PhonePop})
+	}
+}
+
+func (p *Page) phoneEditorRow(c *ui.Context, sub *phoneSub) {
+	in := env.RowInput(c, &sub.text, env.RowInputOptions{Label: sub.title, Placeholder: sub.placeholder, Err: sub.err}).
+		Autocorrect(false).Capitalize(ui.CapitalizeNone).ReadOnly(sub.readOnly)
+	if sub.mono {
+		in.Font("monospace")
+	}
+	if sub.numeric {
+		in.Keyboard(ui.KeyboardNumber).FontFeatures("tnum")
+	}
+	if sub.address {
+		env.AddressKeys(in)
+	}
+	if in.Changed() {
+		sub.err = ""
+	}
+	if in.Submitted() {
+		env.ShowErrors(c)
+		p.PhonePop()
 	}
 }
 
@@ -257,6 +267,12 @@ func textField(c *ui.Context, key, label string, text *string, placeholder, err 
 // wideButton is a button as wide as the pushed page.
 func wideButton(c *ui.Context, b env.Btn) ui.Element {
 	return env.Button(c.Key("wide:"+b.Label), b).FillWidth().Justify(ui.Center)
+}
+
+// wideSubmit is a wideButton that submits the page's rows (env.SubmitButton),
+// which say once more what is wrong with them.
+func wideSubmit(c *ui.Context, b env.Btn) {
+	env.SubmitButton(c.Key("wide"), b).FillWidth().Justify(ui.Center)
 }
 
 func phoneGroupBox(c *ui.Context) ui.Element {

@@ -233,7 +233,7 @@ func (p *Page) useCore(version string) {
 		run()
 		return
 	}
-	e.Confirm(i18n.T("切换内核"), i18n.T("会请求一次管理员权限，然后重新启动内核；系统代理保持不变。"), i18n.T("切换"), false, run)
+	e.Confirm(i18n.T("切换内核？"), i18n.T("会请求一次管理员权限，然后重新启动内核；系统代理保持不变。"), i18n.T("切换"), false, run)
 }
 
 // coreJob runs one 使用 / 删除 job, marking the list busy meanwhile.
@@ -306,7 +306,7 @@ func (p *Page) loadReleases(channel string, refresh bool) {
 	})
 }
 
-// installDialog is 「安装其他版本…」: a channel segmented control and the
+// installDialog is 「安装其他版本…」: a channel segmented control, 刷新 and the
 // releases of that channel with dates and notes, each with 安装.
 func (p *Page) installDialog(c *ui.Context) {
 	e := p.e
@@ -317,28 +317,27 @@ func (p *Page) installDialog(c *ui.Context) {
 	dl := e.API.CoreDownload()
 	channel := channelKeys[cu.channel]
 	loading, loadErr := cu.loading, cu.loadErr
-	env.Dialog(c.Key("install-core"), &cu.installOpen, env.DialogOptions{Title: i18n.T("安装其他版本"), Width: 560},
-		func() {
-			k := env.Tokens(c)
+	env.Dialog(c.Key("install-core"), &cu.installOpen, env.DialogOptions{Title: i18n.T("安装其他版本"), Width: env.DialogWideWidth}, func() {
+		env.DialogFields(c, 12, func() {
 			env.Segment(c.Key("core-channel"), i18n.Options(channelNames...), cu.channel, func(i int) {
 				cu.channel = i
 				p.loadReleases(channelKeys[i], false)
 			}).Label(i18n.T("更新通道")).AlignSelf(ui.Start)
-			list := cu.releases[channel]
 			if channel == model.CoreChannelAlpha {
 				dialogNote(c, i18n.T("预发布随最新提交构建，可能不稳定；版本号是提交哈希。"))
 			}
 			if dl.Active {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					env.Spinner(c, 14, i18n.T("正在更新内核"))
-					dialogNote(c, env.CoreDownloadText(dl))
-				})
+				dialogStatus(c, env.CoreDownloadText(dl))
 				if dl.Total > 0 {
 					env.Progress(c, min(1, float64(dl.Bytes)/float64(dl.Total)), i18n.T("下载进度"))
 				}
 			} else if dl.Error != "" {
 				errorText(c, dl.Error)
 			}
+			env.RowGroup(c.Key("refresh"), func() {
+				env.RowAction(c, env.Btn{Label: i18n.T("刷新"), Busy: loading, Disabled: dl.Active, OnClick: func() { p.loadReleases(channel, true) }})
+			})
+			list := cu.releases[channel]
 			switch {
 			case loadErr != "":
 				errorText(c, loadErr)
@@ -347,25 +346,14 @@ func (p *Page) installDialog(c *ui.Context) {
 			case len(list) == 0:
 				dialogNote(c, i18n.T("没有可用的版本"))
 			default:
-				env.Frame(c, ui.Scroll(c.Key("core-releases"))).MaxHeight(env.DialogMaxHeight(c, 200)).MinHeight(0).Shrink(1).Children(func() {
-					ui.Column(c).Shrink(0).Dividers(1, k.FloatHair).Children(func() {
-						for _, r := range list {
-							p.releaseRow(c, r, dl.Active)
-						}
-					})
+				env.Frame(c, ui.Column(c.Key("core-releases"))).Shrink(0).Clip().Dividers(1, env.Tokens(c).FloatHair).Children(func() {
+					for _, r := range list {
+						p.releaseRow(c, r, dl.Active)
+					}
 				})
 			}
-		},
-		func() {
-			label := i18n.T("刷新")
-			if loading {
-				label = i18n.T("读取中…")
-			}
-			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: label, Disabled: loading || dl.Active,
-				OnClick: func() { p.loadReleases(channel, true) }})
-			ui.Spacer(c)
-			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("关闭"), OnClick: func() { cu.installOpen = false }})
 		})
+	}, nil)
 }
 
 // releaseRow is one release: version, date, notes excerpt and 安装.

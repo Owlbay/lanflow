@@ -29,10 +29,10 @@ func (p *Page) updateCore(version string) {
 		run()
 		return
 	}
-	e.Confirm(i18n.T("更新内核"), i18n.T("会请求一次管理员权限；更新完成后内核重新启动。"), i18n.T("更新"), false, run)
+	e.Confirm(i18n.T("更新内核？"), i18n.T("会请求一次管理员权限；更新完成后内核重新启动。"), i18n.T("更新"), false, run)
 }
 
-// exportDialog is the 导出 options sheet.
+// exportDialog is the state of 导出设置.
 type exportDialog struct {
 	open bool
 	subs bool // include subscription URLs (they carry access tokens)
@@ -51,32 +51,28 @@ func exportWarning() string {
 	return i18n.T("订阅链接与手动节点含有你的访问令牌或凭据，导出的文件请勿分享给他人。")
 }
 
+// exportRows are what 导出设置 shows, in the dialog and on the phone's page.
+func (p *Page) exportRows(c *ui.Context, say func(c *ui.Context, text string)) {
+	say(c, exportNote())
+	env.RowGroup(c, func() { env.RowSwitch(c, i18n.T("包含订阅链接与手动节点"), "", &p.export.subs) })
+	if p.export.subs {
+		env.Text(c, env.TextCaption, exportWarning()).TextColor(env.Tokens(c).WarnText)
+	}
+}
+
 func (p *Page) exportDialog(c *ui.Context, _ *ui.Theme) {
-	env.Dialog(c.Key("export"), &p.export.open, env.DialogOptions{Title: i18n.T("导出设置"), Width: 420,
-		OK: &env.Btn{Label: i18n.T("选择位置并导出…"), OnClick: func() {
+	env.Dialog(c.Key("export"), &p.export.open, env.DialogOptions{Title: i18n.T("导出设置"),
+		OK: &env.Btn{Label: i18n.T("导出…"), OnClick: func() {
 			include := p.export.subs
 			p.export.open = false
 			go p.exportSettings(include)
 		}}},
-		func() {
-			dialogNote(c, exportNote())
-			env.Checkbox(c, &p.export.subs, i18n.T("包含订阅链接与手动节点"))
-			if p.export.subs {
-				env.Text(c, env.TextCaption, exportWarning()).TextColor(env.Tokens(c).WarnText)
-			}
-		}, nil)
+		func() { p.exportRows(c, dialogNote) }, nil)
 }
 
-// phoneExport is 导出设置 on a phone, a page in place of the sheet: the
-// note, 包含订阅链接与手动节点 as a switch, 导出….
+// phoneExport is 导出设置 on a phone, a page in place of the dialog.
 func (p *Page) phoneExport(c *ui.Context) {
-	phoneFoot(c, exportNote())
-	phoneGroup(c, func() {
-		p.boundSwitchRow(c, "export-subs", i18n.T("包含订阅链接与手动节点"), "", &p.export.subs, false)
-	})
-	if p.export.subs {
-		env.Text(c, env.TextCaption, exportWarning()).TextColor(env.Tokens(c).WarnText).PaddingX(4)
-	}
+	p.exportRows(c, phoneFoot)
 	wideButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("导出…"), OnClick: func() {
 		include := p.export.subs
 		p.sub = nil

@@ -314,20 +314,25 @@ func TestDarkLinksReadable(t *testing.T) {
 	}
 }
 
-// TestDoneSavesWhatIsComposed: 完成 of the settings' dialogs saves what an
-// input method still composes in a field, too.
+// TestDoneSavesWhatIsComposed: × of the settings' dialogs, and 测试连接 in one,
+// save what an input method still composes in a field, too.
 func TestDoneSavesWhatIsComposed(t *testing.T) {
-	api, s, tt := newTabletSketch(t, 1180, 820)
-	s.navigate(env.Settings, "sync")
-	resize(tt, 1180, 4000)
-	click(t, tt, i18n.T("配置…"))
-	settlePhone(tt)
-	typeIn(t, tt, "用户名", "me")
-	tt.Compose("我", 1)
-	settlePhone(tt)
-	click(t, tt, i18n.T("完成"))
-	settlePhone(tt)
-	if got := api.Settings().WebDAV.User; got != "me我" {
-		t.Errorf("saved %q", got)
+	for _, button := range []string{"关闭", "测试连接"} {
+		api, s, tt := newTabletSketch(t, 1180, 820)
+		s.navigate(env.Settings, "sync")
+		resize(tt, 1180, 4000)
+		click(t, tt, i18n.T("配置…"))
+		settlePhone(tt)
+		typeIn(t, tt, "用户名", "me")
+		tt.Compose("我", 1)
+		settlePhone(tt)
+		click(t, tt, i18n.T(button))
+		settlePhone(tt)
+		if got := api.Settings().WebDAV.User; got != "me我" {
+			t.Errorf("%s: saved %q", button, got)
+		}
+		if open := tt.HasText(i18n.T("保留份数")); open != (button == "测试连接") {
+			t.Errorf("%s: open %v", button, open)
+		}
 	}
 }

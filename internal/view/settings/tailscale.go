@@ -123,20 +123,18 @@ func (p *Page) tailscaleDialog(c *ui.Context, s model.Settings) {
 	}
 	cfg, errs := d.form.parse()
 	save := func() {
+		if len(errs) > 0 { // each on its row
+			return
+		}
 		s.Tailscale = cfg
 		d.open = false
 		p.save(s, i18n.T("Tailscale 兼容配置已保存"), nil)
 	}
-	env.Dialog(c.Key("tailscale"), &d.open, env.DialogOptions{Title: i18n.T("Tailscale 兼容配置"), Width: 640, Unsaved: d.form != tailscaleFormFrom(s.Tailscale),
-		OK: &env.Btn{Label: i18n.T("保存"), Disabled: len(errs) > 0 || p.saving, OnClick: save}}, func() {
-		ui.Column(c.Key(d.session)).Gap(16).Children(func() {
-			dialogNote(c, i18n.T("每行一项，只填检测不到的拆分 DNS 域名和子网路由；tailnet 网段和 MagicDNS 无需填写。"))
-			fieldColumns(c, func() {
-				listField(c, "ts-domains", &d.form.domains, i18n.T("域名"), i18n.T("经 Tailscale 访问的域名后缀，由下方 DNS 或 MagicDNS 解析"), errs[fieldTSDomains])
-				listField(c, "ts-dns", &d.form.dns, i18n.T("DNS"), i18n.T("解析上述域名的 IPv4 DNS；留空则使用 MagicDNS（100.100.100.100）"), errs[fieldTSDNS])
-			}, func() {
-				listField(c, "ts-routes", &d.form.routes, i18n.T("子网路由"), i18n.T("经 Tailscale 访问的网段；含系统 DNS 的网段会留在 TUN 内"), errs[fieldTSRoutes])
-			})
-		})
+	env.Dialog(c.Key("tailscale"), &d.open, env.DialogOptions{Title: i18n.T("Tailscale 兼容配置"), Unsaved: d.form != tailscaleFormFrom(s.Tailscale),
+		OK: &env.Btn{Label: i18n.T("保存"), Disabled: p.saving, OnClick: save}}, func() {
+		dialogNote(c, i18n.T("每行一项，只填检测不到的拆分 DNS 域名和子网路由；tailnet 网段和 MagicDNS 无需填写。"))
+		listRow(c, &d.form.domains, i18n.T("域名"), i18n.T("经 Tailscale 访问的域名后缀，由下方 DNS 或 MagicDNS 解析"), errs[fieldTSDomains])
+		listRow(c, &d.form.dns, i18n.T("DNS"), i18n.T("解析上述域名的 IPv4 DNS；留空则使用 MagicDNS（100.100.100.100）"), errs[fieldTSDNS])
+		listRow(c, &d.form.routes, i18n.T("子网路由"), i18n.T("经 Tailscale 访问的网段；含系统 DNS 的网段会留在 TUN 内"), errs[fieldTSRoutes])
 	}, nil)
 }

@@ -2,7 +2,6 @@ package settings
 
 import (
 	"errors"
-	"strconv"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
@@ -36,7 +35,9 @@ type passDialog struct {
 	open          bool
 	pass, confirm string
 	importPath    string // file path for passImport ("" = iCloud Drive)
-	err           string // shown in the dialog: a wrong passphrase keeps it open
+	err           string // what is wrong with the passphrase, on its row; it keeps the dialog open
+	errAgain      bool   // on the row to type it again
+	failed        string // why the job failed otherwise
 	busy          bool
 	session       int  // bumps the inputs' keys so they start empty
 	paged         bool // opened as a phone's page (phonePassPage)
@@ -108,25 +109,37 @@ func (p *Page) phonePassPage(c *ui.Context) {
 	if d.mode.needsConfirm() {
 		phoneDangerNote(c, passDanger())
 	}
-	phoneSpacer(c)
-	submitted := false
-	phoneGroup(c, func() {
-		s := strconv.Itoa(d.session)
-		submitted = phoneField(c, "sync-pass-1-"+s, i18n.T("同步口令"), i18n.T("同步口令"), &d.pass, true, d.busy).Submitted()
-		if d.mode.needsConfirm() {
-			submitted = phoneField(c, "sync-pass-2-"+s, i18n.T("再次输入口令"), i18n.T("再次输入口令"), &d.confirm, true, d.busy).Submitted() || submitted
-		}
-	})
-	if d.err != "" {
-		phoneDangerNote(c, d.err)
+	if p.passRows(c, d) {
+		env.ShowErrors(c)
+		p.submitPass()
+	}
+	if d.failed != "" {
+		phoneDangerNote(c, d.failed)
 	}
 	label := okLabel
 	if d.busy {
 		label = i18n.T("正在处理")
 	}
-	if wideButton(c, env.Btn{Kind: env.Primary, Label: label, Busy: d.busy, Disabled: d.busy || d.pass == ""}).Clicked() || submitted {
-		p.submitPass()
+	wideSubmit(c, env.Btn{Kind: env.Primary, Label: label, Busy: d.busy, Disabled: d.busy || d.pass == "", OnClick: p.submitPass})
+}
+
+// passRows are the fields of the passphrase, with what is wrong with them. It
+// reports Enter in one.
+func (p *Page) passRows(c *ui.Context, d *passDialog) (submitted bool) {
+	row := func(label string, value *string, wrong bool) {
+		o := env.RowInputOptions{Label: label, Disabled: d.busy}
+		if wrong {
+			o.Err = d.err
+		}
+		submitted = env.RowInput(c, value, o).Password().Submitted() || submitted
 	}
+	env.RowGroup(c.Key(d.session), func() {
+		row(i18n.T("同步口令"), &d.pass, !d.errAgain)
+		if d.mode.needsConfirm() {
+			row(i18n.T("再次输入口令"), &d.confirm, d.errAgain)
+		}
+	})
+	return submitted
 }
 
 // syncPassphraseRows draws the 用口令加密链接 row and its actions.
@@ -220,13 +233,14 @@ func (p *Page) submitPass() {
 		return
 	}
 	mode, pass, confirm, importPath := d.mode, d.pass, d.confirm, d.importPath
+	d.errAgain, d.failed = false, ""
 	switch {
 	case pass == "":
 		d.err = i18n.T("请输入同步口令。")
 	case mode.needsConfirm() && utf8.RuneCountInString(pass) < syncfile.MinPassphraseLen:
 		d.err = syncfile.ErrShortPassphrase.Error()
 	case mode.needsConfirm() && pass != confirm:
-		d.err = i18n.T("两次输入的口令不一致。")
+		d.err, d.errAgain = i18n.T("两次输入的口令不一致。"), true
 	default:
 		d.err, d.busy = "", true
 	}
@@ -265,7 +279,7 @@ func (p *Page) submitPass() {
 		closed := !d.open
 		defer func() {
 			if closed && err != nil {
-				e.Toast(d.err, true)
+				e.Toast(d.err+d.failed, true) // one of them
 			}
 		}()
 		d.busy = false
@@ -275,7 +289,7 @@ func (p *Page) submitPass() {
 			d.pass = ""
 			d.session++
 		case err != nil:
-			d.err = err.Error()
+			d.failed = err.Error()
 		default:
 			d.open, d.pass, d.confirm = false, "", ""
 			if importSummary != "" {
@@ -302,27 +316,14 @@ func (p *Page) passphraseDialog(c *ui.Context, _ *ui.Theme) {
 		return
 	}
 	title, intro, okLabel := p.passTexts(d.mode)
-	env.Dialog(c.Key("sync-pass"), &d.open, env.DialogOptions{Title: title, Width: 440, Unsaved: d.pass != "" || d.confirm != "",
-		OK: &env.Btn{Label: okLabel, Busy: d.busy, Disabled: d.pass == "", OnClick: p.submitPass}}, // the work runs off the UI thread
+	env.Dialog(c.Key("sync-pass"), &d.open, env.DialogOptions{Title: title, Unsaved: d.pass != "" || d.confirm != "",
+		OK:      &env.Btn{Label: okLabel, Busy: d.busy, Disabled: d.pass == "", OnClick: p.submitPass}, // the work runs off the UI thread
+		Working: i18n.T("正在处理"), Enter: true, Err: d.failed},
 		func() {
 			dialogNote(c, intro)
 			if d.mode.needsConfirm() {
 				env.Text(c, env.TextCaption, passDanger()).TextColor(env.Tokens(c).BadText)
 			}
-			input := func(key, label string, value *string, err string) bool {
-				in := env.Input(c.Key(key+"-"+strconv.Itoa(d.session)), value, err)
-				return in.Password().Disabled(d.busy).Placeholder(label).Label(label).Submitted()
-			}
-			err := d.err
-			if d.mode.needsConfirm() {
-				err = ""
-			}
-			submitted := input("sync-pass-1", i18n.T("同步口令"), &d.pass, err)
-			if d.mode.needsConfirm() {
-				submitted = input("sync-pass-2", i18n.T("再次输入口令"), &d.confirm, d.err) || submitted
-			}
-			if submitted {
-				p.submitPass()
-			}
+			p.passRows(c, d)
 		}, nil)
 }

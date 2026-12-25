@@ -28,7 +28,8 @@ type overrideListUI struct {
 		open      bool
 		name, url string
 		busy      bool
-		err       string
+		urlErr    string // what is wrong with the link
+		err       string // why the download failed
 	}
 	sel struct {
 		open    bool
@@ -146,7 +147,7 @@ func (p *Page) overrideTab(c *ui.Context, _ *ui.Theme) {
 			button(i18n.T("新建…"), func() { p.openName("", "") })
 			button(i18n.T("从文件导入…"), func() { go p.importOverrideFile() })
 			button(i18n.T("从链接导入…"), func() {
-				p.ovl.link.open, p.ovl.link.name, p.ovl.link.url, p.ovl.link.err = true, "", "", ""
+				p.openOverrideLink()
 			})
 		})
 	})
@@ -359,6 +360,12 @@ func (p *Page) importOverrideFile() {
 	}, i18n.Tf("已导入 %s", filepath.Base(path)))
 }
 
+// openOverrideLink opens 从链接导入覆写, empty.
+func (p *Page) openOverrideLink() {
+	d := &p.ovl.link
+	d.open, d.name, d.url, d.urlErr, d.err = true, "", "", "", ""
+}
+
 // openSelection opens a subscription's override selection.
 func (p *Page) openSelection(s model.Subscription, list []model.Override) {
 	d := &p.ovl.sel
@@ -394,29 +401,19 @@ func (p *Page) overrideListDialogs(c *ui.Context, _ *ui.Theme) {
 				}
 			}
 		}
-		env.Dialog(c.Key(d.session), &d.open, env.DialogOptions{Title: title, Width: 380, Unsaved: d.text != d.was,
+		env.Dialog(c.Key(d.session), &d.open, env.DialogOptions{Title: title, Unsaved: d.text != d.was, Enter: true,
 			OK: &env.Btn{Label: label, Disabled: strings.TrimSpace(d.text) == "", OnClick: save}},
 			func() {
-				if env.Input(c.Key("name"), &d.text, "").Placeholder(i18n.T("覆写名称")).Label(i18n.T("覆写名称")).AutoFocus().Submitted() {
-					save()
-				}
+				env.RowGroup(c, func() { overrideNameRow(c, &d.text) })
 			}, nil)
 	}
 	if d := &p.ovl.link; d.open {
-		label := i18n.T("导入")
-		if d.busy {
-			label = i18n.T("正在下载…")
-		}
-		env.Dialog(c.Key("ov-link"), &d.open, env.DialogOptions{Title: i18n.T("从链接导入覆写"), Width: 420,
-			Unsaved: d.url != "" || d.name != "",
-			OK:      &env.Btn{Label: label, Busy: d.busy, OnClick: p.importOverrideLink}},
-			func() {
-				dialogNote(c, i18n.T("支持 YAML 和 JavaScript 文件的链接。"))
-				if env.AddressKeys(env.Input(c.Key("url"), &d.url, d.err)).Placeholder("https://").Label(i18n.T("覆写链接")).AutoFocus().ReadOnly(d.busy).Changed() {
-					d.err = ""
-				}
-				env.Input(c.Key("name"), &d.name, "").Placeholder(i18n.T("名称（留空则用文件名）")).Label(i18n.T("覆写名称")).ReadOnly(d.busy)
-			}, nil)
+		env.Dialog(c.Key("ov-link"), &d.open, env.DialogOptions{Title: i18n.T("从链接导入覆写"), Enter: true,
+			Unsaved: d.url != "" || d.name != "", Working: i18n.T("正在下载…"), Err: d.err,
+			OK: &env.Btn{Label: i18n.T("导入"), Busy: d.busy, Disabled: strings.TrimSpace(d.url) == "", OnClick: func() {
+				p.importOverrideLink(func() { d.open = false })
+			}}},
+			func() { p.overrideLinkRows(c) }, nil)
 	}
 	if d := &p.ovl.sel; d.open {
 		list := p.overrides()
@@ -440,38 +437,75 @@ func (p *Page) overrideListDialogs(c *ui.Context, _ *ui.Theme) {
 				}
 			}
 		}
-		env.Dialog(c.Key("ov-sel-"+d.subID), &d.open, env.DialogOptions{Title: i18n.Tf("选择覆写 · %s", d.subName), Width: 420,
+		env.Dialog(c.Key("ov-sel-"+d.subID), &d.open, env.DialogOptions{Title: i18n.T("选择覆写"), Sub: d.subName,
 			Unsaved: changed, OK: &env.Btn{Label: i18n.T("保存"), OnClick: save}},
 			func() {
 				if len(list) == 0 {
 					env.Text(c, env.TextBody, i18n.T("还没有覆写")).TextColor(env.Tokens(c).Muted)
+					return
 				}
-				for _, o := range list {
-					if o.Global {
-						on := true
-						env.Checkbox(c.Key(o.ID), &on, i18n.Tf("%s（全局）", o.Name)).Disabled(true)
-						continue
-					}
-					on := d.chosen[o.ID]
-					if env.Checkbox(c.Key(o.ID), &on, o.Name).Changed() {
-						d.chosen[o.ID] = on
-					}
-				}
+				p.selectionRows(c, list)
 			}, nil)
 	}
 }
 
-// importOverrideLink downloads the link of the import dialog.
-func (p *Page) importOverrideLink() {
+// selectionRows are the overrides, each with whether the subscription uses it;
+// the global ones always count.
+func (p *Page) selectionRows(c *ui.Context, list []model.Override) {
+	d := &p.ovl.sel
+	env.RowGroup(c, func() {
+		for _, o := range list {
+			if o.Global {
+				on := true
+				env.RowSwitch(c, o.Name, i18n.T("全局"), &on).Disabled(true)
+				continue
+			}
+			on := d.chosen[o.ID]
+			if env.RowSwitch(c, o.Name, "", &on).Changed() {
+				d.chosen[o.ID] = on
+			}
+		}
+	})
+}
+
+// overrideLinkRows are the fields of 从链接导入覆写, in the dialog and on the
+// phone's page. It reports Enter in one.
+func (p *Page) overrideLinkRows(c *ui.Context) (submitted bool) {
+	d := &p.ovl.link
+	env.RowGroup(c, func() {
+		in := env.AddressKeys(env.RowInput(c, &d.url, env.RowInputOptions{Label: i18n.T("覆写链接"), Placeholder: "https://", Err: d.urlErr, Disabled: d.busy,
+			Button: &env.Btn{Label: i18n.T("粘贴"), OnClick: func() {
+				clip := strings.TrimSpace(c.ReadClipboard())
+				if !httpURL(clip) {
+					d.urlErr = i18n.T("剪贴板里没有链接")
+					env.ShowErrors(c)
+					return
+				}
+				d.url, d.urlErr, d.err = clip, "", ""
+			}}}))
+		if in.Changed() {
+			d.urlErr, d.err = "", ""
+		}
+		submitted = in.Submitted()
+		submitted = env.RowInput(c, &d.name, env.RowInputOptions{Label: i18n.T("覆写名称"), Placeholder: i18n.T("留空则用文件名"), Disabled: d.busy}).
+			Autocorrect(false).Capitalize(ui.CapitalizeNone).Submitted() || submitted
+	}, env.RowGroupOptions{Note: i18n.T("支持 YAML 和 JavaScript 文件的链接。")})
+	return submitted
+}
+
+// importOverrideLink downloads the link of 从链接导入覆写, and calls done once
+// it is in.
+func (p *Page) importOverrideLink(done func()) {
 	e := p.e
 	d := &p.ovl.link
 	u := strings.TrimSpace(d.url)
-	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
-		d.err = i18n.T("请输入以 http:// 或 https:// 开头的链接。")
+	d.urlErr, d.err = "", ""
+	if !httpURL(u) {
+		d.urlErr = i18n.T("请输入以 http:// 或 https:// 开头的链接。")
 		return
 	}
 	name := overrideLinkName(u, d.name)
-	d.busy, d.err = true, ""
+	d.busy = true
 	// The dialog cannot be closed while busy, so it is still this one.
 	var saved model.Override
 	e.FlushUndo()
@@ -485,7 +519,7 @@ func (p *Page) importOverrideLink() {
 			d.err = err.Error() // shown inline
 			return
 		}
-		d.open = false
+		done()
 		e.Toast(importedScriptNote(saved, i18n.Tf("已导入「%s」", name)), false)
 	})
 }

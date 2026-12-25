@@ -199,12 +199,12 @@ func TestTabletForms(t *testing.T) {
 				}
 				tapAt(tt, sw.Bounds)
 			}, "再次输入口令", "同步口令"},
-			{"sync diff", env.Settings, "sync", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("预览差异")) }, "配置差异 · lanflow.yaml", ""},
+			{"sync diff", env.Settings, "sync", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("预览差异")) }, "配置差异", ""},
 			{"data export", env.Settings, "sync", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("导出 .lanflow…")) }, "不加密（任何拿到文件的人都能读取）", ""},
 			{"WebDAV", env.Settings, "sync", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("配置…")) }, "服务器地址", "用户名"},
 			{"backups", env.Settings, "sync", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("管理备份…")) }, "", ""},
-			{"export", env.Settings, "general", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("导出…")) }, "选择位置并导出…", ""},
-			{"feedback", env.Settings, "about", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("配置…")) }, "例如 https://lanflow-feedback.example.workers.dev", ""},
+			{"export", env.Settings, "general", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("导出…")) }, "导出设置", ""},
+			{"feedback", env.Settings, "about", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("配置…")) }, "访问令牌", ""},
 			{"probe settings", env.Probe, "", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("检测设置")) }, "在线来源", ""},
 		} {
 			t.Run("dialog "+d.name, func(t *testing.T) {
@@ -260,7 +260,7 @@ func TestTabletForms(t *testing.T) {
 			})
 		}
 
-		// Their 完成 leaves the focus in the field (env.DialogButton), so what
+		// Their × leaves the focus in the field, so what
 		// was typed last is saved by it, narrowed since or not.
 		for _, d := range []struct {
 			tab, field, text string
@@ -278,7 +278,7 @@ func TestTabletForms(t *testing.T) {
 				settlePhone(tt)
 				typeIn(t, tt, d.field, d.text)
 				resize(tt, w, 820)
-				click(t, tt, i18n.T("完成"))
+				click(t, tt, i18n.T("关闭"))
 				settlePhone(tt)
 				if got := d.saved(api.Settings()); got != d.text {
 					t.Errorf("%s, %d wide: saved %q, want %q", d.field, w, got, d.text)
@@ -461,7 +461,7 @@ func TestTabletWebDAVTestsWhatWasTyped(t *testing.T) {
 		t.Helper()
 		until(t, tt, "button to test again", func() bool {
 			b, ok := tt.AccessByRole(ui.RoleButton, i18n.T("测试连接"))
-			return ok && !b.Disabled
+			return ok && !b.Busy && !b.Disabled
 		})
 		settleToast(tt) // what it says
 	}
@@ -492,9 +492,10 @@ func TestTabletWebDAVTestsWhatWasTyped(t *testing.T) {
 			click(t, tt, i18n.T("测试连接"))
 			saveBegins(t, tt, api)
 			noTest(t, tt, api, "before the save is done")
-			if b, ok := tt.AccessByRole(ui.RoleButton, i18n.T("测试连接")); !ok || !b.Disabled {
+			if b, ok := tt.AccessByRole(ui.RoleButton, i18n.T("测试连接")); !ok || !b.Busy {
 				t.Errorf("can be tested again meanwhile: %+v, %v", b, ok)
 			}
+			click(t, tt, i18n.T("测试连接")) // does nothing: one save, one test
 			api.answer <- nil
 			if got := d.of(tests(t, tt, api)); got != d.text {
 				t.Fatalf("tested %q, want %q", got, d.text)
@@ -503,6 +504,7 @@ func TestTabletWebDAVTestsWhatWasTyped(t *testing.T) {
 			if !tt.HasText(i18n.T("连接成功，远程目录可用")) {
 				t.Errorf("does not say so: %q", tt.Texts())
 			}
+			noTest(t, tt, api, "twice")
 		})
 	}
 
@@ -954,7 +956,7 @@ func TestTabletSearchLeadsToSettings(t *testing.T) {
 			look()
 			click(t, tt, i18n.T("配置…"))
 			look()
-			click(t, tt, i18n.T("完成"))
+			click(t, tt, i18n.T("关闭"))
 			settlePhone(tt)
 		}
 		for _, e := range index {
@@ -1154,10 +1156,17 @@ func TestTabletAndroidAppProxyButtons(t *testing.T) {
 	s.navigate(env.Settings, "proxy:app-proxy")
 	settlePhone(tt)
 	settlePhone(tt) // the dialog fades in
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleCheckBox { // an app: a change to give up
+			tapAt(tt, a.Bounds)
+			break
+		}
+	}
+	settlePhone(tt)
 	img := tt.Image()
 	scale := float32(img.Bounds().Dx()) / 1180
 	at := func(x, y float32) color.RGBA { return img.RGBAAt(int(x*scale), int(y*scale)) }
-	for _, name := range []string{"自动选取", "清空已选"} {
+	for _, name := range []string{"放弃"} {
 		b, ok := tt.AccessByRole(ui.RoleButton, i18n.T(name))
 		if !ok {
 			t.Fatalf("no %s: %q", name, tt.Texts())

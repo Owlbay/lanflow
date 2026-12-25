@@ -56,7 +56,7 @@ func testMobileExports(t *testing.T) {
 		{"settings", "lanflow.yaml", env.Settings, "general", func(t *testing.T, tt *ui.Tester) {
 			scrollTo(t, tt, "导出…") // Android has more rows above it
 			click(t, tt, "导出…")
-		}, "导出…", "选择位置并导出…"},
+		}, "导出…", "导出…"},
 		{"connections", "lanflow-connections.csv", env.Conns, "", more("导出 CSV…"), none, ""},
 		{"HAR", "lanflow-capture.har", env.Capture, "", more("导出 HAR（不含正文）"), "", ""},
 		{"root", "lanflow-ca.pem", env.Capture, "", more("导出根证书…"), "", ""},
@@ -70,7 +70,7 @@ func testMobileExports(t *testing.T) {
 			click(t, tt, "导出数据包…")
 			settlePhone(tt)
 			click(t, tt, "导出…")
-		}, "明文导出", none},
+		}, "不加密导出", none},
 		{"probe", "lanflow-probe-report-*.md", env.Probe, "", more("导出完整报告…"), "导出", "导出"},
 	} {
 		for _, d := range []struct {

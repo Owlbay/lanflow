@@ -528,12 +528,17 @@ func TestOverrideEditorSaveError(t *testing.T) {
 	if err := tt.Click("预览差异"); err != nil {
 		t.Fatal(err)
 	}
-	if !p.ov.showDiff || p.ov.diff == nil || !tt.HasText("返回编辑") {
+	if !p.ov.showDiff || p.ov.diff == nil || !tt.HasText("预览差异") {
 		t.Fatal("diff view did not show")
 	}
-	if err := tt.Click("返回编辑"); err != nil {
+	tt.Advance(time.Second) // the layer slid in and takes clicks
+	tt.Frame()
+	if err := tt.Click("返回"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
 	p.SetOverrideText("log-level: warning\n")
 	tt.Frame()
 	if err := tt.Click("保存"); err != nil {

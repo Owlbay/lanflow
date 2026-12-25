@@ -9,6 +9,7 @@ package settings
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -45,6 +46,7 @@ type dataPhoneUI struct {
 		pass, pass2 string
 		secrets     bool
 		err         string
+		errAgain    bool // it is about the passphrase typed again
 	}
 }
 
@@ -313,19 +315,17 @@ func (p *Page) phoneDataPass(c *ui.Context) {
 	if p.dbpShow() {
 		return
 	}
-	phoneGroup(c, func() {
-		phoneField(c, "dbp-pass", i18n.T("导出口令"), i18n.T("导出口令"), &p.dbp.pass, true, false)
-	})
-	if p.dbp.passErr != "" {
-		phoneDangerNote(c, p.dbp.passErr)
+	next := func() {
+		path, pass := p.dbp.pack, p.dbp.pass
+		p.sub = nil
+		go p.dbpImportPlan(path, pass)
 	}
-	phoneActions(c, func() {
-		if actionRow(c, i18n.T("继续"), false, p.dbp.pass == "").Clicked() {
-			path, pass := p.dbp.pack, p.dbp.pass
-			p.sub = nil
-			go p.dbpImportPlan(path, pass)
+	env.RowGroup(c, func() {
+		if env.RowInput(c, &p.dbp.pass, env.RowInputOptions{Label: i18n.T("导出口令"), Err: p.dbp.passErr}).Password().Submitted() && p.dbp.pass != "" {
+			next()
 		}
 	})
+	wideSubmit(c, env.Btn{Kind: env.Primary, Label: i18n.T("继续|授权"), Disabled: p.dbp.pass == "", OnClick: next})
 }
 
 // phoneDataPlan is the plan as one column of cards: the batch choices on
@@ -342,12 +342,17 @@ func (p *Page) phoneDataPlan(c *ui.Context) {
 	names, vals := dbChoiceNames(pack)
 
 	conflicts, open, changes := 0, 0, 0
+	var chosen []string // of each conflict
 	for _, it := range plan.Items {
 		if dbIsConflict(it.State) {
 			conflicts++
-			if !p.dbp.decided[it.Key] {
+			one := ""
+			if p.dbp.decided[it.Key] {
+				one = p.dbp.choices[it.Key]
+			} else {
 				open++
 			}
+			chosen = append(chosen, one)
 		}
 		if it.State != "same" && p.dbp.choices[it.Key] != dbSkip {
 			changes++
@@ -360,13 +365,7 @@ func (p *Page) phoneDataPlan(c *ui.Context) {
 		env.Text(c, env.TextCaption, w).TextColor(k.WarnText).PaddingX(4)
 	}
 	if conflicts > 0 {
-		phoneBlock(c, i18n.Tf("批量处理 %d 项冲突", conflicts), "", func() {
-			for i, v := range vals[:3] {
-				if actionRow(c, names[i], false, false).Clicked() {
-					p.dbpBatch(v)
-				}
-			}
-		})
+		planBatch(c, names[:3], batchValue(chosen, func(one string) string { return mapName(one, vals, names) }), open, func(i int) { p.dbpBatch(vals[i]) })
 	}
 	for _, g := range dbGroups() {
 		var items []model.DataPlanItem
@@ -380,24 +379,14 @@ func (p *Page) phoneDataPlan(c *ui.Context) {
 		if len(items) == 0 {
 			continue
 		}
-		phoneBlock(c, i18n.Tf("%s（%d）", g.title, len(items)), "", func() {
+		env.RowGroup(c.Key(g.title), func() {
 			for _, it := range items {
-				it := it
-				ui.Column(c.Key("dbi-" + it.Key)).FillWidth().Children(func() {
-					p.dbpItem(c, it, names, vals)
-				})
+				p.dbpItem(c, it, names, vals)
 			}
-		})
+		}, env.RowGroupOptions{Title: i18n.Tf("%s · %d", g.title, len(items))})
 	}
-	foot := ""
-	if open > 0 {
-		foot = i18n.Tf("还有 %d 项冲突没有选择", open)
-	}
-	phoneBlock(c, "", foot, func() {
-		if actionRow(c, i18n.T("确认并应用"), false, open > 0 || p.dbpBusy()).Clicked() {
-			p.dbpConfirm(changes)
-		}
-	})
+	busy := p.dbpBusy()
+	wideButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("确认并应用"), Busy: busy, Disabled: open > 0 || busy, OnClick: func() { p.dbpConfirm(changes) }})
 }
 
 func (p *Page) dbpBusy() bool {
@@ -406,40 +395,31 @@ func (p *Page) dbpBusy() bool {
 	return p.dbp.busy
 }
 
-// dbpItem is a card: the name, its kind and state under it, the problems,
-// and the choice as a row that pushes the list of what is allowed.
+// dbpItem is an item: the name, its kind and state under it, the problems, and
+// what to do with it.
 func (p *Page) dbpItem(c *ui.Context, it model.DataPlanItem, names, vals []string) {
 	desc := dbKindName(it.Kind) + " · " + dbStateName(it.State)
 	if it.State == "kindMismatch" && it.RemoteKind != "" {
 		desc += " (" + dbKindName(it.Kind) + " ↔ " + dbKindName(it.RemoteKind) + ")"
 	}
-	cur := valueOr(p.dbp.choices[it.Key], dbSkip)
-	if len(it.Allowed) <= 1 || it.State == "same" {
-		p.e.Kit.Row(c, valueOr(it.Name, it.ID), desc, nil)
-	} else {
-		var opts []string
+	var opts []string
+	if len(it.Allowed) > 1 && it.State != "same" {
 		for i, v := range vals {
-			for _, a := range it.Allowed {
-				if a == v {
-					opts = append(opts, names[i])
-				}
+			if slices.Contains(it.Allowed, v) {
+				opts = append(opts, names[i])
 			}
 		}
-		value := mapName(cur, vals, names)
-		if dbIsConflict(it.State) && !p.dbp.decided[it.Key] {
-			value = i18n.T("请选择")
-		}
-		key := it.Key
-		p.selectRow(c, valueOr(it.Name, it.ID), desc, value, opts, func(v string) {
-			p.mu.Lock()
-			p.dbp.choices[key] = mapValue(v, names, vals)
-			p.dbp.decided[key] = true
-			p.mu.Unlock()
-		})
 	}
-	for _, pr := range it.Problems {
-		errorText(c, pr).PaddingX(20)
+	value := mapName(valueOr(p.dbp.choices[it.Key], dbSkip), vals, names)
+	if dbIsConflict(it.State) && !p.dbp.decided[it.Key] {
+		value = i18n.T("请选择")
 	}
+	planRow(c, valueOr(it.Name, it.ID), desc, it.Problems, value, opts, func(v string) {
+		p.mu.Lock()
+		p.dbp.choices[it.Key] = mapValue(v, names, vals)
+		p.dbp.decided[it.Key] = true
+		p.mu.Unlock()
+	})
 }
 
 // dbpBatch sets choice on every conflict that allows it.
@@ -513,11 +493,7 @@ func (p *Page) phoneDataResult(c *ui.Context) {
 	for _, msg := range res.Errors {
 		phoneDangerNote(c, msg)
 	}
-	phoneActions(c, func() {
-		if actionRow(c, i18n.T("完成"), false, false).Clicked() {
-			p.sub = nil
-		}
-	})
+	wideButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("完成"), OnClick: func() { p.sub = nil }})
 }
 
 // phoneDataExport is the page of 导出数据包: whether to take the links
@@ -526,44 +502,35 @@ func (p *Page) phoneDataResult(c *ui.Context) {
 func (p *Page) phoneDataExport(c *ui.Context) {
 	x := &p.dbp.exp
 	phoneFoot(c, i18n.T("包含全部设置、本地订阅、聚合订阅和聚合模板，可在任意平台导入。"))
-	phoneGroup(c, func() {
-		label := i18n.T("包含订阅链接与手动节点")
-		p.boundSwitchRow(c, "dbp-secrets", label, "", &x.secrets, false)
-	})
+	env.RowGroup(c, func() { env.RowSwitch(c, i18n.T("包含订阅链接与手动节点"), "", &x.secrets) })
 	if x.secrets {
 		env.Text(c, env.TextCaption, exportWarning()).TextColor(env.Tokens(c).WarnText).PaddingX(4)
 	}
-	phoneSpacer(c)
-	phoneGroup(c, func() {
-		phoneField(c, "dbp-xpass", i18n.T("导出口令"), i18n.T("导出口令（至少 8 个字符）"), &x.pass, true, false)
-		phoneField(c, "dbp-xpass2", i18n.T("再输入一次"), i18n.T("再输入一次"), &x.pass2, true, false)
-	})
+	submitted := passphraseRows(c, i18n.T("导出口令"), &x.pass, &x.pass2, x.err, x.errAgain)
 	phoneFoot(c, i18n.T("留空则以明文导出，任何拿到文件的人都能读取订阅内容和凭据。"))
-	if x.err != "" {
-		phoneDangerNote(c, x.err)
+	busy := p.dbpBusy()
+	if submitted && !busy {
+		env.ShowErrors(c)
+		p.dbpExportClick()
 	}
-	phoneActions(c, func() {
-		if actionRow(c, i18n.T("导出…"), false, p.dbpBusy()).Clicked() {
-			p.dbpExportClick()
-		}
-	})
+	wideSubmit(c, env.Btn{Kind: env.Primary, Label: i18n.T("导出…"), Disabled: busy, OnClick: p.dbpExportClick})
 }
 
 // dbpExportClick checks the passphrase, confirms a plain export, then
 // asks where to save.
 func (p *Page) dbpExportClick() {
 	x := &p.dbp.exp
-	x.err = ""
+	x.err, x.errAgain = "", false
 	pass, secrets := x.pass, x.secrets
 	switch {
 	case pass != x.pass2:
-		x.err = i18n.T("两次输入的口令不一致")
+		x.err, x.errAgain = i18n.T("两次输入的口令不一致"), true
 		return
 	case pass != "" && len([]rune(pass)) < 8:
 		x.err = i18n.T("导出口令至少需要 8 个字符")
 		return
 	case pass == "":
-		p.e.Confirm(i18n.T("明文导出？"), i18n.T("没有口令，数据包里的订阅内容和凭据不会加密，任何拿到文件的人都能读取。"), i18n.T("明文导出"), true, func() {
+		p.confirmPlainExport(secrets, func() {
 			p.sub = nil
 			go p.dbpExport("", secrets)
 		})

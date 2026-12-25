@@ -90,7 +90,6 @@ func init() {
 			"保存在系统凭据管理器中": "Kept in the system credential store",
 			"本机没有可用的钥匙串：密码经混淆后保存在设置目录（仅当前用户可读），并非加密":   "No keychain on this machine: the password is kept obfuscated in the settings directory (readable by this user only), not encrypted",
 			"本机没有可用的凭据管理器：密码经混淆后保存在设置目录（仅当前用户可读），并非加密": "No credential store on this machine: the password is kept obfuscated in the settings directory (readable by this user only), not encrypted",
-			"未设置；%s":       "Not set. %s",
 			"输入新密码":        "Enter a new password",
 			"密码已保存":        "Password saved",
 			"密码已清除":        "Password cleared",
@@ -119,9 +118,8 @@ func init() {
 			"服务器上还没有备份":    "No backups on the server yet",
 			"刷新":           "Refresh",
 			"恢复 %s 的备份？":   "Restore the backup of %s?",
-			"备份中的设置、覆写、自定义规则和订阅会应用到本机；内核文件路径和 TUN 开关保持不变。": "The settings, overrides, custom rules and subscriptions of the backup are applied to this machine; the core path and the TUN switch stay as they are.",
-			"删除 %s 的备份？": "Delete the backup of %s?",
-			"备份已删除":      "Backup deleted",
+			"删除 %s 的备份？":   "Delete the backup of %s?",
+			"备份已删除":        "Backup deleted",
 
 			// internal/view/settings/caches.go
 			"缓存":       "Caches",
@@ -158,7 +156,6 @@ func init() {
 			"下载进度":      "Download progress",
 			"正在读取版本列表…": "Loading the release list…",
 			"没有可用的版本":   "No versions available",
-			"读取中…":      "Loading…",
 			"已安装":       "Installed",
 			"使用":        "Use",
 
@@ -204,7 +201,6 @@ func init() {
 
 			// internal/view/settings/kernel.go
 			"内核已更新到 %s":  "Core updated to %s",
-			"更新内核":       "Update Core",
 			"Lanflow 设置": "Lanflow Settings",
 			// The layers of the runtime config (runtimeSource).
 			"手动节点|layer":         "Manual Nodes",
@@ -221,7 +217,6 @@ func init() {
 			"导出设置":               "Export Settings",
 			"包含订阅链接与手动节点":        "Include subscription links and manual nodes",
 			"订阅链接与手动节点含有你的访问令牌或凭据，导出的文件请勿分享给他人。": "Subscription links and manual nodes carry your access tokens or credentials; do not share the exported file.",
-			"选择位置并导出…":      "Choose Location and Export…",
 			"导出 Lanflow 设置": "Export Lanflow Settings",
 			"导入 Lanflow 设置": "Import Lanflow Settings",
 
@@ -257,7 +252,6 @@ func init() {
 			"// main(config, profileName) 返回修改后的配置":                                                      "// Define main(config, profileName) to change the config",
 			"# 在这里写 YAML 覆写，例如\n# log-level: warning\n# +rules:\n#   - DOMAIN-SUFFIX,example.com,DIRECT": "# Write the YAML override here, for example\n# log-level: warning\n# +rules:\n#   - DOMAIN-SUFFIX,example.com,DIRECT",
 			" 追加到后面": " appends",
-			"返回编辑":   "Back to Editing",
 			"生成差异…":  "Generating diff…",
 			"预览差异":   "Preview Diff",
 			"校验中…":   "Validating…",
@@ -273,7 +267,6 @@ func init() {
 			"从链接导入覆写":       "Import Override from Link",
 			"YAML 配置或脚本":    "YAML config or script",
 			"覆写链接":          "Override link",
-			"名称（留空则用文件名）":   "Name (file name when empty)",
 			"覆写名称":          "Override name",
 			"新建覆写":          "New Override",
 			"重命名覆写":         "Rename Override",
@@ -290,8 +283,6 @@ func init() {
 			"订阅使用的覆写":   "Overrides per Subscription",
 			"选择…":       "Choose…",
 			"选择… %s":    "Choose… %s",
-			"选择覆写 · %s": "Choose Overrides · %s",
-			"%s（全局）":    "%s (global)",
 			"仅全局覆写":     "Global overrides only",
 			"全局覆写 + %s": "Global overrides + %s",
 
@@ -415,7 +406,6 @@ func init() {
 			"处于全局或直连模式时显示": "Shown in global or direct mode",
 			"香港 01":        "Hong Kong 01",
 			// internal/view/settings/configsync.go (diff preview)
-			"配置差异 · %s":    "Configuration Diff · %s",
 			"… 其余 %d 行已省略": "… %d more lines omitted",
 			// 设置（一）: the page, its search, and the sections of specs/ui-redesign T22
 			".cn 和常见国内网站不经过内核":              "Skips the core for .cn and well-known mainland sites",

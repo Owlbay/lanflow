@@ -276,7 +276,7 @@ func (p *Page) dnsPhone(c *ui.Context, t *ui.Theme) {
 				value = i18n.Tn(n, "%d 条", n)
 			}
 			if p.navRow(c, i18n.T("自定义 hosts"), "", value) {
-				opts := []func(*phoneSub){multiline, placeholderOpt("router.lan 192.168.1.1")}
+				opts := []func(*phoneSub){multiline, placeholderOpt("router.lan 192.168.1.1"), doneOpt(i18n.T("更新"))}
 				if ro {
 					opts = append(opts, readOnly)
 				}
@@ -335,7 +335,7 @@ func (p *Page) kvRows(c *ui.Context, key string, kvs *[]model.KV, keyHint, value
 }
 
 func (p *Page) hostsDialog(c *ui.Context) {
-	linesDialog(c, &p.hosts, i18n.T("自定义 hosts"), i18n.T("自定义 hosts"), i18n.T("每行一条：域名，空格，IP 或另一个域名。例如 router.lan 192.168.1.1"), i18n.T("完成"), func() {
+	linesDialog(c, &p.hosts, i18n.T("自定义 hosts"), i18n.T("自定义 hosts"), i18n.T("每行一条：域名，空格，IP 或另一个域名。例如 router.lan 192.168.1.1"), i18n.T("更新"), func() {
 		p.dns.hosts = parseHosts(p.hosts.text)
 	}, nil)
 }

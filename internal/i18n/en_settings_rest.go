@@ -4,11 +4,8 @@ package i18n
 func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{
-			"%d 项与其他设备冲突，需要你选择":              "%d conflict with another device; choose which to keep",
-			"iCloud 云盘中已有 lanflow.yaml":      "lanflow.yaml is already in iCloud Drive",
-			"lanflow.yaml 与本机配置不同，请选择保留哪一份：": "lanflow.yaml differs from this device's configuration. Choose which to keep:",
-			"· 使用文件中的配置：替换本机的设置、覆写、自定义规则和订阅，TUN、内核路径等本机项不变。": "· Use the file: replaces this device's settings, overrides, custom rules and subscriptions. TUN, the core path and other local items stay.",
-			"· 用本机配置覆盖文件：原文件备份到数据目录的 sync-backups 文件夹。":      "· Overwrite the file with this device: the original is backed up to the sync-backups folder in the data directory.",
+			"%d 项与其他设备冲突，需要你选择":                    "%d conflict with another device; choose which to keep",
+			"iCloud 云盘中已有 lanflow.yaml":            "lanflow.yaml is already in iCloud Drive",
 			"。留空则反馈只能保存到文件。":                       ". Leave it empty and reports can only be saved to a file.",
 			"仅在 Lanflow 运行时备份":                     "Backs up only while Lanflow is running",
 			"会直连访问每个镜像站":                           "Connects directly to every mirror",

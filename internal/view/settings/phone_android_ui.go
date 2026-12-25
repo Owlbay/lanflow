@@ -135,22 +135,38 @@ func (p *Page) appProxyDialog(c *ui.Context) {
 	if !a.dialog {
 		return
 	}
-	closed := func() {
-		a.dialog = false
-		p.applyAppDraft()
-	}
-	env.Dialog(c.Key("app-proxy"), &a.dialog, env.DialogOptions{Title: i18n.T("分应用代理"), Width: 560},
-		func() {
-			ui.Scroll(c.Key("app-proxy-list")).Height(env.DialogMaxHeight(c, 120)).MinHeight(0).Shrink(1).Children(func() {
-				ui.Column(c).FillWidth().Gap(env.Sizes(c).CardGap).Shrink(0).Children(func() { p.phoneAppProxyPage(c) })
-			})
-		},
-		func() {
-			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("关闭"), OnClick: closed})
-		})
+	env.Dialog(c.Key("app-proxy"), &a.dialog, env.DialogOptions{Title: i18n.T("分应用代理"), Width: env.DialogWideWidth, Menu: p.appProxyMenu()}, func() {
+		env.DialogFields(c, 12, func() { p.phoneAppProxyPage(c) })
+	}, nil)
 	if !a.dialog {
 		p.applyAppDraft()
 	}
+}
+
+// appProxyMenu is the ⋯ of the dialog, for the modes that go by a list of
+// apps: 自动选取 and 清空, buttons on the phone's page.
+func (p *Page) appProxyMenu() func(c *ui.Context, m *ui.Menu) {
+	s := p.current()
+	mode := s.Android.AppProxyMode
+	if mode == "" || mode == model.AndroidAppProxyAll {
+		return nil
+	}
+	return func(_ *ui.Context, m *ui.Menu) {
+		if env.Item(m, i18n.T("自动选取")).Disabled(p.saving).Chosen() {
+			p.applyAutoSelectApps(mode)
+		}
+		if env.Item(m, i18n.T("清空")).Disabled(len(p.appPackages(s)) == 0).Chosen() {
+			p.clearAppPackages()
+		}
+	}
+}
+
+// clearAppPackages unticks every app, saved.
+func (p *Page) clearAppPackages() {
+	p.dropAppDraft()
+	next := p.current()
+	next.Android.AppProxyPackages = nil
+	p.save(next, "", nil)
 }
 
 // appPackages is the package list shown: the draft, or the saved one.
@@ -443,17 +459,13 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 		search := env.SearchBox(c.Key("app-proxy-search"), &p.androidApps.query, i18n.T("搜索应用名称或包名")).Label(i18n.T("搜索应用")).FillWidth()
 		if p.androidApps.dialog {
 			search.Background(env.Groove(c)).NoShadow() // as the dialogs' inputs
+			return                                      // the rest is in the dialog's ⋯
 		}
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			env.Button(c.Key("app-proxy-auto"), env.Btn{Kind: env.Secondary, OnCard: p.androidApps.dialog, Label: i18n.T("自动选取"), Disabled: p.saving,
+			env.Button(c.Key("app-proxy-auto"), env.Btn{Kind: env.Secondary, Label: i18n.T("自动选取"), Disabled: p.saving,
 				OnClick: func() { p.applyAutoSelectApps(mode) }}).Grow(1).Justify(ui.Center)
 			if len(pkgs) > 0 {
-				env.Button(c.Key("app-proxy-clear"), env.Btn{Kind: env.Secondary, OnCard: p.androidApps.dialog, Label: i18n.T("清空"), OnClick: func() {
-					p.dropAppDraft()
-					next := p.current()
-					next.Android.AppProxyPackages = nil
-					p.save(next, "", nil)
-				}}).Label(i18n.T("清空已选"))
+				env.Button(c.Key("app-proxy-clear"), env.Btn{Kind: env.Secondary, Label: i18n.T("清空"), OnClick: p.clearAppPackages}).Label(i18n.T("清空已选"))
 			}
 		})
 	})

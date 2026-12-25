@@ -403,7 +403,7 @@ func testPhoneSettingsGeneralKernel(t *testing.T) {
 		}
 	}
 
-	// An editor: 用户名 saves on 完成.
+	// An editor: 用户名 saves on 保存.
 	open("sync")
 	phoneClick(t, tt, i18n.T("用户名"))
 	if got := s.phoneTitle(); got != i18n.T("用户名") {
@@ -416,12 +416,12 @@ func testPhoneSettingsGeneralKernel(t *testing.T) {
 	tt.ClickAt(in.Bounds.X+in.Bounds.W/2, in.Bounds.Y+in.Bounds.H/2)
 	tt.Type("alice")
 	tt.Frame()
-	phoneClick(t, tt, i18n.T("完成"))
+	phoneClick(t, tt, i18n.T("保存"))
 	if got := api.Settings().WebDAV.User; got != "alice" {
 		t.Fatalf("用户名 saved %q", got)
 	}
 	if got := s.phoneTitle(); got != i18n.T("设置") {
-		t.Fatalf("完成 left %q open", got)
+		t.Fatalf("保存 left %q open", got)
 	}
 
 	// A bad address keeps the editor open with its error.
@@ -430,7 +430,7 @@ func testPhoneSettingsGeneralKernel(t *testing.T) {
 	tt.ClickAt(in.Bounds.X+in.Bounds.W/2, in.Bounds.Y+in.Bounds.H/2)
 	tt.Type("ftp://nas")
 	tt.Frame()
-	phoneClick(t, tt, i18n.T("完成"))
+	phoneClick(t, tt, i18n.T("保存"))
 	if s.phoneTitle() != i18n.T("服务器地址") || !tt.HasText(i18n.T("WebDAV 地址须是以 http:// 或 https:// 开头的完整地址")) {
 		t.Fatalf("a bad address closed the editor: %q %q", s.phoneTitle(), tt.Texts())
 	}

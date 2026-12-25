@@ -43,19 +43,15 @@ func (p *Page) overridePhone(c *ui.Context, list []model.Override, subIDs map[st
 			})
 		}
 		if actionRow(c, i18n.T("新建…"), false, false).Clicked() {
-			p.pushEdit(i18n.T("新建覆写"), "", "", func(v string) error {
-				if name := strings.TrimSpace(v); name != "" {
-					p.saveEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideLocal}, "")
-				}
-				return nil
-			}, placeholderOpt(i18n.T("覆写名称")))
+			p.ovl.name.text = ""
+			p.pushPage(i18n.T("新建覆写"), p.phoneOverrideNew)
 		}
 		if actionRow(c, i18n.T("从文件导入…"), false, false).Clicked() {
 			go p.importOverrideFile()
 		}
 		if actionRow(c, i18n.T("从链接导入…"), false, false).Clicked() {
 			d := &p.ovl.link
-			d.name, d.url, d.err = "", "", ""
+			d.name, d.url, d.urlErr, d.err = "", "", "", ""
 			p.pushPage(i18n.T("从链接导入覆写"), p.phoneOverrideLink)
 		}
 	})
@@ -122,8 +118,7 @@ func (p *Page) phoneOverride(c *ui.Context, id string) {
 	p.mu.Lock()
 	busy := p.ovl.busy[id]
 	p.mu.Unlock()
-	phoneInput(c, "ov-name", i18n.T("覆写名称"), &p.ovl.name.text, i18n.T("覆写名称"), false, false)
-	phoneFoot(c, overrideMeta(o))
+	env.RowGroup(c, func() { overrideNameRow(c, &p.ovl.name.text) }, env.RowGroupOptions{Note: overrideMeta(o)})
 	phoneActions(c, func() {
 		on := o.Enabled
 		if p.phoneSwitchRow(c, "ov-on", i18n.T("启用"), "", &on, busy) {
@@ -174,50 +169,55 @@ func (p *Page) phoneOverride(c *ui.Context, id string) {
 	})
 }
 
+// overrideNameRow is the name of an override, in the dialog and on a phone.
+func overrideNameRow(c *ui.Context, name *string) ui.Element {
+	return env.RowInput(c, name, env.RowInputOptions{Label: i18n.T("覆写名称")}).Autocorrect(false).Capitalize(ui.CapitalizeNone)
+}
+
+// phoneOverrideNew is 新建覆写 on a phone: the name and 创建. Going back makes
+// none.
+func (p *Page) phoneOverrideNew(c *ui.Context) {
+	d := &p.ovl.name
+	create := func() {
+		if name := strings.TrimSpace(d.text); name != "" {
+			p.sub = nil
+			p.saveEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideLocal}, "")
+		}
+	}
+	env.RowGroup(c, func() {
+		if overrideNameRow(c, &d.text).Submitted() {
+			create()
+		}
+	})
+	wideSubmit(c, env.Btn{Kind: env.Primary, Label: i18n.T("创建"), Disabled: strings.TrimSpace(d.text) == "", OnClick: create})
+}
+
 // phoneOverrideLink imports an override from a link: the link, its name,
 // 导入; the page closes once it is in.
 func (p *Page) phoneOverrideLink(c *ui.Context) {
-	e := p.e
 	d := &p.ovl.link
-	if env.AddressKeys(phoneInput(c, "ov-url", i18n.T("覆写链接"), &d.url, "https://", true, d.busy)).Changed() {
-		d.err = ""
+	page := p.sub
+	load := func() {
+		if !d.busy && strings.TrimSpace(d.url) != "" {
+			p.importOverrideLink(func() {
+				if p.sub == page {
+					p.sub = nil
+				}
+			})
+		}
 	}
-	phoneInput(c, "ov-link-name", i18n.T("覆写名称"), &d.name, i18n.T("名称（留空则用文件名）"), false, d.busy)
+	if p.overrideLinkRows(c) {
+		env.ShowErrors(c)
+		load()
+	}
 	if d.err != "" {
 		phoneDangerNote(c, d.err)
 	}
-	phoneFoot(c, i18n.T("支持 YAML 和 JavaScript 文件的链接。"))
 	label := i18n.T("导入")
 	if d.busy {
 		label = i18n.T("正在下载…")
 	}
-	wideButton(c, env.Btn{Kind: env.Primary, Label: label, Busy: d.busy, Disabled: d.busy, OnClick: func() {
-		u := strings.TrimSpace(d.url)
-		if !httpURL(u) {
-			d.err = i18n.T("请输入以 http:// 或 https:// 开头的链接。")
-			return
-		}
-		name := overrideLinkName(u, d.name)
-		d.busy, d.err = true, ""
-		page := p.sub
-		var saved model.Override
-		e.FlushUndo()
-		e.Then(func() error {
-			var err error
-			saved, err = e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideURL, URL: u})
-			return err
-		}, func(err error) {
-			d.busy = false
-			if err != nil {
-				d.err = err.Error()
-				return
-			}
-			if p.sub == page {
-				p.sub = nil
-			}
-			e.Toast(importedScriptNote(saved, i18n.Tf("已导入「%s」", name)), false)
-		})
-	}})
+	wideSubmit(c, env.Btn{Kind: env.Primary, Label: label, Busy: d.busy, Disabled: d.busy || strings.TrimSpace(d.url) == "", OnClick: load})
 }
 
 // pushSelection pushes a subscription's choice of overrides; the choice
@@ -256,26 +256,12 @@ func (p *Page) pushSelection(s model.Subscription, list []model.Override) {
 	}
 }
 
-// phoneSelection lists the overrides with the subscription's checked; the
-// global ones always are.
+// phoneSelection lists the overrides, those of the subscription on.
 func (p *Page) phoneSelection(c *ui.Context) {
-	e := p.e
-	d := &p.ovl.sel
 	list := p.overrides()
-	phoneGroup(c, func() {
-		if len(list) == 0 {
-			env.Text(c, env.TextBody, i18n.T("还没有覆写")).TextColor(env.Tokens(c).Muted).Padding(12, 20)
-		}
-		for _, o := range list {
-			ui.Column(c.Key("sel-" + o.ID)).FillWidth().Children(func() {
-				if o.Global {
-					p.phoneValueRow(c, o.Name, "", i18n.T("全局"))
-					return
-				}
-				if phoneCheckRow(c, e.Kit, o.Name, d.chosen[o.ID]) {
-					d.chosen[o.ID] = !d.chosen[o.ID]
-				}
-			})
-		}
-	})
+	if len(list) == 0 {
+		phoneFoot(c, i18n.T("还没有覆写"))
+		return
+	}
+	p.selectionRows(c, list)
 }

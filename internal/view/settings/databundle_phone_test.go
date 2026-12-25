@@ -45,7 +45,7 @@ func TestDataBundlePhonePlan(t *testing.T) {
 	p.dbpSyncPlan()
 	tt.Frame()
 	tt.Frame()
-	for _, want := range range3("冲突（1）", "将下载（1）", "将上传（1）", "已一致（1）", "批量处理 1 项冲突", "还有 1 项冲突没有选择") {
+	for _, want := range range3("冲突 · 1", "将下载 · 1", "将上传 · 1", "已一致 · 1", "全部冲突", "还有 1 项冲突没有选择") {
 		if !tt.HasText(want) {
 			t.Fatalf("%q missing: %q", want, tt.Texts())
 		}
@@ -59,9 +59,7 @@ func TestDataBundlePhonePlan(t *testing.T) {
 	if len(f.DataBundleChoices()) != 0 {
 		t.Fatal("confirmed with an open conflict")
 	}
-	if err := tt.Click("两份都保留"); err != nil {
-		t.Fatal(err)
-	}
+	chooseOption(t, tt, "全部冲突", "两份都保留")
 	tt.Frame()
 	if tt.HasText("还有 1 项冲突没有选择") {
 		t.Fatalf("conflict still open: %q", tt.Texts())
@@ -89,7 +87,7 @@ func TestDataBundlePhoneNeedsPassphrase(t *testing.T) {
 	f.DataBundle().PlanErr = app.ErrDataNeedsPassphrase
 	p.dbpSyncPlan()
 	tt.Frame()
-	if tt.HasText("批量处理") || tt.HasText("确认并应用") {
+	if tt.HasText("全部冲突") || tt.HasText("确认并应用") {
 		t.Fatalf("plan page opened: %q", tt.Texts())
 	}
 	if len(r.toasts) != 1 || !strings.Contains(r.toasts[0], "同步口令") {

@@ -2,7 +2,6 @@ package settings
 
 import (
 	"errors"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -27,7 +26,7 @@ const repoURL = "https://github.com/Owlbay/lanflow"
 type feedbackUI struct {
 	open         bool
 	endpoint     field
-	endpointErr  string
+	fields       savingFields
 	token        string
 	tokenSession int
 }
@@ -55,7 +54,7 @@ func (p *Page) feedbackRows(c *ui.Context, t *ui.Theme, s model.Settings) {
 		}
 	}
 	e.Kit.Row(c, i18n.T("反馈上报"), desc, func() {
-		cardButton(c, i18n.T("配置…"), false, func() { p.fbk.open, p.fbk.endpointErr = true, "" }).Description(i18n.T("反馈上报"))
+		cardButton(c, i18n.T("配置…"), false, func() { p.fbk.open = true }).Description(i18n.T("反馈上报"))
 	})
 }
 
@@ -90,7 +89,7 @@ func (p *Page) phoneFeedback(c *ui.Context, t *ui.Theme, s model.Settings) {
 					p.save(s, "", nil)
 				}
 				return nil
-			}, address, placeholderOpt("https://lanflow-feedback.example.workers.dev"))
+			}, address, placeholderOpt("https://lanflow-feedback.example.workers.dev"), doneOpt(i18n.T("保存")))
 		}
 		tok := i18n.T("未设置")
 		if info.TokenSet {
@@ -109,73 +108,67 @@ func (p *Page) phoneFeedback(c *ui.Context, t *ui.Theme, s model.Settings) {
 	})
 }
 
+// saveFeedbackToken stores the token typed.
+func (p *Page) saveFeedbackToken() {
+	f := &p.fbk
+	tok := f.token
+	if strings.TrimSpace(tok) == "" {
+		return
+	}
+	f.token = ""
+	f.tokenSession++
+	p.e.Run(func() error { return p.e.API.SetFeedbackToken(tok) }, i18n.T("令牌已保存"))
+}
+
+// clearFeedbackToken forgets the one stored.
+func (p *Page) clearFeedbackToken() {
+	p.e.Run(func() error { return p.e.API.SetFeedbackToken("") }, i18n.T("令牌已清除"))
+}
+
 // phoneFeedbackToken is the token's page on a phone: a new one to type
 // and 保存, 清除 when one is set.
 func (p *Page) phoneFeedbackToken(c *ui.Context) {
-	e := p.e
 	f := &p.fbk
-	info := e.API.FeedbackInfo()
+	set := p.e.API.FeedbackInfo().TokenSet
 	ph := i18n.T("输入令牌")
-	if info.TokenSet {
+	if set {
 		ph = "••••••••"
 	}
 	save := func() {
-		tok := f.token
-		if strings.TrimSpace(tok) == "" {
-			return
+		if strings.TrimSpace(f.token) != "" {
+			p.sub = nil
+			p.saveFeedbackToken()
 		}
-		f.token = ""
-		f.tokenSession++
-		p.sub = nil
-		e.Run(func() error { return e.API.SetFeedbackToken(tok) }, i18n.T("令牌已保存"))
 	}
-	phoneGroup(c, func() {
-		if phoneField(c, "fb-token-"+strconv.Itoa(f.tokenSession), i18n.T("访问令牌"), ph, &f.token, true, false).Submitted() {
+	env.RowGroup(c, func() {
+		if env.RowInput(c, &f.token, env.RowInputOptions{Label: i18n.T("访问令牌"), Placeholder: ph}).Password().Submitted() {
 			save()
 		}
-	})
-	phoneFoot(c, i18n.T("可选，保存在本机的安全存储中"))
-	wideButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("保存"), Disabled: strings.TrimSpace(f.token) == "", OnClick: save})
-	if info.TokenSet {
-		phoneSpacer(c)
-		phoneGroup(c, func() {
-			if actionRow(c, i18n.T("清除令牌"), true, false).Clicked() {
+	}, env.RowGroupOptions{Note: i18n.T("可选，保存在本机的安全存储中")})
+	wideSubmit(c, env.Btn{Kind: env.Primary, Label: i18n.T("保存"), Disabled: strings.TrimSpace(f.token) == "", OnClick: save})
+	if set {
+		env.RowGroup(c.Key("clear"), func() {
+			env.RowAction(c, env.Btn{Kind: env.Danger, Label: i18n.T("清除令牌"), OnClick: func() {
 				p.sub = nil
-				e.Run(func() error { return e.API.SetFeedbackToken("") }, i18n.T("令牌已清除"))
-			}
+				p.clearFeedbackToken()
+			}})
 		})
 	}
 }
 
-const feedbackWidth = 520 // of feedbackConfigDialog
-
-// feedbackFieldWidth is how wide the address may be beside its example, which
-// breaks at its spaces and hyphens: 280, or what the dialog has room for.
-func feedbackFieldWidth(c *ui.Context, example string) float32 {
-	if env.TextScale(c) > 1 {
-		return 280 // under it
-	}
-	size, weight := env.TextStyle(c, env.TextCaption)
-	long := float32(0)
-	for _, word := range strings.FieldsFunc(example, func(r rune) bool { return r == ' ' || r == '-' }) {
-		w, _ := c.MeasureText(0, ui.Span{Text: word, Size: size, Weight: weight})
-		long = max(long, w)
-	}
-	// Of the panel: what is around the card, in the row and between its parts.
-	return min(280, feedbackWidth-2*env.Sizes(c).DialogPad-2-36-2*12-long-1)
-}
-
+// feedbackConfigDialog is where reports go. The address saves as it commits,
+// and as the dialog closes.
 func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings, info model.FeedbackInfo) {
 	e := p.e
 	f := &p.fbk
 	if !f.open {
 		return
 	}
-	saveEndpoint := func() {
-		v := strings.TrimRight(strings.TrimSpace(f.endpoint.text), "/")
+	saveEndpoint := func(v string) string {
+		v = strings.TrimRight(v, "/")
 		switch {
 		case v != "" && !validEndpoint(v):
-			f.endpointErr = i18n.T("上报地址须是以 https:// 开头的完整地址")
+			return i18n.T("上报地址须是以 https:// 开头的完整地址")
 		case v != s.Feedback.Endpoint:
 			s.Feedback.Endpoint = v
 			if v == "" {
@@ -183,9 +176,10 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 			}
 			p.save(s, "", nil)
 		}
+		return ""
 	}
-	env.Dialog(c.Key("feedback-config"), &f.open, env.DialogOptions{Title: i18n.T("反馈上报"), Width: feedbackWidth},
-		func() {
+	env.Dialog(c.Key("feedback-config"), &f.open, env.DialogOptions{Title: i18n.T("反馈上报")}, func() {
+		f.fields.view(c, func() {
 			k := env.Tokens(c)
 			size, _ := env.TextStyle(c, env.TextCaption)
 			ui.RichText(c).FontSize(size).TextColor(k.Muted).Children(func() {
@@ -193,80 +187,32 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 				env.Link(c, "docs/feedback-api.md", feedbackDocURL)
 				ui.Text(c, i18n.T("。留空则反馈只能保存到文件。"))
 			})
-			env.Card(c).Shrink(0).Dividers(1, env.CardHair(c)).Children(func() {
-				example := i18n.T("例如 https://lanflow-feedback.example.workers.dev")
-				e.Kit.Row(c, i18n.T("上报地址"), example, func() {
-					ui.Column(c).Gap(4).AlignItems(ui.End).Shrink(1).MinWidth(0).MaxWidthPercent(100).Children(func() {
-						if f.endpointErr == "" {
-							f.endpoint.show(s.Feedback.Endpoint)
-						}
-						in := env.AddressKeys(rowInput(c, "fb-endpoint", &f.endpoint.text, feedbackFieldWidth(c, example), f.endpointErr)).Label(i18n.T("上报地址"))
-						if in.Changed() {
-							f.endpointErr = ""
-						}
-						if f.endpoint.commit(in) {
-							saveEndpoint()
-						}
-						if f.endpointErr != "" {
-							errorText(c, f.endpointErr)
-						}
-					})
-				})
-				tokDesc := i18n.T("可选，保存在系统钥匙串中")
-				if info.TokenSet {
-					tokDesc = i18n.T("已设置；保存在系统钥匙串中")
-				}
-				if !e.Mac {
-					tokDesc = i18n.T("可选，保存在系统凭据管理器中")
-					if info.TokenSet {
-						tokDesc = i18n.T("已设置；保存在系统凭据管理器中")
-					}
-				}
-				if e.Mobile { // the field's dots say that one is set
-					tokDesc = i18n.T("可选，保存在本机的安全存储中")
-				}
-				e.Kit.Row(c, i18n.T("访问令牌"), tokDesc, func() {
-					ui.Row(c.Key("fb-token-" + strconv.Itoa(f.tokenSession))).Gap(8).Wrap().AlignItems(ui.Center).Justify(ui.End).Children(func() {
-						ph := i18n.T("输入令牌")
-						if info.TokenSet {
-							ph = "••••••••"
-						}
-						in := rowInput(c, "fb-token", &f.token, 160, "").Password().Placeholder(ph).Label(i18n.T("访问令牌"))
-						save := func() {
-							tok := f.token
-							if strings.TrimSpace(tok) == "" {
-								return
-							}
-							f.token = ""
-							f.tokenSession++
-							e.Run(func() error { return e.API.SetFeedbackToken(tok) }, i18n.T("令牌已保存"))
-						}
-						if in.Submitted() {
-							save()
-						}
-						cardButton(c, i18n.T("保存"), strings.TrimSpace(f.token) == "", save)
-						if info.TokenSet {
-							cardButton(c, i18n.T("清除"), false, func() {
-								e.Run(func() error { return e.API.SetFeedbackToken("") }, i18n.T("令牌已清除"))
-							})
-						}
-					})
-				})
-				e.Kit.Row(c, i18n.T("出错时自动上报"), i18n.T("只发送错误摘要（时间、类别、脱敏后的消息与版本），不含诊断信息和日志"), func() {
-					v := s.Feedback.AutoReport
-					if flip(c, "fb-auto", i18n.T("出错时自动上报"), &v, p.saving || s.Feedback.Endpoint == "") {
-						s.Feedback.AutoReport = v
-						p.save(s, "", nil)
-					}
-				})
+			env.RowGroup(c, func() {
+				env.AddressKeys(f.fields.row(c, &f.endpoint, s.Feedback.Endpoint,
+					env.RowInputOptions{Label: i18n.T("上报地址"), Placeholder: "https://feedback.example.com"}, saveEndpoint))
 			})
-		},
-		func() {
-			env.SubmitButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("完成"), OnClick: func() {
-				if f.endpoint.take() {
-					saveEndpoint()
+			tokNote := i18n.T("可选，保存在系统凭据管理器中")
+			switch {
+			case e.Mobile:
+				tokNote = i18n.T("可选，保存在本机的安全存储中")
+			case e.Mac:
+				tokNote = i18n.T("可选，保存在系统钥匙串中")
+			}
+			env.RowGroup(c, func() {
+				secretRow(c, i18n.T("访问令牌"), i18n.T("输入令牌"), f.tokenSession, &f.token, info.TokenSet, p.saveFeedbackToken)
+				if info.TokenSet {
+					env.RowAction(c, env.Btn{Label: i18n.T("清除令牌"), OnClick: p.clearFeedbackToken})
 				}
-				f.open = false
-			}})
+			}, env.RowGroupOptions{Note: tokNote})
+			env.RowGroup(c, func() {
+				auto := s.Feedback.AutoReport
+				if env.RowSwitch(c, i18n.T("出错时自动上报"), i18n.T("只发送错误摘要（时间、类别、脱敏后的消息与版本），不含诊断信息和日志"), &auto).
+					Disabled(p.saving || s.Feedback.Endpoint == "").Changed() {
+					s.Feedback.AutoReport = auto
+					p.save(s, "", nil)
+				}
+			})
 		})
+	}, nil)
+	f.fields.closing(c, &f.open)
 }

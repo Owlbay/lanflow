@@ -55,7 +55,7 @@ func TestDataBundlePlanDialog(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	for _, s := range []string{"冲突 · 1", "将上传 · 1", "将下载 · 1", "已一致 · 1", "本地订阅", "聚合订阅", "还有 1 个冲突项未选择"} {
+	for _, s := range []string{"冲突 · 1", "将上传 · 1", "将下载 · 1", "已一致 · 1", "本地订阅", "聚合订阅", "还有 1 项冲突没有选择"} {
 		if !tt.HasText(s) {
 			t.Fatalf("%q missing: %q", s, tt.Texts())
 		}
@@ -70,10 +70,7 @@ func TestDataBundlePlanDialog(t *testing.T) {
 	if slices.Contains(f.DataBundleCalls(), "apply") {
 		t.Fatal("applied with an unresolved conflict")
 	}
-	if err := tt.Click("全部：保留本机"); err != nil {
-		// the batch buttons are labelled by the choice alone
-		clickRole(t, tt, ui.RoleButton, "保留本机")
-	}
+	chooseOption(t, tt, "全部冲突", "保留本机")
 	tt.Frame()
 	if pd.unresolved() != 0 {
 		t.Fatalf("conflict still unresolved: %v", pd.choices)

@@ -4,11 +4,8 @@ package i18n
 func init() {
 	register(KO, func() map[string]string {
 		return map[string]string{
-			"%d 项与其他设备冲突，需要你选择":              "다른 기기와 충돌하는 항목 %d개, 선택이 필요합니다",
-			"iCloud 云盘中已有 lanflow.yaml":      "iCloud Drive에 lanflow.yaml이 이미 있습니다",
-			"lanflow.yaml 与本机配置不同，请选择保留哪一份：": "lanflow.yaml이 이 기기의 구성과 다릅니다. 어느 쪽을 유지할지 선택하세요:",
-			"· 使用文件中的配置：替换本机的设置、覆写、自定义规则和订阅，TUN、内核路径等本机项不变。": "· 파일의 구성 사용: 이 기기의 설정, 오버라이드, 사용자 규칙, 구독을 대체합니다. TUN, 코어 경로 등 기기별 항목은 그대로입니다.",
-			"· 用本机配置覆盖文件：原文件备份到数据目录的 sync-backups 文件夹。":      "· 이 기기의 구성으로 파일 덮어쓰기: 원본 파일은 데이터 폴더의 sync-backups 폴더에 백업합니다.",
+			"%d 项与其他设备冲突，需要你选择":                    "다른 기기와 충돌하는 항목 %d개, 선택이 필요합니다",
+			"iCloud 云盘中已有 lanflow.yaml":            "iCloud Drive에 lanflow.yaml이 이미 있습니다",
 			"。留空则反馈只能保存到文件。":                       ". 비우면 피드백은 파일로만 저장할 수 있습니다.",
 			"仅在 Lanflow 运行时备份":                     "Lanflow 실행 중에만 백업",
 			"会直连访问每个镜像站":                           "모든 미러에 직접 연결합니다",

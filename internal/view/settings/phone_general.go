@@ -69,22 +69,6 @@ func infoRow(c *ui.Context, label, desc, value string) {
 	})
 }
 
-// phoneSpacer sets two groups of a pushed page further apart.
-func phoneSpacer(c *ui.Context) { ui.Box(c).Height(4) }
-
-// phoneField is a full-width field among a card's rows; password hides
-// what is typed.
-func phoneField(c *ui.Context, key, label, placeholder string, text *string, password, disabled bool) ui.Element {
-	var in ui.Element
-	ui.Box(c).Padding(12).Children(func() {
-		in = textField(c, key, label, text, placeholder, "").Disabled(disabled)
-		if password {
-			in.Password()
-		}
-	})
-	return in
-}
-
 // httpURL reports whether v is an http:// or https:// address.
 func httpURL(v string) bool {
 	return strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://")
