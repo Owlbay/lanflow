@@ -42,6 +42,7 @@ var phoneSettingsSnapshots = []snapshot{
 	}},
 	{name: "settings-kernel", page: env.Settings, arg: "kernel"},
 	{name: "settings-advanced", page: env.Settings, arg: "advanced"},
+	{name: "settings-about", page: env.Settings, arg: "about"},
 	{name: "settings-general-mid", page: env.Settings, arg: "general", prep: func(_ *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		tt.Scroll(195, 500, 0, 700)
 		pass(tt, time.Second)

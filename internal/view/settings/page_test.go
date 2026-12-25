@@ -817,6 +817,7 @@ func TestUpdateInfoNotes(t *testing.T) {
 
 	// 查看更新内容 in 关于, desktop.
 	p3 := New(e)
+	p3.tab = tabAbout
 	p3.SetUpdater(&fakeUpdater{enabled: true, up: &fakeUpdate{version: "0.4.0"}}, nil)
 	tt := ui.NewTester(p3.View, 1000, 1600)
 	p3.CheckAppUpdate(true, nil)
@@ -840,6 +841,7 @@ func TestUpdateInfoNotes(t *testing.T) {
 	pe, _ := testEnv(f)
 	pe.SetForm(env.FormPhone)
 	p4 := New(pe)
+	p4.tab = tabAbout
 	p4.SetUpdater(&fakeUpdater{enabled: true, up: &fakeUpdate{version: "0.4.0"}}, nil)
 	phoneShown := 0
 	p4.SetShowUpdateNotes(func() { phoneShown++ })
@@ -872,6 +874,7 @@ func TestAppUpdateDisabledState(t *testing.T) {
 	f := fake.NewInstant()
 	e, r := testEnv(f)
 	p := New(e)
+	p.tab = tabAbout
 	p.SetUpdater(&fakeUpdater{enabled: false}, func() { t.Fatal("relaunched") })
 	tt := ui.NewTester(p.View, 1000, 900)
 	if !tt.HasText("此版本未配置更新源") || !tt.HasText("检查更新") {
@@ -896,8 +899,9 @@ func TestAppUpdateFlow(t *testing.T) {
 	p := New(e)
 	fu := &fakeUpdater{enabled: true}
 	relaunched := 0
+	p.tab = tabAbout
 	p.SetUpdater(fu, func() { relaunched++ })
-	tt := ui.NewTester(p.View, 1000, 1600) // tall enough for 关于 below 菜单栏显示, 配置同步 and 备份与同步
+	tt := ui.NewTester(p.View, 1000, 1600)
 	if !tt.HasText("每天启动时检查一次") || !tt.HasText("自动检查更新") {
 		t.Fatalf("enabled state missing: %q", tt.Texts())
 	}
@@ -952,6 +956,7 @@ func TestAppUpdateFlow(t *testing.T) {
 	// Install failure keeps the app and says so.
 	p2 := New(e)
 	bad := &fakeUpdate{version: "0.3.0", installErr: errors.New("signature mismatch")}
+	p2.tab = tabAbout
 	p2.SetUpdater(&fakeUpdater{enabled: true, up: bad}, func() { t.Fatal("relaunched after a failed install") })
 	tt2 := ui.NewTester(p2.View, 1000, 1500)
 	if err := tt2.Click("检查更新"); err != nil {

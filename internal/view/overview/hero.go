@@ -259,10 +259,11 @@ func mainRoute(rs []route) *route {
 	return nil
 }
 
-// heroTile is the size of the region's tile beside the node.
+// heroTile is the size of the country's flag beside the node, or of the tile
+// in its place.
 const heroTile = 44
 
-// heroNode is the node in use, with its region and its latency.
+// heroNode is the node in use, with the flag of its country and its latency.
 func (p *Page) heroNode(c *ui.Context, st model.Status, rs []route) {
 	k, z := env.Tokens(c), env.Sizes(c)
 	px := p.e.API.Proxies()
@@ -282,11 +283,13 @@ func (p *Page) heroNode(c *ui.Context, st model.Status, rs []route) {
 		}
 	}
 	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Center().Size(heroTile, heroTile).Shrink(0).Radius(z.MenuRadius).Background(k.Track).AccessHidden(true).Children(func() {
-			// The tile keeps its size, and so does what is in it.
-			size, _ := env.TextStyle(c, env.TextBodyStrong)
-			env.Text(c, env.TextBodyStrong, code).FontSize(size / env.TextScale(c)).TextColor(k.Nav).SingleLine()
-		})
+		if !env.Flag(c, code, heroTile) {
+			ui.Row(c).Center().Size(heroTile, heroTile).Shrink(0).Radius(z.MenuRadius).Background(k.Track).AccessHidden(true).Children(func() {
+				// The tile keeps its size, and so does what is in it.
+				size, _ := env.TextStyle(c, env.TextBodyStrong)
+				env.Text(c, env.TextBodyStrong, code).FontSize(size / env.TextScale(c)).TextColor(k.Nav).SingleLine()
+			})
+		}
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
 			t := env.NodeName(c, env.Text(c, env.TextHero, name))
 			if name != node || t.Truncated() {
@@ -302,7 +305,8 @@ func (p *Page) heroNode(c *ui.Context, st model.Status, rs []route) {
 	})
 }
 
-// heroFacts are the exit's address, how long the core runs and its memory.
+// heroFacts are the exit's address, how long the core runs and whose network
+// the exit is in.
 func (p *Page) heroFacts(c *ui.Context, st model.Status, rs []route, state env.ConnState) {
 	k := env.Tokens(c)
 	fact := func(label, value string) {
@@ -312,25 +316,22 @@ func (p *Page) heroFacts(c *ui.Context, st model.Status, rs []route, state env.C
 		ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
 			env.Text(c, env.TextCaption, label).TextColor(k.Muted).SingleLine()
 			v := env.Num(c, env.TextBodyStrong, value).SingleLine()
-			if v.Truncated() { // an IPv6 address
+			if v.Truncated() { // an IPv6 address, a long name
 				v.Tooltip(value)
 			}
 		})
 	}
-	ip, uptime, memory := "", "", ""
+	ip, uptime, org := "", "", ""
 	if rt := mainRoute(rs); rt != nil && state == env.ConnOn {
-		ip = rt.Exit.Exit.IP
+		ip, org = rt.Exit.Exit.IP, rt.Exit.Exit.ISP
 	}
 	if !st.StartedAt.IsZero() {
 		uptime = env.FmtDuration(time.Since(st.StartedAt))
 	}
-	if st.Memory > 0 {
-		memory = env.FmtBytes(st.Memory)
-	}
 	ui.Row(c).Gap(16).GapY(8).Wrap().Shrink(1).MinWidth(0).Children(func() {
 		fact(i18n.T("出口 IP"), ip)
 		fact(i18n.T("已运行"), uptime)
-		fact(i18n.T("内存"), memory)
+		fact(i18n.T("组织"), org)
 	})
 }
 

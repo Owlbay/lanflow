@@ -16,7 +16,7 @@ import (
 
 // phoneSettingsTabs are the settings sections of a phone: TUN (the VPN is
 // the phone's TUN) and Agent (no local API on a phone) are left out.
-var phoneSettingsTabs = []string{"general", "proxy", "dns", "sniffer", "override", "kernel", "advanced", "sync"}
+var phoneSettingsTabs = []string{"general", "proxy", "dns", "sniffer", "override", "kernel", "advanced", "sync", "about"}
 
 // sectionChips are the sections in the strip under 设置's title, by name.
 func sectionChips(tt *ui.Tester) map[string]ui.AccessInfo {
@@ -69,7 +69,8 @@ func testPhoneSettingsSections(t *testing.T) {
 		t.Fatalf("设置 has the sections %v", chips)
 	}
 	hidden := map[string][]string{
-		"general": {"开机时启动", "启动后自动开启系统代理", "启动时不显示窗口", "关闭窗口时", "全局快捷键", "配置文件夹", "应用更新"},
+		"general": {"开机时启动", "启动后自动开启系统代理", "启动时不显示窗口", "关闭窗口时", "全局快捷键", "配置文件夹", "应用更新", "反馈上报"},
+		"about":   {"应用更新", "关窗不断网", "接入 AI agent"},
 		"proxy":   {"允许局域网连接", "不走代理的地址"},
 		"kernel":  {"内核更新", "安装其他版本…", "内核文件"},
 	}
@@ -99,7 +100,7 @@ func testPhoneSettingsSections(t *testing.T) {
 		if chip := sectionChips(tt)[settings.TabTitleOf(key)]; !chip.Selected || chip.Bounds.X < 0 || chip.Bounds.X+chip.Bounds.W > 390 {
 			t.Fatalf("%s opened again: its chip is %+v", key, chip)
 		}
-		shown := map[string]string{"general": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "kernel": "日志级别", "advanced": "IPv6", "sync": "同步位置"}
+		shown := map[string]string{"general": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "kernel": "日志级别", "advanced": "IPv6", "sync": "同步位置", "about": "主要功能"}
 		if want, ok := shown[key]; ok && !tt.HasText(i18n.T(want)) {
 			t.Fatalf("%s does not show %q: %q", key, want, tt.Texts())
 		}
@@ -365,7 +366,8 @@ func testPhoneSettingsGeneralKernel(t *testing.T) {
 		key  string
 		want []string
 	}{
-		{"general", []string{"外观", "语言", "触感反馈", "设置文件", "诊断信息", "缓存", "上报地址", "访问令牌"}},
+		{"general", []string{"外观", "语言", "触感反馈", "设置文件", "诊断信息", "缓存"}},
+		{"about", []string{"主要功能", "使用文档", "更新日志", "Mihomo 许可证", "反馈问题", "上报地址", "访问令牌"}},
 		{"sync", []string{"同步位置", "服务器地址", "保留份数", "立即备份", "测试连接", "服务器上的备份"}},
 		{"kernel", []string{"内核版本", "日志级别", "GeoIP 数据库", "GEOIP 规则使用", "自动更新", "更新地理数据库", "GitHub 镜像", "镜像测速"}},
 	} {

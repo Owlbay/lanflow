@@ -16,7 +16,7 @@ var shownAs = map[string]string{
 
 var (
 	quotedName = regexp.MustCompile(`[「“]([^「」“”%]+)[」”]`)
-	// A path written without quotes: 请在 设置 › 常规 › 关于 中填写.
+	// A path written without quotes: 请在 设置 › 关于 中填写.
 	barePath = regexp.MustCompile(`(?:^|[^统])(设置(?: [›→] [^\s，。；、）」]+)+)`)
 	pathSep  = regexp.MustCompile(` [›→] `)
 )

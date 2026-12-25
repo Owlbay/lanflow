@@ -11,6 +11,7 @@
 //	    the system rounds itself (scripts/build-ios.sh)
 //	  - out/android-foreground.png: the swallow of the Android launcher icon
 //	  - the Android widgets' logo, drawable-nodpi/ic_lanflow_logo.png
+//	  - the icon in 设置 › 关于, light and dark: internal/view/settings/logo-*.png
 package main
 
 import (
@@ -32,6 +33,7 @@ const (
 	dir       = "scripts/icon"
 	out       = dir + "/out"
 	widgetPNG = "internal/platform/tunnel/android/kotlin/src/main/res/drawable-nodpi/ic_lanflow_logo.png"
+	aboutPNG  = "internal/view/settings/logo-"
 
 	// The plate takes 824 of the canvas's 1024 pixels, as macOS wants it.
 	plate = 824.0
@@ -48,6 +50,8 @@ func main() {
 	// A launcher may cut an adaptive icon to a circle 66 of its 108 dp wide.
 	writePNG(out+"/android-foreground.png", scaled(light.swallow, 0.78), 1024)
 	writePNG(widgetPNG, crop(light.all), 144)
+	writePNG(aboutPNG+"light.png", crop(light.all), 192)
+	writePNG(aboutPNG+"dark.png", crop(dark.all), 192)
 
 	icon := out + "/AppIcon.icon"
 	write(icon+"/Assets/light.svg", []byte(scaled(light.swallow, size/plate)))

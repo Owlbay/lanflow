@@ -14,7 +14,7 @@ RETENTION_DAYS = "90"         # KV metadata TTL; add an R2 lifecycle rule with t
 
 # Secret, not a var:  npx wrangler secret put REPORT_TOKEN
 # When set, requests must carry  Authorization: Bearer <token>  (the token
-# entered in Lanflow › Settings › General › About › Feedback reporting).
+# entered in Lanflow › Settings › About › Feedback reporting).
 
 [[kv_namespaces]]
 binding = "REPORTS"

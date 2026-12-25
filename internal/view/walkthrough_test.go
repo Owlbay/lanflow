@@ -296,7 +296,7 @@ func TestDarkLinksReadable(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		_, s, tt := newTest(t)
 		tt.SetDark(dark)
-		s.navigate(env.Settings, "general")
+		s.navigate(env.Settings, "about")
 		resize(tt, 1180, 4000)
 		links := 0
 		for _, e := range layoutOf(tt) {

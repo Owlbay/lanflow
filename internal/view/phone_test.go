@@ -530,7 +530,7 @@ func TestAndroidPhoneNoOverflowAndDayNight(t *testing.T) {
 			tt.Frame()
 			checkBounds(prefix+"/more", false)
 
-			for _, sec := range []string{"general", "proxy", "proxy:app-proxy", "dns", "sniffer", "override", "kernel", "advanced", "sync"} {
+			for _, sec := range []string{"general", "proxy", "proxy:app-proxy", "dns", "sniffer", "override", "kernel", "advanced", "sync", "about"} {
 				s.phoneHub = false
 				s.navigate(env.Settings, sec)
 				tt.Frame()

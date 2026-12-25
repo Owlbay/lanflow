@@ -309,6 +309,7 @@ func TestPhoneAndroidUpdateUI(t *testing.T) {
 	up := &fakeUpdate{version: "0.2.0"}
 	fu := &fakeUpdater{enabled: true, up: up}
 	p.SetUpdater(fu, nil)
+	p.tab = tabAbout
 
 	tt := ui.NewTester(p.View, 390, 2200)
 	if !tt.HasText("应用更新") || !tt.HasText("检查更新") {
@@ -370,6 +371,7 @@ func TestPhoneAndroidUpdateUI(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	mobile.SetLook(mobile.Material)
 	pEN := New(e)
+	pEN.tab = tabAbout
 	upEN := &fakeUpdate{version: "0.2.0"}
 	pEN.SetUpdater(&fakeUpdater{enabled: true, up: upEN}, nil)
 	ttEN := ui.NewTester(pEN.View, 390, 2200)
