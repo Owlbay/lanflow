@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,9 +21,10 @@ var wireDirs = []string{"internal/platform/helper/protocol", "internal/platform/
 // toolDirs are programs run while developing, not part of the app.
 var toolDirs = []string{"internal/profile/internal", "internal/app/remote/apigen", "internal/rpc/rpctest"}
 
-func wireKeys() map[string]bool {
+// wireKeys returns the wire keys lang has entries for itself.
+func wireKeys(lang string) map[string]bool {
 	out := map[string]bool{}
-	for _, fn := range wireLoaders {
+	for _, fn := range catalogOf(lang).wireLoaders {
 		for k := range fn() {
 			out[k] = true
 		}
@@ -31,15 +33,13 @@ func wireKeys() map[string]bool {
 }
 
 // TestWireTexts fails when the helper or the capture agent has a Chinese
-// text Message cannot translate, and when a wire key matches none of their
-// texts. A text put together with + has the key with a verb for the rest
-// ("X: " + err: "X: %s").
+// text Message cannot say in a language the app ships, and when a wire key
+// of any language matches none of their texts. A text put together with +
+// has the key with a verb for the rest ("X: " + err: "X: %s").
 func TestWireTexts(t *testing.T) {
-	keys, all := wireKeys(), strings.Builder{}
-	var frags []string
-	for k := range keys {
-		frags = append(frags, verbRe.Split(k, -1)...)
-	}
+	type text struct{ at, s string }
+	var texts []text
+	all := strings.Builder{}
 	for _, dir := range wireDirs {
 		files, err := filepath.Glob(filepath.Join("..", "..", filepath.FromSlash(dir), "*.go"))
 		if err != nil || len(files) == 0 {
@@ -68,27 +68,43 @@ func TestWireTexts(t *testing.T) {
 					return true
 				}
 				all.WriteString(s + "\x00")
-				if Has(s) && (keys[s] || !verbRe.MatchString(s)) {
-					return true
-				}
-				for _, fr := range frags {
-					if fr == s {
-						return true
-					}
-				}
-				t.Errorf("%s: no wire entry for %q (en_wire_*.go)", fset.Position(lit.Pos()), s)
+				texts = append(texts, text{fset.Position(lit.Pos()).String(), s})
 				return true
 			})
 		}
 	}
-	for k := range keys {
-		for _, fr := range verbRe.Split(k, -1) {
-			// "X：" may be the text X with "：" + the rest after it.
-			if hasCJK(fr) && !strings.Contains(all.String(), strings.TrimSuffix(fr, "：")) {
-				t.Errorf("wire entry %q matches no text of the helper or the capture agent", k)
-				break
+	for _, lang := range translations() {
+		t.Run(lang, func(t *testing.T) {
+			keys, table := wireKeys(lang), catalogOf(lang).table()
+			var frags []string
+			for k := range keys {
+				frags = append(frags, verbRe.Split(k, -1)...)
 			}
-		}
+			for _, x := range texts {
+				_, has := table[x.s]
+				if !shipped(lang) || has && (keys[x.s] || !verbRe.MatchString(x.s)) || slices.Contains(frags, x.s) {
+					continue
+				}
+				t.Errorf("%s: no wire entry for %q (%s_wire_*.go)", x.at, x.s, lang)
+			}
+			for k := range keys {
+				for _, fr := range verbRe.Split(k, -1) {
+					// "X：" may be the text X with "：" + the rest after it.
+					if hasCJK(fr) && !strings.Contains(all.String(), strings.TrimSuffix(fr, "：")) {
+						t.Errorf("wire entry %q matches no text of the helper or the capture agent", k)
+						break
+					}
+				}
+			}
+			// The same wire keys as English: one registered as a plain entry
+			// would be said in English once formatted.
+			wire := wireKeys(EN)
+			for k := range table {
+				if wire[k] && !keys[k] {
+					t.Errorf("%q is a wire key: pass its table to registerWire", k)
+				}
+			}
+		})
 	}
 }
 
@@ -124,27 +140,50 @@ func TestMessage(t *testing.T) {
 	}
 }
 
+// TestMessageFollowsLanguage: what Message remembers of a text belongs to
+// the language it was said in.
+func TestMessageFollowsLanguage(t *testing.T) {
+	const wrapped = "写入配置失败: %w"
+	useTable(t, JA, nil, map[string]string{wrapped: "設定を書き込めませんでした: %w"})
+	useTable(t, KO, nil, map[string]string{wrapped: "설정을 쓰지 못했습니다: %w"})
+	in := "写入配置失败: 文件类型或属主不安全: 属主 501"
+	inner := "Unsafe file type or owner: owner 501" // no entry of their own
+	for range 2 {
+		for lang, want := range map[string]string{
+			ZH: in,
+			EN: "Failed to write the config: " + inner,
+			JA: "設定を書き込めませんでした: " + inner,
+			KO: "설정을 쓰지 못했습니다: " + inner,
+		} {
+			SetLang(lang)
+			if got := Message(in); got != want {
+				t.Errorf("Message in %s = %q, want %q", lang, got, want)
+			}
+		}
+	}
+	SetLang(JA)
+	if got := MessageIn("ReferenceError: 写入配置失败: x at 1", []string{wrapped}); got != "ReferenceError: 設定を書き込めませんでした: x at 1" {
+		t.Errorf("MessageIn: %q", got)
+	}
+}
+
 // TestEveryWireKeyTranslates formats each wire key with plain arguments and
 // reads it back: a more general key must not take its texts.
 func TestEveryWireKeyTranslates(t *testing.T) {
 	t.Cleanup(func() { SetLang(ZH) })
-	SetLang(EN)
-	for k := range wireKeys() {
-		n := 0
-		text := verbRe.ReplaceAllStringFunc(k, func(v string) string {
-			if v == "%%" {
-				return "%"
-			}
-			n++
-			return "arg" + strconv.Itoa(n)
-		})
-		got := Message(text)
-		if hasCJK(got) {
-			t.Errorf("Message(%q) = %q", text, got)
-		}
-		for i := 1; i <= n; i++ {
-			if !strings.Contains(got, "arg"+strconv.Itoa(i)) {
-				t.Errorf("Message(%q) = %q lost argument %d", text, got, i)
+	for _, lang := range translations() {
+		SetLang(lang)
+		for k := range wireKeys(lang) {
+			var args []string
+			text := verbRe.ReplaceAllStringFunc(k, func(v string) string {
+				if v == "%%" {
+					return "%"
+				}
+				args = append(args, "arg"+strconv.Itoa(len(args)+1))
+				return args[len(args)-1]
+			})
+			if got, want := Message(text), fill(catalogOf(lang).table()[k], args); got != want {
+				t.Errorf("%s: Message(%q) = %q, want %q", lang, text, got, want)
 			}
 		}
 	}
