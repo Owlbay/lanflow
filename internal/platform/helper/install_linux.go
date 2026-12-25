@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"lanflow/internal/i18n"
 )
 
 // execCommand runs a command and returns its combined output; tests replace it.
@@ -23,7 +25,7 @@ var execCommand = func(ctx context.Context, name string, args ...string) ([]byte
 var currentUID = os.Getuid
 
 // errCanceled is returned when the user dismisses the polkit authorization dialog.
-var errCanceled = errors.New("已取消授权")
+var errCanceled = i18n.Error("已取消授权")
 
 // installedHelperBin is the root-owned helper binary invoked by systemd.
 const installedHelperBin = "/usr/local/libexec/lanflow-helper"
@@ -86,22 +88,22 @@ func uninstall(ctx context.Context) error {
 
 func checkOptions(o InstallOptions) error {
 	for _, p := range []struct{ name, path string }{
-		{"权限组件", o.HelperBin},
-		{"Mihomo 内核", o.CoreBin},
-		{"数据目录", o.DataDir},
+		{i18n.T("权限组件"), o.HelperBin},
+		{i18n.T("Mihomo 内核"), o.CoreBin},
+		{i18n.T("数据目录"), o.DataDir},
 	} {
 		if p.path == "" || !filepath.IsAbs(p.path) {
-			return fmt.Errorf("%s路径必须是绝对路径: %q", p.name, p.path)
+			return fmt.Errorf(i18n.T("%s路径必须是绝对路径: %q"), p.name, p.path)
 		}
 	}
 	if fi, err := os.Stat(o.HelperBin); err != nil || !fi.Mode().IsRegular() {
-		return fmt.Errorf("找不到权限组件程序: %s", o.HelperBin)
+		return fmt.Errorf(i18n.T("找不到权限组件程序: %s"), o.HelperBin)
 	}
 	if fi, err := os.Stat(o.CoreBin); err != nil || !fi.Mode().IsRegular() {
-		return fmt.Errorf("找不到 Mihomo 内核: %s", o.CoreBin)
+		return fmt.Errorf(i18n.T("找不到 Mihomo 内核: %s"), o.CoreBin)
 	}
 	if fi, err := os.Stat(o.DataDir); err != nil || !fi.IsDir() {
-		return fmt.Errorf("数据目录不存在: %s", o.DataDir)
+		return fmt.Errorf(i18n.T("数据目录不存在: %s"), o.DataDir)
 	}
 	return nil
 }
@@ -126,7 +128,7 @@ func helperBinary() (string, error) {
 			return filepath.Clean(c), nil
 		}
 	}
-	return "", errors.New("找不到权限组件程序，无法移除")
+	return "", errors.New(i18n.T("找不到权限组件程序，无法移除"))
 }
 
 // verifiedExec returns a /bin/sh script, run as root via pkexec, that copies
@@ -145,7 +147,7 @@ func verifiedExec(src, sum string, args []string) string {
 		`cp ` + shellQuote(src) + ` "$d/lanflow-helper"`,
 		`chmod 0700 "$d/lanflow-helper"`,
 		`s=$(sha256sum "$d/lanflow-helper" | awk '{print $1}')`,
-		`if [ "$s" != ` + shellQuote(sum) + ` ]; then echo ` + shellQuote(verifyFailed) + ` >&2; exit 1; fi`,
+		`if [ "$s" != ` + shellQuote(sum) + ` ]; then echo ` + shellQuote(i18n.T(verifyFailed)) + ` >&2; exit 1; fi`,
 		`"$d/lanflow-helper" ` + strings.Join(quoted, " "),
 	}, "; ")
 }
@@ -154,7 +156,7 @@ func runPkexec(ctx context.Context, args ...string) error {
 	out, err := execCommand(ctx, "pkexec", args...)
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) || strings.Contains(err.Error(), "executable file not found") {
-			return errors.New("没有找到 pkexec（polkit），无法请求管理员权限安装权限组件")
+			return errors.New(i18n.T("没有找到 pkexec（polkit），无法请求管理员权限安装权限组件"))
 		}
 		msg := strings.TrimSpace(string(out))
 		if isPkexecCanceled(err, msg) {
@@ -163,7 +165,7 @@ func runPkexec(ctx context.Context, args ...string) error {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return fmt.Errorf("权限组件操作失败: %s", lastLine(msg))
+		return fmt.Errorf(i18n.T("权限组件操作失败: %s"), helperOutput(msg))
 	}
 	return nil
 }
@@ -184,9 +186,4 @@ func isPkexecCanceled(err error, out string) bool {
 
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return strings.TrimSpace(lines[len(lines)-1])
 }

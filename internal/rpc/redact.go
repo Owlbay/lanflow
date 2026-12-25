@@ -16,6 +16,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/applog"
 	"lanflow/internal/capture/redact"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
 
@@ -1006,7 +1007,7 @@ func keepManualNodeSecrets(api app.API, in model.ManualNode) (model.ManualNode, 
 			if !found || f.src == "" {
 				return in, &Error{
 					Code:    CodeInvalidParams,
-					Message: fmt.Sprintf("手动节点字段 %s 的值 *** 是脱敏后的占位符，不对应任何已保存的凭据：新节点请填写完整凭据", f.name),
+					Message: i18n.Tf("手动节点字段 %s 的值 *** 是脱敏后的占位符，不对应任何已保存的凭据：新节点请填写完整凭据", f.name),
 				}
 			}
 			*f.dst = f.src

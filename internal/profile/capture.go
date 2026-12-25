@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"lanflow/internal/i18n"
 )
 
 // HTTPS 选择性解密 layer (docs/capture.md §3). Selected connections go to
@@ -318,7 +320,7 @@ func scrubCaptureRefs(c *composer) []string {
 		if layer == "" {
 			layer = layerSub
 		}
-		warns = append(warns, layer+"："+fmt.Sprintf(format, args...))
+		warns = append(warns, layer+"："+fmt.Sprintf(i18n.T(format), args...))
 	}
 	isCaptureName := func(s string) bool {
 		return strings.HasPrefix(strings.ToUpper(s), CaptureOutboundPrefix) || strings.HasPrefix(strings.ToLower(s), captureNamePrefix)
@@ -339,10 +341,10 @@ func scrubCaptureRefs(c *composer) []string {
 		}
 		seq.Content = out
 	}
-	filterRules(mapGet(c.root, "rules"), "规则")
+	filterRules(mapGet(c.root, "rules"), i18n.T("规则|kind"))
 	if sr := deref(mapGet(c.root, "sub-rules")); sr != nil && sr.Kind == yaml.MappingNode {
 		for i := 1; i < len(sr.Content); i += 2 {
-			filterRules(sr.Content[i], "子规则")
+			filterRules(sr.Content[i], i18n.T("子规则"))
 		}
 	}
 
@@ -454,7 +456,7 @@ func captureFindProcess(c *composer, cp Capture) []string {
 		}
 		c.layer = layerCapture
 		c.set("find-process-mode", strNode("strict"))
-		return []string{layerCapture + "：按程序解密需要识别进程，find-process-mode 已由 off 临时改为 strict"}
+		return []string{layerCapture + "：" + i18n.T("按程序解密需要识别进程，find-process-mode 已由 off 临时改为 strict")}
 	}
 	c.layer = layerCapture
 	c.set("find-process-mode", strNode("always"))

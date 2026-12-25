@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
 
@@ -54,7 +55,7 @@ func get(parent context.Context) (model.NetInfo, error) {
 	if err != nil || a == nil {
 		info.LANIP = lanAddress()
 		if info.LANIP == "" {
-			return info, errors.New("未检测到可用的网络连接")
+			return info, errors.New(i18n.T("未检测到可用的网络连接"))
 		}
 		return info, nil
 	}

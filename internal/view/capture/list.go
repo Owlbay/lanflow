@@ -50,7 +50,7 @@ func (p *Page) rows(paused bool) []model.CaptureFlow {
 			continue
 		}
 		if q != "" {
-			sumHit := strings.Contains(strings.ToLower(f.Host+" "+f.Path+" "+f.Method+" "+f.Process+" "+strconv.Itoa(f.Status)+" "+f.Error), q)
+			sumHit := strings.Contains(strings.ToLower(f.Host+" "+f.Path+" "+f.Method+" "+f.Process+" "+strconv.Itoa(f.Status)+" "+i18n.Message(f.Error)), q)
 			bodyHit := bsActive && f.ID > 0 && bsIDs[f.ID]
 			if !sumHit && !bodyHit {
 				continue
@@ -485,7 +485,7 @@ func (p *Page) result(c *ui.Context, f model.CaptureFlow, st model.CaptureStatus
 	tag := env.Tag(c, text, kind)
 	all := flagTexts(f)
 	if failed(f) {
-		all = append(all, f.Error)
+		all = append(all, i18n.Message(f.Error))
 	}
 	if len(all) > 0 && (len(all) > 1 || all[0] != text) {
 		tag.Tooltip(strings.Join(all, " · "))

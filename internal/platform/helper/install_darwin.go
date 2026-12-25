@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"lanflow/internal/i18n"
 )
 
 // execCommand runs a command and returns its combined output; tests
@@ -29,7 +31,7 @@ const (
 )
 
 // errCanceled is returned when the user dismisses the authorization dialog.
-var errCanceled = errors.New("已取消授权")
+var errCanceled = i18n.Error("已取消授权")
 
 func install(ctx context.Context, o InstallOptions) error {
 	if err := checkOptions(o); err != nil {
@@ -54,7 +56,7 @@ func install(ctx context.Context, o InstallOptions) error {
 		return err
 	}
 	args := []string{"install", "--core", core, "--core-sha256", coreSum, "--data-dir", o.DataDir, "--uid", strconv.Itoa(currentUID())}
-	if err := runPrivilegedShell(ctx, verifiedExec(o.HelperBin, sum, args), installPrompt); err != nil {
+	if err := runPrivilegedShell(ctx, verifiedExec(o.HelperBin, sum, args), i18n.T(installPrompt)); err != nil {
 		return err
 	}
 	return waitInstalled(ctx, 10*time.Second)
@@ -74,26 +76,26 @@ func uninstall(ctx context.Context) error {
 		}
 		shell = verifiedExec(bin, sum, []string{"uninstall"})
 	}
-	if err := runPrivilegedShell(ctx, shell, uninstallPrompt); err != nil {
+	if err := runPrivilegedShell(ctx, shell, i18n.T(uninstallPrompt)); err != nil {
 		return err
 	}
 	return waitUninstalled(ctx, 5*time.Second)
 }
 
 func checkOptions(o InstallOptions) error {
-	for _, p := range []struct{ name, path string }{{"权限组件", o.HelperBin}, {"Mihomo 内核", o.CoreBin}, {"数据目录", o.DataDir}} {
+	for _, p := range []struct{ name, path string }{{i18n.T("权限组件"), o.HelperBin}, {i18n.T("Mihomo 内核"), o.CoreBin}, {i18n.T("数据目录"), o.DataDir}} {
 		if p.path == "" || !filepath.IsAbs(p.path) {
-			return fmt.Errorf("%s路径必须是绝对路径: %q", p.name, p.path)
+			return fmt.Errorf(i18n.T("%s路径必须是绝对路径: %q"), p.name, p.path)
 		}
 	}
 	if fi, err := os.Stat(o.HelperBin); err != nil || !fi.Mode().IsRegular() {
-		return fmt.Errorf("找不到权限组件程序: %s", o.HelperBin)
+		return fmt.Errorf(i18n.T("找不到权限组件程序: %s"), o.HelperBin)
 	}
 	if fi, err := os.Stat(o.CoreBin); err != nil || !fi.Mode().IsRegular() {
-		return fmt.Errorf("找不到 Mihomo 内核: %s", o.CoreBin)
+		return fmt.Errorf(i18n.T("找不到 Mihomo 内核: %s"), o.CoreBin)
 	}
 	if fi, err := os.Stat(o.DataDir); err != nil || !fi.IsDir() {
-		return fmt.Errorf("数据目录不存在: %s", o.DataDir)
+		return fmt.Errorf(i18n.T("数据目录不存在: %s"), o.DataDir)
 	}
 	return nil
 }
@@ -117,7 +119,7 @@ func helperBinary() (string, error) {
 			return filepath.Clean(c), nil
 		}
 	}
-	return "", errors.New("找不到权限组件程序，无法移除")
+	return "", errors.New(i18n.T("找不到权限组件程序，无法移除"))
 }
 
 // installedHelperBin is the root-owned copy the LaunchDaemon runs.
@@ -146,7 +148,7 @@ func verifiedExec(src, sum string, args []string) string {
 		`/bin/cp ` + shellQuote(src) + ` "$d/lanflow-helper"`,
 		`/bin/chmod 0700 "$d/lanflow-helper"`,
 		`s=$(/usr/bin/shasum -a 256 "$d/lanflow-helper" | /usr/bin/awk '{print $1}')`,
-		`if [ "$s" != ` + shellQuote(sum) + ` ]; then echo ` + shellQuote(verifyFailed) + ` >&2; exit 1; fi`,
+		`if [ "$s" != ` + shellQuote(sum) + ` ]; then echo ` + shellQuote(i18n.T(verifyFailed)) + ` >&2; exit 1; fi`,
 		`"$d/lanflow-helper" ` + strings.Join(run, " "),
 	}, "; ")
 }
@@ -163,7 +165,7 @@ func runPrivilegedShell(ctx context.Context, shell string, prompt string) error 
 		if msg == "" {
 			msg = err.Error()
 		}
-		return fmt.Errorf("权限组件操作失败: %s", lastLine(msg))
+		return fmt.Errorf(i18n.T("权限组件操作失败: %s"), helperOutput(msg))
 	}
 	return nil
 }
@@ -197,9 +199,4 @@ func appleQuote(s string) string {
 // isUserCanceled recognizes osascript's cancellation error (-128).
 func isUserCanceled(out string) bool {
 	return strings.Contains(out, "(-128)") || strings.Contains(out, "User canceled") || strings.Contains(out, "用户已取消")
-}
-
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return strings.TrimSpace(lines[len(lines)-1])
 }

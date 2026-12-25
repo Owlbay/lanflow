@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"lanflow/internal/geo"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
 
@@ -29,7 +30,7 @@ type TraceResult struct {
 // TraceStatusError is a trace answered with an HTTP status other than 200.
 type TraceStatusError struct{ Code int }
 
-func (e *TraceStatusError) Error() string { return fmt.Sprintf("Cloudflare 返回 HTTP %d", e.Code) }
+func (e *TraceStatusError) Error() string { return i18n.Tf("Cloudflare 返回 HTTP %d", e.Code) }
 
 // TraceBodyError is an HTTP 200 whose body is no trace.
 type TraceBodyError struct{ reason string }
@@ -43,16 +44,16 @@ func (l *locator) probe(ctx context.Context, sel SelectFunc, probePort int, node
 	defer l.probeMu.Unlock()
 
 	if sel == nil {
-		return model.ExitInfo{}, errors.New("探测失败：没有可用的节点切换函数")
+		return model.ExitInfo{}, errors.New(i18n.T("探测失败：没有可用的节点切换函数"))
 	}
 	if err := sel(ctx, node); err != nil {
-		return model.ExitInfo{}, fmt.Errorf("切换探测节点「%s」失败：%w", node, err)
+		return model.ExitInfo{}, fmt.Errorf(i18n.T("切换探测节点「%s」失败：%w"), node, err)
 	}
 
 	start := l.now()
 	tr, err := Trace(ctx, l.proxyClient(probePort, probeTimeout), l.traceURL)
 	if err != nil {
-		return model.ExitInfo{}, fmt.Errorf("经节点「%s」探测出口失败：%w", node, err)
+		return model.ExitInfo{}, fmt.Errorf(i18n.T("经节点「%s」探测出口失败：%w"), node, err)
 	}
 	rtt := l.now().Sub(start)
 
@@ -84,7 +85,7 @@ func (l *locator) record(node string, tr TraceResult, measuredAt time.Time, rtt 
 
 	if err := l.store(cacheEntry{ExitInfo: info, ProbeRTT: rtt}); err != nil {
 		// The measurement is still good; only persistence failed.
-		return info, fmt.Errorf("保存出口缓存失败：%w", err)
+		return info, fmt.Errorf(i18n.T("保存出口缓存失败：%w"), err)
 	}
 	return info, nil
 }
@@ -111,11 +112,11 @@ func Trace(ctx context.Context, client *http.Client, url string) (TraceResult, e
 		return TraceResult{}, err
 	}
 	if len(body) > maxTraceBody {
-		return TraceResult{}, &TraceBodyError{"响应超过 64 KB，可能被中间设备劫持"}
+		return TraceResult{}, &TraceBodyError{i18n.T("响应超过 64 KB，可能被中间设备劫持")}
 	}
 	tr := parseTrace(string(body))
 	if tr.IP == "" {
-		return TraceResult{}, &TraceBodyError{"响应中没有 ip 字段，可能被中间设备劫持"}
+		return TraceResult{}, &TraceBodyError{i18n.T("响应中没有 ip 字段，可能被中间设备劫持")}
 	}
 	return tr, nil
 }

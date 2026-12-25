@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"lanflow/internal/i18n"
 )
 
 // ExpectedHelperSHA256 is the hex SHA-256 of the lanflow-helper binary
@@ -27,7 +29,7 @@ var ExpectedHelperSHA256 string
 func helperDigest(bin string) (string, error) {
 	sum, err := fileSHA256(bin)
 	if err != nil {
-		return "", fmt.Errorf("无法读取权限组件程序: %w", err)
+		return "", fmt.Errorf(i18n.T("无法读取权限组件程序: %w"), err)
 	}
 	return checkHelperDigest(sum)
 }
@@ -37,7 +39,7 @@ func helperDigest(bin string) (string, error) {
 func checkHelperDigest(sum string) (string, error) {
 	if want := strings.ToLower(strings.TrimSpace(ExpectedHelperSHA256)); want != "" {
 		if sum != want {
-			return "", errors.New("权限组件程序校验失败，与应用构建时记录的不一致，请重新下载安装 Lanflow")
+			return "", errors.New(i18n.T("权限组件程序校验失败，与应用构建时记录的不一致，请重新下载安装 Lanflow"))
 		}
 		return want, nil
 	}
@@ -53,10 +55,10 @@ func checkHelperDigest(sum string) (string, error) {
 func coreDigest(bin, want string) (string, error) {
 	sum, err := fileSHA256(bin)
 	if err != nil {
-		return "", fmt.Errorf("无法读取 Mihomo 内核: %w", err)
+		return "", fmt.Errorf(i18n.T("无法读取 Mihomo 内核: %w"), err)
 	}
 	if want = strings.ToLower(strings.TrimSpace(want)); want != "" && sum != want {
-		return "", errors.New("Mihomo 内核校验失败，与预期的摘要不一致")
+		return "", errors.New(i18n.T("Mihomo 内核校验失败，与预期的摘要不一致"))
 	}
 	return sum, nil
 }

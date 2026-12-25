@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"lanflow/internal/app"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
 
@@ -88,11 +89,11 @@ type guard struct {
 }
 
 func denied(format string, args ...any) error {
-	return &Error{Code: CodeDenied, Message: fmt.Sprintf(format, args...)}
+	return &Error{Code: CodeDenied, Message: fmt.Sprintf(i18n.T(format), args...)}
 }
 
 func refused(format string, args ...any) error {
-	return &Error{Code: CodeConsent, Message: fmt.Sprintf(format, args...)}
+	return &Error{Code: CodeConsent, Message: fmt.Sprintf(i18n.T(format), args...)}
 }
 
 // highImpact are the writes that replace the configuration in use or cut
@@ -406,7 +407,7 @@ func (g *guard) setGrant(agent string, allow bool) error {
 	}
 	next.AgentGrants = append(out, model.AgentGrant{Agent: agent, Allow: allow, At: time.Now()})
 	if err := g.api.UpdateSettings(base, next); err != nil {
-		return fmt.Errorf("无法保存授权结果: %w", err)
+		return fmt.Errorf(i18n.T("无法保存授权结果: %w"), err)
 	}
 	return nil
 }

@@ -9,12 +9,14 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"lanflow/internal/core"
+	"lanflow/internal/i18n"
 	"lanflow/internal/platform/helper/protocol"
 )
 
@@ -43,16 +45,16 @@ var (
 // Errors returned by Check and Install.
 var (
 	// ErrNotRunning: nothing answers on the helper endpoint.
-	ErrNotRunning = errors.New("权限组件未安装或未运行")
+	ErrNotRunning = i18n.Error("权限组件未安装或未运行")
 	// ErrProtocolMismatch: the helper speaks another protocol version.
-	ErrProtocolMismatch = errors.New("权限组件协议版本与应用不一致，请重新安装权限组件")
+	ErrProtocolMismatch = i18n.Error("权限组件协议版本与应用不一致，请重新安装权限组件")
 	// ErrVersionMismatch: the helper is another release than the app ships.
-	ErrVersionMismatch = errors.New("权限组件版本与应用不一致，请重新安装权限组件")
+	ErrVersionMismatch = i18n.Error("权限组件版本与应用不一致，请重新安装权限组件")
 	// ErrCoreMismatch: the helper runs another core than the app's, which an
 	// update of the app or of its core file replaced.
-	ErrCoreMismatch = errors.New("权限组件登记的 Mihomo 内核与当前内核不一致，请重新安装权限组件")
+	ErrCoreMismatch = i18n.Error("权限组件登记的 Mihomo 内核与当前内核不一致，请重新安装权限组件")
 	// ErrDowngrade: Install would replace a newer helper with an older one.
-	ErrDowngrade = errors.New("已安装的权限组件比应用自带的版本更新，拒绝降级")
+	ErrDowngrade = i18n.Error("已安装的权限组件比应用自带的版本更新，拒绝降级")
 )
 
 // VersionError carries both versions; it matches ErrVersionMismatch or
@@ -64,7 +66,7 @@ type VersionError struct {
 }
 
 func (e *VersionError) Error() string {
-	return fmt.Sprintf("%v（已安装 %s，应用自带 %s）", e.Kind, e.Installed, e.Bundled)
+	return i18n.Tf("%v（已安装 %s，应用自带 %s）", e.Kind, e.Installed, e.Bundled)
 }
 
 func (e *VersionError) Unwrap() error { return e.Kind }
@@ -92,7 +94,7 @@ var helperVersionOf = func(ctx context.Context, bin string) (string, error) {
 	}
 	v, ok := protocol.ParseVersionLine(string(out))
 	if !ok {
-		return "", fmt.Errorf("无法识别权限组件版本: %q", strings.TrimSpace(string(out)))
+		return "", fmt.Errorf(i18n.T("无法识别权限组件版本: %q"), strings.TrimSpace(string(out)))
 	}
 	return v, nil
 }
@@ -134,10 +136,10 @@ func check(ctx context.Context) error {
 		}
 		// An old helper refuses our request version with an error
 		// response.
-		return fmt.Errorf("%w: %v", ErrProtocolMismatch, err)
+		return fmt.Errorf("%w: %v", ErrProtocolMismatch, i18n.Foreign(err))
 	}
 	if resp.Protocol != protocol.Version {
-		return fmt.Errorf("%w（权限组件协议 %d，应用协议 %d）", ErrProtocolMismatch, resp.Protocol, protocol.Version)
+		return fmt.Errorf(i18n.T("%w（权限组件协议 %d，应用协议 %d）"), ErrProtocolMismatch, resp.Protocol, protocol.Version)
 	}
 	want := expectedVersion()
 	if c, ok := protocol.CompareVersions(resp.Version, want); ok && c < 0 {
@@ -181,7 +183,7 @@ func waitInstalled(ctx context.Context, d time.Duration) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return errors.New("权限组件已安装但没有响应，请稍后重试或重新安装")
+			return errors.New(i18n.T("权限组件已安装但没有响应，请稍后重试或重新安装"))
 		}
 		select {
 		case <-ctx.Done():
@@ -196,7 +198,7 @@ func waitUninstalled(ctx context.Context, d time.Duration) error {
 	deadline := time.Now().Add(d)
 	for reachable(ctx) {
 		if time.Now().After(deadline) {
-			return errors.New("权限组件仍在运行，移除可能未完成")
+			return errors.New(i18n.T("权限组件仍在运行，移除可能未完成"))
 		}
 		select {
 		case <-ctx.Done():
@@ -269,12 +271,12 @@ func (r *runner) StageConfig(ctx context.Context, spec core.Spec) (string, error
 	resp, err := r.c.Call(cctx, protocol.Request{Op: protocol.OpStage, Spec: toWire(spec)})
 	if err != nil {
 		if !isTransport(err) && strings.Contains(err.Error(), unknownOpText) {
-			return "", fmt.Errorf("%w: %v", core.ErrStageUnsupported, err)
+			return "", fmt.Errorf("%w: %v", core.ErrStageUnsupported, i18n.Foreign(err))
 		}
 		return "", wrapTransport(err)
 	}
 	if resp.ConfigPath == "" {
-		return "", errors.New("权限组件没有返回配置路径，请重新安装权限组件")
+		return "", errors.New(i18n.T("权限组件没有返回配置路径，请重新安装权限组件"))
 	}
 	return resp.ConfigPath, nil
 }
@@ -512,9 +514,9 @@ func (r *runner) poll(ctx context.Context, ch chan error) {
 
 		var exit error
 		if resp.ExitError != "" {
-			exit = errors.New(resp.ExitError)
+			exit = i18n.Foreign(errors.New(resp.ExitError))
 		} else {
-			exit = errors.New("Mihomo 已退出")
+			exit = errors.New(i18n.T("Mihomo 已退出"))
 		}
 		r.reportExit(ctx, ch, exit)
 		return
@@ -527,7 +529,7 @@ func (r *runner) recordPollError(failures *int, lastOK time.Time, err error, ctx
 	if stalled && time.Since(lastOK) < r.stallLimit() || !stalled && *failures < 3 {
 		return true
 	}
-	exit := fmt.Errorf("权限组件无响应，%w: %w", core.ErrStateUnknown, err)
+	exit := fmt.Errorf(i18n.T("权限组件无响应，%w: %w"), core.ErrStateUnknown, i18n.Foreign(err))
 	r.reportExit(ctx, ch, exit)
 	return false
 }
@@ -566,12 +568,12 @@ func (r *runner) waitDuration() time.Duration {
 }
 
 // wrapTransport turns a connection failure into a user-facing message;
-// application errors from the helper are already in Chinese.
+// application errors, which the helper words in Chinese, are translated.
 func wrapTransport(err error) error {
 	if isTransport(err) {
-		return fmt.Errorf("无法连接权限组件，请重新安装权限组件后再启用 TUN 模式（%v）", err)
+		return fmt.Errorf(i18n.T("无法连接权限组件，请重新安装权限组件后再启用 TUN 模式（%v）"), err)
 	}
-	return err
+	return i18n.Foreign(err)
 }
 
 func isTransport(err error) bool {
@@ -597,4 +599,28 @@ func (r *runner) stallLimit() time.Duration {
 func isTimeoutErr(err error) bool {
 	var ne net.Error
 	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// helperOutput is the last line an elevated command printed, translated:
+// the helper prints "lanflow-helper: <Chinese text>", and osascript puts
+// its own words before that and the exit status, " (1)", after it.
+func helperOutput(out string) string {
+	const mark = "lanflow-helper: "
+	line := lastLine(out)
+	i := strings.Index(line, mark)
+	if i < 0 {
+		return line
+	}
+	text, status := line[i+len(mark):], ""
+	if m := exitStatusRe.FindStringIndex(text); m != nil {
+		text, status = text[:m[0]], text[m[0]:]
+	}
+	return line[:i+len(mark)] + i18n.Message(text) + status
+}
+
+var exitStatusRe = regexp.MustCompile(` \(-?\d+\)$`)
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }

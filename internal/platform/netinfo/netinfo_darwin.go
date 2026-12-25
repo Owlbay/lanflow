@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"sync"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
 
@@ -74,9 +75,9 @@ func get(parent context.Context) (model.NetInfo, error) {
 
 	if info.Interface == "" && info.LANIP == "" {
 		if err := ctx.Err(); err != nil {
-			return info, errors.New("读取本机网络信息超时")
+			return info, errors.New(i18n.T("读取本机网络信息超时"))
 		}
-		return info, errors.New("未检测到可用的网络连接")
+		return info, errors.New(i18n.T("未检测到可用的网络连接"))
 	}
 	return info, nil
 }

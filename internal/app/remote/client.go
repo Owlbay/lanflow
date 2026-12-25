@@ -17,13 +17,14 @@ import (
 	"time"
 
 	"lanflow/internal/app"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/rpc"
 )
 
 // ErrDisconnected is returned while the connection is down and being
 // re-established (Options.Reconnect).
-var ErrDisconnected = errors.New("与 Lanflow 后台服务的连接已断开，正在重新连接")
+var ErrDisconnected = i18n.Error("与 Lanflow 后台服务的连接已断开，正在重新连接")
 
 // Client implements app.API by calling a running Lanflow.
 //

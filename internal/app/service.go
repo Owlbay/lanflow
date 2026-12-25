@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -281,6 +282,7 @@ var _ API = (*Service)(nil)
 // not start the core; that happens in the background (auto system proxy,
 // or a current subscription exists) once the service is created.
 func NewService(o Options) (*Service, error) {
+	i18n.SetLang(startLanguage(o)) // what fails before the settings load is shown too
 	for _, dir := range []string{o.DataDir, o.LogDir, o.CacheDir, filepath.Join(o.DataDir, "core")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, fmt.Errorf(i18n.T("无法创建数据目录 %s：%v"), dir, err)
@@ -321,6 +323,20 @@ func NewService(o Options) (*Service, error) {
 	s.ctrlAddr = addr
 	s.run()
 	return s, nil
+}
+
+// startLanguage is the language the settings on disk name, or that of a
+// first run when there are none to read.
+func startLanguage(o Options) string {
+	var set struct{ Language string }
+	data, err := os.ReadFile(filepath.Join(o.DataDir, settingsFile))
+	if err != nil {
+		return i18n.Normalize(o.Language)
+	}
+	if json.Unmarshal(data, &set) != nil || set.Language == "" {
+		return defaultSettings().Language
+	}
+	return i18n.Normalize(set.Language)
 }
 
 // newServiceWith builds a service from explicit dependencies (tests pass

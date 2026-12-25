@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"lanflow/internal/i18n"
 )
 
 const (
@@ -103,19 +105,19 @@ func (m *manager) waitReady(ctx context.Context, spec Spec, exited <-chan error)
 	for {
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("启动内核被取消：%w", ctx.Err())
+			return fmt.Errorf(i18n.T("启动内核被取消：%w"), ctx.Err())
 		case err := <-exited:
 			if err == nil {
-				err = errors.New("Mihomo 内核在就绪前退出")
+				err = errors.New(i18n.T("Mihomo 内核在就绪前退出"))
 			}
 			return err
 		case <-deadline.C:
-			msg := fmt.Sprintf("Mihomo 内核在 %s 内未就绪", m.readyTimeout.Round(time.Second))
+			msg := i18n.Tf("Mihomo 内核在 %s 内未就绪", m.readyTimeout.Round(time.Second))
 			if lastErr != nil {
-				msg += fmt.Sprintf("（最后一次探测：%v）", lastErr)
+				msg += i18n.Tf("（最后一次探测：%v）", lastErr)
 			}
 			if tail := tailLines(spec.LogFile, logTailLines); tail != "" {
-				msg += "，最近日志：\n" + tail
+				msg += i18n.T("，最近日志：\n") + tail
 			}
 			return errors.New(msg)
 		case <-retry.C:
@@ -160,7 +162,7 @@ func (m *manager) watch(exited <-chan error, stopWatch <-chan struct{}) {
 		m.stopWatch = nil
 		m.mu.Unlock()
 		if err == nil {
-			err = errors.New("Mihomo 内核意外退出")
+			err = errors.New(i18n.T("Mihomo 内核意外退出"))
 		}
 		select {
 		case m.crashCh <- err:
@@ -190,7 +192,7 @@ func (m *manager) stopLocked(ctx context.Context) error {
 		return nil
 	}
 	if err := runner.Stop(ctx); err != nil {
-		return fmt.Errorf("停止 Mihomo 内核失败：%w", err)
+		return fmt.Errorf(i18n.T("停止 Mihomo 内核失败：%w"), err)
 	}
 	return nil
 }
@@ -238,7 +240,7 @@ func probeController(ctx context.Context, address string) error {
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("控制器返回 HTTP %d", resp.StatusCode)
+		return fmt.Errorf(i18n.T("控制器返回 HTTP %d"), resp.StatusCode)
 	}
 	return nil
 }

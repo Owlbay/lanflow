@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"lanflow/internal/i18n"
 )
 
 // commandTimeout bounds every external command (networksetup).
@@ -29,7 +31,7 @@ func execCommand(ctx context.Context, name string, args ...string) (string, erro
 	cmd.Stderr = &out
 	err := cmd.Run()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return out.String(), fmt.Errorf("命令 %s 超过 %d 秒未返回", name, int(commandTimeout.Seconds()))
+		return out.String(), fmt.Errorf(i18n.T("命令 %s 超过 %d 秒未返回"), name, int(commandTimeout.Seconds()))
 	}
 	if err != nil {
 		msg := strings.TrimSpace(out.String())

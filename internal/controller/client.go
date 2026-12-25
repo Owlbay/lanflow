@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"lanflow/internal/i18n"
 )
 
 // defaultTimeout bounds every REST call unless the caller's context is
@@ -68,7 +70,7 @@ func newClient(d DialFunc) *client {
 // a short description when the server sent none); Status is the HTTP
 // status, 0 for transport failures.
 type Error struct {
-	// Op is the Chinese description of what failed, e.g. "切换节点失败".
+	// Op says what failed in the language shown, e.g. "切换节点失败".
 	Op      string
 	Status  int
 	Message string
@@ -79,7 +81,7 @@ func (e *Error) Error() string {
 	if e.Message == "" {
 		return e.Op
 	}
-	return e.Op + "：" + e.Message
+	return e.Op + i18n.T("：") + e.Message
 }
 
 // Unwrap exposes the transport-level cause (context errors in particular)
@@ -132,7 +134,7 @@ func (c *client) do(ctx context.Context, r request) error {
 	if r.body != nil {
 		buf, err := json.Marshal(r.body)
 		if err != nil {
-			return &Error{Op: r.op, Message: "无法编码请求：" + err.Error(), cause: err}
+			return &Error{Op: r.op, Message: i18n.Tf("无法编码请求：%s", err.Error()), cause: err}
 		}
 		body = bytes.NewReader(buf)
 	}
@@ -161,7 +163,7 @@ func (c *client) do(ctx context.Context, r request) error {
 	}
 	dec := json.NewDecoder(resp.Body)
 	if err := dec.Decode(r.out); err != nil {
-		return &Error{Op: r.op, Status: resp.StatusCode, Message: "内核返回了无法解析的数据：" + err.Error(), cause: err}
+		return &Error{Op: r.op, Status: resp.StatusCode, Message: i18n.Tf("内核返回了无法解析的数据：%s", err.Error()), cause: err}
 	}
 	// Drain what follows the value (a trailing newline) so the keep-alive
 	// connection can be reused.
@@ -177,7 +179,7 @@ func decodeServerError(resp *http.Response) string {
 		return m.Message
 	}
 	if s := strings.TrimSpace(string(raw)); s != "" {
-		return fmt.Sprintf("HTTP %d：%s", resp.StatusCode, s)
+		return i18n.Tf("HTTP %d：%s", resp.StatusCode, s)
 	}
 	return fmt.Sprintf("HTTP %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 }
@@ -187,15 +189,15 @@ func decodeServerError(resp *http.Response) string {
 func transportMessage(ctx context.Context, err error) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return "内核长时间未响应，请确认内核正在运行"
+		return i18n.T("内核长时间未响应，请确认内核正在运行")
 	case errors.Is(err, context.Canceled):
-		return "操作已取消"
+		return i18n.T("操作已取消")
 	}
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		err = ue.Err
 	}
-	return "无法连接内核：" + err.Error()
+	return i18n.Tf("无法连接内核：%s", err.Error())
 }
 
 // escape prepares a proxy / provider name for use as a path segment.

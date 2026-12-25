@@ -3,6 +3,7 @@ package rpc
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"sort"
@@ -10,6 +11,7 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/applog"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
 )
@@ -67,7 +69,7 @@ var agentOps = map[string]agentOp{
 		run: func(s *Server, ss *session, args []json.RawMessage) (any, error) {
 			var dry bool
 			if err := json.Unmarshal(args[1], &dry); err != nil {
-				return nil, &Error{Code: CodeInvalidParams, Message: "dryRun 应为 true 或 false"}
+				return nil, &Error{Code: CodeInvalidParams, Message: i18n.T("dryRun 应为 true 或 false")}
 			}
 			return s.patchSettings(ss, args[0], dry)
 		},
@@ -137,11 +139,11 @@ func (s *Server) callAgentOp(ss *session, name string, op agentOp, params json.R
 	var args []json.RawMessage
 	if len(params) > 0 && string(params) != "null" {
 		if err := json.Unmarshal(params, &args); err != nil {
-			return nil, &Error{Code: CodeInvalidParams, Message: "参数应为数组"}
+			return nil, &Error{Code: CodeInvalidParams, Message: i18n.T("参数应为数组")}
 		}
 	}
 	if len(args) != len(op.Params) {
-		return nil, &Error{Code: CodeInvalidParams, Message: fmt.Sprintf("需要 %d 个参数，收到 %d 个", len(op.Params), len(args))}
+		return nil, &Error{Code: CodeInvalidParams, Message: i18n.Tf("需要 %d 个参数，收到 %d 个", len(op.Params), len(args))}
 	}
 	level := op.Level
 	if op.level != nil {
@@ -292,7 +294,7 @@ func (s *Server) patchSettings(ss *session, patch json.RawMessage, dry bool) (an
 	// and leaves what was stored since. What the service made of the patch
 	// counts as written (a port that clears another one set to the same).
 	wrote := app.NormalizeSettings(next)
-	s.undo.push(undoEntry{client: id.String(), method: "PatchSettings", desc: "恢复之前的设置（" + strings.Join(changed, ", ") + "）",
+	s.undo.push(undoEntry{client: id.String(), method: "PatchSettings", desc: i18n.Tf("恢复之前的设置（%s）", strings.Join(changed, ", ")),
 		high:    anyPathIn(model.SettingsChanged(cur, wrote), patchHigh),
 		restore: func() (string, error) { return restoreSettings(api, wrote, cur, nil) }})
 	res.Applied = true
@@ -317,7 +319,7 @@ func applyPatch(cur model.Settings, patch json.RawMessage, agent bool) (model.Se
 	if agent {
 		for _, p := range touched {
 			if pathIn(p, patchLocked) {
-				return cur, nil, fmt.Errorf("设置项 %s 不能经 agent 修改", p)
+				return cur, nil, fmt.Errorf(i18n.T("设置项 %s 不能经 agent 修改"), p)
 			}
 		}
 	}
@@ -325,12 +327,12 @@ func applyPatch(cur model.Settings, patch json.RawMessage, agent bool) (model.Se
 	// the caller learns which entry is wrong
 	if anyPathIn(touched, []string{"Tailscale"}) {
 		if _, bad := app.CheckTailscaleConfig(next.Tailscale); len(bad) > 0 {
-			return cur, nil, fmt.Errorf("无效的条目（域名、网段或 IPv4 DNS 地址）：%s", strings.Join(bad, ", "))
+			return cur, nil, fmt.Errorf(i18n.T("无效的条目（域名、网段或 IPv4 DNS 地址）：%s"), strings.Join(bad, ", "))
 		}
 	}
 	if anyPathIn(touched, []string{"TailscaleBuiltin"}) {
 		if _, bad := app.CheckTailscaleBuiltin(next.TailscaleBuiltin); len(bad) > 0 {
-			return cur, nil, fmt.Errorf("无效的内置 Tailscale 设置（设备名、控制服务器 URL 或出口节点）：%s", strings.Join(bad, ", "))
+			return cur, nil, fmt.Errorf(i18n.T("无效的内置 Tailscale 设置（设备名、控制服务器 URL 或出口节点）：%s"), strings.Join(bad, ", "))
 		}
 	}
 	var changed []string
@@ -351,9 +353,9 @@ func patchInto(dst, old reflect.Value, raw json.RawMessage, path string, touched
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 		if path == "" {
-			return fmt.Errorf("补丁应为 JSON 对象，例如 {\"Mode\":\"global\"}")
+			return errors.New(i18n.T("补丁应为 JSON 对象，例如 {\"Mode\":\"global\"}"))
 		}
-		return fmt.Errorf("设置项 %s 应为 JSON 对象", path)
+		return fmt.Errorf(i18n.T("设置项 %s 应为 JSON 对象"), path)
 	}
 	if len(obj) == 0 && path != "" {
 		*touched = append(*touched, path) // names the section, sets nothing
@@ -367,11 +369,11 @@ func patchInto(dst, old reflect.Value, raw json.RawMessage, path string, touched
 	for _, k := range keys {
 		f, ok := fieldFold(dst.Type(), k)
 		if !ok {
-			return fmt.Errorf("没有设置项 %s%s", dotted(path), k)
+			return fmt.Errorf(i18n.T("没有设置项 %s%s"), dotted(path), k)
 		}
 		p := dotted(path) + f.Name
 		if other, dup := seen[f.Name]; dup {
-			return fmt.Errorf("设置项 %s 在补丁里出现了两次（%s 和 %s）", p, other, k)
+			return fmt.Errorf(i18n.T("设置项 %s 在补丁里出现了两次（%s 和 %s）"), p, other, k)
 		}
 		seen[f.Name] = k
 		fv, ov := dst.FieldByIndex(f.Index), old.FieldByIndex(f.Index)
@@ -388,7 +390,7 @@ func patchInto(dst, old reflect.Value, raw json.RawMessage, path string, touched
 		dec := json.NewDecoder(bytes.NewReader(obj[k]))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(nv.Interface()); err != nil {
-			return fmt.Errorf("设置项 %s 的值无效: %v", p, err)
+			return fmt.Errorf(i18n.T("设置项 %s 的值无效: %v"), p, err)
 		}
 		if err := unmask(nv.Elem(), ov, p); err != nil {
 			return err
@@ -458,7 +460,7 @@ func unmask(nv, old reflect.Value, path string) error {
 			return
 		}
 		if path == "Advanced.Authentication" && (s == "***" || strings.HasSuffix(s, ":***")) && err == nil {
-			err = fmt.Errorf("设置项 %s 的条目 %s 是脱敏后的占位符，不对应任何已保存的条目：新条目请写出完整的 用户名:密码", path, s)
+			err = fmt.Errorf(i18n.T("设置项 %s 的条目 %s 是脱敏后的占位符，不对应任何已保存的条目：新条目请写出完整的 用户名:密码"), path, s)
 		}
 	})
 	return err
