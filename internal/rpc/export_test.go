@@ -1,6 +1,10 @@
 package rpc
 
-import "time"
+import (
+	"context"
+	"net"
+	"time"
+)
 
 // SetConsentTimeout shortens the wait for the user in tests.
 func SetConsentTimeout(d time.Duration) (restore func()) {
@@ -30,4 +34,6 @@ func SetLimits(handshake time.Duration, conns int) (restore func()) {
 }
 
 // RawDial connects to the endpoint without a handshake.
-var RawDial = dialEndpoint
+func RawDial(ctx context.Context, dataDir string) (net.Conn, error) {
+	return dialAddr(ctx, Endpoint(dataDir))
+}

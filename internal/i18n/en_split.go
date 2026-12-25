@@ -19,8 +19,9 @@ func init() {
 			"无法结束旧的 Lanflow 后台服务: %w":                "Could not end the old background service of Lanflow: %w",
 			"旧的 Lanflow 后台服务没有退出":                    "The old background service of Lanflow did not quit",
 			"另一个旧版本的 Lanflow 正在运行：请先退出它，再打开 Lanflow": "An older version of Lanflow is running: quit it first, then open Lanflow again.",
-			"已取消管理员授权":                               "Administrator authorization canceled",
-			"无法以管理员身份启动":                             "Could not launch as administrator",
+			"另一份 Lanflow 正在运行（%s）。开发版不会结束它：请先退出它再运行开发版，或设置 LANFLOW_FAKE=1 改用模拟数据。": "Another copy of Lanflow is running (%s). A development build does not end it: quit it before you run this one, or set LANFLOW_FAKE=1 to use sample data.",
+			"已取消管理员授权":   "Administrator authorization canceled",
+			"无法以管理员身份启动": "Could not launch as administrator",
 		}
 	})
 }

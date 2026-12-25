@@ -46,6 +46,24 @@ func selfExe() string {
 	return selfExeOnce()
 }
 
+// SameProgram reports whether process pid runs this process's own
+// executable, and which one it runs ("" when unknown: not the same then).
+// A development build asks it before it ends a service (split.OtherCopy).
+// Unlike the check of a peer this also finds a program whose file is gone,
+// by the path it was started from: a rebuild moves the running file away.
+func SameProgram(pid int) (exe string, same bool) {
+	exe, err := pidExe(pid)
+	if err == nil && sameExe(exe, selfExe()) {
+		return exe, true
+	}
+	if started, serr := startedExe(pid); serr == nil && started != "" {
+		if _, gone := os.Stat(exe); err != nil || gone != nil {
+			return started, sameExe(started, selfExe())
+		}
+	}
+	return exe, false
+}
+
 // sameExe reports whether the executables a and b are one file.
 func sameExe(a, b string) bool {
 	if a == "" || b == "" {

@@ -12,3 +12,5 @@ func sockPeerUID(int) (int, error) { return os.Getuid(), nil }
 func sockPeerPID(int) (int, error) { return os.Getpid(), nil }
 
 func pidExe(int) (string, error) { return os.Executable() }
+
+func startedExe(pid int) (string, error) { return pidExe(pid) }

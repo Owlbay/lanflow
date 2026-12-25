@@ -86,6 +86,9 @@ type ConnectOptions struct {
 	// NeedsReplace, when set, checks whether a running service PID should
 	// be replaced (e.g. a non-elevated service when the window is elevated).
 	NeedsReplace func(pid int) bool
+	// KeepOthers: never end a service another executable runs; Connect
+	// returns an *OtherCopyError instead (development builds).
+	KeepOthers bool
 
 	replaced bool // an older service was replaced already (Connect)
 }
@@ -249,6 +252,11 @@ func protocolMismatch(err error) (int, bool) {
 // replace ends the older service pid (StopService, asking it with quit
 // first when there is a way to) and cleans up after it.
 func (o ConnectOptions) replace(pid int, quit func() error) error {
+	if o.KeepOthers {
+		if err := otherCopy(pid, nil); err != nil {
+			return err
+		}
+	}
 	so := o.Stop
 	so.Quit = quit
 	if err := StopService(pid, so); err != nil {

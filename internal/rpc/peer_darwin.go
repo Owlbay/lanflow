@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"errors"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -38,4 +39,18 @@ func pidExe(pid int) (string, error) {
 		return "", errno
 	}
 	return unix.ByteSliceToString(buf), nil
+}
+
+// startedExe is the path pid was started from (kern.procargs2: argc, then
+// the path), known also when that file is gone. The process can rewrite
+// it, so it does not identify a peer.
+func startedExe(pid int) (string, error) {
+	b, err := unix.SysctlRaw("kern.procargs2", pid)
+	if err != nil {
+		return "", err
+	}
+	if len(b) <= 4 {
+		return "", errors.New("kern.procargs2: short answer")
+	}
+	return unix.ByteSliceToString(b[4:]), nil
 }

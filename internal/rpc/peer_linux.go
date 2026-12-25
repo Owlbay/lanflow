@@ -34,3 +34,15 @@ func pidExe(pid int) (string, error) {
 	}
 	return strings.TrimSuffix(p, " (deleted)"), nil
 }
+
+// startedExe is the path pid was started from (argv[0]; Lanflow starts its
+// processes by absolute path), known also when that file was moved away
+// and deleted. The process chooses it, so it does not identify a peer.
+func startedExe(pid int) (string, error) {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	if err != nil {
+		return "", err
+	}
+	arg0, _, _ := strings.Cut(string(b), "\x00")
+	return arg0, nil
+}
