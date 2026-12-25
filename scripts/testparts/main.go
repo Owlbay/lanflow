@@ -1,13 +1,14 @@
 // Command testparts runs the tests of the module in parts, for CI to run them
 // at the same time on several machines, and checks that each test ran once:
 //
-//	go run ./scripts/testparts -part 1/4 [-out DIR] [flags of go test]
+//	go run ./scripts/testparts -part 1/4 [-out DIR] [-less SECONDS] [-plain PACKAGE] [flags of go test]
 //	go run ./scripts/testparts -check DIR
 //
 // The tests are read from the source files, so a new one is in a part without
 // being named anywhere. A package is in one part whole, but for those of which
-// costs.txt names tests: their tests are spread over all parts. The parts are
-// the same on every machine with the same files.
+// costs.txt names tests: their tests are spread over all parts, and in a part
+// over several processes. The parts are the same on every machine with the
+// same files.
 //
 // A part fails where a test fails, and where one of its tests did not run or
 // one that is not in it did. With -out it leaves its whole output there and,
@@ -37,10 +38,12 @@ var costsFile string
 
 func main() {
 	part := flag.String("part", "", "the part to run, as `1/4`")
+	less := flag.Float64("less", 0, "give part 1 this many `seconds` of tests less, for what else its machine does; the same for all parts")
+	plain := flag.String("plain", "", "run the tests of `package` and of those below it without the race detector")
 	out := flag.String("out", "", "the `directory` for the output and the record of the part")
 	check := flag.String("check", "", "check the records of all parts in `directory`")
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "usage: testparts -part 1/4 [-out dir] [flags of go test]\n       testparts -check dir")
+		fmt.Fprintln(flag.CommandLine.Output(), "usage: testparts -part 1/4 [-out dir] [-less seconds] [-plain package] [flags of go test]\n       testparts -check dir")
 		flag.PrintDefaults()
 	}
 	// What is not a flag of ours is go test's.
@@ -61,7 +64,7 @@ func main() {
 	case *check != "" && *part == "":
 		err = checkRecords(os.Stdout, *check)
 	case *part != "" && *check == "":
-		err = runPart(*part, *out, tests)
+		err = runPart(*part, *out, *plain, *less, tests)
 	default:
 		flag.Usage()
 		os.Exit(2)
@@ -80,7 +83,7 @@ type record struct {
 	Error    string   // why the part failed, or ""
 }
 
-func runPart(part, out string, flags []string) error {
+func runPart(part, out, plain string, less float64, flags []string) error {
 	var n, of int
 	if _, err := fmt.Sscanf(part, "%d/%d", &n, &of); err != nil || n < 1 || n > of || part != fmt.Sprintf("%d/%d", n, of) {
 		return fmt.Errorf("-part %q is not as 1/4", part)
@@ -93,7 +96,10 @@ func runPart(part, out string, flags []string) error {
 	if err != nil {
 		return err
 	}
-	mine := split(pkgs, costs, of)[n-1]
+	if err := makePlain(pkgs, plain); err != nil {
+		return err
+	}
+	mine := split(pkgs, costs, of, less)[n-1]
 
 	log := io.Discard
 	if out != "" {
@@ -110,7 +116,7 @@ func runPart(part, out string, flags []string) error {
 	r := newReport(os.Stdout, log)
 	started := time.Now()
 	fmt.Printf("part %d of %d: %d of %d tests\n", n, of, len(mine.tests()), len(allTests(pkgs)))
-	err = mine.run(r, flags)
+	err = mine.run(r, costs, flags)
 	missed := diff(mine.tests(), r.ran)
 	if missed != nil {
 		err = errors.Join(err, fmt.Errorf("not every test of the part ran once:\n%w", missed))
@@ -130,29 +136,51 @@ func runPart(part, out string, flags []string) error {
 	return errors.Join(err, os.WriteFile(filepath.Join(out, fmt.Sprintf("part-%d-of-%d.json", n, of)), b, 0o644))
 }
 
-// run runs the packages the part has whole in one go test, and beside it one
-// for each package of which it has some tests, together on as many processors
-// as there are: with more, tests that wait for something may give up.
-func (p part) run(r *report, flags []string) error {
-	procs := runtime.GOMAXPROCS(0)
-	lanes := make(chan struct{}, max(1, procs/3)) // one on CI's machines, with 3 or 4
-	errs := make([]error, 1+len(p.some))
-	var wg sync.WaitGroup
-	if len(p.whole) > 0 {
-		args := append(slices.Clone(flags), fmt.Sprintf("-p=%d", max(1, procs-min(len(p.some), cap(lanes)))))
-		for _, pkg := range p.whole {
-			args = append(args, pkg.path)
-		}
-		wg.Go(func() { errs[0] = goTest(r, args) })
+// run builds the tests of the part, all in one go for each to be compiled and
+// linked once, and runs them in as many processes at a time as there are
+// processors: with more, tests that wait for something may give up. The
+// costliest go first, so that no processor is left with a long one at the end.
+func (p part) run(r *report, c costs, flags []string) error {
+	build, test := splitFlags(flags)
+	dir, err := os.MkdirTemp("", "testparts-")
+	if err != nil {
+		return err
 	}
-	for i, pkg := range p.some {
-		args := append(slices.Clone(flags), "-run=^("+strings.Join(uniq(pkg.tests), "|")+")$", pkg.path)
+	defer os.RemoveAll(dir)
+	started := time.Now()
+	bins := map[string]string{}
+	for _, plain := range []bool{false, true} {
+		var pkgs []pkgTests
+		for _, pkg := range slices.Concat(p.whole, p.some) {
+			if pkg.plain == plain {
+				pkgs = append(pkgs, pkg)
+			}
+		}
+		flags, sub := build, filepath.Join(dir, "asked")
+		if plain {
+			flags, sub = append(slices.Clone(build), "-race=false"), filepath.Join(dir, "plain")
+		}
+		if err := buildTests(sub, flags, pkgs, bins); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("built in %s\n", time.Since(started).Round(time.Second))
+
+	jobs := p.jobs(c)
+	errs := make([]error, len(jobs))
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range runtime.GOMAXPROCS(0) {
 		wg.Go(func() {
-			lanes <- struct{}{}
-			defer func() { <-lanes }()
-			errs[i+1] = goTest(r, args)
+			for i := range next {
+				errs[i] = runTests(r, bins[jobs[i].path], jobs[i], test)
+			}
 		})
 	}
+	for i := range jobs {
+		next <- i
+	}
+	close(next)
 	wg.Wait()
 	return errors.Join(errs...)
 }
