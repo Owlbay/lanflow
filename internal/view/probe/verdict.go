@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"lanflow/internal/i18n"
+	"lanflow/internal/ipquality"
 	"lanflow/internal/model"
 )
 
@@ -177,7 +178,7 @@ func (x exit) tagsOf(a model.ExitAddress) (out []tag) {
 		out = append(out, tag{i18n.T("地区不一致"), "orange"})
 	}
 	var marks []string
-	for _, source := range riskSources {
+	for _, source := range ipquality.RiskSources {
 		if f, ok := x.saw(a, source); ok {
 			for _, m := range riskMarks(f) {
 				if !slices.Contains(marks, m) {
@@ -260,7 +261,7 @@ func (s state) riskCell() cell {
 	var marks, scores, bad []string
 	top, whose, waiting, off := -1, "", false, 0
 	facts := []model.SourceFact{}
-	for _, source := range riskSources {
+	for _, source := range ipquality.RiskSources {
 		f, ok := x.fact(source)
 		switch {
 		case !ok:
@@ -308,9 +309,9 @@ func (s state) riskCell() cell {
 	}
 	l.note = join(append(append(marks, scores...), bad...)...)
 	switch {
-	case tor || top >= 70:
+	case tor || top >= ipquality.RiskHigh:
 		l.kind = "red"
-	case len(marks) > 0 || top >= 35:
+	case len(marks) > 0 || top >= ipquality.RiskSome:
 		l.kind = "orange"
 	}
 	switch {

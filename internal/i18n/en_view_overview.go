@@ -52,6 +52,13 @@ func init() {
 			"拖动调整宽度，双击复位":            "Drag to resize, double-click to reset",
 			"接管所有应用的流量":              "Captures the traffic of every app",
 
+			// internal/view/overview/herotags.go
+			"IP 质量":                   "IP quality",
+			"IP 质量 · %s 风险分 %d / 100": "IP quality · %s risk score %d / 100",
+			"优|IP 质量":                 "Good",
+			"一般|IP 质量":                "Fair",
+			"差|IP 质量":                 "Poor",
+
 			// internal/view/overview/hero.go
 			"再点一次可取消":          "Tap again to cancel",
 			"切换节点":             "Switch Node",

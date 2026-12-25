@@ -9,6 +9,7 @@ import (
 
 	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 )
 
 // The flags are part of the app: Windows has none in its fonts, and none is
@@ -46,6 +47,31 @@ func Flag(c *ui.Context, code string, size float32) bool {
 	name := CountryText(code)
 	ui.Image(c, f).Size(size, size).Shrink(0).Label(name).Tooltip(name)
 	return true
+}
+
+// FlagTile is the flag of a country at the start of a row, or a Tile with
+// code where there is none.
+func FlagTile(c *ui.Context, code string) {
+	if !Flag(c, code, tileSize) {
+		Tile(c, code)
+	}
+}
+
+// IPKindText names a kind of address (model.IPKind*).
+func IPKindText(kind string) string {
+	switch kind {
+	case model.IPKindDatacenter:
+		return i18n.T("机房")
+	case model.IPKindResidential:
+		return i18n.T("住宅")
+	case model.IPKindISP:
+		return i18n.T("运营商网络|类型")
+	case model.IPKindMobile:
+		return i18n.T("移动网络")
+	case model.IPKindConflict:
+		return i18n.T("来源不一致")
+	}
+	return i18n.T("未知")
 }
 
 // CountryText names a country for the UI: the Chinese name in Chinese,

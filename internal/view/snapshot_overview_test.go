@@ -16,6 +16,12 @@ import (
 // overviewSnapshots are those of 概览.
 var overviewSnapshots = []snapshot{
 	{name: "overview", page: env.Overview},
+	// After a check of the exit: its kind and quality.
+	{name: "overview-checked", page: env.Overview, prep: func(t *testing.T, api *fake.Fake, _ *Shell, _ *ui.Tester) {
+		if err := api.ProbeIP("东京 03", true); err != nil {
+			t.Fatal(err)
+		}
+	}},
 	// Two rule groups through one node: one arc, one list entry.
 	{name: "overview-merged", page: env.Overview, prep: func(t *testing.T, api *fake.Fake, _ *Shell, _ *ui.Tester) {
 		if err := api.SelectProxy("流媒体", "东京 03"); err != nil {

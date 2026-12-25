@@ -67,7 +67,7 @@ func (p *Page) routeRows(c *ui.Context, st model.Status, rs []route, underMap bo
 	})
 }
 
-// routeRow is one route: its region, node, groups and connections, what is
+// routeRow is one route: its country's flag, node, groups and connections, what is
 // unusual about its exit, and its latency. A click opens its group in 代理.
 func (p *Page) routeRow(c *ui.Context, rt route, node model.Proxy, name string) {
 	t, k := c.Theme(), env.Tokens(c)
@@ -95,7 +95,7 @@ func (p *Page) routeRow(c *ui.Context, rt route, node model.Proxy, name string) 
 		sub += " · " + env.FmtSpeed(rt.Speed)
 	}
 	row.Children(func() {
-		env.Tile(c, code)
+		env.FlagTile(c, code)
 		ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				title := env.NodeName(c, env.Text(c, env.TextBodyStrong, name)).Shrink(1)
