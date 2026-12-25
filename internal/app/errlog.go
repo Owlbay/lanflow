@@ -70,9 +70,13 @@ func (s *Service) CatchPanic(where string) {
 
 var exitStatusRe = regexp.MustCompile(`exit status (-?\d+)`)
 
+// recentLogRe finds the words before the core's last log lines, in either
+// language (core.exitError and the phone tunnels write them).
+var recentLogRe = regexp.MustCompile(`最近日志：|(?i:recent log:)`)
+
 // recordCoreExit records an unexpected exit of the core: the reason with
 // the exit code, and the core's last log lines (core.exitError puts them
-// after "最近日志：").
+// after "，最近日志：").
 func (s *Service) recordCoreExit(cause error) {
 	text := i18n.T("内核意外退出")
 	if cause != nil {
@@ -87,13 +91,13 @@ func (s *Service) recordCoreExit(cause error) {
 		if c, err := strconv.Atoi(m[1]); err == nil {
 			code = &c
 		}
-	} else if strings.Contains(text, "退出码 0") {
+	} else if strings.Contains(text, "退出码 0") || strings.Contains(text, "exit code 0") {
 		c := 0
 		code = &c
 	}
 	msg, tail := text, ""
-	if i := strings.Index(text, "最近日志："); i >= 0 {
-		msg, tail = strings.TrimRight(text[:i], "，, \n"), strings.TrimLeft(text[i+len("最近日志："):], "\n")
+	if m := recentLogRe.FindStringIndex(text); m != nil {
+		msg, tail = strings.TrimRight(text[:m[0]], "，,;. \n"), strings.TrimLeft(text[m[1]:], "\n")
 	} else if first, rest, ok := strings.Cut(text, "\n"); ok {
 		msg, tail = first, rest
 	}

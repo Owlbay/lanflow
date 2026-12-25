@@ -16,6 +16,8 @@ import (
 	"github.com/dop251/goja/ast"
 	"github.com/dop251/goja/parser"
 	"gopkg.in/yaml.v3"
+
+	"lanflow/internal/i18n"
 )
 
 // ScriptTemplate is the text a new JavaScript override starts with. The entry
@@ -494,7 +496,7 @@ func installScriptGuards(vm *goja.Runtime, maxStr, maxArr, maxBuf int) error {
 	}
 	guard, ok := goja.AssertFunction(guards)
 	if !ok {
-		return errors.New("脚本守卫未返回函数")
+		return errors.New(i18n.T("脚本守卫未返回函数"))
 	}
 	// 原生数组的 length 是内部数值。Proxy 在 goja 中的类名为 Object，不能按数组直通。
 	// 其他接收者保留原始索引访问。Go 的 Get 可以返回 nil 表示空槽，JS get 陷阱
@@ -592,14 +594,14 @@ func CheckOverrideScript(script string) error {
 		return nil
 	}
 	if _, err := goja.Compile("override.js", script, false); err != nil {
-		return fmt.Errorf("脚本语法错误：%s", jsErrorText(err))
+		return fmt.Errorf(i18n.T("脚本语法错误：%s"), jsErrorText(err))
 	}
 	prog, err := parser.ParseFile(nil, "override.js", script, 0)
 	if err != nil {
-		return fmt.Errorf("脚本语法错误：%v", err)
+		return fmt.Errorf(i18n.T("脚本语法错误：%v"), err)
 	}
 	if !definesMain(prog) {
-		return errors.New("脚本没有定义 main 函数")
+		return errors.New(i18n.T("脚本没有定义 main 函数"))
 	}
 	return nil
 }
@@ -696,12 +698,12 @@ func applyScript(script, profileName string, root *yaml.Node, log func(string)) 
 	// outlives applyScript must not read them after a later caller (a test)
 	// changed them.
 	timeout, maxHeap := scriptTimeout, scriptMaxHeap
-	timeoutStop := scriptStop(fmt.Sprintf("脚本运行超过 %s", timeout))
+	timeoutStop := scriptStop(i18n.Tf("脚本运行超过 %s", timeout))
 	ch := make(chan result, 1)
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				ch <- result{err: fmt.Errorf("脚本出错：%v", r)}
+				ch <- result{err: fmt.Errorf(i18n.T("脚本出错：%v"), r)}
 			}
 		}()
 		logLine := func(line string) {
@@ -729,7 +731,7 @@ func applyScript(script, profileName string, root *yaml.Node, log func(string)) 
 // runScript is one run of applyScript, on the configuration as JSON.
 func runScript(script, profileName string, in []byte, log func(string), vmRef *atomic.Pointer[goja.Runtime], timeout time.Duration, maxHeap uint64) (*yaml.Node, error) {
 	if len(in) > scriptMaxConfig {
-		return nil, errors.New("配置过大，脚本无法处理")
+		return nil, errors.New(i18n.T("配置过大，脚本无法处理"))
 	}
 
 	vm := goja.New()
@@ -748,7 +750,7 @@ func runScript(script, profileName string, in []byte, log func(string), vmRef *a
 		// 每次调用至少计入单行日志开销，防止空参 console.log() 绕过上限刷爆运行日志。
 		printed += len(line) + 64
 		if printed > scriptMaxPrint {
-			panic(vm.NewGoError(errors.New("脚本打印了太多内容")))
+			panic(vm.NewGoError(errors.New(i18n.T("脚本打印了太多内容"))))
 		}
 		log(line)
 		return goja.Undefined()
@@ -759,7 +761,7 @@ func runScript(script, profileName string, in []byte, log func(string), vmRef *a
 	}
 	_ = vm.Set("console", console)
 
-	timeoutStop := scriptStop(fmt.Sprintf("脚本运行超过 %s", timeout))
+	timeoutStop := scriptStop(i18n.Tf("脚本运行超过 %s", timeout))
 	timer := time.AfterFunc(timeout, func() { vm.Interrupt(timeoutStop) })
 	defer timer.Stop()
 	stopWatch := watchHeap(vm, maxHeap)
@@ -771,14 +773,14 @@ func runScript(script, profileName string, in []byte, log func(string), vmRef *a
 
 	prog, err := goja.Compile("override.js", script, false)
 	if err != nil {
-		return nil, fmt.Errorf("脚本语法错误：%s", jsErrorText(err))
+		return nil, fmt.Errorf(i18n.T("脚本语法错误：%s"), jsErrorText(err))
 	}
 	if _, err := vm.RunProgram(prog); err != nil {
 		return nil, scriptError(err)
 	}
 	mainFn, ok := goja.AssertFunction(vm.Get("main"))
 	if !ok {
-		return nil, errors.New("脚本没有定义 main 函数")
+		return nil, errors.New(i18n.T("脚本没有定义 main 函数"))
 	}
 	parse, err := jsonFunc(vm, "JSON.parse")
 	if err != nil {
@@ -793,17 +795,17 @@ func runScript(script, profileName string, in []byte, log func(string), vmRef *a
 		return nil, scriptError(err)
 	}
 	if res == nil || goja.IsUndefined(res) || goja.IsNull(res) {
-		return nil, errors.New("main 应返回配置对象")
+		return nil, errors.New(i18n.T("main 应返回配置对象"))
 	}
 	obj, isObj := res.(*goja.Object)
 	if !isObj {
-		return nil, errors.New("main 应返回配置对象")
+		return nil, errors.New(i18n.T("main 应返回配置对象"))
 	}
 	// async 函数或 Promise 对象经 JSON.stringify 会静默变成 "{}" 清空配置，必须明确拒绝。
 	// 不能用 Export()：它在 goja 的异常保护之外调用 getter，脚本可借此让宿主 panic；
 	// ExportType 只看对象的内部类型。
 	if obj.ExportType() == reflect.TypeOf((*goja.Promise)(nil)) {
-		return nil, errors.New("覆写脚本不支持 async 函数或 Promise，请使用同步 function main(config, profileName)")
+		return nil, errors.New(i18n.T("覆写脚本不支持 async 函数或 Promise，请使用同步 function main(config, profileName)"))
 	}
 	depth, err := vm.RunString(scriptDepth)
 	if err != nil {
@@ -823,10 +825,10 @@ func runScript(script, profileName string, in []byte, log func(string), vmRef *a
 	}
 	text := out.String()
 	if len(text) > scriptMaxConfig {
-		return nil, errors.New("脚本返回的配置过大")
+		return nil, errors.New(i18n.T("脚本返回的配置过大"))
 	}
 	if jsonDepth(text) > scriptMaxDepth {
-		return nil, fmt.Errorf("脚本返回的配置嵌套超过 %d 层", scriptMaxDepth)
+		return nil, fmt.Errorf(i18n.T("脚本返回的配置嵌套超过 %d 层"), scriptMaxDepth)
 	}
 	root2, err := jsonDoc(text)
 	if err != nil {
@@ -841,11 +843,11 @@ func runScript(script, profileName string, in []byte, log func(string), vmRef *a
 func documentJSON(root *yaml.Node) ([]byte, error) {
 	var v any
 	if err := root.Decode(&v); err != nil {
-		return nil, fmt.Errorf("无法把配置交给脚本：%v", err)
+		return nil, fmt.Errorf(i18n.T("无法把配置交给脚本：%v"), err)
 	}
 	data, err := json.Marshal(jsonSafe(v))
 	if err != nil {
-		return nil, fmt.Errorf("无法把配置交给脚本：%v", err)
+		return nil, fmt.Errorf(i18n.T("无法把配置交给脚本：%v"), err)
 	}
 	return data, nil
 }
@@ -866,7 +868,7 @@ func watchHeap(vm *goja.Runtime, maxHeap uint64) (stop func()) {
 		return sample[0].Value.Uint64()
 	}
 	base := heap()
-	stopWith := scriptStop(fmt.Sprintf("脚本占用内存超过 %d MB", maxHeap>>20))
+	stopWith := scriptStop(i18n.Tf("脚本占用内存超过 %d MB", maxHeap>>20))
 	quit := make(chan struct{})
 	go func() {
 		t := time.NewTicker(20 * time.Millisecond)
@@ -971,10 +973,10 @@ func jsonSafe(v any) any {
 func jsonDoc(text string) (*yaml.Node, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
-		return nil, fmt.Errorf("脚本返回的内容不是配置：%v", err)
+		return nil, fmt.Errorf(i18n.T("脚本返回的内容不是配置：%v"), err)
 	}
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, errors.New("main 应返回配置对象")
+		return nil, errors.New(i18n.T("main 应返回配置对象"))
 	}
 	walk(&doc, func(n *yaml.Node) { n.Style = 0 })
 	return doc.Content[0], nil
@@ -988,12 +990,29 @@ func jsonFunc(vm *goja.Runtime, name string) (goja.Callable, error) {
 	}
 	f, ok := goja.AssertFunction(v)
 	if !ok {
-		return nil, fmt.Errorf("%s 不可用", name)
+		return nil, fmt.Errorf(i18n.T("%s 不可用"), name)
 	}
 	return f, nil
 }
 
-// scriptError turns a goja failure into the Chinese message the editor shows.
+// scriptGuardTexts are the texts the guard and the depth check throw from
+// JavaScript, as i18n keys: what the engine reports holds them among its own
+// words.
+var scriptGuardTexts = []string{
+	"字符串过长（上限 %d）",
+	"数组过大（上限 %d）",
+	"符号不能隐式转换为字符串",
+	"方法接收者不能为空",
+	"replaceAll 需要全局正则",
+	"对象不可迭代",
+	"%s 过大（上限 %d 字节）",
+	"迭代器返回值无效",
+	"迭代器缺少 next 方法",
+	"迭代器结果无效",
+	"脚本返回的配置嵌套超过 %d 层",
+}
+
+// scriptError turns a goja failure into the message the editor shows.
 func scriptError(err error) error {
 	return errors.New(jsErrorText(err))
 }
@@ -1004,11 +1023,11 @@ func jsErrorText(err error) string {
 		if s, ok := interrupted.Value().(scriptStop); ok {
 			return string(s)
 		}
-		return "脚本被中断"
+		return i18n.T("脚本被中断")
 	}
 	var ex *goja.Exception
 	if errors.As(err, &ex) {
-		return "脚本出错：" + ex.Error()
+		return i18n.Tf("脚本出错：%v", i18n.MessageIn(ex.Error(), scriptGuardTexts))
 	}
-	return "脚本出错：" + err.Error()
+	return i18n.Tf("脚本出错：%v", err)
 }

@@ -8,6 +8,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"lanflow/internal/i18n"
 )
 
 var (
@@ -178,7 +180,7 @@ func tunDisplayName(a adapter) string {
 		return a.name
 	}
 	if a.ipv4 != "" {
-		return "TUN（" + a.ipv4 + "）"
+		return i18n.Tf("TUN（%s）", a.ipv4)
 	}
 	return "TUN"
 }

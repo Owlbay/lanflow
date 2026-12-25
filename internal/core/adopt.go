@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"lanflow/internal/i18n"
 )
 
 // Taking over a core that outlived the Lanflow that started it: the
@@ -26,12 +28,12 @@ type Adopter interface {
 }
 
 // ErrNothingToAdopt: no process of spec runs.
-var ErrNothingToAdopt = errors.New("没有可接管的 Mihomo 内核")
+var ErrNothingToAdopt = i18n.Error("没有可接管的 Mihomo 内核")
 
 // ErrStateUnknown wraps a runner's exit report when the core's state could
 // not be learned (the helper stopped answering): it may still be running,
 // so a restart has to stop it first.
-var ErrStateUnknown = errors.New("Mihomo 状态未知")
+var ErrStateUnknown = i18n.Error("Mihomo 状态未知")
 
 // OrphanRunning reports whether the PID file in workDir names a running
 // Mihomo (left by a previous Lanflow).
@@ -66,7 +68,7 @@ func (r *execRunner) Adopt(ctx context.Context, spec Spec) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.runningLocked() {
-		return errors.New("Mihomo 内核已在运行，请先停止")
+		return errors.New(i18n.T("Mihomo 内核已在运行，请先停止"))
 	}
 	pid := orphanPID(spec.WorkDir)
 	if pid == 0 {
@@ -111,7 +113,7 @@ func (r *execRunner) watchAdopted(pid int, spec Spec, every time.Duration, done 
 	close(done)
 	r.mu.Unlock()
 	if !stopping {
-		exited <- exitError(errors.New("进程已结束"), spec.LogFile)
+		exited <- exitError(errors.New(i18n.T("进程已结束")), spec.LogFile)
 	}
 }
 
@@ -147,7 +149,7 @@ func (r *execRunner) stopAdopted(ctx context.Context, p *os.Process, done chan s
 func (m *manager) adopt(ctx context.Context, spec Spec, r Runner) error {
 	a, ok := r.(Adopter)
 	if !ok {
-		return fmt.Errorf("%T 不能接管运行中的内核", r)
+		return fmt.Errorf(i18n.T("%T 不能接管运行中的内核"), r)
 	}
 	m.op.Lock()
 	defer m.op.Unlock()
@@ -173,7 +175,7 @@ func (m *manager) adopt(ctx context.Context, spec Spec, r Runner) error {
 	if err != nil {
 		// Not ours to keep: let go without stopping it (the caller decides).
 		a.Release()
-		return fmt.Errorf("运行中的内核没有应答控制接口：%w", err)
+		return fmt.Errorf(i18n.T("运行中的内核没有应答控制接口：%w"), err)
 	}
 	stopWatch := make(chan struct{})
 	m.mu.Lock()

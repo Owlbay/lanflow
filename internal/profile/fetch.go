@@ -18,6 +18,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/netx"
 )
 
@@ -38,7 +39,7 @@ func fetchConditional(ctx context.Context, client *http.Client, rawURL string, o
 	}
 	if err := checkYAML(f.Data); err != nil {
 		if looksLikeShareLinks(f.Data) {
-			return Fetched{}, errors.New("订阅内容不是 Clash/Mihomo 格式的订阅：服务商返回的是节点分享链接（Base64 / ss:// 等）。可以新建「聚合订阅」把这个链接作为来源，由 Lanflow 转换；或在服务商处选择 Clash 或 Mihomo 格式的订阅链接，或尝试更换 User-Agent")
+			return Fetched{}, errors.New(i18n.T("订阅内容不是 Clash/Mihomo 格式的订阅：服务商返回的是节点分享链接（Base64 / ss:// 等）。可以新建「聚合订阅」把这个链接作为来源，由 Lanflow 转换；或在服务商处选择 Clash 或 Mihomo 格式的订阅链接，或尝试更换 User-Agent"))
 		}
 		return Fetched{}, err
 	}
@@ -86,14 +87,14 @@ func downloadConditional(ctx context.Context, client *http.Client, rawURL string
 	}
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return Fetched{}, errors.New("订阅链接无效：请填写以 http:// 或 https:// 开头的完整地址")
+		return Fetched{}, errors.New(i18n.T("订阅链接无效：请填写以 http:// 或 https:// 开头的完整地址"))
 	}
 	if err := netx.ValidateURL(u, netx.SafeOptions{AllowExplicitLocal: true}); err != nil {
-		return Fetched{}, errors.New("订阅链接无效：" + sanitizeErr(err, u))
+		return Fetched{}, fmt.Errorf(i18n.T("订阅链接无效：%s"), sanitizeErr(err, u))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return Fetched{}, errors.New("订阅链接无效：" + sanitizeErr(err, u))
+		return Fetched{}, fmt.Errorf(i18n.T("订阅链接无效：%s"), sanitizeErr(err, u))
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "*/*")
@@ -126,7 +127,7 @@ func downloadConditional(ctx context.Context, client *http.Client, rawURL string
 		return Fetched{}, transportError(err, u)
 	}
 	if len(body) > maxBody {
-		return Fetched{}, errors.New("下载失败：订阅内容超过 32 MB，不像是配置文件，请检查订阅链接")
+		return Fetched{}, errors.New(i18n.T("下载失败：订阅内容超过 32 MB，不像是配置文件，请检查订阅链接"))
 	}
 
 	f := parseFetchedHeaders(resp.Header)
@@ -152,45 +153,45 @@ func sanitizeErr(err error, u *url.URL) string {
 
 func transportError(err error, u *url.URL) error {
 	if errors.Is(err, context.Canceled) {
-		return errors.New("下载已取消")
+		return errors.New(i18n.T("下载已取消"))
 	}
 	if errors.Is(err, netx.ErrBlockedTarget) {
-		return fmt.Errorf("下载失败：目标地址被安全策略拦截（%s）", sanitizeErr(err, u))
+		return fmt.Errorf(i18n.T("下载失败：目标地址被安全策略拦截（%s）"), sanitizeErr(err, u))
 	}
 	var ne net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) ||
 		strings.Contains(err.Error(), "Client.Timeout") {
-		return errors.New("下载超时：服务器长时间没有响应。请检查网络，若订阅需要代理才能访问，请勾选「通过代理下载」后重试")
+		return errors.New(i18n.T("下载超时：服务器长时间没有响应。请检查网络，若订阅需要代理才能访问，请勾选「通过代理下载」后重试"))
 	}
 	msg := sanitizeErr(err, u)
 	switch {
 	case strings.Contains(msg, "no such host"):
-		return fmt.Errorf("下载失败：无法解析域名 %s，请检查订阅链接或网络", u.Hostname())
+		return fmt.Errorf(i18n.T("下载失败：无法解析域名 %s，请检查订阅链接或网络"), u.Hostname())
 	case strings.Contains(msg, "connection refused"):
-		return fmt.Errorf("下载失败：%s 拒绝连接，请稍后重试", u.Host)
+		return fmt.Errorf(i18n.T("下载失败：%s 拒绝连接，请稍后重试"), u.Host)
 	case strings.Contains(msg, "certificate") || strings.Contains(msg, "x509") || strings.Contains(msg, "tls:"):
-		return fmt.Errorf("下载失败：%s 的 TLS 证书无效（%s）", u.Host, msg)
+		return fmt.Errorf(i18n.T("下载失败：%s 的 TLS 证书无效（%s）"), u.Host, msg)
 	}
-	return fmt.Errorf("下载失败：无法连接到 %s（%s）", u.Host, msg)
+	return fmt.Errorf(i18n.T("下载失败：无法连接到 %s（%s）"), u.Host, msg)
 }
 
 func statusError(code int) error {
 	var hint string
 	switch {
 	case code == 401 || code == 403:
-		hint = "链接可能已失效、被服务商拒绝，或需要特定的 User-Agent，请到服务商处重新复制订阅链接"
+		hint = i18n.T("链接可能已失效、被服务商拒绝，或需要特定的 User-Agent，请到服务商处重新复制订阅链接")
 	case code == 404 || code == 410:
-		hint = "链接不存在或已失效，请到服务商处重新复制订阅链接"
+		hint = i18n.T("链接不存在或已失效，请到服务商处重新复制订阅链接")
 	case code == 429:
-		hint = "请求过于频繁，请稍后再试"
+		hint = i18n.T("请求过于频繁，请稍后再试")
 	case code >= 500:
-		hint = "服务商服务器出错，请稍后再试"
+		hint = i18n.T("服务商服务器出错，请稍后再试")
 	case code >= 300 && code < 400:
-		hint = "服务器要求跳转但未能跟随，请检查订阅链接"
+		hint = i18n.T("服务器要求跳转但未能跟随，请检查订阅链接")
 	default:
-		hint = "请检查订阅链接是否正确"
+		hint = i18n.T("请检查订阅链接是否正确")
 	}
-	return fmt.Errorf("下载失败：HTTP %d。%s", code, hint)
+	return fmt.Errorf(i18n.T("下载失败：HTTP %d。%s"), code, hint)
 }
 
 // parseUserInfo parses "upload=1; download=2; total=3; expire=1700000000".
@@ -328,9 +329,9 @@ var reYAMLLine = regexp.MustCompile(`line (\d+)`)
 func yamlError(err error) string {
 	msg := strings.TrimPrefix(err.Error(), "yaml: ")
 	if m := reYAMLLine.FindStringSubmatch(msg); m != nil {
-		return fmt.Sprintf("第 %s 行 YAML 语法错误：%s", m[1], strings.TrimSpace(strings.TrimPrefix(msg, "line "+m[1]+":")))
+		return i18n.Tf("第 %s 行 YAML 语法错误：%s", m[1], strings.TrimSpace(strings.TrimPrefix(msg, "line "+m[1]+":")))
 	}
-	return "YAML 语法错误：" + msg
+	return i18n.Tf("YAML 语法错误：%s", msg)
 }
 
 // parseDoc parses YAML into its root content node and checks it is a mapping.
@@ -345,18 +346,18 @@ func parseDoc(data []byte) (*yaml.Node, error) {
 	}
 	root := doc.Content[0]
 	if root.Kind != yaml.MappingNode {
-		return nil, errors.New("顶层必须是键值映射（key: value），而不是列表或纯文本")
+		return nil, errors.New(i18n.T("顶层必须是键值映射（key: value），而不是列表或纯文本"))
 	}
 	return root, nil
 }
 
 func checkYAML(data []byte) error {
 	if len(bytes.TrimSpace(data)) == 0 {
-		return errors.New("订阅内容为空，不是 Clash/Mihomo 格式的订阅")
+		return errors.New(i18n.T("订阅内容为空，不是 Clash/Mihomo 格式的订阅"))
 	}
 	root, err := parseDoc(data)
 	if err != nil {
-		return fmt.Errorf("订阅内容不是 Clash/Mihomo 格式的订阅：%s", err.Error())
+		return fmt.Errorf(i18n.T("订阅内容不是 Clash/Mihomo 格式的订阅：%s"), err.Error())
 	}
 	for _, key := range []string{"proxies", "proxy-providers"} {
 		v := mapGet(root, key)
@@ -368,5 +369,5 @@ func checkYAML(data []byte) error {
 			return nil
 		}
 	}
-	return errors.New("订阅内容不是 Clash/Mihomo 格式的订阅：缺少 proxies 或 proxy-providers。请确认服务商提供的是 Clash/Mihomo 配置链接")
+	return errors.New(i18n.T("订阅内容不是 Clash/Mihomo 格式的订阅：缺少 proxies 或 proxy-providers。请确认服务商提供的是 Clash/Mihomo 配置链接"))
 }

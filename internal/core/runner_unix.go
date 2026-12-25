@@ -10,6 +10,8 @@ import (
 	"os/user"
 	"path/filepath"
 	"syscall"
+
+	"lanflow/internal/i18n"
 )
 
 // controllerArgs tells Mihomo to serve its controller on a unix socket.
@@ -22,10 +24,10 @@ func controllerArgs(spec Spec) []string {
 // that itself, and we only ever manage the process we start.
 func prepareController(spec Spec) error {
 	if err := os.MkdirAll(filepath.Dir(spec.Controller), 0o755); err != nil {
-		return fmt.Errorf("无法创建控制器目录：%w", err)
+		return fmt.Errorf(i18n.T("无法创建控制器目录：%w"), err)
 	}
 	if err := os.Remove(spec.Controller); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("无法清理旧的控制器套接字 %s：%w", spec.Controller, err)
+		return fmt.Errorf(i18n.T("无法清理旧的控制器套接字 %s：%w"), spec.Controller, err)
 	}
 	return nil
 }
@@ -80,7 +82,7 @@ func dial(ctx context.Context, address string) (net.Conn, error) {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", address)
 	if err != nil {
-		return nil, fmt.Errorf("无法连接内核控制器：%w", err)
+		return nil, fmt.Errorf(i18n.T("无法连接内核控制器：%w"), err)
 	}
 	return conn, nil
 }

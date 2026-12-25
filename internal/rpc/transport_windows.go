@@ -12,6 +12,8 @@ import (
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
+
+	"lanflow/internal/i18n"
 )
 
 // Endpoint is the named pipe of the current user,
@@ -82,12 +84,12 @@ var (
 func verifyClient(conn net.Conn) error {
 	fc, ok := conn.(interface{ Fd() uintptr })
 	if !ok {
-		return errors.New("无法获取管道句柄")
+		return errors.New(i18n.T("无法获取管道句柄"))
 	}
 	h := windows.Handle(fc.Fd())
 	var pid uint32
 	if err := windows.GetNamedPipeClientProcessId(h, &pid); err != nil {
-		return fmt.Errorf("无法获取对端进程: %w", err)
+		return fmt.Errorf(i18n.T("无法获取对端进程: %w"), err)
 	}
 	want, err := currentSID()
 	if err != nil {
@@ -96,15 +98,15 @@ func verifyClient(conn net.Conn) error {
 	got, err := processSID(pid)
 	if err != nil {
 		if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-			return fmt.Errorf("无法检查对端进程 %d: %w", pid, err)
+			return fmt.Errorf(i18n.T("无法检查对端进程 %d: %w"), pid, err)
 		}
 		got, err = impersonatePipeClientSID(h)
 		if err != nil {
-			return fmt.Errorf("无法检查对端进程 %d: %w", pid, err)
+			return fmt.Errorf(i18n.T("无法检查对端进程 %d: %w"), pid, err)
 		}
 	}
 	if got != want {
-		return fmt.Errorf("对端进程 %d 属于 %s，不是当前用户", pid, got)
+		return fmt.Errorf(i18n.T("对端进程 %d 属于 %s，不是当前用户"), pid, got)
 	}
 	return nil
 }
@@ -137,11 +139,11 @@ func verifyServer(conn net.Conn) error {
 func verifyPipePID(conn net.Conn, getPID func(windows.Handle, *uint32) error) error {
 	fc, ok := conn.(interface{ Fd() uintptr })
 	if !ok {
-		return errors.New("无法获取管道句柄")
+		return errors.New(i18n.T("无法获取管道句柄"))
 	}
 	var pid uint32
 	if err := getPID(windows.Handle(fc.Fd()), &pid); err != nil {
-		return fmt.Errorf("无法获取对端进程: %w", err)
+		return fmt.Errorf(i18n.T("无法获取对端进程: %w"), err)
 	}
 	want, err := currentSID()
 	if err != nil {
@@ -149,10 +151,10 @@ func verifyPipePID(conn net.Conn, getPID func(windows.Handle, *uint32) error) er
 	}
 	got, err := processSID(pid)
 	if err != nil {
-		return fmt.Errorf("无法检查对端进程 %d: %w", pid, err)
+		return fmt.Errorf(i18n.T("无法检查对端进程 %d: %w"), pid, err)
 	}
 	if got != want {
-		return fmt.Errorf("对端进程 %d 属于 %s，不是当前用户", pid, got)
+		return fmt.Errorf(i18n.T("对端进程 %d 属于 %s，不是当前用户"), pid, got)
 	}
 	return nil
 }
@@ -162,7 +164,7 @@ func verifyPipePID(conn net.Conn, getPID func(windows.Handle, *uint32) error) er
 func peerProc(conn net.Conn) (pid int, exe string, err error) {
 	fc, ok := conn.(interface{ Fd() uintptr })
 	if !ok {
-		return 0, "", errors.New("无法获取管道句柄")
+		return 0, "", errors.New(i18n.T("无法获取管道句柄"))
 	}
 	var id uint32
 	if err := windows.GetNamedPipeClientProcessId(windows.Handle(fc.Fd()), &id); err != nil {

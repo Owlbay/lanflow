@@ -4,10 +4,11 @@ package helper
 
 import (
 	"context"
-	"errors"
+
+	"lanflow/internal/i18n"
 )
 
-var errUnsupported = errors.New("当前平台不支持权限组件")
+var errUnsupported = i18n.Error("当前平台不支持权限组件")
 
 func install(context.Context, InstallOptions) error { return errUnsupported }
 func uninstall(context.Context) error               { return errUnsupported }

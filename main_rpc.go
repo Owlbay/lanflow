@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"lanflow/internal/app"
+	"lanflow/internal/i18n"
 	"lanflow/internal/rpc"
 	"lanflow/internal/view"
 )
@@ -47,7 +48,7 @@ func (h singleHost) ShowWindow(arg string) { h.shell.ShowWindow(); h.shell.Open(
 func (singleHost) SetBackground(bool)      {}
 func (singleHost) Quit()                   { mygo.App.Quit() }
 func (h singleHost) SetShortcut(a, acc string) error {
-	return errors.New("单进程模式下快捷键由窗口注册")
+	return errors.New(i18n.T("单进程模式下快捷键由窗口注册"))
 }
 
 // agentPrompt asks the user in the window (view.Shell.AskAgentConsent)

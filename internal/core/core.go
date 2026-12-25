@@ -19,22 +19,23 @@ package core
 
 import (
 	"context"
-	"errors"
 	"net"
 	"time"
+
+	"lanflow/internal/i18n"
 )
 
 // ErrNotFound means no usable Mihomo binary was found.
-var ErrNotFound = errors.New("未找到 Mihomo 内核")
+var ErrNotFound = i18n.Error("未找到 Mihomo 内核")
 
 // ErrUserStop reports that the user explicitly stopped the proxy from an
 // external surface (such as Android's VPN notification action, Quick Settings
 // tile, or home screen widget) rather than an unexpected crash.
-var ErrUserStop = errors.New("用户已停止代理")
+var ErrUserStop = i18n.Error("用户已停止代理")
 
 // ErrVPNRevoked reports that the system or another VPN app disconnected the
 // active VPN session.
-var ErrVPNRevoked = errors.New("VPN 已被系统断开")
+var ErrVPNRevoked = i18n.Error("VPN 已被系统断开")
 
 // Spec describes one Mihomo run.
 type Spec struct {
@@ -72,7 +73,7 @@ type ConfigStager interface {
 }
 
 // ErrStageUnsupported: see ConfigStager.
-var ErrStageUnsupported = errors.New("权限组件不支持预处理配置")
+var ErrStageUnsupported = i18n.Error("权限组件不支持预处理配置")
 
 // NewExecRunner returns a Runner that starts Mihomo as the current user.
 func NewExecRunner() Runner { return newExecRunner() }

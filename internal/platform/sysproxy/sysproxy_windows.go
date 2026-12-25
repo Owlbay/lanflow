@@ -8,6 +8,8 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"lanflow/internal/i18n"
 )
 
 const internetSettingsKey = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
@@ -25,7 +27,7 @@ var (
 func openSettings(access uint32) (registry.Key, error) {
 	k, err := registry.OpenKey(registry.CURRENT_USER, internetSettingsKey, access)
 	if err != nil {
-		return 0, fmt.Errorf("无法打开 Internet 设置注册表项：%w", err)
+		return 0, fmt.Errorf(i18n.T("无法打开 Internet 设置注册表项：%w"), err)
 	}
 	return k, nil
 }
@@ -54,13 +56,13 @@ func (winReal) legacySet(server, override string) error {
 	}
 	defer k.Close()
 	if err := k.SetStringValue("ProxyServer", server); err != nil {
-		return fmt.Errorf("写入 ProxyServer 失败：%w", err)
+		return fmt.Errorf(i18n.T("写入 ProxyServer 失败：%w"), err)
 	}
 	if err := k.SetStringValue("ProxyOverride", override); err != nil {
-		return fmt.Errorf("写入 ProxyOverride 失败：%w", err)
+		return fmt.Errorf(i18n.T("写入 ProxyOverride 失败：%w"), err)
 	}
 	if err := k.SetDWordValue("ProxyEnable", 1); err != nil {
-		return fmt.Errorf("写入 ProxyEnable 失败：%w", err)
+		return fmt.Errorf(i18n.T("写入 ProxyEnable 失败：%w"), err)
 	}
 	return nil
 }
@@ -72,7 +74,7 @@ func (winReal) legacyClear() error {
 	}
 	defer k.Close()
 	if err := k.SetDWordValue("ProxyEnable", 0); err != nil {
-		return fmt.Errorf("关闭系统代理失败：%w", err)
+		return fmt.Errorf(i18n.T("关闭系统代理失败：%w"), err)
 	}
 	return nil
 }
@@ -88,12 +90,12 @@ func (winReal) legacySetPAC(url string) error {
 	defer k.Close()
 	if url == "" {
 		if err := k.DeleteValue("AutoConfigURL"); err != nil && !errors.Is(err, registry.ErrNotExist) {
-			return fmt.Errorf("关闭 PAC 代理失败：%w", err)
+			return fmt.Errorf(i18n.T("关闭 PAC 代理失败：%w"), err)
 		}
 		return nil
 	}
 	if err := k.SetStringValue("AutoConfigURL", url); err != nil {
-		return fmt.Errorf("写入 AutoConfigURL 失败：%w", err)
+		return fmt.Errorf(i18n.T("写入 AutoConfigURL 失败：%w"), err)
 	}
 	return nil
 }
@@ -122,22 +124,22 @@ func get() (State, error) {
 	if enable, _, err := k.GetIntegerValue("ProxyEnable"); err == nil {
 		st.Enabled = enable != 0
 	} else if !errors.Is(err, registry.ErrNotExist) {
-		return State{}, fmt.Errorf("读取 ProxyEnable 失败：%w", err)
+		return State{}, fmt.Errorf(i18n.T("读取 ProxyEnable 失败：%w"), err)
 	}
 	if server, _, err := k.GetStringValue("ProxyServer"); err == nil {
 		st.Host, st.Port = parseProxyServer(server)
 	} else if !errors.Is(err, registry.ErrNotExist) {
-		return State{}, fmt.Errorf("读取 ProxyServer 失败：%w", err)
+		return State{}, fmt.Errorf(i18n.T("读取 ProxyServer 失败：%w"), err)
 	}
 	if override, _, err := k.GetStringValue("ProxyOverride"); err == nil {
 		st.Bypass = parseProxyOverride(override)
 	} else if !errors.Is(err, registry.ErrNotExist) {
-		return State{}, fmt.Errorf("读取 ProxyOverride 失败：%w", err)
+		return State{}, fmt.Errorf(i18n.T("读取 ProxyOverride 失败：%w"), err)
 	}
 	if pac, _, err := k.GetStringValue("AutoConfigURL"); err == nil {
 		st.PACURL = pac
 	} else if !errors.Is(err, registry.ErrNotExist) {
-		return State{}, fmt.Errorf("读取 AutoConfigURL 失败：%w", err)
+		return State{}, fmt.Errorf(i18n.T("读取 AutoConfigURL 失败：%w"), err)
 	}
 	return st, nil
 }
@@ -146,12 +148,12 @@ func get() (State, error) {
 // that the proxy settings changed, then asks it to reload them.
 func (winReal) notify() error {
 	if err := procInternetSetOptionW.Find(); err != nil {
-		return fmt.Errorf("系统代理已写入注册表，但无法加载 wininet.dll 通知系统刷新：%w", err)
+		return fmt.Errorf(i18n.T("系统代理已写入注册表，但无法加载 wininet.dll 通知系统刷新：%w"), err)
 	}
 	for _, opt := range []uintptr{internetOptionSettingsChanged, internetOptionRefresh} {
 		r, _, e := procInternetSetOptionW.Call(0, opt, 0, 0)
 		if r == 0 {
-			return fmt.Errorf("系统代理已写入注册表，但通知系统刷新失败（选项 %d）：%v", opt, e)
+			return fmt.Errorf(i18n.T("系统代理已写入注册表，但通知系统刷新失败（选项 %d）：%v"), opt, e)
 		}
 	}
 	return nil

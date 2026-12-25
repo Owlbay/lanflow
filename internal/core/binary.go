@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"lanflow/internal/i18n"
 )
 
 // Hooks for tests; production code uses the os defaults.
@@ -28,10 +30,10 @@ func findBinary(custom string) (string, error) {
 	if custom = strings.TrimSpace(custom); custom != "" {
 		abs, err := filepath.Abs(custom)
 		if err != nil {
-			return "", fmt.Errorf("内核路径无效 %q：%w", custom, err)
+			return "", fmt.Errorf(i18n.T("内核路径无效 %q：%w"), custom, err)
 		}
 		if err := checkBinary(abs); err != nil {
-			return "", fmt.Errorf("自定义内核路径不可用：%w", err)
+			return "", fmt.Errorf(i18n.T("自定义内核路径不可用：%w"), err)
 		}
 		return abs, nil
 	}
@@ -40,7 +42,7 @@ func findBinary(custom string) (string, error) {
 			return c, nil
 		}
 	}
-	return "", fmt.Errorf("%w%s", ErrNotFound, notFoundHint)
+	return "", fmt.Errorf("%w%s", ErrNotFound, i18n.T(notFoundHint))
 }
 
 // bundledCandidates lists where a shipped core may live, in priority order:
@@ -71,15 +73,15 @@ func checkBinary(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return fmt.Errorf("%s 不存在", path)
+			return fmt.Errorf(i18n.T("%s 不存在"), path)
 		}
-		return fmt.Errorf("无法访问 %s：%w", path, err)
+		return fmt.Errorf(i18n.T("无法访问 %s：%w"), path, err)
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s 不是普通文件", path)
+		return fmt.Errorf(i18n.T("%s 不是普通文件"), path)
 	}
 	if !isExecutable(info.Mode()) {
-		return fmt.Errorf("%s 没有可执行权限", path)
+		return fmt.Errorf(i18n.T("%s 没有可执行权限"), path)
 	}
 	return nil
 }
@@ -103,7 +105,7 @@ func parseVersion(out string) (string, error) {
 	m := versionRe.FindStringSubmatch(out)
 	if m == nil {
 		first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
-		return "", fmt.Errorf("无法识别内核版本输出：%q", strings.TrimSpace(first))
+		return "", fmt.Errorf(i18n.T("无法识别内核版本输出：%q"), strings.TrimSpace(first))
 	}
 	v := m[1]
 	if len(v) > 0 && v[0] >= '0' && v[0] <= '9' {
@@ -120,7 +122,7 @@ func version(ctx context.Context, bin string) (string, error) {
 	cmd.SysProcAttr = sysProcAttr()
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("无法获取内核版本（%s）：%w", bin, describeExecErr(err, out))
+		return "", fmt.Errorf(i18n.T("无法获取内核版本（%s）：%w"), bin, describeExecErr(err, out))
 	}
 	return parseVersion(string(out))
 }
@@ -149,14 +151,14 @@ func shapeValidateError(out string) string {
 			other = append(other, line)
 		}
 	}
-	reason := strings.Join(errLines, "；")
+	reason := strings.Join(errLines, i18n.T("；"))
 	if reason == "" {
-		reason = strings.Join(other, "；")
+		reason = strings.Join(other, i18n.T("；"))
 	}
 	if reason == "" {
-		reason = "内核未给出具体原因"
+		reason = i18n.T("内核未给出具体原因")
 	}
-	return "配置校验失败：" + reason
+	return i18n.Tf("配置校验失败：%s", reason)
 }
 
 // logMessage returns the msg field of a logrus line, or the line itself.
@@ -189,7 +191,7 @@ func validate(ctx context.Context, bin, workDir, config string) error {
 	if errors.As(err, &ee) && ctx.Err() == nil {
 		return errors.New(shapeValidateError(string(out)))
 	}
-	return fmt.Errorf("无法运行内核进行配置校验（%s）：%w", bin, describeExecErr(err, out))
+	return fmt.Errorf(i18n.T("无法运行内核进行配置校验（%s）：%w"), bin, describeExecErr(err, out))
 }
 
 // describeExecErr adds stderr context to a failed command error when the
@@ -202,7 +204,7 @@ func describeExecErr(err error, out []byte) error {
 			stderr = bytes.TrimSpace(out)
 		}
 		if len(stderr) > 0 {
-			return fmt.Errorf("%w：%s", err, lastLine(string(stderr)))
+			return fmt.Errorf(i18n.T("%w：%s"), err, lastLine(string(stderr)))
 		}
 	}
 	return err

@@ -12,6 +12,8 @@ import (
 	"errors"
 	"os"
 	"strings"
+
+	"lanflow/internal/i18n"
 )
 
 type linuxDesktop int
@@ -112,7 +114,7 @@ func linuxRestore(ctx context.Context, run executor, look pathFinder, saved Save
 		OS string `json:"os"`
 	}
 	if err := json.Unmarshal(saved, &header); err != nil {
-		return errors.New("系统代理快照无法识别")
+		return errors.New(i18n.T("系统代理快照无法识别"))
 	}
 	switch header.OS {
 	case gnomeSaveOS:
@@ -122,6 +124,6 @@ func linuxRestore(ctx context.Context, run executor, look pathFinder, saved Save
 	case xfceSaveOS:
 		return xfceRestore(ctx, run, look, saved)
 	default:
-		return errors.New("系统代理快照无法识别")
+		return errors.New(i18n.T("系统代理快照无法识别"))
 	}
 }

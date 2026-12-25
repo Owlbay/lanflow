@@ -53,7 +53,8 @@ type Notice struct {
 // views may call them on every build. Actions may block (network, process
 // start, privilege prompts): the UI must call them off the UI thread and
 // publish results with Window.Update. Every action returns a user-facing
-// error message in Chinese (the error's Error() text is shown as is).
+// error message in the language shown (the error's Error() text is shown
+// as is).
 type API interface {
 	// ---- reads ----
 	Status() model.Status

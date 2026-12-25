@@ -15,25 +15,27 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"lanflow/internal/i18n"
 )
 
 // errCanceled is returned when the user dismisses the UAC prompt.
-var errCanceled = errors.New("已取消授权")
+var errCanceled = i18n.Error("已取消授权")
 
 func install(ctx context.Context, o InstallOptions) error {
-	for _, p := range []struct{ name, path string }{{"权限组件", o.HelperBin}, {"Mihomo 内核", o.CoreBin}, {"数据目录", o.DataDir}} {
+	for _, p := range []struct{ name, path string }{{i18n.T("权限组件"), o.HelperBin}, {i18n.T("Mihomo 内核"), o.CoreBin}, {i18n.T("数据目录"), o.DataDir}} {
 		if p.path == "" || !filepath.IsAbs(p.path) {
-			return fmt.Errorf("%s路径必须是绝对路径: %q", p.name, p.path)
+			return fmt.Errorf(i18n.T("%s路径必须是绝对路径: %q"), p.name, p.path)
 		}
 	}
 	if fi, err := os.Stat(o.HelperBin); err != nil || !fi.Mode().IsRegular() {
-		return fmt.Errorf("找不到权限组件程序: %s", o.HelperBin)
+		return fmt.Errorf(i18n.T("找不到权限组件程序: %s"), o.HelperBin)
 	}
 	if real, err := filepath.EvalSymlinks(o.CoreBin); err == nil {
 		o.CoreBin = real
 	}
 	if fi, err := os.Stat(o.DataDir); err != nil || !fi.IsDir() {
-		return fmt.Errorf("数据目录不可用: %s", o.DataDir)
+		return fmt.Errorf(i18n.T("数据目录不可用: %s"), o.DataDir)
 	}
 	if err := checkDowngrade(ctx, o.HelperBin); err != nil {
 		return err
@@ -73,26 +75,26 @@ func lockVerifiedHelper(bin string) (release func(), err error) {
 	h, err := windows.CreateFile(p, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil,
 		windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		return nil, fmt.Errorf("无法读取权限组件程序: %w", err)
+		return nil, fmt.Errorf(i18n.T("无法读取权限组件程序: %w"), err)
 	}
 	f := os.NewFile(uintptr(h), bin)
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("无法检查权限组件程序: %w", err)
+		return nil, fmt.Errorf(i18n.T("无法检查权限组件程序: %w"), err)
 	}
 	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY) != 0 {
 		f.Close()
-		return nil, fmt.Errorf("权限组件路径不是普通文件: %s", bin)
+		return nil, fmt.Errorf(i18n.T("权限组件路径不是普通文件: %s"), bin)
 	}
 	if final, err := finalDosPath(h); err == nil && !samePathFold(final, longDosPath(bin)) {
 		f.Close()
-		return nil, fmt.Errorf("权限组件路径经过重解析点: %s", bin)
+		return nil, fmt.Errorf(i18n.T("权限组件路径经过重解析点: %s"), bin)
 	}
 	sum, err := readerSHA256(f)
 	if err != nil {
 		f.Close()
-		return nil, fmt.Errorf("无法读取权限组件程序: %w", err)
+		return nil, fmt.Errorf(i18n.T("无法读取权限组件程序: %w"), err)
 	}
 	if _, err := checkHelperDigest(sum); err != nil {
 		f.Close()
@@ -176,7 +178,7 @@ func helperBinary() (string, error) {
 	if fi, err := os.Stat(installedBin); err == nil && fi.Mode().IsRegular() {
 		return installedBin, nil
 	}
-	return "", errors.New("找不到权限组件程序，无法移除")
+	return "", errors.New(i18n.T("找不到权限组件程序，无法移除"))
 }
 
 func samePathFold(a, b string) bool {
@@ -188,7 +190,7 @@ func samePathFold(a, b string) bool {
 func currentUserSID() (string, error) {
 	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return "", fmt.Errorf("无法获取当前用户标识: %w", err)
+		return "", fmt.Errorf(i18n.T("无法获取当前用户标识: %w"), err)
 	}
 	return tu.User.Sid.String(), nil
 }
@@ -253,10 +255,10 @@ func runElevated(ctx context.Context, exe string, args []string) error {
 		if errors.Is(e, windows.ERROR_CANCELLED) {
 			return errCanceled
 		}
-		return fmt.Errorf("无法以管理员身份运行权限组件: %v", e)
+		return fmt.Errorf(i18n.T("无法以管理员身份运行权限组件: %v"), e)
 	}
 	if info.hProcess == 0 {
-		return errors.New("无法获取权限组件进程")
+		return errors.New(i18n.T("无法获取权限组件进程"))
 	}
 	defer windows.CloseHandle(info.hProcess)
 	for {
@@ -276,7 +278,7 @@ func runElevated(ctx context.Context, exe string, args []string) error {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("权限组件操作失败（退出码 %d），详情见 %s", code, filepath.Join(programData(), "Lanflow Helper", "install.log"))
+		return fmt.Errorf(i18n.T("权限组件操作失败（退出码 %d），详情见 %s"), code, filepath.Join(programData(), "Lanflow Helper", "install.log"))
 	}
 	return nil
 }

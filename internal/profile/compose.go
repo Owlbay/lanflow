@@ -2,6 +2,7 @@ package profile
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"runtime"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
 
@@ -127,6 +129,16 @@ func (c *composer) mark(n *yaml.Node) *yaml.Node {
 	return n
 }
 
+// layerError says which override err comes from. The two layers of the
+// overrides made before overrides had names go by the names the layers have
+// in the runtime config's preview; the others go by the user's own names.
+func layerError(name string, err error) error {
+	if name == layerSubOverride || name == layerGlobal {
+		name = i18n.T(i18n.KeyOf(name+"|layer", []string{"订阅覆写|layer", "全局覆写|layer"}))
+	}
+	return errors.New(i18n.Tf("%s%s|覆写报错", name, err.Error()))
+}
+
 // applyOverrideLayer applies one override: a YAML text merged into the
 // document, or a script run on it (script.go).
 func (c *composer) applyOverrideLayer(l Layer) error {
@@ -135,7 +147,7 @@ func (c *composer) applyOverrideLayer(l Layer) error {
 	}
 	over, err := parseOverride(l.Text)
 	if err != nil {
-		return fmt.Errorf("%s%s", l.Name, err.Error())
+		return layerError(l.Name, err)
 	}
 	if over == nil {
 		return nil
@@ -143,7 +155,7 @@ func (c *composer) applyOverrideLayer(l Layer) error {
 	c.layer = l.Name
 	walk(over, func(n *yaml.Node) { c.nodeSrc[n] = l.Name })
 	if err := mergeOverride(c.root, over, c); err != nil {
-		return fmt.Errorf("%s%s", l.Name, err.Error())
+		return layerError(l.Name, err)
 	}
 	return nil
 }
@@ -160,7 +172,7 @@ func (c *composer) applyScriptLayer(l Layer) error {
 	a := c.attribution()
 	out, err := applyScript(l.Text, c.profileName, before, c.scriptLog(l.Name))
 	if err != nil {
-		return fmt.Errorf("%s%s", l.Name, err.Error())
+		return layerError(l.Name, err)
 	}
 	c.root, c.layer = out, l.Name
 	// 脚本把配置原样交回来（比如没改模板）时保留原文档：注释、锚点、flow
@@ -472,7 +484,7 @@ func compose(in Input) (Output, error) {
 	} else {
 		root, err = parseDoc(in.Subscription)
 		if err != nil {
-			return Output{}, fmt.Errorf("订阅内容%s", err.Error())
+			return Output{}, fmt.Errorf(i18n.T("订阅内容%s"), err.Error())
 		}
 	}
 	c := &composer{root: root, layer: layerSub, skipLines: in.SkipLines, profileName: in.SubName,
@@ -867,17 +879,17 @@ func (c *composer) addCustomRules(rules []model.CustomRule) error {
 		payload := strings.TrimSpace(r.Payload)
 		target := strings.TrimSpace(r.Target)
 		if typ == "" || payload == "" {
-			return fmt.Errorf("自定义规则第 %d 条缺少类型或内容，请补全后再试", i+1)
+			return fmt.Errorf(i18n.T("自定义规则第 %d 条缺少类型或内容，请补全后再试"), i+1)
 		}
 		if target == "" {
-			return fmt.Errorf("自定义规则第 %d 条「%s,%s」没有目标，请选择一个代理组、DIRECT 或 REJECT", i+1, typ, payload)
+			return fmt.Errorf(i18n.T("自定义规则第 %d 条「%s,%s」没有目标，请选择一个代理组、DIRECT 或 REJECT"), i+1, typ, payload)
 		}
 		if !targets[target] {
-			hint := "请选择一个代理组、DIRECT 或 REJECT"
+			hint := i18n.T("请选择一个代理组、DIRECT 或 REJECT")
 			if len(groups) > 0 {
-				hint += "（当前订阅的代理组：" + strings.Join(groups, "、") + "）"
+				hint += i18n.Tf("（当前订阅的代理组：%s）", strings.Join(groups, i18n.T("、")))
 			}
-			return fmt.Errorf("自定义规则第 %d 条「%s,%s」的目标「%s」不存在：%s", i+1, typ, payload, target, hint)
+			return fmt.Errorf(i18n.T("自定义规则第 %d 条「%s,%s」的目标「%s」不存在：%s"), i+1, typ, payload, target, hint)
 		}
 		items = append(items, c.mark(strNode(typ+","+payload+","+target)))
 	}

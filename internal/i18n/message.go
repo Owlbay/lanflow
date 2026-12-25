@@ -1,0 +1,208 @@
+package i18n
+
+import (
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// Some texts are written by another process: the privileged helper (which
+// runs as root, does not know the user's language and is replaced only when
+// its own code changes) and the capture agent (whose records outlive a
+// change of language). Both keep writing the Chinese source text, already
+// formatted; Message finds the key a text was formatted from and says it in
+// the language shown.
+
+// wireLoaders load the entries of texts that arrive formatted
+// (en_wire_*.go). They are ordinary entries of the catalog too.
+var wireLoaders []func() map[string]string
+
+func registerWireEN(fn func() map[string]string) {
+	registerEN(fn)
+	wireLoaders = append(wireLoaders, fn)
+}
+
+// template is a wire key taken apart: re matches a text formatted from it,
+// one group per verb; en is the English format.
+type template struct {
+	re  *regexp.Regexp
+	en  string
+	lit int // length of the fixed text: the most specific template wins
+}
+
+// verbRe matches the verbs the catalog uses, with an explicit index.
+var verbRe = regexp.MustCompile(`%(?:\[(\d+)\])?[-+# 0]*[\d.]*[a-zA-Z]|%%`)
+
+var wireTemplates = sync.OnceValue(func() []template {
+	var out []template
+	for _, fn := range wireLoaders {
+		for k, v := range fn() {
+			if !verbRe.MatchString(k) {
+				continue
+			}
+			re, lit := pattern(k, `(?s:(.*?))`)
+			out = append(out, template{re: regexp.MustCompile(`^` + re + `$`), en: v, lit: lit})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].lit != out[j].lit {
+			return out[i].lit > out[j].lit
+		}
+		return out[i].en < out[j].en
+	})
+	return out
+})
+
+// pattern turns a format into a regular expression with arg for each verb,
+// and counts the bytes of its fixed text.
+func pattern(format, arg string) (re string, lit int) {
+	var b strings.Builder
+	at := 0
+	fixed := func(s string) {
+		b.WriteString(regexp.QuoteMeta(s))
+		lit += len(s)
+	}
+	for _, m := range verbRe.FindAllStringIndex(format, -1) {
+		fixed(format[at:m[0]])
+		if format[m[0]:m[1]] == "%%" {
+			fixed("%")
+		} else {
+			b.WriteString(arg)
+		}
+		at = m[1]
+	}
+	fixed(format[at:])
+	return b.String(), lit
+}
+
+// fill puts args, which are text already, where the verbs of format are.
+func fill(format string, args []string) string {
+	next := 0
+	return verbRe.ReplaceAllStringFunc(format, func(verb string) string {
+		if verb == "%%" {
+			return "%"
+		}
+		if m := verbRe.FindStringSubmatch(verb); m[1] != "" {
+			next, _ = strconv.Atoi(m[1])
+			next--
+		}
+		next++
+		if next < 1 || next > len(args) {
+			return verb
+		}
+		return args[next-1]
+	})
+}
+
+// Message translates a text another process wrote in Chinese, formatted
+// from one of the wire keys; what fills the key's verbs is translated the
+// same way, so an error that wraps another reads as one. A text without a
+// match is returned as is.
+func Message(text string) string {
+	if !isEN.Load() || !hasHan(text) {
+		return text
+	}
+	if s, ok := enCatalog()[text]; ok {
+		return s
+	}
+	if s, ok := messages.get(text); ok {
+		return s
+	}
+	out := matchWire(text)
+	messages.put(text, out)
+	return out
+}
+
+// messages remembers what Message made of a text: a list of records shows
+// and searches the same few errors on every frame.
+var messages messageCache
+
+const maxMessages = 512
+
+type messageCache struct {
+	mu sync.Mutex
+	m  map[string]string
+}
+
+func (c *messageCache) get(text string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, ok := c.m[text]
+	return s, ok
+}
+
+func (c *messageCache) put(text, out string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil || len(c.m) >= maxMessages {
+		c.m = map[string]string{}
+	}
+	c.m[text] = out
+}
+
+// matchWire is Message for a text that is no key itself.
+func matchWire(text string) string {
+	for _, t := range wireTemplates() {
+		m := t.re.FindStringSubmatch(text)
+		// A group as long as the text would match the same template again.
+		if m == nil || slices.Contains(m[1:], text) {
+			continue
+		}
+		args := m[1:]
+		for i := range args {
+			args[i] = Message(args[i])
+		}
+		return fill(t.en, args)
+	}
+	return text
+}
+
+// MessageIn translates the texts formatted from keys wherever they stand in
+// text (an engine puts its own words around them). Their verbs stand for
+// one word each.
+func MessageIn(text string, keys []string) string {
+	if !isEN.Load() || !hasHan(text) {
+		return text
+	}
+	for _, k := range keys {
+		en, ok := enCatalog()[k]
+		if !ok {
+			continue
+		}
+		p, _ := pattern(k, `(\S+?)`)
+		re := regexp.MustCompile(p)
+		text = re.ReplaceAllStringFunc(text, func(s string) string {
+			return fill(en, re.FindStringSubmatch(s)[1:])
+		})
+	}
+	return text
+}
+
+// hasHan reports whether s may hold Chinese; text without any is left alone.
+func hasHan(s string) bool {
+	for _, r := range s {
+		if r >= 0x3001 { // Han characters and CJK punctuation; skips Latin text
+			return true
+		}
+	}
+	return false
+}
+
+// foreignError is an error of another process: its text is translated when
+// it is read, and errors.Is and As still see the error itself.
+type foreignError struct{ err error }
+
+func (e foreignError) Error() string { return Message(e.err.Error()) }
+func (e foreignError) Unwrap() error { return e.err }
+
+// Foreign makes err, whose text another process wrote in Chinese, say it in
+// the language shown.
+func Foreign(err error) error {
+	if err == nil {
+		return nil
+	}
+	return foreignError{err}
+}

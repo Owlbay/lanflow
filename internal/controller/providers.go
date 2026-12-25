@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"lanflow/internal/i18n"
 )
 
 // Proxy-provider endpoints (hub/route/provider.go in the Mihomo source):
@@ -44,19 +46,19 @@ func (c *client) proxyProviders(ctx context.Context) (map[string]ProxyProvider, 
 	var out struct {
 		Providers map[string]ProxyProvider `json:"providers"`
 	}
-	err := c.do(ctx, request{method: http.MethodGet, path: "/providers/proxies", out: &out, op: "获取代理集合列表失败"})
+	err := c.do(ctx, request{method: http.MethodGet, path: "/providers/proxies", out: &out, op: i18n.T("获取代理集合列表失败")})
 	return out.Providers, err
 }
 
 // PUT /providers/proxies/{name} — downloads the provider again.
 func (c *client) updateProxyProvider(ctx context.Context, name string) error {
-	return c.do(ctx, request{method: http.MethodPut, path: "/providers/proxies/" + escape(name), op: "更新代理集合失败", timeout: providerTimeout})
+	return c.do(ctx, request{method: http.MethodPut, path: "/providers/proxies/" + escape(name), op: i18n.T("更新代理集合失败"), timeout: providerTimeout})
 }
 
 // GET /providers/proxies/{name}/healthcheck — tests every member; the
 // kernel answers when all are done.
 func (c *client) healthCheckProvider(ctx context.Context, name string) error {
-	return c.do(ctx, request{method: http.MethodGet, path: "/providers/proxies/" + escape(name) + "/healthcheck", op: "代理集合健康检查失败", timeout: providerTimeout})
+	return c.do(ctx, request{method: http.MethodGet, path: "/providers/proxies/" + escape(name) + "/healthcheck", op: i18n.T("代理集合健康检查失败"), timeout: providerTimeout})
 }
 
 // ProxyProviders does GET /providers/proxies.

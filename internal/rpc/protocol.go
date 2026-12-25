@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"lanflow/internal/i18n"
 )
 
 // ProtocolVersion changes whenever the wire format or the meaning of a
@@ -109,7 +111,7 @@ func ParseIdentity(s string) (Identity, error) {
 	switch kind {
 	case KindUI, KindCtl:
 		if name != "" {
-			return Identity{}, fmt.Errorf("客户端身份无效: %q", s)
+			return Identity{}, fmt.Errorf(i18n.T("客户端身份无效: %q"), s)
 		}
 		return Identity{Kind: kind}, nil
 	case KindMCP:
@@ -119,11 +121,11 @@ func ParseIdentity(s string) (Identity, error) {
 		}
 		// CtlGrant is the name `lanflow ctl` is remembered under.
 		if len(name) > 64 || strings.ContainsAny(name, "\r\n\t") || strings.EqualFold(name, CtlGrant) || strings.EqualFold(name, CtlHighGrant) {
-			return Identity{}, fmt.Errorf("客户端名称无效: %q", name)
+			return Identity{}, fmt.Errorf(i18n.T("客户端名称无效: %q"), name)
 		}
 		return Identity{Kind: KindMCP, Name: name}, nil
 	}
-	return Identity{}, fmt.Errorf("客户端身份无效: %q（应为 ui、ctl 或 mcp:<名称>）", s)
+	return Identity{}, fmt.Errorf(i18n.T("客户端身份无效: %q（应为 ui、ctl 或 mcp:<名称>）"), s)
 }
 
 // ---- wire format ----

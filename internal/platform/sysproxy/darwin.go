@@ -11,6 +11,8 @@ import (
 	"net"
 	"strconv"
 	"strings"
+
+	"lanflow/internal/i18n"
 )
 
 // The system tools by absolute path: a PATH lookup would run whatever
@@ -108,15 +110,15 @@ func pacCommands(service, url string) []command {
 // darwinSetPAC implements SetPAC with the given executor.
 func darwinSetPAC(ctx context.Context, run executor, url string) error {
 	if url != "" && !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		return fmt.Errorf("PAC 地址无效：%s", url)
+		return fmt.Errorf(i18n.T("PAC 地址无效：%s"), url)
 	}
 	services, err := listServices(ctx, run)
 	if err != nil {
 		return err
 	}
-	what := "设置 PAC 代理"
+	what := i18n.T("设置 PAC 代理失败")
 	if url == "" {
-		what = "关闭 PAC 代理"
+		what = i18n.T("关闭 PAC 代理失败")
 	}
 	return applyToServices(ctx, run, services, what, func(s string) []command { return pacCommands(s, url) })
 }
@@ -125,11 +127,11 @@ func darwinSetPAC(ctx context.Context, run executor, url string) error {
 func listServices(ctx context.Context, run executor) ([]string, error) {
 	out, err := run(ctx, networksetup, "-listallnetworkservices")
 	if err != nil {
-		return nil, fmt.Errorf("无法列出网络服务：%w", err)
+		return nil, fmt.Errorf(i18n.T("无法列出网络服务：%w"), err)
 	}
 	services := parseNetworkServices(out)
 	if len(services) == 0 {
-		return nil, errors.New("没有已启用的网络服务，无法设置系统代理。请在「系统设置 → 网络」中检查网络连接")
+		return nil, errors.New(i18n.T("没有已启用的网络服务，无法设置系统代理。请在「系统设置 → 网络」中检查网络连接"))
 	}
 	return services, nil
 }
@@ -143,7 +145,7 @@ func applyToServices(ctx context.Context, run executor, services []string, what 
 	for _, svc := range services {
 		for _, c := range plan(svc) {
 			if _, err := run(ctx, networksetup, c...); err != nil {
-				failures = append(failures, fmt.Sprintf("%s：%v", svc, err))
+				failures = append(failures, i18n.Tf("%s：%v", svc, err))
 				break
 			}
 		}
@@ -151,19 +153,19 @@ func applyToServices(ctx context.Context, run executor, services []string, what 
 	if len(failures) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%s失败（%d/%d 个网络服务出错）：%s。请确认当前用户具有管理员权限后重试", what, len(failures), len(services), strings.Join(failures, "；"))
+	return fmt.Errorf(i18n.T("%s（%d/%d 个网络服务出错）：%s。请确认当前用户具有管理员权限后重试"), what, len(failures), len(services), strings.Join(failures, i18n.T("；")))
 }
 
 // darwinSet implements Set with the given executor.
 func darwinSet(ctx context.Context, run executor, host string, port int, bypass []string) error {
 	if host == "" || port <= 0 || port > 65535 {
-		return fmt.Errorf("代理地址无效：%s", net.JoinHostPort(host, strconv.Itoa(port)))
+		return fmt.Errorf(i18n.T("代理地址无效：%s"), net.JoinHostPort(host, strconv.Itoa(port)))
 	}
 	services, err := listServices(ctx, run)
 	if err != nil {
 		return err
 	}
-	return applyToServices(ctx, run, services, "设置系统代理", func(s string) []command {
+	return applyToServices(ctx, run, services, i18n.T("设置系统代理失败"), func(s string) []command {
 		return setCommands(s, host, port, bypass)
 	})
 }
@@ -174,14 +176,14 @@ func darwinClear(ctx context.Context, run executor) error {
 	if err != nil {
 		return err
 	}
-	return applyToServices(ctx, run, services, "关闭系统代理", clearCommands)
+	return applyToServices(ctx, run, services, i18n.T("关闭系统代理失败"), clearCommands)
 }
 
 // darwinGet implements Get by parsing `scutil --proxy`.
 func darwinGet(ctx context.Context, run executor) (State, error) {
 	out, err := run(ctx, scutil, "--proxy")
 	if err != nil {
-		return State{}, fmt.Errorf("无法读取系统代理设置：%w", err)
+		return State{}, fmt.Errorf(i18n.T("无法读取系统代理设置：%w"), err)
 	}
 	return parseScutilProxy(out), nil
 }
