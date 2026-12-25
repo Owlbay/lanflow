@@ -91,15 +91,17 @@ func TestEnglishSentencesApart(t *testing.T) {
 		e.Mobile, e.Phone = form != env.FormDesktop, form == env.FormPhone
 		p := New(e)
 		tt := ui.NewTester(envtest.Themed(form, p.View), 1000, 3000)
+		var seen []string
 		for _, tab := range p.tabsShown() {
 			p.tab = tab
 			tt.Frame()
+			seen = append(seen, tt.Texts()...)
 			for _, s := range tt.Texts() {
 				check(tabKeys[tab], s)
 			}
 		}
-		if want := "subscriptions. Subscription links stay"; form == env.FormPhone && !strings.Contains(strings.Join(tt.Texts(), "\n"), want) {
-			t.Errorf("no %q in %q", want, tt.Texts())
+		if want := "subscriptions. Subscription links stay"; form == env.FormPhone && !strings.Contains(strings.Join(seen, "\n"), want) {
+			t.Errorf("no %q in %q", want, seen)
 		}
 	}
 	msg := dnsFollowMsg(model.EffectiveDNS{Source: model.EffectiveSubscription}, "Home")

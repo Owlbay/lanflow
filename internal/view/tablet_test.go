@@ -204,7 +204,7 @@ func TestTabletForms(t *testing.T) {
 			{"WebDAV", env.Settings, "sync", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("配置…")) }, "服务器地址", "用户名"},
 			{"backups", env.Settings, "sync", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("管理备份…")) }, "", ""},
 			{"export", env.Settings, "general", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("导出…")) }, "选择位置并导出…", ""},
-			{"feedback", env.Settings, "general", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("配置…")) }, "例如 https://lanflow-feedback.example.workers.dev", ""},
+			{"feedback", env.Settings, "about", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("配置…")) }, "例如 https://lanflow-feedback.example.workers.dev", ""},
 			{"probe settings", env.Probe, "", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("检测设置")) }, "完成", ""},
 		} {
 			t.Run("dialog "+d.name, func(t *testing.T) {
@@ -268,7 +268,7 @@ func TestTabletForms(t *testing.T) {
 		}{
 			{"sync", "用户名", "me", func(s model.Settings) string { return s.WebDAV.User }},
 			{"sync", "服务器地址", "https://dav.example.com/", func(s model.Settings) string { return s.WebDAV.URL }},
-			{"general", "上报地址", "https://feedback.example.com", func(s model.Settings) string { return s.Feedback.Endpoint }},
+			{"about", "上报地址", "https://feedback.example.com", func(s model.Settings) string { return s.Feedback.Endpoint }},
 		} {
 			for _, w := range []int{1180, 590} {
 				api, s, tt := newTabletSketch(t, 1180, 820)
@@ -807,7 +807,7 @@ func TestTabletHidesDesktopOnly(t *testing.T) {
 			}
 		}
 		pages := []env.Page{env.Overview, env.Proxies, env.Subs, env.Conns, env.Logs, env.Rules, env.Net, env.Stats, env.Probe, env.Capture, env.Aggregate}
-		shown := map[string]string{"general": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "sniffer": "启用嗅探", "override": "覆写列表", "kernel": "日志级别", "advanced": "IPv6", "sync": "同步位置"}
+		shown := map[string]string{"general": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "sniffer": "启用嗅探", "override": "覆写列表", "kernel": "日志级别", "advanced": "IPv6", "sync": "同步位置", "about": "主要功能"}
 		if env.Material() { // Android has no 抓包: nothing leads there
 			pages = slices.DeleteFunc(slices.Clone(pages), func(p env.Page) bool { return p == env.Capture })
 		}
@@ -949,7 +949,7 @@ func TestTabletSearchLeadsToSettings(t *testing.T) {
 		}
 		api.Sync().Status = &model.ConfigSyncStatus{Mode: model.SyncFolder, Path: "/d/lanflow.yaml", AutoSync: true, Encrypted: true}
 		s.onChange(app.TopicSettings)
-		for _, tab := range []string{"general", "sync"} {
+		for _, tab := range []string{"about", "sync"} {
 			s.navigate(env.Settings, tab)
 			look()
 			click(t, tt, i18n.T("配置…"))

@@ -118,16 +118,6 @@ var searchSections = []searchSection{
 		{label: "诊断信息", keywords: "diagnostics zip"},
 		{label: "缓存", keywords: "cache"},
 	}, everywhere},
-	{tabGeneral, "关于", []searchRow{
-		{label: "应用更新", keywords: "update version", on: notIOS},
-		{label: "自动检查更新", keywords: "update", cond: true, on: notIOS},
-		{label: "在 GitHub 上点 Star", keywords: "github star repo"},
-		{label: "反馈问题", keywords: "feedback bug report"},
-		{label: "反馈上报", keywords: "feedback"},
-		{label: "上报地址", keywords: "feedback url"},
-		{label: "访问令牌", keywords: "feedback token", cond: true},
-		{label: "出错时自动上报", keywords: "feedback crash", cond: true},
-	}, everywhere},
 	// 同步
 	{tabSync, "配置同步", []searchRow{
 		{label: "同步位置", keywords: "icloud sync"},
@@ -292,6 +282,24 @@ var searchSections = []searchSection{
 		{label: "MCP 配置", keywords: "mcp claude agent ctl"},
 		{label: "已授权的 agent", keywords: "agent audit consent"},
 	}, desktopOnly},
+	// 关于
+	{tabAbout, "", []searchRow{
+		{label: aboutHero, keywords: "about version"},
+		{label: "应用更新", keywords: "update upgrade version", on: notIOS},
+		{label: "自动检查更新", keywords: "update", cond: true, on: notIOS},
+	}, everywhere},
+	{tabAbout, "主要功能", nil, everywhere},
+	{tabAbout, "", []searchRow{
+		{label: "使用文档", keywords: "help docs manual guide"},
+		{label: "更新日志", keywords: "changelog release notes"},
+		{label: "在 GitHub 上点 Star", keywords: "github star repo"},
+		{label: "第三方组件与许可证", keywords: "license open source mihomo gpl"},
+		{label: "反馈问题", keywords: "feedback bug report"},
+		{label: "反馈上报", keywords: "feedback"},
+		{label: "上报地址", keywords: "feedback url", cond: true},
+		{label: "访问令牌", keywords: "feedback token", cond: true},
+		{label: "出错时自动上报", keywords: "feedback crash", cond: true},
+	}, everywhere},
 }
 
 // SearchIndexFor returns the searchable sections and rows of the settings, in

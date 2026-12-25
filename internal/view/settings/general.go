@@ -7,7 +7,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
@@ -19,7 +18,7 @@ import (
 func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 	e := p.e
 	if env.PhoneUI && e.Phone {
-		p.phoneGeneral(c, t, s) // list rows (phone_general.go)
+		p.phoneGeneral(c, s) // list rows (phone_general.go)
 		return
 	}
 	e.Kit.Section(c, "", "", func() {
@@ -40,7 +39,6 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 		e.Kit.Section(c, i18n.T("全局快捷键"), "", func() { p.shortcutRows(c, s) })
 	}
 	p.dataSection(c)
-	p.aboutSection(c, t, s)
 }
 
 // launchRows are the rows of 常规 a computer alone has: starting up and
@@ -127,47 +125,6 @@ func (p *Page) dataSection(c *ui.Context) {
 			button(i18n.T("导出…"), func() { go logs.ExportDiagnostics(e) })
 		})
 		p.cacheRow(c) // 缓存 (caches.go)
-	})
-}
-
-// aboutSection is 关于: the version, the core and its license, the updates
-// and the feedback.
-func (p *Page) aboutSection(c *ui.Context, t *ui.Theme, s model.Settings) {
-	e, k := p.e, env.Tokens(c)
-	e.Kit.Section(c, i18n.T("关于"), "", func() {
-		ui.Column(c).Gap(4).Padding(12, 16, 12, 20).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Baseline).Children(func() {
-				env.Text(c, env.TextBodyStrong, "Lanflow")
-				env.Num(c, env.TextBody, AppVersion()).TextColor(k.Muted)
-			})
-			size, _ := env.TextStyle(c, env.TextCaption)
-			about := func(link func(text, url string)) {
-				ui.Text(c, i18n.T("基于 Mihomo（GPL-3.0）· "))
-				link(i18n.T("Mihomo 源代码"), "https://github.com/MetaCubeX/mihomo/tree/"+app.PinnedCoreVersion)
-				ui.Text(c, " · ")
-				link(i18n.T("许可证"), "https://github.com/MetaCubeX/mihomo/blob/"+app.PinnedCoreVersion+"/LICENSE")
-			}
-			if env.FormOf(c) == env.FormDesktop {
-				ui.RichText(c).FontSize(size).TextColor(k.Muted).Children(func() {
-					about(func(text, url string) { env.Link(c, text, url) })
-				})
-				return
-			}
-			// A finger's targets, which links inside a text cannot be.
-			ui.Row(c).FontSize(size).TextColor(k.Muted).Gap(4).AlignItems(ui.Center).Wrap().Margin(-14, 0).Children(func() {
-				about(func(text, url string) {
-					env.Link(c, text, url).Padding(14, 0).MinHeight(env.TouchSize).MinWidth(env.TouchSize)
-				})
-			})
-		})
-		switch {
-		case !e.Mobile:
-			p.updateRows(c, t, s)
-		case env.PhoneUI && env.Material() && p.upd.Enabled(): // iOS: the store updates the app
-			p.phoneUpdateRows(c, t, s)
-		}
-		p.starRow(c)
-		p.feedbackRows(c, t, s)
 	})
 }
 
