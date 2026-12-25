@@ -71,7 +71,7 @@ func (s *Service) syncDNSLocked() {
 	}
 	saved, err := s.d.dns.Snapshot()
 	if err != nil {
-		s.notify(Notice{Kind: "error", Title: i18n.T("未能设置系统 DNS"), Detail: i18n.Tf("读取当前 DNS 失败：%s。TUN 仍在运行，但局域网 DNS 的查询可能绕过澜流。", err.Error())})
+		s.notify(Notice{Kind: "error", Title: i18n.T("未能设置系统 DNS"), Detail: i18n.Tf("读取当前 DNS 失败：%s。TUN 仍在运行，但局域网 DNS 的查询可能绕过 Lanflow。", err.Error())})
 		return
 	}
 	// Write the marker first: if we crash between the two steps the next
@@ -84,7 +84,7 @@ func (s *Service) syncDNSLocked() {
 		s.alog.Errorf("system DNS: set %v failed: %v", sysdns.TUNServers, err)
 		_ = s.notingSysDNS(func() error { return s.d.dns.Restore(saved, sysdns.TUNServers) })
 		_ = os.Remove(s.dnsMarkerPath())
-		s.notify(Notice{Kind: "error", Title: i18n.T("未能设置系统 DNS"), Detail: i18n.Tf("%s。TUN 仍在运行，但局域网 DNS 的查询可能绕过澜流。", err.Error())})
+		s.notify(Notice{Kind: "error", Title: i18n.T("未能设置系统 DNS"), Detail: i18n.Tf("%s。TUN 仍在运行，但局域网 DNS 的查询可能绕过 Lanflow。", err.Error())})
 		return
 	}
 	s.alog.Infof("system DNS: set to %v while TUN runs (saved %s)", sysdns.TUNServers, string(saved))

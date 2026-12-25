@@ -57,7 +57,7 @@ func gnomeRun(ctx context.Context, run executor, args ...string) (string, error)
 	out, err := run(ctx, gsettings, args...)
 	if err != nil {
 		if strings.Contains(err.Error(), "executable file not found") {
-			return "", errors.New("没有找到 gsettings：当前桌面不支持由澜流设置系统代理，请在应用或浏览器中手动填写代理地址")
+			return "", errors.New("没有找到 gsettings：当前桌面不支持由 Lanflow 设置系统代理，请在应用或浏览器中手动填写代理地址")
 		}
 		if strings.Contains(err.Error(), "No such schema") {
 			return "", errors.New("当前桌面没有 GNOME 的代理设置（org.gnome.system.proxy），请在应用或浏览器中手动填写代理地址")

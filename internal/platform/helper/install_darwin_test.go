@@ -36,7 +36,7 @@ func TestShellCommandRoundTrip(t *testing.T) {
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skip("no /bin/sh")
 	}
-	args := []string{"install", "--core", "/Applications/澜流 Lanflow.app/Contents/Resources/mihomo", "--data-dir", `/Users/o'neil/Library/"Application Support"/$HOME/` + "`id`", "--uid", "501"}
+	args := []string{"install", "--core", "/Applications/代理 Lanflow.app/Contents/Resources/mihomo", "--data-dir", `/Users/o'neil/Library/"Application Support"/$HOME/` + "`id`", "--uid", "501"}
 	cmd := shellCommand(append([]string{"/usr/bin/printf", "%s\\n"}, args...))
 	out, err := exec.Command("/bin/sh", "-c", cmd).Output()
 	if err != nil {
@@ -56,8 +56,8 @@ func TestAppleScriptRoundTrip(t *testing.T) {
 		t.Skip("no osascript")
 	}
 	shell := shellCommand([]string{"/x/lanflow-helper", "install", "--core", `/a "quoted" \ path/mihomo`, "--uid", "501"})
-	script := appleScript(shell, "澜流需要安装权限组件以启用 TUN 模式")
-	if !strings.HasPrefix(script, `do shell script "`) || !strings.Contains(script, `with administrator privileges with prompt "澜流`) {
+	script := appleScript(shell, "Lanflow 需要安装权限组件以启用 TUN 模式")
+	if !strings.HasPrefix(script, `do shell script "`) || !strings.Contains(script, `with administrator privileges with prompt "Lanflow`) {
 		t.Fatalf("script = %s", script)
 	}
 	// Extract the first string literal and ask AppleScript to print it.
@@ -119,7 +119,7 @@ func TestInstallBuildsOsascriptAndMapsCancel(t *testing.T) {
 	if !strings.Contains(script, appleQuote(wantShell)) {
 		t.Fatalf("script %q does not contain %q", script, wantShell)
 	}
-	if !strings.Contains(script, "with administrator privileges with prompt \"澜流需要安装权限组件以启用 TUN 模式\"") {
+	if !strings.Contains(script, "with administrator privileges with prompt \"Lanflow 需要安装权限组件以启用 TUN 模式\"") {
 		t.Fatalf("script = %s", script)
 	}
 

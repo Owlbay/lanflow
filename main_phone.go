@@ -82,7 +82,7 @@ func runPhone() {
 	mygo.App.WhenReady(func() {
 		armCrashOutput(api)
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:           i18n.T("澜流 Lanflow"),
+			Title:           "Lanflow",
 			Content:         ui.View(shell.View),
 			BackgroundColor: phoneBackground,
 		})

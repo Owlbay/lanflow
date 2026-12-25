@@ -520,7 +520,7 @@ func (t *androidTunnel) UpdateNotification(st NotificationStats) {
 		return
 	}
 	modeLabel := modeName(st.Mode)
-	title := i18n.Tf("澜流 · %s", modeLabel)
+	title := "Lanflow · " + modeLabel
 	if st.Node != "" && st.Mode != model.ModeDirect {
 		title = fmt.Sprintf("%s · %s", title, st.Node)
 	}
@@ -696,7 +696,7 @@ func (t *androidTunnel) UpdateExternalState(st ExternalState) {
 		UpSpeed:     fmtSpeed(st.Up),
 		DownSpeed:   fmtSpeed(st.Down),
 		Appearance:  app,
-		Title:       i18n.T("澜流 Lanflow"),
+		Title:       "Lanflow",
 		ToggleLabel: toggleLabel,
 		IdleHint:    i18n.T("点击按钮开启代理"),
 	})

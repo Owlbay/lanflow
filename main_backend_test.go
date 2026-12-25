@@ -15,7 +15,7 @@ func TestBackendFailureIsToldAndFatal(t *testing.T) {
 	oldTell, oldExit, oldLang := tellUser, exit, i18n.Lang()
 	t.Cleanup(func() { tellUser, exit = oldTell, oldExit; i18n.SetLang(oldLang) })
 	for _, tc := range []struct{ lang, want string }{
-		{"zh", "澜流无法启动：mkdir /data: permission denied"},
+		{"zh", "Lanflow 无法启动：mkdir /data: permission denied"},
 		{"en", "Lanflow cannot start: mkdir /data: permission denied"},
 	} {
 		var told []string

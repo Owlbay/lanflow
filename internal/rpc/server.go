@@ -303,7 +303,7 @@ func (s *Server) safeDispatch(ss *session, method string, params json.RawMessage
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("lanflow: local api: error: %s panicked: %v\n%s", method, r, debug.Stack())
-			res, err = nil, &Error{Code: CodeApp, Message: fmt.Sprintf("澜流内部错误（%s）: %v", method, r)}
+			res, err = nil, &Error{Code: CodeApp, Message: fmt.Sprintf("Lanflow 内部错误（%s）: %v", method, r)}
 		}
 	}()
 	return s.dispatch(ss, method, params)
@@ -483,7 +483,7 @@ func (s *Server) hello(ss *session, params json.RawMessage) (any, error) {
 		return nil, &Error{Code: CodeHandshake, Message: "第一条消息必须是 hello 握手"}
 	}
 	if h.Protocol != ProtocolVersion {
-		return nil, &Error{Code: CodeHandshake, Message: fmt.Sprintf("本机接口协议版本不一致（澜流 %s 为 %d，客户端为 %d）：请重启澜流，或使用同一版本的 lanflow 命令", s.o.Version, ProtocolVersion, h.Protocol),
+		return nil, &Error{Code: CodeHandshake, Message: fmt.Sprintf("本机接口协议版本不一致（Lanflow %s 为 %d，客户端为 %d）：请重启 Lanflow，或使用同一版本的 lanflow 命令", s.o.Version, ProtocolVersion, h.Protocol),
 			Data: &ErrorData{Kind: "protocol", PID: pid()}}
 	}
 	id, err := ParseIdentity(h.Client)
@@ -500,7 +500,7 @@ func (s *Server) hello(ss *session, params json.RawMessage) (any, error) {
 		// beside the installed one) ends this service and starts its own,
 		// as it does after an update (split.Connect). Any other program
 		// learns a pid it could list anyway.
-		return nil, &Error{Code: CodeHandshake, Message: "只有这份澜流自己的界面可以使用 ui 身份：其他程序请用 lanflow ctl 或 lanflow mcp",
+		return nil, &Error{Code: CodeHandshake, Message: "只有这份 Lanflow 自己的界面可以使用 ui 身份：其他程序请用 lanflow ctl 或 lanflow mcp",
 			Data: &ErrorData{Kind: "protocol", PID: pid()}}
 	}
 	ss.mu.Lock()
@@ -703,7 +703,7 @@ func (ss *session) peer() (pid int, exe string, genuine bool) {
 // mcpPathRefused are the methods with a file path that MCP does not get
 // at all: the agent would choose which local file Lanflow reads.
 var mcpPathRefused = map[string]string{
-	"ImportSubscriptionFile": "MCP 不开放从本地文件导入订阅：请在澜流界面中导入，或使用 lanflow ctl call ImportSubscriptionFile",
+	"ImportSubscriptionFile": "MCP 不开放从本地文件导入订阅：请在 Lanflow 界面中导入，或使用 lanflow ctl call ImportSubscriptionFile",
 }
 
 // mcpRefuses refuses what MCP may not call although its level allows it:

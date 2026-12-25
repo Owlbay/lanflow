@@ -219,7 +219,7 @@ func TestTrayPanelConnectionStates(t *testing.T) {
 		st   model.Status
 		want []string
 	}{
-		{model.Status{Core: model.CoreStopped}, []string{"未连接", "澜流 Lanflow"}},
+		{model.Status{Core: model.CoreStopped}, []string{"未连接", "Lanflow"}},
 		{model.Status{Core: model.CoreStarting}, []string{"正在连接…", "再点一次可取消"}},
 		{model.Status{Core: model.CoreRunning}, []string{"没有应用走代理"}},
 		{model.Status{Core: model.CoreRunning, TUN: true}, []string{"已连接", "TUN"}},

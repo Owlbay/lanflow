@@ -82,7 +82,7 @@ func (m AggregateModule) Name(lang string) string { return m.Emoji + " " + i18n.
 // aggNames are the other texts the generator writes into a profile, by
 // code; like the modules' names they are in the language of the spec.
 var aggNames = map[string]string{
-	"header": "澜流聚合订阅：由澜流根据聚合设置生成，请在订阅页「编辑聚合…」中修改",
+	"header": "Lanflow 聚合订阅：由 Lanflow 根据聚合设置生成，请在订阅页「编辑聚合…」中修改",
 
 	"relay":    "中转",
 	"relay-hk": "香港中转",

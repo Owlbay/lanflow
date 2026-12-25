@@ -145,7 +145,7 @@ func TestSearchKeptWithUnappliedChanges(t *testing.T) {
 	tt := ui.NewTester(envtest.Themed(env.FormDesktop, p.View), 1000, 1400)
 	p.requestTab(tabDNS)
 	tt.Frame()
-	if err := tt.Click("由澜流接管"); err != nil {
+	if err := tt.Click("由 Lanflow 接管"); err != nil {
 		t.Fatal(err)
 	}
 	clickRole(t, tt, ui.RoleTextField, "搜索设置")
@@ -180,7 +180,7 @@ func TestSearchKeptWithUnappliedChanges(t *testing.T) {
 	// The same from the global search, which leads here with an arg.
 	p.requestTab(tabDNS)
 	tt.Frame()
-	if err := tt.Click("由澜流接管"); err != nil {
+	if err := tt.Click("由 Lanflow 接管"); err != nil {
 		t.Fatal(err)
 	}
 	r.confirmAccept, r.arg = false, "general#外观"

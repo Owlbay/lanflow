@@ -355,7 +355,7 @@ func decode(data []byte, defaults model.Settings) (Doc, *decoder, error) {
 		return Doc{}, d, errAt(f, "format", i18n.T("format 应为正整数"))
 	}
 	if ver > Format {
-		return Doc{}, d, errAt(f, "format", i18n.Tf("文件由更新版本的澜流写入（格式 %d），当前版本只能读取格式 %d", ver, Format))
+		return Doc{}, d, errAt(f, "format", i18n.Tf("文件由更新版本的 Lanflow 写入（格式 %d），当前版本只能读取格式 %d", ver, Format))
 	}
 	doc := Doc{Settings: defaults}
 	if err := d.decodeValue(top, reflect.ValueOf(&doc).Elem(), ""); err != nil {
@@ -582,7 +582,7 @@ func validate(doc Doc, top *yaml.Node) error {
 			}
 			fp := p + "." + f
 			if strings.HasPrefix(v, sealedScheme) && !IsSealed(v) {
-				return errAt(NodeAt(top, fp), fp, i18n.T("不支持的加密值版本，请更新澜流"))
+				return errAt(NodeAt(top, fp), fp, i18n.T("不支持的加密值版本，请更新 Lanflow"))
 			}
 			if err := validateSealed(doc, top, fp, v); err != nil {
 				return err

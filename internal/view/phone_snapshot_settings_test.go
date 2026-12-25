@@ -21,12 +21,12 @@ var phoneSettingsSnapshots = []snapshot{
 	// DNS taken over, its 上游服务器 pushed; its per-domain servers.
 	{name: "settings-dns-edit", page: env.Settings, arg: "dns", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		phoneClick(t, tt, i18n.T("DNS 设置来源"))
-		phoneClick(t, tt, i18n.T("由澜流接管"))
+		phoneClick(t, tt, i18n.T("由 Lanflow 接管"))
 		phoneClick(t, tt, i18n.T("上游服务器"))
 	}},
 	{name: "settings-dns-policy", page: env.Settings, arg: "dns", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		phoneClick(t, tt, i18n.T("DNS 设置来源"))
-		phoneClick(t, tt, i18n.T("由澜流接管"))
+		phoneClick(t, tt, i18n.T("由 Lanflow 接管"))
 		phoneClick(t, tt, i18n.T("使用推荐设置"))
 		tt.Scroll(195, 400, 0, 420)
 		pass(tt, time.Second)
@@ -34,7 +34,7 @@ var phoneSettingsSnapshots = []snapshot{
 	}},
 	{name: "settings-dns-policy-edit", page: env.Settings, arg: "dns", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		phoneClick(t, tt, i18n.T("DNS 设置来源"))
-		phoneClick(t, tt, i18n.T("由澜流接管"))
+		phoneClick(t, tt, i18n.T("由 Lanflow 接管"))
 		phoneClick(t, tt, "geosite:geolocation-!cn")
 	}},
 	{name: "settings-override-entry", page: env.Settings, arg: "override", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {

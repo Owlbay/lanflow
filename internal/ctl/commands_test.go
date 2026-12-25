@@ -226,7 +226,7 @@ func TestRuleCallAuditMethods(t *testing.T) {
 	if _, errs, code = run(t, s, "call", "SetMode"); code != ExitError || !strings.Contains(errs, "参数") {
 		t.Fatalf("call with too few arguments: %d %s", code, errs)
 	}
-	if _, errs, code = run(t, s, "call", "TakeNotices"); code != ExitError || !strings.Contains(errs, "只供澜流界面调用") {
+	if _, errs, code = run(t, s, "call", "TakeNotices"); code != ExitError || !strings.Contains(errs, "只供 Lanflow 界面调用") {
 		t.Fatalf("call of a window method: %d %s", code, errs)
 	}
 	if _, _, code = run(t, s, "call"); code != ExitUsage {

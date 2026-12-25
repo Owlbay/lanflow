@@ -168,7 +168,7 @@ func atrustDetail(a model.ATrustState) string {
 func sourceName(src string) string {
 	switch src {
 	case model.EffectiveLanflow:
-		return i18n.T("由澜流接管")
+		return i18n.T("由 Lanflow 接管")
 	case model.EffectiveDefault:
 		return i18n.T("内核默认值（订阅未设置）")
 	}

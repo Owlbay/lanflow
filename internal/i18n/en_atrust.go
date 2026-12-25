@@ -8,13 +8,13 @@ func init() {
 		return map[string]string{
 			// ---- internal/app/atrustcfg.go ----
 			atrustReferenceZH: atrustReferenceEN,
-			"澜流 aTrust 兼容配置。在「设置 › TUN › aTrust 兼容 › 配置… › 导入…」中载入；各项含义见「复制参考配置」。": "Lanflow aTrust compatibility configuration. Load it with Settings > TUN > aTrust Compatibility > Configure… > Import…; see Copy Reference Config for what each field means.",
+			"Lanflow aTrust 兼容配置。在「设置 › TUN › aTrust 兼容 › 配置… › 导入…」中载入；各项含义见「复制参考配置」。": "Lanflow aTrust compatibility configuration. Load it with Settings > TUN > aTrust Compatibility > Configure… > Import…; see Copy Reference Config for what each field means.",
 			"读取 %s 失败：%v":                  "Failed to read %s: %v",
 			"%s 是符号链接，不能写入":                "%s is a symbolic link and was not written to",
 			"%s 过大（%d 字节），不像是 aTrust 配置文件": "%s is too large (%d bytes) to be an aTrust configuration file",
 			"%s 不是有效的 YAML/JSON：%v":        "%s is not valid YAML/JSON: %v",
-			"文件里没有可识别的 aTrust 配置。支持澜流的 YAML/JSON 格式，以及 JavaScript 覆写脚本（如 atrust-coexist.js）。": "The file holds no recognisable aTrust configuration. Lanflow's YAML/JSON format and a JavaScript override script (such as atrust-coexist.js) are supported.",
-			"已从 %s 读取：内网域名 %d 个、直连域名 %d 个、公司 DNS %d 个、不进入 TUN 的网段 %d 个、仅直连的网段 %d 个。":          "Read from %s: %d intranet domains, %d direct domains, %d company DNS servers, %d ranges kept out of the TUN, %d direct-only ranges.",
+			"文件里没有可识别的 aTrust 配置。支持 Lanflow 的 YAML/JSON 格式，以及 JavaScript 覆写脚本（如 atrust-coexist.js）。": "The file holds no recognisable aTrust configuration. Lanflow's YAML/JSON format and a JavaScript override script (such as atrust-coexist.js) are supported.",
+			"已从 %s 读取：内网域名 %d 个、直连域名 %d 个、公司 DNS %d 个、不进入 TUN 的网段 %d 个、仅直连的网段 %d 个。":                 "Read from %s: %d intranet domains, %d direct domains, %d company DNS servers, %d ranges kept out of the TUN, %d direct-only ranges.",
 			"忽略了 %d 项无法识别的条目。": " %d unrecognised entries were skipped.",
 
 			// ---- internal/view/settings/atrust.go ----
@@ -45,7 +45,7 @@ func init() {
 			"aTrust 兼容配置已保存":                    "aTrust compatibility configuration saved",
 			"aTrust 配置":                         "aTrust configuration",
 			"导入 aTrust 配置":                      "Import aTrust Configuration",
-			"选择澜流导出的 aTrust 配置（YAML/JSON），或 JavaScript 覆写脚本（如 atrust-coexist.js）。内容会填入表单，确认后再保存。": "Choose an aTrust configuration exported by Lanflow (YAML/JSON) or a JavaScript override script (such as atrust-coexist.js). It fills the form; save once reviewed.",
+			"选择 Lanflow 导出的 aTrust 配置（YAML/JSON），或 JavaScript 覆写脚本（如 atrust-coexist.js）。内容会填入表单，确认后再保存。": "Choose an aTrust configuration exported by Lanflow (YAML/JSON) or a JavaScript override script (such as atrust-coexist.js). It fills the form; save once reviewed.",
 			"导出 aTrust 配置":   "Export aTrust Configuration",
 			"导出 aTrust 参考配置": "Export aTrust Reference Config",
 		}
@@ -54,12 +54,12 @@ func init() {
 
 // atrustReferenceZH must stay identical to atrustReference in
 // internal/app/atrustcfg.go (the catalog test checks the key is used).
-const atrustReferenceZH = `# 澜流 · aTrust 兼容配置（参考模板）
+const atrustReferenceZH = `# Lanflow · aTrust 兼容配置（参考模板）
 # 用法：在「设置 › TUN › aTrust 兼容 › 配置…」中按行填写；或把本文件改好后用「导入…」载入，确认后保存。
 # 下面的值全是示例（corp.example.com、10.x、203.0.113.x），请换成你公司的实际地址。
-# 澜流不内置任何公司的地址：留空的项不生效，自动检测照常进行。
+# Lanflow 不内置任何公司的地址：留空的项不生效，自动检测照常进行。
 #
-# 自动检测与本配置叠加：aTrust 运行时，澜流从它的路由表和解析器读到的网段、域名、DNS 和网关会自动加入；
+# 自动检测与本配置叠加：aTrust 运行时，Lanflow 从它的路由表和解析器读到的网段、域名、DNS 和网关会自动加入；
 # 这里填的是检测不到的部分，例如 aTrust 未运行时也要走公司 DNS 的域名。
 
 # 未运行 aTrust 时也应用这些列表。在公司办公网不开 aTrust 时，内网域名仍需要公司 DNS 才能解析。

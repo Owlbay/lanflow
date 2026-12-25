@@ -75,7 +75,7 @@ func TestAggregateSaveOutcome(t *testing.T) {
 			// The saving goes on until the user is where do takes them.
 			run, finish := s.env.RunThen, func() { t.Fatal("nothing is being saved") }
 			s.env.RunThen = func(job func() error, done func(error)) { finish = func() { run(job, done) } }
-			save := i18n.T("保存到澜流")
+			save := i18n.T("保存到 Lanflow")
 			click(t, tt, save)
 			s.env.RunThen = run
 			tt.Frame()

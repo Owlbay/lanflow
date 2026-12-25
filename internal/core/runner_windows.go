@@ -264,7 +264,7 @@ func verifyControllerServer(conn net.Conn, address string) error {
 	if trustedCoreServer(int(pid), tu.User.Sid, image) {
 		return nil
 	}
-	return fmt.Errorf("管道 %s 的服务进程 %d（%s）不是澜流启动的 Mihomo 内核", address, pid, image)
+	return fmt.Errorf("管道 %s 的服务进程 %d（%s）不是 Lanflow 启动的 Mihomo 内核", address, pid, image)
 }
 
 // verifyHelperControllerPipe checks the controller pipe when a non-elevated

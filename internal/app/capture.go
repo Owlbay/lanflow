@@ -279,7 +279,7 @@ func selectorsFor(set model.CaptureSettings, outbound string) []agent.Selector {
 // errCaptureKeyLocked: the root's key is in the Keychain but this build
 // may not read it yet (each build of an app without a Developer ID is a new
 // program to the Keychain). The root is kept, so it stays trusted.
-var errCaptureKeyLocked = i18n.Error("需要授权读取根证书私钥：澜流更新后，系统会弹出对话框询问是否允许访问钥匙串，请输入登录密码并点「始终允许」，然后再开启一次。如果没有出现对话框，可以在「更多 › 重新生成根证书」换一个新的根证书（需要重新信任）。")
+var errCaptureKeyLocked = i18n.Error("需要授权读取根证书私钥：Lanflow 更新后，系统会弹出对话框询问是否允许访问钥匙串，请输入登录密码并点「始终允许」，然后再开启一次。如果没有出现对话框，可以在「更多 › 重新生成根证书」换一个新的根证书（需要重新信任）。")
 
 func (s *Service) agentStart(st agent.Start) (*captureRun, agent.Ready, error) {
 	cmd, err := CaptureAgentCommand()

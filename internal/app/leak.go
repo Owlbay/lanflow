@@ -294,7 +294,7 @@ func androidLeakItems() []model.LeakItem {
 
 func androidLeakItem(name, title string) model.LeakItem {
 	return model.LeakItem{Name: name, Title: title, Status: model.LeakUnknown,
-		Summary: i18n.T("澜流自身不走 VPN，无法代表其他应用")}
+		Summary: i18n.T("Lanflow 自身不走 VPN，无法代表其他应用")}
 }
 
 // realSTUN asks netx.STUNServers directly (no proxy, like WebRTC) over
@@ -416,28 +416,28 @@ func dnsLeakItem(p dnsProbe) model.LeakItem {
 		item.Detail = i18n.Tf("无法判断 DNS 请求的去向（%v）。请检查网络连接后重试。", shortErr(errOrUnknown(p.sysErr)))
 	case p.viaListener():
 		item.Status = model.LeakOK
-		item.Summary = i18n.Tf("系统 DNS 指向澜流的 DNS 服务（%s）", p.listen)
+		item.Summary = i18n.Tf("系统 DNS 指向 Lanflow 的 DNS 服务（%s）", p.listen)
 	case p.path.other != "":
 		item.Status = model.LeakUnknown
-		item.Summary = i18n.T("无法确认 DNS 请求是否经过澜流")
+		item.Summary = i18n.T("无法确认 DNS 请求是否经过 Lanflow")
 		item.Detail = i18n.Tf("另一个 TUN（%s）正在接管本机流量，系统解析器返回的地址（%s）可能由它给出。", p.path.other, answers)
 	case p.fakeOurs():
 		item.Status = model.LeakOK
-		item.Summary = i18n.T("系统 DNS 请求经过澜流")
-		item.Detail = i18n.T("系统解析器返回的是澜流分配的 Fake-IP。")
+		item.Summary = i18n.T("系统 DNS 请求经过 Lanflow")
+		item.Detail = i18n.T("系统解析器返回的是 Lanflow 分配的 Fake-IP。")
 	case p.isFakeIP(p.sysAnswers) && !p.path.tun:
 		// Nothing routes the system resolver to the core: another fake-ip
 		// proxy is answering.
 		item.Status = model.LeakWarn
-		item.Summary = i18n.T("系统 DNS 的 Fake-IP 不是澜流分配的")
-		item.Detail = i18n.Tf("系统解析器返回了 Fake-IP（%s），但澜流的 TUN 未开启、系统 DNS（%s）也不指向澜流，这些地址来自另一个代理：本机的其他代理软件，或上游网络中的路由器、宿主机。应用的域名查询没有经过澜流。", answers, sysDNS)
+		item.Summary = i18n.T("系统 DNS 的 Fake-IP 不是 Lanflow 分配的")
+		item.Detail = i18n.Tf("系统解析器返回了 Fake-IP（%s），但 Lanflow 的 TUN 未开启、系统 DNS（%s）也不指向 Lanflow，这些地址来自另一个代理：本机的其他代理软件，或上游网络中的路由器、宿主机。应用的域名查询没有经过 Lanflow。", answers, sysDNS)
 	case p.isFakeIP(p.sysAnswers):
 		item.Status = model.LeakUnknown
-		item.Summary = i18n.T("无法确认系统 DNS 的 Fake-IP 是否由澜流分配")
-		item.Detail = i18n.Tf("系统解析器返回了 Fake-IP（%s），但没有证据说明系统 DNS（%s）的查询由澜流回答。路由器等上游网络中的代理也会分配同一段地址。", answers, sysDNS)
+		item.Summary = i18n.T("无法确认系统 DNS 的 Fake-IP 是否由 Lanflow 分配")
+		item.Detail = i18n.Tf("系统解析器返回了 Fake-IP（%s），但没有证据说明系统 DNS（%s）的查询由 Lanflow 回答。路由器等上游网络中的代理也会分配同一段地址。", answers, sysDNS)
 	case p.path.tun && p.fakeIP && !p.path.phone && (len(p.listenAnswers) == 0 || p.isFakeIP(p.listenAnswers)):
 		item.Status = model.LeakFail
-		item.Summary = i18n.T("系统 DNS 请求未经过澜流")
+		item.Summary = i18n.T("系统 DNS 请求未经过 Lanflow")
 		if sysdns.Supported() {
 			item.Detail = i18n.Tf("TUN 已开启，但系统解析器返回了真实地址（%s），域名查询直接发给了系统 DNS（%s）。请在设置 › TUN 中开启「自动设置系统 DNS」，或把系统 DNS 改为任意公网地址，让 TUN 接管 53 端口的查询。", answers, sysDNS)
 		} else {
@@ -447,19 +447,19 @@ func dnsLeakItem(p dnsProbe) model.LeakItem {
 		// Real addresses, where the core gives such too. They are the same
 		// everywhere for many names, so that they agree proves nothing.
 		item.Status = model.LeakUnknown
-		item.Summary = i18n.T("无法确认 DNS 请求是否经过澜流")
+		item.Summary = i18n.T("无法确认 DNS 请求是否经过 Lanflow")
 		switch {
 		case p.path.phone:
 			item.Detail = i18n.Tf("系统解析器返回的是真实地址（%s），看不出由谁解析。系统或应用使用加密 DNS（DoH/DoT）时，查询不经过内核的解析。", answers)
 		case overlaps(p.sysAnswers, p.coreAnswers):
-			item.Detail = i18n.Tf("系统解析器返回的是真实地址（%s），与内核一致，但不能证明查询经过澜流：许多域名在各处都解析到同一组地址。如果系统 DNS（%s）使用 DoH/DoT，查询会绕过内核。", answers, sysDNS)
+			item.Detail = i18n.Tf("系统解析器返回的是真实地址（%s），与内核一致，但不能证明查询经过 Lanflow：许多域名在各处都解析到同一组地址。如果系统 DNS（%s）使用 DoH/DoT，查询会绕过内核。", answers, sysDNS)
 		default:
 			item.Detail = i18n.Tf("系统和内核返回的都是真实地址，但结果不同（系统：%s；内核：%s）。如果系统 DNS（%s）使用 DoH/DoT，查询会绕过内核。", answers, answersText(p.coreAnswers, p.coreErr), sysDNS)
 		}
 	case p.sysProxy:
 		item.Status = model.LeakWarn
-		item.Summary = i18n.T("仅遵守系统代理的应用由澜流解析域名")
-		item.Detail = i18n.Tf("不遵守系统代理的程序直接使用系统 DNS（%s）。要让所有应用的 DNS 请求经过澜流，请开启 TUN 模式。", sysDNS)
+		item.Summary = i18n.T("仅遵守系统代理的应用由 Lanflow 解析域名")
+		item.Detail = i18n.Tf("不遵守系统代理的程序直接使用系统 DNS（%s）。要让所有应用的 DNS 请求经过 Lanflow，请开启 TUN 模式。", sysDNS)
 	default:
 		item.Status = model.LeakWarn
 		item.Summary = i18n.T("系统代理和 TUN 都未开启")
@@ -608,18 +608,18 @@ func dnsCompareItem(p dnsCompareProbe) model.LeakItem {
 		item.Summary = i18n.Tf("系统解析器对 %s 的结果与内核和公共 DNS 都不同", strings.Join(suspicious, sep))
 		switch tun := p.dns.path.tun; {
 		case sysdns.Supported() && !tun:
-			item.Detail = i18n.T("可能被运营商劫持或污染。CDN 域名在不同地区会返回不同地址，可能是正常现象；若是普通域名，建议开启 TUN 或「自动设置系统 DNS」让查询经过澜流。")
+			item.Detail = i18n.T("可能被运营商劫持或污染。CDN 域名在不同地区会返回不同地址，可能是正常现象；若是普通域名，建议开启 TUN 或「自动设置系统 DNS」让查询经过 Lanflow。")
 		case sysdns.Supported():
-			item.Detail = i18n.T("可能被运营商劫持或污染。CDN 域名在不同地区会返回不同地址，可能是正常现象；若是普通域名，建议开启「自动设置系统 DNS」让查询经过澜流。")
+			item.Detail = i18n.T("可能被运营商劫持或污染。CDN 域名在不同地区会返回不同地址，可能是正常现象；若是普通域名，建议开启「自动设置系统 DNS」让查询经过 Lanflow。")
 		case !tun:
-			item.Detail = i18n.T("可能被运营商劫持或污染。CDN 域名在不同地区会返回不同地址，可能是正常现象；若是普通域名，建议开启 TUN 让查询经过澜流。")
+			item.Detail = i18n.T("可能被运营商劫持或污染。CDN 域名在不同地区会返回不同地址，可能是正常现象；若是普通域名，建议开启 TUN 让查询经过 Lanflow。")
 		default:
 			item.Detail = i18n.T("可能被运营商劫持或污染。CDN 域名在不同地区会返回不同地址，可能是正常现象。")
 		}
 	case len(foreign) > 0:
 		item.Status = model.LeakUnknown
 		item.Summary = i18n.Tf("系统解析器对 %s 返回的是 Fake-IP，无法对比", strings.Join(foreign, sep))
-		item.Detail = i18n.T("Fake-IP 不是网站的真实地址，而且不能确认它由澜流分配，详见「DNS」一项。")
+		item.Detail = i18n.T("Fake-IP 不是网站的真实地址，而且不能确认它由 Lanflow 分配，详见「DNS」一项。")
 	case len(unresolved) > 0:
 		item.Status = model.LeakUnknown
 		item.Summary = i18n.Tf("无法完成 %s 的解析对比", strings.Join(unresolved, sep))
@@ -634,7 +634,7 @@ func dnsCompareItem(p dnsCompareProbe) model.LeakItem {
 			item.Detail = i18n.T("内核与公共 DNS 的结果不同属正常现象：内核可能经代理在境外解析。")
 		}
 	default:
-		item.Summary = i18n.T("由澜流解析，无需对比")
+		item.Summary = i18n.T("由 Lanflow 解析，无需对比")
 	}
 	return item
 }
@@ -741,11 +741,11 @@ func (p webrtcProbe) exposed(a netip.Addr) model.LeakItem {
 		it.Detail = i18n.T("VPN 已连接，但直接发出的 UDP 仍从本机地址出去，没有经过代理。请检查节点是否支持 UDP、规则是否让 STUN 直连、订阅或覆写中是否禁用了 UDP 转发（udp: false）。")
 		return it
 	case p.path.other != "":
-		it.Detail = i18n.Tf("直接发出的 UDP 从本机公网地址出去，没有经过代理。另一个 TUN（%s）正在接管本机流量，请先关闭它，再开启澜流的 TUN 后重新检测。", p.path.other)
+		it.Detail = i18n.Tf("直接发出的 UDP 从本机公网地址出去，没有经过代理。另一个 TUN（%s）正在接管本机流量，请先关闭它，再开启 Lanflow 的 TUN 后重新检测。", p.path.other)
 	case p.path.tun:
 		it.Detail = i18n.T("TUN 已开启，但直接发出的 UDP 仍从本机公网地址出去，没有经过代理。请检查节点是否支持 UDP、规则是否让 STUN 直连、订阅或覆写中是否禁用了 UDP 转发（udp: false），以及 fake-ip-filter 是否放行了 STUN 域名。")
 	default:
-		it.Detail = i18n.T("系统代理只覆盖 HTTP/HTTPS 请求，浏览器的 WebRTC 用 UDP 直接询问公网地址，网站可借此拿到真实 IP。请开启 TUN 模式，让 UDP 也经过澜流。")
+		it.Detail = i18n.T("系统代理只覆盖 HTTP/HTTPS 请求，浏览器的 WebRTC 用 UDP 直接询问公网地址，网站可借此拿到真实 IP。请开启 TUN 模式，让 UDP 也经过 Lanflow。")
 	}
 	it.Detail += " " + browser
 	return it
@@ -764,22 +764,22 @@ func (p webrtcProbe) throughExit(a netip.Addr, old bool) model.LeakItem {
 		it.Summary = i18n.Tf("STUN 看到的地址与代理出口相同（%s），但不知道本机公网地址", a)
 		it.Detail = i18n.T("测试域名如果按规则直连，测得的代理出口就是本机地址。没有取得本机公网地址作对比，不能排除这种情况。")
 	case p.path.other != "":
-		it.Summary = i18n.T("UDP 从代理出口出去，但不是澜流接管的")
-		it.Detail = i18n.Tf("另一个 TUN（%s）正在接管本机流量，它的出口与澜流相同。它关闭后，浏览器的 WebRTC 可能暴露真实 IP。", p.path.other)
+		it.Summary = i18n.T("UDP 从代理出口出去，但不是 Lanflow 接管的")
+		it.Detail = i18n.Tf("另一个 TUN（%s）正在接管本机流量，它的出口与 Lanflow 相同。它关闭后，浏览器的 WebRTC 可能暴露真实 IP。", p.path.other)
 	case !p.path.tun:
 		it.Status = model.LeakWarn
-		it.Summary = i18n.T("UDP 从代理出口出去，但不是澜流接管的")
-		it.Detail = i18n.T("澜流的 TUN 没有开启，不处理直接发出的 UDP；它由另一个代理（如本机的其他代理软件或路由器）送到了同一个出口。那个代理关闭后，浏览器的 WebRTC 可能暴露真实 IP。")
+		it.Summary = i18n.T("UDP 从代理出口出去，但不是 Lanflow 接管的")
+		it.Detail = i18n.T("Lanflow 的 TUN 没有开启，不处理直接发出的 UDP；它由另一个代理（如本机的其他代理软件或路由器）送到了同一个出口。那个代理关闭后，浏览器的 WebRTC 可能暴露真实 IP。")
 	case owner != routeOurs:
-		it.Summary = i18n.T("UDP 从代理出口出去，但无法确认由澜流接管")
-		it.Detail = i18n.T("没能确认系统的默认路由属于澜流的 TUN。本次没有暴露真实 IP。")
+		it.Summary = i18n.T("UDP 从代理出口出去，但无法确认由 Lanflow 接管")
+		it.Detail = i18n.T("没能确认系统的默认路由属于 Lanflow 的 TUN。本次没有暴露真实 IP。")
 	case old:
 		it.Status = model.LeakOK
-		it.Summary = i18n.Tf("WebRTC（UDP）流量经过澜流，与上次测得的代理出口一致（%s）", a)
+		it.Summary = i18n.Tf("WebRTC（UDP）流量经过 Lanflow，与上次测得的代理出口一致（%s）", a)
 		it.Detail = i18n.T("本次没有取得代理出口，但 STUN 看到的不是本机公网地址。")
 	default:
 		it.Status = model.LeakOK
-		it.Summary = i18n.Tf("WebRTC（UDP）流量经过澜流，出口 %s", a)
+		it.Summary = i18n.Tf("WebRTC（UDP）流量经过 Lanflow，出口 %s", a)
 		it.Detail = i18n.T("浏览器的 WebRTC 不会暴露真实 IP。")
 	}
 	return it
@@ -915,7 +915,7 @@ func ipv6LeakItem(p ipv6Probe) model.LeakItem {
 	}
 	switch {
 	case p.path.v6 == routeOther && !own:
-		item.Summary = i18n.T("无法确认 IPv6 流量是否经过澜流")
+		item.Summary = i18n.T("无法确认 IPv6 流量是否经过 Lanflow")
 		item.Detail = i18n.Tf("另一个 TUN（%s）正在接管本机的 IPv6 流量。%s。", p.path.other, result)
 	case p.path.tun && p.path.v6 == routePlain && p.path.v6Iface != "" && own:
 		item.Status = model.LeakFail
@@ -930,22 +930,22 @@ func ipv6LeakItem(p ipv6Probe) model.LeakItem {
 		item.Detail = i18n.Tf("本机经 %s 有 IPv6 默认路由，而 TUN 没有接管 IPv6。支持 IPv6 的网站会被应用直接连接。%s。", p.path.v6Iface, result) + " " + fix
 	case ours && p.err == nil && own:
 		item.Status = model.LeakWarn
-		item.Summary = i18n.T("IPv6 已进入澜流，但按规则直连")
+		item.Summary = i18n.T("IPv6 已进入 Lanflow，但按规则直连")
 		item.Detail = i18n.Tf("测试请求从本机地址 %s 出去：规则让 %s 直连。要让它走代理，请修改对应的规则。", p.seen, leakTestHost)
 	case ours && p.err == nil && !p.own.known(p.seen, p.path):
-		item.Summary = i18n.Tf("IPv6 已进入澜流，但无法确认出口 %s 是不是本机地址", p.seen)
+		item.Summary = i18n.Tf("IPv6 已进入 Lanflow，但无法确认出口 %s 是不是本机地址", p.seen)
 		item.Detail = i18n.T("本机网卡上没有公网 IPv6 地址，可能经过 NAT，无从对比；测试域名也可能按规则直连。")
 	case ours && p.err == nil:
 		item.Status = model.LeakOK
-		item.Summary = i18n.Tf("IPv6 流量经过澜流，出口 %s", p.seen)
-		item.Detail = i18n.T("系统的 IPv6 路由指向澜流，出口不是本机地址。")
+		item.Summary = i18n.Tf("IPv6 流量经过 Lanflow，出口 %s", p.seen)
+		item.Detail = i18n.T("系统的 IPv6 路由指向 Lanflow，出口不是本机地址。")
 	case ours && (reached || badCertificate(p.err)):
-		item.Summary = i18n.T("IPv6 已由澜流接管，但没有取得出口地址")
+		item.Summary = i18n.T("IPv6 已由 Lanflow 接管，但没有取得出口地址")
 		item.Detail = i18n.Tf("%s，无法确认 IPv6 流量从哪里出去。", result)
 	case ours:
 		item.Status = model.LeakOK
-		item.Summary = i18n.T("IPv6 已由澜流接管，本次没有连通")
-		item.Detail = i18n.Tf("应用的 IPv6 连接不会绕过代理。本次经 IPv6 访问外网失败（%v），可能是澜流的 IPv6 设置已关闭，或节点不支持 IPv6。", shortErr(p.err))
+		item.Summary = i18n.T("IPv6 已由 Lanflow 接管，本次没有连通")
+		item.Detail = i18n.Tf("应用的 IPv6 连接不会绕过代理。本次经 IPv6 访问外网失败（%v），可能是 Lanflow 的 IPv6 设置已关闭，或节点不支持 IPv6。", shortErr(p.err))
 	case !p.path.tun && reached && (own || p.path.v6 == routePlain):
 		item.Status = model.LeakWarn
 		item.Summary = i18n.T("本机可直接访问 IPv6")
@@ -954,14 +954,14 @@ func ipv6LeakItem(p ipv6Probe) model.LeakItem {
 		}
 		switch {
 		case p.path.other != "":
-			item.Detail = i18n.Tf("支持 IPv6 的网站会被应用直接连接。另一个 TUN（%s）正在接管本机流量，但没有接管 IPv6；请先关闭它，再开启澜流的 TUN 后重新检测。", p.path.other)
+			item.Detail = i18n.Tf("支持 IPv6 的网站会被应用直接连接。另一个 TUN（%s）正在接管本机流量，但没有接管 IPv6；请先关闭它，再开启 Lanflow 的 TUN 后重新检测。", p.path.other)
 		case p.sysProxy:
 			item.Detail = i18n.T("不遵守系统代理的程序会直接连接支持 IPv6 的网站。开启 TUN 模式可接管全部流量。")
 		default:
 			item.Detail = i18n.T("系统代理和 TUN 都未开启，应用直接连接。开启系统代理或 TUN 模式后再检查。")
 		}
 	case reached:
-		item.Summary = i18n.T("无法确认 IPv6 流量是否经过澜流")
+		item.Summary = i18n.T("无法确认 IPv6 流量是否经过 Lanflow")
 		item.Detail = i18n.Tf("本机能连通 IPv6，但读不到或无法确认系统的 IPv6 路由。%s。", result)
 	case p.path.noV6(), !p.path.v6Known && unreachable(p.err):
 		item.Status = model.LeakOK
@@ -1012,7 +1012,7 @@ func (s *Service) nat64Row(ctx context.Context, path leakPath, listen string, sy
 		return row
 	}
 	if path.tun || listen != "" && pointsAt(sysDNS, listen) {
-		row.Value = i18n.T("由澜流接管，未判断")
+		row.Value = i18n.T("由 Lanflow 接管，未判断")
 		return row
 	}
 	answers, err := s.appDNS(ctx, "", nat64Host, "AAAA")

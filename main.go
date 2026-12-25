@@ -1,4 +1,4 @@
-// 澜流 Lanflow: a Mihomo desktop client with MyGo native UI.
+// Lanflow: a Mihomo desktop client with MyGo native UI.
 package main
 
 import (
@@ -72,7 +72,7 @@ var (
 
 // startFailureText is the dialog's text for err.
 func startFailureText(err error) string {
-	return i18n.Tf("澜流无法启动：%s\n\n请检查数据目录是否可以读写；问题仍然存在时，请带上这段信息反馈。", err.Error())
+	return i18n.Tf("Lanflow 无法启动：%s\n\n请检查数据目录是否可以读写；问题仍然存在时，请带上这段信息反馈。", err.Error())
 }
 
 func main() {
@@ -311,7 +311,7 @@ func newMainWindow(shell *view.Shell, hidden bool) *mygo.Window {
 		minHeight = view.MinHeightWindows
 	}
 	opts := mygo.WindowOptions{
-		Title:     i18n.T("澜流 Lanflow"),
+		Title:     "Lanflow",
 		Width:     width,
 		Height:    height,
 		MinWidth:  view.MinWidth,

@@ -137,16 +137,16 @@ func (s *Shell) ServiceConnection(up bool) {
 		s.mu.Lock()
 		s.notices = nil
 		s.mu.Unlock()
-		s.toast(env.Note{Level: env.News, Title: i18n.T("已重新连接澜流后台服务")})
+		s.toast(env.Note{Level: env.News, Title: i18n.T("已重新连接 Lanflow 后台服务")})
 		return
 	}
-	s.toast(env.Note{Level: env.Attention, Title: i18n.T("与澜流后台服务的连接已断开，正在重新连接")})
+	s.toast(env.Note{Level: env.Attention, Title: i18n.T("与 Lanflow 后台服务的连接已断开，正在重新连接")})
 }
 
 // AskRestartService offers to restart a service process of another
 // version (an update replaced the app while the service ran).
 func (s *Shell) AskRestartService(service, window string, restart func()) {
-	s.ask(i18n.T("需要重启澜流后台服务"),
+	s.ask(i18n.T("需要重启 Lanflow 后台服务"),
 		i18n.Tf("后台服务的版本（%s）与界面（%s）不一致，通常是更新后旧的后台服务还在运行。重启后台服务时内核会短暂停止。", service, window),
 		i18n.T("重启后台服务"), false, func() { go restart() })
 }

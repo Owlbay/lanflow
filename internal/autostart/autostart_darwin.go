@@ -23,7 +23,7 @@ func plistPath() (string, error) {
 }
 
 // plist is the launch agent: run at load (login) once, in the user's GUI
-// session, not kept alive (退出澜流 must stay quit).
+// session, not kept alive (退出 Lanflow must stay quit).
 func plist(exe string) []byte {
 	esc := func(s string) string {
 		var b bytes.Buffer

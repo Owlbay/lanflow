@@ -96,7 +96,7 @@ var ErrSyncPendingChanged = i18n.Error("同步文件在你查看之后又有了�
 
 // errSyncForeign is what choosing this machine's configuration says for a
 // file this build must not rewrite (syncfile.Foreign).
-var errSyncForeign = i18n.Error("同步文件由更新版本的澜流写入，或使用了本机不支持的加密方式，本机不能覆盖它。请先更新本机的澜流；如确实要弃用这份文件，请先在同步文件夹中手动移走它。")
+var errSyncForeign = i18n.Error("同步文件由更新版本的 Lanflow 写入，或使用了本机不支持的加密方式，本机不能覆盖它。请先更新本机的 Lanflow；如确实要弃用这份文件，请先在同步文件夹中手动移走它。")
 
 // heldFile is a version of the sync file this machine refused and that
 // is still in the folder. While it is, nothing is written there.
@@ -405,11 +405,11 @@ func (s *Service) noteVerifiedSeq(dir string, doc syncfile.Doc) {
 func pendingDetail(reason string) string {
 	switch reason {
 	case model.SyncUnverifiedUnsigned:
-		return i18n.T("同步文件没有设置同步口令，澜流无法确认这次改动来自你自己的设备。")
+		return i18n.T("同步文件没有设置同步口令，Lanflow 无法确认这次改动来自你自己的设备。")
 	case model.SyncUnverifiedLocked:
 		return i18n.T("本机没有能打开同步文件的同步口令（尚未解锁，或口令已在其他设备上修改），无法验证这次改动。")
 	case model.SyncUnverifiedNoMAC:
-		return i18n.T("同步文件缺少校验码：可能由旧版本的澜流或尚未解锁的设备写入，也可能校验码被人删除了。")
+		return i18n.T("同步文件缺少校验码：可能由旧版本的 Lanflow 或尚未解锁的设备写入，也可能校验码被人删除了。")
 	case model.SyncUnverifiedBadMAC:
 		return i18n.T("同步文件的校验码不符，文件可能在同步文件夹中被改动过。")
 	case model.SyncUnverifiedRollback:
@@ -708,7 +708,7 @@ func (s *Service) syncHeld(path string) (heldFile, bool) {
 func heldNote(h heldFile) string {
 	switch {
 	case h.foreign:
-		return i18n.T("本机不会改写这份文件；在它被加载之前，本机的配置改动也不会写入同步文件夹。请先更新本机的澜流。")
+		return i18n.T("本机不会改写这份文件；在它被加载之前，本机的配置改动也不会写入同步文件夹。请先更新本机的 Lanflow。")
 	case !h.retryAt.IsZero():
 		return i18n.T("稍后会自动重试加载。在此之前本机不会覆盖这份文件，本机的配置改动也不会写入同步文件夹；如要以本机配置为准，请关闭配置同步后重新开启并选择「用本机配置覆盖文件」。")
 	}
@@ -1148,7 +1148,7 @@ func (s *Service) noteConflicts(names []string) {
 	s.setSyncStatus(func(st *model.ConfigSyncStatus) { st.Conflicts = append([]string(nil), names...) })
 	if changed && len(names) > 0 {
 		s.notify(Notice{Kind: "error", Title: i18n.T("同步文件有冲突副本"),
-			Detail: i18n.Tf("同步文件夹里有 %d 个冲突副本（%s）。请在「设置 › 同步 › 配置同步」中选择保留哪一个；澜流不会自动删除任何副本。", len(names), names[0])})
+			Detail: i18n.Tf("同步文件夹里有 %d 个冲突副本（%s）。请在「设置 › 同步 › 配置同步」中选择保留哪一个；Lanflow 不会自动删除任何副本。", len(names), names[0])})
 	}
 }
 
@@ -2066,7 +2066,7 @@ func (s *Service) dataSyncStep(auto bool) {
 
 	copiesNote := ""
 	if len(look.copies) > 0 {
-		copiesNote = i18n.Tf("同步文件夹里有数据包的冲突副本（%s），其他设备的改动可能没有写进数据包。在把冲突副本移出同步文件夹之前，订阅数据不会自动同步；请在「设置 › 同步 › 配置同步」中查看计划并确认。澜流不会自动删除任何副本。", strings.Join(look.copies, i18n.T("、")))
+		copiesNote = i18n.Tf("同步文件夹里有数据包的冲突副本（%s），其他设备的改动可能没有写进数据包。在把冲突副本移出同步文件夹之前，订阅数据不会自动同步；请在「设置 › 同步 › 配置同步」中查看计划并确认。Lanflow 不会自动删除任何副本。", strings.Join(look.copies, i18n.T("、")))
 	}
 	if auto {
 		s.dataNotice(&s.cs.data.notedCopies, copiesNote, Notice{Kind: "error", Title: i18n.T("数据包有冲突副本"), Detail: copiesNote})

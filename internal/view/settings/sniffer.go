@@ -182,7 +182,7 @@ func (p *Page) snifferPhone(c *ui.Context, t *ui.Theme, s model.Settings) {
 		shown := snfFormFrom(eff.Settings)
 		view = &shown
 	}
-	srcOpts := []string{i18n.T("跟随订阅"), i18n.T("由澜流接管")}
+	srcOpts := []string{i18n.T("跟随订阅"), i18n.T("由 Lanflow 接管")}
 	e.Kit.Section(c, "", "", func() {
 		p.snifferSwitch(c, s)
 		src := srcOpts[0]

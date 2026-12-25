@@ -87,7 +87,7 @@ func TestFeedbackKeepsWhatWasTyped(t *testing.T) {
 		tt.Frame()
 		tt.Frame()
 	}
-	s.OpenFeedback("上次澜流意外退出。")
+	s.OpenFeedback("上次 Lanflow 意外退出。")
 	tt.Frame()
 	beside()
 	if s.fb.open || tt.HasText("放弃修改？") {

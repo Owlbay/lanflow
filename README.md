@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="resources/icon.png" width="144" alt="澜流 Lanflow">
+<img src="resources/icon.png" width="144" alt="Lanflow">
 
-# 澜流 Lanflow
+# Lanflow
 
 原生界面的代理客户端，内核为 [Mihomo](https://github.com/MetaCubeX/mihomo)（Clash.Meta）
 
@@ -16,7 +16,7 @@ macOS · Windows · Linux · Android
 
 </div>
 
-澜流用来管理订阅、切换节点、按规则分流，支持**系统代理**和 **TUN 模式**。界面用 [MyGo](https://github.com/egoist/mygo) 的原生 UI 绘制，有简体中文和 English 两种语言。
+Lanflow 用来管理订阅、切换节点、按规则分流，支持**系统代理**和 **TUN 模式**。界面用 [MyGo](https://github.com/egoist/mygo) 的原生 UI 绘制，有简体中文和 English 两种语言。
 
 ## 特点
 
@@ -98,7 +98,7 @@ gh attestation verify lanflow-<版本>-arm64.dmg --repo Owlbay/lanflow
 
 ## 快速上手
 
-1. 打开澜流，导入订阅：粘贴订阅链接，或把配置文件拖进窗口。
+1. 打开 Lanflow，导入订阅：粘贴订阅链接，或把配置文件拖进窗口。
 2. 在「概览」打开**系统代理**。需要接管不支持代理设置的程序时，再打开 **TUN**；首次使用会安装权限组件，应用本身不提权。
 3. 在「代理」里选节点、测速；规则 / 全局 / 直连模式在「概览」切换。
 
@@ -111,7 +111,7 @@ gh attestation verify lanflow-<版本>-arm64.dmg --repo Owlbay/lanflow
 | 全部功能 | [功能一览](docs/features.md) |
 | 合并多个订阅 | [聚合订阅](docs/aggregate.md) |
 | 多设备共用配置 | [配置同步](docs/config-sync.md) |
-| 让 Claude 等 agent 管理澜流，命令行 | [用 agent 管理澜流](docs/agent.md) |
+| 让 Claude 等 agent 管理 Lanflow，命令行 | [用 agent 管理 Lanflow](docs/agent.md) |
 | 与其他代理软件、aTrust 一起用 | [共存](docs/coexist.md) |
 | 内置 Tailscale 与 Tailscale App | [Tailscale](docs/tailscale.md) |
 | HTTPS 抓包 | [HTTPS 解密](docs/capture.md) |
@@ -135,7 +135,7 @@ go vet ./... && go tool mygo vet . && go test -shuffle=on ./...
 
 ## 许可
 
-澜流本身以 [MIT 许可证](LICENSE) 发布。
+Lanflow 本身以 [MIT 许可证](LICENSE) 发布。
 
 安装包里另有第三方组件，清单与许可证见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)，许可证全文在安装包内的 `licenses/` 文件夹（macOS：`Lanflow.app/Contents/Resources/licenses/`）：
 
@@ -145,4 +145,4 @@ go vet ./... && go tool mygo vet . && go test -shuffle=on ./...
 
 ## 致谢
 
-澜流的灵感来自 Clash Party，界面基于 [MyGo](https://github.com/egoist/mygo)，代理能力直接基于 [Mihomo](https://github.com/MetaCubeX/mihomo) 内核的配置与[接口](https://wiki.metacubex.one/api/)实现，代码为本项目独立编写。
+Lanflow 的灵感来自 Clash Party，界面基于 [MyGo](https://github.com/egoist/mygo)，代理能力直接基于 [Mihomo](https://github.com/MetaCubeX/mihomo) 内核的配置与[接口](https://wiki.metacubex.one/api/)实现，代码为本项目独立编写。

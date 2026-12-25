@@ -659,7 +659,7 @@ func (p *Page) empty(c *ui.Context) {
 	case p.proto != 0:
 		p.e.Kit.Empty(c, "search", i18n.T("没有符合协议筛选的连接"), "", nil)
 	case p.tab == 1:
-		p.e.Kit.Empty(c, "conns", i18n.T("暂无已关闭连接"), i18n.T("只保留最近 500 条，退出澜流后清空。"), nil)
+		p.e.Kit.Empty(c, "conns", i18n.T("暂无已关闭连接"), i18n.T("只保留最近 500 条，退出 Lanflow 后清空。"), nil)
 	default:
 		p.e.Kit.Empty(c, "conns", i18n.T("暂无活动连接"), "", nil)
 	}

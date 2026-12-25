@@ -48,10 +48,10 @@ func (p *Page) intro(c *ui.Context, st model.CaptureStatus) {
 		ui.Column(c).Padding(z.CardPad, z.CardPadWide).Gap(10).AlignItems(ui.Start).Children(func() {
 			for _, l := range []string{
 				i18n.T("只解密本机上你选中的网站和程序，不解密局域网中其他设备的流量。"),
-				i18n.T("澜流会安装一个只属于本机的根证书；它能为你选中的网站签发证书。私钥不离开本机，关闭解密 7 天后自动移除。"),
+				i18n.T("Lanflow 会安装一个只属于本机的根证书；它能为你选中的网站签发证书。私钥不离开本机，关闭解密 7 天后自动移除。"),
 				i18n.T("解密期间会看到网页中他人的内容（例如消息、评论）。导出或分享记录前，请检查打码是否覆盖了凭据。"),
 				i18n.T("公司设备上安装根证书可能违反管理规定，或被安全软件拦截。"),
-				i18n.T("证书固定的应用、Firefox / Java / Node 等自带信任库的程序不会信任澜流根证书，它们的请求会失败或原样透传。系统代理模式下 HTTP/3（QUIC）不经过代理，看不到。"),
+				i18n.T("证书固定的应用、Firefox / Java / Node 等自带信任库的程序不会信任 Lanflow 根证书，它们的请求会失败或原样透传。系统代理模式下 HTTP/3（QUIC）不经过代理，看不到。"),
 			} {
 				env.Text(c, env.TextBody, "• "+l)
 			}

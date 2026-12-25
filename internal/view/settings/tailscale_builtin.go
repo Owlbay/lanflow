@@ -83,7 +83,7 @@ func tsBuiltinStateText(st model.TailscaleBuiltinState) string {
 // tsBuiltinRowDesc words the row.
 func tsBuiltinRowDesc(b model.TailscaleBuiltin, st model.TailscaleState, coreRunning bool) string {
 	if !b.Enabled {
-		return i18n.T("无需运行 Tailscale App；只有经过澜流的流量能访问 tailnet")
+		return i18n.T("无需运行 Tailscale App；只有经过 Lanflow 的流量能访问 tailnet")
 	}
 	parts := []string{}
 	if h := st.Builtin.Hostname; h != "" {
@@ -178,7 +178,7 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, s model.Settings, st model.
 		Unsaved: typed != "" || d.form != tsBuiltinFormFrom(s.TailscaleBuiltin),
 		OK:      &env.Btn{Label: i18n.T("保存"), Disabled: len(errs) > 0 || p.saving, OnClick: save}}, func() {
 		ui.Column(c.Key(d.session)).Gap(16).Children(func() {
-			dialogNote(c, i18n.T("只有经过澜流的流量能访问 tailnet；别的设备无法经 tailnet 访问本机，Taildrop 和 Tailscale SSH 不可用。退出澜流即断开；Tailscale App 运行时内置节点会暂停。"))
+			dialogNote(c, i18n.T("只有经过 Lanflow 的流量能访问 tailnet；别的设备无法经 tailnet 访问本机，Taildrop 和 Tailscale SSH 不可用。退出 Lanflow 即断开；Tailscale App 运行时内置节点会暂停。"))
 			if s.TailscaleBuiltin.Enabled {
 				if txt := tsBuiltinStateText(b); txt != "" {
 					env.Text(c, env.TextBody, txt)

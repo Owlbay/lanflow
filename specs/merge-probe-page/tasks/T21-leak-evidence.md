@@ -1,6 +1,6 @@
 # T21 本机泄漏的结论要有证据
 指派：opus　　依赖：无
-背景：核实发现泄漏检查会把别家代理接管的流量说成「经过澜流」，把超时说成「没有 IPv6」，换网后还显示旧结论。
+背景：核实发现泄漏检查会把别家代理接管的流量说成「经过 Lanflow」，把超时说成「没有 IPv6」，换网后还显示旧结论。
 依据：`spec.md` §7「本机泄漏的结论」第 1–9 条、决策 24。
 范围：
 - 可改：`internal/app/leak*.go`、`internal/app/exits.go` 中本机公网地址（`state.you`）的取得与清除、`internal/app/watch.go` 与 `internal/app/lifecycle.go` 中只与作废泄漏结果有关的几行、`internal/netx/stun.go`、`internal/platform/netinfo`、手机相关的 `internal/app/deps_phone.go`、`internal/model/probe.go` 中泄漏结果的字段（过期说明等）、对应测试、`internal/i18n/en_app.go`、`docs/limitations.md`。

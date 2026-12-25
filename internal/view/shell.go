@@ -1,4 +1,4 @@
-// Package view is the window shell of 澜流 Lanflow: the sidebar with its
+// Package view is the window shell of Lanflow: the sidebar with its
 // status bar, page routing, toasts, confirmations, service notices, the
 // shared component kit (env.Kit) and the tray menu. Pages live in the
 // sub-packages and talk to the shell through env.Env.
@@ -589,7 +589,7 @@ func (s *Shell) onChange(t app.Topic) {
 	case app.TopicCapture:
 		s.sbCapDirty.Store(true)
 		if s.win != nil { // docs/capture.md §7.2: 窗口标题加「· 解密中」
-			title := i18n.T("澜流 Lanflow")
+			title := "Lanflow"
 			if s.api.CaptureStatus().Enabled {
 				title += " · " + i18n.T("解密中")
 			}
@@ -614,7 +614,7 @@ func (s *Shell) onChange(t app.Topic) {
 		}
 		if s.win != nil { // mygo's locale needs the running app; tests have none
 			language := set.Language
-			title := i18n.T("澜流 Lanflow")
+			title := "Lanflow"
 			s.onUI(func() {
 				ApplyLanguage(language)
 				if s.win != nil {
@@ -828,7 +828,7 @@ func (s *Shell) HiddenToTray() {
 		where = i18n.T("菜单栏")
 	}
 	if s.notify != nil {
-		s.notify(i18n.Tf("澜流仍在%s运行", where), i18n.T("点击图标可打开窗口或退出"), nil)
+		s.notify(i18n.Tf("Lanflow 仍在%s运行", where), i18n.T("点击图标可打开窗口或退出"), nil)
 	}
 }
 

@@ -1,6 +1,6 @@
 # Android 版：系统 VPN 与内核
 
-澜流在 Android 上用系统 VPN（`VpnService`）接管流量，Mihomo 内核作为子进程跑在 VPN 的 TUN 文件描述符上。本文说明结构、构建、验证情况和已知限制。
+Lanflow 在 Android 上用系统 VPN（`VpnService`）接管流量，Mihomo 内核作为子进程跑在 VPN 的 TUN 文件描述符上。本文说明结构、构建、验证情况和已知限制。
 
 ## 结构
 
@@ -40,7 +40,7 @@ Android 10 起应用不能执行数据目录里的文件（W^X），能执行的
 
 所以 `scripts/build-core-android.sh` 从源码编译：
 - 源码是 Go 模块 `github.com/metacubex/mihomo@v1.19.35`，`go mod download` 按 sum.golang.org 校验，脚本再比对固定的 `h1:` 值；依赖按 Mihomo 自己的 go.sum 校验
-- 只改一处（在源码副本上）：`listener/sing_tun/server_android.go` 的 `buildAndroidRules` 在配置没写 `include-package`/`exclude-package`/`include-android-user` 时直接返回，不读包列表。澜流不用这些字段，分应用由 VpnService 决定。上游这个函数变了脚本会停下
+- 只改一处（在源码副本上）：`listener/sing_tun/server_android.go` 的 `buildAndroidRules` 在配置没写 `include-package`/`exclude-package`/`include-android-user` 时直接返回，不读包列表。Lanflow 不用这些字段，分应用由 VpnService 决定。上游这个函数变了脚本会停下
 - 构建参数同官方发布版：`-tags with_gvisor -trimpath`，`constant.Version` 写版本号；用 NDK 的 `aarch64-linux-android29-clang`
 
 升级内核时改脚本里的 `PINNED_VERSION`/`PINNED_H1`，并确认补丁仍然适用。

@@ -1,6 +1,6 @@
 # 配置同步：lanflow.yaml
 
-澜流把用户配置收拢成一个带版本号的声明式文件 `lanflow.yaml`，放进一个会被同步的文件夹（iCloud 云盘、OneDrive、坚果云、Dropbox、Syncthing……），多台设备读写同一个文件。订阅链接等密钥默认不进文件，只写成 `keychain:<id>` 引用，值在各台设备的系统钥匙串里；开启「用口令加密链接」后，密钥用同步口令加密写进文件（见下文「用口令加密链接」）。缓存、统计、窗口位置、`runtime.yaml`、界面状态等运行时数据一直留在本机。
+Lanflow 把用户配置收拢成一个带版本号的声明式文件 `lanflow.yaml`，放进一个会被同步的文件夹（iCloud 云盘、OneDrive、坚果云、Dropbox、Syncthing……），多台设备读写同一个文件。订阅链接等密钥默认不进文件，只写成 `keychain:<id>` 引用，值在各台设备的系统钥匙串里；开启「用口令加密链接」后，密钥用同步口令加密写进文件（见下文「用口令加密链接」）。缓存、统计、窗口位置、`runtime.yaml`、界面状态等运行时数据一直留在本机。
 
 代码：格式在 `internal/syncfile`（加密在 `seal.go`），与服务的衔接在 `internal/app/configdoc.go`（文档 ↔ 状态）、`configapply.go`（加载）、`configsync.go`（目录、轮询、写入、冲突）、`configsecrets.go`（钥匙串）、`configseal.go`（同步口令）；界面在 `internal/view/settings/configsync.go` 与 `syncpass.go`。
 
@@ -115,7 +115,7 @@ webdavPassword: enc:v1:Zt3m…
 ```
 
 - `format` 是文件格式版本。本版本写 1、读 ≤1；读到更高的版本整份拒绝，不会只读一半。
-- 澜流写出的文件是**规范形式**：同样的配置总得到同样的字节，所有键都写出（缺少的键在读取时取默认值，便于手写或 agent 只写一部分）。加载后会按规范形式重写，手写的注释不保留。
+- Lanflow 写出的文件是**规范形式**：同样的配置总得到同样的字节，所有键都写出（缺少的键在读取时取默认值，便于手写或 agent 只写一部分）。加载后会按规范形式重写，手写的注释不保留。
 - 读取时：未知的键记录为警告并忽略（较新版本的设备可能写入本版本不认识的设置）；本机项的键直接忽略；类型错误、重复的键、无效 ID、订阅引用了不存在的覆写等都会拒绝，并给出行号与路径（如「第 12 行（settings.mixedPort）：应为整数」）。
 - JSON Schema 由 Go 结构生成，在 [`docs/schema/lanflow.schema.json`](schema/lanflow.schema.json)。`internal/syncfile` 的测试保证它与 `syncfile.Doc` 一致：改动 `model.Settings` 后运行
 
@@ -171,7 +171,7 @@ webdavPassword: enc:v1:Zt3m…
 
 写入前还有一道检查：文件夹里的文件既不是本机写出的、也不是本机加载过的版本（被拒绝的，或上次查看之后才到的）时不覆盖，下一轮先按「加载」处理它。
 
-**不能改写的文件**（`syncfile.Foreign`）：`format` 高于本版本，或用了本版本不认识的加密方式（`encryption.kdf` 不是 `argon2id`、`encryption` 不是映射、密文不是 `enc:v1:` 而是其他 `enc:` 版本）。旧版本若用自己的配置重写这样的文件，会替所有设备关掉加密，或丢掉新格式增加的内容，所以本机永不覆盖它：自动写入不会，选择「用本机配置覆盖文件」或在冲突里「保留此副本」也会被拒绝，并提示先更新本机的澜流（确实要弃用，就先在同步文件夹里手动移走它）。
+**不能改写的文件**（`syncfile.Foreign`）：`format` 高于本版本，或用了本版本不认识的加密方式（`encryption.kdf` 不是 `argon2id`、`encryption` 不是映射、密文不是 `enc:v1:` 而是其他 `enc:` 版本）。旧版本若用自己的配置重写这样的文件，会替所有设备关掉加密，或丢掉新格式增加的内容，所以本机永不覆盖它：自动写入不会，选择「用本机配置覆盖文件」或在冲突里「保留此副本」也会被拒绝，并提示先更新本机的 Lanflow（确实要弃用，就先在同步文件夹里手动移走它）。
 
 ### 写回
 
@@ -179,11 +179,11 @@ webdavPassword: enc:v1:Zt3m…
 
 ### iCloud 未下载的文件
 
-iCloud 可能只留下占位文件 `.lanflow.yaml.icloud`。此时澜流运行 `brctl download <路径>` 请 iCloud 下载（最多每 15 秒一次），状态显示「正在等待 iCloud 下载文件…」，期间不读也不写；下载完成后按正常流程加载。开启同步时若遇到占位文件，会先请求下载并提示稍后再试。
+iCloud 可能只留下占位文件 `.lanflow.yaml.icloud`。此时 Lanflow 运行 `brctl download <路径>` 请 iCloud 下载（最多每 15 秒一次），状态显示「正在等待 iCloud 下载文件…」，期间不读也不写；下载完成后按正常流程加载。开启同步时若遇到占位文件，会先请求下载并提示稍后再试。
 
 ### 冲突副本
 
-两台设备同时修改时，同步程序会留下副本：iCloud 的 `lanflow 2.yaml`，Dropbox / Google Drive 的 `lanflow (1).yaml`、`lanflow (… conflicted copy …).yaml`，OneDrive 的 `lanflow-<电脑名>.yaml`，Syncthing 的 `lanflow.sync-conflict-….yaml`（含它们的 iCloud 占位文件）。澜流发现后：
+两台设备同时修改时，同步程序会留下副本：iCloud 的 `lanflow 2.yaml`，Dropbox / Google Drive 的 `lanflow (1).yaml`、`lanflow (… conflicted copy …).yaml`，OneDrive 的 `lanflow-<电脑名>.yaml`，Syncthing 的 `lanflow.sync-conflict-….yaml`（含它们的 iCloud 占位文件）。Lanflow 发现后：
 
 - 不自动加载、不自动删除任何一份；
 - 弹出通知，并在设置和概览页显示横幅，逐个副本提供「保留当前文件」和「保留此副本」（都需确认）；
@@ -228,7 +228,7 @@ iCloud 可能只留下占位文件 `.lanflow.yaml.icloud`。此时澜流运行 `
   - 「用本机配置覆盖文件」：`SyncConfigNow(push)`，需二次确认；原文件先备份到 `sync-backups/`，覆盖后挂起解除；
   - 原因为 `locked` 时另有「输入同步口令…」：输入正确的口令后文件会被验证，通过则直接加载。
 - 加载时若内核拒绝、端口被占用等，挂起保持，错误在提示里给出；不会进入「扣留后自动重试」（重试时文件还是未验证）。
-- 确认和覆盖只能在澜流窗口里做（`ConfirmSyncFile` 为 `LevelUI`，MCP 与 ctl 都没有）。有挂起时，agent 以非 dry run 加载同步文件本身（`ApplyConfigFile` 的路径为空或指向同步文件）一律被拒绝；agent 加载同步目录里其他 yaml 不另行拦截（加载任意文件本来就要用户按连接确认）。
+- 确认和覆盖只能在 Lanflow 窗口里做（`ConfirmSyncFile` 为 `LevelUI`，MCP 与 ctl 都没有）。有挂起时，agent 以非 dry run 加载同步文件本身（`ApplyConfigFile` 的路径为空或指向同步文件）一律被拒绝；agent 加载同步目录里其他 yaml 不另行拦截（加载任意文件本来就要用户按连接确认）。
 
 不挂起的情形：你主动做的加载——手动拉取、开启同步时选「使用文件中的配置」、冲突副本里「保留此副本」、导入、窗口里的 `ApplyConfigFile`——本身就是你的决定，照常加载。
 
@@ -269,7 +269,7 @@ iCloud 可能只留下占位文件 `.lanflow.yaml.icloud`。此时澜流运行 `
 
 评估结论：当前做不到，因此条目不设置该属性，另一台 Mac 上需要重新输入链接。原因：
 
-1. 带 `kSecAttrSynchronizable` 的条目只存在于**数据保护钥匙串**（iCloud 钥匙串），写入需要 `kSecUseDataProtectionKeychain`，而这要求应用以开发者团队身份签名并带 `keychain-access-groups`（或 `application-identifier`）权限，通常还需要描述文件。澜流目前没有团队签名和这些权限，调用会得到 `errSecMissingEntitlement`（-34018）。
+1. 带 `kSecAttrSynchronizable` 的条目只存在于**数据保护钥匙串**（iCloud 钥匙串），写入需要 `kSecUseDataProtectionKeychain`，而这要求应用以开发者团队身份签名并带 `keychain-access-groups`（或 `application-identifier`）权限，通常还需要描述文件。Lanflow 目前没有团队签名和这些权限，调用会得到 `errSecMissingEntitlement`（-34018）。
 2. MyGo 的 Secrets 模块（`internal/darwin/secrets.go`，经 purego 调用 Security.framework）只设置 class / service / account / label / data，没有传入其他属性的接口；要支持需要绕过 MyGo 直接调用 `SecItemAdd`。
 3. Windows 凭据管理器没有对应的跨设备同步。
 
@@ -306,10 +306,10 @@ iCloud 可能只留下占位文件 `.lanflow.yaml.icloud`。此时澜流运行 `
 ## 本机接口与 agent
 
 - `ConfigSyncStatus()`（读）：同步位置、文件路径、状态（`off` / `ok` / `waiting` / `error` / `pending`）、待确认的改动（`Pending`）、数据包清单的验证说明（`Data.Unverified`）、上次加载 / 写入时间、拒绝原因与行号、冲突副本、缺少的钥匙串条目，以及加密状态（`Encrypted`、`Locked`、`PassphraseChanged`、`LockedSecrets`）。`lanflow ctl config sync status`。
-- `SetSyncPassphrase(passphrase)`、`UnlockSync(passphrase)`、`ForgetSyncPassphrase()`、`ConfirmSyncFile(hash)` 为「仅窗口」级（`LevelUI`）：口令只在澜流界面里输入、挂起的改动只能在窗口里确认，agent 既不能设置也不能输入口令，更不能确认。
+- `SetSyncPassphrase(passphrase)`、`UnlockSync(passphrase)`、`ForgetSyncPassphrase()`、`ConfirmSyncFile(hash)` 为「仅窗口」级（`LevelUI`）：口令只在 Lanflow 界面里输入、挂起的改动只能在窗口里确认，agent 既不能设置也不能输入口令，更不能确认。
 - `ApplyConfigFile(path, dryRun)`（写，可撤销）：按「加载」的流程加载任意一个 `lanflow.yaml`（`path` 为空表示同步文件），返回改动的部分和差异；`dryRun` 只返回差异。差异是本机 `lanflow.yaml` 的文本，订阅链接只以引用出现。`lanflow ctl config sync apply [文件] [--dry-run]`；MCP 工具 `apply_config_file`。agent（MCP 与 ctl）加载的文件若会改动 agent 不能改的设置（内核来源、下载镜像、WebDAV、反馈服务等，同 `PatchSettings` 的禁改清单）则被拒绝，dry run 不受限；MCP 和不在终端里运行的 ctl 只能加载同步目录里的文件。同步文件与冲突副本超过 8 MiB、`data/` 里的文件超过 64 MiB 时不读取。
-- `SetConfigSync`、`ResolveConfigConflict` 为危险级：MCP 不提供，ctl 每次都要在澜流里确认。
-- agent 可以直接编辑同步文件夹里的 `lanflow.yaml`；设了同步口令时，agent 写的文件没有有效的 `mac`，澜流会把它挂起等你确认，不会自动加载；校验不通过的则保持原状并在 `config_sync_status` 里给出行号（见 `skills/lanflow/SKILL.md`）。能写同步文件夹的程序因此改不了已设口令设备上的配置，但能让它挂起、打扰你；`agentGrants` 等本机授权不在文件里。
+- `SetConfigSync`、`ResolveConfigConflict` 为危险级：MCP 不提供，ctl 每次都要在 Lanflow 里确认。
+- agent 可以直接编辑同步文件夹里的 `lanflow.yaml`；设了同步口令时，agent 写的文件没有有效的 `mac`，Lanflow 会把它挂起等你确认，不会自动加载；校验不通过的则保持原状并在 `config_sync_status` 里给出行号（见 `skills/lanflow/SKILL.md`）。能写同步文件夹的程序因此改不了已设口令设备上的配置，但能让它挂起、打扰你；`agentGrants` 等本机授权不在文件里。
 
 ## 导出、导入与 WebDAV 备份
 

@@ -504,7 +504,7 @@ func (s *Service) waitGeoReadyCtx(ctx context.Context) error {
 		if s.startCancelled(ctx) {
 			return errStartCancelled
 		}
-		return errors.New(i18n.T("澜流正在退出，内核不再启动。"))
+		return errors.New(i18n.T("Lanflow 正在退出，内核不再启动。"))
 	}
 }
 
@@ -743,9 +743,9 @@ func (s *Service) refreshHelper() bool {
 func helperStaleText(err error) string {
 	var ve *helper.VersionError
 	if errors.As(err, &ve) {
-		return i18n.Tf("已安装的权限组件（%s）与澜流自带的版本（%s）不一致，TUN 模式暂不可用。请在「设置 › TUN」中重新安装权限组件。", ve.Installed, ve.Bundled)
+		return i18n.Tf("已安装的权限组件（%s）与 Lanflow 自带的版本（%s）不一致，TUN 模式暂不可用。请在「设置 › TUN」中重新安装权限组件。", ve.Installed, ve.Bundled)
 	}
-	return i18n.T("已安装的权限组件与这个版本的澜流不兼容，TUN 模式暂不可用。请在「设置 › TUN」中重新安装权限组件。")
+	return i18n.T("已安装的权限组件与这个版本的 Lanflow 不兼容，TUN 模式暂不可用。请在「设置 › TUN」中重新安装权限组件。")
 }
 
 // learnBundledHelper tells the helper package which helper version this
@@ -787,7 +787,7 @@ func coreMissingText(custom string, err error) string {
 	if custom != "" {
 		return fmt.Sprintf(i18n.T("未找到 Mihomo 内核：%s 不存在或不可执行。请在设置 › 内核中重新选择内核文件。"), custom)
 	}
-	return i18n.T("未找到 Mihomo 内核。请在设置 › 内核中选择内核文件，或重新安装澜流。")
+	return i18n.T("未找到 Mihomo 内核。请在设置 › 内核中选择内核文件，或重新安装 Lanflow。")
 }
 
 // storeView is what the service caches from the store, read in one go
@@ -868,11 +868,11 @@ func (s *Service) detectRecovery() bool {
 	s.state.st.PendingRecovery = true
 	detail := fmt.Sprintf(i18n.T("系统代理仍指向 127.0.0.1:%d。可以恢复为关闭，或保持开启并启动内核。"), port)
 	if m.PAC != "" {
-		detail = i18n.T("系统代理仍使用澜流的 PAC 文件。可以恢复为关闭，或保持开启并启动内核。")
+		detail = i18n.T("系统代理仍使用 Lanflow 的 PAC 文件。可以恢复为关闭，或保持开启并启动内核。")
 	}
 	s.state.notices = append(s.state.notices, Notice{
 		Kind:   "recovery",
-		Title:  i18n.T("上次澜流未正常退出"),
+		Title:  i18n.T("上次 Lanflow 未正常退出"),
 		Detail: detail,
 	})
 	return true

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>（已过时）澜流 Lanflow · 交互原型</title>
+<title>（已过时）Lanflow · 交互原型</title>
 <style>
 :root{
   --accent:#007AFF; --green:#34C759; --orange:#FF9500; --red:#FF3B30;
@@ -354,7 +354,7 @@ a{color:var(--accent);text-decoration:none}
 
 <div id="proto">
   <b style="color:#F79C9A">已过时：这是早期原型，与现在的界面不同，以 docs/design.md 和 DESIGN.md 为准</b>
-  <b>澜流原型</b>
+  <b>Lanflow 原型</b>
   <label>外观 <span class="grp"><button data-p="theme" data-v="light">浅色</button><button data-p="theme" data-v="dark">深色</button></span></label>
   <label>平台 <span class="grp"><button data-p="plat" data-v="mac">macOS</button><button data-p="plat" data-v="win">Windows</button></span></label>
   <label>内核状态
@@ -385,7 +385,7 @@ a{color:var(--accent);text-decoration:none}
 
 <div id="stage"><div id="screen">
   <div id="menubar">
-    <span style="font-weight:600">澜流</span><span>文件</span><span>编辑</span><span>窗口</span><span>帮助</span>
+    <span style="font-weight:600">Lanflow</span><span>文件</span><span>编辑</span><span>窗口</span><span>帮助</span>
     <span class="sp"></span>
     <span class="mbi" id="trayIconMac" data-act="tray"></span>
     <span class="mbi" style="opacity:.8">Wi‑Fi</span><span class="mbi" id="clock">周日 10:21</span>
@@ -399,7 +399,7 @@ a{color:var(--accent);text-decoration:none}
   <div id="trayMenu" class="menu"></div>
 
   <div id="win">
-    <div id="titlebar"><div class="ttl"><span id="tbIcon"></span>澜流</div><span class="wb">—</span><span class="wb">▢</span><span class="wb x">✕</span></div>
+    <div id="titlebar"><div class="ttl"><span id="tbIcon"></span>Lanflow</div><span class="wb">—</span><span class="wb">▢</span><span class="wb x">✕</span></div>
     <div id="body">
       <aside id="sidebar"></aside>
       <section id="main"></section>
@@ -948,7 +948,7 @@ function pageConns(){
     <div class="seg sm"><button class="${S.connTab==='active'?'on':''}" data-act="conn-tab" data-v="active">活动</button><button class="${S.connTab==='closed'?'on':''}" data-act="conn-tab" data-v="closed">已关闭</button></div>
     <button class="btn" data-act="conn-close-all" ${!run||!conns.length?'disabled':''}>全部断开</button>`;
   const title=`连接<small class="num">${run?conns.length+' 个活动连接':''}</small>`;
-  if(!run) return {title,tools,body:emptyBlock('conns','内核未启动','启动内核后这里会实时显示经过澜流的连接。','')};
+  if(!run) return {title,tools,body:emptyBlock('conns','内核未启动','启动内核后这里会实时显示经过 Lanflow 的连接。','')};
   const th=(k,l,r)=>`<th class="${r?'r':''} ${S.connSort===k?'sorted':''}" ${k?`data-act="conn-sort" data-v="${k}"`:''}>${l}${S.connSort===k?' ▾':''}</th>`;
   return {title,tools,flush:true,body:`<div class="conn-wrap"><div class="conn-tbl"><table class="tbl"><thead><tr>${th('host','主机')}${th('','进程')}${th('','规则')}${th('','链路')}${th('down','↓ 速度',1)}${th('up','↑ 速度',1)}${th('tot','↓ 总计',1)}${th('dur','时长',1)}<th></th></tr></thead><tbody id="connBody">${connRows()}</tbody></table></div><div id="connDetail" style="display:contents">${connDetail()}</div></div>`};
 }
@@ -977,7 +977,7 @@ function pageSettings(){
     <div class="row"><div class="lbl">开机时启动</div>${sw('autostart')}</div>
     <div class="row"><div class="lbl">启动后自动开启系统代理</div>${sw('autoProxy')}</div>
     <div class="row"><div class="lbl">启动时不显示窗口<div class="desc">仅在${S.plat==='mac'?'菜单栏':'通知区域'}显示图标</div></div>${sw('silent')}</div>
-    <div class="row"><div class="lbl">关闭窗口时</div>${sel('close',[['tray',S.plat==='mac'?'隐藏到菜单栏':'隐藏到托盘'],['quit','退出澜流']])}</div>
+    <div class="row"><div class="lbl">关闭窗口时</div>${sel('close',[['tray',S.plat==='mac'?'隐藏到菜单栏':'隐藏到托盘'],['quit','退出 Lanflow']])}</div>
     <div class="row"><div class="lbl">外观</div>${sel('appearance',[['system','跟随系统'],['light','浅色'],['dark','深色']])}</div>
     <div class="row"><div class="lbl">语言${p2}</div>${sel('lang',[['zh','简体中文'],['en','English']])}</div>
    </div>
@@ -986,7 +986,7 @@ function pageSettings(){
     <div class="row"><div class="lbl">导出 / 导入设置${p2}</div><button class="btn" disabled>导出…</button><button class="btn" disabled>导入…</button></div>
    </div>
    <div class="ghead">关于</div><div class="group">
-    <div class="row about">${appIcon(44)}<div class="lbl"><div style="font-weight:600">澜流 Lanflow <span class="t2 num" style="font-weight:400">0.1.0</span></div><div class="desc">基于 Mihomo（GPL-3.0）· <a href="#" data-act="noop">源代码</a> · <a href="#" data-act="noop">许可证</a></div></div></div>
+    <div class="row about">${appIcon(44)}<div class="lbl"><div style="font-weight:600">Lanflow <span class="t2 num" style="font-weight:400">0.1.0</span></div><div class="desc">基于 Mihomo（GPL-3.0）· <a href="#" data-act="noop">源代码</a> · <a href="#" data-act="noop">许可证</a></div></div></div>
    </div>`,
     proxy:`<div class="ghead">代理</div><div class="group">
     <div class="row"><div class="lbl">代理端口<div class="desc ${S.portErr?'c-red':''}">${S.portErr?esc(S.portErr):'HTTP 和 SOCKS5 共用此端口'}</div></div><input class="field num ${S.portErr?'err':''}" style="width:80px;text-align:right" id="port" value="${esc(S.portErr?S.portTry:S.port)}" data-blur="port"></div>
@@ -1120,10 +1120,10 @@ function pageNet(){
       <div><div class="ghead" style="margin-top:0">本机网络</div><div class="group"><dl class="kv num" style="margin:0">
         <dt>网络接口</dt><dd>Wi-Fi（en0）</dd><dt>Wi-Fi 名称</dt><dd>Home-5G</dd><dt>局域网 IP</dt><dd>192.168.1.23</dd><dt>网关</dt><dd>192.168.1.1</dd><dt>系统 DNS</dt><dd>192.168.1.1</dd><dt>IPv6</dt><dd class="t2">未分配公网地址</dd></dl></div></div>
       <div><div class="ghead" style="margin-top:0">代理状态</div><div class="group"><dl class="kv num" style="margin:0">
-        <dt>系统代理</dt><dd>${run&&S.sysproxy?'<span class="c-green">●</span> 指向澜流 127.0.0.1:'+esc(S.port):'<span class="t3">●</span> 未开启'}</dd>
+        <dt>系统代理</dt><dd>${run&&S.sysproxy?'<span class="c-green">●</span> 指向 Lanflow 127.0.0.1:'+esc(S.port):'<span class="t3">●</span> 未开启'}</dd>
         <dt>监听端口</dt><dd>${esc(S.port)}（HTTP + SOCKS5）${S.set.lan?'<div class="small t2">允许局域网连接</div>':''}</dd>
-        <dt>TUN</dt><dd class="t2">未开启</dd><dt>控制接口</dt><dd class="t2">本机套接字，仅澜流可访问</dd>
-        <dt>嗅探</dt><dd>${S.snf.on?'已开启':'<span class="t2">未开启</span>'}</dd><dt>DNS</dt><dd>${S.dns.mode==='take'?'由澜流接管':'跟随订阅'} · ${S.dns.fake==='fake-ip'?'Fake-IP':'真实 IP'}</dd></dl></div></div>
+        <dt>TUN</dt><dd class="t2">未开启</dd><dt>控制接口</dt><dd class="t2">本机套接字，仅 Lanflow 可访问</dd>
+        <dt>嗅探</dt><dd>${S.snf.on?'已开启':'<span class="t2">未开启</span>'}</dd><dt>DNS</dt><dd>${S.dns.mode==='take'?'由 Lanflow 接管':'跟随订阅'} · ${S.dns.fake==='fake-ip'?'Fake-IP':'真实 IP'}</dd></dl></div></div>
     </div>
     <div class="ghead">DNS 查询</div><div class="group">
       <div class="row"><input class="field mono" style="flex:1" id="dnsq" value="${esc(S.dnsQ)}" data-in2="dnsQ" placeholder="域名"><select class="sel" data-ch="dnsType">${['A','AAAA','CNAME','HTTPS'].map(t=>`<option ${S.dnsType===t?'selected':''}>${t}</option>`).join('')}</select><button class="btn primary" data-act="dns-query" ${!run?'disabled':''}>查询</button></div>
@@ -1143,8 +1143,8 @@ const applyBar=()=>`<div class="applybar ${S.dirty?'show':''}" id="applyBar"><sp
 function setDNS(){
   const take=S.dns.mode==='take', dis=take?'':'disabled', v=dnsCur;
   const ta=(k,h)=>`<textarea class="ta" data-dirty ${dis} style="height:${h||62}px">${esc(v[k])}</textarea>`;
-  return `<div class="group"><div class="row"><div class="lbl">DNS 设置来源</div><div class="seg sm"><button class="${!take?'on':''}" data-act="dns-mode" data-v="follow">跟随订阅</button><button class="${take?'on':''}" data-act="dns-mode" data-v="take">由澜流接管</button></div></div>
-    ${!take?`<div class="banner blue">${ic('doc',15)}<span class="msg">正在使用订阅「${esc(curSub)}」中的 DNS 设置，以下内容只读。如需修改，请切换到「由澜流接管」。</span></div>`
+  return `<div class="group"><div class="row"><div class="lbl">DNS 设置来源</div><div class="seg sm"><button class="${!take?'on':''}" data-act="dns-mode" data-v="follow">跟随订阅</button><button class="${take?'on':''}" data-act="dns-mode" data-v="take">由 Lanflow 接管</button></div></div>
+    ${!take?`<div class="banner blue">${ic('doc',15)}<span class="msg">正在使用订阅「${esc(curSub)}」中的 DNS 设置，以下内容只读。如需修改，请切换到「由 Lanflow 接管」。</span></div>`
      :`<div class="row"><div class="lbl t2 small">接管后，以下设置整体替换订阅中的 dns 段</div><button class="btn" data-act="dns-preset">使用推荐设置</button></div>`}</div>
    <div class="ghead">解析</div><div class="group">
     <div class="row"><div class="lbl">模式<div class="desc">Fake-IP 响应更快；真实 IP 兼容性更好</div></div><div class="seg sm"><button class="${S.dns.fake==='fake-ip'?'on':''}" data-act="dns-fake" data-v="fake-ip" ${dis}>Fake-IP</button><button class="${S.dns.fake!=='fake-ip'?'on':''}" data-act="dns-fake" data-v="redir-host" ${dis}>真实 IP</button></div></div>
@@ -1168,7 +1168,7 @@ function setSniffer(){
   const proto=(n,ports,on)=>`<div class="row"><div class="lbl">${n}</div><input class="field mono" style="width:160px" value="${ports}" data-dirty ${dis}><button class="switch ${on?'on':''}" ${dis} data-act="dirty"></button></div>`;
   return `<div class="group">
     <div class="row"><div class="lbl">启用嗅探<div class="desc">从 HTTP、TLS、QUIC 流量中读出真实域名，让按域名的规则对直接用 IP 连接的应用也生效。立即生效</div></div><button class="switch ${S.snf.on?'on':''}" data-act="snf-on"></button></div>
-    <div class="row"><div class="lbl">嗅探设置来源</div><div class="seg sm"><button class="${!take?'on':''}" data-act="snf-mode" data-v="follow" ${S.snf.on?'':'disabled'}>跟随订阅</button><button class="${take?'on':''}" data-act="snf-mode" data-v="take" ${S.snf.on?'':'disabled'}>由澜流接管</button></div></div>
+    <div class="row"><div class="lbl">嗅探设置来源</div><div class="seg sm"><button class="${!take?'on':''}" data-act="snf-mode" data-v="follow" ${S.snf.on?'':'disabled'}>跟随订阅</button><button class="${take?'on':''}" data-act="snf-mode" data-v="take" ${S.snf.on?'':'disabled'}>由 Lanflow 接管</button></div></div>
     ${S.snf.on&&!take?`<div class="banner blue">${ic('doc',15)}<span class="msg">正在使用订阅「${esc(curSub)}」中的嗅探设置，以下内容只读。</span></div>`:''}</div>
    <div class="ghead">协议与端口</div><div class="group">${proto('HTTP','80, 8080-8880',1)}${proto('TLS','443, 8443',1)}${proto('QUIC','443, 8443',0)}</div>
    <div class="ghead">行为</div><div class="group">
@@ -1188,7 +1188,7 @@ function setOverride(){
    <div class="ghead">订阅覆写 <span class="t2 small" style="font-weight:400">· 只作用于对应订阅，先于全局覆写应用</span></div><div class="group">
     ${subs.map((s,i)=>`<div class="row"><div class="lbl">${esc(s.name)}${s.name===curSub?' <span class="tag">当前</span>':''}<div class="desc">${overrides.subs[s.name]?lineCount(overrides.subs[s.name])+' 行有效内容':'未设置'}</div></div><button class="btn" data-act="override-edit" data-v="sub:${i}">编辑…</button></div>`).join('')}</div>
    <div class="ghead">合成结果</div><div class="group">
-    <div class="row"><div class="lbl">运行时配置<div class="desc">订阅 → 订阅覆写 → 全局覆写 → 澜流设置，最终交给内核的配置，每段标注来源</div></div><button class="btn" data-act="runtime-view">查看…</button></div></div>`;
+    <div class="row"><div class="lbl">运行时配置<div class="desc">订阅 → 订阅覆写 → 全局覆写 → Lanflow 设置，最终交给内核的配置，每段标注来源</div></div><button class="btn" data-act="runtime-view">查看…</button></div></div>`;
 }
 function setKernelExtra(){
   const G=S.geo, url=u=>`<input class="field mono" style="width:100%" value="https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/${u}">`;
@@ -1205,13 +1205,13 @@ function setKernelExtra(){
 }
 function runtimeYAML(){
   const L=(t,src,cls='')=>`<div class="ln ${cls}"><span>${esc(t)}</span>${src?`<span class="src">${src}</span>`:''}</div>`;
-  return [L('mixed-port: '+S.port,'澜流设置'),L('external-controller-unix: lanflow.sock','澜流设置'),L('mode: '+S.mode,'澜流设置'),L('log-level: warning','全局覆写'),
-    L('geodata-mode: '+(S.geo.mode==='dat'),'澜流设置'),
-    L('dns:',S.dns.mode==='take'?'澜流设置':'订阅'),L('  enhanced-mode: '+S.dns.fake),L('  nameserver: [https://doh.pub/dns-query, …]'),
-    L('sniffer:',S.snf.mode==='take'?'澜流设置':'订阅'),L('  enable: '+S.snf.on),
+  return [L('mixed-port: '+S.port,'Lanflow 设置'),L('external-controller-unix: lanflow.sock','Lanflow 设置'),L('mode: '+S.mode,'Lanflow 设置'),L('log-level: warning','全局覆写'),
+    L('geodata-mode: '+(S.geo.mode==='dat'),'Lanflow 设置'),
+    L('dns:',S.dns.mode==='take'?'Lanflow 设置':'订阅'),L('  enhanced-mode: '+S.dns.fake),L('  nameserver: [https://doh.pub/dns-query, …]'),
+    L('sniffer:',S.snf.mode==='take'?'Lanflow 设置':'订阅'),L('  enable: '+S.snf.on),
     L('proxy-groups:','订阅'),L('  - name: 节点选择'),L('  - name: 流媒体'),L('  - name: AI 服务','订阅覆写'),
     L('rules:'),...customRules.map(r=>L(`  - ${r.type},${r.payload},${r.target}`,'自定义规则')),L('  - DOMAIN-SUFFIX,example.com,DIRECT','全局覆写'),
-    L('  - DOMAIN-SUFFIX,local,DIRECT','订阅'),L('  - …（其余 '+(SUB_RULES.length-1)+' 条）'),L('listeners:','澜流设置'),L('  - name: lanflow-probe   # 出口实测用')].join('');
+    L('  - DOMAIN-SUFFIX,local,DIRECT','订阅'),L('  - …（其余 '+(SUB_RULES.length-1)+' 条）'),L('listeners:','Lanflow 设置'),L('  - name: lanflow-probe   # 出口实测用')].join('');
 }
 const PAGES={overview:pageOverview,proxy:pageProxy,subs:pageSubs,conns:pageConns,logs:pageLogs,rules:pageRules,net:pageNet,settings:pageSettings};
 function renderMain(){
@@ -1252,9 +1252,9 @@ function renderTray(){
    <div class="mi ${!S.hasSubs?'dis':''}">${ck(0)}订阅：${esc(curSub)}<span class="ar">▸</span><div class="sub menu">${subs.map((s,i)=>`<div class="mi" data-act="use-sub" data-v="${i}">${ck(s.name===curSub)}${esc(s.name)}</div>`).join('')}</div></div>
    <div class="msep"></div>
    <div class="mi" data-act="copy-cmd">${ck(0)}复制终端代理命令</div>
-   <div class="mi" data-act="tray-open">${ck(0)}打开澜流<span class="kb">${MOD()}O</span></div>
+   <div class="mi" data-act="tray-open">${ck(0)}打开 Lanflow<span class="kb">${MOD()}O</span></div>
    <div class="msep"></div>
-   <div class="mi" data-act="quit">${ck(0)}退出澜流<span class="kb">${MOD()}Q</span></div>`;
+   <div class="mi" data-act="quit">${ck(0)}退出 Lanflow<span class="kb">${MOD()}Q</span></div>`;
   m.style.display='block';
   const icon=S.plat==='mac'?$('#trayIconMac'):$('#trayIconWin');
   const sr=$('#screen').getBoundingClientRect(), ir=icon.getBoundingClientRect(), sc=sr.width/1120;
@@ -1305,7 +1305,7 @@ function renderDialog(){
       <div class="acts"><button class="btn" data-act="dlg-close">取消</button><button class="btn ${d.danger?'danger':'primary'}" data-act="dlg-ok">${d.ok}</button></div></div>`;
   } else if(d.type==='recover'){
     h=`<div class="dlg"><h2><span class="c-orange">${ic('warn',18)}</span>系统代理未恢复</h2>
-      <p>上次澜流未正常退出，系统代理仍指向 <span class="num">127.0.0.1:7890</span>。如果不处理，部分应用可能无法联网。</p>
+      <p>上次 Lanflow 未正常退出，系统代理仍指向 <span class="num">127.0.0.1:7890</span>。如果不处理，部分应用可能无法联网。</p>
       <div class="acts"><button class="btn" data-act="recover-keep">保持开启并启动内核</button><button class="btn primary" data-act="recover-off">恢复为关闭</button></div></div>`;
   } else if(d.type==='edit'){
     const s=subs[d.i];
@@ -1470,7 +1470,7 @@ const A={
   'dlg-bypass':()=>{ S.dlg={type:'bypass'}; renderDialog(); },
   tray:()=>{ if(S.trayOpen) closeTray(); else { closeMenu(); S.trayOpen=true; renderTray(); } },
   'tray-open':()=>{ closeTray(); },
-  quit:()=>{ closeTray(); if(S.kernel==='running'&&S.sysproxy){ S.dlg={type:'confirm',title:'退出澜流？',body:'退出后将关闭系统代理，并停止 Mihomo 内核。',ok:'退出',onOk:()=>{ S.kernel='stopped'; S.sysproxy=false; render(); toast('（原型）应用已退出'); }}; renderDialog(); } else toast('（原型）应用已退出'); },
+  quit:()=>{ closeTray(); if(S.kernel==='running'&&S.sysproxy){ S.dlg={type:'confirm',title:'退出 Lanflow？',body:'退出后将关闭系统代理，并停止 Mihomo 内核。',ok:'退出',onOk:()=>{ S.kernel='stopped'; S.sysproxy=false; render(); toast('（原型）应用已退出'); }}; renderDialog(); } else toast('（原型）应用已退出'); },
   'recover-off':()=>{ S.dlg=null; S.sysproxy=false; render(); toast('系统代理已恢复为关闭'); },
   'recover-keep':()=>{ S.dlg=null; renderDialog(); startKernel(()=>{ S.sysproxy=true; render(); }); },
   toast:v=>{ closeMenu(); toast(v); },

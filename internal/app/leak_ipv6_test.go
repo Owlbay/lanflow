@@ -54,11 +54,11 @@ func TestLeakJudgementsIPv6(t *testing.T) {
 		{"left past the tun, 503", ipv6Probe{path: leftV6, own: own, err: http503}, model.LeakFail, "路由绕过了 TUN（en0）", "HTTP 503"},
 		{"left past the tun from our address", ipv6Probe{path: leftV6, own: own, seen: addr("2001:db8:1:2::1")}, model.LeakFail, "绕过了代理", "2001:db8:1:2::1"},
 		{"left past the tun from a temporary address", ipv6Probe{path: leftV6, own: own, seen: addr("2001:db8:1:2:aaaa::9")}, model.LeakFail, "绕过了代理", "2001:db8:1:2:aaaa::9"},
-		{"in the tun, not our address", ipv6Probe{path: oursV6, own: own, seen: addr("2606:4700::9")}, model.LeakOK, "经过澜流，出口 2606:4700::9", ""},
-		{"in the tun, our address: a rule", ipv6Probe{path: oursV6, own: own, seen: addr("2001:db8:1:2::1")}, model.LeakWarn, "已进入澜流，但按规则直连", leakTestHost},
-		{"in the tun, a temporary address of ours: a rule", ipv6Probe{path: oursV6, own: own, seen: addr("2001:db8:1:2:aaaa::9")}, model.LeakWarn, "已进入澜流，但按规则直连", leakTestHost},
+		{"in the tun, not our address", ipv6Probe{path: oursV6, own: own, seen: addr("2606:4700::9")}, model.LeakOK, "经过 Lanflow，出口 2606:4700::9", ""},
+		{"in the tun, our address: a rule", ipv6Probe{path: oursV6, own: own, seen: addr("2001:db8:1:2::1")}, model.LeakWarn, "已进入 Lanflow，但按规则直连", leakTestHost},
+		{"in the tun, a temporary address of ours: a rule", ipv6Probe{path: oursV6, own: own, seen: addr("2001:db8:1:2:aaaa::9")}, model.LeakWarn, "已进入 Lanflow，但按规则直连", leakTestHost},
 		{"in the tun, ours cannot be told behind NAT66", ipv6Probe{path: oursV6, own: ownAddrs{public: addr("1.2.3.4")}, seen: addr("2606:4700::9")}, model.LeakUnknown, "无法确认出口", "NAT"},
-		{"in the tun, no answer", ipv6Probe{path: oursV6, own: own, err: timeout}, model.LeakOK, "已由澜流接管", "i/o timeout"},
+		{"in the tun, no answer", ipv6Probe{path: oursV6, own: own, err: timeout}, model.LeakOK, "已由 Lanflow 接管", "i/o timeout"},
 		{"in the tun, 503", ipv6Probe{path: oursV6, own: own, err: http503}, model.LeakUnknown, "没有取得出口地址", "HTTP 503"},
 		{"in the tun, bad certificate", ipv6Probe{path: oursV6, own: own, err: badCert}, model.LeakUnknown, "没有取得出口地址", ""},
 		{"table not read, the node's exit", ipv6Probe{path: unread(oursV6), own: own, seen: addr("2606:4700::9")}, model.LeakUnknown, "无法确认", "路由"},
@@ -156,8 +156,8 @@ func TestLeakCheckNAT64(t *testing.T) {
 		listen string
 		want   string
 	}{
-		{"tun", true, "", "由澜流接管，未判断"},
-		{"system DNS is the core", false, "127.0.0.1:53", "由澜流接管，未判断"},
+		{"tun", true, "", "由 Lanflow 接管，未判断"},
+		{"system DNS is the core", false, "127.0.0.1:53", "由 Lanflow 接管，未判断"},
 		{"the network's DNS", false, "", "有，前缀 64:ff9b::/96"},
 	} {
 		h := newHarness(t, nil)

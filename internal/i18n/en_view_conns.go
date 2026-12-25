@@ -9,7 +9,7 @@ func init() {
 			"已关闭 %d":     "Closed %d",
 			"更多操作":       "More actions",
 			"应用会按需自动重连。": "Apps reconnect as needed.",
-			"只保留最近 500 条，退出澜流后清空。":        "Only the last 500 are kept; cleared when Lanflow quits.",
+			"只保留最近 500 条，退出 Lanflow 后清空。": "Only the last 500 are kept; cleared when Lanflow quits.",
 			"为链式代理的下一跳建立的连接，流量已计入它所服务的连接": "Opened for the next hop of a proxy chain; its traffic is counted in the connection it serves",
 			"调整详情宽度":           "Resize details panel",
 			"主机":               "Host",

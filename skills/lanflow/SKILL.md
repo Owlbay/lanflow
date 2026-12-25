@@ -1,9 +1,9 @@
 ---
 name: lanflow
-description: Manage the Lanflow (澜流) proxy client running on this computer through its MCP tools or the `lanflow ctl` command — check status, switch nodes, route a domain through a node or group, update subscriptions, change settings, diagnose sites that do not load and fix DNS leaks. Use when the user asks about their proxy, VPN-like connectivity, 澜流/Lanflow, Mihomo/Clash rules, nodes or subscriptions.
+description: Manage the Lanflow proxy client running on this computer through its MCP tools or the `lanflow ctl` command — check status, switch nodes, route a domain through a node or group, update subscriptions, change settings, diagnose sites that do not load and fix DNS leaks. Use when the user asks about their proxy, VPN-like connectivity, Lanflow/Lanflow, Mihomo/Clash rules, nodes or subscriptions.
 ---
 
-# Lanflow (澜流)
+# Lanflow
 
 Lanflow is a desktop proxy client built on Mihomo (Clash Meta). It runs on the user's Mac or PC; you reach it through the `lanflow` MCP server (preferred) or the `lanflow ctl` command line. Both talk to the running app over a private local socket and pass the same permission checks: `lanflow ctl` run by you (not by a person at a terminal) asks the user before writing exactly as the MCP tools do, so it is never a way around a refusal. If a call says Lanflow is not running, ask the user to open it — do not try to start it yourself.
 

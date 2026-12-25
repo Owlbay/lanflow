@@ -69,7 +69,7 @@ jobs:
           notes="$(jq -r '.body // ""' <<<"$release")"
           body_file="$(mktemp)"
           {
-            echo "MetaCubeX/mihomo 发布了 **$latest**（$published），澜流当前固定的是 **$pinned**。"
+            echo "MetaCubeX/mihomo 发布了 **$latest**（$published），Lanflow 当前固定的是 **$pinned**。"
             echo
             echo "- 发布页：$url"
             echo "- 完整对比：https://github.com/MetaCubeX/mihomo/compare/$pinned...$latest"

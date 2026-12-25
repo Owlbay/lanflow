@@ -55,14 +55,14 @@ func (s *Server) applyFileRefuses(ss *session, name string, args []reflect.Value
 		path = syncPath
 	}
 	if st.Pending != nil && isSyncFile(path, syncPath) {
-		return denied("同步文件有待确认的改动：只能在澜流窗口的「设置 › 同步 › 配置同步」中查看并加载")
+		return denied("同步文件有待确认的改动：只能在 Lanflow 窗口的「设置 › 同步 › 配置同步」中查看并加载")
 	}
 	locked, err := lockedInFile(path, s.o.API.Settings())
 	if err != nil {
 		return nil // app.ApplyConfigFile reports why the file cannot be read
 	}
 	if len(locked) > 0 {
-		return denied("这份配置文件会修改 agent 不能修改的设置（%s）：请在澜流窗口中加载它", strings.Join(locked, ", "))
+		return denied("这份配置文件会修改 agent 不能修改的设置（%s）：请在 Lanflow 窗口中加载它", strings.Join(locked, ", "))
 	}
 	return nil
 }

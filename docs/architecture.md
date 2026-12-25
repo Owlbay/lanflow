@@ -1,4 +1,4 @@
-# 澜流搭建方案
+# Lanflow 搭建方案
 
 ## 当前状态
 
@@ -47,16 +47,16 @@ Mihomo 子进程：代理协议、路由规则、DNS
 - 启动前检查版本和配置，使用独立工作目录；管理自己启动的 PID，不结束其他代理客户端的进程。
 - controller 仅监听 127.0.0.1，生成随机 secret。API 客户端绕开系统代理，设置请求超时，不把 secret 或订阅令牌写进日志。
 - 应用覆盖项与订阅原始文件分开保存。订阅不得覆盖本地 controller、secret、监听地址和 TUN 开关。
-- 「允许局域网」关闭时，订阅自己带的监听也收敛到回环（`internal/profile/lan.go`，合成时在各覆写层之前对订阅层执行）：`listeners` 每一项的 `listen` 改为 `127.0.0.1`，`tunnels` 的本地地址、`dns.listen`（澜流接管 DNS 时由澜流自己写，不在此列）改成回环地址，本地地址无法识别的隧道和 `dns.listen` 直接移除，每处改动记一条告警。覆写是用户自己写的内容，保持原样；澜流后加的监听（探测、HTTPS 解密、高级选项）也不受影响。
+- 「允许局域网」关闭时，订阅自己带的监听也收敛到回环（`internal/profile/lan.go`，合成时在各覆写层之前对订阅层执行）：`listeners` 每一项的 `listen` 改为 `127.0.0.1`，`tunnels` 的本地地址、`dns.listen`（Lanflow 接管 DNS 时由 Lanflow 自己写，不在此列）改成回环地址，本地地址无法识别的隧道和 `dns.listen` 直接移除，每处改动记一条告警。覆写是用户自己写的内容，保持原样；Lanflow 后加的监听（探测、HTTPS 解密、高级选项）也不受影响。
 - 权限组件（`internal/platform/helper`、`cmd/lanflow-helper`）：
   - macOS 升级替换（helper 0.1.5 起）：`launchctl bootout` 可能在旧 helper 还在停止内核时就返回，安装程序先从 `launchctl print` 取得旧进程 pid，等它真正退出（25 秒，超时且仍是已安装的 helper 才 SIGKILL）后再加载新的 LaunchDaemon；否则新 helper 会去回收旧内核，旧 helper 收尾时又把新 helper 刚建的套接字删掉，新组件在运行却连不上，安装超时回滚。helper 退出时只删除仍是自己创建的那个套接字（关闭监听时不再由 Go 自动删除路径）。安装等待新 helper 的套接字可连接最多 30 秒（launchd 对启动后很快退出的守护进程有 10 秒的重启节流）；失败时错误信息带上 `helper.log` 中本次新写入的最后几行和 launchd 记录的状态与退出码。
   - 安装必须带 `--core-sha256`。内核文件在用户可写的位置，应用在请求管理员授权前先算好它的 SHA-256，提权后的安装程序只接受摘要一致的副本（按写入的字节计算，授权期间文件被换掉即拒绝）；缺少或格式不对的摘要一律拒绝安装，不退回到「不校验」。`--core` 本身是符号链接也拒绝。
   - 启动内核时，数据目录内的工作目录与配置文件路径不允许经过符号链接（Windows 上为任何重解析点），即使它此刻指向数据目录内部；数据目录之上的链接（如链接的主目录）是用户自己的布局，仍允许。这一步只是尽早给出看得懂的拒绝，真正的保护是下一条。
   - 特权内核不在用户的文件上运行（helper 0.1.4 起，`service/stage.go`、`service/sanitize.go`）。helper 自己有一个只有 root/SYSTEM 可写的工作目录：macOS 是 `/Library/Application Support/Lanflow Helper/work`（0700），Windows 是 `%ProgramData%\Lanflow Helper\work`（DACL 只给 SYSTEM 和 Administrators）。每次启动：
     - 用户的 `runtime.yaml` 以不跟随链接的方式读取（macOS 逐级 `O_NOFOLLOW`，且必须是属于安装用户、只有一个硬链接的普通文件；Windows 不跟随重解析点并核对句柄的最终路径），检查后写进该目录，内核以 `-d <该目录> -f <该目录>/runtime.yaml` 启动。
-    - 检查内容：去掉 `external-controller*`、`external-ui*`、`external-doh-server`、`secret`（控制接口只由命令行给出；澜流自己合成的配置本来就不带这些键，原样通过，一个字节不改）；`ntp.write-to-system` 也去掉（它让内核按配置里的 NTP 服务器改系统时钟）。这些键若是经顶层合并键 `<<` 带入的，无法单独去除，整份配置拒绝。`proxy-providers` / `rule-providers` 的 `path` 必须是工作目录内的相对路径，绝对路径或带 `..` 的配置直接拒绝启动；`path` 也不能是或位于 helper 自己的条目之下（`runtime.yaml`、地理数据库、`cache.db`，大小写不敏感）。配置上限 16 MB、检查限时 10 秒；检查按 `yaml.Node` 线性进行（35 万个键约 1 秒），别名与合并的展开量有上限。
+    - 检查内容：去掉 `external-controller*`、`external-ui*`、`external-doh-server`、`secret`（控制接口只由命令行给出；Lanflow 自己合成的配置本来就不带这些键，原样通过，一个字节不改）；`ntp.write-to-system` 也去掉（它让内核按配置里的 NTP 服务器改系统时钟）。这些键若是经顶层合并键 `<<` 带入的，无法单独去除，整份配置拒绝。`proxy-providers` / `rule-providers` 的 `path` 必须是工作目录内的相对路径，绝对路径或带 `..` 的配置直接拒绝启动；`path` 也不能是或位于 helper 自己的条目之下（`runtime.yaml`、地理数据库、`cache.db`，大小写不敏感）。配置上限 16 MB、检查限时 10 秒；检查按 `yaml.Node` 线性进行（35 万个键约 1 秒），别名与合并的展开量有上限。
     - 地理数据库（`geoip.metadb`、`geosite.dat`、`geoip.dat`、`country.mmdb`、`ASN.mmdb`、`GeoLite2-ASN.mmdb`）与 provider 缓存文件（配置里 `path` 指到的文件，以及 `proxies/`、`rules/` 下的文件）从用户的工作目录复制进去，同样不跟随链接；只在该目录里没有、或用户那份更新时才复制，副本保留源文件的时间，所以几十 MB 的数据库不会每次启动都复制。不复制 `cache.db`、内核程序和日志。一次复制有上限（1024 个文件、768 MB、8 秒），超出的不复制、由内核自己下载；清洗后的配置在所有复制完成之后才写入，复制进来的文件无论以什么名字落地都盖不掉它。每次启动前清掉 30 天没动过、当前配置不引用、用户目录里也没有的旧文件，以及占了内核自有文件名的目录。读取、检查、复制都不占用 helper 的状态锁，期间 `status`/`stop`/`ping` 照常应答，此时到达的 `stop` 会取消这次启动。
-    - 不往回复制：特权内核运行期间写下的东西（`cache.db`、TUN 下更新的地理数据库、provider 文件）留在该目录，只供下一次特权运行使用。所以 TUN 模式下「更新地理数据库」更新的是 helper 目录里的那份，设置页显示的日期和「清理缓存」针对的仍是用户目录里的那份；节点选择由澜流自己记录并在每次启动后重新应用，不受影响。
+    - 不往回复制：特权内核运行期间写下的东西（`cache.db`、TUN 下更新的地理数据库、provider 文件）留在该目录，只供下一次特权运行使用。所以 TUN 模式下「更新地理数据库」更新的是 helper 目录里的那份，设置页显示的日期和「清理缓存」针对的仍是用户目录里的那份；节点选择由 Lanflow 自己记录并在每次启动后重新应用，不受影响。
     - 热重载：特权内核只肯加载自己工作目录内的文件，所以应用先向 helper 发 `stage`（`protocol.OpStage`，`core.ConfigStager`），helper 重新复制并检查配置，返回副本路径，应用再让内核重载这个路径。helper 拒绝时内核不会被要求重载，继续用原来的配置；内核拒绝重载时，应用回滚 `runtime.yaml` 后再 `stage` 一次，helper 目录里的副本随之回到正在运行的那份。
     - TUN 开关使用上述热重载，并核对内核实际的 TUN 状态；失败时重新加载原配置并核对回滚结果。关闭 TUN 后，该内核仍由 helper 以 root/SYSTEM 托管，工作目录和权限保持不变，直到停止、重启、退出或卸载 helper；正常以 TUN 关闭状态启动时仍用普通用户内核。
     - 日志仍写在用户数据目录的 `core/mihomo-tun.log`（helper 以不跟随链接的方式打开后把句柄交给内核）；控制接口的套接字/管道位置不变。
@@ -81,7 +81,7 @@ Mihomo 子进程：代理协议、路由规则、DNS
 | `SuggestPort` | 从当前混合端口加一开始，找一个空闲、且不与其他已设端口（HTTP、SOCKS、PAC、DNS 监听、订阅自带的 `listeners` 等）重复的端口，不改设置 | 读 |
 
 - 启动全程占着操作锁 `opMu`，所以取消不等它：每次启动在排队等 `opMu` 之前，先用 `startScope`（`internal/app/ctx.go`）取得一个由 `mu` 保护的 context，等地理数据、等端口、检测 Tailscale / aTrust、校验配置、等内核就绪都用它。`CancelStart` 取消这个 context 并换掉它，之后再点的启动拿到新的，等旧的收尾后照常开始。把状态写成「运行中」和 `CancelStart` 用同一把锁，所以一次启动要么被取消，要么在取消之前已经成功。
-- 被取消的启动返回 nil，状态是 `CoreStopped`，没有错误（`abandonStartLocked`）：已起来的内核（包括 `StartCore` 正要替换的旧内核）被停掉，澜流设过的系统代理和 DNS 放回原样，`runtime.yaml` 换回上次的。启动是由打开系统代理、崩溃后重启、恢复提示或改设置触发的，都按同样的规则处理：系统代理不开，也不报错。`startLocked`、`restartLocked` 返回 nil 不代表内核在运行，之后还要用内核的代码先看 `running()`。
+- 被取消的启动返回 nil，状态是 `CoreStopped`，没有错误（`abandonStartLocked`）：已起来的内核（包括 `StartCore` 正要替换的旧内核）被停掉，Lanflow 设过的系统代理和 DNS 放回原样，`runtime.yaml` 换回上次的。启动是由打开系统代理、崩溃后重启、恢复提示或改设置触发的，都按同样的规则处理：系统代理不开，也不报错。`startLocked`、`restartLocked` 返回 nil 不代表内核在运行，之后还要用内核的代码先看 `running()`。
 - TUN 模式的内核由权限组件启动，它不知道请求已被放弃，会照样准备完并以 root 拉起内核；马上补发停止也可能赶在启动之前被处理。所以经权限组件的启动套一层 `privilegedRunner`（`ctx.go`）：取消后先等权限组件答复（最多 10 秒，状态仍是「正在启动」），已经起来的就停掉。权限组件一直不答复，或内核停不下来，`StartCore` 返回错误，状态是 `CoreError`，不会显示成已停止。
 - 切换内核版本时的启动（`relaunchLocked`）不能取消：它失败会换回旧内核，中途停下会留下只换了一半的状态。
 - 启动失败且原因是混合端口被别的程序占用时，`Status.CoreErrorKind` 为 `port`，其他原因为空。

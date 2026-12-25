@@ -19,7 +19,7 @@ go tool mygo dev
 LANFLOW_FAKE=1 go tool mygo dev
 ```
 
-澜流分为后台服务进程（`Lanflow --service`）和窗口进程（默认）。窗口进程发现服务没在运行时，会用同一个可执行文件带 `--service` 拉起它；`LANFLOW_SINGLE=1` 以拆分前的单进程方式运行，用于排障。详见 [service-split.md](service-split.md)。
+Lanflow 分为后台服务进程（`Lanflow --service`）和窗口进程（默认）。窗口进程发现服务没在运行时，会用同一个可执行文件带 `--service` 拉起它；`LANFLOW_SINGLE=1` 以拆分前的单进程方式运行，用于排障。详见 [service-split.md](service-split.md)。
 
 本机接口可以用模拟后端试：`LANFLOW_FAKE=1 LANFLOW_SOCKET=/tmp/lf.sock go run .`，另开终端 `LANFLOW_SOCKET=/tmp/lf.sock go run . ctl status`。
 
@@ -62,7 +62,7 @@ CI 使用的 staticcheck 与 govulncheck 版本固定在 `.github/workflows/ci.y
 | `internal/platform/procicon` | 应用图标 |
 | `internal/platform/helper`、`cmd/lanflow-helper` | TUN 权限组件（macOS LaunchDaemon / Windows 服务） |
 | `internal/geo`、`internal/locate` | 节点名识别、Cloudflare trace 实测、中转分析、陆地轮廓数据 |
-| `internal/applog` | 澜流运行日志与本地错误收集 |
+| `internal/applog` | Lanflow 运行日志与本地错误收集 |
 | `internal/i18n` | 界面文案（简体中文为源语言，另有英文） |
 | `internal/netx`、`internal/fsx`、`internal/seqring` | 不走系统代理的 HTTP 客户端、原子写文件、跨进程增量读取用的环形缓冲 |
 | `internal/view/...` | 界面：外壳、托盘与各页面 |
@@ -144,7 +144,7 @@ GitHub Actions（`.github/workflows/release.yml`）随后：
 
 ## 应用自动更新
 
-澜流用 MyGo 的签名更新（`mygo.Updater`）：「设置 › 常规 › 关于」里的「检查更新」和「下载并重启」，以及每天启动时的一次自动检查（可在同一处关闭）。「下载并重启」会先让后台服务按正常退出流程结束（恢复系统代理与 DNS、停止解密子进程、停止内核并确认端口释放），再启动新版本。
+Lanflow 用 MyGo 的签名更新（`mygo.Updater`）：「设置 › 常规 › 关于」里的「检查更新」和「下载并重启」，以及每天启动时的一次自动检查（可在同一处关闭）。「下载并重启」会先让后台服务按正常退出流程结束（恢复系统代理与 DNS、停止解密子进程、停止内核并确认端口释放），再启动新版本。
 
 更新源在 `mygo.json` 的 `updates` 块里：
 

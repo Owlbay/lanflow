@@ -68,7 +68,7 @@ const maxDataFile = 64 << 20
 // is read, like ApplyConfigFile's limit.
 const maxSyncFile = 8 << 20
 
-var errSyncFileTooLarge = i18n.Error("文件过大，不像是澜流的设置文件。")
+var errSyncFileTooLarge = i18n.Error("文件过大，不像是 Lanflow 的设置文件。")
 
 // readSyncFile reads a lanflow.yaml of the sync folder, refusing one
 // larger than maxSyncFile (what it is given may grow while it reads).

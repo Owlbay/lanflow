@@ -38,7 +38,7 @@ func fetchConditional(ctx context.Context, client *http.Client, rawURL string, o
 	}
 	if err := checkYAML(f.Data); err != nil {
 		if looksLikeShareLinks(f.Data) {
-			return Fetched{}, errors.New("订阅内容不是 Clash/Mihomo 格式的订阅：服务商返回的是节点分享链接（Base64 / ss:// 等）。可以新建「聚合订阅」把这个链接作为来源，由澜流转换；或在服务商处选择 Clash 或 Mihomo 格式的订阅链接，或尝试更换 User-Agent")
+			return Fetched{}, errors.New("订阅内容不是 Clash/Mihomo 格式的订阅：服务商返回的是节点分享链接（Base64 / ss:// 等）。可以新建「聚合订阅」把这个链接作为来源，由 Lanflow 转换；或在服务商处选择 Clash 或 Mihomo 格式的订阅链接，或尝试更换 User-Agent")
 		}
 		return Fetched{}, err
 	}

@@ -390,7 +390,7 @@ func TestBodySearchUIAndLeftoverBanner(t *testing.T) {
 	tt := newTester(p.View, 1300, 800)
 
 	// Leftover root banner and cleanup confirm.
-	if !tt.HasText("系统信任库中还有 1 个旧版澜流根证书。") || !tt.HasText("清理旧证书") {
+	if !tt.HasText("系统信任库中还有 1 个旧版 Lanflow 根证书。") || !tt.HasText("清理旧证书") {
 		t.Fatalf("leftover banner missing: %q", tt.Texts())
 	}
 	if err := tt.Click("清理旧证书"); err != nil {

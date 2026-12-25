@@ -1,6 +1,6 @@
 # iOS 版：系统 VPN 与包隧道扩展
 
-iOS 上 App 接管流量的唯一途径是系统 VPN（NetworkExtension 的包隧道），而且 iOS 不允许启动子进程。所以澜流的 iOS 版这样组成：
+iOS 上 App 接管流量的唯一途径是系统 VPN（NetworkExtension 的包隧道），而且 iOS 不允许启动子进程。所以 Lanflow 的 iOS 版这样组成：
 
 ```
 Lanflow.app                       主 App（MyGo 构建）：界面 + 服务层

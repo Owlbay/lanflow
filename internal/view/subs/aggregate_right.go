@@ -12,7 +12,7 @@ import (
 )
 
 // The right column of the aggregate editor: the 预览 of the generated
-// profile, as group cards (可视化) or as YAML, and 导入澜流.
+// profile, as group cards (可视化) or as YAML, and 导入 Lanflow.
 
 // aggGraphNodes is how many nodes the visualisation lists.
 const aggGraphNodes = 200
@@ -34,9 +34,9 @@ func (p *Page) aggRight(c *ui.Context, subs []model.Subscription, two bool) {
 		if !two { // else the generator beside it says it
 			p.aggError(c)
 		}
-		label := i18n.T("导入澜流")
+		label := i18n.T("导入 Lanflow")
 		if d.id != "" {
-			label = i18n.T("保存到澜流")
+			label = i18n.T("保存到 Lanflow")
 		}
 		env.SubmitButton(c.Key("save"), env.Btn{Icon: "check", Label: label, Busy: d.saving, Disabled: d.saving, OnClick: p.saveAggregate})
 		if d.id == "" {

@@ -8,9 +8,9 @@ import (
 
 var (
 	// ErrNotRunning: nothing serves the endpoint (Lanflow is not running).
-	ErrNotRunning = errors.New("澜流没有在运行：请先打开澜流，再使用 lanflow ctl 或 MCP")
+	ErrNotRunning = errors.New("Lanflow 没有在运行：请先打开 Lanflow，再使用 lanflow ctl 或 MCP")
 	// ErrInUse: another process already serves the endpoint.
-	ErrInUse = errors.New("本机接口已被另一个澜流进程占用")
+	ErrInUse = errors.New("本机接口已被另一个 Lanflow 进程占用")
 )
 
 // peerListener closes connections whose peer is not the current user.

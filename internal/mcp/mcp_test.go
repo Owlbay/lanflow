@@ -308,8 +308,8 @@ func TestClipRunes(t *testing.T) {
 	}
 	// A long client name is cut at a character, not inside one.
 	s := &Server{}
-	s.initialize(json.RawMessage(`{"clientInfo":{"name":"` + strings.Repeat("澜", 30) + `"}}`))
-	if s.name != strings.Repeat("澜", 21) {
+	s.initialize(json.RawMessage(`{"clientInfo":{"name":"` + strings.Repeat("名", 30) + `"}}`))
+	if s.name != strings.Repeat("名", 21) {
 		t.Errorf("name = %q", s.name)
 	}
 }

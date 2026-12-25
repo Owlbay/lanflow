@@ -131,15 +131,15 @@ func (s *Service) storeTailscale(info tailscale.Info, settle bool) bool {
 			Detail: i18n.T("Tailscale App 和内置 Tailscale 只能用一个。退出 Tailscale App 后内置节点会自动启用；也可以关闭内置 Tailscale。")})
 	case paused:
 		s.notify(Notice{Kind: "toast", Title: i18n.T("Tailscale App 已退出，内置 Tailscale 已启用"),
-			Detail: i18n.T("经过澜流的流量改由内置节点访问 tailnet。")})
+			Detail: i18n.T("经过 Lanflow 的流量改由内置节点访问 tailnet。")})
 	}
 	if first {
 		s.notify(Notice{Kind: "toast", Title: i18n.T("检测到 Tailscale，已启用兼容模式"),
-			Detail: i18n.T("tailnet 地址和 MagicDNS 域名将直接经 Tailscale 访问，不经过澜流的节点和 TUN。")})
+			Detail: i18n.T("tailnet 地址和 MagicDNS 域名将直接经 Tailscale 访问，不经过 Lanflow 的节点和 TUN。")})
 	}
 	if info.ExitNode && !prev.ExitNode && tunOn {
 		s.notify(Notice{Kind: "error", Title: i18n.T("Tailscale 正在使用出口节点"),
-			Detail: i18n.T("出口节点和澜流的 TUN 都会接管全部流量，同时开启会互相冲突。请在 Tailscale 中关闭出口节点，或关闭澜流的 TUN 只用系统代理。")})
+			Detail: i18n.T("出口节点和 Lanflow 的 TUN 都会接管全部流量，同时开启会互相冲突。请在 Tailscale 中关闭出口节点，或关闭 Lanflow 的 TUN 只用系统代理。")})
 	}
 	return true
 }
@@ -374,7 +374,7 @@ func (s *Service) tailscaleTUNConflict(other string) string {
 	if !info.Running() || other != info.Iface {
 		return ""
 	}
-	return i18n.T("Tailscale 正在使用出口节点，接管了全部流量。请在 Tailscale 中关闭出口节点后再开启澜流的 TUN；不关闭时可只用系统代理，tailnet 仍可直接访问")
+	return i18n.T("Tailscale 正在使用出口节点，接管了全部流量。请在 Tailscale 中关闭出口节点后再开启 Lanflow 的 TUN；不关闭时可只用系统代理，tailnet 仍可直接访问")
 }
 
 // cleanTailscaleConfig normalises the user's lists: valid entries only,
@@ -461,10 +461,10 @@ func tailscaleReport(set model.Settings, st model.TailscaleState, resolvers []ta
 	case !set.TailscaleCompat:
 		note(i18n.T("Tailscale 兼容已关闭：tailnet 地址和 MagicDNS 域名按订阅规则处理，开启 TUN 时通常无法访问。"))
 	case !st.Running:
-		note(i18n.T("未检测到 Tailscale。Tailscale 连上后，澜流会在 10 秒内自动应用兼容配置。"))
+		note(i18n.T("未检测到 Tailscale。Tailscale 连上后，Lanflow 会在 10 秒内自动应用兼容配置。"))
 	default:
 		if st.ExitNode {
-			note(i18n.T("Tailscale 正在使用出口节点：它和澜流的 TUN 不能同时开启。可关闭出口节点，或只用澜流的系统代理。"))
+			note(i18n.T("Tailscale 正在使用出口节点：它和 Lanflow 的 TUN 不能同时开启。可关闭出口节点，或只用 Lanflow 的系统代理。"))
 		}
 		if st.Suffix == "" && len(resolvers) == 0 {
 			note(i18n.T("未能确定 tailnet 的 MagicDNS 后缀（未找到 tailscale 命令行，也没有读到它的解析器）。经系统代理访问 tailnet 域名时，请把后缀（如 tail1234.ts.net）加入「Tailscale 兼容 › 配置…」的域名（设置项 Tailscale.Domains）。"))

@@ -1,16 +1,16 @@
 # 反馈上报接口约定
 
-澜流的「反馈问题」把报告发送到**用户自己部署的服务**（例如 Cloudflare Worker）。客户端不写死任何服务器：上报地址在 设置 › 常规 › 关于 › 反馈上报 中填写，默认为空；为空时报告只能保存到文件，再自行发送。本文是服务端需要实现的接口，参考实现见 [`examples/feedback-worker/`](../examples/feedback-worker/)。
+Lanflow 的「反馈问题」把报告发送到**用户自己部署的服务**（例如 Cloudflare Worker）。客户端不写死任何服务器：上报地址在 设置 › 常规 › 关于 › 反馈上报 中填写，默认为空；为空时报告只能保存到文件，再自行发送。本文是服务端需要实现的接口，参考实现见 [`examples/feedback-worker/`](../examples/feedback-worker/)。
 
 客户端实现：`internal/app/feedback.go`（生成与发送）、`internal/app/feedback_redact.go`（报告专用的脱敏）、`internal/applog/errors.go`（本地错误收集）、`internal/view/feedback.go`（对话框）。
 
 ## 1. 客户端行为概览
 
-- **本地错误收集**：日志目录下的 `errors.jsonl`（macOS `~/Library/Logs/Lanflow/`，Windows `%LOCALAPPDATA%\Lanflow\Logs\`），每行一条 [错误记录](#33-错误记录)：澜流运行日志的 Error 级条目、内核异常退出（退出码与内核最后 20 行日志）、Go panic（含调用栈）。超过 500 条或 512 KB 轮转为 `errors.jsonl.1`，只保留一份旧文件。只在本机，不会自动发出（除非用户开启「出错时自动上报」）。
+- **本地错误收集**：日志目录下的 `errors.jsonl`（macOS `~/Library/Logs/Lanflow/`，Windows `%LOCALAPPDATA%\Lanflow\Logs\`），每行一条 [错误记录](#33-错误记录)：Lanflow 运行日志的 Error 级条目、内核异常退出（退出码与内核最后 20 行日志）、Go panic（含调用栈）。超过 500 条或 512 KB 轮转为 `errors.jsonl.1`，只保留一份旧文件。只在本机，不会自动发出（除非用户开启「出错时自动上报」）。
 - **崩溃**：主 goroutine 和后台 goroutine 的入口 recover，写入记录后照常崩溃；运行时无法 recover 的致命错误由 `debug.SetCrashOutput` 写入 `crash.txt`。下次启动时提示「上次异常退出，是否反馈？」。
 - **手动反馈**：用户填写描述、可选联系方式，勾选是否附带诊断包和最近的运行日志 → 客户端生成报告并**完整展示将要发送的内容**（JSON 全文，附件逐个列出文件名、大小，可展开查看全文）→ 用户点「发送」才发出，或「保存到文件」。
 - **自动上报**（默认关闭）：开启且设置了上报地址时，新的错误记录在 30 秒内合并成一份 `kind: "auto"` 报告发送，每 10 分钟至多一份；只含错误摘要，**不含诊断包和日志**，描述为空。
-- **本机接口 / MCP**：agent 可以用 `BuildFeedback` 起草报告（读权限），`SendFeedback` 只供澜流界面调用，发送必须由用户在界面确认。
+- **本机接口 / MCP**：agent 可以用 `BuildFeedback` 起草报告（读权限），`SendFeedback` 只供 Lanflow 界面调用，发送必须由用户在界面确认。
 
 ## 2. 请求
 
@@ -99,7 +99,7 @@ POST {endpoint}/v1/reports
 
 | 字段 | 说明 |
 | --- | --- |
-| `version` | 澜流版本 |
+| `version` | Lanflow 版本 |
 | `os` / `arch` | Go 的 `GOOS` / `GOARCH`：`darwin`、`windows`；`arm64`、`amd64` |
 | `osVersion` | 系统版本，可能为空 |
 | `core` | 当前 Mihomo 内核版本，可能为空 |
@@ -116,7 +116,7 @@ POST {endpoint}/v1/reports
 | `message` | 单行消息，已脱敏，至多 2 KB |
 | `detail` | 可选：panic 的调用栈，或内核最后若干行日志；至多 16 KB |
 | `exitCode` | 可选，仅 `core-exit`，内核退出码（被信号终止时没有） |
-| `version` / `platform` | 记录时的澜流版本，`GOOS/GOARCH` |
+| `version` / `platform` | 记录时的 Lanflow 版本，`GOOS/GOARCH` |
 
 ### 3.4 诊断包内容
 
@@ -126,10 +126,10 @@ POST {endpoint}/v1/reports
 | --- | --- |
 | `README.txt` | 说明 |
 | `system.txt` | 应用与内核状态、局域网 IP、网关、系统 DNS、订阅名称与链接主机名（不含路径与令牌） |
-| `config/settings.json` | 澜流设置，去掉不走代理列表、检测站点、Wi-Fi 规则、aTrust 列表、Tailscale 列表、WebDAV、代理认证、界面状态等，只留条数 |
+| `config/settings.json` | Lanflow 设置，去掉不走代理列表、检测站点、Wi-Fi 规则、aTrust 列表、Tailscale 列表、WebDAV、代理认证、界面状态等，只留条数 |
 | `config/runtime.yaml`、`config/override-*.yaml` | 运行时配置与覆写：节点服务器、密码、UUID、密钥去除；`rules`、`rule-providers`、`hosts`、`nameserver-policy`、`fake-ip-filter` 等只留条数 |
 | `logs/mihomo*.log` | 内核日志中 warning / error / fatal 级的行，**不含任何连接行**（`来源 --> 目标`） |
-| `logs/lanflow.log*` | 仅当用户勾选「附带最近的澜流运行日志」 |
+| `logs/lanflow.log*` | 仅当用户勾选「附带最近的 Lanflow 运行日志」 |
 | `logs/helper*.log` | TUN 辅助程序日志 |
 | `network/*` | 路由表、DNS 解析器、系统代理设置 |
 

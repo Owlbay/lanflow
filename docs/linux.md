@@ -1,6 +1,6 @@
 # Linux 版
 
-澜流的 Linux 版用 MyGo 的 Linux 后端：界面用 GTK 3，运行时才加载，构建时不需要 cgo，所以在 macOS 上也能交叉编译出 Linux 包。目前先支持 x64 和 arm64，优先照顾 Ubuntu / GNOME。
+Lanflow 的 Linux 版用 MyGo 的 Linux 后端：界面用 GTK 3，运行时才加载，构建时不需要 cgo，所以在 macOS 上也能交叉编译出 Linux 包。目前先支持 x64 和 arm64，优先照顾 Ubuntu / GNOME。
 
 ## 安装包
 
@@ -35,7 +35,7 @@ sh install.sh --uninstall
 ## 还不支持的功能（第二期）
 
 - **TUN 模式**：需要权限组件以 systemd 服务的形式运行，安装时用 pkexec 请求管理员权限。Linux 上现在没有权限组件，TUN 开关不可用，界面会提示「Linux 版暂不支持」。
-- **系统 DNS**：Ubuntu 上 systemd-resolved 会把查询转给局域网 DNS。等 TUN 能用以后，需要用 `resolvectl` 或 NetworkManager 把 DNS 引到澜流。
+- **系统 DNS**：Ubuntu 上 systemd-resolved 会把查询转给局域网 DNS。等 TUN 能用以后，需要用 `resolvectl` 或 NetworkManager 把 DNS 引到 Lanflow。
 - **网络信息**：读取网关、DNS、Wi-Fi 名称（NetworkManager），以及物理网卡绑定（`SO_BINDTODEVICE`，出口 IP 检测会用到）。
 - **KDE 的系统代理**：要用 `kwriteconfig`。现在只写 GNOME 的设置，KDE 应用不会读。
 - **抓包用的根证书**：要用 `update-ca-certificates` 和 NSS 的 `certutil` 安装，现在不能安装。

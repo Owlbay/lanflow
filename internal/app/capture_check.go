@@ -81,7 +81,7 @@ func (s *Service) CheckCaptureTarget(target string) model.CaptureCheck {
 		step(i18n.T("运行状态"), true, d)
 	}
 	if !trusted {
-		block(model.CaptureReasonCA, i18n.T("系统尚未信任澜流根证书"), i18n.T("在「抓包」页安装根证书。"))
+		block(model.CaptureReasonCA, i18n.T("系统尚未信任 Lanflow 根证书"), i18n.T("在「抓包」页安装根证书。"))
 	}
 
 	// 匹配
@@ -165,8 +165,8 @@ func (s *Service) CheckCaptureTarget(target string) model.CaptureCheck {
 		for _, a := range addrs {
 			for _, p := range prefixesOf(co.ExcludeCIDRs) {
 				if p.Contains(a) {
-					step(i18n.T("流量入口"), false, i18n.Tf("%s 在 TUN 排除范围 %s 内，流量不经过澜流", a, p))
-					block(model.CaptureReasonNotEntering, i18n.T("流量没有进入澜流"),
+					step(i18n.T("流量入口"), false, i18n.Tf("%s 在 TUN 排除范围 %s 内，流量不经过 Lanflow", a, p))
+					block(model.CaptureReasonNotEntering, i18n.T("流量没有进入 Lanflow"),
 						i18n.Tf("该地址由企业 VPN 直接路由（route-exclude-address）。可让应用改用系统代理 127.0.0.1:%d，或从 aTrust 兼容的排除网段中移除它。", s.mixedPort()))
 				}
 			}
@@ -205,7 +205,7 @@ func (s *Service) CheckCaptureTarget(target string) model.CaptureCheck {
 			step(i18n.T("请求记录"), true, i18n.Tf("已捕获 %d 条，最近：%s %s", len(flows), f.Method, f.Path))
 		case strings.HasPrefix(f.Error, agent.ClientRejected):
 			step(i18n.T("客户端 TLS"), false, f.Error)
-			block(model.CaptureReasonClientTLS, i18n.T("客户端拒绝了澜流签发的证书"),
+			block(model.CaptureReasonClientTLS, i18n.T("客户端拒绝了 Lanflow 签发的证书"),
 				i18n.T("该程序可能使用自带信任库或证书固定；系统根证书已安装不代表它会信任。"))
 		default:
 			step(i18n.T("请求记录"), false, strings.TrimSpace(strings.Join(f.Flags, ",")+" "+f.Error))
@@ -372,7 +372,7 @@ func probeUpstream(r *captureRun, host string, port int, useTLS bool) *probeErr 
 			return upFail(err.Error())
 		}
 		return &probeErr{i18n.T("上游 TLS"), model.CaptureReasonUpTLS, err.Error(), i18n.T("上游服务器证书未通过校验或握手失败"),
-			i18n.T("这是服务器一侧的问题，与澜流根证书无关；内网自签名证书需要先被系统信任。")}
+			i18n.T("这是服务器一侧的问题，与 Lanflow 根证书无关；内网自签名证书需要先被系统信任。")}
 	}
 	return nil
 }

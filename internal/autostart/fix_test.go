@@ -171,7 +171,7 @@ func TestXDGExecArg(t *testing.T) {
 		"/opt/$HOME/`id`/l":     `"/opt/\\$HOME/\\` + "`id\\\\`/l\"",
 		`/opt/back\slash/l`:     `"/opt/back\\\\slash/l"`,
 		"/opt/100%/lanflow":     `"/opt/100%%/lanflow"`,
-		"/opt/澜流/lanflow":       `"/opt/澜流/lanflow"`,
+		"/opt/代理/lanflow":       `"/opt/代理/lanflow"`,
 		"/opt/semi;colon&amp/l": `"/opt/semi;colon&amp/l"`,
 	} {
 		if got := xdgExecArg(in); got != want {

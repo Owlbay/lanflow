@@ -301,7 +301,7 @@ func testPhoneAggregateMenu(t *testing.T) {
 	if got := kinds(); got != stored {
 		t.Fatalf("stored before 保存: %s", got)
 	}
-	click(t, tt, i18n.T("保存到澜流"))
+	click(t, tt, i18n.T("保存到 Lanflow"))
 	settle()
 	want := strings.Join([]string{model.AggSourceLinks, model.AggSourceURL, model.AggSourceSub}, ",")
 	if got := kinds(); got != want {
@@ -320,7 +320,7 @@ func testPhoneAggregateMenu(t *testing.T) {
 	settle()
 	click(t, tt, i18n.T("放弃"))
 	settle()
-	if tt.HasText(i18n.T("保存到澜流")) || kinds() != want {
+	if tt.HasText(i18n.T("保存到 Lanflow")) || kinds() != want {
 		t.Fatalf("放弃: stored %s, shows %q", kinds(), tt.Texts())
 	}
 }
@@ -363,7 +363,7 @@ func TestPhoneAggregateSubSource(t *testing.T) {
 					pass(tt, time.Second)
 					tt.Frame()
 				}
-				save := i18n.T("保存到澜流")
+				save := i18n.T("保存到 Lanflow")
 				open := func() {
 					t.Helper()
 					s.navigate(env.Aggregate, sub.ID)

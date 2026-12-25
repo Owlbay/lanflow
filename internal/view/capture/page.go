@@ -431,7 +431,7 @@ func (p *Page) menu(m *ui.Menu, st model.CaptureStatus) {
 			func() { e.Run(e.API.RegenerateCA, i18n.T("已重新生成根证书")) })
 	}
 	if env.DeleteItem(m, i18n.T("移除根证书并删除私钥…")).Disabled(noCA).Chosen() {
-		e.Confirm(i18n.T("移除根证书？"), i18n.T("会关闭解密，从系统信任中移除澜流根证书并删除私钥。下次开启解密需要重新安装。"), i18n.T("移除"), true,
+		e.Confirm(i18n.T("移除根证书？"), i18n.T("会关闭解密，从系统信任中移除 Lanflow 根证书并删除私钥。下次开启解密需要重新安装。"), i18n.T("移除"), true,
 			func() { e.Run(e.API.RemoveCACert, i18n.T("已移除根证书")) })
 	}
 	if env.Item(m, i18n.T("清空记录")).Danger().Disabled(st.Flows == 0 || clearing).Chosen() {
@@ -472,9 +472,9 @@ func (p *Page) banners(c *ui.Context, st model.CaptureStatus) {
 	e := p.e
 	switch st.CA {
 	case model.CANone, model.CAUntrusted:
-		msg := i18n.T("还没有安装澜流根证书：解密需要系统信任它（只装在当前用户下，有效期 90 天，不能为银行、登录等域名和任何 IP 签发证书）。")
+		msg := i18n.T("还没有安装 Lanflow 根证书：解密需要系统信任它（只装在当前用户下，有效期 90 天，不能为银行、登录等域名和任何 IP 签发证书）。")
 		if st.CA == model.CAUntrusted {
-			msg = i18n.T("系统尚未信任澜流根证书（可能取消了授权，或被设备管理策略禁止）。")
+			msg = i18n.T("系统尚未信任 Lanflow 根证书（可能取消了授权，或被设备管理策略禁止）。")
 		}
 		e.Kit.Banner(c, "warn", msg, func() {
 			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("安装根证书"), OnClick: func() { e.Run(e.API.InstallCACert, "") }})
@@ -499,7 +499,7 @@ func (p *Page) banners(c *ui.Context, st model.CaptureStatus) {
 	}
 	if len(st.LeftoverRoots) > 0 {
 		n := len(st.LeftoverRoots)
-		e.Kit.Banner(c, "warn", i18n.Tn(n, "系统信任库中还有 %d 个旧版澜流根证书。", n), func() {
+		e.Kit.Banner(c, "warn", i18n.Tn(n, "系统信任库中还有 %d 个旧版 Lanflow 根证书。", n), func() {
 			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("清理旧证书"), OnClick: func() {
 				e.Confirm(i18n.T("清理旧版根证书？"), i18n.T("会从系统信任库中移除，系统可能弹窗要求确认。"),
 					i18n.T("清理"), true, func() { e.Run(e.API.RemoveCaptureLeftoverRoots, "") })

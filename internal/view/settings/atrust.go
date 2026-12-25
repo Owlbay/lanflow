@@ -277,7 +277,7 @@ func (p *Page) importATrust() {
 	e := p.e
 	paths, err := e.Open(mygo.OpenDialogOptions{
 		Title:   i18n.T("导入 aTrust 配置"),
-		Message: i18n.T("选择澜流导出的 aTrust 配置（YAML/JSON），或 JavaScript 覆写脚本（如 atrust-coexist.js）。内容会填入表单，确认后再保存。"),
+		Message: i18n.T("选择 Lanflow 导出的 aTrust 配置（YAML/JSON），或 JavaScript 覆写脚本（如 atrust-coexist.js）。内容会填入表单，确认后再保存。"),
 		Filters: atrustFileFilter(),
 	})
 	if err != nil || len(paths) == 0 {

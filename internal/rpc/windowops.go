@@ -18,7 +18,7 @@ import (
 //     the caller is told to exit (Forwarded); otherwise the caller becomes
 //     the window and the service leaves its background pace.
 //   - DetachUI(): the window is closing; a later AttachUI takes over.
-//   - QuitService(): 退出澜流, confirmed in the window: the serving process
+//   - QuitService(): 退出 Lanflow, confirmed in the window: the serving process
 //     quits (restoring the system proxy) and tells the window to quit.
 //   - SetBackground(hidden): the window's visibility (app.Service paces
 //     its streams by it).
@@ -68,10 +68,10 @@ func windowOp(name, doc string, params []Param, results []string, hasErr bool, r
 		Method: Method{Name: name, Agent: true, Level: LevelUI, Params: params, Results: results, Error: hasErr, Doc: doc},
 		run: func(s *Server, ss *session, args []json.RawMessage) (any, error) {
 			if ss.identity().Kind != KindUI {
-				return nil, denied("%s 只供澜流界面调用", name)
+				return nil, denied("%s 只供 Lanflow 界面调用", name)
 			}
 			if s.o.Host == nil && name != "CacheUsage" && name != "CleanCaches" {
-				return nil, &Error{Code: CodeNoMethod, Message: "这个澜流进程不提供 " + name}
+				return nil, &Error{Code: CodeNoMethod, Message: "这个 Lanflow 进程不提供 " + name}
 			}
 			return run(s, ss, args)
 		},

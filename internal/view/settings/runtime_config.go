@@ -48,7 +48,7 @@ func (p *Page) openRuntime() {
 // is the user's own name of an override, shown as it is.
 func runtimeSource(src string) string {
 	key := i18n.KeyOf(src+"|layer", []string{
-		"订阅|layer", "订阅覆写|layer", "全局覆写|layer", "自定义规则|layer", "澜流设置|layer",
+		"订阅|layer", "订阅覆写|layer", "全局覆写|layer", "自定义规则|layer", "Lanflow 设置|layer",
 		"手动节点|layer", "链式代理|layer", "抓包|layer", "aTrust 兼容|layer", "Tailscale 兼容|layer", "内置 Tailscale|layer",
 	})
 	if !i18n.Has(key) {

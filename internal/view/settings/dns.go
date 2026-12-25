@@ -206,7 +206,7 @@ func (p *Page) sourceRow(c *ui.Context, label string, takeOver *bool, disabled b
 		sel = 1
 	}
 	segment := func() ui.Element {
-		return env.Segment(c, []string{i18n.T("跟随订阅"), i18n.T("由澜流接管")}, sel, func(i int) { *takeOver = i == 1 }).Label(label).Disabled(disabled)
+		return env.Segment(c, []string{i18n.T("跟随订阅"), i18n.T("由 Lanflow 接管")}, sel, func(i int) { *takeOver = i == 1 }).Label(label).Disabled(disabled)
 	}
 	if w, _ := c.Size(); env.FormOf(c) == env.FormTablet && w <= sourceStacks {
 		stackedRow(c, nil, label, "", func() { segment().FillWidth() })
@@ -230,7 +230,7 @@ func (p *Page) dnsPhone(c *ui.Context, t *ui.Theme) {
 		shown := dnsFormFrom(eff.Settings)
 		view = &shown
 	}
-	srcOpts := []string{i18n.T("跟随订阅"), i18n.T("由澜流接管")}
+	srcOpts := []string{i18n.T("跟随订阅"), i18n.T("由 Lanflow 接管")}
 	modeOpts := []string{"Fake-IP", i18n.T("真实 IP")}
 	ui.Column(c.Key(p.dnsSession)).Gap(env.Sizes(c).CardGap).Children(func() {
 		foot := i18n.T("以下设置整体替换订阅中的 DNS 设置")

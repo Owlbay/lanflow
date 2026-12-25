@@ -282,7 +282,7 @@ func (p *Page) updateRows(c *ui.Context, _ *ui.Theme, s model.Settings) {
 	desc := ""
 	switch {
 	case u.installed:
-		desc = i18n.T("新版本已下载，重新打开澜流后生效")
+		desc = i18n.T("新版本已下载，重新打开 Lanflow 后生效")
 	case u.installing:
 		desc = downloadingText(u)
 	case u.found != nil:

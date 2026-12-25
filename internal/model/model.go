@@ -30,17 +30,17 @@ const (
 
 // Status is the top-level runtime state shown in the sidebar, overview and tray.
 type Status struct {
-	Core        CoreState
-	CoreError   string // human-readable summary when Core == CoreError / CoreMissing
+	Core      CoreState
+	CoreError string // human-readable summary when Core == CoreError / CoreMissing
 	// CoreErrorKind says what kind of failure CoreError is while Core ==
 	// CoreError: CoreErrorPort, or "" for any other. A missing binary is
 	// Core == CoreMissing.
 	CoreErrorKind string
-	CoreVersion string // e.g. "v1.19.33"
-	StartedAt   time.Time
+	CoreVersion   string // e.g. "v1.19.33"
+	StartedAt     time.Time
 
-	SystemProxy  bool // the system proxy currently points at Lanflow and Lanflow set it
-	TUN          bool // TUN is enabled in the running config
+	SystemProxy bool // the system proxy currently points at Lanflow and Lanflow set it
+	TUN         bool // TUN is enabled in the running config
 	// TUNChanging is where API.SetTUN is taking TUN, from the call until it
 	// returns: "on" or "off", "" when none is under way. The other ways TUN
 	// comes or goes (a start of the core, saved settings) do not set it.
@@ -54,15 +54,15 @@ type Status struct {
 	AllowLAN        bool
 	LANAddress      string // e.g. "192.168.1.23", empty if unknown
 
-	Up, Down           int64 // current speed, bytes per second
-	ProxyUp, ProxyDown int64 // current proxied traffic speed, bytes per second
+	Up, Down             int64 // current speed, bytes per second
+	ProxyUp, ProxyDown   int64 // current proxied traffic speed, bytes per second
 	DirectUp, DirectDown int64 // current DIRECT traffic speed, bytes per second
-	TotalUp, TotalDown int64 // since core start, bytes
-	Memory             int64 // core memory, bytes
-	Connections        int   // active connections
-	GroupCount         int   // visible proxy groups (excluding hidden and GLOBAL)
-	RuleCount          int   // active runtime rules
-	OverrideCount      int   // configured overrides
+	TotalUp, TotalDown   int64 // since core start, bytes
+	Memory               int64 // core memory, bytes
+	Connections          int   // active connections
+	GroupCount           int   // visible proxy groups (excluding hidden and GLOBAL)
+	RuleCount            int   // active runtime rules
+	OverrideCount        int   // configured overrides
 
 	CurrentSubscription string // subscription ID in use, "" if none
 	HasSubscriptions    bool
@@ -483,7 +483,7 @@ type GeoDataInfo struct {
 
 // Effective-settings sources (EffectiveDNS.Source, EffectiveSniffer.Source).
 const (
-	EffectiveLanflow      = "lanflow"      // Lanflow's own settings (由澜流接管)
+	EffectiveLanflow      = "lanflow"      // Lanflow's own settings (由 Lanflow 接管)
 	EffectiveSubscription = "subscription" // the current subscription's section, after overrides
 	EffectiveDefault      = "default"      // no section in the subscription: Mihomo's defaults
 )
@@ -729,7 +729,7 @@ type DiffLine struct {
 // RuntimeLine is one line of the runtime config with its source layer.
 type RuntimeLine struct {
 	Text   string
-	Source string // "订阅", "订阅覆写", "全局覆写", "自定义规则", "澜流设置", "" = same as previous
+	Source string // "订阅", "订阅覆写", "全局覆写", "自定义规则", "Lanflow 设置", "" = same as previous
 }
 
 // CoreDownload is the progress of a core download or update

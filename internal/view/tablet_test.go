@@ -892,7 +892,7 @@ func TestTabletLeakHasNoTUNLink(t *testing.T) {
 			tt.Frame()
 		}
 		texts := tt.Texts()
-		if !slices.Contains(texts, i18n.T("仅遵守系统代理的应用由澜流解析域名")) {
+		if !slices.Contains(texts, i18n.T("仅遵守系统代理的应用由 Lanflow 解析域名")) {
 			t.Fatalf("no leak found: %q", texts)
 		}
 		return texts

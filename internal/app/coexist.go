@@ -133,7 +133,7 @@ func (s *Service) storeCoexist(info atrust.Info) bool {
 	case info.Running() && !prev.Running():
 		ranges := len(co.ExcludeCIDRs) + len(co.DirectCIDRs)
 		domains := len(co.CorpDomains) + len(co.DirectDomains)
-		detail := i18n.Tf("内网网段 %d 个、内网域名 %d 个将直接连接，不经过澜流的节点和 TUN。", ranges, domains)
+		detail := i18n.Tf("内网网段 %d 个、内网域名 %d 个将直接连接，不经过 Lanflow 的节点和 TUN。", ranges, domains)
 		if ranges == 0 && domains == 0 {
 			detail = i18n.T("aTrust 自身的流量将直接连接。aTrust 连上后，内网网段和域名会自动加入。")
 		}

@@ -426,7 +426,7 @@ func (s *Service) abandonStartLocked(cause error) error {
 // errStartCancelled, with nothing cleaned up, when CancelStart ended it.
 func (s *Service) startStepsLocked(ctx context.Context) error {
 	if s.rootCtx.Err() != nil {
-		return errors.New(i18n.T("澜流正在退出，内核不再启动。"))
+		return errors.New(i18n.T("Lanflow 正在退出，内核不再启动。"))
 	}
 	if err := s.waitGeoReadyCtx(ctx); err != nil {
 		return err
@@ -1550,7 +1550,7 @@ var (
 // meanwhile, or after helperRecoverWindow. opMu must be held.
 func (s *Service) awaitHelperLocked(msg string, g coreGone) {
 	s.notify(Notice{Kind: "core-crash", Title: i18n.T("权限组件没有应答"),
-		Detail: i18n.Tf("%s。%s澜流会在权限组件恢复应答后自动重新启动内核。", msg, proxyOffText(g)), System: true})
+		Detail: i18n.Tf("%s。%s Lanflow 会在权限组件恢复应答后自动重新启动内核。", msg, proxyOffText(g)), System: true})
 	deadline := time.Now().Add(helperRecoverWindow)
 	s.goBackground(func() {
 		for {

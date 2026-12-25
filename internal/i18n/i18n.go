@@ -1,4 +1,4 @@
-// Package i18n is the message catalog of 澜流 Lanflow (docs/design.md §5.8
+// Package i18n is the message catalog of Lanflow (docs/design.md §5.8
 // 「语言」). The source language is Simplified Chinese: a message's key is
 // its Chinese text, so call sites stay readable, and en.go maps each key
 // to English. T looks a key up in the language the whole process shows,

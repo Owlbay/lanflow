@@ -131,7 +131,7 @@ func (s *Shell) StartTray() error {
 
 func startTray(h host) (*tray, error) {
 	tr := &tray{h: h}
-	t, err := mygo.NewTray(mygo.TrayOptions{ID: "lanflow", ToolTip: i18n.T("澜流 Lanflow")})
+	t, err := mygo.NewTray(mygo.TrayOptions{ID: "lanflow", ToolTip: "Lanflow"})
 	if err != nil {
 		return nil, err
 	}
@@ -409,7 +409,7 @@ func (tr *tray) setToolTip(st model.Status, capOn, force bool) {
 	if runtime.GOOS == "windows" {
 		tip = winToolTip(st, capOn)
 	} else {
-		tip = i18n.T("澜流 Lanflow")
+		tip = "Lanflow"
 		if capOn {
 			tip += " · " + i18n.T("HTTPS 解密中")
 		}
@@ -429,7 +429,7 @@ func (tr *tray) setToolTip(st model.Status, capOn, force bool) {
 }
 
 func winToolTip(st model.Status, capOn bool) string {
-	tip := i18n.T("澜流 Lanflow") + " · " + statusLine(st)
+	tip := "Lanflow" + " · " + statusLine(st)
 	if capOn {
 		tip += " · " + i18n.T("HTTPS 解密中")
 	}
@@ -604,10 +604,10 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 		&mygo.MenuItem{Label: i18n.Tf("订阅：%s", curSub), Disabled: len(subs) == 0, Submenu: tr.subItems(subs)},
 		mygo.Separator(),
 		&mygo.MenuItem{Label: i18n.T("复制终端代理命令"), Submenu: tr.commandItems(st.MixedPort)},
-		&mygo.MenuItem{Label: i18n.T("打开澜流"), Accelerator: openAccel, Click: func(*mygo.MenuItem, *mygo.Window) { h.showWindow("") }},
+		&mygo.MenuItem{Label: i18n.T("打开 Lanflow"), Accelerator: openAccel, Click: func(*mygo.MenuItem, *mygo.Window) { h.showWindow("") }},
 		&mygo.MenuItem{ID: "feedback", Label: i18n.T("反馈问题…"), Click: func(*mygo.MenuItem, *mygo.Window) { h.showWindow(OpenFeedback) }},
 		mygo.Separator(),
-		&mygo.MenuItem{Label: i18n.T("退出澜流"), Accelerator: quitAccel, Click: func(*mygo.MenuItem, *mygo.Window) { h.quit() }},
+		&mygo.MenuItem{Label: i18n.T("退出 Lanflow"), Accelerator: quitAccel, Click: func(*mygo.MenuItem, *mygo.Window) { h.quit() }},
 	)
 	return mygo.NewMenu(items)
 }

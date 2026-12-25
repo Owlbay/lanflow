@@ -188,7 +188,7 @@ func TestTrayRetainsReplacedMenusForOpenPopup(t *testing.T) {
 	var quitItem *mygo.MenuItem
 	tr.mu.Lock()
 	for _, it := range tr.menu.Items() {
-		if it.Label == "退出澜流" {
+		if it.Label == "退出 Lanflow" {
 			quitItem = it
 			break
 		}
@@ -196,7 +196,7 @@ func TestTrayRetainsReplacedMenusForOpenPopup(t *testing.T) {
 	tr.pinnedMenu = tr.menu
 	tr.mu.Unlock()
 	if quitItem == nil {
-		t.Fatal("missing 退出澜流 item in tray menu")
+		t.Fatal("missing 退出 Lanflow item in tray menu")
 	}
 	quitWeak := weak.Make(quitItem)
 	quitItem = nil
