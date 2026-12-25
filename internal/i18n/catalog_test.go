@@ -91,6 +91,9 @@ var keyTables = map[string]string{
 	// The checks' names, which the 检测 page shows through T.
 	"internal/app/unlock.go": "unlockChecks",
 	"internal/app/reach.go":  "reachChecks",
+	// The words before the core's log in the text of an exit, which
+	// recordCoreExit looks for in every language through In.
+	"internal/app/errlog.go": "recentLogKeys",
 	// The chain notes, which app/chains.go shows through Tf.
 	"internal/profile/chain_notes.go": "chainFormats",
 	// Constants handed to T where they are used, and the refusals the
