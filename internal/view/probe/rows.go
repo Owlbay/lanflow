@@ -104,13 +104,13 @@ type row struct {
 	block   bool // the title of an exit address, over the rows about it
 	nested  bool // one of the rows under a block
 	apart   bool // a line sets the row off from the block above it
-	service bool // a service of 服务解锁: a tile, no details
+	service bool // a service of 服务解锁 or 更多服务: a tile
 	region  string
 	millis  int
 	fine    bool   // of a service: 可用 or 可达
 	why     string // of a service: the reason, or what else is said of it, under the tiles
 	// Of a service: what each of its requests got and what is to be known to
-	// read that, for the report; and the exit its website sees.
+	// read that, its details and the report's; and the exit its website sees.
 	evidence      []kv
 	evidenceNotes []string
 	web           webExit

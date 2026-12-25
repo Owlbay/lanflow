@@ -28,4 +28,7 @@ var phoneProbeSnapshots = []snapshot{
 	{name: "probe-one-stopped", page: env.Probe, prep: probeThenStop("WebRTC")},
 	{name: "probe-missing", page: env.Probe, prep: missingNode},
 	{name: "probe-exits", page: env.Probe, prep: clickOnly("出口")},
+	{name: "probe-evidence-exit", page: env.Probe, prep: showDetails(fake.ProbeWebExit, "", "", "Claude", "")},
+	{name: "probe-evidence-netflix", page: env.Probe, prep: showDetails(fake.ProbeOneAddress, "", "", "Netflix", "")},
+	{name: "probe-evidence-stale", page: env.Probe, prep: showDetails(fake.ProbeStale, "", "", "ChatGPT", "")},
 }

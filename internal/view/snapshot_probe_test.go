@@ -34,6 +34,10 @@ var probeSnapshots = []snapshot{
 	{name: "probe-stopped", page: env.Probe, prep: stopCore},
 	{name: "probe-missing", page: env.Probe, prep: missingNode},
 	{name: "empty-probe-stopped", page: env.Probe, prep: stopCore},
+	{name: "probe-evidence-exit", page: env.Probe, prep: showDetails(fake.ProbeWebExit, "", "Claude", "GitHub", "")},
+	{name: "probe-evidence-netflix", page: env.Probe, prep: showDetails(fake.ProbeOneAddress, "", "Netflix", "Docker Hub", "")},
+	{name: "probe-evidence-mixed", page: env.Probe, prep: showDetails(fake.ProbeMixed, "", "Claude", "npm", "")},
+	{name: "probe-evidence-stale", page: env.Probe, prep: showDetails(fake.ProbeStale, "", "ChatGPT", "")},
 }
 
 // allChecks has everything of 检测设置 on.
@@ -58,6 +62,17 @@ func showProbe(state fake.ProbeSample, lines ...string) func(*testing.T, *fake.F
 		api.ShowProbe("东京 03", state)
 		tt.Frame()
 		openLines(t, tt, lines...)
+	}
+}
+
+// showDetails is showProbe with the pointer out of the way: the tooltip of a
+// service lies over the details above it.
+func showDetails(state fake.ProbeSample, lines ...string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
+	show := showProbe(state, lines...)
+	return func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
+		show(t, api, s, tt)
+		tt.Move(1, 1)
+		tt.Frame()
 	}
 }
 

@@ -596,7 +596,7 @@ func TestServiceReasonsShown(t *testing.T) {
 		)
 		// A tile's name for screen readers has the verdict and the reason.
 		for _, name := range []string{"Netflix · 部分可用 · 日本 · 只能看到自制剧", "Claude · 限流 · 访问过于频繁，被服务暂时限制", "npm · 不可用 · 因法律原因不可用"} {
-			if _, ok := tt.AccessByRole(ui.RoleGroup, name); !ok {
+			if _, ok := tt.AccessByRole(ui.RoleDisclosure, name); !ok {
 				t.Errorf("phone %v: no tile named %q", phone, name)
 			}
 		}

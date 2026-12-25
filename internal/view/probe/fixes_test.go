@@ -443,12 +443,24 @@ func TestNamesWhole(t *testing.T) {
 				t.Errorf("%s: %q is %v wide, others %v", lang, name, r.W, column)
 			}
 		}
-		for _, g := range []group{p.read().unlockGroup(), p.read().reachGroup()} {
-			for _, r := range g.rows {
-				if a, ok := tt.AccessByRole(ui.RoleGroup, r.label()); !ok || !strings.HasPrefix(a.Description, r.name) {
-					t.Errorf("%s: %s has no tooltip: %v %+v", lang, r.id, ok, a)
+		tiles := func() {
+			t.Helper()
+			for _, g := range []group{p.read().unlockGroup(), p.read().reachGroup()} {
+				for _, r := range g.rows {
+					a, ok := tile(tt, r)
+					if !ok || !strings.HasPrefix(a.Description, r.name) {
+						t.Errorf("%s: %s has no tooltip: %v %+v", lang, r.id, ok, a)
+					}
+					// All of the name is in the tile, whatever is beside it.
+					if at, ok := tt.Find(r.name); !ok || at.X < a.Bounds.X || at.X+at.W > a.Bounds.X+a.Bounds.W || at.Y+at.H > a.Bounds.Y+a.Bounds.H {
+						t.Errorf("%s: %q at %+v is not in its tile %+v", lang, r.name, at, a.Bounds)
+					}
 				}
 			}
 		}
+		tiles()
+		openTiles(p, "YouTube Premium", "Google AI Studio")
+		settle(tt)
+		tiles()
 	}
 }

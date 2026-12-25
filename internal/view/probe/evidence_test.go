@@ -6,9 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 )
 
 const (
@@ -204,5 +207,131 @@ func TestWebExitEnglish(t *testing.T) {
 	w := webExit{ip: webIP, country: "US", match: webDiffers, usual: usualIP, place: "JP"}
 	if got := webReasons([]row{{name: "Claude", web: w}})[0].why; got != "the website is reached from 198.51.100.7 (US), the usual exit is 203.0.113.10 (JP)" {
 		t.Errorf("%q", got)
+	}
+}
+
+// A service with something to see of its check opens it under its row of tiles:
+// one at a time in each group, by the mouse, a finger or the keyboard, without
+// asking anything. A run takes it away and brings it back.
+func TestServiceDetails(t *testing.T) {
+	for _, phone := range []bool{false, true} {
+		w, form := 1180, env.FormDesktop
+		if phone {
+			w, form = 390, env.FormPhone
+		}
+		api, p, _, tt := open(t, w, 5000)
+		checks := online
+		checks.MoreServices = true
+		setChecks(t, api.Fake, checks)
+		p.e.SetForm(form)
+		tt.Frame()
+		// opened are the services that say they are open, checked against what
+		// the page shows of them.
+		opened := func() string {
+			t.Helper()
+			var names []string
+			for _, g := range []group{p.read().unlockGroup(), p.read().reachGroup()} {
+				for _, r := range g.rows {
+					a, ok := tile(tt, r)
+					if !ok {
+						t.Fatalf("phone %v: no tile %q", phone, r.label())
+					}
+					if can := len(r.evidence) > 0; a.Focusable != can {
+						t.Errorf("phone %v: %s, with details %v, takes the focus: %v", phone, r.id, can, a.Focusable)
+					}
+					if len(r.evidence) > 0 && (a.Bounds.H < env.TouchSize || a.Bounds.W < env.TouchSize) {
+						t.Errorf("phone %v: %s is %+v", phone, r.id, a.Bounds)
+					}
+					if a.Expanded {
+						names = append(names, r.name)
+					}
+					if n := count(tt, r.name); a.Expanded != (n == 2) { // its tile's and its details'
+						t.Errorf("phone %v: %s, open %v, is named %d times", phone, r.id, a.Expanded, n)
+					}
+					if a.Expanded {
+						for _, d := range r.evidence {
+							want(t, tt, d.k, d.v)
+						}
+						want(t, tt, r.evidenceNotes...)
+					}
+				}
+			}
+			return strings.Join(names, " ")
+		}
+		check := func(what, names string) {
+			t.Helper()
+			settle(tt)
+			if got := opened(); got != names {
+				t.Errorf("phone %v: %s: %q open, want %q", phone, what, got, names)
+			}
+		}
+		press := func(id string) {
+			t.Helper()
+			click(t, tt, find(t, p, id).label())
+		}
+
+		check("before a check", "")
+		if err := tt.Click("Claude · 未检测 · 所在地区能否使用"); err == nil {
+			check("Claude pressed before a check", "")
+		}
+		api.ShowProbe(node, fake.ProbeInProgress) // the first four are there
+		check("in a run", "")
+		press("unlock:Netflix")
+		check("in a run, Netflix pressed", "Netflix")
+		_ = tt.Click(find(t, p, "unlock:TikTok").label())
+		check("one still out pressed", "Netflix")
+
+		api.ShowProbe(node, fake.ProbeWebExit)
+		check("the results", "Netflix")
+		press("unlock:Claude") // in the row of Netflix, on a computer
+		check("another", "Claude")
+		want(t, tt, "网页出口", "接口没有回显地址，它的出口可能与网页不同。", "没有登录时，接口正常返回 401。")
+		claude, _ := tile(tt, find(t, p, "unlock:Claude"))
+		spotify, _ := tile(tt, find(t, p, "unlock:Spotify"))
+		note, _ := tt.Find("没有登录时，接口正常返回 401。")
+		if note.Y < claude.Bounds.Y+claude.Bounds.H || note.Y+note.H > spotify.Bounds.Y {
+			t.Errorf("phone %v: the details at %+v are not between the rows %+v and %+v", phone, note, claude.Bounds, spotify.Bounds)
+		}
+		press("unlock:Spotify") // in another row
+		check("another row", "Spotify")
+		press("reach:npm")
+		check("the other group", "Spotify npm")
+		press("unlock:Spotify")
+		check("pressed again", "npm")
+
+		// The keyboard: the focus is where the last press was.
+		tt.Key(0, ui.KeyEnter)
+		check("Enter", "Spotify npm")
+		tt.Key(0, ui.KeySpace)
+		check("Space", "npm")
+		tt.Key(ui.Shift, ui.KeyTab)
+		tt.Key(0, ui.KeySpace)
+		check("Space on the one before", "TikTok npm")
+
+		// Out of date it still opens.
+		api.ShowProbe(node, fake.ProbeStale)
+		check("out of date", "TikTok npm")
+		press("unlock:ChatGPT")
+		check("out of date, another", "ChatGPT npm")
+
+		// Another exit has the same open; leaving the page leaves them.
+		p.target = other
+		tt.Frame()
+		check("another exit", "")
+		p.target = ""
+		p.Hidden()
+		check("back", "ChatGPT npm")
+
+		if len(api.made) != 0 {
+			t.Fatalf("phone %v: asked: %q", phone, api.made)
+		}
+		if phone {
+			continue
+		}
+		// While the service has nothing to show of it, neither has the page.
+		api.ShowProbe(node, fake.ProbeNotRun)
+		check("no results", "")
+		api.ShowProbe(node, fake.ProbeOneAddress)
+		check("results again", "ChatGPT npm")
 	}
 }

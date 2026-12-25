@@ -208,6 +208,16 @@ func find(t *testing.T, p *Page, id string) row {
 	return row{}
 }
 
+// tile returns the service r as the page shows it: what it opens by when there
+// is something to see of its check, else a group. More than one is none.
+func tile(tt *ui.Tester, r row) (ui.AccessInfo, bool) {
+	role := ui.RoleGroup
+	if len(r.evidence) > 0 {
+		role = ui.RoleDisclosure
+	}
+	return tt.AccessByRole(role, r.label())
+}
+
 func detail(r row, k string) string {
 	for _, d := range r.detail {
 		if d.k == k {
@@ -648,10 +658,39 @@ func TestProbePageFits(t *testing.T) {
 				if now, _ := tt.Find(i18n.T("检测")); now != head {
 					t.Errorf("%s: the header scrolled: %+v, was %+v", where, now, head)
 				}
-				foot, ok := tt.Find(p.read().footnote())
-				if !ok || foot.H == 0 || bottom(foot) > 680 {
-					t.Errorf("%s: the page does not scroll to its foot: %v %+v", where, ok, foot)
+				atFoot := func() {
+					t.Helper()
+					foot, ok := tt.Find(p.read().footnote())
+					if !ok || foot.H == 0 || bottom(foot) > 680 {
+						t.Errorf("%s: the page does not scroll to its foot: %v %+v", where, ok, foot)
+					}
 				}
+				atFoot()
+
+				// The same with a service open in each group: all of them in turn
+				// where each has a verdict of its own.
+				tt.SetSize(1000, 6000)
+				unlocks, reaches := p.read().unlockGroup().rows, p.read().reachGroup().rows
+				if state != fake.ProbeMixed {
+					unlocks = unlocks[:1]
+				}
+				for i, r := range unlocks {
+					reach := ""
+					if len(reaches) > 0 {
+						reach = reaches[i%len(reaches)].name
+					}
+					openTiles(p, r.name, reach)
+					settle(tt)
+					where := where + ", open " + r.name + " " + reach
+					fits()
+					if state != fake.ProbeNotRun {
+						checkWhole(t, where, tt, 212+24, 1000-24, false)
+					}
+				}
+				tt.SetSize(1000, 680)
+				tt.Scroll(400, 400, 0, 9000)
+				settle(tt)
+				atFoot()
 			}
 		}
 	}
@@ -900,7 +939,12 @@ func TestNarrow(t *testing.T) {
 				}
 				for _, id := range []string{groupUnlock, groupReach} {
 					for i, r := range by[id].rows {
-						at, first := group(r.label()), group(by[id].rows[i-i%3].label())
+						a, ok1 := tile(tt, r)
+						b, ok2 := tile(tt, by[id].rows[i-i%3])
+						if !ok1 || !ok2 {
+							t.Fatalf("%s: no tile %q", where, r.label())
+						}
+						at, first := a.Bounds, b.Bounds
 						if at.Y != first.Y || i%3 > 0 && at.X <= first.X || at.H < 52 {
 							t.Errorf("%s: %s at %+v, its row at %+v", where, r.name, at, first)
 						}
@@ -912,8 +956,20 @@ func TestNarrow(t *testing.T) {
 						*p.opened(r.id) = true
 					}
 				}
+				openTiles(p, i18n.T("Google 搜索"), "Docker Hub")
 				settle(tt)
 				checkWhole(t, where+", open", tt, 88+24, w-24, true)
+			}
+		}
+	}
+}
+
+// openTiles opens the services named, one a group.
+func openTiles(p *Page, unlock, reach string) {
+	for _, g := range p.read().groups() {
+		for _, r := range g.rows {
+			if r.service {
+				*p.opened(r.id) = r.name == unlock || r.name == reach
 			}
 		}
 	}
@@ -928,8 +984,24 @@ type section struct {
 // one, or, for touch, where a finger cannot hit what is to be pressed.
 func checkWhole(t *testing.T, where string, tt *ui.Tester, left, right float32, touch bool) {
 	t.Helper()
+	all := tt.AccessAll()
+	// The texts inside what is pressed are part of its name, not in all: those
+	// that are on the page once can be found.
+	inside := map[string]bool{}
+	for _, s := range tt.Texts() {
+		_, twice := inside[s]
+		inside[s] = !twice
+	}
+	for _, a := range all { // it lists the names, too
+		inside[a.Name] = false
+	}
+	for s, once := range inside {
+		if r, ok := tt.Find(s); once && ok {
+			all = append(all, ui.AccessInfo{Role: ui.RoleText, Name: s, Bounds: r})
+		}
+	}
 	var texts []ui.AccessInfo
-	for _, a := range tt.AccessAll() {
+	for _, a := range all {
 		b := a.Bounds
 		if b.W == 0 || b.H == 0 {
 			continue
@@ -1053,6 +1125,14 @@ func TestLargeText(t *testing.T) {
 				settle(tt)
 				where := fmt.Sprintf("%s, form %d, %d wide, %v", lang, c.form, c.w, scale)
 				checkWhole(t, where, tt, c.left, c.right, c.form != env.FormDesktop)
+				for _, open := range [][2]string{{"ChatGPT", "npm"}, {"Netflix", i18n.T("Google 接口")}} {
+					openTiles(p, open[0], open[1])
+					settle(tt)
+					if _, ok := tt.Find(i18n.Tf("授权片 %d", 1)); ok != (open[0] == "Netflix") {
+						t.Errorf("%s: Netflix open %v", where, ok)
+					}
+					checkWhole(t, where+", open "+open[0], tt, c.left, c.right, c.form != env.FormDesktop)
+				}
 				oneLine(t, where, tt, p.read().verdict().title)
 				verdictWhole(t, where, p, tt, c.form, scale)
 			}
