@@ -581,6 +581,11 @@ func TestCancelChangesNothing(t *testing.T) {
 					if running {
 						must(t, h.s.StartCore())
 						must(t, h.s.SetSystemProxy(true))
+						// That settles the bubble about the proxy, which
+						// is written down in the background.
+						if !waitFor(func() bool { h.s.Status(); _, err := os.Stat(h.s.hintPath()); return err == nil }) {
+							t.Fatal("no " + hintFile)
+						}
 					}
 					c.prepare(h)
 					before := clickStateOf(t, h)

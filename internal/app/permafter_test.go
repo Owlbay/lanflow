@@ -537,15 +537,15 @@ func TestProblemsOfWhatIsGone(t *testing.T) {
 	fail := func(context.Context) error { return errors.New("boom") }
 	opAfter(h, perm.RegisterCore, fail)
 	opAfter(h, perm.RemoveHelper, fail)
-	opAfter(h, perm.RemoveCertificate, fail)
+	opAfter(h, perm.MergeKeychain, fail)
 	_ = h.s.RunPermissionOp(perm.RegisterCore)
-	_ = h.s.RunPermissionOp(perm.RemoveCertificate)
+	_ = h.s.RunPermissionOp(perm.MergeKeychain)
 	f.Set(perm.Helper, perm.NotAsked)
 	h.s.recheckPermissions()
 	if st, ok := statusOf(h, perm.Helper); ok {
 		t.Fatalf("still listed: %+v", st)
 	}
-	if st, _ := statusOf(h, perm.Certificate); st.Problem != "boom" {
+	if st, _ := statusOf(h, perm.Keychain); st.Problem != "boom" {
 		t.Fatalf("another permission: %+v", st)
 	}
 	f.Set(perm.Helper, perm.Allowed)
