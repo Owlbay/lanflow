@@ -290,6 +290,10 @@ type ProxyProvider struct {
 	Checking                bool // health check in progress
 }
 
+// DisclaimerVersion is the version of the disclaimer (internal/view/disclaimer).
+// Raising it asks every user to agree again.
+const DisclaimerVersion = 1
+
 // UIState is small presentation state the UI asks the service to remember
 // across restarts (persisted with the settings; never affects the core).
 type UIState struct {
@@ -316,6 +320,9 @@ type UIState struct {
 	// ProxyGroupSel is the group whose nodes the 代理 page shows, by name;
 	// "" or an unknown name = the first one.
 	ProxyGroupSel string
+	// DisclaimerAccepted is the DisclaimerVersion the user agreed to on this
+	// device; 0 = none yet.
+	DisclaimerAccepted int
 }
 
 // RuleMatch is the result of testing an address against the rules.

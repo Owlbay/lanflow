@@ -15,6 +15,9 @@ import (
 
 // shellSnapshots are those of the shell's own: its dialogs, the toasts, the global search and the navigation's states.
 var shellSnapshots = []snapshot{
+	{name: "disclaimer", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
+		s.gate.due = true
+	}},
 	{name: "dialog-quit", page: env.Overview, desktop: true, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
 		s.AskQuit(func() {})
 	}},
