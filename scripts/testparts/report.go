@@ -131,9 +131,9 @@ func splitFlags(flags []string) (build, test []string) {
 	return build, test
 }
 
-// buildTests builds the test binaries of pkgs in dir, by package.
-func buildTests(dir string, flags []string, pkgs []pkgTests) (map[string]string, error) {
-	bins := map[string]string{}
+// buildTests builds the test binaries of pkgs in dir and adds them to bins, by
+// package.
+func buildTests(dir string, flags []string, pkgs []pkgTests, bins map[string]string) error {
 	// Binaries have the last element of the package's path for a name, and go
 	// test refuses two of one name: a second one is built in a further go.
 	var batches [][]string
@@ -153,17 +153,17 @@ func buildTests(dir string, flags []string, pkgs []pkgTests) (map[string]string,
 	}
 	for n, paths := range batches {
 		out := filepath.Join(dir, fmt.Sprint(n))
-		if err := os.Mkdir(out, 0o755); err != nil {
-			return nil, err
+		if err := os.MkdirAll(out, 0o755); err != nil {
+			return err
 		}
 		args := slices.Concat([]string{"test", "-c", "-ldflags=-s -w", "-o", out + string(filepath.Separator)}, flags, paths)
 		cmd := exec.Command("go", args...)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
-			return nil, fmt.Errorf("building the tests: %w", err)
+			return fmt.Errorf("building the tests: %w", err)
 		}
 	}
-	return bins, nil
+	return nil
 }
 
 // runTests runs the tests of j in bin, its test binary, and reports them.

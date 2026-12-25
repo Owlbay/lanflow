@@ -29,6 +29,7 @@ type pkgTests struct {
 	dir   string // where its tests run
 	tests []string
 	cost  map[string]float64 // of each test, where they are dealt out by test
+	plain bool               // without the race detector, whatever the flags say
 }
 
 // part is what one part runs.
@@ -102,6 +103,24 @@ func listTests(flags []string) ([]pkgTests, error) {
 	return pkgs, nil
 }
 
+// makePlain marks root and the packages below it to run without the race
+// detector.
+func makePlain(pkgs []pkgTests, root string) error {
+	if root == "" {
+		return nil
+	}
+	found := false
+	for i, pkg := range pkgs {
+		if pkg.path == root || strings.HasPrefix(pkg.path, root+"/") {
+			pkgs[i].plain, found = true, true
+		}
+	}
+	if !found { // it was moved: they would run with the detector, unnoticed but for the time
+		return fmt.Errorf("-plain %s: no tests there", root)
+	}
+	return nil
+}
+
 // testsIn are the tests, examples and fuzz tests that go test runs of a file.
 // One that this gets wrong fails its part, as what ran is not what was to.
 func testsIn(name string, src []byte) ([]string, error) {
@@ -155,7 +174,8 @@ type costs map[string]float64
 const (
 	usualPackage = 5
 	usualTest    = 1
-	jobCost      = 60 // about what one process of a package dealt out by test gets
+	plainCost    = 0.1 // of the cost, without the race detector
+	jobCost      = 60  // about what one process of a package dealt out by test gets
 )
 
 func parseCosts(s string) (costs, error) {
@@ -206,14 +226,24 @@ func (c costs) ofTests(pkg pkgTests) map[string]float64 {
 	for _, t := range others {
 		out[t] = each
 	}
+	if pkg.plain {
+		for t := range out {
+			out[t] *= plainCost
+		}
+	}
 	return out
 }
 
-func (c costs) of(key string, usual float64) float64 {
-	if sec, ok := c[key]; ok {
-		return sec
+// ofWhole is the cost of all of pkg.
+func (c costs) ofWhole(pkg pkgTests) float64 {
+	sec, ok := c[pkg.path]
+	if !ok {
+		sec = usualPackage
 	}
-	return usual
+	if pkg.plain {
+		sec *= plainCost
+	}
+	return sec
 }
 
 // split deals pkgs out to n parts: the packages of which c has tests test by
@@ -225,7 +255,7 @@ func split(pkgs []pkgTests, c costs, n int, less float64) []part {
 	var items []item
 	for i, pkg := range pkgs {
 		if !byTest[pkg.path] {
-			items = append(items, item{pkg: i, cost: c.of(pkg.path, usualPackage)})
+			items = append(items, item{pkg: i, cost: c.ofWhole(pkg)})
 			continue
 		}
 		cost := c.ofTests(pkg)
@@ -268,7 +298,7 @@ func (pkg pkgTests) only(names []string) pkgTests {
 func (p part) jobs(c costs) []job {
 	var out []job
 	for _, pkg := range p.whole {
-		out = append(out, job{pkgTests: pkg, cost: c.of(pkg.path, usualPackage)})
+		out = append(out, job{pkgTests: pkg, cost: c.ofWhole(pkg)})
 	}
 	for _, pkg := range p.some {
 		var items []item

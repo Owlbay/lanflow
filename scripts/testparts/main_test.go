@@ -205,6 +205,30 @@ func TestLess(t *testing.T) {
 	}
 }
 
+// TestPlain: a package and those below it are marked, not one whose name only
+// begins the same, and cost less.
+func TestPlain(t *testing.T) {
+	pkgs := []pkgTests{{path: "m/view", tests: []string{"TestA"}}, {path: "m/view/env", tests: []string{"TestA"}}, {path: "m/viewer", tests: []string{"TestA"}}}
+	if err := makePlain(pkgs, "m/view"); err != nil {
+		t.Fatal(err)
+	}
+	c := costs{"m/view TestA": 50, "m/view/env": 50, "m/viewer": 50}
+	if !pkgs[0].plain || !pkgs[1].plain || pkgs[2].plain {
+		t.Errorf("marked %v", pkgs)
+	}
+	if a, b, w := c.ofTests(pkgs[0])["TestA"], c.ofWhole(pkgs[1]), c.ofWhole(pkgs[2]); a != 5 || b != 5 || w != 50 {
+		t.Errorf("cost %v, %v and %v", a, b, w)
+	}
+	for _, j := range split(pkgs, c, 1, 0)[0].jobs(c) {
+		if j.plain != (j.path != "m/viewer") {
+			t.Errorf("%s runs with plain %v", j.path, j.plain)
+		}
+	}
+	if err := makePlain(pkgs, "m/gone"); err == nil {
+		t.Error("takes a package that is not there")
+	}
+}
+
 func TestSplitFlags(t *testing.T) {
 	build, test := splitFlags([]string{"-race", "-shuffle=on", "-tags", "x", "-timeout", "20m", "-v"})
 	if want := []string{"-race", "-tags", "x"}; !slices.Equal(build, want) {

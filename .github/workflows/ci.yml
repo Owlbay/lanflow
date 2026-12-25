@@ -186,22 +186,20 @@ jobs:
         run: scripts/build-android.sh
 
   # The tests, in parts that run at the same time (scripts/testparts deals them
-  # out): drawing the interface is some 20 times slower under the race
-  # detector, and all of it on one macOS runner takes longer than the time
-  # limit. The first part on macOS gets fewer tests (-less), as it restores a
-  # larger cache and builds the iOS tunnel core too. The job Test below says
-  # whether every test ran once and passed.
+  # out): drawing the interface is some 10 to 20 times slower under the race
+  # detector. On macOS the interface tests run without it (-plain): an account
+  # has few macOS runners at a time, and more parts there made runs wait for one
+  # another. Linux has all tests under it. The first part on macOS gets fewer
+  # tests (-less), as it restores a larger cache and builds the iOS tunnel core
+  # too. The job Test below says whether every test ran once and passed.
   test-part:
     name: Test part ${{ matrix.part }}/${{ matrix.parts }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, part: 1, parts: 5, cgo: "1", test_flags: "-less 100 -race -shuffle=on" }
-          - { os: macos-15, part: 2, parts: 5, cgo: "1", test_flags: "-less 100 -race -shuffle=on" }
-          - { os: macos-15, part: 3, parts: 5, cgo: "1", test_flags: "-less 100 -race -shuffle=on" }
-          - { os: macos-15, part: 4, parts: 5, cgo: "1", test_flags: "-less 100 -race -shuffle=on" }
-          - { os: macos-15, part: 5, parts: 5, cgo: "1", test_flags: "-less 100 -race -shuffle=on" }
+          - { os: macos-15, part: 1, parts: 2, cgo: "1", test_flags: "-less 100 -plain lanflow/internal/view -race -shuffle=on" }
+          - { os: macos-15, part: 2, parts: 2, cgo: "1", test_flags: "-less 100 -plain lanflow/internal/view -race -shuffle=on" }
           - { os: windows-2022, part: 1, parts: 2, cgo: "0", test_flags: "-shuffle=on" }
           - { os: windows-2022, part: 2, parts: 2, cgo: "0", test_flags: "-shuffle=on" }
           - { os: ubuntu-24.04, part: 1, parts: 6, cgo: "1", test_flags: "-race -shuffle=on" }
@@ -280,9 +278,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: scripts/fetch-core.sh
 
-      # One pass of the tests per platform: with the race detector on macOS
-      # (it needs cgo, and that runner has a C toolchain), without on
-      # Windows. -shuffle=on runs the tests of each package in a random
+      # One pass of the tests per platform: with the race detector on Linux and,
+      # but for the interface, on macOS (it needs cgo, and those runners have a
+      # C toolchain), without on Windows. -shuffle=on runs the tests of each package in a random
       # order, so one that depends on what an earlier test left behind shows
       # up; a failure prints the seed (-shuffle=<seed> repeats the order).
       # The whole output is in ci-diagnostics/go-test.log, beside the record of

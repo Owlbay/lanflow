@@ -1,7 +1,7 @@
 // Command testparts runs the tests of the module in parts, for CI to run them
 // at the same time on several machines, and checks that each test ran once:
 //
-//	go run ./scripts/testparts -part 1/4 [-out DIR] [-less SECONDS] [flags of go test]
+//	go run ./scripts/testparts -part 1/4 [-out DIR] [-less SECONDS] [-plain PACKAGE] [flags of go test]
 //	go run ./scripts/testparts -check DIR
 //
 // The tests are read from the source files, so a new one is in a part without
@@ -39,10 +39,11 @@ var costsFile string
 func main() {
 	part := flag.String("part", "", "the part to run, as `1/4`")
 	less := flag.Float64("less", 0, "give part 1 this many `seconds` of tests less, for what else its machine does; the same for all parts")
+	plain := flag.String("plain", "", "run the tests of `package` and of those below it without the race detector")
 	out := flag.String("out", "", "the `directory` for the output and the record of the part")
 	check := flag.String("check", "", "check the records of all parts in `directory`")
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "usage: testparts -part 1/4 [-out dir] [-less seconds] [flags of go test]\n       testparts -check dir")
+		fmt.Fprintln(flag.CommandLine.Output(), "usage: testparts -part 1/4 [-out dir] [-less seconds] [-plain package] [flags of go test]\n       testparts -check dir")
 		flag.PrintDefaults()
 	}
 	// What is not a flag of ours is go test's.
@@ -63,7 +64,7 @@ func main() {
 	case *check != "" && *part == "":
 		err = checkRecords(os.Stdout, *check)
 	case *part != "" && *check == "":
-		err = runPart(*part, *out, *less, tests)
+		err = runPart(*part, *out, *plain, *less, tests)
 	default:
 		flag.Usage()
 		os.Exit(2)
@@ -82,7 +83,7 @@ type record struct {
 	Error    string   // why the part failed, or ""
 }
 
-func runPart(part, out string, less float64, flags []string) error {
+func runPart(part, out, plain string, less float64, flags []string) error {
 	var n, of int
 	if _, err := fmt.Sscanf(part, "%d/%d", &n, &of); err != nil || n < 1 || n > of || part != fmt.Sprintf("%d/%d", n, of) {
 		return fmt.Errorf("-part %q is not as 1/4", part)
@@ -93,6 +94,9 @@ func runPart(part, out string, less float64, flags []string) error {
 	}
 	costs, err := parseCosts(costsFile)
 	if err != nil {
+		return err
+	}
+	if err := makePlain(pkgs, plain); err != nil {
 		return err
 	}
 	mine := split(pkgs, costs, of, less)[n-1]
@@ -144,9 +148,21 @@ func (p part) run(r *report, c costs, flags []string) error {
 	}
 	defer os.RemoveAll(dir)
 	started := time.Now()
-	bins, err := buildTests(dir, build, slices.Concat(p.whole, p.some))
-	if err != nil {
-		return err
+	bins := map[string]string{}
+	for _, plain := range []bool{false, true} {
+		var pkgs []pkgTests
+		for _, pkg := range slices.Concat(p.whole, p.some) {
+			if pkg.plain == plain {
+				pkgs = append(pkgs, pkg)
+			}
+		}
+		flags, sub := build, filepath.Join(dir, "asked")
+		if plain {
+			flags, sub = append(slices.Clone(build), "-race=false"), filepath.Join(dir, "plain")
+		}
+		if err := buildTests(sub, flags, pkgs, bins); err != nil {
+			return err
+		}
 	}
 	fmt.Printf("built in %s\n", time.Since(started).Round(time.Second))
 
