@@ -96,14 +96,7 @@ func TestKeepsExitWhileRunning(t *testing.T) {
 func TestChoiceAfterRun(t *testing.T) {
 	api, p, _, tt := open(t, 1180, 1100)
 	click(t, tt, "开始检测")
-	sel, ok := tt.Access("出口：" + node)
-	if !ok {
-		t.Fatalf("no list of exits: %+v", tt.AccessAll())
-	}
-	tt.ClickAt(sel.Bounds.X+sel.Bounds.W/2, sel.Bounds.Y+sel.Bounds.H/2)
-	settle(tt)
-	click(t, tt, "香港 02")
-	settle(tt)
+	pickExit(t, tt, node, "香港 02")
 	want(t, tt, "出口 IP · 香港 02")
 	click(t, tt, "重新检测")
 	switchMain(t, api.Fake, other)

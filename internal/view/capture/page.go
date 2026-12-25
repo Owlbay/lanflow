@@ -114,6 +114,7 @@ type Page struct {
 	ports   string
 	apps    []model.CaptureApp
 	off     []string // built-in entries turned off
+	on      []string // those left on, as their list has them
 	ack     bool
 	lanOK   string // AllowPrivate, one per line
 

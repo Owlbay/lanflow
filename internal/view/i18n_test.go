@@ -314,7 +314,7 @@ func uiHasNoChinese(t *testing.T, lang string) {
 		c.frame(fmt.Sprintf("probe more %+v", m), tt)
 		openCheckSettings(t, s, tt)
 		c.frame(fmt.Sprintf("check settings %+v", m), tt)
-		click(t, tt, i18n.T("完成"))
+		click(t, tt, i18n.T("关闭"))
 		tt.Frame()
 		s.env.API = api
 	}

@@ -1145,13 +1145,11 @@ func TestTestResultJumpAndQuickAddUI(t *testing.T) {
 	if res == nil || res.RuleIndex < 0 {
 		t.Fatalf("unexpected test result: %+v", res)
 	}
-	ruleBtn := fmt.Sprintf("规则 #%d", res.RuleIndex+1)
-	if !tt.HasText(ruleBtn) || !tt.HasText("添加自定义规则") {
+	if !tt.HasText(fmt.Sprintf("规则 #%d", res.RuleIndex+1)) || !tt.HasText("定位到该规则") || !tt.HasText("添加自定义规则") {
 		t.Fatalf("missing jump button or quick add button: %q", tt.Texts())
 	}
 
-	// Click 规则 #N to jump.
-	if err := tt.Click(ruleBtn); err != nil {
+	if err := tt.Click("定位到该规则"); err != nil {
 		t.Fatal(err)
 	}
 	if p.testOpen {
@@ -1421,5 +1419,50 @@ func TestSavedRuleOutOfSight(t *testing.T) {
 				t.Errorf("%s, phone %v: toasts %q, page %q", tc.name, phone, r.toasts, tt.Texts())
 			}
 		}
+	}
+}
+
+// A screen reader is told each result of a test once: not again as the dialog
+// is drawn, closed or opened.
+func TestTestResultSaid(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	p := New(e)
+	tt := newTester(p, 1000, 800)
+	run := func(host string) []string {
+		t.Helper()
+		p.testHost = host
+		tt.Frame()
+		tt.Announcements()
+		if err := tt.Click("测试"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		tt.Frame()
+		return tt.Announcements()
+	}
+	if err := tt.Click("测试地址"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.TestRule("www.google.com")
+	if err != nil || res.RuleIndex < 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	want := fmt.Sprintf("www.google.com 命中 规则 #%d %s", res.RuleIndex+1, goesTo(res))
+	for range 2 { // the same result of another run is said too
+		if said := run("www.google.com"); !slices.Equal(said, []string{want}) {
+			t.Errorf("said %q, want %q", said, want)
+		}
+	}
+	p.testOpen = false
+	tt.Frame()
+	p.testOpen = true
+	tt.Frame()
+	tt.Frame()
+	if said := tt.Announcements(); len(said) != 0 {
+		t.Errorf("said again: %q", said)
+	}
+	if got := matchWords(model.RuleMatch{Host: "a.test", RuleIndex: -1}); got != "a.test 未命中任何规则" {
+		t.Errorf("a miss is %q", got)
 	}
 }

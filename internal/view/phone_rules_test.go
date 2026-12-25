@@ -176,7 +176,10 @@ func TestUndoDeleteRule(t *testing.T) {
 			if res.Custom {
 				t.Fatalf("still hit: %+v", res)
 			}
-			click(t, tt, i18n.Tf("规则 #%d", res.RuleIndex+1))
+			if !tt.HasText(i18n.Tf("规则 #%d", res.RuleIndex+1)) {
+				t.Fatalf("not the rule hit: %q", tt.Texts())
+			}
+			click(t, tt, i18n.T("定位到该规则"))
 			pass(tt, time.Second)
 			if tt.HasText(i18n.T("测试会实际访问一次该地址。")) {
 				t.Fatalf("no jump: %q", tt.Texts())

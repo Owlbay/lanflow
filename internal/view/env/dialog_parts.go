@@ -114,6 +114,7 @@ type headButton struct {
 	quiet       bool    // a tip for the pointer alone: the focus comes by itself, and Escape would close the tip first
 	click       func()
 	menu        func(c *ui.Context, m *ui.Menu)
+	off         bool // nothing is to be done with it
 }
 
 // draw shows b: smaller than what takes the tap.
@@ -127,7 +128,7 @@ func (b headButton) draw(c *ui.Context) ui.Element {
 		b.key = b.icon
 	}
 	el := ui.ButtonBase(c.Key("head:"+b.key)).Size(s.Control, s.Control).Shrink(0).Radius(RadiusFull).Label(b.label).
-		FocusRingOffset(-(s.Control-face)/2 + focusRingGap).Cursor(ui.CursorPointer).TextColor(k.Nav).KeepFocus()
+		FocusRingOffset(-(s.Control-face)/2 + focusRingGap).Cursor(ui.CursorPointer).TextColor(k.Nav).KeepFocus().Disabled(b.off)
 	pressable(c, el)
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		in := (r.H - face) / 2
@@ -164,6 +165,7 @@ type headOptions struct {
 	icon       func()
 	back       func() // an arrow before the title
 	pull       bool   // a sheet's, with a handle
+	busy       bool   // the form is being sent: the menu takes nothing
 	copy       func() string
 	menu       func(c *ui.Context, m *ui.Menu)
 	expanded   *bool
@@ -280,7 +282,7 @@ func dialogHead(c *ui.Context, f *dialogFrame, o headOptions) ui.Element {
 					copyButton(c, head, o.copy)
 				}
 				if o.menu != nil {
-					headButton{icon: "more", label: i18n.T("更多"), menu: o.menu}.draw(c)
+					headButton{icon: "more", label: i18n.T("更多"), menu: o.menu, off: o.busy}.draw(c)
 				}
 				if o.expanded != nil {
 					expandButton(c, o.expanded)

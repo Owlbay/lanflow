@@ -394,7 +394,7 @@ func (p *Page) activeDim() model.StatsDimension {
 // room for, which a finger cannot point at.
 func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, r row) {
 	e := p.e
-	env.Item(m, rowDetails(r)).Disabled(true)
+	env.MenuText(m, rowDetails(r))
 	if env.Item(m, i18n.T("复制名称")).Chosen() {
 		c.WriteClipboard(r.name)
 		e.Toast(i18n.T("已复制"), false)

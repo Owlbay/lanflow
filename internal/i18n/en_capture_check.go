@@ -73,7 +73,6 @@ func init() {
 			"「%s」不在要解密的域名中：允许内网地址的目标必须先被选中": "“%s” is not among the domains to decrypt: a target allowed onto intranet destinations must be selected first",
 			// recording pause and 重新发送 (internal/view/capture, internal/app/capture_replay.go)
 			"二进制请求体（%s），按原样发送，不能编辑。": "Binary request body (%s): sent as is, not editable.",
-			"发送中":  "Sending",
 			"发送中…": "Sending…",
 			"响应体超过 %s，只显示前面部分。": "The response body is over %s; only the start is shown.",
 			"响应页签":     "Response tabs",

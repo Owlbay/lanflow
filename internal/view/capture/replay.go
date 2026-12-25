@@ -46,6 +46,24 @@ type replayState struct {
 	resTab int // 0 body, 1 headers
 	// bodies are the previews of res's body (body.go), dropped with it.
 	bodies previewCache
+
+	orig replayEdit          // as the editor opened
+	seen *model.ReplayResult // the answer scrolled to, and said
+
+	// The address is to take the focus once the record is loaded, if it is
+	// still where the editor put it then.
+	focus, held bool
+}
+
+// replayEdit is what of the editor closing it would lose.
+type replayEdit struct {
+	method, url, headers, body string
+	binary, direct, follow     bool
+}
+
+// edit is the editor's content. Call with mu held.
+func (r *replayState) edit() replayEdit {
+	return replayEdit{r.method, r.url, r.headers, r.body, r.binary != nil, r.direct, r.follow}
 }
 
 // openReplay loads record id and opens the editor with it; send sends it
@@ -55,6 +73,8 @@ func (p *Page) openReplay(id int64, send bool) {
 	r.mu.Lock()
 	r.open, r.loading, r.res, r.err, r.busy = true, true, nil, "", false
 	r.session++
+	r.focus, r.held = true, true
+	r.orig = r.edit() // what is left of the last one is no change of this one
 	r.mu.Unlock()
 	api, redraw := p.e.API, p.e.Redraw
 	go func() {
@@ -113,6 +133,7 @@ func (r *replayState) fill(d model.CaptureFlowDetail) {
 	if len(body) > 0 {
 		r.tab = 1
 	}
+	r.orig = r.edit()
 }
 
 func dropHeader(h []model.KV, name string) []model.KV {
@@ -233,57 +254,60 @@ func (p *Page) replayModal(c *ui.Context) {
 	if r.big {
 		minL, maxL = 12, 40
 	}
-	method := func() { env.Select(c.Key("rp-method"), i18n.T("方法"), &r.method, replayMethods).Shrink(0) }
-	address := func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			env.AddressKeys(env.Input(c.Key("rp-url"), &r.url, "")).Label(i18n.T("网址"))
-		})
-	}
-	send := func() {
-		env.SubmitButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("发送"), Busy: r.busy, Disabled: r.busy || strings.TrimSpace(r.url) == "",
-			OnClick: func() { go p.sendReplay() }}).Shrink(0)
-	}
-	env.Dialog(c.Key(fmt.Sprint("replay-", r.session)), &r.open, env.DialogOptions{Title: i18n.T("重新发送请求"), Width: 780, Expanded: &r.big}, func() {
+	env.Dialog(c.Key(fmt.Sprint("replay-", r.session)), &r.open, env.DialogOptions{
+		Title: i18n.T("重新发送请求"), Width: env.DialogWideWidth, Expanded: &r.big,
+		OK: &env.Btn{Label: i18n.T("发送"), Busy: r.busy, Disabled: r.loading || strings.TrimSpace(r.url) == "",
+			OnClick: func() { go p.sendReplay() }},
+		Working: i18n.T("发送中…"), Enter: true, Err: r.err, Unsaved: r.edit() != r.orig,
+		// The menu is built with the dialog: mu is held.
+		Menu: func(c *ui.Context, m *ui.Menu) {
+			if env.Item(m, i18n.T("复制为 cURL")).Chosen() {
+				c.WriteClipboard(r.curl())
+				e.Toast(i18n.T("已复制（包含未打码的凭据）"), false)
+			}
+			if r.binary != nil && env.Item(m, i18n.T("清空")).Chosen() {
+				r.binary = nil
+				c.Invalidate()
+			}
+		},
+	}, func() {
+		computer := env.FormOf(c) != env.FormPhone // where no keyboard comes up
 		if r.loading {
-			env.Spinner(c, env.Sizes(c).IconInline, i18n.T("加载中"))
+			// It has the focus meanwhile, so that Enter opens no menu.
+			wait := ui.Row(c.Key("loading")).Shrink(0).Focusable().FocusRing(false)
+			if computer {
+				wait.AutoFocus()
+				r.held = wait.Focused()
+			}
+			wait.Children(func() { env.Spinner(c, env.Sizes(c).IconInline, i18n.T("加载中")) })
 			return
 		}
-		row := func(fn func()) { ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(fn) }
-		if p.phone() {
-			row(func() {
-				method()
-				ui.Spacer(c)
-				send()
-			})
-			row(address)
-		} else {
-			row(func() {
-				method()
-				address()
-				send()
-			})
-		}
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
-			env.Segment(c.Key("rp-tab"), []string{i18n.T("请求头"), i18n.T("请求体")}, r.tab, func(i int) { r.tab = i }).Label(i18n.T("请求页签"))
-			ui.Spacer(c)
-			checkbox(c, "rp-direct", &r.direct, i18n.T("直接连接（不经内核）"))
-			checkbox(c, "rp-follow", &r.follow, i18n.T("跟随重定向"))
+		env.RowGroup(c.Key("request"), func() {
+			env.RowChoice(c, env.RowChoiceOptions{Label: i18n.T("方法"), Value: r.method,
+				Options: replayMethods, OnPick: func(i int) { r.method = replayMethods[i] }})
+			address := env.AddressKeys(env.RowInput(c, &r.url, env.RowInputOptions{Label: i18n.T("网址")}))
+			if r.focus {
+				r.focus = false
+				if computer && r.held {
+					address.Focus()
+				}
+			}
 		})
-		// The editors and the answer scroll together when the window is
-		// too short for them, keeping the buttons in view.
-		ui.Scroll(c.Key("rp-scroll")).Grow(1).Shrink(1).MinHeight(0).Gap(10).Children(func() {
+		env.RowGroup(c.Key("options"), func() {
+			env.RowSwitch(c, i18n.T("直接连接（不经内核）"), "", &r.direct)
+			env.RowSwitch(c, i18n.T("跟随重定向"), "", &r.follow)
+		})
+		ui.Row(c).Shrink(0).Children(func() {
+			env.Segment(c.Key("rp-tab"), []string{i18n.T("请求头"), i18n.T("请求体")}, r.tab, func(i int) { r.tab = i }).Label(i18n.T("请求页签"))
+		})
+		ui.Column(c).Shrink(0).Gap(10).Children(func() {
 			switch r.tab {
 			case 0:
 				area(c, "rp-headers", i18n.T("请求头"), &r.headers, minL, maxL).Placeholder("Content-Type: application/json")
 				note(c, i18n.T("每行一个「名称: 值」；Host 会作为请求的主机名，Content-Length 等由发送时自动计算。"))
 			case 1:
 				if r.binary != nil {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						note(c, i18n.Tf("二进制请求体（%s），按原样发送，不能编辑。", env.FmtBytes(int64(len(r.binary))))).Grow(1).Basis(0).MinWidth(0)
-						if env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("清空")}).Clicked() {
-							r.binary = nil
-						}
-					})
+					note(c, i18n.Tf("二进制请求体（%s），按原样发送，不能编辑。", env.FmtBytes(int64(len(r.binary)))))
 				} else {
 					area(c, "rp-body", i18n.T("请求体"), &r.body, minL, maxL)
 				}
@@ -291,38 +315,27 @@ func (p *Page) replayModal(c *ui.Context) {
 			if r.note != "" {
 				env.Text(c, env.TextCaption, r.note).TextColor(k.WarnText)
 			}
-			if r.err != "" {
-				env.ErrorText(c, r.err).Selectable()
-			}
 			p.replayResult(c)
 		})
-	}, func() {
-		if env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("复制为 cURL")}).Clicked() {
-			c.WriteClipboard(r.curl())
-			e.Toast(i18n.T("已复制（包含未打码的凭据）"), false)
-		}
-		ui.Spacer(c)
-		if env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("关闭")}).Clicked() {
-			r.open = false
-		}
-	})
+	}, nil)
 }
 
 // replayResult shows the answer. Call with mu held.
 func (p *Page) replayResult(c *ui.Context) {
-	r, k, z := &p.rp, env.Tokens(c), env.Sizes(c)
-	switch {
-	case r.busy:
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			env.Spinner(c, z.IconInline, i18n.T("发送中"))
-			note(c, i18n.T("发送中…"))
-		})
-		return
-	case r.res == nil:
+	r, k := &p.rp, env.Tokens(c)
+	if r.busy || r.res == nil { // the button says it is being sent
 		return
 	}
 	res := r.res
-	env.Frame(c, ui.Column(c)).Gap(8).Padding(12).Children(func() {
+	answer := env.Frame(c, ui.Column(c.Key("answer"))).Shrink(0).Gap(8).Padding(12)
+	if r.seen != res { // it may be under the editors, out of sight
+		r.seen = res
+		answer.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
+		if res.Error == "" || res.Status != 0 { // else an alert says why
+			c.Announce(strconv.Itoa(res.Status) + " " + res.StatusText)
+		}
+	}
+	answer.Children(func() {
 		if res.Error != "" && res.Status == 0 {
 			env.ErrorText(c, i18n.Tf("请求失败（%d ms）：%s", res.DurationMs, res.Error)).Selectable()
 			return

@@ -148,24 +148,7 @@ func (p *Page) editor(c *ui.Context) {
 	})
 	group(i18n.T("跳过"), i18n.T("这些主机从不解密"), func() {
 		area(c, "bypass", i18n.T("自定义跳过"), &p.bypass, 2, 8)
-		ui.Row(c).Children(func() {
-			b := env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Chevron: true,
-				Label: i18n.Tf("内置跳过列表（%d 条，停用 %d 条）", len(model.CaptureBuiltinBypass), len(p.off))})
-			env.Menu(c, b, func(m *ui.Menu) {
-				for _, b := range model.CaptureBuiltinBypass {
-					at := slices.Index(p.off, b)
-					if !env.Item(m, b).Checked(at < 0).Chosen() {
-						continue
-					}
-					if at < 0 {
-						p.off = append(p.off, b)
-					} else {
-						p.off = slices.Delete(p.off, at, at+1)
-					}
-					c.Invalidate() // the button is drawn already
-				}
-			})
-		})
+		ui.Row(c).Children(func() { p.builtinList(c) })
 	})
 	e.Kit.Section(c, i18n.T("选项"), "", func() {
 		e.Kit.Row(c, i18n.T("自动关闭（分钟）"), i18n.T("0 表示不自动关闭"), func() {
@@ -175,6 +158,32 @@ func (p *Page) editor(c *ui.Context) {
 			field(c, "ports", i18n.T("端口"), &p.ports, 176).Placeholder(model.CaptureDefaultPorts)
 		})
 	})
+}
+
+// builtinList is the button and the list of the hosts skipped by itself: those
+// ticked are.
+func (p *Page) builtinList(c *ui.Context) {
+	b := env.Button(c.Key("builtin"), env.Btn{Kind: env.Secondary, OnCard: true, Chevron: true,
+		Label: i18n.Tf("内置跳过列表（%d 条，停用 %d 条）", len(model.CaptureBuiltinBypass), len(p.off))})
+	items := make([]env.PickItem, len(model.CaptureBuiltinBypass))
+	p.on = p.on[:0]
+	for i, host := range model.CaptureBuiltinBypass {
+		items[i].Label = host
+		if !slices.Contains(p.off, host) {
+			p.on = append(p.on, host)
+		}
+	}
+	if env.Pick(c, b, env.PickOptions{Title: i18n.T("内置跳过列表"), Items: items, Values: &p.on}).Changed() {
+		// The order stays, for what is turned off and on again to be no change.
+		off := slices.DeleteFunc(slices.Clone(p.off), func(h string) bool { return slices.Contains(p.on, h) })
+		for _, host := range model.CaptureBuiltinBypass {
+			if !slices.Contains(p.on, host) && !slices.Contains(off, host) {
+				off = append(off, host)
+			}
+		}
+		p.off = off
+		c.Invalidate() // the button is drawn already
+	}
 }
 
 // checker runs CheckCaptureTarget and lists its stages.

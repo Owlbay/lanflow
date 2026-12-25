@@ -1065,7 +1065,7 @@ func TestSettingsStay(t *testing.T) {
 	form(env.FormPhone, 390, 844)
 	shows("narrow again", true, false)
 	form(env.FormTablet, 744, 1133)
-	click(t, tt, "完成")
+	click(t, tt, "关闭")
 	settle(tt)
 	shows("closed", false, false)
 	form(env.FormPhone, 390, 844)
@@ -1089,7 +1089,7 @@ func TestSettingsStay(t *testing.T) {
 	shows("closed by Escape", false, false)
 	p.openSettings()
 	form(env.FormPhone, 390, 844)
-	click(t, tt, "完成")
+	click(t, tt, "关闭")
 	settle(tt)
 	shows("closed on a phone", false, false)
 }
@@ -1295,4 +1295,27 @@ func TestByLanguage(t *testing.T) {
 			t.Errorf("%s: width %v, want %v", c.lang, got, c.width)
 		}
 	}
+}
+
+// pickExit opens the header's list of exits, searches it for name and
+// chooses it.
+func pickExit(t *testing.T, tt *ui.Tester, from, name string) {
+	t.Helper()
+	sel, ok := tt.Access("出口：" + from)
+	if !ok {
+		t.Fatalf("no list of exits: %+v", tt.AccessAll())
+	}
+	tt.ClickAt(sel.Bounds.X+sel.Bounds.W/2, sel.Bounds.Y+sel.Bounds.H/2)
+	settle(tt)
+	tt.Type(name)
+	settle(tt)
+	if _, ok := tt.AccessByRole(ui.RoleRadio, targetLabel(model.ProbeDirect)); ok {
+		t.Errorf("the search for %q leaves the direct connection", name)
+	}
+	row, ok := tt.AccessByRole(ui.RoleRadio, name)
+	if !ok {
+		t.Fatalf("no %q in the list: %q", name, tt.Texts())
+	}
+	tt.ClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+	settle(tt)
 }

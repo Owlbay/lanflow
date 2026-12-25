@@ -863,3 +863,41 @@ func TestDayNamesDrawnApart(t *testing.T) {
 		}
 	}
 }
+
+// What a row's menu starts with is a text, smaller than what can be chosen.
+func TestRowMenuDetails(t *testing.T) {
+	e, _ := testEnv(fake.NewInstant())
+	p := New(e)
+	r := row{name: "example.com"}
+	var body float32 // how wide the details are as an item's label is
+	m := func(c *ui.Context) {
+		size, _ := env.TextStyle(c, env.TextBody)
+		body, _ = c.MeasureText(0, ui.Span{Text: rowDetails(r), Size: size})
+		b := env.Button(c, env.Btn{Label: "行"})
+		env.Menu(c, b, func(m *ui.Menu) { p.rowMenu(c, m, r) })
+	}
+	tt := ui.NewTester(envtest.Themed(env.FormDesktop, m), 600, 500)
+	if err := tt.Click("行"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	at, ok := tt.Find(rowDetails(r))
+	if !ok {
+		t.Fatalf("no details: %q", tt.Texts())
+	}
+	// The width of what is drawn in the row, which its ends have none of.
+	img := tt.Image()
+	ground := img.RGBAAt(int(at.X)+2, int(at.Y+at.H/2))
+	left, right := int(at.X+at.W), int(at.X)
+	for x := int(at.X) + 2; x < int(at.X+at.W)-2; x++ {
+		for y := int(at.Y) + 2; y < int(at.Y+at.H)-2; y++ {
+			if img.RGBAAt(x, y) != ground {
+				left, right = min(left, x), max(right, x)
+			}
+		}
+	}
+	if drawn := float32(right - left); drawn > body*0.93 || drawn < body/2 {
+		t.Errorf("the details are %v wide, %v at the size of an item", drawn, body)
+	}
+}

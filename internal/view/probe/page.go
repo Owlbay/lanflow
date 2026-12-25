@@ -55,6 +55,8 @@ type Page struct {
 	// because Hidden clears it from other goroutines.
 	choosing atomic.Bool
 	exitList ui.ListState // the place in the list of exits
+	// The choice of the header's list of exits, and the exit it was built with.
+	picked, shownExit string
 }
 
 // New returns the page.
@@ -378,13 +380,29 @@ func (p *Page) exitButton(c *ui.Context, l layout, target string) env.Btn {
 		w, _ := c.MeasureText(0, ui.Span{Text: lead + s, Size: size, Weight: weight})
 		return w <= most*env.TextScale(c)
 	})
-	b := env.Btn{Label: short, Chevron: true, Menu: func(_ *ui.Context, m *ui.Menu) {
-		for _, o := range p.exits() {
-			if env.Item(m, targetLabel(o)).ID(o).Radio(o == target).Chosen() && o != target {
-				p.choose(o)
+	// The list writes p.picked, whenever it does: chosen, it is not what was
+	// shown.
+	if p.picked != p.shownExit && p.picked != "" {
+		p.choose(p.picked)
+		c.Invalidate()
+	} else {
+		p.picked = target
+	}
+	p.shownExit = p.picked
+	exits := p.exits()
+	items := make([]env.PickItem, len(exits))
+	for i, o := range exits {
+		items[i] = env.PickItem{Value: o, Label: targetLabel(o)}
+	}
+	b := env.Btn{Label: short, Chevron: true, Pick: &env.PickOptions{Title: i18n.T("出口"), Items: items, Value: &p.picked},
+		Menu: func(_ *ui.Context, m *ui.Menu) { // folded into ⋯
+			for _, o := range exits {
+				if env.Item(m, targetLabel(o)).ID(o).Radio(o == target).Chosen() && o != target {
+					p.choose(o)
+					p.picked, p.shownExit = o, o
+				}
 			}
-		}
-	}}
+		}}
 	if short != label {
 		b.Tip = name
 	}

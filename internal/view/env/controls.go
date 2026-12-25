@@ -34,6 +34,9 @@ type Btn struct {
 	// Menu, when set, fills the menu a click opens in OnClick's place. It
 	// lines up with the button's end; Menu, the function, has more options.
 	Menu func(c *ui.Context, m *ui.Menu)
+	// Pick, when set, is the list to search that a click opens, in place of
+	// Menu, which a header folded into its ⋯ still shows.
+	Pick *PickOptions
 
 	cut bool // on one line even with enlarged text
 }
@@ -98,7 +101,7 @@ func Button(c *ui.Context, b Btn) ui.Element {
 	if face != ui.Transparent {
 		el.Background(face)
 	}
-	if b.OnClick != nil && b.Menu == nil {
+	if b.OnClick != nil && b.Menu == nil && b.Pick == nil {
 		el.OnClick(b.OnClick)
 	}
 	pressable(c, el)
@@ -146,7 +149,10 @@ func Button(c *ui.Context, b Btn) ui.Element {
 			drawChevron(c)
 		}
 	})
-	if b.Menu != nil {
+	switch {
+	case b.Pick != nil:
+		Pick(c, el, *b.Pick)
+	case b.Menu != nil:
 		Menu(c, el, func(m *ui.Menu) { b.Menu(c, m) }, MenuOptions{End: true})
 	}
 	return el

@@ -238,3 +238,58 @@ func TestTargetGone(t *testing.T) {
 		}
 	}
 }
+
+// 走向 is a list to search however few there are, and 删除 is last, in a block
+// of its own.
+func TestTargetSearch(t *testing.T) {
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		f := fake.NewInstant()
+		e := testEnv(f)
+		var deleted []model.CustomRule
+		rule := Form{OnDelete: func(r model.CustomRule) { deleted = append(deleted, r) }}
+		saved := f.CustomRules()[0]
+		saved.Target = "DIRECT"
+		rule.Open(saved)
+		w, h := 900, 800
+		if form == env.FormPhone {
+			w, h = 390, 844
+		}
+		tt := ui.NewTester(envtest.Themed(form, func(c *ui.Context) { rule.View(c, e) }), w, h)
+		settle := func() {
+			for range 14 {
+				tt.Advance(50 * time.Millisecond)
+			}
+			tt.Frame()
+		}
+		click := func(role ui.Role, name string) {
+			t.Helper()
+			a, ok := tt.AccessByRole(role, name)
+			if !ok {
+				t.Fatalf("form %v: no %q: %q", form, name, tt.Texts())
+			}
+			tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+			settle()
+		}
+		settle()
+		del, ok := tt.AccessByRole(ui.RoleButton, "删除")
+		target, _ := tt.AccessByRole(ui.RolePopUpButton, "走向")
+		if !ok || del.Bounds.Y < target.Bounds.Y+target.Bounds.H+12 {
+			t.Errorf("form %v: 删除 at %v, 走向 at %v", form, del.Bounds, target.Bounds)
+		}
+		click(ui.RolePopUpButton, "走向")
+		click(ui.RoleTextField, "搜索")
+		tt.Type("拒")
+		settle()
+		if _, ok := tt.AccessByRole(ui.RoleRadio, "直连"); ok {
+			t.Errorf("form %v: the search leaves 直连", form)
+		}
+		click(ui.RoleRadio, "拒绝")
+		if got := rule.Rule().Target; got != "REJECT" {
+			t.Errorf("form %v: target %q", form, got)
+		}
+		click(ui.RoleButton, "删除")
+		if rule.IsOpen() || len(deleted) != 1 || deleted[0] != saved {
+			t.Errorf("form %v: open %v, deleted %+v", form, rule.IsOpen(), deleted)
+		}
+	}
+}

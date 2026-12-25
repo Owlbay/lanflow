@@ -68,11 +68,9 @@ func (p *Page) settingsDialog(c *ui.Context) {
 	if !open {
 		return
 	}
-	env.Dialog(c.Key("probe-settings"), &open, env.DialogOptions{Title: i18n.T("检测设置"), Width: 600}, func() {
-		env.DialogFields(c, 24, func() { p.settingsBody(c) })
-	}, func() {
-		env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("完成"), OnClick: func() { p.settings.Store(settingsShut) }})
-	})
+	env.Dialog(c.Key("probe-settings"), &open, env.DialogOptions{Title: i18n.T("检测设置")}, func() {
+		env.DialogFields(c, 12, func() { p.settingsBody(c) })
+	}, nil)
 	if !open { // Escape, a press outside, a sheet pulled down
 		p.settings.Store(settingsShut)
 		c.Invalidate()
@@ -82,11 +80,18 @@ func (p *Page) settingsDialog(c *ui.Context) {
 // settingsBody is the four groups, the same in the dialog and on a phone.
 func (p *Page) settingsBody(c *ui.Context) {
 	set, lists := p.e.API.Settings().Probe, p.e.API.ProbeLists()
+	// A switch's note is what turning it on means.
 	sw := func(label, desc string, on bool, fn func(set *model.ProbeSettings, on bool)) {
-		p.switchRow(c, label, desc, on, func(on bool) { p.change(func(set *model.ProbeSettings) { fn(set, on) }) })
+		v := on
+		if env.RowSwitch(c, label, desc, &v).Disabled(p.saving).Changed() {
+			p.change(func(set *model.ProbeSettings) { fn(set, v) })
+		}
+	}
+	group := func(title, note string, body func()) {
+		env.RowGroup(c.Key(title), body, env.RowGroupOptions{Title: title, Note: note})
 	}
 
-	p.section(c, i18n.T("在线来源"), i18n.T("经所选出口访问；选直连时对方看到的是本机公网 IP"), func() {
+	group(i18n.T("在线来源"), i18n.T("经所选出口访问；选直连时对方看到的是本机公网 IP"), func() {
 		sw("IPQuery", i18n.T("访问 api.ipquery.io，取风险分和 VPN、代理、机房等标记。它会看到出口 IP。"), set.IPQuery, func(s *model.ProbeSettings, on bool) { s.IPQuery = on })
 		sw("IPPure", i18n.T("访问 my.ippure.com，取风险分和住宅、广播标记。它会看到出口 IP。"), set.IPPure, func(s *model.ProbeSettings, on bool) { s.IPPure = on })
 		sw(i18n.T("登记与路由"), registryAsks(), set.Registry, func(s *model.ProbeSettings, on bool) { s.Registry = on })
@@ -94,7 +99,7 @@ func (p *Page) settingsBody(c *ui.Context) {
 	})
 
 	state := func(group string) { p.listStates(c, lists, group) }
-	p.section(c, i18n.T("本地名单"), i18n.T("首次检测时下载，全部约 15 MB；之后检测时更新到期的，重新启用时立即下载。先经代理，失败再直连"), func() {
+	group(i18n.T("本地名单"), i18n.T("首次检测时下载，全部约 15 MB；之后检测时更新到期的，重新启用时立即下载。先经代理，失败再直连")+"\n"+i18n.T("地址只在本机与名单比对；关闭名单时删除已下载的文件"), func() {
 		sw(i18n.T("官方网段与 Tor"), i18n.T("从 Tor Project、AWS、Google、Oracle 和 Cloudflare 下载，约 3.3 MB。它们会看到下载所用的 IP。"), set.NetworkLists, func(s *model.ProbeSettings, on bool) { s.NetworkLists = on })
 		state("network")
 		sw("Spamhaus DROP", i18n.T("从 spamhaus.org 下载被劫持或专供恶意活动的网段，约 160 KB。它会看到下载所用的 IP。"), set.SpamhausDROP, func(s *model.ProbeSettings, on bool) { s.SpamhausDROP = on })
@@ -102,30 +107,20 @@ func (p *Page) settingsBody(c *ui.Context) {
 		sw(i18n.T("iCloud 专用代理"), i18n.T("从 mask-api.icloud.com 下载 Apple 公布的网段，约 12 MB。Apple 会看到下载所用的 IP。"), set.AppleRelay, func(s *model.ProbeSettings, on bool) { s.AppleRelay = on })
 		state("relay")
 		idle := slices.ContainsFunc(lists, func(l model.ProbeList) bool { return l.Enabled && !l.Updating })
-		p.actionRow(c, i18n.T("名单"), i18n.T("地址只在本机与名单比对；关闭名单时删除已下载的文件"), i18n.T("立即更新"), !idle, p.updateLists)
+		env.RowAction(c, env.Btn{Label: i18n.T("立即更新"), Disabled: !idle, OnClick: p.updateLists})
 	})
 
-	p.section(c, i18n.T("更多服务"), "", func() {
+	group(i18n.T("更多服务"), "", func() {
 		sw(i18n.T("检测更多服务"), i18n.T("访问 GitHub、GitHub Copilot、Docker Hub、npm、PyPI、Google 和 Apple，只看能否连上，不登录账号。它们会看到出口 IP。"), set.MoreServices, func(s *model.ProbeSettings, on bool) { s.MoreServices = on })
 	})
 
-	p.section(c, i18n.T("历史"), "", func() {
+	group(i18n.T("历史"), "", func() {
 		sw(i18n.T("记录检测历史"), i18n.T("只存在本机，保留 30 天；不存 IP 地址和节点名，不进入同步、备份和诊断包。关闭后已有记录保留。"), set.History, func(s *model.ProbeSettings, on bool) { s.History = on })
-		p.actionRow(c, i18n.T("全部出口的记录"), "", i18n.T("清除历史…"), false, func() { p.clearHistory(i18n.T("已清除检测历史")) })
 	})
-}
-
-// section is a Kit.Section, note under its card where there is no room for it
-// beside the title.
-func (p *Page) section(c *ui.Context, title, note string, body func()) {
-	if note == "" || env.FormOf(c) != env.FormPhone && env.TextScale(c) == 1 {
-		p.e.Kit.Section(c, title, note, body)
-		return
-	}
-	ui.Column(c).Gap(8).Shrink(0).FillWidth().Children(func() {
-		p.e.Kit.Section(c, title, "", body)
-		env.Text(c, env.TextCaption, note).TextColor(env.Tokens(c).Muted).PaddingX(4)
-	})
+	// What deletes is in a block of its own, at the end.
+	env.RowGroup(c.Key("clear"), func() {
+		env.RowAction(c, env.Btn{Kind: env.Danger, Label: i18n.T("清除历史…"), OnClick: func() { p.clearHistory(i18n.T("已清除检测历史")) }})
+	}, env.RowGroupOptions{Note: i18n.T("全部出口的记录")})
 }
 
 // registryAsks and stacksAsk say whom 登记与路由 and 双栈 contact and what
@@ -154,7 +149,9 @@ func (p *Page) listStates(c *ui.Context, lists []model.ProbeList, group string) 
 	if len(r.detail) == 0 {
 		return
 	}
-	ui.Column(c.Key("lists:"+group)).Gap(8).Padding(10, 20).Children(func() { drawDetail(c, r, detailKeyWidth(c, r)) })
+	env.RowOf(c, "lists:"+group).Children(func() {
+		ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Gap(8).Children(func() { drawDetail(c, r, detailKeyWidth(c, r)) })
+	})
 }
 
 func listState(l model.ProbeList) string {
@@ -177,21 +174,4 @@ func listState(l model.ProbeList) string {
 		out = append(out, failedText(l))
 	}
 	return strings.Join(out, " · ")
-}
-
-// switchRow is a switch with its name and what turning it on means, which
-// screen readers read with the switch.
-func (p *Page) switchRow(c *ui.Context, label, desc string, on bool, set func(on bool)) {
-	p.e.Kit.Row(c, label, desc, func() {
-		if env.Switch(c.Key(label), env.SwitchRow, env.SwitchOf(on), label, nil).Description(desc).Disabled(p.saving).Clicked() {
-			set(!on)
-		}
-	})
-}
-
-// actionRow is something to do: a button after what it is done to.
-func (p *Page) actionRow(c *ui.Context, label, desc, button string, disabled bool, run func()) {
-	p.e.Kit.Row(c, label, desc, func() {
-		env.Button(c.Key(label), env.Btn{Kind: env.Secondary, OnCard: true, Label: button, Disabled: disabled, OnClick: run})
-	})
 }

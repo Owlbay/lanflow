@@ -133,7 +133,7 @@ func TestSourceOff(t *testing.T) {
 	click(t, tt, "检测设置")
 	settle(tt)
 	toggle(t, tt, "登记与路由")
-	click(t, tt, "完成")
+	click(t, tt, "关闭")
 	settle(tt)
 	want(t, tt, "检测会经所选出口访问 Cloudflare（无回应时改问 ipify）、IPQuery、IPPure 和上列服务，不登录账号。")
 	click(t, tt, "开始检测")

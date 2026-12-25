@@ -83,24 +83,19 @@ func TestProbeProviderNodeListed(t *testing.T) {
 			model.ProxyProvider{Name: "same", VehicleType: "HTTP", Proxies: []string{node, provided}})
 	}}
 	tt.Frame()
-	sel, ok := tt.Access("出口：" + node)
-	if !ok {
-		t.Fatal("no list of exits")
-	}
-	tt.ClickAt(sel.Bounds.X+sel.Bounds.W/2, sel.Bounds.Y+sel.Bounds.H/2)
-	settle(tt)
-	for _, n := range []string{"COMPATIBLE", "PASS", "PASS-RULE", "REJECT-DROP", "REJECT", "DIRECT", "LANFLOW-PROBE", "节点选择"} {
-		if slices.Contains(tt.Menu(), n) {
+	// The list builds the rows in view alone: a search finds each.
+	exits := p.exits()
+	for _, n := range []string{"COMPATIBLE", "PASS", "PASS-RULE", "REJECT-DROP", "REJECT", "LANFLOW-PROBE", "节点选择"} {
+		if slices.Contains(exits, n) {
 			t.Errorf("%s is listed", n)
 		}
 	}
 	for _, n := range []string{"韩国 02", provided} {
-		if once := slices.DeleteFunc(tt.Menu(), func(s string) bool { return s != n }); len(once) != 1 {
-			t.Errorf("%s: %q", n, tt.Menu())
+		if once := slices.DeleteFunc(slices.Clone(exits), func(s string) bool { return s != n }); len(once) != 1 {
+			t.Errorf("%s: %q", n, exits)
 		}
 	}
-	click(t, tt, provided)
-	settle(tt)
+	pickExit(t, tt, node, provided)
 	want(t, tt, "出口 IP · "+provided)
 }
 

@@ -111,8 +111,9 @@ type Page struct {
 	testing    bool
 	testResult *model.RuleMatch
 	testErr    string
-	testStale  bool   // the result was dropped: the rules changed since
-	testSig    uint64 // rulesSig of the rules tested, 0 = they were not read
+	testStale  bool             // the result was dropped: the rules changed since
+	testSig    uint64           // rulesSig of the rules tested, 0 = they were not read
+	testSaid   *model.RuleMatch // the result a screen reader was told of
 }
 
 // New returns the page.

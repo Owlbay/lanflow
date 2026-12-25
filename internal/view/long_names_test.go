@@ -204,7 +204,7 @@ func aggregateBatch(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 	t.Fatalf("no %q in sight: %q", batch, tt.Texts())
 }
 
-// listExits opens the list of the exits to check: a menu, on a phone a page.
+// listExits opens the list of the exits to check, on a phone a page.
 func listExits(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 	if row, ok := tt.AccessByRole(ui.RoleButton, i18n.T("出口")); ok {
 		tt.ClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)

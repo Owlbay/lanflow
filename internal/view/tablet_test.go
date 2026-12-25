@@ -176,7 +176,7 @@ func TestTabletForms(t *testing.T) {
 			tt.Type("example.com")
 			tt.Frame()
 			each(tt, s, func(where string) {
-				f, ok := tt.Access(i18n.T("域名或 IP"))
+				f, ok := tt.AccessByRole(ui.RoleTextField, i18n.T("域名或 IP"))
 				if !ok || f.Value != "example.com" {
 					t.Fatalf("%s: the dialog's field: %q, %v", where, f.Value, ok)
 				}
@@ -205,7 +205,7 @@ func TestTabletForms(t *testing.T) {
 			{"backups", env.Settings, "sync", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("管理备份…")) }, "", ""},
 			{"export", env.Settings, "general", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("导出…")) }, "选择位置并导出…", ""},
 			{"feedback", env.Settings, "about", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("配置…")) }, "例如 https://lanflow-feedback.example.workers.dev", ""},
-			{"probe settings", env.Probe, "", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("检测设置")) }, "完成", ""},
+			{"probe settings", env.Probe, "", func(t *testing.T, _ *fake.Fake, tt *ui.Tester) { click(t, tt, i18n.T("检测设置")) }, "在线来源", ""},
 		} {
 			t.Run("dialog "+d.name, func(t *testing.T) {
 				api, s, tt := newTabletSketch(t, 1180, 820)

@@ -702,3 +702,39 @@ func TestSiteResults(t *testing.T) {
 		}
 	}
 }
+
+// Enter in a field of 添加网站 adds it, and what is wrong with the address is
+// said in its row, again each time.
+func TestAddSiteEnter(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	p := New(e)
+	tt := open(p, 1400)
+	step := func() {
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+	}
+	p.openAdd()
+	step()
+	tt.Type("Netflix")
+	p.addURL = "netflix.com"
+	step()
+	for range 2 {
+		tt.Key(0, ui.KeyEnter)
+		step()
+		const wrong = "请输入以 http:// 或 https:// 开头的网址"
+		if !p.addOpen || !tt.HasText(wrong) {
+			t.Fatalf("open %v, %q", p.addOpen, tt.Texts())
+		}
+		tt.Type("x") // the name: the address is as it was
+		step()
+	}
+	p.addURL = "https://www.netflix.com"
+	step()
+	tt.Key(0, ui.KeyEnter)
+	step()
+	if sites := f.Settings().Sites; p.addOpen || sites[len(sites)-1].URL != "https://www.netflix.com" {
+		t.Errorf("open %v, %+v", p.addOpen, sites)
+	}
+}

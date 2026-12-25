@@ -5,7 +5,6 @@ package ruleform
 import (
 	"net"
 	"net/netip"
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -39,11 +38,8 @@ type Form struct {
 	open     bool
 	rule     model.CustomRule
 	orig     model.CustomRule // as the dialog opened
-	typ      string           // Chinese type name bound to the select
-	target   string           // Chinese target name bound to the select
 	err      string
-	errField bool   // err is of 内容, and shows under it
-	errShown string // the err drawn last (env.DialogError)
+	errField bool // err is of 内容, and shows in its row
 	saving   bool
 	session  int
 }
@@ -55,8 +51,6 @@ func (f *Form) Open(r model.CustomRule) {
 		r.Type = Types[0]
 	}
 	f.rule, f.orig = r, r
-	f.typ = env.RuleTypeName(r.Type)
-	f.target = env.TargetName(r.Target)
 	f.err, f.saving, f.open = "", false, true
 	f.session++
 }
@@ -79,81 +73,48 @@ func (f *Form) View(c *ui.Context, e *env.Env) {
 	for i, ty := range Types {
 		typeNames[i] = env.RuleTypeName(ty)
 	}
-	targets, targetNames := targetOptions(e)
-	f.typ = env.RuleTypeName(f.rule.Type)
-	if i := slices.Index(targets, f.rule.Target); i >= 0 {
-		f.target = targetNames[i]
-	}
-	if f.target == "" || !slices.Contains(targetNames, f.target) {
-		f.target = targetNames[0]
-	}
+	targets := targetItems(e)
 	if f.rule.Target == "" {
-		f.rule.Target, f.orig.Target = targets[0], targets[0]
+		f.rule.Target, f.orig.Target = targets[0].Value, targets[0].Value
 	}
 	title := i18n.T("添加规则")
-	var footer func()
 	if f.rule.ID != "" {
 		title = i18n.T("编辑规则")
-		if f.OnDelete != nil {
-			footer = func() {
-				del := env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("删除"), Disabled: f.saving})
-				if del.TextColor(env.Tokens(c).BadText).Clicked() {
-					f.open = false
-					f.OnDelete(f.orig)
-				}
-			}
-		}
+	}
+	fieldErr, saveErr := "", f.err
+	if f.errField {
+		fieldErr, saveErr = f.err, ""
 	}
 	env.Dialog(c, &f.open, env.DialogOptions{
-		Title: title, Width: 420,
+		Title:   title,
 		OK:      &env.Btn{Label: i18n.T("保存"), Busy: f.saving, OnClick: func() { f.save(e) }},
+		Enter:   true,
+		Err:     saveErr,
 		Unsaved: f.rule != f.orig,
 	}, func() {
-		ui.Column(c.Key(f.session)).Gap(12).Children(func() {
-			field(c, i18n.T("类型"), func() {
-				if env.Select(c.Key("type"), i18n.T("类型"), &f.typ, typeNames).Disabled(f.saving).Changed() {
-					f.rule.Type = Types[slices.Index(typeNames, f.typ)]
-					f.err = ""
-				}
-			})
-			field(c, i18n.T("内容"), func() {
-				err := ""
-				if f.errField {
-					err = f.err
-				}
-				in := env.Input(c.Key("payload"), &f.rule.Payload, err).Label(i18n.T("内容")).
-					Placeholder(placeholders[f.rule.Type]).ReadOnly(f.saving)
-				if f.rule.ID == "" {
-					in.AutoFocus()
-				}
-				if in.Submitted() {
-					f.save(e)
-				}
+		ui.Column(c.Key(f.session)).Gap(12).Shrink(0).Children(func() {
+			env.RowGroup(c, func() {
+				env.RowChoice(c, env.RowChoiceOptions{Label: i18n.T("类型"), Value: env.RuleTypeName(f.rule.Type), Disabled: f.saving,
+					Options: typeNames, OnPick: func(i int) { f.rule.Type, f.err = Types[i], "" }})
+				in := env.RowInput(c, &f.rule.Payload, env.RowInputOptions{Label: i18n.T("内容"),
+					Placeholder: placeholders[f.rule.Type], Err: fieldErr})
+				in.ReadOnly(f.saving)
 				if in.Changed() {
 					f.err = ""
 				}
-			})
-			field(c, i18n.T("走向"), func() {
-				if env.Select(c.Key("target"), i18n.T("走向"), &f.target, targetNames).Disabled(f.saving).Changed() {
-					if i := slices.Index(targetNames, f.target); i >= 0 {
-						f.rule.Target = targets[i]
-					}
-				}
-			})
-			env.Text(c, env.TextCaption, i18n.T("优先于订阅规则")).TextColor(env.Tokens(c).Muted)
-			if !f.errField {
-				env.DialogError(c, f.err, &f.errShown)
+				env.RowChoice(c, env.RowChoiceOptions{Label: i18n.T("走向"), Value: env.TargetName(f.rule.Target), Disabled: f.saving,
+					Pick: &env.PickOptions{Title: i18n.T("走向"), Items: targets, Value: &f.rule.Target}})
+			}, env.RowGroupOptions{Note: i18n.T("优先于订阅规则")})
+			if f.rule.ID != "" && f.OnDelete != nil {
+				env.RowGroup(c, func() {
+					env.RowAction(c, env.Btn{Kind: env.Danger, Label: i18n.T("删除"), Disabled: f.saving, OnClick: func() {
+						f.open = false
+						f.OnDelete(f.orig)
+					}})
+				})
 			}
 		})
-	}, footer)
-}
-
-// field is a labelled field of the dialog.
-func field(c *ui.Context, label string, fn func()) {
-	ui.Column(c.Key(label)).Gap(6).AlignItems(ui.Start).FillWidth().Children(func() {
-		env.Text(c, env.TextCaption, label).TextColor(env.Tokens(c).Muted)
-		fn()
-	})
+	}, nil)
 }
 
 func (f *Form) save(e *env.Env) {
@@ -241,18 +202,16 @@ var secondLevel = map[string]bool{
 	"com.br": true, "com.mx": true, "co.nz": true, "co.in": true, "com.tr": true,
 }
 
-// targetOptions lists the selectable targets (policy groups, 直连, 拒绝)
-// and their display names.
-func targetOptions(e *env.Env) (values, names []string) {
-	px := e.API.Proxies()
-	for _, g := range px.Groups {
+// targetItems lists the selectable targets (policy groups, 直连, 拒绝).
+func targetItems(e *env.Env) (items []env.PickItem) {
+	for _, g := range e.API.Proxies().Groups {
 		if g.Hidden || g.Name == "GLOBAL" {
 			continue
 		}
-		values = append(values, g.Name)
-		names = append(names, g.Name)
+		items = append(items, env.PickItem{Value: g.Name, Label: g.Name})
 	}
-	values = append(values, "DIRECT", "REJECT")
-	names = append(names, env.TargetName("DIRECT"), env.TargetName("REJECT"))
-	return values, names
+	for _, v := range []string{"DIRECT", "REJECT"} {
+		items = append(items, env.PickItem{Value: v, Label: env.TargetName(v)})
+	}
+	return items
 }
