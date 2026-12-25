@@ -4,10 +4,12 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
 
+	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
@@ -52,6 +54,42 @@ func unmarked(r unlockResp) model.UnlockResult {
 		return unknown(i18n.T("页面过长，没有读到判断依据"))
 	}
 	return unknown(i18n.T("页面内容不符，可能已改版"))
+}
+
+// requestEvidence is what each request of ck got, given the responses and the
+// verdict on them. A single request says what the verdict does.
+func requestEvidence(ck unlockCheck, rs []unlockResp, res model.UnlockResult, public func(netip.Addr) bool) []model.UnlockEvidence {
+	out := make([]model.UnlockEvidence, len(rs))
+	for i, r := range rs {
+		req, v := ck.Reqs[i], res
+		e := model.UnlockEvidence{Kind: req.Kind, Host: parseURL(req.URL).Hostname(), HTTP: r.Status, Millis: r.Millis, Retried: r.Prev != nil}
+		switch {
+		case req.Kind == model.EvidenceExit:
+			e.IP, e.Colo = traceExit(r, public)
+			e.Country = geo.Alpha2(traceLoc(r))
+			v = exitSays(r, e.IP)
+		case len(rs) > 1:
+			var marked bool
+			if v, marked = req.Says(r); !marked {
+				v = unmarked(r)
+			}
+		}
+		e.Status, e.Note = v.Status, v.Note
+		out[i] = e
+	}
+	return out
+}
+
+// exitSays is what the trace r says beside where the visitor is, ip being
+// the address found in it.
+func exitSays(r unlockResp, ip string) model.UnlockResult {
+	switch {
+	case ip != "":
+		return model.UnlockResult{} // an observation
+	case r.Err != nil || r.Status != http.StatusOK || r.BodyErr != nil:
+		return unmarked(r)
+	}
+	return model.UnlockResult{Status: model.UnlockUnknown, Note: i18n.T("没有给出出口地址")}
 }
 
 // failed is the verdict when a request, or reading its response, failed.

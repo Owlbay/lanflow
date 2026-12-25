@@ -26,6 +26,7 @@ const (
 	ProbeStale                            // as ProbeOneAddress, and all about the exit is out of date
 	ProbeLeakNotice                       // as ProbeOneAddress, and another program's TUN takes the traffic
 	ProbeListsPending                     // as ProbeOneAddress, and the lists are still being downloaded
+	ProbeWebExit                          // as ProbeOneAddress, and the website of Claude is reached from another address, in another country
 )
 
 // ShowProbe puts the results of target, and the leak check, into state
@@ -39,18 +40,19 @@ func (f *Fake) ShowProbe(target string, state ProbeSample) {
 	if len(f.probe.IP[target].ListsPending) > 0 { // ProbeListsPending before
 		f.listsAt = nil
 	}
+	round := f.nextRoundLocked()
 	delete(f.probe.IP, target)
 	delete(f.probe.Unlock, target)
 	delete(f.probe.Reach, target)
 	f.leak = model.LeakResult{}
 	if state != ProbeNotRun {
-		f.probe.IP[target] = sampleReport(target, state, f.set.Probe, true)
-		f.probe.Unlock[target] = sampleUnlock(target, state)
+		f.probe.IP[target] = inRound(sampleReport(target, state, f.set.Probe, true), round)
+		f.probe.Unlock[target] = sampleUnlock(target, state, round)
 		if f.set.Probe.MoreServices {
 			f.probe.Reach[target] = sampleReach(target, map[ProbeSample]ReachSample{
 				ProbeInProgress: ReachInProgress, ProbeOneAddress: ReachOK, ProbeTwoAddresses: ReachMixed, ProbeSourcesFailed: ReachNoExit, ProbeMixed: ReachMixed,
-				ProbeLeakStale: ReachOK, ProbeStale: ReachOK, ProbeLeakNotice: ReachOK, ProbeListsPending: ReachOK,
-			}[state])
+				ProbeLeakStale: ReachOK, ProbeStale: ReachOK, ProbeLeakNotice: ReachOK, ProbeListsPending: ReachOK, ProbeWebExit: ReachOK,
+			}[state], round)
 		}
 		f.leak = model.LeakResult{Items: fakeLeakItems(f.st.TUN, ""), CheckedAt: time.Now()}
 	}
@@ -120,10 +122,11 @@ func (f *Fake) ProbeAll(target, leakDomain string) error {
 	set, tun := f.set.Probe, f.st.TUN
 	leak := f.st.Core == model.CoreRunning && !f.leak.Checking
 	f.probe.Run = model.ProbeRun{Target: target, Running: true}
-	f.probe.IP[target] = model.IPReport{Target: target, Running: true, Sources: pendingFacts(set)}
-	f.probe.Unlock[target] = model.UnlockReport{Target: target, Running: true, Results: pendingUnlock()}
+	round := f.nextRoundLocked()
+	f.probe.IP[target] = model.IPReport{Target: target, Round: round, Running: true, Sources: pendingFacts(set)}
+	f.probe.Unlock[target] = model.UnlockReport{Target: target, Round: round, Running: true, Results: pendingUnlock()}
 	if set.MoreServices {
-		f.probe.Reach[target] = model.UnlockReport{Target: target, Running: true, Results: pendingReach()}
+		f.probe.Reach[target] = model.UnlockReport{Target: target, Round: round, Running: true, Results: pendingReach()}
 	}
 	if leak {
 		f.leak.Checking = true
@@ -146,15 +149,15 @@ func (f *Fake) ProbeAll(target, leakDomain string) error {
 	}
 	run := func() {
 		if step(func() {
-			f.probe.IP[target] = sampleReport(target, ProbeOneAddress, set, true)
+			f.probe.IP[target] = inRound(sampleReport(target, ProbeOneAddress, set, true), round)
 			if leak {
 				f.leak = model.LeakResult{Items: fakeLeakItems(tun, leakDomain), CheckedAt: time.Now()}
 			}
 		}) {
 			step(func() {
-				f.probe.Unlock[target] = sampleUnlock(target, ProbeOneAddress)
+				f.probe.Unlock[target] = sampleUnlock(target, ProbeOneAddress, round)
 				if set.MoreServices {
-					f.probe.Reach[target] = sampleReach(target, ReachOK)
+					f.probe.Reach[target] = sampleReach(target, ReachOK, round)
 				}
 				f.recordLocked(target, true)
 				f.probe.Run = model.ProbeRun{}
@@ -232,8 +235,13 @@ func pendingUnlock() []model.UnlockResult {
 	return out
 }
 
-func sampleUnlock(target string, state ProbeSample) model.UnlockReport {
-	rep := model.UnlockReport{Target: target, Results: fakeUnlock(sampleCountry(target)), CheckedAt: time.Now()}
+func inRound(rep model.IPReport, round uint64) model.IPReport {
+	rep.Round = round
+	return rep
+}
+
+func sampleUnlock(target string, state ProbeSample, round uint64) model.UnlockReport {
+	rep := model.UnlockReport{Target: target, Round: round, Results: fakeUnlock(sampleCountry(target)), CheckedAt: time.Now()}
 	switch state {
 	case ProbeInProgress:
 		rep.Running, rep.CheckedAt = true, time.Time{}
@@ -262,6 +270,16 @@ func sampleUnlock(target string, state ProbeSample) model.UnlockReport {
 				r.Status = model.UnlockChallenge
 			}
 		}
+	}
+	giveEvidence(rep.Results, sampleIP(target))
+	if state == ProbeWebExit {
+		r := &rep.Results[1] // Claude
+		was := r.Region
+		if r.Status, r.Region = model.UnlockYes, "US"; was == r.Region {
+			r.Region = "JP"
+		}
+		r.Note = i18n.T("网页对检测程序要求人机验证，未确认能否打开")
+		r.Evidence = sampleEvidence(*r, otherIP)
 	}
 	return rep
 }
@@ -320,7 +338,7 @@ func sampleReport(target string, state ProbeSample, set model.ProbeSettings, onl
 	ok := func(source, ip string, first int) model.SourceFact {
 		return model.SourceFact{Source: source, Status: model.SourceOK, IP: ip, Timing: timing(first), Millis: timing(first).Total, RecentOK: 6, RecentTotal: 6}
 	}
-	colo := map[string]string{"JP": "NRT", "HK": "HKG", "US": "LAX", "SG": "SIN", "GB": "LHR"}[cc]
+	colo := sampleColos[cc]
 	cf := ok(model.SourceCloudflare, x.IP, 64)
 	cf.Country, cf.Colo = cc, colo
 	cf4 := ok(model.SourceCloudflare4, x.IP, 61)

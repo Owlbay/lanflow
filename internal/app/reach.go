@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strings"
 
@@ -28,23 +29,23 @@ var reAppleSuccess = regexp.MustCompile(`(?is)<title>\s*success\s*</title>.*<bod
 // one request.
 var reachChecks = []unlockCheck{
 	reachCheck("GitHub",
-		unlockReq{Method: http.MethodHead, URL: "https://github.com/robots.txt"},
+		unlockReq{Kind: model.EvidenceWeb, Method: http.MethodHead, URL: "https://github.com/robots.txt"},
 		http.StatusOK,
 		// HEAD has no body: the headers GitHub's own front end sets.
 		func(r unlockResp) bool {
 			return r.Header.Get("X-GitHub-Request-Id") != "" || strings.EqualFold(r.Header.Get("Server"), "GitHub.com")
 		}),
 	reachCheck("GitHub Copilot",
-		unlockReq{URL: "https://api.githubcopilot.com/_ping"},
+		unlockReq{Kind: model.EvidenceAPI, URL: "https://api.githubcopilot.com/_ping"},
 		http.StatusOK,
 		func(r unlockResp) bool { return strings.TrimSpace(r.Body) == "OK" }),
 	{
 		Name:  "Docker Hub",
-		Reqs:  []unlockReq{{URL: "https://registry-1.docker.io/v2/", NoRedirect: true}},
+		Reqs:  []unlockReq{{Kind: model.EvidenceAPI, URL: "https://registry-1.docker.io/v2/", NoRedirect: true}},
 		Judge: judgeDockerHub,
 	},
 	reachCheck("npm",
-		unlockReq{URL: "https://registry.npmjs.org/-/ping"},
+		unlockReq{Kind: model.EvidenceAPI, URL: "https://registry.npmjs.org/-/ping"},
 		http.StatusOK,
 		func(r unlockResp) bool {
 			var obj map[string]any
@@ -52,7 +53,7 @@ var reachChecks = []unlockCheck{
 				json.Unmarshal([]byte(r.Body), &obj) == nil && obj != nil && len(obj) == 0
 		}),
 	reachCheck("PyPI",
-		unlockReq{URL: "https://pypi.org/simple/six/", Headers: map[string]string{"Accept": "application/vnd.pypi.simple.v1+json"}},
+		unlockReq{Kind: model.EvidenceAPI, URL: "https://pypi.org/simple/six/", Headers: map[string]string{"Accept": "application/vnd.pypi.simple.v1+json"}},
 		http.StatusOK,
 		func(r unlockResp) bool {
 			var project struct {
@@ -62,15 +63,15 @@ var reachChecks = []unlockCheck{
 		}),
 	{
 		Name:  "Google AI Studio",
-		Reqs:  []unlockReq{{URL: "https://aistudio.google.com/", NoRedirect: true}},
+		Reqs:  []unlockReq{{Kind: model.EvidenceWeb, URL: "https://aistudio.google.com/", NoRedirect: true}},
 		Judge: judgeAIStudio,
 	},
 	reachCheck("Google 接口",
-		unlockReq{URL: "https://play.googleapis.com/generate_204"},
+		unlockReq{Kind: model.EvidenceAPI, URL: "https://play.googleapis.com/generate_204"},
 		http.StatusNoContent,
 		func(r unlockResp) bool { return r.Body == "" }),
 	reachCheck("Apple 联网检查",
-		unlockReq{URL: "https://captive.apple.com/hotspot-detect.html"},
+		unlockReq{Kind: model.EvidenceWeb, URL: "https://captive.apple.com/hotspot-detect.html"},
 		http.StatusOK,
 		func(r unlockResp) bool { return reAppleSuccess.MatchString(r.Body) }),
 }
@@ -121,6 +122,6 @@ func judgeAIStudio(rs []unlockResp) model.UnlockResult {
 }
 
 // runReachChecks is runServices for reachChecks.
-func runReachChecks(ctx context.Context, client *http.Client, checks []unlockCheck, onResult func(i int, r model.UnlockResult)) []model.UnlockResult {
-	return runServices(ctx, client, checks, reachParallel, onResult)
+func runReachChecks(ctx context.Context, client *http.Client, checks []unlockCheck, public func(netip.Addr) bool, onResult func(i int, r model.UnlockResult)) []model.UnlockResult {
+	return runServices(ctx, client, checks, reachParallel, public, onResult)
 }

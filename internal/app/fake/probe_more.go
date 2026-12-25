@@ -1,6 +1,7 @@
 package fake
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -32,7 +33,7 @@ func (f *Fake) ShowReach(target string, state ReachSample) {
 	f.probeMapsLocked()
 	delete(f.probe.Reach, target)
 	if state != ReachNotRun {
-		f.probe.Reach[target] = sampleReach(target, state)
+		f.probe.Reach[target] = sampleReach(target, state, cmp.Or(f.probe.IP[target].Round, f.nextRoundLocked()))
 	}
 	f.mu.Unlock()
 	f.emit(app.TopicProbe)
@@ -68,8 +69,8 @@ func pendingReach() []model.UnlockResult {
 	return out
 }
 
-func sampleReach(target string, state ReachSample) model.UnlockReport {
-	rep := model.UnlockReport{Target: target, Results: fakeReach(state == ReachMixed), CheckedAt: time.Now()}
+func sampleReach(target string, state ReachSample, round uint64) model.UnlockReport {
+	rep := model.UnlockReport{Target: target, Round: round, Results: fakeReach(state == ReachMixed), CheckedAt: time.Now()}
 	switch state {
 	case ReachInProgress:
 		rep.Running, rep.CheckedAt = true, time.Time{}
@@ -83,6 +84,7 @@ func sampleReach(target string, state ReachSample) model.UnlockReport {
 	default:
 		rep.Done = len(rep.Results)
 	}
+	giveEvidence(rep.Results, "") // none of them shows an address
 	return rep
 }
 
@@ -92,14 +94,13 @@ func (f *Fake) ProbeReach(target string) error {
 		return err
 	}
 	f.mu.Lock()
-	f.probe.Reach[target] = model.UnlockReport{Target: target, Running: true, Results: pendingReach()}
+	round := f.nextRoundLocked()
+	f.probe.Reach[target] = model.UnlockReport{Target: target, Round: round, Running: true, Results: pendingReach()}
 	f.mu.Unlock()
 	f.emit(app.TopicProbe)
 	f.wait()
 	f.mu.Lock()
-	rep := model.UnlockReport{Target: target, Results: fakeReach(false), CheckedAt: time.Now()}
-	rep.Done = len(rep.Results)
-	f.probe.Reach[target] = rep
+	f.probe.Reach[target] = sampleReach(target, ReachOK, round)
 	f.mu.Unlock()
 	f.emit(app.TopicProbe)
 	return nil

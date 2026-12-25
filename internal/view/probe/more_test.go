@@ -61,18 +61,19 @@ func TestOpeningAsksNothing(t *testing.T) {
 				api.ShowHistory(node, fake.HistoryChanged)
 			}
 			settle(tt)
-			opened := 0
+			// Each once: a service closes the one open before it.
+			opened := map[string]bool{}
 			for range 3 {
 				for _, a := range tt.AccessAll() {
-					if a.Role == ui.RoleDisclosure && !a.Expanded {
+					if a.Role == ui.RoleDisclosure && !a.Expanded && !opened[a.Name] {
 						click(t, tt, a.Name)
 						settle(tt)
-						opened++
+						opened[a.Name] = true
 					}
 				}
 			}
-			if min := 3; opened < min || results && opened < 20 {
-				t.Errorf("phone %v, results %v: opened %d lines", phone, results, opened)
+			if min := 3; len(opened) < min || results && len(opened) < 38 {
+				t.Errorf("phone %v, results %v: opened %d lines", phone, results, len(opened))
 			}
 			p.openSettings()
 			settle(tt)

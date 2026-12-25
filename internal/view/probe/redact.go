@@ -51,6 +51,11 @@ func (s state) secrets() secrets {
 	if s.ip.LastKnown != nil {
 		exit(s.ip.LastKnown.IP)
 	}
+	for _, res := range s.unlock.Results {
+		for _, e := range res.Evidence {
+			exit(e.IP) // as its website sees it
+		}
+	}
 	for _, round := range s.stable.Samples {
 		for _, ip := range round.IPs {
 			exit(ip)

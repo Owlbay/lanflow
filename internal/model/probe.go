@@ -159,7 +159,11 @@ type Origin struct {
 
 // IPReport is the IP 纯净度 result of one exit.
 type IPReport struct {
-	Target  string // node name or ProbeDirect
+	Target string // node name or ProbeDirect
+	// Round is the run the report comes from: the reports of one ProbeAll
+	// have the same, a later run has a greater one. Only good while the
+	// program runs; 0 = not known.
+	Round   uint64
 	Running bool
 	Error   string // set only when no source gave an address
 	// LastKnown is set only when this run got no address and the exit
@@ -212,11 +216,40 @@ type UnlockResult struct {
 	Region  string // ISO 3166-1 alpha-2 country the service places the exit in; "" when it did not say
 	Note    string // short explanation, translated
 	Millis  int    // how long the check took, 0 when it did not run
+	// Evidence is what each request got, in the order of the request table;
+	// empty = nothing to show (not checked, being checked, stopped). It is
+	// never changed once published.
+	Evidence []UnlockEvidence
+}
+
+// What a request is about (UnlockEvidence.Kind).
+const (
+	EvidenceWeb      = "web"      // the website
+	EvidenceAPI      = "api"      // the API
+	EvidenceApp      = "app"      // the phone app
+	EvidenceExit     = "exit"     // the Cloudflare trace of the website's domain
+	EvidenceLicensed = "licensed" // a licensed title of Netflix
+	EvidenceOriginal = "original" // an original of Netflix
+)
+
+// UnlockEvidence is what one request of a service got.
+type UnlockEvidence struct {
+	Kind    string // Evidence…
+	Host    string // the host of the request table, not one redirected to
+	Status  string // Unlock…; "" = only an observation, no part of the verdict
+	Note    string // why the status is what it is, translated; "" when there is nothing to say
+	HTTP    int    // status code; 0 = no response
+	Millis  int    // of the request that counts, from sending it to having read what is needed; 0 = not sent
+	Retried bool   // the second response, after a retry, is the one that counts
+	// EvidenceExit only: where the website sees the visitor. "" when it was
+	// not given or is not valid.
+	IP, Country, Colo string
 }
 
 // UnlockReport is the 解锁检测 result of one exit.
 type UnlockReport struct {
 	Target    string
+	Round     uint64 // as IPReport.Round
 	Running   bool
 	Done      int // results in
 	Results   []UnlockResult

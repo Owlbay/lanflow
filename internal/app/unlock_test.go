@@ -8,16 +8,20 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
 
 	"lanflow/internal/geo"
+	"lanflow/internal/ipquality"
 	"lanflow/internal/model"
 )
 
@@ -229,6 +233,12 @@ func wantResult(t *testing.T, got model.UnlockResult, status, region, note strin
 	}
 }
 
+// sameResult reports whether a and b are equal, evidence included.
+func sameResult(a, b model.UnlockResult) bool {
+	return a.Service == b.Service && a.Status == b.Status && a.Region == b.Region && a.Note == b.Note &&
+		a.Millis == b.Millis && slices.Equal(a.Evidence, b.Evidence)
+}
+
 // ---- the judges ----
 
 func TestUnlockJudges(t *testing.T) {
@@ -386,7 +396,7 @@ func TestUnlockJudges(t *testing.T) {
 		t.Run(c.service+"/"+c.name, func(t *testing.T) {
 			t.Parallel()
 			client := siteServer(t, openSites.with(c.site).serve)
-			got := runUnlockChecks(context.Background(), client, checkOf(t, c.service), nil)
+			got := runUnlockChecks(context.Background(), client, checkOf(t, c.service), ipquality.IsPublic, nil)
 			wantResult(t, got[0], c.status, c.region, c.note)
 		})
 	}
@@ -436,7 +446,7 @@ func TestUnlockJudges(t *testing.T) {
 					}
 				}
 				client := siteServer(t, site.serve)
-				got := runUnlockChecks(context.Background(), client, []unlockCheck{ck}, nil)[0]
+				got := runUnlockChecks(context.Background(), client, []unlockCheck{ck}, ipquality.IsPublic, nil)[0]
 				if got.Status != c.status || got.Note != c.note {
 					t.Errorf("%+v, want %s %q", got, c.status, c.note)
 				}
@@ -479,7 +489,7 @@ func TestUnlockRetry(t *testing.T) {
 				mu.Unlock()
 				a.write(w)
 			})
-			got := runUnlockChecks(context.Background(), client, checkOf(t, c.service), nil)[0]
+			got := runUnlockChecks(context.Background(), client, checkOf(t, c.service), ipquality.IsPublic, nil)[0]
 			if got.Status != c.status || got.Note != c.noted {
 				t.Errorf("%+v", got)
 			}
@@ -511,7 +521,7 @@ func TestUnlockRedirects(t *testing.T) {
 					site[claudeWeb] = page{status: 403}
 				}
 				client := siteServer(t, site.serve)
-				got := runUnlockChecks(context.Background(), client, []unlockCheck{ck}, nil)[0]
+				got := runUnlockChecks(context.Background(), client, []unlockCheck{ck}, ipquality.IsPublic, nil)[0]
 				if got.Status != model.UnlockUnknown || got.Note != "反复跳转" {
 					t.Errorf("%+v", got)
 				}
@@ -530,7 +540,7 @@ func TestUnlockRedirects(t *testing.T) {
 		to("https://www.bing.com/").write(w)
 	})
 	for range 2 {
-		wantResult(t, runUnlockChecks(context.Background(), client, checkOf(t, "Bing"), nil)[0], model.UnlockYes, "JP", "国际版")
+		wantResult(t, runUnlockChecks(context.Background(), client, checkOf(t, "Bing"), ipquality.IsPublic, nil)[0], model.UnlockYes, "JP", "国际版")
 	}
 	if len(sent) != 2 || client.Jar != nil {
 		t.Errorf("cookies sent: %q", sent)
@@ -565,7 +575,7 @@ func TestUnlockReadsUpToMark(t *testing.T) {
 					closed <- false
 				}
 			})
-			got := runUnlockChecks(context.Background(), client, ck, nil)[0]
+			got := runUnlockChecks(context.Background(), client, ck, ipquality.IsPublic, nil)[0]
 			if got.Status != model.UnlockYes || got.Region != "JP" {
 				t.Errorf("%+v", got)
 			}
@@ -631,7 +641,7 @@ func TestUnlockChecksOrder(t *testing.T) {
 	client := siteServer(t, openSites.serve)
 	var mu sync.Mutex
 	arrived := map[int]model.UnlockResult{}
-	results := runUnlockChecks(context.Background(), client, unlockChecks, func(i int, r model.UnlockResult) {
+	results := runUnlockChecks(context.Background(), client, unlockChecks, ipquality.IsPublic, func(i int, r model.UnlockResult) {
 		mu.Lock()
 		arrived[i] = r
 		mu.Unlock()
@@ -644,7 +654,7 @@ func TestUnlockChecksOrder(t *testing.T) {
 		if r.Service == "Google 搜索" {
 			status = model.UnlockReachable
 		}
-		if r.Service != unlockChecks[i].Name || r.Status != status || r.Millis <= 0 || arrived[i] != r {
+		if r.Service != unlockChecks[i].Name || r.Status != status || r.Millis <= 0 || !sameResult(arrived[i], r) {
 			t.Errorf("result %d = %+v, callback %+v", i, r, arrived[i])
 		}
 	}
@@ -695,7 +705,7 @@ func TestUnlockParallel(t *testing.T) {
 		mu.Unlock()
 		return nil, context.DeadlineExceeded
 	})}
-	for _, r := range runUnlockChecks(context.Background(), client, unlockChecks, nil) {
+	for _, r := range runUnlockChecks(context.Background(), client, unlockChecks, ipquality.IsPublic, nil) {
 		wantResult(t, r, model.UnlockError, "", "超时")
 	}
 	if mostServices != unlockParallel {
@@ -706,7 +716,7 @@ func TestUnlockParallel(t *testing.T) {
 			t.Errorf("%s: %d requests at once, want %d", ck.Name, most[ck.Name], len(ck.Reqs))
 		}
 	}
-	runReachChecks(context.Background(), client, reachChecks, nil)
+	runReachChecks(context.Background(), client, reachChecks, ipquality.IsPublic, nil)
 }
 
 // Stopping does not wait for the services whose turn has not come, nor for
@@ -718,7 +728,7 @@ func TestUnlockStop(t *testing.T) {
 		return &http.Response{StatusCode: 503, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
 	})}
 	start := time.Now()
-	results := runUnlockChecks(ctx, client, unlockChecks, nil)
+	results := runUnlockChecks(ctx, client, unlockChecks, ipquality.IsPublic, nil)
 	if len(results) != len(unlockChecks) || time.Since(start) > unlockRetryWait/2 {
 		t.Errorf("%d results after %s", len(results), time.Since(start))
 	}
@@ -726,6 +736,306 @@ func TestUnlockStop(t *testing.T) {
 		if r.Status != model.UnlockError && r.Status != model.UnlockUnknown {
 			t.Errorf("%+v", r)
 		}
+	}
+}
+
+// ---- the evidence ----
+
+// Each request says what it got: by the marks of its own where the service
+// makes several, and what the verdict says where it is the only one.
+func TestUnlockEvidence(t *testing.T) {
+	const (
+		yes, no, unknown = model.UnlockYes, model.UnlockNo, model.UnlockUnknown
+		web, api, app    = model.EvidenceWeb, model.EvidenceAPI, model.EvidenceApp
+
+		human    = "网站要求人机验证"
+		refused  = "拒绝访问，原因不明"
+		noRegion = "所在地区不支持"
+		other    = "页面内容不符，可能已改版"
+	)
+	kinds := map[string][]string{
+		"ChatGPT": {api, web, model.EvidenceExit, app}, "Claude": {api, web, model.EvidenceExit},
+		"Netflix": {model.EvidenceLicensed, model.EvidenceLicensed, model.EvidenceOriginal},
+		"Gemini":  {web}, "YouTube Premium": {web}, "Disney+": {web}, "TikTok": {web}, "Google 搜索": {web}, "Bing": {web}, "Spotify": {api},
+		"GitHub": {web}, "Google AI Studio": {web}, "Apple 联网检查": {web},
+		"GitHub Copilot": {api}, "Docker Hub": {api}, "npm": {api}, "PyPI": {api}, "Google 接口": {api},
+	}
+	all := append(append([]unlockCheck(nil), unlockChecks...), reachChecks...)
+	if len(kinds) != len(all) {
+		t.Errorf("%d services, want %d", len(all), len(kinds))
+	}
+	// check holds what is true of any evidence.
+	check := func(t *testing.T, ck unlockCheck, res model.UnlockResult) {
+		t.Helper()
+		if len(res.Evidence) != len(ck.Reqs) {
+			t.Fatalf("%s: %d pieces of evidence for %d requests", ck.Name, len(res.Evidence), len(ck.Reqs))
+		}
+		for i, e := range res.Evidence {
+			if e.Kind != kinds[ck.Name][i] || e.Host != parseURL(ck.Reqs[i].URL).Host {
+				t.Errorf("%s: request %d is %s of %s", ck.Name, i, e.Kind, e.Host)
+			}
+			if e.Kind != model.EvidenceExit && e.IP+e.Country+e.Colo != "" {
+				t.Errorf("%s: an exit in %+v", ck.Name, e)
+			}
+			if len(res.Evidence) == 1 && (e.Status != res.Status || e.Note != res.Note) {
+				t.Errorf("%s: %+v, the verdict is %s %q", ck.Name, e, res.Status, res.Note)
+			}
+		}
+	}
+	run := func(ctx context.Context, client *http.Client, ck unlockCheck) model.UnlockResult {
+		return runServices(ctx, client, []unlockCheck{ck}, 1, ipquality.IsPublic, nil)[0]
+	}
+
+	for name, site := range map[string]func(w http.ResponseWriter, host, path string, r *http.Request){
+		"open": func(w http.ResponseWriter, host, path string, r *http.Request) {
+			if _, ok := openSites[host+path]; ok {
+				openSites.serve(w, host, path, r)
+				return
+			}
+			reachSite(w, host)
+		},
+		"403": func(w http.ResponseWriter, _, _ string, _ *http.Request) { w.WriteHeader(http.StatusForbidden) },
+		"sent elsewhere": func(w http.ResponseWriter, _, _ string, _ *http.Request) {
+			w.Header().Set("Location", "https://portal.example/?id=secret")
+			w.WriteHeader(http.StatusFound)
+		},
+	} {
+		client := siteServer(t, site)
+		for _, ck := range all {
+			res := run(context.Background(), client, ck)
+			check(t, ck, res)
+			for _, e := range res.Evidence {
+				if name != "sent elsewhere" && (e.HTTP == 0 || e.Retried) || e.Millis <= 0 || strings.Contains(e.Host+e.Note, "portal") && ck.Name != "Disney+" {
+					t.Errorf("%s/%s: %+v", ck.Name, name, e)
+				}
+			}
+		}
+	}
+
+	type piece struct {
+		addr, status, note string
+		http               int
+		retried            bool
+	}
+	status := func(code int) page { return page{status: code} }
+	unplayable := netflixPage("false", "JP", "", "")
+	isp := page{status: 403, body: `{"cf_details":"You may be connected to a disallowed ISP."}`}
+	for _, c := range []struct {
+		service, name string
+		site          pages
+		want          []piece
+	}{
+		{"ChatGPT", "usable", nil, []piece{{openaiAPI, yes, "", 401, false}, {chatgptWeb, yes, "", 200, false}, {chatgptApp, "", "", 403, false}}},
+		{"ChatGPT", "refused", pages{openaiAPI: apiErr(403, "request_forbidden", "unsupported_country_region_territory"), chatgptWeb: challengePage, chatgptApp: isp},
+			[]piece{{openaiAPI, no, noRegion, 403, false}, {chatgptWeb, model.UnlockChallenge, human, 403, false}, {chatgptApp, unknown, "可能拒绝这个 IP", 403, false}}},
+		{"ChatGPT", "no marks", pages{openaiAPI: status(403), chatgptWeb: body("<title>Welcome</title>"), chatgptApp: status(200)},
+			[]piece{{openaiAPI, unknown, refused, 403, false}, {chatgptWeb, unknown, other, 200, false}, {chatgptApp, "", "", 200, false}}},
+		{"ChatGPT", "401 of another", pages{openaiAPI: status(401), chatgptWeb: status(403)},
+			[]piece{{openaiAPI, unknown, other, 401, false}, {chatgptWeb, unknown, refused, 403, false}}},
+		{"ChatGPT", "app's answer broke off", pages{chatgptApp: {status: 403, body: "{", broken: true}},
+			[]piece{{chatgptApp, model.UnlockError, "连接失败", 403, false}}},
+		{"ChatGPT", "503", pages{openaiAPI: status(503), chatgptWeb: status(503), chatgptApp: status(503)},
+			[]piece{{openaiAPI, unknown, "服务器错误（HTTP 503）", 503, true}, {chatgptWeb, unknown, "服务器错误（HTTP 503）", 503, true}, {chatgptApp, "", "", 503, false}}},
+
+		{"Claude", "website asks", nil, []piece{{claudeAPI, yes, "", 401, false}, {claudeWeb, model.UnlockChallenge, human, 403, false}}},
+		{"Claude", "asked to sign in", pages{claudeWeb: to("/login?returnTo=%2F")}, []piece{{claudeWeb, yes, "", 302, false}}},
+		{"Claude", "opens", pages{claudeWeb: body("<title>Claude</title>")}, []piece{{claudeWeb, yes, "", 200, false}}},
+		{"Claude", "refused", pages{claudeAPI: claudeRefusal, claudeWeb: to("https://www.anthropic.com/app-unavailable-in-region")},
+			[]piece{{claudeAPI, no, "可能是地区或 IP 不受支持", 403, true}, {claudeWeb, no, noRegion, 302, false}}},
+		{"Claude", "no marks", pages{claudeAPI: status(403), claudeWeb: to("https://portal.example/login")},
+			[]piece{{claudeAPI, unknown, refused, 403, false}, {claudeWeb, unknown, other, 302, false}}},
+
+		{"Netflix", "playable", nil, []piece{{netflix1, yes, "", 200, false}, {netflix2, yes, "", 200, false}, {netflix3, yes, "", 200, false}}},
+		{"Netflix", "each its own", pages{netflix1: unplayable, netflix2: status(404), netflix3: status(429)},
+			[]piece{{netflix1, no, "", 200, false}, {netflix2, unknown, other, 404, false}, {netflix3, model.UnlockLimited, "请求过于频繁，稍后再试", 429, false}}},
+	} {
+		t.Run(c.service+"/"+c.name, func(t *testing.T) {
+			t.Parallel()
+			ck := checkOf(t, c.service)[0]
+			res := run(context.Background(), siteServer(t, openSites.with(c.site).serve), ck)
+			check(t, ck, res)
+			for _, want := range c.want {
+				i := slices.IndexFunc(ck.Reqs, func(r unlockReq) bool { return pageKey(r) == want.addr })
+				if e := res.Evidence[i]; e.Status != want.status || e.Note != want.note || e.HTTP != want.http || e.Retried != want.retried || e.Millis <= 0 {
+					t.Errorf("%s: %+v, want %+v", want.addr, e, want)
+				}
+			}
+		})
+	}
+
+	// The second answer counts, and so does the time it took alone.
+	t.Run("retry", func(t *testing.T) {
+		t.Parallel()
+		var asked atomic.Int32
+		client := siteServer(t, func(w http.ResponseWriter, host, path string, r *http.Request) {
+			if host+path == claudeAPI && asked.Add(1) == 1 {
+				claudeRefusal.write(w)
+				return
+			}
+			openSites.serve(w, host, path, r)
+		})
+		res := run(context.Background(), client, checkOf(t, "Claude")[0])
+		wait := int(unlockRetryWait / time.Millisecond)
+		if e := res.Evidence[0]; e.Status != yes || e.Note != "" || e.HTTP != 401 || !e.Retried || e.Millis <= 0 || e.Millis >= wait || res.Millis < wait {
+			t.Errorf("%+v of %+v", e, res)
+		}
+	})
+
+	// No response: nothing but how long it took, and not even that for what
+	// was never sent.
+	t.Run("no response", func(t *testing.T) {
+		client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, context.DeadlineExceeded })}
+		stopped, cancel := context.WithCancel(context.Background())
+		cancel()
+		for _, ck := range all {
+			res := run(context.Background(), client, ck)
+			check(t, ck, res)
+			for _, e := range res.Evidence {
+				if e.Status != model.UnlockError || e.Note != "超时" || e.HTTP != 0 || e.Millis <= 0 || e.Retried || e.IP+e.Country+e.Colo != "" {
+					t.Errorf("%s: timeout: %+v", ck.Name, e)
+				}
+			}
+			for _, e := range run(stopped, client, ck).Evidence {
+				if e.Status != model.UnlockError || e.HTTP != 0 || e.Millis != 0 {
+					t.Errorf("%s: not sent: %+v", ck.Name, e)
+				}
+			}
+		}
+	})
+}
+
+// The trace shows where the website sees the visitor, when it can be
+// trusted to.
+func TestUnlockEvidenceExit(t *testing.T) {
+	const missing = "没有给出出口地址"
+	for _, c := range []struct {
+		name string
+		page page
+		want model.UnlockEvidence
+	}{
+		{"IPv4", body("fl=1\nip=" + ipA + "\r\nloc=JP\r\ncolo=NRT\n"), model.UnlockEvidence{HTTP: 200, IP: ipA, Country: "JP", Colo: "NRT"}},
+		{"IPv6", body("ip=2606:4700:0:0::1111\nloc=US\ncolo=sjc\n"), model.UnlockEvidence{HTTP: 200, IP: "2606:4700::1111", Country: "US", Colo: "SJC"}},
+		{"mapped", body("ip=::ffff:" + ipA + "\nloc=JP\ncolo=NRT"), model.UnlockEvidence{HTTP: 200, IP: ipA, Country: "JP", Colo: "NRT"}},
+		{"last line", body("loc=JP\nip=" + ipA), model.UnlockEvidence{HTTP: 200, IP: ipA, Country: "JP"}},
+		{"no address", body("loc=JP\ncolo=NRT\n"), model.UnlockEvidence{HTTP: 200, Status: model.UnlockUnknown, Note: missing, Country: "JP", Colo: "NRT"}},
+		{"private", body("ip=192.168.1.2\nloc=JP\n"), model.UnlockEvidence{HTTP: 200, Status: model.UnlockUnknown, Note: missing, Country: "JP"}},
+		{"private, mapped", body("ip=::ffff:10.0.0.1\nloc=JP\n"), model.UnlockEvidence{HTTP: 200, Status: model.UnlockUnknown, Note: missing, Country: "JP"}},
+		{"documentation", trace("JP"), model.UnlockEvidence{HTTP: 200, Status: model.UnlockUnknown, Note: missing, Country: "JP", Colo: "NRT"}},
+		{"with a zone", body("ip=2606:4700::1111%en0\n"), model.UnlockEvidence{HTTP: 200, Status: model.UnlockUnknown, Note: missing}},
+		{"not an address", body("ip=<b>x</b>\nloc=JP\n"), model.UnlockEvidence{HTTP: 200, Status: model.UnlockUnknown, Note: missing, Country: "JP"}},
+		{"XX", body("ip=" + ipA + "\nloc=XX\ncolo=NRT\n"), model.UnlockEvidence{HTTP: 200, IP: ipA, Colo: "NRT"}},
+		{"Tor", body("ip=" + ipA + "\nloc=T1\ncolo=NRT\n"), model.UnlockEvidence{HTTP: 200, IP: ipA, Colo: "NRT"}},
+		{"not a country", body("ip=" + ipA + "\nloc=<b\ncolo=NRT\n"), model.UnlockEvidence{HTTP: 200, IP: ipA, Colo: "NRT"}},
+		{"not a data centre", body("ip=" + ipA + "\nloc=JP\ncolo=N1T\n"), model.UnlockEvidence{HTTP: 200, IP: ipA, Country: "JP"}},
+		{"data centre too long", body("ip=" + ipA + "\nloc=JP\ncolo=NRTX\n"), model.UnlockEvidence{HTTP: 200, IP: ipA, Country: "JP"}},
+		{"web page", body("<html>login</html>"), model.UnlockEvidence{HTTP: 200, Status: model.UnlockUnknown, Note: missing}},
+		// What arrived may be only the start of the address.
+		{"broke off", page{body: "loc=JP\nip=45.76.211.3", broken: true}, model.UnlockEvidence{HTTP: 200, Status: model.UnlockError, Note: "连接失败", Country: "JP"}},
+		{"challenge", page{status: 403, head: challengePage.head, body: "ip=" + ipA + "\nloc=JP\n"}, model.UnlockEvidence{HTTP: 403, Status: model.UnlockChallenge, Note: "网站要求人机验证"}},
+		{"503", page{status: 503}, model.UnlockEvidence{HTTP: 503, Status: model.UnlockUnknown, Note: "服务器错误（HTTP 503）"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			client := siteServer(t, openSites.with(pages{chatgptTrace: c.page, claudeTrace: c.page}).serve)
+			for service, host := range map[string]string{"ChatGPT": "chatgpt.com", "Claude": "claude.ai"} {
+				got := runUnlockChecks(context.Background(), client, checkOf(t, service), ipquality.IsPublic, nil)[0].Evidence[2]
+				want := c.want
+				want.Kind, want.Host, want.Millis = model.EvidenceExit, host, got.Millis
+				if got != want || got.Millis <= 0 {
+					t.Errorf("%s: %+v, want %+v", service, got, want)
+				}
+			}
+		})
+	}
+
+	// The service decides which addresses are public (Service.publicAddr).
+	st := newSites()
+	st.answer = func(r *http.Request) string {
+		if r.URL.Host+r.URL.Path == claudeTrace {
+			return "ip=192.0.2.1\nloc=JP\n"
+		}
+		return ""
+	}
+	h := probeHarness(t, st)
+	h.s.probePublic = func(ip netip.Addr) bool { return ip == netip.MustParseAddr("192.0.2.1") }
+	startCore(t, h)
+	if err := h.s.ProbeUnlock(node); err != nil {
+		t.Fatal(err)
+	}
+	if e := waitRuns(t, h).Unlock[node].Results[1].Evidence; len(e) != 3 || e[2].IP != "192.0.2.1" {
+		t.Errorf("evidence = %+v", e)
+	}
+}
+
+// What the tables ask for, by method and address, and how often. It is
+// spelled out here so that a change of the tables does not go unnoticed.
+func TestUnlockRequestsUnchanged(t *testing.T) {
+	once := []string{ // never made again
+		"GET https://chatgpt.com/cdn-cgi/trace",
+		"GET https://ios.chat.openai.com/",
+		"GET https://claude.ai/cdn-cgi/trace",
+		"GET https://www.google.com/search?q=lanflow",
+		"HEAD https://github.com/robots.txt",
+		"GET https://api.githubcopilot.com/_ping",
+		"GET https://registry-1.docker.io/v2/",
+		"GET https://registry.npmjs.org/-/ping",
+		"GET https://pypi.org/simple/six/",
+		"GET https://aistudio.google.com/",
+		"GET https://play.googleapis.com/generate_204",
+		"GET https://captive.apple.com/hotspot-detect.html",
+	}
+	again := []string{ // when the server failed
+		"GET https://api.openai.com/v1/models",
+		"GET https://chatgpt.com/",
+		"GET https://api.anthropic.com/v1/models",
+		"GET https://claude.ai/",
+		"GET https://gemini.google.com/",
+		"GET https://www.netflix.com/title/" + netflixLicensed1,
+		"GET https://www.netflix.com/title/" + netflixLicensed2,
+		"GET https://www.netflix.com/title/" + netflixOriginal,
+		"GET https://www.youtube.com/premium?hl=en",
+		"GET https://www.disneyplus.com/",
+		"GET https://www.tiktok.com/explore",
+		"GET https://spclient.wg.spotify.com/signup/public/v1/account?validate=1",
+		"GET https://www.bing.com/",
+	}
+	for _, c := range []struct {
+		name  string
+		serve func(w http.ResponseWriter, host, path string, r *http.Request)
+		again []string
+	}{
+		{"open", func(w http.ResponseWriter, host, path string, r *http.Request) {
+			if _, ok := openSites[host+path]; ok {
+				openSites.serve(w, host, path, r)
+				return
+			}
+			reachSite(w, host)
+		}, nil},
+		{"403", func(w http.ResponseWriter, _, _ string, _ *http.Request) { w.WriteHeader(403) }, nil},
+		{"Claude refuses", openSites.with(pages{claudeAPI: claudeRefusal}).serve, []string{"GET https://api.anthropic.com/v1/models"}},
+		{"503", func(w http.ResponseWriter, _, _ string, _ *http.Request) { w.WriteHeader(503) }, again},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			client := siteServer(t, c.serve)
+			var mu sync.Mutex
+			var got []string
+			base := client.Transport
+			client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				mu.Lock()
+				got = append(got, r.Method+" "+r.URL.String())
+				mu.Unlock()
+				return base.RoundTrip(r)
+			})
+			runUnlockChecks(context.Background(), client, unlockChecks, ipquality.IsPublic, nil)
+			runReachChecks(context.Background(), client, reachChecks, ipquality.IsPublic, nil)
+			want := slices.Concat(once, again, c.again)
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("asked\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		})
 	}
 }
 
