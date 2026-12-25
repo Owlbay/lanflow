@@ -196,7 +196,7 @@ func TestCaptureLifecycle(t *testing.T) {
 	s.capst.lastID = 7
 	s.capst.mu.Unlock()
 	r.cmd.Process.Kill()
-	if !waitForLong(func() bool {
+	if !waitFor(func() bool {
 		s.capst.mu.Lock()
 		defer s.capst.mu.Unlock()
 		return s.capst.run != nil && s.capst.run != r
@@ -317,17 +317,6 @@ func installWithIssuer(s *Service) error {
 	}
 	defer func() { TrustHooks.Install = old }()
 	return s.InstallCACert()
-}
-
-func waitForLong(cond func() bool) bool {
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return true
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	return cond()
 }
 
 func TestCaptureAppFor(t *testing.T) {

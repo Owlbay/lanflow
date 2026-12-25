@@ -1252,9 +1252,10 @@ func sampleProxies() map[string]controller.Proxy {
 	return m
 }
 
-// waitFor polls cond for up to 2 s.
+// waitFor polls cond for up to 10 s: what takes half a second here takes over
+// 2 s under the race detector on a CI runner. It returns as soon as cond holds.
 func waitFor(cond func() bool) bool {
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return true
