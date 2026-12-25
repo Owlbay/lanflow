@@ -145,7 +145,7 @@ func (p *Page) aggGraph(c *ui.Context) {
 			})
 		}
 		stat(visible, i18n.T("节点|计数"))
-		stat(len(pv.Groups), i18n.T("代理组"))
+		stat(len(pv.Groups), i18n.T("代理组|计数"))
 		stat(pv.RuleSets, i18n.T("规则集"))
 	})
 	for i := range pv.GroupViews {

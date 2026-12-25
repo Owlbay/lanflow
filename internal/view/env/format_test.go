@@ -127,12 +127,13 @@ func TestUIStateSaver(t *testing.T) {
 func TestFmtDateByLanguage(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	d := time.Date(2026, 11, 1, 10, 21, 0, 0, time.Local)
-	if got := FmtDate(d); got != "2026-11-01" {
-		t.Errorf("zh %q", got)
-	}
-	i18n.SetLang(i18n.EN)
-	if got, gotT := FmtDate(d), FmtDateTime(d); got != "Nov 1, 2026" || gotT != "Nov 1, 2026 10:21" {
-		t.Errorf("en %q %q", got, gotT)
+	for lang, want := range map[string]string{
+		i18n.ZH: "2026-11-01", i18n.EN: "Nov 1, 2026", i18n.JA: "2026/11/01", i18n.KO: "2026. 11. 1.",
+	} {
+		i18n.SetLang(lang)
+		if got, gotT := FmtDate(d), FmtDateTime(d); got != want || gotT != want+" 10:21" {
+			t.Errorf("%s: %q %q", lang, got, gotT)
+		}
 	}
 }
 

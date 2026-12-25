@@ -808,6 +808,32 @@ func sameInk(a, b *image.RGBA, r ui.Rect) bool {
 	return true
 }
 
+// TestSidebarStatusWhole: the longest state, that no app uses the proxy, is
+// whole beside or over each mode.
+func TestSidebarStatusWhole(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, lang := range i18n.Languages {
+		i18n.SetLang(lang)
+		api, _, tt := newSketch(t)
+		speak(t, api, lang)
+		if err := api.SetSystemProxy(false); err != nil {
+			t.Fatal(err)
+		}
+		for _, mode := range []model.Mode{model.ModeRule, model.ModeGlobal, model.ModeDirect} {
+			if err := api.SetMode(mode); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			for _, text := range []string{i18n.T("没有应用走代理"), i18n.Tf("%s模式", env.ModeName(mode))} {
+				if !tt.HasText(text) {
+					t.Errorf("%s: no %q: %q", lang, text, tt.Texts())
+				}
+			}
+			wordsWhole(t, tt)
+		}
+	}
+}
+
 // TestShellNamesWhole: no name of a page, no number of connections and no state
 // of the status is cut, on the sidebars and on the rail, also with the text
 // enlarged by the system.

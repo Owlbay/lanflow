@@ -1421,7 +1421,7 @@ func (s *Service) handleCrash(cause error) {
 	s.state.crashTimer = timer
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
-	detail := i18n.Tf("%s。%s将在 %s 后自动重试启动（第 %d/%d 次）。", msg, proxyOffText(g), formatBackoffDelay(delay), attempt+1, maxAttempts)
+	detail := retryDetail(msg, proxyOffText(g), delay, attempt, maxAttempts)
 	s.notify(Notice{Kind: "core-crash", Title: i18n.T("Mihomo 内核意外退出"), Detail: detail, System: true})
 }
 
@@ -1454,7 +1454,7 @@ func (s *Service) crashedCircuitOpenLocked(msg string, g coreGone) {
 	s.setCoreLocked(model.CoreError, msg)
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
-	detail := i18n.Tf("%s。%s短时间内连续崩溃次数过多，已暂停自动重启，请在「日志」中查看原因后手动启动。", msg, proxyOffText(g))
+	detail := pausedDetail(msg, proxyOffText(g))
 	s.notify(Notice{Kind: "core-crash", Title: i18n.T("Mihomo 内核意外退出"), Detail: detail, System: true})
 }
 
@@ -1493,6 +1493,27 @@ func (s *Service) coreDownLocked() coreGone {
 	}
 	s.mu.Unlock()
 	return s.coreGoneCleanupLocked()
+}
+
+// beforeNext is sentence s ready for the next one to be written after it: a
+// Latin full stop (English, Korean) takes a space, 。 (Chinese, Japanese)
+// none. "" stays "".
+func beforeNext(s string) string {
+	if strings.HasSuffix(s, ".") {
+		return s + " "
+	}
+	return s
+}
+
+// retryDetail says why the core went away, what became of the system proxy
+// (off, which may be "") and when the next automatic start is.
+func retryDetail(msg, off string, delay time.Duration, attempt, maxAttempts int) string {
+	return i18n.Tf("%s。%s将在 %s 后自动重试启动（第 %d/%d 次）。", msg, beforeNext(off), formatBackoffDelay(delay), attempt+1, maxAttempts)
+}
+
+// pausedDetail is retryDetail once automatic restarts are paused.
+func pausedDetail(msg, off string) string {
+	return i18n.Tf("%s。%s短时间内连续崩溃次数过多，已暂停自动重启，请在「日志」中查看原因后手动启动。", msg, beforeNext(off))
 }
 
 // proxyOffText is what to tell the user about the system proxy when it is

@@ -214,7 +214,7 @@ func writeSnapshots(t *testing.T, list []snapshot, sizes []snapWindow, open func
 					}
 					pass(tt, time.Second) // a dialog or a menu is in place
 					tt.Frame()
-					onlyEnglish(t, tt, lang)
+					noChinese(t, tt, lang)
 					f, err := os.Create(filepath.Join(dir, sh.name+"-"+sz.name+"-"+theme+".png"))
 					if err != nil {
 						t.Fatal(err)

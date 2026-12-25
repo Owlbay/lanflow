@@ -16,7 +16,7 @@ macOS · Windows · Linux · Android
 
 </div>
 
-Lanflow 用来管理订阅、切换节点、按规则分流，支持**系统代理**和 **TUN 模式**。界面用 [MyGo](https://github.com/egoist/mygo) 的原生 UI 绘制，有简体中文和 English 两种语言。
+Lanflow 用来管理订阅、切换节点、按规则分流，支持**系统代理**和 **TUN 模式**。界面用 [MyGo](https://github.com/egoist/mygo) 的原生 UI 绘制，有简体中文、English、日本語和 한국어 四种语言。
 
 ## 特点
 

@@ -10,4 +10,8 @@
     <string name="lanflow_widget_default_node">Tap power to connect</string>
     <string name="lanflow_widget_toggle_cd">Toggle proxy</string>
     <string name="lanflow_widget_mode_cd">Switch routing mode</string>
+    <string name="lanflow_widget_status_connecting">Connecting…</string>
+    <string name="lanflow_widget_status_connected">Connected</string>
+    <string name="lanflow_widget_connect_vpn">Connect VPN</string>
+    <string name="lanflow_widget_disconnect_vpn">Disconnect VPN</string>
 </resources>

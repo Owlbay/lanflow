@@ -351,15 +351,21 @@ func phoneClick(t *testing.T, tt *ui.Tester, text string) {
 	t.Fatalf("cannot scroll %q above the bottom bar", text)
 }
 
-// TestPhoneEnglishUIHasNoChinese renders the phone's pages, 更多, 设置 and
-// its sections in English, core running and stopped, and fails on
-// Chinese left in the chrome, as TestEnglishUIHasNoChinese does for the
-// desktop.
-func TestPhoneEnglishUIHasNoChinese(t *testing.T) {
-	i18n.SetLang(i18n.EN)
+// TestPhoneTranslatedUIHasNoChinese renders the phone's pages, 更多, 设置 and
+// its sections in each language but Chinese, core running and stopped, and
+// fails on Chinese left in the chrome, as TestTranslatedUIHasNoChinese does for
+// the desktop.
+func TestPhoneTranslatedUIHasNoChinese(t *testing.T) {
+	for _, lang := range translations {
+		t.Run(lang, func(t *testing.T) { phoneUIHasNoChinese(t, lang) })
+	}
+}
+
+func phoneUIHasNoChinese(t *testing.T, lang string) {
+	i18n.SetLang(lang)
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	api, s, tt := newPhoneSketch(t)
-	c := &englishChecker{t: t, data: append(api.DataStrings(), i18n.Autonym(i18n.ZH)), seen: map[string]bool{}}
+	c := newChineseChecker(t, lang, api.DataStrings()...)
 	for _, running := range []bool{true, false} {
 		if !running {
 			if err := api.StopCore(); err != nil {

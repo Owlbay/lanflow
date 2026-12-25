@@ -1,6 +1,8 @@
 package env
 
 import (
+	"iter"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -75,6 +77,55 @@ func segmentWidths(c *ui.Context, items []string, room float32) (least []float32
 	return least, need, true
 }
 
+// SegmentWidth is how wide a Segment is that shows each of items on one line.
+func SegmentWidth(c *ui.Context, items []string) float32 {
+	_, need, _ := segmentWidths(c, items, 0)
+	return need + 2*segmentInset
+}
+
+// clearEnds widens the outermost of a Segment's segments, least wide, that
+// scroll in a view so wide. With one end at the view's edge, the segment cut off
+// at the other may show less of itself than a finger needs (TouchSize): then the
+// outermost grows by what shows, which pushes it out, under the chevron. It grows
+// no wider than fits in the view with the slider's margins; the rest is the room
+// to leave after the first and before the last.
+func clearEnds(least []float32, view float32) (afterFirst, beforeLast float32) {
+	most := view - 2*segmentInset - 2 // positions round
+	first, last := sliver(slices.Values(least), view), sliver(backward(least), view)
+	widen := func(w *float32, by float32) (rest float32) {
+		grow := min(by, max(0, most-*w))
+		*w += grow
+		return by - grow
+	}
+	return widen(&least[0], first), widen(&least[len(least)-1], last)
+}
+
+// sliver is a little more than what shows, where that is less than TouchSize,
+// of the segment that a view so wide cuts off, the first of widths at its edge.
+func sliver(widths iter.Seq[float32], view float32) float32 {
+	left := view - segmentInset
+	for w := range widths {
+		if w > left {
+			if left < TouchSize {
+				return max(left, 0) + 1 // positions round
+			}
+			return 0
+		}
+		left -= w
+	}
+	return 0
+}
+
+func backward(widths []float32) iter.Seq[float32] {
+	return func(yield func(float32) bool) {
+		for _, w := range slices.Backward(widths) {
+			if !yield(w) {
+				return
+			}
+		}
+	}
+}
+
 // Segment is a segmented control showing items, of which sel is chosen: a
 // slider moves to it. onPick gets another one the user chose, by a click or
 // with the arrows; the slider goes once the next build's sel says so. Name
@@ -131,25 +182,37 @@ func segments(c *ui.Context, items, names []string, sel int, onPick func(int), s
 	}
 	least, need, fits := segmentWidths(c, items, room)
 	strip := scroll != nil || !fits
+	pads, sizes := make([]float32, len(items)), make([]float32, len(items)) // sizes: of the text, if not the usual one
+	for i, item := range items {
+		pads[i] = segmentPad
+		if over := least[i] - m.room; strip && m.room > 0 && over > 0 { // as wide as the control
+			pads[i] = max(pads[i]-over/2, segmentPad/2)
+			least[i] -= 2 * (segmentPad - pads[i])
+			if least[i] > m.room { // enlarged, its text is as much smaller as that needs
+				size, weight := TextStyle(c, TextSegment)
+				sizes[i] = FitText(c, size, weight, m.room-2*pads[i], item)
+				w, _ := c.MeasureText(0, ui.Span{Text: item, Size: sizes[i], Weight: weight})
+				least[i] = w + 2*pads[i]
+			}
+		}
+	}
+	edge := float32(stripFade)
+	var afterFirst, beforeLast float32
 	if scroll == nil {
-		scroll = &m.scroll
+		scroll, edge = &m.scroll, max(edge, TouchSize)
+		if strip && m.room > 0 {
+			afterFirst, beforeLast = clearEnds(least, m.room+2*segmentInset)
+			edge += max(afterFirst, beforeLast) // what shows beyond that room is enough, too
+		}
 	}
 
 	var chosen ui.Element
 	build := func() {
 		for i, item := range items {
-			pad, fit := float32(segmentPad), float32(0)
-			if over := least[i] - m.room; strip && m.room > 0 && over > 0 { // as wide as the control
-				pad = max(pad-over/2, segmentPad/2)
-				least[i] -= 2 * (segmentPad - pad)
-				if least[i] > m.room { // enlarged, its text is as much smaller as that needs
-					size, weight := TextStyle(c, TextSegment)
-					fit = FitText(c, size, weight, m.room-2*pad, item)
-					w, _ := c.MeasureText(0, ui.Span{Text: item, Size: fit, Weight: weight})
-					least[i] = w + 2*pad
-				}
+			if i == len(items)-1 && beforeLast > 0 {
+				ui.Box(c).Width(beforeLast).Shrink(0)
 			}
-			seg := parts.Segment(i).MinHeight(s.Control).Padding(4, pad).Grow(1).Shrink(1).MinWidth(least[i]).
+			seg := parts.Segment(i).MinHeight(s.Control).Padding(4, pads[i]).Grow(1).Shrink(1).MinWidth(least[i]).
 				Radius(RadiusFull).FocusRingOffset(-segmentInset).Cursor(ui.CursorPointer)
 			if names[i] != item {
 				seg.Label(names[i])
@@ -163,11 +226,14 @@ func segments(c *ui.Context, items, names []string, sel int, onPick func(int), s
 				if strip {
 					text.SingleLine()
 				}
-				if fit > 0 {
-					text.FontSize(fit)
+				if sizes[i] > 0 {
+					text.FontSize(sizes[i])
 				}
 				OneLine(c, text).Shrink(1).MinWidth(0).TextAlign(ui.Center).TextColor(fg)
 			})
+			if i == 0 && afterFirst > 0 {
+				ui.Box(c).Width(afterFirst).Shrink(0)
+			}
 		}
 	}
 	slider := func(p *ui.Painter, r ui.Rect) {
@@ -201,7 +267,7 @@ func segments(c *ui.Context, items, names []string, sel int, onPick func(int), s
 				ui.Row(c).Shrink(0).MinWidthPercent(100).PaddingX(segmentInset).AlignItems(ui.Stretch).Children(build).Draw(slider)
 			})
 			if chosen.Valid() {
-				revealSegment(c, view, chosen, sel, scroll)
+				revealSegment(c, view, chosen, sel, scroll, edge)
 			}
 			if left {
 				stripArrow(c, "left", chevronLeft).Left(stripArrowSide)
@@ -287,11 +353,11 @@ func stripArrow(c *ui.Context, key string, icon *ui.SVG) ui.Element {
 }
 
 // revealSegment scrolls a strip sideways to show its chosen segment clear of
-// the fading edges, once for each choice and each width of the strip.
+// the fading edges, or as far from them as edge says, once for each choice and each width of the strip.
 // ScrollIntoView would also scroll the page around the strip. It reads the
 // previous frame's boxes, so it waits for a frame that drew the segment as
 // chosen.
-func revealSegment(c *ui.Context, view, seg ui.Element, n int, scroll *ui.ScrollState) {
+func revealSegment(c *ui.Context, view, seg ui.Element, n int, scroll *ui.ScrollState, edge float32) {
 	type shown struct {
 		n     int
 		w     float32
@@ -314,10 +380,10 @@ func revealSegment(c *ui.Context, view, seg ui.Element, n int, scroll *ui.Scroll
 	last.drawn = true
 	// The container keeps X within the content, where an end has no fade.
 	// One about as wide as it shows its start.
-	if d := min(r.X+r.W-(v.X+v.W-stripFade), r.X-v.X-segmentInset); d > 0 {
+	if d := min(r.X+r.W-(v.X+v.W-edge), r.X-v.X-segmentInset); d > 0 {
 		scroll.X += d
 		c.AnimationFrame()
-	} else if d := v.X + stripFade - r.X; d > 0 && scroll.X > 0 {
+	} else if d := v.X + edge - r.X; d > 0 && scroll.X > 0 {
 		scroll.X = max(0, scroll.X-d)
 		c.AnimationFrame()
 	}

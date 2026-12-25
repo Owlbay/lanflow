@@ -290,12 +290,19 @@ func (p *Page) sectionList(c *ui.Context) {
 	if w, h := c.Size(); env.FormOf(c) == env.FormTablet && w > h {
 		width = 176
 	}
-	col := ui.Scroll(c.Key("sections")).Width(z.PagePad+width*env.TextScale(c)).Shrink(0).Scrollbars(false).Padding(0, 0, 24, z.PagePad).Gap(2).
+	width *= env.TextScale(c)
+	const pad, gap = 12, 10
+	size, weight := env.TextStyle(c, env.TextBodyStrong)
+	for _, tab := range p.tabsShown() { // a long name, as in Japanese, makes it wider
+		w, _ := c.MeasureText(0, ui.Span{Text: i18n.T(tabNames[tab]), Size: size, Weight: weight})
+		width = max(width, 2*pad+z.Icon+gap+w+1)
+	}
+	col := ui.Scroll(c.Key("sections")).Width(z.PagePad+width).Shrink(0).Scrollbars(false).Padding(0, 0, 24, z.PagePad).Gap(2).
 		Role(ui.RoleTabList).Label(i18n.T("设置分栏")).FocusGroup(ui.Vertical)
 	col.Children(func() {
 		for _, tab := range p.tabsShown() {
 			on := tab == p.tab
-			item := ui.ButtonBase(c.Key(tabKeys[tab])).Row().FillWidth().MinHeight(z.MenuItem).Padding(4, 12).Gap(10).Shrink(0).
+			item := ui.ButtonBase(c.Key(tabKeys[tab])).Row().FillWidth().MinHeight(z.MenuItem).Padding(4, pad).Gap(gap).Shrink(0).
 				AlignItems(ui.Center).Justify(ui.Start).Radius(z.FieldRadius).FocusRingOffset(-2).
 				Role(ui.RoleTab).Selected(on).Label(i18n.T(tabNames[tab])).Cursor(ui.CursorPointer).TextColor(k.Text)
 			hoverGround(c, item, z.FieldRadius)

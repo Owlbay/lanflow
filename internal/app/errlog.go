@@ -5,8 +5,11 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"lanflow/internal/applog"
 	"lanflow/internal/i18n"
@@ -70,9 +73,58 @@ func (s *Service) CatchPanic(where string) {
 
 var exitStatusRe = regexp.MustCompile(`exit status (-?\d+)`)
 
-// recentLogRe finds the words before the core's last log lines, in either
-// language (core.exitError and the phone tunnels write them).
-var recentLogRe = regexp.MustCompile(`最近日志：|(?i:recent log:)`)
+// recentLogKeys are the texts that put the core's last log lines after the
+// reason of an exit (core.exitError and the phone tunnels write them).
+var recentLogKeys = []string{"，最近日志：\n", "系统 VPN 已断开，最近日志：\n%s", "系统 VPN 已断开（%s），最近日志：\n%s"}
+
+// exitTextLanguages are the languages an exit's text may be in: the one
+// shown first, as a text is seldom older than a change of the language and
+// asking for another one loads its table.
+func exitTextLanguages() []string {
+	shown := i18n.Lang()
+	return append([]string{shown}, slices.DeleteFunc(slices.Clone(i18n.Languages), func(l string) bool { return l == shown })...)
+}
+
+// cutRecentLog splits the text of a core exit into the reason and the log
+// lines after it.
+func cutRecentLog(text string) (reason, tail string, ok bool) {
+	if !strings.Contains(text, "\n") {
+		return text, "", false
+	}
+	for _, lang := range exitTextLanguages() {
+		for _, key := range recentLogKeys {
+			if reason, tail, ok = strings.Cut(text, recentLogMark(i18n.In(lang, key))); ok {
+				return strings.TrimRightFunc(reason, func(r rune) bool { return isStop(r) || unicode.IsSpace(r) }), strings.TrimLeft(tail, "\n"), true
+			}
+		}
+	}
+	return text, "", false
+}
+
+// recentLogMark is the last clause of the first line of format, which
+// announces the log, with the line's end: "Recent log:\n".
+func recentLogMark(format string) string {
+	line, _, _ := strings.Cut(format, "\n")
+	words := strings.TrimRightFunc(line, isStop) // the colon ends the mark
+	start := 0
+	for i, r := range words {
+		if isStop(r) {
+			start = i + utf8.RuneLen(r)
+		}
+	}
+	return strings.TrimSpace(line[start:]) + "\n"
+}
+
+// isStop reports whether r is a mark like a comma, a full stop or a colon.
+func isStop(r rune) bool { return unicode.Is(unicode.Po, r) }
+
+// exitedWithZero reports whether reason tells the exit code 0, which has
+// no exec.ExitError and is worded by the core's runners.
+func exitedWithZero(reason string) bool {
+	return strings.Contains(reason, "0") && slices.ContainsFunc(exitTextLanguages(), func(lang string) bool {
+		return strings.Contains(reason, i18n.In(lang, "退出码 0"))
+	})
+}
 
 // recordCoreExit records an unexpected exit of the core: the reason with
 // the exit code, and the core's last log lines (core.exitError puts them
@@ -81,6 +133,10 @@ func (s *Service) recordCoreExit(cause error) {
 	text := i18n.T("内核意外退出")
 	if cause != nil {
 		text = cause.Error()
+	}
+	msg, tail, ok := cutRecentLog(text)
+	if !ok {
+		msg, tail, _ = strings.Cut(text, "\n")
 	}
 	var code *int
 	var ee *exec.ExitError
@@ -91,15 +147,9 @@ func (s *Service) recordCoreExit(cause error) {
 		if c, err := strconv.Atoi(m[1]); err == nil {
 			code = &c
 		}
-	} else if strings.Contains(text, "退出码 0") || strings.Contains(text, "exit code 0") {
+	} else if exitedWithZero(msg) {
 		c := 0
 		code = &c
-	}
-	msg, tail := text, ""
-	if m := recentLogRe.FindStringIndex(text); m != nil {
-		msg, tail = strings.TrimRight(text[:m[0]], "，,;. \n"), strings.TrimLeft(text[m[1]:], "\n")
-	} else if first, rest, ok := strings.Cut(text, "\n"); ok {
-		msg, tail = first, rest
 	}
 	s.elog.AddExit(msg, code, tail)
 }
