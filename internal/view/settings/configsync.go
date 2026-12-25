@@ -11,6 +11,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 )
 
@@ -50,11 +51,31 @@ type syncDiff struct {
 	paged   bool // opened as a phone's page (phoneSyncDiff)
 }
 
+// onIOS reports whether e is a phone or tablet of Apple's.
+func onIOS(e *env.Env) bool { return e.Mobile && !env.Material() }
+
+// iCloudReason is why iCloud Drive cannot be chosen there.
+func iCloudReason() string {
+	_, detail := app.PermissionText(perm.ICloud)
+	return strings.TrimSuffix(detail, i18n.T("。")) // a line of a row has no stop
+}
+
+// iCloudRow says so under 同步位置, with the way to the system settings. iOS
+// keeps the choice on the list either way (specs/permission-on-use §2.1).
+func iCloudRow(c *ui.Context, e *env.Env, st model.ConfigSyncStatus) {
+	if !onIOS(e) || st.ICloudAvailable {
+		return
+	}
+	name, _ := env.PermissionName(perm.ICloud)
+	e.PermissionRow(c, name, env.PermissionNote{Text: iCloudReason(), Tone: env.PermissionWarn, Missing: true,
+		Button: e.OpenSettingsLabel(), OnTap: func() { e.OpenPermissionSettings(perm.ICloud) }}, nil)
+}
+
 // syncModes are the choices of 同步位置 and the one in effect.
-func syncModes(st model.ConfigSyncStatus) (cur string, opts []string, pick func(*Page, string)) {
+func syncModes(e *env.Env, st model.ConfigSyncStatus) (cur string, opts []string, pick func(*Page, string)) {
 	off, icloud, folder := i18n.T("关闭|开关"), i18n.T("iCloud 云盘"), i18n.T("自定义文件夹…")
 	opts = []string{off}
-	if st.ICloudAvailable || st.Mode == model.SyncICloud {
+	if st.ICloudAvailable || st.Mode == model.SyncICloud || onIOS(e) {
 		opts = append(opts, icloud)
 	}
 	opts = append(opts, folder)
@@ -70,6 +91,13 @@ func syncModes(st model.ConfigSyncStatus) (cur string, opts []string, pick func(
 		case off:
 			p.setSync(model.SyncOff, "", "")
 		case icloud:
+			// As it is now, not as it was when the choices were listed.
+			if now := p.e.API.ConfigSyncStatus(); onIOS(p.e) && !now.ICloudAvailable {
+				if now.Mode != model.SyncICloud {
+					p.e.Toast(iCloudReason(), false) // and stays as it is
+				}
+				return
+			}
 			p.setSync(model.SyncICloud, "", "")
 		case folder:
 			go p.pickSyncFolder()
@@ -197,7 +225,7 @@ func (p *Page) configSyncSection(c *ui.Context, _ *ui.Theme) {
 	busy := p.sync.busy
 	p.mu.Unlock()
 	e.Kit.Section(c, i18n.T("配置同步"), i18n.T("同步设置、规则和订阅"), func() {
-		cur, opts, pick := syncModes(st)
+		cur, opts, pick := syncModes(e, st)
 		e.Kit.Row(c, i18n.T("同步位置"), syncModeDesc(e, st), func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if busy {
@@ -209,6 +237,7 @@ func (p *Page) configSyncSection(c *ui.Context, _ *ui.Theme) {
 				}
 			})
 		})
+		iCloudRow(c, e, st)
 		if st.Path == "" {
 			wrapRow(c, i18n.T("直接导入"), syncImportDesc(st), func() {
 				ui.Row(c).Gap(8).Wrap().Children(func() {
@@ -263,7 +292,7 @@ func (p *Page) phoneConfigSync(c *ui.Context) {
 	p.mu.Lock()
 	busy := p.sync.busy
 	p.mu.Unlock()
-	cur, opts, pick := syncModes(st)
+	cur, opts, pick := syncModes(e, st)
 	foot := i18n.T("同步设置、覆写、自定义规则和订阅。")
 	if !st.Encrypted {
 		foot = i18n.T("同步设置、覆写、自定义规则和订阅。订阅链接留在本机的安全存储中")
@@ -276,6 +305,7 @@ func (p *Page) phoneConfigSync(c *ui.Context) {
 		if p.navRow(c, i18n.T("同步位置"), "", value) && !busy {
 			p.pushChoice(i18n.T("同步位置"), cur, opts, func(v string) { pick(p, v) })
 		}
+		iCloudRow(c, e, st)
 		if st.Path == "" {
 			importLabel := i18n.T("从 iCloud / 文件导入…")
 			if env.Material() {
