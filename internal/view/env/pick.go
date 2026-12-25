@@ -407,6 +407,8 @@ func (st *picking) pane(c *ui.Context, float, soon bool, changed func()) (done b
 			Margin(0, lifted.right, 0, lifted.left)
 		if mouse { // elsewhere it would bring the keyboard over the rows
 			field.AutoFocus()
+		} else {
+			noEditMenuOver(c, field)
 		}
 		shown := o.match(st.query)
 		places := o.places(shown)

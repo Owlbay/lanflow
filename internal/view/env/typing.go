@@ -2,6 +2,7 @@ package env
 
 import (
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -22,6 +23,32 @@ type typing struct {
 
 	in   ui.Element // the field that composes, once it is built
 	grab func()     // has a button take the focus from it, as soon as it is built
+
+	press pressing // since a finger came down
+}
+
+type pressing uint8
+
+const (
+	pressAhead pressing = iota // not yet: what scrolls has it wait
+	pressOn
+	pressOver
+)
+
+// follow has w know of the presses in the window until the next build.
+func (w *typing) follow(c *ui.Context) {
+	c.Root().ObserveInput(func(ev ui.InputEvent) {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			w.press = pressOn
+		case ui.InputPointerUp:
+			w.press = pressOver
+			// Not the end of a press that turned into scrolling, or was taken.
+			if !ev.Canceled {
+				w.lifted = true
+			}
+		}
+	})
 }
 
 // typedField is a field's part of it, and forgets the field once it is gone.
@@ -29,6 +56,63 @@ type typedField struct {
 	w      *typing
 	id     uint64
 	edited bool // since DropComposed last saw to what it holds
+
+	focused bool      // it has the focus, as last built
+	landed  time.Time // when a finger came down since, and is still there
+	beside  bool      // not on the field
+	client  noText    // takes the field's place meanwhile
+}
+
+// pressWait is longer than MyGo has a finger wait on what scrolls before it
+// presses. A mouse, which hovers, does not press in that time.
+const pressWait = 150 * time.Millisecond
+
+// besides reports whether a finger is down that landed elsewhere than on the
+// field f while it had the focus.
+func (f *typedField) besides(c *ui.Context, focused, on bool) bool {
+	if FormOf(c) == FormDesktop {
+		return false
+	}
+	down := c.Root().Hovered() // from when a finger lands until it lifts or scrolls
+	if !focused {
+		f.focused, f.landed, f.beside = false, time.Time{}, false
+		return false
+	}
+	if !f.focused || !down {
+		f.w.press = pressAhead
+	}
+	f.focused = true
+	f.w.follow(c)
+	switch {
+	case !down:
+		f.landed, f.beside, f.client.at = time.Time{}, false, 0
+	case f.landed.IsZero():
+		f.landed, f.beside = c.Now(), !on
+		c.After(pressWait)
+	}
+	return f.beside && (f.w.press == pressOn || f.w.press == pressAhead && c.Now().Sub(f.landed) < pressWait)
+}
+
+// noEditMenu keeps the system's edit menu from coming over in, the field f, as
+// a finger taps something else that leaves the focus there. MyGo takes any tap
+// that changes neither the focus nor the caret for one on the caret. It asks
+// the field's text client for the caret: while the finger is down another one
+// takes its place, whose caret is elsewhere in every build. The focus stays, and
+// with it the keyboard, which one it is and the caret that shows.
+//
+// Not so while an input method composes, which a change of the client ends: what
+// that commits may move the thing pressed from under the finger. Nor with a
+// selection, which gets no such menu but has handles, which would go.
+func (f *typedField) noEditMenu(c *ui.Context, in ui.Element, value string) {
+	if !f.besides(c, in.Focused(), in.Hovered()) || in.Composing() {
+		return
+	}
+	if anchor, caret := in.TextAnchorCaret(); anchor == caret {
+		// Where neither the field's can be nor this one's was in the build before,
+		// in which the finger may have come down.
+		f.client.at = max(f.client.at, ui.UTF16Len(value)) + 1
+		in.HandleTextInput(&f.client)
+	}
 }
 
 func (f *typedField) Close() error {
@@ -58,6 +142,7 @@ func typed(c *ui.Context, in ui.Element, value *string, all bool) ui.Element {
 	w, id := typingOf(c), in.ID()
 	f := ui.Local(in, "typed", func() typedField { return typedField{w: w, id: id} })
 	typedInDialog(c, in, all)
+	f.noEditMenu(c, in, *value)
 	inView := func() { // where a reason that came into view has taken it out
 		if all && inDialog(c) {
 			in.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
@@ -97,6 +182,21 @@ func typed(c *ui.Context, in ui.Element, value *string, all bool) ui.Element {
 		in.Focus(ui.FocusOptions{PreventScroll: true})
 	}
 	return in
+}
+
+// noEditMenuOver is noEditMenu for f, a SearchBox, whose text client is out of
+// reach: an element beside it has the focus while the finger is down. That is
+// for a field with the keyboard of any text alone, which the element has too.
+func noEditMenuOver(c *ui.Context, f ui.Element) {
+	hold := ui.Box(c.Key("hold")).Absolute().Size(0, 0).TabStop(false).AccessHidden(true).FocusRing(false)
+	s := ui.Local(hold, "search", func() typedField { return typedField{w: typingOf(c), id: hold.ID()} })
+	hold.HandleTextInput(&s.client)
+	switch beside := s.besides(c, f.FocusWithin() || hold.Focused(), f.Hovered()); {
+	case beside && !hold.Focused() && !f.Composing():
+		hold.Focus(ui.FocusOptions{PreventScroll: true})
+	case !beside && hold.Focused():
+		f.Focus(ui.FocusOptions{PreventScroll: true})
+	}
 }
 
 // ShowErrors has the fields of a form that say what is wrong with them come
@@ -158,12 +258,7 @@ func submitButton(c *ui.Context, b Btn, keys *bool, soon bool) ui.Element {
 		clicked = false
 	}
 	if s.held = held; held {
-		// Not the end of a press that turned into scrolling, or was taken.
-		c.Root().ObserveInput(func(ev ui.InputEvent) {
-			if ev.Kind == ui.InputPointerUp && !ev.Canceled {
-				w.lifted = true
-			}
-		})
+		w.follow(c)
 	}
 	if s.took && el.Focused() && (held || clicked || el.Pressed()) {
 		s.back = w.field
@@ -216,14 +311,18 @@ func within(r ui.Rect, x, y float32) bool {
 	return x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H
 }
 
-// noText takes the place of a text field for the keyboard; nothing is typed
-// into it.
-type noText struct{ _ byte }
+// noText takes the place of a text field for the keyboard, with the caret after
+// so many spaces; nothing is typed into it.
+type noText struct{ at int }
 
-func (*noText) TextForRange(ui.TextInputRange) (string, ui.TextInputRange) {
-	return "", ui.TextInputRange{}
+func (n *noText) TextForRange(r ui.TextInputRange) (string, ui.TextInputRange) {
+	r.Start = max(0, min(r.Start, n.at))
+	r.End = max(r.Start, min(r.End, n.at))
+	return strings.Repeat(" ", r.End-r.Start), r
 }
-func (*noText) Selection() ui.TextInputSelection                            { return ui.TextInputSelection{} }
+func (n *noText) Selection() ui.TextInputSelection {
+	return ui.TextInputSelection{Range: ui.TextInputRange{Start: n.at, End: n.at}}
+}
 func (*noText) MarkedRange() (ui.TextInputRange, bool)                      { return ui.TextInputRange{}, false }
 func (*noText) ReplaceText(*ui.TextInputRange, string)                      {}
 func (*noText) SetMarkedText(*ui.TextInputRange, string, ui.TextInputRange) {}
