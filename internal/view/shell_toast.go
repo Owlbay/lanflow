@@ -52,6 +52,7 @@ func (s *Shell) toastView(c *ui.Context) {
 	list, more := q.showing(phone && dialog)
 	q.uncover(c, list)
 	list = q.fits(c, list)
+	q.putBack(list)
 	place, room, z := s.notePlaceOf(c), env.NoteRoom(c), env.Sizes(c)
 	var bar ui.Element // whose look the shadows leave alone
 	if phone && !dialog {

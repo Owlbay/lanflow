@@ -139,6 +139,86 @@ func TestNoteSwipeFromButton(t *testing.T) {
 	})
 }
 
+// TestNoteCoveredInHand: a notification that another one covers as a finger
+// drags it is in its place once it shows again.
+func TestNoteCoveredInHand(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		for _, x := range []struct {
+			name        string
+			under, over env.Note
+			after       time.Duration // until the one over it is gone by itself; 0 to close it
+		}{
+			{"a card", failure("在下面"), failure("在上面"), 0},
+			{"a pill", env.Note{Level: env.Doing, Title: "在下面"}, env.Note{Title: "在上面"}, 4 * time.Second},
+		} {
+			for _, by := range [][2]float32{{100, 0}, {-100, 0}, {0, 60}, {20, 0}} {
+				for _, covered := range []bool{true, false} {
+					_, s, tt := newPhoneSketch(t)
+					live(tt)
+					s.navigate(env.Subs, "")
+					after(tt, time.Second)
+					showNote(s, tt, x.under)
+					pass(tt, time.Second)
+					was, _ := tt.Find("在下面")
+					px, py := dragNote(tt, was, by[0], by[1])
+					if covered {
+						s.toast(x.over)
+						after(tt, 300*time.Millisecond)
+						if tt.HasText("在下面") {
+							t.Fatalf("%s is not covered: %q", x.name, tt.Texts())
+						}
+					}
+					tt.FingerUp(px, py)
+					after(tt, time.Second)
+					if covered && x.after == 0 {
+						b := button(t, tt, i18n.T("关闭"))
+						tt.FingerDown(b.X+b.W/2, b.Y+b.H/2)
+						tt.FingerUp(b.X+b.W/2, b.Y+b.H/2)
+					}
+					after(tt, x.after+time.Second)
+					now, ok := tt.Find("在下面")
+					if stays := covered || by[0] == 20; ok != stays {
+						t.Errorf("%s dragged by %v, covered %v: shows %v, want %v", x.name, by, covered, ok, stays)
+					} else if ok && (!near(now.X, was.X) || !near(now.Y, was.Y)) {
+						t.Errorf("%s dragged by %v, covered %v: it is at %v, was at %v", x.name, by, covered, now, was)
+					}
+				}
+			}
+		}
+	})
+}
+
+// TestUndoTimeAnew: another deletion gives all of them their whole time, also
+// after a while in which nothing had the window built.
+func TestUndoTimeAnew(t *testing.T) {
+	check := func(t *testing.T, s *Shell, tt *ui.Tester) {
+		t.Helper()
+		live(tt)
+		s.navigate(env.Subs, "")
+		after(tt, time.Second)
+		a, b := deletionOf("A", nil), deletionOf("B", nil)
+		s.env.Undoable(a.Undo)
+		after(tt, time.Second)
+		tt.Frame()
+		pass(tt, 3*time.Second)
+		s.env.Undoable(b.Undo)
+		after(tt, 7900*time.Millisecond)
+		if a.committed+b.committed != 0 {
+			t.Errorf("committed %d and %d times before 8 s", a.committed, b.committed)
+		}
+		pass(tt, 200*time.Millisecond)
+		if a.committed != 1 || b.committed != 1 {
+			t.Errorf("after 8 s committed %d and %d times", a.committed, b.committed)
+		}
+	}
+	_, s, tt := newSketch(t)
+	check(t, s, tt)
+	mobileLooks(t, func(t *testing.T) {
+		_, s, tt := newPhoneSketch(t)
+		check(t, s, tt)
+	})
+}
+
 // TestNoteDoubleClick: the second click on a card's button is not one on the
 // card that came from under it, which nobody has read; later ones are.
 func TestNoteDoubleClick(t *testing.T) {

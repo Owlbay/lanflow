@@ -124,6 +124,16 @@ func (q *notes) uncover(c *ui.Context, list []*shownNote) {
 	q.top = card
 }
 
+// putBack has those that list does not show be in their place as they show
+// again: one that another covers as a finger drags it is not told of its end.
+func (q *notes) putBack(list []*shownNote) {
+	for _, m := range slices.Concat(q.cards, q.pills) {
+		if !slices.Contains(list, m) {
+			m.off, m.way = ui.Point{}, 0
+		}
+	}
+}
+
 // covered reports whether m was under another card just now.
 func (m *shownNote) covered(c *ui.Context) bool { return c.Now().Before(m.deaf) }
 
@@ -242,6 +252,7 @@ func (q *notes) addUndo(n env.Note) {
 	u := q.undo
 	u.undos = append(u.undos, n)
 	u.spent, u.count, u.tell, u.fresh = 0, 1, true, true
+	q.timed = slices.DeleteFunc(q.timed, func(m *shownNote) bool { return m == u }) // what went by before is not of it
 	q.nameUndo()
 }
 
