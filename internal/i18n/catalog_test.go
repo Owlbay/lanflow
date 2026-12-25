@@ -96,7 +96,7 @@ var keyTables = map[string]string{
 	// Constants handed to T where they are used, and the refusals the
 	// server words from a table.
 	"internal/core/binary.go":                    "notFoundHint",
-	"internal/platform/helper/install_darwin.go": "installPrompt uninstallPrompt verifyFailed",
+	"internal/platform/helper/install_darwin.go": "installPrompt uninstallPrompt registerPrompt verifyFailed",
 	"internal/platform/helper/install_linux.go":  "verifyFailed",
 	"internal/profile/script.go":                 "scriptGuardTexts",
 	"internal/rpc/server.go":                     "agentRefused mcpPathRefused",

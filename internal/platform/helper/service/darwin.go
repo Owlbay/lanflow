@@ -45,6 +45,7 @@ type installer struct {
 	helperDir, helperBin, coreBin string
 	configDir, configPath         string
 	plistPath, logDir, logPath    string
+	pidPath, socketPath           string
 
 	euid       func() int
 	self       func() (string, error)
@@ -57,8 +58,8 @@ type installer struct {
 	// procs finds and ends a helper process that outlives its bootout.
 	procs procs
 	// exitWait is how long a booted-out helper gets to end on its own
-	// before it is killed: launchd's default ExitTimeOut (20 s) plus a
-	// margin, so normally launchd ends it first.
+	// before it is killed here. launchd kills it too, after a time that the
+	// system decides (ExitTimeOut in launchd.plist(5)).
 	exitWait time.Duration
 }
 
@@ -74,6 +75,7 @@ func systemInstaller() *installer {
 		helperDir: HelperDir, helperBin: HelperBin, coreBin: CoreBin,
 		configDir: ConfigDir, configPath: ConfigPath,
 		plistPath: PlistPath, logDir: LogDir, logPath: LogPath,
+		pidPath: PidPath, socketPath: protocol.SocketPath,
 		euid: os.Geteuid,
 		self: func() (string, error) {
 			self, err := os.Executable()
@@ -224,7 +226,30 @@ func (in *installer) install(ctx context.Context, o InstallOptions, logf Logf) (
 		return fmt.Errorf("%w（%s）", err, diag)
 	}
 	files.finish()
+	if c, err := LoadConfig(in.configPath); err == nil {
+		in.registry().prune(c, logf)
+	}
 	return nil
+}
+
+// Register adds a core to the installed helper (registry.register). Must run
+// as root.
+func Register(_ context.Context, o InstallOptions, keep string, logf Logf) error {
+	return systemInstaller().register(o, keep, logf)
+}
+
+func (in *installer) registry() registry {
+	return registry{configPath: in.configPath, coreBin: in.coreBin, own: func(p string) error { return in.chown(p, 0, 0) }}
+}
+
+func (in *installer) register(o InstallOptions, keep string, logf Logf) error {
+	if in.euid() != 0 {
+		return errors.New("登记内核需要管理员权限")
+	}
+	if _, err := parseUID(o.UID); err != nil {
+		return err
+	}
+	return in.registry().register(o, keep, logf)
 }
 
 // stopService boots the helper out of launchd and waits until its
@@ -236,9 +261,12 @@ func (in *installer) install(ctx context.Context, o InstallOptions, logf Logf) (
 // new helper ran but could not be reached.
 func (in *installer) stopService(ctx context.Context, logf Logf) {
 	pid := launchdPID(in.printService(ctx))
-	_ = in.launchctl(ctx, "bootout", "system/"+Label)
+	err := in.launchctl(ctx, "bootout", "system/"+Label)
 	if pid <= 0 {
 		return
+	}
+	if err != nil {
+		logf("bootout: %v", err)
 	}
 	p := in.procs
 	if waitGone(ctx, p, pid, in.exitWait) {
@@ -288,22 +316,34 @@ func (in *installer) diagnose(ctx context.Context, start int64) string {
 
 // Uninstall unloads the LaunchDaemon (which stops Mihomo via the helper's
 // shutdown) and removes every installed file, the core's work directory
-// (inside ConfigDir) included. Must run as root.
+// (inside ConfigDir) included. Must run as root. It returns once the helper
+// has ended, and its core: Lanflow starts another on the same port then.
 func Uninstall(ctx context.Context, logf Logf) error {
-	if os.Geteuid() != 0 {
+	return systemInstaller().uninstall(ctx, logf)
+}
+
+func (in *installer) uninstall(ctx context.Context, logf Logf) error {
+	if in.euid() != 0 {
 		return errors.New("移除权限组件需要管理员权限")
 	}
-	if err := launchctl(ctx, "bootout", "system/"+Label); err != nil {
-		logf("bootout: %v", err)
+	in.stopService(ctx, logf)
+	// A helper that was killed leaves its core, which only root can end: not
+	// without what says where it is.
+	if err := reapOrphan(in.pidPath, in.registry().managed, in.procs, logf); err != nil {
+		if rerr := in.launchctl(ctx, "bootstrap", "system", in.plistPath); rerr != nil {
+			logf("load the helper again: %v", rerr)
+		}
+		return err
 	}
 	var firstErr error
-	for _, p := range []string{PlistPath, HelperBin, CoreBin, ConfigPath, PidPath, protocol.SocketPath} {
+	for _, p := range []string{in.plistPath, in.helperBin, in.coreBin, in.configPath, in.pidPath, in.socketPath} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) && firstErr == nil {
 			firstErr = err
 		}
 	}
-	_ = os.RemoveAll(ConfigDir)
-	_ = os.RemoveAll(LogDir)
+	in.registry().prune(Config{}, logf)
+	_ = os.RemoveAll(in.configDir)
+	_ = os.RemoveAll(in.logDir)
 	return firstErr
 }
 
@@ -451,13 +491,15 @@ func Run(ctx context.Context, version string, logf Logf) error {
 	if err != nil {
 		return err
 	}
-	sup := NewSupervisor(NewPolicy(cfg))
+	policy := NewPolicy(cfg)
+	policy.Reload = func() (Config, error) { return LoadConfig(ConfigPath) }
+	sup := NewSupervisor(policy)
 	sup.Logf = logf
 	// A helper that crashed or was killed left its Mihomo running as root,
 	// where nobody can stop it: end it before serving.
 	sup.PidFile = PidPath
 	sup.WorkDir = WorkDir
-	reapOrphan(PidPath, cfg.Core, systemProcs(), logf)
+	_ = reapOrphan(PidPath, systemInstaller().registry().managed, systemProcs(), logf) // it is logged; the start of a core says what is in its way
 	l, err := Listen(cfg.UID)
 	if err != nil {
 		return fmt.Errorf("监听 %s 失败: %w", protocol.SocketPath, err)

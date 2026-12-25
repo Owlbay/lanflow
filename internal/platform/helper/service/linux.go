@@ -219,7 +219,30 @@ func (in *linuxInstaller) install(ctx context.Context, o InstallOptions, logf Lo
 		return err
 	}
 	files.finish()
+	if c, err := LoadConfig(in.configPath); err == nil {
+		in.registry().prune(c, logf)
+	}
 	return nil
+}
+
+// Register adds a core to the installed helper (registry.register). Must run
+// as root.
+func Register(_ context.Context, o InstallOptions, keep string, logf Logf) error {
+	return systemInstaller().register(o, keep, logf)
+}
+
+func (in *linuxInstaller) registry() registry {
+	return registry{configPath: in.configPath, coreBin: in.coreBin, own: func(p string) error { return in.chown(p, 0, 0) }}
+}
+
+func (in *linuxInstaller) register(o InstallOptions, keep string, logf Logf) error {
+	if in.euid() != 0 {
+		return errors.New("登记内核需要管理员权限")
+	}
+	if _, err := parseUID(o.UID); err != nil {
+		return err
+	}
+	return in.registry().register(o, keep, logf)
 }
 
 // Uninstall disables and stops the systemd service, then removes the unit,
@@ -237,6 +260,7 @@ func Uninstall(ctx context.Context, logf Logf) error {
 			firstErr = err
 		}
 	}
+	systemInstaller().registry().prune(Config{}, logf)
 	_ = os.RemoveAll(ConfigDir)
 	_ = os.RemoveAll(StateDir)
 	_ = os.RemoveAll(LogDir)
@@ -363,11 +387,13 @@ func Run(ctx context.Context, version string, logf Logf) error {
 	if err != nil {
 		return err
 	}
-	sup := NewSupervisor(NewPolicy(cfg))
+	policy := NewPolicy(cfg)
+	policy.Reload = func() (Config, error) { return LoadConfig(ConfigPath) }
+	sup := NewSupervisor(policy)
 	sup.Logf = logf
 	sup.PidFile = PidPath
 	sup.WorkDir = WorkDir
-	reapOrphan(PidPath, cfg.Core, systemProcs(), logf)
+	_ = reapOrphan(PidPath, systemInstaller().registry().managed, systemProcs(), logf) // it is logged; the start of a core says what is in its way
 
 	l, err := Listen(cfg.UID)
 	if err != nil {

@@ -12,12 +12,14 @@
 //     the installing user's uid (macOS); a named pipe \\.\pipe\lanflow-helper
 //     with a DACL granting only SYSTEM, Administrators and the installing
 //     user's SID (Windows).
-//   - The helper runs only the Mihomo binary recorded at install time
-//     (path + SHA-256 in a root/SYSTEM-owned config next to the helper);
-//     StartCore with any other binary or a changed hash is refused.
-//   - The binary recorded is the one the app hashed before the prompt:
-//     install passes its SHA-256 (--core-sha256) and the elevated
-//     installer refuses a copy with another digest, or no digest at all.
+//   - The helper runs only the Mihomo binaries recorded by an elevated
+//     install or register, at most two (path + SHA-256 in a
+//     root/SYSTEM-owned config next to the helper); StartCore with any
+//     other binary or a changed hash is refused. No request of the protocol
+//     adds one.
+//   - A binary recorded is the one the app hashed before the prompt:
+//     install and register pass its SHA-256 (--core-sha256) and the elevated
+//     program refuses a copy with another digest, or no digest at all.
 //   - Work dir, config and log paths must be inside the installing user's
 //     Lanflow data directory recorded at install time.
 //   - Mihomo never runs on those user-owned paths. The helper runs it in
@@ -69,9 +71,9 @@ func Installed(ctx context.Context) bool { return installed(ctx) }
 // a version mismatch is a *VersionError carrying both versions.
 func Check(ctx context.Context) error { return check(ctx) }
 
-// CheckCore returns ErrCoreMismatch when the installed helper runs another
-// core than bin, so that it would refuse to start bin: Install registers bin.
-// What cannot be compared passes.
+// CheckCore returns ErrCoreMismatch when bin is none of the cores the installed
+// helper accepts, so that it would refuse to start it: Install registers bin.
+// What cannot be compared passes, but that no helper answers is ErrNotRunning.
 func CheckCore(ctx context.Context, bin string) error { return checkCore(ctx, newClient(), bin) }
 
 // SetBundledHelper records the helper binary shipped with the app: its
@@ -83,10 +85,24 @@ func SetBundledHelper(ctx context.Context, path string) error {
 	return err
 }
 
-// Install installs (or upgrades) and starts the helper. Prompts for admin
-// rights. It refuses (ErrDowngrade) to replace a running helper that is
-// newer than HelperBin.
-func Install(ctx context.Context, o InstallOptions) error { return install(ctx, o) }
+// Install, Register and Uninstall go by what became of the helper rather than
+// by ctx: when that ends they take the prompt back and return its error, but
+// once the user has agreed (perm.Agreed) they return how it went. The error of
+// ctx together with ErrCanceled says that they cannot tell: the command may
+// still be running.
+
+// Install makes the helper run and accept CoreBin: it installs, upgrades or
+// only registers the core (Register), whichever is needed. Prompts for admin
+// rights unless nothing is. It refuses (ErrDowngrade) to replace a running
+// helper that is newer than HelperBin.
+func Install(ctx context.Context, o InstallOptions) error { return installOrRegister(ctx, o) }
+
+// Register has the installed helper accept CoreBin beside the core it runs,
+// which goes on running: both can be started after. Prompts for admin rights
+// unless CoreBin is registered already. ErrCannotRegister, before any prompt,
+// means that only Install will do, which restarts the helper and ends its
+// core.
+func Register(ctx context.Context, o InstallOptions) error { return register(ctx, o) }
 
 // Uninstall removes the helper. Prompts for admin rights.
 func Uninstall(ctx context.Context) error { return uninstall(ctx) }

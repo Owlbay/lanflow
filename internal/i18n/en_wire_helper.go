@@ -25,6 +25,7 @@ func init() {
 			"加载 LaunchDaemon 失败: %w":    "Failed to load the LaunchDaemon: %w",
 			"%w（%s）":                    "%w (%s)",
 			"helper.log 没有新内容，进程可能未能启动": "helper.log has nothing new; the process may not have started",
+			"无法结束仍在运行的内核":               "Could not stop the core that is still running",
 			"移除权限组件需要管理员权限":             "Removing the helper needs administrator rights",
 			"权限组件已安装但未在 %d 秒内启动，请查看 %s": "The helper is installed but did not start within %d seconds; see %s",
 			"监听 %s 失败: %w":              "Failed to listen on %s: %w",
@@ -155,6 +156,12 @@ func init() {
 			"权限组件服务未能在 %d 秒内就绪，详情见 %s": "The helper service was not ready within %d seconds; see %s for details",
 			"停止服务失败: %w":               "Failed to stop the service: %w",
 			"服务未能在 30 秒内停止":            "The service did not stop within 30 seconds",
+
+			"配置登记的内核过多":                 "The config registers too many cores",
+			"配置登记的内核无效":                 "The config registers an invalid core",
+			"登记内核需要管理员权限":               "Registering a core needs administrator rights",
+			"无法读取权限组件的配置，请重新安装权限组件: %w": "The helper's config cannot be read; reinstall the helper: %w",
+			"已安装的权限组件不是为当前用户和数据目录安装的同一版本，请重新安装权限组件": "The installed helper is of another version, or was installed for another user or data directory; reinstall the helper",
 		}
 	})
 }

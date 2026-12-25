@@ -117,11 +117,28 @@ type Item interface {
 	// the user takes. A prompt that the user closed is Dismissed (or
 	// ErrCanceled). When ctx ends it takes the prompt back and returns the
 	// error of ctx, never Dismissed: the user has not said anything. Where
-	// the system cannot take it back, it goes on waiting for the answer.
+	// the system cannot take it back, it goes on waiting for the answer, and
+	// what the user has agreed to is waited for everywhere (OnAgreed).
 	// Another error is one of the system or of an installation, not a refusal.
 	Request(ctx context.Context) (State, error)
 	// OpenSettings opens its page in the system settings.
 	OpenSettings(ctx context.Context) error
+}
+
+type agreedKey struct{}
+
+// OnAgreed has fn called when the user is seen to have agreed in the prompt of
+// an Item.Request, or an operation, that is given ctx, while what they agreed
+// to is being done: it cannot be called off any more. Not every system tells.
+func OnAgreed(ctx context.Context, fn func()) context.Context {
+	return context.WithValue(ctx, agreedKey{}, fn)
+}
+
+// Agreed calls the function of OnAgreed, if there is one.
+func Agreed(ctx context.Context) {
+	if fn, ok := ctx.Value(agreedKey{}).(func()); ok {
+		fn()
+	}
 }
 
 // Items are the permissions this system asks for. One that is missing is
