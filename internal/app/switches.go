@@ -478,6 +478,9 @@ func (s *Service) InstallTUNHelper() (err error) {
 	defer cancel()
 	err = s.d.helper.Install(ctx, helper.InstallOptions{HelperBin: s.opt.helperBinary(), CoreBin: bin, DataDir: s.opt.DataDir})
 	s.refreshHelper()
+	if errors.Is(err, helper.ErrCanceled) {
+		return err // nothing failed
+	}
 	if err != nil {
 		return fmt.Errorf(i18n.T("安装权限组件失败：%v"), err)
 	}

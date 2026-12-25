@@ -19,9 +19,6 @@ import (
 	"lanflow/internal/i18n"
 )
 
-// errCanceled is returned when the user dismisses the UAC prompt.
-var errCanceled = i18n.Error("已取消授权")
-
 func install(ctx context.Context, o InstallOptions) error {
 	for _, p := range []struct{ name, path string }{{i18n.T("权限组件"), o.HelperBin}, {i18n.T("Mihomo 内核"), o.CoreBin}, {i18n.T("数据目录"), o.DataDir}} {
 		if p.path == "" || !filepath.IsAbs(p.path) {
@@ -253,7 +250,7 @@ func runElevated(ctx context.Context, exe string, args []string) error {
 	r, _, e := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&info)))
 	if r == 0 {
 		if errors.Is(e, windows.ERROR_CANCELLED) {
-			return errCanceled
+			return ErrCanceled
 		}
 		return fmt.Errorf(i18n.T("无法以管理员身份运行权限组件: %v"), e)
 	}

@@ -35,6 +35,7 @@ const (
 	TopicProbe        Topic = "probe"     // Probe() changed (检测 page: IP 纯净度 / 解锁检测 progress)
 	TopicStats        Topic = "stats"     // TrafficStats() changed (new bytes accounted, or a reset)
 	TopicProcIcons    Topic = "procicons" // ProcessIcon() has an icon it did not have before
+	TopicPerms        Topic = "perms"     // Permissions() changed
 )
 
 // Notice is something Lanflow tells without being asked: a row of the table
@@ -704,6 +705,40 @@ type API interface {
 	// or an action that failed when the window was no longer in front. It is
 	// not shown anywhere else.
 	KeepMessage(n Notice) error
+
+	// ---- the system's permissions (perms.go, specs/permission-on-use) ----
+	// A method that lacks a permission returns an AuthError and prompts for
+	// nothing. When the user just clicked for it, the window asks with
+	// RequestPermissions (with RunPermissionOp when the error has an Op) and
+	// calls the method again. Nothing prompts any more once that window is
+	// gone.
+
+	// Permissions is a cheap read of the permissions in use: given, refused,
+	// waited for, or missed by something in the background (TopicPerms). They
+	// stand as when RecheckPermissions last looked.
+	Permissions() []PermissionStatus
+	// RecheckPermissions has the system asked, in the background and without
+	// a prompt, how they stand: when the window comes to the front, and when
+	// a page shows them. What waited for one given since is done then.
+	RecheckPermissions()
+	// RequestPermissions has the system prompt for ids, one after the other,
+	// for what the user clicked just now, and returns once they are given,
+	// however long that takes. The first that is not ends it: AuthError when
+	// refused, ErrAuthCanceled when the prompt was closed or called off.
+	// Window only.
+	RequestPermissions(ids []Permission) error
+	// RunPermissionOp does op, for what the user clicked just now. The system
+	// prompts for it though the permission is given, so it waits its turn as
+	// RequestPermissions does and ends like it. There is nothing to say of
+	// what op is about: the service knows. nil also when there is nothing to
+	// do. Window only.
+	RunPermissionOp(op PermissionOp) error
+	// CancelPermission stops waiting for the user's answer about id and its
+	// operations. Where the system cannot take its prompt back, a later answer
+	// is only noted.
+	CancelPermission(id Permission) error
+	// OpenPermissionSettings opens the page of id in the system settings.
+	OpenPermissionSettings(id Permission) error
 
 	// Shutdown restores the system proxy if Lanflow set it and stops the
 	// core. Called once when the app quits.

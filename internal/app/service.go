@@ -28,6 +28,7 @@ import (
 	"lanflow/internal/model"
 	"lanflow/internal/platform/atrust"
 	"lanflow/internal/platform/helper"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/platform/procmem"
 	"lanflow/internal/platform/sysproxy"
 	"lanflow/internal/platform/tailscale"
@@ -150,6 +151,7 @@ type Service struct {
 	capst   captureState   // HTTPS 选择性解密 (capture.go); its own locks
 	tsb     tsBuiltinState // 内置 Tailscale (tailscale_builtin.go); its own lock
 	geoUpd  geoUpdateState // overdue geo database auto-update (geoupdate.go)
+	perms   permState      // the system's permissions (perms.go); its own lock
 
 	// Cold-start async gates (P2-1).
 	geoReady             chan struct{} // closed once bundled geo files are copied
@@ -375,6 +377,15 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	if d.appDNS == nil {
 		d.appDNS = lookupVia
 	}
+	if d.perms == nil {
+		d.perms = perm.Items{}
+	}
+	if d.permOps == nil {
+		d.permOps = map[PermissionOp]permOp{}
+	}
+	if d.permGiven == nil {
+		d.permGiven = map[Permission]permAfter{}
+	}
 	if err := os.MkdirAll(o.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf(i18n.T("无法创建数据目录：%v"), err)
 	}
@@ -477,6 +488,7 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	if _, err := os.Stat(s.hintPath()); err == nil {
 		s.state.hintDone = true
 	}
+	s.readAsked()
 	s.migrateLegacyCore()
 	s.resolveBinaryLocked()
 	v := s.readStore()
@@ -593,6 +605,7 @@ func (s *Service) run() {
 		s.goBackground(s.watchTailscale)
 	}
 	s.goBackground(s.bootstrap)
+	s.goBackground(s.recheckSkipped)
 	if !onAndroid() {
 		s.goBackground(s.coreUpdateLoop)
 		s.goBackground(s.captureLoop)

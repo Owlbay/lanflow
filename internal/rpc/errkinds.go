@@ -32,6 +32,8 @@ var errKinds = []struct {
 	{"backup-wrong-passphrase", syncfile.ErrBackupWrongPassphrase},
 	{"clipboard-empty", profile.ErrClipboardEmpty},
 	{"unsupported-node-format", profile.ErrUnsupportedNodeFormat},
+	{"auth-needed", app.ErrAuthNeeded},     // an app.AuthError: ErrorData says of which permission
+	{"auth-canceled", app.ErrAuthCanceled}, // helper.ErrCanceled too
 }
 
 // errKind names err's well-known error ("" for none).
@@ -63,6 +65,9 @@ func knownKind(e *Error) error {
 	for _, k := range errKinds {
 		if k.kind != e.Data.Kind {
 			continue
+		}
+		if k.err == app.ErrAuthNeeded {
+			return &knownError{e: e, err: &app.AuthError{Permission: e.Data.Permission, State: e.Data.State, Op: e.Data.Op}}
 		}
 		if e.Message == k.err.Error() {
 			return k.err

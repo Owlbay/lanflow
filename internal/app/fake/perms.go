@@ -1,0 +1,96 @@
+package fake
+
+import (
+	"slices"
+
+	"lanflow/internal/app"
+	"lanflow/internal/platform/perm"
+)
+
+// SetPermission makes id stand at st, with it and ops 待授权 or not, as if the
+// system or something in the background had done it (tests and design views).
+func (f *Fake) SetPermission(id app.Permission, st perm.State, pending bool, ops ...app.PermissionOp) {
+	f.mu.Lock()
+	f.setPermLocked(app.PermissionStatus{ID: id, State: st, Pending: pending, Ops: ops})
+	f.mu.Unlock()
+	f.emit(app.TopicPerms)
+}
+
+// SetPermissionProblem has what follows id being given fail with problem.
+func (f *Fake) SetPermissionProblem(id app.Permission, problem string) {
+	f.mu.Lock()
+	p, ok := f.perms[id]
+	if !ok {
+		p = app.PermissionStatus{ID: id, State: perm.Allowed}
+	}
+	p.Problem = problem
+	f.setPermLocked(p)
+	f.mu.Unlock()
+	f.emit(app.TopicPerms)
+}
+
+func (f *Fake) setPermLocked(p app.PermissionStatus) {
+	if f.perms == nil {
+		f.perms = map[app.Permission]app.PermissionStatus{}
+	}
+	f.perms[p.ID] = p
+}
+
+// Permissions implements app.API: those SetPermission or a request touched.
+func (f *Fake) Permissions() []app.PermissionStatus {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []app.PermissionStatus
+	for _, id := range perm.All {
+		if p, ok := f.perms[id]; ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// RecheckPermissions implements app.API: nothing changes behind the fake.
+func (f *Fake) RecheckPermissions() {}
+
+// RequestPermissions implements app.API: the user allows all the system still
+// asks about.
+func (f *Fake) RequestPermissions(ids []app.Permission) error {
+	f.wait()
+	f.mu.Lock()
+	defer f.emit(app.TopicPerms)
+	defer f.mu.Unlock()
+	for _, id := range ids {
+		if p, ok := f.perms[id]; ok && !p.State.Given() && !p.State.CanAsk() {
+			return &app.AuthError{Permission: id, State: p.State}
+		}
+		f.setPermLocked(app.PermissionStatus{ID: id, State: perm.Allowed, Ops: f.perms[id].Ops})
+	}
+	return nil
+}
+
+// RunPermissionOp implements app.API: the user agrees.
+func (f *Fake) RunPermissionOp(op app.PermissionOp) error {
+	f.wait()
+	f.mu.Lock()
+	defer f.emit(app.TopicPerms)
+	defer f.mu.Unlock()
+	id := op.Permission()
+	p, ok := f.perms[id]
+	switch {
+	case id == "":
+		return &app.AuthError{State: perm.Unsupported, Op: op}
+	case !ok:
+	case op == perm.RemoveHelper, op == perm.RemoveCertificate:
+		delete(f.perms, id)
+	default:
+		p.Ops = slices.DeleteFunc(slices.Clone(p.Ops), func(o app.PermissionOp) bool { return o == op })
+		f.perms[id] = p
+	}
+	return nil
+}
+
+// CancelPermission implements app.API: the fake never waits.
+func (f *Fake) CancelPermission(app.Permission) error { return nil }
+
+// OpenPermissionSettings implements app.API: nothing opens.
+func (f *Fake) OpenPermissionSettings(app.Permission) error { return nil }

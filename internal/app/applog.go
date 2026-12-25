@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -29,6 +30,10 @@ func (s *Service) AppLogWriter() io.Writer { return s.alog.Writer() }
 
 // logOp records the outcome of an action.
 func (s *Service) logOp(what string, err error) {
+	if errors.Is(err, ErrAuthCanceled) {
+		s.alog.Infof("%s: canceled by the user", what)
+		return
+	}
 	if err != nil {
 		s.alog.Errorf("%s: failed: %v", what, err)
 		return

@@ -1032,6 +1032,35 @@ func (cl *Client) KeepMessage(n app.Notice) (err error) {
 	return
 }
 
+func (cl *Client) Permissions() (res0 []app.PermissionStatus) {
+	_ = cl.call("Permissions", nil, &res0)
+	return
+}
+
+func (cl *Client) RecheckPermissions() {
+	_ = cl.call("RecheckPermissions", nil)
+}
+
+func (cl *Client) RequestPermissions(ids []app.Permission) (err error) {
+	err = cl.call("RequestPermissions", []any{ids})
+	return
+}
+
+func (cl *Client) RunPermissionOp(op app.PermissionOp) (err error) {
+	err = cl.call("RunPermissionOp", []any{op})
+	return
+}
+
+func (cl *Client) CancelPermission(id app.Permission) (err error) {
+	err = cl.call("CancelPermission", []any{id})
+	return
+}
+
+func (cl *Client) OpenPermissionSettings(id app.Permission) (err error) {
+	err = cl.call("OpenPermissionSettings", []any{id})
+	return
+}
+
 func (cl *Client) Shutdown() {
 	_ = cl.call("Shutdown", nil)
 }

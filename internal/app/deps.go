@@ -17,6 +17,7 @@ import (
 	"lanflow/internal/platform/atrust"
 	"lanflow/internal/platform/helper"
 	"lanflow/internal/platform/netinfo"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/platform/procicon"
 	"lanflow/internal/platform/sysdns"
 	"lanflow/internal/platform/sysproxy"
@@ -272,6 +273,14 @@ type deps struct {
 	// proxyGuard arms an out-of-process Windows system-proxy cleanup guard
 	// while Lanflow owns the system proxy; nil elsewhere or in tests.
 	proxyGuard proxyGuard
+
+	// perms are the system's permissions (perms.go); nil = none are needed.
+	perms perm.Items
+	// permOps are the operations the system prompts for each time.
+	permOps map[PermissionOp]permOp
+	// permGiven are what follows when a permission that was missing is there
+	// (permafter.go).
+	permGiven map[Permission]permAfter
 }
 
 // ---- real adapters ----
@@ -437,5 +446,6 @@ func realDeps(ctrl *controller.Client, mgr *core.Manager, store *profile.Store, 
 		now:           time.Now,
 		fileIcon:      procicon.Load,
 		proxyGuard:    newProxyGuard(),
+		perms:         perm.System(),
 	}
 }

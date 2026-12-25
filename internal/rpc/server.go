@@ -202,6 +202,8 @@ type session struct {
 	exe         string          // and its executable, "" when unknown
 	subs        map[string]bool // nil = not subscribed, empty = all
 	off         func()
+	win         context.Context // window(), while a call has asked for it
+	winGone     context.CancelFunc
 
 	// consent remembered for this connection (guard.go)
 	askMu     sync.Mutex
@@ -307,7 +309,72 @@ func (s *Server) safeDispatch(ss *session, method string, params json.RawMessage
 			res, err = nil, &Error{Code: CodeApp, Message: i18n.Tf("Lanflow 内部错误（%s）: %v", method, r)}
 		}
 	}()
-	return s.dispatch(ss, method, params)
+	res, err = s.dispatch(ss, method, params)
+	if err != nil && ss.identity().Agent() {
+		s.skippedForAgent(err)
+	}
+	return res, err
+}
+
+// skippedForAgent tells the service that an agent's call lacked a permission
+// of the system: the agent gets the error, and the user is not asked
+// (specs/permission-on-use/spec.md §3.5).
+func (s *Server) skippedForAgent(err error) {
+	a, ok := app.AuthNeeded(err)
+	if !ok {
+		return
+	}
+	if n, ok := s.service().(interface{ SkippedForAgent(*app.AuthError) }); ok {
+		n.SkippedForAgent(a)
+	}
+}
+
+// service is the API without what wraps it in the service process
+// (split.Notices), for what only app.Service has.
+func (s *Server) service() app.API {
+	if w, ok := s.o.API.(interface{ Unwrap() app.API }); ok {
+		return w.Unwrap()
+	}
+	return s.o.API
+}
+
+// promptFor runs the methods that make the system prompt for as long as the
+// window ss is there; ok is false for the others. Closing the window quits
+// its process, and a prompt after that would be about nothing the user sees.
+func (s *Server) promptFor(ss *session, method string, args []reflect.Value) (res []any, err error, ok bool) {
+	p, ok := s.service().(interface {
+		RequestPermissionsFrom(window context.Context, ids []app.Permission) error
+		RunPermissionOpFrom(window context.Context, op app.PermissionOp) error
+	})
+	if !ok {
+		return nil, nil, false
+	}
+	switch method {
+	case "RequestPermissions":
+		return []any{}, p.RequestPermissionsFrom(ss.window(), args[0].Interface().([]app.Permission)), true
+	case "RunPermissionOp":
+		return []any{}, p.RunPermissionOpFrom(ss.window(), args[0].Interface().(app.PermissionOp)), true
+	}
+	return nil, nil, false
+}
+
+// window ends when the window of ss closes (DetachUI) or is gone.
+func (ss *session) window() context.Context {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if ss.win == nil {
+		ss.win, ss.winGone = context.WithCancel(ss.ctx)
+	}
+	return ss.win
+}
+
+func (ss *session) windowGone() {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if ss.win != nil {
+		ss.winGone()
+		ss.win = nil
+	}
 }
 
 func (s *Server) reply(ss *session, m message, res any, err error) {
@@ -472,7 +539,11 @@ func toError(err error) *Error {
 		return e
 	}
 	out := &Error{Code: CodeApp, Message: err.Error()}
-	if d := (ErrorData{Kind: errKind(err), Reason: app.Reason(err), Told: app.Told(err)}); d != (ErrorData{}) {
+	d := ErrorData{Kind: errKind(err), Reason: app.Reason(err), Told: app.Told(err)}
+	if a, ok := app.AuthNeeded(err); ok {
+		d.Permission, d.State, d.Op = a.Permission, a.State, a.Op
+	}
+	if d != (ErrorData{}) {
 		out.Data = &d
 	}
 	return out
@@ -617,6 +688,9 @@ func (s *Server) callAPI(ss *session, m Method, params json.RawMessage) (any, er
 	}
 	id := ss.identity()
 	if !id.Agent() {
+		if res, err, ok := s.promptFor(ss, m.Name, args); ok {
+			return res, err
+		}
 		return s.invoke(m.Name, args)
 	}
 	if why, ok := agentRefused[m.Name]; ok {

@@ -17,6 +17,7 @@ import (
 
 	"lanflow/internal/core"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/platform/sysdns"
 	"lanflow/internal/platform/sysproxy"
 	"lanflow/internal/profile"
@@ -151,6 +152,23 @@ const tsLog = "[Tailscale](LANFLOW-TAILSCALE) "
 // settledCases has a case for every row of the table that ends and that
 // something raises (TestNoticesSettle).
 var settledCases = map[EventID]func(t *testing.T){
+	EvAuthNeeded: func(t *testing.T) {
+		h, f := permHarness(t, perm.NotAsked)
+		if err := h.s.Authorize(OnSchedule, perm.Keychain, Work{}); !errors.Is(err, ErrAuthNeeded) {
+			t.Fatalf("err = %v", err)
+		}
+		if n := stands(t, h, EvAuthNeeded); n.System {
+			t.Fatalf("a system notification: %+v", n)
+		}
+		h.s.recheckPermissions()
+		if _, ok := h.s.standing(EvAuthNeeded); !ok {
+			t.Fatal("withdrawn before it was given")
+		}
+		f.Set(perm.Keychain, perm.Allowed)
+		h.s.SetBackground(true) // to the system settings
+		h.s.SetBackground(false)
+		withdrawn(t, h, EvAuthNeeded)
+	},
 	EvConnRestarting: func(t *testing.T) {
 		h := newHarness(t, nil)
 		h.s.crashDelayFirst, h.s.crashBase = true, 50*time.Millisecond

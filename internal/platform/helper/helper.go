@@ -40,7 +40,12 @@ import (
 	"net"
 
 	"lanflow/internal/core"
+	"lanflow/internal/platform/perm"
 )
+
+// ErrCanceled is what Install and Uninstall return when the user dismisses
+// the system's prompt for administrator rights (osascript, UAC, polkit).
+var ErrCanceled = perm.ErrCanceled
 
 // InstallOptions describe what the helper may run.
 type InstallOptions struct {

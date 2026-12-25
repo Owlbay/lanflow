@@ -220,11 +220,20 @@ var apiMethods = []Method{
 	{Name: "ClearMessages", Params: []Param{{Name: "through", Type: "uint64"}}, Error: true, Level: LevelUI, Doc: "ClearMessages empties 最近 up to through; 待处理 stays."},
 	{Name: "RestoreMessages", Error: true, Level: LevelUI, Doc: "RestoreMessages takes the last ClearMessages back."},
 	{Name: "KeepMessage", Params: []Param{{Name: "n", Type: "Notice"}}, Error: true, Level: LevelUI, Doc: "KeepMessage adds to 最近 what the window tells by itself: a new version, or an action that failed when the window was no longer in front. It is not shown anywhere else."},
+	{Name: "Permissions", Results: []string{"[]PermissionStatus"}, Level: LevelRead, Doc: "Permissions is a cheap read of the permissions in use: given, refused, waited for, or missed by something in the background (TopicPerms). They stand as when RecheckPermissions last looked."},
+	{Name: "RecheckPermissions", Level: LevelUI, Doc: "RecheckPermissions has the system asked, in the background and without a prompt, how they stand: when the window comes to the front, and when a page shows them. What waited for one given since is done then."},
+	{Name: "RequestPermissions", Params: []Param{{Name: "ids", Type: "[]Permission"}}, Error: true, Level: LevelUI, Doc: "RequestPermissions has the system prompt for ids, one after the other, for what the user clicked just now, and returns once they are given, however long that takes. The first that is not ends it: AuthError when refused, ErrAuthCanceled when the prompt was closed or called off. Window only."},
+	{Name: "RunPermissionOp", Params: []Param{{Name: "op", Type: "PermissionOp"}}, Error: true, Level: LevelUI, Doc: "RunPermissionOp does op, for what the user clicked just now. The system prompts for it though the permission is given, so it waits its turn as RequestPermissions does and ends like it. There is nothing to say of what op is about: the service knows. nil also when there is nothing to do. Window only."},
+	{Name: "CancelPermission", Params: []Param{{Name: "id", Type: "Permission"}}, Error: true, Level: LevelUI, Doc: "CancelPermission stops waiting for the user's answer about id and its operations. Where the system cannot take its prompt back, a later answer is only noted."},
+	{Name: "OpenPermissionSettings", Params: []Param{{Name: "id", Type: "Permission"}}, Error: true, Level: LevelUI, Doc: "OpenPermissionSettings opens the page of id in the system settings."},
 	{Name: "Shutdown", Level: LevelDanger, Doc: "Shutdown restores the system proxy if Lanflow set it and stops the core. Called once when the app quits."},
 }
 
 var apiParamType = map[string]reflect.Type{
 	"Notice":                  reflect.TypeFor[app.Notice](),
+	"Permission":              reflect.TypeFor[app.Permission](),
+	"PermissionOp":            reflect.TypeFor[app.PermissionOp](),
+	"[]Permission":            reflect.TypeFor[[]app.Permission](),
 	"[]model.ProxyChain":      reflect.TypeFor[[]model.ProxyChain](),
 	"[]string":                reflect.TypeFor[[]string](),
 	"bool":                    reflect.TypeFor[bool](),
@@ -786,6 +795,20 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{}, api.RestoreMessages()
 	case "KeepMessage":
 		return []any{}, api.KeepMessage(args[0].Interface().(app.Notice))
+	case "Permissions":
+		r0 := api.Permissions()
+		return []any{r0}, nil
+	case "RecheckPermissions":
+		api.RecheckPermissions()
+		return []any{}, nil
+	case "RequestPermissions":
+		return []any{}, api.RequestPermissions(args[0].Interface().([]app.Permission))
+	case "RunPermissionOp":
+		return []any{}, api.RunPermissionOp(args[0].Interface().(app.PermissionOp))
+	case "CancelPermission":
+		return []any{}, api.CancelPermission(args[0].Interface().(app.Permission))
+	case "OpenPermissionSettings":
+		return []any{}, api.OpenPermissionSettings(args[0].Interface().(app.Permission))
 	case "Shutdown":
 		api.Shutdown()
 		return []any{}, nil

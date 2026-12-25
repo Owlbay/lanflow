@@ -30,9 +30,6 @@ const (
 	uninstallPrompt = "Lanflow 需要管理员权限以移除权限组件"
 )
 
-// errCanceled is returned when the user dismisses the authorization dialog.
-var errCanceled = i18n.Error("已取消授权")
-
 func install(ctx context.Context, o InstallOptions) error {
 	if err := checkOptions(o); err != nil {
 		return err
@@ -160,7 +157,7 @@ func runPrivilegedShell(ctx context.Context, shell string, prompt string) error 
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		if isUserCanceled(msg) {
-			return errCanceled
+			return ErrCanceled
 		}
 		if msg == "" {
 			msg = err.Error()

@@ -24,9 +24,6 @@ var execCommand = func(ctx context.Context, name string, args ...string) ([]byte
 // currentUID returns the uid passed to the helper; tests replace it.
 var currentUID = os.Getuid
 
-// errCanceled is returned when the user dismisses the polkit authorization dialog.
-var errCanceled = i18n.Error("已取消授权")
-
 // installedHelperBin is the root-owned helper binary invoked by systemd.
 const installedHelperBin = "/usr/local/libexec/lanflow-helper"
 
@@ -160,7 +157,7 @@ func runPkexec(ctx context.Context, args ...string) error {
 		}
 		msg := strings.TrimSpace(string(out))
 		if isPkexecCanceled(err, msg) {
-			return errCanceled
+			return ErrCanceled
 		}
 		if msg == "" {
 			msg = err.Error()

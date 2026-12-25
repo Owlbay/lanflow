@@ -20,7 +20,9 @@ import (
 	"io"
 	"strings"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
+	"lanflow/internal/platform/perm"
 )
 
 // ProtocolVersion changes whenever the wire format or the meaning of a
@@ -50,9 +52,12 @@ import (
 // a Kind, and withdraws an earlier one; ErrorData has Told and Reason. A
 // window of either side would show the other's notices as blank messages.
 //
-// 7: Messages and what the window does with them (ReadMessages and so on).
-// The bell shows them with nothing else, so like 2 the window must not stay on
-// a service without them.
+// 7: Messages and what the window does with them (ReadMessages and so on);
+// Permissions, RecheckPermissions, RequestPermissions, RunPermissionOp,
+// CancelPermission and OpenPermissionSettings, with Permission, State and Op in
+// ErrorData. The bell shows the first with nothing else, and only through the
+// others does a window get a permission a method lacks, so like 2 it must not
+// stay on a service without them.
 const ProtocolVersion = 7
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).
@@ -237,6 +242,11 @@ type ErrorData struct {
 	Reason string `json:"reason,omitempty"`
 	// Told: a notice told the user already (app.Told).
 	Told bool `json:"told,omitempty"`
+	// Permission, State and Op are those of an app.AuthError (Kind
+	// "auth-needed").
+	Permission app.Permission   `json:"permission,omitempty"`
+	State      perm.State       `json:"state,omitempty"`
+	Op         app.PermissionOp `json:"op,omitempty"`
 	// PID is the serving process, on a refused handshake: a window of
 	// another protocol version ends that service to start its own.
 	PID int `json:"pid,omitempty"`

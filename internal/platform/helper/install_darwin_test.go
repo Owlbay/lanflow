@@ -103,7 +103,7 @@ func TestInstallBuildsOsascriptAndMapsCancel(t *testing.T) {
 	}
 
 	err := install(context.Background(), InstallOptions{HelperBin: helperBin, CoreBin: coreBin, DataDir: dataDir})
-	if !errors.Is(err, errCanceled) || err.Error() != "已取消授权" {
+	if !errors.Is(err, ErrCanceled) || err.Error() != "已取消授权" {
 		t.Fatalf("err = %v", err)
 	}
 	if gotName != "/usr/bin/osascript" || len(gotArgs) != 2 || gotArgs[0] != "-e" {
@@ -173,7 +173,7 @@ func TestInstallResolvesLinkedCore(t *testing.T) {
 		script = args[len(args)-1]
 		return []byte("execution error: User canceled. (-128)\n"), errors.New("exit status 1")
 	}
-	if err := install(context.Background(), InstallOptions{HelperBin: helperBin, CoreBin: link, DataDir: dir}); !errors.Is(err, errCanceled) {
+	if err := install(context.Background(), InstallOptions{HelperBin: helperBin, CoreBin: link, DataDir: dir}); !errors.Is(err, ErrCanceled) {
 		t.Fatalf("err = %v", err)
 	}
 	realTarget, _ := filepath.EvalSymlinks(target)

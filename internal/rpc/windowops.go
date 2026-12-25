@@ -180,6 +180,7 @@ func (s *Server) attachUI(ss *session, arg string) AttachResult {
 // detachUI forgets ss as the window process; the service goes back to
 // its background pace.
 func (s *Server) detachUI(ss *session) {
+	ss.windowGone()
 	s.mu.Lock()
 	was := s.ui == ss
 	if was {

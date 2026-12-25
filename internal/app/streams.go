@@ -299,6 +299,7 @@ func (s *Service) SetBackground(background bool) {
 	if !background {
 		s.wakeRefresh()
 		s.wakeWatch()
+		s.RecheckPermissions() // the user may come from the system settings
 		if onAndroid() {
 			s.em.emit(TopicStatus, TopicTraffic, TopicMetrics, TopicConns, TopicStats, TopicLogs)
 		}

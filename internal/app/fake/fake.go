@@ -43,6 +43,7 @@ type Fake struct {
 	logs           []model.LogEntry
 	// sequence numbers for the incremental reads (pages.go)
 	logTotal, logEpoch uint64
+	perms              map[app.Permission]app.PermissionStatus // perms.go
 	closedTotal        uint64
 	connVer            *seqring.Versions[model.Connection]
 	rules              []model.Rule
