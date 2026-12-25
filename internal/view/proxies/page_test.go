@@ -1781,8 +1781,8 @@ func TestMainGroupFollowed(t *testing.T) {
 	}
 }
 
-// TestAddNodeMenu: the header's primary button opens the menu of protocols
-// under itself.
+// TestAddNodeMenu: the header's primary button opens the menu of the ways to
+// add a node under itself.
 func TestAddNodeMenu(t *testing.T) {
 	e, _ := testEnv(fake.NewInstant())
 	p := New(e)
@@ -1804,7 +1804,7 @@ func TestAddNodeMenu(t *testing.T) {
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	chooseIn(t, tt, "添加节点", protoOptionForType(model.ProxyTypeVLESS).label)
+	chooseIn(t, tt, "添加节点", "手动填写…")
 	if !p.manual.open {
 		t.Fatalf("no form: %q", tt.Texts())
 	}

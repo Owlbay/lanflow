@@ -13,7 +13,7 @@ import (
 )
 
 // proxiesSnapshots are those of 代理.
-var proxiesSnapshots = []snapshot{
+var proxiesSnapshots = append([]snapshot{
 	{name: "proxies", page: env.Proxies, prep: proxyGrid},
 	{name: "proxies-list", page: env.Proxies, prep: clickSegment("列表")},
 	{name: "proxies-auto", page: env.Proxies, arg: "自动选择", prep: fixedAuto},
@@ -29,7 +29,7 @@ var proxiesSnapshots = []snapshot{
 		tt.Type("zzzz")
 	}},
 	{name: "mode-direct-proxies", page: env.Proxies, prep: setMode(model.ModeDirect)},
-}
+}, nodeDialogSnapshots...)
 
 // proxyGrid shows 代理's nodes as cards, as they are at first.
 func proxyGrid(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {

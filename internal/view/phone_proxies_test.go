@@ -93,9 +93,9 @@ func testPhoneProxiesV2(t *testing.T) {
 		t.Errorf("代理集合 at %+v (%v), the bar at %v: %q", a.Bounds, ok, bar.Bounds.Y, tt.Texts())
 	}
 
-	// 添加节点 opens the menu of protocols, ⋯ the rest.
+	// 添加节点 opens the menu of the ways to add one, ⋯ the rest.
 	tap(ui.RoleMenuButton, i18n.T("添加节点"))
-	if !slices.Contains(tt.Menu(), i18n.T("导入剪贴板")) {
+	if !slices.Contains(tt.Menu(), i18n.T("从剪贴板导入")) {
 		t.Fatalf("添加节点's menu: %q", tt.Menu())
 	}
 }

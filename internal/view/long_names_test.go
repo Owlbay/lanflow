@@ -162,7 +162,11 @@ func chooseHop(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 func chosenHops(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 	chainsDialog(t, api, s, tt)
 	pass(tt, time.Second)
-	click(t, tt, i18n.T("编辑"))
+	row, ok := tt.AccessByRole(ui.RoleButton, "中转") // which is no node's name
+	if !ok {
+		t.Fatalf("no chain: %q", tt.Texts())
+	}
+	tt.ClickAt(row.Bounds.X+row.Bounds.W/4, row.Bounds.Y+row.Bounds.H/2)
 	settleFrames(tt)
 }
 

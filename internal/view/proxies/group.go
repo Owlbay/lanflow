@@ -536,7 +536,9 @@ func (p *Page) groupTitle(c *ui.Context, v *groupView, px model.ProxySnapshot) {
 // groupMenu fills a group's ⋯.
 func (p *Page) groupMenu(c *ui.Context, m *ui.Menu, v *groupView, px model.ProxySnapshot) {
 	if v.Name == profile.ManualGroupName {
-		m.Submenu(i18n.T("添加节点"), func(sub *ui.Menu) { p.addNodeMenu(c, sub) })
+		if env.Item(m, i18n.T("添加节点")).Chosen() {
+			p.addManualNode()
+		}
 		m.Separator()
 	}
 	if v.isChain {

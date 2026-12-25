@@ -65,7 +65,8 @@ func TestPhoneButtons(t *testing.T) {
 		tt := ui.NewTester(envtest.Themed(env.FormPhone, p.View), w, 700)
 		p.openChains()
 		tt.Frame()
-		check(t, tt, 20, "新建链路", "完成")
+		check(t, tt, 20, "新建链路")
+		check(t, tt, 14, "关闭") // whose sign, not its edge, is over the rows' end
 		p.editChain(api.ProxyChains()[0])
 		tt.Frame()
 		check(t, tt, 20, "测试延迟", "返回", "取消", "保存")
