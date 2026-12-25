@@ -204,7 +204,7 @@ func (p *publisher) serve(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-a.wait:
 		case <-r.Context().Done():
-			return
+			hangUp()
 		}
 	}
 	for k, v := range a.header {
@@ -222,6 +222,11 @@ func (p *publisher) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", fmt.Sprint(len(a.body)+a.cut))
 	w.Write([]byte(a.body))
 }
+
+// hangUp ends a handler whose client gave up without an answer. Returning
+// would send an empty one, or end the body properly, and a client still
+// closing the connection can take it for what the publisher said.
+func hangUp() { panic(http.ErrAbortHandler) }
 
 func (p *publisher) now() time.Time {
 	p.mu.Lock()
