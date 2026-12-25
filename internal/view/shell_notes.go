@@ -46,6 +46,7 @@ type shownNote struct {
 	tight         tightFor       // the card was too high for its explanation to keep its lines
 	split         tightFor       // the title had no room beside the button
 	deaf          time.Time      // until when its buttons do nothing
+	stays         bool           // it goes only with what it tells, or by the user
 	over          bool           // what goes on is over
 	until         time.Time      // when it goes, over, unless what came of it takes its place
 }
@@ -68,6 +69,8 @@ type notes struct {
 	at    time.Time    // of the last build
 	timed []*shownNote // whose time ran since then
 	away  awayTime
+
+	place app.NoticePlace // the page shown (saidOn)
 
 	keys noteKeys
 	top  *shownNote // the card that showed in the last build
@@ -197,6 +200,8 @@ func (q *notes) add(n env.Note, notice *app.Notice) {
 	}
 	n.Key = n.MergeKey()
 	next := &shownNote{Note: n, notice: notice, count: max(1, n.Count), tell: true, buzz: true, fresh: true}
+	// What needs the user and is kept nowhere stays until it is seen to.
+	next.stays = notice != nil && notice.Record == app.RecordNone && next.alert()
 	list, other := &q.cards, &q.pills
 	if isPill(n) {
 		list, other = &q.pills, &q.cards
@@ -323,19 +328,36 @@ func (q *notes) listed(m app.Messages) {
 	})
 }
 
+// saidOn takes away the cards that say what the page at p, which the window
+// shows now, says as well. What goes on is only left out there (showing).
+func (q *notes) saidOn(p app.NoticePlace) {
+	if q.place == p {
+		return
+	}
+	q.place = p
+	q.cards = slices.DeleteFunc(q.cards, func(m *shownNote) bool { return m.notice != nil && m.notice.SaidOn(p) })
+}
+
 // cardListed reports whether 消息, open, has n instead of a card.
 func cardListed(n app.Notice) bool {
 	return n.Record != app.RecordNone && (n.Form == app.FormCard || n.Form == app.FormNone)
 }
 
-// serviceGone takes away what went on in a service process that is no more:
-// nobody will say that it is over.
-func (q *notes) serviceGone() {
-	for _, m := range slices.Clone(q.pills) {
-		if m.notice != nil && m.Level == env.Doing {
+// serviceBack takes away what went on in the service process that is no more,
+// as nobody will say that it is over, and what told that it was away.
+func (q *notes) serviceBack() {
+	for _, m := range slices.Concat(q.cards, q.pills) {
+		if m.notice != nil && (m.Level == env.Doing || m.notice.Event == app.EvServiceSilent) {
 			q.close(m)
 		}
 	}
+}
+
+// versionsMatch takes away what told that the service and the window are of
+// different versions.
+func (q *notes) versionsMatch() {
+	q.withdraw(app.NewNotice(app.EvServiceOld, "", ""))
+	q.withdraw(app.NewNotice(app.EvWindowOld, "", ""))
 }
 
 // count has the time run on for what showed since the last build, and takes
@@ -363,7 +385,7 @@ func (q *notes) count(c *ui.Context) {
 			}
 			continue
 		}
-		if m.Over != nil && m.Over() || m.Timeout() > 0 && m.spent >= m.Timeout() {
+		if m.Over != nil && m.Over() || m.timed() && m.spent >= m.Timeout() {
 			q.close(m)
 		}
 	}
@@ -399,13 +421,13 @@ func (q *notes) showing(wait bool) (list []*shownNote, more int) {
 	if card != nil {
 		list = append(list, card)
 	}
-	if n := len(q.pills); n > 0 {
-		pill := q.pills[n-1]
-		for _, m := range q.pills {
-			if m.Level == env.Done {
-				pill = m
-			}
+	var pill *shownNote
+	for _, m := range q.pills {
+		if (m.notice == nil || !m.notice.SaidOn(q.place)) && (pill == nil || pill.Level != env.Done) {
+			pill = m
 		}
+	}
+	if pill != nil {
 		list = append(list, pill)
 	}
 	if q.undo != nil {
@@ -439,7 +461,7 @@ func (q *notes) run(c *ui.Context, list []*shownNote, hold, front bool) {
 		if m.Level == env.Deleted {
 			stop = hold && front
 		}
-		if stop || m.Timeout() <= 0 {
+		if stop || !m.timed() {
 			continue
 		}
 		q.timed = append(q.timed, m)
@@ -453,6 +475,9 @@ func (q *notes) run(c *ui.Context, list []*shownNote, hold, front bool) {
 		c.After(next)
 	}
 }
+
+// timed reports whether m goes by itself after a time.
+func (m *shownNote) timed() bool { return !m.stays && m.Timeout() > 0 }
 
 // runs reports whether m's time runs since this build.
 func (q *notes) runs(m *shownNote) bool { return slices.Contains(q.timed, m) }

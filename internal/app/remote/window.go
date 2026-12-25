@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"sync"
 	"time"
 
 	"lanflow/internal/app"
@@ -27,6 +28,9 @@ type Reconnect struct {
 	// OnState is told when the connection goes down (err says why) and
 	// comes back (err nil). It runs on the reconnecting goroutine.
 	OnState func(up bool, err error)
+	// OnFail, unless nil, is told why an attempt failed while something serves
+	// the interface: it refuses this window, or does not answer.
+	OnFail func(err error)
 	// Hold reports whether to stay down (the service is quitting on
 	// purpose); checked before every attempt.
 	Hold func() bool
@@ -78,6 +82,9 @@ func (cl *Client) watch(conn *rpc.Conn) {
 			continue
 		}
 		if err != nil {
+			if r.OnFail != nil {
+				r.OnFail(err)
+			}
 			continue
 		}
 		if r.Ready != nil {
@@ -160,12 +167,22 @@ func (cl *Client) AttachUI(conn *rpc.Conn, arg string) (rpc.AttachResult, error)
 	if len(res) == 0 {
 		return rpc.AttachResult{}, errors.New("AttachUI: empty result")
 	}
+	cl.detachMu.Lock()
+	cl.detached = false
+	cl.detachMu.Unlock()
 	return res[0], nil
 }
 
 // DetachUI tells the service the window is closing; it waits a second at
-// most (the window is on its way out either way).
+// most (the window is on its way out either way). Until AttachUI, further calls
+// only wait for the first.
 func (cl *Client) DetachUI() error {
+	cl.detachMu.Lock()
+	defer cl.detachMu.Unlock()
+	if cl.detached {
+		return nil
+	}
+	cl.detached = true
 	return cl.windowCallTimeout(nil, "DetachUI", nil, nil, time.Second)
 }
 
@@ -175,32 +192,45 @@ func (cl *Client) QuitService() error { return cl.windowCall(nil, "QuitService",
 
 // SetBackground passes the window's visibility to the service (the
 // optional interface the shell looks for).
-// It is called on the main thread by window events, so the call goes out
-// on a goroutine; the latest value wins.
 func (cl *Client) SetBackground(hidden bool) {
 	if hidden && cl.cache != nil {
 		cl.cache.clear()
 	}
-	cl.bgMu.Lock()
-	cl.bgWant = &hidden
-	if cl.bgBusy {
-		cl.bgMu.Unlock()
+	cl.hidden.send(cl, "SetBackground", hidden)
+}
+
+// SetFront tells the service whether the window is in front, which then shows
+// no system notifications (another interface the shell looks for).
+func (cl *Client) SetFront(front bool) { cl.front.send(cl, "SetFront", front) }
+
+// lastWord sends a value of the window that window events change. They come on
+// the main thread, so the call goes out on a goroutine; the latest value wins.
+type lastWord struct {
+	mu   sync.Mutex
+	want *bool
+	busy bool
+}
+
+func (w *lastWord) send(cl *Client, method string, v bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.want = &v
+	if w.busy {
 		return
 	}
-	cl.bgBusy = true
-	cl.bgMu.Unlock()
+	w.busy = true
 	go func() {
 		for {
-			cl.bgMu.Lock()
-			want := cl.bgWant
-			cl.bgWant = nil
+			w.mu.Lock()
+			want := w.want
+			w.want = nil
 			if want == nil {
-				cl.bgBusy = false
-				cl.bgMu.Unlock()
+				w.busy = false
+				w.mu.Unlock()
 				return
 			}
-			cl.bgMu.Unlock()
-			if err := cl.windowCallTimeout(nil, "SetBackground", []any{*want}, nil, 2*time.Second); err != nil {
+			w.mu.Unlock()
+			if err := cl.windowCallTimeout(nil, method, []any{*want}, nil, 2*time.Second); err != nil {
 				cl.setErr(err)
 			}
 		}

@@ -164,7 +164,7 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
 - 「开机时启动」改为启动服务进程（`internal/autostart`）：macOS 写 `~/Library/LaunchAgents/lanflow.service.plist`（`<exe> --service --login`，`RunAtLoad`，不 `KeepAlive`，限 Aqua 会话）；Windows 写当前用户 Run 键的 `lanflow.service` 值（`"<exe>" --service --login`），并像 mygo 一样清掉任务管理器里的禁用标记；Linux 及其他 Unix 桌面写 XDG autostart 条目 `$XDG_CONFIG_HOME/autostart/lanflow.service.desktop`（`xdg.go`）。内容相同时不重写；app 移动位置后服务下次启动时改写。macOS 开发构建（不在 .app 里）不写。
 - 服务启动时第一次应用设置时迁移：mygo 的旧登录项（macOS `SMAppService` 主程序登录项或 macOS 12 的旧 launch agent，Windows 的 `--mygo-opened-at-login` Run 值）若存在就移除，然后按 `OpenAtLogin` 写新的。
 - 登录启动的服务（`--login`）在 `SilentStart` 关闭时顺带打开界面，与拆分前登录后显示窗口一致。迁移前的最后一次登录仍由旧登录项打开界面进程：它照常拉起服务；`SilentStart` 开着时界面直接退出。
-- **首次启动**：界面发现没有服务，拉起服务再连接。**升级**：界面握手发现服务版本不同，弹窗「需要重启 Lanflow 后台服务」，确认后 `QuitService`，等旧进程退出后由重连逻辑拉起新服务（内核会短暂停止，系统代理随 `AutoSystemProxy` 恢复）。macOS 上替换 app 后从 Finder 打开会先激活旧服务，旧服务按磁盘上的路径拉起的已经是新版本界面，于是同样走这个提示。**旧的单进程版本仍在运行**：它的本机接口没有 `AttachUI`，界面提示先退出旧版本（`split.ErrOldService`）。
+- **首次启动**：界面发现没有服务，拉起服务再连接。**升级**：界面连接时发现服务较旧就结束它，再拉起新服务（`split.Connect`）。每次重新连上，以及服务拒绝这个窗口时，界面都再比较一次版本（`Shell.ServiceVersion`）：服务较旧，卡片给「重启」：和「重新启动」同一条流程（`split.Restart`），依次 `QuitService`、终止、强制结束，清理残留后由重连逻辑拉起新服务（内核会短暂停止，系统代理随 `AutoSystemProxy` 恢复）；窗口较旧，卡片给「打开新版本」，用服务自己的程序打开窗口，这个窗口退出；分不清，或磁盘上已经是这个窗口的版本时，写出两个版本号，给「重启」。版本一致后卡片撤掉。macOS 上替换 app 后从 Finder 打开会先激活旧服务，旧服务按磁盘上的路径拉起的已经是新版本界面，于是同样走这个提示。**旧的单进程版本仍在运行**：它的本机接口没有 `AttachUI`，界面提示先退出旧版本（`split.ErrOldService`）。
 - **崩溃恢复**：服务崩溃后界面断线，重连时发现服务不在就重新拉起；新服务接管仍在运行的内核（见「服务崩溃后接管内核」）。没有界面时服务崩溃不会自动恢复（launchd 不 `KeepAlive`，与「退出 Lanflow 后保持退出」冲突），下次打开界面时拉起。
 
 ### 与设计的差异

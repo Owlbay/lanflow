@@ -434,16 +434,19 @@ func TestVersionNewer(t *testing.T) {
 // TestUpdateToastOpensDialog: the launch check's toast offers
 // 查看更新内容, which opens the dialog, and the stamp records the version.
 func TestUpdateToastOpensDialog(t *testing.T) {
-	_, s, tt := newSketch(t)
+	api, s, tt := newSketch(t)
 	s.updateStamp = filepath.Join(t.TempDir(), "update-check")
 	withUpdate(s, &fakeAppUpdate{version: "0.2.0", notes: "- 新增"}, nil)
 	s.CheckUpdatesAtLaunch()
 	tt.Frame()
-	if !tt.HasText("Lanflow 有新版本 0.2.0") || !tt.HasText("稍后可点侧栏顶部的 NEW 查看") {
+	if !tt.HasText("Lanflow 有新版本 0.2.0") {
 		t.Fatalf("toast: %q", tt.Texts())
 	}
 	if tt.HasText("前往设置") {
 		t.Fatal("the toast still offers 前往设置")
+	}
+	if m := api.Messages().Recent; len(m) != 1 || m[0].Title != "Lanflow 有新版本 0.2.0" {
+		t.Fatalf("not in 消息: %+v", m)
 	}
 	click(t, tt, "查看更新内容")
 	tt.Frame()

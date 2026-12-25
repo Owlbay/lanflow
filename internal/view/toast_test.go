@@ -632,6 +632,7 @@ func TestNoteHaptics(t *testing.T) {
 // what is done, and a deletion, show at once.
 func TestNoteWaits(t *testing.T) {
 	_, s, tt := newPhoneSketch(t)
+	s.navigate(env.Proxies, "") // 概览 says that the connection is down
 	s.showDetail("全文")
 	pass(tt, time.Second)
 	tell(s, tt, downNotice())
@@ -669,6 +670,7 @@ func TestNoteWaits(t *testing.T) {
 // that waits as well, and no other.
 func TestNoticeWithdrawn(t *testing.T) {
 	api, s, tt := newSketch(t)
+	s.navigate(env.Logs, "") // 概览 says that the connection is down
 	tell(s, tt, todoNotice(), downNotice())
 	over := func(n app.Notice) app.Notice { n.Resolved = true; return n }
 	for _, n := range []app.Notice{todoNotice(), downNotice()} {
@@ -689,7 +691,9 @@ func TestNoticeWithdrawn(t *testing.T) {
 // whose card is still to come.
 func TestNoticeButtons(t *testing.T) {
 	_, s, _ := newTest(t)
-	later := []app.NoticeAction{app.ActDeny, app.ActRestartServer, app.ActDetails}
+	s.SetRestartService(func(bool) {})
+	s.versions = &ServiceVersion{Open: func() {}}
+	later := []app.NoticeAction{app.ActDeny, app.ActDetails}
 	tray := app.EvTrayFailed // comes with notifications/T07, which knows what to do again
 	seen := 0
 	table, err := os.ReadFile("../app/events.go")

@@ -191,6 +191,11 @@ func TestEventTable(t *testing.T) {
 			raised[ids[name]] = true
 		}
 	}
+	for path, f := range sourcesUnder(t, "../view") { // what the window tells by itself
+		for _, name := range raisedEvents(t, path, f) {
+			raised[ids[name]] = true
+		}
+	}
 	for _, r := range eventRows {
 		switch {
 		case r.waits == "" && !raised[r.id]:

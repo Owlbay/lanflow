@@ -52,6 +52,8 @@ type Server struct {
 	done  bool
 	ui    *session // the window process that attached (AttachUI), nil when none
 
+	frontMu sync.Mutex // one setFront at a time
+
 	// the limits, as they were when the server was made
 	handshakeTimeout time.Duration
 	maxConns         int
@@ -557,7 +559,7 @@ func (s *Server) hello(ss *session, params json.RawMessage) (any, error) {
 	}
 	if h.Protocol != ProtocolVersion {
 		return nil, &Error{Code: CodeHandshake, Message: i18n.Tf("本机接口协议版本不一致（Lanflow %s 为 %d，客户端为 %d）：请重启 Lanflow，或使用同一版本的 lanflow 命令", s.o.Version, ProtocolVersion, h.Protocol),
-			Data: &ErrorData{Kind: "protocol", PID: pid()}}
+			Data: &ErrorData{Kind: "protocol", PID: pid(), Version: s.o.Version}}
 	}
 	id, err := ParseIdentity(h.Client)
 	if err != nil {
@@ -574,7 +576,7 @@ func (s *Server) hello(ss *session, params json.RawMessage) (any, error) {
 		// as it does after an update (split.Connect). Any other program
 		// learns a pid it could list anyway.
 		return nil, &Error{Code: CodeHandshake, Message: i18n.T("只有这份 Lanflow 自己的界面可以使用 ui 身份：其他程序请用 lanflow ctl 或 lanflow mcp"),
-			Data: &ErrorData{Kind: "protocol", PID: pid()}}
+			Data: &ErrorData{Kind: "protocol", PID: pid(), Version: s.o.Version}}
 	}
 	ss.mu.Lock()
 	ss.hello, ss.id, ss.reveal = true, id, h.Reveal && id.Kind == KindCtl

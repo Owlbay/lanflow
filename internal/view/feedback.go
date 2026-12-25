@@ -1,7 +1,7 @@
 // 反馈问题 (docs/feedback-api.md): the dialog that builds a report, shows
-// everything it would send, and sends it or saves it to a file; and the
-// prompt after a crash of the previous run. Opened from 设置 › 关于, the
-// tray menu and the crash prompt.
+// everything it would send, and sends it or saves it to a file. Opened from
+// 设置 › 关于, the tray menu and the card that tells of a crash of the previous
+// run.
 
 package view
 
@@ -36,9 +36,7 @@ type feedbackDialog struct {
 	preview  string                // the report's JSON as sent
 	expanded map[string]*bool      // attachments opened in the preview
 
-	crash     *model.ErrorRecord // the crash prompt
-	crashOpen bool
-	big       bool // enlarged to the window (env.ExpandButton)
+	big bool // enlarged to the window (env.ExpandButton)
 }
 
 // OpenFeedback opens the 反馈问题 dialog (Env.OpenFeedback); safe from any
@@ -58,13 +56,24 @@ func (s *Shell) OpenFeedback(prefill string) {
 	s.ShowWindow()
 }
 
-// crashNotice is the "crash-report" notice: ask whether to report.
-func (s *Shell) crashNotice() {
-	info := s.api.FeedbackInfo()
-	if info.LastCrash == nil {
-		return
+// reportCrash opens the 反馈问题 dialog for the crash of the previous run.
+func (s *Shell) reportCrash() {
+	text := ""
+	if cr := s.api.FeedbackInfo().LastCrash; cr != nil {
+		text = i18n.Tf("上次 Lanflow 意外退出（%s）。", cr.Time.Local().Format("2006-01-02 15:04"))
 	}
-	s.fb.crash, s.fb.crashOpen = info.LastCrash, true
+	s.OpenFeedback(text)
+	s.forgetCrash()
+}
+
+// forgetCrash has the crash not be told of again: the user looked at it, or
+// put it away.
+func (s *Shell) forgetCrash() {
+	if s.opts.Sync {
+		s.api.DismissLastCrash()
+	} else {
+		go s.api.DismissLastCrash()
+	}
 }
 
 // fbJob runs one feedback action off the UI thread; done runs on the UI
@@ -147,37 +156,9 @@ func (s *Shell) footButton(c *ui.Context, b env.Btn) ui.Element {
 	return env.DialogButton(env.Button(c, b), s.env.Touch)
 }
 
-// feedbackDialogs draws the crash prompt and the 反馈问题 dialog.
+// feedbackDialogs draws the 反馈问题 dialog.
 func (s *Shell) feedbackDialogs(c *ui.Context) {
-	tk := env.Tokens(c)
-	k := s.env.Kit
 	f := &s.fb
-	if f.crash != nil {
-		cr := f.crash
-		env.Dialog(c, &f.crashOpen, env.DialogOptions{
-			Title: i18n.T("上次异常退出，是否反馈？"), Width: 440,
-			Icon: func() { ui.Box(c).TextColor(tk.Warn).Children(func() { k.Icon(c, "warn", 18) }) },
-		}, func() {
-			env.Text(c, env.TextBody, i18n.T("反馈会附上崩溃记录，发送前可以查看全部内容。")).Shrink(0)
-			env.LongText(c, cr.Message, true)
-		}, func() {
-			if s.footButton(c, env.Btn{Kind: env.Secondary, Label: i18n.T("不用了")}).Clicked() {
-				f.crashOpen = false
-			}
-			if s.footButton(c, env.Btn{Label: i18n.T("反馈…")}).Clicked() {
-				f.crashOpen = false
-				s.OpenFeedback(i18n.Tf("上次 Lanflow 意外退出（%s）。", cr.Time.Local().Format("2006-01-02 15:04")))
-			}
-		})
-		if !f.crashOpen {
-			f.crash = nil
-			if s.opts.Sync {
-				s.api.DismissLastCrash()
-			} else {
-				go s.api.DismissLastCrash()
-			}
-		}
-	}
 	if !f.open {
 		return
 	}

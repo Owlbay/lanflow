@@ -39,9 +39,7 @@ func (s *Shell) AskAgentConsent(req AgentConsent, answer func(string)) (withdraw
 	// Window methods are safe from any goroutine (they run on the main
 	// thread); the queued dialog draws once the window is up.
 	s.ShowWindow()
-	if s.notify != nil {
-		s.notify(i18n.T("有 agent 请求授权"), consentTitle(req), s.ShowWindow)
-	}
+	s.sys.direct(sysNote{Title: i18n.T("有 agent 请求授权"), Body: consentTitle(req), Click: s.ShowWindow})
 	return func() {
 		s.post(func() {
 			r.done = true

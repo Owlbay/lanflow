@@ -17,6 +17,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/settings"
 )
 
 // phoneMsgsPage is 消息 on a phone, which is no env.Page: the name is the key
@@ -725,19 +726,16 @@ func (s *Shell) missedNotice(missed []app.Notice, first bool) (best app.Notice, 
 			from = append(from, m.Notice)
 		}
 	}
-	place := noticePlace(s.page)
-	if env.PhoneUI && s.env.Phone && s.phoneHub {
-		place = app.NoPlace
-	}
+	place := s.noticePlace()
 	for _, n := range from {
 		switch {
 		case n.Resolved || n.Event == app.EvRecovery: // it has a dialog of its own (dialogs)
 			continue
-		case n.Form != app.FormCard && n.Form != app.FormDialog:
+		case n.Form != app.FormCard && n.Form != app.FormDialog || n.Record == app.RecordNone: // it shows beside (openWith)
 			continue
-		case n.Level == app.NoticeNews && n.Until() == app.UntilNever && n.Record != app.RecordNone:
+		case n.Level == app.NoticeNews && n.Until() == app.UntilNever:
 			continue // over, and kept
-		case place != app.NoPlace && n.SaidOn(place):
+		case n.SaidOn(place):
 			continue
 		}
 		if a, b := noticeRank(n), noticeRank(best); !ok || a > b || a == b && !n.At.Before(best.At) {
@@ -761,10 +759,13 @@ func noticeRank(n app.Notice) int {
 	return 0
 }
 
-// noticePlace is page p as the notices name it, NoPlace for one that says none
-// of them.
-func noticePlace(p env.Page) app.NoticePlace {
-	switch p {
+// noticePlace is the page shown as the notices name it, NoPlace for one that
+// says none of them.
+func (s *Shell) noticePlace() app.NoticePlace {
+	if env.PhoneUI && s.env.Phone && s.phoneHub {
+		return app.NoPlace
+	}
+	switch s.page {
 	case env.Overview:
 		return app.PlaceOverview
 	case env.Logs:
@@ -775,6 +776,17 @@ func noticePlace(p env.Page) app.NoticePlace {
 		return app.PlaceSubs
 	case env.Capture:
 		return app.PlaceCapture
+	case env.Settings:
+		if p, ok := s.pageIfCreated(env.Settings).(*settings.Page); ok {
+			switch p.Tab() {
+			case "sync":
+				return app.PlaceSync
+			case "tun":
+				return app.PlaceTUN
+			case "kernel":
+				return app.PlaceCores
+			}
+		}
 	}
 	return app.NoPlace
 }

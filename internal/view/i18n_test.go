@@ -357,14 +357,13 @@ func uiHasNoChinese(t *testing.T, lang string) {
 	tt.Frame()
 
 	// Notices and system notifications.
-	var notified []string
-	s.notify = func(title, body string, _ func()) { notified = append(notified, title, body) }
+	system := spySystem(s.sys)
 	s.hiddenOnce, s.hiddenFlag = false, ""
 	s.HiddenToTray()
 	down := app.NewNotice(app.EvConnDown, i18n.T("连接已中断"), i18n.T("内核意外退出，重新启动失败。"))
 	queueNotice(s, down)
-	s.systemNotice(down)
-	for _, n := range notified {
+	s.sys.tell(down)
+	for _, n := range system.told() {
 		c.text("notification", n)
 	}
 	c.frame("core crash toast", tt)

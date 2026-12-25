@@ -63,8 +63,9 @@ import (
 // like 2 it must not stay on a service without them. CurrentWiFi, which adding
 // a Wi-Fi rule begins with; NetInfo has the name only while there are rules.
 // NotificationPermission, from which 概览 knows whether to offer notifications,
-// with UIState.NotificationOfferClosed.
-// Kind "local-network", with Host in ErrorData.
+// with UIState.NotificationOfferClosed. SetFront, without which a service would
+// have the system tell what the window shows; Status.ChainsBroken. Kind
+// "local-network", with Host in ErrorData.
 const ProtocolVersion = 7
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).
@@ -259,6 +260,9 @@ type ErrorData struct {
 	// PID is the serving process, on a refused handshake: a window of
 	// another protocol version ends that service to start its own.
 	PID int `json:"pid,omitempty"`
+	// Version is that service's Lanflow version, with PID; a service that does
+	// not say is older than this field.
+	Version string `json:"version,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Message }

@@ -73,6 +73,12 @@ func ParseArgs(args []string) Args {
 	return a
 }
 
+// OpensWindow reports whether a window comes with the service started with a:
+// it opens one, or a window started it. silent is Settings.SilentStart.
+func (a Args) OpensWindow(silent bool) bool {
+	return !a.Login || !silent || a.Open != "" || a.Link != ""
+}
+
 // IsLink reports whether s is a deep link Lanflow handles.
 func IsLink(s string) bool {
 	l := strings.ToLower(s)

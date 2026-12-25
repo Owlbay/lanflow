@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/view/env"
 )
@@ -41,6 +42,7 @@ func (s *Shell) notePlaceOf(c *ui.Context) notePlace {
 // shows. Build it last: it is over everything else.
 func (s *Shell) toastView(c *ui.Context) {
 	q := &s.notes
+	q.saidOn(s.noticePlace()) // the page has drawn: it knows where it is
 	phone := env.PhoneUI && s.env.Phone
 	// Text being typed keeps ⌘Z for itself.
 	if s.env.CanUndo() && !c.FocusTakesText() && c.Shortcut(ui.Cmd, ui.KeyZ) {
@@ -63,7 +65,7 @@ func (s *Shell) toastView(c *ui.Context) {
 		// Escape is also a phone's way back, which leads out of the page.
 		if (!s.opts.Mobile || q.keys.held) && len(list) > 0 && !c.FocusTakesText() && c.Shortcut(0, ui.KeyEscape) {
 			i := max(0, slices.IndexFunc(list, func(m *shownNote) bool { return m.id == q.keys.in }))
-			q.close(list[i])
+			s.dismiss(list[i])
 			list = slices.Delete(list, i, i+1)
 			c.Invalidate() // for the card under it
 		}
@@ -288,7 +290,7 @@ func (s *Shell) noteCard(c *ui.Context, m *shownNote, place notePlace, behind in
 	closer := func() {
 		env.NoteCloser(c, func() {
 			if !m.covered(c) {
-				s.notes.close(m)
+				s.dismiss(m)
 				c.Invalidate()
 			}
 		})
@@ -407,6 +409,15 @@ func (s *Shell) noteText(c *ui.Context, m *shownNote, titleLines, detailLines in
 	})
 }
 
+// dismiss puts m away for the user, who has seen it. What needs them is still
+// in 消息; the crash is not asked about again.
+func (s *Shell) dismiss(m *shownNote) {
+	s.notes.close(m)
+	if m.notice != nil && m.notice.Event == app.EvCrashReport {
+		s.forgetCrash()
+	}
+}
+
 // noteButtons are m's buttons, the main one last: its own, and 「查看详情」 for
 // what it does not show, in place of the lesser one when it has two.
 func (s *Shell) noteButtons(c *ui.Context, m *shownNote) []env.Btn {
@@ -491,7 +502,7 @@ func (s *Shell) swipeNote(c *ui.Context, root ui.Element, m *shownNote) {
 		}
 	}
 	if m.gone {
-		s.notes.close(m)
+		s.dismiss(m)
 		c.Invalidate()
 	}
 }

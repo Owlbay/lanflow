@@ -45,9 +45,10 @@ type Client struct {
 	subbed  bool
 	closed  bool
 
-	bgMu   sync.Mutex // SetBackground's sender (window.go)
-	bgWant *bool
-	bgBusy bool
+	hidden, front lastWord // SetBackground, SetFront (window.go)
+
+	detachMu sync.Mutex
+	detached bool // DetachUI, since AttachUI
 
 	cache  *readCache // Options.Cache
 	mirror *mirror    // Options.Incremental

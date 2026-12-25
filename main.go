@@ -206,6 +206,12 @@ func runSingle(locked bool) {
 	// the import dialog with the link filled in; registered before Run so
 	// the URL the app was launched with arrives too (docs/design.md §9 / §6.1).
 	mygo.App.OnOpenURL(shell.OpenImportLink)
+	clicked := false // a notification, which may have started the app
+	view.OnNotificationClick(func(arg string) {
+		clicked = true
+		showWindow()
+		shell.Open(arg)
+	})
 	// Wake and connectivity changes from the OS; the service also detects
 	// them itself (internal/app/watch.go) where these events are missing.
 	if w, ok := api.(interface {
@@ -289,7 +295,7 @@ func runSingle(locked bool) {
 				queueAutostart(exe, set.OpenAtLogin, set.RunAsAdmin)
 			}
 		})
-		win = newMainWindow(shell, settings.SilentStart)
+		win = newMainWindow(shell, settings.SilentStart && !clicked)
 		win.OnClose(func(e *mygo.CloseEvent) {
 			if quitting {
 				return
@@ -346,6 +352,9 @@ func newMainWindow(shell *view.Shell, hidden bool) *mygo.Window {
 		opts.TitleBarStyle = mygo.TitleBarHiddenInset
 	}
 	win := mygo.NewWindow(opts)
+	if hidden {
+		shell.SetBackground(true) // no window event says so
+	}
 	shell.Attach(win)
 	return win
 }

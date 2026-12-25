@@ -23,6 +23,8 @@ import (
 //     quits (restoring the system proxy) and tells the window to quit.
 //   - SetBackground(hidden): the window's visibility (app.Service paces
 //     its streams by it).
+//   - SetFront(front): whether the window is in front, which decides who tells
+//     a notice, it or the system (specs/notifications §1).
 //   - SetShortcut(action, acc): registers a global shortcut in the serving
 //     process, which holds them (hotkey.Registrar of the settings page).
 //   - TrayDark(): whether the menu bar the tray's icon is on is dark, for the
@@ -46,6 +48,18 @@ type TrayHost interface {
 	// TrayDark reports whether the bar the tray's icon is on is dark; known
 	// is false while there is no tray.
 	TrayDark() (dark, known bool)
+}
+
+// FrontHost is the optional side of a Host that shows the system's
+// notifications.
+type FrontHost interface {
+	// WindowAttached is told that a window attached, which says where it is
+	// (SetFront) as soon as it knows.
+	WindowAttached()
+	// SetFront is told whether the window is in front.
+	SetFront(front bool)
+	// WindowGone is told that it detached, or that its connection ended.
+	WindowGone()
 }
 
 // AttachResult is what AttachUI returns.
@@ -103,6 +117,14 @@ func init() {
 			var hidden bool
 			_ = json.Unmarshal(args[0], &hidden)
 			s.o.Host.SetBackground(hidden)
+			return []any{}, nil
+		})
+	windowOp("SetFront", "SetFront tells the service whether the window is in front.",
+		[]Param{{Name: "front", Type: "bool"}}, nil, false,
+		func(s *Server, ss *session, args []json.RawMessage) (any, error) {
+			var front bool
+			_ = json.Unmarshal(args[0], &front)
+			s.tellHost(func(ui *session) bool { return ui == ss }, func(h FrontHost) { h.SetFront(front) })
 			return []any{}, nil
 		})
 	windowOp("SetShortcut", "SetShortcut registers acc (\"\" = none) as the global shortcut of action in the service process.",
@@ -174,6 +196,7 @@ func (s *Server) attachUI(ss *session, arg string) AttachResult {
 	s.ui = ss
 	s.mu.Unlock()
 	s.o.Host.SetBackground(false)
+	s.tellHost(func(ui *session) bool { return ui == ss }, FrontHost.WindowAttached)
 	return res
 }
 
@@ -189,6 +212,25 @@ func (s *Server) detachUI(ss *session) {
 	s.mu.Unlock()
 	if was && s.o.Host != nil {
 		s.o.Host.SetBackground(true)
+		s.tellHost(func(ui *session) bool { return ui == nil }, FrontHost.WindowGone)
+	}
+}
+
+// tellHost has tell say where the window is, unless the window process, nil for
+// none, is no longer of: calls come at once, and one of a window that is gone
+// may come late.
+func (s *Server) tellHost(of func(ui *session) bool, tell func(FrontHost)) {
+	h, ok := s.o.Host.(FrontHost)
+	if !ok {
+		return
+	}
+	s.frontMu.Lock()
+	defer s.frontMu.Unlock()
+	s.mu.Lock()
+	is := of(s.ui)
+	s.mu.Unlock()
+	if is {
+		tell(h)
 	}
 }
 

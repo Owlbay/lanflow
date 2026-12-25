@@ -154,8 +154,6 @@ type Shell struct {
 	overNotices []app.Notice // withdrawals of what may show (guarded by mu)
 	notes       notes        // what shows of toasts and notices (shell_notes.go); UI thread
 	noticeMu    sync.Mutex   // one takeNotices at a time
-	sysNotices  []app.Notice // for the system, not shown yet (guarded by mu)
-	sysTelling  bool         // a takeNotices is showing them (guarded by mu)
 
 	asked []*confirmReq // confirmations asked from any goroutine, under mu (ask)
 
@@ -176,10 +174,12 @@ type Shell struct {
 	hiddenFlag   string // file that records the tray notice was shown (ConfigDir); "" = memory only
 	updateStamp  string // file that records the last launch-time update check; "" = check every launch
 
-	keys               *keys  // global shortcuts registered by this process (keys.go)
-	closeWindow        func() // Remote: close the window, ending its process (SetCloseWindow)
-	relaunchFn         func() // forwarded to settings.Page when lazily created
-	relaunchElevatedFn func() // forwarded to settings.Page when lazily created
+	keys               *keys           // global shortcuts registered by this process (keys.go)
+	restartService     func(old bool)  // SetRestartService
+	versions           *ServiceVersion // told of last, nil for none; UI thread
+	closeWindow        func()          // Remote: close the window, ending its process (SetCloseWindow)
+	relaunchFn         func()          // forwarded to settings.Page when lazily created
+	relaunchElevatedFn func()          // forwarded to settings.Page when lazily created
 
 	// Frames for data changes are rate-limited (redrawData): the streams
 	// tick several times a second, a frame rebuilds the whole page.
@@ -204,8 +204,18 @@ type Shell struct {
 	// ApplyAppearance from Attach on, replaced in tests.
 	appearance func(string)
 
-	// notify shows a system notification; mygo by default, replaced in tests.
-	notify func(title, body string, onClick func())
+	// sys shows the system notifications, from Attach on: the notices when the
+	// service is in this process (Options.Remote), which tells it whether the
+	// window is in front otherwise (tellFront).
+	sys *delivery
+	// front is what tellFront told last; frontMu has it told in order.
+	front   atomic.Bool
+	frontMu sync.Mutex
+	// unsure: the window came up, and where is not known yet (opens). Until then
+	// neither it nor the system tells a notice.
+	unsure  atomic.Bool
+	focused func() bool                 // whether the window has the focus, from opens on
+	later   func(time.Duration, func()) // time.AfterFunc, replaced in tests
 
 	// Cached sidebar reads refreshed on their topics, so a frame does not
 	// read them again (sidebarState). The flags are set from onChange (any
@@ -225,8 +235,8 @@ type Shell struct {
 	// openMessages opens 消息: OpenMessages.
 	openMessages func()
 
-	// 消息 (messages.go). msgsDirty is as sbSetDirty. began: the window had a
-	// frame; back: it is in sight again since the last one.
+	// 消息 (messages.go). msgsDirty is as sbSetDirty. began: the window was in
+	// front already; back: it is in sight again since the last frame.
 	msgs      messageView
 	msgsDirty atomic.Bool
 	// readFailed is up to where they could not be marked as read, 0 for none.
@@ -235,11 +245,15 @@ type Shell struct {
 	clears     []*clearing
 	began      bool
 	back       atomic.Bool
+	wasFront   bool // the window was in front in the last frame
+	away       serviceAway
 }
 
 // New builds the shell and all pages over api.
 func New(api app.API, opts Options) *Shell {
-	s := &Shell{api: api, opts: opts, page: env.Overview, args: map[env.Page]string{}}
+	s := &Shell{api: api, opts: opts, page: env.Overview, args: map[env.Page]string{}, sys: newDelivery(api.NotificationPermission)}
+	s.later = func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }
+	s.sys.pending = pendingKeys(api)
 	s.keys = newKeys(s)
 	s.gate = consentGate{due: api.UIState().DisclaimerAccepted < model.DisclaimerVersion, quit: s.quit}
 	s.env = &env.Env{
@@ -271,13 +285,8 @@ func New(api app.API, opts Options) *Shell {
 		},
 		AskDiscard: s.askDiscard,
 		AskNamed:   s.askNamed,
-		InFront: func() bool {
-			if opts.Mobile { // no window events there
-				return !s.hidden.Load()
-			}
-			return s.active.Load()
-		},
-		Redraw: s.Redraw,
+		InFront:    s.inFront,
+		Redraw:     s.Redraw,
 
 		RedrawData: s.redrawData,
 		Mac:        opts.Mac,
@@ -431,9 +440,6 @@ func (s *Shell) Page() env.Page { return s.page }
 func (s *Shell) Attach(win *mygo.Window) {
 	s.win = win
 	s.invalidate = win.Invalidate
-	if s.notify == nil {
-		s.notify = systemNotify
-	}
 	if s.appearance == nil {
 		s.appearance = ApplyAppearance
 	}
@@ -445,13 +451,108 @@ func (s *Shell) Attach(win *mygo.Window) {
 	// not focused, and the service slows its streams while it is hidden
 	// or minimized (app.Service.SetBackground). Nothing draws at all
 	// while the window is out of sight; that is MyGo's doing.
-	s.active.Store(true)
-	win.OnFocus(func() { s.active.Store(true); s.notes.away.set(false); s.cameToFront() })
-	win.OnBlur(func() { s.active.Store(false); s.notes.away.set(true) })
+	win.OnFocus(func() { s.unsure.Store(false); s.setActive(true); s.cameToFront() })
+	win.OnBlur(func() { s.unsure.Store(false); s.setActive(false) })
 	win.OnHide(func() { s.setBackground(true) })
 	win.OnMinimize(func() { s.setBackground(true) })
 	win.OnShow(func() { s.setBackground(false) })
 	win.OnRestore(func() { s.setBackground(false) })
+	s.opens(win.IsFocused)
+	s.sys.start(systemShow, systemRemove) // now that it knows of the window
+}
+
+const (
+	// focusComes is how long a window that shows may take to have the focus.
+	focusComes = 3 * time.Second
+	// focusLook is how often it is asked until then.
+	focusLook = 100 * time.Millisecond
+)
+
+// opens is told that the window is made, with whether it has the focus from now
+// on. One that is hidden (SetBackground) is not in front; about another the
+// system may say nothing when it opens behind others, so it is asked (look).
+func (s *Shell) opens(focused func() bool) {
+	s.focused = focused
+	s.active.Store(true)
+	switch {
+	case s.opts.Mobile:
+	case s.hidden.Load():
+		s.unsure.Store(true) // once it shows
+	default:
+		if !s.opts.Remote { // the service knows that one attached
+			s.sys.expectWindow()
+		}
+		s.unsure.Store(true)
+		s.look(focusComes)
+	}
+	s.tellFront()
+}
+
+// look asks for the focus until the window has it, or was given left to.
+func (s *Shell) look(left time.Duration) {
+	s.later(focusLook, func() {
+		if !s.unsure.Load() || s.hidden.Load() {
+			return // an event said so
+		}
+		on := s.focused()
+		if left -= focusLook; !on && left > 0 {
+			s.look(left)
+			return
+		}
+		if !s.unsure.CompareAndSwap(true, false) {
+			return
+		}
+		s.setActive(on)
+		if now := s.focused(); now != on { // an event came in between
+			on = now
+			s.setActive(on)
+		}
+		if on {
+			s.cameToFront()
+		}
+	})
+}
+
+// inFront reports whether the user is at the window. Safe from any goroutine.
+func (s *Shell) inFront() bool {
+	if s.opts.Mobile { // no window events there
+		return !s.hidden.Load()
+	}
+	return s.active.Load() && !s.hidden.Load() && !s.unsure.Load()
+}
+
+// setActive is told whether the window has the focus.
+func (s *Shell) setActive(on bool) {
+	s.active.Store(on)
+	s.notes.away.set(!on)
+	s.tellFront()
+}
+
+// tellFront tells who shows the system notifications whether the window is in
+// front, once that is known, and has what waited for it shown (drain). Each time,
+// changed or not: a service that has just started does not know.
+func (s *Shell) tellFront() {
+	if s.toldFront() {
+		s.Redraw()
+	}
+}
+
+// toldFront is tellFront, but for what the window shows: it reports whether that
+// came to the front.
+func (s *Shell) toldFront() (came bool) {
+	s.frontMu.Lock()
+	defer s.frontMu.Unlock()
+	if s.unsure.Load() && !s.hidden.Load() {
+		return false
+	}
+	front := s.inFront()
+	was := s.front.Swap(front)
+	if !s.opts.Remote {
+		s.sys.setFront(front)
+	} else if b, ok := s.api.(interface{ SetFront(bool) }); ok {
+		b.SetFront(front)
+	}
+	return front && !was
 }
 
 // cameToFront has the system asked how the permissions stand, which the user
@@ -486,6 +587,14 @@ func (s *Shell) setBackground(hidden bool) {
 	if b, ok := s.api.(interface{ SetBackground(bool) }); ok {
 		b.SetBackground(hidden)
 	}
+	if s.focused != nil && !s.opts.Mobile {
+		if hidden && !wasHidden {
+			s.unsure.Store(true) // where it shows again, until an event says so
+		} else if !hidden && wasHidden && s.unsure.Load() {
+			s.look(focusComes)
+		}
+	}
+	s.tellFront()
 	if !hidden {
 		if wasHidden {
 			s.back.Store(true)
@@ -623,9 +732,13 @@ func (s *Shell) onChange(t app.Topic) {
 		s.takeNotices()
 	case app.TopicMessages:
 		s.msgsDirty.Store(true)
+		if !s.opts.Remote {
+			s.sys.messagesChanged()
+		}
 	case app.TopicProcIcons:
 		s.env.ProcIcons.Changed()
 	case app.TopicPerms:
+		s.sys.permissionChanged()
 		s.onUI(s.env.ResumePermitted)
 	case app.TopicCapture:
 		s.sbCapDirty.Store(true)
@@ -855,48 +968,30 @@ func (s *Shell) NeedsQuitConfirm() bool {
 
 // HiddenToTray tells the user once ever that the app keeps running in the
 // tray (docs/design.md §9 「首次隐藏时显示一次说明」). A marker file in the
-// data directory remembers it across launches.
+// data directory remembers it across launches, once it could be told.
 func (s *Shell) HiddenToTray() {
 	if s.hiddenOnce {
 		return
 	}
-	s.hiddenOnce = true
 	if s.hiddenFlag != "" {
 		if _, err := os.Stat(s.hiddenFlag); err == nil {
+			s.hiddenOnce = true
 			return // shown in an earlier run
-		}
-		if err := os.WriteFile(s.hiddenFlag, []byte("1\n"), 0o600); err != nil {
-			log.Printf("lanflow: tray notice marker: %v", err)
 		}
 	}
 	where := i18n.T("通知区域")
 	if s.opts.Mac {
 		where = i18n.T("菜单栏")
 	}
-	if s.notify != nil {
-		s.notify(i18n.Tf("Lanflow 仍在%s运行", where), i18n.T("点击图标可打开窗口或退出"), nil)
+	if !s.sys.direct(sysNote{Title: i18n.Tf("Lanflow 仍在%s运行", where), Body: i18n.T("点击图标可打开窗口或退出"), Silent: true}) {
+		return // the user does not let the system tell it
 	}
-}
-
-// systemNotify shows a system notification through mygo; a click brings
-// the window up. Notifications need the running, packaged app, so failures
-// are only logged.
-func systemNotify(title, body string, onClick func()) {
-	if nativeNotify(title, body, onClick) {
-		return
+	s.hiddenOnce = true
+	if s.hiddenFlag != "" {
+		if err := os.WriteFile(s.hiddenFlag, []byte("1\n"), 0o600); err != nil {
+			log.Printf("lanflow: tray notice marker: %v", err)
+		}
 	}
-	n := mygo.NewNotification(mygo.NotificationOptions{Title: title, Body: body})
-	n.OnClick(func() {
-		if onClick != nil {
-			onClick()
-		}
-		n.Close()
-	})
-	go func() {
-		if err := n.Show(); err != nil {
-			log.Printf("lanflow: notification %q: %v", title, err)
-		}
-	}()
 }
 
 // takeNotices takes the notices of the service, for the window and for the
@@ -904,6 +999,7 @@ func systemNotify(title, body string, onClick func()) {
 // come after what it withdraws.
 func (s *Shell) takeNotices() {
 	s.noticeMu.Lock()
+	defer s.noticeMu.Unlock()
 	ns := s.api.TakeNotices()
 	s.mu.Lock()
 	if len(ns) > 0 {
@@ -913,47 +1009,14 @@ func (s *Shell) takeNotices() {
 		if n.Resolved {
 			s.overNotices = append(s.overNotices, n)
 		}
-		if n.System && !n.Resolved && !s.opts.Remote { // the service process notifies itself
-			// What needs the user reaches them while the window is hidden
-			// (docs/design.md §9); the toast above still shows when the
-			// window is visible.
-			s.sysNotices = append(s.sysNotices, n)
-		}
 	}
-	first := !s.sysTelling
-	s.sysTelling = true
 	s.mu.Unlock()
-	s.noticeMu.Unlock()
-	for first {
-		s.mu.Lock()
-		if len(s.sysNotices) == 0 {
-			s.sysNotices, s.sysTelling = nil, false
-			s.mu.Unlock()
-			return
-		}
-		n := s.sysNotices[0]
-		s.sysNotices = s.sysNotices[1:]
-		s.mu.Unlock()
-		s.systemNotice(n)
+	if s.opts.Remote {
+		return // the service process tells the system itself
 	}
-}
-
-// systemNotice turns a service notice into a system notification.
-func (s *Shell) systemNotice(n app.Notice) {
-	if s.notify == nil {
-		return // before Attach (tests have no app)
+	for _, n := range ns {
+		s.sys.tell(n) // which does not wait for the system
 	}
-	title := firstNonEmpty(n.Title, n.Detail)
-	body := n.Detail
-	if title == body {
-		body = ""
-	}
-	s.notify(title, body, func() {
-		s.ShowWindow()
-		if n.Place == app.PlaceLogs {
-			s.post(func() { s.navigate(env.Logs, "") })
-		}
-	})
 }
 
 // followLook gives the app the appearance stored, unless the user chose
@@ -1137,22 +1200,36 @@ func (s *Shell) tabletBack() {
 
 // drain runs what other goroutines queued: pending functions, toasts and
 // notices.
+//
+// While the window is not in front its notices wait: what needs the user is told
+// by the system (delivery), and as the user comes back it is one card, not all
+// that came meanwhile.
 func (s *Shell) drain(c *ui.Context) {
 	s.runPending()
+	front := s.inFront()
+	if s.win == nil && !s.opts.Mobile { // tests, without the window's events
+		front = c.WindowActive() && !s.hidden.Load() && !s.unsure.Load()
+	}
+	var notices []app.Notice
 	s.mu.Lock()
-	toasts, notices, over := s.toasts, s.notices, s.overNotices
-	s.toasts, s.notices, s.overNotices = nil, nil, nil
+	toasts, over := s.toasts, s.overNotices
+	s.toasts, s.overNotices = nil, nil
+	if front {
+		notices, s.notices = s.notices, nil
+	}
 	s.mu.Unlock()
 	for _, n := range over {
 		s.notes.withdraw(n)
 	}
-	if back := s.back.Swap(false); back || !s.began {
+	if front && (s.back.Swap(false) || !s.wasFront) {
 		s.openWith(c, notices, !s.began)
 		s.began, notices = true, nil
 	}
+	s.wasFront = front
 	for _, n := range notices {
 		s.handleNotice(c, n)
 	}
+	s.serviceAway(c)
 	for _, tr := range toasts {
 		s.showNote(c, tr, nil)
 	}
@@ -1165,9 +1242,16 @@ func (s *Shell) drain(c *ui.Context) {
 	}
 }
 
-// openWith shows what the window opens with, of the notices that came while it
-// was not there: one card at most (missedNotice).
+// openWith shows what the user finds as the window comes to the front, of the
+// notices that came while it was not: one card at most (missedNotice), what is
+// in no list to be found later, what still goes on, and the question about the
+// system proxy.
 func (s *Shell) openWith(c *ui.Context, missed []app.Notice, first bool) {
+	for _, n := range missed {
+		if n.Record == app.RecordNone || n.Event == app.EvRecovery && s.api.Status().PendingRecovery {
+			s.handleNotice(c, n)
+		}
+	}
 	if n, ok := s.missedNotice(missed, first); ok {
 		s.handleNotice(c, n)
 	}
@@ -1192,31 +1276,22 @@ func (s *Shell) showNote(c *ui.Context, n env.Note, notice *app.Notice) {
 	s.notes.add(n, notice)
 }
 
-// handleNotice shows a notice of the service while the window is open. While
-// 消息 is, what is kept there shows there alone.
+// handleNotice shows a notice of the service while the window is in front: not
+// where the page shown says it, nor one that is only kept. While 消息 is open,
+// what is kept there shows there alone.
 func (s *Shell) handleNotice(c *ui.Context, n app.Notice) {
-	switch n.Event {
-	case app.EvRecovery:
-		s.recovery = !s.opts.Mobile
-		return
-	case app.EvCrashReport:
-		s.crashNotice()
-		return
-	case app.EvHelperReinstall:
-		return // 概览 has a banner, and the bell its number
-	}
 	switch {
+	case n.Resolved:
+	case n.Event == app.EvRecovery:
+		s.recovery = !s.opts.Mobile
+	case n.Form == app.FormNone || n.Form == app.FormBadge:
+	case n.Form == app.FormCard && n.SaidOn(s.noticePlace()):
 	case s.messagesShown() && cardListed(n):
-		return
 	case n.Form == app.FormDialog: // content that did not work, which the user just asked for
-		nn := n
-		s.invalid, s.invalidOpen = &nn, true
-		return
+		s.invalid, s.invalidOpen = &n, true
+	default:
+		s.showNote(c, s.noticeNote(n), &n)
 	}
-	if n.Level == app.NoticeRecord && n.Count > 1 && n.Form != app.FormPill {
-		return // another try in the background failed too
-	}
-	s.showNote(c, s.noticeNote(n), &n)
 }
 
 // noticeText is all there is to read about n behind 「查看详情」.

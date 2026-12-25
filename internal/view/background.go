@@ -29,8 +29,8 @@ type Background struct {
 	started  bool
 	consents []*bgConsent
 
-	// notify shows a system notification; mygo by default, replaced in tests.
-	notify func(title, body string, onClick func())
+	// sys shows the system notifications, from Start on.
+	sys *delivery
 	// appearance applies the appearance setting; ApplyAppearance from Start
 	// on, unless replaced in tests: it waits for the main thread.
 	appearance func(string)
@@ -63,13 +63,15 @@ type bgConsent struct {
 
 // NewBackground prepares the windowless part over api; Start shows it.
 func NewBackground(api app.API, o BackgroundOptions) *Background {
-	b := &Background{api: api, o: o, notify: systemNotify, ask: messageBox}
+	b := &Background{api: api, o: o, sys: newDelivery(api.NotificationPermission), ask: messageBox}
+	b.sys.pending = pendingKeys(api)
 	b.keys = newKeys(b)
 	return b
 }
 
 // Start creates the tray, registers the shortcuts and follows the
-// settings; call it on the main thread once the app is ready.
+// settings; call it on the main thread once the app is ready. The system is told
+// from now on, of what came before too.
 func (b *Background) Start() {
 	b.mu.Lock()
 	b.started = true
@@ -90,6 +92,7 @@ func (b *Background) Start() {
 		log.Printf("lanflow: shortcut %s: %v", action, err)
 	}
 	b.off = b.api.OnChange(b.onChange)
+	b.sys.start(systemShow, systemRemove)
 }
 
 // Close removes the tray and stops following the service.
@@ -107,6 +110,12 @@ func (b *Background) Close() {
 }
 
 func (b *Background) onChange(t app.Topic) {
+	switch t {
+	case app.TopicPerms:
+		b.sys.permissionChanged()
+	case app.TopicMessages:
+		b.sys.messagesChanged()
+	}
 	if t == app.TopicSettings {
 		set := b.api.Settings()
 		b.applySettings(set)
@@ -151,24 +160,23 @@ func (b *Background) TrayDark() (dark, known bool) {
 	return tr.barDark()
 }
 
-// SystemNotice shows a service notice the user should see while no
-// window is open (app.Notice.System) as a system notification; a click
-// opens the window, on the 日志 page when the notice leads there.
-func (b *Background) SystemNotice(n app.Notice) {
-	if !n.System || n.Resolved || b.notify == nil {
-		return
-	}
-	title := firstNonEmpty(n.Title, n.Detail)
-	body := n.Detail
-	if title == body {
-		body = ""
-	}
-	arg := ""
-	if n.Place == app.PlaceLogs {
-		arg = OpenLogs
-	}
-	b.notify(title, body, func() { b.showWindow(arg) })
-}
+// SystemNotice takes a notice of the service (split.Notices.OnNew), which the
+// system tells unless the window is in front, or takes back once it is over.
+func (b *Background) SystemNotice(n app.Notice) { b.sys.tell(n) }
+
+// SetFront is told whether the window is in front (rpc.FrontHost).
+func (b *Background) SetFront(front bool) { b.sys.setFront(front) }
+
+// ExpectWindow is told that a window is being opened, which then shows what the
+// service has to tell.
+func (b *Background) ExpectWindow() { b.sys.expectWindow() }
+
+// WindowAttached and WindowGone are told of the window process (rpc.FrontHost).
+func (b *Background) WindowAttached() { b.sys.windowAttached() }
+func (b *Background) WindowGone()     { b.sys.windowGone() }
+
+// NoWindow is told that the window expected could not be opened.
+func (b *Background) NoWindow() { b.sys.noWindow() }
 
 // ---- agents' consent (docs/service-split.md §4) ----
 
@@ -182,9 +190,7 @@ func (b *Background) AskAgentConsent(req AgentConsent, answer func(string)) (wit
 	b.consents = append(b.consents, r)
 	b.mu.Unlock()
 	go b.refreshTray() // the menu is set on the main thread, which may be busy
-	if b.notify != nil {
-		b.notify(i18n.T("有 agent 请求授权"), consentTitle(req), func() { go b.decide(r) })
-	}
+	b.sys.direct(sysNote{Title: i18n.T("有 agent 请求授权"), Body: consentTitle(req), Click: func() { go b.decide(r) }})
 	return func() { b.finish(r, "") }
 }
 
@@ -304,14 +310,11 @@ func (b *Background) live() bool {
 func (b *Background) extraItems() []*mygo.MenuItem { return b.consentItems() }
 func (b *Background) note(string)                  {} // the menu's checkmarks show it
 func (b *Background) failed(msg string) {
-	if b.notify != nil {
-		short, full := splitError(msg)
-		body := ""
-		if full != short {
-			body = full
-		}
-		b.notify(short, body, func() { b.showWindow("") })
+	short, full := splitError(msg)
+	if full == short {
+		full = ""
 	}
+	b.sys.direct(sysNote{Title: short, Body: full, Click: func() { b.showWindow("") }})
 }
 
 func (b *Background) runJob(job func() error, okMsg string) {

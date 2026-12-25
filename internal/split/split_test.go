@@ -1,14 +1,18 @@
 package split
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -628,5 +632,191 @@ func TestNewerWindowReplacesOlderService(t *testing.T) {
 func TestFocusDialogNoWindow(t *testing.T) {
 	if FocusDialog() {
 		t.Fatal("FocusDialog() = true when no #32770 dialog belongs to this process")
+	}
+}
+
+func TestOpensWindow(t *testing.T) {
+	for _, tc := range []struct {
+		args         string
+		loud, silent bool
+	}{
+		{"--service", true, true}, // a window started it
+		{"--service --login", true, false},
+		{"--service --login --open=feedback", true, true},
+		{"--service --login clash://install-config?url=x", true, true},
+	} {
+		a := ParseArgs(strings.Fields(tc.args))
+		if loud, silent := a.OpensWindow(false), a.OpensWindow(true); loud != tc.loud || silent != tc.silent {
+			t.Errorf("%s: %v, silent %v", tc.args, loud, silent)
+		}
+	}
+}
+
+// TestRefusedOnReconnect: a window whose service is gone and which another
+// refuses is told of that one, and does not start a service beside it.
+func TestRefusedOnReconnect(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a pipe has no plain listener")
+	}
+	h := newHarness(t)
+	opt := rpc.Options{API: fake.NewInstant(), Version: "1.0", AuditDir: filepath.Join(h.dir, "logs"), Host: &testHost{}}
+	srv, err := rpc.Start(h.dir, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type service struct {
+		pid     int
+		version string
+	}
+	told, holding := make(chan service, 64), atomic.Bool{}
+	holding.Store(true)
+	c, _, err := Connect(context.Background(), ConnectOptions{DataDir: h.dir, Version: "1.0", Start: h.start, Hold: holding.Load,
+		OnRefused: func(pid int, version string) {
+			select {
+			case told <- service{pid, version}:
+			default:
+			}
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	_ = srv.Close()
+	addr := rpc.Endpoint(h.dir)
+	_ = os.Remove(addr)
+	l, err := net.Listen("unix", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			line, _ := bufio.NewReader(c).ReadBytes('\n')
+			var m struct {
+				ID json.RawMessage `json:"id"`
+			}
+			_ = json.Unmarshal(line, &m)
+			fmt.Fprintf(c, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"x","data":{"kind":"protocol","pid":4242,"version":"2.0"}}}`+"\n", m.ID, rpc.CodeHandshake)
+			_ = c.Close()
+		}
+	}()
+	holding.Store(false)
+	if got := waitFor(t, told, "the refusal", nil); got != (service{4242, "2.0"}) {
+		t.Errorf("told %+v", got)
+	}
+	if n := h.starts.Load(); n != 0 {
+		t.Errorf("%d services started", n)
+	}
+}
+
+// TestRestartOldService: 重启 with the real processes. One that ignores the quit
+// and the signal is killed, and another takes its place; when none can start,
+// the window is told that it has no service.
+func TestRestartOldService(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts processes")
+	}
+	for _, tc := range []struct {
+		name             string
+		stubborn, broken bool
+	}{{"quits", false, false}, {"stuck", true, false}, {"no other starts", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			if tc.stubborn {
+				t.Setenv(stubbornEnv, "1")
+			}
+			var broken atomic.Bool
+			var client atomic.Pointer[remote.Client]
+			ups, cleared := make(chan bool, 16), atomic.Int32{}
+			r := &Restart{
+				Connected: func() int { return client.Load().Conn().Welcome().PID },
+				Stop: StopOptions{Quit: func() error { return client.Load().QuitService() },
+					Graceful: time.Second, Term: 300 * time.Millisecond, Logf: t.Logf},
+				Cleanup: func() { cleared.Add(1) },
+			}
+			c, _, err := Connect(context.Background(), ConnectOptions{DataDir: h.dir, Version: "1.0", Wait: 15 * time.Second,
+				Start: func() error {
+					if broken.Load() {
+						return os.ErrNotExist
+					}
+					return h.start()
+				},
+				Hold: r.Ending,
+				OnState: func(up bool, _ error) {
+					if up {
+						r.Done()
+					}
+					ups <- up
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { c.Close() })
+			client.Store(c)
+			first := c.Conn().Welcome().PID
+			broken.Store(tc.broken)
+			t.Setenv(stubbornEnv, "")
+			if err := r.Run(true); err != nil {
+				t.Fatal(err)
+			}
+			if Alive(first) || cleared.Load() != 1 {
+				t.Fatalf("alive %v, cleared %d times", Alive(first), cleared.Load())
+			}
+			waitFor(t, ups, "the end of the connection", func(up bool) bool { return !up })
+			if tc.broken {
+				return
+			}
+			waitFor(t, ups, "the next service", func(up bool) bool { return up })
+			if pid := c.Conn().Welcome().PID; pid == first || r.Due() || h.starts.Load() != 2 {
+				t.Errorf("pid %d after %d, due %v, %d starts", pid, first, r.Due(), h.starts.Load())
+			}
+		})
+	}
+}
+
+// TestProgramOfService: a window is not to open itself for the service's version:
+// not when the service's file is the one it runs, but once an update put another
+// in its place.
+func TestProgramOfService(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, same := ThisProgram(exe).OfService(os.Getpid()); got == "" || !same {
+		t.Errorf("its own file: %q, same %v", got, same)
+	}
+	before := filepath.Join(t.TempDir(), "Lanflow")
+	if err := os.WriteFile(before, []byte("old"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, same := ThisProgram(before).OfService(os.Getpid()); got == "" || same {
+		t.Errorf("another file: %q, same %v", got, same)
+	}
+	own := ThisProgram(before)
+	same := func() bool {
+		fi, err := os.Stat(before)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return own.is(fi)
+	}
+	if !same() {
+		t.Error("not itself")
+	}
+	if err := os.Rename(before, before+".old"); err != nil { // an update
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(before, []byte("new"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if same() {
+		t.Error("the one put in its place is taken for it")
+	}
+	if got, same := (Program{}).OfService(0); got != "" || same {
+		t.Errorf("no service: %q, %v", got, same)
 	}
 }

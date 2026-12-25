@@ -83,6 +83,7 @@ const (
 	EvServiceAway    EventID = "service.away"
 	EvServiceSilent  EventID = "service.silent"
 	EvServiceOld     EventID = "service-old.running"
+	EvWindowOld      EventID = "service-old.window"
 	EvTrayDone       EventID = "tray.done"
 	EvTrayFailed     EventID = "tray.failed"
 )
@@ -176,6 +177,7 @@ const (
 	ActReveal        NoticeAction = "reveal" // the file Subject, in its folder
 	ActDeny          NoticeAction = "deny"
 	ActRestartServer NoticeAction = "restart-service"
+	ActNewWindow     NoticeAction = "open-new-version"
 )
 
 // Until is what makes a notice no longer hold. What brings it about calls
@@ -365,8 +367,7 @@ var eventRows = []eventRow{
 	{id: EvHARPartial, key: "har", category: NoCategory, level: NoticeNews, form: FormCard,
 		record: RecordNone, place: NoPlace, actions: [2]NoticeAction{ActReveal}, until: UntilNever},
 	{id: EvAppUpdate, key: "app-update", category: NoCategory, level: NoticeNews, form: FormCard,
-		record: RecordRecent, place: PlaceAppUpdate, actions: [2]NoticeAction{ActOpen}, until: UntilAppUpdated,
-		waits: "notifications/T04"},
+		record: RecordRecent, place: PlaceAppUpdate, actions: [2]NoticeAction{ActOpen}, until: UntilAppUpdated},
 	{id: EvCoreUpdated, key: "core-update", on: onlyDesktop, category: NoCategory, level: NoticeRecord, form: FormNone,
 		record: RecordRecent, place: PlaceCores, until: UntilNever},
 	{id: EvCoreNotUpdated, key: "core-update", on: onlyDesktop, category: NoCategory, level: NoticeRecord, form: FormNone, saidOn: []NoticePlace{PlaceCores},
@@ -380,11 +381,13 @@ var eventRows = []eventRow{
 	{id: EvCrashReport, key: "crash-report", category: NoCategory, level: NoticeNews, form: FormCard,
 		record: RecordRecent, place: PlaceFeedback, actions: [2]NoticeAction{ActOpen}, until: UntilCrashSeen},
 	{id: EvServiceAway, key: "service", on: onlyDesktop, category: NoCategory, level: NoticeProgress, form: FormPill,
-		record: RecordNone, place: NoPlace, until: UntilServiceBack, waits: "notifications/T04"},
+		record: RecordNone, place: NoPlace, until: UntilServiceBack},
 	{id: EvServiceSilent, key: "service", on: onlyDesktop, category: NoCategory, level: NoticeFailed, form: FormCard,
-		record: RecordNone, place: NoPlace, actions: [2]NoticeAction{ActRestartServer}, until: UntilServiceBack, waits: "notifications/T04"},
+		record: RecordNone, place: NoPlace, actions: [2]NoticeAction{ActRestartServer}, until: UntilServiceBack},
 	{id: EvServiceOld, key: "service-old", on: onlyDesktop, category: NoCategory, level: NoticeAttention, form: FormCard,
-		record: RecordNone, place: NoPlace, actions: [2]NoticeAction{ActRestartServer}, until: UntilServiceCurrent, waits: "notifications/T04"},
+		record: RecordNone, place: NoPlace, actions: [2]NoticeAction{ActRestartServer}, until: UntilServiceCurrent},
+	{id: EvWindowOld, key: "service-old", on: onlyDesktop, category: NoCategory, level: NoticeAttention, form: FormCard,
+		record: RecordNone, place: NoPlace, actions: [2]NoticeAction{ActNewWindow}, until: UntilServiceCurrent},
 	// On macOS a word beside the icon instead of the notification of a
 	// success (§10 Flash).
 	{id: EvTrayDone, key: "tray", on: onlyDesktop, category: CategoryConn, level: NoticeRecord, form: FormPill,
@@ -518,6 +521,8 @@ func (n Notice) Label(a NoticeAction) string {
 			return i18n.T("重启")
 		}
 		return i18n.T("重新启动")
+	case ActNewWindow:
+		return i18n.T("打开新版本")
 	case ActReconnect:
 		return i18n.T("重新连接")
 	case ActProxyOff:

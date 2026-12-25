@@ -1202,8 +1202,8 @@ func TestMessagesTakeCards(t *testing.T) {
 				m.OnClose = func() { closed++ }
 			}
 		}
-		if len(s.notes.cards) != 5 {
-			t.Fatalf("%d cards wait, want 5", len(s.notes.cards))
+		if len(s.notes.cards) != 4 { // the core's is only kept
+			t.Fatalf("%d cards wait, want 4", len(s.notes.cards))
 		}
 		pending := len(api.Messages().Pending)
 		openIt()
@@ -1245,7 +1245,7 @@ func TestMessagesTakeCards(t *testing.T) {
 	open(t, api, s, tt, func() { clickBell(t, tt) }, func() { tt.Key(0, ui.KeyEscape) })
 	mobileLooks(t, func(t *testing.T) {
 		more := func(tt *ui.Tester) func() {
-			return func() { tapNote(tt, button(t, tt, i18n.Tf("另有 %d 条", 4)), 20*time.Millisecond) }
+			return func() { tapNote(tt, button(t, tt, i18n.Tf("另有 %d 条", 3)), 20*time.Millisecond) }
 		}
 		api, s, tt := newTabletSketch(t, 1180, 820)
 		open(t, api, s, tt, more(tt), func() { s.closeMessages(); tt.Frame() })

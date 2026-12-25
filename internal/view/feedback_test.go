@@ -48,20 +48,37 @@ func TestFeedbackDialog(t *testing.T) {
 	}
 }
 
-// TestCrashPrompt: a crash of the previous run asks whether to report it.
+// TestCrashPrompt: a card tells of a crash of the previous run, whose button
+// opens the feedback dialog. Closing the card is an answer too, its time is not.
 func TestCrashPrompt(t *testing.T) {
-	api, s, tt := newSketch(t)
-	api.SimulateCrash()
-	s.handleNotice(nil, app.NewNotice(app.EvCrashReport, "", ""))
-	tt.Frame()
-	if !tt.HasText("上次异常退出，是否反馈？") {
-		t.Fatalf("no prompt: %q", tt.Texts())
-	}
-	click(t, tt, "反馈…")
-	tt.Frame()
-	tt.Frame()
-	if !tt.HasText("预览将要发送的内容") || api.FeedbackInfo().LastCrash != nil {
-		t.Fatalf("feedback dialog after the prompt: %q", tt.Texts())
+	for _, how := range []string{"report", "close", "time"} {
+		api, s, tt := newSketch(t)
+		live(tt)
+		api.SimulateCrash()
+		api.PushNotice(app.NewNotice(app.EvCrashReport, "上次意外退出了", ""))
+		after(tt, time.Second)
+		if !tt.HasText("上次意外退出了") || s.fb.open {
+			t.Fatalf("no card alone: %q", tt.Texts())
+		}
+		switch how {
+		case "report":
+			click(t, tt, "反馈…")
+			after(tt, time.Second)
+			if !tt.HasText("预览将要发送的内容") || !strings.Contains(s.fb.desc, "意外退出") {
+				t.Fatalf("no feedback dialog: %q %q", s.fb.desc, tt.Texts())
+			}
+		case "close":
+			click(t, tt, "关闭")
+			after(tt, time.Second)
+		case "time":
+			after(tt, time.Minute)
+		}
+		if tt.HasText("上次意外退出了") {
+			t.Fatalf("%s: the card stays: %q", how, tt.Texts())
+		}
+		if asks := api.FeedbackInfo().LastCrash != nil; asks != (how == "time") {
+			t.Errorf("%s: is asked about again: %v", how, asks)
+		}
 	}
 }
 

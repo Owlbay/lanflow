@@ -2,12 +2,16 @@ package view
 
 import (
 	"errors"
+	"slices"
+	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/helper/protocol"
 	"lanflow/internal/view/env"
 )
 
@@ -104,9 +108,12 @@ func (s *Shell) toggleWindow() {
 }
 
 // Open acts on what the window was asked to open (OpenFeedback, OpenTUN,
-// OpenLogs, a lanflow:// or clash:// link); "" does nothing. Safe from any
-// goroutine.
+// OpenLogs, a clicked notification, a lanflow:// or clash:// link); "" does
+// nothing. Safe from any goroutine.
 func (s *Shell) Open(arg string) {
+	if s.openClicked(arg) {
+		return
+	}
 	switch arg {
 	case "":
 	case OpenFeedback:
@@ -124,30 +131,131 @@ func (s *Shell) Open(arg string) {
 	}
 }
 
-// ServiceConnection tells the user that the window lost the service
-// process (up false) or got it back (Remote).
-func (s *Shell) ServiceConnection(up bool) {
-	if up {
-		// A new service process: what the old one had asked is void; the
-		// recovery prompt comes back from the new one's Status if due.
-		s.post(func() {
-			s.recovery, s.recoveryHit = false, false
-			s.invalid, s.invalidOpen = nil, false
-			s.notes.serviceGone()
-		})
-		s.mu.Lock()
-		s.notices, s.overNotices = nil, nil
-		s.mu.Unlock()
-		s.toast(env.Note{Level: env.News, Title: i18n.T("已重新连接 Lanflow 后台服务")})
-		return
-	}
-	s.toast(env.Note{Level: env.Attention, Title: i18n.T("与 Lanflow 后台服务的连接已断开，正在重新连接")})
+// serviceSilent is how long the service may be away before that is a failure.
+const serviceSilent = 10 * time.Second
+
+// serviceAway is what the window tells while it has no service (Remote), by
+// itself, as there is nobody else to. UI thread.
+type serviceAway struct {
+	on     bool
+	since  time.Time // zero until it shows
+	silent bool      // told as a failure
 }
 
-// AskRestartService offers to restart a service process of another
-// version (an update replaced the app while the service ran).
-func (s *Shell) AskRestartService(service, window string, restart func()) {
-	s.ask(i18n.T("需要重启 Lanflow 后台服务"),
-		i18n.Tf("后台服务的版本（%s）与界面（%s）不一致，通常是更新后旧的后台服务还在运行。重启后台服务时内核会短暂停止。", service, window),
-		i18n.T("重启后台服务"), false, func() { go restart() })
+// ServiceConnection is told that the window lost the service process (up
+// false) or got it back (Remote).
+func (s *Shell) ServiceConnection(up bool) {
+	if !up {
+		s.post(func() { s.away.on = true }) // since a restart, perhaps (restart)
+		return
+	}
+	// A new service process: what the old one had asked is void; the
+	// recovery prompt comes back from the new one's Status if due.
+	s.mu.Lock()
+	s.notices = slices.DeleteFunc(s.notices, func(n app.Notice) bool { return n.Event != app.EvAppUpdate }) // the window's own
+	s.overNotices = nil
+	s.mu.Unlock()
+	s.post(func() {
+		s.recovery, s.recoveryHit = false, false
+		s.invalid, s.invalidOpen = nil, false
+		s.away = serviceAway{}
+		s.notes.serviceBack()
+	})
+	s.tellFront()
+}
+
+// Attached is told that the window is attached to the service anew, to say again
+// where it is.
+func (s *Shell) Attached() { s.tellFront() }
+
+// serviceAway tells that the window is waiting for the service, and after a
+// while that this does not answer.
+func (s *Shell) serviceAway(c *ui.Context) {
+	a := &s.away
+	if !a.on || a.silent {
+		return
+	}
+	if a.since.IsZero() {
+		a.since = c.Now()
+		n := app.NewNotice(app.EvServiceAway, i18n.T("正在重新连接服务"), "")
+		s.showNote(c, s.noticeNote(n), &n)
+	}
+	if left := a.since.Add(serviceSilent).Sub(c.Now()); left > 0 {
+		c.After(left)
+		return
+	}
+	a.silent = true
+	n := app.NewNotice(app.EvServiceSilent, i18n.T("Lanflow 服务没有响应"), "")
+	s.showNote(c, s.noticeNote(n), &n)
+}
+
+// SetRestartService sets how the service is ended, for another to start in its
+// place (Remote). old is for one of another version; one that did not answer is
+// not to be ended when it does by now. fn runs on a goroutine.
+func (s *Shell) SetRestartService(fn func(old bool)) { s.restartService = fn }
+
+// restart does that, and says that it goes on until ServiceConnection. UI
+// thread.
+func (s *Shell) restart(old bool) {
+	s.versions = nil
+	s.away = serviceAway{on: true}
+	go s.restartService(old)
+}
+
+// ServiceVersion is what the window (Remote) knows of the version of the service
+// process, beside its own.
+type ServiceVersion struct {
+	Service, Window string // "" for one that is not known
+	// Refused: the service does not take this window: it is of another
+	// protocol version, or another copy of Lanflow. One that does not say its
+	// version then is an old one.
+	Refused bool
+	// Open opens a window of the service's version in place of this one, nil
+	// when its program is not known.
+	Open func()
+	// Replaced: that program is not on the disk any more, but this window's is
+	// in its place, so that no other window can be opened.
+	Replaced bool
+}
+
+// notice says that the versions differ, ok false when they do not.
+func (v ServiceVersion) notice() (n app.Notice, ok bool) {
+	cmp, known := protocol.CompareVersions(v.Service, v.Window)
+	switch {
+	case !v.Refused && (v.Service == "" || v.Window == "" || v.Service == v.Window || known && cmp == 0):
+		return n, false
+	case known && cmp < 0, v.Service == "":
+		return app.NewNotice(app.EvServiceOld, i18n.T("后台服务还是旧版本"), i18n.T("重启时内核会短暂停止。")), true
+	case known && cmp > 0 && !v.Replaced:
+		detail := ""
+		if v.Open == nil {
+			detail = i18n.T("退出 Lanflow 后重新打开。")
+		}
+		return app.NewNotice(app.EvWindowOld, i18n.T("这个窗口是旧版本"), detail), true
+	}
+	return app.NewNotice(app.EvServiceOld, i18n.T("后台服务和窗口不匹配"),
+		i18n.Tf("服务版本 %s，窗口版本 %s。重启时内核会短暂停止。", v.Service, v.Window)), true
+}
+
+// ServiceVersion is told the version of the service at every connection, and as
+// one refuses it, again and again: it says so once, and no longer when they are
+// the same.
+func (s *Shell) ServiceVersion(v ServiceVersion) {
+	s.post(func() {
+		if v.Refused { // it is there, and says why it does not answer
+			s.away = serviceAway{}
+			s.notes.serviceBack()
+		}
+		n, ok := v.notice()
+		if !ok {
+			s.versions = nil
+			s.notes.versionsMatch()
+			return
+		}
+		told := s.versions
+		s.versions = &v
+		if told == nil || told.Service != v.Service || told.Refused != v.Refused || told.Replaced != v.Replaced {
+			s.notes.add(s.noticeNote(n), &n)
+		}
+	})
 }

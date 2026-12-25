@@ -3,6 +3,7 @@ package view
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -32,9 +33,33 @@ var shellSnapshots = []snapshot{
 	{name: "dialog-invalid-long", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
 		s.handleNotice(nil, invalidNotice(longText("line 42: proxy-groups[1]: proxy 'xx' not found; rules[17]: unknown rule type RULE-SET-XYZ", 40)))
 	}},
-	{name: "dialog-crash", page: env.Overview, prep: func(_ *testing.T, api *fake.Fake, s *Shell, _ *ui.Tester) {
+	{name: "card-crash", page: env.Overview, prep: func(_ *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 		api.SimulateCrash()
-		s.handleNotice(nil, app.NewNotice(app.EvCrashReport, "", ""))
+		api.PushNotice(app.NewNotice(app.EvCrashReport, i18n.T("上次意外退出了"), ""))
+		settleToast(tt)
+	}},
+	{name: "card-service-silent", page: env.Subs, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		s.SetRestartService(func(bool) {})
+		s.ServiceConnection(false)
+		after(tt, 11*time.Second)
+	}},
+	{name: "card-service-old", page: env.Subs, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		s.SetRestartService(func(bool) {})
+		s.ServiceVersion(ServiceVersion{Service: "0.1.39", Window: "0.1.40"})
+		settleToast(tt)
+	}},
+	{name: "card-window-old", page: env.Subs, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		s.ServiceVersion(ServiceVersion{Service: "0.1.41", Window: "0.1.40", Open: func() {}})
+		settleToast(tt)
+	}},
+	{name: "card-versions-differ", page: env.Subs, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		s.SetRestartService(func(bool) {})
+		s.ServiceVersion(ServiceVersion{Service: "0.1.40", Window: "0.1.40", Refused: true})
+		settleToast(tt)
+	}},
+	{name: "pill-service-away", page: env.Subs, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		s.ServiceConnection(false)
+		after(tt, time.Second)
 	}},
 	{name: "banner-chains", page: env.Proxies, prep: chainsBroken},
 	{name: "dialog-consent-long", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {

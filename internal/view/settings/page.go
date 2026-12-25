@@ -463,7 +463,7 @@ func (p *Page) requestTabThen(tab int, then func()) {
 	})
 }
 
-// Tab returns the current tab's key (for tests).
+// Tab returns the current tab's key.
 func (p *Page) Tab() string { return tabKeys[p.tab] }
 
 // TabTitle is the name of the section shown, translated: what a page pushed

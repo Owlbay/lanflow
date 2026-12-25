@@ -98,6 +98,153 @@ func TestStopServiceSteps(t *testing.T) {
 	}
 }
 
+// procs are processes by pid, true while they run, for Services.
+type procs struct {
+	runs    map[int]bool
+	pinned  map[int]int // pid -> releases still due
+	stuck   int
+	stopped []int
+	reused  int // goes to another process as one is stopped
+	owner   map[int]int
+}
+
+func useProcs(t *testing.T, pids ...int) *procs {
+	useFakeProc(t, &fakeProc{}) // which puts procOps back
+	p := &procs{runs: map[int]bool{}, pinned: map[int]int{}, owner: map[int]int{}}
+	for _, pid := range pids {
+		p.runs[pid] = true
+	}
+	procOps.alive = func(pid int) bool { return p.runs[pid] }
+	end := func(pid int) error {
+		p.stopped = append(p.stopped, pid)
+		p.runs[pid] = pid == p.stuck
+		p.owner[p.reused]++
+		return nil
+	}
+	procOps.terminate, procOps.kill = end, end
+	procOps.pin = func(pid int) (func() bool, func()) {
+		p.pinned[pid]++
+		owner := p.owner[pid]
+		return func() bool { return p.runs[pid] && p.owner[pid] == owner }, func() { p.pinned[pid]-- }
+	}
+	return p
+}
+
+// What a window knows of the services is ended while it runs, and only then what
+// they left is cleared: it may be the core of one that is not known.
+func TestServicesEnd(t *testing.T) {
+	const first, second, stranger = 100, 200, 300
+	short := StopOptions{Graceful: 20 * time.Millisecond, Term: 20 * time.Millisecond, Kill: 20 * time.Millisecond, Logf: func(string, ...any) {}}
+	for _, tc := range []struct {
+		name    string
+		then    func(p *procs, l *Services) // after the first was known
+		stopped []int
+		cleared bool
+		fails   bool
+	}{
+		{"does not answer", func(*procs, *Services) {}, []int{first}, true, false},
+		{"ended by itself", func(p *procs, _ *Services) { p.runs[first] = false }, nil, false, false},
+		{"another took over, not known", func(p *procs, _ *Services) { p.runs[first] = false; p.runs[stranger] = true }, nil, false, false},
+		{"another took over, started here or refusing", func(p *procs, l *Services) {
+			p.runs[first] = false
+			p.runs[second] = true
+			l.Know(second)
+			l.Know(second)
+		}, []int{second}, true, false},
+		{"it hangs, and one started here waits for it", func(p *procs, l *Services) { p.runs[second] = true; l.Know(second) }, []int{first, second}, true, false},
+		{"the other ends meanwhile, its pid another's", func(p *procs, l *Services) {
+			p.runs[second] = true
+			l.Know(second)
+			p.reused = second
+		}, []int{first}, true, false},
+		{"does not end", func(p *procs, _ *Services) { p.stuck = first }, []int{first, first}, false, true},
+		{"another copy, which is kept", func(_ *procs, l *Services) { l.KeepOthers = true }, nil, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := useProcs(t, first)
+			var l Services
+			l.Know(0)
+			l.Know(os.Getpid())
+			l.Know(first)
+			tc.then(p, &l)
+			cleared := false
+			err := l.End(short, 0, func() { cleared = true })
+			if (err != nil) != tc.fails || cleared != tc.cleared || !slices.Equal(p.stopped, tc.stopped) {
+				t.Errorf("End = %v, ended %v, cleared %v", err, p.stopped, cleared)
+			}
+			for pid, n := range p.pinned {
+				if want := len(slices.DeleteFunc([]int{pid}, func(int) bool { return !p.runs[pid] || pid == p.reused })); n != want && pid != os.Getpid() {
+					t.Errorf("%d is held %d times, want %d", pid, n, want)
+				}
+			}
+		})
+	}
+}
+
+// TestRestartRun: the service connected to is asked to quit, no other is, then
+// made to end; what it left is cleared once it did, and only then.
+func TestRestartRun(t *testing.T) {
+	const connected, other = 100, 200
+	for _, tc := range []struct {
+		name           string
+		conn           int
+		old            bool
+		quits          bool // when asked
+		stuck, unasked bool
+		stopped        []int // by a signal
+		cleared        bool
+	}{
+		{name: "old, quits", conn: connected, old: true, quits: true, stopped: []int{other}, cleared: true},
+		{name: "old, does not", conn: connected, old: true, stopped: []int{connected, other}, cleared: true},
+		{name: "old, never ends", conn: connected, old: true, stuck: true, stopped: []int{connected, connected}},
+		{name: "refused by it", old: true, unasked: true, stopped: []int{connected, other}, cleared: true},
+		{name: "does not answer", unasked: true, stopped: []int{connected, other}, cleared: true},
+		{name: "answers by now", conn: connected, unasked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := useProcs(t, connected, other)
+			if tc.stuck {
+				p.stuck = connected
+			}
+			asked, cleared := 0, false
+			var r *Restart
+			r = &Restart{
+				Connected: func() int { return tc.conn },
+				Stop: StopOptions{Graceful: 20 * time.Millisecond, Term: 20 * time.Millisecond, Kill: 20 * time.Millisecond, Logf: func(string, ...any) {},
+					Quit: func() error {
+						asked++
+						if !r.Ending() || !r.Due() {
+							t.Error("the client may connect, or the window quit with the service")
+						}
+						if err := r.Run(true); err != nil || asked != 1 { // a second click
+							t.Errorf("twice at once: %v", err)
+						}
+						if r.Done(); !r.Due() { // a call that was under way reached the old one
+							t.Error("connected to the old one, whose quitting ends the window")
+						}
+						if tc.quits {
+							p.runs[connected] = false
+						}
+						return nil
+					}},
+				Cleanup: func() { cleared = true },
+			}
+			r.Services.Know(connected)
+			r.Services.Know(other)
+			err := r.Run(tc.old)
+			if (err != nil) != tc.stuck || !slices.Equal(p.stopped, tc.stopped) || cleared != tc.cleared || (asked == 0) != tc.unasked {
+				t.Errorf("Run = %v, ended %v, cleared %v, asked %d times", err, p.stopped, cleared, asked)
+			}
+			if r.Ending() || r.Due() != tc.cleared {
+				t.Errorf("afterwards: ending %v, due %v", r.Ending(), r.Due())
+			}
+			if r.Done(); r.Due() {
+				t.Error("connected again, and still due")
+			}
+		})
+	}
+}
+
 // A failed quit request (the service no longer answers) goes on to the
 // signal at once, without waiting the graceful time.
 func TestStopServiceQuitFails(t *testing.T) {

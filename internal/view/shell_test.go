@@ -391,12 +391,15 @@ func TestHiddenToTrayOnceEver(t *testing.T) {
 	_, s, _ := newTest(t)
 	dir := t.TempDir()
 	s.hiddenFlag = filepath.Join(dir, "tray-notice-shown")
-	shown := 0
-	s.notify = func(title, body string, onClick func()) { shown++ }
+	s.HiddenToTray() // the system does not show it: another time
+	if _, err := os.Stat(s.hiddenFlag); err == nil {
+		t.Fatal("marked as shown, without the system")
+	}
+	system := spySystem(s.sys)
 	s.HiddenToTray()
 	s.HiddenToTray()
-	if shown != 1 {
-		t.Fatalf("shown %d times in one run", shown)
+	if n := len(system.told()); n != 1 {
+		t.Fatalf("shown %d times in one run", n)
 	}
 	if _, err := os.Stat(s.hiddenFlag); err != nil {
 		t.Fatalf("marker not written: %v", err)
@@ -404,30 +407,10 @@ func TestHiddenToTrayOnceEver(t *testing.T) {
 	// A new launch with the marker present says nothing.
 	_, s2, _ := newTest(t)
 	s2.hiddenFlag = s.hiddenFlag
-	s2.notify = func(string, string, func()) { shown++ }
+	system = spySystem(s2.sys)
 	s2.HiddenToTray()
-	if shown != 1 {
-		t.Fatalf("shown again in a later run: %d", shown)
-	}
-}
-
-// Notices flagged System become system notifications while still toasting.
-func TestSystemNoticeNotifies(t *testing.T) {
-	api, s, tt := newTest(t)
-	var titles []string
-	s.notify = func(title, body string, onClick func()) { titles = append(titles, title) }
-	api.PushNotice(app.NewNotice(app.EvConnDown, "连接已中断", "内核意外退出，重新启动失败。"))
-	tt.Frame()
-	if !tt.HasText("连接已中断") {
-		t.Fatalf("no toast: %q", tt.Texts())
-	}
-	api.PushNotice(app.NewNotice(app.EvConnRecovered, "连接中断过，已自动恢复", ""))
-	tt.Frame()
-	if len(titles) != 1 || titles[0] != "连接已中断" {
-		t.Fatalf("notifications = %q", titles)
-	}
-	if tt.HasText("连接已中断") || !tt.HasText("连接中断过，已自动恢复") { // which has its place
-		t.Fatalf("toasts: %q", tt.Texts())
+	if told := system.told(); len(told) != 0 {
+		t.Fatalf("shown again in a later run: %q", told)
 	}
 }
 
@@ -446,33 +429,6 @@ func TestRepeatedNoticesShown(t *testing.T) {
 	settleToast(tt)
 	if !tt.HasText("连接中断过，已自动恢复") || tt.HasText("「备用机场」更新失败") {
 		t.Fatalf("toasts: %q", tt.Texts())
-	}
-}
-
-// Slow system notifications come in their order and hold nobody else up.
-func TestSystemNoticesInOrder(t *testing.T) {
-	api, s, _ := newTest(t)
-	first, hold := make(chan struct{}), make(chan struct{})
-	var titles []string
-	s.notify = func(title, _ string, _ func()) {
-		if len(titles) == 0 {
-			close(first)
-			<-hold
-		}
-		titles = append(titles, title)
-	}
-	done := make(chan struct{})
-	go func() {
-		api.PushNotice(app.NewNotice(app.EvConnDown, "1", ""))
-		close(done)
-	}()
-	<-first
-	api.PushNotice(app.NewNotice(app.EvBackupStale, "2", "")) // returns
-	api.PushNotice(app.NewNotice(app.EvProxyLost, "3", ""))
-	close(hold)
-	<-done
-	if !slices.Equal(titles, []string{"1", "2", "3"}) {
-		t.Fatalf("notifications = %q", titles)
 	}
 }
 

@@ -77,10 +77,7 @@ func TestTUNChanging(t *testing.T) {
 	s.navigate(env.Settings, "tun")
 
 	b := NewBackground(api, BackgroundOptions{Mac: true, ShowWindow: func(arg string) { t.Errorf("opened the window for %q", arg) }})
-	var mu sync.Mutex
-	var notified []string
-	b.notify = func(title, _ string, _ func()) { mu.Lock(); notified = append(notified, title); mu.Unlock() }
-	told := func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), notified...) }
+	told := spySystem(b.sys).told
 	panel := newSketchTester(t, newTrayPanel(&tray{h: b}, b).View, trayPanelWidth, 550)
 
 	switches := []struct {

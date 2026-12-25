@@ -448,6 +448,7 @@ func TestNoteDoneInPlace(t *testing.T) {
 	for _, apart := range []time.Duration{0, 100 * time.Millisecond} {
 		api, s, tt := newSketch(t)
 		live(tt)
+		s.navigate(env.Logs, "") // 概览 says that it is restarting
 		after(tt, time.Second)
 		api.PushNotice(restarting())
 		after(tt, time.Second)
@@ -472,8 +473,9 @@ func TestNoteDoneInPlace(t *testing.T) {
 			t.Errorf("%v apart: it stays: %q", apart, tt.Texts())
 		}
 	}
-	api, _, tt := newSketch(t)
+	api, s, tt := newSketch(t)
 	live(tt)
+	s.navigate(env.Logs, "")
 	after(tt, time.Second)
 	api.PushNotice(restarting())
 	after(tt, time.Second)

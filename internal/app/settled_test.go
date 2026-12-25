@@ -824,13 +824,17 @@ func backupFails(t *testing.T) (*harness, *testClock) {
 	return h, clock
 }
 
+// windowTells are the events the window tells by itself, and takes back by
+// itself: internal/view tests that.
+var windowTells = []EventID{EvAppUpdate, EvServiceAway, EvServiceSilent, EvServiceOld, EvWindowOld}
+
 // TestNoticesSettle: whatever stands until something happens is withdrawn
 // when it does, for every row of the table. One without a case fails.
 func TestNoticesSettle(t *testing.T) {
 	for i := range eventRows {
 		r := &eventRows[i]
 		run := settledCases[r.id]
-		if r.until == UntilNever || r.waits != "" {
+		if r.until == UntilNever || r.waits != "" || slices.Contains(windowTells, r.id) {
 			if run != nil {
 				t.Errorf("%s has a case but nothing to withdraw", r.id)
 			}

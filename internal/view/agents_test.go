@@ -1,6 +1,7 @@
 package view
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -10,16 +11,15 @@ import (
 // the button pressed is the answer; queued requests follow one by one.
 func TestAgentConsentDialog(t *testing.T) {
 	_, s, tt := newSketch(t)
-	var notified []string
-	s.notify = func(title, body string, onClick func()) { notified = append(notified, body) }
+	system := spySystem(s.sys)
 	var answers []string
 	s.AskAgentConsent(AgentConsent{Client: "mcp:claude", Agent: "claude", Kind: "write", Summary: `SetMode("global")`},
 		func(a string) { answers = append(answers, a) })
 	s.AskAgentConsent(AgentConsent{Client: "ctl", Kind: "sensitive", Summary: "Connections()"},
 		func(a string) { answers = append(answers, a) })
 	tt.Frame()
-	if len(notified) != 2 || !tt.HasText("允许「claude」修改 Lanflow 的配置吗？") || !tt.HasText(`SetMode("global")`) {
-		t.Fatalf("dialog: notified %q, texts %q", notified, tt.Texts())
+	if notified := system.told(); len(notified) != 2 || !strings.Contains(notified[0], "claude") || !tt.HasText("允许「claude」修改 Lanflow 的配置吗？") || !tt.HasText(`SetMode("global")`) {
+		t.Fatalf("dialog: notified %q, texts %q", system.told(), tt.Texts())
 	}
 	click(t, tt, "始终允许")
 	tt.Frame()
@@ -46,7 +46,7 @@ func TestAgentConsentDialog(t *testing.T) {
 // narrow panel has no 放大.
 func TestLongDialogsKeepButtons(t *testing.T) {
 	_, s, tt := newSketch(t)
-	s.notify = func(string, string, func()) {}
+	spySystem(s.sys)
 	tt.SetSize(MinWidth, MinHeight)
 	summary := longText(`SetMode("global")`, 60)
 	s.AskAgentConsent(AgentConsent{Client: "mcp:claude", Agent: "claude", Kind: "write", Summary: summary},

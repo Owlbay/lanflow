@@ -44,6 +44,7 @@ func runPhone() {
 	// Deep links (lanflow://, clash://install-config) open the import
 	// dialog, as on the desktop; registered before Run for the launch URL.
 	mygo.App.OnOpenURL(shell.OpenImportLink)
+	view.OnNotificationClick(shell.Open)
 	// The system may end a phone app in the background at any time and
 	// never asks it to quit: frames stop on suspend, so slow the service's
 	// streams down and trim caches via shell.SetBackground. The VPN keeps

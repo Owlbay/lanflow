@@ -1,6 +1,7 @@
 package view
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,12 +16,7 @@ import (
 // tray item, each opening a dialog; no window is involved.
 func TestBackgroundConsent(t *testing.T) {
 	b := NewBackground(fake.NewInstant(), BackgroundOptions{})
-	var notified []string
-	var clicks []func()
-	b.notify = func(title, body string, onClick func()) {
-		notified = append(notified, title+"|"+body)
-		clicks = append(clicks, onClick)
-	}
+	system := spySystem(b.sys)
 	var mu sync.Mutex // the dialog runs on another goroutine
 	var asked, answers []string
 	choice := 1 // 仅本次
@@ -41,8 +37,8 @@ func TestBackgroundConsent(t *testing.T) {
 		return len(answers)
 	}
 	b.AskAgentConsent(AgentConsent{Client: "mcp:claude", Agent: "claude", Kind: "write", Summary: `SetMode("global")`}, answer)
-	if b.Pending() != 1 || len(notified) != 1 {
-		t.Fatalf("pending %d, notified %v", b.Pending(), notified)
+	if b.Pending() != 1 || len(system.told()) != 1 {
+		t.Fatalf("pending %d, notified %v", b.Pending(), system.told())
 	}
 	items := b.extraItems()
 	if len(items) != 1 || !strings.Contains(items[0].Label, "claude") {
@@ -83,19 +79,17 @@ func TestBackgroundNoticesAndQuit(t *testing.T) {
 	f := fake.NewInstant()
 	var opened []string
 	b := NewBackground(f, BackgroundOptions{ShowWindow: func(arg string) { opened = append(opened, arg) }})
-	var notified []func()
-	b.notify = func(_, _ string, onClick func()) { notified = append(notified, onClick) }
+	system := spySystem(b.sys)
 	b.SystemNotice(app.NewNotice(app.EvConnRecovered, "x", "")) // not System: nothing
 	crash := app.NewNotice(app.EvConnDown, "内核退出", "")
 	b.SystemNotice(crash)
-	crash.Resolved = true
-	b.SystemNotice(crash) // over: nothing
-	if len(notified) != 1 {
-		t.Fatalf("notified %d", len(notified))
+	if told := system.told(); len(told) != 1 || told[0] != "内核退出" {
+		t.Fatalf("notified %q", told)
 	}
-	notified[0]()
-	if len(opened) != 1 || opened[0] != "" { // 概览, the page it is on
-		t.Fatalf("click opened %v", opened)
+	crash.Resolved = true
+	b.SystemNotice(crash) // over: it goes
+	if len(system.told()) != 1 || !slices.Equal(system.gone, []string{crash.Key}) {
+		t.Fatalf("notified %q, taken away %q", system.told(), system.gone)
 	}
 	b.ask = func(string, string, []string, int) int { return 1 } // 取消
 	if !f.Status().SystemProxy || b.ConfirmQuit() {

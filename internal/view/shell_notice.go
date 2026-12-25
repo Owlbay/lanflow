@@ -13,13 +13,6 @@ import (
 // noticeNote is n as a notification.
 func (s *Shell) noticeNote(n app.Notice) env.Note {
 	note := env.Note{Level: env.LevelOf(n.Level), Title: n.Title, Detail: n.Detail, Raw: n.Raw, Count: n.Count, Key: n.Key, Unasked: true}
-	if n.Level == app.NoticeRecord && n.Form != app.FormPill {
-		// Only the messages are to have it (notifications/T04).
-		note.Level = env.News
-		if n.Raw != "" {
-			note.Level = env.Attention
-		}
-	}
 	if second, do := n.Actions[0], s.noticeAction(n, n.Actions[0]); n.Actions[1] != app.NoAction && do != nil {
 		note.Second, note.OnSecond = n.Label(second), do
 	}
@@ -94,6 +87,20 @@ func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
 		return func() { s.env.RunPermissionOp(perm.RemoveCertificate) }
 	case app.ActReveal:
 		return func() { env.RevealInFolder(n.Subject) }
+	case app.ActRestartServer:
+		if s.restartService == nil {
+			return nil
+		}
+		return func() { s.restart(n.Event == app.EvServiceOld) }
+	case app.ActNewWindow:
+		if s.versions == nil || s.versions.Open == nil {
+			return nil
+		}
+		open := s.versions.Open
+		return func() {
+			s.versions = nil // told of again, should it not open (ServiceVersion)
+			go open()
+		}
 	}
 	return nil
 }
@@ -144,7 +151,7 @@ func (s *Shell) openPlace(p app.NoticePlace) {
 	case app.PlaceAppUpdate:
 		s.showUpdateNotes()
 	case app.PlaceFeedback:
-		s.crashNotice()
+		s.reportCrash()
 	case app.PlaceRecovery:
 		s.recovery = !s.opts.Mobile
 	case app.PlaceDataFolder:

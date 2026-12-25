@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"lanflow/internal/app"
+	"lanflow/internal/app/remote"
 	"lanflow/internal/applog"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
@@ -53,6 +54,7 @@ func runService(args split.Args) {
 
 	box := split.NewNotices(api)
 	var srv *rpc.Server
+	var bg *view.Background
 	var startMu sync.Mutex
 	var lastStart time.Time
 	var lastStartArg string
@@ -72,9 +74,11 @@ func runService(args split.Args) {
 		lastStartArg = arg
 		startMu.Unlock()
 		split.AllowForeground(0)
+		bg.ExpectWindow() // before it can say where it is
 		err := split.StartWindow(exe, arg)
 		if err != nil {
 			log.Printf("lanflow: start the window: %v", err)
+			bg.NoWindow()
 		}
 		return err
 	}
@@ -84,7 +88,7 @@ func runService(args split.Args) {
 		confirmed.Store(true)
 		mygo.App.Quit()
 	}
-	bg := view.NewBackground(box, view.BackgroundOptions{
+	bg = view.NewBackground(box, view.BackgroundOptions{
 		Mac:        runtime.GOOS == "darwin",
 		ShowWindow: showWindow,
 		ToggleWindow: func() {
@@ -105,6 +109,9 @@ func runService(args split.Args) {
 			box.Pull()
 		}
 	})
+	if args.OpensWindow(api.Settings().SilentStart) {
+		bg.ExpectWindow() // before one can attach, or the system is told anything
+	}
 	host := &serviceHost{api: api, bg: bg, quit: quitNow}
 	host.SetBackground(true) // no window yet
 	srv = serveLocalAPI(box, backgroundPrompt(bg), host)
@@ -132,6 +139,7 @@ func runService(args split.Args) {
 		showWindow("")
 	})
 	mygo.App.OnOpenURL(func(u string) { showWindow(u) })
+	view.OnNotificationClick(showWindow)
 	if w, ok := api.(interface {
 		Resumed()
 		NetworkChanged()
@@ -274,6 +282,13 @@ func (h *serviceHost) SetShortcut(action, acc string) error {
 // TrayDark is what the window's settings page asks (rpc.TrayHost).
 func (h *serviceHost) TrayDark() (dark, known bool) { return h.bg.TrayDark() }
 
+// SetFront is told whether the window is in front (rpc.FrontHost).
+func (h *serviceHost) SetFront(front bool) { h.bg.SetFront(front) }
+
+// WindowAttached and WindowGone are told of the window (rpc.FrontHost).
+func (h *serviceHost) WindowAttached() { h.bg.WindowAttached() }
+func (h *serviceHost) WindowGone()     { h.bg.WindowGone() }
+
 // SetBackground paces the service's streams by the window: slow while no
 // window is open or it is hidden (app.Service.SetBackground).
 func (h *serviceHost) SetBackground(hidden bool) {
@@ -309,6 +324,7 @@ func runWindow(args split.Args) {
 	// gets a second Dock icon. Only the attached window becomes regular.
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyRegular)
 	exe := executable()
+	own := split.ThisProgram(exe)
 	o := app.DefaultOptions("Lanflow")
 	version := mygo.App.Version()
 	if err := os.MkdirAll(o.LogDir, 0o700); err == nil {
@@ -331,8 +347,7 @@ func runWindow(args split.Args) {
 		pendingOpen     []string // asked for before the window existed
 		pendingAskQuit  bool     // tray quit asked before the window existed
 		serviceQuitting atomic.Bool
-		restarting      atomic.Int64 // pid of a service being replaced, 0 = none
-		updating        atomic.Bool  // restarting into an installed update
+		updating        atomic.Bool // restarting into an installed update
 		closingWindow   atomic.Bool
 		quitting        atomic.Bool
 		signaled        atomic.Bool
@@ -417,6 +432,21 @@ func runWindow(args split.Args) {
 			s.Open(arg)
 		}
 	}
+	var connected atomic.Pointer[remote.Client]
+	// How this window has another service take the place of the one that runs.
+	restart := split.Restart{
+		Services: split.Services{KeepOthers: keepOthers()},
+		Connected: func() int {
+			if c := connected.Load(); c != nil {
+				if conn := c.Conn(); conn != nil {
+					return conn.Welcome().PID
+				}
+			}
+			return 0
+		},
+		Stop:    split.StopOptions{Quit: func() error { return connected.Load().QuitService() }},
+		Cleanup: func() { stopLeftovers(app.LeftoverOptions{DataDir: o.DataDir}) },
+	}
 	onUI := func(c rpc.UICommand) {
 		switch c.Cmd {
 		case rpc.UIShow:
@@ -445,7 +475,7 @@ func runWindow(args split.Args) {
 			}
 			askQuitAll()
 		case rpc.UIQuit:
-			if restarting.Load() != 0 || updating.Load() {
+			if restart.Due() || updating.Load() {
 				return // the old service of a restart; this window quits itself
 			}
 			serviceQuitting.Store(true)
@@ -453,7 +483,38 @@ func runWindow(args split.Args) {
 			mygo.App.Quit()
 		}
 	}
-	startService := func() error { return split.StartService(exe, false) }
+	var openNew func(program string) // set below, before there is a shell
+	startService := func() error {
+		pid, err := split.StartService(exe, false)
+		if err == nil {
+			restart.Services.Know(pid)
+		}
+		return err
+	}
+	// tellVersion compares the window with the service pid of version sv, which
+	// it is connected to or refused by.
+	tellVersion := func(pid int, sv string, refused bool) {
+		withShell(func(s *view.Shell) {
+			program, same := own.OfService(pid)
+			v := view.ServiceVersion{Service: sv, Window: version, Refused: refused, Replaced: same}
+			if program != "" {
+				v.Open = func() { openNew(program) }
+			}
+			s.ServiceVersion(v)
+		})
+	}
+	knowService := func() {
+		if c := connected.Load(); c != nil {
+			if conn := c.Conn(); conn != nil {
+				w := conn.Welcome()
+				restart.Services.Know(w.PID)
+				if w.Version != version {
+					log.Printf("lanflow: the service is version %s, the window %s", w.Version, version)
+				}
+				tellVersion(w.PID, w.Version, false)
+			}
+		}
+	}
 	var needsReplace func(int) bool
 	if runtime.GOOS == "windows" && isElevated() {
 		needsReplace = func(pid int) bool {
@@ -467,23 +528,25 @@ func runWindow(args split.Args) {
 		// An older service was ended (an update while it ran): clear what
 		// it left before the new one starts.
 		Cleanup: func() { stopLeftovers(app.LeftoverOptions{DataDir: o.DataDir}) },
-		Hold: func() bool {
-			if serviceQuitting.Load() {
-				return true
-			}
-			if pid := restarting.Load(); pid != 0 {
-				if split.Alive(int(pid)) {
-					return true
-				}
-				restarting.Store(0)
-			}
-			return false
-		},
+		Hold:    func() bool { return serviceQuitting.Load() || restart.Ending() },
 		OnState: func(up bool, err error) {
-			if !up && (serviceQuitting.Load() || restarting.Load() != 0) {
+			if !up && serviceQuitting.Load() {
 				return
 			}
+			if up {
+				restart.Done()
+			}
 			withShell(func(s *view.Shell) { s.ServiceConnection(up) })
+			if up {
+				knowService()
+			}
+		},
+		OnRefused: func(pid int, version string) {
+			if restart.Ending() {
+				return // which is why
+			}
+			restart.Services.Know(pid)
+			tellVersion(pid, version, true)
 		},
 	})
 	var other *split.OtherCopyError
@@ -521,8 +584,9 @@ func runWindow(args split.Args) {
 		return
 	}
 	client = cl
-	var detachOnce sync.Once
-	detachUI := func() { detachOnce.Do(func() { _ = cl.DetachUI() }) }
+	connected.Store(cl)
+	knowService() // that it runs; the window is told once it is there
+	detachUI := func() { _ = cl.DetachUI() }
 	detachFn.Store(&detachUI)
 	i18n.SetLang(cl.Settings().Language)
 	view.ApplyLanguage(cl.Settings().Language)
@@ -610,6 +674,34 @@ func runWindow(args split.Args) {
 			})
 		}()
 	})
+	// 重新启动 on a service that does not answer, 重启 on one of another version:
+	// end it, and what it left; the client then starts another (startService).
+	sh.SetRestartService(func(old bool) {
+		if err := restart.Run(old); err != nil {
+			log.Printf("lanflow: restart the service: %v", err)
+			sh.Env().Toast(err.Error(), true)
+			if cl.Conn() != nil { // it is still there
+				sh.ServiceConnection(true)
+				knowService()
+			}
+		}
+	})
+	// 打开新版本: a window of program takes the place of this one.
+	openNew = func(program string) {
+		detach() // or the service would send it to this one
+		split.AllowForeground(0)
+		if err := split.StartWindow(program, ""); err != nil {
+			log.Printf("lanflow: start the window: %v", err)
+			if _, err := cl.AttachUI(nil, ""); err == nil {
+				sh.Attached()
+			}
+			sh.Env().Toast(err.Error(), true)
+			knowService() // and the card, to try again
+			return
+		}
+		closingWindow.Store(true)
+		mygo.App.Quit()
+	}
 	if p := os.Getenv("LANFLOW_PAGE"); p != "" && os.Getenv("LANFLOW_FAKE") == "1" {
 		page, arg, _ := strings.Cut(p, ":")
 		sh.Env().Navigate(env.Page(page), arg)
@@ -634,6 +726,13 @@ func runWindow(args split.Args) {
 		}
 	})
 	mygo.App.OnOpenURL(func(u string) { open(u) })
+	view.OnNotificationClick(func(arg string) { // the service may get it instead
+		if leaving() {
+			handOff(arg)
+			return
+		}
+		open(arg)
+	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		// Closing the window ends this process only; any other quit (⌘Q,
 		// the app menu, the tray asking) is 退出 Lanflow and ends the service
@@ -744,17 +843,7 @@ func runWindow(args split.Args) {
 		} else if earlyAskQuit {
 			sh.ShowWindow()
 		}
-		if res.PID != 0 && cl.Conn() != nil {
-			if sv := cl.Conn().Welcome().Version; sv != "" && version != "" && sv != version {
-				sh.AskRestartService(sv, version, func() {
-					restarting.Store(int64(res.PID))
-					if err := cl.QuitService(); err != nil {
-						log.Printf("lanflow: restart the service: %v", err)
-						restarting.Store(0)
-					}
-				})
-			}
-		}
+		knowService()
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

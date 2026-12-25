@@ -71,7 +71,7 @@ var phoneShellSnapshots = []snapshot{
 	{name: "toast-merged", page: env.Proxies, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
 		showNote(s, tt, env.Note{Title: i18n.T("已复制")})
 		showNote(s, tt, env.Note{Title: i18n.T("已复制")})
-		showNote(s, tt, env.Note{Level: env.News, Title: i18n.T("已重新连接 Lanflow 后台服务")})
+		showNote(s, tt, env.Note{Level: env.News, Title: i18n.Tf("Lanflow 有新版本 %s", "0.2.0")})
 	}},
 	{name: "toast-core-crash", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
 		queueNotice(s, app.NewNotice(app.EvVPNDown, i18n.T("VPN 已断开"), i18n.T("意外停止，网络恢复直连。")))
