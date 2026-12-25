@@ -659,21 +659,27 @@ type API interface {
 	// CheckCaptureTarget explains stage by stage whether a host, host:port
 	// or URL would be captured, with a stable reason code (model.Capture*).
 	CheckCaptureTarget(target string) model.CaptureCheck
-	// InstallCACert creates the root if needed and asks the system to
-	// trust it (the system shows its own prompt).
+	// InstallCACert is an AuthError while the system does not trust the
+	// root: RequestPermissions of perm.Certificate makes it if needed and
+	// has the user trust it. An error where the system takes no root from
+	// a program, and the user installs the exported certificate.
 	InstallCACert() error
 	// RegenerateCA replaces the root: new root trusted, old one removed.
+	// Where the user is asked for that it is an AuthError, and
+	// RunPermissionOp does it.
 	RegenerateCA() error
 	// RemoveCACert turns decryption off and removes the root's trust,
-	// key and certificate.
+	// key and certificate. Where the user is asked for that it is an
+	// AuthError, and RunPermissionOp does it.
 	RemoveCACert() error
 	// CaptureLeftoverRoots lists SHA-1 hashes of old Lanflow CA roots left
 	// in the user's trust store other than the active root.
 	CaptureLeftoverRoots() []string
 	// RemoveCaptureLeftoverRoots deletes leftover Lanflow CA roots from the
-	// user's trust store.
+	// user's trust store: an AuthError while there are any, as RemoveCACert.
 	RemoveCaptureLeftoverRoots() error
-	// ExportCACert writes the root certificate (never the key) as PEM.
+	// ExportCACert writes the root certificate (never the key) as PEM. Where
+	// the user has to install it, it makes the root when there is none.
 	ExportCACert(path string) error
 	// ExportHAR writes the records as HAR 1.2; bodies only with withBodies,
 	// credentials masked either way (docs/capture.md §7.4).

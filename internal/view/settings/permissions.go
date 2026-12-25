@@ -8,6 +8,7 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 )
@@ -222,6 +223,9 @@ func (p *Page) permissionRow(c *ui.Context, st app.PermissionStatus, todo bool) 
 	row := permissionRow{id: st.ID}
 	name, purpose := env.PermissionName(st.ID)
 	n := e.PermissionNote(env.PermissionUse{ID: st.ID, Purpose: purpose, Ask: func() { e.AskPermission(st.ID, p.permissionAsker(c, row)) }})
+	if st.ID == perm.Certificate && st.Problem != "" && n.Button == "" {
+		p.finishRemoval(&n, p.permissionAsker(c, row))
+	}
 	state := env.PermissionState(st)
 	own := !e.Mobile && (st.ID == perm.Helper || st.ID == perm.Certificate) // Lanflow installed it, not the system's switch
 	if n.Button != "" || state == "" {
@@ -264,6 +268,19 @@ func (p *Page) permissionRow(c *ui.Context, st app.PermissionStatus, todo bool) 
 			}
 		}, env.MenuOptions{End: true})
 	})
+}
+
+// finishRemoval gives n, which says what a removal of the root certificate
+// left behind, the button for the rest.
+func (p *Page) finishRemoval(n *env.PermissionNote, by env.PermissionAsker) {
+	e, st := p.e, p.e.API.CaptureStatus()
+	switch {
+	case st.CA != model.CANone: // its key is still there
+		n.Button, n.Busy = i18n.T("移除…"), e.PermissionOpNote(perm.RemoveCertificate).Busy
+		n.OnTap = func() { e.RunPermissionOp(perm.RemoveCertificate, by) }
+	case len(st.LeftoverRoots) > 0:
+		n.Button, n.Busy, n.OnTap = i18n.T("清理旧证书"), e.PermissionOpNote(perm.CleanCertificates).Busy, e.CleanCertificates
+	}
 }
 
 // permissionWords are the names of the permissions this device may ask for

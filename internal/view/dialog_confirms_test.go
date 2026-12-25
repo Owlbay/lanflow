@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
+	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
 
@@ -169,16 +170,54 @@ func TestCaptureHostTitle(t *testing.T) {
 	}
 }
 
-// Where the system asks for a password before it trusts a root, a new one says
-// so.
+// What the system asks for before it trusts a root is said first: macOS wants a
+// password, Windows a yes. It asks nothing where the user installs the root.
 func TestNewRootSaysPassword(t *testing.T) {
-	_, s, tt := newSketch(t)
-	s.navigate(env.Capture, "")
-	tt.Frame()
-	headerMenu("重新生成根证书…")(t, nil, s, tt)
-	tt.Frame()
-	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "系统会要求登录密码，可能询问两次。") {
-		t.Errorf("%q", tt.Texts())
+	const password, yes = "系统会要求登录密码", "系统会要求确认"
+	for _, x := range []struct {
+		opts           Options
+		renew, install string // "" for no such question
+	}{
+		{Options{Mac: true}, password + "，可能询问两次。", password + "。"},
+		{Options{Windows: true}, yes + "，可能询问两次。", yes + "。"},
+		{Options{Linux: true}, "", ""},
+	} {
+		says := func(tt *ui.Tester, title, want string) {
+			t.Helper()
+			panel, in := panelOf(tt)
+			if panel == nil || panel.label != title {
+				t.Fatalf("%+v: no %s: %q", x.opts, title, tt.Texts())
+			}
+			var all string
+			for _, e := range in {
+				all += e.text + "\n"
+			}
+			for _, w := range []string{password, yes} {
+				if strings.Contains(all, w) != (want != "" && strings.HasPrefix(want, w)) {
+					t.Errorf("%+v, %s: %q", x.opts, title, all)
+				}
+			}
+			if !strings.Contains(all, want) {
+				t.Errorf("%+v, %s: %q, want %q", x.opts, title, all, want)
+			}
+		}
+		api, s, tt := certShell(t, x.opts)
+		headerMenu("重新生成根证书…")(t, nil, s, tt)
+		tt.Frame()
+		says(tt, "重新生成根证书？", x.renew)
+
+		api, s, tt = certShell(t, x.opts)
+		api.SetCaptureCA(model.CANone, time.Time{}, time.Time{})
+		settle(tt)
+		if x.install == "" {
+			if tt.HasText("安装根证书") {
+				t.Errorf("%+v: %q", x.opts, tt.Texts())
+			}
+			continue
+		}
+		click(t, tt, "安装根证书")
+		settle(tt)
+		says(tt, "安装抓包根证书", x.install)
 	}
 }
 

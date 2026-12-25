@@ -44,6 +44,10 @@ func TestKnownErrorKeepsDetails(t *testing.T) {
 	if got := rpc.KnownError(&rpc.Error{Code: rpc.CodeApp, Message: "x", Data: &rpc.ErrorData{Kind: "helper-required"}}); !errors.Is(got, app.ErrHelperRequired) {
 		t.Fatalf("helper-required: %v", got)
 	}
+	// 抓包 offers 重试 for this one alone.
+	if got := rpc.KnownError(&rpc.Error{Code: rpc.CodeApp, Message: app.ErrCaptureKeyLocked.Error(), Data: &rpc.ErrorData{Kind: "capture-key-locked"}}); got != app.ErrCaptureKeyLocked {
+		t.Fatalf("%v (%T)", got, got)
+	}
 	if got := rpc.KnownError(&rpc.Error{Code: rpc.CodeApp, Message: app.ErrHelperRequired.Error(), Data: &rpc.ErrorData{Kind: "helper-required"}}); got != app.ErrHelperRequired {
 		t.Fatalf("helper-required not the sentinel itself: %v", got)
 	}

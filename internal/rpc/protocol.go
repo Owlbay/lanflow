@@ -55,7 +55,9 @@ import (
 // 7: RetryNotice; Messages and what the window does with them (ReadMessages
 // and so on); Permissions, RecheckPermissions, RequestPermissions,
 // RunPermissionOp, CancelPermission and OpenPermissionSettings, with
-// Permission, State and Op in ErrorData. The buttons of the window's
+// Permission, State and Op in ErrorData; InstallCACert, RegenerateCA,
+// RemoveCACert and RemoveCaptureLeftoverRoots only say that they lack one, and
+// CaptureStatus.CA can be "retired". The buttons of the window's
 // notifications use the first and the bell the second with nothing else, and
 // only through the others does a window get a permission a method lacks, so
 // like 2 it must not stay on a service without them.

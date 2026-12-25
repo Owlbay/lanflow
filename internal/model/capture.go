@@ -34,8 +34,9 @@ type CaptureSettings struct {
 	NoRecord bool `json:",omitempty"`
 	// Acknowledged is set once the first-run explanation was read.
 	Acknowledged bool `json:",omitempty"`
-	// LastDisabled is when decryption was last turned off; seven days
-	// later the root's trust and key are removed (docs/capture.md §6).
+	// LastDisabled is when decryption was last on, or the root installed;
+	// seven days later the root's key is deleted (docs/capture.md §6). While
+	// decryption is on it is an hour old at most.
 	LastDisabled time.Time `json:",omitempty"`
 }
 
@@ -140,6 +141,9 @@ const (
 	CAUntrusted CAState = "untrusted" // generated, the system does not trust it
 	CATrusted   CAState = "trusted"   // a leaf it signs verifies against the system roots
 	CAExpiring  CAState = "expiring"  // trusted but within 7 days of expiry: regenerate
+	// CARetired: its key was deleted, for it had not been used for seven days
+	// or has expired (CAExpires), and the system still trusts it.
+	CARetired CAState = "retired"
 )
 
 // CaptureStatus is the cheap state read for the status bar and the page.

@@ -11,6 +11,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/capture/redact"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 )
 
 // The 抓包 page against sample data: a trusted root, a selection and a
@@ -23,6 +24,7 @@ type fakeCapture struct {
 	enabled   bool
 	until     time.Time
 	ca        model.CAState
+	expires   time.Time // of the root; zero: in 80 days
 	leftovers []string
 	flows     []model.CaptureFlowDetail
 }
@@ -81,9 +83,13 @@ func (f *Fake) CaptureStatus() model.CaptureStatus {
 	c := f.capInit()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	expires := c.expires
+	if expires.IsZero() {
+		expires = time.Now().Add(80 * 24 * time.Hour)
+	}
 	return model.CaptureStatus{Enabled: c.enabled, Domains: len(c.set.Domains), Apps: len(c.set.Apps), Until: c.until, CA: c.ca,
 		LeftoverRoots: slices.Clone(c.leftovers),
-		CAExpires:     time.Now().Add(80 * 24 * time.Hour), CAName: "Lanflow Local CA (fake 2026-11-10)", AgentUp: c.enabled,
+		CAExpires:     expires, CAName: "Lanflow Local CA (fake 2026-11-10)", AgentUp: c.enabled,
 		Flows: len(c.flows), FindProcess: true, Settings: c.set}
 }
 
@@ -243,13 +249,42 @@ func (f *Fake) CaptureLeftoverRoots() []string {
 	return slices.Clone(c.leftovers)
 }
 
+// RemoveCaptureLeftoverRoots implements app.API: RunPermissionOp does it.
 func (f *Fake) RemoveCaptureLeftoverRoots() error {
+	if len(f.CaptureStatus().LeftoverRoots) == 0 {
+		return nil
+	}
+	return needRootOp(perm.CleanCertificates)
+}
+
+func needRootOp(op app.PermissionOp) error {
+	return &app.AuthError{Permission: perm.Certificate, State: perm.NotAsked, Op: op}
+}
+
+// SetCaptureCA makes the root stand at st, expiring at expires (zero: in 80
+// days), as if last used at used (tests and design views).
+func (f *Fake) SetCaptureCA(st model.CAState, expires, used time.Time) {
 	c := f.capInit()
 	c.mu.Lock()
-	c.leftovers = nil
+	c.ca, c.expires, c.set.LastDisabled = st, expires, used
 	c.mu.Unlock()
 	f.emit(app.TopicCapture)
-	return nil
+}
+
+// rootAsked is the user agreeing to op on the root, "" for trusting it.
+func (f *Fake) rootAsked(op app.PermissionOp) {
+	c := f.capInit()
+	c.mu.Lock()
+	switch op {
+	case "", perm.RegenerateCertificate:
+		c.ca, c.expires = model.CATrusted, time.Time{}
+	case perm.RemoveCertificate:
+		c.ca, c.enabled = model.CANone, false
+	case perm.CleanCertificates:
+		c.leftovers = nil
+	}
+	c.mu.Unlock()
+	f.emit(app.TopicCapture)
 }
 
 // SetCaptureLeftoverRoots sets leftover root hashes for UI/unit tests.
@@ -261,25 +296,18 @@ func (f *Fake) SetCaptureLeftoverRoots(hashes []string) {
 	f.emit(app.TopicCapture)
 }
 
+// InstallCACert implements app.API: RequestPermissions does it.
 func (f *Fake) InstallCACert() error {
-	c := f.capInit()
-	c.mu.Lock()
-	c.ca = model.CATrusted
-	c.mu.Unlock()
-	f.emit(app.TopicCapture)
-	return nil
+	if f.CaptureStatus().CA == model.CATrusted {
+		return nil
+	}
+	return &app.AuthError{Permission: perm.Certificate, State: perm.NotAsked}
 }
 
-func (f *Fake) RegenerateCA() error { return f.InstallCACert() }
+// RegenerateCA implements app.API, as RemoveCACert: RunPermissionOp does it.
+func (f *Fake) RegenerateCA() error { return needRootOp(perm.RegenerateCertificate) }
 
-func (f *Fake) RemoveCACert() error {
-	c := f.capInit()
-	c.mu.Lock()
-	c.ca, c.enabled = model.CANone, false
-	c.mu.Unlock()
-	f.emit(app.TopicCapture)
-	return nil
-}
+func (f *Fake) RemoveCACert() error { return needRootOp(perm.RemoveCertificate) }
 
 func (f *Fake) ExportCACert(string) error    { return nil }
 func (f *Fake) ExportHAR(string, bool) error { return nil }

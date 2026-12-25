@@ -4,12 +4,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
@@ -221,6 +223,45 @@ func TestPermissionsToDo(t *testing.T) {
 		clickRole(t, tt, ui.RoleButton, "继续")
 		if got := api.Calls(); !slices.Equal(got, []string{"cancel notifications"}) {
 			t.Errorf("form %d: a click while it waits: %q", form, got)
+		}
+	}
+}
+
+// A removal of the root certificate that went halfway has the rest done from
+// the row that says so.
+func TestCertificateLeft(t *testing.T) {
+	const why = "系统已不再信任根证书，但证书还留在钥匙串里：locked"
+	for _, x := range []struct {
+		ca    model.CAState
+		roots []string
+		label string // "" for no button
+		asks  string
+		call  string
+	}{
+		{model.CAUntrusted, nil, "移除…", "移除抓包根证书", "op remove-certificate"},
+		{model.CAUntrusted, []string{"AA"}, "移除…", "移除抓包根证书", "op remove-certificate"},
+		{model.CANone, []string{"AA"}, "清理旧证书", "清理旧版根证书？", "op clean-certificates"},
+		{model.CANone, nil, "", "", ""},
+	} {
+		api, r, _, tt := permPage(t, env.FormDesktop)
+		api.SetCaptureCA(x.ca, time.Time{}, time.Time{})
+		api.SetCaptureLeftoverRoots(x.roots)
+		api.SetPermission(perm.Certificate, perm.NotAsked, false)
+		api.SetPermissionProblem(perm.Certificate, why)
+		tt.Frame()
+		api.Calls()
+		for _, label := range []string{"移除…", "清理旧证书"} {
+			if _, ok := tt.AccessByRole(ui.RoleButton, label); ok != (label == x.label) || !tt.HasText(why) {
+				t.Fatalf("%s %v: %s is there: %v, %q", x.ca, x.roots, label, ok, tt.Texts())
+			}
+		}
+		if x.label == "" {
+			continue
+		}
+		clickRole(t, tt, ui.RoleButton, x.label)
+		tt.Frame()
+		if got := api.Calls(); !slices.Equal(got, []string{x.call}) || !slices.Equal(r.confirms, []string{x.asks}) || tt.HasText(why) {
+			t.Errorf("%s: %q after %q, %q", x.label, got, r.confirms, tt.Texts())
 		}
 	}
 }

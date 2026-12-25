@@ -716,6 +716,14 @@ var settledCases = map[EventID]func(t *testing.T){
 		withdrawn(t, b, EvSyncDataFailed)
 	},
 
+	EvCertExpired: func(t *testing.T) {
+		_, _, h := rootHarness(t)
+		unused(h)
+		h.s.captureExpire()
+		stands(t, h, EvCertExpired)
+		must(t, h.s.RunPermissionOp(perm.RemoveCertificate))
+		withdrawn(t, h, EvCertExpired)
+	},
 	EvDecryptCrashed: func(t *testing.T) {
 		testAgent(t)
 		ft := &fakeTrust{installed: map[string]bool{}}
@@ -725,7 +733,7 @@ var settledCases = map[EventID]func(t *testing.T){
 		must(t, h.s.StartCore())
 		must(t, h.s.SaveCaptureSettings(model.CaptureSettings{Domains: []string{"api.example.com"}, Acknowledged: true, AutoOffMin: -1}))
 		h.s.capLoad()
-		must(t, installWithIssuer(h.s))
+		must(t, installRootNow(h.s))
 		must(t, h.s.SetCapture(true))
 		c := &h.s.capst
 		c.mu.Lock()

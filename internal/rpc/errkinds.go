@@ -30,6 +30,7 @@ var errKinds = []struct {
 	{"invalid-config", app.ErrInvalidConfig},
 	{"backup-passphrase-required", syncfile.ErrBackupPassphraseRequired},
 	{"backup-wrong-passphrase", syncfile.ErrBackupWrongPassphrase},
+	{"capture-key-locked", app.ErrCaptureKeyLocked},
 	{"clipboard-empty", profile.ErrClipboardEmpty},
 	{"unsupported-node-format", profile.ErrUnsupportedNodeFormat},
 	{"auth-needed", app.ErrAuthNeeded},     // an app.AuthError: ErrorData says of which permission

@@ -445,6 +445,7 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 		lockedParts = ls.Locked()
 	}
 	s.locked = len(sealedAuth) > 0 || lockedParts != (profile.Locked{})
+	s.initCertificate()
 	nw.clock = func() time.Time { return s.d.now() }
 	s.alog, _ = applog.Open(o.LogDir) // a failure keeps the log in memory only
 	s.alog.OnWrite(func() { s.em.emit(TopicLogs) })

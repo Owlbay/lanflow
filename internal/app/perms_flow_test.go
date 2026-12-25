@@ -94,6 +94,7 @@ func TestEndedClickWithPermission(t *testing.T) {
 func TestWindowGone(t *testing.T) {
 	for _, stuck := range []bool{false, true} {
 		h, f := permHarness(t, perm.NotAsked)
+		delete(h.s.d.permOps, perm.RemoveCertificate)
 		p := holdPrompts(f)
 		p.stuck = stuck
 		window, closeWindow := context.WithCancel(context.Background())

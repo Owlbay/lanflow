@@ -1,6 +1,8 @@
 package app
 
 import (
+	"bytes"
+	"context"
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
@@ -17,9 +19,11 @@ import (
 
 	"lanflow/internal/capture/agent"
 	"lanflow/internal/capture/ca"
+	"lanflow/internal/capture/trust"
 	"lanflow/internal/controller"
 	"lanflow/internal/model"
 	"lanflow/internal/platform/helper"
+	"lanflow/internal/platform/perm"
 )
 
 // The test binary doubles as the capture agent: with
@@ -46,6 +50,7 @@ func TestMain(m *testing.M) {
 	if !live {
 		helper.Disable()
 	}
+	noTrust()
 	os.Exit(m.Run())
 }
 
@@ -66,31 +71,104 @@ func (d fileSecrets) Delete(k string) error {
 	return nil
 }
 
+// fakeTrust is the system's trust store, with the user in front of it.
 type fakeTrust struct {
 	mu        sync.Mutex
-	installed map[string]bool
-	installs  int
+	installed map[string]bool // trusted, by fingerprint
+	store     map[string][]byte
+	installs  int // the prompts
 	removes   int
-	deny      bool
+	// say is the user, or the system, about the next prompts: nil agrees.
+	// ignored has the system say yes and change nothing.
+	say     error
+	ignored bool
+	stays   error // why a certificate stays in the store when its trust goes
+}
+
+func (f *fakeTrust) prompts() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.installs + f.removes
+}
+
+func (f *fakeTrust) answers(say error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.say = say
+}
+
+func (f *fakeTrust) trusts(cert *x509.Certificate) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.installed[ca.Fingerprint(cert.Raw)]
+}
+
+// forget is the user removing cert in the system.
+func (f *fakeTrust) forget(cert *x509.Certificate) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.installed, ca.Fingerprint(cert.Raw))
+	delete(f.store, trust.SHA1(cert.Raw))
+}
+
+func (f *fakeTrust) remove(der []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fp := ca.Fingerprint(der)
+	if f.installed[fp] {
+		f.removes++
+		if f.say != nil {
+			return f.say
+		}
+		if f.ignored {
+			return nil
+		}
+		delete(f.installed, fp)
+	}
+	if f.stays != nil {
+		return &trust.CertificateLeftError{Err: f.stays}
+	}
+	delete(f.store, trust.SHA1(der))
+	return nil
 }
 
 func (f *fakeTrust) hooks() func() {
 	old := TrustHooks
-	TrustHooks.Install = func(der []byte) error {
+	f.store = map[string][]byte{}
+	TrustHooks.Supported = true
+	TrustHooks.Install = func(_ context.Context, der []byte) error {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.installs++
-		if !f.deny {
+		if f.say != nil {
+			return f.say
+		}
+		f.store[trust.SHA1(der)] = der
+		if !f.ignored {
 			f.installed[ca.Fingerprint(der)] = true
+			c, _ := x509.ParseCertificate(der)
+			issuerFPs.Store(string(c.SubjectKeyId), ca.Fingerprint(der))
 		}
 		return nil
 	}
-	TrustHooks.Remove = func(der []byte) error {
+	TrustHooks.Remove = func(_ context.Context, der []byte, _ *x509.Certificate) error { return f.remove(der) }
+	TrustHooks.RemoveByHash = func(_ context.Context, h string) error {
+		f.mu.Lock()
+		der := f.store[h]
+		f.mu.Unlock()
+		return f.remove(der)
+	}
+	TrustHooks.Leftovers = func(keep []byte) []string {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		f.removes++
-		delete(f.installed, ca.Fingerprint(der))
-		return nil
+		var out []string
+		for h, der := range f.store {
+			if !bytes.Equal(der, keep) {
+				out = append(out, h)
+			}
+		}
+		slices.Sort(out)
+		return out
 	}
 	TrustHooks.Trusted = func(leaf *x509.Certificate) bool {
 		if leaf == nil {
@@ -98,18 +176,26 @@ func (f *fakeTrust) hooks() func() {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		// trusted when the leaf's issuer is an installed root
-		for fp := range f.installed {
-			if fp == leafIssuerFP(leaf) {
-				return true
-			}
-		}
-		return false
+		return f.installed[leafIssuerFP(leaf)] // trusted when the leaf's issuer is
 	}
+	TrustHooks.StillTrusted = TrustHooks.Trusted
 	return func() { TrustHooks = old }
 }
 
-var issuerFPs sync.Map // subject key id → root fingerprint (filled by the test)
+// noTrust is the system of the tests that do not have a fakeTrust: one that
+// has no root, and shows nothing. The real one is never asked.
+func noTrust() {
+	never := errors.New("a test asked the system about a root certificate")
+	TrustHooks.Supported = true
+	TrustHooks.Install = func(context.Context, []byte) error { return never }
+	TrustHooks.Remove = func(context.Context, []byte, *x509.Certificate) error { return never }
+	TrustHooks.RemoveByHash = func(context.Context, string) error { return never }
+	TrustHooks.Trusted = func(*x509.Certificate) bool { return false }
+	TrustHooks.StillTrusted = TrustHooks.Trusted
+	TrustHooks.Leftovers = func([]byte) []string { return nil }
+}
+
+var issuerFPs sync.Map // subject key id → root fingerprint (filled by the fakes)
 
 func leafIssuerFP(leaf *x509.Certificate) string {
 	v, _ := issuerFPs.Load(string(leaf.AuthorityKeyId))
@@ -159,7 +245,7 @@ func TestCaptureLifecycle(t *testing.T) {
 
 	// install: the agent makes the root, the window only gets the certificate
 	s.capLoad()
-	if err := installWithIssuer(s); err != nil {
+	if err := installRootNow(s); err != nil {
 		t.Fatal(err)
 	}
 	st := s.CaptureStatus()
@@ -278,14 +364,14 @@ func TestCaptureLifecycle(t *testing.T) {
 		t.Fatal("not turned off after the deadline")
 	}
 
-	// seven days after turning off: trust and key removed
-	set := s.CaptureStatus().Settings
-	set.LastDisabled = time.Now().Add(-8 * 24 * time.Hour)
-	s.capst.mu.Lock()
-	s.capst.set.LastDisabled = set.LastDisabled
-	s.capst.mu.Unlock()
-	s.captureAutoRemove()
-	if st := s.CaptureStatus(); st.CA != model.CANone || ft.removes == 0 {
+	// the user removes the root: trust, key and certificate go
+	if err := s.SetCapture(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RunPermissionOp(perm.RemoveCertificate); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.CaptureStatus(); st.CA != model.CANone || st.Enabled || ft.removes != 1 {
 		t.Fatalf("not removed: %+v", st)
 	}
 	if ents, _ := os.ReadDir(keys); len(ents) != 0 {
@@ -306,17 +392,9 @@ func enableCapture(t testingT, h *harness) {
 	}
 }
 
-// installWithIssuer runs InstallCACert and teaches the fake trust which
-// root the trust leaf comes from.
-func installWithIssuer(s *Service) error {
-	old := TrustHooks.Install
-	TrustHooks.Install = func(der []byte) error {
-		c, _ := x509.ParseCertificate(der)
-		issuerFPs.Store(string(c.SubjectKeyId), ca.Fingerprint(der))
-		return old(der)
-	}
-	defer func() { TrustHooks.Install = old }()
-	return s.InstallCACert()
+// installRootNow is the user installing the root.
+func installRootNow(s *Service) error {
+	return s.RequestPermissions([]Permission{perm.Certificate})
 }
 
 func TestCaptureAppFor(t *testing.T) {
@@ -378,50 +456,53 @@ func TestAgentStartEndsOnShutdown(t *testing.T) {
 	}
 }
 
+// Roots of earlier installations are found without asking the user, and
+// removed when they say so; where they stop, the rest stays.
 func TestCaptureLeftoverRootsAndRemove(t *testing.T) {
 	ft := &fakeTrust{installed: map[string]bool{}}
 	defer ft.hooks()()
-
-	left := []string{"AAAA1111", "BBBB2222"}
-	var removed []string
-	var scanCalls int
-	TrustHooks.Leftovers = func(keep []byte) []string {
-		scanCalls++
-		return append([]string(nil), left...)
+	for _, name := range []string{"one", "two"} {
+		r, _, err := ca.Generate(&ca.MemKeys{}, name, time.Now())
+		must(t, err)
+		must(t, TrustHooks.Install(context.Background(), r.Cert.Raw))
 	}
-	TrustHooks.RemoveByHash = func(h string) error {
-		removed = append(removed, h)
-		var next []string
-		for _, cur := range left {
-			if cur != h {
-				next = append(next, cur)
-			}
-		}
-		left = next
-		return nil
-	}
+	scans, leftovers, byHash := 0, TrustHooks.Leftovers, TrustHooks.RemoveByHash
+	TrustHooks.Leftovers = func(keep []byte) []string { scans++; return leftovers(keep) }
 
-	h := newHarness(t, nil)
-	s := h.s
-	if got := s.CaptureLeftoverRoots(); len(got) != 2 || got[0] != "AAAA1111" {
+	s := newHarness(t, nil).s
+	if got := s.CaptureLeftoverRoots(); len(got) != 2 {
 		t.Fatalf("CaptureLeftoverRoots = %v", got)
 	}
-	callsBeforeStatus := scanCalls
-	if st := s.CaptureStatus(); len(st.LeftoverRoots) != 2 || st.LeftoverRoots[1] != "BBBB2222" {
-		t.Fatalf("CaptureStatus.LeftoverRoots = %v", st.LeftoverRoots)
+	was := scans
+	if st := s.CaptureStatus(); len(st.LeftoverRoots) != 2 || scans != was {
+		t.Fatalf("CaptureStatus.LeftoverRoots = %v, the store was read %d times", st.LeftoverRoots, scans-was)
 	}
-	if scanCalls != callsBeforeStatus {
-		t.Fatalf("CaptureStatus scanned external trust store (%d -> %d)", callsBeforeStatus, scanCalls)
+	before := ft.prompts()
+	need, ok := AuthNeeded(s.RemoveCaptureLeftoverRoots())
+	if !ok || need.Op != perm.CleanCertificates || ft.prompts() != before {
+		t.Fatalf("the call alone: %+v, %d prompts", need, ft.prompts()-before)
 	}
-	if err := s.RemoveCaptureLeftoverRoots(); err != nil {
-		t.Fatal(err)
+
+	n := 0
+	TrustHooks.RemoveByHash = func(ctx context.Context, h string) error {
+		if n++; n == 2 {
+			return trust.ErrCanceled
+		}
+		return byHash(ctx, h)
 	}
-	if len(removed) != 2 || removed[0] != "AAAA1111" || removed[1] != "BBBB2222" {
-		t.Fatalf("removed = %v", removed)
+	if err := s.RunPermissionOp(need.Op); err != ErrAuthCanceled || len(s.CaptureStatus().LeftoverRoots) != 1 {
+		t.Fatalf("stopped at the second: %v, %v left", err, s.CaptureStatus().LeftoverRoots)
 	}
-	if st := s.CaptureStatus(); len(st.LeftoverRoots) != 0 {
-		t.Fatalf("LeftoverRoots still present after cleanup: %v", st.LeftoverRoots)
+	TrustHooks.RemoveByHash = func(context.Context, string) error { return &trust.StillTrustedError{Err: errors.New("denied")} }
+	if err := s.RunPermissionOp(need.Op); err == nil || !strings.Contains(err.Error(), "清理旧根证书失败") || len(s.CaptureStatus().LeftoverRoots) != 1 {
+		t.Fatalf("refused by the system: %v", err)
 	}
+	TrustHooks.RemoveByHash = byHash
+	must(t, s.RunPermissionOp(need.Op))
+	if left := s.CaptureStatus().LeftoverRoots; len(left) != 0 {
+		t.Fatalf("still there: %v", left)
+	}
+	must(t, s.RemoveCaptureLeftoverRoots()) // nothing to ask about
 }
 
 func TestCaptureTickNoSpuriousTopicCapture(t *testing.T) {

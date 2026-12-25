@@ -510,7 +510,7 @@ var cancelCases = map[Permission]struct {
 		},
 		// Removing it and registering a new core: T06, T07.
 	}},
-	perm.Certificate:   {waits: "permission-on-use/T10"},
+	perm.Certificate:   {cases: certificateCancelCases},
 	perm.VPN:           {waits: "permission-on-use/T05"},
 	perm.Notifications: {waits: "permission-on-use/T08"},
 	perm.Location:      {waits: "permission-on-use/T09"},
@@ -523,6 +523,7 @@ var cancelCases = map[Permission]struct {
 }
 
 type cancelCase struct {
+	setup   func(t *testing.T) // before there is a service; nil for nothing
 	prepare func(h *harness)
 	do      func(h *harness) error
 }
@@ -544,6 +545,9 @@ func TestCancelChangesNothing(t *testing.T) {
 		for name, c := range row.cases {
 			for _, running := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/running=%v", id, name, running), func(t *testing.T) {
+					if c.setup != nil {
+						c.setup(t)
+					}
 					h := newHarness(t, nil)
 					if running {
 						must(t, h.s.StartCore())

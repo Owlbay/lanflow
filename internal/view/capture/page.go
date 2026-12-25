@@ -158,7 +158,7 @@ func New(e *env.Env) *Page {
 
 // Topics are the service topics the view reads.
 func (p *Page) Topics() []app.Topic {
-	return []app.Topic{app.TopicStatus, app.TopicCapture, app.TopicConns, app.TopicProcIcons}
+	return []app.Topic{app.TopicStatus, app.TopicCapture, app.TopicConns, app.TopicProcIcons, app.TopicPerms}
 }
 
 // Wants drops the connection stream while recording is paused, so the
@@ -233,6 +233,13 @@ func (p *Page) View(c *ui.Context) {
 	if p.disabled(st) {
 		ui.Column(c).Fill().Children(func() {
 			e.Kit.Header(c, i18n.T("抓包"), "", nil)
+			z := env.Sizes(c)
+			ui.Column(c.Key("retired")).Padding(0, z.PagePad).Shrink(0).Children(func() {
+				if st.CA != model.CARetired { // the only one that matters here
+					st.CA = model.CATrusted
+				}
+				p.certBanner(c, st, env.BannerPlace{})
+			})
 			e.Kit.Empty(c, "capture", i18n.T("抓包未启用"), i18n.T("按域名或程序解密 HTTPS，查看请求和响应内容。"), func() {
 				env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("启用抓包"), OnClick: func() {
 					e.Run(func() error {
@@ -423,22 +430,7 @@ func (p *Page) menu(m *ui.Menu, st model.CaptureStatus) {
 			i18n.T("导出"), true, func() { p.exportHAR(true) })
 	}
 	m.Separator()
-	noCA := st.CA == model.CANone
-	if env.Item(m, i18n.T("导出根证书…")).Disabled(noCA).Chosen() {
-		p.exportCA()
-	}
-	if env.Item(m, i18n.T("重新生成根证书…")).Disabled(noCA).Chosen() {
-		body := i18n.T("会生成新的根证书并请求系统信任，旧根证书的信任和私钥随后移除；正在解密的连接会断开。")
-		if e.Mac || e.Windows { // where the system asks before it trusts a root
-			body = i18n.T("会生成新的根证书并请求系统信任，旧根证书的信任和私钥随后移除；正在解密的连接会断开。系统会要求登录密码，可能询问两次。")
-		}
-		e.Confirm(i18n.T("重新生成根证书？"), body, i18n.T("重新生成"), false,
-			func() { e.Run(e.API.RegenerateCA, i18n.T("已重新生成根证书")) })
-	}
-	if env.DeleteItem(m, i18n.T("移除根证书并删除私钥…")).Disabled(noCA).Chosen() {
-		e.Confirm(i18n.T("移除根证书？"), i18n.T("关闭解密，从系统信任中移除根证书，并删除私钥。再次开启需要重新安装。"), i18n.T("移除"), true,
-			func() { e.Run(e.API.RemoveCACert, i18n.T("已移除根证书")) })
-	}
+	p.certMenu(m, st)
 	if env.Item(m, i18n.T("清空记录")).Danger().Disabled(st.Flows == 0 || clearing).Chosen() {
 		p.clearRecords()
 	}
@@ -474,29 +466,11 @@ func (p *Page) cut() int64 {
 }
 
 func (p *Page) banners(c *ui.Context, st model.CaptureStatus) {
-	e := p.e
 	place := env.BannerPlace{Gap: env.Sizes(c).CardGap}
 	if p.editing {
 		place.Gap = 8 // the editor's column of banners
 	}
-	var caMsg string
-	var caActions func()
-	switch st.CA {
-	case model.CANone, model.CAUntrusted:
-		caMsg = i18n.T("还没有安装 Lanflow 根证书：解密需要系统信任它（只装在当前用户下，有效期 90 天，不能为银行、登录等域名和任何 IP 签发证书）。")
-		if st.CA == model.CAUntrusted {
-			caMsg = i18n.T("系统尚未信任 Lanflow 根证书（可能取消了授权，或被设备管理策略禁止）。")
-		}
-		caActions = func() {
-			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("安装根证书"), OnClick: func() { e.Run(e.API.InstallCACert, "") }})
-		}
-	case model.CAExpiring:
-		caMsg = i18n.T("根证书 7 天内过期，请重新生成。")
-		caActions = func() {
-			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("重新生成"), OnClick: func() { e.Run(e.API.RegenerateCA, "") }})
-		}
-	}
-	env.BannerSlot(c.Key("ca"), caMsg != "", place, "warn", caMsg, caActions)
+	p.certBanner(c, st, place)
 	env.BannerSlot(c.Key("paused"), st.Enabled && st.Paused, place, "info", i18n.Tf("解密已暂停：%s。切回规则模式并运行内核后自动恢复。", st.PauseReason), nil)
 	findMsg := i18n.T("高级设置中 find-process-mode 为 off，请求不显示所属程序。")
 	if st.Apps > 0 {
@@ -504,13 +478,7 @@ func (p *Page) banners(c *ui.Context, st model.CaptureStatus) {
 	}
 	env.BannerSlot(c.Key("find-process"), !st.FindProcess, place, "info", findMsg, nil)
 	env.BannerSlot(c.Key("error"), st.Error != "" && st.Error != p.turn.err, place, "error", st.Error, nil)
-	n := len(st.LeftoverRoots)
-	env.BannerSlot(c.Key("leftover"), n > 0, place, "warn", i18n.Tn(n, "系统信任库中还有 %d 个旧版 Lanflow 根证书。", n), func() {
-		env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("清理旧证书"), OnClick: func() {
-			e.Confirm(i18n.T("清理旧版根证书？"), i18n.T("会从系统信任库中移除，系统可能弹窗要求确认。"),
-				i18n.T("清理"), true, func() { e.Run(e.API.RemoveCaptureLeftoverRoots, "") })
-		}})
-	})
+	p.leftoverBanner(c, st, place)
 	if p.editing {
 		return
 	}

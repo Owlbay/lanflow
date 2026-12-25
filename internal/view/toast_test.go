@@ -689,7 +689,7 @@ func TestNoticeWithdrawn(t *testing.T) {
 // whose card is still to come.
 func TestNoticeButtons(t *testing.T) {
 	_, s, _ := newTest(t)
-	later := []app.NoticeAction{app.ActDeny, app.ActRestartServer, app.ActRemoveCert, app.ActDetails}
+	later := []app.NoticeAction{app.ActDeny, app.ActRestartServer, app.ActDetails}
 	tray := app.EvTrayFailed // comes with notifications/T07, which knows what to do again
 	seen := 0
 	table, err := os.ReadFile("../app/events.go")

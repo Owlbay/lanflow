@@ -56,6 +56,12 @@ func (f *Fake) RecheckPermissions() {}
 // asks about.
 func (f *Fake) RequestPermissions(ids []app.Permission) error {
 	f.wait()
+	root := false
+	defer func() { // it emits, for which mu has to be free
+		if root {
+			f.rootAsked("")
+		}
+	}()
 	f.mu.Lock()
 	defer f.emit(app.TopicPerms)
 	defer f.mu.Unlock()
@@ -64,6 +70,9 @@ func (f *Fake) RequestPermissions(ids []app.Permission) error {
 			return &app.AuthError{Permission: id, State: p.State}
 		}
 		f.setPermLocked(app.PermissionStatus{ID: id, State: perm.Allowed, Ops: f.perms[id].Ops})
+		if id == perm.Certificate {
+			root = true
+		}
 	}
 	return nil
 }
@@ -71,10 +80,13 @@ func (f *Fake) RequestPermissions(ids []app.Permission) error {
 // RunPermissionOp implements app.API: the user agrees.
 func (f *Fake) RunPermissionOp(op app.PermissionOp) error {
 	f.wait()
+	id := op.Permission()
+	if id == perm.Certificate {
+		f.rootAsked(op)
+	}
 	f.mu.Lock()
 	defer f.emit(app.TopicPerms)
 	defer f.mu.Unlock()
-	id := op.Permission()
 	p, ok := f.perms[id]
 	switch {
 	case id == "":
@@ -84,6 +96,9 @@ func (f *Fake) RunPermissionOp(op app.PermissionOp) error {
 		delete(f.perms, id)
 	default:
 		p.Ops = slices.DeleteFunc(slices.Clone(p.Ops), func(o app.PermissionOp) bool { return o == op })
+		if op == perm.CleanCertificates {
+			p.Problem = "" // of a removal that left the certificate
+		}
 		f.perms[id] = p
 	}
 	return nil

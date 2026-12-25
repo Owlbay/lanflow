@@ -3,6 +3,7 @@ package view
 import (
 	"lanflow/internal/app"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 )
 
@@ -86,6 +87,11 @@ func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
 		}
 	case app.ActDecryptOn:
 		return run(func() error { return api.SetCapture(true) })
+	case app.ActRemoveCert:
+		if !s.env.Mac && !s.env.Windows {
+			return func() { s.openPlace(app.PlaceCapture) } // which says how the user does it
+		}
+		return func() { s.env.RunPermissionOp(perm.RemoveCertificate) }
 	case app.ActReveal:
 		return func() { env.RevealInFolder(n.Subject) }
 	}

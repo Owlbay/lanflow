@@ -1,12 +1,14 @@
 package capture
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
@@ -22,6 +24,7 @@ type turning struct {
 	state env.SwitchState // SwitchTurningOn or SwitchTurningOff, 0 when settled
 	from  int64           // the row whose detail was open as it began, 0 for none
 	err   string
+	again bool                // trying again may do, with nothing else changed
 	at    model.CaptureStatus // as err left it
 }
 
@@ -61,6 +64,7 @@ func (p *Page) switchDecryption(on bool, job func() error) {
 		p.turn.state = env.SwitchOff
 		if err != nil {
 			p.turn.err, p.turn.at = err.Error(), p.e.API.CaptureStatus()
+			p.turn.again = on && errors.Is(err, app.ErrCaptureKeyLocked) // the keychain asks again
 		}
 	})
 }
@@ -89,6 +93,9 @@ func (p *Page) decryptSwitch(c *ui.Context, st model.CaptureStatus) {
 					}
 				}
 			})
+			if p.turn.err != "" && p.turn.again {
+				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("重试"), OnClick: func() { p.tapSwitch(st) }}).Shrink(0)
+			}
 			state := p.turn.state
 			if !p.turn.busy() {
 				state = env.SwitchOf(st.Enabled)

@@ -244,6 +244,7 @@ func TestOpDone(t *testing.T) {
 // Only the kinds there are, and those this service does.
 func TestOpUnknown(t *testing.T) {
 	h, f := permHarness(t, perm.Allowed)
+	h.s.d.permOps = map[PermissionOp]permOp{}
 	for _, op := range append(slices.Clone(perm.Ops), "", "x", "remove-helper; reboot") {
 		if e, ok := AuthNeeded(h.s.RunPermissionOp(op)); !ok || e.State != perm.Unsupported || e.CanAsk() {
 			t.Fatalf("%s: %+v", op, e)

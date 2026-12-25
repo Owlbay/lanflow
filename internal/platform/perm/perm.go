@@ -49,15 +49,23 @@ const (
 	MergeKeychain     Op = "merge-keychain"     // reading the old entries of the keychain to put them into one
 )
 
-// Ops lists the operations.
+// These are clicked for on the page of their feature alone. When something in
+// the background or an agent wants one nothing is left out that the user
+// would have to make up for, so they are not in Ops.
+const (
+	RegenerateCertificate Op = "regenerate-certificate" // trusting a new root certificate in place of the one there is
+	CleanCertificates     Op = "clean-certificates"     // removing root certificates of before
+)
+
+// Ops lists the operations that may be left for the user to do.
 var Ops = []Op{RemoveHelper, RegisterCore, RemoveCertificate, MergeKeychain}
 
-// Permission is the permission o belongs to, "" when o is none of Ops.
+// Permission is the permission o belongs to, "" when o is not one.
 func (o Op) Permission() ID {
 	switch o {
 	case RemoveHelper, RegisterCore:
 		return Helper
-	case RemoveCertificate:
+	case RemoveCertificate, RegenerateCertificate, CleanCertificates:
 		return Certificate
 	case MergeKeychain:
 		return Keychain

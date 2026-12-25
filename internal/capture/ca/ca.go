@@ -316,7 +316,12 @@ func (r *Root) Flush() {
 // (docs/capture.md §6). The certificate alone is enough: the caller (the
 // window) never loads the key, so this takes a pre-signed leaf.
 func TrustCheck(leaf *x509.Certificate, roots *x509.CertPool) error {
-	_, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: TrustCheckHost,
+	return TrustCheckAt(leaf, roots, time.Now())
+}
+
+// TrustCheckAt is TrustCheck as of at.
+func TrustCheckAt(leaf *x509.Certificate, roots *x509.CertPool, at time.Time) error {
+	_, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: TrustCheckHost, CurrentTime: at,
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
 	return err
 }

@@ -769,8 +769,7 @@ func TestMessageSays(t *testing.T) {
 func TestMessageButtons(t *testing.T) {
 	_, s, _ := newTest(t)
 	later := map[app.NoticeAction]string{
-		app.ActDeny:       "notifications/T07",     // agent.asks
-		app.ActRemoveCert: "permission-on-use/T10", // cert.expired
+		app.ActDeny: "notifications/T07", // agent.asks
 	}
 	nowhere := map[app.NoticePlace]string{
 		app.PlaceAgentAsks: "notifications/T07",

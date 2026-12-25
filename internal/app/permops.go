@@ -13,7 +13,7 @@ import (
 // stands says nothing about them, so they do not go through Authorize; the
 // prompts are the same ones, one at a time (permask.go).
 
-// PermissionOp names such an operation (perm.Ops).
+// PermissionOp names such an operation.
 type PermissionOp = perm.Op
 
 // permOp is an operation as the service does it (deps.permOps). What it is
@@ -112,6 +112,10 @@ func PermissionOpText(op PermissionOp) (title, detail string) {
 		return i18n.T("新内核还没有启用"), i18n.T("TUN 正在运行，切换需要管理员密码。")
 	case perm.RemoveCertificate:
 		return i18n.T("系统里还留着对抓包根证书的信任"), i18n.T("移除时系统会要求确认。")
+	case perm.RegenerateCertificate:
+		return i18n.T("重新生成抓包根证书"), i18n.T("系统会要求确认。")
+	case perm.CleanCertificates:
+		return i18n.T("移除旧的抓包根证书"), i18n.T("系统会要求确认。")
 	case perm.MergeKeychain:
 		return i18n.T("已保存的密码还没有合并到一处"), i18n.T("合并时，macOS 可能连续询问几次。")
 	}

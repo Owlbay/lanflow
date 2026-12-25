@@ -351,11 +351,14 @@ func (p *Page) exportHAR(bodies bool) {
 }
 
 func (p *Page) exportCA() {
-	e, title := p.e, i18n.T("导出根证书")
+	e, title, name := p.e, i18n.T("导出根证书"), "lanflow-ca.pem"
+	if e.Linux {
+		name = "lanflow-ca.crt" // update-ca-certificates takes no other
+	}
 	p.spawn(func() {
 		e.Export(env.Export{
 			Title:   title,
-			Name:    "lanflow-ca.pem",
+			Name:    name,
 			Filters: []mygo.FileFilter{{Name: "PEM / CRT", Extensions: []string{"pem", "crt"}}},
 			Write:   e.API.ExportCACert,
 		})

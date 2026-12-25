@@ -401,6 +401,9 @@ func (s *Service) resumeUnfinished(id Permission, f *permFollow) {
 // is the Permission or the PermissionOp. It is not a system notification.
 func (s *Service) skipped(about string) {
 	a := &s.perms
+	if op := PermissionOp(about); op.Permission() != "" && !slices.Contains(perm.Ops, op) {
+		return
+	}
 	a.mu.Lock()
 	if a.telling[about] || !a.missingLocked(about) || slices.Contains(s.skippedSubjects(), about) {
 		a.mu.Unlock()
@@ -443,18 +446,20 @@ func (s *Service) settleSkipped(about string) {
 		return
 	}
 	s.SettleAbout(UntilAuthorized, about)
+	s.SettleAbout(UntilTrustRemoved, about)
 	s.em.emit(TopicPerms)
 }
 
 // skippedSubjects are what the notices of skipped that stand are about, which
 // is all that is kept of 待授权: they outlive the run like the other notices.
+// That the trust in the root certificate was left is told with its own words.
 func (s *Service) skippedSubjects() []string {
 	st := &s.notes
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	var out []string
 	for _, n := range st.live {
-		if n.Event == EvAuthNeeded {
+		if n.Event == EvAuthNeeded || n.Event == EvCertExpired && n.Subject != "" {
 			out = append(out, n.Subject)
 		}
 	}
@@ -543,6 +548,11 @@ func (s *Service) recheckPermissions() {
 		}
 	}
 	s.recheckSkipped()
+	s.capRecheckTrust() // which the user may give and take in the system
+	s.goBackground(func() {
+		s.recheckRetired() // it may have to wait
+		s.recheckLeftovers()
+	})
 }
 
 // RequestPermissions implements API.RequestPermissions.

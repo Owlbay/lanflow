@@ -412,7 +412,11 @@ func (e *Env) permissionQuestion(key permissionKey) permissionQuestion {
 		if e.Mobile {
 			return permissionQuestion{title: i18n.T("信任抓包根证书"), body: i18n.T("安装描述文件后，还要在「证书信任设置」里打开。"), ok: e.OpenSettingsLabel(), leaves: true}
 		}
-		return permissionQuestion{title: i18n.T("安装抓包根证书"), body: i18n.T("系统会要求登录密码。"), ok: i18n.T("安装")}
+		body := i18n.T("系统会要求登录密码。")
+		if e.Windows {
+			body = i18n.T("系统会要求确认。")
+		}
+		return permissionQuestion{title: i18n.T("安装抓包根证书"), body: body, ok: i18n.T("安装")}
 	case perm.InstallApps:
 		return permissionQuestion{title: i18n.T("允许安装应用"), body: i18n.T("Android 要你先允许 Lanflow 安装应用。打开后返回这里，会继续安装。"), ok: e.OpenSettingsLabel(), leaves: true}
 	}

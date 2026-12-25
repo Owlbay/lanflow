@@ -72,7 +72,6 @@ const (
 	EvDecryptCrashed EventID = "decrypt.crashed"
 	EvDecryptTimeUp  EventID = "decrypt.time-up"
 	EvCertExpired    EventID = "cert.expired"
-	EvCertRemoved    EventID = "cert.removed"
 	EvAuthNeeded     EventID = "auth.needed"
 	EvHARPartial     EventID = "har.partial"
 	EvAppUpdate      EventID = "app-update.available"
@@ -360,12 +359,7 @@ var eventRows = []eventRow{
 	{id: EvDecryptTimeUp, key: "decrypt", category: NoCategory, level: NoticeRecord, form: FormNone,
 		record: RecordRecent, place: PlaceCapture, until: UntilNever},
 	{id: EvCertExpired, key: "cert", on: onlyDesktop, category: NoCategory, level: NoticeAttention, form: FormBadge, saidOn: []NoticePlace{PlaceCapture},
-		record: RecordPending, place: PlaceCapture, actions: [2]NoticeAction{ActRemoveCert}, until: UntilTrustRemoved,
-		waits: "permission-on-use/T10"},
-	// What happens until permission-on-use/T10: the trust goes with the key,
-	// and nothing is left for the user to do. That card removes this row.
-	{id: EvCertRemoved, key: "cert", on: onlyDesktop, category: NoCategory, level: NoticeRecord, form: FormNone,
-		record: RecordRecent, place: PlaceCapture, until: UntilNever},
+		record: RecordPending, place: PlaceCapture, actions: [2]NoticeAction{ActRemoveCert}, until: UntilTrustRemoved},
 	{id: EvAuthNeeded, key: "auth", category: NoCategory, level: NoticeAttention, form: FormBadge,
 		record: RecordPending, place: PlaceAuth, actions: [2]NoticeAction{ActOpen}, until: UntilAuthorized},
 	{id: EvHARPartial, key: "har", category: NoCategory, level: NoticeNews, form: FormCard,
