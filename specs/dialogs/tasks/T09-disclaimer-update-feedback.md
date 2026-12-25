@@ -5,6 +5,7 @@
 - 要改：`internal/view/shell_disclaimer.go`、`internal/view/disclaimer/`（只动排版）
 - 要改：`internal/view/shell_update_dialog.go`、`internal/view/feedback.go`
 - 要改：spec §7、§9 末两行；`specs/update-notes-dialog/spec.md` 注明被取代的一句
+- 要改：直接写 `Background(k.Track)` 的底色换成浮层令牌（深色弹窗里与底同色）：`feedback.go`
 - 不许碰：免责声明的文字；`model.DisclaimerVersion`
 - 参照：`internal/view/shell_disclaimer_test.go`
 完成标准：

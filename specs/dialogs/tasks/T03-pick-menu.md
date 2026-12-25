@@ -4,6 +4,7 @@
 范围：
 - 要改：新建 `env.Pick`（桌面从那一行展开，手机推进下一层，单选和多选）
 - 要改：`internal/view/env/menu.go`：分组、灰字段、尺寸；超过 8 项自动改用 `env.Pick`
+- 要改：直接写 `Background(k.Track)` 的底色换成浮层令牌（深色弹窗里与底同色）：`internal/view/palette.go`
 - 不许碰：各调用处
 - 参照：MyGo 的 `ComboboxBase`、`PopoverBase`
 完成标准：

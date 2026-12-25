@@ -3,6 +3,7 @@
 背景：按清单逐项换。
 范围：
 - 要改：`internal/view/rules/`（含 `ruleform/`）、`netpage/`、`capture/replay.go`、`capture/editor.go`、`stats/`、`probe/settings.go`、`probe/page.go`、`conns/`、`logs/` 里 spec §8.2、§8.4 的各项
+- 要改：直接写 `Background(k.Track)` 的底色换成浮层令牌（深色弹窗里与底同色）：`rules/testdialog.go`
 - 参照：T05、T06 的写法
 完成标准：
 - [ ] 「走向」和应用选择能搜索，有测试
