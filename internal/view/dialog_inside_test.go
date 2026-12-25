@@ -115,10 +115,11 @@ func TestDialogsInside(t *testing.T) {
 	}
 }
 
-// TestPhoneFormOnItsSide: with the keyboard up a phone on its side has some 180
-// left for a form. Its buttons stay in the panel, and the field that is typed
-// in shows, in each language, however large the text.
-func TestPhoneFormOnItsSide(t *testing.T) {
+// TestFormAboveKeyboard: with the keyboard up a phone on its side has some 180
+// left for a form, and a small tablet and phone some 330. Its buttons stay in
+// the panel, and the field that is typed in shows, in each language, however
+// large the text.
+func TestFormAboveKeyboard(t *testing.T) {
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic); i18n.SetLang(i18n.ZH) })
 	field := func(t *testing.T, tt *ui.Tester) ui.AccessInfo {
 		t.Helper()
@@ -134,47 +135,62 @@ func TestPhoneFormOnItsSide(t *testing.T) {
 		{name: "import", page: env.Subs, arg: "import-url"},
 		{name: "chain", page: env.Proxies, prep: chainError}, // has more beside its buttons
 	}
-	for _, lang := range append([]string{i18n.ZH}, translations...) {
-		for _, scale := range []float32{1, 1.6, 2} {
-			for _, form := range forms {
-				t.Run(fmt.Sprintf("%s/%v/%s", lang, scale, form.name), func(t *testing.T) {
-					mobile.SetLook(mobile.Cupertino)
-					i18n.SetLang(lang)
-					api, s, tt := newPhoneSketch(t)
-					s.navigate(form.page, form.arg)
-					tt.Frame()
-					if form.prep != nil {
-						form.prep(t, api, s, tt)
-					}
-					tt.SetPreferences(ui.Preferences{TextScale: scale})
-					tt.SetSize(844, 390)
-					tt.SetInsets(0, 47, 21, 47)
-					tt.Frame()
-					pass(tt, time.Second)
-					tt.Frame()
-					in := field(t, tt)
-					tt.ClickAt(in.Bounds.X+20, in.Bounds.Y+in.Bounds.H/2)
-					tt.SetInsets(0, 47, 200, 47)
-					for range 4 {
-						tt.Frame()
-						pass(tt, 200*time.Millisecond)
-					}
-					tt.Frame()
-					staysInside(t, tt)
-					panel, inside := panelOf(tt)
-					for _, e := range inside {
-						if e.cut && e.text == i18n.T("取消") {
-							t.Errorf("%v is cut short", e)
-						}
-					}
-					p := panel.box
-					if p.Y < 7.9 || p.Y+p.H > 190.1 {
-						t.Errorf("the panel is at %+v", p)
-					}
-					if now := field(t, tt); now.Bounds.H < in.Bounds.H-1 || !now.Focused {
-						t.Errorf("%+v of the field shows, was %+v; focused %v", now.Bounds, in.Bounds, now.Focused)
-					}
-				})
+	type window struct {
+		name                string
+		w, h                int
+		side, top, bar, key float32 // key: how high the keyboard is
+	}
+	form := func(t *testing.T, w window, lang string, scale float32, form snapshot) {
+		mobile.SetLook(mobile.Cupertino)
+		i18n.SetLang(lang)
+		api, s, tt := newPhoneSketch(t)
+		if w.name == "tablet" {
+			api, s, tt = newTabletSketch(t, w.w, w.h)
+		}
+		s.navigate(form.page, form.arg)
+		tt.Frame()
+		if form.prep != nil {
+			form.prep(t, api, s, tt)
+		}
+		tt.SetPreferences(ui.Preferences{TextScale: scale})
+		tt.SetSize(w.w, w.h)
+		tt.SetInsets(w.top, w.side, w.bar, w.side)
+		tt.Frame()
+		pass(tt, time.Second)
+		tt.Frame()
+		in := field(t, tt)
+		tt.ClickAt(in.Bounds.X+20, in.Bounds.Y+in.Bounds.H/2)
+		tt.SetInsets(w.top, w.side, w.key, w.side)
+		for range 4 {
+			tt.Frame()
+			pass(tt, 200*time.Millisecond)
+		}
+		tt.Frame()
+		staysInside(t, tt)
+		panel, inside := panelOf(tt)
+		for _, e := range inside {
+			if e.cut && e.text == i18n.T("取消") {
+				t.Errorf("%v is cut short", e)
+			}
+		}
+		p := panel.box
+		if p.Y < w.top+7.9 || p.Y+p.H > float32(w.h)-w.key+0.1 {
+			t.Errorf("the panel is at %+v", p)
+		}
+		if now := field(t, tt); now.Bounds.H < in.Bounds.H-1 || !now.Focused {
+			t.Errorf("%+v of the field shows, was %+v; focused %v", now.Bounds, in.Bounds, now.Focused)
+		}
+	}
+	for _, w := range []window{
+		{name: "phone on its side", w: 844, h: 390, side: 47, bar: 21, key: 200},
+		{name: "phone", w: 360, h: 640, top: 24, key: 270},
+		{name: "tablet", w: 1133, h: 744, top: 24, bar: 20, key: 386},
+	} {
+		for _, lang := range append([]string{i18n.ZH}, translations...) {
+			for _, scale := range []float32{1, 1.6, 2} {
+				for _, sh := range forms {
+					t.Run(fmt.Sprintf("%s/%s/%v/%s", w.name, lang, scale, sh.name), func(t *testing.T) { form(t, w, lang, scale, sh) })
+				}
 			}
 		}
 	}

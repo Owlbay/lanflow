@@ -83,6 +83,9 @@ func (s *Shell) confirmDialog(c *ui.Context) {
 	if s.confirm != cf {
 		s.confirm, s.confirmOpen = cf, true // the next of the queue comes up
 	}
+	// The focus goes back to what had it as an overlay came. One question may
+	// follow another, whose buttons are gone by then: this one stays for all.
+	ui.Overlay(c, func() { ui.Box(c.Key("asked")).Absolute().IgnoreInput(true).AccessHidden(true) })
 	// A dangerous action is red, and Enter is 取消 (docs/design.md §6.4).
 	// A key of its own has each start anew, with the focus on 取消.
 	ok := env.Alert(c.Key(cf), &s.confirmOpen, env.AlertOptions{Title: cf.title, Body: cf.body, OK: cf.ok, Danger: cf.danger})

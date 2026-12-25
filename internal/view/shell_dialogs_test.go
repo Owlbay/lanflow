@@ -240,6 +240,31 @@ func TestConfirmationAfterAnother(t *testing.T) {
 				for _, how := range []string{"click", "keys", "double click"} {
 					t.Run(fmt.Sprintf("queued %v/danger %v, %v/%s", queued, first, second, how), func(t *testing.T) {
 						_, s, tt := newSketch(t)
+						page := ""
+						for _, a := range tt.AccessAll() {
+							if a.Role == ui.RoleMenuButton {
+								page = a.Name
+								break
+							}
+						}
+						has := func(name string) bool {
+							for _, a := range tt.AccessAll() {
+								if a.Focused {
+									return a.Name == name
+								}
+							}
+							return false
+						}
+						for range 30 {
+							if has(page) {
+								break
+							}
+							tt.Key(0, ui.KeyTab)
+							tt.Frame()
+						}
+						if page == "" || !has(page) {
+							t.Fatalf("nothing of the page has the focus, not %q", page)
+						}
 						var got []string
 						two := func() { s.ask("二？", "第二个", "移除", second, func() { got = append(got, "two") }) }
 						s.ask("一？", "第一个", "继续", first, func() {
@@ -287,6 +312,9 @@ func TestConfirmationAfterAnother(t *testing.T) {
 						if len(got) != 1 || tt.HasText("第二个") {
 							t.Errorf("Enter answered %q: %q", got, tt.Texts())
 						}
+						if !has(page) {
+							t.Errorf("the focus is not back at %q", page)
+						}
 						// And 移除 does what it says once it was there to be read.
 						two()
 						tt.Frame()
@@ -295,6 +323,10 @@ func TestConfirmationAfterAnother(t *testing.T) {
 						tt.Frame()
 						if len(got) != 2 {
 							t.Errorf("移除 answered %q", got)
+						}
+						settle()
+						if !has(page) {
+							t.Errorf("after 移除 the focus is not back at %q", page)
 						}
 					})
 				}

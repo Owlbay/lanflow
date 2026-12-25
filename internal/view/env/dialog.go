@@ -192,8 +192,9 @@ type DialogOptions struct {
 	// and Android's back do; a press outside and pulling the sheet down close
 	// all of it. Such a layer has no ×, and one to look at has the focus on the
 	// arrow. With BackLoses, for what Unsaved tells of is this layer's own, Back
-	// asks too, but for 取消. While a layer comes in its buttons take nothing: a
-	// second click was meant for those before.
+	// asks too, but for 取消. For settleTime a layer takes no click, nor does one
+	// outside close the dialog: the second of two was meant for what was there
+	// before. Escape and Android's back work at once.
 	Layer     int
 	Back      func()
 	BackLoses bool
@@ -211,8 +212,12 @@ type dialogShown struct {
 	entered time.Time // when layer came
 	step    float32   // from where: 1 the right, -1 the left
 	outside bool      // it was dismissed by a press outside
+	soon    bool      // after layer came: it takes no click yet
+	low     bool      // what goes with the buttons scrolls with the content
 	submit  bool      // the keyboard chose OK, which its button is to take note of
 	err     string    // the reason shown last
+
+	head, extra float32 // how high the title is, and what the page adds beside the buttons
 }
 
 // Dialog shows a modal dialog: a title at the top left, a body, and buttons at
@@ -278,14 +283,21 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 		// Its height goes along with a layer, and at any other time is its
 		// content's at once.
 		grow := ui.ElementTransition{Duration: -1, Height: true}
-		left := motionLayer.Duration - c.Now().Sub(shown.entered)
-		moving := shown.step != 0 && left > 0
-		if moving {
+		since := c.Now().Sub(shown.entered)
+		if left := motionLayer.Duration - since; shown.step != 0 && left > 0 {
 			grow.Duration, grow.Ease = motionLayer.Duration, ui.EaseOut
 			p.Clip()
 			c.After(left)
 		}
 		p.Transition(grow)
+		soon := shown.step != 0 && since < settleTime
+		if soon {
+			// The backdrop takes the press in place of what is in it, and the
+			// focus stays where it is. The content scrolls all the same.
+			back.KeepFocus().HandleInput(func(ev ui.InputEvent) bool { return ev.Kind == ui.InputPointerDown })
+			c.After(settleTime - since)
+		}
+		shown.soon = soon
 		f := &dialogFrame{fresh: fresh, enter: o.Enter && o.OK != nil}
 
 		w, h := DialogArea(c)
@@ -311,10 +323,14 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 		// Too low for a row of buttons and a field, it has the buttons beside the
 		// title, or in its place, and all else in what scrolls.
 		compact := in.keyboard && lowOnSide(c) && o.OK != nil
-		no, yes := o.buttons(c, open, shown, busy, moving, compact)
+		no, yes := o.buttons(c, open, shown, busy, soon, compact)
 		head := headOptions{title: o.Title, sub: o.Sub, icon: o.Icon, pull: sheet, copy: o.Copy, menu: o.Menu, left: in.left, right: in.right}
 		if o.Back != nil {
-			head.back = goBack
+			head.back = func() {
+				if !soon {
+					goBack()
+				}
+			}
 		}
 		if !sheet {
 			head.expanded = o.Expanded
@@ -357,14 +373,35 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 		}
 		f.within(c, func() {
 			top := dialogHead(c, f, head)
+			shown.head = top.LayoutBounds().H
 			if sheet && !busy {
 				pulled = pullSheet(c, p, top)
 			}
-			var rest func()
-			if compact {
-				rest = func() { o.rest(c, shown, busy, footer) }
+			foot := footOptions{no: no, yes: yes, err: o.Err, extra: footer, high: &shown.extra, busy: busy, room: room, bottom: s.DialogPad, left: in.left, right: in.right}
+			if sheet {
+				foot.bottom = max(sheetFoot, in.bottom)
 			}
-			o.content(c, f, shown, big, busy, in, body, rest)
+			low := compact
+			if o.OK != nil && !compact {
+				high := h - 2*dialogMargin
+				if sheet {
+					high = h + in.bottom - sheetPeek
+				}
+				low = foot.crowds(c, high-shown.head)
+			}
+			// The keyboard may go as a tap ends on what the page adds, which moves
+			// down under the content once that tap has been seen to.
+			was := shown.low
+			if shown.low = low; was && !low {
+				low = true
+				c.Invalidate()
+			}
+			var rest func()
+			if low {
+				rest = func() { o.rest(c, shown, busy, footer) }
+				foot.err, foot.extra = "", nil
+			}
+			o.content(c, f, shown, big, busy, soon, in, body, rest)
 			shown.err = o.Err
 			if phone && fresh && !looks && f.fields > 0 {
 				if f.fields == 1 && o.OK != nil {
@@ -372,10 +409,6 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 				} else if f.fields > 1 {
 					toPanel() // also from what the page has the focus
 				}
-			}
-			foot := footOptions{no: no, yes: yes, err: o.Err, extra: footer, busy: busy, room: room, bottom: s.DialogPad, left: in.left, right: in.right}
-			if sheet {
-				foot.bottom = max(sheetFoot, in.bottom)
 			}
 			switch {
 			case looks, compact:
@@ -391,7 +424,11 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 			}
 			dialogBottom(c, f, foot)
 		})
-		if f.submit && !moving {
+		if grab := typingOf(c).grab; grab != nil {
+			typingOf(c).grab = nil
+			grab()
+		}
+		if f.submit {
 			shown.submit = true
 			c.Invalidate()
 		}
@@ -399,7 +436,7 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 	if gone := p.Dismissed() || pulled; gone {
 		*open = true
 		switch {
-		case busy:
+		case busy, shown.outside && shown.soon:
 		case o.Back != nil && !pulled && !shown.outside:
 			goBack()
 		default:
@@ -417,9 +454,9 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 	return p
 }
 
-// buttons are o's two, none without o.OK. While another layer comes in, moving,
+// buttons are o's two, none without o.OK. So soon after another layer came in
 // they take nothing. tight has their labels on one line.
-func (o *DialogOptions) buttons(c *ui.Context, open *bool, shown *dialogShown, busy, moving, tight bool) (no, yes footButton) {
+func (o *DialogOptions) buttons(c *ui.Context, open *bool, shown *dialogShown, busy, soon, tight bool) (no, yes footButton) {
 	if o.OK == nil {
 		return no, yes
 	}
@@ -445,14 +482,14 @@ func (o *DialogOptions) buttons(c *ui.Context, open *bool, shown *dialogShown, b
 	}
 	no = footButton{buttonWidth(c, cancel), func() ui.Element {
 		el := Button(c.Key("cancel"), cancel).KeepFocus()
-		if !early(el, moving) && el.Clicked() {
+		if !early(el, soon) && el.Clicked() {
 			leave()
 			c.Invalidate()
 		}
 		return el
 	}}
 	yes = footButton{buttonWidth(c, ok), func() ui.Element {
-		el := submitButton(c.Key("ok"), ok, &shown.submit, moving)
+		el := submitButton(c.Key("ok"), ok, &shown.submit, soon)
 		if busy { // its spinner says more than a faint button
 			el.Disabled(true).DimDisabled(false)
 		}
@@ -463,7 +500,7 @@ func (o *DialogOptions) buttons(c *ui.Context, open *bool, shown *dialogShown, b
 
 // content draws the dialog's body, which comes in from the side as another
 // layer takes its place. rest, if not nil, scrolls with it, after it.
-func (o *DialogOptions) content(c *ui.Context, f *dialogFrame, shown *dialogShown, big, busy bool, in panelInset, body, rest func()) {
+func (o *DialogOptions) content(c *ui.Context, f *dialogFrame, shown *dialogShown, big, busy, soon bool, in panelInset, body, rest func()) {
 	s := Sizes(c)
 	slot := ui.Column(c.Key(o.Layer)).MinHeight(0).Shrink(1)
 	if shown.step != 0 {
@@ -486,11 +523,14 @@ func (o *DialogOptions) content(c *ui.Context, f *dialogFrame, shown *dialogShow
 			if rest != nil {
 				rest()
 			}
+			if soon { // what has a handler of its own, as a strip, lies under it
+				ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+			}
 		})
 	})
 }
 
-// rest is what a dialog has with its buttons where it has no height for a
+// rest is what a dialog has with its buttons where there is little height for a
 // bottom: why OK failed, which comes into view, and what the page adds.
 func (o *DialogOptions) rest(c *ui.Context, shown *dialogShown, busy bool, extra func()) {
 	if o.Err != "" {
@@ -500,7 +540,8 @@ func (o *DialogOptions) rest(c *ui.Context, shown *dialogShown, busy bool, extra
 		}
 	}
 	if extra != nil {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Wrap().Margin(dialogGap, 0, 0, 0).Disabled(busy).Children(extra)
+		row := ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Wrap().Margin(dialogGap, 0, 0, 0).Disabled(busy).Children(extra)
+		shown.extra = row.LayoutBounds().H
 	}
 }
 

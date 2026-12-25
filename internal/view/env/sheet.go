@@ -378,9 +378,10 @@ type AlertOptions struct {
 	OnCancel func()
 }
 
-// alertSettle is how long a confirmation shows before it takes an answer but
-// 取消: the second of two quick clicks was not meant for it.
-const alertSettle = 400 * time.Millisecond
+// settleTime is how long a confirmation shows before it takes an answer but
+// 取消, and another layer of a dialog before it takes a click: the second of two
+// quick clicks was not meant for it.
+const settleTime = 400 * time.Millisecond
 
 // Alert asks for a confirmation in the middle of the window while *open, with
 // the focus on 取消, and reports OK chosen. One that follows another at the same
@@ -391,7 +392,7 @@ func Alert(c *ui.Context, open *bool, o AlertOptions) (ok bool) {
 		s := Sizes(c)
 		p.Role(ui.RoleAlertDialog).Label(o.Title)
 		since := ui.Local(p, "since", func() time.Time { return c.Now() })
-		soon := c.Now().Sub(*since) < alertSettle
+		soon := c.Now().Sub(*since) < settleTime
 		w, _ := DialogArea(c)
 		width := float32(DialogConfirmWidth)
 		switch {

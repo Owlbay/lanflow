@@ -142,10 +142,20 @@ func TestDialogCancelGoesBack(t *testing.T) {
 // the rest, once, as the button does, also where the button waits for that very
 // text; the field has the focus after it.
 func TestDialogKeysCommit(t *testing.T) {
+	type window struct {
+		form env.Form
+		w, h int
+		key  float32 // how high the keyboard is
+	}
+	windows := []window{{form: env.FormPhone, w: 844, h: 390, key: 200}} // the buttons come before the field
 	for _, form := range dialogForms {
+		w, h := windowOf(form)
+		windows = append(windows, window{form: form, w: w, h: h})
+	}
+	for _, win := range windows {
 		for _, had := range []string{"", "旧名"} {
-			t.Run(fmt.Sprintf("%v/%q", form, had), func(t *testing.T) {
-				w, h := windowOf(form)
+			t.Run(fmt.Sprintf("%v/%v/%q", win.form, win.w, had), func(t *testing.T) {
+				form, w, h := win.form, win.w, win.h
 				name, got := had, []string(nil)
 				d := newDialogTest(form, w, h, ui.TesterOptions{}, func(c *ui.Context, open *bool) {
 					now := name // as a page does, it submits what it knew as it was built
@@ -156,6 +166,8 @@ func TestDialogKeysCommit(t *testing.T) {
 				})
 				in := d.at(t, ui.RoleTextField, "名称")
 				d.ClickAt(in.X+in.W-20, in.Y+in.H/2)
+				d.SetInsets(0, 0, win.key, 0)
+				d.settle()
 				d.Key(0, ui.KeyEnd)
 				d.Compose("香港", 2)
 				d.Frame()
@@ -236,6 +248,209 @@ func TestDialogLayerTakesNoSecondClick(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// TestDialogLayerSettles: the second of two quick clicks, or a press that begins
+// so soon, does nothing to the layer the first one brought, whatever lies there
+// then: the layers are of different heights, so that it may be outside, on a row
+// or on another arrow. After that all of it works, as Escape does at once.
+func TestDialogLayerSettles(t *testing.T) {
+	type second struct {
+		after time.Duration
+		held  time.Duration // how long until it is let go
+	}
+	for _, form := range dialogForms {
+		for _, rows := range []int{1, 8} { // of the list, layer 0
+			for _, name := range []string{"取消", "保存", "返回", "行"} { // the last goes on to the form
+				clicks := []second{{300, 0}, {200, 400}}
+				if rows == 1 { // most of the form is outside the list
+					clicks = append(clicks, second{60, 0}, second{120, 0}, second{200, 0})
+				}
+				for _, two := range clicks {
+					t.Run(fmt.Sprintf("%v/%d rows/%s/%d+%d", form, rows, name, two.after, two.held), func(t *testing.T) {
+						w, h := windowOf(form)
+						start, want := 1, 0
+						if name == "行" {
+							start, want = 0, 1
+						}
+						layer, moves, picked, part, value := start, 0, 0, 0, ""
+						d := newDialogTest(form, w, h, ui.TesterOptions{}, func(c *ui.Context, open *bool) {
+							to := func(l int) func() { return func() { layer = l; moves++; c.Invalidate() } }
+							o := env.DialogOptions{Title: "链式代理", Layer: layer}
+							if layer == 1 {
+								o.OK, o.Back = &env.Btn{Label: "保存", OnClick: to(0)}, to(0)
+							}
+							env.Dialog(c, open, o, func() {
+								if layer == 0 {
+									for i := range rows {
+										if ui.ButtonBase(c.Key(i)).Height(48).Shrink(0).Label("行").Clicked() {
+											to(1)()
+										}
+									}
+									return
+								}
+								env.Input(c, &value, "").Label("名称")
+								for i := range 5 {
+									if ui.ButtonBase(c.Key(i)).Height(48).Shrink(0).Label("选项").Clicked() {
+										picked++
+									}
+								}
+								env.SegmentStrip(c, "part", &part, new(ui.ScrollState), "一", "二", "三")
+							}, nil)
+						})
+						var b ui.Rect // the last of them: with one row, or the lowest
+						for _, a := range d.AccessAll() {
+							if a.Role == ui.RoleButton && a.Name == name {
+								b = a.Bounds
+							}
+						}
+						if b.H == 0 {
+							t.Fatalf("no %q: %q", name, d.Texts())
+						}
+						x, y := b.X+b.W/2, b.Y+b.H/2
+						tap := func(held time.Duration) {
+							if form == env.FormPhone {
+								d.FingerDown(x, y)
+								d.Advance(held)
+								d.FingerUp(x, y)
+							} else {
+								d.Press(x, y)
+								d.Advance(held)
+								d.Release(x, y)
+							}
+							d.Frame()
+						}
+						tap(0)
+						d.Advance(two.after * time.Millisecond)
+						if layer != want {
+							t.Fatalf("one click: layer %d, want %d", layer, want)
+						}
+						had := focusOf(d)
+						tap(two.held * time.Millisecond)
+						d.settle()
+						if !d.open || layer != want || moves != 1 || picked != 0 || part != 0 {
+							t.Fatalf("two: open %v, layer %d, went %d times, picked %d, part %d", d.open, layer, moves, picked, part)
+						}
+						if now := focusOf(d); now != had {
+							t.Errorf("the focus went from %q to %q", had, now)
+						}
+						if layer == 1 { // all of it works from then on
+							d.click(t, "选项")
+							d.click(t, "返回")
+							if picked != 1 || layer != 0 {
+								t.Errorf("then: picked %d, layer %d", picked, layer)
+							}
+						}
+						d.ClickAt(5, 5)
+						d.settle()
+						if d.open {
+							t.Error("then a click outside does not close it")
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// focusOf is what has the focus.
+func focusOf(d *dialogTest) string {
+	for _, a := range d.AccessAll() {
+		if a.Focused {
+			return fmt.Sprint(a.Role, " ", a.Name)
+		}
+	}
+	return ""
+}
+
+// TestDialogLayerSettlesStrip: nor does a strip of segments, which has a handler
+// of its own, take the second click.
+func TestDialogLayerSettlesStrip(t *testing.T) {
+	for _, form := range dialogForms {
+		w, h := windowOf(form)
+		layer, part, strip := 1, 0, ui.ScrollState{}
+		d := newDialogTest(form, w, h, ui.TesterOptions{}, func(c *ui.Context, open *bool) {
+			env.Dialog(c, open, env.DialogOptions{Title: "规则", Layer: layer, OK: &env.Btn{Label: "保存"}}, func() {
+				env.SegmentStrip(c, "part", &part, &strip, "一", "二", "三")
+			}, nil)
+		})
+		at, ok := d.Find("三")
+		if !ok {
+			t.Fatalf("form %v: no strip: %q", form, d.Texts())
+		}
+		layer = 2
+		d.Frame()
+		d.Advance(300 * time.Millisecond) // it has come in
+		d.ClickAt(at.X+at.W/2, at.Y+at.H/2)
+		d.Advance(time.Second) // in which nothing but the time has it take clicks
+		if part != 0 {
+			t.Errorf("form %v: too soon a click chooses segment %d", form, part)
+		}
+		d.ClickAt(at.X+at.W/2, at.Y+at.H/2)
+		d.settle()
+		if part != 2 {
+			t.Errorf("form %v: then a click chooses segment %d", form, part)
+		}
+	}
+}
+
+// TestDialogLayerSettlesKeys: Enter twice on a button or the arrow counts once;
+// Escape goes back at once, and what is scrolled at once scrolls.
+func TestDialogLayerSettlesKeys(t *testing.T) {
+	for _, form := range dialogForms {
+		for _, name := range []string{"取消", "保存", "返回", "Escape", "wheel"} {
+			t.Run(fmt.Sprintf("%v/%s", form, name), func(t *testing.T) {
+				w, h := windowOf(form)
+				layer := 3
+				d := newDialogTest(form, w, h, ui.TesterOptions{}, func(c *ui.Context, open *bool) {
+					o := env.DialogOptions{Title: "链路", Layer: layer, Back: func() { layer-- }}
+					if name != "返回" {
+						o.OK = &env.Btn{Label: "保存", OnClick: func() { layer-- }}
+					}
+					env.Dialog(c, open, o, func() {
+						for i := range 40 {
+							env.Text(c, env.TextBody, fmt.Sprint("第", i))
+						}
+					}, nil)
+				})
+				if name == "wheel" {
+					layer = 2
+					d.Frame()
+					d.Advance(100 * time.Millisecond)
+					before, _ := d.Find("第3")
+					d.Scroll(float32(w)/2, float32(h)/2, 0, 60)
+					d.Frame()
+					if now, _ := d.Find("第3"); now.Y > before.Y-50 {
+						t.Errorf("it went from %+v to %+v", before, now)
+					}
+					return
+				}
+				key := ui.KeyEnter
+				if name == "Escape" {
+					key = ui.KeyEscape
+				}
+				for range 12 {
+					if key == ui.KeyEscape || d.focused(ui.RoleButton, name) {
+						break
+					}
+					d.Key(0, ui.KeyTab)
+					d.Frame()
+				}
+				want := 2
+				for range 2 {
+					d.Key(0, key)
+					d.Advance(100 * time.Millisecond)
+				}
+				if key == ui.KeyEscape {
+					want = 1
+				}
+				d.settle()
+				if layer != want || !d.open {
+					t.Errorf("layer %d, want %d, open %v", layer, want, d.open)
+				}
+			})
 		}
 	}
 }
@@ -441,6 +656,162 @@ func TestDialogOnItsSide(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestDialogAboveKeyboard: in large text a small tablet on its side and a small
+// phone have little height left above the keyboard, and a phone on its side has
+// little without one. The field that is typed in shows whole, also once OK
+// failed, and the buttons stay one above the other under it; why it failed and
+// what the page adds beside the buttons scroll with the fields.
+func TestDialogAboveKeyboard(t *testing.T) {
+	const why = "连不上 sub.example.com，检查链接或网络后重试"
+	for _, win := range []struct {
+		form          env.Form
+		w, h          int
+		top, bar, key float32
+	}{
+		{env.FormTablet, 1133, 744, 24, 20, 386},
+		{env.FormTablet, 1180, 820, 24, 20, 408},
+		{env.FormPhone, 360, 640, 24, 0, 270},
+		{env.FormPhone, 390, 844, 47, 34, 336},
+		{env.FormPhone, 780, 360, 24, 0, 0},
+	} {
+		for _, scale := range []float32{1, 1.6, 2} {
+			for _, extra := range []bool{false, true} {
+				for _, fails := range []bool{false, true} {
+					for _, field := range []string{"one", "two"} {
+						t.Run(fmt.Sprintf("%dx%d/%v/extra %v/fails %v/%s", win.w, win.h, scale, extra, fails, field), func(t *testing.T) {
+							text, err := map[string]string{}, ""
+							d := newDialogTest(win.form, win.w, win.h, ui.TesterOptions{Preferences: ui.Preferences{TextScale: scale}}, func(c *ui.Context, open *bool) {
+								var foot func()
+								if extra {
+									foot = func() { env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: "测试延迟"}) }
+								}
+								env.Dialog(c, open, env.DialogOptions{Title: "从链接导入", Err: err, OK: &env.Btn{Label: "导入"}}, func() {
+									for _, name := range []string{"one", "two"} {
+										env.Text(c, env.TextBodyStrong, "订阅链接")
+										v := text[name]
+										env.Input(c.Key(name), &v, "").Label(name)
+										text[name] = v
+									}
+								}, foot)
+							})
+							d.SetInsets(win.top, 0, win.bar, 0)
+							d.settle()
+							d.focus(t, field)
+							whole := d.at(t, ui.RoleTextField, "one").H
+							d.SetInsets(win.top, 0, win.key, 0)
+							d.settle()
+							check := func(when string) {
+								t.Helper()
+								p := d.at(t, ui.RoleDialog, "从链接导入")
+								if p.Y < win.top || p.Y+p.H > float32(win.h)-win.key+0.1 {
+									t.Errorf("%s: the panel is at %+v", when, p)
+								}
+								if in := d.at(t, ui.RoleTextField, field); in.H < whole-0.5 {
+									t.Errorf("%s: %v of the field shows, it is %v high", when, in.H, whole)
+								}
+								no, yes := d.at(t, ui.RoleButton, "取消"), d.at(t, ui.RoleButton, "导入")
+								if scale > 1.5 && (no.H < 55.9 || yes.H < 55.9 || yes.Y+yes.H > no.Y) || no.Y+no.H > p.Y+p.H-15 || yes.Y+yes.H > p.Y+p.H-15 {
+									t.Errorf("%s: 导入 at %+v, 取消 at %+v in %+v", when, yes, no, p)
+								}
+							}
+							check("at first")
+							if fails {
+								err = why
+								d.settle()
+								p := d.at(t, ui.RoleDialog, "从链接导入")
+								if r, ok := d.Find(why); !ok || r.Y+18 > d.at(t, ui.RoleButton, "导入").Y || r.Y < p.Y+40 {
+									t.Errorf("why it failed is at %+v in %+v", r, p)
+								}
+								if !extra { // with an input method, else the letters alone
+									d.Compose("香港", 2)
+									d.settle()
+									check("composing")
+									return
+								}
+							}
+							d.Type("abc")
+							d.settle()
+							check("typed in")
+							if !extra {
+								return
+							}
+							// What the page adds goes from under the fields before it
+							// takes the label's room.
+							if win.h == 640 && scale == 1.6 && !fails && field == "one" {
+								if label, _ := d.Find("订阅链接"); label.H < 20*scale-0.5 {
+									t.Errorf("of the label shows %+v", label)
+								}
+							}
+							p := d.at(t, ui.RoleDialog, "从链接导入")
+							d.Scroll(p.X+p.W/2, d.at(t, ui.RoleTextField, field).Y+10, 0, 900)
+							d.settle()
+							if b := d.at(t, ui.RoleButton, "测试延迟"); b.H < 43.9 {
+								t.Errorf("what the page adds is at %+v in %+v", b, p)
+							}
+						})
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestDialogExtraTap: a tap on what the page adds counts though the keyboard goes
+// with it, and the button then moves down from among the fields.
+func TestDialogExtraTap(t *testing.T) {
+	for _, win := range []struct {
+		form     env.Form
+		w, h     int
+		bar, key float32
+		scale    float32
+	}{
+		{env.FormTablet, 1133, 744, 20, 386, 1.6},
+		{env.FormPhone, 360, 640, 0, 270, 1.6},
+		{env.FormPhone, 844, 390, 21, 200, 1},
+	} {
+		runs := 0
+		d := newDialogTest(win.form, win.w, win.h, ui.TesterOptions{Preferences: ui.Preferences{TextScale: win.scale}}, func(c *ui.Context, open *bool) {
+			env.Dialog(c, open, env.DialogOptions{Title: "从链接导入", OK: &env.Btn{Label: "导入"}, Err: "连不上"}, func() {
+				env.Input(c.Key("a"), new(string), "").Label("one")
+				env.Input(c.Key("b"), new(string), "").Label("two")
+			}, func() {
+				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: "测试延迟", OnClick: func() { runs++ }})
+			})
+		})
+		d.focus(t, "one")
+		d.SetInsets(0, 0, win.key, 0)
+		d.settle()
+		in := d.at(t, ui.RoleTextField, "one")
+		d.Scroll(in.X+20, in.Y+10, 0, 900)
+		d.settle()
+		b := d.at(t, ui.RoleButton, "测试延迟")
+		x, y := b.X+b.W/2, b.Y+b.H/2
+		d.FingerDown(x, y)
+		d.Advance(200 * time.Millisecond)
+		d.SetInsets(0, 0, win.bar, 0)
+		d.Advance(50 * time.Millisecond)
+		d.FingerUp(x, y)
+		d.settle()
+		if after := d.at(t, ui.RoleButton, "测试延迟"); runs != 1 || after.Y <= b.Y {
+			t.Errorf("%dx%d: it ran %d times, and went from %+v to %+v", win.w, win.h, runs, b, after)
+		}
+	}
+}
+
+// TestDialogDesktopBottom: a computer has no such keyboard: what the page adds
+// stays at the bottom, however low the window.
+func TestDialogDesktopBottom(t *testing.T) {
+	d := newDialogTest(env.FormDesktop, 800, 360, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 1.6}}, func(c *ui.Context, open *bool) {
+		env.Dialog(c, open, env.DialogOptions{Title: "从链接导入", OK: &env.Btn{Label: "导入"}}, func() {
+			env.Input(c.Key("a"), new(string), "").Label("one")
+			env.Input(c.Key("b"), new(string), "").Label("two")
+		}, func() { env.Button(c, env.Btn{Label: "测试延迟"}) })
+	})
+	if b, yes := d.at(t, ui.RoleButton, "测试延迟"), d.at(t, ui.RoleButton, "导入"); b.H < 28 || !about(b.Y+b.H+10, yes.Y) {
+		t.Errorf("what the page adds is at %+v, 导入 at %+v", b, yes)
 	}
 }
 

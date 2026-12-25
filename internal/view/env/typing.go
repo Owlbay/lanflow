@@ -19,6 +19,7 @@ type typing struct {
 	back      uint64 // the field that gets the focus back; 0 for none
 	tries     int    // how often a SubmitButton was chosen
 	lifted    bool   // the pointer that pressed one let go, wherever
+	grab      func() // has a button take the focus, once the dialog's fields are built
 }
 
 // typedField is a field's part of it, and forgets the field once it is gone.
@@ -55,6 +56,14 @@ func typed(c *ui.Context, in ui.Element, value *string, all bool) ui.Element {
 	w, id := typingOf(c), in.ID()
 	f := ui.Local(in, "typed", func() typedField { return typedField{w: w, id: id} })
 	typedInDialog(c, in, all)
+	inView := func() { // where a reason that came into view has taken it out
+		if all && inDialog(c) {
+			in.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollNearest})
+		}
+	}
+	if in.Changed() {
+		inView()
+	}
 	f.edited = f.edited || all || in.Changed()
 	if f.edited && !in.Composing() { // to change the value then would end it
 		f.edited = false
@@ -69,6 +78,7 @@ func typed(c *ui.Context, in ui.Element, value *string, all bool) ui.Element {
 	switch on := in.Composing(); {
 	case on && !(w.composing && w.field == id):
 		w.field, w.composing = id, true
+		inView()
 		c.Invalidate() // what is built already goes by it too
 	case !on && w.composing && w.field == id:
 		w.composing = false
@@ -158,7 +168,8 @@ func submitButton(c *ui.Context, b Btn, keys *bool, soon bool) ui.Element {
 		*keys = false
 		if s.keys = !soon && !b.Busy; s.keys && w.composing {
 			s.back = w.field
-			el.Focus(ui.FocusOptions{PreventScroll: true}) // the field loses it, which commits
+			// The field loses it, which commits, unless it is built after that.
+			w.grab = func() { el.Focus(ui.FocusOptions{PreventScroll: true}) }
 		}
 		c.Invalidate()
 	} else if s.keys && !w.composing {

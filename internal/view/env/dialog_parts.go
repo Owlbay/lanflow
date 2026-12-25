@@ -295,14 +295,50 @@ type footButton struct {
 // footOptions are what a dialog has under its content.
 type footOptions struct {
 	no, yes footButton
-	err     string // why it failed, above the buttons
-	extra   func() // what else goes with the buttons, before them
-	busy    bool   // extra takes nothing
-	rows    func() // buttons the page draws, in place of no and yes
+	err     string   // why it failed, above the buttons
+	extra   func()   // what else goes with the buttons, before them
+	high    *float32 // of extra, as last built
+	busy    bool     // extra takes nothing
+	rows    func()   // buttons the page draws, in place of no and yes
 	room    float32
 	bottom  float32 // free under them
 	left    float32
 	right   float32
+}
+
+// crowds reports whether a touch screen has too little height, as above its
+// keyboard, for o.err and o.extra to stay under the content: high for all below
+// the title leaves less than a field with its label.
+func (o footOptions) crowds(c *ui.Context, high float32) bool {
+	if FormOf(c) == FormDesktop || o.err == "" && o.extra == nil {
+		return false
+	}
+	size, _ := TextStyle(c, TextBody)
+	s, line := Sizes(c), size*1.35
+	high -= 2*dialogEdge + line + dialogGap + s.Control // the field
+	form := buttonForm(c, o.room, o.no, o.yes)
+	high -= DialogActionGap - dialogEdge + o.bottom
+	if form == buttonsStack {
+		high -= 2*stackedHeight + 8
+	} else {
+		high -= s.Control
+	}
+	if o.err != "" {
+		size, weight := TextStyle(c, TextCaption)
+		_, h := c.MeasureText(o.room-s.IconInline-6, ui.Span{Text: o.err, Size: size, Weight: weight})
+		high -= min(h, failedHeight(c)) + 10
+	}
+	if o.extra != nil && form != buttonsEnd {
+		high -= max(*o.high, s.Control) + 10
+	}
+	return high < 0
+}
+
+// failedHeight is the most that why a dialog's OK failed takes above the
+// buttons. Longer, as what a server answered, it scrolls by itself.
+func failedHeight(c *ui.Context) float32 {
+	_, h := DialogArea(c)
+	return max(h/4, 44)
 }
 
 // dialogBottom is the bottom of a dialog: what went wrong, and under it the
@@ -318,9 +354,7 @@ func dialogBottom(c *ui.Context, f *dialogFrame, o footOptions) ui.Element {
 	})
 	return foot.Children(func() {
 		if o.err != "" {
-			_, h := DialogArea(c)
-			// Long, as what a server answered, it scrolls by itself.
-			ui.Scroll(c.Key("failed")).MaxHeight(max(h/4, 44)).Shrink(0).Children(func() {
+			ui.Scroll(c.Key("failed")).MaxHeight(failedHeight(c)).Shrink(0).Children(func() {
 				drawFailed(c, o.err)
 			})
 		}
@@ -343,6 +377,7 @@ func dialogBottom(c *ui.Context, f *dialogFrame, o footOptions) ui.Element {
 				row.Wrap()
 			}
 			row.Disabled(o.busy).Children(o.extra)
+			*o.high = row.LayoutBounds().H
 			drawButtons(c, form, o.no, o.yes)
 			return
 		}
