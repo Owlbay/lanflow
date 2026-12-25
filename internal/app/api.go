@@ -477,6 +477,9 @@ type API interface {
 	// last load or refusal (with the line), conflict copies and links this
 	// machine's keychain lacks (TopicSettings).
 	ConfigSyncStatus() model.ConfigSyncStatus
+	// LookForICloud looks for iCloud Drive, for the page that offers it:
+	// while sync does not use it, ConfigSyncStatus reads none of it.
+	LookForICloud()
 	// SetConfigSync turns sync on (model.SyncICloud, or model.SyncFolder
 	// with dir) or off (model.SyncOff). When the folder already has a
 	// different lanflow.yaml, choice picks model.SyncUseFile or

@@ -679,6 +679,10 @@ func (cl *Client) ConfigSyncStatus() (res0 model.ConfigSyncStatus) {
 	return
 }
 
+func (cl *Client) LookForICloud() {
+	_ = cl.call("LookForICloud", nil)
+}
+
 func (cl *Client) SetConfigSync(mode string, dir string, choice string) (err error) {
 	err = cl.call("SetConfigSync", []any{mode, dir, choice})
 	return

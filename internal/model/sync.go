@@ -77,8 +77,11 @@ type ConfigSyncStatus struct {
 	// ICloudDir is the folder the iCloud mode uses; ICloudHasFile is true
 	// when lanflow.yaml (or its iCloud placeholder) already exists there.
 	ICloudAvailable bool
-	ICloudDir       string
-	ICloudHasFile   bool
+	// ICloudUnknown: nothing has looked for it, so ICloudAvailable says
+	// nothing yet (API.LookForICloud).
+	ICloudUnknown bool
+	ICloudDir     string
+	ICloudHasFile bool
 
 	// AutoSync is true when background automatic push/pull is enabled
 	// (!Settings.Sync.Manual). PendingLocal is true when local changes

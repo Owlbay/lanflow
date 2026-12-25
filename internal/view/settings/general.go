@@ -122,6 +122,13 @@ func (p *Page) dataSection(c *ui.Context) {
 // syncTab holds 配置同步 (iCloud / folder sync, auto/manual toggle, direct
 // import, passphrase encryption) and 备份与同步 (WebDAV backup).
 func (p *Page) syncTab(c *ui.Context, t *ui.Theme, s model.Settings) {
+	// As the tab comes up, and as Lanflow comes back while it shows: here
+	// iCloud Drive is offered, and the user may just have turned it on.
+	looked := ui.Local(ui.Box(c.Key("icloud-look")).Absolute(), "looked", func() uint32 { return 0 })
+	if now := p.e.Fronts() + 1; *looked != now {
+		*looked = now
+		p.e.Run(func() error { p.e.API.LookForICloud(); return nil }, "")
+	}
 	if env.PhoneUI && p.e.Phone {
 		p.phoneSync(c, s)
 		return

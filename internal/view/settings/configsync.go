@@ -63,7 +63,7 @@ func iCloudReason() string {
 // iCloudRow says so under 同步位置, with the way to the system settings. iOS
 // keeps the choice on the list either way (specs/permission-on-use §2.1).
 func iCloudRow(c *ui.Context, e *env.Env, st model.ConfigSyncStatus) {
-	if !onIOS(e) || st.ICloudAvailable {
+	if !onIOS(e) || st.ICloudAvailable || st.ICloudUnknown {
 		return
 	}
 	name, _ := env.PermissionName(perm.ICloud)
@@ -91,14 +91,17 @@ func syncModes(e *env.Env, st model.ConfigSyncStatus) (cur string, opts []string
 		case off:
 			p.setSync(model.SyncOff, "", "")
 		case icloud:
-			// As it is now, not as it was when the choices were listed.
-			if now := p.e.API.ConfigSyncStatus(); onIOS(p.e) && !now.ICloudAvailable {
-				if now.Mode != model.SyncICloud {
-					p.e.Toast(iCloudReason(), false) // and stays as it is
+			p.syncJob(func() error {
+				// As it is now, not as it was when the choices were listed.
+				p.e.API.LookForICloud()
+				if now := p.e.API.ConfigSyncStatus(); onIOS(p.e) && !now.ICloudAvailable {
+					if now.Mode != model.SyncICloud {
+						p.e.Toast(iCloudReason(), false) // and stays as it is
+					}
+					return nil
 				}
-				return
-			}
-			p.setSync(model.SyncICloud, "", "")
+				return p.turnSync(model.SyncICloud, "", "")
+			}, "")
 		case folder:
 			go p.pickSyncFolder()
 		}
@@ -109,7 +112,7 @@ func syncModes(e *env.Env, st model.ConfigSyncStatus) (cur string, opts []string
 // where the links stay while they are not sealed into the file.
 func syncModeDesc(e *env.Env, st model.ConfigSyncStatus) string {
 	var parts []string
-	if off := st.Path == ""; off && !st.ICloudAvailable {
+	if off := st.Path == ""; off && !st.ICloudAvailable && !st.ICloudUnknown {
 		switch {
 		case e.Mac:
 			parts = append(parts, i18n.T("没有找到 iCloud 云盘；可以选择 OneDrive、坚果云等同步盘里的文件夹"))
@@ -500,20 +503,22 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 // setSync calls SetConfigSync off the UI thread; a folder with a
 // different lanflow.yaml opens the 合并 dialog.
 func (p *Page) setSync(mode, dir, choice string) {
-	e := p.e
-	p.syncJob(func() error {
-		err := e.API.SetConfigSync(mode, dir, choice)
-		if errors.Is(err, app.ErrConfigSyncChoice) {
-			p.mu.Lock()
-			p.sync.choice = &syncChoice{mode: mode, dir: dir, open: true}
-			p.mu.Unlock()
-			return nil
-		}
-		if err == nil && mode != model.SyncOff {
-			p.promptUnlockIfLocked()
-		}
-		return err
-	}, syncOK(mode, choice))
+	p.syncJob(func() error { return p.turnSync(mode, dir, choice) }, syncOK(mode, choice))
+}
+
+// turnSync is setSync's job, off the UI thread.
+func (p *Page) turnSync(mode, dir, choice string) error {
+	err := p.e.API.SetConfigSync(mode, dir, choice)
+	if errors.Is(err, app.ErrConfigSyncChoice) {
+		p.mu.Lock()
+		p.sync.choice = &syncChoice{mode: mode, dir: dir, open: true}
+		p.mu.Unlock()
+		return nil
+	}
+	if err == nil && mode != model.SyncOff {
+		p.promptUnlockIfLocked()
+	}
+	return err
 }
 
 func syncOK(mode, choice string) string {

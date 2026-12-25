@@ -362,7 +362,17 @@ func (e *Env) OpenPermissionSettings(id app.Permission) {
 // RecheckPermissions has the system asked anew how the permissions stand: as
 // something that shows them comes up (a page, the tray's panel), and as the
 // window comes to the front. Safe from any goroutine.
-func (e *Env) RecheckPermissions() { e.offUI(e.API.RecheckPermissions) }
+func (e *Env) RecheckPermissions() {
+	e.CameToFront()
+	e.offUI(e.API.RecheckPermissions)
+}
+
+// CameToFront notes that the user may have changed something in the system
+// meanwhile; a page that shows such a thing looks again once Fronts differs.
+func (e *Env) CameToFront() { e.fronts.Add(1) }
+
+// Fronts counts CameToFront.
+func (e *Env) Fronts() uint32 { return e.fronts.Load() }
 
 // ResumePermitted does what waited for a permission the user has given
 // meanwhile, while the window is in front (InFront): it may make the system

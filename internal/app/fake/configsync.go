@@ -53,6 +53,9 @@ func (f *Fake) ConfigSyncStatus() model.ConfigSyncStatus {
 	return st
 }
 
+// LookForICloud: the status of the fake needs no looking.
+func (f *Fake) LookForICloud() {}
+
 func (f *Fake) SetConfigSync(mode, dir, choice string) error {
 	return f.do(func() error {
 		if f.syncTest != nil {

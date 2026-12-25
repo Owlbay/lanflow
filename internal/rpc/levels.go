@@ -177,6 +177,7 @@ var methodLevels = map[string]Level{
 
 	// ---- configuration sync ----
 	"ConfigSyncStatus":      LevelRead,
+	"LookForICloud":         LevelUI,
 	"SetConfigSync":         LevelDanger, // writes outside the data directory
 	"SetConfigSyncAuto":     LevelDanger, // changes sync mode
 	"SyncConfigNow":         LevelDanger, // reads or writes outside the data directory

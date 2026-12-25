@@ -440,6 +440,7 @@ func TestSyncICloudPlaceholderDownloads(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	h.s.LookForICloud()
 	if st := h.s.ConfigSyncStatus(); !st.ICloudAvailable || st.ICloudDir != dir {
 		t.Fatalf("iCloud not detected: %+v", st)
 	}
@@ -730,6 +731,7 @@ func TestSyncMultiPlatformICloudDetection(t *testing.T) {
 		t.Fatal(err)
 	}
 	hWin.s.invalidateICloudCache()
+	hWin.s.LookForICloud()
 	if st := hWin.s.ConfigSyncStatus(); !st.ICloudAvailable || st.ICloudDir != winDir || st.ICloudHasFile {
 		t.Fatalf("windows iCloudDrive not detected: %+v", st)
 	}
@@ -740,6 +742,7 @@ func TestSyncMultiPlatformICloudDetection(t *testing.T) {
 		t.Fatal(err)
 	}
 	hWin.s.invalidateICloudCache()
+	hWin.s.LookForICloud()
 	if st := hWin.s.ConfigSyncStatus(); !st.ICloudHasFile {
 		t.Fatalf("ICloudHasFile false after creating lanflow.yaml: %+v", st)
 	}
@@ -759,6 +762,7 @@ func TestSyncMultiPlatformICloudDetection(t *testing.T) {
 		t.Fatal(err)
 	}
 	hCont.s.invalidateICloudCache()
+	hCont.s.LookForICloud()
 	if st := hCont.s.ConfigSyncStatus(); !st.ICloudAvailable || st.ICloudDir != contDir || !st.ICloudHasFile {
 		t.Fatalf("ubiquity container not preferred when it has file: %+v", st)
 	}
@@ -860,6 +864,7 @@ func TestImportConfigFileDirectAndSealed(t *testing.T) {
 	dst, _, _ := syncHarness(t)
 	dst.s.cs.home = src.s.cs.home
 	dst.s.invalidateICloudCache()
+	dst.s.LookForICloud()
 	if st := dst.s.ConfigSyncStatus(); !st.ICloudAvailable || !st.ICloudHasFile {
 		t.Fatalf("fresh device did not see iCloud file: %+v", st)
 	}
@@ -886,5 +891,47 @@ func TestImportConfigFileDirectAndSealed(t *testing.T) {
 	// Sync remains off because this was a direct one-shot import.
 	if dst.s.Settings().Sync.Mode != model.SyncOff {
 		t.Fatalf("direct import unexpectedly turned sync on: %+v", dst.s.Settings().Sync)
+	}
+}
+
+// iCloud Drive's folders are not read for a status while sync is off and
+// nothing asked for them (specs/permission-on-use §2: macOS asks as they are
+// read).
+func TestICloudNotReadUntilAsked(t *testing.T) {
+	h, _, _ := syncHarness(t)
+	drive := syncfile.ICloudDrive(h.s.cs.home)
+	if err := os.MkdirAll(drive, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st := h.s.ConfigSyncStatus()
+	if !st.ICloudUnknown || st.ICloudAvailable || st.ICloudDir != "" || !h.s.cs.icloudAt.IsZero() {
+		t.Fatalf("read for a status: %+v", st)
+	}
+	h.s.syncStep()
+	h.s.dataSyncStep(false)
+	if !h.s.cs.icloudAt.IsZero() {
+		t.Fatal("read by the sync loop with sync off")
+	}
+	h.s.LookForICloud()
+	st = h.s.ConfigSyncStatus()
+	if st.ICloudUnknown || !st.ICloudAvailable || st.ICloudDir != filepath.Join(drive, syncfile.ICloudSubdir) {
+		t.Fatalf("after looking: %+v", st)
+	}
+}
+
+// Asked to look, iCloud Drive's folders are read anew, however shortly ago
+// they were: the user may come from the system settings.
+func TestLookForICloudReadsAnew(t *testing.T) {
+	h, _, _ := syncHarness(t)
+	h.s.LookForICloud()
+	if h.s.ConfigSyncStatus().ICloudAvailable {
+		t.Fatal("found before there is one")
+	}
+	if err := os.MkdirAll(syncfile.ICloudDrive(h.s.cs.home), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.s.LookForICloud()
+	if !h.s.ConfigSyncStatus().ICloudAvailable {
+		t.Fatal("not found")
 	}
 }

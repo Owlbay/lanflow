@@ -65,7 +65,9 @@ import (
 // NotificationPermission, from which 概览 knows whether to offer notifications,
 // with UIState.NotificationOfferClosed. SetFront, without which a service would
 // have the system tell what the window shows; Status.ChainsBroken. Kind
-// "local-network", with Host in ErrorData.
+// "local-network", with Host in ErrorData. LookForICloud, without which
+// ConfigSyncStatus says nothing of iCloud while sync does not use it
+// (ICloudUnknown).
 // UIState.ShortcutsConfirmed.
 const ProtocolVersion = 7
 

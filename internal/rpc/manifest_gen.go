@@ -149,6 +149,7 @@ var apiMethods = []Method{
 	{Name: "ExportSettings", Params: []Param{{Name: "path", Type: "string"}, {Name: "includeSubs", Type: "bool"}}, Error: true, Level: LevelDanger, Doc: "ExportSettings writes settings, overrides and custom rules to path as JSON; subscription URLs (which carry tokens) only when includeSubs."},
 	{Name: "ImportSettings", Params: []Param{{Name: "path", Type: "string"}}, Results: []string{"string"}, Error: true, Level: LevelDanger, Doc: "ImportSettings validates the file and applies it; the returned summary says what was imported (shown as a toast)."},
 	{Name: "ConfigSyncStatus", Results: []string{"model.ConfigSyncStatus"}, Level: LevelRead, Doc: "ConfigSyncStatus is a cheap read of the sync state: the folder, the last load or refusal (with the line), conflict copies and links this machine's keychain lacks (TopicSettings)."},
+	{Name: "LookForICloud", Level: LevelUI, Doc: "LookForICloud looks for iCloud Drive, for the page that offers it: while sync does not use it, ConfigSyncStatus reads none of it."},
 	{Name: "SetConfigSync", Params: []Param{{Name: "mode", Type: "string"}, {Name: "dir", Type: "string"}, {Name: "choice", Type: "string"}}, Error: true, Level: LevelDanger, Doc: "SetConfigSync turns sync on (model.SyncICloud, or model.SyncFolder with dir) or off (model.SyncOff). When the folder already has a different lanflow.yaml, choice picks model.SyncUseFile or model.SyncUseLocal; \"\" returns ErrConfigSyncChoice and changes nothing."},
 	{Name: "SetConfigSyncAuto", Params: []Param{{Name: "auto", Type: "bool"}}, Error: true, Level: LevelDanger, Doc: "SetConfigSyncAuto turns automatic background sync on (true) or off (false, manual mode: changes are pushed or pulled only by SyncConfigNow)."},
 	{Name: "SyncConfigNow", Params: []Param{{Name: "direction", Type: "string"}}, Results: []string{"model.ConfigSyncResult"}, Error: true, Level: LevelDanger, Doc: "SyncConfigNow runs one manual sync immediately: model.SyncDirPush writes this machine's configuration to the sync file, model.SyncDirPull loads the sync file onto this machine, and model.SyncDirBoth (\"\") syncs in the direction that changed (returning ErrConfigSyncChoice if both changed)."},
@@ -622,6 +623,9 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 	case "ConfigSyncStatus":
 		r0 := api.ConfigSyncStatus()
 		return []any{r0}, nil
+	case "LookForICloud":
+		api.LookForICloud()
+		return []any{}, nil
 	case "SetConfigSync":
 		return []any{}, api.SetConfigSync(args[0].Interface().(string), args[1].Interface().(string), args[2].Interface().(string))
 	case "SetConfigSyncAuto":

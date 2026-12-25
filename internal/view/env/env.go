@@ -18,6 +18,7 @@ package env
 
 import (
 	"strings"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -270,6 +271,8 @@ type Env struct {
 	looks       lookStore   // lookstore.go
 	shared      shared      // tempfile.go
 	permissions permissions // permission.go
+	// fronts counts CameToFront (Fronts).
+	fronts atomic.Uint32
 }
 
 // Then is RunThen: job off the UI thread, then done(err) on the UI

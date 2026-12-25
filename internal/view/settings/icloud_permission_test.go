@@ -73,3 +73,74 @@ func TestICloudListedOnIOS(t *testing.T) {
 		t.Fatalf("Android: %q", opts)
 	}
 }
+
+// The sync tab is where iCloud Drive is looked for; until it was, nothing
+// says it is missing.
+func TestSyncTabLooksForICloud(t *testing.T) {
+	f := &icloudLooks{Fake: fake.NewInstant()}
+	e, _ := testEnv(f.Fake)
+	e.API = f
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 800)
+	if f.looks != 0 {
+		t.Fatal("常规 looked for iCloud")
+	}
+	p.tab = tabSync
+	tt.Frame()
+	tt.Frame()
+	if f.looks != 1 {
+		t.Fatalf("looked %d times", f.looks)
+	}
+}
+
+type icloudLooks struct {
+	*fake.Fake
+	looks int
+	set   []string
+	// signedIn: the next look finds iCloud Drive.
+	signedIn bool
+}
+
+func (f *icloudLooks) LookForICloud() {
+	f.looks++
+	if f.signedIn {
+		f.Sync().Status.ICloudAvailable = true
+	}
+}
+
+func (f *icloudLooks) SetConfigSync(mode, _, _ string) error {
+	f.set = append(f.set, mode)
+	return nil
+}
+
+// With the sync tab open the user may turn iCloud Drive on in the system
+// settings: it is looked for again as Lanflow comes back, and as iCloud is
+// chosen.
+func TestICloudLooksAgain(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	mobile.SetLook(mobile.Cupertino)
+	f := &icloudLooks{Fake: fake.NewInstant()}
+	f.Sync().Status = &model.ConfigSyncStatus{State: model.SyncStateOff}
+	e, r := testEnv(f.Fake)
+	e.API, e.Mac, e.Mobile, e.Phone = f, false, true, true
+	p := New(e)
+	p.tab = tabSync
+	tt := ui.NewTester(p.View, 390, 1600)
+	tt.Frame()
+	if f.looks != 1 {
+		t.Fatalf("looked %d times", f.looks)
+	}
+	e.CameToFront()
+	tt.Frame()
+	tt.Frame()
+	if f.looks != 2 {
+		t.Fatalf("back: looked %d times", f.looks)
+	}
+	// Signed in without the page hearing of it: choosing it looks first.
+	f.signedIn = true
+	_, _, pick := syncModes(e, f.ConfigSyncStatus())
+	pick(p, "iCloud 云盘")
+	if f.looks != 3 || !slices.Equal(f.set, []string{model.SyncICloud}) || len(r.toasts) != 0 {
+		t.Fatalf("looks %d, set %q, toasts %q", f.looks, f.set, r.toasts)
+	}
+}

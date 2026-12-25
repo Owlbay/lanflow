@@ -608,6 +608,7 @@ func (s *Shell) setBackground(hidden bool) {
 		if wasHidden {
 			s.back.Store(true)
 			if s.opts.Mobile && s.env != nil {
+				s.env.CameToFront()
 				s.onUI(s.env.ResumePermitted) // the service looks anew itself
 			}
 			s.Redraw()

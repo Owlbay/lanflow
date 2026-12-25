@@ -174,6 +174,7 @@ type configSyncState struct {
 	icloudDir     string    // iCloudDir's cached answer
 	icloudHasFile bool      // whether icloudDir already holds lanflow.yaml (or placeholder)
 	icloudAt      time.Time // when it was looked up
+	icloudLooked  bool      // ever, in this run
 
 	data dataLoop // continuous sync of the data bundle (dataSyncStep)
 }
@@ -256,9 +257,21 @@ func (s *Service) iCloudInfo() (string, bool) {
 	has := hasICloudSyncFile(dir)
 
 	s.cs.mu.Lock()
-	s.cs.icloudDir, s.cs.icloudHasFile, s.cs.icloudAt = dir, has, now
+	s.cs.icloudDir, s.cs.icloudHasFile, s.cs.icloudAt, s.cs.icloudLooked = dir, has, now, true
 	s.cs.mu.Unlock()
 	return dir, has
+}
+
+// LookForICloud implements API.LookForICloud.
+func (s *Service) LookForICloud() {
+	s.cs.mu.Lock()
+	dir, has, looked := s.cs.icloudDir, s.cs.icloudHasFile, s.cs.icloudLooked
+	s.cs.mu.Unlock()
+	s.invalidateICloudCache() // asked for: the user may just have turned it on
+	now, nowHas := s.iCloudInfo()
+	if !looked || now != dir || nowHas != has {
+		s.em.emit(TopicSettings) // ConfigSyncStatus is another
+	}
 }
 
 // iCloudDir is the folder of the iCloud mode, "" when iCloud Drive is
@@ -1321,12 +1334,21 @@ func (s *Service) ConfigSyncStatus() model.ConfigSyncStatus {
 	s.cs.mu.Unlock()
 	st.Mode = set.Mode
 	st.AutoSync = !set.Manual
-	st.ICloudDir, st.ICloudHasFile = s.iCloudInfo()
+	// Only iCloud sync reads the folders of iCloud Drive for a status: they
+	// are the system's to allow (LookForICloud).
+	if set.Mode == model.SyncICloud {
+		st.ICloudDir, st.ICloudHasFile = s.iCloudInfo()
+	} else {
+		s.cs.mu.Lock()
+		st.ICloudDir, st.ICloudHasFile, st.ICloudUnknown = s.cs.icloudDir, s.cs.icloudHasFile, !s.cs.icloudLooked
+		s.cs.mu.Unlock()
+	}
 	st.ICloudAvailable = st.ICloudDir != ""
 	st.Dir = s.syncDir(set)
 	if st.Dir == "" {
 		return model.ConfigSyncStatus{
 			State:           model.SyncStateOff,
+			ICloudUnknown:   st.ICloudUnknown,
 			ICloudAvailable: st.ICloudAvailable,
 			ICloudDir:       st.ICloudDir,
 			ICloudHasFile:   st.ICloudHasFile,

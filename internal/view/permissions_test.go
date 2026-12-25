@@ -456,6 +456,12 @@ func TestPermissionResumesInFront(t *testing.T) {
 			tt.Frame()
 		}
 		front(true)
+		before := s.env.Fronts()
+		front(false)
+		front(true)
+		if s.env.Fronts() == before {
+			t.Errorf("mobile %v: coming back is not counted", mobile)
+		}
 		wait := func() *int {
 			api.SetPermission(perm.Notifications, perm.Blocked, false)
 			done := 0
