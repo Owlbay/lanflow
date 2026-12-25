@@ -48,8 +48,23 @@ var overviewSnapshots = []snapshot{
 	{name: "first-run-elsewhere", page: env.Overview, prep: firstRunElsewhere},
 	{name: "first-run-failed", page: env.Overview, prep: firstRunFailed},
 	{name: "first-run-no-link", page: env.Overview, prep: firstRunNoLink},
+	{name: "guide-connect", page: env.Overview, prep: snapGuide(1)},
+	{name: "guide-node", page: env.Overview, prep: snapGuide(2)},
 	{name: "mode-direct-overview", page: env.Overview, prep: setMode(model.ModeDirect)},
 	{name: "mode-global-overview", page: env.Overview, prep: setMode(model.ModeGlobal)},
+}
+
+// snapGuide opens the guide, steps in, with its animation at its end.
+func snapGuide(steps int) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
+	return func(t *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		s.navigate(env.Overview, env.OpenGuide)
+		tt.Frame()
+		for range steps {
+			click(t, tt, i18n.T("下一步"))
+			tt.Frame()
+		}
+		pass(tt, 16*time.Second)
+	}
 }
 
 // connectSlowly leaves the core starting.

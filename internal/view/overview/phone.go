@@ -21,7 +21,7 @@ import (
 func (p *Page) PhoneActions(c *ui.Context) {
 	st := p.e.API.Status()
 	var more func(*ui.Menu)
-	if !p.welcoming(st) {
+	if !p.takenOver(st) {
 		t := p.tools(c, st)
 		for i, b := range t.Buttons {
 			b.Kind, b.IconOnly = env.Plain, true
@@ -39,8 +39,8 @@ func (p *Page) PhoneActions(c *ui.Context) {
 }
 
 // PhoneUntitled has the top bar leave out the large title over the first-run
-// screen, whose own takes its place.
-func (p *Page) PhoneUntitled() bool { return p.welcoming(p.e.API.Status()) }
+// screen and the guide, whose own takes its place.
+func (p *Page) PhoneUntitled() bool { return p.takenOver(p.e.API.Status()) }
 
 // appearanceMenu picks light, dark or what the system says.
 func (p *Page) appearanceMenu(c *ui.Context, m *ui.Menu) {

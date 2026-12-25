@@ -517,6 +517,8 @@ func init() {
 			"自动即 Hijack。Native 把系统 DNS 指向 TUN；Hijack 在开启严格路由时还会拦截发往其他 DNS 的查询": "Auto means Hijack. Native points the system DNS at the TUN; Hijack also blocks queries to other DNS servers when strict route is on",
 			"自动即不接管。Native 把系统 DNS 指向 TUN":                                     "Auto means Disabled. Native points the system DNS at the TUN",
 			"触感反馈": "Haptic Feedback",
+			"新手引导": "Getting Started",
+			"重新查看": "Show Again",
 			"订阅「%s」没有 DNS 设置，域名由系统解析。以下内容只读。": "The subscription “%s” has no DNS settings; the system resolves domains. Read-only.",
 			"订阅「%s」没有嗅探设置，不会嗅探任何协议。以下内容只读。":   "The subscription “%s” has no sniffing settings; no protocol is sniffed. Read-only.",
 			"设置文件": "Settings File",

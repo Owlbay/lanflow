@@ -31,6 +31,8 @@ var phoneOverviewSnapshots = []snapshot{
 		tt.SetPreferences(ui.Preferences{TextScale: 2})
 		firstRunFailed(t, api, s, tt)
 	}},
+	{name: "home-guide-connect", page: env.Overview, prep: snapGuide(1)},
+	{name: "home-guide-node", page: env.Overview, prep: snapGuide(2)},
 	{name: "home-scrolled", page: env.Overview, prep: scrollHome(400)},
 	{name: "home-end", page: env.Overview, prep: scrollHome(5000)},
 	{name: "home-large", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {

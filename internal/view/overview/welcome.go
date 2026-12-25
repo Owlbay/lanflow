@@ -1,6 +1,6 @@
 // The first run (specs/ui-redesign §9.2): without a subscription 概览 is this
 // one screen, the ways to import one, on every form. The import starts the
-// core, and 概览 takes over to tell how that goes.
+// core, and the guide goes on from there (guide.go).
 
 package overview
 
@@ -41,9 +41,13 @@ type welcome struct {
 // out again when it is no good: until it is in use, the screen stays.
 func (p *Page) welcoming(st model.Status) bool {
 	w := &p.welcome
+	was := w.on
 	w.on = !st.HasSubscriptions || w.on && p.importing(st) && st.CurrentSubscription == ""
 	if !w.on {
 		w.err = ""
+		if was && st.CurrentSubscription != "" {
+			p.beginGuide()
+		}
 	}
 	return w.on
 }
@@ -68,21 +72,11 @@ func (p *Page) markSeen(c *ui.Context) {
 	})
 }
 
-// The first-run screen.
-const (
-	welcomeTile    = 72 // the square with the icon
-	welcomeIcon    = 32
-	welcomeButtons = 220 // the least width of the buttons, but on a phone
-	welcomeText    = 420 // the widest a line of text gets
-	welcomePad     = 24
-)
-
 // welcomeView draws the first-run screen. The import dialog that the user left
 // comes back with back, what enterLink opened it with: the button they opened
 // it by has the focus again.
 func (p *Page) welcomeView(c *ui.Context, st model.Status, back string) {
-	k, z, w := env.Tokens(c), env.Sizes(c), &p.welcome
-	phone := env.PhoneUI && p.e.Phone
+	k, w := env.Tokens(c), &p.welcome
 	stage := i18n.T("正在下载…")
 	if w.from == fromFile || st.ImportPhase == model.ImportValidating {
 		stage = i18n.T("正在校验…")
@@ -100,61 +94,22 @@ func (p *Page) welcomeView(c *ui.Context, st model.Status, back string) {
 		}
 	}
 
-	var sc ui.Element
-	if phone {
-		sc = p.e.Scroll(c, env.Overview)
-	} else {
-		sc = ui.Scroll(c.Key("welcome"))
-	}
-	sc.Grow(1).Shrink(1).MinHeight(0)
-	room, wide := sc.Bounds().H, sc.Bounds().W-2*welcomePad // in the middle of it, or scrolled
-	if room == 0 {                                          // the first frame
-		c.Invalidate()
-	}
-	if phone {
-		room -= env.BarRoom(c)
-	} else { // a tablet's page runs on under the home indicator
-		_, _, bottom, _ := c.SafeArea()
-		room -= bottom
-	}
-	sc.Children(func() {
-		page := ui.Column(c).MinHeight(max(0, room)).Shrink(0).Center().Padding(welcomePad)
-		if sc.Bounds().H == 0 {
-			page.Opacity(0) // its place is not known yet: it would show at the top and jump
+	p.stepScreen(c, "welcome", func(wide float32) {
+		p.stepHead(c, guideImport, i18n.T("导入订阅"), wide)
+		switch {
+		case w.from == notImporting && st.ImportPhase != "": // started elsewhere, by none of these buttons
+			stepText(c, stage).TextColor(k.Muted).Role(ui.RoleStatus)
+		case w.err != "":
+			stepText(c, w.err).TextColor(k.BadText).Role(ui.RoleAlert).Selectable()
+		default:
+			stepText(c, i18n.T("先复制机场提供的订阅链接")).TextColor(k.Muted)
 		}
-		page.Children(func() {
-			ui.Row(c).Center().Size(welcomeTile, welcomeTile).Shrink(0).Radius(z.CardRadius).Background(k.AccentSoft).TextColor(k.AccentText).
-				AccessHidden(true).Children(func() { p.e.Kit.Icon(c, "subs", welcomeIcon) })
-			title := i18n.T("导入订阅")
-			size, weight := env.TextStyle(c, env.TextTitle)
-			env.Text(c, env.TextTitle, title).FontSize(env.FitText(c, size, weight, wide, strings.Fields(title)...)).TextAlign(ui.Center).Margin(24, 0, 0, 0).Role(ui.RoleHeading).Level(2)
-			switch {
-			case w.from == notImporting && st.ImportPhase != "": // started elsewhere, by none of these buttons
-				env.Text(c, env.TextBody, stage).TextColor(k.Muted).TextAlign(ui.Center).MaxWidth(welcomeText).Margin(8, 0, 0, 0).
-					Role(ui.RoleStatus)
-			case w.err != "":
-				env.Text(c, env.TextBody, w.err).TextColor(k.BadText).TextAlign(ui.Center).MaxWidth(welcomeText).Margin(8, 0, 0, 0).
-					Role(ui.RoleAlert).Selectable()
-			default:
-				env.Text(c, env.TextBody, i18n.T("先复制机场提供的订阅链接")).TextColor(k.Muted).TextAlign(ui.Center).MaxWidth(welcomeText).Margin(8, 0, 0, 0)
-			}
-			col := ui.Column(c).Gap(10).Margin(24, 0, 0, 0).MaxWidthPercent(100)
-			if phone {
-				col.FillWidth()
-			} else {
-				col.MinWidth(welcomeButtons)
-			}
-			col.Children(func() {
-				button(fromClipboard, env.ImportNoLink, env.Btn{Kind: env.Primary, Icon: "copy", Label: i18n.T("从剪贴板导入"), OnClick: func() { p.importClipboard(c) }})
-				button(notImporting, env.ImportFirst, env.Btn{Kind: env.Secondary, Icon: "link", Label: i18n.T("输入链接…"), OnClick: func() { p.enterLink(env.ImportFirst) }})
-				button(fromFile, "", env.Btn{Kind: env.Secondary, Icon: "doc", Label: i18n.T("选择文件…"), OnClick: p.importFile})
-			})
+		p.stepButtons(c, func() {
+			button(fromClipboard, env.ImportNoLink, env.Btn{Kind: env.Primary, Icon: "copy", Label: i18n.T("从剪贴板导入"), OnClick: func() { p.importClipboard(c) }})
+			button(notImporting, env.ImportFirst, env.Btn{Kind: env.Secondary, Icon: "link", Label: i18n.T("输入链接…"), OnClick: func() { p.enterLink(env.ImportFirst) }})
+			button(fromFile, "", env.Btn{Kind: env.Secondary, Icon: "doc", Label: i18n.T("选择文件…"), OnClick: p.importFile})
 		})
 	})
-	if env.FormOf(c) == env.FormDesktop {
-		// There is no header to drag the window by.
-		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(z.Control + z.PagePad).DragWindow()
-	}
 }
 
 // importClipboard imports the link on the clipboard. Without one there, the
