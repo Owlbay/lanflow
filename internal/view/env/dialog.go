@@ -298,7 +298,7 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 			c.After(settleTime - since)
 		}
 		shown.soon = soon
-		f := &dialogFrame{fresh: fresh, enter: o.Enter && o.OK != nil}
+		f := &dialogFrame{panel: p, layer: o.Layer, fresh: fresh, enter: o.Enter && o.OK != nil}
 
 		w, h := DialogArea(c)
 		big := o.Expanded != nil && *o.Expanded && !sheet

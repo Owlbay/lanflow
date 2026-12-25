@@ -39,6 +39,9 @@ var motionLayer = ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOu
 
 // dialogFrame is what the parts of the dialog being built know of one another.
 type dialogFrame struct {
+	panel ui.Element // of the dialog, which keeps what outlives a build of it (rowForm)
+	layer int
+
 	scroll *ui.ScrollState // of what scrolls in it; nil for nothing
 
 	fresh  bool // it opens, or shows another layer, in this build

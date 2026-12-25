@@ -19,7 +19,9 @@ type typing struct {
 	back      uint64 // the field that gets the focus back; 0 for none
 	tries     int    // how often a SubmitButton was chosen
 	lifted    bool   // the pointer that pressed one let go, wherever
-	grab      func() // has a button take the focus, once the dialog's fields are built
+
+	in   ui.Element // the field that composes, once it is built
+	grab func()     // has a button take the focus from it, as soon as it is built
 }
 
 // typedField is a field's part of it, and forgets the field once it is gone.
@@ -84,6 +86,12 @@ func typed(c *ui.Context, in ui.Element, value *string, all bool) ui.Element {
 		w.composing = false
 		c.Invalidate()
 	}
+	if w.composing && w.field == id {
+		if w.in = in; w.grab != nil {
+			w.grab()
+			w.grab = nil
+		}
+	}
 	if w.back == id {
 		w.back = 0
 		in.Focus(ui.FocusOptions{PreventScroll: true})
@@ -93,7 +101,10 @@ func typed(c *ui.Context, in ui.Element, value *string, all bool) ui.Element {
 
 // ShowErrors has the fields of a form that say what is wrong with them come
 // into view once more: it was submitted, and they said so before.
-func ShowErrors(c *ui.Context) { typingOf(c).tries++ }
+func ShowErrors(c *ui.Context) {
+	typingOf(c).tries++
+	formOf(c).asked++
+}
 
 // SubmitButton is a button that submits what a form's fields hold, which go
 // through Typed: b.OnClick finds in their values all that they show, also
@@ -124,6 +135,7 @@ func submitButton(c *ui.Context, b Btn, keys *bool, soon bool) ui.Element {
 	run := func() {
 		if do != nil && !off && !soon {
 			w.tries++
+			formOf(c).asked++
 			do()
 		}
 	}
