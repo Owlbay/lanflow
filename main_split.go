@@ -458,10 +458,10 @@ func runWindow(args split.Args) {
 	}
 	cl, res, err := split.Connect(context.Background(), split.ConnectOptions{
 		DataDir: o.DataDir, Version: version, Attach: firstOf(args.Open, args.Link),
-		Start: startService, OnUI: onUI, NeedsReplace: needsReplace,
+		Start: startService, OnUI: onUI, NeedsReplace: needsReplace, KeepOthers: keepOthers(),
 		// An older service was ended (an update while it ran): clear what
 		// it left before the new one starts.
-		Cleanup: func() { app.StopLeftovers(app.LeftoverOptions{DataDir: o.DataDir}) },
+		Cleanup: func() { stopLeftovers(app.LeftoverOptions{DataDir: o.DataDir}) },
 		Hold: func() bool {
 			if serviceQuitting.Load() {
 				return true
@@ -481,7 +481,14 @@ func runWindow(args split.Args) {
 			withShell(func(s *view.Shell) { s.ServiceConnection(up) })
 		},
 	})
+	var other *split.OtherCopyError
 	switch {
+	case errors.As(err, &other):
+		// It started after otherCopyRuns looked. Not the single process
+		// below either: that would share its data directory.
+		i18n.SetLang(i18n.FromSystem(mygo.App.PreferredLanguages()))
+		showError(other.Error())
+		return
 	case errors.Is(err, split.ErrNotSplit), err == nil && res.Forwarded:
 		return // another window shows instead
 	case errors.Is(err, split.ErrOldService):
@@ -498,6 +505,11 @@ func runWindow(args split.Args) {
 		if !mygo.App.RequestSingleInstanceLock() {
 			i18n.SetLang(i18n.FromSystem(mygo.App.PreferredLanguages()))
 			showError(split.NoServiceText(err))
+			return
+		}
+		if err := otherCopyRuns(o.DataDir); err != nil { // it may have started meanwhile
+			i18n.SetLang(i18n.FromSystem(mygo.App.PreferredLanguages()))
+			showError(err.Error())
 			return
 		}
 		runSingle(true)
@@ -546,7 +558,7 @@ func runWindow(args split.Args) {
 			PID:  pid,
 			Stop: split.StopOptions{Quit: quitService},
 			Cleanup: func() {
-				r := app.StopLeftovers(app.LeftoverOptions{DataDir: o.DataDir, MixedPort: set.MixedPort, AllowLAN: set.AllowLAN})
+				r := stopLeftovers(app.LeftoverOptions{DataDir: o.DataDir, MixedPort: set.MixedPort, AllowLAN: set.AllowLAN})
 				log.Printf("lanflow: update restart: leftovers %+v", r)
 			},
 			Relaunch: func() {
@@ -582,7 +594,7 @@ func runWindow(args split.Args) {
 				PID:  pid,
 				Stop: split.StopOptions{Quit: quitService},
 				Cleanup: func() {
-					r := app.StopLeftovers(app.LeftoverOptions{DataDir: o.DataDir, MixedPort: set.MixedPort, AllowLAN: set.AllowLAN})
+					r := stopLeftovers(app.LeftoverOptions{DataDir: o.DataDir, MixedPort: set.MixedPort, AllowLAN: set.AllowLAN})
 					log.Printf("lanflow: elevated restart: leftovers %+v", r)
 				},
 				Relaunch: func() {
@@ -760,6 +772,15 @@ func showError(msg string) {
 		}()
 	})
 	_ = mygo.App.Run()
+}
+
+// stopLeftovers is app.StopLeftovers; nothing with the fake backend, whose
+// data directory is the real service's.
+func stopLeftovers(o app.LeftoverOptions) app.LeftoverReport {
+	if fakeMode() {
+		return app.LeftoverReport{}
+	}
+	return app.StopLeftovers(o)
 }
 
 func executable() string {

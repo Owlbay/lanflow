@@ -19,10 +19,14 @@ import (
 // Endpoint is the named pipe of the current user,
 // \\.\pipe\lanflow-<user SID>, or $LANFLOW_SOCKET when set. dataDir is
 // unused on Windows.
-func Endpoint(string) string {
+func Endpoint(dataDir string) string {
 	if v := os.Getenv("LANFLOW_SOCKET"); v != "" {
 		return v
 	}
+	return defaultEndpoint(dataDir)
+}
+
+func defaultEndpoint(string) string {
 	sid, err := currentSID()
 	if err != nil {
 		return fmt.Sprintf(`\\.\pipe\lanflow-pid-%d`, os.Getpid())
@@ -53,8 +57,8 @@ func Listen(dataDir string) (net.Listener, error) {
 	return &peerListener{Listener: l}, nil
 }
 
-func dialEndpoint(ctx context.Context, dataDir string) (net.Conn, error) {
-	c, err := winio.DialPipeContext(ctx, Endpoint(dataDir))
+func dialAddr(ctx context.Context, addr string) (net.Conn, error) {
+	c, err := winio.DialPipeContext(ctx, addr)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
 			return nil, ErrNotRunning
@@ -170,17 +174,36 @@ func peerProc(conn net.Conn) (pid int, exe string, err error) {
 	if err := windows.GetNamedPipeClientProcessId(windows.Handle(fc.Fd()), &id); err != nil {
 		return 0, "", err
 	}
-	proc, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, id)
+	exe, err = pidExe(int(id))
+	return int(id), exe, err
+}
+
+// pidExe is the executable of pid.
+func pidExe(pid int) (string, error) {
+	proc, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
-		return int(id), "", err
+		return "", err
 	}
 	defer windows.CloseHandle(proc)
 	buf := make([]uint16, 32768)
 	n := uint32(len(buf))
 	if err := windows.QueryFullProcessImageName(proc, 0, &buf[0], &n); err != nil {
-		return int(id), "", err
+		return "", err
 	}
-	return int(id), windows.UTF16ToString(buf[:n]), nil
+	return windows.UTF16ToString(buf[:n]), nil
+}
+
+// startedExe: Windows does not delete the file of a running program.
+func startedExe(pid int) (string, error) { return pidExe(pid) }
+
+// FakeEndpoint is the pipe of the fake backend (LANFLOW_FAKE=1), apart
+// from the one the real service uses.
+func FakeEndpoint() string {
+	sid, err := currentSID()
+	if err != nil {
+		return fmt.Sprintf(`\\.\pipe\lanflow-fake-pid-%d`, os.Getpid())
+	}
+	return `\\.\pipe\lanflow-fake-` + sid
 }
 
 func processSID(pid uint32) (string, error) {
