@@ -89,7 +89,7 @@
   | `OkText` | 4.25 | 4.20 | 4.40 |
 
   浅色的 `FloatSunk` 就是 `Bg`，上表 `Bg` 那一列同样适用。深色有两种：`Muted` 放在选中且悬停的行上，4.29；`Muted` 放在 `FloatTrack`、`SunkTrack` 上，约 4.1，这两种底上只放 `Text`。其余文字与底色的组合，浅色、深色、悬停时都达标。`Placeholder` 只放在 `Card`、`Track`、`FloatField` 和 `FloatSunk` 上。
-- **浮层**：浮在内容上的一律用 `Float` 打底，深色里比卡片亮一级。浮层里分两层：浮层本身，和下沉进去的块（`env.Sunk`，`FloatSunk` 底，圆角 `SunkRadius`；对话框里的 `env.Card` 就是它）。输入框、分段、进度条和方块用 `env.Groove`：页面上是 `Track`，下沉块里是 `FloatField`，深色的浮层上是 `FloatSunk`（深色的 `Float` 与 `Track` 同色）。次按钮在下沉块里用 `SunkTrack`，在浮层上写成 `OnCard` 的用 `FloatTrack`。行间线用 `env.CardHair`（下沉块 `SunkHair`，页面 `Hair`），直接画在浮层上的用 `FloatHair`。不要在浮层里直接写 `Track`、`Hair`、`Line`、`Selected`。提示条还没改，仍用 `Toast`。
+- **浮层**：浮在内容上的一律用 `Float` 打底，深色里比卡片亮一级。浮层里分两层：浮层本身，和下沉进去的块（`env.Sunk`，`FloatSunk` 底，圆角 `SunkRadius`；对话框里的 `env.Card` 就是它）。输入框、分段、进度条和方块用 `env.Groove`：页面上是 `Track`，下沉块里是 `FloatField`，深色的浮层上是 `FloatSunk`（深色的 `Float` 与 `Track` 同色）。分段控件例外：浅色下沉块里的槽用 `Track`，因为 `FloatField` 与滑块同为白色（增强对比度时两者都有描边，不换）。次按钮在下沉块里用 `SunkTrack`，在浮层上写成 `OnCard` 的用 `FloatTrack`。行间线用 `env.CardHair`（下沉块 `SunkHair`，页面 `Hair`），直接画在浮层上的用 `FloatHair`。不要在浮层里直接写 `Track`、`Hair`、`Line`、`Selected`。提示条还没改，仍用 `Toast`。
 - **延迟**：≤300 用 `OkText`，301–800 用 `WarnText`，>800 或「超时」用 `BadText`，「未测」用 `Muted`。
 - **路由配色**：主路由 `Main`，第二条 `Up`，第三条起依次用 `Routes`；直连永远用 `Direct`，拒绝用 `Reject`，「其他节点」用 `Other`：两者在图里相邻，不能都是相近的灰，由 `TestRouteOtherStandsApart` 检查；`TestRouteColorsApart` 两两比较，并模拟红绿色弱。一律用 `env.RouteColorsFor(主题, API.ExitRoutes(), 其他节点…)` 取：传入同一份出口，同一个节点在概览、连接、统计里颜色才相同。
 - **主题**：`c.Theme()` 的字段由令牌填好，MyGo 自带控件因此也是这套颜色。注意名称差别：`Theme.AccentText` 是强调底上的白字，`Tokens(c).AccentText` 是强调色的文字。

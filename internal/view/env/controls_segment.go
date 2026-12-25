@@ -163,7 +163,13 @@ func segments(c *ui.Context, items, names []string, sel int, onPick func(int), s
 	k, s := Tokens(c), Sizes(c)
 	picked := sel
 	parts := ui.SegmentedBase(c, &picked, len(items))
-	track := parts.Track.Radius(RadiusFull).Background(Groove(c)).AlignItems(ui.Stretch).
+	ground := Groove(c)
+	// A light sunk block's fields are white, as the slider is: its slot is a
+	// page's. With increased contrast both have an outline.
+	if inSunk(c) && !c.Theme().Dark && k.OutlineWidth == 0 {
+		ground = k.Track
+	}
+	track := parts.Track.Radius(RadiusFull).Background(ground).AlignItems(ui.Stretch).
 		Shrink(1).MinWidth(0).MaxWidthPercent(100)
 	if k.OutlineWidth > 0 {
 		track.Border(k.OutlineWidth, k.Outline)

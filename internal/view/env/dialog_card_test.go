@@ -1,6 +1,7 @@
 package env_test
 
 import (
+	"image/color"
 	"testing"
 	"time"
 
@@ -96,6 +97,7 @@ func TestDialogGrounds(t *testing.T) {
 			handles := map[string]*ui.Handle{}
 			places := map[string]ui.Rect{}
 			text := ""
+			var edge, hair ui.Color
 			bind := func(name string, el ui.Element) {
 				h := handles[name]
 				if h == nil {
@@ -119,10 +121,12 @@ func TestDialogGrounds(t *testing.T) {
 				env.Dialog(c.Key("dialog"), &open, env.DialogOptions{Title: "对话框", Width: 340}, func() {
 					ui.Column(c.Key("plain")).Gap(8).AlignItems(ui.Start).Children(func() {
 						controls(c, "")
+						edge = env.Edge(c)
 						bind("long", ui.Column(c).Width(200).Children(func() { env.LongText(c, "长文", false) }))
 					})
 					env.Card(c).Padding(12).Gap(8).AlignItems(ui.Start).Children(func() {
 						controls(c, "sunk ")
+						hair = env.CardHair(c)
 						bind("sunk plain button", env.Button(c, env.Btn{Kind: env.Secondary, Label: "按钮"}))
 					})
 				}, nil)
@@ -140,6 +144,24 @@ func TestDialogGrounds(t *testing.T) {
 				px := tt.Image().RGBAAt(int(b.X+5), int(b.Y+b.H/2))
 				if got := (ui.Color{R: px.R, G: px.G, B: px.B, A: px.A}); got == ground {
 					t.Errorf("form %d dark=%v: %s is %v, as what it lies on", form, dark, name, got)
+				}
+			}
+			// The slider of a segmented control, the second of its two chosen,
+			// against its slot beside it.
+			for _, name := range []string{"segment", "sunk segment"} {
+				b := places[name]
+				at := func(x float32) color.RGBA { return tt.Image().RGBAAt(int(x), int(b.Y+b.H/2)) }
+				if slot, slider := at(b.X+5), at(b.X+b.W-8); slot == slider {
+					t.Errorf("form %d dark=%v: the %s's slider is %v, as its slot", form, dark, name, slider)
+				}
+			}
+			// The lines: around a box in the dialog, between a card's rows.
+			if dark {
+				if r := contrastOf(edge, k.Float); r < 1.32 {
+					t.Errorf("form %d: an edge in a dialog is %.2f:1", form, r)
+				}
+				if r := contrastOf(hair, k.FloatSunk); r < 1.2 {
+					t.Errorf("form %d: a line in a dialog's card is %.2f:1", form, r)
 				}
 			}
 			for _, name := range []string{"input", "segment", "button", "long"} {

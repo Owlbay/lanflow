@@ -59,6 +59,7 @@ func TestBannerSlotMoves(t *testing.T) {
 	s := newSlots(false, true, false)
 	at := s.y(t, "甲下")
 	other := s.y(t, "乙下") - at
+	shown := float32(0) // the room the first takes once open
 	if at != 0 {
 		t.Fatalf("a banner not shown takes room: %v", at)
 	}
@@ -73,21 +74,73 @@ func TestBannerSlotMoves(t *testing.T) {
 				t.Errorf("closed, it still takes %v", end)
 			}
 		}
-		between := 0
+		was := float32(0)
+		if !show {
+			was = shown
+		} else {
+			shown = end
+		}
+		low, between := false, 0
 		for i, y := range first {
-			if y > 4 && y < full-4 {
+			if y > 0 && y < shown/2 {
+				low = true
+			}
+			if y > 4 && y < shown-4 {
 				between++
 			}
-			if i > 0 && (show && y < first[i-1] || !show && y > first[i-1]) {
+			step := y - was
+			if !show {
+				step = -step
+			}
+			if step < 0 {
 				t.Errorf("show=%v: it goes back and forth: %v", show, first)
 			}
+			// No jump, and the last step, to rest, is a small one.
+			if step > 0.35*shown || !show && y == 0 && was > 4 {
+				t.Errorf("show=%v: it jumps from %v to %v in frame %d of %v", show, was, y, i, first)
+			}
+			was = y
 			if d := second[i] - y - other; d > 0.5 || d < -0.5 {
 				t.Errorf("show=%v: the other banner changed by %v in frame %d", show, d, i)
 			}
 		}
-		if between < 3 {
+		if !low || between < 3 || full < 20 {
 			t.Errorf("show=%v: no frames in between: %v", show, first)
 		}
+	}
+}
+
+// TestBannerSlotClosingInert: a button of a banner on its way out does
+// nothing.
+func TestBannerSlotClosingInert(t *testing.T) {
+	show, clicks := true, 0
+	tt := frame(env.FormDesktop, false, ui.Preferences{}, func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			env.BannerSlot(c.Key("b"), show, env.BannerPlace{}, "info", "说明", func() {
+				env.Button(c, env.Btn{Kind: env.Secondary, Label: "按钮", OnClick: func() { clicks++ }})
+			})
+		})
+	})
+	tt.Advance(time.Second)
+	b, ok := tt.AccessByRole(ui.RoleButton, "按钮")
+	if !ok {
+		t.Fatal("no button")
+	}
+	// Near its top, which the closing banner still shows.
+	x, y := b.Bounds.X+b.Bounds.W/2, b.Bounds.Y+4
+	tt.ClickAt(x, y)
+	if clicks != 1 {
+		t.Fatalf("shown, %d clicks", clicks)
+	}
+	show = false
+	tt.Frame()
+	tt.Advance(16 * time.Millisecond)
+	if !tt.HasText("按钮") {
+		t.Fatal("it closed at once")
+	}
+	tt.ClickAt(x, y)
+	if clicks != 1 {
+		t.Errorf("closing, its button was pressed: %d clicks", clicks)
 	}
 }
 
