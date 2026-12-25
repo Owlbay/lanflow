@@ -246,13 +246,17 @@ func TestCancelStartInLine(t *testing.T) {
 			if err := h.s.StartCore(); err != nil {
 				t.Fatal(err)
 			}
+			// The context of a start outlives it, until the next cancel. Without
+			// one, a new context tells that the call below is in line; a cancel
+			// that came before that would not be for it.
+			cancelStart(t, h)
 			starts := mgrStarts(h)
 			h.s.opMu.Lock()
 			waiting := run(func() error { return call(h) })
 			if !waitFor(func() bool { h.s.mu.Lock(); defer h.s.mu.Unlock(); return h.s.startCtx != nil }) {
+				h.s.opMu.Unlock()
 				t.Fatal("not in line")
 			}
-			time.Sleep(20 * time.Millisecond)
 			cancelStart(t, h)
 			h.s.opMu.Unlock()
 			returnsNil(t, waiting)
