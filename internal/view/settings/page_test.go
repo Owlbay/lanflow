@@ -15,6 +15,7 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 )
 
@@ -1069,5 +1070,36 @@ func TestLanguageMenu(t *testing.T) {
 		if got := f.Settings().Language; got != c.code {
 			t.Fatalf("%s stored as %q, want %q", c.choose, got, c.code)
 		}
+	}
+}
+
+// 开机时启动 turned off in the system is said so, with the way there, in
+// place of a switch that would claim otherwise.
+func TestGeneralLoginItemOffInSystemSettings(t *testing.T) {
+	f := fake.NewInstant()
+	s := f.Settings()
+	s.OpenAtLogin = true
+	if err := f.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	f.SetPermission(perm.LoginItem, perm.Blocked, false)
+	e, _ := testEnv(f)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 800)
+	if !tt.HasText("已在系统设置里关闭") || !tt.HasText("打开系统设置") {
+		t.Fatalf("general tab: %q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleSwitch, "开机时启动"); ok {
+		t.Fatal("a switch still claims Lanflow starts at login")
+	}
+
+	f.SetPermission(perm.LoginItem, perm.Allowed, false)
+	tt.Frame()
+	if tt.HasText("已在系统设置里关闭") {
+		t.Fatalf("still says off: %q", tt.Texts())
+	}
+	clickRole(t, tt, ui.RoleSwitch, "开机时启动")
+	if f.Settings().OpenAtLogin {
+		t.Fatal("OpenAtLogin not cleared")
 	}
 }

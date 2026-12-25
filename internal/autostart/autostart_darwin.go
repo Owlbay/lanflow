@@ -92,3 +92,14 @@ func enabled(exe string) bool {
 	have, err := os.ReadFile(path)
 	return err == nil && bytes.Equal(have, plist(exe))
 }
+
+func state() (present, off bool) {
+	path, err := plistPath()
+	if err != nil {
+		return false, false
+	}
+	if _, err := os.Stat(path); err != nil {
+		return false, false
+	}
+	return true, legacyStatus(path) == smRequiresApproval
+}

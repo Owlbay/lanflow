@@ -18,3 +18,8 @@ func Apply(exe string, on bool) (changed bool, err error) { return apply(exe, on
 
 // Enabled reports whether the login starts exe.
 func Enabled(exe string) bool { return enabled(exe) }
+
+// State reports whether the login has an entry of Lanflow's, and whether the
+// user turned it off in the system's settings (macOS 登录项, Windows' list of
+// startup apps).
+func State() (present, off bool) { return state() }

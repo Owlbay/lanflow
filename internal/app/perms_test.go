@@ -521,7 +521,7 @@ var cancelCases = map[Permission]struct {
 	perm.LocalNetwork: {cases: map[string]cancelCase{"asked for": dismissedCase(perm.LocalNetwork)}},
 	perm.InstallApps:  {cases: map[string]cancelCase{"asked for": dismissedCase(perm.InstallApps)}},
 	perm.Shortcuts:    {waits: "permission-on-use/T11"},
-	perm.LoginItem:    {waits: "permission-on-use/T11"},
+	perm.LoginItem:    {cases: map[string]cancelCase{"asked for": dismissedCase(perm.LoginItem)}},
 	perm.Location: {cases: map[string]cancelCase{
 		"add Wi-Fi rule": {
 			prepare: func(h *harness) {

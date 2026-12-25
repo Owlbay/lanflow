@@ -54,14 +54,28 @@ func enabled(exe string) bool {
 	}
 	defer k.Close()
 	have, _, err := k.GetStringValue(Label)
-	if err != nil || !strings.EqualFold(have, command(exe)) {
-		return false
+	return err == nil && strings.EqualFold(have, command(exe)) && !turnedOff()
+}
+
+func state() (present, off bool) {
+	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE)
+	if err != nil {
+		return false, false
 	}
+	defer k.Close()
+	if _, _, err := k.GetStringValue(Label); err != nil {
+		return false, false
+	}
+	return true, turnedOff()
+}
+
+// turnedOff reports whether the user switched the Run entry off.
+func turnedOff() bool {
 	a, err := registry.OpenKey(registry.CURRENT_USER, approvedKey, registry.QUERY_VALUE)
 	if err != nil {
-		return true
+		return false
 	}
 	defer a.Close()
-	state, _, err := a.GetBinaryValue(Label)
-	return err != nil || len(state) == 0 || state[0]&1 == 0
+	record, _, err := a.GetBinaryValue(Label)
+	return err == nil && approvalOff(record)
 }

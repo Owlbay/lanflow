@@ -8,6 +8,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/logs"
 )
@@ -40,11 +41,27 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 	p.dataSection(c)
 }
 
+// loginRow is 开机时启动 as the system has it: turned off in the system's
+// settings, the switch would claim otherwise and could not change that.
+func (p *Page) loginRow(c *ui.Context, s model.Settings) {
+	asked := ui.Local(ui.Box(c.Key("login-item")).Absolute(), "asked", func() bool { return false })
+	if !*asked { // nothing tells of a change in the system's settings
+		*asked = true
+		p.e.RecheckPermissions()
+	}
+	n := p.e.PermissionNote(env.PermissionUse{ID: perm.LoginItem, Impact: i18n.T("已在系统设置里关闭")})
+	if s.OpenAtLogin && n.Missing {
+		p.e.PermissionRow(c, i18n.T("开机时启动"), n, nil)
+		return
+	}
+	p.switchRow(c, i18n.T("开机时启动"), "", s.OpenAtLogin, func(on bool) { s.OpenAtLogin = on; p.save(s, "", nil) })
+}
+
 // launchRows are the rows of 常规 a computer alone has: starting up and
 // closing the window.
 func (p *Page) launchRows(c *ui.Context, s model.Settings) {
 	e := p.e
-	p.switchRow(c, i18n.T("开机时启动"), "", s.OpenAtLogin, func(on bool) { s.OpenAtLogin = on; p.save(s, "", nil) })
+	p.loginRow(c, s)
 	p.switchRow(c, i18n.T("启动后自动开启系统代理"), "", s.AutoSystemProxy, func(on bool) { s.AutoSystemProxy = on; p.save(s, "", nil) })
 	where, tray := i18n.T("通知区域"), i18n.T("隐藏到托盘")
 	if e.Mac {

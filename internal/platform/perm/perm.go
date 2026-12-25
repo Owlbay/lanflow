@@ -157,6 +157,7 @@ func System() Items {
 	addICloud(m)        // icloud_*.go
 	addInstallApps(m)   // installapps_*.go
 	addVPN(m)           // vpn.go
+	addLoginItem(m)     // loginitem_*.go
 	return m
 }
 

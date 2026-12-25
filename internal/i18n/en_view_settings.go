@@ -505,6 +505,8 @@ func init() {
 			"重启后 Fake-IP 与域名的对应关系不变":          "Fake-IP to domain mappings survive a restart",
 			"阻止绕过 TUN 的流量；个别局域网设备可能无法访问":      "Blocks traffic that bypasses the TUN; a few LAN devices may become unreachable",
 			"默认 www.gstatic.com/generate_204": "Default: www.gstatic.com/generate_204",
+
+			"已在系统设置里关闭": "Turned off in System Settings",
 		}
 	})
 }
