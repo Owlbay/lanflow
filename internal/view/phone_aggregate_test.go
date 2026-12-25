@@ -23,7 +23,7 @@ func TestPhoneAggregateTouchTargets(t *testing.T) { mobileLooks(t, testPhoneAggr
 
 func testPhoneAggregateTouchTargets(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	for _, lang := range []string{i18n.ZH, i18n.EN} {
+	for _, lang := range i18n.Languages {
 		i18n.SetLang(lang)
 		aggregateTouchTargets(t, lang)
 	}
@@ -37,7 +37,7 @@ func aggregateTouchTargets(t *testing.T, lang string) {
 	api, s, tt := newPhoneSketch(t)
 	aggregatePrep()(t, api, s, tt)
 	tt.SetSize(width, 9000) // all of the page at once
-	english := &englishChecker{t: t, data: append(api.DataStrings(), "自建", "台湾", "日本", "美国", i18n.Autonym(i18n.ZH)), seen: map[string]bool{}}
+	left := newChineseChecker(t, lang, append(api.DataStrings(), "自建", "台湾", "日本", "美国")...)
 	check := func(where string) {
 		t.Helper()
 		where = "aggregate " + lang + ": " + where
@@ -49,8 +49,8 @@ func aggregateTouchTargets(t *testing.T, lang string) {
 				t.Errorf("%s: %q runs off the screen: %+v", where, a.Name, a.Bounds)
 			}
 		}
-		if lang == i18n.EN {
-			english.frame(where, tt)
+		if lang != i18n.ZH {
+			left.frame(where, tt)
 		}
 	}
 	press := func(label string) {
@@ -65,7 +65,7 @@ func aggregateTouchTargets(t *testing.T, lang string) {
 	press(i18n.T("高级模式"))
 	press(i18n.T("生成配置"))
 	check("preview")
-	press(profile.AggModule(profile.AggModSelect).Name(lang))
+	press(profile.AggGroupName(model.AggregateGroup{ID: profile.AggModSelect}, lang))
 	check("preview, a group open")
 	press("YAML")
 	check("preview, YAML")

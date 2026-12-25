@@ -1,0 +1,17 @@
+<resources>
+    <string name="lanflow_tile_label">Lanflow</string>
+    <string name="lanflow_widget_name">Lanflow プロキシ</string>
+    <string name="lanflow_widget_description">プロキシのオン・オフ、ルーティングモードの切り替え、ノードと通信速度の確認ができます</string>
+    <string name="lanflow_widget_compact_name">Lanflow クイックスイッチ</string>
+    <string name="lanflow_widget_compact_description">ワンタップでプロキシをオン・オフします</string>
+    <string name="lanflow_widget_default_title">Lanflow</string>
+    <string name="lanflow_widget_default_status">未接続</string>
+    <string name="lanflow_widget_default_mode">ルール</string>
+    <string name="lanflow_widget_default_node">ボタンをタップして接続します</string>
+    <string name="lanflow_widget_toggle_cd">プロキシを切り替え</string>
+    <string name="lanflow_widget_mode_cd">ルーティングモードを切り替え</string>
+    <string name="lanflow_widget_status_connecting">接続中…</string>
+    <string name="lanflow_widget_status_connected">接続済み</string>
+    <string name="lanflow_widget_connect_vpn">VPN を接続</string>
+    <string name="lanflow_widget_disconnect_vpn">VPN を切断</string>
+</resources>

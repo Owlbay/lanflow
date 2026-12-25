@@ -1063,7 +1063,9 @@
         "language": {
           "enum": [
             "zh",
-            "en"
+            "en",
+            "ja",
+            "ko"
           ],
           "type": [
             "string",

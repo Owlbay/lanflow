@@ -374,7 +374,8 @@ func (p *Page) heroError(c *ui.Context, st model.Status) {
 	})
 }
 
-// firstSentence is what s says first, in Chinese or in English.
+// firstSentence is what s says first, in any of the languages: they end a
+// sentence with 。 or a full stop.
 func firstSentence(s string) string {
 	s, _, _ = strings.Cut(s, ". ")
 	if i := strings.IndexRune(s, '\u3002'); i >= 0 {

@@ -7,7 +7,7 @@ import (
 
 // newService wires the real service (internal/app). When it cannot be
 // created main tells the user and exits (backend in main.go). lang is the
-// language of a first run ("zh" or "en").
+// language of a first run (one of i18n.Languages).
 func newService(lang string) (app.API, error) {
 	o := app.DefaultOptions("Lanflow")
 	o.Language = lang
