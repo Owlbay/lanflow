@@ -19,14 +19,26 @@ type segmentMotion struct {
 	sel      int
 	from, to span // to as painted last
 	way      glide
-	// room is what the segments had to share in the frame painted last, if
-	// that is less than their texts take; else 0.
-	room float32
+	// room is what the segments had to share in the last frame, if that is
+	// less than their texts take, which is need; else 0.
+	room, need float32
 	// scroll is where one stands that scrolls for want of room.
 	scroll ui.ScrollState
+	chosen ui.Element // the segment chosen, as built last
 }
 
 type span struct{ x, w float32 }
+
+// share notes that the control is w wide, and reports whether that changes room.
+func (m *segmentMotion) share(w float32) bool {
+	room := max(w-2*segmentInset, 1)
+	if room > m.need-0.5 {
+		room = 0
+	}
+	was := m.room
+	m.room = room
+	return room != was
+}
 
 func (m *segmentMotion) mid(v float32) span {
 	return span{lerp(m.from.x, m.to.x, v), lerp(m.from.w, m.to.w, v)}
@@ -182,11 +194,19 @@ func segments(c *ui.Context, items, names []string, sel int, onPick func(int), s
 			m.way.set(c)
 		}
 	}
+	if w := track.LayoutBounds().W; w > 0 && m.need > 0 && m.room == 0 {
+		// Out of sight it is laid out, not painted. Were it to become a strip
+		// only once the focus brings it into sight, the focus would be lost.
+		if _, _, fits := segmentWidths(c, items, max(w-2*segmentInset, 1)); !fits {
+			m.share(w)
+		}
+	}
 	room := m.room
 	if scroll != nil {
 		room = 0 // each as wide as it needs
 	}
 	least, need, fits := segmentWidths(c, items, room)
+	m.need = need
 	strip := scroll != nil || !fits
 	pads, sizes := make([]float32, len(items)), make([]float32, len(items)) // sizes: of the text, if not the usual one
 	for i, item := range items {
@@ -285,13 +305,9 @@ func segments(c *ui.Context, items, names []string, sel int, onPick func(int), s
 	} else {
 		track.PaddingX(segmentInset).Children(build)
 	}
+	m.chosen = chosen
 	track.Draw(func(p *ui.Painter, r ui.Rect) {
-		room := max(r.W-2*segmentInset, 1)
-		if room > need-0.5 {
-			room = 0
-		}
-		if room != m.room {
-			m.room = room
+		if m.share(r.W) {
 			c.Invalidate() // fit the segments to it
 		}
 		if !strip {
@@ -305,6 +321,15 @@ func segments(c *ui.Context, items, names []string, sel int, onPick func(int), s
 		}
 	}
 	return track
+}
+
+// FocusSegment gives the focus to the chosen segment of seg, a Segment just
+// built: what had it is gone.
+func FocusSegment(seg ui.Element) {
+	m := ui.Local(seg, "slider", func() segmentMotion { return segmentMotion{} })
+	if m.chosen.Valid() {
+		m.chosen.Focus()
+	}
 }
 
 // stripFade is how wide a strip's fading edge is, the chevron's room

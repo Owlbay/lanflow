@@ -345,7 +345,9 @@ func (b *Background) setTUN(on bool) {
 	if b.api.Status().TUNChanging != "" {
 		return
 	}
-	if on && !b.api.TUNHelperInstalled() {
+	// Without a helper, or with one to be installed anew, the window says so
+	// first (env.SetTUN).
+	if on && (!b.api.TUNHelperInstalled() || b.api.Status().HelperReinstall) {
 		b.showWindow(OpenTUN)
 		return
 	}

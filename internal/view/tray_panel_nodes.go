@@ -14,39 +14,12 @@ import (
 	"lanflow/internal/view/env"
 )
 
-func (p *trayPanel) nodesCard(c *ui.Context, st model.Status, conn env.ConnState, px model.ProxySnapshot, capRow, consentRow bool, pendingGroup, pendingNode, pendingFixGroup string, pendingFix *string) {
+// nodesCard fills the card of the nodes, while the core runs.
+func (p *trayPanel) nodesCard(c *ui.Context, st model.Status, px model.ProxySnapshot, capRow, consentRow bool, pendingGroup, pendingNode, pendingFixGroup string, pendingFix *string) {
 	api := p.h.hostAPI()
-	run := st.Core == model.CoreRunning
-	tk, s := env.Tokens(c), env.Sizes(c)
-	k := kit{}
+	tk := env.Tokens(c)
 
-	p.card(c).Clip().Shrink(1).MinHeight(0).Children(func() {
-		if !st.HasSubscriptions {
-			ui.Column(c).Padding(16, 12).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
-				ui.Box(c).TextColor(tk.Muted).Children(func() { k.Icon(c, "subs", 22) })
-				env.Text(c, env.TextBodyStrong, i18n.T("还没有订阅"))
-				if env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("打开 Lanflow 导入")}).Clicked() {
-					p.openWindow("")
-				}
-			})
-			return
-		}
-		if !run {
-			ui.Column(c).Padding(16, 12).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
-				ui.Box(c).TextColor(tk.Muted).Children(func() { k.Icon(c, "power", 22) })
-				if conn == env.ConnStarting {
-					env.Text(c, env.TextBodyStrong, conn.Label())
-					env.Spinner(c, s.Icon, conn.Label())
-					return
-				}
-				env.Text(c, env.TextBodyStrong, i18n.T("内核未启动"))
-				if env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("启动内核"), Disabled: st.Core == model.CoreMissing}).Clicked() {
-					p.coreCall(true, api.StartCore)
-				}
-			})
-			return
-		}
-
+	p.card(c.Key("nodes")).Clip().Shrink(1).MinHeight(0).Transition(trayFadeIn(0)).Children(func() {
 		groups := visibleTrayGroups(px, st)
 		g, ok := p.activeGroup(groups, px, st)
 		if !ok {
@@ -137,7 +110,7 @@ func (p *trayPanel) nodesCard(c *ui.Context, st model.Status, conn env.ConnState
 					loc := env.Button(c.Key("tray-locate"), env.Btn{Kind: env.Plain, Icon: "locate", IconOnly: true, Label: i18n.T("定位当前节点")})
 					if loc.Clicked() {
 						p.locateUntil = c.Now().Add(trayLocateTime)
-						p.locateShown = false
+						p.locateBuilt = 0
 					}
 				}
 
@@ -175,16 +148,22 @@ func (p *trayPanel) nodesCard(c *ui.Context, st model.Status, conn env.ConnState
 		selectable := g.Type == model.GroupSelect
 
 		p.nodeList.Key = func(i int) any { return g.Name + "\x00" + nodes[i] }
-		if !p.locateUntil.IsZero() && !p.locateShown {
+		locate := !p.locateUntil.IsZero() && p.locateBuilt < 3 // one that just appears shrinks a frame later, and knows it in the next
+		if locate {
 			if idx := slices.Index(nodes, now); idx >= 0 {
 				p.nodeList.ScrollTo(idx, ui.Center)
 			}
-			p.locateShown = true
+			p.locateBuilt++
 		}
 
-		ui.List(c.Key("tray-nodes"), &p.nodeList, len(nodes), func(i int) {
+		list := ui.List(c.Key("tray-nodes"), &p.nodeList, len(nodes), func(i int) {
 			p.nodeRow(c, g, nodes[i], now, fixed, selectable, px, groupNames)
 		}).Height(listH).Shrink(1).MinHeight(min(listH, 2*trayNodeRowH)).FillWidth().Label(g.Name)
+		if locate { // what is over the footer may scroll, too
+			list.ScrollIntoView()
+			c.Invalidate()
+		}
+		p.rows, p.rowsLeast = list, min(listH, 2*trayNodeRowH)
 	})
 }
 
@@ -305,9 +284,10 @@ func (p *trayPanel) allGroupsBrowser(c *ui.Context, groups []model.ProxyGroup, a
 	listH := float32(shown) * trayGroupRowH
 
 	p.groupList.Key = func(i int) any { return filtered[i].Name }
-	ui.List(c.Key("tray-groups-list"), &p.groupList, len(filtered), func(i int) {
+	list := ui.List(c.Key("tray-groups-list"), &p.groupList, len(filtered), func(i int) {
 		p.groupBrowserRow(c, filtered[i], filtered[i].Name == active, px, pendingGroup, pendingNode)
 	}).Height(listH).Shrink(1).MinHeight(min(listH, 2*trayGroupRowH)).FillWidth().Label(i18n.T("全部代理组"))
+	p.rows, p.rowsLeast = list, min(listH, 2*trayGroupRowH)
 }
 
 func (p *trayPanel) groupBrowserRow(c *ui.Context, gr model.ProxyGroup, cur bool, px model.ProxySnapshot, pendingGroup, pendingNode string) {
@@ -419,7 +399,7 @@ func (p *trayPanel) nodeRow(c *ui.Context, g model.ProxyGroup, n, now, fixed str
 			tint = true
 		} else {
 			p.locateUntil = time.Time{}
-			p.locateShown = false
+			p.locateBuilt = 0
 		}
 	}
 

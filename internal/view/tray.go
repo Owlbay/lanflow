@@ -60,6 +60,8 @@ type tray struct {
 	panelIcons    map[string]ui.ImageSource        // cached flyout group icons across toggles
 	panelIconFail map[string]bool                  // flyout group icons that failed to decode
 	panelIconInk  map[string][2]procicon.Ink       // what they are painted in, light and dark
+	work          *trayWork                        // what the panel has under way, UI thread only
+	ranSub        string                           // the subscription the core last ran with; "" for none seen
 
 	// The node delays the menu shows: a change of them alone rebuilds the
 	// menu at most every trayDelayGap (refresh).
@@ -290,6 +292,8 @@ func (tr *tray) changed(t app.Topic) {
 	case app.TopicStatus, app.TopicProxies, app.TopicSubs, app.TopicSettings:
 		tr.refresh(false)
 		tr.invalidatePanel()
+	case app.TopicPerms, app.TopicCoreDownload: // the panel alone shows them
+		tr.invalidatePanel()
 	}
 }
 
@@ -304,6 +308,9 @@ func (tr *tray) refresh(force bool) {
 	capOn := api.CaptureStatus().Enabled
 	g, ok := mainGroup(px, st)
 	tr.mu.Lock()
+	if st.Core == model.CoreRunning {
+		tr.ranSub = st.CurrentSubscription
+	}
 	tr.look.State, tr.look.TUN, tr.look.Capture = trayart.StateOf(st), st.Core == model.CoreRunning && st.TUN, capOn
 	if ok {
 		tr.node = g.Now
@@ -325,6 +332,14 @@ func (tr *tray) refresh(force bool) {
 		return
 	}
 	tr.refreshMenuWith(force, st, px, subs, acc, capOn)
+}
+
+// ranWith reports whether the core, as far as is known, last ran with the
+// subscription id: a stopped core's groups are still those it had.
+func (tr *tray) ranWith(id string) bool {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return tr.ranSub == "" || tr.ranSub == id
 }
 
 func (tr *tray) refreshMenu(force bool) {

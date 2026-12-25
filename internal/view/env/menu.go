@@ -13,6 +13,10 @@ type MenuOptions struct {
 	End bool
 	// Open, when set, is whether the menu shows.
 	Open *bool
+	// Height, when set, is told how high the menu is with room for all its
+	// items, from its second frame on, and 0 while it does not show: for a
+	// window that makes the room.
+	Height *float32
 }
 
 // menuMost is how many choices a menu is for; a Select of more is a Pick.
@@ -37,9 +41,22 @@ const menuEdge = 8
 //		if env.DeleteItem(m, "删除").Chosen() { … }
 //	})
 func Menu(c *ui.Context, button ui.Element, build func(m *ui.Menu), options ...MenuOptions) ui.Element {
-	o := ui.PopoverMenuButtonOptions{Panel: func(p ui.Element) { menuPanel(c, p) }, Item: func(it ui.Element) { menuItem(c, it) }}
+	var height *float32
+	o := ui.PopoverMenuButtonOptions{Item: func(it ui.Element) { menuItem(c, it) }, Panel: func(p ui.Element) {
+		at := menuPanel(c, p)
+		if height == nil {
+			return
+		}
+		if h := p.LayoutBounds().H; h > 0 {
+			*height = h + at.MaxY
+		} else {
+			c.Invalidate() // it is laid out by then
+		}
+	}}
 	for _, m := range options {
-		o.Open = m.Open
+		if o.Open, height = m.Open, m.Height; height != nil {
+			*height = 0
+		}
 		if m.End {
 			o.At, o.Self = ui.AnchorBottomEnd, ui.AnchorTopEnd
 		}
@@ -112,8 +129,9 @@ func Select(c *ui.Context, label string, value *string, options []string) ui.Ele
 	})
 }
 
-// menuPanel is a menu's look and the way it comes and goes.
-func menuPanel(c *ui.Context, p ui.Element) {
+// menuPanel is a menu's look and the way it comes and goes. It returns how far
+// the menu is scrolled.
+func menuPanel(c *ui.Context, p ui.Element) *ui.ScrollState {
 	k, s, form := Tokens(c), Sizes(c), FormOf(c)
 	p.Padding(menuPad).Radius(s.MenuRadius).Background(k.Float).Border(0, ui.Transparent).NoShadow().TextColor(k.Text)
 	Elevate(c, p, ElevPopup)
@@ -122,11 +140,12 @@ func menuPanel(c *ui.Context, p ui.Element) {
 	p.MinWidth(min(menuMinWidth[form], most)).MaxWidth(most) // longer items wrap
 	// Position alone: its colors change at once with the look.
 	line := max(k.OutlineWidth, 1) // around it under increased contrast, and in dark
-	menuMore(p, k.Float, s.MenuItem, line, s.MenuRadius-line)
+	at := menuMore(p, k.Float, s.MenuItem, line, s.MenuRadius-line)
 	p.AttachEdgeMargin(menuEdge).AttachedOrigin().Transition(ui.ElementTransition{
 		Duration: MotionMenu.Duration, Ease: ui.EaseOut, Position: true,
 		Enter: &ui.Motion{Scale: MenuScale}, Exit: &ui.Motion{Scale: MenuScale},
 	})
+	return at
 }
 
 // menuMore fades the last item in sight, item high, into the ground of p, a

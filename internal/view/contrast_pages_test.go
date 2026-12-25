@@ -90,19 +90,29 @@ func TestTrayPanelContrast(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{HighContrast: true})
 	tt.Frame()
 	k := env.TokensFor(false, true)
-	edge := func(label string, col ui.Color) bool {
-		a, ok := tt.Access(label)
-		if !ok {
-			t.Fatalf("no %q: %q", label, tt.Texts())
+	pass(tt, time.Second) // the switches are where they go
+	// The end of a pill is a curve, whose outermost pixel is not quite full.
+	outlined := func(x, y int) bool {
+		px, line := tt.Image().RGBAAt(x, y), k.SwitchOutline
+		return max(abs(int(px.R)-int(line.R)), abs(int(px.G)-int(line.G)), abs(int(px.B)-int(line.B))) < 16
+	}
+	for _, sw := range []struct {
+		label string
+		on    bool
+	}{{"内核开关", true}, {"系统代理", true}, {"TUN 模式", false}} {
+		b := traySwitch(t, tt, sw.label).Bounds
+		mid := int(b.Y + b.H/2)
+		if !outlined(int(b.X), mid) || !outlined(int(b.X+b.W)-1, mid) {
+			t.Errorf("%s has no outline", sw.label)
 		}
-		b := a.Bounds
-		return isColor(tt, int(b.X), int(b.Y+b.H/2), col) && isColor(tt, int(b.X)+1, int(b.Y+b.H/2), col)
-	}
-	if !edge("内核", k.AccentText) {
-		t.Error("the switch that is on has no heavy edge")
-	}
-	if edge("TUN 模式", k.AccentText) {
-		t.Error("the switch that is off looks on")
+		// The end its knob is not at.
+		x := int(b.X+b.W) - 6
+		if sw.on {
+			x = int(b.X) + 6
+		}
+		if isColor(tt, x, mid, k.Accent) != sw.on {
+			t.Errorf("%s: its groove does not say that on is %v", sw.label, sw.on)
+		}
 	}
 	a, ok := tt.Access("香港 01")
 	if !ok {

@@ -76,7 +76,7 @@ func TestTUNChanging(t *testing.T) {
 	window := newSketchTester(t, s.View, DefaultWidth, DefaultHeight)
 	s.navigate(env.Settings, "tun")
 
-	b := NewBackground(api, BackgroundOptions{ShowWindow: func(arg string) { t.Errorf("opened the window for %q", arg) }})
+	b := NewBackground(api, BackgroundOptions{Mac: true, ShowWindow: func(arg string) { t.Errorf("opened the window for %q", arg) }})
 	var mu sync.Mutex
 	var notified []string
 	b.notify = func(title, _ string, _ func()) { mu.Lock(); notified = append(notified, title); mu.Unlock() }

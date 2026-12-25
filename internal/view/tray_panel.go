@@ -1,10 +1,11 @@
 package view
 
 import (
-	"fmt"
 	"image"
-	"runtime"
+	"math"
+	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -19,27 +20,52 @@ import (
 
 const (
 	trayPanelWidth   = 352
-	trayPanelMinH    = 260
-	trayPanelMaxH    = 580
+	trayPanelMinH    = 120
+	trayPanelMaxH    = 600
 	trayNodeRowH     = 38
 	trayGroupRowH    = 42
-	trayButtonH      = 28 // the footer's and the subscription's buttons, lower than a page's
 	trayMaxNodeRows  = 5
 	trayGroupIconSz  = 14
 	trayGroupIconRad = 4
 	trayGroupIconPx  = 3 * trayGroupIconSz
 	trayLocateTime   = 1500 * time.Millisecond
 	trayCopiedTime   = 1800 * time.Millisecond
+	trayPanelPad     = 12 // around what the panel holds
+	trayGap          = 10 // between its parts
+	trayFootOver     = 6  // how much of its height the footer's margins over and under it take back
+	trayUnderFoot    = 8  // what shows of the window under the footer
+	trayMenuGaps     = 16 // between a menu and its button, and the window's edge
 	trayPanelRadius  = 12 // the flyout window's corners, and the panel's where it draws them
 )
 
 // trayPanel renders the scrollable popover/flyout panel anchored to the
 // system tray icon.
 type trayPanel struct {
-	tr     *tray
-	h      host
+	tr   *tray
+	h    host
+	work *trayWork
+	os   string // whose panel this is, as runtime.GOOS says it (trayOS)
+	// centered is whether the window stays centered on the screen as its
+	// height changes: on X11 alone.
+	centered bool
+
 	redraw func()
 	close  func()
+
+	tunAsk   *trayAsk // TUN's helper is asked about
+	focusTUN bool     // the question is over: its switch has the focus again
+	moreOpen bool     // the menu of ⋯
+	moreCmds bool     // it lists the terminal commands
+	moreSwap bool     // open it anew, with the other list
+
+	menuH    float32   // how high the menu is that shows, with room for all of it; 0 for none
+	menuGone time.Time // when one that closed is out of sight
+
+	rows      ui.Element // the list on the card of the nodes, as just built
+	rowsLeast float32    // how high it is at least
+
+	captureFocus bool // the switch of HTTPS 解密 has the focus
+	published    bool // the work knows that this panel shows
 
 	group       string
 	lastMode    model.Mode
@@ -51,7 +77,7 @@ type trayPanel struct {
 	groupList   ui.ListState
 	nodeList    ui.ListState
 	locateUntil time.Time
-	locateShown bool
+	locateBuilt int // how many times the list was scrolled there
 	copiedUntil time.Time
 
 	icons    map[string]ui.ImageSource
@@ -106,6 +132,18 @@ func newTrayPanel(tr *tray, h host) *trayPanel {
 	}
 	p.groupList.KeepOffset = true
 	p.nodeList.KeepOffset = true
+	if tr == nil {
+		p.work = newTrayWork(h)
+	} else {
+		if tr.work == nil {
+			tr.work = newTrayWork(h)
+		}
+		p.work = tr.work
+	}
+	p.setOS(trayOS(h))
+	if trayWayland(os.Getenv) {
+		p.centered = false
+	}
 	return p
 }
 
@@ -117,7 +155,15 @@ func (p *trayPanel) selectGroup(name string) {
 	p.groupView = false
 	p.revealGroup = true
 	p.locateUntil = time.Time{}
-	p.locateShown = false
+	p.locateBuilt = 0
+}
+
+// newPanel is a panel about to open: how the permissions stand is asked of the
+// system anew.
+func (tr *tray) newPanel() *trayPanel {
+	p := newTrayPanel(tr, tr.h)
+	p.work.e.RecheckPermissions()
+	return p
 }
 
 // togglePanel opens the tray flyout panel, or closes it if already open.
@@ -135,7 +181,13 @@ func (tr *tray) togglePanel() {
 		return
 	}
 
-	p := newTrayPanel(tr, tr.h)
+	p := tr.newPanel()
+	var shown atomic.Pointer[mygo.Window]
+	p.redraw = func() { // before anything else knows of p
+		if win := shown.Load(); win != nil {
+			win.Invalidate()
+		}
+	}
 	opts := mygo.FlyoutOptions{
 		Tray:         tr.t,
 		Placement:    mygo.PlacementBottom,
@@ -157,12 +209,13 @@ func (tr *tray) togglePanel() {
 		opts.Vibrancy = mygo.VibrancyPopover
 	}
 	win := mygo.NewFlyout(opts)
-	p.redraw = win.Invalidate
+	shown.Store(win)
 	p.close = win.Close
 
 	tr.mu.Lock()
 	if tr.closed {
 		tr.mu.Unlock()
+		p.work.gone(p)
 		win.Close()
 		return
 	}
@@ -171,6 +224,7 @@ func (tr *tray) togglePanel() {
 	tr.mu.Unlock()
 
 	win.OnClosed(func() {
+		p.work.gone(p)
 		tr.mu.Lock()
 		if tr.panel == win {
 			tr.panel = nil
@@ -191,15 +245,21 @@ func (tr *tray) closePanel() {
 
 func (tr *tray) invalidatePanel() {
 	tr.mu.Lock()
-	p := tr.panel
+	p := tr.panelUI
 	tr.mu.Unlock()
-	if p != nil {
-		p.Invalidate()
+	if p != nil && p.redraw != nil {
+		p.redraw()
 	}
 }
 
-// View builds the tray popover panel UI.
+// View builds the tray popover panel UI: how the connection stands, how the
+// traffic goes, through which node (specs/tray-panel §1).
 func (p *trayPanel) View(c *ui.Context) {
+	if !p.published {
+		p.published = true
+		p.work.shows(p)
+	}
+	p.work.drain()
 	env.ApplyTheme(c, env.FormDesktop)
 	// A window of its own: it asks for the menus drawn in it, as the shell does.
 	c.SetMenuPresentation(ui.PopoverMenus)
@@ -216,133 +276,203 @@ func (p *trayPanel) View(c *ui.Context) {
 	pc, pp, pm := p.pendingCore, p.pendingProxy, p.pendingMode
 	pGroup, pNode := p.pendingGroup, p.pendingNode
 	pFixGroup, pFix := p.pendingFixGroup, p.pendingFix
+	closingCapture := p.pendingCapture
 	p.mu.Unlock()
 
 	c.Root().Background(ui.Transparent)
-	// Never taller than the window: when the fonts run taller than the row
-	// budget of trayMaxVisibleRows assumes (Noto CJK on Linux), the node list
-	// gives up the difference so the footer stays on screen.
-	box := ui.Column(c).FillWidth().MaxHeightPercent(100).Padding(10, 12, 10, 12).Gap(8)
+	// Never taller than the window: the node list gives up what is too much,
+	// then what is over the footer scrolls, and the footer stays on screen.
+	// Nor shorter, the frame before the window follows it (menuRoom).
+	box := ui.Column(c).FillWidth().MinHeightPercent(100).MaxHeightPercent(100).PaddingBottom(trayPanelPad)
 	switch {
-	case c.Vibrancy():
-	case runtime.GOOS == "windows":
+	case trayMaterial(c):
+	case c.Vibrancy() || p.os == "windows": // the system draws the corners
 		box.Background(tk.Bg)
 	default:
 		box.Background(tk.Bg).Radius(trayPanelRadius).Border(1, tk.Line)
 	}
 
+	run := st.Core == model.CoreRunning
+	conn, _, _ := p.coreState(st, pc)
+	bare := !st.HasSubscriptions && !run && conn != env.ConnStarting
+	p.rows = ui.Element{}
 	box.Children(func() {
-		conn, _, cancel := p.coreState(st, pc)
-		p.header(c, st, capSt, conn, cancel)
-		if len(extra) > 0 {
-			p.consentBanner(c, extra)
+		var over ui.Element // the room (menuRoom)
+		if p.centered {
+			over = ui.Box(c.Key("over"))
 		}
-		p.controlsCard(c, st, set, capSt, pc, pp, pm)
-		p.nodesCard(c, st, conn, px, set.CaptureEnabled || capSt.Enabled, len(extra) > 0, pGroup, pNode, pFixGroup, pFix)
-		p.subscriptionCard(c, subs)
-		p.footer(c, st)
+		// It is as wide as the window: it would cut off the cards' shadows.
+		var body ui.Element
+		ui.Scroll(c.Key("scroll")).Shrink(1).MinHeight(0).Children(func() {
+			body = ui.Column(c.Key("body")).Padding(trayPanelPad, trayPanelPad, trayGap, trayPanelPad).Gap(trayGap)
+			body.Children(func() {
+				if bare {
+					p.noSubscription(c)
+				} else {
+					p.hero(c, st, px, pc)
+				}
+				if len(extra) > 0 {
+					p.consentStrip(c, extra)
+				}
+				if !bare {
+					p.controlsCard(c, st, set, capSt, conn, pp, pm, closingCapture)
+				}
+				if run {
+					p.nodesCard(c, st, px, capSt.Enabled || closingCapture, len(extra) > 0, pGroup, pNode, pFixGroup, pFix)
+				}
+			})
+		})
+		if p.os == "windows" {
+			over = ui.Box(c.Key("over"))
+		}
+		foot := p.footer(c, st, set, capSt, subs)
+		p.shrinkRows(c, body, foot)
+		p.menuRoom(over, foot, ui.Box(c.Key("under")))
 	})
+	p.shortcuts(c)
 }
 
-// card is env.Card, seen through where the window's material shows.
+// shrinkRows has the nodes, or the groups, give up the height that body, what is
+// over foot, has too much, down to rowsLeast; then body scrolls.
+func (p *trayPanel) shrinkRows(c *ui.Context, body, foot ui.Element) {
+	if !p.rows.Valid() {
+		return
+	}
+	rows, f := p.rows.LayoutBounds(), foot.LayoutBounds().H
+	if rows.H == 0 || f == 0 {
+		c.Invalidate() // they are laid out by then
+		return
+	}
+	least := rows.Y - body.LayoutBounds().Y + p.rowsLeast + trayGap
+	body.MaxHeight(max(least, trayPanelMaxH-trayPanelPad-f+trayFootOver))
+}
+
+// menuRoom makes the panel high enough for the menu that shows, which opens
+// from foot: it is drawn in the panel's window, which takes the panel's height,
+// a frame later. The room goes where the window grows, so that the button stays
+// where it is on the screen: under foot; on Windows, where the window stands on
+// its lower edge, over it; in a centered window half of it to either side.
+//
+// over and under are the boxes for it. They share what the window has too much
+// until it is as low again, and have none until it is as high.
+func (p *trayPanel) menuRoom(over, foot, under ui.Element) {
+	b := foot.LayoutBounds()
+	y := b.Y // without the room
+	if over.Valid() {
+		over.Grow(1)
+		y -= over.LayoutBounds().H
+	}
+	if !over.Valid() || p.centered {
+		under.Grow(1)
+	}
+	need := p.menuH + trayMenuGaps
+	if p.menuH == 0 || b.H == 0 || y >= need { // it fits over foot
+		return
+	}
+	if over.Valid() {
+		room := float32(math.Ceil(float64(need - y)))
+		over.Height(room)
+		if p.centered {
+			under.Height(room)
+		}
+		return
+	}
+	// It opens to the larger side.
+	if trayPanelMaxH-(y+b.H) > y {
+		under.Height(need - trayUnderFoot)
+	}
+}
+
+// menuShown is told how high the menu is that shows, 0 for none. Its room stays
+// until it is out of sight, and for another that takes its place.
+func (p *trayPanel) menuShown(c *ui.Context, h float32) {
+	switch {
+	case h > 0:
+		p.menuH, p.menuGone = max(p.menuH, h), time.Time{}
+	case p.menuH == 0:
+	case p.menuGone.IsZero():
+		p.menuGone = c.Now().Add(env.MotionMenu.Duration)
+		c.After(env.MotionMenu.Duration)
+	case c.Now().Before(p.menuGone):
+		c.After(p.menuGone.Sub(c.Now()))
+	default:
+		p.menuH, p.menuGone = 0, time.Time{}
+	}
+}
+
+// shortcuts are the panel's keys, but for the lists'. Escape closes what was
+// opened last, a menu by itself; with nothing open it closes the window.
+func (p *trayPanel) shortcuts(c *ui.Context) {
+	if c.Shortcut(ui.Cmd, ui.KeyO) {
+		p.openWindow("")
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyQ) {
+		p.quit()
+	}
+	if p.tunAsk != nil && c.Shortcut(0, ui.KeyEscape) {
+		p.closeTUNAsk()
+	}
+}
+
+// trayMaterial reports whether the window's material shows: not where the user
+// asks for more contrast, or for no transparency.
+func trayMaterial(c *ui.Context) bool {
+	prefs := c.Preferences()
+	return c.Vibrancy() && !prefs.HighContrast && !prefs.ReduceTransparency
+}
+
+// trayFadeIn has an element fade in where it appears, coming from y DIPs lower
+// down. Its colors alone follow later changes, not its place.
+func trayFadeIn(y float32) ui.ElementTransition {
+	return ui.ElementTransition{Duration: env.MotionMenu.Duration, Colors: true, Enter: &ui.Motion{Y: y}}
+}
+
+// card is env.Card with the corners of a menu, seen through where the window's
+// material shows.
 func (p *trayPanel) card(c *ui.Context) ui.Element {
-	el := env.Card(c)
-	if c.Vibrancy() {
+	el := env.Card(c).Radius(env.Sizes(c).MenuRadius)
+	if trayMaterial(c) {
 		el.Background(env.Tokens(c).Card.Alpha(env.FadeMaterial))
 	}
 	return el
 }
 
-func (p *trayPanel) header(c *ui.Context, st model.Status, capSt model.CaptureStatus, conn env.ConnState, cancel bool) {
-	tk := env.Tokens(c)
-	run := st.Core == model.CoreRunning
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(2, 2, 0, 2).Shrink(0).Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				env.StatusDot(c, env.ToneOf(c, conn.Kind()).Dot, conn == env.ConnStarting)
-				// Cut short beside the tags, it is still there to be read.
-				title := env.Text(c, env.TextBodyStrong, conn.Label()).SingleLine().Shrink(1).Tooltip(conn.Label())
-				switch conn {
-				case env.ConnError:
-					title.TextColor(tk.BadText)
-				case env.ConnOff:
-					title.TextColor(tk.Muted)
-				}
-				if run && st.TUN {
-					env.Tag(c, "TUN", "green")
-				}
-				if capSt.Enabled {
-					env.Tag(c, i18n.T("解密中"), "orange")
-				}
-			})
-			sub := "Lanflow"
-			tip := ""
-			switch {
-			case run:
-				port := st.MixedPort
-				if port == 0 {
-					port = 7890
-				}
-				sub = fmt.Sprintf("127.0.0.1:%d", port)
-				if st.CoreVersion != "" {
-					sub += " · " + st.CoreVersion
-				}
-			case conn == env.ConnError:
-				sub, tip = env.ConnReason(st), st.CoreError
-			case cancel:
-				sub = i18n.T("再点一次可取消")
-			}
-			if tip == "" {
-				tip = sub
-			}
-			env.Num(c, env.TextMini, sub).TextColor(tk.Muted).SingleLine().Tooltip(tip)
-		})
-
-		if run {
-			ui.Column(c).AlignItems(ui.End).Gap(1).Shrink(0).Children(func() {
-				env.Num(c, env.TextMini, "↑ "+env.FmtSpeed(st.Up)).TextColor(tk.Muted).SingleLine()
-				env.Num(c, env.TextMini, "↓ "+env.FmtSpeed(st.Down)).SingleLine()
-			})
-		}
-
-		open := env.Button(c.Key("tray-open-top"), env.Btn{Kind: env.Plain, Icon: "expand", IconOnly: true, Label: i18n.T("打开 Lanflow")})
-		if open.Clicked() {
-			p.openWindow("")
-		}
-	})
-}
-
-func (p *trayPanel) consentBanner(c *ui.Context, extra []*mygo.MenuItem) {
+// consentStrip says what an agent waits for: the first request, and how many
+// more there are.
+func (p *trayPanel) consentStrip(c *ui.Context, extra []*mygo.MenuItem) {
 	tk, s := env.Tokens(c), env.Sizes(c)
-	k := kit{}
-	ui.Column(c).Gap(4).Padding(8, 10).Radius(s.FieldRadius).Background(tk.WarnSoft).Shrink(0).Children(func() {
-		for i, it := range extra {
-			it := it
-			row := ui.ButtonBase(c.Key(fmt.Sprintf("consent:%d", i))).FillWidth().Padding(4, 4).Gap(6).Radius(s.FieldRadius).AlignItems(ui.Center).
-				Label(it.Label).Tooltip(it.ToolTip).Cursor(ui.CursorPointer)
-			if row.Hovered() {
-				row.Background(tk.Hover)
+	it := extra[0]
+	title, more := it.ToolTip, ""
+	if title == "" {
+		title = it.Label
+	}
+	if n := len(extra) - 1; n > 0 {
+		more = i18n.Tn(n, "还有 %d 个请求", n)
+	}
+	el := ui.ButtonBase(c.Key("consent")).FillWidth().MinHeight(44).Padding(8, 14, 8, 12).Gap(8).Radius(s.MenuRadius).
+		AlignItems(ui.Center).Justify(ui.Start).Shrink(0).Background(tk.WarnSoft).Label(title).Description(more).Cursor(ui.CursorPointer)
+	if tk.OutlineWidth > 0 {
+		el.Border(tk.OutlineWidth, tk.Outline)
+	}
+	if el.Hovered() {
+		el.Background(tk.Hover.Over(tk.WarnSoft))
+	}
+	el.Children(func() {
+		ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+			env.Text(c, env.TextBodyStrong, title)
+			if more != "" {
+				env.Text(c, env.TextCaption, more).TextColor(tk.WarnText)
 			}
-			row.Children(func() {
-				ui.Box(c).TextColor(tk.WarnText).Shrink(0).Children(func() { k.Icon(c, "warn", s.IconInline) })
-				env.Text(c, env.TextBodyStrong, it.Label).Grow(1).Shrink(1).SingleLine()
-				env.Text(c, env.TextMini, i18n.T("处理")).TextColor(tk.WarnText).Shrink(0)
-			})
-			if row.Clicked() && it.Click != nil {
-				it.Click(it, nil)
-			}
-		}
+		})
+		env.Text(c, env.TextBodyStrong, i18n.T("处理…")).TextColor(tk.WarnText).Shrink(0)
 	})
+	if el.Clicked() && it.Click != nil {
+		it.Click(it, nil)
+	}
 }
 
-// footerButton is one of the footer's four, padded less than a page's button
-// so that the English ones fit the panel.
-func footerButton(c *ui.Context, icon, text string) ui.Element {
-	return env.Button(c, env.Btn{Kind: env.Plain, Icon: icon, Label: text}).MinHeight(trayButtonH).Padding(4, 10)
-}
-
-func (p *trayPanel) footer(c *ui.Context, st model.Status) {
-	tk := env.Tokens(c)
+// footer has what is rarely used: the subscription, a menu, the window.
+func (p *trayPanel) footer(c *ui.Context, st model.Status, set model.Settings, capSt model.CaptureStatus, subs []model.Subscription) ui.Element {
 	copied := false
 	if !p.copiedUntil.IsZero() {
 		if c.Now().Before(p.copiedUntil) {
@@ -352,44 +482,75 @@ func (p *trayPanel) footer(c *ui.Context, st model.Status) {
 			p.copiedUntil = time.Time{}
 		}
 	}
-
-	ui.Row(c).Gap(4).Padding(2, 0, 0, 0).AlignItems(ui.Center).Shrink(0).Children(func() {
-		icon, text := "copy", i18n.T("终端命令")
-		if copied {
-			icon, text = "check", i18n.T("已复制")
-		}
-		cmd := footerButton(c.Key("tray-copy-cmd"), icon, text).
-			Label(i18n.T("复制终端代理命令")).Tooltip(i18n.T("复制终端代理命令"))
-		if copied {
-			cmd.TextColor(tk.OkText).Background(tk.OkSoft)
-		}
-		env.Menu(c, cmd, func(m *ui.Menu) {
-			for _, sc := range shellCommands(st.MixedPort) {
-				line := sc.Cmd
-				if env.Item(m, sc.Label).Tooltip(line).Chosen() {
-					if err := mygo.Clipboard.Write(transfer.TextData(line)); err == nil {
-						p.copiedUntil = c.Now().Add(trayCopiedTime)
-						p.h.note(i18n.T("已复制"))
-					}
-				}
+	// Buttons without a ground: their labels line up with the cards.
+	var subMenu, moreMenu float32
+	foot := ui.Row(c.Key("footer")).Margin(-2, trayPanelPad-2, -4, trayPanelPad-2).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Row(c.Key("sub")).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+			if len(subs) > 0 {
+				p.subscriptionButton(c, subs, &subMenu)
 			}
 		})
+		if copied {
+			env.Text(c, env.TextCaption, i18n.T("已复制")).SingleLine().Shrink(0).Margin(0, 6)
+		}
+		p.moreMenu(c, st, set, capSt, &moreMenu)
+		env.Button(c.Key("open"), env.Btn{Kind: env.Plain, Label: i18n.T("打开 Lanflow"), Tip: p.work.e.KeyTip("O"),
+			OnClick: func() { p.openWindow("") }}).Shrink(0)
+	})
+	p.menuShown(c, max(subMenu, moreMenu))
+	return foot
+}
 
-		ui.Spacer(c)
-
-		if footerButton(c.Key("tray-feedback"), "", i18n.T("反馈")).Label(i18n.T("反馈问题")).Clicked() {
+// moreMenu is ⋯. The terminal commands take the place of its items.
+func (p *trayPanel) moreMenu(c *ui.Context, st model.Status, set model.Settings, capSt model.CaptureStatus, height *float32) {
+	switch {
+	case p.moreSwap: // an item closes the menu it is chosen in
+		p.moreSwap, p.moreCmds, p.moreOpen = false, true, true
+	case !p.moreOpen:
+		p.moreCmds = false
+	}
+	more := env.Button(c.Key("more"), env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: i18n.T("更多")}).Shrink(0)
+	env.Menu(c, more, func(m *ui.Menu) {
+		if p.moreCmds {
+			p.commandItems(c, m, st)
+			return
+		}
+		if env.Item(m, i18n.T("复制终端代理命令")).Trailing("›").Chosen() {
+			p.moreSwap = true
+			c.Invalidate()
+		}
+		if set.CaptureEnabled && !capSt.Enabled && env.Item(m, i18n.T("打开抓包")).Chosen() {
+			p.openWindow(OpenCapture)
+		}
+		if env.Item(m, i18n.T("反馈问题…")).Chosen() {
 			p.openWindow(OpenFeedback)
 		}
-		if footerButton(c.Key("tray-open"), "", i18n.T("打开")).Label(i18n.T("打开 Lanflow")).Clicked() {
-			p.openWindow("")
+		m.Separator()
+		if env.Item(m, i18n.T("退出 Lanflow")).Trailing(p.work.e.KeyTip("Q")).Chosen() {
+			p.quit()
 		}
-		if footerButton(c.Key("tray-quit"), "", i18n.T("退出")).Label(i18n.T("退出 Lanflow")).TextColor(tk.BadText).Clicked() {
-			if p.close != nil {
-				p.close()
+	}, env.MenuOptions{End: true, Open: &p.moreOpen, Height: height})
+}
+
+func (p *trayPanel) commandItems(c *ui.Context, m *ui.Menu, st model.Status) {
+	for _, sc := range shellCommands(st.MixedPort) {
+		line := sc.Cmd
+		if env.Item(m, sc.Label).Tooltip(line).Chosen() {
+			if err := mygo.Clipboard.Write(transfer.TextData(line)); err == nil {
+				p.copiedUntil = c.Now().Add(trayCopiedTime)
+				p.h.note(i18n.T("已复制"))
+				c.Announce(i18n.T("已复制"))
+				c.Invalidate()
 			}
-			p.h.quit()
 		}
-	})
+	}
+}
+
+func (p *trayPanel) quit() {
+	if p.close != nil {
+		p.close()
+	}
+	p.h.quit()
 }
 
 func (p *trayPanel) openWindow(arg string) {
