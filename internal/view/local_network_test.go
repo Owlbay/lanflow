@@ -54,8 +54,8 @@ func TestLocalNetworkOffersSettings(t *testing.T) {
 	t.Run("notification", func(t *testing.T) {
 		api, s, tt := newLANSketch(t)
 		s.env.Run(func() error { return api.UpdateSubscription("x") }, "")
-		tt.Frame()
-		if !tt.HasText("连不上 192.168.1.20") || !tt.HasText("如果系统问过「本地网络」，请确认允许了 Lanflow。") {
+		waitText(t, tt, "连不上 192.168.1.20")
+		if !tt.HasText("如果系统问过「本地网络」，请确认允许了 Lanflow。") {
 			t.Fatalf("%q", tt.Texts())
 		}
 		openSettingsWith(t, api, tt)
@@ -70,13 +70,7 @@ func TestLocalNetworkOffersSettings(t *testing.T) {
 		if err := tt.Click(i18n.T("导入")); err != nil {
 			t.Fatalf("%v: %q", err, tt.Texts())
 		}
-		for range 3 {
-			pass(tt, env.MotionDialogIn.Duration*2)
-			tt.Frame()
-		}
-		if !tt.HasText(lanWords) {
-			t.Fatalf("%q", tt.Texts())
-		}
+		waitText(t, tt, lanWords)
 		openSettingsWith(t, api, tt)
 	})
 	t.Run("test connection", func(t *testing.T) {
@@ -97,13 +91,7 @@ func TestLocalNetworkOffersSettings(t *testing.T) {
 		if err := tt.Click("测试连接"); err != nil {
 			t.Fatalf("%v: %q", err, tt.Texts())
 		}
-		for range 3 {
-			pass(tt, env.MotionDialogIn.Duration*2)
-			tt.Frame()
-		}
-		if !tt.HasText(lanWords) {
-			t.Fatalf("%q", tt.Texts())
-		}
+		waitText(t, tt, lanWords)
 		openSettingsWith(t, api, tt)
 	})
 }
