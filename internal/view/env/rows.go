@@ -458,16 +458,24 @@ func RowInput(c *ui.Context, value *string, o RowInputOptions) ui.Element {
 				box := ui.Column(c).MinWidth(0).Radius(Sizes(c).FieldRadius).Background(Groove(c))
 				box.Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Children(func() {
-						field()
-						in.Padding(over, rowFieldPad, under, rowFieldPad)
+						ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+							end := float32(rowFieldPad)
+							ui.Row(c).Children(func() {
+								field()
+								in.Padding(over, end, under, rowFieldPad)
+								if o.Button != nil { // a long text ends before it
+									end = iconGap
+									in.Padding(over, 0, under, rowFieldPad).Margin(0, end, 0, 0)
+								}
+							})
+							if wrong && *value == "" {
+								why(0, end, 0, rowFieldPad)
+							}
+						})
 						if o.Button != nil {
-							in.Padding(over, 0, under, rowFieldPad).Margin(0, iconGap, 0, 0) // a long text ends before it
 							drawRowButton(c, *o.Button).Margin(0, 4, 0, 0)
 						}
 					})
-					if wrong && *value == "" {
-						why(0, rowFieldPad, 0, rowFieldPad)
-					}
 				})
 				box.DrawOver(fieldEdge(in, k, Sizes(c).FieldRadius, wrong))
 				if wrong && *value != "" {
@@ -597,7 +605,7 @@ type RowChoiceOptions struct {
 //	if env.RowChoice(c, env.RowChoiceOptions{Label: i18n.T("落地"), Value: p.exit, Empty: i18n.T("选择节点…"),
 //		Pick: &env.PickOptions{Title: i18n.T("选择节点"), Items: nodes, Value: &p.exit}}).Changed() { … }
 func RowChoice(c *ui.Context, o RowChoiceOptions) ui.Element {
-	k, stack := Tokens(c), stacks(c)
+	k, stack := Tokens(c), stacks(c) || longChoice(c, &o)
 	row, first := pressRow(c, o.Label)
 	wrong := showError(c, row, o.Value, o.Err, false, func() { row.Focus() })
 	rowEdge(c, row, first, wrong, ui.Element{})
@@ -660,6 +668,23 @@ func RowChoice(c *ui.Context, o RowChoiceOptions) ui.Element {
 		}, MenuOptions{End: true})
 	}
 	return row
+}
+
+// longChoice reports whether a menu's choice goes under the label on a phone: it
+// is words, which show whole, and not a name, whose middle may go.
+func longChoice(c *ui.Context, o *RowChoiceOptions) bool {
+	if FormOf(c) != FormPhone || len(o.Options) == 0 {
+		return false
+	}
+	room, _ := DialogArea(c)
+	if pad := Sizes(c).PagePad; inDialog(c) {
+		room = sheetWidth(c) - 2*Sizes(c).DialogPad
+	} else {
+		room -= 2 * pad
+	}
+	size, weight := TextStyle(c, TextBody)
+	w, _ := c.MeasureText(0, ui.Span{Text: o.Value, Size: size, Weight: weight})
+	return w+1+iconGap+rowArrows > (room-2*rowPad)*rowValueMost/100
 }
 
 var arrowsIcon = sync.OnceValue(func() *ui.SVG { return dialogSVG(`<path d="M5 6.2L8 3.4l3 2.8M5 9.8l3 2.8 3-2.8"/>`) })

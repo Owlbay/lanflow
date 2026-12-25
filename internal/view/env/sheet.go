@@ -221,7 +221,7 @@ func panel(c *ui.Context, open *bool, sheet bool, fn func(back, panel ui.Element
 		if !sheet {
 			back.Transition(move)
 			p.Radius(s.Dialog).Margin(top, right, bottom, left).
-				MaxWidth(max(w-2*sideMargin(c), 0)).MaxHeight(max(h-2*dialogMargin, 0))
+				MaxWidth(max(w-2*sideMargin(c), 0)).MaxHeight(max(h-2*marginY(c, h), 0))
 			p.DrawOver(func(pt *ui.Painter, r ui.Rect) {
 				cover.paint(pt, r, [4]float32{s.Dialog, s.Dialog, s.Dialog, s.Dialog}, k.Scrim, still)
 			})

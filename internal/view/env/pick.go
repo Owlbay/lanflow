@@ -256,6 +256,9 @@ func (st *picking) begin(c *ui.Context, id uint64, o PickOptions) {
 	}
 }
 
+// PickSheet reports whether the list of a Pick covers a phone's page.
+func PickSheet(c *ui.Context) bool { return sheets(c) && pickingOf(c).trigger != 0 }
+
 // moved reports whether other than what was chosen as the list opened is.
 func (st *picking) moved() bool { return !slices.Equal(st.was, st.o.choices()) }
 

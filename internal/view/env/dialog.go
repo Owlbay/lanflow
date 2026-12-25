@@ -24,6 +24,23 @@ const (
 	phoneMargin  = 16
 )
 
+// Where the keyboard leaves a small tablet on its side less than lowHeight,
+// large text needs what lowMargin saves over and under the panel for the row
+// that is typed in, whose label is over its text, to show whole. Its buttons
+// then end as far above its end as a sheet's.
+const (
+	lowHeight = 340
+	lowMargin = 8
+)
+
+// marginY is the room over and under a dialog's panel, of h that it has.
+func marginY(c *ui.Context, h float32) float32 {
+	if stacks(c) && h < lowHeight {
+		return lowMargin
+	}
+	return dialogMargin
+}
+
 // dialogRoom is what the margins and Modal's panel (20 of padding and 1 of
 // border on each side) take of the window, in each direction.
 const dialogRoom = 2*dialogMargin + 2*modalPad + 2
@@ -393,10 +410,12 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 			foot := footOptions{no: no, yes: yes, err: o.Err, extra: footer, high: &shown.extra, busy: busy, room: room, bottom: s.DialogPad, left: in.left, right: in.right}
 			if sheet {
 				foot.bottom = max(sheetFoot, in.bottom)
+			} else if marginY(c, h) == lowMargin {
+				foot.bottom = sheetFoot
 			}
 			low := compact
 			if o.OK != nil && !compact {
-				high := h - 2*dialogMargin
+				high := h - 2*marginY(c, h)
 				if sheet {
 					high = h + in.bottom - sheetPeek
 				}

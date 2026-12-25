@@ -659,6 +659,44 @@ func TestDialogOnItsSide(t *testing.T) {
 	}
 }
 
+// TestLayerAboveKeyboard: on the smallest tablet on its side, whose keyboard
+// leaves some 330, the row that is typed in shows whole over the buttons, one
+// above the other, also with the arrow back that makes the title's row higher.
+func TestLayerAboveKeyboard(t *testing.T) {
+	for _, scale := range []float32{1.6, 2} {
+		for _, back := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%v/back %v", scale, back), func(t *testing.T) {
+				d := newDialogTest(env.FormTablet, 1133, 744, ui.TesterOptions{Preferences: ui.Preferences{TextScale: scale}}, func(c *ui.Context, open *bool) {
+					o := env.DialogOptions{Title: "添加代理", OK: &env.Btn{Label: "保存"}}
+					if back {
+						o.Layer, o.Back = 1, func() {}
+					}
+					env.Dialog(c, open, o, func() {
+						env.RowGroup(c, func() {
+							env.RowInput(c, new(string), env.RowInputOptions{Label: "名称"})
+							env.RowInput(c, new(string), env.RowInputOptions{Label: "地址"})
+						})
+					}, nil)
+				})
+				d.SetInsets(24, 0, 20, 0)
+				d.settle()
+				whole := d.at(t, ui.RoleTextField, "名称").H
+				d.focus(t, "名称")
+				d.SetInsets(24, 0, 386, 0)
+				d.settle()
+				p, in := d.at(t, ui.RoleDialog, "添加代理"), d.at(t, ui.RoleTextField, "名称")
+				no, yes := d.at(t, ui.RoleButton, "取消"), d.at(t, ui.RoleButton, "保存")
+				if in.H < whole-0.5 || in.Y+in.H > yes.Y {
+					t.Errorf("%v of the row shows, it is %v high", in, whole)
+				}
+				if yes.Y+yes.H > no.Y || no.H < 55.9 || yes.H < 55.9 || p.Y+p.H-no.Y-no.H < 15.9 || p.Y < 24+7.9 || p.Y+p.H > 744-386-7.9 {
+					t.Errorf("保存 at %+v, 取消 at %+v in %+v", yes, no, p)
+				}
+			})
+		}
+	}
+}
+
 // TestDialogAboveKeyboard: in large text a small tablet on its side and a small
 // phone have little height left above the keyboard, and a phone on its side has
 // little without one. The field that is typed in shows whole, also once OK
