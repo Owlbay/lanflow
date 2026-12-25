@@ -32,6 +32,7 @@ import (
 	"lanflow/internal/capture/ca"
 	"lanflow/internal/controller"
 	"lanflow/internal/model"
+	"lanflow/internal/netx/netxtest"
 	"lanflow/internal/profile"
 )
 
@@ -208,15 +209,6 @@ func mihomoBin(t *testing.T) string {
 		t.Skipf("bin/mihomo not present (scripts/fetch-core.sh): %v", err)
 	}
 	return p
-}
-
-func freePort(t *testing.T) int {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
 }
 
 type kernel struct {
@@ -460,7 +452,7 @@ func newRig(t *testing.T, o rigOpts) *rig {
 		o.apps[i].Pass = randHex(16)
 		sels = append(sels, Selector{User: o.apps[i].User, Pass: o.apps[i].Pass, Kind: "app", Name: fmt.Sprintf("app%d", i), Outbound: o.apps[i].Outbound})
 	}
-	upPort := freePort(t)
+	upPort := netxtest.FreePort(t)
 	upPass := randHex(16)
 	ctrlDir, _ := os.MkdirTemp("", "lfspill")
 	t.Cleanup(func() { os.RemoveAll(ctrlDir) })
@@ -474,7 +466,7 @@ func newRig(t *testing.T, o rigOpts) *rig {
 	t.Cleanup(a.Close)
 	r.agent = a
 
-	r.mixed = freePort(t)
+	r.mixed = netxtest.FreePort(t)
 	hosts := "hosts:\n"
 	names := append([]string{"sel.test", "other.test", "bad.test", "ech.test", "public.test", "app.test", "raw.test", "lan.test"}, o.hostnames...)
 	for _, n := range names {

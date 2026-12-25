@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +16,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/netx"
+	"lanflow/internal/netx/netxtest"
 )
 
 // TestEndToEndRealCore drives the real Service with the real Mihomo in
@@ -188,19 +188,9 @@ rules:
 	}
 }
 
-func freePort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
-}
-
 // saveWithFreePort saves *set with a free mixed port and returns the port,
 // which it also leaves in set.MixedPort for the caller.
-// freePort closes its listener before SaveSettings checks the port, so a
+// FreePort closes its listeners before SaveSettings checks the port, so a
 // parallel test or another process may take it in between; SaveSettings
 // then refuses it and a fresh port is tried, a few times at most.
 func saveWithFreePort(t *testing.T, s *Service, set *model.Settings) int {
@@ -208,7 +198,7 @@ func saveWithFreePort(t *testing.T, s *Service, set *model.Settings) int {
 	was := s.Settings().MixedPort
 	var err error
 	for range 5 {
-		set.MixedPort = freePort(t)
+		set.MixedPort = netxtest.FreePort(t)
 		if err = s.SaveSettings(*set); err == nil {
 			return set.MixedPort
 		}

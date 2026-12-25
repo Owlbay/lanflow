@@ -26,8 +26,13 @@ import (
 )
 
 // hostRT sends every request to the test server, keeping the original
-// host and path in the request so the handler can play the real sites.
-type hostRT struct{ target string }
+// host and path in the request so the handler can play the real sites. It
+// logs why a request failed, which the verdict does not say.
+type hostRT struct {
+	t      *testing.T
+	target string
+	base   http.RoundTripper
+}
 
 func (r hostRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	u, err := url.Parse(r.target)
@@ -37,7 +42,10 @@ func (r hostRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	req2 := req.Clone(req.Context())
 	req2.Header.Set("X-Orig-Host", req.URL.Host)
 	req2.URL.Scheme, req2.URL.Host = u.Scheme, u.Host
-	resp, err := http.DefaultTransport.RoundTrip(req2)
+	resp, err := r.base.RoundTrip(req2)
+	if err != nil {
+		r.t.Logf("%s %s: %v", req.Method, req.URL, err)
+	}
 	if resp != nil {
 		resp.Request = req
 	}
@@ -45,13 +53,18 @@ func (r hostRT) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // siteServer plays the sites: handler gets the original host and path.
+// The client has the server's own transport, not http.DefaultTransport: any
+// httptest.Server that closes, such as that of a parallel test, closes the
+// idle connections of the latter. A connection counts as idle a moment before
+// the response without a body that came over it is handed out, so a request
+// under way could fail with "http: CloseIdleConnections called".
 func siteServer(t *testing.T, handler func(w http.ResponseWriter, host, path string, r *http.Request)) *http.Client {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler(w, r.Header.Get("X-Orig-Host"), r.URL.Path, r)
 	}))
 	t.Cleanup(srv.Close)
-	return &http.Client{Transport: hostRT{target: srv.URL}, Timeout: 5 * time.Second}
+	return &http.Client{Transport: hostRT{t: t, target: srv.URL, base: srv.Client().Transport}, Timeout: 5 * time.Second}
 }
 
 // ---- the sites ----

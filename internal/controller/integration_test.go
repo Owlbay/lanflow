@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"lanflow/internal/netx/netxtest"
 )
 
 // TestIntegrationRealMihomo starts the real kernel from ./bin/mihomo (the
@@ -240,12 +242,7 @@ func testReloadKeepsProxy(t *testing.T, c *Client, path, base string) {
 			}()
 		}
 	}()
-	portProbe, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := portProbe.Addr().(*net.TCPAddr).Port
-	portProbe.Close()
+	port := netxtest.FreePort(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	reload := func() {

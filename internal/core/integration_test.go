@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"lanflow/internal/netx/netxtest"
 )
 
 // realCore returns ./bin/mihomo (relative to the repo root) or skips.
@@ -23,16 +25,6 @@ func realCore(t *testing.T) string {
 		t.Skipf("real core not present at %s (run scripts/fetch-core.sh)", p)
 	}
 	return p
-}
-
-func freePort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
 }
 
 func writeMinimalConfig(t *testing.T, dir string, port int) string {
@@ -60,7 +52,7 @@ func TestIntegrationVersionAndValidate(t *testing.T) {
 	t.Logf("core version %s", v)
 
 	dir := t.TempDir()
-	good := writeMinimalConfig(t, dir, freePort(t))
+	good := writeMinimalConfig(t, dir, netxtest.FreePort(t))
 	if err := Validate(ctx, bin, dir, good); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
 	}
@@ -84,7 +76,7 @@ func TestIntegrationStartReadyStop(t *testing.T) {
 	spec := Spec{
 		Bin:        bin,
 		WorkDir:    dir,
-		Config:     writeMinimalConfig(t, dir, freePort(t)),
+		Config:     writeMinimalConfig(t, dir, netxtest.FreePort(t)),
 		Controller: shortSocketPath(t),
 		LogFile:    filepath.Join(dir, "core.log"),
 	}
