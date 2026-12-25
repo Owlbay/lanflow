@@ -635,6 +635,11 @@ func (s *Service) RequestPermissionsFrom(window context.Context, ids []Permissio
 		if err := s.Authorize(src, id, Work{}); err != nil {
 			return err
 		}
+		if id == perm.Keychain {
+			if err := s.sealAgain(); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

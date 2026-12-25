@@ -46,15 +46,18 @@ var errAggregateLocked = i18n.Error("这个聚合订阅的来源暂时读不到�
 // errVaultKeyMissing: the disk has sealed values and the keychain no key.
 var errVaultKeyMissing = errors.New("local vault key is missing while sealed data exists; not creating a new one")
 
+// errVaultKeyDamaged: what the keychain has is no key.
+var errVaultKeyDamaged = errors.New("local vault key has invalid length")
+
 // lockedAuth is the part of Advanced.Authentication that could not be
 // opened when the settings were read. It does not change afterwards.
 type lockedAuth struct {
-	sealed []string // as on the disk
-	opened []string // the entries that could be read
-	guard  string   // "user:password" with a random password
+	sealed []profile.Stored // as on the disk
+	opened []string         // the entries that could be read
+	guard  string           // "user:password" with a random password
 }
 
-func newLockedAuth(sealed, opened []string) lockedAuth {
+func newLockedAuth(sealed []profile.Stored, opened []string) lockedAuth {
 	if len(sealed) == 0 {
 		return lockedAuth{}
 	}
@@ -66,7 +69,7 @@ func newLockedAuth(sealed, opened []string) lockedAuth {
 // kept returns the sealed entries that belong beside auth, the current
 // Advanced.Authentication: all of them until the user enters another list.
 // An empty one is no such list, whoever set it.
-func (l lockedAuth) kept(auth []string) []string {
+func (l lockedAuth) kept(auth []string) []profile.Stored {
 	if len(auth) == 0 || slices.Equal(auth, l.opened) {
 		return l.sealed
 	}

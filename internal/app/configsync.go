@@ -52,7 +52,8 @@ import (
 //     version of it (see "data bundle" below).
 //
 // Lock order: runMu → opMu → settingsMu → mu; cs.mu is a leaf, never held
-// across I/O. The data step never holds runMu (dbs.runMu → cs.runMu).
+// across I/O. runMu → davMu → stateMu → cs.mu, and under davMu the locks of the
+// secret's slot and of cs.seal. The data step never holds runMu (dbs.runMu → cs.runMu).
 
 const (
 	syncPoll          = time.Second
@@ -134,12 +135,22 @@ type configSyncState struct {
 
 	runMu sync.Mutex // one sync step, enable or apply at a time
 
+	// davMu makes one of each: storing the password of the file and noting
+	// or clearing that it is due; and storing the one the user entered and
+	// clearing it. It is held across the keychain, so nothing that the UI
+	// reads takes it, and runMu is never taken under it.
+	davMu    sync.Mutex
+	davSaves atomic.Uint64 // passwords the user has saved in this run; changed under davMu
+
+	stateMu sync.Mutex // changeSyncState; before mu
+
 	mu           sync.Mutex
 	loaded       bool              // persisted hashes read
 	dirty        bool              // a local change waits to be written (set at start: compare once)
 	localChanged bool              // a local edit happened since last write/load (shown in manual mode)
 	hashes       map[string]string // path → hash of the content last written or processed there
 	seqs         map[string]int    // folder → highest write sequence number accepted there (verified or signed here)
+	webdavDue    string            // syncPersist.WebDAVDue
 	canon        []byte            // the canonical text last written or loaded, without its stamp (syncfile.Unstamped)
 	// over is the hash of a file the user chose to overwrite (push): the
 	// next write replaces it even when it holds the same configuration
@@ -277,6 +288,10 @@ type syncPersist struct {
 	// per sync folder (syncPathKey): a verified file with a lower one is a
 	// replayed old version (specs/sync-integrity §2).
 	Seqs map[string]int `json:"seqs,omitempty"`
+	// WebDAVDue is the sync folder whose lanflow.yaml has a WebDAV password
+	// that this machine could not store so far (sealState.webdavDue, which has
+	// it).
+	WebDAVDue string `json:"webdavDue,omitempty"`
 }
 
 func (s *Service) syncStatePath() string { return filepath.Join(s.opt.DataDir, syncStateFile) }
@@ -309,32 +324,73 @@ func (s *Service) loadSyncHashesLocked() {
 		for k, v := range p.Seqs {
 			s.cs.seqs[syncPathKey(k)] = v
 		}
+		s.cs.webdavDue = p.WebDAVDue
 	}
 }
 
-// saveSyncState writes the persisted hashes and sequence numbers; data
-// is their JSON, taken under cs.mu.
-func (s *Service) saveSyncState(data []byte) {
+// changeSyncState has fn change the persisted state, under cs.mu, and writes
+// it when fn says that it did.
+func (s *Service) changeSyncState(fn func() bool) {
+	s.cs.stateMu.Lock() // the file gets the changes in their order
+	defer s.cs.stateMu.Unlock()
+	s.cs.mu.Lock()
+	s.loadSyncHashesLocked()
+	changed := fn()
+	data, _ := json.Marshal(syncPersist{Hashes: s.cs.hashes, Seqs: s.cs.seqs, WebDAVDue: s.cs.webdavDue})
+	s.cs.mu.Unlock()
+	if !changed {
+		return
+	}
 	if err := writeFileAtomic(s.syncStatePath(), data, 0o600); err != nil {
 		s.alog.Warnf("config sync: save state: %v", err)
 	}
 }
 
-// syncStateJSONLocked is the persisted state; cs.mu held.
-func (s *Service) syncStateJSONLocked() []byte {
-	data, _ := json.Marshal(syncPersist{Hashes: s.cs.hashes, Seqs: s.cs.seqs})
-	return data
+// fileOrigin says how a content of the sync file became this machine's.
+type fileOrigin int
+
+const (
+	fileLoaded  fileOrigin = iota // loaded onto this machine
+	fileFound                     // the same as this machine's, as far as that can be read
+	fileWritten                   // written from this machine's
+)
+
+// settleFile records doc, the content hash of the sync file at path, as this
+// machine's; key is this machine's for doc, saves davSaves before it was read.
+// Nothing else may record one: from here on the content is not loaded again
+// and this machine writes over it, so takePassword must have dealt with its
+// WebDAV password first. Otherwise this machine's older one would replace it.
+//
+// After notTaken (only for a found one) nothing is recorded: it is not known to
+// be the same. After keptOwn this machine has a password to write.
+//
+// A written content is not offered: its password is this machine's own, the
+// one that is due, or the one that was in the file before, and that was dealt
+// with. writeSyncFile replaces only contents of this machine, and
+// takePassword is asked before the user has another replaced.
+func (s *Service) settleFile(path, hash string, doc syncfile.Doc, key []byte, how fileOrigin, saves uint64) passwordTaken {
+	taken := tookFiles
+	if how != fileWritten {
+		from := passwordLoaded
+		if how == fileFound {
+			from = passwordFound
+		}
+		taken, _ = s.takePassword(passwordOffer{from: from, path: path, hash: hash, doc: doc, key: key, saves: saves})
+	}
+	if taken != notTaken {
+		s.rememberHash(path, hash)
+		s.noteVerifiedSeq(filepath.Dir(path), doc, key)
+	}
+	return taken
 }
 
-// rememberHash records the content last written or processed at path.
+// rememberHash records the content last written or processed at path
+// (settleFile).
 func (s *Service) rememberHash(path, hash string) {
-	key := syncPathKey(path)
-	s.cs.mu.Lock()
-	s.loadSyncHashesLocked()
-	s.cs.hashes[key] = hash
-	data := s.syncStateJSONLocked()
-	s.cs.mu.Unlock()
-	s.saveSyncState(data)
+	s.changeSyncState(func() bool {
+		s.cs.hashes[syncPathKey(path)] = hash
+		return true
+	})
 }
 
 // acceptedSeq is the highest write sequence number of the sync file
@@ -350,29 +406,25 @@ func (s *Service) acceptedSeq(dir string) int {
 // rememberSeq raises the folder dir's accepted sequence number to seq.
 func (s *Service) rememberSeq(dir string, seq int) {
 	key := syncPathKey(dir)
-	s.cs.mu.Lock()
-	s.loadSyncHashesLocked()
-	if seq <= s.cs.seqs[key] {
-		s.cs.mu.Unlock()
-		return
-	}
-	s.cs.seqs[key] = seq
-	data := s.syncStateJSONLocked()
-	s.cs.mu.Unlock()
-	s.saveSyncState(data)
+	s.changeSyncState(func() bool {
+		if seq <= s.cs.seqs[key] {
+			return false
+		}
+		s.cs.seqs[key] = seq
+		return true
+	})
 }
 
 // verifySyncDoc decides whether doc, a content of the sync file in the
 // folder dir that this machine neither wrote nor loaded, may be loaded
 // without asking (specs/sync-integrity §2): "" when it is verified —
-// sealed with a key this machine has, its MAC right and its sequence
+// sealed with key, this machine's for doc, its MAC right and its sequence
 // number not below the highest accepted here —, else the
 // model.SyncUnverified* reason.
-func (s *Service) verifySyncDoc(dir string, doc syncfile.Doc) string {
+func (s *Service) verifySyncDoc(dir string, doc syncfile.Doc, key []byte) string {
 	if doc.Encryption == nil {
 		return model.SyncUnverifiedUnsigned
 	}
-	key, _ := s.keyFor(doc)
 	if key == nil {
 		return model.SyncUnverifiedLocked
 	}
@@ -389,13 +441,12 @@ func (s *Service) verifySyncDoc(dir string, doc syncfile.Doc) string {
 }
 
 // noteVerifiedSeq records the sequence number of doc, a sync file loaded
-// or found in the folder dir, when its MAC is right under this machine's
-// key; an unsigned or unverified file changes nothing.
-func (s *Service) noteVerifiedSeq(dir string, doc syncfile.Doc) {
+// or found in the folder dir, when its MAC is right under key, this
+// machine's for doc; an unsigned or unverified file changes nothing.
+func (s *Service) noteVerifiedSeq(dir string, doc syncfile.Doc, key []byte) {
 	if doc.Encryption == nil || doc.Encryption.Seq <= 0 {
 		return
 	}
-	key, _ := s.keyFor(doc)
 	if key == nil || syncfile.VerifyDoc(doc, key) != nil {
 		return
 	}
@@ -629,6 +680,7 @@ func (s *Service) checkSyncFile(dir, path string, snap syncfile.Snapshot, now ti
 	if unchanged && (!sameHeld || waiting) {
 		return !sameHeld
 	}
+	saves := s.cs.davSaves.Load()
 	data, err := readSyncFile(path)
 	if err != nil {
 		s.syncFailed(path, "", fmt.Errorf(i18n.T("读取同步文件失败：%v"), err), 0)
@@ -642,12 +694,20 @@ func (s *Service) checkSyncFile(dir, path string, snap syncfile.Snapshot, now ti
 	s.cs.mu.Unlock()
 	h := syncfile.Hash(data)
 	switch {
-	case h == s.knownHash(path):
+	case h == s.knownHash(path) && (s.sealPrimed() || !sameHeld || held.hash != h || !waiting):
 		// this machine's own file: learn whether it is sealed before
 		// writing over it (the first step after a start)
+		if err := s.ensureSealPrimed(path, data); err != nil {
+			s.refuseExternal(path, data, h, &retryError{err: err})
+			return false
+		}
 		s.releaseHeld()
 		s.Settle(UntilSyncConfirmed) // also one the previous run told of
-		s.ensureSealPrimed(data)
+		if sameHeld && held.hash == h {
+			s.setSyncStatus(func(st *model.ConfigSyncStatus) {
+				st.State, st.Error, st.ErrorLine = model.SyncStateOK, "", 0
+			})
+		}
 		s.cs.mu.Lock()
 		dirty := s.cs.dirty
 		s.cs.mu.Unlock()
@@ -658,7 +718,7 @@ func (s *Service) checkSyncFile(dir, path string, snap syncfile.Snapshot, now ti
 	case sameHeld && held.hash == h && waiting:
 		return false // the version refused before; still not its turn
 	}
-	s.loadExternal(path, data, h)
+	s.loadExternal(path, data, h, saves)
 	return false
 }
 
@@ -735,8 +795,9 @@ func heldNote(h heldFile) string {
 // remembered, so it is not loaded again. A refused one is held instead
 // (holdExternal): it is not this machine's file, so it is never written
 // over, and it is tried again after a restart — or sooner, when the
-// failure was this machine's and not the content's.
-func (s *Service) loadExternal(path string, data []byte, hash string) {
+// failure was this machine's and not the content's. saves is davSaves from before
+// it was read.
+func (s *Service) loadExternal(path string, data []byte, hash string, saves uint64) {
 	s.alog.Infof("config sync: %s changed (%s)", path, hash[:12])
 	doc, warns, err := syncfile.DecodeWarn(data, defaultSettings())
 	if err != nil {
@@ -752,11 +813,16 @@ func (s *Service) loadExternal(path string, data []byte, hash string) {
 	for _, w := range warns {
 		s.alog.Warnf("config sync: %s: %v", path, w)
 	}
-	plain, webdav := s.unsealDoc(doc)
+	key, err := s.keyFor(doc)
+	if err != nil {
+		s.refuseExternal(path, data, hash, &retryError{err: err})
+		return
+	}
+	plain, _ := unsealDocWithKey(doc, key.key)
 	if hash != s.knownHash(path) {
 		// Another device's change (or anyone's who can write the folder):
 		// loaded only when verified (specs/sync-integrity §2).
-		if reason := s.verifySyncDoc(filepath.Dir(path), doc); reason != "" {
+		if reason := s.verifySyncDoc(filepath.Dir(path), doc, key.key); reason != "" {
 			s.pendExternal(path, data, hash, plain, reason)
 			return
 		}
@@ -766,7 +832,7 @@ func (s *Service) loadExternal(path string, data []byte, hash string) {
 		s.refuseExternal(path, data, hash, err)
 		return
 	}
-	s.syncLoaded(path, hash, doc, webdav, res)
+	s.syncLoaded(path, hash, doc, key, res, saves)
 	if res.Applied {
 		s.alog.Infof("config sync: loaded %s: %s", path, res.Summary)
 		s.Raise(NewNotice(EvSyncLoaded, i18n.T("配置已从其他设备同步"), res.Summary))
@@ -787,14 +853,12 @@ func (s *Service) refuseExternal(path string, data []byte, hash string, err erro
 }
 
 // syncLoaded records doc, the content hash of the sync file at path, as
-// loaded onto this machine (res): it is this machine's file now. Any
-// held or pending version is released.
-func (s *Service) syncLoaded(path, hash string, doc syncfile.Doc, webdav string, res model.ConfigApplyResult) {
-	s.rememberHash(path, hash)
-	s.noteVerifiedSeq(filepath.Dir(path), doc)
+// loaded onto this machine (res) with key: it is this machine's file now.
+// Any held or pending version is released.
+func (s *Service) syncLoaded(path, hash string, doc syncfile.Doc, key docKey, res model.ConfigApplyResult, saves uint64) {
+	kept := s.settleFile(path, hash, doc, key.key, fileLoaded, saves) == keptOwn
 	s.releaseHeld()
-	s.primeSeal(doc)
-	s.adoptWebDAVPassword(webdav)
+	s.primeSeal(doc, key, true)
 	now := s.d.now()
 	missing := s.missingSecrets(doc)
 	s.cs.mu.Lock()
@@ -802,7 +866,7 @@ func (s *Service) syncLoaded(path, hash string, doc syncfile.Doc, webdav string,
 	// a canonical rewrite is due when the file is not (comments, plain
 	// links, settings out of range): the writer compares texts
 	s.cs.dirty = true
-	s.cs.localChanged = false
+	s.cs.localChanged = kept
 	s.cs.notified = ""
 	s.cs.mu.Unlock()
 	s.setSyncStatus(func(st *model.ConfigSyncStatus) {
@@ -1003,11 +1067,7 @@ func (s *Service) localSyncDoc() syncfile.Doc {
 		doc.WebDAVPassword = syncfile.WebDAVPasswordRef
 	}
 	if s.sealOn() {
-		pw := ""
-		if doc.WebDAVPassword != "" {
-			pw, _ = s.loadPassword()
-		}
-		s.sealDoc(&doc, st.subs, st.manualNodes, pw)
+		s.sealDoc(&doc, st.subs, st.manualNodes, s.passwordToSeal(doc.WebDAVPassword != ""))
 	}
 	return doc
 }
@@ -1066,6 +1126,18 @@ func (s *Service) writeSyncFile(dir string) {
 		return
 	}
 	path := filepath.Join(dir, syncfile.FileName)
+	if !s.sealPrimed() {
+		if old, err := readSyncFile(path); err == nil {
+			if err := s.ensureSealPrimed(path, old); err != nil {
+				s.cs.mu.Lock()
+				s.cs.dirty = true
+				s.cs.mu.Unlock()
+				s.syncFailed(path, "", err, 0)
+				return
+			}
+		}
+	}
+	saves := s.cs.davSaves.Load()
 	doc := s.localSyncDoc()
 	data := syncfile.Unstamped(doc)
 	s.cs.mu.Lock()
@@ -1080,12 +1152,15 @@ func (s *Service) writeSyncFile(dir string) {
 	var oldDoc *syncfile.Doc
 	if old, err := readSyncFile(path); err == nil {
 		holds, od := s.fileHolds(old, data)
+		taken := notTaken
 		if holds {
+			taken = s.settleFile(path, syncfile.Hash(old), *od, s.sealKey(), fileFound, saves)
+		}
+		if taken != notTaken {
 			// already there (a restart, or another machine wrote the same)
-			s.rememberHash(path, syncfile.Hash(old))
-			s.noteVerifiedSeq(dir, *od)
 			s.cs.mu.Lock()
 			s.cs.canon, s.cs.over = data, ""
+			s.cs.dirty = s.cs.dirty || taken == keptOwn // the next step writes the password
 			s.cs.mu.Unlock()
 			return
 		}
@@ -1125,10 +1200,7 @@ func (s *Service) writeSyncFile(dir string) {
 		s.syncFailed(path, "", fmt.Errorf(i18n.T("写入同步文件失败：%v"), err), 0)
 		return
 	}
-	s.rememberHash(path, syncfile.Hash(out))
-	if seq > 0 {
-		s.rememberSeq(dir, seq)
-	}
+	s.settleFile(path, syncfile.Hash(out), doc, s.sealKey(), fileWritten, saves)
 	s.invalidateICloudCache()
 	now := s.d.now()
 	snap := syncfile.Look(dir)
@@ -1321,11 +1393,13 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 		s.askDownload(path)
 		return errors.New(i18n.T("iCloud 正在下载同步文件夹中已有的 lanflow.yaml，请稍后再试。"))
 	}
+	saves := s.cs.davSaves.Load()
 	local := s.snapshotLocal()
 	localDoc := buildDoc(local, linksKeychain)
 	var fileData []byte
 	var fileDoc syncfile.Doc
-	fileOK := false // the file is there and decodes
+	var fileKey docKey // this machine's for fileDoc
+	fileOK := false    // the file is there and decodes
 	if snap.Exists {
 		fileData, err = readSyncFile(path)
 		if err != nil {
@@ -1335,20 +1409,38 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 		fileDoc, derr = syncfile.Decode(fileData, defaultSettings())
 		fileOK = derr == nil
 		same := derr == nil && bytes.Equal(syncfile.Encode(stripPassword(refsOnly(fileDoc))), syncfile.Encode(localDoc))
+		if fileOK && (same || choice == model.SyncUseFile || choice == model.SyncUseLocal) {
+			if fileKey, err = s.keyFor(fileDoc); err != nil {
+				return s.authNeeded(err)
+			}
+			if same {
+				accepted := choice == model.SyncUseFile || s.fileAccepted(path, syncfile.Hash(fileData), fileDoc, fileKey.key)
+				differ, err := s.sealedDiffer(fileDoc, fileKey.key, local, accepted)
+				if err != nil {
+					return s.authNeeded(err)
+				}
+				same = !differ
+			}
+		}
 		switch {
 		case same:
 			choice = model.SyncUseFile // nothing to merge
 		case choice == model.SyncUseFile && derr != nil:
 			return fmt.Errorf(i18n.T("同步文件无效，无法使用：%v"), derr)
 		case choice == model.SyncUseFile:
-			plain, webdav := s.unsealDoc(fileDoc)
+			plain, _ := unsealDocWithKey(fileDoc, fileKey.key)
 			if _, err := s.applyDocIn(plain, false, target); err != nil {
 				return fmt.Errorf(i18n.T("同步文件中的配置未能加载：%v"), err)
 			}
-			s.adoptWebDAVPassword(webdav)
 		case choice == model.SyncUseLocal:
 			if syncfile.Foreign(fileData) {
 				return errSyncForeign // not even on request: see syncfile.Foreign
+			}
+			if _, pw := unsealDocWithKey(fileDoc, fileKey.key); pw != "" {
+				// as for an upload; what it is counts once sync is on
+				if _, err := s.readSecret(s.webdavSlot(), true); err != nil {
+					return s.authNeeded(err)
+				}
 			}
 			if err := s.backupSyncFile(path, fileData); err != nil {
 				return err
@@ -1366,16 +1458,21 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 		saveSyncDirBookmark(s.opt.DataDir, "")
 	}
 	s.releaseHeld() // the user decided which version wins
+	if choice != model.SyncUseFile {
+		_, _ = s.takePassword(passwordOffer{from: passwordOverruled, path: path, hash: syncfile.Hash(fileData), doc: fileDoc, key: fileKey.key})
+	} else if snap.Exists {
+		s.settleFile(path, syncfile.Hash(fileData), fileDoc, fileKey.key, fileLoaded, saves)
+	}
 	switch {
 	case snap.Exists && choice == model.SyncUseFile:
-		s.primeSeal(fileDoc) // the file's encryption (and this machine's key for it)
+		s.primeSeal(fileDoc, fileKey, true) // the file's encryption (and this machine's key for it)
 	case fileOK && fileDoc.Encryption != nil:
 		// This machine's configuration wins, but the file stays sealed:
 		// the choice is about the configuration, not about turning the
 		// passphrase off for every device (SetSyncPassphrase does that).
 		// Without the key this machine writes its links as keychain
 		// references and passes the sealed values it cannot open through.
-		s.primeSeal(fileDoc)
+		s.primeSeal(fileDoc, fileKey, s.fileAccepted(path, syncfile.Hash(fileData), fileDoc, fileKey.key))
 	default:
 		s.resetSeal() // this machine's configuration wins: written with keychain references
 		s.markSealedPrimed()
@@ -1394,8 +1491,6 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 	}
 	s.cs.mu.Unlock()
 	if snap.Exists && choice == model.SyncUseFile {
-		s.rememberHash(path, syncfile.Hash(fileData))
-		s.noteVerifiedSeq(target, fileDoc)
 		m := s.missingSecrets(fileDoc)
 		s.setSyncStatus(func(st *model.ConfigSyncStatus) {
 			*st = model.ConfigSyncStatus{
@@ -1456,6 +1551,7 @@ func (s *Service) SyncConfigNow(direction string) (res model.ConfigSyncResult, e
 	defer s.cs.runMu.Unlock()
 
 	path := filepath.Join(dir, syncfile.FileName)
+	saves := s.cs.davSaves.Load()
 	snap := syncfile.Look(dir)
 	s.noteConflicts(snap.Conflicts)
 	if snap.Placeholder {
@@ -1466,29 +1562,33 @@ func (s *Service) SyncConfigNow(direction string) (res model.ConfigSyncResult, e
 
 	switch direction {
 	case model.SyncDirPush:
-		return s.manualPushLocked(dir, path, snap)
+		return s.manualPushLocked(dir, path, snap, saves)
 	case model.SyncDirPull:
-		return s.manualPullLocked(dir, path, snap)
+		return s.manualPullLocked(dir, path, snap, saves)
 	}
 
 	// SyncDirBoth: decide automatically when only one side changed.
 	if !snap.Exists {
-		return s.manualPushLocked(dir, path, snap)
+		return s.manualPushLocked(dir, path, snap, saves)
 	}
 	fileData, err := readSyncFile(path)
 	if err != nil {
 		return res, fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
 	}
-	s.ensureSealPrimed(fileData)
+	if err := s.ensureSealPrimed(path, fileData); err != nil {
+		return res, s.authNeeded(err)
+	}
 	localData := syncfile.Unstamped(s.localSyncDoc())
 	fileHash := syncfile.Hash(fileData)
 	if holds, fileDoc := s.fileHolds(fileData, localData); holds {
-		s.rememberHash(path, fileHash)
-		s.noteVerifiedSeq(dir, *fileDoc)
+		taken := s.settleFile(path, fileHash, *fileDoc, s.sealKey(), fileFound, saves)
+		if taken == notTaken {
+			return res, ErrConfigSyncChoice // not the same, and it cannot be told which is newer
+		}
 		s.releaseHeld()
 		s.cs.mu.Lock()
 		s.cs.canon = localData
-		s.cs.dirty, s.cs.localChanged = false, false
+		s.cs.dirty, s.cs.localChanged = taken == keptOwn, taken == keptOwn
 		s.cs.snap, s.cs.snapDir = snap, dir
 		s.cs.mu.Unlock()
 		return model.ConfigSyncResult{Action: "unchanged", Summary: i18n.T("本地配置与同步文件已一致")}, nil
@@ -1503,9 +1603,9 @@ func (s *Service) SyncConfigNow(direction string) (res model.ConfigSyncResult, e
 	case remoteChanged && localChanged:
 		return res, ErrConfigSyncChoice
 	case remoteChanged:
-		return s.manualPullLocked(dir, path, snap)
+		return s.manualPullLocked(dir, path, snap, saves)
 	default:
-		return s.manualPushLocked(dir, path, snap)
+		return s.manualPushLocked(dir, path, snap, saves)
 	}
 }
 
@@ -1524,6 +1624,7 @@ func (s *Service) ConfirmSyncFile(hash string) (res model.ConfigApplyResult, err
 	s.cs.runMu.Lock()
 	defer s.cs.runMu.Unlock()
 	path := filepath.Join(dir, syncfile.FileName)
+	saves := s.cs.davSaves.Load()
 	s.cs.mu.Lock()
 	held, pending := s.cs.held, s.cs.st.Pending
 	s.cs.mu.Unlock()
@@ -1544,7 +1645,11 @@ func (s *Service) ConfirmSyncFile(hash string) (res model.ConfigApplyResult, err
 	if err != nil {
 		return res, err
 	}
-	plain, webdav := s.unsealDoc(doc)
+	key, err := s.keyFor(doc)
+	if err != nil {
+		return res, s.authNeeded(err)
+	}
+	plain, _ := unsealDocWithKey(doc, key.key)
 	res, err = s.applyDoc(plain, false)
 	if err != nil {
 		var de *docError
@@ -1555,13 +1660,13 @@ func (s *Service) ConfirmSyncFile(hash string) (res model.ConfigApplyResult, err
 		}
 		return res, err
 	}
-	s.syncLoaded(path, hash, doc, webdav, res)
+	s.syncLoaded(path, hash, doc, key, res, saves)
 	s.alog.Infof("config sync: loaded %s after confirmation (%s): %s", path, pending.Reason, res.Summary)
 	return res, nil
 }
 
 // manualPushLocked writes this device's config to dir/lanflow.yaml; runMu held.
-func (s *Service) manualPushLocked(dir, path string, snap syncfile.Snapshot) (model.ConfigSyncResult, error) {
+func (s *Service) manualPushLocked(dir, path string, snap syncfile.Snapshot, saves uint64) (model.ConfigSyncResult, error) {
 	if snap.Exists {
 		old, err := readSyncFile(path)
 		if err != nil {
@@ -1570,15 +1675,24 @@ func (s *Service) manualPushLocked(dir, path string, snap syncfile.Snapshot) (mo
 		if syncfile.Foreign(old) {
 			return model.ConfigSyncResult{}, errSyncForeign
 		}
-		if doc, derr := syncfile.Decode(old, defaultSettings()); derr == nil && doc.Encryption != nil && !s.sealPrimed() {
-			s.primeSeal(doc)
-		} else if !s.sealPrimed() {
-			s.markSealedPrimed()
+		if err := s.ensureSealPrimed(path, old); err != nil {
+			return model.ConfigSyncResult{}, s.authNeeded(err)
+		}
+		if !s.sealPrimed() {
+			s.markSealedPrimed() // it does not decode
+		}
+		if doc, err := syncfile.Decode(old, defaultSettings()); err == nil && syncfile.Hash(old) != s.knownHash(path) {
+			key, err := s.keyFor(doc)
+			if err == nil {
+				_, err = s.takePassword(passwordOffer{from: passwordReplaced, path: path, hash: syncfile.Hash(old), doc: doc, key: key.key})
+			}
+			if err != nil {
+				return model.ConfigSyncResult{}, s.authNeeded(err)
+			}
 		}
 		data := syncfile.Unstamped(s.localSyncDoc())
-		if holds, oldDoc := s.fileHolds(old, data); holds {
-			s.rememberHash(path, syncfile.Hash(old))
-			s.noteVerifiedSeq(dir, *oldDoc)
+		holds, oldDoc := s.fileHolds(old, data)
+		if holds && s.settleFile(path, syncfile.Hash(old), *oldDoc, s.sealKey(), fileFound, saves) == tookFiles {
 			s.releaseHeld()
 			s.cs.mu.Lock()
 			s.cs.canon = data
@@ -1621,7 +1735,7 @@ func (s *Service) manualPushLocked(dir, path string, snap syncfile.Snapshot) (mo
 }
 
 // manualPullLocked loads dir/lanflow.yaml onto this device; runMu held.
-func (s *Service) manualPullLocked(dir, path string, snap syncfile.Snapshot) (model.ConfigSyncResult, error) {
+func (s *Service) manualPullLocked(dir, path string, snap syncfile.Snapshot, saves uint64) (model.ConfigSyncResult, error) {
 	if !snap.Exists {
 		return model.ConfigSyncResult{}, errors.New(i18n.T("同步文件夹中还没有 lanflow.yaml，请先上传配置。"))
 	}
@@ -1636,22 +1750,24 @@ func (s *Service) manualPullLocked(dir, path string, snap syncfile.Snapshot) (mo
 	for _, w := range warns {
 		s.alog.Warnf("config sync: %s: %v", path, w)
 	}
-	plain, webdav := s.unsealDoc(doc)
+	key, err := s.keyFor(doc)
+	if err != nil {
+		return model.ConfigSyncResult{}, s.authNeeded(err)
+	}
+	plain, _ := unsealDocWithKey(doc, key.key)
 	res, err := s.applyDoc(plain, false)
 	if err != nil {
 		return model.ConfigSyncResult{}, err
 	}
 	hash := syncfile.Hash(data)
-	s.rememberHash(path, hash)
-	s.noteVerifiedSeq(dir, doc)
+	kept := s.settleFile(path, hash, doc, key.key, fileLoaded, saves) == keptOwn
 	s.releaseHeld()
-	s.primeSeal(doc)
-	s.adoptWebDAVPassword(webdav)
+	s.primeSeal(doc, key, true)
 	now := s.d.now()
 	missing := s.missingSecrets(doc)
 	s.cs.mu.Lock()
 	s.cs.canon = syncfile.Unstamped(doc)
-	s.cs.dirty, s.cs.localChanged = false, false
+	s.cs.dirty, s.cs.localChanged = kept, kept
 	s.cs.notified = ""
 	s.cs.snap, s.cs.snapDir = snap, dir
 	s.cs.mu.Unlock()
@@ -1696,6 +1812,7 @@ func (s *Service) ImportConfigFile(path, passphrase string) (res model.ConfigApp
 			return res, errors.New(i18n.T("iCloud 云盘中还没有 lanflow.yaml 配置文件。"))
 		}
 	}
+	saves := s.cs.davSaves.Load()
 	data, err := readSyncFile(path)
 	if err != nil {
 		return res, fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
@@ -1704,32 +1821,86 @@ func (s *Service) ImportConfigFile(path, passphrase string) (res model.ConfigApp
 	if err != nil {
 		return res, err
 	}
-	var plain syncfile.Doc
-	var webdav string
+	var key []byte
 	if doc.Encryption != nil && len(syncfile.SealedValues(doc)) > 0 {
-		key, _ := s.keyFor(doc)
+		own, kerr := s.keyFor(doc)
+		key = own.key
 		if key == nil {
 			if passphrase == "" {
+				if kerr != nil {
+					return res, s.authNeeded(kerr)
+				}
 				return res, ErrSyncPassphraseRequired
 			}
 			key, err = doc.Encryption.Unlock(passphrase)
 			if err != nil {
 				return res, err
 			}
-			// Best-effort: cache derived key in keychain so later syncs or
-			// imports with the same salt don't need to re-enter it.
-			_ = s.saveStoredKey(doc.Encryption.Salt, key)
+			if kerr == nil {
+				// Best-effort: cache derived key in keychain so later syncs or
+				// imports with the same salt don't need to re-enter it.
+				_ = s.saveStoredKey(doc.Encryption.Salt, key)
+			}
 		}
-		plain, webdav = unsealDocWithKey(doc, key)
-	} else {
-		plain, webdav = s.unsealDoc(doc)
 	}
+	plain, _ := unsealDocWithKey(doc, key)
 	res, err = s.applyDoc(plain, false)
 	if err != nil {
 		return res, err
 	}
-	s.adoptWebDAVPassword(webdav)
+	offer := passwordOffer{from: passwordLoaded, hash: syncfile.Hash(data), doc: doc, key: key, saves: saves}
+	if dir := s.syncDir(s.Settings().Sync); dir != "" && syncPathKey(path) == syncPathKey(filepath.Join(dir, syncfile.FileName)) {
+		offer.path = path // else not due when it fails: the sync file does not have it
+	}
+	_, _ = s.takePassword(offer)
 	return res, nil
+}
+
+// sealedDiffer reports whether a sealed value of doc that key opens is
+// another one than local's: refsOnly does not show that, and writing the
+// file would put this machine's in its place. A password that this machine
+// lacks, or waits for another one instead, differs too unless the content is
+// accepted (fileAccepted): it would be taken over with "the same". An error is
+// that this machine's WebDAV password cannot be read.
+func (s *Service) sealedDiffer(doc syncfile.Doc, key []byte, local localState, accepted bool) (bool, error) {
+	plain, webdav := unsealDocWithKey(doc, key)
+	differ := func(file, own string) bool { return file != "" && own != "" && file != own }
+	links := map[string]string{}
+	for _, sub := range local.subs {
+		links[sub.ID] = sub.URL
+	}
+	for i, e := range doc.Subscriptions {
+		if syncfile.IsSealed(e.URL) && differ(plain.Subscriptions[i].URL, links[e.ID]) {
+			return true, nil
+		}
+	}
+	nodes := map[string]model.ManualNode{}
+	for _, n := range local.manualNodes {
+		nodes[n.ID] = n
+	}
+	for i := range doc.ManualNodes {
+		n, ok := nodes[doc.ManualNodes[i].ID]
+		if !ok {
+			continue
+		}
+		for _, f := range syncfile.ManualNodeSecretFields {
+			sealed, opened, own := doc.ManualNodes[i].SecretFieldPtr(f), plain.ManualNodes[i].SecretFieldPtr(f), modelSecretPtr(&n, f)
+			if sealed == nil || own == nil || !syncfile.IsSealed(*sealed) {
+				continue
+			}
+			if _, ref := syncfile.KeychainKey(*opened); !ref && differ(*opened, *own) { // a reference: not opened
+				return true, nil
+			}
+		}
+	}
+	if webdav == "" {
+		return false, nil
+	}
+	own, err := s.readSecret(s.webdavSlot(), true)
+	if due, _ := s.webdavDue(); err == nil && !accepted && (own == "" || due) {
+		return true, nil
+	}
+	return differ(webdav, own), err
 }
 
 func stripPassword(d syncfile.Doc) syncfile.Doc { d.WebDAVPassword = ""; return d }
@@ -1815,6 +1986,7 @@ func (s *Service) ResolveConfigConflict(name string, keepCopy bool) (err error) 
 	s.cs.runMu.Lock()
 	defer s.cs.runMu.Unlock()
 	copyPath := filepath.Join(dir, name)
+	saves := s.cs.davSaves.Load()
 	data, err := readSyncFile(copyPath)
 	if err != nil {
 		return fmt.Errorf(i18n.T("读取冲突副本失败：%v"), err)
@@ -1828,12 +2000,16 @@ func (s *Service) ResolveConfigConflict(name string, keepCopy bool) (err error) 
 		if cur, err := readSyncFile(path); err == nil && syncfile.Foreign(cur) {
 			return errSyncForeign // lanflow.yaml itself must not be rewritten
 		}
-		plain, webdav := s.unsealDoc(doc)
+		key, err := s.keyFor(doc)
+		if err != nil {
+			return s.authNeeded(err)
+		}
+		plain, _ := unsealDocWithKey(doc, key.key)
 		if _, err := s.applyDoc(plain, false); err != nil {
 			return fmt.Errorf(i18n.T("冲突副本中的配置未能加载：%v"), err)
 		}
-		s.primeSeal(doc)
-		s.adoptWebDAVPassword(webdav)
+		s.primeSeal(doc, key, true)
+		_, _ = s.takePassword(passwordOffer{from: passwordLoaded, path: path, hash: syncfile.Hash(data), doc: doc, key: key.key, saves: saves})
 		cur, err := readSyncFile(path)
 		if err == nil {
 			if err := s.backupSyncFile(path, cur); err != nil {

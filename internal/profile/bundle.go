@@ -144,11 +144,12 @@ func (s *store) bundleSpec(id string) (model.AggregateSpec, bool, error) {
 	if err != nil {
 		return model.AggregateSpec{}, false, err
 	}
-	var spec model.AggregateSpec
-	if err := json.Unmarshal(data, &spec); err != nil {
+	var disk diskSpec
+	if err := json.Unmarshal(data, &disk); err != nil {
 		return model.AggregateSpec{}, false, fmt.Errorf(i18n.T("聚合订阅 %s 的配置已损坏：%w"), id, err)
 	}
-	if err := openAggregateSpec(s.vault, id, &spec); err != nil {
+	spec, err := openAggregateSpec(s.vault, id, disk)
+	if err != nil {
 		return model.AggregateSpec{}, false, fmt.Errorf(i18n.T("聚合订阅 %s 的配置解密失败：%w"), id, err)
 	}
 	return UpgradeAggregateSpec(spec), true, nil

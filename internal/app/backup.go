@@ -61,6 +61,10 @@ const (
 // without it) means the file fallback. Get returns ErrSecretNotFound for
 // a key never set, and an error for which errors.Is(err,
 // errors.ErrUnsupported) holds where the system has no store.
+//
+// None of the three makes the system ask the user. What it would ask about is
+// ErrSecretLocked, and Set leaves an entry alone that Get cannot read
+// (keychain.go; SecretAsker for a click of the user).
 type SecretStore interface {
 	Get(key string) ([]byte, error)
 	Set(key string, value []byte) error
@@ -137,7 +141,7 @@ func (s *Service) SetWebDAVBackupPassphrase(passphrase string) (err error) {
 	defer func() { s.logOp(op, err) }()
 	if passphrase == "" {
 		if err := s.writeSecret(s.webdavBackupKeySlot(), ""); err != nil {
-			return err
+			return s.authNeeded(err)
 		}
 		s.em.emit(TopicSettings)
 		return nil
@@ -155,7 +159,7 @@ func (s *Service) SetWebDAVBackupPassphrase(passphrase string) (err error) {
 		return err
 	}
 	if err := s.writeSecret(s.webdavBackupKeySlot(), string(data)); err != nil {
-		return err
+		return s.authNeeded(err)
 	}
 	s.em.emit(TopicSettings)
 	return nil
@@ -176,11 +180,24 @@ func (s *Service) loadPassword() (string, error) {
 	return s.readSecret(s.webdavSlot(), false)
 }
 
+// enterPassword stores the password the user entered; one from the sync file
+// that is due no longer is.
+func (s *Service) enterPassword(pw string) error {
+	s.cs.davMu.Lock()
+	defer s.cs.davMu.Unlock()
+	if err := s.writeSecret(s.webdavSlot(), pw); err != nil {
+		return err
+	}
+	s.cs.davSaves.Add(1)
+	s.setWebDAVDue("", "")
+	return nil
+}
+
 // SetWebDAVPassword implements API.SetWebDAVPassword: "" removes it.
 func (s *Service) SetWebDAVPassword(pw string) (err error) {
 	defer func() { s.logOp("set webdav password", err) }()
-	if err := s.writeSecret(s.webdavSlot(), pw); err != nil {
-		return err
+	if err := s.enterPassword(pw); err != nil {
+		return s.authNeeded(err)
 	}
 	s.confirmWebDAVOrigin() // entered on this machine, for the server set here
 	s.em.emit(TopicSettings)

@@ -19,11 +19,11 @@ import (
 var ErrVaultLocked = errors.New("profile vault: sealed value cannot be read")
 
 // lockedFields are the ciphertexts of the unreadable fields by their AAD.
-type lockedFields map[string]string
+type lockedFields map[string]Stored
 
 // open returns the value of a field read from the disk. One that v cannot
 // open is kept in l and returned empty with the reason.
-func (l lockedFields) open(v *Vault, aad, value string) (string, error) {
+func (l lockedFields) open(v *Vault, aad string, value Stored) (string, error) {
 	plain, err := v.OpenString(aad, value)
 	if err != nil {
 		l[aad] = value
@@ -35,12 +35,9 @@ func (l lockedFields) open(v *Vault, aad, value string) (string, error) {
 // seal returns what the disk holds for a field: the ciphertext kept for an
 // unreadable one that is still empty, else value sealed with v (as it is
 // without a vault).
-func (l lockedFields) seal(v *Vault, aad, value string) (string, error) {
-	if kept := l[aad]; value == "" && kept != "" {
+func (l lockedFields) seal(v *Vault, aad, value string) (Stored, error) {
+	if kept := l[aad]; value == "" && kept.Sealed() {
 		return kept, nil
-	}
-	if v == nil {
-		return value, nil
 	}
 	return v.SealString(aad, value)
 }
@@ -51,7 +48,7 @@ func (s *Store) LinkLocked(id string) bool {
 	st.mu.RLock()
 	defer st.mu.RUnlock()
 	i := st.find(id)
-	return i >= 0 && st.index.Subscriptions[i].URL == "" && st.locked[profileURLAAD(id)] != ""
+	return i >= 0 && st.index.Subscriptions[i].URL == "" && st.locked[profileURLAAD(id)].Sealed()
 }
 
 // ManualNodeLocked reports whether a credential n needs is empty because
@@ -65,7 +62,7 @@ func (s *Store) ManualNodeLocked(n model.ManualNode) bool {
 // nodeLocked is ManualNodeLocked; mu held.
 func (s *store) nodeLocked(n model.ManualNode) bool {
 	for _, f := range manualNodeSecretFields(&n) {
-		if *f.ptr == "" && manualNodeUses(n, f.name) && s.locked[manualNodeFieldAAD(n.ID, f.name)] != "" {
+		if *f.ptr == "" && manualNodeUses(n, f.name) && s.locked[manualNodeFieldAAD(n.ID, f.name)].Sealed() {
 			return true
 		}
 	}
@@ -104,7 +101,7 @@ func (s *Store) Locked() Locked {
 	defer st.mu.RUnlock()
 	var out Locked
 	for _, e := range st.index.Subscriptions {
-		if e.URL == "" && st.locked[profileURLAAD(e.ID)] != "" {
+		if e.URL == "" && st.locked[profileURLAAD(e.ID)].Sealed() {
 			out.Links = true
 		}
 		if e.Source == model.SourceAggregate && st.aggregateLocked(e.ID) {

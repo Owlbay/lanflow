@@ -742,6 +742,7 @@ func (s *Service) ApplyConfigFile(path string, dryRun bool) (res model.ConfigApp
 	if fi.Size() > 8<<20 {
 		return res, errors.New(i18n.T("文件过大，不像是 Lanflow 的设置文件。"))
 	}
+	saves := s.cs.davSaves.Load()
 	data, err := readSyncFile(path)
 	if err != nil {
 		return res, fmt.Errorf(i18n.T("读取文件失败：%v"), err)
@@ -752,7 +753,11 @@ func (s *Service) ApplyConfigFile(path string, dryRun bool) (res model.ConfigApp
 	}
 	s.cs.runMu.Lock()
 	defer s.cs.runMu.Unlock()
-	plain, webdav := s.unsealDoc(doc)
+	key, err := s.keyFor(doc)
+	if err != nil {
+		return res, s.authNeeded(err)
+	}
+	plain, _ := unsealDocWithKey(doc, key.key)
 	res, err = s.applyDoc(plain, dryRun)
 	if err != nil {
 		var de *docError
@@ -765,11 +770,9 @@ func (s *Service) ApplyConfigFile(path string, dryRun bool) (res model.ConfigApp
 	}
 	if !dryRun && path == syncPath {
 		// loaded: the poller must not load it again
-		s.rememberHash(path, syncfile.Hash(data))
-		s.noteVerifiedSeq(filepath.Dir(path), doc)
+		s.settleFile(path, syncfile.Hash(data), doc, key.key, fileLoaded, saves)
 		s.releaseHeld()
-		s.primeSeal(doc)
-		s.adoptWebDAVPassword(webdav)
+		s.primeSeal(doc, key, true)
 		s.cs.mu.Lock()
 		s.cs.canon, s.cs.dirty = syncfile.Unstamped(doc), true
 		s.cs.mu.Unlock()

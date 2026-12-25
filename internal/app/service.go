@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"lanflow/internal/seqring"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -134,6 +135,9 @@ type Service struct {
 	// once in newServiceWith
 	lockedAuth lockedAuth
 	locked     bool // anything at all was unreadable
+	// settingsUnread: settings.json is there and could not be read at the
+	// start, so the settings are the defaults (writeSettings); settingsMu.
+	settingsUnread bool
 
 	// bgMu guards closing against wg.Add: once Shutdown sets closing, no
 	// new background goroutine or timer callback joins wg (Add racing Wait).
@@ -415,7 +419,14 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	if err := os.MkdirAll(o.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf(i18n.T("无法创建数据目录：%v"), err)
 	}
-	vault, vaultErr := loadOrCreateLocalVault(Secrets, sealedOnDisk(o.DataDir, d.store))
+	// Without a prompt, and with an answer within seconds: without the key
+	// everything else starts all the same (vaultlock.go).
+	hasSealed := sealedOnDisk(o.DataDir, d.store)
+	vault, vaultErr := loadOrCreateLocalVault(Secrets, hasSealed)
+	if st, ok := Secrets.(SecretAsker); ok && d.perms[perm.Keychain] == nil {
+		d.perms = maps.Clone(d.perms)
+		d.perms[perm.Keychain] = &keychainItem{st: st, hasSealed: hasSealed, vault: vault}
+	}
 	var storeVaultErr error
 	if vault != nil {
 		if vs, ok := d.store.(interface{ SetVault(*profile.Vault) error }); ok {
@@ -466,6 +477,16 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	})
 	s.lists = iplist.New(iplist.Options{Dir: filepath.Join(o.CacheDir, ipIntelDir), Now: func() time.Time { return s.d.now() }})
 	s.vault.Store(vault)
+	if _, ok := d.perms[perm.Keychain].(*keychainItem); ok {
+		if d.permGiven[perm.Keychain] == nil {
+			s.d.permGiven = maps.Clone(d.permGiven)
+			s.d.permGiven[perm.Keychain] = s.keychainGiven
+		}
+		if st := keychainAtStart(vaultErr); st != "" {
+			// Known from the start, so that giving it is a change (permGiven).
+			s.perms.states = map[Permission]permSeen{perm.Keychain: {state: st, missing: true}}
+		}
+	}
 	s.lockedAuth = newLockedAuth(sealedAuth, set.Advanced.Authentication)
 	var lockedParts profile.Locked
 	if ls, ok := d.store.(lockedStore); ok {
@@ -501,7 +522,8 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	s.state.rootStoppedAt = readRootStopped(o.DataDir, s.started)
 	s.openErrorLog()
 	if loadErr != nil {
-		if len(sealedAuth) == 0 { // else lockedNotice says it
+		s.settingsUnread = len(sealedAuth) == 0
+		if s.settingsUnread { // else lockedNotice says it
 			s.Raise(NewNotice(EvSettingsFile, i18n.T("设置文件读不了"), i18n.T("已使用默认设置。")).Because(loadErr))
 		}
 		s.alog.Errorf("settings file: %v", loadErr)
@@ -518,7 +540,7 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	}
 	s.readAsked()
 	s.readWiFiSeen()
-	d.permGiven[perm.Location] = s.wifiGiven
+	s.d.permGiven[perm.Location] = s.wifiGiven
 	s.migrateLegacyCore()
 	s.resolveBinaryLocked()
 	v := s.readStore()
@@ -541,6 +563,7 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 		s.alog.Errorf("traffic statistics: %v", err)
 	}
 	s.startBundledGeoCopy()
+	s.sealAtStart()
 	return s, nil
 }
 

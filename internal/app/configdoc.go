@@ -7,6 +7,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/profile"
 	"lanflow/internal/syncfile"
 )
@@ -196,10 +197,14 @@ func overrideFromDoc(o syncfile.Override) model.Override {
 
 // secretStore returns the keychain the service uses (nil = none).
 func (s *Service) secretStore() SecretStore {
+	st := Secrets
 	if s.cs.secrets != nil {
-		return s.cs.secrets
+		st = s.cs.secrets
 	}
-	return Secrets
+	if k, ok := s.d.perms[perm.Keychain].(*keychainItem); ok && st != nil {
+		return watchedSecrets{st, k}
+	}
+	return st
 }
 
 // resolveRef reads a keychain reference; "" when the keychain does not
@@ -247,7 +252,11 @@ func (s *Service) parseImport(data []byte) (ex model.SettingsExport, notes []str
 	if err != nil {
 		return ex, nil, fmt.Errorf(i18n.T("文件无效：%v"), err)
 	}
-	plain, _ := s.unsealDoc(doc)
+	key, err := s.keyFor(doc)
+	if err != nil {
+		return ex, nil, s.authNeeded(err)
+	}
+	plain, _ := unsealDocWithKey(doc, key.key)
 	ex, missingSubs, missingNodes := docToExport(plain, s.resolveRef)
 	for _, name := range missingSubs {
 		notes = append(notes, fmt.Sprintf(i18n.T("订阅「%s」（文件中只有钥匙串引用，本机钥匙串里没有它的链接）"), name))

@@ -201,11 +201,14 @@ func (s *Service) dataKeyFor(dir string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf(i18n.T("同步文件无效：%v"), err)
 	}
-	key, _ := s.keyFor(doc)
-	if key == nil {
+	key, err := s.keyFor(doc)
+	if err != nil {
+		return nil, err
+	}
+	if key.key == nil {
 		return nil, ErrDataNeedsPassphrase
 	}
-	return syncfile.DeriveDataKey(key)
+	return syncfile.DeriveDataKey(key.key)
 }
 
 // collectLocal reads this machine's items, with their MACs under macKey.
@@ -542,7 +545,7 @@ func (s *Service) DataBundlePlan(includeContent bool) (plan model.DataPlan, err 
 	}
 	snap, err := s.dataSnapshot(dir, includeContent, false)
 	if err != nil {
-		return plan, err
+		return plan, s.authNeeded(err)
 	}
 	items := syncfile.PlanData(snap.localSide, snap.remoteSide, snap.base.Items)
 	var warnings []string
@@ -803,7 +806,9 @@ func (a *dataApplier) backup(snap *dataSnap) error {
 			if err != nil {
 				return fail(err)
 			}
-			data = []byte(sealed)
+			if data, err = sealed.MarshalText(); err != nil {
+				return fail(err)
+			}
 		}
 		if err := write(filepath.Join("local", op.kind+"-"+op.id+".json"), data); err != nil {
 			return fail(err)
@@ -934,7 +939,7 @@ func (s *Service) DataBundleApply(planID string, choices map[string]string) (res
 	}
 	snap, err := s.dataSnapshot(rec.dir, rec.includeContent, false)
 	if err != nil {
-		return res, err
+		return res, s.authNeeded(err)
 	}
 	s.dropDataPlan(planID)
 	if snap.fingerprint() != rec.fp {
