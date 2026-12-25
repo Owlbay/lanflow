@@ -37,6 +37,7 @@ type Page struct {
 	welcome welcome                    // welcome.go
 	guide   guide                      // guide.go
 	link    connecting                 // hero.go
+	checked nodeCheck                  // nodecheck.go
 	turning map[string]env.SwitchState // the slow switches on their way, by switchTile.key; UI thread only
 
 	stats      model.TrafficStats // today's, read again when statsStale or on another day
@@ -60,7 +61,9 @@ type Page struct {
 
 // New returns the page.
 func New(e *env.Env) *Page {
-	return &Page{e: e, flows: map[string]*flow{}, statsStale: env.Watch(e.API, app.TopicStats), clock: time.Now}
+	p := &Page{e: e, flows: map[string]*flow{}, statsStale: env.Watch(e.API, app.TopicStats), clock: time.Now}
+	p.resumeGuide()
+	return p
 }
 
 // ProxyCommand is the shell command that points a terminal at the proxy,

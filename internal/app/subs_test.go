@@ -156,3 +156,31 @@ func TestFirstImportRefusedByRunningCore(t *testing.T) {
 		t.Fatalf("%d subscriptions, current %q, core %v", len(h.store.List()), st.CurrentSubscription, st.Core)
 	}
 }
+
+// TestImportTimeoutAdvice: 「通过代理下载」 is only advised where the core runs,
+// as nothing can be downloaded through it before.
+func TestImportTimeoutAdvice(t *testing.T) {
+	for _, tc := range []struct {
+		running, via bool
+		want, not    string
+	}{
+		{false, false, "从文件导入", "打开「通过代理下载」"},
+		{false, true, "从文件导入", "打开「通过代理下载」"},
+		{true, false, "打开「通过代理下载」", "从文件导入"},
+		{true, true, "换一个节点", "打开「通过代理下载」"},
+	} {
+		h := newHarness(t, nil)
+		if tc.running {
+			if err := h.s.StartCore(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.prof.mu.Lock()
+		h.prof.fetchErr = profile.ErrTimeout
+		h.prof.mu.Unlock()
+		_, err := h.s.ImportSubscriptionURL("https://example.com/b", "", "", tc.via, false)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), tc.not) {
+			t.Errorf("running %v, via proxy %v: %v", tc.running, tc.via, err)
+		}
+	}
+}

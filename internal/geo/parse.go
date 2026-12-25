@@ -259,7 +259,7 @@ func collect(name string) []hit {
 
 // skipToken filters out matches that are really units or ordinals:
 // "100GB" / "500 GB" is a data allowance, not Great Britain; "NO.1" /
-// "NO1" is a number, not Norway.
+// "NO1" is a number, not Norway; "AT&T" is the carrier, not Austria.
 func skipToken(name string, toks []token, i int, c tokenAlias) bool {
 	if len(c.tokens) != 1 {
 		return false
@@ -271,6 +271,11 @@ func skipToken(name string, toks []token, i int, c tokenAlias) bool {
 		if i+1 < len(toks) && toks[i+1].digits {
 			sep := strings.TrimSpace(name[toks[i].end:toks[i+1].start])
 			return sep == "" || sep == "."
+		}
+	case "AT":
+		if i+1 < len(toks) && strings.EqualFold(toks[i+1].text, "T") {
+			sep := strings.TrimSpace(name[toks[i].end:toks[i+1].start])
+			return sep == "&" || sep == "＆"
 		}
 	}
 	return false

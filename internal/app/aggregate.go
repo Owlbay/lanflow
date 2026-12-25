@@ -328,7 +328,7 @@ func (s *Service) gatherAggregate(sub model.Subscription, spec model.AggregateSp
 				defer cancel()
 				f, err := s.d.prof.FetchRaw(ctx, s.fetchClient(sub.ViaProxy, timeout), rawURL, sub.UserAgent)
 				if err != nil {
-					in.Err = err // already says 下载失败 / 订阅链接无效
+					in.Err = s.timeoutAdvice(err, sub.ViaProxy) // already says 下载失败 / 订阅链接无效
 					return
 				}
 				in.Data, in.Fetched = f.Data, f

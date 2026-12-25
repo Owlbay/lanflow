@@ -151,6 +151,10 @@ func sanitizeErr(err error, u *url.URL) string {
 	return msg
 }
 
+// ErrTimeout is a download that got no answer in time. What to do about it
+// depends on the core, which the caller knows.
+var ErrTimeout = i18n.Error("下载超时：服务器长时间没有响应")
+
 func transportError(err error, u *url.URL) error {
 	if errors.Is(err, context.Canceled) {
 		return errors.New(i18n.T("下载已取消"))
@@ -161,7 +165,7 @@ func transportError(err error, u *url.URL) error {
 	var ne net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) ||
 		strings.Contains(err.Error(), "Client.Timeout") {
-		return errors.New(i18n.T("下载超时：服务器长时间没有响应。请检查网络，若订阅需要代理才能访问，请勾选「通过代理下载」后重试"))
+		return ErrTimeout
 	}
 	msg := sanitizeErr(err, u)
 	switch {

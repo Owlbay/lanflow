@@ -154,6 +154,21 @@ func (s *Service) fetchClient(viaProxy bool, timeout time.Duration) *http.Client
 	return s.safeDirectClient(timeout, opts)
 }
 
+// timeoutAdvice adds to a download that timed out what to do about it. Without
+// the core there is no proxy to download through, whatever viaProxy says
+// (fetchClient). Any other error comes back as it is.
+func (s *Service) timeoutAdvice(err error, viaProxy bool) error {
+	switch {
+	case !errors.Is(err, profile.ErrTimeout):
+		return err
+	case !s.running():
+		return fmt.Errorf(i18n.T("%w。代理还没有启动，不能通过代理下载。请换个网络重试，或在能打开链接的设备上下载配置文件，再从文件导入"), err)
+	case viaProxy:
+		return fmt.Errorf(i18n.T("%w。请换一个节点后重试"), err)
+	}
+	return fmt.Errorf(i18n.T("%w。请检查网络，若订阅需要代理才能访问，请打开「通过代理下载」后重试"), err)
+}
+
 // tryBeginUpdating atomically claims id as updating if no update for id is
 // currently in flight. Returns false when another update for id is running.
 func (s *Service) tryBeginUpdating(id string) bool {
@@ -316,7 +331,7 @@ func (s *Service) ImportSubscriptionURL(rawURL, name, userAgent string, viaProxy
 	defer cancel()
 	f, err := s.d.prof.Fetch(ctx, s.fetchClient(viaProxy, defaultSubTimeout), rawURL, userAgent)
 	if err != nil {
-		return model.Subscription{}, fmt.Errorf(i18n.T("下载订阅失败：%v"), err)
+		return model.Subscription{}, fmt.Errorf(i18n.T("下载订阅失败：%v"), s.timeoutAdvice(err, viaProxy))
 	}
 	s.setImportPhase(model.ImportValidating)
 	if err := s.d.prof.CheckYAML(f.Data); err != nil {
@@ -576,7 +591,7 @@ func (s *Service) updateOne(sub model.Subscription) error {
 		cancel()
 		if err != nil {
 			hint := i18n.T("可稍后重试")
-			if !sub.ViaProxy {
+			if !sub.ViaProxy && s.running() {
 				hint += i18n.T("，或在编辑中开启“通过代理更新”")
 			}
 			return fail(fmt.Errorf(i18n.T("订阅更新失败：%v。仍在使用上次的配置。%s。"), err, hint))
