@@ -279,10 +279,14 @@ type stdWriter struct{ l *Logger }
 
 var stdPrefix = regexp.MustCompile(`^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(\.\d+)? )?(lanflow: )?`)
 
+// stdFailure finds what went wrong in a line of the standard log: the errors
+// it prints are in the interface's language.
+var stdFailure = regexp.MustCompile(`(?i:error|fail)|失败|失敗|エラー|できません|ませんでした|なかった|실패|오류|못했|수 없`)
+
 func (w stdWriter) Write(p []byte) (int, error) {
 	msg := stdPrefix.ReplaceAllString(strings.TrimRight(string(p), "\n"), "")
 	level := Info
-	if lower := strings.ToLower(msg); strings.Contains(lower, "error") || strings.Contains(lower, "fail") || strings.Contains(msg, "失败") {
+	if stdFailure.MatchString(msg) {
 		level = Warn
 	}
 	w.l.add(level, msg, true)
