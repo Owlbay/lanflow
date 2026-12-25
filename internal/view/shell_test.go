@@ -46,6 +46,15 @@ func click(t *testing.T, tt *ui.Tester, text string) {
 	}
 }
 
+// answer clicks a button of a confirmation, which takes no answer but 取消 as it
+// comes up.
+func answer(t *testing.T, tt *ui.Tester, text string) {
+	t.Helper()
+	pass(tt, 500*time.Millisecond)
+	tt.Frame()
+	click(t, tt, text)
+}
+
 func TestSidebarNavigation(t *testing.T) {
 	api, s, tt := newTest(t)
 	if s.Page() != env.Overview || !tt.HasText("出口地图") {

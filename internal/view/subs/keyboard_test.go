@@ -107,6 +107,7 @@ func TestDialogErrorShows(t *testing.T) {
 	tt.SetInsets(20, 0, 260, 0)
 	tt.Frame()
 	tt.Advance(time.Second)
+	tt.Frame()
 	if err := tt.Click("导入"); err != nil {
 		t.Fatal(err)
 	}
@@ -120,8 +121,8 @@ func TestDialogErrorShows(t *testing.T) {
 	if a, found := tt.AccessByRole(ui.RoleButton, "导入"); found {
 		button, ok2 = a.Bounds, true
 	}
-	if p.imp.err == "" || !ok || !ok2 || msg.H == 0 || msg.Y < button.Y+button.H || msg.Y+msg.H > 667-260 {
-		t.Fatalf("error %q at %+v (%v), under the buttons at %+v and over the keyboard", p.imp.err, msg, ok, button)
+	if p.imp.err == "" || !ok || !ok2 || msg.H == 0 || msg.Y < 20 || msg.Y+msg.H > button.Y || button.Y+button.H > 667-260 {
+		t.Fatalf("error %q at %+v (%v), over the buttons at %+v and those over the keyboard", p.imp.err, msg, ok, button)
 	}
 }
 
@@ -135,11 +136,11 @@ func TestDialogTapKeepsKeyboard(t *testing.T) {
 	}
 	const w, h, top, keys, home = 402, 874, 62, 336, 34
 	for _, d := range []struct {
-		name string
-		open func(p *Page) *bool
+		name, field string
+		open        func(p *Page) *bool
 	}{
-		{"import", func(p *Page) *bool { p.imp = importDialog{open: true}; return &p.imp.open }},
-		{"edit", func(p *Page) *bool {
+		{"import", "订阅链接", func(p *Page) *bool { p.imp = importDialog{open: true}; return &p.imp.open }},
+		{"edit", "名称", func(p *Page) *bool {
 			p.edit = editDialog{open: true, isURL: true, name: "A", url: "https://a"}
 			return &p.edit.open
 		}},
@@ -162,8 +163,17 @@ func TestDialogTapKeepsKeyboard(t *testing.T) {
 				tt.Advance(time.Second)
 				return up
 			}
+			field := d.field
 			tt.Frame()
 			tt.Advance(time.Second)
+			if follow() {
+				t.Fatal("the dialog brings the keyboard by itself")
+			}
+			if in, ok := tt.AccessByRole(ui.RoleTextField, field); !ok {
+				t.Fatalf("no field: %q", tt.Texts())
+			} else {
+				tt.ClickAt(in.Bounds.X+in.Bounds.W/2, in.Bounds.Y+in.Bounds.H/2)
+			}
 			if !follow() {
 				t.Fatal("no field takes text")
 			}

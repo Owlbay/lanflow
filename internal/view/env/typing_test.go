@@ -45,6 +45,18 @@ func TestDialogSubmitsWhatIsComposed(t *testing.T) {
 							t.Error("the keyboard goes")
 						}
 					}
+					if form == env.FormPhone { // a form of several fields brings no keyboard
+						tt.Frame()
+						tt.Advance(time.Second)
+						tt.Frame()
+						if up, _ := tt.TextInputActive(); up {
+							t.Error("the keyboard comes by itself")
+						}
+						if err := tt.Click("名称"); err != nil {
+							t.Fatal(err)
+						}
+						tt.Key(0, ui.KeyEnd)
+					}
 					step()
 					tt.Compose("机场", 2)
 					step()

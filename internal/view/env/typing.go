@@ -54,6 +54,7 @@ func Typed(c *ui.Context, in ui.Element, value *string) ui.Element { return type
 func typed(c *ui.Context, in ui.Element, value *string, all bool) ui.Element {
 	w, id := typingOf(c), in.ID()
 	f := ui.Local(in, "typed", func() typedField { return typedField{w: w, id: id} })
+	typedInDialog(c, in, all)
 	f.edited = f.edited || all || in.Changed()
 	if f.edited && !in.Composing() { // to change the value then would end it
 		f.edited = false
@@ -90,12 +91,18 @@ func ShowErrors(c *ui.Context) { typingOf(c).tries++ }
 // it the keyboard. What is committed may move the button from under the pointer,
 // as an error goes that was about the old text: a press counts by where the
 // button was as it began. The button takes its clicks through b.OnClick only.
-func SubmitButton(c *ui.Context, b Btn) ui.Element {
+func SubmitButton(c *ui.Context, b Btn) ui.Element { return submitButton(c, b, nil, false) }
+
+// submitButton is SubmitButton, which *keys, if not nil, chooses as well until
+// it is taken note of: by a shortcut, after what is composed is committed. Too
+// soon, it takes neither.
+func submitButton(c *ui.Context, b Btn, keys *bool, soon bool) ui.Element {
 	type submit struct {
 		client noText
 		took   bool   // it could take the focus, as last built
 		back   uint64 // the field it took it from, while it is pressed
 		run    bool   // it was chosen, and OnClick is due
+		keys   bool   // by *keys, which wait for what is composed
 
 		held  bool    // a pointer presses it
 		began ui.Rect // where it was as that began
@@ -105,7 +112,7 @@ func SubmitButton(c *ui.Context, b Btn) ui.Element {
 	el := Button(c, b)
 	s := ui.Local(el, "submit", func() submit { return submit{} })
 	run := func() {
-		if do != nil && !off {
+		if do != nil && !off && !soon {
 			w.tries++
 			do()
 		}
@@ -124,6 +131,9 @@ func SubmitButton(c *ui.Context, b Btn) ui.Element {
 	case s.held && !held && !clicked && w.lifted:
 		x, y, _ := c.Root().PointerPosition()
 		clicked = within(s.began, x, y)
+	}
+	if early(el, soon) {
+		clicked = false
 	}
 	if s.held = held; held {
 		// Not the end of a press that turned into scrolling, or was taken.
@@ -144,7 +154,17 @@ func SubmitButton(c *ui.Context, b Btn) ui.Element {
 	} else {
 		el.Disabled(b.Disabled).KeepFocus()
 	}
-	if s.back != 0 && !held && !el.Pressed() {
+	if keys != nil && *keys {
+		*keys = false
+		if s.keys = !soon && !b.Busy; s.keys && w.composing {
+			s.back = w.field
+			el.Focus(ui.FocusOptions{PreventScroll: true}) // the field loses it, which commits
+		}
+		c.Invalidate()
+	} else if s.keys && !w.composing {
+		s.keys, clicked = false, true
+	}
+	if s.back != 0 && !held && !el.Pressed() && !s.keys {
 		w.back, s.back = s.back, 0
 		c.Invalidate()
 	}
@@ -156,6 +176,16 @@ func SubmitButton(c *ui.Context, b Btn) ui.Element {
 		run()
 	}
 	return el
+}
+
+// early reports whether a click of el does not count: what el is in is too soon
+// after what was there before for the click, or the press it ends, to be meant
+// for it.
+func early(el ui.Element, soon bool) bool {
+	was := ui.Local(el, "early", func() bool { return false })
+	no := soon || *was
+	*was = no && el.Pressed()
+	return no
 }
 
 // within reports whether x, y is in r.

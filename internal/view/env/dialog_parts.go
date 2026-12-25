@@ -1,0 +1,438 @@
+package env
+
+// The parts every dialog, sheet and confirmation is put together from
+// (specs/dialogs/spec.md §3): the title at the top left with round buttons at
+// its end, what lies between, and the buttons at the bottom.
+
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"lanflow/internal/i18n"
+)
+
+const (
+	// What keeps the content from the title above it and from the buttons
+	// under it is in part the content's own, so that what scrolls comes up to
+	// the lines the two draw then.
+	dialogEdge = 4
+
+	dialogGap = 12 // between the parts of a dialog's body
+
+	headGap  = 12 // under a title, above the line
+	headRow  = TouchSize
+	headTail = 14 // from a round button to the dialog's edge
+
+	compactHeight = 280 // a phone on its side with less puts the buttons beside the title
+	compactTitle  = 96  // the least a title has beside them
+
+	layerStep = 40 // how far beside its place another layer's content comes from
+
+	copiedTime = 1500 * time.Millisecond
+
+	alertButtonPad = 12 // left and right in a button of a phone's confirmation
+)
+
+// motionLayer is how another layer's content comes in.
+var motionLayer = ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOut}
+
+// dialogFrame is what the parts of the dialog being built know of one another.
+type dialogFrame struct {
+	scroll *ui.ScrollState // of what scrolls in it; nil for nothing
+
+	fresh  bool // it opens, or shows another layer, in this build
+	first  bool // the first field takes the focus then
+	enter  bool // Enter in a field of one line is its OK
+	submit bool // Enter was pressed so
+	fields int
+	field  ui.Element // the first of them
+}
+
+// frameOf holds the dialog being built; nil outside dialogs.
+func frameOf(c *ui.Context) **dialogFrame {
+	type key struct{}
+	return ui.Local(c.Root(), key{}, func() *dialogFrame { return nil })
+}
+
+// within has fn build what belongs to f.
+func (f *dialogFrame) within(c *ui.Context, fn func()) {
+	at := frameOf(c)
+	was := *at
+	*at = f
+	fn()
+	*at = was
+}
+
+// typedInDialog tells the dialog being built, if any, of its field in.
+func typedInDialog(c *ui.Context, in ui.Element, oneLine bool) {
+	f := *frameOf(c)
+	if f == nil {
+		return
+	}
+	if f.fields++; f.fields == 1 {
+		f.field = in
+		if f.fresh && f.first {
+			in.AutoFocus() // a later one of the page's own wins
+		}
+	}
+	if oneLine && f.enter && in.Submitted() {
+		f.submit = true
+	}
+}
+
+// overflow reports how what scrolls goes on above and below what shows.
+func (f *dialogFrame) overflow() (above, below bool) {
+	if f.scroll == nil {
+		return false, false
+	}
+	return f.scroll.Y > 0.5, f.scroll.Y < f.scroll.MaxY-0.5
+}
+
+// hairline draws the line over the whole width at y.
+func hairline(p *ui.Painter, r ui.Rect, y float32, col ui.Color) {
+	p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: 1}, col, 0)
+}
+
+// headButton is a round button at the end of a title.
+type headButton struct {
+	key         string // where the icon and the label change; the icon if unset
+	icon, label string
+	turned      float32 // degrees
+	plain       bool    // without a ground
+	quiet       bool    // a tip for the pointer alone: the focus comes by itself, and Escape would close the tip first
+	click       func()
+	menu        func(c *ui.Context, m *ui.Menu)
+}
+
+// draw shows b: smaller than what takes the tap.
+func (b headButton) draw(c *ui.Context) ui.Element {
+	k, s := Tokens(c), Sizes(c)
+	face, icon := float32(32), float32(16)
+	if FormOf(c) == FormDesktop {
+		face, icon = 28, 14
+	}
+	if b.key == "" {
+		b.key = b.icon
+	}
+	el := ui.ButtonBase(c.Key("head:"+b.key)).Size(s.Control, s.Control).Shrink(0).Radius(RadiusFull).Label(b.label).
+		FocusRingOffset(-(s.Control-face)/2 + focusRingGap).Cursor(ui.CursorPointer).TextColor(k.Nav).KeepFocus()
+	pressable(c, el)
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		in := (r.H - face) / 2
+		at := ui.Rect{X: r.X + in, Y: r.Y + in, W: face, H: face}
+		if !b.plain {
+			p.Fill(at, k.FloatTrack, face/2)
+		}
+		if el.Valid() && (el.Hovered() || el.Pressed()) {
+			p.Fill(at, k.Hover, face/2)
+		}
+	})
+	if FormOf(c) == FormDesktop && (!b.quiet || el.Hovered()) {
+		el.Tooltip(b.label)
+	}
+	if b.plain {
+		icon = s.Icon
+	}
+	el.Children(func() {
+		if svg := Icon(b.icon); svg != nil {
+			ui.Icon(c, svg).Size(icon, icon).Shrink(0).Rotate(b.turned)
+		}
+	})
+	if b.menu != nil {
+		Menu(c, el, func(m *ui.Menu) { b.menu(c, m) }, MenuOptions{End: true})
+	} else if el.Clicked() {
+		b.click()
+	}
+	return el
+}
+
+// headOptions are what the row of a dialog's title has.
+type headOptions struct {
+	title, sub string
+	icon       func()
+	back       func() // an arrow before the title
+	pull       bool   // a sheet's, with a handle
+	copy       func() string
+	menu       func(c *ui.Context, m *ui.Menu)
+	expanded   *bool
+	close      func() // ×
+	focus      bool   // × has the focus, or without one the arrow
+	beside     func() // the buttons, where there is no height for a row of them
+	lone       bool   // the title does not show: they need its room
+	left       float32
+	right      float32 // what the sheet keeps free at its sides besides
+	tight      bool    // the content's own gap is all there is under it
+}
+
+// dialogHead is the top of a dialog: its title at the left on two lines at
+// most, and round buttons at its end. Once the content is scrolled a line
+// parts the two.
+func dialogHead(c *ui.Context, f *dialogFrame, o headOptions) ui.Element {
+	k, s := Tokens(c), Sizes(c)
+	head := ui.Column(c).Shrink(0)
+	if !typingOf(c).composing { // else SubmitButton must get the focus
+		head.KeepFocus()
+	}
+	top, bottom := s.DialogPadTop, float32(headGap)
+	row := func() ui.Element { return ui.Row(c).AlignItems(ui.Center) }
+	if o.pull {
+		top, bottom = 8, 2
+	}
+	if o.tight {
+		bottom = 0
+	}
+	head.Padding(top, s.DialogPad+o.right, bottom, s.DialogPad+o.left)
+	head.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if above, _ := f.overflow(); above {
+			hairline(p, r, r.Y+r.H-1, k.FloatHair)
+		}
+	})
+	return head.Children(func() {
+		if o.pull {
+			ui.Box(c).Size(36, 5).Radius(RadiusFull).Background(k.Off).AlignSelf(ui.Center).Shrink(0)
+		}
+		r := row().Gap(8)
+		if o.pull {
+			r.MinHeight(headRow)
+		}
+		// The round buttons are higher than a line of the title, which they
+		// leave where it is.
+		size, _ := TextStyle(c, TextDialog)
+		over := max(0, (s.Control-size*1.35)/2)
+		r.Children(func() {
+			if o.back != nil {
+				el := headButton{icon: "chevron", turned: 180, label: i18n.T("返回"), plain: true, quiet: true, click: o.back}.draw(c).
+					Margin(-over, -4, -over, 8-s.DialogPad)
+				if o.focus && o.close == nil {
+					el.AutoFocus()
+					if f.fresh { // the layer before may have had it too
+						el.Focus()
+					}
+				}
+			}
+			if o.lone {
+				o.beside()
+				return
+			}
+			if o.icon != nil {
+				ui.Box(c).Shrink(0).Children(o.icon)
+			}
+			says := ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0)
+			if o.pull && o.beside == nil { // on two lines it makes its row higher
+				says.Padding(8, 0)
+			}
+			says.Children(func() {
+				t := Text(c, TextDialog, o.title).Role(ui.RoleHeading).Level(1)
+				switch {
+				case o.beside != nil:
+					t.SingleLine()
+				case TextScale(c) <= 1:
+					t.MaxLines(2)
+				}
+				if o.sub != "" {
+					Text(c, TextCaption, o.sub).TextColor(k.Muted)
+				}
+			})
+			if o.beside != nil {
+				o.beside()
+				return
+			}
+			if o.copy == nil && o.menu == nil && o.expanded == nil && o.close == nil {
+				return
+			}
+			row().Shrink(0).Margin(-over, headTail-s.DialogPad, -over, 0).Children(func() {
+				if o.copy != nil {
+					copyButton(c, head, o.copy)
+				}
+				if o.menu != nil {
+					headButton{icon: "more", label: i18n.T("更多"), menu: o.menu}.draw(c)
+				}
+				if o.expanded != nil {
+					expandButton(c, o.expanded)
+				}
+				if o.close != nil {
+					headButton{icon: "close", label: i18n.T("关闭"), quiet: true, click: o.close}.draw(c).AutoFocus()
+				}
+			})
+		})
+	})
+}
+
+// copyButton copies what text returns, and shows a tick for a moment. head
+// keeps when.
+func copyButton(c *ui.Context, head ui.Element, text func() string) {
+	done := ui.Local(head, "copied", func() time.Time { return time.Time{} })
+	b := headButton{key: "copy", icon: "copy", label: i18n.T("复制")}
+	if left := copiedTime - c.Now().Sub(*done); !done.IsZero() && left > 0 {
+		b.icon = "check"
+		c.After(left)
+	}
+	b.click = func() {
+		c.WriteClipboard(text())
+		*done = c.Now()
+		c.Announce(i18n.T("已复制"))
+		c.Invalidate()
+	}
+	b.draw(c)
+}
+
+// expandButton enlarges a dialog and back.
+func expandButton(c *ui.Context, expanded *bool) {
+	b := headButton{key: "expand", icon: "expand", label: i18n.T("放大窗口"), click: func() { *expanded = !*expanded; c.Invalidate() }}
+	if *expanded {
+		b.icon, b.label = "restore", i18n.T("还原大小")
+	}
+	b.draw(c)
+}
+
+// footButton is one of a dialog's bottom buttons, w wide by itself.
+type footButton struct {
+	w    float32
+	draw func() ui.Element
+}
+
+// footOptions are what a dialog has under its content.
+type footOptions struct {
+	no, yes footButton
+	err     string // why it failed, above the buttons
+	extra   func() // what else goes with the buttons, before them
+	busy    bool   // extra takes nothing
+	rows    func() // buttons the page draws, in place of no and yes
+	room    float32
+	bottom  float32 // free under them
+	left    float32
+	right   float32
+}
+
+// dialogBottom is the bottom of a dialog: what went wrong, and under it the
+// buttons. No content scrolls behind them without a line between the two.
+func dialogBottom(c *ui.Context, f *dialogFrame, o footOptions) ui.Element {
+	k, s := Tokens(c), Sizes(c)
+	foot := ui.Column(c).Gap(10).Shrink(0).
+		Padding(DialogActionGap-dialogEdge, s.DialogPad+o.right, o.bottom, s.DialogPad+o.left)
+	foot.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if _, below := f.overflow(); below {
+			hairline(p, r, r.Y, k.FloatHair)
+		}
+	})
+	return foot.Children(func() {
+		if o.err != "" {
+			_, h := DialogArea(c)
+			// Long, as what a server answered, it scrolls by itself.
+			ui.Scroll(c.Key("failed")).MaxHeight(max(h/4, 44)).Shrink(0).Children(func() {
+				drawFailed(c, o.err)
+			})
+		}
+		if o.rows != nil {
+			row := ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.End).Shrink(0)
+			if TextScale(c) > 1 {
+				row.Wrap()
+			}
+			dialogButtons(c, row).Children(o.rows)
+			return
+		}
+		form := buttonForm(c, o.room, o.no, o.yes)
+		if o.extra == nil {
+			drawButtons(c, form, o.no, o.yes)
+			return
+		}
+		if form != buttonsEnd { // on a row of their own
+			row := ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0)
+			if TextScale(c) > 1 {
+				row.Wrap()
+			}
+			row.Disabled(o.busy).Children(o.extra)
+			drawButtons(c, form, o.no, o.yes)
+			return
+		}
+		row := ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0)
+		if TextScale(c) > 1 {
+			row.Wrap()
+		}
+		row.Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(1).Wrap().Disabled(o.busy).Children(o.extra)
+			ui.Spacer(c)
+			drawButtons(c, form, o.no, o.yes).Shrink(0)
+		})
+	})
+}
+
+// drawFailed says why a dialog's OK failed.
+func drawFailed(c *ui.Context, err string) ui.Element {
+	return ui.Row(c).Gap(6).AlignItems(ui.Start).TextColor(Tokens(c).BadText).Shrink(0).Children(func() {
+		drawIcon(c, "warn", Sizes(c).IconInline)
+		ErrorText(c, err).Shrink(1).MinWidth(0)
+	})
+}
+
+// buttonsForm is how a dialog's two buttons lie.
+type buttonsForm uint8
+
+const (
+	buttonsEnd   buttonsForm = iota // at the right
+	buttonsEven                     // side by side, as wide as one another: a phone held upright
+	buttonsStack                    // one above the other: no room, or text at 1.5 times its size
+	buttonsTight                    // at the right whatever they need: no height for two rows
+)
+
+func buttonForm(c *ui.Context, room float32, no, yes footButton) buttonsForm {
+	need := yes.w
+	if no.draw != nil {
+		need += no.w + 8
+	}
+	switch {
+	case lowOnSide(c):
+		return buttonsTight
+	case stacks(c), need > room+0.5:
+		return buttonsStack
+	case sheets(c) && !onSide(c):
+		return buttonsEven
+	}
+	return buttonsEnd
+}
+
+// drawButtons draws 取消 and what the dialog is for: that one last in a row,
+// and first in a column.
+func drawButtons(c *ui.Context, form buttonsForm, no, yes footButton) ui.Element {
+	if form == buttonsStack {
+		return dialogButtons(c, ui.Column(c)).Gap(8).Shrink(0).Children(func() {
+			for _, b := range []footButton{yes, no} {
+				if b.draw != nil {
+					b.draw().MinHeight(stackedHeight).Justify(ui.Center)
+				}
+			}
+		})
+	}
+	return dialogButtons(c, ui.Row(c)).Gap(8).AlignItems(ui.Stretch).Justify(ui.End).Shrink(0).Children(func() {
+		for i, b := range []footButton{no, yes} {
+			if b.draw == nil {
+				continue
+			}
+			switch el := b.draw(); form {
+			case buttonsEven:
+				el.Grow(1).Basis(0).MinWidth(b.w).Justify(ui.Center)
+			case buttonsTight:
+				el.PaddingX(alertButtonPad).MinWidth(0)
+				if i == 0 { // short as a rule, it stays whole
+					el.Shrink(0).MaxWidth(sheetWidth(c)/2 - Sizes(c).DialogPad)
+				} else {
+					el.Shrink(1)
+				}
+			}
+		}
+	})
+}
+
+// onSide reports whether a phone is held on its side.
+func onSide(c *ui.Context) bool {
+	w, h := c.Size()
+	return sheets(c) && w > h
+}
+
+// lowOnSide reports whether the keyboard leaves a phone on its side too little
+// height for a dialog's buttons under its content.
+func lowOnSide(c *ui.Context) bool {
+	_, h := DialogArea(c)
+	return onSide(c) && h < compactHeight
+}

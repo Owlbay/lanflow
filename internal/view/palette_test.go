@@ -330,7 +330,7 @@ func TestPaletteResetTrafficStats(t *testing.T) {
 	if !tt.HasText("重置统计？") {
 		t.Fatalf("confirmation dialog missing: %q", tt.Texts())
 	}
-	click(t, tt, "重置")
+	answer(t, tt, "重置")
 	if tot := api.TrafficStats(model.StatsToday).Totals; tot.Upload+tot.Download != 0 {
 		t.Fatalf("traffic stats total = %d after reset, want 0", tot.Upload+tot.Download)
 	}

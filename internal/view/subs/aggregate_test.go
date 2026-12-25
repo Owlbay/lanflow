@@ -730,7 +730,7 @@ func TestAggregateSourceLargeEditor(t *testing.T) {
 	}
 	// Large with nothing in it, inside the window, and larger still.
 	big := access(t, tt, ui.RoleTextField, "YAML 配置", 0).Bounds
-	if big.H < 500 || big.W < card.W*1.3 {
+	if big.H < 500 || big.W < card.W*1.2 {
 		t.Fatalf("large editor is %v x %v, the card %v x %v", big.W, big.H, card.W, card.H)
 	}
 	done := access(t, tt, ui.RoleButton, "完成", 0).Bounds

@@ -64,7 +64,7 @@ func TestHelperReinstallNotice(t *testing.T) {
 		if !says(tt, why) {
 			t.Fatalf("TUN %v: no dialog: %q", tun, tt.Texts())
 		}
-		click(t, tt, "重新安装")
+		answer(t, tt, "重新安装")
 		tt.Frame()
 		tt.Frame()
 		if api.stale || f.Status().TUN != tun {
@@ -117,7 +117,7 @@ func TestReinstallAskedOnce(t *testing.T) {
 	tt.Frame()
 	env.SetTUN(s.env, true, nil)
 	tt.Frame()
-	click(t, tt, "重新安装")
+	answer(t, tt, "重新安装")
 	tt.Frame()
 	tt.Frame()
 	if api.stale || says(tt, "Lanflow 或内核已更新") {

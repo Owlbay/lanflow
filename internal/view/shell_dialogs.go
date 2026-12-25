@@ -84,7 +84,8 @@ func (s *Shell) confirmDialog(c *ui.Context) {
 		s.confirm, s.confirmOpen = cf, true // the next of the queue comes up
 	}
 	// A dangerous action is red, and Enter is 取消 (docs/design.md §6.4).
-	ok := env.Alert(c, &s.confirmOpen, env.AlertOptions{Title: cf.title, Body: cf.body, OK: cf.ok, Danger: cf.danger})
+	// A key of its own has each start anew, with the focus on 取消.
+	ok := env.Alert(c.Key(cf), &s.confirmOpen, env.AlertOptions{Title: cf.title, Body: cf.body, OK: cf.ok, Danger: cf.danger})
 	if !ok && s.confirmOpen {
 		return
 	}
@@ -245,7 +246,6 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 		}
 		if env.Alert(c, &s.recovery, env.AlertOptions{
 			Title:  i18n.T("系统代理未恢复"),
-			Icon:   func() { ui.Box(c).TextColor(tk.Warn).Children(func() { k.Icon(c, "warn", 18) }) },
 			Body:   i18n.Tf("上次未正常退出，系统代理仍指向 127.0.0.1:%d，部分应用可能无法联网。", port),
 			OK:     i18n.T("恢复为关闭"),
 			Cancel: i18n.T("保持开启并启动内核"), OnCancel: func() { resolve(false) },

@@ -147,6 +147,24 @@ func (p *Page) phoneFeedbackToken(c *ui.Context) {
 	}
 }
 
+const feedbackWidth = 520 // of feedbackConfigDialog
+
+// feedbackFieldWidth is how wide the address may be beside its example, which
+// breaks at its spaces and hyphens: 280, or what the dialog has room for.
+func feedbackFieldWidth(c *ui.Context, example string) float32 {
+	if env.TextScale(c) > 1 {
+		return 280 // under it
+	}
+	size, weight := env.TextStyle(c, env.TextCaption)
+	long := float32(0)
+	for _, word := range strings.FieldsFunc(example, func(r rune) bool { return r == ' ' || r == '-' }) {
+		w, _ := c.MeasureText(0, ui.Span{Text: word, Size: size, Weight: weight})
+		long = max(long, w)
+	}
+	// Of the panel: what is around the card, in the row and between its parts.
+	return min(280, feedbackWidth-2*env.Sizes(c).DialogPad-2-36-2*12-long-1)
+}
+
 func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings, info model.FeedbackInfo) {
 	e := p.e
 	f := &p.fbk
@@ -166,7 +184,7 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 			p.save(s, "", nil)
 		}
 	}
-	env.Dialog(c.Key("feedback-config"), &f.open, env.DialogOptions{Title: i18n.T("反馈上报"), Width: 520},
+	env.Dialog(c.Key("feedback-config"), &f.open, env.DialogOptions{Title: i18n.T("反馈上报"), Width: feedbackWidth},
 		func() {
 			k := env.Tokens(c)
 			size, _ := env.TextStyle(c, env.TextCaption)
@@ -176,12 +194,13 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 				ui.Text(c, i18n.T("。留空则反馈只能保存到文件。"))
 			})
 			env.Card(c).Shrink(0).Dividers(1, env.CardHair(c)).Children(func() {
-				e.Kit.Row(c, i18n.T("上报地址"), i18n.T("例如 https://lanflow-feedback.example.workers.dev"), func() {
-					ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
+				example := i18n.T("例如 https://lanflow-feedback.example.workers.dev")
+				e.Kit.Row(c, i18n.T("上报地址"), example, func() {
+					ui.Column(c).Gap(4).AlignItems(ui.End).Shrink(1).MinWidth(0).MaxWidthPercent(100).Children(func() {
 						if f.endpointErr == "" {
 							f.endpoint.show(s.Feedback.Endpoint)
 						}
-						in := env.AddressKeys(rowInput(c, "fb-endpoint", &f.endpoint.text, 280, f.endpointErr)).Label(i18n.T("上报地址"))
+						in := env.AddressKeys(rowInput(c, "fb-endpoint", &f.endpoint.text, feedbackFieldWidth(c, example), f.endpointErr)).Label(i18n.T("上报地址"))
 						if in.Changed() {
 							f.endpointErr = ""
 						}

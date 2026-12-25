@@ -223,10 +223,10 @@ func TestSheetDrag(t *testing.T) {
 		}
 		s.pull(sheetW/2, at.Y+12, 150, 10, slow)
 		asked("pulled down")
-		s.tt.Key(0, ui.KeyEnter) // 取消 has the focus
+		s.tt.Key(0, ui.KeyEnter) // 继续编辑 has the focus
 		s.settle()
 		if !s.open || s.tt.HasText("放弃修改？") || !near(s.panel(t), at) {
-			t.Fatalf("取消 does not go back to the sheet: open %v, texts %q", s.open, s.tt.Texts())
+			t.Fatalf("继续编辑 does not go back to the sheet: open %v, texts %q", s.open, s.tt.Texts())
 		}
 		s.tt.ClickAt(sheetW/2, 40)
 		asked("a tap outside")
@@ -303,7 +303,7 @@ func TestSheetInterrupted(t *testing.T) {
 		closing int // frames
 	}{
 		{"取消", 50, click("取消"), 4},
-		{"取消, just open", 5, click("取消"), 2},
+		{"取消, just open", 9, click("取消"), 2},
 		{"Escape, just open", 5, func(_ *testing.T, s *sheetTest) { s.tt.Key(0, ui.KeyEscape) }, 2},
 		{"a tap outside, just open", 3, func(_ *testing.T, s *sheetTest) { s.tt.ClickAt(sheetW/2, 10) }, 1},
 		{"the page, just open", 5, func(_ *testing.T, s *sheetTest) { s.open = false; s.tt.Frame() }, 2},
@@ -343,8 +343,9 @@ func TestSheetInterrupted(t *testing.T) {
 	}
 }
 
-// TestDialogPlaces: a dialog with a form is a sheet on a phone alone, with
-// its buttons in the title bar, and it is in the middle elsewhere.
+// TestDialogPlaces: a dialog with a form is a sheet on a phone alone, and it is
+// in the middle elsewhere; its title is at the left and its buttons under it
+// everywhere.
 func TestDialogPlaces(t *testing.T) {
 	for _, tc := range []struct {
 		form  env.Form
@@ -369,13 +370,11 @@ func TestDialogPlaces(t *testing.T) {
 			if no.Bounds.X >= ok.Bounds.X {
 				t.Errorf("form %v: 取消 at %+v, 导入 at %+v", tc.form, no.Bounds, ok.Bounds)
 			}
-			if inTitle := ok.Bounds.Y < title.Y+title.H; inTitle != tc.sheet {
+			if ok.Bounds.Y < title.Y+title.H {
 				t.Errorf("form %v: 导入 at %+v, the title at %+v", tc.form, ok.Bounds, title)
 			}
-			if tc.sheet {
-				if mid := title.X + title.W/2; mid < sheetW/2-1 || mid > sheetW/2+1 {
-					t.Errorf("the title is at %+v", title)
-				}
+			if left := title.X - at.X; left < 20 || left > 23 {
+				t.Errorf("form %v: the title is %v from the left", tc.form, left)
 			}
 			if err := s.tt.Click("导入"); err != nil || s.saved != 1 {
 				t.Errorf("form %v: 导入: %v, %d times", tc.form, err, s.saved)
@@ -408,7 +407,7 @@ func overlap(a, b ui.Rect) bool {
 	return a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H
 }
 
-// TestSheetTitle: the title and the buttons beside it show in full, apart
+// TestSheetTitle: the title and the buttons under it show in full, apart
 // from one another, whatever the title, the width and the size of the text.
 func TestSheetTitle(t *testing.T) {
 	texts := map[string][3]string{
@@ -448,8 +447,8 @@ func TestSheetTitle(t *testing.T) {
 							}
 						}
 					}
-					if lang == "zh" && scale == 1 && title.Bounds.Y > no.Bounds.Y+no.Bounds.H {
-						t.Errorf("a short title at %+v is not between the buttons", title.Bounds)
+					if title.Bounds.Y+title.Bounds.H > min(no.Bounds.Y, yes.Bounds.Y) {
+						t.Errorf("the title at %+v is not above the buttons", title.Bounds)
 					}
 				})
 			}

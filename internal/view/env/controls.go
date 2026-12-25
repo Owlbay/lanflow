@@ -34,6 +34,8 @@ type Btn struct {
 	// Menu, when set, fills the menu a click opens in OnClick's place. It
 	// lines up with the button's end; Menu, the function, has more options.
 	Menu func(c *ui.Context, m *ui.Menu)
+
+	cut bool // on one line even with enlarged text
 }
 
 // KeyTip is a tip's text for the shortcut of key with ⌘, or Ctrl.
@@ -133,6 +135,9 @@ func Button(c *ui.Context, b Btn) ui.Element {
 		}
 		if !b.IconOnly {
 			label := OneLine(c, Text(c, TextControl, b.Label)).Shrink(1).TextAlign(ui.Center)
+			if b.cut {
+				label.SingleLine().MinWidth(0)
+			}
 			if b.Chevron { // what is chosen, as a node
 				NodeName(c, label)
 			}

@@ -184,7 +184,7 @@
 | 提示卡片宽；手机为上限 | `NoteWidth` | 380 | 440 | 440 |
 | 消息面板宽；手机是整页 | `PanelWidth` | 400 | 440 | — |
 
-三端相同的常量：图标与文字 `env.NoteGap`（10），标题与说明 `env.NoteTitleGap`（2，手机和平板的对话框用 `env.DialogTitleGap` 6），文字与按钮行 `env.NoteActionGap`（12，对话框 `env.DialogActionGap` 18），下沉块圆角 `env.SunkRadius`（14）。对话框宽：确认 `env.DialogConfirmWidth` 400（手机 `env.PhoneConfirmWidth` 326），表单 `env.DialogFormWidth` 460，代码和长列表 `env.DialogWideWidth` 680。提示条、对话框骨架改版前，这些值还没有全部用上。
+三端相同的常量：图标与文字 `env.NoteGap`（10），标题与说明 `env.NoteTitleGap`（2，手机和平板的对话框用 `env.DialogTitleGap` 6），文字与按钮行 `env.NoteActionGap`（12，对话框 `env.DialogActionGap` 18），下沉块圆角 `env.SunkRadius`（14）。对话框宽：确认 `env.DialogConfirmWidth` 400（手机 `env.PhoneConfirmWidth` 326），表单 `env.DialogFormWidth` 460，代码和长列表 `env.DialogWideWidth` 680；宽度固定，不随窗口变。提示条改版前，它那几个值还没有用上。
 
 按钮、分段、搜索框、标签和圆点是全圆角：`env.RadiusFull`。手机底部弹层的顶部两角是 `env.SheetRadius`（34），底栏图标是 `env.TabIcon`（23）。圆角刻度：4、8、9、10、14、16、18、20、22、24、30、34、999。
 
@@ -276,7 +276,7 @@
 | `env.Link` | 用浏览器打开网址的文字；在应用里做事或跳转的用 `env.LinkText` |
 | `env.Checkbox` | 复选框，触控时自动够 44 高 |
 | `env.Progress` | 完成了多少、用了多少，默认 `Main` 色；快用完时改 `TextColor`。不知道进度时传负数 |
-| `env.ErrorText` | 出错的原因：字段下、表单里、结果处。读屏会立即念出来。对话框底部的用 `env.DialogError` |
+| `env.ErrorText` | 出错的原因：字段下、表单里、结果处。读屏会立即念出来。对话框提交失败的原因用 `DialogOptions.Err` |
 | `env.CodeTheme` | 代码编辑器、差异对比和自绘代码的颜色，每次构建都赋给 `Theme` |
 | `env.Markdown` | 显示 Markdown，如更新说明 |
 | `env.LongText` | 对话框里很长的只读文字，自己滚动 |
@@ -294,14 +294,22 @@
 | 浮层 | 桌面、平板 | 手机 |
 | --- | --- | --- |
 | 菜单、下拉选择 | 自绘，从按钮处展开 | 同左，项高 44 |
-| 表单、详情 | 居中对话框，取消在左、确认在右 | 底部弹层：取消在左上，确认在右上 |
-| 确认框 | 居中，按钮写动作，默认焦点在取消 | 同左 |
+| 表单 | 居中对话框，宽 460，按钮在右下 | 底部面板，两个按钮等宽贴底 |
+| 查看 | 居中对话框，代码和长列表宽 680、可放大，右上 × | 底部面板，右上 × |
+| 确认框 | 居中，宽 400，按钮在右下 | 居中，宽 326，两个按钮等宽 |
 
 - 右键（桌面）和长按（触控）等于点该行的 ⋯。菜单里「删除」放最后，红字，上面一条分隔线。
-- **带输入框的对话框**：字段放进 `env.DialogFields`，报错用 `env.DialogError`，底部按钮用 `env.DialogButton` 包一层。手机键盘弹出或窗口较矮时只有字段滚动，按钮始终可见，新出现的报错会滚到眼前。
-- **手机上点对话框里的按钮和复选框不收键盘**：键盘一收，对话框就移位，手指下的按钮跑掉，这一下会点空。`env.DialogButton` 已处理；字段里的复选框要自己加 `KeepFocus()`。
+- **对话框的骨架三端一致**：标题左上，内容在中间滚动，按钮在底部。`env.Dialog` 和 `env.Alert`（页面用 `Env.Confirm`）统一画标题、按钮、关闭、拖动、键盘和动效，页面只写内容，不自己画按钮行。
+- **按钮**：取消在左，动作在右。放不下，或字号 1.5 倍以上时上下排：动作在上，都占满一行，至少高 56。手机横屏时面板最宽 460，按钮靠右；再弹出键盘、高度不够时，按钮并到标题右侧，标题放不下就不显示，确认按钮的字还放不下就省略，失败原因和附加按钮跟内容一起滚动。危险动作只用在确认框，默认焦点在取消。
+- **取消和 × 只有一个**：要回答的给 `DialogOptions.OK`，有「取消」；只看的、改了立刻生效的不给，自动出现 ×。「复制」用 `Copy`，是 × 左边的图标；多出来的动作用 `Menu` 收进 ⋯，或做成内容里的一行。
+- **下一层**：同一个面板换内容，用 `Layer` 和 `Back`，标题左边出现返回箭头，不再叠一个对话框。这一层没有 ×；「取消」、箭头、Esc 和安卓返回都回到上一层，点外面和下拉关掉全部。滑入的 240 ms 内底部按钮和 ⌘/Ctrl+Enter 不起作用，免得双击点到下一层。对话框之上最多再有一个确认框，页面仍只压暗一次。
+- **处理中和失败**：`OK.Busy` 时按钮转圈并显示 `Working`，其余都不能点、不能关。失败的原因放 `Err`，显示在按钮上方，填的内容不动。
+- **滚动和报错**：给了 `OK` 的内容自己滚动，没给的把字段放进 `env.DialogFields`。内容滚动后，标题下和按钮上各出现一条细线。字段的错误由 `env.Input` 显示在该行下面并滚到眼前。
+- **键盘**：⌘/Ctrl+Enter 都是确认；单行输入里按 Enter 确认要设 `Enter`。桌面和平板打开表单时焦点在第一个输入框；手机不自动弹键盘，只有一个输入框的才弹。
+- **手机上点对话框里的按钮和复选框不收键盘**：键盘一收，对话框就移位，手指下的按钮跑掉，这一下会点空。`env.Dialog` 的按钮已处理；字段里的复选框要自己加 `KeepFocus()`。
 - 能恢复的删除直接做，用 `Env.Undoable` 给「撤销」；只有不能恢复的才弹确认框。
-- 「取消」直接关闭。按 Esc、点外面或下拉时，有没保存的修改才问「放弃修改？」（`env.DialogOptions.Unsaved`）。
+- 「取消」直接关闭，在下一层是直接回到上一层，都不问，即使设了 `BackLoses`。点 ×、按 Esc、点外面或下拉时，有没保存的修改才问「放弃修改？」，按钮是「继续编辑 / 放弃」（`env.DialogOptions.Unsaved`）。
+- **确认框刚出现的 400 ms 内只有「取消」起作用**，免得双击连带确认。接连出现的确认框要各用各的 key（`Env.Confirm` 已处理），焦点才会重新落在「取消」。
 - 结果在界面上看得见的不弹提示。
 
 ## 6. 动效
@@ -316,7 +324,8 @@
 | 节点选中的勾 | `MotionCheck` | 160 ms，ease-out |
 | 菜单：从 94% 和透明开始 | `MotionMenu` | 180 ms |
 | 桌面对话框：从 96% 开始 | `MotionDialogIn` / `MotionDialogOut` | 240 ms 进，180 ms 出 |
-| 手机弹层 | `MotionSheetIn` / `MotionSheetOut` | 320 ms 进，220 ms 出 |
+| 手机弹层；没拉够时 280 ms 弹回 | `MotionSheetIn` / `MotionSheetOut` | 320 ms 进，220 ms 出 |
+| 对话框换到下一层：内容从右侧 40 处滑入，高度一起变 | `env.Dialog` 自带 | 240 ms，ease-out |
 | 提示条进 / 出 | `MotionToast` / `MotionToastOut` | 300 ms，cubic-bezier(.2,.7,.2,1) / 200 ms |
 | 提示条换内容 | `MotionNoteSwap` | 160 ms |
 | 横幅展开和收起 | `MotionBanner` | 180 ms |

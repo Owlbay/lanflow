@@ -27,6 +27,20 @@ var welcomeWindows = []struct {
 	{"phone", newPhoneSketch},
 }
 
+// typeLink types a link into the import dialog, whose field has the focus but
+// on a phone, where a form brings no keyboard by itself.
+func typeLink(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	in, ok := tt.AccessByRole(ui.RoleTextField, "订阅链接")
+	if !ok {
+		t.Fatalf("no field for a link: %q", tt.Texts())
+	}
+	if !in.Focused {
+		tt.ClickAt(in.Bounds.X+in.Bounds.W/2, in.Bounds.Y+in.Bounds.H/2)
+	}
+	tt.Type("https://example.com/typed")
+}
+
 // TestWelcomeInShell: in the window of every form, the link on the clipboard
 // is imported on 概览, which then shows its cards with the core running.
 // Without a link the import dialog opens, and says so.
@@ -42,7 +56,7 @@ func TestWelcomeInShell(t *testing.T) {
 			if s.Page() != env.Subs || !tt.HasText("从链接导入") || !tt.HasText("剪贴板里没有订阅链接") {
 				t.Fatalf("without a link: on %s, %q", s.Page(), tt.Texts())
 			}
-			tt.Type("https://example.com/typed") // the field has the focus
+			typeLink(t, tt)
 			settlePhone(tt)
 			if tt.HasText("剪贴板里没有订阅链接") {
 				t.Errorf("still said with a link: %q", tt.Texts())
@@ -201,7 +215,7 @@ func TestWelcomeDialogClosed(t *testing.T) {
 								t.Fatalf("no dialog: on %s, %q", s.Page(), tt.Texts())
 							}
 							if typed {
-								tt.Type("https://example.com/typed")
+								typeLink(t, tt)
 								settlePhone(tt)
 							}
 							exit.do(t, tt)

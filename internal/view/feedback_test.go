@@ -106,7 +106,7 @@ func TestFeedbackKeepsWhatWasTyped(t *testing.T) {
 		if !s.fb.open || !tt.HasText("放弃修改？") || s.fb.desc != "网页打不开" {
 			t.Fatalf("preview %v: open %v, desc %q, %q", preview, s.fb.open, s.fb.desc, strings.Join(tt.Texts(), "|"))
 		}
-		click(t, tt, "放弃")
+		answer(t, tt, "放弃")
 		tt.Frame()
 		if s.fb.open {
 			t.Fatalf("preview %v: still open after 放弃", preview)
@@ -114,9 +114,9 @@ func TestFeedbackKeepsWhatWasTyped(t *testing.T) {
 	}
 }
 
-// TestFeedbackPhoneCompose: on a phone the compose step has its title in one
-// line with its buttons, and is not left enlarged by the preview, as it has no
-// button to undo that.
+// TestFeedbackPhoneCompose: on a phone the compose step has its title over its
+// buttons, side by side at the bottom, also once the preview was left; neither
+// step can be enlarged.
 func TestFeedbackPhoneCompose(t *testing.T) {
 	defer i18n.SetLang(i18n.ZH)
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
@@ -142,18 +142,16 @@ func TestFeedbackPhoneCompose(t *testing.T) {
 				t.Fatalf("%s %s: title %v, cancel %v, preview %v: %q", lang, when, ok, ok1, ok2, tt.Texts())
 			}
 			a, b, c := no.Bounds, title.Bounds, yes.Bounds
-			if b.X < a.X+a.W+8 || b.X+b.W+8 > c.X || b.Y < a.Y || b.Y+b.H > a.Y+a.H {
-				t.Errorf("%s %s: the title at %v is not between %v and %v", lang, when, b, a, c)
+			if b.Y+b.H > a.Y || a.Y != c.Y || a.X+a.W+8 > c.X+0.1 {
+				t.Errorf("%s %s: the title at %v is not over %v and %v", lang, when, b, a, c)
 			}
 			return a.Y
 		}
 		top := composed("first")
 		click(t, tt, i18n.T("预览"))
 		settle()
-		click(t, tt, i18n.T("放大窗口"))
-		settle()
-		if !s.fb.big {
-			t.Fatal("not enlarged")
+		if _, ok := tt.AccessByRole(ui.RoleButton, i18n.T("放大窗口")); ok {
+			t.Errorf("%s: a phone's sheet can be enlarged", lang)
 		}
 		click(t, tt, i18n.T("返回修改"))
 		settle()
