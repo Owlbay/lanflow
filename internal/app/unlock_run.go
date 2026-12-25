@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/netip"
 	"regexp"
 	"sync"
 	"time"
@@ -22,16 +23,17 @@ const unlockMarkMax = 2 << 10
 var errRedirects = errors.New("too many redirects")
 
 // runUnlockChecks is runServices for unlockChecks.
-func runUnlockChecks(ctx context.Context, client *http.Client, checks []unlockCheck, onResult func(i int, r model.UnlockResult)) []model.UnlockResult {
-	return runServices(ctx, client, checks, unlockParallel, onResult)
+func runUnlockChecks(ctx context.Context, client *http.Client, checks []unlockCheck, public func(netip.Addr) bool, onResult func(i int, r model.UnlockResult)) []model.UnlockResult {
+	return runServices(ctx, client, checks, unlockParallel, public, onResult)
 }
 
 // runServices runs checks through client, at most parallel at a time, and
 // returns the verdicts in table order; onResult, when set, is called as each
-// lands (from several goroutines). The requests are anonymous: cookies the
+// lands (from several goroutines). public decides which addresses of a trace
+// are taken (Service.publicAddr). The requests are anonymous: cookies the
 // client holds are not sent, nor those of an earlier check. Each service has
 // unlockTimeout, whatever the client's own limit is.
-func runServices(ctx context.Context, client *http.Client, checks []unlockCheck, parallel int, onResult func(i int, r model.UnlockResult)) []model.UnlockResult {
+func runServices(ctx context.Context, client *http.Client, checks []unlockCheck, parallel int, public func(netip.Addr) bool, onResult func(i int, r model.UnlockResult)) []model.UnlockResult {
 	anonymous := *client
 	anonymous.Jar, anonymous.Timeout = nil, 0
 	out := make([]model.UnlockResult, len(checks))
@@ -53,7 +55,8 @@ func runServices(ctx context.Context, client *http.Client, checks []unlockCheck,
 			res := ck.Judge(rs)
 			res.Region = geo.Alpha2(res.Region)
 			res.Service = ck.Name
-			res.Millis = max(1, int(time.Since(start)/time.Millisecond))
+			res.Millis = millisSince(start)
+			res.Evidence = requestEvidence(ck, rs, res, public)
 			out[i] = res
 			if onResult != nil {
 				onResult(i, res)
@@ -63,6 +66,8 @@ func runServices(ctx context.Context, client *http.Client, checks []unlockCheck,
 	wg.Wait()
 	return out
 }
+
+func millisSince(start time.Time) int { return max(1, int(time.Since(start)/time.Millisecond)) }
 
 // askUnlock makes one request, and once more when r.Retry says so.
 func askUnlock(ctx context.Context, client *http.Client, r unlockReq) unlockResp {
@@ -106,9 +111,16 @@ func doUnlockReq(ctx context.Context, client *http.Client, r unlockReq) unlockRe
 		}
 		return nil
 	}
+	sent, start := ctx.Err() == nil, time.Now()
+	took := func() int {
+		if !sent { // the time was up, or the run stopped, before
+			return 0
+		}
+		return millisSince(start)
+	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return unlockResp{Err: err, FinalURL: r.URL}
+		return unlockResp{Err: err, FinalURL: r.URL, Millis: took()}
 	}
 	defer resp.Body.Close() // closes the connection when there is more to come
 	out := unlockResp{Status: resp.StatusCode, Header: resp.Header, FinalURL: r.URL}
@@ -120,6 +132,7 @@ func doUnlockReq(ctx context.Context, client *http.Client, r unlockReq) unlockRe
 		limit = unlockBodyMax
 	}
 	out.Body, out.Truncated, out.BodyErr = readUntil(resp.Body, limit, r.Marks)
+	out.Millis = took()
 	return out
 }
 

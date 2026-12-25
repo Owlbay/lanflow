@@ -177,7 +177,7 @@ func (s *Service) writeFailure(r *probeRun, err error, ended bool) {
 		delete(p.addrs, r.target)
 	}
 	if rep, ok := p.ip[r.target]; ok && r.ip && (live || !rep.Running) {
-		out := model.IPReport{Target: r.target, Error: err.Error(), LastKnown: r.last, LastKnownAt: r.lastAt, GeoAt: rep.GeoAt, ASNAt: rep.ASNAt, CheckedAt: now}
+		out := model.IPReport{Target: r.target, Round: r.round, Error: err.Error(), LastKnown: r.last, LastKnownAt: r.lastAt, GeoAt: rep.GeoAt, ASNAt: rep.ASNAt, CheckedAt: now}
 		for _, f := range rep.Sources {
 			status := model.SourceSkipped
 			if f.Status == model.SourceOff {
@@ -192,7 +192,7 @@ func (s *Service) writeFailure(r *probeRun, err error, ended bool) {
 		if !ok || !live && rep.Running {
 			continue
 		}
-		out := model.UnlockReport{Target: r.target, Error: err.Error(), CheckedAt: now}
+		out := model.UnlockReport{Target: r.target, Round: r.round, Error: err.Error(), CheckedAt: now}
 		for _, res := range rep.Results {
 			out.Results = append(out.Results, model.UnlockResult{Service: res.Service, Status: model.UnlockPending})
 		}

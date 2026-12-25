@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,6 +102,7 @@ type probeState struct {
 	reach  map[string]model.UnlockReport // 更多服务
 	stable map[string]model.StabilityReport
 	runs   map[*probeRun]bool // the live ones
+	round  uint64             // of the run started last (probeRun.round)
 	main   *probeRun          // the live ProbeAll or ProbeStability, nil = none
 	// addrs are the addresses each exit was last seen from, the primary one
 	// first. Unlike the reports they stay while an exit is checked again. The
@@ -116,10 +118,11 @@ type probeState struct {
 // probeState.runs has ended and may publish nothing any more.
 type probeRun struct {
 	target                  string
-	main                    bool // ProbeAll or ProbeStability: one at a time
-	leak, ip, unlock, reach bool // the parts it runs
-	stability               bool // it is a ProbeStability and has no parts
-	online                  bool // the 出口 IP part also asks the third parties
+	round                   uint64 // model.IPReport.Round, set as it starts
+	main                    bool   // ProbeAll or ProbeStability: one at a time
+	leak, ip, unlock, reach bool   // the parts it runs
+	stability               bool   // it is a ProbeStability and has no parts
+	online                  bool   // the 出口 IP part also asks the third parties
 	set                     model.ProbeSettings
 	history                 historyMark // probe_history.go
 
@@ -321,6 +324,8 @@ func (s *Service) startProbe(r *probeRun, leakDomain string) error {
 		p.runs = map[*probeRun]bool{}
 	}
 	p.runs[r] = true
+	p.round++
+	r.round = p.round
 	if r.main {
 		p.main = r
 	}
@@ -329,19 +334,19 @@ func (s *Service) startProbe(r *probeRun, leakDomain string) error {
 			p.ip = map[string]model.IPReport{}
 		}
 		r.facts = s.firstFacts(r)
-		p.ip[r.target] = model.IPReport{Target: r.target, Running: true, Sources: append([]model.SourceFact(nil), r.facts...)}
+		p.ip[r.target] = model.IPReport{Target: r.target, Round: r.round, Running: true, Sources: append([]model.SourceFact(nil), r.facts...)}
 	}
 	if r.unlock {
 		if p.unlock == nil {
 			p.unlock = map[string]model.UnlockReport{}
 		}
-		p.unlock[r.target] = pendingServices(r.target, unlockChecks)
+		p.unlock[r.target] = pendingServices(r, unlockChecks)
 	}
 	if r.reach {
 		if p.reach == nil {
 			p.reach = map[string]model.UnlockReport{}
 		}
-		p.reach[r.target] = pendingServices(r.target, reachChecks)
+		p.reach[r.target] = pendingServices(r, reachChecks)
 	}
 	if r.stability {
 		if p.stable == nil {
@@ -355,9 +360,9 @@ func (s *Service) startProbe(r *probeRun, leakDomain string) error {
 	return nil
 }
 
-// pendingServices is the report of checks as they start.
-func pendingServices(target string, checks []unlockCheck) model.UnlockReport {
-	rep := model.UnlockReport{Target: target, Running: true, Results: make([]model.UnlockResult, len(checks))}
+// pendingServices is r's report of checks as they start.
+func pendingServices(r *probeRun, checks []unlockCheck) model.UnlockReport {
+	rep := model.UnlockReport{Target: r.target, Round: r.round, Running: true, Results: make([]model.UnlockResult, len(checks))}
 	for i, ck := range checks {
 		rep.Results[i] = model.UnlockResult{Service: ck.Name, Status: model.UnlockPending}
 	}
@@ -689,7 +694,7 @@ func (p *probeState) services(r *probeRun) (out []map[string]model.UnlockReport)
 }
 
 // runChecks is runUnlockChecks or runReachChecks.
-type runChecks func(ctx context.Context, client *http.Client, checks []unlockCheck, onResult func(i int, r model.UnlockResult)) []model.UnlockResult
+type runChecks func(ctx context.Context, client *http.Client, checks []unlockCheck, public func(netip.Addr) bool, onResult func(i int, r model.UnlockResult)) []model.UnlockResult
 
 // probeServices runs a table of services.
 func (s *Service) probeServices(r *probeRun, client *http.Client, run runChecks, checks []unlockCheck, to serviceReports) {
@@ -698,7 +703,7 @@ func (s *Service) probeServices(r *probeRun, client *http.Client, run runChecks,
 	}
 	ctx, cancel := context.WithTimeout(r.ctx, probeUnlockTimeout)
 	defer cancel()
-	run(ctx, client, checks, func(i int, res model.UnlockResult) {
+	run(ctx, client, checks, s.publicAddr, func(i int, res model.UnlockResult) {
 		s.updateServices(r, to, func(rep *model.UnlockReport) {
 			rep.Results[i] = res
 			rep.Done++

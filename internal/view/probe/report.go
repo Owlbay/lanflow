@@ -103,12 +103,26 @@ func writeGroup(b *strings.Builder, g group, full bool) {
 	}
 }
 
+// writeServices writes the services as a table, then what the verdict of each
+// rests on.
 func writeServices(b *strings.Builder, rows []row) {
 	fmt.Fprintf(b, "\n| %s | %s | %s | %s | %s |\n",
 		i18n.T("服务"), i18n.T("结果"), i18n.T("地区"), i18n.T("说明"), i18n.T("耗时"))
 	b.WriteString("| --- | --- | --- | --- | --- |\n")
 	for _, r := range rows {
 		fmt.Fprintf(b, "| %s | %s | %s | %s | %s |\n", mdCell(r.name), mdCell(r.word), mdCell(env.Dash(r.region)), mdCell(env.Dash(r.text)), millis(r.millis))
+	}
+	for _, r := range rows {
+		if len(r.evidence) == 0 {
+			continue
+		}
+		fmt.Fprintf(b, "\n### %s\n\n", r.name)
+		for _, e := range r.evidence {
+			fmt.Fprintf(b, "- %s: %s\n", e.k, e.v)
+		}
+		for _, n := range r.evidenceNotes {
+			fmt.Fprintf(b, "\n> %s\n", n)
+		}
 	}
 }
 

@@ -677,20 +677,40 @@ func (l layout) tilePad() float32 {
 	return 12
 }
 
-// drawTiles draws the services in rows of the same number, and under them
-// what is to be said of them (reasons).
+// drawTiles draws the services in rows of the same number, the details of the
+// one that is open under its row, and under them all what is to be said of
+// them (reasons).
 func (p *Page) drawTiles(c *ui.Context, l layout, g group) {
 	k, z := env.Tokens(c), env.Sizes(c)
 	columns := l.tileColumns(g.id)
 	for part := range slices.Chunk(g.rows, columns) {
+		tiles := make([]ui.CollapsibleParts, len(part))
 		ui.Row(c.Key(part[0].id)).AlignItems(ui.Stretch).Dividers(1, k.Hair).Shrink(0).Children(func() {
-			for _, r := range part {
-				p.drawTile(c, l, r)
+			for i, r := range part {
+				if len(r.evidence) == 0 {
+					p.drawTile(c, l, r, ui.Row(c.Key(r.id)).Role(ui.RoleGroup), nil)
+					continue
+				}
+				open := p.opened(r.id)
+				tiles[i] = ui.CollapsibleBase(c.Key(r.id), open)
+				if tiles[i].Trigger.Changed() && *open { // one at a time
+					for _, o := range g.rows {
+						if o.id != r.id {
+							*p.opened(o.id) = false
+						}
+					}
+				}
+				p.drawTile(c, l, r, tiles[i].Trigger, &tiles[i])
 			}
 			if rest := float32(columns - len(part)); rest > 0 { // the room of the tiles that are not there
 				ui.Box(c).Grow(rest).Shrink(1).Basis(0).PaddingX(rest * l.tilePad())
 			}
 		})
+		for i, r := range part {
+			if len(r.evidence) > 0 {
+				tiles[i].Panel(func() { drawEvidence(c.Key("evidence:"+r.id), r) })
+			}
+		}
 	}
 	if why := reasons(g.rows); len(why) > 0 {
 		ui.Row(c).Wrap().Gap(16).GapY(4).Padding(12, z.CardPad).Children(func() {
@@ -699,6 +719,20 @@ func (p *Page) drawTiles(c *ui.Context, l layout, g group) {
 			}
 		})
 	}
+}
+
+// drawEvidence draws the details of a service: what each of its requests got.
+func drawEvidence(c *ui.Context, r row) {
+	k, z := env.Tokens(c), env.Sizes(c)
+	box := ui.Column(c).MinWidth(0).Padding(12, z.CardPad).Gap(8)
+	if r.old {
+		box.TextColor(k.Muted)
+	}
+	box.Children(func() {
+		env.Text(c, env.TextBodyStrong, r.name)
+		d := row{detail: r.evidence, notes: r.evidenceNotes}
+		drawDetail(c, d, detailKeyWidth(c, d))
+	})
 }
 
 func drawReason(c *ui.Context, w reason, all int) {
@@ -713,9 +747,10 @@ func drawReason(c *ui.Context, w reason, all int) {
 		FontSize(size).Shrink(1).MinWidth(0).Selectable()
 }
 
-// drawTile draws a service: its name over the verdict and the region, once
-// there is one.
-func (p *Page) drawTile(c *ui.Context, l layout, r row) {
+// drawTile draws a service in box: its name over the verdict and the region,
+// once there is one, and at their end the arrow of parts, which box opens; nil
+// = there are no details.
+func (p *Page) drawTile(c *ui.Context, l layout, r row, box ui.Element, parts *ui.CollapsibleParts) {
 	k, z := env.Tokens(c), env.Sizes(c)
 	tip := join(r.name, r.text) // before a check: what it checks
 	if !r.hint {
@@ -728,8 +763,10 @@ func (p *Page) drawTile(c *ui.Context, l layout, r row) {
 	if pad < 12 {
 		gap = 4
 	}
-	box := ui.Row(c.Key(r.id)).Grow(1).Shrink(1).Basis(0).MinWidth(0).MinHeight(max(z.TableRow, 52)).Padding(8, pad).Gap(gap).AlignItems(ui.Center).
-		Role(ui.RoleGroup).Label(r.label())
+	box.Grow(1).Shrink(1).Basis(0).MinWidth(0).MinHeight(max(z.TableRow, 52)).Padding(8, pad).Gap(gap).AlignItems(ui.Center).Label(r.label())
+	if parts != nil && (box.Hovered() || box.Pressed()) {
+		box.Background(k.Hover)
+	}
 	if !l.phone {
 		box.Tooltip(tip)
 	}
@@ -740,9 +777,17 @@ func (p *Page) drawTile(c *ui.Context, l layout, r row) {
 			if r.old {
 				name.TextColor(k.Muted)
 			}
-			if text := r.tileText(); text != "" {
-				env.Text(c, env.TextCaption, text).TextColor(r.tileColor(k))
+			text := r.tileText()
+			if text == "" {
+				return
 			}
+			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+				env.Text(c, env.TextCaption, text).TextColor(r.tileColor(k)).Grow(1).Shrink(1).Basis(0).MinWidth(0)
+				if parts != nil {
+					ui.Box(c).Size(chevronSize, chevronSize).Shrink(0).TextColor(k.Muted).
+						Children(func() { p.e.Kit.Icon(c, "chevron", chevronSize) }).Rotate(90 * parts.Progress())
+				}
+			})
 		})
 	})
 }

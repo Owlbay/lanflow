@@ -1,9 +1,11 @@
 package probe
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,10 +34,11 @@ func TestReportRedaction(t *testing.T) {
 		"45.76.211.38", "45.76.208.0", "45.76.0.0", "45.77.255.255", "116.227.38.12", // the exit, its blocks, this machine
 		"2001:19f0:7001", "2001:19f0:7000", "fe3c:9d12",
 		"45.76.211.38.vultrusercontent.com",
+		"104.28.157.42",  // as a website sees the exit
 		"东京 03", "东京 04", // the exit and the one with the same address
 	}
 	anyIPv4 := regexp.MustCompile(`\d+\.\d+\.\d+\.\d+`)
-	for _, state := range []fake.ProbeSample{fake.ProbeInProgress, fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed} {
+	for _, state := range []fake.ProbeSample{fake.ProbeInProgress, fake.ProbeOneAddress, fake.ProbeTwoAddresses, fake.ProbeSourcesFailed, fake.ProbeWebExit} {
 		api.ShowProbe(node, state)
 		tt.Frame()
 		choose(t, tt, "复制报告")
@@ -86,6 +89,17 @@ func TestReportRedaction(t *testing.T) {
 		if !strings.Contains(string(b), s) {
 			t.Errorf("the complete report lacks %q", s)
 		}
+	}
+	// An exit only a website sees is masked and shown like the usual one.
+	api.ShowProbe(node, fake.ProbeWebExit)
+	if got := p.reportOf(node, false); !strings.Contains(got, "- 网页出口: 104.28.x.x · 美国") || !strings.Contains(got, "与常规出口 45.76.x.x（") {
+		t.Errorf("the website's exit:\n%s", got)
+	}
+	if got := p.reportOf(node, true); !strings.Contains(got, "- 网页出口: 104.28.157.42 · 美国") {
+		t.Errorf("the website's exit, complete:\n%s", got)
+	}
+	if s := p.readFor(node, api.Status()).secrets(); !slices.Contains(s.exits, netip.MustParseAddr("104.28.157.42")) {
+		t.Errorf("secrets: %v", s.exits)
 	}
 	if last := r.toasts[len(r.toasts)-1]; last != "已导出到 report.md" {
 		t.Errorf("toast %q", last)

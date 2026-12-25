@@ -509,7 +509,7 @@ func TestProbeDirectLostOnPhone(t *testing.T) {
 		close(goOn)
 		p := waitRuns(t, h)
 		rep, unlock := p.IP[model.ProbeDirect], p.Unlock[model.ProbeDirect]
-		if rep.Error != errTunnelDirect.Error() || len(rep.Addresses) != 0 || unlock.Error != rep.Error || rep.Running || unlock.Running {
+		if rep.Error != errTunnelDirect.Error() || len(rep.Addresses) != 0 || unlock.Error != rep.Error || rep.Running || unlock.Running || rep.Round == 0 || unlock.Round != rep.Round {
 			t.Errorf("stopped %v: report = %+v\nunlock = %+v", stop, rep, unlock)
 		}
 		if a := h.s.state.probe.addrs[model.ProbeDirect]; a != nil { // no run is left
@@ -1558,5 +1558,76 @@ func TestProbeUnlock(t *testing.T) {
 	}
 	if _, ok := p.IP["香港 01"]; ok {
 		t.Error("the address was checked too")
+	}
+}
+
+// Round says which reports come from the same run: those of one ProbeAll. It
+// is there from the start and stays when the run fails or is stopped.
+func TestProbeRound(t *testing.T) {
+	st := newSites()
+	h := probeHarness(t, st)
+	startCore(t, h)
+	set := h.s.Settings().Probe
+	set.MoreServices = true
+	setProbe(t, h, set)
+	rounds := func(target string) [3]uint64 {
+		p := h.s.Probe()
+		return [3]uint64{p.IP[target].Round, p.Unlock[target].Round, p.Reach[target].Round}
+	}
+	ran := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitRuns(t, h)
+	}
+
+	probeAll(t, h, node)
+	first := rounds(node)
+	if first[0] == 0 || first[1] != first[0] || first[2] != first[0] {
+		t.Fatalf("one ProbeAll: %v", first)
+	}
+	last := first[0]
+	for i, part := range []func() error{
+		func() error { return h.s.ProbeIP(node, false) },
+		func() error { return h.s.ProbeUnlock(node) },
+		func() error { return h.s.ProbeReach(node) },
+	} {
+		before := rounds(node)
+		ran(part())
+		after := rounds(node)
+		if after[i] <= last {
+			t.Errorf("part %d: %v after %v", i, after, before)
+		}
+		last, before[i] = after[i], after[i]
+		if after != before {
+			t.Errorf("part %d changed another: %v, want %v", i, after, before)
+		}
+	}
+
+	// While it goes on, and after a stop.
+	started, release := holdSites(st, false)
+	defer release()
+	if err := h.s.ProbeAll(node, ""); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	same := func(when string) {
+		t.Helper()
+		if r := rounds(node); r[0] <= last || r[1] != r[0] || r[2] != r[0] {
+			t.Errorf("%s: %v, the last one was %d", when, r, last)
+		}
+	}
+	same("running")
+	_ = h.s.StopProbe()
+	same("stopped")
+	waitRuns(t, h)
+	last = rounds(node)[0]
+
+	// Nothing could be asked.
+	h.s.d.directProbe = func(context.Context, time.Duration) (*http.Client, error) { return nil, errors.New("no interface") }
+	ran(h.s.ProbeAll(model.ProbeDirect, ""))
+	if r := rounds(model.ProbeDirect); r[0] <= last || r[1] != r[0] || r[2] != r[0] || h.s.Probe().IP[model.ProbeDirect].Error == "" {
+		t.Errorf("failed: %v, the last one was %d", r, last)
 	}
 }
