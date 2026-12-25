@@ -172,6 +172,7 @@ type Shell struct {
 	consentOpen  bool
 	fb           feedbackDialog // 反馈问题 and the crash prompt (feedback.go)
 	pal          palette        // the global search, ⌘K (palette.go)
+	gate         consentGate    // the disclaimer of the first run (shell_disclaimer.go)
 	hiddenOnce   bool
 	hiddenFlag   string // file that records the tray notice was shown (ConfigDir); "" = memory only
 	updateStamp  string // file that records the last launch-time update check; "" = check every launch
@@ -225,6 +226,7 @@ type Shell struct {
 func New(api app.API, opts Options) *Shell {
 	s := &Shell{api: api, opts: opts, page: env.Overview, args: map[env.Page]string{}}
 	s.keys = newKeys(s)
+	s.gate = consentGate{due: api.UIState().DisclaimerAccepted < model.DisclaimerVersion, quit: s.quit}
 	s.env = &env.Env{
 		API:       api,
 		ProcIcons: procicon.New(api),
@@ -989,6 +991,10 @@ func (s *Shell) View(c *ui.Context) {
 	s.setForm(env.FormFor(s.opts.Mobile, w, h))
 	env.ApplyThemeAs(c, s.form, s.env.Look.Frame(c))
 	c.SetMenuPresentation(ui.PopoverMenus)
+	if s.gate.due {
+		s.disclaimerView(c)
+		return
+	}
 	if env.PhoneUI && s.env.Phone {
 		s.phoneView(c)
 		return
@@ -1052,13 +1058,11 @@ func (s *Shell) tabletBack() {
 // drain runs what other goroutines queued: pending functions, toasts and
 // notices.
 func (s *Shell) drain(c *ui.Context) {
+	s.runPending()
 	s.mu.Lock()
-	pending, toasts, notices := s.pending, s.toasts, s.notices
-	s.pending, s.toasts, s.notices = nil, nil, nil
+	toasts, notices := s.toasts, s.notices
+	s.toasts, s.notices = nil, nil
 	s.mu.Unlock()
-	for _, fn := range pending {
-		fn()
-	}
 	for _, n := range notices {
 		s.handleNotice(c, n)
 	}
@@ -1071,6 +1075,17 @@ func (s *Shell) drain(c *ui.Context) {
 		if !s.opts.Mobile && s.api.Status().PendingRecovery {
 			s.recovery = true
 		}
+	}
+}
+
+// runPending runs the functions queued by post.
+func (s *Shell) runPending() {
+	s.mu.Lock()
+	pending := s.pending
+	s.pending = nil
+	s.mu.Unlock()
+	for _, fn := range pending {
+		fn()
 	}
 }
 

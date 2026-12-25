@@ -190,6 +190,7 @@ func build() *Fake {
 		Android: model.AndroidSettings{AppProxyMode: model.AndroidAppProxyAll, NotifySpeed: true, BatteryMode: model.AndroidBatteryBalanced},
 		Probe: model.ProbeSettings{IPQuery: true, IPPure: true, Registry: true, DualStack: true,
 			NetworkLists: true, AppleRelay: true, SpamhausDROP: true, MoreServices: true, History: true}}
+	f.set.UI.DisclaimerAccepted = model.DisclaimerVersion // tests and development start past it
 	f.set.DelayURL, f.set.DelayTimeoutMs = "https://www.gstatic.com/generate_204", 5000
 	f.ovl = []model.Override{
 		{ID: "global", Name: "全局覆写", Enabled: true, Global: true, Source: model.OverrideLocal, Text: "# 在订阅规则前插入\n+rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT\n\nlog-level: warning\n", UpdatedAt: now.Add(-3 * 24 * time.Hour)},

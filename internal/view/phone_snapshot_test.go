@@ -37,6 +37,9 @@ var phoneSnapshots = slices.Concat(phoneShellSnapshots, phoneOverviewSnapshots, 
 
 // phoneShellSnapshots are 更多, 设置 opened from it and the notifications.
 var phoneShellSnapshots = []snapshot{
+	{name: "disclaimer", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
+		s.gate.due = true
+	}},
 	// 更多, at its start and its end, a search, 设置 pushed over it.
 	{name: "more", page: env.Overview, prep: openMore()},
 	{name: "more-scrolled", page: env.Overview, prep: func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
