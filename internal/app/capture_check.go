@@ -204,11 +204,11 @@ func (s *Service) CheckCaptureTarget(target string) model.CaptureCheck {
 		case f.Has(model.FlowDecrypted) || (f.Method != "" && !f.Has(model.FlowPassthrough)):
 			step(i18n.T("请求记录"), true, i18n.Tf("已捕获 %d 条，最近：%s %s", len(flows), f.Method, f.Path))
 		case strings.HasPrefix(f.Error, agent.ClientRejected):
-			step(i18n.T("客户端 TLS"), false, f.Error)
+			step(i18n.T("客户端 TLS"), false, i18n.Message(f.Error))
 			block(model.CaptureReasonClientTLS, i18n.T("客户端拒绝了 Lanflow 签发的证书"),
 				i18n.T("该程序可能使用自带信任库或证书固定；系统根证书已安装不代表它会信任。"))
 		default:
-			step(i18n.T("请求记录"), false, strings.TrimSpace(strings.Join(f.Flags, ",")+" "+f.Error))
+			step(i18n.T("请求记录"), false, strings.TrimSpace(strings.Join(f.Flags, ",")+" "+i18n.Message(f.Error)))
 		}
 	}
 	if chk.Reason == "" {

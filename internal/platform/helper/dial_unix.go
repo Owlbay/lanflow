@@ -4,9 +4,11 @@ package helper
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/platform/helper/protocol"
 )
 
@@ -32,14 +34,14 @@ func dialUnixVerified(ctx context.Context, socketPath string) (net.Conn, error) 
 func verifyPeer(conn net.Conn) error {
 	uc, ok := conn.(*net.UnixConn)
 	if !ok {
-		return fmt.Errorf("权限组件连接不是 unix socket")
+		return errors.New(i18n.T("权限组件连接不是 unix socket"))
 	}
 	uid, err := unixPeerUID(uc)
 	if err != nil {
-		return fmt.Errorf("无法校验权限组件进程身份: %w", err)
+		return fmt.Errorf(i18n.T("无法校验权限组件进程身份: %w"), err)
 	}
 	if uid != 0 {
-		return fmt.Errorf("权限组件服务进程 UID %d 不是 root", uid)
+		return fmt.Errorf(i18n.T("权限组件服务进程 UID %d 不是 root"), uid)
 	}
 	return nil
 }

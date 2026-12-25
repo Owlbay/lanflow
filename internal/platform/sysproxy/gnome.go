@@ -20,6 +20,8 @@ import (
 	"net"
 	"strconv"
 	"strings"
+
+	"lanflow/internal/i18n"
 )
 
 const (
@@ -57,15 +59,15 @@ func gnomeRun(ctx context.Context, run executor, args ...string) (string, error)
 	out, err := run(ctx, gsettings, args...)
 	if err != nil {
 		if strings.Contains(err.Error(), "executable file not found") {
-			return "", errors.New("没有找到 gsettings：当前桌面不支持由 Lanflow 设置系统代理，请在应用或浏览器中手动填写代理地址")
+			return "", errors.New(i18n.T("没有找到 gsettings：当前桌面不支持由 Lanflow 设置系统代理，请在应用或浏览器中手动填写代理地址"))
 		}
 		if strings.Contains(err.Error(), "No such schema") {
-			return "", errors.New("当前桌面没有 GNOME 的代理设置（org.gnome.system.proxy），请在应用或浏览器中手动填写代理地址")
+			return "", errors.New(i18n.T("当前桌面没有 GNOME 的代理设置（org.gnome.system.proxy），请在应用或浏览器中手动填写代理地址"))
 		}
 		return out, err
 	}
 	if strings.Contains(out, "GLib-GIO") && strings.Contains(out, gnomeMemoryMsg) {
-		return out, errors.New("无法写入桌面设置（dconf 不可用），请在应用或浏览器中手动填写代理地址")
+		return out, errors.New(i18n.T("无法写入桌面设置（dconf 不可用），请在应用或浏览器中手动填写代理地址"))
 	}
 	return out, nil
 }
@@ -153,23 +155,23 @@ func gnomeBypass(bypass []string) []string {
 
 func gnomeSet(ctx context.Context, run executor, host string, port int, bypass []string) error {
 	if host == "" || port <= 0 || port > 65535 {
-		return fmt.Errorf("代理地址无效：%s", net.JoinHostPort(host, strconv.Itoa(port)))
+		return fmt.Errorf(i18n.T("代理地址无效：%s"), net.JoinHostPort(host, strconv.Itoa(port)))
 	}
 	for _, p := range gnomeProxies {
 		schema := gnomeSchema + "." + p
 		if err := gnomeSetKey(ctx, run, schema, "host", gvString(host)); err != nil {
-			return fmt.Errorf("设置系统代理失败：%w", err)
+			return fmt.Errorf(i18n.T("设置系统代理失败：%w"), err)
 		}
 		if err := gnomeSetKey(ctx, run, schema, "port", strconv.Itoa(port)); err != nil {
-			return fmt.Errorf("设置系统代理失败：%w", err)
+			return fmt.Errorf(i18n.T("设置系统代理失败：%w"), err)
 		}
 	}
 	if err := gnomeSetKey(ctx, run, gnomeSchema, "ignore-hosts", gvStrings(gnomeBypass(bypass))); err != nil {
-		return fmt.Errorf("设置系统代理失败：%w", err)
+		return fmt.Errorf(i18n.T("设置系统代理失败：%w"), err)
 	}
 	// The mode last: apps see the change once the proxies are all there.
 	if err := gnomeSetKey(ctx, run, gnomeSchema, "mode", gvString(gnomeModeHand)); err != nil {
-		return fmt.Errorf("设置系统代理失败：%w", err)
+		return fmt.Errorf(i18n.T("设置系统代理失败：%w"), err)
 	}
 	return nil
 }
@@ -185,13 +187,13 @@ func gnomeMode(ctx context.Context, run executor) (string, error) {
 func gnomeClear(ctx context.Context, run executor) error {
 	mode, err := gnomeMode(ctx, run)
 	if err != nil {
-		return fmt.Errorf("关闭系统代理失败：%w", err)
+		return fmt.Errorf(i18n.T("关闭系统代理失败：%w"), err)
 	}
 	if mode != gnomeModeHand {
 		return nil // off already, or PAC, which Clear leaves alone
 	}
 	if err := gnomeSetKey(ctx, run, gnomeSchema, "mode", gvString(gnomeModeNone)); err != nil {
-		return fmt.Errorf("关闭系统代理失败：%w", err)
+		return fmt.Errorf(i18n.T("关闭系统代理失败：%w"), err)
 	}
 	return nil
 }
@@ -200,21 +202,21 @@ func gnomeSetPAC(ctx context.Context, run executor, url string) error {
 	if url == "" {
 		mode, err := gnomeMode(ctx, run)
 		if err != nil {
-			return fmt.Errorf("关闭自动代理配置失败：%w", err)
+			return fmt.Errorf(i18n.T("关闭自动代理配置失败：%w"), err)
 		}
 		if mode != gnomeModeAuto {
 			return nil
 		}
 		if err := gnomeSetKey(ctx, run, gnomeSchema, "mode", gvString(gnomeModeNone)); err != nil {
-			return fmt.Errorf("关闭自动代理配置失败：%w", err)
+			return fmt.Errorf(i18n.T("关闭自动代理配置失败：%w"), err)
 		}
 		return nil
 	}
 	if err := gnomeSetKey(ctx, run, gnomeSchema, "autoconfig-url", gvString(url)); err != nil {
-		return fmt.Errorf("设置自动代理配置失败：%w", err)
+		return fmt.Errorf(i18n.T("设置自动代理配置失败：%w"), err)
 	}
 	if err := gnomeSetKey(ctx, run, gnomeSchema, "mode", gvString(gnomeModeAuto)); err != nil {
-		return fmt.Errorf("设置自动代理配置失败：%w", err)
+		return fmt.Errorf(i18n.T("设置自动代理配置失败：%w"), err)
 	}
 	return nil
 }
@@ -222,7 +224,9 @@ func gnomeSetPAC(ctx context.Context, run executor, url string) error {
 // gnomeGet reads only what the mode makes current: the first manual proxy
 // with a host and port (HTTP, then HTTPS, then SOCKS), or the PAC URL.
 func gnomeGet(ctx context.Context, run executor) (State, error) {
-	fail := func(err error) (State, error) { return State{}, fmt.Errorf("无法读取系统代理设置：%w", err) }
+	fail := func(err error) (State, error) {
+		return State{}, fmt.Errorf(i18n.T("无法读取系统代理设置：%w"), err)
+	}
 	mode, err := gnomeMode(ctx, run)
 	if err != nil {
 		return fail(err)
@@ -300,7 +304,7 @@ func gnomeRead(ctx context.Context, run executor) (gnomeSaved, error) {
 func gnomeSnapshot(ctx context.Context, run executor) (Saved, error) {
 	s, err := gnomeRead(ctx, run)
 	if err != nil {
-		return nil, fmt.Errorf("无法读取系统代理设置：%w", err)
+		return nil, fmt.Errorf(i18n.T("无法读取系统代理设置：%w"), err)
 	}
 	return json.Marshal(s)
 }
@@ -308,9 +312,9 @@ func gnomeSnapshot(ctx context.Context, run executor) (Saved, error) {
 func gnomeRestore(ctx context.Context, run executor, saved Saved) error {
 	var s gnomeSaved
 	if err := json.Unmarshal(saved, &s); err != nil || s.OS != gnomeSaveOS {
-		return errors.New("系统代理快照无法识别")
+		return errors.New(i18n.T("系统代理快照无法识别"))
 	}
-	fail := func(err error) error { return fmt.Errorf("恢复系统代理失败：%w", err) }
+	fail := func(err error) error { return fmt.Errorf(i18n.T("恢复系统代理失败：%w"), err) }
 	for _, p := range gnomeProxies {
 		schema := gnomeSchema + "." + p
 		pr := s.Proxies[p]

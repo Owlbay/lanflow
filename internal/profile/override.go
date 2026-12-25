@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"lanflow/internal/i18n"
 )
 
 // ---- yaml.Node helpers ----
@@ -164,19 +166,19 @@ func mergeOverride(base, over *yaml.Node, tracker overrideTracker) error {
 }
 
 func lineErr(n *yaml.Node, format string, args ...any) error {
-	return fmt.Errorf("第 %d 行：%s", n.Line, fmt.Sprintf(format, args...))
+	return fmt.Errorf(i18n.T("第 %d 行：%s"), n.Line, fmt.Sprintf(i18n.T(format), args...))
 }
 
 func kindName(n *yaml.Node) string {
 	switch deref(n).Kind {
 	case yaml.MappingNode:
-		return "映射"
+		return i18n.T("映射")
 	case yaml.SequenceNode:
-		return "列表"
+		return i18n.T("列表|kind")
 	case yaml.ScalarNode:
-		return "标量"
+		return i18n.T("标量")
 	}
-	return "未知类型"
+	return i18n.T("未知类型")
 }
 
 func mergeMapping(base, over *yaml.Node, path string, tracker overrideTracker) error {
@@ -206,7 +208,11 @@ func mergeMapping(base, over *yaml.Node, path string, tracker overrideTracker) e
 		case "prepend", "append":
 			vv := deref(v)
 			if vv.Kind != yaml.SequenceNode {
-				return lineErr(k, "`%s` 的值必须是列表（用于向 %s 列表%s）", raw, full, map[string]string{"prepend": "前插入", "append": "后追加"}[mode])
+				where := i18n.T("前插入")
+				if mode == "append" {
+					where = i18n.T("后追加")
+				}
+				return lineErr(k, "`%s` 的值必须是列表（用于向 %s 列表%s）", raw, full, where)
 			}
 			cur := mapGet(base, name)
 			if cur == nil {
@@ -292,10 +298,10 @@ func encodeDoc(root *yaml.Node) ([]byte, error) {
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(root); err != nil {
-		return nil, fmt.Errorf("生成 YAML 失败：%w", err)
+		return nil, fmt.Errorf(i18n.T("生成 YAML 失败：%w"), err)
 	}
 	if err := enc.Close(); err != nil {
-		return nil, fmt.Errorf("生成 YAML 失败：%w", err)
+		return nil, fmt.Errorf(i18n.T("生成 YAML 失败：%w"), err)
 	}
 	return buf.Bytes(), nil
 }
@@ -303,17 +309,17 @@ func encodeDoc(root *yaml.Node) ([]byte, error) {
 func applyOverride(base []byte, override string) ([]byte, error) {
 	over, err := parseOverride(override)
 	if err != nil {
-		return nil, fmt.Errorf("覆写%s", err.Error())
+		return nil, fmt.Errorf(i18n.T("覆写%s"), err.Error())
 	}
 	if over == nil {
 		return base, nil
 	}
 	root, err := parseDoc(base)
 	if err != nil {
-		return nil, fmt.Errorf("基础配置%s", err.Error())
+		return nil, fmt.Errorf(i18n.T("基础配置%s"), err.Error())
 	}
 	if err := mergeOverride(root, over, nil); err != nil {
-		return nil, fmt.Errorf("覆写%s", err.Error())
+		return nil, fmt.Errorf(i18n.T("覆写%s"), err.Error())
 	}
 	return encodeDoc(root)
 }

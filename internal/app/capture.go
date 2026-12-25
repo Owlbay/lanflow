@@ -334,7 +334,7 @@ func (s *Service) agentStart(st agent.Start) (*captureRun, agent.Ready, error) {
 		rd.err = errCaptureKeyLocked
 	}
 	if rd.err == nil && rd.r.Error != "" {
-		rd.err = errors.New(rd.r.Error)
+		rd.err = i18n.Foreign(errors.New(rd.r.Error))
 	}
 	if rd.err != nil || st.Op != "serve" {
 		stdin.Close()
@@ -1664,7 +1664,7 @@ func redactCaptureLayer(doc *yaml.Node) {
 				if m.Content[k].Value == "payload" {
 					n := len(m.Content[k+1].Content)
 					m.Content[k+1] = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq",
-						Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: fmt.Sprintf("(%d 项，已隐藏)", n)}}}
+						Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: i18n.Tf("(%d 项，已隐藏)", n)}}}
 				}
 			}
 		}

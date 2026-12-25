@@ -75,7 +75,7 @@ func (p *Page) detail(c *ui.Context, f model.CaptureFlow) {
 		meta += " · " + strconv.Itoa(f.Status)
 	}
 	if f.Error != "" {
-		meta += " · " + f.Error
+		meta += " · " + i18n.Message(f.Error)
 	}
 	p.detailHead(c, title, meta, func() {
 		if f.Method != "" {
@@ -232,7 +232,7 @@ func (p *Page) summary(c *ui.Context, d model.CaptureFlowDetail) {
 		kv(c, i18n.T("标记"), strings.Join(flags, " · "))
 	}
 	if f.Error != "" {
-		kv(c, i18n.T("说明"), f.Error)
+		kv(c, i18n.T("说明"), i18n.Message(f.Error))
 	}
 	if d.TLS.Version != "" {
 		kv(c, "TLS", d.TLS.Version+" · "+d.TLS.Cipher)

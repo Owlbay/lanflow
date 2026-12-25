@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"lanflow/internal/i18n"
 )
 
 // INTERNET_PER_CONN_FLAGS bits.
@@ -123,7 +125,7 @@ func winApply(sys winSystem, fields winField, change func(*winConn), legacy func
 // winSet implements Set.
 func winSet(sys winSystem, host string, port int, bypass []string) error {
 	if host == "" || port <= 0 || port > 65535 {
-		return fmt.Errorf("代理地址无效：%s:%d", host, port)
+		return fmt.Errorf(i18n.T("代理地址无效：%s:%d"), host, port)
 	}
 	server, override := formatProxyServer(host, port), formatProxyOverride(bypass)
 	return winApply(sys, winFieldFlags|winFieldServer|winFieldBypass, func(c *winConn) {
@@ -271,7 +273,7 @@ func winDropOurs(sys winSystem, name string, ours winOurs) bool {
 func winRestore(sys winSystem, s Saved) error {
 	var saved windowsSaved
 	if err := json.Unmarshal(s, &saved); err != nil || saved.OS != "windows" {
-		return errors.New("保存的系统代理设置无法识别")
+		return errors.New(i18n.T("保存的系统代理设置无法识别"))
 	}
 	byName := winConnsByName(saved)
 	// Read what the LAN carries from us before it is put back.

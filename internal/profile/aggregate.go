@@ -1128,7 +1128,7 @@ func (g *aggGen) profile() *yaml.Node {
 		add(typ, name, r.group, kind == "geoip", false)
 	}
 	if len(geoSkipped) > 0 {
-		g.warnings = append(g.warnings, g.tr.text("geoSkipped", strings.Join(geoSkipped, "、")))
+		g.warnings = append(g.warnings, g.tr.text("geoSkipped", strings.Join(geoSkipped, i18n.T("、"))))
 	}
 	if len(spec.RuleOrder) > 0 {
 		keys := make([]string, len(items))

@@ -8,8 +8,35 @@ import (
 	"testing"
 
 	"lanflow/internal/applog"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
+
+// TestCoreExitRecordedInEnglish: the same with the texts a core exit has in
+// English, for a core of our own and for one the helper runs.
+func TestCoreExitRecordedInEnglish(t *testing.T) {
+	i18n.SetLang(i18n.EN)
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, c := range []struct {
+		reason string
+		code   int
+	}{
+		{i18n.Tf("Mihomo 内核意外退出（%s）", "exit status 2"), 2},
+		{i18n.Message("Mihomo 意外退出（退出码 0）"), 0},
+	} {
+		h := newHarness(t, nil)
+		h.s.recordCoreExit(errors.New(c.reason + i18n.T("，最近日志：\n") + "level=fatal msg=\"bad config\""))
+		recs := h.s.elog.Recent(0)
+		if len(recs) != 1 {
+			t.Fatalf("%q: records = %+v", c.reason, recs)
+		}
+		rec := recs[0]
+		if rec.ExitCode == nil || *rec.ExitCode != c.code || !strings.Contains(rec.Detail, "bad config") ||
+			strings.Contains(rec.Message, "bad config") || strings.Contains(strings.ToLower(rec.Message), "recent log") {
+			t.Errorf("%q: record = %+v", c.reason, rec)
+		}
+	}
+}
 
 func TestCoreExitRecorded(t *testing.T) {
 	h := newHarness(t, nil)

@@ -16,6 +16,7 @@ import (
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/platform/helper/protocol"
 	"lanflow/internal/platform/helper/service"
 )
@@ -42,19 +43,19 @@ func platformDial(ctx context.Context) (net.Conn, error) {
 func verifyPipeServer(conn net.Conn) error {
 	fc, ok := conn.(interface{ Fd() uintptr })
 	if !ok {
-		return fmt.Errorf("无法获取管道句柄")
+		return errors.New(i18n.T("无法获取管道句柄"))
 	}
 	h := windows.Handle(fc.Fd())
 	var pid uint32
 	if err := windows.GetNamedPipeServerProcessId(h, &pid); err != nil {
-		return fmt.Errorf("无法获取权限组件进程: %w", err)
+		return fmt.Errorf(i18n.T("无法获取权限组件进程: %w"), err)
 	}
 	proc, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
 		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 			return verifyHelperServicePipe(h, pid)
 		}
-		return fmt.Errorf("无法检查权限组件进程 %d: %w", pid, err)
+		return fmt.Errorf(i18n.T("无法检查权限组件进程 %d: %w"), pid, err)
 	}
 	defer windows.CloseHandle(proc)
 	var tok windows.Token
@@ -62,7 +63,7 @@ func verifyPipeServer(conn net.Conn) error {
 		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 			return verifyHelperServicePipe(h, pid)
 		}
-		return fmt.Errorf("无法检查权限组件进程 %d: %w", pid, err)
+		return fmt.Errorf(i18n.T("无法检查权限组件进程 %d: %w"), pid, err)
 	}
 	defer tok.Close()
 	tu, err := tok.GetTokenUser()
@@ -70,7 +71,7 @@ func verifyPipeServer(conn net.Conn) error {
 		return err
 	}
 	if !tu.User.Sid.IsWellKnown(windows.WinLocalSystemSid) {
-		return fmt.Errorf("管道 %s 的服务进程 %d 不是以 SYSTEM 运行的权限组件", protocol.PipeName, pid)
+		return fmt.Errorf(i18n.T("管道 %s 的服务进程 %d 不是以 SYSTEM 运行的权限组件"), protocol.PipeName, pid)
 	}
 	buf := make([]uint16, windows.MAX_LONG_PATH)
 	n := uint32(len(buf))
@@ -78,7 +79,7 @@ func verifyPipeServer(conn net.Conn) error {
 		return err
 	}
 	if image := windows.UTF16ToString(buf[:n]); !strings.EqualFold(filepath.Clean(image), installedHelperPath()) {
-		return fmt.Errorf("管道 %s 的服务进程不是已安装的权限组件: %s", protocol.PipeName, image)
+		return fmt.Errorf(i18n.T("管道 %s 的服务进程不是已安装的权限组件: %s"), protocol.PipeName, image)
 	}
 	return nil
 }
@@ -94,7 +95,7 @@ func verifyHelperServicePipe(h windows.Handle, pid uint32) error {
 	}
 	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
 	if err != nil {
-		return fmt.Errorf("无法连接服务管理器以校验权限组件: %w", err)
+		return fmt.Errorf(i18n.T("无法连接服务管理器以校验权限组件: %w"), err)
 	}
 	defer windows.CloseServiceHandle(scm)
 	svcName, err := windows.UTF16PtrFromString(service.ServiceName)
@@ -103,17 +104,17 @@ func verifyHelperServicePipe(h windows.Handle, pid uint32) error {
 	}
 	svc, err := windows.OpenService(scm, svcName, windows.SERVICE_QUERY_STATUS|windows.SERVICE_QUERY_CONFIG)
 	if err != nil {
-		return fmt.Errorf("无法查询权限组件服务 %s: %w", service.ServiceName, err)
+		return fmt.Errorf(i18n.T("无法查询权限组件服务 %s: %w"), service.ServiceName, err)
 	}
 	defer windows.CloseServiceHandle(svc)
 
 	var st windows.SERVICE_STATUS_PROCESS
 	var needed uint32
 	if err := windows.QueryServiceStatusEx(svc, windows.SC_STATUS_PROCESS_INFO, (*byte)(unsafe.Pointer(&st)), uint32(unsafe.Sizeof(st)), &needed); err != nil {
-		return fmt.Errorf("无法读取权限组件服务状态: %w", err)
+		return fmt.Errorf(i18n.T("无法读取权限组件服务状态: %w"), err)
 	}
 	if st.CurrentState != windows.SERVICE_RUNNING || st.ProcessId != pid {
-		return fmt.Errorf("管道 %s 的服务进程 %d 不是正在运行的权限组件服务（当前状态 %d，PID %d）", protocol.PipeName, pid, st.CurrentState, st.ProcessId)
+		return fmt.Errorf(i18n.T("管道 %s 的服务进程 %d 不是正在运行的权限组件服务（当前状态 %d，PID %d）"), protocol.PipeName, pid, st.CurrentState, st.ProcessId)
 	}
 
 	needed = 4096
@@ -124,16 +125,16 @@ func verifyHelperServicePipe(h windows.Handle, pid uint32) error {
 		if err == nil {
 			startName := windows.UTF16PtrToString(cfg.ServiceStartName)
 			if !strings.EqualFold(startName, "LocalSystem") && !strings.EqualFold(startName, `NT AUTHORITY\SYSTEM`) {
-				return fmt.Errorf("权限组件服务运行账户不是 LocalSystem: %s", startName)
+				return fmt.Errorf(i18n.T("权限组件服务运行账户不是 LocalSystem: %s"), startName)
 			}
 			exe := serviceExeFromCommandLine(windows.UTF16PtrToString(cfg.BinaryPathName))
 			if !strings.EqualFold(filepath.Clean(exe), installedHelperPath()) {
-				return fmt.Errorf("管道 %s 的服务进程不是已安装的权限组件: %s", protocol.PipeName, exe)
+				return fmt.Errorf(i18n.T("管道 %s 的服务进程不是已安装的权限组件: %s"), protocol.PipeName, exe)
 			}
 			return nil
 		}
 		if !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) || needed <= uint32(len(buf)) {
-			return fmt.Errorf("无法读取权限组件服务配置: %w", err)
+			return fmt.Errorf(i18n.T("无法读取权限组件服务配置: %w"), err)
 		}
 	}
 }
@@ -141,14 +142,14 @@ func verifyHelperServicePipe(h windows.Handle, pid uint32) error {
 func verifyPipeOwnerPrivileged(h windows.Handle) error {
 	sd, err := windows.GetSecurityInfo(h, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
-		return fmt.Errorf("无法读取权限组件管道属主: %w", err)
+		return fmt.Errorf(i18n.T("无法读取权限组件管道属主: %w"), err)
 	}
 	owner, _, err := sd.Owner()
 	if err != nil || owner == nil {
-		return fmt.Errorf("无法读取权限组件管道属主")
+		return errors.New(i18n.T("无法读取权限组件管道属主"))
 	}
 	if !owner.IsWellKnown(windows.WinLocalSystemSid) && !owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
-		return fmt.Errorf("管道 %s 属主 %v 不是 SYSTEM 或 Administrators", protocol.PipeName, owner)
+		return fmt.Errorf(i18n.T("管道 %s 属主 %v 不是 SYSTEM 或 Administrators"), protocol.PipeName, owner)
 	}
 	return nil
 }

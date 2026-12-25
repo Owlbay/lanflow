@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"lanflow/internal/fsx"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
 
@@ -66,7 +67,7 @@ func toEntry(s model.Subscription) indexEntry {
 		UpdatedAt: s.UpdatedAt, LastError: s.LastError, AutoUpdateHours: s.AutoUpdateHours,
 		UserAgent: s.UserAgent, ViaProxy: s.ViaProxy, HomePage: s.HomePage, TimeoutSec: s.TimeoutSec,
 		Overrides: append([]string(nil), s.Overrides...),
-		ETag: s.ETag, LastModified: s.LastModified, ContentHash: s.ContentHash,
+		ETag:      s.ETag, LastModified: s.LastModified, ContentHash: s.ContentHash,
 	}
 }
 
@@ -101,11 +102,11 @@ func openStore(dir string) (*store, error) {
 
 func openStoreWithVault(dir string, v *Vault) (*store, error) {
 	if dir == "" {
-		return nil, errors.New("配置目录为空")
+		return nil, errors.New(i18n.T("配置目录为空"))
 	}
 	for _, d := range []string{dir, filepath.Join(dir, profilesDir), filepath.Join(dir, overridesDir)} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
-			return nil, fmt.Errorf("无法创建配置目录 %s：%w", d, err)
+			return nil, fmt.Errorf(i18n.T("无法创建配置目录 %s：%w"), d, err)
 		}
 	}
 	s := &store{dir: dir, vault: v}
@@ -127,11 +128,11 @@ func (s *store) setVault(v *Vault) error {
 	}
 	subs := append([]indexEntry(nil), s.index.Subscriptions...)
 	if err := openIndexEntries(v, subs); err != nil {
-		return fmt.Errorf("订阅索引 %s 解密失败：%w", indexFile, err)
+		return fmt.Errorf(i18n.T("订阅索引 %s 解密失败：%w"), indexFile, err)
 	}
 	nodes := model.CloneManualNodes(s.manualNodes)
 	if err := openManualNodes(v, nodes); err != nil {
-		return fmt.Errorf("手动节点 %s 解密失败：%w", manualNodesFile, err)
+		return fmt.Errorf(i18n.T("手动节点 %s 解密失败：%w"), manualNodesFile, err)
 	}
 	s.vault = v
 	s.index.Subscriptions = subs
@@ -249,18 +250,18 @@ func (s *store) load() error {
 	case err == nil:
 		if len(strings.TrimSpace(string(data))) > 0 {
 			if err := json.Unmarshal(data, &s.index); err != nil {
-				return fmt.Errorf("订阅索引 %s 已损坏：%w", indexFile, err)
+				return fmt.Errorf(i18n.T("订阅索引 %s 已损坏：%w"), indexFile, err)
 			}
 		}
 	case errors.Is(err, os.ErrNotExist):
 	default:
-		return fmt.Errorf("无法读取订阅索引：%w", err)
+		return fmt.Errorf(i18n.T("无法读取订阅索引：%w"), err)
 	}
 	if s.index.Subscriptions == nil {
 		s.index.Subscriptions = []indexEntry{}
 	}
 	if err := openIndexEntries(s.vault, s.index.Subscriptions); err != nil {
-		return fmt.Errorf("订阅索引 %s 解密失败：%w", indexFile, err)
+		return fmt.Errorf(i18n.T("订阅索引 %s 解密失败：%w"), indexFile, err)
 	}
 	// A dangling current pointer is cleared rather than reported.
 	if s.index.Current != "" && s.find(s.index.Current) < 0 {
@@ -272,12 +273,12 @@ func (s *store) load() error {
 	case err == nil:
 		if len(strings.TrimSpace(string(data))) > 0 {
 			if err := json.Unmarshal(data, &s.rules); err != nil {
-				return fmt.Errorf("自定义规则 %s 已损坏：%w", customRulesFile, err)
+				return fmt.Errorf(i18n.T("自定义规则 %s 已损坏：%w"), customRulesFile, err)
 			}
 		}
 	case errors.Is(err, os.ErrNotExist):
 	default:
-		return fmt.Errorf("无法读取自定义规则：%w", err)
+		return fmt.Errorf(i18n.T("无法读取自定义规则：%w"), err)
 	}
 	if s.rules == nil {
 		s.rules = []model.CustomRule{}
@@ -292,12 +293,12 @@ func (s *store) load() error {
 	case err == nil:
 		if len(strings.TrimSpace(string(data))) > 0 {
 			if err := json.Unmarshal(data, &s.chains); err != nil {
-				return fmt.Errorf("链式代理 %s 已损坏：%w", proxyChainsFile, err)
+				return fmt.Errorf(i18n.T("链式代理 %s 已损坏：%w"), proxyChainsFile, err)
 			}
 		}
 	case errors.Is(err, os.ErrNotExist):
 	default:
-		return fmt.Errorf("无法读取链式代理：%w", err)
+		return fmt.Errorf(i18n.T("无法读取链式代理：%w"), err)
 	}
 	if s.chains == nil {
 		s.chains = []model.ProxyChain{}
@@ -311,18 +312,18 @@ func (s *store) loadManualNodes() error {
 	case err == nil:
 		if len(strings.TrimSpace(string(data))) > 0 {
 			if err := json.Unmarshal(data, &s.manualNodes); err != nil {
-				return fmt.Errorf("手动节点 %s 已损坏：%w", manualNodesFile, err)
+				return fmt.Errorf(i18n.T("手动节点 %s 已损坏：%w"), manualNodesFile, err)
 			}
 		}
 	case errors.Is(err, os.ErrNotExist):
 	default:
-		return fmt.Errorf("无法读取手动节点：%w", err)
+		return fmt.Errorf(i18n.T("无法读取手动节点：%w"), err)
 	}
 	if s.manualNodes == nil {
 		s.manualNodes = []model.ManualNode{}
 	}
 	if err := openManualNodes(s.vault, s.manualNodes); err != nil {
-		return fmt.Errorf("手动节点 %s 解密失败：%w", manualNodesFile, err)
+		return fmt.Errorf(i18n.T("手动节点 %s 解密失败：%w"), manualNodesFile, err)
 	}
 	return nil
 }
@@ -369,7 +370,7 @@ func validID(id string) bool {
 // The file ends up 0600.
 func atomicWrite(path string, data []byte) error {
 	if err := fsx.WriteFile(path, data, 0o600); err != nil {
-		return fmt.Errorf("无法保存 %s：%w", filepath.Base(path), err)
+		return fmt.Errorf(i18n.T("无法保存 %s：%w"), filepath.Base(path), err)
 	}
 	return nil
 }
@@ -455,7 +456,7 @@ func (s *store) aggregateTemplates() ([]model.AggregateTemplate, error) {
 	}
 	var out []model.AggregateTemplate
 	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, fmt.Errorf("聚合模板 %s 已损坏：%w", aggTemplatesFile, err)
+		return nil, fmt.Errorf(i18n.T("聚合模板 %s 已损坏：%w"), aggTemplatesFile, err)
 	}
 	for i := range out {
 		out[i].Spec = UpgradeAggregateSpec(out[i].Spec)
@@ -478,12 +479,12 @@ func (s *store) setAggregateTemplates(list []model.AggregateTemplate) error {
 
 func (s *store) setAggregateSpec(id string, spec model.AggregateSpec) error {
 	if !validID(id) {
-		return fmt.Errorf("订阅 ID 无效：%q", id)
+		return fmt.Errorf(i18n.T("订阅 ID 无效：%q"), id)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.find(id) < 0 {
-		return fmt.Errorf("订阅不存在（%s），可能已被删除", id)
+		return fmt.Errorf(i18n.T("订阅不存在（%s），可能已被删除"), id)
 	}
 	disk := spec.Clone()
 	if err := sealAggregateSpec(s.vault, id, &disk); err != nil {
@@ -537,7 +538,7 @@ func (s *store) setCurrent(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if id != "" && s.find(id) < 0 {
-		return fmt.Errorf("订阅不存在（%s），可能已被删除", id)
+		return fmt.Errorf(i18n.T("订阅不存在（%s），可能已被删除"), id)
 	}
 	old := s.index.Current
 	s.index.Current = id
@@ -554,7 +555,7 @@ func (s *store) put(sub model.Subscription) (model.Subscription, error) {
 	if sub.ID == "" {
 		sub.ID = newID(func(id string) bool { return s.find(id) >= 0 })
 	} else if !validID(sub.ID) {
-		return sub, fmt.Errorf("订阅 ID 无效：%q", sub.ID)
+		return sub, fmt.Errorf(i18n.T("订阅 ID 无效：%q"), sub.ID)
 	}
 	entry := toEntry(sub)
 	backup := append([]indexEntry(nil), s.index.Subscriptions...)
@@ -574,13 +575,13 @@ func (s *store) put(sub model.Subscription) (model.Subscription, error) {
 
 func (s *store) update(id string, fn func(*model.Subscription)) (model.Subscription, error) {
 	if !validID(id) {
-		return model.Subscription{}, fmt.Errorf("订阅 ID 无效：%q", id)
+		return model.Subscription{}, fmt.Errorf(i18n.T("订阅 ID 无效：%q"), id)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i := s.find(id)
 	if i < 0 {
-		return model.Subscription{}, fmt.Errorf("订阅不存在（%s），可能已被删除", id)
+		return model.Subscription{}, fmt.Errorf(i18n.T("订阅不存在（%s），可能已被删除"), id)
 	}
 	cur := s.index.Subscriptions[i].toModel(s.index.Current)
 	if fn != nil {
@@ -604,7 +605,7 @@ func (s *store) delete(id string) error {
 	defer s.mu.Unlock()
 	i := s.find(id)
 	if i < 0 {
-		return fmt.Errorf("订阅不存在（%s），可能已被删除", id)
+		return fmt.Errorf(i18n.T("订阅不存在（%s），可能已被删除"), id)
 	}
 	backup := append([]indexEntry(nil), s.index.Subscriptions...)
 	oldCurrent := s.index.Current
@@ -632,51 +633,51 @@ func (s *store) delete(id string) error {
 
 func (s *store) content(id string) ([]byte, error) {
 	if !validID(id) {
-		return nil, fmt.Errorf("订阅 ID 无效：%q", id)
+		return nil, fmt.Errorf(i18n.T("订阅 ID 无效：%q"), id)
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	data, err := os.ReadFile(s.contentPath(id))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("订阅内容尚未下载，请先更新订阅")
+			return nil, errors.New(i18n.T("订阅内容尚未下载，请先更新订阅"))
 		}
-		return nil, fmt.Errorf("无法读取订阅内容：%w", err)
+		return nil, fmt.Errorf(i18n.T("无法读取订阅内容：%w"), err)
 	}
 	return data, nil
 }
 
 func (s *store) setContent(id string, data []byte) error {
 	if !validID(id) {
-		return fmt.Errorf("订阅 ID 无效：%q", id)
+		return fmt.Errorf(i18n.T("订阅 ID 无效：%q"), id)
 	}
 	// The (large) content is written and synced outside the lock; only the
 	// rename happens under it, so readers never wait for the disk.
 	path := s.contentPath(id)
 	f, err := fsx.CreateTemp(path, 0o600)
 	if err != nil {
-		return fmt.Errorf("无法写入 %s：%w", filepath.Base(path), err)
+		return fmt.Errorf(i18n.T("无法写入 %s：%w"), filepath.Base(path), err)
 	}
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		os.Remove(f.Name())
-		return fmt.Errorf("无法写入 %s：%w", filepath.Base(path), err)
+		return fmt.Errorf(i18n.T("无法写入 %s：%w"), filepath.Base(path), err)
 	}
 	if err := f.Sync(); err != nil {
 		f.Close()
 		os.Remove(f.Name())
-		return fmt.Errorf("无法写入 %s：%w", filepath.Base(path), err)
+		return fmt.Errorf(i18n.T("无法写入 %s：%w"), filepath.Base(path), err)
 	}
 	if err := f.Close(); err != nil {
 		os.Remove(f.Name())
-		return fmt.Errorf("无法写入 %s：%w", filepath.Base(path), err)
+		return fmt.Errorf(i18n.T("无法写入 %s：%w"), filepath.Base(path), err)
 	}
 	s.mu.Lock()
 	err = fsx.Rename(f.Name(), path) // retries while Windows reports the file busy
 	s.mu.Unlock()
 	if err != nil {
 		os.Remove(f.Name())
-		return fmt.Errorf("无法保存 %s：%w", filepath.Base(path), err)
+		return fmt.Errorf(i18n.T("无法保存 %s：%w"), filepath.Base(path), err)
 	}
 	fsx.SyncDir(filepath.Dir(path))
 	return nil

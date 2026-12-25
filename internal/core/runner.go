@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"lanflow/internal/i18n"
 )
 
 // stopGrace is how long Stop waits after the graceful signal before killing.
@@ -91,7 +93,7 @@ func (r *execRunner) Start(ctx context.Context, spec Spec) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.runningLocked() {
-		return errors.New("Mihomo 内核已在运行，请先停止")
+		return errors.New(i18n.T("Mihomo 内核已在运行，请先停止"))
 	}
 	if err := checkSpec(spec); err != nil {
 		return err
@@ -100,7 +102,7 @@ func (r *execRunner) Start(ctx context.Context, spec Spec) error {
 		return err
 	}
 	if err := os.MkdirAll(spec.WorkDir, 0o755); err != nil {
-		return fmt.Errorf("无法创建内核工作目录 %s：%w", spec.WorkDir, err)
+		return fmt.Errorf(i18n.T("无法创建内核工作目录 %s：%w"), spec.WorkDir, err)
 	}
 	killOrphan(spec.WorkDir)
 	if err := prepareController(spec); err != nil {
@@ -108,7 +110,7 @@ func (r *execRunner) Start(ctx context.Context, spec Spec) error {
 	}
 	logf, err := openRotatingFile(spec.LogFile, logMaxSize)
 	if err != nil {
-		return fmt.Errorf("无法打开内核日志 %s：%w", spec.LogFile, err)
+		return fmt.Errorf(i18n.T("无法打开内核日志 %s：%w"), spec.LogFile, err)
 	}
 
 	cmd := exec.Command(spec.Bin, buildArgs(spec)...)
@@ -119,7 +121,7 @@ func (r *execRunner) Start(ctx context.Context, spec Spec) error {
 	cmd.SysProcAttr = sysProcAttr()
 	if err := cmd.Start(); err != nil {
 		_ = logf.Close()
-		return fmt.Errorf("无法启动 Mihomo 内核 %s：%w", spec.Bin, err)
+		return fmt.Errorf(i18n.T("无法启动 Mihomo 内核 %s：%w"), spec.Bin, err)
 	}
 
 	writePID(spec.WorkDir, cmd.Process.Pid)
@@ -156,7 +158,7 @@ func (r *execRunner) wait(cmd *exec.Cmd, logf *rotatingFile, spec Spec, done cha
 
 // exitError shapes a Wait error into a user-facing message with log tail.
 func exitError(waitErr error, logFile string) error {
-	reason := "退出码 0"
+	reason := i18n.T("退出码 0")
 	if waitErr != nil {
 		reason = waitErr.Error()
 		var ee *exec.ExitError
@@ -164,9 +166,9 @@ func exitError(waitErr error, logFile string) error {
 			reason = ee.ProcessState.String()
 		}
 	}
-	msg := fmt.Sprintf("Mihomo 内核意外退出（%s）", reason)
+	msg := i18n.Tf("Mihomo 内核意外退出（%s）", reason)
 	if tail := tailLines(logFile, logTailLines); tail != "" {
-		msg += "，最近日志：\n" + tail
+		msg += i18n.T("，最近日志：\n") + tail
 	}
 	return errors.New(msg)
 }
@@ -241,18 +243,18 @@ func (r *execRunner) Exited() <-chan error {
 func checkSpec(spec Spec) error {
 	switch {
 	case strings.TrimSpace(spec.Bin) == "":
-		return fmt.Errorf("%w：未指定内核路径", ErrNotFound)
+		return fmt.Errorf(i18n.T("%w：未指定内核路径"), ErrNotFound)
 	case spec.WorkDir == "" || !filepath.IsAbs(spec.WorkDir):
-		return fmt.Errorf("内核工作目录必须是绝对路径：%q", spec.WorkDir)
+		return fmt.Errorf(i18n.T("内核工作目录必须是绝对路径：%q"), spec.WorkDir)
 	case spec.Config == "" || !filepath.IsAbs(spec.Config):
-		return fmt.Errorf("内核配置文件必须是绝对路径：%q", spec.Config)
+		return fmt.Errorf(i18n.T("内核配置文件必须是绝对路径：%q"), spec.Config)
 	case spec.Controller == "":
-		return errors.New("未指定内核控制器地址")
+		return errors.New(i18n.T("未指定内核控制器地址"))
 	case spec.LogFile == "" || !filepath.IsAbs(spec.LogFile):
-		return fmt.Errorf("内核日志文件必须是绝对路径：%q", spec.LogFile)
+		return fmt.Errorf(i18n.T("内核日志文件必须是绝对路径：%q"), spec.LogFile)
 	}
 	if _, err := os.Stat(spec.Config); err != nil {
-		return fmt.Errorf("内核配置文件不可用 %s：%w", spec.Config, err)
+		return fmt.Errorf(i18n.T("内核配置文件不可用 %s：%w"), spec.Config, err)
 	}
 	return nil
 }

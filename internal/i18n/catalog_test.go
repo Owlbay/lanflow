@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,7 +26,15 @@ var dataLiterals = map[string]string{
 	"百度": "settings.go",
 	// Parts of the core's exit message (internal/core/runner.go) that
 	// errlog.go looks for.
-	"最近日志：": "errlog.go", "退出码 0": "errlog.go", "，, \n": "errlog.go",
+	"最近日志：|(?i:recent log:)": "errlog.go", "退出码 0": "errlog.go", "，,;. \n": "errlog.go",
+	// What the operating system's own commands print in Chinese.
+	"用户已取消": "install_darwin.go install_linux.go",
+	"是:":    "linux_parse.go", "名称": "windows_parse.go", "状态": "windows_parse.go", "已断开": "windows_parse.go",
+	"在链路上": "v6route.go",
+	// The helper's answer, compared before it is translated.
+	"未知操作": "client.go",
+	// Joins the layer and the text of a composition warning, for the log.
+	"：": "capture.go chains.go lan.go",
 }
 
 // hasCJK reports whether s holds a Han character or CJK/fullwidth
@@ -75,23 +84,37 @@ var keyTables = map[string]string{
 	"internal/app/reach.go":  "reachChecks",
 	// The chain notes, which app/chains.go shows through Tf.
 	"internal/profile/chain_notes.go": "chainFormats",
+	// Constants handed to T where they are used, and the refusals the
+	// server words from a table.
+	"internal/core/binary.go":                    "notFoundHint",
+	"internal/platform/helper/install_darwin.go": "installPrompt uninstallPrompt verifyFailed",
+	"internal/platform/helper/install_linux.go":  "verifyFailed",
+	"internal/profile/script.go":                 "scriptGuardTexts",
+	"internal/rpc/server.go":                     "agentRefused mcpPathRefused",
 	// The aggregate editor's region and module names, shown through T, and
 	// what the generator writes into a profile through In.
 	"internal/profile/aggregate_catalog.go": "AggregateCategories AggregateModules AggregateTemplates aggFormats aggNames",
 }
 
-// pendingUnwrapped are Chinese literals known to be shown without going
-// through T, so that an English window shows Chinese: each has an English
-// entry that nothing reads. They wait for their owners to fix them (wrap
-// the text where it is shown, or make the sentinel an i18n.Error); the
-// list only keeps TestChineseGoesThroughT green until then. Do not add
-// to it: new text goes through T.
-var pendingUnwrapped = map[string]string{
-	// errors.New / fmt.Errorf with a Chinese text, shown by the launcher.
-	"与 Lanflow 后台服务的连接已断开，正在重新连接": "internal/app/remote/client.go",
-	// fmt.Sprintf with the Chinese text, written into the exported YAML.
-	"(%d 项，已隐藏)": "internal/app/capture.go",
+// dataTables are the declarations, by file, whose Chinese is data: patterns
+// that match node names, the names a profile is written with or keeps, and
+// the JavaScript of the script guard (its texts are scriptGuardTexts).
+var dataTables = map[string]string{
+	"internal/profile/aggregate.go":    "aggRegionGroups aggRelayRegions DefaultAggregateExclude",
+	"internal/profile/capture.go":      "layerCapture",
+	"internal/profile/chains.go":       "layerChains ChainGroupName ChainGroupAltName",
+	"internal/profile/coexist.go":      "layerCoexist",
+	"internal/profile/compose.go":      "layerSub layerSubOverride layerGlobal layerCustom layerLanflow",
+	"internal/profile/manual_nodes.go": "ManualGroupName layerManualNodes",
+	"internal/profile/script.go":       "scriptGuards scriptDepth",
+	// The API's descriptions, in English with page names in Chinese.
+	"internal/rpc/windowops.go":     "init()",
+	"internal/profile/tailscale.go": "layerTailscale layerTailscaleBuiltin",
 }
+
+// ownTranslators are functions of the sources that translate the format
+// they are given, with the position of that argument.
+var ownTranslators = map[string]int{"denied": 0, "refused": 0, "lineErr": 1, "warn": -1}
 
 // literal is a Chinese string literal of the sources.
 type literal struct {
@@ -107,26 +130,31 @@ func (l literal) at() string { return l.file + ":" + strconv.Itoa(l.line) }
 
 // sourceLiterals collects every Chinese string literal of the user-facing
 // packages: internal/view/**, internal/app (not the fake backend, whose
-// Chinese is sample data), internal/syncfile (lanflow.yaml's errors), internal/split, the
-// main package, and the path notes of
-// internal/locate/analyze.go and direct.go (the rest of locate holds ISP
-// names: data). The dataLiterals are left out.
+// Chinese is sample data), internal/syncfile (lanflow.yaml's errors),
+// internal/split, the packages under the service (profile, core,
+// controller, rpc, platform), the main package, and the files of
+// internal/locate that word something (the rest holds ISP names: data).
+// The dataLiterals and dataTables are left out, and so is what other
+// processes run (wireDirs, TestWireTexts). internal/ctl, the command line,
+// is in Chinese only.
 func sourceLiterals(t *testing.T) []literal {
 	t.Helper()
 	root := filepath.Join("..", "..")
 	var files []string
-	for _, dir := range []string{"internal/view", "internal/app", "internal/syncfile", "internal/split", "internal/platform/tunnel"} {
+	for _, dir := range []string{"internal/view", "internal/app", "internal/syncfile", "internal/split",
+		"internal/profile", "internal/core", "internal/controller", "internal/rpc", "internal/platform"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
 			if d.IsDir() {
-				if d.Name() == "fake" {
+				rel, _ := filepath.Rel(root, path)
+				if d.Name() == "fake" || slices.Contains(wireDirs, filepath.ToSlash(rel)) || slices.Contains(toolDirs, filepath.ToSlash(rel)) {
 					return filepath.SkipDir
 				}
 				return nil
 			}
-			if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+			if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") && !strings.HasSuffix(path, "_gen.go") {
 				files = append(files, path)
 			}
 			return nil
@@ -135,7 +163,16 @@ func sourceLiterals(t *testing.T) []literal {
 			t.Fatal(err)
 		}
 	}
-	for _, f := range []string{"main.go", "main_service.go", "main_phone.go", filepath.Join("internal", "locate", "analyze.go"), filepath.Join("internal", "locate", "direct.go"), filepath.Join("internal", "profile", "chain_notes.go"), filepath.Join("internal", "profile", "aggregate_catalog.go"), filepath.Join("internal", "profile", "bundle.go")} {
+	mains, err := filepath.Glob(filepath.Join(root, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range mains {
+		if !strings.HasSuffix(f, "_test.go") {
+			files = append(files, f)
+		}
+	}
+	for _, f := range []string{filepath.Join("internal", "locate", "analyze.go"), filepath.Join("internal", "locate", "direct.go"), filepath.Join("internal", "locate", "probe.go")} {
 		if _, err := os.Stat(filepath.Join(root, f)); err == nil {
 			files = append(files, filepath.Join(root, f))
 		}
@@ -151,6 +188,9 @@ func sourceLiterals(t *testing.T) []literal {
 		rel = filepath.ToSlash(rel)
 		viaT, counts := translated(file)
 		collect := func(decl string, n ast.Node) {
+			if slices.Contains(strings.Fields(dataTables[rel]), decl) {
+				return
+			}
 			ast.Inspect(n, func(n ast.Node) bool {
 				lit, ok := n.(*ast.BasicLit)
 				if !ok || lit.Kind != token.STRING {
@@ -199,6 +239,16 @@ func translated(file *ast.File) (viaT, counts map[*ast.BasicLit]bool) {
 	ast.Inspect(file, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
+			return true
+		}
+		if id, ok := call.Fun.(*ast.Ident); ok {
+			if i, ok := ownTranslators[id.Name]; ok {
+				for j, a := range call.Args {
+					if lit, ok := a.(*ast.BasicLit); ok && (j == i || i < 0) {
+						viaT[lit] = true
+					}
+				}
+			}
 			return true
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
@@ -257,7 +307,11 @@ func TestEveryKeyHasEnglish(t *testing.T) {
 		t.Errorf("no English entry for %s", m)
 	}
 	var unused []string
+	wire := wireKeys()
 	for _, k := range Keys() {
+		if wire[k] {
+			continue // TestWireTexts
+		}
 		if base, one := strings.CutSuffix(k, PluralOne); one {
 			switch {
 			case !Has(base):
@@ -293,22 +347,11 @@ func TestChineseGoesThroughT(t *testing.T) {
 		}
 		return false
 	}
-	seen := map[string]bool{}
 	for _, l := range sourceLiterals(t) {
 		if l.viaT || inTable(l) {
 			continue
 		}
-		if file, ok := pendingUnwrapped[l.text]; ok && file == l.file {
-			seen[l.text] = true
-			continue
-		}
 		t.Errorf("%s: %q is shown without i18n.T (in %s): pass it to T/Tf/Tn/Error, or register its table in keyTables", l.at(), l.text, l.decl)
-	}
-	for text, file := range pendingUnwrapped {
-		if !seen[text] {
-			// Fixed by its owner meanwhile: only a reminder to drop it.
-			t.Logf("pendingUnwrapped: %q is no longer an unwrapped literal of %s; remove it from the list", text, file)
-		}
 	}
 	// The tables registered exist: a renamed one would pass unnoticed.
 	have := map[string]bool{}

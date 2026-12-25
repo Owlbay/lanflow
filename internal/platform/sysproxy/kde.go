@@ -18,6 +18,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"lanflow/internal/i18n"
 )
 
 const (
@@ -31,12 +33,12 @@ const (
 	kdeTypeWPAD   = "3"
 	kdeTypeEnv    = "4"
 
-	kdeKeyType       = "ProxyType"
-	kdeKeyHTTP       = "httpProxy"
-	kdeKeyHTTPS      = "httpsProxy"
-	kdeKeySOCKS      = "socksProxy"
-	kdeKeyNoProxy    = "NoProxyFor"
-	kdeKeyPACScript  = "Proxy Config Script"
+	kdeKeyType      = "ProxyType"
+	kdeKeyHTTP      = "httpProxy"
+	kdeKeyHTTPS     = "httpsProxy"
+	kdeKeySOCKS     = "socksProxy"
+	kdeKeyNoProxy   = "NoProxyFor"
+	kdeKeyPACScript = "Proxy Config Script"
 )
 
 // pathFinder resolves an executable name on PATH; tests replace it.
@@ -66,14 +68,14 @@ func kdeReadTool(look pathFinder) (string, error) {
 	if tool := kdePickTool(look, "kreadconfig6", "kreadconfig5"); tool != "" {
 		return tool, nil
 	}
-	return "", errors.New("没有找到 kreadconfig6/kreadconfig5：当前 KDE 桌面缺少配置工具，请在系统设置或浏览器中手动填写代理地址")
+	return "", errors.New(i18n.T("没有找到 kreadconfig6/kreadconfig5：当前 KDE 桌面缺少配置工具，请在系统设置或浏览器中手动填写代理地址"))
 }
 
 func kdeWriteTool(look pathFinder) (string, error) {
 	if tool := kdePickTool(look, "kwriteconfig6", "kwriteconfig5"); tool != "" {
 		return tool, nil
 	}
-	return "", errors.New("没有找到 kwriteconfig6/kwriteconfig5：当前 KDE 桌面缺少配置工具，请在系统设置或浏览器中手动填写代理地址")
+	return "", errors.New(i18n.T("没有找到 kwriteconfig6/kwriteconfig5：当前 KDE 桌面缺少配置工具，请在系统设置或浏览器中手动填写代理地址"))
 }
 
 func kdeReadKey(ctx context.Context, run executor, tool, key string) (string, error) {
@@ -165,11 +167,11 @@ func parseKDEProxyURL(raw string) (string, int) {
 
 func kdeSet(ctx context.Context, run executor, look pathFinder, host string, port int, bypass []string) error {
 	if host == "" || port <= 0 || port > 65535 {
-		return fmt.Errorf("代理地址无效：%s", net.JoinHostPort(host, strconv.Itoa(port)))
+		return fmt.Errorf(i18n.T("代理地址无效：%s"), net.JoinHostPort(host, strconv.Itoa(port)))
 	}
 	wtool, err := kdeWriteTool(look)
 	if err != nil {
-		return fmt.Errorf("设置系统代理失败：%w", err)
+		return fmt.Errorf(i18n.T("设置系统代理失败：%w"), err)
 	}
 	hp := net.JoinHostPort(host, strconv.Itoa(port))
 	writes := [][2]string{
@@ -182,7 +184,7 @@ func kdeSet(ctx context.Context, run executor, look pathFinder, host string, por
 	}
 	for _, kv := range writes {
 		if err := kdeWriteKey(ctx, run, wtool, kv[0], kv[1]); err != nil {
-			return fmt.Errorf("设置系统代理失败：%w", err)
+			return fmt.Errorf(i18n.T("设置系统代理失败：%w"), err)
 		}
 	}
 	kdeNotify(ctx, run, look)
@@ -192,21 +194,21 @@ func kdeSet(ctx context.Context, run executor, look pathFinder, host string, por
 func kdeClear(ctx context.Context, run executor, look pathFinder) error {
 	rtool, err := kdeReadTool(look)
 	if err != nil {
-		return fmt.Errorf("关闭系统代理失败：%w", err)
+		return fmt.Errorf(i18n.T("关闭系统代理失败：%w"), err)
 	}
 	pt, err := kdeReadKey(ctx, run, rtool, kdeKeyType)
 	if err != nil {
-		return fmt.Errorf("关闭系统代理失败：%w", err)
+		return fmt.Errorf(i18n.T("关闭系统代理失败：%w"), err)
 	}
 	if pt != kdeTypeManual {
 		return nil // off already, or PAC/WPAD/Env, which Clear leaves alone
 	}
 	wtool, err := kdeWriteTool(look)
 	if err != nil {
-		return fmt.Errorf("关闭系统代理失败：%w", err)
+		return fmt.Errorf(i18n.T("关闭系统代理失败：%w"), err)
 	}
 	if err := kdeWriteKey(ctx, run, wtool, kdeKeyType, kdeTypeNone); err != nil {
-		return fmt.Errorf("关闭系统代理失败：%w", err)
+		return fmt.Errorf(i18n.T("关闭系统代理失败：%w"), err)
 	}
 	kdeNotify(ctx, run, look)
 	return nil
@@ -216,41 +218,43 @@ func kdeSetPAC(ctx context.Context, run executor, look pathFinder, pacURL string
 	if pacURL == "" {
 		rtool, err := kdeReadTool(look)
 		if err != nil {
-			return fmt.Errorf("关闭自动代理配置失败：%w", err)
+			return fmt.Errorf(i18n.T("关闭自动代理配置失败：%w"), err)
 		}
 		pt, err := kdeReadKey(ctx, run, rtool, kdeKeyType)
 		if err != nil {
-			return fmt.Errorf("关闭自动代理配置失败：%w", err)
+			return fmt.Errorf(i18n.T("关闭自动代理配置失败：%w"), err)
 		}
 		if pt != kdeTypePAC {
 			return nil
 		}
 		wtool, err := kdeWriteTool(look)
 		if err != nil {
-			return fmt.Errorf("关闭自动代理配置失败：%w", err)
+			return fmt.Errorf(i18n.T("关闭自动代理配置失败：%w"), err)
 		}
 		if err := kdeWriteKey(ctx, run, wtool, kdeKeyType, kdeTypeNone); err != nil {
-			return fmt.Errorf("关闭自动代理配置失败：%w", err)
+			return fmt.Errorf(i18n.T("关闭自动代理配置失败：%w"), err)
 		}
 		kdeNotify(ctx, run, look)
 		return nil
 	}
 	wtool, err := kdeWriteTool(look)
 	if err != nil {
-		return fmt.Errorf("设置自动代理配置失败：%w", err)
+		return fmt.Errorf(i18n.T("设置自动代理配置失败：%w"), err)
 	}
 	if err := kdeWriteKey(ctx, run, wtool, kdeKeyPACScript, pacURL); err != nil {
-		return fmt.Errorf("设置自动代理配置失败：%w", err)
+		return fmt.Errorf(i18n.T("设置自动代理配置失败：%w"), err)
 	}
 	if err := kdeWriteKey(ctx, run, wtool, kdeKeyType, kdeTypePAC); err != nil {
-		return fmt.Errorf("设置自动代理配置失败：%w", err)
+		return fmt.Errorf(i18n.T("设置自动代理配置失败：%w"), err)
 	}
 	kdeNotify(ctx, run, look)
 	return nil
 }
 
 func kdeGet(ctx context.Context, run executor, look pathFinder) (State, error) {
-	fail := func(err error) (State, error) { return State{}, fmt.Errorf("无法读取系统代理设置：%w", err) }
+	fail := func(err error) (State, error) {
+		return State{}, fmt.Errorf(i18n.T("无法读取系统代理设置：%w"), err)
+	}
 	rtool, err := kdeReadTool(look)
 	if err != nil {
 		return fail(err)
@@ -320,7 +324,7 @@ func kdeRead(ctx context.Context, run executor, look pathFinder) (kdeSaved, erro
 func kdeSnapshot(ctx context.Context, run executor, look pathFinder) (Saved, error) {
 	s, err := kdeRead(ctx, run, look)
 	if err != nil {
-		return nil, fmt.Errorf("无法读取系统代理设置：%w", err)
+		return nil, fmt.Errorf(i18n.T("无法读取系统代理设置：%w"), err)
 	}
 	return json.Marshal(s)
 }
@@ -328,9 +332,9 @@ func kdeSnapshot(ctx context.Context, run executor, look pathFinder) (Saved, err
 func kdeRestore(ctx context.Context, run executor, look pathFinder, saved Saved) error {
 	var s kdeSaved
 	if err := json.Unmarshal(saved, &s); err != nil || s.OS != kdeSaveOS {
-		return errors.New("系统代理快照无法识别")
+		return errors.New(i18n.T("系统代理快照无法识别"))
 	}
-	fail := func(err error) error { return fmt.Errorf("恢复系统代理失败：%w", err) }
+	fail := func(err error) error { return fmt.Errorf(i18n.T("恢复系统代理失败：%w"), err) }
 	wtool, err := kdeWriteTool(look)
 	if err != nil {
 		return fail(err)

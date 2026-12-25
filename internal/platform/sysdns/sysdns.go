@@ -9,7 +9,9 @@
 // answers them.
 package sysdns
 
-import "errors"
+import (
+	"lanflow/internal/i18n"
+)
 
 // TUNServers is what the system DNS is set to while TUN runs. Any address
 // outside the local subnet works (the core hijacks every query on port 53);
@@ -18,7 +20,7 @@ import "errors"
 var TUNServers = []string{"223.5.5.5", "119.29.29.29"}
 
 // ErrUnsupported is returned on platforms without an implementation.
-var ErrUnsupported = errors.New("当前系统不支持自动设置系统 DNS")
+var ErrUnsupported = i18n.Error("当前系统不支持自动设置系统 DNS")
 
 // Saved is an opaque snapshot of the system DNS servers.
 type Saved []byte

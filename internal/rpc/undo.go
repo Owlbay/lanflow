@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"lanflow/internal/app"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
 
@@ -84,11 +85,11 @@ type UndoResult struct {
 	Desc   string    `json:"desc"`
 }
 
-var errNothingToUndo = &Error{Code: CodeApp, Message: "没有可以撤销的配置写入（只记录本次运行中 ctl 和 MCP 的写入）"}
+var errNothingToUndo = i18n.Error("没有可以撤销的配置写入（只记录本次运行中 ctl 和 MCP 的写入）")
 
 // undoSummary is what the consent dialog says of taking e back.
 func undoSummary(e undoEntry) string {
-	return truncate("Undo（"+e.method+"："+e.desc+"）", 300)
+	return truncate(i18n.Tf("Undo（%s：%s）", e.method, e.desc), 300)
 }
 
 // runUndo takes the newest write back. An entry that cannot be restored
@@ -111,7 +112,7 @@ func (s *Server) runUndo(ss *session) (UndoResult, error) {
 	note, err := e.restore()
 	if err != nil {
 		s.undo.putBack(e)
-		return UndoResult{}, fmt.Errorf("撤销 %s 失败: %w", e.method, err)
+		return UndoResult{}, fmt.Errorf(i18n.T("撤销 %s 失败: %w"), e.method, err)
 	}
 	return UndoResult{Method: e.method, Client: e.client, At: e.at, Desc: e.desc + note}, nil
 }
@@ -169,17 +170,17 @@ func (s *Server) prepareUndo(method string, args []reflect.Value) undoPrep {
 		old := model.CloneSettings(api.Settings())
 		return func([]any) (func() (string, error), string) {
 			wrote := model.CloneSettings(api.Settings())
-			return func() (string, error) { return restoreSettings(api, wrote, old, onlyPaths(only)) }, "恢复之前的设置"
+			return func() (string, error) { return restoreSettings(api, wrote, old, onlyPaths(only)) }, i18n.T("恢复之前的设置")
 		}
 	case ruleWrites[method]:
 		old := api.CustomRules()
 		return func([]any) (func() (string, error), string) {
-			return plain(func() error { return restoreRules(api, old) }), "恢复之前的自定义规则"
+			return plain(func() error { return restoreRules(api, old) }), i18n.T("恢复之前的自定义规则")
 		}
 	case overrideWrites[method]:
 		old := api.OverrideList()
 		return func([]any) (func() (string, error), string) {
-			return plain(func() error { return restoreOverrides(api, old) }), "恢复之前的覆写"
+			return plain(func() error { return restoreOverrides(api, old) }), i18n.T("恢复之前的覆写")
 		}
 	case method == "ApplyConfigFile":
 		if len(args) > 1 && args[1].Kind() == reflect.Bool && args[1].Bool() {
@@ -207,7 +208,7 @@ func (s *Server) prepareUndo(method string, args []reflect.Value) undoPrep {
 					return "", err
 				}
 				return restoreSettings(api, wrote, oldSet, nil)
-			}, "恢复加载配置文件之前的设置、覆写、手动节点、链式代理和自定义规则（订阅不恢复）"
+			}, i18n.T("恢复加载配置文件之前的设置、覆写、手动节点、链式代理和自定义规则（订阅不恢复）")
 		}
 	case method == "SetProxyChains":
 		// a rename rewrites custom rules too: both come back
@@ -218,7 +219,7 @@ func (s *Server) prepareUndo(method string, args []reflect.Value) undoPrep {
 					return err
 				}
 				return restoreRules(api, oldRules)
-			}), "恢复之前的链式代理"
+			}), i18n.T("恢复之前的链式代理")
 		}
 	case method == "SetRuleDisabled":
 		idx := int(args[0].Int())
@@ -228,12 +229,12 @@ func (s *Server) prepareUndo(method string, args []reflect.Value) undoPrep {
 		}
 		prev := rules[idx].Disabled
 		return func([]any) (func() (string, error), string) {
-			return plain(func() error { return api.SetRuleDisabled(idx, prev) }), fmt.Sprintf("恢复第 %d 条规则的启用状态", idx+1)
+			return plain(func() error { return api.SetRuleDisabled(idx, prev) }), i18n.Tf("恢复第 %d 条规则的启用状态", idx+1)
 		}
 	case method == "SetSystemProxy":
 		prev := api.Status().SystemProxy
 		return func([]any) (func() (string, error), string) {
-			return plain(func() error { return api.SetSystemProxy(prev) }), "恢复系统代理开关"
+			return plain(func() error { return api.SetSystemProxy(prev) }), i18n.T("恢复系统代理开关")
 		}
 	case method == "SelectProxy":
 		group := argString(args, 0)
@@ -250,7 +251,7 @@ func (s *Server) prepareUndo(method string, args []reflect.Value) undoPrep {
 		// 避免再次 SelectProxy 把原自动选中的节点强行固定住。
 		if canFix && prevFixed == "" {
 			return func([]any) (func() (string, error), string) {
-				return plain(func() error { return api.UnfixProxy(group) }), fmt.Sprintf("取消「%s」固定节点，恢复自动选择", group)
+				return plain(func() error { return api.UnfixProxy(group) }), i18n.Tf("取消「%s」固定节点，恢复自动选择", group)
 			}
 		}
 		if canFix && prevFixed != "" {
@@ -260,7 +261,7 @@ func (s *Server) prepareUndo(method string, args []reflect.Value) undoPrep {
 			return nil
 		}
 		return func([]any) (func() (string, error), string) {
-			return plain(func() error { return api.SelectProxy(group, prev) }), fmt.Sprintf("「%s」改回「%s」", group, prev)
+			return plain(func() error { return api.SelectProxy(group, prev) }), i18n.Tf("「%s」改回「%s」", group, prev)
 		}
 	case method == "UnfixProxy":
 		group := argString(args, 0)
@@ -274,7 +275,7 @@ func (s *Server) prepareUndo(method string, args []reflect.Value) undoPrep {
 			return nil
 		}
 		return func([]any) (func() (string, error), string) {
-			return plain(func() error { return api.SelectProxy(group, prevFixed) }), fmt.Sprintf("「%s」恢复固定到「%s」", group, prevFixed)
+			return plain(func() error { return api.SelectProxy(group, prevFixed) }), i18n.Tf("「%s」恢复固定到「%s」", group, prevFixed)
 		}
 	case method == "UseSubscription":
 		prev := api.Status().CurrentSubscription
@@ -282,7 +283,7 @@ func (s *Server) prepareUndo(method string, args []reflect.Value) undoPrep {
 			return nil
 		}
 		return func([]any) (func() (string, error), string) {
-			return plain(func() error { return api.UseSubscription(prev) }), "改回之前的订阅"
+			return plain(func() error { return api.UseSubscription(prev) }), i18n.T("改回之前的订阅")
 		}
 	case method == "EditSubscription":
 		in, _ := args[0].Interface().(model.Subscription)
@@ -297,7 +298,7 @@ func (s *Server) prepareUndo(method string, args []reflect.Value) undoPrep {
 			return nil
 		}
 		return func([]any) (func() (string, error), string) {
-			return plain(func() error { return api.EditSubscription(*prev) }), "恢复订阅「" + prev.Name + "」的设置"
+			return plain(func() error { return api.EditSubscription(*prev) }), i18n.Tf("恢复订阅「%s」的设置", prev.Name)
 		}
 	case method == "ImportSubscriptionURL" || method == "ImportSubscriptionFile":
 		prevCur := api.Status().CurrentSubscription
@@ -312,14 +313,14 @@ func (s *Server) prepareUndo(method string, args []reflect.Value) undoPrep {
 			return plain(func() error {
 				if api.Status().CurrentSubscription == sub.ID {
 					if prevCur == "" {
-						return errors.New("新导入的订阅正在使用，且之前没有订阅可以切回")
+						return errors.New(i18n.T("新导入的订阅正在使用，且之前没有订阅可以切回"))
 					}
 					if err := api.UseSubscription(prevCur); err != nil {
 						return err
 					}
 				}
 				return api.DeleteSubscription(sub.ID)
-			}), "删除刚导入的订阅「" + sub.Name + "」"
+			}), i18n.Tf("删除刚导入的订阅「%s」", sub.Name)
 		}
 	}
 	return nil
@@ -339,7 +340,7 @@ func restoreSettings(api app.API, wrote, old model.Settings, only func(string) b
 		return "", err
 	}
 	if len(skipped) > 0 {
-		note = "；以下设置项之后已在别处修改，未恢复：" + strings.Join(skipped, ", ")
+		note = i18n.Tf("；以下设置项之后已在别处修改，未恢复：%s", strings.Join(skipped, ", "))
 	}
 	return note, nil
 }

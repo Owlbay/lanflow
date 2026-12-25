@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"lanflow/internal/i18n"
 )
 
 // What a subscription may listen on. 允许局域网 (Managed.AllowLAN) is the
@@ -57,7 +59,7 @@ func loopbackAddr(addr string) (out string, changed, ok bool) {
 func confineSubscription(root *yaml.Node, dnsTakenOver bool) []string {
 	var warns []string
 	warn := func(format string, args ...any) {
-		warns = append(warns, layerSub+"："+fmt.Sprintf(format, args...))
+		warns = append(warns, layerSub+"："+fmt.Sprintf(i18n.T(format), args...))
 	}
 	label := func(it *yaml.Node, i int) string {
 		if n := deref(mapGet(it, "name")); n != nil && n.Kind == yaml.ScalarNode && n.Value != "" {
@@ -152,4 +154,10 @@ func confineSubscription(root *yaml.Node, dnsTakenOver bool) []string {
 const maxAliasNodes = 1 << 20
 
 // errAliasBomb is what composing such a document says.
-var errAliasBomb = fmt.Errorf("订阅内容异常：YAML 锚点引用展开后超过 %d 个节点，已拒绝加载", maxAliasNodes)
+var errAliasBomb error = aliasBombError{}
+
+type aliasBombError struct{}
+
+func (aliasBombError) Error() string {
+	return i18n.Tf("订阅内容异常：YAML 锚点引用展开后超过 %d 个节点，已拒绝加载", maxAliasNodes)
+}

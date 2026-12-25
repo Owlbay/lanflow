@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"lanflow/internal/app"
+	"lanflow/internal/i18n"
 )
 
 // Window ops: the methods the window process uses to live beside the
@@ -71,7 +72,7 @@ func windowOp(name, doc string, params []Param, results []string, hasErr bool, r
 				return nil, denied("%s 只供 Lanflow 界面调用", name)
 			}
 			if s.o.Host == nil && name != "CacheUsage" && name != "CleanCaches" {
-				return nil, &Error{Code: CodeNoMethod, Message: "这个 Lanflow 进程不提供 " + name}
+				return nil, &Error{Code: CodeNoMethod, Message: i18n.Tf("这个 Lanflow 进程不提供 %s", name)}
 			}
 			return run(s, ss, args)
 		},

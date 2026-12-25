@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"lanflow/internal/i18n"
 )
 
 // darwinProxy is one of a service's three proxies as networksetup reports it.
@@ -153,7 +155,7 @@ func darwinSnapshot(ctx context.Context, run executor) (Saved, error) {
 		}{{"-getwebproxy", &ds.Web}, {"-getsecurewebproxy", &ds.Secure}, {"-getsocksfirewallproxy", &ds.Socks}} {
 			out, err := run(ctx, networksetup, it.flag, svc)
 			if err != nil {
-				return nil, fmt.Errorf("无法读取「%s」的代理设置：%w", svc, err)
+				return nil, fmt.Errorf(i18n.T("无法读取「%s」的代理设置：%w"), svc, err)
 			}
 			*it.dst = parseGetProxy(out)
 		}
@@ -208,7 +210,7 @@ func restoreCommands(ds darwinService) []command {
 func darwinRestore(ctx context.Context, run executor, s Saved) error {
 	var saved darwinSaved
 	if err := json.Unmarshal(s, &saved); err != nil || saved.OS != "darwin" {
-		return errors.New("保存的系统代理设置无法识别")
+		return errors.New(i18n.T("保存的系统代理设置无法识别"))
 	}
 	services, err := listServices(ctx, run)
 	if err != nil {
@@ -218,7 +220,7 @@ func darwinRestore(ctx context.Context, run executor, s Saved) error {
 	for _, ds := range saved.Services {
 		byName[ds.Name] = ds
 	}
-	return applyToServices(ctx, run, services, "恢复系统代理", func(svc string) []command {
+	return applyToServices(ctx, run, services, i18n.T("恢复系统代理失败"), func(svc string) []command {
 		if ds, ok := byName[svc]; ok {
 			return restoreCommands(ds)
 		}
