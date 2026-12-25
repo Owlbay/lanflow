@@ -300,25 +300,32 @@ func TestPhoneHomeFits(t *testing.T) {
 }
 
 // TestPhoneHomeTouchTargets: what a finger taps on 概览 is at least
-// env.TouchSize each way: 今天的流量's title, too, the card's only way to 统计.
+// env.TouchSize each way: 今天的流量's title, too, the card's only way to 统计,
+// and the modes, whichever is chosen, where enlarged they scroll sideways.
 func TestPhoneHomeTouchTargets(t *testing.T) {
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	for _, look := range []mobile.Look{mobile.Cupertino, mobile.Material} {
 		mobile.SetLook(look)
-		for _, lang := range []string{i18n.ZH, i18n.EN} {
+		for _, lang := range i18n.Languages {
 			for _, scale := range []float32{1, 2} {
-				_, _, tt := newPhoneSketch(t)
-				i18n.SetLang(lang)
+				api, _, tt := newPhoneSketch(t)
+				speak(t, api, lang)
 				tt.SetPreferences(ui.Preferences{TextScale: scale})
 				tt.SetSize(360, 4000) // all of the page
-				tt.Frame()
-				tt.Frame()
-				where := fmt.Sprintf("look %v, %s, ×%v", look, lang, scale)
-				if _, ok := tt.AccessByRole(ui.RoleButton, i18n.T("今天的流量，打开统计页")); !ok {
-					t.Errorf("%s: no way to 统计: %q", where, tt.Texts())
+				for _, mode := range []model.Mode{model.ModeRule, model.ModeGlobal, model.ModeDirect} {
+					if err := api.SetMode(mode); err != nil {
+						t.Fatal(err)
+					}
+					for range 6 { // the chosen one scrolls into view
+						tt.Frame()
+					}
+					where := fmt.Sprintf("look %v, %s, ×%v, %s", look, lang, scale, mode)
+					if _, ok := tt.AccessByRole(ui.RoleButton, i18n.T("今天的流量，打开统计页")); !ok {
+						t.Errorf("%s: no way to 统计: %q", where, tt.Texts())
+					}
+					checkTouchTargets(t, tt, where)
 				}
-				checkTouchTargets(t, tt, where)
 			}
 		}
 	}

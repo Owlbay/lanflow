@@ -103,7 +103,7 @@ func (p *Page) phoneMode(c *ui.Context, st model.Status) {
 	if pending != nil {
 		mode = *pending
 	}
-	env.Segment(c, []string{i18n.T("规则"), i18n.T("全局"), i18n.T("直连")}, modeIndex(mode), func(i int) { p.setMode(modes[i]) }).
+	env.Segment(c, modeNames(), modeIndex(mode), func(i int) { p.setMode(modes[i]) }).
 		FillWidth().Label(i18n.T("模式"))
 }
 

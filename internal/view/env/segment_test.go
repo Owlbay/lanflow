@@ -73,3 +73,50 @@ func TestSegmentEnlarged(t *testing.T) {
 		}
 	}
 }
+
+// TestSegmentScrolledTaps: of three enlarged segments that scroll sideways,
+// each shows enough of itself for a finger, or nothing, whichever is chosen and
+// however wide the window is and its font.
+func TestSegmentScrolledTaps(t *testing.T) {
+	pref := ui.Preferences{TextScale: 2, ReduceMotion: true} // the slider is there at once
+	for _, items := range [][]string{
+		{"ルール", "グローバル", "直接接続"},
+		{"Rules", "Everything", "Directly"},
+		{"Everything", "Rules", "Directly"},
+	} {
+		sel, scrolled := 0, false
+		tt := frame(env.FormPhone, false, pref, func(c *ui.Context) {
+			ui.Row(c).Padding(20).Children(func() {
+				env.Segment(c, items, sel, func(i int) { sel = i }).Label("范围").FillWidth()
+			})
+		})
+		for w := 330; w <= 520; w += 5 {
+			tt.SetSize(w, 200)
+			for sel = range items {
+				for range 6 {
+					tt.Frame()
+				}
+				if tt.FramePending() {
+					t.Errorf("%d wide, %s chosen: still asks for frames", w, items[sel])
+				}
+				for i, item := range items {
+					a, ok := tt.AccessByRole(ui.RoleRadio, item)
+					if !ok {
+						t.Fatalf("no %s", item)
+					}
+					b := a.Bounds
+					if b.W > 0 && b.W < env.TouchSize-0.01 {
+						t.Errorf("%d wide, %s chosen: %s shows %v of itself", w, items[sel], item, b.W)
+					}
+					scrolled = scrolled || b.W == 0
+					if need := textWidth(env.FormPhone, pref, item); i == sel && b.W < need {
+						t.Errorf("%d wide: the chosen %s is %v wide, its text %v", w, item, b.W, need)
+					}
+				}
+			}
+		}
+		if !scrolled {
+			t.Errorf("%q: never scrolled", items)
+		}
+	}
+}

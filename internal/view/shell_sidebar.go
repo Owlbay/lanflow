@@ -5,6 +5,7 @@
 package view
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -49,6 +50,11 @@ const (
 	// The room for the text in one of the rail's items, and beside its icon.
 	railText  = env.RailWidth - railStart - railEnd - 2
 	railCount = 24
+	// A sidebar's item's padding, and the gaps between its parts, on a tablet;
+	// the other on a computer, and for a name too long for the first, as
+	// "サブスクリプション" where a font's kana are as wide as its Han.
+	navPad      = 12
+	navPadTight = 10
 	// Between a sidebar's item's name and what is beside it.
 	navTagGap = 4
 	// Between the groups of pages, at least: more than between two pages.
@@ -244,9 +250,15 @@ func (s *Shell) navItems(c *ui.Context, st model.Status) {
 	if s.form == env.FormTablet {
 		between = 12
 	}
-	level, room := env.TextBodyStrong, s.navRoom(c)
+	s.sbPad = navPad
+	level, room := env.TextBodyStrong, float32(railText)
 	if s.nav == env.NavRail {
-		level, room = env.TextMini, railText
+		level = env.TextMini
+	} else {
+		if s.form != env.FormTablet || !s.navNamesFit(c) {
+			s.sbPad = navPadTight
+		}
+		room = s.navRoom(c)
 	}
 	size := navFit(c, level, room, navTitles()...)
 	pages := ui.Scroll(c.Key("sb:pages")).Grow(1).Basis(0).MinHeight(0)
@@ -282,11 +294,18 @@ func (s *Shell) navItems(c *ui.Context, st model.Status) {
 }
 
 // navInset is a sidebar's item's padding, and the gaps between its parts.
-func (s *Shell) navInset() float32 {
-	if s.form == env.FormTablet {
-		return 12
-	}
-	return 10
+func (s *Shell) navInset() float32 { return s.sbPad }
+
+// navNamesFit reports whether the sidebar has room for each page's name in one
+// line, at its usual size.
+func (s *Shell) navNamesFit(c *ui.Context) bool {
+	size, weight := env.TextStyle(c, env.TextBodyStrong)
+	size /= env.TextScale(c)
+	room := s.navRoom(c)
+	return !slices.ContainsFunc(navTitles(), func(name string) bool {
+		w, _ := c.MeasureText(0, ui.Span{Text: name, Size: size, Weight: weight})
+		return w > room
+	})
 }
 
 // navRoom is how wide the text in a sidebar's item can be, beside its icon.

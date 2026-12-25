@@ -30,6 +30,7 @@
 15 lanflow/internal/view TestLookWhileSaving
 14 lanflow/internal/view TestAccentLeavesNothingBehind
 12 lanflow/internal/view TestPhoneJumpTitle
+12 lanflow/internal/view TestTabletWordsWhole
 12 lanflow/internal/view TestLookCircle
 11 lanflow/internal/view TestLookStartsWhereChosen
 11 lanflow/internal/view TestPhoneTouchTargetsProbe
@@ -65,6 +66,7 @@
 4 lanflow/internal/view TestLookAtOnce
 4 lanflow/internal/view TestWidePageTops
 4 lanflow/internal/view TestTabletMenusAreNotDesktop
+3 lanflow/internal/view TestPhoneHomeTouchTargets
 3 lanflow/internal/view TestPaletteTapWithKeyboard
 3 lanflow/internal/view TestPhoneStatsClearBesideToday
 3 lanflow/internal/view TestPagesRunToTheEdge

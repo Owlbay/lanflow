@@ -24,6 +24,14 @@ func tile(c *ui.Context, key string) ui.Element {
 	return env.Card(c.Key(key)).Grow(1).MinWidth(0)
 }
 
+// headFits reports whether a card's title fits in one line of a card so wide,
+// beside its arrow.
+func headFits(c *ui.Context, title string, arrow, card float32) bool {
+	size, weight := env.TextStyle(c, env.TextCaption)
+	w, _ := c.MeasureText(0, ui.Span{Text: title, Size: size, Weight: weight})
+	return w+1+headGap+arrow <= card-2*env.Sizes(c).CardPad
+}
+
 // countHeight is the least height of the subscription's and the connections'
 // card, whose upper and lower part have some room between them.
 const countHeight = 128
@@ -32,10 +40,10 @@ const countHeight = 128
 // page. end, if not nil, draws what is at its other end.
 func tileHead(c *ui.Context, title string, link bool, end func()) ui.Element {
 	k := env.Tokens(c)
-	return ui.Row(c).Gap(4).AlignItems(ui.Center).TextColor(k.Muted).Children(func() {
+	return ui.Row(c).Gap(headGap).AlignItems(ui.Center).TextColor(k.Muted).Children(func() {
 		env.OneLine(c, env.Text(c, env.TextCaption, title)).Shrink(1)
 		if link {
-			ui.Icon(c, env.Icon("chevron")).Size(10, 10).Shrink(0)
+			ui.Icon(c, env.Icon("chevron")).Size(linkSize, linkSize).Shrink(0)
 		}
 		if end != nil {
 			ui.Spacer(c)
@@ -64,8 +72,13 @@ func splitUnit(s string) (number, unit string) {
 
 // ---- speeds ----
 
-// arrowSize is the arrow of a speed's card.
-const arrowSize = 14
+// arrowSize is the arrow of a speed's card, linkSize that of what opens a page,
+// headGap what is between a card's title and either.
+const (
+	arrowSize = 14
+	linkSize  = 10
+	headGap   = 4
+)
 
 // curve is a speed's last minute, as drawn. UI thread only.
 type curve struct {
@@ -214,6 +227,11 @@ func (p *Page) speedCard(c *ui.Context, st model.Status, up bool, samples []int6
 
 // ---- mode and switches ----
 
+// modePad is the room around the mode's control in its card.
+const modePad = 14
+
+func modeNames() []string { return []string{i18n.T("规则"), i18n.T("全局"), i18n.T("直连")} }
+
 // modeCard switches the mode, also with the core stopped.
 func (p *Page) modeCard(c *ui.Context, st model.Status) {
 	p.mu.Lock()
@@ -223,8 +241,8 @@ func (p *Page) modeCard(c *ui.Context, st model.Status) {
 	if pending != nil {
 		mode = *pending
 	}
-	tile(c, "mode").Padding(14).Justify(ui.Center).Children(func() {
-		env.Segment(c, []string{i18n.T("规则"), i18n.T("全局"), i18n.T("直连")}, modeIndex(mode), func(i int) { p.setMode(modes[i]) }).
+	tile(c, "mode").Padding(modePad).Justify(ui.Center).Children(func() {
+		env.Segment(c, modeNames(), modeIndex(mode), func(i int) { p.setMode(modes[i]) }).
 			FillWidth().Label(i18n.T("模式"))
 	})
 }
