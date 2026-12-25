@@ -80,7 +80,7 @@ func ReleasePageURL(version string) string   // repoURL + "/releases/tag/v" + ve
 用 `env.Dialog`（与「查看详情」弹窗同一套），宽 520。
 - 标题：「新版本 %s」。标题旁的小字：「当前为 %s」。
 - 正文：`markdown.View` 渲染 `Notes`，放在可滚动区域里，高度超过窗口时滚动。链接点了用系统浏览器打开；图片不加载（只显示替代文字）。`Notes` 为空时显示「这个版本没有附更新说明，可在发布页查看。」
-- 按钮（从左到右）：
+- 按钮（从左到右；三个按钮这一句已被 [dialogs](../dialogs/spec.md) 决策 6 取代：「前往发布页」改为内容最后一行「在浏览器中查看全部更新」，按钮只剩「稍后」和主按钮）：
   - 「前往发布页」：`mygo.Shell.OpenExternal(ReleasePageURL(version))`，弹窗不关。
   - 「稍后」：关闭弹窗，标记保留。
   - 主按钮，跟着 `UpdateInfo` 变：

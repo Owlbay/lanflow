@@ -12,7 +12,6 @@ func init() {
 			"新版本 %s":                   "Version %s",
 			"当前为 %s":                   "You have %s",
 			"没有更新说明":                   "No release notes",
-			"前往发布页":                    "Release Page",
 			"稍后":                       "Later",
 			"正在下载 %d%%":                "Downloading %d%%",
 		}

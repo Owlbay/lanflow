@@ -111,7 +111,7 @@ func TestUpdateBadgeAndDialog(t *testing.T) {
 	}
 	click(t, tt, "NEW")
 	tt.Frame()
-	for _, want := range []string{"新版本 0.2.0", "侧栏顶部显示新版本标记", "前往发布页", "稍后", "下载并重启"} {
+	for _, want := range []string{"新版本 0.2.0", "侧栏顶部显示新版本标记", "在浏览器中查看全部更新", "稍后", "下载并重启"} {
 		if !tt.HasText(want) || !hasExact(tt, "新版本 0.2.0") {
 			t.Fatalf("dialog lacks %q: %q", want, tt.Texts())
 		}
@@ -135,13 +135,13 @@ func TestUpdateBadgeAndDialog(t *testing.T) {
 		t.Fatalf("link opened %q", opened)
 	}
 	opened = nil
-	click(t, tt, "前往发布页")
+	click(t, tt, "在浏览器中查看全部更新")
 	tt.Frame()
 	if len(opened) != 1 || opened[0] != "https://github.com/Owlbay/lanflow/releases/tag/v0.2.0" {
 		t.Fatalf("release page opened %q", opened)
 	}
 	if !hasExact(tt, "新版本 0.2.0") {
-		t.Fatal("前往发布页 closed the dialog")
+		t.Fatal("在浏览器中查看全部更新 closed the dialog")
 	}
 
 	click(t, tt, "稍后")

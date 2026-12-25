@@ -70,8 +70,18 @@ func codeTheme(k *TokenSet, dark bool) *editor.Theme {
 // that is clicked. Images are not loaded, their descriptions show instead.
 func Markdown(c *ui.Context, src string, onLink func(url string)) ui.Element {
 	k := Tokens(c)
+	// A heading is at most a section's title: what shows Markdown has a title
+	// of its own, which none is to outdo.
+	def := markdown.DefaultTheme(c.Theme())
+	section, weight := TextStyle(c, TextSection)
+	headings := def.Headings
+	for i := range headings {
+		headings[i].Size = min(headings[i].Size, section/def.FontSize)
+		headings[i].Weight = weight
+	}
 	return markdown.View(c, src, &markdown.Options{OnLink: onLink, Theme: &markdown.Theme{
-		Link: k.AccentText, Mark: k.Mark, Checkbox: k.Accent, CodeColors: CodeTheme(c),
+		Headings: headings,
+		Link:     k.AccentText, Mark: k.Mark, Checkbox: k.Accent, CodeColors: CodeTheme(c),
 		Alerts: [5]ui.Color{k.AccentText, k.OkText, k.Up, k.WarnText, k.BadText},
 	}})
 }

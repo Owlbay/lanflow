@@ -437,7 +437,7 @@ func RowInput(c *ui.Context, value *string, o RowInputOptions) ui.Element {
 			e.Padding(0, right, under, left).Margin(over+up-height, 0, 0, 0).MinHeight(height - over - up).IgnoreInput(true)
 			return
 		}
-		e.Padding(top, right, bottom, left).KeepFocus()
+		e.Padding(top, right, bottom, left).Cursor(ui.CursorText).KeepFocus() // part of the field
 		if e.Clicked() {
 			in.Focus()
 		}

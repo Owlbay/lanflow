@@ -176,6 +176,10 @@ type DialogOptions struct {
 	Enter bool
 	// Err is why OK failed and what to do next, above the buttons.
 	Err string
+	// FocusCancel has the cancel button take the focus as the dialog opens, on
+	// a computer or a tablet: for one of no fields whose content ends in
+	// something to press, which would get it and may be out of view.
+	FocusCancel bool
 	// Cancel is 取消 unless set. It closes the dialog, or with Back goes one
 	// layer back, and never asks. OnCancel, when set, is what it does in place
 	// of that: 「保存到文件…」 beside 「发送」.
@@ -482,6 +486,9 @@ func (o *DialogOptions) buttons(c *ui.Context, open *bool, shown *dialogShown, b
 	}
 	no = footButton{buttonWidth(c, cancel), func() ui.Element {
 		el := Button(c.Key("cancel"), cancel).KeepFocus()
+		if o.FocusCancel && FormOf(c) != FormPhone {
+			el.AutoFocus()
+		}
 		if !early(el, soon) && el.Clicked() {
 			leave()
 			c.Invalidate()

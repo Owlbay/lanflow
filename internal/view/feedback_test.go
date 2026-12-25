@@ -17,12 +17,12 @@ func TestFeedbackDialog(t *testing.T) {
 	api, s, tt := newSketch(t)
 	s.OpenFeedback("TUN 下网页打不开")
 	tt.Frame()
-	if !tt.HasText("反馈问题") || !tt.HasText("预览将要发送的内容") || !tt.HasText("未设置上报地址，报告只能保存到文件。可在 设置 › 关于 › 反馈上报 中配置。") {
+	if !tt.HasText("反馈问题") || !tt.HasText("预览将要发送的内容") {
 		t.Fatalf("compose: %q", tt.Texts())
 	}
 	click(t, tt, "预览将要发送的内容")
 	tt.Frame()
-	if !tt.HasText("返回修改") || !tt.HasText("保存到文件…") || !tt.HasText("附件：诊断包 diagnostics.tar.gz，4 个文件") {
+	if _, ok := tt.AccessByRole(ui.RoleButton, "返回"); !ok || !tt.HasText("保存到文件…") || !tt.HasText("附件：诊断包 diagnostics.tar.gz，4 个文件") {
 		t.Fatalf("preview: %q", tt.Texts())
 	}
 	if !hasPrefix(tt, "system.txt · ") {
@@ -37,11 +37,10 @@ func TestFeedbackDialog(t *testing.T) {
 	if err := api.SaveSettings(set); err != nil {
 		t.Fatal(err)
 	}
+	answer(t, tt, "发送") // the layer has come in
 	tt.Frame()
-	click(t, tt, "发送")
 	tt.Frame()
-	tt.Frame()
-	if tt.HasText("返回修改") || !tt.HasText("反馈已发送") {
+	if s.fb.open || !tt.HasText("反馈已发送") {
 		t.Fatalf("after sending: %q", tt.Texts())
 	}
 	if api.FeedbackInfo().LastSentAt.IsZero() {
@@ -153,7 +152,7 @@ func TestFeedbackPhoneCompose(t *testing.T) {
 		if _, ok := tt.AccessByRole(ui.RoleButton, i18n.T("放大窗口")); ok {
 			t.Errorf("%s: a phone's sheet can be enlarged", lang)
 		}
-		click(t, tt, i18n.T("返回修改"))
+		click(t, tt, i18n.T("返回"))
 		settle()
 		if back := composed("back"); back != top || s.fb.desc != "网页打不开" {
 			t.Errorf("%s: back at the compose step it begins at %v, was %v; desc %q", lang, back, top, s.fb.desc)

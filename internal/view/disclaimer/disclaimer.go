@@ -27,14 +27,28 @@ func Sections() []Section {
 	}
 }
 
+// LineHeight is that of the disclaimer's text: more on a phone, whose lines
+// are short.
+func LineHeight(c *ui.Context) float32 {
+	if env.FormOf(c) == env.FormPhone {
+		return 1.6
+	}
+	return 1.55
+}
+
 // Text draws the sections one under the other.
 func Text(c *ui.Context) ui.Element {
 	k := env.Tokens(c)
-	return ui.Column(c).Gap(16).Shrink(0).Children(func() {
+	between, under := float32(18), float32(4)
+	if env.FormOf(c) == env.FormDesktop {
+		between, under = 14, 2
+	}
+	// Further from the introduction above than the column it is in has its parts.
+	return ui.Column(c).Gap(between).Shrink(0).Margin(between-12, 0, 0, 0).Children(func() {
 		for _, s := range Sections() {
-			ui.Column(c).Gap(4).Shrink(0).Children(func() {
+			ui.Column(c).Gap(under).Shrink(0).Children(func() {
 				env.Text(c, env.TextSection, s.Title).Role(ui.RoleHeading).Level(2)
-				env.Text(c, env.TextBody, s.Text).TextColor(k.Muted)
+				env.Text(c, env.TextBody, s.Text).LineHeight(LineHeight(c)).TextColor(k.Nav)
 			})
 		}
 	})
