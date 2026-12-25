@@ -63,7 +63,7 @@ func (d *overrideDialog) setOverrideType(typ string) {
 		}
 	}
 	d.state.Label = i18n.T("覆写 YAML")
-	d.state.Placeholder = i18n.T("# 在这里写 YAML 覆写，例如\n# log-level: warning\n# +rules:\n#   - DOMAIN-SUFFIX,example.com,DIRECT")
+	d.state.Placeholder = i18n.T("# 例如 log-level: warning")
 }
 
 // openOverride opens the editor for key: an override ID, "global" (the

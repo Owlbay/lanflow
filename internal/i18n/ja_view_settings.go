@@ -226,8 +226,9 @@ func init() {
 			"覆写 YAML":   "オーバーライド YAML",
 			"覆写脚本":      "オーバーライドスクリプト",
 			"覆写类型":      "オーバーライドの種類",
-			"// main(config, profileName) 返回修改后的配置":                                                      "// main(config, profileName) は変更後の構成を返します",
-			"# 在这里写 YAML 覆写，例如\n# log-level: warning\n# +rules:\n#   - DOMAIN-SUFFIX,example.com,DIRECT": "# ここに YAML のオーバーライドを書きます。例\n# log-level: warning\n# +rules:\n#   - DOMAIN-SUFFIX,example.com,DIRECT",
+			"// main(config, profileName) 返回修改后的配置": "// main(config, profileName) は変更後の構成を返します",
+			"# 例如 log-level: warning":               "# 例 log-level: warning",
+
 			" 追加到后面": " 末尾に追加",
 			"生成差异…":  "差分を作成中…",
 			"预览差异":   "差分を表示",

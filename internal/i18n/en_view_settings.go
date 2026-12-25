@@ -249,8 +249,9 @@ func init() {
 			"覆写 YAML":   "Override YAML",
 			"覆写脚本":      "Override script",
 			"覆写类型":      "Override type",
-			"// main(config, profileName) 返回修改后的配置":                                                      "// Define main(config, profileName) to change the config",
-			"# 在这里写 YAML 覆写，例如\n# log-level: warning\n# +rules:\n#   - DOMAIN-SUFFIX,example.com,DIRECT": "# Write the YAML override here, for example\n# log-level: warning\n# +rules:\n#   - DOMAIN-SUFFIX,example.com,DIRECT",
+			"// main(config, profileName) 返回修改后的配置": "// Define main(config, profileName) to change the config",
+			"# 例如 log-level: warning":               "# For example, log-level: warning",
+
 			" 追加到后面": " appends",
 			"生成差异…":  "Generating diff…",
 			"预览差异":   "Preview Diff",

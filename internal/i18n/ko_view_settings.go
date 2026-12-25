@@ -226,8 +226,9 @@ func init() {
 			"覆写 YAML":   "오버라이드 YAML",
 			"覆写脚本":      "오버라이드 스크립트",
 			"覆写类型":      "오버라이드 유형",
-			"// main(config, profileName) 返回修改后的配置":                                                      "// main(config, profileName)은 수정한 구성을 반환합니다",
-			"# 在这里写 YAML 覆写，例如\n# log-level: warning\n# +rules:\n#   - DOMAIN-SUFFIX,example.com,DIRECT": "# 여기에 YAML 오버라이드를 작성합니다. 예:\n# log-level: warning\n# +rules:\n#   - DOMAIN-SUFFIX,example.com,DIRECT",
+			"// main(config, profileName) 返回修改后的配置": "// main(config, profileName)은 수정한 구성을 반환합니다",
+			"# 例如 log-level: warning":               "# 예: log-level: warning",
+
 			" 追加到后面": " 뒤에 추가",
 			"生成差异…":  "차이 생성 중…",
 			"预览差异":   "차이 미리 보기",
