@@ -145,11 +145,11 @@ func TestListStall(t *testing.T) {
 				for rest := body[c.first:]; rest != ""; {
 					if c.chunk == 0 {
 						<-r.Context().Done()
-						return
+						hangUp()
 					}
 					select {
 					case <-r.Context().Done():
-						return
+						hangUp()
 					case <-time.After(c.pause):
 					}
 					n := min(c.chunk, len(rest))
