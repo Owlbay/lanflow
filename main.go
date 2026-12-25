@@ -340,9 +340,10 @@ func newMainWindow(shell *view.Shell, hidden bool) *mygo.Window {
 }
 
 // registerURLScheme registers lanflow:// and clash:// on Windows and Linux, where
-// portable builds have no installer to do it.
+// portable builds have no installer to do it. Not for development builds:
+// the links would stop opening the installed app.
 func registerURLScheme() {
-	if runtime.GOOS == "darwin" {
+	if devBuild || runtime.GOOS == "darwin" {
 		return
 	}
 	for _, scheme := range []string{"lanflow", "clash"} {

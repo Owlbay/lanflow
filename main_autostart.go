@@ -72,7 +72,13 @@ func queueAutostart(exe string, open, admin bool) {
 // versions before the split (MyGo's, which opens the app, i.e. the window) is removed the
 // first time: the service started at login opens the window itself
 // unless Settings.SilentStart (docs/service-split.md S3).
+//
+// Development builds leave the login alone: the entries are the installed
+// app's too. IsPackaged does not tell them all, mygo dev makes a bundle.
 func applyAutostart(exe string, open, admin bool) bool {
+	if devBuild {
+		return true
+	}
 	migrateLogin.Do(func() {
 		dropLegacyLoginItem()
 		if mygo.App.OpenAtLogin() {
@@ -84,7 +90,7 @@ func applyAutostart(exe string, open, admin bool) bool {
 		}
 	})
 	if (runtime.GOOS == "darwin" || runtime.GOOS == "windows" || runtime.GOOS == "linux") && !mygo.App.IsPackaged() {
-		return true // development builds: no stable path to start at login
+		return true // a plain executable: no stable path to start at login
 	}
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = real

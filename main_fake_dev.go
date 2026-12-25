@@ -17,6 +17,8 @@ import (
 // Development builds: go run, go build and mygo dev (mygo build sets the
 // tag).
 
+const devBuild = true
+
 func fakeMode() bool { return os.Getenv("LANFLOW_FAKE") == "1" }
 
 func fakeBackend() app.API {
