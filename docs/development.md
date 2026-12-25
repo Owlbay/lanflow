@@ -21,7 +21,9 @@ LANFLOW_FAKE=1 go tool mygo dev
 
 Lanflow 分为后台服务进程（`Lanflow --service`）和窗口进程（默认）。窗口进程发现服务没在运行时，会用同一个可执行文件带 `--service` 拉起它；`LANFLOW_SINGLE=1` 以拆分前的单进程方式运行，用于排障。详见 [service-split.md](service-split.md)。
 
-本机接口可以用模拟后端试：`LANFLOW_FAKE=1 LANFLOW_SOCKET=/tmp/lf.sock go run .`，另开终端 `LANFLOW_SOCKET=/tmp/lf.sock go run . ctl status`。
+开发版（`go run`、`go build`、`mygo dev`）与正式版共用数据目录和本机接口，所以启动时先看接口由谁提供：是另一份可执行文件（通常就是正在用的正式版）时，提示后退出，不结束它，也不碰它的内核和数据；要用真实服务调试，先退出正式版，并等它的进程和内核都结束。自己上一次留下的服务照常复用或替换。`go run` 每次的可执行文件路径都不同，它留下的后台服务也算另一份，要先从托盘退出；反复调试用 `mygo dev`。
+
+模拟数据（`LANFLOW_FAKE=1`）使用单独的本机接口，可以和正式版同时运行，也可以用来试 ctl：`LANFLOW_FAKE=1 go run .`，另开终端 `LANFLOW_FAKE=1 go run . ctl status`。`LANFLOW_SOCKET` 只换接口地址，不换数据目录：真实服务即使另指定了地址，正式版在运行时也不会启动。
 
 ### 测试与检查
 

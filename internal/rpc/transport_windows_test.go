@@ -45,7 +45,7 @@ func TestWindowsPipeRebindAndPeerProc(t *testing.T) {
 	}
 
 	// Verify peerProc on a separate direct pipe connection.
-	nc, err := dialEndpoint(dctx, "")
+	nc, err := dialAddr(dctx, Endpoint(""))
 	if err != nil {
 		_ = srv.Close()
 		_ = c.Close()

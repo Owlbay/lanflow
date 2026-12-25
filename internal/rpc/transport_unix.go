@@ -22,7 +22,17 @@ func Endpoint(dataDir string) string {
 	if v := os.Getenv("LANFLOW_SOCKET"); v != "" {
 		return v
 	}
+	return defaultEndpoint(dataDir)
+}
+
+func defaultEndpoint(dataDir string) string {
 	return filepath.Join(dataDir, "run", "lanflow.sock")
+}
+
+// FakeEndpoint is the socket of the fake backend (LANFLOW_FAKE=1), apart
+// from the one the real service uses.
+func FakeEndpoint() string {
+	return filepath.Join(os.TempDir(), fmt.Sprintf("lanflow-fake-%d.sock", os.Getuid()))
 }
 
 // Listen creates the socket: its directory 0700 and owned by the current
@@ -77,9 +87,9 @@ func checkRunDir(dir string) error {
 	return os.Chmod(dir, 0o700)
 }
 
-func dialEndpoint(ctx context.Context, dataDir string) (net.Conn, error) {
+func dialAddr(ctx context.Context, addr string) (net.Conn, error) {
 	var d net.Dialer
-	c, err := d.DialContext(ctx, "unix", Endpoint(dataDir))
+	c, err := d.DialContext(ctx, "unix", addr)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT) {
 			return nil, ErrNotRunning

@@ -80,10 +80,14 @@ func main() {
 		runPhone() // main_phone.go: one process, no subcommands, tray or local API
 		return
 	}
+	useFakeEndpoint() // main_fake_dev.go; before ctl, which then reaches the fake
 	if code, ok := runSubcommand(os.Args[1:]); ok {
 		os.Exit(code)
 	}
 	mygo.App.SetName("Lanflow")
+	if fakeMode() {
+		mygo.App.SetName("Lanflow Fake") // a single-instance lock of its own
+	}
 	// The app is written in Chinese and English (docs/design.md §5.8 语言);
 	// a first run follows the system's language, afterwards the setting
 	// rules, for the app's own texts (i18n) and MyGo's (SetLocale).
@@ -97,6 +101,13 @@ func main() {
 		split.WaitExit(args.WaitExit, 30*time.Second)
 	}
 	dataDir := app.DefaultOptions("Lanflow").DataDir
+	if err := otherCopyRuns(dataDir); err != nil {
+		// A development build beside the Lanflow in use.
+		i18n.SetLang(i18n.FromSystem(mygo.App.PreferredLanguages()))
+		log.Printf("lanflow: %v", err)
+		showError(err.Error())
+		return
+	}
 	if maybeElevate(args, dataDir) {
 		os.Exit(0)
 	}

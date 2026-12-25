@@ -55,6 +55,9 @@ type DialOptions struct {
 	// AttachUI), in order with the events.
 	OnUI    func(UICommand)
 	Timeout time.Duration // dial and handshake, default 3 s
+	// IgnoreEnv dials the endpoint of the data directory also when
+	// $LANFLOW_SOCKET names another one (split.OtherCopy).
+	IgnoreEnv bool
 }
 
 type interactiveKey struct{}
@@ -74,7 +77,11 @@ func Dial(ctx context.Context, o DialOptions) (*Conn, error) {
 	}
 	dctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
-	nc, err := dialEndpoint(dctx, o.DataDir)
+	addr := Endpoint(o.DataDir)
+	if o.IgnoreEnv {
+		addr = defaultEndpoint(o.DataDir)
+	}
+	nc, err := dialAddr(dctx, addr)
 	if err != nil {
 		return nil, err
 	}
