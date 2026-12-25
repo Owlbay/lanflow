@@ -310,7 +310,7 @@ func TestInvalidConfigNotice(t *testing.T) {
 	if api.Status().CurrentSubscription != "s1" {
 		t.Errorf("current subscription changed")
 	}
-	click(t, tt, "好")
+	click(t, tt, "关闭") // the ×
 	if tt.HasText("line 42") {
 		t.Errorf("dialog still open")
 	}
@@ -360,11 +360,12 @@ func TestErrorToastDetail(t *testing.T) {
 	}
 	click(t, tt, "查看详情")
 	tt.Frame()
-	if !tt.HasText("错误详情") || !tt.HasText(long) {
+	// Its title says what happened, and it has no button but 复制 and ×.
+	if s.detail == nil || !s.detailOpen || !tt.HasText(long) {
 		t.Fatalf("detail dialog missing: %q", tt.Texts())
 	}
-	click(t, tt, "好")
-	if tt.HasText("错误详情") {
+	click(t, tt, "关闭")
+	if s.detailOpen || tt.HasText(long) {
 		t.Error("detail dialog still open")
 	}
 }

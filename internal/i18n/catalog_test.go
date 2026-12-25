@@ -627,7 +627,7 @@ func TestLangAndNormalize(t *testing.T) {
 	if T("规则|页") != "Rules" || T("规则") != "Rule" {
 		t.Errorf("context keys: %q %q", T("规则|页"), T("规则"))
 	}
-	if KeyOf("Cancel", []string{"取消", "好"}) != "取消" || Options("取消", "好")[1] != "OK" {
+	if KeyOf("Cancel", []string{"取消", "关闭"}) != "取消" || Options("取消", "关闭")[1] != "Close" {
 		t.Error("Options/KeyOf")
 	}
 	SetLang(ZH)

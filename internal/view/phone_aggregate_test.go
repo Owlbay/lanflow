@@ -282,7 +282,7 @@ func testPhoneAggregateMenu(t *testing.T) {
 		t.Fatalf("not moved: %q", tt.Texts())
 	}
 
-	// Back, by the bar and by Android's key: it asks, 取消 stays.
+	// Back, by the bar and by Android's key: it asks, 继续编辑 stays.
 	for _, back := range []func(){
 		func() { click(t, tt, i18n.T("返回")) },
 		func() { tt.Key(0, ui.KeyBack) },
@@ -292,10 +292,10 @@ func testPhoneAggregateMenu(t *testing.T) {
 		if !tt.HasText(ask) {
 			t.Fatalf("back with unsaved changes did not ask: %q", tt.Texts())
 		}
-		click(t, tt, i18n.T("取消"))
+		click(t, tt, i18n.T("继续编辑"))
 		settle()
 		if tt.HasText(ask) || !tt.HasText(i18n.T("节点链接")+" #1") {
-			t.Fatalf("取消 did not keep the editor: %q", tt.Texts())
+			t.Fatalf("继续编辑 did not keep the editor: %q", tt.Texts())
 		}
 	}
 	if got := kinds(); got != stored {

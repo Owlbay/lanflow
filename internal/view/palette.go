@@ -198,7 +198,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 		})
 	add(palActions, "trash", i18n.T("重置流量统计"), "",
 		i18n.Both("重置流量统计")+" "+i18n.Both("重置统计")+" reset traffic stats statistics", func() {
-			s.ask(i18n.T("重置统计？"), i18n.T("将删除所有已记录的流量统计，且无法恢复。"), i18n.T("重置"), true, func() {
+			s.ask(i18n.T("重置统计？"), i18n.T("会删除全部流量记录，无法恢复。"), i18n.T("重置"), true, func() {
 				s.run(api.ResetTrafficStats, i18n.T("统计已重置"))
 			})
 		})

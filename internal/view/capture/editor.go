@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -302,7 +303,7 @@ func (p *Page) handleArg(a string, st model.CaptureStatus) {
 	switch {
 	case strings.HasPrefix(a, "add-host:"):
 		host := strings.TrimPrefix(a, "add-host:")
-		e.Confirm(i18n.Tf("解密 %s？", host), i18n.Tf("只匹配这个主机名；要包含子域名，请在选择中写成 +.%s。", host)+tail, okLabel, false, func() {
+		e.Confirm(i18n.Tf("解密 %s？", inTitle(host)), i18n.Tf("只匹配这个主机名；要包含子域名，请在选择中写成 +.%s。", host)+tail, okLabel, false, func() {
 			add(func() error { return e.API.AddCaptureDomain(host, enable) })
 		})
 	case strings.HasPrefix(a, "add-app:"):
@@ -311,10 +312,17 @@ func (p *Page) handleArg(a string, st model.CaptureStatus) {
 		if e.Mac {
 			body = i18n.T("这个程序（及其辅助进程）访问的所有 HTTPS 主机都会解密，跳过列表除外。")
 		}
-		e.Confirm(i18n.Tf("解密程序 %s？", app.CaptureAppFor(path, name).Name), body+tail, okLabel, false, func() {
+		e.ConfirmNamed(i18n.T("解密程序 %s？"), app.CaptureAppFor(path, name).Name, body+tail, okLabel, func() {
 			add(func() error { return e.API.AddCaptureApp(path, name, enable) })
 		})
 	}
+}
+
+// inTitle is a host as a confirmation's title has it, which has two lines: one
+// too long loses its middle, both ends being what tell it from others. The
+// body has it whole.
+func inTitle(host string) string {
+	return env.CutMiddle(host, func(s string) bool { return utf8.RuneCountInString(s) <= 26 })
 }
 
 // exportHAR and exportCA ask where to save, then export. They are called

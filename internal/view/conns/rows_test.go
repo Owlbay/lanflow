@@ -1,10 +1,14 @@
 package conns
 
 import (
+	"errors"
+	"io/fs"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
@@ -213,4 +217,18 @@ func TestCSVSaved(t *testing.T) {
 	envtest.CheckExport(t, e, envtest.ExportCheck{Name: "lanflow-connections.csv", Has: []string{"\ufeffID,Host,", rows[0].ID + ",", last.ID + ","},
 		Run:  func() { New(e).saveCSV(rows) },
 		Note: func(string) string { return i18n.Tn(len(rows), "已导出 %d 条连接", len(rows)) }})
+}
+
+// A CSV that is not written says first that the export failed.
+func TestCSVNotSaved(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	path := filepath.Join(t.TempDir(), "no", "x.csv")
+	e.SaveDialog = func(mygo.SaveDialogOptions) (string, error) { return path, nil }
+	var err error
+	e.Run = func(job func() error, _ string) { err = job() }
+	New(e).saveCSV(f.Connections())
+	if !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), "导出失败：open ") {
+		t.Errorf("%v", err)
+	}
 }

@@ -5,6 +5,7 @@ package env
 // a confirmation in the middle everywhere.
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -368,8 +369,12 @@ func pullSheet(c *ui.Context, sheet, head ui.Element) (closed bool) {
 // AlertOptions are what a confirmation says.
 type AlertOptions struct {
 	Title string
-	Body  string // what cannot be seen from the title: what comes of it
-	OK    string // what it does, as 「重置」
+	// Name, when set, is what Title has at %s: whole where the title then has
+	// two lines at most, or scrolls with the body; else cut in its middle,
+	// and whole above Body.
+	Name string
+	Body string // what cannot be seen from the title: what comes of it
+	OK   string // what it does, as 「重置」
 	// Danger marks what cannot be undone.
 	Danger bool
 	// Cancel is 取消 unless set. With OnCancel it is the other of two
@@ -390,7 +395,7 @@ const settleTime = 400 * time.Millisecond
 func Alert(c *ui.Context, open *bool, o AlertOptions) (ok bool) {
 	panel(c, open, false, func(_, p ui.Element, _ panelInset) {
 		s := Sizes(c)
-		p.Role(ui.RoleAlertDialog).Label(o.Title)
+		p.Role(ui.RoleAlertDialog)
 		since := ui.Local(p, "since", func() time.Time { return c.Now() })
 		soon := c.Now().Sub(*since) < settleTime
 		w, _ := DialogArea(c)
@@ -407,26 +412,44 @@ func Alert(c *ui.Context, open *bool, o AlertOptions) (ok bool) {
 			width = min(width, max(w-2*sideMargin(c), 0))
 		}
 		p.Width(width)
+		// A long title in large text would push the buttons out: it scrolls too.
+		whole := stacks(c) || lowOnSide(c)
+		title, body := o.Title, o.Body
+		if o.Name != "" {
+			name := o.Name
+			if !whole {
+				size, weight := TextStyle(c, TextDialog)
+				_, line := c.MeasureText(0, ui.Span{Text: "A", Size: size, Weight: weight})
+				name = CutMiddle(name, func(n string) bool {
+					_, h := c.MeasureText(width-2*s.DialogPad-2, ui.Span{Text: fmt.Sprintf(o.Title, n), Size: size, Weight: weight})
+					return h < 2.5*line
+				})
+			}
+			title = fmt.Sprintf(o.Title, name)
+			if name != o.Name {
+				body = o.Name + "\n" + body
+			}
+		}
+		p.Label(title)
 		f := &dialogFrame{}
 		f.within(c, func() {
 			gap := float32(DialogTitleGap)
 			if FormOf(c) == FormDesktop {
 				gap = NoteTitleGap
 			}
-			// A long title in large text would push the buttons out: it scrolls too.
-			whole, top := stacks(c) || lowOnSide(c), gap
+			top := gap
 			if whole {
 				top = s.DialogPadTop
 			} else {
-				dialogHead(c, f, headOptions{title: o.Title, tight: true})
+				dialogHead(c, f, headOptions{title: title, tight: true})
 			}
-			if whole || o.Body != "" {
+			if whole || body != "" {
 				dialogScroll(c).Gap(gap).Padding(top, s.DialogPad, dialogEdge, s.DialogPad).Children(func() {
 					if whole {
-						Text(c, TextDialog, o.Title).Role(ui.RoleHeading).Level(1).Shrink(0)
+						Text(c, TextDialog, title).Role(ui.RoleHeading).Level(1).Shrink(0)
 					}
-					if o.Body != "" {
-						Text(c, TextBody, o.Body).TextColor(Tokens(c).Muted).Shrink(0)
+					if body != "" {
+						Text(c, TextBody, body).TextColor(Tokens(c).Muted).Shrink(0)
 					}
 				})
 			}

@@ -444,7 +444,7 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 		}
 		c.Invalidate()
 	}
-	if ask.on && Alert(c, &ask.on, AlertOptions{Title: i18n.T("放弃修改？"), Cancel: i18n.T("继续编辑"), OK: i18n.T("放弃"), Danger: true}) {
+	if ask.on && Alert(c, &ask.on, DiscardAlert("", "")) {
 		if ask.back && o.Back != nil {
 			o.Back()
 		} else {

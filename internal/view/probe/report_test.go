@@ -1,6 +1,8 @@
 package probe
 
 import (
+	"errors"
+	"io/fs"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -230,5 +232,21 @@ func TestReportSaved(t *testing.T) {
 	for _, full := range []bool{false, true} {
 		envtest.CheckExport(t, p.e, envtest.ExportCheck{Name: "lanflow-probe-report-*.md", Has: []string{p.reportOf(node, full)},
 			Run: func() { p.exportReport(node, full) }})
+	}
+}
+
+// A report that is not written says first that the export failed.
+func TestReportNotSaved(t *testing.T) {
+	api, p, _, tt := open(t, 1180, 1100)
+	p.SetReportIO(func(fn func()) { fn() })
+	api.ShowProbe(node, fake.ProbeTwoAddresses)
+	tt.Frame()
+	path := filepath.Join(t.TempDir(), "no", "x.md")
+	p.e.SaveDialog = func(mygo.SaveDialogOptions) (string, error) { return path, nil }
+	var err error
+	p.e.Run = func(job func() error, _ string) { err = job() }
+	p.exportReport(node, false)
+	if !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), "导出失败：open ") {
+		t.Errorf("%v", err)
 	}
 }

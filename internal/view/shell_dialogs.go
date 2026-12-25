@@ -19,6 +19,10 @@ type confirmReq struct {
 	title, body, ok string
 	danger          bool
 	onOK            func()
+	// name is what title has at %s (env.AlertOptions.Name).
+	name string
+	// discard: it is env.DiscardAlert, of which title and body are.
+	discard bool
 	// once: a question that is one and the same however often it is asked
 	// (退出); "" = every request is its own, even with the same words.
 	once string
@@ -26,7 +30,7 @@ type confirmReq struct {
 
 // detailReq is the full text behind an error toast's 「查看详情」.
 type detailReq struct {
-	title, text string
+	text string
 }
 
 // ask is Env.Confirm; safe from any goroutine (the quit question of the
@@ -38,6 +42,16 @@ type detailReq struct {
 // thread.
 func (s *Shell) ask(title, body, okLabel string, danger bool, onOK func()) {
 	s.askReq(&confirmReq{title: title, body: body, ok: okLabel, danger: danger, onOK: onOK})
+}
+
+// askNamed is Env.AskNamed.
+func (s *Shell) askNamed(title, name, body, okLabel string, onOK func()) {
+	s.askReq(&confirmReq{title: title, name: name, body: body, ok: okLabel, onOK: onOK})
+}
+
+// askDiscard is Env.AskDiscard.
+func (s *Shell) askDiscard(title, body string, onDiscard func()) {
+	s.askReq(&confirmReq{title: title, body: body, onOK: onDiscard, discard: true})
 }
 
 func (s *Shell) askReq(req *confirmReq) {
@@ -88,7 +102,11 @@ func (s *Shell) confirmDialog(c *ui.Context) {
 	ui.Overlay(c, func() { ui.Box(c.Key("asked")).Absolute().IgnoreInput(true).AccessHidden(true) })
 	// A dangerous action is red, and Enter is 取消 (docs/design.md §6.4).
 	// A key of its own has each start anew, with the focus on 取消.
-	ok := env.Alert(c.Key(cf), &s.confirmOpen, env.AlertOptions{Title: cf.title, Body: cf.body, OK: cf.ok, Danger: cf.danger})
+	o := env.AlertOptions{Title: cf.title, Name: cf.name, Body: cf.body, OK: cf.ok, Danger: cf.danger}
+	if cf.discard {
+		o = env.DiscardAlert(cf.title, cf.body)
+	}
+	ok := env.Alert(c.Key(cf), &s.confirmOpen, o)
 	if !ok && s.confirmOpen {
 		return
 	}
@@ -150,6 +168,60 @@ func splitError(msg string) (short, full string) {
 	return short, full
 }
 
+// detailTitleRoom is how long a line may be to show whole in the two lines of a
+// title on the narrowest phone, in the width of its letters: a Chinese
+// character takes two. Enlarged text leaves room for less.
+const detailTitleRoom = 40
+
+// detailParts is the title of the error detail of text and what it shows under
+// it. A first line that fits in room is the title and is not said again. A
+// longer one stays whole under its title, which is what it says before its
+// first colon, 「更新失败」, or else the toast's line.
+func detailParts(text string, room int) (title, body string) {
+	short, full := splitError(text)
+	line, rest, _ := strings.Cut(full, "\n")
+	line = strings.TrimSpace(line)
+	if titleWidth(line) <= room {
+		return line, strings.TrimSpace(rest)
+	}
+	if head := beforeColon(line); head != "" && titleWidth(head) <= room {
+		return head, full
+	}
+	return short, full
+}
+
+func titleWidth(s string) (n int) {
+	for _, r := range s {
+		n++
+		if r >= 0x2e80 { // the scripts of East Asia and their marks
+			n++
+		}
+	}
+	return n
+}
+
+// beforeColon is line up to its first 「：」 or ": " that is not within quotes,
+// "" without one. The colons of an address, a port or a time have no space
+// after them.
+func beforeColon(line string) string {
+	depth, quoted := 0, false
+	for i, r := range line {
+		switch r {
+		case '「', '“', '（', '(':
+			depth++
+		case '」', '”', '）', ')':
+			depth--
+		case '"':
+			quoted = !quoted
+		case '：', ':':
+			if depth <= 0 && !quoted && (r == '：' || strings.HasPrefix(line[i:], ": ")) {
+				return strings.TrimSpace(line[:i])
+			}
+		}
+	}
+	return ""
+}
+
 // dialogFooter draws a dialog's buttons at the right end. On a phone a row
 // too narrow for them (three English labels at 360 pt) wraps, where they
 // ran off the dialog.
@@ -164,7 +236,7 @@ func (s *Shell) dialogFooter(c *ui.Context, buttons func()) {
 // showDetail opens the detail dialog; safe from any goroutine.
 func (s *Shell) showDetail(text string) {
 	s.post(func() {
-		s.detail = &detailReq{title: i18n.T("错误详情"), text: text}
+		s.detail = &detailReq{text: text}
 		s.detailOpen = true
 	})
 }
@@ -174,47 +246,40 @@ func (s *Shell) showDetail(text string) {
 func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 	tk, k := env.Tokens(c), s.env.Kit
 	s.confirmDialog(c)
+	// Both are to look at: a × closes them, and 复制 is an icon beside it.
 	if s.detail != nil {
 		d := s.detail
+		title, body := detailParts(d.text, int(detailTitleRoom/env.TextScale(c)))
 		env.Dialog(c, &s.detailOpen, env.DialogOptions{
-			Title: d.title, Width: 480, Expanded: &s.detailBig,
+			Title: title, Width: env.DialogWideWidth, Expanded: &s.detailBig,
 			Icon: func() { ui.Box(c).TextColor(tk.Bad).Children(func() { k.Icon(c, "warn", 18) }) },
+			Copy: func() string { return d.text },
 		}, func() {
-			env.LongText(c, d.text, false).Grow(1)
-		}, func() {
-			if s.footButton(c, env.Btn{Kind: env.Secondary, Label: i18n.T("复制")}).Clicked() {
-				c.WriteClipboard(d.text)
-				s.toast(env.Note{Title: i18n.T("已复制")})
+			if body != "" {
+				env.LongText(c, body, false).Grow(1)
 			}
-			if s.footButton(c, env.Btn{Label: i18n.T("好")}).Clicked() {
-				s.detailOpen = false
-			}
-		})
+		}, nil)
 		if !s.detailOpen {
 			s.detail = nil
 		}
 	}
 	if s.invalid != nil {
 		n := s.invalid
-		env.Dialog(c, &s.invalidOpen, env.DialogOptions{
-			Title: n.Title, Width: 460, Expanded: &s.invalidBig,
+		o := env.DialogOptions{
+			Title: n.Title, Width: env.DialogWideWidth, Expanded: &s.invalidBig,
 			Icon: func() { ui.Box(c).TextColor(tk.Warn).Children(func() { k.Icon(c, "warn", 18) }) },
-		}, func() {
+		}
+		if n.Raw != "" {
+			o.Copy = func() string { return n.Raw }
+		}
+		env.Dialog(c, &s.invalidOpen, o, func() {
 			env.Text(c, env.TextBody, s.invalidBody(n)).Shrink(0)
 			if n.Raw != "" {
 				// A validation error can run to many lines (one per bad
-				// proxy or rule): it scrolls, the buttons stay in view.
+				// proxy or rule): it scrolls.
 				env.LongText(c, n.Raw, true).Grow(1)
 			}
-		}, func() {
-			if n.Raw != "" && s.footButton(c, env.Btn{Kind: env.Secondary, Label: i18n.T("复制错误")}).Clicked() {
-				c.WriteClipboard(n.Raw)
-				s.toast(env.Note{Title: i18n.T("已复制")})
-			}
-			if s.footButton(c, env.Btn{Label: i18n.T("好")}).Clicked() {
-				s.invalidOpen = false
-			}
-		})
+		}, nil)
 		if !s.invalidOpen {
 			s.invalid = nil
 		}

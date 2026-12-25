@@ -196,7 +196,12 @@ func (p *Page) exportReport(target string, full bool) {
 				{Name: "Markdown", Extensions: []string{"md"}},
 				{Name: i18n.T("文本文件"), Extensions: []string{"txt"}},
 			},
-			Write: func(path string) error { return os.WriteFile(path, []byte(content), 0o600) },
+			Write: func(path string) error {
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					return fmt.Errorf(i18n.T("导出失败：%w"), err)
+				}
+				return nil
+			},
 		})
 	})
 }

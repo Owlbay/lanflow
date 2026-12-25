@@ -1,0 +1,242 @@
+package view
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mobile"
+
+	"lanflow/internal/view/env"
+)
+
+// The error detail is called what happened and does not say that again under
+// it; a first line too long for a title is whole there, called what it says
+// before its first colon. 复制 has the whole.
+func TestErrorDetailTitle(t *testing.T) {
+	const get = `Get "https://sub.example.com:8443/api": dial tcp 203.0.113.7:443: i/o timeout`
+	for _, x := range []struct{ text, title, body string }{
+		{"更新订阅失败\nline 2: i/o timeout", "更新订阅失败", "line 2: i/o timeout"},
+		{"超时", "超时", ""},
+		// A file that was not written: what failed, not where.
+		{"导出失败：open /Volumes/USB/conns.csv: permission denied", "导出失败", "导出失败：open /Volumes/USB/conns.csv: permission denied"},
+		{"更新失败：超时", "更新失败：超时", ""},
+		{"更新失败：" + get, "更新失败", "更新失败：" + get},
+		{"更新失败: " + get, "更新失败", "更新失败: " + get},
+		{"更新失败：" + get + "\n第二行", "更新失败", "更新失败：" + get + "\n第二行"},
+		// A colon in quotes, an address, a port or a time cuts nothing.
+		{"「公司：北京」这个订阅没有能够按时完成更新：超时", "「公司：北京」这个订阅没有能够按时完成更新：超时",
+			"「公司：北京」这个订阅没有能够按时完成更新：超时"},
+		{"连不上 https://sub.example.com:8443/api 从 12:30:05 起一直这样", "连不上 https://sub.example.com:8443/api 从 12:30:05 起一直这样",
+			"连不上 https://sub.example.com:8443/api 从 12:30:05 起一直这样"},
+		// What is before the colon is too long itself.
+		{"这个订阅在最近二十四小时里连续多次没有能够完成更新操作：超时", "这个订阅在最近二十四小时里连续多次没有能够完成更新操作：超时",
+			"这个订阅在最近二十四小时里连续多次没有能够完成更新操作：超时"},
+	} {
+		_, s, tt := newSketch(t)
+		s.showDetail(x.text)
+		tt.Frame()
+		panel, in := panelOf(tt)
+		if panel == nil || panel.label != x.title {
+			t.Errorf("%q: called %v, want %q", x.text, panel, x.title)
+			continue
+		}
+		var texts []string
+		for _, e := range in {
+			if e.text != "" {
+				texts = append(texts, e.text)
+			}
+		}
+		want := x.title
+		if x.body != "" {
+			want += "|" + x.body
+		}
+		if got := strings.Join(texts, "|"); got != want {
+			t.Errorf("%q: it reads %q, want %q", x.text, got, want)
+		}
+		click(t, tt, "复制")
+		if got := tt.Clipboard(); got != x.text {
+			t.Errorf("copied %q, want %q", got, x.text)
+		}
+	}
+}
+
+// Enlarged text leaves a title room for less: a line that no longer fits is
+// whole under it.
+func TestErrorDetailTitleLargeText(t *testing.T) {
+	const text = "订阅没有能够完成更新，请稍后再试一次"
+	_, s, tt := newSketch(t)
+	s.showDetail(text)
+	for _, x := range []struct {
+		scale float32
+		times int
+	}{{1, 1}, {2, 2}} {
+		tt.SetPreferences(ui.Preferences{TextScale: x.scale})
+		tt.Frame()
+		tt.Frame()
+		n := 0
+		_, in := panelOf(tt)
+		for _, e := range in {
+			if e.text == text {
+				n++
+			}
+		}
+		if n != x.times {
+			t.Errorf("at %v it is there %d times, want %d: %q", x.scale, n, x.times, tt.Texts())
+		}
+	}
+}
+
+// 放弃修改？ of a page is the one Dialog asks: 继续编辑, which has the focus, or
+// 放弃, which takes no click as it comes up.
+func TestConfirmDiscard(t *testing.T) {
+	for _, x := range []struct{ title, body, shown string }{
+		{"", "", "放弃修改？"},
+		{"放弃未应用的更改？", "「嗅探」中的修改会丢失。", "放弃未应用的更改？"},
+	} {
+		_, s, tt := newSketch(t)
+		discarded := 0
+		ask := func() {
+			s.env.ConfirmDiscard(x.title, x.body, func() { discarded++ })
+			tt.Frame()
+			tt.Frame()
+			if panel, _ := panelOf(tt); panel == nil || panel.label != x.shown || x.body != "" && !tt.HasText(x.body) {
+				t.Fatalf("asked %v: %q", panel, tt.Texts())
+			}
+		}
+		ask()
+		click(t, tt, "放弃") // too soon
+		tt.Frame()
+		if discarded != 0 || !s.confirmOpen {
+			t.Fatalf("a click as it came up discarded: %d", discarded)
+		}
+		tt.Key(0, ui.KeyEnter) // 继续编辑 has the focus
+		tt.Frame()
+		tt.Frame()
+		if discarded != 0 || len(s.confirms) != 0 {
+			t.Fatalf("Enter: discarded %d, %d waiting", discarded, len(s.confirms))
+		}
+		ask()
+		click(t, tt, "继续编辑")
+		tt.Frame()
+		ask()
+		answer(t, tt, "放弃")
+		tt.Frame()
+		if discarded != 1 {
+			t.Errorf("discarded %d times", discarded)
+		}
+	}
+}
+
+// Content that does not work, which the user just asked for, is said by the
+// dialog alone, with no toast beside it, and 复制 has the error.
+func TestInvalidConfigWithoutToast(t *testing.T) {
+	_, s, tt := newSketch(t)
+	s.navigate(env.Subs, "")
+	tt.Frame()
+	click(t, tt, "更多 备用机场")
+	if err := tt.ChooseMenuItem("使用此订阅"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !s.invalidOpen {
+		t.Fatalf("no dialog: %q", tt.Texts())
+	}
+	if tt.HasText("查看详情") {
+		t.Errorf("a toast beside it: %q", tt.Texts())
+	}
+	click(t, tt, "复制")
+	if got := tt.Clipboard(); !strings.Contains(got, "line 42") {
+		t.Errorf("copied %q", got)
+	}
+}
+
+// A host too long for the title of the question loses its middle there, and is
+// whole under it.
+func TestCaptureHostTitle(t *testing.T) {
+	_, s, tt := newSketch(t)
+	const host = "a-very-long-name-of-a-service.in-some-region.cdn.example.com"
+	s.navigate(env.Capture, "add-host:"+host)
+	tt.Frame()
+	tt.Frame()
+	panel, _ := panelOf(tt)
+	if panel == nil || panel.label != "解密 a-very-long-…n.example.com？" {
+		t.Fatalf("title %v: %q", panel, tt.Texts())
+	}
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "+."+host) {
+		t.Errorf("the host is nowhere whole: %q", tt.Texts())
+	}
+}
+
+// Where the system asks for a password before it trusts a root, a new one says
+// so.
+func TestNewRootSaysPassword(t *testing.T) {
+	_, s, tt := newSketch(t)
+	s.navigate(env.Capture, "")
+	tt.Frame()
+	headerMenu("重新生成根证书…")(t, nil, s, tt)
+	tt.Frame()
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "系统会要求登录密码，可能询问两次。") {
+		t.Errorf("%q", tt.Texts())
+	}
+}
+
+// A program's name is whole in the title where that takes two lines at most; else
+// it is cut there, and whole in the body. Enlarged text scrolls the title, which
+// then has it whole.
+func TestAppNameTitle(t *testing.T) {
+	const google = "com.google.android.googlequicksearchbox"
+	for _, x := range []struct {
+		name  string
+		phone bool
+		scale float32
+		cut   bool
+	}{
+		{"com.apple.WebKit.Networking", false, 1, false},
+		{"Google Chrome Helper (Renderer)", false, 1, false},
+		{google, false, 1, false},
+		{google, true, 1, true},
+		{"nsurlsessiond", true, 1, false},
+		{google, true, 2, false},
+	} {
+		var s *Shell
+		var tt *ui.Tester
+		if x.phone {
+			mobile.SetLook(mobile.Cupertino)
+			t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+			_, s, tt = newPhoneSketch(t)
+			tt.SetSize(360, 640)
+			tt.SetPreferences(ui.Preferences{TextScale: x.scale})
+			settlePhone(tt)
+			s.env.ConfirmNamed("解密程序 %s？", x.name, "正文", "添加", func() {})
+		} else {
+			_, s, tt = newSketch(t)
+			s.navigate(env.Capture, "add-app:/usr/local/bin/"+x.name+"\n"+x.name)
+		}
+		tt.Frame()
+		tt.Frame()
+		pass(tt, time.Second)
+		tt.Frame()
+		panel, in := panelOf(tt)
+		if panel == nil {
+			t.Fatalf("%+v: no dialog: %q", x, tt.Texts())
+		}
+		var texts []string
+		for _, e := range in {
+			if e.text != "" {
+				texts = append(texts, e.text)
+				if e.text == panel.label && e.cut {
+					t.Errorf("%+v: the title is cut off", x)
+				}
+			}
+		}
+		whole := panel.label == "解密程序 "+x.name+"？"
+		if whole == x.cut || x.cut && !strings.Contains(panel.label, "…") {
+			t.Errorf("%+v: called %q", x, panel.label)
+		}
+		if len(texts) < 2 || strings.HasPrefix(texts[1], x.name+"\n") != x.cut {
+			t.Errorf("%+v: it reads %q", x, texts)
+		}
+	}
+}

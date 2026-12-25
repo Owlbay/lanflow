@@ -270,7 +270,7 @@ func (p *Page) sortItem(m *ui.Menu, label string, order ui.SortOrder) {
 
 func (p *Page) reset() {
 	e := p.e
-	e.Confirm(i18n.T("重置统计？"), i18n.T("将删除所有已记录的流量统计，且无法恢复。"), i18n.T("重置"), true, func() {
+	e.Confirm(i18n.T("重置统计？"), i18n.T("会删除全部流量记录，无法恢复。"), i18n.T("重置"), true, func() {
 		p.selectedBar = -1
 		e.Run(e.API.ResetTrafficStats, "")
 	})

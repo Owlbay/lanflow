@@ -230,7 +230,7 @@ func (p *Page) leaveEditor() {
 		d.open = false
 	default:
 		session := d.session
-		p.e.Confirm(i18n.T("放弃修改？"), "", i18n.T("放弃"), true, func() {
+		p.e.ConfirmDiscard("", "", func() {
 			if p.agg.session == session {
 				p.agg.open = false
 			}

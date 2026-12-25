@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/csv"
+	"fmt"
 	"net/netip"
 	"os"
 	"slices"
@@ -88,8 +89,13 @@ func (p *Page) saveCSV(rows []model.Connection) {
 	p.e.Export(env.Export{
 		Title: i18n.T("导出连接列表"),
 		Name:  "lanflow-connections.csv",
-		Write: func(path string) error { return os.WriteFile(path, connsCSV(rows), 0o600) },
-		Note:  func(string) string { return i18n.Tn(len(rows), "已导出 %d 条连接", len(rows)) },
+		Write: func(path string) error {
+			if err := os.WriteFile(path, connsCSV(rows), 0o600); err != nil {
+				return fmt.Errorf(i18n.T("导出失败：%w"), err)
+			}
+			return nil
+		},
+		Note: func(string) string { return i18n.Tn(len(rows), "已导出 %d 条连接", len(rows)) },
 	})
 }
 

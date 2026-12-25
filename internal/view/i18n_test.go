@@ -204,7 +204,7 @@ func uiHasNoChinese(t *testing.T, lang string) {
 		t.Fatal(err)
 	}
 	c.frame("invalid config dialog", tt)
-	click(t, tt, i18n.T("好"))
+	click(t, tt, i18n.T("关闭"))
 
 	// What a failed import says.
 	for _, link := range []string{"https://example.com/fail", "example.com"} {
@@ -349,7 +349,7 @@ func uiHasNoChinese(t *testing.T, lang string) {
 	c.frame("error toast", tt)
 	click(t, tt, i18n.T("查看详情"))
 	c.frame("error detail", tt)
-	click(t, tt, i18n.T("好"))
+	click(t, tt, i18n.T("关闭"))
 	api.SetPendingRecovery(true)
 	s.recovery = true
 	c.frame("recovery dialog", tt)

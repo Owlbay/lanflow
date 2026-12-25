@@ -197,7 +197,7 @@ type Shell struct {
 	openURL func(url string)
 	// The long-text dialogs enlarged to the window (env.ExpandButton);
 	// kept across dialogs, as a user who wanted the room once will again.
-	detailBig, invalidBig, consentBig bool
+	detailBig, invalidBig bool
 
 	// appearance gives the app an appearance ("system", "light", "dark"):
 	// ApplyAppearance from Attach on, replaced in tests.
@@ -268,6 +268,9 @@ func New(api app.API, opts Options) *Shell {
 		ConfirmOnce: func(key, title, body, okLabel string, onOK func()) {
 			s.askReq(&confirmReq{title: title, body: body, ok: okLabel, onOK: onOK, once: key})
 		},
+		AskDiscard: s.askDiscard,
+		AskNamed:   s.askNamed,
+
 		Redraw: s.Redraw,
 
 		RedrawData: s.redrawData,

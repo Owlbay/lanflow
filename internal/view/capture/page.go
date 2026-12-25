@@ -427,11 +427,15 @@ func (p *Page) menu(m *ui.Menu, st model.CaptureStatus) {
 		p.exportCA()
 	}
 	if env.Item(m, i18n.T("重新生成根证书…")).Disabled(noCA).Chosen() {
-		e.Confirm(i18n.T("重新生成根证书？"), i18n.T("会生成新的根证书并请求系统信任，旧根证书的信任和私钥随后移除；正在解密的连接会断开。"), i18n.T("重新生成"), false,
+		body := i18n.T("会生成新的根证书并请求系统信任，旧根证书的信任和私钥随后移除；正在解密的连接会断开。")
+		if e.Mac || e.Windows { // where the system asks before it trusts a root
+			body = i18n.T("会生成新的根证书并请求系统信任，旧根证书的信任和私钥随后移除；正在解密的连接会断开。系统会要求登录密码，可能询问两次。")
+		}
+		e.Confirm(i18n.T("重新生成根证书？"), body, i18n.T("重新生成"), false,
 			func() { e.Run(e.API.RegenerateCA, i18n.T("已重新生成根证书")) })
 	}
 	if env.DeleteItem(m, i18n.T("移除根证书并删除私钥…")).Disabled(noCA).Chosen() {
-		e.Confirm(i18n.T("移除根证书？"), i18n.T("会关闭解密，从系统信任中移除 Lanflow 根证书并删除私钥。下次开启解密需要重新安装。"), i18n.T("移除"), true,
+		e.Confirm(i18n.T("移除根证书？"), i18n.T("关闭解密，从系统信任中移除根证书，并删除私钥。再次开启需要重新安装。"), i18n.T("移除"), true,
 			func() { e.Run(e.API.RemoveCACert, i18n.T("已移除根证书")) })
 	}
 	if env.Item(m, i18n.T("清空记录")).Danger().Disabled(st.Flows == 0 || clearing).Chosen() {

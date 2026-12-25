@@ -1,6 +1,10 @@
 package view
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // TestAgentConsentDialog: a request shows the dialog and a notification;
 // the button pressed is the answer; queued requests follow one by one.
@@ -37,33 +41,53 @@ func TestAgentConsentDialog(t *testing.T) {
 	}
 }
 
-// TestLongDialogsKeepButtons: a dialog with a long text (an agent's batch
-// of changes, a validation error) scrolls the text and keeps its buttons
-// inside the window at the minimum size, and enlarges to the window.
+// TestLongDialogsKeepButtons: a long batch of changes scrolls in the agent's
+// consent, whose three buttons stay inside the window at the minimum size. Its
+// narrow panel has no 放大.
 func TestLongDialogsKeepButtons(t *testing.T) {
 	_, s, tt := newSketch(t)
 	s.notify = func(string, string, func()) {}
 	tt.SetSize(MinWidth, MinHeight)
-	s.AskAgentConsent(AgentConsent{Client: "mcp:claude", Agent: "claude", Kind: "write", Summary: longText(`rules.add {"type":"DOMAIN-SUFFIX","value":"example.com"}`, 80)},
+	summary := longText(`SetMode("global")`, 60)
+	s.AskAgentConsent(AgentConsent{Client: "mcp:claude", Agent: "claude", Kind: "write", Summary: summary},
 		func(string) {})
 	tt.Frame()
-	inWindow := func(label string) {
+	inWindow := func() {
 		t.Helper()
-		r, ok := tt.Find(label)
-		if !ok {
-			t.Fatalf("no %q: %q", label, tt.Texts())
-		}
-		if r.Y < 0 || r.Y+r.H > MinHeight || r.X < 0 || r.X+r.W > MinWidth {
-			t.Fatalf("%q at %+v, outside the %dx%d window", label, r, MinWidth, MinHeight)
+		for _, label := range []string{"拒绝", "仅本次", "始终允许"} {
+			r, ok := tt.Find(label)
+			if !ok {
+				t.Fatalf("no %q: %q", label, tt.Texts())
+			}
+			if r.Y < 0 || r.Y+r.H > MinHeight || r.X < 0 || r.X+r.W > MinWidth {
+				t.Fatalf("%q at %+v, outside the %dx%d window", label, r, MinWidth, MinHeight)
+			}
 		}
 	}
-	inWindow("始终允许")
-	inWindow("拒绝")
-	click(t, tt, "放大窗口")
+	changes := func() ui.Rect {
+		t.Helper()
+		_, in := panelOf(tt)
+		for _, e := range in {
+			if e.text == summary {
+				return e.box
+			}
+		}
+		t.Fatalf("no changes: %q", tt.Texts())
+		return ui.Rect{}
+	}
+	inWindow()
+	if _, ok := tt.Access("放大窗口"); ok {
+		t.Error("a narrow dialog has a 放大")
+	}
+	before := changes()
+	buttons, _ := tt.Find("始终允许")
+	if before.Y+before.H <= buttons.Y {
+		t.Fatalf("the changes end above the buttons: nothing to scroll: %+v, %+v", before, buttons)
+	}
+	tt.Scroll(MinWidth/2, MinHeight/2, 0, 5000)
 	tt.Frame()
-	if !s.consentBig {
-		t.Fatal("放大窗口 did not enlarge the dialog")
+	if after := changes(); after.Y >= before.Y || after.Y+after.H > buttons.Y {
+		t.Errorf("the end of the changes does not scroll into view: %+v, then %+v, buttons %+v", before, after, buttons)
 	}
-	inWindow("始终允许")
-	inWindow("还原大小")
+	inWindow()
 }

@@ -181,6 +181,11 @@ type Env struct {
 	// ConfirmOnce is Confirm for a question that is asked once however often
 	// it comes up while it waits, told by key; nil uses Confirm.
 	ConfirmOnce func(key, title, body, okLabel string, onOK func())
+	// AskDiscard shows DiscardAlert; pages call ConfirmDiscard.
+	AskDiscard func(title, body string, onDiscard func())
+	// AskNamed shows a confirmation with AlertOptions.Name; pages call
+	// ConfirmNamed.
+	AskNamed func(title, name, body, okLabel string, onOK func())
 
 	// Redraw requests a new frame (safe from any goroutine).
 	Redraw func()
