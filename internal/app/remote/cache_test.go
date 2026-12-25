@@ -30,6 +30,9 @@ func TestTopicReadsCoverage(t *testing.T) {
 		}
 	}
 
+	if !slices.Contains(topicReads[app.TopicNotice], "Status") {
+		t.Error("a notice would be judged by the Status of before it")
+	}
 	if slices.Contains(topicReads[app.TopicStatus], "Proxies") {
 		t.Fatal("TopicStatus must not invalidate Proxies")
 	}

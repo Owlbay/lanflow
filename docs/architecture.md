@@ -51,6 +51,7 @@ Mihomo 子进程：代理协议、路由规则、DNS
 - 权限组件（`internal/platform/helper`、`cmd/lanflow-helper`）：
   - macOS 升级替换（helper 0.1.5 起）：`launchctl bootout` 可能在旧 helper 还在停止内核时就返回，安装程序先从 `launchctl print` 取得旧进程 pid，等它真正退出（25 秒，超时且仍是已安装的 helper 才 SIGKILL）后再加载新的 LaunchDaemon；否则新 helper 会去回收旧内核，旧 helper 收尾时又把新 helper 刚建的套接字删掉，新组件在运行却连不上，安装超时回滚。helper 退出时只删除仍是自己创建的那个套接字（关闭监听时不再由 Go 自动删除路径）。安装等待新 helper 的套接字可连接最多 30 秒（launchd 对启动后很快退出的守护进程有 10 秒的重启节流）；失败时错误信息带上 `helper.log` 中本次新写入的最后几行和 launchd 记录的状态与退出码。
   - 安装必须带 `--core-sha256`。内核文件在用户可写的位置，应用在请求管理员授权前先算好它的 SHA-256，提权后的安装程序只接受摘要一致的副本（按写入的字节计算，授权期间文件被换掉即拒绝）；缺少或格式不对的摘要一律拒绝安装，不退回到「不校验」。`--core` 本身是符号链接也拒绝。
+  - 应用更新会原地换掉自带的内核，组件里的副本不会跟着换，组件的版本也未必变。所以应用检查组件时、以及每次以 TUN 启动前，把当前内核与组件的副本（`ping` 返回的 `corePath`）比对内容（`helper.CheckCore`）；不同就按需要重新安装处理，内核先不开 TUN 启动。读不到副本时不下结论，由组件在启动时拒绝；安装时保证组件所在目录普通用户可以进入（helper 0.1.13 起）。内容相同但路径不同（应用换了位置）时，按副本的路径启动。
   - 启动内核时，数据目录内的工作目录与配置文件路径不允许经过符号链接（Windows 上为任何重解析点），即使它此刻指向数据目录内部；数据目录之上的链接（如链接的主目录）是用户自己的布局，仍允许。这一步只是尽早给出看得懂的拒绝，真正的保护是下一条。
   - 特权内核不在用户的文件上运行（helper 0.1.4 起，`service/stage.go`、`service/sanitize.go`）。helper 自己有一个只有 root/SYSTEM 可写的工作目录：macOS 是 `/Library/Application Support/Lanflow Helper/work`（0700），Windows 是 `%ProgramData%\Lanflow Helper\work`（DACL 只给 SYSTEM 和 Administrators）。每次启动：
     - 用户的 `runtime.yaml` 以不跟随链接的方式读取（macOS 逐级 `O_NOFOLLOW`，且必须是属于安装用户、只有一个硬链接的普通文件；Windows 不跟随重解析点并核对句柄的最终路径），检查后写进该目录，内核以 `-d <该目录> -f <该目录>/runtime.yaml` 启动。

@@ -74,8 +74,9 @@ func (e *Env) runTUN(way SwitchState, job func() error, okMsg string, done func(
 }
 
 // SetTUN turns TUN mode on or off from any page, a shortcut or the tray. The
-// first time it is turned on without the privileged helper, it asks before
-// installing the helper (administrator prompt) and then turns TUN on. While
+// first time it is turned on without the privileged helper, or with one that
+// needs a reinstall, it asks before installing the helper (administrator
+// prompt) and then turns TUN on. While
 // a job of TUN is under way (TUNTurning) it does nothing.
 //
 // done is told the outcome on the UI thread, by a page that shows it itself;
@@ -86,6 +87,10 @@ func SetTUN(e *Env, on bool, done func(err error)) {
 	}
 	if !on {
 		e.runTUN(SwitchTurningOff, func() error { return e.API.SetTUN(false) }, i18n.T("TUN 模式已关闭"), done)
+		return
+	}
+	if e.API.Status().HelperReinstall {
+		ReinstallHelper(e, true, done)
 		return
 	}
 	if e.API.TUNHelperInstalled() {
@@ -102,8 +107,8 @@ func SetTUN(e *Env, on bool, done func(err error)) {
 	})
 }
 
-// ReinstallHelper replaces a helper left over from another Lanflow release
-// (administrator prompt). When TUN is saved on it is then switched on again,
+// ReinstallHelper replaces a helper that does not fit this Lanflow or its core
+// (Status.HelperReinstall; administrator prompt). When TUN is saved on it is then switched on again,
 // which restarts the core through the new helper. done is as SetTUN's, and
 // so is what a job under way does.
 func ReinstallHelper(e *Env, tunWanted bool, done func(err error)) {
@@ -114,7 +119,21 @@ func ReinstallHelper(e *Env, tunWanted bool, done func(err error)) {
 	if tunWanted {
 		way = SwitchTurningOn
 	}
-	e.Confirm(i18n.T("重新安装权限组件"), i18n.T("已安装的权限组件来自另一个版本的 Lanflow，需要换成这个版本自带的权限组件后才能使用 TUN 模式。安装时会请求管理员权限。"), i18n.T("重新安装"), false, func() {
+	ask := e.ConfirmOnce
+	if ask == nil {
+		ask = func(_, title, body, okLabel string, onOK func()) { e.Confirm(title, body, okLabel, false, onOK) }
+	}
+	key := "reinstall-helper"
+	if tunWanted {
+		key += "-tun"
+	}
+	ask(key, i18n.T("重新安装权限组件"), i18n.T("Lanflow 或内核已更新，重新安装权限组件后才能使用 TUN 模式。安装时会请求管理员权限。"), i18n.T("重新安装"), func() {
+		if !e.API.Status().HelperReinstall { // done from elsewhere meanwhile
+			if tunWanted && !e.API.Status().TUN {
+				SetTUN(e, true, done)
+			}
+			return
+		}
 		e.runTUN(way, func() error { return installTUN(e, tunWanted) }, i18n.T("权限组件已重新安装"), done)
 	})
 }

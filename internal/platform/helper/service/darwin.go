@@ -133,6 +133,9 @@ func (in *installer) install(ctx context.Context, o InstallOptions, logf Logf) (
 			return err
 		}
 	}
+	if err := openDir(in.helperDir); err != nil {
+		return err
+	}
 
 	var files fileSwap
 	defer func() {

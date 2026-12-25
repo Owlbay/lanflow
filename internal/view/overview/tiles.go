@@ -322,18 +322,8 @@ func (p *Page) tunCard(c *ui.Context, st model.Status) {
 	way, busy := p.e.TUNTurning()
 	p.switchCard(c, switchTile{
 		key: "tun", title: i18n.T("TUN 模式"), label: i18n.T("TUN 模式开关"), note: note, state: way,
-		on: on, disabled: busy || busyCore(st) || none && !on, set: func(on bool) { p.setTUN(st, on) },
+		on: on, disabled: busy || busyCore(st) || none && !on, set: func(on bool) { env.SetTUN(p.e, on, p.failed) },
 	})
-}
-
-// setTUN is env.SetTUN, or env.ReinstallHelper where that is needed first.
-// The switch says how it went.
-func (p *Page) setTUN(st model.Status, on bool) {
-	if on && st.HelperReinstall {
-		env.ReinstallHelper(p.e, true, p.failed)
-		return
-	}
-	env.SetTUN(p.e, on, p.failed)
 }
 
 func (p *Page) snifferCard(c *ui.Context) {

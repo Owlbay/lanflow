@@ -83,6 +83,7 @@ func init() {
 			"权限组件服务进程 UID %d 不是 root":                 "The helper service process has UID %d, not root",
 			"权限组件未安装或未运行":                             "The helper is not installed or not running",
 			"权限组件没有返回配置路径，请重新安装权限组件":                  "The helper returned no config path; reinstall the helper",
+			"权限组件登记的 Mihomo 内核与当前内核不一致，请重新安装权限组件":     "The helper has another Mihomo core than the one in use. Reinstall the helper",
 			"权限组件版本与应用不一致，请重新安装权限组件":                  "The helper's version does not match the app; reinstall the helper",
 			"权限组件程序校验失败，与应用构建时记录的不一致，请重新下载安装 Lanflow": "The helper program failed verification: it differs from the one the app was built with; download and install Lanflow again",
 			"权限组件程序校验失败，已拒绝以管理员身份运行":                  "The helper program failed verification; refused to run it as administrator",

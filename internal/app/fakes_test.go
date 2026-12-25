@@ -628,6 +628,16 @@ type fakeHelper struct {
 	checkErr   error  // when set, Check returns it (version mismatch tests)
 	slow       int    // Check times out this many more times
 	bundled    string // last SetBundled path
+	core       string // when set, the core it was installed with: CheckCore refuses others
+}
+
+func (h *fakeHelper) CheckCore(_ context.Context, bin string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.core != "" && h.core != bin {
+		return helper.ErrCoreMismatch
+	}
+	return nil
 }
 
 func (h *fakeHelper) Check(context.Context) error {
@@ -660,6 +670,9 @@ func (h *fakeHelper) Install(_ context.Context, o helper.InstallOptions) error {
 	}
 	h.installed = true
 	h.checkErr = nil
+	if h.core != "" {
+		h.core = o.CoreBin
+	}
 	h.mu.Unlock()
 	return nil
 }

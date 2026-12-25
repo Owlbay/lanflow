@@ -47,7 +47,8 @@ type Status struct {
 	TUNChanging  string
 	TUNAvailable bool // the privileged helper is installed and reachable
 	// HelperReinstall: a helper is installed but of another version or
-	// protocol than this app ships, so TUN needs a reinstall.
+	// protocol than this app ships, or with another core than the one in
+	// use, so TUN needs a reinstall.
 	HelperReinstall bool
 	Mode            Mode
 	MixedPort       int

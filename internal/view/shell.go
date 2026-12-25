@@ -249,7 +249,10 @@ func New(api app.API, opts Options) *Shell {
 		RunThen: s.runThen,
 		Go:      s.goDo,
 		Confirm: s.ask,
-		Redraw:  s.Redraw,
+		ConfirmOnce: func(key, title, body, okLabel string, onOK func()) {
+			s.askReq(&confirmReq{title: title, body: body, ok: okLabel, onOK: onOK, once: key})
+		},
+		Redraw: s.Redraw,
 
 		RedrawData: s.redrawData,
 		Mac:        opts.Mac,
@@ -295,6 +298,7 @@ func New(api app.API, opts Options) *Shell {
 	s.sbCapDirty.Store(true)
 	s.shown.Store(s.page)
 	s.off = api.OnChange(s.onChange)
+	s.onChange(app.TopicNotice) // those from before the window
 	return s
 }
 
@@ -1124,11 +1128,28 @@ func (s *Shell) handleNotice(c *ui.Context, n app.Notice) {
 		s.recovery = !s.opts.Mobile
 	case "crash-report":
 		s.crashNotice()
+	case app.NoticeHelperReinstall:
+		s.helperNotice(c, n)
 	case "error":
 		s.errorToast(firstNonEmpty(n.Title, n.Detail), detailIf(n))
 	default:
 		s.showToast(c, env.Note{Level: env.News, Title: firstNonEmpty(n.Title, n.Detail), Detail: detailIf(n)})
 	}
+}
+
+// helperNotice offers the reinstall the helper needs: with TUN on in a dialog,
+// as traffic goes unhandled until then, else in a toast.
+func (s *Shell) helperNotice(c *ui.Context, n app.Notice) {
+	if !s.api.Status().HelperReinstall {
+		return // done meanwhile
+	}
+	tun := s.api.Settings().TUN
+	reinstall := func() { env.ReinstallHelper(s.env, tun, nil) }
+	if tun {
+		reinstall()
+		return
+	}
+	s.showToast(c, env.Note{Level: env.Attention, Title: n.Title, Detail: n.Detail, Action: i18n.T("重新安装"), OnAction: reinstall})
 }
 
 func detailIf(n app.Notice) string {
