@@ -264,6 +264,15 @@ func (w *lookWin) themePage() {
 	w.run(600 * time.Millisecond)
 }
 
+// languageMenu opens the menu of 语言 in 设置 › 常规.
+func (w *lookWin) languageMenu() {
+	w.Helper()
+	w.s.navigate(env.Settings, "general")
+	w.tt.Frame()
+	w.run(600 * time.Millisecond)
+	click(w.T, w.tt, i18n.Autonym(i18n.ZH))
+}
+
 // option is where an appearance is in 设置 › 主题配置.
 func (w *lookWin) option(label string) ui.Point {
 	w.Helper()
@@ -451,8 +460,7 @@ func TestLookSwitchMatches(t *testing.T) {
 	}
 	open := map[string]func(w *lookWin){
 		"menu": func(w *lookWin) {
-			w.themePage()
-			click(w.T, w.tt, i18n.Autonym(i18n.ZH))
+			w.languageMenu()
 		},
 		"dialog": func(w *lookWin) {
 			w.s.navigate(env.Settings, "")
@@ -495,7 +503,7 @@ func TestLookSwitchMatches(t *testing.T) {
 func TestLookNoColorTransitions(t *testing.T) {
 	lc := lookCases[0]
 	for name, prepare := range map[string]func(w *lookWin){
-		"menu":   func(w *lookWin) { w.themePage(); click(w.T, w.tt, i18n.Autonym(i18n.ZH)) },
+		"menu":   func(w *lookWin) { w.languageMenu() },
 		"dialog": func(w *lookWin) { w.s.OpenSearch(); w.tt.Frame(); w.tt.SetFocused(false) },
 		"node": func(w *lookWin) {
 			if err := w.api.SelectProxy("自动选择", "香港 02"); err != nil {
