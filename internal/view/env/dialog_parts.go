@@ -112,6 +112,7 @@ type headButton struct {
 	turned      float32 // degrees
 	plain       bool    // without a ground
 	quiet       bool    // a tip for the pointer alone: the focus comes by itself, and Escape would close the tip first
+	held        bool    // it cannot have the focus yet
 	click       func()
 	menu        func(c *ui.Context, m *ui.Menu)
 	off         bool // nothing is to be done with it
@@ -130,6 +131,9 @@ func (b headButton) draw(c *ui.Context) ui.Element {
 	el := ui.ButtonBase(c.Key("head:"+b.key)).Size(s.Control, s.Control).Shrink(0).Radius(RadiusFull).Label(b.label).
 		FocusRingOffset(-(s.Control-face)/2 + focusRingGap).Cursor(ui.CursorPointer).TextColor(k.Nav).KeepFocus().Disabled(b.off)
 	pressable(c, el)
+	if b.held {
+		el.Disabled(true).DimDisabled(false)
+	}
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		in := (r.H - face) / 2
 		at := ui.Rect{X: r.X + in, Y: r.Y + in, W: face, H: face}
@@ -170,6 +174,7 @@ type headOptions struct {
 	menu       func(c *ui.Context, m *ui.Menu)
 	expanded   *bool
 	close      func() // ×
+	soon       bool   // another layer has just come in
 	focus      bool   // × has the focus, or without one the arrow
 	beside     func() // the buttons, where there is no height for a row of them
 	lone       bool   // the title does not show: they need its room
@@ -277,15 +282,23 @@ func dialogHead(c *ui.Context, f *dialogFrame, o headOptions) ui.Element {
 			if o.copy == nil && o.menu == nil && o.expanded == nil && o.close == nil {
 				return
 			}
+			// A dialog that opens without a field has the focus on the first thing
+			// in it that takes it, and so has a layer one goes back to. These are
+			// first, and the last that is meant: they take none then, for it to go
+			// on to the content, or to 取消.
+			held := f.fresh || o.soon
+			if f.fresh {
+				c.Invalidate()
+			}
 			row().Shrink(0).Margin(-over, headTail-s.DialogPad, -over, 0).Children(func() {
 				if o.copy != nil {
-					copyButton(c, head, o.copy)
+					copyButton(c, head, o.copy, held)
 				}
 				if o.menu != nil {
-					headButton{icon: "more", label: i18n.T("更多"), menu: o.menu, off: o.busy}.draw(c)
+					headButton{icon: "more", label: i18n.T("更多"), held: held, menu: o.menu, off: o.busy}.draw(c)
 				}
 				if o.expanded != nil {
-					expandButton(c, o.expanded)
+					expandButton(c, o.expanded, held)
 				}
 				if o.close != nil {
 					headButton{icon: "close", label: i18n.T("关闭"), quiet: true, click: o.close}.draw(c).AutoFocus()
@@ -297,9 +310,9 @@ func dialogHead(c *ui.Context, f *dialogFrame, o headOptions) ui.Element {
 
 // copyButton copies what text returns, and shows a tick for a moment. head
 // keeps when.
-func copyButton(c *ui.Context, head ui.Element, text func() string) {
+func copyButton(c *ui.Context, head ui.Element, text func() string, held bool) {
 	done := ui.Local(head, "copied", func() time.Time { return time.Time{} })
-	b := headButton{key: "copy", icon: "copy", label: i18n.T("复制")}
+	b := headButton{key: "copy", icon: "copy", label: i18n.T("复制"), held: held}
 	if left := copiedTime - c.Now().Sub(*done); !done.IsZero() && left > 0 {
 		b.icon = "check"
 		c.After(left)
@@ -314,8 +327,8 @@ func copyButton(c *ui.Context, head ui.Element, text func() string) {
 }
 
 // expandButton enlarges a dialog and back.
-func expandButton(c *ui.Context, expanded *bool) {
-	b := headButton{key: "expand", icon: "expand", label: i18n.T("放大窗口"), click: func() { *expanded = !*expanded; c.Invalidate() }}
+func expandButton(c *ui.Context, expanded *bool, held bool) {
+	b := headButton{key: "expand", icon: "expand", label: i18n.T("放大窗口"), held: held, click: func() { *expanded = !*expanded; c.Invalidate() }}
 	if *expanded {
 		b.icon, b.label = "restore", i18n.T("还原大小")
 	}

@@ -714,3 +714,71 @@ func TestOneScrim(t *testing.T) {
 		}
 	}
 }
+
+// TestDialogOpensPastTitleButtons: a dialog without a field opens with the focus
+// on the first thing in its content that takes it, or on 取消, and not on 复制, ⋯
+// or 放大 beside its title; one with a field has it there, and one to look at on
+// its ×. So does the layer one goes back to. Escape closes it at once.
+func TestDialogOpensPastTitleButtons(t *testing.T) {
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet} {
+		for _, tc := range []struct {
+			name string
+			look bool // no buttons
+			body func(c *ui.Context)
+			role ui.Role
+			want string
+		}{
+			{"a row", false, func(c *ui.Context) {
+				on := false
+				env.RowGroup(c, func() {
+					env.RowSwitch(c, "不能用", "", &on).Disabled(true)
+					env.RowSwitch(c, "第一行", "", &on)
+					env.RowAction(c, env.Btn{Label: "第二行"})
+				})
+			}, ui.RoleSwitch, "第一行"},
+			{"text alone", false, func(c *ui.Context) { ui.Text(c, "没有内容") }, ui.RoleButton, "取消"},
+			{"a field after a row", false, func(c *ui.Context) {
+				on, text := false, ""
+				env.RowGroup(c, func() {
+					env.RowSwitch(c, "第一行", "", &on)
+					env.RowInput(c, &text, env.RowInputOptions{Label: "名称"})
+				})
+			}, ui.RoleTextField, "名称"},
+			{"to look at", true, func(c *ui.Context) {
+				env.RowGroup(c, func() { env.RowAction(c, env.Btn{Label: "刷新"}) })
+			}, ui.RoleButton, "关闭"},
+		} {
+			big, layer := false, 0
+			d := newDialogTest(form, 1100, 800, ui.TesterOptions{}, func(c *ui.Context, open *bool) {
+				o := env.DialogOptions{Title: "标题", Layer: layer, Expanded: &big, Copy: func() string { return "" },
+					Menu: func(_ *ui.Context, m *ui.Menu) { env.Item(m, "导入") }}
+				if !tc.look {
+					o.OK = &env.Btn{Label: "保存"}
+				}
+				body := tc.body
+				if layer == 1 {
+					o.Back = func() { layer = 0 }
+					body = func(c *ui.Context) { ui.Text(c, "下一层") }
+				}
+				env.Dialog(c, open, o, func() { body(c) }, nil)
+			})
+			if !d.focused(tc.role, tc.want) {
+				t.Errorf("form %v, %s: the focus is not on %q", form, tc.name, tc.want)
+			}
+			layer = 1
+			d.settle()
+			layer = 0
+			d.settle()
+			for _, name := range []string{"复制", "更多", "放大窗口"} {
+				if b, ok := d.AccessByRole(ui.RoleButton, name); ok && (b.Focused || b.Disabled) {
+					t.Errorf("form %v, %s: back on the first layer, %q: %+v", form, tc.name, name, b)
+				}
+			}
+			d.Key(0, ui.KeyEscape)
+			d.settle()
+			if d.open || big {
+				t.Errorf("form %v, %s: after Escape: open %v, enlarged %v", form, tc.name, d.open, big)
+			}
+		}
+	}
+}

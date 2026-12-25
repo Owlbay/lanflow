@@ -350,7 +350,7 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 		// title, or in its place, and all else in what scrolls.
 		compact := in.keyboard && lowOnSide(c) && o.OK != nil
 		no, yes := o.buttons(c, open, shown, busy, soon, compact)
-		head := headOptions{title: o.Title, sub: o.Sub, icon: o.Icon, pull: sheet, copy: o.Copy, menu: o.Menu, busy: busy, left: in.left, right: in.right}
+		head := headOptions{title: o.Title, sub: o.Sub, icon: o.Icon, pull: sheet, copy: o.Copy, menu: o.Menu, busy: busy, soon: soon, left: in.left, right: in.right}
 		if o.Back != nil {
 			head.back = func() {
 				if !soon {
