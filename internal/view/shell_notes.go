@@ -449,4 +449,5 @@ type noteKeys struct {
 	mark uint64 // the key of the element that remembers where the focus was
 	on   bool   // F6 brought the focus here
 	in   uint64 // the note that had it in the last build, 0 for none
+	held bool   // and one who uses the keyboard gave it to that
 }

@@ -23,6 +23,35 @@ func noteDepth(c *ui.Context) *int {
 // inNote reports whether what is being built is in a notification.
 func inNote(c *ui.Context) bool { return *noteDepth(c) > 0 }
 
+// noteKeyed is whether a control of the notifications has shown the keyboard's
+// focus since NoteKeyed.
+func noteKeyed(c *ui.Context) *bool {
+	type key struct{}
+	return ui.Local(c.Root(), key{}, func() bool { return false })
+}
+
+// NoteKeyed reports whether one of the notifications' controls has the focus of
+// one who uses the keyboard or a screen reader. A finger or the mouse leaves the
+// focus on what it pressed, too, which tells nothing of where the user is. Ask
+// once in every build, after the notifications.
+func NoteKeyed(c *ui.Context) bool {
+	k := noteKeyed(c)
+	was := *k
+	*k = false
+	return was
+}
+
+// noteControl notes for NoteKeyed whether el has the focus.
+func noteControl(c *ui.Context, el ui.Element) ui.Element {
+	if el.FocusVisible() {
+		*noteKeyed(c) = true
+	}
+	return el
+}
+
+// NoteButton is a button in a notification.
+func NoteButton(c *ui.Context, b Btn) ui.Element { return noteControl(c, Button(c, b)) }
+
 // NoteStacks reports whether the text is so large that a notification's
 // buttons go one above another, each as wide as it is.
 func NoteStacks(c *ui.Context) bool { return stacks(c) }
@@ -308,7 +337,7 @@ func NoteCloser(c *ui.Context, onClick func()) ui.Element {
 		}
 	})
 	pressable(c, el)
-	return el.Children(func() { ui.Icon(c, Icon("close")).Size(s.LevelIcon-2, s.LevelIcon-2) })
+	return noteControl(c, el).Children(func() { ui.Icon(c, Icon("close")).Size(s.LevelIcon-2, s.LevelIcon-2) })
 }
 
 // NoteButtons are a notification's buttons, room wide at most, in a row at
@@ -326,7 +355,7 @@ func NoteButtons(c *ui.Context, room float32, more string, onMore func(), btns .
 	if stacks(c) || wide-gap > room {
 		return ui.Column(c).Gap(gap).AlignItems(ui.Stretch).Children(func() {
 			for i := range btns {
-				Button(c, btns[len(btns)-1-i])
+				NoteButton(c, btns[len(btns)-1-i])
 			}
 			if more != "" {
 				ui.Row(c).Justify(ui.Center).Children(lead)
@@ -339,7 +368,7 @@ func NoteButtons(c *ui.Context, room float32, more string, onMore func(), btns .
 				ui.Row(c).Grow(1).Children(first)
 			}
 			for _, b := range btns {
-				Button(c, b).Shrink(0)
+				NoteButton(c, b).Shrink(0)
 			}
 		})
 	}
@@ -363,7 +392,7 @@ func noteMore(c *ui.Context, text string, onClick func()) {
 		Text(c, TextCaption, text).TextColor(k.Muted)
 		return
 	}
-	ui.ButtonBase(c.Key("more")).MinHeight(s.Control).MinWidth(s.Control).Justify(ui.Start).Radius(RadiusFull).Cursor(ui.CursorPointer).TextColor(k.AccentText).
+	noteControl(c, ui.ButtonBase(c.Key("more"))).MinHeight(s.Control).MinWidth(s.Control).Justify(ui.Start).Radius(RadiusFull).Cursor(ui.CursorPointer).TextColor(k.AccentText).
 		OnClick(onClick).Children(func() { Text(c, TextCaption, text) })
 }
 

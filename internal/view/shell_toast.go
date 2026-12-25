@@ -61,7 +61,7 @@ func (s *Shell) toastView(c *ui.Context) {
 	ui.Overlay(c, func() {
 		first := s.noteFocus(c, list)
 		// Escape is also a phone's way back, which leads out of the page.
-		if (!s.opts.Mobile || q.keys.in != 0) && len(list) > 0 && !c.FocusTakesText() && c.Shortcut(0, ui.KeyEscape) {
+		if (!s.opts.Mobile || q.keys.held) && len(list) > 0 && !c.FocusTakesText() && c.Shortcut(0, ui.KeyEscape) {
 			i := max(0, slices.IndexFunc(list, func(m *shownNote) bool { return m.id == q.keys.in }))
 			q.close(list[i])
 			list = slices.Delete(list, i, i+1)
@@ -70,9 +70,9 @@ func (s *Shell) toastView(c *ui.Context) {
 		q.keys.in = 0
 
 		box := ui.Column(c.Key("notes")).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().Justify(ui.End).Gap(noteGap)
-		hold := box.Hovered() || box.FocusWithin()
-		high := float32(-noteGap) // of all of them
-		wide := float32(0)        // of the widest
+		hold, held := box.Hovered(), false // held: by the keyboard
+		high := float32(-noteGap)          // of all of them
+		wide := float32(0)                 // of the widest
 		box.Children(func() {
 			for i, m := range list {
 				behind := 0
@@ -84,7 +84,7 @@ func (s *Shell) toastView(c *ui.Context) {
 				if root.FocusWithin() {
 					q.keys.in = m.id
 				}
-				hold = hold || root.Pressed()
+				hold, held = hold || root.Pressed(), held || root.Focused() // which only F6 brings
 				high += max(outer.LayoutBounds().H, z.NotePill) + noteGap
 				if wide = max(wide, outer.LayoutBounds().W); !m.pill() {
 					wide = place.width
@@ -92,6 +92,8 @@ func (s *Shell) toastView(c *ui.Context) {
 				s.noteTold(c, m)
 			}
 		})
+		held = env.NoteKeyed(c) || held
+		q.keys.held = held
 		top, right, bottom, left := c.SafeArea()
 		_, window := c.Size()
 		if phone {
@@ -114,7 +116,7 @@ func (s *Shell) toastView(c *ui.Context) {
 		if high > window-top-bottom {
 			q.squeeze(c)
 		}
-		q.run(c, list, hold, c.WindowActive())
+		q.run(c, list, hold || held, c.WindowActive())
 	})
 }
 
@@ -275,7 +277,7 @@ func (s *Shell) notePill(c *ui.Context, m *shownNote, place notePlace) {
 	row.Children(func() {
 		s.noteText(c, m, 2, 0) // one, where it has the room
 		for _, b := range btn {
-			env.Button(c, b).Shrink(0)
+			env.NoteButton(c, b).Shrink(0)
 		}
 	})
 }
@@ -357,7 +359,7 @@ func (s *Shell) noteLow(c *ui.Context, m *shownNote, place notePlace, btns []env
 	ui.Row(c).AlignItems(ui.Center).Gap(env.NoteGap).Padding(padY, padX).Children(func() {
 		s.noteText(c, m, 1, detail)
 		for _, b := range btns {
-			env.Button(c, b).Shrink(0)
+			env.NoteButton(c, b).Shrink(0)
 		}
 		closer()
 	})

@@ -4,6 +4,7 @@ import (
 	"image"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -217,6 +218,192 @@ func TestUndoTimeAnew(t *testing.T) {
 		_, s, tt := newPhoneSketch(t)
 		check(t, s, tt)
 	})
+}
+
+// tapNote taps the middle of r for d.
+func tapNote(tt *ui.Tester, r ui.Rect, d time.Duration) {
+	tt.FingerDown(r.X+r.W/2, r.Y+r.H/2)
+	pass(tt, d)
+	tt.FingerUp(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+}
+
+// TestNoteTouched: a notification waits while a finger is on it, and its time
+// goes on once that is up, whatever it was on and did.
+func TestNoteTouched(t *testing.T) {
+	const under, top, undo = "在下面", "在上面", "已删除「A」"
+	text := func(name string) func(*testing.T, *ui.Tester) ui.Rect {
+		return func(_ *testing.T, tt *ui.Tester) ui.Rect { r, _ := tt.Find(name); return r }
+	}
+	control := func(name string) func(*testing.T, *ui.Tester) ui.Rect {
+		return func(t *testing.T, tt *ui.Tester) ui.Rect { return button(t, tt, name) }
+	}
+	more := i18n.Tf("另有 %d 条", 1)
+	opens := map[string]func(t *testing.T) (*Shell, *ui.Tester){
+		"phone":  func(t *testing.T) (*Shell, *ui.Tester) { _, s, tt := newPhoneSketch(t); return s, tt },
+		"tablet": func(t *testing.T) (*Shell, *ui.Tester) { _, s, tt := newTabletSketch(t, 1180, 820); return s, tt },
+	}
+	mobileLooks(t, func(t *testing.T) {
+		for form, open := range opens {
+			for _, x := range []struct {
+				name string
+				at   func(*testing.T, *ui.Tester) ui.Rect
+				do   func(*ui.Tester, ui.Rect)
+			}{
+				{"a tap on its text", text(top), func(tt *ui.Tester, r ui.Rect) { tapNote(tt, r, 20*time.Millisecond) }},
+				{"a long one", text(top), func(tt *ui.Tester, r ui.Rect) { tapNote(tt, r, time.Second) }},
+				{"one on what is under it", control(more), func(tt *ui.Tester, r ui.Rect) { tapNote(tt, r, 20*time.Millisecond) }},
+				{"one on the deletion", text(undo), func(tt *ui.Tester, r ui.Rect) { tapNote(tt, r, 20*time.Millisecond) }},
+				{"a short drag of its button", control("重试"), func(tt *ui.Tester, r ui.Rect) { x, y := dragNote(tt, r, 20, 0); tt.FingerUp(x, y); tt.Frame() }},
+				{"one of the ×", control(i18n.T("关闭")), func(tt *ui.Tester, r ui.Rect) { x, y := dragNote(tt, r, -20, 0); tt.FingerUp(x, y); tt.Frame() }},
+				{"one of 撤销", control(i18n.T("撤销|删除")), func(tt *ui.Tester, r ui.Rect) { x, y := dragNote(tt, r, 20, 0); tt.FingerUp(x, y); tt.Frame() }},
+				{"one that the system took", control("重试"), func(tt *ui.Tester, r ui.Rect) { dragNote(tt, r, 60, 0); tt.FingerCancel(); tt.Frame() }},
+			} {
+				s, tt := open(t)
+				live(tt)
+				s.openMessages = func() {}
+				s.navigate(env.Subs, "")
+				after(tt, time.Second)
+				d := deletionOf("A", nil)
+				s.toast(failure(under))
+				s.toast(failure(top))
+				s.env.Undoable(d.Undo)
+				after(tt, time.Second)
+				x.do(tt, x.at(t, tt))
+				pass(tt, 6*time.Second)
+				if d.committed != 0 || !tt.HasText(top) {
+					t.Errorf("%s, after %s: over before its time", form, x.name)
+				}
+				pass(tt, 4*time.Second)
+				if d.committed != 1 || tt.HasText(top) || !tt.HasText(under) {
+					t.Errorf("%s, after %s: committed %d, the card shows %v, the one under it %v", form, x.name, d.committed, tt.HasText(top), tt.HasText(under))
+				}
+				pass(tt, 11*time.Second)
+				if tt.HasText(under) {
+					t.Errorf("%s, after %s: the one under it stays", form, x.name)
+				}
+			}
+
+			// With the finger on it, resting or having dragged it, it waits.
+			for _, dx := range []float32{0, 60} {
+				s, tt := open(t)
+				live(tt)
+				s.navigate(env.Subs, "")
+				d := deletionOf("A", nil)
+				s.toast(failure(top))
+				s.env.Undoable(d.Undo)
+				after(tt, time.Second)
+				dragNote(tt, button(t, tt, "重试"), dx, 0)
+				pass(tt, time.Minute)
+				if d.committed != 0 || !tt.HasText(top) {
+					t.Errorf("%s: with a finger on it, dragged by %v, it goes", form, dx)
+				}
+			}
+		}
+	})
+}
+
+// TestNoteAfterDetails: the card under the one whose details were read goes in
+// its time as well.
+func TestNoteAfterDetails(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		_, s, tt := newPhoneSketch(t)
+		live(tt)
+		s.navigate(env.Subs, "")
+		after(tt, time.Second)
+		s.toast(failure("在下面"))
+		s.toast(env.Note{Level: env.Attention, Title: "在上面", Detail: "说明。", Raw: "原文"})
+		after(tt, time.Second)
+		tapNote(tt, button(t, tt, i18n.T("查看详情")), 20*time.Millisecond)
+		pass(tt, time.Second)
+		if !strings.Contains(strings.Join(tt.Texts(), ""), "原文") {
+			t.Fatalf("no details: %q", tt.Texts())
+		}
+		card := noteOf(t, tt, "在下面").box
+		for _, a := range tt.AccessAll() {
+			if a.Role == ui.RoleButton && a.Name == i18n.T("关闭") && !holds(card, a.Bounds) {
+				tapNote(tt, a.Bounds, 20*time.Millisecond)
+				break
+			}
+		}
+		if s.detailOpen {
+			t.Fatal("the details stay open")
+		}
+		after(tt, 12*time.Second)
+		if tt.HasText("在下面") || tt.HasText("在上面") {
+			t.Errorf("it stays: %q", tt.Texts())
+		}
+	})
+}
+
+// TestNoteHeldByKeys: the pointer on it and the keyboard's focus in it have a
+// notification wait, on a tablet too; what a click left the focus on does not.
+func TestNoteHeldByKeys(t *testing.T) {
+	more := i18n.Tf("另有 %d 条", 1)
+	away := func(tt *ui.Tester) { tt.Move(600, 60) }
+	click := func(tt *ui.Tester) {
+		b := button(t, tt, more)
+		tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+	}
+	tab := func(name string) func(*ui.Tester) {
+		return func(tt *ui.Tester) {
+			for range 40 {
+				tt.Key(0, ui.KeyTab)
+				if a, _ := focused(tt); a.Name == name {
+					return
+				}
+			}
+			t.Fatalf("Tab does not come to %q", name)
+		}
+	}
+	for _, x := range []struct {
+		name string
+		do   func(*ui.Tester)
+		held bool
+	}{
+		{"a click", func(tt *ui.Tester) { click(tt); away(tt) }, false},
+		{"a click, with the pointer still there", click, true},
+		{"F6", func(tt *ui.Tester) { tt.Key(0, ui.KeyF6) }, true},
+		{"F6 after a click", func(tt *ui.Tester) { click(tt); away(tt); tt.Key(0, ui.KeyF6) }, true},
+		{"F6 and back", func(tt *ui.Tester) { tt.Key(0, ui.KeyF6); tt.Frame(); tt.Key(0, ui.KeyF6) }, false},
+		{"F6 and Tab", func(tt *ui.Tester) { tt.Key(0, ui.KeyF6); tt.Key(0, ui.KeyTab) }, true},
+		{"Tab to what is under it", tab(more), true},
+		{"Tab to its button", tab("日志"), true},
+		{"Tab, and a click on the page", func(tt *ui.Tester) { tab("日志")(tt); after(tt, time.Second); tt.ClickAt(600, 60) }, false},
+	} {
+		for _, open := range []func() (*Shell, *ui.Tester){
+			func() (*Shell, *ui.Tester) { _, s, tt := newSketch(t); return s, tt },
+			func() (*Shell, *ui.Tester) { _, s, tt := newTabletSketch(t, 1180, 820); return s, tt },
+		} {
+			s, tt := open()
+			live(tt)
+			s.openMessages = func() {}
+			s.navigate(env.Subs, "")
+			after(tt, time.Second)
+			s.toast(failure("在下面"))
+			s.toast(failure("在上面"))
+			after(tt, time.Second)
+			x.do(tt)
+			after(tt, 30*time.Second)
+			if got := tt.HasText("在上面"); got != x.held {
+				t.Errorf("%s, mobile %v: after 30 s it shows %v, want %v", x.name, s.opts.Mobile, got, x.held)
+			}
+		}
+	}
+}
+
+// TestNoteBackKey: Escape, which is a phone's way back too, is the page's after a
+// finger left the focus on a notification.
+func TestNoteBackKey(t *testing.T) {
+	w := openSwiped(t)
+	x, y := dragNote(w.tt, button(t, w.tt, "重试"), 20, 0)
+	w.tt.FingerUp(x, y)
+	after(w.tt, time.Second)
+	w.tt.Key(0, ui.KeyEscape)
+	after(w.tt, time.Second)
+	if !w.tt.HasText("失败了") {
+		t.Error("the way back closes it")
+	}
 }
 
 // TestNoteDoubleClick: the second click on a card's button is not one on the
