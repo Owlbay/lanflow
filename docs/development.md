@@ -29,7 +29,7 @@ Lanflow 分为后台服务进程（`Lanflow --service`）和窗口进程（默�
 go vet ./... && go tool mygo vet .
 CGO_ENABLED=0 go test -shuffle=on ./...
 go test -race -shuffle=on ./...       # 需要 cgo（macOS 自带的工具链即可）
-go run ./scripts/testparts -part 1/4 -race -shuffle=on   # 只跑 CI 四份里的第 1 份
+go run ./scripts/testparts -part 1/5 -race -shuffle=on   # 只跑 CI（macOS）五份里的第 1 份
 go run honnef.co/go/tools/cmd/staticcheck@latest ./...
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 go mod tidy -diff
@@ -85,7 +85,7 @@ CI 使用的 staticcheck 与 govulncheck 版本固定在 `.github/workflows/ci.y
   - `mygo vet`；对 darwin/arm64、windows/amd64、linux/amd64、windows/arm64 执行 `go vet`，对 linux/amd64、windows/arm64 执行 `go build`。
   - staticcheck、govulncheck：都是必过项，有告警即失败。
 - **Android build**（Linux）：装好 API 36、NDK 29、JDK 17 后运行 `scripts/build-android.sh`（从源码编译内核并打 arm64 APK，用 runner 的调试密钥签名），保证发布时安卓不会编不过。
-- **Test**（macOS、Windows、Linux）：先用 `fetch-core.sh` 下载内核和地理数据（有缓存；仓库变量 `CI_SKIP_CORE=1` 可跳过下载），再跑一遍 `go test`，都带 `-shuffle=on`，macOS 和 Linux 另带 `-race`。测试由 `scripts/testparts` 分成几份同时跑（macOS 4 份、Linux 3 份、Windows 1 份，作业名 `Test part …`）：测试名从源码里读，新测试自动进入某一份；`Test (<系统>)` 再核对每个测试恰好跑过一次、各份都通过。每一份先把测试一次编译好，再按处理器个数同时跑若干个测试进程，耗时长的先跑，界面等大包拆成多个进程。各份的耗时按 `scripts/testparts/costs.txt` 估算，某一份明显偏慢时改那里。失败时完整的测试输出（含界面测试打印的页面元素位置）作为 `test-output-<系统>-<第几份>` 产物保留 14 天；输出里的 `-shuffle=<种子>` 加上同一份的 `-part`，可用来在本地复现同样的顺序。
+- **Test**（macOS、Windows、Linux）：先用 `fetch-core.sh` 下载内核和地理数据（有缓存；仓库变量 `CI_SKIP_CORE=1` 可跳过下载），再跑一遍 `go test`，都带 `-shuffle=on`，macOS 和 Linux 另带 `-race`。测试由 `scripts/testparts` 分成几份同时跑（macOS 5 份、Linux 4 份、Windows 1 份，作业名 `Test part …`）：测试名从源码里读，新测试自动进入某一份；`Test (<系统>)` 再核对每个测试恰好跑过一次、各份都通过。每一份先把测试一次编译好，再按处理器个数同时跑若干个测试进程，耗时长的先跑，界面等大包拆成多个进程。各份的耗时按 `scripts/testparts/costs.txt` 估算，某一份明显偏慢时改那里。失败时完整的测试输出（含界面测试打印的页面元素位置）作为 `test-output-<系统>-<第几份>` 产物保留 14 天；输出里的 `-shuffle=<种子>` 加上同一份的 `-part`，可用来在本地复现同样的顺序。
 
 ## 打包
 

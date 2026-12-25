@@ -195,16 +195,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, part: 1, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: macos-15, part: 2, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: macos-15, part: 3, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: macos-15, part: 4, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: macos-15, part: 1, parts: 5, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: macos-15, part: 2, parts: 5, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: macos-15, part: 3, parts: 5, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: macos-15, part: 4, parts: 5, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: macos-15, part: 5, parts: 5, cgo: "1", test_flags: "-race -shuffle=on" }
           - { os: windows-2022, part: 1, parts: 1, cgo: "0", test_flags: "-shuffle=on" }
-          - { os: ubuntu-24.04, part: 1, parts: 3, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: ubuntu-24.04, part: 2, parts: 3, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: ubuntu-24.04, part: 3, parts: 3, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 1, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 2, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 3, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: ubuntu-24.04, part: 4, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30 # a part takes some ten minutes; a hung end-to-end test should not hold a runner for hours
+    timeout-minutes: 30 # a part takes some six minutes; a hung end-to-end test should not hold a runner for hours
     env:
       CGO_ENABLED: ${{ matrix.cgo }}
     defaults:
