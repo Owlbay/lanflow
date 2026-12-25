@@ -50,7 +50,7 @@ func (o InstallOptions) check() error {
 		// An app from before the digest was passed. Refused rather than
 		// trusted: without it nothing ties the file root copies to the one
 		// the user agreed to.
-		return errors.New("--core-sha256 未指定或不是 SHA-256：请用与权限组件同一版本的 Lanflow 来安装")
+		return errors.New("--core-sha256 未指定或不是 SHA-256：请用与权限组件同一版本的澜流来安装")
 	}
 	// Lstat: a symbolic link is refused (the app passes the resolved path).
 	if fi, err := os.Lstat(o.CoreBin); err != nil || !fi.Mode().IsRegular() {
