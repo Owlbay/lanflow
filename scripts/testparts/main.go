@@ -6,8 +6,9 @@
 //
 // The tests are read from the source files, so a new one is in a part without
 // being named anywhere. A package is in one part whole, but for those of which
-// costs.txt names tests: their tests are spread over all parts. The parts are
-// the same on every machine with the same files.
+// costs.txt names tests: their tests are spread over all parts, and in a part
+// over several processes. The parts are the same on every machine with the
+// same files.
 //
 // A part fails where a test fails, and where one of its tests did not run or
 // one that is not in it did. With -out it leaves its whole output there and,
@@ -110,7 +111,7 @@ func runPart(part, out string, flags []string) error {
 	r := newReport(os.Stdout, log)
 	started := time.Now()
 	fmt.Printf("part %d of %d: %d of %d tests\n", n, of, len(mine.tests()), len(allTests(pkgs)))
-	err = mine.run(r, flags)
+	err = mine.run(r, costs, flags)
 	missed := diff(mine.tests(), r.ran)
 	if missed != nil {
 		err = errors.Join(err, fmt.Errorf("not every test of the part ran once:\n%w", missed))
@@ -130,29 +131,39 @@ func runPart(part, out string, flags []string) error {
 	return errors.Join(err, os.WriteFile(filepath.Join(out, fmt.Sprintf("part-%d-of-%d.json", n, of)), b, 0o644))
 }
 
-// run runs the packages the part has whole in one go test, and beside it one
-// for each package of which it has some tests, together on as many processors
-// as there are: with more, tests that wait for something may give up.
-func (p part) run(r *report, flags []string) error {
-	procs := runtime.GOMAXPROCS(0)
-	lanes := make(chan struct{}, max(1, procs/3)) // one on CI's machines, with 3 or 4
-	errs := make([]error, 1+len(p.some))
-	var wg sync.WaitGroup
-	if len(p.whole) > 0 {
-		args := append(slices.Clone(flags), fmt.Sprintf("-p=%d", max(1, procs-min(len(p.some), cap(lanes)))))
-		for _, pkg := range p.whole {
-			args = append(args, pkg.path)
-		}
-		wg.Go(func() { errs[0] = goTest(r, args) })
+// run builds the tests of the part, all in one go for each to be compiled and
+// linked once, and runs them in as many processes at a time as there are
+// processors: with more, tests that wait for something may give up. The
+// costliest go first, so that no processor is left with a long one at the end.
+func (p part) run(r *report, c costs, flags []string) error {
+	build, test := splitFlags(flags)
+	dir, err := os.MkdirTemp("", "testparts-")
+	if err != nil {
+		return err
 	}
-	for i, pkg := range p.some {
-		args := append(slices.Clone(flags), "-run=^("+strings.Join(uniq(pkg.tests), "|")+")$", pkg.path)
+	defer os.RemoveAll(dir)
+	started := time.Now()
+	bins, err := buildTests(dir, build, slices.Concat(p.whole, p.some))
+	if err != nil {
+		return err
+	}
+	fmt.Printf("built in %s\n", time.Since(started).Round(time.Second))
+
+	jobs := p.jobs(c)
+	errs := make([]error, len(jobs))
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range runtime.GOMAXPROCS(0) {
 		wg.Go(func() {
-			lanes <- struct{}{}
-			defer func() { <-lanes }()
-			errs[i+1] = goTest(r, args)
+			for i := range next {
+				errs[i] = runTests(r, bins[jobs[i].path], jobs[i], test)
+			}
 		})
 	}
+	for i := range jobs {
+		next <- i
+	}
+	close(next)
 	wg.Wait()
 	return errors.Join(errs...)
 }

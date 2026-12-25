@@ -18,7 +18,7 @@ func some() []pkgTests {
 		big.tests = append(big.tests, fmt.Sprintf("Test%02d", i))
 	}
 	slices.Sort(big.tests)
-	return []pkgTests{{"m/app", []string{"TestA", "TestB"}}, {"m/core", []string{"TestA"}}, big}
+	return []pkgTests{{path: "m/app", tests: []string{"TestA", "TestB"}}, {path: "m/core", tests: []string{"TestA"}}, big}
 }
 
 // TestSplit: every test is in one part, whether costs.txt names it or not, and
@@ -136,6 +136,7 @@ func ExampleNot() {}
 func TestReport(t *testing.T) {
 	var out, log strings.Builder
 	r := newReport(&out, &log)
+	p := r.process()
 	for _, e := range []event{
 		{Action: "output", Package: "m/a", Test: "TestGood", Output: "    a_test.go:1: fine\n"},
 		{Action: "pass", Package: "m/a", Test: "TestGood"},
@@ -147,7 +148,7 @@ func TestReport(t *testing.T) {
 		{Action: "output", Package: "m/a", Output: "FAIL\tm/a\t1s\n"},
 		{Action: "fail", Package: "m/a"},
 	} {
-		r.add(e)
+		p.add(e)
 	}
 	if got, want := out.String(), "    a_test.go:2: wrong\npanic: test timed out\nFAIL\tm/a\t1s\n"; got != want {
 		t.Errorf("prints %q, want %q", got, want)
@@ -157,6 +158,41 @@ func TestReport(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "fine") {
 		t.Errorf("the log has %q", log.String())
+	}
+}
+
+// TestJobs: the processes of a part have its tests once, a package it has whole
+// in one of them, and the costliest comes first.
+func TestJobs(t *testing.T) {
+	c := costs{"m/app": 90, "m/view": 80, "m/view Test03": 100}
+	for i, p := range split(some(), c, 2) {
+		var got []string
+		jobs := p.jobs(c)
+		for k, j := range jobs {
+			got = append(got, allTests([]pkgTests{j.pkgTests})...)
+			if k > 0 && j.cost > jobs[k-1].cost {
+				t.Errorf("part %d: %v (%v s) comes after one of %v s", i+1, j.tests, j.cost, jobs[k-1].cost)
+			}
+			if j.some != (j.path == "m/view") {
+				t.Errorf("part %d: %s has some of its tests: %v", i+1, j.path, j.some)
+			}
+		}
+		if err := diff(p.tests(), got); err != nil {
+			t.Errorf("part %d:\n%v", i+1, err)
+		}
+	}
+	if n := len(split(some(), c, 1)[0].jobs(c)); n < 5 { // app, core and at least three of view
+		t.Errorf("%d processes", n)
+	}
+}
+
+func TestSplitFlags(t *testing.T) {
+	build, test := splitFlags([]string{"-race", "-shuffle=on", "-tags", "x", "-timeout", "20m", "-v"})
+	if want := []string{"-race", "-tags", "x"}; !slices.Equal(build, want) {
+		t.Errorf("build with %q, want %q", build, want)
+	}
+	if want := []string{"-test.v=test2json", "-test.paniconexit0", "-test.timeout=10m", "-test.shuffle=on", "-test.timeout=20m"}; !slices.Equal(test, want) {
+		t.Errorf("test with %q, want %q", test, want)
 	}
 }
 
