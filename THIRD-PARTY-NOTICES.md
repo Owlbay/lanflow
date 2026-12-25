@@ -48,6 +48,12 @@ These network lists are not part of the packages. They are on by default: Lanflo
 
 陆地轮廓由 [Natural Earth](https://www.naturalearthdata.com) 1:110m 陆地多边形生成（公有领域）。Made with Natural Earth.
 
+## 国旗图标（编入程序）
+
+圆形国旗取自 [circle-flags](https://github.com/HatScripts/circle-flags) 2.8.3，Copyright (c) 2026 HatScripts，以 MIT 许可证发布，未作修改，全文见包内 `licenses/circle-flags/LICENSE`。
+
+The round flags are from circle-flags 2.8.3 (MIT License), unmodified.
+
 ## Go 模块（编入 Lanflow 与权限组件）
 
 版本以 [`go.mod`](go.mod) 为准；每个发布版另附 SPDX 格式的 SBOM（`lanflow-<tag>.spdx.json`）。

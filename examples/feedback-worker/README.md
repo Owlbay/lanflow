@@ -25,7 +25,7 @@ npx wrangler secret put REPORT_TOKEN          # 输入一个随机字符串，�
 npx wrangler deploy
 ```
 
-部署后得到形如 `https://lanflow-feedback.<子域>.workers.dev` 的地址。在 Lanflow 设置 › 常规 › 关于 › 反馈上报 › 配置… 中：
+部署后得到形如 `https://lanflow-feedback.<子域>.workers.dev` 的地址。在 Lanflow 设置 › 关于 › 反馈上报 › 配置… 中：
 
 - 上报地址：填这个地址（不带 `/v1/reports`）。
 - 访问令牌：填 `REPORT_TOKEN` 的值。

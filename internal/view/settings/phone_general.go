@@ -10,10 +10,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
@@ -95,8 +93,8 @@ func httpURL(v string) bool {
 // ---- 常规 ----
 
 // phoneGeneral is 常规 on a phone: no login item, window, tray, system
-// proxy, shortcuts, folder or self-update; the look, 抓包, the data and 关于.
-func (p *Page) phoneGeneral(c *ui.Context, t *ui.Theme, s model.Settings) {
+// proxy, shortcuts, folder or self-update; the look, 抓包 and the data.
+func (p *Page) phoneGeneral(c *ui.Context, s model.Settings) {
 	p.e.Kit.Section(c, "", "", func() { p.lookRows(c, s) })
 	if env.Material() {
 		p.phoneAndroidNotifyBattery(c, s)
@@ -104,7 +102,6 @@ func (p *Page) phoneGeneral(c *ui.Context, t *ui.Theme, s model.Settings) {
 		p.captureSection(c, s)
 	}
 	p.dataSection(c)
-	p.phoneAbout(c, t, s) // 关于 (feedback.go)
 }
 
 // phoneSync is 同步 on a phone: 配置同步 (iCloud / folder sync & direct import)
@@ -113,27 +110,6 @@ func (p *Page) phoneSync(c *ui.Context, s model.Settings) {
 	p.phoneConfigSync(c) // 配置同步 (configsync.go)
 	p.phoneDataBundle(c) // 数据包 (databundle_phone.go)
 	p.phoneBackup(c, s)  // 备份与同步 (backup.go)
-}
-
-// phoneAbout is 关于 on a phone: the version, the links as rows, 反馈.
-func (p *Page) phoneAbout(c *ui.Context, t *ui.Theme, s model.Settings) {
-	open := func(u string) { _ = mygo.Shell.OpenExternal(u) }
-	phoneBlock(c, i18n.T("关于"), i18n.T("基于 Mihomo（GPL-3.0）"), func() {
-		infoRow(c, "Lanflow", "", AppVersion())
-		if env.Material() && p.upd.Enabled() {
-			p.phoneUpdateRows(c, t, s)
-		}
-		if p.navRow(c, i18n.T("Mihomo 源代码"), "", "") {
-			open("https://github.com/MetaCubeX/mihomo/tree/" + app.PinnedCoreVersion)
-		}
-		if p.navRow(c, i18n.T("许可证"), "", "GPL-3.0") {
-			open("https://github.com/MetaCubeX/mihomo/blob/" + app.PinnedCoreVersion + "/LICENSE")
-		}
-		if p.navRow(c, i18n.T("在 GitHub 上点 Star"), "", "") {
-			open(repoURL)
-		}
-	})
-	p.phoneFeedback(c, t, s)
 }
 
 // ---- 内核 ----

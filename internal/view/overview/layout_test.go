@@ -36,7 +36,9 @@ func TestNothingCutOff(t *testing.T) {
 			want := []text{
 				{env.TextHero, "东京 03"}, {env.TextCaption, "86 ms"}, {env.TextBody, i18n.T("已连接")},
 				{env.TextCaption, i18n.T("出口 IP")}, {env.TextBodyStrong, "45.76.211.38"},
-				{env.TextCaption, i18n.T("已运行")}, {env.TextCaption, i18n.T("内存")}, {env.TextBodyStrong, env.FmtBytes(st.Memory)},
+				{env.TextCaption, i18n.T("已运行")}, {env.TextCaption, i18n.T("组织")}, {env.TextBodyStrong, "Vultr"},
+				{env.TextCaption, i18n.T("内存")}, {env.TextNumber, "115"}, {env.TextCaption, wholeMB(st.AppMemory)}, {env.TextCaption, wholeMB(st.Memory)},
+				{env.TextCaption, i18n.T("节点|概览")}, {env.TextNumber, "12"}, {env.TextCaption, i18n.Tf("可用 %d", 7)}, {env.TextCaption, i18n.Tf("超时 %d", 1)},
 				{env.TextControl, i18n.T("切换节点")},
 				{env.TextNumberLarge, down}, {env.TextNumberLarge, up}, {env.TextCaption, unit},
 				{env.TextCaption, i18n.Tf("本次 %s", env.FmtBytes(st.TotalDown))}, {env.TextCaption, i18n.Tf("本次 %s", env.FmtBytes(st.TotalUp))},
@@ -44,6 +46,9 @@ func TestNothingCutOff(t *testing.T) {
 				{env.TextNumber, "32.5"}, {env.TextCaption, "/ 200 GB"}, {env.TextBodyStrong, "我的机场"},
 				{env.TextNumber, "14"}, {env.TextCaption, i18n.Tf("走代理 %d", 10)}, {env.TextCaption, i18n.Tf("直连 %d", 4)},
 				{env.TextCaption, i18n.T("今天的流量")}, {env.TextMini, "24:00"},
+			}
+			if tc.form == env.FormDesktop {
+				want = append(want, text{env.TextCaption, i18n.Tf("端口 %d", 7890)})
 			}
 			natural := make([]float32, len(want))
 			view := New(e).View
@@ -139,9 +144,8 @@ func TestDirectMode(t *testing.T) {
 	}
 }
 
-// TestRegionCodeKeepsSize: the region's code beside the node is in a tile that
-// does not grow with the text, and so does not either.
-func TestRegionCodeKeepsSize(t *testing.T) {
+// TestFlagKeepsSize: the flag beside the node does not grow with the text.
+func TestFlagKeepsSize(t *testing.T) {
 	size := func(scale float32) ui.Rect {
 		t.Helper()
 		e, _ := testEnv(fake.NewInstant())
@@ -151,13 +155,13 @@ func TestRegionCodeKeepsSize(t *testing.T) {
 		}), 390, 400)
 		tt.SetPreferences(ui.Preferences{TextScale: scale})
 		tt.Frame()
-		r, ok := tt.Find("JP")
+		r, ok := tt.Find("日本")
 		if !ok || r.H == 0 {
-			t.Fatalf("no code: %q", tt.Texts())
+			t.Fatalf("no flag: %q", tt.Texts())
 		}
 		return r
 	}
 	if one, two := size(1), size(2); one.W != two.W || one.H != two.H {
-		t.Errorf("the code grows from %+v to %+v", one, two)
+		t.Errorf("the flag grows from %+v to %+v", one, two)
 	}
 }

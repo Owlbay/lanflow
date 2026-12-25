@@ -34,7 +34,7 @@ func TestPagesRunToTheEdge(t *testing.T) {
 		page     env.Page
 		arg, tab string
 	}
-	scrolling := []at{{env.Net, "", ""}, {env.Probe, "", ""}, {env.Settings, "general", ""}, {env.Settings, "advanced", ""}}
+	scrolling := []at{{env.Net, "", ""}, {env.Probe, "", ""}, {env.Settings, "advanced", ""}}
 	check := func(t *testing.T, w, h, nav int, open func() (*fake.Fake, *Shell, *ui.Tester), pages []at) {
 		for _, p := range pages {
 			_, s, tt := open()
@@ -75,11 +75,11 @@ func TestPagesRunToTheEdge(t *testing.T) {
 			api, s, tt := newTest(t)
 			tt.SetSize(MinWidth, MinHeight)
 			return api, s, tt
-		}, scrolling)
+		}, append(slices.Clone(scrolling), at{env.Settings, "general", ""}))
 	})
 	t.Run("tablet", func(t *testing.T) {
 		check(t, 1180, 820, env.SidebarWidthTablet, func() (*fake.Fake, *Shell, *ui.Tester) { return newTabletTest(t, 1180, 820) },
-			append(scrolling, at{env.Stats, "", "域名"}))
+			append(slices.Clone(scrolling), at{env.Settings, "kernel", ""}, at{env.Stats, "", "域名"})) // 常规 fits an iPad whole
 	})
 }
 

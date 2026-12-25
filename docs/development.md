@@ -109,6 +109,7 @@ scripts/build-app.sh darwin arm64             # build/darwin-arm64/Lanflow.app �
 | `scripts/icon/out/ios-light.png`、`ios-dark.png` | iOS 图标的浅色和深色版，`scripts/build-ios.sh` 使用 |
 | `scripts/icon/out/android-foreground.png` | 安卓启动器图标的前景层 |
 | `…/res/drawable-nodpi/ic_lanflow_logo.png` | 安卓小组件里的标志 |
+| `internal/view/settings/logo-light.png`、`logo-dark.png` | 「设置 › 关于」里的图标 |
 
 菜单栏（托盘）图标是同一只燕子的单色剪影，画在 `internal/view/trayart`；安卓的通知和快捷开关图标（`ic_notif_vpn.xml`、`ic_tile_vpn.xml`）用同一个轮廓，改动时要一起改。
 
@@ -146,7 +147,7 @@ GitHub Actions（`.github/workflows/release.yml`）随后：
 
 ## 应用自动更新
 
-Lanflow 用 MyGo 的签名更新（`mygo.Updater`）：「设置 › 常规 › 关于」里的「检查更新」和「下载并重启」，以及每天启动时的一次自动检查（可在同一处关闭）。「下载并重启」会先让后台服务按正常退出流程结束（恢复系统代理与 DNS、停止解密子进程、停止内核并确认端口释放），再启动新版本。
+Lanflow 用 MyGo 的签名更新（`mygo.Updater`）：「设置 › 关于」里的「检查更新」和「下载并重启」，以及每天启动时的一次自动检查（可在同一处关闭）。「下载并重启」会先让后台服务按正常退出流程结束（恢复系统代理与 DNS、停止解密子进程、停止内核并确认端口释放），再启动新版本。
 
 更新源在 `mygo.json` 的 `updates` 块里：
 

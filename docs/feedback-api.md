@@ -1,6 +1,6 @@
 # 反馈上报接口约定
 
-Lanflow 的「反馈问题」把报告发送到**用户自己部署的服务**（例如 Cloudflare Worker）。客户端不写死任何服务器：上报地址在 设置 › 常规 › 关于 › 反馈上报 中填写，默认为空；为空时报告只能保存到文件，再自行发送。本文是服务端需要实现的接口，参考实现见 [`examples/feedback-worker/`](../examples/feedback-worker/)。
+Lanflow 的「反馈问题」把报告发送到**用户自己部署的服务**（例如 Cloudflare Worker）。客户端不写死任何服务器：上报地址在 设置 › 关于 › 反馈上报 中填写，默认为空；为空时报告只能保存到文件，再自行发送。本文是服务端需要实现的接口，参考实现见 [`examples/feedback-worker/`](../examples/feedback-worker/)。
 
 客户端实现：`internal/app/feedback.go`（生成与发送）、`internal/app/feedback_redact.go`（报告专用的脱敏）、`internal/applog/errors.go`（本地错误收集）、`internal/view/feedback.go`（对话框）。
 

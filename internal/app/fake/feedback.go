@@ -121,7 +121,7 @@ func (f *Fake) SendFeedback(id string) (model.FeedbackSent, error) {
 		return model.FeedbackSent{}, errors.New(i18n.T("找不到这份反馈报告，请重新生成。"))
 	}
 	if strings.TrimSpace(f.Settings().Feedback.Endpoint) == "" {
-		return model.FeedbackSent{}, errors.New(i18n.T("还没有设置上报地址：请在 设置 › 常规 › 关于 › 反馈上报 中填写，或把报告保存到文件后手动发送。"))
+		return model.FeedbackSent{}, errors.New(i18n.T("还没有设置上报地址：请在 设置 › 关于 › 反馈上报 中填写，或把报告保存到文件后手动发送。"))
 	}
 	fb.mu.Lock()
 	fb.sent = time.Now()

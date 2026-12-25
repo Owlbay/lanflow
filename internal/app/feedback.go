@@ -365,7 +365,7 @@ func (s *Service) SendFeedback(id string) (sent model.FeedbackSent, err error) {
 func feedbackURL(endpoint string) (string, error) {
 	endpoint = strings.TrimSpace(endpoint)
 	if endpoint == "" {
-		return "", errors.New(i18n.T("还没有设置上报地址：请在 设置 › 常规 › 关于 › 反馈上报 中填写，或把报告保存到文件后手动发送。"))
+		return "", errors.New(i18n.T("还没有设置上报地址：请在 设置 › 关于 › 反馈上报 中填写，或把报告保存到文件后手动发送。"))
 	}
 	u, err := url.Parse(endpoint)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {

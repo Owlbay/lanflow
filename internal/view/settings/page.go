@@ -34,12 +34,13 @@ const (
 	tabAdvanced
 	tabSync
 	tabAgent
+	tabAbout
 )
 
 var (
-	tabNames = []string{"常规", "代理|设置", "TUN", "DNS", "嗅探", "覆写", "内核", "高级", "同步", "Agent"}
-	tabKeys  = []string{"general", "proxy", "tun", "dns", "sniffer", "override", "kernel", "advanced", "sync", "agent"}
-	tabIcons = []string{"settings", "proxies", "tun", "net", "search", "doc", "power", "sliders", "refresh", "apps"}
+	tabNames = []string{"常规", "代理|设置", "TUN", "DNS", "嗅探", "覆写", "内核", "高级", "同步", "Agent", "关于"}
+	tabKeys  = []string{"general", "proxy", "tun", "dns", "sniffer", "override", "kernel", "advanced", "sync", "agent", "about"}
+	tabIcons = []string{"settings", "proxies", "tun", "net", "search", "doc", "power", "sliders", "refresh", "apps", "info"}
 )
 
 // Page holds page-local UI state.
@@ -255,6 +256,8 @@ func (p *Page) View(c *ui.Context) {
 			p.syncTab(c, t, s)
 		case tabAgent:
 			p.agentSection(c, s)
+		case tabAbout:
+			p.aboutTab(c, t, s)
 		}
 	}
 	root.Children(func() {
@@ -347,6 +350,7 @@ func (p *Page) sectionDialogs(c *ui.Context, t *ui.Theme, s model.Settings, st m
 	switch p.tab {
 	case tabGeneral:
 		p.exportDialog(c, t)
+	case tabAbout:
 		p.feedbackConfigDialog(c, t, s, p.e.API.FeedbackInfo())
 	case tabProxy:
 		p.bypassDialog(c, s)
