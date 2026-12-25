@@ -83,9 +83,9 @@ func TestPNGTUNColor(t *testing.T) {
 	}
 }
 
-// TestWindowsWaves: the solid waves show on both taskbars at 3:1, whatever the
-// system's accent is.
-func TestWindowsWaves(t *testing.T) {
+// TestWindowsMark: the solid part of the mark shows on both taskbars at 3:1,
+// whatever the system's accent is.
+func TestWindowsMark(t *testing.T) {
 	lum := func(c color.NRGBA) float64 {
 		f := func(v uint8) float64 {
 			s := float64(v) / 255
@@ -103,22 +103,22 @@ func TestWindowsWaves(t *testing.T) {
 		}
 		for _, l := range []Look{{State: On}, {State: Half}, {State: On, TUN: true}} {
 			img := Render(l, Ink{Windows: true, Dark: dark})
-			var wave color.NRGBA // the middle one, solid in all three
+			var mark color.NRGBA // the body, solid in all three
 			for y := 16; y < 21; y++ {
-				if c := color.NRGBAModel.Convert(img.At(18, y)).(color.NRGBA); c.A > wave.A {
-					wave = c
+				if c := color.NRGBAModel.Convert(img.At(18, y)).(color.NRGBA); c.A > mark.A {
+					mark = c
 				}
 			}
-			a, b := lum(wave), lum(bar)
-			if r := (max(a, b) + 0.05) / (min(a, b) + 0.05); wave.A != 255 || r < 3 {
-				t.Errorf("dark=%v %+v: %v on the taskbar is %.2f:1", dark, l, wave, r)
+			a, b := lum(mark), lum(bar)
+			if r := (max(a, b) + 0.05) / (min(a, b) + 0.05); mark.A != 255 || r < 3 {
+				t.Errorf("dark=%v %+v: %v on the taskbar is %.2f:1", dark, l, mark, r)
 			}
 		}
 	}
 }
 
 // TestSpeedIsPlain: the speeds beside the icon are black or white, also while
-// TUN colors the waves.
+// TUN colors the mark.
 func TestSpeedIsPlain(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		l := Look{State: On, TUN: true, SpeedLines: [2]string{"9.75 KB/s", "1.32 MB/s"}}
@@ -218,6 +218,8 @@ func TestPreview(t *testing.T) {
 		{State: On},
 		{State: Error},
 		{State: On, Capture: true},
+		{State: Half, Capture: true},
+		{State: On, TUN: true},
 		{State: On, SpeedLines: [2]string{"0 B/s", "0 B/s"}},
 		{State: On, SpeedLines: [2]string{"9.8 KB/s", "1.3 MB/s"}},
 		{State: On, SpeedLines: [2]string{"512 B/s", "45 MB/s"}},
