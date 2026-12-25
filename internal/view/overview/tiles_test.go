@@ -24,7 +24,8 @@ func TestMemoryCard(t *testing.T) {
 	}
 	api.status = func(st *model.Status) { st.Core, st.Memory = model.CoreStopped, 0 }
 	tt.Frame()
-	if !tt.HasText("67.0") || tt.HasText("115") || tt.HasText("应用") {
+	// The traffic of the day may have a 115 in it.
+	if !tt.HasText("67.0") || slices.Contains(tt.Texts(), "115") || tt.HasText("应用") {
 		t.Errorf("stopped: %q", tt.Texts())
 	}
 	// iOS and Android tell of the core only.
