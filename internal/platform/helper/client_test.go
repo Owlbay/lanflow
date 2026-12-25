@@ -36,6 +36,7 @@ type fakeHelper struct {
 	version   string                                // ping version; "fake" when empty
 	protocol  int                                   // ping protocol; protocol.Version when zero
 	stage     func(protocol.Spec) protocol.Response // the stage op; nil = a helper from before it existed
+	corePath  string                                // ping's path of the helper's copy of the core
 	workDir   string                                // status work dir; empty = a helper from before 0.1.8
 }
 
@@ -106,7 +107,7 @@ func (f *fakeHelper) handle(ctx context.Context, req protocol.Request) protocol.
 		if p == 0 {
 			p = protocol.Version
 		}
-		return protocol.Response{OK: true, Version: v, Protocol: p}
+		return protocol.Response{OK: true, Version: v, Protocol: p, CorePath: f.corePath}
 	case protocol.OpStart:
 		defer f.mu.Unlock()
 		if f.refuse != "" {
@@ -640,9 +641,10 @@ func TestRunnerPollReusesPersistentConnectionWithWait(t *testing.T) {
 	waits := f.waits
 	statuses := f.statuses
 	f.mu.Unlock()
-	// 1 dial for Start + 1 persistent dial for poll.
-	if dials != 2 {
-		t.Fatalf("dials = %d, want 2 (1 Start + 1 persistent poll)", dials)
+	// 2 dials for Start (it asks for the registered core first) + 1 persistent
+	// dial for poll.
+	if dials != 3 {
+		t.Fatalf("dials = %d, want 3 (Start with its ping + 1 persistent poll)", dials)
 	}
 	if waits < 4 {
 		t.Fatalf("waits = %d, want >= 4", waits)
@@ -679,9 +681,9 @@ func TestRunnerPollFallsBackToPersistentStatusOnOldHelper(t *testing.T) {
 	waits := f.waits
 	statuses := f.statuses
 	f.mu.Unlock()
-	// 1 dial for Start + 1 persistent dial reused across the rejected OpWait and all OpStatus ticks.
-	if dials != 2 {
-		t.Fatalf("dials = %d, want 2 (1 Start + 1 persistent poll)", dials)
+	// 2 dials for Start + 1 persistent dial reused across the rejected OpWait and all OpStatus ticks.
+	if dials != 3 {
+		t.Fatalf("dials = %d, want 3 (Start with its ping + 1 persistent poll)", dials)
 	}
 	if waits != 1 {
 		t.Fatalf("waits = %d, want 1 (latched noWait after unknownOpText)", waits)

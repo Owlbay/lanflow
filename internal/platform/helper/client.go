@@ -48,6 +48,9 @@ var (
 	ErrProtocolMismatch = errors.New("权限组件协议版本与应用不一致，请重新安装权限组件")
 	// ErrVersionMismatch: the helper is another release than the app ships.
 	ErrVersionMismatch = errors.New("权限组件版本与应用不一致，请重新安装权限组件")
+	// ErrCoreMismatch: the helper runs another core than the app's, which an
+	// update of the app or of its core file replaced.
+	ErrCoreMismatch = errors.New("权限组件登记的 Mihomo 内核与当前内核不一致，请重新安装权限组件")
 	// ErrDowngrade: Install would replace a newer helper with an older one.
 	ErrDowngrade = errors.New("已安装的权限组件比应用自带的版本更新，拒绝降级")
 )
@@ -241,6 +244,11 @@ func (r *runner) Start(ctx context.Context, spec core.Spec) error {
 	r.stopPollingLocked()
 	cctx, cancel := r.withTimeout(ctx)
 	defer cancel()
+	// The same core at another path (the app was moved): the helper knows its
+	// own copy by its path.
+	if copied, same := registeredCore(cctx, r.c, spec.Bin); same {
+		spec.Bin = copied
+	}
 	if _, err := r.c.Call(cctx, protocol.Request{Op: protocol.OpStart, Spec: toWire(spec)}); err != nil {
 		return wrapTransport(err)
 	}

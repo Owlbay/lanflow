@@ -163,6 +163,7 @@ func (phoneSysProxy) Restore(sysproxy.Saved) error      { return nil }
 type phoneHelper struct{}
 
 func (phoneHelper) Check(context.Context) error                          { return nil }
+func (phoneHelper) CheckCore(context.Context, string) error              { return nil }
 func (phoneHelper) SetBundled(context.Context, string) error             { return nil }
 func (phoneHelper) Install(context.Context, helper.InstallOptions) error { return nil }
 func (phoneHelper) Uninstall(context.Context) error                      { return nil }

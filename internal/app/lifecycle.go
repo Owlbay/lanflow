@@ -446,6 +446,9 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 	if bin == "" {
 		return errors.New(coreMissingText(set.CorePath, core.ErrNotFound))
 	}
+	if set.TUN && helperOK {
+		helperOK = s.helperTakes(ctx, bin)
+	}
 	fail := s.failStartOf(ctx)
 	if err := s.waitStartPortCtx(ctx, set, helperOK, prev); err != nil {
 		return fail(err, model.CoreError)

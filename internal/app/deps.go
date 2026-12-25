@@ -106,6 +106,9 @@ type helperAPI interface {
 	// version; else it matches helper.ErrNotRunning, ErrProtocolMismatch
 	// or ErrVersionMismatch.
 	Check(ctx context.Context) error
+	// CheckCore is helper.ErrCoreMismatch when the helper would refuse to
+	// run bin because it was installed with another core.
+	CheckCore(ctx context.Context, bin string) error
 	// SetBundled records the helper shipped with the app as the version
 	// Check requires.
 	SetBundled(ctx context.Context, path string) error
@@ -328,6 +331,9 @@ func (realSysDNS) Restore(s sysdns.Saved, ours []string) error {
 type realHelper struct{}
 
 func (realHelper) Check(ctx context.Context) error { return helper.Check(ctx) }
+func (realHelper) CheckCore(ctx context.Context, bin string) error {
+	return helper.CheckCore(ctx, bin)
+}
 func (realHelper) SetBundled(ctx context.Context, path string) error {
 	return helper.SetBundledHelper(ctx, path)
 }

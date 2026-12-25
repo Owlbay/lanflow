@@ -37,15 +37,20 @@ const (
 // for events the UI did not initiate: auto-update failures, core crashes,
 // recovery prompts.
 type Notice struct {
-	Kind    string // "toast", "error", "core-crash", "invalid-config", "recovery"
+	Kind    string // "toast", "error", "core-crash", "invalid-config", "recovery", NoticeHelperReinstall
 	Title   string
 	Detail  string
 	Subject string // e.g. subscription ID
 	// System asks the UI to also show the notice as a system notification,
 	// so it reaches the user while the window is hidden. Only for core
-	// crashes and failed subscription auto-updates (docs/design.md §9).
+	// crashes, failed subscription auto-updates and TUN that did not come up
+	// for want of a reinstalled helper (docs/design.md §9).
 	System bool
 }
+
+// NoticeHelperReinstall is the Kind of the notice that the privileged helper
+// needs a reinstall (Status.HelperReinstall), which the UI offers.
+const NoticeHelperReinstall = "helper-reinstall"
 
 // API is everything the UI may call.
 //

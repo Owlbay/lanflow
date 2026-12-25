@@ -64,6 +64,11 @@ func Installed(ctx context.Context) bool { return installed(ctx) }
 // a version mismatch is a *VersionError carrying both versions.
 func Check(ctx context.Context) error { return check(ctx) }
 
+// CheckCore returns ErrCoreMismatch when the installed helper runs another
+// core than bin, so that it would refuse to start bin: Install registers bin.
+// What cannot be compared passes.
+func CheckCore(ctx context.Context, bin string) error { return checkCore(ctx, newClient(), bin) }
+
 // SetBundledHelper records the helper binary shipped with the app: its
 // version (`lanflow-helper version`) becomes the version Installed and
 // Check require. Call it once at startup unless ExpectedVersion is set at

@@ -709,18 +709,50 @@ func isTimeout(err error) bool {
 	return errors.As(err, &ne) && ne.Timeout()
 }
 
-// refreshHelper re-checks whether the privileged helper is installed and
-// of this app's version. A helper left over from another release counts
-// as not installed (TUN needs a reinstall); the first time that is seen
-// the user is told so.
+// refreshHelper re-checks whether the privileged helper is installed, of
+// this app's version and with the core in use. A helper left over from
+// another release, or from before the core was updated, counts as not
+// installed (TUN needs a reinstall); the first time that is seen the user is
+// told so.
 func (s *Service) refreshHelper() bool {
+	s.mu.Lock()
+	bin := s.state.coreBin
+	s.mu.Unlock()
+	return s.refreshHelperFor(bin)
+}
+
+// refreshHelperFor is refreshHelper with bin as the core in use.
+func (s *Service) refreshHelperFor(bin string) bool {
 	s.learnBundledHelper()
+	s.mu.Lock()
+	// A core that the helper runs goes on: what replaced its file matters at
+	// the next start, which checks it.
+	runs := s.state.tunRunner && s.state.st.Core == model.CoreRunning
+	s.mu.Unlock()
 	ctx, cancel := s.svcCtx(5 * time.Second)
 	err := s.d.helper.Check(ctx)
+	if err == nil && bin != "" && !runs {
+		err = s.d.helper.CheckCore(ctx, bin)
+	}
 	cancel()
+	return s.noteHelper(err)
+}
+
+// helperTakes reports whether the helper, which answered before, starts bin.
+// It would not after an update of the app replaced the core: the start then
+// goes on without TUN and the user is asked to reinstall the helper.
+func (s *Service) helperTakes(ctx context.Context, bin string) bool {
+	cctx, cancel := s.ctrlCtx(ctx, 5*time.Second)
+	err := s.d.helper.CheckCore(cctx, bin)
+	cancel()
+	return err == nil || s.noteHelper(err)
+}
+
+// noteHelper records the outcome of a check of the helper.
+func (s *Service) noteHelper(err error) bool {
 	ok := err == nil
 	slow := errors.Is(err, context.DeadlineExceeded) || isTimeout(err)
-	stale := errors.Is(err, helper.ErrVersionMismatch) || errors.Is(err, helper.ErrProtocolMismatch)
+	stale := errors.Is(err, helper.ErrVersionMismatch) || errors.Is(err, helper.ErrProtocolMismatch) || errors.Is(err, helper.ErrCoreMismatch)
 	s.mu.Lock()
 	changed := s.state.helperOK != ok || s.state.helperStale != stale
 	becameStale := stale && !s.state.helperStale
@@ -729,9 +761,11 @@ func (s *Service) refreshHelper() bool {
 	s.state.helperSlow = slow
 	s.state.st.TUNAvailable = ok
 	s.state.st.HelperReinstall = stale
+	tun := s.state.settings.TUN
 	s.mu.Unlock()
 	if becameStale {
-		s.notify(Notice{Kind: "toast", Title: i18n.T("需要重新安装权限组件"), Detail: helperStaleText(err)})
+		// With TUN on, traffic goes unhandled until then, window or not.
+		s.notify(Notice{Kind: NoticeHelperReinstall, Title: i18n.T("需要重新安装权限组件"), Detail: helperStaleText(err), System: tun})
 	}
 	if changed {
 		s.em.emit(TopicStatus)
@@ -739,13 +773,16 @@ func (s *Service) refreshHelper() bool {
 	return ok
 }
 
-// helperStaleText explains a version/protocol mismatch of the helper.
+// helperStaleText explains why the helper needs a reinstall.
 func helperStaleText(err error) string {
+	if errors.Is(err, helper.ErrCoreMismatch) {
+		return i18n.T("Mihomo 内核已更新，权限组件登记的还是旧内核，TUN 模式暂不可用。")
+	}
 	var ve *helper.VersionError
 	if errors.As(err, &ve) {
-		return i18n.Tf("已安装的权限组件（%s）与 Lanflow 自带的版本（%s）不一致，TUN 模式暂不可用。请在「设置 › TUN」中重新安装权限组件。", ve.Installed, ve.Bundled)
+		return i18n.Tf("已安装的权限组件（%s）与 Lanflow 自带的版本（%s）不一致，TUN 模式暂不可用。", ve.Installed, ve.Bundled)
 	}
-	return i18n.T("已安装的权限组件与这个版本的 Lanflow 不兼容，TUN 模式暂不可用。请在「设置 › TUN」中重新安装权限组件。")
+	return i18n.T("已安装的权限组件与这个版本的 Lanflow 不兼容，TUN 模式暂不可用。")
 }
 
 // learnBundledHelper tells the helper package which helper version this

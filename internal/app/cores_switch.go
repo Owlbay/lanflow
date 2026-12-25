@@ -93,7 +93,7 @@ func (s *Service) switchCore(target, desiredPath, version string) error {
 	prevPath := s.state.settings.CorePath
 	prevVersion := s.state.settings.CoreVersion
 	prevBin := s.state.coreBin
-	helperOK := s.state.helperOK
+	helperOK, stale := s.state.helperOK, s.state.helperStale
 	tunRunner := s.state.tunRunner
 	s.mu.Unlock()
 	wasRunning := prevState == model.CoreRunning || prevState == model.CoreStarting
@@ -205,6 +205,9 @@ func (s *Service) switchCore(target, desiredPath, version string) error {
 		s.mu.Unlock()
 		s.em.emit(TopicStatus)
 	}
+	if stale {
+		s.refreshHelper() // it may be the core the helper has
+	}
 	s.alog.Infof("core switched: %s → %s (%s)", from, to, normalizeVersion(reported))
 	return nil
 }
@@ -229,8 +232,12 @@ func (s *Service) registerHelper(bin string) error {
 	hctx, cancel := s.svcCtx(2 * time.Minute)
 	defer cancel()
 	err := s.d.helper.Install(hctx, helper.InstallOptions{HelperBin: s.opt.helperBinary(), CoreBin: bin, DataDir: s.opt.DataDir})
-	s.refreshHelper()
-	return err
+	if err != nil {
+		s.refreshHelper()
+		return err
+	}
+	s.refreshHelperFor(bin) // the settings still name the previous core
+	return nil
 }
 
 // afterSwapFailure starts the previous core again when the switch failed
@@ -281,6 +288,9 @@ func (s *Service) relaunchLocked() error {
 	s.em.emit(TopicStatus)
 	if bin == "" {
 		return errors.New(coreMissingText(set.CorePath, core.ErrNotFound))
+	}
+	if set.TUN && helperOK && !s.helperTakes(s.rootCtx, bin) {
+		return s.startLocked() // the config on disk is one with TUN
 	}
 	if err := s.waitStartPort(set, helperOK, model.CoreStopped); err != nil {
 		return s.failStart(err, model.CoreError)
