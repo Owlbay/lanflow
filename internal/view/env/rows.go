@@ -576,14 +576,26 @@ type RowChoiceOptions struct {
 	Options []string
 	OnPick  func(i int)
 
-	// Open, in place of Options, is whether a list of the page's own shows: a
-	// press on the row sets it. The list lines up with the row's end, where the
-	// value is, and sets it back.
+	// Pick, in place of Options, is the list to search that the row opens: for
+	// more than 8, or who knows how many. It opens, closes and gives the focus
+	// back by itself. Changed on the row tells of a new choice.
+	Pick *PickOptions
+
+	// Open, in place of both, is whether what the page itself builds shows, where
+	// a list is not enough: another layer of the dialog with fields. A press on
+	// the row sets it, and the page sets it back.
 	Open *bool
 }
 
 // RowChoice is a row that shows a choice and opens what there is to choose
-// from, wherever it is pressed.
+// from, wherever it is pressed. Changed tells of a new one.
+//
+// Where something over it comes and goes, key its RowGroup or what is around
+// that, as env.RowGroup(c.Key("exit"), …): it is another row otherwise, whose
+// list closes, and what was chosen in it is lost.
+//
+//	if env.RowChoice(c, env.RowChoiceOptions{Label: i18n.T("落地"), Value: p.exit, Empty: i18n.T("选择节点…"),
+//		Pick: &env.PickOptions{Title: i18n.T("选择节点"), Items: nodes, Value: &p.exit}}).Changed() { … }
 func RowChoice(c *ui.Context, o RowChoiceOptions) ui.Element {
 	k, stack := Tokens(c), stacks(c)
 	row, first := pressRow(c, o.Label)
@@ -597,7 +609,11 @@ func RowChoice(c *ui.Context, o RowChoiceOptions) ui.Element {
 		says = o.Empty
 	}
 	row.Value(says).Disabled(o.Disabled)
-	if o.Open != nil {
+	pressed := false
+	switch {
+	case o.Pick != nil:
+		rowPress(c, row, Btn{Disabled: o.Disabled, OnClick: func() { pressed = true }})
+	case o.Open != nil:
 		row.HasPopup(ui.PopupDialog).Expanded(*o.Open)
 		// The list may take the place of the field one types in.
 		rowPress(c, row, Btn{Disabled: o.Disabled, OnClick: func() { *o.Open = true }})
@@ -629,7 +645,10 @@ func RowChoice(c *ui.Context, o RowChoiceOptions) ui.Element {
 			ui.Row(c).Justify(ui.End).Shrink(0).MaxWidthPercent(rowValueMost).Children(value)
 		}
 	})
-	if o.Open == nil {
+	switch {
+	case o.Pick != nil:
+		pick(c, row, pressed, *o.Pick)
+	case o.Open == nil:
 		Menu(c, row, func(m *ui.Menu) {
 			for i, name := range o.Options {
 				if Item(m, name).Checked(name == o.Value).Chosen() && name != o.Value && o.OnPick != nil {

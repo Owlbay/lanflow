@@ -554,6 +554,67 @@ func TestRowsDisabled(t *testing.T) {
 	}
 }
 
+// TestRowChoicePick: a row that opens a list to search tells of the choice, and
+// is else as the other choices are: its name, its value, why it is wrong, faint
+// and without use, and what is composed as it is pressed.
+func TestRowChoicePick(t *testing.T) {
+	const why = "第 2 跳还没有选择"
+	for _, form := range rowForms {
+		t.Run(fmt.Sprint(form), func(t *testing.T) {
+			node, bad, off, changes, host := "", "", true, 0, ""
+			d := rowDialog(form, 1, env.Btn{OnClick: func() { bad = why }}, func(c *ui.Context) {
+				env.RowGroup(c, func() {
+					env.RowInput(c, &host, env.RowInputOptions{Label: "服务器"})
+					value := node // of this build, as pages do that work it out
+					if env.RowChoice(c, env.RowChoiceOptions{Label: "落地", Value: node, Empty: "选择节点", Err: bad, Disabled: off,
+						Pick: &env.PickOptions{Title: "选择节点", Items: pickNodes(30), Value: &value}}).Changed() {
+						node, bad = value, ""
+						changes++
+					}
+				})
+			})
+			p := &pickTest{Tester: d.Tester}
+			press := func() {
+				t.Helper()
+				b := d.at(t, ui.RolePopUpButton, "落地")
+				d.FingerDown(b.X+b.W/2, b.Y+b.H/2)
+				d.Frame()
+				d.FingerUp(b.X+b.W/2, b.Y+b.H/2)
+				d.settle()
+			}
+			if a, ok := d.AccessByRole(ui.RolePopUpButton, "落地"); !ok || !a.Disabled || a.Value != "选择节点" || a.HasPopup != ui.PopupListBox {
+				t.Errorf("turned off it reads as %+v", a)
+			}
+			faint := darkest(d, d.text(t, "落地"))
+			if press(); p.shows() {
+				t.Error("turned off it opens")
+			}
+			off = false
+			d.settle()
+			if now := darkest(d, d.text(t, "落地")); now > faint-40 {
+				t.Errorf("it was not faint: %d, usable %d", faint, now)
+			}
+			d.click(t, "保存")
+			if a, _ := d.AccessByRole(ui.RolePopUpButton, "落地"); !d.HasText(why) || !a.Invalid || !a.Focused {
+				t.Errorf("%q does not show, or it reads as %+v", why, a)
+			}
+			in := d.at(t, ui.RoleTextField, "服务器")
+			d.press(in.X+in.W/2, in.Y+in.H/2)
+			d.Compose("nas", 3)
+			d.Frame()
+			press()
+			if host != "nas" || !p.shows() {
+				t.Fatalf("composed, the field holds %q, the list is open %v", host, p.shows())
+			}
+			p.choose(t, "香港 004")
+			a, _ := d.AccessByRole(ui.RolePopUpButton, "落地")
+			if node != "香港 004" || changes != 1 || a.Value != node || !a.Focused || p.shows() || d.HasText(why) || host != "nas" {
+				t.Errorf("chose %q, %d changes; it reads as %+v; the list is open %v, the reason shows %v, the field holds %q", node, changes, a, p.shows(), d.HasText(why), host)
+			}
+		})
+	}
+}
+
 // darkest is how dark the darkest point in r is, from 0.
 func darkest(d *dialogTest, r ui.Rect) int {
 	img, least := d.Image(), 255

@@ -146,11 +146,11 @@ func chainsDialog(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 	tt.Frame()
 }
 
-// chooseHop opens the menu of a new chain's first hop.
+// chooseHop opens the nodes to choose a new chain's first hop from.
 func chooseHop(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 	chainError(t, api, s, tt)
 	tt.Frame()
-	hop, ok := tt.AccessByRole(ui.RoleMenuButton, i18n.T("入口"))
+	hop, ok := tt.AccessByRole(ui.RolePopUpButton, i18n.T("入口"))
 	if !ok {
 		t.Fatalf("no hop to choose: %q", tt.Texts())
 	}

@@ -135,7 +135,9 @@ func (f *Form) View(c *ui.Context, e *env.Env) {
 			})
 			field(c, i18n.T("走向"), func() {
 				if env.Select(c.Key("target"), i18n.T("走向"), &f.target, targetNames).Disabled(f.saving).Changed() {
-					f.rule.Target = targets[slices.Index(targetNames, f.target)]
+					if i := slices.Index(targetNames, f.target); i >= 0 {
+						f.rule.Target = targets[i]
+					}
 				}
 			})
 			env.Text(c, env.TextCaption, i18n.T("优先于订阅规则")).TextColor(env.Tokens(c).Muted)

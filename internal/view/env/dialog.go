@@ -202,6 +202,10 @@ type DialogOptions struct {
 	Layer     int
 	Back      func()
 	BackLoses bool
+
+	// fieldFirst tells that the content, without buttons, begins with a field
+	// that can take the title's place where the keyboard leaves no height.
+	fieldFirst bool
 }
 
 // dialogAsk is the question before what was typed is lost.
@@ -248,6 +252,7 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 	if !*open {
 		return ui.Element{}
 	}
+	o, body, footer = pickLayer(c, open, o, body, footer)
 	sheet, s := sheets(c), Sizes(c)
 	busy := o.OK != nil && o.OK.Busy
 	pulled := false
@@ -344,6 +349,10 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 			head.close = leave
 		}
 		head.focus = looks
+		if looks && o.fieldFirst && in.keyboard && lowOnSide(c) {
+			head.bare = true
+			f.lift = head.lift(s)
+		}
 		if compact {
 			free := room - no.w - yes.w - 2*8 + 4*(s.ButtonPad-alertButtonPad)
 			if o.Back != nil {

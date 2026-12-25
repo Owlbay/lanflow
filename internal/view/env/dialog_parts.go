@@ -50,7 +50,15 @@ type dialogFrame struct {
 	submit bool // Enter was pressed so
 	fields int
 	field  ui.Element // the first of them
+
+	lift dialogLift // of what the content begins with
 }
+
+// dialogLift is how far a field at the top of the content is to reach up, to be
+// in the place of a sheet's title, and what it leaves at its sides for the round
+// buttons there. The field stays one of the content: elsewhere it would be
+// another, without the focus and the keyboard.
+type dialogLift struct{ up, left, right float32 }
 
 // frameOf holds the dialog being built; nil outside dialogs.
 func frameOf(c *ui.Context) **dialogFrame {
@@ -163,9 +171,29 @@ type headOptions struct {
 	focus      bool   // × has the focus, or without one the arrow
 	beside     func() // the buttons, where there is no height for a row of them
 	lone       bool   // the title does not show: they need its room
+	bare       bool   // nor here, where the content reaches up into its place
 	left       float32
 	right      float32 // what the sheet keeps free at its sides besides
 	tight      bool    // the content's own gap is all there is under it
+}
+
+const (
+	sheetHeadGap = 2 // under a sheet's title
+	headGapIn    = 8 // between what is in its row
+	headBackAt   = 8 // from the arrow's room to the sheet's edge
+	headBackIn   = 4 // how much of the arrow's room is over what follows it
+)
+
+// lift is where a field goes in the place of o's title.
+func (o *headOptions) lift(s *SizeSet) dialogLift {
+	l := dialogLift{up: headRow + sheetHeadGap + dialogEdge}
+	if o.back != nil {
+		l.left = s.Control + headBackAt - s.DialogPad - headBackIn + headGapIn
+	}
+	if o.close != nil {
+		l.right = s.Control + headTail - s.DialogPad + headGapIn
+	}
+	return l
 }
 
 // dialogHead is the top of a dialog: its title at the left on two lines at
@@ -180,7 +208,7 @@ func dialogHead(c *ui.Context, f *dialogFrame, o headOptions) ui.Element {
 	top, bottom := s.DialogPadTop, float32(headGap)
 	row := func() ui.Element { return ui.Row(c).AlignItems(ui.Center) }
 	if o.pull {
-		top, bottom = 8, 2
+		top, bottom = 8, sheetHeadGap
 	}
 	if o.tight {
 		bottom = 0
@@ -195,7 +223,7 @@ func dialogHead(c *ui.Context, f *dialogFrame, o headOptions) ui.Element {
 		if o.pull {
 			ui.Box(c).Size(36, 5).Radius(RadiusFull).Background(k.Off).AlignSelf(ui.Center).Shrink(0)
 		}
-		r := row().Gap(8)
+		r := row().Gap(headGapIn)
 		if o.pull {
 			r.MinHeight(headRow)
 		}
@@ -206,7 +234,7 @@ func dialogHead(c *ui.Context, f *dialogFrame, o headOptions) ui.Element {
 		r.Children(func() {
 			if o.back != nil {
 				el := headButton{icon: "chevron", turned: 180, label: i18n.T("返回"), plain: true, quiet: true, click: o.back}.draw(c).
-					Margin(-over, -4, -over, 8-s.DialogPad)
+					Margin(-over, -headBackIn, -over, headBackAt-s.DialogPad)
 				if o.focus && o.close == nil {
 					el.AutoFocus()
 					if f.fresh { // the layer before may have had it too
@@ -226,6 +254,9 @@ func dialogHead(c *ui.Context, f *dialogFrame, o headOptions) ui.Element {
 				says.Padding(8, 0)
 			}
 			says.Children(func() {
+				if o.bare {
+					return
+				}
 				t := Text(c, TextDialog, o.title).Role(ui.RoleHeading).Level(1)
 				switch {
 				case o.beside != nil:

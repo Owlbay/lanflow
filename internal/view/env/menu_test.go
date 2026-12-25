@@ -3,6 +3,7 @@ package env_test
 import (
 	"image"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 	_ "unsafe" // for go:linkname
@@ -424,6 +425,72 @@ func TestMenuMore(t *testing.T) {
 					t.Errorf("form %v, dark %v, %d high, scrolled to the end: the last item stands out by %d, the first by %d", form, dark, h, last, first)
 				}
 			}
+		}
+	}
+}
+
+// TestMenuWidth: a menu of short items is wide enough to point at, and one of
+// long ones no wider than 280: they wrap.
+func TestMenuWidth(t *testing.T) {
+	for form, least := range map[env.Form]float32{env.FormDesktop: 176, env.FormTablet: 200, env.FormPhone: 200} {
+		for label, want := range map[string]float32{"更新": least, strings.Repeat("香港 IEPL 专线 高级 05 倍率 1.5 长名称 ", 3): 280} {
+			m := &menuTest{tt: frame(form, false, ui.Preferences{}, func(c *ui.Context) {
+				env.Menu(c, env.Button(c, env.Btn{Label: "更多"}), func(m *ui.Menu) { env.Item(m, label) })
+			})}
+			if err := m.tt.Click("更多"); err != nil {
+				t.Fatal(err)
+			}
+			m.tt.Advance(time.Second)
+			if r, _ := m.menu(); r.W != want {
+				t.Errorf("form %v, %q: the menu is %v wide, want %v", form, label, r.W, want)
+			}
+			if text, ok := m.tt.Find(label); !ok || (text.H > 50) != (want == 280) {
+				t.Errorf("form %v, %q: the text is at %+v, does not wrap or does without need", form, label, text)
+			}
+		}
+	}
+}
+
+// TestMenuText: a text at a menu's top is read whole, in gray, and neither the
+// keys nor a click choose it.
+func TestMenuText(t *testing.T) {
+	defer func(was bool) { menusReachUnavailable = was }(menusReachUnavailable)
+	menusReachUnavailable = false
+	const details = "1,204 个连接 · 上传 120 MB · 下载 3.4 GB · 最近 12 分钟前"
+	for _, form := range dialogForms {
+		var k env.TokenSet
+		picked := ""
+		m := &menuTest{tt: frame(form, false, ui.Preferences{}, func(c *ui.Context) {
+			k = *env.Tokens(c)
+			env.Menu(c, env.Button(c, env.Btn{Label: "更多"}), func(m *ui.Menu) {
+				env.MenuText(m, details)
+				if env.Item(m, "复制名称").Chosen() {
+					picked = "复制名称"
+				}
+			})
+		})}
+		tt := m.tt
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyEnter)
+		tt.Advance(time.Second)
+		a := m.bounds(t, ui.RoleMenuItem, details)
+		if info, _ := tt.AccessByRole(ui.RoleMenuItem, details); !info.Disabled {
+			t.Errorf("form %v: it reads as an item to choose", form)
+		}
+		if text, ok := tt.Find(details); !ok || text.H < 30 || text.H > a.H || !hasColor(tt, text, k.Muted) || hasColor(tt, text, k.Text) {
+			t.Errorf("form %v: the text is at %+v in %+v, gray %v", form, text, a, hasColor(tt, text, k.Muted))
+		}
+		tt.ClickAt(a.X+a.W/2, a.Y+a.H/2)
+		tt.Frame()
+		if tt.Menu() == nil {
+			t.Errorf("form %v: a click on it closes the menu", form)
+		}
+		tt.Key(0, ui.KeyUp)
+		tt.Key(0, ui.KeyDown)
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		if picked != "复制名称" {
+			t.Errorf("form %v: the keys choose %q", form, picked)
 		}
 	}
 }

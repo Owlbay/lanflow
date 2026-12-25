@@ -1,8 +1,10 @@
 package ruleform
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -10,6 +12,7 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 func testEnv(f *fake.Fake) *env.Env {
@@ -75,5 +78,163 @@ func TestSaveNormalizesAndExplains(t *testing.T) {
 	}
 	if f.CustomRules()[0] != saved {
 		t.Fatalf("the refused rule was saved: %+v", f.CustomRules()[0])
+	}
+}
+
+// manyGroups has more groups than a menu is for.
+type manyGroups struct{ *fake.Fake }
+
+func (a manyGroups) Proxies() model.ProxySnapshot {
+	px := a.Fake.Proxies()
+	for i := range 10 {
+		g := px.Groups[0]
+		g.Name = fmt.Sprintf("分组 %02d", i+1)
+		px.Groups = append(px.Groups, g)
+	}
+	return px
+}
+
+// The target chosen from a list, which on a phone takes the form's place for
+// that while, is the one the form shows and saves.
+func TestTargetFromList(t *testing.T) {
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		for _, typed := range []bool{false, true} {
+			f := fake.NewInstant()
+			e := testEnv(f)
+			e.API = manyGroups{f}
+			var rule Form
+			rule.Open(model.CustomRule{Type: "DOMAIN", Payload: "a.com", Target: "DIRECT"})
+			w, h := 900, 800
+			if form == env.FormPhone {
+				w, h = 390, 844
+			}
+			tt := ui.NewTester(envtest.Themed(form, func(c *ui.Context) { rule.View(c, e) }), w, h)
+			settle := func() {
+				for range 14 {
+					tt.Advance(50 * time.Millisecond)
+				}
+				tt.Frame()
+			}
+			click := func(role ui.Role, name string) {
+				t.Helper()
+				a, ok := tt.AccessByRole(role, name)
+				if !ok {
+					t.Fatalf("form %v: no %q: %q", form, name, tt.Texts())
+				}
+				tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+				settle()
+			}
+			settle()
+			click(ui.RolePopUpButton, "走向")
+			if typed {
+				click(ui.RoleTextField, "搜索")
+				tt.Type("07")
+				settle()
+			}
+			click(ui.RoleRadio, "分组 07")
+			if a, _ := tt.AccessByRole(ui.RolePopUpButton, "走向"); a.Value != "分组 07" {
+				t.Errorf("form %v, typed %v: the form shows %q", form, typed, a.Value)
+			}
+			click(ui.RoleButton, "保存")
+			if got := f.CustomRules(); rule.IsOpen() || len(got) == 0 || got[0].Target != "分组 07" {
+				t.Errorf("form %v, typed %v: saved %+v, open %v, %s", form, typed, got, rule.IsOpen(), rule.Error())
+			}
+		}
+	}
+}
+
+// liveGroups has the groups that names has at the time.
+type liveGroups struct {
+	*fake.Fake
+	names *[]string
+}
+
+func (a liveGroups) Proxies() model.ProxySnapshot {
+	px := a.Fake.Proxies()
+	g := px.Groups[0]
+	px.Groups = nil
+	for _, name := range *a.names {
+		g.Name = name
+		px.Groups = append(px.Groups, g)
+	}
+	return px
+}
+
+// Groups may go while the list of targets is open: one that is gone is not
+// taken, and of few left the choice is, once.
+func TestTargetGone(t *testing.T) {
+	groups := func(n int) (names []string) {
+		for i := range n {
+			names = append(names, fmt.Sprintf("分组 %02d", i+1))
+		}
+		return names
+	}
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		for _, left := range []int{14, 3, 0} {
+			for _, choice := range []string{"分组 15", "拒绝"} {
+				t.Run(fmt.Sprintf("form %v/%d left/%s", form, left, choice), func(t *testing.T) {
+					f, live := fake.NewInstant(), groups(15)
+					e := testEnv(f)
+					e.API = liveGroups{f, &live}
+					var rule Form
+					rule.Open(model.CustomRule{Type: "DOMAIN", Payload: "a.com", Target: "DIRECT"})
+					w, h := 900, 800
+					if form == env.FormPhone {
+						w, h = 390, 844
+					}
+					tt := ui.NewTester(envtest.Themed(form, func(c *ui.Context) { ui.Box(c).Fill(); rule.View(c, e) }), w, h)
+					settle := func() {
+						tt.Frame()
+						for range 14 {
+							tt.Advance(50 * time.Millisecond)
+						}
+						tt.Frame()
+					}
+					click := func(role ui.Role, name string) {
+						t.Helper()
+						a, ok := tt.AccessByRole(role, name)
+						if !ok {
+							t.Fatalf("no %q: %q", name, tt.Texts())
+						}
+						tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+						settle()
+					}
+					shows := func(when, want string) {
+						t.Helper()
+						a, ok := tt.AccessByRole(ui.RolePopUpButton, "走向")
+						if !ok {
+							a, _ = tt.AccessByRole(ui.RoleMenuButton, "走向")
+						}
+						if a.Value != want {
+							t.Errorf("%s the form shows %q, want %q", when, a.Value, want)
+						}
+					}
+					settle()
+					click(ui.RolePopUpButton, "走向")
+					live = groups(left)
+					settle()
+					want, target := "拒绝", "REJECT"
+					if choice != "拒绝" {
+						want, target = "直连", "DIRECT"
+					}
+					if _, ok := tt.AccessByRole(ui.RoleRadio, choice); ok {
+						click(ui.RoleRadio, choice)
+					} else if choice == "拒绝" || form == env.FormPhone {
+						t.Fatalf("no %q in the list: %q", choice, tt.Texts())
+					} else {
+						tt.Key(0, ui.KeyEscape)
+						settle()
+					}
+					shows("chosen,", want)
+					live = groups(15)
+					settle()
+					shows("with all groups back,", want)
+					click(ui.RoleButton, "保存")
+					if got := f.CustomRules(); rule.IsOpen() || len(got) == 0 || got[0].Target != target {
+						t.Errorf("saved %+v, open %v, %s", got, rule.IsOpen(), rule.Error())
+					}
+				})
+			}
+		}
 	}
 }

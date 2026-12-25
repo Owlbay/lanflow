@@ -296,9 +296,8 @@ func TestChainHopPlaceholder(t *testing.T) {
 	a, _ := access(tt, "入口")
 	tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
 	tt.Frame()
-	if err := tt.ChooseMenuItem("香港 01"); err != nil {
-		t.Fatalf("%v: %q", err, tt.Menu())
-	}
+	tt.Type("香港 01") // more nodes than a menu is for: a list with a search field
+	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if p.chains.draft.hops[0] != "香港 01" || p.chains.draft.hops[1] != "" {
 		t.Errorf("hops: %q", p.chains.draft.hops)

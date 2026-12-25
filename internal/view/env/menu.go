@@ -15,6 +15,14 @@ type MenuOptions struct {
 	Open *bool
 }
 
+// menuMost is how many choices a menu is for; a Select of more is a Pick.
+const menuMost = 8
+
+// How wide a menu is (specs/dialogs §3.2).
+const menuMaxWidth = 280
+
+var menuMinWidth = [3]float32{FormDesktop: 176, FormTablet: 200, FormPhone: 200}
+
 // menuPad is the room around a menu's items.
 const menuPad = 6
 
@@ -51,18 +59,26 @@ func ContextMenu(c *ui.Context, row ui.Element, build func(m *ui.Menu)) ui.Eleme
 }
 
 // Item adds an item to a menu. Every menu's items are made by it, not by
-// ui.Menu's own Item, which cuts a label short of room at its end: enlarged
-// text wraps.
+// ui.Menu's own Item, which cuts a label short of room at its end: these wrap.
 func Item(m *ui.Menu, label string) *ui.MenuItem {
 	return Explain(m.Item(label), label, "")
+}
+
+// MenuText adds a text to a menu that is no item: what the row the menu is of
+// has no room for, at its top. It is read, and cannot be chosen.
+func MenuText(m *ui.Menu, text string) {
+	m.Item(text).Disabled(true).Content(func(x ui.MenuItemContent) {
+		Text(x.Context, TextCaption, text).TextColor(x.Muted)
+	})
 }
 
 // Explain gives it, the item called label, a second line, which says more of it.
 func Explain(it *ui.MenuItem, label, note string) *ui.MenuItem {
 	return it.Subtitle(note).Content(func(x ui.MenuItemContent) {
-		NodeName(x.Context, ui.Text(x.Context, label)) // or what is done to one
+		// They wrap: no menu is wide enough for all of them in every language.
+		ui.Text(x.Context, label)
 		if note != "" {
-			OneLine(x.Context, Text(x.Context, TextCaption, note)).TextColor(x.Muted)
+			Text(x.Context, TextCaption, note).TextColor(x.Muted)
 		}
 	})
 }
@@ -74,9 +90,17 @@ func DeleteItem(m *ui.Menu, label string) *ui.MenuItem {
 }
 
 // Select is a button showing *value that opens a menu of options, the chosen
-// one ticked. Changed reports a new choice.
+// one ticked, or a Pick where there are more than menuMost: a list that is open
+// stays one however many are left. Changed reports a new choice.
 func Select(c *ui.Context, label string, value *string, options []string) ui.Element {
 	b := Button(c, Btn{Kind: Secondary, OnCard: true, Chevron: true, Label: *value}).Label(label).Value(*value)
+	if len(options) > menuMost || pickingOf(c).with(b.ID()) {
+		items := make([]PickItem, len(options))
+		for i, o := range options {
+			items[i].Label = o
+		}
+		return Pick(c, b, PickOptions{Title: label, Items: items, Value: value})
+	}
 	return Menu(c, b, func(m *ui.Menu) {
 		for _, o := range options {
 			if Item(m, o).Checked(o == *value).Chosen() && o != *value {
@@ -90,37 +114,41 @@ func Select(c *ui.Context, label string, value *string, options []string) ui.Ele
 
 // menuPanel is a menu's look and the way it comes and goes.
 func menuPanel(c *ui.Context, p ui.Element) {
-	k, s := Tokens(c), Sizes(c)
+	k, s, form := Tokens(c), Sizes(c), FormOf(c)
 	p.Padding(menuPad).Radius(s.MenuRadius).Background(k.Float).Border(0, ui.Transparent).NoShadow().TextColor(k.Text)
 	Elevate(c, p, ElevPopup)
 	w, _ := c.Size()
-	p.MaxWidth(w - 2*menuEdge) // longer items are cut, or wrap
+	most := min(menuMaxWidth, w-2*menuEdge)
+	p.MinWidth(min(menuMinWidth[form], most)).MaxWidth(most) // longer items wrap
 	// Position alone: its colors change at once with the look.
-	menuMore(p, k, s)
+	line := max(k.OutlineWidth, 1) // around it under increased contrast, and in dark
+	menuMore(p, k.Float, s.MenuItem, line, s.MenuRadius-line)
 	p.AttachEdgeMargin(menuEdge).AttachedOrigin().Transition(ui.ElementTransition{
 		Duration: MotionMenu.Duration, Ease: ui.EaseOut, Position: true,
 		Enter: &ui.Motion{Scale: MenuScale}, Exit: &ui.Motion{Scale: MenuScale},
 	})
 }
 
-// menuMore fades the last item in sight into the panel while items lie below
-// it, out of the room the window has: whole at the edge, it would look like
-// the menu's end. It all fits, or is scrolled to its end: nothing fades.
-func menuMore(p ui.Element, k *TokenSet, s *SizeSet) {
+// menuMore fades the last item in sight, item high, into the ground of p, a
+// menu's panel or a list, while items lie below it, out of the room the window
+// has: whole at the edge, it would look like the end. It all fits, or is
+// scrolled to its end: nothing fades. line is how wide p's border is, and
+// radius that of the corners within. It returns where p is scrolled to.
+func menuMore(p ui.Element, ground ui.Color, item, line, radius float32) *ui.ScrollState {
 	at := ui.Local(p, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
 	p.TrackScroll(at).DrawOver(func(pt *ui.Painter, r ui.Rect) {
-		if at.Y >= at.MaxY-0.5 {
+		if item == 0 || at.Y >= at.MaxY-0.5 {
 			return
 		}
-		line := max(k.OutlineWidth, 1) // around a panel under increased contrast, and in dark
 		in := ui.Rect{X: r.X + line, Y: r.Y + line, W: r.W - 2*line, H: r.H - 2*line}
-		fade := min(s.MenuItem*1.5, in.H/2)
-		pt.Clip(in, s.MenuRadius-line, func() {
+		fade := min(item*1.5, in.H/2)
+		pt.Clip(in, radius, func() {
 			pt.FillGradient(ui.Rect{X: in.X, Y: in.Y + in.H - fade, W: in.W, H: fade}, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-				{Color: k.Float.Alpha(0), At: 0}, {Color: k.Float, At: 1},
+				{Color: ground.Alpha(0), At: 0}, {Color: ground, At: 1},
 			}}, 0)
 		})
 	})
+	return at
 }
 
 func menuItem(c *ui.Context, it ui.Element) {

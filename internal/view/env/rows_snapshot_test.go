@@ -53,8 +53,8 @@ func rowSheet(c *ui.Context, open *bool, w rowWords, v *rowValues, wrong bool) {
 			env.RowSwitch(c, w.udp, "", &v.on)
 			env.RowSwitch(c, w.udp+" 2", w.udpNote, &v.off)
 			env.RowChoice(c, env.RowChoiceOptions{Label: w.every, Value: w.everyValue, Options: []string{w.everyValue}})
-			env.RowChoice(c, env.RowChoiceOptions{Label: w.node, Empty: w.choose, Err: noNode, Open: &v.open})
-			env.RowChoice(c, env.RowChoiceOptions{Label: w.node + " 2", Value: "🇯🇵 日本 东京 IEPL 专线 03 | 三网优化 | x1.5 倍率 07", Open: &v.open, Disabled: true})
+			env.RowChoice(c, env.RowChoiceOptions{Label: w.node, Empty: w.choose, Err: noNode, Pick: &env.PickOptions{Title: w.choose, Value: &v.node}})
+			env.RowChoice(c, env.RowChoiceOptions{Label: w.node + " 2", Value: "🇯🇵 日本 东京 IEPL 专线 03 | 三网优化 | x1.5 倍率 07", Pick: &env.PickOptions{Title: w.choose, Value: &v.node}, Disabled: true})
 		}, env.RowGroupOptions{Title: w.group, Note: w.note})
 		env.RowGroup(c, func() {
 			env.RowAction(c, env.Btn{Label: w.add, Icon: "plus"})
@@ -67,8 +67,8 @@ func rowSheet(c *ui.Context, open *bool, w rowWords, v *rowValues, wrong bool) {
 }
 
 type rowValues struct {
-	name, server, empty, limit, text string
-	on, off, open                    bool
+	name, server, empty, limit, text, node string
+	on, off                                bool
 }
 
 func newRowValues() *rowValues {
