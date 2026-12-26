@@ -194,6 +194,16 @@ func (s *Service) switchCoreLocked(t coreTarget, lost bool) error {
 	}
 	_, statErr := os.Stat(s.runtime)
 	start := s.relaunchLocked
+	if wasRunning && statErr == nil {
+		switch anew, err := s.writeToldLocked(); {
+		case anew:
+			start = s.startLocked
+		case err != nil && lost:
+			return errors.Join(err, s.restartOffHelperLocked())
+		case err != nil:
+			return err
+		}
+	}
 
 	// 2. Stop the old core. The system proxy and DNS are left as they are.
 	phase(phaseInstall)
