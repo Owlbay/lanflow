@@ -307,15 +307,33 @@ func (s *Shell) feedbackPreviewButtons(c *ui.Context, o *env.DialogOptions, info
 // sendFeedback sends the report and closes the dialog, or says why not.
 func (s *Shell) sendFeedback(id string) {
 	f := &s.fb
+	mine := func() bool { return f.open && f.report != nil && f.report.ID == id } // else it was closed since
 	var sent model.FeedbackSent
-	s.fbJob("send", func() (err error) {
+	s.env.WithKey(env.KeyWork{Name: "send-feedback", Do: func() (err error) {
 		sent, err = s.api.SendFeedback(id)
 		return err
-	}, func(err error) {
-		if err != nil {
-			return
+	}, Busy: func(on bool) {
+		f.busy = ""
+		if on {
+			f.busy, f.err = "send", ""
 		}
-		f.open = false
+	}, Refused: func(err error, again func()) {
+		if mine() {
+			f.err = s.env.RefusedText(err) // the dialog's button does it again
+		} else {
+			s.env.NoteRefused("send-feedback", err, again)
+		}
+	}, Done: func(err error) {
+		switch {
+		case err != nil && mine():
+			f.err = err.Error()
+			return
+		case err != nil:
+			s.env.Failed(i18n.T("反馈没有发送"), err)
+			return
+		case mine():
+			f.open = false
+		}
 		msg := i18n.T("反馈已发送")
 		if sent.Duplicate {
 			msg = i18n.T("这份反馈之前已发送过")
@@ -325,7 +343,7 @@ func (s *Shell) sendFeedback(id string) {
 			detail += "\n" + sent.URL
 		}
 		s.toast(env.Note{Level: env.News, Title: msg, Detail: detail})
-	})
+	}})
 }
 
 // saveFeedback asks where to save the report and writes it there.

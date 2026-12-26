@@ -85,7 +85,10 @@ type ConfigSyncStatus struct {
 	ICloudUnknown bool
 	// Denied: the system does not let the folder be read, so sync stopped;
 	// Error says so.
-	Denied        bool
+	Denied bool
+	// Paused: something the file carries cannot be read on this machine
+	// (API.Unreadable), so sync waits; Error says so.
+	Paused        bool
 	ICloudDir     string
 	ICloudHasFile bool
 

@@ -1084,6 +1084,9 @@ func (s *Service) webdavTick() {
 		}
 		return
 	}
+	if s.pausedForKey() != nil {
+		return // that is said once, not as a backup that failed
+	}
 	s.alog.Infof("webdav: automatic %s backup due", set.AutoBackup)
 	s.goBackground(func() {
 		if err := s.backup(true); err != nil {

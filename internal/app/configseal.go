@@ -807,7 +807,7 @@ func (s *Service) markSealedPrimed() {
 // returns syncfile.ErrWrongPassphrase and changes nothing.
 func (s *Service) UnlockSync(passphrase string) (err error) {
 	defer func() { s.logOp("unlock sync", err) }()
-	if err := s.configLocked(); err != nil {
+	if err := s.loadsLocked(); err != nil {
 		return err
 	}
 	s.cs.runMu.Lock()

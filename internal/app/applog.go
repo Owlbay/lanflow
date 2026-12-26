@@ -34,6 +34,10 @@ func (s *Service) logOp(what string, err error) {
 		s.alog.Infof("%s: canceled by the user", what)
 		return
 	}
+	if errors.Is(err, ErrAuthNeeded) || errors.Is(err, ErrNewKey) {
+		s.alog.Infof("%s: waits for the user: %v", what, err)
+		return
+	}
 	if err != nil {
 		s.alog.Errorf("%s: failed: %v", what, err)
 		return

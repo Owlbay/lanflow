@@ -65,3 +65,19 @@ func TestUpdateFromFileOnComputers(t *testing.T) {
 		}
 	}
 }
+
+// TestImportFileAsks: an import that needs the keychain asks, and reads the file
+// then.
+func TestImportFileAsks(t *testing.T) {
+	a := envtest.NewLocked()
+	e, _ := testEnv(a)
+	p := New(e)
+	p.SetAsync(func(fn func()) { fn() }, func() (string, bool) {
+		paths, err := e.Open(mygo.OpenDialogOptions{})
+		return paths[0], err == nil
+	})
+	envtest.CheckImportAsks(t, e, a, "sub.yaml", p.importFile)
+	if n := len(a.Subscriptions()); n != 4 {
+		t.Errorf("%d subscriptions", n)
+	}
+}

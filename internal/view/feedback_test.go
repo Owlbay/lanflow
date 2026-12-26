@@ -1,6 +1,8 @@
 package view
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -9,7 +11,9 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 // TestFeedbackDialog: compose, preview everything, send only with an
@@ -180,4 +184,84 @@ func TestFeedbackPhoneCompose(t *testing.T) {
 			t.Errorf("%s: back at the compose step it begins at %v, was %v; desc %q", lang, back, top, s.fb.desc)
 		}
 	}
+}
+
+// TestFeedbackAsks: sending needs the token in the keychain, so the user is asked.
+// A no is said in the dialog, whose button sends the same report later; another
+// failure comes in its place. With the dialog closed either is notified.
+func TestFeedbackAsks(t *testing.T) {
+	a := envtest.NewLocked()
+	a.Held = false
+	set := a.Settings()
+	set.Feedback.Endpoint = "https://reports.example.com"
+	if err := a.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	was, broken := a.FeedbackInfo().LastSentAt, &brokenFeedback{Locked: a}
+	s := New(broken, Options{Mac: true, Sync: true})
+	t.Cleanup(s.Close)
+	tt := newSketchTester(t, s.View, DefaultWidth, DefaultHeight)
+	send := func(ask func() error) {
+		t.Helper()
+		a.Held, a.Ask = true, ask
+		answer(t, tt, "发送")
+		waitText(t, tt, keychainQuestion)
+		if s.fb.err != "" {
+			t.Errorf("sent again, and still %q", s.fb.err)
+		}
+		questionYes(t, tt)
+		settleToast(tt)
+		settleToast(tt)
+	}
+	s.OpenFeedback("网页打不开")
+	tt.Frame()
+	click(t, tt, "预览将要发送的内容")
+	tt.Frame()
+	send(a.Refuse)
+	if !s.fb.open || s.fb.busy != "" || !tt.HasText("钥匙串没有授权") || len(popped(s)) != 0 || !a.FeedbackInfo().LastSentAt.Equal(was) {
+		t.Fatalf("a no: open %v, busy %q, told %q, %q", s.fb.open, s.fb.busy, popped(s), tt.Texts())
+	}
+	broken.err = errors.New("401")
+	send(nil)
+	if !s.fb.open || s.fb.err != "401" || tt.HasText("钥匙串没有授权") {
+		t.Fatalf("a failure: open %v, %q", s.fb.open, s.fb.err)
+	}
+	broken.err = nil
+	send(nil)
+	if s.fb.open || !tt.HasText("反馈已发送") || a.FeedbackInfo().LastSentAt.Equal(was) {
+		t.Fatalf("a yes: open %v, %q", s.fb.open, tt.Texts())
+	}
+
+	id := s.fb.report.ID
+	for want, x := range map[string]struct {
+		held bool
+		err  error
+	}{"钥匙串没有授权": {held: true}, "反馈没有发送": {err: errors.New("401")}} {
+		s.notes.cards = nil
+		a.Held, a.Ask, broken.err = x.held, a.Refuse, x.err
+		s.sendFeedback(id)
+		if x.held {
+			waitText(t, tt, keychainQuestion)
+			questionYes(t, tt)
+		}
+		settleToast(tt)
+		settleToast(tt)
+		if !slices.Equal(popped(s), []string{want}) {
+			t.Errorf("closed: told %q, want %q", popped(s), want)
+		}
+	}
+}
+
+// brokenFeedback fails to send with err.
+type brokenFeedback struct {
+	*envtest.Locked
+	err error
+}
+
+func (a *brokenFeedback) SendFeedback(id string) (model.FeedbackSent, error) {
+	sent, err := a.Locked.SendFeedback(id)
+	if err == nil {
+		err = a.err
+	}
+	return sent, err
 }

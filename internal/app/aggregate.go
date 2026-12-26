@@ -31,7 +31,7 @@ func (s *Service) AggregateSpec(id string) (model.AggregateSpec, error) {
 	}
 	spec, ok := s.d.store.AggregateSpec(id)
 	if !ok && s.aggregateLocked(id) {
-		return model.AggregateSpec{}, errAggregateLocked
+		return model.AggregateSpec{}, s.aggregateError()
 	}
 	if !ok {
 		return model.AggregateSpec{}, errors.New(i18n.T("聚合订阅的设置丢失了，请重新添加来源。"))
@@ -81,8 +81,11 @@ func (s *Service) SaveAggregate(in model.Subscription, spec model.AggregateSpec,
 			return sub, errors.New(i18n.T("这不是聚合订阅。"))
 		}
 		if s.aggregateLocked(in.ID) {
-			return sub, errAggregateLocked // the store would refuse it as well
+			return sub, s.aggregateError() // the store would refuse it as well
 		}
+	}
+	if err := s.needKey(); err != nil {
+		return sub, err
 	}
 	pv, data, err := profile.BuildAggregate(spec, s.gatherAggregate(in, spec), i18n.Tf)
 	if err != nil {

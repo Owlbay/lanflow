@@ -173,7 +173,7 @@ func TestKeychainDeniedStartWithoutPasswords(t *testing.T) {
 	must(t, s.updateSettings(func(set *model.Settings) { set.Advanced.Authentication = nil }))
 	s.Shutdown()
 	s, _ = l.open(newLockedKeychain(l.ks.m))
-	if !s.locked {
+	if !s.locked.Load() {
 		t.Fatal("nothing is locked")
 	}
 	s.bootstrap()

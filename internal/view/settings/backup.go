@@ -207,25 +207,36 @@ func (p *Page) phoneDavPassword(c *ui.Context) {
 		env.RowGroup(c.Key("clear"), func() {
 			env.RowAction(c, env.Btn{Kind: env.Danger, Label: i18n.T("清除密码"), OnClick: func() {
 				p.sub = nil
-				p.setDavPassword("")
+				p.setDavPassword("", nil)
 			}})
 		})
 	}
 }
 
-// phoneSaveDavPassword stores pw and closes its page.
+// phoneSaveDavPassword stores pw and closes its page then.
 func (p *Page) phoneSaveDavPassword(pw string) {
-	p.f2.davPass = ""
-	p.sub = nil
-	p.setDavPassword(pw)
+	page := p.sub
+	p.setDavPassword(pw, func() {
+		if p.sub == page {
+			p.sub = nil
+		}
+	})
 }
 
-// setDavPassword stores pw, or with "" forgets the one stored.
-func (p *Page) setDavPassword(pw string) {
+// setDavPassword stores pw, or with "" forgets the one stored. Until it is
+// stored it stays in its field; saved runs then, nil for nothing.
+func (p *Page) setDavPassword(pw string, saved func()) {
 	e, f := p.e, &p.f2
 	f.davEdits++
-	e.Then(func() error { return e.API.SetWebDAVPassword(pw) }, func(err error) {
-		f.davEdits++ // which of the two a test since had is not known
+	e.WithKey(env.KeyWork{Name: "webdav-password", Do: func() error { return e.API.SetWebDAVPassword(pw) }, Done: func(err error) {
+		f.davEdits++                                   // which of the two a test since had is not known
+		if err == nil && pw != "" && f.davPass == pw { // not another typed since
+			f.davPass = ""
+			f.davPassSession++
+		}
+		if err == nil && saved != nil {
+			saved()
+		}
 		switch {
 		case err != nil:
 			e.Toast(err.Error(), true)
@@ -234,7 +245,7 @@ func (p *Page) setDavPassword(pw string) {
 		default:
 			e.Toast(i18n.T("密码已保存"), false)
 		}
-	})
+	}})
 }
 
 // phoneBackupList is 管理备份… on a phone, a page of what backupListDialog has.
@@ -316,14 +327,9 @@ func (p *Page) backupConfigDialog(c *ui.Context, _ *ui.Theme, s model.Settings, 
 				}).Autocorrect(false).Capitalize(ui.CapitalizeNone))
 			})
 			env.RowGroup(c, func() {
-				secretRow(c, i18n.T("密码"), i18n.T("输入新密码"), f.davPassSession, &f.davPass, info.HasPassword, func() {
-					pw := f.davPass
-					f.davPass = ""
-					f.davPassSession++
-					p.setDavPassword(pw)
-				})
+				secretRow(c, i18n.T("密码"), i18n.T("输入新密码"), f.davPassSession, &f.davPass, info.HasPassword, func() { p.setDavPassword(f.davPass, nil) })
 				if info.HasPassword {
-					env.RowAction(c, env.Btn{Label: i18n.T("清除密码"), OnClick: func() { p.setDavPassword("") }})
+					env.RowAction(c, env.Btn{Label: i18n.T("清除密码"), OnClick: func() { p.setDavPassword("", nil) }})
 				}
 			}, env.RowGroupOptions{Note: davPasswordNote(e, info)})
 			var notes []string
@@ -463,8 +469,18 @@ func (p *Page) davTest() {
 		}
 		of := f.davConfig(p.e.API.Settings().WebDAV)
 		of.edits = edits
-		p.e.Then(p.e.API.TestWebDAV, func(err error) {
+		p.e.WithKey(env.KeyWork{Name: "webdav", Do: p.e.API.TestWebDAV, Busy: func(on bool) {
 			f.davBusy = ""
+			if on {
+				f.davBusy = "test"
+			}
+		}, Refused: func(err error, again func()) {
+			if f.davOpen { // the row does it again
+				f.davTested, f.davTestedOf, f.davTestedLAN = env.RowResult{Text: p.e.RefusedText(err), Failed: true}, of, false
+			} else {
+				p.e.NoteRefused("webdav", err, again)
+			}
+		}, Done: func(err error) {
 			if of != f.davConfig(p.e.API.Settings().WebDAV) {
 				return
 			}
@@ -481,7 +497,7 @@ func (p *Page) davTest() {
 			default:
 				p.e.Toast(res.Text, false)
 			}
-		})
+		}})
 	})
 }
 
@@ -489,10 +505,13 @@ func (p *Page) davTest() {
 // done is what a success does, on the UI thread. The busy mark and the error are the page's state:
 // they are written there too, not by the job. The error is toasted as well.
 func (p *Page) davJobThen(kind string, job func() error, done func()) {
-	p.f2.davBusy = kind
 	p.f2.davErr = ""
-	p.e.Then(job, func(err error) {
+	p.e.WithKey(env.KeyWork{Name: "webdav", Do: job, Busy: func(on bool) {
 		p.f2.davBusy = ""
+		if on {
+			p.f2.davBusy = kind
+		}
+	}, Done: func(err error) {
 		if err != nil {
 			p.f2.davErr = err.Error()
 			p.e.ToastError(err)
@@ -501,7 +520,7 @@ func (p *Page) davJobThen(kind string, job func() error, done func()) {
 		if done != nil {
 			done()
 		}
-	})
+	}})
 }
 
 // davListJob runs first (nil: nothing), then fetches the remote list and

@@ -242,7 +242,7 @@ func (p *trayPanel) captureRow(c *ui.Context, closing bool) {
 			p.mu.Lock()
 			p.pendingCapture = true
 			p.mu.Unlock()
-			p.runWithClear(func() error { return p.h.hostAPI().SetCapture(false) }, i18n.T("已关闭解密"), func() {
+			p.runWithClear(endCapture(p.h.hostAPI(), p.askWindow), i18n.T("已关闭解密"), func() {
 				p.mu.Lock()
 				p.pendingCapture = false
 				p.mu.Unlock()
@@ -357,7 +357,7 @@ func (p *trayPanel) subscriptionButton(c *ui.Context, subs []model.Subscription,
 		for _, sub := range subs {
 			id, name := sub.ID, sub.Name
 			if env.Item(m, sub.Name).Checked(sub.Current).Chosen() {
-				p.h.runJob(func() error { return p.h.hostAPI().UseSubscription(id) }, i18n.Tf("已切换到 %s", name))
+				p.h.runJob(useSubscription(p.h.hostAPI(), id, p.askWindow), i18n.Tf("已切换到 %s", name))
 			}
 		}
 	}, env.MenuOptions{Height: height})

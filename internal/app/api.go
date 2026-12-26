@@ -787,6 +787,14 @@ type API interface {
 	// OpenPermissionSettings opens the page of id in the system settings.
 	OpenPermissionSettings(id Permission) error
 
+	// Unreadable is what is stored here and cannot be decrypted, and why
+	// (TopicSettings, TopicSubs, TopicProxies, TopicPerms).
+	Unreadable() model.Unreadable
+	// NewLocalKey makes a new key in place of the one that is lost, after the
+	// user has agreed to what a NewKeyError said, and nothing when there is one.
+	// Window only.
+	NewLocalKey() error
+
 	// Shutdown restores the system proxy if Lanflow set it and stops the
 	// core. Called once when the app quits.
 	Shutdown()

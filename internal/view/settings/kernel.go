@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
 
@@ -57,8 +58,10 @@ func (p *Page) exportDialog(c *ui.Context, _ *ui.Theme) {
 	env.Dialog(c.Key("export"), &p.export.open, env.DialogOptions{Title: i18n.T("导出设置"),
 		OK: &env.Btn{Label: i18n.T("导出…"), OnClick: func() {
 			include := p.export.subs
-			p.export.open = false
-			go p.exportSettings(include)
+			p.readingConfig(func() {
+				p.export.open = false
+				go p.exportSettings(include)
+			})
 		}}},
 		func() { p.exportRows(c, dialogNote) }, nil)
 }
@@ -68,9 +71,17 @@ func (p *Page) phoneExport(c *ui.Context) {
 	p.exportRows(c, phoneFoot)
 	wideButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("导出…"), OnClick: func() {
 		include := p.export.subs
-		p.sub = nil
-		go p.exportSettings(include)
+		p.readingConfig(func() {
+			p.sub = nil
+			go p.exportSettings(include)
+		})
 	}})
+}
+
+// readingConfig does then, an export of the settings, once what that holds can
+// be read (app's configLocked); until then the form stays.
+func (p *Page) readingConfig(then func()) {
+	p.e.Reading("export", func(u model.Unreadable) bool { return u.Auth || len(u.Links)+len(u.Nodes) > 0 }, then, nil)
 }
 
 // exportSettings asks where to save and writes the file. The system
@@ -96,8 +107,11 @@ func (p *Page) importSettings() {
 		return
 	}
 	e.Run(func() error {
-		defer e.DropTemp(paths[0])
 		summary, err := e.API.ImportSettings(paths[0])
+		if env.AsksFirst(err) {
+			return err // and read again
+		}
+		e.DropTemp(paths[0])
 		if err != nil {
 			return err
 		}

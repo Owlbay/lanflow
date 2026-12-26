@@ -258,7 +258,7 @@ func (s *Service) dataSnapshot(dir string, includeContent, firstContent bool) (*
 	// The option is the bundle's: once on, every device carries content.
 	snap.includeContent = includeContent || snap.manifest.Options.IncludeContent || (!snap.hasManifest && firstContent)
 	if snap.local, snap.localSide, err = collectLocal(bs, snap.includeContent, key); err != nil {
-		return nil, err
+		return nil, s.itemsError(err)
 	}
 	return snap, nil
 }
@@ -807,7 +807,7 @@ func (a *dataApplier) backup(snap *dataSnap) error {
 		}
 		data := old.Plain
 		if vault != nil {
-			sealed, err := vault.SealString("sync-backup/"+op.kind+"/"+op.id, string(old.Plain))
+			sealed, err := vault.SealString(backupAAD(op.kind, op.id), string(old.Plain))
 			if err != nil {
 				return fail(err)
 			}
@@ -952,6 +952,11 @@ func (s *Service) applyDataPlan(planID string, choices map[string]string, itself
 	snap, err := s.dataSnapshot(rec.dir, rec.includeContent, false)
 	if err != nil {
 		return res, s.authNeeded(err)
+	}
+	if !itself {
+		if err := s.needKey(); err != nil {
+			return res, err // the plan stays
+		}
 	}
 	s.dropDataPlan(planID)
 	if snap.fingerprint() != rec.fp {

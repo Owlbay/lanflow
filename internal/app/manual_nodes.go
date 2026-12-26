@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
@@ -62,6 +63,11 @@ func (s *Service) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 			return n, fmt.Errorf(i18n.T("已存在名为「%s」的手动节点，请换一个名称。"), x.Name)
 		}
 		seen[x.Name] = true
+	}
+	if newNodeSecret(prev, n) {
+		if err := s.needKey(fillsNode + n.ID); err != nil {
+			return n, err
+		}
 	}
 	profile.AssignNodeIDs(next) // what is stored is what the core takes (inputsOf)
 
@@ -183,6 +189,15 @@ func (s *Service) DeleteManualNode(id string) error {
 	}
 	s.onManualNodeDeleted(id)
 	return err
+}
+
+// newNodeSecret reports whether n has a credential that prev, nil for none, does
+// not have.
+func newNodeSecret(prev *model.ManualNode, n model.ManualNode) bool {
+	return slices.ContainsFunc(syncfile.ManualNodeSecretFields, func(f string) bool {
+		v := *modelSecretPtr(&n, f)
+		return v != "" && (prev == nil || v != *modelSecretPtr(prev, f))
+	})
 }
 
 func (s *Service) onManualNodeSaved(prev *model.ManualNode, cur model.ManualNode) {

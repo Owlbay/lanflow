@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
@@ -206,16 +207,29 @@ func (p *Page) applyAdvanced() {
 		e.Toast(err.Error(), true)
 		return
 	}
+	// A list the user left alone may be another by now, or readable again.
+	typed := p.adv.auth
+	kept := typed == joinLines(p.advLoaded.Authentication)
+	if kept {
+		a.Authentication = s.Advanced.Authentication
+	}
 	s.Advanced = a
 	p.applying = true
 	// Through the page's save queue, in order with the other saves.
 	p.saveThen(s, func(err error) {
 		p.applying = false
+		if errors.Is(err, app.ErrAuthCanceled) {
+			return // the user is asked first; the form stays
+		}
 		if err != nil {
 			e.Toast(err.Error(), true)
 			return
 		}
 		p.advLoaded = a
+		if auth := joinLines(a.Authentication); kept && p.adv.auth == typed && auth != typed {
+			p.adv.auth = auth
+			p.advSession++
+		}
 	})
 }
 
@@ -228,6 +242,16 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 	// matching, outbound interface or DNS listener to set there. iOS keeps
 	// them, as before.
 	android := e.Mobile && env.Material()
+	auth := func() {
+		p.textRow(c, t, i18n.T("代理认证"), i18n.T("每行一个 用户名:密码"), "adv-auth", &f.auth, 2, false)
+	}
+	authBanner := func() {
+		text, act := i18n.T("已保存的代理认证读不到。"), func() { e.KeyButton(c, nil) }
+		if u := e.API.Unreadable(); u.ToEnter() {
+			text, act = app.UnreadableText(u.Reason)+"\n"+i18n.T("请重新填写代理认证，在此之前使用这些账号的设备和应用连不上代理。"), nil
+		}
+		p.sectionBanner(c.Key("auth-locked"), st.AuthLocked, "warn", text, act)
+	}
 	ui.Column(c.Key(p.advSession)).Gap(env.Sizes(c).CardGap).Children(func() {
 		e.Kit.Banner(c, "info", i18n.T("留空即使用内核默认值。"), nil)
 		if !android {
@@ -238,11 +262,16 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 					p.textRow(c, t, i18n.T("允许的局域网地址"), i18n.T("只有这些网段可以使用代理，每行一个"), "adv-lan-allow", &f.lanAllowed, 2, false)
 					p.textRow(c, t, i18n.T("禁止的局域网地址"), i18n.T("每行一个网段"), "adv-lan-deny", &f.lanDisallowed, 2, false)
 				}
-				p.textRow(c, t, i18n.T("代理认证"), i18n.T("每行一个 用户名:密码"), "adv-auth", &f.auth, 2, false)
+				auth()
 				p.textRow(c, t, i18n.T("免认证的地址"), i18n.T("每行一个网段，例如 127.0.0.1/32"), "adv-skip-auth", &f.skipAuth, 2, false)
-				p.sectionBanner(c.Key("auth-locked"), st.AuthLocked, "warn", i18n.T("已保存的代理认证读不到，使用这些账号的设备和应用暂时连不上代理。完全退出 Lanflow 再重新打开，并允许它读取密钥，就会恢复；在这里重新填写会替换原来的认证。"), nil)
+				authBanner()
 				// iOS and Android share no proxy with the network.
 				p.sectionBanner(c.Key("lan-auth"), !st.AuthLocked && !e.Mobile && s.AllowLAN && len(lines(f.auth)) == 0, "warn", i18n.T("已允许局域网连接但没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), nil)
+			})
+		} else if st.AuthLocked { // which came by way of a sync file: entered here, or it is never over
+			e.Kit.Section(c.Key("auth-only"), "", "", func() {
+				auth()
+				authBanner()
 			})
 		}
 		if !e.Mobile { // no system proxy, PAC or TUN of its own on iOS and Android: the system VPN

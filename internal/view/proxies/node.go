@@ -132,11 +132,15 @@ type nodeItem struct {
 	kindSize         float32 // the size kind is whole at, if not the usual one
 	isGroup, builtin bool
 	cur, fixed       bool
+	locked           string // the ID of the manual node, whose password cannot be read
 }
 
 func (p *Page) nodeItem(v *groupView, n string, px model.ProxySnapshot) nodeItem {
 	it := nodeItem{name: n, Proxy: px.Proxies[n], cur: n == v.now, fixed: v.CanFix() && v.fixed == n}
 	it.kind, it.isGroup, it.builtin = memberKind(n, px, p.groupNameSet)
+	if mn, ok := p.manualByName[n]; ok && !it.isGroup && p.unreadable.NodeLocked(mn.ID) {
+		it.locked = mn.ID
+	}
 	return it
 }
 
@@ -185,6 +189,10 @@ func (p *Page) delayButton(c *ui.Context, it nodeItem, padX, padY float32, histo
 	k := env.Tokens(c)
 	if it.builtin {
 		return // they have none
+	}
+	if it.locked != "" {
+		p.lockedButton(c, it, padX, padY)
+		return
 	}
 	d := ui.ButtonBase(c.Key("delay")).Label(i18n.Tf("重新测速 %s", it.name)).Padding(padY, padX).Margin(-padY, -padX).
 		Gap(6).AlignItems(ui.Center).Justify(ui.End).Shrink(0).Radius(env.RadiusFull).Cursor(ui.CursorPointer)
@@ -408,6 +416,20 @@ func (p *Page) nodeCard(c *ui.Context, v *groupView, n string, px model.ProxySna
 // goes under it, for which the card has the height.
 func (p *Page) phoneCardLow(c *ui.Context, card ui.Element, v *groupView, it nodeItem, padY float32) {
 	card.Justify(ui.SpaceBetween)
+	if it.locked != "" { // two lines, whatever the language
+		ui.Column(c).Gap(2).MarginTop(-2).PassThrough().Children(func() { // the mark clear of the text, the card no higher
+			lockedText(c)
+			ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).PassThrough().Children(func() {
+				if it.cur {
+					p.checkMark(c).MarginY(-1)
+				} else {
+					ui.Box(c)
+				}
+				p.lockedButton(c, it, cardPad, padY)
+			})
+		})
+		return
+	}
 	ui.Row(c).GapX(kindGap).Wrap().AlignItems(ui.Center).PassThrough().Children(func() {
 		room := phoneCardRoom(c) - kindGap - delayWidth(c)
 		if it.cur {
@@ -462,7 +484,9 @@ func delayWidth(c *ui.Context) float32 {
 
 // nodeKind is a node's protocol; the fixed node that does not work says so.
 func (p *Page) nodeKind(c *ui.Context, v *groupView, it nodeItem) {
-	if it.fixed && v.fixedDown() {
+	if it.locked != "" {
+		lockedText(c)
+	} else if it.fixed && v.fixedDown() {
 		env.Tag(c, i18n.T("固定不可用"), "orange").IgnoreInput(true)
 	} else if it.short != "" {
 		env.Text(c, env.TextCaption, it.short).Label(it.kind).TextColor(env.Tokens(c).Muted).SingleLine().Shrink(0).IgnoreInput(true)
@@ -507,7 +531,7 @@ func (p *Page) nodeRow(c *ui.Context, v *groupView, i int, px model.ProxySnapsho
 				}
 			})
 		}
-		if phone {
+		if phone || it.locked != "" {
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).PassThrough().Children(func() {
 				title()
 				p.nodeKind(c, v, it)

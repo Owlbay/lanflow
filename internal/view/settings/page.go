@@ -6,6 +6,7 @@
 package settings
 
 import (
+	"errors"
 	"runtime"
 	"slices"
 	"strings"
@@ -532,10 +533,12 @@ type saveReq struct {
 	s    model.Settings
 	base model.Settings
 	done func(err error)
+	late func(err error) // done, of what the user was asked about first
 }
 
 // save applies s at once. The error is toasted unless onErr takes it;
-// onErr runs on the UI thread.
+// onErr runs on the UI thread. Of a save that the user is asked about first
+// (env.AsksFirst) neither hears until then.
 func (p *Page) save(s model.Settings, ok string, onErr func(error)) {
 	p.saveThen(s, func(err error) {
 		switch {
@@ -543,6 +546,7 @@ func (p *Page) save(s model.Settings, ok string, onErr func(error)) {
 			if ok != "" {
 				p.e.Toast(ok, false)
 			}
+		case errors.Is(err, app.ErrAuthCanceled):
 		case onErr != nil:
 			onErr(err)
 		default:
@@ -561,6 +565,10 @@ func (p *Page) save(s model.Settings, ok string, onErr func(error)) {
 // s becomes the draft, which the controls show and build their next
 // snapshot on; the draft goes only when no save is left, as the API's
 // settings then hold all of them.
+//
+// Where the user is asked first, the save leaves the queue undone, with
+// app.ErrAuthCanceled: nobody tells of a no. Upon a yes it is made after all,
+// and done called once more.
 func (p *Page) saveThen(s model.Settings, done func(err error)) {
 	cp := s
 	if !p.hasShown {
@@ -571,7 +579,7 @@ func (p *Page) saveThen(s model.Settings, done func(err error)) {
 	// difference would count as this control's change.
 	base := p.shown
 	p.draft = &cp
-	p.saveQ = append(p.saveQ, saveReq{s: cp, base: base, done: done})
+	p.saveQ = append(p.saveQ, saveReq{s: cp, base: base, done: done, late: done})
 	p.pumpSaves()
 }
 
@@ -602,11 +610,31 @@ func (p *Page) pumpSaves() {
 		} else if err != nil {
 			p.redraft()
 		}
+		if env.AsksFirst(err) {
+			p.saveAsked(req, err)
+			err = app.ErrAuthCanceled
+		}
 		if done != nil {
 			done(err)
 		}
 		p.pumpSaves()
 	})
+}
+
+// saveAsked has the user asked for req, which ended with err, and saves it upon
+// a yes: only its own change, whatever was saved meanwhile.
+func (p *Page) saveAsked(req saveReq, err error) {
+	p.e.WithKey(env.KeyWork{Do: func() error {
+		if was := err; was != nil {
+			err = nil
+			return was
+		}
+		return p.e.API.UpdateSettings(req.base, req.s)
+	}, Done: func(err error) {
+		if req.late != nil {
+			req.late(err)
+		}
+	}})
 }
 
 // afterSaves calls then on the UI thread once every save queued now is

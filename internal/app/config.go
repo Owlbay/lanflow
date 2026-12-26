@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,6 +50,30 @@ func (s *Service) UpdateSettings(base, next model.Settings) error {
 	return s.saveSettingsWith(func(cur model.Settings) model.Settings {
 		return model.MergeSettings(cur, base, next)
 	}, false)
+}
+
+// RestoreSettings is UpdateSettings to take a write back whose place an
+// authentication had that could not be read, so that next lacks it. It comes
+// back while the service still has it, sealed (lockedAuth), or opened since,
+// when that had another in its place (hadAuth); authLost is that it has not, and
+// the present one stays: without one the proxy would be open. It is for undo
+// (internal/rpc) and not part of API.
+func (s *Service) RestoreSettings(base, next model.Settings) (authLost bool, err error) {
+	err = s.saveSettingsWith(func(cur model.Settings) model.Settings {
+		in := model.MergeSettings(cur, base, next)
+		if was := cur.Advanced.Authentication; !slices.Equal(in.Advanced.Authentication, was) {
+			s.mu.RLock()
+			sealed, had := s.lockedAuth.kept(in.Advanced.Authentication), s.hadAuth
+			s.mu.RUnlock()
+			if authLost = sealed == nil && len(had) == 0; authLost {
+				in.Advanced.Authentication = was
+			} else if sealed == nil {
+				in.Advanced.Authentication = slices.Clone(had)
+			}
+		}
+		return in
+	}, false)
+	return authLost, err
 }
 
 // NormalizeSettings is what the service stores when asked to save s:
@@ -122,11 +147,18 @@ func (s *Service) saveSettingsFor(edit func(cur model.Settings) model.Settings, 
 		s.followLists(old.Probe)
 		s.followHistory()
 		s.tellVPNNotices()
+		s.authEntered()
+		s.keyEntered()
 	}()
 
 	in := normalizeSettings(edit(copySettings(old)))
 	if err := s.checkSettingsChange(old, in); err != nil {
 		return err
+	}
+	if auth := in.Advanced.Authentication; !remote && len(auth) > 0 && !slices.Equal(auth, old.Advanced.Authentication) {
+		if err := s.needKey(fillsAuth); err != nil {
+			return err
+		}
 	}
 	// persist first so a failed apply still keeps the user's choice
 	if err := s.storeSettings(old, in, running); err != nil {

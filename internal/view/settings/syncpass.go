@@ -157,7 +157,7 @@ func (p *Page) syncPassphraseRows(c *ui.Context, st model.ConfigSyncStatus, busy
 			e.Confirm(i18n.T("关闭口令加密？"),
 				i18n.T("加密的链接和 WebDAV 密码会从同步文件中移除。还没有取回链接的设备，需要重新输入。"),
 				i18n.T("关闭加密"), true, func() {
-					p.syncJob(func() error { return e.API.SetSyncPassphrase("") }, "")
+					p.syncJob(i18n.T("口令加密没有关闭"), func() error { return e.API.SetSyncPassphrase("") }, "")
 				})
 		}
 	}
@@ -172,7 +172,7 @@ func (p *Page) syncPassphraseRows(c *ui.Context, st model.ConfigSyncStatus, busy
 		e.Confirm(i18n.T("在本机忘记同步口令？"),
 			i18n.T("本机已有的订阅链接保留；之后同步文件中新增或修改的链接，需要重新输入口令才能取回。"),
 			i18n.T("忘记口令"), false, func() {
-				p.syncJob(func() error { return e.API.ForgetSyncPassphrase() }, i18n.T("已在本机忘记同步口令"))
+				p.syncJob(i18n.T("没能忘记同步口令"), func() error { return e.API.ForgetSyncPassphrase() }, i18n.T("已在本机忘记同步口令"))
 			})
 	}
 	passDesc := i18n.T("本机已解锁，启动时无需输入")
@@ -242,9 +242,9 @@ func (p *Page) submitPass() {
 	case mode.needsConfirm() && pass != confirm:
 		d.err, d.errAgain = i18n.T("两次输入的口令不一致。"), true
 	default:
-		d.err, d.busy = "", true
+		d.err = ""
 	}
-	if !d.busy {
+	if d.err != "" {
 		return
 	}
 	ok := i18n.T("同步口令正确，已解锁订阅链接")
@@ -257,7 +257,7 @@ func (p *Page) submitPass() {
 		ok = i18n.T("配置已导入")
 	}
 	var importSummary string
-	e.Then(func() error {
+	e.WithKey(env.KeyWork{Name: "sync-pass", Do: func() error {
 		switch mode {
 		case passUnlock:
 			return e.API.UnlockSync(pass)
@@ -273,7 +273,12 @@ func (p *Page) submitPass() {
 		default:
 			return e.API.SetSyncPassphrase(pass)
 		}
-	}, func(err error) {
+	}, Busy: func(on bool) { d.busy = on }, Refused: func(err error, _ func()) {
+		d.failed = e.RefusedText(err)
+		if !d.open {
+			e.Toast(d.failed, true)
+		}
+	}, Done: func(err error) {
 		// d is the dialog the job started from, which Escape may have
 		// closed meanwhile: its error is then toasted instead.
 		closed := !d.open
@@ -282,7 +287,6 @@ func (p *Page) submitPass() {
 				e.Toast(d.err+d.failed, true) // one of them
 			}
 		}()
-		d.busy = false
 		switch {
 		case errors.Is(err, syncfile.ErrWrongPassphrase):
 			d.err = i18n.T("同步口令不正确，请重新输入。")
@@ -297,7 +301,7 @@ func (p *Page) submitPass() {
 			}
 			e.Toast(ok, false)
 		}
-	})
+	}})
 }
 
 // passphraseDialog draws the dialog that sets, changes or enters the

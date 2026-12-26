@@ -344,8 +344,8 @@ func (p *Page) importOverrideFile() {
 	}
 	path := paths[0]
 	e.FlushUndo()
-	e.Run(func() error {
-		defer e.DropTemp(path)
+	e.Run(func() (err error) {
+		defer func() { e.UsedTemp(path, err) }()
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return i18n.Error(i18n.Tf("读取文件失败：%v", err))
@@ -505,23 +505,21 @@ func (p *Page) importOverrideLink(done func()) {
 		return
 	}
 	name := overrideLinkName(u, d.name)
-	d.busy = true
 	// The dialog cannot be closed while busy, so it is still this one.
 	var saved model.Override
 	e.FlushUndo()
-	e.Then(func() error {
+	e.WithKey(env.KeyWork{Name: "override-link", Do: func() error {
 		var err error
 		saved, err = e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideURL, URL: u})
 		return err
-	}, func(err error) {
-		d.busy = false
+	}, Busy: func(on bool) { d.busy = on }, Done: func(err error) {
 		if err != nil {
 			d.err = err.Error() // shown inline
 			return
 		}
 		done()
 		e.Toast(importedScriptNote(saved, i18n.Tf("已导入「%s」", name)), false)
-	})
+	}})
 }
 
 // importedScriptNote tells the user when a link turned out to serve a script:

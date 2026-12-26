@@ -108,21 +108,32 @@ func (p *Page) phoneFeedback(c *ui.Context, t *ui.Theme, s model.Settings) {
 	})
 }
 
-// saveFeedbackToken stores the token typed.
-func (p *Page) saveFeedbackToken() {
+// saveFeedbackToken stores the token typed. Until it is stored it stays in its
+// field; saved runs then, nil for nothing.
+func (p *Page) saveFeedbackToken(saved func()) {
 	f := &p.fbk
 	tok := f.token
 	if strings.TrimSpace(tok) == "" {
 		return
 	}
-	f.token = ""
-	f.tokenSession++
-	p.e.Try(i18n.T("访问令牌没有保存"), func() error { return p.e.API.SetFeedbackToken(tok) }, nil)
+	p.e.WithKey(env.KeyWork{Name: "feedback-token", Do: func() error { return p.e.API.SetFeedbackToken(tok) }, Done: func(err error) {
+		if err != nil {
+			p.e.Failed(i18n.T("访问令牌没有保存"), err)
+			return
+		}
+		if f.token == tok { // not another typed since
+			f.token = ""
+			f.tokenSession++
+		}
+		if saved != nil {
+			saved()
+		}
+	}})
 }
 
 // clearFeedbackToken forgets the one stored.
 func (p *Page) clearFeedbackToken() {
-	p.e.Try(i18n.T("访问令牌没有清除"), func() error { return p.e.API.SetFeedbackToken("") }, nil)
+	p.e.WithKey(env.KeyWork{Name: "feedback-token", Failed: i18n.T("访问令牌没有清除"), Do: func() error { return p.e.API.SetFeedbackToken("") }})
 }
 
 // phoneFeedbackToken is the token's page on a phone: a new one to type
@@ -135,10 +146,12 @@ func (p *Page) phoneFeedbackToken(c *ui.Context) {
 		ph = "••••••••"
 	}
 	save := func() {
-		if strings.TrimSpace(f.token) != "" {
-			p.sub = nil
-			p.saveFeedbackToken()
-		}
+		page := p.sub
+		p.saveFeedbackToken(func() {
+			if p.sub == page {
+				p.sub = nil
+			}
+		})
 	}
 	env.RowGroup(c, func() {
 		if env.RowInput(c, &f.token, env.RowInputOptions{Label: i18n.T("访问令牌"), Placeholder: ph}).Password().Submitted() {
@@ -199,7 +212,7 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 				tokNote = i18n.T("可选，保存在系统钥匙串中")
 			}
 			env.RowGroup(c, func() {
-				secretRow(c, i18n.T("访问令牌"), i18n.T("输入令牌"), f.tokenSession, &f.token, info.TokenSet, p.saveFeedbackToken)
+				secretRow(c, i18n.T("访问令牌"), i18n.T("输入令牌"), f.tokenSession, &f.token, info.TokenSet, func() { p.saveFeedbackToken(nil) })
 				if info.TokenSet {
 					env.RowAction(c, env.Btn{Label: i18n.T("清除令牌"), OnClick: p.clearFeedbackToken})
 				}

@@ -232,6 +232,8 @@ var apiMethods = []Method{
 	{Name: "RunPermissionOp", Params: []Param{{Name: "op", Type: "PermissionOp"}}, Error: true, Level: LevelUI, Doc: "RunPermissionOp does op, for what the user clicked just now. The system prompts for it though the permission is given, so it waits its turn as RequestPermissions does and ends like it. There is nothing to say of what op is about: the service knows. nil also when there is nothing to do. Window only."},
 	{Name: "CancelPermission", Params: []Param{{Name: "id", Type: "Permission"}}, Error: true, Level: LevelUI, Doc: "CancelPermission stops waiting for the user's answer about id and its operations. Where the system cannot take its prompt back, a later answer is only noted. What the user has agreed to already goes on, and who waits for it with it (PermissionStatus.Agreed)."},
 	{Name: "OpenPermissionSettings", Params: []Param{{Name: "id", Type: "Permission"}}, Error: true, Level: LevelUI, Doc: "OpenPermissionSettings opens the page of id in the system settings."},
+	{Name: "Unreadable", Results: []string{"model.Unreadable"}, Level: LevelRead, Doc: "Unreadable is what is stored here and cannot be decrypted, and why (TopicSettings, TopicSubs, TopicProxies, TopicPerms)."},
+	{Name: "NewLocalKey", Error: true, Level: LevelUI, Doc: "NewLocalKey makes a new key in place of the one that is lost, after the user has agreed to what a NewKeyError said, and nothing when there is one. Window only."},
 	{Name: "Shutdown", Level: LevelDanger, Doc: "Shutdown restores the system proxy if Lanflow set it and stops the core. Called once when the app quits."},
 }
 
@@ -832,6 +834,11 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{}, api.CancelPermission(args[0].Interface().(app.Permission))
 	case "OpenPermissionSettings":
 		return []any{}, api.OpenPermissionSettings(args[0].Interface().(app.Permission))
+	case "Unreadable":
+		r0 := api.Unreadable()
+		return []any{r0}, nil
+	case "NewLocalKey":
+		return []any{}, api.NewLocalKey()
 	case "Shutdown":
 		api.Shutdown()
 		return []any{}, nil

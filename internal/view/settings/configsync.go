@@ -47,6 +47,7 @@ type syncDiff struct {
 	title   string
 	loading bool
 	err     string
+	again   func() // does it once more after a refusal, else nil
 	res     model.ConfigApplyResult
 	paged   bool // opened as a phone's page (phoneSyncDiff)
 }
@@ -91,7 +92,7 @@ func syncModes(e *env.Env, st model.ConfigSyncStatus) (cur string, opts []string
 		case off:
 			p.setSync(model.SyncOff, "", "")
 		case icloud:
-			p.syncJob(func() error {
+			p.syncJob(syncFailed(p.e.API.ConfigSyncStatus(), model.SyncICloud, ""), func() error {
 				// As it is now, not as it was when the choices were listed.
 				p.e.API.LookForICloud()
 				if now := p.e.API.ConfigSyncStatus(); onIOS(p.e) && !now.ICloudAvailable {
@@ -393,6 +394,19 @@ func syncStateText(st model.ConfigSyncStatus, mac bool) string {
 	return strings.Join(parts, "\n")
 }
 
+// pausedActs is the button of the banner while the sync waits for the key: the
+// list of what is to be entered again is on 订阅.
+func (p *Page) pausedActs() []bannerAct {
+	u := p.e.API.Unreadable()
+	switch {
+	case u.ToEnter():
+		return []bannerAct{{label: i18n.T("重新填写…"), do: func() { p.e.Navigate(env.Subs, env.EnterAgain) }}}
+	case u.Reason != "":
+		return []bannerAct{{label: p.e.UnlockLabel(), do: p.e.UnlockKeychain}}
+	}
+	return nil
+}
+
 // syncBanners shows what needs the user: a refused change, conflict
 // copies, missing links.
 func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) {
@@ -409,7 +423,9 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 		}
 		return other
 	}
-	if st.Denied {
+	if st.Paused { // for the key, with its reason
+		p.syncBanner(c, "paused", "warn", st.Error, p.pausedActs())
+	} else if st.Denied {
 		p.syncBanner(c, "denied", "warn", st.Error, []bannerAct{{label: i18n.T("重新选择…"), do: p.pickAgain}})
 	} else if st.Error != "" {
 		msg := i18n.Tf("同步文件的修改没有加载，配置保持不变：%s", st.Error)
@@ -436,7 +452,7 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 			}
 		}
 		load := func() {
-			p.syncJob(func() error {
+			p.syncJob(i18n.T("同步文件没有加载"), func() error {
 				res, err := e.API.ConfirmSyncFile(hash)
 				if err == nil && res.Summary != "" {
 					e.Toast(res.Summary, false)
@@ -463,12 +479,12 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 		name := name
 		keep := func() {
 			e.Confirm(i18n.T("保留当前的 lanflow.yaml？"), i18n.Tf("冲突副本「%s」会移到数据目录的 sync-backups 文件夹，不会被删除。", name), i18n.T("保留当前文件"), false, func() {
-				p.syncJob(func() error { return e.API.ResolveConfigConflict(name, false) }, i18n.T("已保留当前文件"))
+				p.syncJob(i18n.T("冲突没有解决"), func() error { return e.API.ResolveConfigConflict(name, false) }, i18n.T("已保留当前文件"))
 			})
 		}
 		use := func() {
 			e.Confirm(i18n.Tf("改用冲突副本「%s」？", name), i18n.T("副本中的配置校验通过后会加载到本机并成为 lanflow.yaml；当前文件会移到数据目录的 sync-backups 文件夹。"), i18n.T("使用副本"), false, func() {
-				p.syncJob(func() error { return e.API.ResolveConfigConflict(name, true) }, i18n.T("已改用冲突副本"))
+				p.syncJob(i18n.T("冲突没有解决"), func() error { return e.API.ResolveConfigConflict(name, true) }, i18n.T("已改用冲突副本"))
 			})
 		}
 		var see []bannerAct
@@ -505,7 +521,7 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 // setSync calls SetConfigSync off the UI thread; a folder with a
 // different lanflow.yaml opens the 合并 dialog.
 func (p *Page) setSync(mode, dir, choice string) {
-	p.syncJob(func() error { return p.turnSync(mode, dir, choice) }, syncOK(mode, choice))
+	p.syncJob(syncFailed(p.e.API.ConfigSyncStatus(), mode, dir), func() error { return p.turnSync(mode, dir, choice) }, syncOK(mode, choice))
 }
 
 // turnSync is setSync's job, off the UI thread.
@@ -523,6 +539,20 @@ func (p *Page) turnSync(mode, dir, choice string) error {
 	return err
 }
 
+// syncFailed is the title when sync, which stands as st, was not set to mode and
+// dir: it goes on where it was.
+func syncFailed(st model.ConfigSyncStatus, mode, dir string) string {
+	switch {
+	case mode == model.SyncOff:
+		return i18n.T("配置同步没有关闭")
+	case st.Mode == "" || st.Mode == model.SyncOff:
+		return i18n.T("配置同步没有开启")
+	case st.Mode != mode || mode == model.SyncFolder && st.Dir != dir:
+		return i18n.T("同步位置没有更改")
+	}
+	return i18n.T("配置没有同步")
+}
+
 func syncOK(mode, choice string) string {
 	switch {
 	case mode == model.SyncOff:
@@ -533,29 +563,26 @@ func syncOK(mode, choice string) string {
 	return ""
 }
 
-// syncJob runs job with the section marked busy.
-func (p *Page) syncJob(job func() error, ok string) {
-	p.mu.Lock()
-	p.sync.busy = true
-	p.mu.Unlock()
-	p.e.Run(func() error {
-		err := job()
+// syncJob runs job with the section marked busy; failed and ok are KeyWork's.
+func (p *Page) syncJob(failed string, job func() error, ok string) {
+	p.e.WithKey(env.KeyWork{Do: job, OK: ok, Failed: failed, Busy: func(on bool) {
 		p.mu.Lock()
-		p.sync.busy = false
+		p.sync.busy = on
 		p.mu.Unlock()
-		return err
-	}, ok)
+	}, Refused: func(err error, again func()) {
+		p.e.NoteRefused("config-sync", err, again) // of an upload and a download only the last
+	}})
 }
 
 // setSyncAuto toggles background automatic sync off the UI thread.
 func (p *Page) setSyncAuto(auto bool) {
-	p.syncJob(func() error { return p.e.API.SetConfigSyncAuto(auto) }, "")
+	p.syncJob(i18n.T("开关没有切换"), func() error { return p.e.API.SetConfigSyncAuto(auto) }, "")
 }
 
 // syncNow runs one manual sync (push, pull, or auto-direction) off the UI thread.
 func (p *Page) syncNow(direction string) {
 	e := p.e
-	p.syncJob(func() error {
+	p.syncJob(i18n.T("配置没有同步"), func() error {
 		res, err := e.API.SyncConfigNow(direction)
 		if errors.Is(err, app.ErrConfigSyncChoice) {
 			st := e.API.ConfigSyncStatus()
@@ -582,11 +609,14 @@ func (p *Page) syncNow(direction string) {
 // prompt so the user can decrypt and import in one flow.
 func (p *Page) importSyncFile(path string) {
 	e := p.e
-	p.syncJob(func() error {
+	p.syncJob(i18n.T("文件没有导入"), func() error {
 		res, err := e.API.ImportConfigFile(path, "")
 		if errors.Is(err, app.ErrSyncPassphraseRequired) {
 			e.OnUI(func() { p.openImportPassDialog(path) }) // which reads the file again
 			return nil
+		}
+		if env.AsksFirst(err) {
+			return err // and read again
 		}
 		e.DropTemp(path)
 		if err != nil {
@@ -612,7 +642,7 @@ func (p *Page) pickSyncImportFile() {
 	if err != nil || len(paths) == 0 {
 		return
 	}
-	p.importSyncFile(filepath.Clean(paths[0]))
+	p.e.OnUI(func() { p.importSyncFile(filepath.Clean(paths[0])) })
 }
 
 // pickAgain is 重新选择… of a sync folder that may not be read.
@@ -627,7 +657,7 @@ func (p *Page) pickAgain() {
 // pickSyncFolder asks for a folder (the system dialog blocks: own
 // goroutine) and turns folder sync on there.
 func (p *Page) pickSyncFolder() {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+	paths, err := p.e.Open(mygo.OpenDialogOptions{
 		Title:             i18n.T("选择同步文件夹"),
 		Message:           i18n.T("选择 OneDrive、坚果云等同步盘里的文件夹，lanflow.yaml 会保存在其中。"),
 		Directory:         true,
@@ -636,7 +666,7 @@ func (p *Page) pickSyncFolder() {
 	if err != nil || len(paths) == 0 {
 		return
 	}
-	p.setSync(model.SyncFolder, filepath.Clean(paths[0]), "")
+	p.e.OnUI(func() { p.setSync(model.SyncFolder, filepath.Clean(paths[0]), "") })
 }
 
 // syncChoiceRows are what the 合并 choice shows: 预览差异, where the file is
@@ -717,19 +747,44 @@ func (p *Page) openSyncDiff(title, path string) *syncDiff {
 // and path off the UI thread.
 func (p *Page) newSyncDiff(title, path string) *syncDiff {
 	d := &syncDiff{open: true, title: title, loading: true}
-	go func() {
-		res, err := p.e.API.ApplyConfigFile(path, true)
-		p.mu.Lock()
-		d.loading = false
-		if err != nil {
-			d.err = err.Error()
-		} else {
-			d.res = res
-		}
-		p.mu.Unlock()
-		p.e.Redraw()
-	}()
+	p.loadSyncDiff(d, path)
 	return d
+}
+
+// loadSyncDiff has d show the diff, which may take the keychain. While our
+// question about that is up, which nobody tells the end of, and after a no, d
+// says so and can be tried again.
+func (p *Page) loadSyncDiff(d *syncDiff, path string) {
+	var asks error // what Do ended with, when the user is asked upon that
+	refused := func(err error) { d.err, d.again = p.e.RefusedText(err), func() { p.loadSyncDiff(d, path) } }
+	p.e.WithKey(env.KeyWork{Do: func() error {
+		res, err := p.e.API.ApplyConfigFile(path, true)
+		asks = nil
+		if env.NeedsKeychain(err) {
+			asks = err
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		d.res = res
+		return err
+	}, Busy: func(on bool) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		d.loading, d.err, d.again = on, "", nil
+		if !on && asks != nil {
+			refused(asks)
+		}
+	}, Refused: func(err error, _ func()) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		refused(err)
+	}, Done: func(err error) {
+		if err != nil {
+			p.mu.Lock()
+			d.err = err.Error()
+			p.mu.Unlock()
+		}
+	}})
 }
 
 // phoneSyncDiff is openSyncDiff on a phone: the diff is a pushed page.
@@ -738,10 +793,10 @@ func (p *Page) phoneSyncDiff(title, path string) {
 	d.paged = true
 	p.pushPage(i18n.T("配置差异"), func(c *ui.Context) {
 		p.mu.Lock()
-		loading, errText, res := d.loading, d.err, d.res
+		now := *d
 		p.mu.Unlock()
 		phoneFoot(c, title)
-		syncDiffBody(c, loading, errText, res)
+		syncDiffBody(c, now)
 	})
 	p.sub.back = func() { d.open = false }
 }
@@ -763,13 +818,14 @@ func (p *Page) syncDiffDialog(c *ui.Context, _ *ui.Theme) {
 // syncDiffLayer is d as a dialog, or a layer of one.
 func (p *Page) syncDiffLayer(c *ui.Context, d *syncDiff) (env.DialogOptions, func()) {
 	p.mu.Lock()
-	loading, errText, res := d.loading, d.err, d.res
+	now := *d
 	p.mu.Unlock()
+	res := now.res
 	o := env.DialogOptions{Title: i18n.T("配置差异"), Sub: d.title, Width: env.DialogWideWidth, Expanded: &p.dlgFull}
 	if len(res.Diff) > 0 {
 		o.Copy = func() string { return diffText(res.Diff) }
 	}
-	return o, func() { syncDiffBody(c, loading, errText, res) }
+	return o, func() { syncDiffBody(c, now) }
 }
 
 // diffText is lines as a unified diff has them.
@@ -790,13 +846,16 @@ func diffPrefix(op byte) string {
 
 // syncDiffBody is the diff preview's content, shared by the desktop
 // dialog and the phone page.
-func syncDiffBody(c *ui.Context, loading bool, errText string, res model.ConfigApplyResult) {
-	k := env.Tokens(c)
+func syncDiffBody(c *ui.Context, d syncDiff) {
+	k, res := env.Tokens(c), d.res
 	switch {
-	case loading:
+	case d.loading:
 		dialogStatus(c, i18n.T("生成差异…"))
-	case errText != "":
-		errorText(c, errText)
+	case d.err != "":
+		errorText(c, d.err)
+		if d.again != nil {
+			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: env.FormOf(c) != env.FormPhone, Label: i18n.T("重试"), OnClick: d.again}).AlignSelf(ui.Start)
+		}
 	case len(res.Diff) == 0:
 		env.Text(c, env.TextCaption, i18n.T("没有差异")).TextColor(k.Muted)
 	default:

@@ -44,7 +44,7 @@ func (s *Service) ExportLanflowPack(path, passphrase string, includeSecrets bool
 	// Link subscriptions' content is left out: an import gives the links
 	// new IDs (ImportSettings), so the content would not find them.
 	if ls, ok := s.d.store.(lockedStore); ok && ls.Locked().Aggregates {
-		return errVaultLocked // the pack holds the aggregates' sources
+		return s.whyLocked() // the pack holds the aggregates' sources
 	}
 	items, err := bs.BundleItems(false)
 	if err != nil {
@@ -141,7 +141,7 @@ func (s *Service) ImportLanflowPackPlan(path, passphrase string) (plan model.Dat
 	}
 	local, localSide, err := collectLocal(bs, includeContent, macKey)
 	if err != nil {
-		return plan, err
+		return plan, s.itemsError(err)
 	}
 	snap := &dataSnap{includeContent: includeContent, localSide: localSide, remoteSide: remoteSide}
 	var planItems []syncfile.DataPlanItem
@@ -178,12 +178,15 @@ func (s *Service) ImportLanflowPackApply(planID string, choices map[string]strin
 	}
 	local, localSide, err := collectLocal(bs, rec.includeContent, rec.macKey)
 	if err != nil {
-		return res, err
+		return res, s.itemsError(err)
 	}
 	remoteSide := make(map[string]syncfile.DataSide, len(rec.remote))
 	for k, plain := range rec.remote {
 		kind, id, _ := syncfile.ParseDataKey(k)
 		remoteSide[k] = syncfile.DataSide{MAC: syncfile.DataItemMAC(rec.macKey, kind, id, plain), Present: true, Size: int64(len(plain))}
+	}
+	if err := s.needKey(); err != nil {
+		return res, err // the plan stays
 	}
 	s.dropDataPlan(planID)
 	snap := &dataSnap{includeContent: rec.includeContent, localSide: localSide, remoteSide: remoteSide}

@@ -341,8 +341,9 @@ func (s *Service) queryPermission(id Permission) (perm.State, *permFollow) {
 // permissionStands notes what a look at id saw, unless a later one has been
 // here, and returns how id stands. When the user has nothing to give any more
 // the notice is over; when it was missing and is given, the service does what
-// it has to upon that (deps.permGiven). Anything in the background may be
-// looking, so what the user clicked for is not done here (resumeUnfinished).
+// it has to upon that (deps.permGiven). So it does once the keychain gave the
+// local key (keyCame), whatever else it refuses. Anything in the background may
+// be looking, so what the user clicked for is not done here (resumeUnfinished).
 func (s *Service) permissionStands(id Permission, seen permSeen) (perm.State, *permFollow) {
 	a := &s.perms
 	key := askKey{id: id}
@@ -366,7 +367,7 @@ func (s *Service) permissionStands(id Permission, seen permSeen) (perm.State, *p
 	}
 	a.states[id] = seen
 	after := s.d.permGiven[id]
-	came := after != nil && old.missing && seen.state.Given()
+	came := after != nil && (seen.state.Given() && old.missing || id == perm.Keychain && a.follows[key] == nil && s.keyCame())
 	if came {
 		a.followLocked(key)
 	}
@@ -539,6 +540,9 @@ func (s *Service) Permissions() []PermissionStatus {
 		if _, seen := a.states[id]; seen && id == perm.Location && rules {
 			p.Needed = !p.State.Given()
 		}
+		if id == perm.Keychain && p.State == perm.NotAsked {
+			p.Needed = true // it has refused something that is stored
+		}
 		problem := func(key askKey) {
 			if err := a.problems[key]; err != nil && p.Problem == "" {
 				p.Problem = err.Error()
@@ -632,12 +636,24 @@ func (s *Service) RequestPermissions(ids []Permission) error {
 }
 
 // RequestPermissionsFrom is RequestPermissions for the window that is there
-// until window ends.
+// until window ends. The keychain is as good as given when the user allowed the
+// local key and refused another entry: what was clicked for mostly needs that
+// alone, and else is refused as it is done again.
 func (s *Service) RequestPermissionsFrom(window context.Context, ids []Permission) error {
 	src := byWindow(window)
 	for _, id := range ids {
+		had := s.localVault() != nil
 		if err := s.Authorize(src, id, Work{}); err != nil {
-			return err
+			if id != perm.Keychain || had || !heldBack(err) {
+				return err
+			}
+			_, f := s.look(id)
+			if ferr := s.waitFollow(nil, f); ferr != nil {
+				return ferr
+			}
+			if s.localVault() == nil {
+				return err
+			}
 		}
 		if id == perm.Keychain {
 			if err := s.sealAgain(); err != nil {

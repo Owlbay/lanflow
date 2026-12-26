@@ -1090,6 +1090,16 @@ func (cl *Client) OpenPermissionSettings(id app.Permission) (err error) {
 	return
 }
 
+func (cl *Client) Unreadable() (res0 model.Unreadable) {
+	_ = cl.call("Unreadable", nil, &res0)
+	return
+}
+
+func (cl *Client) NewLocalKey() (err error) {
+	err = cl.call("NewLocalKey", nil)
+	return
+}
+
 func (cl *Client) Shutdown() {
 	_ = cl.call("Shutdown", nil)
 }

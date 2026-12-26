@@ -29,22 +29,22 @@ var topicReads = map[app.Topic][]string{
 	app.TopicMessages:     {"Messages"},
 	app.TopicTraffic:      {"Status", "TrafficHistory"},
 	app.TopicMetrics:      {"Status"},
-	app.TopicProxies:      {"Proxies", "ProxyProviders", "Status", "ManualNodes", "ProxyChains"},
-	app.TopicSubs:         {"Subscriptions", "EffectiveDNS", "EffectiveSniffer", "Status", "Proxies", "IconData", "OverrideList", "Overrides", "ManualNodes", "ProxyChains"},
+	app.TopicProxies:      {"Proxies", "ProxyProviders", "Status", "ManualNodes", "ProxyChains", "Unreadable"},
+	app.TopicSubs:         {"Subscriptions", "EffectiveDNS", "EffectiveSniffer", "Status", "Proxies", "IconData", "OverrideList", "Overrides", "ManualNodes", "ProxyChains", "Unreadable"},
 	app.TopicConns:        {"Connections", "ClosedConnections", "Status"},
 	app.TopicLogs:         {"Logs", "AppLogs"},
 	app.TopicRules:        {"Rules", "CustomRules", "RuleProviders", "Status"},
 	app.TopicRuleHits:     {"Rules"},
 	app.TopicExits:        {"ExitRoutes", "You"},
 	app.TopicNet:          {"NetInfo", "Sites", "LeakCheck"},
-	app.TopicSettings:     {"Settings", "Overrides", "OverrideList", "EffectiveDNS", "EffectiveSniffer", "WebDAVInfo", "HasWebDAVBackupPassphrase", "ConfigSyncStatus", "FeedbackInfo", "UIState", "GeoDataInfo", "ProbeLists", "ProbeHistory", "Status", "Proxies", "IconData", "CacheUsage", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet", "AndroidBatteryStatus"},
+	app.TopicSettings:     {"Settings", "Overrides", "OverrideList", "EffectiveDNS", "EffectiveSniffer", "WebDAVInfo", "HasWebDAVBackupPassphrase", "ConfigSyncStatus", "FeedbackInfo", "UIState", "GeoDataInfo", "ProbeLists", "ProbeHistory", "Status", "Proxies", "IconData", "CacheUsage", "CaptureStatus", "TailscaleReport", "TailscaleAuthKeySet", "AndroidBatteryStatus", "Unreadable"},
 	app.TopicCoreDownload: {"CoreDownload"},
 	app.TopicCores:        {"InstalledCores", "Status"},
 	app.TopicProbe:        {"Probe", "ProbeLists", "ProbeHistory"},
 	app.TopicStats:        {"TrafficStats"},
 	app.TopicProcIcons:    {"ProcessIcon"},
 	app.TopicCapture:      {"CaptureStatus", "CaptureFlows"},
-	app.TopicPerms:        {"Permissions", "NotificationPermission", "AndroidChannelsOff"},
+	app.TopicPerms:        {"Permissions", "NotificationPermission", "AndroidChannelsOff", "Unreadable"},
 }
 
 var staticReads = map[string]bool{"ConfigDir": true, "LogDir": true, "ATrustReference": true, "LookupIP": true, "AppIcon": true}
@@ -297,7 +297,8 @@ var actionTopics = map[string][]app.Topic{
 	"RestoreMessages":         {app.TopicMessages},
 	"KeepMessage":             {app.TopicMessages},
 
-	"RequestPermissions":     {app.TopicPerms, app.TopicStatus},
+	"RequestPermissions":     {app.TopicPerms, app.TopicStatus, app.TopicSettings, app.TopicSubs, app.TopicProxies}, // the keychain opens links and passwords
+	"NewLocalKey":            {app.TopicPerms, app.TopicStatus, app.TopicSettings, app.TopicSubs, app.TopicProxies},
 	"RunPermissionOp":        {app.TopicPerms, app.TopicStatus, app.TopicCapture},
 	"SwitchCore":             {app.TopicPerms, app.TopicStatus, app.TopicSettings, app.TopicCores, app.TopicCoreDownload},
 	"CancelPermission":       {app.TopicPerms},

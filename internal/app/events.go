@@ -79,7 +79,6 @@ const (
 	EvCoreUpdated    EventID = "core-update.done"
 	EvCoreNotUpdated EventID = "core-update.failed"
 	EvSettingsFile   EventID = "settings-file.broken"
-	EvVaultLocked    EventID = "vault.locked"
 	EvCrashReport    EventID = "crash-report.ask"
 	EvServiceAway    EventID = "service.away"
 	EvServiceSilent  EventID = "service.silent"
@@ -377,10 +376,6 @@ var eventRows = []eventRow{
 		record: RecordRecent, place: PlaceCores, until: UntilNever},
 	{id: EvCoreNotUpdated, key: "core-update", on: onlyDesktop, category: NoCategory, level: NoticeRecord, form: FormNone, saidOn: []NoticePlace{PlaceCores},
 		record: RecordRecent, place: PlaceCores, actions: [2]NoticeAction{ActRetry}, until: UntilCoreUpdated},
-	// Told at every start until the key can be read (vaultlock.go).
-	// permission-on-use/T03c replaces it by EvAuthNeeded.
-	{id: EvVaultLocked, key: "vault", category: NoCategory, level: NoticeFailed, form: FormCard,
-		record: RecordRecent, place: NoPlace, until: UntilNever},
 	{id: EvSettingsFile, key: "settings-file", category: NoCategory, level: NoticeFailed, form: FormCard,
 		record: RecordPending, place: PlaceDataFolder, actions: [2]NoticeAction{ActOpen}, until: UntilNever},
 	{id: EvCrashReport, key: "crash-report", category: NoCategory, level: NoticeNews, form: FormCard,

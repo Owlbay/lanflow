@@ -310,6 +310,18 @@ func (p *Page) turn(key string, on bool) (settle func()) {
 	return func() { delete(p.turning, key) }
 }
 
+// switchWithKey has do turn the tile key on or off, which may need the keychain
+// for the core to be reloaded.
+func (p *Page) switchWithKey(key string, on bool, do func() error) {
+	settle := func() {}
+	p.e.WithKey(env.KeyWork{Name: "tile:" + key, Do: do, Busy: func(busy bool) {
+		settle()
+		if busy {
+			settle = p.turn(key, on)
+		}
+	}, Done: p.failed})
+}
+
 // setProxy turns the system proxy on or off. On starts the core first.
 func (p *Page) setProxy(on bool) {
 	settle := p.turn("proxy", on)
@@ -354,12 +366,8 @@ func (p *Page) snifferCard(c *ui.Context) {
 	p.switchCard(c, switchTile{
 		key: "sniffer", title: i18n.T("嗅探"), label: i18n.T("嗅探"), note: i18n.T("读出域名"), state: p.turning["sniffer"],
 		on: p.e.API.Settings().Sniffer.Enable, set: func(on bool) {
-			settle := p.turn("sniffer", on)
-			p.e.Then(func() error {
+			p.switchWithKey("sniffer", on, func() error {
 				return app.EditSettings(p.e.API, func(s *model.Settings) { s.Sniffer.Enable = on })
-			}, func(err error) {
-				settle()
-				p.failed(err)
 			})
 		},
 	})
@@ -379,11 +387,7 @@ func (p *Page) captureCard(c *ui.Context) {
 				return
 			}
 			p.e.FlushUndo() // it starts or drops the records
-			settle := p.turn("capture", on)
-			p.e.Then(func() error { return p.e.API.SetCapture(on) }, func(err error) {
-				settle()
-				p.failed(err)
-			})
+			p.switchWithKey("capture", on, func() error { return p.e.API.SetCapture(on) })
 		},
 	})
 }

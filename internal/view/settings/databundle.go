@@ -271,14 +271,12 @@ func (p *Page) dataBundleRows(c *ui.Context, st model.ConfigSyncStatus, busy boo
 func (p *Page) openDataPlan(st model.ConfigSyncStatus) {
 	e := p.e
 	d := &p.sync.data
-	d.busy = true
 	include := d.includeContent
 	var plan model.DataPlan
-	e.Then(func() (err error) {
+	e.WithKey(env.KeyWork{Name: "data-plan", Do: func() (err error) {
 		plan, err = e.API.DataBundlePlan(include)
 		return err
-	}, func(err error) {
-		d.busy = false
+	}, Busy: func(on bool) { d.busy = on }, Done: func(err error) {
 		switch {
 		case errors.Is(err, app.ErrDataNeedsPassphrase):
 			e.Toast(err.Error(), true)
@@ -292,7 +290,7 @@ func (p *Page) openDataPlan(st model.ConfigSyncStatus) {
 		default:
 			d.plan = newDataPlanDialog(plan, false)
 		}
-	})
+	}})
 }
 
 func newDataPlanDialog(plan model.DataPlan, pack bool) *dataPlanDialog {
@@ -325,22 +323,25 @@ func (p *Page) planLanflowImport(path, pass string) {
 	e := p.e
 	d := &p.sync.data
 	ip := d.pass
-	d.busy = true
-	if ip != nil {
-		ip.busy = true
-	}
 	var plan model.DataPlan
-	e.Then(func() (err error) {
+	e.WithKey(env.KeyWork{Name: "data-import-plan", Do: func() (err error) {
 		plan, err = e.API.ImportLanflowPackPlan(path, pass)
 		if !needsPackPass(err) {
-			e.DropTemp(path)
+			e.UsedTemp(path, err)
 		}
 		return err
-	}, func(err error) {
-		d.busy = false
+	}, Busy: func(on bool) {
+		d.busy = on
 		if ip != nil {
-			ip.busy = false
+			ip.busy = on
 		}
+	}, Refused: func(err error, again func()) {
+		if ip != nil && ip.open {
+			ip.err = e.RefusedText(err) // the dialog's button does it again
+		} else {
+			e.NoteRefused("data-import-plan", err, again)
+		}
+	}, Done: func(err error) {
 		switch {
 		case needsPackPass(err):
 			n := 0
@@ -363,7 +364,7 @@ func (p *Page) planLanflowImport(path, pass string) {
 			}
 			d.plan = newDataPlanDialog(plan, true)
 		}
-	})
+	}})
 }
 
 // applyDataPlan applies the plan with the choices made.
@@ -372,18 +373,17 @@ func (p *Page) applyDataPlan(pd *dataPlanDialog) {
 	if pd.busy || pd.unresolved() > 0 {
 		return
 	}
-	pd.busy, pd.err = true, ""
+	pd.err = ""
 	id, choices, pack := pd.plan.ID, pd.allChoices(), pd.pack
 	var res model.DataApplyResult
-	e.Then(func() (err error) {
+	e.WithKey(env.KeyWork{Name: "data-apply", Do: func() (err error) {
 		if pack {
 			res, err = e.API.ImportLanflowPackApply(id, choices)
 		} else {
 			res, err = e.API.DataBundleApply(id, choices)
 		}
 		return err
-	}, func(err error) {
-		pd.busy = false
+	}, Busy: func(on bool) { pd.busy = on }, Refused: func(err error, _ func()) { pd.err = e.RefusedText(err) }, Done: func(err error) {
 		switch {
 		case errors.Is(err, app.ErrDataPlanStale):
 			pd.open = false
@@ -401,7 +401,7 @@ func (p *Page) applyDataPlan(pd *dataPlanDialog) {
 				e.Toast(m, true)
 			}
 		}
-	})
+	}})
 }
 
 // submitExport asks where to save, then writes the pack off the UI
@@ -425,13 +425,23 @@ func (p *Page) submitExport(x *dataExportDialog) {
 	if x.plain {
 		pass = ""
 		p.confirmPlainExport(secrets, func() {
-			x.open = false
-			go p.saveLanflowPack("", secrets)
+			p.readingAll(func() {
+				x.open = false
+				go p.saveLanflowPack("", secrets)
+			})
 		})
 		return
 	}
-	x.open = false
-	go p.saveLanflowPack(pass, secrets)
+	p.readingAll(func() {
+		x.open = false
+		go p.saveLanflowPack(pass, secrets)
+	})
+}
+
+// readingAll does then, an export of a data bundle, once all that is stored can
+// be read; until then the form stays.
+func (p *Page) readingAll(then func()) {
+	p.e.Reading("export-pack", func(model.Unreadable) bool { return true }, then, nil)
 }
 
 // confirmPlainExport asks before a pack is written that anyone can read.

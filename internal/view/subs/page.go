@@ -46,6 +46,9 @@ type Page struct {
 	// without a notification.
 	shown bool
 
+	refused env.Refusals // for KeyBanner
+	refill  bool         // the list of what is to be entered again is open (refill.go)
+
 	mu        sync.Mutex
 	switching string // subscription being switched to
 	updating  bool   // 全部更新 running
@@ -56,6 +59,8 @@ type Page struct {
 	pickFile func() (string, bool)
 	// reveal opens a file's folder in the system file manager; tests replace it.
 	reveal func(path string)
+	// copyText copies once the link can be read; tests replace it.
+	copyText func(s string)
 
 	// readClip reads the clipboard for 粘贴, and nothing else does: iOS and
 	// Android tell the user of each time.
@@ -83,7 +88,7 @@ func New(e *env.Env) *Page {
 	p := &Page{e: e, sel: -1}
 	p.list.Sort = &p.sort
 	p.async = func(fn func()) { go fn() }
-	p.reveal = env.RevealInFolder
+	p.reveal, p.copyText = env.RevealInFolder, copyText
 	p.readClip = func(c *ui.Context) string { return c.ReadClipboard() }
 	p.pickFile = PickFile
 	return p
@@ -101,6 +106,9 @@ func PickFile() (path string, ok bool) {
 	}
 	return paths[0], true
 }
+
+// SetCopy replaces what copies a link that had to be waited for (tests).
+func (p *Page) SetCopy(copyText func(s string)) { p.copyText = copyText }
 
 // SetAsync replaces how background work runs (tests run it inline) and
 // how a file is picked.
@@ -140,6 +148,8 @@ func (p *Page) View(c *ui.Context) {
 	subs := p.listed()
 	switching := p.switchingTo()
 	switch arg := p.e.Arg(env.Subs); {
+	case arg == env.EnterAgain:
+		p.refill = true
 	case arg == "import-file":
 		p.importFile()
 	case arg == env.ImportFirst || arg == env.ImportNoLink:
@@ -187,10 +197,11 @@ func (p *Page) View(c *ui.Context) {
 		}
 		env.HeaderTools(c, tools)
 	})
+	pad := env.Sizes(c).PagePad
+	p.keyBanner(c, env.BannerPlace{Side: pad, Bottom: 14}) // also of what is not a subscription
 	if len(subs) == 0 {
 		p.empty(c)
 	} else {
-		pad := env.Sizes(c).PagePad
 		ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(0, pad, pad, pad).Children(func() {
 			p.table(c, subs, switching)
 		})
@@ -547,10 +558,14 @@ func (p *Page) updated(c *ui.Context, s model.Subscription, when string) {
 			env.Spinner(c, env.Sizes(c).IconInline, i18n.T("更新中"))
 			env.OneLine(c, env.Text(c, level, i18n.T("更新中…"))).TextColor(k.Muted)
 		})
-	case s.LinkLocked:
-		// The link is here but cannot be decrypted now (app/vaultlock.go).
-		env.Text(c, env.TextCaption, i18n.T("链接暂时读不到")).TextColor(k.WarnText).
-			Tooltip(i18n.T("本机的加密密钥读不到，暂时不能使用这些加密内容。请完全退出 Lanflow 再重新打开，并允许它读取密钥。"))
+	case s.LinkLocked: // keyBanner says why
+		text := i18n.T("需要重新输入链接")
+		if p.e.API.Unreadable().Reason == model.UnreadableWaiting {
+			text = i18n.T("链接暂时读不到")
+		}
+		env.Text(c, env.TextCaption, text).TextColor(k.WarnText)
+	case p.sourcesLocked(s):
+		env.Text(c, env.TextCaption, i18n.T("来源读不到")).TextColor(k.WarnText)
 	case s.NeedsURL:
 		// From lanflow.yaml with a keychain reference this machine
 		// does not have (docs/config-sync.md): 编辑 asks for the link.
@@ -595,6 +610,15 @@ func (p *Page) openEdit(sub model.Subscription) {
 		p.e.Navigate(env.Aggregate, sub.ID)
 		return
 	}
+	if sub.LinkLocked {
+		p.reading("edit:"+sub.ID, sub.ID, p.showEdit, p.showEdit)
+		return
+	}
+	p.showEdit(sub)
+}
+
+// showEdit opens the 编辑 dialog.
+func (p *Page) showEdit(sub model.Subscription) {
 	p.edit = editDialog{open: true, id: sub.ID, name: sub.Name, url: sub.URL, isURL: sub.Source == "url",
 		auto: autoIndex(sub.AutoUpdateHours), ua: sub.UserAgent, viaProxy: sub.ViaProxy, timeout: timeoutText(sub.TimeoutSec)}
 	p.edit.opened = p.edit.form()
@@ -623,9 +647,16 @@ func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, s model.Subscription) {
 	if env.Item(m, i18n.T("查看配置")).Chosen() {
 		p.openRaw(sub)
 	}
-	if env.Item(m, i18n.T("复制链接")).Disabled(sub.Source != "url").Chosen() {
-		c.WriteClipboard(sub.URL)
-		p.e.Toast(i18n.T("已复制"), false)
+	if env.Item(m, i18n.T("复制链接")).Disabled(sub.Source != "url" || sub.NeedsURL && !p.linkWaits(sub)).Chosen() {
+		if !sub.LinkLocked {
+			c.WriteClipboard(sub.URL)
+			p.e.Toast(i18n.T("已复制"), false)
+			return
+		}
+		p.reading("copy:"+sub.ID, sub.ID, func(sub model.Subscription) {
+			p.copyText(sub.URL)
+			p.e.Toast(i18n.T("已复制"), false)
+		}, nil)
 	}
 	if sub.HomePage != "" && env.Item(m, i18n.T("打开官网")).Tooltip(sub.HomePage).Chosen() {
 		_ = mygo.Shell.OpenExternal(sub.HomePage)
@@ -728,9 +759,12 @@ func (p *Page) neighbour(id string) string {
 // switchTo uses the subscription id, with a spinner on its row meanwhile,
 // and then calls done (nil for none), unless it could not be used.
 func (p *Page) switchTo(id string, done func()) {
-	p.setSwitching(id)
-	p.e.Then(func() error { return p.e.API.UseSubscription(id) }, func(err error) {
+	p.e.WithKey(env.KeyWork{Name: "use", Do: func() error { return p.e.API.UseSubscription(id) }, Busy: func(on bool) {
 		p.setSwitching("")
+		if on {
+			p.setSwitching(id)
+		}
+	}, Refused: p.refuses("use"), Done: func(err error) {
 		switch {
 		case app.Told(err): // the service showed what is wrong with it
 		case err != nil:
@@ -738,7 +772,7 @@ func (p *Page) switchTo(id string, done func()) {
 		case done != nil:
 			done()
 		}
-	})
+	}})
 }
 
 // update re-downloads a link subscription or re-reads a file one. A
@@ -746,13 +780,14 @@ func (p *Page) switchTo(id string, done func()) {
 // is not toasted again.
 func (p *Page) update(s model.Subscription) {
 	p.e.FlushUndo()
-	p.e.Run(func() error {
+	name := "update:" + s.ID
+	p.e.WithKey(env.KeyWork{Name: name, Failed: i18n.Tf("「%s」没有更新", s.Name), Refused: p.refuses(name), Do: func() error {
 		err := p.e.API.UpdateSubscription(s.ID)
 		if errors.Is(err, app.ErrInvalidConfig) {
 			return nil
 		}
 		return err
-	}, "")
+	}})
 }
 
 // use switches to a subscription, one at a time.
@@ -770,16 +805,13 @@ func (p *Page) updateAll() {
 		p.mu.Unlock()
 		return
 	}
-	p.updating = true
 	p.mu.Unlock()
 	p.e.FlushUndo()
-	p.e.Run(func() error {
-		err := p.e.API.UpdateAllSubscriptions()
+	p.e.WithKey(env.KeyWork{Name: "update-all", Do: p.e.API.UpdateAllSubscriptions, Failed: i18n.T("有订阅没有更新"), Refused: p.refuses("update-all"), Busy: func(on bool) {
 		p.mu.Lock()
-		p.updating = false
+		p.updating = on
 		p.mu.Unlock()
-		return err
-	}, "")
+	}})
 }
 
 // importFile picks a YAML file and imports it.
@@ -792,11 +824,13 @@ func (p *Page) importFile() {
 			return
 		}
 		var r Imported
-		p.e.Then(func() (err error) {
-			defer p.e.DropTemp(path)
-			r, err = ImportFile(p.e, path, first)
-			return err
-		}, func(err error) { ToastFile(p.e, path, r, err, p.shown) })
+		p.e.OnUI(func() {
+			p.e.WithKey(env.KeyWork{Do: func() (err error) {
+				r, err = ImportFile(p.e, path, first)
+				p.e.UsedTemp(path, err)
+				return err
+			}, Refused: func(err error, again func()) { p.e.NoteRefused("import:"+path, err, again) }, Done: func(err error) { ToastFile(p.e, path, r, err, p.shown) }})
+		})
 	})
 }
 
@@ -980,5 +1014,5 @@ func isURL(s string) bool {
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own).
 func (p *Page) Topics() []app.Topic {
-	return []app.Topic{app.TopicStatus, app.TopicSubs}
+	return []app.Topic{app.TopicStatus, app.TopicSubs, app.TopicPerms}
 }

@@ -162,7 +162,9 @@ type Env struct {
 	ToastDetail func(msg, detail string, isError bool)
 
 	// Run runs job off the UI thread; on error it toasts the error text,
-	// on success it toasts okMsg (if non-empty); it always redraws.
+	// on success it toasts okMsg (if non-empty); it always redraws. A job
+	// that lacks the key of the stored links and passwords (AsksFirst) runs
+	// again once the user has said yes.
 	Run func(job func() error, okMsg string)
 
 	// RunThen runs job off the UI thread and then done, with job's error,

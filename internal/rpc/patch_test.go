@@ -601,3 +601,23 @@ func TestProtocolVersionCoversOverrideType(t *testing.T) {
 		t.Fatalf("protocol version %d (2 had SaveOverride without typ)", rpc.ProtocolVersion)
 	}
 }
+
+// TestUndoKeepsAuthenticationForLocked: the authentication that a patch took the
+// place of could not be read, so nothing is there to go back to. Undoing the
+// patch must not leave the proxy open.
+func TestUndoKeepsAuthenticationForLocked(t *testing.T) {
+	h := start(t, nil)
+	h.fake.SetUnreadable(model.Unreadable{Reason: model.UnreadableChanged, Auth: true}, 0)
+	c := h.dial(t, "ctl", false)
+	mode := h.fake.Settings().TrayMode
+	if _, err := patchCall(c, map[string]any{"TrayMode": !mode, "Advanced": map[string]any{"authentication": []string{"n:pw"}}}, false); err != nil {
+		t.Fatal(err)
+	}
+	u, err := undoCall(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.fake.Settings(); !slices.Equal(got.Advanced.Authentication, []string{"n:pw"}) || got.TrayMode != mode || !strings.Contains(u.Desc, "代理认证") {
+		t.Errorf("after undo: %v, tray mode %v, %q", got.Advanced.Authentication, got.TrayMode, u.Desc)
+	}
+}

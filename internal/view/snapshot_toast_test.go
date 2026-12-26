@@ -15,7 +15,7 @@ import (
 
 // downNotice is a failure with an explanation and two buttons, todoNotice what
 // the user has to do, with the original text behind 「查看详情」, and
-// vaultNotice the longest explanation there is.
+// longNotice the longest explanation there is.
 func downNotice() app.Notice {
 	space := "" // between sentences, as the service writes them
 	if l := i18n.Lang(); l == i18n.EN || l == i18n.KO {
@@ -28,10 +28,8 @@ func todoNotice() app.Notice {
 	return app.NewNotice(app.EvDNSNotSet, i18n.T("部分 DNS 查询可能绕过 Lanflow"), i18n.T("没能修改系统 DNS。")).Because(errors.New("networksetup: exit status 4"))
 }
 
-func vaultNotice() app.Notice {
-	return app.NewNotice(app.EvVaultLocked, i18n.T("有加密内容读不到"),
-		i18n.Tf("读不到本机的加密密钥，这些内容暂时不能用：%s。数据仍在本机。", i18n.T("订阅链接|项")+i18n.T("、")+i18n.T("手动节点|项"))+
-			i18n.T("配置同步、备份和导出已暂停。")+"\n"+i18n.T("请完全退出 Lanflow 再重新打开；如果仍然这样，说明原来的密钥已丢失，需要重新填写这些内容。"))
+func longNotice() app.Notice {
+	return app.NewNotice(app.EvTUNFailed, i18n.T("TUN 模式未开启"), i18n.T("Lanflow 或内核更换版本后，要重装组件才能用 TUN 模式。需要管理员密码。"))
 }
 
 func newsNotice() app.Notice {
@@ -82,7 +80,7 @@ var noteSnapshots = []snapshot{
 		tell(s, tt, downNotice())
 	}},
 	{name: "note-long", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
-		tell(s, tt, vaultNotice())
+		tell(s, tt, longNotice())
 	}},
 	{name: "note-stack", page: env.Subs, prep: noteStack},
 	{name: "note-under", page: env.Subs, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {

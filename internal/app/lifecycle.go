@@ -106,11 +106,12 @@ func (s *Service) buildInput(a composeArgs) (profile.Input, model.Subscription, 
 		set = *a.settings
 	}
 	tun := s.composesTUNLocked(set)
+	locked := s.lockedAuth
 	s.mu.Unlock()
 	if a.tun != nil {
 		tun = *a.tun
 	}
-	set.Advanced.Authentication = s.lockedAuth.effective(set.Advanced.Authentication)
+	set.Advanced.Authentication = locked.effective(set.Advanced.Authentication)
 	layerSub := sub
 	if a.subOverrides != nil {
 		layerSub.Overrides = *a.subOverrides
@@ -222,9 +223,13 @@ func (s *Service) prepareCtx(ctx context.Context, a composeArgs) (prepared, erro
 	if err := s.waitGeoReadyCtx(ctx); err != nil {
 		return prepared{}, err
 	}
+	noKey := s.localVault() == nil
 	in, _, err := s.buildInput(a)
 	if err != nil {
 		return prepared{}, err
+	}
+	if noKey && usesSealed(in) && s.localVault() != nil {
+		return s.prepareCtx(ctx, a) // unlocked meanwhile, which waits for opMu: this is a check of an import
 	}
 	in.SkipLines = true
 	out, err := s.d.prof.Compose(in)

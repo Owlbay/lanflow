@@ -126,25 +126,42 @@ func (f *Form) save(e *env.Env) {
 		f.err, f.errField = err.Error(), true
 		return
 	}
-	f.err, f.errField, f.saving = "", false, true
+	f.err, f.errField = "", false
+	session := f.session
+	mine := func() bool { return f.open && f.session == session } // else it was closed since
 	// A rule deleted that can still be taken back goes first.
 	e.FlushUndo()
-	e.Then(func() error {
-		var err error
-		r, err = e.API.SaveCustomRule(r)
+	e.WithKey(env.KeyWork{Name: "save-rule", Do: func() error {
+		saved, err := e.API.SaveCustomRule(r)
+		if err == nil {
+			r = saved
+		}
 		return err
-	}, func(err error) {
-		f.saving = false
+	}, Busy: func(on bool) {
+		if mine() {
+			f.saving = on
+		}
+	}, Refused: func(err error, again func()) {
+		if mine() {
+			f.err = e.RefusedText(err) // the dialog's button does it again
+		} else {
+			e.NoteRefused("save-rule", err, again)
+		}
+	}, Done: func(err error) {
 		switch {
-		case err != nil:
+		case err != nil && mine():
 			f.err = err.Error() // the dialog stays
+		case err != nil:
+			e.Failed(i18n.T("规则没有保存"), err)
 		default:
-			f.open = false
+			if mine() {
+				f.open = false
+			}
 			if f.Shown == nil || !f.Shown(r) {
 				e.Toast(i18n.T("规则已保存"), false)
 			}
 		}
-	})
+	}})
 }
 
 // Validate checks a rule as saving it does and returns the user-facing

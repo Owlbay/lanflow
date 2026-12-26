@@ -91,6 +91,8 @@ func TestPermissionLists(t *testing.T) {
 		{ID: "prompting", State: perm.NotAsked, Waiting: true},
 		{ID: "not needed", State: perm.NotNeeded, Pending: true},
 		{ID: "unsupported", State: perm.Unsupported},
+		{ID: perm.Keychain, State: perm.NotAsked, Needed: true}, // at the start: refused by the system, without asking
+		{ID: perm.Location, State: perm.NotAsked, Needed: true}, // the rule that needs it says so
 	}
 	todo, rest := permissionLists(all)
 	ids := func(l []app.PermissionStatus) (ids []string) {
@@ -99,7 +101,7 @@ func TestPermissionLists(t *testing.T) {
 		}
 		return ids
 	}
-	if got := ids(todo); !slices.Equal(got, []string{"failed", "refused", "blocked", "not told, left out", "left out", "prompting"}) {
+	if got := ids(todo); !slices.Equal(got, []string{"failed", "refused", "blocked", "not told, left out", "left out", "prompting", string(perm.Keychain)}) {
 		t.Errorf("to do: %q", got)
 	}
 	if got := ids(rest); !slices.Equal(got, []string{"used", "restricted", "not told"}) {

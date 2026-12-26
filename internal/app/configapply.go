@@ -760,6 +760,11 @@ func (s *Service) ApplyConfigFile(path string, dryRun bool) (res model.ConfigApp
 	if err != nil {
 		return res, err
 	}
+	if !dryRun {
+		if err := s.loadsLocked(); err != nil {
+			return res, err
+		}
+	}
 	s.cs.runMu.Lock()
 	defer s.cs.runMu.Unlock()
 	key, err := s.keyFor(doc)

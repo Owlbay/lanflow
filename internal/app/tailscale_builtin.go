@@ -246,7 +246,7 @@ func (s *Service) SetTailscaleAuthKey(key string) (err error) {
 	}
 	was, rerr := s.readSecret(s.tsKeySlot(), false)
 	if err := s.writeSecret(s.tsKeySlot(), key); err != nil {
-		return err
+		return s.authNeeded(err)
 	}
 	s.em.emit(TopicSettings)
 	s.opMu.Lock()

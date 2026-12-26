@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -134,10 +135,14 @@ type Service struct {
 	dbs   dataBundleState               // data bundle sync and .lanflow packs (databundle.go); its own locks
 	vault atomic.Pointer[profile.Vault] // optional local at-rest field cipher backed by OS keychain (configsecrets.go)
 
-	// sealed values the vault did not open at the start (vaultlock.go); set
-	// once in newServiceWith
-	lockedAuth lockedAuth
-	locked     bool // anything at all was unreadable
+	// what the vault does not open (vaultlock.go); unlock writes them, the
+	// second with opMu held.
+	lockedAuth lockedAuth   // guarded by mu
+	hadAuth    []string     // RestoreSettings; guarded by mu
+	locked     atomic.Bool  // anything at all was unreadable
+	vaultErr   error        // why there was no vault at the start; not written afterwards
+	rekeying   atomic.Int32 // the calls of keyEntered since the one at work began
+	unsealed   atomic.Int32 // model.Unreadable.Backups, as keyEntered saw it last
 	// settingsUnread: settings.json is there and could not be read at the
 	// start, so the settings are the defaults (writeSettings); settingsMu.
 	settingsUnread bool
@@ -253,8 +258,9 @@ type state struct {
 	custom       []model.CustomRule
 	manualNodes  []model.ManualNode
 	chains       []model.ProxyChain
-	chainWarns   []string // which chains the last committed composition could not use (chains.go)
-	chainHints   []string // what it said of those it could
+	unreadable   model.Unreadable // but for Reason and Auth (vaultlock.go)
+	chainWarns   []string         // which chains the last committed composition could not use (chains.go)
+	chainHints   []string         // what it said of those it could
 	provs        []model.RuleProvider
 	provUpdating map[string]bool
 
@@ -442,7 +448,11 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	vault, vaultErr := loadOrCreateLocalVault(Secrets, hasSealed)
 	if st, ok := Secrets.(SecretAsker); ok && d.perms[perm.Keychain] == nil {
 		d.perms = maps.Clone(d.perms)
-		d.perms[perm.Keychain] = &keychainItem{st: st, hasSealed: hasSealed, vault: vault}
+		k := &keychainItem{st: st, hasSealed: hasSealed, vault: vault}
+		if vaultErr != nil && keychainAtStart(vaultErr) == "" {
+			k.lost = vaultErr
+		}
+		d.perms[perm.Keychain] = k
 	}
 	var storeVaultErr error
 	if vault != nil {
@@ -509,7 +519,8 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	if ls, ok := d.store.(lockedStore); ok {
 		lockedParts = ls.Locked()
 	}
-	s.locked = len(sealedAuth) > 0 || lockedParts != (profile.Locked{})
+	s.locked.Store(len(sealedAuth) > 0 || lockedParts != (profile.Locked{}))
+	s.vaultErr = vaultErr
 	s.initCertificate()
 	nw.clock = func() time.Time { return s.d.now() }
 	s.alog, _ = applog.Open(o.LogDir) // a failure keeps the log in memory only
@@ -540,14 +551,10 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	s.openErrorLog()
 	if loadErr != nil {
 		s.settingsUnread = len(sealedAuth) == 0
-		if s.settingsUnread { // else lockedNotice says it
+		if s.settingsUnread { // else Unreadable says it
 			s.Raise(NewNotice(EvSettingsFile, i18n.T("设置文件读不了"), i18n.T("已使用默认设置。")).Because(loadErr))
 		}
 		s.alog.Errorf("settings file: %v", loadErr)
-	}
-	refused := vaultErr != nil && !errors.Is(vaultErr, errVaultKeyMissing)
-	if n, ok := lockedNotice(len(sealedAuth) > 0, lockedParts, refused); ok {
-		s.Raise(n)
 	}
 	if port, err := d.freePort(); err == nil {
 		s.state.probePort = port
@@ -584,6 +591,7 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	}
 	s.startBundledGeoCopy()
 	s.sealAtStart()
+	s.keyEntered() // by an earlier run
 	return s, nil
 }
 
@@ -1023,6 +1031,7 @@ type storeView struct {
 	custom      []model.CustomRule
 	manualNodes []model.ManualNode
 	chains      []model.ProxyChain
+	unreadable  model.Unreadable // but for Reason and Auth
 }
 
 // readStore reads the store's lists; call without mu.
@@ -1035,6 +1044,7 @@ func (s *Service) readStore() storeView {
 		chains:      s.d.store.ProxyChains(),
 	}
 	v.cur, v.hasCur = s.d.store.Current()
+	v.unreadable = s.unreadableIn(v)
 	return v
 }
 
@@ -1046,8 +1056,9 @@ func (s *Service) applyStoreLocked(v storeView) {
 		subs[i].Current = hasCur && subs[i].ID == cur.ID
 		subs[i].Updating = s.state.subsUpdating[subs[i].ID]
 		subs[i].NeedsURL = subs[i].Source == urlSubscriptionK && subs[i].URL == ""
-		subs[i].LinkLocked = subs[i].NeedsURL && s.locked && s.linkLocked(subs[i].ID)
+		subs[i].LinkLocked = slices.ContainsFunc(v.unreadable.Links, func(it model.UnreadableItem) bool { return it.ID == subs[i].ID })
 	}
+	s.state.unreadable = v.unreadable
 	s.state.subs = subs
 	s.state.st.HasSubscriptions = len(subs) > 0 || len(v.manualNodes) > 0
 	s.state.st.CurrentSubscription = ""
@@ -1072,6 +1083,7 @@ func (s *Service) refreshStore(topics ...Topic) {
 	s.mu.Unlock()
 	s.em.emit(append(topics, TopicStatus)...)
 	s.lookHeldAgain()
+	s.keyEntered()
 }
 
 // detectRecovery checks whether a previous run left the system proxy

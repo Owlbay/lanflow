@@ -16,7 +16,7 @@ func TestCredentialSavedSilently(t *testing.T) {
 	e, r := testEnv(f)
 	p := New(e)
 	p.fbk.token = "test-token"
-	p.saveFeedbackToken()
+	p.saveFeedbackToken(nil)
 	if !f.FeedbackInfo().TokenSet || len(r.toasts) != 0 {
 		t.Fatalf("saved %v, toasts %q", f.FeedbackInfo().TokenSet, r.toasts)
 	}

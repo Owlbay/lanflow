@@ -6,13 +6,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"lanflow/internal/core"
-	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
 	"lanflow/internal/syncfile"
@@ -332,7 +332,7 @@ func TestLockedSecretsAreNotUsed(t *testing.T) {
 			// updating says why, and asks no server
 			for id, want := range map[string]error{l.subID: errVaultLocked, l.aggID: errAggregateLocked} {
 				err := s.UpdateSubscription(id)
-				if err == nil || !strings.Contains(err.Error(), want.Error()) {
+				if !errors.Is(err, want) {
 					t.Errorf("update %s = %v", id, err)
 				}
 			}
@@ -388,7 +388,7 @@ func TestLockedSecretsPauseSync(t *testing.T) {
 	s, _ = l.openWithSecrets(&deniedSecrets{})
 	s.markSyncDirty()
 	s.syncStep()
-	if st := s.ConfigSyncStatus(); st.State != model.SyncStateError || !strings.Contains(st.Error, errVaultLocked.Error()) {
+	if st := s.ConfigSyncStatus(); st.State != model.SyncStateError || !st.Paused || !strings.HasSuffix(st.Error, errVaultLocked.Error()) {
 		t.Errorf("status = %+v", st)
 	}
 	for name, err := range map[string]error{
@@ -518,22 +518,31 @@ func TestMissingVaultKeyIsNotReplaced(t *testing.T) {
 	}
 }
 
-// TestLockedSecretsNotice: the user is told once, with what to do.
-func TestLockedSecretsNotice(t *testing.T) {
-	for _, lang := range []string{"zh", "en"} {
-		l := newLockedData(t, func(set *model.Settings) { set.Language, set.AllowLAN = lang, true })
-		s, _ := l.openWithSecrets(&deniedSecrets{})
-		n := s.TakeNotices()
-		if len(n) != 1 || n[0].Title != i18n.T("有加密内容读不到") {
-			t.Fatalf("%s: notices = %+v", lang, n)
-		}
-		t.Logf("%s: %s\n%s", lang, n[0].Title, n[0].Detail)
-		want := map[string]string{"zh": "重新打开", "en": "open it again"}[lang]
-		if !strings.Contains(n[0].Detail, want) {
-			t.Errorf("%s: %s", lang, n[0].Detail)
-		}
+// TestLockedSecretsNamed: the service says what cannot be read and why, for the
+// pages to show it, and no notice asks for a restart.
+func TestLockedSecretsNamed(t *testing.T) {
+	want := map[string]string{"refused": model.UnreadableNoStore, "unsupported": model.UnreadableNoStore,
+		"key gone": model.UnreadableMissing, "other key": model.UnreadableChanged}
+	for name, st := range lockedStores() {
+		t.Run(name, func(t *testing.T) {
+			l := newLockedData(t, nil)
+			s, _ := l.openWithSecrets(st())
+			u := s.Unreadable()
+			if u.Reason != want[name] || !u.Auth || u.Count() != 4 ||
+				!reflect.DeepEqual(u.Links, []model.UnreadableItem{{ID: l.subID, Name: "Main"}}) ||
+				!reflect.DeepEqual(u.Nodes, []model.UnreadableItem{{ID: l.nodeID, Name: "N1"}}) ||
+				!reflect.DeepEqual(u.Aggregates, []model.UnreadableItem{{ID: l.aggID, Name: "Agg"}}) {
+				t.Errorf("Unreadable = %+v", u)
+			}
+			if n := s.TakeNotices(); len(n) != 0 {
+				t.Errorf("notices = %+v", n)
+			}
+		})
 	}
-	i18n.SetLang("zh")
+	l := newLockedData(t, nil)
+	if s, _ := l.openWithSecrets(l.ks); !reflect.DeepEqual(s.Unreadable(), model.Unreadable{}) {
+		t.Errorf("with the key: %+v", s.Unreadable())
+	}
 }
 
 // composeProf composes as the app does.

@@ -218,7 +218,7 @@ var readSampleHan = sync.OnceValues(func() (map[string]bool, error) {
 	seen, missing, both := map[string]bool{}, []string(nil), []string(nil)
 	for _, s := range []string{
 		// Names in the sample data that are in the catalog too.
-		"节点选择", "流媒体", "自动选择", "故障转移", "中转", "链式代理", "全局覆写",
+		"节点选择", "流媒体", "自动选择", "故障转移", "中转", "链式代理", "全局覆写", profile.ManualGroupName,
 		i18n.Autonym(i18n.JA), // the language selector names each language in itself
 	} {
 		seen[s] = true

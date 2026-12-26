@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"lanflow/internal/i18n"
@@ -119,6 +120,12 @@ func (s *Service) mergeSettings(name string, data []byte, rulesAsIs bool) (summa
 	ex, notes, err := s.parseImport(data)
 	if err != nil {
 		return "", err
+	}
+
+	if importsSecrets(ex) {
+		if err := s.needKey(); err != nil {
+			return "", err
+		}
 	}
 
 	var done, skipped []string
@@ -376,6 +383,12 @@ func (s *Service) mergeCustomRules(in []model.CustomRule, asIs bool) (added int,
 		return 0, bad, err
 	}
 	return added, bad, nil
+}
+
+// importsSecrets reports whether ex has anything that is sealed on the disk.
+func importsSecrets(ex model.SettingsExport) bool {
+	return len(ex.Subscriptions) > 0 || ex.Settings != nil && len(ex.Settings.Advanced.Authentication) > 0 ||
+		slices.ContainsFunc(ex.ManualNodes, func(n model.ManualNode) bool { return newNodeSecret(nil, n) })
 }
 
 // mergeProxyChains adds the imported chains whose names this machine does

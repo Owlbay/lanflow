@@ -57,7 +57,8 @@ func (f *Fake) Permissions() []app.PermissionStatus {
 	var out []app.PermissionStatus
 	for _, id := range perm.All {
 		if p, ok := f.perms[id]; ok {
-			p.Needed = id == perm.Location && !p.State.Given() && (len(f.set.SSIDRules) > 0 || f.set.SSIDDefaultSub != "")
+			p.Needed = id == perm.Location && !p.State.Given() && (len(f.set.SSIDRules) > 0 || f.set.SSIDDefaultSub != "") ||
+				id == perm.Keychain && p.State == perm.NotAsked
 			out = append(out, p)
 		}
 	}
@@ -105,7 +106,7 @@ func (f *Fake) RequestPermissions(ids []app.Permission) error {
 		}
 	}()
 	f.mu.Lock()
-	defer f.emit(app.TopicPerms, app.TopicStatus, app.TopicSettings)
+	defer f.emit(app.TopicPerms, app.TopicStatus, app.TopicSettings, app.TopicSubs, app.TopicProxies)
 	defer f.mu.Unlock()
 	for _, id := range ids {
 		if p, ok := f.perms[id]; ok && !p.State.Given() && !p.State.CanAsk() {
@@ -115,6 +116,8 @@ func (f *Fake) RequestPermissions(ids []app.Permission) error {
 		switch id {
 		case perm.Certificate:
 			root = true
+		case perm.Keychain:
+			f.unlockLocked()
 		case perm.Helper:
 			f.installLocked()
 			if f.set.TUN && f.st.Core == model.CoreRunning { // it comes back (Service.helperGiven)

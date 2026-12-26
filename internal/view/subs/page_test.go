@@ -17,6 +17,7 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
 )
@@ -494,6 +495,10 @@ type listAPI struct {
 }
 
 func (a *listAPI) Subscriptions() []model.Subscription { return a.subs }
+
+func (a *listAPI) Unreadable() model.Unreadable {
+	return model.Unreadable{Reason: model.UnreadableWaiting, Links: []model.UnreadableItem{{ID: "e"}}}
+}
 
 // TestStatesInEveryForm: the end of a subscription, its being overdue, a
 // failed update and a missing link show in the table and on a phone's cards.
@@ -1054,5 +1059,59 @@ func TestRawFollowsLook(t *testing.T) {
 		if grounds < 60000 || keys == 0 {
 			t.Errorf("dark=%v: %d pixels of the ground %v, %d of keys %v", dark, grounds, ground, keys, key)
 		}
+	}
+}
+
+// TestBannerDoesAllRefused: 重试 of the banner does all that one answer of the
+// user's, or of a keychain that does not ask, kept from being done; not what an
+// earlier answer was for.
+func TestBannerDoesAllRefused(t *testing.T) {
+	a := envtest.NewLocked()
+	a.SetUnreadable(model.Unreadable{Reason: model.UnreadableWaiting, Links: []model.UnreadableItem{{ID: "s1", Name: "我的机场"}}}, 0)
+	e, toasts := testEnv(a)
+	var yes func()
+	e.ConfirmOnce = func(_, _, _, _ string, ok func()) {
+		if yes == nil { // the shell drops another while one is up
+			yes = ok
+		}
+	}
+	answer := func(ask func() error) {
+		t.Helper()
+		if yes == nil {
+			t.Fatal("not asked")
+		}
+		a.Ask = ask
+		ok := yes
+		yes = nil
+		ok()
+	}
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 800)
+	tt.Frame()
+	subs := a.Subscriptions()
+	at := func(i int) time.Time { return a.Subscriptions()[i].UpdatedAt }
+
+	p.update(subs[1]) // which the server does not answer
+	answer(a.Refuse)
+	p.update(subs[0])
+	p.update(subs[2])
+	answer(a.Refuse)
+	tt.Frame()
+	if !p.refused.Any() || len(*toasts) != 0 {
+		t.Fatalf("refused %v, told %q", p.refused.Any(), *toasts)
+	}
+	press(t, tt, "重试")
+	answer(nil)
+	if at(0).Equal(subs[0].UpdatedAt) || at(2).Equal(subs[2].UpdatedAt) || a.Subscriptions()[1].LastError != subs[1].LastError || yes != nil || p.refused.Any() {
+		t.Errorf("updated %v, %v, tried the other: %q, asked again %v", at(0), at(2), a.Subscriptions()[1].LastError, yes != nil)
+	}
+
+	a.SetUnreadable(model.Unreadable{Reason: model.UnreadableWaiting, Links: []model.UnreadableItem{{ID: "s1", Name: "我的机场"}}}, 0)
+	var did []string
+	for _, name := range []string{"x", "y", "x"} {
+		p.refuses(name)(&app.AuthError{Permission: perm.Keychain, State: perm.Blocked}, func() { did = append(did, name) })
+	}
+	if p.refused.Retry(); !slices.Equal(did, []string{"y", "x"}) {
+		t.Errorf("a keychain that does not ask: did %q", did)
 	}
 }

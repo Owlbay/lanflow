@@ -105,16 +105,16 @@ func (p *Page) applyDNS() {
 		return
 	}
 	d := p.dns.toSettings()
-	p.applying = true
-	e.Then(func() error { return e.API.ApplyDNS(d) }, func(err error) {
-		p.applying = false
+	e.WithKey(env.KeyWork{Name: "dns", Do: func() error { return e.API.ApplyDNS(d) }, Busy: p.setApplying, Done: func(err error) {
 		if err != nil {
 			e.Toast(err.Error(), true)
 			return
 		}
 		p.dnsLoaded = d
-	})
+	}})
 }
+
+func (p *Page) setApplying(on bool) { p.applying = on }
 
 // dnsFollowMsg is the banner of 跟随订阅: whose dns section the
 // read-only fields show.

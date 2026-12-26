@@ -289,6 +289,7 @@ func (s *Shell) showDetail(text string) {
 // notes dialog and the recovery dialog.
 func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 	tk, k := env.Tokens(c), s.env.Kit
+	s.feedbackDialogs(c) // under the question that 发送 may lead to
 	s.confirmDialog(c)
 	// Both are to look at: a × closes them, and 复制 is an icon beside it.
 	if s.detail != nil {
@@ -328,7 +329,6 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 			s.invalid = nil
 		}
 	}
-	s.feedbackDialogs(c)
 	s.updateDialog(c)
 	// The prompt follows the status: it is up while the question is open
 	// (whether or not a notice announced it, and again after an answer

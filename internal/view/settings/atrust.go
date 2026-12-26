@@ -123,9 +123,13 @@ func containsStr(ss []string, s string) bool {
 
 // atrustRowDesc words the setting's row: what detection found and what is
 // configured.
-func atrustRowDesc(a model.ATrustState, cfg model.ATrustConfig) string {
+// waits: it was found while the core goes on with a configuration from before,
+// until the keychain is given.
+func atrustRowDesc(a model.ATrustState, cfg model.ATrustConfig, waits bool) string {
 	var parts []string
-	if a.Running {
+	if waits && a.Running && !a.Applied {
+		parts = append(parts, i18n.T("已检测到 aTrust，钥匙串授权后生效"))
+	} else if a.Running {
 		parts = append(parts, i18n.Tf("已检测到 aTrust：%d 个内网网段、%d 个内网域名直接连接", len(a.CIDRs), len(a.Domains)))
 		if len(a.Gateways) > 0 {
 			parts = append(parts, i18n.Tf("网关 %s", strings.Join(a.Gateways, ", ")))
@@ -146,7 +150,7 @@ func atrustRowDesc(a model.ATrustState, cfg model.ATrustConfig) string {
 // atrustRow is the 「aTrust 兼容」 setting: the switch and the 配置… button.
 func (p *Page) atrustRow(c *ui.Context, s model.Settings, st model.Status) {
 	label := i18n.T("aTrust 兼容")
-	p.e.Kit.Row(c, label, atrustRowDesc(st.ATrust, s.ATrust), func() {
+	p.e.Kit.Row(c, label, atrustRowDesc(st.ATrust, s.ATrust, s.ATrustCompat && p.layerWaits(st)), func() {
 		configButton(c, label, func() {
 			p.atrust.form = atrustFormFrom(s.ATrust)
 			p.atrust.session++
@@ -156,6 +160,12 @@ func (p *Page) atrustRow(c *ui.Context, s model.Settings, st model.Status) {
 			p.save(s, "", nil)
 		}
 	})
+}
+
+// layerWaits reports whether the running core cannot take what changed beside
+// it (aTrust, Tailscale) before the keychain is given.
+func (p *Page) layerWaits(st model.Status) bool {
+	return st.Core == model.CoreRunning && p.e.API.Unreadable().Reason == model.UnreadableWaiting
 }
 
 // configButton is the 配置… of a row, told from the others' by its row's

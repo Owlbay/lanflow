@@ -57,6 +57,7 @@ type Page struct {
 	chains        chainsDialog                // 链式代理 (chains.go)
 	chainList     []model.ProxyChain          // API.ProxyChains of this build
 	chainByName   map[string]model.ProxyChain // chains in force, by their group's name
+	unreadable    model.Unreadable            // what of the manual nodes cannot be read
 	leaving       map[string]string           // the nodes and chains being deleted: their names by env.Undo's Key (loadLists)
 	gone          map[string]bool             // the names in leaving
 	goneGen       uint64                      // incremented as gone changes
@@ -209,6 +210,8 @@ func (p *Page) takeArg() {
 	if arg := p.e.Arg(env.Proxies); arg != "" {
 		if q, ok := env.TakeQuery(arg); ok {
 			p.query = q
+		} else if id, ok := env.EditNode(arg); ok {
+			p.editManualNode(id)
 		} else {
 			p.sel, p.reveal, p.query = arg, true, ""
 		}
@@ -430,6 +433,7 @@ func (p *Page) loadLists() []model.ManualNode {
 			p.listsLoaded, p.pxOK = false, false
 		}
 	}
+	p.unreadable = p.e.API.Unreadable()
 	stale := p.listsStale == nil || p.listsStale.Take()
 	if !p.listsLoaded || stale {
 		p.chainList = p.e.API.ProxyChains()
@@ -532,7 +536,14 @@ func (p *Page) stoppedManualSection(c *ui.Context, nodes []model.ManualNode) {
 						env.OneLine(c, env.Text(c, env.TextCaption, node.Server+":"+strconv.Itoa(node.Port))).TextColor(k.Muted).Shrink(1)
 					}
 					name := func() { env.NodeName(c, env.Text(c, env.TextBodyStrong, node.Name)).Shrink(1) }
-					if phone {
+					if p.unreadable.NodeLocked(node.ID) {
+						ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+							name()
+							lockedText(c)
+						})
+						label, act := p.lockedAct(node.ID)
+						env.Button(c.Key("locked"), env.Btn{Kind: env.Secondary, OnCard: true, Label: label, OnClick: act}).Shrink(0).Description(node.Name)
+					} else if phone {
 						ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
 							name()
 							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(about)
@@ -553,7 +564,7 @@ func (p *Page) stoppedManualSection(c *ui.Context, nodes []model.ManualNode) {
 // manualNodeMenu adds the items for a node of the user's own.
 func (p *Page) manualNodeMenu(m *ui.Menu, mn model.ManualNode) {
 	if env.Item(m, i18n.T("编辑…")).Chosen() {
-		p.openManualNode(mn)
+		p.editManualNode(mn.ID)
 	}
 	if env.DeleteItem(m, i18n.T("删除")).Chosen() {
 		p.deleteManualNode(mn.ID, mn.Name)
@@ -732,5 +743,5 @@ func (p *Page) testedHere(group string) bool {
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own).
 func (p *Page) Topics() []app.Topic {
-	return []app.Topic{app.TopicStatus, app.TopicProxies}
+	return []app.Topic{app.TopicStatus, app.TopicProxies, app.TopicPerms}
 }

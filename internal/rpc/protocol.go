@@ -67,8 +67,9 @@ import (
 // closing the window would ask each time, Settings.Notify, and
 // AndroidChannelsOff. SetFront, without which a service would
 // have the system tell what the window shows; Status.ChainsBroken. Kind
-// "local-network", with Host in ErrorData. LookForICloud, without which
-// ConfigSyncStatus says nothing of iCloud while sync does not use it
+// "local-network", with Host in ErrorData. Unreadable and NewLocalKey, with Kind
+// "new-key" and Backups in ErrorData; ConfigSyncStatus.Paused. LookForICloud,
+// without which ConfigSyncStatus says nothing of iCloud while sync does not use it
 // (ICloudUnknown). ConfigSyncStatus.Denied. UIState.ShortcutsConfirmed.
 // SwitchCore, the only way to another core while TUN is on, and
 // InstalledCore.Waiting and NeedsUser. AgentAsks, AnswerAgent, GotAgent,
@@ -265,6 +266,8 @@ type ErrorData struct {
 	Op         app.PermissionOp `json:"op,omitempty"`
 	// Host is that of an app.LocalNetworkError (Kind "local-network").
 	Host string `json:"host,omitempty"`
+	// Backups is that of an app.NewKeyError (Kind "new-key").
+	Backups int `json:"backups,omitempty"`
 	// PID is the serving process, on a refused handshake: a window of
 	// another protocol version ends that service to start its own.
 	PID int `json:"pid,omitempty"`

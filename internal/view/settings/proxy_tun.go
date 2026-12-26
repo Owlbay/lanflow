@@ -47,7 +47,13 @@ func (p *Page) proxy(c *ui.Context, s model.Settings, st model.Status) {
 			}
 			p.switchRow(c, i18n.T("允许局域网连接"), lanDesc, s.AllowLAN, func(on bool) { s.AllowLAN = on; p.save(s, "", nil) })
 			noAuth := s.AllowLAN && len(s.Advanced.Authentication) == 0
-			p.sectionBanner(c.Key("auth-locked"), noAuth && st.AuthLocked, "warn", i18n.T("已保存的代理认证读不到，其他设备暂时不能使用这个代理。完全退出 Lanflow 再重新打开，并允许它读取密钥，就会恢复。"), nil)
+			authLocked := i18n.T("已保存的代理认证读不到。")
+			if e.API.Unreadable().ToEnter() { // else the core runs with it, or waits
+				authLocked = i18n.T("已保存的代理认证读不到，其他设备暂时不能使用这个代理。")
+			}
+			p.sectionBanner(c.Key("auth-locked"), noAuth && st.AuthLocked, "warn", authLocked, func() {
+				e.KeyButton(c, func() { p.openEntry("advanced#"+i18n.T("代理认证"), func() {}) })
+			})
 			p.sectionBanner(c.Key("lan-auth"), noAuth && !st.AuthLocked, "warn", i18n.T("没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), func() {
 				env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("设置认证…"), OnClick: func() { p.requestTab(tabAdvanced) }})
 			})

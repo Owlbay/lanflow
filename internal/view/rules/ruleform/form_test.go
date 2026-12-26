@@ -293,3 +293,28 @@ func TestTargetSearch(t *testing.T) {
 		}
 	}
 }
+
+// TestSaveAsks: a rule that needs the keychain to be stored has the user asked,
+// and is stored then. A no is said in the dialog, which stays as it is.
+func TestSaveAsks(t *testing.T) {
+	a := envtest.NewLocked()
+	e := testEnv(a.Fake)
+	e.API = a
+	asked := 0
+	e.Confirm = func(_, _, _ string, _ bool, ok func()) { asked++; ok() }
+	var f Form
+	f.Open(model.CustomRule{Type: "DOMAIN", Payload: "asks.example.com", Target: "DIRECT"})
+	tt := ui.NewTester(func(c *ui.Context) { f.View(c, e) }, 800, 600)
+	had := len(a.CustomRules())
+	a.Ask = a.Refuse
+	f.save(e)
+	tt.Frame()
+	if asked != 1 || !f.open || f.saving || f.rule.Payload != "asks.example.com" || f.err != "钥匙串没有授权" || len(a.CustomRules()) != had {
+		t.Fatalf("a no: asked %d times, %+v", asked, f)
+	}
+	a.Ask = nil
+	f.save(e)
+	if asked != 2 || f.open || len(a.CustomRules()) != had+1 {
+		t.Errorf("a yes: asked %d times, %+v", asked, f)
+	}
+}

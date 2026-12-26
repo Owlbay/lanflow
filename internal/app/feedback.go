@@ -353,7 +353,7 @@ func (s *Service) SendFeedback(id string) (sent model.FeedbackSent, err error) {
 	}
 	sent, err = s.postReport(s.rootCtx, r, true)
 	if err != nil {
-		return sent, err
+		return sent, s.authNeeded(err)
 	}
 	s.fb.mu.Lock()
 	s.fb.lastSent = s.d.now()
@@ -527,7 +527,7 @@ func (s *Service) tokenSlot() *secretSlot {
 func (s *Service) SetFeedbackToken(token string) (err error) {
 	defer func() { s.logOp("set feedback token", err) }()
 	if err := s.writeSecret(s.tokenSlot(), strings.TrimSpace(token)); err != nil {
-		return err
+		return s.authNeeded(err)
 	}
 	s.em.emit(TopicSettings)
 	return nil

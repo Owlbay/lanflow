@@ -43,7 +43,7 @@ func TestSyncDiffCode(t *testing.T) {
 		tt := ui.NewTesterWith(envtest.Themed(env.FormDesktop, func(c *ui.Context) {
 			code := env.CodeTheme(c)
 			ground, added, deleted, edge = code.Background, code.Added, code.Deleted, env.Edge(c)
-			syncDiffBody(c, false, "", res)
+			syncDiffBody(c, syncDiff{res: res})
 		}), 400, 200, o)
 		n := colorsIn(tt, ui.Rect{W: 400, H: 200})
 		if n[ground] < 1000 || n[added] < 100 || n[deleted] < 100 {

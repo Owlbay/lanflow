@@ -155,13 +155,13 @@ func (p *Page) phoneDataBundle(c *ui.Context) {
 				label = i18n.T("迁移数据到 iCloud…")
 			}
 			if actionRow(c, label, false, busy).Clicked() {
-				go p.dbpSyncPlan()
+				p.dbpSyncPlan()
 			}
 		}
 		if st.Path != "" && st.Data.Unverified != "" {
 			infoRow(c, i18n.T("数据包清单未验证"), i18n.Tf("%s查看计划并确认。", st.Data.Unverified), "")
 			if actionRow(c, i18n.T("查看计划…"), false, busy).Clicked() {
-				go p.dbpSyncPlan()
+				p.dbpSyncPlan()
 			}
 		}
 		if actionRow(c, i18n.T("导出数据包…"), false, busy).Clicked() {
@@ -207,9 +207,11 @@ func (p *Page) dbpBegin() bool {
 	return true
 }
 
-func (p *Page) dbpEnd() {
+func (p *Page) dbpEnd() { p.dbpSetBusy(false) }
+
+func (p *Page) dbpSetBusy(on bool) {
 	p.mu.Lock()
-	p.dbp.busy = false
+	p.dbp.busy = on
 	p.mu.Unlock()
 	p.e.Redraw()
 }
@@ -231,20 +233,24 @@ func (p *Page) dbpSetPlan(plan model.DataPlan, pack string) {
 
 // dbpSyncPlan plans the sync folder's data; nothing is written.
 func (p *Page) dbpSyncPlan() {
-	if !p.dbpBegin() {
+	if p.dbpBusy() {
 		return
 	}
-	defer p.dbpEnd()
 	p.dbpDropPack("")
 	p.mu.Lock()
 	include := p.sync.data.includeContent
 	p.mu.Unlock()
-	plan, err := p.e.API.DataBundlePlan(include)
-	if err != nil {
-		p.e.Toast(err.Error(), true)
-		return
-	}
-	p.dbpSetPlan(plan, "")
+	var plan model.DataPlan
+	p.e.WithKey(env.KeyWork{Name: "data-plan", Do: func() (err error) {
+		plan, err = p.e.API.DataBundlePlan(include)
+		return err
+	}, Busy: p.dbpSetBusy, Done: func(err error) {
+		if err != nil {
+			p.e.Toast(err.Error(), true)
+			return
+		}
+		p.dbpSetPlan(plan, "")
+	}})
 }
 
 // dbpPickImport picks a .lanflow and plans its import; the passphrase is
@@ -258,14 +264,17 @@ func (p *Page) dbpPickImport() {
 	if err != nil || len(paths) == 0 {
 		return
 	}
-	p.mu.Lock()
-	p.dbp.pass, p.dbp.passErr = "", ""
-	p.mu.Unlock()
-	p.dbpImportPlan(paths[0], "")
+	p.e.OnUI(func() {
+		p.mu.Lock()
+		p.dbp.pass, p.dbp.passErr = "", ""
+		p.mu.Unlock()
+		p.dbpImportPlan(paths[0], "")
+	})
 }
 
-// dbpDropPack drops the file of an import left at its passphrase, once the
-// plan of another one, or of the sync folder (""), is made.
+// dbpDropPack drops the file of an import left at its passphrase or at the
+// question about the keychain, once the plan of another one, or of the sync
+// folder (""), is made.
 func (p *Page) dbpDropPack(next string) {
 	p.mu.Lock()
 	left := p.dbp.pack
@@ -276,32 +285,36 @@ func (p *Page) dbpDropPack(next string) {
 }
 
 func (p *Page) dbpImportPlan(path, pass string) {
-	if !p.dbpBegin() {
+	if p.dbpBusy() {
 		p.e.DropTemp(path)
 		return
 	}
-	defer p.dbpEnd()
 	p.dbpDropPack(path)
-	plan, err := p.e.API.ImportLanflowPackPlan(path, pass)
-	if err != nil {
-		switch {
-		case isErr(err, syncfile.ErrBackupPassphraseRequired), isErr(err, syncfile.ErrBackupWrongPassphrase):
+	p.mu.Lock()
+	p.dbp.pack = path
+	p.mu.Unlock()
+	var plan model.DataPlan
+	p.e.WithKey(env.KeyWork{Name: "data-import-plan", Do: func() (err error) {
+		plan, err = p.e.API.ImportLanflowPackPlan(path, pass)
+		return err
+	}, Busy: p.dbpSetBusy, Done: func(err error) {
+		if err != nil && (isErr(err, syncfile.ErrBackupPassphraseRequired) || isErr(err, syncfile.ErrBackupWrongPassphrase)) {
 			p.mu.Lock()
-			p.dbp.pack = path // read again with the passphrase
-			p.dbp.passErr = ""
+			p.dbp.passErr = "" // read again with the passphrase
 			if pass != "" {
 				p.dbp.passErr = err.Error()
 			}
 			p.dbp.show = "pass"
 			p.mu.Unlock()
-		default:
-			p.e.DropTemp(path)
-			p.e.Toast(err.Error(), true)
+			return
 		}
-		return
-	}
-	p.e.DropTemp(path)
-	p.dbpSetPlan(plan, path)
+		p.e.DropTemp(path)
+		if err != nil {
+			p.e.Toast(err.Error(), true)
+			return
+		}
+		p.dbpSetPlan(plan, path)
+	}})
 }
 
 // isErr reports whether err is target, also when it came over the RPC as
@@ -318,7 +331,7 @@ func (p *Page) phoneDataPass(c *ui.Context) {
 	next := func() {
 		path, pass := p.dbp.pack, p.dbp.pass
 		p.sub = nil
-		go p.dbpImportPlan(path, pass)
+		p.dbpImportPlan(path, pass)
 	}
 	env.RowGroup(c, func() {
 		if env.RowInput(c, &p.dbp.pass, env.RowInputOptions{Label: i18n.T("导出口令"), Err: p.dbp.passErr}).Password().Submitted() && p.dbp.pass != "" {
@@ -451,18 +464,22 @@ func (p *Page) dbpConfirm(changes int) {
 	p.mu.Unlock()
 	body := i18n.Tf("将按所选处理 %d 项；会被覆盖的内容先备份到本机的 sync-backups 目录。", changes)
 	e.Confirm(i18n.T("应用这些更改？"), body, i18n.T("应用"), false, func() {
-		go func() {
-			if !p.dbpBegin() {
-				return
-			}
-			defer p.dbpEnd()
-			var res model.DataApplyResult
-			var err error
+		if p.dbpBusy() {
+			return
+		}
+		var res model.DataApplyResult
+		e.WithKey(env.KeyWork{Name: "data-apply", Do: func() (err error) {
 			if pack != "" {
 				res, err = e.API.ImportLanflowPackApply(plan.ID, choices)
 			} else {
 				res, err = e.API.DataBundleApply(plan.ID, choices)
 			}
+			return err
+		}, Busy: func(on bool) {
+			p.mu.Lock()
+			p.dbp.busy = on
+			p.mu.Unlock()
+		}, Done: func(err error) {
 			if err != nil {
 				e.Toast(err.Error(), true)
 				return
@@ -471,7 +488,7 @@ func (p *Page) dbpConfirm(changes int) {
 			p.dbp.result = res
 			p.dbp.show = "result"
 			p.mu.Unlock()
-		}()
+		}})
 	})
 }
 
@@ -531,13 +548,17 @@ func (p *Page) dbpExportClick() {
 		return
 	case pass == "":
 		p.confirmPlainExport(secrets, func() {
-			p.sub = nil
-			go p.dbpExport("", secrets)
+			p.readingAll(func() {
+				p.sub = nil
+				go p.dbpExport("", secrets)
+			})
 		})
 		return
 	}
-	p.sub = nil
-	go p.dbpExport(pass, secrets)
+	p.readingAll(func() {
+		p.sub = nil
+		go p.dbpExport(pass, secrets)
+	})
 }
 
 func (p *Page) dbpExport(pass string, secrets bool) {

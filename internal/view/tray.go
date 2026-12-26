@@ -658,7 +658,7 @@ func (tr *tray) captureItem() *mygo.MenuItem {
 	return &mygo.MenuItem{ID: "capture", Label: i18n.T("HTTPS 解密"), Type: mygo.MenuItemCheckbox, Checked: true,
 		Click: func(it *mygo.MenuItem, _ *mygo.Window) {
 			wanted(it) // puts the check back until it is off
-			h.runJob(func() error { return api.SetCapture(false) }, i18n.T("已关闭解密"))
+			h.runJob(endCapture(api, h.startWindow), i18n.T("已关闭解密"))
 		}}
 }
 
@@ -797,7 +797,7 @@ func (tr *tray) subItems(subs []model.Subscription) []*mygo.MenuItem {
 		id, name := sub.ID, sub.Name
 		out = append(out, &mygo.MenuItem{Label: sub.Name, Type: mygo.MenuItemRadio, Checked: sub.Current,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				h.runJob(func() error { return h.hostAPI().UseSubscription(id) }, i18n.Tf("已切换到 %s", name))
+				h.runJob(useSubscription(h.hostAPI(), id, h.startWindow), i18n.Tf("已切换到 %s", name))
 			}})
 	}
 	return out

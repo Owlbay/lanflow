@@ -409,6 +409,7 @@ func (s *Service) updateSettings(fn func(*model.Settings)) error {
 	s.settingsMu.Unlock()
 	s.settleBySettings(set, hadTUN && !set.TUN)
 	s.lookHeldAgain()
+	s.keyEntered()
 	return err
 }
 
@@ -436,7 +437,10 @@ func (s *Service) writeSettings(set model.Settings) error {
 		}
 	}
 	s.sealedAuth = s.sealedAuth[max(0, len(s.sealedAuth)-maxSealedAuth):]
-	err := saveSettingsSealed(s.opt.DataDir, set, s.localVault(), append(was, s.sealedAuth...), s.lockedAuth.kept(set.Advanced.Authentication))
+	s.mu.RLock()
+	kept := s.lockedAuth.kept(set.Advanced.Authentication)
+	s.mu.RUnlock()
+	err := saveSettingsSealed(s.opt.DataDir, set, s.localVault(), append(was, s.sealedAuth...), kept)
 	if err == nil {
 		s.settingsUnread = false
 	}

@@ -247,6 +247,9 @@ func (p *Page) dialogs(c *ui.Context) {
 	if p.raw.open {
 		p.rawView(c)
 	}
+	if p.refill {
+		p.refillDialog(c)
+	}
 }
 
 func (p *Page) importView(c *ui.Context) {
@@ -335,10 +338,18 @@ func (p *Page) doImport() {
 	session := d.session
 	link := Link{URL: d.url, Name: d.name, UserAgent: d.ua, ViaProxy: d.viaProxy, Use: d.use}
 	p.e.FlushUndo()
-	p.async(func() {
-		r, err := ImportLink(p.e, link)
-		p.e.OnUI(func() { p.imported(session, link.Use, r, err) })
-	})
+	var r Imported
+	p.e.WithKey(env.KeyWork{Name: "import:" + strconv.Itoa(session), Do: func() (err error) {
+		r, err = ImportLink(p.e, link)
+		return err
+	}, Busy: func(on bool) {
+		if d := &p.imp; d.session == session {
+			d.phase = phaseIdle
+			if on {
+				d.phase = phaseLoading
+			}
+		}
+	}, Done: func(err error) { p.imported(session, link.Use, r, err) }})
 }
 
 // imported shows one import's outcome: in the dialog that started it, or,
@@ -347,7 +358,7 @@ func (p *Page) doImport() {
 // the user has it. What the page's own list shows is not said again.
 func (p *Page) imported(session int, use bool, r Imported, err error) {
 	d := &p.imp
-	mine := d.open && d.phase == phaseLoading && d.session == session
+	mine := d.open && d.session == session
 	switch {
 	case err != nil && mine:
 		d.phase, d.fail = phaseError, err.Error()
@@ -442,15 +453,16 @@ func (p *Page) saveEdit() {
 		cur.TimeoutSec = timeoutSec(d.timeout)
 	}
 	p.editSeq++
-	d.saving, d.session = true, p.editSeq
+	d.session = p.editSeq
 	session := d.session
+	mine := func() bool { return p.edit.open && p.edit.session == session } // else another is being edited by now
 	p.e.FlushUndo()
-	p.e.Then(func() error { return p.e.API.EditSubscription(cur) }, func(err error) {
-		d := &p.edit
-		mine := d.open && d.session == session // else another is being edited by now
-		if mine {
-			d.saving = false
+	p.e.WithKey(env.KeyWork{Name: "save-edit:" + strconv.Itoa(session), Do: func() error { return p.e.API.EditSubscription(cur) }, Busy: func(on bool) {
+		if mine() {
+			p.edit.saving = on
 		}
+	}, Done: func(err error) {
+		d, mine := &p.edit, mine()
 		switch {
 		case err == nil && mine:
 			d.open = false
@@ -464,7 +476,7 @@ func (p *Page) saveEdit() {
 		default:
 			p.e.Toast(err.Error(), true)
 		}
-	})
+	}})
 }
 
 // timeoutText is the edit dialog's text of a stored timeout ("" = default).

@@ -194,13 +194,13 @@ func TestKeychainDenied(t *testing.T) {
 	if y := composed(t, s); strings.Contains(y, profile.SealedPrefix) || strings.Contains(y, "n.example.com") {
 		t.Errorf("configuration:\n%s", y)
 	}
-	if err := s.UpdateSubscription(l.subID); err == nil || !strings.Contains(err.Error(), errVaultLocked.Error()) {
+	if err := s.UpdateSubscription(l.subID); !heldBack(err) {
 		t.Errorf("update = %v", err)
 	}
 	s.markSyncDirty()
 	s.syncStep()
 	s.writeSyncFile(folder)
-	if err := second(s.SyncConfigNow(model.SyncDirPush)); !errors.Is(err, errVaultLocked) {
+	if err := second(s.SyncConfigNow(model.SyncDirPush)); !heldBack(err) {
 		t.Errorf("push = %v", err)
 	}
 	if after, _ := os.ReadFile(filepath.Join(folder, "lanflow.yaml")); string(after) != string(synced) {
@@ -216,10 +216,10 @@ func TestKeychainDenied(t *testing.T) {
 	if err := s.needPermission(perm.Keychain); !errors.As(err, new(*AuthError)) {
 		t.Errorf("needPermission = %v", err)
 	}
-	if p := s.Permissions(); len(p) != 1 || p[0].ID != perm.Keychain || p[0].State != perm.Denied {
+	if p := s.Permissions(); len(p) != 1 || p[0].ID != perm.Keychain || p[0].State != perm.NotAsked || !p[0].Needed { // nobody was asked: that is no refusal
 		t.Errorf("permissions = %+v", p)
 	}
-	if n := s.TakeNotices(); len(n) != 1 || n[0].Event != EvVaultLocked {
+	if n := s.TakeNotices(); len(n) != 1 || n[0].Event != EvAuthNeeded || n[0].Subject != string(perm.Keychain) || n[0].System {
 		t.Errorf("notices = %+v", n)
 	}
 	if n := ks.asked(); n != 0 {
@@ -367,14 +367,14 @@ func TestKeychainItem(t *testing.T) {
 		after  perm.State // Query again
 	}{
 		"allowed before": {m: good.m, free: true, user: func() error { return nil }, query: perm.Allowed, answer: perm.Allowed, after: perm.Allowed},
-		"allowed once":   {m: good.m, user: func() error { return nil }, query: perm.Denied, answer: perm.Allowed, after: perm.Allowed},
-		"refused":        {m: good.m, query: perm.Denied, answer: perm.Denied, after: perm.Denied},
+		"allowed once":   {m: good.m, user: func() error { return nil }, query: perm.NotAsked, answer: perm.Allowed, after: perm.Allowed},
+		"refused":        {m: good.m, query: perm.NotAsked, answer: perm.Denied, after: perm.Denied},
 		"key lost":       {sealed: true, query: perm.NotNeeded, user: func() error { return nil }, answer: perm.NotNeeded, after: perm.NotNeeded},
 		"key lost, keyring locked": {sealed: true, shut: true, query: perm.NotNeeded, user: func() error { return nil },
 			answer: perm.NotNeeded, after: perm.NotNeeded},
 		"no key yet":                  {query: perm.Allowed, user: func() error { return nil }, answer: perm.Allowed, after: perm.Allowed},
-		"no key yet, no keyring":      {shut: true, query: perm.Denied, user: func() error { return nil }, answer: perm.Allowed, after: perm.Allowed},
-		"no key yet, keyring refused": {shut: true, query: perm.Denied, answer: perm.Denied, after: perm.Denied},
+		"no key yet, no keyring":      {shut: true, query: perm.NotAsked, user: func() error { return nil }, answer: perm.Allowed, after: perm.Allowed},
+		"no key yet, keyring refused": {shut: true, query: perm.NotAsked, answer: perm.Denied, after: perm.Denied},
 		"no keychain": {getErr: errors.ErrUnsupported, user: func() error { return errors.ErrUnsupported },
 			query: perm.NotNeeded, answer: perm.NotNeeded, after: perm.NotNeeded},
 		"no answer": {m: good.m, getErr: keychain.ErrNoAnswer, user: func() error { return boom },
@@ -597,7 +597,7 @@ func TestFirstKeyNeedsConsent(t *testing.T) {
 			if n := ks.asked(); n != 0 {
 				t.Fatalf("%d prompts at the start", n)
 			}
-			if p := s.Permissions(); len(p) != 1 || p[0].State != perm.Denied {
+			if p := s.Permissions(); len(p) != 1 || p[0].State != perm.NotAsked {
 				t.Errorf("permissions = %+v", p)
 			}
 			if err := s.needPermission(perm.Keychain); !errors.As(err, new(*AuthError)) {
@@ -847,9 +847,9 @@ func TestSealingFails(t *testing.T) {
 	}
 }
 
-// TestNothingSealedBesideLocked: with something the key does not open the
-// files stay as they are, also what is in the clear beside it (T03c).
-func TestNothingSealedBesideLocked(t *testing.T) {
+// TestSealedBesideLocked: what the key does not open stays as it is, and what
+// is in the clear beside it is sealed.
+func TestSealedBesideLocked(t *testing.T) {
 	l := newLockedData(t, nil)
 	s, store := l.openWithSecrets(newLockedKeychain(l.ks.m))
 	if _, err := store.SetManualNodes(append(store.ManualNodes(),
@@ -857,23 +857,13 @@ func TestNothingSealedBesideLocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Shutdown()
-	read := func() (out string) {
-		for _, f := range l.sealedFiles() {
-			data, err := os.ReadFile(filepath.Join(l.dir, f))
-			if err != nil {
-				t.Fatal(err)
-			}
-			out += string(data)
-		}
-		return out
-	}
-	before := read()
+	before := l.sealed(t)
 	other := newLockedKeychain(nil)
 	if err := second(newLocalVaultKey(other.Set)); err != nil {
 		t.Fatal(err)
 	}
 	s, _ = l.openWithSecrets(other)
-	if s.localVault() == nil || !s.locked {
+	if s.localVault() == nil || !s.locked.Load() {
 		t.Fatal("not the case")
 	}
 	if err := s.RequestPermissions([]Permission{perm.Keychain}); err != nil {
@@ -883,8 +873,14 @@ func TestNothingSealedBesideLocked(t *testing.T) {
 		t.Error(err)
 	}
 	s.Shutdown()
-	if read() != before {
-		t.Error("the files were written")
+	after := l.sealed(t)
+	for f, was := range before {
+		if got := after[f]; !slices.Equal(got[:len(was)], was) {
+			t.Errorf("%s: %v became %v", f, was, got)
+		}
+	}
+	if n := after["manual-nodes.json"]; len(n) != 2 {
+		t.Errorf("sealed credentials: %v, want both", n)
 	}
 }
 
@@ -894,7 +890,7 @@ func TestKeychainAtStart(t *testing.T) {
 	_, damaged := openLocalVaultKey([]byte("no key"))
 	for err, want := range map[error]perm.State{
 		nil: "", errVaultKeyMissing: "", damaged: "", errors.ErrUnsupported: "",
-		ErrSecretLocked: perm.Denied, keychain.ErrNoAnswer: perm.Unknown, errNoSecret: perm.Unknown,
+		ErrSecretLocked: perm.NotAsked, keychain.ErrNoAnswer: perm.Unknown, errNoSecret: perm.Unknown,
 	} {
 		if got := keychainAtStart(err); got != want {
 			t.Errorf("%v: %q, want %q", err, got, want)
@@ -942,6 +938,14 @@ func TestRefusedPasswordsAreMissingPermission(t *testing.T) {
 			func(s *Service) error { return s.SetSyncPassphrase(sealPass) }, syncKeySecret},
 		"sync passphrase of another build": {func(ks *lockedKeychain) { ks.m[syncKeySecret] = `{"salt":"s","key":"a2V5"}` },
 			func(s *Service) error { return s.SetSyncPassphrase(sealPass) }, syncKeySecret},
+		"feedback token of another build": {func(ks *lockedKeychain) { ks.m[feedbackTokenKey] = "old" },
+			func(s *Service) error { return s.SetFeedbackToken("new") }, feedbackTokenKey},
+		"feedback token of another build, cleared": {func(ks *lockedKeychain) { ks.m[feedbackTokenKey] = "old" },
+			func(s *Service) error { return s.SetFeedbackToken("") }, feedbackTokenKey},
+		"Tailscale key of another build": {func(ks *lockedKeychain) { ks.m[tsAuthKeyKey] = "old" },
+			func(s *Service) error { return s.SetTailscaleAuthKey("tskey-new") }, tsAuthKeyKey},
+		"Tailscale key of another build, cleared": {func(ks *lockedKeychain) { ks.m[tsAuthKeyKey] = "old" },
+			func(s *Service) error { return s.SetTailscaleAuthKey("") }, tsAuthKeyKey},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := newLockedData(t, nil)
@@ -1005,6 +1009,26 @@ func TestRefusedPasswordsAreMissingPermission(t *testing.T) {
 	}
 	if err := s.needPermission(perm.Keychain); err == nil {
 		t.Error("the keyring is locked, and nobody is told")
+	}
+}
+
+// TestSendingNeedsToken: a report is not sent without the token that the keychain
+// refuses. The user is asked, and the same report goes out then.
+func TestSendingNeedsToken(t *testing.T) {
+	rs, url := newReportServer(t)
+	l := newLockedData(t, func(set *model.Settings) { set.Feedback.Endpoint = url })
+	ks := l.allowing()
+	ks.free[localVaultKey], ks.m[feedbackTokenKey], ks.always = true, "bearer-secret-xyz", true
+	s, _ := l.openWithSecrets(ks)
+	rep, err := s.BuildFeedback(model.FeedbackOptions{Description: "x"})
+	must(t, err)
+	if err := second(s.SendFeedback(rep.ID)); !heldBack(err) || len(rs.requests) != 0 {
+		t.Fatalf("refused: %v, %d requests", err, len(rs.requests))
+	}
+	must(t, allowKeychain(s))
+	must(t, second(s.SendFeedback(rep.ID)))
+	if len(rs.requests) != 1 || rs.requests[0].header.Get("Authorization") != "Bearer bearer-secret-xyz" {
+		t.Errorf("%d requests", len(rs.requests))
 	}
 }
 

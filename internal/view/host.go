@@ -3,6 +3,7 @@ package view
 import (
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -56,6 +57,9 @@ const (
 	OpenProxy    = "sysproxy" // turn the system proxy on, asking likewise
 	OpenTUNOff   = "tun-off"  // turn TUN off, asking likewise
 	OpenQuit     = "quit"     // confirm quitting Lanflow in the window
+
+	OpenCaptureOff = "capture-off" // turn the decryption of 抓包 off, asking likewise
+	OpenUse        = "use:"        // and a subscription's ID: use it, asking likewise
 )
 
 // toggleSystemProxy flips the system proxy (tray, shortcut).
@@ -111,6 +115,16 @@ func turnTUN(api app.API, on bool, open func(arg string) error) func() error {
 		}
 		return app.ErrAuthCanceled
 	}
+}
+
+// endCapture is API.SetCapture(false) as a job, and useSubscription
+// API.UseSubscription, both of which reload a core that runs; likewise.
+func endCapture(api app.API, open func(arg string) error) func() error {
+	return func() error { return askInWindow(api.SetCapture(false), open, OpenCaptureOff) }
+}
+
+func useSubscription(api app.API, id string, open func(arg string) error) func() error {
+	return func() error { return askInWindow(api.UseSubscription(id), open, OpenUse+id) }
 }
 
 // tunWent is what env.SetTUN tells how the switch that begins now went, for the
@@ -257,6 +271,13 @@ func (s *Shell) Open(arg string) {
 	if s.openClicked(arg) {
 		return
 	}
+	if id, ok := strings.CutPrefix(arg, OpenUse); ok {
+		s.post(func() {
+			s.navigate(env.Subs, "")
+			s.env.WithKey(env.KeyWork{Name: "use", Failed: i18n.T("订阅没有切换"), Do: func() error { return s.api.UseSubscription(id) }})
+		})
+		return
+	}
 	switch arg {
 	case "":
 	case OpenFeedback:
@@ -269,6 +290,11 @@ func (s *Shell) Open(arg string) {
 		s.post(func() { s.navigate(env.Logs, "") })
 	case OpenCapture:
 		s.post(func() { s.navigate(env.Capture, "") })
+	case OpenCaptureOff:
+		s.post(func() {
+			s.navigate(env.Capture, "")
+			s.env.WithKey(env.KeyWork{Name: "capture", Failed: i18n.T("抓包没有关闭"), Do: func() error { return s.api.SetCapture(false) }})
+		})
 	case OpenConnect:
 		s.post(func() {
 			s.navigate(env.Overview, "")

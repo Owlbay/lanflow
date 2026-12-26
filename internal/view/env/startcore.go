@@ -69,7 +69,7 @@ func (e *Env) SetSystemProxy(on bool) error {
 // is open until it runs. busy and done are PermissionWork's.
 func (e *Env) KeepSystemProxy(busy func(on bool), done func(err error)) {
 	e.WithPermission(PermissionWork{Name: "recovery", Do: func() error { return e.API.ResolveRecovery(false) },
-		Busy: busy, Done: func(err error) {
+		StartsCore: true, Busy: busy, Done: func(err error) {
 			if !NeedsKeychain(err) { // the user said no, and the card says that
 				done(err)
 			}
@@ -94,8 +94,8 @@ func NeedsKeychain(err error) bool {
 }
 
 func (e *Env) withKeychain(name string, do func() error, still func() bool) {
-	e.WithPermission(PermissionWork{Name: name, Do: do, PageOpen: still, Done: func(err error) {
-		if err != nil && !e.keychainRefused(err, func() { e.withKeychain(name, do, still) }) && ConnStateOf(e.API.Status(), e.Mobile) != ConnError {
+	e.WithPermission(PermissionWork{Name: name, Do: do, PageOpen: still, StartsCore: true, Done: func(err error) {
+		if err != nil && !e.keychainRefused(name, err, func() { e.withKeychain(name, do, still) }) && ConnStateOf(e.API.Status(), e.Mobile) != ConnError {
 			e.Toast(err.Error(), true)
 		}
 	}})
@@ -103,25 +103,15 @@ func (e *Env) withKeychain(name string, do func() error, still func() bool) {
 
 // keychainRefused reports whether err is that of a keychain the user, or the
 // system, does not open, and says so unless the connection card, on 概览, does,
-// with a button that does again.
-func (e *Env) keychainRefused(err error, again func()) bool {
+// with a button that does again, for what is called name.
+func (e *Env) keychainRefused(name string, err error, again func()) bool {
 	if !NeedsKeychain(err) {
 		return false
 	}
 	if st := e.API.Status(); st.NeedsKeychain && ConnStateOf(st, e.Mobile) == ConnOff && (e.Shows == nil || e.Shows(Overview)) {
 		return true
 	}
-	title, _ := app.PermissionText(perm.Keychain)
-	n := Note{Level: Attention, Title: title, Action: i18n.T("重试"), OnAction: again}
-	if need, _ := app.AuthNeeded(err); need.State == perm.Blocked && e.Mac {
-		n.Detail = i18n.T("macOS 暂时不再询问。请注销这台 Mac 再登录，然后重试。")
-		n.OnAction = func() { e.RecheckPermissions(); again() }
-	}
-	if e.Notify == nil {
-		e.Toast(title, true)
-		return true
-	}
-	e.Notify(n)
+	e.NoteRefused(name, err, again)
 	return true
 }
 

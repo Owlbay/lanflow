@@ -202,7 +202,7 @@ func TestNoteWords(t *testing.T) {
 			tt.SetSize(360, 780)
 			s.navigate(env.Subs, "")
 			pass(tt, time.Second)
-			for _, n := range []app.Notice{downNotice(), todoNotice(), vaultNotice()} {
+			for _, n := range []app.Notice{downNotice(), todoNotice(), longNotice()} {
 				tell(s, tt, n)
 				page := layoutOf(tt)
 				for _, l := range overflows(page) {

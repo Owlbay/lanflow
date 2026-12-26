@@ -118,8 +118,19 @@ type aggEditor struct {
 }
 
 // openAggregate opens the editor: a new aggregate subscription when sub
-// is nil, else the stored one (its spec is read in the background).
+// is nil, else the stored one, once its sources can be read.
 func (p *Page) openAggregate(sub *model.Subscription) {
+	if sub == nil {
+		p.showAggregate(nil)
+		return
+	}
+	s := *sub
+	show := func() { p.showAggregate(&s) } // lost, it says what to do instead
+	p.e.Reading("aggregate:"+s.ID, func(u model.Unreadable) bool { return isAmong(u.Aggregates, s.ID) }, show, show)
+}
+
+// showAggregate opens the editor; a stored spec is read in the background.
+func (p *Page) showAggregate(sub *model.Subscription) {
 	d := &p.agg
 	gone := d.tplGone
 	if gone == nil {
@@ -905,21 +916,24 @@ func (p *Page) saveAggregate() {
 		return
 	}
 	p.e.FlushUndo()
-	d.err, d.saving = "", true
+	d.err = ""
 	rec, use, session := d.record(), d.use && d.id == "", d.session
 	var saved model.Subscription
 	var startErr error
-	p.e.Then(func() (err error) {
+	p.e.WithKey(env.KeyWork{Name: "save-aggregate:" + strconv.Itoa(session), Do: func() (err error) {
 		before := p.e.API.Status()
 		if saved, err = p.e.API.SaveAggregate(rec, spec, use); err == nil {
 			startErr = coreNotStarted(p.e.API, before, saved.ID)
 		}
 		return err
-	}, func(err error) {
+	}, Busy: func(on bool) {
+		if p.agg.session == session {
+			p.agg.saving = on
+		}
+	}, Done: func(err error) {
 		d := &p.agg
 		same := d.session == session // else another is being edited by now
 		if same {
-			d.saving = false
 			if err != nil {
 				d.err = err.Error()
 			} else {
@@ -936,7 +950,7 @@ func (p *Page) saveAggregate() {
 		case !p.shown:
 			p.e.Toast(i18n.Tf("已保存「%s」", saved.Name), false)
 		}
-	})
+	}})
 }
 
 // aggregateView draws the editor in place of the table.

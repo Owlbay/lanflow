@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -36,19 +35,23 @@ import (
 
 // keyWanted is why the sealed values cannot be read, when the user can change
 // that: an AuthError while the keychain is to be allowed. nil: nothing is
-// sealed, or there is no key that could open it.
+// sealed, or there is no key that could open it, whatever else the keychain
+// refuses. It stays until the key is in use (unlock): what asks the user goes on
+// after that.
 func (s *Service) keyWanted() error {
 	k, ok := s.d.perms[perm.Keychain].(*keychainItem)
-	if !ok || !s.locked || s.localVault() != nil {
+	if !ok || !s.locked.Load() || s.localVault() != nil {
 		return nil
-	}
-	if k.opened() != nil {
-		return errVaultLocked // allowed since, and not in use yet
 	}
 	a := &s.perms
 	a.mu.Lock()
 	st := a.states[perm.Keychain].state
 	a.mu.Unlock()
+	if k.opened() != nil {
+		st = perm.NotAsked
+	} else if s.keyLost() {
+		return nil // what is to be allowed is another entry
+	}
 	if !st.UserCanGive() {
 		return nil
 	}
@@ -77,7 +80,10 @@ func (s *Service) waitsForKey() bool {
 // lacksSealed reports whether something that the core needs, or auth, its
 // authentication, cannot be read: the user may have entered it again.
 func (s *Service) lacksSealed(auth []string) bool {
-	if len(auth) == 0 && len(s.lockedAuth.sealed) > 0 {
+	s.mu.RLock()
+	sealed := len(s.lockedAuth.sealed) > 0
+	s.mu.RUnlock()
+	if len(auth) == 0 && sealed {
 		return true
 	}
 	_, locked := s.usableNodes(s.d.store.ManualNodes())
@@ -155,7 +161,7 @@ func (s *Service) noteHeld() {
 // heldBack reports whether err is of keyWanted.
 func heldBack(err error) bool {
 	need, ok := AuthNeeded(err)
-	return ok && need.Permission == perm.Keychain || errors.Is(err, errVaultLocked)
+	return ok && need.Permission == perm.Keychain
 }
 
 // heldOr is err itself when it is of keyWanted, for the user to be asked, and

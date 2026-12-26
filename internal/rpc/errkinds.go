@@ -35,6 +35,7 @@ var errKinds = []struct {
 	{"auth-needed", app.ErrAuthNeeded},     // an app.AuthError: ErrorData says of which permission
 	{"auth-canceled", app.ErrAuthCanceled}, // helper.ErrCanceled too
 	{"local-network", app.ErrLocalNetwork}, // an app.LocalNetworkError: ErrorData has its host
+	{"new-key", app.ErrNewKey},             // an app.NewKeyError: ErrorData has its count
 }
 
 // errKind names err's well-known error ("" for none).
@@ -72,6 +73,9 @@ func knownKind(e *Error) error {
 		}
 		if k.err == app.ErrLocalNetwork {
 			return &knownError{e: e, err: &app.LocalNetworkError{Host: e.Data.Host}}
+		}
+		if k.err == app.ErrNewKey {
+			return &knownError{e: e, err: &app.NewKeyError{Backups: e.Data.Backups}}
 		}
 		if e.Message == k.err.Error() {
 			return k.err

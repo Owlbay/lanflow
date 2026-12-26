@@ -36,13 +36,34 @@ func questionYes(t *testing.T, tt *ui.Tester) {
 // tunNeedsKeychain is a core that runs, and that TUN restarts.
 type tunNeedsKeychain struct{ *fake.Fake }
 
-func (f tunNeedsKeychain) SetTUN(on bool) error {
+func (f tunNeedsKeychain) lacks() error {
 	for _, st := range f.Permissions() {
 		if st.ID == perm.Keychain && !st.State.Given() {
 			return &app.AuthError{Permission: perm.Keychain, State: st.State}
 		}
 	}
+	return nil
+}
+
+func (f tunNeedsKeychain) SetTUN(on bool) error {
+	if err := f.lacks(); err != nil {
+		return err
+	}
 	return f.Fake.SetTUN(on)
+}
+
+func (f tunNeedsKeychain) UseSubscription(id string) error {
+	if err := f.lacks(); err != nil {
+		return err
+	}
+	return f.Fake.UseSubscription(id)
+}
+
+func (f tunNeedsKeychain) SetCapture(on bool) error {
+	if err := f.lacks(); err != nil {
+		return err
+	}
+	return f.Fake.SetCapture(on)
 }
 
 // running has the core run with TUN, and the keychain shut since.
@@ -82,6 +103,8 @@ func TestTrayAsksInWindow(t *testing.T) {
 		{"menu, TUN on", false, click("tun", true), OpenTUN},
 		{"menu, TUN off", true, click("tun", false), OpenTUNOff},
 		{"shortcut, TUN off", true, press(model.ShortcutTUN), OpenTUNOff},
+		{"menu, decryption off", true, func(b *Background, _ app.API) { it := (&tray{h: b}).captureItem(); it.Click(it, nil) }, OpenCaptureOff},
+		{"menu, subscription", true, func(b *Background, api app.API) { (&tray{h: b}).subItems(api.Subscriptions())[2].Click(nil, nil) }, OpenUse + "s3"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := fake.NewInstant()
@@ -114,13 +137,14 @@ func TestTrayAsksInWindow(t *testing.T) {
 // TestOpenAsks: the window asks, and does what was clicked.
 func TestOpenAsks(t *testing.T) {
 	for arg, done := range map[string]func(st model.Status) bool{
-		OpenProxy:  func(st model.Status) bool { return st.Core == model.CoreRunning && st.SystemProxy },
-		OpenTUNOff: func(st model.Status) bool { return st.Core == model.CoreRunning && !st.TUN },
+		OpenProxy:      func(st model.Status) bool { return st.Core == model.CoreRunning && st.SystemProxy },
+		OpenTUNOff:     func(st model.Status) bool { return st.Core == model.CoreRunning && !st.TUN },
+		OpenUse + "s3": func(st model.Status) bool { return st.CurrentSubscription == "s3" },
 	} {
 		t.Run(arg, func(t *testing.T) {
 			f := fake.NewInstant()
 			api := tunNeedsKeychain{f}
-			if arg == OpenTUNOff {
+			if arg != OpenProxy {
 				api.running(t)
 			} else {
 				f.NeedKeychain(app.PermissionStatus{State: perm.Denied})

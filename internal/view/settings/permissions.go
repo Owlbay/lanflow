@@ -29,7 +29,8 @@ func permissionLists(all []app.PermissionStatus) (todo, rest []app.PermissionSta
 			todo = append(todo, st)
 			continue
 		case perm.NotAsked, perm.Dismissed:
-			if !st.Pending && !st.Waiting && len(st.Ops) == 0 && st.Problem == "" {
+			held := st.ID == perm.Keychain && st.Needed // the system refused it without asking
+			if !st.Pending && !st.Waiting && len(st.Ops) == 0 && st.Problem == "" && !held {
 				continue
 			}
 			todo = append(todo, st)

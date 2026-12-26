@@ -549,6 +549,9 @@ func toError(err error) *Error {
 		d.Permission, d.State, d.Op = a.Permission, a.State, a.Op
 	}
 	d.Host, _ = app.LocalNetworkHost(err)
+	if n, ok := app.NewKeyNeeded(err); ok {
+		d.Backups = n.Backups
+	}
 	if d != (ErrorData{}) {
 		out.Data = &d
 	}

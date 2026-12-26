@@ -294,6 +294,8 @@ var methodLevels = map[string]Level{
 	"SwitchCore":             LevelUI,
 	"CancelPermission":       LevelUI,
 	"OpenPermissionSettings": LevelUI,
+	"Unreadable":             LevelRead, // names, no secrets
+	"NewLocalKey":            LevelUI,
 
 	"Shutdown": LevelDanger,
 }

@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -236,15 +237,16 @@ func (p *Page) saveOverride() {
 		return
 	}
 	key, typ, text, session := d.key, d.typ, d.state.Buffer.String(), d.session
-	d.saving, d.err = true, ""
+	d.err = ""
 	e.FlushUndo()
-	e.Then(func() error { return e.API.SaveOverride(key, typ, text) }, func(err error) {
+	e.WithKey(env.KeyWork{Name: "override:" + strconv.Itoa(session), Do: func() error { return e.API.SaveOverride(key, typ, text) }, Busy: func(on bool) {
+		if d.session == session {
+			d.saving = on
+		}
+	}, Done: func(err error) {
 		// The editor stays open while saving; the session is compared all
 		// the same (a navigation arg can open another override).
 		same := d.session == session
-		if same {
-			d.saving = false
-		}
 		switch {
 		case err == nil:
 			if same {
@@ -256,5 +258,5 @@ func (p *Page) saveOverride() {
 		default:
 			e.Toast(err.Error(), true)
 		}
-	})
+	}})
 }

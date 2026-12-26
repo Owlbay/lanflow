@@ -682,3 +682,71 @@ func TestCertWaits(t *testing.T) {
 		})
 	}
 }
+
+// refusedByCore fails to switch once the keychain is allowed.
+type refusedByCore struct{ *envtest.Locked }
+
+func (a refusedByCore) SetCapture(on bool) error {
+	if err := a.Locked.SetCapture(on); err != nil {
+		return err
+	}
+	return errors.Join(a.Locked.SetCapture(!on), errors.New("core refused"))
+}
+
+// TestRetryForgetsRefusal: once the user says yes, the no before is not said any
+// more, and a failure of another kind has no 重试 left of it.
+func TestRetryForgetsRefusal(t *testing.T) {
+	const refused = "钥匙串没有授权"
+	a := envtest.NewLocked()
+	e := pageEnv(a)
+	e.API = refusedByCore{a}
+	e.Confirm = func(_, _, _ string, _ bool, ok func()) { ok() }
+	tt := ui.NewTester(envtest.Themed(env.FormDesktop, capture.New(e).View), 1180, 780)
+	a.Ask = a.Refuse
+	tapDecrypt(t, tt)
+	tt.Frame()
+	if !tt.HasText(refused) {
+		t.Fatalf("a no: %q", tt.Texts())
+	}
+	a.Ask = nil
+	var finish []func()
+	e.RunThen = func(job func() error, done func(error)) {
+		err := job()
+		finish = append(finish, func() { done(err) })
+	}
+	click(t, tt, "重试")
+	for ; len(finish) > 0; finish = finish[1:] {
+		tt.Frame()
+		if tt.HasText(refused) || tt.HasText("重试") {
+			t.Fatalf("under way: %q", tt.Texts())
+		}
+		finish[0]()
+	}
+	tt.Frame()
+	if !tt.HasText("core refused") || tt.HasText("重试") {
+		t.Errorf("another failure: %q", tt.Texts())
+	}
+}
+
+// TestDecryptionAsks: the switch asks about the keychain, and goes on then. A no
+// is said beside it, with 重试.
+func TestDecryptionAsks(t *testing.T) {
+	a := envtest.NewLocked()
+	e := pageEnv(a)
+	asked := 0
+	e.Confirm = func(_, _, _ string, _ bool, ok func()) { asked++; ok() }
+	tt := ui.NewTester(envtest.Themed(env.FormDesktop, capture.New(e).View), 1180, 780)
+	was := a.CaptureStatus().Enabled
+	a.Ask = a.Refuse
+	tapDecrypt(t, tt)
+	tt.Frame()
+	if asked != 1 || a.CaptureStatus().Enabled != was || !tt.HasText("钥匙串没有授权") {
+		t.Fatalf("a no: asked %d times, %q", asked, tt.Texts())
+	}
+	a.Ask = nil
+	click(t, tt, "重试")
+	tt.Frame()
+	if asked != 2 || a.CaptureStatus().Enabled == was || tt.HasText("钥匙串没有授权") || tt.HasText("重试") {
+		t.Errorf("a yes: asked %d times, %q", asked, tt.Texts())
+	}
+}

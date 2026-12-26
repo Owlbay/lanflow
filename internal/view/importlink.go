@@ -96,9 +96,9 @@ func (s *Shell) importFiles(paths []string) {
 	s.env.FlushUndo()
 	for i, path := range yaml {
 		var r subs.Imported
-		s.env.Then(func() (err error) {
+		s.env.WithKey(env.KeyWork{Do: func() (err error) {
 			r, err = subs.ImportFile(s.env, path, none && i == 0)
 			return err
-		}, func(err error) { subs.ToastFile(s.env, path, r, err, s.Page() == env.Subs) })
+		}, Refused: func(err error, again func()) { s.env.NoteRefused("import:"+path, err, again) }, Done: func(err error) { subs.ToastFile(s.env, path, r, err, s.Page() == env.Subs) }})
 	}
 }

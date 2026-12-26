@@ -1637,7 +1637,7 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 	default:
 		return fmt.Errorf("unknown sync mode %q", mode)
 	}
-	if err := s.configLocked(); err != nil {
+	if err := s.loadsLocked(); err != nil {
 		return err
 	}
 	target := s.syncDir(want)
@@ -1849,7 +1849,11 @@ func (s *Service) SyncConfigNow(direction string) (res model.ConfigSyncResult, e
 	if s.Settings().Sync.Mode == model.SyncICloud {
 		s.rereadICloud()
 	}
-	if err := s.configLocked(); err != nil {
+	locked := s.loadsLocked
+	if direction == model.SyncDirPush {
+		locked = s.configLocked
+	}
+	if err := locked(); err != nil {
 		return res, err
 	}
 	s.cs.runMu.Lock()
@@ -1979,6 +1983,9 @@ func (s *Service) ConfirmSyncFile(hash string) (res model.ConfigApplyResult, err
 		s.cs.readAt = time.Time{} // the next step looks at the new content
 		s.cs.mu.Unlock()
 		return res, ErrSyncPendingChanged
+	}
+	if err := s.loadsLocked(); err != nil {
+		return res, err // the change stays pending
 	}
 	doc, err := syncfile.Decode(data, defaultSettings())
 	if err != nil {
@@ -2171,6 +2178,9 @@ func (s *Service) ImportConfigFile(path, passphrase string) (res model.ConfigApp
 	if err != nil {
 		return res, err
 	}
+	if err := s.loadsLocked(); err != nil {
+		return res, err
+	}
 	var key []byte
 	if doc.Encryption != nil && len(syncfile.SealedValues(doc)) > 0 {
 		own, kerr := s.keyFor(doc)
@@ -2327,7 +2337,11 @@ func (s *Service) ResolveConfigConflict(name string, keepCopy bool) (err error) 
 	if dir == "" {
 		return errors.New(i18n.T("配置同步未开启。"))
 	}
-	if err := s.configLocked(); err != nil {
+	locked := s.configLocked
+	if keepCopy {
+		locked = s.loadsLocked
+	}
+	if err := locked(); err != nil {
 		return err
 	}
 	if !syncfile.IsConflictCopy(name) || filepath.Base(name) != name {

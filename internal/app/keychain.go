@@ -38,17 +38,21 @@ type SecretAsker interface {
 // the keychain can be read and stored (watchedSecrets).
 type keychainItem struct {
 	st SecretAsker
-	// hasSealed: a key that is not there is lost, and no other is made in its
-	// place (loadOrCreateLocalVault).
-	hasSealed bool
 
 	making sync.Mutex // held while a key is made
 
-	mu    sync.Mutex
-	vault *profile.Vault // of the key, once this run has read or made it
+	mu sync.Mutex
+	// hasSealed: a key that is not there, or is damaged, is lost, and no other
+	// is made in its place (loadOrCreateLocalVault) until giveUp.
+	hasSealed bool
+	lost      error          // why there is none, as last seen; nil while it may only not be read
+	vault     *profile.Vault // of the key, once this run has read or made it
 	// waits are the entries that were refused since; "" stands for storing
 	// new ones.
 	waits map[string]bool
+	// refused: the user turned the last prompt of this run down. The system
+	// refuses a read without a prompt the same way, which is nobody's answer.
+	refused bool
 }
 
 // Query implements perm.Item. A key read in this run is enough: the user may
@@ -69,20 +73,39 @@ func (k *keychainItem) look() perm.State {
 	if k.opened() == nil {
 		raw, err := k.st.Get(localVaultKey)
 		if st, _ = k.stands(raw, err, false); !st.Given() {
-			return st
+			return k.unasked(st)
 		}
 	}
 	for _, key := range k.waiting() {
 		if st := k.entry(key); !st.Given() {
-			return st
+			return k.unasked(st)
 		}
 	}
 	return st
 }
 
+// unasked is st of a look, NotAsked for a refusal that is not the user's.
+func (k *keychainItem) unasked(st perm.State) perm.State {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if st == perm.Denied && !k.refused {
+		return perm.NotAsked
+	}
+	return st
+}
+
 // Request implements perm.Item. The system cannot take its prompt back, so it
-// waits for the answer whatever ctx says.
+// waits for the answer whatever ctx says. One entry may be refused after the
+// key was allowed: that is Denied, and the key is there (opened).
 func (k *keychainItem) Request(context.Context) (perm.State, error) {
+	st, err := k.request()
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.refused = st == perm.Denied
+	return st, err
+}
+
+func (k *keychainItem) request() (perm.State, error) {
 	if k.opened() == nil {
 		raw, err := k.st.Ask(localVaultKey)
 		if st, err := k.stands(raw, err, true); !st.Given() {
@@ -113,7 +136,10 @@ func (k *keychainItem) Request(context.Context) (perm.State, error) {
 			return perm.Unknown, err
 		}
 	}
-	return k.look(), nil
+	if st := k.look(); st != perm.NotAsked {
+		return st, nil
+	}
+	return perm.Denied, nil // an entry was refused meanwhile
 }
 
 // OpenSettings implements perm.Item: there is no such page.
@@ -125,12 +151,27 @@ func (k *keychainItem) OpenSettings(ctx context.Context) error {
 // Unknown one. A key that is lost is nothing to allow; the first one is made
 // now, with ask in front of the user.
 func (k *keychainItem) stands(raw []byte, err error, ask bool) (perm.State, error) {
-	if errors.Is(err, ErrSecretNotFound) && !k.hasSealed {
+	var v *profile.Vault
+	var damaged error
+	if err == nil {
+		v, damaged = openLocalVaultKey(raw)
+	}
+	k.mu.Lock()
+	keep := k.hasSealed
+	switch {
+	case errors.Is(err, ErrSecretNotFound):
+		k.lost = errVaultKeyMissing
+	case errors.Is(err, errors.ErrUnsupported):
+		k.lost = err
+	default:
+		k.lost = damaged
+	}
+	k.mu.Unlock()
+	switch {
+	case v != nil:
+		k.open(v)
+	case !keep && (damaged != nil || errors.Is(err, ErrSecretNotFound)):
 		err = k.makeKey(ask)
-	} else if err == nil {
-		if v, err := openLocalVaultKey(raw); err == nil {
-			k.open(v)
-		}
 	}
 	switch {
 	case err == nil:
@@ -141,6 +182,28 @@ func (k *keychainItem) stands(raw []byte, err error, ask bool) (perm.State, erro
 		return perm.Denied, nil
 	}
 	return perm.Unknown, err
+}
+
+// giveUp has the next look make a new key in place of the one that is lost.
+func (k *keychainItem) giveUp() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.hasSealed = false
+}
+
+// first reports whether a look makes a key when there is none.
+func (k *keychainItem) first() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return !k.hasSealed
+}
+
+// whyLost is errVaultKeyMissing, errVaultKeyDamaged or errors.ErrUnsupported
+// when the last look found no key that could be read, else nil.
+func (k *keychainItem) whyLost() error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.lost
 }
 
 // makeKey makes the first key. Only one at a time does: a second key would
@@ -155,12 +218,11 @@ func (k *keychainItem) makeKey(ask bool) error {
 	if k.opened() != nil {
 		return nil
 	}
-	if raw, err := k.st.Get(localVaultKey); err == nil { // made meanwhile
-		v, err := openLocalVaultKey(raw)
-		if err == nil {
+	if raw, err := k.st.Get(localVaultKey); err == nil {
+		if v, err := openLocalVaultKey(raw); err == nil { // made meanwhile
 			k.open(v)
+			return nil
 		}
-		return nil
 	} else if !errors.Is(err, ErrSecretNotFound) {
 		return err
 	}
@@ -223,7 +285,7 @@ func (k *keychainItem) note(key string, err error) {
 func (k *keychainItem) open(v *profile.Vault) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.vault = v
+	k.vault, k.lost = v, nil
 }
 
 // opened returns the vault of the key, nil while it was not read.
@@ -241,7 +303,7 @@ func keychainAtStart(vaultErr error) perm.State {
 		errors.Is(vaultErr, errors.ErrUnsupported):
 		return ""
 	case errors.Is(vaultErr, ErrSecretLocked):
-		return perm.Denied
+		return perm.NotAsked
 	}
 	return perm.Unknown // no answer in time, or an error of the system
 }
@@ -287,9 +349,24 @@ func (s *Service) authNeeded(err error) error {
 	return err
 }
 
+// keyCame reports whether there is a key that is not in use yet: found where
+// it was lost before, or made in its place, when the permission was not missing,
+// or allowed while another entry is still refused, when it stays missing.
+func (s *Service) keyCame() bool {
+	k, ok := s.d.perms[perm.Keychain].(*keychainItem)
+	return ok && s.localVault() == nil && k.opened() != nil
+}
+
 // keychainGiven is what follows perm.Keychain (deps.permGiven).
 func (s *Service) keychainGiven(ctx context.Context) error {
+	s.opMu.Lock()
+	came := s.unlock()
+	s.opMu.Unlock()
 	err := s.sealStored(ctx)
+	if came {
+		s.keyInUse()
+	}
+	s.keyEntered() // there may be no key at all
 	s.retrySecrets()
 	// Now, too: with automatic sync off nothing else comes to it.
 	if due, pw := s.webdavDue(); due && pw != "" {
@@ -301,7 +378,7 @@ func (s *Service) keychainGiven(ctx context.Context) error {
 // sealAtStart does sealStored for what earlier runs have left, beside the
 // start. A failure is a Problem of the permission, where there is one.
 func (s *Service) sealAtStart() {
-	if s.localVault() == nil || s.locked {
+	if s.localVault() == nil {
 		return
 	}
 	if _, ok := s.d.perms[perm.Keychain].(*keychainItem); !ok {
@@ -337,32 +414,18 @@ func (s *Service) sealAgain() error {
 }
 
 // sealStored seals what the disk has in the clear, from when there was no key,
-// and puts the key in use if it came after the start. It goes by what is on
-// the disk, so it makes up for one that failed or did not come to its end.
-// While something sealed could not be read (s.locked) it does nothing: that
-// would have to be opened first (T03c).
+// once the key is in use (unlock). It goes by what is on the disk, so it makes
+// up for one that failed or did not come to its end. What the key does not open
+// stays as it is.
 func (s *Service) sealStored(context.Context) error {
-	if s.locked {
-		return nil
-	}
 	if s.localVault() == nil {
-		k, ok := s.d.perms[perm.Keychain].(*keychainItem)
-		if !ok || k.opened() == nil {
-			return nil
-		}
-		v := k.opened()
-		if st, ok := s.d.store.(interface{ SetVault(*profile.Vault) error }); ok {
-			if err := st.SetVault(v); err != nil {
-				return err
-			}
-		}
-		s.vault.Store(v)
+		return nil
 	}
 	err := s.sealSettings()
 	if st, ok := s.d.store.(interface{ Reseal() error }); ok {
 		err = errors.Join(err, st.Reseal())
 	}
-	return err
+	return errors.Join(err, s.sealBackups())
 }
 
 // retrySecrets has what the keychain refused tried again now, not when its

@@ -13,7 +13,6 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
-	"lanflow/internal/view/subs"
 )
 
 // welcomeWindows are a window of each form, sketched.
@@ -258,7 +257,14 @@ func TestWelcomeDialogImporting(t *testing.T) {
 			api, s, tt := win.open(t)
 			api.ClearSubscriptions()
 			var download func()
-			s.getPage(env.Subs).(*subs.Page).SetAsync(func(fn func()) { download = fn }, nil)
+			run := s.env.RunThen
+			s.env.RunThen = func(job func() error, done func(error)) {
+				if job == nil {
+					run(job, done)
+					return
+				}
+				download = func() { run(job, done) }
+			}
 			start := func(url string) {
 				t.Helper()
 				tt.SetClipboard(url)

@@ -368,19 +368,13 @@ func (p *Page) updateSub(s model.Subscription) {
 		p.mu.Unlock()
 		return
 	}
-	p.updatingSubID = s.ID
 	p.mu.Unlock()
 	ok := i18n.Tf("已更新「%s」", s.Name)
 	if s.Source == "file" {
 		ok = i18n.Tf("已重新读取「%s」", s.Name)
 	}
-	p.e.Run(func() error {
+	p.e.WithKey(env.KeyWork{Name: "update:" + s.ID, Failed: i18n.Tf("「%s」没有更新", s.Name), Do: func() error {
 		err := p.e.API.UpdateSubscription(s.ID)
-		p.mu.Lock()
-		if p.updatingSubID == s.ID {
-			p.updatingSubID = ""
-		}
-		p.mu.Unlock()
 		switch {
 		case err == nil:
 			p.e.Toast(ok, false)
@@ -388,7 +382,15 @@ func (p *Page) updateSub(s model.Subscription) {
 			return nil
 		}
 		return err
-	}, "")
+	}, Busy: func(on bool) {
+		p.mu.Lock()
+		if on {
+			p.updatingSubID = s.ID
+		} else if p.updatingSubID == s.ID {
+			p.updatingSubID = ""
+		}
+		p.mu.Unlock()
+	}})
 }
 
 func (p *Page) updateAllSubs() {
@@ -397,15 +399,12 @@ func (p *Page) updateAllSubs() {
 		p.mu.Unlock()
 		return
 	}
-	p.updatingSub = true
 	p.mu.Unlock()
-	p.e.Run(func() error {
-		err := p.e.API.UpdateAllSubscriptions()
+	p.e.WithKey(env.KeyWork{Name: "update-all", Do: p.e.API.UpdateAllSubscriptions, OK: i18n.T("订阅已更新"), Failed: i18n.T("有订阅没有更新"), Busy: func(on bool) {
 		p.mu.Lock()
-		p.updatingSub = false
+		p.updatingSub = on
 		p.mu.Unlock()
-		return err
-	}, i18n.T("订阅已更新"))
+	}})
 }
 
 func (p *Page) restartCore() {
@@ -438,6 +437,7 @@ func (p *Page) coreBanners(c *ui.Context, _ model.Status) {
 	cs := p.e.API.ConfigSyncStatus()
 	msg, kind := "", "warn"
 	switch {
+	case cs.Paused: // for the key: 订阅 says that, and 设置 › 同步
 	case cs.Denied:
 		msg = cs.Error
 	case cs.Error != "":

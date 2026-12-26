@@ -21,6 +21,7 @@ import (
 type tsBuiltinDialog struct {
 	open    bool
 	session int
+	keyBusy bool // the auth key is being saved
 	form    tsBuiltinForm
 	key     string // the auth key being typed; never filled from the keychain
 	keyN    int    // bumps the key field's own key, so that it clears
@@ -115,7 +116,7 @@ func (p *Page) tailscaleBuiltinRow(c *ui.Context, s model.Settings, st model.Sta
 		}
 		configButton(c, label, func() {
 			p.tsBuiltin.form = tsBuiltinFormFrom(s.TailscaleBuiltin)
-			p.tsBuiltin.key = ""
+			p.tsBuiltin.key, p.tsBuiltin.keyBusy = "", false
 			p.tsBuiltin.session++
 			p.tsBuiltin.open = true
 		})
@@ -149,28 +150,43 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, s model.Settings, st model.
 		return
 	}
 	e := p.e
-	next, errs := d.form.apply(s.TailscaleBuiltin)
+	_, errs := d.form.apply(s.TailscaleBuiltin)
 	b := st.Tailscale.Builtin
 	keySet := e.API.TailscaleAuthKeySet()
 	typed := strings.TrimSpace(d.key)
-	saveKey := func() {
+	// saved is done once the key is; it stays in its row until then.
+	saveKey := func(saved func()) {
 		if typed == "" {
+			saved()
 			return
 		}
-		d.key = ""
-		d.keyN++
-		e.Run(func() error { return e.API.SetTailscaleAuthKey(typed) }, i18n.T("Auth key 已保存"))
+		session := d.session
+		e.WithKey(env.KeyWork{Name: "ts-key", Do: func() error { return e.API.SetTailscaleAuthKey(typed) }, Busy: func(on bool) { d.keyBusy = on },
+			Done: func(err error) {
+				if err != nil {
+					e.Failed(i18n.T("Auth key 没有保存"), err)
+					return
+				}
+				e.Toast(i18n.T("Auth key 已保存"), false)
+				if d.session == session { // the dialog as it was
+					d.key = ""
+					d.keyN++
+					saved()
+				}
+			}})
 	}
 	save := func() {
 		if len(errs) > 0 { // each on its row
 			return
 		}
-		saveKey() // typed, and its own 保存 not pressed
-		d.open = false
-		if d.form != tsBuiltinFormFrom(s.TailscaleBuiltin) {
-			s.TailscaleBuiltin = next
-			p.save(s, i18n.T("内置 Tailscale 配置已保存"), nil)
-		}
+		saveKey(func() { // typed, and its own 保存 not pressed
+			d.open = false
+			s := p.current()
+			if d.form != tsBuiltinFormFrom(s.TailscaleBuiltin) {
+				s.TailscaleBuiltin, _ = d.form.apply(s.TailscaleBuiltin)
+				p.save(s, i18n.T("内置 Tailscale 配置已保存"), nil)
+			}
+		})
 	}
 	field := func(text *string, label, placeholder, note, err string) (in ui.Element) {
 		env.RowGroup(c, func() {
@@ -180,7 +196,7 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, s model.Settings, st model.
 	}
 	env.Dialog(c.Key("tailscale-builtin"), &d.open, env.DialogOptions{Title: i18n.T("内置 Tailscale"),
 		Unsaved: typed != "" || d.form != tsBuiltinFormFrom(s.TailscaleBuiltin),
-		OK:      &env.Btn{Label: i18n.T("保存"), Disabled: p.saving, OnClick: save}}, func() {
+		OK:      &env.Btn{Label: i18n.T("保存"), Busy: d.keyBusy, Disabled: p.saving, OnClick: save}}, func() {
 		dialogNote(c, i18n.T("只有经过 Lanflow 的流量能访问 tailnet；别的设备无法经 tailnet 访问本机，Taildrop 和 Tailscale SSH 不可用。退出 Lanflow 即断开；Tailscale App 运行时内置节点会暂停。"))
 		if state := tsBuiltinStateText(b); s.TailscaleBuiltin.Enabled && state != "" {
 			env.RowGroup(c.Key("state"), func() {
@@ -201,10 +217,10 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, s model.Settings, st model.
 				env.RowSwitch(c, i18n.T("接受子网路由"), i18n.T("网段和拆分 DNS 域名在「Tailscale 兼容 › 配置…」中填写"), &d.form.acceptRoutes)
 			})
 			env.RowGroup(c, func() {
-				secretRow(c, i18n.T("Auth key"), "tskey-auth-…", d.keyN, &d.key, keySet, saveKey)
+				secretRow(c, i18n.T("Auth key"), "tskey-auth-…", d.keyN, &d.key, keySet, func() { saveKey(func() {}) })
 				if keySet {
 					env.RowAction(c, env.Btn{Label: i18n.T("清除 Auth key"), OnClick: func() {
-						e.Run(func() error { return e.API.SetTailscaleAuthKey("") }, i18n.T("Auth key 已清除"))
+						e.WithKey(env.KeyWork{Name: "ts-key", Do: func() error { return e.API.SetTailscaleAuthKey("") }, OK: i18n.T("Auth key 已清除"), Failed: i18n.T("Auth key 没有清除")})
 					}})
 				}
 			}, env.RowGroupOptions{Note: tsAuthKeyHint(e, keySet)})

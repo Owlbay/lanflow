@@ -533,7 +533,8 @@ const localVaultKey = "local-vault-key"
 // keychain), generating and storing a fresh key on first use. With hasSealed
 // (the disk holds values of an earlier key, sealedOnDisk) a missing key is
 // not a first use: it returns errVaultKeyMissing and makes none, so that the
-// old entry still counts when it comes back. When st is nil
+// old entry still counts when it comes back. One that is damaged is replaced
+// when nothing sealed is left, too. When st is nil
 // (no keychain configured, e.g. unit tests or builds without one) it returns
 // (nil, nil) so callers stay in graceful plaintext fallback. Any keychain
 // failure (such as errors.ErrUnsupported on headless Linux, or
@@ -546,7 +547,11 @@ func loadOrCreateLocalVault(st SecretStore, hasSealed bool) (*profile.Vault, err
 	raw, err := st.Get(localVaultKey)
 	switch {
 	case err == nil:
-		return openLocalVaultKey(raw)
+		v, err := openLocalVaultKey(raw)
+		if err != nil && !hasSealed {
+			return newLocalVaultKey(st.Set)
+		}
+		return v, err
 	case errors.Is(err, ErrSecretNotFound):
 		if hasSealed {
 			return nil, errVaultKeyMissing

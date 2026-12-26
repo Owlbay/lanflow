@@ -24,7 +24,7 @@ type turning struct {
 	state env.SwitchState // SwitchTurningOn or SwitchTurningOff, 0 when settled
 	from  int64           // the row whose detail was open as it began, 0 for none
 	err   string
-	again bool                // trying again may do, with nothing else changed
+	again func()              // what trying again does, where it may do with nothing else changed; else nil
 	at    model.CaptureStatus // as err left it
 }
 
@@ -56,17 +56,27 @@ func (p *Page) switchDecryption(on bool, job func() error) {
 		return
 	}
 	p.e.FlushUndo() // it starts or drops the records
-	p.turn = turning{state: env.SwitchTurningOff, from: p.sel}
-	if on {
-		p.turn.state = env.SwitchTurningOn
-	}
-	p.e.Then(job, func(err error) {
-		p.turn.state = env.SwitchOff
+	p.turn = turning{from: p.sel}
+	again := func() { p.switchDecryption(on, job) } // without what is said of this time
+	p.e.WithKey(env.KeyWork{Name: "capture", Do: job, Busy: func(busy bool) {
+		switch {
+		case !busy:
+			p.turn.state = env.SwitchOff
+		case on:
+			p.turn.state = env.SwitchTurningOn
+		default:
+			p.turn.state = env.SwitchTurningOff
+		}
+	}, Refused: func(err error, _ func()) {
+		p.turn.err, p.turn.at, p.turn.again = p.e.RefusedText(err), p.e.API.CaptureStatus(), again
+	}, Done: func(err error) {
 		if err != nil {
 			p.turn.err, p.turn.at = err.Error(), p.e.API.CaptureStatus()
-			p.turn.again = on && errors.Is(err, app.ErrCaptureKeyLocked) // the keychain asks again
+			if on && errors.Is(err, app.ErrCaptureKeyLocked) { // the keychain asks again
+				p.turn.again = again
+			}
 		}
-	})
+	}})
 }
 
 // switchPad is over and under what a row of the switch's card says.
@@ -93,8 +103,8 @@ func (p *Page) decryptSwitch(c *ui.Context, st model.CaptureStatus) {
 					}
 				}
 			})
-			if p.turn.err != "" && p.turn.again {
-				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("重试"), OnClick: func() { p.tapSwitch(st) }}).Shrink(0)
+			if p.turn.err != "" && p.turn.again != nil {
+				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("重试"), OnClick: p.turn.again}).Shrink(0)
 			}
 			state := p.turn.state
 			if !p.turn.busy() {

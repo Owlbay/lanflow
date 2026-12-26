@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -167,10 +168,10 @@ func (s *Server) prepareUndo(method string, args []reflect.Value) undoPrep {
 	only, isSettings := settingsWrites[method]
 	switch {
 	case isSettings:
-		old := model.CloneSettings(api.Settings())
+		old, locked := model.CloneSettings(api.Settings()), api.Status().AuthLocked
 		return func([]any) (func() (string, error), string) {
 			wrote := model.CloneSettings(api.Settings())
-			return func() (string, error) { return restoreSettings(api, wrote, old, onlyPaths(only)) }, i18n.T("恢复之前的设置")
+			return func() (string, error) { return restoreSettings(api, wrote, old, onlyPaths(only), locked) }, i18n.T("恢复之前的设置")
 		}
 	case ruleWrites[method]:
 		old := api.CustomRules()
@@ -192,6 +193,7 @@ func (s *Server) prepareUndo(method string, args []reflect.Value) undoPrep {
 		oldSet, oldRules, oldOvs := model.CloneSettings(api.Settings()), api.CustomRules(), api.OverrideList()
 		oldNodes := api.ManualNodes()
 		oldChains := api.ProxyChains()
+		locked := api.Status().AuthLocked
 		return func([]any) (func() (string, error), string) {
 			wrote := model.CloneSettings(api.Settings())
 			return func() (string, error) {
@@ -207,7 +209,7 @@ func (s *Server) prepareUndo(method string, args []reflect.Value) undoPrep {
 				if err := restoreRules(api, oldRules); err != nil {
 					return "", err
 				}
-				return restoreSettings(api, wrote, oldSet, nil)
+				return restoreSettings(api, wrote, oldSet, nil, locked)
 			}, i18n.T("恢复加载配置文件之前的设置、覆写、手动节点、链式代理和自定义规则（订阅不恢复）")
 		}
 	case method == "SetProxyChains":
@@ -331,16 +333,33 @@ func (s *Server) prepareUndo(method string, args []reflect.Value) undoPrep {
 // write changed (of those only names, when not nil) go back to old, and
 // of them only those that still have the value the write gave them: what
 // the user or another client set since stays and is named in note, as
-// does what agents never change (UI state, the agent grants).
-func restoreSettings(api app.API, wrote, old model.Settings, only func(string) bool) (note string, err error) {
+// does what agents never change (UI state, the agent grants). authLocked is that
+// old lacks a proxy authentication that could not be read (Status.AuthLocked):
+// it comes back while the service still has it, sealed. Else what took its place
+// stays, or the proxy would be open.
+func restoreSettings(api app.API, wrote, old model.Settings, only func(string) bool, authLocked bool) (note string, err error) {
 	old.UI = wrote.UI
 	old.AgentGrants = wrote.AgentGrants
+	write, lost := api.UpdateSettings, false
+	if authLocked && !slices.Equal(wrote.Advanced.Authentication, old.Advanced.Authentication) {
+		if r, ok := findIn[settingsRestorer](api); ok {
+			write = func(base, next model.Settings) (err error) {
+				lost, err = r.RestoreSettings(base, next)
+				return err
+			}
+		} else {
+			old.Advanced.Authentication, lost = wrote.Advanced.Authentication, true
+		}
+	}
 	next, skipped := model.RevertSettings(api.Settings(), wrote, old, only)
-	if err := api.UpdateSettings(wrote, next); err != nil {
+	if err := write(wrote, next); err != nil {
 		return "", err
 	}
+	if lost {
+		note = i18n.T("；原来的代理认证读不到，没有恢复")
+	}
 	if len(skipped) > 0 {
-		note = i18n.Tf("；以下设置项之后已在别处修改，未恢复：%s", strings.Join(skipped, ", "))
+		note += i18n.Tf("；以下设置项之后已在别处修改，未恢复：%s", strings.Join(skipped, ", "))
 	}
 	return note, nil
 }
@@ -355,10 +374,17 @@ type rulesRestorer interface {
 	RestoreCustomRules(rules []model.CustomRule) error
 }
 
-// findRulesRestorer finds it in api or in the API it wraps.
-func findRulesRestorer(api app.API) (rulesRestorer, bool) {
+// settingsRestorer is the optional UpdateSettings of a service that knows
+// whether it still has the authentication it cannot read
+// (app.Service.RestoreSettings).
+type settingsRestorer interface {
+	RestoreSettings(base, next model.Settings) (authLost bool, err error)
+}
+
+// findIn finds a T in api or in the API it wraps.
+func findIn[T any](api app.API) (found T, ok bool) {
 	for api != nil {
-		if r, ok := api.(rulesRestorer); ok {
+		if r, ok := api.(T); ok {
 			return r, true
 		}
 		w, ok := api.(interface{ Unwrap() app.API })
@@ -367,7 +393,7 @@ func findRulesRestorer(api app.API) (rulesRestorer, bool) {
 		}
 		api = w.Unwrap()
 	}
-	return nil, false
+	return found, false
 }
 
 // restoreRules turns the custom rules back into old: at once and verbatim
@@ -375,7 +401,7 @@ func findRulesRestorer(api app.API) (rulesRestorer, bool) {
 // rewrite the rules as saving them does: delete what is new, re-add or
 // re-save what changed, then move rules into the old order.
 func restoreRules(api app.API, old []model.CustomRule) error {
-	if r, ok := findRulesRestorer(api); ok {
+	if r, ok := findIn[rulesRestorer](api); ok {
 		return r.RestoreCustomRules(old)
 	}
 	keep := map[string]bool{}

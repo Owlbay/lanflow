@@ -159,12 +159,7 @@ func (s *Store) Reseal() error {
 	st := s.s
 	st.mu.RLock()
 	vault := st.vault
-	var aggregates []string
-	for _, e := range st.index.Subscriptions {
-		if e.Source == model.SourceAggregate && validID(e.ID) {
-			aggregates = append(aggregates, e.ID)
-		}
-	}
+	aggregates := st.aggregateIDs()
 	st.mu.RUnlock()
 	if vault == nil {
 		return nil
@@ -185,6 +180,29 @@ func (s *Store) Reseal() error {
 		errs = append(errs, reseal(st.aggregatePath(id), &diskSpec{}, func() error { return st.resealAggregate(id) }))
 	}
 	return errors.Join(errs...)
+}
+
+// aggregateIDs are the IDs of the aggregate subscriptions; mu held.
+func (s *store) aggregateIDs() (out []string) {
+	for _, e := range s.index.Subscriptions {
+		if e.Source == model.SourceAggregate && validID(e.ID) {
+			out = append(out, e.ID)
+		}
+	}
+	return out
+}
+
+// InTheClear reports whether the disk has a secret that is not sealed.
+func (s *Store) InTheClear() bool {
+	st := s.s
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	in := func(path string, disk diskFile) bool {
+		clear, _ := inTheClear(path, disk) // of one that cannot be read whoever needs it says so
+		return clear
+	}
+	return in(filepath.Join(st.dir, indexFile), &diskIndex{}) || in(filepath.Join(st.dir, manualNodesFile), &diskNodes{}) ||
+		slices.ContainsFunc(st.aggregateIDs(), func(id string) bool { return in(st.aggregatePath(id), &diskSpec{}) })
 }
 
 // resealAggregate writes the spec of aggregate id again; mu held.

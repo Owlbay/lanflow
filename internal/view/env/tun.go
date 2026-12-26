@@ -118,7 +118,7 @@ func setTUN(e *Env, on bool, done func(err error), ask func(on bool)) {
 		switch {
 		case errors.Is(err, app.ErrTUNChanging):
 		case err == nil && off():
-		case e.keychainRefused(err, func() { SetTUN(e, on, done) }):
+		case e.keychainRefused("tun", err, func() { SetTUN(e, on, done) }):
 		case done != nil:
 			done(err)
 		case err != nil:

@@ -21,6 +21,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/netx"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/profile"
 )
 
@@ -325,6 +326,9 @@ func (s *Service) ImportSubscriptionURL(rawURL, name, userAgent string, viaProxy
 	}
 	if err := netx.ValidateURL(u, s.fetchSafeOptions()); err != nil {
 		return model.Subscription{}, fmt.Errorf(i18n.T("订阅链接被安全策略拦截：%v"), err)
+	}
+	if err := s.needKey(); err != nil {
+		return model.Subscription{}, err
 	}
 	s.setImportPhase(model.ImportDownloading)
 	defer s.setImportPhase("")
@@ -640,7 +644,7 @@ func (s *Service) updateOne(sub model.Subscription, by subAsker) error {
 	switch sub.Source {
 	case urlSubscriptionK:
 		if sub.URL == "" && s.linkLocked(id) {
-			return errVaultLocked
+			return s.whyLocked()
 		}
 		if sub.URL == "" {
 			return errNeedsURL // nothing to download until the user enters the link (configsync.go)
@@ -704,7 +708,7 @@ func (s *Service) updateOne(sub model.Subscription, by subAsker) error {
 		}
 	case model.SourceAggregate:
 		if s.aggregateLocked(id) {
-			return errAggregateLocked
+			return s.aggregateError()
 		}
 		d, pv, err := s.buildAggregate(sub)
 		if err != nil {
@@ -818,7 +822,8 @@ func (s *Service) updateOne(sub model.Subscription, by subAsker) error {
 // UpdateAllSubscriptions updates every URL subscription in bounded parallel
 // (Phase 1), then waits for Phase 1 to finish before updating every aggregate
 // subscription in bounded parallel (Phase 2, because aggregates may read URL
-// subscriptions' stored content).
+// subscriptions' stored content). While one of them waits for the keychain it
+// returns an AuthError, whatever became of the others.
 func (s *Service) UpdateAllSubscriptions() error {
 	list := s.d.store.List()
 	var urlSubs, aggSubs []model.Subscription
@@ -834,11 +839,17 @@ func (s *Service) UpdateAllSubscriptions() error {
 	if total == 0 {
 		return nil
 	}
+	if slices.ContainsFunc(list, s.subLocked) {
+		if err := s.keyWanted(); err != nil {
+			return err
+		}
+	}
 	s.setSubsUpdateProgress(0, total)
 	defer s.setSubsUpdateProgress(0, 0)
 	defer s.settleSubs()
 
-	told := true // every failure, by a notice of its own
+	told := true   // every failure, by a notice of its own
+	var held error // of keyWanted
 	runPhase := func(subs []model.Subscription) []string {
 		if len(subs) == 0 {
 			return nil
@@ -859,7 +870,9 @@ func (s *Service) UpdateAllSubscriptions() error {
 		wg.Wait()
 		var failed []string
 		for i, err := range errs {
-			if err != nil {
+			if heldBack(err) {
+				held = err
+			} else if err != nil {
 				failed = append(failed, subs[i].Name)
 				told = told && Told(err)
 			}
@@ -870,6 +883,9 @@ func (s *Service) UpdateAllSubscriptions() error {
 	var failed []string
 	failed = append(failed, runPhase(urlSubs)...)
 	failed = append(failed, runPhase(aggSubs)...)
+	if held != nil {
+		return held // the user is asked, and all are updated again
+	}
 	if len(failed) > 0 {
 		err := fmt.Errorf(i18n.T("以下订阅更新失败：%s。详情见订阅列表。"), strings.Join(failed, i18n.T("、")))
 		if told && len(failed) == 1 {
@@ -937,6 +953,25 @@ func retryAfter(n int, interval time.Duration) time.Duration {
 	return d
 }
 
+// subLocked reports whether what sub is downloaded from cannot be read.
+func (s *Service) subLocked(sub model.Subscription) bool {
+	return sub.Source == urlSubscriptionK && sub.URL == "" && s.linkLocked(sub.ID) ||
+		sub.Source == model.SourceAggregate && s.aggregateLocked(sub.ID)
+}
+
+// holdUpdate notes that the automatic update of the subscription waits for the
+// keychain (keyInUse).
+func (s *Service) holdUpdate(id string, now time.Time) {
+	s.mu.Lock()
+	delete(s.state.autoFail, id)
+	if s.state.autoHeld == nil {
+		s.state.autoHeld = map[string]time.Time{}
+	}
+	s.state.autoHeld[id] = now
+	s.mu.Unlock()
+	s.skipped(string(perm.Keychain))
+}
+
 // runAutoUpdates updates the subscriptions whose interval has elapsed and
 // reports failures as notices, retrying with an exponential backoff (at
 // least an hour) rather than on every tick. A failure is only kept, as the
@@ -946,7 +981,7 @@ func (s *Service) runAutoUpdates() {
 	list := s.d.store.List()
 	ordered := make([]model.Subscription, 0, len(list))
 	for _, sub := range list {
-		if sub.Source == urlSubscriptionK && sub.URL != "" {
+		if sub.Source == urlSubscriptionK && (sub.URL != "" || s.linkLocked(sub.ID)) {
 			ordered = append(ordered, sub)
 		}
 	}
@@ -979,26 +1014,29 @@ func (s *Service) runAutoUpdates() {
 		if s.rootCtx.Err() != nil {
 			return
 		}
+		if s.subLocked(sub) {
+			if s.keyWanted() != nil {
+				s.holdUpdate(sub.ID, now)
+			}
+			continue // else the page of the subscriptions says what to enter again
+		}
 		s.alog.Infof("subscription %q due for its %dh auto update", sub.Name, sub.AutoUpdateHours)
 		claimed, err := s.updateSubClaimed(sub.ID, forLanflow)
 		if !claimed && err == nil {
 			continue // another update for this subscription is already in flight
 		}
-		s.mu.Lock()
-		if wait := heldBack(err); err == nil || wait {
-			delete(s.state.autoFail, sub.ID)
-			if wait {
-				if s.state.autoHeld == nil {
-					s.state.autoHeld = map[string]time.Time{}
-				}
-				s.state.autoHeld[sub.ID] = now
-			} else {
-				delete(s.state.autoHeld, sub.ID)
-			}
-			s.mu.Unlock()
-			if wait && !held { // once
+		if heldBack(err) {
+			s.holdUpdate(sub.ID, now)
+			if !held { // once
 				s.alog.Infof("subscription %q: its new content waits for the keychain", sub.Name)
 			}
+			continue
+		}
+		s.mu.Lock()
+		if err == nil {
+			delete(s.state.autoFail, sub.ID)
+			delete(s.state.autoHeld, sub.ID)
+			s.mu.Unlock()
 			continue
 		}
 		if s.state.autoFail == nil {
@@ -1204,6 +1242,11 @@ func (s *Service) EditSubscription(in model.Subscription) error {
 		}
 		if err := netx.ValidateURL(p, s.fetchSafeOptions()); err != nil {
 			return fmt.Errorf(i18n.T("订阅链接被安全策略拦截：%v"), err)
+		}
+		if u != sub.URL {
+			if err := s.needKey(fillsLink + sub.ID); err != nil {
+				return err
+			}
 		}
 		newURL = u
 	}

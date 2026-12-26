@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -336,6 +337,7 @@ func TestKeychainDeniedSubscriptionUpdate(t *testing.T) {
 		t.Fatal(s.Status())
 	}
 	was, _ := store.Get(l.subID)
+	told := 0
 	check := func(what string) {
 		t.Helper()
 		sub, _ := store.Get(l.subID)
@@ -345,8 +347,9 @@ func TestKeychainDeniedSubscriptionUpdate(t *testing.T) {
 		if sub.LastError != "" || sub.ETag != was.ETag || sub.ContentHash != was.ContentHash || !sub.UpdatedAt.Equal(was.UpdatedAt) || sub.Total != 9<<30 {
 			t.Errorf("%s: %+v", what, sub)
 		}
-		if n := s.TakeNotices(); len(n) != 0 {
-			t.Errorf("%s: told %+v", what, n)
+		told += len(s.TakeNotices())
+		if told > 1 || told == 1 && !slices.Equal(s.skippedSubjects(), []string{string(perm.Keychain)}) {
+			t.Errorf("%s: told more than that the keychain is to be allowed", what)
 		}
 		if !s.running() {
 			t.Errorf("%s: %+v", what, s.Status())

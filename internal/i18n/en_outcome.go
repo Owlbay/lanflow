@@ -76,6 +76,19 @@ func init() {
 			"诊断信息没有导出":        "Diagnostics were not exported",
 			"连接没有断开":          "The connection was not closed",
 			"系统代理没有开启":        "The system proxy was not turned on",
+			"没能读取钥匙串":         "Could not read the keychain",
+			"规则没有保存":          "The rule was not saved",
+			"反馈没有发送":          "The report was not sent",
+			"Auth key 没有保存":   "The auth key was not saved",
+			"Auth key 没有清除":   "The auth key was not cleared",
+			"配置同步没有开启":        "Configuration sync was not turned on",
+			"配置同步没有关闭":        "Configuration sync was not turned off",
+			"同步位置没有更改":        "The sync location was not changed",
+			"配置没有同步":          "The configuration was not synced",
+			"同步文件没有加载":        "The sync file was not loaded",
+			"冲突没有解决":          "The conflict was not resolved",
+			"口令加密没有关闭":        "Passphrase encryption was not turned off",
+			"没能忘记同步口令":        "Could not forget the sync passphrase",
 		}
 	})
 }

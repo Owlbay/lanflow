@@ -29,11 +29,11 @@ func TestTailscaleFormParse(t *testing.T) {
 
 func TestTailscaleRowDesc(t *testing.T) {
 	st := model.TailscaleState{Running: true, Interface: "utun5", Suffix: "tail1234.ts.net", CIDRs: []string{"100.64.0.0/10"}, Domains: []string{"tail1234.ts.net", "ts.net"}}
-	if d := tailscaleRowDesc(true, st, model.TailscaleConfig{}); !strings.Contains(d, "utun5") || !strings.Contains(d, "tail1234.ts.net") {
+	if d := tailscaleRowDesc(true, st, model.TailscaleConfig{}, false); !strings.Contains(d, "utun5") || !strings.Contains(d, "tail1234.ts.net") {
 		t.Fatalf("desc = %q", d)
 	}
 	st.ExitNode = true
-	if d := tailscaleRowDesc(true, st, model.TailscaleConfig{Routes: []string{"10.0.0.0/8"}}); !strings.Contains(d, "出口节点") || !strings.Contains(d, "1 个网段") {
+	if d := tailscaleRowDesc(true, st, model.TailscaleConfig{Routes: []string{"10.0.0.0/8"}}, false); !strings.Contains(d, "出口节点") || !strings.Contains(d, "1 个网段") {
 		t.Fatalf("desc = %q", d)
 	}
 }

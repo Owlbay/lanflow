@@ -285,7 +285,7 @@ func (s *Server) patchSettings(ss *session, patch json.RawMessage, dry bool) (an
 	if dry || len(changed) == 0 {
 		return []any{res}, nil
 	}
-	id := ss.identity()
+	id, locked := ss.identity(), api.Status().AuthLocked
 	// Only what the patch changed is saved (UpdateSettings merges it into
 	// the settings stored then): the user may be changing others.
 	err = api.UpdateSettings(cur, next)
@@ -299,7 +299,7 @@ func (s *Server) patchSettings(ss *session, patch json.RawMessage, dry bool) (an
 	wrote := app.NormalizeSettings(next)
 	s.undo.push(undoEntry{client: id.String(), method: "PatchSettings", desc: i18n.Tf("恢复之前的设置（%s）", strings.Join(changed, ", ")),
 		high:    anyPathIn(model.SettingsChanged(cur, wrote), patchHigh),
-		restore: func() (string, error) { return restoreSettings(api, wrote, cur, nil) }})
+		restore: func() (string, error) { return restoreSettings(api, wrote, cur, nil, locked) }})
 	res.Applied = true
 	return []any{res}, nil
 }

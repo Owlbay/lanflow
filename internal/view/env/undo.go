@@ -190,6 +190,7 @@ func (e *Env) runCommits() {
 		e.undo.queue = slices.Delete(e.undo.queue, 0, 1)
 		e.undo.mu.Unlock()
 
+		failed := i18n.T("删除没有完成")
 		err := p.Commit()
 
 		// Done or not, the page goes by the service's list again: without
@@ -199,7 +200,12 @@ func (e *Env) runCommits() {
 			e.undo.list = slices.Delete(e.undo.list, i, i+1)
 		}
 		e.undo.mu.Unlock()
-		e.Failed(i18n.T("删除没有完成"), err)
+		if NeedsKeychain(err) && e.Notify != nil { // the click is long over: nothing is asked by itself
+			w := KeyWork{Name: "undo:" + p.Key, Do: p.Commit, Failed: failed}
+			e.OnUI(func() { e.noteRefused(w.Name, err, func() { e.WithKey(w) }, true) })
+		} else {
+			e.Failed(failed, err)
+		}
 		e.redraw()
 	}
 }

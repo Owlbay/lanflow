@@ -351,13 +351,12 @@ func (p *Page) deleteChain(ch model.ProxyChain) {
 // succeeds.
 func (p *Page) applyChains(change func([]model.ProxyChain) []model.ProxyChain, back bool) {
 	d := &p.chains
-	d.saving, d.err = true, ""
+	d.err = ""
 	p.e.FlushUndo()
-	p.e.Then(func() error {
+	p.e.WithKey(env.KeyWork{Name: "chains", Do: func() error {
 		_, err := p.e.API.SetProxyChains(change(model.CloneProxyChains(p.e.API.ProxyChains())))
 		return err
-	}, func(err error) {
-		d.saving = false
+	}, Busy: func(on bool) { d.saving = on }, Done: func(err error) {
 		if err != nil {
 			d.err = err.Error()
 			if !d.open {
@@ -368,7 +367,7 @@ func (p *Page) applyChains(change func([]model.ProxyChain) []model.ProxyChain, b
 		if back {
 			d.editing = false
 		}
-	})
+	}})
 }
 
 // chainEditorOptions are the dialog's while d.draft is edited. The arrow leads

@@ -32,7 +32,7 @@ func TestNoErrorAsTitle(t *testing.T) {
 		"env/permission.go":             2,
 		"env/permission_confirmed.go":   1,
 		"env/startcore.go":              1,
-		"overview/page.go":              8,
+		"overview/page.go":              6,
 		"overview/welcome.go":           1,
 		"proxies/chains.go":             4,
 		"proxies/manual_dialog.go":      1,
@@ -40,7 +40,6 @@ func TestNoErrorAsTitle(t *testing.T) {
 		"settings/advanced.go":          2,
 		"settings/atrust.go":            1,
 		"settings/backup.go":            3,
-		"settings/configsync.go":        1,
 		"settings/databundle.go":        4,
 		"settings/databundle_phone.go":  3,
 		"settings/dns.go":               1,
@@ -50,10 +49,10 @@ func TestNoErrorAsTitle(t *testing.T) {
 		"settings/page.go":              1,
 		"settings/proxy_tun.go":         1,
 		"settings/sniffer.go":           1,
-		"settings/tailscale_builtin.go": 3,
+		"settings/tailscale_builtin.go": 1,
 		"subs/aggregate.go":             1,
 		"subs/dialogs.go":               2,
-		"subs/page.go":                  4,
+		"subs/page.go":                  2,
 	}
 	found := map[string][]string{}
 	fset := token.NewFileSet()

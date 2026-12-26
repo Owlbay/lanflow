@@ -47,6 +47,7 @@ type Fake struct {
 	// sequence numbers for the incremental reads (pages.go)
 	logTotal, logEpoch uint64
 	perms              map[app.Permission]app.PermissionStatus // perms.go
+	locked             unreadable                              // unreadable.go
 	wifi               string                                  // wifi.go
 	wifiNeedsVPN       bool
 	wifiFails          bool
@@ -1237,6 +1238,9 @@ func (f *Fake) setImportPhase(phase string) {
 
 func (f *Fake) ImportSubscriptionURL(url, name, ua string, viaProxy, use bool) (model.Subscription, error) {
 	var s model.Subscription
+	if err := f.needKey(""); err != nil {
+		return s, err
+	}
 	f.setImportPhase(model.ImportDownloading)
 	defer f.setImportPhase("")
 	err := f.do(func() error {
@@ -1295,6 +1299,9 @@ func (f *Fake) sub(id string) *model.Subscription {
 	return nil
 }
 func (f *Fake) UpdateSubscription(id string) error {
+	if err := f.subWaits(id); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	if s := f.sub(id); s != nil {
 		s.Updating = true
@@ -1316,6 +1323,9 @@ func (f *Fake) UpdateSubscription(id string) error {
 	}, app.TopicSubs)
 }
 func (f *Fake) UpdateAllSubscriptions() error {
+	if err := f.subWaits(""); err != nil {
+		return err
+	}
 	var errs []string
 	for _, s := range f.Subscriptions() {
 		if s.Source == "url" || s.Source == model.SourceAggregate {
@@ -1352,6 +1362,11 @@ func (f *Fake) UseSubscription(id string) error {
 	return err
 }
 func (f *Fake) EditSubscription(n model.Subscription) error {
+	if n.URL != f.linkOf(n.ID) {
+		if err := f.needKey(n.ID); err != nil {
+			return err
+		}
+	}
 	return f.do(func() error {
 		s := f.sub(n.ID)
 		if s == nil {
@@ -1359,6 +1374,9 @@ func (f *Fake) EditSubscription(n model.Subscription) error {
 		}
 		s.Name, s.URL, s.AutoUpdateHours, s.UserAgent, s.ViaProxy = n.Name, n.URL, n.AutoUpdateHours, n.UserAgent, n.ViaProxy
 		s.TimeoutSec, s.Overrides = n.TimeoutSec, append([]string(nil), n.Overrides...)
+		if n.URL != "" {
+			f.enteredLocked(n.ID)
+		}
 		return nil
 	}, app.TopicSubs)
 }
@@ -1369,6 +1387,7 @@ func (f *Fake) DeleteSubscription(id string) error {
 				if s.Current {
 					return errors.New(i18n.T("请先切换到其他订阅"))
 				}
+				f.enteredLocked(id)
 				f.subs = append(f.subs[:i], f.subs[i+1:]...)
 				return nil
 			}
@@ -1514,12 +1533,16 @@ func (f *Fake) DeleteCustomRule(id string) error {
 	}, app.TopicRules)
 }
 func (f *Fake) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
+	if err := f.needKey(n.ID); err != nil {
+		return n, err
+	}
 	err := f.do(func() error {
 		v, err := profile.ValidateManualNode(n)
 		if err != nil {
 			return err
 		}
 		n = v
+		f.enteredLocked(n.ID)
 		if n.ID == "" {
 			f.manualSeq++
 			n.ID = fmt.Sprintf("m%d-%d", time.Now().UnixNano(), f.manualSeq)
@@ -1549,6 +1572,7 @@ func (f *Fake) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 }
 func (f *Fake) DeleteManualNode(id string) error {
 	return f.do(func() error {
+		f.enteredLocked(id)
 		for i, n := range f.manualNodes {
 			if n.ID == id {
 				f.manualNodes = append(f.manualNodes[:i], f.manualNodes[i+1:]...)
@@ -1950,6 +1974,11 @@ func (f *Fake) SaveSettings(s model.Settings) error {
 // UpdateSettings merges the change from base to next into the current
 // settings under the lock, like the service.
 func (f *Fake) UpdateSettings(base, next model.Settings) error {
+	if len(next.Advanced.Authentication) > 0 && !slices.Equal(next.Advanced.Authentication, base.Advanced.Authentication) {
+		if err := f.needKey(""); err != nil {
+			return err
+		}
+	}
 	return f.do(func() error { return f.storeSettings(model.MergeSettings(f.set, base, next)) }, app.TopicSettings)
 }
 
@@ -1963,6 +1992,10 @@ func (f *Fake) storeSettings(s model.Settings) error {
 	}
 	s.UI = f.set.UI // UpdateUIState has it
 	f.set = model.CloneSettings(s)
+	if len(s.Advanced.Authentication) > 0 {
+		f.locked.Auth, f.st.AuthLocked = false, false
+		f.enteredLocked("")
+	}
 	f.st.MixedPort, f.st.AllowLAN, f.st.Mode = s.MixedPort, s.AllowLAN, s.Mode
 	i18n.SetLang(s.Language)
 	return nil

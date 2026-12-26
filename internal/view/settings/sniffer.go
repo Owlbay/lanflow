@@ -84,15 +84,13 @@ func (p *Page) applySniffer() {
 		return
 	}
 	s := p.snf.toSettings(p.current().Sniffer.Enable)
-	p.applying = true
-	e.Then(func() error { return e.API.ApplySniffer(s) }, func(err error) {
-		p.applying = false
+	e.WithKey(env.KeyWork{Name: "sniffer", Do: func() error { return e.API.ApplySniffer(s) }, Busy: p.setApplying, Done: func(err error) {
 		if err != nil {
 			e.Toast(err.Error(), true)
 			return
 		}
 		p.snfLoaded = s
-	})
+	}})
 }
 
 func (p *Page) snifferTab(c *ui.Context, t *ui.Theme, s model.Settings) {

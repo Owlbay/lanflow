@@ -884,17 +884,15 @@ func (p *Page) saveManualNode() {
 		d.err = err.Error()
 		return
 	}
-	d.saving = true
 	p.e.FlushUndo()
-	p.e.Then(func() error {
+	p.e.WithKey(env.KeyWork{Name: "save-node", Do: func() error {
 		_, err := p.e.API.SaveManualNode(n)
 		return err
-	}, func(err error) {
-		d.saving = false
+	}, Busy: func(on bool) { d.saving = on }, Done: func(err error) {
 		if err != nil {
 			d.err = err.Error()
 			return
 		}
 		d.open = false
-	})
+	}})
 }

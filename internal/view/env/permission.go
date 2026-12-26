@@ -33,6 +33,9 @@ type permissions struct {
 	// (askKeychainQuestion).
 	keychain []*keychainQuestion
 
+	works   int      // KeyWorks without a name so far
+	refused Refusals // what the notification of NoteRefused is about
+
 	coreFrom string                 // SwitchCore's, of the last click
 	core     atomic.Pointer[string] // the version that click came to
 }
@@ -63,7 +66,9 @@ type PermissionWork struct {
 	// Done has the outcome. An app.AuthError is a refusal, which the page
 	// says in its place (PermissionNote); should the user give the
 	// permission in the system settings, Do and Done run after all. Done
-	// does not run when the user called it off: nothing happened then.
+	// does not run when the user called it off: nothing happened then. Nor does
+	// it have an app.NewKeyError: the user is asked about a new key first, and
+	// a no tells nobody, so what shows that work is under way goes by Busy.
 	Done func(err error)
 	// Busy is told when work or a prompt is under way, and when no longer;
 	// nil for none.
@@ -71,6 +76,10 @@ type PermissionWork struct {
 	// Action is the confirmation's button where it does more than give the
 	// permission: 安装并开启. "" names what is done to the permission.
 	Action string
+	// StartsCore: with Do the core starts. Once one has been given the keychain
+	// and the core does not run after all, the user has called its start off,
+	// and with that those of the others who waited for the same yes.
+	StartsCore bool
 	// AskKeychain, instead of our question about the keychain, has it asked
 	// about elsewhere, for the same to be done there: this is called off.
 	AskKeychain func()
@@ -172,10 +181,15 @@ func (e *Env) doPermitted(r *permissionRun) {
 				e.permit(r, key, need)
 			}
 		}
-		if !ok {
-			e.endPermissionRun(r)
-			w.tell(err)
+		if ok {
+			return
 		}
+		e.endPermissionRun(r)
+		if lost, is := app.NewKeyNeeded(err); is {
+			e.askNewKey(w, lost)
+			return
+		}
+		w.tell(err)
 	})
 }
 
@@ -328,20 +342,25 @@ func (e *Env) answerRuns(runs []*permissionRun, key permissionKey, err error) {
 		return
 	}
 	r, next := runs[0], func() { e.answerRuns(runs[1:], key, err) }
+	w := r.w // a later click's, it may be
 	goOn := func(err error) {
-		if err != nil || key.id != perm.Keychain || e.API.Status().Core == model.CoreRunning {
+		if err != nil || !w.StartsCore || e.API.Status().Core == model.CoreRunning {
 			next()
 			return
 		}
-		// What takes the keychain takes the core to run. The user called its
-		// start off, and with it that of the rest.
+		rest := []*permissionRun{nil} // next goes on after the first
 		for _, r := range runs[1:] {
+			if !r.w.StartsCore {
+				rest = append(rest, r)
+				continue
+			}
 			r.asking = false
 			r.w.busy(false)
 			e.endPermissionRun(r)
 		}
+		runs = rest
+		next()
 	}
-	w := r.w // a later click's, it may be
 	r.asking = false
 	w.busy(false)
 	if err == nil && (w.PageOpen == nil || w.PageOpen()) && (w.Conflict == nil || !w.Conflict()) {

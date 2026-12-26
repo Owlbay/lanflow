@@ -903,6 +903,8 @@ func (s *Shell) run(job func() error, okMsg string) {
 		switch {
 		case app.Told(err): // by a notice
 		case errors.Is(err, app.ErrAuthCanceled), errors.Is(err, app.ErrDelayTestsCancelled): // the user knows
+		case env.AsksFirst(err) && s.env.InFront(): // not from the tray, over no window
+			s.env.OnUI(func() { s.env.AskAgain(err, job, okMsg) })
 		case errors.Is(err, app.ErrLocalNetwork): // with the way to the system settings
 			s.env.ToastError(err)
 		case err != nil:

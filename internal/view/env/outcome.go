@@ -42,12 +42,12 @@ func (e explained) Reason() string { return string(e) }
 // Failed shows the Failure of err, unless a notice told of it or the user knows:
 // they called it off. What a permission of the system is missing for, and
 // something on the local network that did not answer, come as ToastError says
-// them.
+// them, and so does what has no title.
 func (e *Env) Failed(title string, err error) {
 	if err == nil || app.Told(err) || errors.Is(err, app.ErrAuthCanceled) || errors.Is(err, app.ErrDelayTestsCancelled) {
 		return
 	}
-	if _, ok := app.LocalNetworkHost(err); ok || errors.Is(err, app.ErrAuthNeeded) {
+	if _, ok := app.LocalNetworkHost(err); ok || title == "" || errors.Is(err, app.ErrAuthNeeded) {
 		e.ToastError(err)
 		return
 	}
