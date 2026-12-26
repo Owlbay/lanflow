@@ -36,6 +36,7 @@ func TestThemeAccentSpreads(t *testing.T) {
 	t.Cleanup(func() { env.SetAccent("") })
 	lc := lookCases[0]
 	w := newLook(t, lc, false)
+	w.themePage() // 概览 has a clock, which goes on between the two
 	w.tt.Move(300, 300)
 	w.chooseAccent("teal")
 	w.settle()
@@ -45,7 +46,10 @@ func TestThemeAccentSpreads(t *testing.T) {
 	if got := w.api.UIState().Theme.Accent; got != "teal" {
 		t.Errorf("stored %q", got)
 	}
-	w.shows(lc, false, func(ref *lookWin) { ref.tt.Move(300, 300) })
+	w.shows(lc, false, func(ref *lookWin) {
+		ref.themePage()
+		ref.tt.Move(300, 300)
+	})
 }
 
 // TestThemeAccentAndAppearance: an accent and an appearance chosen one right
