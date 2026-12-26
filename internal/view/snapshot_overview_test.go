@@ -30,7 +30,7 @@ func snapKeychain(st perm.State, asked bool) func(*testing.T, *fake.Fake, *Shell
 var overviewSnapshots = []snapshot{
 	{name: "overview", page: env.Overview},
 	{name: "overview-keychain", page: env.Overview, desktop: true, prep: snapKeychain(perm.Denied, false)},
-	{name: "overview-keychain-asked", page: env.Overview, desktop: true, prep: snapKeychain(perm.Denied, true)},
+	{name: "dialog-overview-keychain-asked", page: env.Overview, desktop: true, prep: snapKeychain(perm.Denied, true)},
 	{name: "overview-keychain-blocked", page: env.Overview, desktop: true, prep: snapKeychain(perm.Blocked, false)},
 	// After a check of the exit: its kind and quality.
 	{name: "overview-checked", page: env.Overview, prep: func(t *testing.T, api *fake.Fake, _ *Shell, _ *ui.Tester) {
@@ -73,7 +73,7 @@ var overviewSnapshots = []snapshot{
 	{name: "first-run-downloading", page: env.Overview, prep: firstRunDownloading},
 	{name: "first-run-elsewhere", page: env.Overview, prep: firstRunElsewhere},
 	{name: "first-run-failed", page: env.Overview, prep: firstRunFailed},
-	{name: "first-run-no-link", page: env.Overview, prep: firstRunNoLink},
+	{name: "dialog-first-run-no-link", page: env.Overview, prep: firstRunNoLink},
 	{name: "guide-connect", page: env.Overview, prep: snapGuide(1)},
 	{name: "guide-node", page: env.Overview, prep: snapGuide(2)},
 	{name: "mode-direct-overview", page: env.Overview, prep: setMode(model.ModeDirect)},

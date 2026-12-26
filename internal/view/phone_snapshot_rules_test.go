@@ -17,10 +17,10 @@ var phoneRulesSnapshots = []snapshot{
 	{name: "rules-custom", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		click(t, tt, i18n.T("自定义"))
 	}},
-	{name: "rules-add", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+	{name: "dialog-rules-add", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		click(t, tt, i18n.T("添加规则"))
 	}},
-	{name: "rules-test", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+	{name: "dialog-rules-test", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		click(t, tt, i18n.T("测试地址"))
 		tt.Frame()
 		pass(tt, time.Second) // the sheet is in place

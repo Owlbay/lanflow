@@ -91,6 +91,34 @@ var checkedDialogs = []checkedDialog{
 		}}},
 }
 
+// otherDialogs are the dialogs of the snapshots that have no row in
+// checkedDialogs, with no title to look for. A phone has its own snapshots.
+func otherDialogs(form string) []checkedDialog {
+	list := dialogSnapshots()
+	if form == "phone" {
+		list = slices.DeleteFunc(slices.Concat(phoneSnapshots, moreSnapshots), func(sh snapshot) bool { return !strings.HasPrefix(sh.name, "dialog-") })
+	}
+	var out []checkedDialog
+	for _, sh := range list {
+		if !slices.ContainsFunc(checkedDialogs, func(d checkedDialog) bool { return d.name == sh.name }) {
+			out = append(out, checkedDialog{snapshot: sh, three: strings.HasPrefix(sh.name, "dialog-consent")})
+		}
+	}
+	return out
+}
+
+// The new version's dialog is of the shell, and found by an updater.
+func init() {
+	update := snapshot{name: "dialog-update", page: env.Overview, prep: func(t *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		t.Helper()
+		page := withUpdate(s, &fakeAppUpdate{version: "0.3.0", notes: "### 0.3.0\n\n- Messages\n- Permissions"}, nil)
+		page.CheckAppUpdate(true, nil)
+		tt.Frame()
+		s.updOpen = true
+	}}
+	snapshots = append(snapshots, update)
+}
+
 func askConsent(req AgentConsent) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
 	return func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
 		spySystem(s.sys)
@@ -155,7 +183,7 @@ func eachDialog(t *testing.T, check func(t *testing.T, d checkedDialog, tt *ui.T
 		{"tablet", mobile.Cupertino, func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletSketch(t, 1180, 820) }},
 		{"phone", mobile.Cupertino, newPhoneSketch},
 	} {
-		for _, d := range checkedDialogs {
+		for _, d := range slices.Concat(checkedDialogs, otherDialogs(form.name)) {
 			if d.desktop && form.name != "desktop" {
 				continue
 			}
@@ -170,6 +198,10 @@ func eachDialog(t *testing.T, check func(t *testing.T, d checkedDialog, tt *ui.T
 				tt.Frame()
 				pass(tt, time.Second)
 				tt.Frame()
+				// What is a page on a phone or a tablet has no panel.
+				if panel, _ := panelOf(tt); panel == nil && d.title == "" && form.name != "desktop" {
+					t.Skip("a page here")
+				}
 				check(t, d, tt)
 			})
 		}

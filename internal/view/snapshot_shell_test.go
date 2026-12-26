@@ -108,7 +108,7 @@ var shellSnapshots = []snapshot{
 		}, "")
 		settleToast(tt)
 	}},
-	{name: "toast-error-detail", page: env.Subs, prep: func(t *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+	{name: "dialog-error-detail-toast", page: env.Subs, prep: func(t *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
 		s.run(func() error {
 			return errors.New(i18n.Tf("聚合订阅更新失败：%v。仍在使用上次的配置。", i18n.T("超时")))
 		}, "")
@@ -121,9 +121,9 @@ var shellSnapshots = []snapshot{
 	}},
 
 	// The global search, and what was typed in it.
-	{name: "palette", page: env.Overview, prep: openPalette("")},
-	{name: "palette-search", page: env.Overview, prep: openPalette("dns")},
-	{name: "palette-none", page: env.Overview, prep: openPalette("zzzz")},
+	{name: "dialog-palette", page: env.Overview, prep: openPalette("")},
+	{name: "dialog-palette-search", page: env.Overview, prep: openPalette("dns")},
+	{name: "dialog-palette-none", page: env.Overview, prep: openPalette("zzzz")},
 
 	// The navigation: what the status at its end says, 解密中 and NEW.
 	{name: "nav-conns", page: env.Conns, prep: func(_ *testing.T, api *fake.Fake, _ *Shell, _ *ui.Tester) { api.Tick() }},

@@ -123,7 +123,7 @@ var longNamesOn = []struct {
 	{name: "aggregate-members", page: env.Aggregate, prep: aggregateMembers, forms: "dtp", large: "dtp"},
 	{name: "aggregate-nodes", page: env.Aggregate, prep: aggregateNodes, forms: "dt", large: "dt"},
 	{name: "aggregate-batch", page: env.Aggregate, prep: aggregateBatch, forms: "dtp", large: "dtp"},
-	{name: "palette", page: env.Overview, prep: openPalette("03"), forms: "dt", large: "dt"},
+	{name: "dialog-palette", page: env.Overview, prep: openPalette("03"), forms: "dt", large: "dt"},
 }
 
 // chainsDialog opens the list of chains, of long nodes, one named as they are

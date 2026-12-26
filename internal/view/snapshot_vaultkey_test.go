@@ -76,8 +76,8 @@ var keySnapshots = []snapshot{
 		tt.Frame()
 	}},
 	{name: "key-permission-waiting", page: env.Settings, arg: "permissions", prep: locked(model.UnreadableWaiting)},
-	{name: "key-list", page: env.Subs, prep: locked(model.UnreadableDamaged, "重新填写…")},
-	{name: "key-new", page: env.Subs, prep: func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
+	{name: "dialog-key-list", page: env.Subs, prep: locked(model.UnreadableDamaged, "重新填写…")},
+	{name: "dialog-key-new", page: env.Subs, prep: func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 		api.SetUnreadable(model.Unreadable{Reason: model.UnreadableMissing, Links: []model.UnreadableItem{{ID: "s1", Name: "我的机场"}}}, 3)
 		sub := api.Subscriptions()[0]
 		sub.URL = "https://sub.example.com/again"

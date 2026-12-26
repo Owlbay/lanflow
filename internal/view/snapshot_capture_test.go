@@ -34,7 +34,7 @@ var captureSnapshots = []snapshot{
 	}},
 	{name: "capture-cert-none", page: env.Capture, prep: certAt(model.CANone)},
 	{name: "capture-cert-retired", page: env.Capture, prep: certAt(model.CARetired)},
-	{name: "capture-cert-remove", page: env.Capture, desktop: true, prep: func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
+	{name: "dialog-capture-cert-remove", page: env.Capture, desktop: true, prep: func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 		certAt(model.CARetired)(t, api, s, tt)
 		click(t, tt, i18n.T("移除…"))
 	}},

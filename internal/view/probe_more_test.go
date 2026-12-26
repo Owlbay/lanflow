@@ -190,14 +190,14 @@ var moreSnapshots = []snapshot{
 	{name: "probe-lists-loading", page: env.Probe, prep: showMore(moreSample{on: true, lists: listsNever}, "网段名单")},
 	{name: "probe-lists-old", page: env.Probe, prep: showMore(moreSample{on: true, probe: fake.ProbeOneAddress, reach: fake.ReachInProgress, lists: listsOld}, "网段名单")},
 	{name: "probe-lists-partial", page: env.Probe, prep: showMore(moreSample{on: true, probe: fake.ProbeOneAddress, lists: listsPartial}, "网段名单")},
-	{name: "probe-settings-off", page: env.Probe, prep: showCheckSettings(moreSample{}, 0)},
-	{name: "probe-settings", page: env.Probe, prep: showCheckSettings(moreSample{on: true}, 0)},
-	{name: "probe-settings-end", page: env.Probe, prep: showCheckSettings(moreSample{on: true}, 3)},
-	{name: "probe-settings-partial", page: env.Probe, prep: showCheckSettings(moreSample{on: true, lists: listsPartial}, 1)},
+	{name: "dialog-probe-settings-off", page: env.Probe, prep: showCheckSettings(moreSample{}, 0)},
+	{name: "dialog-probe-settings", page: env.Probe, prep: showCheckSettings(moreSample{on: true}, 0)},
+	{name: "dialog-probe-settings-end", page: env.Probe, prep: showCheckSettings(moreSample{on: true}, 3)},
+	{name: "dialog-probe-settings-partial", page: env.Probe, prep: showCheckSettings(moreSample{on: true, lists: listsPartial}, 1)},
 	{name: "probe-direct-apart", page: env.Probe, prep: showDirect(fake.HistoryApart)},
 	{name: "probe-direct-families", page: env.Probe, prep: showDirect(fake.HistoryApartFamilies)},
 	{name: "probe-direct-unknown", page: env.Probe, prep: showDirect(fake.HistoryUnknownNetwork)},
-	{name: "probe-settings-failed", page: env.Probe, prep: showCheckSettings(moreSample{on: true, lists: listsNever}, 1)},
+	{name: "dialog-probe-settings-failed", page: env.Probe, prep: showCheckSettings(moreSample{on: true, lists: listsNever}, 1)},
 }
 
 // showTurnedOn has 登记与路由 and 双栈 turned on after the check.
