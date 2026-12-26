@@ -15,7 +15,7 @@ Lanflow 有两种方式与 tailnet 打交道，二选一：
 两者共用隐藏出站名 `LANFLOW-TAILSCALE`（`profile.TailscaleOutbound`）和用户的补充列表
 `Tailscale.Domains / Routes / DNS`（「设置 › TUN › Tailscale 兼容 › 配置…」），所以为它写的自定义规则在两种模式下都有效。
 
-**互斥**：开启内置 Tailscale 后，检测（每 10 秒，窗口隐藏时 30 秒）发现 Tailscale App 在运行，内置节点就不写入配置，状态显示「已暂停」并发通知；`TailscaleCompat` 开着时改由兼容模式接管。Tailscale App 退出（连续 3 次检测不到）后内置节点自动恢复。
+**互斥**：开启内置 Tailscale 后，检测（每 10 秒，窗口隐藏时 30 秒）发现 Tailscale App 在运行，内置节点就不写入配置，状态显示「已暂停」，并记入「消息」；`TailscaleCompat` 开着时改由兼容模式接管。Tailscale App 退出（连续 3 次检测不到）后内置节点自动恢复。
 
 ## 内置 Tailscale
 

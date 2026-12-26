@@ -140,7 +140,12 @@ keytool -list -v -keystore lanflow-release.jks -alias lanflow
   - 通过 `AndroidManifest.xml` 声明 `QUERY_ALL_PACKAGES`，由 `Android.kt` / `LanflowVpnService.kt` 查询已安装应用并同步给应用列表。勾选的应用先记在页面上，点「应用更改」或离开页面时一次保存；VPN 运行中改了模式、包名或「绕过系统应用」会自动重启隧道使其生效。
 - **通知栏分流速度统计**（`NotifySpeed` + `tunnel.AndroidHost.UpdateNotification`）：
   - `Service.onConnections` 按出口链拆分代理与直连上下行速率（`ProxyUp` / `ProxyDown` / `DirectUp` / `DirectDown`），节流后推送至 `LanflowVpnService`。
-  - 通知栏常驻服务展示当前模式/节点与活动连接数；「通知栏实时速度」（设置 › 常规）打开时用 `BigTextStyle` 加上代理/直连两行分流速率，关闭时写「VPN 运行中」。带两个按钮：「模式：规则」点一次换到下一个模式，「停止」断开 VPN。`setOnlyAlertOnce(true)` 防响铃；息屏状态下自动跳过通知刷新。
+  - 常驻通知的标题是「节点 · 模式」（直连模式只写模式，还不知道时写「正在连接…」）；「通知栏实时速度」（设置 › 常规）打开时正文是代理/直连两行分流速率，关闭时没有正文。带两个按钮：「模式：规则」点一次换到下一个模式，「停止」断开 VPN。安卓 14 起常驻通知可以划掉，划掉后到下次启动 VPN 前不再出现。`setOnlyAlertOnce(true)` 防响铃；息屏状态下自动跳过通知刷新。
+- **通知渠道与锁屏**：
+  - 三个渠道：连接状态（`lanflow.vpn`，常驻通知，低打扰）、连接中断（`lanflow.conn`，高）、订阅与同步（`lanflow.subs`，默认）；旧的 `mygo` 渠道删掉，在系统里关掉或调低过它的，沿用到「连接中断」和「订阅与同步」。在系统里关掉某个渠道后，设置里对应开关写「已在系统中关闭」。
+  - 用户在系统里选了锁屏隐藏敏感内容时，锁屏上换成公开版：常驻通知是「VPN 已连接」，事件通知只有固定标题，不带订阅、节点和网络名。没选时照常显示全文，应用不能强制。
+  - 通知用事件的键替换和撤回，点通知打开对应页面。
+  - VPN 被系统收回时，5 秒内有另一个 VPN 起来才提示已被它接管，否则不提示。
 - **电池管理策略**（`BatteryMode` / `WakeLock` / 电池优化豁免）：入口在设置 › 常规，手机的「更多」里也有。
   - 支持 `balanced`（均衡）、`performance`（性能优先）、`powersaver`（省电）三种策略，自适应调整后台连接采样间隔（`connInterval` / `refreshTicksHidden`）与通知刷新节流；`powersaver` 在后台抑制非强制通知更新。
   - 可选 `PARTIAL_WAKE_LOCK`（`WAKE_LOCK` 权限）防止息屏断流，开关时直接作用于运行中的服务，不重启隧道；并支持查询 `PowerManager.isIgnoringBatteryOptimizations` 与调用系统 `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 豁免入口。
