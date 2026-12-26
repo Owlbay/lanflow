@@ -61,19 +61,19 @@ func (a *countTrayAPI) CaptureStatus() model.CaptureStatus {
 
 type testTrayHost struct{ api app.API }
 
-func (h testTrayHost) hostAPI() app.API             { return h.api }
-func (h testTrayHost) mac() bool                    { return false }
-func (h testTrayHost) runJob(func() error, string)  {}
-func (h testTrayHost) beginJob() func(string)       { return func(string) {} }
-func (h testTrayHost) note(string)                  {}
-func (h testTrayHost) failed(string)                {}
-func (h testTrayHost) showWindow(string)            {}
-func (h testTrayHost) startWindow(string) error     { return nil }
-func (h testTrayHost) toggleWindow()                {}
-func (h testTrayHost) setTUN(bool)                  {}
-func (h testTrayHost) live() bool                   { return false }
-func (h testTrayHost) quit()                        {}
-func (h testTrayHost) extraItems() []*mygo.MenuItem { return nil }
+func (h testTrayHost) hostAPI() app.API                    { return h.api }
+func (h testTrayHost) mac() bool                           { return false }
+func (h testTrayHost) runJob(string, func() error, string) {}
+func (h testTrayHost) beginJob() func(string)              { return func(string) {} }
+func (h testTrayHost) note(string)                         {}
+func (h testTrayHost) failed(env.Note)                     {}
+func (h testTrayHost) showWindow(string)                   {}
+func (h testTrayHost) startWindow(string) error            { return nil }
+func (h testTrayHost) toggleWindow()                       {}
+func (h testTrayHost) setTUN(bool)                         {}
+func (h testTrayHost) live() bool                          { return false }
+func (h testTrayHost) quit()                               {}
+func (h testTrayHost) extraItems() []*mygo.MenuItem        { return nil }
 
 func TestTrayTrafficAndMetricsSkipProxiesClone(t *testing.T) {
 	inner := fake.NewInstant()

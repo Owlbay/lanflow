@@ -167,7 +167,6 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, s model.Settings, st model.
 					e.Failed(i18n.T("Auth key 没有保存"), err)
 					return
 				}
-				e.Toast(i18n.T("Auth key 已保存"), false)
 				if d.session == session { // the dialog as it was
 					d.key = ""
 					d.keyN++
@@ -220,7 +219,7 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, s model.Settings, st model.
 				secretRow(c, i18n.T("Auth key"), "tskey-auth-…", d.keyN, &d.key, keySet, func() { saveKey(func() {}) })
 				if keySet {
 					env.RowAction(c, env.Btn{Label: i18n.T("清除 Auth key"), OnClick: func() {
-						e.WithKey(env.KeyWork{Name: "ts-key", Do: func() error { return e.API.SetTailscaleAuthKey("") }, OK: i18n.T("Auth key 已清除"), Failed: i18n.T("Auth key 没有清除")})
+						e.WithKey(env.KeyWork{Name: "ts-key", Do: func() error { return e.API.SetTailscaleAuthKey("") }, Failed: i18n.T("Auth key 没有清除")})
 					}})
 				}
 			}, env.RowGroupOptions{Note: tsAuthKeyHint(e, keySet)})
@@ -229,7 +228,7 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, s model.Settings, st model.
 			env.RowGroup(c.Key("logout"), func() {
 				env.RowAction(c, env.Btn{Kind: env.Danger, Label: i18n.T("退出登录…"), OnClick: func() {
 					e.Confirm(i18n.T("退出内置 Tailscale 的登录？"), i18n.T("再次使用需要重新登录。原来的设备仍留在 tailnet 管理后台，可在那里删除。"), i18n.T("退出登录"), true, func() {
-						e.Run(e.API.LogoutTailscale, i18n.T("已退出内置 Tailscale 的登录"))
+						e.WithKey(env.KeyWork{Do: e.API.LogoutTailscale, Done: e.Ended(i18n.T("没能退出内置 Tailscale 的登录"), p.sayAway(i18n.T("已退出内置 Tailscale 的登录")))})
 					})
 				}})
 			})

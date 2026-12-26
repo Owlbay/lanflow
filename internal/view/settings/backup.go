@@ -59,11 +59,11 @@ func (p *Page) backupSection(c *ui.Context, _ *ui.Theme, s model.Settings) {
 				cardButton(c, i18n.T("管理备份…"), busy || noServer, func() {
 					f.davListOpen = true
 					if !f.davListed {
-						p.davListJob("list", nil, "")
+						p.davListJob("list", "", nil, "")
 					}
 				}).Tooltip(tip)
 				cardButton(c, i18n.T("立即备份"), busy || noServer, func() {
-					p.davListJob("backup", e.API.BackupNow, i18n.T("已备份到 WebDAV"))
+					p.davListJob("backup", i18n.T("备份没有完成"), e.API.BackupNow, i18n.T("已备份到 WebDAV"))
 				}).Tooltip(tip)
 			})
 		})
@@ -164,7 +164,7 @@ func (p *Page) phoneBackup(c *ui.Context, s model.Settings) {
 	}
 	phoneBlock(c, "", last, func() {
 		if actionRow(c, i18n.T("立即备份"), false, busy).Clicked() {
-			p.davListJob("backup", e.API.BackupNow, i18n.T("已备份到 WebDAV"))
+			p.davListJob("backup", i18n.T("备份没有完成"), e.API.BackupNow, i18n.T("已备份到 WebDAV"))
 		}
 		if actionRow(c, i18n.T("测试连接"), false, busy).Clicked() {
 			p.davTest()
@@ -172,7 +172,7 @@ func (p *Page) phoneBackup(c *ui.Context, s model.Settings) {
 		if p.navRow(c, i18n.T("服务器上的备份"), "", "") {
 			p.pushPage(i18n.T("服务器上的备份"), p.phoneBackupList)
 			if !f.davListed && !busy {
-				p.davListJob("list", nil, "")
+				p.davListJob("list", "", nil, "")
 			}
 		}
 	})
@@ -237,14 +237,11 @@ func (p *Page) setDavPassword(pw string, saved func()) {
 		if err == nil && saved != nil {
 			saved()
 		}
-		switch {
-		case err != nil:
-			e.Toast(err.Error(), true)
-		case pw == "":
-			e.Toast(i18n.T("密码已清除"), false)
-		default:
-			e.Toast(i18n.T("密码已保存"), false)
+		failed := i18n.T("密码没有保存")
+		if pw == "" {
+			failed = i18n.T("密码没有清除")
 		}
+		e.Failed(failed, err) // else its field shows it
 	}})
 }
 
@@ -257,7 +254,7 @@ func (p *Page) phoneBackupList(c *ui.Context) {
 func (p *Page) backupList(c *ui.Context, busy bool, say func(c *ui.Context, text string)) {
 	f := &p.f2
 	env.RowGroup(c.Key("refresh"), func() {
-		env.RowAction(c, env.Btn{Label: i18n.T("刷新"), Busy: busy, OnClick: func() { p.davListJob("list", nil, "") }})
+		env.RowAction(c, env.Btn{Label: i18n.T("刷新"), Busy: busy, OnClick: func() { p.davListJob("list", "", nil, "") }})
 	})
 	if f.davErr != "" {
 		errorText(c, f.davErr)
@@ -419,7 +416,7 @@ func (p *Page) backupRow(c *ui.Context, b model.WebDAVBackup, busy bool) {
 			if env.Item(m, i18n.T("恢复")).Chosen() {
 				e.Confirm(i18n.Tf("恢复 %s 的备份？", when), i18n.T("会替换本机的设置、覆写、自定义规则和订阅。内核路径和 TUN 开关不变。"), i18n.T("恢复"), false, func() {
 					summary := ""
-					p.davJobThen("restore", func() (err error) {
+					p.davJobThen("restore", func() string { return i18n.T("备份没有恢复") }, func() (err error) {
 						summary, err = e.API.RestoreBackup(b.Name)
 						return err
 					}, func() { e.Toast(summary, false) })
@@ -427,7 +424,7 @@ func (p *Page) backupRow(c *ui.Context, b model.WebDAVBackup, busy bool) {
 			}
 			if env.DeleteItem(m, i18n.T("删除")).Chosen() {
 				e.Confirm(i18n.Tf("删除 %s 的备份？", when), i18n.T("此操作无法撤销。"), i18n.T("删除"), true, func() {
-					p.davListJob("delete", func() error { return e.API.DeleteBackup(b.Name) }, i18n.T("备份已删除"))
+					p.davListJob("delete", i18n.T("备份没有删除"), func() error { return e.API.DeleteBackup(b.Name) }, i18n.T("备份已删除"))
 				})
 			}
 		}, env.MenuOptions{End: true})
@@ -493,7 +490,7 @@ func (p *Page) davTest() {
 				f.davTested, f.davTestedOf = res, of
 				_, f.davTestedLAN = app.LocalNetworkHost(err)
 			case err != nil:
-				p.e.ToastError(err)
+				p.e.Failed(i18n.T("WebDAV 连接失败"), err)
 			default:
 				p.e.Toast(res.Text, false)
 			}
@@ -503,8 +500,9 @@ func (p *Page) davTest() {
 
 // davJobThen runs one job on the backups and marks the section busy meanwhile;
 // done is what a success does, on the UI thread. The busy mark and the error are the page's state:
-// they are written there too, not by the job. The error is toasted as well.
-func (p *Page) davJobThen(kind string, job func() error, done func()) {
+// they are written there too, not by the job. The error is notified as well,
+// titled as failed says then.
+func (p *Page) davJobThen(kind string, failed func() string, job func() error, done func()) {
 	p.f2.davErr = ""
 	p.e.WithKey(env.KeyWork{Name: "webdav", Do: job, Busy: func(on bool) {
 		p.f2.davBusy = ""
@@ -514,7 +512,7 @@ func (p *Page) davJobThen(kind string, job func() error, done func()) {
 	}, Done: func(err error) {
 		if err != nil {
 			p.f2.davErr = err.Error()
-			p.e.ToastError(err)
+			p.e.Failed(failed(), err)
 			return
 		}
 		if done != nil {
@@ -523,22 +521,28 @@ func (p *Page) davJobThen(kind string, job func() error, done func()) {
 	}})
 }
 
-// davListJob runs first (nil: nothing), then fetches the remote list and
-// shows it.
-func (p *Page) davListJob(kind string, first func() error, ok string) {
+// davListJob runs first (nil: nothing), which fails as failed, then fetches the
+// remote list and shows it.
+func (p *Page) davListJob(kind, failed string, first func() error, ok string) {
 	var list []model.WebDAVBackup
-	p.davJobThen(kind, func() (err error) {
+	var title string
+	done := p.sayAway(ok)
+	p.davJobThen(kind, func() string { return title }, func() (err error) {
 		if first != nil {
+			title = failed
 			if err = first(); err != nil {
 				return err
 			}
 		}
+		title = i18n.T("没能读取服务器上的备份")
 		list, err = p.e.API.ListBackups()
 		return err
 	}, func() {
 		p.f2.davBackups, p.f2.davListed = list, true
-		if ok != "" {
-			p.e.Toast(ok, false)
+		if kind == "backup" && p.e.API.WebDAVInfo().LastError != "" {
+			p.e.Toast(ok, false) // the page still has the automatic one that failed
+			return
 		}
+		done()
 	})
 }

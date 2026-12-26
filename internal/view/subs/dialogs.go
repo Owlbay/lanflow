@@ -365,7 +365,7 @@ func (p *Page) imported(session int, use bool, r Imported, err error) {
 		_, d.lan = app.LocalNetworkHost(err)
 		return
 	case err != nil:
-		p.e.ToastError(err)
+		p.e.Failed(i18n.T("订阅没有导入"), err)
 		return
 	case mine:
 		home := d.from != "" && p.shown
@@ -380,7 +380,7 @@ func (p *Page) imported(session int, use bool, r Imported, err error) {
 	}
 	switch {
 	case r.StartErr != nil:
-		p.e.Toast(r.StartMessage(), true)
+		p.e.Note(r.NotStarted())
 	case r.Started:
 		p.e.Toast(i18n.T("已导入并启动"), false)
 	case p.shown:
@@ -474,7 +474,7 @@ func (p *Page) saveEdit() {
 			}
 			fallthrough
 		default:
-			p.e.Toast(err.Error(), true)
+			p.e.Failed(i18n.Tf("「%s」没有保存", cur.Name), err)
 		}
 	}})
 }

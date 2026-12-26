@@ -35,7 +35,7 @@ func (e vpnRefused) Unwrap() error { return e.need }
 // Where it takes the keychain (Status.NeedsKeychain) it returns with no error,
 // and the core starts once the user has said yes.
 func (e *Env) StartCore(still func() bool) error {
-	err := e.askKeychain("start", e.withVPN(e.API.StartCore, still), func() error {
+	err := e.askKeychain("start", i18n.T("内核没有启动"), e.withVPN(e.API.StartCore, still), func() error {
 		if e.API.Status().Core == model.CoreRunning { // for what was asked with it: a start would be a restart
 			return nil
 		}
@@ -51,14 +51,18 @@ func (e *Env) StartCore(still func() bool) error {
 // VPN back since. The question called off is app.ErrAuthCanceled, for Run not
 // to say that it was restarted.
 func (e *Env) RestartCore() error {
-	return e.askKeychain("restart", e.withVPN(e.API.RestartCore, nil), e.API.RestartCore, nil)
+	return e.askKeychain("restart", i18n.T("内核没有重启"), e.withVPN(e.API.RestartCore, nil), e.API.RestartCore, nil)
 }
 
 // SetSystemProxy is API.SetSystemProxy, which starts the core first where it is
 // stopped: as StartCore when that takes the keychain.
 func (e *Env) SetSystemProxy(on bool) error {
 	set := func() error { return e.API.SetSystemProxy(on) }
-	if err := e.askKeychain("sysproxy", set(), set, nil); !errors.Is(err, app.ErrAuthCanceled) {
+	failed := i18n.T("系统代理没有开启")
+	if !on {
+		failed = i18n.T("系统代理没有关闭")
+	}
+	if err := e.askKeychain("sysproxy", failed, set(), set, nil); !errors.Is(err, app.ErrAuthCanceled) {
 		return err
 	}
 	return nil
@@ -78,12 +82,12 @@ func (e *Env) KeepSystemProxy(busy func(on bool), done func(err error)) {
 
 // askKeychain returns err, of what is called name, unless that is the keychain:
 // then it has the user asked, and do done upon a yes while still, and returns
-// app.ErrAuthCanceled. What became of it is told then.
-func (e *Env) askKeychain(name string, err error, do func() error, still func() bool) error {
+// app.ErrAuthCanceled. What became of it is told then, a failure as failed.
+func (e *Env) askKeychain(name, failed string, err error, do func() error, still func() bool) error {
 	if !NeedsKeychain(err) {
 		return err
 	}
-	e.OnUI(func() { e.withKeychain(name, do, still) })
+	e.OnUI(func() { e.withKeychain(name, failed, do, still) })
 	return app.ErrAuthCanceled
 }
 
@@ -93,10 +97,10 @@ func NeedsKeychain(err error) bool {
 	return ok && need.Permission == perm.Keychain
 }
 
-func (e *Env) withKeychain(name string, do func() error, still func() bool) {
+func (e *Env) withKeychain(name, failed string, do func() error, still func() bool) {
 	e.WithPermission(PermissionWork{Name: name, Do: do, PageOpen: still, StartsCore: true, Done: func(err error) {
-		if err != nil && !e.keychainRefused(name, err, func() { e.withKeychain(name, do, still) }) && ConnStateOf(e.API.Status(), e.Mobile) != ConnError {
-			e.Toast(err.Error(), true)
+		if err != nil && !e.keychainRefused(name, err, func() { e.withKeychain(name, failed, do, still) }) && ConnStateOf(e.API.Status(), e.Mobile) != ConnError {
+			e.Failed(failed, err)
 		}
 	}})
 }

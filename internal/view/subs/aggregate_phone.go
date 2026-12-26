@@ -548,12 +548,16 @@ func (p *Page) phoneRules(c *ui.Context) {
 	}, env.RowGroupOptions{Title: i18n.T("搜索规则集"), Note: i18n.Tf("从 %d 个规则集中搜索并添加", profile.RuleSetCount())})
 	env.RowGroup(c.Key("rl-manual"), func() {
 		pickRow(c, i18n.T("规则类型"), &d.ruleType, profile.AggregateRuleTypes())
-		phoneRow(c, i18n.T("规则值"), &d.ruleValue, i18n.T("例如 example.com"))
+		env.RowInput(c, &d.ruleValue, env.RowInputOptions{Label: i18n.T("规则值"), Placeholder: i18n.T("例如 example.com"), Err: d.ruleWrong()}).Autocorrect(false).Capitalize(ui.CapitalizeNone)
 		pickRow(c, i18n.T("目标代理组"), &d.ruleTarget, labels)
 		if d.ruleType == model.AggRuleIPCIDR || d.ruleType == model.AggRuleIPCIDR6 {
 			env.RowSwitch(c, "no-resolve", "", &d.ruleNoRes)
 		}
-		env.RowAction(c, env.Btn{Label: i18n.T("添加规则"), OnClick: func() { p.addManualRule(labels, ids) }})
+		env.RowAction(c, env.Btn{Label: i18n.T("添加规则"), OnClick: func() {
+			if p.addManualRule(labels, ids); d.ruleErr != "" {
+				env.ShowErrors(c)
+			}
+		}})
 		env.RowAction(c, env.Btn{Label: i18n.T("批量导入"), OnClick: d.dlg.openBulk})
 	}, env.RowGroupOptions{Title: i18n.T("手动添加")})
 	if len(d.spec.Rules) == 0 {

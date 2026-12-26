@@ -261,7 +261,7 @@ func TestDeleteCurrentSubscription(t *testing.T) {
 	p.AskDelete("s1")
 	e.FlushUndo()
 	check("a switch that fails", api, "s1", "use s3")
-	if len(p.listed()) != 2 || len(*toasts) != 1 || (*toasts)[0] != "bad config" {
+	if len(p.listed()) != 2 || len(*toasts) != 1 || (*toasts)[0] != "订阅没有切换" {
 		t.Errorf("a switch that fails: %d listed, toasts %q", len(p.listed()), *toasts)
 	}
 
@@ -597,7 +597,7 @@ func TestImportFileToast(t *testing.T) {
 	tt.Frame() // back on the page
 	api.err = errors.New("不是 YAML")
 	p.importFile()
-	if len(*toasts) != 1 || (*toasts)[0] != "不是 YAML" {
+	if len(*toasts) != 1 || (*toasts)[0] != "文件没有导入" {
 		t.Errorf("failed on the page: toasts %q", *toasts)
 	}
 }
@@ -785,22 +785,22 @@ func TestImportFirstCoreDoesNotStart(t *testing.T) {
 	if p.imp.phase == phaseError || api.starts != 1 {
 		t.Errorf("phase %d (%s), %d starts", p.imp.phase, p.imp.err, api.starts)
 	}
-	if len(*toasts) != 1 || (*toasts)[0] != "已导入 新机场，但内核启动失败：permission denied" {
+	if len(*toasts) != 1 || (*toasts)[0] != "已导入 新机场，但内核没有启动" {
 		t.Errorf("toasts %v", *toasts)
 	}
 }
 
-// The service's error starts as the end of the sentence does, in each language.
+// The service's error starts by saying what the title does, in each language.
 func TestImportedNotStartedSaysItOnce(t *testing.T) {
 	defer i18n.SetLang(i18n.Lang())
 	for lang, want := range map[string]string{
-		"zh": "已导入 A，但内核启动失败：boom。可在「日志」中查看详情，或重新启动。",
-		"en": "Imported A, but the core failed to start: boom. See Logs for details, or start it again.",
+		"zh": "已导入 A，但内核没有启动 | boom。可在「日志」中查看详情，或重新启动。",
+		"en": "Imported A, but the core did not start | boom. See Logs for details, or start it again.",
 	} {
 		i18n.SetLang(lang)
 		err := fmt.Errorf(i18n.T("内核启动失败：%v。可在「日志」中查看详情，或重新启动。"), "boom")
-		if got := importedNotStarted("A", err); got != want {
-			t.Errorf("%q, want %q", got, want)
+		if got := importedNotStarted("A", err); got.Title+" | "+got.Detail != want {
+			t.Errorf("%+v, want %q", got, want)
 		}
 	}
 }
@@ -842,7 +842,7 @@ func (f *noCoreAPI) SaveAggregate(in model.Subscription, spec model.AggregateSpe
 // TestSavedButCoreDoesNotStart: every way to the first subscription says that
 // the core did not start with it, also when manual nodes were there before.
 func TestSavedButCoreDoesNotStart(t *testing.T) {
-	const want = "，但内核启动失败：permission denied"
+	const want = "，但内核没有启动"
 	setup := func() (*Page, *[]string) {
 		e, toasts := testEnv(&noCoreAPI{API: fake.NewInstant()})
 		p := New(e)

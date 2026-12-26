@@ -97,12 +97,12 @@ func syncModes(e *env.Env, st model.ConfigSyncStatus) (cur string, opts []string
 				p.e.API.LookForICloud()
 				if now := p.e.API.ConfigSyncStatus(); onIOS(p.e) && !now.ICloudAvailable {
 					if now.Mode != model.SyncICloud {
-						p.e.Toast(iCloudReason(), false) // and stays as it is
+						return env.Explained(iCloudReason()) // and stays as it is
 					}
 					return nil
 				}
 				return p.turnSync(model.SyncICloud, "", "")
-			}, "")
+			}, nil)
 		case folder:
 			go p.pickSyncFolder()
 		}
@@ -453,12 +453,9 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 		}
 		load := func() {
 			p.syncJob(i18n.T("同步文件没有加载"), func() error {
-				res, err := e.API.ConfirmSyncFile(hash)
-				if err == nil && res.Summary != "" {
-					e.Toast(res.Summary, false)
-				}
+				_, err := e.API.ConfirmSyncFile(hash)
 				return err
-			}, "")
+			}, p.sayAway(pd.Summary))
 		}
 		overwrite := func() {
 			e.Confirm(i18n.T("用本机配置覆盖同步文件？"), i18n.T("同步文件中待确认的改动不会被加载；原文件备份到数据目录的 sync-backups 文件夹。"), i18n.T("覆盖文件"), true, func() {
@@ -479,12 +476,12 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 		name := name
 		keep := func() {
 			e.Confirm(i18n.T("保留当前的 lanflow.yaml？"), i18n.Tf("冲突副本「%s」会移到数据目录的 sync-backups 文件夹，不会被删除。", name), i18n.T("保留当前文件"), false, func() {
-				p.syncJob(i18n.T("冲突没有解决"), func() error { return e.API.ResolveConfigConflict(name, false) }, i18n.T("已保留当前文件"))
+				p.syncJob(i18n.T("冲突没有解决"), func() error { return e.API.ResolveConfigConflict(name, false) }, p.sayAway(i18n.T("已保留当前文件")))
 			})
 		}
 		use := func() {
 			e.Confirm(i18n.Tf("改用冲突副本「%s」？", name), i18n.T("副本中的配置校验通过后会加载到本机并成为 lanflow.yaml；当前文件会移到数据目录的 sync-backups 文件夹。"), i18n.T("使用副本"), false, func() {
-				p.syncJob(i18n.T("冲突没有解决"), func() error { return e.API.ResolveConfigConflict(name, true) }, i18n.T("已改用冲突副本"))
+				p.syncJob(i18n.T("冲突没有解决"), func() error { return e.API.ResolveConfigConflict(name, true) }, p.sayAway(i18n.T("已改用冲突副本")))
 			})
 		}
 		var see []bannerAct
@@ -521,7 +518,7 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 // setSync calls SetConfigSync off the UI thread; a folder with a
 // different lanflow.yaml opens the 合并 dialog.
 func (p *Page) setSync(mode, dir, choice string) {
-	p.syncJob(syncFailed(p.e.API.ConfigSyncStatus(), mode, dir), func() error { return p.turnSync(mode, dir, choice) }, syncOK(mode, choice))
+	p.syncJob(syncFailed(p.e.API.ConfigSyncStatus(), mode, dir), func() error { return p.turnSync(mode, dir, choice) }, p.sayAway(syncOK(mode, choice)))
 }
 
 // turnSync is setSync's job, off the UI thread.
@@ -563,9 +560,9 @@ func syncOK(mode, choice string) string {
 	return ""
 }
 
-// syncJob runs job with the section marked busy; failed and ok are KeyWork's.
-func (p *Page) syncJob(failed string, job func() error, ok string) {
-	p.e.WithKey(env.KeyWork{Do: job, OK: ok, Failed: failed, Busy: func(on bool) {
+// syncJob runs job with the section marked busy; failed and done are Env.Try's.
+func (p *Page) syncJob(failed string, job func() error, done func()) {
+	p.e.WithKey(env.KeyWork{Do: job, Done: p.e.Ended(failed, done), Busy: func(on bool) {
 		p.mu.Lock()
 		p.sync.busy = on
 		p.mu.Unlock()
@@ -576,14 +573,15 @@ func (p *Page) syncJob(failed string, job func() error, ok string) {
 
 // setSyncAuto toggles background automatic sync off the UI thread.
 func (p *Page) setSyncAuto(auto bool) {
-	p.syncJob(i18n.T("开关没有切换"), func() error { return p.e.API.SetConfigSyncAuto(auto) }, "")
+	p.syncJob(i18n.T("开关没有切换"), func() error { return p.e.API.SetConfigSyncAuto(auto) }, nil)
 }
 
 // syncNow runs one manual sync (push, pull, or auto-direction) off the UI thread.
 func (p *Page) syncNow(direction string) {
-	e := p.e
-	p.syncJob(i18n.T("配置没有同步"), func() error {
-		res, err := e.API.SyncConfigNow(direction)
+	e, away := p.e, p.away()
+	var res model.ConfigSyncResult
+	p.syncJob(i18n.T("配置没有同步"), func() (err error) {
+		res, err = e.API.SyncConfigNow(direction)
 		if errors.Is(err, app.ErrConfigSyncChoice) {
 			st := e.API.ConfigSyncStatus()
 			p.mu.Lock()
@@ -594,14 +592,15 @@ func (p *Page) syncNow(direction string) {
 		if err != nil {
 			return err
 		}
-		if res.Summary != "" {
-			e.Toast(res.Summary, false)
-		}
 		if direction != model.SyncDirPush {
 			p.promptUnlockIfLocked()
 		}
 		return nil
-	}, "")
+	}, func() { // the row says when a file was last written or loaded, not that none had to be
+		if res.Summary != "" && (res.Action == "unchanged" || away()) {
+			e.Toast(res.Summary, false)
+		}
+	})
 }
 
 // importSyncFile imports a lanflow.yaml directly ("" = iCloud Drive). If the
@@ -609,6 +608,7 @@ func (p *Page) syncNow(direction string) {
 // prompt so the user can decrypt and import in one flow.
 func (p *Page) importSyncFile(path string) {
 	e := p.e
+	msg := ""
 	p.syncJob(i18n.T("文件没有导入"), func() error {
 		res, err := e.API.ImportConfigFile(path, "")
 		if errors.Is(err, app.ErrSyncPassphraseRequired) {
@@ -622,13 +622,15 @@ func (p *Page) importSyncFile(path string) {
 		if err != nil {
 			return err
 		}
-		msg := res.Summary
-		if msg == "" {
+		if msg = res.Summary; msg == "" {
 			msg = i18n.T("配置已导入")
 		}
-		e.Toast(msg, false)
 		return nil
-	}, "")
+	}, func() {
+		if msg != "" {
+			e.Toast(msg, false)
+		}
+	})
 }
 
 // pickSyncImportFile asks the user to pick a lanflow.yaml (on iOS/macOS the

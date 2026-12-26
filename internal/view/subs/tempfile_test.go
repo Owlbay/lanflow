@@ -37,7 +37,7 @@ func TestImportFileDropsCopy(t *testing.T) {
 		*toasts = nil
 		had := len(api.Subscriptions())
 		p.importFile()
-		if added := len(api.Subscriptions()) - had; (added == 1) == pick.Bad || (len(*toasts) == 1 && (*toasts)[0] == envtest.ErrBad.Error()) != pick.Bad {
+		if added := len(api.Subscriptions()) - had; (added == 1) == pick.Bad || (len(*toasts) == 1 && (*toasts)[0] == "文件没有导入") != pick.Bad {
 			t.Errorf("%s: added %d, said %q", pick.Where, added, *toasts)
 		}
 	})

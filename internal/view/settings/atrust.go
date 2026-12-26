@@ -250,7 +250,7 @@ func (p *Page) importATrust() {
 	if err != nil || len(paths) == 0 {
 		return
 	}
-	e.Run(func() error {
+	e.Try(i18n.T("文件没有导入"), func() error {
 		defer e.DropTemp(paths[0])
 		cfg, summary, err := e.API.ImportATrustConfig(paths[0])
 		if err != nil {
@@ -261,7 +261,7 @@ func (p *Page) importATrust() {
 		p.toast = summary
 		p.mu.Unlock()
 		return nil
-	}, "")
+	}, nil)
 }
 
 // exportATrust writes the saved lists to a file of the user's choice.

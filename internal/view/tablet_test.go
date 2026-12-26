@@ -528,7 +528,7 @@ func TestTabletWebDAVTestsWhatWasTyped(t *testing.T) {
 		click(t, tt, i18n.T("测试连接"))
 		saveBegins(t, tt, api)
 		api.answer <- errors.New("disk full")
-		until(t, tt, "error", func() bool { return tt.HasText("disk full") })
+		until(t, tt, "error", func() bool { return tt.HasText("设置的更改没有完成") && tt.HasText("查看详情") })
 		noTest(t, tt, api, "after the save failed")
 		idle(t, tt)
 	})

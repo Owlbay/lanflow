@@ -127,7 +127,7 @@ func TestSyncPassphraseSet(t *testing.T) {
 	if tt.HasText("设置同步口令") {
 		t.Fatal("dialog still open after success")
 	}
-	if !strings.Contains(strings.Join(r.toasts, "\n"), "已用口令加密") {
+	if len(r.toasts) != 0 { // the rows below show it
 		t.Fatalf("toasts %q", r.toasts)
 	}
 	if !tt.HasText("修改口令…") || !tt.HasText("在本机忘记口令") {

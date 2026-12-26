@@ -184,12 +184,11 @@ func (p *Page) importManualNodeFromClipboard(c *ui.Context) {
 	if err != nil {
 		switch {
 		case errors.Is(err, profile.ErrClipboardEmpty):
-			p.e.Toast(i18n.T("剪贴板为空"), true)
+			err = env.Explained(i18n.T("剪贴板为空"))
 		case errors.Is(err, profile.ErrUnsupportedNodeFormat):
-			p.e.Toast(i18n.T("剪贴板中没有可识别的节点信息"), true)
-		default:
-			p.e.Toast(i18n.Tf("无法解析剪贴板中的节点信息：%s", err.Error()), true)
+			err = env.Explained(i18n.T("剪贴板中没有可识别的节点信息"))
 		}
+		p.e.Failed(i18n.T("节点没有导入"), err) // from a menu: there is no field to say it under
 		return
 	}
 	p.openManualNode(node)

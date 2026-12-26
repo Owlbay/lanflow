@@ -157,7 +157,7 @@ func (p *Page) syncPassphraseRows(c *ui.Context, st model.ConfigSyncStatus, busy
 			e.Confirm(i18n.T("关闭口令加密？"),
 				i18n.T("加密的链接和 WebDAV 密码会从同步文件中移除。还没有取回链接的设备，需要重新输入。"),
 				i18n.T("关闭加密"), true, func() {
-					p.syncJob(i18n.T("口令加密没有关闭"), func() error { return e.API.SetSyncPassphrase("") }, "")
+					p.syncJob(i18n.T("口令加密没有关闭"), func() error { return e.API.SetSyncPassphrase("") }, nil)
 				})
 		}
 	}
@@ -172,7 +172,7 @@ func (p *Page) syncPassphraseRows(c *ui.Context, st model.ConfigSyncStatus, busy
 		e.Confirm(i18n.T("在本机忘记同步口令？"),
 			i18n.T("本机已有的订阅链接保留；之后同步文件中新增或修改的链接，需要重新输入口令才能取回。"),
 			i18n.T("忘记口令"), false, func() {
-				p.syncJob(i18n.T("没能忘记同步口令"), func() error { return e.API.ForgetSyncPassphrase() }, i18n.T("已在本机忘记同步口令"))
+				p.syncJob(i18n.T("没能忘记同步口令"), func() error { return e.API.ForgetSyncPassphrase() }, p.sayAway(i18n.T("已在本机忘记同步口令")))
 			})
 	}
 	passDesc := i18n.T("本机已解锁，启动时无需输入")
@@ -247,15 +247,17 @@ func (p *Page) submitPass() {
 	if d.err != "" {
 		return
 	}
-	ok := i18n.T("同步口令正确，已解锁订阅链接")
+	// It may be another's by the end of it, but the file not written or loaded.
+	failed, ok := i18n.T("解锁没有完成"), i18n.T("同步口令正确，已解锁订阅链接")
 	switch mode {
 	case passSet:
-		ok = i18n.T("已用口令加密同步文件中的链接")
+		failed, ok = i18n.T("口令加密没有完成"), i18n.T("已用口令加密同步文件中的链接")
 	case passChange:
-		ok = i18n.T("同步口令已修改；其他设备需要输入新口令")
+		failed, ok = i18n.T("同步口令的修改没有完成"), i18n.T("同步口令已修改；其他设备需要输入新口令")
 	case passImport:
-		ok = i18n.T("配置已导入")
+		failed, ok = i18n.T("文件没有导入"), i18n.T("配置已导入")
 	}
+	away := p.away()
 	var importSummary string
 	e.WithKey(env.KeyWork{Name: "sync-pass", Do: func() error {
 		switch mode {
@@ -276,15 +278,18 @@ func (p *Page) submitPass() {
 	}, Busy: func(on bool) { d.busy = on }, Refused: func(err error, _ func()) {
 		d.failed = e.RefusedText(err)
 		if !d.open {
-			e.Toast(d.failed, true)
+			e.Failed(failed, env.Explained(d.failed))
 		}
 	}, Done: func(err error) {
 		// d is the dialog the job started from, which Escape may have
-		// closed meanwhile: its error is then toasted instead.
+		// closed meanwhile: its error is then notified instead.
 		closed := !d.open
 		defer func() {
-			if closed && err != nil {
-				e.Toast(d.err+d.failed, true) // one of them
+			if closed && d.err != "" {
+				err = env.Explained(d.err)
+			}
+			if closed {
+				e.Failed(failed, err)
 			}
 		}()
 		switch {
@@ -299,7 +304,9 @@ func (p *Page) submitPass() {
 			if importSummary != "" {
 				ok = importSummary
 			}
-			e.Toast(ok, false)
+			if mode == passImport || away() { // else the section shows it
+				e.Toast(ok, false)
+			}
 		}
 	}})
 }

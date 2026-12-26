@@ -1201,7 +1201,7 @@ func TestFixedFallbackDisplayAndHideTimeout(t *testing.T) {
 	check("grid")
 
 	// 乐观 pending：unfix 应同时清掉尚未返回的 pending[group]。
-	e.Run = func(fn func() error, _ string) {} // 暂不执行异步回调，观察同步乐观态
+	e.RunThen = func(func() error, func(error)) {} // 暂不执行异步回调，观察同步乐观态
 	p.mu.Lock()
 	p.pending["自动选择"] = "香港 01"
 	p.mu.Unlock()
@@ -1234,7 +1234,7 @@ func TestFilterNodesPendingHideTimeout(t *testing.T) {
 			g := model.ProxyGroup{Name: "已移除的测试组", All: []string{"A", "B"}, Now: tc.now, Fixed: tc.fixed}
 			e, _ := testEnv(fake.NewInstant())
 			var run func() error
-			e.Run = func(job func() error, _ string) { run = job }
+			e.RunThen = func(job func() error, _ func(error)) { run = job }
 			p := New(e)
 			p.pxOK, p.hideTimeout = true, true
 			check := func(stage string, want []string) {
@@ -1258,7 +1258,7 @@ func TestFilterNodesPendingHideTimeout(t *testing.T) {
 func TestMatchesAfterUnfixFailure(t *testing.T) {
 	e, _ := testEnv(fake.NewInstant())
 	var run func() error
-	e.Run = func(job func() error, _ string) { run = job }
+	e.RunThen = func(job func() error, _ func(error)) { run = job }
 	p := New(e)
 	p.pxOK, p.hideTimeout, p.query = true, true, "B"
 	g := model.ProxyGroup{Name: "已移除的测试组", Type: model.GroupURLTest, All: []string{"A", "B"}, Now: "A", Fixed: "B"}

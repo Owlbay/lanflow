@@ -212,7 +212,7 @@ func (p *Page) overrideRow(c *ui.Context, o model.Override, index, count int, su
 		if env.Item(m, i18n.T("作用于所有订阅")).Checked(o.Global).Disabled(id == "global").Chosen() {
 			n := o
 			n.Global = !o.Global
-			p.saveEntry(n, "")
+			p.saveEntry(n)
 		}
 		m.Separator()
 		if env.Item(m, i18n.T("上移")).Disabled(index == 0).Chosen() {
@@ -242,7 +242,7 @@ func (p *Page) overrideRow(c *ui.Context, o model.Override, index, count int, su
 		if flip(c, "on", i18n.Tf("启用 %s", o.Name), &on, busy) {
 			n := o
 			n.Enabled = on
-			p.saveEntry(n, "")
+			p.saveEntry(n)
 		}
 		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -271,18 +271,15 @@ func (p *Page) overrideRow(c *ui.Context, o model.Override, index, count int, su
 func (p *Page) moveOverride(id string, delta int) {
 	e := p.e
 	e.FlushUndo()
-	e.Run(func() error { return e.API.MoveOverrideEntry(id, delta) }, "")
+	e.WithKey(env.KeyWork{Do: func() error { return e.API.MoveOverrideEntry(id, delta) }, Failed: i18n.T("覆写顺序没有生效")})
 }
 
 // updateOverride downloads a linked entry again.
 func (p *Page) updateOverride(o model.Override) {
 	e, id := p.e, o.ID
 	e.FlushUndo()
-	p.setBusy(id, true)
-	e.Run(func() error {
-		defer p.setBusy(id, false)
-		return e.API.UpdateOverrideEntry(id)
-	}, i18n.Tf("已更新「%s」", o.Name))
+	e.WithKey(env.KeyWork{Do: func() error { return e.API.UpdateOverrideEntry(id) }, Busy: func(on bool) { p.setBusy(id, on) },
+		Done: e.Ended(i18n.Tf("「%s」的更新没有生效", o.Name), p.sayAway(i18n.Tf("已更新「%s」", o.Name)))}) // the row says when it was
 }
 
 func (p *Page) setBusy(id string, on bool) {
@@ -300,27 +297,29 @@ func (p *Page) setBusy(id string, on bool) {
 
 // saveEntry saves an entry off the UI thread; a new one (empty ID) opens
 // its editor afterwards.
-func (p *Page) saveEntry(o model.Override, ok string) {
+func (p *Page) saveEntry(o model.Override) {
 	e := p.e
 	e.FlushUndo()
+	// It may be stored, and the core refuse it.
+	failed := i18n.Tf("「%s」没有生效", o.Name)
 	if o.ID != "" {
-		p.setBusy(o.ID, true)
+		failed = i18n.Tf("「%s」的修改没有生效", o.Name)
 	}
-	e.Run(func() error {
-		saved, err := e.API.SaveOverrideEntry(o)
+	var saved model.Override
+	e.WithKey(env.KeyWork{Do: func() (err error) {
+		saved, err = e.API.SaveOverrideEntry(o)
+		return err
+	}, Busy: func(on bool) {
 		if o.ID != "" {
-			p.setBusy(o.ID, false)
+			p.setBusy(o.ID, on)
 		}
-		if err != nil {
-			return err
-		}
+	}, Done: e.Ended(failed, func() {
 		if o.ID == "" && o.Source != model.OverrideURL {
 			p.mu.Lock()
 			p.ovl.openAfter = saved.ID
 			p.mu.Unlock()
 		}
-		return nil
-	}, ok)
+	})})
 }
 
 // openName opens the naming dialog: a new entry when id is "".
@@ -342,12 +341,18 @@ func (p *Page) importOverrideFile() {
 	if err != nil || len(paths) == 0 {
 		return
 	}
-	path := paths[0]
+	e.OnUI(func() { p.addOverrideFile(paths[0]) })
+}
+
+// addOverrideFile adds the file at path as a local entry.
+func (p *Page) addOverrideFile(path string) {
+	e := p.e
 	e.FlushUndo()
-	e.Run(func() (err error) {
+	read, imported := false, p.sayAway(i18n.Tf("已导入 %s", filepath.Base(path)))
+	e.WithKey(env.KeyWork{Do: func() (err error) {
 		defer func() { e.UsedTemp(path, err) }()
 		data, err := os.ReadFile(path)
-		if err != nil {
+		if read = err == nil; !read {
 			return i18n.Error(i18n.Tf("读取文件失败：%v", err))
 		}
 		name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
@@ -357,7 +362,13 @@ func (p *Page) importOverrideFile() {
 		}
 		_, err = e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideLocal, Type: typ, Text: string(data)})
 		return err
-	}, i18n.Tf("已导入 %s", filepath.Base(path)))
+	}, Done: func(err error) {
+		failed := i18n.T("文件没有导入")
+		if read { // it may be stored, and the core refuse it
+			failed = i18n.Tf("「%s」没有生效", filepath.Base(path))
+		}
+		e.Ended(failed, imported)(err)
+	}})
 }
 
 // openOverrideLink opens 从链接导入覆写, empty.
@@ -391,13 +402,13 @@ func (p *Page) overrideListDialogs(c *ui.Context, _ *ui.Theme) {
 			}
 			d.open = false
 			if d.id == "" {
-				p.saveEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideLocal}, "")
+				p.saveEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideLocal})
 				return
 			}
 			for _, o := range e.API.OverrideList() {
 				if o.ID == d.id {
 					o.Name = name
-					p.saveEntry(o, "")
+					p.saveEntry(o)
 				}
 			}
 		}
@@ -429,13 +440,7 @@ func (p *Page) overrideListDialogs(c *ui.Context, _ *ui.Theme) {
 				}
 			}
 			d.open = false
-			for _, s := range e.API.Subscriptions() {
-				if s.ID == d.subID {
-					s.Overrides = ids
-					e.FlushUndo()
-					e.Run(func() error { return e.API.EditSubscription(s) }, i18n.T("已保存"))
-				}
-			}
+			p.saveSelection(d.subID, ids)
 		}
 		env.Dialog(c.Key("ov-sel-"+d.subID), &d.open, env.DialogOptions{Title: i18n.T("选择覆写"), Sub: d.subName,
 			Unsaved: changed, OK: &env.Btn{Label: i18n.T("保存"), OnClick: save}},
@@ -446,6 +451,19 @@ func (p *Page) overrideListDialogs(c *ui.Context, _ *ui.Theme) {
 				}
 				p.selectionRows(c, list)
 			}, nil)
+	}
+}
+
+// saveSelection has the subscription id use the overrides ids.
+func (p *Page) saveSelection(id string, ids []string) {
+	e := p.e
+	for _, s := range e.API.Subscriptions() {
+		if s.ID == id {
+			s.Overrides = ids
+			e.FlushUndo()
+			e.WithKey(env.KeyWork{Do: func() error { return e.API.EditSubscription(s) },
+				Done: e.Ended(i18n.T("覆写选择没有生效"), p.sayAway(i18n.T("已保存")))})
+		}
 	}
 }
 
@@ -507,6 +525,7 @@ func (p *Page) importOverrideLink(done func()) {
 	name := overrideLinkName(u, d.name)
 	// The dialog cannot be closed while busy, so it is still this one.
 	var saved model.Override
+	away := p.away()
 	e.FlushUndo()
 	e.WithKey(env.KeyWork{Name: "override-link", Do: func() error {
 		var err error
@@ -518,7 +537,9 @@ func (p *Page) importOverrideLink(done func()) {
 			return
 		}
 		done()
-		e.Toast(importedScriptNote(saved, i18n.Tf("已导入「%s」", name)), false)
+		if saved.IsScript() || away() { // else the list shows it
+			e.Toast(importedScriptNote(saved, i18n.Tf("已导入「%s」", name)), false)
+		}
 	}})
 }
 

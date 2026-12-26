@@ -7,8 +7,6 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"lanflow/internal/app"
-	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 )
 
@@ -49,16 +47,24 @@ func newTrayWork(h host) *trayWork {
 		// The keychain is not for that card.
 		AskKeychain: func(on bool) {
 			if h.startWindow(tunArg(on)) != nil {
-				title, _ := app.PermissionText(perm.Keychain)
-				h.failed(title)
+				h.failed(env.Failure(tunFailed(on), keychainMissing()))
 			}
 		},
 	}
 	if h != nil {
-		w.e.API, w.e.Run = h.hostAPI(), h.runJob
+		w.e.API = h.hostAPI()
 		w.e.Toast = func(msg string, isErr bool) {
 			if isErr {
-				h.failed(msg)
+				h.failed(env.Note{Level: env.Attention, Title: msg})
+			}
+		}
+		// The host has no button for it, and does not tell when it closes.
+		w.e.Notify = func(n env.Note) {
+			if n.Level == env.Attention {
+				h.failed(n)
+			}
+			if n.OnClose != nil {
+				n.OnClose()
 			}
 		}
 	}
@@ -106,7 +112,7 @@ func (w *trayWork) runThen(job func() error, done func(err error)) {
 		ended(nil)
 		return
 	}
-	w.h.runJob(func() error { ended(job()); return nil }, "")
+	w.h.runJob("", func() error { ended(job()); return nil }, "")
 }
 
 // post has fn run on the UI thread: before the panel is next built, or without

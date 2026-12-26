@@ -15,6 +15,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 )
 
 type panelTestHost struct {
@@ -22,7 +23,7 @@ type panelTestHost struct {
 	macOS  bool
 	opened []string
 	notes  []string
-	failed []string
+	failed []string // titles of what failed
 	quits  int
 	oks    []string // success messages asked of runJob
 	extra  []*mygo.MenuItem
@@ -32,7 +33,7 @@ type panelTestHost struct {
 
 func (h *panelTestHost) hostAPI() app.API { return h.api }
 func (h *panelTestHost) mac() bool        { return h.macOS }
-func (h *panelTestHost) runJob(job func() error, okMsg string) {
+func (h *panelTestHost) runJob(failed string, job func() error, okMsg string) {
 	if okMsg != "" {
 		h.oks = append(h.oks, okMsg)
 	}
@@ -42,14 +43,14 @@ func (h *panelTestHost) runJob(job func() error, okMsg string) {
 		return
 	}
 	if err := job(); err != nil && !errors.Is(err, app.ErrAuthCanceled) { // as trayJobs
-		h.failed = append(h.failed, err.Error())
+		h.failed = append(h.failed, failed)
 	}
 }
 func (h *panelTestHost) beginJob() func(okMsg string) {
-	return func(okMsg string) { h.runJob(func() error { return nil }, okMsg) }
+	return func(okMsg string) { h.runJob("", func() error { return nil }, okMsg) }
 }
 func (h *panelTestHost) note(msg string)              { h.notes = append(h.notes, msg) }
-func (h *panelTestHost) failedMsg(msg string)         { h.failed = append(h.failed, msg) }
+func (h *panelTestHost) failedMsg(n env.Note)         { h.failed = append(h.failed, n.Title) }
 func (h *panelTestHost) showWindow(arg string)        { h.opened = append(h.opened, arg) }
 func (h *panelTestHost) startWindow(arg string) error { h.showWindow(arg); return nil }
 func (h *panelTestHost) toggleWindow()                {}
@@ -61,7 +62,7 @@ func (h *panelTestHost) extraItems() []*mygo.MenuItem { return h.extra }
 // satisfy host.failed without colliding with field name
 type panelHostAdapter struct{ *panelTestHost }
 
-func (a panelHostAdapter) failed(msg string) { a.failedMsg(msg) }
+func (a panelHostAdapter) failed(n env.Note) { a.failedMsg(n) }
 
 func newTrayPanelTester(t *testing.T, api app.API, macOS bool) (*panelTestHost, *trayPanel, *ui.Tester) {
 	t.Helper()

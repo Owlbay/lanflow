@@ -505,7 +505,7 @@ func (k *keys) run(action string) {
 	api := h.hostAPI()
 	st := api.Status()
 	setMode := func(mode model.Mode) {
-		h.runJob(func() error { return api.SetMode(mode) }, i18n.Tf("已切换到%s模式", env.ModeName(mode)))
+		h.runJob(modeFailed(), func() error { return api.SetMode(mode) }, i18n.Tf("已切换到%s模式", env.ModeName(mode)))
 	}
 	switch action {
 	case model.ShortcutSystemProxy:
@@ -529,10 +529,10 @@ func (k *keys) run(action string) {
 	case model.ShortcutTestDelay:
 		g, ok := mainGroup(api.Proxies(), st)
 		if !ok {
-			h.failed(i18n.T("没有可测速的代理组"))
+			h.failed(env.Note{Level: env.Attention, Title: i18n.T("没有可测速的代理组")})
 			return
 		}
 		name := g.Name
-		h.runJob(func() error { return api.TestGroupDelay(name) }, i18n.Tf("「%s」测速完成", name))
+		h.runJob(testFailed(name), func() error { return api.TestGroupDelay(name) }, i18n.Tf("「%s」测速完成", name))
 	}
 }

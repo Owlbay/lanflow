@@ -267,13 +267,18 @@ func (p *Page) chainRows(c *ui.Context, d *chainsDialog, chains []model.ProxyCha
 	})
 }
 
+// testChain measures the chain name. What it measured shows in its row.
+func (p *Page) testChain(name string) {
+	p.e.Try(testFailed(name), func() error { return p.e.API.TestGroupDelay(name) }, nil)
+}
+
 // chainRow is one chain of the list, which a press on it opens to be edited.
 func (p *Page) chainRow(c *ui.Context, ch model.ProxyChain, px model.ProxySnapshot) {
 	k, d := env.Tokens(c), &p.chains
 	menu := func(m *ui.Menu) {
 		if env.Item(m, i18n.T("测试延迟")).Disabled(!slices.ContainsFunc(px.Groups, func(g model.ProxyGroup) bool { return g.Name == ch.Name })).Chosen() {
 			name := ch.Name
-			p.e.Run(func() error { return p.e.API.TestGroupDelay(name) }, "")
+			p.testChain(name)
 		}
 		if env.DeleteItem(m, i18n.T("删除")).Disabled(d.saving).Chosen() {
 			p.deleteChain(ch)
@@ -360,7 +365,7 @@ func (p *Page) applyChains(change func([]model.ProxyChain) []model.ProxyChain, b
 		if err != nil {
 			d.err = err.Error()
 			if !d.open {
-				p.e.Toast(err.Error(), true)
+				p.e.Failed(i18n.T("链路没有保存"), err)
 			}
 			return
 		}
@@ -551,7 +556,7 @@ func (p *Page) chainTest(c *ui.Context, d *chainsDialog, chains []model.ProxyCha
 	inForce := saved && slices.ContainsFunc(px.Groups, func(g model.ProxyGroup) bool { return g.Name == dr.name })
 	name := dr.name
 	b := env.Btn{Icon: "bolt", Label: i18n.T("测试延迟"), Disabled: !inForce, OnClick: func() {
-		p.e.Run(func() error { return p.e.API.TestGroupDelay(name) }, "")
+		p.testChain(name)
 	}}
 	var r env.RowResult
 	if inForce {
@@ -713,7 +718,7 @@ func (p *Page) chainGroupPanel(c *ui.Context, g model.ProxyGroup, ch model.Proxy
 				dl.Children(func() { p.e.Kit.Delay(c, pr.Delay, pr.Testing) })
 				if dl.Clicked() {
 					name := g.Name
-					p.e.Run(func() error { return p.e.API.TestGroupDelay(name) }, "")
+					p.testChain(name)
 				}
 			}
 			if env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("编辑")}).Clicked() {

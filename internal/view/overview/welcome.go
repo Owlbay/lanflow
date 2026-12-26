@@ -198,12 +198,12 @@ func (p *Page) importFirst(from importSource, job func() (subs.Imported, error))
 		switch {
 		case w.seen != nil && told:
 		case err != nil:
-			p.e.Toast(err.Error(), true)
+			p.e.Failed(i18n.T("订阅没有导入"), err)
 		case r.StartErr != nil:
-			p.e.Toast(r.StartMessage(), true)
+			p.e.Note(r.NotStarted())
 		case r.Started:
 			p.e.Toast(i18n.T("已导入并启动"), false)
-		default:
+		case p.e.Unseen(env.Subs):
 			p.e.Toast(i18n.T("订阅已导入"), false)
 		}
 	}})

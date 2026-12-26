@@ -131,7 +131,8 @@ func TestAdvancedLeavesAuthentication(t *testing.T) {
 // TestSaveAsksForNewKey: a save that needs a new key is made upon a yes. A no
 // leaves nothing waiting: the next save goes through.
 func TestSaveAsksForNewKey(t *testing.T) {
-	api, _, r, p := newShut(true)
+	api, e, r, p := newShut(true)
+	e.Shows = func(env.Page) bool { return false } // the user has left by the end
 	tt := ui.NewTester(p.View, 1000, 900)
 	tt.Frame()
 	r.confirmAccept = false
@@ -281,7 +282,7 @@ func TestDavPasswordKept(t *testing.T) {
 		}
 		a.Held, e.API = false, davBroken{a}
 		save()
-		if p.f2.davPass != "s3cret" || (p.sub != nil) != (form == env.FormPhone) || r.toasts[len(r.toasts)-1] != "disk full" {
+		if p.f2.davPass != "s3cret" || (p.sub != nil) != (form == env.FormPhone) || r.toasts[len(r.toasts)-1] != "密码没有保存" {
 			t.Fatalf("%v, not stored: field %q, page %v, told %q", form, p.f2.davPass, p.sub != nil, r.toasts)
 		}
 		a.Ask, a.Held, e.API = nil, true, a

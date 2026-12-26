@@ -318,9 +318,9 @@ func (b *Background) extraItems() []*mygo.MenuItem {
 	return b.asks.items(func(id string) { b.openAsk(id, false) })
 }
 func (b *Background) note(string)       {} // the menu's checkmarks show it
-func (b *Background) failed(msg string) { b.jobs.fail(msg) }
-func (b *Background) runJob(job func() error, okMsg string) {
-	go b.jobs.run(job, okMsg)
+func (b *Background) failed(n env.Note) { b.jobs.fail(n) }
+func (b *Background) runJob(failed string, job func() error, okMsg string) {
+	go b.jobs.run(failed, job, okMsg)
 }
 func (b *Background) beginJob() func(okMsg string) {
 	n := b.jobs.begin()
@@ -367,5 +367,5 @@ func (b *Background) setTUN(on bool) {
 		b.showWindow(OpenTUN)
 		return
 	}
-	b.runJob(turnTUN(b.api, on, b.startWindow), tunDone(on))
+	b.runJob(tunFailed(on), turnTUN(b.api, on, b.startWindow), tunDone(on))
 }

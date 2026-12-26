@@ -81,8 +81,8 @@ func (p *Page) tunTab(c *ui.Context, s model.Settings, st model.Status) {
 		p.sectionBanner(c.Key("helper"), e.TUNMissing(), "warn", i18n.T("TUN 模式没有开启：Lanflow 或内核更换版本后，要重新安装权限组件。"), func() {
 			// The switch shows off, and would turn it on.
 			_, busy := e.TUNTurning()
-			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("关闭 TUN"), Disabled: busy, OnClick: func() { env.SetTUN(e, false, p.tunDone) }})
-			env.PermissionButton(c, e.TUNNote("", p.tunDone))
+			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("关闭 TUN"), Disabled: busy, OnClick: func() { env.SetTUN(e, false, nil) }})
+			env.PermissionButton(c, e.TUNNote("", nil))
 		})
 		if st.TUNAvailable || st.TUN {
 			stackOpts := []string{"mixed", "system", "gvisor", "mips"}
@@ -119,7 +119,7 @@ func (p *Page) tunTab(c *ui.Context, s model.Settings, st model.Status) {
 // user is asked for the helper.
 func (p *Page) tunRow(c *ui.Context, st model.Status) {
 	idle := i18n.T("接管所有应用的流量")
-	n := p.e.TUNNote(idle, p.tunDone)
+	n := p.e.TUNNote(idle, nil)
 	n.Button = "" // the banner's
 	if n.Tone == env.PermissionWarn && p.e.TUNMissing() {
 		n.Tone, n.Text = env.PermissionMuted, idle // the banner says it
@@ -141,16 +141,9 @@ func (p *Page) tunRow(c *ui.Context, st model.Status) {
 			env.Switch(c.Key(label), env.SwitchRow, state, label, func() {}).Value(n.Text)
 			return
 		}
-		env.PermissionSwitch(c.Key(label), env.SwitchRow, st.TUN, label, n, func() { env.SetTUN(p.e, !st.TUN, p.tunDone) }).
+		env.PermissionSwitch(c.Key(label), env.SwitchRow, st.TUN, label, n, func() { env.SetTUN(p.e, !st.TUN, nil) }).
 			Disabled(n.Restricted || !n.Waiting && (p.saving || busy))
 	})
-}
-
-// tunDone tells only of a failure: the page shows the rest.
-func (p *Page) tunDone(err error) {
-	if err != nil {
-		p.e.Toast(err.Error(), true)
-	}
 }
 
 // start opens the dialog on text.

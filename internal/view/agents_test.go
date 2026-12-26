@@ -457,7 +457,7 @@ func TestAgentAskFromService(t *testing.T) {
 	api.err = errors.New("服务没有响应")
 	click(t, tt, "拒绝")
 	after(tt, time.Second)
-	if len(answers) != 0 || len(s.agents.asks) != 1 || !strings.Contains(strings.Join(popped(s), " "), "服务没有响应") {
+	if len(answers) != 0 || len(s.agents.asks) != 1 || !strings.Contains(strings.Join(popped(s), " "), "回答没有送达") {
 		t.Fatalf("answers %q, %d requests, cards %q", answers, len(s.agents.asks), popped(s))
 	}
 	api.err = nil

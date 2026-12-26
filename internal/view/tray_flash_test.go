@@ -13,6 +13,7 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
+	"lanflow/internal/view/env"
 )
 
 // flashHost is a tray's host on macOS, or not, with requests of agents.
@@ -135,28 +136,28 @@ func TestTrayJobTold(t *testing.T) {
 		var mu sync.Mutex
 		var flashed []string
 		j := &trayJobs{tells: api, front: func() bool { return front }, flash: func(s string) { flashed = append(flashed, s) }}
-		j.run(func() error { return nil }, "")
-		j.run(func() error { return nil }, "已开启系统代理")
+		j.run("没有完成", func() error { return nil }, "")
+		j.run("没有完成", func() error { return nil }, "已开启系统代理")
 		if told := len(api.TakeNotices()); front != (told == 1) || front != (len(flashed) == 0) {
 			t.Errorf("front %v: %d notices, beside the icon %q", front, told, flashed)
 		}
 		if err := j.retry(); err == nil {
 			t.Error("nothing failed, and it is done again")
 		}
-		j.run(func() error { return app.ErrAuthCanceled }, "好了")
+		j.run("没有完成", func() error { return app.ErrAuthCanceled }, "好了")
 		if n := len(api.TakeNotices()); n != 0 {
 			t.Errorf("what the user called off: %d notices", n)
 		}
 		runs := 0
 		again := make(chan struct{}, 9)
-		j.run(func() error {
+		j.run("端口被占用", func() error {
 			mu.Lock()
 			defer mu.Unlock()
 			if runs++; runs > 1 {
 				again <- struct{}{}
 				return nil
 			}
-			return errors.New("端口被占用")
+			return errors.New("exit status 1")
 		}, "")
 		p := api.Messages().Recent
 		if len(p) != 1 || p[0].Event != app.EvTrayFailed || p[0].Title != "端口被占用" || !slices.Contains(p[0].Actions[:], app.ActRetry) || !p[0].System {
@@ -169,7 +170,7 @@ func TestTrayJobTold(t *testing.T) {
 		if err := j.retry(); err == nil {
 			t.Error("done again twice")
 		}
-		j.fail("不行")
+		j.fail(env.Note{Title: "不行"})
 		for _, m := range api.Messages().Recent {
 			if m.Title == "不行" && m.Actions != ([2]app.NoticeAction{}) {
 				t.Errorf("a button that does nothing: %+v", m.Actions)
@@ -184,9 +185,9 @@ func TestTrayRetryButton(t *testing.T) {
 	live(tt)
 	toFront(s, tt, true)
 	var runs atomic.Int32
-	s.runJob(func() error {
+	s.runJob("没有完成", func() error {
 		if runs.Add(1) == 1 {
-			return errors.New("端口被占用")
+			return errors.New("exit status 1")
 		}
 		return nil
 	}, "")

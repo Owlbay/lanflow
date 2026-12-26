@@ -563,10 +563,10 @@ func TestBackupTestBesideNewPassword(t *testing.T) {
 	close(api.hold)
 	waitForFrame(t, tt, "the end of the test", func() bool { return p.f2.davBusy == "" })
 	close(api.pass)
-	waitForFrame(t, tt, "the password's end", func() bool { return len(r.toasts) > 0 })
+	waitForFrame(t, tt, "the password's end", func() bool { return !api.WebDAVInfo().HasPassword })
 	settle(tt)
-	if tt.HasText("连接成功，远程目录可用") {
-		t.Error("the result still shows")
+	if tt.HasText("连接成功，远程目录可用") || len(r.toasts) != 0 {
+		t.Errorf("the result still shows, or the password is told of: %q", r.toasts)
 	}
 }
 

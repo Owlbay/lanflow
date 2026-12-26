@@ -241,7 +241,7 @@ func TestBackupSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if r.toasts[len(r.toasts)-1] != "已备份到 WebDAV" || !tt.HasText("上次备份：") {
+	if len(r.toasts) != 0 || !tt.HasText("上次备份：") {
 		t.Fatalf("backup: %q %q", r.toasts, tt.Texts())
 	}
 	if err := tt.Click("管理备份…"); err != nil {

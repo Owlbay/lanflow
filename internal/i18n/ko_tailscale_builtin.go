@@ -36,8 +36,6 @@ func init() {
 			"可选：Headscale 等自建控制服务器的地址；留空使用 Tailscale 官方": "선택 사항: Headscale 등 자체 제어 서버 주소. 비우면 Tailscale 공식 서버",
 			"接受子网路由":              "서브넷 경로 수락",
 			"出口节点":                "출구 노드",
-			"Auth key 已保存":        "Auth key를 저장했습니다",
-			"Auth key 已清除":        "Auth key를 지웠습니다",
 			"退出登录…":               "로그아웃…",
 			"退出内置 Tailscale 的登录？": "내장 Tailscale에서 로그아웃할까요?",
 			"退出登录":                "로그아웃",

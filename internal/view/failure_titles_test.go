@@ -18,41 +18,15 @@ import (
 // here: a toast given err.Error(), and Run of a job that may fail, which does
 // the same.
 func TestNoErrorAsTitle(t *testing.T) {
-	// How many such calls the files hold that are still to be changed. The next
-	// batch of specs/notifications/tasks/T09 empties it.
-	todo := map[string]int{
-		"agents.go":                     1,
-		"host.go":                       1,
-		"messages.go":                   1,
-		"shell.go":                      2,
-		"tray.go":                       1,
-		"tray_panel_controls.go":        1,
-		"env/localnetwork.go":           1,
-		"env/notify_switches.go":        1,
-		"env/permission.go":             2,
-		"env/permission_confirmed.go":   1,
-		"env/startcore.go":              1,
-		"overview/page.go":              6,
-		"overview/welcome.go":           1,
-		"proxies/chains.go":             4,
-		"proxies/manual_dialog.go":      1,
-		"proxies/page.go":               8,
-		"settings/advanced.go":          2,
-		"settings/atrust.go":            1,
-		"settings/backup.go":            3,
-		"settings/databundle.go":        4,
-		"settings/databundle_phone.go":  3,
-		"settings/dns.go":               1,
-		"settings/kernel.go":            2,
-		"settings/override.go":          5,
-		"settings/override_editor.go":   1,
-		"settings/page.go":              1,
-		"settings/proxy_tun.go":         1,
-		"settings/sniffer.go":           1,
-		"settings/tailscale_builtin.go": 1,
-		"subs/aggregate.go":             1,
-		"subs/dialogs.go":               2,
-		"subs/page.go":                  2,
+	// Those that stay: a call per reason, by file.
+	stay := map[string][]string{
+		// What names the host on the local network that did not answer is said
+		// whole, with a button to the system's settings; the rest is
+		// errorToast's, which knows what the system's permissions are missing.
+		"env/localnetwork.go": {"Env.ToastError itself, for what is not on the local network"},
+		// The jobs given to Env.Run, which does the work of Shell.run, never
+		// fail by now; what one still answers is not to get lost.
+		"shell.go": {"Shell.run, of the local network", "Shell.run, of the rest"},
 	}
 	found := map[string][]string{}
 	fset := token.NewFileSet()
@@ -79,13 +53,13 @@ func TestNoErrorAsTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, at := range found {
-		if len(at) > todo[path] {
-			t.Errorf("%s: %d titles made of an error, %d expected; use env.Failed or env.Try: %v", path, len(at), todo[path], at)
+		if len(at) > len(stay[path]) {
+			t.Errorf("%s: %d titles made of an error, but for %q; use env.Failed or env.Try: %v", path, len(at), stay[path], at)
 		}
 	}
-	for path, n := range todo {
-		if len(found[path]) < n {
-			t.Errorf("%s: %d titles made of an error left, not %d: lower the number in the list", path, len(found[path]), n)
+	for path, why := range stay {
+		if len(found[path]) < len(why) {
+			t.Errorf("%s: %d titles made of an error left of %q: take it off the list", path, len(found[path]), why)
 		}
 	}
 }

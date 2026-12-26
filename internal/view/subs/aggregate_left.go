@@ -685,7 +685,7 @@ func (p *Page) aggCustomRules(c *ui.Context) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			pickButton(c.Key("rt"), i18n.T("规则类型"), &d.ruleType, profile.AggregateRuleTypes())
 			aggGrow(c, "rv", 140, func() {
-				aggInput(c, "rv", &d.ruleValue, i18n.T("规则值"), i18n.T("规则值，例如 example.com"))
+				env.Input(c.Key("rv"), &d.ruleValue, d.ruleWrong()).Label(i18n.T("规则值")).Placeholder(i18n.T("规则值，例如 example.com"))
 			})
 		})
 		if d.ruleType == model.AggRuleIPCIDR || d.ruleType == model.AggRuleIPCIDR6 {

@@ -288,6 +288,7 @@ func TestHeaderActions(t *testing.T) {
 	api := &quickActionAPI{Fake: fake.NewInstant()}
 	e, r := testEnv(api.Fake)
 	e.API = api
+	e.Shows = func(p env.Page) bool { return p == env.Overview }
 	tt := ui.NewTester(New(e).View, 1100, 760)
 	tt.SetScale(0.1) // fewer pixels to fill, which is slow under the race detector
 	tt.Frame()
@@ -303,6 +304,10 @@ func TestHeaderActions(t *testing.T) {
 	// How many nodes answered: this page has no other place for it.
 	if !slices.Contains(r.toasts, "7 个可用，1 个超时") {
 		t.Errorf("no result of the test: %q", r.toasts)
+	}
+	// Nor for a subscription that was updated.
+	if !slices.Contains(r.toasts, "已更新「我的机场」") {
+		t.Errorf("no result of the update: %q", r.toasts)
 	}
 
 	// An update under way takes no click.

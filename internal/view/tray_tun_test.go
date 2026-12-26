@@ -133,6 +133,8 @@ type refusingTrayHost struct {
 	asked *[]string
 }
 
-func (h refusingTrayHost) runJob(_ func() error, msg string) { *h.asked = append(*h.asked, msg) }
-func (h refusingTrayHost) showWindow(arg string)             { *h.asked = append(*h.asked, arg) }
-func (h refusingTrayHost) setTUN(on bool)                    { *h.asked = append(*h.asked, fmt.Sprint("tun ", on)) }
+func (h refusingTrayHost) runJob(_ string, _ func() error, msg string) {
+	*h.asked = append(*h.asked, msg)
+}
+func (h refusingTrayHost) showWindow(arg string) { *h.asked = append(*h.asked, arg) }
+func (h refusingTrayHost) setTUN(on bool)        { *h.asked = append(*h.asked, fmt.Sprint("tun ", on)) }

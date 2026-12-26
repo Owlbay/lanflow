@@ -31,7 +31,7 @@ func (a *savingAPI) SaveAggregate(in model.Subscription, spec model.AggregateSpe
 // TestAggregateSaveOutcome: what became of a save shows on the page while the
 // user is there, and in a notification when they are not.
 func TestAggregateSaveOutcome(t *testing.T) {
-	const saved, failed = "已保存「全部节点」", "保存「全部节点」失败：写入配置失败"
+	const saved, failed = "已保存「全部节点」", "「全部节点」的修改没有生效"
 	away := func(_ *testing.T, s *Shell, _ *ui.Tester) { s.navigate(env.Overview, "") }
 	hub := func(_ *testing.T, s *Shell, _ *ui.Tester) { s.phoneShowHub() }
 	// On the page still, a menu over the editor, whose reason shows beside it.

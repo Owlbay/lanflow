@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/syncfile"
@@ -246,7 +247,7 @@ func (p *Page) dbpSyncPlan() {
 		return err
 	}, Busy: p.dbpSetBusy, Done: func(err error) {
 		if err != nil {
-			p.e.Toast(err.Error(), true)
+			p.e.Failed(planFailed(), err)
 			return
 		}
 		p.dbpSetPlan(plan, "")
@@ -310,7 +311,7 @@ func (p *Page) dbpImportPlan(path, pass string) {
 		}
 		p.e.DropTemp(path)
 		if err != nil {
-			p.e.Toast(err.Error(), true)
+			p.e.Failed(i18n.T("文件没有导入"), err)
 			return
 		}
 		p.dbpSetPlan(plan, path)
@@ -481,7 +482,11 @@ func (p *Page) dbpConfirm(changes int) {
 			p.mu.Unlock()
 		}, Done: func(err error) {
 			if err != nil {
-				e.Toast(err.Error(), true)
+				failed := i18n.T("应用更改没有完成") // some may be
+				if isErr(err, app.ErrDataPlanStale) {
+					failed = i18n.T("更改没有应用")
+				}
+				e.Failed(failed, err)
 				return
 			}
 			p.mu.Lock()

@@ -75,7 +75,7 @@ func (e *Env) WithKey(w KeyWork) {
 }
 
 // AsksFirst reports whether err is that the user is to be asked, and nothing
-// was done: WithKey and Run do so, and then the same again.
+// was done: WithKey, Run and Try do so, and then the same again.
 func AsksFirst(err error) bool {
 	_, newKey := app.NewKeyNeeded(err)
 	return newKey || NeedsKeychain(err)
@@ -84,13 +84,20 @@ func AsksFirst(err error) bool {
 // AskAgain has the user asked for job, which ended with err (AsksFirst), and
 // does it again then; ok is Run's. On the UI thread.
 func (e *Env) AskAgain(err error, job func() error, ok string) {
-	e.WithKey(KeyWork{OK: ok, Do: func() error {
+	e.askAgain(err, KeyWork{OK: ok, Do: job})
+}
+
+// askAgain is AskAgain for the job w.
+func (e *Env) askAgain(err error, w KeyWork) {
+	job := w.Do
+	w.Do = func() error {
 		if was := err; was != nil {
 			err = nil
 			return was
 		}
 		return job()
-	}})
+	}
+	e.WithKey(w)
 }
 
 // Reading does then, which needs what locked tells of: at once when that can be

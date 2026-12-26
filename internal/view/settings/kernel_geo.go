@@ -143,7 +143,7 @@ func (p *Page) chooseCore() {
 		s := p.current()
 		s.CorePath = chosen
 		s.CoreVersion = "" // a hand-picked file is not one of the installed versions
-		p.save(s, i18n.T("已更换内核文件，重启内核后生效"), nil)
+		p.save(s, i18n.T("已更换内核文件"), nil)
 	}
 	if p.e.RunThen != nil {
 		p.e.OnUI(apply)

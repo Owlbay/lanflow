@@ -172,7 +172,7 @@ func (p *trayPanel) heroError(c *ui.Context, st model.Status) {
 		switch {
 		case missing:
 			env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("下载内核"), OnClick: func() {
-				p.runWithClear(func() error { return api.DownloadCore("") }, i18n.T("Mihomo 内核已下载完成"), nil)
+				p.runWithClear(i18n.T("内核安装没有完成"), func() error { return api.DownloadCore("") }, i18n.T("Mihomo 内核已下载完成"), nil)
 			}})
 		case port > 0 || looking:
 			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("换端口"), Disabled: looking, OnClick: func() { p.changePort(port) }})

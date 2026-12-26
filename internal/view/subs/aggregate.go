@@ -92,6 +92,8 @@ type aggEditor struct {
 	ruleValue  string
 	ruleTarget string
 	ruleNoRes  bool
+	ruleErr    string // why the rule of ruleErrOf was not added (ruleWrong)
+	ruleErrOf  string
 
 	dlg aggDialogs
 
@@ -169,7 +171,7 @@ func (p *Page) showAggregate(sub *model.Subscription) {
 		p.agg.loading = false
 		if err != nil {
 			p.agg.open = false
-			p.e.Toast(err.Error(), true)
+			p.e.Failed(i18n.Tf("没能打开「%s」", s.Name), err)
 			return
 		}
 		p.agg.fillSpec(spec)
@@ -823,11 +825,21 @@ func (d *aggEditor) removeRule(i int) {
 func (p *Page) addManualRule(labels, ids []string) {
 	d := &p.agg
 	r := model.AggregateRule{Type: d.ruleType, Value: d.ruleValue, Target: ids[indexOf(labels, d.ruleTarget)], NoResolve: d.ruleNoRes}
-	if msg := d.addRule(r); msg != "" {
-		p.e.Toast(msg, true)
-		return
+	d.ruleErr, d.ruleErrOf = d.addRule(r), d.ruleForm()
+	if d.ruleErr == "" {
+		d.ruleValue = ""
 	}
-	d.ruleValue = ""
+}
+
+// ruleForm is what the form 方法二 has of a rule, and ruleWrong what is wrong with
+// that, until it is changed.
+func (d *aggEditor) ruleForm() string { return d.ruleType + "," + d.ruleValue }
+
+func (d *aggEditor) ruleWrong() string {
+	if d.ruleForm() != d.ruleErrOf {
+		return ""
+	}
+	return d.ruleErr
 }
 
 // ---- preview and save ----
@@ -918,6 +930,10 @@ func (p *Page) saveAggregate() {
 	p.e.FlushUndo()
 	d.err = ""
 	rec, use, session := d.record(), d.use && d.id == "", d.session
+	failed := i18n.Tf("「%s」没有保存", rec.Name)
+	if rec.ID != "" { // it may be stored, and the core refuse it
+		failed = i18n.Tf("「%s」的修改没有生效", rec.Name)
+	}
 	var saved model.Subscription
 	var startErr error
 	p.e.WithKey(env.KeyWork{Name: "save-aggregate:" + strconv.Itoa(session), Do: func() (err error) {
@@ -943,10 +959,10 @@ func (p *Page) saveAggregate() {
 		switch {
 		case err != nil:
 			if !same || !p.shown || d.dlg.open() || d.phone.picking { // the editor's own is not in sight
-				p.e.Toast(i18n.Tf("保存「%s」失败：%s", rec.Name, err), true)
+				p.e.Failed(failed, err)
 			}
 		case startErr != nil:
-			p.e.Toast(importedNotStarted(saved.Name, startErr), true)
+			p.e.Note(importedNotStarted(saved.Name, startErr))
 		case !p.shown:
 			p.e.Toast(i18n.Tf("已保存「%s」", saved.Name), false)
 		}

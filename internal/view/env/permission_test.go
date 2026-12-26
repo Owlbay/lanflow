@@ -541,13 +541,13 @@ func TestAskPermissionToldOnce(t *testing.T) {
 		err     error
 		problem string
 		shows   bool
-		want    []string
+		told    bool
 	}{
-		{err: errors.New("安装没有完成"), want: []string{"安装没有完成"}},
-		{err: errors.New("安装没有完成"), shows: true, want: []string{"安装没有完成"}},
-		{err: errors.New("安装没有完成"), problem: "安装没有完成", want: []string{"安装没有完成"}},
-		{err: errors.New("安装没有完成"), problem: "安装没有完成", shows: true},
-		{err: errors.New("安装没有完成"), problem: "上次的问题", shows: true, want: []string{"安装没有完成"}},
+		{err: errors.New("exit status 1"), told: true},
+		{err: errors.New("exit status 1"), shows: true, told: true},
+		{err: errors.New("exit status 1"), problem: "exit status 1", told: true},
+		{err: errors.New("exit status 1"), problem: "exit status 1", shows: true},
+		{err: errors.New("exit status 1"), problem: "上次的问题", shows: true, told: true},
 		{err: app.ErrAuthCanceled},
 		{err: &app.AuthError{Permission: perm.VPN, State: perm.Denied}},
 	} {
@@ -572,8 +572,16 @@ func TestAskPermissionToldOnce(t *testing.T) {
 				w.RunPermissionOp(op, from...)
 				w.agree()
 			}
-			if !slices.Equal(w.toasts, tc.want) {
-				t.Errorf("%s%s: %v, on the line %q (%v): toasts %q, want %q", id, op, tc.err, tc.problem, tc.shows, w.toasts, tc.want)
+			var want []string
+			switch {
+			case !tc.told:
+			case op == "":
+				want = []string{"「VPN」授权没有完成"}
+			default:
+				want = []string{"「切换内核」没有完成"}
+			}
+			if !slices.Equal(w.toasts, want) {
+				t.Errorf("%s%s: %v, on the line %q (%v): toasts %q, want %q", id, op, tc.err, tc.problem, tc.shows, w.toasts, want)
 			}
 		}
 	}
@@ -716,5 +724,48 @@ func TestPermissionAgreed(t *testing.T) {
 			}
 		}
 		wantCalls(t, w, "clicks while it is done")
+	}
+}
+
+// The card of a prompt, or of what follows it, says which: of a permission that
+// was given, that it was.
+func TestAskPermissionTitles(t *testing.T) {
+	for _, x := range []struct {
+		op    app.PermissionOp
+		given bool
+		want  string
+	}{
+		{want: "「通知」授权没有完成"},
+		{given: true, want: "「通知」已授权，但没有完全生效"},
+		{op: perm.RemoveHelper, want: "「卸载权限组件」没有完成"},
+		{op: perm.RegisterCore, want: "「切换内核」没有完成"},
+		{op: perm.RemoveCertificate, want: "「移除抓包根证书」没有完成"},
+		{op: perm.MergeKeychain, want: "「合并已保存的密码」没有完成"},
+	} {
+		w := newPermWindow()
+		var said []env.Note
+		w.Notify = func(n env.Note) { said = append(said, n) }
+		id := app.Permission(perm.Notifications)
+		if x.op != "" {
+			id = x.op.Permission()
+		}
+		w.api.SetPermission(id, perm.NotAsked, false)
+		w.api.Answer = func(app.Permission, app.PermissionOp) error {
+			if x.given {
+				w.api.SetPermission(id, perm.Allowed, false)
+			}
+			return errors.New("exit status 1")
+		}
+		if x.op == "" {
+			w.AskPermission(id)
+		} else {
+			w.RunPermissionOp(x.op)
+			if w.agree != nil {
+				w.agree()
+			}
+		}
+		if len(said) != 1 || said[0].Title != x.want || said[0].Detail != "" || said[0].Raw != "exit status 1" {
+			t.Errorf("%s%s: %+v, want %s", id, x.op, said, x.want)
+		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
+	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
 
@@ -153,5 +154,64 @@ func TestNoticeActionFailureTitles(t *testing.T) {
 		t.Errorf("said %q, want %q", got, want)
 	} else if len(got)+more != len(want) {
 		t.Errorf("said %q and %d more, want %q", got, more, want)
+	}
+}
+
+// noNewMode refuses to change the mode, in Lanflow's own words, and to take a
+// message out of 消息.
+type noNewMode struct{ *fake.Fake }
+
+func (noNewMode) SetMode(model.Mode) error   { return context.DeadlineExceeded }
+func (noNewMode) IgnoreMessage(uint64) error { return errors.New("exit status 1") }
+
+// What the tray or a shortcut did not do is told with its own title, the reason
+// under it and the error's text for 查看详情: by the system, and in the window
+// that runs the shortcut's command from its search.
+func TestShortcutFailureTold(t *testing.T) {
+	x := newTrayAway(t, true)
+	(&keys{h: hostOf{x.b, noNewMode{x.Fake}}}).run(model.ShortcutModeGlobal)
+	waitUntil(t, func() bool { return len(x.Messages().Recent) > 0 })
+	x.pump()
+	n := x.Messages().Recent[0]
+	if n.Title != "模式切换没有完成" || n.Raw != context.DeadlineExceeded.Error() || !slices.Equal(x.system.told(), []string{"模式切换没有完成|连接超时。"}) {
+		t.Errorf("%+v, told %q", n, x.system.told())
+	}
+
+	s := New(noNewMode{fake.NewInstant()}, Options{Mac: true, Sync: true, Remote: true})
+	t.Cleanup(s.Close)
+	(&keys{h: s}).run(model.ShortcutModeGlobal)
+	if len(s.toasts) != 1 || s.toasts[0].Title != "模式切换没有完成" || s.toasts[0].Detail != "连接超时。" {
+		t.Errorf("in the window: %+v", s.toasts)
+	}
+}
+
+// hostOf is h over another service.
+type hostOf struct {
+	*Background
+	api app.API
+}
+
+func (h hostOf) hostAPI() app.API { return h.api }
+
+// What env says went wrong in the tray's panel is the host's to tell, once; what
+// is no failure is not told.
+func TestTrayWorkTellsFailures(t *testing.T) {
+	h := &panelTestHost{api: fake.NewInstant(), macOS: true}
+	w := newTrayWork(panelHostAdapter{h})
+	closed := 0
+	w.e.Failed("没能打开系统设置", errors.New("exit status 1"))
+	w.e.Note(env.Note{Level: env.Done, Title: "好了", OnClose: func() { closed++ }})
+	if !slices.Equal(h.failed, []string{"没能打开系统设置"}) || closed != 1 || len(h.notes) != 0 {
+		t.Errorf("failed %q, notes %q, closed %d", h.failed, h.notes, closed)
+	}
+}
+
+// A message that cannot be ignored is named as such.
+func TestIgnoreFailed(t *testing.T) {
+	s := New(noNewMode{fake.NewInstant()}, Options{Mac: true, Sync: true})
+	t.Cleanup(s.Close)
+	s.ignoreMessage(1)
+	if len(s.toasts) != 1 || s.toasts[0].Title != "没能忽略这条消息" || s.toasts[0].Raw != "exit status 1" {
+		t.Errorf("%+v", s.toasts)
 	}
 }

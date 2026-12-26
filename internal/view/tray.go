@@ -581,17 +581,17 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
 				switch {
 				case wanted(it):
-					h.runJob(startsCore(api, func() error { return askInWindow(api.StartCore(), h.startWindow, OpenConnect) }), i18n.T("内核已启动"))
+					h.runJob(i18n.T("内核没有启动"), startsCore(api, func() error { return askInWindow(api.StartCore(), h.startWindow, OpenConnect) }), i18n.T("内核已启动"))
 				case api.Status().Core == model.CoreStarting:
 					// At once, not by runJob, which may first wait for a
 					// deletion to be carried out (the panel's cancelStart).
 					go func() {
 						if err := api.CancelStart(); err != nil {
-							h.failed(err.Error())
+							h.failed(env.Failure(i18n.T("启动没有取消"), err))
 						}
 					}()
 				default:
-					h.runJob(api.StopCore, i18n.T("内核已停止"))
+					h.runJob(stopFailed(), api.StopCore, i18n.T("内核已停止"))
 				}
 			}},
 		{ID: "sysproxy", Label: i18n.T("系统代理"), Type: mygo.MenuItemCheckbox, Checked: run && st.SystemProxy, Disabled: busy, Accelerator: acc,
@@ -617,7 +617,7 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 			&mygo.MenuItem{Label: trayGroupLabel(g), Disabled: !run, Icon: tr.menuIcon(g.Icon, k), Submenu: tr.nodeItems(g, px, k)},
 			&mygo.MenuItem{Label: i18n.T("测试当前组延迟"), Disabled: !run, Click: func(*mygo.MenuItem, *mygo.Window) {
 				name := g.Name
-				h.runJob(func() error { return api.TestGroupDelay(name) }, i18n.Tf("「%s」测速完成", name))
+				h.runJob(testFailed(name), func() error { return api.TestGroupDelay(name) }, i18n.Tf("「%s」测速完成", name))
 			}},
 		)
 	}
@@ -658,7 +658,7 @@ func (tr *tray) captureItem() *mygo.MenuItem {
 	return &mygo.MenuItem{ID: "capture", Label: i18n.T("HTTPS 解密"), Type: mygo.MenuItemCheckbox, Checked: true,
 		Click: func(it *mygo.MenuItem, _ *mygo.Window) {
 			wanted(it) // puts the check back until it is off
-			h.runJob(endCapture(api, h.startWindow), i18n.T("已关闭解密"))
+			h.runJob(captureOffFailed(), endCapture(api, h.startWindow), i18n.T("已关闭解密"))
 		}}
 }
 
@@ -693,7 +693,7 @@ func (tr *tray) modeItems(st model.Status) []*mygo.MenuItem {
 		mode := m
 		out = append(out, &mygo.MenuItem{Label: env.ModeName(m), Type: mygo.MenuItemRadio, Checked: st.Mode == m,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				h.runJob(func() error { return h.hostAPI().SetMode(mode) }, i18n.Tf("已切换到%s模式", env.ModeName(mode)))
+				h.runJob(modeFailed(), func() error { return h.hostAPI().SetMode(mode) }, i18n.Tf("已切换到%s模式", env.ModeName(mode)))
 			}})
 	}
 	return out
@@ -724,7 +724,7 @@ func (tr *tray) nodeItems(g model.ProxyGroup, px model.ProxySnapshot, k *env.Tok
 		out = append(out, &mygo.MenuItem{
 			Label: i18n.Tf("取消固定（%s）", g.Fixed),
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				h.runJob(func() error { return h.hostAPI().UnfixProxy(g.Name) }, i18n.T("已取消固定，恢复自动选择"))
+				h.runJob(i18n.T("没能取消固定"), func() error { return h.hostAPI().UnfixProxy(g.Name) }, i18n.T("已取消固定，恢复自动选择"))
 			},
 		}, mygo.Separator())
 	}
@@ -741,11 +741,11 @@ func (tr *tray) nodeItems(g model.ProxyGroup, px model.ProxySnapshot, k *env.Tok
 			Disabled: g.Type != model.GroupSelect && !fixable,
 			KeepOpen: true,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				msg := i18n.Tf("已切换到 %s", name)
+				failed, msg := i18n.T("节点没有切换"), i18n.Tf("已切换到 %s", name)
 				if fixable {
-					msg = i18n.Tf("已固定到 %s", name)
+					failed, msg = i18n.T("节点没有固定"), i18n.Tf("已固定到 %s", name)
 				}
-				h.runJob(func() error { return h.hostAPI().SelectProxy(g.Name, name) }, msg)
+				h.runJob(failed, func() error { return h.hostAPI().SelectProxy(g.Name, name) }, msg)
 			},
 		}
 		if p, ok := px.Proxies[n]; ok && p.Delay != 0 {
@@ -797,7 +797,7 @@ func (tr *tray) subItems(subs []model.Subscription) []*mygo.MenuItem {
 		id, name := sub.ID, sub.Name
 		out = append(out, &mygo.MenuItem{Label: sub.Name, Type: mygo.MenuItemRadio, Checked: sub.Current,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				h.runJob(useSubscription(h.hostAPI(), id, h.startWindow), i18n.Tf("已切换到 %s", name))
+				h.runJob(switchFailed(), useSubscription(h.hostAPI(), id, h.startWindow), i18n.Tf("已切换到 %s", name))
 			}})
 	}
 	return out

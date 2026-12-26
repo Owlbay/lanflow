@@ -623,9 +623,10 @@ func (p *trayPanel) openWindow(arg string) {
 }
 
 // runWithClear runs job and then clear. The panel shows the outcome itself
-// (specs/ui-redesign §7); okMsg is for once it is closed (tray.Flash).
-func (p *trayPanel) runWithClear(job func() error, okMsg string, clear func()) {
-	p.h.runJob(func() error {
+// (specs/ui-redesign §7), but for a failure, which is titled failed; okMsg is for
+// once it is closed (tray.Flash).
+func (p *trayPanel) runWithClear(failed string, job func() error, okMsg string, clear func()) {
+	p.h.runJob(failed, func() error {
 		err := job()
 		if clear != nil {
 			clear()

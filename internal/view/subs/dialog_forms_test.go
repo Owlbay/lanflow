@@ -357,7 +357,7 @@ func TestEditDialogSaving(t *testing.T) {
 				}
 				jobs[0]()
 				jobs = nil
-				if !slices.Equal(*toasts, []string{why}) || !p.edit.open || p.edit.saving || (p.edit.fail != "") != away {
+				if !slices.Equal(*toasts, []string{"「" + was.Name + "」没有保存"}) || !p.edit.open || p.edit.saving || (p.edit.fail != "") != away {
 					t.Errorf("away %v: notes %q, %+v", away, *toasts, p.edit)
 				}
 				settle(tt)

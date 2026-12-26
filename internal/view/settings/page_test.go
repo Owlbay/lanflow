@@ -174,7 +174,7 @@ func TestPortErrorKeepsOldValue(t *testing.T) {
 		t.Fatalf("port not saved: %d, err %q", f.Settings().MixedPort, p.portErr)
 	}
 	tt.Frame()
-	if len(r.toasts) == 0 || r.toasts[len(r.toasts)-1] != "代理端口已改为 7895" {
+	if len(r.toasts) != 0 { // the field shows it
 		t.Fatalf("toasts: %q", r.toasts)
 	}
 }
@@ -287,10 +287,10 @@ func TestTUNOnItsWay(t *testing.T) {
 		t.Fatalf("TUN %v, toasts %q", api.Status().TUN, r.toasts)
 	}
 
-	// A failure gives its reason, and the switch can be tried again.
+	// A failure is told, and the switch can be tried again.
 	api.err = errors.New("另一个 TUN 正在运行")
 	turn("正在开启…")
-	if api.Status().TUN || len(r.toasts) != 1 || r.toasts[0] != api.err.Error() {
+	if api.Status().TUN || len(r.toasts) != 1 || r.toasts[0] != "TUN 模式未开启" {
 		t.Fatalf("TUN %v, toasts %q", api.Status().TUN, r.toasts)
 	}
 	api.err = nil
@@ -506,7 +506,7 @@ func TestOverrideEditorSaveError(t *testing.T) {
 		t.Fatalf("save: open=%v global=%q", p.ov.open, f.Overrides().Global)
 	}
 	tt.Frame()
-	if len(r.toasts) == 0 || !strings.HasPrefix(r.toasts[len(r.toasts)-1], "覆写已保存") {
+	if len(r.toasts) != 0 { // the row shows it
 		t.Fatalf("toasts: %q", r.toasts)
 	}
 	if !tt.HasText("1 行有效内容") {
@@ -574,7 +574,7 @@ func TestOverrideEditorScriptType(t *testing.T) {
 	if p.ov.open || o.Type != model.OverrideJS || o.Text != text {
 		t.Fatalf("save: open=%v entry=%+v", p.ov.open, o)
 	}
-	if len(r.toasts) == 0 || !strings.HasPrefix(r.toasts[len(r.toasts)-1], "覆写已保存") {
+	if len(r.toasts) != 0 {
 		t.Fatalf("toasts: %q", r.toasts)
 	}
 	// Reopening shows it as a script; 类型 back to YAML keeps the text, so

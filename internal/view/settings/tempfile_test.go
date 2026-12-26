@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"cmp"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -59,24 +58,27 @@ func TestImportsDropCopies(t *testing.T) {
 	for name, x := range map[string]struct {
 		file string
 		run  func(*Page)
-		told string // "" for the error itself
+		told string // the title of its failure
 	}{
-		"settings":         {file: "lanflow.yaml", run: (*Page).importSettings},
-		"aTrust":           {file: "atrust.yaml", run: (*Page).importATrust},
-		"override":         {file: "mine.yaml", run: (*Page).importOverrideFile},
+		"settings":         {file: "lanflow.yaml", run: (*Page).importSettings, told: "设置没有导入"},
+		"aTrust":           {file: "atrust.yaml", run: (*Page).importATrust, told: "文件没有导入"},
+		"override":         {file: "mine.yaml", run: (*Page).importOverrideFile, told: "「mine.yaml」没有生效"},
 		"sync file":        {file: "lanflow.yaml", run: (*Page).pickSyncImportFile, told: "文件没有导入"},
-		"data pack":        {file: "a.lanflow", run: (*Page).pickLanflowPack},
-		"data pack, phone": {file: "a.lanflow", run: (*Page).dbpPickImport},
+		"data pack":        {file: "a.lanflow", run: (*Page).pickLanflowPack, told: "文件没有导入"},
+		"data pack, phone": {file: "a.lanflow", run: (*Page).dbpPickImport, told: "文件没有导入"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e, r := testEnv(fake.NewInstant())
+			e, _ := testEnv(fake.NewInstant())
 			e.API = readAPI{e.API.(*fake.Fake)}
+			var said []env.Note
+			e.Notify = func(n env.Note) { said = append(said, n) }
 			p := New(e)
 			envtest.CheckImports(t, e, x.file, func(pick envtest.Pick) {
-				r.toasts = nil
+				said = nil
 				x.run(p)
-				if failed := len(r.toasts) == 1 && r.toasts[0] == cmp.Or(x.told, envtest.ErrBad.Error()); failed != pick.Bad {
-					t.Errorf("%s: said %q", pick.Where, r.toasts)
+				// The fake may refuse what the good one holds, for another reason.
+				if failed := len(said) == 1 && said[0].Title == x.told && said[0].Raw == envtest.ErrBad.Error(); failed != pick.Bad {
+					t.Errorf("%s: said %+v", pick.Where, said)
 				}
 			})
 		})
@@ -275,11 +277,6 @@ func TestImportsAsk(t *testing.T) {
 			a := envtest.NewLocked()
 			e, _ := testEnv(a.Fake)
 			e.API = a
-			e.Run = func(job func() error, ok string) { // as the shell's
-				if err := job(); env.AsksFirst(err) {
-					e.AskAgain(err, job, ok)
-				}
-			}
 			p := New(e)
 			envtest.CheckImportAsks(t, e, a, x.file, func() { x.run(p) })
 			switch {

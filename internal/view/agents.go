@@ -279,7 +279,7 @@ func (s *Shell) answerAsk(id, answer string) {
 	s.env.Go(func() {
 		if _, err := v.host.AnswerAgent(id, answer); err != nil { // one that was over is told in 消息
 			s.post(func() { delete(v.answered, id) })
-			s.errorToast(err.Error(), "")
+			s.toast(env.Failure(i18n.T("回答没有送达"), err))
 			s.listAsks()
 		}
 	})

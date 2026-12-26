@@ -27,7 +27,7 @@ func (e *Env) RunConfirmedOp(op app.PermissionOp, done func()) {
 		switch {
 		case refused, errors.Is(err, app.ErrAuthCanceled):
 		case err != nil:
-			e.Toast(err.Error(), true)
+			e.Failed(e.permissionFailed(key), err)
 		case done != nil:
 			done()
 		}

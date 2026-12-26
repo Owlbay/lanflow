@@ -1,6 +1,7 @@
 package view
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"sync"
@@ -205,6 +206,7 @@ func TestTUNCalledOffNotSaid(t *testing.T) {
 // TestKeychainNoWindow: where no window comes up to ask about the keychain, what
 // was clicked in the tray is told to have failed.
 func TestKeychainNoWindow(t *testing.T) {
+	title := map[string]string{"shortcut": "系统代理没有开启", "panel's proxy": "系统代理没有开启"} // else the core
 	for name, do := range map[string]func(b *Background, p *trayPanel){
 		"shortcut": func(b *Background, _ *trayPanel) { b.keys.run(model.ShortcutSystemProxy) },
 		"menu":     func(b *Background, _ *trayPanel) { clickTrayItem(t, b.tray, "core") },
@@ -215,7 +217,7 @@ func TestKeychainNoWindow(t *testing.T) {
 			click(t, tt, "继续")
 		},
 		"panel's proxy": func(_ *Background, p *trayPanel) {
-			p.runWithClear(turnSystemProxy(p.h.hostAPI(), true, p.askWindow), "", nil)
+			p.runWithClear(systemProxyFailed(true), turnSystemProxy(p.h.hostAPI(), true, p.askWindow), "", nil)
 		},
 	} {
 		for _, comes := range []bool{false, true} {
@@ -242,7 +244,7 @@ func TestKeychainNoWindow(t *testing.T) {
 				waitUntil(t, func() bool { return len(x.Messages().Recent) > 0 })
 			}
 			x.pump()
-			want := []string{"钥匙串没有授权"}
+			want := []string{cmp.Or(title[name], "内核没有启动") + "|钥匙串没有授权"}
 			if comes {
 				want = nil
 			}

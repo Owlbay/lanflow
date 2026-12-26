@@ -9,6 +9,7 @@ import (
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
 )
 
@@ -23,8 +24,10 @@ func TestICloudListedOnIOS(t *testing.T) {
 		api := envtest.PermsOver(fake.NewInstant())
 		status := model.ConfigSyncStatus{State: model.SyncStateOff}
 		api.Sync().Status = &status
-		e, r := testEnv(api.Fake)
+		e, _ := testEnv(api.Fake)
 		e.API, e.Mac, e.Mobile, e.Phone = api, false, true, phone
+		var said []env.Note
+		e.Notify = func(n env.Note) { said = append(said, n) }
 		p := New(e)
 		view := func(c *ui.Context) {
 			if phone {
@@ -49,8 +52,8 @@ func TestICloudListedOnIOS(t *testing.T) {
 			t.Fatalf("phone=%v: choices %q", phone, opts)
 		}
 		pick(p, "iCloud 云盘")
-		if got := e.API.Settings().Sync.Mode; got != model.SyncOff || !slices.Equal(r.toasts, []string{reason}) {
-			t.Fatalf("phone=%v: mode %q, toasts %q", phone, got, r.toasts)
+		if got := e.API.Settings().Sync.Mode; got != model.SyncOff || len(said) != 1 || said[0].Title != "配置同步没有开启" || said[0].Detail != reason {
+			t.Fatalf("phone=%v: mode %q, said %+v", phone, got, said)
 		}
 
 		// The user signs in: a choice listed before works now.

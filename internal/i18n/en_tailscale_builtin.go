@@ -41,8 +41,6 @@ func init() {
 			"可选：Headscale 等自建控制服务器的地址；留空使用 Tailscale 官方": "Optional: the address of a self-hosted control server such as Headscale; empty uses Tailscale's",
 			"接受子网路由":              "Accept Subnet Routes",
 			"出口节点":                "Exit Node",
-			"Auth key 已保存":        "Auth key saved",
-			"Auth key 已清除":        "Auth key cleared",
 			"退出登录…":               "Log Out…",
 			"退出内置 Tailscale 的登录？": "Log Built-in Tailscale out?",
 			"退出登录":                "Log Out",

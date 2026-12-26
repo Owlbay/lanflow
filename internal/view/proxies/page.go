@@ -371,7 +371,7 @@ func (p *Page) sortButton(c *ui.Context) {
 func (p *Page) directBanner(c *ui.Context, direct bool, place env.BannerPlace) {
 	env.BannerSlot(c, direct, place, "warn", i18n.T("直连模式下节点选择不生效。"), func() {
 		if env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("切换到规则模式")}).Clicked() {
-			p.e.Run(func() error { return p.e.API.SetMode(model.ModeRule) }, "")
+			p.e.Try(i18n.T("模式切换没有完成"), func() error { return p.e.API.SetMode(model.ModeRule) }, nil)
 		}
 	})
 }
@@ -488,7 +488,7 @@ func (p *Page) coreStopped(c *ui.Context, st model.Status) {
 			return
 		}
 		if env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("启动内核")}).Clicked() {
-			p.e.Run(func() error { return p.e.StartCore(nil) }, "")
+			p.e.Try(i18n.T("内核没有启动"), func() error { return p.e.StartCore(nil) }, nil)
 		}
 	})
 }
@@ -600,13 +600,13 @@ func (p *Page) pick(group, name string) {
 	p.mu.Lock()
 	p.pending[group] = name
 	p.mu.Unlock()
-	p.e.Run(func() error {
+	p.e.Try(i18n.T("节点没有切换"), func() error {
 		err := p.e.API.SelectProxy(group, name)
 		p.mu.Lock()
 		delete(p.pending, group)
 		p.mu.Unlock()
 		return err
-	}, "")
+	}, nil)
 }
 
 // fix 强制固定非 selector 分组使用指定节点（乐观更新直到内核确认）。
@@ -616,7 +616,7 @@ func (p *Page) fix(group, name string) {
 	p.pending[group] = name
 	p.pendingFixed[group] = name
 	p.mu.Unlock()
-	p.e.Run(func() error {
+	p.e.Try(i18n.T("节点没有固定"), func() error {
 		err := p.e.API.SelectProxy(group, name)
 		p.mu.Lock()
 		if p.pending[group] == name {
@@ -627,7 +627,7 @@ func (p *Page) fix(group, name string) {
 		}
 		p.mu.Unlock()
 		return err
-	}, "")
+	}, nil)
 }
 
 // unfix 取消非 selector 分组的固定节点，恢复自动选择。
@@ -638,7 +638,7 @@ func (p *Page) unfix(group string) {
 	delete(p.pending, group)
 	p.pendingFixed[group] = ""
 	p.mu.Unlock()
-	p.e.Run(func() error {
+	p.e.Try(i18n.T("没能取消固定"), func() error {
 		err := p.e.API.UnfixProxy(group)
 		p.mu.Lock()
 		if pf, ok := p.pendingFixed[group]; ok && pf == "" {
@@ -646,7 +646,7 @@ func (p *Page) unfix(group string) {
 		}
 		p.mu.Unlock()
 		return err
-	}, "")
+	}, nil)
 }
 
 // testAll tests every group's nodes, unless that goes on already.
@@ -672,7 +672,11 @@ func (p *Page) test(what string, job func() error) {
 	p.testing[what] = true
 	delete(p.tested, what)
 	p.mu.Unlock()
-	p.e.Run(func() error {
+	failed := i18n.T("测速没有完成")
+	if what != allGroups {
+		failed = testFailed(what)
+	}
+	p.e.Try(failed, func() error {
 		err := job()
 		if errors.Is(err, app.ErrDelayTestsCancelled) {
 			err = nil // the results that came show
@@ -682,19 +686,23 @@ func (p *Page) test(what string, job func() error) {
 			p.tested[what] = err == nil
 		})
 		return err
-	}, "")
+	}, nil)
 }
+
+// testFailed is the title when the delay of name, a node or a group, was not
+// measured.
+func testFailed(name string) string { return i18n.Tf("「%s」测速没有完成", name) }
 
 // testNode tests one node; for a member that is a group, its nodes.
 func (p *Page) testNode(name string) {
 	p.mu.Lock()
 	p.nodeTests++
 	p.mu.Unlock()
-	p.e.Run(func() error {
+	p.e.Try(testFailed(name), func() error {
 		err := p.e.API.TestProxyDelay(name)
 		p.testOver(func() { p.nodeTests-- })
 		return err
-	}, "")
+	}, nil)
 }
 
 // testOver has fn note that a test started here is over. The snapshot is read
@@ -723,7 +731,7 @@ func (p *Page) testingAll() bool { return p.elsewhere || p.testingHere(allGroups
 
 // cancelTests ends the tests under way. The results that came stay, and the
 // other nodes keep the delay they had.
-func (p *Page) cancelTests() { p.e.Run(p.e.API.CancelDelayTests, "") }
+func (p *Page) cancelTests() { p.e.Try(i18n.T("测速没有停止"), p.e.API.CancelDelayTests, nil) }
 
 // testingHere reports whether the test of what, a group or allGroups, was
 // started on this page and goes on.

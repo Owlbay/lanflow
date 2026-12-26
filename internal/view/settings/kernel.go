@@ -19,11 +19,11 @@ import (
 func (p *Page) updateCore(version string) {
 	e := p.e
 	if version == "" {
-		e.Run(func() error { return e.API.DownloadCore("") }, i18n.T("Mihomo 内核已下载完成"))
+		e.Try(i18n.T("内核安装没有完成"), func() error { return e.API.DownloadCore("") }, p.sayAway(i18n.T("Mihomo 内核已下载完成")))
 		return
 	}
 	e.SwitchCore(version, func() (string, error) { return version, e.API.DownloadCore(version) }, p.coreBusy(version),
-		p.coreSwitched(i18n.Tf("内核已更新到 %s", version)))
+		p.coreEnded(i18n.T("内核没有更新"), i18n.Tf("内核已更新到 %s", version)))
 }
 
 // exportDialog is the state of 导出设置.
@@ -95,7 +95,8 @@ func (p *Page) exportSettings(includeSubs bool) {
 	})
 }
 
-// importSettings picks a file and applies it; the summary is toasted.
+// importSettings picks a file and applies it; the summary, which says what was
+// not imported too, is notified.
 func (p *Page) importSettings() {
 	e := p.e
 	paths, err := e.Open(mygo.OpenDialogOptions{
@@ -106,18 +107,12 @@ func (p *Page) importSettings() {
 	if err != nil || len(paths) == 0 {
 		return
 	}
-	e.Run(func() error {
-		summary, err := e.API.ImportSettings(paths[0])
-		if env.AsksFirst(err) {
-			return err // and read again
-		}
-		e.DropTemp(paths[0])
-		if err != nil {
+	e.OnUI(func() {
+		var summary string
+		e.WithKey(env.KeyWork{Do: func() (err error) {
+			summary, err = e.API.ImportSettings(paths[0])
+			e.UsedTemp(paths[0], err)
 			return err
-		}
-		p.mu.Lock()
-		p.toast = summary
-		p.mu.Unlock()
-		return nil
-	}, "")
+		}, Done: e.Ended(i18n.T("设置没有导入"), func() { e.Toast(summary, false) })})
+	})
 }

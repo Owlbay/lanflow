@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"lanflow/internal/app"
+	"lanflow/internal/i18n"
 	"lanflow/internal/platform/perm"
 )
 
@@ -114,8 +115,8 @@ func (e *Env) RetryNotify() {
 		if !refused && e.notifyAsked == a {
 			e.notifyAsked = nil
 		}
-		if err != nil && !refused {
-			e.Toast(err.Error(), true)
+		if !refused {
+			e.Failed(i18n.T("通知设置没有生效"), err)
 		}
 	}, Busy: func(on bool) { e.notifyOver = !on }}) // all there is to tell that it was called off
 }

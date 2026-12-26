@@ -85,13 +85,15 @@ func TestDataBundlePhonePlan(t *testing.T) {
 func TestDataBundlePhoneNeedsPassphrase(t *testing.T) {
 	f, p, tt, r := dbPhone(t, model.SyncFolder)
 	f.DataBundle().PlanErr = app.ErrDataNeedsPassphrase
+	var notes []env.Note
+	p.e.Notify = func(n env.Note) { notes = append(notes, n) }
 	p.dbpSyncPlan()
 	tt.Frame()
 	if tt.HasText("全部冲突") || tt.HasText("确认并应用") {
 		t.Fatalf("plan page opened: %q", tt.Texts())
 	}
-	if len(r.toasts) != 1 || !strings.Contains(r.toasts[0], "同步口令") {
-		t.Fatalf("toasts %q", r.toasts)
+	if len(notes) != 1 || notes[0].Title != "没能列出数据差异" || !strings.Contains(notes[0].Detail, "同步口令") {
+		t.Fatalf("said %+v, toasts %q", notes, r.toasts)
 	}
 }
 

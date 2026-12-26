@@ -50,7 +50,7 @@ func fixedAuto(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 func proxiesTesting(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 	proxyGrid(t, api, s, tt)
 	api.Delay = time.Second
-	s.env.Run = func(job func() error, _ string) { go func() { _ = job() }() }
+	s.env.RunThen = func(job func() error, _ func(error)) { go func() { _ = job() }() }
 	click(t, tt, i18n.T("全部测速"))
 	deadline := time.Now().Add(20 * time.Second)
 	for api.Proxies().TestDone < 3 {

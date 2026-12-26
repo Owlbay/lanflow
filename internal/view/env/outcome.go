@@ -56,16 +56,30 @@ func (e *Env) Failed(title string, err error) {
 
 // Try is Run for a job whose failure has a title: it runs job off the UI thread,
 // has what it fails with Failed under failed, and tells done, when that is not
-// nil, of a success on the UI thread.
+// nil, of a success on the UI thread. As Run it has the user asked about the
+// keychain first where that is what job takes (AskAgain).
 func (e *Env) Try(failed string, job func() error, done func()) {
+	ended := e.Ended(failed, done)
 	e.Then(job, func(err error) {
+		if AsksFirst(err) && (e.InFront == nil || e.InFront()) { // not from the tray, over no window
+			e.askAgain(err, KeyWork{Do: job, Done: ended})
+			return
+		}
+		ended(err)
+	})
+}
+
+// Ended is how Try tells the end of its job, for KeyWork.Done: a job that may
+// need the keychain is WithKey's.
+func (e *Env) Ended(failed string, done func()) func(err error) {
+	return func(err error) {
 		switch {
 		case err != nil:
 			e.Failed(failed, err)
 		case done != nil:
 			done()
 		}
-	})
+	}
 }
 
 // Unseen reports whether the user is on none of pages, on which what an action

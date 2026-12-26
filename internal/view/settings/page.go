@@ -480,11 +480,12 @@ func (p *Page) away() func() bool {
 	}
 }
 
-// sayAway is a done for Env.Try: msg in a capsule if they have (away).
+// sayAway is a done for Env.Try: msg in a capsule if they have (away), "" for
+// nothing to say.
 func (p *Page) sayAway(msg string) func() {
 	away := p.away()
 	return func() {
-		if away() {
+		if msg != "" && away() {
 			p.e.Toast(msg, false)
 		}
 	}
@@ -536,22 +537,18 @@ type saveReq struct {
 	late func(err error) // done, of what the user was asked about first
 }
 
-// save applies s at once. The error is toasted unless onErr takes it;
-// onErr runs on the UI thread. Of a save that the user is asked about first
-// (env.AsksFirst) neither hears until then.
+// save applies s at once; ok is said if the user has left by then (sayAway). A
+// failure is notified unless onErr takes it; onErr runs on the UI thread. Of a
+// save that the user is asked about first (env.AsksFirst) neither hears until
+// then.
 func (p *Page) save(s model.Settings, ok string, onErr func(error)) {
+	ended := p.e.Ended(i18n.T("设置的更改没有完成"), p.sayAway(ok)) // all but the system proxy may be in force
 	p.saveThen(s, func(err error) {
-		switch {
-		case err == nil:
-			if ok != "" {
-				p.e.Toast(ok, false)
-			}
-		case errors.Is(err, app.ErrAuthCanceled):
-		case onErr != nil:
+		if err != nil && onErr != nil && !errors.Is(err, app.ErrAuthCanceled) {
 			onErr(err)
-		default:
-			p.e.Toast(err.Error(), true)
+			return
 		}
+		ended(err)
 	})
 }
 

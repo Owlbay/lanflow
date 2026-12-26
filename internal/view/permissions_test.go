@@ -274,7 +274,7 @@ func TestPermissionFocusMoves(t *testing.T) {
 // the reason in the row and says it once; from the banner of another page,
 // which shows none, and from 授权 when they have left it, it is notified.
 func TestPermissionProblemSeen(t *testing.T) {
-	const why = "新内核没有启动：端口被占用"
+	const why = "内核启动失败：端口被占用。可在「日志」中查看详情，或重新启动。"
 	for _, op := range []app.PermissionOp{"", perm.RegisterCore} {
 		for _, from := range []string{"授权", "banner", "授权, left"} {
 			api := envtest.NewPerms()

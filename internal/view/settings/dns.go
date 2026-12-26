@@ -107,7 +107,7 @@ func (p *Page) applyDNS() {
 	d := p.dns.toSettings()
 	e.WithKey(env.KeyWork{Name: "dns", Do: func() error { return e.API.ApplyDNS(d) }, Busy: p.setApplying, Done: func(err error) {
 		if err != nil {
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("DNS 设置没有生效"), err)
 			return
 		}
 		p.dnsLoaded = d

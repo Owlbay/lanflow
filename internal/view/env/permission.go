@@ -470,7 +470,7 @@ func (e *Env) askPermission(key permissionKey, from []PermissionAsker) {
 			if st, _ := e.permission(key.id); st.Problem == err.Error() && by.ShowsProblem != nil && by.ShowsProblem() {
 				return
 			}
-			e.Toast(err.Error(), true)
+			e.Failed(e.permissionFailed(key), err)
 		})
 	}
 	q := e.permissionQuestion(key)
@@ -494,6 +494,32 @@ func (e *Env) askPermission(key permissionKey, from []PermissionAsker) {
 	e.askPermissionQuestion("", key, q, agreed)
 }
 
+// permissionFailed is the title when what the system was to prompt for, or what
+// the service does upon the answer, went wrong. Either may have, so an operation
+// is not said to have been left undone.
+func (e *Env) permissionFailed(key permissionKey) string {
+	var op string
+	switch key.op {
+	case "":
+		name, _ := PermissionName(key.id)
+		if st, _ := e.permission(key.id); st.State.Given() {
+			return i18n.Tf("「%s」已授权，但没有完全生效", name)
+		}
+		return i18n.Tf("「%s」授权没有完成", name)
+	case perm.RemoveHelper:
+		op = i18n.T("卸载权限组件")
+	case perm.RegisterCore:
+		op = i18n.T("切换内核")
+	case perm.RemoveCertificate:
+		op = i18n.T("移除抓包根证书")
+	case perm.MergeKeychain:
+		op = i18n.T("合并已保存的密码")
+	default:
+		op, _ = app.PermissionOpText(key.op) // 重新生成…, 移除旧的…
+	}
+	return i18n.Tf("「%s」没有完成", op)
+}
+
 // CancelPermission stops waiting for the user's answer about id.
 func (e *Env) CancelPermission(id app.Permission) {
 	e.offUI(func() { _ = e.API.CancelPermission(id) }) // it knows id, and has nothing else to say
@@ -501,7 +527,7 @@ func (e *Env) CancelPermission(id app.Permission) {
 
 // OpenPermissionSettings opens the page of id in the system settings.
 func (e *Env) OpenPermissionSettings(id app.Permission) {
-	e.Run(func() error { return e.API.OpenPermissionSettings(id) }, "")
+	e.Try(i18n.T("没能打开系统设置"), func() error { return e.API.OpenPermissionSettings(id) }, nil)
 }
 
 // RecheckPermissions has the system asked anew how the permissions stand: as

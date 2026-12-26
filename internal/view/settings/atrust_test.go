@@ -111,7 +111,7 @@ func TestATrustDialogSaves(t *testing.T) {
 		t.Fatalf("saved = %+v", got)
 	}
 	tt.Frame()
-	if !slices.Contains(r.toasts, "aTrust 兼容配置已保存") {
+	if len(r.toasts) != 0 { // the row shows it
 		t.Fatalf("toasts = %q", r.toasts)
 	}
 	if !tt.HasText("已配置 1 个域名、1 个网段（未运行 aTrust 时也应用）") {

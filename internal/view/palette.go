@@ -184,7 +184,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 	case api.CaptureStatus().Enabled:
 		add(palActions, "capture", i18n.T("关闭抓包"), "",
 			i18n.Both("关闭抓包")+" "+i18n.Both("关闭解密")+" capture mitm https decrypt stop off", func() {
-				s.try(i18n.T("抓包没有关闭"), func() error { return api.SetCapture(false) }, i18n.T("已关闭抓包"))
+				s.try(i18n.Tf("「%s」没有完成", i18n.T("关闭抓包")), func() error { return api.SetCapture(false) }, i18n.T("已关闭抓包"))
 			})
 	default:
 		add(palActions, "capture", i18n.T("开启抓包"), "",
@@ -280,7 +280,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 			continue
 		}
 		add(palSubs, "subs", sub.Name, i18n.T("切换到此订阅"), "subscription", func() {
-			s.try(i18n.T("订阅没有切换"), func() error { return api.UseSubscription(id) }, i18n.Tf("已切换到订阅「%s」", name))
+			s.try(switchFailed(), func() error { return api.UseSubscription(id) }, i18n.Tf("已切换到订阅「%s」", name))
 		})
 	}
 

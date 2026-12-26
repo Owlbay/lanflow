@@ -329,7 +329,7 @@ func TestNotifyWithoutPermission(t *testing.T) {
 		system := spySystem(b.sys)
 		b.SystemNotice(notice(app.EvConnDown, "连接已中断"))
 		b.AskAgentConsent(AgentConsent{Client: "ctl", Kind: "danger"}, func(string) {})
-		b.failed("失败了")
+		b.failed(env.Note{Title: "失败了"})
 
 		_, s, tt := newSketch(t) // the only process
 		s.Close()

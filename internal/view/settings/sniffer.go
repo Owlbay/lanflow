@@ -86,7 +86,7 @@ func (p *Page) applySniffer() {
 	s := p.snf.toSettings(p.current().Sniffer.Enable)
 	e.WithKey(env.KeyWork{Name: "sniffer", Do: func() error { return e.API.ApplySniffer(s) }, Busy: p.setApplying, Done: func(err error) {
 		if err != nil {
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("嗅探设置没有生效"), err)
 			return
 		}
 		p.snfLoaded = s

@@ -204,7 +204,7 @@ func (p *Page) applyAdvanced() {
 	s := p.current()
 	a, err := p.adv.toSettings(s.MixedPort)
 	if err != nil {
-		e.Toast(err.Error(), true)
+		e.Failed(i18n.T("高级设置没有保存"), err)
 		return
 	}
 	// A list the user left alone may be another by now, or readable again.
@@ -222,7 +222,7 @@ func (p *Page) applyAdvanced() {
 			return // the user is asked first; the form stays
 		}
 		if err != nil {
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("高级设置的更改没有完成"), err)
 			return
 		}
 		p.advLoaded = a

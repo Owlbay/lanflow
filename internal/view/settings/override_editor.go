@@ -239,6 +239,7 @@ func (p *Page) saveOverride() {
 	key, typ, text, session := d.key, d.typ, d.state.Buffer.String(), d.session
 	d.err = ""
 	e.FlushUndo()
+	done := p.sayAway(i18n.T("覆写已保存，配置已重新加载"))
 	e.WithKey(env.KeyWork{Name: "override:" + strconv.Itoa(session), Do: func() error { return e.API.SaveOverride(key, typ, text) }, Busy: func(on bool) {
 		if d.session == session {
 			d.saving = on
@@ -252,11 +253,11 @@ func (p *Page) saveOverride() {
 			if same {
 				d.saved, d.savedType, d.open, d.state = "", "", false, nil
 			}
-			e.Toast(i18n.T("覆写已保存，配置已重新加载"), false)
+			done()
 		case same:
 			d.err = err.Error() // shown inline; the current config is unchanged
 		default:
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("覆写的修改没有生效"), err)
 		}
 	}})
 }

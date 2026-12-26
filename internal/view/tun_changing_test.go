@@ -143,7 +143,7 @@ func TestTUNChanging(t *testing.T) {
 		b.setTUN(!tc.on) // the menu of the tray
 		s.runShortcut(model.ShortcutTUN)
 		// Calls that were on their way when the other one came first.
-		b.jobs.run(func() error { return api.SetTUN(!tc.on) }, "refused")
+		b.jobs.run("没有完成", func() error { return api.SetTUN(!tc.on) }, "refused")
 		if n := len(told()); n != before {
 			t.Errorf("%s: the tray tells of it: %q", tc.name, told()[before:])
 		}

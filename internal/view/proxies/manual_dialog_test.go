@@ -86,7 +86,13 @@ func TestManualNodeDialogAllProtocolsAndCRUD(t *testing.T) {
 
 func TestManualNodeImportFromClipboard(t *testing.T) {
 	api := fake.NewInstant()
-	e, toasts := testEnv(api)
+	e, _ := testEnv(api)
+	var notes []env.Note
+	e.Notify = func(n env.Note) { notes = append(notes, n) }
+	refused := func(why string) bool {
+		n := notes[len(notes)-1]
+		return n.Level == env.Attention && n.Title == "节点没有导入" && n.Detail == why && n.Raw == ""
+	}
 	p := New(e)
 	tt := ui.NewTester(p.View, 900, 720)
 
@@ -102,8 +108,8 @@ func TestManualNodeImportFromClipboard(t *testing.T) {
 	if p.manual.open {
 		t.Fatal("expected dialog to remain closed for empty clipboard")
 	}
-	if len(*toasts) == 0 || (*toasts)[len(*toasts)-1] != "剪贴板为空" {
-		t.Fatalf("expected empty clipboard toast, got %v", *toasts)
+	if len(notes) == 0 || !refused("剪贴板为空") {
+		t.Fatalf("expected empty clipboard toast, got %+v", notes)
 	}
 
 	// 2. Unrecognized text shows unsupported format toast.
@@ -118,8 +124,8 @@ func TestManualNodeImportFromClipboard(t *testing.T) {
 	if p.manual.open {
 		t.Fatal("expected dialog to remain closed for invalid clipboard")
 	}
-	if (*toasts)[len(*toasts)-1] != "剪贴板中没有可识别的节点信息" {
-		t.Fatalf("expected unsupported format toast, got %v", *toasts)
+	if !refused("剪贴板中没有可识别的节点信息") {
+		t.Fatalf("expected unsupported format toast, got %+v", notes)
 	}
 
 	// 3. Valid VLESS Reality URI opens edit modal prefilled, allows edit, and saves.

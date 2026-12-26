@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -279,19 +280,23 @@ func (p *Page) openDataPlan(st model.ConfigSyncStatus) {
 	}, Busy: func(on bool) { d.busy = on }, Done: func(err error) {
 		switch {
 		case errors.Is(err, app.ErrDataNeedsPassphrase):
-			e.Toast(err.Error(), true)
+			e.Failed(planFailed(), err)
 			if st.Encrypted {
 				p.openPassDialog(passUnlock)
 			} else {
 				p.openPassDialog(passSet)
 			}
 		case err != nil:
-			e.Toast(err.Error(), true)
+			e.Failed(planFailed(), err)
 		default:
 			d.plan = newDataPlanDialog(plan, false)
 		}
 	}})
 }
+
+// planFailed is the title when the plan of the sync folder's data, which writes
+// nothing, was not made.
+func planFailed() string { return i18n.T("没能列出数据差异") }
 
 func newDataPlanDialog(plan model.DataPlan, pack bool) *dataPlanDialog {
 	return &dataPlanDialog{open: true, plan: plan, choices: map[string]string{}, pack: pack}
@@ -357,7 +362,7 @@ func (p *Page) planLanflowImport(path, pass string) {
 			if ip != nil {
 				ip.open = false
 			}
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("文件没有导入"), err)
 		default:
 			if ip != nil {
 				ip.open = false
@@ -387,7 +392,7 @@ func (p *Page) applyDataPlan(pd *dataPlanDialog) {
 		switch {
 		case errors.Is(err, app.ErrDataPlanStale):
 			pd.open = false
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("更改没有应用"), err)
 		case err != nil:
 			pd.err = err.Error()
 		default:
@@ -396,10 +401,13 @@ func (p *Page) applyDataPlan(pd *dataPlanDialog) {
 			if res.BackupDir != "" {
 				msg += i18n.Tf("；被替换的内容已备份到 %s", res.BackupDir)
 			}
-			e.Toast(msg, len(res.Errors) > 0)
-			for _, m := range res.Errors {
-				e.Toast(m, true)
+			if len(res.Errors) == 0 {
+				e.Toast(msg, false)
+				return
 			}
+			n := env.Failure(i18n.T("有数据没有应用"), errors.New(strings.Join(res.Errors, "\n")))
+			n.Detail = strings.TrimPrefix(n.Detail+"\n"+msg, "\n")
+			e.Note(n)
 		}
 	}})
 }

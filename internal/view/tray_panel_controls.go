@@ -52,7 +52,7 @@ func (p *trayPanel) controlsCard(c *ui.Context, st model.Status, set model.Setti
 				p.mu.Lock()
 				p.pendingMode = &target
 				p.mu.Unlock()
-				p.runWithClear(func() error {
+				p.runWithClear(modeFailed(), func() error {
 					return api.SetMode(target)
 				}, i18n.Tf("已切换到%s模式", env.ModeName(target)), func() {
 					p.mu.Lock()
@@ -106,7 +106,7 @@ func (p *trayPanel) proxyCell(c *ui.Context, name string, st model.Status, set m
 			p.mu.Lock()
 			p.pendingProxy = &next
 			p.mu.Unlock()
-			p.runWithClear(turnSystemProxy(p.h.hostAPI(), next, p.askWindow), systemProxyDone(next), func() {
+			p.runWithClear(systemProxyFailed(next), turnSystemProxy(p.h.hostAPI(), next, p.askWindow), systemProxyDone(next), func() {
 				p.mu.Lock()
 				p.pendingProxy = nil
 				p.mu.Unlock()
@@ -242,7 +242,7 @@ func (p *trayPanel) captureRow(c *ui.Context, closing bool) {
 			p.mu.Lock()
 			p.pendingCapture = true
 			p.mu.Unlock()
-			p.runWithClear(endCapture(p.h.hostAPI(), p.askWindow), i18n.T("已关闭解密"), func() {
+			p.runWithClear(captureOffFailed(), endCapture(p.h.hostAPI(), p.askWindow), i18n.T("已关闭解密"), func() {
 				p.mu.Lock()
 				p.pendingCapture = false
 				p.mu.Unlock()
@@ -279,11 +279,11 @@ func (p *trayPanel) coreState(st model.Status, pc *bool) (conn env.ConnState, sw
 // coreCall runs job, StartCore or StopCore, and shows goal until every call
 // under way is done.
 func (p *trayPanel) coreCall(goal bool, job func() error) {
-	okMsg := i18n.T("内核已停止")
+	failed, okMsg := stopFailed(), i18n.T("内核已停止")
 	if goal {
-		job, okMsg = startsCore(p.h.hostAPI(), job), i18n.T("内核已启动")
+		job, failed, okMsg = startsCore(p.h.hostAPI(), job), i18n.T("内核没有启动"), i18n.T("内核已启动")
 	}
-	p.runWithClear(job, okMsg, p.askCore(goal))
+	p.runWithClear(failed, job, okMsg, p.askCore(goal))
 }
 
 // cancelStart calls the start off at once: the host's runJob may first wait
@@ -294,7 +294,7 @@ func (p *trayPanel) cancelStart() {
 		err := cancel()
 		done()
 		if err != nil {
-			p.h.failed(err.Error())
+			p.h.failed(env.Failure(i18n.T("启动没有取消"), err))
 		}
 		if p.redraw != nil {
 			p.redraw()
@@ -357,7 +357,7 @@ func (p *trayPanel) subscriptionButton(c *ui.Context, subs []model.Subscription,
 		for _, sub := range subs {
 			id, name := sub.ID, sub.Name
 			if env.Item(m, sub.Name).Checked(sub.Current).Chosen() {
-				p.h.runJob(useSubscription(p.h.hostAPI(), id, p.askWindow), i18n.Tf("已切换到 %s", name))
+				p.h.runJob(switchFailed(), useSubscription(p.h.hostAPI(), id, p.askWindow), i18n.Tf("已切换到 %s", name))
 			}
 		}
 	}, env.MenuOptions{Height: height})

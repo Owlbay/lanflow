@@ -98,7 +98,7 @@ func (p *Page) pushOverride(o model.Override) {
 		for _, o := range p.e.API.OverrideList() {
 			if o.ID == id && o.Name != name {
 				o.Name = name
-				p.saveEntry(o, "")
+				p.saveEntry(o)
 			}
 		}
 	}
@@ -123,13 +123,13 @@ func (p *Page) phoneOverride(c *ui.Context, id string) {
 		if p.phoneSwitchRow(c, "ov-on", i18n.T("启用"), "", &on, busy) {
 			n := o
 			n.Enabled = on
-			p.saveEntry(n, "")
+			p.saveEntry(n)
 		}
 		global := o.Global
 		if p.phoneSwitchRow(c, "ov-global", i18n.T("作用于所有订阅"), "", &global, busy || id == "global") {
 			n := o
 			n.Global = global
-			p.saveEntry(n, "")
+			p.saveEntry(n)
 		}
 	})
 	phoneActions(c, func() {
@@ -177,7 +177,7 @@ func (p *Page) phoneOverrideNew(c *ui.Context) {
 	create := func() {
 		if name := strings.TrimSpace(d.text); name != "" {
 			p.sub = nil
-			p.saveEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideLocal}, "")
+			p.saveEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideLocal})
 		}
 	}
 	env.RowGroup(c, func() {
@@ -225,7 +225,6 @@ func (p *Page) pushSelection(s model.Subscription, list []model.Override) {
 	subID := s.ID
 	p.pushPage(s.Name, p.phoneSelection)
 	p.sub.back = func() {
-		e := p.e
 		var ids []string
 		changed := false
 		for _, o := range p.overrides() {
@@ -242,13 +241,7 @@ func (p *Page) pushSelection(s model.Subscription, list []model.Override) {
 		if !changed {
 			return
 		}
-		for _, s := range e.API.Subscriptions() {
-			if s.ID == subID {
-				s.Overrides = ids
-				e.FlushUndo()
-				e.Try(i18n.T("覆写选择没有生效"), func() error { return e.API.EditSubscription(s) }, p.sayAway(i18n.T("已保存")))
-			}
-		}
+		p.saveSelection(subID, ids)
 	}
 }
 

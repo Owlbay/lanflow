@@ -311,7 +311,7 @@ func TestWelcomeWhileImporting(t *testing.T) {
 		{name: "works", url: "https://example.com/sub"},
 		{name: "works away", url: "https://example.com/sub", away: true, toast: "已导入并启动"},
 		{name: "fails", url: "https://example.com/fail"},
-		{name: "fails away", url: "https://example.com/fail", away: true, toast: "下载订阅失败：HTTP 403"},
+		{name: "fails away", url: "https://example.com/fail", away: true, toast: "订阅没有导入"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := newFirstImport()
@@ -382,8 +382,8 @@ func checkButtons(t *testing.T, tt *ui.Tester, disabled bool) {
 
 // TestWelcomeWhilePicking: while the system's file dialog is open no other
 // import starts here. When one started elsewhere is quicker, the file chosen
-// is imported all the same, and as 概览 shows by then, a notification says what
-// became of it.
+// is imported all the same. As 概览 shows by then, a notification says that one
+// failed; one that is in shows on 订阅.
 func TestWelcomeWhilePicking(t *testing.T) {
 	for _, tc := range []struct {
 		name, path string
@@ -391,8 +391,8 @@ func TestWelcomeWhilePicking(t *testing.T) {
 		toast      string
 		subs       int
 	}{
-		{name: "works", path: "/tmp/a.yaml", before: true, toast: "订阅已导入", subs: 2},
-		{name: "fails", path: "/tmp/fail.yaml", before: true, toast: errBadFile.Error(), subs: 1},
+		{name: "works", path: "/tmp/a.yaml", before: true, subs: 2},
+		{name: "fails", path: "/tmp/fail.yaml", before: true, toast: "订阅没有导入", subs: 1},
 		{name: "works meanwhile", path: "/tmp/a.yaml", subs: 1},
 		{name: "fails meanwhile", path: "/tmp/fail.yaml"},
 		{name: "none chosen"},

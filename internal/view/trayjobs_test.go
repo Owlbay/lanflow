@@ -81,7 +81,7 @@ func TestTrayFailsAgain(t *testing.T) {
 		for _, mac := range []bool{true, false} {
 			x := newTrayAway(t, mac)
 			for i := 1; i <= 3; i++ {
-				x.b.jobs.run(failing("端口被占用"), "系统代理已开启")
+				x.b.jobs.run("端口被占用", failing("exit status 1"), "系统代理已开启")
 				x.pump()
 				told := slices.DeleteFunc(x.system.told(), func(s string) bool { return !strings.Contains(s, "端口被占用") })
 				if len(told) != i {
@@ -91,7 +91,7 @@ func TestTrayFailsAgain(t *testing.T) {
 					t.Errorf("mac %v, works between %v: the last one failed, and the system shows %+v", mac, between, last)
 				}
 				if between {
-					x.b.jobs.run(working, "系统代理已开启")
+					x.b.jobs.run("没有完成", working, "系统代理已开启")
 					x.pump()
 				}
 				x.b.sys.now = func() time.Time { return time.Now().Add(time.Duration(i) * 24 * time.Hour) }
@@ -109,16 +109,16 @@ func TestTrayFailureTakenBack(t *testing.T) {
 		tries := 0
 		global := func() error {
 			if tries++; tries == 1 {
-				return errors.New("切换模式失败")
+				return errors.New("exit status 1")
 			}
 			return x.SetMode(model.ModeGlobal)
 		}
-		x.b.jobs.run(global, "已切换到全局模式")
+		x.b.jobs.run("切换模式失败", global, "已切换到全局模式")
 		x.pump()
 		if !slices.Equal(x.system.told(), []string{"切换模式失败"}) {
 			t.Fatalf("told %q", x.system.told())
 		}
-		x.b.jobs.run(func() error { return x.SetMode(model.ModeRule) }, "已切换到规则模式")
+		x.b.jobs.run("没有完成", func() error { return x.SetMode(model.ModeRule) }, "已切换到规则模式")
 		window := x.TakeNotices()
 		for _, n := range window {
 			x.b.SystemNotice(n)
@@ -143,7 +143,7 @@ func TestTrayFailureTakenBack(t *testing.T) {
 		}
 
 		// A slow one that began first says nothing of what failed meanwhile.
-		x.b.jobs.run(func() error { x.b.jobs.run(failing("端口被占用"), ""); return nil }, "测速完成")
+		x.b.jobs.run("没有完成", func() error { x.b.jobs.run("端口被占用", failing("exit status 1"), ""); return nil }, "测速完成")
 		if err := x.b.RetryTray(); err != nil {
 			t.Errorf("重试 of what failed last: %v", err)
 		}
@@ -157,19 +157,19 @@ func TestTrayFailureTakenBackInWindow(t *testing.T) {
 	spySystem(s.sys)
 	live(tt)
 	toFront(s, tt, true)
-	s.runJob(failing("端口被占用"), "好了")
+	s.runJob("端口被占用", failing("exit status 1"), "好了")
 	after(tt, time.Second)
 	if !slices.Contains(popped(s), "端口被占用") {
 		t.Fatalf("cards %q", popped(s))
 	}
-	s.runJob(working, "好了")
+	s.runJob("没有完成", working, "好了")
 	after(tt, time.Second)
 	if slices.Contains(popped(s), "端口被占用") {
 		t.Errorf("still there: %q", popped(s))
 	}
 	toFront(s, tt, false)
-	s.runJob(failing("端口被占用"), "好了")
-	s.runJob(working, "好了")
+	s.runJob("端口被占用", failing("exit status 1"), "好了")
+	s.runJob("没有完成", working, "好了")
 	toFront(s, tt, true)
 	if slices.Contains(popped(s), "端口被占用") {
 		t.Errorf("comes up with the window: %q", popped(s))
@@ -227,7 +227,7 @@ func TestTrayInvalidSub(t *testing.T) {
 	for _, front := range []bool{false, true} {
 		x := newTrayAway(t, true)
 		x.b.SetFront(front)
-		x.b.jobs.run(func() error { return x.UseSubscription("s2") }, "已切换到 备用机场")
+		x.b.jobs.run("没有完成", func() error { return x.UseSubscription("s2") }, "已切换到 备用机场")
 		x.pump()
 		if got, want := len(x.system.told()), map[bool]int{false: 1, true: 0}[front]; got != want || len(x.flashed()) != 0 {
 			t.Errorf("in front %v: the system told %q, beside the icon %q", front, x.system.told(), x.flashed())
@@ -256,7 +256,7 @@ func TestTrayTUNTold(t *testing.T) {
 		if want := []string{i18n.T("TUN 模式已开启"), i18n.T("TUN 模式已关闭")}; !slices.Equal(said(), want) {
 			t.Errorf("mac %v: told %q, want %q", mac, said(), want)
 		}
-		x.b.jobs.run(func() error { return app.ErrTUNChanging }, "TUN 模式已开启")
+		x.b.jobs.run("没有完成", func() error { return app.ErrTUNChanging }, "TUN 模式已开启")
 		x.pump()
 		if len(said()) != 2 || len(x.Messages().Recent) != 0 {
 			t.Errorf("mac %v: a refused call: %q", mac, said())
@@ -328,7 +328,7 @@ func TestTrayTUNKeepsLaterFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := newTrayPanel(x.b.tray, x.b).work.tunDone(true)
-	x.b.jobs.run(failing("端口被占用"), "")
+	x.b.jobs.run("端口被占用", failing("exit status 1"), "")
 	x.pump()
 	done(nil)
 	waitUntil(t, func() bool { return len(x.flashed()) == 1 })
@@ -350,7 +350,7 @@ func TestTrayTUNCalledOff(t *testing.T) {
 	}
 	stopped := func(on bool) error { return x.StopCore() }
 	for name, turn := range map[string]func(){
-		"shortcut": func() { x.b.jobs.run(turnTUN(stopsCore{x.Fake, stopped}, true, nil), tunDone(true)) },
+		"shortcut": func() { x.b.jobs.run("没有完成", turnTUN(stopsCore{x.Fake, stopped}, true, nil), tunDone(true)) },
 		"panel": func() {
 			x.b.api = stopsCore{x.Fake, stopped}
 			newTrayPanel(x.b.tray, x.b).work.turnTUN(true)
@@ -383,7 +383,7 @@ func TestTrayDelayCalledOff(t *testing.T) {
 	x.Delay = 5 * time.Second
 	ended := make(chan struct{})
 	go func() {
-		x.b.jobs.run(func() error { return x.TestGroupDelay("节点选择") }, "「节点选择」测速完成")
+		x.b.jobs.run("没有完成", func() error { return x.TestGroupDelay("节点选择") }, "「节点选择」测速完成")
 		close(ended)
 	}()
 	waitUntil(t, func() bool { return x.Proxies().TestTotal > 0 })
@@ -401,8 +401,8 @@ func TestTrayDelayCalledOff(t *testing.T) {
 // too, it does not take the place of what failed since it began.
 func TestTrayDoneKeepsLaterFailure(t *testing.T) {
 	x := newTrayAway(t, false)
-	x.b.jobs.run(func() error {
-		x.b.jobs.run(failing("端口被占用"), "")
+	x.b.jobs.run("没有完成", func() error {
+		x.b.jobs.run("端口被占用", failing("exit status 1"), "")
 		x.pump()
 		return nil
 	}, "测速完成")
@@ -410,7 +410,7 @@ func TestTrayDoneKeepsLaterFailure(t *testing.T) {
 	if got := x.system.told(); !slices.Equal(got, []string{"端口被占用"}) {
 		t.Errorf("the system told %q", got)
 	}
-	x.b.jobs.run(working, "好了") // after it, and so in its place
+	x.b.jobs.run("没有完成", working, "好了") // after it, and so in its place
 	if got := x.system.told(); got[len(got)-1] != "好了" {
 		t.Errorf("the system told %q", got)
 	}

@@ -7,6 +7,7 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
+	"lanflow/internal/view/env"
 )
 
 // trayJobs tells how what the user did in the tray's panel or menu, or with a
@@ -33,9 +34,9 @@ type trayFailure struct {
 	at int
 }
 
-// run runs job, not on the main thread, and tells how it went; okMsg is "" where
-// that is not known as job ends, or says nothing.
-func (j *trayJobs) run(job func() error, okMsg string) {
+// run runs job, not on the main thread, and tells how it went: failed is the title
+// of a failure; okMsg is "" where that is not known as job ends, or says nothing.
+func (j *trayJobs) run(failed string, job func() error, okMsg string) {
 	began := j.begin()
 	err := job()
 	front := j.front()
@@ -44,7 +45,7 @@ func (j *trayJobs) run(job func() error, okMsg string) {
 	case errors.Is(err, app.ErrTUNChanging): // the switches show it
 	case app.Told(err) && (front || app.ToldAway(err)): // by a notice
 	case err != nil:
-		j.tell(trayFailed(err.Error()), func() { j.run(job, okMsg) })
+		j.tell(trayFailed(env.Failure(failed, err)), func() { j.run(failed, job, okMsg) })
 	default:
 		j.done(began, front, okMsg)
 	}
@@ -72,9 +73,9 @@ func (j *trayJobs) done(began int, front bool, okMsg string) {
 	}
 }
 
-// fail tells msg, of something that cannot be done again as it was.
-func (j *trayJobs) fail(msg string) {
-	n := trayFailed(msg)
+// fail tells of, something that cannot be done again as it was.
+func (j *trayJobs) fail(of env.Note) {
+	n := trayFailed(of)
 	n.Actions = [2]app.NoticeAction{}
 	j.tell(n, nil)
 }
@@ -112,13 +113,10 @@ func (j *trayJobs) over(began int) (stands bool) {
 	return stands
 }
 
-func trayFailed(msg string) app.Notice {
-	short, full := splitError(msg)
-	if full == short {
-		full = ""
-	}
-	n := app.NewNotice(app.EvTrayFailed, short, full)
-	n.Raw = full
+// trayFailed is the notice of a failure (env.Failure).
+func trayFailed(of env.Note) app.Notice {
+	n := app.NewNotice(app.EvTrayFailed, of.Title, of.Detail)
+	n.Raw = of.Raw
 	return n
 }
 

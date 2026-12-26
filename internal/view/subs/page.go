@@ -765,13 +765,11 @@ func (p *Page) switchTo(id string, done func()) {
 			p.setSwitching(id)
 		}
 	}, Refused: p.refuses("use"), Done: func(err error) {
-		switch {
-		case app.Told(err): // the service showed what is wrong with it
-		case err != nil:
-			p.e.Toast(err.Error(), true)
-		case done != nil:
-			done()
+		title := i18n.T("订阅没有切换")
+		if p.e.API.Status().CurrentSubscription == id { // the first one: only the core did not start
+			title = i18n.T("内核没有启动")
 		}
+		p.e.Ended(title, done)(err)
 	}})
 }
 
@@ -847,14 +845,8 @@ type Imported struct {
 	StartErr error
 }
 
-// StartMessage says that the subscription is in, but the core does not run;
-// "" unless StartErr is set.
-func (r Imported) StartMessage() string {
-	if r.StartErr == nil {
-		return ""
-	}
-	return importedNotStarted(r.Sub.Name, r.StartErr)
-}
+// NotStarted is the card of StartErr.
+func (r Imported) NotStarted() env.Note { return importedNotStarted(r.Sub.Name, r.StartErr) }
 
 // Link is a subscription link to import.
 type Link struct {
@@ -926,11 +918,13 @@ func importSub(e *env.Env, first bool, add func() (model.Subscription, error)) (
 }
 
 // importedNotStarted says that the subscription name is in but the core does
-// not run, for err. The service's error starts with the same words as the end
-// of this sentence: they are said once.
-func importedNotStarted(name string, err error) string {
+// not run, for err. The service's error starts by saying that too: it is said
+// once.
+func importedNotStarted(name string, err error) env.Note {
 	words, _, _ := strings.Cut(i18n.T("内核启动失败：%v。可在「日志」中查看详情，或重新启动。"), "%v")
-	return i18n.Tf("已导入 %s，但内核启动失败：%s", name, strings.TrimPrefix(err.Error(), words))
+	n := env.Failure(i18n.Tf("已导入 %s，但内核没有启动", name), err)
+	n.Detail = strings.TrimPrefix(n.Detail, words)
+	return n
 }
 
 // coreNotStarted is the error of the core that the service started with the
@@ -979,9 +973,9 @@ func startFirst(e *env.Env, before model.Status, tried bool) (running bool, err 
 func ToastFile(e *env.Env, path string, r Imported, err error, shown bool) {
 	switch {
 	case err != nil:
-		e.Toast(err.Error(), true)
+		e.Failed(i18n.T("文件没有导入"), err)
 	case r.StartErr != nil:
-		e.Toast(r.StartMessage(), true)
+		e.Note(r.NotStarted())
 	case r.Started:
 		e.Toast(i18n.T("已导入并启动"), false)
 	case !shown:

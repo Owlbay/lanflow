@@ -261,11 +261,11 @@ func (p *trayPanel) testButton(c *ui.Context, g model.ProxyGroup, from trayGroup
 	testing := from.TestTotal > 1 && slices.ContainsFunc(g.All, func(n string) bool { return from.Proxies[n].Testing || from.Proxies[from.leaf(n)].Testing })
 	if testing {
 		env.Button(c.Key("test"), env.Btn{Kind: env.Plain, Busy: env.TextScale(c) < trayLarge, Cut: true, Label: i18n.Tf("停止 %d/%d", from.TestDone, from.TestTotal),
-			OnClick: func() { p.h.runJob(api.CancelDelayTests, "") }}).Padding(4, 10).Shrink(0)
+			OnClick: func() { p.h.runJob(i18n.T("测速没有停止"), api.CancelDelayTests, "") }}).Padding(4, 10).Shrink(0)
 		return
 	}
 	env.Button(c.Key("test"), env.Btn{Kind: env.Plain, Icon: "bolt", IconOnly: true, Label: i18n.T("测试延迟"), OnClick: func() {
-		p.h.runJob(func() error { return api.TestGroupDelay(g.Name) }, i18n.Tf("「%s」测速完成", g.Name))
+		p.h.runJob(testFailed(g.Name), func() error { return api.TestGroupDelay(g.Name) }, i18n.Tf("「%s」测速完成", g.Name))
 	}}).Shrink(0)
 }
 
@@ -662,7 +662,7 @@ func (p *trayPanel) rowDelay(c *ui.Context, r *trayRow) {
 	})
 	if el.Clicked() {
 		node := r.test
-		p.h.runJob(func() error { return p.h.hostAPI().TestProxyDelay(node) }, i18n.Tf("「%s」测速完成", node))
+		p.h.runJob(testFailed(node), func() error { return p.h.hostAPI().TestProxyDelay(node) }, i18n.Tf("「%s」测速完成", node))
 	}
 }
 
@@ -718,7 +718,7 @@ func (p *trayPanel) selectNode(groupName, nodeName string) {
 	p.mu.Lock()
 	p.pendingGroup, p.pendingNode = groupName, nodeName
 	p.mu.Unlock()
-	p.runWithClear(func() error {
+	p.runWithClear(i18n.T("节点没有切换"), func() error {
 		return p.h.hostAPI().SelectProxy(groupName, nodeName)
 	}, i18n.Tf("已切换到 %s", nodeName), func() {
 		p.mu.Lock()
@@ -833,7 +833,7 @@ func (p *trayPanel) fixNode(groupName, nodeName string) {
 	p.pendingGroup, p.pendingNode = groupName, nodeName
 	p.pendingFixGroup, p.pendingFix = groupName, &fixedCopy
 	p.mu.Unlock()
-	p.runWithClear(func() error {
+	p.runWithClear(i18n.T("节点没有固定"), func() error {
 		return api.SelectProxy(groupName, nodeName)
 	}, i18n.Tf("已固定到 %s", nodeName), func() {
 		p.mu.Lock()
@@ -858,7 +858,7 @@ func (p *trayPanel) unfixGroup(groupName string) {
 	}
 	p.pendingFixGroup, p.pendingFix = groupName, &empty
 	p.mu.Unlock()
-	p.runWithClear(func() error {
+	p.runWithClear(i18n.T("没能取消固定"), func() error {
 		return api.UnfixProxy(groupName)
 	}, i18n.T("已取消固定，恢复自动选择"), func() {
 		p.mu.Lock()

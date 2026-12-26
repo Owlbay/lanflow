@@ -1,7 +1,6 @@
 package view
 
 import (
-	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -24,13 +23,14 @@ import (
 type host interface {
 	hostAPI() app.API
 	mac() bool
-	// runJob runs job off the main thread and reports the outcome.
-	runJob(job func() error, okMsg string)
+	// runJob runs job off the main thread and reports the outcome: failed is the
+	// title of a failure (env.Failure).
+	runJob(failed string, job func() error, okMsg string)
 	// beginJob is runJob for something that begins now and is not a job of its
 	// own: done is to be told that it went well.
 	beginJob() (done func(okMsg string))
 	note(msg string)   // a short confirmation, e.g. 已复制
-	failed(msg string) // an error the user should see
+	failed(n env.Note) // what the user should see did not happen
 	// showWindow brings up the window; arg asks it to open something
 	// (one of Open…, a deep link).
 	showWindow(arg string)
@@ -70,7 +70,7 @@ func toggleSystemProxy(h host) {
 
 // runSystemProxy turns the system proxy on or off for the tray or a shortcut.
 func runSystemProxy(h host, on bool) {
-	h.runJob(turnSystemProxy(h.hostAPI(), on, h.startWindow), systemProxyDone(on))
+	h.runJob(systemProxyFailed(on), turnSystemProxy(h.hostAPI(), on, h.startWindow), systemProxyDone(on))
 }
 
 // turnSystemProxy is API.SetSystemProxy as a job. Turning it on may have to start
@@ -92,6 +92,13 @@ func systemProxyDone(on bool) string {
 	return i18n.T("系统代理已关闭")
 }
 
+func systemProxyFailed(on bool) string {
+	if on {
+		return i18n.T("系统代理没有开启")
+	}
+	return i18n.T("系统代理没有关闭")
+}
+
 // askInWindow returns err, unless that is the keychain: the user is asked about
 // it in the window, which open brings up to do the same (arg), and there is
 // nothing to tell here (app.ErrAuthCanceled).
@@ -100,10 +107,16 @@ func askInWindow(err error, open func(arg string) error, arg string) error {
 		return err
 	}
 	if open(arg) != nil { // no window to ask in: that it was not given is all to tell
-		title, _ := app.PermissionText(perm.Keychain)
-		return errors.New(title)
+		return keychainMissing()
 	}
 	return app.ErrAuthCanceled
+}
+
+// keychainMissing is why something failed that the keychain has to be allowed
+// for, where the user cannot be asked.
+func keychainMissing() error {
+	title, _ := app.PermissionText(perm.Keychain)
+	return env.Explained(title)
 }
 
 // turnTUN is API.SetTUN as a job, likewise.
@@ -129,11 +142,11 @@ func useSubscription(api app.API, id string, open func(arg string) error) func()
 
 // tunWent is what env.SetTUN tells how the switch that begins now went, for the
 // tray and the shortcuts.
-func tunWent(h host, on bool, failed func(msg string)) func(err error) {
+func tunWent(h host, on bool, failed func(n env.Note)) func(err error) {
 	done := h.beginJob()
 	return func(err error) {
 		if err != nil {
-			failed(err.Error())
+			failed(env.Failure(tunFailed(on), err))
 			return
 		}
 		done(tunDone(on))
@@ -158,6 +171,30 @@ func tunDone(on bool) string {
 	return i18n.T("TUN 模式已关闭")
 }
 
+func tunFailed(on bool) string {
+	if on {
+		return i18n.T("TUN 模式未开启")
+	}
+	return i18n.T("TUN 模式未关闭")
+}
+
+// modeFailed is the title when API.SetMode failed, which may have been only to
+// save the mode the core took, and testFailed that of a delay test of name's.
+func modeFailed() string            { return i18n.T("模式切换没有完成") }
+func testFailed(name string) string { return i18n.Tf("「%s」测速没有完成", name) }
+
+// stopFailed is the title when API.StopCore failed, which may have been only to
+// turn the system proxy off.
+func stopFailed() string { return i18n.Tf("「%s」没有完成", i18n.T("停止内核")) }
+
+// captureOffFailed is the title when API.SetCapture(false) failed: capturing has
+// ended, and only the core may not have taken it.
+func captureOffFailed() string { return i18n.Tf("「%s」没有完成", i18n.T("关闭解密")) }
+
+// switchFailed is the title when API.UseSubscription failed, which of a first
+// subscription may have been only to start the core.
+func switchFailed() string { return i18n.Tf("「%s」没有完成", i18n.T("切换订阅")) }
+
 // tunArg is what has the window switch TUN.
 func tunArg(on bool) string {
 	if on {
@@ -171,7 +208,7 @@ func tunArg(on bool) string {
 func (s *Shell) hostAPI() app.API             { return s.api }
 func (s *Shell) mac() bool                    { return s.opts.Mac }
 func (s *Shell) note(msg string)              { s.toast(env.Note{Title: msg}) }
-func (s *Shell) failed(msg string)            { s.errorToast(msg, "") }
+func (s *Shell) failed(n env.Note)            { s.toast(n) }
 func (s *Shell) live() bool                   { return s.win != nil }
 func (s *Shell) quit()                        { mygo.App.Quit() }
 func (s *Shell) showWindow(arg string)        { s.ShowWindow(); s.Open(arg) }
@@ -189,13 +226,13 @@ func (s *Shell) setTUN(on bool) {
 	env.SetTUNOutside(s.env, on, done, func(on bool) { s.showWindow(tunArg(on)) })
 }
 
-// runJob is for the tray and the shortcuts; the window's own jobs are Env.Run's.
-func (s *Shell) runJob(job func() error, okMsg string) {
+// runJob is for the tray and the shortcuts; the window's own jobs are Env.Try's.
+func (s *Shell) runJob(failed string, job func() error, okMsg string) {
 	if s.jobs == nil {
-		s.run(job, okMsg)
+		s.try(failed, job, okMsg)
 		return
 	}
-	s.env.Go(func() { s.jobs.run(job, okMsg) })
+	s.env.Go(func() { s.jobs.run(failed, job, okMsg) })
 }
 
 func (s *Shell) beginJob() func(okMsg string) {
@@ -274,7 +311,7 @@ func (s *Shell) Open(arg string) {
 	if id, ok := strings.CutPrefix(arg, OpenUse); ok {
 		s.post(func() {
 			s.navigate(env.Subs, "")
-			s.env.WithKey(env.KeyWork{Name: "use", Failed: i18n.T("订阅没有切换"), Do: func() error { return s.api.UseSubscription(id) }})
+			s.env.WithKey(env.KeyWork{Name: "use", Failed: switchFailed(), Do: func() error { return s.api.UseSubscription(id) }})
 		})
 		return
 	}
@@ -293,7 +330,7 @@ func (s *Shell) Open(arg string) {
 	case OpenCaptureOff:
 		s.post(func() {
 			s.navigate(env.Capture, "")
-			s.env.WithKey(env.KeyWork{Name: "capture", Failed: i18n.T("抓包没有关闭"), Do: func() error { return s.api.SetCapture(false) }})
+			s.env.WithKey(env.KeyWork{Name: "capture", Failed: captureOffFailed(), Do: func() error { return s.api.SetCapture(false) }})
 		})
 	case OpenConnect:
 		s.post(func() {

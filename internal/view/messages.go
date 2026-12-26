@@ -680,7 +680,7 @@ func (s *Shell) ignoreButton(c *ui.Context, id uint64) {
 
 func (s *Shell) ignoreMessage(id uint64) {
 	s.msgs.swiped = 0
-	s.env.Run(func() error { return s.api.IgnoreMessage(id) }, "")
+	s.env.Try(i18n.T("没能忽略这条消息"), func() error { return s.api.IgnoreMessage(id) }, nil)
 }
 
 // clearMessages empties 最近, with 撤销 (env.Undoable): the service drops what

@@ -300,7 +300,7 @@ func TestAggregateSaveFailsBehindDialog(t *testing.T) {
 			tt.Frame()
 			var want []string
 			if name != "" {
-				want = []string{"保存「聚合订阅」失败：写入配置失败"}
+				want = []string{"「聚合订阅」没有保存"}
 			}
 			if shows := slices.ContainsFunc(tt.AccessAll(), func(a ui.AccessInfo) bool { return a.Role == ui.RoleDialog }); shows != (name != "") {
 				t.Fatalf("%q, form %d: a dialog shows: %v", name, form, shows)
